@@ -64,3 +64,7 @@ __pycache__/
 
 # vite 构建/加载配置时生成的临时文件
 vite.config.ts.timestamp-*.mjs
+
+# 本地产物
+_publish.zip
+server/data/
