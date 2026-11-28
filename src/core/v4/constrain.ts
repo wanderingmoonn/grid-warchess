@@ -2808,6 +2808,39 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
 
   const marched = planMarch(s, world, squads);
   const yieldMoves = planYield(s, world, keepClear, squads, { spawn, exit }, Object.keys(transit));
+
+  /*
+   * **把"洞"挪到工兵身上，让工兵自己往渡口走**（阶段 5 §2.6.19，2026-11-28）。
+   *
+   * 用户定法（原话）：
+   * > 给工兵清一条到渡口的路不应该用把人全部赶走的算法，而是应该用
+   * > **先把一个洞挪到架桥位置，再把这个洞挪到工兵位置**的方法来让工兵靠近架桥点。
+   * > 全赶走一方面护栏题出问题，另一方面实战中容易被打死——
+   * > 岸上有人的时候可以和敌军战斗，降低工兵被打的可能性。
+   *
+   * 落到代码上，两件事：
+   *   1. **洞在架桥点**：把"要修的那一格"当需求格交给 `planYield`，它会沿人链
+   *      把挡在那一格上的人一个个往回挪一格（和产兵口/城门用的是同一套机制）；
+   *   2. **洞再挪到工兵脚下**：工兵走到"施工距离"里就停，不需要给他清整条路——
+   *      他要走的那几格留给 `march` 队的人接应（岸上有人＝工兵不挨炮）。
+   *      所以这里**只加架桥点这一格**，不加整条路；整条路会把人赶光（`P-2-05` 实测翻红）。
+   *
+   * ⚠️ 不能和 `planYield` 的"需求格"绕开：那一格在水上、本来就没人站，`planYield`
+   * 会直接跳过它。真正的用处是**让挡在 `stand`（桥头可站格）上的人让开**——
+   * 工兵要站的就是 `stand` 的邻格。
+   */
+  if (decision.kind === 'bridge' && decision.bridge) {
+    const extra = planYield(
+      s,
+      world,
+      [decision.bridge.stand.y * s.w + decision.bridge.stand.x],
+      squads,
+      { spawn: false, exit: false },
+      Object.keys(transit),
+    );
+    const seen = new Set(yieldMoves.map((m) => m.unitId));
+    for (const m of extra) if (!seen.has(m.unitId)) yieldMoves.push(m);
+  }
   /* 发展期 T（C1）：只算 + 打印，不接判断。见 `planHorizon` */
   const horizon = planHorizon(s, world, squads);
   if (process.env.V4_HORIZON_LOG && s.turn === 1) {
