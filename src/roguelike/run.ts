@@ -1609,7 +1609,7 @@ export function bossRewards(run: RunState, rng: Rng): string[] {
 export function specialRewards(run: RunState, node: RoomNode, rng: Rng): string[] {
   const notes: string[] = [];
   const theme = themeOf(run);
-  const unit = node.special?.unit ?? (byPrice(theme.poolHigh).slice(-1)[0] as string);
+  const unit = node.special?.unit ?? (byPower(theme.poolHigh).slice(-1)[0] as string);
   const owner = node.special?.name ?? '城里的人';
 
   addUnits(run.army, unit, 1);
