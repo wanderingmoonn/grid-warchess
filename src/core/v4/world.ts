@@ -100,13 +100,71 @@ import { geometricNeeds, keepClearOf, type Need } from './needs.ts';
  *
  * 为什么还放在服务层：三层同时读它（守城、升级阶梯、采购、分兵额度），它是事实不是投影。
  */
+/* ── 临时开关（B1 对表用，2026-11-29）────────────────────────
+ * `V4_WORTH=old|b1`：决定三层读到的是**旧公式**还是 **B1 候选**。
+ * 默认（不设）= old，所以 CI、40 题、对打的读数都不变；
+ * 设成 `b1` 才真的换判据，用来跑"逐题归因 / 回放 / 对打"。
+ * 对表跑完、用户点头之后，把这个开关连同旧公式一起删掉（只留一个实现）。
+ */
+const useB1 = (): boolean => process.env.V4_WORTH === 'b1';
+
 export function unitWorthOfType(s: GameState, typeId: string): number {
+  if (useB1()) return b1PerCellOfType(s, typeId);
   const era = utype(s, typeId).era ?? 1;
   const vals = worthRefs(s, era).map((r) => combatPower(s, typeId, r));
   if (vals.length === 0) return 0;
   /* 取**最小**（对最难缠的那个参照能打出多少）。加了集火项之后 min 不再"把远程拖死"
      （之前那个副作用是因为远程对着自己算没有白打回合），拟合也选了 min。 */
   return Math.min(...vals);
+}
+
+/*
+ * ⚠️ 为了让 v4 的 40 题**一题不变**（B1 的硬门槛：服务层换出口，不许动决策），
+ * `unitWorthOfType` 暂时保持旧公式原样；新公式以 `b1WorthOfType` 的名字先挂着，
+ * 由 `scripts/probe-b1.ts` 拿两把尺子（同代一致 / 跨代一致）对比。
+ *
+ * 等 B1 的读数出来、用户点头之后，再把 `unitWorthOfType` 的实现换成新公式
+ * （那一步才算"换判据"，必须逐题归因）。**在那之前不许删旧的**：删了就没法回退对表。
+ */
+export function b1WorthOfType(s: GameState, typeId: string): number {
+  const era = utype(s, typeId).era ?? 1;
+  const vals = refsPool(s, era).map((r) => combatPower(s, typeId, r));
+  if (vals.length === 0) return 0;
+  return vals.reduce((n, v) => n + v, 0) / vals.length;
+}
+
+/**
+ * **`eraLadder` 要读的那一个**（B1）：升到这一代的**每格战力**。
+ *
+ * `b1WorthOfType` 的参照池是"这一代 + 下一代"，用它回答"这一代多强"是错的
+ * （它是"打下一代的成绩单"，不是"这一代自己的身板"）。
+ * 这里换回"**只对着自己这一代**"——也就是 `eraLadder` 原本的语义：
+ * **同一代里，一格能放多强的兵**。`eraLadder` 只在同代之间比，所以这把尺子是自洽的。
+ */
+export function b1PerCellOfType(s: GameState, typeId: string): number {
+  const era = utype(s, typeId).era ?? 1;
+  const vals = refsPool(s, era).map((r) => combatPower(s, typeId, r));
+  if (vals.length === 0) return 0;
+  return vals.reduce((n, v) => n + v, 0) / vals.length;
+}
+
+/**
+ * **一代的参照池**（B1）：这一代 + 下一代的全部陆军战斗兵。
+ *
+ * 为什么不是"这一代最贵/最厚/射程最远三个"：那三个是**自己这一代的尺子**，
+ * 拿两代的数直接比就是在比两把尺子（阶段 6 §2.7.1 的根因）。
+ * 改成"对着下一代全部兵取平均"，含义是**升这一代换来了什么**——
+ * 这也正好是决定层要回答的那个问题（"升到这一代，每格能放多强的兵"）。
+ * 5 代没有下一代，就只用它自己那一批。
+ */
+function refsPool(s: GameState, era: number): string[] {
+  const pick = (e: number): string[] =>
+    Object.values(s.unitTypes)
+      .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === e)
+      .map((d) => d.id);
+  const own = pick(era);
+  const next = pick(era + 1);
+  return next.length > 0 ? [...own, ...next] : own;
 }
 
 /**
@@ -118,12 +176,14 @@ export function unitWorthOfType(s: GameState, typeId: string): number {
  */
 const EARLY_LEAD = 3;
 
-/** 拟合出来的三个参数（见上面的注释；动它要跑 `fit-combat-formula` 对表） */
-const W_HP = 1.5;
-const W_STAND = 0.5;
-/** 标定用的军力（每边几个兵）：集火能力按它归一 */
-const FIT_N = 6;
-/** 标定用的阵型宽度（用户野战经验 4~6，取 5） */
+/**
+ * 拟合参数（动它要跑 `scripts/probe-b1.ts` 对表）。
+ *
+ * `W_STAND` 现在是新公式里"白打回合"的权重；旧的 `W_HP` 已经不用了
+ * （新公式用"能扛几轮 = 血 ÷ 对面每回合伤害"，这个量的量纲是一轮，不再需要权重）。
+ */
+const W_STAND = 0;
+/** 标定用的阵型宽度（用户野战经验 4~6，取 5）：半平面一排最多摆几个 */
 const FIT_W = 5;
 
 /**
@@ -162,6 +222,22 @@ function worthRefs(s: GameState, era: number): string[] {
 }
 
 /** 某兵种对某参照兵的"每回合伤害"（带护甲/破甲/多段） */
+export function b1TraceRow(s: GameState, type: string, ref: string): {
+  type: string; ref: string; dmg: number; foeHp: number; myHp: number; foeDmg: number; slots: number; power: number;
+} {
+  const dmg = Math.max(0, dpsOf(s, type, ref));
+  const foeDmg = Math.max(0, dpsOf(s, ref, type));
+  return {
+    type, ref, dmg,
+    foeHp: utype(s, ref).maxHp ?? 1,
+    myHp: utype(s, type).maxHp ?? 1,
+    foeDmg,
+    slots: frontSlots(utype(s, type).range ?? 1),
+    power: combatPower(s, type, ref),
+  };
+}
+
+/** 某兵种对某参照兵的"每回合伤害"（带护甲/破甲/多段） */
 function dpsOf(s: GameState, type: string, foe: string): number {
   const me = { id: '__w1', owner: s.current, type, x: 0, y: 0, hp: utype(s, type).maxHp ?? 1 } as Unit;
   const you = { id: '__w2', owner: s.current, type: foe, x: 1, y: 0, hp: utype(s, foe).maxHp ?? 1 } as Unit;
@@ -169,28 +245,113 @@ function dpsOf(s: GameState, type: string, foe: string): number {
   return Math.max(0, one) * attacksPerTurn(s, me);
 }
 
-/** 相对战力：死之前能打出多少伤害（对这一个参照兵） */
+/*
+ * ── 相对战力（身价）的主项：**半平面集火模型**（阶段 6 B1，2026-11-29）──
+ *
+ * 这一段是三层共用的唯一一份"谁强"。它回答的是：
+ * **把这支兵摆在会战正面，它一次交火能吃掉对面多少血量份额、自己扛得住几轮。**
+ *
+ * ── 旧公式废在哪（阶段 6 §2.8 / §2.10.5）────────────────
+ *
+ * 旧的是 `每回合伤害 × (1.5 × 能活几回合 + 0.5 × 白打回合) × 集火份额`，有三处硬伤：
+ *   ① **伤害项没有分母**——"54 点打 100 血"和"54 点打 30 血"算一样；
+ *   ② `能活几回合` 乘 1.5，**白打回合除以 6 再乘 0.5**，射程的价值被压到几乎为零
+ *      （实测：5 代每个兵身价都比 4 代低，`eraLadder` 因此认为"升代没收益"）；
+ *   ③ 集火项只按"人数"打折，**没有位置**的概念——而位置才是集火的全部。
+ *
+ * ── 新公式（每一项都能回到引擎）──────────────────────────
+ *
+ * 计算步骤，按顺序：
+ *
+ *   ① **半平面**：把对手放在我正前方、紧贴我（同格算射程 0 的世界里先不纠结，
+ *      只看 `|dy| ≥ 1` 的那一侧）。半平面上一格 (dx, dy) 到它的曼哈顿距离是 `|dx| + |dy|`，
+ *      所以我**要走到哪一格才打得到它**，是距离 = 我的射程 的所有点——**一条斜线**。
+ *   ② **我能站几位**：那条斜线上有几个位置（= `slots`，阵型宽度封顶）。站满之后，
+ *      一轮打出的伤害 = `每回合伤害 × 位置数`；**站得下的位置数由射程自己决定**
+ *      （射程 1 → 3 位、射程 3 → 4 位、射程 4 → 5 位、射程 7 → 6 位，封顶 `FIT_W = 5~6`）。
+ *      这就是"射程为什么强"的**唯一理由**：不是白打，是**同时打得着的人多**。
+ *   ③ **它能站几位**：对称算一遍（它想打我，也要站在能打到我的那些格上）。
+ *   ④ **一轮下来**：`我打掉的血量份额 = 我的每回合伤害 × 我的位置数 ÷ 它的总血量`
+ *      （它的总血量 = 它一个兵的血，一次交火的对象是**一个兵**）。
+ *      反过来得到它打掉我多少。两边一比就是"谁更占便宜"。
+ *   ⑤ **能扛几轮**：`我的血 ÷ 它一轮的伤害`（含连发）。扛得越久，我这份输出越有可能落到第二、三个人身上。
+ *   ⑥ **白打回合**：两边都还在朝对方走的那几轮，射程宽的一方**不受反击**。
+ *      回合数 = 射程差 ÷ 被压制方的移动力（**移动力能把它补回来**，所以不能只看射程差）。
+ *   ⑦ 最后一乘：`（每回合伤害 ÷ 它一兵的血）×（位置数占比）×（能扛轮数 + 白打轮数）`，
+ *      取**它每一个兵的最小值**（对最难的对手能打成什么样）。
+ *
+ * 参考兵仍然是"这一代最贵/最厚/射程最远"三个，但**汇总方式改成"对着它这一代+
+ * 下一代全部兵取平均"**——这是跨代能比的前提：升一代的意义就是"打下下一代"。
+ */
+
+/** 一回合的总伤害：单发伤害（带护甲/破甲）× 一回合几发（连发） */
+function perTurnDamage(s: GameState, type: string, foe: string): number {
+  return Math.max(0, dpsOf(s, type, foe));
+}
+
+/**
+ * **半平面上的位置数**：对手贴在我正前方时，我要站到哪几格才够得着它。
+ *
+ * 对手在 (0, 0)，我在 `dy ≥ 1` 那一侧（也就是我朝它压过去的那一侧）。
+ * 从 (dx, dy) 打到它是曼哈顿距离 `|dx| + dy`，所以"射程 = r 的落点"就是
+ * `|dx| + dy = r` 的那一条斜线：`dy = 1` 时有 `2(r−1)+1` 个 `dx`，`dy = 2` 时有 `2(r−2)+1` 个……
+ * 全部加起来 = **r²**（和 `focusOf` 同一个数，但这里按"排"数，能封顶）。
+ *
+ * 阵型宽度 `FIT_W` 是"一次交火正面能摆几个"：`dy = 1` 那一排最多 `FIT_W` 个，
+ * 往后每退一排少两个（两翼被卡在侧面上）。所以射程 1 → 3 位、射程 3 → 4 位，
+ * **再远也不会超过 5 位**——这正是截图里那套算法的意思。
+ */
+function frontSlots(range: number): number {
+  let n = 0;
+  for (let dy = 1; dy <= range; dy++) {
+    const row = Math.min(FIT_W, 2 * (range - dy) + 1);
+    if (row <= 0) break;
+    n += row;
+  }
+  return Math.max(1, Math.min(range * range, n));
+}
+
+/**
+ * 白打回合：射程差 ÷ **被压制方**的移动力。
+ *
+ * 移动力 4 的人一格就能抹平 2 格射程差，所以这个数经常不到 1 轮——
+ * 它**必须**是"回合"，不是"格子"，否则近战兵快一点就白占便宜。
+ * 返回 0 表示"没有白打可打"（射程不占优，或者被压制方一步就到）。
+ */
+function standRounds(s: GameState, mine: string, foe: string): number {
+  const delta = (utype(s, mine).range ?? 1) - (utype(s, foe).range ?? 1);
+  if (delta <= 0) return 0;
+  return delta / Math.max(1, utype(s, foe).move ?? 2);
+}
+
+/**
+ * **相对战力**（B1）：一次交火里，我是一个兵位还是五个兵位。
+ *
+ * 公式（顺序就是计算顺序）：
+ *
+ *   dmg    = 我一回合打它的伤害（含连发/护甲/破甲/溅射）
+ *   slots  = 我能站到几个"够得着它"的位置（`frontSlots`，射程决定，封顶 5）
+ *   slotsF = 它能站到几个"够得着我"的位置（对称算）
+ *   shield = 我的血 ÷ 它一回合打我的伤害（含连发）—— 一个"它打我一轮"的份额
+ *   stand  = 我射程更远时白打的轮数（射程差 ÷ 它的移动力）；它更远时为 0（那是 **我吃亏**，
+ *            已经通过 shield 变小体现，不在这里重复扣一次）
+ *
+ *   power  = (dmg ÷ 它的血) × slots × (shield + W_STAND × stand) ÷ slotsF
+ *
+ * 最后除以 `slotsF`：它能同时打我的位置越多，我这份身价越不值——但**封底 1**，
+ * 免得一个没武器的参照兵（slotsF 可能算成 1）把分母搞乱。
+ */
 function combatPower(s: GameState, type: string, ref: string): number {
-  const mine = dpsOf(s, type, ref);
-  if (mine <= 0) return 0;
-  /* 能活几回合 = 要挨几发才死 ÷ 对面每回合几发（护甲只在每发伤害里出现一次） */
-  const perHit = previewAttack(
-    s,
-    { id: '__w3', owner: s.current, type: ref, x: 0, y: 0, hp: utype(s, ref).maxHp ?? 1 } as Unit,
-    { id: '__w4', owner: s.current, type, x: 1, y: 0, hp: utype(s, type).maxHp ?? 1 } as Unit,
-  ).toDefender;
-  const perTurn = Math.max(1, attacksPerTurn(s, { id: '__w5', owner: s.current, type: ref, x: 0, y: 0, hp: 1 } as Unit));
-  const tank = perHit <= 0 ? 99 : Math.ceil((utype(s, type).maxHp ?? 1) / perHit) / perTurn;
-  /* 白打几轮 = 射程差 ÷ 走过来的那个人的移动力（正负都算） */
-  const delta = (utype(s, type).range ?? 1) - (utype(s, ref).range ?? 1);
-  const stand =
-    delta > 0
-      ? delta / Math.max(1, utype(s, ref).move ?? 2)
-      : delta < 0
-        ? delta / Math.max(1, utype(s, type).move ?? 2)
-        : 0;
-  const focusShare = focusOf(utype(s, type).range ?? 1, FIT_N, FIT_W) / FIT_N;
-  return mine * (W_HP * tank + W_STAND * stand) * focusShare;
+  const dmg = perTurnDamage(s, type, ref);
+  if (dmg <= 0) return 0;
+  const foeHp = Math.max(1, utype(s, ref).maxHp ?? 1);
+  const myHp = Math.max(1, utype(s, type).maxHp ?? 1);
+  const foeDmg = perTurnDamage(s, ref, type);
+  const shield = foeDmg <= 0 ? 99 : myHp / foeDmg;
+  const slotMine = frontSlots(utype(s, type).range ?? 1);
+  const slotFoe = Math.max(1, frontSlots(utype(s, ref).range ?? 1));
+  const stand = standRounds(s, type, ref);
+  return (dmg / foeHp) * slotMine * (shield + W_STAND * stand) / slotFoe;
 }
 
 /**
