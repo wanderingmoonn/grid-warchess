@@ -228,6 +228,13 @@ export interface RunState {
   clock: number;
   /** 下一场战斗的加成（战后清零） */
   buffs: Buffs;
+  /**
+   * 最近发过的战利品兵种（最多 3 个）。
+   *
+   * 只为一件事：**别连着几场发同一只兵**。奖励的档位是"本池最强的一档里随机"，
+   * 一档只有两三只时仍可能连中；记住最近三个就能把这种重复压下去。
+   */
+  lastLoot: string[];
   /** 本层的 boss 已经打过 */
   bossDone: boolean;
   /**

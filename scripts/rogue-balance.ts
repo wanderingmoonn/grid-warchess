@@ -64,6 +64,9 @@ for (const w of worlds) {
     console.log(`\nL${layer} ${t.name}  packs=${t.packs.join(',')}`);
     poolStats('低代', t.pool);
     poolStats('高代', t.poolHigh);
+    if (t.utility.length > 0) {
+      console.log(`    功能兵（不进常规池，商店可买）：${t.utility.map((id) => unitName(id)).join('、')}`);
+    }
   }
 }
 

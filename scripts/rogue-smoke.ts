@@ -35,7 +35,8 @@ import {
   trialActive,
   STEPS_PER_LAYER,
 } from '../src/roguelike/run.ts';
-import { DECISIONS, DEFENSE_UNIT_DEFS, EVENTS, eventById, pickEnemyTypes, WORLDS } from '../src/roguelike/data.ts';
+import { DECISIONS, DEFENSE_UNIT_DEFS, EVENTS, eventById, pickEnemyTypes, unitName, WORLDS } from '../src/roguelike/data.ts';
+import { isUtilityUnit } from '../src/roguelike/packs.ts';
 import { attackableTargets, isEliminated, maxHpOf, sameTeam, utype } from '../src/core/rules.ts';
 import { realmAtkFor } from '../src/core/cultivation/stats.ts';
 import { baseTypeOf, buildBattle, outcomeOf, resultOf, spawnWave, step, survivorsOf } from '../src/roguelike/battle.ts';
@@ -94,6 +95,64 @@ console.log('\n[0] 扩展包接入（28 个包逐条定性）');
       check(t.pool.length > 0 && t.poolHigh.length > 0, `${world} L${layer} 低/高代兵池非空`, `${t.pool.length}/${t.poolHigh.length}`);
     }
   }
+}
+
+// ---------------------------------------------------------------- 0b. 功能性单位与战利品多样性
+console.log('\n[0b] 功能性单位不进常规池 / 战利品换着发');
+{
+  /*
+   * 2026-11-28 用户反馈两件事：
+   *   1. 时代军备 L3 把**扫雷兵**当本层兵发（敌人编成里也一排扫雷兵）；
+   *   2. L2 反复发**长管炮**——不是运气，是抽奖函数取了唯一极值。
+   */
+  check(isUtilityUnit('mine-sweeper'), '扫雷兵被判成功能性单位');
+  check(isUtilityUnit('combat-engineer'), '工兵被判成功能性单位');
+  check(isUtilityUnit('minelayer-truck'), '布雷车被判成功能性单位');
+  check(!isUtilityUnit('gp_lineinfantry'), '线列步兵是战列兵，不是工程兵');
+  check(!isUtilityUnit('sword-cultivator'), '修士不吃"战力低于中位数"这条判据（强度在境界上）');
+
+  const arms3 = themeFor('arms', 3, []);
+  check(!arms3.pool.includes('mine-sweeper') && !arms3.poolHigh.includes('mine-sweeper'), '军械库 L3 的常规池里没有扫雷兵');
+  check(arms3.utility.includes('mine-sweeper'), '扫雷兵退到「功能兵」池（商店还能买到）');
+  const arms2 = themeFor('arms', 2, []);
+  check(![...arms2.pool, ...arms2.poolHigh, ...arms2.prevPool].some((id) => isUtilityUnit(id)), '军械库 L2 三个常规池一个功能性单位都没有');
+
+  /*
+   * L3 入门兵：不能是工程兵，也不能是"原版最便宜的那个"。
+   * 军械库给伞兵、奇想给恶魔（`WORLD_STARTERS`），修真末法之世才退回原版。
+   */
+  const starterRun = startRun(501, 'frontier');
+  starterRun.world = 'arms';
+  starterRun.layer = 2;
+  const armsNotes = bossRewards(starterRun, makeRng(11));
+  check(armsNotes.some((n) => n.includes('伞兵')), '军械库 L2 末送的下一层兵是伞兵（不是扫雷兵）', armsNotes.join(' / '));
+
+  /*
+   * 战利品多样性：同一层连打 12 场，发出来的兵种至少 4 种。
+   * 上一版是"取唯一极值"，这个数字会是 1~2。
+   */
+  const lootRun = startRun(502, 'frontier');
+  lootRun.world = 'arms';
+  lootRun.layer = 2;
+  const drops = new Set<string>();
+  for (let i = 0; i < 12; i += 1) {
+    lootRun.clock = i % STEPS_PER_LAYER;
+    const first = rewardOptions(lootRun, 'battle', makeRng(900 + i * 17))[0];
+    drops.add((first?.title ?? '').replace(/ ×\d+$/, ''));
+  }
+  check(drops.size >= 4, '同一层 12 场战利品至少有 4 种兵', `${drops.size} 种：${[...drops].join('、')}`);
+  check(![...drops].some((n) => n === unitName('mine-sweeper')), '战利品从不发扫雷兵', [...drops].join('、'));
+  check(lootRun.lastLoot.length > 0 && lootRun.lastLoot.length <= 3, '记着最近 3 个战利品兵种', lootRun.lastLoot.join(','));
+
+  // 商店的「工程兵」位：多刷几次总能见到一个，且价格正常
+  let sawSpecialist = false;
+  for (let i = 0; i < 20 && !sawSpecialist; i += 1) {
+    const shopRun = startRun(600 + i, 'frontier');
+    shopRun.world = 'arms';
+    shopRun.layer = 3;
+    sawSpecialist = shopStock(shopRun, makeRng(i)).some((it) => it.sub.includes('功能兵'));
+  }
+  check(sawSpecialist, '商店会摆出「功能兵」（只能主动买，不进战利品）');
 }
 
 // ---------------------------------------------------------------- 1. 房间图
@@ -761,10 +820,27 @@ console.log('\n[11] 工事、英雄与按层价格（2026-11-25 修）');
   const enemyCities = twoState.cities.filter((c) => c.owner === 'B');
   const structs = twoState.units.filter((u) => u.owner === 'B' && twoState.unitTypes[u.type]?.category === 'building');
   const combat = twoState.units.filter((u) => u.owner === 'B' && twoState.unitTypes[u.type]?.category === 'combat');
+  /*
+   * 工事在城**正前方几格**（2026-11-28 改成推到半场），所以"属于这座城"看的是
+   * 横向近不近，不再是"贴着城"。
+   */
   const nearOf = (list: typeof structs, c: (typeof enemyCities)[number]): number =>
-    list.filter((u) => Math.abs(u.x - c.x) <= 3 && u.y <= c.y + 4).length;
+    list.filter((u) => Math.abs(u.x - c.x) <= 3 && u.y > c.y).length;
   check(structs.length >= 4, 'L3 层末至少四件工事', `${structs.length} 件`);
   check(enemyCities.every((c) => nearOf(structs, c) >= 1), '两座城都有工事', enemyCities.map((c) => nearOf(structs, c)).join('/'));
+  /*
+   * 工事要站到半路上，不能贴着城——贴城的话两支军队在中线打完，塔一次都没开火。
+   * 这里量两件事：塔离城 ≥3 格；墙比塔更靠前（先撞墙，再打塔）。
+   */
+  const towers = structs.filter((u) => !/wall|palisade|earthwork|formation/.test(u.type));
+  const walls = structs.filter((u) => /wall|palisade|earthwork|formation/.test(u.type));
+  const gap = towers.map((u) => u.y - Math.min(...enemyCities.map((c) => c.y)));
+  check(towers.length > 0 && gap.every((g) => g >= 3), '塔摆在城前 ≥3 格（不再贴着城）', gap.join('/'));
+  check(
+    walls.length === 0 || Math.max(...walls.map((u) => u.y)) > Math.min(...towers.map((u) => u.y)),
+    '墙比塔更靠前：攻方先撞墙', 
+    `墙${walls.map((u) => u.y).join(',')} 塔${towers.map((u) => u.y).join(',')}`,
+  );
   check(enemyCities.every((c) => nearOf(combat, c) >= 1), '两座城都有守军', enemyCities.map((c) => nearOf(combat, c)).join('/'));
 
   /*

@@ -27,7 +27,7 @@ import {
   setCultivationExp,
   totalHpBonusForRank,
 } from '../core/cultivation/progression.ts';
-import { CULTIVATORS, DEFENSE_UNIT_DEFS, growthOf } from './data.ts';
+import { ALL_UNITS, CULTIVATORS, DEFENSE_UNIT_DEFS, growthOf } from './data.ts';
 import { makeRng } from './rng.ts';
 
 const VARIANT = 'rg:';
@@ -224,9 +224,29 @@ function makeLevel(init: BattleInit): {
   /**
    * 摆工事：先按"设计好的位置"放，占住了再往外找。
    *
-   * 位置是相对城/阵地算的，所以两座塔一定在城的两侧、墙一定在正面——
+   * 位置是相对城/阵地算的，所以两座塔一定在城的两翼、墙一定在正面——
    * 玩家看到的是"门"，不是一堆随机摆的建筑。
+   *
+   * **塔和墙分开排队（2026-11-28 修）**：上一版所有工事共用一条 preferred
+   * 队列，于是 `[塔, 墙]` 里的墙拿到的是"第二座塔的位置"（右翼），
+   * 正面那排永远是空的——看起来像两座塔歪了一边。现在按 `obstacle` / `atk`
+   * 把工事分成"打的"和"堵的"两种，各排各的位。
    */
+  /**
+   * 工事离城多远（塔那一行）。**守军也用这一条**，两边才站成一条线。
+   *
+   * 口径：城到对面边缘的 45%，上限 8 格。14 格的图上，城在 y=0 时塔落在 y=6，
+   * 城在 y=10 时塔落在 y=5——两边都在中线附近，攻方走到哪里都得先处理工事。
+   */
+  const fortAhead = (originY: number, dir: 1 | -1): number =>
+    Math.max(3, Math.min(8, Math.round((dir > 0 ? h - 1 - originY : originY) * 0.45)));
+
+  const isWallType = (type: string): boolean => {
+    const def = ALL_UNITS[type];
+    // 墙 = `obstacle` 或打不了人；塔/炮台/bunker 都有 atk
+    return def ? def.obstacle === true || !(def.atk > 0) : /wall|palisade|earthwork|formation/.test(type);
+  };
+
   const placeStructures = (
     origin: Cell,
     defs: string[],
@@ -237,22 +257,53 @@ function makeLevel(init: BattleInit): {
      * 两种摆法：
      *   fort  —— 有城：塔在城的两翼、墙在正面（你要从正面拆进去）
      *   field —— 没城的精英：塔在正中，墙贴着塔，兵围着这一坨（一个据点）
+     *
+     * **距离是这次改的重点（2026-11-28）**：上一版把工事钉在离城 2~3 格。
+     * 但两支军队是在中线附近打的——15×15 的图，塔在 y=2，打到 y=7 就分胜负了，
+     * 塔一次都没开火，玩家看到的是"兵全死完，场上还剩一座塔"。
+     *
+     * 现在按**城到对面边缘的一半**取：塔站到半路上，墙比塔再往前一格。
+     * 攻方先撞墙，守军和塔在后面输出——这才叫"守一座城"。
+     * 上限定 8 格：再远就不是城的工事了，是野外堡垒。
      */
-    const preferred: Cell[] =
+    const ahead =
+      layout === 'fort' ? fortAhead(origin.y, dir) : Math.max(3, Math.min(7, Math.round(h * 0.28)));
+    const slots =
       layout === 'fort'
-        ? [
-            // 两翼贴着城（城占 x..x+1），中间留一道门：塔封两侧，人守门
-            { x: origin.x - 1, y: origin.y + 2 * dir },
-            { x: origin.x + 2, y: origin.y + 2 * dir },
-            { x: origin.x, y: origin.y + 3 * dir },
-            { x: origin.x + 1, y: origin.y + 3 * dir },
-          ]
-        : [
-            { x: origin.x, y: 2 },
-            { x: origin.x - 2, y: 2 },
-            { x: origin.x + 2, y: 2 },
-            { x: origin.x, y: 3 },
-          ];
+        ? {
+            /*
+             * 塔在**城正前方**，墙比它再往前一格——也就是"塔在墙后面"。
+             *
+             * 一座城通常只分到 1 塔 1 墙（`splitDefense` 按城轮流分），
+             * 所以第一个塔位必须是中列：放在左翼的话，右翼永远空着，
+             * 看起来像"摆歪了"。多出来的塔再补两翼。
+             */
+            tower: [
+              { x: origin.x, y: origin.y + ahead * dir },
+              { x: origin.x - 1, y: origin.y + ahead * dir },
+              { x: origin.x + 2, y: origin.y + ahead * dir },
+            ],
+            // 正面那排：攻方先撞这里
+            wall: [
+              { x: origin.x, y: origin.y + (ahead + 1) * dir },
+              { x: origin.x + 1, y: origin.y + (ahead + 1) * dir },
+            ],
+          }
+        : {
+            // 据点：塔摆在守军中间，兵围着它站
+            tower: [
+              { x: origin.x, y: ahead },
+              { x: origin.x - 2, y: ahead },
+              { x: origin.x + 2, y: ahead },
+            ],
+            wall: [
+              { x: origin.x - 1, y: ahead },
+              { x: origin.x + 1, y: ahead },
+              { x: origin.x, y: ahead + 1 },
+            ],
+          };
+    const queue = { tower: [...slots.tower], wall: [...slots.wall] };
+
     const out: Array<{ type: string; x: number; y: number }> = [];
     const free = (c: Cell): boolean =>
       c.x >= 0 && c.y >= 0 && c.x < w && c.y < h && !blocked.has(`${c.x},${c.y}`);
@@ -266,14 +317,20 @@ function makeLevel(init: BattleInit): {
         }
       }
     }
-    let cursor = 0;
     for (const type of defs) {
+      const own = queue[isWallType(type) ? 'wall' : 'tower'];
       let cell: Cell | undefined;
-      while (cursor < preferred.length && !cell) {
-        const c = preferred[cursor++];
+      while (own.length > 0 && !cell) {
+        const c = own.shift();
         if (c && free(c)) cell = c;
       }
-      cell = cell ?? fallback.shift();
+      if (!cell) {
+        // 自己的位子用完了（工事比设计位多）→ 退到最近的空格
+        while (fallback.length > 0 && !cell) {
+          const c = fallback.shift() as Cell;
+          if (free(c)) cell = c;
+        }
+      }
       if (!cell) break;
       blocked.add(`${cell.x},${cell.y}`);
       out.push({ type, x: cell.x, y: cell.y });
@@ -341,10 +398,21 @@ function makeLevel(init: BattleInit): {
         };
       })()
     : null;
+  /*
+   * 守军的站位：**贴着工事那条线**，不是缩在城墙下。
+   *
+   * 上一版是 `c.y + 3`：工事在半场（塔在 y≈6），守军却站在 y=3，
+   * 于是塔在前面孤零零挨打，兵在后面看着——用户看到的"塔没用"有一半是这个。
+   * 现在锚点跟着 `fortAhead` 走，塔在 6 就站 5：墙（再前一格）→ 塔 → 守军，
+   * 三层一条线，攻方要一层一层拆。
+   */
   const enemyAnchors: Cell[] = allyCity
     ? [{ x: Math.floor(w / 2), y: 1 }]
     : citiesB.length > 0
-      ? citiesB.map((c) => ({ x: c.x + 1, y: c.y + 3 }))
+      ? citiesB.map((c) => ({
+          x: c.x + 1,
+          y: Math.max(1, Math.min(h - 2, c.y + fortAhead(c.y, 1) - 1)),
+        }))
       : [{ x: Math.floor(w / 2), y: init.kind === 'special' ? 1 : 4 }];
 
   const playerFlat = flatten([...init.playerArmy, ...init.tempUnits]);
@@ -626,12 +694,21 @@ export function buildBattle(init: BattleInit): GameState {
    * 只放战斗兵的话，`deploy` 里的塔查不到兵种，会被引擎当成"不存在的兵"跳过——
    * 场上就只剩兵，塔和墙凭空消失。所以工事必须一起登记进本局兵种表。
    */
-  const defenseIds = [...init.enemyDefense, ...init.playerDefense].map((e) => e.type);
+  /*
+   * **友军的工事也要算进来**（2026-11-28 修）。
+   *
+   * 守城战是"城在 B 手里"，塔和墙都挂在 `allyDefense` 上。上一版只收
+   * `enemyDefense` + `playerDefense`，于是 B 席那座塔查不到兵种、当场消失，
+   * 玩家看到的是"友军的城光秃秃的，只剩一道墙"。
+   */
+  const defenseIds = [...init.enemyDefense, ...init.playerDefense, ...init.allyDefense].map((e) => e.type);
   const allUnits = [
     ...Object.values(UNIT_TYPES)
       .filter((d) => d.category === 'combat' && d.domain !== 'water')
       .map((d) => d.id),
-    ...new Set(defenseIds.filter((id) => UNIT_TYPES[id])),
+    // 不再按 `UNIT_TYPES` 过滤：四支史的外壳（gp_bastion 等）是扩展兵种，
+    // 但它们的定义由 `LevelDef.units`（`DEFENSE_UNIT_DEFS`）带进来
+    ...new Set(defenseIds),
   ];
 
   const s = createMatch(

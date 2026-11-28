@@ -29,7 +29,7 @@ import {
   unitName,
 } from './data.ts';
 import type { DecisionOption, LayerTheme, WorldId } from './data.ts';
-import { CORE_PACK, PACK_PLANS, mergeBattlePacks, normalizeExtraPacks, poolOf, storyPacksFor } from './packs.ts';
+import { CORE_PACK, PACK_PLANS, isUtilityUnit, layerPools, mergeBattlePacks, normalizeExtraPacks, storyPacksFor } from './packs.ts';
 import { expForRank } from '../core/cultivation/progression.ts';
 import { expansionById } from '../core/expansions.ts';
 import { unitPower } from '../core/unit-value.ts';
@@ -215,8 +215,7 @@ export function themeFor(world: WorldId, layer: LayerId, extraPacks: readonly st
     return {
       ...base,
       packs,
-      pool: poolOf(packs, 2, 'low'),
-      poolHigh: poolOf(packs, 2, 'high'),
+      ...layerPools(packs, 2, base.prevPacks),
       expansions: packs.filter((p) => p !== CORE_PACK),
       subtitle: base.subtitle,
     };
@@ -228,9 +227,7 @@ export function themeFor(world: WorldId, layer: LayerId, extraPacks: readonly st
     return {
       ...base,
       packs,
-      pool: poolOf(packs, layer, 'low'),
-      poolHigh: poolOf(packs, layer, 'high'),
-      prevPool: base.prevPacks.length > 0 ? poolOf(base.prevPacks, layer, 'prev') : [],
+      ...layerPools(packs, layer, base.prevPacks),
       expansions: packs.filter((p) => p !== CORE_PACK),
     };
   }
@@ -250,9 +247,7 @@ export function themeFor(world: WorldId, layer: LayerId, extraPacks: readonly st
     subtitle: def.l3Subtitle ?? l3.subtitle,
     packs,
     prevPacks,
-    pool: poolOf(packs, 3, 'low'),
-    poolHigh: poolOf(packs, 3, 'high'),
-    prevPool: poolOf(prevPacks, 3, 'prev'),
+    ...layerPools(packs, 3, prevPacks),
     expansions: packs.filter((p) => p !== CORE_PACK),
   };
 }
@@ -325,6 +320,39 @@ function byPower(pool: readonly string[]): string[] {
   return [...pool].filter((id) => !isHero(id)).sort((a, b) => powerOf(a) - powerOf(b));
 }
 
+/**
+ * 从池子里挑一个"够强"的兵：**在最强的那一档里随机**（战力 ≥ 最强 × `ratio`）。
+ *
+ * 这一条是 2026-11-28 用户反馈的直接结果：「L2 老是发长管炮」。
+ * 上一版 `rollLayerUnit` 两个分支都是**取唯一极值**——低代取最贵的那个、
+ * 高代取最便宜的那个，于是同一层的每一场战斗都发同一只兵，跟运气无关。
+ * 现在改成"在最强的一档里摇"，强度不掉，但一场一个样。
+ *
+ * 三条细节，都是实测调出来的：
+ *   · **`ratio` 0.62 而不是 0.78**：时段军械库的低代池里，0.78 只圈到
+ *     「长管炮 / 攻城加农炮 / 胸甲骑兵」三只，两只是炮——还是"场场发炮"；
+ *   · **至少留 4 个候选**：有些池子的顶级兵挤在一起（军械库高代全是列车炮 /
+ *     榴弹炮），只按比例卡就剩两只，抽起来照样重复；
+ *   · **`avoid` 是降权不是剔除**：一档只有 4 只时，硬剔三次就把选择退化成一只。
+ *     权重 0.25 的意思是"刚发过的还能再发，但得排到后面"。
+ */
+function pickTopBand(pool: readonly string[], rng: Rng, avoid: readonly string[] = [], ratio = 0.62): string {
+  const sorted = byPower(pool);
+  if (sorted.length === 0) return '';
+  const top = powerOf(sorted[sorted.length - 1] as string);
+  const band = sorted.filter((id) => powerOf(id) >= top * ratio);
+  const need = Math.min(sorted.length, 4);
+  const final = band.length >= need ? band : sorted.slice(sorted.length - need);
+  const weights = final.map((id) => (avoid.includes(id) ? 0.25 : 1));
+  const total = weights.reduce((a, b) => a + b, 0);
+  let r = rng.next() * total;
+  for (let i = 0; i < final.length; i += 1) {
+    r -= weights[i] as number;
+    if (r <= 0) return final[i] as string;
+  }
+  return final[final.length - 1] as string;
+}
+
 function cheapestOf(theme: LayerTheme): string {
   return byPrice(theme.pool)[0] as string;
 }
@@ -353,16 +381,21 @@ function highOf(theme: LayerTheme): string {
  * 军备线给重型坦克/自行火炮，而不是原版的中型坦克。基础层没有剧情包，
  * 自然退回 `highOf()`。
  */
-function storyHighOf(theme: LayerTheme, world: WorldId): string {
+function storyHighOf(
+  theme: LayerTheme,
+  world: WorldId,
+  rng: Rng,
+  avoid: readonly string[] = [],
+): string {
   const story = new Set(storyPacksFor(world));
   if (story.size > 0) {
     const own = theme.poolHigh.filter(
       (id) => !isHero(id) && packsForUnit(id).some((p) => story.has(p)),
     );
-    const sorted = byPower(own);
-    if (sorted.length > 0) return sorted[sorted.length - 1] as string;
+    const picked = pickTopBand(own, rng, avoid);
+    if (picked) return picked;
   }
-  return highOf(theme);
+  return pickTopBand(theme.poolHigh, rng, avoid) || highOf(theme);
 }
 
 /**
@@ -577,6 +610,7 @@ export function startRun(seed: number, strategyId: string, packs: readonly strin
     plan: planLayer(1, rng, themeFor('base', 1, chosen), { storyEventId: story?.id, trial }),
     clock: 0,
     buffs: emptyBuffs(),
+    lastLoot: [],
     bossDone: false,
     // 修为与伤都不跨层：修为留着（跨战斗），伤在换层时回满
     cultivation: {},
@@ -1486,16 +1520,24 @@ export function finishBattle(run: RunState, result: BattleResult): string[] {
 /**
  * 按时代钟抽一个"本层兵"当奖励。
  *
- * 钟越靠后越可能给高代兵（p = 钟/10），但两边不能一边倒：
- * **给低代时挑该池里最贵的，给高代时挑该池里最便宜的**。
- * 这样钟走到一半的时候，抽到 e1 的斥候和抽到 e2 的长枪兵，实际战力是接近的，
- * 玩家不会觉得"抽到低代就亏了"。
+ * 钟越靠后越可能给高代兵（p = 钟/10）。两支都取**本池最强的一档**再随机
+ * （`pickTopBand`）：低代取低代池里最强的那几只、高代取高代池里最强的那几只，
+ * 中间钟点两边战力接近，玩家不会觉得"抽到低代就亏了"。
+ *
+ * 上一版是"低代取唯一最贵、高代取唯一最便宜"，等于每场都发同一只兵——
+ * 2026-11-28 用户反馈的「L2 老是长管炮」就是它。
  */
-export function rollLayerUnit(theme: LayerTheme, clock: number, rng: Rng): string {
+export function rollLayerUnit(
+  theme: LayerTheme,
+  clock: number,
+  rng: Rng,
+  avoid: readonly string[] = [],
+): string {
   const p = Math.max(0, Math.min(1, clock / STEPS_PER_LAYER));
-  if (rng.next() < p) return byPower(theme.poolHigh)[0] as string;
-  const low = byPower(theme.pool);
-  return low[low.length - 1] as string;
+  const high = pickTopBand(theme.poolHigh, rng, avoid);
+  const low = pickTopBand(theme.pool, rng, avoid);
+  if (rng.next() < p && high) return high;
+  return low || high;
 }
 
 /**
@@ -1513,8 +1555,10 @@ export function rollLayerUnit(theme: LayerTheme, clock: number, rng: Rng): strin
 export function rewardOptions(run: RunState, kind: RoomKind, rng: Rng): RewardOption[] {
   const theme = themeOf(run);
   const owned = new Set(run.relics);
-  const unit = rollLayerUnit(theme, run.clock, rng);
+  const unit = rollLayerUnit(theme, run.clock, rng, run.lastLoot ?? []);
   const unitCost = costOf(unit);
+  // 记下最近发过的，下一场别重复同一个（只留 3 个，够避开"连开三个一样的"）
+  run.lastLoot = [...(run.lastLoot ?? []), unit].slice(-3);
 
   if (kind === 'elite') {
     const relic = RELICS.filter((r) => !owned.has(r.id))[0];
@@ -1579,7 +1623,7 @@ export function bossRewards(run: RunState, rng: Rng): string[] {
     notes.push('藏品已集齐，折成 60 金');
   }
 
-  const high = storyHighOf(theme, run.world);
+  const high = storyHighOf(theme, run.world, rng, run.lastLoot ?? []);
   addUnits(run.army, high, 1);
   notes.push(`${unitName(high)} ×1`);
   run.gold += costOf(high);
@@ -1699,6 +1743,16 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
     .shuffle([...theme.pool, ...theme.poolHigh])
     .filter((id) => heroOk || !isHero(id))
     .slice(0, 3);
+  /*
+   * **功能兵位**：功能性单位（扫雷/布雷/工兵/侦察/旌旗）不进常规池，但它们该买得到。
+   *
+   * 一半的店会摆一个，占掉三件兵里的一件。理由：这些东西"用得上但不是主力"，
+   * 放在战利品里会污染奖励档位、放进敌人编成会被拿去填线（2026-11-28 用户
+   * 看到的就是"敌方一排扫雷兵"），但玩家偶尔确实需要一个能拆雷、能布雷的人。
+   * 商店是"你主动去买"的地方，正好。
+   */
+  const specialist = theme.utility.length > 0 && rng.next() < 0.5 ? rng.pick(theme.utility) : null;
+  if (specialist) units[units.length - 1] = specialist;
   const owned = new Set(run.relics);
   const relicPool = rng.shuffle(RELICS.filter((r) => !owned.has(r.id)));
   const relics = relicPool.slice(0, 2);
@@ -1707,7 +1761,11 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
     id: `buy-${id}`,
     group: 'unit',
     title: unitName(id),
-    sub: isHero(id) ? `英雄 · 造价 ${costOf(id)} ＋ 解锁 ${heroUnlockOf(id)}` : `${costOf(id)} 造价的兵`,
+    sub: isHero(id)
+      ? `英雄 · 造价 ${costOf(id)} ＋ 解锁 ${heroUnlockOf(id)}`
+      : isUtilityUnit(id)
+        ? '功能兵 · 战力不高，但能做别人做不了的事'
+        : `${costOf(id)} 造价的兵`,
     price: price(valueOf(id)),
     effect: { add: { type: id, count: 1 } },
   }));
@@ -1744,7 +1802,7 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
 export function restOptions(run: RunState, rng: Rng): RewardOption[] {
   const theme = themeOf(run);
   const low = cheapestOf(theme);
-  const high = storyHighOf(theme, run.world);
+  const high = storyHighOf(theme, run.world, rng, run.lastLoot ?? []);
   const round10 = (n: number): number => Math.round(n / 10) * 10;
   const wage = scaleGold(90, run);
   const recruitCost = round10(valueOf(high) * 0.9);

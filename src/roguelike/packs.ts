@@ -23,6 +23,9 @@
  */
 import { UNIT_TYPES } from '../core/config.ts';
 import { EXPANSIONS, enabledExpansionIds, expansionById } from '../core/expansions.ts';
+import { abilityById } from '../core/ability-registry.ts';
+import { unitPower } from '../core/unit-value.ts';
+import { CULTIVATOR_IDS } from '../core/cultivation/identity.ts';
 import type { UnitTypeDef } from '../core/types.ts';
 import type { LayerId } from './types.ts';
 import type { WorldId } from './data.ts';
@@ -372,14 +375,118 @@ function catalogCost(id: string): number {
   return cost;
 }
 
+/* ------------------------------------------------------------------ 功能性单位 */
+
+/**
+ * 同代兵种的**战力中位数**（跨全部扩展统计，与这一局开了哪些包无关）。
+ *
+ * 为什么要用"全量"而不是"本层池"：一个兵是工程兵还是战列兵，是这只兵自己的
+ * 属性，不该因为玩家这一局没勾某个包就变。用全量算，判据才稳定、可复现。
+ */
+const ERA_POWER_MEDIAN: Record<number, number> = (() => {
+  const byEra: Record<number, number[]> = {};
+  const all: UnitTypeDef[] = [...Object.values(UNIT_TYPES)];
+  for (const e of EXPANSIONS) for (const u of e.units ?? []) all.push(u);
+  for (const u of all) {
+    if (u.category !== 'combat') continue;
+    if (u.domain === 'water' || u.summonedOnly || u.legacy) continue;
+    if (!(u.cost > 0)) continue;
+    (byEra[u.era ?? 1] ??= []).push(unitPower(u));
+  }
+  const out: Record<number, number> = {};
+  for (const [era, list] of Object.entries(byEra)) {
+    const sorted = list.sort((a, b) => a - b);
+    out[Number(era)] = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  }
+  return out;
+})();
+
+/**
+ * **功能性单位**（工程 / 侦察 / 运输）：能上场，但不是"站一条线"的兵。
+ *
+ * 判据两条，都从本体数据现算，**不写名单**：
+ *   1. 战力不到同代中位数的 30% → 它本来就不是拿来打的
+ *      （侦察机 0.65→不判，侦察气球 0.09→判，航天员 0.03→判，运输机 0.18→判）；
+ *   2. 挂 `support` 组的能力，且战力不到中位数的 60% → 工程兵
+ *      （扫雷兵 0.25、工兵 0.35、布雷车 0.22 判；牧师 0.89、巫医 0.90、
+ *      土元素 0.89、符文守卫 0.75 不判——它们是能打的支援兵）。
+ *
+ * 为什么修真与英雄除外：修士的基础数值故意压得很低，强度靠境界（肉鸽会灌修为），
+ * 用基础战力判会把剑修当成工程兵；英雄另有"一队一个"的名额规则，走别的路。
+ *
+ * 2026-11-28 用户反馈：时代军备 L3 把**扫雷兵**当本层兵发，敌人编成里也一堆扫雷兵。
+ * 根因是它便宜（110）——`pickEnemyTypes` 先买贵的、剩下的钱只能买最便宜的，
+ * 于是"工程兵"成了填线部队。功能性单位不该出现在常规池里，它们应该在商店
+ * 作为「工程兵」单卖，或者由事件发。
+ */
+const UTILITY_MEMO = new Map<string, boolean>();
+export function isUtilityUnit(id: string): boolean {
+  const hit = UTILITY_MEMO.get(id);
+  if (hit !== undefined) return hit;
+  const def = UNIT_TYPES[id] ?? EXPANSIONS.flatMap((e) => e.units ?? []).find((u) => u.id === id);
+  if (!def || def.category !== 'combat' || CULTIVATOR_IDS.has(id) || def.hero) {
+    UTILITY_MEMO.set(id, false);
+    return false;
+  }
+  const median = ERA_POWER_MEDIAN[def.era ?? 1] ?? 0;
+  if (!(median > 0)) {
+    UTILITY_MEMO.set(id, false);
+    return false;
+  }
+  const ratio = unitPower(def) / median;
+  const support = (def.abilities ?? []).some((a) => abilityById(a)?.group === 'support');
+  const utility = ratio < 0.3 || (support && ratio < 0.6);
+  UTILITY_MEMO.set(id, utility);
+  return utility;
+}
+
+/** 一层的池子：常规兵 + 功能性单位（后者不进常规池） */
+export interface LayerPools {
+  /** 本层低代（开场主力） */
+  pool: string[];
+  /** 时代钟靠后 / 层末（高代） */
+  poolHigh: string[];
+  /** 上一代：开局两关混进来一些（L1 为空） */
+  prevPool: string[];
+  /** 这一层能出现的功能性单位（商店的「工程兵」位、事件） */
+  utility: string[];
+}
+
+/**
+ * 一层的四个池子。**所有地方都该走它**，别再单独调 `poolOf`。
+ *
+ * 分成两支是这次的核心：`pool` 只留"站得住的兵"，`utility` 单独拿出来。
+ * 拆开之后：战利品不会发扫雷兵、敌人编成不会拿扫雷兵填线、L3 入门兵不会是
+ * 一辆布雷车；而玩家想买工程兵，商店里仍然买得到。
+ */
+export function layerPools(
+  packs: readonly string[],
+  layer: LayerId,
+  prevPacks: readonly string[] = [],
+): LayerPools {
+  const rawPool = poolOf(packs, layer, 'low');
+  const rawHigh = poolOf(packs, layer, 'high');
+  const rawPrev = prevPacks.length > 0 ? poolOf(prevPacks, layer, 'prev') : [];
+  const line = (ids: readonly string[]): string[] => {
+    const kept = ids.filter((id) => !isUtilityUnit(id));
+    // 整层都是工程兵（理论上不会，但别让空池把战斗建崩）→ 原样退回
+    return kept.length > 0 ? kept : [...ids];
+  };
+  const utility = [...new Set([...rawPool, ...rawHigh, ...rawPrev].filter((id) => isUtilityUnit(id)))];
+  return {
+    pool: line(rawPool),
+    poolHigh: line(rawHigh),
+    prevPool: line(rawPrev),
+    utility: utility.sort((a, b) => catalogCost(a) - catalogCost(b)),
+  };
+}
+
 /** 某支史的剧情兵种包 */
 export function storyPacksFor(world: WorldId): string[] {
   return Object.entries(PACK_PLANS)
     .filter(([, p]) => p.kind === 'story' && p.world === world)
     .map(([id]) => id);
-}
-
-/**
+}/**
  * 某个兵种"上场需要开哪些包"。
  *
  * 比上一版多走两步：
