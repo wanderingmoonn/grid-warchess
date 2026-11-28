@@ -12,6 +12,7 @@ import { AI_MAX_STEPS, aiActionKey, aiNextAction } from '../src/core/ai.ts';
 import { DEFAULT_BUDGET } from '../src/core/ai-meta.ts';
 import {
   afterRoom,
+  applyDecision,
   applyEffect,
   unlockPack,
   armyCount,
@@ -463,6 +464,17 @@ console.log('\n[7] 第二层的四种世界（正史 / 军备 / 奇想 / 修真�
 
   // 第三层的溢出与末法之世
   check(themeFor('fantasy', 3).pool.includes('archmage'), '奇想的 e5 兵溢到第三层');
+  /*
+   * L3 奇想不再出 e6 英雄（邪龙王/圣剑勇者）：它们是 L4 规格，
+   * 而奇想没有修真那种己方成长，玩家在 L3 撞上必死。
+   */
+  check(!themeFor('fantasy', 3).poolHigh.includes('evil-dragon-king'), 'L3 奇想高代池不再有邪龙王');
+  check(!themeFor('fantasy', 3).pool.includes('sword-saint'), 'L3 奇想低代池不再有圣剑勇者');
+  const fStarter = startRun(35, 'frontier');
+  fStarter.world = 'fantasy';
+  fStarter.layer = 2;
+  const fNotes = bossRewards(fStarter, makeRng(5));
+  check(fNotes.some((n) => n.includes('恶魔')), '奇想 L2 末送的下一层兵是奇想自己的兵（恶魔）', fNotes.join(' / '));
   check(themeFor('cultivation', 3).subtitle.includes('末法'), '修真没有 e5 兵，第三层是「末法之世」');
 }
 
@@ -686,6 +698,34 @@ console.log('\n[11] 工事、英雄与按层价格（2026-11-25 修）');
   const g3 = p3.gold;
   applyEffect(p3, { gold: -30 }, makeRng(1), { scaleGold: true });
   check(p3.gold === Math.max(0, g3 - 270), '事件扣钱走的是换算后的数', `${g3}→${p3.gold}`);
+  /*
+   * 藏品价格不随层涨：L3 一件 200 的藏品也不该变成 800+。
+   * 玩家带着上一层的钱进下一层，藏品如果按兵价水位乘 9，商店的藏品栏就废了。
+   */
+  const relicL3 = shopStock(p3, makeRng(77)).filter((it) => it.group === 'relic');
+  check(relicL3.length > 0 && relicL3.every((it) => it.price < 420), 'L3 藏品价格不按层翻倍', relicL3.map((it) => `${it.title}:${it.price}`).join(','));
+
+  /*
+   * 「下一战 +攻/+甲/+血」按层放大：L1 原值、L2 ×2、L3 ×4。
+   * L3 还加 +1 甲等于没有，这是用户实际反馈。
+   */
+  const buff1 = startRun(26, 'frontier');
+  const buff3 = startRun(27, 'frontier');
+  buff3.layer = 3;
+  for (const r of [buff1, buff3]) applyEffect(r, { nextAtk: 2, nextArmor: 1, nextHp: 6 }, makeRng(1));
+  check(buff1.buffs.atk === 2 && buff1.buffs.armor === 1 && buff1.buffs.hp === 6, 'L1 的下一战加成保持原值', `${buff1.buffs.atk}/${buff1.buffs.armor}/${buff1.buffs.hp}`);
+  check(buff3.buffs.atk === 8 && buff3.buffs.armor === 4 && buff3.buffs.hp === 24, 'L3 的下一战加成放大到 ×4', `${buff3.buffs.atk}/${buff3.buffs.armor}/${buff3.buffs.hp}`);
+
+  // 临战决议也走同一把尺子（攻/甲/血放大，移动不放大）
+  const dec1 = startRun(28, 'frontier');
+  const dec3 = startRun(29, 'frontier');
+  dec3.layer = 3;
+  for (const r of [dec1, dec3]) applyDecision(r, { id: 't', label: 't', hint: '', atk: 3, armor: -1, hp: 10, move: -1 });
+  check(dec1.buffs.atk === 3 && dec3.buffs.atk === 12, '决议攻击按层放大（3 → 12）', `${dec1.buffs.atk}/${dec3.buffs.atk}`);
+  check(dec1.buffs.armor === -1 && dec3.buffs.armor === -4, '决议护甲惩罚也按层放大', `${dec1.buffs.armor}/${dec3.buffs.armor}`);
+  check(dec1.buffs.hp === 10 && dec3.buffs.hp === 40, '决议生命按层放大（10 → 40）', `${dec1.buffs.hp}/${dec3.buffs.hp}`);
+  check(dec1.buffs.move === -1 && dec3.buffs.move === -1, '移动不参与放大（它是节奏收益）', `${dec1.buffs.move}/${dec3.buffs.move}`);
+
 
   /*
    * 四种世界 × 三层：守城战的工事都必须是"真墙 / 真塔"。

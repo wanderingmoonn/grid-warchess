@@ -205,6 +205,18 @@ export interface WorldDef {
   l3Subtitle?: string;
 }
 
+/**
+ * 进入某一层时送的"本层入门兵"（设计指定，优先于按包现算）。
+ *
+ * 只写需要指定的：奇想 L3 给恶魔（而不是原版最便宜的重机枪组），
+ * 军备 L3 给伞兵（而不是按造价排出来的布雷车）。没写的层走
+ * `run.ts` 的 `starterOf()`：先在本世界自己的包里找最便宜的，再退回原版。
+ */
+export const WORLD_STARTERS: Partial<Record<WorldId, Partial<Record<LayerId, string>>>> = {
+  fantasy: { 3: 'demon' },
+  arms: { 3: 'mod_paratrooper' },
+};
+
 /** 第二层的地图尺寸：四个世界通用 */
 const L2_SIZE = [10, 12, 12, 14] as const;
 
@@ -304,7 +316,13 @@ export const WORLDS: Record<WorldId, WorldDef> = {
       ],
     ),
     l3Packs: ['fantasy'],
-    power: 1.8,
+    /*
+     * 奇想没有修真那种「己方境界成长」，所以敌方预算系数从 1.8 调到 1.6。
+     * 这不是拍脑袋：奇想的兵贵在能力和飞行，平均造价高于原版；同样系数下
+     * 它凑出的编成比原版更硬，而玩家侧没有对应的成长曲线。配合 L3 去掉
+     * e6 英雄（见 PACK_PLANS.fantasy.windows），两条一起收。
+     */
+    power: 1.6,
   },
   cultivation: {
     id: 'cultivation',

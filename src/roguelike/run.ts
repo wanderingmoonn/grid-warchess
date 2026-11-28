@@ -13,6 +13,7 @@ import {
   LAYERS,
   WORLD_DEFENSE,
   WORLDS,
+  WORLD_STARTERS,
   PLACE_NAMES,
   RELICS,
   REST_OPTIONS,
@@ -28,9 +29,10 @@ import {
   unitName,
 } from './data.ts';
 import type { DecisionOption, LayerTheme, WorldId } from './data.ts';
-import { CORE_PACK, PACK_PLANS, mergeBattlePacks, normalizeExtraPacks, poolOf } from './packs.ts';
+import { CORE_PACK, PACK_PLANS, mergeBattlePacks, normalizeExtraPacks, poolOf, storyPacksFor } from './packs.ts';
 import { expForRank } from '../core/cultivation/progression.ts';
 import { expansionById } from '../core/expansions.ts';
+import { unitPower } from '../core/unit-value.ts';
 import { makeRng } from './rng.ts';
 import type { Rng } from './rng.ts';
 import type {
@@ -117,6 +119,24 @@ export const PRICE_SCALE: Record<LayerId, number> = { 1: 1, 2: 4, 3: 9 };
 
 export function priceScale(run: RunState): number {
   return PRICE_SCALE[run.layer] ?? 1;
+}
+
+/**
+ * 「下一战 +攻 / +甲 / +血」这类**扁平加成的层系数**。
+ *
+ * 兵的三项主数值大致按 1 : 2 : 4 涨（L1 中位攻 14 / L2 30 / L3 55，
+ * 血 30 / 60 / 120，甲 2 / 4 / 8），所以 +2 攻在 L1 是 14%、
+ * 在 L3 只有 3.6%；+1 甲在 L3 更是等于没有。事件/商店/决议如果还写死
+ * 第一层的数值，越往后越像安慰奖。这里按 1 / 2 / 4 放大，让它在**同一层里**
+ * 的相对价值大致不变。移动不在此列：+1 移是节奏收益，不随时代缩水。
+ */
+export const BUFF_SCALE: Record<LayerId, number> = { 1: 1, 2: 2, 3: 4 };
+
+/** 把一个"第一层的加成"换算到这一层；0 仍是 0，负值保留方向 */
+export function buffValue(base: number, layer: LayerId): number {
+  if (!base) return 0;
+  const scaled = Math.round(Math.abs(base) * (BUFF_SCALE[layer] ?? 1));
+  return base < 0 ? -Math.max(1, scaled) : Math.max(1, scaled);
 }
 
 /** 把"第一层的钱"换算成这一层的钱（取整到 10，避免出现 137 这种数） */
@@ -288,18 +308,84 @@ function byPrice(pool: readonly string[]): string[] {
   return [...pool].filter((id) => !isHero(id)).sort((a, b) => costOf(a) - costOf(b));
 }
 
+/**
+ * 兵种"战力"（本体 `unit-value.ts` 的同一把尺子）。
+ *
+ * 为什么奖励档位不按造价排：造价是人填的，本体调整一次数值，造价未必同步；
+ * 如果还按造价选"本层最强"，被削过的兵会继续被当成高级奖励发。
+ * 战力是从当前攻/甲/血/射程/移动/能力现算的，DLC 一改，这里立刻跟着变。
+ */
+function powerOf(id: string): number {
+  const def = CATALOG[id];
+  return def ? unitPower(def) : 0;
+}
+
+/** 按战力排序后的池子（不含英雄） */
+function byPower(pool: readonly string[]): string[] {
+  return [...pool].filter((id) => !isHero(id)).sort((a, b) => powerOf(a) - powerOf(b));
+}
+
 function cheapestOf(theme: LayerTheme): string {
   return byPrice(theme.pool)[0] as string;
 }
 
 function midOf(theme: LayerTheme): string {
-  const sorted = byPrice(theme.pool);
+  const sorted = byPower(theme.pool);
   return sorted[Math.floor(sorted.length / 2)] as string;
 }
 
 function highOf(theme: LayerTheme): string {
-  const sorted = byPrice([...theme.pool, ...theme.poolHigh]);
-  return sorted[sorted.length - 1] as string;
+  /*
+   * 先只在**高代池**里挑战力最高的，别拿低代池里一个战力高的兵冒充"本层高级兵"。
+   * 战力与时代不是一回事：一个 e3 的皇家骑兵可能比 e4 的九头蛇更"能打"，
+   * 但层末奖励给的应该是这一层的高代货。高代池空了才退回低代池。
+   */
+  const high = byPower(theme.poolHigh);
+  if (high.length > 0) return high[high.length - 1] as string;
+  const all = byPower(theme.pool);
+  return all[all.length - 1] as string;
+}
+
+/**
+ * 高代池里**本世界自己的**最强兵（没有就退回全场最强）。
+ *
+ * 层末奖励/休整招募给的是"这一支史的高级货"：奇想线给恶魔/骷髅飞龙，
+ * 军备线给重型坦克/自行火炮，而不是原版的中型坦克。基础层没有剧情包，
+ * 自然退回 `highOf()`。
+ */
+function storyHighOf(theme: LayerTheme, world: WorldId): string {
+  const story = new Set(storyPacksFor(world));
+  if (story.size > 0) {
+    const own = theme.poolHigh.filter(
+      (id) => !isHero(id) && packsForUnit(id).some((p) => story.has(p)),
+    );
+    const sorted = byPower(own);
+    if (sorted.length > 0) return sorted[sorted.length - 1] as string;
+  }
+  return highOf(theme);
+}
+
+/**
+ * 进入这一层时送的"本层入门兵"。
+ *
+ * 以前是 `cheapestOf(theme)`——谁最便宜给谁。于是**奇想线的第三层会送一挺
+ * 重机枪组**：重机枪是原版 e5 池里最便宜的，而奇想自己的 e5 兵（恶魔/骷髅飞龙）
+ * 更贵。玩家刚在第二层打完一整条奇想线，进第三层却收到一把现代机枪，很割裂。
+ *
+ * 现在先在本世界自己的兵种包里找（有就送自己人），没有才退回按造价取最便宜。
+ * 修真 L3 是末法之世（本包没有 e5 兵），仍然退到原版，这是设定。
+ */
+function starterOf(theme: LayerTheme, world: WorldId): string {
+  const forced = WORLD_STARTERS[world]?.[theme.id];
+  if (forced) return forced;
+  const story = new Set(storyPacksFor(world));
+  if (story.size > 0) {
+    const own = [...new Set([...theme.pool, ...theme.poolHigh])]
+      .filter((id) => !isHero(id) && packsForUnit(id).some((p) => story.has(p)))
+      .sort((a, b) => costOf(a) - costOf(b));
+    if (own[0]) return own[0];
+  }
+  return cheapestOf(theme);
 }
 
 // ---------------------------------------------------------------- 房间图
@@ -414,7 +500,7 @@ const SPECIAL_FACTIONS = ['守墙人', '持秤者', '守钟人'] as const;
  */
 function specialOf(theme: LayerTheme, rng: Rng): NonNullable<RoomNode['special']> {
   const faction = rng.int(SPECIAL_FACTIONS.length);
-  const high = byPrice(theme.poolHigh);
+  const high = byPower(theme.poolHigh);
   const unit = high[Math.max(0, high.length - 1 - faction)] ?? high[high.length - 1] ?? cheapestOf(theme);
   return { faction, name: SPECIAL_FACTIONS[faction] as string, unit };
 }
@@ -621,16 +707,19 @@ function applyEffectInner(
     notes.push(`${amount > 0 ? '+' : ''}${amount} 金`);
   }
   if (typeof effect.nextAtk === 'number' && effect.nextAtk !== 0) {
-    run.buffs.atk += effect.nextAtk;
-    notes.push(`下一战攻击 ${effect.nextAtk > 0 ? '+' : ''}${effect.nextAtk}`);
+    const v = buffValue(effect.nextAtk, run.layer);
+    run.buffs.atk += v;
+    notes.push(`下一战攻击 ${v > 0 ? '+' : ''}${v}`);
   }
   if (typeof effect.nextArmor === 'number' && effect.nextArmor !== 0) {
-    run.buffs.armor += effect.nextArmor;
-    notes.push(`下一战护甲 +${effect.nextArmor}`);
+    const v = buffValue(effect.nextArmor, run.layer);
+    run.buffs.armor += v;
+    notes.push(`下一战护甲 ${v > 0 ? '+' : ''}${v}`);
   }
   if (typeof effect.nextHp === 'number' && effect.nextHp !== 0) {
-    run.buffs.hp += effect.nextHp;
-    notes.push(`下一战生命 +${effect.nextHp}`);
+    const v = buffValue(effect.nextHp, run.layer);
+    run.buffs.hp += v;
+    notes.push(`下一战生命 ${v > 0 ? '+' : ''}${v}`);
   }
   if (effect.add) {
     const type = resolveType(theme, effect.add.type);
@@ -1404,8 +1493,8 @@ export function finishBattle(run: RunState, result: BattleResult): string[] {
  */
 export function rollLayerUnit(theme: LayerTheme, clock: number, rng: Rng): string {
   const p = Math.max(0, Math.min(1, clock / STEPS_PER_LAYER));
-  if (rng.next() < p) return byPrice(theme.poolHigh)[0] as string;
-  const low = byPrice(theme.pool);
+  if (rng.next() < p) return byPower(theme.poolHigh)[0] as string;
+  const low = byPower(theme.pool);
   return low[low.length - 1] as string;
 }
 
@@ -1442,7 +1531,7 @@ export function rewardOptions(run: RunState, kind: RoomKind, rng: Rng): RewardOp
             sub: relicDesc(relic.id, run.layer),
             effect: { add: { type: unit, count: 1 }, relic: relic.id },
           }
-        : { id: 'drill', title: '整训', sub: '下一战我军攻击 +2', effect: { nextAtk: 2 } },
+        : { id: 'drill', title: '整训', sub: `下一战我军攻击 +${buffValue(2, run.layer)}`, effect: { nextAtk: 2 } },
     );
     return out;
   }
@@ -1462,7 +1551,7 @@ export function rewardOptions(run: RunState, kind: RoomKind, rng: Rng): RewardOp
       sub: '略高于' + (mult > 1 ? '两个' : '一个') + '兵的价格',
       effect: { gold: Math.round(unitCost * 1.15 * mult) },
     },
-    { id: 'drill', title: '整训', sub: '下一战我军攻击 +2', effect: { nextAtk: 2 } },
+    { id: 'drill', title: '整训', sub: `下一战我军攻击 +${buffValue(2, run.layer)}`, effect: { nextAtk: 2 } },
   ];
 }
 
@@ -1490,7 +1579,7 @@ export function bossRewards(run: RunState, rng: Rng): string[] {
     notes.push('藏品已集齐，折成 60 金');
   }
 
-  const high = highOf(theme);
+  const high = storyHighOf(theme, run.world);
   addUnits(run.army, high, 1);
   notes.push(`${unitName(high)} ×1`);
   run.gold += costOf(high);
@@ -1498,7 +1587,7 @@ export function bossRewards(run: RunState, rng: Rng): string[] {
 
   if (run.layer < 3) {
     const next = themeFor(run.world, (run.layer + 1) as LayerId, run.packs);
-    const first = cheapestOf(next);
+    const first = starterOf(next, run.world);
     addUnits(run.army, first, 1);
     notes.push(`${unitName(first)} ×1（下一层的兵）`);
   } else {
@@ -1589,6 +1678,18 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
   const price = (base: number): number =>
     Math.max(10, Math.round(base * 1.15 * (1 - off) * (1 + (run.layer - 1) * 0.08)));
 
+  /**
+   * 藏品的价格**不跟层涨**。
+   *
+   * 理由很直接：玩家是带着上一层的钱进下一层的，而兵价按层涨了 4~9 倍。
+   * 藏品若也乘同一个水位，第二层一件 200 的藏品要 800+，玩家在 L1 攒的钱
+   * 到 L2 连一件都买不起——商店的"藏品"栏就变成摆设。
+   * 藏品的**效果**仍按层成长（见 `relicDesc` / `RELIC_GROWTH`），
+   * 所以它在低层买是"提前投资"，在高层买是"即买即用"，两边都不亏。
+   */
+  const relicPrice = (base: number): number =>
+    Math.max(10, Math.round(base * 1.15 * (1 - off)));
+
   /*
    * 英雄：队伍里已经有一位，就不再上架第二位（本体的"英雄唯一"）。
    * 没有英雄时它才出现，价格里含解锁费——这是它"贵得有理"的部分。
@@ -1616,8 +1717,7 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
       group: 'relic',
       title: `藏品「${r.name}」`,
       sub: relicDesc(r.id, run.layer),
-      // 藏品的层价最多 ×6：它的效果跟着层涨，但再乘 ×9 就变成"一件藏品 = 八场战斗的收入"
-      price: price((r.price ?? 200) * Math.min(6, priceScale(run))),
+      price: relicPrice(r.price ?? 200),
       effect: { relic: r.id },
     });
   }
@@ -1625,10 +1725,11 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
     id: 'buy-supply',
     group: 'supply',
     title: '随军补给',
-    sub: '下一战我军最大生命 +6、护甲 +1',
+    sub: `下一战我军最大生命 +${buffValue(6, run.layer)}、护甲 +${buffValue(1, run.layer)}`,
     // 补给是**定量**的（+6 血 / +1 甲），不随层涨价；涨价就等于第三层花三倍钱
     // 买同样的东西。它在这一层偏弱是应该的——那是"钱多到没处花"的出口。
-    price: price(110),
+    // 效果按层放大，价格也按同一系数走：L3 花 L1 的价买 4 倍效果就不叫补给了
+    price: price(110 * (BUFF_SCALE[run.layer] ?? 1)),
     effect: { nextHp: 6, nextArmor: 1 },
   });
   return stock;
@@ -1643,7 +1744,7 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
 export function restOptions(run: RunState, rng: Rng): RewardOption[] {
   const theme = themeOf(run);
   const low = cheapestOf(theme);
-  const high = highOf(theme);
+  const high = storyHighOf(theme, run.world);
   const round10 = (n: number): number => Math.round(n / 10) * 10;
   const wage = scaleGold(90, run);
   const recruitCost = round10(valueOf(high) * 0.9);
@@ -1679,19 +1780,29 @@ export function restOptions(run: RunState, rng: Rng): RewardOption[] {
 /** 临战决议：抽 3 个给玩家选 1 个。花钱的那两条按层换算（第三层的 120 金太便宜） */
 export function decisionOptions(run: RunState, rng: Rng): DecisionOption[] {
   const k = priceScale(run);
+  const signed = (n: number): string => (n > 0 ? `+${n}` : `−${Math.abs(n)}`);
   return rng.shuffle([...DECISIONS]).slice(0, 3).map((o) => {
-    if (!o.cost) return { ...o };
+    let hint = o.hint;
+    /*
+     * 文案里的攻/甲/血也跟着层换算：数据仍写"第一层的数"，
+     * 玩家看到的是这一层实际会加的值。移动/减兵/破城不动。
+     */
+    if (o.atk) hint = hint.replace(/攻击 [+−-]\d+/, `攻击 ${signed(buffValue(o.atk, run.layer))}`);
+    if (o.armor) hint = hint.replace(/护甲 [+−-]\d+/, `护甲 ${signed(buffValue(o.armor, run.layer))}`);
+    if (o.hp) hint = hint.replace(/最大生命 [+−-]\d+/, `最大生命 ${signed(buffValue(o.hp, run.layer))}`);
+    if (!o.cost) return { ...o, hint };
     const cost = Math.round((o.cost * k) / 10) * 10;
-    return { ...o, cost, hint: o.hint.replace(/−\d+ 金/, `−${cost} 金`) };
+    return { ...o, cost, hint: hint.replace(/−\d+ 金/, `−${cost} 金`) };
   });
 }
 
 /** 把决议的加成写进 run（在开 boss 之前调用） */
 export function applyDecision(run: RunState, opt: DecisionOption): void {
   if (opt.cost) run.gold = Math.max(0, run.gold - opt.cost);
-  run.buffs.atk += opt.atk ?? 0;
-  run.buffs.hp += opt.hp ?? 0;
-  run.buffs.armor += opt.armor ?? 0;
+  // 攻/甲/血按层放大；移动/减兵/破城这些是节奏与百分比，不参与
+  run.buffs.atk += buffValue(opt.atk ?? 0, run.layer);
+  run.buffs.hp += buffValue(opt.hp ?? 0, run.layer);
+  run.buffs.armor += buffValue(opt.armor ?? 0, run.layer);
   run.buffs.enemyCut += opt.enemyCut ?? 0;
   run.buffs.cityDamage += opt.cityDamage ?? 0;
   run.buffs.defenseDamage += opt.defenseDamage ?? 0;

@@ -99,7 +99,19 @@ export const PACK_PLANS: Record<string, PackPlan> = {
     kind: 'story',
     world: 'fantasy',
     layers: [2, 3],
-    reason: '奇想：第二层「异境」的主体兵池；第三层作为本世界溢出',
+    windows: {
+      /*
+       * 第三层只让奇想出 e5 兵，**不出 e6 英雄**（圣剑勇者 / 邪龙王）。
+       *
+       * 上一版手写 L3 池时，奇想只溢出 `archmage / elf-queen` 两个 e5；
+       * 改成按包现算之后，e6 的两个 620/700 造价英雄也进了高代池——
+       * 玩家在 L3 撞邪龙王必死，而奇想又没有修真那种己方成长。
+       * e5 的恶魔/骷髅飞龙/天使继续作为本世界的溢出，既保留奇想味，
+       * 又不把 L4 规格的终局单位提前塞进 L3。
+       */
+      3: { low: [5, 5], high: [5, 5] },
+    },
+    reason: '奇想：第二层「异境」的主体兵池；第三层溢出 e5（不出 e6 英雄）',
   },
   cultivation: {
     kind: 'story',
