@@ -318,27 +318,64 @@ function applySpawnQuota(
  * 返回的顺序和 `planYield` 要的一致：`[需求格, …, 空格]`（空格在最后）。
  * 连不到空格（6 层以内）时返回空数组，调用方保留原来的链。
  */
-function spanChain(s: GameState, world: World, cell: number): number[] {
+function spanChain(
+  s: GameState,
+  world: World,
+  cell: number,
+  /** 走到这一格就停（默认一直走到最近的空格） */
+  goal?: { x: number; y: number },
+): number[] {
   const w = s.w;
   const xy = (k: number) => ({ x: k % w, y: Math.floor(k / w) });
   const start = xy(cell);
-  const startOcc = occupantAt(s, start.x, start.y);
-  /*
-   * 桥头那一格**常常是空的**（工兵还没走到）。这时候"洞"本身就在桥头，
-   * 不需要搬——直接返回空，让调用方保留原链（原链会从"需求格的占位者"开始找，
-   * 没人就跳过）。真正要搬的是**桥头被自己人占着**的时候。
-   */
-  if (!startOcc || startOcc.owner !== world.me) return [];
   type Node = { k: number; prev: Node | null };
   const seen = new Set<number>([cell]);
-  const queue: Node[] = [{ k: cell, prev: null }];
+  /*
+   * **起点是空格也行**：它本身就是"洞"，从它的四邻开始连（邻居上的人一步能到它）。
+   * 原来这里写成"起点没人就返回空"，于是"洞在桥头、路上全是人"这种局面
+   * 一次都连不出来。
+   */
+  const startOcc = occupantAt(s, start.x, start.y);
+  const startMover = startOcc && startOcc.owner === world.me ? startOcc : undefined;
+  const queue: Node[] = [];
+  const seedFrom = (node: Node, mover: Unit | undefined) => {
+    if (!mover) return;
+    for (const t of reachableTiles(s, mover).keys()) {
+      if (seen.has(t)) continue;
+      seen.add(t);
+      queue.push({ k: t, prev: node });
+    }
+  };
+  const root: Node = { k: cell, prev: null };
+  seedFrom(root, startMover);
+  /* 起点没人（正是"洞在桥头"那种情况）：中心格是空格，路径就是 [它] + 相邻的人 */
+  if (!startMover) {
+    if (goal && start.x === goal.x && start.y === goal.y) return [cell];
+    for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const x = start.x + ox;
+      const y = start.y + oy;
+      if (x < 0 || y < 0 || x >= w || y >= s.h) continue;
+      const occ = occupantAt(s, x, y);
+      if (!occ || occ.owner !== world.me) continue;
+      seedFrom(root, occ);
+    }
+  }
   for (let depth = 0; depth < 6 && queue.length > 0; depth += 1) {
     const level = queue.splice(0, queue.length);
     for (const node of level) {
       const from = xy(node.k);
       const occ = occupantAt(s, from.x, from.y);
       const mover = occ && occ.owner === world.me ? occ : undefined;
-      /* 空格就是链尾 */
+      /* 到了指定的终点，或者空格，就是链尾 */
+      if (goal && from.x === goal.x && from.y === goal.y) {
+        const out: number[] = [];
+        let cur: Node | null = node;
+        while (cur) {
+          out.push(cur.k);
+          cur = cur.prev;
+        }
+        return out.reverse();
+      }
       if (!mover) {
         const out: number[] = [];
         let cur: Node | null = node;
@@ -348,12 +385,7 @@ function spanChain(s: GameState, world: World, cell: number): number[] {
         }
         return out.reverse();
       }
-      /* 这个兵一步能站到的格，都可以当"下一跳" */
-      for (const t of reachableTiles(s, mover).keys()) {
-        if (seen.has(t)) continue;
-        seen.add(t);
-        queue.push({ k: t, prev: node });
-      }
+      seedFrom(node, mover);
     }
   }
   return [];
@@ -379,6 +411,8 @@ function planYield(
      * 打开 ＝ 只在架桥时用：按"谁能一步站到这一格"来连人链，移动力 2/3 的兵可以跳过一格。
      */
     spanMoves?: boolean;
+    /** 调用方直接给链（`[目标格, …, 终点]`）：跳过"自己找洞"，只走"从终点倒着派" */
+    chains?: number[][];
   },
   /**
    * 额外的"正在动、不算挡路"名单（临时调令里的兵）。
@@ -442,6 +476,25 @@ function planYield(
    * 挑格顺序是"空 → 非战斗 → 战斗"。所以这里只剩一句类型筛选，
    * 城格要不要赶人**不在这里判断**——它在建 `keepClear` 的时候就定完了。
    */
+  if (need.chains && need.chains.length > 0) {
+    const out0: Array<{ unitId: string; x: number; y: number }> = [];
+    const usedC0 = new Set<number>();
+    const usedU0 = new Set<string>();
+    for (const chain of need.chains) {
+      for (let i = chain.length - 2; i >= 0; i--) {
+        const to = chain[i + 1]!;
+        const from = chain[i]!;
+        const occ = occupantAt(s, from % s.w, Math.floor(from / s.w));
+        const u = occ && occ.owner === world.me ? occ : undefined;
+        if (!u || usedU0.has(u.id) || usedC0.has(to)) continue;
+        usedU0.add(u.id);
+        usedC0.add(to);
+        out0.push({ unitId: u.id, x: to % s.w, y: Math.floor(to / s.w) });
+      }
+    }
+    return out0;
+  }
+
   if (targets.length === 0) return [];
   const N = s.w * s.h;
 
@@ -2924,15 +2977,58 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
      * 这样每手只搬一次洞，但一次可能推进两三格；**岸上的接应兵不会被清空**
      * （他们只是往旁边挪一格，还在原地附近）。
      */
-    const standK = decision.bridge.stand.y * s.w + decision.bridge.stand.x;
-    const extra = planYield(
-      s,
-      world,
-      [standK],
-      squads,
-      { spawn: false, exit: false, spanMoves: true },
-      Object.keys(transit),
-    );
+    /*
+     * **链 = [桥头, …, 工兵]**（用户 21:05 的方法）。
+     *
+     * > 桥头空出一个洞之后，**把这个洞搬运到工兵的位置上**，让工兵靠近洞一点。
+     *
+     * 从桥头沿路线走到工兵（用 4 邻、带 visited 防绕圈），把路上的人各自往前挪一格；
+     * 下一手重复，洞就被一格一格送到工兵脚下。
+     *
+     * 两个关键修（都试错过）：
+     *   · **方向必须桥头→工兵**：反过来（从工兵出发、遇第一个空格就停）链只有两格；
+     *   · **不能用距离场找下一步**：`stepsFrom(stand)` 在源格周围是"梯度有平地"的，
+     *     从 (10,12) 出发时它的四邻都不比它小（含同分），于是走了 0 步。
+     *     改成 `spanChain`（按"谁能一步站到这一格"连边）就没有这个问题。
+     */
+    const builder = (mem?.buildBand?.unitIds ?? [])
+      .map((id) => s.units.find((u) => u.id === id))
+      .find((u): u is Unit => !!u);
+    /*
+     * **链的起点必须是"占着那一格的人"，不是空格。**
+     *
+     * 桥头 (10,12) 在 902 上常常是**空的**（表里 `[hi][fo][fo]` 那几格没人），
+     * 而 `spanChain` 从空格出发只会说"没有人能一步走到它"→ 链长 0（实测）。
+     *
+     * 用户的意思其实是：**洞在桥头，把洞往工兵那边送**。所以链 =
+     *   `[桥头(空), 离桥头最近的那个人, …, 工兵]`
+     * —— 空格本身是链头，后面接上真正要挪的人。
+     */
+    const stand = decision.bridge.stand;
+    const chain: number[] = [];
+    if (builder) {
+      chain.push(stand.y * s.w + stand.x);
+      const field0 = world.stepsFrom(stand);
+      /* 从桥头出发，找"离桥头最近的自己人"当第一个要挪的人 */
+      let first: Unit | undefined;
+      let bestD = Infinity;
+      for (const u of s.units) {
+        if (u.owner !== world.me) continue;
+        const d = field0[u.y * s.w + u.x] ?? Infinity;
+        if (d < bestD && !(u.x === stand.x && u.y === stand.y)) {
+          bestD = d;
+          first = u;
+        }
+      }
+      if (first) {
+        const tail = spanChain(s, world, first.y * s.w + first.x, builder);
+        if (tail.length > 0) chain.push(...tail);
+      }
+    }
+    const extra =
+      chain.length >= 2
+        ? planYield(s, world, [], squads, { spawn: false, exit: false, chains: [chain] }, Object.keys(transit))
+        : [];
     const seen = new Set(yieldMoves.map((m) => m.unitId));
     for (const m of extra) if (!seen.has(m.unitId)) yieldMoves.push(m);
   }
