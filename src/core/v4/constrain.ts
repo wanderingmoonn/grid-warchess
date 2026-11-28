@@ -3024,6 +3024,46 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         const tail = spanChain(s, world, first.y * s.w + first.x, builder);
         if (tail.length > 0) chain.push(...tail);
       }
+      /*
+       * **满链之后继续往前扩，让洞一次跳 2~3 格**（阶段 5 §2.6.22，2026-11-28）。
+       *
+       * 现在的链是"一人一格"的：每个人只能挪到前一个人的位置，所以每手只推进一格
+       * （902 实测：工兵从 7 格外走到施工距离要 15~20 手，而这段时间城已经掉一半血）。
+       *
+       * 但**移动力 2~3 的兵本来就能一步走两格**：它可以直接跳到洞里去，
+       * 于是洞一次被"吃掉"两格。所以扩链时**不按几何步，按"谁能一步走到链头那一格"**：
+       *   · 从链头出发，找**能一步站到链头**的自己人（移动力够就行，不要求相邻）；
+       *   · 把他的格子接到链头前面，继续扩，直到用完这一手的"搬运深度"或者连不到人。
+       *
+       * 上限 8 格：再长就没有意义了（兵一次也走不到那么远），而且链越长越容易
+       * 碰到"上一格的人走不到下一格"的断点。
+       */
+      const head = first ?? builder;
+      if (head) {
+        const seenK = new Set<number>(chain);
+        let front = head.y * s.w + head.x;
+        for (let step = 0; step < 2; step += 1) {
+          let prevU: Unit | undefined;
+          let bestD2 = Infinity;
+          for (const u of s.units) {
+            if (u.owner !== world.me) continue;
+            const k = u.y * s.w + u.x;
+            if (seenK.has(k)) continue;
+            /* 这个兵能不能一步站到链头 */
+            if (!reachableTiles(s, u).has(front)) continue;
+            const d2 = world.marchTurns(u, stand);
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              prevU = u;
+            }
+          }
+          if (!prevU) break;
+          const k = prevU.y * s.w + prevU.x;
+          seenK.add(k);
+          chain.unshift(k);
+          front = k;
+        }
+      }
     }
     const extra =
       chain.length >= 2
