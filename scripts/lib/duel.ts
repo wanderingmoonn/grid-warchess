@@ -20,8 +20,16 @@ export interface FightResult {
   turns: number;
 }
 
-export function fight(a: string, b: string, n: number): FightResult {
-  let s: GameState = createMatch({ ...DEFAULT_CONFIG, size: 14, startEra: 1, mapStyle: 'open' }, 7);
+export function fight(a: string, b: string, n: number, expansionIds: readonly string[] = []): FightResult {
+  /*
+   * `expansionIds`：**给跨代探针用的口子**（阶段 6 B0-a，2026-11-29）。
+   * 不传 = 和以前一模一样（默认配置），所以任何旧读数都还复现得出来；
+   * 传了才把那个扩展包加载进来。这一段**不改变打法**，只是让"参战的兵"多几种。
+   */
+  let s: GameState = createMatch(
+    { ...DEFAULT_CONFIG, size: 14, startEra: 1, mapStyle: 'open', ...(expansionIds.length ? { expansionIds: [...expansionIds] } : {}) },
+    7,
+  );
   s = { ...s, units: s.units.filter((u) => s.unitTypes[u.type]?.category === 'building') };
   for (const [owner, type] of [['A', a], ['B', b]] as Array<[PlayerId, string]>) {
     for (let i = 0; i < n; i++) {
