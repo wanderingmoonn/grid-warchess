@@ -304,12 +304,82 @@ function applySpawnQuota(
  * v3 那份还带着"谁更急"的分数（urgency）；这里不需要：关键格就是必须空，
  * 不存在"先让哪一格"的问题——链式搬迁天然按距离排好了。
  */
+/**
+ * **跨移动力连人链**（阶段 5 §2.6.20）：从"需求格"往回连到最近的空格，
+ * 每一步允许"**谁一步就能站到这一格**"，而不是只允许几何相邻。
+ *
+ * 用户给的想法：
+ * > 把**所有能直接移动到这个洞的单位所占的格子**都看作"与这个洞相邻"，
+ * > 洞就沿着「几何相邻」和「移动力上等效相邻」两种边运动。
+ *
+ * 实现就是一次 BFS，边 = 「这一格上的兵，用 `reachableTiles` 能一步走到那一格」。
+ * 所以移动力 2/3 的兵可以跳过一格，移动力 1 的照样一格。
+ *
+ * 返回的顺序和 `planYield` 要的一致：`[需求格, …, 空格]`（空格在最后）。
+ * 连不到空格（6 层以内）时返回空数组，调用方保留原来的链。
+ */
+function spanChain(s: GameState, world: World, cell: number): number[] {
+  const w = s.w;
+  const xy = (k: number) => ({ x: k % w, y: Math.floor(k / w) });
+  const start = xy(cell);
+  const startOcc = occupantAt(s, start.x, start.y);
+  /*
+   * 桥头那一格**常常是空的**（工兵还没走到）。这时候"洞"本身就在桥头，
+   * 不需要搬——直接返回空，让调用方保留原链（原链会从"需求格的占位者"开始找，
+   * 没人就跳过）。真正要搬的是**桥头被自己人占着**的时候。
+   */
+  if (!startOcc || startOcc.owner !== world.me) return [];
+  type Node = { k: number; prev: Node | null };
+  const seen = new Set<number>([cell]);
+  const queue: Node[] = [{ k: cell, prev: null }];
+  for (let depth = 0; depth < 6 && queue.length > 0; depth += 1) {
+    const level = queue.splice(0, queue.length);
+    for (const node of level) {
+      const from = xy(node.k);
+      const occ = occupantAt(s, from.x, from.y);
+      const mover = occ && occ.owner === world.me ? occ : undefined;
+      /* 空格就是链尾 */
+      if (!mover) {
+        const out: number[] = [];
+        let cur: Node | null = node;
+        while (cur) {
+          out.push(cur.k);
+          cur = cur.prev;
+        }
+        return out.reverse();
+      }
+      /* 这个兵一步能站到的格，都可以当"下一跳" */
+      for (const t of reachableTiles(s, mover).keys()) {
+        if (seen.has(t)) continue;
+        seen.add(t);
+        queue.push({ k: t, prev: node });
+      }
+    }
+  }
+  return [];
+}
+
 function planYield(
   s: GameState,
   world: World,
   keepClear: number[],
   squads: Squad[],
-  need: { spawn: boolean; exit: boolean },
+  need: {
+    spawn: boolean;
+    exit: boolean;
+    /**
+     * **允许"跨移动力"搬运洞**（阶段 5 §2.6.20，2026-11-28 用户定的）。
+     *
+     * 用户原话：
+     * > 不一定每次只搬运一格……如果知道每个兵的移动力的话，在搬运洞的时候，
+     * > 其实可以把**所有能直接移动到这个洞的单位所站格子**都可以看作与这个格子"相邻"，
+     * > 然后洞就沿着几何上相邻格子和移动力上等效相邻格子上运动，可以更快地移动洞。
+     *
+     * 关掉（默认）＝ 老行为：一人一格、逐个倒推（产兵口/城门那条路走的就是它）。
+     * 打开 ＝ 只在架桥时用：按"谁能一步站到这一格"来连人链，移动力 2/3 的兵可以跳过一格。
+     */
+    spanMoves?: boolean;
+  },
   /**
    * 额外的"正在动、不算挡路"名单（临时调令里的兵）。
    *
@@ -457,6 +527,19 @@ function planYield(
       chain.push(k);
     }
     if (chain.length === 0) continue;
+    /*
+     * **跨移动力搬运**（`need.spanMoves`，只给架桥用）：把链上"一个人走不到下一格"的
+     * 地方换成"另一个人（移动力够）直接跳过去"。
+     *
+     * 现在 902 的局面正是它要解的：工兵在 (10,16)，桥头 (10,12)；
+     * 中间 (10,14)/(10,15) 站着 u29/u19——**他们俩自己往下挪一格就走得动**，
+     * 但工兵一圈只能走一格，等他们一个个让开太慢。
+     * 允许"谁能一步站到这一格"之后，一个兵可以直接跳到桥头，链短一半。
+     */
+    if (need.spanMoves) {
+      const spanned = spanChain(s, world, cell);
+      if (spanned.length > 0) chain.length = 0, chain.push(...spanned);
+    }
 
     /*
      * **从空位那一头开始倒着派**（`i` 从链尾往链头走）。
@@ -2830,12 +2913,24 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * 工兵要站的就是 `stand` 的邻格。
    */
   if (decision.kind === 'bridge' && decision.bridge) {
+    /*
+     * 需求格不是桥头一格，而是**"从桥头一直连到工兵脚下"这条链上的格**。
+     *
+     * 用户定的两个要点同时在这里：
+     *   · **先把一个洞挪到架桥位置**——需求格从桥头开始；
+     *   · **再把这个洞挪到工兵位置**——链用"谁能一步站到这一格"去连（`spanMoves`），
+     *     所以洞不是一格一格爬，而是可以按兵的移动力直接跳（移动力 2/3 的兵跳 2/3 格）。
+     *
+     * 这样每手只搬一次洞，但一次可能推进两三格；**岸上的接应兵不会被清空**
+     * （他们只是往旁边挪一格，还在原地附近）。
+     */
+    const standK = decision.bridge.stand.y * s.w + decision.bridge.stand.x;
     const extra = planYield(
       s,
       world,
-      [decision.bridge.stand.y * s.w + decision.bridge.stand.x],
+      [standK],
       squads,
-      { spawn: false, exit: false },
+      { spawn: false, exit: false, spanMoves: true },
       Object.keys(transit),
     );
     const seen = new Set(yieldMoves.map((m) => m.unitId));
