@@ -250,12 +250,28 @@ export function b1TraceRow(s: GameState, type: string, ref: string): {
   };
 }
 
-/** 某兵种对某参照兵的"每回合伤害"（带护甲/破甲/多段） */
+/**
+ * **某兵种对某参照兵的一回合总伤害**（带护甲/破甲/连发）。
+ *
+ * ⚠️ **2026-11-29 11:55 修掉一个真 bug**：之前写成
+ * `previewAttack(...).toDefender × attacksPerTurn(...)`，而 `previewAttack` 返回的
+ * **已经是一次攻击结算完（含连发）的总伤害**——再乘一次发数就等于**连发算了两遍**：
+ *
+ * | 兵种 | 引擎真实一轮 | 旧写法 |
+ * |---|---|---|
+ * | 机枪队（攻 20 × 3） | **15** | 45 |
+ * | 装甲车（攻 22 × 2） | **17** | 34 |
+ * | 重机枪组（攻 20 × 4） | **15** | **60** |
+ * | 步枪兵（攻 36 × 1） | 34 | 34（单发才没错） |
+ *
+ * 发数越多错得越狠——重机枪组被放大 4 倍，这正是"重机枪组数字虚高"那一组错的根因。
+ */
 function dpsOf(s: GameState, type: string, foe: string): number {
   const me = { id: '__w1', owner: s.current, type, x: 0, y: 0, hp: utype(s, type).maxHp ?? 1 } as Unit;
-  const you = { id: '__w2', owner: s.current, type: foe, x: 1, y: 0, hp: utype(s, foe).maxHp ?? 1 } as Unit;
-  const one = previewAttack(s, me, you).toDefender;
-  return Math.max(0, one) * attacksPerTurn(s, me);
+  /* 目标给 1 滴血：这样引擎会把**这一回合的连发全部打完**（`previewAttack` 内部按发结算），
+     返回的就是"一回合能打出的总伤害"，不需要也不允许再乘发数。 */
+  const you = { id: '__w2', owner: s.current, type: foe, x: 1, y: 0, hp: 1 } as Unit;
+  return Math.max(0, previewAttack(s, me, you).toDefender);
 }
 
 /*
