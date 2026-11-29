@@ -75,6 +75,64 @@ function bandGap(s: GameState, mem: V4Memory | undefined): number {
 }
 
 /**
+ * **威胁档（带时间回差的锁存）**（阶段 6 §27，2026-11-29 18:10）。
+ *
+ * ── 三档怎么定义 ─────────────────────────────────────────
+ *
+ *   档位    | 判据（`eta` = 最近的敌人几手能摸到我的城）        | 效果
+ *   --------|--------------------------------------------------|-----
+ *   impact  | `eta ≤ 2`                                         | 不许攒，且这一手转守
+ *   near    | `eta ≤ left × 0.5`                                | 不许攒
+ *   far     | 其余                                              | 可以攒
+ *
+ * ── 为什么要锁存（用"连续 2 手"当回差）───────────────────
+ *
+ * `min(foeEta)` 是尖峰信号：一个敌兵走一步掉两格、被打死跳回十几。
+ * 实测 919 的 T15/T17/T19 是 **6 / 4 / 12**，而阈值是 10——一手越过一手不越过，
+ * 攒钱被切成 3 段（附录二十七）。
+ *
+ * `foeEta` 没有可比刻度（"6 和 4 差多少"取决于你还剩几手），所以回差不用数值差、用**时间**：
+ *
+ *   · **升档立刻生效**（危险信号宁可早报）；
+ *   · **降档要连续 2 手**（"敌人走远了"经常只是它走了一步，等一手再确认）。
+ *
+ * 这和 `pickWithHysteresis` 是同一个思想：**同一个信号，噪声跨不过去，真变化跨得过去。**
+ */
+export function threatTierOf(
+  eta: number,
+  left: number,
+  prev: V4Memory['threatTier'] | undefined,
+  turn: number,
+): NonNullable<V4Memory['threatTier']> {
+  const want: 'far' | 'near' | 'impact' = eta <= 2 ? 'impact' : eta <= Math.max(1, left * 0.5) ? 'near' : 'far';
+  const cur = prev?.tier ?? 'far';
+  if (want === cur) return { tier: cur, want: null, since: turn };
+
+  /*
+   * **升档立刻生效，降档才要连续两手**（2026-11-29 18:20 修正）。
+   *
+   * 第一版"升档也要连续 2 手"，实测直接把两道题弄红：
+   * `S-009` 的 eta 是 4 → 7 → 4 → 4，等到"连续两手"成立已经是 T7，
+   * 而这道题只有 6 手（附录二十八）。
+   *
+   * 道理上也该这样，**危险信号宁可早报**：
+   *
+   *   · **升档**（far → near → impact）：立刻生效。晚一手的代价是"该造兵的时候在攒钱"，
+   *     那比"多想了一手"严重得多。
+   *   · **降档**（near → far）：要连续 2 手。这一个方向才是噪声所在——
+   *     "敌人好像走远了"经常只是它走了一步，等两手下结论。
+   *
+   * 所以回差只加在**安全方向**上：`far` 这个档位值得多等一手确认。
+   */
+  const rank = (t: 'far' | 'near' | 'impact'): number => (t === 'far' ? 0 : t === 'near' ? 1 : 2);
+  if (rank(want) > rank(cur)) return { tier: want, want: null, since: turn };
+  /* 降档：连续 2 手成立才降 */
+  const since = prev?.want === want ? prev.since : turn;
+  if (turn - since >= 1) return { tier: want, want: null, since: turn };
+  return { tier: cur, want, since };
+}
+
+/**
  * **双阈值锁存**：在"每手重算"和"锁死不动"之间取一个带滞后的中间态
  * （用户 2026-11-29 17:50 定的形状）。
  *
@@ -243,10 +301,10 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
      * 0.5 是"还有一半以上时间要打"的意思，和 `EARLY_LEAD = 3`（"提前几手召回"）
      * 同一个道理，不是新系数。**它是比值（手数 ÷ 手数），扩展包不影响。**
      */
-    const threatSoon =
-      world.cities.length > 0 &&
-      Math.min(...world.cities.map((c) => c.foeEta)) <= Math.max(1, left * 0.5);
-    if (left > 0 && income > 0 && !threatSoon) {
+    /* 威胁：三档锁存（见 `threatTierOf`），`far` 才允许攒 */
+    const eta = world.cities.length > 0 ? Math.min(...world.cities.map((c) => c.foeEta)) : 99;
+    const threat = threatTierOf(eta, left, mem?.threatTier, s.turn);
+    if (left > 0 && income > 0 && threat.tier === 'far') {
       const targets = world.myCities
         .filter((c) => !c.ruined)
         .map((c) => pickEraTarget(s, world, c, left, gold, income))
