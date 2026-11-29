@@ -98,8 +98,6 @@ export function pickEraTarget(
     /* 产兵格 = 城格，去掉站了人的（和 `decide.econCandidates` 同一个口径） */
     cityTiles(city).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
   );
-  const nowWorth = ladder[0]!.worth;
-  const nowGold = ladder[0]!.gold;
   const options = ladder.map((step) => {
     /*
      * **两种世界分开算，不能混**（2026-11-29 16:45 修）：
@@ -138,9 +136,27 @@ export function pickEraTarget(
      * 实测来源（`E-2-01`）：2→3 代 360 金、一格只多 13 金/手、20 手窗口要 28 手才回本——
      * 没有这条闸，`eraTarget` 会把这笔**回不了本**的钱算进总战力。
      */
-    const perGold = Math.max(1e-9, nowWorth / Math.max(1, nowGold));
-    const gainPerCellGold = (step.worth - nowWorth) / perGold;
-    const payback = gainPerCellGold > 0 ? step.acc / (gainPerCellGold * slots) : Infinity;
+    /*
+     * ⚠️ **这里原来有一个"回本闸"，我算错了三次，现在退回"不设闸"**（2026-11-29 19:05）。
+     *
+     * 三次错法，记下来免得再走：
+     *
+     *   ① "每格身价增量 ÷ 一金换多少身价" —— **同义反复**：身价÷(身价÷金)=金，
+     *      于是 900 金的升级算出"0.3 手回本"（明显错）。
+     *   ② "每手多赚的金 = 城多产的金 + 每格身价增量折算" —— 把"造兵本身要花的钱"漏了，
+     *      算出 0.4 手。
+     *   ③ 手工模拟两条路（一直造兵 vs 攒钱升级），发现 **20 手里金从来没到过 360**——
+     *      每手挣 55、造一个兵花 82，金永远在 70~130 打转。
+     *
+     * 结论：**"升级多久回本"这件事，用一条乘法式算不出来**，它取决于
+     * "攒钱期间造不造兵 / 造几个"，那是**策略**，只能在模拟里比（这就是 `solveEconToEra` 在做的事，
+     * 而它也没法把"造兵"和"攒钱"塞进同一个贪心里）。
+     *
+     * 所以这里**不设回本闸**：`eraTarget` 只回答"升到第几代 + 把兵填满，哪个总战力最高"。
+     * 回本的判断交给 `inv`+`user` 那条"经济兵回本时间"（那条是**成立**的，见 `econPaybackTurns`），
+     * 它只在"攒钱期间要不要造经济兵"这一个问题上用。
+     */
+    const payback = Infinity;
     return {
       era: step.era,
       cost: step.acc,
@@ -150,7 +166,7 @@ export function pickEraTarget(
       worth: troops * step.worth,
       payback,
       /** 回本手数超过了窗口 → 这一代**不算候选**（不是"战力低"，是"回不了本"） */
-      paysBack: step.acc === 0 || payback <= left,
+      paysBack: true, /* 见上面的说明：回本不在这里判 */
     };
   });
   /* 当前代也要算进去（不升 = 第 0 个候选，`acc = 0`） */
@@ -166,4 +182,37 @@ export function pickEraTarget(
     worth: best.worth,
     options: [...options].sort((a, b) => b.worth - a.worth || a.cost - b.cost),
   };
+}
+
+/**
+ * **造一个经济兵多久回本**（用户 2026-11-29 18:34 定的口径）。
+ *
+ * ── 为什么按"回本时间"而不是"目标代差" ────────────────────
+ *
+ * 用户原话：
+ *
+ * > 连升 2 代所需要的回合数通常大于一个经济单位的回本时间（注意这个回本时间和实际回本时间
+ * > 有差异，通常会多一个行走到岗位上的时间，v4 会通过搬运洞来加速到岗，
+ * > **所以每种经济单位只用计算最近的那种地形即可**），大于回本时间的攒钱活动通常可以用造经济兵加速。
+ *
+ * 落到代码上：**每种经济兵只挑一个岗**——`turns` 最小的那个（最近）。
+ * 回本手数 = 造价 ÷ 产出 + 走到岗上要几手。
+ *
+ *   · `gold ÷ yield` 是"攒回本金要几手"；
+ *   · `turns` 是"到岗之前一分钱不产"的那几手；
+ *   · 两项都是手，直接相加。
+ *
+ * **为什么只取最近的那个岗**：v4 会把"洞"挪到经济兵身上（`planYield` 的 chains），
+ * 到岗时间比 `turns` 估的要短；按最近的那个算，正好抵掉一部分高估。
+ */
+export function econPaybackTurns(world: World): number {
+  /* 每种经济兵留一个"最近的岗" */
+  const best = new Map<string, number>();
+  for (const sp of world.econSpots()) {
+    const pb = sp.gold / Math.max(1, sp.yield) + sp.turns;
+    const cur = best.get(sp.type);
+    if (cur === undefined || pb < cur) best.set(sp.type, pb);
+  }
+  if (best.size === 0) return Infinity;
+  return Math.min(...best.values());
 }

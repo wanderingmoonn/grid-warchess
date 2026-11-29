@@ -14,7 +14,7 @@
 import type { World } from './world.ts';
 import type { City } from '../types.ts';
 import type { BandTask, Decision, TakeoverStage, UpgradeCandidate, V4Memory } from './types.ts';
-import { pickEraTarget, type EraTarget } from './era-target.ts';
+import { econPaybackTurns, pickEraTarget, type EraTarget } from './era-target.ts';
 import { incomeNow } from './project.ts';
 import { unitWorth, upgradedCity } from './world.ts';
 import { cityTiles, effectiveStats, previewAttack, utype } from '../rules.ts';
@@ -346,6 +346,9 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
               /* 攒到多少个金币为止：目标代的累计费用 */
               cap: best.cost,
               untilTurn: keep,
+              /* 两个手数交给计划层比大小（见 `SpendPlan.saveTurns/payback`） */
+              saveTurns: turnsNeeded,
+              payback: econPaybackTurns(world),
               why: `为升到第 ${best.era} 代攒钱：还差 ${Math.round(need)} 金，每手 ${Math.round(income)}，约 ${Math.ceil(turnsNeeded)} 手（窗口 ${left} 手）`,
             },
           };

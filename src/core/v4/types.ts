@@ -89,6 +89,17 @@ export interface SpendPlan {
   untilTurn: number;
   /** 一句话，进面板与回放——"为什么这手不造兵"要能直接读出来，不用翻代码 */
   why: string;
+  /**
+   * `invest` 专用的两个手数（阶段 6 §29，2026-11-29 18:40）：
+   *
+   *   · `saveTurns` —— 照现在的收入，还要几手才攒够目标代的升级费；
+   *   · `payback`   —— **造一个经济兵多久回本**（造价÷产出 + 走到岗上几手，取最近的那个岗）。
+   *
+   * 用它们比大小决定"攒钱期间要不要顺手造经济兵"：
+   * **`saveTurns > payback` → 造**（攒得比回本还久，白不造）。两个都是"手"，没有刻度问题。
+   */
+  saveTurns?: number;
+  payback?: number;
 }
 
 /**
