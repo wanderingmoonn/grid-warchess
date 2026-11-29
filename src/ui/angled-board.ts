@@ -5397,6 +5397,28 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
         targetCtx.restore();
       }
 
+      /*
+       * 地上的战利品（2026-11-29 真拾取）：一小团金色，走上去自动捡。
+       * 注意：这里没做迷雾过滤（fog 是按整块棋盘压暗的，没有逐格判据）——
+       */
+      if (state.drops && state.drops.length > 0) {
+        const here = state.drops.filter((d) => d.x === x && d.y === y).length;
+        if (here > 0) {
+          const [lx, ly] = project(x + 0.5, y + 0.5, elevation + 0.34);
+          targetCtx.save();
+          targetCtx.beginPath();
+          targetCtx.ellipse(lx, ly, 3.6, 2.2, 0, 0, Math.PI * 2);
+          targetCtx.fillStyle = '#e0b04acc';
+          targetCtx.fill();
+          targetCtx.fillStyle = '#7a5410';
+          targetCtx.font = 'bold 7px system-ui, sans-serif';
+          targetCtx.textAlign = 'center';
+          targetCtx.textBaseline = 'middle';
+          targetCtx.fillText(String(here), lx, ly + 0.2);
+          targetCtx.restore();
+        }
+      }
+
       const city = cities.get(index);
       if (city) {
         const hitCell = cityHitCells.get(city.id) ?? { x: city.x, y: city.y };

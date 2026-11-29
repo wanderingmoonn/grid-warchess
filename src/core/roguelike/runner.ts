@@ -10,14 +10,7 @@
 import type { GameState, PlayerId } from '../types.ts';
 import { cityTiles } from '../rules.ts';
 import type { RosterUnit, RunState } from './run-state.ts';
-import {
-  GEAR_SLOTS,
-  itemPrice,
-  keepBest,
-  lootForEra,
-  padGear,
-  parseGearType,
-} from './items.ts';
+import { itemPrice, keepBest, lootForType, padGear, parseGearType } from './items.ts';
 import { cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
 
@@ -167,14 +160,37 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
      * 阵亡的兵根本不会走到这里（`state.units` 里已经没了），所以"死了丢装备"是自动成立的。
      */
     const parsed = parseGearType(u.type);
+    const gear = padGear(parsed?.gear);
+    // 这一关捡到的东西：有空格就装进去，满了就丢（"带不回去"的痛）
+    for (const fromType of picksOf.get(u.id) ?? []) {
+      const slot = gear.indexOf(null);
+      if (slot < 0) {
+        dropped += 1;
+        continue;
+      }
+      const roll = (hash32(`${u.id}#${fromType}#${slot}`) % 1000) / 1000;
+      gear[slot] = lootForType(state.unitTypes[fromType], roll);
+    }
     return {
       type: parsed ? parsed.base : u.type,
       hp: Math.max(1, u.hp),
       cardLv: 0,
       record: { kills: u.kills },
-      ...(parsed ? { gear: padGear(parsed.gear) } : {}),
+      gear,
     };
   };
+
+  /*
+   * 拾取记录按"谁捡的"分组（2026-11-29 真拾取）。
+   * 捡到的人死了就不在 `mine` 里了，他捡的那些自然落空——这就是搜打撤的代价。
+   */
+  const picksOf = new Map<string, string[]>();
+  for (const p of state.picked ?? []) {
+    const arr = picksOf.get(p.unitId) ?? [];
+    arr.push(p.fromType);
+    picksOf.set(p.unitId, arr);
+  }
+  let dropped = 0;
 
   const inCity: RosterUnit[] = [];
   const outside: RosterUnit[] = [];
@@ -189,7 +205,6 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
    * 凭空多塞两个人——和"城里挤满了就得当场选"这条设计正面冲突，已删除。
    */
   let lootGold = 0;
-  let dropped = 0;
   const sold: string[] = [];
   const capacity = cityCapacity(state.config.citySize ?? 2);
   const valueOf = (u: RosterUnit): number => valueOfUnit(state, u.type);
@@ -216,29 +231,13 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
   });
 
   /*
-   * 战利品（2026-11-29 第二刀）。
+   * 变现（2026-11-29）：撤离成功后，**每类只留最好的一件穿身上**，其余卖掉。
    *
-   * 规则：**这关杀了几个，就掉几件**（上限 3 件），按城市时代抽；
-   * 捡进 3 格里空着的位置，满了就丢掉（这就是"格子不够、带不回去"的痛）。
-   * 撤离成功后，每类只留最好的一件穿身上，其余按 `ITEM_PRICE` 变现。
-   *
-   * 没撤出来的人**一件都不结算**——他们已经不在 `taken` 里了。
+   * 掉落不再按击杀数算——现在靠"真的走过去捡"（`state.picked`），
+   * 上面 `toRoster` 里已经把捡到的东西填进空格了。
    */
-  const era = ctx.run.cityEra ?? 1;
-  const taken = split.taken.map((u, idx) => {
-    const gear = padGear(u.gear);
-    const kills = Math.max(0, Math.min(GEAR_SLOTS, u.record?.kills ?? 0));
-    for (let i = 0; i < kills; i += 1) {
-      const slot = gear.indexOf(null);
-      if (slot < 0) {
-        dropped += 1;
-        continue;
-      }
-      // 逐件确定性地抽：同一局同一兵同一格永远抽到同一件（可复现）
-      const roll = ((hash32(`${u.type}#${idx}#${i}`) % 1000) / 1000) as number;
-      gear[slot] = lootForEra(era, roll);
-    }
-    const { keep, sell } = keepBest(gear);
+  const taken = split.taken.map((u) => {
+    const { keep, sell } = keepBest(u.gear);
     for (const id of sell) {
       sold.push(id);
       lootGold += itemPrice(id);

@@ -7364,6 +7364,8 @@ function startRogueStage(): void {
     randomSeed(),
     units,
   );
+  // 肉鸽才开"地上有战利品"（2026-11-29 真拾取）；普通对局不开，rules 里那段是空转
+  state.drops = [];
   /*
    * **只有"手上没人"时才发初始兵**（2026-11-19 用户点名的第 5 条）。
    *

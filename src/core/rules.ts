@@ -3831,6 +3831,13 @@ function creditKill(s: GameState, killer: Unit): void {
  */
 function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?: string): void {
   if (!s.units.some((u) => u.id === victim.id)) return; // 幂等
+  /*
+   * 阵亡掉落（2026-11-29）：肉鸽里死掉的兵会在地上留一件战利品。
+   * 只记"从哪个兵种掉的"，具体物品由上层折算——规则层不认装备表。
+   * 普通对局不开肉鸽，`drops` 一直是 undefined，这一段不产生任何状态。
+   */
+  if (s.drops) s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
+
   s.units = s.units.filter((u) => u.id !== victim.id);
   /*
    * 战报给谁看：有凶手就写给凶手那边；没有凶手（毒死、烧死、坐化、
@@ -5869,6 +5876,14 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   unit.x = x;
   unit.y = y;
   unit.moved = true;
+
+  /*
+   * 落脚就把地上的东西捡起来（2026-11-29）。
+   *
+   * 放在踩雷之前也无妨：捡到的记在 `picked` 上、按"拾取者"归属，
+   * 这个兵要是当场被雷炸死，结算时它不在幸存名单里，捡的也就一起没了。
+   */
+  pickUpAt(s, unit);
 
   // 落脚之后再算雷：**先站上去，再挨炸**。
   // 顺序不能反——反过来的话"能不能进这一格"要先去问一遍地上的东西，
@@ -9100,4 +9115,23 @@ export function refreshMemory(s: GameState): void {
 /** 当前玩家还能做什么，给 UI 判断按钮是否可用 */
 export function playerHasActions(s: GameState): boolean {
   return unitsOf(s, s.current).some((u) => canMove(u) || canAttack(u));
+}
+
+/**
+ * 把这一格上的战利品收进 `picked`（按拾取者记账）。
+ *
+ * 只有肉鸽会开 `drops`；普通对局里这是空转。
+ */
+function pickUpAt(s: GameState, unit: Unit): void {
+  if (!s.drops || s.drops.length === 0) return;
+  const left: { x: number; y: number; fromType: string }[] = [];
+  for (const d of s.drops) {
+    if (d.x !== unit.x || d.y !== unit.y) {
+      left.push(d);
+      continue;
+    }
+    s.picked = s.picked ?? [];
+    s.picked.push({ unitId: unit.id, fromType: d.fromType });
+  }
+  s.drops = left;
 }

@@ -21045,5 +21045,39 @@ test('变现：同品质时按 id 稳定选择，不会来回跳', () => {
   assert.deepEqual(a.keep, b.keep, '顺序不同，结果一致');
 });
 
+
+test('真拾取：打死人在原地掉一件，走上去自动捡', () => {
+  const s = fresh();
+  s.drops = []; // 只有肉鸽会开这一项
+  const { a, b } = duel(s);
+  b.hp = 1;
+  s.current = 'A';
+  const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(r.state.drops?.length, 1, '死在原地要掉一件');
+  assert.equal(r.state.drops?.[0]?.fromType, b.type, '只记来源兵种，不记物品');
+
+  const st = r.state;
+  const me = st.units.find((u) => u.id === a.id)!;
+  readyAgain(me);
+  st.current = 'A';
+  const mv = applyAction(st, { type: 'MOVE', unitId: me.id, x: b.x, y: b.y });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.drops?.length, 0, '捡走了地上就没了');
+  assert.equal(mv.state.picked?.length, 1, '记账：谁捡的');
+  assert.equal(mv.state.picked?.[0]?.unitId, me.id);
+});
+
+test('真拾取：普通对局（没开 drops）不产生任何地面物品', () => {
+  const s = fresh();
+  const { a, b } = duel(s);
+  b.hp = 1;
+  s.current = 'A';
+  const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(r.state.drops, undefined, '不开关就不该有 this 字段');
+  assert.equal(r.state.picked, undefined);
+});
+
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

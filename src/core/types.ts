@@ -2490,6 +2490,19 @@ export interface RevealMark {
   until: number;
 }
 
+/**
+ * 地上的战利品（2026-11-29，肉鸽"真拾取"）。
+ *
+ * 只记"从什么兵种身上掉的"，**不记具体物品**——因为规则层不该知道装备表。
+ * 兵种 → 物品的映射留给肉鸽那一层（`items.ts` 的 `lootForType`），
+ * 这样"打死了什么东西会掉什么"是上层的事，规则内核保持中立。
+ */
+export interface LootDrop {
+  x: number;
+  y: number;
+  /** 掉落的来源兵种 id（结算时折算成物品） */
+  fromType: string;
+}
 export interface GameState {
   version: number;
   /** 种子化随机的种子，所有随机都必须从这里派生 */
@@ -2502,6 +2515,13 @@ export interface GameState {
    * 你把对局发给同学，对方不需要有同样的代码也能接着玩。
    */
   unitTypes: Record<string, UnitTypeDef>;
+  /**
+   * 地上的战利品。**只有肉鸽会往里写**，普通对局恒为 undefined。
+   * 走上去就自动捡（见 `rules.ts` 的 `pickUpAt`），捡到的记到 `picked`。
+   */
+  drops?: LootDrop[];
+  /** 这一局谁捡到了什么（结算时按拾取者填装备格，捡到的人死了就白捡） */
+  picked?: { unitId: string; fromType: string }[];
   /** 行动序号：每结束一次回合 +1 */
   turn: number;
   current: PlayerId;

@@ -305,3 +305,18 @@ export function keepBest(gear: readonly (string | null)[] | undefined): {
   while (keep.length < GEAR_SLOTS) keep.push(null);
   return { keep, sell };
 }
+
+/**
+ * 从"什么兵种身上掉的"折算成一件物品（`lootForEra` 的表亲）。
+ *
+ * 规则层只记 `fromType`，这里负责翻译：
+ * 贵的兵掉好东西、远程掉武器、重甲掉甲、其余掉杂项。
+ */
+export function lootForType(def: UnitTypeDef | undefined, roll: number): string {
+  if (!def) return lootForEra(1, roll);
+  const tier = def.cost >= 420 ? 3 : def.cost >= 220 ? 2 : 1;
+  const kind: GearKind = def.range > 1 ? 'weapon' : def.armor >= 5 ? 'armor' : 'misc';
+  const pool = TIER[kind].filter((id) => (ITEMS[id]?.quality ?? 1) <= tier);
+  const list = pool.length > 0 ? pool : TIER[kind];
+  return list[Math.floor((roll * 97) % list.length)]!;
+}
