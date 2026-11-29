@@ -37,7 +37,8 @@ import {
   stripGear,
 } from '../src/core/roguelike/items.ts';
 import { healRoster } from '../src/core/roguelike/roster.ts';
-import { placeChests } from '../src/core/roguelike/loot-spots.ts';
+import { observe } from '../src/core/roguelike/runner.ts';
+import { placeChests, placeGuards } from '../src/core/roguelike/loot-spots.ts';
 
 import {
   BASE_MAX_ERA,
@@ -21199,6 +21200,64 @@ test('钥匙：一档箱有概率爆，概率落在设定区间里', () => {
   }
   assert.ok(got >= 2, `24 次里至少该爆两次，实际 ${got}`);
   assert.ok(got <= 20, `不该几乎每箱都爆，实际 ${got} 次`);
+});
+
+
+test('守卫箱：只给三档箱配塔，落点相邻且不压箱子', () => {
+  const s = fresh();
+  // 手摆三个箱子：一档/二档/三档各一个，且旁边都是平地
+  const chests = [
+    { x: 4, y: 4, tier: 1 as const },
+    { x: 8, y: 8, tier: 2 as const },
+    { x: 12, y: 12, tier: 3 as const },
+  ];
+  for (const c of chests) {
+    s.tiles[c.y * s.w + c.x]!.terrain = 'plain';
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = c.x + (dx as number);
+      const y = c.y + (dy as number);
+      s.tiles[y * s.w + x]!.terrain = 'plain';
+    }
+  }
+  s.chests = chests;
+  const guards = placeGuards(s, chests, 5);
+  assert.equal(guards.length, 1, '只有三档箱该有守卫');
+  const g = guards[0]!;
+  assert.equal(g.type, 'bunker', '五代用大地堡');
+  const dist = Math.max(Math.abs(g.x - 12), Math.abs(g.y - 12));
+  assert.equal(dist, 1, '塔要贴着箱子放');
+});
+
+test('守卫箱：时代决定放什么塔', () => {
+  const pick = (era: number) => {
+    const s = fresh();
+    const chests = [{ x: 6, y: 6, tier: 3 as const }];
+    s.tiles[6 * s.w + 6]!.terrain = 'plain';
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      s.tiles[(6 + (dy as number)) * s.w + 6 + (dx as number)]!.terrain = 'plain';
+    }
+    s.chests = chests;
+    return placeGuards(s, chests, era)[0]?.type;
+  };
+  assert.equal(pick(1), 'tower', '一代箭塔');
+  assert.equal(pick(3), 'battery', '三代炮台');
+  assert.equal(pick(5), 'bunker', '五代地堡');
+});
+
+
+test('守卫箱：塔不算敌人，不挡撤离', () => {
+  const s = fresh();
+  s.units = s.units.filter((u) => u.owner === 'A');
+  const tower = place(s, 'B', 'tower', 3, 3);
+  tower.lootGuard = true;
+  const snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, {
+    run: {} as never,
+    stageIndex: 0,
+    evacTurns: 2,
+    expectedTurns: 10,
+    playerSeat: 'A',
+  });
+  assert.equal(snap.phase, 'evac', '只剩守卫塔时应当可以撤离');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

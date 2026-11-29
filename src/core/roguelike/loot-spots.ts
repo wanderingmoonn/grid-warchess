@@ -65,3 +65,66 @@ export function placeChests(state: GameState, count: number, seed: number, nearC
   }
   return out;
 }
+
+/** 守卫塔按城市时代选：1–2 箭塔/要塞，3 炮台，4 要塞炮，5+ 地堡 */
+function guardTowerFor(era: number): string {
+  const e = Math.max(1, Math.floor(era));
+  if (e <= 2) return 'tower';
+  if (e === 3) return 'battery';
+  if (e === 4) return 'fortress';
+  return 'bunker';
+}
+
+/**
+ * 三档箱的守卫（2026-11-29）。
+ *
+ * **用建筑而不是"驻守的兵"**，理由：
+ *   · 建筑天然不动、会自动开火，不需要给 AI 加"守点"角色（那是最大的一块工作量）；
+ *   · 玩家一眼看得出"这个箱子有东西罩着"，不用猜；
+ *   · 打不打是纯决策：绕过去、还是花几回合把塔拆了。
+ *
+ * 找不到合法落点（周围全是水/城/单位）就不放——宁可没守卫，也不要叠在一起。
+ */
+export function placeGuards(
+  state: GameState,
+  chests: readonly Chest[],
+  era: number,
+): { type: string; x: number; y: number }[] {
+  const type = guardTowerFor(era);
+  const taken = new Set<number>();
+  for (const u of state.units) taken.add(u.y * state.w + u.x);
+  for (const c of state.chests ?? []) taken.add(c.y * state.w + c.x);
+  for (const c of chests) taken.add(c.y * state.w + c.x);
+
+  const out: { type: string; x: number; y: number }[] = [];
+  for (const c of chests) {
+    if (c.tier !== 3) continue;
+    let placed = false;
+    // 先看四邻（正交），再看斜角：贴着放才有"守着"的味道
+    const ring = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [1, 1],
+      [-1, 1],
+      [1, -1],
+      [-1, -1],
+    ] as const;
+    for (const [dx, dy] of ring) {
+      const x = c.x + dx;
+      const y = c.y + dy;
+      if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+      const idx = y * state.w + x;
+      if (taken.has(idx)) continue;
+      const tile = state.tiles[idx];
+      if (!tile || tile.terrain !== 'plain' || tile.cityId) continue;
+      taken.add(idx);
+      out.push({ type, x, y });
+      placed = true;
+      break;
+    }
+    if (!placed) continue;
+  }
+  return out;
+}

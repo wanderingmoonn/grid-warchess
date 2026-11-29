@@ -77,7 +77,8 @@ export function initRunner(): RunnerSnapshot {
 }
 
 function foesOf(state: GameState, seat: PlayerId): number {
-  return state.units.filter((u) => u.owner !== seat && u.hp > 0).length;
+  // 守卫箱的塔不算敌人（2026-11-29）：不挡撤离，玩家可以绕开它们
+  return state.units.filter((u) => u.owner !== seat && u.hp > 0 && !u.lootGuard).length;
 }
 
 /**

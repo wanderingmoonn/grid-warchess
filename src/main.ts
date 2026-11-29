@@ -42,7 +42,7 @@ import { actLabel, isBossStage } from './core/roguelike/stages.ts';
 import { openCardChoice, openRestPanel, openRunPanel, openSettlePanel } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
-import { placeChests } from './core/roguelike/loot-spots.ts';
+import { placeChests, placeGuards } from './core/roguelike/loot-spots.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
 import { maxHpWithGear, registerGearVariant, starterKit } from './core/roguelike/items.ts';
 import { cardLevel, cardsToNext, drawCards, rngFrom } from './core/roguelike/cards.ts';
@@ -7387,6 +7387,35 @@ function startRogueStage(): void {
    * 第 0 关 3 个，之后每关 +1，封顶 6——再多的话"要不要去搜"就变成"全搜一遍"。
    */
   state.chests = placeChests(state, Math.min(6, 3 + rogue.run.node), randomSeed());
+  /*
+   * 三档箱的守卫：**一座塔**（2026-11-29）。
+   *
+   * 用建筑而不是"驻守的兵"：建筑天然不动、自动开火，
+   * 不需要给 AI 加"守点"角色——那是这整套里最重的一块工作量。
+   * 玩家一眼看得出"这箱子有东西罩着"，打不打就成了纯决策。
+   */
+  {
+    const guards = placeGuards(state, state.chests ?? [], rogue.run.cityEra);
+    let gseq = state.nextUnitSeq ?? 1;
+    for (const g of guards) {
+      const def = state.unitTypes[g.type];
+      if (!def) continue;
+      state.units.push({
+        id: `u${gseq++}`,
+        type: g.type,
+        owner: 'B',
+        x: g.x,
+        y: g.y,
+        hp: def.maxHp,
+        kills: 0,
+        moved: true,
+        acted: true,
+        // 守卫不算敌人：不挡撤离（见 types.ts 的 lootGuard）
+        lootGuard: true,
+      });
+    }
+    state.nextUnitSeq = gseq;
+  }
   /*
    * **只有"手上没人"时才发初始兵**（2026-11-19 用户点名的第 5 条）。
    *
