@@ -556,13 +556,25 @@ export function planLayer(
 ): LayerPlan {
   const slots: Array<RoomKind | null> = Array<RoomKind | null>(ROOMS_PER_LAYER).fill(null);
   const at = (step: number, door: number): number => step * 2 + door;
+  /**
+   * 明确指定的房间位置：这些格子不许被后面的"补位 / 换位"动到。
+   *
+   * 之前是靠"位置写死"隐式保证的，加了守城战换位之后必须显式记下来——
+   * 否则换位可能把试炼或史线事件顶掉，而那种 bug 只在特定种子下出现。
+   */
+  const pinned = new Set<number>();
+  const put = (step: number, door: number, kind: RoomKind): void => {
+    const i = at(step, door);
+    slots[i] = kind;
+    pinned.add(i);
+  };
 
-  slots[at(0, 0)] = 'battle';
-  slots[at(0, 1)] = 'battle';
-  slots[at(2, rng.int(2))] = 'shop';
-  slots[at(6, rng.int(2))] = 'shop';
-  slots[at(3, rng.int(2))] = 'rest';
-  slots[at(7, rng.int(2))] = 'rest';
+  put(0, 0, 'battle');
+  put(0, 1, 'battle');
+  put(2, rng.int(2), 'shop');
+  put(6, rng.int(2), 'shop');
+  put(3, rng.int(2), 'rest');
+  put(7, rng.int(2), 'rest');
   /*
    * **史线事件前置、试炼后置**（2026-11-29）。
    *
@@ -571,8 +583,8 @@ export function planLayer(
    *   · 第 8 步才有**试炼**——打不打这一仗，是这一层快走完时才要决定的事。
    * 这样"决定 L2 走向"的两件事分开在层的前后两端，中间那段是纯打仗/补给。
    */
-  if (hooks.storyEventId) slots[at(1, rng.int(2))] = 'event';
-  if (hooks.trial) slots[at(7, 0)] = 'trial';
+  if (hooks.storyEventId) put(1, rng.int(2), 'event');
+  if (hooks.trial) put(7, 0, 'trial');
 
   const bag: RoomKind[] = [];
   const need: Record<string, number> = {};
@@ -587,6 +599,31 @@ export function planLayer(
   }
 
   for (let i = 0; i < slots.length; i += 1) if (!slots[i]) slots[i] = bag.pop() ?? 'battle';
+
+  /*
+   * **守城战钉在第 7~9 步**（2026-11-29）。
+   *
+   * 它是一层里唯一"你守别人"的仗：守满 6 + 层数轮（第一层 7 轮）、敌人分三波。
+   * 随机落点时，200 个种子里有 24 个（12%）落在第 2~3 步——那时你手上只有
+   * 开局那 4~6 个兵、一件战利品没拿，等于用整层最弱的状态去打最硬的一场。
+   * 第 10 步原本也会落（37/200），那个位置反而是对的："守一夜，明天打层末会战"。
+   *
+   * 现在只在第 7、8、9 步的空位里随机：前 6 步保证是普通战 / 精英 / 事件 /
+   * 商店 / 休整，第 10 步留给别的房型。换位只在自己人之间换，`pinned` 里的
+   * 固定房（试炼、史线事件、商店、休整）一律不参与。
+   */
+  {
+    const window = [6, 7, 8]
+      .flatMap((step) => [at(step, 0), at(step, 1)])
+      .filter((i) => !pinned.has(i));
+    const cur = slots.indexOf('special');
+    if (cur >= 0 && window.length > 0 && !window.includes(cur)) {
+      const target = window[rng.int(window.length)] as number;
+      const moved = slots[target];
+      slots[target] = 'special';
+      slots[cur] = moved;
+    }
+  }
 
   let eventPool = rng.shuffle([...EVENTS]);
   /*

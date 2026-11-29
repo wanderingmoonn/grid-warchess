@@ -1316,6 +1316,36 @@ console.log('\n[9] 敌人线性化、17 件藏品、比例护甲、房间图前�
   const storyRun = startRun(779, 'frontier');
   check(storyRun.plan.steps[1]?.some((d) => d.kind === 'event'), '第 2 步是史线事件（决定 L2 走向的第一件事）');
   check(storyRun.plan.steps[7]?.[0]?.kind === 'trial', '第 8 步才是试炼（打不打这一仗，层末再决定）');
+
+  /*
+   * 守城战钉在第 7~9 步（2026-11-29）。
+   *
+   * 它要守 6+层数轮、敌人三波，却在 200 个种子里有 24 个落在第 2~3 步——
+   * 那时只有开局的 4~6 个兵。现在用 200 个种子扫一遍：既不许落在前 6 步，
+   * 也不许跑出 7~9 步，而且每个种子都必须正好有一场（不能换位换丢了）。
+   */
+  let earlySpecial = 0;
+  let missingSpecial = 0;
+  let outsideWindow = 0;
+  const specialAt: number[] = [];
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const plan = startRun(seed, 'frontier').plan;
+    const step = plan.steps.findIndex((doors) => doors.some((d) => d.kind === 'special'));
+    if (step < 0) missingSpecial += 1;
+    else {
+      specialAt.push(step + 1);
+      if (step + 1 <= 6) earlySpecial += 1;
+      if (step + 1 < 7 || step + 1 > 9) outsideWindow += 1;
+    }
+  }
+  check(earlySpecial === 0, '守城战不再落在前 6 步（200 个种子）', `${earlySpecial} 局`);
+  check(outsideWindow === 0, '守城战只在第 7~9 步（200 个种子）', `越界 ${outsideWindow} 局`);
+  check(missingSpecial === 0, '每个种子都有且只有一场守城战', `缺 ${missingSpecial} 局`);
+  check(
+    specialAt.every((n) => [7, 8, 9].includes(n)),
+    '守城战落点分布',
+    `7:${specialAt.filter((n) => n === 7).length} 8:${specialAt.filter((n) => n === 8).length} 9:${specialAt.filter((n) => n === 9).length}`,
+  );
 }
 
 console.log(
