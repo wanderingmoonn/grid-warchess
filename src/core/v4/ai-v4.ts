@@ -808,6 +808,21 @@ function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): v
  * 包括"目标已经达成"（那时 `upgrade` 是 undefined，承诺必须留着，否则下一手又重新规划，
  * 又会挑一个更贵的代，就是原来的漂移）。
  */
+/**
+ * **这座城守得住吗**——`army` 模式下"补不补经济"的分水岭（阶段 6 §35，2026-11-29 21:50）。
+ *
+ * 用 `world.defensible` 的三档判据（"现有守军 + 城自己的产能，挡不挡得住"），
+ * **不另外造一套**：那已经是全项目唯一一份"守不守得住"的算术。
+ *
+ * 没有城（极端局面）也算守得住——那时没有可丢的东西。
+ */
+function holdable(s: GameState, world: World): boolean {
+  void s;
+  const cities = world.myCities;
+  if (cities.length === 0) return true;
+  return cities.every((c) => world.defensible(c).state === 'hold');
+}
+
 function eraPlanMemo(
   s: GameState,
   decision: Decision,
@@ -1011,14 +1026,51 @@ export function aiNextActionV4(
              * 用户原话："**大于回本时间的攒钱活动通常可以用造经济兵加速**"。
              * 反过来——攒钱只要两三手就够，造经济兵会把钱花光、推迟升级，就不造。
              */
-            sp.payback !== undefined && sp.saveTurns !== undefined && sp.saveTurns > sp.payback
-              ? recruitEcon(s, world, con)
-              : null
+            /*
+             * **`invest` 期间一律补经济兵**（阶段 6 §35，2026-11-29 21:55 定稿）。
+             *
+             * 这里原来有一条 `saveTurns > payback` 的精细化判据（用户 18:34 提的），
+             * 逻辑本身是对的——**但它有一个没写出来的前提：不造经济兵省下的钱真的会留到升级**。
+             *
+             * 实测把这个前提推翻了（附录三十五）：
+             *   T4 金 261 / T7 金 533，`econNext` 一直有空岗，却因为"攒钱只要 2~3 手、
+             *   比回本 6.5 手短"，一手经济兵都不造；
+             *   然后 T8 一切到 `army`，这 533 金**被战斗兵花光**，经济兵再也没补上。
+             *
+             * 所以判据的假设不成立 → **不许它决定"造不造"**。
+             * 用户的打法（177 产出 vs v4 的 32）也说明：v4 现在缺的是"造经济兵这个动作本身"，
+             * 不是"造不造的精细取舍"。**先让它做到人已经在做的事，再谈优化。**
+             */
+            recruitEcon(s, world, con)
           : sp.mode === 'econOnly'
           ? recruitEcon(s, world, con)
           : sp.mode === 'econThenArmy'
             ? recruitEcon(s, world, con) ?? army
-            : army;
+            : /*
+               * **`army` 模式：守得住就顺手补经济**（阶段 6 §35，2026-11-29 21:50）。
+               *
+               * 用户的判断（原话）：
+               *
+               * > 我感觉是 v4 看到一些威胁就立刻不发展经济了。人操作的过程中如果判断来的只是骚扰，
+               * > 就会是**来多少兵造多少兵对策，剩下的钱继续基建**。
+               * > 现在 v4 估计不太会这种**同时进行 2 种动作**。
+               *
+               * 实测（附录三十五）：v4 从 T8 起一直是 `army`，经济兵 6→5→3→2→1→**0**，
+               * 而 `econNext` 一直有值（有空岗）。**它被打死一个就少一个，从不补。**
+               * 同期用户 16→25 个，产出 159→416。
+               *
+               * ── 判据：守得住就补 ────────────────────────────
+               *
+               * "守得住"用现成的 `world.defensible(city).state`，**不另外造一套**：
+               *   · `hold` → 城不会被打破 → **这是骚扰，不是亡国** → 按需要造兵，剩下的继续基建；
+               *   · 其他档 → 真守不住 → 钱全砸兵（保持原样，不拿经济冒险）。
+               *
+               * 顺序上**先兵后经济**：守住是前提（兵补不齐，经济铺了也会被打掉）。
+               * `army` 每手只返回一个动作，主循环会重复调用——兵够了自然轮到经济兵。
+               */
+              holdable(s, world)
+              ? army ?? recruitEcon(s, world, con)
+              : army;
     if (usable(rec)) {
       view.recruits += 1;
       /* 只记战斗兵：经济兵不占编队的编制 */
