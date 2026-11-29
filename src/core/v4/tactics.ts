@@ -26,6 +26,7 @@ import type { Action, City, GameState, Unit } from '../types.ts';
 import type { Constraints, Squad } from './types.ts';
 import type { World } from './world.ts';
 import { unitWorth, unitWorthOfType } from './world.ts';
+import { v4Env } from './env.ts';
 
 /**
  * **所有距离用曼哈顿距离**（`|dx| + |dy|`）：游戏里移动是四邻，斜着走一步要花两步，
@@ -264,7 +265,7 @@ export function actFor(
    * **只数不改。**`V4_ENCOUNTER_LOG=1` 时每手汇总成一行。
    */
   if (
-    process.env.V4_ENCOUNTER_LOG &&
+    v4Env('V4_ENCOUNTER_LOG') &&
     (con.keepClear.includes(u.y * s.w + u.x) || con.yieldMoves.some((m) => m.unitId === u.id))
   ) {
     const cat = utype(s, u.type).category;

@@ -31,6 +31,7 @@ import { actFor, recruitAction, recruitEcon, takeEnc } from './tactics.ts';
 import { canSeeTile, effectiveStats, recruitPriceOf, utype, visionOf } from '../rules.ts';
 import type { Band, BandReport, Constraints, Decision, V4Memory } from './types.ts';
 import type { Action, GameState, PlayerId, Unit } from '../types.ts';
+import { v4Env, v4Say } from './env.ts';
 
 interface TurnCache {
   /** 缓存键：回合号 + 轮到谁 + 单位数 + 金币。变了就重算 */
@@ -480,13 +481,13 @@ function laneMemo(
    */
   const alreadyDiffed = exchange.length > 0 && exchange[exchange.length - 1]!.turn === turn;
   /* 预警读数：同一道门，一手打一行（阶段 5 §2.2-0，只打日志） */
-  if (!alreadyDiffed && process.env.V4_ALERT_LOG) logAlert(s, world, con, decision, turn);
+  if (!alreadyDiffed && v4Env('V4_ALERT_LOG')) logAlert(s, world, con, decision, turn);
   /*
    * **遭遇读数**（阶段 5 §2.6 第 0 步）：`V4_ENCOUNTER_LOG=1` 时每手一行。
    * `够了` = 偏一步就能打到、却没打的人次；`打了` = 本来就打到的人次。
    * 只打日志、不参与判断。`takeEnc()` 会清零，所以一行就是一手。
    */
-  if (process.env.V4_ENCOUNTER_LOG) {
+  if (v4Env('V4_ENCOUNTER_LOG')) {
     const tally = takeEnc();
     if (tally.length > 0) {
       /* 人次（一个兵可能被问多次，所以也报"兵数"：用第一手的人头数当分母） */
@@ -726,7 +727,7 @@ function bridgeText(s: GameState, world: World, con: Constraints): string {
 let laneLoggedTurn = -1;
 
 function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): void {
-  if (!process.env.V4_LANE_LOG) return;
+  if (!v4Env('V4_LANE_LOG')) return;
   /* 一手只打一行：`currentView` 一手内会被重建多次（每花一笔钱一次） */
   if (laneLoggedTurn === s.turn) return;
   laneLoggedTurn = s.turn;
@@ -746,7 +747,7 @@ function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): v
   const gone = waves.filter((w) => w.end === 'gone').length;
   const last = open.at(-1);
   const gap = cid ? mem.lineGap?.[cid] : undefined;
-  process.stderr.write(
+  v4Say(
     `[lane] T=${s.turn} ${cid ?? '-'} front=${lane?.front ?? '-'} 接火=${lane?.engaged ?? '-'} road=${lane?.road ?? '-'} make=${lane?.make ?? '-'}` +
       ` · 批 ${waves.length}批(并${merged}光${wiped}撤${withdrawn}失${gone})` +
       `${open.length > 0 ? ` · ${open.slice(-4).map(waveBrief).join(' ; ')}` : ' · 无在途批'}` +
@@ -769,13 +770,13 @@ function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): v
       .filter((u): u is Unit => !!u)
       .map((u) => `${u.x},${u.y}`)
       .join(' ');
-    process.stderr.write(
+    v4Say(
       `[build] T=${s.turn} 岸(${bq.at?.x ?? '-'},${bq.at?.y ?? '-'}) 建(${bq.buildAt?.x ?? '-'},${bq.buildAt?.y ?? '-'}) 工兵@${pos}\n`,
     );
   }
   const reps = bandReports(s, world, con, mem);
   if (reps.length > 0) {
-    process.stderr.write(
+    v4Say(
       `[band] T=${s.turn} ` +
         reps
           .map(

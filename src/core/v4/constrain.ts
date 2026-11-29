@@ -25,6 +25,7 @@ import type { Band, Constraints, Decision, Squad, SquadTactics, V4Memory } from 
 import { CITY_POST } from './needs.ts';
 import { buildWorld, upgradedCity } from './world.ts';
 import type { World } from './world.ts';
+import { v4Env } from './env.ts';
 
 /**
  * **所有距离用曼哈顿距离**（`|dx| + |dy|`）：游戏里移动是四邻，斜着走一步要花两步，
@@ -3074,7 +3075,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
   }
   /* 发展期 T（C1）：只算 + 打印，不接判断。见 `planHorizon` */
   const horizon = planHorizon(s, world, squads);
-  if (process.env.V4_HORIZON_LOG && s.turn === 1) {
+  if (v4Env('V4_HORIZON_LOG') && s.turn === 1) {
     const md = Math.min(
       ...world.myCities.flatMap((a) => world.foeCities.map((b) => manhattan({ x: a.x, y: a.y }, { x: b.x, y: b.y }))),
     );
@@ -3095,7 +3096,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * **发展期投影**（C2）：扫 k = 0..T，看"经济投到第 k 手"在 T 时刻的战力/收入。
    * 只打印，不接动作——验收是"人工手算能对上"。见 `docs/PLAN-V4-PHASE2` 的 C2。
    */
-  if (process.env.V4_PROJECT_LOG && s.turn === 1 && horizon) {
+  if (v4Env('V4_PROJECT_LOG') && s.turn === 1 && horizon) {
     const spots = world.econSpots().map((x) => ({ type: x.type, yield: x.yield, turns: x.turns, gold: x.gold }));
     const picks: Array<{ type: string; gold: number; worth: number }> = [];
     const seenType = new Set<string>();

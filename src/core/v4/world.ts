@@ -69,6 +69,7 @@ import {
 } from '../rules.ts';
 import type { City, GameState, PlayerId, Unit } from '../types.ts';
 import { geometricNeeds, keepClearOf, type Need } from './needs.ts';
+import { v4Env } from './env.ts';
 
 /**
  * **身价 = 相对战力**（2026-11-27 换，S1）。
@@ -106,7 +107,7 @@ import { geometricNeeds, keepClearOf, type Need } from './needs.ts';
  * 设成 `b1` 才真的换判据，用来跑"逐题归因 / 回放 / 对打"。
  * 对表跑完、用户点头之后，把这个开关连同旧公式一起删掉（只留一个实现）。
  */
-const useB1 = (): boolean => process.env.V4_WORTH === 'b1';
+const useB1 = (): boolean => v4Env('V4_WORTH') === 'b1';
 
 export function unitWorthOfType(s: GameState, typeId: string): number {
   if (useB1()) return b1PerCellOfType(s, typeId);
