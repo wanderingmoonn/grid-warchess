@@ -956,7 +956,7 @@ export interface World {
    * 决定层需要它（闸 B 的"钱花不完"要乘剩余手数），而决定层跑在编队之前，
    * 拿不到 `planHorizon` 的编队结果。**这里给的和 `planHorizon` 的 `map` 来源是同一个数**。
    */
-  developLeft(): { left: number; fromCityId: string; cityId: string; move: number; steps: number } | undefined;
+  developLeft(): { left: number; fromCityId: string; cityId: string; move: number; steps: number; via: 'city' | 'field' | 'map' } | undefined;
   /** 这座城现在能造的最便宜的 N 个战斗兵（含价钱） */
   affordableCombat(city: City, gold: number): Array<{ type: string; gold: number }>;
   /**
@@ -1498,14 +1498,41 @@ export function buildWorld(s: GameState, me: PlayerId): World {
    * `expand` 的局面正是这个状态（没有进攻编队 → 只看地图）。
    *
    * 注意它是**长度**（从现在起还要几手），不是回合号（D2）。
+   *
+   * ── **A 档兜底（2026-11-29 13:35）**：算不出来的时候不许"当没有" ──────
+   *
+   * 原来的写法：所有城对都走不通（`steps = Infinity`）→ 返回 `undefined` →
+   * 决定层 `if (!h) return` **直接放弃升级规划**。
+   *
+   * 实测后果（阶段 6 附录十六）：**seed 902 横河图，敌城在河对岸，陆军走不过去 →
+   * 这张图上 v4 一手升级规划都没做过**。而横河图是标准图之一。
+   *
+   * 现在改成三档，`via` 说明这个数是怎么来的（打点与判据都要看得见）：
+   *
+   *   · `city`  —— 城到城的最短路（**原口径**，可靠）；
+   *   · `field` —— 城到"**陆军走得到的最远那座敌城**"（少一座城也算，只要走得到）；
+   *   · `map`   —— 以上都没有时按**地图尺度**估：`(宽 + 高) ÷ 2 ÷ 移动力`。
+   *                这是"要走完半个地图大概几手"，量纲和上面两档一致，不引入新概念。
+   *
+   * **不做的**：这里不判断"该不该过河"——那是决定层的事。服务层只负责
+   * "给一个能用的数"，并且**如实说明它有多粗**。
    */
-  const developLeft = (): { left: number; fromCityId: string; cityId: string; move: number; steps: number } | undefined => {
+  const developLeft = (): {
+    left: number;
+    fromCityId: string;
+    cityId: string;
+    move: number;
+    steps: number;
+    /** 这个 `left` 是哪一档算出来的（`city` 最准、`map` 只是尺度） */
+    via: 'city' | 'field' | 'map';
+  } | undefined => {
     const mine = myCities.filter((c) => !c.ruined);
     const foes = foeCities.filter((c) => !c.ruined);
     if (mine.length === 0 || foes.length === 0) return undefined;
     const era = Math.max(1, ...mine.map((c) => c.era ?? 1));
     const move = eraModeMove(era);
-    let best: { left: number; fromCityId: string; cityId: string; move: number; steps: number } | undefined;
+    type Hit = { left: number; fromCityId: string; cityId: string; move: number; steps: number; via: 'city' | 'field' | 'map' };
+    let best: Hit | undefined;
     for (const a of mine) {
       for (const b of foes) {
         for (const p of cityTiles(a)) {
@@ -1513,12 +1540,41 @@ export function buildWorld(s: GameState, me: PlayerId): World {
             const steps = stepFrom(p)[idxOn(s, EARTH, q.x, q.y)] ?? Infinity;
             if (!Number.isFinite(steps)) continue;
             const left = Math.ceil(steps / move);
-            if (!best || left < best.left) best = { left, fromCityId: a.id, cityId: b.id, move, steps };
+            if (!best || left < best.left) best = { left, fromCityId: a.id, cityId: b.id, move, steps, via: 'city' };
           }
         }
       }
     }
-    return best;
+    if (best) return best;
+
+    /*
+     * ② `field`：城对城都走不通（多半隔着河）。那就退一步问：
+     * **我这座城，陆军到得了的最远那座敌城有多远**？拿它当"这一仗的纵深"。
+     * 取**最大**：够不着的不算，够得着的里面挑最远的那座（也就是这一仗最多能拖多久）。
+     */
+    for (const a of mine) {
+      for (const p of cityTiles(a)) {
+        const f = stepFrom(p);
+        for (const b of foes) {
+          for (const q of cityTiles(b)) {
+            const steps = f[idxOn(s, EARTH, q.x, q.y)] ?? Infinity;
+            if (!Number.isFinite(steps)) continue;
+            const left = Math.ceil(steps / move);
+            if (!best || left > best.left) best = { left, fromCityId: a.id, cityId: b.id, move, steps, via: 'field' };
+          }
+        }
+      }
+    }
+    if (best) return best;
+
+    /*
+     * ③ `map`：全都走不通（比如敌城被整片水包住）。
+     * 按地图尺度估：`(宽 + 高) ÷ 2` 是该图"半个周长"量级的路程，除移动力就是手数。
+     * 这不是"猜一个数"，是**同一个量纲的粗估**，而且 `via: 'map'` 会在打点里标出来。
+     */
+    const span = Math.ceil((s.w + s.h) / 2 / move);
+    const a0 = mine[0]!;
+    return { left: span, fromCityId: a0.id, cityId: foes[0]!.id, move, steps: span * move, via: 'map' };
   };
 
   /**

@@ -466,9 +466,18 @@ function econCandidates(
   }
 
   const h = world.developLeft();
-  if (!h) return undefined;
+  const dbgLeft = process.env.V4_UPGRADE_LOG === '1';
+  if (!h) {
+    /* 只有"连城都没了"才会走到这里；服务层已经做了三档兜底，不会因为过不了河就返回空 */
+    if (dbgLeft) process.stderr.write(`[up] 跳过原因：没有城对（我城或敌城为空）\n`);
+    return undefined;
+  }
   const left = Math.floor(h.left);
-  if (left <= 0) return undefined;
+  if (dbgLeft) process.stderr.write(`[up] 窗口 left=${left}（via=${h.via} ${h.steps}步/${h.move}速）\n`);
+  if (left <= 0) {
+    if (dbgLeft) process.stderr.write(`[up] 跳过原因：窗口太短（left=${left}）\n`);
+    return undefined;
+  }
 
   let best: UpgradeCandidate | undefined;
   for (const city of world.myCities) {
@@ -527,7 +536,13 @@ function econCandidates(
     const gain = (gainArmy + (gainEcon + gainHold) * perPower) | 0;
     /* 换算方向别反：`perPower` 是"一金买多少战力"，所以"这笔钱值多少战力" = 费用 × perPower */
     const costInPower = Math.round(up1.cost * perPower);
-    if (!(gain > costInPower)) continue;
+    if (!(gain > costInPower)) {
+      if (dbgLeft)
+        process.stderr.write(
+          `[up] 跳过原因：收益不够（${city.id} 升${up1.era}代 gain=${Math.round(gain)} ≤ 费用折战力 ${costInPower}）\n`,
+        );
+      continue;
+    }
 
     let curTotal = Math.min(cap * left, Math.floor(gold / now.gold)) * now.worth;
     for (const step of ladder.slice(1)) {
