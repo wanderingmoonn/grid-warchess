@@ -25,7 +25,7 @@ import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai.ts';
 import { playerView } from '../fog.ts';
 import { EARTH } from '../board.ts';
 import { buildWorld, unitWorth, type World } from './world.ts';
-import { decide, threatTierOf } from './decide.ts';
+import { decide } from './decide.ts';
 import { constrain } from './constrain.ts';
 import { actFor, recruitAction, recruitEcon, takeEnc } from './tactics.ts';
 import { canSeeTile, effectiveStats, recruitPriceOf, utype, visionOf } from '../rules.ts';
@@ -178,11 +178,10 @@ export function currentView(s: GameState, me: PlayerId): TurnCache {
     econHome: econHomeMemo(s, me, mem, world),
     eraPlan: eraPlanMemo(s, decision, mem, s.turn),
     /*
-     * **威胁档的锁存**（阶段 6 §27）：`decide` 读它来判"能不能攒钱"，
-     * 所以它必须**跨手记住**——不写回的话每手都从 `far` 重新开始，等于没有回差。
-     * 这里重算一次（纯函数，几行），保证"决定层读到的"和"记下来的"是同一份。
+     * **威胁档不再需要记**（2026-11-29 18:40）：判据换成了"未来几手砸在城上的伤害"，
+     * 而城血是**单调下降**的——这个量本身不抖，不需要回差锁存。
+     * 旧的 `threatTier` 记忆字段留着不写，等收尾时一起删。
      */
-    threatTier: threatTierMemo(world, mem, s.turn),
     /*
      * **预警点的承诺**（阶段 5 §2.2b）：只有真的派出去人才记。
      * 记了就是一个决定期不动——`T_def` 会跳（实测 1↔9 手），不锁住的话哨兵会来回走。
@@ -809,18 +808,6 @@ function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): v
  * 包括"目标已经达成"（那时 `upgrade` 是 undefined，承诺必须留着，否则下一手又重新规划，
  * 又会挑一个更贵的代，就是原来的漂移）。
  */
-/** 威胁档：重算一次并写回（见 `decide.ts` 的 `threatTierOf`） */
-function threatTierMemo(
-  world: World,
-  mem: V4Memory,
-  turn: number,
-): V4Memory['threatTier'] {
-  const h = world.developLeft();
-  const left = h ? Math.floor(h.left) : 0;
-  const eta = world.cities.length > 0 ? Math.min(...world.cities.map((c) => c.foeEta)) : 99;
-  return threatTierOf(eta, Math.max(1, left), mem.threatTier, turn);
-}
-
 function eraPlanMemo(
   s: GameState,
   decision: Decision,
@@ -998,9 +985,18 @@ export function aiNextActionV4(
      */
     const army = recruitAction(s, world, con.need, con.spendCap);
     const rec =
-      sp.mode === 'save' || sp.mode === 'invest'
-        ? null /* invest：为升级攒钱，这一期一个兵都不造（阶段 6 §22） */
-        : sp.mode === 'econOnly'
+      sp.mode === 'save'
+        ? null
+        : sp.mode === 'invest'
+          ? /*
+             * invest（为升级攒钱）：**经济岗还空着就先补经济**（阶段 6 §28）。
+             *
+             * 用户 15:28："单纯攒钱不造经济单位等升级，一定会拖慢发展"。
+             * 计划层已经把"还有没有空岗"算进了 `con.econNext`——有它就造，
+             * 没有才是真的"一分钱不花、纯攒"。
+             */
+            recruitEcon(s, world, con)
+          : sp.mode === 'econOnly'
           ? recruitEcon(s, world, con)
           : sp.mode === 'econThenArmy'
             ? recruitEcon(s, world, con) ?? army

@@ -98,38 +98,64 @@ function bandGap(s: GameState, mem: V4Memory | undefined): number {
  *
  * 这和 `pickWithHysteresis` 是同一个思想：**同一个信号，噪声跨不过去，真变化跨得过去。**
  */
-export function threatTierOf(
-  eta: number,
-  left: number,
-  prev: V4Memory['threatTier'] | undefined,
-  turn: number,
-): NonNullable<V4Memory['threatTier']> {
-  const want: 'far' | 'near' | 'impact' = eta <= 2 ? 'impact' : eta <= Math.max(1, left * 0.5) ? 'near' : 'far';
-  const cur = prev?.tier ?? 'far';
-  if (want === cur) return { tier: cur, want: null, since: turn };
+/**
+ * **预测伤害：几手之后，我的城会挨多少刀、撑不撑得住**
+ * （用户 2026-11-29 18:17 定的口径，替代此前的 `min(foeEta)` 与"到达敌兵数"）。
+ *
+ * ── 为什么换 ──────────────────────────────────────────────
+ *
+ * · `min(foeEta)` 是**尖峰信号**：敌人走一步掉两格、被打死跳回十几（919 实测 4/6/12 反复跳），
+ *   加多少回差都会被切碎（附录二十八）。
+ * · "到达的敌兵数"仍是**数量**，回答不了"顶不顶得住"——5 个民兵和 5 个坦克是一个计数。
+ *
+ * 用户原话：**应该估算 xx 回合后我方城市受到的伤害**。
+ *
+ * ── 用什么算 ──────────────────────────────────────────────
+ *
+ * `world.cityStand(city).incoming` —— **每一轮砸在城上的伤害，下标 0 = 第 1 轮**。
+ * 这是全项目唯一一份"守不守得住"的算术（`CityStand`），已经包含：
+ * 谁带枪、走几手到、每次砸多少、打不动的被剔除。这里**只做加法，不重新建模**。
+ *
+ * ### 三档（量纲全是"血"，没有新系数）
+ *
+ *   档位   | 判据                                  | 效果
+ *   -------|---------------------------------------|-----
+ *   impact | 未来半窗口的伤害 ≥ 城血（这几手内会塌）| 不许攒，转守
+ *   near   | 剩下的血 ≤ 城血的一半                  | 不许攒
+ *   far    | 剩下的血 > 城血的一半                  | 可以攒
+ *
+ * **为什么这个量不抖**：血是**单调下降**的。敌人走一步，总伤害基本不变（只是提前一两轮），
+ * 档位不会像 Eta 那样翻倍；敌人真被打死，`incoming` 才掉——那**本身就是真变化**。
+ * 所以**不需要回差锁存**，每手直接算就行。
+ */
+export interface ThreatView {
+  /** 未来半个窗口内砸在城上的总伤害 */
+  dmgSoon: number;
+  /** 城血 − dmgSoon（可以是负数） */
+  dmgLeft: number;
+  /** 城现在有多少血 */
+  cityHp: number;
+  tier: 'far' | 'near' | 'impact';
+}
 
-  /*
-   * **升档立刻生效，降档才要连续两手**（2026-11-29 18:20 修正）。
-   *
-   * 第一版"升档也要连续 2 手"，实测直接把两道题弄红：
-   * `S-009` 的 eta 是 4 → 7 → 4 → 4，等到"连续两手"成立已经是 T7，
-   * 而这道题只有 6 手（附录二十八）。
-   *
-   * 道理上也该这样，**危险信号宁可早报**：
-   *
-   *   · **升档**（far → near → impact）：立刻生效。晚一手的代价是"该造兵的时候在攒钱"，
-   *     那比"多想了一手"严重得多。
-   *   · **降档**（near → far）：要连续 2 手。这一个方向才是噪声所在——
-   *     "敌人好像走远了"经常只是它走了一步，等两手下结论。
-   *
-   * 所以回差只加在**安全方向**上：`far` 这个档位值得多等一手确认。
-   */
-  const rank = (t: 'far' | 'near' | 'impact'): number => (t === 'far' ? 0 : t === 'near' ? 1 : 2);
-  if (rank(want) > rank(cur)) return { tier: want, want: null, since: turn };
-  /* 降档：连续 2 手成立才降 */
-  const since = prev?.want === want ? prev.since : turn;
-  if (turn - since >= 1) return { tier: want, want: null, since: turn };
-  return { tier: cur, want, since };
+export function threatViewOf(world: World, left: number): ThreatView {
+  const half = Math.max(1, Math.floor(left * 0.5));
+  let worst: ThreatView | undefined;
+  const rank = (t: ThreatView['tier']): number => (t === 'far' ? 0 : t === 'near' ? 1 : 2);
+  for (const city of world.myCities) {
+    const st = world.cityStand(city);
+    let dmgSoon = 0;
+    for (let r = 0; r < half && r < st.incoming.length; r++) dmgSoon += st.incoming[r] ?? 0;
+    const hp = Math.max(1, city.hp);
+    const dmgLeft = hp - dmgSoon;
+    const tier: ThreatView['tier'] = dmgSoon >= hp ? 'impact' : dmgLeft <= hp * 0.5 ? 'near' : 'far';
+    const v: ThreatView = { dmgSoon, dmgLeft, cityHp: hp, tier };
+    /* 取**最危险**的那座城（档位高的优先，同档取剩血少的） */
+    if (!worst || rank(tier) > rank(worst.tier) || (rank(tier) === rank(worst.tier) && dmgLeft < worst.dmgLeft)) {
+      worst = v;
+    }
+  }
+  return worst ?? { dmgSoon: 0, dmgLeft: 1, cityHp: 1, tier: 'far' };
 }
 
 /**
@@ -301,9 +327,8 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
      * 0.5 是"还有一半以上时间要打"的意思，和 `EARLY_LEAD = 3`（"提前几手召回"）
      * 同一个道理，不是新系数。**它是比值（手数 ÷ 手数），扩展包不影响。**
      */
-    /* 威胁：三档锁存（见 `threatTierOf`），`far` 才允许攒 */
-    const eta = world.cities.length > 0 ? Math.min(...world.cities.map((c) => c.foeEta)) : 99;
-    const threat = threatTierOf(eta, left, mem?.threatTier, s.turn);
+    /* 威胁：**预测城伤**（见 `threatViewOf`），`far` 才允许攒 */
+    const threat = threatViewOf(world, left);
     if (left > 0 && income > 0 && threat.tier === 'far') {
       const targets = world.myCities
         .filter((c) => !c.ruined)
