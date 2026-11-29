@@ -22,16 +22,18 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { ACTIVE as ACTIVE_EXAMS, BRAINS as ALL_BRAINS } from './lib/exam-list.ts';
 
 /**
- * 在册的题。**故意写死**：作废的（S-003、S-007）不进来，
- * 否则每次跑都要重新读一遍 review.md 判断它还算不算数。
- * 加题在这里加一行——这也顺手挡住了"随手多造一道题"。
+ * 在册的题：见 `scripts/lib/exam-list.ts`（唯一一份，`lane-report` 也读它）。
+ *
+ * 分组与收录规则写在那里；这里只留一句：`S-xxx` 只做参考，
+ * 判断看 `E/P/T/D/X`；字母 = 这题红了该去哪层修，`X` 是打分层。
  */
-const ACTIVE = ['S-000', 'S-001', 'S-002', 'S-004', 'S-005', 'S-006', 'S-009', 'S-011', 'S-012', 'S-013', 'S-015'];
+const ACTIVE = ACTIVE_EXAMS;
 
 /** 答题者：空壳 / v1 / v3 / v4 */
-const BRAINS = ['none', 'v1', 'v3', 'v4'] as const;
+const BRAINS = ALL_BRAINS;
 
 const BASE = '.tmp/exam-matrix.json';
 const args = process.argv.slice(2);
@@ -91,8 +93,14 @@ const mark = (exam: string, brain: string, now: Cell): string => {
 };
 
 const pad = (s: string, n: number): string => {
-  /* 中文按两个宽度算，否则表会歪 */
-  const w = [...s].reduce((a, ch) => a + (/[\u4e00-\u9fa5]/.test(ch) ? 2 : 1), 0);
+  /*
+   * **终端宽度**，不是字符数：中文和 ✅ 都占两格。
+   *
+   * 原来只把汉字按 2 算（`/[\u4e00-\u9fa5]/`），于是 ✅ 按 1 算、实际渲染 2 格，
+   * 整张表每列往右漂一格——27 行 4 列漂下来，看着像"空壳全绿"。
+   * 凡是 `> 0xFF` 的字符都按 2 算（汉字、✅、❌ 都在里面；表头是 ASCII，不受影响）。
+   */
+  const w = [...s].reduce((a, ch) => a + (ch.codePointAt(0)! > 0xff ? 2 : 1), 0);
   return s + ' '.repeat(Math.max(0, n - w));
 };
 

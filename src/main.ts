@@ -2141,12 +2141,14 @@ function renderAiHud(): void {
        * 另一种 atk；用户 2026-11-22 要求"不同种类的编队都要能看到"。
        */
       const kind = sq.role === 'build' ? '建造' : sq.role === 'defend' ? '防守' : '进攻';
-      /* v4 多带的三样：要几个人、打谁、分几路（v3 的日志没有，读不到就不显示） */
+      /* v4 多带的三样：要几个人、打谁、分几列（v3 的日志没有，读不到就不显示）
+       * `columns` 是 2026-11-26 之后的名字；老回放里叫 `lanes`，两个都认。 */
       const extra: string[] = [];
-      const q = sq as unknown as { want?: number; focusId?: string | null; lanes?: number };
+      const q = sq as unknown as { want?: number; focusId?: string | null; columns?: number; lanes?: number };
       if (typeof q.want === 'number' && q.want > 0) extra.push(`要${q.want}人`);
       if (q.focusId) extra.push(`集火${q.focusId}`);
-      if (typeof q.lanes === 'number' && q.lanes > 1) extra.push(`${q.lanes}路`);
+      const cols = typeof q.columns === 'number' ? q.columns : q.lanes;
+      if (typeof cols === 'number' && cols > 1) extra.push(`${cols}列`);
       lines.push(
         `编队[${kind}] ${sq.id} ${stateName} ${sq.count}人 散${sq.spread} ${sq.note}${extra.length > 0 ? ` · ${extra.join(' ')}` : ''}`,
       );
@@ -6021,6 +6023,19 @@ function handleAction(act: string, el: HTMLElement): void {
      */
     case 'toggle-show-all': {
       state.showAll = !state.showAll;
+      /*
+       * **记一笔"玩家看过全图"**（2026-11-27，用户定）。
+       *
+       * 玩家常常看一眼就关掉，等轮到 AI 时 `showAll` 已经变回 false，AI 就白瞎一次。
+       * 所以开和关都记一笔：AI 读到它就把这一手也当"能看全图"，
+       * 并在**自己这一手结束时清掉**（`aiNextActionV4` 返回 null 那一下）。
+       *
+       * 联机局也记（用户 2026-11-27 定）：3 人局里可能是"两个玩家 + 1 个 AI"，
+       * AI 也是某一方的，它该和那一方的玩家看到一样多。
+       * 至于"看全图会不会跨客户端互相影响"——服务的迷雾本来就不是安全边界
+       * （`net/room.ts` 开头写着），所以这里不为它单独开特例，免得口径分叉。
+       */
+      state.seeAllSeen = true;
       saveMatch(state);
       render();
       toast(state.showAll ? '看全图：开（只影响显示）' : '看全图：关');

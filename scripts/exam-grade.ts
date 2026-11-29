@@ -67,6 +67,13 @@ type Criterion = {
   category?: string;
   type?: string;
   owner?: 'me' | 'foe';
+  /**
+   * `unitCount` 用：按**敌我**数人头（2026-11-25 加）。
+   *
+   * 为什么要它：`foeLost` 是全程累加量、`in` 无效，于是"N 手内把敌人打到剩几个"
+   * 没法表达。`side` 读的是按手快照（`st.count`），时间窗才有意义。
+   */
+  side?: 'me' | 'foe';
   x?: number;
   y?: number;
   r?: number;
@@ -77,6 +84,11 @@ type Criterion = {
   y1?: number;
   min?: number;
   max?: number;
+  /**
+   * `unitsNear` 用：取**全程最大值**（冲到过就算），而不是"判据那一手还活着几个"。
+   * 量"敢不敢冲"的题用它；量"站不站得住"的题不要用。
+   */
+  ever?: boolean;
   /** 为什么有这一条（写给人看，判分时会一起打印） */
   note?: string;
 };
@@ -165,17 +177,42 @@ type Stat = {
   alive: number;
   /** 我方可累计造兵数（从开局到现在） */
   recruited: number;
+  /**
+   * **我方"对着看不见的目标开火"被引擎拒掉的次数**（累计，2026-11-27 加）。
+   *
+   * 这是"作弊"的直接刻度：玩家做不到这件事，引擎会回"看不见那个位置（视野外）"。
+   * `V-1-01`（有雾回归题）就是拿它当判据——有雾时**必须恒为 0**。
+   * 注意它数的是"被拒"，所以引擎放行的那种（能看见）不会进来。
+   */
+  blindAttacks: number;
   /** 我方经济兵本手总产出（金）。经济题的核心量：站对格子才高 */
   econYield: number;
+  /**
+   * **我方场上战斗单位的 worth 合计**（2026-11-25 加）。
+   *
+   * 口径和决定层一致：`(atk + maxHp + 射程×4) × 血量比例`。
+   * 为什么需要：钱多到产兵格用不完时，"造了几个"没有意义（一回合就 4 个），
+   * 要看**这 4 个有多强**。见 `docs/DESIGN-UPGRADE-PER-CELL-2026-11-25.md`。
+   */
+  armyWorth: number;
   meCities: number;
   /** 敌方还剩几座活城（废墟不算）。「把对方打到没有城」才是收尾的终点 */
   foeCities: number;
+  /**
+   * **v4 记忆里已经开过几批**（W3，2026-11-26）。
+   *
+   * 判据要能数"第二波有没有组织起来"——人数、城血、击杀都只能间接推。
+   * 只有 v4 自己记着"这是第几批"；别的答题者（v1/v3/空壳）没有这个记忆，读出来是 0。
+   */
+  batches: number;
 };
 const record = new Map<number, Stat>();
 const cityMinHp: Record<string, number> = {};
 for (const c of s0.cities) cityMinHp[c.id] = c.hp;
 let lostMe = 0;
 let lostFoe = 0;
+/** 我方对着看不见的目标开火、被引擎拒掉的累计次数（见 `Stat.blindAttacks`） */
+let blindAttacks = 0;
 const disbanded = new Set<string>();
 let prevIds = new Set(s0.units.map((u) => u.id));
 /**
@@ -201,6 +238,8 @@ function capture(s: GameState): void {
     if (u.owner === ME) {
       count['me:total'] = (count['me:total'] ?? 0) + 1;
       mine.push({ x: u.x, y: u.y, category: d.category });
+    } else {
+      count['foe:total'] = (count['foe:total'] ?? 0) + 1;
     }
   }
   record.set(s.turn, {
@@ -211,12 +250,20 @@ function capture(s: GameState): void {
     count,
     mine,
     recruited: meRecruits,
+    blindAttacks,
     econYield: s.units
       .filter((u) => u.owner === ME && utype(s, u.type).category === 'economy')
       .reduce((n, u) => n + (unitYieldAt(s, u, u.x, u.y).gold ?? 0), 0),
+    armyWorth: s.units
+      .filter((u) => u.owner === ME && utype(s, u.type).category === 'combat')
+      .reduce((n, u) => {
+        const d = utype(s, u.type);
+        return n + ((d.atk ?? 0) + (d.maxHp ?? 0) + (d.range ?? 1) * 4) * (u.hp / Math.max(1, d.maxHp ?? 1));
+      }, 0),
     alive: s.units.length,
     meCities: s.cities.filter((c) => c.owner === ME && !c.ruined).length,
     foeCities: s.cities.filter((c) => c.owner === FOE && !c.ruined).length,
+    batches: (((s.aiFocus?.[ME]?.v4 ?? {}) as { waves?: unknown[] }).waves ?? []).length,
   });
 
   // 损失：消失的单位里，剔掉自己拆掉的（拆单位是回收，不是伤亡）
@@ -243,6 +290,15 @@ function aiTurn(s: GameState, ai: AiFn | null): GameState {
       if (!a) break;
       const r = applyAction(cur, a);
       if (!r.ok) {
+        /*
+         * **记一笔"我方对着看不见的目标开火"**（2026-11-27）。
+         *
+         * 只数 ATTACK / SIEGE，而且只数我方——这是在量"有没有作弊"，
+         * 不是量效率。引擎的拒绝理由就是判据本身，不自己算视野。
+         */
+        if (cur.current === ME && (a.type === 'ATTACK' || a.type === 'SIEGE') && (r.reason ?? '').includes('看不见')) {
+          blindAttacks += 1;
+        }
         if (a.type === 'MOVE' && 'unitId' in a) {
           const uid = String((a as { unitId?: string }).unitId ?? '');
           const n = (moveTries.get(uid) ?? 0) + 1;
@@ -355,27 +411,79 @@ function evalOne(c: Criterion, st: Stat | undefined, fin: GameState): { ok: bool
     case 'cityEra': {
       const cv = cityOf(c.city);
       if (!cv) return { ok: false, got: `找不到城 ${c.city}` };
-      return { ok: c.min === undefined || cv.era >= c.min, got: `时代 ${cv.era}` };
+      /* min/max 都要支持：`mustNot` 里唯一能表达"不许升到 N 代"的就是 max（见 P-1-04） */
+      const lowOk = c.min === undefined || cv.era >= c.min;
+      const highOk = c.max === undefined || cv.era <= c.max;
+      return { ok: lowOk && highOk, got: `时代 ${cv.era}` };
     }
     case 'unitCount': {
-      const key = c.type ? `type:${c.type}` : `cat:${c.category}`;
+      /*
+       * `side`（2026-11-25 加）：按**敌我**数人头，而不是按兵种。
+       *
+       * 为什么需要：`foeLost` 是全程累加量、`in` 对它无效（X-1-01 踩过），
+       * 于是"N 手内把敌人打到只剩几个"没法表达。这里走 `st.count` 的按手快照，
+       * 时间窗才有意义。
+       */
+      const key =
+        c.side === 'foe' ? 'foe:total' : c.side === 'me' ? 'me:total' : c.type ? `type:${c.type}` : `cat:${c.category}`;
       const n = st.count[key] ?? 0;
       const lowOk = c.min === undefined || n >= c.min;
       const highOk = c.max === undefined || n <= c.max;
       return { ok: lowOk && highOk, got: `${key.split(':')[1]} ${n} 个` };
     }
+    case 'batchCount': {
+      /* 到第 `in` 手为止，这条线编过几批（"第一批打光、第二队有没有跟上"靠它数） */
+      const n = st.batches;
+      const lowOk = c.min === undefined || n >= c.min;
+      const highOk = c.max === undefined || n <= c.max;
+      return { ok: lowOk && highOk, got: `开过 ${n} 批` };
+    }
     case 'unitsNear': {
-      const n = st.mine.filter(
-        (u) =>
-          Math.max(Math.abs(u.x - (c.x ?? 0)), Math.abs(u.y - (c.y ?? 1))) <= (c.r ?? 1) &&
-          (!c.category || u.category === c.category),
-      ).length;
-      return { ok: c.min === undefined || n >= c.min, got: `(${c.x},${c.y}) 半径 ${c.r} 内 ${n} 个` };
+      const countAt = (st2: Stat): number =>
+        st2.mine.filter(
+          (u) =>
+            Math.abs(u.x - (c.x ?? 0)) + Math.abs(u.y - (c.y ?? 1)) <= (c.r ?? 1) &&
+            (!c.category || u.category === c.category),
+        ).length;
+      /*
+       * `ever: true` → 取**全程的最大值**，而不是"判据那一手此刻还活着几个"。
+       *
+       * 为什么要有这个：有些题量的是"敢不敢冲过去"，冲到之后被打死不算没冲。
+       * 按当期存活算的版本会把"冲到 6 个、当场死 2 个"判成 4（S-011 就是这样）。
+       * 默认仍是当期，别的题不受影响。
+       */
+      const n = c.ever ? Math.max(0, ...[...record.values()].map(countAt)) : countAt(st);
+      return {
+        ok: c.min === undefined || n >= c.min,
+        got: `(${c.x},${c.y}) 半径 ${c.r} 内 ${n} 个${c.ever ? '（全程最多）' : ''}`,
+      };
+    }
+    case 'blindAttacks': {
+      /*
+       * 我方对着看不见的目标开火、被引擎拒掉的累计次数。
+       * `max: 0` = 一次都不许（有雾回归题的硬判据）。
+       */
+      const ok = c.max === undefined ? st.blindAttacks === 0 : st.blindAttacks <= c.max;
+      return { ok, got: `视野外攻击被拒 ${st.blindAttacks} 次` };
     }
     case 'recruited': {
       /* "有没有把钱换成兵"。累加量，不受打死、也不被收入补回去影响。 */
       const n = st.recruited;
       return { ok: c.min === undefined || n >= c.min, got: `累计造兵 ${n}` };
+    }
+    case 'armyWorth': {
+      const w = Math.round(st.armyWorth);
+      const lowOk = c.min === undefined || w >= c.min;
+      const highOk = c.max === undefined || w <= c.max;
+      return { ok: lowOk && highOk, got: `部队战力 ${w}` };
+    }
+    case 'avgWorth': {
+      /* 平均每个单位（含经济兵）的 worth：防"堆一堆便宜兵把总量刷上去" */
+      const n = st.count['me:total'] ?? 0;
+      const avg = n > 0 ? st.armyWorth / n : 0;
+      const lowOk = c.min === undefined || avg >= c.min;
+      const highOk = c.max === undefined || avg <= c.max;
+      return { ok: lowOk && highOk, got: `平均战力 ${avg.toFixed(1)}（${n} 个）` };
     }
     case 'econYield': {
       /* 经济兵按脚下地形产金：伐木工森林 12 / 平原 3，牧民丘陵 8 / 森林 2，农民平原 7 / 森林 3。
@@ -464,6 +572,16 @@ const pass = rows.every((r) => r.ok === true);
 const who = book ? `人手答案` : ME_AI;
 console.log(`\n=== ${EXAM} · 答题者 ${who}（对手 ${FOE_AI}）· 跑 ${window} 手 ===`);
 console.log(`出题局面：第 ${START} 手 · 我城 ${ME_CITIES0} 座 · 兵 ${s0.units.filter((u) => u.owner === ME).length} 个`);
+/*
+ * **可见性**（2026-11-27）：这题只有站对了视觉条件，读数才可解释。
+ * 口径和 v4 的判断同一处（`visibilityLabel`），不在脚本里另算一份。
+ */
+{
+  const { visibilityLabel } = (await import('../src/core/v4/ai-v4.ts')) as {
+    visibilityLabel: (x: GameState) => string;
+  };
+  console.log(`可见性：${visibilityLabel(s0)}`);
+}
 console.log(`跑完：${s.winner ? `${s.winner === ME ? '我胜' : '我负'}` : '未分胜负'}（第 ${s.turn} 手）· 种子 ${s0.seed}`);
 console.log('');
 for (const r of rows) {

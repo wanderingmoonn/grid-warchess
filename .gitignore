@@ -68,3 +68,5 @@ vite.config.ts.timestamp-*.mjs
 # 本地产物
 _publish.zip
 server/data/
+# 长局回放（本地产物，别提交）
+replays/
