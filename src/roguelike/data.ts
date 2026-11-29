@@ -16,8 +16,7 @@ import type { UnitTypeDef } from '../core/types.ts';
 import { UNIT_TYPES } from '../core/config.ts';
 import { EXPANSIONS } from '../core/expansions.ts';
 import { CULTIVATOR_IDS } from '../core/cultivation/identity.ts';
-import { expansionUnitsFor } from '../core/setup.ts';
-import { CORE_PACK, poolOf } from './packs.ts';
+import { CORE_PACK, layerPools } from './packs.ts';
 
 /**
  * **全量兵种索引**：基础表 + 所有扩展包（含 `requiresPack` 的前置包单位）。
@@ -61,7 +60,7 @@ export interface LayerTheme {
   /**
    * 这一层的兵池是**哪几个包算出来的**（`core` = 原版）。
    *
-   * 2026-11-28 起不再手写单位名单：池子由 `packs.ts` 的 `poolOf()` 按
+   * 2026-11-28 起不再手写单位名单：池子由 `packs.ts` 的 `layerPools()` 按
    * 包 + 时代 + 编制口径现算。`packs` 同时决定这一关要开的扩展——
    * 和原版战役的 `LevelDef.expansions.require` 是同一件事。
    */
@@ -75,6 +74,15 @@ export interface LayerTheme {
   pool: string[];
   /** 时代钟靠后 / 层末的高代兵池 */
   poolHigh: string[];
+  /**
+   * 这一层能出现的**功能性单位**（工程 / 侦察 / 运输）。
+   *
+   * 它们被剔出了 `pool` / `poolHigh`：这些兵的价值在"做一件事"（扫雷、布雷、
+   * 修城），不在"站一条线"，放进常规池就会被编成算法当填线部队——便宜、
+   * 战力低、一冲就散，还会挤掉真正该出现的战列兵。想买它们去商店的
+   * 「工程兵」位（见 `run.ts` 的 `shopStock`），或者由事件发。
+   */
+  utility: string[];
   /** 这一层要开哪些扩展（`packs` 去掉 `core`；保留旧字段名，调用点不必全改） */
   expansions: string[];
   /** 地图边长：遭遇 / 精英 / 攻坚 / boss */
@@ -83,13 +91,13 @@ export interface LayerTheme {
   bosses: ReadonlyArray<{ title: string; sub: string }>;
 }
 
-/** 从包算出一层的三个池子。所有主题（含四支史）都走它，不允许再手抄 id */
-function themePools(packs: string[], prevPacks: string[], layer: LayerId): Pick<LayerTheme, 'pool' | 'poolHigh' | 'prevPool'> {
-  return {
-    pool: poolOf(packs, layer, 'low'),
-    poolHigh: poolOf(packs, layer, 'high'),
-    prevPool: prevPacks.length > 0 ? poolOf(prevPacks, layer, 'prev') : [],
-  };
+/** 从包算出一层的四个池子。所有主题（含四支史）都走它，不允许再手抄 id */
+function themePools(
+  packs: string[],
+  prevPacks: string[],
+  layer: LayerId,
+): Pick<LayerTheme, 'pool' | 'poolHigh' | 'prevPool' | 'utility'> {
+  return layerPools(packs, layer, prevPacks);
 }
 
 const CORE = CORE_PACK;
@@ -205,6 +213,18 @@ export interface WorldDef {
   l3Subtitle?: string;
 }
 
+/**
+ * 进入某一层时送的"本层入门兵"（设计指定，优先于按包现算）。
+ *
+ * 只写需要指定的：奇想 L3 给恶魔（而不是原版最便宜的重机枪组），
+ * 军备 L3 给伞兵（而不是按造价排出来的布雷车）。没写的层走
+ * `run.ts` 的 `starterOf()`：先在本世界自己的包里找最便宜的，再退回原版。
+ */
+export const WORLD_STARTERS: Partial<Record<WorldId, Partial<Record<LayerId, string>>>> = {
+  fantasy: { 3: 'demon' },
+  arms: { 3: 'mod_paratrooper' },
+};
+
 /** 第二层的地图尺寸：四个世界通用 */
 const L2_SIZE = [10, 12, 12, 14] as const;
 
@@ -292,7 +312,7 @@ export const WORLDS: Record<WorldId, WorldDef> = {
        * 的编成算法把敌人换成一堆杂兵。
        */
       /*
-       * 2026-11-28：池子不再手写，改为 `poolOf(['fantasy'], 2, ...)` 按 e3/e4 现算。
+       * 2026-11-28：池子不再手写，改为 `layerPools(['fantasy'], 2)` 按 e3/e4 现算。
        * 召唤物（蝙蝠/小恶魔/小史莱姆……）是 `summonedOnly`，本来就不会进池，
        * 所以"便宜货拉低池内最低价"的问题从数据层就不存在了。
        */
@@ -304,7 +324,13 @@ export const WORLDS: Record<WorldId, WorldDef> = {
       ],
     ),
     l3Packs: ['fantasy'],
-    power: 1.8,
+    /*
+     * 奇想没有修真那种「己方境界成长」，所以敌方预算系数从 1.8 调到 1.6。
+     * 这不是拍脑袋：奇想的兵贵在能力和飞行，平均造价高于原版；同样系数下
+     * 它凑出的编成比原版更硬，而玩家侧没有对应的成长曲线。配合 L3 去掉
+     * e6 英雄（见 PACK_PLANS.fantasy.windows），两条一起收。
+     */
+    power: 1.6,
   },
   cultivation: {
     id: 'cultivation',
@@ -382,14 +408,37 @@ export const DEFENSE_BY_ERA: Record<number, DefenseSet> = {
 /**
  * 关卡自带的工事兵种（`LevelDef.units`）。
  *
- * 只取肉鸽用得到的那几个墙体：它们不在本体的 `UNIT_TYPES` 里，也不是本项目
- * 常开的扩展，所以必须由关卡自己登记，否则 `deploy` 会当成"不存在的兵"跳过，
- * 场上的墙就凭空消失。
+ * 必须由关卡自己登记：工事不是"招募池里的兵"，而 `deploy` 只会认本局兵种表里
+ * 有的 id，查不到就静默跳过（场上的塔和墙凭空消失）。
+ *
+ * **2026-11-28 修**：上一版只查 `expansionUnitsFor(['era-arms'])`，于是
+ * `tower / keep / battery / fortress / bunker` 这五个**本体**塔一个都没登记，
+ * 四支史的第二层外壳（`gp_bastion` / `goblin-warcamp` / `cultivation-spirit-tower`）
+ * 也不在里面。表现是"攻坚/守城战里只有墙没有塔"——玩家看到的是一堵孤零零的墙。
+ * 现在改成查全量目录 `ALL_UNITS`，并把四支史的外壳一起收进来。
  */
-const ERA_ARMS_UNITS = expansionUnitsFor(['era-arms']);
 export const DEFENSE_UNIT_DEFS: Record<string, import('../core/types.ts').UnitTypeDef> = Object.fromEntries(
-  ['tower', 'keep', 'battery', 'fortress', 'bunker', 'anc_palisade', 'med_wall', 'ind_concrete', 'mod_concretewall']
-    .map((id) => [id, ERA_ARMS_UNITS[id]])
+  [
+    // 本体五级塔
+    'tower',
+    'keep',
+    'battery',
+    'fortress',
+    'bunker',
+    // 时代军备的墙（各代一种）
+    'anc_palisade',
+    'med_wall',
+    'ind_concrete',
+    'mod_concretewall',
+    // 四支史在第二层换的外壳
+    'gp_bastion',
+    'gp_earthwork',
+    'goblin-warcamp',
+    'earth-wall',
+    'cultivation-spirit-tower',
+    'cultivation-kill-formation',
+  ]
+    .map((id) => [id, ALL_UNITS[id]] as const)
     .filter(([, def]) => Boolean(def)) as Array<[string, import('../core/types.ts').UnitTypeDef]>,
 );
 
