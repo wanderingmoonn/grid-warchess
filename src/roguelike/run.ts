@@ -41,6 +41,7 @@ import type {
   BattleResult,
   Buffs,
   Effect,
+  EventChoice,
   EventDef,
   LayerId,
   LayerPlan,
@@ -184,13 +185,76 @@ export function effectiveGold(effect: Effect, run: RunState): number {
   const g = effect.gold ?? 0;
   if (g === 0) return 0;
   const scaled = scaleGold(g, run);
-  if (g < 0 && effect.add) {
-    const type = resolveType(themeOf(run), effect.add.type);
-    const count = isHero(type) ? 1 : effect.add.count;
-    const cap = Math.round((valueOf(type) * count * 0.9) / 10) * 10;
-    return -Math.min(Math.abs(scaled), cap);
+  if (g < 0) {
+    // 花钱**换东西**的选项（兵 / 藏品）都夹一道"不超过那件东西值多少"的上限
+    const cap = exchangeCap(effect, run);
+    if (cap > 0) return -Math.min(Math.abs(scaled), cap);
   }
   return scaled;
+}
+
+/**
+ * "用钱换东西"的上限：**不能比换来的东西还贵**。
+ *
+ * 上一版只给"换兵"夹了上限。结果同类选项里的"换藏品"没有上限：
+ * 商队"−120 金得一件藏品"到第三层是 −1080，而藏品本身只值 160~345——
+ * 层数越高，这种写死的钱越离谱。藏品价格不随层涨（它自己的效果才随层涨），
+ * 所以上限也**不乘层系数**：多层都按"0.9 × 藏品基准价"。
+ *
+ * 换兵的上限仍然按兵的自身价值算（兵价随层涨，那个上限也就跟着涨）。
+ */
+function exchangeCap(effect: Effect, run: RunState): number {
+  const round10 = (n: number): number => Math.round(n / 10) * 10;
+  // 兵：按这一层能拿到的兵种算
+  if (effect.add) {
+    const type = resolveType(themeOf(run), effect.add.type);
+    const count = isHero(type) ? 1 : effect.add.count;
+    return round10(valueOf(type) * count * 0.9);
+  }
+  /*
+   * 藏品：直接写的、或者藏在赌博赢面里的，都算"这一下可能换到藏品"。
+   * `random` 没有具体价，按全量藏品的均价折算。
+   */
+  const relicId =
+    effect.relic ??
+    effect.risk?.win.relic ??
+    (effect.risk?.lose && 'relic' in effect.risk.lose ? effect.risk.lose.relic : undefined);
+  if (relicId) {
+    const avg = RELICS.reduce((n, r) => n + (r.price ?? 200), 0) / Math.max(1, RELICS.length);
+    const base = relicId === 'random' ? avg : (relicById(relicId)?.price ?? avg);
+    return round10(base * 0.9);
+  }
+  return 0;
+}
+
+/**
+ * 事件选项的**实际**提示文案。
+ *
+ * 数据里写的是第一层的钱（"−30 金"），结算时按水位换算；提示如果照抄原文，
+ * 玩家看到的数和真正扣的钱就对不上。这里把文案里的数字换成**这一层实际会变动的值**：
+ *   · 第一个数是这一下要付/要收的钱（`effectiveGold`，含"换兵/换藏品"的上限）；
+ *   · 赌博的"五成：+320 金"里的赢面也按同一张水位表换算。
+ * 面板和文档生成器都走这一条，所以"表里写的"和"游戏里看到的"永远同一个数。
+ */
+export function choiceHint(choice: EventChoice, run: RunState): string {
+  let hint = choice.hint ?? '';
+  const pairs: Array<[number, number]> = [];
+  const g = choice.effect.gold ?? 0;
+  if (g !== 0) pairs.push([g, effectiveGold(choice.effect, run)]);
+  const risk = choice.effect.risk;
+  if (risk) {
+    if (typeof risk.win.gold === 'number' && risk.win.gold !== 0) {
+      pairs.push([risk.win.gold, scaleGold(risk.win.gold, run)]);
+    }
+    const loseGold = risk.lose?.gold;
+    if (typeof loseGold === 'number' && loseGold !== 0) pairs.push([loseGold, scaleGold(loseGold, run)]);
+  }
+  for (const [from, to] of pairs) {
+    if (from === to) continue;
+    // 只替换第一处还没换过的同值数字，避免把两个相同的数一起换掉
+    hint = hint.replace(new RegExp(`[+−-]?${Math.abs(from)} 金`), `${to > 0 ? '+' : '−'}${Math.abs(to)} 金`);
+  }
+  return hint;
 }
 
 /**
@@ -1835,9 +1899,15 @@ export function restOptions(run: RunState, rng: Rng): RewardOption[] {
   return afford.length > 0 ? afford : built;
 }
 
-/** 临战决议：抽 3 个给玩家选 1 个。花钱的那两条按层换算（第三层的 120 金太便宜） */
+/**
+ * 临战决议：抽 3 个给玩家选 1 个。
+ *
+ * 花钱的那条（买通）按 **1 : 2 : 4** 换算，用的是 `BUFF_SCALE` 而不是 `PRICE_SCALE`。
+ * 理由是它买的东西**不随层涨价**：永远是"敌人少 2 个兵"。用 ×9 的话第三层要
+ * 1080 金才省两个头，而那时候一个兵也就三五百——等于把选项做成了摆设。
+ */
 export function decisionOptions(run: RunState, rng: Rng): DecisionOption[] {
-  const k = priceScale(run);
+  const k = BUFF_SCALE[run.layer] ?? 1;
   const signed = (n: number): string => (n > 0 ? `+${n}` : `−${Math.abs(n)}`);
   return rng.shuffle([...DECISIONS]).slice(0, 3).map((o) => {
     let hint = o.hint;

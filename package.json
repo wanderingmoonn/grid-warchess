@@ -39,7 +39,7 @@
     "test:net": "node --experimental-strip-types scripts/test-net-weights.ts",
     "test:ui": "node --experimental-strip-types scripts/smoke-dom.ts",
     "rogue:balance": "node --experimental-strip-types scripts/rogue-balance.ts",
-    "rogue:content": "node --experimental-strip-types scripts/rogue-content.ts",
+    "rogue:content": "node --experimental-strip-types scripts/rogue-content.ts && node scripts/rogue-content-xlsx.mjs",
     "test:serve": "npm run build:static && node --experimental-strip-types scripts/smoke-serve.ts",
     "rl:test": "node --experimental-strip-types scripts/rl/test-m1.ts",
     "rl:test-env": "node --experimental-strip-types scripts/rl/test-env-desc.ts",

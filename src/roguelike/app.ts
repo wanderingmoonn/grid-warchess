@@ -37,6 +37,7 @@ import {
   shopStock,
   specialRewards,
   isHeroUnit,
+  choiceHint,
   effectiveGold,
   startRun,
   STEPS_PER_LAYER,
@@ -44,7 +45,7 @@ import {
 } from './run.ts';
 import { makeRng, randomSeed } from './rng.ts';
 import type { Rng } from './rng.ts';
-import type { ArmyEntry, BattleResult, Effect, EventDef, RewardOption, RoomNode, RunState } from './types.ts';
+import type { ArmyEntry, BattleResult, EventDef, RewardOption, RoomNode, RunState } from './types.ts';
 
 let run: RunState | null = null;
 /**
@@ -465,19 +466,6 @@ function doorTitle(d: RoomNode): string {
 
 // ------------------------------------------------------------------ 房间
 
-/**
- * 把选项里的"N 金"换成**实际会进账/扣掉**的数（只改显示，不改效果）。
- *
- * 数据里写的是**第一层的钱**（−30 / +70），效果结算时 `applyEffect` 会按同一张
- * 水位表换算；这里让玩家看到的数字和真正扣的钱一致。休整与决议的文案
- * 在生成时已经算好了，不走这里。
- */
-function priceHint(hint: string, effect: Effect, r: RunState): string {
-  const gold = effectiveGold(effect, r);
-  if (gold === 0) return hint;
-  return hint.replace(/[+−-]?\d+ 金/, `${gold > 0 ? '+' : '−'}${Math.abs(gold)} 金`);
-}
-
 function enterRoom(root: HTMLElement, node: RoomNode): void {
   if (!run) return;
   /*
@@ -514,7 +502,7 @@ function enterRoom(root: HTMLElement, node: RoomNode): void {
       choices.map(({ c, i }) => ({
         id: String(i),
         title: c.label,
-        sub: priceHint(c.hint ?? '', c.effect, r),
+        sub: choiceHint(c, r),
       })),
       (pick) => {
         const choice = def.choices[Number(pick)];

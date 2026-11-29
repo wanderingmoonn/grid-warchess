@@ -12,6 +12,7 @@ import path from 'node:path';
 import { DECISIONS, EVENTS, RELICS, REST_OPTIONS, TRIALS, WORLDS, unitName } from '../src/roguelike/data.ts';
 import {
   applyEffect,
+  choiceHint,
   decisionOptions,
   relicDesc,
   restOptions,
@@ -115,13 +116,15 @@ const relicRows = RELICS.map((r) => {
     relicDesc(r.id, layer)
       .replace(/^我军全体/, '')
       .replace(/^每场战斗敌人/, '敌人');
-  const keep = same(cell(1), cell(2), cell(3));
+  const raw = [cell(1), cell(2), cell(3)];
+  const keep = same(raw[0] as string, raw[1] as string, raw[2] as string);
   return {
     id: r.id,
     name: r.name,
-    l1: cell(1),
-    l2: keep ? '同左' : cell(2),
-    l3: keep ? '同左' : cell(3),
+    values: raw,
+    l1: raw[0] as string,
+    l2: keep ? '同左' : (raw[1] as string),
+    l3: keep ? '同左' : (raw[2] as string),
     base: r.price ?? 200,
     price: Math.round((r.price ?? 200) * 1.15),
     note: r.desc,
@@ -148,6 +151,7 @@ interface ChoiceRow {
   eventId: string;
   eventTitle: string;
   body: string;
+  story: boolean;
   label: string;
   hint: string;
   l1: string;
@@ -169,8 +173,9 @@ for (const ev of EVENTS) {
       eventId: ev.id,
       eventTitle: ev.title,
       body: ev.body ?? '',
+      story: !!ev.story,
       label: c.label,
-      hint: c.hint ?? '',
+      hint: choiceHint(c, baseRun(1)),
       l1: at(1),
       l2: at(2),
       l3: at(3),
@@ -212,16 +217,19 @@ push('# 肉鸽 2.0 内容总表（2026-11-29）');
 push();
 push('> 这张表由 `npm run rogue:content`（`scripts/rogue-content.ts`）从代码跑出来，**数值就是游戏里的数值**，不是手抄的。');
 push('> "第一层/第二层/第三层"三列已经是换算后的实际值；改数据后重跑生成器即可刷新。');
+  push('> Excel 版：同一条命令还会写 `docs/肉鸽内容表.xlsx`（要直接改表就用它）。');
 push();
 push('## 〇、三个层系数（所有"对不上"的数值都是它们造成的）');
 push();
 push('| 系数 | 第一层 | 第二层 | 第三层 | 用在哪 |');
 push('|---|---|---|---|---|');
-push('| `PRICE_SCALE` 钱 | ×1 | ×4 | ×9 | 事件里的金币、决议的买通费、休整的募饷 |');
-push('| `BUFF_SCALE` 攻/甲/血 | ×1 | ×2 | ×4 | 下一战 +攻/+甲/+血（商店补给、决议） |');
+push('| `PRICE_SCALE` 钱 | ×1 | ×4 | ×9 | 事件里的金币、休整的募饷、商店兵价 |');
+push('| `BUFF_SCALE` 攻/甲/血 | ×1 | ×2 | ×4 | 下一战 +攻/+甲/+血（补给、决议），以及决议「买通」的花费 |');
 push('| `RELIC_GROWTH` 藏品 | 攻+1 / 甲+1 / 血+6 | 攻+2 / 甲+2 / 血+9 | 攻+3 / 甲+2 / 血+12 | 数值藏品 |');
 push();
 push('移动、减兵、破城、敌军掉血**不参与**层换算（它们是节奏或百分比）。');
+  push();
+  push('「买通」的花费走 `BUFF_SCALE`（1:2:4）而不是钱的水位：它买的是“敌人少 2 个兵”，这件事不随层涨价。');
 push();
 push(`## 一、藏品（${RELICS.length} 件）`);
 push();
@@ -325,4 +333,37 @@ for (const t of TRIALS) {
 }
 fs.writeFileSync(path.join(ROOT, 'docs/肉鸽内容表.tsv'), tsv.join('\n'), 'utf-8');
 
-console.log(`写好了：docs/ROGUELIKE-CONTENT.md（${lines.length} 行）、docs/肉鸽内容表.tsv（${tsv.length} 行）`);
+/*
+ * 同一份数据再导一份 JSON：`scripts/rogue-content-xlsx.mjs` 用它建 Excel。
+ * 只写中间产物 `.tmp/content.json`，不进版本库——xlsx 才是交付物。
+ */
+fs.mkdirSync(path.join(ROOT, '.tmp'), { recursive: true });
+const contentJson = {
+  meta: { generated: new Date().toISOString().slice(0, 10) },
+  relics: relicRows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    values: r.values,
+    base: r.base,
+    price: r.price,
+    note: r.note,
+  })),
+  decisions: decisionRows,
+  supply: LAYERS.map((layer) => {
+    const s = supplyRow(layer);
+    return { id: 'supply', layer, name: '随军补给', effect: s.sub, price: s.price };
+  }),
+  events: choiceRows,
+  rests: restRows,
+  trials: TRIALS.map((t) => ({
+    id: t.id,
+    name: t.title,
+    world: t.world,
+    enemy: t.enemy.map((x) => unitName(x)).join('、'),
+    reward: t.reward.map((x) => unitName(x)).join('、'),
+    sub: t.sub,
+  })),
+};
+fs.writeFileSync(path.join(ROOT, '.tmp/content.json'), JSON.stringify(contentJson, null, 1), 'utf-8');
+
+console.log(`写好了：docs/ROGUELIKE-CONTENT.md（${lines.length} 行）、docs/肉鸽内容表.tsv（${tsv.length} 行）、.tmp/content.json`);

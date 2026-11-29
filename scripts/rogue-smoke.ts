@@ -19,6 +19,9 @@ import {
   armyCount,
   battleFor,
   bonusOf,
+  choiceHint,
+  decisionOptions,
+  effectiveGold,
   bossFor,
   bossRewards,
   finishBattle,
@@ -750,6 +753,46 @@ console.log('\n[11] 工事、英雄与按层价格（2026-11-25 修）');
   const stock = shopStock(bossHeroRun, makeRng(2));
   const heroItem = stock.find((it) => it.effect.add && ['holy-knight-lord', 'royal-king'].includes(it.effect.add.type));
   check(!heroItem || heroItem.price > (heroItem.effect.add ? 470 : 0), '英雄的标价含解锁费', heroItem ? `${heroItem.title} ${heroItem.price}` : '本批没上架');
+
+  /*
+   * 「用钱换藏品」也要有上限（2026-11-29）。
+   *
+   * 以前只给"换兵"夹上限，藏品价格不随层涨、选项的钱却按 ×9 涨：
+   * 商队"−120 金得一件藏品"到第三层是 −1080，而藏品本身只值 160~345。
+   * 现在按"0.9 × 藏品基准价"封顶（全量藏品均价 205 → 180）。
+   */
+  const relicDeal = { gold: -120, relic: 'random' };
+  const l1r = startRun(71, 'frontier');
+  const l3r = startRun(72, 'frontier');
+  l3r.layer = 3;
+  check(effectiveGold(relicDeal, l1r) === -120, '第一层：换藏品照原价扣（未触顶）', String(effectiveGold(relicDeal, l1r)));
+  check(effectiveGold(relicDeal, l3r) === -180, '第三层：换藏品被 0.9×藏品价封顶', String(effectiveGold(relicDeal, l3r)));
+  check(effectiveGold(relicDeal, l3r) > -1080, '不再出现"花 1080 买一件 218 的藏品"');
+
+  // 提示文案里的钱必须是实际扣的（含赌博的赢面）
+  const gambleEvent = EVENTS.find((e) => e.id === 'gamble');
+  const bigBet = gambleEvent?.choices[0];
+  check(!!bigBet, '赌局还在');
+  if (bigBet) {
+    const hint1 = choiceHint(bigBet, l1r);
+    const hint3 = choiceHint(bigBet, l3r);
+    check(hint1.includes('−100 金') && hint1.includes('+320 金'), '第一层赌局提示保持原样', hint1);
+    check(hint3.includes('−900 金') && hint3.includes('+2880 金'), '第三层赌局提示按层换算（−900 / +2880）', hint3);
+  }
+
+  /*
+   * 决议「买通」的花费走 1:2:4 而不是钱的水位 1:4:9。
+   * 它买的是"敌人少 2 个兵"，这件事不随层涨价。
+   */
+  for (const [layer, cost] of [[1, 120], [2, 240], [3, 480]] as const) {
+    const r = startRun(80 + layer, 'frontier');
+    r.layer = layer;
+    let hit: { cost?: number } | undefined;
+    for (let i = 0; i < 12 && !hit; i += 1) {
+      hit = decisionOptions(r, makeRng(i)).find((o) => o.id === 'bribe');
+    }
+    check(hit?.cost === cost, `买通第${layer}层花 ${cost} 金`, String(hit?.cost));
+  }
 
   /*
    * 价格水位：第一层的 30 金，到第三层应该是 270 金（×9），而不是还是 30。
