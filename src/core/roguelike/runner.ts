@@ -100,13 +100,30 @@ export function observe(
   if (snap.phase === 'done') return snap;
 
   if (snap.phase === 'battle') {
-    // 清空敌人 → 撤离（哪怕引擎已经判我赢，也要先让我把兵带回城）
-    if (foesOf(next, ctx.playerSeat) === 0) {
-      return { phase: 'evac', evacLeft: Math.max(1, ctx.evacTurns), clearedTurn: next.turn };
-    }
     // 输了就没得撤
     if (next.winner && next.winner !== ctx.playerSeat) return { ...snap, phase: 'done' };
-    return snap;
+    /*
+     * 清场只记一个时间戳（算"省了几手"用），**不再触发撤离**。
+     * 2026-11-29：上一版"敌人清空 → 自动撤离"是清版肉鸽的遗留，
+     * 搜打撤里撤是你随时能做的决定，跟敌人死没死无关。
+     */
+    const clearedTurn = snap.clearedTurn ?? (foesOf(next, ctx.playerSeat) === 0 ? next.turn : null);
+    /*
+     * 站进撤离点就开始撤。倒计时仍按"玩家结束回合"扣（见 `onPlayerEndTurn`），
+     * 所以"占点两回合"是真的要在这块地上待满两手。
+     */
+    if (inEvacZone(next, ctx.playerSeat)) {
+      return { phase: 'evac', evacLeft: Math.max(1, ctx.evacTurns), clearedTurn };
+    }
+    return { ...snap, clearedTurn };
+  }
+
+  /*
+   * 撤离中断（2026-11-29）：撤离点里一个自己人都没有了，就退回战斗。
+   * 这就是"被压出点位"的代价——倒计时归零，下次重新站。
+   */
+  if (snap.phase === 'evac' && !inEvacZone(next, ctx.playerSeat)) {
+    return { ...snap, phase: 'battle', evacLeft: 0 };
   }
 
   /*
@@ -154,7 +171,12 @@ function valueOfUnit(state: GameState, type: string): number {
  * 城内的人超过兵额才需要按身价排。
  */
 export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerCtx): StageResult {
+  /*
+   * 撤离点 ∪ 城内（2026-11-29）：站进撤离点撤出去的兵要能带走，
+   * 城内则保留原来的"回家=保住"口径。
+   */
   const inside = insideCitySet(state, ctx.playerSeat);
+  for (const z of state.evacZones ?? []) inside.add(`${z.x},${z.y}`);
   const mine = state.units.filter((u) => u.owner === ctx.playerSeat);
   const toRoster = (u: (typeof mine)[number]): RosterUnit => {
     /*
@@ -260,4 +282,19 @@ function hash32(s: string): number {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
+}
+/**
+ * 玩家有没有兵站在撤离点里。
+ *
+ * 撤离点没配（老存档、普通对局）就看"城内"——那是上一版的口径，
+ * 保留它只是为了不让旧关卡直接变成"无处可撤"。
+ */
+function inEvacZone(state: GameState, seat: PlayerId): boolean {
+  const zones = state.evacZones;
+  const mine = state.units.filter((u) => u.owner === seat && u.hp > 0);
+  if (!zones || zones.length === 0) {
+    const inside = insideCitySet(state, seat);
+    return mine.some((u) => inside.has(`${u.x},${u.y}`));
+  }
+  return mine.some((u) => zones.some((z) => z.x === u.x && z.y === u.y));
 }

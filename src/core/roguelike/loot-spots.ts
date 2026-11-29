@@ -128,3 +128,56 @@ export function placeGuards(
   }
   return out;
 }
+
+/**
+ * 撤离点（2026-11-29）。
+ *
+ * 优先撒在**边角**：撤离点该在地图的"出口"，而不是城市隔壁——
+ * 摆在城门口的话，"要不要深入去搜"这个决策就被取消了。
+ *
+ * 返回 2 个点（一格一个），彼此至少隔开 4 格，避免两个点挤在一起。
+ */
+export function placeEvacZones(state: GameState, count = 2, seed = 1): { x: number; y: number }[] {
+  const rnd = lcg(seed ^ 0x2f9e1d3b);
+  const taken = new Set<number>();
+  for (const u of state.units) taken.add(u.y * state.w + u.x);
+  for (const c of state.chests ?? []) taken.add(c.y * state.w + c.x);
+  for (const c of state.cities) {
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        const x = c.x + dx;
+        const y = c.y + dy;
+        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+        taken.add(y * state.w + x);
+      }
+    }
+  }
+
+  const cand: number[] = [];
+  for (let y = 0; y < state.h; y += 1) {
+    for (let x = 0; x < state.w; x += 1) {
+      const idx = y * state.w + x;
+      if (taken.has(idx)) continue;
+      const tile = state.tiles[idx];
+      if (!tile || tile.terrain !== 'plain' || tile.cityId) continue;
+      // 只在离边缘 3 格以内的位置挑
+      const edge = Math.min(x, y, state.w - 1 - x, state.h - 1 - y);
+      if (edge > 3) continue;
+      cand.push(idx);
+    }
+  }
+  for (let i = cand.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rnd() * (i + 1));
+    [cand[i], cand[j]] = [cand[j]!, cand[i]!];
+  }
+
+  const out: { x: number; y: number }[] = [];
+  for (const idx of cand) {
+    if (out.length >= count) break;
+    const x = idx % state.w;
+    const y = Math.floor(idx / state.w);
+    if (out.some((z) => Math.max(Math.abs(z.x - x), Math.abs(z.y - y)) < 4)) continue;
+    out.push({ x, y });
+  }
+  return out;
+}

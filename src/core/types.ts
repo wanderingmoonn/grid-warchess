@@ -2546,6 +2546,13 @@ export interface GameState {
    * 普通对局不设，等于谁都不能开（`drops`/`chests` 本来也不存在）。
    */
   lootOwner?: PlayerId;
+  /**
+   * 撤离点（2026-11-29）。**站着就开撤，走开就中断**——与敌人死没死无关。
+   *
+   * 上一版是"敌人清空 → 自动进撤离"，那是清版肉鸽的逻辑：
+   * 撤离等于"打完收工"。搜打撤里撤是你随时能做的决定。
+   */
+  evacZones?: { x: number; y: number }[];
   /** 本关可用的钥匙数（开锁箱扣 1）。结算时写回 run.keys。只有肉鸽会填。 */
   lootKeys?: number;
   /**

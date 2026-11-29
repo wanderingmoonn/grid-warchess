@@ -244,7 +244,7 @@ export function run() {
     assert.ok(tagged.includes('longbow'), '带偏好标签的兵应该更容易出现');
   });
 
-  test('肉鸽：清空敌人进入撤离，按换手倒计时，到点结束', () => {
+  test('肉鸽：站进撤离点开始撤，按结束回合倒计时，到点结束', () => {
     const st = SLICE_STAGES[0]!;
     const ctx = {
       run: newRun(1, { allowRestart: true }),
@@ -259,13 +259,16 @@ export function run() {
     let snap = initRunner();
     assert.equal(snap.phase, 'battle');
 
-    // 敌人清空（直接把 B 的兵拿掉，相当于全灭）
+    /*
+     * 2026-11-29：撤离不再等"敌人清空"。
+     * 这里敌人一个不杀，只把撤离点摆在玩家兵脚下，就该开始撤。
+     */
+    const me = state.units.find((u) => u.owner === 'A')!;
+    state = { ...state, evacZones: [{ x: me.x, y: me.y }] };
     const prev = state;
-    state = { ...state, units: state.units.filter((u) => u.owner !== 'B') };
     snap = observe(prev, state, snap, ctx);
-    assert.equal(snap.phase, 'evac');
+    assert.equal(snap.phase, 'evac', '站在撤离点就该开撤，与敌人死没死无关');
     assert.equal(snap.evacLeft, st.meta.evacTurns);
-    assert.equal(snap.clearedTurn, state.turn);
 
     // 同一手里再走一步（回合没换手）不该扣倒计时
     const same = observe(state, { ...state }, snap, ctx);
@@ -278,7 +281,7 @@ export function run() {
     assert.equal(doneSnap.phase, 'done', '第二回合结束就该结算');
 
     // 胜负被按下不表（撤离期间必须还能动）
-    const withWinner = { ...state, winner: 'A' };
+    const withWinner = { ...state, winner: 'A' as const };
     keepPlaying(withWinner);
     assert.equal(withWinner.winner, null);
   });

@@ -42,7 +42,7 @@ import { actLabel, isBossStage } from './core/roguelike/stages.ts';
 import { openCardChoice, openRestPanel, openRunPanel, openSettlePanel } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
-import { placeChests, placeGuards } from './core/roguelike/loot-spots.ts';
+import { placeChests, placeEvacZones, placeGuards } from './core/roguelike/loot-spots.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
 import { maxHpWithGear, registerGearVariant, starterKit } from './core/roguelike/items.ts';
 import { cardLevel, cardsToNext, drawCards, rngFrom } from './core/roguelike/cards.ts';
@@ -7388,6 +7388,11 @@ function startRogueStage(): void {
    */
   state.chests = placeChests(state, Math.min(6, 3 + rogue.run.node), randomSeed());
   /*
+   * 撤离点：撒在图边缘（2026-11-29）。
+   * **站着就开撤、走开就中断**，跟敌人死没死无关——这是搜打撤的底线。
+   */
+  state.evacZones = placeEvacZones(state, 2, randomSeed());
+  /*
    * 三档箱的守卫：**一座塔**（2026-11-29）。
    *
    * 用建筑而不是"驻守的兵"：建筑天然不动、自动开火，
@@ -7646,10 +7651,15 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
    * 否则 `doEndTurn` 会以"玩家已赢"为由早退，回合不推进、`moved` 不重置，
    * 于是撤离只有第一手能动。撤离结束（进入下一关/结算）时再关掉。
    */
-  state.config.holdWinner = after.phase === 'evac';
+  // 2026-11-29：撤离改由撤离点触发，清场不再是终点——
+  // 所以"先别判胜负"也要覆盖"敌人清空了但玩家还没撤"的那段时间
+  state.config.holdWinner = after.phase === 'evac' || foesLeft(state) === 0;
   rogue.snap = after;
   // 撤离期间每一步都可能被引擎重新判胜（玩家清场即判胜），见到就抹掉
   if (after.phase !== 'battle' || foesLeft(state) === 0) keepPlaying(state);
+  if (before.clearedTurn === null && after.clearedTurn !== null && after.phase === 'battle') {
+    toast('敌人清空了。去绿圈（撤离点）站两个回合就能撤出——也可以继续搜');
+  }
   if (after.phase === before.phase && after.evacLeft === before.evacLeft) return;
 
   /*

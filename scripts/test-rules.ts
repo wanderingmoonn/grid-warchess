@@ -21245,7 +21245,7 @@ test('守卫箱：时代决定放什么塔', () => {
 });
 
 
-test('守卫箱：塔不算敌人，不挡撤离', () => {
+test('守卫箱：塔不算敌人——清场时间照记，撤不撤由撤离点决定', () => {
   const s = fresh();
   s.units = s.units.filter((u) => u.owner === 'A');
   const tower = place(s, 'B', 'tower', 3, 3);
@@ -21257,7 +21257,42 @@ test('守卫箱：塔不算敌人，不挡撤离', () => {
     expectedTurns: 10,
     playerSeat: 'A',
   });
-  assert.equal(snap.phase, 'evac', '只剩守卫塔时应当可以撤离');
+  assert.equal(snap.clearedTurn, s.turn, '只剩守卫塔时按清场记时间');
+  assert.equal(snap.phase, 'battle', '撤离要玩家自己站到撤离点上');
+});
+
+
+test('撤离：站进撤离点就开始撤，与敌人死没死无关', () => {
+  const s = fresh();
+  s.evacZones = [{ x: 9, y: 9 }];
+  const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
+  const enemy = s.units.find((u) => u.owner === 'B')!;
+  enemy.hp = 99; // 敌人还好好活着
+  const me = s.units.find((u) => u.owner === 'A')!;
+  me.x = 9;
+  me.y = 9;
+  const snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
+  assert.equal(snap.phase, 'evac', '站在撤离点就该开撤');
+  assert.equal(snap.evacLeft, 2);
+});
+
+test('撤离：敌人清空但人不在撤离点，仍然是战斗阶段', () => {
+  const s = fresh();
+  s.evacZones = [{ x: 9, y: 9 }];
+  s.units = s.units.filter((u) => u.owner === 'A');
+  const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
+  const snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
+  assert.equal(snap.phase, 'battle', '清场不再是撤离条件');
+  assert.equal(snap.clearedTurn, s.turn, '但清场时间仍要记下来（算省了几手）');
+});
+
+test('撤离：走出撤离点就中断，倒计时清零', () => {
+  const s = fresh();
+  s.evacZones = [{ x: 9, y: 9 }];
+  const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
+  const snap = observe(s, s, { phase: 'evac', evacLeft: 2, clearedTurn: 3 }, ctx);
+  assert.equal(snap.phase, 'battle', '没人站在点位上就得退回战斗');
+  assert.equal(snap.evacLeft, 0);
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
