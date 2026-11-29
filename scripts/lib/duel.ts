@@ -100,12 +100,33 @@ export function fight(a: string, b: string, n: number, expansionIds: readonly st
 
         const tg = attackableTargets(s, live).filter((t) => t.owner !== who);
         if (tg.length > 0) {
-          const t = [...tg].sort((x, y) => x.hp - y.hp)[0]!;
-          const r = applyAction(s, { type: 'ATTACK', unitId: live.id, targetId: t.id });
-          if (r.ok) {
+          /*
+           * **集火到死，余下次数换下一个**（用户 2026-11-29 12:30 定：这就是真人打法）。
+           *
+           * `burst` 是"一回合能进行几次**独立攻击**"：一次 `ATTACK` 只打一个目标、伤害是单发，
+           * `attacksLeft` 减 1，减到 0 才 `acted`。原来这里只打了一发就 `continue`，
+           * 而主循环挑人的条件是 `!x.acted`——连发兵打完一枪仍然"没 acted"，
+           * 下一轮 `step` 会**重新捡起同一个兵**，所以以前也能打够次数；
+           * 但它中途会**跳去干别的**（比如重新算 kiting），次数就被浪费掉了。
+           *
+           * 现在写死：**一次出手就把这一回合的次数打完**——优先打血量最少的那个（集火），
+           * 打死了再挑下一个血量最少的。这一条**不引入新的战术**，只是把"该打的次数打满"。
+           *
+           * 注意：同一个兵只有**第一次**出手能选落点（`moved` 之后引擎不允许再移动），
+           * 所以这个循环里只做 ATTACK，不做 MOVE。
+           */
+          for (let shot = 0; shot < 16; shot++) {
+            const me = s.units.find((x) => x.id === live.id);
+            if (!me || me.hp <= 0) break;
+            if (me.acted || (me.attacksLeft !== undefined && me.attacksLeft <= 0)) break;
+            const targets = attackableTargets(s, me).filter((t) => t.owner !== who && t.hp > 0);
+            if (targets.length === 0) break;
+            const t = [...targets].sort((x, y) => x.hp - y.hp)[0]!;
+            const r = applyAction(s, { type: 'ATTACK', unitId: me.id, targetId: t.id });
+            if (!r.ok) break;
             s = r.state;
-            continue;
           }
+          continue;
         }
         const goal = nearest;
         let best: { x: number; y: number } | null = null;

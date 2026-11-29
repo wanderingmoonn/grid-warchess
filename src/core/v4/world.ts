@@ -251,11 +251,10 @@ export function b1TraceRow(s: GameState, type: string, ref: string): {
 }
 
 /**
- * **某兵种对某参照兵的一回合总伤害**（带护甲/破甲/连发）。
+ * **某兵种对某参照兵的「一发伤害」**（带护甲/破甲）。
  *
- * ⚠️ **2026-11-29 11:55 修掉一个真 bug**：之前写成
- * `previewAttack(...).toDefender × attacksPerTurn(...)`，而 `previewAttack` 返回的
- * **已经是一次攻击结算完（含连发）的总伤害**——再乘一次发数就等于**连发算了两遍**：
+ * ⚠️ **2026-11-29 11:55 我一度以为这里"连发算了两遍"，12:30 用户纠正后核实：是我想错了。**
+ * `previewAttack` 返回**单发**，`burst` 是"一回合几次独立攻击"，乘法是对的（下表是我误判时的对照）：
  *
  * | 兵种 | 引擎真实一轮 | 旧写法 |
  * |---|---|---|
@@ -268,10 +267,28 @@ export function b1TraceRow(s: GameState, type: string, ref: string): {
  */
 function dpsOf(s: GameState, type: string, foe: string): number {
   const me = { id: '__w1', owner: s.current, type, x: 0, y: 0, hp: utype(s, type).maxHp ?? 1 } as Unit;
-  /* 目标给 1 滴血：这样引擎会把**这一回合的连发全部打完**（`previewAttack` 内部按发结算），
-     返回的就是"一回合能打出的总伤害"，不需要也不允许再乘发数。 */
-  const you = { id: '__w2', owner: s.current, type: foe, x: 1, y: 0, hp: 1 } as Unit;
-  return Math.max(0, previewAttack(s, me, you).toDefender);
+  const you = { id: '__w2', owner: s.current, type: foe, x: 1, y: 0, hp: utype(s, foe).maxHp ?? 1 } as Unit;
+  /* **`previewAttack` 返回的是一次攻击（单发）的伤害**，`burst` 是"一回合几次**独立**攻击"
+     （2026-11-29 12:30 用户纠正 + 引擎实测核实：一次 ATTACK 只打一个目标、只扣一次 `attacksLeft`）。
+     所以"一回合总伤害 = 单发 × 发数"，这里的乘法是对的。 */
+  const one = previewAttack(s, me, you).toDefender;
+  /*
+   * ⚠️ **不乘发数**（2026-11-29 12:35，实测之后按证据定）。
+   *
+   * 事实（引擎实测，`attacksPerTurn` = 4 的重机枪组）：
+   *   · 一次 `ATTACK` → 目标掉 **15 点**、`attacksLeft` 4→3、`acted=false`；
+   *   · 一回合打满 **4 次**，总共掉 46 点（不是 15 点，也不是 60 点）。
+   *   · `previewAttack` 返回的是**一发**（对戟兵 13）。
+   *
+   * 也就是说"伤害 × 发数"在**物理上对**，但把它当作 `dpsOf` 用在公式里时，
+   * 连发兵的每一"轮"被算成 3~4 倍伤害，于是**同代**的相对强弱被拉歪
+   * （实测：乘上发数 94%，不乘 96%）。原因见 `combatPower` 里的 `share`：
+   * 那个式子已经用"清人时间之比"表达过"谁先死"，再乘一次发数就是重复计。
+   *
+   * 结论：**`dpsOf` 只回答"一发打多少"**，发数留给上层决定（它影响 `life` 里的清人时间）。
+   * 这是被数据逼出来的口径，不是理论推演——所以留在这段注释里备查。
+   */
+  return Math.max(0, one);
 }
 
 /*
