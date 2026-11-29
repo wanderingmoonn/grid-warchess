@@ -217,7 +217,7 @@ push('# 肉鸽 2.0 内容总表（2026-11-29）');
 push();
 push('> 这张表由 `npm run rogue:content`（`scripts/rogue-content.ts`）从代码跑出来，**数值就是游戏里的数值**，不是手抄的。');
 push('> "第一层/第二层/第三层"三列已经是换算后的实际值；改数据后重跑生成器即可刷新。');
-  push('> Excel 版：同一条命令还会写 `docs/肉鸽内容表.xlsx`（要直接改表就用它）。');
+  push('> Excel 版：同一条命令还会写 `docs/肉鸽内容表.xlsx`——那是**参数表**（一个字段一列、全是数字），要改设计就用它；本文是"改完长什么样"。');
 push();
 push('## 〇、三个层系数（所有"对不上"的数值都是它们造成的）');
 push();
@@ -340,6 +340,35 @@ fs.writeFileSync(path.join(ROOT, 'docs/肉鸽内容表.tsv'), tsv.join('\n'), 'u
 fs.mkdirSync(path.join(ROOT, '.tmp'), { recursive: true });
 const contentJson = {
   meta: { generated: new Date().toISOString().slice(0, 10) },
+  /*
+   * 原始参数（未换算）：Excel 的参数表要用这一份，一个字段一列，方便直接改数。
+   * 上面那些 `l1/l2/l3` 是"玩家看到的样子"，这里是"代码里的样子"。
+   */
+  raw: {
+    relics: RELICS.map((r) => ({ id: r.id, name: r.name, price: r.price ?? 200, effect: r.effect, desc: r.desc })),
+    decisions: DECISIONS.map((d) => ({
+      id: d.id,
+      label: d.label,
+      hint: d.hint,
+      cost: d.cost ?? 0,
+      atk: d.atk ?? 0,
+      hp: d.hp ?? 0,
+      armor: d.armor ?? 0,
+      move: d.move ?? 0,
+      enemyCut: d.enemyCut ?? 0,
+      cityDamage: d.cityDamage ?? 0,
+      defenseDamage: d.defenseDamage ?? 0,
+      enemyHp: d.enemyHp ?? 0,
+      tempUnits: d.tempUnits ?? 0,
+    })),
+    supply: { hp: 6, armor: 1, base: 110 },
+    worlds: Object.fromEntries(Object.entries(WORLDS).map(([id, w]) => [id, w.name])),
+    events: EVENTS.map((e) => ({
+      id: e.id,
+      title: e.title,
+      choices: e.choices.map((c) => ({ label: c.label, hint: c.hint ?? '', effect: c.effect })),
+    })),
+  },
   relics: relicRows.map((r) => ({
     id: r.id,
     name: r.name,
