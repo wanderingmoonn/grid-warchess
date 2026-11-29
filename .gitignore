@@ -70,3 +70,6 @@ _publish.zip
 server/data/
 # 长局回放（本地产物，别提交）
 replays/
+
+# workbuddy-docx 流水线中间产物（md / html / 快照）
+output/
