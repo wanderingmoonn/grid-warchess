@@ -1545,7 +1545,45 @@ export function buildWorld(s: GameState, me: PlayerId): World {
         }
       }
     }
-    if (best) return best;
+    /*
+     * ── **B 档（2026-11-29 13:50）：取"打得到的那座"，不再取"所有城对的最小"** ──
+     *
+     * 原来取**最小**。实测后果（附录十六 §16.3）：seed 919 第 8 手，`c2→c4` 从 35 步变成 21 步
+     * （v4 在中间造了桥），窗口就从 11 掉到 7——**"仗越打路越短，窗口反而越短"**，方向是反的。
+     *
+     * 现在改成"**这一仗最可能打的那座城**"：
+     *
+     *   left = min over 我城 a 的【 max over 敌城 b 的 left(a→b) 】
+     *
+     * 读出来是：**从我离前线最近的那座城出发，打到最远的那座敌城要几手**。
+     * 换句话说——"最坏情况下这一仗能拖多久"，而不是"最好情况下多久就打完"。
+     * 用户 13:43 的话：人类估发展期会估得差不多，v4 总是**估小**；
+     * 取最大而不是最小，正是把"估小"这条系统性偏差扭回来。
+     */
+    if (best) {
+      let worst = best;
+      for (const a of mine) {
+        let far = 0;
+        let farB = '';
+        let farSteps = 0;
+        for (const b of foes) {
+          for (const p of cityTiles(a)) {
+            for (const q of cityTiles(b)) {
+              const steps = stepFrom(p)[idxOn(s, EARTH, q.x, q.y)] ?? Infinity;
+              if (!Number.isFinite(steps)) continue;
+              const left = Math.ceil(steps / move);
+              if (left > far) {
+                far = left;
+                farB = b.id;
+                farSteps = steps;
+              }
+            }
+          }
+        }
+        if (far > 0 && far > worst.left) worst = { left: far, fromCityId: a.id, cityId: farB, move, steps: farSteps, via: 'city' };
+      }
+      return worst;
+    }
 
     /*
      * ② `field`：城对城都走不通（多半隔着河）。那就退一步问：
