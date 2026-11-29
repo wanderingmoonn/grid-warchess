@@ -100,16 +100,15 @@ import { geometricNeeds, keepClearOf, type Need } from './needs.ts';
  *
  * 为什么还放在服务层：三层同时读它（守城、升级阶梯、采购、分兵额度），它是事实不是投影。
  */
-/* ── 临时开关（B1 对表用，2026-11-29）────────────────────────
- * `V4_WORTH=old|b1`：决定三层读到的是**旧公式**还是 **B1 候选**。
- * 默认（不设）= old，所以 CI、40 题、对打的读数都不变；
- * 设成 `b1` 才真的换判据，用来跑"逐题归因 / 回放 / 对打"。
- * 对表跑完、用户点头之后，把这个开关连同旧公式一起删掉（只留一个实现）。
+/* ── 回退开关（2026-11-29 收口后保留）──────────────────────
+ * `V4_WORTH=old`：把身价**整条链切回旧公式**（2026-11-29 12:55 收口之后，默认是 B1）。
+ * 留着它只为一件事：**回退对照**。查旧读数、复现旧红绿时用得上。
  */
-const useB1 = (): boolean => process.env.V4_WORTH === 'b1';
+const useOld = (): boolean => process.env.V4_WORTH === 'old';
 
 export function unitWorthOfType(s: GameState, typeId: string): number {
-  if (useB1()) return b1PerCellOfType(s, typeId);
+  /* **B1 现在就是默认**（2026-11-29 12:55 收口）。旧公式留着当对照，设 `V4_WORTH=old` 可回退。 */
+  if (!useOld()) return b1PerCellOfType(s, typeId);
   const era = utype(s, typeId).era ?? 1;
   const vals = worthRefs(s, era).map((r) => combatPower(s, typeId, r));
   if (vals.length === 0) return 0;
@@ -119,12 +118,11 @@ export function unitWorthOfType(s: GameState, typeId: string): number {
 }
 
 /*
- * ⚠️ 为了让 v4 的 40 题**一题不变**（B1 的硬门槛：服务层换出口，不许动决策），
- * `unitWorthOfType` 暂时保持旧公式原样；新公式以 `b1WorthOfType` 的名字先挂着，
- * 由 `scripts/probe-b1.ts` 拿两把尺子（同代一致 / 跨代一致）对比。
+ * **2026-11-29 12:55：B1 已收口，这是线上公式。** 旧公式保留在下面的 `else` 分支里，
+ * 设 `V4_WORTH=old` 可以整条链回退到旧行为（对表、查旧读数时用）。
  *
- * 等 B1 的读数出来、用户点头之后，再把 `unitWorthOfType` 的实现换成新公式
- * （那一步才算"换判据"，必须逐题归因）。**在那之前不许删旧的**：删了就没法回退对表。
+ * 读数（`scripts/probe-strength.ts`，19 个兵 171 对，不带时代标签）：
+ * 谁强 68% → **96%**、碾压档 70% → **97%**、斩杀线 56% → **98%**。
  */
 export function b1WorthOfType(s: GameState, typeId: string): number {
   const vals = b1Pool(s, typeId).map((r) => combatPower(s, typeId, r));
