@@ -37,6 +37,8 @@ import {
   themeFor,
   themeOf,
   enemyScale,
+  highGainOf,
+  isHeroUnit,
   trialActive,
   STEPS_PER_LAYER,
 } from '../src/roguelike/run.ts';
@@ -1437,6 +1439,47 @@ console.log('\n[平衡] 三档发放 / 难度旋钮 / 末法修为');
   check(WORLDS.arms.enemyK === 1.05, '军备难度 +5%', String(WORLDS.arms.enemyK));
   check(WORLDS.cultivation.enemyK === 1.05, '修真难度 +5%', String(WORLDS.cultivation.enemyK));
   check(!WORLDS.fantasy.enemyK && !WORLDS.base.enemyK, '奇想/原版不加难度（它们靠发兵档位补）');
+
+  /*
+   * ④ 奇想的高级兵位 = **英雄**（2026-11-30 用户定）。
+   * 规则：同种英雄只能有一只，不同种可以共存；本层英雄收齐后改发 2 个中档兵。
+   */
+  const fr = startRun(31, 'frontier');
+  fr.world = 'fantasy';
+  fr.layer = 2;
+  fr.army = [{ type: 'ge', count: 1 }];
+  for (let i = 0; i < 6; i += 1) {
+    applyEffect(fr, { add: { type: 'layer-high', count: 1 } }, makeRng(i + 1));
+  }
+  const gotHeroes = fr.army.filter((a) => isHeroUnit(a.type));
+  check(gotHeroes.length === 6, '奇想 L2 连领 6 次高级兵，收齐 6 个英雄', `${gotHeroes.length} 只`);
+  check(new Set(gotHeroes.map((a) => a.type)).size === 6, '六个英雄各不相同（不重复）');
+
+  const nonHeroBefore = fr.army.filter((a) => !isHeroUnit(a.type)).reduce((n, a) => n + a.count, 0);
+  const after = applyEffect(fr, { add: { type: 'layer-high', count: 1 } }, makeRng(99));
+  const nonHeroAfter = fr.army.filter((a) => !isHeroUnit(a.type)).reduce((n, a) => n + a.count, 0);
+  check(nonHeroAfter === nonHeroBefore + 2, '英雄收齐后，高级兵位改成 2 个中档兵', after.join('，'));
+
+  // 同种英雄第二次：拦下，不叠成两只
+  const dup = applyEffect(fr, { add: { type: gotHeroes[0]!.type, count: 1 } }, makeRng(1));
+  check(
+    (fr.army.find((a) => a.type === gotHeroes[0]!.type)?.count ?? 0) === 1,
+    '同种英雄只能有一只（第二次被拦下）',
+    dup.join('，'),
+  );
+  check(dup.some((t) => t.includes('已经有')), '拦下时会给一句说明，不静默吞掉');
+
+  // 不同英雄可以共存：上面 6 只就是证据（再确认一次语义）
+  check(gotHeroes.length > 1, '不同种英雄可以同时在队里');
+
+  // 其它三支史不吃这条：高级兵仍是"最强单位"，不是英雄
+  const br = startRun(32, 'frontier');
+  br.world = 'base';
+  br.layer = 3;
+  br.army = [{ type: 'ge', count: 1 }];
+  const bg = highGainOf(themeOf(br), 'base', br, makeRng(1));
+  check(!bg.hero && !isHeroUnit(bg.type), '原版的高级兵不是英雄', unitName(bg.type));
+  check(unitName(bg.type) === '中型坦克', '原版 L3 高级兵严格取最强（中型坦克）', unitName(bg.type));
 
   const pool2 = themeFor('base', 2, []).pool;
   const b1 = enemyScale(2, 'battle', 6, pool2, 0, 1, 1).budget;

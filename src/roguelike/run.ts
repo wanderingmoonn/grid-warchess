@@ -427,12 +427,24 @@ function byPower(pool: readonly string[]): string[] {
  *   · **`avoid` 是降权不是剔除**：一档只有 4 只时，硬剔三次就把选择退化成一只。
  *     权重 0.25 的意思是"刚发过的还能再发，但得排到后面"。
  */
-function pickTopBand(pool: readonly string[], rng: Rng, avoid: readonly string[] = [], ratio = 0.62): string {
+function pickTopBand(
+  pool: readonly string[],
+  rng: Rng,
+  avoid: readonly string[] = [],
+  ratio = 0.62,
+  /**
+   * 档位里至少要有几个候选；不够就退回"最强的 N 个"。
+   *
+   * 默认 4 是为了**多样性**（见上面那段注释）。但"高级兵位"要的不是多样性，
+   * 是"这一层最强的那只"——那里传 1，档位圈到几只就是几只，不再为凑数放宽。
+   */
+  minCandidates = 4,
+): string {
   const sorted = byPower(pool);
   if (sorted.length === 0) return '';
   const top = powerOf(sorted[sorted.length - 1] as string);
   const band = sorted.filter((id) => powerOf(id) >= top * ratio);
-  const need = Math.min(sorted.length, 4);
+  const need = Math.min(sorted.length, Math.max(1, minCandidates));
   const final = band.length >= need ? band : sorted.slice(sorted.length - need);
   const weights = final.map((id) => (avoid.includes(id) ? 0.25 : 1));
   const total = weights.reduce((a, b) => a + b, 0);
@@ -458,10 +470,13 @@ function pickTopBand(pool: readonly string[], rng: Rng, avoid: readonly string[]
 const TIER_LIFT: Record<WorldId, number> = { base: 0.3, arms: 0, fantasy: 0.3, cultivation: 0 };
 
 /**
- * 奖励挑兵时"最强的一档"有多宽：越小越偏顶级。
+ * **「本层高级兵」**这一格挑兵时"最强的一档"有多宽：越小越偏顶级。
  *
- * 军备/修真保持 0.62（为了多样性，见 `pickTopBand` 的注释）；原版/奇想收紧到
- * 0.8——它们本来就弱，奖励再摇到档位下沿，"打赢一场"的正反馈就更淡了。
+ * 军备/修真保持 0.62；原版/奇想收紧到 0.8 并且**严格**（不再为凑够 4 个候选
+ * 放宽回整池，见 `pickTopBand` 的 `minCandidates`）——它们本来就弱，
+ * "高级兵"再随机到档位下沿，这一格就等于没给。
+ *
+ * 普通战利品（`rollLayerUnit`）**不用**它：那里要的是"每场都不一样"。
  */
 function bandOf(world: WorldId): number {
   return TIER_LIFT[world] > 0 ? 0.8 : 0.62;
@@ -545,10 +560,66 @@ function storyHighOf(
     const own = theme.poolHigh.filter(
       (id) => !isHero(id) && packsForUnit(id).some((p) => story.has(p)),
     );
-    const picked = pickTopBand(own, rng, avoid, bandOf(world));
+    /*
+     * 原版/奇想的"高级兵"：0.8 的档位 + **严格**（`minCandidates = 1`）。
+     * 池子里只有三四只高代兵时，放宽到"最强 4 只"等于整池随机——
+     * 上一版就是这样把"高级兵"发成了摩托化步兵。这里不再放宽。
+     */
+    const strict = TIER_LIFT[world] > 0;
+    const picked = pickTopBand(own, rng, avoid, bandOf(world), strict ? 1 : 4);
     if (picked) return picked;
   }
-  return pickTopBand(theme.poolHigh, rng, avoid, bandOf(world)) || highOf(theme);
+  const strict = TIER_LIFT[world] > 0;
+  return pickTopBand(theme.poolHigh, rng, avoid, bandOf(world), strict ? 1 : 4) || highOf(theme);
+}
+
+/**
+ * 「这一层的英雄」= 本层池子里 `hero === true` 的那几只。
+ *
+ * 奇想是唯一有英雄的一支（L2：暗夜死灵法师/矮人王/史莱姆牢大/刺客大师/
+ * 神圣骑士长/不死鸟；L3：天使/精灵女王/至尊法师），其它三支一个都没有。
+ */
+function heroesOfLayer(theme: LayerTheme): string[] {
+  return [...new Set([...theme.pool, ...theme.poolHigh])].filter((id) => isHero(id));
+}
+
+/** 一次"发兵"的结果：需要计数，因为奇想的高级兵有时是两只中档兵 */
+export interface UnitGain {
+  type: string;
+  count: number;
+  /** 这一份是"英雄位"（只有奇想会产生） */
+  hero: boolean;
+}
+
+/**
+ * **「这一层的高级兵」实际发什么**（2026-11-30 用户口径）。
+ *
+ * 奇想：发**英雄**——随机一只、跳过队里已经有的；本层英雄全在队里了就改成
+ * **两个中档兵**。英雄是奇想的特色，不是"高级兵"的皮，所以这一格直接换人。
+ *
+ * 其它三支：照旧是"本层最强的那只"（`storyHighOf`，层末/休整统一走它）。
+ *
+ * `avoid`（最近发过的战利品）只对非英雄那一条有意义——英雄本来就不会重复发。
+ */
+export function highGainOf(
+  theme: LayerTheme,
+  world: WorldId,
+  run: RunState,
+  rng: Rng,
+  avoid: readonly string[] = [],
+): UnitGain {
+  if (world === 'fantasy') {
+    const owned = new Set(run.army.map((a) => a.type));
+    const left = heroesOfLayer(theme).filter((id) => !owned.has(id));
+    if (left.length > 0) {
+      const fresh = left.filter((id) => !avoid.includes(id));
+      const pool = fresh.length > 0 ? fresh : left;
+      return { type: pool[rng.int(pool.length)] as string, count: 1, hero: true };
+    }
+    // 全都有了：奇想的高级兵位换成两只中档兵
+    return { type: midOf(theme, world), count: 2, hero: false };
+  }
+  return { type: storyHighOf(theme, world, rng, avoid), count: 1, hero: false };
 }
 
 /**
@@ -953,18 +1024,25 @@ function applyEffectInner(
     notes.push(`下一战生命 ${asPct(effect.nextHp)}`);
   }
   if (effect.add) {
-    const type = resolveType(theme, effect.add.type, run.world);
     /*
-     * 英雄**发不出第二个**：本体的规则是"同一方场上只能有一个"，
-     * 而肉鸽的兵是白给的（战利品/事件），不在这里拦就会攒出两个英雄。
-     * 已经有一位时，这一项改成一句说明，不静默吞掉。
+     * 「本层高级兵」是一个**位置**，不是一只固定的兵：
+     * 奇想发英雄（随机、不重复），其它史发最强单位。见 `highGainOf`。
      */
-    if (isHero(type) && armyHasHero(run.army)) {
-      notes.push(`队伍里只能有一位英雄，${unitName(type)} 没跟上来`);
+    const gain: UnitGain =
+      effect.add.type === 'layer-high'
+        ? highGainOf(theme, run.world, run, rng, run.lastLoot ?? [])
+        : { type: resolveType(theme, effect.add.type, run.world), count: effect.add.count, hero: false };
+    /*
+     * 英雄**同名的只能有一只**（同一个英雄不能攒两张），不同名的可以有多只——
+     * 奇想的高级兵就是"收英雄"的入口，全收齐之前一直给新的。
+     * 队里已有同一只时改一句说明，不静默吞掉。
+     */
+    if (isHero(gain.type) && run.army.some((a) => a.type === gain.type)) {
+      notes.push(`队里已经有 ${unitName(gain.type)} 了，这一份没跟上来`);
     } else {
-      const n = isHero(type) ? 1 : effect.add.count;
-      grantUnits(run, type, n);
-      notes.push(`${unitName(type)} ×${n}${isHero(type) ? '（英雄）' : ''}`);
+      const n = isHero(gain.type) ? 1 : gain.count;
+      grantUnits(run, gain.type, n);
+      notes.push(`${unitName(gain.type)} ×${n}${isHero(gain.type) ? '（英雄）' : ''}`);
     }
   }
   if (effect.remove) {
@@ -1841,12 +1919,14 @@ export function rollLayerUnit(
   clock: number,
   rng: Rng,
   avoid: readonly string[] = [],
-  world: WorldId = 'base',
 ): string {
   const p = Math.max(0, Math.min(1, clock / STEPS_PER_LAYER));
-  const band = bandOf(world);
-  const high = pickTopBand(theme.poolHigh, rng, avoid, band);
-  const low = pickTopBand(theme.pool, rng, avoid, band);
+  /*
+   * 战利品**不收紧**档位：它要的是"同一层里每场都不一样"，
+   * 收紧成"最强那一只"会让三场战斗发三只同样的兵。
+   */
+  const high = pickTopBand(theme.poolHigh, rng, avoid);
+  const low = pickTopBand(theme.pool, rng, avoid);
   if (rng.next() < p && high) return high;
   return low || high;
 }
@@ -1866,7 +1946,7 @@ export function rollLayerUnit(
 export function rewardOptions(run: RunState, kind: RoomKind, rng: Rng): RewardOption[] {
   const theme = themeOf(run);
   const owned = new Set(run.relics);
-  const unit = rollLayerUnit(theme, run.clock, rng, run.lastLoot ?? [], run.world);
+  const unit = rollLayerUnit(theme, run.clock, rng, run.lastLoot ?? []);
   const unitCost = costOf(unit);
   // 记下最近发过的，下一场别重复同一个（只留 3 个，够避开"连开三个一样的"）
   run.lastLoot = [...(run.lastLoot ?? []), unit].slice(-3);
@@ -1934,11 +2014,15 @@ export function bossRewards(run: RunState, rng: Rng): string[] {
     notes.push('藏品已集齐，折成 60 金');
   }
 
-  const high = storyHighOf(theme, run.world, rng, run.lastLoot ?? []);
-  grantUnits(run, high, 1);
-  notes.push(`${unitName(high)} ×1`);
-  run.gold += costOf(high);
-  notes.push(`${costOf(high)} 金`);
+  /*
+   * 层末的"高级兵"走同一个位置：奇想给英雄（全收齐了给两只中档），其它史给最强单位。
+   * "等价钱"照旧按**这一份的造价 × 数量**折算——英雄也是兵，有造价。
+   */
+  const gain = highGainOf(theme, run.world, run, rng, run.lastLoot ?? []);
+  grantUnits(run, gain.type, gain.count);
+  notes.push(`${unitName(gain.type)} ×${gain.count}${gain.hero ? '（英雄）' : ''}`);
+  run.gold += costOf(gain.type) * gain.count;
+  notes.push(`${costOf(gain.type) * gain.count} 金`);
 
   if (run.layer < 3) {
     const next = themeFor(run.world, (run.layer + 1) as LayerId, run.packs);
@@ -2111,15 +2195,18 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
 export function restOptions(run: RunState, rng: Rng): RewardOption[] {
   const theme = themeOf(run);
   const low = lowOf(theme, run.world);
-  const high = storyHighOf(theme, run.world, rng, run.lastLoot ?? []);
+  // 高级兵位：奇想是英雄（全收齐了是两只中档），其它史是最强单位
+  const high = highGainOf(theme, run.world, run, rng, run.lastLoot ?? []);
   const round10 = (n: number): number => Math.round(n / 10) * 10;
   const wage = scaleGold(90, run);
-  const recruitCost = round10(valueOf(high) * 0.9);
+  const recruitCost = round10(valueOf(high.type) * 0.9 * high.count);
   const musterCost = round10(valueOf(low) * 1.2);
+  const highLabel = high.hero ? '1 个本层英雄' : high.count > 1 ? `${high.count} 个本层中档兵` : '1 个本层高级兵';
+  const highName = `${unitName(high.type)}${high.count > 1 ? ` ×${high.count}` : ''}`;
   const hintOf: Record<string, string> = {
     reinforce: `得 1 个本层基础兵（${unitName(low)}）`,
     wage: `+${wage} 金`,
-    recruit: `−${recruitCost} 金，得 1 个本层高级兵（${unitName(high)}）`,
+    recruit: `−${recruitCost} 金，得 ${highLabel}（${highName}）`,
     reform: '把 1 个最低级的兵换成 1 个本层高级兵',
     muster: `−${musterCost} 金，得 2 个本层基础兵`,
   };
@@ -2134,7 +2221,7 @@ export function restOptions(run: RunState, rng: Rng): RewardOption[] {
         : o.id === 'wage'
           ? { gold: wage }
           : o.id === 'recruit'
-            ? { gold: -recruitCost, add: { type: high, count: 1 } }
+            ? { gold: -recruitCost, add: { type: high.type, count: high.count } }
             : o.id === 'reform'
               ? { promote: 1 }
               : { gold: -musterCost, add: { type: low, count: 2 } },

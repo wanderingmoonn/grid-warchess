@@ -761,7 +761,11 @@ function openShop(root: HTMLElement): void {
   document.body.appendChild(host);
 
   const paint = (): void => {
-    const heroLocked = r.army.some((a) => isHeroUnit(a.type));
+    /*
+     * 英雄**同名只能有一只**（不同名的可以有多个——奇想的高级兵就是收英雄）。
+     * 所以这里判的是"这一只买过了吗"，不是"队里有没有英雄"。
+     */
+    const ownedHero = (id: string): boolean => r.army.some((a) => a.type === id);
     const row = (group: 'unit' | 'relic' | 'supply', title: string): string => {
       const items = stock.filter((it) => it.group === group);
       if (items.length === 0) return '';
@@ -772,7 +776,7 @@ function openShop(root: HTMLElement): void {
             // 藏品和补给是摊子上就那一件，买完没了。
             const repeatable = it.group === 'unit';
             const addType = it.effect.add?.type;
-            const heroBlocked = !!addType && isHeroUnit(addType) && heroLocked;
+            const heroBlocked = !!addType && isHeroUnit(addType) && ownedHero(addType);
             const sold = !repeatable && bought.has(it.id);
             const poor = r.gold < it.price;
             return `<button class="rg-shop-item" data-buy="${it.id}" ${
@@ -780,7 +784,7 @@ function openShop(root: HTMLElement): void {
             }>
               <b>${escapeHtml(it.title)}</b>
               <span>${escapeHtml(it.sub)}</span>
-              <em>${heroBlocked ? '队里已有英雄' : sold ? '已售' : poor ? '钱不够' : `${it.price} 金`}</em>
+              <em>${heroBlocked ? '已经有一只了' : sold ? '已售' : poor ? '钱不够' : `${it.price} 金`}</em>
             </button>`;
           })
           .join('')}
@@ -809,8 +813,8 @@ function openShop(root: HTMLElement): void {
       if (!item || r.gold < item.price) return;
       if (item.group !== 'unit' && bought.has(item.id)) return;
       const addType = item.effect.add?.type;
-      if (addType && isHeroUnit(addType) && r.army.some((a) => isHeroUnit(a.type))) {
-        r.log.push('队里只能有一位英雄，这一件没有买');
+      if (addType && isHeroUnit(addType) && r.army.some((a) => a.type === addType)) {
+        r.log.push('这一只英雄已经在队里了，没有重复买');
         paint();
         return;
       }
