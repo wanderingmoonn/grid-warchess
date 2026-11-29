@@ -980,8 +980,8 @@ export function aiNextActionV4(
      */
     const army = recruitAction(s, world, con.need, con.spendCap);
     const rec =
-      sp.mode === 'save'
-        ? null
+      sp.mode === 'save' || sp.mode === 'invest'
+        ? null /* invest：为升级攒钱，这一期一个兵都不造（阶段 6 §22） */
         : sp.mode === 'econOnly'
           ? recruitEcon(s, world, con)
           : sp.mode === 'econThenArmy'

@@ -2009,7 +2009,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
   const bridgePlan =
     !!city && (decision.kind === 'bridge' || decision.kind === 'press');
   const reserveGold = bridgePlan && city && world.needsBridge(city) ? bridgePrice : 0;
-  const spendCap =
+  let spendCap: number | undefined =
     decision.spend.mode === 'save'
       ? decision.spend.cap
       : reserveGold > 0
@@ -2916,6 +2916,21 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
       : undefined;
 
   const econPlan = planEconPosts(s, world, mem);
+  /*
+   * **invest（为升级攒钱）：这一刻要不要真的攒，由计划层判**（阶段 6 §22 / 3a''，2026-11-29 16:35）。
+   *
+   * 决定层只说"我想攒到第 N 代"，它**看不见经济岗有没有铺满**（那是这里的 `econPlan.next`）。
+   * 所以：
+   *   · 还有经济岗 → **降级**成"先铺经济"的语义（`spendCap` 保持 undefined = 照常花）；
+   *   · 已经铺满   → 真的攒，这一期一分钱不花（`spendCap = 0`）。
+   *
+   * 用户 2026-11-29 15:28 的原话正是这个意思：
+   * "单纯攒钱不造经济单位等升级，一定会拖慢发展"。
+   *
+   * 为什么放在这里而不是 `spendCap` 最初那一处：那时 `econPlan` 还没算出来。
+   * 第一版的实现顺序错了一次（`econPlan` 在 700 行之后），tsc 当场拦下——分工没错，位置错了。
+   */
+  if (decision.spend.mode === 'invest' && !econPlan.next && spendCap === undefined) spendCap = 0;
   /*
    * 这一手"有没有人真要用关键格"——决定要不要赶人（见 `planYield` 顶部）。
    *

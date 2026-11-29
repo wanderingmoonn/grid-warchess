@@ -59,13 +59,14 @@ export interface EraTarget {
   /** 总战力 = troops × perCell（三项里最大的那个） */
   worth: number;
   /** 所有候选（打点用，按 worth 从高到低） */
-  options: Array<{ era: number; cost: number; troops: number; perCell: number; worth: number }>;
+  options: Array<{ era: number; cost: number; saveTurns: number; troops: number; perCell: number; worth: number }>;
 }
 
 /**
  * 选这座城的目标代。
  *
  * `left` 是"这一仗还剩几手"（`world.developLeft().left`）。
+ * `perTurnIncome` 是"每手能收多少金"——**攒钱要花手数**，这一项不能省（见下面的注释）。
  * `slots` 是产兵格数（城格去掉站着人的）。
  */
 export function pickEraTarget(
@@ -74,6 +75,8 @@ export function pickEraTarget(
   city: City,
   left: number,
   gold: number,
+  /** 每回合能收多少金（攒钱手数要用它；传 0 表示"完全攒不动"） */
+  perTurnIncome = 0,
 ): EraTarget {
   const ladder = world.eraLadder(city);
   if (ladder.length === 0) {
@@ -85,9 +88,29 @@ export function pickEraTarget(
     cityTiles(city).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
   );
   const options = ladder.map((step) => {
-    /* 单价：这一代最好兵的价格；钱不够就是 0 个（不是负数） */
-    const troops = Math.max(0, Math.min(Math.floor(left * slots), Math.floor((gold - step.acc) / Math.max(1, step.gold))));
-    return { era: step.era, cost: step.acc, troops, perCell: step.worth, worth: troops * step.worth };
+    /*
+     * **两种世界分开算，不能混**（2026-11-29 16:45 修）：
+     *
+     *   · 金已经够（`gold >= step.acc`）→ 这是"**现在就升**"的世界：
+     *     兵数受"剩下的钱 ÷ 单价"和"格子 × 手数"双限；
+     *   · 金还不够（`gold < step.acc`）→ 这是"**要先去攒**"的世界：
+     *     攒钱要花掉 `(acc − gold) ÷ 每手收入` 手，**这几手不能造兵**，
+     *     攒完剩下的手数才是能造兵的时间。所以：
+     *
+     *         可造手数 = left − 攒钱手数
+     *         兵数     = min(可造手数 × 格子, 金能买几个)
+     *
+     * 第一版把"钱不够"直接算成 0 个兵，于是**穷的时候永远选"不升"**——
+     * 而"不升"恰恰是"一辈子攒不起来"的原因（v4 手里有钱就造兵）。
+     * 用户 15:28 要的正是把这条路径算进账里：**攒钱是要花手数的，花完还值不值**。
+     */
+    const affordable = gold >= step.acc;
+    const saveTurns = affordable ? 0 : Math.ceil((step.acc - gold) / Math.max(1, perTurnIncome));
+    const buildTurns = Math.max(0, left - saveTurns);
+    const troops = affordable
+      ? Math.min(Math.floor(left * slots), Math.floor((gold - step.acc) / Math.max(1, step.gold)))
+      : Math.min(Math.floor(buildTurns * slots), Math.floor(gold / Math.max(1, step.gold)));
+    return { era: step.era, cost: step.acc, saveTurns, troops, perCell: step.worth, worth: troops * step.worth };
   });
   /* 当前代也要算进去（不升 = 第 0 个候选，`acc = 0`） */
   const best = [...options].sort((a, b) => b.worth - a.worth || a.cost - b.cost)[0]!;

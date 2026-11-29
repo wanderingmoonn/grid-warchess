@@ -14,6 +14,8 @@
 import type { World } from './world.ts';
 import type { City } from '../types.ts';
 import type { BandTask, Decision, TakeoverStage, UpgradeCandidate, V4Memory } from './types.ts';
+import { pickEraTarget } from './era-target.ts';
+import { incomeNow } from './project.ts';
 import { unitWorth, upgradedCity } from './world.ts';
 import { cityTiles, effectiveStats, previewAttack, utype } from '../rules.ts';
 import { passable } from '../config.ts';
@@ -158,6 +160,50 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
         why: `编队还缺 ${bandGap(s, mem)} 个人，先补兵（不先铺经济）`,
       },
     };
+  }
+
+  /*
+   * **①.5 为升级攒钱**（阶段 6 §22 / 3a''，2026-11-29 16:20）。
+   *
+   * ── 分工（这里踩过一次，写清楚）──────────────────────────
+   *
+   * 决定层能算的：**有没有值得攒的目标**（`pickEraTarget` 选代）、**攒不攒得回来**（钱 ÷ 收入）。
+   * 决定层**算不了**的：**经济名额是不是铺满了**——那是计划层 `planEconPosts` 的结果
+   * （`econPlan.next` 为空才算满）。第一版我在决定层用 `world.econSpots()` 判，
+   * 那是**整张图的候选格**（412 格），永远不为空 → 条件永远不成立（实测 16:30）。
+   *
+   * 所以这里只输出**意愿**：`mode: 'invest'` + 目标代与还差多少。
+   * 计划层拿到之后**再判**"这一刻经济岗还空着没有"：
+   * 有 → 降级成 `econThenArmy`（先铺经济）；没有 → 真的攒钱。
+   * 这是"价格与可行性属于计划层"那条纪律的同一件事。
+   */
+  if (d.kind !== 'defend') {
+    const h = world.developLeft();
+    const left = h ? Math.floor(h.left) : 0;
+    const income = incomeNow(s, world);
+    if (left > 0 && income > 0) {
+      const targets = world.myCities
+        .filter((c) => !c.ruined)
+        .map((c) => pickEraTarget(s, world, c, left, gold, income))
+        .filter((t) => t.era > (world.myCities.find((c) => c.id === t.cityId)?.era ?? 1));
+      const best = [...targets].sort((a, b) => b.worth - a.worth)[0];
+      if (best) {
+        const need = Math.max(0, best.cost - gold);
+        const turnsNeeded = need / income;
+        if (need > 0 && turnsNeeded <= left) {
+          return {
+            ...d,
+            spend: {
+              mode: 'invest',
+              /* 攒到多少个金币为止：目标代的累计费用 */
+              cap: best.cost,
+              untilTurn: keep,
+              why: `为升到第 ${best.era} 代攒钱：还差 ${Math.round(need)} 金，每手 ${Math.round(income)}，约 ${Math.ceil(turnsNeeded)} 手（窗口 ${left} 手）`,
+            },
+          };
+        }
+      }
+    }
   }
 
   /* ② 在发展、或者根本看不见敌人 → 先补经济 */
