@@ -29,6 +29,7 @@ import { resolve } from 'node:path';
 import { applyAction, unitYieldAt, utype } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
+import { unitWorthOfType } from '../src/core/v4/world.ts';
 
 const argOf = (name: string, fallback = ''): string => {
   const i = process.argv.indexOf(`--${name}`);
@@ -254,11 +255,21 @@ function capture(s: GameState): void {
     econYield: s.units
       .filter((u) => u.owner === ME && utype(s, u.type).category === 'economy')
       .reduce((n, u) => n + (unitYieldAt(s, u, u.x, u.y).gold ?? 0), 0),
+    /*
+     * **`armyWorth` 用 v4 的身价口径**（阶段 6 §20.4，2026-11-29 19:30 修正）。
+     *
+     * 原来这里写的是 `atk + maxHp + 射程×4`——那正是 `world.ts` 注释里写明"**已经废掉**"的旧公式
+     * （1 代民兵/戈兵/弓手三个同分）。也就是说 `E-2-03` / `E-2-05` 这些题
+     * **从头到尾都在拿一把废尺子判分**，它们的红绿和 v4 实际用的身价没有关系。
+     *
+     * 现在改成 `unitWorthOfType`（B1：对池内所有对手取中位数），
+     * 并按血量比例折算（残血的一半身价算一半）。
+     */
     armyWorth: s.units
       .filter((u) => u.owner === ME && utype(s, u.type).category === 'combat')
       .reduce((n, u) => {
         const d = utype(s, u.type);
-        return n + ((d.atk ?? 0) + (d.maxHp ?? 0) + (d.range ?? 1) * 4) * (u.hp / Math.max(1, d.maxHp ?? 1));
+        return n + unitWorthOfType(s, u.type) * (u.hp / Math.max(1, d.maxHp ?? 1));
       }, 0),
     alive: s.units.length,
     meCities: s.cities.filter((c) => c.owner === ME && !c.ruined).length,
