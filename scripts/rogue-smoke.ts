@@ -45,6 +45,16 @@ import { attackableTargets, isEliminated, maxHpOf, sameTeam, utype } from '../sr
 import { realmAtkFor } from '../src/core/cultivation/stats.ts';
 import { baseTypeOf, buildBattle, outcomeOf, resultOf, spawnWave, step, survivorsOf } from '../src/roguelike/battle.ts';
 import { makeRng } from '../src/roguelike/rng.ts';
+import {
+  SAVE_KEY,
+  SAVE_VERSION,
+  clearSave,
+  loadSave,
+  sanitizeRun,
+  saveRun,
+  saveSummary,
+} from '../src/roguelike/save.ts';
+import type { StorageLike } from '../src/roguelike/save.ts';
 import type { LayerId, RoomKind, RunState } from '../src/roguelike/types.ts';
 
 const at = <T,>(list: readonly T[], i: number): T => list[i] as T;
@@ -1346,6 +1356,106 @@ console.log('\n[9] 敌人线性化、17 件藏品、比例护甲、房间图前�
     '守城战落点分布',
     `7:${specialAt.filter((n) => n === 7).length} 8:${specialAt.filter((n) => n === 8).length} 9:${specialAt.filter((n) => n === 9).length}`,
   );
+}
+
+// ---------------------------------------------------------------- 存档
+console.log('\n[存档] 写、读、坏档、版本、旧兵种');
+{
+  const mem = new Map<string, string>();
+  const st: StorageLike = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => {
+      mem.set(k, v);
+    },
+    removeItem: (k) => {
+      mem.delete(k);
+    },
+  };
+
+  const r = startRun(4321, 'frontier');
+  const rr = makeRng(77);
+  check(saveRun(r, rr.state(), st), '写档成功');
+  check(mem.has(SAVE_KEY), '落在约定的 localStorage key 上');
+
+  const sum = saveSummary(st);
+  check(!!sum && sum.layer === 1 && sum.step === 0, '摘要：第一层、还没进门', `${sum?.layer}-${sum?.step}`);
+  check(!!sum && sum.units === 6, '摘要的兵数对得上', String(sum?.units));
+  check(!!sum && sum.strategyName.length > 0, '摘要带方略名', sum?.strategyName ?? '');
+
+  /*
+   * 深度相等要按**键排序**比：`sanitizeRun` 是重建对象，字段顺序和原对象不同，
+   * 直接 JSON.stringify 比会假报"不一致"。
+   */
+  const canon = (v: unknown): string => {
+    if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
+    if (v && typeof v === 'object') {
+      const obj = v as Record<string, unknown>;
+      return `{${Object.keys(obj)
+        .sort()
+        .map((k) => `${JSON.stringify(k)}:${canon(obj[k])}`)
+        .join(',')}}`;
+    }
+    return JSON.stringify(v);
+  };
+  const file = loadSave(st);
+  check(!!file && canon(file.run) === canon(r), '读回来的一局与存档前完全一致');
+  check(!!file && file.rng === rr.state(), '随机流状态一起存了', `${file?.rng} vs ${rr.state()}`);
+
+  // 续档之后必须接得上原来那条随机流（否则"读档后每次进货都一样"这类怪事会冒出来）
+  const after = [rr.next(), rr.next(), rr.next()];
+  const reborn = makeRng(file!.rng);
+  check(
+    JSON.stringify([reborn.next(), reborn.next(), reborn.next()]) === JSON.stringify(after),
+    '用存下的 state 重建随机流，后续三颗骰子完全一致',
+  );
+
+  // 坏 JSON
+  mem.set(SAVE_KEY, '{oops');
+  check(loadSave(st) === null, '坏 JSON 读不出来');
+  check(!mem.has(SAVE_KEY), '坏档被顺手删掉（不会每次进开局页都报同一个错）');
+
+  // 版本
+  mem.set(SAVE_KEY, JSON.stringify({ version: SAVE_VERSION + 1, savedAt: Date.now(), rng: 1, run: r }));
+  check(loadSave(st) === null, '版本对不上读不出来');
+  check(!mem.has(SAVE_KEY), '旧版本档被清掉');
+
+  // 兵种被 DLC 删掉：能剔就剔，剔空了整份作废
+  const allGhost = JSON.parse(JSON.stringify(r)) as RunState;
+  allGhost.army = [{ type: 'no-such-unit', count: 3 }];
+  check(sanitizeRun(allGhost) === null, '兵全是不存在的兵种 → 整份作废');
+
+  const mixed = JSON.parse(JSON.stringify(r)) as RunState;
+  mixed.army.push({ type: 'no-such-unit', count: 5 }, { type: 'ge', count: 2 });
+  const fixed = sanitizeRun(mixed);
+  check(!!fixed && fixed.army.every((a) => a.type !== 'no-such-unit'), '不存在的兵种被剔掉');
+  check(!!fixed && (fixed.army.find((a) => a.type === 'ge')?.count ?? 0) === 5, '同兵种会被合并（3+2=5）', String(fixed?.army.find((a) => a.type === 'ge')?.count));
+
+  // 结束的一局不写
+  const done = startRun(1, 'frontier');
+  done.over = { win: true, title: 't', body: '' };
+  check(!saveRun(done, 1, st), '结束的一局不写档');
+
+  // 旧档里如果带着 over，读回来当作没结束
+  const withOver = JSON.parse(JSON.stringify(r)) as RunState;
+  withOver.over = { win: false, title: 'x', body: '' };
+  check(sanitizeRun(withOver)?.over === null, '带 over 的档读回来当成没结束');
+
+  // 越界的 step 夹住
+  const big = JSON.parse(JSON.stringify(r)) as RunState;
+  big.step = 99;
+  big.clock = -3;
+  const clamped = sanitizeRun(big);
+  check(clamped?.step === STEPS_PER_LAYER && clamped?.clock === 0, 'step / clock 越界会被夹回 0~10', `${clamped?.step}/${clamped?.clock}`);
+
+  // 藏品 id 不认识就剔掉
+  const badRelic = JSON.parse(JSON.stringify(r)) as RunState;
+  badRelic.relics = ['forge', 'no-such-relic'];
+  check(JSON.stringify(sanitizeRun(badRelic)?.relics) === JSON.stringify(['forge']), '不存在的藏品被剔掉');
+
+  // clearSave
+  saveRun(r, rr.state(), st);
+  clearSave(st);
+  check(loadSave(st) === null && !mem.has(SAVE_KEY), 'clearSave 之后读不到');
 }
 
 console.log(

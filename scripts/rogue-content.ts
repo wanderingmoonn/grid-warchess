@@ -38,6 +38,8 @@ function stubRng(v: number, rotate = 0): Rng {
       list.push(...out);
       return list;
     },
+    // 桩随机没有"状态"可存（它只用来跑一遍文案，不参与存档）
+    state: () => 0,
   };
 }
 

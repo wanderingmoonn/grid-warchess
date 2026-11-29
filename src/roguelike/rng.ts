@@ -13,6 +13,14 @@ export interface Rng {
   pick<T>(list: readonly T[]): T;
   /** 原地洗牌，返回同一个数组 */
   shuffle<T>(list: T[]): T[];
+  /**
+   * 当前的 32 位内部状态。
+   *
+   * 存档要把"这一局走到哪儿"和"下一颗骰子是哪颗"一起存下来：`RunState` 只描述
+   * 前者，随机流是另一条线。mulberry32 的状态就是一个 32 位数，存它、再用
+   * `makeRng(它)` 重建，续档后的随机序列和没关过网页完全一致。
+   */
+  state(): number;
 }
 
 export function makeRng(seed: number): Rng {
@@ -35,7 +43,7 @@ export function makeRng(seed: number): Rng {
     }
     return list;
   };
-  return { next, int, pick, shuffle };
+  return { next, int, pick, shuffle, state: () => a };
 }
 
 /** 从字符串/时间拿一颗种子（玩家不填种子时的兜底） */

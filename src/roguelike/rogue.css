@@ -1389,3 +1389,97 @@
   font-size: 12px;
   letter-spacing: 0.1em;
 }
+
+/* ==========================================================================
+ * 2026-11-29：局内存档
+ *   · 开局页顶上的「继续上一局」
+ *   · 地图页顶栏的「已存 HH:MM」（点一下立即存）
+ * ======================================================================== */
+
+.rg-resume {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 20px 0 4px;
+  padding: 14px 18px;
+  border: 1px solid #cbbfa8;
+  border-left: 4px solid #2f6ea8;
+  border-radius: 12px;
+  background: #f7f4ec;
+}
+
+.rg-resume-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rg-resume-text b {
+  font-size: 15px;
+  color: #3c3a33;
+}
+
+.rg-resume-text span {
+  font-size: 12.5px;
+  color: #6d6659;
+}
+
+.rg-resume-text i {
+  font-style: normal;
+  font-size: 11px;
+  color: #9a9282;
+  line-height: 1.5;
+}
+
+.rg-resume-btns {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+/* 顶栏的「已存」：做成一个安静的胶囊，点一下立即写档 */
+.rg-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 1px solid #d5cdbb;
+  border-radius: 999px;
+  background: #fffdf6;
+  color: #837b6b;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.rg-save b {
+  font-weight: 600;
+  color: #6d6659;
+  font-variant-numeric: tabular-nums;
+}
+
+.rg-save:hover {
+  border-color: #9dbfdc;
+  background: #f6fbff;
+}
+
+.rg-save.flash {
+  border-color: #2f6ea8;
+  background: #eef5fb;
+  color: #2f6ea8;
+}
+
+.rg-save.flash b {
+  color: #2f6ea8;
+}
+
+/* 存档写不进去（隐私模式 / 配额满）：不能装作存上了 */
+.rg-save.fail {
+  border-color: #d4a99e;
+  background: #fdf6f3;
+  color: #b03a28;
+}

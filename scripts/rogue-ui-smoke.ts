@@ -79,6 +79,65 @@ const nowDoors = root.querySelectorAll('.rg-step.now .rg-door');
 check(nowDoors.length === 2, '当前步有两扇门');
 check(!root.querySelector('.rg-bossrow'), '没走完 10 步时不显示层末会战');
 
+console.log('\n[2b] 存档：自动存、续档、放弃');
+{
+  const key = 'grid-warchess:roguelike2:save';
+  check(!!window.localStorage.getItem(key), '进地图就自动存了一份');
+  const chip = root.querySelector('.rg-save');
+  check(!!chip, '顶栏有「已存」标记');
+  const stamp = chip?.querySelector('b')?.textContent ?? '';
+  check(/^\d{2}:\d{2}$/.test(stamp), '「已存」显示 HH:MM', stamp);
+
+  // 模拟"关掉网页再打开"：重新 boot 一次，开局页应出现续档卡
+  bootRogue(root);
+  check(!!root.querySelector('.rg-start'), '重新打开先到开局页');
+  check(!!root.querySelector('.rg-resume'), '有存档时出现「继续上一局」');
+  const resumeText = (root.querySelector('.rg-resume')?.textContent ?? '').replace(/\s+/g, ' ');
+  check(
+    resumeText.includes('第 1 层') && /\d+ 个兵/.test(resumeText),
+    '续档卡写着层数与兵力',
+    resumeText.slice(0, 80),
+  );
+
+  click(root.querySelector('[data-act="resume"]'));
+  check(!!root.querySelector('.rg-map'), '点「继续」直接回到地图');
+  check(root.querySelectorAll('.rg-step.now').length === 1, '回到存档时的那一步');
+  check(root.querySelectorAll('.rg-door').length === 2, '门还是那两扇（只露当前步）');
+
+  /*
+   * 写不进去的时候必须说出来（隐私模式 / 配额满）。
+   * 这里把 Storage.prototype.setItem 换成一抛异常的桩，点一下「已存」，
+   * 芯片应该变成「未存档」；换回来再点，恢复成「已存 HH:MM」。
+   */
+  const proto = window.Storage.prototype;
+  const origSet = proto.setItem;
+  proto.setItem = () => {
+    throw new Error('quota');
+  };
+  click(root.querySelector('[data-act="save"]'));
+  check(
+    (root.querySelector('.rg-save')?.textContent ?? '').includes('未存档'),
+    '写档失败时显示「未存档」',
+    root.querySelector('.rg-save')?.textContent ?? '',
+  );
+  proto.setItem = origSet;
+  click(root.querySelector('[data-act="save"]'));
+  check(
+    /已存\s*\d{2}:\d{2}/.test(root.querySelector('.rg-save')?.textContent ?? ''),
+    '恢复之后又变回「已存 HH:MM」',
+    root.querySelector('.rg-save')?.textContent ?? '',
+  );
+
+  // 放弃：档被删，开局页不再出现续档卡
+  bootRogue(root);
+  click(root.querySelector('[data-act="discard"]'));
+  check(!root.querySelector('.rg-resume'), '「放弃」之后不再显示续档卡');
+  check(!window.localStorage.getItem(key), '「放弃」把档删了');
+  // 重新开一局，后面的流程接着走
+  click(root.querySelector('.rg-strategy'));
+  check(!!root.querySelector('.rg-map'), '重新开局回到地图');
+}
+
 // 局外检视栏：军队 / 藏品 / 待生效 / 行记（2026-11-26 从一行文字扩成四块）
 const inspect = root.querySelector('.rg-inspect');
 check(!!inspect, '局外有检视栏');

@@ -44,6 +44,7 @@ import {
   trialActive,
 } from './run.ts';
 import { makeRng, randomSeed } from './rng.ts';
+import { clearSave, loadSave, saveRun, saveSummary } from './save.ts';
 import type { Rng } from './rng.ts';
 import type { ArmyEntry, BattleResult, EventDef, RewardOption, RoomNode, RunState } from './types.ts';
 
@@ -70,6 +71,45 @@ function autoWin(): boolean {
 }
 let rng: Rng = makeRng(1);
 let cleanupBattle: (() => void) | null = null;
+/** 上一次成功写档的时间（地图页右上角显示"已存 HH:MM"） */
+let savedAt = 0;
+/** 上一次写档失败了吗（隐私模式 / 配额满）；失败要在界面上说出来 */
+let saveFailed = false;
+
+/**
+ * **自动存档**。
+ *
+ * 调用点只有两类：进/出一间房（地图页重绘）、买东西（商店里每一次成交）。
+ * 不放在"每个状态改动"上——那种散点迟早会漏一个。地图页重绘已经覆盖了
+ * 事件/休整/战斗/战利品/层末/换层的全部结算路径。
+ *
+ * 战斗中不存：存档点是**进这间房之前**，所以打到一半关网页，续档会回到门口。
+ * 这条也写在开局页的说明里，免得玩家以为丢进度。
+ */
+function autosave(): void {
+  // 内容预览（?rogueAuto=win）不写档：那是在看流程，别把玩家的正经存档顶掉
+  if (!run || run.over || autoWin()) return;
+  const ok = saveRun(run, rng.state());
+  saveFailed = !ok;
+  if (ok) savedAt = Date.now();
+}
+
+/** 顶栏那颗「已存 / 未存档」 */
+function saveChip(): string {
+  if (saveFailed) {
+    return `<button class="rg-save fail" data-act="save" title="存档写不进去（浏览器隐私模式或空间满了）。关掉网页这一局会丢">未存档</button>`;
+  }
+  return `<button class="rg-save" data-act="save" title="自动保存：每走完一间房都会存一次；点一下可以立即存">已存 <b>${hhmm(
+    savedAt,
+  )}</b></button>`;
+}
+
+/** 时间戳 → "21:40" */
+function hhmm(ts: number): string {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
 
 export function bootRogue(root: HTMLElement, opts: { onExit?: () => void } = {}): void {
   exitToTitle = opts.onExit ?? null;
@@ -161,6 +201,45 @@ function dlcSection(): string {
   </section>`;
 }
 
+/**
+ * 开局页顶上的「继续上一局」。
+ *
+ * 只在真的有一份能读的档时出现——`saveSummary()` 内部已经过了一遍校验，
+ * 坏档会被它顺手清掉，所以这里不需要再判一次。
+ */
+function resumeCard(): string {
+  const s = saveSummary();
+  if (!s) return '';
+  const step = Math.min(s.step + 1, STEPS_PER_LAYER);
+  return `<section class="rg-resume">
+    <div class="rg-resume-text">
+      <b>继续上一局 · ${escapeHtml(s.strategyName)}</b>
+      <span>第 ${s.layer} 层 · 第 ${step} 步 · ${s.gold} 金 · ${s.units} 个兵 · ${s.relics} 件藏品${
+        s.world ? ` · ${escapeHtml(s.world)}` : ''
+      }</span>
+      <i>${s.ago}存的。战斗中关掉网页会回到那间房的门口；选下面的方略会开新局并覆盖它。</i>
+    </div>
+    <div class="rg-resume-btns">
+      <button class="rg-btn" data-act="resume">继续</button>
+      <button class="rg-btn ghost" data-act="discard">放弃</button>
+    </div>
+  </section>`;
+}
+
+/** 续档：读回来 → 重建随机流 → 直接进地图 */
+function resumeRun(root: HTMLElement): void {
+  const file = loadSave();
+  // 读失败（坏档 / 被清掉）就退回开局页，`loadSave` 已经删掉那份坏档
+  if (!file) {
+    showStart(root);
+    return;
+  }
+  run = file.run;
+  rng = makeRng(file.rng);
+  savedAt = file.savedAt;
+  showMap(root);
+}
+
 function showStart(root: HTMLElement): void {
   root.innerHTML = `
     <div class="rg-start">
@@ -170,6 +249,7 @@ function showStart(root: HTMLElement): void {
         <p>三层、每层十步，走房间图。赢了往下一层走，输了这一局就没了。</p>
         <p class="rg-sub">和标题页那个「肉鸽」不是同一套：那套是原版规则的线性切片；这一套把所有东西都揉进来了——房间图、事件、商店、营地、藏品。第四层不在本次范围内。</p>
       </header>
+      ${resumeCard()}
       <section class="rg-strategies">
         ${STRATEGIES.map(
           (s) => `<button class="rg-strategy" data-strategy="${s.id}">
@@ -190,6 +270,16 @@ function showStart(root: HTMLElement): void {
     const el = e.target as HTMLElement | null;
     if (el?.closest('[data-act="exit"]')) {
       exitToTitle?.();
+      return;
+    }
+    if (el?.closest('[data-act="resume"]')) {
+      resumeRun(root);
+      return;
+    }
+    if (el?.closest('[data-act="discard"]')) {
+      clearSave();
+      run = null;
+      showStart(root);
       return;
     }
     if (el?.closest('[data-pack-reset]')) {
@@ -317,6 +407,13 @@ function buffRows(r: RunState): string[] {
 function showMap(root: HTMLElement): void {
   if (!run) return;
   cleanup();
+  /*
+   * 进地图就把当前局面写下去。
+   *
+   * 所有结算路径最后都会回到这里（事件/休整/战斗/战利品/守城报酬/层末/换层），
+   * 所以这一个点就等于"每走完一间房存一次"，不用在每个分支里各写一遍。
+   */
+  autosave();
   const r = run;
   const theme = themeOf(r);
   /*
@@ -396,6 +493,7 @@ function showMap(root: HTMLElement): void {
           <span>金 <b>${r.gold}</b></span>
           <span>兵 <b>${armyCount(r.army)}</b></span>
           <span title="${escapeHtml(r.packs.join('、') || '没有可选扩展')}">扩展 <b>${r.packs.length}</b></span>
+          ${saveChip()}
           ${exitBtn('rg-btn ghost rg-exit-inline')}
         </div>
       </header>
@@ -446,7 +544,27 @@ function showMap(root: HTMLElement): void {
 
   root.onclick = (e) => {
     const el = e.target as HTMLElement | null;
+    if (el?.closest('[data-act="save"]')) {
+      autosave();
+      // 整颗换掉（成功/失败是两种结构），换完闪一下——失败态不闪，别让它像"操作成功"
+      const chip = root.querySelector('.rg-save');
+      if (chip) {
+        const shell = document.createElement('div');
+        shell.innerHTML = saveChip();
+        const next = shell.firstElementChild as HTMLElement | null;
+        if (next) {
+          chip.replaceWith(next);
+          if (!saveFailed) {
+            next.classList.add('flash');
+            window.setTimeout(() => next.classList.remove('flash'), 700);
+          }
+        }
+      }
+      return;
+    }
     if (el?.closest('[data-act="exit"]')) {
+      // 退出前再存一次：从别处（比如战斗里）退回来时，档还停在进房之前
+      autosave();
       exitToTitle?.();
       return;
     }
@@ -700,6 +818,8 @@ function openShop(root: HTMLElement): void {
       applyEffect(r, item.effect, rng);
       r.log.push(`买下 ${item.title}（${item.price} 金）`);
       if (item.group !== 'unit') bought.add(item.id);
+      // 成交就存：不然"买完关网页"会退回进店之前，等于白拿
+      autosave();
       paint();
       return;
     }
@@ -710,6 +830,7 @@ function openShop(root: HTMLElement): void {
       r.gold -= cost;
       stock = shopStock(r, rng);
       bought.clear();
+      autosave();
       paint();
       return;
     }
@@ -888,6 +1009,8 @@ function showResultThen(root: HTMLElement, title: string, body: string, next?: (
 
 function showOver(root: HTMLElement): void {
   if (!run) return;
+  // 一局结束了就不该再"继续"：这份档留着只会在开局页骗人点进去
+  clearSave();
   const r = run;
   const over = r.over ?? { win: false, title: '结束', body: '' };
   root.innerHTML = `
