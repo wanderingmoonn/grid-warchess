@@ -182,7 +182,7 @@ const EARLY_LEAD = 3;
  * `W_STAND` 现在是新公式里"白打回合"的权重；旧的 `W_HP` 已经不用了
  * （新公式用"能扛几轮 = 血 ÷ 对面每回合伤害"，这个量的量纲是一轮，不再需要权重）。
  */
-const W_STAND = 0;
+const W_STAND = 1;
 /** 我方阵型宽度（用户野战经验 4~6，取 5）：半平面里一排最多摆几个 */
 const FIT_W = 5;
 /** 一次交火的人数（和标定台一致：每边 6 个）——它给"它最多挨几个人打"封顶 */
@@ -344,14 +344,20 @@ function firingAvg(range: number, n: number): number {
     left -= k;
     row += 1;
   }
-  const maxD = Math.max(1, range);
+  /* ⚠️ **距离从 1 格扫到两倍射程**（2026-11-29 10:10 修）。
+     原来只扫到"射程"为止，等于假设"对面永远在射程内"——
+     可对面是**从射程外走进来的**，那几轮我方一个人都打不到。
+     不把射程外那段算进来，射程就变成了"白送的人数"：
+     射程 1 和射程 7 的平均开火人数只差 5.00 对 5.86，几乎一样。 */
+  if (range <= 1) return 1; /* 射程 1：只能贴身，平均开火人数就是 1 */
+  const maxD = Math.max(1, range * 2);
   let sum = 0;
   for (let d = 1; d <= maxD; d++) {
     let c = 0;
     for (const r of rowsOf) if (r + d - 1 <= range) c += 1;
     sum += c;
   }
-  return Math.max(1, sum / maxD);
+  return sum / maxD; /* 可以是 0：射程外就是没人打得到 */
 }
 
 /**
@@ -406,6 +412,17 @@ function combatPower(s: GameState, type: string, ref: string): number {
   const share = (dmg * mine) / foeHp;
   /* 我能扛几轮：它的伤害也要摊上"它能站几个位置打到我" */
   const life = foeDmg <= 0 ? 99 : myHp / (foeDmg * theirs);
+  /**
+   * **白打窗口**（2026-11-29 10:20）：对面从我方射程外走进它自己的射程，
+   * 要走 `射程差 ÷ 它的移动力` 轮；这几轮**只有我在打它，它一次都打不回来**。
+   *
+   * 为什么必须有这一项：射程 5 的兵打射程 1 的兵，射程差 4、对方移动 2 →
+   * **白打 2 轮**，而对面一队人的血通常只够挨 1~2 轮就没了。
+   * 少了这一项，射程的价值就只剩"开火人数"，而那件事上射程 1 和射程 7 只差 2.50 对 2.93。
+   *
+   * 权重 `W_STAND` 现在**用 1**（也就是"白打的轮数 1:1 记进它能扛的轮数里"），
+   * **不是拍的**：这几轮它打不出伤害，等价于"我多扛了这么多轮"。
+   */
   const stand = standRounds(s, type, ref);
   return share * (life + W_STAND * stand);
 }

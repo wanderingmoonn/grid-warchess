@@ -60,8 +60,11 @@ interface Same {
 interface Cross {
   lo: string;
   hi: string;
+  /** 正反两次**合计**活下（和 `probe-cross` 同一个口径） */
   loLeft: number;
   hiLeft: number;
+  /** 正反两次的**净胜差之和**（和 `probe-squad` 同一个口径） */
+  net: number;
 }
 const same: Same[] = [];
 const cross: Cross[] = [];
@@ -81,7 +84,13 @@ for (const era of [1, 2, 3, 4]) {
     for (const b of combatOfEra(s, era + 1)) {
       const r1 = duel(a, b, N);
       const r2 = duel(b, a, N);
-      cross.push({ lo: a, hi: b, loLeft: r1.aLeft + r2.bLeft, hiLeft: r1.bLeft + r2.aLeft });
+      cross.push({
+        lo: a,
+        hi: b,
+        loLeft: r1.aLeft + r2.bLeft,
+        hiLeft: r1.bLeft + r2.aLeft,
+        net: r1.aLeft - r1.bLeft + (r2.bLeft - r2.aLeft),
+      });
     }
 }
 
@@ -107,17 +116,24 @@ for (const w of WINGS) {
     if (w.of(s, x.hi) > w.of(s, x.lo)) ok2 += 1;
     else wrong2.push(`${name(x.lo)}→${name(x.hi)}`);
   }
-  /* ③ 跨代违反 */
+  /* ③ 跨代违反：实测低代赢（按 net，和 probe-cross 同一口径）、无射程理由，但公式说高代更值钱 */
   const viol: string[] = [];
   for (const x of cross) {
-    if (x.loLeft <= x.hiLeft) continue; /* 高代赢了，不算 */
-    if (suppressed(x.lo, x.hi)) continue; /* 有射程理由，不算 */
+    if (x.net >= 0) continue;
+    if (suppressed(x.lo, x.hi)) continue;
     if (w.of(s, x.hi) > w.of(s, x.lo)) viol.push(`${name(x.lo)} 真的赢 ${name(x.hi)}，但算法说 ${name(x.hi)} 更值钱`);
+  }
+  /* ③b 跨代"谁赢"命中：把身价当判断用（哪边更值钱 = 哪边该赢），对上了算一分 */
+  let okW = 0;
+  for (const x of cross) {
+    if (x.net === 0) continue;
+    if (Math.sign(w.of(s, x.hi) - w.of(s, x.lo)) === Math.sign(x.hiLeft - x.loLeft)) okW += 1;
   }
   report.push(`\n=== ${w.label} ===`);
   report.push(`① 同代方向 ${ok1}/${tot1} = ${((ok1 / Math.max(1, tot1)) * 100).toFixed(0)}%${wrong1.length ? `（错：${wrong1.join('；')}）` : ''}`);
   report.push(`② 跨代方向 ${ok2}/${cross.length} = ${((ok2 / cross.length) * 100).toFixed(0)}%${wrong2.length ? `（低代被算成更值钱：${wrong2.join('、')}）` : ''}`);
   report.push(`③ 跨代违反 ${viol.length} 条${viol.length ? `：\n   - ${viol.join('\n   - ')}` : '（无）'}`);
+  report.push(`③b 跨代"谁赢"命中 ${okW}/${cross.length} = ${((okW / cross.length) * 100).toFixed(0)}%`);
 }
 
 /* ── ④ 身价表（两套并排）───────────────────────────────── */
