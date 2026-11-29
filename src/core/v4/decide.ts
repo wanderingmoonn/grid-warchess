@@ -14,7 +14,7 @@
 import type { World } from './world.ts';
 import type { City } from '../types.ts';
 import type { BandTask, Decision, TakeoverStage, UpgradeCandidate, V4Memory } from './types.ts';
-import { pickEraTarget } from './era-target.ts';
+import { pickEraTarget, type EraTarget } from './era-target.ts';
 import { incomeNow } from './project.ts';
 import { unitWorth, upgradedCity } from './world.ts';
 import { cityTiles, effectiveStats, previewAttack, utype } from '../rules.ts';
@@ -72,6 +72,56 @@ function bandGap(s: GameState, mem: V4Memory | undefined): number {
       const alive = b.unitIds.filter((id) => s.units.some((u) => u.id === id)).length;
       return n + Math.max(0, (b.want ?? b.unitIds.length) - alive);
     }, 0);
+}
+
+/**
+ * **双阈值锁存**：在"每手重算"和"锁死不动"之间取一个带滞后的中间态
+ * （用户 2026-11-29 17:50 定的形状）。
+ *
+ * ── 为什么不能只用一个阈值 ────────────────────────────────
+ *
+ * 单阈值两边都不对：
+ *   · **锁死** → 局面变了也不改，攒一半才发现攒不完；
+ *   · **每手重算** → 在相邻两代之间抖，**抖的代价是钱**：
+ *     实测 919 的 T15 攒到 820、只差 300 就升 4 代，T17 却切去造兵把 645 花光
+ *     （阶段 6 附录二十六 §26.4）。
+ *
+ * ── 锁存器怎么工作 ─────────────────────────────────────
+ *
+ * 打分用**每金能换多少战力**（比值，刻度无关）：
+ *
+ *   score(k) = 这一代的总战力 ÷ 这一代要花的升级费
+ *
+ * 现役目标是记忆里 `eraPlan` 立的那个。三种动作：
+ *
+ *   · 有候选 `score ≥ 现役 score × (1 + UP)`     → **换上去**（升阈值高，防抖）
+ *   · 现役 `score ≤ 最好候选 score × (1 − DOWN)` → **放掉**（降阈值低，防死锁）
+ *   · 中间这一带                                 → **保持不动**，继续按现役攒
+ *
+ * `UP = DOWN = 0.25` 的来历：相邻两代的总战力在临界点上只差约 0.4%（§24.4 实测 23.9 vs 23.5），
+ * 25% 的回差远大于这个噪声，**噪声跨不过去；真变化（差一倍以上）跨得过去**。
+ * 两个数相等不是巧合——回差是"同一个尺子上的宽度"，不对称反而会让某一侧更容易抖。
+ */
+const ERA_HYSTERESIS = 0.25;
+
+function pickWithHysteresis(
+  targets: EraTarget[],
+  mem: V4Memory | undefined,
+): EraTarget | undefined {
+  if (targets.length === 0) return undefined;
+  const score = (t: EraTarget): number => t.worth / Math.max(1, t.cost);
+  const rank = [...targets].sort((a, b) => score(b) - score(a));
+  const top = rank[0];
+  const prev = mem?.eraPlan;
+  const incumbent = prev
+    ? targets.find((t) => t.cityId === prev.cityId && t.era === prev.targetEra)
+    : undefined;
+  /* 没有现役目标（或现役已经被筛掉了：城没了 / 升到了）→ 直接用最好的 */
+  if (!incumbent || !top || top.cityId === incumbent.cityId && top.era === incumbent.era) return top;
+  const up = ERA_HYSTERESIS;
+  if (score(top) >= score(incumbent) * (1 + up)) return top; /* 明显更好：换 */
+  if (score(incumbent) <= score(top) * (1 - up)) return top; /* 现役明显更差：放 */
+  return incumbent; /* 中间带：不动 */
 }
 
 function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory): Decision {
@@ -201,7 +251,7 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
         .filter((c) => !c.ruined)
         .map((c) => pickEraTarget(s, world, c, left, gold, income))
         .filter((t) => t.era > (world.myCities.find((c) => c.id === t.cityId)?.era ?? 1));
-      const best = [...targets].sort((a, b) => b.worth - a.worth)[0];
+      const best = pickWithHysteresis(targets, mem);
       if (best) {
         const need = Math.max(0, best.cost - gold);
         const turnsNeeded = need / income;
