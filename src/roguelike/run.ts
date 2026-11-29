@@ -213,7 +213,7 @@ function exchangeCap(effect: Effect, run: RunState): number {
   const round10 = (n: number): number => Math.round(n / 10) * 10;
   // 兵：按这一层能拿到的兵种算
   if (effect.add) {
-    const type = resolveType(themeOf(run), effect.add.type);
+    const type = resolveType(themeOf(run), effect.add.type, run.world);
     const count = isHero(type) ? 1 : effect.add.count;
     return round10(valueOf(type) * count * 0.9);
   }
@@ -444,13 +444,75 @@ function pickTopBand(pool: readonly string[], rng: Rng, avoid: readonly string[]
   return final[final.length - 1] as string;
 }
 
+/**
+ * 各支史的**发兵档位上移量**（0~1，占池子长度的比例）。
+ *
+ * 为什么需要它：同一句"给一个本层基础兵"，四支史拿到的完全不是一个东西——
+ * 原版 L2 最便宜的是戟兵（战力 60 出头），军备同层最便宜的是线列步兵（贵得多、
+ * 也硬得多）。实测阵容强度是「修真 > 军备 > 奇想 > 原版」，一半差距来自这里：
+ * 兵池本身的强度差，被"取最便宜 / 取中位"这种固定档位原样放大到了玩家手里。
+ *
+ * 2026-11-30 用户定的方向：**不动池子、不动数值，只把发放档位往上挪一档**。
+ * 原版与奇想挪 30%，军备与修真不动（它们已经是强的那一侧）。
+ */
+const TIER_LIFT: Record<WorldId, number> = { base: 0.3, arms: 0, fantasy: 0.3, cultivation: 0 };
+
+/**
+ * 奖励挑兵时"最强的一档"有多宽：越小越偏顶级。
+ *
+ * 军备/修真保持 0.62（为了多样性，见 `pickTopBand` 的注释）；原版/奇想收紧到
+ * 0.8——它们本来就弱，奖励再摇到档位下沿，"打赢一场"的正反馈就更淡了。
+ */
+function bandOf(world: WorldId): number {
+  return TIER_LIFT[world] > 0 ? 0.8 : 0.62;
+}
+
+/**
+ * 池子里**只属于这支史**的那部分（没有本包兵就退回全池）。
+ *
+ * 用来解决"奇想线在 L3 收到突击队、坦克"：L3 的池子 = 原版 e5 + 本世界溢出，
+ * 按造价挑最便宜，挑中的永远是原版的机器。有本包兵时先在**自己的兵**里挑，
+ * 挑不到（修真 L3 的末法之世、原版没有包）再退回全池。
+ *
+ * `min` 是"至少几个本包兵才算数"：奇想 L3 只有 3~4 个 e5 兵，正好够排开
+ * 低/中两档；少于 2 个就说明这支史在这一层没什么可发的，退回全池更诚实。
+ */
+function ownPool(pool: readonly string[], world: WorldId, min = 2): string[] {
+  const story = new Set(storyPacksFor(world));
+  if (story.size === 0) return [...pool];
+  const own = pool.filter((id) => packsForUnit(id).some((p) => story.has(p)));
+  return own.length >= min ? own : [...pool];
+}
+
+/** 池子里**最便宜的**（守城报酬兜底等"能有个东西就行"的场合用） */
 function cheapestOf(theme: LayerTheme): string {
   return byPrice(theme.pool)[0] as string;
 }
 
-function midOf(theme: LayerTheme): string {
-  const sorted = byPower(theme.pool);
-  return sorted[Math.floor(sorted.length / 2)] as string;
+/**
+ * 本层"基础兵"：造价升序，按 `TIER_LIFT` 往上挪。
+ *
+ * 挪的是**名次**不是数值：原版 L2 从"戟兵"变成"骠骑兵"，奇想 L2 从"幽灵"
+ * 变成池子中段的兵。这样它仍然是"这层最便宜的那一档"，只是不再是"最烂的那个"。
+ */
+function lowOf(theme: LayerTheme, world: WorldId): string {
+  const sorted = byPrice(ownPool(theme.pool, world));
+  if (sorted.length === 0) return cheapestOf(theme);
+  const i = Math.min(sorted.length - 1, Math.floor(sorted.length * TIER_LIFT[world]));
+  return sorted[i] as string;
+}
+
+/**
+ * 本层"中档兵"：战力中位，同样按 `TIER_LIFT` 上移。
+ *
+ * 军备/修真仍是正中间（0.5）；原版/奇想挪到 80% 位置——它们的中位兵本来就弱，
+ * 再给"刚好一半"等于把弱池子的中位数直接塞给玩家。
+ */
+function midOf(theme: LayerTheme, world: WorldId): string {
+  const sorted = byPower(ownPool(theme.pool, world));
+  if (sorted.length === 0) return cheapestOf(theme);
+  const i = Math.min(sorted.length - 1, Math.floor(sorted.length * (0.5 + TIER_LIFT[world])));
+  return sorted[i] as string;
 }
 
 function highOf(theme: LayerTheme): string {
@@ -483,10 +545,10 @@ function storyHighOf(
     const own = theme.poolHigh.filter(
       (id) => !isHero(id) && packsForUnit(id).some((p) => story.has(p)),
     );
-    const picked = pickTopBand(own, rng, avoid);
+    const picked = pickTopBand(own, rng, avoid, bandOf(world));
     if (picked) return picked;
   }
-  return pickTopBand(theme.poolHigh, rng, avoid) || highOf(theme);
+  return pickTopBand(theme.poolHigh, rng, avoid, bandOf(world)) || highOf(theme);
 }
 
 /**
@@ -507,9 +569,13 @@ function starterOf(theme: LayerTheme, world: WorldId): string {
     const own = [...new Set([...theme.pool, ...theme.poolHigh])]
       .filter((id) => !isHero(id) && packsForUnit(id).some((p) => story.has(p)))
       .sort((a, b) => costOf(a) - costOf(b));
-    if (own[0]) return own[0];
+    if (own.length > 0) {
+      // 本包里也按同一把尺子上移：不再固定送"本包最便宜的那个"
+      const i = Math.min(own.length - 1, Math.floor(own.length * TIER_LIFT[world]));
+      return own[i] as string;
+    }
   }
-  return cheapestOf(theme);
+  return lowOf(theme, world);
 }
 
 // ---------------------------------------------------------------- 房间图
@@ -794,9 +860,9 @@ function removeTier(run: RunState, tier: string, count: number): { lost: number;
 }
 
 /** 把 layer-low / layer-mid / layer-high 解析成具体兵种 */
-function resolveType(theme: LayerTheme, type: string): string {
-  if (type === 'layer-low') return cheapestOf(theme);
-  if (type === 'layer-mid') return midOf(theme);
+function resolveType(theme: LayerTheme, type: string, world: WorldId): string {
+  if (type === 'layer-low') return lowOf(theme, world);
+  if (type === 'layer-mid') return midOf(theme, world);
   if (type === 'layer-high') return highOf(theme);
   return type;
 }
@@ -887,7 +953,7 @@ function applyEffectInner(
     notes.push(`下一战生命 ${asPct(effect.nextHp)}`);
   }
   if (effect.add) {
-    const type = resolveType(theme, effect.add.type);
+    const type = resolveType(theme, effect.add.type, run.world);
     /*
      * 英雄**发不出第二个**：本体的规则是"同一方场上只能有一个"，
      * 而肉鸽的兵是白给的（战利品/事件），不在这里拦就会攒出两个英雄。
@@ -1145,13 +1211,15 @@ export const BALANCE = {
  * 顺带保住了一条重要的激励：钱只跟**人数**走，不跟**兵的质量**走。
  * 所以"把兵换成更高代"是纯收益，不会让对面跟着变强。
  */
-function enemyScale(
+export function enemyScale(
   layer: LayerId,
   kind: RoomKind,
   count: number,
   pool: string[],
   clock: number,
   worldPower: number,
+  /** 整体难度旋钮（`WorldDef.enemyK`）：乘在整份预算上，不是只乘"加钱"那段 */
+  worldK = 1,
 ): { budget: number; gold: number } {
   const ramp = BALANCE.ramp + BALANCE.rampStep * Math.min(STEPS_PER_LAYER, clock);
   /*
@@ -1175,7 +1243,7 @@ function enemyScale(
    */
   const base = count * cheapest;
   const extra = count * Math.max(0, avg - cheapest) * q * ramp * worldPower * layerK;
-  const budget = Math.max(40, Math.round(base + extra));
+  const budget = Math.max(40, Math.round((base + extra) * worldK));
   return { budget, gold: Math.round(budget * 0.2) };
 }
 
@@ -1422,7 +1490,8 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
    * 加派点人手，这两条就是"点一下就赢"，试不出任何手感。
    */
   const power = (WORLDS[run.world].power ?? 1) * (strat.power ?? 1);
-  const scale = enemyScale(run.layer, node.kind, headcount, pool, clockForScale, power);
+  const worldK = WORLDS[run.world].enemyK ?? 1;
+  const scale = enemyScale(run.layer, node.kind, headcount, pool, clockForScale, power, worldK);
 
   /*
    * 守城战：三波。
@@ -1498,7 +1567,7 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
      * "友军已经死光了"。多给一个人，它才撑得到你打完。
      */
     const allyCount = 4 + run.layer;
-    const allyBudget = enemyScale(run.layer, 'special', allyCount, pool, clockForScale, power).budget * 0.7;
+    const allyBudget = enemyScale(run.layer, 'special', allyCount, pool, clockForScale, power, worldK).budget * 0.7;
     allyArmy.push(...toArmy(sanitizeAir(pickEnemyTypes(pool, allyBudget, valueOf, allyCount, isHero), run, theme)));
     allyDefense.push({ type: def.tower, count: 1 }, ...(def.wall ? [{ type: def.wall, count: 1 }] : []));
 
@@ -1511,7 +1580,7 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
     const shares = [0.4, 0.2, 0.2, 0.2];
     const waveTypes = shares.map((share) => {
       const n = Math.max(2, Math.ceil(push * share));
-      const sc = enemyScale(run.layer, 'special', n, pool, clockForScale, power);
+      const sc = enemyScale(run.layer, 'special', n, pool, clockForScale, power, worldK);
       return sanitizeAir(pickEnemyTypes(pool, sc.budget * 1.15, valueOf, n, isHero), run, theme);
     });
     enemyTypes = waveTypes[0] as string[];
@@ -1555,7 +1624,8 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
     const kinds = [...new Set(kept)].map((t) => unitName(t));
     startNotes.push(`侦察：敌军 ${kept.length} 个（${kinds.join('、')}）`);
   }
-  const tempUnits: ArmyEntry[] = bonus.tempUnits > 0 ? [{ type: cheapestOf(theme), count: bonus.tempUnits }] : [];
+  const tempUnits: ArmyEntry[] =
+    bonus.tempUnits > 0 ? [{ type: lowOf(theme, run.world), count: bonus.tempUnits }] : [];
   // 守城战的工事归友军 B；玩家是支援，没有城也就没有自己的工事
   const playerDefense: ArmyEntry[] = [];
 
@@ -1704,9 +1774,28 @@ export function finishBattle(run: RunState, result: BattleResult): string[] {
   /*
    * 修为：**只涨不落**。同类修士取最高的那个——老兵不死，只是凋零，
    * 他修出来的境界留在队伍里。
+   *
+   * 2026-11-30：第三层是**末法之世**，修为只记一半的「新增」。
+   * 注意砍的是**增量**不是总量：把总修为砍半等于把已经修到的境界抹掉，
+   * 那是改存档、不是调平衡。现在每场仗打出来的增量 ×0.5——同一批兵在 L3
+   * 要打双倍的仗才能升一境，符合"灵气被抽干"的设定，也压住修士在 L3
+   * 一场一境的滚雪球。
    */
+  const expRate = run.layer === 3 ? 0.5 : 1;
+  let slowed = false;
   for (const [type, exp] of Object.entries(result.cultivation ?? {})) {
-    run.cultivation[type] = Math.max(run.cultivation[type] ?? 0, exp);
+    const prev = run.cultivation[type] ?? 0;
+    if (exp <= prev) {
+      run.cultivation[type] = prev;
+      continue;
+    }
+    const gain = (exp - prev) * expRate;
+    run.cultivation[type] = Math.round(prev + gain);
+    if (expRate < 1 && gain > 0) slowed = true;
+  }
+  if (slowed) {
+    notes.push('末法之世：这一层的修为只记一半');
+    run.log.push('末法之世：修为只记一半');
   }
 
   /*
@@ -1752,10 +1841,12 @@ export function rollLayerUnit(
   clock: number,
   rng: Rng,
   avoid: readonly string[] = [],
+  world: WorldId = 'base',
 ): string {
   const p = Math.max(0, Math.min(1, clock / STEPS_PER_LAYER));
-  const high = pickTopBand(theme.poolHigh, rng, avoid);
-  const low = pickTopBand(theme.pool, rng, avoid);
+  const band = bandOf(world);
+  const high = pickTopBand(theme.poolHigh, rng, avoid, band);
+  const low = pickTopBand(theme.pool, rng, avoid, band);
   if (rng.next() < p && high) return high;
   return low || high;
 }
@@ -1775,7 +1866,7 @@ export function rollLayerUnit(
 export function rewardOptions(run: RunState, kind: RoomKind, rng: Rng): RewardOption[] {
   const theme = themeOf(run);
   const owned = new Set(run.relics);
-  const unit = rollLayerUnit(theme, run.clock, rng, run.lastLoot ?? []);
+  const unit = rollLayerUnit(theme, run.clock, rng, run.lastLoot ?? [], run.world);
   const unitCost = costOf(unit);
   // 记下最近发过的，下一场别重复同一个（只留 3 个，够避开"连开三个一样的"）
   run.lastLoot = [...(run.lastLoot ?? []), unit].slice(-3);
@@ -2019,7 +2110,7 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
  */
 export function restOptions(run: RunState, rng: Rng): RewardOption[] {
   const theme = themeOf(run);
-  const low = cheapestOf(theme);
+  const low = lowOf(theme, run.world);
   const high = storyHighOf(theme, run.world, rng, run.lastLoot ?? []);
   const round10 = (n: number): number => Math.round(n / 10) * 10;
   const wage = scaleGold(90, run);
@@ -2171,7 +2262,7 @@ export function nextLayer(run: RunState, seed: number): boolean {
       notes.push(`军饷袋：+${g} 金`);
     }
     if (e.unitPerLayer) {
-      const type = cheapestOf(themeOf(run));
+      const type = lowOf(themeOf(run), run.world);
       grantUnits(run, type, e.unitPerLayer);
       notes.push(`军粮袋：${unitName(type)} ×${e.unitPerLayer}`);
     }

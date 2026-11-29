@@ -36,12 +36,14 @@ import {
   startRun,
   themeFor,
   themeOf,
+  enemyScale,
   trialActive,
   STEPS_PER_LAYER,
 } from '../src/roguelike/run.ts';
-import { ALL_UNITS, DECISIONS, DEFENSE_UNIT_DEFS, EVENTS, RELICS, eventById, pickEnemyTypes, unitName, WORLDS } from '../src/roguelike/data.ts';
-import { isUtilityUnit } from '../src/roguelike/packs.ts';
+import { ALL_UNITS, CULTIVATORS, DECISIONS, DEFENSE_UNIT_DEFS, EVENTS, RELICS, eventById, pickEnemyTypes, unitName, WORLDS } from '../src/roguelike/data.ts';
+import { isUtilityUnit, packsForUnit } from '../src/roguelike/packs.ts';
 import { attackableTargets, isEliminated, maxHpOf, sameTeam, utype } from '../src/core/rules.ts';
+import { unitPower } from '../src/core/unit-value.ts';
 import { realmAtkFor } from '../src/core/cultivation/stats.ts';
 import { baseTypeOf, buildBattle, outcomeOf, resultOf, spawnWave, step, survivorsOf } from '../src/roguelike/battle.ts';
 import { makeRng } from '../src/roguelike/rng.ts';
@@ -1356,6 +1358,91 @@ console.log('\n[9] 敌人线性化、17 件藏品、比例护甲、房间图前�
     '守城战落点分布',
     `7:${specialAt.filter((n) => n === 7).length} 8:${specialAt.filter((n) => n === 8).length} 9:${specialAt.filter((n) => n === 9).length}`,
   );
+}
+
+// ---------------------------------------------------------------- 平衡（2026-11-30）
+console.log('\n[平衡] 三档发放 / 难度旋钮 / 末法修为');
+{
+  const pw = (id: string): number => {
+    const def = ALL_UNITS[id];
+    return def ? unitPower(def) : 0;
+  };
+  /** 走游戏里同一条路，看这一档实际发给谁 */
+  const tierOf = (world: 'base' | 'arms' | 'fantasy' | 'cultivation', layer: LayerId, tier: string): string => {
+    const r = startRun(5, 'frontier');
+    r.world = world;
+    r.layer = layer;
+    r.army = [];
+    applyEffect(r, { add: { type: tier, count: 1 } }, makeRng(1));
+    return r.army[0]?.type ?? '';
+  };
+
+  /*
+   * ① 末法之世：L3 的修为只记一半「增量」。
+   * 砍的是增量不是总量——已经修到的境界不能倒退，否则等于改存档。
+   */
+  const mkCult = (layer: 2 | 3, saved: number, got: number) => {
+    const r = startRun(11, 'frontier');
+    r.world = 'cultivation';
+    r.layer = layer;
+    r.cultivation = { 'sword-cultivator': saved };
+    finishBattle(r, {
+      win: true,
+      survivors: [{ type: 'sword-cultivator', count: 2 }],
+      gold: 100,
+      turns: 5,
+      wounds: {},
+      cultivation: { 'sword-cultivator': got },
+    });
+    return r.cultivation['sword-cultivator'] ?? 0;
+  };
+  check(mkCult(2, 100, 300) === 300, 'L2 修为照常记（100 + 200 = 300）', String(mkCult(2, 100, 300)));
+  check(mkCult(3, 100, 300) === 200, 'L3 修为只记一半（100 + 200×0.5 = 200）', String(mkCult(3, 100, 300)));
+  check(mkCult(3, 400, 350) === 400, 'L3 修为只涨不落（打输了也不倒退）', String(mkCult(3, 400, 350)));
+  check(mkCult(3, 0, 0) === 0, '没涨修为就还是 0');
+
+  /*
+   * ② 发兵档位：原版 / 奇想上移一档。
+   * 用「同档位的战力」比，不用具体 id——本体调数值时这条断言不该跟着改。
+   */
+  const baseLow2 = tierOf('base', 2, 'layer-low');
+  const baseRawCheapest = 'halberdier'; // 原版 L2 池里最便宜的（戟兵）
+  check(baseLow2 !== baseRawCheapest, '原版 L2 的基础兵不再是"最便宜那个"', baseLow2);
+  check(pw(baseLow2) > pw(baseRawCheapest), '原版 L2 基础兵更强', `${pw(baseLow2).toFixed(0)} vs ${pw(baseRawCheapest).toFixed(0)}`);
+
+  const baseMid2 = tierOf('base', 2, 'layer-mid');
+  check(baseMid2 !== 'halberdier' && pw(baseMid2) >= 90, '原版 L2 中档兵上移', `${unitName(baseMid2)} ${pw(baseMid2).toFixed(0)}`);
+
+  const fanLow2 = tierOf('fantasy', 2, 'layer-low');
+  check(pw(fanLow2) > 46, '奇想 L2 基础兵不再是幽灵那一档（战力 >46）', `${unitName(fanLow2)} ${pw(fanLow2).toFixed(0)}`);
+
+  // 奇想 L3：发给"奇想自己的兵"，不再是突击队/重机枪
+  const fanLow3 = tierOf('fantasy', 3, 'layer-low');
+  const fanPacks = packsForUnit(fanLow3);
+  check(fanPacks.includes('fantasy'), '奇想 L3 的基础兵来自奇想包', `${unitName(fanLow3)} [${fanPacks.join('|')}]`);
+
+  // 修真 L3 是末法之世：仍然发原版的机器（池子里没有修士）
+  const cultLow3 = tierOf('cultivation', 3, 'layer-low');
+  check(!CULTIVATORS.has(cultLow3), '修真 L3 的基础兵不是修士（末法之世）', unitName(cultLow3));
+
+  // 军备/修真不动档位：仍是"最便宜的那一档"
+  check(tierOf('arms', 2, 'layer-low') !== tierOf('base', 2, 'layer-low'), '军备的基础兵仍按自己的池子走');
+
+  /*
+   * ③ 难度旋钮：`enemyK` 乘整份预算。
+   *
+   * 这条特别重要：`power` 只乘"升级"那一段，动 0.05 实际只差 0.3%——
+   * 那是"兵更贵"的折算，不是难度。`enemyK` 才是玩家说的"k 值"。
+   */
+  check(WORLDS.arms.enemyK === 1.05, '军备难度 +5%', String(WORLDS.arms.enemyK));
+  check(WORLDS.cultivation.enemyK === 1.05, '修真难度 +5%', String(WORLDS.cultivation.enemyK));
+  check(!WORLDS.fantasy.enemyK && !WORLDS.base.enemyK, '奇想/原版不加难度（它们靠发兵档位补）');
+
+  const pool2 = themeFor('base', 2, []).pool;
+  const b1 = enemyScale(2, 'battle', 6, pool2, 0, 1, 1).budget;
+  const b2 = enemyScale(2, 'battle', 6, pool2, 0, 1, 1.05).budget;
+  check(Math.abs(b2 / b1 - 1.05) < 0.01, 'enemyK 1.05 = 整份预算 +5%', `${b1} → ${b2}`);
+  check(b2 > b1, '难度确实上去了');
 }
 
 // ---------------------------------------------------------------- 存档

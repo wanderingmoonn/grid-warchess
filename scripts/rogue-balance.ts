@@ -4,15 +4,18 @@
  * 用法：
  *   node --experimental-strip-types scripts/rogue-balance.ts
  *
+ * 现在还会打印「三档兵实际发给谁」和「各支史的敌人预算」——这两张表是
+ * 平衡调整（2026-11-30：档位/难度）后最该看的东西。
+ *
  * 为什么需要它：肉鸽的兵种数据全部来自本体（`EXPANSIONS` / `UNIT_TYPES`），
  * 本体的战役模式一调整数值，肉鸽的"强兵/弱兵"排序就会变。代码已经改成
  * 按 `unit-value.ts` 的 `unitPower` 现算奖励档位，但**人**仍需要在每次大范围
  * 平衡调整后看一眼：哪些兵是"贵但弱"（可能是被削过、造价没跟）、哪些是
  * "便宜但强"（可能变成必拿）。这个脚本只打印，不改数据。
  */
-import { WORLDS, unitName } from '../src/roguelike/data.ts';
-import { themeFor } from '../src/roguelike/run.ts';
-import { ALL_UNITS } from '../src/roguelike/data.ts';
+import { ALL_UNITS, WORLDS, unitName } from '../src/roguelike/data.ts';
+import { makeRng } from '../src/roguelike/rng.ts';
+import { applyEffect, enemyScale, startRun, themeFor } from '../src/roguelike/run.ts';
 import { unitPower } from '../src/core/unit-value.ts';
 
 const worlds = ['base', 'arms', 'fantasy', 'cultivation'] as const;
@@ -55,6 +58,47 @@ function poolStats(label: string, ids: readonly string[]): void {
   if (odd.length > 0) console.log(`    ⚠ ${odd.join('；')}`);
 }
 
+/**
+ * 三档兵**实际发给谁**。
+ *
+ * 走的是游戏里的同一条路（`applyEffect` 的 `layer-low/mid/high`），所以看到的
+ * 就是玩家在事件里会拿到的那只兵，不是"池子里有什么"。
+ */
+function tierTable(): void {
+  console.log('\n## 三档兵实际发放（事件 / 休整 / 军粮袋走的就是这三档）');
+  for (const w of worlds) {
+    for (const layer of [1, 2, 3] as const) {
+      const cells: string[] = [];
+      for (const tier of ['layer-low', 'layer-mid', 'layer-high'] as const) {
+        const r = startRun(5, 'frontier');
+        r.world = w;
+        r.layer = layer;
+        r.army = [];
+        applyEffect(r, { add: { type: tier, count: 1 } }, makeRng(1));
+        const id = r.army[0]?.type ?? '';
+        const def = ALL_UNITS[id];
+        cells.push(`${def ? def.name : id}(${def ? f(unitPower(def)) : '?'})`);
+      }
+      console.log(`  ${w.padEnd(11)} L${layer}  基础 ${cells[0]} · 中档 ${cells[1]} · 高级 ${cells[2]}`);
+    }
+  }
+}
+
+/** 各支史的敌人预算（同一层、同样 6 个人头） */
+function budgetTable(): void {
+  console.log('\n## 敌人预算（6 个人头、层内第 0 步）');
+  console.log('  world        power  enemyK   L1    L2    L3');
+  for (const w of worlds) {
+    const def = WORLDS[w];
+    const k = def.power ?? 1;
+    const wk = def.enemyK ?? 1;
+    const out = ([1, 2, 3] as const).map(
+      (l) => enemyScale(l, 'battle', 6, themeFor(w, l, []).pool, 0, k, wk).budget,
+    );
+    console.log(`  ${w.padEnd(11)} ${String(k).padEnd(6)} ${String(wk).padEnd(7)} ${out.map((n) => String(n).padStart(4)).join('  ')}`);
+  }
+}
+
 console.log('肉鸽兵池平衡巡检（本体数值一改，这里重跑）\n');
 for (const w of worlds) {
   const def = WORLDS[w];
@@ -70,7 +114,12 @@ for (const w of worlds) {
   }
 }
 
+tierTable();
+budgetTable();
+
 console.log('\n提示：');
 console.log('- 贵但弱/便宜但强 只是提示，不是错误；先看本体 `scripts/audit-stats.ts` 是否也这么认为。');
 console.log('- 奖励的"本层高级兵"已改为按 `unitPower` 在高代池里取，不再按造价。');
 console.log('- L3 奇想只出 e5、不出 e6 英雄（PACK_PLANS.fantasy.windows），这是防邪龙王必死的硬约束。');
+console.log('- 原版/奇想的「发兵档位」比军备/修真高一档（TIER_LIFT 0.3），这是补兵池强度差用的，不是 bug。');
+console.log('- enemyK 是整体难度旋钮（乘整份预算）；power 只乘「升级」那一段，别拿它当难度用。');
