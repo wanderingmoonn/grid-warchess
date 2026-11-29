@@ -517,29 +517,50 @@ function econCandidates(
      * 三笔加起来和"这笔钱拿去造兵能换的战力"比，**大的才升**。没有新系数：
      * 金币↔战力的换算用的就是这城现在"一金买多少战力"（`now.worth / now.gold`）。
      */
-    const perPower = now.worth / Math.max(1, now.gold);
+    /*
+     * ── **单位换成"几个兵"**（阶段 6 §20，2026-11-29 15:10）────────────
+     *
+     * 原来：`perPower = 这城最好的兵的身价 ÷ 它的单价`，拿它把金币折成战力。
+     * 新身价的刻度比以前小一两个数量级（1 代兵 0.01~0.17），于是
+     * `220 金 × 0.005 = 1 战力`——**升级费被折成 1 点**，永远比不过"造 6 个兵"。
+     * 实测：919 前 8 手一代都没升（附录十九）。
+     *
+     * 现在**两边都用同一个分母**，单位是"**几个同代兵**"：
+     *
+     *   军事项 = (这几手能造的兵数) × (新一代每格 ÷ 现一代每格 − 1)   ← 单位：兵
+     *   经济项 = 多产的金 ÷ 现单价                                    ← 单位：兵
+     *   存活项 = 多撑的轮数 × 每轮收入 ÷ 现单价                        ← 单位：兵
+     *   费用项 = 升级费 ÷ 现单价                                      ← 单位：兵
+     *
+     * **全部是"兵数"，刻度自动消失。** 加扩展包只要 `now.worth` / `now.gold` 跟着走，
+     * 判据一个字都不用改（这正是用户 15:05 要的"扩展性"）。
+     */
+    const unitWorth = Math.max(1e-9, now.worth);
+    const unitGold = Math.max(1, now.gold);
     /*
      * `left` 不是"考题窗口"，是**这一仗大概还要几手**：从最近的城走到对面城要几步（地形算的）。
      * 实战里也有这个数（双方的城就在图上），所以它可以用；但**不能把它当期限**——
      * 它的用途只有一个：把"每手多出来的收益"摊成总量。用户 2026-11-27 提醒过这点。
      */
-    const nHorizon = Math.min(cap * left, Math.floor(gold / Math.max(1, now.gold)));
-    const gainArmy = nHorizon * (up1.worth - now.worth);
-    const gainEcon = (up1.income - now.income) * left;
+    const nHorizon = Math.min(cap * left, Math.floor(gold / unitGold));
+    /* 每个兵换成新一代之后值原来的几倍（比值，刻度无关） */
+    const ratio = up1.worth / unitWorth;
+    const gainArmy = nHorizon * Math.max(0, ratio - 1);
+    const gainEcon = ((up1.income - now.income) * left) / unitGold;
     /* 立刻那笔：城挨打才有意义 */
     const upCity = upgradedCity(s, city);
     const roundsNow = world.defensible(city).rounds;
     const roundsUp = upCity ? world.defensible(upCity).rounds : roundsNow;
     const extraRounds =
       Number.isFinite(roundsNow) && Number.isFinite(roundsUp) ? Math.max(0, roundsUp - roundsNow) : 0;
-    const gainHold = extraRounds * up1.income;
-    const gain = (gainArmy + (gainEcon + gainHold) * perPower) | 0;
-    /* 换算方向别反：`perPower` 是"一金买多少战力"，所以"这笔钱值多少战力" = 费用 × perPower */
-    const costInPower = Math.round(up1.cost * perPower);
-    if (!(gain > costInPower)) {
+    const gainHold = (extraRounds * up1.income) / unitGold;
+    const gain = gainArmy + gainEcon + gainHold;
+    /** 升级费折成"几个兵" */
+    const costInTroops = up1.cost / unitGold;
+    if (!(gain > costInTroops)) {
       if (dbgLeft)
         process.stderr.write(
-          `[up] 跳过原因：收益不够（${city.id} 升${up1.era}代 gain=${Math.round(gain)} ≤ 费用折战力 ${costInPower}）\n`,
+          `[up] 跳过原因：收益不够（${city.id} 升${up1.era}代 收益 ${gain.toFixed(2)} 兵 ≤ 费用 ${costInTroops.toFixed(2)} 兵）\n`,
         );
       continue;
     }
@@ -558,7 +579,7 @@ function econCandidates(
         cost: ladder[1]!.cost,
         label: `第${step.era}代`,
         rounds: { now: 0, after: 0 },
-        why: `升到第${step.era}代：军事 +${Math.round(gainArmy)}（每格 ${Math.round(now.worth)}→${Math.round(up1.worth)}）、经济 +${Math.round(gainEcon)} 金×${left} 手、多撑 ${extraRounds} 轮 → 合计 ${gain} 战力 vs 升级费折 ${costInPower}（金 ${gold}）`,
+        why: `升到第${step.era}代：多造 ${gainArmy.toFixed(1)} 个（上一代兵换新一代 ×${ratio.toFixed(2)}）、经济多 ${gainEcon.toFixed(1)} 个、多撑 ${extraRounds} 轮 → 合计 ${gain.toFixed(1)} 个兵 vs 升级费 ${costInTroops.toFixed(1)} 个兵（金 ${gold}）`,
       };
     }
   }

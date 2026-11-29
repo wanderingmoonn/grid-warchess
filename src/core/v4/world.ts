@@ -157,6 +157,40 @@ export function b1Pool(s: GameState, self: string): string[] {
     .map((d) => d.id);
 }
 
+/**
+ * **这个兵在当前兵池里排第几**（0 ~ 1，1 = 最强）——阶段 6 §20 定的"相对刻度"。
+ *
+ * ── 为什么要有它（而不是一个全局常数）──────────────���─────────
+ *
+ * 用户 2026-11-29 15:05 定的标准是「**扩展性**」：v4 将来要跑扩展包的兵
+ * （奇幻的巨龙血量上千、修真的兵伤害走钩子、空军的兵地形规则都不一样）。
+ * 任何"按当前 19 个兵标定出来的绝对常数"都活不过第二个扩展包。
+ *
+ * 所以 v4 里**数值判据只许用两种量**：
+ *
+ *   · **比值**（A ÷ B，两个同量纲的数相除，刻度自动消失）；
+ *   · **排位**（就是本函数：在池子里第几）。
+ *
+ * 加扩展包只需要换池子，**不需要重标任何数**。
+ *
+ * ── 池子是什么 ───────────────────────────────────────────
+ *
+ * `b1Pool` = 当前配置下所有能造出来的**陆军**战斗兵（剔除水军、剔除自己）。
+ * 扩展包开不开自动跟着走——这是"扩展性"落在代码上的那一处。
+ */
+export function b1RankOf(s: GameState, typeId: string): number {
+  const pool = b1Pool(s, typeId);
+  if (pool.length === 0) return 0.5;
+  const mine = b1WorthOfType(s, typeId);
+  let below = 0;
+  for (const other of pool) {
+    const v = b1WorthOfType(s, other);
+    if (v < mine) below += 1;
+    else if (v === mine) below += 0.5; /* 并列算半格，和常见百分位定义一致 */
+  }
+  return below / pool.length;
+}
+
 /** 一组数的中位数（个数少，直接排） */
 function medianOf(vals: number[]): number {
   if (vals.length === 0) return 0;
