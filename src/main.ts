@@ -35,6 +35,7 @@ import {
   type RunState,
 } from './core/roguelike/run-state.ts';
 import { initRunner, keepPlaying, observe, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
+import { evacReadiness } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
 import { ELITE_UNIT_MAP } from './core/roguelike/elites.ts';
@@ -7911,6 +7912,29 @@ function syncRogueHud(): void {
    *     免得玩家在"下一关"上点重开，结果把刚打赢的那一关重播一遍。
    */
   const inStage = state.config.level?.id === stageAt(rogue.run.node).level.id;
+
+  /*
+   * 「撤离」按钮（2026-11-30）：按了就带着**城里的兵**立刻结算。
+   * 只在"这一关正在打"的时候出现——面板里、首页上点它没有意义。
+   */
+  let evac = document.getElementById('rogue-evac') as HTMLButtonElement | null;
+  if (!inStage) {
+    evac?.remove();
+  } else {
+    if (!evac) {
+      evac = document.createElement('button');
+      evac.id = 'rogue-evac';
+      evac.className = 'btn btn-sm rogue-evac';
+      evac.setAttribute('data-rogue-evac', '');
+      document.body.appendChild(evac);
+    }
+    const ready = evacReadiness(state, rogueCtx().playerSeat);
+    // 按钮上直接写"带得走几个"，比事后结算才知道强
+    evac.textContent = ready.ok ? `撤离（带走 ${ready.carried} 人${ready.lost > 0 ? `，丢下 ${ready.lost}` : ''}）` : '撤离';
+    evac.title = ready.ok ? '把城里的兵带回，立刻结算这一关' : ready.reason;
+    evac.classList.toggle('is-off', !ready.ok);
+  }
+
   if (!inStage || !canRestart(rogue.run)) {
     restart?.remove();
     return;
@@ -7926,6 +7950,31 @@ function syncRogueHud(): void {
   restart.textContent = rogue.run.restartsUsed > 0 ? `重开本关 · ${rogue.run.restartsUsed}` : '重开本关';
 }
 
+/**
+ * 按「撤离」：带着城里的兵立刻结算（2026-11-30）。
+ *
+ * 为什么不复用撤离倒计时：用户定的口径是"按了就带着城里所有兵一起撤离"，
+ * 是一次明确的决定，不是站桩等两回合。三个门槛由 `evacReadiness` 给：
+ * 在城里、城里没敌人、过了最低回合。
+ */
+function evacRogueStage(): void {
+  if (!rogue || rogue.settled) return;
+  const ready = evacReadiness(state, rogueCtx().playerSeat);
+  if (!ready.ok) {
+    toast(ready.reason);
+    return;
+  }
+  /*
+   * 城外的兵会被丢下——这是这套玩法最贵的一次失误，所以必须让玩家确认。
+   * 不弹确认的话，误触一次等于白丢半支队伍。
+   */
+  if (ready.lost > 0) {
+    const ok = window.confirm(`撤离会带走城里的 ${ready.carried} 人，城外 ${ready.lost} 人会被丢下（按身价折半抚恤）。确定撤？`);
+    if (!ok) return;
+  }
+  console.info(`[rogue] 手动撤离：带走 ${ready.carried}，丢下 ${ready.lost}`);
+  finishRogueStage();
+}
 /**
  * 重开本关（2026-11-21）。
  *
@@ -7965,7 +8014,12 @@ function restartRogueStage(): void {
  */
 document.addEventListener('click', (ev) => {
   const el = ev.target as HTMLElement | null;
-  // 「重开本关」排在前面：它和「下一关」都是常驻按钮，别让后者的分支抢走点击
+  // 「撤离」「重开本关」排在「下一关」前面：都是常驻按钮，别让后者的分支抢走点击
+  if (el?.closest?.('[data-rogue-evac]')) {
+    ev.preventDefault();
+    evacRogueStage();
+    return;
+  }
   if (el?.closest?.('[data-rogue-restart]')) {
     ev.preventDefault();
     console.info('[rogue] 点击重开本关');

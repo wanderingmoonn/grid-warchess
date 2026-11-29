@@ -37,7 +37,7 @@ import {
   stripGear,
 } from '../src/core/roguelike/items.ts';
 import { healRoster } from '../src/core/roguelike/roster.ts';
-import { observe } from '../src/core/roguelike/runner.ts';
+import { evacReadiness, observe } from '../src/core/roguelike/runner.ts';
 import { placeChests, placeGuards } from '../src/core/roguelike/loot-spots.ts';
 
 import {
@@ -21262,71 +21262,67 @@ test('守卫箱：塔不算敌人——清场时间照记，撤不撤由撤离�
 });
 
 
-test('撤离：人在城里、过了最低回合、城内没敌人 —— 三条齐了才开撤', () => {
+test('撤离按钮：城里有人 + 过了最低回合 + 城里没敌人，才允许撤', () => {
   const s = fresh();
   const city = s.cities.find((c) => c.owner === 'A')!;
-  const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
   const me = s.units.find((u) => u.owner === 'A')!;
   me.x = city.x;
   me.y = city.y;
 
-  // ① 回合不够：不开撤
+  // ① 回合不够
   s.turn = 1;
-  let snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
-  assert.equal(snap.phase, 'battle', '开局就站在城里也不能立刻收工');
+  let r = evacReadiness(s, 'A');
+  assert.equal(r.ok, false, '开局就在城里也不能立刻收工');
+  assert.match(r.reason, /回合/);
 
-  // ② 过了最低回合：开撤（敌人一概没死）
+  // ② 门槛过了，人在城里：可以撤，并数出带走几个
   s.turn = 5;
-  snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
-  assert.equal(snap.phase, 'evac', '回到城里就该开撤，与敌人死没死无关');
-  assert.equal(snap.evacLeft, 2);
+  r = evacReadiness(s, 'A');
+  assert.equal(r.ok, true);
+  assert.ok(r.carried >= 1, '城里的兵算"带走');
 
-  // ③ 城里有敌人：不能撤
+  // ③ 城里有敌人：不许撤
   const foe = s.units.find((u) => u.owner === 'B')!;
   foe.x = city.x;
   foe.y = city.y;
-  const snap2 = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
-  assert.equal(snap2.phase, 'battle', '被围城时撤走＝白送一座城');
+  r = evacReadiness(s, 'A');
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /敌人/);
 });
 
-test('撤离：清场但人还在城外，仍然是战斗阶段', () => {
+test('撤离按钮：人在城外就撤不了，并报出会丢下几个人', () => {
+  const s = fresh();
+  s.turn = 6;
+  for (const u of s.units.filter((x) => x.owner === 'A')) {
+    u.x = 15;
+    u.y = 15;
+  }
+  const r = evacReadiness(s, 'A');
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /城市/);
+  assert.equal(r.carried, 0, '城里一个没有');
+  assert.ok(r.lost >= 1, '城外的都算会丢的');
+});
+
+test('撤离按钮：清场不再自动撤离，阶段一直是 battle', () => {
   const s = fresh();
   s.units = s.units.filter((u) => u.owner === 'A');
   s.turn = 6;
   const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
-  const me = s.units[0]!;
-  me.x = 15;
-  me.y = 15;
   const snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
-  assert.equal(snap.phase, 'battle', '清场不再是撤离条件，人得自己走回来');
-  assert.equal(snap.clearedTurn, s.turn, '但清场时间仍要记下来（算省了几手）');
+  assert.equal(snap.phase, 'battle', '撤离要玩家自己按按钮');
+  assert.equal(snap.clearedTurn, s.turn, '清场时间照记（算省了几手）');
 });
 
-test('撤离：撤离中把兵带出城，倒计时中断', () => {
-  const s = fresh();
-  const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
-  const me = s.units.find((u) => u.owner === 'A')!;
-  me.x = 15;
-  me.y = 15;
-  s.turn = 6;
-  const snap = observe(s, s, { phase: 'evac', evacLeft: 2, clearedTurn: 3 }, ctx);
-  assert.equal(snap.phase, 'battle', '撤到一半跑出城，就得重新站回来');
-  assert.equal(snap.evacLeft, 0);
-});
-
-
-test('撤离：没有城的关卡（守城战）退回清场即可撤', () => {
+test('撤离按钮：没有城的关卡（守城战）按清场放行', () => {
   const s = fresh();
   s.cities = s.cities.filter((c) => c.owner !== 'A');
   s.turn = 6;
-  const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
-  // 敌人还活着：不能撤
-  let snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
-  assert.equal(snap.phase, 'battle');
-  // 清场之后：可以撤（否则这种关永远出不去）
+  let r = evacReadiness(s, 'A');
+  assert.equal(r.ok, false, '敌人还在就不能撤');
   s.units = s.units.filter((u) => u.owner === 'A');
-  snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
-  assert.equal(snap.phase, 'evac', '没有城就只能按清场算');
+  r = evacReadiness(s, 'A');
+  assert.equal(r.ok, true, '清场之后可以撤');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

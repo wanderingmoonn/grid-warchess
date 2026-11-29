@@ -23,7 +23,7 @@ import { WALL_STEPS, cityCapacity, citySizeFor, isInsideCity, settleRoster } fro
 import { SLICE_STAGES, stageAt } from '../../../src/core/roguelike/stages.ts';
 import { BRANCHES, BRANCH_MAIN_MUL, branchMul, branchOf, poolOfBranch, unitPack } from '../../../src/core/roguelike/branches.ts';
 import { EXPANSIONS } from '../../../src/core/expansions.ts';
-import { initRunner, keepPlaying, observe, onPlayerEndTurn, settleStage } from '../../../src/core/roguelike/runner.ts';
+import { evacReadiness, initRunner, keepPlaying, observe, onPlayerEndTurn, settleStage } from '../../../src/core/roguelike/runner.ts';
 import { ENEMY_POOLS, WEAK_RATIO, pickEnemies, poolForStage, poolUnits } from '../../../src/core/roguelike/enemy-pools.ts';
 import { UNIT_TYPES } from '../../../src/core/config.ts';
 import { validateLevel } from '../../../src/core/level.ts';
@@ -244,40 +244,25 @@ export function run() {
     assert.ok(tagged.includes('longbow'), '带偏好标签的兵应该更容易出现');
   });
 
-  test('肉鸽：回城待够手数就撤离，敌人死没死无关', () => {
+  test('肉鸽：撤离按钮——城里有兵、过了门槛、城里无敌人才放行', () => {
     const st = SLICE_STAGES[0]!;
-    const ctx = {
-      run: newRun(1, { allowRestart: true }),
-      stageIndex: 0,
-      evacTurns: st.meta.evacTurns,
-      expectedTurns: st.meta.expectedTurns,
-      playerSeat: 'A',
-    };
     const r = validateLevel(st.level);
     assert.ok(r.ok);
     let state = createMatch({ ...DEFAULT_CONFIG, level: r.level }, 11);
-    let snap = initRunner();
-    assert.equal(snap.phase, 'battle');
 
-    // 2026-11-29：城市就是撤离点。把兵挪进自己城里、回合推到门槛以上。
+    // 2026-11-30：撤离改成按钮，判定由 evacReadiness 给
     const city = state.cities.find((c) => c.owner === 'A')!;
     const me = state.units.find((u) => u.owner === 'A')!;
-    state = { ...state, turn: 5 };
     me.x = city.x;
     me.y = city.y;
-    snap = observe(state, state, snap, ctx);
-    assert.equal(snap.phase, 'evac', '在城里过了最低回合就该开撤');
-    assert.equal(snap.evacLeft, st.meta.evacTurns);
 
-    // 同一手里再走一步（回合没换手）不该扣倒计时
-    const same = observe(state, { ...state }, snap, ctx);
-    assert.equal(same.evacLeft, snap.evacLeft);
+    state = { ...state, turn: 1 };
+    assert.equal(evacReadiness(state, 'A').ok, false, '第一回合不给撤');
 
-    // 倒计时只认"玩家结束回合"
-    const same2 = onPlayerEndTurn(snap, ctx);
-    assert.equal(same2.evacLeft, st.meta.evacTurns - 1, '结束一回合扣一手');
-    const doneSnap = onPlayerEndTurn(same2, ctx);
-    assert.equal(doneSnap.phase, 'done', '第二回合结束就该结算');
+    state = { ...state, turn: 6 };
+    const ready = evacReadiness(state, 'A');
+    assert.equal(ready.ok, true, '进了城、过了门槛就该能撤');
+    assert.ok(ready.carried >= 1);
 
     // 胜负被按下不表（撤离期间必须还能动）
     const withWinner = { ...state, winner: 'A' as const };

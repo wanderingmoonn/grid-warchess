@@ -109,21 +109,10 @@ export function observe(
      */
     const clearedTurn = snap.clearedTurn ?? (foesOf(next, ctx.playerSeat) === 0 ? next.turn : null);
     /*
-     * 站进撤离点就开始撤。倒计时仍按"玩家结束回合"扣（见 `onPlayerEndTurn`），
-     * 所以"占点两回合"是真的要在这块地上待满两手。
+     * 2026-11-30：**撤离改成按钮**。这里不再自动进撤，只记清场时间；
+     * 条件判定挪到 `evacReadiness()`，由顶栏那颗「撤离」按钮按需来问。
      */
-    if (canEvacAt(next, ctx.playerSeat)) {
-      return { phase: 'evac', evacLeft: Math.max(1, ctx.evacTurns), clearedTurn };
-    }
     return { ...snap, clearedTurn };
-  }
-
-  /*
-   * 撤离中断（2026-11-29）：撤离点里一个自己人都没有了，就退回战斗。
-   * 这就是"被压出点位"的代价——倒计时归零，下次重新站。
-   */
-  if (snap.phase === 'evac' && !canEvacAt(next, ctx.playerSeat)) {
-    return { ...snap, phase: 'battle', evacLeft: 0 };
   }
 
   /*
@@ -293,15 +282,37 @@ function hash32(s: string): number {
  */
 const MIN_EVAC_TURN = 3;
 
-function canEvacAt(state: GameState, seat: PlayerId): boolean {
-  if (state.turn < MIN_EVAC_TURN) return false;
+export interface EvacReadiness {
+  /** 现在能不能撤 */
+  ok: boolean;
+  /** 不能撤的一句话原因（能撤时是空串） */
+  reason: string;
+  /** 城里会被带走的兵数 */
+  carried: number;
+  /** 城外会被丢下的兵数 */
+  lost: number;
+}
+
+/**
+ * 现在按「撤离」会怎样（2026-11-30 改成按钮制）。
+ *
+ * 按钮必须能提前说清代价——"带走 3 个、丢下 2 个"比事后一句"你丢了两个兵"有用得多。
+ * 三个门槛没变：在城里、城里没敌人、过了最低回合；无城的关卡退回"清场即可"。
+ */
+export function evacReadiness(state: GameState, seat: PlayerId): EvacReadiness {
   const inside = insideCitySet(state, seat);
-  /*
-   * 没有城的关卡（守城战：城在友军席位上）——玩家压根没有"回城"这个动作，
-   * 所以退回旧口径：**清场即可撤**。不加这条的话这些关会永远撤不出去。
-   */
-  if (inside.size === 0) return foesOf(state, seat) === 0;
   const mine = state.units.filter((u) => u.owner === seat && u.hp > 0);
-  if (!mine.some((u) => inside.has(`${u.x},${u.y}`))) return false;
-  return !state.units.some((u) => u.owner !== seat && u.hp > 0 && inside.has(`${u.x},${u.y}`));
+  const carried = mine.filter((u) => inside.has(`${u.x},${u.y}`)).length;
+  const lost = mine.length - carried;
+  const out = (ok: boolean, reason: string): EvacReadiness => ({ ok, reason, carried, lost });
+
+  if (state.turn < MIN_EVAC_TURN) return out(false, `第 ${MIN_EVAC_TURN} 回合起才能撤（现在第 ${state.turn}）`);
+  if (inside.size === 0) {
+    // 没有城的关卡（守城战）：退回"清场即可撤"
+    return foesOf(state, seat) === 0 ? out(true, '') : out(false, '先把敌人清空才能撤');
+  }
+  if (carried === 0) return out(false, '城里没有兵，走回自己的城市才能撤');
+  const foeInside = state.units.some((u) => u.owner !== seat && u.hp > 0 && inside.has(`${u.x},${u.y}`));
+  if (foeInside) return out(false, '城里有敌人，先清掉才能撤');
+  return out(true, '');
 }
