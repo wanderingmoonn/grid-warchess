@@ -847,7 +847,13 @@ export function buildBattle(init: BattleInit): GameState {
        * 修士的 `applyRank` 自己会判身份，玩家这一支是手写流程，所以必须单独判。
        */
       if (!CULTIVATORS.has(base)) continue;
-      const floorExp = init.rank > 0 ? expForRank(init.rank - 1) : 0;
+      /*
+       * 地板用**玩家侧**的境界（`init.playerRank`），不是敌方的 `init.rank`。
+       * 两者在 L2+ 通常同值（都跟时代钟），但 L1 有上限（最多筑基），
+       * 用敌方的值会把玩家修士直接顶到金丹。
+       */
+      const playerRank = init.playerRank ?? init.rank;
+      const floorExp = playerRank > 0 ? expForRank(playerRank - 1) : 0;
       const saved = init.cultivation?.[base] ?? 0;
       const exp = Math.max(floorExp, saved);
       if (exp > 0) {

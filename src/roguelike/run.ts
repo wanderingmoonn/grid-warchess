@@ -76,6 +76,34 @@ const costOf = (id: string): number => CATALOG[id]?.cost ?? 0;
  */
 export const HEAL_PER_BATTLE = 0.4;
 
+/**
+ * 各层的**修士境界上限**（0 = 不设限）。
+ *
+ * 2026-11-30：第一层是"刚起家"——归顺你的修士还在摸修炼的门路，最多筑基。
+ * 实测之前 L1 打到后半段，队伍里的修士被时代钟的下限顶到金丹、再靠修为越过
+ * 元婴线，进 L2 的第一场就带出一个元婴，直接把整层打穿。
+ *
+ * 只压第一层：L2 起"修到哪算哪"（L2 自己的敌怪概况不动）。
+ */
+const STAGE_RANK_CAP: Record<LayerId, number> = { 1: 2, 2: 0, 3: 0 };
+
+/**
+ * 把修为压到这一层的上限之内（只压**超过**的部分，不动没超的）。
+ * 返回是否真的压了——调用方只在第一次写行记。
+ */
+function capCultivation(run: RunState, capRank: number): boolean {
+  if (capRank <= 0) return false;
+  const capExp = expForRank(capRank) - 1;
+  let clamped = false;
+  for (const [type, exp] of Object.entries(run.cultivation)) {
+    if (exp > capExp) {
+      run.cultivation[type] = capExp;
+      clamped = true;
+    }
+  }
+  return clamped;
+}
+
 /** 经验 → 境界（和引擎的 `expForRank` 用同一张表，别自己另立一套阈值） */
 export function rankOfExp(exp: number): number {
   let r = 0;
@@ -89,16 +117,18 @@ export function unitDefOf(type: string): import('../core/types.ts').UnitTypeDef 
 }
 
 /**
- * 英雄：本体规则里**同一方场上只能有一个**，第一次招它还要付解锁费。
+ * 英雄：**同种英雄只能有一只**（不同种可以共存），第一次招它还要付解锁费。
  *
- * 肉鸽没有"招募"这个动作（兵只从战利品/商店/事件来），所以这两条规则要
- * 在**获取**这一侧补上：
- *   · `addUnitCapped` 保证队伍里最多一位英雄；
+ * 2026-11-30 用户纠正：本体并没有"一方只能一个英雄"这条，规则是"同一个英雄
+ * 只能有一个"——所以奇想的高级兵可以一只一只攒（见 `highGainOf`）。
+ * 肉鸽没有"招募"这个动作（兵只从战利品/商店/事件来），这两条规则要在
+ * **获取**这一侧补上：
+ *   · 同种英雄已有时拦下（`applyEffect` / 商店都按 `type` 判）；
  *   · `valueOf` 把解锁费算进它的"自身费用"，敌人编成与商店标价都用这个数，
  *     否则 470 造价的英雄会以 470 的价格买到一个价值 690 的单位。
  */
 const isHero = (id: string): boolean => CATALOG[id]?.hero === true;
-/** 给界面层用：这一件货是不是英雄（买了会占掉唯一的英雄名额） */
+/** 给界面层用：这一件货是不是英雄（同名的只能有一只） */
 export const isHeroUnit = (id: string): boolean => isHero(id);
 const heroUnlockOf = (id: string): number => (CATALOG[id]?.hero ? (CATALOG[id]?.unlockCost ?? 0) : 0);
 /** 一个兵的"自身费用"：造价 +（英雄的）解锁费 */
@@ -1766,10 +1796,18 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
      * 修士是唯一"越打越强"的兵种：一场仗打下来涨的修为存进 `run.cultivation`，
      * 境界可以超过同层的钟——这正是修真线该有的样子（别人换代，你修仙）。
      */
-    playerRank: Math.max(
-      WORLDS[run.world].rankOf?.(clockForScale) ?? 0,
-      ...Object.values(run.cultivation).map(rankOfExp),
-      0,
+    /*
+     * 玩家修士这一侧的**境界下限**：时代钟给的下限与"自己修出来的"取高，
+     * 再按当前层压一道上限（L1 最多筑基，见 `STAGE_RANK_CAP`）。
+     * `battle.ts` 用这个值给每个修士补 exp 地板；敌方仍用 `rank`。
+     */
+    playerRank: Math.min(
+      Math.max(
+        WORLDS[run.world].rankOf?.(clockForScale) ?? 0,
+        ...Object.values(run.cultivation).map(rankOfExp),
+        0,
+      ),
+      STAGE_RANK_CAP[run.layer] > 0 ? (STAGE_RANK_CAP[run.layer] as number) : 99,
     ),
     cultivation: { ...run.cultivation },
     wounds: { ...run.wounds },
@@ -1874,6 +1912,15 @@ export function finishBattle(run: RunState, result: BattleResult): string[] {
   if (slowed) {
     notes.push('末法之世：这一层的修为只记一半');
     run.log.push('末法之世：修为只记一半');
+  }
+  /*
+   * 探索期（L1）：修士最多筑基，超出的部分压回去。
+   * 压在"合并之后"：这样"只涨不落"仍然成立（只是涨不过上限）。
+   */
+  const stageCap = STAGE_RANK_CAP[run.layer];
+  if (stageCap > 0 && capCultivation(run, stageCap)) {
+    const tip = '探索期：修士最多修到筑基';
+    if (!run.log.includes(tip)) run.log.push(tip);
   }
 
   /*
@@ -2309,6 +2356,14 @@ export function nextLayer(run: RunState, seed: number): boolean {
   run.step = 0;
   run.clock = 0;
   run.bossDone = false;
+  /*
+   * 进 L2 时兜一道：L1 的修为上限是筑基（`STAGE_RANK_CAP`）。
+   * 新档在 `finishBattle` 里已经压过；这一道是给"旧存档 / 改过数据"的边界。
+   */
+  if (layer === 2) {
+    const prevCap = STAGE_RANK_CAP[1];
+    if (prevCap > 0) capCultivation(run, prevCap);
+  }
   // 换层整补：伤在这一层里带着，进下一层就回满了（修为不重置）
   run.wounds = {};
   run.buffs = emptyBuffs();

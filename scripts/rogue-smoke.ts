@@ -39,6 +39,7 @@ import {
   enemyScale,
   highGainOf,
   isHeroUnit,
+  rankOfExp,
   trialActive,
   STEPS_PER_LAYER,
 } from '../src/roguelike/run.ts';
@@ -47,6 +48,7 @@ import { isUtilityUnit, packsForUnit } from '../src/roguelike/packs.ts';
 import { attackableTargets, isEliminated, maxHpOf, sameTeam, utype } from '../src/core/rules.ts';
 import { unitPower } from '../src/core/unit-value.ts';
 import { realmAtkFor } from '../src/core/cultivation/stats.ts';
+import { expForRank } from '../src/core/cultivation/progression.ts';
 import { baseTypeOf, buildBattle, outcomeOf, resultOf, spawnWave, step, survivorsOf } from '../src/roguelike/battle.ts';
 import { makeRng } from '../src/roguelike/rng.ts';
 import {
@@ -747,7 +749,8 @@ console.log('\n[11] 工事、英雄与按层价格（2026-11-25 修）');
   check(new Set(ids).size === ids.length, '波次与召唤之后没有重复的单位 id', `${ids.length} 个单位`);
 
   /*
-   * 英雄：一方最多一个；解锁费算进自身费用。
+   * 英雄：**同种只能一只，不同种可以共存**（2026-11-30 用户纠正口径）；
+   * 解锁费算进自身费用。
    */
   const heroRun = startRun(23, 'frontier');
   heroRun.layer = 3;
@@ -756,7 +759,10 @@ console.log('\n[11] 工事、英雄与按层价格（2026-11-25 修）');
   applyEffect(heroRun, { add: { type: 'elf-queen', count: 1 } }, makeRng(1));
   applyEffect(heroRun, { add: { type: 'archmage', count: 1 } }, makeRng(1));
   const heroes = heroRun.army.filter((a) => a.type === 'elf-queen' || a.type === 'archmage');
-  check(heroes.length === 1 && (heroes[0]?.count ?? 0) === 1, '英雄只能有一位，第二个发不出来', JSON.stringify(heroes));
+  check(heroes.length === 2, '不同种英雄可以共存（精灵女王 + 至尊法师）', JSON.stringify(heroes));
+  applyEffect(heroRun, { add: { type: 'elf-queen', count: 1 } }, makeRng(1));
+  const queen = heroRun.army.find((a) => a.type === 'elf-queen');
+  check((queen?.count ?? 0) === 1, '同种英雄第二次发不出来（不会叠成两只）', JSON.stringify(queen));
 
   const bossHeroRun = startRun(24, 'frontier');
   bossHeroRun.layer = 2;
@@ -1480,6 +1486,65 @@ console.log('\n[平衡] 三档发放 / 难度旋钮 / 末法修为');
   const bg = highGainOf(themeOf(br), 'base', br, makeRng(1));
   check(!bg.hero && !isHeroUnit(bg.type), '原版的高级兵不是英雄', unitName(bg.type));
   check(unitName(bg.type) === '中型坦克', '原版 L3 高级兵严格取最强（中型坦克）', unitName(bg.type));
+
+  /*
+   * ⑤ 探索期（L1）修士最多筑基（2026-11-30 用户反馈）。
+   *
+   * 之前 L1 的修士会被时代钟的下限顶到金丹，再靠战斗修为越过元婴线，
+   * 进 L2 的第一场就带出一个元婴、单人平推。现在两道闸：
+   *   · 出战时玩家侧境界地板用 `playerRank`（L1 压到 2）；
+   *   · 战后修为合并后按层压上限（L1 压到 2），换层进 L2 再兜一次。
+   */
+  const cultRankAt = (layer: 1 | 2 | 3, clock: number): { rank: number; playerRank: number; realm: number } => {
+    const r = startRun(3, 'frontier');
+    r.world = 'cultivation';
+    r.layer = layer;
+    r.clock = clock;
+    r.cultivation = {};
+    r.army = [{ type: 'sword-cultivator', count: 2 }];
+    const init = battleFor(r, { kind: 'battle', title: '', sub: '' }, 3);
+    const s2 = buildBattle(init);
+    const monk = s2.units.find((u) => u.owner === 'A' && baseTypeOf(u.type) === 'sword-cultivator');
+    return { rank: init.rank, playerRank: init.playerRank ?? 0, realm: rankOfExp((monk?.custom?.exp as number) ?? 0) };
+  };
+  const l1late = cultRankAt(1, 6);
+  check(l1late.rank === 3, 'L1 钟 6 的敌方境界仍是金丹（敌人不削）', String(l1late.rank));
+  check(l1late.playerRank === 2, 'L1 玩家侧境界下限压到筑基', String(l1late.playerRank));
+  check(l1late.realm === 2, 'L1 场上修士实际是筑基', String(l1late.realm));
+  const l2late = cultRankAt(2, 6);
+  check(l2late.rank === 3 && l2late.playerRank === 3 && l2late.realm === 3, 'L2 钟 6 仍是金丹（这一层不动）', `${l2late.rank}/${l2late.playerRank}/${l2late.realm}`);
+
+  // L1 一场大胜：修为压在筑基（expForRank(2) - 1）
+  const bigWin = (layer: 1 | 2 | 3, target: number): number => {
+    const r = startRun(3, 'frontier');
+    r.world = 'cultivation';
+    r.layer = layer;
+    r.cultivation = { 'sword-cultivator': 100 };
+    finishBattle(r, {
+      win: true,
+      survivors: [{ type: 'sword-cultivator', count: 2 }],
+      gold: 100,
+      turns: 5,
+      wounds: {},
+      cultivation: { 'sword-cultivator': target },
+    });
+    return r.cultivation['sword-cultivator'] ?? 0;
+  };
+  check(bigWin(1, expForRank(5)) === expForRank(2) - 1, 'L1 大胜后修为压在筑基线', String(bigWin(1, expForRank(5))));
+  check(bigWin(2, expForRank(4)) === expForRank(4), 'L2 不设上限（该涨还是涨）', String(bigWin(2, expForRank(4))));
+
+  // 旧存档/边界：带着元婴修为进 L2 会被兜回筑基
+  const carry = startRun(3, 'frontier');
+  carry.world = 'cultivation';
+  carry.layer = 1;
+  carry.cultivation = { 'sword-cultivator': expForRank(5) };
+  nextLayer(carry, 1);
+  const carryLayer: number = carry.layer;
+  check(
+    carryLayer === 2 && (carry.cultivation['sword-cultivator'] ?? 0) === expForRank(2) - 1,
+    '进 L2 时把 L1 留下的超额修为兜回筑基',
+    `L${carryLayer} / ${carry.cultivation['sword-cultivator']}`,
+  );
 
   const pool2 = themeFor('base', 2, []).pool;
   const b1 = enemyScale(2, 'battle', 6, pool2, 0, 1, 1).budget;
