@@ -301,10 +301,11 @@ export function armyRow(r: RunState, entry: ArmyEntry): string {
 function buffRows(r: RunState): string[] {
   const b = r.buffs;
   const out: string[] = [];
-  if (b.atk) out.push(`我军攻击 +${b.atk}`);
-  if (b.armor) out.push(`我军护甲 +${b.armor}`);
-  if (b.hp) out.push(`我军最大生命 +${b.hp}`);
-  if (b.move) out.push(`我军移动 +${b.move}`);
+  const pct = (v: number): string => `${v > 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)}%`;
+  if (b.atk) out.push(`我军攻击 ${pct(b.atk)}`);
+  if (b.armor) out.push(`我军护甲 ${pct(b.armor)}`);
+  if (b.hp) out.push(`我军生命 ${pct(b.hp)}`);
+  if (b.move) out.push(`我军移动 ${b.move > 0 ? '+' : ''}${b.move}`);
   if (b.enemyCut) out.push(`敌军少 ${b.enemyCut} 个兵`);
   if (b.enemyHp) out.push(`敌军开场掉 ${Math.round(b.enemyHp * 100)}% 血`);
   if (b.cityDamage) out.push(`敌城耐久 −${Math.round(b.cityDamage * 100)}%`);
@@ -318,9 +319,36 @@ function showMap(root: HTMLElement): void {
   cleanup();
   const r = run;
   const theme = themeOf(r);
+  /*
+   * **只告诉你走到哪儿了、下一步能选什么**（2026-11-29）。
+   *
+   * 以前整层 10 步 × 2 门全摊开：还没进门就知道"第 8 步有商店、第 9 步有守城战"，
+   * 路线可以当成解谜来算。现在：
+   *   · 走过的（i < step）：照旧显示门牌与描述；
+   *   · 当前这一步：显示两扇门的**部分信息**——事件只给标题、战斗只给地图与性质；
+   *   · 后面的：一律"未探明"。
+   */
+  const sizeOf = (kind: RoomNode['kind']): number =>
+    theme.size[kind === 'siege' ? 2 : kind === 'elite' ? 1 : 0] as number;
+  const partialSub = (d: RoomNode): string => {
+    if (d.kind === 'battle' || d.kind === 'elite' || d.kind === 'siege' || d.kind === 'special') {
+      const size = sizeOf(d.kind);
+      return `地图 ${size}×${size} · ${d.sub}`;
+    }
+    if (d.kind === 'event') return '有人等你说话（进去才知道是谁）';
+    if (d.kind === 'shop') return '路边有摊子';
+    if (d.kind === 'rest') return '今晚不开战';
+    return d.sub;
+  };
   const rows = r.plan.steps
     .map((doors, i) => {
-      const state = i < r.step ? 'done' : i === r.step ? 'now' : 'next';
+      const state = i < r.step ? 'done' : i === r.step ? 'now' : 'future';
+      if (state === 'future') {
+        return `<div class="rg-step future">
+          <div class="rg-stepno">${i + 1}</div>
+          <div class="rg-doors"><div class="rg-veil">未探明</div></div>
+        </div>`;
+      }
       return `<div class="rg-step ${state}">
         <div class="rg-stepno">${i + 1}</div>
         <div class="rg-doors">
@@ -330,7 +358,7 @@ function showMap(root: HTMLElement): void {
                 state === 'now' ? '' : 'disabled'
               }>
                 <b>${doorTitle(d)}</b>
-                <span>${escapeHtml(d.sub)}</span>
+                <span>${escapeHtml(state === 'now' ? partialSub(d) : d.sub)}</span>
               </button>`,
             )
             .join('')}

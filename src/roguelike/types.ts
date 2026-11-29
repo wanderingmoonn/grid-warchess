@@ -52,6 +52,20 @@ export interface Effect {
   /** 给一件藏品（id） */
   relic?: string;
   /**
+   * **优先给这件藏品，已经有了就随机一件**（旧战场「找那面旗」用）。
+   *
+   * 和 `relic` 的区别：`relic` 指定的那件已经有时会折成 60 金；
+   * 这里改成"给一件你没有的随机藏品"，所以它永远不会浪费。
+   */
+  relicIfNew?: string;
+  /**
+   * 恢复**已损失生命**的比例（0~1）。
+   *
+   * 0.2 = 把每个人掉的血补回两成；1 = 全员回满。阵亡的人救不回来，
+   * 它只动 `RunState.wounds` 里那些"带伤"的记录。
+   */
+  healLoss?: number;
+  /**
    * **解锁一个可选扩展**（道中事件用）。
    *
    * 只接受 `PACK_PLANS` 里 `choosable` 的规则包/联动包；剧情包、系统包与
@@ -235,6 +249,13 @@ export interface RunState {
    * 一档只有两三只时仍可能连中；记住最近三个就能把这种重复压下去。
    */
   lastLoot: string[];
+  /**
+   * 兵法借来的**其它方略被动**（存 strategyId）。
+   *
+   * 「兵法」可重复获得：每拿一次，随机再借一条还没有的方略被动。
+   * 只有 3 条方略有数值被动（边军 / 游击 / 骑军），所以最多借 2 条。
+   */
+  extraPassives: string[];
   /** 本层的 boss 已经打过 */
   bossDone: boolean;
   /**
@@ -253,14 +274,6 @@ export interface RunState {
    * 带着伤进下一场，战后只按比例回一点（`HEAL_PER_BATTLE`），换层才回满。
    */
   wounds: Record<string, number>;
-  /**
-   * 本层还能救回几个阵亡单位（随军医官）。
-   *
-   * 每层重置为 2：这场藏品如果按"每战返 1 人"算，一局二十多场就是二十多个人，
-   * 等于把"兵力只减不增"这条压力整个抵消掉。给它一个每层的额度，
-   * 它才是"这支队伍有人收尸"，而不是"无限补员"。
-   */
-  reviveLeft: number;
   log: string[];
   over: RunOver | null;
 }
@@ -323,10 +336,28 @@ export interface BattleInit {
   world: WorldId;
   /** 修真：这一场修士的境界档位（0 = 不适用） */
   rank: number;
-  /** 我军加成（已按藏品/方略/决议合好） */
+  /**
+   * 我军加成（已按藏品/方略/决议合好）。
+   *
+   * **2026-11-29 起是比例，不是点数**：0.1 = +10%。比例在任何一层都是同一个
+   * 强度，所以它不跟层系数走——`battle.ts` 里按 `round(基础值 × 比例)` 折成
+   * 每个兵自己的增量。
+   */
   bonusAtk: number;
   bonusArmor: number;
   bonusHp: number;
+  /** 固定护甲（方略「边军」/ 兵法借来的那一条）：比例之外再 +N 点 */
+  armorFlat: number;
+  /** 射程 ≥3 的单位额外攻击 +N%（瞄准镜） */
+  focusAtk: number;
+  /** 射程 =1 的单位不再受反击（武林秘籍） */
+  noCounterMelee: boolean;
+  /** 敌人第一次行动作废（制胜先机） */
+  enemyFirstIdle: boolean;
+  /** 战前把敌人编成告诉玩家（斥候网） */
+  revealEnemy: boolean;
+  /** 开局要报给玩家的几句话（锦囊妙计 / 斥候网） */
+  startNotes: string[];
   /** 全军移动加成（方略 / 临战决议）：所有兵都吃 */
   bonusMove: number;
   /** **只给基础移速 ≤3 的兵**的移动加成（急行靴）：骑兵不吃 */

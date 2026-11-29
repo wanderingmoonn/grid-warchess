@@ -642,51 +642,132 @@ export interface Relic {
    * 这件事藏起来。现在按强度分档——不是让贵的更强，而是让**价格说真话**。
    */
   price?: number;
+  /**
+   * 藏品的加成。
+   *
+   * **攻 / 甲 / 血是比例，不是点数**（2026-11-29 改）：+10% 在任何一层都是 +10%，
+   * 不会像"+1 攻"那样第三层只剩 2%。所以它们**不按层成长**，`relicDesc`
+   * 三层显示同一个数——这是"比例化"换来的，不是漏了系数。
+   */
   effect: {
+    /** 攻击 +N%（0.1 = +10%） */
     atk?: number;
-    move?: number;
+    /** 护甲 +N% */
     armor?: number;
+    /** 最大生命 +N% */
     hp?: number;
+    move?: number;
     enemyCut?: number;
     cityDamage?: number;
     goldPerLayer?: number;
     unitPerLayer?: number;
     shopOff?: number;
-    revive?: number;
+    /** 每场战斗后把伤回满（随军医官） */
+    healAfterBattle?: boolean;
+    /** 战前看到敌人编成（斥候网） */
+    revealEnemy?: boolean;
+    /** 非 boss / 非守城战必定刷出中立单位（随军军师） */
+    neutralAlways?: boolean;
+    /** 外人（中立）招募价折扣 0~1（随军军师） */
+    parleyOff?: number;
+    /** 额外拿一个其它方略的被动（兵法，可叠加） */
+    extraPassive?: boolean;
+    /** 敌人第一次行动作废（制胜先机） */
+    enemyFirstIdle?: boolean;
+    /** 每战开始给一个随机临时增益（锦囊妙计） */
+    randomBuff?: boolean;
+    /** 射程 ≥3 的单位攻击 +N%（瞄准镜） */
+    focusAtk?: number;
+    /** 射程 =1 的单位不再受反击（武林秘籍） */
+    noCounterMelee?: boolean;
+    /** 获得兵时升一档（战旗） */
+    upgradeGains?: boolean;
   };
 }
 
 /**
  * 藏品列表。
  *
- * **数值藏品按层成长**（2026-11-25）：攻击/护甲/生命是减法公式里的绝对值，
- * 第一层 +1 攻很值钱，到第三层（中位攻 55）就只剩 2%；而"移动 +1"的收益
- * 是节奏，不随时代缩水。结果就是越往后"移速藏品"越一家独大。
- * 现在这三件按层取 `RELIC_GROWTH`（+1/2/3 攻、+1/2/2 甲、+6/9/12 血），
- * 相对价值在第一层和第三层差不多；`desc` 里写的是第一层的数，实际值见 `relicDesc`。
+ * **攻 / 甲 / 血是比例**（2026-11-29 按用户参数表改）：`+10%` 在任何一层都是
+ * 同一个强度，不会像"+1 攻"那样到第三层只剩 2%。所以它们**不随层成长**，
+ * 三层显示同一个数——这不是漏了系数，是"比例化"换来的。
+ *
+ * 之前那一版是"每层 +1/+2/+3 攻"（`RELIC_GROWTH`），已经被删掉：
+ * 数值表放在 `effect` 里，改表即改游戏，不再有一条"按层放大"的第二真相。
  */
 export const RELICS: Relic[] = [
-  { id: 'forge', name: '铁匠铺', desc: '我军全体攻击 +1（第三层 +3）', price: 190, effect: { atk: 1 } },
+  // ---- 数值型：比例加成，不随层变 ----
+  { id: 'forge', name: '铁匠铺', desc: '我军全体攻击 +10%', price: 190, effect: { atk: 0.1 } },
+  { id: 'boots', name: '急行靴', desc: '我军全体移动 +1（基础移速 4 以上不受影响）', price: 300, effect: { move: 1 } },
+  { id: 'armorplate', name: '铁甲', desc: '我军全体护甲 +10%', price: 220, effect: { armor: 0.1 } },
+  { id: 'rampart', name: '壁垒图', desc: '我军全体生命 +10%', price: 170, effect: { hp: 0.1 } },
+
+  // ---- 规则型 ----
   {
-    id: 'boots',
-    name: '急行靴',
-    desc: '我军全体移动 +1（基础移速 4 以上不受影响）',
+    id: 'scoutnet',
+    name: '斥候网',
+    desc: '战斗前可以得知敌人的兵力构成（出现在战斗的简介中）',
     price: 300,
-    effect: { move: 1 },
+    effect: { revealEnemy: true },
   },
-  { id: 'armorplate', name: '铁甲', desc: '我军全体护甲 +1（第三层 +2）', price: 220, effect: { armor: 1 } },
-  { id: 'rampart', name: '壁垒图', desc: '我军全体最大生命 +6（第三层 +12）', price: 170, effect: { hp: 6 } },
-  { id: 'scoutnet', name: '斥候网', desc: '每场战斗敌人少 1 个兵', price: 240, effect: { enemyCut: 1 } },
   { id: 'powder', name: '火药桶', desc: '攻坚与层末：敌城初始耐久 −30%', price: 160, effect: { cityDamage: 0.3 } },
   { id: 'purse', name: '军饷袋', desc: '每层开始 +90 金（按层换算）', price: 150, effect: { goldPerLayer: 90 } },
   { id: 'ration', name: '军粮袋', desc: '每层开始 +1 个本层基础兵', price: 180, effect: { unitPerLayer: 1 } },
   { id: 'marchmap', name: '行军图', desc: '商店价格 −25%', price: 140, effect: { shopOff: 0.25 } },
+  { id: 'medic', name: '随军医官', desc: '每次战斗结束后恢复部队所有已损失生命', price: 300, effect: { healAfterBattle: true } },
+
+  /*
+   * 2026-11-29 新增的 7 件（用户填在参数表里，ID 由这边补）。
+   * 它们的强度都不在数值上，而在"改一条规则"——所以价格按影响面定。
+   */
   {
-    id: 'medic',
-    name: '随军医官',
-    desc: '每层最多救回 2 个阵亡单位（用最便宜的兵补员）',
+    id: 'advisor',
+    name: '随军军师',
+    desc: '每次战斗（非 boss / 守城）必定刷新中立部队，且招募价格降低 75%',
+    price: 500,
+    effect: { neutralAlways: true, parleyOff: 0.75 },
+  },
+  {
+    id: 'artofwar',
+    name: '兵法',
+    desc: '获得一个其它方略的专属加成（目前只有 3 个方略有；可重复获得）',
     price: 300,
-    effect: { revive: 1 },
+    effect: { extraPassive: true },
+  },
+  {
+    id: 'initiative',
+    name: '制胜先机',
+    desc: '敌人第一次行动作废（不移动也不攻击）',
+    price: 300,
+    effect: { enemyFirstIdle: true },
+  },
+  {
+    id: 'silkbag',
+    name: '锦囊妙计',
+    desc: '每次战斗开始获得一个随机临时增益（写进战报，可与临战决议叠加）',
+    price: 500,
+    effect: { randomBuff: true },
+  },
+  {
+    id: 'scope',
+    name: '瞄准镜',
+    desc: '所有我方射程 ≥3 的单位攻击 +25%',
+    price: 300,
+    effect: { focusAtk: 0.25 },
+  },
+  {
+    id: 'martial',
+    name: '武林秘籍',
+    desc: '所有我方射程 =1 的单位不再受到反击',
+    price: 200,
+    effect: { noCounterMelee: true },
+  },
+  {
+    id: 'banner',
+    name: '战旗',
+    desc: '每当你获得兵时，把他提升一档（低代→中档→高档）',
+    price: 500,
+    effect: { upgradeGains: true },
   },
 ];
 
@@ -763,8 +844,8 @@ export const EVENTS: EventDef[] = [
        * 免费藏品是**故意的**（2026-11-26 定）：事件节点的收益必须高于一场战斗，
        * 否则玩家最优解是"只走战斗、绕开事件"。藏品 ≈ 5~6 个兵，白拿才值得绕路。
        */
-      { label: '找那面旗', hint: '得 1 件藏品', effect: { relic: 'random' } },
-      { label: '什么都不动', hint: '+40 金', effect: { gold: 40 } },
+      { label: '找那面旗', hint: '得 1 件藏品（战旗，若已有战旗则随机）', effect: { relicIfNew: 'banner' } },
+      { label: '稍作休整', hint: '恢复部队已损失生命的 20%', effect: { healLoss: 0.2 } },
     ],
   },
   {
@@ -805,7 +886,7 @@ export const EVENTS: EventDef[] = [
     title: '三家的账房',
     body: '账房先生把三本账并排放着，说：哪家都行，只要押得准。他连笔都替你备好了。',
     choices: [
-      { label: '借兵', hint: '−80 金，得 1 个高级兵', effect: { gold: -80, add: { type: 'layer-high', count: 1 } } },
+      { label: '募兵', hint: '−80 金，得 1 个高级兵', effect: { gold: -80, add: { type: 'layer-high', count: 1 } } },
       { label: '卖情报', hint: '+110 金', effect: { gold: 110 } },
       { label: '抄一份账本', hint: '得 1 件藏品', effect: { relic: 'random' } },
     ],
@@ -885,7 +966,7 @@ export const EVENTS: EventDef[] = [
     title: '瘟疫',
     body: '先是炊事班，然后是马夫。军医说别数了，数了也没用。',
     choices: [
-      { label: '请医', hint: '−90 金，无人损失', effect: { gold: -90 } },
+      { label: '请医', hint: '−190 金，恢复已损失生命的 20%', effect: { gold: -190, healLoss: 0.2 } },
       { label: '隔离', hint: '损 1 个基础兵', effect: { remove: { type: 'layer-low', count: 1 } } },
       {
         label: '硬扛',
@@ -1008,7 +1089,7 @@ export const EVENTS: EventDef[] = [
           },
         },
       },
-      { label: '打水', hint: '+30 金', effect: { gold: 30 } },
+      { label: '打水', hint: '+30 金，部队恢复全部已损失生命', effect: { gold: 30, healLoss: 1 } },
     ],
   },
   /*
@@ -1142,14 +1223,15 @@ export interface DecisionOption {
 }
 
 export const DECISIONS: DecisionOption[] = [
-  { id: 'night', label: '夜袭', hint: '本场我军攻击 +3、护甲 −1', atk: 3, armor: -1 },
-  { id: 'press', label: '强攻', hint: '本场我军最大生命 +10、移动 −1', hp: 10, move: -1 },
+  // 攻 / 甲 / 生命是**比例**（2026-11-29），不再按层放大：20% 到第三层还是 20%
+  { id: 'night', label: '夜袭', hint: '本场我军攻击 +20%、护甲 −10%', atk: 0.2, armor: -0.1 },
+  { id: 'press', label: '强攻', hint: '本场我军生命 +20%', hp: 0.2 },
   { id: 'bribe', label: '买通', hint: '−120 金，本场敌人少 2 个兵', cost: 120, enemyCut: 2 },
   { id: 'levy', label: '就地征召', hint: '本场多 2 个基础兵（活下来就带走）', tempUnits: 2 },
   { id: 'sappers', label: '工兵破墙', hint: '本场敌城与工事耐久 −45%', cityDamage: 0.45, defenseDamage: 0.45 },
   { id: 'fire', label: '火攻', hint: '本场敌军开场即带伤（−25% 生命）', enemyHp: 0.25 },
-  { id: 'flank', label: '迂回', hint: '本场我军移动 +1、攻击 −1', move: 1, atk: -1 },
-  { id: 'dig', label: '掘壕', hint: '本场我军护甲 +2、移动 −1', armor: 2, move: -1 },
+  { id: 'flank', label: '迂回', hint: '本场我军移动 +1', move: 1 },
+  { id: 'dig', label: '掘壕', hint: '本场我军护甲 +20%', armor: 0.2 },
 ];
 
 /** 房间标题里用的地名，纯装饰 */

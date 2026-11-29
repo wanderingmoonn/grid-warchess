@@ -51,10 +51,10 @@ import {
   renderPanel,
   updateBattleStatus,
 } from '../ui/panel.ts';
-import type { Action, GameState, Unit } from '../core/types.ts';
+import type { Action, GameState, PlayerId, Unit } from '../core/types.ts';
 import { buildBattle, baseTypeOf, outcomeOf, resultOf, spawnWave, step } from './battle.ts';
 import type { BattleInit, BattleResult } from './types.ts';
-import { growthOf, unitName } from './data.ts';
+import { growthOf, relicById, unitName } from './data.ts';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
 /** 撤回上限：一回合里走不到这么多步，够用又不会把内存拖大 */
@@ -92,6 +92,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   let targets: string[] = [];
   let sieges: string[] = [];
   let busy = false;
+  /** 制胜先机：这个席位的第一轮直接跳过（用完置 null） */
+  let idleSeat: PlayerId | null = init.enemyFirstIdle ? (init.allyCity ? 'C' : 'B') : null;
   let finished = false;
   let disposed = false;
   let paused = false;
@@ -549,12 +551,23 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   }
 
   function armyGroup(owner: 'A' | 'B' | 'C' | 'D', label: string, side: 'mine' | 'ally' | 'foe'): string {
-    const list = unitsOf(state, owner).filter((u) => u.hp > 0);
+    const all = unitsOf(state, owner).filter((u) => u.hp > 0);
+    /*
+     * 迷雾（2026-11-29 恢复）之后，这条带子**只能列看得见的敌人**。
+     * 上一版直接读 `state.units`，等于在侧栏把整张图的敌人编成摊开——
+     * 迷雾白开，斥候网也白拿。自己人和盟友不受影响（他们本来就在视野里）。
+     */
+    const view = side === 'mine' || side === 'ally' ? null : playerView(state, 'A');
+    const visible = view ? new Set(view.state.units.map((u) => u.id)) : null;
+    const list = visible ? all.filter((u) => visible.has(u.id)) : all;
+    const hidden = all.length - list.length;
     if (list.length === 0) return '';
     const combat = list.filter((u) => utype(state, u.type).category === 'combat').length;
     const works = list.length - combat;
     return `<div class="rg-armygroup ${side}">
-      <span class="rg-army-tag">${label} <b>${combat}</b>${works > 0 ? `<i>+${works} 工事</i>` : ''}</span>
+      <span class="rg-army-tag">${label} <b>${combat}</b>${works > 0 ? `<i>+${works} 工事</i>` : ''}${
+        hidden > 0 ? `<i title="在迷雾里，还没看见">+${hidden} 未见</i>` : ''
+      }</span>
       <div class="rg-army-chips">${list.map((u) => armyChip(u, side)).join('')}</div>
     </div>`;
   }
@@ -572,7 +585,9 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   }
 
   function parleyCardHtml(): string {
-    const ns = neutrals();
+    // 中立单位同样受迷雾限制：没看见就不能谈
+    const seen = new Set(playerView(state, 'A').state.units.map((u) => u.id));
+    const ns = neutrals().filter((u) => seen.has(u.id));
     if (ns.length === 0) return '';
     const idle = state.current !== 'A' || busy || finished;
     return `<div class="card-title">外人 <span class="hint">不占回合 · 场外交涉</span></div>
@@ -736,7 +751,15 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
   function recruitCost(type: string): number {
     const c = utype(state, type).cost ?? 0;
-    return Math.max(20, Math.round((c * 1.8) / 10) * 10);
+    /*
+     * 随军军师：招募价打折。折扣从藏品数据里读（`parleyOff`），不写死 0.75——
+     * 表里改一次，这里就跟着变；没有这件藏品时是原价。
+     */
+    const off = (init.relics ?? []).reduce(
+      (best, id) => Math.min(best, 1 - (relicById(id)?.effect.parleyOff ?? 0)),
+      1,
+    );
+    return Math.max(20, Math.round((c * 1.8 * off) / 10) * 10);
   }
 
   function neutrals(): Unit[] {
@@ -796,6 +819,21 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       await waitWhilePaused();
       if (disposed || finished) break;
       const seat = state.current;
+      /*
+       * 制胜先机：敌人的**第一次**行动作废。
+       *
+       * 引擎在把回合交给某个席位时才会清 `moved/acted`，所以"开局先把敌人标成
+       * 已行动"是没用的——那一清就没了。只能在第一次轮到他时直接结束这个回合。
+       */
+      if (idleSeat && seat === idleSeat) {
+        idleSeat = null;
+        const end = step(state, { type: 'END_TURN' });
+        if (!end.ok) break;
+        state = end.state;
+        flash('制胜先机：敌军这一轮没动');
+        render();
+        continue;
+      }
       const rejected = new Set<string>();
       for (let i = 0; i < AI_MAX_STEPS; i += 1) {
         if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
@@ -1229,6 +1267,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
    * 但界面以前只在血条上体现，玩家会以为"开局自己掉血"。把"为什么"写在
    * 战斗开始的第一条提示里，比事后解释有用。
    */
+  for (const note of init.startNotes ?? []) flash(note);
   const wounded = Object.entries(init.wounds ?? {}).filter(([, ratio]) => ratio < 0.995);
   if (wounded.length > 0) {
     flash(

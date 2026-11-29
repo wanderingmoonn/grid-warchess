@@ -1375,3 +1375,17 @@
   border-radius: 999px;
   padding: 0 2px;
 }
+
+/* 未探明的那几步：只留一个虚框，不透露房型与门牌 */
+.rg-veil {
+  flex: 1;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--line, #d5cdbb);
+  border-radius: 10px;
+  color: #9a9282;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+}

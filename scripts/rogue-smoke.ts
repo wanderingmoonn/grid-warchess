@@ -39,7 +39,7 @@ import {
   trialActive,
   STEPS_PER_LAYER,
 } from '../src/roguelike/run.ts';
-import { DECISIONS, DEFENSE_UNIT_DEFS, EVENTS, eventById, pickEnemyTypes, unitName, WORLDS } from '../src/roguelike/data.ts';
+import { ALL_UNITS, DECISIONS, DEFENSE_UNIT_DEFS, EVENTS, RELICS, eventById, pickEnemyTypes, unitName, WORLDS } from '../src/roguelike/data.ts';
 import { isUtilityUnit } from '../src/roguelike/packs.ts';
 import { attackableTargets, isEliminated, maxHpOf, sameTeam, utype } from '../src/core/rules.ts';
 import { realmAtkFor } from '../src/core/cultivation/stats.ts';
@@ -288,7 +288,7 @@ console.log('\n[3] 真实对局：L1 遭遇战，双方 AI 打到分出胜负');
   const plain = s.tiles.filter((t) => t.terrain === 'plain').length;
   check(water === 0, '地图没有水/山（不用绕路）', `实际 ${water} 格`);
   check(plain / s.tiles.length > 0.7, '平原占七成以上', `实际 ${Math.round((plain / s.tiles.length) * 100)}%`);
-  check(s.fog === false, '无城关卡关雾（AI 才有方向）');
+  check(s.fog === true, '战斗恢复迷雾（2026-11-29 按反馈改回来）');
   check(s.players.A.gold === init.playerGold, '金币按 run 的值带进战斗');
 
   let state = s;
@@ -628,7 +628,11 @@ console.log('\n[9] 事件池 / 休整 / 临战决议各管一摊');
     ),
     '决议全是这一场的战术修正（没有金币/兵/藏品的收益）',
   );
-  check(DECISIONS.filter((d) => (d.armor ?? 0) < 0 || (d.move ?? 0) < 0).length >= 2, '决议里有"拿一样换一样"的代价');
+  // 2026-11-29：夜袭/强攻/迂回/掘壕的代价被删掉了，改成"每一条都有明确收益"
+  check(
+    DECISIONS.every((d) => (d.atk ?? 0) || (d.hp ?? 0) || (d.armor ?? 0) || (d.move ?? 0) || (d.enemyCut ?? 0) || (d.cityDamage ?? 0) || (d.enemyHp ?? 0) || (d.tempUnits ?? 0)),
+    '每条决议都有至少一项收益',
+  );
 
   const rest = restOptions(startRun(11, 'frontier'), makeRng(12));
   check(
@@ -766,7 +770,9 @@ console.log('\n[11] 工事、英雄与按层价格（2026-11-25 修）');
   const l3r = startRun(72, 'frontier');
   l3r.layer = 3;
   check(effectiveGold(relicDeal, l1r) === -120, '第一层：换藏品照原价扣（未触顶）', String(effectiveGold(relicDeal, l1r)));
-  check(effectiveGold(relicDeal, l3r) === -180, '第三层：换藏品被 0.9×藏品价封顶', String(effectiveGold(relicDeal, l3r)));
+  const relicAvg = RELICS.reduce((n, r) => n + (r.price ?? 200), 0) / RELICS.length;
+  const relicCap = Math.round((relicAvg * 0.9) / 10) * 10;
+  check(effectiveGold(relicDeal, l3r) === -relicCap, '第三层：换藏品被 0.9×藏品均价封顶', `${effectiveGold(relicDeal, l3r)} vs -${relicCap}`);
   check(effectiveGold(relicDeal, l3r) > -1080, '不再出现"花 1080 买一件 218 的藏品"');
 
   // 提示文案里的钱必须是实际扣的（含赌博的赢面）
@@ -809,27 +815,27 @@ console.log('\n[11] 工事、英雄与按层价格（2026-11-25 修）');
    * 玩家带着上一层的钱进下一层，藏品如果按兵价水位乘 9，商店的藏品栏就废了。
    */
   const relicL3 = shopStock(p3, makeRng(77)).filter((it) => it.group === 'relic');
-  check(relicL3.length > 0 && relicL3.every((it) => it.price < 420), 'L3 藏品价格不按层翻倍', relicL3.map((it) => `${it.title}:${it.price}`).join(','));
+  check(relicL3.length > 0 && relicL3.every((it) => it.price < 620), 'L3 藏品价格不按层翻倍（最高 575 = 500×1.15）', relicL3.map((it) => `${it.title}:${it.price}`).join(','));
 
   /*
-   * 「下一战 +攻/+甲/+血」按层放大：L1 原值、L2 ×2、L3 ×4。
-   * L3 还加 +1 甲等于没有，这是用户实际反馈。
+   * 「下一战 +攻/+甲/+血」现在是**比例**（2026-11-29）：0.1 = +10%，
+   * 而且**不按层放大**——比例在任何一层都是同一个强度。
    */
   const buff1 = startRun(26, 'frontier');
   const buff3 = startRun(27, 'frontier');
   buff3.layer = 3;
-  for (const r of [buff1, buff3]) applyEffect(r, { nextAtk: 2, nextArmor: 1, nextHp: 6 }, makeRng(1));
-  check(buff1.buffs.atk === 2 && buff1.buffs.armor === 1 && buff1.buffs.hp === 6, 'L1 的下一战加成保持原值', `${buff1.buffs.atk}/${buff1.buffs.armor}/${buff1.buffs.hp}`);
-  check(buff3.buffs.atk === 8 && buff3.buffs.armor === 4 && buff3.buffs.hp === 24, 'L3 的下一战加成放大到 ×4', `${buff3.buffs.atk}/${buff3.buffs.armor}/${buff3.buffs.hp}`);
+  for (const r of [buff1, buff3]) applyEffect(r, { nextAtk: 0.1, nextArmor: 0.1, nextHp: 0.2 }, makeRng(1));
+  check(buff1.buffs.atk === 0.1 && buff1.buffs.armor === 0.1 && buff1.buffs.hp === 0.2, '下一战加成按比例记（10% / 10% / 20%）', `${buff1.buffs.atk}/${buff1.buffs.armor}/${buff1.buffs.hp}`);
+  check(buff3.buffs.atk === 0.1 && buff3.buffs.hp === 0.2, '比例不按层放大（L3 还是 10% / 20%）', `${buff3.buffs.atk}/${buff3.buffs.hp}`);
 
-  // 临战决议也走同一把尺子（攻/甲/血放大，移动不放大）
+  // 临战决议：攻/甲/血也是比例，移动仍是 0/1 的节奏值
   const dec1 = startRun(28, 'frontier');
   const dec3 = startRun(29, 'frontier');
   dec3.layer = 3;
-  for (const r of [dec1, dec3]) applyDecision(r, { id: 't', label: 't', hint: '', atk: 3, armor: -1, hp: 10, move: -1 });
-  check(dec1.buffs.atk === 3 && dec3.buffs.atk === 12, '决议攻击按层放大（3 → 12）', `${dec1.buffs.atk}/${dec3.buffs.atk}`);
-  check(dec1.buffs.armor === -1 && dec3.buffs.armor === -4, '决议护甲惩罚也按层放大', `${dec1.buffs.armor}/${dec3.buffs.armor}`);
-  check(dec1.buffs.hp === 10 && dec3.buffs.hp === 40, '决议生命按层放大（10 → 40）', `${dec1.buffs.hp}/${dec3.buffs.hp}`);
+  for (const r of [dec1, dec3]) applyDecision(r, { id: 't', label: 't', hint: '', atk: 0.2, armor: -0.1, hp: 0.2, move: -1 });
+  check(dec1.buffs.atk === 0.2 && dec3.buffs.atk === 0.2, '决议攻击是比例且不随层变（20%）', `${dec1.buffs.atk}/${dec3.buffs.atk}`);
+  check(dec1.buffs.armor === -0.1 && dec3.buffs.armor === -0.1, '决议护甲惩罚也是比例', `${dec1.buffs.armor}/${dec3.buffs.armor}`);
+  check(dec1.buffs.hp === 0.2 && dec3.buffs.hp === 0.2, '决议生命是比例（20%）', `${dec1.buffs.hp}/${dec3.buffs.hp}`);
   check(dec1.buffs.move === -1 && dec3.buffs.move === -1, '移动不参与放大（它是节奏收益）', `${dec1.buffs.move}/${dec3.buffs.move}`);
 
 
@@ -915,30 +921,33 @@ console.log('\n[12] 藏品按层成长、医官额度、移动加成只给慢兵
   };
   const b1 = bonusOf(withRelics(1));
   const b3 = bonusOf(withRelics(3));
-  check(b1.atk === 1 && b3.atk === 3, '铁匠铺按层成长（L1 +1 / L3 +3）', `${b1.atk}/${b3.atk}`);
-  check(b1.armor === 1 && b3.armor === 2, '铁甲按层成长（L1 +1 / L3 +2）', `${b1.armor}/${b3.armor}`);
-  check(b1.hp === 6 && b3.hp === 12, '壁垒图按层成长（L1 +6 / L3 +12）', `${b1.hp}/${b3.hp}`);
+  // 2026-11-29：攻/甲/血改成比例，三层同一个数（+10% / +10% / +10%）
+  check(Math.abs(b1.atk - 0.1) < 1e-9 && Math.abs(b3.atk - 0.1) < 1e-9, '铁匠铺是 +10% 攻击，不随层', `${b1.atk}/${b3.atk}`);
+  check(Math.abs(b1.armor - 0.1) < 1e-9 && Math.abs(b3.armor - 0.1) < 1e-9, '铁甲是 +10% 护甲，不随层', `${b1.armor}/${b3.armor}`);
+  check(Math.abs(b1.hp - 0.1) < 1e-9 && Math.abs(b3.hp - 0.1) < 1e-9, '壁垒图是 +10% 生命，不随层', `${b1.hp}/${b3.hp}`);
   check(b1.moveSlow === 1 && b3.moveSlow === 1, '急行靴的移动不随层涨（它靠的是节奏）', `${b1.moveSlow}/${b3.moveSlow}`);
   check(b1.move === 1 && b3.move === 1, '方略的 +移动仍是全军生效', `${b1.move}/${b3.move}`);
 
   // 文案要和实际值一致
   const { relicDesc } = await import('../src/roguelike/run.ts');
-  check(relicDesc('forge', 3).includes('+3'), '商店/奖励的文案按当前层写', relicDesc('forge', 3));
-  check(relicDesc('rampart', 2).includes('+9'), '壁垒图在第二层写 +9', relicDesc('rampart', 2));
+  check(relicDesc('forge', 3).includes('+10%'), '铁匠铺文案是 +10%（三层一致）', relicDesc('forge', 3));
+  check(relicDesc('rampart', 2).includes('+10%'), '壁垒图文案是 +10%', relicDesc('rampart', 2));
 
-  // 医官：每层 2 个额度，用完就没有；进下一层重置
+  /*
+   * 医官（2026-11-29 改）：不再"每层救 2 人"，而是**战后把伤回满**。
+   * 所以断言换成：带着伤打完一场，wounds 被清空。
+   */
   const medic = startRun(42, 'frontier');
   medic.relics = ['medic'];
-  medic.reviveLeft = 2;
+  medic.wounds = { ge: 0.6, archer: 0.4 };
   medic.army = [{ type: 'ge', count: 6 }];
-  const dead = { win: true, survivors: [{ type: 'ge', count: 3 }], gold: 100, turns: 10 };
-  const n1 = finishBattle(medic, dead).some((t) => t.includes('随军医官'));
-  const n2 = finishBattle(medic, dead).some((t) => t.includes('随军医官'));
-  const n3 = finishBattle(medic, dead).some((t) => t.includes('随军医官'));
-  check(n1 && n2 && !n3 && medic.reviveLeft === 0, '随军医官每层只救 2 次', `${n1}/${n2}/${n3}`);
+  const dead = { win: true, survivors: [{ type: 'ge', count: 3 }], gold: 100, turns: 10, wounds: { ge: 0.6 } };
+  const notes1 = finishBattle(medic, dead);
+  check(notes1.some((t) => t.includes('随军医官')) && Object.keys(medic.wounds).length === 0, '随军医官战后把伤回满', `${notes1.join('/')} wounds=${JSON.stringify(medic.wounds)}`);
+  // 医官不再有"额度"：它是"战后伤全回"，换层本来就会清伤（`nextLayer` 里 wounds = {}）
   medic.army = [{ type: 'ge', count: 3 }];
   nextLayer(medic, 1);
-  check(medic.reviveLeft === 2, '进下一层重置医官额度', String(medic.reviveLeft));
+  check(Object.keys(medic.wounds).length === 0, '换层之后伤也是空的（医官没有额度可重置）');
 
   // 移动加成只给基础移速 ≤3 的兵（骑兵 4/5 不吃）
   // 用边军（无移动被动）+ 急行靴：只看"慢兵是否 +1、骑兵是否不吃"
@@ -964,14 +973,18 @@ console.log('\n[13] 我方金币计入敌方编成、工事换成守军编制');
     r.gold = gold;
     return battleFor(r, { kind: 'battle', title: 't', sub: '' }, 606);
   };
+  /*
+   * 2026-11-29 线性化之后：**敌人人数只跟层走**，不看我方人数、也不看我方钱。
+   * 这条测试从"屯钱会变难"翻过来，锁住"屯钱 / 带兵都不再喂强对面"。
+   */
   const poor = mk(0);
   const rich = mk(800);
   check(
-    rich.enemyTypes.length > poor.enemyTypes.length,
-    '同样 5 个兵，屯 800 金时敌人更多（钱算兵力）',
+    rich.enemyTypes.length === poor.enemyTypes.length,
+    '屯 800 金不会让敌人变多（人数只看层）',
     `${poor.enemyTypes.length} → ${rich.enemyTypes.length}`,
   );
-  check(mk(200).enemyTypes.length === poor.enemyTypes.length, '正常带着两百金不会立刻变难', `${poor.enemyTypes.length} → ${mk(200).enemyTypes.length}`);
+  check(mk(200).enemyTypes.length === poor.enemyTypes.length, '带着两百金也是同一批人', `${poor.enemyTypes.length} → ${mk(200).enemyTypes.length}`);
 
   // 工事换编制：层末比同层遭遇战多（L3 四件工事 = +2 人）
   const bossRun = startRun(52, 'frontier');
@@ -1137,8 +1150,10 @@ console.log('\n[17] 史线：军备靠事件、奇想/修真靠试炼，什么�
 {
   /* ---- 一层房间图：试炼 + 史线事件都排在最前面 ---- */
   const r = startRun(91, 'frontier');
-  const trialRoom = r.plan.steps[1]?.[0];
-  check(trialRoom?.kind === 'trial', '第 2 步左门是一场史线试炼', trialRoom?.kind ?? '');
+  // 2026-11-29：史线事件前置到第 2 步，试炼后置到第 8 步
+  const trialRoom = r.plan.steps[7]?.[0];
+  check(trialRoom?.kind === 'trial', '第 8 步左门是一场史线试炼', trialRoom?.kind ?? '');
+  check(r.plan.steps[1]?.some((d) => d.kind === 'event'), '第 2 步先给出史线事件', r.plan.steps[1]?.map((d) => d.kind).join('/') ?? '');
   check(!!trialRoom?.trial, '试炼带着目标世界与写死的敌人');
   check(
     trialRoom?.trial?.world === 'fantasy' || trialRoom?.trial?.world === 'cultivation',
@@ -1228,7 +1243,7 @@ console.log('\n[17] 史线：军备靠事件、奇想/修真靠试炼，什么�
 
   /* ---- 试炼战斗：写死的少量 e3、无城、不补员 ---- */
   const tr = startRun(101, 'frontier');
-  const trRoom = tr.plan.steps[1]?.[0];
+  const trRoom = tr.plan.steps[7]?.[0];
   const init = battleFor(tr, trRoom!, 11);
   const want = trRoom?.trial?.enemy ?? [];
   check(init.kind === 'trial', '战斗类型是 trial');
@@ -1256,6 +1271,51 @@ console.log('\n[17] 史线：军备靠事件、奇想/修真靠试炼，什么�
   const banned = startRun(103, 'frontier');
   applyEffect(banned, { world: { ban: trRoom!.trial!.world } }, makeRng(1), { scaleGold: true });
   check(!trialActive(banned, trRoom!), '被 ban 的史线试炼失效');
+}
+
+// ---------------------------------------------------------------- 9. 线性化 / 新藏品 / 房间图遮蔽
+console.log('\n[9] 敌人线性化、17 件藏品、比例护甲、房间图前后位置');
+{
+  /*
+   * 敌人人数**只跟层走**（2026-11-29 线性化）。
+   * 以前是"我方 ×0.7 + 钱折人头"，多带一个兵对面就多 0.7 个人，成长被自己吃掉。
+   */
+  const countWith = (n: number): number => {
+    const r = startRun(777, 'frontier');
+    r.layer = 2;
+    r.clock = 0;
+    r.army = [{ type: 'musketeer', count: n }];
+    return battleFor(r, { kind: 'battle', title: '', sub: '' }, 777).enemyTypes.length;
+  };
+  check(countWith(2) === countWith(10), '敌人人数不随我方人数变（2 个和 10 个对面一样多）', `${countWith(2)} vs ${countWith(10)}`);
+  check(countWith(4) === 6, '第二层常规战固定 6 个敌人', String(countWith(4)));
+
+  // 17 件藏品：攻/甲/血是比例
+  check(RELICS.length === 17, '藏品共 17 件', String(RELICS.length));
+  const pct = RELICS.filter((r) => (r.effect.atk ?? 0) > 0 || (r.effect.armor ?? 0) > 0 || (r.effect.hp ?? 0) > 0);
+  check(pct.length === 3, '三件数值藏品（铁匠铺/铁甲/壁垒图）走比例', String(pct.length));
+  check(pct.every((r) => (r.effect.atk ?? 0) <= 1 && (r.effect.armor ?? 0) <= 1 && (r.effect.hp ?? 0) <= 1), '比例是 0~1 的小数（0.1 = 10%）');
+
+  /*
+   * 护甲只有 0~10，`round(2 × 0.1) = 0`——铁甲在 e1 会变成摆设。
+   * 战斗层有一条兜底：基础值不为 0 时至少 ±1。
+   */
+  const ironRun = startRun(778, 'frontier');
+  ironRun.layer = 1;
+  ironRun.relics = ['armorplate'];
+  ironRun.army = [{ type: 'ge', count: 3 }, { type: 'spearman', count: 3 }];
+  const ironS = buildBattle(battleFor(ironRun, { kind: 'battle', title: '', sub: '' }, 778));
+  const armored = ironS.units.filter((u) => u.owner === 'A' && ironS.unitTypes[u.type].category === 'combat');
+  check(
+    armored.some((u) => (ironS.unitTypes[u.type].armor ?? 0) > (ALL_UNITS[baseTypeOf(u.type)]?.armor ?? 0)),
+    '铁甲在低甲兵身上至少 +1（不会因四舍五入变成 0）',
+    armored.map((u) => `${unitName(baseTypeOf(u.type))}:${ALL_UNITS[baseTypeOf(u.type)]?.armor}→${ironS.unitTypes[u.type].armor}`).join(' '),
+  );
+
+  // 房间图：史线事件在第 2 步，试炼后置到第 8 步
+  const storyRun = startRun(779, 'frontier');
+  check(storyRun.plan.steps[1]?.some((d) => d.kind === 'event'), '第 2 步是史线事件（决定 L2 走向的第一件事）');
+  check(storyRun.plan.steps[7]?.[0]?.kind === 'trial', '第 8 步才是试炼（打不打这一仗，层末再决定）');
 }
 
 console.log(

@@ -123,22 +123,13 @@ export function priceScale(run: RunState): number {
 }
 
 /**
- * 「下一战 +攻 / +甲 / +血」这类**扁平加成的层系数**。
+ * 「买通」这类**花费**的层系数（1 : 2 : 4）。
  *
- * 兵的三项主数值大致按 1 : 2 : 4 涨（L1 中位攻 14 / L2 30 / L3 55，
- * 血 30 / 60 / 120，甲 2 / 4 / 8），所以 +2 攻在 L1 是 14%、
- * 在 L3 只有 3.6%；+1 甲在 L3 更是等于没有。事件/商店/决议如果还写死
- * 第一层的数值，越往后越像安慰奖。这里按 1 / 2 / 4 放大，让它在**同一层里**
- * 的相对价值大致不变。移动不在此列：+1 移是节奏收益，不随时代缩水。
+ * 攻/甲/血已经不按它放大了——那三项改成了比例（2026-11-29），比例本身
+ * 就是"任何一层同一个强度"。这里只剩一个用处：买通买的是"敌人少 2 个兵"，
+ * 这件事也不随层涨价，所以花费跟着 1:2:4 走，而不是钱的水位 1:4:9。
  */
 export const BUFF_SCALE: Record<LayerId, number> = { 1: 1, 2: 2, 3: 4 };
-
-/** 把一个"第一层的加成"换算到这一层；0 仍是 0，负值保留方向 */
-export function buffValue(base: number, layer: LayerId): number {
-  if (!base) return 0;
-  const scaled = Math.round(Math.abs(base) * (BUFF_SCALE[layer] ?? 1));
-  return base < 0 ? -Math.max(1, scaled) : Math.max(1, scaled);
-}
 
 /** 把"第一层的钱"换算成这一层的钱（取整到 10，避免出现 137 这种数） */
 export function scaleGold(amount: number, run: RunState): number {
@@ -146,29 +137,44 @@ export function scaleGold(amount: number, run: RunState): number {
   return Math.sign(raw) * Math.round(Math.abs(raw) / 10) * 10;
 }
 
-/**
- * 数值藏品**按层成长**的步长（索引 = 层 - 1）。
- *
- * 为什么不是简单线性：伤害是 `atk - armor` 的减法，L1 中位攻 14、L3 中位攻 55，
- * 同样是 +1，第一层是 7%、第三层是 2%。而"移动 +1"是节奏收益，跟时代无关，
- * 于是越往后移速藏品越强。给攻/甲/血按层加码，是让三种加成**在同一层里等价**，
- * 不是让藏品滚雪球（每层只取一次，不叠乘）。
- */
-const RELIC_GROWTH = {
-  atk: [1, 2, 3],
-  armor: [1, 2, 2],
-  hp: [6, 9, 12],
-} as const;
 
 /** 藏品在这一层的实际数值文案（商店/奖励里显示用） */
-export function relicDesc(id: string, layer: LayerId): string {
+export function relicDesc(id: string, _layer: LayerId): string {
   const relic = relicById(id);
   if (!relic) return id;
-  const i = Math.max(0, Math.min(2, layer - 1));
-  if (relic.effect.atk) return `我军全体攻击 +${RELIC_GROWTH.atk[i]! * relic.effect.atk}`;
-  if (relic.effect.armor) return `我军全体护甲 +${RELIC_GROWTH.armor[i]}`;
-  if (relic.effect.hp) return `我军全体最大生命 +${RELIC_GROWTH.hp[i]}`;
+  /*
+   * 攻 / 甲 / 血现在是**比例**：+10% 在任何一层都是 +10%，所以三层显示同一个数。
+   * `_layer` 留着是为了调用点不改（价格、文案还按层走别的东西）。
+   */
+  const pct = (v: number): string => `${Math.round(v * 100)}%`;
+  if (relic.effect.atk) return `我军全体攻击 +${pct(relic.effect.atk)}`;
+  if (relic.effect.armor) return `我军全体护甲 +${pct(relic.effect.armor)}`;
+  if (relic.effect.hp) return `我军全体生命 +${pct(relic.effect.hp)}`;
   return relic.desc;
+}
+
+/** 有**数值**被动、能被「兵法」借走的方略（另外两条是"带试验装备 / 只有一位英雄"，不是加成） */
+const PASSIVE_STRATEGIES = ['frontier', 'skirmish', 'horse'] as const;
+
+/**
+ * 拿到藏品的**那一刻**就要生效的东西（不是"每场结算"的那些）。
+ *
+ * 目前只有「兵法」：借一条还没有的方略被动。可重复获得，所以每次借不同的；
+ * 三条都借完了折成钱，不静默吞掉。
+ */
+function applyRelicOnGain(run: RunState, id: string, notes: string[]): void {
+  const e = relicById(id)?.effect;
+  if (!e?.extraPassive) return;
+  const owned = new Set([run.strategyId, ...(run.extraPassives ?? [])]);
+  const next = PASSIVE_STRATEGIES.find((sid) => !owned.has(sid));
+  if (!next) {
+    run.gold += 60;
+    notes.push('兵法：三条数值被动都借过了，折成 +60 金');
+    return;
+  }
+  run.extraPassives.push(next);
+  const st = STRATEGIES.find((x) => x.id === next);
+  notes.push(`兵法：借到「${st?.name ?? next}」的被动（${st?.passive ?? next}）`);
 }
 
 /**
@@ -326,6 +332,27 @@ export function emptyBuffs(): Buffs {
 }
 
 // ---------------------------------------------------------------- 军队
+
+/**
+ * **发兵**：所有"你获得了兵"的路径都走它（战利品、事件、商店、层末、每层补给）。
+ *
+ * 「战旗」在这里生效：拿到手的时候升一档——同池里比它贵一档的那个。
+ * 放在这一个收口上，比在每个奖励分支里各写一遍可靠（漏一个就是"战旗有时不生效"）。
+ */
+export function grantUnits(run: RunState, type: string, count: number): void {
+  addUnits(run.army, upgradeWithBanner(run, type), count);
+}
+
+/** 战旗：换成同池里"贵一档"的兵；没有战旗 / 已经是最高档 / 英雄，原样返回 */
+function upgradeWithBanner(run: RunState, type: string): string {
+  if (!run.relics.includes('banner') || isHero(type)) return type;
+  const theme = themeOf(run);
+  const base = costOf(type);
+  const higher = [...new Set([...theme.pool, ...theme.poolHigh])]
+    .filter((id) => !isHero(id) && costOf(id) > base * 1.15)
+    .sort((a, b) => costOf(a) - costOf(b));
+  return higher[0] ?? type;
+}
 
 export function addUnits(army: ArmyEntry[], type: string, count: number): ArmyEntry[] {
   if (count <= 0) return army;
@@ -537,10 +564,15 @@ export function planLayer(
   slots[at(3, rng.int(2))] = 'rest';
   slots[at(7, rng.int(2))] = 'rest';
   /*
-   * 试炼放在第 2 步的左门：第 1 步是两场普通战斗（让玩家先摸一下这层的强度），
-   * 第 2 步就能看见"要不要打这一仗换一条历史"。右门仍是普通战斗，可以绕开。
+   * **史线事件前置、试炼后置**（2026-11-29）。
+   *
+   * 以前是"第 2 步就能看见试炼、史线事件跟着第一个事件房走"。现在的顺序是：
+   *   · 第 2 步先撞上**史线事件**——你听说某条路开了，先表态；
+   *   · 第 8 步才有**试炼**——打不打这一仗，是这一层快走完时才要决定的事。
+   * 这样"决定 L2 走向"的两件事分开在层的前后两端，中间那段是纯打仗/补给。
    */
-  if (hooks.trial) slots[at(1, 0)] = 'trial';
+  if (hooks.storyEventId) slots[at(1, rng.int(2))] = 'event';
+  if (hooks.trial) slots[at(7, 0)] = 'trial';
 
   const bag: RoomKind[] = [];
   const need: Record<string, number> = {};
@@ -671,6 +703,7 @@ export function startRun(seed: number, strategyId: string, packs: readonly strin
     gold: strategy.gold ?? 180,
     army,
     relics: [],
+    extraPassives: [],
     plan: planLayer(1, rng, themeFor('base', 1, chosen), { storyEventId: story?.id, trial }),
     clock: 0,
     buffs: emptyBuffs(),
@@ -679,7 +712,6 @@ export function startRun(seed: number, strategyId: string, packs: readonly strin
     // 修为与伤都不跨层：修为留着（跨战斗），伤在换层时回满
     cultivation: {},
     wounds: {},
-    reviveLeft: 0,
     log: [
       `开局：${strategy.name}，${armyText(army)}`,
       ...(chosen.length > 0
@@ -804,20 +836,18 @@ function applyEffectInner(
     run.gold = Math.max(0, run.gold + amount);
     notes.push(`${amount > 0 ? '+' : ''}${amount} 金`);
   }
+  const asPct = (v: number): string => `${v > 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)}%`;
   if (typeof effect.nextAtk === 'number' && effect.nextAtk !== 0) {
-    const v = buffValue(effect.nextAtk, run.layer);
-    run.buffs.atk += v;
-    notes.push(`下一战攻击 ${v > 0 ? '+' : ''}${v}`);
+    run.buffs.atk += effect.nextAtk;
+    notes.push(`下一战攻击 ${asPct(effect.nextAtk)}`);
   }
   if (typeof effect.nextArmor === 'number' && effect.nextArmor !== 0) {
-    const v = buffValue(effect.nextArmor, run.layer);
-    run.buffs.armor += v;
-    notes.push(`下一战护甲 ${v > 0 ? '+' : ''}${v}`);
+    run.buffs.armor += effect.nextArmor;
+    notes.push(`下一战护甲 ${asPct(effect.nextArmor)}`);
   }
   if (typeof effect.nextHp === 'number' && effect.nextHp !== 0) {
-    const v = buffValue(effect.nextHp, run.layer);
-    run.buffs.hp += v;
-    notes.push(`下一战生命 ${v > 0 ? '+' : ''}${v}`);
+    run.buffs.hp += effect.nextHp;
+    notes.push(`下一战生命 ${asPct(effect.nextHp)}`);
   }
   if (effect.add) {
     const type = resolveType(theme, effect.add.type);
@@ -830,7 +860,7 @@ function applyEffectInner(
       notes.push(`队伍里只能有一位英雄，${unitName(type)} 没跟上来`);
     } else {
       const n = isHero(type) ? 1 : effect.add.count;
-      addUnits(run.army, type, n);
+      grantUnits(run, type, n);
       notes.push(`${unitName(type)} ×${n}${isHero(type) ? '（英雄）' : ''}`);
     }
   }
@@ -878,7 +908,7 @@ function applyEffectInner(
     const high = Math.min(1, Math.max(0, run.clock / STEPS_PER_LAYER));
     const type = rng.pick(byPrice(rng.next() < high ? t.poolHigh : t.pool));
     const n = effect.addByClock.count;
-    addUnits(run.army, type, n);
+    grantUnits(run, type, n);
     notes.push(`${unitName(type)} ×${n}`);
   }
   if (effect.relic) {
@@ -889,9 +919,8 @@ function applyEffectInner(
         : effect.relic;
     if (!owned.has(id) && relicById(id)) {
       run.relics.push(id);
-      // 随军医官是"每层 2 个额度"，拿到的那一刻就开额度
-      if (id === 'medic') run.reviveLeft = 2;
       notes.push(`藏品「${relicById(id)?.name ?? id}」`);
+      applyRelicOnGain(run, id, notes);
     } else {
       run.gold += 60;
       notes.push('重复的藏品折成 +60 金');
@@ -910,6 +939,44 @@ function applyEffectInner(
    * 这是"换代"最直接的一条路——不换装之后，玩家需要某个东西把老兵换成新兵，
    * 否则 L1 带上来的戈兵会一直占着编制。一次只换一个人，换不起就说清楚。
    */
+  /*
+   * 恢复**已损失生命**的比例（事件：休整 / 请医 / 打水）。
+   *
+   * 只动"带伤"的记录：`wounds[type]` 是这一类的血量比例，缺省 = 满血。
+   * 阵亡的人救不回来——它修的是伤，不是命。
+   */
+  if (typeof effect.healLoss === 'number' && effect.healLoss > 0) {
+    const touched = Object.keys(run.wounds).filter((t) => (run.wounds[t] ?? 1) < 0.995);
+    for (const t of touched) {
+      const w = run.wounds[t] ?? 1;
+      run.wounds[t] = Math.min(1, w + (1 - w) * effect.healLoss);
+    }
+    notes.push(
+      touched.length > 0
+        ? `伤兵恢复 ${Math.round(Math.min(1, effect.healLoss) * 100)}%（${touched.length} 类）`
+        : '部队没有伤，这一下白歇了',
+    );
+  }
+
+  /*
+   * 优先给某件藏品，已经有了就随机一件（旧战场「找那面旗」）。
+   * 和 `relic` 的区别：那条在"已有"时折钱，这条永远给一件你没有的。
+   */
+  if (effect.relicIfNew) {
+    const owned = new Set(run.relics);
+    const id = !owned.has(effect.relicIfNew)
+      ? effect.relicIfNew
+      : (RELICS.filter((r) => !owned.has(r.id))[0]?.id ?? null);
+    if (id && relicById(id)) {
+      run.relics.push(id);
+      notes.push(`藏品「${relicById(id)?.name ?? id}」`);
+      applyRelicOnGain(run, id, notes);
+    } else {
+      run.gold += 60;
+      notes.push('藏品已集齐，折成 60 金');
+    }
+  }
+
   if (effect.promote) {
     let done = 0;
     let last = '';
@@ -925,7 +992,7 @@ function applyEffectInner(
       const target = byPrice(theme.poolHigh).find((id) => costOf(id) > costOf(low.type));
       if (!target) break;
       removeUnits(run.army, low.type, 1);
-      addUnits(run.army, target, 1);
+      grantUnits(run, target, 1);
       last = unitName(target);
       done += 1;
     }
@@ -986,8 +1053,18 @@ export function afterRoom(run: RunState): void {
  * 现在：层决定对面有多强，你的成长只带来 25% 的回响。
  */
 export const BALANCE = {
-  /** 敌人人数 = 我方人数 × 这个系数（再夹在 2~我方-1 之间） */
-  countFollow: 0.7,
+  /**
+   * **敌人人数只看层**（2026-11-29 改：线性化）。
+   *
+   * 以前是"我方人数 × 0.7"——你带 10 个人，对面就 7 个；你带 5 个，对面 3 个。
+   * 那等于"多带兵 = 多打几个人"，成长被自己吃掉一半。现在按层写死，
+   * 你能带多少人只影响**你自己**这一侧：兵多就是优势。
+   *
+   * 层内还有一小段爬升（`countRamp`）：后半层的仗比进门那两场多一个人。
+   */
+  countByLayer: { 1: 4, 2: 6, 3: 8 } as Record<number, number>,
+  /** 钟过半（≥6）之后每场多 1 个人 */
+  countRamp: 1,
   /** 每深一层，人数下限 +1（一层的遭遇战至少 3 个，三层至少 5 个） */
   countBase: { battle: 3, elite: 3, siege: 3, special: 3, boss: 4 } as Record<string, number>,
   /**
@@ -1066,20 +1143,26 @@ function enemyScale(
 }
 
 /**
- * 敌人这一场上几个人：按我方人数乘 0.7，加一个按层抬高的下限，
- * 但**永远比我方少一个以上**。
+ * 敌人这一场上几个人：**只看层、房型、层内进度**，不看玩家带了多少人。
+ *
+ * 线性化的意义：以前"多带一个兵"会同时让对面多 0.7 个人，成长被抵消；
+ * 现在带兵是纯收益（对面不涨），而难度由层与房型决定，读得懂、也算得准。
  */
-function enemyHeadcount(kind: RoomKind, layer: LayerId, myCount: number): number {
-  const floor = (BALANCE.countBase[kind] ?? 3) + (layer - 1);
-  const follow = Math.round(myCount * BALANCE.countFollow);
-  return Math.max(2, Math.min(Math.max(floor, follow), myCount - 1));
+function enemyHeadcount(kind: RoomKind, layer: LayerId, clock: number): number {
+  const base = BALANCE.countByLayer[layer] ?? 4;
+  const kindAdd = kind === 'boss' ? 2 : kind === 'elite' || kind === 'siege' ? 1 : 0;
+  const ramp = clock >= 6 ? BALANCE.countRamp : 0;
+  return Math.max(2, base + kindAdd + ramp);
 }
 
 /** 藏品 + 方略 + 攒下的一次性加成，合成这一场的我军加成 */
 export function bonusOf(run: RunState): {
+  /** 比例（0.1 = +10%） */
   atk: number;
   armor: number;
   hp: number;
+  /** 固定点数的护甲（方略/兵法） */
+  armorFlat: number;
   move: number;
   moveSlow: number;
   enemyCut: number;
@@ -1097,19 +1180,30 @@ export function bonusOf(run: RunState): {
   let cityDamage = 0;
   let defenseDamage = 0;
   let enemyHp = 0;
+  let armorFlat = 0;
+  // 藏品：攻/甲/血是**比例**（0.1 = +10%），不随层变
   for (const id of run.relics) {
     const e = relicById(id)?.effect;
     if (!e) continue;
-    const i = Math.max(0, Math.min(2, run.layer - 1));
-    atk += (e.atk ?? 0) * RELIC_GROWTH.atk[i]!;
-    armor += (e.armor ?? 0) * RELIC_GROWTH.armor[i]!;
-    hp += (e.hp ?? 0) * (RELIC_GROWTH.hp[i]! / 6);
+    atk += e.atk ?? 0;
+    armor += e.armor ?? 0;
+    hp += e.hp ?? 0;
     moveSlow += e.move ?? 0;
     enemyCut += e.enemyCut ?? 0;
     cityDamage += e.cityDamage ?? 0;
   }
-  if (run.strategyId === 'frontier') armor += 1;
-  if (run.strategyId === 'horse') move += 1;
+  /*
+   * 方略被动 + 兵法借来的被动。
+   *
+   * 只有 3 条方略有**数值**被动（边军 +1 甲、游击 +2 攻、骑军 +1 移），
+   * 另外两条是"带一件试验装备 / 只有一位英雄"，不是加成，借不来。
+   * 边军的 +1 甲是固定值，不进比例——1 点甲在第一层是翻倍，换算成 +10% 会被削没。
+   */
+  for (const sid of [run.strategyId, ...(run.extraPassives ?? [])]) {
+    if (sid === 'frontier') armorFlat += 1;
+    if (sid === 'horse') move += 1;
+    // 游击的 +2 攻在 battle.ts 里按射程判，它也是固定值，不走比例
+  }
   atk += run.buffs.atk;
   armor += run.buffs.armor;
   hp += run.buffs.hp;
@@ -1128,6 +1222,7 @@ export function bonusOf(run: RunState): {
     cityDamage,
     defenseDamage,
     enemyHp,
+    armorFlat,
     tempUnits: run.buffs.tempUnits,
   };
 }
@@ -1245,16 +1340,11 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
    * ---- 这一场敌方有多少人 ----
    *
    * 两个维度一起决定：
-   *   1. **我方的兵**：×0.7，仍然比我方少一个以上；
-   *   2. **我方的钱**：按"池内最低价兵"折成虚拟人头，系数 `goldFollow = 0.15`。
-   *      钱的 k 比兵低一个数量级，但必须算——不然"开局不拿兵、纯屯钱买藏品、
-   *      后期再补兵"就是最优解：对面只跟着你的**人数**走，你越空它越弱。
-   * 钱只进编成，不进地图尺寸（图是按真人头长的）。
+   * **2026-11-29 起不再看玩家**：人数与预算都由"层 + 房型 + 钟"决定。
+   * 之前是"我方人数 ×0.7 + 钱折人头"，等于你的成长会喂强对面；
+   * 现在你带多少兵只影响自己这一侧——带兵是纯收益，难度是线性的。
    */
-  const cheapest = byPrice(theme.pool)[0] as string;
-  const goldHeads = Math.floor(
-    (Math.max(0, run.gold) / Math.max(1, costOf(cheapest))) * BALANCE.goldFollow,
-  );
+  const clockForScale = isBoss ? STEPS_PER_LAYER : run.clock;
 
   /*
    * 防御工事**换编制**：每两件工事多一个守军（至少 +1）。
@@ -1265,8 +1355,12 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
    */
   const structures = enemyDefense.reduce((n, d) => n + d.count, 0);
   const defenseCrew = structures > 0 ? Math.max(1, Math.ceil(structures / 2)) : 0;
-  const headcount =
-    enemyHeadcount(node.kind, run.layer, myCount) + goldHeads + defenseCrew + (strat.enemyBonus ?? 0);
+  /*
+   * 人数与预算都**不再跟我方挂钩**（2026-11-29 线性化）：
+   * 层 + 房型 + 钟决定对面有多少人、多少钱；我方带多少人只影响自己这一侧。
+   * 唯一的例外是 `strat.enemyBonus`——那是"试验型方略"的补偿，跟带兵无关。
+   */
+  const headcount = enemyHeadcount(node.kind, run.layer, clockForScale) + defenseCrew + (strat.enemyBonus ?? 0);
 
   /*
    * 地图要跟人数一起长。
@@ -1284,7 +1378,6 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
   // 遭遇/精英：双方无城；攻坚 1 座；层末 L1–L2 一座、L3 两座；守城战是"玩家有城"
   const enemyCityCount: 0 | 1 | 2 = node.kind === 'siege' ? 1 : isBoss ? (run.layer >= 3 ? 2 : 1) : 0;
 
-  const clockForScale = isBoss ? STEPS_PER_LAYER : run.clock;
   /*
    * 世界难度 × 试验型方略的补偿系数。
    *
@@ -1376,7 +1469,8 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
      * 攻方：人数 = 你 + 盟友 + 层数，分 4 波（开场 / 第 2 / 第 4 / 第 6 轮），
      * 每波预算再 ×1.15——两家人守一座城，攻方不加强就只是来送死。
      */
-    const push = Math.max(6, myCount + allyCount + run.layer + 1);
+    // 线性化：攻方人数也只看层（以前是"你 + 盟友 + 层"，你带得多它也多）
+    const push = 8 + run.layer * 2 + (clockForScale >= 6 ? 1 : 0);
     const shares = [0.4, 0.2, 0.2, 0.2];
     const waveTypes = shares.map((share) => {
       const n = Math.max(2, Math.ceil(push * share));
@@ -1396,9 +1490,34 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
   }
 
   const bonus = bonusOf(run);
-  // 斥候网 / 买通：从敌人里减兵（至少留 1 个）
+  /*
+   * ---- 藏品的"每场一次"效果（2026-11-29）----
+   *
+   * 锦囊妙计：开局给一个随机临时增益。实现方式是**直接并进本场加成**，
+   * 不碰 `run.buffs`——它是"这一场的运气"，不该带到下一场；但结算文案里
+   * 要写出来（`startNotes`），否则玩家不知道那 10% 是哪来的。
+   */
+  const startNotes: string[] = [];
+  if (run.relics.includes('silkbag')) {
+    const pool = DECISIONS.filter((d) => d.atk || d.armor || d.hp || d.move || d.enemyCut);
+    const pick = pool[seed % Math.max(1, pool.length)];
+    if (pick) {
+      bonus.atk += pick.atk ?? 0;
+      bonus.armor += pick.armor ?? 0;
+      bonus.hp += pick.hp ?? 0;
+      bonus.move += pick.move ?? 0;
+      bonus.enemyCut += pick.enemyCut ?? 0;
+      startNotes.push(`锦囊妙计：本场按「${pick.label}」（${pick.hint}）`);
+    }
+  }
+  // 买通 / 斥候网：从敌人里减兵（至少留 1 个）
   const cut = Math.min(Math.max(0, enemyTypes.length - 1), bonus.enemyCut);
   const kept = cut > 0 ? enemyTypes.slice(0, enemyTypes.length - cut) : enemyTypes;
+  // 斥候网：战前把编成报给玩家（同一批兵，只是提前看一眼）
+  if (run.relics.includes('scoutnet')) {
+    const kinds = [...new Set(kept)].map((t) => unitName(t));
+    startNotes.push(`侦察：敌军 ${kept.length} 个（${kinds.join('、')}）`);
+  }
   const tempUnits: ArmyEntry[] = bonus.tempUnits > 0 ? [{ type: cheapestOf(theme), count: bonus.tempUnits }] : [];
   // 守城战的工事归友军 B；玩家是支援，没有城也就没有自己的工事
   const playerDefense: ArmyEntry[] = [];
@@ -1476,8 +1595,14 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
     bonusAtk: bonus.atk,
     bonusArmor: bonus.armor,
     bonusHp: bonus.hp,
+    armorFlat: bonus.armorFlat,
     bonusMove: bonus.move,
     bonusMoveSlow: bonus.moveSlow,
+    focusAtk: run.relics.includes('scope') ? (relicById('scope')?.effect.focusAtk ?? 0) : 0,
+    noCounterMelee: run.relics.includes('martial'),
+    enemyFirstIdle: run.relics.includes('initiative'),
+    revealEnemy: run.relics.includes('scoutnet'),
+    startNotes,
     cityDamage: bonus.cityDamage,
     tempUnits,
     /*
@@ -1489,7 +1614,7 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
      * 守城战不放（三席已经够挤）；层末不放（boss 战不该有第三方）。
      */
     neutral:
-      !isSpecial && !isBoss && seed % 100 < 34
+      !isSpecial && !isBoss && (seed % 100 < 34 || run.relics.includes('advisor'))
         ? [{ type: run.layer === 1 ? 'knight' : run.layer === 2 ? 'rifleman' : 'squad', count: 2 }]
         : [],
     relics: [...run.relics],
@@ -1525,8 +1650,6 @@ export function bossFor(run: RunState, seed: number): { node: RoomNode; init: Ba
 /** 战斗结束：写回幸存者与金币，返回"这一战拿到了什么" */
 export function finishBattle(run: RunState, result: BattleResult): string[] {
   const notes: string[] = [];
-  const before = armyCount(run.army);
-  const after = armyCount(result.survivors);
 
   run.army = result.survivors.map((a) => ({ ...a }));
   run.gold = Math.max(0, result.gold);
@@ -1558,20 +1681,16 @@ export function finishBattle(run: RunState, result: BattleResult): string[] {
    */
 
   /*
-   * 随军医官：返还阵亡单位，但**每层只有 2 个额度**。
+   * 随军医官（2026-11-29 改）：**每次战斗结束后把伤回满**。
    *
-   * 上一版是"每战返 1 人"：一局二十多场等于白送二十多个人，把"兵力只减不增"
-   * 这条压力整个抹平。现在额度按层重置，它仍然是好东西，但不是无限补员。
+   * 以前是"每层救 2 个阵亡单位"（补人）。用户把它改成"恢复所有已损失生命"——
+   * 它不再是补员，而是把"每战只回 40%"这条压力线拆掉：带着医官打，就不用
+   * 攒着伤进下一场。所以这里清空 `wounds`，阵亡的人依旧救不回来。
    */
-  const revive = run.relics.reduce((n, id) => n + (relicById(id)?.effect.revive ?? 0), 0);
-  if (revive > 0 && after < before && run.reviveLeft > 0) {
-    const type = cheapestOf(themeOf(run));
-    const n = Math.min(revive, before - after, run.reviveLeft);
-    if (n > 0) {
-      addUnits(run.army, type, n);
-      run.reviveLeft -= n;
-      notes.push(`随军医官：${unitName(type)} ×${n} 归队（本层还剩 ${run.reviveLeft} 次）`);
-    }
+  const healAfter = run.relics.some((id) => relicById(id)?.effect.healAfterBattle);
+  if (healAfter && Object.keys(run.wounds).length > 0) {
+    run.wounds = {};
+    notes.push('随军医官：伤兵全部恢复');
   }
 
   // 一次性加成只作用于刚打完的这一场
@@ -1639,7 +1758,7 @@ export function rewardOptions(run: RunState, kind: RoomKind, rng: Rng): RewardOp
             sub: relicDesc(relic.id, run.layer),
             effect: { add: { type: unit, count: 1 }, relic: relic.id },
           }
-        : { id: 'drill', title: '整训', sub: `下一战我军攻击 +${buffValue(2, run.layer)}`, effect: { nextAtk: 2 } },
+        : { id: 'drill', title: '整训', sub: '下一战我军攻击 +10%', effect: { nextAtk: 0.1 } },
     );
     return out;
   }
@@ -1659,7 +1778,7 @@ export function rewardOptions(run: RunState, kind: RoomKind, rng: Rng): RewardOp
       sub: '略高于' + (mult > 1 ? '两个' : '一个') + '兵的价格',
       effect: { gold: Math.round(unitCost * 1.15 * mult) },
     },
-    { id: 'drill', title: '整训', sub: `下一战我军攻击 +${buffValue(2, run.layer)}`, effect: { nextAtk: 2 } },
+    { id: 'drill', title: '整训', sub: '下一战我军攻击 +10%', effect: { nextAtk: 0.1 } },
   ];
 }
 
@@ -1688,7 +1807,7 @@ export function bossRewards(run: RunState, rng: Rng): string[] {
   }
 
   const high = storyHighOf(theme, run.world, rng, run.lastLoot ?? []);
-  addUnits(run.army, high, 1);
+  grantUnits(run, high, 1);
   notes.push(`${unitName(high)} ×1`);
   run.gold += costOf(high);
   notes.push(`${costOf(high)} 金`);
@@ -1696,7 +1815,7 @@ export function bossRewards(run: RunState, rng: Rng): string[] {
   if (run.layer < 3) {
     const next = themeFor(run.world, (run.layer + 1) as LayerId, run.packs);
     const first = starterOf(next, run.world);
-    addUnits(run.army, first, 1);
+    grantUnits(run, first, 1);
     notes.push(`${unitName(first)} ×1（下一层的兵）`);
   } else {
     run.gold += 120;
@@ -1720,7 +1839,7 @@ export function specialRewards(run: RunState, node: RoomNode, rng: Rng): string[
   const unit = node.special?.unit ?? (byPower(theme.poolHigh).slice(-1)[0] as string);
   const owner = node.special?.name ?? '城里的人';
 
-  addUnits(run.army, unit, 1);
+  grantUnits(run, unit, 1);
   notes.push(`${owner}给的${unitName(unit)} ×1`);
 
   const owned = new Set(run.relics);
@@ -1792,7 +1911,7 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
    * 理由很直接：玩家是带着上一层的钱进下一层的，而兵价按层涨了 4~9 倍。
    * 藏品若也乘同一个水位，第二层一件 200 的藏品要 800+，玩家在 L1 攒的钱
    * 到 L2 连一件都买不起——商店的"藏品"栏就变成摆设。
-   * 藏品的**效果**仍按层成长（见 `relicDesc` / `RELIC_GROWTH`），
+   * 藏品的**效果**里只有攻/甲/血跟层有关，而它们是比例（见 `relicDesc`），
    * 所以它在低层买是"提前投资"，在高层买是"即买即用"，两边都不亏。
    */
   const relicPrice = (base: number): number =>
@@ -1847,12 +1966,10 @@ export function shopStock(run: RunState, rng: Rng): ShopItem[] {
     id: 'buy-supply',
     group: 'supply',
     title: '随军补给',
-    sub: `下一战我军最大生命 +${buffValue(6, run.layer)}、护甲 +${buffValue(1, run.layer)}`,
-    // 补给是**定量**的（+6 血 / +1 甲），不随层涨价；涨价就等于第三层花三倍钱
-    // 买同样的东西。它在这一层偏弱是应该的——那是"钱多到没处花"的出口。
-    // 效果按层放大，价格也按同一系数走：L3 花 L1 的价买 4 倍效果就不叫补给了
-    price: price(110 * (BUFF_SCALE[run.layer] ?? 1)),
-    effect: { nextHp: 6, nextArmor: 1 },
+    sub: '本场我军护甲 +10%、生命 +20%',
+    // 效果是比例（+10% 甲 / +20% 生命），任何一层都是同一个强度，所以价格不按层涨
+    price: price(110),
+    effect: { nextHp: 0.2, nextArmor: 0.1 },
   });
   return stock;
 }
@@ -1908,29 +2025,21 @@ export function restOptions(run: RunState, rng: Rng): RewardOption[] {
  */
 export function decisionOptions(run: RunState, rng: Rng): DecisionOption[] {
   const k = BUFF_SCALE[run.layer] ?? 1;
-  const signed = (n: number): string => (n > 0 ? `+${n}` : `−${Math.abs(n)}`);
   return rng.shuffle([...DECISIONS]).slice(0, 3).map((o) => {
-    let hint = o.hint;
-    /*
-     * 文案里的攻/甲/血也跟着层换算：数据仍写"第一层的数"，
-     * 玩家看到的是这一层实际会加的值。移动/减兵/破城不动。
-     */
-    if (o.atk) hint = hint.replace(/攻击 [+−-]\d+/, `攻击 ${signed(buffValue(o.atk, run.layer))}`);
-    if (o.armor) hint = hint.replace(/护甲 [+−-]\d+/, `护甲 ${signed(buffValue(o.armor, run.layer))}`);
-    if (o.hp) hint = hint.replace(/最大生命 [+−-]\d+/, `最大生命 ${signed(buffValue(o.hp, run.layer))}`);
-    if (!o.cost) return { ...o, hint };
+    // 加成是比例，提示里的百分比不用换；只有"买通"的钱按层走
+    if (!o.cost) return { ...o };
     const cost = Math.round((o.cost * k) / 10) * 10;
-    return { ...o, cost, hint: hint.replace(/−\d+ 金/, `−${cost} 金`) };
+    return { ...o, cost, hint: o.hint.replace(/−\d+ 金/, `−${cost} 金`) };
   });
 }
 
 /** 把决议的加成写进 run（在开 boss 之前调用） */
 export function applyDecision(run: RunState, opt: DecisionOption): void {
   if (opt.cost) run.gold = Math.max(0, run.gold - opt.cost);
-  // 攻/甲/血按层放大；移动/减兵/破城这些是节奏与百分比，不参与
-  run.buffs.atk += buffValue(opt.atk ?? 0, run.layer);
-  run.buffs.hp += buffValue(opt.hp ?? 0, run.layer);
-  run.buffs.armor += buffValue(opt.armor ?? 0, run.layer);
+  // 攻/甲/血是比例，不按层放大（20% 在第三层还是 20%）
+  run.buffs.atk += opt.atk ?? 0;
+  run.buffs.hp += opt.hp ?? 0;
+  run.buffs.armor += opt.armor ?? 0;
   run.buffs.enemyCut += opt.enemyCut ?? 0;
   run.buffs.cityDamage += opt.cityDamage ?? 0;
   run.buffs.defenseDamage += opt.defenseDamage ?? 0;
@@ -1985,7 +2094,6 @@ export function nextLayer(run: RunState, seed: number): boolean {
   run.step = 0;
   run.clock = 0;
   run.bossDone = false;
-  run.reviveLeft = run.relics.includes('medic') ? 2 : 0;
   // 换层整补：伤在这一层里带着，进下一层就回满了（修为不重置）
   run.wounds = {};
   run.buffs = emptyBuffs();
@@ -2027,7 +2135,7 @@ export function nextLayer(run: RunState, seed: number): boolean {
     }
     if (e.unitPerLayer) {
       const type = cheapestOf(themeOf(run));
-      addUnits(run.army, type, e.unitPerLayer);
+      grantUnits(run, type, e.unitPerLayer);
       notes.push(`军粮袋：${unitName(type)} ×${e.unitPerLayer}`);
     }
   }

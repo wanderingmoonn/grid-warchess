@@ -153,8 +153,11 @@ console.log('\n[4] 内容预览（?rogueAuto=win）：一路走到第三层结�
   await wait(20);
 
   /*
-   * 第一层：路还没定，但"史线"这件事要写在顶栏；第 2 步左门是特殊试炼。
-   * 这两条是「四选一挪进过程」的可见证据——玩家在开局就知道有一场仗能改路。
+   * 第一层：路还没定，但"史线"这件事要写在顶栏。
+   *
+   * 2026-11-29 起房间图只告诉你"走到哪儿了 + 下一步"：试炼被挪到第 8 步，
+   * 开局时它根本不在 DOM 里。所以这里改成验"后面的步骤被遮住"，以及
+   * "第 2 步就能看到史线事件门"——那才是决定 L2 走向的第一件事。
    */
   check(
     (root.querySelector('.rg-world-tag')?.textContent ?? '').includes('史线：未定'),
@@ -162,9 +165,19 @@ console.log('\n[4] 内容预览（?rogueAuto=win）：一路走到第三层结�
     root.querySelector('.rg-world-tag')?.textContent ?? '',
   );
   check(
-    (root.querySelector('.rg-door.k-trial b')?.textContent ?? '').startsWith('特殊 ·'),
-    '试炼门标着「特殊」',
-    root.querySelector('.rg-door.k-trial b')?.textContent ?? '',
+    root.querySelectorAll('.rg-veil').length > 0,
+    '后面的步骤只显示「未探明」',
+    `${root.querySelectorAll('.rg-veil').length} 格`,
+  );
+  check(!root.querySelector('.rg-door.k-trial'), '开局不该看见第 8 步的试炼门');
+  /*
+   * 开局只该露出**这一步**的两扇门：整层 10 步不再一次摊开。
+   * 第一次真正"看门"是在第 1 步（两场遭遇战），史线事件在第 2 步，走过去才看得见。
+   */
+  check(
+    root.querySelectorAll('.rg-door').length === 2,
+    '开局只渲染当前这一步的两扇门',
+    `${root.querySelectorAll('.rg-door').length} 扇`,
   );
 
   let modals = 0;
@@ -230,8 +243,8 @@ console.log('\n[4] 内容预览（?rogueAuto=win）：一路走到第三层结�
   );
   check(worlds === 0, '第一层末不再弹「四种历史」四选一', `实际 ${worlds}`);
   check(
-    interludes.some((t) => t.includes('异境') || t.includes('山门')),
-    '打赢试炼后，第二层进入那支史',
+    interludes.some((t) => t.includes('异境') || t.includes('山门') || t.includes('军械库')),
+    '第一层的选择把第二层定到某支史',
     interludes.join(' / '),
   );
   check(shops > 0, '商店是三行货架');
@@ -337,7 +350,11 @@ console.log('\n[6] 战场两侧的"外人"：场外交涉');
   const card = host.querySelector<HTMLElement>('.rg-parley-card');
   check(!!card, '有中立单位时出现「外人」卡');
   const rows = [...host.querySelectorAll<HTMLElement>('.rg-parley-row')];
-  check(rows.length === 2, '两个外人各一行', String(rows.length));
+  /*
+   * 迷雾恢复（2026-11-29）之后，这张卡只列**看得见**的外人：
+   * 这场刷了两队中立，站在雾里的那队进不来列表——这就是要的行为。
+   */
+  check(rows.length >= 1 && rows.length <= 2, '外人卡只列看得见的人', String(rows.length));
   const mineBefore = host.querySelectorAll('.rg-armychip.mine').length;
   const goldOf = (): number => {
     const m = /金币\s*(\d+)/.exec(host.querySelector('#rg-battle-status')?.textContent?.replace(/\s+/g, ' ') ?? '');

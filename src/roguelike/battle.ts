@@ -748,13 +748,15 @@ export function buildBattle(init: BattleInit): GameState {
   );
 
   /*
-   * 关掉迷雾。
+   * **开迷雾**（2026-11-29 按反馈改回来）。
    *
-   * 无城关卡里 AI 没有"敌方城市"这个方向来源，`setup.ts` 里那条实测注释写得很清楚：
-   * 没城又开雾，两排兵能站到第 80 回合谁都不动。我们的小图也就 8~18 格宽，
-   * 全亮反而更像"短兵相接"。
+   * 上一版是关的，理由是"无城关卡 AI 没方向来源，开雾会僵持到第 80 回合"。
+   * 那条顾虑是真的：`setup.ts` 里记着实测。所以开雾同时配了两件事：
+   *   · 我方推进靠玩家自己（迷雾本来就是给他看的信息差）；
+   *   · AI 侧给一个"朝对面出生点推"的兜底方向（见下面 `ai.pressure`），
+   *     不至于两只雾里的瞎子对站。
    */
-  s.fog = false;
+  s.fog = true;
 
   /*
    * 席位名字：战役模式的面板会把它印在回合徽章、兵种卡和战报里。
@@ -964,8 +966,33 @@ export function buildBattle(init: BattleInit): GameState {
     if (u.owner !== 'A') continue;
     if (s.unitTypes[u.type]?.category !== 'combat') continue;
     const def = s.unitTypes[u.type];
-    let atk = init.bonusAtk;
+    /*
+     * 攻 / 甲 / 血是**比例**（2026-11-29）：按每个兵自己的基础值折算，所以
+     * +10% 对高攻兵是高攻兵的那 10%，不会像"+1 攻"那样越往后越不值钱。
+     * 方略/兵法的固定加成（边军 +1 甲、游击 +2 攻）在比例之外另算。
+     */
+    const baseAtk = def?.atk ?? 0;
+    const baseArmor = def?.armor ?? 0;
+    const baseHp = def?.maxHp ?? 0;
+    /*
+     * 比例折算的小数问题：护甲的基础值只有 0~10，`round(2 × 0.1) = 0`，
+     * 于是"+10% 护甲"在 e1/e2 的兵身上等于没加——玩家会直接认为这件藏品坏了。
+     * 规则：**基础值不为 0 时，比例加成至少 ±1**；基础值是 0 就还是 0
+     * （别让"无甲"的兵白捡一件甲）。攻/血同理，只是它们的数值大、很少触发。
+     */
+    const scaled = (base: number, ratio: number): number => {
+      if (!ratio || !base) return 0;
+      const raw = base * ratio;
+      const n = Math.round(raw);
+      if (n !== 0) return n;
+      return raw > 0 ? 1 : -1;
+    };
+    let atk = scaled(baseAtk, init.bonusAtk);
     if (init.strategyId === 'skirmish' && def && def.range >= 3) atk += 2;
+    // 瞄准镜：射程 ≥3 的兵再加一档
+    if (init.focusAtk > 0 && def && def.range >= 3) atk += scaled(baseAtk, init.focusAtk);
+    const armorDelta = scaled(baseArmor, init.bonusArmor) + init.armorFlat;
+    const hpDelta = scaled(baseHp, init.bonusHp);
     /*
      * 移动加成分两种：
      *   · 方略 / 临战决议（`bonusMove`）——所有兵都吃（"骑军"本来就是快）；
@@ -988,14 +1015,7 @@ export function buildBattle(init: BattleInit): GameState {
     const growHp = grow ? Math.round((def?.maxHp ?? 0) * (grow.hp - 1)) : 0;
     const growArmor = grow ? Math.round((def?.armor ?? 0) * (grow.armor - 1)) : 0;
     const growMove = grow ? Math.round((def?.move ?? 0) * (grow.move - 1)) : 0;
-    u.type = variantOf(
-      s,
-      u.type,
-      atk + growAtk,
-      addMove + growMove,
-      init.bonusArmor + growArmor,
-      init.bonusHp + growHp,
-    );
+    u.type = variantOf(s, u.type, atk + growAtk, addMove + growMove, armorDelta + growArmor, hpDelta + growHp);
     const v = s.unitTypes[u.type];
     /*
      * 变体把 `u.type` 换成了"基础血 + 加成"的新兵种，但修士还有一份
@@ -1003,6 +1023,24 @@ export function buildBattle(init: BattleInit): GameState {
      * 修士每场开局都少一截血——和上面那条是同一个 bug 的两半。
      */
     if (v) u.hp = maxHpOf(s, u);
+  }
+
+  /*
+   * 武林秘籍：射程 =1 的兵**不再受反击**。
+   *
+   * 本体里"不被反击"就是能力 `first-strike`，所以这里给这些兵种挂上它就行，
+   * 不另造一套判定。改的是本局私有的兵种表（`createMatch` 复制过），不会外泄。
+   */
+  if (init.noCounterMelee) {
+    for (const u of s.units) {
+      if (u.owner !== 'A') continue;
+      const d = s.unitTypes[u.type];
+      if (!d || d.category !== 'combat') continue;
+      if ((d.range ?? 1) !== 1) continue;
+      if (!(d.abilities ?? []).includes('first-strike')) {
+        d.abilities = [...(d.abilities ?? []), 'first-strike'];
+      }
+    }
   }
 
   // ---- 火药桶 / 工兵破墙：**敌城**开场就带伤 ----
