@@ -52,6 +52,8 @@ export interface StageResult {
   lootGold: number;
   /** 卖掉的东西（给提示用） */
   sold: string[];
+  /** 本关结束时剩下的钥匙（写回 run.keys，跨关保留） */
+  keys: number;
   /** 因为 3 格满了而丢掉的件数 */
   dropped: number;
 }
@@ -246,7 +248,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     return { ...u, gear: keep };
   });
 
-  return { gold, taken, left: split.left, refund: split.refund, turnsUsed, halfDone, lootGold, sold, dropped };
+  return { gold, taken, left: split.left, refund: split.refund, turnsUsed, halfDone, lootGold, sold, dropped, keys: state.lootKeys ?? 0 };
 }
 
 /** 32 位字符串哈希：只用来把"兵+序号"变成稳定的 [0, 2^32) 整数 */

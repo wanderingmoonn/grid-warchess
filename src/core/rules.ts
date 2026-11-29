@@ -9122,6 +9122,9 @@ export function playerHasActions(s: GameState): boolean {
  *
  * 只有肉鸽会开 `drops`；普通对局里这是空转。
  */
+/** 一档箱爆钥匙的概率（2026-11-29 定：三成半，够用又不至于满地是钥匙） */
+const KEY_DROP_CHANCE = 0.35;
+
 function pickUpAt(s: GameState, unit: Unit): void {
   /*
    * 只有"能结算的人"才开箱/拾取（2026-11-29）。
@@ -9136,8 +9139,30 @@ function pickUpAt(s: GameState, unit: Unit): void {
     const here = s.chests.filter((c) => c.x === unit.x && c.y === unit.y);
     if (here.length > 0) {
       s.drops = s.drops ?? [];
-      for (const c of here) s.drops.push({ x: c.x, y: c.y, fromType: `chest:${c.tier}` });
-      s.chests = s.chests.filter((c) => !(c.x === unit.x && c.y === unit.y));
+      const opened: number[] = [];
+      for (const c of here) {
+        /*
+         * 二档以上是上锁的（2026-11-29）：**得先有钥匙**。
+         * 没钥匙就留在原地——这一步只是"走到了锁着的箱子前"，不开。
+         */
+        if (c.tier >= 2) {
+          if ((s.lootKeys ?? 0) <= 0) continue;
+          s.lootKeys = (s.lootKeys ?? 0) - 1;
+        }
+        s.drops.push({ x: c.x, y: c.y, fromType: `chest:${c.tier}` });
+        opened.push(c.tier);
+        /*
+         * 一档箱有概率顺手给一把钥匙（2026-11-29 用户点名）。
+         * 用确定性公式而不是 Math.random：同一局同一格永远同一个结果，回放才对得上。
+         */
+        if (c.tier === 1) {
+          const roll = (Math.abs(Math.imul(c.x * 73856093 ^ c.y * 19349663 ^ s.turn, 31)) % 100) / 100;
+          if (roll < KEY_DROP_CHANCE) s.drops.push({ x: c.x, y: c.y, fromType: 'key' });
+        }
+      }
+      if (opened.length > 0) {
+        s.chests = s.chests.filter((c) => !(c.x === unit.x && c.y === unit.y));
+      }
     }
   }
   if (!s.drops || s.drops.length === 0) return;
@@ -9145,6 +9170,11 @@ function pickUpAt(s: GameState, unit: Unit): void {
   for (const d of s.drops) {
     if (d.x !== unit.x || d.y !== unit.y) {
       left.push(d);
+      continue;
+    }
+    if (d.fromType === 'key') {
+      // 钥匙直接进计数，不占 3 格、也不进拾取账
+      s.lootKeys = (s.lootKeys ?? 0) + 1;
       continue;
     }
     s.picked = s.picked ?? [];

@@ -5402,8 +5402,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
        * 注意：这里没做迷雾过滤（fog 是按整块棋盘压暗的，没有逐格判据）——
        */
       if (state.drops && state.drops.length > 0) {
-        const here = state.drops.filter((d) => d.x === x && d.y === y).length;
-        if (here > 0) {
+        const onTile = state.drops.filter((d) => d.x === x && d.y === y);
+        const hasKey = onTile.some((d) => d.fromType === 'key');
+        const here = onTile.filter((d) => d.fromType !== 'key').length;
+        if (here > 0 || hasKey) {
           const [lx, ly] = project(x + 0.5, y + 0.5, elevation + 0.34);
           targetCtx.save();
           targetCtx.beginPath();
@@ -5414,7 +5416,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
           targetCtx.font = 'bold 7px system-ui, sans-serif';
           targetCtx.textAlign = 'center';
           targetCtx.textBaseline = 'middle';
-          targetCtx.fillText(String(here), lx, ly + 0.2);
+          if (hasKey) {
+            targetCtx.beginPath();
+            targetCtx.arc(lx, ly, 1.4, 0, Math.PI * 2);
+            targetCtx.fillStyle = '#c9a227';
+            targetCtx.fill();
+          }
+          if (here > 0) targetCtx.fillText(String(here), lx, ly + 0.2);
           targetCtx.restore();
         }
       }
@@ -5430,11 +5438,18 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
           targetCtx.save();
           targetCtx.beginPath();
           targetCtx.rect(cx2 - 3, cy2 - 2.6, 6, 5.2);
-          targetCtx.fillStyle = chest.tier === 3 ? '#c98a3a' : chest.tier === 2 ? '#9a7b52' : '#7d6a52';
+          // 二档以上是上锁的：颜色更深、箱盖上加一道锁扣（2026-11-29）
+          targetCtx.fillStyle = chest.tier === 3 ? '#8a5f24' : chest.tier === 2 ? '#6f5a3c' : '#8a7255';
           targetCtx.fill();
           targetCtx.strokeStyle = '#3a2d1c';
           targetCtx.lineWidth = 0.8;
           targetCtx.stroke();
+          if (chest.tier >= 2) {
+            targetCtx.beginPath();
+            targetCtx.arc(cx2, cy2 - 0.2, 1.1, 0, Math.PI * 2);
+            targetCtx.fillStyle = '#e6cf8a';
+            targetCtx.fill();
+          }
           targetCtx.beginPath();
           targetCtx.moveTo(cx2 - 3, cy2 - 0.2);
           targetCtx.lineTo(cx2 + 3, cy2 - 0.2);

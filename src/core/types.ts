@@ -2539,6 +2539,8 @@ export interface GameState {
    * 普通对局不设，等于谁都不能开（`drops`/`chests` 本来也不存在）。
    */
   lootOwner?: PlayerId;
+  /** 本关可用的钥匙数（开锁箱扣 1）。结算时写回 run.keys。只有肉鸽会填。 */
+  lootKeys?: number;
   /**
    * 地上的战利品。**只有肉鸽会往里写**，普通对局恒为 undefined。
    * 走上去就自动捡（见 `rules.ts` 的 `pickUpAt`），捡到的记到 `picked`。

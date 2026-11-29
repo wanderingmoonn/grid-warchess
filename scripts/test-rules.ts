@@ -21104,6 +21104,7 @@ test('箱子：走上去就开，箱里的东西同一步捡起来', () => {
   s.drops = [];
   s.chests = [{ x: 5, y: 6, tier: 2 }];
   s.lootOwner = 'A';
+  s.lootKeys = 1; // 二档箱上锁，带一把钥匙来开
   const { a } = duel(s);
   s.tiles[5 + 6 * s.w]!.terrain = 'plain';
   s.current = 'A';
@@ -21140,6 +21141,64 @@ test('箱子：敌人路过不开箱，只有指定席位能搜', () => {
   assert.ok(mv.ok, mv.ok ? '' : mv.reason);
   assert.equal(mv.state.picked, undefined, '敌人不该捡东西');
   assert.equal(mv.state.chests?.length, 1, '敌人踩过箱子也还在');
+});
+
+
+test('上锁箱：没钥匙走上去也开不了，箱子留在原地', () => {
+  const s = fresh();
+  s.drops = [];
+  s.lootOwner = 'A';
+  s.lootKeys = 0;
+  s.chests = [{ x: 4, y: 4, tier: 2 }];
+  const { a } = duel(s);
+  s.tiles[4 * s.w + 4]!.terrain = 'plain';
+  s.current = 'A';
+  const mv = applyAction(s, { type: 'MOVE', unitId: a.id, x: 4, y: 4 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.chests?.length, 1, '锁箱该留在原地');
+  assert.equal(mv.state.lootKeys, 0, '没钥匙就不该扣');
+});
+
+test('上锁箱：有钥匙就开，并扣掉一把', () => {
+  const s = fresh();
+  s.drops = [];
+  s.lootOwner = 'A';
+  s.lootKeys = 1;
+  s.chests = [{ x: 4, y: 4, tier: 2 }];
+  const { a } = duel(s);
+  s.tiles[4 * s.w + 4]!.terrain = 'plain';
+  s.current = 'A';
+  const mv = applyAction(s, { type: 'MOVE', unitId: a.id, x: 4, y: 4 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.chests?.length, 0, '开了就没了');
+  assert.equal(mv.state.lootKeys, 0, '钥匙被消耗');
+  assert.equal(mv.state.picked?.[0]?.fromType, 'chest:2');
+});
+
+test('钥匙：一档箱有概率爆，概率落在设定区间里', () => {
+  let got = 0;
+  const tries = 24;
+  for (let i = 0; i < tries; i += 1) {
+    const s = fresh();
+    s.drops = [];
+    s.lootOwner = 'A';
+    s.lootKeys = 0;
+    s.turn = i;
+    const cx = 3 + (i % 5);
+    const cy = 6 + Math.floor(i / 5);
+    s.chests = [{ x: cx, y: cy, tier: 1 }];
+    const { a } = duel(s);
+    s.tiles[cy * s.w + cx]!.terrain = 'plain';
+    a.x = cx;
+    a.y = cy + 1;
+    s.tiles[(cy + 1) * s.w + cx]!.terrain = 'plain';
+    s.current = 'A';
+    const mv = applyAction(s, { type: 'MOVE', unitId: a.id, x: cx, y: cy });
+    if (!mv.ok) continue;
+    if ((mv.state.lootKeys ?? 0) > 0) got += 1;
+  }
+  assert.ok(got >= 2, `24 次里至少该爆两次，实际 ${got}`);
+  assert.ok(got <= 20, `不该几乎每箱都爆，实际 ${got} 次`);
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

@@ -7380,6 +7380,8 @@ function startRogueStage(): void {
   state.drops = [];
   // 只有玩家能开箱/捡东西：敌人路过不开箱（2026-11-29）
   state.lootOwner = 'A';
+  // 钥匙跨关保留（2026-11-29）：上锁箱要 1 把，一档箱有三成半概率爆
+  state.lootKeys = rogue.run.keys ?? 0;
   /*
    * 箱子（2026-11-29）：越往后的关卡越多。
    * 第 0 关 3 个，之后每关 +1，封顶 6——再多的话"要不要去搜"就变成"全搜一遍"。
@@ -7676,6 +7678,7 @@ function finishRogueStage(): void {
   rogue.run.gold += res.gold + res.refund;
   // 战利品先入账，再收治疗费：这样"捡到的东西"能拿来付医药费
   rogue.run.gold += res.lootGold;
+  rogue.run.keys = res.keys;
   if (res.sold.length > 0) toast(`卖掉战利品 ${res.sold.length} 件，得 ${res.lootGold} 金`);
   if (res.dropped > 0) toast(`${res.dropped} 件战利品因为 3 格装不下丢掉了`);
   /*
