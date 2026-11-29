@@ -20,6 +20,13 @@ export interface RosterUnit {
    * 撤离成功 → 原样带回；死在里头 → 全丢（见 items.ts）。
    */
   gear?: (string | null)[];
+  /**
+   * 战绩（只做展示与"这关杀了几个"的记账，不参与任何数值）。
+   *
+   * `kills` 目前是**本关**的击杀数：结算时从战场单位身上抄下来，用来决定掉落几件。
+   * 跨关累计要等 unit↔roster 的个体映射（现在进场只按类型铺兵，个体对不上）。
+   */
+  record?: { kills?: number };
   /** 编号（塔科夫式）：只在显示时用，从 1 起 */
   serial?: number;
 }

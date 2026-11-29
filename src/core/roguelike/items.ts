@@ -250,3 +250,58 @@ export function gearTags(gear: readonly (string | null)[] | undefined): string {
   }
   return out.join('');
 }
+
+/** 各类里的"好东西"顺序（掉落与保留都按这个档次走） */
+const TIER: Record<GearKind, string[]> = {
+  weapon: ['sword', 'spear', 'musket'],
+  armor: ['leather', 'mail', 'plate'],
+  misc: ['ration', 'binocular', 'medkit', 'scope'],
+};
+
+/**
+ * 这一代的敌人身上能捡到什么（`roll` ∈ [0,1)，由调用方按 seed 生成，保证可复现）。
+ *
+ * 简单按"时代越后，好东西概率越高"来排，不查敌人兵种——
+ * 这一刀要的是"打完有东西、格子满了带不下"，不是精确的装备掉落表。
+ */
+export function lootForEra(era: number, roll: number): string {
+  const e = Math.max(1, Math.min(6, Math.floor(era)));
+  const kinds: GearKind[] = ['weapon', 'armor', 'misc'];
+  const kind = kinds[Math.floor(roll * kinds.length) % kinds.length]!;
+  const pool = TIER[kind];
+  // 时代 1~2 只能掉最低档，5 代开始有机会掉最高档
+  const reach = Math.max(1, Math.min(pool.length, Math.ceil(e / 2)));
+  const idx = Math.min(reach - 1, Math.floor((roll * 97) % reach));
+  return pool[idx]!;
+}
+
+/**
+ * 结算：每类只留最好的一件穿在身上，其余变现。
+ *
+ * 这解决了"3 格既穿戴又携带"的结算歧义：士兵不会带着三件甲回家，
+ * 他挑一件穿上，剩下的换成钱——这也正是搜打撤里"带出去卖钱"的意思。
+ */
+export function keepBest(gear: readonly (string | null)[] | undefined): {
+  keep: (string | null)[];
+  sell: string[];
+} {
+  const best = new Map<GearKind, ItemDef>();
+  const sell: string[] = [];
+  for (const id of gear ?? []) {
+    const def = itemById(id);
+    if (!def) continue;
+    const cur = best.get(def.kind);
+    if (!cur) {
+      best.set(def.kind, def);
+    } else if (def.quality > cur.quality || (def.quality === cur.quality && def.id < cur.id)) {
+      sell.push(cur.id);
+      best.set(def.kind, def);
+    } else {
+      sell.push(def.id);
+    }
+  }
+  const keep: (string | null)[] = [];
+  for (const kind of ['weapon', 'armor', 'misc'] as GearKind[]) keep.push(best.get(kind)?.id ?? null);
+  while (keep.length < GEAR_SLOTS) keep.push(null);
+  return { keep, sell };
+}

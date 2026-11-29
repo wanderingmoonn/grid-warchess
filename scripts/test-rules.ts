@@ -29,6 +29,9 @@ import {
   parseGearType,
   registerGearVariant,
   starterKit,
+  lootForEra,
+  keepBest,
+  itemPrice,
   gearTags,
   stripGear,
 } from '../src/core/roguelike/items.ts';
@@ -21008,6 +21011,38 @@ test('制式装备：和《撤离才发》配套——裸装的兵打赢了才�
   const bare = gearBonus([null, null, null]);
   assert.equal(bare.atk + bare.armor + bare.maxHp, 0);
   assert.equal(gearTypeId('militia', [null, null, null]), 'militia', '空装备不派生新类型');
+});
+
+
+test('掉落：时代越高越可能出好东西，且同一 roll 永远抽到同一件', () => {
+  const early = new Set<string>();
+  const late = new Set<string>();
+  for (let i = 0; i < 40; i += 1) {
+    const roll = i / 40;
+    early.add(lootForEra(1, roll));
+    late.add(lootForEra(6, roll));
+  }
+  assert.ok(late.size >= early.size, '后期的池子不该更窄');
+  assert.ok([...late].includes('musket') || [...late].includes('plate'), '后期能掉高档货');
+  assert.ok(![...early].includes('musket'), '一代掉不到线膛枪');
+  assert.equal(lootForEra(3, 0.42), lootForEra(3, 0.42), '同一 roll 必须稳定');
+});
+
+test('变现：每类只留最好的一件，其余按价卖掉', () => {
+  const r = keepBest(['sword', 'spear', 'leather', 'plate', 'binocular']);
+  assert.ok(r.keep.includes('spear'), '武器留长矛（比铁剑好）');
+  assert.ok(r.keep.includes('plate'), '护甲留板甲');
+  assert.ok(r.keep.includes('binocular'), '杂项留望远镜');
+  assert.deepEqual(r.sell.sort(), ['leather', 'sword'], '被淘汰的两件卖掉');
+  const total = r.sell.reduce((s, id) => s + itemPrice(id), 0);
+  assert.ok(total > 0, '卖价必须算出来');
+  assert.equal(r.keep.length, 3, '永远补满 3 格');
+});
+
+test('变现：同品质时按 id 稳定选择，不会来回跳', () => {
+  const a = keepBest(['ration', 'binocular']);
+  const b = keepBest(['binocular', 'ration']);
+  assert.deepEqual(a.keep, b.keep, '顺序不同，结果一致');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

@@ -10,7 +10,14 @@
 import type { GameState, PlayerId } from '../types.ts';
 import { cityTiles } from '../rules.ts';
 import type { RosterUnit, RunState } from './run-state.ts';
-import { padGear, parseGearType } from './items.ts';
+import {
+  GEAR_SLOTS,
+  itemPrice,
+  keepBest,
+  lootForEra,
+  padGear,
+  parseGearType,
+} from './items.ts';
 import { cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
 
@@ -48,6 +55,12 @@ export interface StageResult {
   turnsUsed: number;
   /** 没清场就结束（败退） */
   halfDone: boolean;
+  /** 战利品变现得到的金币（撤离时按"每类只留最好的一件"卖掉其余） */
+  lootGold: number;
+  /** 卖掉的东西（给提示用） */
+  sold: string[];
+  /** 因为 3 格满了而丢掉的件数 */
+  dropped: number;
 }
 
 /**
@@ -158,6 +171,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
       type: parsed ? parsed.base : u.type,
       hp: Math.max(1, u.hp),
       cardLv: 0,
+      record: { kills: u.kills },
       ...(parsed ? { gear: padGear(parsed.gear) } : {}),
     };
   };
@@ -174,6 +188,9 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
    * 以前这里还有一项 `ctx.capacityBonus`（驮马遗物 +2），等于绕过"空间就是名额"
    * 凭空多塞两个人——和"城里挤满了就得当场选"这条设计正面冲突，已删除。
    */
+  let lootGold = 0;
+  let dropped = 0;
+  const sold: string[] = [];
   const capacity = cityCapacity(state.config.citySize ?? 2);
   const valueOf = (u: RosterUnit): number => valueOfUnit(state, u.type);
   const split = settleRoster(inCity, outside, capacity, valueOf);
@@ -198,5 +215,46 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     halfDone,
   });
 
-  return { gold, taken: split.taken, left: split.left, refund: split.refund, turnsUsed, halfDone };
+  /*
+   * 战利品（2026-11-29 第二刀）。
+   *
+   * 规则：**这关杀了几个，就掉几件**（上限 3 件），按城市时代抽；
+   * 捡进 3 格里空着的位置，满了就丢掉（这就是"格子不够、带不回去"的痛）。
+   * 撤离成功后，每类只留最好的一件穿身上，其余按 `ITEM_PRICE` 变现。
+   *
+   * 没撤出来的人**一件都不结算**——他们已经不在 `taken` 里了。
+   */
+  const era = ctx.run.cityEra ?? 1;
+  const taken = split.taken.map((u, idx) => {
+    const gear = padGear(u.gear);
+    const kills = Math.max(0, Math.min(GEAR_SLOTS, u.record?.kills ?? 0));
+    for (let i = 0; i < kills; i += 1) {
+      const slot = gear.indexOf(null);
+      if (slot < 0) {
+        dropped += 1;
+        continue;
+      }
+      // 逐件确定性地抽：同一局同一兵同一格永远抽到同一件（可复现）
+      const roll = ((hash32(`${u.type}#${idx}#${i}`) % 1000) / 1000) as number;
+      gear[slot] = lootForEra(era, roll);
+    }
+    const { keep, sell } = keepBest(gear);
+    for (const id of sell) {
+      sold.push(id);
+      lootGold += itemPrice(id);
+    }
+    return { ...u, gear: keep };
+  });
+
+  return { gold, taken, left: split.left, refund: split.refund, turnsUsed, halfDone, lootGold, sold, dropped };
+}
+
+/** 32 位字符串哈希：只用来把"兵+序号"变成稳定的 [0, 2^32) 整数 */
+function hash32(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }

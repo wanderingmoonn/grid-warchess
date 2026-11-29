@@ -7653,6 +7653,10 @@ function finishRogueStage(): void {
   const st = stageAt(rogue.run.node);
   const res = settleStage(state, rogue.snap, rogueCtx());
   rogue.run.gold += res.gold + res.refund;
+  // 战利品先入账，再收治疗费：这样"捡到的东西"能拿来付医药费
+  rogue.run.gold += res.lootGold;
+  if (res.sold.length > 0) toast(`卖掉战利品 ${res.sold.length} 件，得 ${res.lootGold} 金`);
+  if (res.dropped > 0) toast(`${res.dropped} 件战利品因为 3 格装不下丢掉了`);
   /*
    * 治疗（2026-11-29）：缺多少血补多少，最多 25% 单价。
    * 钱不够就先治贵的，治不起的带着伤留在花名册里——不把金币扣成负数。
