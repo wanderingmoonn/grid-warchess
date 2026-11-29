@@ -139,7 +139,20 @@ export interface ThreatView {
 }
 
 export function threatViewOf(world: World, left: number): ThreatView {
-  const half = Math.max(1, Math.floor(left * 0.5));
+  /*
+   * ⚠️ **窗口不能用 `developTurns`**（阶段 7 §5，2026-11-30 00:55）。
+   *
+   * 试过传 `developTurns()`（城守得住 → 48 手），结果 `48 × 0.5 = 24 手`，
+   * 这么长的窗口里**任何一点骚扰都会累加成"城必塌"**——实测 `E-2-01` 从 T5 起就报
+   * `impact（预测挨 73 / 城血 63）`，把 `invest` 全天关掉。
+   *
+   * 威胁要看的是"**接下来这几手会不会被打破**"，那个尺度是**敌人走过来要几手**，
+   * 不是"我还能发展几手"。所以这里用它自己的尺度：**最近的敌人几手能到**。
+   * 来不了（`Infinity`）→ 用一个小窗口（4 手）看现有火力。
+   */
+  const eta = world.cities.length > 0 ? Math.min(...world.cities.map((c) => c.foeEta)) : Infinity;
+  const horizon = Number.isFinite(eta) ? Math.max(2, Math.ceil(eta)) : 4;
+  const half = Math.max(1, Math.min(Math.floor(left * 0.5), horizon));
   let worst: ThreatView | undefined;
   const rank = (t: ThreatView['tier']): number => (t === 'far' ? 0 : t === 'near' ? 1 : 2);
   for (const city of world.myCities) {
@@ -312,8 +325,14 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
    * 这是"价格与可行性属于计划层"那条纪律的同一件事。
    */
   if (d.kind !== 'defend') {
-    const h = world.developLeft();
-    const left = h ? Math.floor(h.left) : 0;
+    /*
+     * **用"还能安稳发展几手"，不是"走到敌城几手"**（阶段 7 §5，2026-11-30 00:40）。
+     *
+     * 原来读 `world.developLeft().left`——那是"我的兵走到敌城要几手"，
+     * 在没敌人的发展局里也被算成 9 手，于是"攒钱 / 升级"全被判成来不及（附录四十三）。
+     * 见 `world.developTurns()` 的注释。
+     */
+    const left = world.developTurns();
     const income = incomeNow(s, world);
     /*
      * **威胁闸**（阶段 6 §25，2026-11-29 17:40）：敌人来来得及，就不攒钱。
@@ -662,15 +681,15 @@ function econCandidates(
     };
   }
 
-  const h = world.developLeft();
+  /*
+   * **升级看的是"还能安稳发展几手"，不是"走到敌城几手"**（阶段 7 §5）。
+   *
+   * 这一处是 `left = 9` 造成"v4 永远不升级"的直接现场（附录四十二、四十三）：
+   * 发展局里没敌人，`developLeft` 却按路程报出 9 手，于是"9 手里升级不划算"。
+   */
+  const left = world.developTurns();
   const dbgLeft = process.env.V4_UPGRADE_LOG === '1';
-  if (!h) {
-    /* 只有"连城都没了"才会走到这里；服务层已经做了三档兜底，不会因为过不了河就返回空 */
-    if (dbgLeft) process.stderr.write(`[up] 跳过原因：没有城对（我城或敌城为空）\n`);
-    return undefined;
-  }
-  const left = Math.floor(h.left);
-  if (dbgLeft) process.stderr.write(`[up] 窗口 left=${left}（via=${h.via} ${h.steps}步/${h.move}速）\n`);
+  if (dbgLeft) process.stderr.write(`[up] 发展手数 left=${left}（城守得住→上限 ${Math.max(10, s.w * 2)}）\n`);
   if (left <= 0) {
     if (dbgLeft) process.stderr.write(`[up] 跳过原因：窗口太短（left=${left}）\n`);
     return undefined;
@@ -739,7 +758,26 @@ function econCandidates(
      * 实战里也有这个数（双方的城就在图上），所以它可以用；但**不能把它当期限**——
      * 它的用途只有一个：把"每手多出来的收益"摊成总量。用户 2026-11-27 提醒过这点。
      */
-    const nHorizon = Math.min(cap * left, Math.floor(gold / unitGold));
+    /*
+     * **这几手能造几个兵 = 产兵格 × 手数**，不该被"手上现有的钱"卡死
+     * （阶段 7 §5，2026-11-30 00:45）。
+     *
+     * 原来写的是 `Math.min(cap * left, Math.floor(gold / unitGold))`，
+     * 第二项 = "手上这些钱能买几个兵"。实测后果（`E-2-01`，金 200 / 兵单价 35）：
+     *
+     *     nHorizon = min(4 × 48, 200 ÷ 35) = min(192, **5**) = 5
+     *
+     * 于是"升级后这几手能造 192 个更强的兵"被压成"只有 5 个"，
+     * 收益 3.51 兵 ≤ 费用 4.39 兵 → **永远不升级**。
+     *
+     * 这正是用户 2026-11-30 00:03 指出的漏项："**钱会滚雪球**"——
+     * 同一局 T1 收入 36、T18 收入 257（7 倍）。这几手不是用手上 200 金过完的，
+     * 是一边赚一边花的。
+     *
+     * 所以第二项改成"**这几手能赚到的钱** ÷ 兵单价"：`(gold + income × left) / unitGold`。
+     * 仍然是个保守估计（假设一分不花全留着），但它至少把"赚的钱"算进去了。
+     */
+    const nHorizon = Math.min(cap * left, Math.floor((gold + now.income * left) / unitGold));
     /* 每个兵换成新一代之后值原来的几倍（比值，刻度无关） */
     const ratio = up1.worth / unitWorth;
     const gainArmy = nHorizon * Math.max(0, ratio - 1);

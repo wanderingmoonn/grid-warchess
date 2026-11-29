@@ -991,6 +991,47 @@ export interface World {
    * 拿不到 `planHorizon` 的编队结果。**这里给的和 `planHorizon` 的 `map` 来源是同一个数**。
    */
   developLeft(): { left: number; fromCityId: string; cityId: string; move: number; steps: number; via: 'city' | 'field' | 'map' } | undefined;
+  /**
+   * **还能安稳发展几手**（阶段 7 §5，2026-11-30 00:35；用户 00:27 "C 可行"）。
+   *
+   * ── 为什么要它（`developLeft` 被错用了一整轮）──────────
+   *
+   * `developLeft().left` 算的是"**我的兵走到敌城要几手**"，
+   * 但它被当成"**我还能发展几手**"用在了升级 / 攒钱 / 威胁判断里。
+   *
+   * 实测（`E-2-01`）：`left = 9`（17 步 ÷ 2 速），而当时**敌兵 0、城角色 `home`**。
+   * 9 手一点都不紧迫，`eraTarget` 却判"9 手里升级不划算" → 不升级 →
+   * 城停在 2 代 → 只能造 1 代经济兵 → 经济永远追不上人（附录四十三、四十五）。
+   *
+   * **自我实现的悲观**：按 9 手规划 → 觉得升代不划算 → 不升 → 真的只能打 9 手。
+   *
+   * ── 新量的定义（用户 2026-11-30 00:01 定的方向）────────
+   *
+   * 用户原话：
+   *
+   * > 人类一般不会给自己定发展上限的……**直到观察到对面产能远低于自己，就组织主力攻击**。
+   *
+   * 所以发展期不是"走到敌城"结束，而是"**守不住**"结束：
+   *
+   *   城守得住（`defensible` 全部 `hold`）→ 发展期的长度 = **工程上界**
+   *   守不住                              → 0（立刻转守）
+   *
+   * **工程上界** = 地图边长 × 2（24×24 → 48 手）。
+   * 它**不是"人的习惯"**，是"算式的需要"——`eraTarget` 里做的是
+   * `产出 × 剩余手数 ÷ 造价`，`剩余手数` 取 `Infinity` 会变成 `Infinity × 0 = NaN`。
+   * 这个上界只影响"最远能规划到哪"，**不影响实际行为**（因为真到那个手数时局面早变了）。
+   *
+   * ── 为什么不是 `foeEta`（敌人几手能到）──────────────
+   *
+   * 试过，偏悲观：用户的常见打法是"**判断来的只是骚扰，就造多少兵对策，剩下的钱继续基建**"。
+   * 骚扰**不该**结束发展期，只有"守不住"才结束。
+   *
+   * ── `left` 还剩什么用 ──────────────────────────
+   *
+   * `developLeft` 本身**没有删**：它是"出主力之后走到敌城要几手"，
+   * 那是进攻规划的正当输入。只是**不该用来卡发展期**。
+   */
+  developTurns(): number;
   /** 这座城现在能造的最便宜的 N 个战斗兵（含价钱） */
   affordableCombat(city: City, gold: number): Array<{ type: string; gold: number }>;
   /**
@@ -1648,6 +1689,27 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const a0 = mine[0]!;
     return { left: span, fromCityId: a0.id, cityId: foes[0]!.id, move, steps: span * move, via: 'map' };
   };
+
+  /**
+   * **还能安稳发展几手**（见接口上的说明）。
+   *
+   * 判据只有一条：**城守得住就一直发展**。
+   * - `defensible` 全部 `hold` → 返回工程上界（地图边长 × 2）
+   * - 有一座守不住 → 0（立刻转守）
+   * - 没有城 → 0
+   *
+   * 上界用"边长 × 2"：24×24 是 48 手，12×12 是 24 手。
+   * 它只是给算式一个有限数，**不代表"计划只做 48 手"**——
+   * 真到那时局面早变了，这个数会重新算。
+   */
+  const developTurns = (): number => {
+    const live = myCities.filter((c) => !c.ruined);
+    if (live.length === 0) return 0;
+    /* 有一座城守不住 → 发展期立刻结束（守不住的时候不该再攒钱 / 升级） */
+    if (!live.every((c) => defensible(c).state === 'hold')) return 0;
+    return Math.max(10, s.w * 2);
+  };
+
 
   /**
    * **这座城一手能造几个兵**：空产兵格 × 钱买得起几个。
@@ -2345,6 +2407,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       return out;
     },
     developLeft,
+    developTurns,
 
     econSpots() {
       if (spotCache) return spotCache;
