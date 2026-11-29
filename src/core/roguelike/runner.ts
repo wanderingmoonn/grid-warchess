@@ -10,6 +10,7 @@
 import type { GameState, PlayerId } from '../types.ts';
 import { cityTiles } from '../rules.ts';
 import type { RosterUnit, RunState } from './run-state.ts';
+import { padGear, parseGearType } from './items.ts';
 import { cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
 
@@ -146,11 +147,20 @@ function valueOfUnit(state: GameState, type: string): number {
 export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerCtx): StageResult {
   const inside = insideCitySet(state, ctx.playerSeat);
   const mine = state.units.filter((u) => u.owner === ctx.playerSeat);
-  const toRoster = (u: (typeof mine)[number]): RosterUnit => ({
-    type: u.type,
-    hp: Math.max(1, u.hp),
-    cardLv: 0,
-  });
+  const toRoster = (u: (typeof mine)[number]): RosterUnit => {
+    /*
+     * 装备挂在派生 type 上（形如 `militia#g:mail+sword`）。撤离时把尾巴剥掉、
+     * 装备原样记回花名册——**活着带出去的才是你的**。
+     * 阵亡的兵根本不会走到这里（`state.units` 里已经没了），所以"死了丢装备"是自动成立的。
+     */
+    const parsed = parseGearType(u.type);
+    return {
+      type: parsed ? parsed.base : u.type,
+      hp: Math.max(1, u.hp),
+      cardLv: 0,
+      ...(parsed ? { gear: padGear(parsed.gear) } : {}),
+    };
+  };
 
   const inCity: RosterUnit[] = [];
   const outside: RosterUnit[] = [];

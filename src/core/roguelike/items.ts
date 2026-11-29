@@ -1,0 +1,221 @@
+/**
+ * 装备与 3 格（2026-11-29，搜打撤改造第一片）。
+ *
+ * 口径（`docs/ROGUELIKE-EXTRACT.md` 6.1–6.2）：
+ *   · 每个兵 **3 格**，穿在身上的装备和要带出去的战利品**抢同一批格子**；
+ *   · **同类只生效一件**（两件甲取最好的那件，不叠加）；
+ *   · 装备**只加面板**（攻/甲/血/射程/视野），改规则一律留给藏品 `relics`。
+ *
+ * 为什么装备要用"派生兵种 id"而不是给 Unit 加字段：
+ * 引擎里攻/甲/射程都读 `state.unitTypes[type]`，没有实例级覆盖字段
+ * （只有 `maxHpBonus` 这一项例外）。所以这里照搬 `compile.ts` 的老办法——
+ * 给一套装备生成一个派生 type，`militia` → `militia#g:sword+leather`，
+ * 规则内核一个字都不用改，面板读的也是同一张表。
+ */
+
+/** 每个兵几个格 */
+import type { UnitTypeDef } from '../types.ts';
+
+export const GEAR_SLOTS = 3;
+
+export type GearKind = 'weapon' | 'armor' | 'misc';
+
+export interface ItemDef {
+  id: string;
+  name: string;
+  kind: GearKind;
+  /** 只加面板，不带词条。品质同时决定"同类选谁生效"和售价 */
+  quality: 1 | 2 | 3;
+  atk?: number;
+  armor?: number;
+  maxHp?: number;
+  range?: number;
+  vision?: number;
+}
+
+/**
+ * 首批装备（10 件）。
+ *
+ * 数值按"一件装备 = 兵种自身数值的 10~20%"给：再多就会盖过兵种差异，
+ * 变成"谁装备好谁赢"，那就不是战棋了。
+ */
+export const ITEMS: Record<string, ItemDef> = {
+  // ---- 武器 ----
+  sword: { id: 'sword', name: '铁剑', kind: 'weapon', quality: 1, atk: 3 },
+  spear: { id: 'spear', name: '长矛', kind: 'weapon', quality: 2, atk: 5 },
+  musket: { id: 'musket', name: '线膛枪', kind: 'weapon', quality: 3, atk: 9, range: 1 },
+  // ---- 护甲 ----
+  leather: { id: 'leather', name: '皮甲', kind: 'armor', quality: 1, armor: 2, maxHp: 4 },
+  mail: { id: 'mail', name: '锁甲', kind: 'armor', quality: 2, armor: 4, maxHp: 8 },
+  plate: { id: 'plate', name: '板甲', kind: 'armor', quality: 3, armor: 7, maxHp: 14 },
+  // ---- 杂项 ----
+  scope: { id: 'scope', name: '瞄准镜', kind: 'misc', quality: 2, range: 1, vision: 1 },
+  binocular: { id: 'binocular', name: '望远镜', kind: 'misc', quality: 1, vision: 2 },
+  medkit: { id: 'medkit', name: '急救包', kind: 'misc', quality: 2, maxHp: 10 },
+  ration: { id: 'ration', name: '干粮', kind: 'misc', quality: 1, maxHp: 4, vision: 1 },
+};
+
+/** 装备的"身价"：卖店价与结算估值共用一把尺子 */
+export const ITEM_PRICE: Record<string, number> = {
+  sword: 40,
+  spear: 90,
+  musket: 200,
+  leather: 60,
+  mail: 160,
+  plate: 320,
+  scope: 120,
+  binocular: 50,
+  medkit: 110,
+  ration: 30,
+};
+
+export function itemPrice(id: string): number {
+  return ITEM_PRICE[id] ?? 0;
+}
+
+export function itemById(id: string | null | undefined): ItemDef | undefined {
+  return id ? ITEMS[id] : undefined;
+}
+
+export interface GearBonus {
+  atk: number;
+  armor: number;
+  maxHp: number;
+  range: number;
+  vision: number;
+}
+
+const EMPTY: GearBonus = { atk: 0, armor: 0, maxHp: 0, range: 0, vision: 0 };
+
+/**
+ * 3 格能给的加总。
+ *
+ * **同类只生效一件**：同 kind 里挑品质最高的那一件（同品质按 id 稳定排序），
+ * 其余忽略。这条规则的理由写在文档 6.1：叠三件甲会长出"玩家看不懂自己几层甲"的怪东西。
+ */
+export function gearBonus(gear: readonly (string | null)[] | undefined): GearBonus {
+  if (!gear || gear.length === 0) return { ...EMPTY };
+  const best = new Map<GearKind, ItemDef>();
+  for (const id of gear) {
+    const def = itemById(id);
+    if (!def) continue;
+    const cur = best.get(def.kind);
+    if (!cur || def.quality > cur.quality || (def.quality === cur.quality && def.id < cur.id)) {
+      best.set(def.kind, def);
+    }
+  }
+  const out: GearBonus = { ...EMPTY };
+  for (const def of best.values()) {
+    out.atk += def.atk ?? 0;
+    out.armor += def.armor ?? 0;
+    out.maxHp += def.maxHp ?? 0;
+    out.range += def.range ?? 0;
+    out.vision += def.vision ?? 0;
+  }
+  return out;
+}
+
+export function gearIsEmpty(gear: readonly (string | null)[] | undefined): boolean {
+  return gearSig(gear) === '';
+}
+
+/** 一组装备的签名（只取有效的、排过序的 id），用于生成派生 type */
+export function gearSig(gear: readonly (string | null)[] | undefined): string {
+  const ids = (gear ?? []).filter((g): g is string => !!itemById(g));
+  const kinds = new Set<string>();
+  const kept: string[] = [];
+  for (const id of ids) {
+    const def = ITEMS[id]!;
+    if (kinds.has(def.kind)) continue;
+    kinds.add(def.kind);
+    kept.push(id);
+  }
+  return kept.sort().join('+');
+}
+
+/** 派生兵种 id 的分隔符：`rifleman#g:mail+sword` */
+const GEAR_MARK = '#g:';
+
+export function gearTypeId(baseType: string, gear: readonly (string | null)[] | undefined): string {
+  const sig = gearSig(gear);
+  return sig ? `${baseType}${GEAR_MARK}${sig}` : baseType;
+}
+
+export function parseGearType(type: string): { base: string; gear: string[] } | null {
+  const at = type.indexOf(GEAR_MARK);
+  if (at <= 0) return null;
+  const base = type.slice(0, at);
+  const gear = type
+    .slice(at + GEAR_MARK.length)
+    .split('+')
+    .filter(Boolean);
+  return { base, gear };
+}
+
+/** 去掉装备尾巴，拿回基础兵种 id（含卡等级后缀 `~L2`） */
+export function stripGear(type: string): string {
+  const parsed = parseGearType(type);
+  return parsed ? parsed.base : type;
+}
+
+/**
+ * 治疗费：按"缺多少血补多少"折算，最多 **25% 单价**（2026-11-29 用户定：按兵种单价百分比）。
+ *
+ * 满血撤出来的不花钱；血见底的按 25% 收。这样"带伤撤回"有代价，
+ * 但不像"每局固定扣一笔"那样无差别惩罚。
+ */
+export const HEAL_PCT = 0.25;
+
+export function healCost(unitCost: number, hp: number, maxHp: number): number {
+  const max = Math.max(1, maxHp);
+  const missing = Math.max(0, max - Math.max(0, hp)) / max;
+  if (missing <= 0) return 0;
+  return Math.ceil(Math.max(0, unitCost) * HEAL_PCT * missing);
+}
+
+/** 把任意长度的装备表补成 3 格（读老存档、UI 传短数组都走这里） */
+export function padGear(gear: readonly (string | null)[] | undefined): (string | null)[] {
+  const out: (string | null)[] = [];
+  for (let i = 0; i < GEAR_SLOTS; i += 1) out.push(gear?.[i] ?? null);
+  return out;
+}
+
+/**
+ * 注册带装备的兵种变体，返回类型 id。
+ *
+ * 和 `compile.ts` 的卡等级一个套路：**派生 type 而不是改原表**——原表是双方共用的，
+ * 改它等于给敌人也发装备。派生出来的 type 只挂在玩家这一侧的兵身上。
+ */
+export function registerGearVariant(
+  types: Record<string, UnitTypeDef>,
+  baseType: string,
+  gear: readonly (string | null)[] | undefined,
+): string {
+  const id = gearTypeId(baseType, gear);
+  if (id === baseType) return baseType;
+  if (types[id]) return id;
+  const def = types[baseType];
+  if (!def) return baseType;
+  const b = gearBonus(gear);
+  types[id] = {
+    ...def,
+    id,
+    name: `${def.name} · 装备`,
+    atk: Math.max(0, def.atk + b.atk),
+    armor: Math.max(0, def.armor + b.armor),
+    maxHp: Math.max(1, def.maxHp + b.maxHp),
+    range: Math.max(1, def.range + b.range),
+    vision: Math.max(1, def.vision + b.vision),
+  };
+  return id;
+}
+
+/** 这个兵带着这套装备时的血量上限（治疗、进场夹取 hp 都用它） */
+export function maxHpWithGear(
+  types: Record<string, UnitTypeDef>,
+  baseType: string,
+  gear: readonly (string | null)[] | undefined,
+): number {
+  const base = types[baseType]?.maxHp ?? 0;
+  return Math.max(1, base + gearBonus(gear).maxHp);
+}

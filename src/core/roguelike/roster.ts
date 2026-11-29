@@ -7,6 +7,7 @@
  */
 
 import type { RosterUnit } from './run-state.ts';
+import { healCost } from './items.ts';
 
 /** 城市容量 = 边长² */
 export function cityCapacity(citySize: number): number {
@@ -61,4 +62,51 @@ export function settleRoster(
 /** 城内格子的判定：城市占 size×size，从左上角算起 */
 export function isInsideCity(x: number, y: number, city: { x: number; y: number }, size: number): boolean {
   return x >= city.x && x < city.x + size && y >= city.y && y < city.y + size;
+}
+
+export interface HealResult {
+  /** 实际花掉的钱 */
+  paid: number;
+  /** 治好了几个 */
+  healed: number;
+  /** 钱不够、还带着伤的（原样保留 hp） */
+  spared: number;
+  roster: RosterUnit[];
+}
+
+/**
+ * 撤离后的治疗（2026-11-29）。
+ *
+ * 口径：**按兵种单价百分比**——缺多少血补多少，最多 25% 单价（见 `items.ts` 的 `healCost`）。
+ * 钱不够时**先治贵的**（贵的兵残血更亏），治不起的原样留在花名册里，下一趟还能带出去。
+ * 不允许把金币扣成负数：宁可让兵带伤，也不能出现负资产。
+ */
+export function healRoster(
+  units: readonly RosterUnit[],
+  gold: number,
+  costOf: (u: RosterUnit) => number,
+  maxHpOf: (u: RosterUnit) => number,
+): HealResult {
+  let left = Math.max(0, Math.floor(gold));
+  let paid = 0;
+  let healed = 0;
+  let spared = 0;
+  const order = units
+    .map((u, i) => ({ u, i, cost: costOf(u) }))
+    .sort((a, b) => b.cost - a.cost || a.i - b.i);
+  const out = [...units];
+  for (const { u, i } of order) {
+    const maxHp = Math.max(1, maxHpOf(u));
+    if (u.hp >= maxHp) continue;
+    const bill = healCost(costOf(u), u.hp, maxHp);
+    if (bill <= left) {
+      left -= bill;
+      paid += bill;
+      healed += 1;
+      out[i] = { ...u, hp: maxHp };
+    } else {
+      spared += 1;
+    }
+  }
+  return { paid, healed, spared, roster: out };
 }

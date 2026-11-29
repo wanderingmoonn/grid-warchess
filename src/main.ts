@@ -41,7 +41,9 @@ import { ELITE_UNIT_MAP } from './core/roguelike/elites.ts';
 import { actLabel, isBossStage } from './core/roguelike/stages.ts';
 import { openCardChoice, openRestPanel, openRunPanel, openSettlePanel } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
+import { healRoster } from './core/roguelike/roster.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
+import { maxHpWithGear, registerGearVariant } from './core/roguelike/items.ts';
 import { cardLevel, cardsToNext, drawCards, rngFrom } from './core/roguelike/cards.ts';
 import { TACTICS, TACTIC_RATE, applyTacticNow } from './core/roguelike/tactics.ts';
 import {
@@ -7403,10 +7405,15 @@ function startRogueStage(): void {
       const spot = spots.find((t: { x: number; y: number }) => !taken.has(`${t.x},${t.y}`)) ?? null;
       if (!spot) break;
       taken.add(`${spot.x},${spot.y}`);
-      const def = state.unitTypes[r.type];
+      /*
+       * 装备走"派生 type"（`militia#g:mail+sword`），和卡等级同一套路：
+       * 只给玩家这一侧的兵套，不改双方共用的原表。
+       */
+      const gtype = registerGearVariant(state.unitTypes, r.type, r.gear);
+      const def = state.unitTypes[gtype];
       state.units.push({
         id: `u${seq++}`,
-        type: r.type,
+        type: gtype,
         owner: 'A',
         x: spot.x,
         y: spot.y,
@@ -7646,7 +7653,20 @@ function finishRogueStage(): void {
   const st = stageAt(rogue.run.node);
   const res = settleStage(state, rogue.snap, rogueCtx());
   rogue.run.gold += res.gold + res.refund;
-  rogue.run.roster = res.taken;
+  /*
+   * 治疗（2026-11-29）：缺多少血补多少，最多 25% 单价。
+   * 钱不够就先治贵的，治不起的带着伤留在花名册里——不把金币扣成负数。
+   */
+  const heal = healRoster(
+    res.taken,
+    rogue.run.gold,
+    (u) => state.unitTypes[u.type]?.cost ?? 0,
+    (u) => maxHpWithGear(state.unitTypes, u.type, u.gear),
+  );
+  rogue.run.gold -= heal.paid;
+  rogue.run.roster = heal.roster;
+  if (heal.paid > 0) toast(`治疗费 ${heal.paid} 金：${heal.healed} 人回满`);
+  if (heal.spared > 0) toast(`${heal.spared} 人没钱治，带着伤继续`);
   /*
    * 拿到遗物要**当场说清是什么效果**（2026-11-19）。
    * 之前只往数组里塞个 id，玩家在界面上看不到任何东西。

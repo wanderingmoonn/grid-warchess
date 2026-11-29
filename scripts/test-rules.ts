@@ -20,6 +20,17 @@ import { buildListOf } from '../src/core/build-list.ts';
 import { engineForAi } from '../src/core/ai-meta.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
 import { pruneUnknownUnits } from '../src/storage/save.ts';
+import {
+  GEAR_SLOTS,
+  gearBonus,
+  gearTypeId,
+  healCost,
+  padGear,
+  parseGearType,
+  registerGearVariant,
+  stripGear,
+} from '../src/core/roguelike/items.ts';
+import { healRoster } from '../src/core/roguelike/roster.ts';
 
 import {
   BASE_MAX_ERA,
@@ -20916,6 +20927,67 @@ test('AI 内核：实验 AI v3 能活进 config，网络内核仍只认两席局
 // `npm run test:space` 就行，这里调一次保证全量两边不漂。
 runSpace();
   runRoguelike();
+
+console.log('\n搜打撤：装备与 3 格');
+
+test('装备：同类只生效一件（两件甲取好的那件，不叠加）', () => {
+  // 皮甲 armor 2 / 锁甲 armor 4：同时带两件时只认锁甲
+  const one = gearBonus(['mail', null, null]);
+  const both = gearBonus(['leather', 'mail', null]);
+  assert.equal(one.armor, 4);
+  assert.equal(both.armor, 4, '两件甲不该叠成 6');
+  assert.equal(both.maxHp, 8, '血量也跟着只算一件');
+});
+
+test('装备：不同类各算一件，3 格是上限', () => {
+  const g = gearBonus(['musket', 'plate', 'binocular']);
+  assert.equal(g.atk, 9, '武器');
+  assert.equal(g.armor, 7, '护甲');
+  assert.equal(g.vision, 2, '杂项');
+  assert.equal(padGear(['sword']).length, GEAR_SLOTS, '不足 3 格要补齐');
+});
+
+test('装备：派生 type 能往返，剥掉尾巴拿回原兵种', () => {
+  const id = gearTypeId('militia~L2', ['sword', 'leather']);
+  assert.ok(id.startsWith('militia~L2#g:'), id);
+  assert.equal(stripGear(id), 'militia~L2', '卡等级后缀要保住');
+  const parsed = parseGearType(id);
+  assert.deepEqual(parsed?.gear, ['leather', 'sword'], '签名按 id 排序，稳定');
+  assert.equal(gearTypeId('militia', [null, null, null]), 'militia', '没装备就不派生');
+});
+
+test('装备：变体只加面板，不改原表', () => {
+  const types: Record<string, any> = {
+    militia: { id: 'militia', atk: 13, armor: 2, maxHp: 28, range: 1, vision: 2, move: 2 },
+  };
+  const id = registerGearVariant(types, 'militia', ['sword', 'leather']);
+  assert.equal(types[id].atk, 16, '铁剑 +3 攻');
+  assert.equal(types[id].armor, 4, '皮甲 +2 甲');
+  assert.equal(types[id].maxHp, 32, '皮甲 +4 血');
+  assert.equal(types.militia.atk, 13, '原表不能被改（敌人也用这张表）');
+});
+
+test('治疗费：缺多少补多少，最多 25% 单价', () => {
+  assert.equal(healCost(200, 40, 40), 0, '满血不收费');
+  assert.equal(healCost(200, 20, 40), 25, '半血 = 25% × 50% × 200');
+  assert.equal(healCost(200, 1, 40), 49, '见底接近 25% 单价');
+});
+
+test('治疗：钱不够先治贵的，治不起的带着伤留下', () => {
+  const roster = [
+    { type: 'tank', hp: 1, cardLv: 0 },
+    { type: 'militia', hp: 1, cardLv: 0 },
+  ];
+  const cost = (u: { type: string }) => (u.type === 'tank' ? 400 : 25);
+  const maxHp = () => 100;
+  // 只有 30 金：够治民兵（~6），不够坦克（~100）
+  const r = healRoster(roster, 30, cost, maxHp);
+  assert.equal(r.spared, 1, '坦克治不起');
+  assert.equal(r.healed, 1, '民兵治好了');
+  assert.ok(r.paid <= 30, '不能把金币扣成负数');
+  assert.equal(r.roster.find((u) => u.type === 'tank')?.hp, 1, '治不起的保持残血');
+  assert.equal(r.roster.find((u) => u.type === 'militia')?.hp, 100, '治好的回满');
+});
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);
