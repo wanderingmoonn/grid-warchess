@@ -234,7 +234,7 @@ export function b1TraceRow(s: GameState, type: string, ref: string): {
     foeHp: utype(s, ref).maxHp ?? 1,
     myHp: utype(s, type).maxHp ?? 1,
     foeDmg,
-    slots: incomingAvg(utype(s, type).range ?? 1, FIT_N),
+    slots: firingAvg(utype(s, type).range ?? 1, FIT_N),
     power: combatPower(s, type, ref),
   };
 }
@@ -317,11 +317,41 @@ function perTurnDamage(s: GameState, type: string, foe: string): number {
  * 它成立于另一种情形：**我方站死、只能往一个方向补位**（比如守城时队伍被挤在城墙后）。
  * 那是一个**地形/阵型约束**下的结论，等身价稳定之后再单独做，别混进单兵身价里。
  */
-function incomingAvg(range: number, n: number): number {
-  /* 够得着的位置数：第 k 圈横着能摆 min(FIT_W, 2(r−k)+1) 个 */
-  let slots = 0;
-  for (let k = 1; k <= range; k++) slots += Math.min(FIT_W, 2 * (range - k) + 1);
-  return Math.max(1, Math.min(n, slots, range * range));
+/**
+ * **平均每轮能有几个人开火**（实测口径，2026-11-29 10:00；`scripts/probe-fire.ts`）。
+ *
+ * 上面那段算的是"**敌人贴脸时**能站几个位置"（射程 3 → 5 个），那是**天花板**。
+ * 但真实过程里敌人是**在 3~6 格外被慢慢磨死的**，按 6 人方阵（第 1 排 5 个、
+ * 第 2 排 1 个）摆好数出来：
+ *
+ * | 敌人离最前排 | 1 格 | 2 格 | 3 格 | 4 格 | 5 格 | 6 格 | 平均 |
+ * |---|---|---|---|---|---|---|---|
+ * | 射程 3 | 6 | 4 | 1 | 0 | 0 | 0 | **1.83** |
+ * | 射程 4 | 6 | 6 | 4 | 1 | 0 | 0 | **2.83** |
+ * | 射程 5 | 6 | 6 | 6 | 4 | 1 | 0 | **3.83** |
+ *
+ * 规律：**队形的纵深吃掉射程**——站在第几排，就白扣几格。
+ * 所以"能打到的位置数"要沿整个逼近过程摊平，不能拿贴脸那一刻当常态。
+ */
+function firingAvg(range: number, n: number): number {
+  /* 我方队形：从第 1 排开始每排最多 FIT_W 个（和 probe-fire 同一套摆法） */
+  const rowsOf: number[] = [];
+  let left = n;
+  let row = 1;
+  while (left > 0) {
+    const k = Math.min(FIT_W, left);
+    for (let i = 0; i < k; i++) rowsOf.push(row);
+    left -= k;
+    row += 1;
+  }
+  const maxD = Math.max(1, range);
+  let sum = 0;
+  for (let d = 1; d <= maxD; d++) {
+    let c = 0;
+    for (const r of rowsOf) if (r + d - 1 <= range) c += 1;
+    sum += c;
+  }
+  return Math.max(1, sum / maxD);
 }
 
 /**
@@ -369,8 +399,8 @@ function combatPower(s: GameState, type: string, ref: string): number {
   const myHp = Math.max(1, utype(s, type).maxHp ?? 1);
   const foeDmg = perTurnDamage(s, ref, type);
 
-  const mine = incomingAvg(utype(s, type).range ?? 1, FIT_N);
-  const theirs = incomingAvg(utype(s, ref).range ?? 1, FIT_N);
+  const mine = firingAvg(utype(s, type).range ?? 1, FIT_N);
+  const theirs = firingAvg(utype(s, ref).range ?? 1, FIT_N);
 
   /* 一轮：它能打出 `dmg × mine` 点伤害，摊到它一兵的血上 = 这轮换掉的血量份额 */
   const share = (dmg * mine) / foeHp;
