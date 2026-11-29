@@ -181,7 +181,22 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
     const h = world.developLeft();
     const left = h ? Math.floor(h.left) : 0;
     const income = incomeNow(s, world);
-    if (left > 0 && income > 0) {
+    /*
+     * **威胁闸**（阶段 6 §25，2026-11-29 17:40）：敌人来来得及，就不攒钱。
+     *
+     * 只判 `kind !== 'defend'` 是不够的——`S-009` 里 9 个敌兵在 **5 格外**压过来时，
+     * `kind` 还是 `expand`/`press`，v4 照样去攒钱，一手兵都不造（`recruited = 0`）。
+     *
+     * 判据：**敌人最快几手能摸到我这城**（`world.cities[].foeEta`，现成的）≤ `left × 0.5`
+     * → 这一期不许攒（落回原来的分支，该造就造）。
+     *
+     * 0.5 是"还有一半以上时间要打"的意思，和 `EARLY_LEAD = 3`（"提前几手召回"）
+     * 同一个道理，不是新系数。**它是比值（手数 ÷ 手数），扩展包不影响。**
+     */
+    const threatSoon =
+      world.cities.length > 0 &&
+      Math.min(...world.cities.map((c) => c.foeEta)) <= Math.max(1, left * 0.5);
+    if (left > 0 && income > 0 && !threatSoon) {
       const targets = world.myCities
         .filter((c) => !c.ruined)
         .map((c) => pickEraTarget(s, world, c, left, gold, income))

@@ -59,7 +59,18 @@ export interface EraTarget {
   /** 总战力 = troops × perCell（三项里最大的那个） */
   worth: number;
   /** 所有候选（打点用，按 worth 从高到低） */
-  options: Array<{ era: number; cost: number; saveTurns: number; troops: number; perCell: number; worth: number }>;
+  options: Array<{
+    era: number;
+    cost: number;
+    saveTurns: number;
+    troops: number;
+    perCell: number;
+    worth: number;
+    /** 累计升级费 ÷ 每手多赚的金 = 几手回本 */
+    payback: number;
+    /** 回本手数 ≤ 窗口手数（不成立就不是候选） */
+    paysBack: boolean;
+  }>;
 }
 
 /**
@@ -87,6 +98,8 @@ export function pickEraTarget(
     /* 产兵格 = 城格，去掉站了人的（和 `decide.econCandidates` 同一个口径） */
     cityTiles(city).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
   );
+  const nowWorth = ladder[0]!.worth;
+  const nowGold = ladder[0]!.gold;
   const options = ladder.map((step) => {
     /*
      * **两种世界分开算，不能混**（2026-11-29 16:45 修）：
@@ -110,10 +123,40 @@ export function pickEraTarget(
     const troops = affordable
       ? Math.min(Math.floor(left * slots), Math.floor((gold - step.acc) / Math.max(1, step.gold)))
       : Math.min(Math.floor(buildTurns * slots), Math.floor(gold / Math.max(1, step.gold)));
-    return { era: step.era, cost: step.acc, saveTurns, troops, perCell: step.worth, worth: troops * step.worth };
+    /*
+     * **回本闸**（阶段 6 §25，2026-11-29 17:40）：目标代得**在窗口内把自己赚回来**。
+     *
+     * 判据用的是比值，不用绝对刻度：
+     *
+     *     每格增量（金） = (这一代每格身价 − 现在每格身价) ÷ 现一代"一金换多少身价"
+     *     回本手数       = 累计升级费 ÷ (每格增量 × 产兵格)
+     *     不成立        = 回本手数 > 剩余手数（`left`）
+     *
+     * 这正是 v3 求解器里那条 `payback ≤ turnsLeft`（`project.ts` 的 `solveEconToEra`），
+     * 当年就有，只是从来没被"选目标代"这一步用过。
+     *
+     * 实测来源（`E-2-01`）：2→3 代 360 金、一格只多 13 金/手、20 手窗口要 28 手才回本——
+     * 没有这条闸，`eraTarget` 会把这笔**回不了本**的钱算进总战力。
+     */
+    const perGold = Math.max(1e-9, nowWorth / Math.max(1, nowGold));
+    const gainPerCellGold = (step.worth - nowWorth) / perGold;
+    const payback = gainPerCellGold > 0 ? step.acc / (gainPerCellGold * slots) : Infinity;
+    return {
+      era: step.era,
+      cost: step.acc,
+      saveTurns,
+      troops,
+      perCell: step.worth,
+      worth: troops * step.worth,
+      payback,
+      /** 回本手数超过了窗口 → 这一代**不算候选**（不是"战力低"，是"回不了本"） */
+      paysBack: step.acc === 0 || payback <= left,
+    };
   });
   /* 当前代也要算进去（不升 = 第 0 个候选，`acc = 0`） */
-  const best = [...options].sort((a, b) => b.worth - a.worth || a.cost - b.cost)[0]!;
+  /* 只在"回得了本"的候选里选；全都不回本就退到"不升"（第 0 个） */
+  const paying = options.filter((o) => o.paysBack);
+  const best = [...(paying.length > 0 ? paying : [options[0]!])].sort((a, b) => b.worth - a.worth || a.cost - b.cost)[0]!;
   return {
     cityId: city.id,
     era: best.era,
