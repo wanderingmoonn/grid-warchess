@@ -55,6 +55,14 @@ function uniqueCode() {
   return `${makeCode()}${Date.now().toString(36).slice(-3).toUpperCase()}`;
 }
 
+/**
+ * 房间标识的列名不统一，历史原因：房间表用 `code`，聊天和在线用 `room`。
+ * 前端就是这么写的（`eq('room', code)`），所以这里两个都认。
+ */
+function roomKeyOf(row) {
+  return String(row?.room ?? row?.code ?? '').toUpperCase();
+}
+
 function json(res, status, body) {
   const text = JSON.stringify(body);
   res.writeHead(status, {
@@ -95,11 +103,11 @@ function readBody(req) {
 function queryTable(table, body) {
   const filters = Array.isArray(body.filters) ? body.filters : [];
   if (table === 'warchess_chat') {
-    const code = filters.find((f) => f[0] === 'code')?.[2];
-    if (!code) return { data: [], error: '聊天查询必须带 code' };
-    let rows = readChat(String(code).toUpperCase());
+    const keyFilter = filters.find((f) => f[0] === 'code' || f[0] === 'room');
+    if (!keyFilter) return { data: [], error: '聊天查询必须带 code 或 room' };
+    let rows = readChat(String(keyFilter[2]).toUpperCase());
     for (const [col, op, value] of filters) {
-      if (col === 'code') continue;
+      if (col === 'code' || col === 'room') continue;
       if (op === 'gt') rows = rows.filter((r) => Number(r[col]) > Number(value));
       else if (op === 'eq') rows = rows.filter((r) => String(r[col]) === String(value));
     }
@@ -125,21 +133,30 @@ function insertRows(table, body) {
     row.updated_at = row.updated_at || new Date().toISOString();
 
     if (table === 'warchess_rooms') {
-      row.code = String(row.code || uniqueCode()).toUpperCase();
+      const code = String(row.code || uniqueCode()).toUpperCase();
+      // 撞码必须报错，不能静默覆盖别人的房间：前端靠 23505 换一个码重试
+      if (row.code && readRow('warchess_rooms', code)) {
+        return { data: null, error: { code: '23505', message: `房间码 ${code} 已被占用` } };
+      }
+      row.code = code;
       row.turn = row.turn ?? 1;
     }
     if (table === 'warchess_chat') {
-      const code = String(row.code || '').toUpperCase();
-      if (!code) continue;
-      row.code = code;
-      row.id = nextChatId(code);
+      const key = roomKeyOf(row);
+      if (!key) continue;
+      row.code = row.code || key;
+      row.id = nextChatId(key);
       row.created_at = row.created_at || row.updated_at;
-      appendChat(code, row);
+      appendChat(key, row);
       saved.push(row);
       continue;
     }
     if (row.id === undefined || row.id === null) {
-      row.id = table === 'warchess_presence' && row.client_id ? `${row.code || ''}-${row.client_id}` : `${table}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      const key = roomKeyOf(row);
+      row.id =
+        table === 'warchess_presence' && row.client_id && key
+          ? `${key}-${row.client_id}`
+          : `${table}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     }
     writeRow(table, row);
     saved.push(row);
@@ -221,7 +238,8 @@ export async function handle(req, res) {
       const body = await readBody(req);
       const op = db[2];
       const out = op === 'query' ? queryTable(table, body) : op === 'insert' ? insertRows(table, body) : updateRows(table, body);
-      return json(res, 200, out);
+      // 业务级错误（撞码、缺房间键）也回非 2xx：客户端只要看到错误就该走重试/提示分支
+      return json(res, out.error ? 409 : 200, out);
     }
 
     const rpc = pathname.match(/^\/api\/rpc\/([a-z_]+)$/);

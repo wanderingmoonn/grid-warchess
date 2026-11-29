@@ -137,8 +137,10 @@ export function nextChatId(code) {
 /* ---------------- 通用查询 ---------------- */
 
 const OPS = {
-  eq: (v, target) => String(v) === String(target),
-  neq: (v, target) => String(v) !== String(target),
+  // null 要当"空"来比：老房间根本没有 seat_c 这个键（undefined），
+  // 而 claimSeat 靠 `is(seat_c, null)` 抢座，少这一条就永远抢不上
+  eq: (v, target) => (v == null && target == null) || String(v) === String(target),
+  neq: (v, target) => !((v == null && target == null) || String(v) === String(target)),
   gt: (v, target) => Number(v) > Number(target),
   lt: (v, target) => Number(v) < Number(target),
 };

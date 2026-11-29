@@ -28,6 +28,7 @@ import type { createWorkBuddyCloud } from '@tencent-ai/workbuddy-cloud-sdk';
 import { seatsOf } from '../core/types.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
 import { CLOUD_CONFIG } from './cloud-config.ts';
+import { createLocalCloud, useLocalApi } from './local-cloud.ts';
 
 export type Seat = PlayerId;
 
@@ -89,12 +90,25 @@ let client: ReturnType<typeof createWorkBuddyCloud> | null = null;
  */
 export async function cloudDatabase(): Promise<ReturnType<typeof createWorkBuddyCloud>['database']> {
   if (!client) {
-    const { createWorkBuddyCloud: create } = await import('@tencent-ai/workbuddy-cloud-sdk');
-    client = create({
-      endpoint: CLOUD_CONFIG.endpoint,
-      oauthRelayBaseUrl: CLOUD_CONFIG.oauthRelayBaseUrl,
-      publishableKey: CLOUD_CONFIG.publishableKey,
-    });
+    /*
+     * 两个后端，同一套链式调用。
+     *
+     * 自建服务器用的是 `local-cloud.ts`（同源 /api，无凭据、无 Origin 校验）；
+     * 只有在 WorkBuddy 的发布域名上才回落到云 SDK —— 那边的服务端会拿
+     * endpoint 去对 Origin，换了域名就 403，所以不能反过来。
+     *
+     * 判断逻辑在 useLocalApi() 里，加 `?cloud=1` 可以临时切回云端对比。
+     */
+    if (useLocalApi()) {
+      client = createLocalCloud() as unknown as ReturnType<typeof createWorkBuddyCloud>;
+    } else {
+      const { createWorkBuddyCloud: create } = await import('@tencent-ai/workbuddy-cloud-sdk');
+      client = create({
+        endpoint: CLOUD_CONFIG.endpoint,
+        oauthRelayBaseUrl: CLOUD_CONFIG.oauthRelayBaseUrl,
+        publishableKey: CLOUD_CONFIG.publishableKey,
+      });
+    }
   }
   return client.database;
 }
