@@ -320,3 +320,12 @@ export function lootForType(def: UnitTypeDef | undefined, roll: number): string 
   const list = pool.length > 0 ? pool : TIER[kind];
   return list[Math.floor((roll * 97) % list.length)]!;
 }
+/** 把"从什么身上掉的"折算成物品：`chest:N` 走箱子表，其余按兵种。 */
+export function lootFrom(fromType: string, def: UnitTypeDef | undefined, roll: number): string {
+  if (fromType.startsWith('chest:')) {
+    const tier = Number(fromType.slice(6)) || 1;
+    // 一档箱按二代池、二档按四代、三档按六代抽
+    return lootForEra(Math.min(6, tier * 2), roll);
+  }
+  return lootForType(def, roll);
+}

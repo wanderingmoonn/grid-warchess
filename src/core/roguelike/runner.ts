@@ -10,7 +10,7 @@
 import type { GameState, PlayerId } from '../types.ts';
 import { cityTiles } from '../rules.ts';
 import type { RosterUnit, RunState } from './run-state.ts';
-import { itemPrice, keepBest, lootForType, padGear, parseGearType } from './items.ts';
+import { itemPrice, keepBest, lootFrom, padGear, parseGearType } from './items.ts';
 import { cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
 
@@ -169,7 +169,8 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
         continue;
       }
       const roll = (hash32(`${u.id}#${fromType}#${slot}`) % 1000) / 1000;
-      gear[slot] = lootForType(state.unitTypes[fromType], roll);
+      // 箱子掉落用 `chest:N`，没有对应兵种；`lootFrom` 两条路都认
+      gear[slot] = lootFrom(fromType, state.unitTypes[fromType], roll);
     }
     return {
       type: parsed ? parsed.base : u.type,

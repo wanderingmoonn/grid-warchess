@@ -29,6 +29,7 @@ import {
   parseGearType,
   registerGearVariant,
   starterKit,
+  lootFrom,
   lootForEra,
   keepBest,
   itemPrice,
@@ -36,6 +37,7 @@ import {
   stripGear,
 } from '../src/core/roguelike/items.ts';
 import { healRoster } from '../src/core/roguelike/roster.ts';
+import { placeChests } from '../src/core/roguelike/loot-spots.ts';
 
 import {
   BASE_MAX_ERA,
@@ -21077,6 +21079,48 @@ test('真拾取：普通对局（没开 drops）不产生任何地面物品', ()
   assert.ok(r.ok, r.ok ? '' : r.reason);
   assert.equal(r.state.drops, undefined, '不开关就不该有 this 字段');
   assert.equal(r.state.picked, undefined);
+});
+
+
+test('箱子：只撒在平地、避开城边，数量按传入值', () => {
+  const s = fresh();
+  const list = placeChests(s, 5, 1234);
+  assert.equal(list.length, 5, '数量应当等于传入值');
+  for (const c of list) {
+    const tile = s.tiles[c.y * s.w + c.x]!;
+    assert.equal(tile.terrain, 'plain', '箱子只放平地');
+    for (const city of s.cities) {
+      const d = Math.max(Math.abs(city.x - c.x), Math.abs(city.y - c.y));
+      assert.ok(d > 2, '城边两格内不该有箱子');
+    }
+  }
+  const again = placeChests(s, 5, 1234);
+  assert.deepEqual(again, list, '同一个种子要撒在同样的位置');
+});
+
+test('箱子：走上去就开，箱里的东西同一步捡起来', () => {
+  const s = fresh();
+  s.drops = [];
+  s.chests = [{ x: 5, y: 6, tier: 2 }];
+  const { a } = duel(s);
+  s.tiles[5 + 6 * s.w]!.terrain = 'plain';
+  s.current = 'A';
+  const mv = applyAction(s, { type: 'MOVE', unitId: a.id, x: 5, y: 6 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.chests?.length, 0, '开过就没了');
+  assert.equal(mv.state.drops?.length, 0, '一步之内就捡走了，地上不留');
+  assert.equal(mv.state.picked?.[0]?.fromType, 'chest:2', '记的是箱子档位');
+});
+
+test('箱子：档位越高，抽到的东西越好', () => {
+  const low = new Set<string>();
+  const high = new Set<string>();
+  for (let i = 0; i < 30; i += 1) {
+    low.add(lootFrom('chest:1', undefined, i / 30));
+    high.add(lootFrom('chest:3', undefined, i / 30));
+  }
+  assert.ok(![...low].includes('plate'), '一档箱不该出板甲');
+  assert.ok([...high].includes('plate') || [...high].includes('musket'), '三档箱能出好东西');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

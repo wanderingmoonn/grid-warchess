@@ -5419,6 +5419,32 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
         }
       }
 
+      /*
+       * 箱子（2026-11-29）：走上去就开。三档用不同颜色，
+       * 让玩家远远看一眼就知道"那一个值不值得绕路"。
+       */
+      if (state.chests && state.chests.length > 0) {
+        const chest = state.chests.find((c) => c.x === x && c.y === y);
+        if (chest) {
+          const [cx2, cy2] = project(x + 0.5, y + 0.5, elevation + 0.3);
+          targetCtx.save();
+          targetCtx.beginPath();
+          targetCtx.rect(cx2 - 3, cy2 - 2.6, 6, 5.2);
+          targetCtx.fillStyle = chest.tier === 3 ? '#c98a3a' : chest.tier === 2 ? '#9a7b52' : '#7d6a52';
+          targetCtx.fill();
+          targetCtx.strokeStyle = '#3a2d1c';
+          targetCtx.lineWidth = 0.8;
+          targetCtx.stroke();
+          targetCtx.beginPath();
+          targetCtx.moveTo(cx2 - 3, cy2 - 0.2);
+          targetCtx.lineTo(cx2 + 3, cy2 - 0.2);
+          targetCtx.strokeStyle = '#e0c9a0';
+          targetCtx.lineWidth = 0.6;
+          targetCtx.stroke();
+          targetCtx.restore();
+        }
+      }
+
       const city = cities.get(index);
       if (city) {
         const hitCell = cityHitCells.get(city.id) ?? { x: city.x, y: city.y };

@@ -42,6 +42,7 @@ import { actLabel, isBossStage } from './core/roguelike/stages.ts';
 import { openCardChoice, openRestPanel, openRunPanel, openSettlePanel } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
+import { placeChests } from './core/roguelike/loot-spots.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
 import { maxHpWithGear, registerGearVariant, starterKit } from './core/roguelike/items.ts';
 import { cardLevel, cardsToNext, drawCards, rngFrom } from './core/roguelike/cards.ts';
@@ -7377,6 +7378,11 @@ function startRogueStage(): void {
   );
   // 肉鸽才开"地上有战利品"（2026-11-29 真拾取）；普通对局不开，rules 里那段是空转
   state.drops = [];
+  /*
+   * 箱子（2026-11-29）：越往后的关卡越多。
+   * 第 0 关 3 个，之后每关 +1，封顶 6——再多的话"要不要去搜"就变成"全搜一遍"。
+   */
+  state.chests = placeChests(state, Math.min(6, 3 + rogue.run.node), randomSeed());
   /*
    * **只有"手上没人"时才发初始兵**（2026-11-19 用户点名的第 5 条）。
    *

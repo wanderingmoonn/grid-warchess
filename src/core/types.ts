@@ -2503,6 +2503,17 @@ export interface LootDrop {
   /** 掉落的来源兵种 id（结算时折算成物品） */
   fromType: string;
 }
+/**
+ * 地图上的箱子（2026-11-29，肉鸽"搜"的正主）。
+ *
+ * `tier` 只表示"这一箱值多少"（1 散落 / 2 上锁 / 3 守卫），
+ * **不记具体物品**——和 `LootDrop` 一样，规则层不认装备表。
+ */
+export interface Chest {
+  x: number;
+  y: number;
+  tier: 1 | 2 | 3;
+}
 export interface GameState {
   version: number;
   /** 种子化随机的种子，所有随机都必须从这里派生 */
@@ -2515,6 +2526,11 @@ export interface GameState {
    * 你把对局发给同学，对方不需要有同样的代码也能接着玩。
    */
   unitTypes: Record<string, UnitTypeDef>;
+  /**
+   * 地图上的箱子。走上去就开（把里面的东西变成 `drops`，同一步捡起来）。
+   * 只有肉鸽会填，普通对局恒为 undefined。
+   */
+  chests?: Chest[];
   /**
    * 地上的战利品。**只有肉鸽会往里写**，普通对局恒为 undefined。
    * 走上去就自动捡（见 `rules.ts` 的 `pickUpAt`），捡到的记到 `picked`。

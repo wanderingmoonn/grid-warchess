@@ -9123,6 +9123,18 @@ export function playerHasActions(s: GameState): boolean {
  * 只有肉鸽会开 `drops`；普通对局里这是空转。
  */
 function pickUpAt(s: GameState, unit: Unit): void {
+  /*
+   * 先开箱（2026-11-29）：脚下的箱子把里面的东西摊到地上，
+   * 然后走正常的拾取流程——**"开"和"捡"是同一步**，玩家不用多点一次。
+   */
+  if (s.chests && s.chests.length > 0) {
+    const here = s.chests.filter((c) => c.x === unit.x && c.y === unit.y);
+    if (here.length > 0) {
+      s.drops = s.drops ?? [];
+      for (const c of here) s.drops.push({ x: c.x, y: c.y, fromType: `chest:${c.tier}` });
+      s.chests = s.chests.filter((c) => !(c.x === unit.x && c.y === unit.y));
+    }
+  }
   if (!s.drops || s.drops.length === 0) return;
   const left: { x: number; y: number; fromType: string }[] = [];
   for (const d of s.drops) {
