@@ -1,0 +1,103 @@
+/**
+ * **目标代 `eraTarget`**（阶段 6 §22，2026-11-29 15:45）——决定层"该升到第几代"的选择器。
+ *
+ * ── 它回答什么 ────────────────────────────────────────────
+ *
+ * 用户 2026-11-29 15:28 定的口径：
+ *
+ * > 造经济单位不一定能加快升到**下一个**时代，但一定能加快升到**下 2 个乃至更高**时代，
+ * > 以及增加每回合能造的军事单位数量。所以"为了升级攒钱"不是随时都要攒，
+ * > **得看你要升到哪一个时代**。
+ *
+ * 所以"目标代"不是一个常数，是**这一局、这座城、还剩这么多手**的条件下，
+ * "升到第几代再用新兵填满格子"总战力最高的那个。
+ *
+ * ── 枚举在服务层、选择在决定层（三层分工）───────────────────
+ *
+ *   服务层（`world`）只给"这一代要花多少、填满之后一格多强"——`eraLadder` 已经有；
+ *   这里（`v4/era-target.ts`）只做**枚举 + 算总战力**，不读金币够不够之外的任何状态；
+ *   真正"要不要按这个目标走"由 `decide` 决定。
+ *
+ * ── 怎么算 ────────────────────────────────────────────────
+ *
+ * 对阶梯上每一级 `k`：
+ *
+ *   兵数   = min(剩余手数 × 产兵格, 金 ÷ 单价)        ← 钱和格子双限（和 E-2-03 同一口径）
+ *   总战力 = 兵数 × 这一代每格身价
+ *
+ * 取总战力最大的 `k`。**"升过头也亏"自动被表达出来**：
+ * 代越高单价越贵，`金 ÷ 单价` 变小，兵数不够就会被比下去
+ * （`DESIGN-UPGRADE-PER-CELL-2026-11-25.md` §3 那张表就是这个现象）。
+ *
+ * ── 为什么不用 `solveEconToEra` 来选目标 ──────────────────
+ *
+ * `project.ts` 里已经有 v3 的求解器（"以升到第 N 级为目标，先投经济再攒"），
+ * 它回答的是**"每个目标代能做到什么"**（收入 / 经济兵数 / 实际到达代）。
+ * 这里要回答的是**"哪个目标代最划算"**——两者的输入可以拼在一起，但**判断不同**：
+ *
+ *   · 求解器：给定目标，能不能到、路上要不要先投经济；
+ *   · 这里：**该选哪个目标**。
+ *
+ * 所以这个文件**不重写求解器**。它只在"要不要攒钱"那一层（下一步 3a''）调用
+ * `solveEconAll` —— 选了目标之后再问"路上要不要投经济"。
+ */
+import type { City, GameState } from '../types.ts';
+import { cityTiles } from '../rules.ts';
+import type { World } from './world.ts';
+
+export interface EraTarget {
+  /** 城 id（每一座城可以有不同的目标代） */
+  cityId: string;
+  /** 目标代（1 = 不升，留在当前代） */
+  era: number;
+  /** 从当前代升到目标代**累计**要多少金 */
+  cost: number;
+  /** 按这个目标，这几手能造出来的兵数 */
+  troops: number;
+  /** 这一层的"每格身价"（新一代最好兵的身价） */
+  perCell: number;
+  /** 总战力 = troops × perCell（三项里最大的那个） */
+  worth: number;
+  /** 所有候选（打点用，按 worth 从高到低） */
+  options: Array<{ era: number; cost: number; troops: number; perCell: number; worth: number }>;
+}
+
+/**
+ * 选这座城的目标代。
+ *
+ * `left` 是"这一仗还剩几手"（`world.developLeft().left`）。
+ * `slots` 是产兵格数（城格去掉站着人的）。
+ */
+export function pickEraTarget(
+  s: GameState,
+  world: World,
+  city: City,
+  left: number,
+  gold: number,
+): EraTarget {
+  const ladder = world.eraLadder(city);
+  if (ladder.length === 0) {
+    return { cityId: city.id, era: city.era ?? 1, cost: 0, troops: 0, perCell: 0, worth: 0, options: [] };
+  }
+  const slots = Math.max(
+    1,
+    /* 产兵格 = 城格，去掉站了人的（和 `decide.econCandidates` 同一个口径） */
+    cityTiles(city).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
+  );
+  const options = ladder.map((step) => {
+    /* 单价：这一代最好兵的价格；钱不够就是 0 个（不是负数） */
+    const troops = Math.max(0, Math.min(Math.floor(left * slots), Math.floor((gold - step.acc) / Math.max(1, step.gold))));
+    return { era: step.era, cost: step.acc, troops, perCell: step.worth, worth: troops * step.worth };
+  });
+  /* 当前代也要算进去（不升 = 第 0 个候选，`acc = 0`） */
+  const best = [...options].sort((a, b) => b.worth - a.worth || a.cost - b.cost)[0]!;
+  return {
+    cityId: city.id,
+    era: best.era,
+    cost: best.cost,
+    troops: best.troops,
+    perCell: best.perCell,
+    worth: best.worth,
+    options: [...options].sort((a, b) => b.worth - a.worth || a.cost - b.cost),
+  };
+}
