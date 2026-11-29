@@ -28,6 +28,8 @@ import {
   padGear,
   parseGearType,
   registerGearVariant,
+  starterKit,
+  gearTags,
   stripGear,
 } from '../src/core/roguelike/items.ts';
 import { healRoster } from '../src/core/roguelike/roster.ts';
@@ -20987,6 +20989,25 @@ test('治疗：钱不够先治贵的，治不起的带着伤留下', () => {
   assert.ok(r.paid <= 30, '不能把金币扣成负数');
   assert.equal(r.roster.find((u) => u.type === 'tank')?.hp, 1, '治不起的保持残血');
   assert.equal(r.roster.find((u) => u.type === 'militia')?.hp, 100, '治好的回满');
+});
+
+
+test('制式装备：按时代发，且永远留一格给战利品', () => {
+  const early = starterKit(1);
+  const mid = starterKit(3);
+  const late = starterKit(5);
+  assert.equal(early.filter(Boolean).length, 2, '前期两件');
+  assert.equal(late.filter(Boolean).length, 2, '后期也是两件');
+  assert.ok(early.includes(null), '必须留一格空的');
+  assert.ok(gearBonus(late).atk > gearBonus(early).atk, '时代越高装备越好');
+  assert.equal(gearTags(late).length, 2, '两个字的标记');
+});
+
+test('制式装备：和《撤离才发》配套——裸装的兵打赢了才穿上', () => {
+  // 这只验证「空装备 = 没加成」，发放在 main.ts 的结算里
+  const bare = gearBonus([null, null, null]);
+  assert.equal(bare.atk + bare.armor + bare.maxHp, 0);
+  assert.equal(gearTypeId('militia', [null, null, null]), 'militia', '空装备不派生新类型');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

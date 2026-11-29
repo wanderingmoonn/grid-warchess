@@ -200,7 +200,11 @@ export function registerGearVariant(
   types[id] = {
     ...def,
     id,
-    name: `${def.name} · 装备`,
+    /*
+     * 名字带上装备，玩家在面板上才看得见"这个兵穿了什么"——
+     * 只写"· 装备"等于什么都没说。取每件名字的最后一个字（铁剑→剑、皮甲→甲）。
+     */
+    name: `${def.name}·${gearTags(gear)}`,
     atk: Math.max(0, def.atk + b.atk),
     armor: Math.max(0, def.armor + b.armor),
     maxHp: Math.max(1, def.maxHp + b.maxHp),
@@ -218,4 +222,31 @@ export function maxHpWithGear(
 ): number {
   const base = types[baseType]?.maxHp ?? 0;
   return Math.max(1, base + gearBonus(gear).maxHp);
+}
+
+/**
+ * 制式装备（按城市时代发）。
+ *
+ * 规则只有一条：**最多占两格，永远留一格空着**。
+ * 空着的那格是给战利品留的——开局就把三格占满，玩家第一次搜到东西时无处可放，
+ * "3 格要取舍"这件事也就永远学不会。
+ */
+export function starterKit(era: number): (string | null)[] {
+  const e = Math.max(1, Math.floor(era));
+  if (e <= 2) return ['sword', 'leather', null];
+  if (e <= 4) return ['spear', 'mail', null];
+  return ['musket', 'plate', null];
+}
+
+/** 装备的短标记：铁剑→剑、皮甲→甲、望远镜→望（按同类只生效一件之后取） */
+export function gearTags(gear: readonly (string | null)[] | undefined): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of gear ?? []) {
+    const def = itemById(id);
+    if (!def || seen.has(def.kind)) continue;
+    seen.add(def.kind);
+    out.push(def.name.slice(-1));
+  }
+  return out.join('');
 }

@@ -43,7 +43,7 @@ import { openCardChoice, openRestPanel, openRunPanel, openSettlePanel } from './
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
-import { maxHpWithGear, registerGearVariant } from './core/roguelike/items.ts';
+import { maxHpWithGear, registerGearVariant, starterKit } from './core/roguelike/items.ts';
 import { cardLevel, cardsToNext, drawCards, rngFrom } from './core/roguelike/cards.ts';
 import { TACTICS, TACTIC_RATE, applyTacticNow } from './core/roguelike/tactics.ts';
 import {
@@ -7667,6 +7667,19 @@ function finishRogueStage(): void {
   rogue.run.roster = heal.roster;
   if (heal.paid > 0) toast(`治疗费 ${heal.paid} 金：${heal.healed} 人回满`);
   if (heal.spared > 0) toast(`${heal.spared} 人没钱治，带着伤继续`);
+  /*
+   * 制式装备（2026-11-29）：**活着回来才发**。
+   *
+   * 战场上新造的兵这一关是裸装的——装备不是"出厂自带"，而是"带队回来的奖励"，
+   * 这样"打完了才发"和搜打撤的"带出去才算"是同一个逻辑。
+   * 已经有装备的兵（上一关发的）不覆盖，保留原来的。
+   */
+  const kit = starterKit(rogue.run.cityEra);
+  rogue.run.roster = rogue.run.roster.map((u, i) => ({
+    ...u,
+    gear: u.gear && u.gear.some((g) => g) ? u.gear : [...kit],
+    serial: u.serial ?? i + 1,
+  }));
   /*
    * 拿到遗物要**当场说清是什么效果**（2026-11-19）。
    * 之前只往数组里塞个 id，玩家在界面上看不到任何东西。
