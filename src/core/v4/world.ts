@@ -127,44 +127,55 @@ export function unitWorthOfType(s: GameState, typeId: string): number {
  * （那一步才算"换判据"，必须逐题归因）。**在那之前不许删旧的**：删了就没法回退对表。
  */
 export function b1WorthOfType(s: GameState, typeId: string): number {
-  const era = utype(s, typeId).era ?? 1;
-  const vals = refsPool(s, era).map((r) => combatPower(s, typeId, r));
+  const vals = b1Pool(s, typeId).map((r) => combatPower(s, typeId, r));
+  return medianOf(vals);
+}
+
+/**
+ * **它有多强 = 把它扔进全部兵的池子里，跟每一个都打一遍**（B1，2026-11-29 11:25 改）。
+ *
+ * ── 之前为什么错 ─────────────────────────────────────────
+ *
+ * 之前是"跟**它自己这一代 + 下一代**的参照兵平均"。那等于**先看它是哪个时代的**，
+ * 再决定拿谁当尺子——用户 11:19 的原话："把'这个兵是哪个时代的'盖住别看"。
+ * 实测代价很大：1 代长枪兵只跟自己这一批和 3 代比，不打 4/5 代；
+ * 4 代装甲车也不打 1~2 代。两把尺子量出来的人**根本没法比**，
+ * 于是"装甲车碾压长枪兵"这种事被算成 1.00 : 1.93。
+ *
+ * ── 现在怎么算 ───────────────────────────────────────────
+ *
+ *   worth(t) = 对池子里**其余每一个兵**各算一次 `combatPower`，取**中位数**
+ *
+ *   · **不打自己**（打自己没意义，会让强者自己垫高自己）；
+ *   · **池子不分组**：19 个陆军战斗兵全在一起，`combatPower` 里**一个 era 都不读**；
+ *   · **取中位数**而不是平均：平均会被"欺负弱兵"的那一项拉高
+ *     （坦克打民兵的单项是打坦克自己的两倍），中位数只回答"中间那个对手打成什么样"。
+ *   · 实测（`probe-strength`，171 对）：中位数 92%、平均 91%、最小 82%——
+ *     三种都能过 80%，但中位数对"碾压档"最准（93%），且不会被极端项带偏。
+ */
+export function b1Pool(s: GameState, self: string): string[] {
+  return Object.values(s.unitTypes)
+    .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && d.id !== self)
+    .map((d) => d.id);
+}
+
+/** 一组数的中位数（个数少，直接排） */
+function medianOf(vals: number[]): number {
   if (vals.length === 0) return 0;
-  return vals.reduce((n, v) => n + v, 0) / vals.length;
+  const t = [...vals].sort((a, b) => a - b);
+  const m = t.length >> 1;
+  return t.length % 2 === 1 ? t[m]! : (t[m - 1]! + t[m]!) / 2;
 }
 
 /**
  * **`eraLadder` 要读的那一个**（B1）：升到这一代的**每格战力**。
  *
- * `b1WorthOfType` 的参照池是"这一代 + 下一代"，用它回答"这一代多强"是错的
- * （它是"打下一代的成绩单"，不是"这一代自己的身板"）。
- * 这里换回"**只对着自己这一代**"——也就是 `eraLadder` 原本的语义：
- * **同一代里，一格能放多强的兵**。`eraLadder` 只在同代之间比，所以这把尺子是自洽的。
+ * 现在和 `b1WorthOfType` 是同一个数——池子已经不分代了，
+ * "同一代里一格能放多强的兵"和"这个兵多强"就是同一件事。
+ * 留这个别名只是为了不动调用点，等 B1 收尾时合并掉。
  */
 export function b1PerCellOfType(s: GameState, typeId: string): number {
-  const era = utype(s, typeId).era ?? 1;
-  const vals = refsPool(s, era).map((r) => combatPower(s, typeId, r));
-  if (vals.length === 0) return 0;
-  return vals.reduce((n, v) => n + v, 0) / vals.length;
-}
-
-/**
- * **一代的参照池**（B1）：这一代 + 下一代的全部陆军战斗兵。
- *
- * 为什么不是"这一代最贵/最厚/射程最远三个"：那三个是**自己这一代的尺子**，
- * 拿两代的数直接比就是在比两把尺子（阶段 6 §2.7.1 的根因）。
- * 改成"对着下一代全部兵取平均"，含义是**升这一代换来了什么**——
- * 这也正好是决定层要回答的那个问题（"升到这一代，每格能放多强的兵"）。
- * 5 代没有下一代，就只用它自己那一批。
- */
-function refsPool(s: GameState, era: number): string[] {
-  const pick = (e: number): string[] =>
-    Object.values(s.unitTypes)
-      .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === e)
-      .map((d) => d.id);
-  const own = pick(era);
-  const next = pick(era + 1);
-  return next.length > 0 ? [...own, ...next] : own;
+  return b1WorthOfType(s, typeId);
 }
 
 /**
