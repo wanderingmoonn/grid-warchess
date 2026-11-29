@@ -9124,6 +9124,11 @@ export function playerHasActions(s: GameState): boolean {
  */
 function pickUpAt(s: GameState, unit: Unit): void {
   /*
+   * 只有"能结算的人"才开箱/拾取（2026-11-29）。
+   * 不然敌人一路走过把箱子吃干净，玩家到那儿只剩空气。
+   */
+  if (s.lootOwner !== unit.owner) return;
+  /*
    * 先开箱（2026-11-29）：脚下的箱子把里面的东西摊到地上，
    * 然后走正常的拾取流程——**"开"和"捡"是同一步**，玩家不用多点一次。
    */

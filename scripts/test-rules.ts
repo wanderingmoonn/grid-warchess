@@ -21051,6 +21051,7 @@ test('变现：同品质时按 id 稳定选择，不会来回跳', () => {
 test('真拾取：打死人在原地掉一件，走上去自动捡', () => {
   const s = fresh();
   s.drops = []; // 只有肉鸽会开这一项
+  s.lootOwner = 'A';
   const { a, b } = duel(s);
   b.hp = 1;
   s.current = 'A';
@@ -21102,6 +21103,7 @@ test('箱子：走上去就开，箱里的东西同一步捡起来', () => {
   const s = fresh();
   s.drops = [];
   s.chests = [{ x: 5, y: 6, tier: 2 }];
+  s.lootOwner = 'A';
   const { a } = duel(s);
   s.tiles[5 + 6 * s.w]!.terrain = 'plain';
   s.current = 'A';
@@ -21121,6 +21123,23 @@ test('箱子：档位越高，抽到的东西越好', () => {
   }
   assert.ok(![...low].includes('plate'), '一档箱不该出板甲');
   assert.ok([...high].includes('plate') || [...high].includes('musket'), '三档箱能出好东西');
+});
+
+
+test('箱子：敌人路过不开箱，只有指定席位能搜', () => {
+  const s = fresh();
+  s.drops = [];
+  s.lootOwner = 'A';
+  // 把箱子放在 B 方民兵脚下，再让它走一格过去（B 不是 lootOwner）
+  const { b } = duel(s);
+  s.chests = [{ x: 4, y: 4, tier: 3 }];
+  s.current = 'B';
+  s.tiles[4 * s.w + 4]!.terrain = 'plain';
+  s.tiles[4 * s.w + 5]!.terrain = 'plain';
+  const mv = applyAction(s, { type: 'MOVE', unitId: b.id, x: 4, y: 4 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.picked, undefined, '敌人不该捡东西');
+  assert.equal(mv.state.chests?.length, 1, '敌人踩过箱子也还在');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
