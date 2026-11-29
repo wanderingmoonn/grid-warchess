@@ -2464,7 +2464,18 @@ const ANGLED_CAM_KEY = 'warchess:board-angle-cam';
 let preferAngledBoard = (() => {
   const view = new URLSearchParams(location.search).get('view');
   if (view === 'angled' || view === 'flat') return view === 'angled';
-  try { return localStorage.getItem(ANGLED_BOARD_KEY) === '1'; } catch { return false; }
+  /*
+   * 2026-11-29：**默认斜俯视**（用户点名）。
+   *
+   * 注意三条：
+   *   ① 存过 `0` 的人（自己切回正俯视的）保持正俯视——默认值只影响"从没选过"的；
+   *   ② `?view=flat` 仍然能强制正俯视（分享链接、排障、截图用）；
+   *   ③ 存不了 localStorage（隐私模式）时也按斜俯视走，别因为一次异常掉回平面。
+   */
+  try {
+    const saved = localStorage.getItem(ANGLED_BOARD_KEY);
+    return saved === null ? true : saved === '1';
+  } catch { return true; }
 })();
 let angledCam: AngledCamera = (() => {
   try {
