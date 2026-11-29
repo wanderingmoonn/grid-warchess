@@ -598,6 +598,37 @@ function readableError(err: unknown): string {
 /* ---------- 云端自检 ---------- */
 
 /**
+ * 自建后端的自检：只问 /api/health，不碰数据库。
+ *
+ * 三种失败要分开说，否则又回到"网络不通"那句废话：
+ *   · 502/504 —— Nginx 起着，但后面的 Node 服务没跑（systemctl 没起来）
+ *   · 其它非 2xx —— 服务在，但路由/配置不对
+ *   · fetch 抛错 —— 整条链路不通（DNS、防火墙、代理）
+ */
+async function probeLocalApi(): Promise<CloudProbe> {
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    if (res.status === 502 || res.status === 504) {
+      return {
+        ok: false,
+        kind: 'network',
+        message: '本站的接口服务没起来（HTTP 502）：Nginx 在，但后面的 Node 服务没跑。',
+      };
+    }
+    if (!res.ok) {
+      return { ok: false, kind: 'unknown', message: `自建后端返回 HTTP ${res.status}，路由或配置不对。` };
+    }
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; rooms?: number } | null;
+    if (!body?.ok) {
+      return { ok: false, kind: 'unknown', message: '后端有响应，但不是预期的健康检查结果（可能被别的服务占了 /api）。' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, kind: 'network', message: '连不上本站的 /api（服务没起，或被前面的代理挡住了）。' };
+  }
+}
+
+/**
  * 自检结果：只回答"联机这条路现在是通的吗，不通断在哪一步"。
  */
 export type CloudProbe =
@@ -617,6 +648,9 @@ export type CloudProbe =
  * 这里只负责在出问题时说清楚是哪一环。
  */
 export async function probeCloud(): Promise<CloudProbe> {
+  // 自建后端和云 SDK 是两条完全不同的链路，自检也得分开问，否则永远报"连不上云端"
+  if (useLocalApi()) return probeLocalApi();
+
   const base = CLOUD_CONFIG.endpoint;
   const url = `${base}/.cloud/database/rest/${TABLE}?select=code&limit=1`;
 
