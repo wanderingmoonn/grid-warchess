@@ -21262,37 +21262,71 @@ test('守卫箱：塔不算敌人——清场时间照记，撤不撤由撤离�
 });
 
 
-test('撤离：站进撤离点就开始撤，与敌人死没死无关', () => {
+test('撤离：人在城里、过了最低回合、城内没敌人 —— 三条齐了才开撤', () => {
   const s = fresh();
-  s.evacZones = [{ x: 9, y: 9 }];
+  const city = s.cities.find((c) => c.owner === 'A')!;
   const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
-  const enemy = s.units.find((u) => u.owner === 'B')!;
-  enemy.hp = 99; // 敌人还好好活着
   const me = s.units.find((u) => u.owner === 'A')!;
-  me.x = 9;
-  me.y = 9;
-  const snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
-  assert.equal(snap.phase, 'evac', '站在撤离点就该开撤');
+  me.x = city.x;
+  me.y = city.y;
+
+  // ① 回合不够：不开撤
+  s.turn = 1;
+  let snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
+  assert.equal(snap.phase, 'battle', '开局就站在城里也不能立刻收工');
+
+  // ② 过了最低回合：开撤（敌人一概没死）
+  s.turn = 5;
+  snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
+  assert.equal(snap.phase, 'evac', '回到城里就该开撤，与敌人死没死无关');
   assert.equal(snap.evacLeft, 2);
+
+  // ③ 城里有敌人：不能撤
+  const foe = s.units.find((u) => u.owner === 'B')!;
+  foe.x = city.x;
+  foe.y = city.y;
+  const snap2 = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
+  assert.equal(snap2.phase, 'battle', '被围城时撤走＝白送一座城');
 });
 
-test('撤离：敌人清空但人不在撤离点，仍然是战斗阶段', () => {
+test('撤离：清场但人还在城外，仍然是战斗阶段', () => {
   const s = fresh();
-  s.evacZones = [{ x: 9, y: 9 }];
   s.units = s.units.filter((u) => u.owner === 'A');
+  s.turn = 6;
   const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
+  const me = s.units[0]!;
+  me.x = 15;
+  me.y = 15;
   const snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
-  assert.equal(snap.phase, 'battle', '清场不再是撤离条件');
+  assert.equal(snap.phase, 'battle', '清场不再是撤离条件，人得自己走回来');
   assert.equal(snap.clearedTurn, s.turn, '但清场时间仍要记下来（算省了几手）');
 });
 
-test('撤离：走出撤离点就中断，倒计时清零', () => {
+test('撤离：撤离中把兵带出城，倒计时中断', () => {
   const s = fresh();
-  s.evacZones = [{ x: 9, y: 9 }];
   const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
+  const me = s.units.find((u) => u.owner === 'A')!;
+  me.x = 15;
+  me.y = 15;
+  s.turn = 6;
   const snap = observe(s, s, { phase: 'evac', evacLeft: 2, clearedTurn: 3 }, ctx);
-  assert.equal(snap.phase, 'battle', '没人站在点位上就得退回战斗');
+  assert.equal(snap.phase, 'battle', '撤到一半跑出城，就得重新站回来');
   assert.equal(snap.evacLeft, 0);
+});
+
+
+test('撤离：没有城的关卡（守城战）退回清场即可撤', () => {
+  const s = fresh();
+  s.cities = s.cities.filter((c) => c.owner !== 'A');
+  s.turn = 6;
+  const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
+  // 敌人还活着：不能撤
+  let snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
+  assert.equal(snap.phase, 'battle');
+  // 清场之后：可以撤（否则这种关永远出不去）
+  s.units = s.units.filter((u) => u.owner === 'A');
+  snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
+  assert.equal(snap.phase, 'evac', '没有城就只能按清场算');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

@@ -244,7 +244,7 @@ export function run() {
     assert.ok(tagged.includes('longbow'), '带偏好标签的兵应该更容易出现');
   });
 
-  test('肉鸽：站进撤离点开始撤，按结束回合倒计时，到点结束', () => {
+  test('肉鸽：回城待够手数就撤离，敌人死没死无关', () => {
     const st = SLICE_STAGES[0]!;
     const ctx = {
       run: newRun(1, { allowRestart: true }),
@@ -259,22 +259,21 @@ export function run() {
     let snap = initRunner();
     assert.equal(snap.phase, 'battle');
 
-    /*
-     * 2026-11-29：撤离不再等"敌人清空"。
-     * 这里敌人一个不杀，只把撤离点摆在玩家兵脚下，就该开始撤。
-     */
+    // 2026-11-29：城市就是撤离点。把兵挪进自己城里、回合推到门槛以上。
+    const city = state.cities.find((c) => c.owner === 'A')!;
     const me = state.units.find((u) => u.owner === 'A')!;
-    state = { ...state, evacZones: [{ x: me.x, y: me.y }] };
-    const prev = state;
-    snap = observe(prev, state, snap, ctx);
-    assert.equal(snap.phase, 'evac', '站在撤离点就该开撤，与敌人死没死无关');
+    state = { ...state, turn: 5 };
+    me.x = city.x;
+    me.y = city.y;
+    snap = observe(state, state, snap, ctx);
+    assert.equal(snap.phase, 'evac', '在城里过了最低回合就该开撤');
     assert.equal(snap.evacLeft, st.meta.evacTurns);
 
     // 同一手里再走一步（回合没换手）不该扣倒计时
     const same = observe(state, { ...state }, snap, ctx);
     assert.equal(same.evacLeft, snap.evacLeft);
 
-    // 倒计时只认"玩家结束回合"，不猜状态变化
+    // 倒计时只认"玩家结束回合"
     const same2 = onPlayerEndTurn(snap, ctx);
     assert.equal(same2.evacLeft, st.meta.evacTurns - 1, '结束一回合扣一手');
     const doneSnap = onPlayerEndTurn(same2, ctx);

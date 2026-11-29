@@ -5460,21 +5460,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
         }
       }
 
-      /*
-       * 撤离点（2026-11-29）：绿色虚线圈。
-       * 站上去就开始撤离倒计时，走出圈就中断——玩家得一眼看出这块地是什么。
-       */
-      if (state.evacZones && state.evacZones.length > 0 && state.evacZones.some((z) => z.x === x && z.y === y)) {
-        const [ex, ey] = project(x + 0.5, y + 0.5, elevation + 0.06);
-        targetCtx.save();
-        targetCtx.beginPath();
-        targetCtx.ellipse(ex, ey, 7.4, 4.4, 0, 0, Math.PI * 2);
-        targetCtx.setLineDash([3, 2.4]);
-        targetCtx.strokeStyle = '#3f9b6d';
-        targetCtx.lineWidth = 1.4;
-        targetCtx.stroke();
-        targetCtx.restore();
-      }
 
       const city = cities.get(index);
       if (city) {
