@@ -89,13 +89,19 @@ interface Pair {
   salvoB: number;
 }
 const pairs: Pair[] = [];
+/* ⚠️ **先跑完全部对局和全部斩杀线，再算任何模型**（2026-11-29 11:50）。
+   `duel()` 和 `salvo()` 都会拿到并**修改**同一批 `GameState` 对象，
+   边算边跑会让"先算谁"影响结果——之前 `probe-b1` 就是这么骗出来的不可复现读数。 */
+const rawDuels: Array<{ i: number; j: number; a: string; b: string; net: number; salvoA: number; salvoB: number }> = [];
 for (let i = 0; i < POOL.length; i++) {
   for (let j = i + 1; j < POOL.length; j++) {
     const a = POOL[i]!;
     const b = POOL[j]!;
     const r1 = duel(a, b, N);
     const r2 = duel(b, a, N);
-    pairs.push({
+    rawDuels.push({
+      i,
+      j,
       a,
       b,
       net: r1.aLeft - r1.bLeft + (r2.bLeft - r2.aLeft),
@@ -104,6 +110,7 @@ for (let i = 0; i < POOL.length; i++) {
     });
   }
 }
+for (const x of rawDuels) pairs.push({ a: x.a, b: x.b, net: x.net, salvoA: x.salvoA, salvoB: x.salvoB });
 
 /* ── 打分 ────────────────────────────────────────────────── */
 const models: Array<{ key: string; label: string; of: (s: GameState, t: string) => number }> = [

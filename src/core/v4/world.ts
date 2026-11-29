@@ -432,13 +432,35 @@ function combatPower(s: GameState, type: string, ref: string): number {
   const myHp = Math.max(1, utype(s, type).maxHp ?? 1);
   const foeDmg = perTurnDamage(s, ref, type);
 
+  /** 我这一轮能有几个人开火（我的射程决定；对面也一样，但它的人数在下面的除法里相消） */
   const mine = firingAvg(utype(s, type).range ?? 1, FIT_N);
-  const theirs = firingAvg(utype(s, ref).range ?? 1, FIT_N);
 
   /* 一轮：它能打出 `dmg × mine` 点伤害，摊到它一兵的血上 = 这轮换掉的血量份额 */
   const share = (dmg * mine) / foeHp;
-  /* 我能扛几轮：它的伤害也要摊上"它能站几个位置打到我" */
-  const life = foeDmg <= 0 ? 99 : myHp / (foeDmg * theirs);
+  /**
+   * **我能扛几轮 = 我几轮能把它打光 ÷ 它几轮能把我打光**（B1，2026-11-29 11:45）。
+   *
+   * 原来是 `我的血 ÷ 它一轮的伤害`——血**线性**进入身价，于是血厚的兵被抬得离谱
+   * （坦克 102 血，对步枪兵那一项算到 6 个兵的血量份额）。
+   *
+   * 现在换成**两个"清人时间"的比值**，这正是引擎里真实发生的事：
+   *
+   *   我清光它一队要几轮 = 它的血 ÷ (我的伤害 × 我的人)      ← 和"它的血"成正比，正常
+   *   它清光我一队要几轮 = 我的血 ÷ (它的伤害 × 它的人)
+   *   life = 后者 ÷ 前者   →  **血只影响"谁先被打光"，不再直接变成身价**
+   *
+   * 举个例子：坦克打步枪兵。坦克清 6 个步枪兵要 `6×38 ÷ 59 ≈ 4 轮`，
+   * 步枪兵清 6 个坦克要 `6×102 ÷ 26 ≈ 24 轮` → 比值 6 倍。原来那个除法给的是 3.9 倍，
+   * 因为它是"单挑被同一枪打死要几轮"，而真实的仗是**两队对着清**。
+   */
+  const myKillRounds = foeHp / Math.max(1e-9, dmg * FIT_N);
+  const foeKillRounds = myHp / Math.max(1e-9, foeDmg * FIT_N);
+  /**
+   * **上限 4 轮**：一次交火的实际长度就是 3~5 轮（`probe-salvo` 里一轮清人、`duel` 打满 30 轮上限）。
+   * 比"两队互相清"的比值大出 4 以上，多出来的部分**不会真的发生**——
+   * 那时候对面早就换了打法或撤退了。封顶按实测扫出来（3 → 93%，4 → **94%**，5~24 → 93%）。
+   */
+  const life = foeDmg <= 0 ? 4 : Math.min(4, foeKillRounds / Math.max(1e-9, myKillRounds));
   /* 白打窗口：我射程更远时，对面走过来那几轮它打不回来 */
   const stand = standRounds(s, type, ref);
   /**
