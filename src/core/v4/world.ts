@@ -183,8 +183,10 @@ const EARLY_LEAD = 3;
  * （新公式用"能扛几轮 = 血 ÷ 对面每回合伤害"，这个量的量纲是一轮，不再需要权重）。
  */
 const W_STAND = 0;
-/** 标定用的阵型宽度（用户野战经验 4~6，取 5）：半平面一排最多摆几个 */
+/** 我方阵型宽度（用户野战经验 4~6，取 5）：半平面里一排最多摆几个 */
 const FIT_W = 5;
+/** 一次交火的人数（和标定台一致：每边 6 个）——它给"它最多挨几个人打"封顶 */
+const FIT_N = 6;
 
 /**
  * **集火能力**：方阵贴住之后，一个敌人能被几个自己人同时打到。
@@ -232,7 +234,7 @@ export function b1TraceRow(s: GameState, type: string, ref: string): {
     foeHp: utype(s, ref).maxHp ?? 1,
     myHp: utype(s, type).maxHp ?? 1,
     foeDmg,
-    slots: frontSlots(utype(s, type).range ?? 1),
+    slots: incomingAvg(utype(s, type).range ?? 1, FIT_N),
     power: combatPower(s, type, ref),
   };
 }
@@ -290,25 +292,36 @@ function perTurnDamage(s: GameState, type: string, foe: string): number {
 }
 
 /**
- * **半平面上的位置数**：对手贴在我正前方时，我要站到哪几格才够得着它。
+ * **它能挨几个人打**——只由两件事决定：**我的射程** 和 **我方有几个人**。
  *
- * 对手在 (0, 0)，我在 `dy ≥ 1` 那一侧（也就是我朝它压过去的那一侧）。
- * 从 (dx, dy) 打到它是曼哈顿距离 `|dx| + dy`，所以"射程 = r 的落点"就是
- * `|dx| + dy = r` 的那一条斜线：`dy = 1` 时有 `2(r−1)+1` 个 `dx`，`dy = 2` 时有 `2(r−2)+1` 个……
- * 全部加起来 = **r²**（和 `focusOf` 同一个数，但这里按"排"数，能封顶）。
+ * ⚠️ 2026-11-29 09:40 实测推翻了一个直觉。先把几何锁死：
  *
- * 阵型宽度 `FIT_W` 是"一次交火正面能摆几个"：`dy = 1` 那一排最多 `FIT_W` 个，
- * 往后每退一排少两个（两翼被卡在侧面上）。所以射程 1 → 3 位、射程 3 → 4 位，
- * **再远也不会超过 5 位**——这正是截图里那套算法的意思。
+ *   · 目标站在第 `d` 排，我的人站第 `d+1`、`d+2` … 排（**人只能在它身后**），
+ *     离它的距离 = `row + |dx|`；
+ *   · 我方**每排最多 `FIT_W = 5` 个**（`dx = −2 … +2`）。
+ *
+ * 网格上数出来（人按"从近到远、每排补满"填）：
+ *
+ *   6 个人：射程 1 → 1 个位置；射程 2 → 3；射程 3 → 5；射程 4 及以上 → 6（人用完了）
+ *   12 个人：射程 2 → 4；射程 3 → 8；射程 4 → 11；射程 5 → 12
+ *
+ * **结论：`d` 完全不影响这个数**（表里每一行 `d1…dN` 全一样）。原因很简单——
+ * 目标每退一排，我这边就有一整排人彻底够不着它，但**我也可以整队往前走一排**；
+ * 在"我方人够多、可以自由站位"这个前提下，它站第几排和挨几个人打无关。
+ * 第一版和"修正后"的第二版都在这里算错：那两版让 `d` 影响结果，等于凭空发明了一个规则。
+ *
+ * 所以真正生效的只有两件事：**射程决定"够得着的位置数"**，**人数决定"最多几个人"**。
+ * 两者取小，就是目标脸上平均挨几个人。
+ *
+ * ⚠️ 这条也说明："越近挨得越多"在**站位自由**时**不成立**——
+ * 它成立于另一种情形：**我方站死、只能往一个方向补位**（比如守城时队伍被挤在城墙后）。
+ * 那是一个**地形/阵型约束**下的结论，等身价稳定之后再单独做，别混进单兵身价里。
  */
-function frontSlots(range: number): number {
-  let n = 0;
-  for (let dy = 1; dy <= range; dy++) {
-    const row = Math.min(FIT_W, 2 * (range - dy) + 1);
-    if (row <= 0) break;
-    n += row;
-  }
-  return Math.max(1, Math.min(range * range, n));
+function incomingAvg(range: number, n: number): number {
+  /* 够得着的位置数：第 k 圈横着能摆 min(FIT_W, 2(r−k)+1) 个 */
+  let slots = 0;
+  for (let k = 1; k <= range; k++) slots += Math.min(FIT_W, 2 * (range - k) + 1);
+  return Math.max(1, Math.min(n, slots, range * range));
 }
 
 /**
@@ -325,21 +338,29 @@ function standRounds(s: GameState, mine: string, foe: string): number {
 }
 
 /**
- * **相对战力**（B1）：一次交火里，我是一个兵位还是五个兵位。
+ * **相对战力**（B1 第二版）：把这一步兵摆进半平面，看它一次交火能换掉对面多少。
  *
- * 公式（顺序就是计算顺序）：
+ * 顺序就是计算顺序（每一项都能回到引擎的一条规则）：
  *
- *   dmg    = 我一回合打它的伤害（含连发/护甲/破甲/溅射）
- *   slots  = 我能站到几个"够得着它"的位置（`frontSlots`，射程决定，封顶 5）
- *   slotsF = 它能站到几个"够得着我"的位置（对称算）
- *   shield = 我的血 ÷ 它一回合打我的伤害（含连发）—— 一个"它打我一轮"的份额
- *   stand  = 我射程更远时白打的轮数（射程差 ÷ 它的移动力）；它更远时为 0（那是 **我吃亏**，
- *            已经通过 shield 变小体现，不在这里重复扣一次）
+ *   ① 我打它一轮多少伤害           `dmg`   = 单发（带护甲/破甲）× 连发
+ *   ② 它打我一轮多少伤害           `foeDmg`= 同一套，反过来
+ *   ③ **它挨几个人打**             `mine`  = `incomingAvg(我的射程, FIT_N)`
+ *   ④ **我挨几个人打**             `theirs`= `incomingAvg(它的射程, FIT_N)`
+ *   ⑤ 一轮下来换掉的血量份额       `share` = `dmg × mine ÷ 它的血`
+ *   ⑥ 我能扛几轮                   `life`  = 我的血 ÷ (`foeDmg × theirs`)
+ *   ⑦ 白打轮数                     `stand` = 射程差 ÷ 它（被压制方）的移动力
  *
- *   power  = (dmg ÷ 它的血) × slots × (shield + W_STAND × stand) ÷ slotsF
+ *   power = share × (life + W_STAND × stand)
  *
- * 最后除以 `slotsF`：它能同时打我的位置越多，我这份身价越不值——但**封底 1**，
- * 免得一个没武器的参照兵（slotsF 可能算成 1）把分母搞乱。
+ * **为什么"位置数"从"我能站几位"改成"它挨几个人打"**：
+ *
+ * 第一版数的是"我射程远，所以我能站很多位"，那是在给自己记功劳，而且没有人数上限——
+ * 射程 7 就敢算 29 个位置，等于说"7 代火箭炮一个人顶 29 个"。
+ * 第二版问的是"**它**在我这半边挨几个人打"，同时受三重限制：
+ * **我方几个人**（`FIT_N`）、**每排 5 个**、**它离我多近**。这三个才是战场上的真事。
+ *
+ * 而且这是**一次交火**的口径：它挨打的人数 ÷ 我挨打的人数，才是"谁更划算"。
+ * 所以 `theirs` 进 `life` 的分母——被更多位置同时打，就等于血更薄。
  */
 function combatPower(s: GameState, type: string, ref: string): number {
   const dmg = perTurnDamage(s, type, ref);
@@ -347,11 +368,16 @@ function combatPower(s: GameState, type: string, ref: string): number {
   const foeHp = Math.max(1, utype(s, ref).maxHp ?? 1);
   const myHp = Math.max(1, utype(s, type).maxHp ?? 1);
   const foeDmg = perTurnDamage(s, ref, type);
-  const shield = foeDmg <= 0 ? 99 : myHp / foeDmg;
-  const slotMine = frontSlots(utype(s, type).range ?? 1);
-  const slotFoe = Math.max(1, frontSlots(utype(s, ref).range ?? 1));
+
+  const mine = incomingAvg(utype(s, type).range ?? 1, FIT_N);
+  const theirs = incomingAvg(utype(s, ref).range ?? 1, FIT_N);
+
+  /* 一轮：它能打出 `dmg × mine` 点伤害，摊到它一兵的血上 = 这轮换掉的血量份额 */
+  const share = (dmg * mine) / foeHp;
+  /* 我能扛几轮：它的伤害也要摊上"它能站几个位置打到我" */
+  const life = foeDmg <= 0 ? 99 : myHp / (foeDmg * theirs);
   const stand = standRounds(s, type, ref);
-  return (dmg / foeHp) * slotMine * (shield + W_STAND * stand) / slotFoe;
+  return share * (life + W_STAND * stand);
 }
 
 /**
