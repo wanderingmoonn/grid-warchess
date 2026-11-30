@@ -43,9 +43,10 @@ import { actLabel, isBossStage } from './core/roguelike/stages.ts';
 import { openCardChoice, openRestPanel, openRunPanel, openSettlePanel } from './ui/roguelike/run-screen.ts';
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
+import { sellGearAt } from './core/roguelike/roster.ts';
 import { placeChests, placeGuards } from './core/roguelike/loot-spots.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
-import { maxHpWithGear, registerGearVariant, starterKit } from './core/roguelike/items.ts';
+import { itemById, maxHpWithGear, registerGearVariant, starterKit } from './core/roguelike/items.ts';
 import { cardLevel, cardsToNext, drawCards, rngFrom } from './core/roguelike/cards.ts';
 import { TACTICS, TACTIC_RATE, applyTacticNow } from './core/roguelike/tactics.ts';
 import {
@@ -7303,6 +7304,20 @@ function showRunPanel(): void {
     onAbandon: () => {
       localStorage.removeItem(RUN_KEY);
       rogue = null;
+      showRunPanel();
+    },
+    /*
+     * 卖掉一件装备换钱（2026-11-30）。
+     *
+     * 这是 3 格第一次真正可动：以前装备只能"系统发、自动留最好的"，
+     * 玩家看着三格却什么都做不了。先给"卖"，"换给别人"等仓库落地。
+     */
+    onSellGear: (idx, slot) => {
+      if (!rogue) return;
+      const sold = sellGearAt(rogue.run, idx, slot);
+      if (!sold) return;
+      toast(`卖掉【${itemById(sold.item)?.name ?? sold.item}】，+${sold.gold} 金`);
+      rogueSave();
       showRunPanel();
     },
     onClose: () => {},

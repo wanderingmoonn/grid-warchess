@@ -36,7 +36,7 @@ import {
   gearTags,
   stripGear,
 } from '../src/core/roguelike/items.ts';
-import { healRoster } from '../src/core/roguelike/roster.ts';
+import { healRoster, sellGearAt } from '../src/core/roguelike/roster.ts';
 import { evacReadiness, observe } from '../src/core/roguelike/runner.ts';
 import { placeChests, placeGuards } from '../src/core/roguelike/loot-spots.ts';
 
@@ -21325,5 +21325,17 @@ test('撤离按钮：没有城的关卡（守城战）按清场放行', () => {
   assert.equal(r.ok, true, '清场之后可以撤');
 });
 
+
+test('整备：卖掉某格装备换钱，空格卖不动', () => {
+  const run = { roster: [{ type: 'militia', hp: 20, cardLv: 0, gear: ['mail', null, null] }], gold: 10 };
+  const sold = sellGearAt(run, 0, 0);
+  assert.ok(sold, '锁甲能卖');
+  assert.equal(sold!.item, 'mail');
+  assert.equal(sold!.gold, itemPrice('mail'), '按 ITEM_PRICE 给钱');
+  assert.equal(run.gold, 10 + itemPrice('mail'), '钱真的进了');
+  assert.equal(run.roster[0]!.gear![0], null, '格子清空');
+  assert.equal(sellGearAt(run, 0, 0), null, '空格卖不动');
+  assert.equal(sellGearAt(run, 9, 0), null, '没有这个兵');
+});
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

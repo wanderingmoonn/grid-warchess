@@ -7,6 +7,7 @@
 
 import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
+import { itemById, itemPrice } from '../../core/roguelike/items.ts';
 import { RELICS, relicNames } from '../../core/roguelike/relics.ts';
 import { uiIcon } from '../icons.ts';
 /** 各面板各写一份，和别的 UI 文件保持一致（没有共享的 util） */
@@ -39,6 +40,8 @@ export interface RunPanelOptions {
   onClose: () => void;
   /** 有存档时才有 */
   onAbandon?: () => void;
+  /** 卖掉某个兵第 slot 格的装备（面板关掉后由调用方刷新） */
+  onSellGear?: (idx: number, slot: number) => void;
 }
 
 export function openRunPanel(opts: RunPanelOptions): void {
@@ -66,12 +69,31 @@ export function openRunPanel(opts: RunPanelOptions): void {
         </div>
         ${
           run.roster.length > 0
-            ? `<div class="field-hint">带进这一关的兵：${run.roster
-                .map((u) => `${esc(u.type)}(${u.hp})`)
-                .join('、')}</div>`
+            ? `<div class="rogue-roster">${run.roster
+                .map((u, i) => {
+                  const gear = u.gear ?? [];
+                  const slots = Array.from({ length: 3 }, (_, s) => {
+                    const id = gear[s];
+                    const def = id ? itemById(id) : undefined;
+                    if (!id || !def) {
+                      return '<span class="rogue-slot is-empty" title="空格：留给战利品"></span>';
+                    }
+                    const bits = [
+                      def.atk ? `攻+${def.atk}` : '',
+                      def.armor ? `甲+${def.armor}` : '',
+                      def.maxHp ? `血+${def.maxHp}` : '',
+                      def.range ? `射+${def.range}` : '',
+                      def.vision ? `视+${def.vision}` : '',
+                    ].filter(Boolean).join(' ');
+                    return `<button class="rogue-slot" data-act="sell-gear" data-idx="${i}" data-slot="${s}" title="${esc(def.name)}（${bits}）· 点一下卖掉 ${itemPrice(id)} 金">${esc(def.name)}</button>`;
+                  }).join('');
+                  return `<div class="rogue-unit"><span class="rogue-unit-name">${esc(u.type)} <b>${u.hp}</b></span><span class="rogue-slots">${slots}</span></div>`;
+                })
+                .join('')}</div>
+                <div class="field-hint">点格子里的装备可以卖掉换钱。空格留给战利品。</div>`
             : '<div class="field-hint">还没有兵——第一关的兵要在战前征募（切片阶段由关卡自带开局兵）。</div>'
         }
-        <div class="field-hint">敌人清空后还有 <b>2 手</b>把兵带进城：只有城内的单位能进下一关。</div>
+        <div class="field-hint">回到自己的城市后按左上角的「撤离」，<b>只有城里的兵能</b>进下一关。</div>
       </div>
       <div class="modal-foot">
         ${
@@ -98,6 +120,16 @@ export function openRunPanel(opts: RunPanelOptions): void {
     }
     if (act === 'relics') {
       openRelicPanel(opts.run);
+      return;
+    }
+    if (act === 'sell-gear') {
+      const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-act="sell-gear"]');
+      const idx = Number(el?.dataset.idx);
+      const slot = Number(el?.dataset.slot);
+      if (Number.isInteger(idx) && Number.isInteger(slot)) {
+        mask.remove();
+        opts.onSellGear?.(idx, slot);
+      }
       return;
     }
     if (act === 'start') {

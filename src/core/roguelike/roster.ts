@@ -7,7 +7,7 @@
  */
 
 import type { RosterUnit } from './run-state.ts';
-import { healCost } from './items.ts';
+import { healCost, itemPrice } from './items.ts';
 
 /** 城市容量 = 边长² */
 export function cityCapacity(citySize: number): number {
@@ -109,4 +109,30 @@ export function healRoster(
     }
   }
   return { paid, healed, spared, roster: out };
+}
+
+/**
+ * 整备：把某个兵身上第 `slot` 格的装备卖掉（2026-11-30）。
+ *
+ * 为什么先做"卖"而不是"换"：现在没有共享仓库，物品只能在"兵身上"和"钱"之间流转。
+ * 能卖，3 格才第一次变成玩家能动的东西；"换给谁"要等仓库落地，否则卸下来没处放。
+ *
+ * 返回卖掉的物品 id 与进账；位置不合法（没这个人 / 这格是空的）返回 null。
+ */
+export function sellGearAt(
+  run: { roster: RosterUnit[]; gold: number },
+  idx: number,
+  slot: number,
+): { item: string; gold: number } | null {
+  const unit = run.roster[idx];
+  if (!unit) return null;
+  const gear = unit.gear ?? [];
+  const id = gear[slot];
+  if (!id) return null;
+  const price = itemPrice(id);
+  // 就地改：run 是这一局的活对象，调用方负责存档
+  gear[slot] = null;
+  unit.gear = gear;
+  run.gold += price;
+  return { item: id, gold: price };
 }
