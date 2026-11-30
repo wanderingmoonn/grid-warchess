@@ -23,11 +23,11 @@ export function roomView(full, seat, publicSeed, view) {
     if (lit || city.owner === seat) {
       cities.push(city);
     } else if (!view.terrainHidden) {
-      cities.push({ id: city.id, x: city.x, y: city.y, board: city.board, size: city.size,
+      cities.push({ kind: 'city', id: city.id, x: city.x, y: city.y, board: city.board, size: city.size,
         owner: city.owner, era: city.era, ruined: city.ruined, hp: 0, maxHp: 1, armor: 0, statsKnown: false });
     } else {
       const known = view.rememberedCities.get(city.id);
-      if (known) cities.push({ id: city.id, x: city.x, y: city.y, board: city.board, size: city.size,
+      if (known) cities.push({ kind: 'city', id: city.id, x: city.x, y: city.y, board: city.board, size: city.size,
         owner: known.owner, era: known.era, ruined: known.ruined, hp: 0, maxHp: 1, armor: 0, statsKnown: false });
     }
   }

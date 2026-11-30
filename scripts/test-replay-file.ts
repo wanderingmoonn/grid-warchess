@@ -10,10 +10,11 @@
  * 用法：`npm run test:replay`
  */
 import assert from 'node:assert/strict';
-import { applyAction } from '../src/core/rules.ts';
+import { applyAction, idx } from '../src/core/rules.ts';
 import { buildMatchReport } from '../src/core/report.ts';
 import { buildReplay, buildReplayFromText, parseReplayFile } from '../src/core/replay-file.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
+import { encodeGameState } from '../src/core/state-file.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiNextAction } from '../src/core/ai.ts';
 import type { Action, GameState } from '../src/core/types.ts';
 
@@ -136,6 +137,33 @@ test('完整走回来：步数一致、终局一致、兵力一致', () => {
   assert.equal(s.finalState.turn, played.state.turn, '回合数要一致');
   assert.equal(s.finalState.units.length, played.state.units.length, '终局兵力要一致');
   assert.equal(s.finalMatches, true);
+});
+
+test('旧城表和新棋子快照都能按原城址 ID 回放攻城', () => {
+  const initial = createMatch({ ...DEFAULT_CONFIG, size: 12, draftMode: false }, 4321);
+  initial.fog = false;
+  const city = initial.cities.find((c) => c.owner !== initial.current)!;
+  city.hp = 1;
+  const attacker = initial.units.find((u) => u.owner === initial.current)!;
+  attacker.type = 'militia';
+  attacker.x = city.x > 0 ? city.x - 1 : city.x + city.size;
+  attacker.y = city.y;
+  initial.tiles[idx(initial, attacker.x, attacker.y)] = { terrain: 'plain', cityId: null };
+  initial.units = [attacker];
+
+  const legacy = { ...initial, cities: initial.cities.map(({ kind: _kind, ...rest }) => rest) };
+  for (const [start, attack] of [
+    [legacy, { type: 'SIEGE', unitId: attacker.id, cityId: city.id }],
+    [encodeGameState(initial), { type: 'ATTACK', unitId: attacker.id, targetId: city.id }],
+  ] as const) {
+    const replay = buildReplayFromText(JSON.stringify({
+      seed: initial.seed, config: initial.config, initial: start, actions: [attack],
+    }));
+    assert.ok(replay.ok, replay.ok ? '' : replay.reason);
+    assert.equal(replay.session.applied, 1, replay.session.stopReason ?? undefined);
+    assert.equal(replay.session.stateAt(0).cities.find((c) => c.id === city.id)?.kind, 'city');
+    assert.equal(replay.session.finalState.cities.find((c) => c.id === city.id)?.ruined, true);
+  }
 });
 
 test('逐帧能对上：第 i 帧 == 手动走 i 步', () => {

@@ -1,4 +1,4 @@
-import { combatTargetOf } from '../src/core/query.ts';
+import { combatTargetOf, isCityUnit } from '../src/core/query.ts';
 import { migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { isAiSide, aiLevelOf, engineForAi, DEFAULT_BUDGET, aiStepCap } from '../src/core/ai-meta.ts';
@@ -8,6 +8,7 @@ import { ORDER_IDLE, ORDER_UPGRADE } from '../src/core/config.ts';
 import { draftInProgress, aiDraftBan, aiDraftPick, draftView } from '../src/core/draft.ts';
 import { applyAction, cityTiles, footprintOf, ordersOf, orderSitesOf, visibleTilesOn } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { seatsOf } from '../src/core/types.ts';
 import { trimChatBody } from '../src/net/chat.ts';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
@@ -54,9 +55,18 @@ function fromDisk(code) {
   const room = readRow(TABLE, code);
   if (!room) fail(404, '房间不存在');
   if (room.protocol !== 2) fail(410, '这个房间使用旧版权限协议，请重新建房');
-  migrateBridges(room.state);
-  if (room.undo) migrateBridges(room.undo);
+  const state = decodeGameState(room.state);
+  if (!state) fail(422, '房间棋局无法读取');
+  room.state = migrateBridges(state);
+  const undo = decodeGameState(room.undo);
+  room.undo = undo ? migrateBridges(undo) : undefined;
   return room;
+}
+
+function writeRoom(room) {
+  writeRow(TABLE, {
+    ...room, state: encodeGameState(room.state), undo: room.undo ? encodeGameState(room.undo) : undefined,
+  });
 }
 
 function info(room) {
@@ -89,14 +99,13 @@ function initialState(body) {
     }, randomInt(0x7fffffff));
     return { ...state, fog: body.fog !== false };
   }
-  const state = body.state;
-  if (body.mode !== 'current' || !object(state) || state.version !== 4 || !object(state.config) ||
+  const state = decodeGameState(body.state);
+  if (body.mode !== 'current' || !state || !object(state.config) ||
       state.config.godMode || state.config.holdWinner || !Array.isArray(state.config.expansionIds) ||
       !Number.isInteger(state.w) || !Number.isInteger(state.h) ||
       state.w < 1 || state.h < 1 || state.w > 64 || state.h > 64 ||
       !Array.isArray(state.tiles) || state.tiles.length !== state.w * state.h ||
-      !Array.isArray(state.units) || state.units.length > state.w * state.h * 4 ||
-      !Array.isArray(state.cities) || !Array.isArray(state.log) ||
+      state.units.length > state.w * state.h * 4 || !Array.isArray(state.log) ||
       !Number.isSafeInteger(state.turn) || state.turn < 1 || !object(state.unitTypes) ||
       !object(state.players) || !object(state.memory) ||
       !seatsOf(state).includes(state.current) ||
@@ -120,7 +129,7 @@ function newRoom(body) {
     credentials: { [seat]: credential }, state, updated_at: new Date().toISOString(),
   };
   const data = snapshot(room, seat);
-  writeRow(TABLE, room);
+  writeRoom(room);
   return { seat, snapshot: data };
 }
 
@@ -133,7 +142,7 @@ function claim(room, body) {
   room.credentials[id] = claimToken(body.token);
   room.updated_at = new Date().toISOString();
   const data = snapshot(room, id);
-  writeRow(TABLE, room);
+  writeRoom(room);
   return { result: 'ok', snapshot: data };
 }
 
@@ -168,7 +177,7 @@ function commit(room, seat, state, undo) {
   room.revision += 1;
   room.updated_at = new Date().toISOString();
   const data = snapshot(room, seat);
-  writeRow(TABLE, room);
+  writeRoom(room);
   return data;
 }
 
@@ -194,7 +203,7 @@ function applyRoomAction(room, seat, raw) {
     const view = playerView(state, seat, false, true);
     const target = combatTargetOf(state, action);
     if (!target) fail(422, '当前无法选择这个目标');
-    if ('size' in target) {
+    if (isCityUnit(target)) {
       const id = boardIdOf(target);
       const visible = new Set(view.visibleByBoard[id] ?? []);
       const { w } = boardOf(state, id);

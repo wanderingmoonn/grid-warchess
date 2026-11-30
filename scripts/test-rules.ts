@@ -396,6 +396,8 @@ import { canSeeTile } from '../src/core/rules.ts';
 import { SKILL_TARGET_CELLS } from '../src/core/skill-hooks.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
+import { levelById } from '../src/core/level.ts';
+import { runLevelEvents } from '../src/core/rules.ts';
 import { BUILD_VERSION } from '../src/core/build-info.ts';
 import {
   SNAPSHOT_VERSION,
@@ -1604,6 +1606,92 @@ test('同一座城按棋盘目标 ID 攻击与旧 SIEGE 行为相同', () => {
   assert.ok(attack.ok, attack.ok ? '' : attack.reason);
   assert.deepEqual(attack, siege);
   assert.ok(cityById(attack.state, city.id).hp < city.hp);
+});
+
+test('固定单位存档：旧城表与新版棋子列表保留城址和废墟', () => {
+  const { s, city } = siegeScene();
+  city.ruined = true;
+  city.hp = 0;
+  city.capturedTurn = 5;
+  const soldier = place2(s, 'A', 'militia', city.x + city.size, city.y);
+  const current = exportMatch(s);
+  const file = JSON.parse(current);
+  assert.equal(file.state.units, undefined);
+  assert.equal(file.state.cities, undefined);
+  assert.equal(file.state.pieces.filter((p) => p.id === city.id).length, 1);
+  assert.equal(file.state.pieces.find((p) => p.id === city.id).kind, 'city');
+  const old = { ...s, cities: s.cities.map(({ kind, ...legacy }) => legacy) };
+  for (const text of [current, JSON.stringify({ kind: 'warchess-match', version: 1, state: old })]) {
+    const loaded = importMatch(text);
+    assert.ok(loaded);
+    assert.deepEqual(cityById(loaded, city.id), city);
+    assert.equal(loaded.units.length, 1);
+    assert.equal(loaded.units[0].id, soldier.id);
+    for (const { x, y } of cityTiles(city)) assert.equal(loaded.tiles[idx(loaded, x, y)].cityId, city.id);
+    assert.deepEqual(recruitSpawnCells(loaded, city.id, undefined, 'militia'), []);
+  }
+});
+
+test('区域伤害：旧关卡按地球占地判定，只有指定时才伤城墙', () => {
+  const { s, city } = siegeScene();
+  const large = place2(s, 'B', 'militia', city.x + city.size - 1, city.y - 1);
+  large.custom = { footprint: 2 };
+  const moon = { ...large, id: 'moon-soldier', x: large.x, y: city.y, board: 'moon' };
+  s.units.push(moon);
+  const zone = { x0: large.x, y0: city.y, x1: large.x, y1: city.y };
+  const damage = { kind: 'damage', zone, amount: 3, ignoreArmor: true };
+  const withEvent = (...effects) => {
+    const current = structuredClone(s);
+    current.config.level = {
+      id: 'test-earth-damage',
+      events: [{ id: 'hit', when: { kind: 'turn', at: 1 }, do: effects }],
+    };
+    runLevelEvents(s, current);
+    return current;
+  };
+  const old = withEvent(damage);
+  assert.equal(old.units.find((u) => u.id === large.id).hp, large.hp - 3);
+  assert.equal(old.units.find((u) => u.id === moon.id).hp, moon.hp);
+  assert.equal(cityById(old, city.id).hp, city.hp);
+
+  const armor = city.armor = 4;
+  const armored = withEvent({ ...damage, targets: 'both', times: 2, amount: 7, ignoreArmor: false });
+  assert.equal(cityById(armored, city.id).hp, city.hp - 2 * (7 - armor));
+  const unaffected = withEvent({ ...damage, targets: 'cities', owner: 'A', amount: 9999 });
+  assert.equal(cityById(unaffected, city.id).hp, city.hp);
+
+  const breached = withEvent({ ...damage, targets: 'cities', amount: 9999, times: 2 });
+  const ruin = cityById(breached, city.id);
+  assert.equal(ruin.ruined, true);
+  assert.equal(ruin.hp, 0);
+  assert.equal(breached.tiles[idx(breached, large.x, city.y)].cityId, city.id);
+  const garrison = breached.units.find((u) => u.id === large.id);
+  assert.equal(garrison.hp, large.hp);
+  assert.equal(distBetweenUnits(breached, garrison, ruin) > 0, true);
+  assert.deepEqual(breached.units.find((u) => u.id === moon.id), moon);
+  assert.equal(breached.log.filter((e) => e.text.includes('城墙损失')).length, 1);
+});
+
+test('开局城防扩展保留区域伤害和废墟状态', () => {
+  const level = levelById('level:probe-flat')!;
+  const zone = { x0: 9, y0: 2, x1: 9, y1: 2 };
+  for (const expansionIds of [['fortress'], ['city-works'], ['fortress', 'city-works']]) {
+    const afterImpact = (amount) => {
+      const events = [{
+        id: 'opening-hit',
+        when: { kind: 'turn', at: 1 },
+        do: [{ kind: 'damage', zone, amount, targets: 'cities', ignoreArmor: true }],
+      }];
+      return createMatch({ ...DEFAULT_CONFIG, expansionIds, level: { ...level, events } }, 34)
+        .cities.find((city) => city.owner === 'B');
+    };
+    const hit = afterImpact(6);
+    assert.equal(hit.hp, hit.maxHp - 6, expansionIds.join(', '));
+    const ruin = afterImpact(9999);
+    assert.equal(ruin.ruined, true);
+    assert.equal(ruin.hp, 0);
+    assert.equal(ruin.maxHp, hit.maxHp);
+  }
 });
 
 test('入驻废墟按大型部队的实际占地结算重建费用和归属', () => {
@@ -20241,6 +20329,11 @@ test('地图来源：对局存档能读成一张地图，且和「导出地图�
   const ownB = s.cities.filter((c) => c.owner === 'B').length;
   assert.equal(r.map!.citiesA.length, ownA, '红方城位要照搬');
   assert.equal(r.map!.citiesB.length, ownB, '蓝方城位要照搬');
+  const fromNew = mapFromFileText(exportMatch(s), '红树林');
+  assert.equal(fromNew.ok, true, fromNew.errors.join('；'));
+  assert.equal(fromNew.source, 'save');
+  assert.equal(mapToText(fromNew.map!), mapToText(r.map!));
+  assert.equal(fromNew.note, r.note);
 
   // 往返：导出的文本再读回来还是同一张
   const back = mapFromFileText(mapToText(r.map!), '红树林');

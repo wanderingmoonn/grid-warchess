@@ -23,7 +23,7 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, City, CombatTarget, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
 
 /** 四邻方向。规则层到处都要用，放这里省得扩展自己再抄一份 */
@@ -200,7 +200,7 @@ export interface AbilityApi {
    */
   convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string): void;
   /** 算一下这个单位打那个单位能造成多少伤害 */
-  computeDamage(s: GameState, attacker: Unit, defender: CombatTarget, isCounter?: boolean): number;
+  computeDamage(s: GameState, attacker: Unit, defender: BoardUnit, isCounter?: boolean): number;
   /** 算一下这个单位现在的溅射半径 */
   splashRadiusOf(s: GameState, u: Unit): number;
   attacksPerTurn(s: GameState, u: Unit): number;

@@ -49,7 +49,7 @@ const DO_KIND_NAME: Record<string, string> = {
   gold: '给某一家金币',
   win: '直接判某一家胜利',
   branch: '如果…就…（分支）',
-  damage: '对区域内的单位造成伤害',
+  damage: '区域伤害',
 };
 const WHEN_KIND_NAME: Record<string, string> = {
   turn: '第 N 次行动',
@@ -571,7 +571,13 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (act.kind === 'damage') {
       return `${kindSel}<span class="level-when-arg">
         <button class="btn btn-sm" data-pick-do-zone="${key}">${esc(zoneText(act.zone))}</button>
-        内每个单位扣
+        内的
+        <select class="level-mini-select" data-dmg-targets="${key}" aria-label="伤害目标">
+          <option value="units" ${!act.targets || act.targets === 'units' ? 'selected' : ''}>单位</option>
+          <option value="cities" ${act.targets === 'cities' ? 'selected' : ''}>城墙</option>
+          <option value="both" ${act.targets === 'both' ? 'selected' : ''}>单位和城墙</option>
+        </select>
+        每个受到
         <input type="number" min="1" max="9999" class="level-mini-num" data-dmg-amount="${key}" value="${act.amount}">
         点 ×
         <input type="number" min="1" max="20" class="level-mini-num" data-dmg-times="${key}" value="${act.times ?? 1}">
@@ -803,7 +809,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       // 动作分支的选区只认 key，`pick.ev` 在那一支里是 -1
       if (pick.slot === 'do') {
         const act = pick.actKey ? doNode(pick.actKey) : undefined;
-        return act && (act.kind === 'terrain' || act.kind === 'reveal') ? act.zone : null;
+        return act && 'zone' in act ? act.zone : null;
       }
       const ev = events[pick.ev];
       if (!ev) return null;
@@ -897,6 +903,9 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         if (act.kind === 'reveal' && outOfBounds(act.zone)) {
           out.push(`${at}：点亮区域整块在地图外，点了也没有效果`);
         }
+        if (act.kind === 'damage' && outOfBounds(act.zone)) {
+          out.push(`${at}：伤害区域整块在地图外`);
+        }
         if (act.kind === 'spawn') {
           if (act.units.length === 0) out.push(`${at}：刷兵没有落点（至少在地图上点一个位置）`);
           for (const u of act.units) {
@@ -971,7 +980,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (!pick || pick.kind !== 'zone') return;
       if (pick.slot === 'do') {
         const act = pick.actKey ? doNode(pick.actKey) : undefined;
-        if (act && (act.kind === 'terrain' || act.kind === 'reveal')) act.zone = zone;
+        if (act && 'zone' in act) act.zone = zone;
       } else {
         const ev0 = events[pick.ev];
         const node = ev0 ? whenAt(ev0.when, pick.path ?? '') : null;
@@ -1149,6 +1158,15 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (act && act.kind === 'damage') {
         if ((el as HTMLInputElement).checked) act.ignoreArmor = true;
         else delete act.ignoreArmor;
+      }
+      return;
+    }
+    const dmgTargets = el.getAttribute('data-dmg-targets');
+    if (dmgTargets !== null) {
+      const act = doNode(dmgTargets);
+      if (act && act.kind === 'damage') {
+        if (val === 'cities' || val === 'both') act.targets = val;
+        else delete act.targets;
       }
       return;
     }

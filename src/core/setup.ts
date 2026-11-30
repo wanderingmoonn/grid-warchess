@@ -7,7 +7,8 @@ import { migrateBridges, surfaceTerrain } from './bridges.ts';
  * 同一个 (config, seed) 永远得到完全一样的一局，回放和联机才有意义。
  */
 
-import { CITY, CONFIG, UNIT_TYPES, eraDef, isPseudoUnit, passable } from './config.ts';
+import { CITY, CONFIG, UNIT_TYPES, isPseudoUnit, passable } from './config.ts';
+import { placeCityUnit } from './city.ts';
 import {
   EXPANSIONS,
   activeExpansions,
@@ -558,26 +559,14 @@ export function createMatch(
       1,
       Math.min(eraCeilingFor(expansionIds), level?.seats?.cityEra?.[owner] ?? startEra),
     );
-    const info = eraDef(cityEra);
-    cities.push({
+    cities.push(placeCityUnit(tiles, w, {
       id,
       x: left,
       y: top,
       size: citySize,
       owner,
       era: cityEra,
-      hp: info.cityMaxHp,
-      maxHp: info.cityMaxHp,
-      armor: info.cityArmor,
-    });
-    for (let dy = 0; dy < citySize; dy++) {
-      for (let dx = 0; dx < citySize; dx++) {
-        const tile = tiles[(top + dy) * w + (left + dx)];
-        if (!tile) continue;
-        tile.terrain = 'city';
-        tile.cityId = id;
-      }
-    }
+    }));
   };
 
   /** 这一局实际坐人的席位，按行动顺序（= 前面算 aiSeatList 用的那份） */

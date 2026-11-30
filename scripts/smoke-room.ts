@@ -1,12 +1,13 @@
 /** Runs against a loopback HTTP server with a fresh data directory. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { reachableTiles } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import type { StoredGameState } from '../src/core/state-file.ts';
 import type { RoomInfo, RoomSnapshot } from '../src/net/room.ts';
 
 const parent = realpathSync(tmpdir());
@@ -158,6 +159,14 @@ try {
   }
   const townRoom = await post<Opened>('/rooms', { mode: 'current', state: townMatch, token: tokenA });
   const townRoute = '/rooms/' + townRoom.snapshot.code;
+  const townFile = join(folder, 'rooms', townRoom.snapshot.code + '.json');
+  const disk = JSON.parse(readFileSync(townFile, 'utf8'));
+  assert.equal(disk.state.cities, undefined);
+  assert.equal(disk.state.pieces.find((p: { id: string }) => p.id === front.id)?.kind, 'city');
+  const legacy = { ...townMatch, cities: townMatch.cities.map(({ kind: _kind, ...rest }) => rest) };
+  writeFileSync(townFile, JSON.stringify({ ...disk, state: legacy }));
+  const resumed = await post<RoomSnapshot>(townRoute + '/snapshot', { token: tokenA });
+  assert.deepEqual(resumed.state.cities, townRoom.snapshot.state.cities);
   const knownCity = townRoom.snapshot.state.cities.find((c) => c.id === front.id);
   const unseenCity = townRoom.snapshot.state.cities.find((c) => c.id === distant.id);
   assert.equal(knownCity?.hp, 100);
@@ -170,6 +179,12 @@ try {
     token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: 'attacker', targetId: front.id, x: 7, y: 7 },
   });
   assert.ok((siegeResult.state.cities.find((c) => c.id === front.id)?.hp ?? 100) < 100);
+  assert.equal(siegeResult.canUndo, true);
+  const savedTown = JSON.parse(readFileSync(townFile, 'utf8')) as { state: StoredGameState; undo: StoredGameState };
+  assert.ok((savedTown.state.pieces.find((piece) => piece.id === front.id)?.hp ?? 100) < 100);
+  assert.equal(savedTown.undo.pieces.find((piece) => piece.id === front.id)?.hp, 100);
+  const restored = await post<RoomSnapshot>(townRoute + '/undo', { token: tokenA, revision: siegeResult.revision });
+  assert.deepEqual(restored.state.cities, resumed.state.cities);
 
   const open = await post<Opened>('/rooms', { mode: 'standard', token: tokenA, fog: false });
   const watch = await post<RoomSnapshot>(`/rooms/${open.snapshot.code}/snapshot`, {});

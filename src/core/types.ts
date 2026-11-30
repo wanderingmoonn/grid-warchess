@@ -955,8 +955,9 @@ export interface BoardPiece {
   hp: number;
 }
 
-/** 城市是能受击的固定设施，废墟继续使用原有 ID 和占地。 */
+/** 城市是能受击的固定单位，废墟继续使用原有 ID 和占地。 */
 export interface City extends BoardPiece {
+  kind: 'city';
   /** 城市方形占地边长。 */
   size: number;
   /** 联机视图省略城墙数值时使用。 */
@@ -983,8 +984,8 @@ export interface City extends BoardPiece {
   ruined?: boolean;
 }
 
-/** 可成为战斗主目标的棋盘设施或单位。 */
-export type CombatTarget = Unit | City;
+/** 棋盘上的活动单位和固定设施。 */
+export type BoardUnit = Unit | City;
 export type CombatAction = Extract<Action, { type: 'ATTACK' | 'SIEGE' }>;
 
 export interface Unit extends BoardPiece {
@@ -2606,7 +2607,9 @@ export interface GameState {
    * 旧存档是 `undefined`，等于"天上没人"。
    */
   transit?: Transit[];
+  /** 固定设施，包括仍占据原城址的废墟。 */
   cities: City[];
+  /** 参与单位回合、部署与运输的棋子。 */
   units: Unit[];
   players: Record<PlayerId, PlayerState>;
   /**

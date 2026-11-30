@@ -25,6 +25,7 @@
 import { applyAction } from './rules.ts';
 import { createMatch } from './setup.ts';
 import { UNIT_TYPES } from './config.ts';
+import { decodeGameState } from './state-file.ts';
 import type { Action, AiCallTrace, AiPlanTrace, AiSquadLog, GameState, MatchConfig, PlayerId } from './types.ts';
 
 /** 报告里要用到的那些字段。刻意宽松：老版本、缺字段都要能读进来 */
@@ -200,7 +201,9 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
    * 带 `initial` 时直接从那一步开始走，`config` 只用来显示和兜底。
    */
   if (report.initial) {
-    initial = report.initial as GameState;
+    const saved = decodeGameState(report.initial);
+    if (!saved) return { ok: false, reason: '这份复盘的开局快照缺失或格式有误。' };
+    initial = saved;
   } else {
     try {
       initial = createMatch(config, report.seed as number);

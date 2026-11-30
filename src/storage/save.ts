@@ -18,6 +18,7 @@ import { normalizeExpansionIds } from '../core/expansions.ts';
 import { normalizePlayerNames } from '../core/setup.ts';
 import { pruneLegacyDraftPool } from '../core/draft.ts';
 import { levelById } from '../core/level.ts';
+import { decodeGameState, encodeGameState } from '../core/state-file.ts';
 import type { BoardId, GameState, PlayerId } from '../core/types.ts';
 
 const KEY_MATCH = 'warchess:match:v1';
@@ -105,7 +106,7 @@ export function clearMatchCamera(): void {
 export function saveMatch(s: GameState): void {
   if (suspended) return;
   try {
-    localStorage.setItem(scopedKey, JSON.stringify(s));
+    localStorage.setItem(scopedKey, JSON.stringify(encodeGameState(s)));
     const prev = loadMeta();
     const meta: MatchMeta = {
       createdAt: prev?.createdAt ?? Date.now(),
@@ -155,8 +156,8 @@ export function loadMatch(): GameState | null {
   try {
     const raw = localStorage.getItem(scopedKey);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as GameState;
-    if (!isValidState(parsed)) return null;
+    const parsed = decodeGameState(JSON.parse(raw));
+    if (!parsed) return null;
     /*
      * 关卡改过之后：**照样续档，只提醒一句**。
      *
@@ -226,27 +227,9 @@ export function clearMatch(): void {
   }
 }
 
-function isValidState(s: unknown): s is GameState {
-  if (!s || typeof s !== 'object') return false;
-  const o = s as Partial<GameState>;
-  return (
-    // 版本必须对上，否则结构字段可能缺失，读出来会到处崩
-    o.version === 4 &&
-    typeof o.w === 'number' &&
-    typeof o.h === 'number' &&
-    Array.isArray(o.tiles) &&
-    Array.isArray(o.units) &&
-    Array.isArray(o.cities) &&
-    !!o.players &&
-    !!o.memory &&
-    !!o.config &&
-    !!o.unitTypes
-  );
-}
-
 /** 导出成一段文本，可以直接发微信给对方 */
 export function exportMatch(s: GameState): string {
-  return JSON.stringify({ kind: 'warchess-match', version: 1, state: s });
+  return JSON.stringify({ kind: 'warchess-match', version: 2, state: encodeGameState(s) });
 }
 
 /**
@@ -259,12 +242,12 @@ export function exportMatch(s: GameState): string {
  */
 export function importMatch(text: string): GameState | null {
   try {
-    const parsed = JSON.parse(text) as { kind?: string; state?: GameState };
+    const parsed = JSON.parse(text) as { kind?: string; state?: unknown };
     if (parsed.kind !== 'warchess-match' && parsed.kind !== 'snapshot') return null;
-    if (!parsed.state) return null;
-    if (!isValidState(parsed.state)) return null;
-    normalizePlayerNames(parsed.state);
-    return migrateBridges(parsed.state);
+    const state = decodeGameState(parsed.state);
+    if (!state) return null;
+    normalizePlayerNames(state);
+    return migrateBridges(state);
   } catch {
     return null;
   }

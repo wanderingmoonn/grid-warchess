@@ -14,11 +14,12 @@
  */
 
 import { bridgeAt, layUnitBridge, removeUnitBridge } from './bridges.ts';
-import { CONFIG, eraDef } from './config.ts';
+import { CONFIG } from './config.ts';
+import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
 import { canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
-import type { City, GameState, PlayerId, Terrain, Unit } from './types.ts';
+import type { GameState, PlayerId, Terrain, Unit } from './types.ts';
 
 export type SandboxResult = { ok: true; state: GameState } | { ok: false; reason: string };
 
@@ -151,29 +152,15 @@ export function placeCity(
   // 上帝模式也不许造出一座"这一局根本升不到"的城：那种城没有兵种可造，
   // 面板上时代是 6、兵表里却一件六代装备都没有——看着像 bug，其实就是。
   const lv = Math.max(1, Math.min(eraCeilingOf(s), Math.round(era)));
-  const info = eraDef(lv);
   const next = clone(s);
-  const id = nextCityId(next);
-  const city: City = {
-    id,
+  next.cities.push(placeCityUnit(next.tiles, next.w, {
+    id: nextCityId(next),
     x: left,
     y: top,
     size,
     owner,
     era: lv,
-    hp: info.cityMaxHp,
-    maxHp: info.cityMaxHp,
-    armor: info.cityArmor,
-  };
-  next.cities.push(city);
-  for (let dy = 0; dy < size; dy++) {
-    for (let dx = 0; dx < size; dx++) {
-      const tile = next.tiles[(top + dy) * next.w + (left + dx)];
-      if (!tile) continue;
-      tile.terrain = 'city';
-      tile.cityId = id;
-    }
-  }
+  }));
   return { ok: true, state: next };
 }
 

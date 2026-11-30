@@ -95,8 +95,8 @@ function buildTitleDioramaState(): GameState {
   }
   s.fog = false;
   s.cities = [
-    { id: 'cA', owner: 'A', x: 0, y: 6, size: 2, hp: 30, maxHp: 30, armor: 1, era: 1 },
-    { id: 'cB', owner: 'B', x: 6, y: 0, size: 2, hp: 80, maxHp: 80, armor: 5, era: 6 },
+    { kind: 'city', id: 'cA', owner: 'A', x: 0, y: 6, size: 2, hp: 30, maxHp: 30, armor: 1, era: 1 },
+    { kind: 'city', id: 'cB', owner: 'B', x: 6, y: 0, size: 2, hp: 80, maxHp: 80, armor: 5, era: 6 },
   ];
   const candidates = [
     { id: 'u1', type: 'militia', owner: 'A' as const, x: 2, y: 5, hp: 28, moved: false, acted: false, kills: 0 },

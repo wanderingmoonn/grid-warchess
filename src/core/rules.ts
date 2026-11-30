@@ -122,7 +122,7 @@ import type {
   ActionResult,
   Action,
   BoardId,
-  CombatTarget,
+  BoardUnit,
   City,
   Element,
   FallenRecord,
@@ -142,13 +142,14 @@ import type {
 import { seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn } from './board.ts';
 import { bridgeAt, bridgeSupportedBy, layUnitBridge, migrateBridges, surfaceTerrain } from './bridges.ts';
+import { cityTiles, placeCityUnit } from './city.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFor, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
 import { memoByState, memoTable } from './memo.ts';
-import { combatTargetOf, isActiveCity, sameTeam, skillsOf } from './query.ts';
+import { combatTargetOf, isActiveCity, isCityUnit, sameTeam, skillsOf } from './query.ts';
 export { isActiveCity, sameTeam } from './query.ts';
-export { seatsOf };
+export { cityTiles, seatsOf };
 import { SKILL_EFFECTS, registerSkillEffect, SKILL_READY_CHECKS, registerSkillTargetCells } from './skill-hooks.ts';
 import type { SkillCtx, SkillHandler } from './skill-hooks.ts';
 import {
@@ -542,20 +543,20 @@ export function drainDamageLedger(): DamageEvent[] {
   return out;
 }
 
-function recordDamage(target: CombatTarget, amount: number, source?: Unit, kind = 'attack'): void {
+function recordDamage(target: BoardUnit, amount: number, source?: Unit, kind = 'attack'): void {
   if (!damageLedger || !source || amount <= 0) return;
   damageLedger.push({
     srcId: source.id,
     srcType: source.type,
     dstId: target.id,
-    dstType: 'type' in target ? target.type : '__city__',
+    dstType: isCityUnit(target) ? '__city__' : target.type,
     amount,
     kind,
     lethal: target.hp <= 0,
   });
 }
 
-function debitHealth(target: CombatTarget, amount: number): void {
+function debitHealth(target: BoardUnit, amount: number): void {
   target.hp -= amount; // hp-exempt: 兵和城墙共用扣血入口
 }
 
@@ -1297,15 +1298,6 @@ export function cityGarrison(s: GameState, city: City): Unit[] {
 
 export function citiesOf(s: GameState, p: PlayerId): City[] {
   return s.cities.filter((c) => c.owner === p);
-}
-
-/** 城市占的全部格子坐标 */
-export function cityTiles(city: City): Array<{ x: number; y: number }> {
-  const out: Array<{ x: number; y: number }> = [];
-  for (let dy = 0; dy < city.size; dy++) {
-    for (let dx = 0; dx < city.size; dx++) out.push({ x: city.x + dx, y: city.y + dy });
-  }
-  return out;
 }
 
 /**
@@ -3326,7 +3318,7 @@ export function siegeTargets(s: GameState, unit: Unit): City[] {
 export function computeDamage(
   s: GameState,
   attacker: Unit,
-  target: CombatTarget,
+  target: BoardUnit,
   isCounter = false,
   /**
    * 装甲武器：这一发用的那件武器。
@@ -3344,8 +3336,9 @@ export function computeDamage(
   splash = false,
   hitDistance?: number,
 ): number {
-  const city = 'size' in target ? target : undefined;
-  const defender: Unit = 'size' in target ? cityHookView(target) : target;
+  const isCity = isCityUnit(target);
+  const city = isCity ? target : undefined;
+  const defender = isCity ? cityHookView(target) : target;
   const dt = city ? undefined : utype(s, defender.type);
   const at = utype(s, attacker.type);
 
@@ -3568,7 +3561,7 @@ function cityHookView(city: City): Unit {
   return { ...city, type: '__city__', moved: false, acted: false, kills: 0 };
 }
 
-function strikeDamage(s: GameState, attacker: Unit, target: CombatTarget, weapon?: WeaponProfile, hitDistance?: number, splash = false): number {
+function strikeDamage(s: GameState, attacker: Unit, target: BoardUnit, weapon?: WeaponProfile, hitDistance?: number, splash = false): number {
   const damage = computeDamage(s, attacker, target, false, weapon, splash, hitDistance);
   return weapon && utype(s, attacker.type).armorFrame && attacker.moved && !hasGyro(attacker)
     ? Math.round(damage * 0.7)
@@ -5075,33 +5068,23 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     return;
   }
   if (act.kind === 'damage') {
-    /*
-     * 区域伤害（2026-11-19）。
-     *
-     * 走的是现成的两个口子，不自己算血：
-     *   · 经过护甲 → `hurtPhysical`（甲先减，全被吃掉时它自己会写一条私有战报）；
-     *   · 无视护甲 → `hurtUnit`（它就是"已经算好的伤害"，不减甲）。
-     *
-     * 每一段都**重新筛一次**活着的兵：上一段可能已经把人打死了，
-     * 而 `s.units` 在 `killUnit` 之后已经变了。
-     */
     const z = act.zone;
     const x0 = Math.min(z.x0, z.x1);
     const x1 = Math.max(z.x0, z.x1);
     const y0 = Math.min(z.y0, z.y1);
     const y1 = Math.max(z.y0, z.y1);
+    // 选区坐标属于关卡的地球图。占地和区域相交时，每段只命中一次。
+    const inZone = (piece: BoardUnit): boolean => {
+      if (piece.hp <= 0 || boardIdOf(piece) !== EARTH || (act.owner && piece.owner !== act.owner)) return false;
+      const size = footprintOf(s, piece);
+      return piece.x <= x1 && piece.x + size > x0 && piece.y <= y1 && piece.y + size > y0;
+    };
     const rounds = act.times ?? 1;
     for (let round = 0; round < rounds; round += 1) {
-      const victims = s.units.filter(
-        (u) =>
-          u.hp > 0 &&
-          u.x >= x0 &&
-          u.x <= x1 &&
-          u.y >= y0 &&
-          u.y <= y1 &&
-          (!act.owner || u.owner === act.owner),
-      );
-      if (victims.length === 0) break;
+      const victims = act.targets === 'cities' ? [] : s.units.filter(inZone);
+      const cities = act.targets === 'cities' || act.targets === 'both'
+        ? s.cities.filter((city) => isActiveCity(city) && inZone(city)) : [];
+      if (victims.length === 0 && cities.length === 0) break;
       for (const u of victims) {
         if (u.hp <= 0) continue;
         const name = utype(s, u.type).name;
@@ -5115,6 +5098,10 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
           // 记进这一手的差量：同一批里靠 `unitDied` 触发的其他事件能看到
           ctx.died.push(u);
         }
+      }
+      for (const city of cities) {
+        const damage = act.amount - (act.ignoreArmor ? 0 : city.armor);
+        hurtCity(s, city, damage, undefined, 'event');
       }
     }
     return;
@@ -5199,28 +5186,16 @@ function addCityFor(s: GameState, owner: PlayerId, left: number, top: number): v
    * 它进来就是一座青铜城，跟两家打了半局的对手处在同一档，"后发而强"就没了。
    */
   const era = Math.max(1, Math.round(s.config.level?.seats?.cityEra?.[owner] ?? s.config.startEra));
-  const info = eraDef(era);
   const maxSeq = s.cities.reduce((m, c) => Math.max(m, Number(String(c.id).replace(/\D/g, '')) || 0), 0);
   const id = `c${maxSeq + 1}`;
-  s.cities.push({
+  s.cities.push(placeCityUnit(s.tiles, s.w, {
     id,
     x: left,
     y: top,
     size,
     owner,
     era,
-    hp: info.cityMaxHp,
-    maxHp: info.cityMaxHp,
-    armor: info.cityArmor,
-  });
-  for (let dy = 0; dy < size; dy += 1) {
-    for (let dx = 0; dx < size; dx += 1) {
-      const tile = s.tiles[(top + dy) * s.w + (left + dx)];
-      if (!tile) continue;
-      tile.terrain = 'city';
-      tile.cityId = id;
-    }
-  }
+  }));
 }
 
 /**
@@ -5495,7 +5470,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
         if (!shooter) return { ok: false, reason: '单位不存在' };
         const target = combatTargetOf(next, action);
         if (!target) return { ok: false, reason: action.type === 'SIEGE' ? '城市不存在' : '目标不存在' };
-        return 'size' in target
+        return isCityUnit(target)
           ? doSiege(next, shooter, target, action.x, action.y, action.weapon)
           : doAttack(next, shooter, target, action.x, action.y, action.weapon);
       }
@@ -6151,7 +6126,7 @@ function doAttack(
 export function destroyCity(
   s: GameState,
   city: City,
-  attackerOwner: PlayerId,
+  logSeat: PlayerId = city.owner,
   byUnit?: Unit,
 ): void {
   if (!isActiveCity(city)) return;
@@ -6203,26 +6178,26 @@ export function destroyCity(
     const parts: string[] = [];
     if (spilled > 0) parts.push(`${spilled} 个守军被逐出城外`);
     if (stuck > 0) parts.push(`${stuck} 个被围在废墟里无路可退`);
-    pushLog(s, attackerOwner, `破城，${parts.join('，')}`, true);
+    pushLog(s, logSeat, `破城，${parts.join('，')}`, true);
   }
 
-  pushLog(s, attackerOwner, `${cityName(city)} 被攻破——派兵入驻才能接管`, true);
+  pushLog(s, logSeat, `${cityName(city)} 被攻破——派兵入驻才能接管`, true);
 }
 
-function debitCityWall(s: GameState, city: City, damage: number, source: Unit, kind: string): number {
+function debitCityWall(s: GameState, city: City, damage: number, source: Unit | undefined, kind: string): number {
   if (!isActiveCity(city)) return 0;
   const dealt = Math.min(Math.max(0, city.hp), Math.max(0, Math.round(damage)));
   if (dealt <= 0) return 0;
   debitHealth(city, dealt);
   recordDamage(city, dealt, source, kind);
-  const name = unitInSightOf(s, city.owner, source) ? utype(s, source.type).name : '视野外的一击';
+  const name = source ? (unitInSightOf(s, city.owner, source) ? utype(s, source.type).name : '视野外的一击') : '区域伤害';
   pushLog(s, city.owner, `${name} 命中 ${cityName(city)}，城墙损失 ${dealt} 点耐久`);
   return dealt;
 }
 
-function hurtCity(s: GameState, city: City, damage: number, source: Unit, kind = 'skill'): number {
+function hurtCity(s: GameState, city: City, damage: number, source?: Unit, kind = 'skill'): number {
   const dealt = debitCityWall(s, city, damage, source, kind);
-  if (dealt > 0 && city.hp <= 0) destroyCity(s, city, source.owner, source);
+  if (dealt > 0 && city.hp <= 0) destroyCity(s, city, source?.owner, source);
   return dealt;
 }
 

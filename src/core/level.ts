@@ -216,7 +216,7 @@ export type LevelDo =
    */
   | { kind: 'win'; seat: PlayerId }
   /**
-   * **对区域内的每个单位造成伤害**（2026-11-19）。
+   * **对区域内的单位或城墙造成伤害**（2026-11-19）。
    *
    * 给爆炸、毒雾、落石这类"一次性打到一片"的东西用。和刷兵一样，不经过普攻流程。
    *
@@ -232,11 +232,13 @@ export type LevelDo =
       kind: 'damage';
       zone: LevelZone;
       amount: number;
+      /** 默认只打部队和普通建筑。 */
+      targets?: 'units' | 'cities' | 'both';
       /** 真＝完全无视护甲；不写＝走护甲减免 */
       ignoreArmor?: boolean;
       /** 打几段（默认 1，最多 20） */
       times?: number;
-      /** 只打这一家的兵；不写＝区域内不分敌我 */
+      /** 只打这一方的目标；不写＝区域内不分敌我 */
       owner?: PlayerId;
     };
 
@@ -3909,6 +3911,11 @@ function normalizeDo(
   if (kind === 'damage') {
     const zone = normZone(a.zone, `事件「${id}」的伤害区域`, map, errors);
     if (!zone) return undefined;
+    const targets = a.targets;
+    if (targets !== undefined && targets !== 'units' && targets !== 'cities' && targets !== 'both') {
+      errors.push(`事件「${id}」的伤害目标应为单位、城墙或两者`);
+      return undefined;
+    }
     const amount = Math.round(Number(a.amount));
     if (!Number.isFinite(amount) || amount < 1 || amount > 9999) {
       errors.push(`事件「${id}」的伤害值要在 1~9999（现在 ${String(a.amount)}）`);
@@ -3935,6 +3942,7 @@ function normalizeDo(
       kind: 'damage',
       zone,
       amount,
+      ...(targets === 'cities' || targets === 'both' ? { targets } : {}),
       ...(a.ignoreArmor === true ? { ignoreArmor: true } : {}),
       // 1 段是默认值，不写进 JSON
       ...(times !== undefined && times !== 1 ? { times } : {}),
