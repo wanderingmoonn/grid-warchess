@@ -1,6 +1,7 @@
 import type { createWorkBuddyCloud } from '@tencent-ai/workbuddy-cloud-sdk';
 
 import type { Action, GameState, PlayerId } from '../core/types.ts';
+import type { RoomChatRow } from './chat.ts';
 import { CLOUD_CONFIG } from './cloud-config.ts';
 import { createLocalCloud, useLocalApi } from './local-cloud.ts';
 
@@ -23,6 +24,11 @@ export interface RoomSnapshot extends RoomInfo {
   canUndo: boolean;
   visibleByBoard?: Record<string, number[]>;
 }
+
+export type RoomUpdate = (RoomInfo | RoomSnapshot) & {
+  messages?: RoomChatRow[];
+  watchers?: number;
+};
 
 export interface RoomSeat {
   code: string;
@@ -151,6 +157,17 @@ export async function fetchRoom(code: string, seat?: RoomSeat): Promise<RoomSnap
     if (err instanceof RoomError && err.status === 404) return null;
     throw err;
   }
+}
+
+export function fetchRoomUpdate(
+  seat: RoomSeat,
+  sinceRevision: number,
+  chatAfter?: number,
+  presenceId?: string,
+): Promise<RoomUpdate> {
+  return roomApi(seat.code, 'snapshot', {
+    token: seat.spectator ? undefined : seat.token, sinceRevision, chatAfter, presenceId,
+  });
 }
 
 export async function connectRoom(code: string, watchOnly = false, saved?: RoomSeat | null): Promise<{

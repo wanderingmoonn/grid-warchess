@@ -76,6 +76,11 @@ import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks } from '../src/ui/books.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 import { LEVELS } from '../src/core/level.ts';
+import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
+import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
+import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
+import { ROGUE_PROGRESS_KEY, loadRogueProgress } from '../src/storage/rogue.ts';
+import { seatStorageKey, type RoomInfo, type RoomUpdate } from '../src/net/room.ts';
 
 const result = await build({
   entryPoints: ['src/main.ts'],
@@ -6988,7 +6993,7 @@ check('城郭与物料：HUD 显示粮和材，建造清单写明施工回合与
 console.log('\n强制键');
 
 /** 用一份现成存档起一个新页面：这类用例需要精确摆位，不能靠随机开局 */
-function bootWith(st: unknown, search = '?loadSave=1', prep?: (w: { localStorage: Storage }) => void) {
+function bootWith(st: unknown, search = '?loadSave=1', prep?: (w: JSDOM['window']) => void) {
   const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
     url: `http://localhost/${search}`,
     pretendToBeVisual: true,
@@ -7002,6 +7007,194 @@ function bootWith(st: unknown, search = '?loadSave=1', prep?: (w: { localStorage
   w.eval(code);
   return w;
 }
+
+check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写入失败可重试', () => {
+  const first = bootWith(undefined, '?home=1&roguedebug=1', ({ localStorage }) => {
+    const run = newRun(84, { allowRestart: true });
+    run.node = SLICE_STAGES.length - 2;
+    run.gold = 200;
+    localStorage.setItem(RUN_KEY, JSON.stringify(run));
+    localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...emptyProfile(), runs: 1 }));
+  });
+  const startAndEvacuate = (w: typeof first) => {
+    w.document.querySelector<HTMLButtonElement>('[data-title="rogue"]')!.click();
+    w.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="start"]')!.click();
+    const debug = (w as unknown as {
+      __rogueTest: {
+        state(): GameState;
+        clearFoes(): number;
+        act(action: { type: 'END_TURN' }): boolean;
+        run(): { run: { gold: number } };
+      };
+    }).__rogueTest;
+    const state = debug.state();
+    const city = state.cities.find((c) => c.owner === 'A')!;
+    state.units = [{
+      id: 'evac-probe', owner: 'A', type: 'militia', x: city.x, y: city.y,
+      hp: state.unitTypes.militia!.maxHp, moved: false, acted: false, kills: 0,
+    }];
+    state.turn = 100;
+    state.lootKeys = 2;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    const evac = w.document.querySelector<HTMLButtonElement>('[data-rogue-evac]')!;
+    assert.equal(evac.classList.contains('is-off'), false, evac.title);
+    evac.click();
+    return debug;
+  };
+
+  let nextSave: string;
+  try {
+    startAndEvacuate(first);
+    const between = loadRogueProgress(first.localStorage);
+    assert.equal(between.run?.node, SLICE_STAGES.length - 1);
+    assert.equal(between.run?.keys, 2);
+    assert.equal(between.profile.gold, 0);
+    assert.equal(between.profile.keys, 0);
+    assert.equal(between.profile.clears, 0);
+    nextSave = first.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally {
+    first.close();
+  }
+
+  const last = bootWith(undefined, '?home=1&roguedebug=1', ({ localStorage }) => {
+    localStorage.setItem(ROGUE_PROGRESS_KEY, nextSave);
+  });
+  try {
+    const originalSetItem = last.Storage.prototype.setItem;
+    last.Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === ROGUE_PROGRESS_KEY) throw new Error('存储已满');
+      originalSetItem.call(this, key, value);
+    };
+    const debug = startAndEvacuate(last);
+    const finalGold = debug.run().run.gold;
+    assert.equal(last.localStorage.getItem(ROGUE_PROGRESS_KEY), nextSave, '保存失败时仓库和存档一起保留');
+    last.Storage.prototype.setItem = originalSetItem;
+    last.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="next"]')!.click();
+
+    const complete = loadRogueProgress(last.localStorage);
+    assert.equal(complete.run, null);
+    assert.equal(complete.profile.gold, Math.floor(finalGold * 0.5));
+    assert.equal(complete.profile.keys, 2);
+    assert.equal(complete.profile.clears, 1);
+    assert.equal(complete.profile.bestStage, SLICE_STAGES.length);
+
+    last.document.querySelector<HTMLButtonElement>('[data-title="rogue"]')!.click();
+    last.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="new"]')!.click();
+    const restarted = loadRogueProgress(last.localStorage);
+    assert.equal(restarted.run?.node, 0);
+    assert.equal(restarted.run?.gold, complete.profile.gold);
+    assert.equal(restarted.run?.keys, complete.profile.keys);
+    assert.equal(restarted.profile.gold, 0);
+    assert.equal(restarted.profile.keys, 0);
+    assert.equal(restarted.profile.clears, 1);
+  } finally {
+    last.close();
+  }
+});
+
+check('肉鸽：已提前入库的旧档结束时保留原仓库余额', () => {
+  const profile = { ...emptyProfile(), gold: 150, keys: 2, clears: 1, runs: 1 };
+  const w = bootWith(undefined, '?home=1', ({ localStorage }) => {
+    const run = { ...newRun(86, { allowRestart: true }), gold: 300, keys: 2, archived: true };
+    localStorage.setItem(RUN_KEY, JSON.stringify(run));
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  });
+  try {
+    w.document.querySelector<HTMLButtonElement>('[data-title="rogue"]')!.click();
+    w.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="abandon"]')!.click();
+    assert.deepEqual(loadRogueProgress(w.localStorage), { profile, run: null });
+  } finally {
+    w.close();
+  }
+});
+
+check('肉鸽：查看进度后回到普通对局，普通输赢不会结算肉鸽', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, firstSide: 'A' }, 46);
+  const run = { ...newRun(85, { allowRestart: true }), gold: 250, keys: 3 };
+  const profile = { ...emptyProfile(), runs: 1 };
+  const w = bootWith(state, '?home=1&roguedebug=1', ({ localStorage }) => {
+    localStorage.setItem(RUN_KEY, JSON.stringify(run));
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  });
+  try {
+    w.document.querySelector<HTMLButtonElement>('[data-title="rogue"]')!.click();
+    w.document.querySelector<HTMLButtonElement>('.rogue-panel [data-act="close"]')!.click();
+    const debug = (w as unknown as {
+      __rogueTest: { state(): GameState; act(action: { type: 'SURRENDER' }): boolean };
+    }).__rogueTest;
+    assert.ok(debug.act({ type: 'SURRENDER' }));
+    assert.equal(debug.state().winner, 'B');
+    assert.deepEqual(loadRogueProgress(w.localStorage), { profile, run });
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('联机：刷新与切回标签页合并同步，后台不轮询', async () => {
+  const code = 'AB23CD';
+  const state = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] }, 48);
+  state.fog = false;
+  const head: RoomInfo = {
+    code, revision: 3, turn: state.turn, current: state.current, playerCount: 2,
+    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false },
+    aiSeats: [], watchable: true,
+  };
+  const polls: { body: Record<string, unknown>; respond: (data: RoomUpdate) => void }[] = [];
+  const endpoints: string[] = [];
+  let visibility: DocumentVisibilityState = 'visible';
+  const w = bootWith(undefined, '?loadSave=1', (win) => {
+    win.localStorage.setItem('warchess:room-current', code);
+    win.sessionStorage.setItem('warchess:in-room', code);
+    win.localStorage.setItem(seatStorageKey(code), JSON.stringify({ code, seat: 'A', token: 'fixture-seat-token' }));
+    Object.defineProperty(win.document, 'visibilityState', { get: () => visibility });
+    win.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.startsWith('/api/rooms/')) endpoints.push(url);
+      if (!url.endsWith('/snapshot')) return new Response('{}', { status: 404 });
+      return new Promise((resolve) => {
+        polls.push({
+          body: JSON.parse(String(init?.body)),
+          respond: (data) => resolve(new Response(JSON.stringify({ data }))),
+        });
+      });
+    };
+  });
+  const waitFor = async (count: number) => {
+    for (let i = 0; i < 40 && polls.length < count; i++) await wait(20);
+    assert.equal(polls.length, count);
+  };
+  const visibilityChange = () => w.document.dispatchEvent(new w.Event('visibilitychange'));
+  try {
+    await waitFor(1);
+    assert.equal(polls[0]!.body.sinceRevision, -1);
+    assert.equal(polls[0]!.body.chatAfter, 0);
+    assert.equal(typeof polls[0]!.body.presenceId, 'string');
+    w.dispatchEvent(new w.Event('focus'));
+    visibilityChange();
+    assert.equal(polls.length, 1);
+    polls[0]!.respond({ ...head, state, canUndo: false, messages: [], watchers: 0 });
+    await wait(30);
+
+    visibility = 'hidden';
+    visibilityChange();
+    w.dispatchEvent(new w.Event('focus'));
+    await wait(30);
+    assert.equal(polls.length, 1);
+
+    visibility = 'visible';
+    visibilityChange();
+    w.dispatchEvent(new w.Event('focus'));
+    await waitFor(2);
+    assert.equal(polls[1]!.body.sinceRevision, head.revision);
+    assert.equal(polls[1]!.body.presenceId, undefined);
+    assert.deepEqual(endpoints, Array(2).fill(`/api/rooms/${code}/snapshot`));
+    polls[1]!.respond({ ...head, messages: [] });
+    await wait(20);
+  } finally {
+    w.close();
+  }
+});
 
 check('强制移动：Alt 点自家建筑那一格是"走上去"，不是"选中它"', () => {
   // 这是"走不上桥"的同一个问题：桥/塔都是一枚建筑棋子，画在格子上面，

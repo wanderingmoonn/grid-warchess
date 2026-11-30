@@ -9,7 +9,7 @@ import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { seatsOf } from '../src/core/types.ts';
 import { trimChatBody } from '../src/net/chat.ts';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
-import { appendChat, readChat, readRow, selectRows, writeRow } from './store.mjs';
+import { allKeys, appendChat, readChat, readRow, writeRow } from './store.mjs';
 import { roomView } from './room-view.mjs';
 
 const TABLE = 'warchess_rooms';
@@ -67,11 +67,11 @@ function info(room) {
   };
 }
 
-function snapshot(room, seat) {
+function snapshot(room, seat, head = info(room)) {
   const { state } = room;
   const view = state.fog && !state.winner && seat ? playerView(state, seat, false, true) : undefined;
   return {
-    ...info(room), state: roomView(state, seat, room.publicSeed, view),
+    ...head, state: roomView(state, seat, room.publicSeed, view),
     canUndo: Boolean(seat && room.undo && seat === state.current),
     visibleByBoard: view?.visibleByBoard,
   };
@@ -284,14 +284,11 @@ async function autoTurn(room, seat, expected, commander) {
 }
 
 function chat(room, seat, body) {
-  const rows = readChat(room.code);
-  if (body.message === undefined) {
-    const from = Number.isSafeInteger(body.afterId) ? body.afterId : 0;
-    return rows.filter((row) => row.id > from).slice(0, 50);
-  }
+  if (body.message === undefined) return chatAfter(room.code, body.afterId);
   if (typeof body.message !== 'string') fail(400, '聊天内容格式错误');
   const message = trimChatBody(body.message);
   if (!message) fail(400, '说点什么再发');
+  const rows = readChat(room.code);
   const row = {
     id: (rows.at(-1)?.id ?? 0) + 1, room: room.code, seat: seat ?? 'watch',
     name: seat ? String(room.state.players[seat].name).slice(0, 24) : '观众',
@@ -301,18 +298,29 @@ function chat(room, seat, body) {
   return row;
 }
 
-function presence(room, seat, body) {
-  if (typeof body.clientId !== 'string' || !/^[a-z0-9_-]{6,40}$/i.test(body.clientId)) {
+function chatAfter(code, afterId) {
+  const from = Number.isSafeInteger(afterId) ? afterId : 0;
+  return readChat(code).filter((row) => row.id > from).slice(0, 50);
+}
+
+function countPresence(room, seat, clientId) {
+  if (typeof clientId !== 'string' || !/^[a-z0-9_-]{6,40}$/i.test(clientId)) {
     fail(400, '在线标识格式错误');
   }
   const now = new Date();
-  // Sitting players are listed in room metadata. Only observers need a heartbeat.
-  if (!seat) writeRow('warchess_presence', {
-    id: room.code + '-' + body.clientId, room: room.code, seen_at: now.toISOString(), seen_at_ms: now.getTime(),
+  const table = 'warchess_presence';
+  const prefix = room.code + '-';
+  if (!seat) writeRow(table, {
+    id: prefix + clientId, room: room.code, seen_at: now.toISOString(), seen_at_ms: now.getTime(),
   });
-  return { watchers: selectRows('warchess_presence', {
-    filters: [['room', 'eq', room.code], ['seen_at_ms', 'gt', now.getTime() - PRESENCE_TTL_MS]],
-  }).length };
+  const cutoff = now.getTime() - PRESENCE_TTL_MS;
+  let watchers = 0;
+  for (const key of allKeys(table)) {
+    if (!key.startsWith(prefix)) continue;
+    const row = readRow(table, key);
+    if (row?.room === room.code && row.seen_at_ms > cutoff) watchers += 1;
+  }
+  return watchers;
 }
 
 export async function roomRequest(code, op, body) {
@@ -324,10 +332,15 @@ export async function roomRequest(code, op, body) {
   const seat = authorizedSeat(room, body.token);
   if (body.token && !seat) fail(403, '席位凭证无效');
   if (op === 'snapshot' || op === 'chat' || op === 'presence') {
-    if (!seat && !info(room).watchable) fail(403, '迷雾对局结束后开放观战，请先入座');
+    const head = info(room);
+    if (!seat && !head.watchable) fail(403, '迷雾对局结束后开放观战，请先入座');
     if (op === 'chat') return chat(room, seat, body);
-    if (op === 'presence') return presence(room, seat, body);
-    return snapshot(room, seat);
+    if (op === 'presence') return { watchers: countPresence(room, seat, body.clientId) };
+
+    const result = body.sinceRevision === head.revision ? head : snapshot(room, seat, head);
+    if (body.chatAfter !== undefined) result.messages = chatAfter(room.code, body.chatAfter);
+    if (body.presenceId !== undefined) result.watchers = countPresence(room, seat, body.presenceId);
+    return result;
   }
   if (!seat) fail(403, '此操作需要有效的席位凭证');
   if (body.revision !== room.revision) fail(409, '棋局已更新，请重试');

@@ -5069,7 +5069,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     return top;
   }
 
-  function draw(view: PlayerView, ui?: BoardUi): void {
+  function draw(view: PlayerView, ui?: BoardUi, camera?: AngledCamera): void {
+    if (camera) cam = clampAngledCamera(camera);
     latest = { view, ui };
     const state = view.state;
     syncCameraVectors(state.w, state.h);
@@ -5580,6 +5581,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
 
   return {
     draw,
+    suspend(): void {
+      stopAnimation();
+      latest = undefined;
+      paintedState = null;
+      hoverCell = null;
+      faces = [];
+      blackoutHeights.clear();
+      waterCells = [];
+      activeWaterBodies = [];
+      cachedBottom = [];
+      canvas.width = canvas.height = 1;
+      staticCanvas.width = staticCanvas.height = 1;
+    },
     getCamera(): AngledCamera {
       return { ...cam };
     },

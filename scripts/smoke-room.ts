@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { reachableTiles } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import type { RoomInfo, RoomSnapshot } from '../src/net/room.ts';
+import type { RoomInfo, RoomSnapshot, RoomUpdate } from '../src/net/room.ts';
 
 const parent = realpathSync(tmpdir());
 const folder = mkdtempSync(join(parent, 'warchess-room-test-'));
@@ -79,6 +79,7 @@ try {
   assert.equal(readFileSync(join(folder, 'rooms', head.code + '.json'), 'utf8').includes(tokenA), false);
 
   await post(room + '/snapshot', {}, 403);
+  await post(room + '/snapshot', { sinceRevision: 0, chatAfter: 0, presenceId: 'test-observer' }, 403);
   await post(room + '/chat', {}, 403);
   await post(room + '/presence', { clientId: 'test-observer' }, 403);
   await post('/db/warchess_chat/query', {}, 410);
@@ -106,6 +107,20 @@ try {
   assert.equal(chat.seat, 'B');
   assert.equal(chat.body, '你好');
   assert.deepEqual(await post(room + '/chat', { token: tokenA, afterId: 0 }), [chat]);
+  const quiet = await post<RoomUpdate>(room + '/snapshot', {
+    token: tokenA, sinceRevision: 0, chatAfter: 0, presenceId: 'test-player',
+  });
+  assert.equal('state' in quiet, false);
+  assert.equal('visibleByBoard' in quiet, false);
+  assert.equal(quiet.seats.B, true, '同一棋局版本也会收到席位变化');
+  assert.deepEqual(quiet.messages, [chat]);
+  assert.equal(quiet.watchers, 0);
+  const idle = await post<RoomUpdate>(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 });
+  assert.deepEqual(idle.messages, []);
+  const fullBytes = Buffer.byteLength(JSON.stringify(created.snapshot));
+  const idleBytes = Buffer.byteLength(JSON.stringify(idle));
+  assert.ok(idleBytes * 20 < fullBytes, '空闲同步的响应应小于完整棋局的 5%');
+  console.log(`16×16 迷雾房间：完整棋局 ${fullBytes} B，空闲同步 ${idleBytes} B`);
 
   await post(room + '/action', { revision: 0, action: { type: 'END_TURN' } }, 403);
   await post(room + '/action', { token: tokenB, revision: 0, action: { type: 'END_TURN' } }, 403);
@@ -120,6 +135,11 @@ try {
   });
   assert.equal(ended.state.current, 'B');
   assert.equal(ended.revision, 1);
+  const changed = await post<RoomUpdate>(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 });
+  assert.ok('state' in changed);
+  assert.equal(changed.state.current, 'B');
+  assert.equal(changed.state.units.some((unit) => unit.id === b.id), false);
+  assert.deepEqual(changed.messages, []);
   await post(room + '/action', { token: tokenB, revision: 0, action: { type: 'END_TURN' } }, 409);
   const surrendered = await post<RoomSnapshot>(room + '/action', {
     token: tokenB, revision: 1, action: { type: 'SURRENDER' },
@@ -134,6 +154,11 @@ try {
   assert.equal(watch.state.fog, false);
   assert.ok(watch.state.units.some((unit) => unit.owner === 'B'));
   const openRoom = '/rooms/' + open.snapshot.code;
+  const observerUpdate = await post<RoomUpdate>(openRoom + '/snapshot', {
+    sinceRevision: watch.revision, presenceId: 'test-observer',
+  });
+  assert.equal(observerUpdate.watchers, 1);
+  assert.equal('state' in observerUpdate, false);
   assert.deepEqual(await post(openRoom + '/presence', { clientId: 'test-observer' }), { watchers: 1 });
   assert.deepEqual(await post(openRoom + '/presence', { token: tokenA, clientId: 'test-player' }), { watchers: 1 });
   const mover = watch.state.units.find((unit) => unit.owner === watch.state.current && reachableTiles(watch.state, unit).size > 0)!;
