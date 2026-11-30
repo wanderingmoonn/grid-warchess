@@ -24,7 +24,7 @@
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai.ts';
 import { playerView } from '../fog.ts';
 import { EARTH } from '../board.ts';
-import { buildWorld, unitWorth, type World } from './world.ts';
+import { buildWorld, unitWorth, unitWorthOfType, type World } from './world.ts';
 import { decide } from './decide.ts';
 import { constrain } from './constrain.ts';
 import { actFor, recruitAction, recruitEcon, takeEnc } from './tactics.ts';
@@ -1069,7 +1069,65 @@ export function aiNextActionV4(
      * 结论：**编制是"最少要几个"，不是"最多造几个"**——采购该按缺口补员、按产兵格刹车，
      * 不该拿编制去封顶。"缺员时优先造兵"那条在决定层的 `withSpend` 里做。
      */
-    const army = recruitAction(s, world, con.need, con.spendCap);
+    /*
+     * ══════════════════════════════════════════════════════════════
+     * **骚扰期兵数封顶**（阶段 7 §I，2026-11-30 12:20）
+     *
+     * ── 前三次失败的真因（终于查到了）──────────────────
+     *
+     * 探针实测（`E-2-01`，见附录 I.5 方案 A）：
+     *
+     *     T10 【封顶】兵6需3 spend=army econNext=lumberjack 金215→3 造[crossbow,tower_ship] ❌没造经济
+     *     T11 【封顶】兵8需3 spend=army econNext=lumberjack 金180→16 造[crossbow,crossbow]  ❌没造经济
+     *
+     * **`econNext` 是 lumberjack（有空岗），但一手经济兵都没造。**
+     *
+     * 原因：这一分支写的是 `army ?? recruitEcon(...)`，
+     * 而 **`recruitAction` 不看缺口、买得起就返回一个兵**——`army` 永远不为空，
+     * `recruitEcon` **永远轮不到**。
+     *
+     * 所以前三次"封顶"改的都是**一个根本不参与决策的数**：
+     * 我把 `army` 换成 `null` 只在第 2、3 版做了一半（那时还没加这里的判断），
+     * 而第 1 版改的是 `bandGap`，压根没进这个分支。
+     *
+     * ── 现在真的把它接上 ────────────────────────────
+     *
+     * 骚扰期、且兵数够（`myCombat >= 来犯身价 ÷ 我方身价`）→ **`army = null`**，
+     * 于是表达式落到 `recruitEcon`，钱真的变成经济兵。
+     *
+     * 判据用**身价**不是个数（个数版净负 2，见附录 H）：
+     * `E-2-01` 里敌方 1~2 代兵合计身价 1.7~2.6，我方 3 代火枪兵一个 1.05 → 需 2~3 个。
+     * ══════════════════════════════════════════════════════════════
+     */
+    const raid = holdable(s, world) ? world.raid() : undefined;
+    let raidCapped = false;
+    if (raid) {
+      const myEra = world.myCities.reduce((n, c) => Math.max(n, c.era ?? 1), 1);
+      let bestWorth = 0;
+      for (const info of world.cities) {
+        for (const o of world.affordableCombat(info.city, s.players[me]?.gold ?? 0)) {
+          if ((utype(s, o.type).era ?? 1) > myEra) continue;
+          bestWorth = Math.max(bestWorth, unitWorthOfType(s, o.type));
+        }
+      }
+      const need = Math.max(1, Math.ceil(raid.worth / Math.max(1e-9, bestWorth)));
+      /*
+       * **只在"敌兵真的在咬经济兵"时才封顶**（2026-11-30 12:25，第 4 版）。
+       *
+       * 前三版都只看"有敌兵靠近"就封顶，`S-012` 因此丢城：
+       * 它一开始判 `hold`（守得住），封顶让兵不够，**后来城就丢了**——
+       * 这是自我实现的失败（`neverLostCity → 0/1`）。
+       *
+       * `onEcon > 0` 才是"这是骚扰"的**铁证**：敌人正在杀我的经济兵，
+       * 派几个兵把它赶走 / 打死就够，剩下的钱继续基建。
+       * 敌人只是靠近、还没咬经济兵 → **不封顶**，那是"可能要打过来"，得老实造兵。
+       *
+       * 这也回到用户 2026-11-30 00:01 原话的边界：
+       * "**判断来的只是骚扰**"——骚扰的特征是**它在打经济**，不是"它离得近"。
+       */
+      raidCapped = raid.onEcon > 0 && world.myCombat.length >= need;
+    }
+    const army = raidCapped ? null : recruitAction(s, world, con.need, con.spendCap);
     const rec =
       sp.mode === 'save'
         ? null

@@ -1032,6 +1032,13 @@ export interface World {
    * 那是进攻规划的正当输入。只是**不该用来卡发展期**。
    */
   developTurns(): number;
+  /**
+   * **这是骚扰还是进攻**（阶段 7 §I，2026-11-30 12:15）——**只读探针用**，暂不接任何判断。
+   *
+   * 城全部 `hold`（守得住）且最近敌兵 `RAID_ETA` 手内能到 → 这是骚扰，不是亡国。
+   * 返回来犯的个数、身价合计、以及几个正在咬经济兵。
+   */
+  raid(): { foes: number; onEcon: number; worth: number } | undefined;
   /** 这座城现在能造的最便宜的 N 个战斗兵（含价钱） */
   affordableCombat(city: City, gold: number): Array<{ type: string; gold: number }>;
   /**
@@ -1702,6 +1709,25 @@ export function buildWorld(s: GameState, me: PlayerId): World {
    * 它只是给算式一个有限数，**不代表"计划只做 48 手"**——
    * 真到那时局面早变了，这个数会重新算。
    */
+  const RAID_ETA = 6;
+  /** 骚扰判据（只读探针用，见接口说明） */
+  const raid = (): { foes: number; onEcon: number; worth: number } | undefined => {
+    const live = myCities.filter((c) => !c.ruined);
+    if (live.length === 0) return undefined;
+    if (!live.every((c) => defensible(c).state === 'hold')) return undefined;
+    if (foeCombat.length === 0) return undefined;
+    const eta = Math.min(...cities.map((c) => c.foeEta));
+    if (!Number.isFinite(eta) || eta > RAID_ETA) return undefined;
+    const econ = s.units.filter((u) => u.owner === me && utype(s, u.type).category === 'economy');
+    let onEcon = 0;
+    for (const f of foeCombat) {
+      const reach = effectiveStats(s, f).move + effectiveStats(s, f).range - 1;
+      if (econ.some((e) => Math.abs(e.x - f.x) + Math.abs(e.y - f.y) <= reach)) onEcon += 1;
+    }
+    const worth = foeCombat.reduce((n, u) => n + unitWorthOfType(s, u.type), 0);
+    return { foes: foeCombat.length, onEcon, worth };
+  };
+
   const developTurns = (): number => {
     const live = myCities.filter((c) => !c.ruined);
     if (live.length === 0) return 0;
@@ -2408,6 +2434,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     },
     developLeft,
     developTurns,
+    raid,
 
     econSpots() {
       if (spotCache) return spotCache;
