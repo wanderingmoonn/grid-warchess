@@ -604,17 +604,69 @@ export function squadDuel(
   let na = A.n;
   let nb = B.n;
   for (let r = 1; r <= maxRounds && na > 0 && nb > 0; r++) {
-    /* ① 我方这一轮：能出手的人数被集火槽位卡住 */
-    const slotA = Math.min(na, Math.max(1, focusOf(A.range, na, FIT_W)) * nb);
-    const killB = Math.min(nb, Math.floor((slotA * A.perHit * A.perTurn) / Math.max(1, B.hp)));
-    nb -= killB;
-    if (nb <= 0) return { mine: na, foes: 0, rounds: r };
-    if (r <= freeForA) continue; /* 对方还没走到，白挨这一轮 */
-
-    const slotB = Math.min(nb, Math.max(1, focusOf(B.range, nb, FIT_W)) * na);
-    const killA = Math.min(na, Math.floor((slotB * B.perHit * B.perTurn) / Math.max(1, A.hp)));
-    na -= killA;
-    if (na <= 0) return { mine: 0, foes: nb, rounds: r };
+    /*
+     * ── 集火槽位（2026-11-30 16:55 修）────────────────────
+     *
+     * 原来写的是 `slot = min(我人数, focus(射程) × 敌人数)`，**这是错的**。
+     *
+     * `focus × 敌人数` 的意思是"全场能站几个人打"，但**`min(我人数, …)` 之后
+     * 只要 `focus × 敌人数 ≥ 我人数`，槽位就等于"全员开火"**——集火上限完全失效。
+     *
+     * 实测症状（`S-012`）：10 个弩兵打 3 个装甲车，`focus(3)×3 = 27 > 10`，
+     * 于是 10 人全开火 → 一轮 `10 × 17 = 170` 伤害 → **1 轮清完 3 个装甲车**。
+     * 同配置 3 装甲车打 3 装甲车，也变成"我方剩 2、敌方全灭"（不该一边倒）。
+     *
+     * 正确的式子：**开火人数上限 = 射程格子数（`focus(r)`），不是再乘敌人数**。
+     * `focus(r)` 本身就是"一个目标最多被几个人围着打"（r² 格，再被宽度和人数截断），
+     * 它已经是**总开火能力**了。
+     *
+     * 多目标时的真实情况：每个敌人各被最多 `focus(r)` 个人打，但**同一个人只能打一个目标**，
+     * 所以全场开火人数 ≤ min(我人数, focus(r) × 敌人数)。
+     * 这个上限是对的；错的是它**等于"全员"**——因为一个兵打完还能去打另一个吗？不能。
+     * 所以上一轮的 `na` 已经把它卡住了，不需要再乘 nb。
+     */
+    /*
+     * **同一轮双方同时结算**（2026-11-30 17:10，附录 V.3 的第 3 个 bug）。
+     *
+     * 原来是"我方先打完、对方再打"，于是**后手的一方用已经残了的人数开火**——
+     * 同配置 3v3 变成 "我剩 2.3、敌剩 0"。真实战斗是同一轮里双方同时出手。
+     *
+     * 所以两个槽位都用**本轮开始时**的人数算，伤害同时扣。
+     */
+    const na0 = na;
+    const nb0 = nb;
+    const slotA = Math.min(na0, Math.max(1, focusOf(A.range, na0, FIT_W)));
+    /*
+     * **按血量比例结算，不按"个"取整**（2026-11-30 17:05，附录 V.3 的第 2 个 bug）。
+     *
+     * 原来写 `killB = floor(伤害 ÷ 敌血)`——**"差一点"会变成"一个都杀不掉"**，
+     * 然后优势滚雪球。实测 3 个装甲车打 3 个装甲车：
+     *
+     *     R1 A 3人开火 → 杀 B 1 个
+     *     R1 B 2人开火 → 杀 A 1 个
+     *     R2 A 2人开火 → 杀 B 1 个
+     *     R2 B 1人开火 → 杀 A **0** 个     ← 差一点，白打
+     *     R3 A 2人开火 → 杀 B 1 个  → **A 剩 2，B 全灭**
+     *
+     * **同配置对打不该一边倒。** 真实战斗里血量是连续掉的。
+     *
+     * 改成：打掉的血量 ÷ 对方总血 = 打掉了多少比例的人数。
+     * 于是 3v3 会对称地两败俱伤，10 弩兵也不会一轮清完 3 个装甲车。
+     */
+    const dmgA = slotA * A.perHit * A.perTurn;
+    const lostB = Math.min(nb0, dmgA / Math.max(1, B.hp));
+    /* 对方这一轮能不能还手（射程窄的一方要走过来） */
+    const canHitBackA = r > freeForA;
+    const slotB = canHitBackA ? Math.min(nb0, Math.max(1, focusOf(B.range, nb0, FIT_W))) : 0;
+    const dmgB = slotB * B.perHit * B.perTurn;
+    const lostA = Math.min(na0, dmgB / Math.max(1, A.hp));
+    /* 同时扣 */
+    nb = nb0 - lostB;
+    na = na0 - lostA;
+    if (nb <= 1e-6 && na <= 1e-6) return { mine: 0, foes: 0, rounds: r }; /* 同归于尽 */
+    if (nb <= 1e-6) return { mine: na, foes: 0, rounds: r };
+    if (na <= 1e-6) return { mine: 0, foes: nb, rounds: r };
+    if (!canHitBackA) continue;
     if (r <= freeForB) continue;
   }
   return { mine: na, foes: nb, rounds: maxRounds };
