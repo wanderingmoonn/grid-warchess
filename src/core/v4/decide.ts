@@ -926,6 +926,73 @@ function econCandidates(
   return best ? { kind: 'econ', candidates: [best] } : undefined;
 }
 
+/**
+ * **这一手手上的敌人离我多近 → 该按"几手后打"来算战果**
+ * （阶段 8 第 2 件，2026-11-30 22:25）。
+ *
+ * 用户 20:25 第 3 条："先造到打得平"；第 2 条："升级和造兵在同一回合被钱牵制"。
+ * 但"造几个"取决于**还剩几手**：
+ *
+ *   · 敌人下一手就到 → 1 手（只有现在手上的兵 + 这一手造出来的算数）；
+ *   · 敌人 2 手后到     → 2 手；
+ *   · 再远 / 走不到     → 不超过 3 手（再往后钱和局面都变了，算不准也不该算）。
+ *
+ * 直接读 `world.cities[].foeEta`（服务层算好的"敌人最快几手摸到城"），**不新造量**。
+ */
+function battleTurnsOf(world: World): number {
+  const etas = world.cities.map((c) => c.foeEta).filter((t) => Number.isFinite(t));
+  if (etas.length === 0) return 3;
+  return Math.max(1, Math.min(3, Math.min(...etas)));
+}
+
+/** 升到某一代的累计花费（找不到就是 0） */
+function eraStepCost(world: World, era: number): number {
+  const city = world.myCities.find((c) => !c.ruined);
+  if (!city) return 0;
+  return world.eraLadder(city).find((x) => x.era === era)?.acc ?? 0;
+}
+
+/**
+ * **有敌情时，"升到几代 + 买什么兵"交给 `world.battlePlan()`**
+ * （阶段 8 第 2 件，2026-11-30 22:25）。
+ *
+ * 返回 `undefined` = 这条路不接管（没有敌情，或者局面算不出）。返回对象 = 接管。
+ */
+function battleUpgradeOf(
+  s: GameState,
+  world: World,
+  d: Decision,
+): { era: number; left: number; foesLeft: number; rounds: number; buys: string[] } | undefined {
+  const foes = world.foeCombat.map((u) => u.type);
+  if (foes.length === 0) return undefined;
+  const gold = s.players[world.me]?.gold ?? 0;
+  const turns = battleTurnsOf(world);
+  const plan = world.battlePlan({ turns, gold, foes, income: incomeNow(s, world) });
+  const best = plan.best;
+  if (!best) return undefined;
+  /*
+   * **打不过（剩 0 个）→ 不升级，钱全给兵。**
+   *
+   * 理由：打不过是"兵不够"，不是"代不够"。升级要吃掉几百金 + 一手，
+   * 而 `battlePlan` 已经把"升级吃掉的钱"算进战果里了——剩 0 就说明升级不划算。
+   * 用户 15:44 的说法：`S-012` 考察的是"把钱换成正确的兵"，此时**造经济兵都是亏的**。
+   */
+  if (best.left <= 0) {
+    return { era: best.era, left: 0, foesLeft: best.foesLeft, rounds: best.rounds, buys: best.buys };
+  }
+  /*
+   * ⚠️ **只在"真的需要"时接管**：现在的决定不是 `defend` 且没有敌人贴脸时，
+   * 走原来的发展期判断——否则 `E-2-01`（24×24、20 手窗口、远处一个伐木工）
+   * 会被这个函数接管，把发展期当成打仗，产出会掉。
+   *
+   * 判据用 `world.raid()` 的同一批数：敌人逼到城边 / 已经在咬经济兵。
+   */
+  const raid = world.raid();
+  const nearCity = world.cities.some((c) => c.foeEta <= turns + 1);
+  if (d.kind !== 'defend' && !raid && !nearCity) return undefined;
+  return { era: best.era, left: best.left, foesLeft: best.foesLeft, rounds: best.rounds, buys: best.buys };
+}
+
 /** 这一期要不要升代（D4a）：先问"救不救得了"，再问"钱是不是多到花不完" */
 function upgradeOf(s: GameState, world: World, mem: V4Memory | undefined, d: Decision): Decision['upgrade'] {
   const dbg = typeof process !== 'undefined' && process.env?.V4_UPGRADE_LOG === '1';
@@ -935,14 +1002,88 @@ function upgradeOf(s: GameState, world: World, mem: V4Memory | undefined, d: Dec
     return undefined;
   }
   const gold = s.players[world.me]?.gold ?? 0;
+  /*
+   * ⚠️ **顺序改了**（阶段 8 第 2 件，2026-11-30 23:00）：
+   *
+   * 原来 `rescue`（"城撑不过 2 轮就升一级"）**抢在**所有判断之前。
+   * 实测 `S-012` 因此第一手就 `UPGRADE` 到 4 代：城确实撑不过两轮（3 个装甲车撕 2×2 的城），
+   * 但那笔钱拿去升代，**这一手就没有兵了**——而"多撑一轮"根本救不了这局。
+   *
+   * 用户 16:00 的口径是"**升级和造兵是同一笔钱，应该是个最大值问题**"。
+   * 所以现在：**先让 `battlePlan` 算一遍**（它已经把"升级吃掉的钱"折进战果了），
+   * 只有当它认为"升完代的战况更好"时才升级；它说打不过（`left = 0`）就**不升**。
+   *
+   * `rescue` 保留给"**battlePlan 管不着的局面**"（没有敌兵、但城在挨打时的应急）。
+   */
   const rescue = rescueCandidates(s, world, gold);
-  if (rescue.length > 0) {
-    if (dbg) process.stderr.write(`[up] T=${s.turn} rescue 抢占（${rescue.length} 个候选）\n`);
-    return { kind: 'rescue', candidates: rescue };
-  }
   const econ = econCandidates(s, world, mem, gold);
   if (dbg) process.stderr.write(`[up] T=${s.turn} gold=${gold} econ=${econ ? '有' : '无'} live=${mem?.eraPlan ? `${mem.eraPlan.cityId}->${mem.eraPlan.targetEra}@T${mem.eraPlan.since}` : '-'}\n`);
-  return econ;
+  /*
+   * ══════════════════════════════════════════════════════════════════════
+   * **战斗计划优先：有敌情时，"升到几代"由打完剩几个决定**
+   * （阶段 8 第 2 件，2026-11-30 22:20；用户 16:00 + 20:25 第 1/2/3 条）
+   *
+   * ── 病 ──────────────────────────────────────────────────────
+   *
+   * 上面那两条（`econCandidates` → `雷`、`pickEraTarget`）算"升到第几代"用的是
+   * `总战力 = 兵数 × 每格身价`——**身价不能相加**，而且它不看眼前这群敌人。
+   * 实测 `S-012`：850 金、3 个装甲车压过来，v4 的 T1 是
+   * `UPGRADE(4 代) + rifleman + farmer + farmer`，**850 花光**，之后买不起兵。
+   *
+   * ── 改法 ────────────────────────────────────────────────────
+   *
+   * `world.battlePlan()` 已经把"每一代 × 贪心买兵 × 打完剩几个"算好了，
+   * 这里只做一件事：**如果它的结论比"按旧法子升级"更值得，就用它**。
+   *
+   * 判据是"打完剩几个"，不是"身价多少"：
+   *   · `best.left > 0`（打得赢）：按它说的代去升，清单交给采购；
+   *   · 最好也赢不了（`left == 0`）：**不升级**，钱全给兵（打不过是兵不够，不是代不够）。
+   *
+   * ⚠️ 只在"有敌情"（`world.foeCombat` 非空）时生效。没有敌人时返回空数组，
+   * 这条路自动让开，发展期一个字的判断都不变（用户 20:25 第 4 条）。
+   * ══════════════════════════════════════════════════════════════════════
+   */
+  const battle = battleUpgradeOf(s, world, d);
+  /** 清单要交给采购：挂在 `spend` 上，**同一手就生效**（用户第 2 条：升级和造兵同一回合互相牵制） */
+  const battleBuys = battle?.buys.length ? battle.buys : null;
+  if (battle) {
+    if (dbg)
+      process.stderr.write(
+        `[up] T=${s.turn} 战斗计划接管：升到第 ${battle.era} 代，打完剩 ${battle.left.toFixed(1)} 个（敌剩 ${battle.foesLeft.toFixed(1)}，${battle.rounds} 轮）[${battle.buys.join(',')}]\n`,
+      );
+    const liveCity = world.myCities.find((c) => !c.ruined);
+    return {
+      kind: 'econ',
+      battleBuys,
+      /*
+       * **清单挂在 `upgrade` 外面够不着**，所以这里用 `kind: 'econ'` 的空候选 + 上面的 `spend.battleBuys`。
+       * 需要升级时给一条候选；不需要升级时给空数组（计划层自然跳过）。
+       */
+      candidates:
+        liveCity && battle.era > (liveCity.era ?? 1)
+          ? [
+              {
+                cityId: liveCity.id,
+                targetEra: battle.era,
+                cost: eraStepCost(world, battle.era),
+                label: `第${battle.era}代`,
+                rounds: { now: 0, after: 0 },
+                why: `打完还剩 ${battle.left.toFixed(1)} 个（敌剩 ${battle.foesLeft.toFixed(1)}，${battle.rounds} 轮）——战果说第 ${battle.era} 代最好`,
+              },
+            ]
+          : [],
+    };
+  }
+  /*
+   * 走到这里 = `battlePlan` 管不着（没敌情 / 不贴脸）。**按原来的优先级**：
+   * 先应急救城（`rescue`），再发展期攒钱升代（`econ`）。
+   * 清单置空——这条路是"没有敌情"的世界，采购应该走原来那套排序（用户 20:25 第 4 条）。
+   */
+  if (rescue.length > 0) {
+    if (dbg) process.stderr.write(`[up] T=${s.turn} rescue 接管（${rescue.length} 个候选）\n`);
+    return { kind: 'rescue', candidates: rescue, battleBuys: null };
+  }
+  return econ ? { ...econ, battleBuys: null } : undefined;
 }
 
 /**

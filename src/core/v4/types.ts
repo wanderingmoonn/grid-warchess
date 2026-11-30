@@ -107,6 +107,22 @@ export interface SpendPlan {
    * ——`cap` 是金额（会随阶梯变），代数才是身份。
    */
   targetEra?: number;
+  /**
+   * **这一手该造的兵种清单**（阶段 8 第 2 件，2026-11-30 22:10）。
+   *
+   * 由决定层从 `world.battlePlan()` 拿到——**不是排序，是清单**。
+   * 打分层照着这个清单造，**不再自己按身价排序**：
+   *
+   * ```
+   * ["musketeer","musketeer","musketeer","musketeer","musketeer","halberdier"]
+   * ```
+   *
+   * 为什么不是"每个兵种一个权重"：清单直接对应"打完还能剩几个"这个战果，
+   * 权重再排序回去就又变回"挑性价比"，而那正是阶段 7 失败三次的原因（附录 Y/Z/AA）。
+   *
+   * `null` / `undefined` = **没有敌情**（`battlePlan` 返回空）→ 走原路（发展期那套排序）。
+   */
+  battleBuys?: string[] | null;
 }
 
 /**
@@ -221,7 +237,20 @@ export interface Decision {
    *
    * `candidates` 按优先级排序：计划层取第一个通过的。
    */
-  upgrade?: { kind: 'rescue' | 'econ'; candidates: UpgradeCandidate[] };
+  upgrade?: {
+    kind: 'rescue' | 'econ';
+    candidates: UpgradeCandidate[];
+    /**
+     * **这一手该造的兵种清单**（阶段 8 第 2 件，2026-11-30 22:30）。
+     *
+     * 由 `world.battlePlan()` 算出——**不是排序，是清单**。打分层照着造，
+     * 不再自己按身价排。`null` = 没有敌情，走原路。
+     *
+     * 为什么挂在 `upgrade` 上而不是另开字段：它和"升到第几代"是**同一个计算的两个输出**
+     * （同一笔钱在升级和买兵之间分），拆到两个地方就会出现"升了 A 代、却按 B 代的清单造"。
+     */
+    battleBuys?: string[] | null;
+  };
 }
 
 /** 一支部队在本回合的任务。**任务种类固定**，别用"分数"表达意图 */
@@ -566,6 +595,16 @@ export interface Constraints {
    * 为什么不塞进 `upgrade.why`：那个字段属于"要执行的那一个"，而被否的时候根本没有它。
    */
   upgradeBlocked?: string;
+  /**
+   * **这一手该造的战斗兵清单**（阶段 8 第 2 件，2026-11-30 22:30）。
+   *
+   * 来源是决定层的 `world.battlePlan()`（挂在 `Decision.upgrade.battleBuys` 上，
+   * 这里只是把它搬到"采购能读到的地方"）。
+   *
+   * **采购照着清单里的第一个还造得起的兵造，不再按身价排序。**
+   * 清单空了 / 没有这个字段 = 没有敌情，走原来的排序（发展期那套，行为不变）。
+   */
+  battleBuys?: string[];
   /**
    * **一条线的三个存量**（W1 影子模式，2026-11-26）：能打到城的人 / 在途的人 / 这回合能造几个。
    *

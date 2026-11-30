@@ -810,6 +810,51 @@ export interface CityInfo {
 }
 
 /** 认领表里的一条：某块地、派什么兵、能产多少、走过去要几回合、多少钱 */
+/**
+ * **战斗计划**（阶段 8 第 2 件）：一个目标代 + 一份买兵清单 + 打完的战果。
+ * 由 `world.battlePlan()` 算；**只给数，不替决定层做选择**。
+ */
+export interface BattlePlanOpts {
+  /** 手数：敌人几手后到（这批兵必须在这之前成军） */
+  turns: number;
+  /** 能花的钱（含这一手手上的和接下来几手的收入） */
+  gold: number;
+  /**
+   * 眼前这群敌人（兵种 id，可重复）。
+   * **空数组 = 没有敌情** → 这个函数不起作用（返回 `undefined`），
+   * 因为"没有敌人"时"打完还剩几个"这个量没有意义（用户 20:25 第 4 条）。
+   */
+  foes: string[];
+  /** 每手收入（钱会滚雪球，不算它会把"攒钱升级"算成永远不可能） */
+  income?: number;
+}
+
+export interface BattleOption {
+  /** 目标代（= 当前代表示"不升"） */
+  era: number;
+  /** 升到这一代的累计费 */
+  cost: number;
+  /** 这一手买得起 / 造得出的清单（兵种 id，可重复，按买的顺序） */
+  buys: string[];
+  /** `buys` 一共花多少钱 */
+  spend: number;
+  /** **打完我方还剩几个**——判"哪个代更好"就看这一个数 */
+  left: number;
+  /** 敌人还剩几个（0 = 清干净了） */
+  foesLeft: number;
+  /** 打了几轮（没打完 = 上限） */
+  rounds: number;
+  /** 这张清单里每个兵种各几个（打印用） */
+  mix: Array<{ type: string; n: number }>;
+}
+
+export interface BattlePlan {
+  /** 按 **`left` 从高到低** 排（平手时花钱少的在前） */
+  options: BattleOption[];
+  /** 最好的一档（`options[0]`）；空数组时是 `undefined` */
+  best?: BattleOption;
+}
+
 export interface EconSpot {
   /** 兵种——**是这块地的属性**（森林→伐木工、丘陵→牧民、平原→农民） */
   type: string;
@@ -1246,6 +1291,40 @@ export interface World {
    * 但**不剔除**（还有"充数"和"防溅射"的情况，见 `recruitAction` 的 `canPad`）。
    */
   matchupWorth(unitTypeId: string, turns: number, gold?: number): number;
+  /**
+   * **"这仗到底打不打得赢、打完还剩几个"——按升到第几代 × 买什么兵求最大**
+   * （阶段 8 第 2 件，2026-11-30 21:50；用户 16:00 + 20:25 第 1、2、3 条）。
+   *
+   * ── 它替代了什么 ──────────────────────────────────────
+   *
+   * 原来的写法是两段彼此不知道对方的算术：
+   *   · 升代：`总战力 = 兵数 × 每格身价`（`eraTarget`）；
+   *   · 买兵：`身价 × 能扛回合 ÷ 价格` 排序（`tactics.recruitAction`）。
+   *
+   * 两者用的都是"6 人队对池子中位数"那把尺子，而且**各自都能得出"再多造便宜的"**。
+   * 用户 20:25 第 2 条点明：**升级和造兵是同一笔钱里的两个选项**，必须一起求最大。
+   *
+   * ── 怎么算（每一代扫一遍）──────────────────────────
+   *
+   * ```
+   * 预算 = 手上的金 − 升到这一代的累计费 + 每手收入 × (手数 − 1)   ← 钱会滚雪球
+   * 产力 = 空产兵格 × 手数                                      ← 产能上界（buildable 同一个口径）
+   *
+   * 贪心：每轮给"眼前这群敌人"多买一个兵，挑**加完战果最大**的那个兵种，
+   *       直到 产力用满 / 钱不够 / 已经打得平且再买也不涨（用户第 3 条：先造到打得平）
+   *
+   * 战果 = squadDuel(买到的这批, 眼前敌兵)  → 剩几个 / 几轮清完 / 敌人还剩几个
+   * ```
+   *
+   * **判"哪个代更好"只用一个数：`left`（打完之后我方还剩几个）**，
+   * 它不是身价、不是价格、不是"能扛几回合"——就是"最后场上还站着几个人"。
+   * 用户 20:55 定的：**不设损失阈值，直接比剩几个**；平手时选便宜的。
+   *
+   * ⚠️ **没有时间维度**：`squadDuel` 算的是"双方贴住之后打几轮"，
+   * `turns` 只管"几手内能造出来几个"，不管"造出来还要走几格"。
+   * 所以这是**上界**，真实更差——这一点写在 `buildable` 的注释里，是同一个限制。
+   */
+  battlePlan(opts: BattlePlanOpts): BattlePlan;
   /** 这座城现在能造的最便宜的 N 个战斗兵（含价钱） */
   affordableCombat(city: City, gold: number): Array<{ type: string; gold: number }>;
   /**
@@ -2040,6 +2119,176 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     return ref / costOf(unitTypeId);
   };
 
+  /**
+   * **战斗计划**（见接口说明）：扫每一代，贪心买兵，比"打完剩几个"。
+   *
+   * ⚠️ 这里**只用 `squadDuel` 的战果**，一个身价都不读——用户 20:25 第 5 条。
+   * 唯一还读旧身价的地方是 `matchupWorth`（它管"没有敌情时的粗略排序"，见第 3.5.1 节）。
+   */
+  const battlePlan = (opts: BattlePlanOpts): BattlePlan => {
+    const turns = Math.max(0, Math.floor(opts.turns));
+    const foes = opts.foes;
+    /* 没有敌人 → "打完剩几个"没有意义，返回空；决定层据此走"发展期"那条路 */
+    if (foes.length === 0 || turns <= 0 || myCities.length === 0) return { options: [] };
+
+    /*
+     * **候选兵种池**：所有活的城在**最高一代**都造得出来的兵种（去重）。
+     *
+     * 为什么取"最高代"：同一份钱在低代造的兵，高代也造得出；反过来不一定。
+     * 目标代 = g 时，只有 `era ≤ g` 的兵是可选的——过滤在 `simulate` 里做。
+     */
+    const pool = new Set<string>();
+    for (const c of myCities) {
+      if (c.ruined) continue;
+      for (const o of affordable(c, Number.MAX_SAFE_INTEGER, false)) {
+        if ((utype(s, o.type).domain ?? 'land') === 'water') continue;
+        pool.add(o.type);
+      }
+    }
+
+    /* 产力：所有活城的空产兵格之和 × 手数（和 `buildable` 同一个口径：每格每手 1 个） */
+    let cells = 0;
+    for (const c of myCities) {
+      if (c.ruined) continue;
+      cells += cityTiles(c).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length;
+    }
+    const capacity = cells * turns;
+
+    /**
+     * 一代的模拟：从 `gold` 里先扣升级费，剩下的钱贪心买兵。
+     *
+     * 贪心规则（用户 20:25 第 1 条 + 第 3 条）：
+     *   · 每轮试遍池子里**这一步买得起**的兵，各算一次"买了它之后的战果"；
+     *   · 挑 **`left` 最大**的那个；`left` 不变时挑**便宜**的（少花钱更灵活）；
+     *   · 打到"敌人全清且再买 `left` 也不涨"就停（用户第 3 条：先造到打得平）。
+     *
+     * 为什么是"加一个"而不是"一次买满"：用户第 1 条就是"按贪心"。
+     * 混合编队靠的是"这一步谁涨得最多"，而不是预先配好比例。
+     */
+    const simulate = (eraStep: { era: number; acc: number }, budget: number): BattleOption => {
+      let goldLeft = budget;
+      const buys: string[] = [];
+      const scored = (list: string[]): { left: number; foesLeft: number; rounds: number } => {
+        const d = squadDuel(s, list, foes, 12);
+        return { left: Math.max(0, d.mine), foesLeft: Math.max(0, d.foes), rounds: d.rounds };
+      };
+      let cur = scored(buys);
+      let spend = 0;
+      /*
+       * 上限：`capacity` 个兵（产能）+ 一点余量。**每一轮至少多买一个**，
+       * 所以循环必然终止；`left` 不再涨就 break。
+       */
+      for (let i = 0; i < capacity; i++) {
+        let pickType: string | undefined;
+        let pickScore: { left: number; foesLeft: number; rounds: number } | undefined;
+        let pickPrice = 0;
+        for (const t of pool) {
+          if ((utype(s, t).era ?? 1) > eraStep.era) continue;
+          const price = recruitPriceOf(s, me, utype(s, t)).gold;
+          if (price > goldLeft) continue;
+          const r = scored([...buys, t]);
+          /*
+           * 比较规则，按顺序：
+           *   ① **我方剩得多**（用户 20:55：直接比剩几个）
+           *   ② 同样剩得多 → **敌人剩得少**（"都剩 5 个"时把敌人打得更干净更好）
+           *   ③ 再一样 → **便宜**（少花一块钱都是灵活性）
+           * ①② 用的是战果，③ 是钱的约束，**不是"性价比"**——不拿战果去除价格。
+           */
+          const better =
+            !pickScore ||
+            r.left > pickScore.left + 1e-9 ||
+            (Math.abs(r.left - pickScore.left) <= 1e-9 &&
+              (r.foesLeft < pickScore.foesLeft - 1e-9 ||
+                (Math.abs(r.foesLeft - pickScore.foesLeft) <= 1e-9 && price < pickPrice)));
+          if (better) {
+            pickType = t;
+            pickScore = r;
+            pickPrice = price;
+          }
+        }
+        if (!pickType || !pickScore) break;
+        /* 打得平了、再多买一个也不涨 → 停（用户第 3 条："先造到打得平"） */
+        if (cur.foesLeft === 0 && pickScore.left <= cur.left + 1e-9) break;
+        buys.push(pickType);
+        goldLeft -= pickPrice;
+        spend += pickPrice;
+        cur = pickScore;
+      }
+      const mixMap = new Map<string, number>();
+      for (const t of buys) mixMap.set(t, (mixMap.get(t) ?? 0) + 1);
+      return {
+        era: eraStep.era,
+        cost: eraStep.acc,
+        buys,
+        spend,
+        left: cur.left,
+        foesLeft: cur.foesLeft,
+        rounds: cur.rounds,
+        mix: [...mixMap.entries()].map(([type, n]) => ({ type, n })).sort((a, b) => b.n - a.n),
+      };
+    };
+
+    const income = Math.max(0, opts.income ?? 0);
+    const options: BattleOption[] = [];
+    for (const c of myCities) {
+      if (c.ruined) continue;
+      for (const step of eraLadderOf(c)) {
+        if (step.acc > opts.gold) continue; /* 升不起这一代 → 不是候选 */
+        /*
+         * **钱会滚雪球**：`gold + 每手收入 × (手数 − 1)`。
+         * 减 1 是因为这一手手上的钱已经算在 `gold` 里了，不能重复计一手收入。
+         */
+        const budget = opts.gold - step.acc + income * Math.max(0, turns - 1);
+        options.push(simulate(step, budget));
+      }
+    }
+    /*
+     * 排序：**战果优先**（剩得多、敌剩得少、轮数少），最后才看花钱少的。
+     * 这里不设"损失阈值"——用户 20:55 定的就是直接比剩几个。
+     */
+    options.sort(
+      (a, b) =>
+        b.left - a.left ||
+        a.foesLeft - b.foesLeft ||
+        a.rounds - b.rounds ||
+        a.spend - b.spend,
+    );
+    return { options, best: options[0] };
+  };
+
+  /**
+   * **升代阶梯**：从这座城的当前代往上爬到"升不动"为止，每一级给出累计价和"这一代每格最强的兵"。
+   *
+   * 抽成局部函数是因为 `battlePlan` 也要用它（`world.eraLadder` 只是它的一个出口）。
+   * 钱够不够**不在这里判**——那是决定层的事（它才知道金币和剩余手数）。
+   */
+  const eraLadderOf = (city: City): EraStep[] => {
+    const out: EraStep[] = [];
+    let cur = city;
+    let cost = 0;
+    let acc = 0;
+    for (let i = 0; i < 8; i++) {
+      /* 阶梯不问"此刻有没有空产兵格"：那是时代的产能，不是当下的挤不挤 */
+      const pick = bestPerCell(cur, false);
+      if (!pick) break;
+      out.push({
+        era: cur.era ?? 1,
+        cost,
+        acc,
+        type: pick.type,
+        gold: pick.gold,
+        worth: pick.worth,
+        income: eraDef(cur.era ?? 1).cityIncome,
+      });
+      const tgt = upgradeTargetOf(s, cur);
+      if (!tgt || tgt.cost === null || tgt.blocked) break;
+      cost = tgt.cost;
+      acc += cost;
+      cur = { ...cur, era: tgt.edge.to };
+    }
+    return out;
+  };
+
   const developTurns = (): number => {
     const live = myCities.filter((c) => !c.ruined);
     if (live.length === 0) return 0;
@@ -2715,40 +2964,14 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       myCombat.filter((u) => u.hp > 0 && utype(s, u.type).category !== 'building'),
     affordableCombat: (city, gold) => affordable(city, gold),
     eraLadder(city) {
-      /*
-       * 一直往上爬到"升不动"为止（路线封着 / 到顶 / 4 代以内）。
-       * 钱够不够**不在这里判**——那是决定层的事（它才知道金币和剩余手数）。
-       */
-      const out: EraStep[] = [];
-      let cur = city;
-      let cost = 0;
-      let acc = 0;
-      for (let i = 0; i < 8; i++) {
-        /* 阶梯不问"此刻有没有空产兵格"：那是时代的产能，不是当下的挤不挤 */
-        const pick = bestPerCell(cur, false);
-        if (!pick) break;
-        out.push({
-          era: cur.era ?? 1,
-          cost,
-          acc,
-          type: pick.type,
-          gold: pick.gold,
-          worth: pick.worth,
-          income: eraDef(cur.era ?? 1).cityIncome,
-        });
-        const tgt = upgradeTargetOf(s, cur);
-        if (!tgt || tgt.cost === null || tgt.blocked) break;
-        cost = tgt.cost;
-        acc += cost;
-        cur = { ...cur, era: tgt.edge.to };
-      }
-      return out;
+      return eraLadderOf(city);
     },
     developLeft,
     developTurns,
     raid,
     buildable,
     matchupWorth,
+    battlePlan,
 
     econSpots() {
       if (spotCache) return spotCache;

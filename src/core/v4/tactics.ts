@@ -1008,6 +1008,8 @@ export function recruitAction(
   world: World,
   need?: NonNullable<Constraints['need']>,
   cap?: number,
+  /** 决定层给的兵种清单（有敌情时才有；见 `Constraints.battleBuys`） */
+  battleBuys?: string[],
 ): Action | null {
   const gold = Math.min(s.players[world.me]?.gold ?? 0, cap ?? Infinity);
   for (const info of world.cities) {
@@ -1184,14 +1186,56 @@ export function recruitAction(
     };
     const byScore = (a: { type: string; gold: number }, b: { type: string; gold: number }): number =>
       pickScore(b) - pickScore(a) || a.gold - b.gold || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0);
+    /*
+     * ══════════════════════════════════════════════════════════════════════
+     * **清单优先：有敌情时照决定层给的清单造**（阶段 8 第 2 件，2026-11-30 22:40）
+     *
+     * ── 为什么不再排序 ──────────────────────────────────────────
+     *
+     * 上面那套 `byScore` 是「身价 × 能扛回合 ÷ 价格」。身价那个数算的是
+     * "6 个 X 打 6 个池子中位数"，**不看眼前这群敌人、也不能相加**；
+     * 而除以价格会让它永远偏向便宜的兵——阶段 7 试过三版对局身价排序，全部净负。
+     *
+     * 现在决定层已经用 `world.battlePlan()` 把"每一代 × 贪心买兵 × 打完剩几个"
+     * 算完了，**清单就是结论**：照第一个"还造得起"的兵造一个就行。
+     *
+     * 造不起清单里的这个 → 往后找下一个（清单里通常是同一个兵重复 4~6 次）→
+     * 一个都造不起 → 落回原来的排序（攒钱 / 后续补兵还得有个兜底）。
+     *
+     * ⚠️ 只在 `con.battleBuys` 有值时生效。发展期那个字段是空的，**行为一字不变**。
+     * ══════════════════════════════════════════════════════════════════════
+     */
+    const list = battleBuys;
+    const pickFromList = (opts2: Array<{ type: string; gold: number }>): Array<{ type: string; gold: number }> => {
+      if (!list || list.length === 0) return [];
+      /*
+       * 清单里通常有重复（"火枪 ×5"）：**同一个兵种只留一条候选**——
+       * 采购是"这一次造哪个"，重复项没有任何信息，只会让循环多看几遍。
+       */
+      const seen = new Set<string>();
+      const out: Array<{ type: string; gold: number }> = [];
+      for (const want of list) {
+        if (seen.has(want)) continue;
+        seen.add(want);
+        const hit = opts2.find((o) => o.type === want);
+        if (!hit) continue;
+        const okGate = !need || (need.usable.includes(want) && need.survivable.includes(want));
+        if (!okGate) continue;
+        out.push(hit);
+      }
+      return out;
+    };
+    const fromList = pickFromList(ok.length > 0 ? ok : opts);
     const pick =
-      ok.length > 0
-        ? [...ok].sort(byScore)
-        : need
-          ? allowedToPad
-            ? [...opts].sort(byScore)
-            : []
-          : [...opts].sort(byScore);
+      fromList.length > 0
+        ? fromList
+        : ok.length > 0
+          ? [...ok].sort(byScore)
+          : need
+            ? allowedToPad
+              ? [...opts].sort(byScore)
+              : []
+            : [...opts].sort(byScore);
     for (const opt of pick) {
       const a: Action = { type: 'RECRUIT', cityId: info.city.id, unitType: opt.type };
       const r = applyAction(s, a);

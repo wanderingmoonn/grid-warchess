@@ -1139,7 +1139,7 @@ export function aiNextActionV4(
       raidCapped =
         raid.onEcon > 0 && world.myCombat.length >= need && myWorth >= raid.worth;
     }
-    const army = raidCapped ? null : recruitAction(s, world, con.need, con.spendCap);
+    const army = raidCapped ? null : recruitAction(s, world, con.need, con.spendCap, con.battleBuys);
     const rec =
       sp.mode === 'save'
         ? null

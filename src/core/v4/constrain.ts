@@ -3556,6 +3556,11 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
     horizon,
     upgrade: upgradePlan.upgrade,
     upgradeBlocked: upgradePlan.blocked,
+    /*
+     * **战斗兵清单**（阶段 8 第 2 件）：决定层算好了，这里原样交给采购。
+     * 不在这一层重算，也不再排序——排序回去就变回"挑性价比"（附录 Y/Z/AA 三次失败）。
+     */
+    battleBuys: decision.upgrade?.battleBuys ?? undefined,
     lane,
     bands: outBands,
     buildBand: outBuildBand,
