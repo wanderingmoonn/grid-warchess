@@ -14,14 +14,17 @@ export function placeCityUnit(
   tiles: Tile[],
   width: number,
   site: Pick<City, 'id' | 'owner' | 'x' | 'y' | 'size' | 'era'>,
+  put: (index: number, tile: Tile) => void = (index, tile) => { tiles[index] = tile; },
 ): City {
   const { cityMaxHp, cityArmor } = eraDef(site.era);
   const city: City = { ...site, kind: 'city', hp: cityMaxHp, maxHp: cityMaxHp, armor: cityArmor };
   for (const { x, y } of cityTiles(city)) {
-    const tile = tiles[y * width + x];
+    const i = y * width + x;
+    const tile = tiles[i];
     if (!tile) continue;
-    tile.terrain = 'city';
-    tile.cityId = city.id;
+    // 走元素替换而不是原地改字段：局面可能与存档检查点共享 tiles，
+    // 原地改会把检查点里的地形一起改掉，增量存档算不出差异。
+    put(i, { ...tile, terrain: 'city', cityId: city.id });
   }
   return city;
 }

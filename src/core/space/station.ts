@@ -29,7 +29,7 @@ import type {
   Unit,
   UnitTypeDef,
 } from '../types.ts';
-import { boardIdOf, boardOf, boardName, boardStateOf, EARTH, tileOn } from '../board.ts';
+import { boardIdOf, boardOf, boardName, boardStateOf, EARTH, idxOn, setBoardTile, tileOn } from '../board.ts';
 import { footprintOf, tilesOfUnit } from '../query.ts';
 import { passable } from '../config.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
@@ -1300,7 +1300,7 @@ registerSkillEffect('station-expand', (c) => {
   }
   const repair = tile.terrain === 'wreck';
   c.state.players[self.owner].gold -= cost;
-  tile.terrain = 'deck';
+  setBoardTile(boardOf(c.state, board), idxOn(c.state, board, t.x, t.y), { ...tile, terrain: 'deck' });
   c.result.log = repair ? `修复一格破损舱段（${cost} 金）` : `铺下一格甲板（${cost} 金）`;
 });
 
@@ -1815,7 +1815,7 @@ registerSkillEffect('station-bombard', (c) => {
    * 打穿之后它是 `wreck`：还能走人（登船就是从破口进来的）、还能从旁边铺，
    * 但站不住舱段；修复要走核心舱的「扩建甲板」。
    */
-  tile.terrain = 'wreck';
+  setBoardTile(boardOf(state, board), idxOn(state, board, t.x, t.y), { ...tile, terrain: 'wreck' });
   c.result.log = `轨道轰击打穿了「${name}」${where}的甲板`;
   log(state, self.owner, `轨道轰击打穿了「${name}」${where}的甲板`, true);
   log(state, victimOwnerOfBoard(state, board), `「${name}」${where}的甲板被轨道轰击打穿`, true);

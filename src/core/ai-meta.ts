@@ -17,7 +17,7 @@
  */
 
 import { seatsOf } from './types.ts';
-import type { AiLevel, GameState, PlayerId } from './types.ts';
+import type { Action, AiLevel, GameState, PlayerId } from './types.ts';
 
 export interface AiBudget {
   maxRecruit: number;
@@ -47,6 +47,10 @@ export const DEFAULT_BUDGET: AiBudget = {
   recruited: 0,
   upgraded: 0,
 };
+
+export function aiActionKey(action: Action): string {
+  return JSON.stringify(action);
+}
 
 /**
  * 这一回合 AI 大致走几步——**历史值，不要再用它当新代码的上限**。

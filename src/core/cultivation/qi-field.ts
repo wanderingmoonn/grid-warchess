@@ -38,6 +38,7 @@
  */
 import type { GameState, Terrain, Tile, Unit } from '../types.ts';
 import { CONFIG } from '../config.ts';
+import { setBoardTile } from '../board.ts';
 import { idx, underConstruction } from '../query.ts';
 import { getRank } from './progression.ts';
 import { manaOf, maxManaOf, setMana } from './mana.ts';
@@ -143,8 +144,12 @@ export function qiAt(s: GameState, x: number, y: number): number {
   return qiOfTile(s.tiles[idx(s, x, y)]);
 }
 
-function writeQi(tile: Tile, v: number): void {
-  tile.custom = { ...(tile.custom ?? {}), qi: round2(clampQi(v)) };
+function writeQi(s: GameState, i: number, v: number): void {
+  const tile = s.tiles[i];
+  const qi = round2(clampQi(v));
+  if (tile && tile.custom?.qi !== qi) {
+    setBoardTile(s, i, { ...tile, custom: { ...tile.custom, qi } });
+  }
 }
 
 // ── 源汇 ──────────────────────────────────────────
@@ -238,8 +243,7 @@ export function stepQiField(s: GameState): void {
   }
 
   for (let i = 0; i < n; i++) {
-    const tile = s.tiles[i];
-    if (tile) writeQi(tile, next[i]);
+    writeQi(s, i, next[i]);
   }
 }
 
@@ -265,7 +269,8 @@ export interface ManaExchange {
  * 无底的灵气黑洞，站在森林里把周围抽干——他明明不需要。
  */
 export function exchangeMana(s: GameState, u: Unit): ManaExchange {
-  const tile = s.tiles[idx(s, u.x, u.y)];
+  const i = idx(s, u.x, u.y);
+  const tile = s.tiles[i];
   if (!tile) return { delta: 0, tile: 0 };
 
   let q = qiOfTile(tile);
@@ -293,7 +298,7 @@ export function exchangeMana(s: GameState, u: Unit): ManaExchange {
     }
   }
 
-  if (delta !== 0) writeQi(tile, q);
+  if (delta !== 0) writeQi(s, i, q);
   return { delta, tile: clampQi(q) };
 }
 
@@ -310,12 +315,13 @@ export function exchangeMana(s: GameState, u: Unit): ManaExchange {
  * 玩家看到的"抽走 49"和"浓度从 100 掉到 50.25"不会打架。
  */
 export function drainQiAt(s: GameState, x: number, y: number, ratio: number): number {
-  const tile = s.tiles[idx(s, x, y)];
+  const i = idx(s, x, y);
+  const tile = s.tiles[i];
   if (!tile) return 0;
   const q = qiOfTile(tile);
   const take = Math.min(q, Math.floor(q * Math.max(0, Math.min(1, ratio))));
   if (take <= 0) return 0;
-  writeQi(tile, q - take);
+  writeQi(s, i, q - take);
   return take;
 }
 
@@ -365,11 +371,12 @@ export function previewExchange(s: GameState, u: Unit): ManaExchange {
  * 出现负数或者 120/100 这种格子。
  */
 export function raiseQiAt(s: GameState, x: number, y: number, amount: number): number {
-  const tile = s.tiles[y * s.w + x];
+  const i = idx(s, x, y);
+  const tile = s.tiles[i];
   if (!tile) return 0;
   const before = qiOfTile(tile);
-  writeQi(tile, before + amount);
-  return qiOfTile(tile) - before;
+  writeQi(s, i, before + amount);
+  return qiOfTile(s.tiles[i]) - before;
 }
 
 export const QI_VIEW_TIERS = 5;

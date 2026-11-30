@@ -42,7 +42,8 @@ import type { ResourceCost } from '../core/resources.ts';
 import { heatStep } from '../core/heat.ts';
 import { unitArtUrl } from './unit-art.ts';
 import { hillRelief } from './hill-relief.ts';
-import { createAngledBoard, type AngledCamera } from './angled-board.ts';
+import type { AngledCamera } from './angled-camera.ts';
+import type { createAngledBoard } from './angled-board.ts';
 import { uiTerrainOn } from './terrain-art.ts';
 import { unitInsignia, unitRole } from './unit-insignia.ts';
 
@@ -249,6 +250,12 @@ const TERRAIN_CLASS: Record<string, string> = {
   shadow: 't-shadow',
 };
 
+function ensureCombatCues(el: HTMLElement): void {
+  if (!el.querySelector('.combat-cues')) {
+    el.insertAdjacentHTML('beforeend', '<div class="combat-cues" aria-hidden="true"></div>');
+  }
+}
+
 function ensureStructure(el: HTMLElement): void {
   if (el.querySelector('.tiles')) return;
   // 城市层放在棋子之后：背景透明，所以只在视觉上叠一层边框和血条，
@@ -259,8 +266,9 @@ function ensureStructure(el: HTMLElement): void {
   // 最后两层都在棋子之上：烈度常驻层（上回合挨打）与它的一次性闪烁层（这一下打了哪）。
   // 闪烁层单独一层，是为了不污染常驻层的"内容相同就不写"缓存——那层按格累积、
   // 大多帧不变；这层每次动作都要重播动画，混在一起会互相把对方的 diff 打断。
-  el.innerHTML =
-    '<div class="tiles"></div><div class="board-view"></div><div class="marks"></div><div class="units"></div><div class="cities"></div><div class="heat"></div><div class="heat-flash"></div><div class="combat-cues" aria-hidden="true"></div>';
+  el.insertAdjacentHTML('afterbegin',
+    '<div class="tiles"></div><div class="board-view"></div><div class="marks"></div><div class="units"></div><div class="cities"></div><div class="heat"></div><div class="heat-flash"></div>');
+  ensureCombatCues(el);
 }
 
 /**
@@ -1460,40 +1468,58 @@ function ghostItem(
 }
 
 const angledBoards = new WeakMap<HTMLElement, ReturnType<typeof createAngledBoard>>();
+let angledFactory: typeof createAngledBoard | undefined;
+let angledLoad: Promise<void> | undefined;
 
-export function syncAngledBoard(
+/** 只绘制当前视角。切到另一种视角时释放上一种视角的大图层。 */
+export function renderActiveBoard(
   board: HTMLElement,
   view: PlayerView,
   ui: BoardUi,
-  enabled: boolean,
+  angled: boolean,
   camera?: AngledCamera,
+  only?: ReadonlySet<number>,
+  onAngledReady?: () => void,
 ): void {
+  const wasAngled = board.classList.contains('has-angled-view');
   let canvas = board.querySelector<HTMLCanvasElement>('.angled-board');
   let renderer = angledBoards.get(board);
-  if (enabled && !canvas) {
+  if (angled && !canvas && !angledFactory &&
+      typeof board.ownerDocument.defaultView?.CanvasRenderingContext2D === 'function') {
+    angledLoad ??= import('./angled-board.ts').then((mod) => {
+      angledFactory = mod.createAngledBoard;
+      if (board.isConnected) onAngledReady?.();
+    }).catch((error) => console.warn('[棋盘] 斜俯视加载失败', error));
+  }
+  if (angled && !canvas && angledFactory) {
     canvas = board.ownerDocument.createElement('canvas');
     canvas.className = 'angled-board';
     canvas.setAttribute('aria-label', '斜俯视棋盘');
-    renderer = createAngledBoard(canvas, board.ownerDocument.baseURI);
+    renderer = angledFactory(canvas, board.ownerDocument.baseURI);
     if (renderer) {
       angledBoards.set(board, renderer);
       board.appendChild(canvas);
     }
   }
-  const active = enabled && Boolean(renderer);
+  const active = angled && Boolean(renderer);
   board.classList.toggle('has-angled-view', active);
   if (canvas) canvas.hidden = !active;
-  if (!active) {
-    renderer?.setHover(null);
+  if (active && renderer) {
+    if (!wasAngled) {
+      for (const layer of Array.from(board.children)) {
+        if (layer.matches('.tiles, .board-view, .marks, .units, .cities, .heat, .heat-flash')) layer.remove();
+      }
+      ensureCombatCues(board);
+    }
+    const s = view.state;
+    board.classList.toggle('fog', s.fog);
+    board.classList.toggle('big', s.w * s.h >= 1024);
+    board.classList.toggle('blackout', view.terrainHidden);
+    renderer.draw(view, ui, camera);
     return;
   }
-  if (renderer && camera) {
-    const cur = renderer.getCamera();
-    if (Math.abs(cur.yaw - camera.yaw) >= 0.0005 || Math.abs(cur.tilt - camera.tilt) >= 0.0005) {
-      renderer.setCamera(camera);
-    }
-  }
-  renderer?.draw(view, ui);
+  if (wasAngled) renderer?.suspend();
+  renderBoard(board, view, ui, wasAngled ? undefined : only);
 }
 
 export function angledBoardCamera(board: HTMLElement): AngledCamera | null {

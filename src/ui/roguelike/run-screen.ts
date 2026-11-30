@@ -161,17 +161,19 @@ export interface SettlePanelOptions {
   left: RosterUnit[];
   refund: number;
   halfDone: boolean;
-  onNext: () => void;
+  ending?: 'clear' | 'wiped';
+  onNext: () => boolean | void;
 }
 
 export function openSettlePanel(opts: SettlePanelOptions): void {
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
+  const title = opts.ending === 'clear' ? '通关' : opts.ending === 'wiped' ? '本局结束' : opts.halfDone ? '败退' : '撤离完成';
   mask.innerHTML = `
     <div class="modal rogue-panel">
       <div class="modal-head">
-        <h2 class="modal-title-ico">${uiIcon('flag')}${opts.halfDone ? '败退' : '撤离完成'}</h2>
-        <p>${opts.halfDone ? '没清完敌人就撤了，结算只给三成。' : '清完场了，看看带回来什么。'}</p>
+        <h2 class="modal-title-ico">${uiIcon('flag')}${title}</h2>
+        ${opts.ending ? '' : `<p>${opts.halfDone ? '未清场撤离，按三成结算。' : '检查撤离成果。'}</p>`}
       </div>
       <div class="modal-body">
         <div class="rogue-stats">
@@ -183,7 +185,7 @@ export function openSettlePanel(opts: SettlePanelOptions): void {
         ${
           opts.taken.length > 0
             ? `<div class="field-hint">带走：${opts.taken.map((u) => `${esc(u.type)}(${u.hp})`).join('、')}</div>`
-            : '<div class="field-hint">一个都没带回来——下一关只能靠新征的兵。</div>'
+            : opts.ending ? '' : '<div class="field-hint">下一关可重新招募部队。</div>'
         }
         ${
           opts.left.length > 0
@@ -192,14 +194,13 @@ export function openSettlePanel(opts: SettlePanelOptions): void {
         }
       </div>
       <div class="modal-foot">
-        <button class="btn btn-primary" data-act="next">继续</button>
+        <button class="btn btn-primary" data-act="next">${opts.ending ? '返回首页' : '继续'}</button>
       </div>
     </div>`;
   mask.addEventListener('click', (ev) => {
     const act = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
-    if (act === 'next') {
+    if (act === 'next' && opts.onNext() !== false) {
       mask.remove();
-      opts.onNext();
     }
   });
   document.body.appendChild(mask);

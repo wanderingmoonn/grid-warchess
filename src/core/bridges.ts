@@ -1,4 +1,4 @@
-import { boardIdOf, boardIds, boardOf, EARTH, hasBoard, idxOn, tileOn, type BoardGrid } from './board.ts';
+import { boardIdOf, boardIds, boardOf, EARTH, hasBoard, idxOn, setBoardTile, tileOn, type BoardGrid } from './board.ts';
 import { underConstruction } from './query.ts';
 import { seatsOf, type BoardId, type BridgeFacility, type GameState, type Terrain, type Tile, type Unit } from './types.ts';
 
@@ -65,12 +65,14 @@ export function migrateBridges(s: GameState): GameState {
       const unit = built?.get(i);
       const recorded = unit?.custom?.deckFrom;
       const bed = board.bridgeDeck?.[i] ?? (typeof recorded === 'string' ? recorded as Terrain : 'water');
-      tile.terrain = bed === 'bridge' ? 'water' : bed;
-      if (unit) tile.bridge = { source: 'unit', unitId: unit.id };
+      // 存档检查点会共享 tiles：迁移必须走 setBoardTile 复制，不能原地改格子。
+      const next: Tile = { ...tile, terrain: bed === 'bridge' ? 'water' : bed };
+      if (unit) next.bridge = { source: 'unit', unitId: unit.id };
       else if (!statics || statics.has(i)) {
-        tile.bridge = { source: 'map' };
+        next.bridge = { source: 'map' };
         publicBridges[i] = true;
       }
+      setBoardTile(board, i, next);
     }
     delete board.bridgeDeck;
     delete board.mapBridges;

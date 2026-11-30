@@ -140,7 +140,9 @@ import type {
   ProduceSource,
 } from './types.ts';
 import { seatsOf } from './types.ts';
-import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn } from './board.ts';
+import {
+  boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles,
+} from './board.ts';
 import { bridgeAt, bridgeSupportedBy, layUnitBridge, migrateBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, placeCityUnit } from './city.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
@@ -322,7 +324,7 @@ export function patchTerrain(
      */
     if (t.terrain === 'city' || bridgeAt(t)) continue;
     patch.push({ x, y, from: t.terrain, until });
-    t.terrain = terrain;
+    setBoardTile(s, y * s.w + x, { ...t, terrain });
     changed += 1;
   }
   return changed;
@@ -338,7 +340,7 @@ function expireTemps(s: GameState): void {
         continue;
       }
       const t = s.tiles[p.y * s.w + p.x];
-      if (t) t.terrain = p.from;
+      if (t) setBoardTile(s, p.y * s.w + p.x, { ...t, terrain: p.from });
     }
     s.terrainPatches = keep;
   }
@@ -1418,6 +1420,17 @@ export function supplyEraAt(
 
 export function cloneState(s: GameState): GameState {
   return structuredClone(s);
+}
+
+/** 单步结算复制可写字段。兵种定义归这一局共享，地形在实际改格子时复制。 */
+function cloneActionState(s: GameState): GameState {
+  const { tiles, unitTypes, boards, ...mutable } = s;
+  const next: GameState = { ...structuredClone(mutable), tiles: shareBoardTiles(tiles), unitTypes };
+  if (boards) {
+    next.boards = Object.fromEntries(Object.entries(boards).map(([id, { tiles, ...grid }]) =>
+      [id, { ...structuredClone(grid), tiles: shareBoardTiles(tiles) }]));
+  }
+  return next;
 }
 
 // ── 奇想兵种包：魔法、属性、状态 ─────────────────────────────────────────
@@ -5195,7 +5208,7 @@ function addCityFor(s: GameState, owner: PlayerId, left: number, top: number): v
     size,
     owner,
     era,
-  }));
+  }, (i, tile) => setBoardTile(s, i, tile)));
 }
 
 /**
@@ -5362,12 +5375,16 @@ function applyTerrainEvent(s: GameState, act: Extract<import('./level.ts').Level
 
       const i = idx(s, x, y);
       const bridge = bridgeAt(tile);
-      if (bridge && act.to === 'deep') {
-        if (bridge.source === 'unit') washedOut.add(bridge.unitId);
-        delete tile.bridge;
-      } else if (tile.terrain === act.to) continue;
+      const washed = !!bridge && act.to === 'deep';
+      if (!washed && tile.terrain === act.to) continue;
 
-      tile.terrain = act.to;
+      const next = { ...tile, terrain: act.to };
+      // 只有深水冲走桥面；浅水只是河床变了，桥还在。
+      if (washed) {
+        if (bridge!.source === 'unit') washedOut.add(bridge!.unitId);
+        delete next.bridge;
+      }
+      setBoardTile(s, i, next);
       changed.add(i);
       if (!bridge || act.to === 'deep') cells.add(i);
     }
@@ -5433,7 +5450,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
     action.type === 'DRAFT_PICK' ||
     action.type === 'DRAFT_TIMEOUT'
   ) {
-    const staged = migrateBridges(cloneState(s));
+    const staged = migrateBridges(cloneActionState(s));
     return applyDraftAction(staged, action, by);
   }
   if (draftInProgress(s)) {
@@ -5441,7 +5458,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   }
   if (by !== s.current) return { ok: false, reason: '还没轮到你行动' };
 
-  const next = migrateBridges(cloneState(s));
+  const next = migrateBridges(cloneActionState(s));
   // 招魂要读"本回合谁没了"，所以每一个动作前后各数一次人头（见 recordDeaths）
   const rosterBefore = rosterOf(next);
 
@@ -5603,7 +5620,9 @@ function syncBridges(s: GameState): void {
       if (!tile || bridge?.source !== 'unit') continue;
       const u = completed.get(bridge.unitId);
       if (u && boardIdOf(u) === id && idxOn(s, id, u.x, u.y) === i) continue;
-      delete tile.bridge;
+      const next = { ...tile };
+      delete next.bridge;
+      setBoardTile(board, i, next);
       collapsed.add(i);
     }
     if (collapsed.size > 0) settleTerrainOccupants(s, id, collapsed, (u, text) => pushLog(s, u.owner, text, true));

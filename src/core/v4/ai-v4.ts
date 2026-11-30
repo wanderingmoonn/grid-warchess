@@ -21,7 +21,7 @@
  * 所以这里按"回合"缓存：同一回合内的后续动作沿用同一份 World 与约束，
  * 只有局面真变了（单位数、金币）才重建。
  */
-import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai.ts';
+import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai-meta.ts';
 import { playerView } from '../fog.ts';
 import { EARTH } from '../board.ts';
 import { buildWorld, unitWorth, type World } from './world.ts';
@@ -33,12 +33,14 @@ import type { Band, BandReport, Constraints, Decision, V4Memory } from './types.
 import type { Action, GameState, PlayerId, Unit } from '../types.ts';
 import { v4Env, v4Say } from './env.ts';
 
-interface TurnCache {
-  /** 缓存键：回合号 + 轮到谁 + 单位数 + 金币。变了就重算 */
-  key: string;
+interface TurnPlan {
   world: World;
   decision: Decision;
   con: Constraints;
+}
+
+interface TurnCache extends TurnPlan {
+  key: string;
   /** 这一回合已经试过、被引擎拒的动作（避免每步重试同一个坏动作） */
   tried: Set<string>;
   /** 这一回合已经造了几个兵。**必须有上限**，否则钱会被换成兵、一个兵都不走 */
@@ -123,6 +125,17 @@ function seeAllOf(s: GameState): boolean {
 export function currentView(s: GameState, me: PlayerId): TurnCache {
   const key = keyOf(s, me);
   if (cache && cache.key === key) return cache;
+  const plan = planTurn(s, me);
+  const { world, decision, con, memory } = plan;
+  writeMemory(s, me, memory);
+  logLane(s, world, con, memory);
+  cache = { world, decision, con, key, tried: new Set(), recruits: 0, combatRecruits: 0 };
+  logSquads(s, me, world, decision, con, memory);
+  return cache;
+}
+
+/** 计算一份计划。只有实际回合提交记忆和日志。 */
+function planTurn(s: GameState, me: PlayerId): TurnPlan & { memory: V4Memory } {
   /*
    * **视野在这里裁一次，然后一路用它。**
    *
@@ -192,11 +205,7 @@ export function currentView(s: GameState, me: PlayerId): TurnCache {
     buildBand: con.buildBand,
     ...laneMemo(s, world, con, decision, mem, s.turn),
   };
-  writeMemory(s, me, nextMem);
-  logLane(s, world, con, nextMem);
-  cache = { key, world, decision, con, tried: new Set(), recruits: 0, combatRecruits: 0 };
-  logSquads(s, world.me, world, decision, con, nextMem);
-  return cache;
+  return { world, decision, con, memory: nextMem };
 }
 
 /** 读记忆。形状是 `types.ts` 里的 `V4Memory` */
@@ -1090,8 +1099,9 @@ export function v4Snapshot(s: GameState, me: PlayerId): {
   /** W3.6 第 5 步：采购要造到多少人（编制之和 + 一支预备队） */
   bandNeed?: Constraints['bandNeed'];
 } {
-  const v = currentView(s, me);
-  return {
+  const v = planTurn(s, me);
+  const { memory } = v;
+  return structuredClone({
     decision: v.decision,
     /* `ids` 只给诊断用（看清楚一支队到底装了谁）；判断一律只看 id/order/n */
     squads: v.con.squads.map((q) => ({ id: q.id, order: q.order, n: q.unitIds.length, ids: q.unitIds })),
@@ -1100,13 +1110,13 @@ export function v4Snapshot(s: GameState, me: PlayerId): {
     upgrade: v.con.upgrade,
     upgradeBlocked: v.con.upgradeBlocked,
     lane: v.con.lane,
-    waves: memoryOf(s, me).waves ?? [],
-    lineGap: memoryOf(s, me).lineGap ?? {},
-    exchangeByCity: memoryOf(s, me).exchangeByCity ?? {},
-    exchange: memoryOf(s, me).exchange ?? [],
-    bands: bandReports(s, v.world, v.con, memoryOf(s, me)),
+    waves: memory.waves ?? [],
+    lineGap: memory.lineGap ?? {},
+    exchangeByCity: memory.exchangeByCity ?? {},
+    exchange: memory.exchange ?? [],
+    bands: bandReports(s, v.world, v.con, memory),
     bandNeed: v.con.bandNeed,
-  };
+  });
 }
 
 /** `AI_MAX_STEPS` 在这个文件里只是给探针看的常量，别在这里循环 */

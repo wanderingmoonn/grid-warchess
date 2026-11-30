@@ -344,6 +344,31 @@ if (ARGS.includes('angled')) {
     throw new Error(`斜俯视画布没出来：${JSON.stringify(info)}`);
   }
   await shot(`30-angled${BIG ? '-32' : ''}${fogOn ? '-fog' : ''}-${tag}`);
+  const layers = () => evaluate(`(() => {
+    const board = document.querySelector('#board');
+    const canvas = board.querySelector('.angled-board');
+    return {
+      tiles: board.querySelectorAll('.tile').length,
+      hasCues: !!board.querySelector('.combat-cues'),
+      bitmap: canvas ? [canvas.width, canvas.height] : null,
+      angled: !canvas?.hidden && board.classList.contains('has-angled-view'),
+      zoomed: board.classList.contains('zoomed'),
+    };
+  })()`);
+  const first = await layers();
+  if (!first.angled || first.tiles !== 0 || !first.hasCues) throw new Error(JSON.stringify(first));
+  await click('[data-act="board-angle"]');
+  const flat = await layers();
+  if (flat.angled || flat.tiles !== scene.w * scene.h || flat.bitmap?.some((n) => n > 1)) {
+    throw new Error(`切回正俯视后图层有误：${JSON.stringify(flat)}`);
+  }
+  await click('[data-act="board-angle"]');
+  await click('[data-act="zoom-in"]');
+  const zoomed = await layers();
+  if (!zoomed.angled || !zoomed.zoomed || zoomed.tiles !== 0 || zoomed.bitmap?.some((n) => n <= 1)) {
+    throw new Error(`斜俯视放大后图层有误：${JSON.stringify(zoomed)}`);
+  }
+  console.log(`${scene.w}×${scene.h} 正俯视绘制 ${flat.tiles} 格，斜俯视保留 ${zoomed.tiles} 个隐藏的平面格`);
   proc.kill();
   staticServer.close();
   console.log('\n完成：', OUT);

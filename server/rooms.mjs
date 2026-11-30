@@ -12,7 +12,7 @@ import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { seatsOf } from '../src/core/types.ts';
 import { trimChatBody } from '../src/net/chat.ts';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
-import { appendChat, readChat, readRow, selectRows, writeRow } from './store.mjs';
+import { allKeys, appendChat, readChatAfter, readRow, withRowHead, writeRow } from './store.mjs';
 import { roomView } from './room-view.mjs';
 
 const TABLE = 'warchess_rooms';
@@ -51,8 +51,7 @@ function authorizedSeat(room, token) {
   }) ?? null;
 }
 
-function fromDisk(code) {
-  const room = readRow(TABLE, code);
+function checkedRoom(room) {
   if (!room) fail(404, '房间不存在');
   if (room.protocol !== 2) fail(410, '这个房间使用旧版权限协议，请重新建房');
   const state = decodeGameState(room.state);
@@ -63,10 +62,8 @@ function fromDisk(code) {
   return room;
 }
 
-function writeRoom(room) {
-  writeRow(TABLE, {
-    ...room, state: encodeGameState(room.state), undo: room.undo ? encodeGameState(room.undo) : undefined,
-  });
+function fromDisk(code) {
+  return checkedRoom(readRow(TABLE, code));
 }
 
 function info(room) {
@@ -81,11 +78,25 @@ function info(room) {
   };
 }
 
-function snapshot(room, seat) {
+function roomHead(room) {
+  return { protocol: room.protocol, credentials: room.credentials, info: info(room) };
+}
+
+function persistRoom(room) {
+  // 落盘用紧凑的 pieces 形态（单位和城混在一个数组里）；读回时由 checkedRoom 解码。
+  const head = roomHead(room);
+  writeRow(TABLE, {
+    ...room,
+    state: encodeGameState(room.state),
+    undo: room.undo ? encodeGameState(room.undo) : undefined,
+  }, head);
+}
+
+function snapshot(room, seat, head = info(room)) {
   const { state } = room;
   const view = state.fog && !state.winner && seat ? playerView(state, seat, false, true) : undefined;
   return {
-    ...info(room), state: roomView(state, seat, room.publicSeed, view),
+    ...head, state: roomView(state, seat, room.publicSeed, view),
     canUndo: Boolean(seat && room.undo && seat === state.current),
     visibleByBoard: view?.visibleByBoard,
   };
@@ -129,7 +140,7 @@ function newRoom(body) {
     credentials: { [seat]: credential }, state, updated_at: new Date().toISOString(),
   };
   const data = snapshot(room, seat);
-  writeRoom(room);
+  persistRoom(room);
   return { seat, snapshot: data };
 }
 
@@ -142,7 +153,7 @@ function claim(room, body) {
   room.credentials[id] = claimToken(body.token);
   room.updated_at = new Date().toISOString();
   const data = snapshot(room, id);
-  writeRoom(room);
+  persistRoom(room);
   return { result: 'ok', snapshot: data };
 }
 
@@ -177,7 +188,7 @@ function commit(room, seat, state, undo) {
   room.revision += 1;
   room.updated_at = new Date().toISOString();
   const data = snapshot(room, seat);
-  writeRoom(room);
+  persistRoom(room);
   return data;
 }
 
@@ -316,51 +327,77 @@ async function autoTurn(room, seat, expected, commander) {
 }
 
 function chat(room, seat, body) {
-  const rows = readChat(room.code);
-  if (body.message === undefined) {
-    const from = Number.isSafeInteger(body.afterId) ? body.afterId : 0;
-    return rows.filter((row) => row.id > from).slice(0, 50);
-  }
   if (typeof body.message !== 'string') fail(400, '聊天内容格式错误');
   const message = trimChatBody(body.message);
   if (!message) fail(400, '说点什么再发');
-  const row = {
-    id: (rows.at(-1)?.id ?? 0) + 1, room: room.code, seat: seat ?? 'watch',
+  return appendChat(room.code, {
+    room: room.code, seat: seat ?? 'watch',
     name: seat ? String(room.state.players[seat].name).slice(0, 24) : '观众',
     body: message, created_at: new Date().toISOString(),
-  };
-  appendChat(room.code, row);
-  return row;
+  });
 }
 
-function presence(room, seat, body) {
-  if (typeof body.clientId !== 'string' || !/^[a-z0-9_-]{6,40}$/i.test(body.clientId)) {
+function chatAfter(code, afterId) {
+  const from = Number.isSafeInteger(afterId) ? afterId : 0;
+  return readChatAfter(code, from, 50);
+}
+
+function countPresence(code, seat, clientId) {
+  if (typeof clientId !== 'string' || !/^[a-z0-9_-]{6,40}$/i.test(clientId)) {
     fail(400, '在线标识格式错误');
   }
   const now = new Date();
-  // Sitting players are listed in room metadata. Only observers need a heartbeat.
-  if (!seat) writeRow('warchess_presence', {
-    id: room.code + '-' + body.clientId, room: room.code, seen_at: now.toISOString(), seen_at_ms: now.getTime(),
+  const table = 'warchess_presence';
+  const prefix = code + '-';
+  if (!seat) writeRow(table, {
+    id: prefix + clientId, room: code, seen_at: now.toISOString(), seen_at_ms: now.getTime(),
   });
-  return { watchers: selectRows('warchess_presence', {
-    filters: [['room', 'eq', room.code], ['seen_at_ms', 'gt', now.getTime() - PRESENCE_TTL_MS]],
-  }).length };
+  const cutoff = now.getTime() - PRESENCE_TTL_MS;
+  let watchers = 0;
+  for (const key of allKeys(table)) {
+    if (!key.startsWith(prefix)) continue;
+    const row = readRow(table, key);
+    if (row?.room === code && row.seen_at_ms > cutoff) watchers += 1;
+  }
+  return watchers;
+}
+
+function readRequest(code, op, body) {
+  return withRowHead(TABLE, code, (header, read, remember) => {
+    const room = () => checkedRoom(read());
+    const validHead = object(header?.info) && object(header.credentials);
+    // 头里没有棋局，只够校验协议版本；解码/migrate 留给真正读到局面的路径。
+    if (validHead && header.protocol !== 2) fail(410, '这个房间使用旧版权限协议，请重新建房');
+    const access = validHead ? header : roomHead(room());
+    if (!validHead) remember(access);
+    const head = access.info;
+    if (op === 'info') return head;
+    const seat = authorizedSeat(access, body.token);
+    if (body.token && !seat) fail(403, '席位凭证无效');
+    if (!seat && !head.watchable) fail(403, '迷雾对局结束后开放观战，请先入座');
+    if (op === 'chat') {
+      if (body.message === undefined) return chatAfter(head.code, body.afterId);
+      return chat(room(), seat, body);
+    }
+    if (op === 'presence') return { watchers: countPresence(head.code, seat, body.clientId) };
+
+    const result = body.sinceRevision === head.revision ? { ...head } : snapshot(room(), seat, head);
+    if (body.chatAfter !== undefined) result.messages = chatAfter(head.code, body.chatAfter);
+    if (body.presenceId !== undefined) result.watchers = countPresence(head.code, seat, body.presenceId);
+    return result;
+  });
 }
 
 export async function roomRequest(code, op, body) {
   if (!object(body)) fail(400, '房间请求格式错误');
   if (op === 'create') return newRoom(body);
+  if (op === 'info' || op === 'snapshot' || op === 'chat' || op === 'presence') {
+    return readRequest(code, op, body);
+  }
   const room = fromDisk(code);
-  if (op === 'info') return info(room);
   if (op === 'claim') return claim(room, body);
   const seat = authorizedSeat(room, body.token);
   if (body.token && !seat) fail(403, '席位凭证无效');
-  if (op === 'snapshot' || op === 'chat' || op === 'presence') {
-    if (!seat && !info(room).watchable) fail(403, '迷雾对局结束后开放观战，请先入座');
-    if (op === 'chat') return chat(room, seat, body);
-    if (op === 'presence') return presence(room, seat, body);
-    return snapshot(room, seat);
-  }
   if (!seat) fail(403, '此操作需要有效的席位凭证');
   if (body.revision !== room.revision) fail(409, '棋局已更新，请重试');
   if (op === 'action') return applyRoomAction(room, seat, body.action);

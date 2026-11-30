@@ -227,7 +227,7 @@ export class ChatFeed {
 
 /* ---------- 云端读写 ---------- */
 
-interface Row {
+export interface RoomChatRow {
   id: number;
   seat: string;
   name: string;
@@ -250,7 +250,7 @@ export function chatSeatOf(raw: string): ChatSeat {
   return 'A';
 }
 
-function toLine(row: Row): ChatLine {
+export function chatLineOf(row: RoomChatRow): ChatLine {
   return {
     id: Number(row.id),
     seat: chatSeatOf(row.seat),
@@ -265,8 +265,8 @@ export async function fetchChat(
   afterId: number,
 ): Promise<{ ok: boolean; lines: ChatLine[]; reason?: string }> {
   try {
-    const rows = await roomApi<Row[]>(seat.code, 'chat', { token: seat.token || undefined, afterId });
-    return { ok: true, lines: rows.map(toLine) };
+    const rows = await roomApi<RoomChatRow[]>(seat.code, 'chat', { token: seat.token || undefined, afterId });
+    return { ok: true, lines: rows.map(chatLineOf) };
   } catch (err) {
     return { ok: false, lines: [], reason: err instanceof Error ? err.message : '读取聊天失败' };
   }
@@ -279,8 +279,8 @@ export async function sendChat(
   const message = trimChatBody(raw);
   if (!message) return { ok: false, reason: '说点什么再发' };
   try {
-    const row = await roomApi<Row>(seat.code, 'chat', { token: seat.token || undefined, message });
-    return { ok: true, line: toLine(row) };
+    const row = await roomApi<RoomChatRow>(seat.code, 'chat', { token: seat.token || undefined, message });
+    return { ok: true, line: chatLineOf(row) };
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : '发送失败' };
   }

@@ -35,7 +35,7 @@ import { openLevelGoals } from './level-goals.ts';
 import { openLevelUnits } from './level-units.ts';
 import { openLevelRules } from './level-rules.ts';
 import type { LevelDef } from '../core/level.ts';
-import { aiNextAction } from '../core/ai.ts';
+import { aiEngines } from '../core/ai-loader.ts';
 import { applyAction } from '../core/rules.ts';
 import { DEFAULT_CONFIG, createMatch } from '../core/setup.ts';
 import { loadCustomUnits } from '../core/customUnits.ts';
@@ -335,8 +335,11 @@ export function openLevelEditor(opts: LevelEditorOptions = {}): void {
    *
    * 分帧跑：一局上千步，同步跑会把界面冻住（玩家会以为崩了）。
    */
+  let selfPlayRunning = false;
   const runSelfPlay = async (level: LevelDef): Promise<void> => {
     tryoutEl.hidden = false;
+    const { aiNextAction } = await aiEngines.v1();
+    if (!mask.isConnected) return;
     const seeds = [11, 22, 33];
     const MAX_TURN = 1200;
     const lines: string[] = [];
@@ -364,6 +367,7 @@ export function openLevelEditor(opts: LevelEditorOptions = {}): void {
           if (guard % 40 === 0) {
             paint(`种子 ${seed}：已走到第 ${s.turn} 次行动…`);
             await new Promise((r2) => window.setTimeout(r2, 0));
+            if (!mask.isConnected) return;
           }
         }
       } catch (err) {
@@ -379,6 +383,7 @@ export function openLevelEditor(opts: LevelEditorOptions = {}): void {
       }
       paint();
       await new Promise((r2) => window.setTimeout(r2, 0));
+      if (!mask.isConnected) return;
     }
     lines.push('这只是"能不能跑完"，不是"好不好玩"——电脑不会集结、不会护人，也看不懂地形。');
     paint();
@@ -632,9 +637,15 @@ export function openLevelEditor(opts: LevelEditorOptions = {}): void {
     }
 
     if (act === 'selfplay') {
+      if (selfPlayRunning) return;
       const ready = readyToPlay();
       if (!ready) return;
-      void runSelfPlay(ready);
+      selfPlayRunning = true;
+      void runSelfPlay(ready)
+        .catch((err) => {
+          footEl.textContent = `自打失败：${err instanceof Error ? err.message : String(err)}`;
+        })
+        .finally(() => { selfPlayRunning = false; });
       return;
     }
   });
