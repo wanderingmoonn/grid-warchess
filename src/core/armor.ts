@@ -1129,9 +1129,15 @@ export type WeaponPick =
  * 不传 `weaponId` 时退到"第一件能开火的武器"，再退到撞击——这样界面只发一个
  * ATTACK 也能用，AI 也不会因为没挑武器就哑火。
  */
-export function resolveArmorWeapon(s: GameState, u: Unit, weaponId: string | undefined, turn: number): WeaponPick {
+export function resolveArmorWeapon(
+  s: GameState,
+  u: Unit,
+  weaponId: string | undefined,
+  turn: number,
+  eligible: (w: WeaponProfile) => boolean = () => true,
+): WeaponPick {
   const off = offlineModules(s, u);
-  const list = weaponsOf(u).filter((x) => !off.has(x.id));
+  const list = weaponsOf(u).filter((x) => !off.has(x.id) && eligible(x.w));
 
   if (weaponId) {
     const own = weaponsOf(u).find((x) => x.id === weaponId);

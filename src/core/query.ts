@@ -1,7 +1,9 @@
 //对 GameState / Unit / 坐标的纯查询：不改变状态、不调用扩展钩子、不依赖 rules.ts 的其他函数，只依赖 types.ts 和基础数据。
 
 // query.ts
-import type { 
+import type {
+  City,
+  CombatTarget,
   GameState, 
   UnitTypeDef, 
   SkillDef, 
@@ -74,7 +76,7 @@ export function skillsOf(
 //   3. 落子（canStandAt / buildSiteError / 产兵位）
 
 /** 占地边长：1（缺省）或 2。传单位或兵种 id 都行。 */
-export function footprintOf(s: GameState, u: Pick<Unit, 'type' | 'custom'> | string): number {
+export function footprintOf(s: GameState, u: Pick<Unit, 'type' | 'custom'> | Pick<City, 'size'> | string): number {
   /*
    * 单位自己的覆盖（法相天地）：放大之后就是 2×2。
    *
@@ -82,6 +84,7 @@ export function footprintOf(s: GameState, u: Pick<Unit, 'type' | 'custom'> | str
    * 改了它等于全场同类一起变大。而这条法术只该让**这一个**人变大。
    */
   if (typeof u !== 'string') {
+    if ('size' in u) return u.size;
     const over = u.custom?.['footprint'];
     if (over === 2 || over === 1) return over;
   }
@@ -90,13 +93,13 @@ export function footprintOf(s: GameState, u: Pick<Unit, 'type' | 'custom'> | str
 }
 
 /** 这一格是不是被它占着。锚点左上，占 n×n。 */
-export function coversTile(s: GameState, u: Unit, x: number, y: number): boolean {
+export function coversTile(s: GameState, u: CombatTarget, x: number, y: number): boolean {
   const n = footprintOf(s, u);
   return x >= u.x && x < u.x + n && y >= u.y && y < u.y + n;
 }
 
 /** 它占的那几格（渲染、存档校验、AI 打分都用得上） */
-export function tilesOfUnit(s: GameState, u: Unit): Array<{ x: number; y: number }> {
+export function tilesOfUnit(s: GameState, u: CombatTarget): Array<{ x: number; y: number }> {
   const n = footprintOf(s, u);
   const out: Array<{ x: number; y: number }> = [];
   for (let dy = 0; dy < n; dy++) {
@@ -111,7 +114,7 @@ export function tilesOfUnit(s: GameState, u: Unit): Array<{ x: number; y: number
  * 打一座 2×2 的兵营，站在它右下角旁边就该是一格，而不是"到左上角三格"。
  * 距离只认锚点的话，大建筑会显得比它看起来更难打——玩家没法从画面推出射程。
  */
-export function distToUnit(s: GameState, from: { x: number; y: number }, u: Unit): number {
+export function distToUnit(s: GameState, from: { x: number; y: number }, u: CombatTarget): number {
   const n = footprintOf(s, u);
   const cx = Math.min(Math.max(from.x, u.x), u.x + n - 1);
   const cy = Math.min(Math.max(from.y, u.y), u.y + n - 1);
@@ -119,7 +122,7 @@ export function distToUnit(s: GameState, from: { x: number; y: number }, u: Unit
 }
 
 /** 两个单位之间的距离：两个矩形的最近距离（锚点对小单位等价于曼哈顿距离） */
-export function distBetweenUnits(s: GameState, a: Unit, b: Unit): number {
+export function distBetweenUnits(s: GameState, a: CombatTarget, b: CombatTarget): number {
   const na = footprintOf(s, a);
   const nb = footprintOf(s, b);
   const ax2 = a.x + na - 1;

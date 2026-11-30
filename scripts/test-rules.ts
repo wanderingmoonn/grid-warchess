@@ -295,6 +295,9 @@ import {
   citiesOf,
   cityById,
   cityRegenOf,
+  cityGarrison,
+  drainDamageLedger,
+  startDamageLedger,
   cityTiles,
   armySize,
   auraBonus,
@@ -1587,6 +1590,139 @@ function siegeScene() {
   return { s, city };
 }
 
+test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
+  const { s, city } = siegeScene();
+  s.fog = false;
+  const gun = place2(s, 'A', 'tower', city.x + city.size, city.y);
+  const order = { type: 'SIEGE', unitId: gun.id, cityId: city.id };
+  gun.buildNeed = 10;
+  gun.buildDone = 5;
+  assert.equal(siegeTargets(s, gun).length, 0);
+  assert.match(applyAction(s, order).reason, /还在施工/);
+
+  delete gun.buildNeed;
+  delete gun.buildDone;
+  s.unitTypes.tower = { ...s.unitTypes.tower, ammo: 1, magicAtk: 20 };
+  gun.ammoLeft = 1;
+  gun.heroBuff = { hidden: true };
+  startDamageLedger();
+  const fired = applyAction(s, order);
+  const ledger = drainDamageLedger();
+  assert.ok(fired.ok, fired.ok ? '' : fired.reason);
+  const after = fired.state.units.find((u) => u.id === gun.id);
+  assert.equal(after.ammoLeft, 0);
+  assert.equal(after.heroBuff?.hidden, undefined);
+  const lost = city.hp - cityById(fired.state, city.id).hp;
+  assert.ok(lost > 0);
+  assert.ok(fired.state.log.some((l) => l.player === 'B' && l.text.includes('城墙损失')));
+  assert.ok(ledger.some((l) => l.dstId === city.id && l.kind === 'siege' && l.amount === lost));
+});
+
+test('攻城使用装甲模块的射程、打建筑倍率、冷却与溅射', () => {
+  const s = fresh({ expansionIds: ['armor-era7'], startEra: 7 });
+  const city = citiesOf(s, 'B')[0];
+  s.fog = false;
+  s.current = 'A';
+  s.units = [];
+  city.hp = city.maxHp = 200;
+  city.armor = 4;
+  const anvil = place(s, 'A', 'armor_anvil', city.x + city.size + 3, city.y);
+  anvil.modules = ['grenade'];
+  place(s, 'A', 'armor_coal', anvil.x, anvil.y + 2);
+  const scout = place(s, 'B', 'militia', city.x + city.size, city.y);
+  const r = applyAction(s, { type: 'SIEGE', unitId: anvil.id, cityId: city.id, weapon: 'grenade' });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(cityById(r.state, city.id).hp, 94); // round(73 × 1.5 − 4)
+  assert.equal(r.state.units.find((u) => u.id === anvil.id).weaponUse.grenade.shots, 1);
+  assert.ok((r.state.units.find((u) => u.id === scout.id)?.hp ?? 0) < scout.hp);
+});
+
+test('攻城按双方完整占地量射程，不能把远端城角当作爆心', () => {
+  const { s, city } = siegeScene();
+  s.fog = false;
+  s.unitTypes.probe_ram = { ...s.unitTypes.militia, id: 'probe_ram', atk: 20, footprint: 2, splash: 1, range: 1 };
+  const ram = place2(s, 'A', 'probe_ram', city.x + city.size, city.y + 1);
+  // 朝南的两格单位只有前排贴城，锚点在城角之外。
+  ram.x = city.x + city.size - 2;
+  ram.y = city.y + city.size;
+  assert.ok(siegeTargets(s, ram).some((c) => c.id === city.id));
+  const near = applyAction(s, { type: 'SIEGE', unitId: ram.id, cityId: city.id });
+  assert.ok(near.ok, near.ok ? '' : near.reason);
+  const far = applyAction(s, { type: 'SIEGE', unitId: ram.id, cityId: city.id, x: city.x, y: city.y });
+  assert.equal(far.ok, false);
+  assert.match(far.reason, /超出射程/);
+  // 锚点斜着隔两格，大型单位的另一列与城相邻。
+  ram.x = city.x + city.size;
+  ram.y = city.y - 1;
+  assert.ok(applyAction(s, { type: 'SIEGE', unitId: ram.id, cityId: city.id }).ok);
+});
+
+test('攻城明确支持破甲，守方自己的咒域不会削城甲', () => {
+  const { s, city } = siegeScene();
+  city.armor = 4;
+  const a = place2(s, 'A', 'militia', city.x + city.size, city.y);
+  const defender = place2(s, 'B', 'militia', city.x, city.y + city.size);
+  const base = damageToCity(a, city, s);
+  defender.x = city.x;
+  defender.y = city.y;
+  defender.extraAbilities = ['curse-aura'];
+  assert.equal(damageToCity(a, city, s), base);
+  s.unitTypes.militia = { ...s.unitTypes.militia, abilities: ['armor-pierce'] };
+  assert.equal(damageToCity(a, city, s), base + 2);
+});
+
+test('废墟保留城址，只有具备入驻能力的地面部队能维持重建机会', () => {
+  const { s, city } = siegeScene();
+  s.cities = s.cities.filter((c) => c.owner !== 'B' || c.id === city.id);
+  const moon = place2(s, 'B', 'militia', city.x, city.y);
+  moon.board = 'moon';
+  assert.equal(cityRegenOf(s, city), 0, '另一张图的兵不算驻军');
+  const fort = place2(s, 'B', 'tower', city.x + city.size + 1, city.y);
+  const townCell = idx(s, city.x, city.y);
+  assert.equal(visibleTilesOf(s, 'B').has(townCell), true);
+  city.ruined = true;
+  city.hp = 0;
+  assert.equal(s.tiles[townCell].cityId, city.id);
+  assert.deepEqual(recruitSpawnCells(s, city.id, undefined, 'militia'), []);
+  assert.equal(isEliminated(s, 'B'), true);
+  s.units = s.units.filter((u) => u.id !== fort.id);
+  assert.equal(visibleTilesOf(s, 'B').has(townCell), false, '废墟本身不提供视野');
+
+  const flyer = place2(s, 'A', 'scout', city.x + city.size, city.y);
+  flyer.layer = 'air';
+  const moved = applyAction(s, { type: 'MOVE', unitId: flyer.id, x: city.x + city.size - 1, y: city.y });
+  assert.ok(moved.ok, moved.ok ? '' : moved.reason);
+  assert.equal(cityById(moved.state, city.id).ruined, true, '空中单位飞过时不会自动重建');
+
+  const soldier = place2(s, 'B', 'militia', city.x + city.size + 1, city.y);
+  assert.equal(isEliminated(s, 'B'), false);
+  assert.equal(cityGarrison(s, city).length, 0);
+  s.current = 'B';
+  soldier.x -= 1;
+  s.players.B.gold = 9999;
+  const rebuilt = applyAction(s, { type: 'MOVE', unitId: soldier.id, x: city.x + city.size - 1, y: city.y });
+  assert.ok(rebuilt.ok, rebuilt.ok ? '' : rebuilt.reason);
+  assert.equal(cityById(rebuilt.state, city.id).ruined, false);
+  assert.equal(cityById(rebuilt.state, city.id).owner, 'B');
+});
+
+test('破城只挤出同图驻军，含只有一角压在城里的大型单位', () => {
+  const { s, city } = siegeScene();
+  const gun = place2(s, 'A', 'scout', city.x + city.size, city.y);
+  const distant = place2(s, 'B', 'militia', city.x, city.y);
+  distant.board = 'moon';
+  const large = place2(s, 'B', 'militia', city.x + city.size - 1, city.y - 1);
+  s.fog = false;
+  large.custom = { footprint: 2 };
+  city.hp = 1;
+  const r = applyAction(s, { type: 'SIEGE', unitId: gun.id, cityId: city.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const moonAfter = r.state.units.find((u) => u.id === distant.id);
+  const groundAfter = r.state.units.find((u) => u.id === large.id);
+  assert.deepEqual([moonAfter.x, moonAfter.y], [distant.x, distant.y]);
+  assert.ok(tilesOfUnit(r.state, groundAfter).every(({ x, y }) => !coversTile(r.state, city, x, y)));
+});
+
 test('攻城溅射：红格盖住的敌人都掉血，盖不到的一个都不掉', () => {
   const { s, city } = siegeScene();
   const gun = place2(s, 'A', 'battery', city.x - 3, city.y);
@@ -1625,7 +1761,7 @@ test('攻城溅射：红格盖住的敌人都掉血，盖不到的一个都不�
 
 test('攻城溅射跟着点中的那一格走，不总是城的左上角', () => {
   const { s, city } = siegeScene();
-  const gun = place2(s, 'A', 'battery', city.x - 3, city.y);
+  const gun = place2(s, 'A', 'battery', city.x - 2, city.y);
   const corner = place2(s, 'B', 'militia', city.x + 1, city.y + 2);
   const left = place2(s, 'B', 'militia', city.x - 1, city.y);
   const hp0 = new Map(s.units.map((u) => [u.id, u.hp]));

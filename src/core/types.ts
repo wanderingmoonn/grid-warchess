@@ -943,24 +943,24 @@ export interface UnitTypeDef {
  * era（时代）也是城市自己的属性：每座城独立升级，
  * 升级后这座城能造更高级的兵，自身耐久和护甲也变强。
  */
-export interface City {
+/** 单位和固定设施共用的棋盘身份与耐久。 */
+export interface BoardPiece {
   id: string;
-  /** 左上角格坐标 */
+  owner: PlayerId;
+  /** 左上角格坐标。 */
   x: number;
   y: number;
-  /**
-   * 这座城在哪张图上；**缺省是地球**。
-   *
-   * 第一个版本里其它图（月球、空间站）不放城，所以它实际上总是 undefined；
-   * 留着是因为"占城"这个动作迟早会跨图，先让字段在，后面只改判定不改成结构。
-   */
+  /** 缺省时位于地球。 */
   board?: BoardId;
-  /** 边长，目前固定 2 */
+  hp: number;
+}
+
+/** 城市是能受击的固定设施，废墟继续使用原有 ID 和占地。 */
+export interface City extends BoardPiece {
+  /** 城市方形占地边长。 */
   size: number;
-  owner: PlayerId;
   /** 时代等级，从 1 开始 */
   era: number;
-  hp: number;
   maxHp: number;
   armor: number;
   /**
@@ -972,7 +972,7 @@ export interface City {
    */
   capturedTurn?: number;
   /**
-   * 已成废墟：城墙被打塌、守军全灭，但**还没被接管**。
+   * 已成废墟：城墙被打塌，但城址仍可入驻重建。
    *
    * 废墟仍然挂在原主名下（所以它不会因为"丢了一座城"直接判负），
    * 但不产出、不产兵、不回血；要派兵走进去并付一笔重建费才真正易主。
@@ -981,21 +981,11 @@ export interface City {
   ruined?: boolean;
 }
 
-export interface Unit {
-  id: string;
+/** 可成为战斗主目标的棋盘设施或单位。 */
+export type CombatTarget = Unit | City;
+
+export interface Unit extends BoardPiece {
   type: string;
-  owner: PlayerId;
-  x: number;
-  y: number;
-  /**
-   * 这个单位站在哪张图上；**缺省是地球**。
-   *
-   * 为什么用可选字段而不是给每个单位都写上：旧存档、旧回放、以及绝大多数
-   * 只在地球上打的代码路径都不需要知道"图"这件事。默认值收在
-   * `core/board.ts` 的 `boardIdOf()` 里，判空只写一处。
-   */
-  board?: BoardId;
-  hp: number;
   /**
    * 肉鸽的"守卫箱"塔（2026-11-29）。
    *
@@ -3047,7 +3037,7 @@ type ActionBase =
       /** 装甲：用哪件武器开火（不填就自动挑第一件能打的，再退到撞击） */
       weapon?: string;
     }
-  | { type: 'SIEGE'; unitId: string; cityId: string; x?: number; y?: number }
+  | { type: 'SIEGE'; unitId: string; cityId: string; x?: number; y?: number; weapon?: string }
   /**
    * 产兵。source 是城市（cityId）或军营（unitId），两者选其一。
    * 军营是"前线的产兵点"，用的还是最近城市的时代科技。
