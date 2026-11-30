@@ -959,6 +959,8 @@ export interface BoardPiece {
 export interface City extends BoardPiece {
   /** 城市方形占地边长。 */
   size: number;
+  /** 联机视图省略城墙数值时使用。 */
+  statsKnown?: false;
   /** 时代等级，从 1 开始 */
   era: number;
   maxHp: number;
@@ -983,6 +985,7 @@ export interface City extends BoardPiece {
 
 /** 可成为战斗主目标的棋盘设施或单位。 */
 export type CombatTarget = Unit | City;
+export type CombatAction = Extract<Action, { type: 'ATTACK' | 'SIEGE' }>;
 
 export interface Unit extends BoardPiece {
   type: string;

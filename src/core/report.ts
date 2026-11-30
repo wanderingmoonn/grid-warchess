@@ -15,6 +15,7 @@
  * "里面不许出现某个名字"。真发不发，由界面那边问玩家。
  */
 
+import { isActiveCity } from './query.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { underConstruction } from './rules.ts';
 import { timelineSummary, type MatchTimeline } from './timeline.ts';
@@ -232,7 +233,7 @@ export function buildMatchReport(
       hp += Math.max(0, u.hp);
     }
 
-    const cities = s.cities.filter((c) => c.owner === side);
+    const cities = s.cities.filter((c) => isActiveCity(c) && c.owner === side);
     const res: Record<string, number> = {};
     for (const [id, n] of Object.entries(s.players[side].res ?? {})) {
       if (typeof n === 'number') res[id] = n;

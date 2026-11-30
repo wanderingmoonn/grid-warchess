@@ -101,6 +101,7 @@ import {
   recruitSpawnCells,
   refreshMemory,
   siegeTargets,
+  canSiegeAt,
   terrainWalkable,
   unloadProblem,
   threatTiles,
@@ -5098,13 +5099,12 @@ function onBoardClick(e: Event): void {
 
   // 3) 城市格：攻城优先（单位不可能站在敌城格上，所以和移动不冲突）
   if (city && selectedId && siege.includes(city.id)) {
-    dispatch({
-      type: 'SIEGE',
-      unitId: selectedId,
-      cityId: city.id,
-      x: coords.x,
-      y: coords.y,
-    });
+    const attacker = state.units.find((unit) => unit.id === selectedId);
+    if (attacker && canSiegeAt(state, attacker, city, coords.x, coords.y)) {
+      dispatch({ type: 'ATTACK', unitId: selectedId, targetId: city.id, x: coords.x, y: coords.y });
+    } else {
+      toast('请选择射程内的城墙');
+    }
     return;
   }
 
@@ -10904,11 +10904,12 @@ function previewHoveredCombat(event: MouseEvent): void {
   const target = known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
     known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
       coversTile(known.state, unit, coords.x, coords.y));
-  const city = known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
-    cityTiles(entry).some((tile) => tile.x === coords.x && tile.y === coords.y));
+  const attacker = known.state.units.find((unit) => unit.id === selectedId);
+  const city = attacker && known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
+    canSiegeAt(known.state, attacker, entry, coords.x, coords.y));
   const action: CombatAction | null = target
     ? { type: 'ATTACK', unitId: selectedId, targetId: target.id, x: coords.x, y: coords.y }
-    : city ? { type: 'SIEGE', unitId: selectedId, cityId: city.id, x: coords.x, y: coords.y } : null;
+    : city ? { type: 'ATTACK', unitId: selectedId, targetId: city.id, x: coords.x, y: coords.y } : null;
   if (action) showCombatPreview(action, false);
   else clearCombatPreview();
 }

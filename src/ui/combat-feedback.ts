@@ -1,9 +1,11 @@
 import type { PlayerView } from '../core/fog.ts';
-import type { Action, City, GameState, PlayerId, Unit } from '../core/types.ts';
+import type { Action, City, CombatAction, GameState, PlayerId, Unit } from '../core/types.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { cityName, simulateCombat, utype } from '../core/rules.ts';
 
-export type CombatAction = Extract<Action, { type: 'ATTACK' | 'SIEGE' }>;
+import { combatTargetOf, footprintOf } from '../core/query.ts';
+
+export type { CombatAction };
 
 export interface CombatHealth {
   name: string;
@@ -37,7 +39,7 @@ export interface CombatCue {
 
 function cue(s: GameState, piece: Unit | City, text: string, self: boolean, below: boolean, delta: number): CombatCue {
   const { x, y } = piece;
-  const size = 'type' in piece ? utype(s, piece.type).footprint ?? 1 : piece.size;
+  const size = footprintOf(s, piece);
   const { w, h } = boardOf(s, boardIdOf(piece));
   const inset = below ? y + size >= h : y === 0;
   const edge = x === 0 ? 'left' : x + size >= w ? 'right' : '';
@@ -86,17 +88,11 @@ function health(s: GameState, before: Unit, after?: Unit): CombatHealth {
   };
 }
 
-function combatTarget(s: GameState, action: CombatAction): Unit | City | undefined {
-  return action.type === 'ATTACK'
-    ? s.units.find((entry) => entry.id === action.targetId)
-    : s.cities.find((entry) => entry.id === action.cityId);
-}
-
 export function forecastCombat(view: PlayerView, me: PlayerId, action: CombatAction): CombatForecast | null {
   const s = view.state;
   const attacker = s.units.find((unit) => unit.id === action.unitId);
   if (!attacker || attacker.owner !== me || s.current !== me) return null;
-  const target = combatTarget(s, action);
+  const target = combatTargetOf(s, action);
   if (!target) return null;
   const result = simulateCombat(s, action);
   if (!result.ok) return null;
@@ -105,16 +101,16 @@ export function forecastCombat(view: PlayerView, me: PlayerId, action: CombatAct
   return {
     action,
     ...hp,
-    collateral: s.units.filter((unit) => unit.id !== attacker.id && (action.type === 'SIEGE' || unit.id !== target.id) &&
+    collateral: s.units.filter((unit) => unit.id !== attacker.id && unit.id !== target.id &&
       (after.units.find((entry) => entry.id === unit.id)?.hp ?? 0) < unit.hp).length,
-    city: action.type === 'SIEGE',
+    city: 'size' in target,
     cues: combatCues(s, attacker, target, hp.attacker, hp.target, true),
   };
 }
 
 export function combatResultCues(before: PlayerView, after: PlayerView, action: CombatAction): CombatCue[] {
   const attacker = before.state.units.find((unit) => unit.id === action.unitId);
-  const target = combatTarget(before.state, action);
+  const target = combatTargetOf(before.state, action);
   if (!attacker || !target) return [];
   const hp = combatHealth(before.state, after.state, attacker, target);
   return combatCues(before.state, attacker, target, hp.attacker, hp.target, false);
@@ -175,9 +171,9 @@ export function actionFeedback(before: PlayerView, after: PlayerView, action: Ac
   const name = unit ? utype(before.state, unit.type).name : '单位';
   if (action.type === 'MOVE') return `${name} 已移动到 ${String.fromCharCode(65 + action.x)}${action.y + 1}`;
   if (action.type === 'ATTACK' || action.type === 'SIEGE') {
-    const target = combatTarget(before.state, action);
+    const target = combatTargetOf(before.state, action);
     if (!target) return '攻击已结算';
-    const remaining = combatTarget(after.state, action);
+    const remaining = combatTargetOf(after.state, action);
     const targetName = 'type' in target ? utype(before.state, target.type).name : cityName(target);
     const current = remaining ? Math.max(0, remaining.hp) : '当前不可见';
     const self = unit ? after.state.units.find((entry) => entry.id === unit.id) : undefined;

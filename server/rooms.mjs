@@ -1,3 +1,4 @@
+import { combatTargetOf } from '../src/core/query.ts';
 import { migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { isAiSide, aiLevelOf, engineForAi, DEFAULT_BUDGET, aiStepCap } from '../src/core/ai-meta.ts';
@@ -191,15 +192,15 @@ function applyRoomAction(room, seat, raw) {
   }
   if (state.fog && (action.type === 'ATTACK' || action.type === 'SIEGE')) {
     const view = playerView(state, seat, false, true);
-    if (action.type === 'ATTACK') {
-      if (!view.state.units.some((unit) => unit.id === action.targetId)) fail(422, '当前无法选择这个目标');
-    } else {
-      const city = state.cities.find((candidate) => candidate.id === action.cityId);
-      if (!city) fail(422, '当前无法选择这个目标');
-      const id = boardIdOf(city);
+    const target = combatTargetOf(state, action);
+    if (!target) fail(422, '当前无法选择这个目标');
+    if ('size' in target) {
+      const id = boardIdOf(target);
       const visible = new Set(view.visibleByBoard[id] ?? []);
       const { w } = boardOf(state, id);
-      if (!cityTiles(city).some(({ x, y }) => visible.has(y * w + x))) fail(422, '当前无法选择这个目标');
+      if (!cityTiles(target).some(({ x, y }) => visible.has(y * w + x))) fail(422, '当前无法选择这个目标');
+    } else if (!view.state.units.some((unit) => unit.id === target.id)) {
+      fail(422, '当前无法选择这个目标');
     }
   }
   let result;

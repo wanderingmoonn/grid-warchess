@@ -2895,7 +2895,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   type CityDamageStage = 0 | 1 | 2 | 3;
 
   function cityDamageStage(city: City): CityDamageStage {
-    if (city.ruined || city.hp <= 0) return 3;
+    if (city.ruined) return 3;
+    if (city.statsKnown === false) return 0;
     if (city.maxHp > 0 && city.hp < city.maxHp) {
       return city.hp >= city.maxHp * 0.5 ? 1 : 2;
     }
@@ -5187,7 +5188,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       const known = !view.terrainHidden || cityTiles(city).some(({ x, y }) => visible.has(y * state.w + x));
       const memory = known ? undefined : view.rememberedCities.get(city.id);
       if (!known && !memory) continue;
-      const rendered = memory ? { ...city, owner: memory.owner, era: memory.era, ruined: memory.ruined } : city;
+      const rendered = memory ? { ...city, owner: memory.owner, era: memory.era, ruined: memory.ruined, statsKnown: false as const } : city;
       let anchor = { x: city.x, y: city.y };
       let bestDist = Infinity;
       for (const ct of cityTiles(city)) {

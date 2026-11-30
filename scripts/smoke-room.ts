@@ -140,6 +140,37 @@ try {
   assert.equal(finished.state.winner, 'A');
   assert.equal(JSON.stringify(finished).includes(tokenB), false);
 
+  const townMatch = structuredClone(fixture);
+  townMatch.config.expansionIds = [];
+  townMatch.fog = true;
+  const home = { ...city, id: 'c-home', x: 2, y: 12, size: 2, owner: 'A' as const };
+  const front = { ...home, id: 'c-front', x: 7, y: 7, owner: 'B' as const, hp: 100, maxHp: 100, armor: 4 };
+  const distant = { ...front, id: 'c-distant', x: 13, y: 1 };
+  townMatch.cities = [home, front, distant];
+  townMatch.units = [{ ...a, id: 'attacker', type: 'militia', x: 6, y: 7, moved: false, acted: false }];
+  townMatch.tiles = townMatch.tiles.map(() => ({ terrain: 'plain', cityId: null }));
+  for (const place of townMatch.cities) {
+    for (let dy = 0; dy < place.size; dy++) {
+      for (let dx = 0; dx < place.size; dx++) {
+        townMatch.tiles[(place.y + dy) * townMatch.w + place.x + dx] = { terrain: 'city', cityId: place.id };
+      }
+    }
+  }
+  const townRoom = await post<Opened>('/rooms', { mode: 'current', state: townMatch, token: tokenA });
+  const townRoute = '/rooms/' + townRoom.snapshot.code;
+  const knownCity = townRoom.snapshot.state.cities.find((c) => c.id === front.id);
+  const unseenCity = townRoom.snapshot.state.cities.find((c) => c.id === distant.id);
+  assert.equal(knownCity?.hp, 100);
+  assert.equal(unseenCity?.statsKnown, false);
+  assert.equal(unseenCity?.ruined === true, false);
+  await post(townRoute + '/action', {
+    token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: 'attacker', targetId: distant.id },
+  }, 422);
+  const siegeResult = await post<RoomSnapshot>(townRoute + '/action', {
+    token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: 'attacker', targetId: front.id, x: 7, y: 7 },
+  });
+  assert.ok((siegeResult.state.cities.find((c) => c.id === front.id)?.hp ?? 100) < 100);
+
   const open = await post<Opened>('/rooms', { mode: 'standard', token: tokenA, fog: false });
   const watch = await post<RoomSnapshot>(`/rooms/${open.snapshot.code}/snapshot`, {});
   assert.equal(watch.state.fog, false);

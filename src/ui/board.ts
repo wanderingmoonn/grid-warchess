@@ -1186,13 +1186,15 @@ export function renderBoard(
       ? `<div class="city-stale">旧情报<span class="city-state-detail"> · ${when}</span></div>`
       : ruined
         ? '<div class="city-ruin">废墟<span class="city-state-detail"> · 待接管</span></div>'
-        : `<div class="city-hp"><i class="${hpClass(ratio)}" style="width:${Math.max(3, ratio * 100)}%"></i></div>
+        : city.statsKnown === false
+          ? '<div class="city-stale">城墙状态未知</div>'
+          : `<div class="city-hp"><i class="${hpClass(ratio)}" style="width:${Math.max(3, ratio * 100)}%"></i></div>
                <div class="city-armor">甲 ${city.armor}</div>`;
     const note = memo
       ? `${when}看到的：时代 ${romanEra(era)}${ruined ? '，当时是废墟' : ''}`
       : ruined
         ? '已成废墟：派兵入驻并支付重建费才能接管'
-        : `耐久 ${city.hp}/${city.maxHp} · 护甲 ${city.armor}`;
+        : city.statsKnown === false ? '城墙状态未知' : `耐久 ${city.hp}/${city.maxHp} · 护甲 ${city.armor}`;
 
     cityParts.push(`<div class="${cls.join(' ')}" data-city-id="${city.id}" style="${style}" title="${cityName(city)} · ${note}">
       <div class="city-plate">

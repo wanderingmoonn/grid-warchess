@@ -1787,6 +1787,16 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     }
   }
 
+  if (city.statsKnown === false) {
+    return `<div class="unit-head">
+        <div class="city-head-copy">
+          <div class="unit-title">${city.ruined ? '废墟' : '城市'} ${cityName(city)}</div>
+          <div class="unit-sub">${s.players[city.owner].name} · ${eraDef(city.era).name}</div>
+        </div>
+      </div>
+      <div class="hint">城墙状态未知</div>`;
+  }
+
   /*
    * 指挥官模式下，自己的城仍然算"我的"。
    *

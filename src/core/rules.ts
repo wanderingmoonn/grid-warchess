@@ -146,7 +146,8 @@ import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFor, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
 import { memoByState, memoTable } from './memo.ts';
-import { skillsOf } from './query.ts';
+import { combatTargetOf, isActiveCity, sameTeam, skillsOf } from './query.ts';
+export { isActiveCity, sameTeam } from './query.ts';
 export { seatsOf };
 import { SKILL_EFFECTS, registerSkillEffect, SKILL_READY_CHECKS, registerSkillTargetCells } from './skill-hooks.ts';
 import type { SkillCtx, SkillHandler } from './skill-hooks.ts';
@@ -1260,11 +1261,6 @@ export function rebuildCost(city: City, free = false): number {
   // 肉鸽里占领敌城没有回报，再收重建费就是倒贴（见 MatchConfig.freeRebuild）
   if (free) return 0;
   return Math.round(city.maxHp * 2.5);
-}
-
-/** 运营中的城市。废墟仍保留棋盘身份和占地。 */
-export function isActiveCity(city: City): boolean {
-  return city.ruined !== true;
 }
 
 function cityCaptureProblem(s: GameState, unit: Unit, city: City): string | null {
@@ -2791,23 +2787,6 @@ export function heroBlocked(s: GameState, player: PlayerId, def: UnitTypeDef): s
  * （桥面算岸），掠水/飞行能进水，高山谁都不能进。城市格按归属判定。
  */
 /**
- * 这两家算不算**一伙的**（同一个队，或者就是自己）。
- *
- * 没写 `seats.teams` 的对局恒等于 `a === b` —— 既有对局一个字都不变。
- *
- * 用到它的地方全是"原来写 `owner === owner`"的判定：
- *   · 打兵 / 打城 / 溅射：同队不能打；
- *   · 寻路占位：同队可以**穿过**（但终点仍然不能停在别人身上）；
- *   · 城市与建筑：同队的城能进、建筑能站。
- */
-export function sameTeam(s: GameState, a: PlayerId, b: PlayerId): boolean {
-  if (a === b) return true;
-  const teams = s.config.level?.seats?.teams;
-  if (!teams || teams.length === 0) return false;
-  return teams.some((group) => group.includes(a) && group.includes(b));
-}
-
-/**
  * 这一席所在的队伍（含自己）。
  *
  * 没写 `seats.teams` 的对局返回 `[p]` —— 一个人一队，界面上"队名"就等于人名，
@@ -3336,8 +3315,7 @@ export function siegeTargets(s: GameState, unit: Unit): City[] {
   return s.cities.filter((city) => {
     if (!isActiveCity(city) || sameTeam(s, city.owner, unit.owner)) return false;
     if (boardIdOf(city) !== boardIdOf(unit) || !cityInSightOf(s, unit.owner, city)) return false;
-    const distance = distBetweenUnits(s, unit, city);
-    return distance > 0 && distance <= siegeRange(s, unit, city, chooseSiegeWeapon(s, unit, distance));
+    return siegeAim(s, unit, city).ok;
   });
 }
 
@@ -5514,9 +5492,12 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
             return { ok: false, reason: '看不见那个位置（视野外）' };
           }
         }
-        return action.type === 'ATTACK'
-          ? doAttack(next, action.unitId, action.targetId, action.x, action.y, action.weapon)
-          : doSiege(next, action.unitId, action.cityId, action.x, action.y, action.weapon);
+        if (!shooter) return { ok: false, reason: '单位不存在' };
+        const target = combatTargetOf(next, action);
+        if (!target) return { ok: false, reason: action.type === 'SIEGE' ? '城市不存在' : '目标不存在' };
+        return 'size' in target
+          ? doSiege(next, shooter, target, action.x, action.y, action.weapon)
+          : doAttack(next, shooter, target, action.x, action.y, action.weapon);
       }
       case 'RECRUIT':
         return doRecruit(
@@ -5710,9 +5691,17 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
 
   // 走进废墟 = 接管。钱要在动之前就查：走到一半发现掏不起重建费，
   // 会留下一个"已经站在城里但城市还是别人的"的中间态，很难收拾。
-  const destTile = tileAt(st, x, y);
-  const destCity = destTile?.cityId ? cityById(s, destTile.cityId) : undefined;
-  const rebuilding = destCity?.ruined && !isAirborne(s, unit) ? destCity : undefined;
+  let rebuilding: City | undefined;
+  if (!isAirborne(s, unit)) {
+    const cityIds = new Set(tilesOfUnit(s, { ...unit, x, y }).map((p) => tileAt(st, p.x, p.y)?.cityId));
+    for (const id of cityIds) {
+      if (!id) continue;
+      const city = cityById(s, id);
+      if (!city || isActiveCity(city) || boardIdOf(city) !== boardIdOf(unit)) continue;
+      if (rebuilding) return { ok: false, reason: '一次只能入驻一座废墟' };
+      rebuilding = city;
+    }
+  }
   if (rebuilding) {
     const reason = cityCaptureProblem(s, unit, rebuilding);
     if (reason) return { ok: false, reason };
@@ -5885,16 +5874,12 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
 
 function doAttack(
   s: GameState,
-  unitId: string,
-  targetId: string,
+  attacker: Unit,
+  defender: Unit,
   hitX?: number,
   hitY?: number,
   weaponId?: string,
 ): ActionResult {
-  const attacker = unitById(s, unitId);
-  const defender = unitById(s, targetId);
-  if (!attacker) return { ok: false, reason: '单位不存在' };
-  if (!defender) return { ok: false, reason: '目标不存在' };
   const reason = strikeReadiness(s, attacker);
   if (reason) return { ok: false, reason };
   /*
@@ -6241,25 +6226,13 @@ function hurtCity(s: GameState, city: City, damage: number, source: Unit, kind =
   return dealt;
 }
 
-function doSiege(
-  s: GameState,
-  unitId: string,
-  cityId: string,
-  hitX?: number,
-  hitY?: number,
-  weaponId?: string,
-): ActionResult {
-  const attacker = unitById(s, unitId);
-  const city = cityById(s, cityId);
-  if (!attacker) return { ok: false, reason: '单位不存在' };
-  if (!city) return { ok: false, reason: '城市不存在' };
-  const reason = strikeReadiness(s, attacker);
-  if (reason) return { ok: false, reason };
-  if (boardIdOf(attacker) !== boardIdOf(city)) return { ok: false, reason: '不在同一张图上，够不着这座城' };
-  if (sameTeam(s, city.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军的城市' };
-  if (!isActiveCity(city)) return { ok: false, reason: '这已经是废墟了，派兵入驻才能接管' };
-  if (!cityInSightOf(s, attacker.owner, city)) return { ok: false, reason: '看不见那座城（在视野外）' };
+type SiegeAim =
+  | { ok: true; hit: { x: number; y: number }; distance: number; weapon?: WeaponProfile; moduleId?: string | null }
+  | { ok: false; reason: string };
 
+function siegeAim(
+  s: GameState, attacker: Unit, city: City, hitX?: number, hitY?: number, weaponId?: string,
+): SiegeAim {
   const rect = { x: city.x, y: city.y, n: city.size };
   const n = footprintOf(s, attacker);
   const front = {
@@ -6278,9 +6251,35 @@ function doSiege(
   if (distance <= 0 || distance > siegeRange(s, attacker, city, picked)) {
     return { ok: false, reason: '所选城墙超出射程' };
   }
+  return { ok: true, hit, distance, weapon: picked?.w, moduleId: picked?.moduleId };
+}
+
+/** 指向指定城格时，使用与实际开火相同的射程、占地和武器判定。 */
+export function canSiegeAt(s: GameState, attacker: Unit, city: City, x: number, y: number): boolean {
+  return siegeAim(s, attacker, city, x, y).ok;
+}
+
+function doSiege(
+  s: GameState,
+  attacker: Unit,
+  city: City,
+  hitX?: number,
+  hitY?: number,
+  weaponId?: string,
+): ActionResult {
+  const reason = strikeReadiness(s, attacker);
+  if (reason) return { ok: false, reason };
+  if (boardIdOf(attacker) !== boardIdOf(city)) return { ok: false, reason: '不在同一张图上，够不着这座城' };
+  if (sameTeam(s, city.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军的城市' };
+  if (!isActiveCity(city)) return { ok: false, reason: '这已经是废墟了，派兵入驻才能接管' };
+  if (!cityInSightOf(s, attacker.owner, city)) return { ok: false, reason: '看不见那座城（在视野外）' };
+
+  const aim = siegeAim(s, attacker, city, hitX, hitY, weaponId);
+  if (!aim.ok) return aim;
+  const { hit, distance, weapon } = aim;
+  const rect = { x: city.x, y: city.y, n: city.size };
 
   attacker.attacksLeft ??= Math.max(1, attacksPerTurn(s, attacker));
-  const weapon = picked?.w;
   const atName = utype(s, attacker.type).name;
   const dmg = debitCityWall(s, city, strikeDamage(s, attacker, city, weapon, distance), attacker, 'siege');
 
@@ -6359,7 +6358,7 @@ function doSiege(
     killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
   }
 
-  finishStrike(s, attacker, weapon, picked?.moduleId);
+  finishStrike(s, attacker, weapon, aim.moduleId);
 
   if (city.hp <= 0) {
     destroyCity(s, city, attacker.owner, attacker);

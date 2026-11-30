@@ -307,6 +307,7 @@ import {
   canStrike,
   attackableTargets,
   siegeTargets,
+  canSiegeAt,
   tileVisibleTo,
   isArmed,
   computeDamage,
@@ -1589,6 +1590,74 @@ function siegeScene() {
   }
   return { s, city };
 }
+
+test('同一座城按棋盘目标 ID 攻击与旧 SIEGE 行为相同', () => {
+  const { s, city } = siegeScene();
+  const guard = place2(s, 'A', 'militia', city.x + city.size, city.y);
+  s.fog = false;
+  const x = city.x + city.size - 1;
+  const y = city.y;
+  assert.equal(canSiegeAt(s, guard, city, x, y), true);
+  assert.equal(canSiegeAt(s, guard, city, city.x, city.y + 1), false);
+  const attack = applyAction(s, { type: 'ATTACK', unitId: guard.id, targetId: city.id, x, y });
+  const siege = applyAction(s, { type: 'SIEGE', unitId: guard.id, cityId: city.id, x, y });
+  assert.ok(attack.ok, attack.ok ? '' : attack.reason);
+  assert.deepEqual(attack, siege);
+  assert.ok(cityById(attack.state, city.id).hp < city.hp);
+});
+
+test('入驻废墟按大型部队的实际占地结算重建费用和归属', () => {
+  const { s, city } = siegeScene();
+  s.fog = false;
+  city.ruined = true;
+  city.hp = 0;
+  const mover = place2(s, 'A', 'militia', city.x - 1, city.y + city.size + 1);
+  mover.custom = { footprint: 2 };
+  const order = { type: 'MOVE', unitId: mover.id, x: mover.x, y: city.y + city.size - 1 };
+  s.players.A.gold = 0;
+  const denied = applyAction(s, order);
+  assert.equal(denied.ok, false);
+  assert.match(denied.reason, /重建.*金币不够/);
+  const gold = 900;
+  s.players.A.gold = gold;
+  const arrived = applyAction(s, order);
+  assert.ok(arrived.ok, arrived.ok ? '' : arrived.reason);
+  const town = cityById(arrived.state, city.id);
+  assert.equal(town.owner, 'A');
+  assert.equal(town.ruined, false);
+  assert.equal(arrived.state.players.A.gold, gold - rebuildCost(city));
+});
+
+test('海军港口结算使用有效城市、同图占地和阵营', () => {
+  const s = fresh({ godMode: true, expansionIds: ['naval'] });
+  const city = citiesOf(s, 'B')[0];
+  s.units = [];
+  s.current = 'A';
+  const x = city.x + city.size;
+  s.tiles[idx(s, x, city.y)].terrain = 'water';
+  city.ruined = true;
+  city.hp = 0;
+  const ship = place2(s, 'B', 'boat', x, city.y);
+  ship.hp = 10;
+  const tick = applyAction(s, { type: 'END_TURN' });
+  assert.ok(tick.ok, tick.ok ? '' : tick.reason);
+  assert.equal(tick.state.units.find((u) => u.id === ship.id).hp, 10);
+  city.ruined = false;
+  city.hp = city.maxHp;
+  const repaired = applyAction(s, { type: 'END_TURN' });
+  assert.ok(repaired.ok, repaired.ok ? '' : repaired.reason);
+  assert.equal(repaired.state.units.find((u) => u.id === ship.id).hp, 14);
+
+  s.units = [];
+  const baseline = incomeResOf(s, 'B').gold;
+  const enemy = place2(s, 'A', 'boat', x, city.y);
+  enemy.board = 'moon';
+  assert.equal(incomeResOf(s, 'B').gold, baseline);
+  delete enemy.board;
+  assert.ok(incomeResOf(s, 'B').gold < baseline);
+  s.config.level = { id: 'allied-dock', seats: { teams: [['A', 'B']] } };
+  assert.equal(incomeResOf(s, 'B').gold, baseline, '同盟船不封锁');
+});
 
 test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
   const { s, city } = siegeScene();

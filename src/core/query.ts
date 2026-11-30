@@ -3,7 +3,9 @@
 // query.ts
 import type {
   City,
+  CombatAction,
   CombatTarget,
+  PlayerId,
   GameState, 
   UnitTypeDef, 
   SkillDef, 
@@ -132,4 +134,19 @@ export function distBetweenUnits(s: GameState, a: CombatTarget, b: CombatTarget)
   const dx = Math.max(0, Math.max(b.x - ax2, a.x - bx2));
   const dy = Math.max(0, Math.max(b.y - ay2, a.y - by2));
   return dx + dy;
+}
+/** 可运行的城墙与产线。废墟仍是棋盘上的固定设施。 */
+export function isActiveCity(city: City): boolean {
+  return city.ruined !== true;
+}
+
+export function sameTeam(s: GameState, a: PlayerId, b: PlayerId): boolean {
+  if (a === b) return true;
+  return s.config.level?.seats?.teams?.some((group) => group.includes(a) && group.includes(b)) ?? false;
+}
+
+/** 旧攻城动作和按棋盘实体 ID 发出的攻击共用目标解析。 */
+export function combatTargetOf(s: GameState, action: CombatAction): CombatTarget | undefined {
+  if (action.type === 'SIEGE') return s.cities.find((city) => city.id === action.cityId);
+  return s.units.find((unit) => unit.id === action.targetId) ?? s.cities.find((city) => city.id === action.targetId);
 }
