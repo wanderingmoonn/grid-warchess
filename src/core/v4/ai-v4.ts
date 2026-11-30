@@ -1125,7 +1125,19 @@ export function aiNextActionV4(
        * 这也回到用户 2026-11-30 00:01 原话的边界：
        * "**判断来的只是骚扰**"——骚扰的特征是**它在打经济**，不是"它离得近"。
        */
-      raidCapped = raid.onEcon > 0 && world.myCombat.length >= need;
+      /*
+       * **封顶再加一条：战力必须够看**（2026-11-30 14:00）。
+       *
+       * 实测 `E-2-01`：只按"兵数够"封顶时，部队战力掉到 **1**（门槛 3）——
+       * 因为"够用"是按**身价**算的，而身价不看我方兵被打了多少、也不看敌方是不是在逼近城。
+       *
+       * 现在要求 **我方战力 ≥ 来犯战力**（`foeWorth` 就是 `raid().worth`，同一个数）。
+       * 这不是新口径：它和"按身价算出需要几个"是**同一个不等式的两边**，
+       * 只是从"个数够"改成"战力够"——个数够不代表打得过（残血的老兵身价还是原值）。
+       */
+      const myWorth = world.myCombat.reduce((n, u) => n + unitWorthOfType(s, u.type), 0);
+      raidCapped =
+        raid.onEcon > 0 && world.myCombat.length >= need && myWorth >= raid.worth;
     }
     const army = raidCapped ? null : recruitAction(s, world, con.need, con.spendCap);
     const rec =

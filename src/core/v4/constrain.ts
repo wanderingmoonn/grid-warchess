@@ -12,7 +12,7 @@
 import { EARTH, boardIdOf, boardOf, tileOn } from '../board.ts';
 import { passable } from '../config.ts';
 import { attackableTargets, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
-import { occupantAt, utype } from '../rules.ts';
+import { occupantAt, recruitPriceOf, unitYieldAt, utype } from '../rules.ts';
 import { eraDef } from '../config.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
 import { stanceOf } from './types.ts';
@@ -1298,21 +1298,148 @@ function planEconPosts(
    * 两格森林一次都没用上，总产反而低。
    * 钱的问题交给"买不起就跳过"，不掺进排序。
    */
+  /*
+   * ════════════════════════════════════════════════════════════════
+   * **③ 下一个造谁：两段式（回本时间 → 容差内比产量）**
+   * （阶段 7 §L，2026-11-30 13:40；用户 13:18 定的口径，13:34 "先按这个测一下"）
+   *
+   * ── 用户的口径（原话）────────────────────────────
+   *
+   * > 人在决定要用哪种经济兵的时候会考虑几种属性：一个是**包含走到岗位耗时的回本时间**，
+   * > 一个是**产量**。**回本时间差异不大的时候，一般会选择产量大的**，
+   * > 因为回本时间里面的小数点没什么用。
+   *
+   * ── 为什么前四次都失败 ───────────────────────────
+   *
+   * 前四次都在找**一个尺子**（每金 / 每格 / 手数），全部失败：
+   *
+   *   · 每金（产 ÷ 价）：**没算走到岗的时间**、**没有容差** → 永远选最便宜的；
+   *   · 每格（产）：**不管价** → 永远选最贵的，会破产（实测经济兵只剩 3 个）；
+   *   · 手数（产 × 手 − 价）：`left` 恒约 20 时退化成"每格"。
+   *
+   * 人的做法**不是折中，是另一个结构**：
+   *
+   *     第一段：算回本手数 = 造价 ÷ 产量 + 走到岗几手
+   *     第二段：在回本"差不多"的里面，**挑产量最大的**
+   *
+   * "差不多"承认了一个事实：**回本差 0.5 手没有意义**（一局 100 手，那是噪声）。
+   *
+   * ── 数据验证（附录 L.3）─────────────────────────
+   *
+   *   谷地：种植园主 产24 价120 回本 **7.00** ＝ 农民 产9 价45 回本 **7.00**
+   *         → 回本一样，产量 2.7 倍 → **选种植园主**（人就是这么做的）
+   *   平原：农业公司 回本 7.42 vs 农民 8.43，产量 48 vs 7 → **选农业公司**
+   *   森林：伐木工 回本 7.83 vs 种植园主 12.00 → 超出容差 → **只能选伐木工**
+   *
+   * ── 唯一要拍的系数：容差 ─────────────────────────
+   *
+   * `PAYBACK_TOLERANCE = 0.15`：**回本差不到 15% 就当一样**。
+   * 一局 100 手、经济兵回本 7 手左右 → 15% ≈ 1 手。
+   * 这就是用户那句"回本时间里面的小数点没什么用"的量化。
+   * 它是**比值**（手数 ÷ 手数），扩展包不影响。
+   *
+   * ── 危险降权 ───────────────────────────────────
+   *
+   * 沿用之前的口径（`DANGER_W`）：贴敌城的岗把"到岗手数"往上加，
+   * **只影响排序，不剔除**（用户 22:40："有些地形会被迫在前方安排经济区，因为有时候没有后方"）。
+   * ════════════════════════════════════════════════════════════════
+   */
   const gold = s.players[world.me]?.gold ?? 0;
-  let next: { type: string; x: number; y: number } | undefined;
+  const PAYBACK_TOLERANCE = 0.15;
+  const DANGER_W = 3;
+  /*
+   * 候选 = 每个空岗 × 每个造得起的经济兵。
+   * **同一个格子能派不同代的兵**（谷地上，种植园主和农民产出分别是 24 和 9），
+   * 这正是旧写法看不到的（它一格只认一个"天然"兵种）。
+   */
+  type Pick = { type: string; x: number; y: number; yield: number; payback: number };
+  const picks: Pick[] = [];
+  /*
+   * **两段式只在"不紧急"的时候用**（2026-11-30 13:55）。
+   *
+   * 实测 `S-012`（守城题）：两段式会挑**更贵**的经济兵（回本更快，但一把要 120 金），
+   * 于是同一笔钱能造的经济兵变少、挤掉防守兵——那局我方兵从 3 个掉到 1 个（T3~T7）。
+   *
+   * 判据：**城守得住才按两段式挑贵的**；守不住（`defensible !== 'hold'`）时
+   * 退回老口径（每格产出最高的那个，也就是按当前代最便宜的那类），
+   * 让钱尽量留在兵上。
+   *
+   * "回本快所以值得买贵的"这个逻辑在**能安心发展**的时候成立；
+   * 城要塌的时候，钱花在兵上比花在更贵的农民上更值。
+   */
+  const calm = world.myCities.every((c) => !c.ruined && world.defensible(c).state === 'hold');
+  /* 这座城最高能造到第几代（引擎硬规则：只能造 ≤ 城代的兵） */
+  const cityEra = world.myCities.reduce((n, c) => Math.max(n, c.era ?? 1), 1);
+  /*
+   * ⚠️ **`usable` 每格只有一个兵种**（`econSpots()` 用"产出最高"给每格定了属性），
+   * 所以只在 `usable` 上取候选，**高层兵永远进不了池子**——
+   * 谷地上它登记的是"农民岗（产 9）"，而种植园主在同一格产 24，却不在候选里。
+   *
+   * 这里**不动 `econSpots()`**（它被 5 处共用，改结构会连带一片），
+   * 只在本函数内按"格子的坐标"重新展开：每格试一遍所有造得起的兵。
+   * 坐标取自 `usable`（那些格已经过"期限内产得出、不能站人、不是桥口"的筛选）。
+   */
   for (const p of usable) {
     const k = p.y * s.w + p.x;
     if (claimed.has(k)) continue;
     if (s.units.some((v) => v.y * s.w + v.x === k)) continue;
-    if (p.gold > gold) continue; /* 买不起就跳过，换下一个岗 */
-    if (!next) {
-      next = { type: p.type, x: p.x, y: p.y };
-      continue;
+    const eta = world.foeEta({ x: p.x, y: p.y });
+    const risk = Number.isFinite(eta) ? Math.max(0, 20 - eta) * DANGER_W : 0;
+    /* 到岗手数（含危险折算）：先扣掉它，再看回本 */
+    const walk = p.turns + risk;
+    for (const def of Object.values(s.unitTypes)) {
+      if (def.category !== 'economy') continue;
+      /*
+       * **城代不够的一律不进候选**（2026-11-30 13:45，`S-015` 实测逼出来的）。
+       *
+       * 第一版只判"买得起"，没判"造得出"。而 4 代农业公司回本只要 5.42 手
+       * （比 2 代伐木工的 7.83 更短），于是 2 代的城一直选中它 →
+       * 引擎每次都拒 → **10 手一个经济兵都没造出来，产出 0**。
+       *
+       * 城代是引擎的硬规则（只能造 ≤ 城代的兵），所以这里必须按它剪枝，
+       * 不能指望"拒了会自动换下一个"（`next` 只返回一个候选，拒了就是空手）。
+       */
+      if ((def.era ?? 1) > cityEra) continue;
+      const g = unitYieldAt(s, { type: def.id } as never, p.x, p.y).gold ?? 0;
+      if (g <= 0) continue;
+      const price = recruitPriceOf(s, world.me, def).gold;
+      if (price > gold) continue; /* 买不起就跳过 */
+      picks.push({ type: def.id, x: p.x, y: p.y, yield: g, payback: price / g + walk });
     }
-    const cur = spots.find((q) => q.x === next!.x && q.y === next!.y)!;
-    if (p.yield > cur.yield || (p.yield === cur.yield && p.turns < cur.turns)) {
-      next = { type: p.type, x: p.x, y: p.y };
+  }
+  let next: { type: string; x: number; y: number } | undefined;
+  if (!calm) {
+    /* 紧急：退回老口径（未认领格里产出最高的那个，产出相同取近的） */
+    for (const p of usable) {
+      const k = p.y * s.w + p.x;
+      if (claimed.has(k)) continue;
+      if (s.units.some((v) => v.y * s.w + v.x === k)) continue;
+      if (p.gold > gold) continue;
+      if (!next) {
+        next = { type: p.type, x: p.x, y: p.y };
+        continue;
+      }
+      const cur = spots.find((q) => q.x === next!.x && q.y === next!.y)!;
+      if (p.yield > cur.yield || (p.yield === cur.yield && p.turns < cur.turns)) {
+        next = { type: p.type, x: p.x, y: p.y };
+      }
     }
+  } else if (picks.length > 0) {
+    /* 第一段：最短回本 */
+    const minPay = Math.min(...picks.map((q) => q.payback));
+    /* 第二段：容差内按产量降序（产量相同取回本短的，再相同取格号小的，保证可复现） */
+    const lim = minPay * (1 + PAYBACK_TOLERANCE);
+    const cand = picks
+      .filter((q) => q.payback <= lim)
+      .sort(
+        (a, b) =>
+          b.yield - a.yield ||
+          a.payback - b.payback ||
+          a.y * s.w + a.x - (b.y * s.w + b.x) ||
+          (a.type < b.type ? -1 : a.type > b.type ? 1 : 0),
+      );
+    const w0 = cand[0]!;
+    next = { type: w0.type, x: w0.x, y: w0.y };
   }
 
   /*
