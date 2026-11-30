@@ -5249,6 +5249,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
         paintUnit(ctx, unit, terrain, selected, target, ui?.me, false) });
     };
+    /*
+     * 城外单位延后到**所有地形画完**再画（2026-11-30）。
+     *
+     * 原来单位跟着自己那一格走：格子按"远→近"排序，前方邻格更近、画得更晚，
+     * 它的地形就会顺手盖住单位向下伸出的脚底——血条左边的"可行动"小圆点首当其冲，
+     * 特定视角下看着像被削掉一块。单位不是贴地的装饰，它必须完整可读。
+     *
+     * 延后之后仍然是画家算法（按脚点距离从远到近），单位之间该遮挡的还遮挡；
+     * 城内驻军留在原地，它们是"在城墙之后"，不能被这一层带出来。
+     */
+    const pendingUnits: Array<{ unit: Unit; key: number }> = [];
     for (const { x, y } of orderedCells) {
       const index = y * state.w + x;
       const blackoutZ = blackoutHeights.get(index);
@@ -5483,10 +5494,20 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
         const group = units.get(index);
         if (group) {
           group.sort((a, b) => Number(isAirborne(state, a)) - Number(isAirborne(state, b)));
-          for (const unit of group) drawUnit(unit);
+          for (const unit of group) {
+            // 空军排在最上：给它一个足够小的 key，排序后最后画。
+            pendingUnits.push({
+              unit,
+              key: camDistSq(unit.x + 0.5, unit.y + 0.5) - (isAirborne(state, unit) ? 1e6 : 0),
+            });
+          }
         }
       }
     }
+
+    // 地形全部落地之后，再把城外单位按脚点距离从远到近补上。
+    pendingUnits.sort((a, b) => b.key - a.key);
+    for (const { unit } of pendingUnits) drawUnit(unit);
 
     // 前景城市信息铭牌层：统一画在所有地块、树林与建筑之后，避免被前景地格或松树截断
     for (const city of cities.values()) {
