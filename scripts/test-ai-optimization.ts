@@ -17,7 +17,7 @@ function arena(): GameState {
    */
   s.fog=false; s.config.aiVision=false; s.units=[]; s.current='A'; s.turn=15;
   s.players.A.gold=0; s.players.B.gold=0;
-  s.cities=[['A',1,1],['A',1,12],['B',12,1],['B',12,12]].map((v,i)=>({id:`city${i}`,owner:v[0] as PlayerId,x:v[1] as number,y:v[2] as number,size:2,era:3,hp:70,maxHp:70,armor:4}));
+  s.cities=[['A',1,1],['A',1,12],['B',12,1],['B',12,12]].map((v,i)=>({kind:'city',id:`city${i}`,owner:v[0] as PlayerId,x:v[1] as number,y:v[2] as number,size:2,era:3,hp:70,maxHp:70,armor:4}));
   for(let y=0;y<s.h;y++)for(let x=0;x<s.w;x++) {
     const c=s.cities.find(c=>x>=c.x&&x<c.x+c.size&&y>=c.y&&y<c.y+c.size);
     s.tiles[y*s.w+x]={terrain:c?'city':'plain',cityId:c?.id??null};
@@ -346,7 +346,7 @@ function twoIslands(): GameState {
   s.fog = false; s.units = []; s.current = 'A'; s.turn = 5;
   s.players.A.gold = 1200; s.players.B.gold = 1200;
   s.cities = [['A',1,1],['A',1,12],['B',12,1],['B',12,12]].map((v,i)=>({
-    id:`city${i}`, owner:v[0] as PlayerId, x:v[1] as number, y:v[2] as number,
+    kind:'city', id:`city${i}`, owner:v[0] as PlayerId, x:v[1] as number, y:v[2] as number,
     size:2, era:3, hp:70, maxHp:70, armor:4,
   }));
   for(let y=0;y<s.h;y++) for(let x=0;x<s.w;x++){

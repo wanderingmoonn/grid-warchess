@@ -23,7 +23,7 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
 
 /** 四邻方向。规则层到处都要用，放这里省得扩展自己再抄一份 */
@@ -200,7 +200,7 @@ export interface AbilityApi {
    */
   convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string): void;
   /** 算一下这个单位打那个单位能造成多少伤害 */
-  computeDamage(s: GameState, attacker: Unit, defender: any, isCounter?: boolean): number;
+  computeDamage(s: GameState, attacker: Unit, defender: BoardUnit, isCounter?: boolean): number;
   /** 算一下这个单位现在的溅射半径 */
   splashRadiusOf(s: GameState, u: Unit): number;
   attacksPerTurn(s: GameState, u: Unit): number;
@@ -216,6 +216,9 @@ export interface AbilityApi {
   killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?: string): void;
   /** 摧毁一座城市：变废墟、挤出守军、写战报。幂等（已废墟的再打不生效）。 */
   destroyCity(s: GameState, city: City, attackerOwner: PlayerId): void;
+  sameTeam(s: GameState, a: PlayerId, b: PlayerId): boolean;
+  /** 对城墙造成直伤并在耐久耗尽时结算破城。 */
+  hurtCity(s: GameState, city: City, amount: number, source: Unit, kind?: string): number;
   /** 把这一格记进战斗烈度（供被攻击方下回合闪红） */
   /**
    * 给"战况烈度"记一格。
@@ -307,6 +310,8 @@ export interface HookCtx {
  * 这一条让面板预览和 AI 试算可以随便调用它们。
  */
 export interface Staged<C> {
+  /** 攻击方钩子可以作用于固定城墙。 */
+  againstCity?: boolean;
   stage: number;
   apply: (c: C) => void;
 }

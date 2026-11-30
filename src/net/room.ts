@@ -21,6 +21,7 @@ export interface RoomInfo {
 export interface RoomSnapshot extends RoomInfo {
   state: GameState;
   canUndo: boolean;
+  movePath?: Array<{ x: number; y: number }>;
   visibleByBoard?: Record<string, number[]>;
 }
 

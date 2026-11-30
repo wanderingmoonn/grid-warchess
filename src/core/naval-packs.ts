@@ -41,9 +41,10 @@ import { DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
-import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import type { City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { navigable } from './config.ts';
-import { cityGap } from './geo.ts';
+import { boardIdOf } from './board.ts';
+import { distBetweenUnits, isActiveCity, sameTeam } from './query.ts';
 import type { ResourceCost } from './resources.ts';
 import { airwingOps, deckLine, deckSpecOf } from './naval-carrier.ts';
 
@@ -1359,7 +1360,7 @@ const BLOCKADE_CAP = 24;
 function blockedIncome(state: GameState, player: PlayerId, income: number): number {
   let lost = 0;
   for (const city of state.cities) {
-    if (city.owner !== player || city.ruined) continue;
+    if (city.owner !== player || !isActiveCity(city)) continue;
     if (!blockaded(state, city, player)) continue;
     lost += BLOCKADE_PER_CITY;
     if (lost >= BLOCKADE_CAP) return Math.max(0, income - BLOCKADE_CAP);
@@ -1367,11 +1368,15 @@ function blockedIncome(state: GameState, player: PlayerId, income: number): numb
   return Math.max(0, income - lost);
 }
 
-/** 这一方有没有水面单位贴在城边（封锁） */
-function blockaded(s: GameState, city: { x: number; y: number; size: number }, owner: PlayerId): boolean {
-  return s.units.some(
-    (u) => u.owner !== owner && s.unitTypes[u.type]?.domain === 'water' && cityGap(city, u) <= 1,
-  );
+/** 港口服务与海上封锁共用同图、城墙状态和完整占地的判定。 */
+function atActivePort(s: GameState, city: City, ship: Unit): boolean {
+  return isActiveCity(city) && boardIdOf(city) === boardIdOf(ship) && distBetweenUnits(s, ship, city) <= 1;
+}
+
+function blockaded(s: GameState, city: City, owner: PlayerId): boolean {
+  return s.units.some((ship) =>
+    ship.hp > 0 && !sameTeam(s, ship.owner, owner) &&
+    s.unitTypes[ship.type]?.domain === 'water' && atActivePort(s, city, ship));
 }
 
 /* ---------------------------------------------------------------------------
@@ -1390,7 +1395,7 @@ function portRepair(state: GameState, player: PlayerId): void {
     const def = state.unitTypes[u.type];
     if (def?.domain !== 'water') continue;
     if (u.hp >= def.maxHp) continue;
-    const atPort = state.cities.some((c) => c.owner === player && cityGap(c, u) <= 1);
+    const atPort = state.cities.some((c) => c.owner === player && atActivePort(state, c, u));
     if (!atPort) continue;
     // 两个包同时开时这个钩子会被叫两次，靠哨兵挡住第二次
     if (u.custom?.portRepairedTurn === state.turn) continue;
@@ -1432,9 +1437,9 @@ function navalPanelLines(state: GameState, unit: Unit): string[] {
   if (deck) lines.push(deck);
   const def = state.unitTypes[unit.type];
   if (def?.domain === 'water') {
-    const enemyCity = state.cities.find((c) => c.owner !== unit.owner && cityGap(c, unit) <= 1);
+    const enemyCity = state.cities.find((c) => !sameTeam(state, c.owner, unit.owner) && atActivePort(state, c, unit));
     if (enemyCity) lines.push(`正在封锁敌城外港：它这一回合少收 ${BLOCKADE_PER_CITY} 金`);
-    const ownCity = state.cities.find((c) => c.owner === unit.owner && cityGap(c, unit) <= 1);
+    const ownCity = state.cities.find((c) => c.owner === unit.owner && atActivePort(state, c, unit));
     if (ownCity) lines.push('停在自家港口：每回合回复 4 点');
   }
   return lines;

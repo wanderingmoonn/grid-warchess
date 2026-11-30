@@ -26,8 +26,9 @@ import {
   type FixedMap,
   type MapPoint,
 } from './fixed-maps.ts';
+import { surfaceTerrain } from './bridges.ts';
 import { terrainCharOf } from './mapgen.ts';
-import type { GameState, PlayerId, Terrain } from './types.ts';
+import type { GameState, PlayerId } from './types.ts';
 
 /**
  * "扩展地形"：地图生成器只有在开对应扩展时才会画出来的那几种。
@@ -103,7 +104,7 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   for (let y = 0; y < state.h; y += 1) {
     let line = '';
     for (let x = 0; x < state.w; x += 1) {
-      const t = (state.tiles[y * state.w + x]?.terrain ?? 'plain') as Terrain;
+      const t = surfaceTerrain(state.tiles[y * state.w + x]) ?? 'plain';
       // 城格在地形层是平原：这一格是不是城由 citiesA/B 记，字符只管地貌
       if (t === 'city') {
         line += '.';

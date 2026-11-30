@@ -28,6 +28,8 @@
  *   召唤物占不了编制却也不能当主力、英雄贵在解锁而不是贵在面板。
  */
 
+import { boardIdOf } from './board.ts';
+import { distBetweenUnits, isActiveCity } from './query.ts';
 import {
   ARMOR_STAGE,
   DAMAGE_STAGE,
@@ -980,7 +982,8 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           apply: (c) => {
             const def = c.api.utype(c.state, c.self.type);
             for (const city of c.api.citiesOf(c.state, c.owner)) {
-              if (c.api.distToCity(c.self, city) > 1 || city.ruined || city.hp >= city.maxHp) continue;
+              if (!isActiveCity(city) || boardIdOf(city) !== boardIdOf(c.self) ||
+                  distBetweenUnits(c.state, c.self, city) > 1 || city.hp >= city.maxHp) continue;
               // 2026-11-07：6 → 10。符文守卫 165 金、只能修 6 点，在同样价钱上
               // 不如多买一个兵——修城这条线本来就只有这一个兵在走，修得不够狠
               // 就等于不存在（400 局里符文守卫 0 次建造）。

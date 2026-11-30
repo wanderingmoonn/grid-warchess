@@ -1,3 +1,4 @@
+import { migrateBridges } from '../core/bridges.ts';
 /**
  * 存档层（本机）。
  *
@@ -17,6 +18,7 @@ import { normalizeExpansionIds } from '../core/expansions.ts';
 import { normalizePlayerNames } from '../core/setup.ts';
 import { pruneLegacyDraftPool } from '../core/draft.ts';
 import { levelById } from '../core/level.ts';
+import { decodeGameState, encodeGameState } from '../core/state-file.ts';
 import type { BoardId, GameState, PlayerId } from '../core/types.ts';
 
 const KEY_MATCH = 'warchess:match:v1';
@@ -104,7 +106,7 @@ export function clearMatchCamera(): void {
 export function saveMatch(s: GameState): void {
   if (suspended) return;
   try {
-    localStorage.setItem(scopedKey, JSON.stringify(s));
+    localStorage.setItem(scopedKey, JSON.stringify(encodeGameState(s)));
     const prev = loadMeta();
     const meta: MatchMeta = {
       createdAt: prev?.createdAt ?? Date.now(),
@@ -154,8 +156,8 @@ export function loadMatch(): GameState | null {
   try {
     const raw = localStorage.getItem(scopedKey);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as GameState;
-    if (!isValidState(parsed)) return null;
+    const parsed = decodeGameState(JSON.parse(raw));
+    if (!parsed) return null;
     /*
      * 关卡改过之后：**照样续档，只提醒一句**。
      *
@@ -199,29 +201,7 @@ export function loadMatch(): GameState | null {
     // 兵种表会被删（2026-11-09 删了弩手）：存档里残留的旧兵种必须在这里摘掉，
     // 否则 `utype()` 一抛错，这局就是"读不开"而不是"少个兵"。
     pruneUnknownUnits(parsed);
-    /*
-     * 2026-11-15 之前的存档没有 `mapBridges`（地图自带的桥面）。
-     *
-     * 那时候 `syncBridges` 会把地图上的桥当成"没有桥单位撑着"而拆掉，
-     * 所以老存档里**还剩下的**桥面基本都是真的架起来的。这里按"读出来时
-     * 是桥面、且那格上没有任何桥单位"补一次——只影响这一份内存数据，
-     * 下次落盘自然写成新格式。
-     */
-    if (parsed.mapBridges === undefined) {
-      const decked = new Set<string>();
-      for (const u of parsed.units ?? []) {
-        if (parsed.unitTypes?.[u.type]?.bridges) decked.add(`${u.x},${u.y}`);
-      }
-      const out: number[] = [];
-      (parsed.tiles ?? []).forEach((t, i) => {
-        if (t?.terrain !== 'bridge') return;
-        const x = i % parsed.w;
-        const y = Math.floor(i / parsed.w);
-        if (!decked.has(`${x},${y}`)) out.push(i);
-      });
-      parsed.mapBridges = out;
-    }
-    return parsed;
+    return migrateBridges(parsed);
   } catch {
     return null;
   }
@@ -247,27 +227,9 @@ export function clearMatch(): void {
   }
 }
 
-function isValidState(s: unknown): s is GameState {
-  if (!s || typeof s !== 'object') return false;
-  const o = s as Partial<GameState>;
-  return (
-    // 版本必须对上，否则结构字段可能缺失，读出来会到处崩
-    o.version === 4 &&
-    typeof o.w === 'number' &&
-    typeof o.h === 'number' &&
-    Array.isArray(o.tiles) &&
-    Array.isArray(o.units) &&
-    Array.isArray(o.cities) &&
-    !!o.players &&
-    !!o.memory &&
-    !!o.config &&
-    !!o.unitTypes
-  );
-}
-
 /** 导出成一段文本，可以直接发微信给对方 */
 export function exportMatch(s: GameState): string {
-  return JSON.stringify({ kind: 'warchess-match', version: 1, state: s });
+  return JSON.stringify({ kind: 'warchess-match', version: 2, state: encodeGameState(s) });
 }
 
 /**
@@ -280,12 +242,12 @@ export function exportMatch(s: GameState): string {
  */
 export function importMatch(text: string): GameState | null {
   try {
-    const parsed = JSON.parse(text) as { kind?: string; state?: GameState };
+    const parsed = JSON.parse(text) as { kind?: string; state?: unknown };
     if (parsed.kind !== 'warchess-match' && parsed.kind !== 'snapshot') return null;
-    if (!parsed.state) return null;
-    if (!isValidState(parsed.state)) return null;
-    normalizePlayerNames(parsed.state);
-    return parsed.state;
+    const state = decodeGameState(parsed.state);
+    if (!state) return null;
+    normalizePlayerNames(state);
+    return migrateBridges(state);
   } catch {
     return null;
   }

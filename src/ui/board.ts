@@ -1,3 +1,4 @@
+import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 /**
  * 棋盘渲染。
  *
@@ -652,7 +653,7 @@ export function renderBoard(
     if (!t) continue;
     const lit = !blackout || visibleSet.has(i);
     const memo = lit ? undefined : rememberedTiles.get(i);
-    dispTerrain[i] = blackout && !lit && memo === undefined ? 'unknown' : (memo ?? t.terrain);
+    dispTerrain[i] = blackout && !lit && memo === undefined ? 'unknown' : (bridgeAt(t) ? 'bridge' : memo ?? surfaceTerrain(t));
   }
   const reachSet = new Set(ui.reach);
   const aimSet = new Set(ui.aimTiles);
@@ -760,7 +761,7 @@ export function renderBoard(
       const lit = !blackout || visibleSet.has(i);
       const memo = lit ? undefined : rememberedTiles.get(i);
       const seen = lit || memo !== undefined;
-      let cls = seen ? `tile ${TERRAIN_CLASS[memo ?? tile.terrain] ?? 't-plain'}` : 'tile unknown';
+      let cls = seen ? `tile ${TERRAIN_CLASS[dispTerrain[i] ?? 'plain'] ?? 't-plain'}` : 'tile unknown';
       if (memo !== undefined) cls += ' remembered';
       if (lit && tile.cityId) {
         const city = s.cities.find((c) => c.id === tile.cityId);
@@ -1185,13 +1186,15 @@ export function renderBoard(
       ? `<div class="city-stale">旧情报<span class="city-state-detail"> · ${when}</span></div>`
       : ruined
         ? '<div class="city-ruin">废墟<span class="city-state-detail"> · 待接管</span></div>'
-        : `<div class="city-hp"><i class="${hpClass(ratio)}" style="width:${Math.max(3, ratio * 100)}%"></i></div>
+        : city.statsKnown === false
+          ? '<div class="city-stale">城墙状态未知</div>'
+          : `<div class="city-hp"><i class="${hpClass(ratio)}" style="width:${Math.max(3, ratio * 100)}%"></i></div>
                <div class="city-armor">甲 ${city.armor}</div>`;
     const note = memo
       ? `${when}看到的：时代 ${romanEra(era)}${ruined ? '，当时是废墟' : ''}`
       : ruined
         ? '已成废墟：派兵入驻并支付重建费才能接管'
-        : `耐久 ${city.hp}/${city.maxHp} · 护甲 ${city.armor}`;
+        : city.statsKnown === false ? '城墙状态未知' : `耐久 ${city.hp}/${city.maxHp} · 护甲 ${city.armor}`;
 
     cityParts.push(`<div class="${cls.join(' ')}" data-city-id="${city.id}" style="${style}" title="${cityName(city)} · ${note}">
       <div class="city-plate">

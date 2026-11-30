@@ -20,6 +20,7 @@
  */
 
 import { navigable } from './config.ts';
+import { increaseCityMaxHp } from './city.ts';
 import { isProducer } from './produce.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Terrain, UnitTypeDef } from './types.ts';
@@ -622,8 +623,7 @@ export const CITY_WORKS: Expansion = {
 
       // 4) 主城：血更厚（城市是这一局的核心，3×3 的城不该比 2×2 的还脆）
       for (const city of state.cities) {
-        city.maxHp = Math.round(city.maxHp * 1.5);
-        city.hp = city.maxHp;
+        increaseCityMaxHp(city, Math.round(city.maxHp * 1.5) - city.maxHp);
       }
 
       // 5) 场上已有的建筑按新上限补血（开局就有城郊设施的场景、读档后的沙盒）

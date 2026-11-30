@@ -1,3 +1,4 @@
+import { surfaceTerrain } from "./bridges.ts";
 /**
  * 战力估值（S4，只算不用）。
  *
@@ -254,7 +255,7 @@ export function econSurvey(s: GameState, me: PlayerId): EconSurvey {
   for (let y = 0; y < s.h; y += 1) {
     for (let x = 0; x < s.w; x += 1) {
       const t = tileAt(s, x, y);
-      if (!t || !passable(t.terrain)) continue;
+      if (!t || !passable(surfaceTerrain(t))) continue;
       if (t.terrain === 'city' || cityAt(s, x, y)) continue;
       if (spawn.has(y * s.w + x)) continue;
       const dOwn = Math.min(...own.map((c) => Math.abs(x - c.x) + Math.abs(y - c.y)));

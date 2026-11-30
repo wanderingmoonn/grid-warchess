@@ -1,3 +1,4 @@
+import { surfaceTerrain } from '../src/core/bridges.ts';
 /**
  * **批 0：让位账（只读）**——`docs/PLAN-V4-PHASE4-2026-11-26.md` §4.23 的第一批。
  *
@@ -273,7 +274,7 @@ function legacyKeepClear(
   }
   for (let y = 0; y < s.h; y++) {
     for (let x = 0; x < s.w; x++) {
-      if (s.tiles[y * s.w + x]?.terrain !== 'bridge') continue;
+      if (surfaceTerrain(s.tiles[y * s.w + x]) !== 'bridge') continue;
       let water = 0;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const t = s.tiles[(y + dy) * s.w + (x + dx)]?.terrain;
@@ -440,7 +441,7 @@ function measure(
     const to = { x: m.x, y: m.y };
     const cellKind = cityCells.has(from.y * s.w + from.x)
       ? '城格'
-      : s.tiles[from.y * s.w + from.x]?.terrain === 'bridge'
+      : surfaceTerrain(s.tiles[from.y * s.w + from.x]) === 'bridge'
         ? '桥面'
         : '城圈';
     if (cellKind === '城格') row.yieldCity += 1;

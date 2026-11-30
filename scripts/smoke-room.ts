@@ -1,12 +1,13 @@
 /** Runs against a loopback HTTP server with a fresh data directory. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { reachableTiles } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import type { StoredGameState } from '../src/core/state-file.ts';
 import type { RoomInfo, RoomSnapshot } from '../src/net/room.ts';
 
 const parent = realpathSync(tmpdir());
@@ -59,6 +60,14 @@ try {
   fixture.memory.B.tilesByBoard = {};
   const hidden = b.y * 16 + b.x;
   fixture.tiles[hidden] = { cityId: null, terrain: 'mountain' };
+  const bridgeCell = hidden + 1;
+  fixture.tiles[bridgeCell] = {
+    cityId: null, terrain: 'marsh', bridge: { source: 'unit', unitId: 'hidden-bridge' },
+  };
+  fixture.units.push({
+    id: 'hidden-bridge', type: 'bridge', owner: 'B', x: b.x + 1, y: b.y,
+    hp: 25, kills: 0, moved: false, acted: false,
+  });
   fixture.players.B.gold = 98765;
   fixture.log.push({ turn: 1, player: 'B', text: 'other-seat-private-log' });
 
@@ -66,6 +75,8 @@ try {
   const room = `/rooms/${created.snapshot.code}`;
   assert.equal(created.seat, 'A');
   assert.equal(created.snapshot.state.tiles[hidden]?.terrain, 'void');
+  assert.deepEqual(created.snapshot.state.tiles[bridgeCell], { cityId: null, terrain: 'void' });
+  assert.doesNotMatch(JSON.stringify(created.snapshot), /hidden-bridge/);
   assert.equal(created.snapshot.state.units.some((u) => u.id === b.id), false);
   assert.equal(created.snapshot.state.players.B.gold, 0);
   assert.notEqual(created.snapshot.state.seed, fixture.seed);
@@ -97,6 +108,7 @@ try {
   const seated = first.result === 'ok' ? first : second;
   if (seated === second) tokenB = competingToken;
   assert.equal(seated.snapshot?.state.units.some((unit) => unit.id === a.id), false);
+  assert.deepEqual(seated.snapshot?.state.tiles[bridgeCell]?.bridge, { source: 'unit', unitId: 'hidden-bridge' });
   assert.equal(JSON.stringify(seated).includes(tokenA), false);
   assert.equal((await post<Claim>(room + '/claim', { seat: 'B', token: tokenB })).result, 'ok');
 
@@ -128,6 +140,51 @@ try {
   const finished = await post<RoomSnapshot>(room + '/snapshot', {});
   assert.equal(finished.state.winner, 'A');
   assert.equal(JSON.stringify(finished).includes(tokenB), false);
+
+  const townMatch = structuredClone(fixture);
+  townMatch.config.expansionIds = [];
+  townMatch.fog = true;
+  const home = { ...city, id: 'c-home', x: 2, y: 12, size: 2, owner: 'A' as const };
+  const front = { ...home, id: 'c-front', x: 7, y: 7, owner: 'B' as const, hp: 100, maxHp: 100, armor: 4 };
+  const distant = { ...front, id: 'c-distant', x: 13, y: 1 };
+  townMatch.cities = [home, front, distant];
+  townMatch.units = [{ ...a, id: 'attacker', type: 'militia', x: 6, y: 7, moved: false, acted: false }];
+  townMatch.tiles = townMatch.tiles.map(() => ({ terrain: 'plain', cityId: null }));
+  for (const place of townMatch.cities) {
+    for (let dy = 0; dy < place.size; dy++) {
+      for (let dx = 0; dx < place.size; dx++) {
+        townMatch.tiles[(place.y + dy) * townMatch.w + place.x + dx] = { terrain: 'city', cityId: place.id };
+      }
+    }
+  }
+  const townRoom = await post<Opened>('/rooms', { mode: 'current', state: townMatch, token: tokenA });
+  const townRoute = '/rooms/' + townRoom.snapshot.code;
+  const townFile = join(folder, 'rooms', townRoom.snapshot.code + '.json');
+  const disk = JSON.parse(readFileSync(townFile, 'utf8'));
+  assert.equal(disk.state.cities, undefined);
+  assert.equal(disk.state.pieces.find((p: { id: string }) => p.id === front.id)?.kind, 'city');
+  const legacy = { ...townMatch, cities: townMatch.cities.map(({ kind: _kind, ...rest }) => rest) };
+  writeFileSync(townFile, JSON.stringify({ ...disk, state: legacy }));
+  const resumed = await post<RoomSnapshot>(townRoute + '/snapshot', { token: tokenA });
+  assert.deepEqual(resumed.state.cities, townRoom.snapshot.state.cities);
+  const knownCity = townRoom.snapshot.state.cities.find((c) => c.id === front.id);
+  const unseenCity = townRoom.snapshot.state.cities.find((c) => c.id === distant.id);
+  assert.equal(knownCity?.hp, 100);
+  assert.equal(unseenCity?.statsKnown, false);
+  assert.equal(unseenCity?.ruined === true, false);
+  await post(townRoute + '/action', {
+    token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: 'attacker', targetId: distant.id },
+  }, 422);
+  const siegeResult = await post<RoomSnapshot>(townRoute + '/action', {
+    token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: 'attacker', targetId: front.id, x: 7, y: 7 },
+  });
+  assert.ok((siegeResult.state.cities.find((c) => c.id === front.id)?.hp ?? 100) < 100);
+  assert.equal(siegeResult.canUndo, true);
+  const savedTown = JSON.parse(readFileSync(townFile, 'utf8')) as { state: StoredGameState; undo: StoredGameState };
+  assert.ok((savedTown.state.pieces.find((piece) => piece.id === front.id)?.hp ?? 100) < 100);
+  assert.equal(savedTown.undo.pieces.find((piece) => piece.id === front.id)?.hp, 100);
+  const restored = await post<RoomSnapshot>(townRoute + '/undo', { token: tokenA, revision: siegeResult.revision });
+  assert.deepEqual(restored.state.cities, resumed.state.cities);
 
   const open = await post<Opened>('/rooms', { mode: 'standard', token: tokenA, fog: false });
   const watch = await post<RoomSnapshot>(`/rooms/${open.snapshot.code}/snapshot`, {});

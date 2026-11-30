@@ -13,7 +13,8 @@
 
 import { CONFIG } from './config.ts';
 import { activeExpansions } from './expansions.ts';
-import { boardIdOf, boardIds, boardKindOf, boardOf, bridgeBedAt, EARTH, idxOn } from './board.ts';
+import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board.ts';
+import { bridgeAt, migrateBridges } from './bridges.ts';
 import { visibleMarks } from './marks.ts';
 import { cityTiles, idx, isHiddenFrom, visibleTilesOn } from './rules.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain } from './types.ts';
@@ -137,7 +138,7 @@ export function playerView(
   const visible = visibleByBoard[EARTH] ?? [];
   const earthSet = visibleSets[EARTH] ?? new Set<number>();
 
-  const cloned = structuredClone(s);
+  const cloned = migrateBridges(structuredClone(s));
 
   /*
    * 隐藏信息：有些"底牌"和视野无关，是设计上就不给对面看的。
@@ -223,31 +224,20 @@ export function playerView(
     cloned.marks = visibleMarks(s, p, (i) => earthSet.has(i));
   }
 
-  /*
-   * 桥是"修出来的地形"，跟着视野走。
-   *
-   * 地形本身是公开的（基础规则的雾只遮单位），但桥不是地形，是人盖的东西：
-   * 对面趁夜在下游架了一座桥，第二天这边就多出一条过河的路——这件事没有理由
-   * 凭空可见。敌方桥面在视野外时恢复成该格的河床地形。
-   *
-   * 两条边界：
-   *   · 自己修的桥一直知道自己修了，不遮；
-   *   · 地图自带的路桥（固定地图里的 `=`）下面没有桥单位，照常当普通地形显示。
-   */
-  if (!reveal) {
-    for (const u of s.units) {
-      if (!s.unitTypes[u.type]?.bridges) continue;
-      if (u.owner === p) continue;
-      const id = boardIdOf(u);
-      const set = visibleSets[id];
-      if (!set) continue;
-      const i = idxOn(s, id, u.x, u.y);
-      if (set.has(i)) continue;
-      const board = boardOf(cloned, id);
+  // 看不见的格只保留自己修的桥，或上次观察到的桥面。
+  const ownBridges = new Set(s.units.filter((u) => u.owner === p && s.unitTypes[u.type]?.bridges).map((u) => u.id));
+  const rememberedBridges = cloned.memory[p]?.bridgesByBoard;
+  for (const id of ids) {
+    const board = boardOf(cloned, id);
+    const visibleHere = visibleSets[id]!;
+    const known = rememberedBridges?.[id];
+    for (let i = 0; i < board.tiles.length; i++) {
       const tile = board.tiles[i];
-      if (tile?.terrain !== 'bridge') continue;
-      tile.terrain = bridgeBedAt(board, i, u.custom?.deckFrom);
-      if (board.bridgeDeck) delete board.bridgeDeck[i];
+      if (!tile || visibleHere.has(i)) continue;
+      const bridge = bridgeAt(tile);
+      if (bridge?.source === 'unit' && ownBridges.has(bridge.unitId)) continue;
+      if (known?.[i]) tile.bridge = { source: 'memory' };
+      else if (bridge) delete tile.bridge;
     }
   }
 
@@ -360,8 +350,6 @@ export function viewOnBoard(view: PlayerView, id: BoardId): PlayerView {
       w: b.w,
       h: b.h,
       tiles: b.tiles,
-      mapBridges: b.mapBridges,
-      bridgeDeck: b.bridgeDeck,
       units,
       cities,
       // 留痕（水雷、火场）只在地球上，别的图先不给

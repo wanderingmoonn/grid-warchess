@@ -1,3 +1,4 @@
+import { bridgeAt as facilityAt, layUnitBridge, surfaceTerrain } from '../src/core/bridges.ts';
 /**
  * 关卡链路探针（批次 0 的验收脚本）。
  *
@@ -817,7 +818,7 @@ line('21. 改地形：桥塌、水退、兵被挤走');
     bad('找不到 level:cut-bridge', '注册表里没有这张关卡');
   } else {
     let s = createMatch({ ...DEFAULT_CONFIG, level: cut }, 7);
-    const at = (st: GameState, x: number, y: number): string => st.tiles[y * st.w + x]?.terrain ?? '?';
+    const at = (st: GameState, x: number, y: number): string => surfaceTerrain(st.tiles[y * st.w + x]) ?? '?';
     check(at(s, 7, 7) === 'bridge', `开局桥还在（${at(s, 7, 7)}）`);
 
     // 走到第 4 次行动：桥应该没了
@@ -959,10 +960,10 @@ line('23. 地图上的桥不该自己塌');
 {
   const rear = levelById('level:rear-guard')!;
   let s = createMatch({ ...DEFAULT_CONFIG, level: rear }, 1);
-  const bridgeAt = (st: GameState): string => st.tiles[7 * 14 + 6]?.terrain ?? '?';
+  const bridgeAt = (st: GameState): string => surfaceTerrain(st.tiles[7 * 14 + 6]) ?? '?';
   check(bridgeAt(s) === 'bridge', '开局桥在');
   check(s.units.filter((u) => u.owner === 'A').length === 1, '开局守桥的兵在');
-  check((s.mapBridges ?? []).includes(7 * 14 + 6), '这一格被记进 mapBridges（地图自带）');
+  check(facilityAt(s.tiles[7 * 14 + 6])?.source === 'map', '这一格是地图自带的桥');
 
   /*
    * 这一步是关键：以前 `syncBridges` 会在**第一次结算**就把地图桥判成塌了，
@@ -983,10 +984,10 @@ line('23. 地图上的桥不该自己塌');
   {
     let st = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:cut-bridge')! }, 7);
     const W = st.w;
-    const spot = 3 * W + 7; // 河里的一格，不在 mapBridges 里
-    check(!(st.mapBridges ?? []).includes(spot), '这一格不是地图自带的桥');
+    const spot = 3 * W + 7;
+    check(!facilityAt(st.tiles[spot]), '这一格不是地图自带的桥');
     const def = st.unitTypes['bridge']!;
-    st.tiles[spot]!.terrain = 'bridge'; // 模拟 deckBridge
+    st.tiles[spot]!.terrain = 'water';
     st.units.push({
       id: `u${st.nextUnitSeq++}`,
       type: 'bridge',
@@ -998,14 +999,15 @@ line('23. 地图上的桥不该自己塌');
       moved: false,
       acted: false,
     });
+    layUnitBridge(st, st.units.at(-1)!);
     const keep = applyAction(st, { type: 'END_TURN' } as Action);
-    check(keep.ok && keep.state.tiles[spot]?.terrain === 'bridge', '工兵桥有单位撑着：不塌',
+    check(keep.ok && !!facilityAt(keep.state.tiles[spot]), '工兵桥有单位撑着：不塌',
       `实际 ${keep.ok ? keep.state.tiles[spot]?.terrain : '动作被拒'}`);
 
     const without = keep.ok ? keep.state : st;
     without.units = without.units.filter((u) => u.type !== 'bridge');
     const gone = applyAction(without, { type: 'END_TURN' } as Action);
-    check(gone.ok && gone.state.tiles[spot]?.terrain === 'water', '工兵没了：桥面照旧塌回水面',
+    check(gone.ok && gone.state.tiles[spot]?.terrain === 'water' && !facilityAt(gone.state.tiles[spot]), '工兵没了：桥面照旧塌回水面',
       `实际 ${gone.ok ? gone.state.tiles[spot]?.terrain : '动作被拒'}`);
   }
 }
@@ -1232,7 +1234,7 @@ line('25. 孤城：隔河白打与一夫当关都不成立');
    * 只看桥面在 y 方向占了几个格子。只画 (7,7)(8,7) 是"跨过两列河、只开一个口子"，
    * 还是一个兵堵得死。四格才是两条通道。
    */
-  const bridges = s.tiles.map((t, i) => ({ t, i })).filter((x) => x.t.terrain === 'bridge');
+  const bridges = s.tiles.map((t, i) => ({ t, i })).filter((x) => facilityAt(x.t));
   check(bridges.length === 4, `桥面是 2×2 四格（${bridges.length} 格）`, '一格宽＝一个兵封死全场');
   const lanes = new Set(bridges.map((b) => Math.floor(b.i / s.w)));
   check(lanes.size === 2, `两条过河通道（y=${[...lanes].join('/')}）`, '桥还是只有一条通道');
@@ -1648,13 +1650,13 @@ console.log('');
   });
   if (lv2.ok) {
     const st = createMatch({ ...DEFAULT_CONFIG, level: lv2.level }, 3);
-    const bridge = (st.mapBridges ?? [])[0];
-    check(typeof bridge === 'number', '这一关有地图自带的桥');
-    if (typeof bridge === 'number') {
+    const bridge = st.tiles.findIndex((t) => facilityAt(t)?.source === 'map');
+    check(bridge >= 0, '这一关有地图自带的桥');
+    if (bridge >= 0) {
       const r = applyAction(st, { type: 'END_TURN' } as Action);
       const after = r.ok ? r.state : st;
       check(
-        after.tiles[bridge]?.terrain === 'bridge',
+        !!facilityAt(after.tiles[bridge]) && after.tiles[bridge]?.terrain === 'shallow',
         '桥下改成浅水，桥面还在',
         `实际 ${String(after.tiles[bridge]?.terrain)}`,
       );

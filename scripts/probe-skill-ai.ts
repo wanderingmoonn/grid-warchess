@@ -60,7 +60,7 @@ function board(foeAt: { x: number; y: number } | null): Board {
   s.units = [];
   s.marks = [];
   // 城要留一座给 B：没有城的席位会被判出局，虽然这一局不跑回合，但状态别留歪的
-  s.cities = [{ id: 'cb', owner: 'B', x: 12, y: 12, size: 2, era: 6, hp: 70, maxHp: 70, armor: 4 }];
+  s.cities = [{ kind: 'city', id: 'cb', owner: 'B', x: 12, y: 12, size: 2, era: 6, hp: 70, maxHp: 70, armor: 4 }];
   for (let y = 0; y < s.h; y += 1) {
     for (let x = 0; x < s.w; x += 1) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
   }

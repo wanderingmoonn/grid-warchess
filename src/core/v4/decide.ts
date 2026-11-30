@@ -1,3 +1,4 @@
+import { surfaceTerrain } from '../bridges.ts';
 /**
  * **决定层**：这一段时间做什么、做到什么时候、为什么。
  *
@@ -1036,7 +1037,7 @@ export function decide(s: GameState, world: World, mem?: V4Memory): Decision {
      */
     let bank = { ...stand };
     for (let i = 0; i < 6; i += 1) {
-      const t = tileOn(s, EARTH, bank.x, bank.y)?.terrain;
+      const t = surfaceTerrain(tileOn(s, EARTH, bank.x, bank.y));
       if (!t || !passable(t)) break;
       if (t !== 'bridge') break;
       bank = { x: bank.x - dir[0], y: bank.y - dir[1] };
@@ -1047,7 +1048,7 @@ export function decide(s: GameState, world: World, mem?: V4Memory): Decision {
      */
     for (let i = 0; i < 2; i += 1) {
       const nb = { x: bank.x - dir[0], y: bank.y - dir[1] };
-      const t = tileOn(s, EARTH, nb.x, nb.y)?.terrain;
+      const t = surfaceTerrain(tileOn(s, EARTH, nb.x, nb.y));
       if (!t || !passable(t) || t === 'bridge' || t === 'city') break;
       bank = nb;
     }
