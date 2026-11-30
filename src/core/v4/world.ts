@@ -1131,6 +1131,34 @@ export interface World {
    * 所以这个数是**上限**，真实能投入的更少。
    */
   buildable(unitTypeId: string, turns: number, gold?: number): number;
+  /**
+   * **"这几手内实际能打出来的效果"**（阶段 7 §Y，2026-11-30 18:30）——
+   * 这是身价的**对局版**，替代"6 人队身价"用在采购排序上。
+   *
+   * ── 为什么不能直接用 `unitWorthOfType` ──────────────
+   *
+   * `unitWorthOfType` 算的是「**6 个 X 对 6 个 Y**」的比值（`FIT_N = 6`），
+   * 所以：
+   *   · 它是**队**的强度，**不能相加**（附录 S）；
+   *   · 它假设 **Y 是"池子中位数"敌人**，不看你眼前这 3 个装甲车；
+   *   · 它**不管你能不能造出来**（附录 X）。
+   *
+   * ── 这个函数怎么算 ──────────────────────────────
+   *
+   * ```
+   * n    = buildable(兵种, 回合数, 钱)            ← 产能上界
+   * 结果 = squadDuel(该兵种 × n, 眼前敌兵)        ← 逐轮对战
+   * 身价 = 结果.mine ÷ n                          ← 每个兵摊到的"打剩多少"
+   * ```
+   *
+   * **不是"1 个兵多强"，是"这个兵种按我能买的量、打眼前这群敌人，摊下来多强"。**
+   *
+   * 三个都是现成的量：产能（`buildable`）、对战（`squadDuel`）、敌兵（`foeCombat`）。
+   *
+   * ⚠️ 返回 0 表示"这个兵种打眼前这群人一个都剩不下"——采购时会排到最后，
+   * 但**不剔除**（还有"充数"和"防溅射"的情况，见 `recruitAction` 的 `canPad`）。
+   */
+  matchupWorth(unitTypeId: string, turns: number, gold?: number): number;
   /** 这座城现在能造的最便宜的 N 个战斗兵（含价钱） */
   affordableCombat(city: City, gold: number): Array<{ type: string; gold: number }>;
   /**
@@ -1837,6 +1865,24 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       if (price > 0) n = Math.min(n, Math.floor(gold / price));
     }
     return n;
+  };
+
+  /**
+   * 对局身价（见接口说明）。
+   *
+   * `turns` 由调用方给"这批兵要几手内投入战斗"，通常是决定层的 `horizon` 或 3~5。
+   */
+  const matchupWorth = (unitTypeId: string, turns: number, gold?: number): number => {
+    /* 没有敌人 → 退回旧身价（没有对战可算） */
+    if (foeCombat.length === 0) return unitWorthOfType(s, unitTypeId);
+    const n = Math.max(1, buildable(unitTypeId, turns, gold));
+    const r = squadDuel(s, Array(n).fill(unitTypeId), foeCombat.map((u) => u.type), 12);
+    /*
+     * 摊到每个兵：`剩几个 ÷ 造了几个`。
+     * 这样"造 6 个剩 5.3"（0.88）会排在 "造 3 个剩 2.8"（0.93）后面——
+     * 后者每个兵更耐打，但它**造得出来才起作用**（n 已经按产能算过了）。
+     */
+    return r.mine / n;
   };
 
   const developTurns = (): number => {
@@ -2547,6 +2593,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     developTurns,
     raid,
     buildable,
+    matchupWorth,
 
     econSpots() {
       if (spotCache) return spotCache;
