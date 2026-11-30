@@ -38,6 +38,8 @@ export interface RunPanelOptions {
   onStart: () => void;
   onNewRun: (allowRestart: boolean) => void;
   onClose: () => void;
+  /** 局外仓库（跨局）：让人看见"上一局留下了什么" */
+  profile?: { gold: number; keys: number; bestStage: number; clears: number };
   /** 有存档时才有 */
   onAbandon?: () => void;
   /** 卖掉某个兵第 slot 格的装备（面板关掉后由调用方刷新） */
@@ -61,6 +63,10 @@ export function openRunPanel(opts: RunPanelOptions): void {
           <span class="rogue-chip">${uiIcon('gold')}金币 <b>${run.gold}</b></span>
           <span class="rogue-chip">${uiIcon('swords')}兵额 <b>${run.roster.length} / ${cap}</b></span>
           <span class="rogue-chip">${uiIcon('city')}城市时代 <b>${run.cityEra}</b></span>
+          <span class="rogue-chip" title="跨局保留：下一局开局自动带入">
+            ${uiIcon('gold')}仓库 <b>${opts.profile ? opts.profile.gold : 0}</b>
+            ${opts.profile && opts.profile.keys > 0 ? ` + ${opts.profile.keys} 钥匙` : ''}
+          </span>
           <span class="rogue-chip">${uiIcon('flag')}免费建造 <b>${run.freeBuilds}</b></span>
           <span class="rogue-chip">${uiIcon('ready')}遗物 <b>${
             run.relics.length === 0 ? '无' : relicNames(run).join('、')

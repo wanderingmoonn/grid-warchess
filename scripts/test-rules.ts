@@ -38,6 +38,7 @@ import {
 } from '../src/core/roguelike/items.ts';
 import { healRoster, sellGearAt } from '../src/core/roguelike/roster.ts';
 import { evacReadiness, observe } from '../src/core/roguelike/runner.ts';
+import { depositRun, emptyProfile, parseProfile, serializeProfile, withdrawProfile } from '../src/core/roguelike/profile.ts';
 import { placeChests, placeGuards } from '../src/core/roguelike/loot-spots.ts';
 
 import {
@@ -21336,6 +21337,45 @@ test('整备：卖掉某格装备换钱，空格卖不动', () => {
   assert.equal(run.roster[0]!.gear![0], null, '格子清空');
   assert.equal(sellGearAt(run, 0, 0), null, '空格卖不动');
   assert.equal(sellGearAt(run, 9, 0), null, '没有这个兵');
+});
+
+test('局外档案：通关存一半、放弃存三成、全灭一分不留', () => {
+  const base = emptyProfile();
+  const clear = depositRun(base, { gold: 1000, keys: 2, node: 2 }, 'clear');
+  assert.equal(clear.gold, 500, '通关五成');
+  assert.equal(clear.keys, 2, '钥匙全额入库');
+  assert.equal(clear.clears, 1);
+  const abandon = depositRun(base, { gold: 1000, keys: 1, node: 0 }, 'abandon');
+  assert.equal(abandon.gold, 300, '放弃三成');
+  const wiped = depositRun(base, { gold: 1000, keys: 3, node: 3 }, 'wiped');
+  assert.equal(wiped.gold, 0, '全灭不留钱');
+  assert.equal(wiped.keys, 3, '但钥匙是通行证，不跟着清零');
+  assert.equal(wiped.bestStage, 4, '最远一关按 node+1 记');
+});
+
+test('局外档案：开局把仓库取空，钱不会在仓库里生崽', () => {
+  const p0 = depositRun(emptyProfile(), { gold: 800, keys: 1, node: 1 }, 'clear');
+  const taken = withdrawProfile(p0);
+  assert.equal(taken.gold, 400, '该给新局的起手');
+  assert.equal(taken.keys, 1);
+  assert.equal(taken.profile.gold, 0, '仓库归零');
+  assert.equal(taken.profile.keys, 0);
+  assert.equal(taken.profile.runs, 1, '局数 +1');
+  assert.equal(taken.profile.clears, 1, '通关数不能被 withdraw 抹掉');
+  // 再取一次：没钱可取了
+  const again = withdrawProfile(taken.profile);
+  assert.equal(again.gold, 0);
+});
+
+test('局外档案：坏档当空档，负数当 0', () => {
+  assert.equal(parseProfile('not json').gold, 0);
+  assert.equal(parseProfile(null).bestStage, 0);
+  const dirty = parseProfile(JSON.stringify({ v: 1, gold: -50, keys: 'x', bestStage: 2.7, runs: 1, clears: 0 }));
+  assert.equal(dirty.gold, 0, '负数归零');
+  assert.equal(dirty.keys, 0, '非数字归零');
+  assert.equal(dirty.bestStage, 2, '取整');
+  const round = parseProfile(serializeProfile(dirty));
+  assert.deepEqual(round, dirty, '存读要往返一致');
 });
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

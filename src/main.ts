@@ -44,6 +44,14 @@ import { openCardChoice, openRestPanel, openRunPanel, openSettlePanel } from './
 import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.ts';
 import { healRoster } from './core/roguelike/roster.ts';
 import { sellGearAt } from './core/roguelike/roster.ts';
+import {
+  PROFILE_KEY,
+  depositRun,
+  parseProfile,
+  serializeProfile,
+  withdrawProfile,
+  type RunEnding,
+} from './core/roguelike/profile.ts';
 import { placeChests, placeGuards } from './core/roguelike/loot-spots.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
 import { itemById, maxHpWithGear, registerGearVariant, starterKit } from './core/roguelike/items.ts';
@@ -7263,6 +7271,22 @@ function rogueCtx() {
   };
 }
 
+/**
+ * 新开一局：先把仓库取空带进来（2026-11-30）。
+ *
+ * 取空而不是"留着慢慢花"：钱只该从一局流到下一局，不能在仓库里生崽。
+ */
+function startFreshRun(allowRestart: boolean) {
+  const taken = withdrawProfile(readProfile());
+  writeProfile(taken.profile);
+  const run = newRun(randomSeed(), { allowRestart });
+  run.gold = taken.gold;
+  run.keys = taken.keys;
+  if (taken.gold > 0 || taken.keys > 0) {
+    toast(`从仓库带出 ${taken.gold} 金${taken.keys > 0 ? `、${taken.keys} 把钥匙` : ''}`);
+  }
+  return { run, snap: initRunner(), settled: false };
+}
 function openRoguelike(): void {
   const saved = parseRun(localStorage.getItem(RUN_KEY));
   rogue = saved ? { run: saved, snap: initRunner(), settled: false } : null;
@@ -7281,7 +7305,7 @@ function showRunPanel(): void {
       stageTitle: '还没开始：选一档新开一局',
       onStart: () => {},
       onNewRun: (allowRestart) => {
-        rogue = { run: newRun(randomSeed(), { allowRestart }), snap: initRunner(), settled: false };
+        rogue = startFreshRun(allowRestart);
         rogueSave();
         showRunPanel();
       },
@@ -7296,12 +7320,18 @@ function showRunPanel(): void {
     total: SLICE_STAGES.length,
     stageTitle: `${actLabel(rogue.run.node)} · ${st.level.name}${isBossStage(rogue.run.node) ? ' · BOSS' : ''}`,
     onStart: startRogueStage,
+    // 仓库余额：面板上让玩家看见跨局攒了什么（2026-11-30）
+    profile: (() => {
+      const pf = readProfile();
+      return { gold: pf.gold, keys: pf.keys, bestStage: pf.bestStage, clears: pf.clears };
+    })(),
     onNewRun: (allowRestart) => {
       rogue = { run: newRun(randomSeed(), { allowRestart }), snap: initRunner(), settled: false };
       rogueSave();
       showRunPanel();
     },
     onAbandon: () => {
+      archiveRun('abandon');
       localStorage.removeItem(RUN_KEY);
       rogue = null;
       showRunPanel();
@@ -7772,6 +7802,16 @@ function finishRogueStage(): void {
   // 城血要带回下一关（2026-11-19）：不然修城没有意义
   const ownCity = state.cities.find((c) => c.owner === 'A');
   if (ownCity) rogue.run.cityHp = Math.max(1, ownCity.hp);
+  /*
+   * 局外档案（2026-11-30）：通关 / 全灭在这里入库，各写一次。
+   * 放在治疗费与制式装备之后——那时金币才是这一局真正的余额。
+   */
+  if (res.taken.length === 0) {
+    archiveRun('wiped');
+    toast('队伍全灭：这一局的战果不进仓库');
+  } else if (rogue.run.node >= SLICE_STAGES.length - 1) {
+    archiveRun('clear');
+  }
   rogueSave();
   syncRogueHud();
   openSettlePanel({
@@ -7965,6 +8005,39 @@ function syncRogueHud(): void {
   restart.textContent = rogue.run.restartsUsed > 0 ? `重开本关 · ${rogue.run.restartsUsed}` : '重开本关';
 }
 
+/** 读局外档案（坏档当空档，不把脏数据带进新局） */
+function readProfile() {
+  try {
+    return parseProfile(localStorage.getItem(PROFILE_KEY));
+  } catch {
+    return parseProfile(null);
+  }
+}
+
+function writeProfile(p: ReturnType<typeof readProfile>): void {
+  try {
+    localStorage.setItem(PROFILE_KEY, serializeProfile(p));
+  } catch {}
+}
+
+/**
+ * 把这一局能带走的东西写进仓库（2026-11-30）。
+ *
+ * 三个结局各写一次：放弃（三成）、通关（五成）、全灭（一分不留）。
+ * 写完立刻落盘——玩家随时可能关页面。
+ */
+function archiveRun(ending: RunEnding): void {
+  if (!rogue || rogue.run.archived) return;
+  const before = readProfile();
+  const after = depositRun(before, rogue.run, ending);
+  writeProfile(after);
+  rogue.run.archived = true;
+  const gain = after.gold - before.gold;
+  const keys = after.keys - before.keys;
+  if (gain > 0 || keys > 0) {
+    toast(`已存进仓库：${gain} 金${keys > 0 ? `、${keys} 把钥匙` : ''}`);
+  }
+}
 /**
  * 按「撤离」：带着城里的兵立刻结算（2026-11-30）。
  *
