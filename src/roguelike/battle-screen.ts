@@ -21,8 +21,8 @@
  *   2. **守城战的波次**在敌方回合结束时往 `state.units` 追加（不碰规则层）；
  *   3. **场外交涉**（中立单位）—— 战役里没有这种东西，单独补一张小卡。
  */
-import { AI_MAX_STEPS, aiActionKey, aiNextAction } from '../core/ai.ts';
-import { DEFAULT_BUDGET } from '../core/ai-meta.ts';
+import { aiEngines } from '../core/ai-loader.ts';
+import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../core/ai-meta.ts';
 import type { AiBudget } from '../core/ai-meta.ts';
 import { EARTH } from '../core/board.ts';
 import { activeExpansions } from '../core/expansions.ts';
@@ -787,6 +787,15 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     busy = true;
     undoStack.length = 0;
     render();
+    const engine = await aiEngines.v1().catch(() => null);
+    if (!engine || disposed) {
+      busy = false;
+      if (!disposed) {
+        render();
+        flash('AI 加载失败，请刷新后重试');
+      }
+      return;
+    }
     const budget: AiBudget = {
       ...DEFAULT_BUDGET,
       maxRecruit: Math.max(0, init.enemyRecruit - enemyRecruited),
@@ -800,7 +809,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       for (let i = 0; i < AI_MAX_STEPS; i += 1) {
         if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
         await waitWhilePaused();
-        const action = aiNextAction(state, budget, rejected);
+        const action = engine.aiNextAction(state, budget, rejected);
         if (!action) break;
         const r = step(state, action);
         if (!r.ok) {

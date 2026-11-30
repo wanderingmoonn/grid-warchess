@@ -1,13 +1,8 @@
 /**
  * 存档层（本机）。
  *
- * 每次动作后自动落盘，所以刷新、关页面、切设备都不会丢这一局的进度。
- * 联机时这一层存的是**草稿**——只有点了"结束回合"才会把整局推到云端
- * （见 net/room.ts），所以对方看不到你正在怎么摆兵。
- *
- * 一个必须记住的边界：本机的存档是完整的 fullState。
- * 热座模式无所谓（同一个人操作两边），联机模式下意味着
- * "迷雾是界面约定而不是安全边界"。
+ * 连续动作合并写入，结束回合和离开页面时立即保存。
+ * 联机槽保存服务端已经下发的席位视图，和本机对局分开。
  */
 
 import { normalizeUnitTypes } from '../core/customUnits.ts';
@@ -21,6 +16,7 @@ import type { BoardId, GameState, PlayerId } from '../core/types.ts';
 
 const KEY_MATCH = 'warchess:match:v1';
 const KEY_META = 'warchess:meta:v1';
+const AUTOSAVE_MS = 400;
 
 /**
  * 当前存档写到哪个键。
@@ -31,6 +27,8 @@ const KEY_META = 'warchess:meta:v1';
  *   2. 同一个浏览器同时挂两局也不会互相覆盖。
  */
 let scopedKey = KEY_MATCH;
+let pending: { key: string; state: GameState } | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * 存档暂停开关。
@@ -45,12 +43,16 @@ let scopedKey = KEY_MATCH;
 let suspended = false;
 
 export function suspendSaves(on: boolean): void {
+  if (on) flushMatchSave();
   suspended = on;
 }
 
 /** 切到某个房间的草稿槽；传 null 回到本机对局 */
 export function setSaveScope(roomCode: string | null): void {
-  scopedKey = roomCode ? `${KEY_MATCH}:room:${roomCode}` : KEY_MATCH;
+  const key = roomCode ? `${KEY_MATCH}:room:${roomCode}` : KEY_MATCH;
+  if (key === scopedKey) return;
+  flushMatchSave();
+  scopedKey = key;
 }
 
 export interface MatchMeta {
@@ -101,15 +103,39 @@ export function clearMatchCamera(): void {
   }
 }
 
+function takePending(): typeof pending {
+  if (saveTimer !== undefined) clearTimeout(saveTimer);
+  saveTimer = undefined;
+  const current = pending;
+  pending = null;
+  return current;
+}
+
+/** 窗口从第一步开始计时，连续行动时也会定期落盘。 */
+export function queueMatchSave(s: GameState): void {
+  if (suspended) return;
+  pending = { key: scopedKey, state: s };
+  saveTimer ??= setTimeout(flushMatchSave, AUTOSAVE_MS);
+}
+
 export function saveMatch(s: GameState): void {
   if (suspended) return;
+  pending = { key: scopedKey, state: s };
+  flushMatchSave();
+}
+
+export function flushMatchSave(): void {
+  const save = takePending();
+  if (!save) return;
+  const { key, state } = save;
   try {
-    localStorage.setItem(scopedKey, JSON.stringify(s));
+    localStorage.setItem(key, JSON.stringify(state));
     const prev = loadMeta();
+    const now = Date.now();
     const meta: MatchMeta = {
-      createdAt: prev?.createdAt ?? Date.now(),
-      updatedAt: Date.now(),
-      pendingFor: s.current,
+      createdAt: prev?.createdAt ?? now,
+      updatedAt: now,
+      pendingFor: state.current,
     };
     localStorage.setItem(KEY_META, JSON.stringify(meta));
   } catch {
@@ -151,6 +177,7 @@ export function pruneUnknownUnits(s: GameState): number {
 }
 
 export function loadMatch(): GameState | null {
+  flushMatchSave();
   try {
     const raw = localStorage.getItem(scopedKey);
     if (!raw) return null;
@@ -238,6 +265,7 @@ export function loadMeta(): MatchMeta | null {
 }
 
 export function clearMatch(): void {
+  takePending();
   clearMatchCamera();
   try {
     localStorage.removeItem(scopedKey);

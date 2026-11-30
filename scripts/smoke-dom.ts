@@ -150,6 +150,12 @@ function check(name: string, fn: () => void): void {
   }
 }
 
+/** 模拟关页，让断言检查实际写入浏览器的那一份存档。 */
+function durableMatchText(w: JSDOM['window']): string | null {
+  w.dispatchEvent(new w.Event('pagehide'));
+  return w.localStorage.getItem('warchess:match:v1');
+}
+
 /**
  * 异步用例。
  *
@@ -4502,7 +4508,7 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
   // 点下去要真拆掉：确认框直接放行
   (w as unknown as { confirm: () => boolean }).confirm = () => true;
   btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-  const after = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const after = JSON.parse(durableMatchText(w) ?? '{}') as {
     units: { id: string }[];
   };
   assert.equal(
@@ -4520,7 +4526,7 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
  * 找不到 [data-x] 祖先，点击会被当成"点空白"。
  */
 function clickOwnCity(side: string): void {
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     cities?: { id: string; owner: string; x: number; y: number; size: number }[];
     units?: { x: number; y: number }[];
   };
@@ -4565,7 +4571,7 @@ check('点自己的城 → 右侧点兵种 → 排进顶端队列（和常规模
     `队列要显示兵种名，实际：${chips[0]!.textContent}`,
   );
 
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     orders?: { A?: string[] };
     orderSites?: { A?: string[] };
   };
@@ -4589,7 +4595,7 @@ check('队列里的 × 只删那一格，清空一次清完', () => {
 
   bar().querySelector<HTMLElement>('[data-cmd="clear"]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.equal(filled(), 0, '清空之后应该一格都不剩');
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     orders?: { A?: string[] };
   };
   assert.equal((saved.orders?.A ?? []).length, 0, '清空也要落到 state 里');
@@ -4645,7 +4651,7 @@ check('指挥官栏能定「策略」与「进攻方向」，并且落到 state 
   const chip = (key: string) =>
     bar().querySelector<HTMLElement>(`[data-cmd="strategy"][data-strategy="${key}"]`);
   const read = () =>
-    JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+    JSON.parse(durableMatchText(window) ?? '{}') as {
       orderDirectives?: Record<string, { strategy?: string; target?: unknown }>;
     };
 
@@ -4744,7 +4750,7 @@ await checkAsync('「空过一回合」能排进队列，且和"还没排"是两
   const empty = bar().querySelectorAll('.cmd-chip.is-empty');
   assert.equal(empty.length, 4, '后面 4 格仍然是空的');
 
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     orders?: { A?: string[] };
   };
   assert.deepEqual(saved.orders?.A, ['@idle'], '空过要落成哨兵值，不是空串');
@@ -5572,7 +5578,7 @@ function savedGame(): {
   players: Record<string, { gold: number }>;
   unitTypes: Record<string, { id: string; domain?: string; category: string }>;
 } {
-  return JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}');
+  return JSON.parse(durableMatchText(window) ?? '{}');
 }
 
 check('上帝模式开局：工具栏、兵种货架、全图视角一次到位', () => {
@@ -6295,7 +6301,7 @@ await checkAsync('不死鸟倒下不会让「打到全灭」提前收工：它�
   btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 
   const texts = (): string[] => {
-    const saved = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+    const saved = JSON.parse(durableMatchText(w) ?? '{}') as {
       log?: { text: string }[];
     };
     return (saved.log ?? []).map((e) => e.text);
@@ -6368,7 +6374,7 @@ check('上帝模式：默认两边我都打，点棋盘是走子不是落子', (
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+    JSON.parse(durableMatchText(w)!) as {
       units: { id: string; x: number; y: number }[];
     };
 
@@ -6406,7 +6412,7 @@ check('上帝模式：结束回合只把行动方翻过去，不叫 AI、不弹�
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as { current: string; turn: number };
+    JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
 
   click('[data-act="god-end-turn"]');
 
@@ -6423,7 +6429,7 @@ check('上帝模式：手上捏着笔刷时，点棋盘仍然是落子', () => {
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+    JSON.parse(durableMatchText(w)!) as {
       units: { id: string; x: number; y: number }[];
     };
 
@@ -6455,7 +6461,7 @@ await checkAsync('上帝模式：「交给 AI · 一回合」只推一个回合�
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as { current: string; turn: number };
+    JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
 
   const startTurn = saved().turn;
   // 「正在打」那条会把按钮换成"停止"，所以要等到它回来才算是真交还了
@@ -6518,7 +6524,7 @@ check('上帝模式：快捷模式打开后，空格结束回合；焦点在搜�
   const w = bootWith(st);
   const d = w.document;
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as { current: string; turn: number };
+    JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const space = (target: EventTarget) =>
@@ -6556,7 +6562,7 @@ check('上帝模式：两边我都打——结束回合不叫 AI，另一边自�
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+    JSON.parse(durableMatchText(w)!) as {
       current: string;
       turn: number;
       units: { id: string; x: number; y: number }[];
@@ -6617,7 +6623,7 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+    JSON.parse(durableMatchText(w)!) as {
       units: { id: string; skillCd?: Record<string, number>; heroBuff?: Record<string, unknown> }[];
     };
 
@@ -6713,7 +6719,7 @@ check('手操选中部队后点相邻敌人，直接开火（2026-11-22 回撤�
   );
 
   // 以落盘的存档为准：图被重绘过，捏着旧节点看不出有没有真打
-  const after = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const after = JSON.parse(durableMatchText(w) ?? '{}') as {
     units: { id: string; hp: number }[];
   };
   const afterFoe = after.units.find((u) => u.id === foe.id);
@@ -6770,7 +6776,7 @@ check('打不到的敌人还是只弹属性卡，不会凭空开火', () => {
     new w.MouseEvent('click', { bubbles: true }),
   );
 
-  const after = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const after = JSON.parse(durableMatchText(w) ?? '{}') as {
     units: { id: string; hp: number }[];
   };
   const afterFoe = after.units.find((u) => u.id === foe.id);
@@ -6895,7 +6901,7 @@ check('存档里有一条对不上的兵种，页面仍然能起来（不白屏�
   assert.ok(tiles > 0, '棋盘必须画出来——白屏就是这次要修的东西');
 
   // 能修的就不该整个丢掉：脏棋子摘掉，剩下的照常打
-  const saved = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(w) ?? '{}') as {
     units: { id: string; type: string }[];
   };
   assert.equal(
@@ -7231,7 +7237,7 @@ check('强制移动：Alt 点自家建筑那一格是"走上去"，不是"选中
       new w.MouseEvent('click', { bubbles: true, ...opts }),
     );
   const posOf = (id: string) => {
-    const st2 = JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+    const st2 = JSON.parse(durableMatchText(w)!) as {
       units: { id: string; x: number; y: number }[];
     };
     return st2.units.find((u) => u.id === id)!;
@@ -7282,7 +7288,7 @@ check('强制攻击：Shift 点敌人照样是开火，没有把攻击路径弄�
     new w.MouseEvent('click', { bubbles: true, shiftKey: true }),
   );
 
-  const after = JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+  const after = JSON.parse(durableMatchText(w)!) as {
     units: { id: string; hp: number }[];
   };
   const hurt = after.units.find((u) => u.id === foe.id)!;
@@ -7322,7 +7328,7 @@ function freeBlock(st: ReturnType<typeof createMatch>, n: number, m: number) {
 
 /** 校验用的"盘上坐标"：直接读存档，等同于读 state */
 function posIn(w: ReturnType<typeof bootWith>, id: string) {
-  const saved = JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+  const saved = JSON.parse(durableMatchText(w)!) as {
     units: { id: string; x: number; y: number }[];
   };
   return saved.units.find((u) => u.id === id)!;
@@ -7465,7 +7471,7 @@ check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中�
     '飞行单位仍然被选中，模式没被打断',
   );
 
-  const hurt = (JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+  const hurt = (JSON.parse(durableMatchText(w)!) as {
     units: { id: string; hp: number }[];
   }).units.find((u) => u.id === foe.id)!;
   assert.equal(hurt.hp, foeHp, '强制移动期间点敌人是"飞过去"，不是开火');
@@ -7838,7 +7844,7 @@ await checkAsync('开启选卡后开局：遮罩盖住战场，双方各禁一�
    *
    * 断言三件事：一格不落、水域占比和 state 算出来的一致、城的归属能看出来。
    */
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     w?: number;
     h?: number;
     tiles?: Array<{ terrain: string; cityId: string | null }>;
@@ -8732,10 +8738,10 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
 
   // 复盘里点棋盘不能走子（只能选中看属性）
   const tiles = d.querySelectorAll<HTMLElement>('.tile');
-  const before = JSON.parse(w.localStorage.getItem('warchess:match:v1')!);
+  const before = JSON.parse(durableMatchText(w)!);
   tiles[0]!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   assert.equal(
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!).turn,
+    JSON.parse(durableMatchText(w)!).turn,
     before.turn,
     '复盘里点棋盘不许改动任何东西',
   );
@@ -8744,7 +8750,7 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   click('[data-act="rp-exit"]');
   assert.ok(bar()!.hidden, '退出之后复盘条要收起来');
   assert.ok(turnText().includes('第 1 回合'), `退出要回到本机那局（第 1 回合），实际「${turnText()}」`);
-  const saved = JSON.parse(w.localStorage.getItem('warchess:match:v1')!);
+  const saved = JSON.parse(durableMatchText(w)!);
   assert.equal(saved.turn, 1, '复盘期间不许把别人的棋写进本机存档');
   assert.equal(saved.seed, seed, '本机存档的种子不该被换掉');
 });
@@ -11237,7 +11243,7 @@ for (const preset of [
       tap(`[data-preset="${preset.id}"]`);
       tap('[data-act="start"]');
       await wait(30);
-      const saved = JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!);
+      const saved = JSON.parse(durableMatchText(fresh)!);
       assert.equal(saved.config.size, preset.size);
       assert.equal(saved.config.startEra, preset.era);
       assert.equal(saved.config.aiOpponent, preset.ai);
@@ -11421,7 +11427,7 @@ check('触屏攻击：首次点击仅预览，确认后才结算并显示结果'
     assert.equal(fresh.localStorage.getItem('warchess:match:v1'), saved);
     tap('[data-combat="confirm"]');
     assert.equal(preview.hidden, true);
-    const after = JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!);
+    const after = JSON.parse(durableMatchText(fresh)!);
     assert.equal(after.units.find((unit: Unit) => unit.id === 'forecast-foe').hp, 17);
     assert.equal(fresh.document.querySelector('#app')?.hasAttribute('data-combat-confirm'), false);
     assert.match(fresh.document.querySelector('.combat-cues[data-phase="result"]')?.textContent ?? '', /−11.*本方 −6/);
@@ -11429,7 +11435,7 @@ check('触屏攻击：首次点击仅预览，确认后才结算并显示结果'
     assert.match(fresh.document.querySelector('#action-feedback')?.textContent ?? '', /28 → 17/);
     assert.equal(undo.disabled, false);
     undo.click();
-    const restored = JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!);
+    const restored = JSON.parse(durableMatchText(fresh)!);
     assert.equal(restored.units.find((unit: Unit) => unit.id === 'forecast-foe').hp, 28);
     assert.equal(undo.disabled, true);
   } finally {
@@ -11462,10 +11468,12 @@ check('新版 UI 鼠标交锋：点目标直接开火（2026-11-22 回撤确认�
         new fresh.MouseEvent('click', { bubbles: true }),
       );
     tap('.unit[data-id="forecast-own"]');
-    const hpBefore = (JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!) as { units: Unit[] })
+    const before = durableMatchText(fresh)!;
+    const hpBefore = (JSON.parse(before) as { units: Unit[] })
       .units.find((unit) => unit.id === 'forecast-foe')!.hp;
     tap('.unit[data-id="forecast-foe"]');
-    const saved = JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!);
+    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), before, '普通落子推迟到自动存档窗口');
+    const saved = JSON.parse(durableMatchText(fresh)!);
     assert.ok(
       saved.units.find((unit: Unit) => unit.id === 'forecast-foe').hp < hpBefore,
       '点一下就该打上（不再要求确认）',
@@ -11752,17 +11760,6 @@ check('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', (
   }
 });
 
-console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
-/*
- * 主动退出。
- *
- * 最后几条用例会真的开一局（顶栏目标得在真对局里看），而关卡自带的电脑
- * 会一直排定时器——不主动退出，这个测试进程永远不结束（被外层当超时杀掉）。
- * 用 write 的回调再退：直接 process.exit 有可能把管道里的输出截断。
- */
-const exitCode = failed > 0 ? 1 : 0;
-process.stdout.write('', () => process.exit(exitCode));
-
 console.log('\n考卷');
 
 /*
@@ -11819,18 +11816,40 @@ check('考卷：关卡里没写 AI 席位，考卷模式下对手也必须交给
   assert.ok(hud.includes('aiSeats=["B"]'), `对手要交给电脑，实际 HUD：${hud.split('\n')[1] ?? '(空)'}`);
 });
 
-check('v4 面板：?debug=v4 时右下角出现三层输出', () => {
+await checkAsync('v4 面板：?debug=v4 时右下角按需出现三层输出', async () => {
   /*
    * 这个面板是调试工具，它出错的代价是"看不见 AI 在想什么"，不是"对局坏了"。
    * 所以只断言它真的出来了、里面有决定和队伍，不断言具体文案。
    */
   const st = createMatch({ ...DEFAULT_CONFIG }, 20261124, {});
   const w = bootWith(st, '?loadSave=1&debug=v4');
-  const el = w.document.getElementById('v4-hud');
-  assert.ok(el, '右下角应该有 #v4-hud');
-  const text = el.textContent ?? '';
-  assert.ok(/v4 · 第 \d+ 手/.test(text), `面板要有回合号：${text}`);
-  assert.ok(/推|守|发展/.test(text), `面板要有决定：${text}`);
+  try {
+    await wait(40);
+    const el = w.document.getElementById('v4-hud');
+    assert.ok(el, '右下角应该有 #v4-hud');
+    const text = el.textContent ?? '';
+    assert.ok(/v4 · 第 \d+ 手/.test(text), `面板要有回合号：${text}`);
+    assert.ok(/推|守|发展/.test(text), `面板要有决定：${text}`);
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('v4 按需加载后能用公共行动预算完成实际回合', async () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 8, expansionIds: [], aiSeats: ['B'] }, 20261124);
+  st.current = 'B';
+  const w = bootWith(st, '?loadSave=1&ai=v4');
+  try {
+    let after: GameState = st;
+    for (let i = 0; i < 70 && after.current === 'B'; i++) {
+      await wait(50);
+      after = JSON.parse(w.localStorage.getItem('warchess:match:v1')!);
+    }
+    assert.equal(after.current, 'A');
+    assert.ok(after.turn > st.turn);
+  } finally {
+    w.close();
+  }
 });
 
 check('考卷：?exam= 仍然被 ?home=1 压过', () => {
@@ -11843,3 +11862,7 @@ check('考卷：题号写错时退回普通开局，不抛错', () => {
   const d = w.document;
   assert.equal(d.querySelectorAll('.tile').length, 144, '找不到题号就按默认 12×12 开局');
 });
+
+console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
+// 等所有异步用例执行完、输出排空后，再结束仍有浏览器定时器的测试进程。
+process.stdout.write('', () => process.exit(failed > 0 ? 1 : 0));

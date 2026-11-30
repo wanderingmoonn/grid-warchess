@@ -16,7 +16,7 @@
  * 只读：它不改任何状态，也不替 AI 做决定。关掉它，行为必须一模一样。
  */
 import type { GameState, PlayerId } from '../core/types.ts';
-import { v4Snapshot } from '../core/v4/ai-v4.ts';
+import type { v4Snapshot } from '../core/v4/ai-v4.ts';
 import { utype } from '../core/rules.ts';
 
 const ROLE_LABEL: Record<string, string> = { press: '推', defend: '守', expand: '发展' };
@@ -112,8 +112,7 @@ function upgradeLine(
 }
 
 /** 整块面板。每回合重建一次就够（调用方按回合号缓存），别放进每帧渲染 */
-export function v4HudHtml(s: GameState, me: PlayerId): string {
-  const snap = v4Snapshot(s, me);
+export function v4HudHtml(s: GameState, me: PlayerId, snap: ReturnType<typeof v4Snapshot>): string {
   const d = snap.decision;
 
   const rows = snap.squads

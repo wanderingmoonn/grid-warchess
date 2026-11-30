@@ -19,7 +19,9 @@ import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
 import { engineForAi } from '../src/core/ai-meta.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
-import { pruneUnknownUnits } from '../src/storage/save.ts';
+import {
+  clearMatch, flushMatchSave, loadMatch, pruneUnknownUnits, queueMatchSave, saveMatch, setSaveScope, suspendSaves,
+} from '../src/storage/save.ts';
 import {
   GEAR_SLOTS,
   gearBonus,
@@ -21510,6 +21512,63 @@ test('整备：卖掉某格装备换钱，空格卖不动', () => {
   assert.equal(run.roster[0]!.gear![0], null, '格子清空');
   assert.equal(sellGearAt(run, 0, 0), null, '空格卖不动');
   assert.equal(sellGearAt(run, 9, 0), null, '没有这个兵');
+});
+
+test('自动存档合并连续动作，按房间和复盘边界保存最新局面', () => {
+  const main = 'warchess:match:v1';
+  const room = main + ':room:AB12CD';
+  const entries = new Map();
+  const writes = [];
+  const storage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => {
+      writes.push(key);
+      entries.set(key, value);
+    },
+    removeItem: (key) => entries.delete(key),
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  try {
+    const initial = createMatch(DEFAULT_CONFIG, 308);
+    const at = (turn) => ({ ...initial, turn });
+    const savedTurn = (key) => JSON.parse(entries.get(key)).turn;
+    saveMatch(initial);
+    writes.length = 0;
+    for (let turn = 2; turn <= 13; turn++) queueMatchSave(at(turn));
+    assert.equal(writes.length, 0);
+    assert.equal(savedTurn(main), 1);
+    assert.equal(loadMatch()?.turn, 13, '读档先落盘最近一次动作');
+    assert.equal(writes.filter((key) => key === main).length, 1);
+
+    queueMatchSave(at(14));
+    setSaveScope('AB12CD');
+    assert.equal(savedTurn(main), 14);
+    queueMatchSave(at(90));
+    suspendSaves(true);
+    queueMatchSave(at(91));
+    saveMatch(at(92));
+    flushMatchSave();
+    assert.equal(savedTurn(room), 90, '进复盘先提交真实进度，复盘期间停止写入');
+    suspendSaves(false);
+
+    queueMatchSave(at(93));
+    saveMatch(at(94));
+    flushMatchSave();
+    assert.equal(savedTurn(room), 94, '立即保存覆盖该槽排队的旧局面');
+    queueMatchSave(at(95));
+    clearMatch();
+    flushMatchSave();
+    assert.equal(entries.has(room), false, '清档后旧定时器不会重建存档');
+    setSaveScope(null);
+    assert.equal(savedTurn(main), 14);
+  } finally {
+    suspendSaves(false);
+    clearMatch();
+    setSaveScope(null);
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  }
 });
 
 test('局外档案：通关存一半、放弃存三成、全灭一分不留', () => {

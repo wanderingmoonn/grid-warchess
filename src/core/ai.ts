@@ -93,7 +93,7 @@ import type { Action, AiFocus, AiIntent, City, GameState, PlayerId, ProduceSourc
 import type { AiBudget } from './ai-meta.ts';
 import { NULL_STRATEGIST } from './ai-strategist.ts';
 import type { Strategist } from './ai-strategist.ts';
-import { DEFAULT_BUDGET, aiLevelOf, isAiSide } from './ai-meta.ts';
+import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from './ai-meta.ts';
 import { UNIT_AI_MUST_SCORE, unitAiActionProblem, unitAiOf, unitAiWarn } from './unit-ai.ts';
 import type { UnitAiBinding } from './unit-ai.ts';
 import type { UnitAiResult } from './expansions.ts';
@@ -142,8 +142,6 @@ interface Candidate {
    */
   ignoreRisk?: boolean;
 }
-
-export function aiActionKey(action: Action): string { return JSON.stringify(action); }
 
 /* ---------------- 随机性：从状态派生，不碰 Math.random ---------------- */
 
@@ -7632,6 +7630,7 @@ export function aiNextAction(
 export {
   AI_MAX_STEPS,
   DEFAULT_BUDGET,
+  aiActionKey,
   aiLevelOf,
   aiLevelLabel,
   isAiSide,

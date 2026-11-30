@@ -21,7 +21,7 @@
  * 所以这里按"回合"缓存：同一回合内的后续动作沿用同一份 World 与约束，
  * 只有局面真变了（单位数、金币）才重建。
  */
-import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai.ts';
+import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai-meta.ts';
 import { playerView } from '../fog.ts';
 import { EARTH } from '../board.ts';
 import { buildWorld, unitWorth, type World } from './world.ts';

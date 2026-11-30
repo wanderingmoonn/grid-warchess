@@ -19,9 +19,12 @@ import { isProducer } from './core/produce.ts';
 import { activeExpansions, expansionById } from './core/expansions.ts';
 import type { BoardView } from './core/expansions.ts';
 // 只取"这一方是不是 AI / 难度叫什么"这几个判断——它们要用来画首屏。
-// 真正的引擎（走子推演，35KB）见下面的 aiEngine()，等到 AI 真的要走才拉。
-import { DEFAULT_BUDGET, aiLevelOf, aiNameOf, anyAiSide, engineForAi, isAiSide } from './core/ai-meta.ts';
+import {
+  DEFAULT_BUDGET, aiActionKey, aiLevelOf, aiNameOf, aiProgressFingerprint, aiStallGuard, aiStepCap,
+  anyAiSide, engineForAi, isAiSide,
+} from './core/ai-meta.ts';
 import type { AiBudget } from './core/ai-meta.ts';
+import { aiEngines } from './core/ai-loader.ts';
 import { CITY, CONFIG, ORDER_IDLE, ORDER_UPGRADE, passable } from './core/config.ts';
 import { goalText, levelById, validateLevel } from './core/level.ts';
 import { loadUserLevels } from './core/userLevels.ts';
@@ -218,9 +221,11 @@ import {
   clearMatch,
   clearMatchCamera,
   exportMatch,
+  flushMatchSave,
   importMatch,
   loadMatch,
   loadMatchCamera,
+  queueMatchSave,
   saveMatch,
   saveMatchCamera,
   setSaveScope,
@@ -254,7 +259,6 @@ import { uiIcon } from './ui/icons.ts';
 import { initUnitArt, loadUnitArtIndex, setUiArt, uiArtOn } from './ui/unit-art.ts';
 import { initTerrainArt, setUiTerrain, uiTerrainOn } from './ui/terrain-art.ts';
 import { settingsHtml } from './ui/settings.ts';
-import { ensureV4Hud, v4HudHtml } from './ui/v4-hud.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
 
 /*
@@ -1995,16 +1999,30 @@ function ensureArtIndex(): void {
  * 只有回合号 / 当前方 / 单位数 / 金币变了才重建（和 ai-v4 里的缓存同一个理由）。
  */
 let v4HudKey = '';
+let v4HudRequested = false;
+let v4Hud: (typeof import('./ui/v4-hud.ts') & Pick<Awaited<ReturnType<typeof aiEngines.v4>>, 'v4Snapshot'>) | null = null;
+
 function renderV4Hud(): void {
   if (!v4HudWanted()) return;
-  const el = ensureV4Hud();
+  if (!v4Hud) {
+    if (v4HudRequested) return;
+    v4HudRequested = true;
+    void Promise.all([import('./ui/v4-hud.ts'), aiEngines.v4()])
+      .then(([hud, { v4Snapshot }]) => {
+        v4Hud = { ...hud, v4Snapshot };
+        renderV4Hud();
+      })
+      .catch((err) => console.warn('[ai] 无法加载 v4 调试面板', err));
+    return;
+  }
+  const el = v4Hud.ensureV4Hud();
   /* 面板展示"当前这一方如果按 v4 走会怎么想"。轮到人时也能看——正好用来对照 */
   const me = state.current;
-  const key = `${state.turn}:${state.current}:${state.units.length}:${state.players[me]?.gold ?? 0}`;
+  const key = `${state.seed}:${state.turn}:${me}:${state.units.length}:${state.players[me]?.gold ?? 0}`;
   if (key === v4HudKey) return;
   v4HudKey = key;
   try {
-    el.innerHTML = v4HudHtml(state, me);
+    el.innerHTML = v4Hud.v4HudHtml(state, me, v4Hud.v4Snapshot(state, me));
   } catch (err) {
     /* 面板是调试工具：它自己出错不该把对局弄崩 */
     el.textContent = `v4 面板出错：${err instanceof Error ? err.message : String(err)}`;
@@ -4335,7 +4353,8 @@ function dispatch(action: Action): boolean {
       render();
     }
   }
-  saveMatch(state);
+  if (action.type === 'END_TURN' || state.winner) saveMatch(state);
+  else queueMatchSave(state);
 
   if (action.type === 'END_TURN') {
     clearActionFeedback();
@@ -6459,38 +6478,12 @@ async function runAiLoop(): Promise<void> {
      */
     if (aiEmptyTurns >= 1 && now - aiEmptyReportAt > 30000) {
       aiEmptyReportAt = now;
-      /*
-       * **空转时现场复核一次**（2026-11-19）。
-       *
-       * 只报状态不够——我需要知道"在**这一份**状态上，`aiNextAction` 到底返回什么"。
-       * 之前我在 node 里重建局面复现不出来，差别一定在这份状态里。
-       * 这里直接把它的返回值和关键字段一起写进上报，读库就能比对。
-       */
+      // 上报本回合的决策记录。
       const snapTrace = aiTrace.slice(-8).join(' / ');
-      void aiEngine()
-        .then((e) => {
-          // 预算用引擎里的默认值；取不到就退回一个同形状的对象
-          const budgetLike = { maxRecruit: 2, maxUpgrade: 1, recruited: 0, upgraded: 0 };
-          /*
-           * **必须把 current 切回电脑那一席再问**（2026-11-19 修正）。
-           *
-           * `aiNextAction` 没有席位参数，它读 `state.current`。空转复核是在
-           * 交棒之后跑的，那时 current 已经回到玩家，于是问出来的是**玩家的决策**
-           * ——上次那条 `RECRUIT c1` 就是这么来的，是测量错误，不是 AI 的病。
-           */
-          const probe = { ...state, current: aiSideSeat } as typeof state;
-          const a = e.aiNextAction(probe, budgetLike as never, new Set()) as unknown;
-          autoReport(
-            () => state,
-            `空转复核 aiNextAction=${JSON.stringify(a)} | turn=${state.turn} cur=${state.current} w=${state.w} h=${state.h} units=${state.units.length} od=${JSON.stringify(state.orderDirectives)} | ${snapTrace}`,
-          );
-        })
-        .catch(() => {
-          autoReport(
-            () => state,
-            `空转复核失败（引擎加载异常）| ${snapTrace}`,
-          );
-        });
+      autoReport(
+        () => state,
+        `空转 turn=${state.turn} cur=${state.current} ai=${aiSideSeat} w=${state.w} h=${state.h} units=${state.units.length} od=${JSON.stringify(state.orderDirectives)} | ${snapTrace}`,
+      );
     }
   } else {
     aiEmptyTurns = 0;
@@ -6510,54 +6503,6 @@ async function runAiLoop(): Promise<void> {
       toast(`轮到${state.players[state.current].name}`);
     }
   }
-}
-
-/**
- * 让 AI 把当前这一方走完，然后结束回合。
- *
- * 每一步之间停一下，是为了让玩家看得见它在干什么——
- * 瞬间跳完会让整局变成"我做了什么？对面怎么就满编了？"。
- *
- * `stopWhen` 是"这一仗已经打完了"的外部判据（只有沙盒用得上）：
- * 它每步都问一次，成立就立刻收手并交还回合。以前只在**回合之间**检查，
- * 于是一方在自己回合中途把对面最后一个兵清掉之后，剩下的部队还会继续
- * 原地折腾几十步——沙盒里看到的正是"没有敌人了，它还在动"。
- */
-/**
- * AI 引擎按需加载。
- *
- * 引擎有 35KB（威胁图、换子价值、三套战术），而**首屏一帧都用不到它**：
- * 开局只回答"这一方是不是 AI"。所以它被挪到第一次真的要它走子的时候再拉。
- *
- * 代价是 AI 的第一步会多等一次网络（本地缓存后为 0），而这一步本来就
- * 被 `AI_SPEED_MS` 故意放慢了——玩家看到的是它照常在思考。
- */
-let aiEnginePromise: Promise<typeof import('./core/ai.ts')> | null = null;
-let aiEngineV2Promise: Promise<typeof import('./core/ai.ts')> | null = null;
-let aiEngineV4Promise: Promise<typeof import('./core/ai.ts')> | null = null;
-/**
- * 手写引擎：老 AI（`core/ai.ts`，v1）或实验 AI（`core/ai-v3.ts`）。
- *
- * 两份文件导出同名同签名的 `aiNextAction`，所以调用方一行不用改——
- * 这就是"复制出去单独一个模型"的意义：切内核不改主循环。
- */
-function aiEngine(brain: 'script' | 'net' | 'goal' | 'v4' = 'script'): Promise<typeof import('./core/ai.ts')> {
-  /*
-   * `?ai=v4`：把这一局的 AI 换成人写不那么顺手的 v4（见 core/v4/）。
-   *
-   * 走同一条 `aiNextAction` 签名，所以游戏这一侧一行都不用改。
-   * 和 `?debug` 一起用会额外画出右下角的三层面板（见 ui/v4-hud.ts）。
-   */
-  if (brain === 'v4') {
-    aiEngineV4Promise ??= import('./core/v4/ai-v4.ts') as unknown as Promise<typeof import('./core/ai.ts')>;
-    return aiEngineV4Promise;
-  }
-  if (brain === 'goal') {
-    aiEngineV2Promise ??= import('./core/ai-v3.ts') as Promise<typeof import('./core/ai.ts')>;
-    return aiEngineV2Promise;
-  }
-  aiEnginePromise ??= import('./core/ai.ts');
-  return aiEnginePromise;
 }
 
 /**
@@ -6594,6 +6539,17 @@ function netRandFor(seed: number, seat: 'A' | 'B', make: (n: number) => () => nu
   return r;
 }
 
+/**
+ * 让 AI 把当前这一方走完，然后结束回合。
+ *
+ * 每一步之间停一下，是为了让玩家看得见它在干什么——
+ * 瞬间跳完会让整局变成"我做了什么？对面怎么就满编了？"。
+ *
+ * `stopWhen` 是"这一仗已经打完了"的外部判据（只有沙盒用得上）：
+ * 它每步都问一次，成立就立刻收手并交还回合。以前只在**回合之间**检查，
+ * 于是一方在自己回合中途把对面最后一个兵清掉之后，剩下的部队还会继续
+ * 原地折腾几十步——沙盒里看到的正是"没有敌人了，它还在动"。
+ */
 async function runAiTurn(
   token: number,
   overrides?: Partial<AiBudget>,
@@ -6619,9 +6575,7 @@ async function runAiTurn(
    * **「高级」这一档现在就是 v3**，不再需要单独勾一颗"实验 AI"。
    * 网络内核（`aiBrain === 'net'`）在下面另走一条路，这里不加载手写引擎。
    */
-  const engineId = engineForAi({ level: aiLevelOf(state), brain: state.config.aiBrain ?? null });
-  /* `?ai=v4` 压过档位映射：调试时不该为了试 v4 去改局面配置 */
-  const engine = await aiEngine(v4Forced() ? 'v4' : engineId === 'v3' ? 'goal' : 'script');
+  const engineId = v4Forced() ? 'v4' : engineForAi({ level: aiLevelOf(state), brain: state.config.aiBrain });
 
   /*
    * 网络内核：只在 `config.aiBrain === 'net'` 时加载。
@@ -6636,10 +6590,28 @@ async function runAiTurn(
   let brain: typeof import('./rl/brain.ts') | null = null;
   let netPolicy: import('./rl/policy.ts').Policy | null = null;
   if (state.config.aiBrain === 'net' && !state.config.commanderMode) {
-    brain = await netBrain();
-    netPolicy = await brain.loadNetPolicy();
+    try {
+      brain = await netBrain();
+      netPolicy = await brain.loadNetPolicy();
+    } catch (err) {
+      aiLog(`net-load: ${String(err)}`);
+    }
+    if (!alive()) return;
     if (!netPolicy) {
-      toast(`测试 AI 没加载起来（${brain.netLoadError() ?? '未知原因'}），这一局先用普通 AI`);
+      toast(`测试 AI 没加载起来（${brain?.netLoadError() ?? '无法加载'}），本回合使用手写 AI`);
+    }
+  }
+  let engine;
+  if (!netPolicy) {
+    try {
+      engine = await aiEngines[engineId]();
+    } catch (err) {
+      if (alive()) {
+        aiLog(`load ${engineId}: ${String(err)}`);
+        aiPaused = true;
+        toast('AI 加载失败，刷新页面后可继续这一局');
+      }
+      return;
     }
   }
 
@@ -6655,7 +6627,7 @@ async function runAiTurn(
    * 在**回合开始时**算一次，不在循环里每一步重算：中途招募会让式子变大，
    * 那等于"钱越多这回合越长"，不是我们想要的语义。
    */
-  const stepCap = engine.aiStepCap(state);
+  const stepCap = aiStepCap(state);
   let stepsRun = 0;
   /*
    * 卡死检测：防的是"成功但局面没变"的空转（切换形态、开关姿态这类）。
@@ -6664,7 +6636,7 @@ async function runAiTurn(
    * 表现是"boss 反复变身，仆从一个都没动"。实测里还没出现过（18 局 0 次），
    * 但单兵 AI 一上线，动作来源就变成扩展写的，这种风险才真正开始。
    */
-  const stall = engine.aiStallGuard();
+  const stall = aiStallGuard();
   for (; stepsRun < stepCap; stepsRun++) {
     if (!alive()) return;
     // 打完了就别再摆弄部队：只收手，不 return——这一回合还得正常交割，
@@ -6680,7 +6652,10 @@ async function runAiTurn(
             netPolicy,
             rejected,
           )
-        : engine.aiNextAction(state, budget, rejected);
+        : engine?.aiNextAction(state, budget, rejected);
+    if (stepsRun === 0) {
+      aiLog(`engine=${netPolicy ? 'net' : engineId} first-action=${JSON.stringify(action ?? null)}`);
+    }
     if (!action) {
       /*
        * 决策层返回空 = 这一回合什么都不做（2026-11-19）。
@@ -6713,7 +6688,7 @@ async function runAiTurn(
       const target = state.cities.find((c) => c.id === action.cityId);
       if (!target || target.owner !== player) {
         aiLog(`guard recruit ${action.cityId} owner=${target?.owner ?? '?'} → 跳过`);
-        rejected.add(engine.aiActionKey(action));
+        rejected.add(aiActionKey(action));
         await sleep(0);
         continue;
       }
@@ -6729,7 +6704,7 @@ async function runAiTurn(
        * aiTrace（屏幕上能看到），一眼就知道是"单位已动过"还是"打不到"。
        */
       aiLog(`reject ${String((action as { type?: string }).type ?? '?')}: ${result.reason}`);
-      rejected.add(engine.aiActionKey(action));
+      rejected.add(aiActionKey(action));
       await sleep(0);
       continue;
     }
@@ -6764,6 +6739,8 @@ async function runAiTurn(
     noteStrikeFlash(before, state);
     noteStep(actor, action);
     noteFinalFrame();
+    if (state.winner) saveMatch(state);
+    else queueMatchSave(state);
     if (action.type === 'RECRUIT') budget.recruited += 1;
     if (action.type === 'UPGRADE') budget.upgraded += 1;
 
@@ -6772,17 +6749,16 @@ async function runAiTurn(
      * 这一回合还得正常交割，否则 `state.current` 会停在半路，
      * 和"打完了只收手"是同一个理由。
      */
-    if (stall.note(engine.aiActionKey(action), engine.aiProgressFingerprint(state))) {
+    if (stall.note(aiActionKey(action), aiProgressFingerprint(state))) {
       console.warn(
         `[ai] ${player} 同一个动作连续成功了 ${stall.repeats + 1} 次，局面却没有任何变化，` +
-          `判定卡死，强制交棒。动作：${engine.aiActionKey(action)}`,
+          `判定卡死，强制交棒。动作：${aiActionKey(action)}`,
       );
       break;
     }
 
     // 逐帧重绘是为了让人看清；极快档就不必每步都画，每几步刷一次够了
     if (delay > 0 || stepsRun % 6 === 0) {
-      saveMatch(state);
       render();
       // 走了两格以上就把这条路线"播完"再走下一步：
       // 否则动画刚起头就被下一个动作的重绘打断，观众只看到棋子闪了一下。
@@ -9916,7 +9892,8 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
     noteFinalFrame();
   }
   hasRealSave = true;
-  saveMatch(state);
+  if (firstSnapshot || before.turn !== state.turn || state.winner) saveMatch(state);
+  else queueMatchSave(state);
   if (firstSnapshot) renderWithCamera(seat.spectator ? null : loadMatchCamera(state));
   else if (draftInProgress(before) && !draftInProgress(state)) afterDraft();
   else render();
@@ -11345,13 +11322,18 @@ kickAiIfNeeded();
 // 回到这个页面、或者切回这个标签页时，先问一句对面走完没有——
 // 轮询是兜底，用户切回来那一下才是真正会被感知到的时机。
 window.addEventListener('focus', () => void pollRoom());
-window.addEventListener('pagehide', rememberMatchCamera);
+function saveBeforeLeavingPage(): void {
+  flushMatchSave();
+  rememberMatchCamera();
+}
+
+window.addEventListener('pagehide', saveBeforeLeavingPage);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void pollRoom();
   else if (document.visibilityState === 'hidden') {
     window.clearTimeout(roomTimer);
     roomTimer = 0;
-    rememberMatchCamera();
+    saveBeforeLeavingPage();
   }
 });
 
