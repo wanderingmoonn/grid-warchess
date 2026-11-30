@@ -4917,6 +4917,141 @@ check('放大只撑大棋盘元素，不改基准尺寸；「适应」能回到 
   assert.ok(!wrap.parentElement?.classList.contains('board-zoomed'), '适应模式恢复全宽布局');
 });
 
+check('滚轮在棋盘上缩放：向上放大、向下缩小，一档一档走', () => {
+  /*
+   * 2026-11-30：滚轮只绑在 #board-scroll 上。
+   * 不绑在 window 上，是因为右侧卡片自己也有滚动区——那条边界靠"绑对元素"就够了。
+   */
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  const board = doc.querySelector<HTMLElement>('.board')!;
+  click('[data-act="zoom-fit"]');
+  assert.equal(Number.parseFloat(board.style.width), 646, '先回到 1×');
+
+  const wheel = (dy: number): boolean => {
+    const event = new window.WheelEvent('wheel', { deltaY: dy, bubbles: true, cancelable: true });
+    scroll.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  assert.equal(wheel(-100), true, '棋盘上的滚轮要拦下来做缩放');
+  assert.equal(Number.parseFloat(board.style.width), 969, '向上滚 → 1.5×');
+  wheel(-100);
+  assert.equal(Number.parseFloat(board.style.width), 1292, '再向上 → 2×');
+  wheel(100);
+  assert.equal(Number.parseFloat(board.style.width), 969, '向下滚 → 退回 1.5×');
+  wheel(100);
+  assert.equal(Number.parseFloat(board.style.width), 646, '再向下 → 1×');
+  wheel(100);
+  assert.equal(Number.parseFloat(board.style.width), 646, '已经最小档，再滚不动');
+});
+
+check('滚轮在右侧卡片上只翻卡片，不缩放棋盘', () => {
+  const side = doc.querySelector<HTMLElement>('#side-drawer')!;
+  const board = doc.querySelector<HTMLElement>('.board')!;
+  click('[data-act="zoom-fit"]');
+  const event = new window.WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true });
+  side.dispatchEvent(event);
+  assert.equal(event.defaultPrevented, false, '卡片里的滚轮该交给浏览器滚动');
+  assert.equal(Number.parseFloat(board.style.width), 646, '棋盘不该被缩放');
+});
+
+check('触控板的小幅滚动要累积，不能滑一下就跳到最大档', () => {
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  const board = doc.querySelector<HTMLElement>('.board')!;
+  click('[data-act="zoom-fit"]');
+  const wheel = (dy: number): void => {
+    scroll.dispatchEvent(new window.WheelEvent('wheel', { deltaY: dy, bubbles: true, cancelable: true }));
+  };
+  // 阈值 50：每次 8，六次 48 不够，第七次才换档
+  for (let i = 0; i < 6; i++) wheel(-8);
+  assert.equal(Number.parseFloat(board.style.width), 646, '48px 还不够一档');
+  wheel(-8);
+  assert.equal(Number.parseFloat(board.style.width), 969, '累积过 50 才走一档');
+  click('[data-act="zoom-fit"]');
+});
+
+check('WASD：输入框和弹窗里不抢键，棋盘有可移动余量时才接管', () => {
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  const press = (code: string, target: EventTarget): boolean => {
+    const event = new window.KeyboardEvent('keydown', { code, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  click('[data-act="zoom-fit"]');
+  // 1× 整图适配：没有可移动的距离，这四个键不该被吃掉
+  assert.equal(press('KeyW', window), false, '没有余量时不接管 W');
+
+  // 伪造一个"放大后可滚动"的视口：jsdom 不算布局，只能借 defineProperty
+  const fakeSize = (name: 'scrollWidth' | 'scrollHeight' | 'clientWidth' | 'clientHeight', value: number): void => {
+    Object.defineProperty(scroll, name, { configurable: true, value });
+  };
+  fakeSize('scrollWidth', 2000);
+  fakeSize('clientWidth', 1000);
+  fakeSize('scrollHeight', 2000);
+  fakeSize('clientHeight', 1000);
+  try {
+    assert.equal(press('KeyD', window), true, '有余量时接管 D');
+    window.dispatchEvent(new window.KeyboardEvent('keyup', { code: 'KeyD' }));
+
+    const input = doc.createElement('input');
+    doc.body.appendChild(input);
+    assert.equal(press('KeyW', input), false, '焦点在输入框里时 WASD 是文字，不是镜头');
+    input.remove();
+
+    click('[data-act="settings"]');
+    assert.equal(press('KeyA', window), false, '弹窗开着时把按键交给弹窗');
+    click('[data-act="settings-close"]');
+  } finally {
+    // 把伪造的尺寸还原，免得影响后面的布局用例
+    for (const name of ['scrollWidth', 'clientWidth', 'scrollHeight', 'clientHeight'] as const) {
+      delete (scroll as unknown as Record<string, unknown>)[name];
+    }
+    click('[data-act="zoom-fit"]');
+  }
+});
+
+await checkAsync('WASD 按住连续移动、松开即停，blur 也停', async () => {
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  const fake = (name: string, value: number): void => {
+    Object.defineProperty(scroll, name, { configurable: true, value });
+  };
+  fake('scrollWidth', 4000);
+  fake('clientWidth', 1000);
+  fake('scrollHeight', 4000);
+  fake('clientHeight', 1000);
+  try {
+    scroll.scrollLeft = 500;
+    scroll.scrollTop = 500;
+    const key = (type: 'keydown' | 'keyup', code: string): void => {
+      window.dispatchEvent(new window.KeyboardEvent(type, { code, bubbles: true, cancelable: true }));
+    };
+    key('keydown', 'KeyD');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.ok(scroll.scrollLeft > 500, `按住 D 应该往右移，实际 ${scroll.scrollLeft}`);
+    key('keyup', 'KeyD');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const stopped = scroll.scrollLeft;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(scroll.scrollLeft, stopped, '松开后不该继续移动');
+
+    // 切出窗口也要停：回来时地图不能还在自己跑
+    key('keydown', 'KeyS');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    window.dispatchEvent(new window.Event('blur'));
+    const afterBlur = scroll.scrollTop;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(scroll.scrollTop, afterBlur, 'blur 之后按住状态要清空');
+  } finally {
+    for (const name of ['scrollWidth', 'clientWidth', 'scrollHeight', 'clientHeight']) {
+      delete (scroll as unknown as Record<string, unknown>)[name];
+    }
+    scroll.scrollLeft = 0;
+    scroll.scrollTop = 0;
+    click('[data-act="zoom-fit"]');
+  }
+});
+
 check('棋盘取消原生菜单和贴图拖动，缩放后手指滑动交给浏览器', () => {
   const board = doc.querySelector<HTMLElement>('#board')!;
   const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
