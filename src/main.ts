@@ -4106,7 +4106,7 @@ function updateDrawer(view: PlayerView): void {
   drawerEl.dataset.compactUnit = String(compactUnit);
   const readiness = compactUnit && myTurn() ? [reach.length ? '可移动' : '', targets.length || siege.length ? '可攻击' : ''].filter(Boolean) : [];
   const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
-    : watching() || replay ? '观战视角 · 点棋盘查看详情'
+    : watching() || replay ? '全知视角 · 点棋盘查看详情'
     : `${showBattleStatus() ? '' : `${view.state.players[me()].gold} 金 · `}${citiesOf(view.state, me()).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
   drawerEl.dataset.expanded = String(drawerExpanded);
   drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));

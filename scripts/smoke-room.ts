@@ -84,7 +84,8 @@ try {
   const head = await post<RoomInfo>(room + '/info', {});
   assert.equal(head.seats.A, true);
   assert.equal(head.seats.B, false);
-  assert.equal(head.watchable, false);
+  // 迷雾进行中也允许观战：观众拿全知视角（2026-11-30 口径，暂不做反作弊）。
+  assert.equal(head.watchable, true);
   assert.equal('state' in head, false);
   assert.equal(JSON.stringify(head).includes(tokenA), false);
   const roomFile = join(folder, 'rooms', head.code + '.json');
@@ -92,10 +93,22 @@ try {
   assert.equal(rowText.includes(tokenA), false);
   assert.deepEqual(JSON.parse(rowText)._head.info, head);
 
-  await post(room + '/snapshot', {}, 403);
-  await post(room + '/snapshot', { sinceRevision: 0, chatAfter: 0, presenceId: 'test-observer' }, 403);
-  await post(room + '/chat', {}, 403);
-  await post(room + '/presence', { clientId: 'test-observer' }, 403);
+  /*
+   * 观战链路：无席位也能进房、能跟上回合。
+   * 此时棋盘是完整的——迷雾只约束参赛双方，不约束观众。
+   */
+  const watched = await post<RoomSnapshot>(room + '/snapshot', {});
+  assert.equal(watched.state.fog, true, '仍然是迷雾局');
+  assert.ok(watched.state.units.some((u) => u.owner === 'B'), '观众看到全知棋盘（对方棋子也在）');
+  assert.equal(watched.state.units.some((u) => u.id === b.id), true);
+  const watchedUpdate = await post<RoomSnapshot & { watchers: number }>(
+    room + '/snapshot', { sinceRevision: 0, chatAfter: 0, presenceId: 'test-observer' },
+  );
+  assert.equal(watchedUpdate.watchers, 1, '观众会被算进在线人数');
+  await post(room + '/chat', {});  // 观众能读聊天（发消息同样允许，身份记为「观众」）
+  await post(room + '/presence', { clientId: 'test-observer' });
+  // 观战身份不能提交行动：没有席位就过不了那道闸
+  await post(room + '/action', { revision: 0, action: { type: 'END_TURN' } }, 403);
   await post('/db/warchess_chat/query', {}, 410);
   await post('/db/warchess_presence/update', {}, 410);
   await post(room + '/snapshot', { token: randomUUID() }, 403);
@@ -132,7 +145,8 @@ try {
   assert.equal('visibleByBoard' in quiet, false);
   assert.equal(quiet.seats.B, true, '同一棋局版本也会收到席位变化');
   assert.deepEqual(quiet.messages, [chat]);
-  assert.equal(quiet.watchers, 0);
+  // 前面登过一次观众心跳，所以这里是 1——计数不区分执子玩家和观众。
+  assert.equal(quiet.watchers, 1);
   const idle = await post<RoomUpdate>(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 });
   assert.deepEqual(idle.messages, []);
   const fullBytes = Buffer.byteLength(JSON.stringify(created.snapshot));
@@ -176,6 +190,10 @@ try {
   assert.equal(ended.state.current, 'B');
   assert.equal(ended.revision, 1);
   assert.equal(JSON.parse(readFileSync(roomFile, 'utf8'))._head.info.revision, 1);
+  // 观众跟着同一份提交走：无席位取盘也能看到新回合（全知视角）
+  const watchAfter = await post<RoomSnapshot>(room + '/snapshot', { sinceRevision: 0 });
+  assert.equal(watchAfter.revision, 1);
+  assert.equal(watchAfter.state.current, 'B');
   const changed = await post<RoomUpdate>(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 });
   assert.ok('state' in changed);
   assert.equal(changed.state.current, 'B');

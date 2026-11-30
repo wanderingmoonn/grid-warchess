@@ -5,8 +5,13 @@ import { seatsOf } from '../src/core/types.ts';
 
 /** The room response is an allowlist, distinct from the full state used by the rules engine. */
 export function roomView(full, seat, publicSeed, view) {
-  // Open-information rooms keep ordinary spectator and replay behavior.
-  if (!full.fog || full.winner) return { ...full, showAll: false, seeAllSeen: false };
+  /*
+   * 无雾、已结束，或者**观众（无席位）**：下发完整棋盘。
+   *
+   * 观战给的是全知视角（2026-11-30 定的口径：目前没有反作弊需求）。
+   * 迷雾仍然只约束参赛双方——各席位取盘还是走下面那套按视野裁剪的投影。
+   */
+  if (!full.fog || full.winner || !seat) return { ...full, showAll: false, seeAllSeen: false };
   view ??= playerView(full, seat, false, true);
   const source = view.state;
   const visible = Object.fromEntries(boardIds(source).map((id) => [id, new Set(view.visibleByBoard[id] ?? [])]));

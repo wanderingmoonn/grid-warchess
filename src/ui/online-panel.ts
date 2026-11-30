@@ -151,7 +151,7 @@ export function openOnlinePanel(host: OnlineHost): void {
               </div>
               <div class="field-hint">
                 可以直接把整条邀请链接黏进来，代码会自己认出来。
-                无雾对局和已结束的对局可以观战。
+                迷雾对局也能观战：观众看到的是全知视角。
               </div>
             </section>
 
@@ -205,7 +205,7 @@ export function openOnlinePanel(host: OnlineHost): void {
       <div class="modal modal-narrow">
         <div class="modal-head">
           <h2 class="modal-title-ico">${uiIcon('online')}房间 ${room.code}</h2>
-          <p>${isWatcher ? '你是观战者：不占座位，看的是全图。' : `你执 ${seatName(room.seat)}。`}</p>
+          <p>${isWatcher ? '你是观战者：不占座位，看的是全知视角。' : `你执 ${seatName(room.seat)}。`}</p>
         </div>
         <div class="modal-body">
           <div class="room-code-card">

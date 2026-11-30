@@ -79,7 +79,8 @@ function info(room) {
     playerCount: seatsOf(state).length,
     aiSeats: seatsOf(state).filter((id) => isAiSide(state, id)),
     seats: Object.fromEntries(SEATS.map((id) => [id, Boolean(room.credentials[id])])),
-    watchable: !state.fog || Boolean(state.winner),
+    // 迷雾进行中也允许观战：观众拿的是全知视角（见 roomView），不做棋盘裁剪。
+    watchable: true,
   };
 }
 
@@ -377,7 +378,7 @@ function readRequest(code, op, body) {
     if (op === 'info') return head;
     const seat = authorizedSeat(access, body.token);
     if (body.token && !seat) fail(403, '席位凭证无效');
-    if (!seat && !head.watchable) fail(403, '迷雾对局结束后开放观战，请先入座');
+    // 观战放行：无席位也能取盘，服务端给全知视角。
     if (op === 'chat') {
       if (body.message === undefined) return chatAfter(head.code, body.afterId);
       return chat(room(), seat, body);
