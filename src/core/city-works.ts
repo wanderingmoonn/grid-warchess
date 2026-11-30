@@ -540,7 +540,9 @@ export const CITY_WORKS: Expansion = {
     produceBlocked: ({ state, source, target }) => {
       if (target.id !== TAX_UNIT) return null;
       const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
-      const era = playerEraOf(state, owner);
+      if (!owner) return null;
+  if (!owner) return null;
+  const era = playerEraOf(state, owner);
       const cap = Math.max(1, era);
       const have = state.units.filter(
         (u) => u.owner === owner && u.type === TAX_UNIT && u.hp > 0,

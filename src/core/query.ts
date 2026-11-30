@@ -2,6 +2,7 @@
 
 // query.ts
 import type {
+  ActiveCity,
   City,
   CombatAction,
   BoardUnit,
@@ -141,11 +142,12 @@ export function isCityUnit(piece: BoardUnit): piece is City {
 }
 
 /** 可运行的城墙与产线。废墟仍是棋盘上的固定设施。 */
-export function isActiveCity(city: City): boolean {
-  return city.ruined !== true;
+export function isActiveCity(city: City): city is ActiveCity {
+  return city.ruined !== true && city.owner !== null;
 }
 
-export function sameTeam(s: GameState, a: PlayerId, b: PlayerId): boolean {
+export function sameTeam(s: GameState, a: PlayerId | null, b: PlayerId | null): boolean {
+  if (a === null || b === null) return false;
   if (a === b) return true;
   return s.config.level?.seats?.teams?.some((group) => group.includes(a) && group.includes(b)) ?? false;
 }

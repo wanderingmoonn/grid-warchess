@@ -65,7 +65,7 @@ export function titleMatchPreview({ viewer, view }: TitleMatchPreview): string {
   for (const city of cities) {
     const seen = !terrainHidden || cityTiles(city).some(({ x, y }) => lit.has(y * s.w + x));
     const known = seen ? city : rememberedCities.get(city.id);
-    if (!known) continue;
+    if (!known?.owner) continue;
     marker(city.x, city.y, city.size, known.owner, unitInsignia('building'), 'hero-match-city');
   }
   for (const unit of units) {

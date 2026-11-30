@@ -1,6 +1,27 @@
 import { eraDef } from './config.ts';
 import { setBoardTile, type BoardGrid } from './board.ts';
-import type { City } from './types.ts';
+import type { City, GameState, MatchConfig } from './types.ts';
+
+export function neutralFacilities(config: MatchConfig): boolean {
+  return config.facilityRules === 'neutral';
+}
+
+/** 读入旧城址时保留返场资格和原 ID。 */
+export function migrateRuins(s: GameState): GameState {
+  if (!neutralFacilities(s.config)) return s;
+  for (const city of s.cities) {
+    if (city.ruined && city.owner != null) {
+      city.formerOwner ??= city.owner;
+      city.owner = null;
+    }
+  }
+  for (const memory of Object.values(s.memory)) {
+    for (const city of memory.cities ?? []) {
+      if (city.ruined) city.owner = null;
+    }
+  }
+  return s;
+}
 
 export function cityTiles(city: Pick<City, 'x' | 'y' | 'size'>): Array<{ x: number; y: number }> {
   const cells: Array<{ x: number; y: number }> = [];

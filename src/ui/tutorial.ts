@@ -81,7 +81,7 @@ const MY_ID = 'tut-mine';
 
 const myUnit = (s: GameState) => s.units.find((u) => u.id === MY_ID) ?? null;
 const bait = (s: GameState) => s.units.find((u) => u.owner === 'B') ?? null;
-const foeCity = (s: GameState) => s.cities.find((c) => c.owner === 'B') ?? null;
+const foeCity = (s: GameState) => s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') ?? null;
 const ownCity = (s: GameState) => s.cities.find((c) => c.owner === ME) ?? null;
 
 /** 敌城四邻：走到这些格子上才能攻城 */
@@ -219,8 +219,8 @@ const STEPS: Step[] = [
     title: '最后一步：把城打下来',
     body: (c) => {
       const f = foeCity(c.state);
-      if (f?.ruined) return '城已经塌了，但它还不归你——把兵走进废墟，才算接管。\n（走之前先点一下你的兵）';
-      return '走到城墙边上（亮起来的格子），选中你的兵，再点那座城。\n打破城墙后派兵进去接管，这局就赢了。';
+      if (f?.ruined) return '让地面部队走进废墟，选中这支部队，再点击「重建」。';
+      return '让部队走到城墙边上。选中部队，再点城墙发起攻击。';
     },
     markCity: true,
     mark: (c) => {

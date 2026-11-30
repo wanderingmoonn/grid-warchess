@@ -4541,8 +4541,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     const y = city.y + pad;
     const width = city.size - pad * 2;
     const hScale = Math.min(1.25, Math.max(0.65, city.size / 2));
-    const team = teams[city.owner];
-    const lightTeam = teamTints[city.owner];
+    const team = city.owner ? teams[city.owner] : '#6e6a60';
+    const lightTeam = city.owner ? teamTints[city.owner] : '#b8ad94';
     const outline = selected ? '#174d76' : target ? '#aa3b31' : team;
     const pt: CityPt = (u, v, dz = 0) => project(x + u * width, y + v * width, dz * hScale);
 
@@ -5495,7 +5495,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       const cTiles = cityTiles(city);
       const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * state.w + x)) : cTiles;
       if (visTiles.length === 0) continue;
-      const team = teams[city.owner] ?? '#6e6a60';
+      const team = city.owner ? teams[city.owner] : '#6e6a60';
       const citySides = sidesAt(city.x, city.y, city.size);
       let badgeU = citySides.east ? city.x + city.size * 0.94 : citySides.west ? city.x + city.size * 0.06 : city.x + city.size * 0.5;
       let badgeV = citySides.south ? city.y + city.size * 0.94 : citySides.north ? city.y + city.size * 0.06 : city.y + city.size * 0.5;

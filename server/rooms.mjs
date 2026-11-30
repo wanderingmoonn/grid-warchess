@@ -1,5 +1,5 @@
 import { combatTargetOf, isCityUnit } from '../src/core/query.ts';
-import { migrateBridges } from '../src/core/bridges.ts';
+import { bridgeCombatTarget, migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { isAiSide, aiLevelOf, engineForAi, DEFAULT_BUDGET, aiStepCap } from '../src/core/ai-meta.ts';
 import { boardIdOf, boardOf } from '../src/core/board.ts';
@@ -21,7 +21,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOKEN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const DRAFT_ACTIONS = new Set(['DRAFT_START', 'DRAFT_SKIP', 'DRAFT_BAN', 'DRAFT_PICK', 'DRAFT_TIMEOUT']);
 const ACTION_FIELDS = {
-  MOVE: ['unitId','x','y'], ATTACK: ['unitId','targetId','x','y','weapon'], SIEGE: ['unitId','cityId','x','y','weapon'],
+  MOVE: ['unitId','x','y'], REBUILD: ['unitId','cityId'], ATTACK: ['unitId','targetId','x','y','weapon'], SIEGE: ['unitId','cityId','x','y','weapon'],
   RECRUIT: ['unitId','cityId','unitType','x','y'], BUILD: ['unitId','unitType','x','y'],
   MOUNT: ['unitId','moduleId'], UNMOUNT: ['unitId','moduleId'], USE_DEVICE: ['unitId','deviceId','x','y','targetId'],
   RECHARGE: ['unitId'], LAUNCH: ['unitId'], RECOVER: ['unitId','planeId'], LOAD: ['unitId','cargoId'],
@@ -214,8 +214,10 @@ function applyRoomAction(room, seat, raw) {
   if (state.fog && (action.type === 'ATTACK' || action.type === 'SIEGE')) {
     const view = playerView(state, seat, false, true);
     const target = combatTargetOf(state, action);
-    if (!target) fail(422, '当前无法选择这个目标');
-    if (isCityUnit(target)) {
+    if (!target) {
+      const attacker = view.state.units.find((unit) => unit.id === action.unitId);
+      if (!attacker || !bridgeCombatTarget(view.state, attacker, action)) fail(422, '当前无法选择这个目标');
+    } else if (isCityUnit(target)) {
       const id = boardIdOf(target);
       const visible = new Set(view.visibleByBoard[id] ?? []);
       const { w } = boardOf(state, id);

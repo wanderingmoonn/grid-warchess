@@ -70,6 +70,7 @@ import type { PlayerView } from './core/fog.ts';
 import {
   applyAction,
   attackableTargets,
+  bridgeAttackAt,
   buildSiteError,
   canAttack,
   canMove,
@@ -4244,7 +4245,7 @@ function dispatch(action: Action): boolean {
   if (room) return sendOnlineAction(action);
   const actor = state.current;
   const before = state;
-  const feedbackBefore = ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE'].includes(action.type) ? viewNow() : null;
+  const feedbackBefore = ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD'].includes(action.type) ? viewNow() : null;
   const result = applyAction(state, action);
   if (!result.ok) {
     pendingMovePath = null;
@@ -4875,6 +4876,13 @@ function onBoardClick(e: Event): void {
       });
       return;
     }
+    const view = viewNow().state;
+    const unit = view.units.find((u) => u.id === forcedFrom);
+    const bridge = unit && bridgeAttackAt(view, unit, coords.x, coords.y);
+    if (bridge) {
+      if (!showCombatPreview(bridge, true) && godMode()) dispatch(bridge);
+      return;
+    }
     toast('这一格没有能打的目标（再点一次按钮可以退出强制模式）');
     return;
   }
@@ -4908,6 +4916,13 @@ function onBoardClick(e: Event): void {
   }
 
   const clickedUnitId = coords?.cityId ? null : pickUnitId(coords, wantAttack);
+  if (wantAttack && coords && selectedId && myTurn() && !targets.includes(clickedUnitId ?? '') &&
+      !buildPlan && !loadPlan && !unloadPlan) {
+    const view = viewNow().state;
+    const unit = view.units.find((u) => u.id === selectedId);
+    const bridge = unit && bridgeAttackAt(view, unit, coords.x, coords.y);
+    if (bridge && showCombatPreview(bridge, true)) return;
+  }
 
   // 1.2) 点在**可达的桥面**上：桥是"能站的地形"，不是一个等着被选中的物件。
   //
@@ -5782,6 +5797,21 @@ function handleAction(act: string, el: HTMLElement): void {
       loadPlan = null;
       if (unloadPlan) toast('点船边一格空地，让他们下船');
       render();
+      return;
+    }
+
+    case 'rebuild-city': {
+      const { unit, city } = el.dataset;
+      if (unit && city) dispatch({ type: 'REBUILD', unitId: unit, cityId: city });
+      return;
+    }
+
+    case 'attack-bridge': {
+      if (!myTurn() || !selectedId) return;
+      const view = viewNow().state;
+      const unit = view.units.find((u) => u.id === selectedId);
+      const action = unit && bridgeAttackAt(view, unit, Number(el.dataset.x), Number(el.dataset.y));
+      if (action && !showCombatPreview(action, true) && godMode()) dispatch(action);
       return;
     }
 
@@ -9315,7 +9345,7 @@ function onGodClick(e: Event): void {
     const city = cityAt(state, x, y);
     if (city) {
       toast(
-        `${state.players[city.owner].name} · ${city.era} 级城 ${city.hp}/${city.maxHp} 耐久`,
+        city.owner ? `${state.players[city.owner].name} · ${city.era} 级城 ${city.hp}/${city.maxHp} 耐久` : '中立废墟',
       );
       return;
     }
@@ -9818,7 +9848,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
 
   const firstSnapshot = roomRevision < 0;
   const before = state;
-  const feedback = action && ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE'].includes(action.type)
+  const feedback = action && ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD'].includes(action.type)
     ? viewNow() : null;
   if (action) recordMovePath(action, snapshot.movePath);
   state = snapshot.state;

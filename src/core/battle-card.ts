@@ -107,7 +107,7 @@ function firstCaptureTurn(
   let best: { turn: number; city: string } | null = null;
   for (const c of s.cities) {
     // 按**队**找：同盟局里"你们第几回合破的城"，不该只看 winner 那一席的城
-    if (!by.includes(c.owner) || c.capturedTurn === undefined) continue;
+    if (!c.owner || !by.includes(c.owner) || c.capturedTurn === undefined) continue;
     if (!best || c.capturedTurn < best.turn) {
       best = { turn: c.capturedTurn, city: cityName(c) };
     }

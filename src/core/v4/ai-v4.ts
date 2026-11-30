@@ -27,7 +27,7 @@ import { EARTH } from '../board.ts';
 import { buildWorld, unitWorth, type World } from './world.ts';
 import { decide } from './decide.ts';
 import { constrain } from './constrain.ts';
-import { actFor, recruitAction, recruitEcon, takeEnc } from './tactics.ts';
+import { actFor, plannedRebuild, recruitAction, recruitEcon, takeEnc } from './tactics.ts';
 import { canSeeTile, effectiveStats, recruitPriceOf, utype, visionOf } from '../rules.ts';
 import type { Band, BandReport, Constraints, Decision, V4Memory } from './types.ts';
 import type { Action, GameState, PlayerId, Unit } from '../types.ts';
@@ -879,6 +879,9 @@ export function aiNextActionV4(
 
   const usable = (a: Action | null): a is Action =>
     !!a && !rejected.has(aiActionKey(a)) && !view.tried.has(aiActionKey(a));
+
+  const rebuild = plannedRebuild(s, con);
+  if (usable(rebuild)) return rebuild;
 
   /* ① 让开：站在 keepClear 上的战斗单位（经济兵也照办，它们同样会堵产兵格） */
   for (const u of s.units.filter((x) => x.owner === me)) {

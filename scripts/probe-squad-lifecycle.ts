@@ -40,7 +40,7 @@ type Ai = (
   rejected: ReadonlySet<string>,
 ) => ReturnType<typeof import('../src/core/ai.ts')['aiNextAction']>;
 const modNew = (await import('../src/core/ai-v3.ts')) as { aiNextAction: Ai };
-const modOld = (await import('./baselines/ai-9efb961.ts')) as { aiNextAction: Ai };
+const modOld = (await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href)) as { aiNextAction: Ai };
 /* 对手席必须用老版：跑批里就是 `(p === 'A') === aIsNew ? aiNew : aiOld`，
    两边都用新版跑出来是另一局棋，观察到的现象对不上。 */
 const aiFor = (p: PlayerId): Ai => (p === SIDE ? modNew.aiNextAction : modOld.aiNextAction);

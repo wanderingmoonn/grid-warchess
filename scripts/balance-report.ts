@@ -305,7 +305,7 @@ interface DrawInfo {
   }>;
   cityList: Array<{
     id: string;
-    owner: PlayerId;
+    owner: PlayerId | null;
     x: number;
     y: number;
     era: number;
@@ -879,7 +879,7 @@ function runGame(seed: number): {
     for (const c0 of before.cities) {
       const c1 = after.cities.find((c) => c.id === c0.id);
       if (c1 && c1.owner !== c0.owner) {
-        flips.push({ turn: before.turn, cityId: c0.id, from: c0.owner, to: c1.owner });
+        flips.push({ turn: before.turn, cityId: c0.id, from: c0.owner ?? '中立', to: c1.owner ?? '中立' });
       }
     }
 

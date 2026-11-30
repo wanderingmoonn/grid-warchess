@@ -44,7 +44,7 @@ type Ai = (
   rejected: ReadonlySet<string>,
 ) => ReturnType<typeof import('../src/core/ai.ts')['aiNextAction']>;
 const modNew = (await import('../src/core/ai-v3.ts')) as { aiNextAction: Ai };
-const modOld = (await import('./baselines/ai-9efb961.ts')) as { aiNextAction: Ai };
+const modOld = (await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href)) as { aiNextAction: Ai };
 const aiFor = (p: PlayerId): Ai => (p === SIDE ? modNew.aiNextAction : modOld.aiNextAction);
 
 let s: GameState = createMatch(

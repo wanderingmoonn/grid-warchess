@@ -548,7 +548,7 @@ function mapPreviewHtml(s: GameState): string {
         const x = c.x + dx;
         const y = c.y + dy;
         if (x < 0 || y < 0 || x >= W || y >= s.h) continue;
-        cityOwner.set(y * W + x, c.owner);
+        if (c.owner) cityOwner.set(y * W + x, c.owner);
       }
     }
   }

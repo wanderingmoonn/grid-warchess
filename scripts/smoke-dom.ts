@@ -1453,7 +1453,7 @@ check('侧栏：没有回合收入时写「0 金」，不写「免费」（关�
   assert.ok(!txt.includes('0 金'), `有城的局收入不该是 0（实际 ${txt}）`);
 });
 
-check('城市详情：废墟不显示升级按钮，写明"先派兵接管"', () => {
+check('城市详情：中立废墟提示重建', () => {
   /*
    * 2026-11-21 用户报：城被打成废墟之后还能点升级。规则层已加闸门
    * （`doUpgrade` 拒绝并说明理由），这条钉界面这一半——
@@ -1476,9 +1476,9 @@ check('城市详情：废墟不显示升级按钮，写明"先派兵接管"', ()
   });
   const html = el.innerHTML;
   assert.equal(el.querySelector('[data-act="upgrade"]'), null, '废墟上不该有升级按钮');
-  assert.ok(html.includes('已成废墟'), '要说清它现在是废墟');
-  assert.ok(html.includes('接管'), '要给出路：派陆军走进去接管');
-  assert.ok(html.includes('0 金'), '本城收入该写 0 金，不能还写着时代基础收入');
+  assert.ok(html.includes('中立废墟'));
+  assert.ok(html.includes('入驻后可重建'));
+  assert.doesNotMatch(html, /本城收入/);
 });
 
 check('装配坞：每件装备写着数据与耗电，插槽与电力收支都看得见', () => {
@@ -7561,16 +7561,55 @@ check('点桥面是"走上桥"，不是"选中这座桥"', () => {
     );
 
   clickUnit(me.id);
-  clickUnit('bridge-x');
+  const bridge = `.tile[data-x="${bx}"][data-y="${by}"]`;
+  d.querySelector<HTMLButtonElement>('[data-act="attack-bridge"]')!.click();
+  const preview = d.querySelector<HTMLElement>('#combat-preview')!;
+  assert.equal(preview.hidden, false);
+  assert.match(preview.textContent ?? '', /木桥/);
+  preview.querySelector<HTMLButtonElement>('[data-combat="cancel"]')!.click();
+  d.querySelector<HTMLElement>(bridge)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 
   const after = posIn(w, me.id);
   assert.equal(after.x, bx, '点桥面应该走上桥');
   assert.equal(after.y, by);
   assert.equal(
-    d.querySelector<HTMLElement>('.unit[data-id="bridge-x"]')!.classList.contains('selected'),
-    false,
-    '走上桥这一下不该顺带把桥选中',
+    d.querySelector('.unit[data-id="bridge-x"]'),
+    null,
+    '完工桥只保留桥面',
   );
+});
+
+check('入驻废墟后可单独重建，撤回恢复城址与金币', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false }, 20261026, {});
+  st.fog = false;
+  st.current = 'A';
+  const ruin = st.cities.find((c) => c.owner === 'A')!;
+  ruin.owner = null;
+  ruin.formerOwner = 'A';
+  ruin.ruined = true;
+  ruin.hp = 0;
+  const unit = st.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  unit.x = ruin.x;
+  unit.y = ruin.y;
+  st.units = st.units.filter((u) => u.id === unit.id || u.owner !== 'A');
+  st.players.A.gold = 900;
+  const w = bootWith(st);
+  try {
+    const d = w.document;
+    d.querySelector<HTMLElement>(`.unit[data-id="${unit.id}"]`)!.click();
+    const build = d.querySelector<HTMLButtonElement>('[data-act="rebuild-city"]')!;
+    assert.equal(build.disabled, false);
+    build.click();
+    const built = JSON.parse(durableMatchText(w)!) as GameState;
+    assert.equal(built.cities.find((c) => c.id === ruin.id)?.owner, 'A');
+    assert.ok(built.players.A.gold < st.players.A.gold);
+    d.querySelector<HTMLButtonElement>('#battle-status [data-act="undo"]')!.click();
+    const undone = JSON.parse(durableMatchText(w)!) as GameState;
+    assert.equal(undone.cities.find((c) => c.id === ruin.id)?.owner, null);
+    assert.equal(undone.players.A.gold, st.players.A.gold);
+  } finally {
+    w.close();
+  }
 });
 
 console.log('\n天气标识');
@@ -9178,7 +9217,7 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
   assert.ok(!doc.querySelector('.tut-card'), '卡片要撤干净');
 });
 
-check('新手教程：照卡片走能赢——移动/攻击/结束回合/攻城/入驻接管', () => {
+check('新手教程：攻城、入驻并重建后获胜', () => {
   /*
    * 教程局必须**真的能打通**，而且只用教程里教过的动作。
    * 这条同时是场景的回归测试：城市耐久、坐标、废墟接管这几样任何一项改坏，
@@ -9192,7 +9231,7 @@ check('新手教程：照卡片走能赢——移动/攻击/结束回合/攻城/
   };
   const mine = (): { id: string; x: number; y: number } => unitsOf(s, 'A')[0] as never;
   const foeCity = (): { id: string; hp: number; ruined?: boolean; x: number; y: number } =>
-    s.cities.find((c) => c.owner === 'B') as never;
+    s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') as never;
 
   act({ type: 'MOVE', unitId: mine().id, x: 4, y: 6 }, '走到诱饵旁边');
   act({ type: 'ATTACK', unitId: mine().id, targetId: unitsOf(s, 'B')[0]!.id }, '攻击诱饵');
@@ -9208,9 +9247,10 @@ check('新手教程：照卡片走能赢——移动/攻击/结束回合/攻城/
   }
   assert.equal(foeCity().ruined, true, '两次攻城之后城应该塌成废墟');
 
-  // 废墟要派兵入驻才算接管
-  act({ type: 'MOVE', unitId: mine().id, x: 5, y: 4 }, '走进废墟接管');
-  assert.equal(s.winner, 'A', '入驻之后这局就该结束了');
+  act({ type: 'MOVE', unitId: mine().id, x: 5, y: 4 }, '走进废墟');
+  assert.equal(s.winner, null);
+  act({ type: 'REBUILD', unitId: mine().id, cityId: foeCity().id }, '重建');
+  assert.equal(s.winner, 'A');
 });
 
 check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来', () => {
@@ -9231,7 +9271,7 @@ check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来'
     s = r.state;
   };
   const mine = (): { id: string } => unitsOf(s, 'A')[0] as never;
-  const foeCity = (): { id: string; ruined?: boolean } => s.cities.find((c) => c.owner === 'B') as never;
+  const foeCity = (): { id: string; ruined?: boolean } => s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') as never;
 
   act({ type: 'MOVE', unitId: mine().id, x: 4, y: 6 });
   act({ type: 'ATTACK', unitId: mine().id, targetId: unitsOf(s, 'B')[0]!.id });
@@ -9245,6 +9285,7 @@ check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来'
     act({ type: 'END_TURN' });
   }
   act({ type: 'MOVE', unitId: mine().id, x: 5, y: 4 });
+  act({ type: 'REBUILD', unitId: mine().id, cityId: foeCity().id });
   assert.equal(s.winner, 'A');
 
   const card = buildBattleCard(s, 'A', 'test');

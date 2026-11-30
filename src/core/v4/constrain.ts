@@ -12,7 +12,7 @@ import { surfaceTerrain } from '../bridges.ts';
  */
 import { EARTH, boardIdOf, boardOf, tileOn } from '../board.ts';
 import { passable } from '../config.ts';
-import { attackableTargets, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
+import { attackableTargets, cityCaptureProblem, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildActionFor, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
 import { occupantAt, utype } from '../rules.ts';
 import { eraDef } from '../config.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
@@ -1988,6 +1988,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    *   · enter：从主力里挑**一个**兵走进城格，其余继续守。
    */
   let captureId: string | undefined;
+  let captureCityId: string | undefined;
   let captureTarget: { x: number; y: number } | undefined;
   /*
    * 采购上限**由决定层给**（D1，2026-11-25）：这里只往下传，不再自己算"金币 − 重建费"。
@@ -2086,12 +2087,13 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
        * 最近的那个少走两步，被路上的炮打的机会也最少。
        */
       const field = world.stepsFrom(center);
-      const pick = [...rest].sort(
+      const pick = rest.filter((u) => !cityCaptureProblem(s, u, city)).sort(
         (a, b) =>
           (field[a.y * s.w + a.x] ?? Infinity) - (field[b.y * s.w + b.x] ?? Infinity) ||
           (a.id < b.id ? -1 : 1),
       )[0];
-      if (pick) captureId = pick.id;
+      captureId = rebuildActionFor(s, city)?.unitId ?? pick?.id;
+      captureCityId = city.id;
     }
     /*
      * **打空了就原地转任务：整队保留，只换任务名**（W3.6 第 3a 步，2026-11-26）。
@@ -3337,6 +3339,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
     spendCap,
     reserveGold,
     captureId,
+    captureCityId,
     captureTarget,
     transit,
     horizon,

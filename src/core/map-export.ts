@@ -28,7 +28,7 @@ import {
 } from './fixed-maps.ts';
 import { surfaceTerrain } from './bridges.ts';
 import { terrainCharOf } from './mapgen.ts';
-import type { GameState, PlayerId } from './types.ts';
+import type { GameState } from './types.ts';
 
 /**
  * "扩展地形"：地图生成器只有在开对应扩展时才会画出来的那几种。
@@ -123,7 +123,7 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   const citiesA: MapPoint[] = [];
   const citiesB: MapPoint[] = [];
   for (const c of state.cities ?? []) {
-    const owner: PlayerId = c.owner;
+    const owner = c.owner;
     const point = { x: c.x, y: c.y };
     if (owner === 'A') citiesA.push(point);
     else if (owner === 'B') citiesB.push(point);

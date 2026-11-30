@@ -65,6 +65,7 @@ export function clampBoardSize(n: unknown): number {
  * 现代图小了又摆不开坦克和火炮。开局面板选时代时会自动换成对应尺寸。
  */
 export const DEFAULT_CONFIG: MatchConfig = {
+  facilityRules: 'neutral',
   size: 12,
   startEra: 1,
   aiOpponent: false,
@@ -715,6 +716,7 @@ export function createMatch(
     version: 4,
     seed,
     config: {
+      facilityRules: config.facilityRules ?? 'neutral',
       size: clampBoardSize(config.size),
       startEra,
       mapStyle: config.mapStyle ?? 'random',

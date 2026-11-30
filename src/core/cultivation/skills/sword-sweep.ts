@@ -95,7 +95,7 @@ registerSkillEffect('sword-sweep', (c) => {
 
   const board = boardIdOf(c.self);
   const covered = (target: Parameters<typeof coversTile>[1]): boolean =>
-    boardIdOf(target) === board && !c.api.sameTeam(c.state, target.owner, c.self.owner) &&
+    boardIdOf(target) === board && target.owner !== null && !c.api.sameTeam(c.state, target.owner, c.self.owner) &&
     hitCells.some(({ x, y }) => coversTile(c.state, target, x, y));
   const victims = c.view.units.filter((u) => u.hp > 0 && covered(u));
   const cityVictims = c.state.cities.filter((city) => !city.ruined && covered(city));

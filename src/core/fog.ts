@@ -15,6 +15,7 @@ import { CONFIG } from './config.ts';
 import { activeExpansions } from './expansions.ts';
 import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board.ts';
 import { bridgeAt, migrateBridges } from './bridges.ts';
+import { migrateRuins } from './city.ts';
 import { visibleMarks } from './marks.ts';
 import { cityTiles, idx, isHiddenFrom, visibleTilesOn } from './rules.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain } from './types.ts';
@@ -138,7 +139,7 @@ export function playerView(
   const visible = visibleByBoard[EARTH] ?? [];
   const earthSet = visibleSets[EARTH] ?? new Set<number>();
 
-  const cloned = migrateBridges(structuredClone(s));
+  const cloned = migrateRuins(migrateBridges(structuredClone(s)));
 
   /*
    * 隐藏信息：有些"底牌"和视野无关，是设计上就不给对面看的。
