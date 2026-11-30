@@ -3328,19 +3328,11 @@ function refreshSelection(): void {
   siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
 }
 
-function clearSelection(): void {
+function clearSelectionActions(): void {
   clearCombatPreview();
   combatInspectMode = false;
-  recruitQuery = '';
-  // 扩展包 / 时代筛选都不清：它们是"我这一局只想看哪几个包、哪几代"，
-  // 换一个单位不该把它们重置掉
   forceMode = null;
   pickState = null;
-  selectedId = null;
-  selectedCityId = null;
-  selectedCampId = null;
-  selectedTile = null;
-  desktopDockOpen = false;
   buildPlan = null;
   spawnPlan = null;
   pendingSkill = null;
@@ -3351,6 +3343,17 @@ function clearSelection(): void {
   siege = [];
   aimTiles = [];
   skillThreatTiles = [];
+}
+
+function clearSelection(): void {
+  clearSelectionActions();
+  recruitQuery = '';
+  // 招募的扩展包和时代筛选随玩家设置保留。
+  selectedId = null;
+  selectedCityId = null;
+  selectedCampId = null;
+  selectedTile = null;
+  desktopDockOpen = false;
 }
 
 /**
@@ -9853,11 +9856,19 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   roomCanUndo = snapshot.canUndo;
   roomVisibility = snapshot.visibleByBoard;
   peerSeated = seat.spectator === true || peersAllSeated(snapshot, seat.seat);
-  clearCombatPreview();
-  combatInspectMode = false;
   if (before.turn !== state.turn || before.current !== state.current || state.winner || !action) {
-    clearSelection();
+    // 局面变了，待选落点和攻击预览要清理。仍在当前棋盘可见的单位可以接着查看。
+    const keepUnit = !firstSnapshot && !state.winner && selectedId !== null &&
+      viewNow().state.units.some((unit) => unit.id === selectedId && boardIdOf(unit) === activeBoardId);
+    if (keepUnit) {
+      clearSelectionActions();
+      if (myTurn() || watching()) refreshSelection();
+    } else {
+      clearSelection();
+    }
   } else {
+    clearCombatPreview();
+    combatInspectMode = false;
     refreshSelection();
   }
   if (feedback && action) {
