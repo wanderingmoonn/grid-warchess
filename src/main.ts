@@ -71,8 +71,6 @@ import { newHeatCells, visibleHeat } from './core/heat.ts';
 import type { PlayerView } from './core/fog.ts';
 import {
   applyAction,
-  mergeDraftStep,
-  aliveSeats,
   attackableTargets,
   buildSiteError,
   canAttack,
@@ -171,7 +169,6 @@ import {
   aiDraftPick,
   draftMsOf,
   draftInProgress,
-  draftPhaseLabel,
   draftSecondsLeft,
   draftView,
 } from './core/draft.ts';
@@ -206,17 +203,17 @@ import { manualBooks, openManualChooser } from './ui/books.ts';
 import { openUnitEditor } from './ui/unit-editor.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
-  adoptDecision,
-  claimSeat,
+  autoRoomTurn,
+  connectRoom,
   fetchRoom,
   loadSeat,
-  newToken,
   normalizeCode,
   originMismatch,
   saveSeat,
-  submitDraft,
-  submitTurn,
-  submitTurnForce,
+  roomConflict,
+  roomGone,
+  submitRoomAction,
+  undoRoomAction,
   RoomRequestGate,
   type RoomSeat,
   type RoomSnapshot,
@@ -248,9 +245,7 @@ import {
 } from './net/chat.ts';
 import {
   PRESENCE_BEAT_MS,
-  countWatchers,
-  fetchPresence,
-  heartbeat,
+  syncRoomPresence,
 } from './net/presence.ts';
 import { SKILL_PREVIEWERS, SKILL_TARGET_CELLS } from './core/skill-hooks.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
@@ -331,7 +326,7 @@ function inviteLink(code: string): string {
    *
    * 2026-11-19 之前这里附带 s/t，房主把选卡邀请发给客人后，客人会拿着同一
    * 个令牌坐进同一席：两端都执 A，B 仍为空。旧链接的回座参数仍由入房逻辑
-   * 兼容读取，但新生成的公开邀请不再携带任何私人身份。
+   * 不再用于认证，公开邀请只携带房间码。
    */
   url.searchParams.delete('s');
   url.searchParams.delete('t');
@@ -1256,7 +1251,10 @@ let room: RoomSeat | null = null;
  * 本回合有没有还没提交的改动。
  * 有草稿时绝不能让轮询拿云端状态盖掉——那等于把玩家刚摆好的兵删了。
  */
-let dirty = false;
+let roomRevision = -1;
+let roomCanUndo = false;
+let roomVisibility: RoomSnapshot['visibleByBoard'];
+let roomWriting: RoomSeat | null = null;
 let roomTimer = 0;
 const roomRequests = new RoomRequestGate();
 /** 所有房间写入都走这层：让在途旧轮询失效，避免旧响应回滚新回合。 */
@@ -1313,6 +1311,7 @@ function rememberRoom(code: string | null): void {
  * 否则读到的会是本机那局，把没提交的走法弄丢。
  */
 function resumeRoom(): boolean {
+  if (new URLSearchParams(location.search).get('home') === '1') return false;
   try {
     const code = localStorage.getItem(ROOM_KEY);
     if (!code) return false;
@@ -1329,8 +1328,8 @@ function resumeRoom(): boolean {
     room = seat;
     roomRequests.invalidate();
     setSaveScope(code);
-    const draft = loadMatch();
-    if (draft) state = draft;
+    roomRevision = -1;
+    roomCanUndo = false;
     startRoomPolling();
     return true;
   } catch {
@@ -1417,7 +1416,7 @@ function myTurn(): boolean {
   if (!room) return true;
   // 观战位永远"不是我的回合"：这一个判断同时挡住了走子、产兵、提交、认输
   if (room.spectator) return false;
-  return state.current === room.seat;
+  return roomRevision >= 0 && !roomWriting && state.current === room.seat;
 }
 
 function showBattleStatus(): boolean {
@@ -1582,7 +1581,7 @@ function panelInput(known?: PlayerView): PanelInput {
     for (const id of fired) lastFired.add(id);
   }
 
-  const view = known ?? playerView(state, me(), spectating() || state.showAll === true);
+  const view = known ?? viewNow();
   const picked = selectedId ? (view.state.units.find((u) => u.id === selectedId) ?? null) : null;
   return {
     view,
@@ -1605,7 +1604,7 @@ function panelInput(known?: PlayerView): PanelInput {
     logOpen,
     openFolds,
     // 联机同样能撤：提交（结束回合）会把栈清空，所以「还能撤」本身就等于「还没提交」
-    canUndo: undoStack.length > 0,
+    canUndo: room ? roomCanUndo : undoStack.length > 0,
     battleStatusInHeader: showBattleStatus(),
     chimeVolume,
     recruitQuery,
@@ -2042,7 +2041,7 @@ function renderDebugHud(): void {
     `aiControl=${JSON.stringify(state.aiControl)} isAiSide(${state.current})=${isAiSide(state, state.current)}`,
     `aiPaused=${aiPaused} aiToken=${aiToken} aiBusy=${aiBusy()} watching=${watching()}`,
     `room=${room ? `${room.code}/${room.seat}${room.spectator ? '(watcher)' : ''}` : 'null'} peerSeated=${peerSeated}`,
-    `level=${state.config.level?.id ?? '-'} dirty=${dirty} 已提交=${pushOkCount}`,
+    `level=${state.config.level?.id ?? '-'} revision=${roomRevision} 已提交=${pushOkCount}`,
     // 最近两条 AI 调度痕迹：排查"电脑不行动"时截图就能读到（2026-11-19）
     `ai: ${aiTrace.slice(-3).join(' | ') || '(无)'}`,
     `empty=${aiEmptyTurns} 单位=${state.units.length} 城=${state.cities.map((c) => `${c.owner}:${c.hp}`).join(',')}`,
@@ -2069,7 +2068,7 @@ function renderPaintedCells(cells: number[]): void {
     render();
     return;
   }
-  const view = replay ? playerView(state, 'A', true) : playerView(state, me(), spectating() || state.showAll === true);
+  const view = replay ? playerView(state, 'A', true) : viewNow();
   updateDrawer(view);
   const ids = new Set<number>();
   for (const i of cells) {
@@ -2198,7 +2197,7 @@ function render(): void {
    * "整局到底发生了什么"，所以这里直接给全局视野。不这么做还会撞上第二个问题：
    * 迷雾是按 `me()` 算的，而复盘里的双方都不是"我"，怎么算都是在替一方偷看。
    */
-  const view = replay ? playerView(state, 'A', true) : playerView(state, me(), spectating() || state.showAll === true);
+  const view = replay ? playerView(state, 'A', true) : viewNow();
   // 地图列表的待命数/敌人红点跟着视图走；签名没变就不重建 DOM
   updateDrawer(view);
   syncBoardList(view);
@@ -2377,7 +2376,7 @@ function render(): void {
   lastTurnPlayer = state.current;
 
   const statusPlayer = showBattleStatus() ? me() : null;
-  const canUndo = statusPlayer !== null && undoStack.length > 0 && state.current === statusPlayer &&
+  const canUndo = statusPlayer !== null && (room ? roomCanUndo : undoStack.length > 0) && state.current === statusPlayer &&
     !state.winner && !state.config.commanderMode && !aiBusy() && !hasQuit(state, statusPlayer) &&
     (seatsOf(state).length <= 2 || !isEliminated(state, statusPlayer));
   updateBattleStatus(battleStatusEl, state, statusPlayer, canUndo);
@@ -2918,7 +2917,7 @@ function renderWithCamera(camera: MatchCamera | null): void {
 }
 
 function rememberMatchCamera(): void {
-  if ((!hasRealSave && !room) || replay || tutorial.tutorialOn() || watching() ||
+  if ((room && roomRevision < 0) || (!hasRealSave && !room) || replay || tutorial.tutorialOn() || watching() ||
       document.querySelector('.title-screen') || boardEl.offsetWidth === 0) return;
   saveMatchCamera(state, boardCamera());
 }
@@ -3522,7 +3521,7 @@ function computePlaceable(): number[] {
  * 但控制台里能查到），既不安全也不符合"只渲染 playerView"的约定。
  */
 function viewNow(): ReturnType<typeof playerView> {
-  return playerView(state, me(), spectating() || state.showAll === true);
+  return playerView(state, me(), spectating() || state.showAll === true, false, roomVisibility);
 }
 
 function selectUnit(u: Unit): void {
@@ -3596,17 +3595,6 @@ let draftSig = '';
 /** 是否已经排了一次 AI 选卡（防止每帧都排） */
 let draftAiPending = false;
 /** 正在往云端提交一步 BP：期间不接受新的点击（避免同一手上交两次） */
-let draftBusy = false;
-/**
- * 上一步没交上去（重试四轮都失败 / 断网）。
- *
- * 单独记一个标记，是因为"本地进度号跑到房间前面"这件事只能从这里来：
- * 本地已经落下这一步、房间没有，于是两边各拿一份不同的名单互相等——
- * 谁也不会再动，界面上看起来就是"禁不动、选不动"。看到这个标记就按房间重来。
- */
-let draftStuck = false;
-/** 提交期间点下去的卡片：不丢，等这一步交完接着办 */
-let draftQueuedClick: { action: Action; actor: PlayerId } | null = null;
 /** 对面是否已经入座（选卡 lobby 要显示"等待对方加入"） */
 let peerSeated = false;
 
@@ -3616,8 +3604,6 @@ function draftActor(): PlayerId {
 }
 
 function draftIsAi(side: PlayerId): boolean {
-  // 房间里的两侧都是人（席位就是身份），托管开关在进房时已经被关掉了
-  if (room) return false;
   return isAiSide(state, side);
 }
 
@@ -3646,38 +3632,7 @@ function syncDraftSeat(): void {
 }
 
 function dispatchDraft(action: Action, actor: PlayerId): boolean {
-  /*
-   * 联机：本地先落一步（手感即时，点下去就见效），然后带着"我看到的进度号"
-   * 提交上去。被对面抢先写了就重新拉、把这一步补到最新状态上再交——
-   * 禁用期本来就允许双方同时提交，这不是冲突而是常态。
-   */
-  if (room) {
-    if (room.spectator) {
-      toast('观战位只能看，不参与选卡');
-      return false;
-    }
-    // 席位只认房间：缓存下来的 draftSeat 一旦和房间不一致，点下去会被判成
-    // "这是对面的席位"，表现就是"选不动卡"。所以这一步以 room.seat 为准。
-    if (actor !== room.seat) actor = room.seat;
-    if (draftBusy) {
-      // 上一步还在提交：先记下这一下，等它交完再办。
-      // 以前直接 return，快速连点时后几下会被静默吃掉——玩家以为卡了。
-      draftQueuedClick = { action, actor };
-      return true;
-    }
-    const prevSeq = state.draft?.seq ?? 0;
-    const result = applyAction(state, action, actor);
-    if (!result.ok) {
-      toast(result.reason);
-      return false;
-    }
-    state = result.state;
-    saveMatch(state);
-    render();
-    void pushDraft(room, prevSeq, action, actor);
-    return true;
-  }
-
+  if (room) return sendOnlineAction(action);
   const result = applyAction(state, action, actor);
   if (!result.ok) {
     toast(result.reason);
@@ -3691,94 +3646,6 @@ function dispatchDraft(action: Action, actor: PlayerId): boolean {
     render();
   }
   return true;
-}
-
-/**
- * 把一步 BP 交到云端。
- *
- * 锁是"进度号"（房间的 turn 列在 BP 期间存 draft.seq）：被挡回来就说明
- * 对面先写了。这时候**不能直接覆盖**——先把最新状态拉下来，把自己的这一步
- * 补上去，再用新的进度号重交。最多试四轮，失败就明说"没交上去"。
- */
-async function pushDraft(
-  seat: RoomSeat,
-  prevSeq: number,
-  action: Action,
-  actor: PlayerId,
-): Promise<void> {
-  draftBusy = true;
-  try {
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const ok = await withRoomWrite(() => submitDraft(seat.code, state, prevSeq));
-      if (ok) {
-        dirty = false;
-        draftStuck = false;
-        if (state.draft?.phase === 'done') afterDraft();
-        return;
-      }
-      const snap = await fetchRoom(seat.code);
-      if (!snap || room?.code !== seat.code) return;
-      const remote = snap.state.draft;
-      if (!remote || remote.phase === 'done') {
-        // 对面已经打完 BP 并且推上去了：直接采纳，别在旧状态上继续折腾
-        takeSnapshot(snap);
-        return;
-      }
-      // 对面先写了：把自己的这一步补到最新状态上再来一次
-      const retry = mergeDraftStep(snap.state, action, actor);
-      if (!retry.ok) {
-        // 这一步在新局面上已经不合法了（比如对面已经禁过、或者轮次已经过去）。
-        // 房间是权威：退回房间那份，把出手权还给玩家。
-        takeSnapshot(snap);
-        toast(retry.reason);
-        return;
-      }
-      state = retry.state;
-      prevSeq = remote.seq;
-      saveMatch(state);
-      render();
-    }
-    // 四轮都没交上去：本地已经落下的这一步房间里没有。记住它，
-    // 轮询看到"本地进度号比房间大"时就会按房间重来，不至于两边干等。
-    draftStuck = true;
-    toast('这一步没交上去（网络可能不稳）。点「刷新房间状态」按房间重来');
-  } catch (err) {
-    draftStuck = true;
-    toast(err instanceof Error ? err.message : '提交失败，网络可能不通');
-  } finally {
-    draftBusy = false;
-    // 提交期间点下去的卡片：现在接着办（只留最后一下，连点不会堆成队列）
-    const queued = draftQueuedClick;
-    draftQueuedClick = null;
-    if (queued && room?.code === seat.code && draftInProgress(state)) {
-      window.setTimeout(() => dispatchDraft(queued.action, queued.actor), 0);
-    }
-  }
-}
-
-/** 把云端快照无提示地装进本机（BP 用；对局中的那次在 pollRoom 里带 toast） */
-function takeSnapshot(snapshot: RoomSnapshot): void {
-  const fog = state.fog;
-  /*
-   * 进房间 = **采用房主那张棋盘**（2026-11-19）。
-   *
-   * 本地可能正开着自己的局：地盘、地形、单位全都不是一起的。
-   * 之前静默替换，玩家看到的就是"怎么跑到一张不认识的图上了"。
-   * 换了 seed 就明说一句，让人知道自己被同步了，而不是以为出了 bug。
-   */
-  const prevSeed = state.seed;
-  dropHeatFlash();
-  state = snapshot.state;
-  if (room?.spectator !== true && prevSeed !== state.seed) {
-    toast(`已同步房主的棋局（第 ${state.turn} 回合）`);
-  }
-  state.aiControl = undefined;
-  state.fog = fog;
-  clearSelection();
-  saveMatch(state);
-  // 从房间接手的那一局也是"真的打过"的：回首页之后应该能接着打
-  hasRealSave = true;
-  render();
 }
 
 /** 选卡打完：把方向盘交回正常对局 */
@@ -3952,7 +3819,7 @@ function stopDraftTicker(): void {
 }
 
 function scheduleDraftAi(): void {
-  if (draftAiPending) return;
+  if (room || draftAiPending) return;
   const view = draftView(state);
   if (!view) return;
   // 轮流禁用之后，"轮到谁"才是判据：不能再用"还有谁没禁完"——
@@ -4030,23 +3897,7 @@ function onDraftCommand(cmd: string): void {
  * 点一下立刻对齐，然后重新出这一手。
  */
 async function refreshDraftRoom(): Promise<void> {
-  const seat = room;
-  if (!seat) return;
-  try {
-    const snap = await fetchRoom(seat.code);
-    if (!snap || room?.code !== seat.code) return;
-    draftStuck = false;
-    draftQueuedClick = null;
-    takeSnapshot(snap);
-    if (!snap.state.draft || snap.state.draft.phase === 'done') {
-      afterDraft();
-      toast('房间里的选卡已经完成了，直接开打');
-      return;
-    }
-    toast(`已按房间对齐：${draftPhaseLabel(snap.state)}`);
-  } catch (err) {
-    toast(err instanceof Error ? err.message : '拉不到房间状态，检查网络');
-  }
+  if (room) await refreshOnlineRoom(room, true);
 }
 
 /**
@@ -4431,9 +4282,8 @@ function dispatch(action: Action): boolean {
     return false;
   }
 
-  const prevTurn = state.turn;
+  if (room) return sendOnlineAction(action);
   const actor = state.current;
-  const prevWinner = state.winner;
   planMovePath(state, action);
   const before = state;
   const feedbackBefore = ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE'].includes(action.type) ? viewNow() : null;
@@ -4505,49 +4355,6 @@ function dispatch(action: Action): boolean {
     undoLogMarks = [];
     clearSelection();
     render();
-    if (room) {
-      /*
-       * 联机里"结束回合"就等于提交：把整局推上去，然后等对面。
-       *
-       * **等这一步真正落地之后再叫 AI**（2026-11-16）。
-       *
-       * 这一支在房间里 submit 完就 return 了，下面那串"轮到谁"的分支根本走不到；
-       * 而关卡/单人局的房间里对面正是 AI——不点它，棋盘停在"轮到蓝方"不动。
-       * 但又不能点得太早：AI 那一轮跑完也要 `pushTurn`，两次写云端都带乐观锁
-       * （`turn = 提交前那个值`），并发的话先落地的那次把锁推进了，AI 那次被挡掉，
-       * 云端的还是"轮到蓝方"的旧局面，15 秒轮询一拉就把棋盘退回去——
-       * 看着就是"AI 动了一下又不动了"。
-       * 所以挂在 `.then()` 上：提交成功 → 再驱动电脑。
-       */
-      /*
-       * 只有单真人 + AI 的房间才允许强制覆盖：这种局只有本机会写。
-       * 多真人合作房仍必须走乐观锁，否则两个真人同时提交会互相覆盖。
-       */
-      const singleWriter = seatsOf(state).filter((p) => !isAiSide(state, p)).length <= 1;
-      const activeRoom = room;
-      const done = anyAiSide(state) && singleWriter
-        ? withRoomWrite(() => submitTurnForce(activeRoom.code, state)).then((ok) => {
-            if (ok) {
-              dirty = false;
-              pushOkCount += 1;
-              render();
-            }
-          })
-        : pushTurn(activeRoom, prevTurn);
-      /*
-       * **不管提交成没成功，都要把电脑点起来**（2026-11-16）。
-       *
-       * 原来只写 `done.then(...)`：`submitTurnForce` 一旦 reject（网络、RLS、超时），
-       * 或者上面那个 `render()` 抛错，这个 then 根本不会执行——于是房主本地这一局
-       * 就停在"轮到蓝方"，云端也跟着停在原地，观战端看过去就是"卡在 AI 回合"。
-       * 提交失败是"云端没跟上"，不该连累"这一局还打不打"。
-       */
-      const kickIfAi = (): void => {
-        if (isAiSide(state, state.current) && !state.winner) kickAiIfNeeded();
-      };
-      void done.then(kickIfAi, kickIfAi);
-      return true;
-    }
     if (!state.winner) {
       // 沙盒里没有"把设备交给对方"这回事：对面那一方交给 AI 走一个回合，
       // 或者（两边都归你时）直接把棋盘交给下一步。
@@ -4568,27 +4375,6 @@ function dispatch(action: Action): boolean {
     return true;
   }
 
-  dirty = true;
-
-  // 一出手就把这局判了（认输是唯一的一种）：联机里也要**立刻提交**。
-  //
-  // 不提交的话，对面要等到"轮到我"才去拉云端，而认输既不换人也不推进回合，
-  // 于是赢的那一边一直停在旧局面上——输了的人已经看见结算卡，赢的人还在等下家。
-  //
-  // 三人四人局还有第二种情况：认输**不判胜负**（剩下的人接着打），所以
-  // `state.winner` 是空的，上面这条根本不会触发——认输那一下从来没交上去过。
-  // 表现就是：认输的人自己退出了，另外两家还当他在打，行动权一直卡在他身上，
-  // 整个房间等到超时。所以退出名单变长也要立刻提交。
-  const quitNow = (state.out ?? []).length > (before.out ?? []).length;
-  if (room && (quitNow || (!prevWinner && state.winner))) {
-    dirty = false;
-    void pushTurn(
-      room,
-      prevTurn,
-      quitNow ? '你已认输，剩下的两家接着打' : '这一局已结束，结果已经同步给对方',
-    );
-  }
-
   refreshSelection();
   render();
   return true;
@@ -4599,11 +4385,17 @@ function dispatch(action: Action): boolean {
  *
  * 能撤的范围：本回合、自己这一方、AI 没在走。
  *
- * 联机也能撤——只要**这一回合还没提交**。提交发生在「结束回合」那一下
- * （pushTurn），在那之前所有走子都只是本机草稿，撤掉不会让两边对不上。
- * 反过来说，一旦按过结束回合，undoStack 就直接清空了，这里也就无从撤起。
+ * 联机撤回由房间服务处理。
  */
 function undoLast(): void {
+  if (room) {
+    if (!roomCanUndo) {
+      toast('当前没有可撤回的联机行动');
+      return;
+    }
+    void writeOnline((seat, revision) => undoRoomAction(seat, revision));
+    return;
+  }
   if (state.config.commanderMode) {
     toast('指挥官模式下走位归 AI，撤不了');
     return;
@@ -5403,7 +5195,7 @@ function onBoardClick(e: Event): void {
   }
 
   // 4) 可达格 → 移动（自己的城市格也算普通可走格）
-  if (selectedId && reach.includes(cell)) {
+  if (selectedId && (reach.includes(cell) || onlineExploreAt(selectedId, coords.x, coords.y))) {
     /*
      * 教程的"走过去"那一步只放行**走完能贴着对手**的格子。
      *
@@ -5428,6 +5220,15 @@ function onBoardClick(e: Event): void {
   clearSelection();
   selectedTile = coords;
   render();
+}
+
+function onlineExploreAt(id: string, x: number, y: number): boolean {
+  if (!room || !myTurn() || !state.fog || !roomVisibility || !state.config.expansionIds.includes('blackout')) return false;
+  const unit = state.units.find((candidate) => candidate.id === id);
+  if (!unit || unit.owner !== room.seat || boardIdOf(unit) !== activeBoardId || !canMove(unit)) return false;
+  const board = boardOf(state, activeBoardId);
+  const cell = y * board.w + x;
+  return board.tiles[cell]?.terrain === 'void' && !roomVisibility[activeBoardId]?.includes(cell);
 }
 
 /** 结算卡上要显示的和要发出去的必须是同一份：都从当前 state 现算 */
@@ -6046,6 +5847,10 @@ function handleAction(act: string, el: HTMLElement): void {
      * 所以这是一个独立的开关，只影响玩家这边的渲染。
      */
     case 'toggle-show-all': {
+      if (room && state.fog && !state.winner) {
+        toast('联机迷雾由房间统一决定');
+        return;
+      }
       state.showAll = !state.showAll;
       /*
        * **记一笔"玩家看过全图"**（2026-11-27，用户定）。
@@ -6067,6 +5872,10 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'toggle-ai': {
+      if (room) {
+        toast('联机电脑席位在开局时确定');
+        return;
+      }
       if (state.config.commanderMode === true && !room) {
         // 指挥官模式：这一方的走位本来就归 AI，"交给 AI"没有别的意思可讲。
         // 当成"执行一批"处理，顺手点错也不会把对面也丢给 AI。
@@ -6162,11 +5971,10 @@ function handleAction(act: string, el: HTMLElement): void {
 
     case 'online': {
       openOnlinePanel({
-        currentState: () => state,
         room: () => room,
         enter: (seat, snapshot) => applyRoom(seat, snapshot),
-        watch: (code, snapshot, notice) => watchRoom(code, snapshot, notice),
         leave: () => leaveRoom(),
+        sync: () => room ? refreshOnlineRoom(room, true) : Promise.resolve(),
         describe: () => {
           /*
            * "要上传的是哪一局"（2026-11-19）。
@@ -6181,27 +5989,11 @@ function handleAction(act: string, el: HTMLElement): void {
           return `第 ${state.turn} 回合 · ${state.w}×${state.h} · ${lv ? `关卡「${lv}」` : '普通对局'} · 我 ${mine} 兵 ${cv} 城`;
         },
         newGame: () => newGameFlow(),
-        prepareRoom: (mode) => {
+        prepareRoom: () => {
           /*
            * 建房先在内存里准备状态，云端创建成功后 applyRoom 才切换本机对局。
            * 不提前改写全局 state、不挂起自动存档：创建失败时本机那局原样保留。
            */
-          if (mode === 'standard') {
-            return createMatch(
-              {
-                ...DEFAULT_CONFIG,
-                size: 12,
-                playerCount: 2,
-                aiOpponent: false,
-                aiSeats: [],
-                level: undefined,
-                godMode: false,
-              } as typeof DEFAULT_CONFIG,
-              randomSeed(),
-              loadCustomUnits(),
-            );
-          }
-
           /* 普通 AI 局建房时，给真人的 B 席留出位置；关卡自带的 AI 席位保留。 */
           if (!state.config.level && state.config.aiOpponent) {
             return {
@@ -6627,6 +6419,10 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
  * 每一轮都检查令牌：玩家点了"收回操作权"，旧循环必须在下一步之前认出自己已经作废。
  */
 async function runAiLoop(): Promise<void> {
+  if (room) {
+    if (onlineComputerReady()) await writeOnline((seat, revision) => autoRoomTurn(seat, revision, false));
+    return;
+  }
   const token = ++aiToken;
   aiLog(`loop+ token=${token} cur=${state.current}`);
   clearSelection();
@@ -6639,14 +6435,6 @@ async function runAiLoop(): Promise<void> {
    * 然后时间倒流"。观战方只要跟着快照看。
    */
   if (watching()) return;
-
-  /*
-   * 房间里的 AI 走完之后必须**把整局推上去**，否则云端还停在行动前那一版，
-   * 轮询按 `adoptDecision` 判"回合不同 → 采纳云端"，棋盘会当场倒退。
-   */
-  const pushing = room !== null;
-  // 本机有未提交的进展：让轮询别把云端旧局面套上来（pushTurn 成功会清掉）
-  if (pushing) dirty = true;
 
   /*
    * **空转计数**（2026-11-19）：电脑这一回合一个动作都没做就交回去。
@@ -6721,29 +6509,6 @@ async function runAiLoop(): Promise<void> {
   aiLog(
     `loop- token=${token}/${aiToken} rounds=${loops} cur=${state.current} aiSide=${isAiSide(state, state.current)} winner=${state.winner ?? '-'} paused=${aiPaused}`,
   );
-
-  /*
-   * 电脑这一轮走完，**强制**推上去（不带乐观锁）。
-   *
-   * 这里不敢再用"提交前那个进度号"做锁：AI 一回合里会做好几个动作，
-   * `state.turn` 一路在涨，等循环结束时那个号早就不是云端手里的号了，
-   * 带锁的写法会被静默挡掉——观战端于是永远停在"轮到电脑"那一帧
-   * （用户看到的"观战方卡在 AI 行动回合"）。
-   * 电脑这一方只有本机会写，不存在合法的并发冲突，所以可以放心覆盖。
-   */
-  if (pushing && room) {
-    const activeRoom = room;
-    try {
-      const ok = await withRoomWrite(() => submitTurnForce(activeRoom.code, state));
-      if (ok) {
-        dirty = false;
-        pushOkCount += 1;
-        render();
-      }
-    } catch {
-      /* 网络不通就下次再说：轮到人时还会再提一次 */
-    }
-  }
 
   if (token !== aiToken) return; // 被新的调用接管了，交给它渲染
   render();
@@ -7186,27 +6951,11 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
  * 只有点了面板里的"开始对局"才会覆盖当前存档。
  */
 
-/**
- * 换了新的一局：如果正挂着房间，**立刻把新棋局推上去**（2026-11-19）。
- *
- * 房间里的 state 只在"结束回合"时提交。房主换了关卡/新开一局之后，
- * 云端还停着上一张图，客人拉下来就是一张"不知名地图"——
- * 两侧各自在自己的图上打，谁都不知道对方在打什么。
- */
-function pushRoomAfterNewMatch(): void {
-  const activeRoom = room;
-  if (!activeRoom || activeRoom.spectator) return;
-  void withRoomWrite(() => submitTurnForce(activeRoom.code, state)).catch(() => {
-    // 推不上去不影响本地，下一手结束还会再推一次
-  });
-}
-
 function newGameFlow(): void {
-  void openSetupPanel(state.config, randomSeed()).then((result) => {
+  void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed()).then((result) => {
     if (!result) return;
     suspendSaves(false);
     state = createMatch(result.config, result.seed, loadCustomUnits());
-    pushRoomAfterNewMatch();
     /*
      * 托管是**这一局**的临时授权，不该跟着开下一局（2026-11-18）。
      * 不清的话：玩家上一局点过一次"托管"，新开一局自己那一席仍是电脑，
@@ -8347,7 +8096,6 @@ function showRogueEnd(): void {
 function playtestLevel(level: LevelDef): void {
   try {
     state = createMatch({ ...DEFAULT_CONFIG, level }, randomSeed(), loadCustomUnits());
-    pushRoomAfterNewMatch();
     state.aiControl = undefined; // 同上：试玩不该继承上一局的托管
     dropHeatFlash();
     detachRoom();
@@ -8460,6 +8208,10 @@ function kickAiIfNeeded(): void {
   aiPaused = false;
   // 观战位只跟着快照看，本地不驱 AI（见 runAiLoop 顶部那段）
   if (watching()) return;
+  if (room) {
+    if (onlineComputerReady()) void runAiLoop();
+    return;
+  }
   if (isAiSide(state, state.current) && !state.winner) void runAiLoop();
 }
 
@@ -9083,11 +8835,11 @@ async function runCommanderBatch(): Promise<void> {
   if (commanderHotseat()) return commitPlan();
   if (!commanderActive() || commanderRunning) return;
 
-  const online = room !== null;
-  const rounds = online ? 1 : CONFIG.commanderSlots;
-  /** 提交用的回合号：必须是"这一批开始前"的那个，才能撞出两边同时提交 */
-  const startTurn = state.turn;
-
+  if (room) {
+    await writeOnline((seat, revision) => autoRoomTurn(seat, revision, true));
+    return;
+  }
+  const rounds = CONFIG.commanderSlots;
   const token = ++aiToken;
   clearSelection();
   aiPaused = false;
@@ -9112,7 +8864,6 @@ async function runCommanderBatch(): Promise<void> {
       if (token !== aiToken || state.winner) break;
 
       // 联机：到此为止。对面那一回合该由他自己在另一台机器上走。
-      if (online) break;
 
       // 单机：对手也是 AI，自己决定这一回合造什么
       while (token === aiToken && !state.winner && state.current !== me()) {
@@ -9120,11 +8871,6 @@ async function runCommanderBatch(): Promise<void> {
       }
     }
 
-    // 提交要在 commanderRunning 还是 true 的时候做：一旦放开，
-    // 15 秒轮询就有机会在我们的网络请求回来之前把云端旧局面套上来。
-    if (online && token === aiToken && room) {
-      await pushTurn(room, startTurn);
-    }
   } finally {
     commanderRunning = false;
     commanderRound = 0;
@@ -9132,13 +8878,6 @@ async function runCommanderBatch(): Promise<void> {
   }
 
   if (state.winner) {
-    render();
-    return;
-  }
-
-  // 联机：计划不回收。END_TURN 已经把序列前移了一格，让"这 5 格"
-  // 老老实实对应接下来的 5 个回合，比每回合都重复第一格更好懂。
-  if (online) {
     render();
     return;
   }
@@ -10030,8 +9769,8 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
  * 写死成 `seat === 'A' ? 'B' : 'A'` 的话，四人局会认为"只要 B 进来就能开局"。
  */
 function peersAllSeated(snapshot: RoomSnapshot, me: PlayerId): boolean {
-  const others = seatsOf(snapshot.state).filter((p) => p !== me);
-  return others.length > 0 && others.every((p) => snapshot.seats[p] !== null);
+  const others = seatsOf(snapshot.state).filter((p) => p !== me && !snapshot.aiSeats.includes(p));
+  return others.every((p) => snapshot.seats[p]);
 }
 
 /** 进入房间：把云端那一局装进本机，并把存档切到这个房间的草稿槽 */
@@ -10039,15 +9778,16 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   rememberMatchCamera();
   roomRequests.invalidate();
   room = seat;
+  roomRevision = snapshot.revision;
+  roomCanUndo = snapshot.canUndo;
+  roomVisibility = snapshot.visibleByBoard;
+  roomWriting = null;
   peerSeated = seat.spectator === true ? true : peersAllSeated(snapshot, seat.seat);
   saveSeat(seat);
   rememberRoom(seat.code);
   setSaveScope(seat.code);
-  // 迷雾是"我这边想不想看"的偏好，不该被对方的存档覆盖
-  const fog = state.fog;
   dropHeatFlash();
   state = snapshot.state;
-  state.fog = fog;
   // 云端房间可能是老版本建的，"我方/敌方"这种旧默认名顺手换掉
   normalizePlayerNames(state);
   // 房间里的这一局记不记，看它自己的配置；换了局就得重开一个记录器
@@ -10066,7 +9806,6 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   state.aiControl = undefined;
   aiToken += 1;
   aiPaused = false;
-  dirty = false;
   // 房间作用域已经切好，可以恢复自动存档了
   suspendSaves(false);
   closeHandoff();
@@ -10116,26 +9855,12 @@ function detachRoom(): void {
   watchCount = 0;
   setWatchCount(0);
   room = null;
-  dirty = false;
+  roomRevision = -1;
+  roomCanUndo = false;
+  roomVisibility = undefined;
+  roomWriting = null;
   rememberRoom(null);
   setSaveScope(null);
-}
-
-/** 提交这一回合。expectedTurn 是提交前本机的回合数，用来发现"两边同时提交" */
-async function pushTurn(seat: RoomSeat, expectedTurn: number, okText?: string): Promise<void> {
-  try {
-    const ok = await withRoomWrite(() => submitTurn(seat.code, state, expectedTurn));
-    if (!ok) {
-      toast('云端已经是别的回合了（可能对面也提交过），点「联机 → 刷新状态」看一眼');
-      return;
-    }
-    dirty = false;
-    pushOkCount += 1;
-    toast(okText ?? '这一回合已提交，等对方行动');
-    render();
-  } catch (err) {
-    toast(err instanceof Error ? err.message : '提交失败，网络可能不通');
-  }
 }
 
 function startRoomPolling(): void {
@@ -10173,12 +9898,11 @@ function startPresence(): void {
 async function syncPresence(): Promise<void> {
   const seat = room;
   if (!seat) return;
-  await heartbeat(seat.code, seat.spectator ? 'watch' : 'seat', chatMyName());
-  const res = await fetchPresence(seat.code);
+  const count = await syncRoomPresence(seat);
   // 期间换了房间/退出：这一份名单已经不是眼前这间房的了
   if (room?.code !== seat.code) return;
-  if (!res.ok) return;
-  watchCount = countWatchers(res.rows, Date.now());
+  if (count === undefined) return;
+  watchCount = count;
   setWatchCount(watchCount);
 }
 
@@ -10194,7 +9918,7 @@ let draftPollTimer = 0;
 function startDraftPolling(): void {
   if (draftPollTimer) return;
   draftPollTimer = window.setInterval(() => {
-    if (!room || !draftInProgress(state) || draftBusy) return;
+    if (!room || !draftInProgress(state) || roomWriting) return;
     if (document.visibilityState !== 'visible') return;
     void pollRoom();
   }, 1500);
@@ -10206,243 +9930,137 @@ function stopDraftPolling(): void {
   draftPollTimer = 0;
 }
 
-/**
- * 定时问一句"对面走完没有"。
- *
- * 参赛者：只在两个条件同时成立时才把云端状态装进来：
- *   1. 云端说轮到我了（否则拉回来也没用）；
- *   2. 我这边没有未提交的草稿（否则会把人刚摆好的兵清掉）。
- *
- * 但有一个例外，而且是压倒性的：**云端说这局已经结束了**。
- * 认输既不推进回合、也不换行动方（`doSurrender` 只是把 winner 写上），
- * 所以只按上面两条判断的话，对手点完认输，这一边永远等不到"轮到我了"，
- * 棋盘就一直停在原状——输了的人那边已经看见结算卡，赢的人还在等下家。
- * 分出胜负之后"未提交的草稿"也没有意义了（这局已经结了），所以这一条
- * 不看 dirty、也不看轮次，直接把终局装进来。
- *
- * 观战位没有"轮到我"这回事，所以只要有新东西就往下拉：
- * 回合变了、换人了、或者分出胜负了（同样是因为认输不推进回合）。
- */
-async function pollRoom(): Promise<void> {
-  const seat = room;
-  if (!seat || handoffOpen) return;
-  if (document.visibilityState !== 'visible') return;
-  if (aiBusy()) return;
-  // 参谋部正在批量执行：这时云端的 turn 还是旧的，拉回来就是把刚走的一步抹掉
-  if (commanderRunning) return;
 
+function onlineComputerReady(): boolean {
+  if (!room || room.spectator || roomWriting || roomRevision < 0 || state.winner) return false;
+  if (!draftInProgress(state)) return isAiSide(state, state.current);
+  const draft = draftView(state);
+  const actor = draft?.phase === 'ban' ? draft.banTurn : draft?.phase === 'pick' ? draft.toAct : null;
+  return !!actor && isAiSide(state, actor);
+}
+
+function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
+  const seat = room;
+  if (!seat || snapshot.revision < roomRevision) return;
+  const seated = seat.spectator === true || peersAllSeated(snapshot, seat.seat);
+  if (snapshot.revision === roomRevision) {
+    if (peerSeated !== seated) {
+      peerSeated = seated;
+      renderDraft();
+    }
+    return;
+  }
+
+  const firstSnapshot = roomRevision < 0;
+  const before = state;
+  const feedback = action && ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE'].includes(action.type)
+    ? viewNow() : null;
+  if (action) planMovePath(before, action);
+  state = snapshot.state;
+  roomRevision = snapshot.revision;
+  roomCanUndo = snapshot.canUndo;
+  roomVisibility = snapshot.visibleByBoard;
+  peerSeated = seated;
+  clearCombatPreview();
+  combatInspectMode = false;
+  if (before.turn !== state.turn || before.current !== state.current || state.winner || !action) {
+    clearSelection();
+  } else {
+    refreshSelection();
+  }
+  if (feedback && action) {
+    const after = viewNow();
+    const message = actionFeedback(feedback, after, action);
+    const cues = action.type === 'ATTACK' || action.type === 'SIEGE' ? combatResultCues(feedback, after, action) : [];
+    if (message) showActionFeedback(message, cues);
+  }
+  noteStrikeFlash(before, state);
+  noteHpDrops(before, state);
+  if (action) {
+    noteStep(seat.seat, action);
+    if (action.type === 'END_TURN') noteTurnEnd();
+    noteFinalFrame();
+  }
+  hasRealSave = true;
+  saveMatch(state);
+  if (firstSnapshot) renderWithCamera(seat.spectator ? null : loadMatchCamera(state));
+  else if (draftInProgress(before) && !draftInProgress(state)) afterDraft();
+  else render();
+}
+
+async function refreshOnlineRoom(seat: RoomSeat, manual = false): Promise<void> {
   const ticket = roomRequests.beginPoll();
   try {
-    const snapshot = await fetchRoom(seat.code);
-    if (!snapshot || room?.code !== seat.code || !roomRequests.canApply(ticket)) return;
+    const snapshot = await fetchRoom(seat.code, seat);
+    if (room !== seat || !roomRequests.canApply(ticket)) return;
+    if (!snapshot) {
+      leaveRoom();
+      toast('房间不存在或已过期');
+      return;
+    }
     lastSnapAt = Date.now();
     lastSnapUpdated = snapshot.updatedAt;
     lastSnapHead = `code=${snapshot.code} turn=${snapshot.turn} current=${snapshot.current}`;
-
-    // "别人入座了没有"要靠每次拉取刷新：lobby 里那句"等待对面入座…"就是看它
-    if (!seat.spectator) {
-      const seated = peersAllSeated(snapshot, seat.seat);
-      if (seated !== peerSeated) {
-        peerSeated = seated;
-        // 进度号没变时下面会直接 return，所以这里得自己重画一次遮罩
-        renderDraft();
-      }
-    }
-
-    /*
-     * BP 期间另走一条判断：**进度号往前走了就采纳**。
-     *
-     * 不能套用 adoptDecision——它按"回合 + 行动方"判，而 BP 里回合一直是 1、
-     * 行动方一直是 A（棋盘还没开始），两边都会以为"没我的事"，于是一直停在
-     * 自己那份旧名单上。这正是联机 BP 必须单独一条判断的原因。
-     */
-    const remoteDraft = snapshot.state.draft;
-    const localDraft = state.draft;
-    const remoteBP = !!remoteDraft && remoteDraft.phase !== 'done';
-    const localBP = !!localDraft && localDraft.phase !== 'done';
-    if (remoteBP || localBP) {
-      const rseq = remoteDraft?.seq ?? 0;
-      const lseq = localDraft?.seq ?? 0;
-      if (rseq <= lseq) {
-        /*
-         * 本地跑到房间前面：只可能是"这一手没交上去"（提交四轮都失败）。
-         *
-         * 以前这里直接 return，于是两边各拿一份对方没有的名单互相等——
-         * 禁用卡在"你已提交，等对面"，选人卡在"等对方选"，点哪张都没用。
-         * 房间是权威：退回房间那份，让玩家重新出这一手。
-         */
-        if (rseq < lseq && draftStuck) {
-          draftStuck = false;
-          takeSnapshot(snapshot);
-          toast('选卡进度已按房间重新对齐，刚才那一步没交上去，请再点一次');
-        }
-        return;
-      }
-      takeSnapshot(snapshot);
-      if (!remoteBP) toast('对面的选卡打完了，进入对局');
-      return;
-    }
-
-    // 要不要把云端的这一局装进来，交给 room.ts 里那个纯函数判断（它有专门的用例）。
-    // 这里只负责"装进来之后干什么"——两份分支的分工就是这么切的。
-    const decision = adoptDecision(
-      {
-        turn: snapshot.turn,
-        current: snapshot.current,
-        winner: snapshot.state.winner ?? null,
-        seed: snapshot.state.seed,
-      },
-      { turn: state.turn, current: state.current, winner: state.winner ?? null, seed: state.seed },
-      { seat: seat.seat, spectator: seat.spectator === true, draft: dirty },
-    );
-    if (!decision.take) {
-      if (decision.why === 'draft') {
-        toast('对方已提交，但你这边还有没提交的走法——先结束回合，或者重新进房间');
-      }
-      return;
-    }
-
-    const fog = state.fog;
-    // 认输不推进回合、只换行动方，所以"谁退出了"要拿退出名单的条数来判
-    const wasOut = (state.out ?? []).length;
-    // 联机没有"本地动作"可挂钩：对面这一回合打到哪，只能靠新旧两份状态的记账差
-    const beforeSync = state;
-    state = snapshot.state;
-    state.aiControl = undefined; // 同上：只清手动托管，保留关卡/单人局自带的 AI 席位
-    state.fog = fog; // 迷雾是本地偏好，别被对面关掉
-    // 同步到"该电脑走"的那一帧时也要把它点起来，否则观战方看到的是静止画面
-    window.setTimeout(() => kickAiIfNeeded(), 0);
-    if (decision.why !== 'finished') noteStrikeFlash(beforeSync, state);
-    if (decision.why === 'finished') {
-      dirty = false;
-      clearSelection();
-      saveMatch(state);
-      render();
-      toast(
-        snapshot.state.winner === seat.seat
-          ? '对面已经结束这一局，你赢了'
-          : '这一局已经结束，对面赢了',
-      );
-      return;
-    }
-    if (seat.spectator) {
-      saveMatch(state);
-      render();
-      return;
-    }
-    clearSelection();
-    saveMatch(state);
-    render();
-    /*
-     * 提示语要按"现在到底轮到谁"来说。
-     *
-     * 以前这里固定是"对方已提交，轮到你"——因为旧判据只在自己回合才装状态，
-     * 能走到这一行就等于轮到自己了。现在三个人打的时候，别人交回合、
-     * 或者干脆认输退出，也会把新局面装进来，那句话就全是错的：
-     * B 认输、轮到 C，A 却看见"轮到你"。
-     */
-    const quitters = (state.out ?? []).slice(wasOut);
-    if (quitters.length > 0) {
-      const names = quitters.map((q) => state.players[q].name).join('、');
-      toast(`${names} 认输退出，还剩 ${aliveSeats(state).length} 家`);
-    } else if (state.current === seat.seat) {
-      toast('对方已提交，轮到你');
-    } else {
-      toast(`轮到 ${state.players[state.current].name} 了`);
-    }
-  } catch {
-    // 轮询失败不打扰人：下次再问就是了
+    adoptOnlineSnapshot(snapshot);
+    if (manual) toast('已同步房间状态');
+    if (onlineComputerReady()) void runAiLoop();
+  } catch (err) {
+    if (room !== seat || !roomRequests.canApply(ticket)) return;
+    if (roomGone(err)) leaveRoom();
+    if (manual || roomGone(err)) toast(err instanceof Error ? err.message : '读取房间状态失败');
   }
 }
 
-/**
- * 用邀请链接打开（?room=CODE）时自动入座。
- *
- * 有本机的席位记录就直接回到原席位；没有就坐空位——
- * 也就是说"把链接发给同学"这一步，他点开就已经坐下了，不用再填代码。
- * 两个座位都满了就自动转观战：这条链接本来就是"来看我这局"，
- * 弹一句"席位满了"把人挡在门外，是最没必要的一次拒绝。
- */
+async function pollRoom(): Promise<void> {
+  if (!room || roomWriting || document.visibilityState !== 'visible') return;
+  await refreshOnlineRoom(room);
+}
+
+async function writeOnline(
+  submit: (seat: RoomSeat, revision: number) => Promise<RoomSnapshot>,
+  action?: Action,
+): Promise<void> {
+  const seat = room;
+  if (!seat || seat.spectator || roomRevision < 0 || roomWriting) return;
+  roomWriting = seat;
+  let applied = false;
+  try {
+    const snapshot = await withRoomWrite(() => submit(seat, roomRevision));
+    if (room !== seat) return;
+    roomWriting = null;
+    pushOkCount += 1;
+    adoptOnlineSnapshot(snapshot, action);
+    applied = true;
+  } catch (err) {
+    if (room !== seat) return;
+    roomWriting = null;
+    toast(err instanceof Error ? err.message : '这一步未确认，请刷新房间状态');
+    if (roomConflict(err) || roomGone(err)) await refreshOnlineRoom(seat);
+  } finally {
+    if (roomWriting === seat) roomWriting = null;
+  }
+  if (applied && onlineComputerReady()) window.setTimeout(() => void runAiLoop(), 0);
+}
+
+function sendOnlineAction(action: Action): boolean {
+  if (!room || room.spectator || roomRevision < 0 || roomWriting) return false;
+  void writeOnline((seat, revision) => submitRoomAction(seat, revision, action), action);
+  return true;
+}
+
 async function enterRoomFromUrl(code: string): Promise<void> {
   try {
-    const snapshot = await fetchRoom(code);
-    if (!snapshot) {
-      toast(`没有找到房间 ${code}，可能代码打错了`);
+    const saved = loadSeat(code);
+    const joined = await connectRoom(code, saved?.spectator === true, saved);
+    if (!joined) {
+      toast(`没有找到房间 ${code}`);
       return;
     }
-    const mine = loadSeat(code);
-    if (mine?.spectator) {
-      applyRoom({ code, seat: 'A', token: mine.token, spectator: true }, snapshot);
-      toast(`回到房间 ${code} 的观战视角`);
-      return;
-    }
-    /*
-     * 链接里带了身份就照它回原位（2026-11-19）：
-     * 即使本机没有记录（换设备、清缓存），也能坐回自己那一席。
-     */
-    const url = new URL(location.href);
-    const urlSeat = url.searchParams.get('s');
-    const urlToken = url.searchParams.get('t');
-    const fromLink =
-      urlSeat && urlToken
-        ? ({ code, seat: urlSeat as PlayerId, token: urlToken } as RoomSeat)
-        : null;
-    const known = fromLink ?? mine;
-    const token = known?.token ?? newToken();
-    // 自己记着座位就先去抢回原位；没记着（换了设备/清了缓存）就从第一个空座开始试。
-    // 三人、四人桌的座位数由这一局的 config 决定，不能再写死 A/B 两个。
-    /*
-     * **四个座全试**（2026-11-19）。
-     *
-     * 手机上点邀请链接就是走这条路径。原来只试 `seatsOf(state)` 算出来的座，
-     * 那个函数读 `playerCount`；房间若是老版本建的、或关卡声明了别的席位数，
-     * 它就会算少，客人明明看到空位也只能被塞进观战。
-     */
-    /*
-     * **只坐这张桌子真实存在的席位**（2026-11-19 修）。
-     *
-     * 上一版为了绕开"算少了席位"，改成 A~D 全试——结果 2 人房里 B 写失败时
-     * 会一路试到 C/D，把人塞进一个本来不存在的座（用户就这样坐进了 C 席）。
-     * 现在按 `playerCount` 截断：2 人房只有 A、B。
-     */
-    const pc = Number(snapshot.state.config.playerCount ?? 2) || 2;
-    const tableSeats: PlayerId[] = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(
-      0,
-      Math.max(2, Math.min(4, pc)),
-    );
-    const order: PlayerId[] = known && tableSeats.includes(known.seat)
-      ? [known.seat, ...tableSeats.filter((x) => x !== known.seat)]
-      : tableSeats;
-    for (const seat of order) {
-      /*
-       * **别去抢电脑的座位**（2026-11-16）。
-       *
-       * 关卡模式里 B 是 AI（`level.seats.ai`），可分享链接被朋友点开时，
-       * 这行会老老实实把两个空位都试一遍，于是人坐进了 B——同一方既有真人
-       * 又有 AI，两边各推一手，表现就是"AI 莫名其妙一直在循环"。
-       * 这一方归电脑，观战者就该去观战位。
-       */
-      if (isAiSide(snapshot.state, seat)) continue;
-      let result = await claimSeat(code, seat, token);
-      // 抢座是竞态：对面刚刷新也可能在写同一列，失败就再试一次
-      if (result !== 'ok') result = await claimSeat(code, seat, token);
-      if (result === 'ok') {
-        applyRoom({ code, seat, token }, snapshot);
-        toast(`已进入房间 ${code}，你执${DEFAULT_PLAYER_NAMES[seat]}`);
-        return;
-      }
-    }
-    applyRoom({ code, seat: 'A', token, spectator: true }, snapshot);
-    toast('席位都满了，已切到观战视角（全图）');
+    applyRoom(joined.seat, joined.snapshot);
+    toast(joined.seat.spectator ? `已进入房间 ${code} 观战` : `已进入房间 ${code}，你执${DEFAULT_PLAYER_NAMES[joined.seat.seat]}`);
   } catch (err) {
     toast(err instanceof Error ? err.message : '进入房间失败');
   }
-}
-
-/** 以观战身份进入一个房间：不占座、不写云端，只看 */
-function watchRoom(code: string, snapshot: RoomSnapshot, notice?: string): void {
-  applyRoom({ code, seat: 'A', token: newToken(), spectator: true }, snapshot);
-  if (notice) toast(notice);
 }
 
 // ---------- 房间聊天 ----------
@@ -10516,10 +10134,6 @@ const CHAT_EDGE = 8;
 const chatSeat = (): ChatSeat => (watching() ? 'watch' : (room?.seat ?? 'A'));
 
 /** 我在这条聊天里的名字：玩家用他那一方的名字，观战就叫"观众" */
-function chatMyName(): string {
-  if (watching()) return '观众';
-  return state.players[me()].name;
-}
 
 /**
  * 聊天面板（一次建好，之后只更新里面的日志）。
@@ -10720,7 +10334,7 @@ function paintChat(): void {
   const who = el.querySelector<HTMLElement>('.chat-who');
   if (who) {
     who.textContent = room
-      ? `${chatMyName()} · 房间 ${room.code}${watching() ? '（观战）' : ''}`
+      ? `${(watching() ? '观众' : state.players[me()].name)} · 房间 ${room.code}${watching() ? '（观战）' : ''}`
       : '';
   }
   const note = el.querySelector<HTMLElement>('.chat-note');
@@ -10775,7 +10389,7 @@ async function pollChat(): Promise<void> {
   // 屏蔽时连拉都不拉：既然不看，就不必每 4 秒问一次服务器
   if (!seat || chatMode === 'muted') return;
   if (document.visibilityState !== 'visible') return;
-  const res = await fetchChat(seat.code, chatFeed.lastId);
+  const res = await fetchChat(seat, chatFeed.lastId);
   if (room?.code !== seat.code) return; // 期间退出了房间
   if (!res.ok) {
     const msg = res.reason ?? '';
@@ -10831,11 +10445,11 @@ async function sendChatNow(): Promise<void> {
     return;
   }
   if (input) input.value = '';
-  const res = await sendChat(seat.code, chatSeat(), chatMyName(), body);
+  const res = await sendChat(seat, body);
   if (!res.ok) {
     // 发失败就把字还回去：重打一遍是最气人的一种失败
     if (input && !input.value) input.value = body;
-    chatNotice = res.howTo ? `${res.reason}（${res.howTo}）` : (res.reason ?? '没发出去');
+    chatNotice = res.reason ?? '没发出去';
     paintChat();
     return;
   }
@@ -11747,9 +11361,9 @@ try {
     resuming = false;
   }
 
-  const patched = repairLoadedState();
-  refreshMemory(state);
-  if (bootSave || resuming) saveMatch(state);
+  const patched = resuming ? 0 : repairLoadedState();
+  if (!resuming) refreshMemory(state);
+  if (bootSave && !resuming) saveMatch(state);
   render();
   dropStaleSelfControl();
   if (patched > 0) {
@@ -11765,8 +11379,7 @@ kickAiIfNeeded();
 if (resuming) {
   const seat = currentRoom();
   if (seat) {
-    toast(`回到房间 ${seat.code}`);
-    void pollRoom();
+    void refreshOnlineRoom(seat);
   }
 }
 
@@ -11785,6 +11398,8 @@ if (invited.length >= 4) {
   // 只摘掉 room 参数：sharecode 是站点本身的通行证，一起删掉页面就打不开了
   const clean = new URL(location.href);
   clean.searchParams.delete('room');
+  clean.searchParams.delete('s');
+  clean.searchParams.delete('t');
   window.history.replaceState(null, '', clean.toString());
   void enterRoomFromUrl(invited);
 }
@@ -11832,7 +11447,7 @@ const forceHome = new URLSearchParams(location.search).get('home') === '1';
  * 再盖一张首页上去等于没生效（2026-11-23 用户报的第一版就是这样）。
  * `?home=1` 仍然压过它——想回门面随时能回。
  */
-if (forceHome || (invited.length < 4 && !examLevel)) showTitle();
+if (forceHome || (!resuming && invited.length < 4 && !examLevel)) showTitle();
 
 /*
  * 审核台：`&admin=1` 打开（2026-11-16）。

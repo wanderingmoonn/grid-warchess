@@ -8,7 +8,7 @@
  * 串起来两分多钟，改一行代码要等这么久，人就会开始不想跑测试。
  *
  * 这些步骤之间**没有依赖**（各自建局、各自退出），所以可以并行。
- * 唯一的例外是要占端口/要连后端的那两个（serve / room），它们留在最后串行。
+ * 固定端口的静态服务测试留到最后串行。
  *
  * 用法：
  *   npm test              串行（默认，输出最清楚，CI 用这个）
@@ -33,6 +33,7 @@ const PARALLEL_STEPS = [
   'test:net',
   'test:ai-optimization',
   'test:ui',
+  'test:room',
   'probe:fold',
   'probe:ai-goal',
   'probe:cultivation-chain',
@@ -44,11 +45,7 @@ const PARALLEL_STEPS = [
 
 /**
  * 必须串行的：会起服务、会占端口。
- *
- * `test:room`（联机房间）**不在全量里**：它要连真实云端，而且线上库得先跑过
- * `sql/warchess_rooms_seats.sql`。本机跑它必然红（seat_b 那边不是本脚本写进去的
- * 那个 token，`claimSeat` 于是判 'taken'），把它挂在 `npm test` 上只会天天误报。
- * 要验联机就单独 `npm run test:room`。
+
  */
 const SERIAL_STEPS = ['test:serve'];
 

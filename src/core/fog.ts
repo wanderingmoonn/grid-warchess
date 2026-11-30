@@ -96,6 +96,7 @@ export function playerView(
    * 现在规则层的视野由这个参数单独控制：AI 传 `true`，玩家显示不传。
    */
   clipByVision = false,
+  projectedVisibility?: Readonly<Record<BoardId, readonly number[]>>,
 ): PlayerView {
   /*
    * 每张图各算一份可见格。
@@ -113,9 +114,11 @@ export function playerView(
      * 而且站就几格大，核心舱视野 4 基本也全罩住了——这条只是把"基本"变成"一定"。
      */
     let set =
-      reveal || boardKindOf(s, id) === 'station'
-        ? allTilesOn(s, id)
-        : visibleTilesOn(s, p, id);
+      projectedVisibility && !reveal
+        ? new Set(projectedVisibility[id] ?? [])
+        : reveal || boardKindOf(s, id) === 'station'
+          ? allTilesOn(s, id)
+          : visibleTilesOn(s, p, id);
     /*
      * 事件点亮的格子并进可见集（`{ kind: 'reveal' }`）。
      *
