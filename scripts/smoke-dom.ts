@@ -7409,6 +7409,75 @@ await checkAsync('联机：刷新与切回标签页合并同步，后台不轮�
   }
 });
 
+await checkAsync('联机：同步后保留可见单位的详情，失去视野时收起', async () => {
+  const roomCode = 'CD45EF';
+  const initial = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] }, 51);
+  initial.current = 'B';
+  initial.fog = true;
+  const inspected = initial.units.find((unit) => unit.owner === 'B')!;
+  inspected.id = 'inspected-unit';
+  inspected.type = 'militia';
+  inspected.hp = 20;
+  const cell = inspected.y * initial.w + inspected.x;
+  const visible = initial.tiles.map((_, index) => index);
+  const head: RoomInfo = {
+    code: roomCode, revision: 1, turn: initial.turn, current: initial.current, playerCount: 2,
+    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false },
+    aiSeats: [], watchable: true,
+  };
+  let snapshot = {
+    ...head, state: initial, canUndo: false, visibleByBoard: { earth: visible }, messages: [], watchers: 0,
+  };
+  const w = bootWith(undefined, '?loadSave=1', (win) => {
+    win.localStorage.setItem('warchess:room-current', roomCode);
+    win.sessionStorage.setItem('warchess:in-room', roomCode);
+    win.localStorage.setItem(seatStorageKey(roomCode), JSON.stringify({ code: roomCode, seat: 'A', token: 'fixture-seat-token' }));
+    win.fetch = async (input) => String(input).endsWith('/snapshot')
+      ? new Response(JSON.stringify({ data: snapshot }))
+      : new Response('{}', { status: 404 });
+  });
+  const d = w.document;
+  const unit = () => d.querySelector<HTMLElement>('#board [data-id="inspected-unit"]');
+  const drawer = d.querySelector<HTMLElement>('#side-drawer')!;
+  const waitFor = async (condition: () => boolean, message: string) => {
+    for (let i = 0; i < 40 && !condition(); i++) await wait(20);
+    assert.ok(condition(), message);
+  };
+  const sync = (state: GameState, cells = visible) => {
+    snapshot = {
+      ...snapshot, revision: snapshot.revision + 1, state, current: state.current, turn: state.turn,
+      visibleByBoard: { earth: cells },
+    };
+    w.dispatchEvent(new w.Event('focus'));
+  };
+  try {
+    await waitFor(() => !!unit(), '进入房间后，能看到测试单位');
+    unit()!.click();
+    d.querySelector<HTMLButtonElement>('[data-act="drawer-toggle"]')!.click();
+    assert.equal(drawer.dataset.context, 'unit');
+    assert.equal(drawer.dataset.expanded, 'true');
+
+    const damaged = structuredClone(initial);
+    damaged.units.find((entry) => entry.id === inspected.id)!.hp = 16;
+    sync(damaged);
+    await waitFor(() => !!unit()?.title.includes('16/'), '对手行动后，单位血量已经同步');
+    assert.equal(drawer.dataset.context, 'unit', '同步后继续查看仍然可见的单位');
+    assert.equal(drawer.dataset.expanded, 'true');
+    assert.match(drawer.querySelector('[data-ref="drawer-caption"]')!.textContent!, /生命 16/);
+
+    const nextTurn = { ...damaged, turn: damaged.turn + 1, current: 'A' as const };
+    sync(nextTurn);
+    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.turn} 回合`, '交接后的回合已同步');
+    assert.equal(drawer.dataset.context, 'unit');
+
+    sync(nextTurn, visible.filter((index) => index !== cell));
+    await waitFor(() => !unit(), '服务端视野移除该格后，棋盘上不再显示单位');
+    assert.equal(drawer.dataset.context, 'idle', '失去视野时收起详情');
+  } finally {
+    w.close();
+  }
+});
+
 check('强制移动：Alt 点自家建筑那一格是"走上去"，不是"选中它"', () => {
   // 这是"走不上桥"的同一个问题：桥/塔都是一枚建筑棋子，画在格子上面，
   // 直接点永远是选中它。强制移动键把"我要走"这件事明确说出来。
