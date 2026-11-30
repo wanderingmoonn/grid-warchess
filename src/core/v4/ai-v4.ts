@@ -178,10 +178,13 @@ export function currentView(s: GameState, me: PlayerId): TurnCache {
     econHome: econHomeMemo(s, me, mem, world),
     eraPlan: eraPlanMemo(s, decision, mem, s.turn),
     /*
-     * **威胁档不再需要记**（2026-11-29 18:40）：判据换成了"未来几手砸在城上的伤害"，
-     * 而城血是**单调下降**的——这个量本身不抖，不需要回差锁存。
-     * 旧的 `threatTier` 记忆字段留着不写，等收尾时一起删。
+     * **`invest` 的承诺**（阶段 7 §A.5）：锁住"这一期在为哪一代攒钱"，
+     * 让它跨手保持——`spend.mode` 每手重算的话，`army` 一出现就把攒的钱花光
+     * （919 实测：攒到 20~50 就被打断，永远到不了 360）。
+     *
+     * 和 `eraPlan` 是同一个形状：**记事实（哪一代、第几手立的、管到第几手），不记理由。**
      */
+    investPlan: investPlanMemo(s, decision, mem, s.turn),
     /*
      * **预警点的承诺**（阶段 5 §2.2b）：只有真的派出去人才记。
      * 记了就是一个决定期不动——`T_def` 会跳（实测 1↔9 手），不锁住的话哨兵会来回走。
@@ -821,6 +824,74 @@ function holdable(s: GameState, world: World): boolean {
   const cities = world.myCities;
   if (cities.length === 0) return true;
   return cities.every((c) => world.defensible(c).state === 'hold');
+}
+
+/**
+ * **`invest` 的承诺**：这一期在为哪一代攒钱（阶段 7 §A.5，2026-11-30 08:55）。
+ *
+ * ── 三个分支 ──────────────────────────────────────────
+ *
+ * ① `spend.mode !== 'invest'` → 承诺可以作废（这一手没在攒了，理由在 `withSpend` 里判过）
+ * ② `invest` 且与现有承诺同一代 → 沿用（不动 `since` / `untilTurn`）
+ * ③ `invest` 但是新一代 → **立新承诺**（`since = 现在`，`until = 现在 + 承诺期`）
+ *
+ * ── 承诺期多长 ─────────────────────────────────────────
+ *
+ * 用 `saveTurns × 1.5`（"预计攒几手"再留一半余量）。
+ * 不用固定 6 手的原因：要升到第 5 代时 `saveTurns` 可能是 15 手，
+ * 固定 6 手会让承诺在攒到一半时自己到期（又回到"每手重算"的病）。
+ *
+ * 上下夹一下：至少 3 手（太短等于没锁），最多 `developTurns()`（不超出发展期）。
+ */
+function investPlanMemo(
+  s: GameState,
+  decision: Decision,
+  mem: V4Memory,
+  turn: number,
+): V4Memory['investPlan'] {
+  const prev = mem.investPlan ?? null;
+  const sp = decision.spend;
+  /*
+   * **`invest` 之外不立刻清承诺**（2026-11-30 09:00）。
+   *
+   * 第一版这里写的是 `return null`，于是"只要这一手没在攒钱，承诺就没了"——
+   * 一个骚扰、一次补兵、一次架桥，都把攒到一半的目标清掉，下一手从零开始。
+   * 实测 `E-2-01`：承诺 T1 立、T3 无、T6 立、T7 无……一直在打转。
+   *
+   * 现在：**只有两种事让它作废**——
+   *   · 承诺期到了（`turn > untilTurn`）
+   *   · 那座城已经升到目标代了（或没了）
+   * 其余情况（守城 / 补兵 / 骚扰 / 攒钱）**都保留**。
+   * 决定层每一手会重新判"这一手能不能攒"，记忆层不再替它做决定。
+   */
+  if (!prev) return sp.mode === 'invest' ? freshPlan(s, sp, turn) : null;
+  const city = s.cities.find((c) => c.owner === 'A' && !c.ruined);
+  const reached = !city || (city.era ?? 1) >= prev.targetEra;
+  if (turn > prev.untilTurn || reached) return sp.mode === 'invest' ? freshPlan(s, sp, turn) : null;
+  if (sp.mode !== 'invest') return prev;
+  /*
+   * 目标代从 `cap` 反查不出来（那是钱），所以从 `why` 里读不行——
+   * 决定层把目标代写进了 `eraPlan` 那一侧会被覆盖，这里用 `cap` 对应到的阶梯代反推：
+   * 最稳的做法是让 `withSpend` 直接带上 `targetEra`。见 `SpendPlan.targetEra`。
+   */
+  if (prev && prev.targetEra === sp.targetEra) return prev;
+  return freshPlan(s, sp, turn);
+}
+
+/** 立一个新承诺（`since` = 现在，`until` = 现在 + 承诺期） */
+function freshPlan(s: GameState, sp: Decision['spend'], turn: number): V4Memory['investPlan'] {
+  const targetEra = sp.targetEra;
+  if (targetEra === undefined) return null;
+  /*
+   * 承诺期 = `saveTurns × 1.5`（"预计攒几手"再留一半余量），夹在 `[3, 边长×2]`。
+   *
+   * 不用固定 6 手：要升到第 5 代时 `saveTurns` 可能是 15 手，固定 6 手会让承诺
+   * 攒到一半就自己到期（又回到"每手重算"的病）。
+   */
+  const save = sp.saveTurns ?? 3;
+  const horizon = Math.max(1, Math.floor(s.w * 2));
+  const span = Math.min(horizon, Math.max(3, Math.ceil(save * 1.5)));
+  return { targetEra, since: turn, untilTurn: turn + span };
 }
 
 function eraPlanMemo(

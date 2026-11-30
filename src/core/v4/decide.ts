@@ -172,6 +172,18 @@ export function threatViewOf(world: World, left: number): ThreatView {
 }
 
 /**
+ * **升到某一代要多少金**（累计）。
+ *
+ * 直接读那座城的阶梯（`world.eraLadder`），**不另外维护一张价目表**——
+ * 扩展包改价时这里自动跟着走。
+ * 那一代不存在（还没开那个包 / 已封顶）→ `undefined`。
+ */
+function ladderCostOf(world: World, city: City, era: number): number | undefined {
+  const step = world.eraLadder(city).find((x) => x.era === era);
+  return step ? step.acc : undefined;
+}
+
+/**
  * **双阈值锁存**：在"每手重算"和"锁死不动"之间取一个带滞后的中间态
  * （用户 2026-11-29 17:50 定的形状）。
  *
@@ -346,8 +358,99 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
      * 0.5 是"还有一半以上时间要打"的意思，和 `EARLY_LEAD = 3`（"提前几手召回"）
      * 同一个道理，不是新系数。**它是比值（手数 ÷ 手数），扩展包不影响。**
      */
-    /* 威胁：**预测城伤**（见 `threatViewOf`），`far` 才允许攒 */
+    /* 威胁：**预测城伤**（见 `threatViewOf`） */
     const threat = threatViewOf(world, left);
+    /*
+     * ══════════════════════════════════════════════════════════════
+     * **`invest` 的双阈值锁存**（阶段 7 §A.5，2026-11-30 08:50）
+     *
+     * ── 病：`spend.mode` 每手重算 → 一有风吹草动就切走 ──────
+     *
+     * 实测（919，附录 A.3）：
+     *
+     *     T7  spend=invest   为升到第 3 代攒钱：还差 186 金
+     *     T10 spend=army     ← 切走，攒的钱花掉
+     *     T11 spend=invest   重新开始攒（从 0）
+     *     T14 spend=econThenArmy ← 又切走
+     *
+     * 钱永远攒到 20~50 就被花光，到不了 360。**这和"目标代抖"是同一个病**
+     * （附录二十七），只是这次抖的是**花钱模式**。
+     *
+     * ── 双阈值：宽的那个管正常，窄的那个管生死 ──────────────
+     *
+     * **继续攒**（不许切走）需要同时满足：
+     *   · 没有城 `defensible !== 'hold'`       ← 守得住（用户的定义：骚扰不算结束）
+     *   · `threat.tier !== 'impact'`           ← 这几手城不会塌
+     *   · 承诺期没到（`turn <= untilTurn`）
+     *   · 目标代还没达到
+     *
+     * **放弃**：上面任一条不成立。
+     *
+     * **`near` 这一档故意不放弃**——这就是回差。
+     * 骚扰级别（near）**不该打断攒钱**，只有 `impact`（会塌）才打断。
+     * 这正是用户 2026-11-30 00:01 那句"**判断来的只是骚扰，就造多少兵对策，
+     * 剩下的钱继续基建**"落到代码上的样子。
+     *
+     * ── 为什么要两个判据（`defensible` 和 `threat`）──────
+     *
+     * 它们回答的问题不一样，**都是现成的、都不引入新系数**：
+     *   · `defensible(...).state`：**现有守军 + 产能能不能顶住**（长期）；
+     *   · `threat.tier == 'impact'`：**未来半窗口会不会被打塌**（近期）。
+     * 只要一个说"撑不住"，就放弃。
+     */
+    const live = mem?.investPlan ?? null;
+    /*
+     * 承诺绑在第一座还活着的城上。**不按"最近的城"挑**——
+     * 城位置是事实，每手重挑会让承诺来回换城（和 `econHome` 那个坑同构）。
+     */
+    const liveCity = live ? world.myCities.find((c) => !c.ruined) : undefined;
+    const cityEra = liveCity ? (liveCity.era ?? 1) : 99;
+    const holdAll = world.myCities.every((c) => !c.ruined && world.defensible(c).state === 'hold');
+    /*
+     * **放弃 ≠ 清空**（2026-11-30 09:00，这一条是实测逼出来的）。
+     *
+     * 第一版：任一条件不成立就 `invested = null`，于是 `investPlanMemo` 把记忆清成了 `null`，
+     * **下一手要从零重新立承诺**（`since` 重置、承诺期重算）。
+     * 实测 `E-2-01`：T2 放弃 → T3 承诺=无 → T6 又立一个 → T7 又没了，一直在原地打转。
+     *
+     * 现在：**只在承诺期到了、或目标达成了才作废**；
+     * 中途被"守不住 / impact"打断时，承诺**留着**（`since` / `untilTurn` 不动），
+     * 威胁一过去就自动接着攒——那正是用户说的"顶住骚扰，剩下的钱继续基建"。
+     *
+     * 作废条件（真该重来的）：
+     *   · `s.turn > live.untilTurn`（承诺期到）
+     *   · `cityEra >= live.targetEra`（已经升到了）
+     *   · 没有活城了
+     *
+     * 暂停条件（这一手不许攒，但承诺还在）：
+     *   · 有城 `state !== 'hold'`
+     *   · `threat.tier === 'impact'`
+     */
+    const expired = !live || !liveCity || s.turn > live.untilTurn || cityEra >= live.targetEra;
+    const canSpend = holdAll && threat.tier !== 'impact';
+    const invested = !expired && canSpend ? live : null;
+
+    if (invested) {
+      /*
+       * **沿用承诺**：不再重算"哪一代最优"，直接按上一次立的目标攒。
+       * 这正是 `eraPlan` 的做法（附录二十七），只是这次锁的是"花钱模式"。
+       */
+      const need = Math.max(0, (ladderCostOf(world, liveCity!, invested.targetEra) ?? 0) - gold);
+      const turnsNeeded = need / Math.max(1, income);
+      return {
+        ...d,
+        spend: {
+          mode: 'invest',
+          targetEra: invested.targetEra,
+          cap: ladderCostOf(world, liveCity!, invested.targetEra) ?? gold,
+          untilTurn: invested.untilTurn,
+          saveTurns: turnsNeeded,
+          payback: econPaybackTurns(world),
+          why: `沿用第 ${invested.since} 手立的承诺：为升到第 ${invested.targetEra} 代攒钱（还差 ${Math.round(need)} 金，约 ${Math.ceil(turnsNeeded)} 手，管到第 ${invested.untilTurn} 手）`,
+        },
+      };
+    }
+
     if (left > 0 && income > 0 && threat.tier === 'far') {
       const targets = world.myCities
         .filter((c) => !c.ruined)
@@ -362,6 +465,8 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
             ...d,
             spend: {
               mode: 'invest',
+              /* 这一期锁在哪个目标代上（记忆层靠它判断"是不是同一个承诺"） */
+              targetEra: best.era,
               /* 攒到多少个金币为止：目标代的累计费用 */
               cap: best.cost,
               untilTurn: keep,
