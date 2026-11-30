@@ -793,7 +793,7 @@ function econCandidates(
    * 发展局里没敌人，`developLeft` 却按路程报出 9 手，于是"9 手里升级不划算"。
    */
   const left = world.developTurns();
-  const dbgLeft = process.env.V4_UPGRADE_LOG === '1';
+  const dbgLeft = typeof process !== 'undefined' && process.env?.V4_UPGRADE_LOG === '1';
   if (dbgLeft) process.stderr.write(`[up] 发展手数 left=${left}（城守得住→上限 ${Math.max(10, s.w * 2)}）\n`);
   if (left <= 0) {
     if (dbgLeft) process.stderr.write(`[up] 跳过原因：窗口太短（left=${left}）\n`);
@@ -928,7 +928,7 @@ function econCandidates(
 
 /** 这一期要不要升代（D4a）：先问"救不救得了"，再问"钱是不是多到花不完" */
 function upgradeOf(s: GameState, world: World, mem: V4Memory | undefined, d: Decision): Decision['upgrade'] {
-  const dbg = process.env.V4_UPGRADE_LOG === '1';
+  const dbg = typeof process !== 'undefined' && process.env?.V4_UPGRADE_LOG === '1';
   /* 攒钱期不升级：那笔钱是重建费，动了就前功尽弃 */
   if (d.spend.mode === 'save') {
     if (dbg) process.stderr.write(`[up] T=${s.turn} 挡住：spend=save\n`);

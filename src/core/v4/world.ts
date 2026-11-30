@@ -104,7 +104,18 @@ import { geometricNeeds, keepClearOf, type Need } from './needs.ts';
  * `V4_WORTH=old`：把身价**整条链切回旧公式**（2026-11-29 12:55 收口之后，默认是 B1）。
  * 留着它只为一件事：**回退对照**。查旧读数、复现旧红绿时用得上。
  */
-const useOld = (): boolean => process.env.V4_WORTH === 'old';
+/**
+ * 读一个调试开关。
+ *
+ * ⚠️ **不能直接写 `process.env.X`**（2026-11-30 21:40）：`world.ts` 会被界面直接 import，
+ * 浏览器里没有 `process`，于是 **v4 调试面板整块崩在 `process is not defined`**——
+ * `npm run test:ui` 里那条"v4 面板要出现"一直是红的（改动前就红，和本轮改动无关）。
+ * 这里统一走一层判空，界面里读到 `undefined` 就当关着，不影响任何决策。
+ */
+const envFlag = (key: string): string | undefined =>
+  typeof process === 'undefined' ? undefined : process.env?.[key];
+
+const useOld = (): boolean => envFlag('V4_WORTH') === 'old';
 
 export function unitWorthOfType(s: GameState, typeId: string): number {
   /* **B1 现在就是默认**（2026-11-29 12:55 收口）。旧公式留着当对照，设 `V4_WORTH=old` 可回退。 */
@@ -232,16 +243,61 @@ const FIT_W = 5;
 const FIT_N = 6;
 
 /**
- * **集火能力**：方阵贴住之后，一个敌人能被几个自己人同时打到。
+ * **集火能力**（`firingSlots` 的单目标版）——**阶段 8 起已不参与 `squadDuel`**，
+ * 留着给"一个目标最多挨几个人打"这种单点问题用。
  *
  * 引擎射程是**曼哈顿距离**，所以"我方半平面内、距离 ≤ r 的格数" = Σ_{d=1..r}(2(r−d)+1) = **r²**
  * （用户 2026-11-27 的推导，已核）。再被两件事截断：人数 N、阵型摆得开的位置 f(W)
  * （W=5 时 r=3 正好吃满 9 格）。
  */
-function focusOf(range: number, n: number, width: number): number {
+export function focusOf(range: number, n: number, width: number): number {
   let cap = 0;
   for (let d = 1; d <= range; d++) cap += Math.max(0, width - 2 * (d - 1));
   return Math.max(1, Math.min(n, range * range, cap));
+}
+
+/**
+ * **一支编队在一轮里能有几个人真正开火**（阶段 8 第 1 步，2026-11-30 20:40）。
+ *
+ * ── 为什么需要它（`squadDuel` 的集火无上限）───────────────
+ *
+ * `squadDuel` 原来写的是 `slot = min(我人数, focus(射程) × 敌人数)`。
+ * 10 个弩兵打 3 个装甲车时：`focus(3)=9`、`9×3=27 > 10` → **10 人全开火**，
+ * 一轮 `10×16 = 160` 伤就清完 162 血的三个装甲车。2 轮打完、只剩 0.88 个敌人。
+ *
+ * 但真实几何上，**10 个人不可能同时打到同一个目标**：
+ * 距离 ≤ 3 的格子一共 9 个（半平面 r²），再被我方阵型宽度（每排最多 `FIT_W = 5`）
+ * 和"后排纵深"吃掉。实测口径（`probe-fire`，2026-11-29 10:00，用户核过）：
+ *
+ * | 我方人数 | 射程 1 | 射程 2 | 射程 3 | 射程 4 | 射程 5 |
+ * |---|---|---|---|---|---|
+ * | 6  | 1 | 3 | 5 | 6 | 6 |
+ * | 12 | 1 | 4 | 8 | 11 | 12 |
+ *
+ * ⚠️ **这里只回答"打一个目标**能开几枪"，**不乘敌人个数**——
+ * "同一个兵一轮能不能换目标"属于引擎的 `attacksPerTurn`，是另一件事，
+ * 混进来就会把"人多"放大成"一轮打穿全场"（那就是原来那个 bug）。
+ */
+function firingSlots(range: number, n: number, width: number): number {
+  if (n <= 0) return 0;
+  const r = Math.max(1, range);
+  /**
+   * **目标贴脸时能站几个位置 = 我够得着的那几排里、`width` 格宽的半平面网格上有几格**。
+   * 离目标距离 ≤ r 的位置一共 `r²` 格（半平面），每排最多 `width` 个：
+   *
+   *     f(r) = Σ_{d=1..r} (width − 2(d−1))
+   *
+   * 和我方有多少人**无关**——那是"站位"的上限，不是"人"的上限。
+   */
+  let cap = 0;
+  for (let d = 1; d <= r; d++) cap += Math.max(0, width - 2 * (d - 1));
+  /*
+   * 再被两件事封顶：**人数**、**阵型纵深**（第 w 排的人离目标 w 格，`w ≤ r` 才打得着）。
+   * 我方 `n` 个人按"每排 width 个、从近到远排"摆开，第 1 排 width 个、第 2 排 width 个……
+   * 所以纵深能用的排数是 `min(r, ceil(n / width))`。
+   */
+  const rowsUsed = Math.min(r, Math.ceil(n / Math.max(1, width)));
+  return Math.max(0, Math.min(n, cap, rowsUsed * width));
 }
 
 /** 这一代当参照的兵种：最贵 / 最厚 / 射程最远（都按设计数据挑，不做战力排序，所以不会循环） */
@@ -650,7 +706,20 @@ export function squadDuel(
      *   ① **这个式子改回来**（每个目标最多挨 focus(r) 个人打，总槽位 = focus × 敌人数）；
      *   ② "造不造得出来"是**另一层**，由 `spawnCapacity` / 回合数决定，不混进对战模型。
      */
-    const slotA = Math.min(na0, Math.max(1, focusOf(A.range, na0, FIT_W) * nb0));
+    /*
+     * ⚠️ **但 ① 本身还是错的**（阶段 8 第 1 步，2026-11-30 21:00 修）。
+     *
+     * 18:10 我把它改回来之后，10 弩兵打 3 装甲车仍然是"10 人全开火、一轮清完"——
+     * 因为 `focus(3)=9`、`9×3=27 > 10`，`min` 永远是人数。**集火上限完全没生效。**
+     *
+     * 而"10 个人同时打一个目标"在几何上不可能：距离 ≤3 只有 9 格，
+     * 再被阵型宽度和纵深吃掉，能同时开火的人数就是 `firingSlots` 给的那个数。
+     *
+     * 所以槽位 = **真正站在能打到的位置上的人数**（`firingSlots`），
+     * 再被总攻次数封顶（`attacksPerTurn`：一轮能开几枪，换目标也在这几枪之内）。
+     * **不乘敌人数**——乘上去就等于承认"一个人一轮能打遍全场"。
+     */
+    const slotA = Math.min(na0, Math.max(1, firingSlots(A.range, na0, FIT_W) * A.perTurn));
     /*
      * **按血量比例结算，不按"个"取整**（2026-11-30 17:05，附录 V.3 的第 2 个 bug）。
      *
@@ -668,19 +737,37 @@ export function squadDuel(
      * 改成：打掉的血量 ÷ 对方总血 = 打掉了多少比例的人数。
      * 于是 3v3 会对称地两败俱伤，10 弩兵也不会一轮清完 3 个装甲车。
      */
+    /*
+     * **打掉的比例要乘一个"目标还能站几个人"**（阶段 8 第 1 步，2026-11-30 21:05）。
+     *
+     * 上面那条"按血量比例结算"修好了取整，但**漏了一件事**：一个目标挨满了就该换下一个。
+     *
+     * 实测 `S-012`：10 个弩兵打 3 个装甲车，一轮伤害 `8 × 17 = 136`，
+     * 而 3 个装甲车总血 **162** → 只打掉 0.84 个 → 还剩 2.16 个 → 下一轮又是 136 伤……
+     * **等于"3 个满血目标"永远凑在脸上**，10 个弩兵要 2 轮才结束，于是"剩 4.75 个弩兵"，
+     * 比 6 个火枪兵（1 轮清完）还好看——这就是阶段 8 文档 1a 记的那个偏差。
+     *
+     * 真实情况：第一轮把 2 个装甲车打穿之后，打击面立刻空出来，剩下的火力落到第 3 个身上。
+     * 所以"这一轮打掉了几个"用的是**当前还站着的目标数**（`nb0` 已经被上一轮的损失扣过），
+     * 而 `lost` 的上限是"还站着的目标数"——一个目标被打穿，火力就转下一个。
+     */
     const dmgA = slotA * A.perHit * A.perTurn;
     const lostB = Math.min(nb0, dmgA / Math.max(1, B.hp));
     /* 对方这一轮能不能还手（射程窄的一方要走过来） */
     const canHitBackA = r > freeForA;
-    const slotB = canHitBackA ? Math.min(nb0, Math.max(1, focusOf(B.range, nb0, FIT_W) * na0)) : 0;
+    const slotB = canHitBackA ? Math.min(nb0, Math.max(1, firingSlots(B.range, nb0, FIT_W) * B.perTurn)) : 0;
     const dmgB = slotB * B.perHit * B.perTurn;
     const lostA = Math.min(na0, dmgB / Math.max(1, A.hp));
     /* 同时扣 */
     nb = nb0 - lostB;
     na = na0 - lostA;
-    if (nb <= 1e-6 && na <= 1e-6) return { mine: 0, foes: 0, rounds: r }; /* 同归于尽 */
-    if (nb <= 1e-6) return { mine: na, foes: 0, rounds: r };
-    if (na <= 1e-6) return { mine: 0, foes: nb, rounds: r };
+    /* **浮点残留当 0**（2026-11-30 21:20）：`4.0/54 × 17` 会留下 1e-5 量级的值，
+       两边都"还剩 0.00002 个"，于是 never 归零、打满 12 轮。 */
+    if (na <= 1e-3) na = 0;
+    if (nb <= 1e-3) nb = 0;
+    if (nb <= 0 && na <= 0) return { mine: 0, foes: 0, rounds: r }; /* 同归于尽 */
+    if (nb <= 0) return { mine: na, foes: 0, rounds: r };
+    if (na <= 0) return { mine: 0, foes: nb, rounds: r };
     if (!canHitBackA) continue;
     if (r <= freeForB) continue;
   }

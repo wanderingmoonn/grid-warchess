@@ -488,13 +488,13 @@ function laneMemo(
    */
   const alreadyDiffed = exchange.length > 0 && exchange[exchange.length - 1]!.turn === turn;
   /* 预警读数：同一道门，一手打一行（阶段 5 §2.2-0，只打日志） */
-  if (!alreadyDiffed && process.env.V4_ALERT_LOG) logAlert(s, world, con, decision, turn);
+  if (!alreadyDiffed && typeof process !== 'undefined' && process.env?.V4_ALERT_LOG) logAlert(s, world, con, decision, turn);
   /*
    * **遭遇读数**（阶段 5 §2.6 第 0 步）：`V4_ENCOUNTER_LOG=1` 时每手一行。
    * `够了` = 偏一步就能打到、却没打的人次；`打了` = 本来就打到的人次。
    * 只打日志、不参与判断。`takeEnc()` 会清零，所以一行就是一手。
    */
-  if (process.env.V4_ENCOUNTER_LOG) {
+  if (typeof process !== 'undefined' && process.env?.V4_ENCOUNTER_LOG) {
     const tally = takeEnc();
     if (tally.length > 0) {
       /* 人次（一个兵可能被问多次，所以也报"兵数"：用第一手的人头数当分母） */
@@ -734,7 +734,7 @@ function bridgeText(s: GameState, world: World, con: Constraints): string {
 let laneLoggedTurn = -1;
 
 function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): void {
-  if (!process.env.V4_LANE_LOG) return;
+  if (typeof process === 'undefined' || !process.env?.V4_LANE_LOG) return;
   /* 一手只打一行：`currentView` 一手内会被重建多次（每花一笔钱一次） */
   if (laneLoggedTurn === s.turn) return;
   laneLoggedTurn = s.turn;

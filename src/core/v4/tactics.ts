@@ -264,7 +264,7 @@ export function actFor(
    * **只数不改。**`V4_ENCOUNTER_LOG=1` 时每手汇总成一行。
    */
   if (
-    process.env.V4_ENCOUNTER_LOG &&
+    (typeof process !== 'undefined' && process.env?.V4_ENCOUNTER_LOG) &&
     (con.keepClear.includes(u.y * s.w + u.x) || con.yieldMoves.some((m) => m.unitId === u.id))
   ) {
     const cat = utype(s, u.type).category;
