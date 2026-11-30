@@ -1182,7 +1182,38 @@ export function aiNextActionV4(
              * 用户的打法（177 产出 vs v4 的 32）也说明：v4 现在缺的是"造经济兵这个动作本身"，
              * 不是"造不造的精细取舍"。**先让它做到人已经在做的事，再谈优化。**
              */
-            recruitEcon(s, world, con)
+            /*
+             * ════════════════════════════════════════════════════════════
+             * **`invest` 期间遇到骚扰：先兵后经济**
+             * （阶段 7 §P，2026-11-30 15:30；用户 15:24 "我决策时会先考虑造兵，剩下的钱造经济单位"）
+             *
+             * ── 病 ──────────────────────────────────────────
+             *
+             * 这里原来直接 `recruitEcon(...)`，**一次 `army` 都不调**。
+             * 实测 `E-2-01`：
+             *
+             *     T6  spend=invest  敌2个在咬经济  →  造 herder, herder（全是经济兵）
+             *     T8  spend=invest  无骚扰         →  造 herder×3
+             *     T10 spend=invest  无骚扰         →  造 herder×3
+             *     T12 spend=army                   →  造 crossbow 后才补经济
+             *
+             * **收到骚扰的那几手，v4 在攒钱 → 手上一分钱都不给兵。**
+             * 用户的顺序正好相反：先造兵，剩下的钱再造经济单位。
+             *
+             * ── 改法：骚扰期（`raid` 有值）先兵 ──────────────
+             *
+             * 判据用的是**同一个 `raid()`**（城守得住 + 敌兵逼到边上），没有新量：
+             *
+             *   · 有骚扰 → `army ?? recruitEcon`（先兵，兵够了/造不起才经济）
+             *   · 没骚扰 → 照旧 `recruitEcon`（攒钱期间不该造兵去送死）
+             *
+             * **不改变"攒钱"这个决定本身**——`invest` 仍然是 `invest`，
+             * 只是这一手先花一笔在兵上。兵力缺口由 `army` 自己按缺口补（`con.need.gap`）。
+             * ════════════════════════════════════════════════════════════
+             */
+            holdable(s, world) && world.raid()
+              ? (army ?? recruitEcon(s, world, con))
+              : recruitEcon(s, world, con)
           : sp.mode === 'econOnly'
           ? recruitEcon(s, world, con)
           : sp.mode === 'econThenArmy'
