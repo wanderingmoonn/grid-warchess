@@ -1,64 +1,35 @@
-# 联机后端（零依赖）
+# 自建联机服务
 
-一个进程、一个端口，只提供 `/api`。静态文件由 Nginx 直接发，不经过它。
+需要 Node.js 22.18 或以上。后端直接使用项目的规则模块，Nginx 提供网页和同源 `/api`。运行服务时无需安装前端依赖。
 
-## 为什么不用数据库、不 npm install
+## 房间协议
 
-- 3M / 4G 的小机器上，装 Postgres 或编译 `better-sqlite3` 是最容易翻车的环节
-- 数据量级：一局 state 几十 KB、房间几百个，文件足够
-- 好处：`git pull` 完直接 `systemctl start`，没有构建步骤
+| POST 路径 | 用途 |
+|---|---|
+| `/api/rooms` | 创建标准局，或由房主导入当前本机棋局 |
+| `/api/rooms/:code/info` | 读取席位占用、当前行动方和观战状态 |
+| `/api/rooms/:code/claim` | 原子入座或恢复已有席位 |
+| `/api/rooms/:code/snapshot` | 按凭证读取该席位的可见棋局 |
+| `/api/rooms/:code/action` | 提交单个动作，由服务端运行规则 |
+| `/api/rooms/:code/auto` | 由服务端执行电脑回合或本席位的指挥官计划 |
+| `/api/rooms/:code/undo` | 撤回本席位未交回合、未获得新视野的最近一次可逆行动 |
+| `/api/rooms/:code/chat` | 按房间授权读取或追加聊天，发言身份由服务端确定 |
+| `/api/rooms/:code/presence` | 观战心跳和人数 |
 
-## 接口
+席位凭证留在玩家浏览器，服务端持久化摘要。房间码用于邀请，回包只包括席位占用状态。动作写入校验凭证和房间版本号，版本冲突返回 409。请求成功后立即保存，刷新从服务器继续。
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/api/health` | `{ ok, rooms, version }` |
-| GET | `/api/rooms/:code/head` | `{ turn, updated_at }`，轮询用，不传 state |
-| POST | `/api/db/:table/query` | `{ filters, order, limit, single }` |
-| POST | `/api/db/:table/insert` | `{ rows }` |
-| POST | `/api/db/:table/update` | `{ patch, filters }`，返回**受影响行** |
-| POST | `/api/rpc/:name` | `warchess_room_get` / `warchess_snapshot_get` / `warchess_snapshot_list` |
+标准对局在服务端生成。用当前局面建房时，导入者在本地已经接触过原局面，适合自选图和关卡。开启迷雾时，服务端按席位裁剪敌方单位、私有记录和未探索地形。无雾局与已结束的对局可以观战。公开部署应通过 HTTPS 保护传输中的凭证。
 
-表：`warchess_rooms` `warchess_chat` `warchess_presence` `warchess_snapshots` `warchess_maps` `warchess_levels` `warchess_reports`
+旧房间协议曾返回席位凭证。旧房间数据保留在磁盘，旧房间和通用房间接口返回 410。玩家使用新版网页重新建房即可进入新协议。新版联机需要部署这一份自建后端。
 
-`filters` 是 `[[列, 运算符, 值]]`，运算符支持 `eq` `neq` `gt` `lt`。
-
-**乐观锁**：提交回合时带上 `["turn","eq",旧值]`，别人先提交了就会返回空数组（受影响 0 行），前端据此提示冲突。这是整个联机唯一需要的并发控制。
-
-## 数据布局
-
-```
-/var/lib/warchess/
-  rooms/<code>.json          整局快照，整块覆盖
-  chat/<code>.jsonl          追加日志，按 id 增量读
-  presence/<code>-<cid>.json 心跳，45 秒没动静就不算在线
-  snapshots|maps|levels|reports/<id>.json
-```
-
-所有写都是「写临时文件 → rename」，断电最多丢一次写，不会留半个 JSON。
-
-清理：房间 7 天无活动删除（`WARCHESS_ROOM_TTL_DAYS` 可调），在线状态 45 秒过期，每 10 分钟扫一次。
-
-## 本地跑
+## 本地验证
 
 ```bash
-WARCHESS_DATA=./.tmp/data WARCHESS_STATIC=_publish PORT=8787 node server/index.mjs
+npm run build
+npm run test:room
+WARCHESS_DATA=./.tmp/data WARCHESS_STATIC=dist PORT=8787 node --experimental-strip-types server/index.mjs
 ```
 
-带 `WARCHESS_STATIC` 时它会顺带托管静态目录，本地不需要 Nginx。
+`test:room` 使用环回地址和独立临时数据目录。`WARCHESS_STATIC` 可让 HTTP 服务同时托管本地网页。生产 Nginx 仍可通过 `GET /api/health` 检查运行状态。
 
-## 上线
-
-```bash
-bash deploy/deploy.sh          # 构建 → 预压缩 → 打包 → scp → 远端装服务 → 自检
-```
-
-它会做：静态文件铺到 `/var/www/warchess`、服务装到 `/opt/warchess/server`、systemd unit 装到 `/etc/systemd/system/warchess.service`、数据目录 `/var/lib/warchess`、Nginx 配置覆盖并 reload。
-
-## 边界（必须写下来）
-
-服务端**不跑规则**，state 是整块存取的。所以：
-
-- 房间码就是钥匙，拿到码就能读到整局状态，迷雾只是界面不给你看
-- 想防作弊，得把 `playerView` 挪到服务端算，那是另一件事
-- 聊天没有身份校验，别在里面放假名和联系方式
+房间按 `WARCHESS_ROOM_TTL_DAYS` 清理，默认七天。部署脚本会打包前端、后端和共享规则源码，数据目录位于 `/var/lib/warchess`。

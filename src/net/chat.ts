@@ -1,34 +1,7 @@
-/**
- * 房间聊天。
- *
- * 为什么单开一张表，而不是塞进 `warchess_rooms.state`：
- *
- *   · 房间那一行是**整局快照**，提交时整块覆盖（`submitTurn`）。聊天如果住在
- *     state 里，就只能跟着"结束回合"一起发出去——两个人正打着的时候说不了话，
- *     而观战位根本不提交，等于永远发不出声。
- *   · 也不能"只改 state 里的 chat 字段"：那需要先读整行再整块写回，中途对方
- *     提交的那一回合会被这次写回抹掉（`submitTurn` 用 `.eq('turn')` 防的就是这个）。
- *
- * 一条消息＝一次 insert，天然不会互相覆盖；读是"按 id 增量取"，
- * 谁发谁收都走同一条路——玩家和观战者没有任何区别，这正是这一层要的。
- *
- * 边界（必须写明）：
- *   · 房间码就是钥匙。任何拿到 6 位码的人都能读这个房间的聊天、也能发；
- *     这里没有身份校验，也没有私聊。别在聊天里放真名和联系方式。
- *   · 消息只能发、不能改也不能删（表上只给了 select / insert）。
- *   · 表没建的时候整块不可用，界面要明说"需要先在云端执行 sql/warchess_chat.sql"，
- *     而不是含糊成"网络不通"。
- */
-
-import { cloudDatabase } from './room.ts';
-
-export const CHAT_TABLE = 'warchess_chat';
+import { roomApi, type RoomSeat } from './room.ts';
 
 /** 一条消息最多这么多个字。超过就截断——聊天框不是记事本 */
 export const CHAT_MAX_LEN = 120;
-
-/** 一次拉多少条 */
-const PAGE = 50;
 
 /** 聊天里的身份：某一席，或者观战。席位跟着人数走（见 core/types 的 PlayerId） */
 import type { PlayerId } from '../core/types.ts';
@@ -254,71 +227,6 @@ export class ChatFeed {
 
 /* ---------- 云端读写 ---------- */
 
-interface DbError {
-  code?: string;
-  message?: string;
-  error?: string;
-  error_description?: string;
-}
-
-export interface ChatResult {
-  ok: boolean;
-  /** 失败原因，直接显示给人看 */
-  reason?: string;
-  /** 失败之后能做什么 */
-  howTo?: string;
-  /** 这一次真的写进去的那一行（成功时） */
-  line?: ChatLine;
-}
-
-/**
- * 把云端错误翻成人话。
- *
- * 和 `reports.ts` 是同一套判据（同一朵云、同一类事故），但**文案分开写**：
- * 报告是"传不传得上去"，聊天是"还能不能说话"，后者更需要一句"怎么办"。
- */
-function classify(err: DbError | undefined | null): ChatResult {
-  const code = (err?.code ?? '').replace(/^DATABASE_/, '');
-  const msg = (err?.message ?? '').toLowerCase();
-  if (err?.error === 'invalid_client' || err?.error_description?.includes('client credential')) {
-    return { ok: false, reason: '云端不认这个应用的密钥', howTo: '重新发布后要回来更新 cloud-config.ts。' };
-  }
-  if (code === '42P01' || /relation .*does not exist|undefined table|schema cache/.test(msg)) {
-    return {
-      ok: false,
-      reason: '聊天还没开通（云数据库里没有 warchess_chat 这张表）',
-      howTo: '在云数据库里执行一次 sql/warchess_chat.sql 就能用了；不建表也不影响下棋。',
-    };
-  }
-  if (code === '42501' || /permission denied|not authorized/.test(msg)) {
-    return { ok: false, reason: '云端拒绝了这次读写（权限策略问题）', howTo: '核对 sql/warchess_chat.sql 里的 grant / policy 有没有执行全。' };
-  }
-  if (err?.message) return { ok: false, reason: `聊天没发出去：${err.message}` };
-  return { ok: false, reason: '聊天没发出去，网络可能不通' };
-}
-
-interface Tableish {
-  select(cols?: string): Tableish;
-  insert(row: Record<string, unknown>): Tableish;
-  eq(col: string, value: unknown): Tableish;
-  gt(col: string, value: unknown): Tableish;
-  order(col: string, opts?: { ascending?: boolean }): Tableish;
-  limit(n: number): Tableish;
-  single(): Promise<{ data: unknown; error: DbError | null }>;
-  then: PromiseLike<{ data: unknown; error: DbError | null }>['then'];
-}
-
-/**
- * 表操作入口。
- *
- * `cloudDatabase()` 是异步的（云 SDK 走动态 import，见 room.ts 顶上那段），
- * 所以这里也跟着变成 async——调用方本来就都在 `await` 一条查询，多一层 await 不碍事。
- */
-async function table(): Promise<{ q: Tableish }> {
-  const db = (await cloudDatabase()) as unknown as { from(name: string): Tableish };
-  return { q: db.from(CHAT_TABLE) };
-}
-
 interface Row {
   id: number;
   seat: string;
@@ -352,60 +260,28 @@ function toLine(row: Row): ChatLine {
   };
 }
 
-/** 取 `afterId` 之后的消息（增量）。失败时不抛，返回空数组 + 原因由界面决定怎么处理 */
 export async function fetchChat(
-  code: string,
+  seat: RoomSeat,
   afterId: number,
 ): Promise<{ ok: boolean; lines: ChatLine[]; reason?: string }> {
   try {
-    // 老房间可能一条消息都没有：`gt(id, 0)` 就把全表按房间筛一遍，加上 limit 没有性能问题
-    const res = await (await table()).q
-      .select('*')
-      .eq('room', code)
-      .gt('id', afterId)
-      .order('id', { ascending: true })
-      .limit(PAGE);
-    if (res.error) {
-      const c = classify(res.error);
-      return { ok: false, lines: [], reason: c.reason };
-    }
-    const rows = Array.isArray(res.data) ? (res.data as Row[]) : [];
+    const rows = await roomApi<Row[]>(seat.code, 'chat', { token: seat.token || undefined, afterId });
     return { ok: true, lines: rows.map(toLine) };
   } catch (err) {
-    const c = classify(err as DbError);
-    return { ok: false, lines: [], reason: c.reason };
+    return { ok: false, lines: [], reason: err instanceof Error ? err.message : '读取聊天失败' };
   }
 }
 
-/**
- * 发一条。
- *
- * `seat` 只用于显示（我方 / 对方 / 观众），不是身份证明——这一层没有鉴权，
- * 前端报什么就存什么。要做真正的防冒名，得把说话人绑到席位令牌上并在服务端校验，
- * 那是"联机要防作弊"那条路上的事，见 room.ts 顶部的边界说明。
- */
 export async function sendChat(
-  code: string,
-  seat: ChatSeat,
-  name: string,
+  seat: RoomSeat,
   raw: string,
-): Promise<ChatResult> {
-  const body = trimChatBody(raw);
-  if (!body) return { ok: false, reason: '说点什么再发' };
+): Promise<{ ok: boolean; reason?: string; line?: ChatLine }> {
+  const message = trimChatBody(raw);
+  if (!message) return { ok: false, reason: '说点什么再发' };
   try {
-    const res = await (await table()).q
-      .insert({ room: code, seat, name: name.slice(0, 24), body })
-      .select()
-      .single();
-    if (res.error) return classify(res.error);
-    const row = res.data as Row | null;
-    if (!row) return { ok: true }; // 有些策略不让 returning，写没写进去只能靠下一轮增量取回来看
+    const row = await roomApi<Row>(seat.code, 'chat', { token: seat.token || undefined, message });
     return { ok: true, line: toLine(row) };
   } catch (err) {
-    const e = err as DbError;
-    // 退一步：极少数环境 insert().select().single() 会因为 returning 被策略挡，
-    // 但行其实写进去了。这里不把它当成失败——让下一轮 fetch 把它捞回来。
-    if (/returning|single row/i.test(e?.message ?? '')) return { ok: true };
-    return classify(e);
+    return { ok: false, reason: err instanceof Error ? err.message : '发送失败' };
   }
 }
