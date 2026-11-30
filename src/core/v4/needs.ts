@@ -1,3 +1,4 @@
+import { surfaceTerrain } from '../bridges.ts';
 /**
  * **需求表**（批 1，2026-11-27）：让位要回答的那张表。
  *
@@ -137,7 +138,7 @@ export function geometricNeeds(
         const x = city.x + dx;
         const y = city.y + dy;
         if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-        const t = s.tiles[y * s.w + x]?.terrain;
+        const t = surfaceTerrain(s.tiles[y * s.w + x]);
         if (!t || !passable(t)) continue;
         (inside ? inner : ring).push(y * s.w + x);
       }
@@ -176,10 +177,10 @@ export function geometricNeeds(
   const bridges: number[] = [];
   for (let y = 0; y < s.h; y++) {
     for (let x = 0; x < s.w; x++) {
-      if (s.tiles[y * s.w + x]?.terrain !== 'bridge') continue;
+      if (surfaceTerrain(s.tiles[y * s.w + x]) !== 'bridge') continue;
       let water = 0;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        const t = s.tiles[(y + dy) * s.w + (x + dx)]?.terrain;
+        const t = surfaceTerrain(s.tiles[(y + dy) * s.w + (x + dx)]);
         if (t === 'water' || t === 'deep') water += 1;
       }
       if (water >= 2) bridges.push(y * s.w + x);

@@ -83,8 +83,8 @@ function arena(): Arena {
   s.players.B.gold = 9999;
   s.tiles = s.tiles.map(() => ({ terrain: 'plain' as const, cityId: null }));
   s.cities = [
-    { id: 'ca', owner: 'A', x: 0, y: 0, size: 2, era: 6, hp: 70, maxHp: 70, armor: 4 },
-    { id: 'cb', owner: 'B', x: 21, y: 21, size: 2, era: 6, hp: 70, maxHp: 70, armor: 4 },
+    { kind: 'city', id: 'ca', owner: 'A', x: 0, y: 0, size: 2, era: 6, hp: 70, maxHp: 70, armor: 4 },
+    { kind: 'city', id: 'cb', owner: 'B', x: 21, y: 21, size: 2, era: 6, hp: 70, maxHp: 70, armor: 4 },
   ];
   // 一把用来"一击必杀"的刀，也当高血木桩用
   s.unitTypes['probe-killer'] = {

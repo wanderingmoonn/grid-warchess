@@ -1,11 +1,14 @@
+import { combatTargetOf, isCityUnit } from '../src/core/query.ts';
+import { migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { isAiSide, aiLevelOf, engineForAi, DEFAULT_BUDGET, aiStepCap } from '../src/core/ai-meta.ts';
 import { boardIdOf, boardOf } from '../src/core/board.ts';
 import { playerView } from '../src/core/fog.ts';
 import { ORDER_IDLE, ORDER_UPGRADE } from '../src/core/config.ts';
 import { draftInProgress, aiDraftBan, aiDraftPick, draftView } from '../src/core/draft.ts';
-import { applyAction, cityTiles, ordersOf, orderSitesOf } from '../src/core/rules.ts';
+import { applyAction, cityTiles, footprintOf, ordersOf, orderSitesOf, visibleTilesOn } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { seatsOf } from '../src/core/types.ts';
 import { trimChatBody } from '../src/net/chat.ts';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
@@ -18,7 +21,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOKEN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const DRAFT_ACTIONS = new Set(['DRAFT_START', 'DRAFT_SKIP', 'DRAFT_BAN', 'DRAFT_PICK', 'DRAFT_TIMEOUT']);
 const ACTION_FIELDS = {
-  MOVE: ['unitId','x','y'], ATTACK: ['unitId','targetId','x','y','weapon'], SIEGE: ['unitId','cityId','x','y'],
+  MOVE: ['unitId','x','y'], ATTACK: ['unitId','targetId','x','y','weapon'], SIEGE: ['unitId','cityId','x','y','weapon'],
   RECRUIT: ['unitId','cityId','unitType','x','y'], BUILD: ['unitId','unitType','x','y'],
   MOUNT: ['unitId','moduleId'], UNMOUNT: ['unitId','moduleId'], USE_DEVICE: ['unitId','deviceId','x','y','targetId'],
   RECHARGE: ['unitId'], LAUNCH: ['unitId'], RECOVER: ['unitId','planeId'], LOAD: ['unitId','cargoId'],
@@ -54,8 +57,18 @@ function checkedRoom(room) {
   return room;
 }
 
+function decodeRoom(record) {
+  const room = checkedRoom(record);
+  const state = decodeGameState(room.state);
+  if (!state) fail(422, '房间棋局无法读取');
+  room.state = migrateBridges(state);
+  const undo = decodeGameState(room.undo);
+  room.undo = undo ? migrateBridges(undo) : undefined;
+  return room;
+}
+
 function fromDisk(code) {
-  return checkedRoom(readRow(TABLE, code));
+  return decodeRoom(readRow(TABLE, code));
 }
 
 function info(room) {
@@ -75,7 +88,9 @@ function roomHead(room) {
 }
 
 function persistRoom(room) {
-  writeRow(TABLE, room, roomHead(room));
+  writeRow(TABLE, {
+    ...room, state: encodeGameState(room.state), undo: room.undo ? encodeGameState(room.undo) : undefined,
+  }, roomHead(room));
 }
 
 function snapshot(room, seat, head = info(room)) {
@@ -96,21 +111,20 @@ function initialState(body) {
     }, randomInt(0x7fffffff));
     return { ...state, fog: body.fog !== false };
   }
-  const state = body.state;
-  if (body.mode !== 'current' || !object(state) || state.version !== 4 || !object(state.config) ||
+  const state = decodeGameState(body.state);
+  if (body.mode !== 'current' || !state || !object(state.config) ||
       state.config.godMode || state.config.holdWinner || !Array.isArray(state.config.expansionIds) ||
       !Number.isInteger(state.w) || !Number.isInteger(state.h) ||
       state.w < 1 || state.h < 1 || state.w > 64 || state.h > 64 ||
       !Array.isArray(state.tiles) || state.tiles.length !== state.w * state.h ||
-      !Array.isArray(state.units) || state.units.length > state.w * state.h * 4 ||
-      !Array.isArray(state.cities) || !Array.isArray(state.log) ||
+      state.units.length > state.w * state.h * 4 || !Array.isArray(state.log) ||
       !Number.isSafeInteger(state.turn) || state.turn < 1 || !object(state.unitTypes) ||
       !object(state.players) || !object(state.memory) ||
       !seatsOf(state).includes(state.current) ||
       !seatsOf(state).every((seat) => object(state.players[seat]) && Array.isArray(state.memory[seat]?.known))) {
     fail(400, '当前棋局无法用于联机建房');
   }
-  return { ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined };
+  return migrateBridges({ ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined });
 }
 
 function newRoom(body) {
@@ -199,15 +213,15 @@ function applyRoomAction(room, seat, raw) {
   }
   if (state.fog && (action.type === 'ATTACK' || action.type === 'SIEGE')) {
     const view = playerView(state, seat, false, true);
-    if (action.type === 'ATTACK') {
-      if (!view.state.units.some((unit) => unit.id === action.targetId)) fail(422, '当前无法选择这个目标');
-    } else {
-      const city = state.cities.find((candidate) => candidate.id === action.cityId);
-      if (!city) fail(422, '当前无法选择这个目标');
-      const id = boardIdOf(city);
+    const target = combatTargetOf(state, action);
+    if (!target) fail(422, '当前无法选择这个目标');
+    if (isCityUnit(target)) {
+      const id = boardIdOf(target);
       const visible = new Set(view.visibleByBoard[id] ?? []);
       const { w } = boardOf(state, id);
-      if (!cityTiles(city).some(({ x, y }) => visible.has(y * w + x))) fail(422, '当前无法选择这个目标');
+      if (!cityTiles(target).some(({ x, y }) => visible.has(y * w + x))) fail(422, '当前无法选择这个目标');
+    } else if (!view.state.units.some((unit) => unit.id === target.id)) {
+      fail(422, '当前无法选择这个目标');
     }
   }
   let result;
@@ -220,7 +234,26 @@ function applyRoomAction(room, seat, raw) {
   const reversible = !result.irreversible && !draft && action.type !== 'SURRENDER' &&
     result.state.turn === state.turn && result.state.current === seat && !result.state.winner &&
     !hasNewSight(state, result.state, seat);
-  return commit(room, seat, result.state, reversible ? state : undefined);
+  const response = commit(room, seat, result.state, reversible ? state : undefined);
+  if (action.type === 'MOVE' && result.movePath) {
+    const unit = state.units.find((u) => u.id === action.unitId);
+    const id = boardIdOf(unit);
+    const n = footprintOf(state, unit);
+    const { w } = boardOf(state, id);
+    const seen = visibleTilesOn(state, seat, id);
+    const seenAfter = visibleTilesOn(result.state, seat, id);
+    const visible = result.movePath.every(({ x, y }) => {
+      for (let dy = 0; dy < n; dy++) {
+        for (let dx = 0; dx < n; dx++) {
+          const i = (y + dy) * w + x + dx;
+          if (!seen.has(i) && !seenAfter.has(i)) return false;
+        }
+      }
+      return true;
+    });
+    if (!state.fog || visible) response.movePath = result.movePath;
+  }
+  return response;
 }
 
 function hasNewSight(before, after, seat) {
@@ -332,7 +365,7 @@ function countPresence(code, seat, clientId) {
 
 function readRequest(code, op, body) {
   return withRowHead(TABLE, code, (header, read, remember) => {
-    const room = () => checkedRoom(read());
+    const room = () => decodeRoom(read());
     const validHead = object(header?.info) && object(header.credentials);
     const access = validHead ? checkedRoom(header) : roomHead(room());
     if (!validHead) remember(access);

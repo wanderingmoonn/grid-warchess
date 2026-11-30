@@ -1,3 +1,4 @@
+import { surfaceTerrain } from '../src/core/bridges.ts';
 /**
  * AI 对战模拟器。
  *
@@ -125,7 +126,7 @@ for (let turn = 1; turn <= TURNS; turn++) {
       bridges += 1;
       buildByType[action.unitType] = (buildByType[action.unitType] ?? 0) + 1;
       const t = s.tiles[action.y * s.w + action.x];
-      if (t && t.terrain === 'bridge') bridgesOk += 1;
+      if (t && surfaceTerrain(t) === 'bridge') bridgesOk += 1;
       if (isProducer(s.unitTypes[action.unitType])) campsOk += 1;
     }
     if (action.type === 'UPGRADE') budget.upgraded += 1;

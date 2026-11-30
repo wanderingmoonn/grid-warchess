@@ -4525,6 +4525,7 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
   );
 });
 
+
 /**
  * 点城市＝点城市脚下那一格 tile。
  *
@@ -7537,7 +7538,8 @@ check('点桥面是"走上桥"，不是"选中这座桥"', () => {
   const bx = spot.x + 1;
   const by = spot.y;
   const tile = st.tiles[by * st.w + bx]!;
-  tile.terrain = 'bridge';
+  tile.terrain = 'water';
+  tile.bridge = { source: 'unit', unitId: 'bridge-x' };
   tile.cityId = null;
   st.units.push({
     id: 'bridge-x',
@@ -10746,6 +10748,30 @@ check('点亮：能加一条「点亮一片区域」，拖框之后写进 events
   assert.deepEqual(reveals[0]?.zone, { x0: 4, y0: 4, x1: 5, y1: 5 }, `点亮的区域不对：${JSON.stringify(reveals[0]?.zone)}`);
 });
 
+check('区域伤害：拖框和城墙目标选择一起写入关卡', () => {
+  const top = () => [...doc.querySelectorAll('.modal-mask')].pop()!;
+  top().querySelector<HTMLElement>('[data-act="events"]')!.click();
+  const event = top().querySelector<HTMLSelectElement>('[data-do-add-kind]')!;
+  const eventId = event.dataset.doAddKind!;
+  event.value = 'damage';
+  event.dispatchEvent(new window.Event('change', { bubbles: true }));
+  top().querySelector<HTMLElement>(`[data-do-add="${eventId}"]`)!.click();
+
+  const targets = top().querySelector<HTMLSelectElement>('[data-dmg-targets]')!;
+  assert.equal(targets.value, 'units');
+  targets.value = 'cities';
+  targets.dispatchEvent(new window.Event('change', { bubbles: true }));
+  top().querySelector<HTMLElement>(`[data-pick-do-zone="${targets.dataset.dmgTargets}"]`)!.click();
+  dragOnMap(1, 2, 2, 4);
+  top().querySelector<HTMLElement>('[data-act="apply"]')!.click();
+
+  const json = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!.value;
+  const damage = JSON.parse(json).events.flatMap((event: { do: unknown[] }) => event.do)
+    .find((act: { kind: string }) => act.kind === 'damage');
+  assert.equal(damage?.targets, 'cities');
+  assert.deepEqual(damage?.zone, { x0: 1, y0: 2, x1: 2, y1: 4 });
+});
+
 // 收尾：关掉事件面板与编辑器
 {
   [...doc.querySelectorAll('.modal-mask')].pop()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
@@ -11508,7 +11534,7 @@ check('新版 UI 鼠标交锋：点目标直接开火（2026-11-22 回撤确认�
     assert.equal(storedMatchText(fresh), before, '普通落子推迟到自动存档窗口');
     const saved = JSON.parse(durableMatchText(fresh)!);
     assert.ok(
-      saved.units.find((unit: Unit) => unit.id === 'forecast-foe').hp < hpBefore,
+      saved.units.find((unit: Unit) => unit.id === 'forecast-foe')!.hp < hpBefore,
       '点一下就该打上（不再要求确认）',
     );
     assert.equal(

@@ -1,3 +1,4 @@
+import { surfaceTerrain } from "../core/bridges.ts";
 /**
  * 侧栏面板。
  *
@@ -77,6 +78,7 @@ import {
   movePower,
   underConstruction,
   cityRegenOf,
+  cityGarrison,
   cityTiles,
   disbandRefundOf,
   distToCity,
@@ -91,7 +93,6 @@ import {
   orderedStatuses,
   STATUS_REGISTRY,
   heroSkillsOf,
-  isAirborne,
   ordersOf,
   produceAt,
   recruitResCost,
@@ -1196,7 +1197,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           ? (view.rememberedByBoard?.[board] ?? view.rememberedTiles).get(ti)
           : undefined;
       const fromMemory = memo !== undefined;
-      const terrain = seen || !view.terrainHidden ? tile.terrain : memo;
+      const terrain = seen || !view.terrainHidden ? surfaceTerrain(tile) : memo === undefined ? undefined : tile.bridge ? 'bridge' : memo;
       const coord = `${String.fromCharCode(65 + selectedTile.x)}${selectedTile.y + 1}`;
 
       if (terrain === undefined) {
@@ -1786,6 +1787,16 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     }
   }
 
+  if (city.statsKnown === false) {
+    return `<div class="unit-head">
+        <div class="city-head-copy">
+          <div class="unit-title">${city.ruined ? '废墟' : '城市'} ${cityName(city)}</div>
+          <div class="unit-sub">${s.players[city.owner].name} · ${eraDef(city.era).name}</div>
+        </div>
+      </div>
+      <div class="hint">城墙状态未知</div>`;
+  }
+
   /*
    * 指挥官模式下，自己的城仍然算"我的"。
    *
@@ -1808,8 +1819,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   //   · 城里塞满四个步兵，天上还是一片空白，照样能出飞机。
   // 以前这两件事共用一个数，于是"人口满了造不出飞机"和"飞机悬着造不出步兵"
   // 两个方向都错。
-  const onCityTiles = (u: Unit) => cityTiles(city).some((t) => t.x === u.x && t.y === u.y);
-  const garrison = unitsOf(s, city.owner).filter((u) => !isAirborne(s, u) && onCityTiles(u)).length;
+  const garrison = cityGarrison(s, city).length;
   const freeSlots = city.size * city.size - garrison;
   const gold = s.players[me].gold;
 
@@ -1987,8 +1997,8 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     <div class="unit-head">
       <div class="unit-chip ${city.owner === 'A' ? 'a' : 'b'}" style="border-radius:8px">${uiIcon('city')}</div>
       <div class="city-head-copy">
-        <div class="unit-title"><span>城市 ${cityName(city)}</span><span class="era-badge">${era.name}</span></div>
-        <div class="unit-sub">${s.players[city.owner].name} · 驻军 ${garrison}/${city.size * city.size}${city.ruined ? ' · <b>废墟</b>' : ''}</div>
+        <div class="unit-title"><span>${city.ruined ? '废墟' : '城市'} ${cityName(city)}</span><span class="era-badge">${era.name}</span></div>
+        <div class="unit-sub">${city.ruined ? '原属 ' : ''}${s.players[city.owner].name}${city.ruined ? '' : ` · 驻军 ${garrison}/${city.size * city.size}`}</div>
       </div>
     </div>
     <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
@@ -2004,7 +2014,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
          * 会改实际到账，两处对不上，玩家按城卡算账会差一截。
          * 二是因为对敌城显示总收入等于白送一份经济情报，浓雾就白做了。
          */
-        mine
+        mine && !city.ruined
           ? `<div class="info-row"><span class="stat-lbl">${uiIcon('income', 'stat-ico stat-ico-income')}本方每回合收入</span><b>${incomeTextOf(
               s,
               city.owner,
@@ -2338,7 +2348,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
     if (!t) continue;
     if (s.units.some((u) => u.x === x && u.y === y)) continue;
     if (navigable(t.terrain)) waterSlots.push({ x, y });
-    else if (passable(t.terrain)) landOpen += 1;
+    else if (passable(surfaceTerrain(t))) landOpen += 1;
   }
   /** 这个兵种能不能从这座营出来（和 doRecruit 同一条判据） */
   const slotsOf = (d: { id: string }): number => recruitSpawnCells(s, undefined, camp.id, d.id).length;

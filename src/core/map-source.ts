@@ -23,6 +23,7 @@ import {
   type FixedMap,
 } from './fixed-maps.ts';
 import { stateToFixedMap } from './map-export.ts';
+import { decodeGameState } from './state-file.ts';
 import type { GameState } from './types.ts';
 
 export type MapFileSource = 'save' | 'map' | 'unknown';
@@ -41,9 +42,10 @@ export interface MapFromFileResult {
 /** 存档里有没有"局面"这件事，只看这几样，别信 kind——导出工具会写错 */
 function asState(raw: unknown): GameState | null {
   const obj = raw as { state?: unknown } & Partial<GameState>;
-  const inner = (obj?.state ?? obj) as Partial<GameState> | undefined;
-  if (!inner) return null;
+  const inner = (obj?.state ?? obj) as (Partial<GameState> & { pieces?: unknown }) | undefined;
+  if (!inner || typeof inner !== 'object') return null;
   if (!Array.isArray(inner.tiles) || !inner.w || !inner.h) return null;
+  if ('pieces' in inner) return decodeGameState(inner);
   return inner as GameState;
 }
 

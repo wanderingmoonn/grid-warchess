@@ -25,7 +25,7 @@ import {
 } from './core/ai-meta.ts';
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
-import { CITY, CONFIG, ORDER_IDLE, ORDER_UPGRADE, passable } from './core/config.ts';
+import { CITY, CONFIG, ORDER_IDLE, ORDER_UPGRADE } from './core/config.ts';
 import { goalText, levelById, validateLevel } from './core/level.ts';
 import { loadUserLevels } from './core/userLevels.ts';
 import {
@@ -73,7 +73,6 @@ import {
   buildSiteError,
   canAttack,
   canMove,
-  canStandAt,
   cityAt,
   citiesOf,
   cityTiles,
@@ -100,7 +99,9 @@ import {
   recruitSpawnCells,
   refreshMemory,
   siegeTargets,
+  canSiegeAt,
   terrainWalkable,
+  unloadProblem,
   threatTiles,
   underConstruction,
   unitYieldAt,
@@ -1153,81 +1154,8 @@ let aiToken = 0;
 let pendingMovePath: Map<string, Array<{ x: number; y: number }>> | null = null;
 
 /** 记一条"这个单位这一步是从哪走到哪"，供动画用 */
-function planMovePath(before: GameState, action: Action): void {
-  if (action.type !== 'MOVE') return;
-  const u = before.units.find((x) => x.id === action.unitId);
-  if (!u) return;
-  // 别的图不画拐弯路径：`pathCells` 是按地球宽度写死的。直线滑过去就够用了，
-  // 真要为月球画逐格路径，等它有了障碍和地形再说。
-  if (boardIdOf(u) !== EARTH) {
-    pendingMovePath = null;
-    return;
-  }
-  pendingMovePath = new Map([
-    [u.id, pathCells(before, { x: u.x, y: u.y }, { x: action.x, y: action.y }, u.type)],
-  ]);
-}
-
-/**
- * 从起点到终点的一条路（四连通 BFS，只绕不可走地形）。
- *
- * 这是**画动画用的**，不是规则：它不看移动力、不看单位阻挡，所以不能拿去
- * 判断"这一步合不合法"。规则层算出来的可达格是另一套（reachableTiles）。
- *
- * `typeId` 是走路那个兵种，用来决定"什么算不可走"：
- * 以前这里一律按陆军判（`passable`），于是船沿岸线绕行时画出来的路
- * 一步都过不了水，只能退化成一跳一跳到终点——看着像"寻路被水挡住了"。
- * 飞行单位同理：它能掠水，路径就该跨过水面画出来。
- */
-function pathCells(
-  s: GameState,
-  from: { x: number; y: number },
-  to: { x: number; y: number },
-  typeId?: string,
-): Array<{ x: number; y: number }> {
-  const def = typeId ? utype(s, typeId) : null;
-  const walkable = (t: Terrain): boolean => (def ? terrainWalkable(def, t) : passable(t));
-  const w = s.w;
-  const start = from.y * w + from.x;
-  const goal = to.y * w + to.x;
-  const prev = new Map<number, number>();
-  const seen = new Set<number>([start]);
-  const queue: number[] = [start];
-  while (queue.length > 0 && !prev.has(goal)) {
-    const cur = queue.shift() as number;
-    const cx = cur % w;
-    const cy = (cur - cx) / w;
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ] as const) {
-      const nx = cx + dx;
-      const ny = cy + dy;
-      if (nx < 0 || ny < 0 || nx >= w || ny >= s.h) continue;
-      const ni = ny * w + nx;
-      if (seen.has(ni)) continue;
-      const tile = s.tiles[ni];
-      if (!tile || !walkable(tile.terrain)) continue;
-      seen.add(ni);
-      prev.set(ni, cur);
-      queue.push(ni);
-      if (ni === goal) break;
-    }
-  }
-  if (!prev.has(goal)) return [from, to];
-  const cells: Array<{ x: number; y: number }> = [];
-  let cur = goal;
-  while (cur !== start) {
-    const p = prev.get(cur);
-    if (p === undefined) return [from, to];
-    cells.push({ x: cur % w, y: Math.floor(cur / w) });
-    cur = p;
-  }
-  cells.push(from);
-  cells.reverse();
-  return cells;
+function recordMovePath(action: Action, path: Array<{ x: number; y: number }> | undefined): void {
+  pendingMovePath = action.type === 'MOVE' && path ? new Map([[action.unitId, path]]) : null;
 }
 
 /** 现在这一方是 AI 在走、且没被暂停 */
@@ -3268,7 +3196,7 @@ function refreshSelection(): void {
     skillThreatTiles = [];
     const unit = selectedId ? state.units.find((u) => u.id === selectedId) : undefined;
     if (unit && unit.owner === me() && boardIdOf(unit) === activeBoardId && !unit.acted) {
-      reach = canMove(unit) ? Array.from(reachableTiles(state, unit).keys()) : [];
+      reach = canMove(unit) ? Array.from(reachableTiles(viewNow().state, unit).keys()) : [];
     }
     return;
   }
@@ -3402,7 +3330,7 @@ function refreshSelection(): void {
     siege = [];
     return;
   }
-  reach = canMove(unit) ? Array.from(reachableTiles(state, unit).keys()) : [];
+  reach = canMove(unit) ? Array.from(reachableTiles(viewNow().state, unit).keys()) : [];
   targets = canAttack(unit) ? attackableTargets(state, unit).map((t) => t.id) : [];
   siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
 }
@@ -3479,19 +3407,12 @@ function computePlaceable(): number[] {
   if (unloadPlan) {
     const ferry = state.units.find((u) => u.id === unloadPlan);
     if (!ferry) return [];
+    const view = viewNow().state;
+    const board = boardStateOf(view, ferry);
     const out: number[] = [];
-    for (let y = 0; y < state.h; y++) {
-      for (let x = 0; x < state.w; x++) {
-        if (distToUnit(state, { x, y }, ferry) !== 1) continue;
-        const tile = state.tiles[y * state.w + x];
-        if (!tile) continue;
-        // 落点问规则层（canStandAt 按**货舱里那个兵**判）：自己数一遍地形的话，
-        // 飞行兵下船落水这类合法落点会被界面吞掉——高亮了点下去被拒，
-        // 或者反过来（点了没反应）。
-        if (!(ferry.cargo ?? []).some((c) => canStandAt(state, x, y, c.type))) continue;
-        const city = tile.cityId ? state.cities.find((c) => c.id === tile.cityId) : null;
-        if (city && city.owner !== ferry.owner && !city.ruined) continue;
-        out.push(y * state.w + x);
+    for (let y = 0; y < board.h; y++) {
+      for (let x = 0; x < board.w; x++) {
+        if (ferry.cargo?.some((c) => unloadProblem(view, ferry, c, x, y) === null)) out.push(y * board.w + x);
       }
     }
     return out;
@@ -4322,7 +4243,6 @@ function dispatch(action: Action): boolean {
 
   if (room) return sendOnlineAction(action);
   const actor = state.current;
-  planMovePath(state, action);
   const before = state;
   const feedbackBefore = ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE'].includes(action.type) ? viewNow() : null;
   const result = applyAction(state, action);
@@ -4331,6 +4251,7 @@ function dispatch(action: Action): boolean {
     toast(result.reason);
     return false;
   }
+  recordMovePath(action, result.movePath);
   if (result.irreversible) {
     // 这一步撤不回来（传送阵）：清空撤回栈。
     //
@@ -5218,13 +5139,12 @@ function onBoardClick(e: Event): void {
 
   // 3) 城市格：攻城优先（单位不可能站在敌城格上，所以和移动不冲突）
   if (city && selectedId && siege.includes(city.id)) {
-    dispatch({
-      type: 'SIEGE',
-      unitId: selectedId,
-      cityId: city.id,
-      x: coords.x,
-      y: coords.y,
-    });
+    const attacker = state.units.find((unit) => unit.id === selectedId);
+    if (attacker && canSiegeAt(state, attacker, city, coords.x, coords.y)) {
+      dispatch({ type: 'ATTACK', unitId: selectedId, targetId: city.id, x: coords.x, y: coords.y });
+    } else {
+      toast('请选择射程内的城墙');
+    }
     return;
   }
 
@@ -6702,8 +6622,6 @@ async function runAiTurn(
       break;
     }
 
-    planMovePath(state, action);
-    const walked = pendingMovePath?.values().next().value?.length ?? 0;
     const actor = state.current;
     const before = state;
     /*
@@ -6741,6 +6659,8 @@ async function runAiTurn(
       await sleep(0);
       continue;
     }
+    recordMovePath(action, result.movePath);
+    const walked = result.movePath?.length ?? 0;
     rejected.clear();
     applied += 1;
 
@@ -9900,7 +9820,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   const before = state;
   const feedback = action && ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE'].includes(action.type)
     ? viewNow() : null;
-  if (action) planMovePath(before, action);
+  if (action) recordMovePath(action, snapshot.movePath);
   state = snapshot.state;
   roomRevision = snapshot.revision;
   roomCanUndo = snapshot.canUndo;
@@ -10961,11 +10881,12 @@ function previewHoveredCombat(event: MouseEvent): void {
   const target = known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
     known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
       coversTile(known.state, unit, coords.x, coords.y));
-  const city = known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
-    cityTiles(entry).some((tile) => tile.x === coords.x && tile.y === coords.y));
+  const attacker = known.state.units.find((unit) => unit.id === selectedId);
+  const city = attacker && known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
+    canSiegeAt(known.state, attacker, entry, coords.x, coords.y));
   const action: CombatAction | null = target
     ? { type: 'ATTACK', unitId: selectedId, targetId: target.id, x: coords.x, y: coords.y }
-    : city ? { type: 'SIEGE', unitId: selectedId, cityId: city.id, x: coords.x, y: coords.y } : null;
+    : city ? { type: 'ATTACK', unitId: selectedId, targetId: city.id, x: coords.x, y: coords.y } : null;
   if (action) showCombatPreview(action, false);
   else clearCombatPreview();
 }

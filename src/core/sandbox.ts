@@ -13,11 +13,13 @@
  * 一律"克隆再改"：调用方失败时要能整块丢掉，不留半截状态。
  */
 
-import { CONFIG, eraDef } from './config.ts';
+import { bridgeAt, layUnitBridge, removeUnitBridge } from './bridges.ts';
+import { CONFIG } from './config.ts';
+import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
 import { canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
-import type { City, GameState, PlayerId, Terrain, Unit } from './types.ts';
+import type { GameState, PlayerId, Terrain, Unit } from './types.ts';
 
 export type SandboxResult = { ok: true; state: GameState } | { ok: false; reason: string };
 
@@ -54,6 +56,7 @@ export function placeUnit(
   // "陆军不能站水里"把它挡掉——用 canStandAt 判建筑，结果就是沙盒里
   // 一座桥都架不起来，而桥恰恰是最想摆上来试的东西之一。
   if (def.buildOn) {
+    if (bridgeAt(tile)) return { ok: false, reason: '这里已经有桥面了' };
     if (!def.buildOn.includes(tile.terrain)) {
       const names = def.buildOn.map((t) => CONFIG.terrainName[t]).join('、');
       return { ok: false, reason: `${def.name} 只能建在${names}上` };
@@ -82,6 +85,7 @@ export function placeUnit(
     ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
   };
   next.units.push(unit);
+  layUnitBridge(next, unit);
   return { ok: true, state: next };
 }
 
@@ -113,6 +117,7 @@ export function sandboxCityProblem(s: GameState, left: number, top: number): str
       const tile = s.tiles[(top + dy) * s.w + (left + dx)];
       if (!tile) continue;
       if (tile.cityId) return '这里有城了，城不能叠着盖';
+      if (bridgeAt(tile)) return '城不能盖在桥面上';
       if (tile.terrain === 'water') return '城不能盖在水上';
       if (tile.terrain === 'mountain') return '城不能盖在高山上';
     }
@@ -147,29 +152,15 @@ export function placeCity(
   // 上帝模式也不许造出一座"这一局根本升不到"的城：那种城没有兵种可造，
   // 面板上时代是 6、兵表里却一件六代装备都没有——看着像 bug，其实就是。
   const lv = Math.max(1, Math.min(eraCeilingOf(s), Math.round(era)));
-  const info = eraDef(lv);
   const next = clone(s);
-  const id = nextCityId(next);
-  const city: City = {
-    id,
+  next.cities.push(placeCityUnit(next, {
+    id: nextCityId(next),
     x: left,
     y: top,
     size,
     owner,
     era: lv,
-    hp: info.cityMaxHp,
-    maxHp: info.cityMaxHp,
-    armor: info.cityArmor,
-  };
-  next.cities.push(city);
-  for (let dy = 0; dy < size; dy++) {
-    for (let dx = 0; dx < size; dx++) {
-      const tile = next.tiles[(top + dy) * next.w + (left + dx)];
-      if (!tile) continue;
-      tile.terrain = 'city';
-      tile.cityId = id;
-    }
-  }
+  }));
   return { ok: true, state: next };
 }
 
@@ -188,10 +179,15 @@ export function removeAt(s: GameState, x: number, y: number): SandboxResult {
   if (here.length > 0) {
     const victim = here[here.length - 1]!;
     next.units = next.units.filter((u) => u.id !== victim.id);
+    removeUnitBridge(next, victim);
     return { ok: true, state: next };
   }
 
   const tile = next.tiles[y * next.w + x];
+  if (tile?.bridge?.source === 'map') {
+    delete tile.bridge;
+    return { ok: true, state: next };
+  }
   const city = tile?.cityId ? next.cities.find((c) => c.id === tile.cityId) : null;
   if (city) {
     next.cities = next.cities.filter((c) => c.id !== city.id);
@@ -267,6 +263,7 @@ export function deleteUnitsInRect(
   const ids = new Set(doomed.map((u) => u.id));
   const next = clone(s);
   next.units = next.units.filter((u) => !ids.has(u.id));
+  for (const u of doomed) removeUnitBridge(next, u);
   return { ok: true, state: next, removed: doomed.length };
 }
 
@@ -296,6 +293,7 @@ export function paintRect(
         continue;
       }
       t.terrain = terrain;
+      if (terrain === 'deep') delete t.bridge;
       painted += 1;
     }
   }
@@ -370,6 +368,8 @@ export function translateUnitsInRect(
   const next = clone(s);
   next.units = next.units.filter((u) => !ids.has(u.id));
 
+  for (const u of movers) removeUnitBridge(next, u);
+
   // 已经占住的格（没在移动的那批人）
   const taken = new Set<number>();
   for (const u of next.units) for (const t of tilesOfUnit(next, u)) taken.add(t.y * next.w + t.x);
@@ -388,21 +388,28 @@ export function translateUnitsInRect(
       taken.add(i);
     }
     // 地形/层级合法性交给 canStandAt；它看的是"这一格能不能站这个兵"
-    if (!canStandAt(next, nx, ny, u.type)) {
+    const def = next.unitTypes[u.type];
+    const tile = next.tiles[ny * next.w + nx];
+    const suitable = def?.bridges
+      ? !!tile && !bridgeAt(tile) && def.buildOn?.includes(tile.terrain)
+      : canStandAt(next, nx, ny, u.type, { moving: u });
+    if (!suitable) {
       return { ok: false, reason: `(${nx},${ny}) 这个兵站不上去` };
     }
     movedUnits.push({ ...u, x: nx, y: ny });
   }
   next.units.push(...movedUnits);
+  for (const u of movedUnits) layUnitBridge(next, u);
   return { ok: true, state: next, moved: movedUnits.length };
 }
 
 /** 把一方摆上去的兵全部撤走（城留着——城是靶子，不是"部队"） */
 export function clearUnits(s: GameState, owner: PlayerId): SandboxResult {
   const next = clone(s);
-  const before = next.units.length;
+  const doomed = next.units.filter((u) => u.owner === owner);
+  if (doomed.length === 0) return { ok: false, reason: '这一方本来就没有兵' };
   next.units = next.units.filter((u) => u.owner !== owner);
-  if (next.units.length === before) return { ok: false, reason: '这一方本来就没有兵' };
+  for (const u of doomed) removeUnitBridge(next, u);
   return { ok: true, state: next };
 }
 
@@ -479,6 +486,9 @@ export function paintTerrain(
 
   const next = clone(s);
   const t = next.tiles[y * next.w + x];
-  if (t) t.terrain = terrain;
+  if (t) {
+    t.terrain = terrain;
+    if (terrain === 'deep') delete t.bridge;
+  }
   return { ok: true, state: next };
 }

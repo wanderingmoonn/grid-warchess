@@ -15,6 +15,7 @@
  */
 
 import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
+import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { MapStyleBuild } from './mapgen.ts';
 import type { 
@@ -1603,8 +1604,7 @@ export const EXPANSIONS: Expansion[] = [
       onMatchStart: ({ state }) => {
         for (const city of state.cities) {
           city.armor += 1;
-          city.maxHp += 20;
-          city.hp = city.maxHp;
+          increaseCityMaxHp(city, 20);
         }
       },
     },

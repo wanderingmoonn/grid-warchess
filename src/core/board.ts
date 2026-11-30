@@ -27,7 +27,7 @@
  *   · 默认值只有这里一处（`boardIdOf`），别在业务代码里写 `?? 'earth'`。
  */
 
-import type { BoardId, BoardKind, GameState, Terrain, Tile } from './types.ts';
+import type { BoardId, BoardKind, GameState, Tile } from './types.ts';
 
 /** 地球的 id。所有缺省值都指向它。 */
 export const EARTH: BoardId = 'earth';
@@ -37,8 +37,6 @@ export interface BoardGrid {
   w: number;
   h: number;
   tiles: Tile[];
-  mapBridges?: number[];
-  bridgeDeck?: Record<string, Terrain>;
 }
 
 const sharedTiles = new WeakSet<Tile[]>();
@@ -49,20 +47,9 @@ export function shareBoardTiles(tiles: Tile[]): Tile[] {
   return tiles;
 }
 
-export function setBoardTile(board: BoardGrid, index: number, tile: Tile): void {
+export function setBoardTile(board: Pick<BoardGrid, 'tiles'>, index: number, tile: Tile): void {
   if (sharedTiles.has(board.tiles)) board.tiles = board.tiles.slice();
   board.tiles[index] = tile;
-}
-
-/** 优先读棋盘当前的河床，兼容只在桥单位上留有记录的旧档。 */
-export function bridgeBedAt(board: BoardGrid, i: number, recorded?: unknown): Terrain {
-  return board.bridgeDeck?.[i] ?? (typeof recorded === 'string' ? recorded as Terrain : 'water');
-}
-
-/** 水军走河道：桥面下的通行条件由河床决定。 */
-export function navalTerrainAt(board: BoardGrid, i: number): Terrain | undefined {
-  const terrain = board.tiles[i]?.terrain;
-  return terrain === 'bridge' ? bridgeBedAt(board, i) : terrain;
 }
 
 /**
@@ -158,8 +145,6 @@ export function boardState(s: GameState, id: BoardId = EARTH): GameState {
     w: b.w,
     h: b.h,
     tiles: b.tiles,
-    mapBridges: b.mapBridges,
-    bridgeDeck: b.bridgeDeck,
     units: s.units.filter((u) => boardIdOf(u) === id),
     cities: s.cities.filter((c) => boardIdOf(c) === id),
     marks: [],

@@ -3,10 +3,11 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（原因见 sky-step.ts 顶部）。
  */
-import type { GameState, Unit, City, SkillDef } from '../../types.ts';
+import type { GameState, Unit, SkillDef } from '../../types.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillPreview } from '../../skill-hooks.ts';
 import { getExp, getRank, addExp } from '../progression.ts';
 import { boardIdOf } from '../../board.ts';
+import { coversTile } from '../../query.ts';
 import { rayCells } from '../spell-kernel.ts';
 
 // ── 数值 ──────────────────────────────────────────
@@ -92,25 +93,12 @@ registerSkillEffect('sword-sweep', (c) => {
     c.api.noteHeat(c.state, cell.x, cell.y, boardIdOf(c.self));
   }
 
-  // 3. 找受害者
-  const victims = c.view.units.filter(u =>
-    u.owner !== c.self.owner &&
-    u.hp > 0 &&
-    hitCells.some(cell => cell.x === u.x && cell.y === u.y)
-  );
-
-  const cityVictims: City[] = [];
-  for (const cell of hitCells) {
-    const city = c.state.cities.find(ct =>
-      ct.owner !== c.self.owner &&
-      !ct.ruined &&
-      cell.x >= ct.x && cell.x < ct.x + ct.size &&
-      cell.y >= ct.y && cell.y < ct.y + ct.size
-    );
-    if (city && !cityVictims.includes(city)) {
-      cityVictims.push(city);
-    }
-  }
+  const board = boardIdOf(c.self);
+  const covered = (target: Parameters<typeof coversTile>[1]): boolean =>
+    boardIdOf(target) === board && !c.api.sameTeam(c.state, target.owner, c.self.owner) &&
+    hitCells.some(({ x, y }) => coversTile(c.state, target, x, y));
+  const victims = c.view.units.filter((u) => u.hp > 0 && covered(u));
+  const cityVictims = c.state.cities.filter((city) => !city.ruined && covered(city));
 
   // 4. 记起始修为：用来在战报里报本次总增长（命中基础 + onUnitKilled 给的斩杀经验）
   const expBefore = getExp(c.self);
@@ -135,21 +123,9 @@ registerSkillEffect('sword-sweep', (c) => {
         c.api.hurt(c.state, v, dmg, { source: c.self });
         totalDmg += dmg;
       }
-      for (const ct of cityVictims) {
-        const fakeCity = {
-          type: '__city__',
-          __isCity: true,
-          __city: ct,
-          x: ct.x, y: ct.y,
-          status: {},
-        } as any;
-        const dmg = c.api.computeDamage(c.state, c.self, fakeCity);
-        ct.hp -= dmg; // hp-exempt: 城市不是 Unit，hurtUnit 收不了它
-        totalDmg += dmg;
-        if (ct.hp <= 0) {
-          // 调用核心统一接口：处理变废墟、挤人、写战报
-          c.api.destroyCity(c.state, ct, c.self.owner);
-        }
+      for (const city of cityVictims) {
+        const damage = c.api.computeDamage(c.state, c.self, city);
+        totalDmg += c.api.hurtCity(c.state, city, damage, c.self);
       }
     } finally {
       delete c.self.custom.swordSweepActive;

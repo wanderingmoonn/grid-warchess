@@ -1,3 +1,4 @@
+import { bridgeAt, surfaceTerrain } from './bridges.ts';
 /**
  * ⚠️ **实验 AI（v3，目标状态机）—— 老 AI 的完整副本，2026-11-21 fork。**
  *
@@ -67,7 +68,7 @@ import {
   canStrike,
   computeDamage,
   crossesWater,
-  terrainWalkable,
+  terrainWalkableOn,
   damageToCity,
   distance,
   distToCity,
@@ -1047,7 +1048,7 @@ function buildSlotPlan(
           const y = t.y + dy;
           if (!inBounds(view, x, y)) continue;
           const tile = view.tiles[y * view.w + x];
-          if (!tile || tile.terrain === 'city' || !passable(tile.terrain)) continue;
+          if (!tile || tile.terrain === 'city' || !passable(surfaceTerrain(tile))) continue;
           const u = unitAt(view, x, y);
           if (!u || u.owner !== me) continue;
           const d = utype(view, u.type);
@@ -1172,17 +1173,17 @@ function escapeRoutes(
     /*
      * 判据不能再写 `passable()`：那是"陆军能不能走"。
      *
-     * 这一句以前是 `!passable(tile.terrain) → 跳过`，于是水军的四邻全是水时
+     * 这一句以前是 `!passable(surfaceTerrain(tile)) → 跳过`，于是水军的四邻全是水时
      * 它被判成"出不了城门"——一条船在开阔水面上没有一格"出口"，
      * 而这整段判断跟它能不能动毫无关系。飞行兵同理。
      */
-    if (def && !terrainWalkable(def, tile.terrain)) continue;
-    if (!def && !passable(tile.terrain)) continue;
+    if (def && !terrainWalkableOn(def, tile)) continue;
+    if (!def && !passable(surfaceTerrain(tile))) continue;
     if (excludeCityId && tile.cityId === excludeCityId) continue;
     // 别的地方可能站着人，但那是暂时的；地形才是永久性的墙。
     // 出城要按"从城里往外走"的真实价算：往高处走还要加爬坡费。
-    const from = s.tiles[y * s.w + x]?.terrain ?? null;
-    const step = waterUnit || walker ? 1 : stepCostBetween(s, from, tile.terrain);
+    const from = surfaceTerrain(s.tiles[y * s.w + x]) ?? null;
+    const step = waterUnit || walker ? 1 : stepCostBetween(s, from, surfaceTerrain(tile));
     if (step <= move) open += 1;
   }
   return open;
@@ -1548,20 +1549,20 @@ export function fieldFromSeeds(
         if (!navigable(tile.terrain)) continue;
       } else if (mode === 'land') {
         // 严格旱路：水面和高山一样是墙
-        if (!passable(tile.terrain)) continue;
-      } else if (!passable(tile.terrain) && tile.terrain !== 'water') {
+        if (!passable(surfaceTerrain(tile))) continue;
+      } else if (!passable(surfaceTerrain(tile)) && surfaceTerrain(tile) !== 'water') {
         // 涉水估算：过不去的地形（山、火山）仍然是墙，水给"很贵但有限"的价
         continue;
       }
 
       // 反向搜索必须使用“邻格走向当前格”的价；平均上下坡费用会低估爬坡。
-      const fromT = s.tiles[cur.i]?.terrain ?? 'plain';
-      const backCost = stepCostBetween(s, tile.terrain, fromT);
+      const fromT = surfaceTerrain(s.tiles[cur.i]) ?? 'plain';
+      const backCost = stepCostBetween(s, surfaceTerrain(tile), fromT);
       const cost =
         cur.cost +
         (mode === 'water' || mode === 'air'
           ? 1
-          : tile.terrain === 'water'
+          : surfaceTerrain(tile) === 'water'
             ? WADE_COST
             : backCost);
 
@@ -2048,7 +2049,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId, onlyCityId?: string)
       const j = ny * s.w + nx;
       if (dist.has(j)) continue;
       const t = s.tiles[j];
-      if (!t || !passable(t.terrain)) continue;
+      if (!t || !passable(surfaceTerrain(t))) continue;
       // 敌城格不可通行，但"摸到它旁边"上面已经判过了
       if (t.cityId) {
         const c = cityById(s, t.cityId);
@@ -2076,7 +2077,7 @@ function bestBridgeSite(s: GameState, owner: PlayerId, wade: Map<string, number[
 
   for (let y = 0; y < s.h; y++) {
     for (let x = 0; x < s.w; x++) {
-      if (s.tiles[y * s.w + x]?.terrain !== 'water') continue;
+      if (surfaceTerrain(s.tiles[y * s.w + x]) !== 'water') continue;
       if (unitAt(s, x, y)) continue;
 
       const gap = bridgeGap(s, x, y, wade);
@@ -2481,12 +2482,12 @@ function crossingPointOf(
         const nk = ny * view.w + nx;
         if (dist.has(nk)) continue;
         const tile = view.tiles[nk];
-        if (!tile || tile.terrain === 'bridge') continue;
+        if (!tile || bridgeAt(tile)) continue;
         const wet = tile.terrain === 'water' || tile.terrain === 'deep';
         // 陆地洪泛只走旱地（浅滩按"能涉水"算可走）；对岸洪泛要能穿过水面，
         // 否则六格宽的湖永远没有一格"两侧都是陆地"，渡口被判成不存在。
         if (wet && !throughWater) continue;
-        if (!wet && !passable(tile.terrain)) continue;
+        if (!wet && !passable(surfaceTerrain(tile))) continue;
         dist.set(nk, d + 1);
         queue.push(nk);
       }
@@ -2516,7 +2517,7 @@ function crossingPointOf(
     for (let x = 0; x < view.w; x++) {
       const k = y * view.w + x;
       const tile = view.tiles[k];
-      if (!tile || (tile.terrain !== 'water' && tile.terrain !== 'deep')) continue;
+      if (!tile || (surfaceTerrain(tile) !== 'water' && surfaceTerrain(tile) !== 'deep')) continue;
       const dFoe = fromFoe.get(k);
       if (dFoe === undefined) continue;
       let onMyBank = false;
@@ -2702,7 +2703,7 @@ function buildYieldPlan(
     for (let x = 0; x < view.w; x++) {
       const k = y * view.w + x;
       const t = view.tiles[k];
-      if (!t || !passable(t.terrain) || t.terrain === 'city') continue;
+      if (!t || !passable(surfaceTerrain(t)) || t.terrain === 'city') continue;
       if (unitAt(view, x, y)) continue;
       dist.set(k, 0);
       queue.push(k);
@@ -2722,7 +2723,7 @@ function buildYieldPlan(
       const nk = ny * view.w + nx;
       if (dist.has(nk)) continue;
       const t = view.tiles[nk];
-      if (!t || !passable(t.terrain)) continue;
+      if (!t || !passable(surfaceTerrain(t))) continue;
       const u = unitAt(view, nx, ny);
       if (u && u.owner !== me) continue;
       dist.set(nk, d + 1);
@@ -3661,7 +3662,7 @@ const CROSSING_PLAN: RankedPlan = {
     // 选定不换：旧渡口还是水面/自己铺的桥面，就接着用
     if (prev) {
       const tile = c.view.tiles[prev.y * c.view.w + prev.x];
-      if (tile && (tile.terrain === 'water' || tile.terrain === 'bridge')) return prev;
+      if (tile && (tile.terrain === 'water' || bridgeAt(tile))) return prev;
     }
     return crossingPointOf(c.view, c.me);
   },
@@ -3767,7 +3768,7 @@ function scoutSpotOf(
       const x = city.x + dx;
       const y = city.y + dy;
       const t = tileAt(view, x, y);
-      if (!t || !passable(t.terrain)) continue;
+      if (!t || !passable(surfaceTerrain(t))) continue;
       if (unitAt(view, x, y)) continue;
       if (cityAt(view, x, y)) continue;
       let score = 0;
@@ -3944,7 +3945,7 @@ function peekSpotFor(
       const x = city.x + dx;
       const y = city.y + dy;
       const t = tileAt(view, x, y);
-      if (!t || !passable(t.terrain)) continue;
+      if (!t || !passable(surfaceTerrain(t))) continue;
       if (unitAt(view, x, y)) continue;
       if (cityAt(view, x, y)) continue;
       let score = 0;
@@ -4016,7 +4017,7 @@ function bridgeGap(
     // 身后得是陆地或已经架好的桥，否则这桥不通向任何地方
     if (!inBounds(s, x - dx, y - dy)) continue;
     const back = s.tiles[(y - dy) * s.w + (x - dx)];
-    if (!back || !passable(back.terrain)) continue;
+    if (!back || !passable(surfaceTerrain(back))) continue;
 
     let steps = 0;
     let cx = x;
@@ -4026,7 +4027,7 @@ function bridgeGap(
       if (!inBounds(s, cx, cy)) break;
       const t = s.tiles[cy * s.w + cx];
       if (!t) break;
-      if (passable(t.terrain)) {
+      if (passable(surfaceTerrain(t))) {
         far = { x: cx, y: cy };
         break;
       }
@@ -4259,7 +4260,7 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   if (all.commit) return -Infinity;
   const tile = tileAt(s, unit.x, unit.y);
   if (!tile) return -Infinity;
-  const guard = tileDefenseValue(def, tile.terrain);
+  const guard = tileDefenseValue(def, surfaceTerrain(tile));
   if (guard < 2) return -Infinity;
   if (def.move > 2 || def.range > 1 || def.armor < 5) return -Infinity;
   const exposure = all.tactical.exposure(unit);
@@ -4269,7 +4270,7 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   let open = 0;
   for (const [dx, dy] of DIRS) {
     const t = tileAt(s, unit.x + dx, unit.y + dy);
-    if (t && passable(t.terrain)) open += 1;
+    if (t && passable(surfaceTerrain(t))) open += 1;
   }
   const choke = open <= 2 ? 1.7 : open <= 3 ? 1.25 : 0.7;
   const adjacent = foe.some((e) => distance(e, unit) <= 1);
@@ -4410,7 +4411,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
    * 老写法是全兵种共用一个数，于是"树人站丘陵（6 甲 +3 林地之主 +2 丘陵 = 9 甲）"
    * 和"民兵站丘陵（2+2）"在决策层是同一个分数——AI 自然学不会把树人放进林子里。
    */
-  score += tileDefenseValue(def, tileAt(s, x, y)!.terrain) * 1.5 - 1;
+  score += tileDefenseValue(def, surfaceTerrain(tileAt(s, x, y)!)) * 1.5 - 1;
 
   /*
    * ── 间隔：别挨着站 ──
@@ -4734,7 +4735,7 @@ function scoreMoveInner(
   }
 
   // 站高地：按"这个兵站上去能多多少甲"算（空中单位在 tileDefenseValue 里已是 0）
-  score += tileDefenseValue(utype(s, unit.type), tile.terrain) * 2;
+  score += tileDefenseValue(utype(s, unit.type), surfaceTerrain(tile)) * 2;
 
   // 挪过去就能打到人 → 很值（这就是"接敌"的全部意义）。
   // 已经接上火的就不再给这份奖励，否则"往敌人方向平移一格"永远比开火划算。
@@ -6473,7 +6474,7 @@ function stepsToCityTiles(view: GameState, city: City): Map<number, number> {
       const nk = ny * view.w + nx;
       if (dist.has(nk)) continue;
       const tile = view.tiles[nk];
-      if (!tile || !passable(tile.terrain)) continue;
+      if (!tile || !passable(surfaceTerrain(tile))) continue;
       dist.set(nk, d + 1);
       queue.push(nk);
     }
@@ -6829,7 +6830,7 @@ function navalTransferCandidates(s: GameState, unit: Unit, all: Fields): Candida
       if (!inBounds(s, x, y)) continue;
       if (unitAt(s, x, y)) continue;
       const tile = s.tiles[y * s.w + x];
-      if (!tile || !passable(tile.terrain)) continue;
+      if (!tile || !passable(surfaceTerrain(tile))) continue;
       const side = enemySideScore(s, me, x, y);
       if (side <= 0) continue;
       for (const c of cargo) {
@@ -7070,7 +7071,7 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
           const t = view.tiles[ny * view.w + nx];
           if (!t) continue;
           if (view.units.some((v) => v.x === nx && v.y === ny)) continue;
-          if (t.terrain === 'water' || t.terrain === 'mountain') continue;
+          if (surfaceTerrain(t) === 'water' || surfaceTerrain(t) === 'mountain') continue;
           free += 1;
         }
         if (free < 4) break;
@@ -7110,7 +7111,7 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
           const t = view.tiles[ny * view.w + nx];
           if (!t) return false;
           if (view.units.some((v) => v.x === nx && v.y === ny)) return false;
-          return t.terrain !== 'water' && t.terrain !== 'mountain';
+          return surfaceTerrain(t) !== 'water' && surfaceTerrain(t) !== 'mountain';
         });
         if (!open) break;
         score = 24 + Math.min(20, best / 25);
@@ -8411,7 +8412,7 @@ function recruitCandidate(
     for (const cell of cells) {
       const tile = tileAt(s, cell.x, cell.y);
       if (!tile) continue;
-      if (!terrainWalkable(def, tile.terrain)) continue;
+      if (!terrainWalkableOn(def, tile)) continue;
       if (unitAt(s, cell.x, cell.y)) continue;
       out.push(cell);
     }
@@ -9180,7 +9181,7 @@ function ghostSpot(s: GameState): { x: number; y: number } {
   for (let y = 0; y < s.h; y++) {
     for (let x = 0; x < s.w; x++) {
       const t = tileAt(s, x, y);
-      if (!t || !passable(t.terrain)) continue;
+      if (!t || !passable(surfaceTerrain(t))) continue;
       if (blocked.has(`${x},${y}`)) continue;
       if (unitAt(s, x, y)) continue;
       return { x, y };

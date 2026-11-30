@@ -1,3 +1,4 @@
+import { surfaceTerrain } from '../bridges.ts';
 /**
  * **约束层**：把"要做什么"翻译成"哪几格必须空、哪几个兵归哪队、去打哪座城"。
  *
@@ -511,7 +512,7 @@ function planYield(
     const t = s.tiles[k];
     if (!t || t.terrain === 'city') continue;
     if (s.units.some((u) => u.y * s.w + u.x === k)) continue;
-    if (!passable(t.terrain)) continue;
+    if (!passable(surfaceTerrain(t))) continue;
     seeds.push(k);
   }
 
@@ -894,14 +895,14 @@ function planColumns(
    * 于是"离目标更近"的比较全失效，兵会绕着障碍打转（S-011 实测：全队漂到西北角）。
    */
   const snap = (p: { x: number; y: number }): { x: number; y: number } => {
-    if (passable(s.tiles[p.y * s.w + p.x]?.terrain ?? 'wall')) return p;
+    if (passable(surfaceTerrain(s.tiles[p.y * s.w + p.x]) ?? 'wall')) return p;
     for (let r = 1; r <= 2; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           const x = p.x + dx;
           const y = p.y + dy;
           if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-          if (passable(s.tiles[y * s.w + x]?.terrain ?? 'wall')) return { x, y };
+          if (passable(surfaceTerrain(s.tiles[y * s.w + x]) ?? 'wall')) return { x, y };
         }
       }
     }
@@ -1328,7 +1329,7 @@ function interceptAt(
       p.x < s.w &&
       p.y < s.h &&
       !cityCells.has(p.y * s.w + p.x) &&
-      passable(s.tiles[p.y * s.w + p.x]?.terrain ?? 'water') &&
+      passable(surfaceTerrain(s.tiles[p.y * s.w + p.x]) ?? 'water') &&
       !s.units.some((u) => u.x === p.x && u.y === p.y),
   );
   if (cands.length === 0) return undefined;
@@ -1583,7 +1584,7 @@ function planMarch(
      */
     let narrow = world.corridorWidth({ x: front.x, y: front.y }, base) <= 2;
     for (let k = front.y * s.w + front.x, guard = 0; !narrow && guard < 40; guard += 1) {
-      if (tiles[k]?.terrain === 'bridge') {
+      if (surfaceTerrain(tiles[k]) === 'bridge') {
         narrow = true;
         break;
       }
@@ -1718,7 +1719,7 @@ function planMarch(
             const k = y * s.w + x;
             if (used.has(k)) continue;
             const t = tiles[k];
-            if (!t || !passable(t.terrain) || t.terrain === 'city') continue;
+            if (!t || !passable(surfaceTerrain(t)) || t.terrain === 'city') continue;
             /* 敌人占着的格不能当阵位（那是要打的地方，不是要站的地方） */
             if (s.units.some((v) => v.owner !== world.me && v.y * s.w + v.x === k)) continue;
             slots.push(k);
@@ -1919,7 +1920,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * 允许它站在桥上继续走；其余（守家的、让位的、散兵）照旧驱离。
    * 只对**桥面**放宽，城格（产兵口）不动——堵产兵口是真的不出兵。
    */
-  const onBridge = (u: Unit): boolean => tileOn(s, boardIdOf(u), u.x, u.y)?.terrain === 'bridge';
+  const onBridge = (u: Unit): boolean => surfaceTerrain(tileOn(s, boardIdOf(u), u.x, u.y)) === 'bridge';
   /*
    * **桥面和桥头都算"在过桥"**（W4-4d-3，2026-11-26）。
    *
@@ -1930,7 +1931,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
   const nearBridge = (u: Unit): boolean => {
     const b = boardIdOf(u);
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      if (tileOn(s, b, u.x + dx, u.y + dy)?.terrain === 'bridge') return true;
+      if (surfaceTerrain(tileOn(s, b, u.x + dx, u.y + dy)) === 'bridge') return true;
     }
     return false;
   };
@@ -2052,7 +2053,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
           const y = city.y + dy;
           if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
           const tile = s.tiles[y * s.w + x];
-          if (!tile || !passable(tile.terrain)) continue;
+          if (!tile || !passable(surfaceTerrain(tile))) continue;
           /*
            * **"城格"要按 `cityId` 判，不能按地形判**（2026-11-27 踩的）：
            * 废墟的格子地形已经不是 `city`，只看地形会把集结点选到废墟格上，
@@ -2650,7 +2651,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         const dy = foe ? Math.sign(foe.y - cy) : 0;
         const far = { x: cx + dx * 2, y: cy + dy * 2 };
         const near = { x: cx + dx, y: cy + dy };
-        const okFar = passable(tileOn(s, EARTH, far.x, far.y)?.terrain ?? 'water');
+        const okFar = passable(surfaceTerrain(tileOn(s, EARTH, far.x, far.y)) ?? 'water');
         const at = foe && okFar ? far : foe ? near : undefined;
         squads.push({
           id: 'guard',
