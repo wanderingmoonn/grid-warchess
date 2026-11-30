@@ -1118,10 +1118,69 @@ export function recruitAction(
      * 两条各算一遍强弱，同一手采购里出现两种"更强"，谁对说不清。
      * 现在只有一个数：**相对战力**（`unitWorthOfType`），分母由瓶颈决定（格子紧不除、钱紧除单价）。
      */
+    /*
+     * ════════════════════════════════════════════════════════════════
+     * **排序里加"能扛几回合"**（阶段 7 §T，2026-11-30 16:35）
+     *
+     * ── 为什么身价一个人不够 ────────────────────────
+     *
+     * 身价算的是「**6 个 X 对 6 个 Y**」的战绩（`FIT_N = 6`，见 world.ts:232），
+     * 它**不是"一个兵多强"**，所以"加总"没有意义（附录 S）。
+     * 更要紧的是：**它没有"我在这个局面下能不能活下来"这一项**。
+     *
+     * `S-012` 实测（用户 16:25 提醒"装甲车攻击次数是 2"）：
+     *
+     *     装甲车: 攻 22 × burst 2 = **44 净伤/回合**，护甲 5
+     *
+     *     | 兵      | 护甲 | 它一回合打掉 | **它几回合杀我** |
+     *     |---------|------|--------------|------------------|
+     *     | 火枪兵  | 3    | 38           | **1**            |
+     *     | 戟兵    | 5    | 34           | **2**  ← 唯一能扛两回合 |
+     *     | 臼炮    | 2    | 40           | **1**            |
+     *     | 弩兵    | 1    | 42           | **1**            |
+     *
+     * **除了戟兵，全是一回合死。** 而身价里 `musketeer` 3.52 > `halberdier` 0.39——
+     * 身价说火枪兵强 9 倍，实战说火枪兵**活不过一个回合**。
+     *
+     * ── 加什么：`ceil(我血 ÷ 他净伤)` = **我能挨几个回合** ──
+     *
+     * 净伤 = `(敌攻 − 我护甲) × 敌 burst`（引擎的公式，见 `rules.ts` 的 armor 那处）。
+     *
+     * 它**乘在身价上**（不是替代身价）：
+     *
+     *     score = 身价 × 能扛回合数 ÷ 分母
+     *
+     * 乘法而不是换掉的理由：身价管"打得疼不疼"，这个管"活不活得下来"，
+     * **两个都要**。换掉的话又变成"只挑血厚的"（v3 的那种病）。
+     * 乘上去之后，火枪兵 3.52×1 = 3.52 对 戟兵 0.39×2 = 0.78——
+     * **身价优势还在，但不会被"活不过一回合"骗过去**（要活不下去时前一项会归零）。
+     *
+     * ⚠️ 这是**排序**，不是**配比**：它能让 v4 在有威胁时挑扛得住的，
+     * 但还不能自动配出"2 个肉盾 + 4 个输出"。
+     * ════════════════════════════════════════════════════════════════
+     */
+    /** 敌方主要威胁的「每回合净伤」和「攻击次数」——用来算"我挨几个回合" */
+    const foeHitters = world.foeCombat.map((u) => {
+      const d = utype(s, u.type);
+      return { atk: d.atk ?? 0, burst: d.burst ?? 1 };
+    });
+    /** 这个兵种在最强威胁面前能挨几个回合（没有威胁 → 不惩罚，给 1） */
+    const surviveRounds = (typeId: string): number => {
+      const me = utype(s, typeId);
+      const armor = me.armor ?? 0;
+      const hp = me.maxHp ?? 1;
+      let worst = 0;
+      for (const f of foeHitters) {
+        const perRound = Math.max(0, f.atk - armor) * f.burst;
+        if (perRound <= 0) continue;
+        worst = Math.max(worst, Math.ceil(hp / perRound));
+      }
+      return worst > 0 ? worst : 1;
+    };
     const pickScore = (o: { type: string; gold: number }): number => {
       const worth = unitWorthOfType(s, o.type);
       const divisor = need?.bottleneck === 'cell' ? 1 : Math.max(1, o.gold);
-      return worth / divisor;
+      return (worth * surviveRounds(o.type)) / divisor;
     };
     const byScore = (a: { type: string; gold: number }, b: { type: string; gold: number }): number =>
       pickScore(b) - pickScore(a) || a.gold - b.gold || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0);
