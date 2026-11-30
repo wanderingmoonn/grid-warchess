@@ -7515,9 +7515,7 @@ check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中�
   );
 });
 
-check('点桥面是"走上桥"，不是"选中这座桥"', () => {
-  // 桥在数据上是一枚建筑棋子，所以直接点永远是选中桥——修好了却只能穿过去，
-  // 守桥、堵口、在桥中间换气全都点不出来。这一格既然可达，"走上去"要赢。
+check('完工桥梁可通行，键鼠和触屏强制攻击直接扣耐久', () => {
   const st = createMatch({ ...DEFAULT_CONFIG }, 20261026, {});
   st.fog = false;
   st.current = 'A';
@@ -7560,23 +7558,42 @@ check('点桥面是"走上桥"，不是"选中这座桥"', () => {
       new w.MouseEvent('click', { bubbles: true }),
     );
 
-  clickUnit(me.id);
-  const bridge = `.tile[data-x="${bx}"][data-y="${by}"]`;
-  d.querySelector<HTMLButtonElement>('[data-act="attack-bridge"]')!.click();
-  const preview = d.querySelector<HTMLElement>('#combat-preview')!;
-  assert.equal(preview.hidden, false);
-  assert.match(preview.textContent ?? '', /木桥/);
-  preview.querySelector<HTMLButtonElement>('[data-combat="cancel"]')!.click();
-  d.querySelector<HTMLElement>(bridge)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const bridge = () => d.querySelector<HTMLElement>(`.tile[data-x="${bx}"][data-y="${by}"]`)!;
+  const index = by * st.w + bx;
+  const maxHp = st.unitTypes.bridge!.maxHp;
+  const verifyHit = () => {
+    const saved = JSON.parse(durableMatchText(w)!) as GameState;
+    const facility = saved.tiles[index]?.bridge;
+    assert.equal(facility?.source, 'built');
+    assert.ok(facility.hp > 0 && facility.hp < maxHp, '一次非致命攻击只降低耐久');
+    assert.equal(d.querySelector<HTMLElement>('#combat-preview')?.hidden, true);
+    assert.match(d.querySelector('#action-feedback')?.textContent ?? '', /木桥耐久/);
+    d.querySelector<HTMLButtonElement>('#battle-status [data-act="undo"]')!.click();
+  };
 
-  const after = posIn(w, me.id);
-  assert.equal(after.x, bx, '点桥面应该走上桥');
-  assert.equal(after.y, by);
-  assert.equal(
-    d.querySelector('.unit[data-id="bridge-x"]'),
-    null,
-    '完工桥只保留桥面',
-  );
+  try {
+    clickUnit(me.id);
+    assert.equal(d.querySelector('[data-act="attack-bridge"]'), null);
+    bridge().dispatchEvent(new w.MouseEvent('click', { bubbles: true, shiftKey: true }));
+    verifyHit();
+
+    clickUnit(me.id);
+    d.querySelector<HTMLButtonElement>('[data-act="force-attack"]')!.click();
+    const down = new w.MouseEvent('pointerdown', { bubbles: true, button: 0 });
+    Object.defineProperty(down, 'pointerType', { value: 'touch' });
+    bridge().dispatchEvent(down);
+    bridge().click();
+    verifyHit();
+
+    clickUnit(me.id);
+    bridge().click();
+    const after = posIn(w, me.id);
+    assert.equal(after.x, bx, '点桥面应该走上桥');
+    assert.equal(after.y, by);
+    assert.equal(d.querySelector('.unit[data-id="bridge-x"]'), null);
+  } finally {
+    w.close();
+  }
 });
 
 check('入驻废墟后可单独重建，撤回恢复城址与金币', () => {

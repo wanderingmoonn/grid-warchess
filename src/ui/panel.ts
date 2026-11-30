@@ -1,4 +1,4 @@
-import { bridgeAt, bridgePositions, surfaceTerrain } from '../core/bridges.ts';
+import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 /**
  * 侧栏面板。
  *
@@ -27,7 +27,6 @@ import {
 } from '../core/build-list.ts';
 import { holdOf } from '../core/carry.ts';
 import { boardIdOf, boardOf, EARTH } from '../core/board.ts';
-import { bridgeAttackAt } from '../core/rules.ts';
 import { hazardLines, hazardOn } from '../core/hazard.ts';
 import type { BoardId } from '../core/types.ts';
 import { carrierBlock } from './carrier-block.ts';
@@ -1542,7 +1541,6 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         .join('')}</div>
       ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
       ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
-      ${mine && myTurn && readyToAttack ? bridgeAttackButtons(s, selectedUnit) : ''}
       ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
         aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
         ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : readyToAttack && input.combatTargetCount === 0 ? '无可攻击目标' : '攻击预览'}</span></button>` : ''}
@@ -1752,17 +1750,6 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
     }
     </details>
   `;
-}
-
-function bridgeAttackButtons(s: GameState, unit: Unit): string {
-  const targets: string[] = [];
-  for (const { x, y, bridge } of bridgePositions(s, boardIdOf(unit))) {
-    if (bridge.source !== 'built') continue;
-    if (!bridgeAttackAt(s, unit, x, y)) continue;
-    targets.push(`<button class="btn btn-sm btn-block" data-act="attack-bridge" data-x="${x}" data-y="${y}">
-      拆${escapeHtml(utype(s, bridge.type).name)} · ${x + 1}, ${y + 1}</button>`);
-  }
-  return targets.join('');
 }
 
 function rebuildButton(s: GameState, unit: Unit, site?: City): string {

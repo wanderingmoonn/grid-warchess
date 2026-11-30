@@ -14,6 +14,7 @@ import { buildBattleCard } from './core/battle-card.ts';
 import { createTutorialMatch } from './core/tutorial.ts';
 
 import { holdOf } from './core/carry.ts';
+import { bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, expansionById } from './core/expansions.ts';
@@ -4238,8 +4239,11 @@ function dispatch(action: Action): boolean {
 
   if ((action.type === 'ATTACK' || action.type === 'SIEGE') && !confirmingCombat &&
     (touchCombatInput || combatInspectMode) && !godMode()) {
-    if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
-    return false;
+    const attacker = action.type === 'ATTACK' ? state.units.find((u) => u.id === action.unitId) : undefined;
+    if (!attacker || !bridgeCombatTarget(state, attacker, action)) {
+      if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
+      return false;
+    }
   }
 
   if (room) return sendOnlineAction(action);
@@ -4501,6 +4505,16 @@ function forceSource(): string | null {
   return u.id;
 }
 
+function fireAtBridge(unitId: string, { x, y }: { x: number; y: number }): boolean {
+  const view = viewNow().state;
+  const unit = view.units.find((u) => u.id === unitId);
+  if (!unit || boardIdOf(unit) !== activeBoardId) return false;
+  const action = bridgeAttackAt(view, unit, x, y);
+  if (!action) return false;
+  dispatch(action);
+  return true;
+}
+
 /**
  * 放完一次技能之后，还能不能接着放同一个。
  *
@@ -4588,6 +4602,7 @@ function onBoardClick(e: Event): void {
   }
 
   const coords = coordsFromEvent(e);
+  const mouse = e instanceof MouseEvent ? e : null;
 
   // 0.1) 正在等待技能选点
   if (pendingSkill && coords) {
@@ -4660,27 +4675,14 @@ function onBoardClick(e: Event): void {
     return;
   }
 
-  /*
-   * 别的图（月球、以后的空间站）现在只做到"点得中、看得见"。
-   *
-   * 走子 / 开火 / 建造整条链路都按**地球**的坐标与宽度算（`idx()` 认的是
-   * `state.w`），在 12×12 的月球上点 (3,4) 会被当成地球的 (3,4) 去执行。
-   * 所以这里只做选中：选中之后侧栏那张属性卡是真的（它读的是单位自己），
-   * 面板里的按钮也照常能用——发射井的加注/发射就是在这条路上跑的。
-   */
+  // 非地球棋盘使用当前地图的坐标和单位。
   if (activeBoardId !== EARTH) {
-    const at = coordsFromEvent(e);
+    const at = coords;
     if (!at) return;
     const id = activeBoardId;
     const board = boardOf(state, id);
     if (at.x < 0 || at.y < 0 || at.x >= board.w || at.y >= board.h) return;
 
-    /*
-     * 别的图（目前是月球）的点击：**建造选址 → 走子 → 选中**。
-     *
-     * 顺序和地球那条一致。这里没有攻击/攻城/技能选点——月面战斗还没做
-     * （见 refreshSelection 里的说明），所以那几种点击后面会落到"选中/取消"。
-     */
     if (buildPlan) {
       const plan = buildPlan;
       const built = dispatch({
@@ -4694,6 +4696,15 @@ function onBoardClick(e: Event): void {
       refreshSelection();
       render();
       return;
+    }
+
+    if (!replay && (forceMode === 'attack' || mouse?.shiftKey)) {
+      const striker = forceSource();
+      if (striker && fireAtBridge(striker, at)) return;
+      if (striker && forceMode === 'attack') {
+        toast('这一格没有能攻击的桥梁');
+        return;
+      }
     }
 
     const here = state.units.filter((u) => boardIdOf(u) === id && coversTile(state, u, at.x, at.y));
@@ -4824,7 +4835,6 @@ function onBoardClick(e: Event): void {
   //
   // 这里**不能**再清 forceMode——旧语义"上膛一次、点一下就用掉"正是
   // "强制移动被别的交互打断"的根源（见 forceMode 的注释）。
-  const mouse = e instanceof MouseEvent ? e : null;
   const latched = forceMode;
   const wantMove = latched === 'move' || mouse?.altKey === true;
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
@@ -4876,13 +4886,7 @@ function onBoardClick(e: Event): void {
       });
       return;
     }
-    const view = viewNow().state;
-    const unit = view.units.find((u) => u.id === forcedFrom);
-    const bridge = unit && bridgeAttackAt(view, unit, coords.x, coords.y);
-    if (bridge) {
-      if (!showCombatPreview(bridge, true) && godMode()) dispatch(bridge);
-      return;
-    }
+    if (fireAtBridge(forcedFrom, coords)) return;
     toast('这一格没有能打的目标（再点一次按钮可以退出强制模式）');
     return;
   }
@@ -4916,12 +4920,9 @@ function onBoardClick(e: Event): void {
   }
 
   const clickedUnitId = coords?.cityId ? null : pickUnitId(coords, wantAttack);
-  if (wantAttack && coords && selectedId && myTurn() && !targets.includes(clickedUnitId ?? '') &&
-      !buildPlan && !loadPlan && !unloadPlan) {
-    const view = viewNow().state;
-    const unit = view.units.find((u) => u.id === selectedId);
-    const bridge = unit && bridgeAttackAt(view, unit, coords.x, coords.y);
-    if (bridge && showCombatPreview(bridge, true)) return;
+  if (wantAttack && coords && !targets.includes(clickedUnitId ?? '')) {
+    const striker = forceSource();
+    if (striker && fireAtBridge(striker, coords)) return;
   }
 
   // 1.2) 点在**可达的桥面**上：桥是"能站的地形"，不是一个等着被选中的物件。
@@ -5803,15 +5804,6 @@ function handleAction(act: string, el: HTMLElement): void {
     case 'rebuild-city': {
       const { unit, city } = el.dataset;
       if (unit && city) dispatch({ type: 'REBUILD', unitId: unit, cityId: city });
-      return;
-    }
-
-    case 'attack-bridge': {
-      if (!myTurn() || !selectedId) return;
-      const view = viewNow().state;
-      const unit = view.units.find((u) => u.id === selectedId);
-      const action = unit && bridgeAttackAt(view, unit, Number(el.dataset.x), Number(el.dataset.y));
-      if (action && !showCombatPreview(action, true) && godMode()) dispatch(action);
       return;
     }
 

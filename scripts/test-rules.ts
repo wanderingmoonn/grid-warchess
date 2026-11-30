@@ -7351,7 +7351,7 @@ test('桥塌检查完整脚印：陆军一角在桥上也落水，空军照常�
   assert.equal(cut.units.find((u) => u.id === flyer.id)?.hp, flyer.hp);
 });
 
-test('桥会被打掉，打掉之后变回水面', () => {
+test('完工桥不能遣散，攻击耗尽耐久后恢复水面', () => {
   const s = fresh();
   const spot = waterWithBank(s);
   assert.ok(spot, '需要一块水');
@@ -7371,7 +7371,8 @@ test('桥会被打掉，打掉之后变回水面', () => {
   let cur = built.state;
   const key = idx(cur, spot.water.x, spot.water.y);
   const bridge = bridgeFacilityAt(cur.tiles[key]);
-  assert.ok(bridge);
+  assert.equal(bridge?.source, 'built');
+  assert.equal(applyAction(cur, { type: 'DISBAND', unitId: bridge.id }).ok, false);
   const hitter = place(cur, 'B', 'militia', spot.land.x, spot.land.y);
 
   let guard = 0;
@@ -7382,8 +7383,13 @@ test('桥会被打掉，打掉之后变回水面', () => {
     if (!atk) break;
     readyAgain(atk);
     const hit = applyAction(cur, { type: 'ATTACK', unitId: atk.id, targetId: bridge.id, x: spot.water.x, y: spot.water.y });
-    if (!hit.ok) break;
+    assert.ok(hit.ok, hit.ok ? '' : hit.reason);
     cur = hit.state;
+    if (guard === 1) {
+      const damaged = bridgeFacilityAt(cur.tiles[key]);
+      assert.equal(damaged?.source, 'built');
+      assert.ok(damaged.hp > 0 && damaged.hp < bridge.hp);
+    }
   }
 
   assert.equal(bridgeFacilityAt(cur.tiles[key]), undefined, '桥应该被打掉了');

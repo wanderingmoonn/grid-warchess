@@ -57,7 +57,7 @@ function combatCues(
   const selfDelta = change(self);
   const city = isCityUnit(target);
   const targetText = enemy.removed
-    ? forecast ? (city ? '预计破城' : '预计击破') : (bridge ? '桥面已拆除' : city ? '城墙已破' : '离开视野')
+    ? forecast ? (city ? '预计破城' : '预计击破') : (bridge ? '桥面坍塌' : city ? '城墙已破' : '离开视野')
     : signed(targetDelta);
   const cues = [cue(s, target, targetText, false, false, targetDelta)];
   if (selfDelta || self.removed) {
@@ -95,8 +95,7 @@ export function forecastCombat(view: PlayerView, me: PlayerId, action: CombatAct
   const s = view.state;
   const attacker = s.units.find((unit) => unit.id === action.unitId);
   if (!attacker || attacker.owner !== me || s.current !== me) return null;
-  const bridge = bridgeCombatTarget(s, attacker, action);
-  const target = bridge?.target ?? combatTargetOf(s, action);
+  const target = combatTargetOf(s, action);
   if (!target) return null;
   const result = simulateCombat(s, action);
   if (!result.ok) return null;
@@ -108,7 +107,7 @@ export function forecastCombat(view: PlayerView, me: PlayerId, action: CombatAct
     collateral: s.units.filter((unit) => unit.id !== attacker.id && unit.id !== target.id &&
       (after.units.find((entry) => entry.id === unit.id)?.hp ?? 0) < unit.hp).length,
     city: isCityUnit(target),
-    cues: combatCues(s, attacker, target, hp.attacker, hp.target, true, !!bridge),
+    cues: combatCues(s, attacker, target, hp.attacker, hp.target, true, false),
   };
 }
 
@@ -181,7 +180,7 @@ export function actionFeedback(before: PlayerView, after: PlayerView, action: Ac
     if (unit && bridge) {
       const remaining = bridgeCombatTarget(after.state, unit, action)?.bridge;
       const bridgeName = utype(before.state, bridge.bridge.type).name;
-      return remaining ? `${bridgeName}耐久 ${bridge.bridge.hp} → ${remaining.hp}` : `${bridgeName}已拆除`;
+      return remaining ? `${bridgeName}耐久 ${bridge.bridge.hp} → ${remaining.hp}` : `${bridgeName}耐久归零，桥面坍塌`;
     }
     const target = combatTargetOf(before.state, action);
     if (!target) return '攻击已结算';
