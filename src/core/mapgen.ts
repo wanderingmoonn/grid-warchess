@@ -17,7 +17,7 @@
 
 import { passable } from './config.ts';
 import { expansionById } from './expansions.ts';
-import type { MapStyle, Terrain } from './types.ts';
+import type { MapStyle, MatchConfig, Terrain } from './types.ts';
 
 // 地貌风格的联合类型只有一个来源（types.ts），这里只是转出去，
 // 免得"能选的地貌"和"能生成的地貌"变成两张会各自走偏的表。
@@ -167,6 +167,7 @@ export interface SpawnDef {
 export interface MapOptions {
   style?: MapStyle;
   symmetry?: MapSymmetry;
+  mapGenerationVersion?: MatchConfig['mapGenerationVersion'];
   /**
    * 城市的边长（默认 2）。
    *
@@ -920,34 +921,42 @@ function scatterTerrain(
   }
 }
 
-/**
- * 贴着水边长出来的两种地形：沼泽与谷地。
- *
- * 判据只有一条——八邻里有水。在此之上按概率分：沼泽 28%（低洼积水）、
- * 谷地 18%（沿岸肥土洼地，农业单位最赚）。按概率而不是整圈改写：整圈会
- * 把河岸变成一条泥带，走两步一停；撒成"其中有几段烂泥"才对。
- */
+const NEIGHBORS_8 = [...DIRS, [1, 1], [-1, -1], [1, -1], [-1, 1]] as const;
+
+function touchesWater(c: Ctx, x: number, y: number): boolean {
+  return NEIGHBORS_8.some(([dx, dy]) => isWet(at(c, x + dx, y + dy)));
+}
+
+/** 沼泽和谷地候选按已有河湖分布撒点。 */
 function sprinkleWetTerrain(c: Ctx, rng: () => number, blocked: Set<number>): void {
-  const w = c.w;
-  const h = c.h;
-  const wet = (x: number, y: number): boolean => {
-    if (x < 0 || y < 0 || x >= w || y >= h) return false;
-    const t = at(c, x, y);
-    return t === 'water' || t === 'shallow' || t === 'deep';
-  };
-  const around = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]] as const;
+  const { w, h } = c;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       if (at(c, x, y) !== 'plain') continue;
       if (blocked.has(y * w + x)) continue;
-      let touching = false;
-      for (const [dx, dy] of around) {
-        if (wet(x + dx, y + dy)) { touching = true; break; }
-      }
-      if (!touching) continue;
+      if (!touchesWater(c, x, y)) continue;
       const roll = rng();
       if (roll < 0.28) put(c, x, y, 'marsh');
       else if (roll < 0.46) put(c, x, y, 'valley');
+    }
+  }
+}
+
+/** 水系完成后清理贴水的谷地。本体地貌可把候选挪到城郊之外的干燥空地。 */
+function separateValleysFromWater(c: Ctx, keepAroundCity?: ReadonlySet<number>): void {
+  for (let y = 0; y < c.h; y++) {
+    for (let x = 0; x < c.w; x++) {
+      if (at(c, x, y) !== 'valley' || !touchesWater(c, x, y)) continue;
+      // 地形高差用台地接住高山的第一圈山脚。
+      const atMountainFoot = DIRS.some(([dx, dy]) => at(c, x + dx, y + dy) === 'mountain');
+      put(c, x, y, atMountainFoot ? 'plateau' : 'plain');
+      if (!keepAroundCity) continue;
+      const inland = NEIGHBORS_8.find(([dx, dy]) => {
+        const nx = x + dx;
+        const ny = y + dy;
+        return at(c, nx, ny) === 'plain' && !keepAroundCity.has(ny * c.w + nx) && !touchesWater(c, nx, ny);
+      });
+      if (inland) put(c, x + inland[0], y + inland[1], 'valley');
     }
   }
 }
@@ -2079,7 +2088,7 @@ export function generateLayout(
        *
        * 这两种不靠水，按团块撒：台地是"抬起来的一块平地"，沙丘是"干的沙脊"。
        * 份额压得很低——它们不是常规地貌，是让图面有起伏的调味，撒多了会挤掉
-       * 本体的空地林子。谷地/沼泽不在这张表里，它们必须贴着水边长（见下一趟）。
+       * 本体的空地林子。谷地和沼泽根据水系分布，等河湖生成后再撒。
        */
       ...(heightOn ? [{ t: 'plateau' as Terrain, r: 0.02 }, { t: 'dune' as Terrain, r: 0.015 }] : []),
     ];
@@ -2103,13 +2112,7 @@ export function generateLayout(
         blob: [3, Math.max(5, Math.min(10, Math.round(Math.min(c.w, c.h) / 4)))],
       });
     }
-    /*
-     * 湿地与谷地（2026-11-24）：只长在**紧挨着水**的空地上。
-     *
-     * 沼泽是"低洼积水"、谷地是"聚水的洼地"——撒在内陆中央读起来像 bug。
-     * 位置也讲究：放在 enrichTerrain 之后（河湖已存在，沿水一圈都能挑到）、
-     * 镜像之前（最后 A/B 两半会被镜像统一）。
-     */
+    // 在镜像前为河湖周围撒沼泽和谷地。
     if (heightOn) sprinkleWetTerrain(c, rngTerrain, blocked);
   }
 
@@ -2371,6 +2374,10 @@ function consolidateMountains(
   // （只看地形、不看 rng），所以这一步其实是空转；留着是因为它很便宜，
   // 而下一个写 afterTerrain 的人未必守这条——一处不对称，整张镜像图就废了。
   symmetrize();
+  if (opts.mapGenerationVersion !== 1) {
+    separateValleysFromWater(c, build ? undefined : keepAroundCity);
+    if (!build) symmetrize();
+  }
 
   // ---- 出生点 ----
   const pool = unitPool.length > 0 ? unitPool : ['infantry'];
@@ -2464,6 +2471,7 @@ export function generateMultiLayout(
     players: 3 | 4;
     citySize?: number;
     style?: MapStyle;
+    mapGenerationVersion?: MapOptions['mapGenerationVersion'];
     /**
      * 本局启用的扩展：决定**地貌池**里有没有高原/峡谷/沼泽/群岛/大川。
      *
@@ -3232,6 +3240,7 @@ export function generateMultiLayout(
       for (let dx = -1; dx <= citySize; dx += 1) put(c, a.x + dx, a.y + dy, 'plain');
     }
   }
+  if (opts.mapGenerationVersion !== 1) separateValleysFromWater(c);
 
   // ---- 出生点 ----
   const pool = unitPool.length > 0 ? unitPool : ['infantry'];

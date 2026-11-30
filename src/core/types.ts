@@ -1384,6 +1384,8 @@ export type MapStyle =
 export interface MatchConfig {
   /** 旧回放使用其录制时的设施规则。 */
   facilityRules?: 'legacy' | 'neutral';
+  /** 按种子重建开局时使用的地图生成规则版本。 */
+  mapGenerationVersion?: 1 | 2;
   /** 棋盘边长（正方形） */
   size: number;
   /** 开局城市的时代等级（1-5），用来缩短或拉长一局的节奏 */

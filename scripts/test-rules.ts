@@ -14143,6 +14143,56 @@ test('随机地貌：开了扩展，抽到的多半是扩展自带的那几种',
   }
 });
 
+test('随机地图的谷地八邻没有水域，开阔图仍可长出内陆谷地', () => {
+  const expansions = ['height-terrain', 'naval'];
+  const open = generateLayout(24, 31, ['militia'], { style: 'open', symmetry: 'mirror', expansions });
+  assert.ok(open.rows.join('').includes('v'), '普通地貌仍能生成谷地');
+  const maps = [
+    open,
+    generateLayout(12, 77, ['militia'], { style: 'river-h', expansions }),
+    generateLayout(32, 31, ['militia'], { style: 'canyon', symmetry: 'mirror', expansions }),
+    generateLayout(64, 1234, ['militia'], { style: 'river', expansions }),
+    generateMultiLayout(24, 31, ['militia'], { style: 'canyon', players: 3, expansions }),
+    generateMultiLayout(24, 31, ['militia'], { style: 'river', players: 4, expansions }),
+  ];
+  const water = /[~sD]/;
+  for (const { rows, style } of maps) {
+    for (const [y, row] of rows.entries()) {
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] !== 'v') continue;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            assert.doesNotMatch(rows[y + dy]?.[x + dx] ?? '', water, `${style} 的谷地 (${x}, ${y}) 紧邻水域`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('手绘地图、关卡和上帝模式可保留贴水的谷地', () => {
+  const map = {
+    id: 'user:valley-shore', name: '河岸谷地', w: 8, h: 8,
+    rows: ['........', '..v~....', '........', '........', '........', '........', '........', '........'],
+    citiesA: [{ x: 0, y: 4 }], citiesB: [{ x: 6, y: 4 }],
+  };
+  const config = { ...BASE, size: 8, expansionIds: ['height-terrain'] };
+  const fixed = createMatch({ ...config, fixedMap: map, godMode: true }, 31);
+  const level = createMatch({
+    ...config, level: { id: 'user:valley-shore-level', name: '河岸谷地', version: 1, map },
+  }, 31);
+  for (const state of [fixed, level]) {
+    assert.equal(state.tiles[idx(state, 2, 1)].terrain, 'valley');
+    assert.equal(state.tiles[idx(state, 3, 1)].terrain, 'water');
+  }
+  const painted = paintTerrain(fixed, 3, 0, 'valley');
+  assert.ok(painted.ok, painted.ok ? '' : painted.reason);
+  const loaded = importMatch(exportMatch(painted.state));
+  assert.ok(loaded);
+  assert.equal(loaded.tiles[idx(loaded, 3, 0)].terrain, 'valley');
+  assert.equal(loaded.tiles[idx(loaded, 3, 1)].terrain, 'water');
+});
+
 test('过河的口子是浅滩，不是一段平原', () => {
   // 老版本的连通性修补是"把水填成平原"，于是横河里会出现一段毫无道理的陆桥：
   // 河看着像被人填了一截，船也被那段陆地挡在河外。开了扩展之后要改成浅滩。
