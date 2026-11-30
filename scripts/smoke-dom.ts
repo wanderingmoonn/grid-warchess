@@ -30,6 +30,8 @@ import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { actionFeedback, forecastCombat } from '../src/ui/combat-feedback.ts';
 import { unitRole } from '../src/ui/unit-insignia.ts';
 import { applyUiLayout } from '../src/ui/layout.ts';
+import { copyText, showManualCopy } from '../src/ui/clipboard.ts';
+import { inviteLink } from '../src/net/invite.ts';
 import { drainDamageLedger, startDamageLedger } from '../src/core/rules.ts';
 import { buildMatchReport } from '../src/core/report.ts';
 import {
@@ -4254,6 +4256,66 @@ await checkAsync('自检结论要么"通"，要么说清楚断在哪（不能只
 check('面板写清了房间码就是钥匙', () => {
   const text = doc.querySelector('.modal')?.textContent ?? '';
   assert.ok(text.includes('房间码就是钥匙'), '应该有这句说明');
+});
+
+check('邀请链接：保留 sharecode、换成当前房间、去掉旧席位参数', () => {
+  /*
+   * 2026-11-30：复制按钮的验收条件之一。
+   *
+   * 分享出来的站点靠 `?sharecode=` 才放行，拼一个干净的 origin+path 会让对方 403；
+   * 而带上自己的 `s`/`t` 会让客人坐进房主那一席（2026-11-19 修过）。
+   */
+  const link = inviteLink('ABCD12', 'https://example.test/warchess/?sharecode=share-xyz&s=A&t=token&room=OLD99');
+  const url = new URL(link);
+  assert.equal(url.searchParams.get('sharecode'), 'share-xyz', '分享码必须保留，否则对方会 403');
+  assert.equal(url.searchParams.get('room'), 'ABCD12', '房间码要换成当前房间');
+  assert.equal(url.searchParams.has('s'), false, '不能带自己的席位');
+  assert.equal(url.searchParams.has('t'), false, '不能复制席位令牌');
+});
+
+await checkAsync('复制：等 writeText 真的写入才报成功，文本原样', async () => {
+  const written: string[] = [];
+  const result = await copyText('ABC123', {
+    clipboard: { writeText: async (text: string) => { written.push(text); } },
+    document: window.document,
+  });
+  assert.equal(result, 'ok');
+  assert.deepEqual(written, ['ABC123'], '交给浏览器的必须就是房间码本身');
+});
+
+await checkAsync('复制：writeText 被拒时不假装成功', async () => {
+  const result = await copyText('ABC123', {
+    clipboard: { writeText: async () => { throw new Error('denied'); } },
+    document: window.document,
+  });
+  // jsdom 没有 execCommand，兼容路径也走不通 → 必须落到手动复制
+  assert.equal(result, 'manual');
+});
+
+await checkAsync('复制：HTTP 页面没有 clipboard 时退到 execCommand', async () => {
+  const anyDoc = window.document as unknown as { execCommand?: (cmd: string) => boolean };
+  const before = anyDoc.execCommand;
+  anyDoc.execCommand = () => true;
+  try {
+    assert.equal(
+      await copyText('ABC123', { clipboard: null, document: window.document }),
+      'ok',
+      '标准接口缺失时兼容复制应当接上',
+    );
+  } finally {
+    if (before) anyDoc.execCommand = before;
+    else delete anyDoc.execCommand;
+  }
+});
+
+check('手动复制入口：只读框里是完整内容，打开就全选', () => {
+  showManualCopy('ABC123', '房间码', window.document);
+  const mask = doc.querySelector<HTMLElement>('.manual-copy-mask');
+  assert.ok(mask, '两条路都被拒时要给出手动复制框');
+  const field = mask!.querySelector<HTMLInputElement>('.manual-copy-field')!;
+  assert.equal(field.value, 'ABC123', '框里必须是完整内容，不能是缩略');
+  assert.equal(field.readOnly, true, '只读，避免手滑改掉');
+  mask!.remove();
 });
 
 check('关掉联机面板回到对局', () => {

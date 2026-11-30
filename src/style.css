@@ -13550,6 +13550,20 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   animation: none;
 }
 
+/* 浏览器不让写剪贴板时的手动复制框：必须可选中、整行显示。 */
+.manual-copy-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  user-select: text;
+}
+
 .setup-preset,
 .recruit-grid > .recruit-wrap {
   transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;

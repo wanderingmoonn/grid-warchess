@@ -2,6 +2,8 @@ import { DEFAULT_PLAYER_NAMES } from '../core/setup.ts';
 import { seatsOf } from '../core/types.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
 import { uiIcon } from './icons.ts';
+import { copyText, showManualCopy } from './clipboard.ts';
+import { inviteLink } from '../net/invite.ts';
 import {
   connectRoom,
   createRoom,
@@ -344,16 +346,30 @@ export function openOnlinePanel(host: OnlineHost): void {
     if (act === 'copy-code' || act === 'copy-link') {
       const room = host.room();
       if (!room) return;
-      // 邀请链接必须在当前地址上加参数，不能拼一个干净的 origin+path：
-      // 分享出来的站点是靠 ?sharecode=… 才放行的，把它丢了对方会直接 403。
-      const url = new URL(location.href);
-      url.searchParams.set('room', room.code);
-      url.searchParams.delete('s');
-      url.searchParams.delete('t');
-      const text = act === 'copy-code' ? room.code : url.toString();
-      void navigator.clipboard?.writeText(text);
+      const text = act === 'copy-code' ? room.code : inviteLink(room.code, location.href);
       const btn = target.closest<HTMLElement>('[data-act]');
-      if (btn) btn.textContent = '已复制';
+      /*
+       * 写成功才改文案。
+       *
+       * 第一版是 `void navigator.clipboard?.writeText(text)` 紧跟一句
+       * 「已复制」：writeText 是异地的 Promise，HTTP 页面上接口干脆不存在，
+       * 两步都没被察觉——按钮写着已复制，粘出来是空的（2026-11-30 复现）。
+       */
+      void copyText(text).then((result) => {
+        if (result === 'ok') {
+          if (btn?.isConnected) {
+            const label = btn.textContent;
+            btn.textContent = '已复制';
+            window.setTimeout(() => {
+              if (btn.isConnected) btn.textContent = label;
+            }, 1600);
+          }
+          return;
+        }
+        // 两条路都被拒：给一个能选中复制的地方，别让按钮假装成功
+        if (btn?.isConnected) btn.textContent = '请手动复制';
+        showManualCopy(text, act === 'copy-code' ? '房间码' : '邀请链接');
+      });
     }
   });
   mask.addEventListener('input', (e) => {

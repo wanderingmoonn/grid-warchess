@@ -221,6 +221,7 @@ import {
   type RoomSeat,
   type RoomSnapshot,
 } from './net/room.ts';
+import { inviteLink as inviteLinkOf } from './net/invite.ts';
 import {
   backupMatch,
   clearMatch,
@@ -264,6 +265,7 @@ import { uiIcon } from './ui/icons.ts';
 import { initUnitArt, loadUnitArtIndex, setUiArt, uiArtOn } from './ui/unit-art.ts';
 import { initTerrainArt, setUiTerrain, uiTerrainOn } from './ui/terrain-art.ts';
 import { settingsHtml } from './ui/settings.ts';
+import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
 
 /*
@@ -326,20 +328,7 @@ let pendingDevice: { unitId: string; deviceId: string } | null = null;
  * 必须在**当前地址**上加，不能拼一个干净的 origin+path：分享出来的站点靠
  * `?sharecode=…` 才放行，把它丢了对方点开就是 403。
  */
-function inviteLink(code: string): string {
-  const url = new URL(location.href);
-  url.searchParams.set('room', code);
-  /*
-   * 邀请链接只带房间码，绝不在 URL 里复制自己的席位令牌。
-   *
-   * 2026-11-19 之前这里附带 s/t，房主把选卡邀请发给客人后，客人会拿着同一
-   * 个令牌坐进同一席：两端都执 A，B 仍为空。旧链接的回座参数仍由入房逻辑
-   * 不再用于认证，公开邀请只携带房间码。
-   */
-  url.searchParams.delete('s');
-  url.searchParams.delete('t');
-  return url.toString();
-}
+const inviteLink = (code: string): string => inviteLinkOf(code, location.href);
 
 /** 取元素，取不到直接抛——界面结构缺失属于硬错误，不该静默继续 */
 function pick<T extends Element>(parent: ParentNode, sel: string): T {
@@ -3825,9 +3814,23 @@ function onDraftCommand(cmd: string): void {
 
   if (cmd === 'copy-link') {
     if (!room) return;
-    const link = inviteLink(room.code);
-    void navigator.clipboard?.writeText(link);
-    toast(`邀请链接已复制（房间 ${room.code}）`);
+    const code = room.code;
+    const link = inviteLink(code);
+    /*
+     * 等浏览器确认写入再说「已复制」。
+     *
+     * 之前是 `void navigator.clipboard?.writeText(link)` 紧跟一句 toast：
+     * HTTP 页面上 clipboard 是 undefined，写入被跳过，提示却照样弹「已复制」——
+     * 玩家拿去粘贴，什么都没有（2026-11-30 用 Edge 复现）。
+     */
+    void copyText(link).then((result) => {
+      if (result === 'ok') {
+        toast(`邀请链接已复制（房间 ${code}）`);
+      } else {
+        toast('这个环境不让写剪贴板，请手动复制');
+        showManualCopy(link, '邀请链接');
+      }
+    });
     return;
   }
 
