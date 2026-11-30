@@ -8,12 +8,12 @@
  *     3M 的小机器上，`better-sqlite3` 这种要 gcc 的东西最容易装崩。
  *
  * 布局（一个表一个目录）：
- *   data/rooms/<code>.json       整局快照，整块覆盖
+ *   data/rooms/<code>.json       第一行房间头，其余是局面
  *   data/presence/<code>-<cid>.json  一行一个客户端，过了 TTL 就当没这个人
- *   data/chat/<code>.jsonl       追加日志，读的时候按 id 过滤
+ *   data/chat/<code>.jsonl       追加日志，按 id 游标分页
  *   data/snapshots|maps|levels|reports/<id>.json
  *
- * 所有写操作都是「写临时文件 → rename」，rename 在同一文件系统上是原子的，
+ * 行记录用「写临时文件 → rename」，rename 在同一文件系统上是原子的，
  * 断电最坏丢掉这一次写，不会留下半个 JSON。
  */
 
@@ -63,10 +63,19 @@ export function allKeys(table) {
   return fs.readdirSync(dirOf(table)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
 }
 
-export function readRow(table, key) {
-  const file = path.join(dirOf(table), `${safeName(key)}.json`);
+function rowFile(table, key) {
+  return path.join(dirOf(table), safeName(key) + '.json');
+}
+
+const HEAD_PREFIX = '{"_head":';
+const HEAD_READ_BYTES = 2048;
+const legacyHeads = new Map();
+
+function parseRow(file, table) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    const row = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (table === 'warchess_rooms' && row) delete row._head;
+    return row;
   } catch (err) {
     if (err.code === 'ENOENT') return null;
     // 文件坏了就当没有，别让一条脏数据拖垮整个查询
@@ -74,10 +83,62 @@ export function readRow(table, key) {
   }
 }
 
-export function writeRow(table, row) {
+export function readRow(table, key) {
+  return parseRow(rowFile(table, key), table);
+}
+
+/** 文件头和局面一起 rename。需要局面时从同一个描述符读取，避免读到另一版本。 */
+export function withRowHead(table, key, visit) {
+  const file = rowFile(table, key);
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    legacyHeads.delete(file);
+    return visit(null, () => null, () => {});
+  }
+  try {
+    const buffer = Buffer.allocUnsafe(HEAD_READ_BYTES);
+    const bytes = fs.readSync(fd, buffer, 0, buffer.length, 0);
+    const count = buffer.subarray(0, bytes).indexOf(10);
+    let head = null;
+    if (count >= 0) {
+      const line = buffer.toString('utf8', 0, count);
+      if (line.startsWith(HEAD_PREFIX) && line.endsWith(',')) {
+        try {
+          head = JSON.parse(line.slice(HEAD_PREFIX.length, -1));
+        } catch {
+          // 旧文件或头部损坏时仍走整行解析。
+        }
+      }
+    }
+    let row;
+    const read = () => row ??= parseRow(fd, table);
+    if (head) return visit(head, read, () => {});
+
+    // 兼容旧房间。缓存与文件身份绑定，旧局面的下一次写入仍是原子替换。
+    const { ino, size, mtimeNs } = fs.fstatSync(fd, { bigint: true });
+    const cached = legacyHeads.get(file);
+    if (cached?.ino === ino && cached.size === size && cached.mtimeNs === mtimeNs) {
+      return visit(cached.head, read, () => {});
+    }
+    return visit(null, read, (head) => {
+      legacyHeads.delete(file);
+      legacyHeads.set(file, { ino, size, mtimeNs, head });
+      if (legacyHeads.size > 64) legacyHeads.delete(legacyHeads.keys().next().value);
+    });
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function writeRow(table, row, head) {
   const key = keyOf(row);
   if (!key) throw new Error('这一行没有主键（code 或 id）');
-  atomicWrite(path.join(dirOf(table), `${safeName(key)}.json`), JSON.stringify(row));
+  const text = JSON.stringify(row);
+  const file = rowFile(table, key);
+  atomicWrite(file, head ? HEAD_PREFIX + JSON.stringify(head) + ',\n' + text.slice(1) : text);
+  legacyHeads.delete(file);
   return row;
 }
 
@@ -104,28 +165,96 @@ function chatFile(code) {
   return path.join(dirOf('warchess_chat'), `${safeName(code)}.jsonl`);
 }
 
-export function readChat(code) {
-  try {
-    return fs
-      .readFileSync(chatFile(code), 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => {
-        try {
-          return JSON.parse(line);
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean);
-  } catch {
-    return [];
+const CHAT_CHUNK = 8192;
+const CHAT_INDEX_STRIDE = 64;
+const chatIndexes = new Map();
+
+function* chatLines(fd, start, end) {
+  const chunk = Buffer.allocUnsafe(CHAT_CHUNK);
+  let tail = Buffer.alloc(0);
+  for (let pos = start; pos < end;) {
+    const size = fs.readSync(fd, chunk, 0, Math.min(chunk.length, end - pos), pos);
+    if (size === 0) break;
+    const data = Buffer.concat([tail, chunk.subarray(0, size)]);
+    const offset = pos - tail.length;
+    let lineStart = 0;
+    for (let i = data.indexOf(10); i >= 0; i = data.indexOf(10, lineStart)) {
+      let row = null;
+      try {
+        row = JSON.parse(data.toString('utf8', lineStart, i));
+      } catch {
+        // 跳过损坏的一行。
+      }
+      yield { row, start: offset + lineStart, end: offset + i + 1 };
+      lineStart = i + 1;
+    }
+    tail = data.subarray(lineStart);
+    pos += size;
   }
 }
 
+function withChatIndex(code, visit) {
+  let fd;
+  try {
+    fd = fs.openSync(chatFile(code), 'r');
+  } catch {
+    chatIndexes.delete(code);
+    return visit(null, null, 0);
+  }
+  try {
+    const { ino, size, mtimeMs } = fs.fstatSync(fd);
+    let index = chatIndexes.get(code);
+    chatIndexes.delete(code);
+    if (!index || index.ino !== ino || size < index.size || (size === index.size && mtimeMs !== index.mtimeMs)) {
+      index = { ino, size: 0, mtimeMs: 0, offset: 0, count: 0, lastId: 0, pages: [] };
+    }
+    if (size !== index.size) {
+      for (const line of chatLines(fd, index.offset, size)) {
+        index.offset = line.end;
+        const id = line.row?.id;
+        if (!Number.isSafeInteger(id)) continue;
+        if (index.count % CHAT_INDEX_STRIDE === 0) index.pages.push({ id, start: line.start });
+        index.lastId = id;
+        index.count += 1;
+      }
+    }
+    index.size = size;
+    index.mtimeMs = mtimeMs;
+    chatIndexes.set(code, index);
+    if (chatIndexes.size > 64) chatIndexes.delete(chatIndexes.keys().next().value);
+    return visit(fd, index, size);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function readChatAfter(code, afterId, limit) {
+  return withChatIndex(code, (fd, index) => {
+    if (!index || afterId >= index.lastId) return [];
+    const { pages, offset } = index;
+    let left = 0;
+    let right = pages.length;
+    while (left < right) {
+      const mid = (left + right) >>> 1;
+      if (pages[mid].id <= afterId) left = mid + 1;
+      else right = mid;
+    }
+    const messages = [];
+    for (const { row } of chatLines(fd, pages[left - 1]?.start ?? 0, offset)) {
+      if (row?.id > afterId) messages.push(row);
+      if (messages.length >= limit) break;
+    }
+    return messages;
+  });
+}
+
 export function appendChat(code, msg) {
-  fs.appendFileSync(chatFile(code), `${JSON.stringify(msg)}\n`);
-  return msg;
+  return withChatIndex(code, (_fd, index, size) => {
+    const row = { ...msg, id: (index?.lastId ?? 0) + 1 };
+    const prefix = index && index.offset < size ? '\n' : '';
+    fs.appendFileSync(chatFile(code), prefix + JSON.stringify(row) + '\n');
+    return row;
+  });
 }
 
 /* ---------------- 通用查询 ---------------- */
@@ -178,12 +307,13 @@ export function sweepRooms(ttlMs) {
   const now = Date.now();
   let removed = 0;
   for (const key of allKeys('warchess_rooms')) {
-    const row = readRow('warchess_rooms', key);
-    const seen = row ? Date.parse(row.updated_at || 0) : 0;
+    const seen = withRowHead('warchess_rooms', key, (head, read) =>
+      Date.parse(head?.info?.updatedAt || read()?.updated_at || 0));
     if (!row || !seen || now - seen > ttlMs) {
       deleteRow('warchess_rooms', key);
       try {
         fs.unlinkSync(chatFile(key));
+        chatIndexes.delete(key);
       } catch {
         /* 没有聊天文件很正常 */
       }

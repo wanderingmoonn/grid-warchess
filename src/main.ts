@@ -146,7 +146,7 @@ import {
   setAngledBoardCamera,
   setAngledBoardHover,
 } from './ui/board.ts';
-import { DEFAULT_ANGLED_CAMERA, angledBoardSize, clampAngledCamera, type AngledCamera } from './ui/angled-board.ts';
+import { DEFAULT_ANGLED_CAMERA, angledBoardSize, clampAngledCamera, type AngledCamera } from './ui/angled-camera.ts';
 import { toast } from './ui/toast.ts';
 import { actionFeedback, combatCuesHtml, combatForecastHtml, combatResultCues, forecastCombat } from './ui/combat-feedback.ts';
 import type { CombatAction, CombatCue, CombatForecast } from './ui/combat-feedback.ts';
@@ -218,6 +218,7 @@ import {
   type RoomSnapshot,
 } from './net/room.ts';
 import {
+  backupMatch,
   clearMatch,
   clearMatchCamera,
   exportMatch,
@@ -2076,7 +2077,7 @@ function renderPaintedCells(cells: number[]): void {
     render();
     return;
   }
-  const view = replay ? playerView(state, 'A', true) : viewNow();
+  const view = viewNow();
   updateDrawer(view);
   const ids = new Set<number>();
   for (const i of cells) {
@@ -2088,7 +2089,7 @@ function renderPaintedCells(cells: number[]): void {
     if (y > 0) ids.add(i - state.w);
     if (y < state.h - 1) ids.add(i + state.w);
   }
-  renderActiveBoard(boardEl, viewOnBoard(view, activeBoardId), boardUiFor(lastBoardUi, activeBoardId),
+  renderActiveBoard(boardEl, activeBoardView(view), boardUiFor(lastBoardUi, activeBoardId),
     canUseAngledBoard() && preferAngledBoard, angledCam, ids);
 }
 
@@ -2206,7 +2207,7 @@ function render(): void {
    * "整局到底发生了什么"，所以这里直接给全局视野。不这么做还会撞上第二个问题：
    * 迷雾是按 `me()` 算的，而复盘里的双方都不是"我"，怎么算都是在替一方偷看。
    */
-  const view = replay ? playerView(state, 'A', true) : viewNow();
+  const view = viewNow();
   // 地图列表的待命数/敌人红点跟着视图走；签名没变就不重建 DOM
   updateDrawer(view);
   syncBoardList(view);
@@ -2302,10 +2303,10 @@ function render(): void {
    * 没有别的图的东西时它原样返回，一个对象都不建。
    * 选中/可达/染色这类"图内坐标"在 boardUiFor 里按图过滤。
    */
-  const scopedView = viewOnBoard(view, activeBoardId);
+  const scopedView = activeBoardView(view);
   const scopedUi = boardUiFor(boardUi, activeBoardId);
   const wasAngled = boardEl.classList.contains('has-angled-view');
-  renderActiveBoard(boardEl, scopedView, scopedUi, canUseAngledBoard() && preferAngledBoard, angledCam);
+  renderActiveBoard(boardEl, scopedView, scopedUi, canUseAngledBoard() && preferAngledBoard, angledCam, undefined, render);
   const angled = boardEl.classList.contains('has-angled-view');
   syncAngleControls();
   if (wasAngled !== angled) boardDirty = true;
@@ -3199,6 +3200,7 @@ function addMoonBoard(): void {
   const board = createMoonBoard(state.w, state.seed);
   state.boards ??= {};
   state.boards.moon = board;
+  cachedView = null;
   // 迷雾记忆按图刷新一次，切过去不会满屏"未探明"
   refreshMemory(state);
   switchBoard('moon');
@@ -3527,8 +3529,36 @@ function computePlaceable(): number[] {
  * 点击判定也要走它：直接读 state 会点到视野外的敌方单位（本地还看不见，
  * 但控制台里能查到），既不安全也不符合"只渲染 playerView"的约定。
  */
-function viewNow(): ReturnType<typeof playerView> {
-  return playerView(state, me(), spectating() || state.showAll === true, false, roomVisibility);
+let cachedView: {
+  source: GameState;
+  viewer: PlayerId;
+  reveal: boolean;
+  fog: boolean;
+  visibility: typeof roomVisibility;
+  view: PlayerView;
+  boards: Map<BoardId, PlayerView>;
+} | null = null;
+
+function viewNow(): PlayerView {
+  const viewer = replay ? 'A' : me();
+  const reveal = Boolean(replay) || spectating() || state.showAll === true;
+  const visibility = replay ? undefined : roomVisibility;
+  if (cachedView?.source === state && cachedView.viewer === viewer && cachedView.reveal === reveal &&
+      cachedView.fog === state.fog && cachedView.visibility === visibility) return cachedView.view;
+  const view = playerView(state, viewer, reveal, false, visibility);
+  cachedView = { source: state, viewer, reveal, fog: state.fog, visibility, view, boards: new Map() };
+  return view;
+}
+
+function activeBoardView(view: PlayerView): PlayerView {
+  if (cachedView?.view !== view) return viewOnBoard(view, activeBoardId);
+  const boards = cachedView.boards;
+  let scoped = boards.get(activeBoardId);
+  if (!scoped) {
+    scoped = viewOnBoard(view, activeBoardId);
+    boards.set(activeBoardId, scoped);
+  }
+  return scoped;
 }
 
 function selectUnit(u: Unit): void {
@@ -5376,6 +5406,7 @@ function handleStarAction(act: string, el: HTMLElement): void {
         return;
       }
       // 面板标题也读这个名字，重画一次就全同步了
+      cachedView = null;
       render();
       return;
     }
@@ -6891,6 +6922,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
        */
       if (saved) saveMatch(state);
       refreshMemory(state);
+      cachedView = null;
       clearSelection();
       renderWithCamera(saved ? loadMatchCamera(saved) : null);
       kickAiIfNeeded();
@@ -7899,6 +7931,7 @@ if (new URLSearchParams(location.search).has('roguedebug')) {
     clearFoes: (): number => {
       const before = state.units.length;
       state.units = state.units.filter((u) => u.owner === 'A');
+      cachedView = null;
       render();
       return before - state.units.length;
     },
@@ -11243,8 +11276,7 @@ function repairLoadedState(): number {
 function recoverFromBadSave(err: unknown): void {
   console.error('[时代与回旋镖] 存档读不动了，改开新局', err);
   try {
-    const raw = localStorage.getItem('warchess:match:v1');
-    if (raw) localStorage.setItem('warchess:match:v1.broken', raw);
+    backupMatch();
   } catch {
     // 隐私模式写不了，忽略
   }

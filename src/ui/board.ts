@@ -41,7 +41,8 @@ import type { ResourceCost } from '../core/resources.ts';
 import { heatStep } from '../core/heat.ts';
 import { unitArtUrl } from './unit-art.ts';
 import { hillRelief } from './hill-relief.ts';
-import { createAngledBoard, type AngledCamera } from './angled-board.ts';
+import type { AngledCamera } from './angled-camera.ts';
+import type { createAngledBoard } from './angled-board.ts';
 import { uiTerrainOn } from './terrain-art.ts';
 import { unitInsignia, unitRole } from './unit-insignia.ts';
 
@@ -1464,6 +1465,8 @@ function ghostItem(
 }
 
 const angledBoards = new WeakMap<HTMLElement, ReturnType<typeof createAngledBoard>>();
+let angledFactory: typeof createAngledBoard | undefined;
+let angledLoad: Promise<void> | undefined;
 
 /** 只绘制当前视角。切到另一种视角时释放上一种视角的大图层。 */
 export function renderActiveBoard(
@@ -1473,15 +1476,23 @@ export function renderActiveBoard(
   angled: boolean,
   camera?: AngledCamera,
   only?: ReadonlySet<number>,
+  onAngledReady?: () => void,
 ): void {
   const wasAngled = board.classList.contains('has-angled-view');
   let canvas = board.querySelector<HTMLCanvasElement>('.angled-board');
   let renderer = angledBoards.get(board);
-  if (angled && !canvas) {
+  if (angled && !canvas && !angledFactory &&
+      typeof board.ownerDocument.defaultView?.CanvasRenderingContext2D === 'function') {
+    angledLoad ??= import('./angled-board.ts').then((mod) => {
+      angledFactory = mod.createAngledBoard;
+      if (board.isConnected) onAngledReady?.();
+    }).catch((error) => console.warn('[棋盘] 斜俯视加载失败', error));
+  }
+  if (angled && !canvas && angledFactory) {
     canvas = board.ownerDocument.createElement('canvas');
     canvas.className = 'angled-board';
     canvas.setAttribute('aria-label', '斜俯视棋盘');
-    renderer = createAngledBoard(canvas, board.ownerDocument.baseURI);
+    renderer = angledFactory(canvas, board.ownerDocument.baseURI);
     if (renderer) {
       angledBoards.set(board, renderer);
       board.appendChild(canvas);

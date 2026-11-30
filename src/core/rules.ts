@@ -139,7 +139,10 @@ import type {
   ProduceSource,
 } from './types.ts';
 import { seatsOf } from './types.ts';
-import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, bridgeBedAt, EARTH, hasBoard, idxOn, navalTerrainAt } from './board.ts';
+import {
+  boardIdOf, boardIds, boardOf, boardState, boardStateOf, bridgeBedAt, EARTH, hasBoard, idxOn,
+  navalTerrainAt, setBoardTile, shareBoardTiles,
+} from './board.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFor, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -318,7 +321,7 @@ export function patchTerrain(
      */
     if (t.terrain === 'city' || t.terrain === 'bridge') continue;
     patch.push({ x, y, from: t.terrain, until });
-    t.terrain = terrain;
+    setBoardTile(s, y * s.w + x, { ...t, terrain });
     changed += 1;
   }
   return changed;
@@ -334,7 +337,7 @@ function expireTemps(s: GameState): void {
         continue;
       }
       const t = s.tiles[p.y * s.w + p.x];
-      if (t) t.terrain = p.from;
+      if (t) setBoardTile(s, p.y * s.w + p.x, { ...t, terrain: p.from });
     }
     s.terrainPatches = keep;
   }
@@ -1379,6 +1382,17 @@ export function supplyEraAt(
 
 export function cloneState(s: GameState): GameState {
   return structuredClone(s);
+}
+
+/** 单步结算复制可写字段。兵种定义归这一局共享，地形在实际改格子时复制。 */
+function cloneActionState(s: GameState): GameState {
+  const { tiles, unitTypes, boards, ...mutable } = s;
+  const next: GameState = { ...structuredClone(mutable), tiles: shareBoardTiles(tiles), unitTypes };
+  if (boards) {
+    next.boards = Object.fromEntries(Object.entries(boards).map(([id, { tiles, ...grid }]) =>
+      [id, { ...structuredClone(grid), tiles: shareBoardTiles(tiles) }]));
+  }
+  return next;
 }
 
 // ── 奇想兵种包：魔法、属性、状态 ─────────────────────────────────────────
@@ -4643,7 +4657,7 @@ function deckBridge(s: GameState, bridge: Unit): void {
   (board.bridgeDeck ??= {})[i] = tile.terrain;
   // 兼容旧档：洪水已经冲走的地图桥可能还留着免塌标记。
   if (board.mapBridges?.includes(i)) board.mapBridges = board.mapBridges.filter((cell) => cell !== i);
-  tile.terrain = 'bridge';
+  setBoardTile(board, i, { ...tile, terrain: 'bridge' });
 }
 
 /**
@@ -5225,10 +5239,10 @@ function addCityFor(s: GameState, owner: PlayerId, left: number, top: number): v
   });
   for (let dy = 0; dy < size; dy += 1) {
     for (let dx = 0; dx < size; dx += 1) {
-      const tile = s.tiles[(top + dy) * s.w + (left + dx)];
+      const i = (top + dy) * s.w + (left + dx);
+      const tile = s.tiles[i];
       if (!tile) continue;
-      tile.terrain = 'city';
-      tile.cityId = id;
+      setBoardTile(s, i, { ...tile, terrain: 'city', cityId: id });
     }
   }
 }
@@ -5413,7 +5427,7 @@ function applyTerrainEvent(s: GameState, act: Extract<import('./level.ts').Level
         if (act.only && !act.only.includes(tile.terrain as never)) continue;
         if (tile.terrain === act.to) continue;
       }
-      tile.terrain = act.to;
+      setBoardTile(s, i, { ...tile, terrain: act.to });
       cells.add(i);
       changed.add(i);
     }
@@ -5482,7 +5496,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
     action.type === 'DRAFT_PICK' ||
     action.type === 'DRAFT_TIMEOUT'
   ) {
-    const staged = cloneState(s);
+    const staged = cloneActionState(s);
     return applyDraftAction(staged, action, by);
   }
   if (draftInProgress(s)) {
@@ -5490,7 +5504,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   }
   if (by !== s.current) return { ok: false, reason: '还没轮到你行动' };
 
-  const next = cloneState(s);
+  const next = cloneActionState(s);
   // 招魂要读"本回合谁没了"，所以每一个动作前后各数一次人头（见 recordDeaths）
   const rosterBefore = rosterOf(next);
 
@@ -5657,7 +5671,7 @@ function syncBridges(s: GameState): void {
     for (let i = 0; i < board.tiles.length; i++) {
       const tile = board.tiles[i];
       if (tile?.terrain !== 'bridge' || built?.has(i) || statics.has(i)) continue;
-      tile.terrain = bridgeBedAt(board, i);
+      setBoardTile(board, i, { ...tile, terrain: bridgeBedAt(board, i) });
       if (board.bridgeDeck) delete board.bridgeDeck[i];
       collapsed.add(i);
     }

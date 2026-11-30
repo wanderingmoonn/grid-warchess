@@ -16,7 +16,6 @@
 
 import { unitInsignia, type UnitRole } from './unit-insignia.ts';
 import { titleMatchPreview, type TitleMatchPreview } from './title-match-preview.ts';
-import { createAngledBoard } from './angled-board.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
 import { EARTH } from '../core/board.ts';
 import { playerView, viewOnBoard } from '../core/fog.ts';
@@ -204,33 +203,40 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
 
   // 真机浏览器下统一使用 3D 斜俯视实时沙盘（有存档则实景呈现当前战局，无存档则展示跨时代微缩沙盘；jsdom 自动回退静态沙盘）
   let dioramaCanvas: HTMLCanvasElement | null = null;
-  if (typeof win.CanvasRenderingContext2D === 'function') {
-    const table = layer.querySelector<HTMLElement>('.title-sandtable');
-    if (table) {
-      const wrap = doc.createElement('span');
-      wrap.className = 'title-iso-wrap';
-      const canvas = doc.createElement('canvas');
-      canvas.className = 'title-iso-canvas';
-      const badge = doc.createElement('span');
-      badge.className = 'title-iso-badge';
-      const saveView = opts.preview ? viewOnBoard(opts.preview.view, EARTH) : null;
-      const canShowSaveIso = !!saveView && saveView.state.w <= 24 && saveView.state.h <= 24;
-      badge.textContent = canShowSaveIso ? '3D 实景战局' : '3D 斜俯视';
-      wrap.append(canvas, badge);
-      const angled = createAngledBoard(canvas, doc.baseURI || win.location.href);
-      if (angled) {
-        if (canShowSaveIso && saveView) {
-          angled.draw(saveView);
-          table.replaceWith(wrap);
-          dioramaCanvas = canvas;
-        } else if (!preview) {
-          const diorama = buildTitleDioramaState();
-          angled.draw(playerView(diorama, 'A'));
-          table.replaceWith(wrap);
-          dioramaCanvas = canvas;
+  const table = layer.querySelector<HTMLElement>('.title-sandtable');
+  const prior = opts.preview;
+  if (table && typeof win.CanvasRenderingContext2D === 'function' &&
+      (!prior || (prior.view.state.w <= 24 && prior.view.state.h <= 24))) {
+    // 先显示可操作的首页，再加载立体预览。
+    win.requestAnimationFrame(() => win.setTimeout(() => {
+      if (!table.isConnected) return;
+      void import('./angled-board.ts').then(({ createAngledBoard }) => {
+        if (!table.isConnected) return;
+        const wrap = doc.createElement('span');
+        wrap.className = 'title-iso-wrap';
+        const canvas = doc.createElement('canvas');
+        canvas.className = 'title-iso-canvas';
+        const badge = doc.createElement('span');
+        badge.className = 'title-iso-badge';
+        const saveView = prior ? viewOnBoard(prior.view, EARTH) : null;
+        const canShowSaveIso = !!saveView && saveView.state.w <= 24 && saveView.state.h <= 24;
+        badge.textContent = canShowSaveIso ? '3D 实景战局' : '3D 斜俯视';
+        wrap.append(canvas, badge);
+        const angled = createAngledBoard(canvas, doc.baseURI || win.location.href);
+        if (angled) {
+          if (canShowSaveIso && saveView) {
+            angled.draw(saveView);
+            table.replaceWith(wrap);
+            dioramaCanvas = canvas;
+          } else if (!preview) {
+            const diorama = buildTitleDioramaState();
+            angled.draw(playerView(diorama, 'A'));
+            table.replaceWith(wrap);
+            dioramaCanvas = canvas;
+          }
         }
-      }
-    }
+      }).catch((error) => console.warn('[首页] 立体预览加载失败', error));
+    }, 0));
   }
 
   const close = (): void => {

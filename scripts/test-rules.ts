@@ -18,6 +18,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
 import { engineForAi } from '../src/core/ai-meta.ts';
+import { readMatchRecord } from '../src/storage/match-record.ts';
+import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
 import {
   clearMatch, flushMatchSave, loadMatch, pruneUnknownUnits, queueMatchSave, saveMatch, setSaveScope, suspendSaves,
@@ -21532,14 +21534,25 @@ test('自动存档合并连续动作，按房间和复盘边界保存最新局�
   try {
     const initial = createMatch(DEFAULT_CONFIG, 308);
     const at = (turn) => ({ ...initial, turn });
-    const savedTurn = (key) => JSON.parse(entries.get(key)).turn;
+    const savedTurn = (key) => readMatchRecord(storage, key)?.turn;
     saveMatch(initial);
     writes.length = 0;
     for (let turn = 2; turn <= 13; turn++) queueMatchSave(at(turn));
     assert.equal(writes.length, 0);
     assert.equal(savedTurn(main), 1);
     assert.equal(loadMatch()?.turn, 13, '读档先落盘最近一次动作');
-    assert.equal(writes.filter((key) => key === main).length, 1);
+    assert.deepEqual(writes.filter((key) => key.startsWith(main)), [main + ':delta']);
+
+    const edited = applyAction(at(13), { type: 'END_TURN' });
+    assert.equal(edited.ok, true);
+    const cell = edited.state.tiles.findIndex((tile) => !tile.cityId);
+    const changed = { ...edited.state, tiles: edited.state.tiles.slice() };
+    changed.tiles[cell] = { terrain: 'hill', cityId: null, custom: { qi: 12 } };
+    saveMatch(changed);
+    assert.deepEqual(readMatchRecord(storage, main).tiles[cell], changed.tiles[cell]);
+    assert.equal(JSON.parse(entries.get(main)).turn, 1, '保留原检查点');
+    entries.set(main + ':delta', JSON.stringify({ saveId: 'expired', state: { turn: 99 } }));
+    assert.equal(savedTurn(main), 1, '切局时遗留的增量无法覆盖新检查点');
 
     queueMatchSave(at(14));
     setSaveScope('AB12CD');
@@ -21569,6 +21582,39 @@ test('自动存档合并连续动作，按房间和复盘边界保存最新局�
     if (original) Object.defineProperty(globalThis, 'localStorage', original);
     else delete globalThis.localStorage;
   }
+});
+
+test('行动结算共享静态地形和兵种表，写格子时保护原局面', () => {
+  const initial = createMatch({ ...DEFAULT_CONFIG, size: 16, expansionIds: [] }, 711);
+  const first = applyAction(initial, { type: 'END_TURN' });
+  assert.equal(first.ok, true);
+  assert.equal(first.state.unitTypes, initial.unitTypes);
+  assert.equal(first.state.tiles, initial.tiles);
+  assert.notEqual(first.state.players, initial.players);
+  const i = first.state.tiles.findIndex((t) => t.terrain === 'forest');
+  assert.ok(i >= 0);
+  first.state.terrainPatches = [{ x: i % initial.w, y: Math.floor(i / initial.w), from: 'plain', until: 0 }];
+  const next = applyAction(first.state, { type: 'END_TURN' });
+  assert.equal(next.ok, true);
+  assert.notEqual(next.state.tiles, initial.tiles);
+  assert.equal(next.state.tiles[i].terrain, 'plain');
+  assert.equal(first.state.tiles[i].terrain, 'forest');
+  assert.equal(next.state.tiles[(i + 1) % initial.tiles.length], initial.tiles[(i + 1) % initial.tiles.length]);
+});
+
+test('v4 调试快照保持局面只读，并且不接管实际决策缓存', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 8, expansionIds: [] }, 308);
+  const untouched = structuredClone(state);
+  resetV4();
+  const expected = aiNextActionV4(untouched);
+  resetV4();
+  const saved = structuredClone(state);
+  const snapshot = v4Snapshot(state, state.current);
+  assert.deepEqual(state, saved);
+  snapshot.keepClearList.push(-1);
+  assert.deepEqual(aiNextActionV4(state), expected);
+  assert.ok(state.aiFocus?.[state.current]?.v4);
+  resetV4();
 });
 
 test('局外档案：通关存一半、放弃存三成、全灭一分不留', () => {

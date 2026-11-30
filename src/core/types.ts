@@ -2533,6 +2533,7 @@ export interface GameState {
   config: MatchConfig;
   /**
    * 本局实际使用的兵种表（内置 + 自定义）。
+   * 规则结算共享这份定义，变更兵种表时替换整张表。
    * 放在 state 里而不是查全局表，是为了让存档自包含：
    * 你把对局发给同学，对方不需要有同样的代码也能接着玩。
    */
@@ -2564,6 +2565,7 @@ export interface GameState {
   current: PlayerId;
   w: number;
   h: number;
+  /** 对局结算通过 setBoardTile 替换格子，保留前一手与存档的地形。 */
   tiles: Tile[];
   /**
    * 地球**以外**的棋盘（月球、空间站、小行星……），按 id 索引。

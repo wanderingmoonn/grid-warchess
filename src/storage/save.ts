@@ -13,8 +13,8 @@ import { normalizePlayerNames } from '../core/setup.ts';
 import { pruneLegacyDraftPool } from '../core/draft.ts';
 import { levelById } from '../core/level.ts';
 import type { BoardId, GameState, PlayerId } from '../core/types.ts';
+import { clearMatchRecord, forgetMatchCheckpoint, MATCH_KEY, readMatchRecord, writeMatchRecord } from './match-record.ts';
 
-const KEY_MATCH = 'warchess:match:v1';
 const KEY_META = 'warchess:meta:v1';
 const AUTOSAVE_MS = 400;
 
@@ -26,9 +26,12 @@ const AUTOSAVE_MS = 400;
  *   1. 房间里的草稿不会把你本机那局冲掉，退出房间还能接着打；
  *   2. 同一个浏览器同时挂两局也不会互相覆盖。
  */
-let scopedKey = KEY_MATCH;
+let scopedKey = MATCH_KEY;
 let pending: { key: string; state: GameState } | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => forgetMatchCheckpoint(event.key));
+}
 
 /**
  * 存档暂停开关。
@@ -49,7 +52,7 @@ export function suspendSaves(on: boolean): void {
 
 /** 切到某个房间的草稿槽；传 null 回到本机对局 */
 export function setSaveScope(roomCode: string | null): void {
-  const key = roomCode ? `${KEY_MATCH}:room:${roomCode}` : KEY_MATCH;
+  const key = roomCode ? `${MATCH_KEY}:room:${roomCode}` : MATCH_KEY;
   if (key === scopedKey) return;
   flushMatchSave();
   scopedKey = key;
@@ -129,7 +132,7 @@ export function flushMatchSave(): void {
   if (!save) return;
   const { key, state } = save;
   try {
-    localStorage.setItem(key, JSON.stringify(state));
+    writeMatchRecord(localStorage, key, state);
     const prev = loadMeta();
     const now = Date.now();
     const meta: MatchMeta = {
@@ -179,9 +182,7 @@ export function pruneUnknownUnits(s: GameState): number {
 export function loadMatch(): GameState | null {
   flushMatchSave();
   try {
-    const raw = localStorage.getItem(scopedKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as GameState;
+    const parsed = readMatchRecord(localStorage, scopedKey);
     if (!isValidState(parsed)) return null;
     /*
      * 关卡改过之后：**照样续档，只提醒一句**。
@@ -268,11 +269,23 @@ export function clearMatch(): void {
   takePending();
   clearMatchCamera();
   try {
-    localStorage.removeItem(scopedKey);
+    clearMatchRecord(localStorage, scopedKey);
     localStorage.removeItem(KEY_META);
   } catch {
     // ignore
   }
+}
+
+export function backupMatch(): void {
+  const key = MATCH_KEY + '.broken';
+  let raw = localStorage.getItem(MATCH_KEY);
+  try {
+    const full = readMatchRecord(localStorage);
+    if (full) raw = JSON.stringify(full);
+  } catch {
+    // JSON 已损坏时保留原文本。
+  }
+  if (raw) localStorage.setItem(key, raw);
 }
 
 function isValidState(s: unknown): s is GameState {

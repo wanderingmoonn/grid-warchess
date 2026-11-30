@@ -49,6 +49,7 @@ import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
 import { CONFIG } from '../src/core/config.ts';
 import { openTitle } from '../src/ui/title-screen.ts';
+import { readMatchRecord } from '../src/storage/match-record.ts';
 import {
   tutorialAllowsMove,
   tutorialBlocking,
@@ -153,7 +154,12 @@ function check(name: string, fn: () => void): void {
 /** 模拟关页，让断言检查实际写入浏览器的那一份存档。 */
 function durableMatchText(w: JSDOM['window']): string | null {
   w.dispatchEvent(new w.Event('pagehide'));
-  return w.localStorage.getItem('warchess:match:v1');
+  return storedMatchText(w);
+}
+
+function storedMatchText(w: JSDOM['window']): string | null {
+  const state = readMatchRecord(w.localStorage);
+  return state ? JSON.stringify(state) : null;
 }
 
 /**
@@ -11472,7 +11478,7 @@ check('新版 UI 鼠标交锋：点目标直接开火（2026-11-22 回撤确认�
     const hpBefore = (JSON.parse(before) as { units: Unit[] })
       .units.find((unit) => unit.id === 'forecast-foe')!.hp;
     tap('.unit[data-id="forecast-foe"]');
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), before, '普通落子推迟到自动存档窗口');
+    assert.equal(storedMatchText(fresh), before, '普通落子推迟到自动存档窗口');
     const saved = JSON.parse(durableMatchText(fresh)!);
     assert.ok(
       saved.units.find((unit: Unit) => unit.id === 'forecast-foe').hp < hpBefore,
@@ -11843,7 +11849,7 @@ await checkAsync('v4 按需加载后能用公共行动预算完成实际回合',
     let after: GameState = st;
     for (let i = 0; i < 70 && after.current === 'B'; i++) {
       await wait(50);
-      after = JSON.parse(w.localStorage.getItem('warchess:match:v1')!);
+      after = readMatchRecord(w.localStorage) ?? st;
     }
     assert.equal(after.current, 'A');
     assert.ok(after.turn > st.turn);

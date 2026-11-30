@@ -41,6 +41,19 @@ export interface BoardGrid {
   bridgeDeck?: Record<string, Terrain>;
 }
 
+const sharedTiles = new WeakSet<Tile[]>();
+
+/** 保存视图或上一手的地形。之后的棋局写入通过 setBoardTile 分离数组。 */
+export function shareBoardTiles(tiles: Tile[]): Tile[] {
+  sharedTiles.add(tiles);
+  return tiles;
+}
+
+export function setBoardTile(board: BoardGrid, index: number, tile: Tile): void {
+  if (sharedTiles.has(board.tiles)) board.tiles = board.tiles.slice();
+  board.tiles[index] = tile;
+}
+
 /** 优先读棋盘当前的河床，兼容只在桥单位上留有记录的旧档。 */
 export function bridgeBedAt(board: BoardGrid, i: number, recorded?: unknown): Terrain {
   return board.bridgeDeck?.[i] ?? (typeof recorded === 'string' ? recorded as Terrain : 'water');

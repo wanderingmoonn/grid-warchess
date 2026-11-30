@@ -45,6 +45,7 @@
  * `climate.ts` 放类型、季节、海陆距离、效果表；`climateAt` 搬到了这里。
  */
 import type { GameState, Terrain } from '../types.ts';
+import { setBoardTile } from '../board.ts';
 import {
   coastClassOf,
   seasonOf,
@@ -629,9 +630,11 @@ export function stepWind(s: GameState): void {
       const ry = gy + (gx * cross) / 1000;
       const wx = prev.x + Math.round((rx * TUNING.windGrad) / 1000);
       const wy = prev.y + Math.round((ry * TUNING.windGrad) / 1000);
-      tile.custom ??= {};
-      tile.custom.windX = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wx));
-      tile.custom.windY = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wy));
+      const windX = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wx));
+      const windY = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wy));
+      if (tile.custom?.windX !== windX || tile.custom?.windY !== windY) {
+        setBoardTile(s, i, { ...tile, custom: { ...tile.custom, windX, windY } });
+      }
     }
   }
 }
@@ -786,8 +789,7 @@ function stepTemperature(s: GameState): void {
   for (let i = 0; i < n; i++) {
     const tile = s.tiles[i];
     if (!tile) continue;
-    tile.custom ??= {};
-    tile.custom.temp = next[i]!;
+    if (tile.custom?.temp !== next[i]) setBoardTile(s, i, { ...tile, custom: { ...tile.custom, temp: next[i] } });
   }
 }
 
@@ -885,8 +887,7 @@ function stepHumidity(s: GameState): void {
   for (let i = 0; i < n; i++) {
     const tile = s.tiles[i];
     if (!tile) continue;
-    tile.custom ??= {};
-    tile.custom.wet = b[i]!;
+    if (tile.custom?.wet !== b[i]) setBoardTile(s, i, { ...tile, custom: { ...tile.custom, wet: b[i] } });
   }
 }
 

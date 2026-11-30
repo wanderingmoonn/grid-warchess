@@ -1,7 +1,7 @@
 /** Runs against a loopback HTTP server with a fresh data directory. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import fs, { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -76,7 +76,10 @@ try {
   assert.equal(head.watchable, false);
   assert.equal('state' in head, false);
   assert.equal(JSON.stringify(head).includes(tokenA), false);
-  assert.equal(readFileSync(join(folder, 'rooms', head.code + '.json'), 'utf8').includes(tokenA), false);
+  const roomFile = join(folder, 'rooms', head.code + '.json');
+  const rowText = readFileSync(roomFile, 'utf8');
+  assert.equal(rowText.includes(tokenA), false);
+  assert.deepEqual(JSON.parse(rowText)._head.info, head);
 
   await post(room + '/snapshot', {}, 403);
   await post(room + '/snapshot', { sinceRevision: 0, chatAfter: 0, presenceId: 'test-observer' }, 403);
@@ -121,6 +124,25 @@ try {
   const idleBytes = Buffer.byteLength(JSON.stringify(idle));
   assert.ok(idleBytes * 20 < fullBytes, '空闲同步的响应应小于完整棋局的 5%');
   console.log(`16×16 迷雾房间：完整棋局 ${fullBytes} B，空闲同步 ${idleBytes} B`);
+  const { _head, ...legacy } = JSON.parse(readFileSync(roomFile, 'utf8'));
+  assert.ok(_head);
+  writeFileSync(roomFile, JSON.stringify(legacy));
+  assert.deepEqual(await post(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 }), idle);
+  let bodyReads = 0;
+  const readFile = fs.readFileSync;
+  fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
+    if (typeof args[0] === 'number') bodyReads += 1;
+    return Reflect.apply(readFile, fs, args);
+  }) as typeof readFileSync;
+  try {
+    const current = await post<RoomUpdate>(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 0 });
+    assert.deepEqual(current.messages, [chat]);
+    const { messages, watchers, ...expectedHead } = quiet;
+    assert.deepEqual(await post(room + '/info', {}), expectedHead);
+    assert.equal(bodyReads, 0, '旧房间的头部缓存命中时不用再读整局');
+  } finally {
+    fs.readFileSync = readFile;
+  }
 
   await post(room + '/action', { revision: 0, action: { type: 'END_TURN' } }, 403);
   await post(room + '/action', { token: tokenB, revision: 0, action: { type: 'END_TURN' } }, 403);
@@ -135,6 +157,7 @@ try {
   });
   assert.equal(ended.state.current, 'B');
   assert.equal(ended.revision, 1);
+  assert.equal(JSON.parse(readFileSync(roomFile, 'utf8'))._head.info.revision, 1);
   const changed = await post<RoomUpdate>(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 });
   assert.ok('state' in changed);
   assert.equal(changed.state.current, 'B');
@@ -154,6 +177,13 @@ try {
   assert.equal(watch.state.fog, false);
   assert.ok(watch.state.units.some((unit) => unit.owner === 'B'));
   const openRoom = '/rooms/' + open.snapshot.code;
+  const oldChat = Array.from({ length: 145 }, (_, i) => ({ id: i + 1, body: '下一步 🗺️ '.repeat(15) }));
+  writeFileSync(join(folder, 'chat', open.snapshot.code + '.jsonl'), oldChat.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  assert.deepEqual(await post(openRoom + '/chat', { afterId: 63 }), oldChat.slice(63, 113));
+  assert.deepEqual(await post(openRoom + '/chat', { afterId: 145 }), []);
+  const appended = await post<{ id: number }>(openRoom + '/chat', { message: '继续' });
+  assert.equal(appended.id, 146);
+  assert.deepEqual(await post(openRoom + '/chat', { afterId: 145 }), [appended]);
   const observerUpdate = await post<RoomUpdate>(openRoom + '/snapshot', {
     sinceRevision: watch.revision, presenceId: 'test-observer',
   });
