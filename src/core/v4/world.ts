@@ -1875,14 +1875,82 @@ export function buildWorld(s: GameState, me: PlayerId): World {
   const matchupWorth = (unitTypeId: string, turns: number, gold?: number): number => {
     /* 没有敌人 → 退回旧身价（没有对战可算） */
     if (foeCombat.length === 0) return unitWorthOfType(s, unitTypeId);
-    const n = Math.max(1, buildable(unitTypeId, turns, gold));
-    const r = squadDuel(s, Array(n).fill(unitTypeId), foeCombat.map((u) => u.type), 12);
     /*
-     * 摊到每个兵：`剩几个 ÷ 造了几个`。
-     * 这样"造 6 个剩 5.3"（0.88）会排在 "造 3 个剩 2.8"（0.93）后面——
-     * 后者每个兵更耐打，但它**造得出来才起作用**（n 已经按产能算过了）。
+     * ════════════════════════════════════════════════════════════════
+     * **用"几回合清完"，不用"剩几个 ÷ 造几个"**（阶段 7 §Y.6，2026-11-30 18:50）
+     *
+     * ── 上一版为什么回退 ────────────────────────────
+     *
+     * 上一版返回 `r.mine / n`（每个兵摊到"打剩多少"）。`S-012` 上很准，
+     * 但 `E-2-03` 这种**我方明显占优**的局面全面失效：
+     *
+     *     4000 金、1 代城、敌兵只有 2 个长枪兵
+     *     3 手造 12 个兵，打 2 个长枪兵**全部无伤**
+     *     → militia 0.690 / archer 0.989 / crossbow **1.000** / musketeer **1.000**
+     *     → 全部饱和在 1 附近，**区分不出强弱** → v4 按价格随手挑便宜的
+     *     → `avgWorth` 被拉到 0.6（判据更高），三题翻红。
+     *
+     * ── 换什么 ─────────────────────────────────────
+     *
+     * **`剩几个` 会饱和，`几回合` 不会。** 优势局里 12 个民兵可能 3 轮清完、
+     * 12 个火枪兵 1 轮清完——`剩几个` 都是 12，`几轮` 差 3 倍。
+     *
+     * 所以取：`身价 ∝ 1 ÷ 清完用的回合数`（越快越强）。
+     *
+     * 为了让量级和旧身价可比，**乘一个参照**：用"我方当前最强的现有兵种"打同样敌人的
+     * 回合数当 1.0。这样返回值仍然是"相对强弱"，不是绝对秒数——
+     * 和 `project.ts` 那套"只许用比值/排位"的纪律一致。
+     *
+     * ── 平局/没打完 ────────────────────────────────
+     *
+     * `rounds` 打满 `maxRounds` 且双方都活着 = 没分出胜负 → 按"最慢"处理
+     * （`maxRounds + 1`），不会因为"没死"反而占便宜。
+     * ════════════════════════════════════════════════════════════════
      */
-    return r.mine / n;
+    /*
+     * **回合数是整数，最小就是 1** —— 光看回合数，优势局必然全是 1（又饱和）。
+     *
+     * 所以把"清完"的代价拆成两部分，**连续**加起来：
+     *
+     *     代价 = 回合数 + 打完之后掉的兵力比例
+     *
+     * 前一项管"多久能解决问题"，后一项管"解决得多干净"。
+     * 优势局里回合数都是 1，但**掉兵比例不同**（12 个火枪兵可能一个没死，12 个民兵死一半），
+     * 于是仍然有区分度。
+     *
+     * 不变量：代价越小越强，返回 `参照代价 ÷ 本兵种代价`（比值，和旧身价同量纲）。
+     */
+    const costOf = (t: string): number => {
+      const k = Math.max(1, buildable(t, turns, gold));
+      const d = squadDuel(s, Array(k).fill(t), foeCombat.map((u) => u.type), 12);
+      /* 没清干净 → 代价按最贵算（打不赢不该因为"没输光"而占便宜） */
+      if (d.foes > 1e-6) return 14;
+      const lostRatio = 1 - Math.max(0, d.mine) / k; /* 掉了多少比例 */
+      return d.rounds + lostRatio;
+    };
+    /*
+     * **参照必须是"一个固定的、当前造得起的兵种"，不能是"自己"**。
+     *
+     * 第一版用 `ref = costOf(unitTypeId)` 起手，于是**每个兵都拿自己当参照 → 恒等于 1**。
+     * `E-2-03` 开局场上没有现役兵，7 个兵种读出来全是 1.000，等于这个函数没做事。
+     *
+     * 改成：参照 = **当前城代造得起的、旧身价最高的那个兵种**（和升级比价同一把尺子的口径），
+     * 然后所有兵种都跟**同一个参照**比。这样才有可比性。
+     */
+    let refType = unitTypeId;
+    let refWorth = -1;
+    for (const info of cities) {
+      for (const o of affordable(info.city, Number.MAX_SAFE_INTEGER, false)) {
+        if ((utype(s, o.type).domain ?? 'land') === 'water') continue;
+        const w = unitWorthOfType(s, o.type);
+        if (w > refWorth) {
+          refWorth = w;
+          refType = o.type;
+        }
+      }
+    }
+    const ref = costOf(refType);
+    return ref / costOf(unitTypeId);
   };
 
   const developTurns = (): number => {
