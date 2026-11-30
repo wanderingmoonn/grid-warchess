@@ -361,7 +361,9 @@ appEl.innerHTML = `
         <div class="action-feedback" id="action-feedback" hidden role="status" aria-atomic="true"></div>
         <div class="angle-hud" id="angle-hud" hidden aria-hidden="true"></div>
         <div class="board-scroll" id="board-scroll">
-          <div class="board" id="board"></div>
+          <div class="board-stage">
+            <div class="board" id="board" role="region" aria-label="棋盘"></div>
+          </div>
         </div>
         <div class="zoom-bar" id="zoom-bar">
           <button class="zoom-btn angle-view-toggle" data-act="board-angle" aria-pressed="false" title="切换正俯视 / 斜俯视（斜俯视下按住右键或中键可 360° 拖转视角）" hidden><span class="zoom-ico" data-ref="angle-ico">${uiIcon('flat')}</span><span data-label>正俯视</span></button>
@@ -395,6 +397,7 @@ appEl.innerHTML = `
 `;
 
 const boardEl = pick<HTMLElement>(appEl, '#board');
+const boardLayoutEl = pick<HTMLElement>(appEl, '.main');
 const combatPreviewEl = pick<HTMLElement>(appEl, '#combat-preview');
 const actionFeedbackEl = pick<HTMLElement>(appEl, '#action-feedback');
 const angleHudEl = pick<HTMLElement>(appEl, '#angle-hud');
@@ -2707,6 +2710,8 @@ const canWatchResize = typeof ResizeObserver === 'function';
  * 每帧都在抖。offsetWidth 含滚动条，数字是稳的。
  */
 function fitBoard(): void {
+  const zoomed = boardZoom > 1;
+  boardLayoutEl.classList.toggle('board-zoomed', zoomed);
   const width = boardWrapEl.offsetWidth;
   if (width <= 0) return;
 
@@ -2726,24 +2731,26 @@ function fitBoard(): void {
 
   // 用 #app 的实际高度而不是 window.innerHeight：有的客户端里两者会差一个滚动条
   const viewportH = appEl.clientHeight || window.innerHeight;
-  const availH = window.innerWidth <= 920 && boardWrapEl.clientHeight > 0
-    ? Math.min(viewportH - chrome - padY, boardWrapEl.clientHeight)
-    : viewportH - chrome - padY;
+  const maxHeight = viewportH - chrome - padY;
+  const availH = boardWrapEl.clientHeight > 0
+    ? Math.min(maxHeight, boardWrapEl.clientHeight)
+    : maxHeight;
+  // 桌面放大时侧栏有独立列，缩放倍数仍以完整区域的适应尺寸为基准。
+  const fitWidth = zoomed && window.innerWidth > 920 ? Math.max(width, boardLayoutEl.clientWidth) : width;
   /*
    * 先算一格多大，再反推外框——不能直接把 `min(宽, 可用高)` 当边长。
    * 那个写法只在正方形地图上成立；12×10 的图会被拉成长方格（玩家实机发现过）。
    */
   const board = boardOf(state, activeBoardId);
-  let fit = fitBoardBox(board.w, board.h, width, availH);
+  let fit = fitBoardBox(board.w, board.h, fitWidth, availH);
   if (boardEl.classList.contains('has-angled-view')) {
     const scene = angledBoardSize(board.w, board.h, angledCam);
-    const scale = Math.min(width / scene.w, Math.max(1, availH) / scene.h);
+    const scale = Math.min(fitWidth / scene.w, Math.max(1, availH) / scene.h);
     fit = { w: Math.round(scene.w * scale), h: Math.round(scene.h * scale), cell: scale };
   }
   baseBoardW = fit.w;
   baseBoardH = fit.h;
 
-  const zoomed = boardZoom > 1;
   const pxW = Math.round(baseBoardW * boardZoom);
   const pxH = Math.round(baseBoardH * boardZoom);
   boardEl.style.width = `${pxW}px`;
@@ -2751,9 +2758,7 @@ function fitBoard(): void {
   boardEl.classList.toggle('zoomed', zoomed);
   boardScrollEl.classList.toggle('zoomed', zoomed);
 
-  // 放大时让滚动视口铺满整个可用画布（而不是锁死在 1× 的 baseBoardW×baseBoardH 小框里）：
-  // 斜俯视菱形地图在竖屏手机上 1× 时高度往往只有屏幕的一半，锁死在 baseBoardH 会浪费大片上下空间；
-  // 铺满整个画布后，地图无缝铺到屏幕边缘，其余 HUD/抽屉直接浮在地图之上。
+  // 放大后的滚动视口铺满棋盘区，棋盘的实际尺寸由缩放档位决定。
   if (zoomed) {
     boardScrollEl.style.width = `${width}px`;
     boardScrollEl.style.height = `${Math.max(1, Math.round(availH))}px`;
@@ -2828,7 +2833,7 @@ function setZoom(next: number): void {
   const steps = ZOOM_STEPS;
   const clamped = Math.min(steps[steps.length - 1]!, Math.max(1, next));
   const same = clamped === boardZoom;
-  const camera = boardEl.classList.contains('has-angled-view') ? boardCamera() : null;
+  const camera = boardCamera();
   boardZoom = clamped;
   // 缩放直接改的是"棋盘该多大"，尺寸缓存必须作废
   boardDirty = true;
@@ -2836,11 +2841,7 @@ function setZoom(next: number): void {
   render();
   if (same) return;
   if (boardZoom > 1) {
-    if (camera) centerBoardCamera(camera);
-    else {
-      boardScrollEl.scrollLeft = Math.max(0, (boardScrollEl.scrollWidth - boardScrollEl.clientWidth) / 2);
-      boardScrollEl.scrollTop = Math.max(0, (boardScrollEl.scrollHeight - boardScrollEl.clientHeight) / 2);
-    }
+    centerBoardCamera(camera);
   } else {
     boardScrollEl.scrollLeft = 0;
     boardScrollEl.scrollTop = 0;
@@ -2894,23 +2895,24 @@ function resetZoom(): void {
   boardScrollEl.scrollTop = 0;
   boardScrollEl.classList.remove('dragging', 'zoomed');
   boardEl.classList.remove('zoomed');
+  boardLayoutEl.classList.remove('board-zoomed');
 }
 
 function boardCamera(): MatchCamera {
   const { clientWidth, clientHeight, scrollLeft, scrollTop } = boardScrollEl;
-  const { offsetWidth, offsetHeight } = boardEl;
+  const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = boardEl;
   return {
     board: activeBoardId,
     zoom: boardZoom,
-    x: boardZoom > 1 && offsetWidth > 0 ? Math.min(1, Math.max(0, (scrollLeft + clientWidth / 2) / offsetWidth)) : 0.5,
-    y: boardZoom > 1 && offsetHeight > 0 ? Math.min(1, Math.max(0, (scrollTop + clientHeight / 2) / offsetHeight)) : 0.5,
+    x: boardZoom > 1 && offsetWidth > 0 ? Math.min(1, Math.max(0, (scrollLeft + clientWidth / 2 - offsetLeft) / offsetWidth)) : 0.5,
+    y: boardZoom > 1 && offsetHeight > 0 ? Math.min(1, Math.max(0, (scrollTop + clientHeight / 2 - offsetTop) / offsetHeight)) : 0.5,
   };
 }
 
 function centerBoardCamera({ x, y }: Pick<MatchCamera, 'x' | 'y'>): void {
   if (boardZoom <= 1) return;
-  boardScrollEl.scrollLeft = Math.max(0, boardEl.offsetWidth * x - boardScrollEl.clientWidth / 2);
-  boardScrollEl.scrollTop = Math.max(0, boardEl.offsetHeight * y - boardScrollEl.clientHeight / 2);
+  boardScrollEl.scrollLeft = Math.max(0, boardEl.offsetLeft + boardEl.offsetWidth * x - boardScrollEl.clientWidth / 2);
+  boardScrollEl.scrollTop = Math.max(0, boardEl.offsetTop + boardEl.offsetHeight * y - boardScrollEl.clientHeight / 2);
 }
 
 function renderWithCamera(camera: MatchCamera | null): void {
@@ -10483,13 +10485,13 @@ function closeHandoff(): void {
 // ---------- 拖动看地图 ----------
 //
 // 放大之后只有滚动条，用鼠标得去够右下角那条细缝，很难受；
-// 手机上虽然有系统滚动，但指针事件这条也要能走，行为才一致。
+// 手机沿用浏览器的触控滚动，鼠标在超过拖动阈值后才捕获指针。
 //
 // 关键一步是"拖动过就别再算点击"：不然松开的地方正好压着一个格子，
 // 会顺带把选中的单位走过去——拖一次地图走一步棋，谁都不敢拖。
 let panning = false;
 let panMoved = false;
-let panFrom = { x: 0, y: 0, left: 0, top: 0 };
+let panFrom = { id: 0, x: 0, y: 0, left: 0, top: 0 };
 let suppressClick = false;
 /**
  * 拖动结束后，"吞掉下一次点击"这个开关的有效期。
@@ -10502,13 +10504,13 @@ let suppressClick = false;
 let suppressTimer = 0;
 
 boardScrollEl.addEventListener('pointerdown', (e) => {
-  if (boardZoom <= 1) return;
-  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.button !== 0) return;
+  // 新手势开始时清掉上一轮拖动遗留的点击抑制。
+  suppressClick = false;
+  if (boardZoom <= 1 || e.pointerType === 'touch') return;
   panning = true;
   panMoved = false;
-  panFrom = { x: e.clientX, y: e.clientY, left: boardScrollEl.scrollLeft, top: boardScrollEl.scrollTop };
-  // 上一轮遗留的"吞点击"到这里就过期了：新手势开始时它还挂着，只可能是泄漏
-  suppressClick = false;
+  panFrom = { id: e.pointerId, x: e.clientX, y: e.clientY, left: boardScrollEl.scrollLeft, top: boardScrollEl.scrollTop };
   /*
    * 这里**不抓指针**。
    *
@@ -10526,7 +10528,7 @@ boardScrollEl.addEventListener('pointerdown', (e) => {
 });
 
 boardScrollEl.addEventListener('pointermove', (e) => {
-  if (!panning) return;
+  if (!panning || e.pointerId !== panFrom.id) return;
   const dx = e.clientX - panFrom.x;
   const dy = e.clientY - panFrom.y;
   if (!panMoved && Math.abs(dx) + Math.abs(dy) < 6) return;
@@ -10541,15 +10543,14 @@ boardScrollEl.addEventListener('pointermove', (e) => {
   e.preventDefault();
 });
 
-const endPan = (e?: Event): void => {
-  if (!panning) return;
+const endPan = (e: PointerEvent): void => {
+  if (!panning || e.pointerId !== panFrom.id) return;
   panning = false;
   boardScrollEl.classList.remove('dragging');
   // 松手就把捕获还回去：留着的话，这一下 pointerup 之后派生的 click
   // 仍会被改到 .board-scroll 上，拖动尾巴那次点击就会落到别的地方
-  const pid = (e as PointerEvent | undefined)?.pointerId;
-  if (pid !== undefined && boardScrollEl.hasPointerCapture?.(pid)) {
-    boardScrollEl.releasePointerCapture(pid);
+  if (boardScrollEl.hasPointerCapture?.(e.pointerId)) {
+    boardScrollEl.releasePointerCapture(e.pointerId);
   }
   if (panMoved) {
     suppressClick = true;
@@ -10561,7 +10562,8 @@ const endPan = (e?: Event): void => {
   }
 };
 boardScrollEl.addEventListener('pointerup', endPan);
-boardScrollEl.addEventListener('pointercancel', endPan);boardScrollEl.addEventListener('pointerleave', (e) => {
+boardScrollEl.addEventListener('pointercancel', endPan);
+boardScrollEl.addEventListener('pointerleave', (e) => {
   /*
    * 已经抓住指针了就别再因为"离开元素边界"收工。
    *
@@ -11012,10 +11014,11 @@ boardScrollEl.addEventListener('auxclick', (e) => {
 });
 
 boardScrollEl.addEventListener('contextmenu', (e) => {
-  if (boardEl.classList.contains('has-angled-view')) {
+  if (boardEl.contains(e.target as Node) || boardEl.classList.contains('has-angled-view')) {
     e.preventDefault();
   }
 });
+boardEl.addEventListener('dragstart', (event) => event.preventDefault());
 
 boardScrollEl.addEventListener('pointerdown', (e) => {
   if ((e.button !== 1 && e.button !== 2) || !boardEl.classList.contains('has-angled-view')) return;

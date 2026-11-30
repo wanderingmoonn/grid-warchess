@@ -1402,7 +1402,7 @@ function unitItem(s: GameState, u: Unit, ui: BoardUi): UnitItem {
    */
   const artUrl = uiTerrainOn() ? null : unitArtUrl(u.type);
   const glyph = artUrl
-    ? `<img class="unit-art" src="${artUrl}" alt="" draggable="false" />`
+    ? `<span class="unit-art" aria-hidden="true" style="background-image:url(&quot;${artUrl}&quot;)"></span>`
     : def.short;
   const moveReady = canMove(u) && movePower(s, u) > 0;
   const attackReady = canAttack(u) && isArmed(s, u);
@@ -1491,7 +1491,7 @@ export function renderActiveBoard(
   if (angled && !canvas && angledFactory) {
     canvas = board.ownerDocument.createElement('canvas');
     canvas.className = 'angled-board';
-    canvas.setAttribute('aria-label', '斜俯视棋盘');
+    canvas.setAttribute('aria-hidden', 'true');
     renderer = angledFactory(canvas, board.ownerDocument.baseURI);
     if (renderer) {
       angledBoards.set(board, renderer);

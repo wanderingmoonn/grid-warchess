@@ -998,16 +998,17 @@ check('棋子贴图：打开后只有清单里的兵种换成图，没图的回�
   );
   try {
     const militiaCount = st.units.filter((u) => u.type === 'militia').length;
-    const imgs = [...host.querySelectorAll('img.unit-art')];
-    assert.equal(imgs.length, militiaCount, '只有清单里的民兵该换成图');
-    for (const img of imgs) {
+    const art = [...host.querySelectorAll<HTMLElement>('.unit-art')];
+    assert.equal(art.length, militiaCount, '只有清单里的民兵该换成图');
+    assert.equal(host.querySelectorAll('img').length, 0, '棋盘贴图不暴露图片点击目标');
+    for (const sprite of art) {
       assert.ok(
-        (img.getAttribute('src') ?? '').includes('art/units/militia.png'),
+        sprite.style.backgroundImage.includes('art/units/militia.png'),
         '路径要按兵种 id 约定，加新图不用改代码',
       );
     }
     // 其余兵种仍然是字
-    const glyphs = [...host.querySelectorAll('.unit-inner')].filter((el) => !el.querySelector('img'));
+    const glyphs = [...host.querySelectorAll('.unit-inner')].filter((el) => !el.querySelector('.unit-art'));
     assert.ok(glyphs.length > 0, '没图的兵种应该还有汉字');
     for (const el of glyphs) {
       assert.ok((el.textContent ?? '').trim().length > 0, '没图也不能变空');
@@ -4820,6 +4821,7 @@ check('放大只撑大棋盘元素，不改基准尺寸；「适应」能回到 
   assert.equal(zoomed, 969, `放大一档应该是 646 × 1.5，实际 ${zoomed}`);
   assert.ok(board.classList.contains('zoomed'), '棋盘要挂上 zoomed，才会取消 max-width');
   assert.ok(scroll.classList.contains('zoomed'), '滚动要挂在内层 board-scroll 上');
+  assert.ok(wrap.parentElement?.classList.contains('board-zoomed'), '放大时桌面布局为详情栏留出独立列');
   // 外层绝不能滚动：一旦它自己滚，里面的缩放条就会跟着地图跑掉
   assert.ok(!wrap.classList.contains('zoomed'), 'board-wrap 不该承担滚动');
 
@@ -4830,6 +4832,31 @@ check('放大只撑大棋盘元素，不改基准尺寸；「适应」能回到 
   assert.equal(Number.parseFloat(board.style.width), 646, '「适应」应该回到基准尺寸');
   assert.ok(!board.classList.contains('zoomed'), '回到 1× 就该摘掉 zoomed');
   assert.ok(!scroll.classList.contains('zoomed'), '内层也要摘掉');
+  assert.ok(!wrap.parentElement?.classList.contains('board-zoomed'), '适应模式恢复全宽布局');
+});
+
+check('棋盘取消原生菜单和贴图拖动，缩放后手指滑动交给浏览器', () => {
+  const board = doc.querySelector<HTMLElement>('#board')!;
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  for (const type of ['contextmenu', 'dragstart']) {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    board.dispatchEvent(event);
+    assert.ok(event.defaultPrevented, `棋盘应拦截 ${type}`);
+  }
+  const menu = new window.Event('contextmenu', { bubbles: true, cancelable: true });
+  doc.querySelector('#side-drawer')!.dispatchEvent(menu);
+  assert.equal(menu.defaultPrevented, false);
+
+  click('[data-act="zoom-in"]');
+  try {
+    const down = new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(down, 'pointerType', { value: 'touch' });
+    board.dispatchEvent(down);
+    assert.equal(down.defaultPrevented, false, '保留浏览器的触控滚动');
+    assert.equal(scroll.classList.contains('dragging'), false, '触屏不会启动鼠标拖动');
+  } finally {
+    click('[data-act="zoom-fit"]');
+  }
 });
 
 check('缩放条不在滚动容器里面，所以不跟着地图平移', () => {

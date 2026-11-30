@@ -104,7 +104,7 @@ export function loadUnitArtIndex(): Promise<void> {
 /** 这个兵种有没有贴图。开关关着、或者清单还没到，一律返回 null */
 export function unitArtUrl(typeId: string): string | null {
   if (!artOn || !available || !available.has(typeId)) return null;
-  return `${BASE}/${typeId}.png`;
+  return `${BASE}/${encodeURIComponent(typeId)}.png`;
 }
 
 /** 给测试用：注入一份假清单，不用真去 fetch */

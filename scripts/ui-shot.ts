@@ -346,6 +346,8 @@ if (ARGS.includes('angled')) {
   await shot(`30-angled${BIG ? '-32' : ''}${fogOn ? '-fog' : ''}-${tag}`);
   const layers = () => evaluate(`(() => {
     const board = document.querySelector('#board');
+    const scroll = document.querySelector('#board-scroll');
+    const side = document.querySelector('#side-drawer');
     const canvas = board.querySelector('.angled-board');
     return {
       tiles: board.querySelectorAll('.tile').length,
@@ -353,6 +355,9 @@ if (ARGS.includes('angled')) {
       bitmap: canvas ? [canvas.width, canvas.height] : null,
       angled: !canvas?.hidden && board.classList.contains('has-angled-view'),
       zoomed: board.classList.contains('zoomed'),
+      desktop: innerWidth > 920,
+      horizontalPan: scroll.scrollWidth - scroll.clientWidth,
+      panelOverlap: scroll.getBoundingClientRect().right - side.getBoundingClientRect().left,
     };
   })()`);
   const first = await layers();
@@ -367,6 +372,9 @@ if (ARGS.includes('angled')) {
   const zoomed = await layers();
   if (!zoomed.angled || !zoomed.zoomed || zoomed.tiles !== 0 || zoomed.bitmap?.some((n) => n <= 1)) {
     throw new Error(`斜俯视放大后图层有误：${JSON.stringify(zoomed)}`);
+  }
+  if (zoomed.desktop && (zoomed.horizontalPan <= 0 || zoomed.panelOverlap > 1)) {
+    throw new Error(`桌面放大后的横移空间或侧栏布局有误：${JSON.stringify(zoomed)}`);
   }
   console.log(`${scene.w}×${scene.h} 正俯视绘制 ${flat.tiles} 格，斜俯视保留 ${zoomed.tiles} 个隐藏的平面格`);
   proc.kill();
