@@ -3119,6 +3119,25 @@ check('兵种池收进一层弹层：点开才出现全表，按时代分组', (
   assert.ok(doc.querySelector('.start-panel'), '开局设置还在');
 });
 
+check('开局面板：点选项只更新内容，不重播入场动画', () => {
+  /*
+   * 同一条病：开局面板每个选项都会 paint() 整块重绘，新 .modal 重播 ui-pop-in。
+   * 现在重绘出来的节点带 no-enter，只有打开那一次的 paint(true) 留着动画；
+   * 滚动位置和键盘焦点的恢复是原本就有的逻辑（见 paint 头部）。
+   */
+  const before = doc.querySelector<HTMLElement>('.modal-mask .modal')!;
+  assert.ok(before, '开局设置应该还开着');
+  assert.ok(before.classList.contains('no-enter'), '前面已经点过选项，这里应是重绘过的面板');
+
+  const era = doc.querySelector<HTMLElement>('[data-era]');
+  assert.ok(era, '应该有起始时代按钮');
+  era!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+  const after = doc.querySelector<HTMLElement>('.modal-mask .modal')!;
+  assert.ok(after, '重绘之后面板还在');
+  assert.ok(after.classList.contains('no-enter'), '重绘出来的面板不该再播入场动画');
+});
+
 /** 勾/取消一个扩展。**每次都要重新取一次节点**：勾选会整块重绘面板，
  *  上一次抓到的那个 checkbox 已经是野节点了，事件根本冒不到遮罩上。 */
 function setExpansion(id: string, on: boolean): void {
@@ -5895,6 +5914,51 @@ check('设置弹窗：主题、动效、铃声、低频入口都在里面', () =
 
   // 副标题要说清"这是本机设置"——不然玩家会以为它会跟着存档走
   assert.ok(text.includes('仅此设备'), '要说清外观设置仅对本机生效');
+});
+
+check('设置弹窗：点主题/动效就地更新，不重建弹窗也不重播入场动画', () => {
+  /*
+   * 2026-11-30：开启动态效果时，点设置里任何一个按钮都会让面板"自己刷新重开一次"。
+   *
+   * 根因是 `.modal-mask > .modal` 挂着入场动画，而设置页改一个选项就整块换 innerHTML——
+   * 新插入的 .modal 把 ui-pop-in 又播了一遍。现在重绘的节点带 no-enter，
+   * 只有真正打开的那次 paint(true) 才留动画；主题/动效这两项连重绘都不做。
+   */
+  doc.documentElement.dataset.motion = 'full';
+  click('[data-act="settings"]');
+  const mask = doc.querySelector<HTMLElement>('.modal-mask')!;
+  const modal = mask.querySelector<HTMLElement>('.modal')!;
+  assert.ok(modal, '设置应该打开');
+  assert.equal(modal.classList.contains('no-enter'), false, '刚打开：入场动画应当允许播放');
+
+  click('[data-act="set-theme"][data-theme="modern"]');
+  assert.equal(mask.querySelector('.modal'), modal, '点主题不该重建整个弹窗');
+  assert.equal(
+    mask.querySelector('[data-act="set-theme"][data-theme="modern"]')?.getAttribute('aria-pressed'),
+    'true',
+    '选中的主题要就地标出来',
+  );
+
+  click('[data-act="set-motion"][data-motion="reduced"]');
+  assert.equal(mask.querySelector('.modal'), modal, '点动效不该重建整个弹窗');
+  click('[data-act="set-motion"][data-motion="full"]');
+  assert.equal(mask.querySelector('.modal'), modal, '从「减少」切回「正常」也不该重播');
+
+  // 关掉再开：入场动画仍然只在打开时播一次
+  click('[data-act="settings-close"]');
+  click('[data-act="settings"]');
+  const reopened = doc.querySelector<HTMLElement>('.modal-mask .modal')!;
+  assert.equal(reopened.classList.contains('no-enter'), false, '再次打开仍然播一次入场');
+  click('[data-act="settings-close"]');
+});
+
+check('设置弹窗：动效选「减少」时打开不播入场动画', () => {
+  doc.documentElement.dataset.motion = 'reduced';
+  click('[data-act="settings"]');
+  const modal = doc.querySelector<HTMLElement>('.modal-mask .modal')!;
+  assert.ok(modal.classList.contains('no-enter'), '减少动效下打开就该直接到位');
+  click('[data-act="settings-close"]');
+  doc.documentElement.dataset.motion = 'full';
 });
 
 check('手机设置里多出「对局中」：迷雾开关和联机入口', () => {

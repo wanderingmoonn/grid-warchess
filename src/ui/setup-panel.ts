@@ -29,6 +29,7 @@ import {
   lockedEraPacks,
 } from '../core/expansions.ts';
 import { MAP_STYLES, MAP_SYMMETRIES, mapStylesFor, twoCityMinSize } from '../core/mapgen.ts';
+import { uiMotionAllowed } from './theme.ts';
 import { draftAlwaysAllowed } from '../core/draft.ts';
 import {
   MAP_MAX_BYTES,
@@ -482,7 +483,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         });
     };
 
-    const paint = () => {
+    const paint = (enter = false) => {
       autoFetchCloudLevels();
       advancedOpen = mask.querySelector<HTMLDetailsElement>('.start-advanced')?.open ?? advancedOpen;
       // 面板是整块 innerHTML 换掉的，重绘会把滚动位置和键盘焦点一起清零。
@@ -1810,6 +1811,18 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         </div>
       `;
 
+      /*
+       * 入场动画只在**真正打开**的那一次播。
+       *
+       * 面板是整块 innerHTML 换的：点一个时代、切一页、贴图加载完成都会调 paint()，
+       * 新插入的 .modal 会重新走一遍 ui-pop-in——看起来就是"点一下弹窗自己刷新了"。
+       * 所以重绘出来的节点一律标 no-enter；打开时那次 paint(true) 才留着动画，
+       * 而且动效选了「减少」时同样不播。
+       */
+      if (!enter || !uiMotionAllowed(mask)) {
+        mask.querySelector('.modal')?.classList.add('no-enter');
+      }
+
       // 把滚动位置与焦点搬回重绘前的状态
       const nextBody = mask.querySelector<HTMLElement>('.modal-body');
       if (nextBody) {
@@ -2536,7 +2549,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       }
     });
 
-    paint();
+    paint(true);
     document.body.appendChild(mask);
     loadCloudMaps();
   });

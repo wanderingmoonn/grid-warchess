@@ -13541,6 +13541,15 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   animation: ui-pop-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/*
+ * 会反复重绘的弹窗（设置 / 新对局）用一次性入场标记：重绘出来的 .modal 带 no-enter，
+ * 入场动画只在真正打开的那一次播。否则点一个选项就整块 innerHTML 换掉，
+ * 新节点又把 ui-pop-in 播一遍——看着像弹窗自己刷新重开了。
+ */
+.modal-mask > .modal.no-enter {
+  animation: none;
+}
+
 .setup-preset,
 .recruit-grid > .recruit-wrap {
   transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;

@@ -258,7 +258,7 @@ import {
 import { clientId } from './net/client-id.ts';
 import { SKILL_PREVIEWERS, SKILL_TARGET_CELLS } from './core/skill-hooks.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
-import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT } from './ui/theme.ts';
+import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT, uiMotionAllowed } from './ui/theme.ts';
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
 import { initUnitArt, loadUnitArtIndex, setUiArt, uiArtOn } from './ui/unit-art.ts';
@@ -11392,6 +11392,20 @@ if (new URLSearchParams(location.search).has('admin')) openAdminPanel({ onPlay: 
  */
 let settingsMask: HTMLElement | null = null;
 
+/**
+ * 就地刷新一组 chip 的选中态。
+ *
+ * 主题和动效都属于"点完立刻看得见"的选项：整块重画会让焦点掉到 body、
+ * 手机上还会把滚动位置弹回顶部——为了两颗按钮的状态去重建整个面板不值当。
+ */
+function paintChoice(mask: HTMLElement, act: string, key: 'theme' | 'motion', value: string): void {
+  for (const btn of mask.querySelectorAll<HTMLElement>(`[data-act="${act}"]`)) {
+    const on = btn.dataset[key] === value;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  }
+}
+
 function closeSettings(): void {
   settingsMask?.remove();
   settingsMask = null;
@@ -11403,7 +11417,17 @@ function openSettings(): void {
   mask.className = 'modal-mask';
   settingsMask = mask;
 
-  const paint = (): void => {
+  const paint = (enter = false): void => {
+    // 整块 innerHTML 换掉会把滚动位置和键盘焦点清零。设置页通常不需要滚，
+    // 但手机上「动态效果」那一排在下面——点一下跳回顶部就成了"点错了"。
+    const prevBody = mask.querySelector<HTMLElement>('.modal-body');
+    const prevScrollTop = prevBody?.scrollTop ?? 0;
+    const prevFocusEl = document.activeElement;
+    const prevFocusIndex =
+      prevFocusEl instanceof HTMLElement && mask.contains(prevFocusEl)
+        ? Array.from(mask.querySelectorAll<HTMLElement>('[data-act]')).indexOf(prevFocusEl)
+        : -1;
+
     mask.innerHTML = settingsHtml({
       theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
       angledBoard: preferAngledBoard,
@@ -11426,8 +11450,25 @@ function openSettings(): void {
       blackout: state.config.expansionIds.includes('blackout'),
       roomCode: room?.code ?? null,
     });
+
+    /*
+     * 入场动画只在**真正打开**的那一次播。
+     *
+     * 设置页每次改选项都整块重画：新插入的 .modal 会重新走一遍 ui-pop-in，
+     * 看着就是"点一个按钮，设置页自己刷新重开了一次"。重绘出来的节点一律标 no-enter，
+     * 打开时那次 paint(true) 才留着动画；动效选「减少」时打开也不播。
+     */
+    if (!enter || !uiMotionAllowed(mask)) {
+      mask.querySelector('.modal')?.classList.add('no-enter');
+    }
+
+    const nextBody = mask.querySelector<HTMLElement>('.modal-body');
+    if (nextBody) nextBody.scrollTop = prevScrollTop;
+    if (prevFocusIndex >= 0) {
+      mask.querySelectorAll<HTMLElement>('[data-act]')[prevFocusIndex]?.focus({ preventScroll: true });
+    }
   };
-  paint();
+  paint(true);
   document.body.append(mask);
 
   mask.addEventListener('click', (e) => {
@@ -11446,8 +11487,9 @@ function openSettings(): void {
       return;
     }
     if (act === 'set-theme') {
-      setUiMode(el!.dataset.theme === 'modern' ? 'modern' : 'legacy');
-      paint();
+      const mode = el!.dataset.theme === 'modern' ? 'modern' : 'legacy';
+      setUiMode(mode);
+      paintChoice(mask, 'set-theme', 'theme', mode);
       return;
     }
     if (act === 'set-board-angle') {
@@ -11472,8 +11514,9 @@ function openSettings(): void {
       const preference = el?.dataset.motion;
       if (preference === 'system' || preference === 'full' || preference === 'reduced') {
         setUiMotion(preference);
+        // 就地刷新：从「减少」切回「正常」时不重播入场动画，下次打开再播。
+        paintChoice(mask, 'set-motion', 'motion', preference);
       }
-      paint();
       return;
     }
     if (act === 'set-fx') {
