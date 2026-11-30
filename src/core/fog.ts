@@ -13,7 +13,7 @@
 
 import { CONFIG } from './config.ts';
 import { activeExpansions } from './expansions.ts';
-import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board.ts';
+import { boardIdOf, boardIds, boardKindOf, boardOf, bridgeBedAt, EARTH, idxOn } from './board.ts';
 import { visibleMarks } from './marks.ts';
 import { cityTiles, idx, isHiddenFrom, visibleTilesOn } from './rules.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain } from './types.ts';
@@ -225,7 +225,7 @@ export function playerView(
    *
    * 地形本身是公开的（基础规则的雾只遮单位），但桥不是地形，是人盖的东西：
    * 对面趁夜在下游架了一座桥，第二天这边就多出一条过河的路——这件事没有理由
-   * 凭空可见。所以凡是有桥单位站着的桥面、又不在自己视野里，一律按水面画。
+   * 凭空可见。敌方桥面在视野外时恢复成该格的河床地形。
    *
    * 两条边界：
    *   · 自己修的桥一直知道自己修了，不遮；
@@ -240,24 +240,11 @@ export function playerView(
       if (!set) continue;
       const i = idxOn(s, id, u.x, u.y);
       if (set.has(i)) continue;
-      const tile = boardOf(cloned, id).tiles[i];
-      /*
-       * 看不见的桥要还原成**桥下那块地**，不是一律还原成水。
-       *
-       * 桥现在也能架在沼泽上（`buildOn: ['water', 'marsh']`），而水位还可能被
-       * 事件改浅。一律还原成水的话，沼泽上那座桥在迷雾里会凭空变成一条河——
-       * 河过不去、沼泽能过（移动力 2），玩家按错的地形做判断。
-       *
-       * 优先读局面的 `bridgeDeck`（事件改水位时会同步更新），再退回单位上
-       * 建桥那一刻记的 `custom.deckFrom`；老存档两样都没有，退回水面。
-       */
-      if (tile && tile.terrain === 'bridge') {
-        const recorded = u.custom?.deckFrom;
-        const bed =
-          cloned.bridgeDeck?.[String(i)] ??
-          (typeof recorded === 'string' ? (recorded as typeof tile.terrain) : undefined);
-        tile.terrain = bed ?? 'water';
-      }
+      const board = boardOf(cloned, id);
+      const tile = board.tiles[i];
+      if (tile?.terrain !== 'bridge') continue;
+      tile.terrain = bridgeBedAt(board, i, u.custom?.deckFrom);
+      if (board.bridgeDeck) delete board.bridgeDeck[i];
     }
   }
 
@@ -370,6 +357,8 @@ export function viewOnBoard(view: PlayerView, id: BoardId): PlayerView {
       w: b.w,
       h: b.h,
       tiles: b.tiles,
+      mapBridges: b.mapBridges,
+      bridgeDeck: b.bridgeDeck,
       units,
       cities,
       // 留痕（水雷、火场）只在地球上，别的图先不给

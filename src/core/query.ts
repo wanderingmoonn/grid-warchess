@@ -69,12 +69,12 @@ export function skillsOf(
 // 半格坐标会污染每一个距离计算。
 //
 // 三件事必须一致，否则会出现"看着在这儿、规则说在那儿"：
-//   1. 判定（unitAt / unitsAt / sameLayerAt / blockedFor）
+//   1. 判定（unitAt / unitsAt / canStandAt / blockedFor）
 //   2. 距离（distToUnit / distToUnitRect）
 //   3. 落子（canStandAt / buildSiteError / 产兵位）
 
 /** 占地边长：1（缺省）或 2。传单位或兵种 id 都行。 */
-export function footprintOf(s: GameState, u: Unit | string): number {
+export function footprintOf(s: GameState, u: Pick<Unit, 'type' | 'custom'> | string): number {
   /*
    * 单位自己的覆盖（法相天地）：放大之后就是 2×2。
    *

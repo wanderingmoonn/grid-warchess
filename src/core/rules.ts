@@ -139,7 +139,7 @@ import type {
   ProduceSource,
 } from './types.ts';
 import { seatsOf } from './types.ts';
-import { boardIdOf, boardIds, boardOf, boardStateOf, EARTH, idxOn } from './board.ts';
+import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, bridgeBedAt, EARTH, hasBoard, idxOn, navalTerrainAt } from './board.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFor, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -1436,11 +1436,6 @@ export function unitsAt(s: GameState, x: number, y: number): Unit[] {
   return s.units.filter((u) => coversTile(s, u, x, y));
 }
 
-/** 这一格上有没有"同一层"的单位（空中和地面互不占位） */
-function sameLayerAt(s: GameState, x: number, y: number, air: boolean): Unit | undefined {
-  return s.units.find((u) => coversTile(s, u, x, y) && isAirborne(s, u) === air);
-}
-
 /** 这个单位这一下的攻击属性（运行时覆盖优先，至尊法师轮换写的就是它） */
 export function elementOf(s: GameState, u: Unit): Element | undefined {
   return u.element ?? utype(s, u.type).element;
@@ -1928,71 +1923,59 @@ export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
   return crossesWater(def) && (terrain === 'water' || terrain === 'deep');
 }
 
-/**
- * 这个兵种能不能站在这一格：地形可走、同层没单位。
- *
- * 导出是给沙盒（上帝模式）用的：那个模式可以凭空摆兵，但"摆得合不合理"
- * 必须和走子用同一条判断——否则会出现船停在山顶上这种局面，
- * 之后每一次寻路、每一发攻击都在跟它较劲。
- */
-/**
- * 单格能不能站（不含占地展开）。
- *
- * 拆出来是因为 2×2 的单位/建筑要**逐格**过同一套判断：
- * 地形、城市归属、同层占位。写两份必然走样。
- */
+/** 水军的单格通行判定，浅滩只允许小船通过。 */
+function navalCellWalkable(s: GameState, i: number, footprint: number): boolean {
+  const terrain = navalTerrainAt(s, i);
+  return terrain !== undefined && navigable(terrain) && (terrain !== 'shallow' || footprint === 1);
+}
+
+type StandOptions = {
+  ignoreUnits?: boolean;
+  /** 挪动已有单位时，用它的实际占地，并从同层占位里豁免自身。 */
+  moving?: Unit;
+};
+
+/** 单格站位判定。桥面可供驻扎，桥上的其他同层单位照常占位。 */
 function tileStandsOk(
   s: GameState,
   x: number,
   y: number,
   def: UnitTypeDef,
-  /** 只看地形，不管这一格有没有人（传送落位校验用：人还没挪过去） */
-  ignoreUnits = false,
+  footprint: number,
+  opts: StandOptions,
 ): boolean {
   const tile = tileAt(s, x, y);
   if (!tile) return false;
   if (def.domain === 'water') {
-    if (!navigable(tile.terrain)) return false;
-  } else if (!passable(tile.terrain)) {
-    // 空中层：地形对它不存在，停哪儿都行（高山顶上也一样）。
-    // 和 reachableTiles 的 terrainOk 是同一条判据——那两处一旦不一致，
-    // 就会出现"飞得进去、停不下来"或者反过来。
-    if (airLayer(def)) {
-      // 不拦
-    } else if ((tile.terrain === 'water' || tile.terrain === 'deep') && crossesWater(def)) {
-      // 掠水（不是空中层）：能停在水面上，但爬不了山。
-      // 河防对飞行本来就不成立，如果连落脚都不许，飞行就只是"绕着水走"，
-      // 反而比走路更别扭——一只鹰停在桅杆上，没人会觉得这需要一条规则解释。
-      // 深水同理：海上空域也是空域，不让飞机停在航母头顶上说不通。
-    } else {
-      return false;
-    }
+    if (!navalCellWalkable(s, idx(s, x, y), footprint)) return false;
+  } else if (!airLayer(def) && !terrainWalkable(def, tile.terrain)) {
+    return false;
   }
   if (tile.cityId) {
     const city = cityById(s, tile.cityId);
-    if (city && city.ruined) return false;
+    if (city?.ruined) return false;
   }
-  return ignoreUnits ? true : !sameLayerAt(s, x, y, airLayer(def));
+  if (opts.ignoreUnits) return true;
+  const air = airLayer(def);
+  return !s.units.some((u) => {
+    if (u.id === opts.moving?.id || !coversTile(s, u, x, y) || isAirborne(s, u) !== air) return false;
+    return !(tile.terrain === 'bridge' && !def.bridges && utype(s, u.type).bridges && !underConstruction(u));
+  });
 }
 
-/**
- * 这个兵种能不能站在这一格（锚点）。占地 2 的兵要四格都成立。
- *
- * 注意"能不能站"和"这一格有没有人"是两件事：前者是地形与层，
- * 后者由 sameLayerAt 逐格判（所以 2×2 的兵贴着一座 2×2 的建筑放不下）。
- */
+/** 判定锚点能否落脚，覆盖范围内每格都须成立。 */
 export function canStandAt(
   s: GameState,
   x: number,
   y: number,
   type: string,
-  opts: { ignoreUnits?: boolean } = {},
+  opts: StandOptions = {},
 ): boolean {
   const def = utype(s, type);
-  const n = footprintOf(s, type);
+  const n = footprintOf(s, opts.moving ?? type);
   for (let dy = 0; dy < n; dy++) {
     for (let dx = 0; dx < n; dx++) {
-      if (!tileStandsOk(s, x + dx, y + dy, def, opts.ignoreUnits)) return false;
+      if (!tileStandsOk(s, x + dx, y + dy, def, n, opts)) return false;
     }
   }
   return true;
@@ -2010,6 +1993,7 @@ function freeSpotWithin(
   unit: Unit,
   type: string,
   radius: number,
+  opts: StandOptions = {},
 ): { x: number; y: number } | null {
   for (let r = 1; r <= radius; r++) {
     for (let dy = -r; dy <= r; dy++) {
@@ -2018,7 +2002,7 @@ function freeSpotWithin(
         if (Math.abs(dx) + Math.abs(dy) !== r) continue;
         const x = unit.x + dx;
         const y = unit.y + dy;
-        if (canStandAt(s, x, y, type)) return { x, y };
+        if (canStandAt(s, x, y, type, opts)) return { x, y };
       }
     }
   }
@@ -2036,7 +2020,7 @@ function freeNeighbor(s: GameState, unit: Unit, type: string): { x: number; y: n
 }
 
 export function canMove(u: Unit): boolean {
-  return !u.moved;
+  return !u.moved && !u.stranded;
 }
 
 /**
@@ -2842,14 +2826,10 @@ export function blockedFor(
     !unit.layer && !!unit.modules?.length && hasHoverModule(s, unit as Unit);
   if (hover) {
     if (tile.terrain === 'mountain') return true;
+  } else if (def.domain === 'water') {
+    if (!navalCellWalkable(s, idx(s, x, y), footprintOf(s, unit))) return true;
   } else if (!terrainWalkable(def, tile.terrain)) {
     return true;
-  }
-  if (def.domain === 'water') {
-    // 吃水：占地 2×2 的大舰进不了浅流，会搁浅。
-    // 这是「浅水 vs 深水」这一对地形真正的分工——否则浅流对舰队只是"另一片水"。
-    // 判据用 footprint 而不是船名表：以后再加巨舰不用回来改这里。
-    if (tile.terrain === 'shallow' && footprintOf(s, unit.type) > 1) return true;
   }
 
   if (tile.cityId) {
@@ -2940,6 +2920,7 @@ function detectBonus(s: GameState, viewerUnit: Unit, target: Unit): number {
  * 己方单位可以穿过友军，但不能停在友军身上。
  */
 export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
+  if (unit.stranded) return new Map();
   /*
    * 按**单位所在的那张图**算：月球上的兵不能用地球的地形和宽度寻路。
    * 换成的是一份只读投影（`boardStateOf`），地球单位拿到的就是原 state。
@@ -4650,11 +4631,18 @@ function finishBuild(s: GameState, u: Unit): void {
 function deckBridge(s: GameState, bridge: Unit): void {
   const def = utype(s, bridge.type);
   if (!def.bridges) return;
-  const tile = tileAt(s, bridge.x, bridge.y);
+  const id = boardIdOf(bridge);
+  if (!hasBoard(s, id)) return;
+  const board = boardOf(s, id);
+  const tile = tileAtOn(s, id, bridge.x, bridge.y);
   if (!tile || tile.terrain === 'bridge') return;
   if (!(def.buildOn ?? []).includes(tile.terrain)) return;
+
+  const i = idxOn(s, id, bridge.x, bridge.y);
   bridge.custom = { ...(bridge.custom ?? {}), deckFrom: tile.terrain };
-  s.bridgeDeck = { ...(s.bridgeDeck ?? {}), [String(bridge.y * s.w + bridge.x)]: tile.terrain };
+  (board.bridgeDeck ??= {})[i] = tile.terrain;
+  // 兼容旧档：洪水已经冲走的地图桥可能还留着免塌标记。
+  if (board.mapBridges?.includes(i)) board.mapBridges = board.mapBridges.filter((cell) => cell !== i);
   tile.terrain = 'bridge';
 }
 
@@ -4686,6 +4674,7 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
     u.buildLeft = (u.buildLeft ?? 0) - 1;
     if (u.buildLeft <= 0) {
       delete u.buildLeft;
+      finishBuild(s, u);
       pushLog(s, p, `${utype(s, u.type).name} 建成`);
     }
   }
@@ -5339,164 +5328,104 @@ function revealZone(
   s.revealed = [...keep].map(([i, at]) => ({ i, until: at }));
 }
 
+/** 地貌改变和桥塌共用落水、搁浅及撤到邻近空地的结算。 */
+function settleTerrainOccupants(
+  s: GameState,
+  id: BoardId,
+  changed: ReadonlySet<number>,
+  say: (u: Unit, text: string) => void,
+): void {
+  const board = boardState(s, id);
+  const view = id === EARTH && s.boards
+    ? { ...board, units: s.units.filter((u) => boardIdOf(u) === id) }
+    : board;
+  const gone = new Set<string>();
+
+  for (const u of view.units) {
+    if (isAirborne(s, u)) continue;
+    const affected = tilesOfUnit(view, u).filter(({ x, y }) => inBounds(view, x, y) && changed.has(idx(view, x, y)));
+    if (affected.length === 0) continue;
+
+    const def = utype(s, u.type);
+    if (canStandAt(view, u.x, u.y, u.type, { ignoreUnits: true, moving: u })) {
+      delete u.stranded;
+      continue;
+    }
+    if (def.domain === 'water') {
+      if (!u.stranded) say(u, `${def.name}搁浅了`);
+      u.stranded = true;
+      continue;
+    }
+    if (def.bridges) {
+      gone.add(u.id);
+      say(u, `${def.name}塌了`);
+      continue;
+    }
+
+    const terrain = affected.map(({ x, y }) => view.tiles[idx(view, x, y)]?.terrain);
+    const deep = terrain.includes('deep');
+    const flooded = deep || terrain.includes('water');
+    if (flooded && !drownUnit(s, u, deep)) {
+      gone.add(u.id);
+      continue;
+    }
+    const spot = freeSpotWithin(view, u, u.type, 6, { moving: u });
+    if (spot) {
+      u.x = spot.x;
+      u.y = spot.y;
+      say(u, `${def.name}${flooded ? '被冲上岸' : '被挤到'} (${spot.x}, ${spot.y})`);
+    } else {
+      gone.add(u.id);
+      say(u, `${def.name}${flooded ? '没能上岸' : '无处可退，没了'}`);
+    }
+  }
+  if (gone.size > 0) s.units = s.units.filter((u) => !gone.has(u.id));
+}
+
 function applyTerrainEvent(s: GameState, act: Extract<import('./level.ts').LevelDo, { kind: 'terrain' }>): void {
   const say = (text: string): void => {
     s.log.push({ turn: s.turn, player: 'A', text, open: true, system: true });
   };
 
   const cells = new Set<number>();
+  const changed = new Set<number>();
+  const washedOut = new Set<number>();
   for (let y = act.zone.y0; y <= act.zone.y1; y += 1) {
     for (let x = act.zone.x0; x <= act.zone.x1; x += 1) {
-      const i = y * s.w + x;
-      const tile = s.tiles[i];
-      if (!tile) continue;
-      if (tile.cityId) continue; // 城格归城市管
-      /*
-       * 桥格：**桥面不动，桥下的地跟着水位走**。
-       *
-       * 事件改地形说的是"这一片的地貌变了"（水位退了、河断流了），
-       * 桥底下那块河床当然也在这一片里。但桥面本身不能改成浅水——那会得到
-       * 一座"架在浅水上的桥"，而且桥单位会因为脚下不再是桥面被挤掉：
-       * 玩家看到的是"我的桥被一个改水位的事件吃了"，完全没有道理。
-       *
-       * 判断 `only` 时看的是**桥下那块地**，不是桥面：作者写
-       * `only: ['water']` 的意思是"只改变水域"，而这座桥下的河床正是水域。
-       * 拿 'bridge' 去比白名单的话，只要写了 `only` 就永远命中不了桥，
-       * 水位退了之后拆桥又会原地冒出一条河。
-       */
+      const tile = tileAt(s, x, y);
+      if (!tile || tile.cityId) continue;
+      const i = idx(s, x, y);
       if (tile.terrain === 'bridge') {
-        const key = String(i);
-        const bed = s.bridgeDeck?.[key] ?? 'water';
+        // 地形事件命中桥下河床。只有深水会同时冲走桥面。
+        const bridge = s.units.find((u) => boardIdOf(u) === EARTH && u.x === x && u.y === y && utype(s, u.type).bridges);
+        const bed = bridgeBedAt(s, i, bridge?.custom?.deckFrom);
         if (act.only && !act.only.includes(bed as never)) continue;
-        /*
-         * 改成**深水**会把桥冲垮——这是"事件拆桥"的唯一出口。
-         *
-         * 桥面能架在水上，也能在浅水/干河床上留着（水位退、河断流），但撑不住深水。
-         * 孤城关第 10 次行动那句"桥被洪水冲垮了"就靠这条：不写 only、to: 'deep'。
-         * 作者要拆桥时记得配一句播报，否则桥会安静地消失。
-         */
-        if (act.to === 'deep') {
-          s.units = s.units.filter((u) => !(u.x === x && u.y === y && utype(s, u.type).bridges));
-          if (s.bridgeDeck) delete s.bridgeDeck[key];
-          tile.terrain = act.to;
-          cells.add(i);
+        if (act.to !== 'deep') {
+          if (bed === act.to) continue;
+          (s.bridgeDeck ??= {})[i] = act.to;
+          if (bridge) bridge.custom = { ...(bridge.custom ?? {}), deckFrom: act.to };
+          changed.add(i);
           continue;
         }
-        if (bed === act.to) continue;
-        s.bridgeDeck = { ...(s.bridgeDeck ?? {}), [key]: act.to };
-        // 迷雾里按 `custom.deckFrom` 还原桥面，两份记录要一起更新
-        const bridgeUnit = s.units.find((u) => u.x === x && u.y === y && utype(s, u.type).bridges);
-        if (bridgeUnit) bridgeUnit.custom = { ...(bridgeUnit.custom ?? {}), deckFrom: act.to };
-        continue; // 桥面没变，不算进"地形变了 N 格"
+        washedOut.add(i);
+        if (s.bridgeDeck) delete s.bridgeDeck[i];
+      } else {
+        if (act.only && !act.only.includes(tile.terrain as never)) continue;
+        if (tile.terrain === act.to) continue;
       }
-      if (act.only && !act.only.includes(tile.terrain as never)) continue;
-      if (tile.terrain === act.to) continue;
       tile.terrain = act.to;
       cells.add(i);
+      changed.add(i);
     }
   }
+  if (washedOut.size > 0) {
+    if (s.mapBridges) s.mapBridges = s.mapBridges.filter((i) => !washedOut.has(i));
+    s.units = s.units.filter((u) => boardIdOf(u) !== EARTH || !washedOut.has(idx(s, u.x, u.y)) || !utype(s, u.type).bridges);
+  }
+  if (changed.size === 0) return;
+  if (cells.size > 0) say(`地形变了：${cells.size} 格成为${CONFIG.terrainName[act.to] ?? act.to}`);
+  settleTerrainOccupants(s, EARTH, changed, (_u, text) => say(text));
   if (cells.size === 0) return;
-
-  say(`地形变了：${cells.size} 格成为${CONFIG.terrainName[act.to] ?? act.to}`);
-
-  /*
-   * 挤走站不住的兵。
-   *
-   * 判定用 `ignoreUnits: true`：这时候那个人**本来就在这一格上**，
-   * 带着占用去问"能不能站"，永远得到否——那会把所有人都判成"站不住"。
-   */
-  const gone: Unit[] = [];
-  for (const u of s.units) {
-    const n = footprintOf(s, u.type);
-    let touched = false;
-    for (let dy = 0; dy < n && !touched; dy += 1) {
-      for (let dx = 0; dx < n; dx += 1) {
-        if (cells.has((u.y + dy) * s.w + (u.x + dx))) {
-          touched = true;
-          break;
-        }
-      }
-    }
-    if (!touched) continue;
-    /*
-     * **空中单位不受地形影响**（2026-11-20）：这一片改成水也好、深水也好，
-     * 飞在天上的东西照旧停在那儿，不该被"挤走"，更不该跟着淹死。
-     */
-    if (isAirborne(s, u)) continue;
-    if (canStandAt(s, u.x, u.y, u.type, { ignoreUnits: true })) continue;
-
-    const name = utype(s, u.type).name;
-    /*
-     * 地形变成水/深水，**地面单位淹死**，不是被挤到旁边（2026-11-20）。
-     *
-     * 原来一律走"找个空地挪过去"：桥下的河床改成深水时，站在桥面上的兵
-     * 会凭空出现在岸上——玩家看到的是"水来了，人没事还传送了"。
-     * 会水的（船）不受影响，它们本来就该在水里。
-     */
-    const here = tileUnder(s, u)?.terrain;
-    /*
-     * 水上单位脚下变陆地 → **搁浅**（2026-11-20）。
-     *
-     * 以前它走下面那条"挤走"：被挪到最近的水里，挤不到就消失。船凭空出现在
-     * 另一片水里同样说不通。现在留在原地、动不了、还能打——固定炮台。
-     * 地形变回水时解除（本函数末尾统一检查）。
-     */
-    if (utype(s, u.type).domain === 'water' && here !== 'water' && here !== 'deep') {
-      u.stranded = true;
-      say(`${name}搁浅了`);
-      continue;
-    }
-    if ((here === 'water' || here === 'deep') && utype(s, u.type).domain !== 'water') {
-      /*
-       * 水来了：先受一次大伤害，活下来的被冲到岸上（2026-11-20 改）。
-       *
-       * 原来这里直接 `gone.push(u)`——"水来了人凭空没了"。和桥塌那条路
-       * （`syncBridges`）一样改成"先淹一次"，两条路的处理才对得上。
-       */
-      if (!drownUnit(s, u, here === 'deep')) {
-        gone.push(u);
-        continue;
-      }
-      const spot = freeSpotWithin(s, u, u.type, 6);
-      if (spot) {
-        u.x = spot.x;
-        u.y = spot.y;
-        say(`${name}被冲上岸 (${spot.x}, ${spot.y})`);
-      } else {
-        gone.push(u);
-        say(`${name}没能上岸`);
-      }
-      continue;
-    }
-    // 桥挪不了：地没了，桥就是没了
-    if (utype(s, u.type).bridges) {
-      gone.push(u);
-      say(`${name}塌了`);
-      continue;
-    }
-    const spot = freeSpotWithin(s, u, u.type, 6);
-    if (spot) {
-      u.x = spot.x;
-      u.y = spot.y;
-      say(`${name}被挤到 (${spot.x}, ${spot.y})`);
-    } else {
-      gone.push(u);
-      say(`${name}无处可退，没了`);
-    }
-  }
-  if (gone.length > 0) {
-    const ids = new Set(gone.map((u) => u.id));
-    s.units = s.units.filter((u) => !ids.has(u.id));
-  }
-
-  /*
-   * 搁浅的船：水回来了就重新浮起来（2026-11-20）。
-   * 不解除的话，地形改回来之后那条船永远动不了。
-   */
-  for (const u of s.units) {
-    if (!u.stranded) continue;
-    if (canStandAt(s, u.x, u.y, u.type, { ignoreUnits: true })) delete u.stranded;
-  }
 
   // 地形影响视野（高地看得远），改完要重新算一遍雾
   refreshMemory(s);
@@ -5705,102 +5634,35 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   return result;
 }
 
-/**
- * 桥面与桥的存活状态对齐。
- *
- * 桥就是"站在水格上的建筑 + 把那一格改成桥面"。这样一套数据能同时满足：
- * 谁都能从上面走过（桥面双向通行，不是自家专属的浮桥）、
- * 但谁也停不下来（那一格被桥自己占着，只能穿）——
- * 想断掉这条路，只能把桥打塌，打塌之后地形自动回退成水。
- *
- * 做成每次动作后统一对账，而不是"在七八处删除单位的地方各写一遍"：
- * 阵亡、自爆波及、城破守军损失这些路径都会经过这里，漏不掉。
- */
+/** 逐图清理失去桥单位的桥面，保留地图自带的桥。 */
 function syncBridges(s: GameState): void {
-  const alive = new Set<number>();
+  const completed = new Map<BoardId, Set<number>>();
   for (const u of s.units) {
-    if (utype(s, u.type).bridges) alive.add(u.y * s.w + u.x);
+    if (u.hp <= 0 || !utype(s, u.type).bridges || underConstruction(u)) continue;
+    const id = boardIdOf(u);
+    if (!hasBoard(s, id)) continue;
+    let cells = completed.get(id);
+    if (!cells) {
+      cells = new Set<number>();
+      completed.set(id, cells);
+    }
+    cells.add(idxOn(s, id, u.x, u.y));
   }
-  /*
-   * 地图自带的桥不参与对账。
-   *
-   * `alive` 里装的是"有桥单位撑着的格"，判据是"是桥面但没人撑着 → 塌"。
-   * 地图上画的桥（`=`）本来就没有单位，按这条判据会在**第一步结算就塌掉**，
-   * 站在上面的兵跟着落水——`断后` 关那个守桥的民兵就是这么没的。
-   *
-   * 分界线记在 `state.mapBridges`（建局时扫出来的格号）。工兵架出来的桥
-   * 不在这个集合里，照旧"没单位就塌"。
-   */
-  const statics = s.mapBridges && s.mapBridges.length > 0 ? new Set(s.mapBridges) : null;
-  const collapsed: number[] = [];
-  for (let i = 0; i < s.tiles.length; i++) {
-    const tile = s.tiles[i];
-    if (!tile || tile.terrain !== 'bridge') continue;
-    if (alive.has(i)) continue;
-    if (statics?.has(i)) continue; // 地图的一部分，不塌
-    /*
-     * 还原成**桥下那块地**，不是一律还原成水域。
-     *
-     * 以前写死 `water`：水位退成浅水之后，桥一塌，脚下凭空冒出一条河，
-     * 而周围全是能淌过去的浅水。沼泽上架的桥同理。
-     * `bridgeDeck` 是建桥那一刻记下的；旧存档没有这个字段，退回水域（和以前一致）。
-     */
-    const key = String(i);
-    tile.terrain = s.bridgeDeck?.[key] ?? 'water';
-    if (s.bridgeDeck) delete s.bridgeDeck[key];
-    collapsed.push(i);
-  }
-  if (collapsed.length === 0) return;
 
-  /*
-   * 桥塌的时候**站不住**的兵一起没。
-   *
-   * 判据是"塌完之后这一格还站得住吗"，不是"桥塌了就一定落水"：
-   * 桥塌成浅水/沼泽时那是能站的地，兵应当留在原地——否则会出现
-   * "水退了，桥断了，站在桥上的兵反而淹死"这种没道理的事。
-   */
-  const drowned = s.units.filter((u) => {
-    /*
-     * **空中不落水**（2026-11-20）。
-     *
-     * 判据原来只有"船本来就在水上"。飞行单位（含挂反重力模块的地面素体）
-     * 站在桥格上，桥塌之后 `canStandAt` 会拿**兵种**去判地形，
-     * 于是飞在天上的东西被判成"站不住"——桥塌了，鹰跟着掉下来。
-     * 这里按**这个单位实际在哪一层**判断，不看兵种。
-     */
-    if (isAirborne(s, u)) return false;
-    if (utype(s, u.type).domain === 'water') return false; // 船本来就在水上
-    const i = u.y * s.w + u.x;
-    if (!collapsed.includes(i)) return false;
-    return !canStandAt(s, u.x, u.y, u.type, { ignoreUnits: true });
-  });
-  if (drowned.length === 0) return;
-  /*
-   * 和事件改地形**走同一个结算**（2026-11-20）：先受一次大伤害，
-   * 活下来的被冲到岸上。两条路以前各写一套（那边直接删、这边也直接删），
-   * 表现都是"水来了人凭空没了"。
-   *
-   * 刻意**不走** `killUnit`：淹死不是"被击杀"——没有凶手，也不该跑亡语
-   * （一个自爆兵掉进河里不该再炸一次）。"死亡"与"移除"的分界写在 killUnit
-   * 的注释里：有亡语的走前者，纯粹消失的走后者。
-   */
-  const gone = new Set<string>();
-  for (const u of drowned) {
-    const deadly = tileUnder(s, u)?.terrain === 'deep';
-    if (!drownUnit(s, u, deadly)) {
-      gone.add(u.id);
-      continue;
+  for (const id of boardIds(s)) {
+    const board = boardOf(s, id);
+    const built = completed.get(id);
+    const statics = new Set(board.mapBridges);
+    const collapsed = new Set<number>();
+    for (let i = 0; i < board.tiles.length; i++) {
+      const tile = board.tiles[i];
+      if (tile?.terrain !== 'bridge' || built?.has(i) || statics.has(i)) continue;
+      tile.terrain = bridgeBedAt(board, i);
+      if (board.bridgeDeck) delete board.bridgeDeck[i];
+      collapsed.add(i);
     }
-    const spot = freeSpotWithin(s, u, u.type, 6);
-    if (spot) {
-      u.x = spot.x;
-      u.y = spot.y;
-      pushLog(s, u.owner, `${utype(s, u.type).name} 被冲上岸 (${spot.x}, ${spot.y})`, true);
-    } else {
-      gone.add(u.id);
-    }
+    if (collapsed.size > 0) settleTerrainOccupants(s, id, collapsed, (u, text) => pushLog(s, u.owner, text, true));
   }
-  if (gone.size > 0) s.units = s.units.filter((u) => !gone.has(u.id));
 }
 
 /**
@@ -6525,10 +6387,7 @@ function doSiege(
 /**
  * 桥能不能从建造者这里"接着往前铺"。
  *
- * 桥面那一格是被桥自己占着的——单位过得了、停不下，所以工程队永远站不到
- * 第二段桥旁边。没有这条规则，两格宽的水道就是铺不通：铺好第一段，
- * 第二段的四邻里没有一格站得住人。这里改成按"沿着同一条直线，
- * 中间那几格是不是已经铺好的桥"来量距离，等于工程队站在岸上把桥往外递。
+ * 工程队可以沿着已完工的桥面向前接桥，省去每铺一段就往前挪一步。
  *
  * 只认横平竖直：桥面是一条直线，斜着接没有物理意义。
  */

@@ -2333,6 +2333,10 @@ export interface Board {
   w: number;
   h: number;
   tiles: Tile[];
+  /** 地图自带的桥格索引。 */
+  mapBridges?: number[];
+  /** 桥格索引 → 桥下的原地形。 */
+  bridgeDeck?: Record<string, Terrain>;
 }
 
 /**

@@ -1802,7 +1802,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const era = eraDef(city.era);
   // 驻军只数**地面**单位。
   //
-  // 空中单位和地面单位是一格站两个（见 rules 的 sameLayerAt），
+  // 空中单位和地面单位是一格站两个（见 rules 的 canStandAt），
   // 所以"城里有几个人"和"城里还空着几格"是两个数：
   //   · 四架飞机悬在城上空，地面四个位置一个没占，照样能出四个兵；
   //   · 城里塞满四个步兵，天上还是一片空白，照样能出飞机。
