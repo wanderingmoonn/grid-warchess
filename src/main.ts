@@ -143,6 +143,7 @@ import {
   coordsFromEvent,
   fitBoardBox,
   isDefaultAngledCamera,
+  refreshAngledBoardMotion,
   refreshCellVar,
   renderActiveBoard,
   resetAngledBoardCamera,
@@ -257,7 +258,7 @@ import {
 import { clientId } from './net/client-id.ts';
 import { SKILL_PREVIEWERS, SKILL_TARGET_CELLS } from './core/skill-hooks.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
-import { applyUiTheme, installUiConsole, setUiMode, setUiMotion } from './ui/theme.ts';
+import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT } from './ui/theme.ts';
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
 import { initUnitArt, loadUnitArtIndex, setUiArt, uiArtOn } from './ui/unit-art.ts';
@@ -268,7 +269,7 @@ import { MODULES, deviceTargetOf } from './core/armor.ts';
 /*
  * 主题要在**任何渲染之前**落地。
  *
- * `applyUiTheme` 只改 `<html data-ui>` / `data-motion>` 两个属性，不碰任何规则；
+ * `applyUiTheme` 把主题和生效的动效偏好写到根节点。
  * 但必须抢在第一帧之前——放在模块末尾（我第一版就放那儿了）会先按 legacy 画一帧
  * 再跳成 modern，那一闪比不换主题还难受。所以放在 import 之后、所有初始化之前。
  *
@@ -400,6 +401,7 @@ appEl.innerHTML = `
 `;
 
 const boardEl = pick<HTMLElement>(appEl, '#board');
+window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl));
 const boardLayoutEl = pick<HTMLElement>(appEl, '.main');
 const combatPreviewEl = pick<HTMLElement>(appEl, '#combat-preview');
 const actionFeedbackEl = pick<HTMLElement>(appEl, '#action-feedback');
@@ -11406,7 +11408,7 @@ function openSettings(): void {
       theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
       angledBoard: preferAngledBoard,
       canAngle: canUseAngledBoard(),
-      reducedMotion: document.documentElement.dataset.motion === 'reduced',
+      motionPreference: currentUiMotionPreference(),
       chime: chimeVolume,
       chimeText: chimeLabel(chimeVolume),
       unitArt: uiArtOn(),
@@ -11467,7 +11469,10 @@ function openSettings(): void {
       return;
     }
     if (act === 'set-motion') {
-      setUiMotion(el!.dataset.motion === 'reduced' ? 'reduced' : 'full');
+      const preference = el?.dataset.motion;
+      if (preference === 'system' || preference === 'full' || preference === 'reduced') {
+        setUiMotion(preference);
+      }
       paint();
       return;
     }

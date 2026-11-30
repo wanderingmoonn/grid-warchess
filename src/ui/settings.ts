@@ -15,6 +15,7 @@
  */
 
 import { uiIcon } from './icons.ts';
+import type { UiMotionPreference } from './theme.ts';
 
 export interface SettingsOptions {
   /** 当前主题（legacy / modern） */
@@ -23,8 +24,7 @@ export interface SettingsOptions {
   angledBoard?: boolean;
   /** 当前局面是否支持斜俯视切换 */
   canAngle?: boolean;
-  /** 是否减少动效 */
-  reducedMotion: boolean;
+  motionPreference: UiMotionPreference;
   /**
    * 美术贴图（地形材质 + 棋子贴图）。
    *
@@ -73,7 +73,7 @@ export interface SettingsOptions {
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
-  `<button class="chip${on ? ' active' : ''}" data-act="${act}" ${extra}>${label}</button>`;
+  `<button class="chip${on ? ' active' : ''}" aria-pressed="${on}" data-act="${act}" ${extra}>${label}</button>`;
 
 export function settingsHtml(o: SettingsOptions): string {
   return `
@@ -111,9 +111,10 @@ export function settingsHtml(o: SettingsOptions): string {
           <div class="set-label">动态效果
             <span class="set-hint">水波、受击与过渡动画</span>
           </div>
-          <div class="chip-row">
-            ${chip(!o.reducedMotion, 'set-motion', '正常', 'data-motion="full"')}
-            ${chip(o.reducedMotion, 'set-motion', '减少', 'data-motion="reduced"')}
+          <div class="chip-row" role="group" aria-label="动态效果">
+            ${chip(o.motionPreference === 'system', 'set-motion', '跟随系统', 'data-motion="system"')}
+            ${chip(o.motionPreference === 'full', 'set-motion', '正常', 'data-motion="full"')}
+            ${chip(o.motionPreference === 'reduced', 'set-motion', '减少', 'data-motion="reduced"')}
           </div>
         </div>
         <div class="set-row">

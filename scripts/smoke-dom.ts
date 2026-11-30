@@ -43,7 +43,7 @@ import {
   unitYieldAt,
 } from '../src/core/rules.ts';
 import { battleStatusShell, renderPanel, topbarShell, updateBattleStatus } from '../src/ui/panel.ts';
-import { applyUiTheme, resolveUiMode, setUiMode } from '../src/ui/theme.ts';
+import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
 import { settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
@@ -5866,7 +5866,7 @@ check('设置弹窗：主题、动效、铃声、低频入口都在里面', () =
    */
   const html = settingsHtml({
     theme: 'modern',
-    reducedMotion: true,
+    motionPreference: 'reduced',
     chime: 0.35,
     chimeText: '铃声 35%',
   });
@@ -5888,7 +5888,7 @@ check('设置弹窗：主题、动效、铃声、低频入口都在里面', () =
 
   // 当前值要如实反映：深色主题选中的是「新版」，动效选中的是「减少」
   assert.ok(/data-theme="modern"[^>]*>深色/.test(html), '当前主题要标在「深色」上');
-  assert.ok(/data-motion="reduced"[^>]*>减少/.test(html), '减少动效要标在「减少」上');
+  assert.ok(/aria-pressed="true"[^>]*data-motion="reduced"[^>]*>减少/.test(html), '减少动效要标在「减少」上');
   assert.ok(text.includes('铃声 35%'), `音量文字要写出来：${text.slice(0, 80)}`);
   // 滑块的值跟 chime 走，别写死 60
   assert.ok(/value="35"/.test(html), '滑块初值要等于当前音量');
@@ -5905,7 +5905,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
    */
   const phone = settingsHtml({
     theme: 'legacy',
-    reducedMotion: false,
+    motionPreference: 'system',
     chime: 0.6,
     chimeText: '铃声 60%',
     compact: true,
@@ -5924,7 +5924,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
   // 桌面版：不传 compact 就不该出现这一组
   const desktop = settingsHtml({
     theme: 'legacy',
-    reducedMotion: false,
+    motionPreference: 'system',
     chime: 0.6,
     chimeText: '铃声 60%',
   });
@@ -5937,7 +5937,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
   // 房间码：在房间里要写出来，不然玩家不知道该点「房间」还是「联机」
   const inRoom = settingsHtml({
     theme: 'legacy',
-    reducedMotion: false,
+    motionPreference: 'system',
     chime: 0.6,
     chimeText: '铃声 60%',
     compact: true,
@@ -5948,7 +5948,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
   assert.ok(inRoom.includes('当前房间'), '要说清这是当前房间');
 });
 
-check('主题开关：只改 html 上的两个属性，回退就是删掉它们', () => {
+check('主题与动效偏好各自写入根节点', () => {
   /*
    * 2026-11-10 UI 重构的第一层。这条守的是**机制**而不是长相：
    *   · legacy / modern 由 `<html data-ui>` 决定，CSS 里只有一个变量块；
@@ -5962,6 +5962,7 @@ check('主题开关：只改 html 上的两个属性，回退就是删掉它们'
   const modern = applyUiTheme({ root: el, mode: 'modern', motion: 'reduced' });
   assert.deepEqual(modern, { mode: 'modern', motion: 'reduced' });
   assert.equal(el.dataset.ui, 'modern', '要落到 data-ui 上');
+  assert.equal(el.dataset.motionPreference, 'reduced');
   assert.equal(el.dataset.motion, 'reduced', '动效是独立的一根轴');
 
   const back = applyUiTheme({ root: el, mode: 'legacy', motion: 'full' });
@@ -5978,6 +5979,7 @@ check('主题开关：只改 html 上的两个属性，回退就是删掉它们'
   assert.equal(el.dataset.ui, 'modern', '切换后当场生效');
   setUiMode('legacy', el);
   assert.equal(el.dataset.ui, 'legacy', '切回来也当场生效');
+  assert.equal(el.dataset.motion, 'full', '切换主题时保留动效偏好');
 });
 
 check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在', () => {
@@ -7047,6 +7049,51 @@ function bootWith(st: unknown, search = '?loadSave=1', prep?: (w: JSDOM['window'
   w.eval(code);
   return w;
 }
+
+check('动效设置：默认随系统变化，手动选择正常或减少后以游戏设置为准', () => {
+  const media = '(prefers-reduced-motion: reduce)';
+  const st = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false }, 5151);
+  const w = bootWith(st, '?loadSave=1', (win) => {
+    const query = Object.assign(new win.EventTarget(), { matches: true });
+    win.matchMedia = (value) => (value === media ? query : { matches: false }) as MediaQueryList;
+  });
+  try {
+    const { dataset } = w.document.documentElement;
+    const query = w.matchMedia(media);
+    const setSystemReduced = (matches: boolean) => {
+      Object.assign(query, { matches });
+      query.dispatchEvent(Object.assign(new w.Event('change'), { matches }));
+    };
+    const option = (choice: string) =>
+      w.document.querySelector<HTMLButtonElement>(`[data-act="set-motion"][data-motion="${choice}"]`)!;
+    w.document.querySelector<HTMLButtonElement>('[data-act="settings"]')!.click();
+    assert.equal(dataset.motion, 'reduced');
+    assert.equal(option('system').getAttribute('aria-pressed'), 'true');
+    const changes: string[] = [];
+    w.addEventListener(UI_MOTION_EVENT, () => changes.push(dataset.motion!));
+
+    option('full').click();
+    assert.equal(dataset.motion, 'full');
+    assert.equal(w.localStorage.getItem('warchess:motion'), 'full');
+    setSystemReduced(false);
+    setSystemReduced(true);
+    assert.equal(dataset.motion, 'full');
+
+    option('reduced').click();
+    setSystemReduced(false);
+    assert.equal(dataset.motion, 'reduced');
+    assert.equal(w.localStorage.getItem('warchess:motion'), 'reduced');
+
+    option('system').click();
+    assert.equal(w.localStorage.getItem('warchess:motion'), 'system');
+    setSystemReduced(true);
+    setSystemReduced(false);
+    assert.equal(dataset.motion, 'full');
+    assert.deepEqual(changes, ['full', 'reduced', 'full', 'reduced', 'full']);
+  } finally {
+    w.close();
+  }
+});
 
 check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写入失败可重试', () => {
   const first = bootWith(undefined, '?home=1&roguedebug=1', ({ localStorage }) => {

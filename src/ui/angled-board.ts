@@ -4,6 +4,7 @@ import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardUi } from './board.ts';
 import { hasAngledUnitArt, paintAngledUnit } from './angled-units.ts';
+import { uiMotionAllowed } from './theme.ts';
 
 import {
   DEFAULT_ANGLED_CAMERA, clampAngledCamera, BASE_SCALE, projectRaw, computePerspectiveMetrics,
@@ -4811,10 +4812,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     if (state.w * state.h > 1024) return false;
     const win = canvas.ownerDocument.defaultView;
     if (!win || typeof win.requestAnimationFrame !== 'function') return false;
-    if (typeof win.matchMedia === 'function' && win.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      return false;
-    }
-    return true;
+    return uiMotionAllowed(canvas);
   }
 
   function renderWaterFrame(timeSec: number, paintOverlays = true): void {
@@ -4864,7 +4862,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
 
   function scheduleWaterTick(): void {
     const win = canvas.ownerDocument.defaultView;
-    if (!win || typeof win.requestAnimationFrame !== 'function' || rafId) return;
+    if (!win || typeof win.requestAnimationFrame !== 'function' || rafId || canvas.hidden || !canvas.isConnected) return;
     const tick = (now: number): void => {
       rafId = 0;
       if (!paintedState || !canvas.isConnected || canvas.hidden || !canAnimateWater(paintedState)) return;
@@ -5073,6 +5071,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
         sameCellMap(sceneCache.ui?.boardGlyph, ui?.boardGlyph)) {
       prepareInteractions(ui);
       renderWaterFrame(stillWater ? 0 : nowSec);
+      if (!stillWater) scheduleWaterTick();
       return;
     }
     sceneCache = { view, camera: { ...cam }, ui };
@@ -5585,6 +5584,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
 
   return {
     draw,
+    refreshMotion(): void {
+      if (!latest || !staticCtx || !paintedState || canvas.hidden || !canvas.isConnected) return;
+      const nextStillWater = !canAnimateWater(paintedState);
+      if (stillWater !== nextStillWater) draw(latest.view, latest.ui);
+    },
     suspend(): void {
       stopAnimation();
       latest = undefined;
