@@ -635,7 +635,22 @@ export function squadDuel(
      */
     const na0 = na;
     const nb0 = nb;
-    const slotA = Math.min(na0, Math.max(1, focusOf(A.range, na0, FIT_W)));
+    /*
+     * **槽位 = min(我方人数, 集火格数 × 敌人数)**（2026-11-30 18:10 改回来）。
+     *
+     * 17:00 那一版我把 `× 敌人数` 删掉了，理由是"10 弩兵 1 轮清完 3 装甲车"不合理。
+     * **那个理由站不住**：10 打 3 时 `min(10, 9×3=27) = 10`，10 人全开火，
+     * 伤害 `10×17 = 170` > 敌血 `162` —— **数学上确实能清完**。
+     *
+     * 真正不合理的地方不在这个式子，在**模型之外**：
+     * 那 10 个弩兵**造不出来、也走不到位**（用户 18:03 的第二点：
+     * "在这种紧急情况下产兵格有限，来不及造出足够多的兵"）。
+     *
+     * 所以：
+     *   ① **这个式子改回来**（每个目标最多挨 focus(r) 个人打，总槽位 = focus × 敌人数）；
+     *   ② "造不造得出来"是**另一层**，由 `spawnCapacity` / 回合数决定，不混进对战模型。
+     */
+    const slotA = Math.min(na0, Math.max(1, focusOf(A.range, na0, FIT_W) * nb0));
     /*
      * **按血量比例结算，不按"个"取整**（2026-11-30 17:05，附录 V.3 的第 2 个 bug）。
      *
@@ -657,7 +672,7 @@ export function squadDuel(
     const lostB = Math.min(nb0, dmgA / Math.max(1, B.hp));
     /* 对方这一轮能不能还手（射程窄的一方要走过来） */
     const canHitBackA = r > freeForA;
-    const slotB = canHitBackA ? Math.min(nb0, Math.max(1, focusOf(B.range, nb0, FIT_W))) : 0;
+    const slotB = canHitBackA ? Math.min(nb0, Math.max(1, focusOf(B.range, nb0, FIT_W) * na0)) : 0;
     const dmgB = slotB * B.perHit * B.perTurn;
     const lostA = Math.min(na0, dmgB / Math.max(1, A.hp));
     /* 同时扣 */
@@ -1091,6 +1106,31 @@ export interface World {
    * 返回来犯的个数、身价合计、以及几个正在咬经济兵。
    */
   raid(): { foes: number; onEcon: number; worth: number } | undefined;
+  /**
+   * **这几种回合内最多能造出几个兵**（阶段 7 §X，2026-11-30 18:20）。
+   *
+   * ── 为什么需要（用户 18:03 的第二点）────────────────
+   *
+   * > 另一方面就是**在这种紧急情况下产兵格有限，来不及造出足够多的兵**。
+   *
+   * `squadDuel` 只回答"n 个 X 打 m 个 Y 谁赢"，**不管这 n 个 X 造不造得出来**。
+   * 实测 `S-012`：**一回合最多造 3 个兵**（2×2 的城，4 格里有 1 格被占就走了 3 个）。
+   *
+   * 所以"10 个弩兵"是个假选项——最快 4 回合才凑齐，那时城已经掉了。
+   *
+   * ── 怎么算 ───────────────────────────────────────
+   *
+   *   `可造数 = 产兵格数 × 回合数`（每格每回合 1 个）
+   *
+   * 三件事都**不拍系数**：
+   *   · 产兵格数 = `recruitSpawnCells`（引擎的实数）；
+   *   · 回合数 = 调用方给的"还剩几手"；
+   *   · 再被钱封顶（买不起就停下）。
+   *
+   * ⚠️ 没算"兵造出来之后还要走过去"——那一层是走位，不是产能。
+   * 所以这个数是**上限**，真实能投入的更少。
+   */
+  buildable(unitTypeId: string, turns: number, gold?: number): number;
   /** 这座城现在能造的最便宜的 N 个战斗兵（含价钱） */
   affordableCombat(city: City, gold: number): Array<{ type: string; gold: number }>;
   /**
@@ -1778,6 +1818,25 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     }
     const worth = foeCombat.reduce((n, u) => n + unitWorthOfType(s, u.type), 0);
     return { foes: foeCombat.length, onEcon, worth };
+  };
+
+  /** 这几回合内最多能造出几个（见接口说明）。上限，不算走位。 */
+  const buildable = (unitTypeId: string, turns: number, gold?: number): number => {
+    if (turns <= 0) return 0;
+    /* 产兵格数：取所有活的城里最多的那一座（同一手能并行造的格数） */
+    let cells = 0;
+    for (const c of myCities) {
+      if (c.ruined) continue;
+      cells = Math.max(cells, recruitSpawnCells(s, c.id, undefined, unitTypeId).length);
+    }
+    if (cells === 0) return 0;
+    let n = cells * turns;
+    /* 钱封顶 */
+    if (gold !== undefined) {
+      const price = recruitPriceOf(s, me, utype(s, unitTypeId)).gold;
+      if (price > 0) n = Math.min(n, Math.floor(gold / price));
+    }
+    return n;
   };
 
   const developTurns = (): number => {
@@ -2487,6 +2546,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     developLeft,
     developTurns,
     raid,
+    buildable,
 
     econSpots() {
       if (spotCache) return spotCache;
