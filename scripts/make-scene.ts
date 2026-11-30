@@ -1,3 +1,4 @@
+import { migrateBridges } from '../src/core/bridges.ts';
 /**
  * 手摆一格局面，做成一道题（单机制题的主力工具）。
  *
@@ -130,8 +131,7 @@ s.winner = null;
 s.log = [];
 s.units = [];
 s.cities = [];
-s.mapBridges = [];
-s.bridgeDeck = {};
+delete s.bridgeFormat;
 /* 记忆要清空：createMatch 那份是从它的随机开局里攒的，留着会出现
  * "测试员在面板上看见三个从没见过的敌人幽灵"这种荒唐事。 */
 for (const p of ['A', 'B', 'C', 'D'] as PlayerId[]) {
@@ -160,11 +160,7 @@ if (scene.map) {
       const i = y * s.w + x;
       s.tiles[i]!.terrain = terrain;
       s.tiles[i]!.cityId = null;
-      if (terrain === 'bridge') {
-        // 地图自带的桥：记进 mapBridges，否则 syncBridges 第一次对账就判它塌了
-        s.mapBridges!.push(i);
-        s.bridgeDeck![String(i)] = 'water';
-      }
+      delete s.tiles[i]!.bridge;
     }
   }
 }
@@ -237,6 +233,7 @@ for (const p of ['A', 'B'] as PlayerId[]) {
  * 结束一次回合：能过就说明"两方都有城、有产线、局面自洽"。
  * 不过的在出题阶段就该炸，而不是等某人打开题卡发现第 1 手就结束。
  */
+migrateBridges(s);
 {
   const probe = structuredClone(s);
   const r = applyAction(probe, { type: 'END_TURN' });

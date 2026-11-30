@@ -1,3 +1,4 @@
+import { bridgeAt } from '../core/bridges.ts';
 import { cityTiles, isAirborne } from '../core/rules.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
@@ -352,7 +353,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
    * 水体拓扑分析：将连通水面自动识别为「河 (river) / 湖 (lake) / 海 (sea)」，
    * 并为每格预计算平滑流向矢量（河流拉普拉斯势场梯度、湖泊中心径向、海域向岸涌浪法向）。
    */
-  function analyzeWater(state: GameState): WaterField {
+  function analyzeWater(state: GameState, bedAt: (i: number) => Terrain | undefined): WaterField {
     const w = state.w;
     const h = state.h;
     const total = w * h;
@@ -368,7 +369,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
           isWater[i] = 1;
           isConn[i] = 1;
           sig += t === 'shallow' ? 's' : t === 'deep' ? 'D' : 'w';
-        } else if (t === 'bridge') {
+        } else if (t === 'bridge' && isWaterTerrain(bedAt(i))) {
           isConn[i] = 1;
           sig += '=';
         } else {
@@ -5150,15 +5151,21 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       }
     }
 
-    const terrain = view.terrainHidden
+    const bedAt = (i: number) => view.terrainHidden && !visible.has(i)
+      ? view.rememberedTiles.get(i) ?? 'void'
+      : state.tiles[i]?.terrain;
+    const terrain = view.terrainHidden || state.tiles.some(bridgeAt)
       ? {
           ...state,
-          tiles: state.tiles.map((tile, index) => visible.has(index)
-            ? tile : { ...tile, terrain: view.rememberedTiles.get(index) ?? 'void' as const }),
+          tiles: state.tiles.map((tile, i) => {
+            const bed = bedAt(i) ?? 'void';
+            const surface = bed !== 'void' && bridgeAt(tile) ? 'bridge' : bed;
+            return surface === tile.terrain ? tile : { ...tile, terrain: surface };
+          }),
         }
       : state;
     paintedState = terrain;
-    const waterField = analyzeWater(terrain);
+    const waterField = analyzeWater(terrain, bedAt);
     activeWaterBodies = waterField.bodies;
 
     const moves = new Set(ui?.reach);

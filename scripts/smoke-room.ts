@@ -59,6 +59,14 @@ try {
   fixture.memory.B.tilesByBoard = {};
   const hidden = b.y * 16 + b.x;
   fixture.tiles[hidden] = { cityId: null, terrain: 'mountain' };
+  const bridgeCell = hidden + 1;
+  fixture.tiles[bridgeCell] = {
+    cityId: null, terrain: 'marsh', bridge: { source: 'unit', unitId: 'hidden-bridge' },
+  };
+  fixture.units.push({
+    id: 'hidden-bridge', type: 'bridge', owner: 'B', x: b.x + 1, y: b.y,
+    hp: 25, kills: 0, moved: false, acted: false,
+  });
   fixture.players.B.gold = 98765;
   fixture.log.push({ turn: 1, player: 'B', text: 'other-seat-private-log' });
 
@@ -66,6 +74,8 @@ try {
   const room = `/rooms/${created.snapshot.code}`;
   assert.equal(created.seat, 'A');
   assert.equal(created.snapshot.state.tiles[hidden]?.terrain, 'void');
+  assert.deepEqual(created.snapshot.state.tiles[bridgeCell], { cityId: null, terrain: 'void' });
+  assert.doesNotMatch(JSON.stringify(created.snapshot), /hidden-bridge/);
   assert.equal(created.snapshot.state.units.some((u) => u.id === b.id), false);
   assert.equal(created.snapshot.state.players.B.gold, 0);
   assert.notEqual(created.snapshot.state.seed, fixture.seed);
@@ -97,6 +107,7 @@ try {
   const seated = first.result === 'ok' ? first : second;
   if (seated === second) tokenB = competingToken;
   assert.equal(seated.snapshot?.state.units.some((unit) => unit.id === a.id), false);
+  assert.deepEqual(seated.snapshot?.state.tiles[bridgeCell]?.bridge, { source: 'unit', unitId: 'hidden-bridge' });
   assert.equal(JSON.stringify(seated).includes(tokenA), false);
   assert.equal((await post<Claim>(room + '/claim', { seat: 'B', token: tokenB })).result, 'ok');
 

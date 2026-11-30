@@ -1,10 +1,11 @@
+import { migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { isAiSide, aiLevelOf, engineForAi, DEFAULT_BUDGET, aiStepCap } from '../src/core/ai-meta.ts';
 import { boardIdOf, boardOf } from '../src/core/board.ts';
 import { playerView } from '../src/core/fog.ts';
 import { ORDER_IDLE, ORDER_UPGRADE } from '../src/core/config.ts';
 import { draftInProgress, aiDraftBan, aiDraftPick, draftView } from '../src/core/draft.ts';
-import { applyAction, cityTiles, ordersOf, orderSitesOf } from '../src/core/rules.ts';
+import { applyAction, cityTiles, footprintOf, ordersOf, orderSitesOf, visibleTilesOn } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { seatsOf } from '../src/core/types.ts';
 import { trimChatBody } from '../src/net/chat.ts';
@@ -52,6 +53,8 @@ function fromDisk(code) {
   const room = readRow(TABLE, code);
   if (!room) fail(404, '房间不存在');
   if (room.protocol !== 2) fail(410, '这个房间使用旧版权限协议，请重新建房');
+  migrateBridges(room.state);
+  if (room.undo) migrateBridges(room.undo);
   return room;
 }
 
@@ -99,7 +102,7 @@ function initialState(body) {
       !seatsOf(state).every((seat) => object(state.players[seat]) && Array.isArray(state.memory[seat]?.known))) {
     fail(400, '当前棋局无法用于联机建房');
   }
-  return { ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined };
+  return migrateBridges({ ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined });
 }
 
 function newRoom(body) {
@@ -209,7 +212,26 @@ function applyRoomAction(room, seat, raw) {
   const reversible = !result.irreversible && !draft && action.type !== 'SURRENDER' &&
     result.state.turn === state.turn && result.state.current === seat && !result.state.winner &&
     !hasNewSight(state, result.state, seat);
-  return commit(room, seat, result.state, reversible ? state : undefined);
+  const response = commit(room, seat, result.state, reversible ? state : undefined);
+  if (action.type === 'MOVE' && result.movePath) {
+    const unit = state.units.find((u) => u.id === action.unitId);
+    const id = boardIdOf(unit);
+    const n = footprintOf(state, unit);
+    const { w } = boardOf(state, id);
+    const seen = visibleTilesOn(state, seat, id);
+    const seenAfter = visibleTilesOn(result.state, seat, id);
+    const visible = result.movePath.every(({ x, y }) => {
+      for (let dy = 0; dy < n; dy++) {
+        for (let dx = 0; dx < n; dx++) {
+          const i = (y + dy) * w + x + dx;
+          if (!seen.has(i) && !seenAfter.has(i)) return false;
+        }
+      }
+      return true;
+    });
+    if (!state.fog || visible) response.movePath = result.movePath;
+  }
+  return response;
 }
 
 function hasNewSight(before, after, seat) {

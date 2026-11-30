@@ -1,3 +1,4 @@
+import { bridgeSupportedBy, surfaceTerrain } from '../bridges.ts';
 /**
  * v4 的**服务层**（阶段 1a）。
  *
@@ -1038,11 +1039,11 @@ function distanceField(
         if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
         const nk = ny * s.w + nx;
         if (Number.isFinite(dist[nk])) continue;
-        const t = s.tiles[nk]?.terrain;
+        const t = surfaceTerrain(s.tiles[nk]);
         if (!t || !passable(t)) continue;
         /* 波与单位的关系（见 `through`） */
         if (through !== 'none') {
-          const occ = s.units.find((u) => u.y * s.w + u.x === nk);
+          const occ = s.units.find((u) => u.y * s.w + u.x === nk && !bridgeSupportedBy(s.tiles[nk], u));
           if (occ) {
             const ally = opt.ally ?? s.current;
             if (occ.owner !== ally) continue; /* 敌人一律挡死 */
@@ -1802,7 +1803,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       for (let x = 0; x < s.w; x++) {
         const k = y * s.w + x;
         if (inCity.has(k)) continue;
-        const terr = tileOn(s, EARTH, x, y)?.terrain;
+        const terr = surfaceTerrain(tileOn(s, EARTH, x, y));
         if (!terr || !passable(terr)) continue;
         let steps = Infinity;
         for (const f of fields) steps = Math.min(steps, f[k] ?? Infinity);
@@ -1891,13 +1892,13 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     let best: { x: number; y: number; dir: [number, number]; cells: number; score: number } | null = null;
     for (let y = 0; y < s.h; y += 1) {
       for (let x = 0; x < s.w; x += 1) {
-        const here = tileOn(s, EARTH, x, y)?.terrain;
+        const here = surfaceTerrain(tileOn(s, EARTH, x, y));
         if (here !== 'water' && here !== 'marsh') continue;
         for (const [dx, dy] of DIRS4) {
           const bx = x - dx;
           const by = y - dy;
           if (bx < 0 || by < 0 || bx >= s.w || by >= s.h) continue;
-          const back = tileOn(s, EARTH, bx, by)?.terrain;
+          const back = surfaceTerrain(tileOn(s, EARTH, bx, by));
           if (!back || !passable(back) || back === 'city') continue;
           /* 朝前数：连续的"能架桥的格"，到岸为止；超过 4 格说明这条不是窄口 */
           let cells = 0;
@@ -1906,7 +1907,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
           let far: { x: number; y: number } | null = null;
           for (let k = 0; k < 4; k += 1) {
             if (cx < 0 || cy < 0 || cx >= s.w || cy >= s.h) break;
-            const t = tileOn(s, EARTH, cx, cy)?.terrain;
+            const t = surfaceTerrain(tileOn(s, EARTH, cx, cy));
             if (!t) break;
             if (passable(t)) {
               far = { x: cx, y: cy };
@@ -1973,7 +1974,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
         if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
         const nk = ny * s.w + nx;
         if (seen.has(nk)) continue;
-        const t = tileOn(s, EARTH, nx, ny)?.terrain;
+        const t = surfaceTerrain(tileOn(s, EARTH, nx, ny));
         if (!t || !passable(t) || t === 'bridge') continue;
         seen.add(nk);
         q.push(nk);
@@ -2061,9 +2062,9 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       if (nx === 0 && ny === 0) return 1;
       const walkable = (x: number, y: number): boolean => {
         if (x < 0 || y < 0 || x >= s.w || y >= s.h) return false;
-        const t = s.tiles[y * s.w + x]?.terrain;
+        const t = surfaceTerrain(s.tiles[y * s.w + x]);
         if (!t || !passable(t)) return false;
-        const occ = s.units.find((u) => u.x === x && u.y === y);
+        const occ = s.units.find((u) => u.x === x && u.y === y && !bridgeSupportedBy(s.tiles[y * s.w + x], u));
         return !occ || occ.owner === me;
       };
       let w = 1;
@@ -2144,7 +2145,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
        */
       const nearBridge = new Set<number>();
       for (const k of keepClear) {
-        if (s.tiles[k]?.terrain !== 'bridge') continue;
+        if (surfaceTerrain(s.tiles[k]) !== 'bridge') continue;
         const kx = k % s.w;
         const ky = (k - kx) / s.w;
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1], [0, 0]] as const) {
@@ -2176,7 +2177,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
 
         for (let k = 0; k < s.w * s.h; k++) {
           if (seen.has(k) || keep.has(k) || nearBridge.has(k)) continue;
-          const t = s.tiles[k]?.terrain;
+          const t = surfaceTerrain(s.tiles[k]);
           if (!t || !passable(t)) continue;
           /*
            * **自家经济兵站着的格，仍然算候选。**

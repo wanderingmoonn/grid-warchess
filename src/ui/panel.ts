@@ -1,3 +1,4 @@
+import { surfaceTerrain } from "../core/bridges.ts";
 /**
  * 侧栏面板。
  *
@@ -1196,7 +1197,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           ? (view.rememberedByBoard?.[board] ?? view.rememberedTiles).get(ti)
           : undefined;
       const fromMemory = memo !== undefined;
-      const terrain = seen || !view.terrainHidden ? tile.terrain : memo;
+      const terrain = seen || !view.terrainHidden ? surfaceTerrain(tile) : memo === undefined ? undefined : tile.bridge ? 'bridge' : memo;
       const coord = `${String.fromCharCode(65 + selectedTile.x)}${selectedTile.y + 1}`;
 
       if (terrain === undefined) {
@@ -2338,7 +2339,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
     if (!t) continue;
     if (s.units.some((u) => u.x === x && u.y === y)) continue;
     if (navigable(t.terrain)) waterSlots.push({ x, y });
-    else if (passable(t.terrain)) landOpen += 1;
+    else if (passable(surfaceTerrain(t))) landOpen += 1;
   }
   /** 这个兵种能不能从这座营出来（和 doRecruit 同一条判据） */
   const slotsOf = (d: { id: string }): number => recruitSpawnCells(s, undefined, camp.id, d.id).length;

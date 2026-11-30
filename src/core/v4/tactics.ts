@@ -1,3 +1,4 @@
+import { surfaceTerrain } from '../bridges.ts';
 /**
  * **打分层**：给定约束，产出一个引擎认的动作。
  *
@@ -789,7 +790,7 @@ function bestYieldStep(
    */
   const nearKeep = new Set<number>();
   for (const k of con.keepClear) {
-    if (s.tiles[k]?.terrain !== 'bridge') continue;
+    if (surfaceTerrain(s.tiles[k]) !== 'bridge') continue;
     const kx = k % s.w;
     const ky = Math.floor(k / s.w);
     /* 八邻域（含斜角）：斜着站在桥口一样挡人 */

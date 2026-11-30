@@ -1,3 +1,4 @@
+import { surfaceTerrain } from "./bridges.ts";
 /**
  * 「装甲与装配」的数据表与工具（时代 7）。
  *
@@ -1305,7 +1306,7 @@ function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean 
   if (!air) {
     if (def?.domain === 'water') {
       if (!navigable(tile.terrain)) return false;
-    } else if (!passable(tile.terrain)) return false;
+    } else if (!passable(surfaceTerrain(tile))) return false;
   }
   for (const other of s.units) {
     if (other.id === mover.id || other.hp <= 0) continue;
@@ -1420,7 +1421,7 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
         if (n >= 2) break;
         if (!standableFor(s, u, sp.x, sp.y)) continue;
         const tile = s.tiles[sp.y * s.w + sp.x];
-        if (!tile || !passable(tile.terrain)) continue;
+        if (!tile || !passable(surfaceTerrain(tile))) continue;
         if (marksAt(s, sp.x, sp.y).some((k) => k.kind === MINE_KIND)) continue;
         addMark(s, { kind: MINE_KIND, owner: u.owner, x: sp.x, y: sp.y, charges: 1 });
         n += 1;

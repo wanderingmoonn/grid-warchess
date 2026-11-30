@@ -39,6 +39,7 @@ export function roomView(full, seat, publicSeed, view) {
       const remembered = view.rememberedByBoard[id]?.get(i);
       return {
         terrain: view.terrainHidden ? (remembered ?? 'void') : tile.terrain,
+        ...(tile.bridge && (!view.terrainHidden || remembered !== undefined) ? { bridge: tile.bridge } : {}),
         cityId: tile.cityId && knownCities.has(tile.cityId) ? tile.cityId : null,
       };
     });
@@ -68,7 +69,7 @@ export function roomView(full, seat, publicSeed, view) {
   ]));
 
   return {
-    version: source.version, seed: publicSeed, config, unitTypes: source.unitTypes,
+    version: source.version, bridgeFormat: source.bridgeFormat, seed: publicSeed, config, unitTypes: source.unitTypes,
     turn: source.turn, current: source.current, w: source.w, h: source.h, tiles: projectedTiles(EARTH), boards,
     cities, units, players, memory, draft: source.draft,
     fog: true, winner: source.winner, out: source.out, nextUnitSeq: 0,
@@ -81,7 +82,6 @@ export function roomView(full, seat, publicSeed, view) {
     transit: source.transit?.map((trip) => trip.owner === seat ? trip : { ...trip, cargo: [] }),
     recon: source.recon?.filter((mark) => mark.owner === seat),
     revealed: source.revealed,
-    mapBridges: source.mapBridges?.filter((i) => !view.terrainHidden || visible[EARTH].has(i)),
     pendingEgg: source.pendingEgg?.owner === seat ? source.pendingEgg : undefined,
     fallen: source.fallen?.filter((record) => record.owner === seat),
   };

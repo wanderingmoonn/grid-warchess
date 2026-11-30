@@ -313,8 +313,15 @@ export interface SkillDef {
   custom?: Record<string, unknown>;
 }
 
+export type BridgeFacility =
+  | { source: 'map' }
+  | { source: 'unit'; unitId: string }
+  | { source: 'memory' };
+
 export interface Tile {
   terrain: Terrain;
+  /** 完工后的桥面覆盖在格子的真实地形上。memory 只用于玩家视图。 */
+  bridge?: BridgeFacility;
   /** 属于哪座城市；非城市格为 null */
   cityId: string | null;
   /**
@@ -1888,6 +1895,8 @@ export interface PlayerMemory {
    * 再回填——两边都能活，等真有第二张图需要浓雾时再统一。
    */
   tilesByBoard?: Record<BoardId, Record<number, Terrain>>;
+  /** 各张图最后见到的桥面。只记位置，省去记录敌方桥单位 ID。 */
+  bridgesByBoard?: Record<BoardId, Record<number, true>>;
   /** 见过的城市（含敌城），浓雾下用来还原"记忆里的城" */
   cities?: KnownCity[];
 }
@@ -2333,10 +2342,6 @@ export interface Board {
   w: number;
   h: number;
   tiles: Tile[];
-  /** 地图自带的桥格索引。 */
-  mapBridges?: number[];
-  /** 桥格索引 → 桥下的原地形。 */
-  bridgeDeck?: Record<string, Terrain>;
 }
 
 /**
@@ -2573,17 +2578,8 @@ export interface GameState {
    * 取图一律用 `core/board.ts` 的 `boardOf()`，不要自己判断。
    */
   boards?: Record<BoardId, Board>;
-  /**
-   * **地图自带的**桥面（地球格号）。
-   *
-   * 桥面有两种来源：地图上画好的（`=`），和工兵架出来的。`syncBridges()` 每步对账，
-   * 判据是"这一格是桥面，但场上没有桥单位撑着它"——对工兵桥成立，对地图桥不成立：
-   * 地图上那座桥没有单位，于是第一次结算就被判成塌了，站在上面的兵当场落水。
-   *
-   * 这个字段就是那道分界线：**记下来的格子是地图的一部分，不参与对账**。
-   * 2026-11-15 修的是这个 bug：`断后` 那关守桥的兵其实开局第一手就淹死了。
-   */
-  mapBridges?: number[];
+  /** 缺省表示旧档的桥仍编码为地形，读取时迁移。 */
+  bridgeFormat?: 1;
   /**
    * **被事件点亮的格子**（地球格号 + 亮到哪个行动序号）。
    *
@@ -2595,21 +2591,6 @@ export interface GameState {
    * 旧存档 / 没点亮过的对局是 undefined，等于"一格都没点亮"。
    */
   revealed?: RevealMark[];
-  /**
-   * 桥面**底下那块地**该是什么（地球格号 → 地形）。
-   *
-   * 桥面（`terrain: 'bridge'`）本身不表达"这条河有多深"，拆掉之后得还回去。
-   * 以前 `syncBridges` 一律还原成 `water`，于是"沼泽上的桥拆了变河"、
-   * "水位退成浅水的河，桥上那座拆了又冒出一条河"——周围全是浅水，脚下凭空多一条河。
-   *
-   * 写入点有三个：建局时地图自带的桥按水域记（`=` 就是架在水上）、
-   * 工兵架桥时记脚下地形（`deckBridge`）、事件改到这一片水位时跟着改
-   * （`applyTerrainEvent`：**桥面不动，河床跟着变**）。
-   *
-   * 旧存档没有这个字段，读出来是 undefined，语义正好等于"不知道河床是什么，
-   * 塌了按水域还"——和改动前一致，不需要兼容层。
-   */
-  bridgeDeck?: Record<string, Terrain>;
   /**
    * 侦察情报（遥感观测这类）。可选：只有太空战争会写。
    *
@@ -3226,5 +3207,7 @@ export type ActionResult =
       state: GameState;
       /** 这一步把撤回封死了（见 SkillDef.irreversible）：界面据此清空撤回栈 */
       irreversible?: boolean;
+      /** MOVE 实际走过的锚点序列，包含起点和终点。 */
+      movePath?: Array<{ x: number; y: number }>;
     }
   | { ok: false; reason: string };

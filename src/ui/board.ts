@@ -1,3 +1,4 @@
+import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 /**
  * 棋盘渲染。
  *
@@ -652,7 +653,7 @@ export function renderBoard(
     if (!t) continue;
     const lit = !blackout || visibleSet.has(i);
     const memo = lit ? undefined : rememberedTiles.get(i);
-    dispTerrain[i] = blackout && !lit && memo === undefined ? 'unknown' : (memo ?? t.terrain);
+    dispTerrain[i] = blackout && !lit && memo === undefined ? 'unknown' : (bridgeAt(t) ? 'bridge' : memo ?? surfaceTerrain(t));
   }
   const reachSet = new Set(ui.reach);
   const aimSet = new Set(ui.aimTiles);
@@ -760,7 +761,7 @@ export function renderBoard(
       const lit = !blackout || visibleSet.has(i);
       const memo = lit ? undefined : rememberedTiles.get(i);
       const seen = lit || memo !== undefined;
-      let cls = seen ? `tile ${TERRAIN_CLASS[memo ?? tile.terrain] ?? 't-plain'}` : 'tile unknown';
+      let cls = seen ? `tile ${TERRAIN_CLASS[dispTerrain[i] ?? 'plain'] ?? 't-plain'}` : 'tile unknown';
       if (memo !== undefined) cls += ' remembered';
       if (lit && tile.cityId) {
         const city = s.cities.find((c) => c.id === tile.cityId);

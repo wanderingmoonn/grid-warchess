@@ -12,11 +12,16 @@
 
 // @ts-nocheck
 
+import { bridgeAt as bridgeFacilityAt, layUnitBridge, removeUnitBridge, surfaceTerrain } from '../src/core/bridges.ts';
+
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
+import { fieldFromSeeds } from '../src/core/ai.ts';
+import { fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
+import { buildWorld } from '../src/core/v4/world.ts';
 import { engineForAi } from '../src/core/ai-meta.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
 import { pruneUnknownUnits } from '../src/storage/save.ts';
@@ -6436,7 +6441,8 @@ test('架桥：沼泽上也能架，建成即通车', () => {
   });
   assert.ok(r.ok, r.ok ? '' : `沼泽上架桥失败：${r.reason}`);
   const st = r.state;
-  assert.equal(st.tiles[mi]!.terrain, 'bridge', '沼泽上的桥必须真的把路面换成桥面');
+  assert.equal(st.tiles[mi]!.terrain, 'marsh');
+  assert.equal(bridgeFacilityAt(st.tiles[mi])?.source, 'unit');
 
   /*
    * 桥面 1 步、沼泽 2 步：直接量"走进这一格要几步"。
@@ -6448,7 +6454,7 @@ test('架桥：沼泽上也能架，建成即通车', () => {
   const fromIdx = near!.y * st.w + near!.x;
   const costOnBridge = stepCostInto(st, onBridge, fromIdx, mi);
   const marshState = structuredClone(st);
-  marshState.tiles[mi]!.terrain = 'marsh';
+  delete marshState.tiles[mi]!.bridge;
   const onMarsh = marshState.units.find((u) => u.id === onBridge.id)!;
   const costOnMarsh = stepCostInto(marshState, onMarsh, fromIdx, mi);
   assert.equal(costOnMarsh, 2, '沼泽本身是 2 步（改之前就是这个数）');
@@ -6511,10 +6517,8 @@ test('事件改水位：桥面不动、河床跟着变，拆桥还原成浅水',
     const s = createMatch({ ...DEFAULT_CONFIG, level: mk(only) as never }, 3);
     assert.equal(s.w, W, '关卡地图要真的生效（别静默回落成随机图）');
     const i = 4 * W + 5;
-    s.tiles[i]!.terrain = 'bridge';
-    s.bridgeDeck = { ...(s.bridgeDeck ?? {}), [String(i)]: 'water' };
-    const bu = place(s, 'A', 'bridge', 5, 4);
-    bu.custom = { deckFrom: 'water' };
+    s.tiles[i]!.terrain = 'water';
+    layUnitBridge(s, place(s, 'A', 'bridge', 5, 4));
     // 桥上站一个民兵：桥塌成浅水时不该淹死
     s.units.push({
       id: 'inf-on-bridge',
@@ -6540,15 +6544,13 @@ test('事件改水位：桥面不动、河床跟着变，拆桥还原成浅水',
     return cur;
   };
 
-  const key = String(4 * W + 5);
+  const key = 4 * W + 5;
 
   // ① 事件不改桥面，只改河床
   const s1 = tick(withBridge(), 4);
-  assert.equal(s1.tiles[4 * W + 5]!.terrain, 'bridge', '桥面不该被改水位的事件吃掉');
-  assert.equal(s1.bridgeDeck?.[key], 'shallow', '桥下的河床要跟着水位变浅');
+  assert.equal(surfaceTerrain(s1.tiles[key]), 'bridge', '桥面不该被改水位的事件吃掉');
+  assert.equal(s1.tiles[key]?.terrain, 'shallow', '桥下的河床要跟着水位变浅');
   assert.equal(s1.tiles[3 * W + 5]!.terrain, 'shallow', '河道本身确实变浅了');
-  const bu = s1.units.find((u) => u.type === 'bridge');
-  assert.equal(bu?.custom?.deckFrom, 'shallow', '迷雾还原用的那份记录也要同步');
 
   // ② 拆桥：还原成浅水，桥上的兵留在原地
   const s2 = tick({ ...s1, units: s1.units.filter((u) => u.type !== 'bridge') }, 1);
@@ -6557,11 +6559,11 @@ test('事件改水位：桥面不动、河床跟着变，拆桥还原成浅水',
     s2.units.some((u) => u.id === 'inf-on-bridge'),
     '桥塌成浅水时，站在桥上的陆军不该淹死（浅水能站）',
   );
-  assert.equal(s2.bridgeDeck?.[key], undefined, '塌掉之后河床记录要清掉');
+  assert.equal(bridgeFacilityAt(s2.tiles[key]), undefined, '塌掉之后桥面设施要清掉');
 
   // ③ only 看的是河床：写 water 命中，写 plain 不命中
-  assert.equal(tick(withBridge(['water']), 4).bridgeDeck?.[key], 'shallow', 'only:[water] 应该命中桥下的水');
-  assert.equal(tick(withBridge(['plain']), 4).bridgeDeck?.[key], 'water', 'only:[plain] 不该动桥下的水');
+  assert.equal(tick(withBridge(['water']), 4).tiles[key]?.terrain, 'shallow', 'only:[water] 应该命中桥下的水');
+  assert.equal(tick(withBridge(['plain']), 4).tiles[key]?.terrain, 'water', 'only:[plain] 不该动桥下的水');
 });
 
 test('选卡：建造单位不列"没选到"的建筑', () => {
@@ -6676,7 +6678,7 @@ test('架桥：水面变桥面，友军能过，也能停在桥上', () => {
   assert.ok(bridge, '应该出现一座桥');
   assert.ok(bridge.hp > 0, '桥应该是有耐久的');
   assert.equal(
-    r.state.tiles[idx(r.state, spot.water.x, spot.water.y)].terrain,
+    surfaceTerrain(r.state.tiles[idx(r.state, spot.water.x, spot.water.y)]),
     'bridge',
     '水格应该变成桥面',
   );
@@ -6746,7 +6748,7 @@ test('敌方造的桥，谁都能站上去', () => {
   assert.ok(moved.ok, moved.ok ? '' : `站上敌桥失败：${moved.reason}`);
   assert.equal(unitAt(moved.state, spot.water.x, spot.water.y)?.id, trooper.id, '人就该站在桥上');
   // 站上去之后地形仍是桥面：桥还在，别人照样能过
-  assert.equal(moved.state.tiles[idx(moved.state, spot.water.x, spot.water.y)].terrain, 'bridge');
+  assert.equal(surfaceTerrain(moved.state.tiles[idx(moved.state, spot.water.x, spot.water.y)]), 'bridge');
 });
 
 test('桥是双向的：东西两岸互相都过得去', () => {
@@ -6782,6 +6784,79 @@ test('船能从桥底下过，桥不挡水路', () => {
   assert.ok(reach.has(idx(cur, 8, 7)), '船可以停在桥下');
 });
 
+test('陆军和三套 AI 距离场识别完工桥，工地不提供桥面', () => {
+  const s = fresh();
+  clearArea(s, 5, 3, 11, 12);
+  digRiver(s, 8, 0, s.h - 1);
+  const crossing = idx(s, 8, 7);
+  const bank = { x: 7, y: 7 };
+  const end = idx(s, 9, 7);
+  const scout = place(s, 'A', 'militia', bank.x, bank.y);
+  const site = place(s, 'B', 'bridge', 8, 7);
+  site.buildLeft = 1;
+  layUnitBridge(s, site);
+  assert.equal(bridgeFacilityAt(s.tiles[crossing]), undefined);
+  assert.equal(reachableTiles(s, scout).has(end), false);
+  delete site.buildLeft;
+  layUnitBridge(s, site);
+  assert.equal(s.tiles[crossing].terrain, 'water');
+  assert.equal(reachableTiles(s, scout).get(end), 2);
+  for (const field of [fieldFromSeeds, goalFieldFromSeeds]) assert.equal(field(s, [bank], 'land')[end], 2);
+  assert.equal(buildWorld(s, 'A').stepsFrom(bank)[end], 2);
+});
+
+test('移动动画的规则路径沿可航行河床绕过干河床上的桥', () => {
+  const s = fresh();
+  clearArea(s, 6, 4, 10, 9);
+  for (const [x, y] of [[7, 6], [9, 6], [7, 7], [8, 7], [9, 7]]) s.tiles[idx(s, x, y)].terrain = 'water';
+  s.tiles[idx(s, 8, 6)] = { terrain: 'marsh', cityId: null, bridge: { source: 'map' } };
+  s.unitTypes.boat.move = 4;
+  const boat = place(s, 'A', 'boat', 7, 6);
+  const r = applyAction(s, { type: 'MOVE', unitId: boat.id, x: 9, y: 6 });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(reachableTiles(s, boat).get(idx(s, 9, 6)), 4);
+  assert.deepEqual(r.movePath, [{ x: 7, y: 6 }, { x: 7, y: 7 }, { x: 8, y: 7 }, { x: 9, y: 7 }, { x: 9, y: 6 }]);
+  assert.equal(r.state.units.find((u) => u.id === boat.id)?.moveSpent, 4);
+});
+
+test('旧存档导入分图迁移桥面，河床优先读存档记录', () => {
+  const s = fresh();
+  delete s.bridgeFormat;
+  clearArea(s, 5, 4, 10, 8);
+  const fixed = idx(s, 6, 6);
+  const built = idx(s, 7, 6);
+  const orphan = idx(s, 8, 6);
+  s.mapBridges = [fixed];
+  s.bridgeDeck = { [built]: 'shallow', [orphan]: 'marsh' };
+  for (const i of [fixed, built, orphan]) s.tiles[i].terrain = 'bridge';
+  const br = place(s, 'A', 'bridge', 7, 6);
+  br.custom = { deckFrom: 'water' };
+  const moonBr = place(s, 'B', 'bridge', 8, 6);
+  moonBr.board = 'moon';
+  moonBr.custom = { deckFrom: 'marsh' };
+  s.boards = {
+    moon: { id: 'moon', kind: 'moon', w: 10, h: 10, tiles: Array.from({ length: 100 }, () => ({ terrain: 'water', cityId: null })) },
+  };
+  s.boards.moon.tiles[68].terrain = 'bridge';
+  s.memory.A.tiles = { [fixed]: 'bridge' };
+  const imported = importMatch(JSON.stringify({ kind: 'warchess-match', state: s }));
+  assert.ok(imported);
+  assert.equal(imported.bridgeFormat, 1);
+  assert.deepEqual(imported.tiles[fixed].bridge, { source: 'map' });
+  assert.equal(imported.tiles[fixed].terrain, 'water');
+  assert.equal(imported.tiles[built].terrain, 'shallow');
+  assert.deepEqual(imported.tiles[built].bridge, { source: 'unit', unitId: br.id });
+  assert.equal(imported.tiles[orphan].terrain, 'marsh');
+  assert.equal(imported.tiles[orphan].bridge, undefined);
+  assert.equal(imported.boards.moon.tiles[68].terrain, 'marsh');
+  assert.deepEqual(imported.boards.moon.tiles[68].bridge, { source: 'unit', unitId: moonBr.id });
+  assert.equal(imported.memory.A.tiles[fixed], 'water');
+  assert.equal(imported.memory.A.bridgesByBoard.earth[fixed], true);
+  assert.equal('bridgeDeck' in imported, false);
+  assert.equal('mapBridges' in imported, false);
+  assert.equal(imported.units.find((u) => u.id === br.id).custom.deckFrom, undefined);
+});
+
 test('水军过桥读河床：干地断航，浅水只允许小船', () => {
   const s = fresh();
   clearArea(s, 5, 3, 11, 12);
@@ -6790,7 +6865,7 @@ test('水军过桥读河床：干地断航，浅水只允许小船', () => {
   const bridgeCell = idx(cur, 8, 7);
   const boat = place(cur, 'A', 'boat', 8, 6);
   for (const bed of ['marsh', 'plain']) {
-    cur.bridgeDeck[bridgeCell] = bed;
+    cur.tiles[bridgeCell].terrain = bed;
     const reach = reachableTiles(cur, boat);
     assert.equal(reach.has(bridgeCell), false);
     assert.equal(reach.has(idx(cur, 8, 9)), false, '不能绕过这处断航的唯一水道');
@@ -6799,7 +6874,7 @@ test('水军过桥读河床：干地断航，浅水只允许小船', () => {
     assert.equal(applyAction(cur, { type: 'MOVE', unitId: boat.id, x: 8, y: 7 }).ok, false);
   }
 
-  cur.bridgeDeck[bridgeCell] = 'shallow';
+  cur.tiles[bridgeCell].terrain = 'shallow';
   assert.equal(canStandAt(cur, 8, 7, 'boat'), true);
   assert.equal(reachableTiles(cur, boat).has(idx(cur, 8, 9)), true);
 
@@ -6810,7 +6885,7 @@ test('水军过桥读河床：干地断航，浅水只允许小船', () => {
   assert.equal(canStandAt(cur, 7, 6, ship.type, { moving: ship }), false, '大船只有一角踩到浅流也不能停');
   assert.equal(reachableTiles(cur, ship).has(idx(cur, 7, 6)), false);
   assert.equal(reachableTiles(cur, ship).has(idx(cur, 7, 8)), false);
-  cur.bridgeDeck[bridgeCell] = 'water';
+  cur.tiles[bridgeCell].terrain = 'water';
   assert.equal(canStandAt(cur, 7, 6, ship.type, { moving: ship }), true);
   assert.equal(reachableTiles(cur, ship).has(idx(cur, 7, 8)), true);
 });
@@ -6836,8 +6911,8 @@ test('回合事件改变桥下水位，船在原地搁浅并能重新浮起', ()
   assert.ok(dry.ok, dry.ok ? '' : dry.reason);
   const dryBoat = dry.state.units.find((u) => u.id === boat.id);
   assert.ok(dryBoat?.stranded);
-  assert.equal(dry.state.tiles[i].terrain, 'bridge');
-  assert.equal(dry.state.bridgeDeck[i], 'plain');
+  assert.equal(surfaceTerrain(dry.state.tiles[i]), 'bridge');
+  assert.equal(dry.state.tiles[i].terrain, 'plain');
   assert.deepEqual([...reachableTiles(dry.state, dryBoat)], []);
 
   const wet = applyAction(dry.state, { type: 'END_TURN' });
@@ -6845,7 +6920,7 @@ test('回合事件改变桥下水位，船在原地搁浅并能重新浮起', ()
   const wetBoat = wet.state.units.find((u) => u.id === boat.id);
   assert.ok(wetBoat);
   assert.equal(wetBoat.stranded, undefined);
-  assert.equal(wet.state.bridgeDeck[i], 'water');
+  assert.equal(wet.state.tiles[i].terrain, 'water');
   assert.ok(reachableTiles(wet.state, wetBoat).has(idx(wet.state, 8, 8)));
 });
 
@@ -6874,15 +6949,15 @@ test('旧档倒计时和点数制完工各自在本图铺桥，拆桥只恢复�
   const out = next.state;
   assert.equal(out.current, 'B');
   assert.equal(out.units.find((u) => u.id === old.id)?.buildLeft, undefined);
-  assert.equal(out.tiles[earthOld].terrain, 'bridge');
-  assert.equal(out.bridgeDeck[earthOld], 'water');
+  assert.equal(bridgeFacilityAt(out.tiles[earthOld])?.source, 'unit');
+  assert.equal(out.tiles[earthOld].terrain, 'water');
   assert.equal(out.tiles[earthTwin].terrain, 'water');
-  assert.equal(out.bridgeDeck[earthTwin], undefined);
-  assert.equal(out.boards.moon.tiles[moonCell].terrain, 'bridge');
-  assert.equal(out.boards.moon.bridgeDeck[moonCell], 'marsh');
+  assert.equal(bridgeFacilityAt(out.tiles[earthTwin]), undefined);
+  assert.equal(bridgeFacilityAt(out.boards.moon.tiles[moonCell])?.source, 'unit');
+  assert.equal(out.boards.moon.tiles[moonCell].terrain, 'marsh');
   const moonInFog = playerView(out, 'A').state.boards.moon;
   assert.equal(moonInFog.tiles[moonCell].terrain, 'marsh');
-  assert.equal(moonInFog.bridgeDeck[moonCell], undefined, '未发现的桥位不应留在玩家视图里');
+  assert.equal(bridgeFacilityAt(moonInFog.tiles[moonCell]), undefined, '未发现的桥位不应留在玩家视图里');
   const moonBoat = place(out, 'B', 'boat', 8, 5);
   moonBoat.board = 'moon';
   assert.equal(reachableTiles(out, moonBoat).has(moonCell), false, '月球的船只读月球桥下的沼泽');
@@ -6890,8 +6965,8 @@ test('旧档倒计时和点数制完工各自在本图铺桥，拆桥只恢复�
   const cut = applyAction(out, { type: 'DISBAND', unitId: moonBridge.id });
   assert.ok(cut.ok, cut.ok ? '' : cut.reason);
   assert.equal(cut.state.boards.moon.tiles[moonCell].terrain, 'marsh');
-  assert.equal(cut.state.boards.moon.bridgeDeck[moonCell], undefined);
-  assert.equal(cut.state.tiles[earthOld].terrain, 'bridge');
+  assert.equal(bridgeFacilityAt(cut.state.boards.moon.tiles[moonCell]), undefined);
+  assert.equal(surfaceTerrain(cut.state.tiles[earthOld]), 'bridge');
   assert.equal(cut.state.tiles[earthTwin].terrain, 'water');
 });
 
@@ -6901,10 +6976,8 @@ test('洪水冲毁地图桥后，同址新桥可以正常拆除', () => {
   digRiver(s, 8, 3, 12);
   const i = idx(s, 8, 7);
   const nextBridge = idx(s, 8, 9);
-  s.tiles[i].terrain = 'bridge';
-  s.tiles[nextBridge].terrain = 'bridge';
-  s.mapBridges = [i, nextBridge];
-  s.bridgeDeck = { [i]: 'water', [nextBridge]: 'water' };
+  s.tiles[i].bridge = { source: 'map' };
+  s.tiles[nextBridge].bridge = { source: 'map' };
   const zone = { x0: 8, x1: 8, y0: 7, y1: 7 };
   s.config.level = {
     id: 'wash-out-bridge',
@@ -6916,8 +6989,8 @@ test('洪水冲毁地图桥后，同址新桥可以正常拆除', () => {
   const flood = applyAction(s, { type: 'END_TURN' });
   assert.ok(flood.ok, flood.ok ? '' : flood.reason);
   assert.equal(flood.state.tiles[i].terrain, 'deep');
-  assert.deepEqual(flood.state.mapBridges, [nextBridge]);
-  assert.equal(flood.state.bridgeDeck[i], undefined);
+  assert.equal(bridgeFacilityAt(flood.state.tiles[i]), undefined);
+  assert.equal(bridgeFacilityAt(flood.state.tiles[nextBridge])?.source, 'map');
 
   const ebb = applyAction(flood.state, { type: 'END_TURN' });
   assert.ok(ebb.ok, ebb.ok ? '' : ebb.reason);
@@ -6928,7 +7001,7 @@ test('洪水冲毁地图桥后，同址新桥可以正常拆除', () => {
   const cut = applyAction(rebuilt, { type: 'DISBAND', unitId: bridge.id });
   assert.ok(cut.ok, cut.ok ? '' : cut.reason);
   assert.equal(cut.state.tiles[i].terrain, 'water');
-  assert.equal(cut.state.tiles[nextBridge].terrain, 'bridge', '没被冲走的地图桥保持完好');
+  assert.equal(surfaceTerrain(cut.state.tiles[nextBridge]), 'bridge', '没被冲走的地图桥保持完好');
 });
 
 test('桥塌检查完整脚印：陆军一角在桥上也落水，空军照常停留', () => {
@@ -7165,7 +7238,8 @@ test('军营能扎在桥头：桥面也算临水', () => {
   for (let y = 3; y <= 7; y++) for (let x = 3; x <= 7; x++) set(x, y, 'plain');
 
   // (6,6) 是架了桥的那格水。先确认"只有桥、没有水"时也能扎营
-  set(6, 6, 'bridge');
+  set(6, 6, 'water');
+  s.tiles[idx(s, 6, 6)].bridge = { source: 'map' };
   const onBridge = applyAction(s, { type: 'BUILD', unitId: laborer.id, unitType: 'camp', x: 6, y: 5 });
   assert.ok(
     onBridge.ok,
@@ -9590,7 +9664,7 @@ test('桥能沿着已经铺好的桥面往河心接，但不能斜着接', () =>
   assert.ok(second.ok, `第二格也在建造距离内：${!second.ok ? second.reason : ''}`);
   const chained = build(8, 5);
   assert.ok(chained.ok, `前两格铺好之后，第三格应该能接着铺：${!chained.ok ? chained.reason : ''}`);
-  assert.equal(s.tiles[idx(s, 8, 5)].terrain, 'bridge', '铺通之后那一格要变成桥面');
+  assert.equal(surfaceTerrain(s.tiles[idx(s, 8, 5)]), 'bridge', '铺通之后那一格要变成桥面');
 
   // 斜着不认：桥面是一条直线
   s.tiles[idx(s, 8, 6)].terrain = 'water';
@@ -9608,8 +9682,8 @@ test('隔河拆桥：远程能放箭，但一发只算一半', () => {
     if (t.terrain !== 'city') t.terrain = 'plain';
   }
   for (const y of [4, 5]) for (let x = 0; x < s.w; x++) s.tiles[idx(s, x, y)].terrain = 'water';
-  s.tiles[idx(s, 5, 4)].terrain = 'bridge';
   const bridge = place(s, 'B', 'bridge', 5, 4);
+  layUnitBridge(s, bridge);
   const bow = place(s, 'A', 'longbow', 5, 2);
   // Unit 上只有 hp，没有 maxHp——上限得从兵种表读
   const bridgeMax = utype(s, bridge.type).maxHp;
@@ -9666,8 +9740,9 @@ test('AI 拆桥看态势：桥顶到城门口才拆，两军中间的桥不碰',
 
   const home = s.cities.find((c) => c.owner === 'A')!;
   const gateY = home.y - 2;
-  s.tiles[idx(s, home.x, gateY)].terrain = 'bridge';
+  s.tiles[idx(s, home.x, gateY)].terrain = 'water';
   const bridge = place(s, 'B', 'bridge', home.x, gateY);
+  layUnitBridge(s, bridge);
   // 用民兵而不是长弓：射程 1 的兵不会被"顺手围一下墙那边的城"抢走候选，
   // 这一回合它要么拆桥、要么什么都不做
   const bow = place(s, 'A', 'militia', home.x, gateY - 1);
@@ -9685,9 +9760,11 @@ test('AI 拆桥看态势：桥顶到城门口才拆，两军中间的桥不碰',
   // 同一座桥搬到地图正中：离两边都远，谁都不从这里过河
   const mx = Math.floor(s.w / 2);
   const my = Math.floor(s.h / 2);
+  removeUnitBridge(s, bridge);
   bridge.x = mx;
   bridge.y = my;
-  s.tiles[idx(s, mx, my)].terrain = 'bridge';
+  s.tiles[idx(s, mx, my)].terrain = 'water';
+  layUnitBridge(s, bridge);
   bow.x = mx;
   bow.y = my - 1;
   refreshMemory(s);
@@ -9730,8 +9807,7 @@ test('AI 会一直铺到对岸，而不是每回合换个地方重来', () => {
 
   const crossed = (st: GameState) => {
     for (let x = 0; x < st.w; x++) {
-      const row = [4, 5, 6].map((y) => st.tiles[idx(st, x, y)].terrain);
-      if (row.every((t) => t === 'bridge')) return true;
+      if ([4, 5, 6].every((y) => bridgeFacilityAt(st.tiles[idx(st, x, y)]))) return true;
     }
     return false;
   };
@@ -11627,7 +11703,7 @@ function dryTiles(s: GameState, terrain: 'plain' | 'forest' | 'hill'): Array<{ x
       if (t.terrain !== terrain || t.cityId) continue;
       const wet = dirs.some(([dx, dy]) => {
         const n = s.tiles[(y + dy) * s.w + (x + dx)]!;
-        return n.terrain === 'water' || n.terrain === 'bridge';
+        return n.terrain === 'water';
       });
       if (!wet) found.push({ x, y });
     }
@@ -17859,8 +17935,8 @@ test('迷雾：对手架在视野外的桥，看不见就是看不见', () => {
   }
   assert.ok(spot, '总得有一格看不见');
   putTerrain(s, spot!.x, spot!.y, 'water');
-  s.tiles[idx(s, spot!.x, spot!.y)]!.terrain = 'bridge';
-  place(s, 'B', 'bridge', spot!.x, spot!.y);
+  const bridge = place(s, 'B', 'bridge', spot!.x, spot!.y);
+  layUnitBridge(s, bridge);
 
   const i = idx(s, spot!.x, spot!.y);
   assert.equal(
@@ -17870,7 +17946,7 @@ test('迷雾：对手架在视野外的桥，看不见就是看不见', () => {
   );
   // 自己修的桥自己一直知道
   assert.equal(
-    playerView(s, 'B').state.tiles[i]!.terrain,
+    surfaceTerrain(playerView(s, 'B').state.tiles[i]),
     'bridge',
     '自己架的桥对自己不该隐身',
   );
@@ -17878,18 +17954,32 @@ test('迷雾：对手架在视野外的桥，看不见就是看不见', () => {
   place(s, 'A', 'militia', spot.x + 1, spot.y);
   refreshMemory(s);
   assert.equal(
-    playerView(s, 'A').state.tiles[i]!.terrain,
+    surfaceTerrain(playerView(s, 'A').state.tiles[i]),
     'bridge',
     '看得见的时候桥要照实画',
   );
+
+  // 撤掉眼线，再在视野外拆桥。对手仍记得一座桥，但不再收到活设施 ID。
+  s.units = s.units.filter((u) => u.owner !== 'A');
+  removeUnitBridge(s, bridge);
+  s.units = s.units.filter((u) => u.id !== bridge.id);
+  refreshMemory(s);
+  const oldView = playerView(s, 'A').state.tiles[i];
+  assert.deepEqual(oldView.bridge, { source: 'memory' });
+  assert.equal(oldView.terrain, 'water');
+
+  place(s, 'A', 'militia', spot.x + 1, spot.y);
+  refreshMemory(s);
+  assert.equal(bridgeFacilityAt(playerView(s, 'A').state.tiles[i]), undefined);
 
   // 地图自带的路桥（下面没有桥单位）不受影响
   const s2 = createMatch({ ...DEFAULT_CONFIG, size: 16 }, 5354);
   s2.fog = true;
   s2.units = [];
   const j = idx(s2, 1, 14);
-  s2.tiles[j]!.terrain = 'bridge';
-  assert.equal(playerView(s2, 'A').state.tiles[j]!.terrain, 'bridge', '地形桥不该被藏起来');
+  s2.tiles[j] = { terrain: 'water', cityId: null, bridge: { source: 'map' } };
+  s2.memory.A.bridgesByBoard = { earth: { [j]: true } };
+  assert.equal(surfaceTerrain(playerView(s2, 'A').state.tiles[j]), 'bridge', '公开地图上的预设桥会留在记忆中');
 });
 
 test('飞行：飞行单位可以飞到深水上', () => {

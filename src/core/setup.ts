@@ -1,3 +1,4 @@
+import { migrateBridges, surfaceTerrain } from './bridges.ts';
 /**
  * 开局：把一份对局配置变成一局具体的游戏。
  *
@@ -21,7 +22,7 @@ import { validateFixedMap } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
 import { PLAYER_ORDER } from './types.ts';
-import type { City, GameState, MatchConfig, PlayerId, Terrain, Tile, Unit, UnitTypeDef } from './types.ts';
+import type { City, GameState, MatchConfig, PlayerId, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -881,33 +882,6 @@ export function createMatch(
     tiles,
     cities,
     units,
-    /*
-     * 地图自带的桥面：开局时地形就是桥的那些格。
-     *
-     * 必须在**建城之后**扫（建城会把格子改成 city，但城不会压在桥上；
-     * 顺序其实无所谓，写在这里只是因为这是 tiles 定稿的地方）。
-     */
-    mapBridges: (() => {
-      const out: number[] = [];
-      for (let i = 0; i < tiles.length; i += 1) {
-        if (tiles[i]?.terrain === 'bridge') out.push(i);
-      }
-      return out;
-    })(),
-    /*
-     * 地图桥的"河床"：一律按水域记。
-     *
-     * 地图字符只有一个 `=`，它不表达桥下是水还是沼泽，而现有三张内置关的桥
-     * 都是跨水的。记下来是为了让"事件把这一片水位改浅之后，拆桥能还原成浅水"
-     * 这条路对地图桥也成立（以前只有工兵桥才有原地形记录）。
-     */
-    bridgeDeck: (() => {
-      const out: Record<string, Terrain> = {};
-      for (let i = 0; i < tiles.length; i += 1) {
-        if (tiles[i]?.terrain === 'bridge') out[String(i)] = 'water';
-      }
-      return out;
-    })(),
     // 四个席位都建出来（这一局没坐人的席位名字和金币留着也没人读：
     // 所有遍历都走 seatsOf，不会碰它们）。这样 `players[p]` 永远是定义好的。
     players: {
@@ -937,6 +911,8 @@ export function createMatch(
     // 有未登场的席位才写这个字段：普通对局和以前一字不差
     ...(hiddenSeatList.length > 0 ? { levelState: { fired: [], hidden: [...hiddenSeatList] } } : {}),
   };
+
+  migrateBridges(state);
 
   /*
    * 关卡点名的开局兵（`LevelDef.deploy`）。
@@ -1136,7 +1112,7 @@ function freeSpotNear(
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= w || y >= h) continue;
         const t = tiles[y * w + x];
-        if (!t || !passable(t.terrain) || t.terrain === 'city') continue;
+        if (!t || !passable(surfaceTerrain(t)) || t.terrain === 'city') continue;
         if (units.some((u) => u.x === x && u.y === y)) continue;
         return { x, y };
       }

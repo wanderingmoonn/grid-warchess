@@ -1,3 +1,4 @@
+import { surfaceTerrain } from "../bridges.ts";
 /**
  * 航道投送——"一个单位从图 A 到图 B"的唯一一条路。
  *
@@ -72,7 +73,7 @@ export function registerOrbitArrival(fn: OrbitArrival): void {
 function freeSpotOn(s: GameState, board: BoardId, x: number, y: number): boolean {
   // 按图取格：`tileOn` 认"地球的格在 s 上、别的图在 boards 里"这条约定
   const tile = tileOn(s, board, x, y);
-  if (!tile || !passable(tile.terrain)) return false;
+  if (!tile || !passable(surfaceTerrain(tile))) return false;
   for (const u of s.units) {
     if (boardIdOf(u) !== board) continue;
     for (const t of tilesOfUnit(s, u)) {
