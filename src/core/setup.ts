@@ -65,6 +65,7 @@ export function clampBoardSize(n: unknown): number {
  * 现代图小了又摆不开坦克和火炮。开局面板选时代时会自动换成对应尺寸。
  */
 export const DEFAULT_CONFIG: MatchConfig = {
+  facilityRules: 'neutral',
   size: 12,
   startEra: 1,
   aiOpponent: false,
@@ -438,6 +439,7 @@ export function createMatch(
     if (extraCities.D) out.D = extraCities.D.map(clampCityInto);
     return out;
   };
+  const mapGenerationVersion = config.mapGenerationVersion === 1 ? 1 : 2;
   const layout =
     fixedMap && multiOk
       ? layoutFromRows(
@@ -464,6 +466,7 @@ export function createMatch(
               players: playerCount === 3 ? 3 : 4,
               citySize,
               style: config.mapStyle,
+              mapGenerationVersion,
               twoCities: config.twoCities === true,
               // 和双人同一个口径：只有本局真正启用的扩展才能贡献地貌
               // （高原/峡谷/沼泽/群岛/大川）。扩展关掉，这几种就不该出现。
@@ -478,6 +481,7 @@ export function createMatch(
               style: config.mapStyle ?? 'random',
               symmetry: config.mapSymmetry ?? 'fair',
               citySize,
+              mapGenerationVersion,
               // 只能画本局真正启用的扩展带来的地形。关掉「地形高差」的局里
               // 一格台地/熔岩都不会出现——老规则、老存档不受影响。
               expansions: expansionIds.filter((id) => liveExpansions.has(id)),
@@ -559,7 +563,7 @@ export function createMatch(
       1,
       Math.min(eraCeilingFor(expansionIds), level?.seats?.cityEra?.[owner] ?? startEra),
     );
-    cities.push(placeCityUnit(tiles, w, {
+    cities.push(placeCityUnit({ w, tiles }, {
       id,
       x: left,
       y: top,
@@ -715,9 +719,11 @@ export function createMatch(
     version: 4,
     seed,
     config: {
+      facilityRules: config.facilityRules ?? 'neutral',
       size: clampBoardSize(config.size),
       startEra,
       mapStyle: config.mapStyle ?? 'random',
+      mapGenerationVersion,
       mapSymmetry: config.mapSymmetry ?? 'fair',
       // 城市边长要存进存档：读档之后建城、上帝模式摆城、界面画城都读它
       citySize,

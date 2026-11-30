@@ -158,7 +158,14 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
     // 新报告：原样用它。这里也要覆盖 size/startEra —— 报告顶层的这几个字段是
     // 从同一个 config 抄出来的，两边不一致说明文件被改过，以 config 为准。
     return {
-      config: { ...r.config, size: r.config.size || size, startEra: r.config.startEra ?? startEra, playerCount },
+      config: {
+        ...r.config,
+        facilityRules: r.config.facilityRules ?? 'legacy',
+        mapGenerationVersion: r.config.mapGenerationVersion ?? 1,
+        size: r.config.size || size,
+        startEra: r.config.startEra ?? startEra,
+        playerCount,
+      },
       exact: true,
       warns,
     };
@@ -166,6 +173,8 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
 
   // 老报告：只能按"原版全军 + 报告的扩展"重建
   const config: MatchConfig = {
+    facilityRules: 'legacy',
+    mapGenerationVersion: 1,
     size,
     startEra,
     playerCount,
@@ -201,7 +210,7 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
    * 带 `initial` 时直接从那一步开始走，`config` 只用来显示和兜底。
    */
   if (report.initial) {
-    const saved = decodeGameState(report.initial);
+    const saved = decodeGameState(report.initial, config.facilityRules ?? 'legacy');
     if (!saved) return { ok: false, reason: '这份复盘的开局快照缺失或格式有误。' };
     initial = saved;
   } else {

@@ -1,4 +1,4 @@
-import { surfaceTerrain } from "../core/bridges.ts";
+import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 /**
  * 侧栏面板。
  *
@@ -82,6 +82,7 @@ import {
   cityTiles,
   disbandRefundOf,
   distToCity,
+  distBetweenUnits,
   effectiveRange,
   effectiveStats,
   elementOf,
@@ -97,6 +98,8 @@ import {
   produceAt,
   recruitResCost,
   recruitSpawnCells,
+  rebuildCost,
+  rebuildProblem,
   incomeResOf,
   unitYield,
   unitsOf,
@@ -110,7 +113,7 @@ import {
 import { upgradeTargetOf } from '../core/era-routes.ts';
 import { seatsOf } from '../core/types.ts';
 import { skillsOf } from '../core/query.ts';
-import type { GameState, PlayerId, ProduceSource, Unit, UnitTypeDef } from '../core/types.ts';
+import type { City, GameState, PlayerId, ProduceSource, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
 
 /**
@@ -1214,6 +1217,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       }
 
       const info = TERRAIN_INFO[terrain];
+      const bridge = seen ? bridgeAt(tile) : undefined;
       const lines = describeTerrain(terrain, s);
       /*
        * 这张图的**环境**（外空之类）：和地形无关，整张图都这样。
@@ -1251,6 +1255,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="stat-grid stat-grid-tile">
           <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}进入消耗</span><b>${info.cost}</b></div>
           <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}防御加成</span><b>${info.defense}</b></div>
+          ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久</b></div>` : ''}
           ${
             hazards.length > 0
               ? `<div class="info-row stat-wide"><span class="stat-lbl">环境</span><b style="color:var(--b)">${escapeHtml(
@@ -1535,6 +1540,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         })
         .join('')}</div>
       ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
+      ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
       ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
         aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
         ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : readyToAttack && input.combatTargetCount === 0 ? '无可攻击目标' : '攻击预览'}</span></button>` : ''}
@@ -1746,6 +1752,18 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
   `;
 }
 
+function rebuildButton(s: GameState, unit: Unit, site?: City): string {
+  const city = site ?? s.cities.find((entry) =>
+    entry.ruined && entry.owner === null && boardIdOf(entry) === boardIdOf(unit) &&
+    distBetweenUnits(s, entry, unit) === 0);
+  if (!city) return '';
+  const cost = rebuildCost(city, s.config.freeRebuild === true);
+  const problem = rebuildProblem(s, unit, city);
+  return `<button class="btn btn-sm btn-block" data-act="rebuild-city" data-unit="${escapeHtml(unit.id)}"
+    data-city="${escapeHtml(city.id)}"${problem ? ' disabled title="' + escapeHtml(problem) + '"' : ''}>
+    重建 · ${cost} 金</button>`;
+}
+
 function renderCity(input: PanelInput, myTurn: boolean): string {
   const { view, me, selectedCityId } = input;
   const s = view.state;
@@ -1770,7 +1788,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       const memo = view.rememberedCities.get(city.id);
       const coord = `${String.fromCharCode(65 + city.x)}${city.y + 1}`;
       const sub = memo
-        ? `坐标 ${coord} · 上次看到：${s.players[memo.owner]?.name ?? memo.owner} · ${
+        ? `坐标 ${coord} · 上次看到：${memo.owner ? s.players[memo.owner]?.name ?? memo.owner : '中立废墟'} · ${
             eraDef(memo.era).name
           }（第 ${memo.seenAt} 行动）`
         : `坐标 ${coord}`;
@@ -1791,10 +1809,21 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     return `<div class="unit-head">
         <div class="city-head-copy">
           <div class="unit-title">${city.ruined ? '废墟' : '城市'} ${cityName(city)}</div>
-          <div class="unit-sub">${s.players[city.owner].name} · ${eraDef(city.era).name}</div>
+          <div class="unit-sub">${city.owner ? s.players[city.owner].name : '中立'} · ${eraDef(city.era).name}</div>
         </div>
       </div>
       <div class="hint">城墙状态未知</div>`;
+  }
+
+  if (city.owner === null) {
+    const residents = myTurn && !input.spectator && !input.replay ? s.units.filter((unit) =>
+      unit.owner === me && boardIdOf(unit) === boardIdOf(city) && distBetweenUnits(s, unit, city) === 0) : [];
+    const resident = residents.find((unit) => rebuildProblem(s, unit, city) === null) ?? residents[0];
+    return `<div class="unit-head"><div class="city-head-copy">
+      <div class="unit-title">中立废墟 ${cityName(city)}</div>
+      <div class="unit-sub">${eraDef(city.era).name}</div>
+    </div></div>
+    ${resident ? rebuildButton(s, resident, city) : '<div class="hint">陆军入驻后可重建。</div>'}`;
   }
 
   /*
@@ -1868,7 +1897,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       // 只能由产兵建筑造的（法器、船坞的船）城市产线不列——规则层也这么挡
       !d.campOnly &&
       eraWindowOk(s, d, city.era) &&
-      canUseType(s, city.owner, d.id),
+      canUseType(s, me, d.id),
   );
   /*
    * 升级后会解锁什么。

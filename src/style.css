@@ -236,9 +236,9 @@
 /* 「减少动态效果」：与主题正交的第二个开关。
    不是把时长调小，而是**整段关掉**——动画前庭敏感的人要的是"不动"，
    不是"动得快一点"。 */
-[data-motion='reduced'] *,
-[data-motion='reduced'] *::before,
-[data-motion='reduced'] *::after {
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
   animation-duration: 0.001ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
@@ -609,8 +609,15 @@ body {
   height: 0;
 }
 
-/* 放大之后：铺满整个可用画布，隐藏双侧原生滚动条，靠鼠标拖拽 / 手指滑动 / 滚轮平移；
-   flex + 子项 margin:auto 确保小于视口的轴自动居中、大于视口的轴从 0 起完整可滚且不裁切左上角。 */
+.board-stage {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 放大后由舞台撑出实际滚动范围，同时在较短的轴上居中。 */
 .board-scroll.zoomed {
   display: flex;
   align-items: flex-start;
@@ -623,9 +630,16 @@ body {
   flex: 0 0 auto;
 }
 
-.board-scroll.zoomed > .board {
-  flex: 0 0 auto;
-  margin: auto;
+.board-scroll.zoomed > .board-stage {
+  width: max-content;
+  min-height: 100%;
+}
+
+@media (min-width: 921px) {
+  /* 宽屏上棋盘缩放后仍可能横向放得下，保留一小段横移空间。 */
+  .board-scroll.zoomed > .board-stage {
+    min-width: calc(100% + clamp(64px, 8vw, 144px));
+  }
 }
 
 .board-scroll.zoomed.dragging {
@@ -635,7 +649,7 @@ body {
 }
 
 .board-scroll.orbiting,
-.board-scroll.orbiting .angled-board {
+.board-scroll.orbiting .board {
   cursor: grabbing;
   user-select: none;
 }
@@ -739,6 +753,7 @@ body {
   padding: 0;
   background: transparent;
   box-shadow: none;
+  cursor: pointer;
 }
 
 .board.has-angled-view > :not(.angled-board, .combat-cues) {
@@ -750,7 +765,7 @@ body {
   inset: 0;
   width: 100%;
   height: 100%;
-  cursor: pointer;
+  pointer-events: none;
 }
 
 .angled-board[hidden] {
@@ -1317,6 +1332,10 @@ body {
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.6) inset,
     0 8px 28px rgba(60, 50, 30, 0.14);
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -2321,18 +2340,12 @@ html[data-terrain='on'][data-ui-layout='refined'] .tile:is(.t-water, .t-deep, .t
       calc(var(--wx, 0px) - 168px) var(--wy, 0px);
   }
 }
-/* 大地图逐格 repaint 太贵；系统要求减少动效时也不该动 */
+/* 大地图省去逐格重绘，减少动效时也使用静态水面。 */
 html[data-terrain='on'] .board.big .tile.t-water,
 html[data-terrain='on'] .board.big .tile.t-deep,
-html[data-terrain='on'] .board.big .tile.t-shallow {
+html[data-terrain='on'] .board.big .tile.t-shallow,
+html[data-terrain='on'][data-motion='reduced'] .tile:is(.t-water, .t-deep, .t-shallow) {
   animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  html[data-terrain='on'] .tile.t-water,
-  html[data-terrain='on'] .tile.t-deep,
-  html[data-terrain='on'] .tile.t-shallow {
-    animation: none;
-  }
 }
 html[data-terrain='on'] .tile.t-deep::before {
   display: none;
@@ -2872,10 +2885,6 @@ html[data-terrain='on'] .tile.t-mountain {
  * 闪烁用 `step-end` 硬开关，不是渐隐渐显：
  * 渐隐看起来像"颜色在呼吸"，硬开关才像"在闪"。每档都有一半时间是亮着的，
  * 所以不会出现"整片战场忽明忽暗"的观感。
- *
- * ⚠️ 这里**故意不写 `prefers-reduced-motion`**：
- * 这一层本身就是"刚刚被打"的信号，关掉动画等于把这个信息关掉一半。
- * 它是玩家主动看到的一瞬间提示（出手一次就收），不是常驻背景动画。
  */
 /* ---------------- 扩展的棋盘视图（灵气浓度等） ---------------- */
 /*
@@ -2981,17 +2990,9 @@ html[data-terrain='on'] .tile.t-mountain {
   }
 }
 
-/*
- * 减弱动态偏好：脉冲换成一次淡出。
- *
- * 常驻层是故意不关的（它本身就是"刚挨打"的信号），但这一层是**新**加的一次性
- * 效果，两下脉冲在 0.7 秒内落在光敏感的门槛附近，没有必要冒这个险——
- * 信息一点没少，只是不再闪。
- */
-@media (prefers-reduced-motion: reduce) {
-  .fx-heat.flash {
-    animation: fx-heat-soft 0.5s ease-out both;
-  }
+/* 减少动效时保留一次短暂的淡出，让受击提示可见。 */
+html[data-motion='reduced'] .fx-heat.flash {
+  animation: fx-heat-soft 0.5s ease-out both !important;
 }
 
 @keyframes fx-heat-soft {
@@ -3467,15 +3468,17 @@ html[data-ui-layout='refined'] .board.fog {
   display: block;
   width: 86%;
   height: 86%;
-  object-fit: contain;
+  background: center / contain no-repeat;
   image-rendering: pixelated;
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
 }
 
-.unit:hover .unit-inner {
-  transform: translateY(-1px) scale(1.04);
+@media (hover: hover) {
+  .unit:hover .unit-inner {
+    transform: translateY(-1px) scale(1.04);
+  }
 }
 
 .unit.selected .unit-inner {
@@ -4150,12 +4153,6 @@ html[data-ui-layout='refined'] .city-plate :is(.city-stale, .city-ruin) {
 
 html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
   animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .combat-cues[data-phase='result'] .combat-cue b {
-    animation: none;
-  }
 }
 
 .side-drawer > .combat-preview {
@@ -10648,8 +10645,9 @@ a.btn {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 0.85; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .title-bg i { animation: none; opacity: 0.5; }
+html[data-motion='reduced'] .title-bg i {
+  animation: none;
+  opacity: 0.5;
 }
 
 .title-inner {
@@ -11336,10 +11334,6 @@ a.btn {
   50% { outline-color: rgba(216, 137, 43, 0.35); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .tut-ring { animation: none; }
-}
-
 /* ── 新手教程：整座敌城的红框 ──
  *
  * 挂在城市自己的 `.city-block` 上（那块本来就是一座城的整框），而不是给四个格子
@@ -11358,10 +11352,6 @@ a.btn {
   50% { border-color: rgba(217, 72, 63, 0.55); box-shadow: 0 0 0 6px rgba(217, 72, 63, 0.06); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .city-block.tut-city-ring { animation: none; }
-}
-
 /* 自家城的教程框用琥珀色：和"敌城红框"分开，也和红方自身的红色边不撞色 */
 .city-block.tut-city-ring-own {
   border-color: var(--warn-deep);
@@ -11375,8 +11365,8 @@ a.btn {
   50% { border-color: rgba(216, 137, 43, 0.55); box-shadow: 0 0 0 6px rgba(216, 137, 43, 0.08); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .city-block.tut-city-ring-own { animation: none; }
+html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-block.tut-city-ring-own) {
+  animation: none;
 }
 
 /* ── 战报卡 ──
@@ -12951,6 +12941,22 @@ a.btn {
     width: 348px;
   }
 
+  .main.board-zoomed {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(404px, 42%);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .main.board-zoomed > .side-drawer {
+    position: relative;
+    inset: auto;
+    align-self: start;
+    justify-self: end;
+    max-width: calc(100% - 28px);
+    margin: 12px 16px 0 12px;
+  }
+
   .toast {
     top: calc(var(--chrome, 48px) + 12px);
     bottom: auto;
@@ -13546,19 +13552,13 @@ a.btn {
   box-shadow: var(--hud-shadow-sm);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .modal-mask > .modal,
-  .handoff-card {
-    animation: none;
-  }
+html[data-motion='reduced'] .modal-mask > .modal,
+html[data-motion='reduced'] .handoff-card {
+  animation: none;
+}
 
-  .rogue-card,
-  .setup-preset,
-  .recruit-grid > .recruit-wrap,
-  .title-resume .title-iso-wrap,
-  .side-drawer {
-    transition: none;
-  }
+html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .recruit-wrap, .title-resume .title-iso-wrap, .side-drawer) {
+  transition: none;
 }
 
 /*

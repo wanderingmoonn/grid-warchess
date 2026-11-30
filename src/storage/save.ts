@@ -185,7 +185,7 @@ export function loadMatch(): GameState | null {
   flushMatchSave();
   try {
     const parsed = readMatchRecord(localStorage, scopedKey);
-    if (!isValidState(parsed)) return null;
+    if (!parsed) return null;
     /*
      * 关卡改过之后：**照样续档，只提醒一句**。
      *
@@ -266,24 +266,6 @@ export function backupMatch(): void {
     // JSON 已损坏时保留原文本。
   }
   if (raw) localStorage.setItem(key, raw);
-}
-
-function isValidState(s: unknown): s is GameState {
-  if (!s || typeof s !== 'object') return false;
-  const o = s as Partial<GameState>;
-  return (
-    // 版本必须对上，否则结构字段可能缺失，读出来会到处崩
-    o.version === 4 &&
-    typeof o.w === 'number' &&
-    typeof o.h === 'number' &&
-    Array.isArray(o.tiles) &&
-    Array.isArray(o.units) &&
-    Array.isArray(o.cities) &&
-    !!o.players &&
-    !!o.memory &&
-    !!o.config &&
-    !!o.unitTypes
-  );
 }
 
 /** 导出成一段文本，可以直接发微信给对方 */

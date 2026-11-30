@@ -1,4 +1,5 @@
 import { shareBoardTiles } from '../core/board.ts';
+import { decodeGameState, encodeGameState, type StoredGameState } from '../core/state-file.ts';
 import type { Board, BoardId, GameState, Tile } from '../core/types.ts';
 
 export const MATCH_KEY = 'warchess:match:v1';
@@ -7,10 +8,9 @@ const deltaKey = (key: string): string => key + ':delta';
 type TileChange = [index: number, tile: Tile];
 type TerrainBase = Pick<Board, 'w' | 'h' | 'tiles'>;
 type BoardDelta = Omit<Board, 'tiles'> & { cells?: TileChange[] };
-type MatchBase = GameState & { saveId?: string };
 interface MatchDelta {
   saveId: string;
-  state: Omit<GameState, 'unitTypes' | 'tiles' | 'boards'>;
+  state: Omit<StoredGameState, 'unitTypes' | 'tiles' | 'boards'>;
   cells?: TileChange[];
   boards?: Record<BoardId, BoardDelta>;
 }
@@ -54,7 +54,7 @@ function compatible(base: Checkpoint, key: string, s: GameState): boolean {
 /** 主键保留可独立恢复的完整检查点。平时只覆盖同一检查点的动态字段。 */
 export function writeMatchRecord(storage: Storage, key: string, s: GameState): void {
   if (checkpoint && compatible(checkpoint, key, s)) {
-    const { tiles, unitTypes, boards, ...state } = s;
+    const { tiles, unitTypes, boards, ...state } = encodeGameState(s);
     const base = checkpoint;
     const delta: MatchDelta = {
       saveId: base.saveId,
@@ -68,7 +68,7 @@ export function writeMatchRecord(storage: Storage, key: string, s: GameState): v
   }
 
   const saveId = globalThis.crypto?.randomUUID?.() ?? (Date.now() + '-' + Math.random());
-  storage.setItem(key, JSON.stringify({ ...s, saveId }));
+  storage.setItem(key, JSON.stringify({ ...encodeGameState(s), saveId }));
   checkpoint = {
     ...sharedTerrain(s), key, saveId, seed: s.seed, unitTypes: s.unitTypes,
     boards: s.boards && Object.fromEntries(Object.entries(s.boards).map(([id, board]) => [id, sharedTerrain(board)])),
@@ -89,20 +89,21 @@ function patchedTiles(tiles: Tile[], changes?: TileChange[]): Tile[] {
 export function readMatchRecord(storage: Storage, key = MATCH_KEY): GameState | null {
   const raw = storage.getItem(key);
   if (!raw) return null;
-  const parsed = JSON.parse(raw) as MatchBase | null;
-  if (!parsed || !parsed.saveId) return parsed;
-  const { saveId, ...base } = parsed;
+  const parsed = JSON.parse(raw) as { saveId?: string } | null;
+  if (!parsed) return null;
+  const { saveId, ...stored } = parsed;
+  const base = decodeGameState(stored);
+  if (!base || !saveId) return base;
   const update = storage.getItem(deltaKey(key));
   if (!update) return base;
   try {
     const delta = JSON.parse(update) as MatchDelta;
     const state = delta.state;
     if (delta.saveId !== saveId || state.seed !== base.seed || state.version !== base.version ||
-        state.w !== base.w || state.h !== base.h || !state.config || !state.players || !state.memory ||
-        !Array.isArray(state.units) || !Array.isArray(state.cities)) return base;
+        state.w !== base.w || state.h !== base.h) return base;
     const boards = delta.boards && Object.fromEntries(Object.entries(delta.boards).map(([id, { cells, ...board }]) =>
       [id, { ...board, tiles: patchedTiles(base.boards![id]!.tiles, cells) }]));
-    return { ...delta.state, unitTypes: base.unitTypes, tiles: patchedTiles(base.tiles, delta.cells), boards };
+    return decodeGameState({ ...state, unitTypes: base.unitTypes, tiles: patchedTiles(base.tiles, delta.cells), boards }) ?? base;
   } catch {
     return base;
   }

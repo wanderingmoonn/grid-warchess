@@ -112,7 +112,10 @@ try {
   const seated = first.result === 'ok' ? first : second;
   if (seated === second) tokenB = competingToken;
   assert.equal(seated.snapshot?.state.units.some((unit) => unit.id === a.id), false);
-  assert.deepEqual(seated.snapshot?.state.tiles[bridgeCell]?.bridge, { source: 'unit', unitId: 'hidden-bridge' });
+  assert.deepEqual(seated.snapshot?.state.tiles[bridgeCell]?.bridge, {
+    source: 'built', id: 'hidden-bridge', type: 'bridge', hp: 25, maxHp: 40, armor: 0,
+  });
+  assert.equal(seated.snapshot?.state.units.some((unit) => unit.id === 'hidden-bridge'), false);
   assert.equal(JSON.stringify(seated).includes(tokenA), false);
   assert.equal((await post<Claim>(room + '/claim', { seat: 'B', token: tokenB })).result, 'ok');
 
@@ -136,9 +139,9 @@ try {
   const idleBytes = Buffer.byteLength(JSON.stringify(idle));
   assert.ok(idleBytes * 20 < fullBytes, '空闲同步的响应应小于完整棋局的 5%');
   console.log(`16×16 迷雾房间：完整棋局 ${fullBytes} B，空闲同步 ${idleBytes} B`);
-  const { _head, ...legacy } = JSON.parse(readFileSync(roomFile, 'utf8'));
+  const { _head, ...legacyRoom } = JSON.parse(readFileSync(roomFile, 'utf8'));
   assert.ok(_head);
-  writeFileSync(roomFile, JSON.stringify(legacy));
+  writeFileSync(roomFile, JSON.stringify(legacyRoom));
   assert.deepEqual(await post(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 }), idle);
   let bodyReads = 0;
   const readFile = fs.readFileSync;
@@ -163,6 +166,9 @@ try {
   }, 403);
   await post(room + '/action', {
     token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: a.id, targetId: b.id },
+  }, 422);
+  await post(room + '/action', {
+    token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: a.id, targetId: 'hidden-bridge', x: b.x + 1, y: b.y },
   }, 422);
   const ended = await post<RoomSnapshot>(room + '/action', {
     token: tokenA, revision: 0, action: { type: 'END_TURN' },
@@ -200,6 +206,11 @@ try {
       }
     }
   }
+  const bridgeIndex = 8 * townMatch.w + 6;
+  townMatch.tiles[bridgeIndex] = {
+    terrain: 'water', cityId: null,
+    bridge: { source: 'built', id: 'visible-bridge', type: 'bridge', hp: 1, maxHp: 40, armor: 0 },
+  };
   const townRoom = await post<Opened>('/rooms', { mode: 'current', state: townMatch, token: tokenA });
   const townRoute = '/rooms/' + townRoom.snapshot.code;
   const townFile = join(folder, 'rooms', townRoom.snapshot.code + '.json');
@@ -228,6 +239,35 @@ try {
   assert.equal(savedTown.undo.pieces.find((piece) => piece.id === front.id)?.hp, 100);
   const restored = await post<RoomSnapshot>(townRoute + '/undo', { token: tokenA, revision: siegeResult.revision });
   assert.deepEqual(restored.state.cities, resumed.state.cities);
+  const collapsed = await post<RoomSnapshot>(townRoute + '/action', {
+    token: tokenA, revision: restored.revision,
+    action: { type: 'ATTACK', unitId: 'attacker', targetId: 'visible-bridge', x: 6, y: 8 },
+  });
+  assert.deepEqual(collapsed.state.tiles[bridgeIndex], { terrain: 'water', cityId: null });
+  assert.equal(collapsed.canUndo, true);
+  const back = await post<RoomSnapshot>(townRoute + '/undo', { token: tokenA, revision: collapsed.revision });
+  assert.deepEqual(back.state.tiles[bridgeIndex], townMatch.tiles[bridgeIndex]);
+
+  const facilities = structuredClone(townMatch);
+  const site = facilities.cities.find((candidate) => candidate.id === front.id)!;
+  site.ruined = true;
+  site.hp = 0;
+  facilities.fog = false;
+  facilities.players.A.gold = 900;
+  facilities.units[0]!.x = site.x;
+  facilities.units[0]!.y = site.y;
+  const facilityRoom = await post<Opened>('/rooms', { mode: 'current', state: facilities, token: tokenA });
+  const facilityRoute = '/rooms/' + facilityRoom.snapshot.code;
+  await post<Claim>(facilityRoute + '/claim', { seat: 'B', token: tokenB });
+  const rebuild = { type: 'REBUILD', unitId: 'attacker', cityId: site.id };
+  await post(facilityRoute + '/action', { token: tokenB, revision: 0, action: rebuild }, 403);
+  const repaired = await post<RoomSnapshot>(facilityRoute + '/action', { token: tokenA, revision: 0, action: rebuild });
+  assert.equal(repaired.state.cities.find((candidate) => candidate.id === site.id)?.owner, 'A');
+  assert.equal(repaired.state.players.A.gold, 650);
+  assert.equal(repaired.canUndo, true);
+  const unbuilt = await post<RoomSnapshot>(facilityRoute + '/undo', { token: tokenA, revision: repaired.revision });
+  assert.equal(unbuilt.state.cities.find((candidate) => candidate.id === site.id)?.owner, null);
+  assert.equal(unbuilt.state.players.A.gold, 900);
 
   const open = await post<Opened>('/rooms', { mode: 'standard', token: tokenA, fog: false });
   const watch = await post<RoomSnapshot>(`/rooms/${open.snapshot.code}/snapshot`, {});

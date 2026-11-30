@@ -1,5 +1,5 @@
 import { combatTargetOf, isCityUnit } from '../src/core/query.ts';
-import { migrateBridges } from '../src/core/bridges.ts';
+import { bridgeCombatTarget, migrateBridges } from '../src/core/bridges.ts';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { isAiSide, aiLevelOf, engineForAi, DEFAULT_BUDGET, aiStepCap } from '../src/core/ai-meta.ts';
 import { boardIdOf, boardOf } from '../src/core/board.ts';
@@ -21,7 +21,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOKEN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const DRAFT_ACTIONS = new Set(['DRAFT_START', 'DRAFT_SKIP', 'DRAFT_BAN', 'DRAFT_PICK', 'DRAFT_TIMEOUT']);
 const ACTION_FIELDS = {
-  MOVE: ['unitId','x','y'], ATTACK: ['unitId','targetId','x','y','weapon'], SIEGE: ['unitId','cityId','x','y','weapon'],
+  MOVE: ['unitId','x','y'], REBUILD: ['unitId','cityId'], ATTACK: ['unitId','targetId','x','y','weapon'], SIEGE: ['unitId','cityId','x','y','weapon'],
   RECRUIT: ['unitId','cityId','unitType','x','y'], BUILD: ['unitId','unitType','x','y'],
   MOUNT: ['unitId','moduleId'], UNMOUNT: ['unitId','moduleId'], USE_DEVICE: ['unitId','deviceId','x','y','targetId'],
   RECHARGE: ['unitId'], LAUNCH: ['unitId'], RECOVER: ['unitId','planeId'], LOAD: ['unitId','cargoId'],
@@ -54,6 +54,11 @@ function authorizedSeat(room, token) {
 function checkedRoom(room) {
   if (!room) fail(404, '房间不存在');
   if (room.protocol !== 2) fail(410, '这个房间使用旧版权限协议，请重新建房');
+  return room;
+}
+
+function decodeRoom(record) {
+  const room = checkedRoom(record);
   const state = decodeGameState(room.state);
   if (!state) fail(422, '房间棋局无法读取');
   room.state = migrateBridges(state);
@@ -63,7 +68,7 @@ function checkedRoom(room) {
 }
 
 function fromDisk(code) {
-  return checkedRoom(readRow(TABLE, code));
+  return decodeRoom(readRow(TABLE, code));
 }
 
 function info(room) {
@@ -83,13 +88,9 @@ function roomHead(room) {
 }
 
 function persistRoom(room) {
-  // 落盘用紧凑的 pieces 形态（单位和城混在一个数组里）；读回时由 checkedRoom 解码。
-  const head = roomHead(room);
   writeRow(TABLE, {
-    ...room,
-    state: encodeGameState(room.state),
-    undo: room.undo ? encodeGameState(room.undo) : undefined,
-  }, head);
+    ...room, state: encodeGameState(room.state), undo: room.undo ? encodeGameState(room.undo) : undefined,
+  }, roomHead(room));
 }
 
 function snapshot(room, seat, head = info(room)) {
@@ -213,8 +214,10 @@ function applyRoomAction(room, seat, raw) {
   if (state.fog && (action.type === 'ATTACK' || action.type === 'SIEGE')) {
     const view = playerView(state, seat, false, true);
     const target = combatTargetOf(state, action);
-    if (!target) fail(422, '当前无法选择这个目标');
-    if (isCityUnit(target)) {
+    if (!target) {
+      const attacker = view.state.units.find((unit) => unit.id === action.unitId);
+      if (!attacker || !bridgeCombatTarget(view.state, attacker, action)) fail(422, '当前无法选择这个目标');
+    } else if (isCityUnit(target)) {
       const id = boardIdOf(target);
       const visible = new Set(view.visibleByBoard[id] ?? []);
       const { w } = boardOf(state, id);
@@ -364,7 +367,7 @@ function countPresence(code, seat, clientId) {
 
 function readRequest(code, op, body) {
   return withRowHead(TABLE, code, (header, read, remember) => {
-    const room = () => checkedRoom(read());
+    const room = () => decodeRoom(read());
     const validHead = object(header?.info) && object(header.credentials);
     // 头里没有棋局，只够校验协议版本；解码/migrate 留给真正读到局面的路径。
     if (validHead && header.protocol !== 2) fail(410, '这个房间使用旧版权限协议，请重新建房');

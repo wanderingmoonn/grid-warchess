@@ -313,8 +313,18 @@ export interface SkillDef {
   custom?: Record<string, unknown>;
 }
 
+export interface BuiltBridge {
+  source: 'built';
+  id: string;
+  type: string;
+  hp: number;
+  maxHp: number;
+  armor: number;
+}
+
 export type BridgeFacility =
   | { source: 'map' }
+  | BuiltBridge
   | { source: 'unit'; unitId: string }
   | { source: 'memory' };
 
@@ -946,7 +956,7 @@ export interface UnitTypeDef {
 /** 单位和固定设施共用的棋盘身份与耐久。 */
 export interface BoardPiece {
   id: string;
-  owner: PlayerId;
+  owner: PlayerId | null;
   /** 左上角格坐标。 */
   x: number;
   y: number;
@@ -958,6 +968,8 @@ export interface BoardPiece {
 /** 城市是能受击的固定单位，废墟继续使用原有 ID 和占地。 */
 export interface City extends BoardPiece {
   kind: 'city';
+  /** 原主用于战报和失城后的返场资格。 */
+  formerOwner?: PlayerId;
   /** 城市方形占地边长。 */
   size: number;
   /** 联机视图省略城墙数值时使用。 */
@@ -977,18 +989,20 @@ export interface City extends BoardPiece {
   /**
    * 已成废墟：城墙被打塌，但城址仍可入驻重建。
    *
-   * 废墟仍然挂在原主名下（所以它不会因为"丢了一座城"直接判负），
-   * 但不产出、不产兵、不回血；要派兵走进去并付一笔重建费才真正易主。
-   * 这样"破城"和"占领"是两件事：砸开城墙不等于拿到城市。
+   * 中立规则下，废墟的 owner 为 null。占地和 ID 沿用同一座城址。
    */
   ruined?: boolean;
 }
+
+export type OwnedCity = City & { owner: PlayerId };
+export type ActiveCity = OwnedCity & { ruined?: false };
 
 /** 棋盘上的活动单位和固定设施。 */
 export type BoardUnit = Unit | City;
 export type CombatAction = Extract<Action, { type: 'ATTACK' | 'SIEGE' }>;
 
 export interface Unit extends BoardPiece {
+  owner: PlayerId;
   type: string;
   /**
    * 肉鸽的"守卫箱"塔（2026-11-29）。
@@ -1368,6 +1382,10 @@ export type MapStyle =
   | 'river';
 
 export interface MatchConfig {
+  /** 旧回放使用其录制时的设施规则。 */
+  facilityRules?: 'legacy' | 'neutral';
+  /** 按种子重建开局时使用的地图生成规则版本。 */
+  mapGenerationVersion?: 1 | 2;
   /** 棋盘边长（正方形） */
   size: number;
   /** 开局城市的时代等级（1-5），用来缩短或拉长一局的节奏 */
@@ -1862,7 +1880,7 @@ export interface KnownUnit {
  */
 export interface KnownCity {
   id: string;
-  owner: PlayerId;
+  owner: PlayerId | null;
   era: number;
   ruined: boolean;
   /** 在哪一行动序号被看到的 */
@@ -3036,6 +3054,7 @@ export interface TimeGapRecord {
 /** 一次状态迁移的全部可能来源。新增玩法只在这里加分支。 */
 type ActionBase =
   | { type: 'MOVE'; unitId: string; x: number; y: number }
+  | { type: 'REBUILD'; unitId: string; cityId: string }
   | {
       type: 'ATTACK';
       unitId: string;

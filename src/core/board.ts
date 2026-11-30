@@ -47,7 +47,7 @@ export function shareBoardTiles(tiles: Tile[]): Tile[] {
   return tiles;
 }
 
-export function setBoardTile(board: BoardGrid, index: number, tile: Tile): void {
+export function setBoardTile(board: Pick<BoardGrid, 'tiles'>, index: number, tile: Tile): void {
   if (sharedTiles.has(board.tiles)) board.tiles = board.tiles.slice();
   board.tiles[index] = tile;
 }

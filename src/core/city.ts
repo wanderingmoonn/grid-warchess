@@ -1,5 +1,27 @@
 import { eraDef } from './config.ts';
-import type { City, Tile } from './types.ts';
+import { setBoardTile, type BoardGrid } from './board.ts';
+import type { City, GameState, MatchConfig } from './types.ts';
+
+export function neutralFacilities(config: MatchConfig): boolean {
+  return config.facilityRules === 'neutral';
+}
+
+/** 读入旧城址时保留返场资格和原 ID。 */
+export function migrateRuins(s: GameState): GameState {
+  if (!neutralFacilities(s.config)) return s;
+  for (const city of s.cities) {
+    if (city.ruined && city.owner != null) {
+      city.formerOwner ??= city.owner;
+      city.owner = null;
+    }
+  }
+  for (const memory of Object.values(s.memory)) {
+    for (const city of memory.cities ?? []) {
+      if (city.ruined) city.owner = null;
+    }
+  }
+  return s;
+}
 
 export function cityTiles(city: Pick<City, 'x' | 'y' | 'size'>): Array<{ x: number; y: number }> {
   const cells: Array<{ x: number; y: number }> = [];
@@ -11,20 +33,15 @@ export function cityTiles(city: Pick<City, 'x' | 'y' | 'size'>): Array<{ x: numb
 
 /** 落下固定单位，并把城址的每一格指向同一个 ID。 */
 export function placeCityUnit(
-  tiles: Tile[],
-  width: number,
+  board: Pick<BoardGrid, 'w' | 'tiles'>,
   site: Pick<City, 'id' | 'owner' | 'x' | 'y' | 'size' | 'era'>,
-  put: (index: number, tile: Tile) => void = (index, tile) => { tiles[index] = tile; },
 ): City {
   const { cityMaxHp, cityArmor } = eraDef(site.era);
   const city: City = { ...site, kind: 'city', hp: cityMaxHp, maxHp: cityMaxHp, armor: cityArmor };
   for (const { x, y } of cityTiles(city)) {
-    const i = y * width + x;
-    const tile = tiles[i];
-    if (!tile) continue;
-    // 走元素替换而不是原地改字段：局面可能与存档检查点共享 tiles，
-    // 原地改会把检查点里的地形一起改掉，增量存档算不出差异。
-    put(i, { ...tile, terrain: 'city', cityId: city.id });
+    const index = y * board.w + x;
+    const tile = board.tiles[index];
+    if (tile) setBoardTile(board, index, { ...tile, terrain: 'city', cityId: city.id });
   }
   return city;
 }

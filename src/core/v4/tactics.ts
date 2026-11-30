@@ -1,4 +1,5 @@
 import { surfaceTerrain } from '../bridges.ts';
+import { neutralFacilities } from '../city.ts';
 /**
  * **打分层**：给定约束，产出一个引擎认的动作。
  *
@@ -15,13 +16,16 @@ import { surfaceTerrain } from '../bridges.ts';
 import {
   applyAction,
   attackableTargets,
+  cityById,
   buildSiteError,
   canSeeTile,
   effectiveStats,
   occupantAt,
   reachableTiles,
+  rebuildProblem,
   siegeTargets,
   utype,
+  unitById,
 } from '../rules.ts';
 import type { Action, City, GameState, Unit } from '../types.ts';
 import type { Constraints, Squad } from './types.ts';
@@ -38,6 +42,15 @@ import { v4Env } from './env.ts';
  */
 const manhattan = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
   Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+export function plannedRebuild(s: GameState, con: Constraints): Action | null {
+  if (!con.captureId || !con.captureCityId) return null;
+  const unit = unitById(s, con.captureId);
+  const city = cityById(s, con.captureCityId);
+  return unit && city && rebuildProblem(s, unit, city) === null
+    ? { type: 'REBUILD', unitId: unit.id, cityId: city.id }
+    : null;
+}
 
 function squadOf(con: Constraints, u: Unit): Squad | undefined {
   for (const sq of con.squads) if (sq.unitIds.includes(u.id)) return sq;
@@ -738,7 +751,7 @@ function stepToward(
      */
     if (takenByOther(s, u, x, y)) continue;
     /* **别踩废墟格**（见 `allowRuin` 的注释）——按 `cityId` 判，废墟的地形不再是 `city` */
-    if (!allowRuin) {
+    if (!allowRuin && !neutralFacilities(s.config)) {
       const cid = s.tiles[key]?.cityId;
       if (cid) {
         const c = s.cities.find((x2) => x2.id === cid);

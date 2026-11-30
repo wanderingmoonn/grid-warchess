@@ -13,7 +13,7 @@
  * 一律"克隆再改"：调用方失败时要能整块丢掉，不留半截状态。
  */
 
-import { bridgeAt, layUnitBridge, removeUnitBridge } from './bridges.ts';
+import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } from './bridges.ts';
 import { CONFIG } from './config.ts';
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
@@ -43,7 +43,7 @@ export function placeUnit(
   // 摆一个兵，会产生一个规则层从没设计过的局面——城既没被攻陷也没被包围，
   // 却站着敌方部队，"占城"那套判定永远不会触发。想打城就在城外面摆兵。
   const city = cityAt(s, x, y);
-  if (city && city.owner !== owner) {
+  if (city?.owner && city.owner !== owner) {
     return { ok: false, reason: `这是${s.players[city.owner].name}的城，兵摆不进去` };
   }
 
@@ -86,6 +86,7 @@ export function placeUnit(
   };
   next.units.push(unit);
   layUnitBridge(next, unit);
+  settleCompletedBridges(next);
   return { ok: true, state: next };
 }
 
@@ -153,7 +154,7 @@ export function placeCity(
   // 面板上时代是 6、兵表里却一件六代装备都没有——看着像 bug，其实就是。
   const lv = Math.max(1, Math.min(eraCeilingOf(s), Math.round(era)));
   const next = clone(s);
-  next.cities.push(placeCityUnit(next.tiles, next.w, {
+  next.cities.push(placeCityUnit(next, {
     id: nextCityId(next),
     x: left,
     y: top,
@@ -184,7 +185,7 @@ export function removeAt(s: GameState, x: number, y: number): SandboxResult {
   }
 
   const tile = next.tiles[y * next.w + x];
-  if (tile?.bridge?.source === 'map') {
+  if (tile?.bridge?.source === 'map' || tile?.bridge?.source === 'built') {
     delete tile.bridge;
     return { ok: true, state: next };
   }

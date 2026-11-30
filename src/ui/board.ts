@@ -45,6 +45,7 @@ import { hillRelief } from './hill-relief.ts';
 import type { AngledCamera } from './angled-camera.ts';
 import type { createAngledBoard } from './angled-board.ts';
 import { uiTerrainOn } from './terrain-art.ts';
+import { uiMotionAllowed } from './theme.ts';
 import { unitInsignia, unitRole } from './unit-insignia.ts';
 
 export interface BoardUi {
@@ -174,13 +175,8 @@ export interface BoardUi {
  * jsdom 里没有 `Element.animate`（单元测试就跑在那儿），这时直接跳过——
  * 动画是锦上添花，不该让"棋盘能不能渲染"依赖它。
  */
-function motionAllowed(node: HTMLElement): boolean {
-  return node.ownerDocument.documentElement.dataset.motion !== 'reduced' &&
-    !node.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-}
-
 function playImpact(node: HTMLElement, strength: number): void {
-  if (!motionAllowed(node)) return;
+  if (!uiMotionAllowed(node)) return;
   const animate = node.animate;
   if (typeof animate !== 'function') return;
   const strong = strength >= 0.9;
@@ -402,7 +398,7 @@ function writeUnitNode(node: HTMLElement, it: UnitItem): void {
  * 同一次绘制里也不会演两遍。老环境没有 `animate` 就退回 CSS 类（能动就行）。
  */
 function playChip(lag: HTMLElement, fromPct: number, toPct: number): void {
-  if (!motionAllowed(lag)) return;
+  if (!uiMotionAllowed(lag)) return;
   const frames: Keyframe[] = [
     { width: `${fromPct}%`, opacity: 0.95, offset: 0 },
     { width: `${fromPct}%`, opacity: 0.95, offset: 0.4 },
@@ -1245,7 +1241,7 @@ export function renderBoard(
   unitsEl.querySelectorAll<HTMLElement>('.unit').forEach((node) => {
     const id = node.dataset.id;
     if (!id) return;
-    if (!motionAllowed(node)) {
+    if (!uiMotionAllowed(node)) {
       slides.get(node)?.anim.cancel();
       slides.delete(node);
       return;
@@ -1405,7 +1401,7 @@ function unitItem(s: GameState, u: Unit, ui: BoardUi): UnitItem {
    */
   const artUrl = uiTerrainOn() ? null : unitArtUrl(u.type);
   const glyph = artUrl
-    ? `<img class="unit-art" src="${artUrl}" alt="" draggable="false" />`
+    ? `<span class="unit-art" aria-hidden="true" style="background-image:url(&quot;${artUrl}&quot;)"></span>`
     : def.short;
   const moveReady = canMove(u) && movePower(s, u) > 0;
   const attackReady = canAttack(u) && isArmed(s, u);
@@ -1494,7 +1490,7 @@ export function renderActiveBoard(
   if (angled && !canvas && angledFactory) {
     canvas = board.ownerDocument.createElement('canvas');
     canvas.className = 'angled-board';
-    canvas.setAttribute('aria-label', '斜俯视棋盘');
+    canvas.setAttribute('aria-hidden', 'true');
     renderer = angledFactory(canvas, board.ownerDocument.baseURI);
     if (renderer) {
       angledBoards.set(board, renderer);
@@ -1520,6 +1516,10 @@ export function renderActiveBoard(
   }
   if (wasAngled) renderer?.suspend();
   renderBoard(board, view, ui, wasAngled ? undefined : only);
+}
+
+export function refreshAngledBoardMotion(board: HTMLElement): void {
+  angledBoards.get(board)?.refreshMotion();
 }
 
 export function angledBoardCamera(board: HTMLElement): AngledCamera | null {

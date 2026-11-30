@@ -818,7 +818,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     group: 'attack',
     hooks: {
       siegeLoot: (c) => {
-        if (c.damage <= 0) return;
+        if (c.damage <= 0 || !c.city.owner) return;
         const loot = Math.min(c.state.players[c.city.owner].gold, c.damage * 2);
         if (loot > 0) c.result.loot = loot;
       },

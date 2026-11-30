@@ -14,6 +14,7 @@ import { buildBattleCard } from './core/battle-card.ts';
 import { createTutorialMatch } from './core/tutorial.ts';
 
 import { holdOf } from './core/carry.ts';
+import { bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, expansionById } from './core/expansions.ts';
@@ -70,6 +71,7 @@ import type { PlayerView } from './core/fog.ts';
 import {
   applyAction,
   attackableTargets,
+  bridgeAttackAt,
   buildSiteError,
   canAttack,
   canMove,
@@ -141,6 +143,7 @@ import {
   coordsFromEvent,
   fitBoardBox,
   isDefaultAngledCamera,
+  refreshAngledBoardMotion,
   refreshCellVar,
   renderActiveBoard,
   resetAngledBoardCamera,
@@ -255,7 +258,7 @@ import {
 import { clientId } from './net/client-id.ts';
 import { SKILL_PREVIEWERS, SKILL_TARGET_CELLS } from './core/skill-hooks.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
-import { applyUiTheme, installUiConsole, setUiMode, setUiMotion } from './ui/theme.ts';
+import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT } from './ui/theme.ts';
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
 import { initUnitArt, loadUnitArtIndex, setUiArt, uiArtOn } from './ui/unit-art.ts';
@@ -266,7 +269,7 @@ import { MODULES, deviceTargetOf } from './core/armor.ts';
 /*
  * 主题要在**任何渲染之前**落地。
  *
- * `applyUiTheme` 只改 `<html data-ui>` / `data-motion>` 两个属性，不碰任何规则；
+ * `applyUiTheme` 把主题和生效的动效偏好写到根节点。
  * 但必须抢在第一帧之前——放在模块末尾（我第一版就放那儿了）会先按 legacy 画一帧
  * 再跳成 modern，那一闪比不换主题还难受。所以放在 import 之后、所有初始化之前。
  *
@@ -362,7 +365,9 @@ appEl.innerHTML = `
         <div class="action-feedback" id="action-feedback" hidden role="status" aria-atomic="true"></div>
         <div class="angle-hud" id="angle-hud" hidden aria-hidden="true"></div>
         <div class="board-scroll" id="board-scroll">
-          <div class="board" id="board"></div>
+          <div class="board-stage">
+            <div class="board" id="board" role="region" aria-label="棋盘"></div>
+          </div>
         </div>
         <div class="zoom-bar" id="zoom-bar">
           <button class="zoom-btn angle-view-toggle" data-act="board-angle" aria-pressed="false" title="切换正俯视 / 斜俯视（斜俯视下按住右键或中键可 360° 拖转视角）" hidden><span class="zoom-ico" data-ref="angle-ico">${uiIcon('flat')}</span><span data-label>正俯视</span></button>
@@ -396,6 +401,8 @@ appEl.innerHTML = `
 `;
 
 const boardEl = pick<HTMLElement>(appEl, '#board');
+window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl));
+const boardLayoutEl = pick<HTMLElement>(appEl, '.main');
 const combatPreviewEl = pick<HTMLElement>(appEl, '#combat-preview');
 const actionFeedbackEl = pick<HTMLElement>(appEl, '#action-feedback');
 const angleHudEl = pick<HTMLElement>(appEl, '#angle-hud');
@@ -2635,6 +2642,8 @@ const canWatchResize = typeof ResizeObserver === 'function';
  * 每帧都在抖。offsetWidth 含滚动条，数字是稳的。
  */
 function fitBoard(): void {
+  const zoomed = boardZoom > 1;
+  boardLayoutEl.classList.toggle('board-zoomed', zoomed);
   const width = boardWrapEl.offsetWidth;
   if (width <= 0) return;
 
@@ -2654,24 +2663,26 @@ function fitBoard(): void {
 
   // 用 #app 的实际高度而不是 window.innerHeight：有的客户端里两者会差一个滚动条
   const viewportH = appEl.clientHeight || window.innerHeight;
-  const availH = window.innerWidth <= 920 && boardWrapEl.clientHeight > 0
-    ? Math.min(viewportH - chrome - padY, boardWrapEl.clientHeight)
-    : viewportH - chrome - padY;
+  const maxHeight = viewportH - chrome - padY;
+  const availH = boardWrapEl.clientHeight > 0
+    ? Math.min(maxHeight, boardWrapEl.clientHeight)
+    : maxHeight;
+  // 桌面放大时侧栏有独立列，缩放倍数仍以完整区域的适应尺寸为基准。
+  const fitWidth = zoomed && window.innerWidth > 920 ? Math.max(width, boardLayoutEl.clientWidth) : width;
   /*
    * 先算一格多大，再反推外框——不能直接把 `min(宽, 可用高)` 当边长。
    * 那个写法只在正方形地图上成立；12×10 的图会被拉成长方格（玩家实机发现过）。
    */
   const board = boardOf(state, activeBoardId);
-  let fit = fitBoardBox(board.w, board.h, width, availH);
+  let fit = fitBoardBox(board.w, board.h, fitWidth, availH);
   if (boardEl.classList.contains('has-angled-view')) {
     const scene = angledBoardSize(board.w, board.h, angledCam);
-    const scale = Math.min(width / scene.w, Math.max(1, availH) / scene.h);
+    const scale = Math.min(fitWidth / scene.w, Math.max(1, availH) / scene.h);
     fit = { w: Math.round(scene.w * scale), h: Math.round(scene.h * scale), cell: scale };
   }
   baseBoardW = fit.w;
   baseBoardH = fit.h;
 
-  const zoomed = boardZoom > 1;
   const pxW = Math.round(baseBoardW * boardZoom);
   const pxH = Math.round(baseBoardH * boardZoom);
   boardEl.style.width = `${pxW}px`;
@@ -2679,9 +2690,7 @@ function fitBoard(): void {
   boardEl.classList.toggle('zoomed', zoomed);
   boardScrollEl.classList.toggle('zoomed', zoomed);
 
-  // 放大时让滚动视口铺满整个可用画布（而不是锁死在 1× 的 baseBoardW×baseBoardH 小框里）：
-  // 斜俯视菱形地图在竖屏手机上 1× 时高度往往只有屏幕的一半，锁死在 baseBoardH 会浪费大片上下空间；
-  // 铺满整个画布后，地图无缝铺到屏幕边缘，其余 HUD/抽屉直接浮在地图之上。
+  // 放大后的滚动视口铺满棋盘区，棋盘的实际尺寸由缩放档位决定。
   if (zoomed) {
     boardScrollEl.style.width = `${width}px`;
     boardScrollEl.style.height = `${Math.max(1, Math.round(availH))}px`;
@@ -2756,7 +2765,7 @@ function setZoom(next: number): void {
   const steps = ZOOM_STEPS;
   const clamped = Math.min(steps[steps.length - 1]!, Math.max(1, next));
   const same = clamped === boardZoom;
-  const camera = boardEl.classList.contains('has-angled-view') ? boardCamera() : null;
+  const camera = boardCamera();
   boardZoom = clamped;
   // 缩放直接改的是"棋盘该多大"，尺寸缓存必须作废
   boardDirty = true;
@@ -2764,11 +2773,7 @@ function setZoom(next: number): void {
   render();
   if (same) return;
   if (boardZoom > 1) {
-    if (camera) centerBoardCamera(camera);
-    else {
-      boardScrollEl.scrollLeft = Math.max(0, (boardScrollEl.scrollWidth - boardScrollEl.clientWidth) / 2);
-      boardScrollEl.scrollTop = Math.max(0, (boardScrollEl.scrollHeight - boardScrollEl.clientHeight) / 2);
-    }
+    centerBoardCamera(camera);
   } else {
     boardScrollEl.scrollLeft = 0;
     boardScrollEl.scrollTop = 0;
@@ -2822,23 +2827,24 @@ function resetZoom(): void {
   boardScrollEl.scrollTop = 0;
   boardScrollEl.classList.remove('dragging', 'zoomed');
   boardEl.classList.remove('zoomed');
+  boardLayoutEl.classList.remove('board-zoomed');
 }
 
 function boardCamera(): MatchCamera {
   const { clientWidth, clientHeight, scrollLeft, scrollTop } = boardScrollEl;
-  const { offsetWidth, offsetHeight } = boardEl;
+  const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = boardEl;
   return {
     board: activeBoardId,
     zoom: boardZoom,
-    x: boardZoom > 1 && offsetWidth > 0 ? Math.min(1, Math.max(0, (scrollLeft + clientWidth / 2) / offsetWidth)) : 0.5,
-    y: boardZoom > 1 && offsetHeight > 0 ? Math.min(1, Math.max(0, (scrollTop + clientHeight / 2) / offsetHeight)) : 0.5,
+    x: boardZoom > 1 && offsetWidth > 0 ? Math.min(1, Math.max(0, (scrollLeft + clientWidth / 2 - offsetLeft) / offsetWidth)) : 0.5,
+    y: boardZoom > 1 && offsetHeight > 0 ? Math.min(1, Math.max(0, (scrollTop + clientHeight / 2 - offsetTop) / offsetHeight)) : 0.5,
   };
 }
 
 function centerBoardCamera({ x, y }: Pick<MatchCamera, 'x' | 'y'>): void {
   if (boardZoom <= 1) return;
-  boardScrollEl.scrollLeft = Math.max(0, boardEl.offsetWidth * x - boardScrollEl.clientWidth / 2);
-  boardScrollEl.scrollTop = Math.max(0, boardEl.offsetHeight * y - boardScrollEl.clientHeight / 2);
+  boardScrollEl.scrollLeft = Math.max(0, boardEl.offsetLeft + boardEl.offsetWidth * x - boardScrollEl.clientWidth / 2);
+  boardScrollEl.scrollTop = Math.max(0, boardEl.offsetTop + boardEl.offsetHeight * y - boardScrollEl.clientHeight / 2);
 }
 
 function renderWithCamera(camera: MatchCamera | null): void {
@@ -4235,14 +4241,17 @@ function dispatch(action: Action): boolean {
 
   if ((action.type === 'ATTACK' || action.type === 'SIEGE') && !confirmingCombat &&
     (touchCombatInput || combatInspectMode) && !godMode()) {
-    if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
-    return false;
+    const attacker = action.type === 'ATTACK' ? state.units.find((u) => u.id === action.unitId) : undefined;
+    if (!attacker || !bridgeCombatTarget(state, attacker, action)) {
+      if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
+      return false;
+    }
   }
 
   if (room) return sendOnlineAction(action);
   const actor = state.current;
   const before = state;
-  const feedbackBefore = ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE'].includes(action.type) ? viewNow() : null;
+  const feedbackBefore = ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD'].includes(action.type) ? viewNow() : null;
   const result = applyAction(state, action);
   if (!result.ok) {
     pendingMovePath = null;
@@ -4498,6 +4507,16 @@ function forceSource(): string | null {
   return u.id;
 }
 
+function fireAtBridge(unitId: string, { x, y }: { x: number; y: number }): boolean {
+  const view = viewNow().state;
+  const unit = view.units.find((u) => u.id === unitId);
+  if (!unit || boardIdOf(unit) !== activeBoardId) return false;
+  const action = bridgeAttackAt(view, unit, x, y);
+  if (!action) return false;
+  dispatch(action);
+  return true;
+}
+
 /**
  * 放完一次技能之后，还能不能接着放同一个。
  *
@@ -4585,6 +4604,7 @@ function onBoardClick(e: Event): void {
   }
 
   const coords = coordsFromEvent(e);
+  const mouse = e instanceof MouseEvent ? e : null;
 
   // 0.1) 正在等待技能选点
   if (pendingSkill && coords) {
@@ -4657,27 +4677,14 @@ function onBoardClick(e: Event): void {
     return;
   }
 
-  /*
-   * 别的图（月球、以后的空间站）现在只做到"点得中、看得见"。
-   *
-   * 走子 / 开火 / 建造整条链路都按**地球**的坐标与宽度算（`idx()` 认的是
-   * `state.w`），在 12×12 的月球上点 (3,4) 会被当成地球的 (3,4) 去执行。
-   * 所以这里只做选中：选中之后侧栏那张属性卡是真的（它读的是单位自己），
-   * 面板里的按钮也照常能用——发射井的加注/发射就是在这条路上跑的。
-   */
+  // 非地球棋盘使用当前地图的坐标和单位。
   if (activeBoardId !== EARTH) {
-    const at = coordsFromEvent(e);
+    const at = coords;
     if (!at) return;
     const id = activeBoardId;
     const board = boardOf(state, id);
     if (at.x < 0 || at.y < 0 || at.x >= board.w || at.y >= board.h) return;
 
-    /*
-     * 别的图（目前是月球）的点击：**建造选址 → 走子 → 选中**。
-     *
-     * 顺序和地球那条一致。这里没有攻击/攻城/技能选点——月面战斗还没做
-     * （见 refreshSelection 里的说明），所以那几种点击后面会落到"选中/取消"。
-     */
     if (buildPlan) {
       const plan = buildPlan;
       const built = dispatch({
@@ -4691,6 +4698,15 @@ function onBoardClick(e: Event): void {
       refreshSelection();
       render();
       return;
+    }
+
+    if (!replay && (forceMode === 'attack' || mouse?.shiftKey)) {
+      const striker = forceSource();
+      if (striker && fireAtBridge(striker, at)) return;
+      if (striker && forceMode === 'attack') {
+        toast('这一格没有能攻击的桥梁');
+        return;
+      }
     }
 
     const here = state.units.filter((u) => boardIdOf(u) === id && coversTile(state, u, at.x, at.y));
@@ -4821,7 +4837,6 @@ function onBoardClick(e: Event): void {
   //
   // 这里**不能**再清 forceMode——旧语义"上膛一次、点一下就用掉"正是
   // "强制移动被别的交互打断"的根源（见 forceMode 的注释）。
-  const mouse = e instanceof MouseEvent ? e : null;
   const latched = forceMode;
   const wantMove = latched === 'move' || mouse?.altKey === true;
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
@@ -4873,6 +4888,7 @@ function onBoardClick(e: Event): void {
       });
       return;
     }
+    if (fireAtBridge(forcedFrom, coords)) return;
     toast('这一格没有能打的目标（再点一次按钮可以退出强制模式）');
     return;
   }
@@ -4906,6 +4922,10 @@ function onBoardClick(e: Event): void {
   }
 
   const clickedUnitId = coords?.cityId ? null : pickUnitId(coords, wantAttack);
+  if (wantAttack && coords && !targets.includes(clickedUnitId ?? '')) {
+    const striker = forceSource();
+    if (striker && fireAtBridge(striker, coords)) return;
+  }
 
   // 1.2) 点在**可达的桥面**上：桥是"能站的地形"，不是一个等着被选中的物件。
   //
@@ -5780,6 +5800,12 @@ function handleAction(act: string, el: HTMLElement): void {
       loadPlan = null;
       if (unloadPlan) toast('点船边一格空地，让他们下船');
       render();
+      return;
+    }
+
+    case 'rebuild-city': {
+      const { unit, city } = el.dataset;
+      if (unit && city) dispatch({ type: 'REBUILD', unitId: unit, cityId: city });
       return;
     }
 
@@ -9313,7 +9339,7 @@ function onGodClick(e: Event): void {
     const city = cityAt(state, x, y);
     if (city) {
       toast(
-        `${state.players[city.owner].name} · ${city.era} 级城 ${city.hp}/${city.maxHp} 耐久`,
+        city.owner ? `${state.players[city.owner].name} · ${city.era} 级城 ${city.hp}/${city.maxHp} 耐久` : '中立废墟',
       );
       return;
     }
@@ -9816,7 +9842,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
 
   const firstSnapshot = roomRevision < 0;
   const before = state;
-  const feedback = action && ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE'].includes(action.type)
+  const feedback = action && ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD'].includes(action.type)
     ? viewNow() : null;
   if (action) recordMovePath(action, snapshot.movePath);
   state = snapshot.state;
@@ -10403,13 +10429,13 @@ function closeHandoff(): void {
 // ---------- 拖动看地图 ----------
 //
 // 放大之后只有滚动条，用鼠标得去够右下角那条细缝，很难受；
-// 手机上虽然有系统滚动，但指针事件这条也要能走，行为才一致。
+// 手机沿用浏览器的触控滚动，鼠标在超过拖动阈值后才捕获指针。
 //
 // 关键一步是"拖动过就别再算点击"：不然松开的地方正好压着一个格子，
 // 会顺带把选中的单位走过去——拖一次地图走一步棋，谁都不敢拖。
 let panning = false;
 let panMoved = false;
-let panFrom = { x: 0, y: 0, left: 0, top: 0 };
+let panFrom = { id: 0, x: 0, y: 0, left: 0, top: 0 };
 let suppressClick = false;
 /**
  * 拖动结束后，"吞掉下一次点击"这个开关的有效期。
@@ -10422,13 +10448,13 @@ let suppressClick = false;
 let suppressTimer = 0;
 
 boardScrollEl.addEventListener('pointerdown', (e) => {
-  if (boardZoom <= 1) return;
-  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.button !== 0) return;
+  // 新手势开始时清掉上一轮拖动遗留的点击抑制。
+  suppressClick = false;
+  if (boardZoom <= 1 || e.pointerType === 'touch') return;
   panning = true;
   panMoved = false;
-  panFrom = { x: e.clientX, y: e.clientY, left: boardScrollEl.scrollLeft, top: boardScrollEl.scrollTop };
-  // 上一轮遗留的"吞点击"到这里就过期了：新手势开始时它还挂着，只可能是泄漏
-  suppressClick = false;
+  panFrom = { id: e.pointerId, x: e.clientX, y: e.clientY, left: boardScrollEl.scrollLeft, top: boardScrollEl.scrollTop };
   /*
    * 这里**不抓指针**。
    *
@@ -10446,7 +10472,7 @@ boardScrollEl.addEventListener('pointerdown', (e) => {
 });
 
 boardScrollEl.addEventListener('pointermove', (e) => {
-  if (!panning) return;
+  if (!panning || e.pointerId !== panFrom.id) return;
   const dx = e.clientX - panFrom.x;
   const dy = e.clientY - panFrom.y;
   if (!panMoved && Math.abs(dx) + Math.abs(dy) < 6) return;
@@ -10461,15 +10487,14 @@ boardScrollEl.addEventListener('pointermove', (e) => {
   e.preventDefault();
 });
 
-const endPan = (e?: Event): void => {
-  if (!panning) return;
+const endPan = (e: PointerEvent): void => {
+  if (!panning || e.pointerId !== panFrom.id) return;
   panning = false;
   boardScrollEl.classList.remove('dragging');
   // 松手就把捕获还回去：留着的话，这一下 pointerup 之后派生的 click
   // 仍会被改到 .board-scroll 上，拖动尾巴那次点击就会落到别的地方
-  const pid = (e as PointerEvent | undefined)?.pointerId;
-  if (pid !== undefined && boardScrollEl.hasPointerCapture?.(pid)) {
-    boardScrollEl.releasePointerCapture(pid);
+  if (boardScrollEl.hasPointerCapture?.(e.pointerId)) {
+    boardScrollEl.releasePointerCapture(e.pointerId);
   }
   if (panMoved) {
     suppressClick = true;
@@ -10481,7 +10506,8 @@ const endPan = (e?: Event): void => {
   }
 };
 boardScrollEl.addEventListener('pointerup', endPan);
-boardScrollEl.addEventListener('pointercancel', endPan);boardScrollEl.addEventListener('pointerleave', (e) => {
+boardScrollEl.addEventListener('pointercancel', endPan);
+boardScrollEl.addEventListener('pointerleave', (e) => {
   /*
    * 已经抓住指针了就别再因为"离开元素边界"收工。
    *
@@ -10933,10 +10959,11 @@ boardScrollEl.addEventListener('auxclick', (e) => {
 });
 
 boardScrollEl.addEventListener('contextmenu', (e) => {
-  if (boardEl.classList.contains('has-angled-view')) {
+  if (boardEl.contains(e.target as Node) || boardEl.classList.contains('has-angled-view')) {
     e.preventDefault();
   }
 });
+boardEl.addEventListener('dragstart', (event) => event.preventDefault());
 
 boardScrollEl.addEventListener('pointerdown', (e) => {
   if ((e.button !== 1 && e.button !== 2) || !boardEl.classList.contains('has-angled-view')) return;
@@ -11381,7 +11408,7 @@ function openSettings(): void {
       theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
       angledBoard: preferAngledBoard,
       canAngle: canUseAngledBoard(),
-      reducedMotion: document.documentElement.dataset.motion === 'reduced',
+      motionPreference: currentUiMotionPreference(),
       chime: chimeVolume,
       chimeText: chimeLabel(chimeVolume),
       unitArt: uiArtOn(),
@@ -11442,7 +11469,10 @@ function openSettings(): void {
       return;
     }
     if (act === 'set-motion') {
-      setUiMotion(el!.dataset.motion === 'reduced' ? 'reduced' : 'full');
+      const preference = el?.dataset.motion;
+      if (preference === 'system' || preference === 'full' || preference === 'reduced') {
+        setUiMotion(preference);
+      }
       paint();
       return;
     }

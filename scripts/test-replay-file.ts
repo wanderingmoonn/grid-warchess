@@ -166,6 +166,24 @@ test('旧城表和新棋子快照都能按原城址 ID 回放攻城', () => {
   }
 });
 
+test('按种子回放时保留录制时的谷地和水域布局', () => {
+  const config = {
+    ...DEFAULT_CONFIG, size: 24, mapStyle: 'open' as const, mapSymmetry: 'mirror' as const,
+    expansionIds: ['height-terrain'],
+  };
+  const old = createMatch({ ...config, mapGenerationVersion: 1 }, 31);
+  const current = createMatch(config, 31);
+  assert.notDeepEqual(old.tiles, current.tiles, '用例需要新旧地图的谷地排布不同');
+  for (const initial of [old, current]) {
+    const saved = { ...initial.config };
+    if (initial === old) delete saved.mapGenerationVersion;
+    const replay = buildReplay({ config: saved, seed: initial.seed, actions: [{ type: 'END_TURN' }] });
+    assert.ok(replay.ok, replay.ok ? '' : replay.reason);
+    assert.equal(replay.session.applied, 1, replay.session.stopReason ?? undefined);
+    assert.deepEqual(replay.session.stateAt(0).tiles, initial.tiles);
+  }
+});
+
 test('逐帧能对上：第 i 帧 == 手动走 i 步', () => {
   const built = buildReplayFromText(text);
   assert.ok(built.ok);

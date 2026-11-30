@@ -116,7 +116,7 @@ export function aiProgressFingerprint(s: GameState): string {
   }
   mix(s.cities.length);
   for (const c of s.cities) {
-    mix(c.x * 31 + c.y * 7 + (c.ruined ? 1 : 0) + c.owner.charCodeAt(0));
+    mix(c.x * 31 + c.y * 7 + (c.ruined ? 1 : 0) + (c.owner?.charCodeAt(0) ?? 0));
   }
   for (const p of Object.values(s.players)) mix(p.gold);
   mix(s.marks?.length ?? 0);

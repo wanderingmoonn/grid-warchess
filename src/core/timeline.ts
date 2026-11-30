@@ -411,6 +411,7 @@ export function timelineSummary(tl: MatchTimeline | null | undefined): string {
 /** 行动类型的中文名（报告里给人看，不给机器看） */
 export const ACTION_LABEL: Record<string, string> = {
   MOVE: '行军',
+  REBUILD: '重建城市',
   ATTACK: '交战',
   SIEGE: '攻城',
   RECRUIT: '出兵',

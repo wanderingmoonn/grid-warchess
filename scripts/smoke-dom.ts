@@ -43,7 +43,7 @@ import {
   unitYieldAt,
 } from '../src/core/rules.ts';
 import { battleStatusShell, renderPanel, topbarShell, updateBattleStatus } from '../src/ui/panel.ts';
-import { applyUiTheme, resolveUiMode, setUiMode } from '../src/ui/theme.ts';
+import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
 import { settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
@@ -998,16 +998,17 @@ check('棋子贴图：打开后只有清单里的兵种换成图，没图的回�
   );
   try {
     const militiaCount = st.units.filter((u) => u.type === 'militia').length;
-    const imgs = [...host.querySelectorAll('img.unit-art')];
-    assert.equal(imgs.length, militiaCount, '只有清单里的民兵该换成图');
-    for (const img of imgs) {
+    const art = [...host.querySelectorAll<HTMLElement>('.unit-art')];
+    assert.equal(art.length, militiaCount, '只有清单里的民兵该换成图');
+    assert.equal(host.querySelectorAll('img').length, 0, '棋盘贴图不暴露图片点击目标');
+    for (const sprite of art) {
       assert.ok(
-        (img.getAttribute('src') ?? '').includes('art/units/militia.png'),
+        sprite.style.backgroundImage.includes('art/units/militia.png'),
         '路径要按兵种 id 约定，加新图不用改代码',
       );
     }
     // 其余兵种仍然是字
-    const glyphs = [...host.querySelectorAll('.unit-inner')].filter((el) => !el.querySelector('img'));
+    const glyphs = [...host.querySelectorAll('.unit-inner')].filter((el) => !el.querySelector('.unit-art'));
     assert.ok(glyphs.length > 0, '没图的兵种应该还有汉字');
     for (const el of glyphs) {
       assert.ok((el.textContent ?? '').trim().length > 0, '没图也不能变空');
@@ -1452,7 +1453,7 @@ check('侧栏：没有回合收入时写「0 金」，不写「免费」（关�
   assert.ok(!txt.includes('0 金'), `有城的局收入不该是 0（实际 ${txt}）`);
 });
 
-check('城市详情：废墟不显示升级按钮，写明"先派兵接管"', () => {
+check('城市详情：中立废墟提示重建', () => {
   /*
    * 2026-11-21 用户报：城被打成废墟之后还能点升级。规则层已加闸门
    * （`doUpgrade` 拒绝并说明理由），这条钉界面这一半——
@@ -1475,9 +1476,9 @@ check('城市详情：废墟不显示升级按钮，写明"先派兵接管"', ()
   });
   const html = el.innerHTML;
   assert.equal(el.querySelector('[data-act="upgrade"]'), null, '废墟上不该有升级按钮');
-  assert.ok(html.includes('已成废墟'), '要说清它现在是废墟');
-  assert.ok(html.includes('接管'), '要给出路：派陆军走进去接管');
-  assert.ok(html.includes('0 金'), '本城收入该写 0 金，不能还写着时代基础收入');
+  assert.ok(html.includes('中立废墟'));
+  assert.ok(html.includes('入驻后可重建'));
+  assert.doesNotMatch(html, /本城收入/);
 });
 
 check('装配坞：每件装备写着数据与耗电，插槽与电力收支都看得见', () => {
@@ -4525,7 +4526,6 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
 });
 
 
-
 /**
  * 点城市＝点城市脚下那一格 tile。
  *
@@ -4822,6 +4822,7 @@ check('放大只撑大棋盘元素，不改基准尺寸；「适应」能回到 
   assert.equal(zoomed, 969, `放大一档应该是 646 × 1.5，实际 ${zoomed}`);
   assert.ok(board.classList.contains('zoomed'), '棋盘要挂上 zoomed，才会取消 max-width');
   assert.ok(scroll.classList.contains('zoomed'), '滚动要挂在内层 board-scroll 上');
+  assert.ok(wrap.parentElement?.classList.contains('board-zoomed'), '放大时桌面布局为详情栏留出独立列');
   // 外层绝不能滚动：一旦它自己滚，里面的缩放条就会跟着地图跑掉
   assert.ok(!wrap.classList.contains('zoomed'), 'board-wrap 不该承担滚动');
 
@@ -4832,6 +4833,31 @@ check('放大只撑大棋盘元素，不改基准尺寸；「适应」能回到 
   assert.equal(Number.parseFloat(board.style.width), 646, '「适应」应该回到基准尺寸');
   assert.ok(!board.classList.contains('zoomed'), '回到 1× 就该摘掉 zoomed');
   assert.ok(!scroll.classList.contains('zoomed'), '内层也要摘掉');
+  assert.ok(!wrap.parentElement?.classList.contains('board-zoomed'), '适应模式恢复全宽布局');
+});
+
+check('棋盘取消原生菜单和贴图拖动，缩放后手指滑动交给浏览器', () => {
+  const board = doc.querySelector<HTMLElement>('#board')!;
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  for (const type of ['contextmenu', 'dragstart']) {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    board.dispatchEvent(event);
+    assert.ok(event.defaultPrevented, `棋盘应拦截 ${type}`);
+  }
+  const menu = new window.Event('contextmenu', { bubbles: true, cancelable: true });
+  doc.querySelector('#side-drawer')!.dispatchEvent(menu);
+  assert.equal(menu.defaultPrevented, false);
+
+  click('[data-act="zoom-in"]');
+  try {
+    const down = new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(down, 'pointerType', { value: 'touch' });
+    board.dispatchEvent(down);
+    assert.equal(down.defaultPrevented, false, '保留浏览器的触控滚动');
+    assert.equal(scroll.classList.contains('dragging'), false, '触屏不会启动鼠标拖动');
+  } finally {
+    click('[data-act="zoom-fit"]');
+  }
 });
 
 check('缩放条不在滚动容器里面，所以不跟着地图平移', () => {
@@ -5840,7 +5866,7 @@ check('设置弹窗：主题、动效、铃声、低频入口都在里面', () =
    */
   const html = settingsHtml({
     theme: 'modern',
-    reducedMotion: true,
+    motionPreference: 'reduced',
     chime: 0.35,
     chimeText: '铃声 35%',
   });
@@ -5862,7 +5888,7 @@ check('设置弹窗：主题、动效、铃声、低频入口都在里面', () =
 
   // 当前值要如实反映：深色主题选中的是「新版」，动效选中的是「减少」
   assert.ok(/data-theme="modern"[^>]*>深色/.test(html), '当前主题要标在「深色」上');
-  assert.ok(/data-motion="reduced"[^>]*>减少/.test(html), '减少动效要标在「减少」上');
+  assert.ok(/aria-pressed="true"[^>]*data-motion="reduced"[^>]*>减少/.test(html), '减少动效要标在「减少」上');
   assert.ok(text.includes('铃声 35%'), `音量文字要写出来：${text.slice(0, 80)}`);
   // 滑块的值跟 chime 走，别写死 60
   assert.ok(/value="35"/.test(html), '滑块初值要等于当前音量');
@@ -5879,7 +5905,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
    */
   const phone = settingsHtml({
     theme: 'legacy',
-    reducedMotion: false,
+    motionPreference: 'system',
     chime: 0.6,
     chimeText: '铃声 60%',
     compact: true,
@@ -5898,7 +5924,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
   // 桌面版：不传 compact 就不该出现这一组
   const desktop = settingsHtml({
     theme: 'legacy',
-    reducedMotion: false,
+    motionPreference: 'system',
     chime: 0.6,
     chimeText: '铃声 60%',
   });
@@ -5911,7 +5937,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
   // 房间码：在房间里要写出来，不然玩家不知道该点「房间」还是「联机」
   const inRoom = settingsHtml({
     theme: 'legacy',
-    reducedMotion: false,
+    motionPreference: 'system',
     chime: 0.6,
     chimeText: '铃声 60%',
     compact: true,
@@ -5922,7 +5948,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
   assert.ok(inRoom.includes('当前房间'), '要说清这是当前房间');
 });
 
-check('主题开关：只改 html 上的两个属性，回退就是删掉它们', () => {
+check('主题与动效偏好各自写入根节点', () => {
   /*
    * 2026-11-10 UI 重构的第一层。这条守的是**机制**而不是长相：
    *   · legacy / modern 由 `<html data-ui>` 决定，CSS 里只有一个变量块；
@@ -5936,6 +5962,7 @@ check('主题开关：只改 html 上的两个属性，回退就是删掉它们'
   const modern = applyUiTheme({ root: el, mode: 'modern', motion: 'reduced' });
   assert.deepEqual(modern, { mode: 'modern', motion: 'reduced' });
   assert.equal(el.dataset.ui, 'modern', '要落到 data-ui 上');
+  assert.equal(el.dataset.motionPreference, 'reduced');
   assert.equal(el.dataset.motion, 'reduced', '动效是独立的一根轴');
 
   const back = applyUiTheme({ root: el, mode: 'legacy', motion: 'full' });
@@ -5952,6 +5979,7 @@ check('主题开关：只改 html 上的两个属性，回退就是删掉它们'
   assert.equal(el.dataset.ui, 'modern', '切换后当场生效');
   setUiMode('legacy', el);
   assert.equal(el.dataset.ui, 'legacy', '切回来也当场生效');
+  assert.equal(el.dataset.motion, 'full', '切换主题时保留动效偏好');
 });
 
 check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在', () => {
@@ -7022,6 +7050,51 @@ function bootWith(st: unknown, search = '?loadSave=1', prep?: (w: JSDOM['window'
   return w;
 }
 
+check('动效设置：默认随系统变化，手动选择正常或减少后以游戏设置为准', () => {
+  const media = '(prefers-reduced-motion: reduce)';
+  const st = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false }, 5151);
+  const w = bootWith(st, '?loadSave=1', (win) => {
+    const query = Object.assign(new win.EventTarget(), { matches: true });
+    win.matchMedia = (value) => (value === media ? query : { matches: false }) as MediaQueryList;
+  });
+  try {
+    const { dataset } = w.document.documentElement;
+    const query = w.matchMedia(media);
+    const setSystemReduced = (matches: boolean) => {
+      Object.assign(query, { matches });
+      query.dispatchEvent(Object.assign(new w.Event('change'), { matches }));
+    };
+    const option = (choice: string) =>
+      w.document.querySelector<HTMLButtonElement>(`[data-act="set-motion"][data-motion="${choice}"]`)!;
+    w.document.querySelector<HTMLButtonElement>('[data-act="settings"]')!.click();
+    assert.equal(dataset.motion, 'reduced');
+    assert.equal(option('system').getAttribute('aria-pressed'), 'true');
+    const changes: string[] = [];
+    w.addEventListener(UI_MOTION_EVENT, () => changes.push(dataset.motion!));
+
+    option('full').click();
+    assert.equal(dataset.motion, 'full');
+    assert.equal(w.localStorage.getItem('warchess:motion'), 'full');
+    setSystemReduced(false);
+    setSystemReduced(true);
+    assert.equal(dataset.motion, 'full');
+
+    option('reduced').click();
+    setSystemReduced(false);
+    assert.equal(dataset.motion, 'reduced');
+    assert.equal(w.localStorage.getItem('warchess:motion'), 'reduced');
+
+    option('system').click();
+    assert.equal(w.localStorage.getItem('warchess:motion'), 'system');
+    setSystemReduced(true);
+    setSystemReduced(false);
+    assert.equal(dataset.motion, 'full');
+    assert.deepEqual(changes, ['full', 'reduced', 'full', 'reduced', 'full']);
+  } finally {
+    w.close();
+  }
+});
+
 check('肉鸽：倒数第二关只推进进度，最后一关结算一次，写入失败可重试', () => {
   const first = bootWith(undefined, '?home=1&roguedebug=1', ({ localStorage }) => {
     const run = newRun(84, { allowRestart: true });
@@ -7489,9 +7562,7 @@ check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中�
   );
 });
 
-check('点桥面是"走上桥"，不是"选中这座桥"', () => {
-  // 桥在数据上是一枚建筑棋子，所以直接点永远是选中桥——修好了却只能穿过去，
-  // 守桥、堵口、在桥中间换气全都点不出来。这一格既然可达，"走上去"要赢。
+check('完工桥梁可通行，键鼠和触屏强制攻击直接扣耐久', () => {
   const st = createMatch({ ...DEFAULT_CONFIG }, 20261026, {});
   st.fog = false;
   st.current = 'A';
@@ -7534,17 +7605,75 @@ check('点桥面是"走上桥"，不是"选中这座桥"', () => {
       new w.MouseEvent('click', { bubbles: true }),
     );
 
-  clickUnit(me.id);
-  clickUnit('bridge-x');
+  const bridge = () => d.querySelector<HTMLElement>(`.tile[data-x="${bx}"][data-y="${by}"]`)!;
+  const index = by * st.w + bx;
+  const maxHp = st.unitTypes.bridge!.maxHp;
+  const verifyHit = () => {
+    const saved = JSON.parse(durableMatchText(w)!) as GameState;
+    const facility = saved.tiles[index]?.bridge;
+    assert.equal(facility?.source, 'built');
+    assert.ok(facility.hp > 0 && facility.hp < maxHp, '一次非致命攻击只降低耐久');
+    assert.equal(d.querySelector<HTMLElement>('#combat-preview')?.hidden, true);
+    assert.match(d.querySelector('#action-feedback')?.textContent ?? '', /木桥耐久/);
+    d.querySelector<HTMLButtonElement>('#battle-status [data-act="undo"]')!.click();
+  };
 
-  const after = posIn(w, me.id);
-  assert.equal(after.x, bx, '点桥面应该走上桥');
-  assert.equal(after.y, by);
-  assert.equal(
-    d.querySelector<HTMLElement>('.unit[data-id="bridge-x"]')!.classList.contains('selected'),
-    false,
-    '走上桥这一下不该顺带把桥选中',
-  );
+  try {
+    clickUnit(me.id);
+    assert.equal(d.querySelector('[data-act="attack-bridge"]'), null);
+    bridge().dispatchEvent(new w.MouseEvent('click', { bubbles: true, shiftKey: true }));
+    verifyHit();
+
+    clickUnit(me.id);
+    d.querySelector<HTMLButtonElement>('[data-act="force-attack"]')!.click();
+    const down = new w.MouseEvent('pointerdown', { bubbles: true, button: 0 });
+    Object.defineProperty(down, 'pointerType', { value: 'touch' });
+    bridge().dispatchEvent(down);
+    bridge().click();
+    verifyHit();
+
+    clickUnit(me.id);
+    bridge().click();
+    const after = posIn(w, me.id);
+    assert.equal(after.x, bx, '点桥面应该走上桥');
+    assert.equal(after.y, by);
+    assert.equal(d.querySelector('.unit[data-id="bridge-x"]'), null);
+  } finally {
+    w.close();
+  }
+});
+
+check('入驻废墟后可单独重建，撤回恢复城址与金币', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false }, 20261026, {});
+  st.fog = false;
+  st.current = 'A';
+  const ruin = st.cities.find((c) => c.owner === 'A')!;
+  ruin.owner = null;
+  ruin.formerOwner = 'A';
+  ruin.ruined = true;
+  ruin.hp = 0;
+  const unit = st.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  unit.x = ruin.x;
+  unit.y = ruin.y;
+  st.units = st.units.filter((u) => u.id === unit.id || u.owner !== 'A');
+  st.players.A.gold = 900;
+  const w = bootWith(st);
+  try {
+    const d = w.document;
+    d.querySelector<HTMLElement>(`.unit[data-id="${unit.id}"]`)!.click();
+    const build = d.querySelector<HTMLButtonElement>('[data-act="rebuild-city"]')!;
+    assert.equal(build.disabled, false);
+    build.click();
+    const built = JSON.parse(durableMatchText(w)!) as GameState;
+    assert.equal(built.cities.find((c) => c.id === ruin.id)?.owner, 'A');
+    assert.ok(built.players.A.gold < st.players.A.gold);
+    d.querySelector<HTMLButtonElement>('#battle-status [data-act="undo"]')!.click();
+    const undone = JSON.parse(durableMatchText(w)!) as GameState;
+    assert.equal(undone.cities.find((c) => c.id === ruin.id)?.owner, null);
+    assert.equal(undone.players.A.gold, st.players.A.gold);
+  } finally {
+    w.close();
+  }
 });
 
 console.log('\n天气标识');
@@ -9152,7 +9281,7 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
   assert.ok(!doc.querySelector('.tut-card'), '卡片要撤干净');
 });
 
-check('新手教程：照卡片走能赢——移动/攻击/结束回合/攻城/入驻接管', () => {
+check('新手教程：攻城、入驻并重建后获胜', () => {
   /*
    * 教程局必须**真的能打通**，而且只用教程里教过的动作。
    * 这条同时是场景的回归测试：城市耐久、坐标、废墟接管这几样任何一项改坏，
@@ -9166,7 +9295,7 @@ check('新手教程：照卡片走能赢——移动/攻击/结束回合/攻城/
   };
   const mine = (): { id: string; x: number; y: number } => unitsOf(s, 'A')[0] as never;
   const foeCity = (): { id: string; hp: number; ruined?: boolean; x: number; y: number } =>
-    s.cities.find((c) => c.owner === 'B') as never;
+    s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') as never;
 
   act({ type: 'MOVE', unitId: mine().id, x: 4, y: 6 }, '走到诱饵旁边');
   act({ type: 'ATTACK', unitId: mine().id, targetId: unitsOf(s, 'B')[0]!.id }, '攻击诱饵');
@@ -9182,9 +9311,10 @@ check('新手教程：照卡片走能赢——移动/攻击/结束回合/攻城/
   }
   assert.equal(foeCity().ruined, true, '两次攻城之后城应该塌成废墟');
 
-  // 废墟要派兵入驻才算接管
-  act({ type: 'MOVE', unitId: mine().id, x: 5, y: 4 }, '走进废墟接管');
-  assert.equal(s.winner, 'A', '入驻之后这局就该结束了');
+  act({ type: 'MOVE', unitId: mine().id, x: 5, y: 4 }, '走进废墟');
+  assert.equal(s.winner, null);
+  act({ type: 'REBUILD', unitId: mine().id, cityId: foeCity().id }, '重建');
+  assert.equal(s.winner, 'A');
 });
 
 check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来', () => {
@@ -9205,7 +9335,7 @@ check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来'
     s = r.state;
   };
   const mine = (): { id: string } => unitsOf(s, 'A')[0] as never;
-  const foeCity = (): { id: string; ruined?: boolean } => s.cities.find((c) => c.owner === 'B') as never;
+  const foeCity = (): { id: string; ruined?: boolean } => s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') as never;
 
   act({ type: 'MOVE', unitId: mine().id, x: 4, y: 6 });
   act({ type: 'ATTACK', unitId: mine().id, targetId: unitsOf(s, 'B')[0]!.id });
@@ -9219,6 +9349,7 @@ check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来'
     act({ type: 'END_TURN' });
   }
   act({ type: 'MOVE', unitId: mine().id, x: 5, y: 4 });
+  act({ type: 'REBUILD', unitId: mine().id, cityId: foeCity().id });
   assert.equal(s.winner, 'A');
 
   const card = buildBattleCard(s, 'A', 'test');
@@ -11506,9 +11637,9 @@ check('新版 UI 鼠标交锋：点目标直接开火（2026-11-22 回撤确认�
       .units.find((unit) => unit.id === 'forecast-foe')!.hp;
     tap('.unit[data-id="forecast-foe"]');
     assert.equal(storedMatchText(fresh), before, '普通落子推迟到自动存档窗口');
-    const saved = JSON.parse(durableMatchText(fresh)!) as { units: Unit[] };
+    const saved = JSON.parse(durableMatchText(fresh)!);
     assert.ok(
-      saved.units.find((unit) => unit.id === 'forecast-foe')!.hp < hpBefore,
+      saved.units.find((unit: Unit) => unit.id === 'forecast-foe')!.hp < hpBefore,
       '点一下就该打上（不再要求确认）',
     );
     assert.equal(
