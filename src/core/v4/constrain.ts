@@ -1245,6 +1245,25 @@ function planEconPosts(
             ok = false;
             break;
           }
+          /*
+           * **链上不许有"必须空"的格子**（2026-11-30 14:40，城格死锁的真因）。
+           *
+           * 这一段是"建链搬运"：把中间每个人的岗位改写成"链上下一步"（`posts[mover.id] = to`）。
+           * 如果链从城格里穿过去，那个人的岗位就被改成**城格**，
+           * 而城格是 `keepClear`——`stepToward` 不许往那儿走 → 他的 `actFor` 返回 null →
+           * **他永远不动，也不会让开**。
+           *
+           * 实测（`E-2-01` T19）：u64 的岗位是 (17,2)，正是城格；
+           * 它站在 (17,1) 也走不出去，四个兵在 2×2 的城格里谁也不动，
+           * 4 个产兵格全被占 → 金 982 造不出兵 → `armyWorth` 只剩 1。
+           *
+           * 从洞那一端算链时只看了"有没有人"，没看"这格许不许停"。
+           * 这里补上：链上出现 keepClear 格，**整条放弃**（和撞格同样的处理）。
+           */
+          if (keepSet.has(cell)) {
+            ok = false;
+            break;
+          }
           const isSink = idx === ch.cells.length - 1;
           const occ = s.units.find((v) => v.y * s.w + v.x === cell);
           if (isSink) {
