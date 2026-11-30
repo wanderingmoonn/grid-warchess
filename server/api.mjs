@@ -9,7 +9,7 @@
  *
  * 协议：
  *   GET  /api/health                       → { ok, rooms, version }
- *   GET  /api/rooms/:code/head             → { turn, updated_at }（轮询用，不传 state）
+ *   POST /api/rooms 与 /api/rooms/:code/:op → 见 rooms.mjs 和 README
  *   POST /api/db/:table/query   {filters,order,limit,single}
  *   POST /api/db/:table/insert  {rows:[]}
  *   POST /api/db/:table/update  {patch,filters}
@@ -18,16 +18,12 @@
  * 返回值一律 { data, error }，和云端 SDK 的形状对齐，前端那边才好照抄。
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { roomRequest } from './rooms.mjs';
 
 import {
   allKeys,
-  appendChat,
-  deleteRow,
-  nextChatId,
   patchRow,
-  readChat,
   readRow,
   selectRows,
   sweepPresence,
@@ -36,32 +32,6 @@ import {
 } from './store.mjs';
 
 const MAX_BODY = 2 * 1024 * 1024;
-
-/** 房间码：去掉 0/O/1/I 这种一眼分不清的字符 */
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-function makeCode() {
-  let out = '';
-  for (let i = 0; i < 6; i += 1) out += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
-  return out;
-}
-
-function uniqueCode() {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const code = makeCode();
-    if (!readRow('warchess_rooms', code)) return code;
-  }
-  // 20 次全撞上（房间上万时才有这个可能）：退化成带时间戳的码
-  return `${makeCode()}${Date.now().toString(36).slice(-3).toUpperCase()}`;
-}
-
-/**
- * 房间标识的列名不统一，历史原因：房间表用 `code`，聊天和在线用 `room`。
- * 前端就是这么写的（`eq('room', code)`），所以这里两个都认。
- */
-function roomKeyOf(row) {
-  return String(row?.room ?? row?.code ?? '').toUpperCase();
-}
 
 function json(res, status, body) {
   const text = JSON.stringify(body);
@@ -102,23 +72,6 @@ function readBody(req) {
 
 function queryTable(table, body) {
   const filters = Array.isArray(body.filters) ? body.filters : [];
-  if (table === 'warchess_chat') {
-    const keyFilter = filters.find((f) => f[0] === 'code' || f[0] === 'room');
-    if (!keyFilter) return { data: [], error: '聊天查询必须带 code 或 room' };
-    let rows = readChat(String(keyFilter[2]).toUpperCase());
-    for (const [col, op, value] of filters) {
-      if (col === 'code' || col === 'room') continue;
-      if (op === 'gt') rows = rows.filter((r) => Number(r[col]) > Number(value));
-      else if (op === 'eq') rows = rows.filter((r) => String(r[col]) === String(value));
-    }
-    if (body.order?.col) {
-      const dir = body.order.ascending === false ? -1 : 1;
-      rows.sort((a, b) => (a[body.order.col] > b[body.order.col] ? dir : -dir));
-    }
-    if (body.limit > 0) rows = rows.slice(-body.limit);
-    return { data: body.single ? (rows[rows.length - 1] ?? null) : rows };
-  }
-
   const rows = selectRows(table, { filters, order: body.order, limit: body.single ? 1 : body.limit });
   if (body.single) return { data: rows[0] ?? null };
   return { data: rows };
@@ -132,31 +85,8 @@ function insertRows(table, body) {
     const row = { ...raw };
     row.updated_at = row.updated_at || new Date().toISOString();
 
-    if (table === 'warchess_rooms') {
-      const code = String(row.code || uniqueCode()).toUpperCase();
-      // 撞码必须报错，不能静默覆盖别人的房间：前端靠 23505 换一个码重试
-      if (row.code && readRow('warchess_rooms', code)) {
-        return { data: null, error: { code: '23505', message: `房间码 ${code} 已被占用` } };
-      }
-      row.code = code;
-      row.turn = row.turn ?? 1;
-    }
-    if (table === 'warchess_chat') {
-      const key = roomKeyOf(row);
-      if (!key) continue;
-      row.code = row.code || key;
-      row.id = nextChatId(key);
-      row.created_at = row.created_at || row.updated_at;
-      appendChat(key, row);
-      saved.push(row);
-      continue;
-    }
     if (row.id === undefined || row.id === null) {
-      const key = roomKeyOf(row);
-      row.id =
-        table === 'warchess_presence' && row.client_id && key
-          ? `${key}-${row.client_id}`
-          : `${table}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      row.id = randomUUID();
     }
     writeRow(table, row);
     saved.push(row);
@@ -170,10 +100,7 @@ function updateRows(table, body) {
   const rows = selectRows(table, { filters });
   const saved = [];
   for (const row of rows) {
-    const key = table === 'warchess_rooms' ? row.code : row.id;
-    const next = { ...patch };
-    if (table === 'warchess_rooms') next.updated_at = new Date().toISOString();
-    const out = patchRow(table, key, next);
+    const out = patchRow(table, row.id, patch);
     if (out) saved.push(out);
   }
   // 受影响行数就是乐观锁的判据：turn 对不上时这里是 0
@@ -183,10 +110,6 @@ function updateRows(table, body) {
 /* ---------------- 3 个 rpc ---------------- */
 
 const RPCS = {
-  warchess_room_get: (args) => {
-    const row = readRow('warchess_rooms', String(args.code || '').toUpperCase());
-    return row;
-  },
   warchess_snapshot_get: (args) => readRow('warchess_snapshots', String(args.sid ?? '')),
   warchess_snapshot_list: (args) => {
     const lim = Number(args.lim) > 0 ? Number(args.lim) : 20;
@@ -222,17 +145,20 @@ export async function handle(req, res) {
       return json(res, 200, { ok: true, rooms: allKeys('warchess_rooms').length, version: process.env.npm_package_version || 'dev' });
     }
 
-    const head = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]+)\/head$/);
-    if (head && req.method === 'GET') {
-      const row = readRow('warchess_rooms', head[1].toUpperCase());
-      if (!row) return json(res, 404, { data: null, error: '房间不存在' });
-      return json(res, 200, { data: { turn: row.turn, updated_at: row.updated_at } });
+    const roomCreate = pathname === '/api/rooms';
+    const room = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/(info|snapshot|claim|action|auto|undo|chat|presence)$/i);
+    if (roomCreate || room) {
+      if (req.method !== 'POST') return json(res, 405, { data: null, error: '只接受 POST' });
+      const body = await readBody(req);
+      const data = await roomRequest(room?.[1]?.toUpperCase(), roomCreate ? 'create' : room[2], body);
+      return json(res, 200, { data });
     }
 
     const db = pathname.match(/^\/api\/db\/([a-z_]+)\/(query|insert|update)$/);
     if (db) {
       const table = db[1];
-      if (!['warchess_rooms', 'warchess_chat', 'warchess_presence', 'warchess_snapshots', 'warchess_maps', 'warchess_levels', 'warchess_reports'].includes(table)) {
+      if (['warchess_rooms', 'warchess_chat', 'warchess_presence'].includes(table)) return json(res, 410, { data: null, error: '请使用新版联机房间接口' });
+      if (!['warchess_snapshots', 'warchess_maps', 'warchess_levels', 'warchess_reports'].includes(table)) {
         return json(res, 400, { data: null, error: `未知的表：${table}` });
       }
       const body = await readBody(req);
@@ -244,7 +170,8 @@ export async function handle(req, res) {
 
     const rpc = pathname.match(/^\/api\/rpc\/([a-z_]+)$/);
     if (rpc) {
-      const fn = RPCS[rpc[1]];
+      if (rpc[1] === 'warchess_room_get') return json(res, 410, { data: null, error: '请使用新版联机房间接口' });
+      const fn = Object.hasOwn(RPCS, rpc[1]) ? RPCS[rpc[1]] : null;
       if (!fn) return json(res, 404, { data: null, error: `未知的 rpc：${rpc[1]}` });
       const body = await readBody(req);
       const args = body.args && typeof body.args === 'object' ? body.args : body;
@@ -255,7 +182,7 @@ export async function handle(req, res) {
   } catch (err) {
     const status = err?.status || 500;
     if (status >= 500) console.error('[api]', err);
-    return json(res, status, { data: null, error: err?.message || '服务器错误' });
+    return json(res, status, { data: null, error: status >= 500 ? '服务器错误' : err?.message || '请求失败' });
   }
 }
 

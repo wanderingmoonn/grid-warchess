@@ -128,12 +128,6 @@ export function appendChat(code, msg) {
   return msg;
 }
 
-/** 每个房间自己的递增 id，前端用 since 增量取 */
-export function nextChatId(code) {
-  const rows = readChat(code);
-  return rows.length ? Number(rows[rows.length - 1].id) + 1 : 1;
-}
-
 /* ---------------- 通用查询 ---------------- */
 
 const OPS = {

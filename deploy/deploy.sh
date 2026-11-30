@@ -37,7 +37,7 @@ node "$HERE/scripts/precompress.mjs" _publish
 
 echo "== 3/5 打包 =="
 rm -f /tmp/warchess-deploy.tar.gz
-tar czf /tmp/warchess-deploy.tar.gz -C "$ROOT" _publish server deploy
+tar czf /tmp/warchess-deploy.tar.gz -C "$ROOT" _publish server src deploy package.json
 
 echo "== 4/5 上传 =="
 scp "${SSH_OPTS[@]}" -q /tmp/warchess-deploy.tar.gz "$HOST:/tmp/"
