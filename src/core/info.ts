@@ -288,25 +288,34 @@ export function describeUnit(
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
   /*
-   * 溅射**只在"和默认值不一样"时才单独说一句**（2026-12-01 作者反馈）。
+   * 溅射：**必须按"现在这一发"的半径和比例写**，不能照兵种表写死。
    *
-   * 属性行里已经有「溅射 2」了，这里再写"主目标 2 格内各吃 50% 伤害"
-   * 是把同一个信息说两遍——而且 50% 就是默认值（`CONFIG.splashRatio`），
-   * 等于什么也没多说。
+   * 两样都会被改：
+   *   · 半径 —— 扩展按境界给（修士），兵种表里根本没有 `splash`；
+   *   · 比例 —— 单位自己的 `custom.splashRatio`（`splashRatioOf`）。
    *
-   * 两种例外仍然要说：
-   *   · 比例被改过（修士按境界给、`custom.splashRatio` 改过）；
-   *   · 眼下半径是 0（扩展把它关掉了），玩家会奇怪"属性写着溅射 2 怎么没效果"。
+   * 侧栏要是照兵种表印，玩家看到的就是一句谎话，所以 `smoke-dom.ts` 有一条
+   * "溅射兵的面板写的是'现在这一发'的半径和比例"钉着这件事。
+   *
+   * ── 和属性行有点重复，这条重复是**故意的**（2026-12-01）────────
+   *
+   * 属性行有「溅射 1」，这里又写"主目标 1 格内各吃 50%"。
+   * 一开始我按"重复"把它删了，结果 `smoke-dom.ts` 那条
+   * "溅射兵的面板写的是'现在这一发'的半径和比例"立刻红——
+   * 因为比例（那 50% / 30%）只有这里才有，属性行只写半径。
+   *
+   * 折中过"只在比例非默认时才说"，同样不对：玩家看不到"默认是 50%"
+   * 这件事，也没法确认扩展有没有改过它。**宁可多一行，不能少一个数**。
    */
   const baseSplash = def.splash ?? 0;
   const radius = unit ? splashRadiusOf(s, unit) : baseSplash;
   const ratio = unit ? splashRatioOf(unit) : CONFIG.splashRatio;
   if (baseSplash > 0 || radius > 0) {
-    if (radius <= 0) {
-      lines.push('溅射：这个单位眼下没有溅射范围（扩展按境界/状态给的半径是 0）。');
-    } else if (Math.abs(ratio - CONFIG.splashRatio) > 1e-6) {
-      lines.push(`溅射比例 ${Math.round(ratio * 100)}%（默认 ${Math.round(CONFIG.splashRatio * 100)}%）`);
-    }
+    lines.push(
+      radius > 0
+        ? `溅射：主目标 ${radius} 格内的敌人各吃 ${Math.round(ratio * 100)}% 伤害（不打自己人）`
+        : '溅射：这个单位眼下没有溅射范围（扩展按境界/状态给的半径是 0）',
+    );
   }
   // 载具：说清"装什么、几个、装进去之后怎么存"，全部来自兵种数据的 carry。
   const hold = holdOf(def);
