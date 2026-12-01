@@ -1688,6 +1688,57 @@ section('9 仙帝');
     check('出山时视野里没有敌人：一个攻城动作都不提', sieges === 0, `提了 ${sieges} 个`);
   }
 
+  /*
+   * 视野空了要**沿惯性走一格**（2026-12-01 作者定）。
+   *
+   * 原来这里什么都不做，而 `out` 阶段是 `claim`（总指挥闭嘴）——
+   * 于是"视野里没有敌人"就变成**原地罚站且永不恢复**。
+   * 实测撞上过：仙帝走到 (16,25)，最近的敌人在 18 格外、它视野只有 9，
+   * 连站 4 个回合一条动作都不发。
+   */
+  {
+    const a = arena();
+    /* 从 (12,10) 来，现在站在 (14,10)：惯性方向是 +x */
+    const e = a.mk('e', EMPEROR, 'B', 14, 10);
+    e.custom = { lifespan: 200, dtInit: 1, outTurns: 3, homeX: 18, homeY: 18, fromX: 12, fromY: 10 };
+    e.age = 165;
+    a.mk('sl', SLUMBER, 'B', 18, 18);
+    /*
+     * `arena()` 自带一个 A 方民兵在 (0,20)。**这就是"看得见的敌人"**，
+     * 所以这一条测的是"有目标就往目标走"——它会往 -x（民兵那侧）走。
+     *
+     * 别把它当成惯性测试（第一版就是这么写错的：以为场上没敌人）。
+     * 惯性那条在下面，靠把民兵挪走。
+     */
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(a.s, e));
+    const moves = (r.claim?.actions ?? []).filter((x) => x.type === 'MOVE') as Array<{ x: number; y: number }>;
+    check('有敌人时会走一格（不罚站）', moves.length === 1, `走了 ${moves.length} 步`);
+    check('朝敌人（-x 侧）走', (moves[0]?.x ?? 99) < 14, moves[0] ? `走到 (${moves[0].x},${moves[0].y})` : '没有移动');
+  }
+
+  /* 真正的惯性：把场上所有敌方单位挪出视野，它该沿 fromX→x 的方向走 */
+  {
+    const a = arena();
+    /*
+     * **必须把敌方单位整个删掉**，不能只是挪远。
+     *
+     * 挪远了它照样在 `c.foes` 里，走的是"朝最近敌人靠"那条路（一次走满移动力 3 格），
+     * 反过来测不到惯性。第一版就是这么写错的。
+     */
+    a.s.units = a.s.units.filter((u) => u.owner === 'B');
+    const e = a.mk('e', EMPEROR, 'B', 14, 10);
+    e.custom = { lifespan: 200, dtInit: 1, outTurns: 3, homeX: 18, homeY: 18, fromX: 12, fromY: 10 };
+    e.age = 165;
+    a.mk('sl', SLUMBER, 'B', 18, 18);
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(a.s, e));
+    const moves = (r.claim?.actions ?? []).filter((x) => x.type === 'MOVE') as Array<{ x: number; y: number }>;
+    check(
+      '视野空了沿惯性走（从 x=12 来 → 往 +x，且只走 1 格）',
+      moves.length === 1 && moves[0]?.x === 15 && moves[0]?.y === 10,
+      moves[0] ? `走到 (${moves[0].x},${moves[0].y})` : '没有移动',
+    );
+  }
+
   // 吞噬：骨灰罐不是食物
   const banned = arena();
   const be = banned.mk('be', EMPEROR, 'B', 10, 10);

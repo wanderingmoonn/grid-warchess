@@ -7,6 +7,7 @@
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
+import { abilityById, abilityNames } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
 import { adjacentRequirementText, heightOfTerrain, nearSpecText, splashRadiusOf, splashRatioOf } from './rules.ts';
 import { buildListOf } from './build-list.ts';
@@ -189,6 +190,29 @@ export function describeUnit(
   // allow.types 里存的是兵种 id，写给人看得翻成名字（本局兵种表优先，原版表兜底）
   const nameOf = (id: string): string => s.unitTypes[id]?.name ?? UNIT_TYPES[id]?.name ?? id;
 
+  /*
+   * ── 「特殊能力」总览 + 每条说明 ────────────────────────────────
+   *
+   * 2026-12-01 一度删掉过，**又加回来了**（作者原话："最方便的观看地方还是这里，
+   * 不然还要去看规则书，来回翻找不好"）。
+   *
+   * 删的理由是"上方技能按钮已经写过了"。但实际上：
+   *   · 按钮只管**可点的技能**，被动能力（加速衰老、断传承、痴愚）根本没按钮；
+   *   · 按钮的说明在 `title` 里，要**悬停**才看得到，手机上等于没有；
+   *   · 玩家想知道"这东西还有什么本事"，最顺的地方就是这一屏文字。
+   *
+   * 挤占该看信息的问题改在别处解决了：**扩展补的行排在最前面**
+   * （见 `ui/panel.ts` 的 `notesBlock`），所以暗影领域、暗蚀那些不会被压下去。
+   */
+  const names = abilityNames(def);
+  if (names.length > 0) {
+    lines.push(`特殊能力：${names.join('、')}`);
+    for (const id of def.abilities ?? []) {
+      const a = abilityById(id);
+      if (a) lines.push(`　${a.name} — ${a.summary}`);
+    }
+  }
+
   for (const expansion of activeExpansions(s)) {
     const description = expansion.unitDescription?.(s, owner);
     if (description) lines.push(description);
@@ -366,23 +390,6 @@ export function describeUnit(
       `可驻军：友军站上来额外 +${CONFIG.garrisonArmor} 护甲、并借用它的视野。`,
     );
   }
-
-  /*
-   * ── 这里**不再列**「特殊能力：飞行、加速衰老、出山…」和每条的说明 ──
-   *
-   * 2026-12-01 作者反馈："两个技能也没用，因为上方就是这2个技能的按钮和说明，
-   * 这里又说了一次。"
-   *
-   * 能力在面板上**已经有三个地方出现了**：
-   *   · 上方的技能按钮（名字 + 悬浮说明）；
-   *   · 属性行里的被动标记（飞行、溅射…）；
-   *   · 扩展自己的 `getUnitPanelLines`（带数值的那几条）。
-   *
-   * 这里再铺一遍名字和通用说明，只是把真正该看的东西（数值）挤下去：
-   * 仙帝一个人就有 15 条，占到半屏。
-   *
-   * 想查某条能力的完整说明，去规则书——那里的文字是唯一的。
-   */
 
   if (def.category === 'economy' || def.category === 'building') {
     // 多资源：同一个单位在不同地形上可以产不同的东西，所以先列"哪块地出什么"
