@@ -220,7 +220,6 @@ const EMPEROR_DEF: UnitTypeDef = {
   flight: true,
   layer: 'air',
   summonedOnly: true,
-  shadowRadius: 8,
   /*
    * 2026-11-19 作者给的全套词条——"作为黑暗的源头，不能只有白板"。
    * 这一串等于把三系的核心机制全挂在一个兵身上：自己繁殖（化影/黑暗之源/衍脉）、
@@ -741,7 +740,6 @@ const SHADOW_BEAST_DEF: UnitTypeDef = {
   range: 1,
   vision: 5,
   summonedOnly: true,
-  shadowRadius: 4,
   aiAutonomy: 1,
   aiProfile: 'shadow-beast-edge',
   /*
@@ -782,7 +780,6 @@ const SHADE_DEF: UnitTypeDef = {
   flight: true,
   layer: 'air',
   summonedOnly: true,
-  shadowRadius: 2,
   aiAutonomy: 1,
   aiProfile: 'shade-spread',
   abilities: ['shadow-erosion', 'shadow-possess', 'dull-wit', 'decay-4' ],
@@ -813,7 +810,6 @@ const SHADOW_LORD_DEF: UnitTypeDef = {
   flight: true,
   layer: 'air',
   summonedOnly: true,
-  shadowRadius: 8,
   aiAutonomy: 1,
   aiProfile: 'shadow-lord-kite',
   // 影主也带「暗影侵蚀」：它自己打死的也要站起来
@@ -1493,7 +1489,6 @@ const BLOOD_POOL_DEF: UnitTypeDef = {
   vision: 5,
   burst: 3,
   summonedOnly: true,
-  shadowRadius: 1,
   aiAutonomy: 1,
   aiProfile: 'blood-pool-seek',
   abilities: ['blood-clot', 'blood-infect', 'dull-wit', 'decay-4' ],
@@ -1517,7 +1512,6 @@ const FLESH_DEF: UnitTypeDef = {
   range: 1,
   vision: 4,
   summonedOnly: true,
-  shadowRadius: 1,
   aiAutonomy: 1,
   aiProfile: 'flesh-away-core',
   abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'shadow-erosion', 'dull-wit', 'decay-5' ],
@@ -1540,7 +1534,6 @@ const BLOOD_CORE_DEF: UnitTypeDef = {
   // 溅射：它是"结晶炸开"，不是"精准点射"
   splash: 2,
   summonedOnly: true,
-  shadowRadius: 4,
   aiAutonomy: 1,
   aiProfile: 'blood-core-deep',
   abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'blood-grow', 'shadow-erosion', 'dull-wit'],
@@ -2026,7 +2019,6 @@ const BONE_SKELETON_DEF: UnitTypeDef = {
   range: 1,
   vision: 5,
   summonedOnly: true,
-  shadowRadius: 1,
   aiAutonomy: 1,
   aiProfile: 'bone-seek-flesh',
   abilities: ['blood-clot', 'shadow-possess', 'shadow-spawn', 'bone-seek-body', 'dull-wit', 'decay-4' ],
@@ -2048,7 +2040,6 @@ const BONE_CORPSE_DEF: UnitTypeDef = {
   vision: 6,
   splash: 1,
   summonedOnly: true,
-  shadowRadius: 3,
   aiAutonomy: 1,
   aiProfile: 'corpse-toward-shade',
   abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'shadow-possess', 'bone-airborne', 'bone-assemble', 'bone-revive', 'dull-wit'],
@@ -2078,7 +2069,6 @@ const BONE_UNNAMED_DEF: UnitTypeDef = {
    * 近战根本够不着（实测表现为"目标超出射程"）。
    */
   summonedOnly: true,
-  shadowRadius: 5,
   aiAutonomy: 1,
   aiProfile: 'unnamed-toward-emperor',
   abilities: ['shadow-spawn', 'blood-infect', 'blood-siphon', 'bone-airborne', 'bone-transmute', 'bone-dissolve', 'dull-wit'],
@@ -2370,7 +2360,6 @@ const BLACK_LOCUST_DEF: UnitTypeDef = {
   layer: 'air',
   summonedOnly: true,
   // 半径 0 = 只有脚下那一格算暗影领域
-  shadowRadius: 0,
   aiAutonomy: 1,
   aiProfile: 'locust-swarm',
   abilities: ['shadow-erosion', 'blood-siphon', 'locust-breed', 'locust-cocoon', 'dull-wit'],
@@ -2392,7 +2381,6 @@ const BLACK_COCOON_DEF: UnitTypeDef = {
   vision: 6,
   burst: 3,
   summonedOnly: true,
-  shadowRadius: 6,
   aiAutonomy: 1,
   aiProfile: 'cocoon-nearest',
   abilities: ['shadow-erosion', 'blood-siphon', 'cocoon-ascend', 'dull-wit'],
@@ -2415,7 +2403,6 @@ const UNNAMABLE_DEF: UnitTypeDef = {
   flight: true,
   layer: 'air',
   summonedOnly: true,
-  shadowRadius: 6,
   aiAutonomy: 1,
   aiProfile: 'unnamable-stalk',
   // 2026-11-19：它自己也是"黑暗的产物"，所以自己也带「黑暗之源」
@@ -2681,7 +2668,6 @@ const SHADOW_GUARD_DEF: UnitTypeDef = {
   flight: true,
   layer: 'air',
   summonedOnly: true,
-  shadowRadius: 4,
   aiAutonomy: 0.45,
   aiProfile: 'shadow-guard-raid',
   abilities: ['break-lineage', 'leave-food', 'shadow-drive'],
@@ -2963,7 +2949,6 @@ const SOUL_HOOKER_DEF: UnitTypeDef = {
   flight: true,
   layer: 'air',
   summonedOnly: true,
-  shadowRadius: 5,
   aiAutonomy: 0.35,
   aiProfile: 'soul-hooker-lurk',
   abilities: ['break-lineage', 'leave-food', 'shadow-stalk', 'soul-hook'],
@@ -3461,7 +3446,6 @@ const KINDRED_DEF: UnitTypeDef = {
   range: 2,
   vision: 6,
   summonedOnly: true,
-  shadowRadius: 1,
   aiAutonomy: 0.25,
   aiProfile: 'heir-order',
   abilities: ['break-lineage', 'leave-food', 'heir-withdraw', 'scorn-city', 'kindred-convert'],
@@ -3483,7 +3467,6 @@ const DESCENDANT_DEF: UnitTypeDef = {
   range: 3,
   vision: 7,
   summonedOnly: true,
-  shadowRadius: 1,
   aiAutonomy: 0.25,
   aiProfile: 'heir-order',
   abilities: [
@@ -3518,7 +3501,6 @@ const OFFSPRING_DEF: UnitTypeDef = {
   flight: true,
   layer: 'air',
   summonedOnly: true,
-  shadowRadius: 1,
   aiAutonomy: 0.25,
   aiProfile: 'heir-order',
   abilities: [
@@ -3724,7 +3706,6 @@ const URN_DEF: UnitTypeDef = {
   range: 0,
   vision: 3,
   summonedOnly: true,
-  shadowRadius: 10,
   // 罐子不只是遗物：它自己也在往黑暗里吐东西（黑暗之源 + 衍脉）
   abilities: ['transcend', 'dark-source', 'lineage-well'],
 };
@@ -3744,7 +3725,6 @@ const STELE_DEF: UnitTypeDef = {
   range: 0,
   vision: 4,
   summonedOnly: true,
-  shadowRadius: 3,
   abilities: ['knowledge-pollution'],
 };
 
@@ -3773,7 +3753,6 @@ const MORTAL_IMMORTAL_DEF: UnitTypeDef = {
   flight: true,
   layer: 'air',
   summonedOnly: true,
-  shadowRadius: 3,
   aiAutonomy: 0.6,
   aiProfile: 'mortal-immortal-harvest',
   // 2026-11-19 作者给的一套：飞、跳、化血、暗影侵蚀、断传承、痴愚
@@ -7965,11 +7944,11 @@ export const DARK_TURMOIL: Expansion = {
      * 等于自己把自己废了。语义上也说得通：影子是它们的介质，不是它们的雾。
      */
     modifyVision: ({ state, unit, base }) =>
-      unit && state.unitTypes[unit.type]?.shadowRadius === undefined && inShadow(state, unit, base)
+      unit && shadowRadiusOf(unit.type) === undefined && inShadow(state, unit, base)
         ? Math.max(1, Math.ceil(base / 2))
         : base,
     modifyRange: ({ state, unit, range }) =>
-      state.unitTypes[unit.type]?.shadowRadius === undefined && inShadow(state, unit, range)
+      shadowRadiusOf(unit.type) === undefined && inShadow(state, unit, range)
         ? Math.max(1, Math.ceil(range / 2))
         : range,
     // 开局铺一次，之后每回合末重铺（诡异是这回合才走过去的，下一回合才生效）
@@ -8090,7 +8069,7 @@ export const DARK_TURMOIL: Expansion = {
       const def = state.unitTypes[unit.type];
       const lines: string[] = [];
 
-      const radius = def?.shadowRadius ?? 0;
+      const radius = def ? (shadowRadiusOf(def.id) ?? 0) : 0;
       if (radius > 0) lines.push(`暗影领域：半径 ${radius} 格（里面的单位视野与射程减半）`);
 
       /*
@@ -8164,6 +8143,58 @@ export const DARK_TURMOIL: Expansion = {
  *   · 多个诡异不叠乘——只判"是/否"一次。
  * ══════════════════════════════════════════════════════════════════ */
 
+/**
+ * **暗影领域半径表**（2026-12-01 从 `UnitTypeDef.shadowRadius` 挪出来）。
+ *
+ * ── 为什么要挪 ────────────────────────────────────────────────
+ *
+ * 「暗影领域」是**黑暗动乱专属**的概念，可它原来占着核心 `UnitTypeDef`
+ * 一个字段（`shadowRadius`）。核心不该认识某个扩展的内容——以后每加一个
+ * "站在它附近就怎样"的扩展，`UnitTypeDef` 就要再长一个字段。
+ *
+ * 现在它只是这个扩展自己的一张表：
+ *   · 核心的 `types.ts` 不再有 `shadowRadius`；
+ *   · 21 个兵的数值集中在一处，调平衡看这一屏就够；
+ *   · 别的扩展想加类似的东西，各写各的表，不互相挤。
+ *
+ * ── 三种状态必须分开（这是这表最关键的一点）──────────────────
+ *
+ *   **不在表里** = 不投下暗影（绝大多数兵）
+ *   **0**        = 只投脚下那一格（黑蝗——它自己那点暗影是它唯一的地盘）
+ *   **n**        = 半径 n 的菱形
+ *
+ * 以前一律 `?? 0` 再 `<= 0 continue`，于是"半径 0"和"没有暗影"变成同一件事，
+ * 黑蝗那格暗影就没了。现在用 `in` 判断有没有这个键，两者分得开。
+ */
+const SHADOW_RADIUS_OF: Record<string, number> = {
+  'corpse-emperor': 8, // 尸骸仙帝
+  'shadow-beast': 4, // 蚀影
+  shade: 2, // 暗影
+  'shadow-lord': 8, // 影主
+  'blood-pool': 1, // 淤血
+  flesh: 1, // 血肉
+  'blood-core': 4, // 血核
+  'bone-skeleton': 1, // 骸骨
+  'bone-corpse': 3, // 尸骸
+  'bone-unnamed': 5, // 不详
+  'black-locust': 0, // 黑蝗：只有脚下那一格
+  'black-cocoon': 6, // 黑茧
+  unnamable: 6, // 诡异
+  'shadow-guard': 4, // 暗影卫
+  'soul-hooker': 5, // 勾魂使
+  kindred: 1, // 眷属
+  descendant: 1, // 后裔
+  offspring: 1, // 子嗣
+  'funerary-urn': 10, // 骨灰罐
+  'imperial-stele': 3, // 成帝碑
+  'mortal-immortal': 3, // 红尘仙
+};
+
+/** 这个兵种投不投暗影、投多大（`undefined` = 不投） */
+function shadowRadiusOf(type: string): number | undefined {
+  return SHADOW_RADIUS_OF[type];
+}
+
 export const SHADOW_KEY = 'shadow';
 
 /** 把数组转成集合，按数组对象缓存（同一回合里数组不会变） */
@@ -8226,7 +8257,7 @@ export function refreshShadow(state: GameState): void {
      * 这两种必须分开：以前一律 `?? 0` 然后 `<= 0 continue`，
      * 于是"半径 0"和"没有暗影"变成了同一件事。
      */
-    const r = state.unitTypes[u.type]?.shadowRadius;
+    const r = shadowRadiusOf(u.type);
     if (r === undefined) continue;
     if (u.board && u.board !== 'earth') continue;
     for (let dy = -r; dy <= r; dy += 1) {

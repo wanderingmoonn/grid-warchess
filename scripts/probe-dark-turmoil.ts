@@ -1038,6 +1038,57 @@ section('3.11 仆系三条');
   }
 }
 
+/* ── 3.12 暗影半径表（2026-12-01 从核心类型挪出来）─────────────────
+ *
+ * `shadowRadius` 原来住在核心的 `UnitTypeDef` 里，但它只有黑暗动乱会用。
+ * 现在它是本包自己的一张表 `SHADOW_RADIUS_OF`。
+ *
+ * 这组断言钉三件事：
+ *   · 表里有的兵，铺出来的菱形面积 = 2r²+2r+1；
+ *   · **黑蝗的 r=0 要铺 1 格**（脚下那一格），不能当成"没有暗影"；
+ *   · 表里没有的兵，一格都不铺。
+ */
+section('3.12 暗影半径表');
+{
+  /** 一个半径 r 的曼哈顿菱形有多少格 */
+  const diamond = (r: number): number => 2 * r * r + 2 * r + 1;
+
+  const cases: Array<[string, number]> = [
+    ['corpse-emperor', 8],
+    ['shade', 2],
+    ['unnamable', 6],
+    ['funerary-urn', 10],
+    ['kindred', 1],
+    ['black-locust', 0],
+  ];
+  for (const [type, r] of cases) {
+    const { s } = arena();
+    s.units = [
+      { id: 'u1', type, owner: 'A', x: 10, y: 10, hp: s.unitTypes[type]!.maxHp, kills: 0, moved: false, acted: false } as Unit,
+    ];
+    refreshShadow(s);
+    const got = (s.overlays?.[SHADOW_KEY] ?? []).length;
+    check(
+      `${s.unitTypes[type]!.name}（半径 ${r}）铺出 ${diamond(r)} 格`,
+      got === diamond(r),
+      `实际 ${got}`,
+    );
+  }
+
+  /* 表里没有的兵：一格都不铺 */
+  {
+    const { s, mk } = arena();
+    s.units = [];
+    mk('m', 'militia', 'A', 10, 10);
+    refreshShadow(s);
+    check(
+      '表里没有的兵种（民兵）不铺暗影',
+      (s.overlays?.[SHADOW_KEY] ?? []).length === 0,
+      `实际 ${(s.overlays?.[SHADOW_KEY] ?? []).length} 格`,
+    );
+  }
+}
+
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
 section('4 黑蝗与诡异');
 {
