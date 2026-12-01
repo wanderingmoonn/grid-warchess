@@ -37,9 +37,10 @@ export function createReplayPlayback(deps: {
     const replay = getReplay();
     if (!replay) return;
     const target = Math.max(0, Math.min(replay.applied, Math.round(index)));
-    if (target === replayIndex) return;
-    replayIndex = target;
-    setFrame(replay.stateAt(target));
+    if (target !== replayIndex) {
+      replayIndex = target;
+      setFrame(replay.stateAt(target));
+    }
     render();
   }
 

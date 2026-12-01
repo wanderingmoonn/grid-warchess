@@ -73,6 +73,7 @@ export function createMatchReportFlow(deps: {
     }
   }
   let reportSentSigs = loadSentReports();
+  const pendingUploads = new Set<string>();
 
   function markReportSent(sig: string): void {
     reportSentSigs = [sig, ...reportSentSigs.filter((x) => x !== sig)].slice(0, 20);
@@ -94,6 +95,10 @@ export function createMatchReportFlow(deps: {
     const recorder = getRecorder();
     const { actionLog, actionDropped } = getActionHistory();
     return buildMatchReport(state, new Date(), recorder ? sealTimeline(recorder) : null, actionLog, actionDropped);
+  }
+
+  function canShowReport(state = getState()): boolean {
+    return !!state.winner && state.config.godMode !== true && !watching() && !isReplaying();
   }
 
   /**
@@ -119,14 +124,17 @@ export function createMatchReportFlow(deps: {
      * 等于替一个不知情的人签了同意书。这一条和观战位是同一条理由。
      */
     const state = getState();
-    if (!state.winner || state.config.godMode === true || watching() || isReplaying()) return undefined;
+    if (!canShowReport(state)) {
+      reportSig = '';
+      return undefined;
+    }
     const sig = reportSignature(currentReport());
     if (sig !== reportSig) {
       reportSig = sig;
       // 这一局之前传过（刷新页面又看见结算卡），就别再让点一遍
       reportSend = reportSentSigs.includes(sig)
         ? { status: 'done', note: '这局已经上传过了，不用再传一遍' }
-        : { status: 'idle' };
+        : { status: pendingUploads.has(sig) ? 'sending' : 'idle' };
     }
     // 配置里说要记、但一帧都没有：中途刷新过（记录器在内存里）或者开了沙盒。
     // 不写这一句的话，玩家会以为"我明明勾了"，然后在数据里留下一个沉默的洞。
@@ -155,17 +163,23 @@ export function createMatchReportFlow(deps: {
   }
 
   async function sendMatchReport(): Promise<void> {
-    if (!getState().winner || reportSend.status === 'sending') return;
+    if (!canShowReport()) return;
     if (!reportOptIn) {
       toast('先勾上「允许上传对局数据」');
       return;
     }
+    const sent = finishedReport();
+    const sig = reportSignature(sent);
+    if (pendingUploads.has(sig) || reportSentSigs.includes(sig)) return;
+    pendingUploads.add(sig);
+    reportSig = sig;
     reportSend = { status: 'sending' };
     render();
 
-    const sent = finishedReport();
     const r = await uploadReport(sent);
-    if (r.ok) markReportSent(reportSignature(sent));
+    pendingUploads.delete(sig);
+    if (r.ok) markReportSent(sig);
+    if (reportSig !== sig || !canShowReport() || reportSignature(currentReport()) !== sig) return;
     reportSend = r.ok
       ? { status: 'done', note: r.note }
       : { status: 'failed', note: r.reason, howTo: r.howTo };

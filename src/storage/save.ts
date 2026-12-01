@@ -260,16 +260,43 @@ export function clearMatch(): void {
   }
 }
 
-export function backupMatch(): void {
-  const key = MATCH_KEY + '.broken';
-  let raw = localStorage.getItem(MATCH_KEY);
-  try {
-    const full = readMatchRecord(localStorage);
-    if (full) raw = JSON.stringify(full);
-  } catch {
-    // JSON 已损坏时保留原文本。
+export function backupMatch(key = scopedKey): boolean {
+  let raw = localStorage.getItem(key);
+  let delta = localStorage.getItem(`${key}:delta`);
+  if (pending?.key === key) {
+    raw = JSON.stringify(encodeGameState(pending.state));
+    delta = null;
+  } else {
+    try {
+      const full = readMatchRecord(localStorage, key);
+      if (full) {
+        raw = JSON.stringify(full);
+        delta = null;
+      }
+    } catch {
+      // 检查点损坏时保留原文和增量。
+    }
   }
-  if (raw) localStorage.setItem(key, raw);
+  if (raw === null && delta === null) return false;
+  const base = `${key}.broken`;
+  let backup = base;
+  for (let index = 2; localStorage.getItem(backup) !== null || localStorage.getItem(`${backup}:delta`) !== null; index++) {
+    backup = `${base}.${index}`;
+  }
+  if (raw !== null) localStorage.setItem(backup, raw);
+  if (delta !== null) localStorage.setItem(`${backup}:delta`, delta);
+  return true;
+}
+
+export function resetLocalMatch(): void {
+  backupMatch(MATCH_KEY);
+  if (pending?.key === MATCH_KEY) takePending();
+  clearMatchRecord(localStorage, MATCH_KEY);
+  localStorage.removeItem(`${MATCH_KEY}:camera`);
+  if (scopedKey === MATCH_KEY) {
+    suspended = true;
+    localStorage.removeItem(KEY_META);
+  }
 }
 
 /** 导出成一段文本，可以直接发微信给对方 */

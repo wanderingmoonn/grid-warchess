@@ -51,7 +51,7 @@ function inspect(css) {
     if (ch === '{') {
       const name = prelude.trim().split('\n').pop()?.trim() ?? '';
       const parent = stack[stack.length - 1];
-      if (parent === 'rule') {
+      if (parent?.kind === 'rule') {
         problems.push(`第 ${line} 行：规则嵌套在规则里——「${name}」落在了「${parent.prelude}」内部，多半是上一个块少写了 }`);
       }
       const isAt = name.startsWith('@');
@@ -85,6 +85,7 @@ function inspect(css) {
   return problems;
 }
 
+assert.equal(inspect('.outer { .inner { color: red; } }').length, 1, '应识别括号配平的嵌套规则');
 const css = await readAppCss();
 
 /* 1 + 2. 结构 */

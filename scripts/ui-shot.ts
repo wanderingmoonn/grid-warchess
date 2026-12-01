@@ -246,6 +246,46 @@ const tag =
 await goto(BASE);
 await evaluate('localStorage.clear()');
 
+if (ARGS.includes('replay')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const { applyAction } = await import('../src/core/rules.ts');
+    const { buildMatchReport } = await import('../src/core/report.ts');
+    const start = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 620075);
+    const endTurn = { type: 'END_TURN' } as const;
+    const ended = applyAction(start, endTurn);
+    if (!ended.ok) throw new Error(ended.reason);
+    const report = buildMatchReport(ended.state, new Date('2026-12-01T00:00:00Z'), null, [endTurn]);
+    await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(start))})`);
+    await goto(BASE + '?loadSave=1' + theme);
+    if (await evaluate(`!!document.querySelector('.title-screen')`)) {
+      await click('[data-title="continue"]');
+    }
+    await evaluate(`(() => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([${JSON.stringify(JSON.stringify(report))}], 'fixture.json'));
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer, cancelable: true }));
+    })()`);
+    await sleep(250);
+    const blocked = await evaluate(`(() => {
+      const bar = document.querySelector('#replay:not([hidden])');
+      if (!bar) throw new Error('复盘条没有显示');
+      return [...bar.querySelectorAll('button:enabled, input[type=range]')].flatMap((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return el.contains(hit) ? [] : [el.dataset.act + ' ← ' + (hit?.className || hit?.tagName)];
+      });
+    })()`);
+    await shot(`17-replay-${tag}`);
+    if (blocked.length) throw new Error('复盘控件被挡住：' + blocked.join(', '));
+    console.log('复盘的可用按钮和进度条均可命中');
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
+  process.exit(0);
+}
+
 if (ARGS.includes('combat')) {
   const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
   const scene = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 20261123);

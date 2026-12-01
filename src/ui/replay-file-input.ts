@@ -60,10 +60,10 @@ export function bindReplayFileInput(deps: {
     appEl.classList.add('dropping');
   }, { signal });
   window.addEventListener('dragover', (e, room = inRoom()) => {
-    if (!hasFiles(e) || room) return;
+    if (!hasFiles(e)) return;
     // 不 preventDefault 的话浏览器会拿文件当导航（直接打开那个 json），页面就没了
     e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    if (e.dataTransfer) e.dataTransfer.dropEffect = room ? 'none' : 'copy';
   }, { signal });
   window.addEventListener('dragleave', () => {
     dragDepth = Math.max(0, dragDepth - 1);
@@ -72,8 +72,9 @@ export function bindReplayFileInput(deps: {
   window.addEventListener('drop', (e, room = inRoom()) => {
     dragDepth = 0;
     appEl.classList.remove('dropping');
-    if (!hasFiles(e) || room) return;
+    if (!hasFiles(e)) return;
     e.preventDefault();
+    if (room) return;
     const file = e.dataTransfer?.files?.[0];
     if (file) void importReplayFile(file);
   }, { signal });

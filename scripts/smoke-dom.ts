@@ -7663,6 +7663,60 @@ await checkAsync('存档：参战和观战的快照写入房间槽，离页时�
   }
 });
 
+await checkAsync('联机：拖文件留在房间，切房立即清除上一间的聊天', async () => {
+  const oldCode = 'OLD123';
+  const nextCode = 'NEW124';
+  const state = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false }, 620074);
+  const snapshot = (code: string) => ({
+    code, revision: 1, turn: state.turn, current: state.current, playerCount: 2, state,
+    updatedAt: '2026-12-01T00:00:00Z', canUndo: false,
+    seats: { A: true, B: true, C: false, D: false, E: false, F: false }, aiSeats: [], watchable: true,
+    messages: code === oldCode
+      ? [{ id: 1, seat: 'B', name: '旧对手', body: '上一间的聊天', created_at: '2026-12-01T00:00:00Z' }]
+      : [],
+    watchers: 0,
+  });
+  let allowNextRoom!: () => void;
+  const secondRoomReady = new Promise<void>((resolve) => { allowNextRoom = resolve; });
+  const w = bootWith(state, `?loadSave=1&room=${nextCode}`, (win) => {
+    win.localStorage.setItem('warchess:room-current', oldCode);
+    win.sessionStorage.setItem('warchess:in-room', oldCode);
+    win.localStorage.setItem('warchess:chat-mode', 'open');
+    win.localStorage.setItem(seatStorageKey(oldCode), JSON.stringify({ code: oldCode, seat: 'A', token: 'fixture' }));
+    win.localStorage.setItem(seatStorageKey(nextCode), JSON.stringify({ code: nextCode, seat: 'A', token: '', spectator: true }));
+    win.fetch = async (input) => {
+      const url = String(input);
+      if (url === `/api/rooms/${nextCode}/info`) await secondRoomReady;
+      return new Response(JSON.stringify({ data: snapshot(url.includes(nextCode) ? nextCode : oldCode) }));
+    };
+  });
+  try {
+    const d = w.document;
+    const log = () => d.querySelector('.chat-log')?.textContent;
+    assert.ok(await until(() => log()?.includes('上一间的聊天') === true));
+    const input = d.querySelector<HTMLInputElement>('.chat-input')!;
+    input.value = '旧房间草稿';
+    let fileRead = false;
+    const file = { name: 'replay.json', text: () => { fileRead = true; return Promise.resolve('{}'); } };
+    for (const type of ['dragover', 'drop']) {
+      const event = new w.Event(type, { cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
+      w.dispatchEvent(event);
+      assert.equal(event.defaultPrevented, true, `${type} 应阻止浏览器打开文件`);
+    }
+    assert.equal(fileRead, false);
+    assert.equal(d.querySelector<HTMLElement>('#replay')?.hidden, true);
+    allowNextRoom();
+    assert.ok(await until(() => w.localStorage.getItem('warchess:room-current') === nextCode));
+    assert.ok(d.querySelector('.chat-log .chat-empty'), '新房间应显示空聊天状态');
+    assert.equal(d.querySelector('.chat-log .chat-line'), null);
+    assert.equal(input.value, '');
+    assert.match(d.querySelector('.chat-who')?.textContent ?? '', /NEW124/);
+  } finally {
+    w.close();
+  }
+});
+
 await checkAsync('联机：同步后保留可见单位的详情，失去视野时收起', async () => {
   const roomCode = 'CD45EF';
   const initial = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] }, 51);
@@ -8239,6 +8293,50 @@ check('没开「季节与气候」时，界面一点天气都不出现', () => {
   assert.ok(!box || box.childElementCount === 0, '没开扩展就不该有常驻徽章');
 });
 
+check('错误恢复：清空本机对局前备份，保留房间草稿和旧备份', () => {
+  for (const denyBackup of [true, false]) {
+    const seed = 620071;
+    const st = createMatch({ ...DEFAULT_CONFIG }, seed);
+    const w = bootWith(st);
+    const storage = w.localStorage;
+    const oldBackup = `${MATCH_KEY}.broken`;
+    const roomKey = `${MATCH_KEY}:room:FIX001`;
+    try {
+      storage.setItem(oldBackup, '旧备份');
+      storage.setItem(roomKey, '房间检查点');
+      storage.setItem(`${roomKey}:delta`, '房间增量');
+      storage.setItem(`${roomKey}:camera`, '房间相机');
+      const setItem = w.Storage.prototype.setItem;
+      if (denyBackup) {
+        w.Storage.prototype.setItem = function (key: string, value: string) {
+          if (key.startsWith(oldBackup)) throw new w.DOMException('测试存储已满', 'QuotaExceededError');
+          setItem.call(this, key, value);
+        };
+      }
+      w.dispatchEvent(new w.ErrorEvent('error', { error: new w.Error('测试错误恢复') }));
+      const banner = w.document.getElementById('fatal-banner')!;
+      assert.doesNotMatch(banner.textContent ?? '', /旧存档已另存/);
+      banner.querySelector<HTMLButtonElement>('button')!.click();
+      assert.equal(storage.getItem(roomKey), '房间检查点');
+      assert.equal(storage.getItem(`${roomKey}:delta`), '房间增量');
+      assert.equal(storage.getItem(`${roomKey}:camera`), '房间相机');
+      assert.equal(storage.getItem(oldBackup), '旧备份');
+      if (denyBackup) {
+        assert.equal(readMatchRecord(storage)?.seed, seed);
+        assert.match(banner.textContent ?? '', /无法完成存档备份/);
+      } else {
+        w.dispatchEvent(new w.Event('pagehide'));
+        assert.equal(storage.getItem(MATCH_KEY), null);
+        assert.equal(storage.getItem(`${MATCH_KEY}:delta`), null);
+        assert.equal(storage.getItem(`${MATCH_KEY}:camera`), null);
+        assert.equal(readMatchRecord(storage, `${oldBackup}.2`)?.seed, seed);
+      }
+    } finally {
+      w.close();
+    }
+  }
+});
+
 console.log('\n对局数据上传');
 
 check('结算卡：对局数据默认不上传，勾上才给传', () => {
@@ -8273,6 +8371,46 @@ check('结算卡：对局数据默认不上传，勾上才给传', () => {
   assert.equal(w.localStorage.getItem('warchess.report.optin'), '1', '勾选状态应该存到本机，别每局都问一遍');
   const after = d.querySelector('[data-act="report-upload"]') as HTMLButtonElement | null;
   assert.equal(after?.disabled, false, '勾了就该能点上传');
+});
+
+await checkAsync('结算卡：上一局上传返回后，当前对局仍可独立上传', async () => {
+  const previous = createMatch({ ...DEFAULT_CONFIG }, 620072);
+  const current = createMatch({ ...DEFAULT_CONFIG }, 620073);
+  previous.winner = 'A';
+  current.winner = 'B';
+  const requests: Array<{ seed: number; finish: () => void }> = [];
+  const w = bootWith(previous, '?loadSave=1', (win) => {
+    win.localStorage.setItem('warchess.report.optin', '1');
+    win.fetch = async (url, init) => {
+      assert.equal(String(url), '/api/db/warchess_reports/insert');
+      const { rows } = JSON.parse(String(init?.body));
+      return new Promise((resolve) => requests.push({
+        seed: rows[0].seed,
+        finish: () => resolve(new Response('{"data":null}')),
+      }));
+    };
+    win.prompt = () => JSON.stringify({ kind: 'warchess-match', version: 2, state: current });
+  });
+  const query = (sel: string) => w.document.querySelector<HTMLButtonElement>(sel)!;
+  const upload = () => query('[data-act="report-upload"]');
+  try {
+    upload().click();
+    assert.ok(await until(() => requests.length === 1));
+    query('[data-act="settings"]').click();
+    query('.modal-mask [data-act="new-game"]').click();
+    query('[data-title="import"]').click();
+    assert.equal(upload().disabled, false);
+    requests[0]!.finish();
+    assert.ok(await until(() => w.localStorage.getItem('warchess.report.sent')?.includes('620072:') === true));
+    assert.equal(upload().disabled, false);
+    upload().click();
+    assert.ok(await until(() => requests.length === 2));
+    assert.deepEqual(requests.map((request) => request.seed), [previous.seed, current.seed]);
+    requests[1]!.finish();
+    assert.ok(await until(() => upload().textContent?.includes('已上传') === true));
+  } finally {
+    w.close();
+  }
 });
 
 check('结算卡：上传失败要说清是哪一步不对，并给下一步', () => {
@@ -9383,6 +9521,12 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
     assert.ok(el, `找不到 ${sel}`);
     el!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   };
+
+  click('[data-act="rp-toggle"]');
+  assert.match(bar()!.querySelector('[data-act="rp-toggle"]')?.textContent ?? '', /暂停/);
+  w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', cancelable: true }));
+  assert.match(bar()!.querySelector('[data-act="rp-toggle"]')?.textContent ?? '', /播放/);
+  assert.equal(bar()!.querySelector<HTMLInputElement>('[data-act="rp-seek"]')?.value, '0');
 
   // 下一步
   click('[data-act="rp-next"]');

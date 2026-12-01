@@ -8450,8 +8450,6 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   // 换了一局就是换了一张图：上一局放大到 3× 拖着看的位置，到这一局毫无意义
   resetZoom();
   clearSelection();
-  // 换房间＝换一间屋子说话：上一局的消息一条都不该跟过来
-  roomChat.resetRoomChat();
   persistMatch('immediate', seat);
   renderWithCamera(watching() ? null : loadMatchCamera(state));
   startRoomPolling();
@@ -9163,27 +9161,23 @@ function repairLoadedState(): number {
  * 宁可丢掉一局，也不能让人卡在进不去的白屏上——前者是可惜，后者是断绝。
  */
 function recoverFromBadSave(err: unknown): void {
-  console.error('[时代与回旋镖] 存档读不动了，改开新局', err);
+  console.error('[时代与回旋镖] 存档读不动了', err);
+  const fromRoom = room !== null;
   try {
-    backupMatch();
-  } catch {
-    // 隐私模式写不了，忽略
-  }
-  try {
-    clearMatch();
-    detachRoom();
-  } catch {
-    // 同上
-  }
-  try {
-    replaceMatchState(createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
+    let backedUp = false;
+    if (fromRoom) detachRoom();
+    else {
+      backedUp = backupMatch();
+      clearMatch();
+    }
+    replaceMatchState((fromRoom ? loadMatch() : null) ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
     refreshMemory(state);
-    persistMatch();
+    if (!fromRoom) persistMatch();
     render();
-    toast('上一局的存档读不出来，已经为你新开一局（旧存档留在本机）');
-    return;
+    if (fromRoom) toast('房间存档读取失败，已返回本机对局');
+    else toast(backedUp ? '存档读取失败，已备份并新开一局' : '存档读取失败，已新开一局');
   } catch (err2) {
-    fatalBanner(err2, '存档已重置但仍然出错');
+    fatalBanner(err2, '恢复对局失败');
   }
 }
 

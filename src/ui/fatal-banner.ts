@@ -1,3 +1,5 @@
+import { resetLocalMatch } from '../storage/save.ts';
+
 /**
  * 白屏兜底。
  *
@@ -26,7 +28,7 @@ export function fatalBanner(err: unknown, title = '启动出错'): void {
   body.textContent = msg;
   const hint = document.createElement('div');
   hint.className = 'fatal-hint';
-  hint.textContent = '详情在浏览器控制台。旧存档已另存一份（warchess:match:v1.broken），不会丢。';
+  hint.textContent = '可以先刷新重试。清空本机存档前会保留一份备份。';
   const actions = document.createElement('div');
   actions.className = 'fatal-actions';
   const reset = document.createElement('button');
@@ -34,11 +36,10 @@ export function fatalBanner(err: unknown, title = '启动出错'): void {
   reset.textContent = '清空本机存档并重开';
   reset.addEventListener('click', () => {
     try {
-      for (const k of Object.keys(localStorage)) {
-        if (k.startsWith('warchess:match')) localStorage.removeItem(k);
-      }
+      resetLocalMatch();
     } catch {
-      // 隐私模式写不了就算了
+      hint.textContent = '无法完成存档备份或清理，请先检查浏览器存储空间，再试一次。';
+      return;
     }
     location.reload();
   });

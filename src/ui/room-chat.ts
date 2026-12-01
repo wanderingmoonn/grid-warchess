@@ -44,6 +44,7 @@ export function createRoomChat(deps: {
    */
   const chatFeed = new ChatFeed();
   let chatDock: HTMLElement | null = null;
+  let chatRoom: RoomSeat | null = null;
   let chatNotice = '';
   /** 收起面板时来了新消息，就在按钮上点一下——不然说完话没人知道 */
   let chatUnread = 0;
@@ -112,10 +113,13 @@ export function createRoomChat(deps: {
     const fab = el.querySelector<HTMLElement>('.chat-fab')!;
     const panel = el.querySelector<HTMLElement>('.chat-panel')!;
     const room = getRoom();
+    if (chatRoom !== room) {
+      chatRoom = room;
+      resetRoomChat();
+    }
     if (!room) {
       // 退出房间：把面板收掉，记录清空——换到另一局时不该看见上一局的对话
       if (chatIsOpen()) foldChat();
-      resetRoomChat();
     }
     fab.hidden = !room;
     panel.hidden = !(room && chatIsOpen());
@@ -264,7 +268,7 @@ export function createRoomChat(deps: {
     } else {
       // 云端没回那一行：立刻增量取一次，别让人对着空白等
       await pollRoom();
-      if (!signal?.aborted) paintChat();
+      if (!signal?.aborted && getRoom() === seat) paintChat();
     }
   }
 
@@ -272,6 +276,9 @@ export function createRoomChat(deps: {
     chatFeed.reset();
     chatNotice = '';
     chatUnread = 0;
+    const input = chatDock?.querySelector<HTMLInputElement>('.chat-input');
+    if (input) input.value = '';
+    if (chatDock && !signal?.aborted) paintChat();
   }
 
   return {
@@ -279,6 +286,5 @@ export function createRoomChat(deps: {
     get cursor() { return chatMode === 'muted' ? undefined : chatFeed.lastId; },
     acceptOnlineChat,
     renderChatDock,
-    resetRoomChat,
   };
 }
