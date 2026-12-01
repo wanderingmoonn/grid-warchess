@@ -286,6 +286,10 @@ console.log('\n[1.5] claim 字段契约（阶段 1）');
     'blood-pool-seek',
     'flesh-away-core',
     'blood-core-deep',
+    /* 虫 / 诡异（2026-12-01） */
+    'locust-swarm',
+    'cocoon-nearest',
+    'unnamable-stalk',
   ]);
   const unexpected = claimedIds.filter((id) => !ALLOWED_CLAIMERS.has(id));
   check(

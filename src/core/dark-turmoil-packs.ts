@@ -3849,36 +3849,51 @@ const SERVANT_AI: UnitAiProfile = {
 const LOCUST_AI: UnitAiProfile = {
   id: 'locust-swarm',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+    const acts: Action[] = [];
     const range = c.def.range ?? 1;
 
+    /*
+     * ① 咬近处**甲最厚**的。
+     *
+     * 它的 `atk` 只有 1、`burst` 3 —— 看上去"打不动甲 14 的黑茧"。
+     * 但它是靠「暗蚀」的**真实伤害**打人的（`DAMAGE_STAGE.trueDamage`，
+     * 护甲结算之后再扣），所以甲越厚对它越没意义 —— 咬甲厚的不是矛盾，
+     * 反而是"专挑别人啃不动的"（作者 2026-12-01 确认）。
+     */
     const hard = c.foes
-      .filter((f) => dist(f, c.unit) <= range)
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
       .sort((a, b) => (c.state.unitTypes[b.type]?.armor ?? 0) - (c.state.unitTypes[a.type]?.armor ?? 0))[0];
-    if (hard) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: hard.id }, score: 150 });
+    if (hard) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: hard.id });
 
     /*
-     * 走位：偏好暗影格、离"打人疼的"远一点，**并且离黑茧远一点**
-     * （2026-11-19 作者加的）。理由很实：黑茧旁边是"该结茧的地方"，
+     * ② 走位偏好：**暗影格 + 离打人疼的远 + 离黑茧远**。
+     *
+     * "离黑茧远一点"是 2026-11-19 作者加的：黑茧旁边是"该结茧的地方"，
      * 一群黑蝗围着一颗茧只会被玩家一发溅射一起清掉——散开才铺得开。
      */
     const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
     const cocoons = c.allies.filter((a) => a.type === BLACK_COCOON && a.hp > 0);
+    const strong = c.foes.filter((f) => (c.state.unitTypes[f.type]?.atk ?? 0) >= 30);
     let best: { x: number; y: number } | null = null;
     let bestScore = -Infinity;
     for (const p of tiles) {
-      const inShadow = inShadowCell(c.state, p.x, p.y, c.unit.board) ? 6 : 0;
-      const strong = c.foes.filter((f) => (c.state.unitTypes[f.type]?.atk ?? 0) >= 30);
-      const safe = Math.min(...strong.map((f) => dist(f, p)), 8);
-      const awayCocoon = Math.min(...cocoons.map((k) => dist(k, p)), 6);
+      const inShadow = inShadowCell(c.state, p.x, p.y, unit.board) ? 6 : 0;
+      /*
+       * `Math.min(...[])` 是 Infinity —— 没有强敌时 `safe` 会变成 Infinity，
+       * 整个打分塌成 Infinity，`best` 挑不出来。封顶 8（超过 8 格"够安全"没区别）。
+       */
+      const safe = strong.length > 0 ? Math.min(...strong.map((f) => dist(f, p)), 8) : 8;
+      const awayCocoon = cocoons.length > 0 ? Math.min(...cocoons.map((k) => dist(k, p)), 6) : 6;
       const score = inShadow + safe * 0.8 + awayCocoon * 0.9;
       if (score > bestScore) {
         bestScore = score;
         best = p;
       }
     }
-    if (best) add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 110 });
-    return add.length ? { add } : {};
+    if (best) acts.push({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
+
+    return { claim: { actions: acts, reason: hard ? '咬甲厚的' : '往暗影里钻' } };
   },
 };
 
@@ -3886,63 +3901,140 @@ const LOCUST_AI: UnitAiProfile = {
 const COCOON_AI: UnitAiProfile = {
   id: 'cocoon-nearest',
   handler: (c: UnitAiCtx): UnitAiResult => {
+    const { unit } = c;
     const range = c.def.range ?? 5;
     const near = c.foes
-      .filter((f) => dist(f, c.unit) <= range)
-      .sort((a, b) => dist(a, c.unit) - dist(b, c.unit))[0];
-    if (!near) return {};
-    return { add: [{ action: { type: 'ATTACK', unitId: c.unit.id, targetId: near.id }, score: 170 }] };
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
+      .sort((a, b) => dist(a, unit) - dist(b, unit))[0];
+
+    /*
+     * 没目标就 `claim` 空动作。
+     *
+     * 黑茧是**建筑**（`move: 0`），它本来就没法走——但"没法走"不等于
+     * "不用管"。返回 `{}` 会让总指挥去处理一个不会动的建筑，
+     * 白白占掉一次决策（而且它没有可移动的落点，只会空转）。
+     * 用 `claim` 空动作明确表示"这一手我没什么要做的"。
+     */
+    if (!near) return { claim: { actions: [], reason: '射程内没有目标' } };
+    return { claim: { actions: [{ type: 'ATTACK', unitId: unit.id, targetId: near.id }], reason: '打最近的' } };
   },
 };
 
 /**
- * 诡异：**补刀最虚的，然后沉回暗影里**。
+ * 诡异：**双模式状态机**（作者 2026-12-01 定）。
  *
- * 作者没给它的倾向，这里是补的：它是"打完就消失"的东西，
- * 所以挑血最少的收人头，没有目标就回暗影最深处等着。
+ * ── 两个模式 ────────────────────────────────────────────────────
+ *
+ * ```
+ *   攻击模式 --血 ≤ 50%--> 躲藏模式
+ *   躲藏模式 --血 ≥ 90%--> 攻击模式
+ * ```
+ *
+ * | 模式 | 做什么 |
+ * |---|---|
+ * | **攻击** | 补刀：射程内挑血最少的打 |
+ * | **躲藏** | **一次都不出手**，往暗影最深处钻 |
+ *
+ * ── 为什么躲藏时"绝不能出手"──────────────────────────────────
+ *
+ * 它带「无形」：`hidden: (c) => !c.self.acted` —— **只要这一回合没出手就是隐形的**，
+ * 出手就现形，而且被它打过的敌人会获得「无形凝视」，反过来就打得中它了。
+ *
+ * 所以"躲藏模式还顺手打一下"是**自毁**：一打就现形、还被人盯上，
+ * 那时候它的血已经在 50% 以下，正是最怕被发现的时候。
+ * 这也是 `claim` 在这里的真正价值——`add` 打分做不到"这一手绝对不许攻击"。
+ *
+ * ── 为什么用 90% 而不是 50% 当出战线 ──────────────────────────
+ *
+ * 两个阈值分开，不会在两线之间来回抖：
+ * 掉到 50% 躲进去之后，要回满到 90% 才出来。
+ * 靠「暗影呼吸」+ 时间慢慢回复，玩家有几回合窗口去追它——
+ * 追进去能杀，追不动就让它在黑雾里养回来。
  */
+
+/** 躲进暗影的阈值：血量掉到这个比例就切躲藏模式 */
+const HIDE_ENTER_HP = 0.5;
+/** 出战的阈值：躲藏中血量回到这个比例才出来（和上面拉开距离，避免来回抖） */
+const HUNT_ENTER_HP = 0.9;
+
 const UNNAMABLE_AI: UnitAiProfile = {
   id: 'unnamable-stalk',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
-    const range = c.def.range ?? 3;
+    const { unit } = c;
+
+    const maxHp = c.def.maxHp || 1;
+    const ratio = Math.max(0, Math.min(1, unit.hp / maxHp));
 
     /*
-     * 血量越低越"往暗影里躲"，而且会**放弃攻击**（2026-11-19 作者）。
+     * ── 状态机：存档在 `custom.phase` ───────────────────────────
      *
-     * 分界点定在一半血：过线之后它只做一件事——找最深的暗影钻进去，
-     * 而且越虚越急（`pull` 从 150 涨到 230，压得住大部分走位候选）。
-     * 配合「暗影呼吸」，它躲进去几回合就能回上来，再出来收人头——
-     * 这一整段就是它"打不死"的来源，也是玩家该追进去的理由。
+     * 为什么不从血量推：两个阈值（50 / 90）之间有 50%~90% 这一大段重叠区，
+     * 光看血量分不清"刚躲进去还没回上来"和"已经回够了该出来了"。
+     * 必须记住它当前在哪个模式（和仙帝、骨系是同一套做法）。
      */
-    const maxHp = c.def.maxHp || 1;
-    const ratio = Math.max(0, Math.min(1, c.unit.hp / maxHp));
-    const wounded = ratio <= 0.5;
+    const raw = unit.custom?.phase;
+    let phase: 'hunt' | 'hide' = raw === 'hide' || raw === 'hunt' ? raw : 'hunt';
 
-    if (!wounded) {
-      const prey = c.foes.filter((f) => dist(f, c.unit) <= range).sort((a, b) => a.hp - b.hp)[0];
-      if (prey) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: prey.id }, score: 175 });
+    if (phase === 'hunt' && ratio <= HIDE_ENTER_HP) phase = 'hide';
+    if (phase === 'hide' && ratio >= HUNT_ENTER_HP) phase = 'hunt';
+
+    /* 写回（`custom` 不可变，换新的一份） */
+    if (unit.custom?.phase !== phase) {
+      unit.custom = { ...(unit.custom ?? {}), phase };
     }
 
-    const deep = deepestShadow(c.state, c.unit);
-    if (deep && (deep.x !== c.unit.x || deep.y !== c.unit.y)) {
-      const gap = dist(c.unit, deep);
-      const pull = wounded ? 150 + Math.round((1 - ratio) * 80) : 120;
+    /* ── 躲藏模式：只做一件事——钻暗影最深处。**绝不出手** ──────── */
+    if (phase === 'hide') {
+      const deep = deepestShadow(c.state, unit);
+      const acts: Action[] = [];
+      if (deep && (deep.x !== unit.x || deep.y !== unit.y)) {
+        const gap = dist(unit, deep);
+        /* 远了就跳（它带暗影跳跃），近了就走——"打完就消失"的观感 */
+        if (canStep(c) && gap > Math.max(1, c.def.move) + 2) {
+          acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: deep.x, targetY: deep.y });
+        } else {
+          const walk = steps(c, Math.max(1, c.def.move))
+            .filter((p) => p.d > 0)
+            .sort((a, b) => dist(a, deep) - dist(b, deep))[0];
+          if (walk && dist(walk, deep) < gap) {
+            acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
+          }
+        }
+      }
+      /*
+       * 已经在最深处、或者没有暗影可选 → 空动作，原地待着。
+       *
+       * 这一步**必须返回 `claim` 而不是 `{}`**：`{}` 等于"我没意见"，
+       * 总指挥会接手让它去打人——一打就现形，而且它这会儿正是残血。
+       */
+      return { claim: { actions: acts, reason: `躲藏：血 ${Math.round(ratio * 100)}%` } };
+    }
+
+    /* ── 攻击模式：补刀，没有目标就沉回暗影里 ──────────────────── */
+    const acts: Action[] = [];
+    const range = c.def.range ?? 3;
+
+    const prey = c.foes
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
+      .sort((a, b) => a.hp - b.hp)[0];
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
+
+    const deep = deepestShadow(c.state, unit);
+    if (deep && (deep.x !== unit.x || deep.y !== unit.y)) {
+      const gap = dist(unit, deep);
       if (canStep(c) && gap > Math.max(1, c.def.move) + 2) {
-        add.push({
-          action: { type: 'HERO_SKILL', unitId: c.unit.id, skillId: 'shadow-step', targetX: deep.x, targetY: deep.y },
-          score: pull + 20,
-        });
+        acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: deep.x, targetY: deep.y });
       } else {
         const walk = steps(c, Math.max(1, c.def.move))
           .filter((p) => p.d > 0)
           .sort((a, b) => dist(a, deep) - dist(b, deep))[0];
         if (walk && dist(walk, deep) < gap) {
-          add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: walk.x, y: walk.y }, score: pull });
+          acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
         }
       }
     }
-    return add.length ? { add } : {};
+
+    return { claim: { actions: acts, reason: `游猎：血 ${Math.round(ratio * 100)}%` } };
   },
 };
 

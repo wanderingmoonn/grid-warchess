@@ -503,6 +503,128 @@ section('3.7 血系 claim');
   }
 }
 
+/* ── 3.8 虫/诡异三个走 claim（2026-12-01）──────────────────────── */
+section('3.8 虫与诡异 claim');
+{
+  const prof = (id: string) => unitAiProfileOf(id)!;
+
+  /* 黑蝗：咬甲最厚的，也走 claim */
+  {
+    const { s, mk } = arena();
+    const lc = mk('lc', BLACK_LOCUST, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 5, 6);
+    const r = prof('locust-swarm').handler(ctxOf(s, lc));
+    check(
+      '黑蝗射程内有敌人 → claim 里第一件事是打',
+      r.claim !== undefined && r.claim.actions[0]?.type === 'ATTACK',
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 黑蝗：没有强敌时也要能挑出走位（`Math.min(...[])` 那个坑） */
+  {
+    const { s, mk } = arena();
+    const lc = mk('lc', BLACK_LOCUST, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 18, 18); // atk 不够 30，不算"强敌"
+    const r = prof('locust-swarm').handler(ctxOf(s, lc));
+    check(
+      '黑蝗场上没有"强敌"时 → 仍能挑出走位（不是 Infinity 塌掉）',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'MOVE'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 黑茧：射程内有敌人就打；没有就 claim 空动作（别让总指挥处理建筑） */
+  {
+    const { s, mk } = arena();
+    const cc = mk('cc', BLACK_COCOON, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 5, 9);
+    const r = prof('cocoon-nearest').handler(ctxOf(s, cc));
+    check(
+      '黑茧射程内有敌人 → 打最近的',
+      r.claim !== undefined && r.claim.actions[0]?.type === 'ATTACK',
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+  {
+    const { s, mk } = arena();
+    const cc = mk('cc', BLACK_COCOON, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 18, 18);
+    const r = prof('cocoon-nearest').handler(ctxOf(s, cc));
+    check(
+      '黑茧射程内没目标 → claim 空动作（建筑不会动，别交给总指挥空转）',
+      r.claim !== undefined && r.claim.actions.length === 0,
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 诡异：攻击模式打血最少的 */
+  {
+    const { s, mk } = arena();
+    const un = mk('un', UNNAMABLE, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 5, 7);
+    const r = prof('unnamable-stalk').handler(ctxOf(s, un));
+    check(
+      '诡异满血（攻击模式）→ 打',
+      r.claim !== undefined && r.claim.actions[0]?.type === 'ATTACK',
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /*
+   * 诡异：**半血以下躲藏，而且一次都不出手**。
+   *
+   * 这一条是这一族最关键的：它带「无形」（`hidden: !acted`），
+   * 一出手就现形、还会让被打的人获得「无形凝视」反过来打得中它。
+   * 残血时"顺手打一下"是自毁，所以躲藏模式下必须**绝对不许攻击**。
+   */
+  {
+    const { s, mk } = arena();
+    const un = mk('un', UNNAMABLE, 'B', 5, 5);
+    un.hp = Math.max(1, Math.round(s.unitTypes[UNNAMABLE]!.maxHp * 0.4));
+    mk('foe', 'militia', 'A', 5, 7); // 就在射程内，诱惑它出手
+    const r = prof('unnamable-stalk').handler(ctxOf(s, un));
+    check(
+      '诡异半血以下 → 切躲藏，**一条 ATTACK 都没有**（出手就现形）',
+      r.claim !== undefined && !r.claim.actions.some((a) => a.type === 'ATTACK'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /*
+   * 诡异：两个阈值不重叠（50% 进躲藏、90% 才出来）。
+   *
+   * 用一个 70% 的血量试两次：一次是"刚躲进去"（phase=hide），
+   * 一次是"从没躲过"（phase 为空）。两次结论必须不同——
+   * 这就是状态机存在的理由，光看血量分不出来。
+   */
+  {
+    const { s, mk } = arena();
+    const un = mk('un', UNNAMABLE, 'B', 5, 5);
+    un.hp = Math.max(1, Math.round(s.unitTypes[UNNAMABLE]!.maxHp * 0.7));
+    un.custom = { phase: 'hide' };
+    mk('foe', 'militia', 'A', 5, 7);
+    const r = prof('unnamable-stalk').handler(ctxOf(s, un));
+    check(
+      '血 70% 但 phase=hide → 继续躲藏（不到 90% 不出来）',
+      r.claim !== undefined && !r.claim.actions.some((a) => a.type === 'ATTACK'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+  {
+    const { s, mk } = arena();
+    const un = mk('un', UNNAMABLE, 'B', 5, 5);
+    un.hp = Math.max(1, Math.round(s.unitTypes[UNNAMABLE]!.maxHp * 0.7));
+    mk('foe', 'militia', 'A', 5, 7);
+    const r = prof('unnamable-stalk').handler(ctxOf(s, un));
+    check(
+      '血 70% 且从没躲过 → 攻击模式（同一个血量，结论不同）',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'ATTACK'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+}
+
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
 section('4 黑蝗与诡异');
 {
