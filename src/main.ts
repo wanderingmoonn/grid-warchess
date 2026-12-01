@@ -9,7 +9,7 @@ import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { openAdminPanel } from './ui/admin-panel.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
-import { logEventSays } from './ui/log-fold.ts';
+import { createSideDrawer } from './ui/side-drawer.ts';
 import { createTutorialMatch } from './core/tutorial.ts';
 
 import { holdOf } from './core/carry.ts';
@@ -410,39 +410,31 @@ const forceFlagEl = pick<HTMLElement>(appEl, '#force-flag');
 const sideEl = pick<HTMLElement>(appEl, '#side');
 const drawerEl = pick<HTMLElement>(appEl, '#side-drawer');
 
-/*
- * 侧栏两张折叠卡（「操作」「战报」）的开合状态记录点。
- *
- * `<details>` 的 `toggle` 事件**不冒泡**，所以只能用捕获阶段挂在容器上。
- * 面板每次重建都会按这个标记重新加 `open`，收起/展开才不会一刷新就弹回去。
- */
-sideEl.addEventListener(
-  'toggle',
-  (e) => {
-    const el = e.target as HTMLElement | null;
-    if (!el) return;
-    const open = (el as HTMLDetailsElement).open;
-    /*
-     * 长列表的「还有 N 种」：键由面板生成（`recruit:<id>:<组>`），开合记进集合。
-     * 这一支必须放在 `card-fold` 判断**之前**吗？不必——两个 class 不会同时出现，
-     * 但先判哪一个都得用 classList，不能只看 `data-fold`：卡片的 data-fold 是
-     * `log`/`ops`，键的命名空间和这里不一样。
-     */
-    if (el.classList.contains('list-fold')) {
-      const key = el.dataset.fold;
-      if (key) {
-        if (open) openFolds.add(key);
-        else openFolds.delete(key);
-      }
-      return;
-    }
-    if (!el.classList.contains('card-fold')) return;
-    // 用 data-fold 区分是哪一张：以后再加折叠卡只要加一个分支，不用改写这一处
-    if (el.dataset.fold === 'log') logOpen = open;
-    else if (!el.dataset.fold || el.dataset.fold === 'ops') opsOpen = open;
-  },
-  true,
-);
+const sideDrawer = createSideDrawer({
+  sideEl,
+  drawerEl,
+  getDrawerState: () => ({
+    state,
+    starOpen,
+    selectedKind: selection.kind,
+    camp: selection.kind === 'unit' && selection.as === 'camp',
+    replaying: replay !== null,
+    moveAvailable: reach.length > 0,
+    attackAvailable: targets.length > 0 || siege.length > 0,
+  }),
+  selectedUnit,
+  selectedCity,
+  me,
+  myTurn,
+  watching,
+  godMode,
+  spectating,
+  showBattleStatus,
+  clearSelection,
+  markBoardDirty: () => { boardDirty = true; },
+  render,
+});
+const { keepSideScroll, updateDrawer } = sideDrawer;
 const topbarEl = pick<HTMLElement>(appEl, '#topbar');
 const battleStatusEl = pick<HTMLElement>(appEl, '#battle-status');
 const commanderEl = pick<HTMLElement>(appEl, '#commander');
@@ -1253,36 +1245,8 @@ function showBattleStatus(): boolean {
  * 这里再算一遍纯属白烧——`playerView` 每帧 1.4ms，32×32 上占单帧的 7%。
  * 单独重画面板的那条路没有，就现算。
  */
-/**
- * 侧栏折叠卡是否展开（「操作」「战报」各一个）。
- *
- * 面板是**整块重建**的（每回合、每次金币变动都会重写 innerHTML），`<details>`
- * 的 open 状态一重建就没了。所以状态存在这里，渲染时带上去；`<details>` 的
- * toggle 不冒泡，监听挂在 sideEl 上用捕获。
- */
-let opsOpen = false;
-let drawerExpanded = false;
-let logOpen = false;
-/** 桌面 Canvas-First 模式下，玩家通过右下角快捷入口主动展开右侧概况/战报/说明面板 */
-let desktopDockOpen = false;
 /** 顶栏「N 可动」轮巡索引 */
 let readyFocusIdx = -1;
-/**
- * 长列表里哪几个「还有 N 种」被点开了。
- *
- * 用集合而不是单个布尔：一座城按类别有三组（战斗/经济/建造），军营还多一组
- * 「还造不出来」，它们各开各的。键里带着城/营的 id，所以换一座城是新的账，
- * 不会串味。
- */
-const openFolds = new Set<string>();
-/**
- * 上一次渲染时，这一局已经触发过哪些关卡事件（id）。
- *
- * 只用来判断"**刚刚**触发了哪几条"，进而在它们带 `say` 时把战报展开。
- * 用集合而不是计数：`fired` 是 Set，重复触发同一 id 不会让长度变化，
- * 而我们要的正是"这条 id 是不是新的"。
- */
-const lastFired = new Set<string>();
 
 /**
  * 星图上选中节点/航线时，侧栏那张卡的内容。
@@ -1385,37 +1349,7 @@ function selectedCity(s: GameState): City | undefined {
 }
 
 function panelInput(known?: PlayerView): PanelInput {
-  /*
-   * 关卡事件刚触发 → 把战报展开。
-   *
-   * 战报默认是收起的（它一场能滚几十行），事件却可能只在战报里说一句话：
-   * 援军来了、桥塌了、邪龙又下了一颗蛋。收着的时候玩家根本不知道发生了什么，
-   * 只能靠棋盘上突然多出来的一队兵自己猜。所以每次有新事件触发就展开一次，
-   * 不管玩家上一秒是不是刚把它收起来——这是"有事发生了"的强制提示。
-   *
-   * 复盘里不展开：那是回放别人（或自己）的棋，翻到某一手时不该突然把面板撑开。
-   */
-  /*
-   * 战报只在**带 `say` 的事件**触发时展开。
-   *
-   * 不带 `say` 的事件（刷兵、改地形、点亮一片）很可能是作者有意不让玩家知道的
-   * 暗手，替它写进战报等于剧透；带 `say` 的则是作者明确要说的那句话。
-   */
-  const fired = state.levelState?.fired ?? [];
-  if (replay === null) {
-    const events = state.config.level?.events ?? [];
-    const says = logEventSays(lastFired, fired, (id) => {
-      const ev = events.find((e) => e.id === id);
-      return ev?.do.some((a) => a.kind === 'say') ?? false;
-    });
-    if (says) logOpen = true;
-    /*
-     * 复盘期间不动基线：回放的 `state` 是另一份（跳到某一手的快照），
-     * 拿它当基线，退出复盘后会把老事件当成"刚刚发生"再展开一次。
-     */
-    lastFired.clear();
-    for (const id of fired) lastFired.add(id);
-  }
+  sideDrawer.syncLevelLog(state, replay !== null);
 
   const view = known ?? viewNow();
   const picked = selectedUnit(view.state) ?? null;
@@ -1436,9 +1370,9 @@ function panelInput(known?: PlayerView): PanelInput {
     selectedTile: !starOpen && selection.kind === 'tile' ? selection : null,
     activeBoard: activeBoardId,
     star: starPanelInfo(),
-    opsOpen,
-    logOpen,
-    openFolds,
+    opsOpen: sideDrawer.opsOpen,
+    logOpen: sideDrawer.logOpen,
+    openFolds: sideDrawer.openFolds,
     // 联机同样能撤：提交（结束回合）会把栈清空，所以「还能撤」本身就等于「还没提交」
     canUndo: room ? roomCanUndo : undoStack.length > 0,
     battleStatusInHeader: showBattleStatus(),
@@ -1483,29 +1417,6 @@ function panelInput(known?: PlayerView): PanelInput {
      */
     battleCard: state.winner !== null && replay === null,
   };
-}
-
-/**
- * 侧栏整块重绘，但保住滚动位置。
- *
- * innerHTML 一换，滚动条就回到顶端。普通对局里这不过是"面板跳了一下"，
- * 在沙盒里却很致命：一场几十回合的仗打完，玩家正顺着战报往下读，
- * 收尾那一帧就把他甩回顶部，得重新往下滚一遍才找得到刚才看到哪。
- *
- * 内外两层一起记：侧栏自己会滚（.side），战报和货架还各有一个内层滚动条。
- */
-function keepSideScroll(paint: () => void): void {
-  const outer = sideEl.scrollTop;
-  const inner = Array.from(sideEl.querySelectorAll<HTMLElement>('.log, .god-shelf')).map(
-    (el) => el.scrollTop,
-  );
-
-  paint();
-
-  sideEl.scrollTop = outer;
-  Array.from(sideEl.querySelectorAll<HTMLElement>('.log, .god-shelf')).forEach((el, i) => {
-    el.scrollTop = inner[i] ?? 0;
-  });
 }
 
 
@@ -2772,7 +2683,7 @@ function clearSelection(): void {
   recruitQuery = '';
   // 招募的扩展包和时代筛选随玩家设置保留。
   selection = { kind: 'none' };
-  desktopDockOpen = false;
+  sideDrawer.closeDesktopDock();
 }
 
 /**
@@ -2903,7 +2814,7 @@ function selectUnit(u: Unit): void {
   if (selectedUnitId() !== u.id) sideEl.scrollTop = 0;
   clearCombatPreview();
   combatInspectMode = false;
-  desktopDockOpen = false;
+  sideDrawer.closeDesktopDock();
   buildPlan = null;
   loadPlan = null;
   unloadPlan = null;
@@ -2923,7 +2834,7 @@ function selectCamp(u: Unit): void {
     sideEl.scrollTop = 0;
     recruitQuery = '';
   }
-  desktopDockOpen = false;
+  sideDrawer.closeDesktopDock();
   buildPlan = null;
   spawnPlan = null;
   selection = { kind: 'unit', id: u.id, as: 'camp' };
@@ -2938,7 +2849,7 @@ function selectCity(cityId: string): void {
     sideEl.scrollTop = 0;
     recruitQuery = '';
   }
-  desktopDockOpen = false;
+  sideDrawer.closeDesktopDock();
   buildPlan = null;
   spawnPlan = null;
   loadPlan = null;
@@ -3496,43 +3407,6 @@ function paintCombatCues(cues: readonly CombatCue[], phase?: 'preview' | 'result
   }
   if (phase) layer.dataset.phase = phase;
   else delete layer.dataset.phase;
-}
-
-function updateDrawer(view: PlayerView): void {
-  const unit = selectedUnit(view.state);
-  const city = selectedCity(view.state);
-  const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selection.kind === 'tile' ? '地形详情' : godMode() ? '沙盒兵种库' : '战场概览';
-  const context = state.winner
-    ? 'winner'
-    : godMode()
-      ? 'god'
-      : starOpen
-        ? 'star'
-        : unit
-          ? 'unit'
-          : city
-            ? 'city'
-            : selection.kind === 'tile'
-              ? 'tile'
-              : desktopDockOpen
-                ? 'dock'
-                : 'idle';
-  if (drawerEl.dataset.context !== context) drawerEl.dataset.context = context;
-  const compactUnit = !!unit && selection.kind === 'unit' && selection.as !== 'camp' &&
-    unit.owner === me() && !state.config.commanderMode && !spectating() && !replay && !starOpen;
-  drawerEl.dataset.compactUnit = String(compactUnit);
-  const readiness = compactUnit && myTurn() ? [reach.length ? '可移动' : '', targets.length || siege.length ? '可攻击' : ''].filter(Boolean) : [];
-  const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
-    : watching() || replay ? '全知视角 · 点棋盘查看详情'
-    : `${showBattleStatus() ? '' : `${view.state.players[me()].gold} 金 · `}${citiesOf(view.state, me()).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
-  drawerEl.dataset.expanded = String(drawerExpanded);
-  drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));
-  const desktopTitle = drawerEl.querySelector<HTMLElement>('[data-ref="desktop-title"]');
-  if (desktopTitle && desktopTitle.textContent !== title) desktopTitle.textContent = title;
-  for (const [key, value] of [['title', title], ['caption', caption], ['state', drawerExpanded ? '收起详情' : '展开详情']]) {
-    const label = drawerEl.querySelector<HTMLElement>(`[data-ref="drawer-${key}"]`);
-    if (label && label.textContent !== value) label.textContent = value;
-  }
 }
 
 function showActionFeedback(message: string, cues: readonly CombatCue[] = []): void {
@@ -4740,44 +4614,15 @@ function handleAction(act: string, el: HTMLElement): void {
   }
   const unitId = selectedUnitId();
   switch (act) {
-    case 'drawer-toggle': {
-      drawerExpanded = !drawerExpanded;
-      boardDirty = true;
-      render();
+    case 'drawer-toggle':
+      sideDrawer.toggleDrawer();
       return;
-    }
-    case 'clear-selection': {
-      clearSelection();
-      opsOpen = false;
-      logOpen = false;
-      drawerExpanded = false;
-      render();
+    case 'clear-selection':
+      sideDrawer.clearSelectionAndDrawer();
       return;
-    }
-    case 'dock-open': {
-      const tab = el.dataset.dock ?? 'match';
-      clearSelection();
-      desktopDockOpen = true;
-      if (tab === 'log') {
-        logOpen = true;
-        opsOpen = false;
-      } else if (tab === 'ops') {
-        opsOpen = true;
-      }
-      render();
-      if (tab === 'match') {
-        const fold = sideEl.querySelector<HTMLDetailsElement>('[data-panel-fold="match"]');
-        if (fold) fold.open = true;
-        sideEl.scrollTop = 0;
-      } else if (tab === 'log') {
-        const node = sideEl.querySelector<HTMLElement>('.card-log');
-        if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest' });
-      } else if (tab === 'ops') {
-        const node = sideEl.querySelector<HTMLElement>('.card-detail');
-        if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest' });
-      }
+    case 'dock-open':
+      sideDrawer.openDesktopDock(el);
       return;
-    }
     case 'focus-ready': {
       if (!myTurn() || state.winner) return;
       const side = me();
