@@ -67,6 +67,8 @@
     overflow-x: auto;
   }
   .pack-diagram svg { display: block; max-width: 100%; height: auto; }
+  /* 位图版的关系图（作者用 XMind 画好导出的 PNG）：同一套约束 */
+  .pack-diagram img.call-tree { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   nav a.sub { padding-left: 22px; font-size: 12px; }
   nav a.sub2 { padding-left: 34px; font-size: 12px; opacity: .8; }
   /* 「特殊规则」的小节收进可折叠分组：全摊开会把后面的项挤出屏幕 */
@@ -416,17 +418,11 @@
     </table>
       <dl class="kv">
         <dt>兵种总数</dt><dd>82 个（1 个包），覆盖时代 1、2、3、4、5、6</dd>
-        <dt>怎么启用</dt><dd>新对局面板里勾选，效果叠加；规则以 id 记进存档，换机器打开不变</dd>
-        <dt>兵种在哪</dt><dd>生产面板里带包徽标（名字旁的小圆标写着它来自哪个包），搜索框敲包名能过滤；
-          产兵照旧卡时代：<code>兵种时代 &lt; 城市时代 − 1</code> 的不出列，和原版兵同一把尺子</dd>
-        <dt>怎么查</dt><dd>总表里带<b>虚线下划线</b>的词都能悬停看一句说明，点一下跳到本册末尾的词条</dd>
       </dl>
     </section>
 
     <section id="g-units">
       <h2><span class="sec-num">02</span>兵种总表</h2>
-      <p>按包分段（灰色的那一行），段内按时代、造价排序。同段之内价钱越往下越贵；
-        跨段比较时请对照"来源"那一列。</p>
       
     <div class="scroll-x tall">
       <table class="wide">

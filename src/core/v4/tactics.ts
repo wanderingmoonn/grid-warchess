@@ -27,6 +27,7 @@ import {
   utype,
   unitById,
 } from '../rules.ts';
+import { claimedIdleIds } from '../unit-ai-turn.ts';
 import type { Action, City, GameState, Unit } from '../types.ts';
 import type { Constraints, Squad } from './types.ts';
 import type { World } from './world.ts';
@@ -106,6 +107,17 @@ export function actFor(
   con: Constraints,
   u: Unit,
 ): Action | null {
+  /*
+   * **被接管的兵由接管层管，这里一律不派活**（2026-12-01）。
+   *
+   * 和 v1 / v3 在 `unitCandidates` 开头挡是同一个思路：找到"给一个兵派动作"
+   * 的唯一出入口，在那里挡。v4 的流水线有让开 / 打 / 走位三处都调本函数，
+   * 逐个循环去改容易漏，挡在这里一次到位。
+   *
+   * 为什么必须挡：接管层把这一回合该做的都做完后返回 null，v4 接到 null
+   * 就以为"没人管这个兵"——v1/v3 上就是这样漏出过一次 `SIEGE`。
+   */
+  if (claimedIdleIds(s).has(u.id)) return null;
   /*
    * ① **经济兵先走**：它的目标只有一个——约束层给的岗位。
    *

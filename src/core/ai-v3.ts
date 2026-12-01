@@ -136,9 +136,8 @@ import type { AiBudget } from './ai-meta.ts';
 import { NULL_STRATEGIST } from './ai-strategist.ts';
 import type { Strategist } from './ai-strategist.ts';
 import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from './ai-meta.ts';
-import { UNIT_AI_MUST_SCORE, unitAiActionProblem, unitAiOf, unitAiWarn } from './unit-ai.ts';
-import type { UnitAiBinding } from './unit-ai.ts';
-import type { UnitAiResult } from './expansions.ts';
+import { unitAiAddsOf, unitAiWarn } from './unit-ai.ts';
+import { claimedIdleIds, nextClaimedAction, primeUnitClaims } from './unit-ai-turn.ts';
 import { SKILL_AI_HINTS } from './skill-hooks.ts';
 import {
   COMMIT_BUILD_BONUS,
@@ -5942,77 +5941,13 @@ function scoreBuild(
   return raw;
 }
 
-/**
- * 把扩展的回答接进候选表。
+/*
+ * 单兵 AI 的接线已经**收进 `unit-ai.ts`**（2026-12-01）。
  *
- * 三件事：调 handler、校验它提的动作、把分换算成"自主分 × 局部分"。
- * 注意这里**不排序、不插队**——加进去之后就交给后面那四道门（推演削分、
- * 分数≤0、随机带宽）统一处理。单兵 AI 不该有"后门"。
- *
- * 三层防御：
- *   · handler 抛错 → 记一次，按"没意见"处理（一个写坏的扩展不能把整局打死）；
- *   · 提了不该提的动作（替别的兵做主 / 招募 / 结束回合）→ 丢掉并告警；
- *   · 提了被规则拒过的动作 → 直接跳过（`rejected` 已经告诉我们了）。
+ * 以前这里有一份 `unitAiCandidates` 的副本，`ai.ts` 里还有一份一模一样的，
+ * v4 一份都没有——于是单兵 AI 的接线随核心 AI 版本而变，加一个新版本就要抄第三份。
+ * 现在统一走 `unitAiAddsOf` / `unitAiClaimsOf`，**加新版本不用改任何扩展**。
  */
-function unitAiCandidates(
-  view: GameState,
-  unit: Unit,
-  own: Candidate[],
-  rejected: ReadonlySet<string>,
-  ai: UnitAiBinding,
-  foes: Unit[],
-  allies: Unit[],
-): Candidate[] {
-  const def = utype(view, unit.type);
-  let out: UnitAiResult;
-  try {
-    out = ai.profile.handler({
-      state: view,
-      unit,
-      def,
-      api: abilityApi,
-      candidates: own.map((c) => ({ action: c.action, score: c.score })),
-      rejected,
-      foes,
-      allies,
-    });
-  } catch (err) {
-    unitAiWarn(
-      `crash:${ai.profile.id}`,
-      `[unit-ai] profile「${ai.profile.id}」抛错了，这一步按"没意见"处理：${String(err)}`,
-    );
-    return [];
-  }
-  const list: Candidate[] = [];
-  const take = (action: Action, score: number, ignoreRisk?: boolean): void => {
-    const problem = unitAiActionProblem(action, unit.id);
-    if (problem) {
-      unitAiWarn(
-        `bad:${ai.profile.id}:${problem}`,
-        `[unit-ai] profile「${ai.profile.id}」提了不能执行的动作，已丢弃：${problem}`,
-      );
-      return;
-    }
-    if (!Number.isFinite(score)) {
-      unitAiWarn(
-        `nan:${ai.profile.id}`,
-        `[unit-ai] profile「${ai.profile.id}」给了一个非数字的分（${String(score)}），已丢弃。`,
-      );
-      return;
-    }
-    if (rejected.has(aiActionKey(action))) return;
-    list.push({ action, score, ignoreRisk });
-  };
-  for (const c of out.add ?? []) take(c.action, c.score * ai.autonomy, c.ignoreRisk);
-  /*
-   * `must` 不打折、也不吃推演那一刀。
-   *
-   * 不打折是因为它表达的不是"我偏好"，而是"剧本要求"；不吃刀是因为
-   * "对面下一回合能打多疼"不该否决一段剧情——那会让作者写的流程时灵时不灵。
-   */
-  if (out.must) take(out.must.action, UNIT_AI_MUST_SCORE, true);
-  return list;
-}
 
 /**
  * "走到能盖这个建筑的位置"——产业链目标的选址推手（T11）。
@@ -6286,6 +6221,14 @@ function unitCandidates(
   traits: AiTraits,
   rejected: ReadonlySet<string>,
 ): Candidate[] {  const out: Candidate[] = [];
+  /*
+   * 被接管、且这一手没有动作可做的兵（`claim: []`，比如仙帝在沉眠地歇着）
+   * **一条候选都不给它**。不挡的话，扩展说"你待着"，AI 转头就派它去打人。
+   *
+   * 放在这里而不是入口：这是"给一个兵算动作"的唯一入口，
+   * 挡住它等于挡住所有派活的路（走位、攻击、施法、建造全在下面）。
+   */
+  if (claimedIdleIds(s).has(unit.id)) return out;
   const def = utype(s, unit.type);
   /*
    * 让位（2026-11-22 第二层：递归链）。
@@ -9863,17 +9806,30 @@ function aiNextActionCoreInner(
   const myUnitsNow = unitsOf(view, me);
   for (const u of myUnitsNow) {
     const own = unitCandidates(view, u, fields, traits, rejected);
-    candidates.push(...own);
     const skill = heroSkillCandidate(view, u);
-    if (skill) candidates.push({ ...skill, score:skill.score+300 });
+
     /*
-     * 单兵 AI：问一句"这个兵自己打算干什么"。
+     * 单兵 AI 的"加分插话"（`add` / `must`）。
      *
-     * 只有兵种写了 `aiProfile` 且自主分 > 0 才会走到这里（`unitAiOf` 连表都不查），
-     * 所以现有对局的行为**一个字节都不变**——这是这一层能合进主线的唯一前提。
+     * 只有兵种写了 `aiProfile` 且自主分 > 0 才会真的问到（闸门内部先查表），
+     * 所以现有对局的行为**一个字节都不变**。
+     *
+     * **接管（`claim`）不在这里**：它在 `unit-ai-turn.ts`，
+     * 由入口在调本函数**之前**处理完，被接管的兵压根不会进到这个循环
+     * （2026-12-01 修订：接管层必须在 AI 之上，否则每来一个新 AI 都要打补丁）。
      */
-    const unitAi = unitAiOf(view, u);
-    if (unitAi) candidates.push(...unitAiCandidates(view, u, own, rejected, unitAi, foeUnits, myUnitsNow));
+    candidates.push(...own);
+    if (skill) candidates.push({ ...skill, score:skill.score+300 });
+    candidates.push(...unitAiAddsOf({
+      view,
+      unit: u,
+      def: utype(view, u.type),
+      api: abilityApi,
+      own,
+      rejected,
+      foes: foeUnits,
+      allies: myUnitsNow,
+    }));
   }
 
   /*
@@ -10216,8 +10172,17 @@ function pressureAdvance(s: GameState): Action | null {
 
   /** 找"还能动、且这一步真的更接近敌城"的单位里最靠前的那一个 */
   let picked: { action: Action; gain: number } | null = null;
+  /*
+   * **被接管的兵不督战**（2026-12-01）。
+   *
+   * 督战是"没城时推着所有兵往敌城走"的兜底，它**直接遍历单位派 MOVE**，
+   * 不经过候选表——所以 `unitCandidates` 里那道拦截挡不住它。
+   * 实测：一局无城的 C 席，骸骨明明已经被接管了，还是被督战推着走了 4 格。
+   */
+  const idle = claimedIdleIds(s);
   for (const u of unitsOf(s, me)) {
     if (u.moved || u.acted) continue;
+    if (idle.has(u.id)) continue;
     const cat = utype(s, u.type).category;
     if (cat === 'economy' || cat === 'builder') continue;
     const now = nearest(u.x, u.y);
@@ -10247,6 +10212,15 @@ export function aiNextAction(
    */
   strategist: Strategist = NULL_STRATEGIST,
 ): Action | null {
+  /*
+   * **接管层优先**（2026-12-01）。被扩展接管的兵在这一行就处理完了，
+   * 下面整套 AI（打分 / 推演 / 采购）**根本看不到它**。
+   */
+  /* 接管层优先：先把接管表填满（AI 要靠它剔掉被接管的兵），再问有没有动作 */
+  const claimed = nextClaimedAction(s, rejected);
+  if (claimed) return claimed;
+  primeUnitClaims(s);
+
   const me = s.current;
   if (orderDirectiveOf(s, me).strategy !== 'hold') {
     const a = aiNextActionCore(s, budget, rejected, depth, strategist);

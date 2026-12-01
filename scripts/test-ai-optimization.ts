@@ -159,7 +159,16 @@ test('Same state gives same legal action without mutation',()=>{
    * 某个单位的 acted 置了"），这条用例照样会红。将来 AI 再加私有字段，记得加进名单——
    * 那样这条用例才会继续提醒你"又有一个字段被偷偷写进对局事实里了"。
    */
-  const AI_BOOKKEEPING = ['aiFocus', 'aiResMark', 'aiStale', 'aiIntent', 'aiCommit'];
+  /*
+   * `aiUnitClaims` 是 2026-12-01 加的（`c32fc106 接管层提到 AI 之上`）：
+   * 一回合一份的"单兵接管表"，记哪些兵被 aiProfile 接管了、哪些已经问过。
+   *
+   * 和上面几个完全同性质——**AI 的私有笔记本**，不是局面事实：
+   * 它不改任何合法动作，旧存档没有这个字段读出来是 undefined 也照样能跑。
+   * 加进白名单正是 `types.ts` 那段注释要求的："将来 AI 再加私有字段，
+   * 记得加进名单——那样这条用例才会继续提醒你'又有一个字段被偷偷写进对局事实里了'"。
+   */
+  const AI_BOOKKEEPING = ['aiFocus', 'aiResMark', 'aiStale', 'aiIntent', 'aiCommit', 'aiUnitClaims'];
   const withoutAiBookkeeping = (json: string): string => {
     const o = JSON.parse(json) as Record<string, unknown>;
     for (const k of AI_BOOKKEEPING) delete o[k];

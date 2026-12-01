@@ -24,7 +24,10 @@
 import { DEFAULT_BUDGET, aiNextAction, aiStallGuard, aiProgressFingerprint } from '../src/core/ai.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { registerUnitAiProfile, resetUnitAiWarnings, unitAiOf, unitAiProfileOf, unitAiActionProblem } from '../src/core/unit-ai.ts';
+import { registerUnitAiProfile, resetUnitAiWarnings, allUnitAiProfiles, unitAiOf, unitAiProfileOf, unitAiActionProblem, unitAiClaimsOf } from '../src/core/unit-ai.ts';
+import { nextClaimedAction } from '../src/core/unit-ai-turn.ts';
+import { abilityApi } from '../src/core/rules.ts';
+import type { UnitAiResult } from '../src/core/expansions.ts';
 import type { Action, GameState, Unit } from '../src/core/types.ts';
 
 const argOf = (name: string, dflt: string): string => {
@@ -217,6 +220,119 @@ check(
 );
 
 /* ══════════════════════════════════════════════════════════════════
+ * 第 1.5 段：`claim` 字段的契约（阶段 1：只加字段，不管语义）
+ *
+ * 这一步**故意只验类型和"没写就等于没这回事"**。真正的接管语义
+ * （总指挥闭嘴、白名单、只接管自己）在第 2 段实现，断言也在那时加。
+ *
+ * 为什么现在就要验：`claim` 是一个"能改变一切的开关"。如果它默认为真、
+ * 或者某个 profile 少写一个字段就被当成接管，那全库的对局会一夜之间变样。
+ * 这里先把"默认值是 undefined"钉死。
+ * ══════════════════════════════════════════════════════════════════ */
+console.log('\n[1.5] claim 字段契约（阶段 1）');
+{
+  const uid0 = 'unit-claim';
+  /*
+   * 所有已注册的 profile 现在都不该写 claim —— 这是"零变化"的前提。
+   *
+   * 不能空跑 handler（它们要 def / foes / allies 一整套上下文，缺了就抛）。
+   * 用"真实小局面"喂一遍：跑得通的看它的回答，跑不动的（依赖特定局面）跳过
+   * ——真要偷写 claim，也会在第 2 段的接管断言里现形。
+   */
+  const probeState = createMatch(
+    { ...DEFAULT_CONFIG, aiAlly: true, expansionIds: ['cultivation', 'dark-turmoil'] },
+    BASE_SEED,
+  );
+  const probeUnit = probeState.units.find((u) => u.owner === 'A')!;
+  const claimedIds: string[] = [];
+  let ranCount = 0;
+  for (const p of allUnitAiProfiles()) {
+    const def = Object.values(probeState.unitTypes).find((d) => d.aiProfile === p.id);
+    if (!def) continue;
+    try {
+      const r = p.handler({
+        state: probeState,
+        unit: probeUnit,
+        def,
+        api: {} as never,
+        candidates: [],
+        rejected: new Set(),
+        foes: [],
+        allies: [],
+      });
+      ranCount += 1;
+      if (r.claim !== undefined) claimedIds.push(p.id);
+    } catch {
+      /* 依赖具体局面才能跑——第 2 段的接管断言会兜底 */
+    }
+  }
+  console.log(`  · 试跑了 ${ranCount} 个 profile（其余依赖具体局面，跳过）`);
+  /*
+   * 这条原来守的是"没有任何 profile 写 claim"——那是阶段 1 还没接线时的状态。
+   * 现在黑暗动乱的仙帝已经用上了（`emperor-cycle`），所以改成**白名单**：
+   * 只允许已知的那几家写 claim，多冒出谁都要看一眼是不是偷偷接管了。
+   */
+  const ALLOWED_CLAIMERS = new Set([
+    'emperor-cycle',
+    /* 骨系（2026-12-01） */
+    'bone-seek-flesh',
+    'corpse-toward-shade',
+    'unnamed-toward-emperor',
+    /* 影系 */
+    'shadow-beast-edge',
+    'shade-spread',
+    'shadow-lord-kite',
+    /* 血系 */
+    'blood-pool-seek',
+    'flesh-away-core',
+    'blood-core-deep',
+    /* 虫 / 诡异（2026-12-01） */
+    'locust-swarm',
+    'cocoon-nearest',
+    'unnamable-stalk',
+    /* 红尘仙（2026-12-01） */
+    'mortal-immortal-harvest',
+    /* 仆系三条（2026-12-01 从 servant-hang-back 拆出来） */
+    'puppet-craft-keeper',
+    'soul-hooker-lurk',
+    'blood-medic-tend',
+    /* 傀儡系三条（2026-12-01 从 servant-advance 拆出来） */
+    'bronze-guard-hold',
+    'shadow-guard-raid',
+    'horn-guard-bombard',
+  ]);
+  const unexpected = claimedIds.filter((id) => !ALLOWED_CLAIMERS.has(id));
+  check(
+    '只有已知的 profile 写 claim（多出来的要逐个确认）',
+    unexpected.length === 0,
+    `意外写了 claim 的：${unexpected.join(',') || '无'}；已知：${claimedIds.join(',') || '无'}`,
+  );
+
+  /* 三个出口的默认值：一个都不写时全是 undefined */
+  const empty: UnitAiResult = {};
+  check('空回答里 add / must / claim 都是 undefined',
+    empty.add === undefined && empty.must === undefined && empty.claim === undefined);
+
+  /* 空数组 ≠ 没写。这是最容易写错的一处：一个是"接管了但不动"，
+     一个是"不干预"。类型上必须能区分 */
+  const idle: UnitAiResult = { claim: { actions: [], reason: '待在原地' } };
+  check('claim 给空数组 = 接管了自己但这一回合原地不动（和 undefined 不是一回事）',
+    idle.claim !== undefined && idle.claim.actions.length === 0);
+
+  /* claim 的动作一样要过白名单——不然"接管"就成了绕过席位级限制的后门 */
+  const claimMove: Action = { type: 'MOVE', unitId: uid0, x: 1, y: 1 };
+  const claimRecruit = { type: 'RECRUIT', unitType: 'militia' } as Action;
+  const claimEnd = { type: 'END_TURN' } as Action;
+  check('claim 里放走位：合法', unitAiActionProblem(claimMove, uid0) === null);
+  check('claim 里放招募：不许（接管不等于能花整家的钱）',
+    unitAiActionProblem(claimRecruit, uid0) !== null);
+  check('claim 里放结束回合：不许',
+    unitAiActionProblem(claimEnd, uid0) !== null);
+  check('claim 里替别的兵做主：不许',
+    unitAiActionProblem({ type: 'MOVE', unitId: 'other', x: 1, y: 1 }, uid0) !== null);
+}
+
+/* ══════════════════════════════════════════════════════════════════
  * 第 2 段：未注册的 profile 静默降级
  * ══════════════════════════════════════════════════════════════════ */
 console.log('\n[2] 兵种写了名字、包里没注册');
@@ -285,6 +401,8 @@ console.log('\n[5] 三道门（手工小局面）');
 /** 这一段要喂给 profile 的"剧本"。handler 是纯函数，只能读它 */
 let scriptMust: Action | null = null;
 let scriptAdds: Array<{ action: Action; score: number }> = [];
+/** `claim` 的剧本。null = 不接管；数组（可能是空的）= 接管 */
+let scriptClaim: Action[] | null = null;
 let scriptCalls = 0;
 
 registerUnitAiProfile({
@@ -294,6 +412,7 @@ registerUnitAiProfile({
     return {
       ...(scriptAdds.length > 0 ? { add: scriptAdds } : {}),
       ...(scriptMust ? { must: { action: scriptMust } } : {}),
+      ...(scriptClaim !== null ? { claim: { actions: scriptClaim, reason: '探针：接管' } } : {}),
     };
   },
 });
@@ -492,6 +611,249 @@ console.log(`  · 这一段 handler 被调用 ${scriptCalls} 次`);
 }
 scriptMust = null;
 scriptAdds = [];
+
+/* ══════════════════════════════════════════════════════════════════
+ * 第 6 段：接管（`claim`）
+ *
+ * 这一段的判据全是**能数的**："选中的是不是这一条""总指挥的候选还在不在"，
+ * 不打分、不估计。
+ *
+ * 第 5 段证明了 `must` 能压住普攻；这一段要证明的是**更强的一档**：
+ * 接管了之后，总指挥的候选根本不存在了——不是"分不够"，是"没上场"。
+ * ══════════════════════════════════════════════════════════════════ */
+console.log('\n[6] 接管（claim）');
+
+/* 6.1 接管后走位生效：给一个"往下走两格"，贴身普攻在旁边 */
+{
+  const { s, boss } = arena();
+  scriptClaim = [{ type: 'MOVE', unitId: boss.id, x: 5, y: 7 }];
+  const picked = aiNextAction(s, { ...DEFAULT_BUDGET }, new Set());
+  check(
+    '接管后，它自己排的动作被执行（不是总指挥的普攻）',
+    picked !== null && keyOf(picked) === keyOf({ type: 'MOVE', unitId: boss.id, x: 5, y: 7 }),
+    picked ? keyOf(picked) : 'null',
+  );
+}
+
+/* 6.2 接管优先于 must：两个都给，接管赢 */
+{
+  const { s, boss } = arena();
+  scriptMust = { type: 'MOVE', unitId: boss.id, x: 5, y: 3 };
+  scriptClaim = [{ type: 'MOVE', unitId: boss.id, x: 5, y: 7 }];
+  const picked = aiNextAction(s, { ...DEFAULT_BUDGET }, new Set());
+  check(
+    'claim 压得住 must（整回合归我 > 这一手必须做）',
+    picked !== null && keyOf(picked) === keyOf({ type: 'MOVE', unitId: boss.id, x: 5, y: 7 }),
+    picked ? keyOf(picked) : 'null',
+  );
+  scriptMust = null;
+}
+
+/* 6.3 空数组 = 接管了但不动：这个兵不许动，哪怕贴脸有个敌人 */
+{
+  const { s, boss } = arena();
+  scriptClaim = [];
+  const picked = aiNextAction(s, { ...DEFAULT_BUDGET }, new Set());
+  check(
+    'claim 给空数组 = 原地不动（贴脸的敌人也不打）',
+    picked === null || (picked as { unitId?: string }).unitId !== boss.id,
+    picked ? keyOf(picked) : 'null（它不动，正确）',
+  );
+}
+
+/* 6.4 换 8 个种子，接管每次都生效（不被随机带宽吃掉） */
+{
+  let all = true;
+  let detail = '';
+  for (let i = 0; i < 8; i += 1) {
+    const { s, boss } = arena(4242 + i * 137);
+    const want = { type: 'MOVE' as const, unitId: boss.id, x: 5, y: 7 };
+    scriptClaim = [want];
+    const picked = aiNextAction(s, { ...DEFAULT_BUDGET }, new Set());
+    if (!picked || keyOf(picked) !== keyOf(want)) {
+      all = false;
+      detail = `种子 ${4242 + i * 137}: ${picked ? keyOf(picked) : 'null'}`;
+      break;
+    }
+  }
+  check('换 8 个种子，接管每次都生效（不被随机带宽吃掉）', all, detail);
+}
+
+/* 6.5 接管里夹一条非法的（招募）：丢掉它，好的那条照常执行 */
+{
+  const { s, boss } = arena();
+  scriptClaim = [
+    { type: 'RECRUIT', unitType: 'militia' } as Action,
+    { type: 'MOVE', unitId: boss.id, x: 5, y: 7 },
+  ];
+  const picked = aiNextAction(s, { ...DEFAULT_BUDGET }, new Set());
+  check(
+    'claim 里混进招募：招募被丢掉，合法的走位照常执行',
+    picked !== null && keyOf(picked) === keyOf({ type: 'MOVE', unitId: boss.id, x: 5, y: 7 }),
+    picked ? keyOf(picked) : 'null',
+  );
+}
+
+/* 6.6 接管只影响自己：另一个兵照常听总指挥 */
+{
+  const { s, boss } = arena();
+  /*
+   * 再造一个同兵种的自己人。两个兵都挂着 probe-stage2，所以两个都会返回
+   * "接管，去做 boss 那条动作"——而 mate 的这条会被 `unitAiActionProblem`
+   * 挡下（`unitId` 不是它自己）。这正是"只准接管自己"那道闸。
+   */
+  const mate: Unit = {
+    id: 'mate-1',
+    type: 'probe-boss',
+    owner: 'B',
+    x: 5,
+    y: 6,
+    hp: 200,
+    kills: 0,
+    moved: false,
+    acted: false,
+  };
+  s.units.push(mate);
+  scriptClaim = [{ type: 'MOVE', unitId: boss.id, x: 5, y: 9 }];
+
+  /* 直接问一次闸门：mate 的 claim 必须被清空（它想替 boss 做主） */
+  const mateClaim = unitAiClaimsOf({
+    view: s,
+    unit: mate,
+    def: s.unitTypes['probe-boss']!,
+    api: abilityApi,
+    own: [],
+    rejected: new Set(),
+    foes: s.units.filter((u) => u.owner !== 'B'),
+    allies: s.units.filter((u) => u.owner === 'B'),
+  });
+  check(
+    'mate 想替 boss 做主 → 它那条 claim 被清空（只准接管自己）',
+    mateClaim !== null && mateClaim.actions.length === 0,
+    mateClaim === null ? '返回了 null（应该返回接管但清空）' : `剩 ${mateClaim.actions.length} 条`,
+  );
+
+  /* 而 boss 自己的那条照常通过 */
+  const bossClaim = unitAiClaimsOf({
+    view: s,
+    unit: boss,
+    def: s.unitTypes['probe-boss']!,
+    api: abilityApi,
+    own: [],
+    rejected: new Set(),
+    foes: s.units.filter((u) => u.owner !== 'B'),
+    allies: s.units.filter((u) => u.owner === 'B'),
+  });
+  check(
+    'boss 自己的 claim 照常通过',
+    bossClaim !== null && bossClaim.actions.length === 1,
+    bossClaim === null ? 'null' : `${bossClaim.actions.length} 条`,
+  );
+}
+
+/* 6.7 没写 claim 的 profile 完全不受影响（老路径照旧） */
+{
+  const { s, boss } = arena();
+  scriptClaim = null;
+  scriptMust = { type: 'MOVE', unitId: boss.id, x: 5, y: 7 };
+  const picked = aiNextAction(s, { ...DEFAULT_BUDGET }, new Set());
+  check(
+    '不写 claim 时走老路径（must 照常生效，行为没变）',
+    picked !== null && keyOf(picked) === keyOf({ type: 'MOVE', unitId: boss.id, x: 5, y: 7 }),
+    picked ? keyOf(picked) : 'null',
+  );
+  scriptMust = null;
+}
+
+/* 6.8 接管不打折：自主分 0.01 的兵，接管照样生效 */
+{
+  const { s, boss } = arena(4242, 0.01);
+  scriptClaim = [{ type: 'MOVE', unitId: boss.id, x: 5, y: 7 }];
+  const picked = aiNextAction(s, { ...DEFAULT_BUDGET }, new Set());
+  check(
+    '自主分 0.01 时接管照样生效（接管不乘自主分，和 add 不同）',
+    picked !== null && keyOf(picked) === keyOf({ type: 'MOVE', unitId: boss.id, x: 5, y: 7 }),
+    picked ? keyOf(picked) : 'null',
+  );
+}
+scriptClaim = null;
+
+/* ══════════════════════════════════════════════════════════════════
+ * 第 7 段：接管结果按回合缓存
+ *
+ * 帝骸渡里仙帝会召唤，而黑暗动乱里 `shadow-beast-edge` / `shade-spread` /
+ * `shadow-lord-kite` / `blood-pool-serve` 等一长串召唤物**都带自己的 aiProfile**。
+ * 一回合内会冒出一批，而主循环是"每拿一个动作就进一次"——
+ * 不缓存就是「兵数 × 步数」次重复追问。
+ *
+ * 这一段要钉住三件事：**同一回合只问一次**、**换回合会重问**、**新生兵补问**。
+ * ══════════════════════════════════════════════════════════════════ */
+console.log('\n[7] 接管结果按回合缓存');
+{
+  /* 7.1 同一回合里反复调，handler 只被问一次 */
+  const { s } = arena();
+  let calls = 0;
+  registerUnitAiProfile({
+    id: 'probe-count',
+    handler: () => {
+      calls += 1;
+      return { claim: { actions: [] } };
+    },
+  });
+  const probe = Object.values(s.unitTypes).find((d) => d.id === 'probe-boss')!;
+  probe.aiProfile = 'probe-count';
+  const before = calls;
+  for (let i = 0; i < 5; i += 1) nextClaimedAction(s, new Set());
+  check(
+    '同一回合连问 5 次，handler 只被调用 1 次（缓存生效）',
+    calls - before === 1,
+    `实际调用 ${calls - before} 次`,
+  );
+
+  /* 7.2 换回合（turn 变）会重新问 */
+  const callsBeforeTurn = calls;
+  s.turn += 1;
+  nextClaimedAction(s, new Set());
+  check('换回合后重新问一次（缓存按回合作废）', calls - callsBeforeTurn === 1,
+    `实际调用 ${calls - callsBeforeTurn} 次`);
+
+  /* 7.3 换席（current 变）也会重新问——三人局同一 turn 内换人 */
+  const { s: s2 } = arena();
+  const probe2 = Object.values(s2.unitTypes).find((d) => d.id === 'probe-boss')!;
+  probe2.aiProfile = 'probe-count';
+  const c0 = calls;
+  nextClaimedAction(s2, new Set());
+  const afterSeat1 = calls - c0;
+  s2.current = 'A';
+  nextClaimedAction(s2, new Set());
+  check(
+    '同一个 turn 内换席，也要重新问（只看 turn 会把上一席的表带过来）',
+    afterSeat1 === 1 && calls - c0 - afterSeat1 === 0,
+    `换席后又调了 ${calls - c0 - afterSeat1} 次（A 席没有 probe-boss，应当是 0）`,
+  );
+
+  /* 7.4 新生的兵不在表里，要补问（仙帝召唤物第一回合不能集体不动） */
+  const { s: s3, boss: b3 } = arena();
+  const probe3 = Object.values(s3.unitTypes).find((d) => d.id === 'probe-boss')!;
+  probe3.aiProfile = 'probe-count';
+  const c1 = calls;
+  nextClaimedAction(s3, new Set());
+  const firstRound = calls - c1;
+  /* 新造一个同兵种的兵（模拟召唤） */
+  const born: Unit = {
+    id: 'born-1', type: 'probe-boss', owner: 'B', x: 3, y: 3,
+    hp: 200, kills: 0, moved: false, acted: false,
+  };
+  s3.units.push(born);
+  scriptClaim = null;
+  nextClaimedAction(s3, new Set());
+  check(
+    '召唤出来的新兵要补问一次（不在表里 ≠ 不接管）',
+    firstRound === 1 && calls - c1 > 1,
+    `首轮 ${firstRound} 次，加新兵后共 ${calls - c1} 次`,
+  );
+  void b3;
+}
 
 console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`);
 if (failed > 0) process.exit(1);

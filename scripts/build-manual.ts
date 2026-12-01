@@ -1026,6 +1026,8 @@ const MANUAL_CSS = `
     overflow-x: auto;
   }
   .pack-diagram svg { display: block; max-width: 100%; height: auto; }
+  /* 位图版的关系图（作者用 XMind 画好导出的 PNG）：同一套约束 */
+  .pack-diagram img.call-tree { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   nav a.sub { padding-left: 22px; font-size: 12px; }
   nav a.sub2 { padding-left: 34px; font-size: 12px; opacity: .8; }
   /* 「特殊规则」的小节收进可折叠分组：全摊开会把后面的项挤出屏幕 */
@@ -2623,10 +2625,7 @@ const PACK_NOTES: Record<string, string> = {
         缺"食物"时连自己人一起吃。</p>
       <p>手下分三支<b>诡异</b>：<b>影</b>（暗影领域、视野压制）、<b>血</b>（越打越多）、
         <b>骨</b>（能拼出前两支）。所有诡异都不听指挥、按固定倾向行动——
-        具体倾向见本册「特殊规则」。</p>
-      <p>三条要记住的规则：<b>暗影领域</b>每回合末重铺一次，站在里面的单位视野与射程减半；
-        被<b>暗影侵蚀</b>杀死的单位会变成蚀影，被<b>侵染</b>的会变成血肉；
-        <b>寻躯/复苏</b>吞下目标后要<b>原地一回合</b>才会变形，那一回合是玩家的机会窗口。</p>`,
+        具体倾向见本册「特殊规则」。</p>`,
   'fantasy-core': `<p>这本册子讲的是<b>机制</b>：它自己不带兵，是另外四包的前置。下面的"新规则"
         在你开任何一个奇想子包时都会生效。</p>`,
   'fantasy-heroes': `<p>英雄是<b>全场唯一</b>的：同一方在盘上只能有一个同名英雄。第一次招募要在造价之外
@@ -3631,7 +3630,7 @@ const BOOK_GROUPS: BookGroup[] = [
     subtitle: '修真系列合册',
     ids: ['cultivation', 'dark-turmoil'],
     kind: 'era',  
-    intro: `<p>这一册收了修真系列的几个包……但是目前只有一个包，未来会有更多内容。</p>`,
+    intro: `<p>这一册收了修真系列的扩展包。</p>`,
     rulesHtml: () => cultivationRules(),
   },
   {
@@ -3910,17 +3909,11 @@ function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
       ${packsOverview(packs)}
       <dl class="kv">
         <dt>兵种总数</dt><dd>${total} 个（${withUnits.length} 个包），覆盖时代 ${eras.join('、')}</dd>
-        <dt>怎么启用</dt><dd>新对局面板里勾选，效果叠加；规则以 id 记进存档，换机器打开不变</dd>
-        <dt>兵种在哪</dt><dd>生产面板里带包徽标（名字旁的小圆标写着它来自哪个包），搜索框敲包名能过滤；
-          产兵照旧卡时代：<code>兵种时代 &lt; 城市时代 − 1</code> 的不出列，和原版兵同一把尺子</dd>
-        <dt>怎么查</dt><dd>总表里带<b>虚线下划线</b>的词都能悬停看一句说明，点一下跳到本册末尾的词条</dd>
       </dl>
     </section>
 
     <section id="g-units">
       <h2><span class="sec-num">02</span>兵种总表</h2>
-      <p>按包分段（灰色的那一行），段内按时代、造价排序。同段之内价钱越往下越贵；
-        跨段比较时请对照"来源"那一列。</p>
       ${mergedTable(packs, g.kind)}
     </section>
 

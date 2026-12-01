@@ -1342,6 +1342,15 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
      *
      * 所以和战报用同一种折叠：超过 `UNIT_NOTES_FOLD_AT` 条就收起来，标题写着还有
      * 几条。短说明（普通兵种三四行）原样铺着——给三行字加一次点击是纯添乱。
+     *
+     * ── 谁排前面：**扩展的在前，核心的在后**（2026-12-01 作者定）────────
+     *
+     * 扩展补的那几行是这个兵**这一局真正在用的东西**（暗影领域半径 8 格、
+     * 暗蚀 80 点、寿元 140/200）；核心那几行是**所有兵都一样的通用说明**
+     * （近战会反击、来自哪个时代、造价多少）。
+     *
+     * 玩家点开一个兵，先要知道"它这一局有什么特别"，再才是通用规矩。
+     * 反过来的话，黑暗动乱那 5 条关键信息会被十几条通用说明挤到折叠区下面。
      */
     const noteLines = notes.map((n) => `<div>· ${n}</div>`).join('');
     const extLines = customLines.map((l) => `<div>· ${escapeHtml(l)}</div>`).join('');
@@ -1353,16 +1362,16 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         : totalNoteLines > UNIT_NOTES_FOLD_AT
           ? `<details class="card-fold unit-notes-fold" data-fold="unit:notes"${notesFoldOpen ? ' open' : ''}>
                <summary class="card-title fold-head">说明 <span class="hint">${totalNoteLines} 条</span></summary>
-               ${notes.length > 0 ? `<div class="unit-notes">${noteLines}</div>` : ''}
                ${
                  customLines.length > 0
                    ? `<div class="unit-notes ext">${extLines}</div>`
                    : ''
                }
+               ${notes.length > 0 ? `<div class="unit-notes">${noteLines}</div>` : ''}
              </details>`
-          : `${notes.length > 0 ? `<div class="unit-notes">${noteLines}</div>` : ''}${
-              customLines.length > 0 ? `<div class="unit-notes ext" style="margin-top: 8px">${extLines}</div>` : ''
-            }`;
+          : `${
+              customLines.length > 0 ? `<div class="unit-notes ext">${extLines}</div>` : ''
+            }${notes.length > 0 ? `<div class="unit-notes" style="margin-top: 8px">${noteLines}</div>` : ''}`;
     /**
      * 遣散：指挥官模式下也留着。
      *
