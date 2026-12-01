@@ -144,9 +144,9 @@
     "state.h": 5
   },
   "src/core/rules.ts": {
-    "state.tiles": 8,
-    "state.w": 12,
-    "state.h": 4,
+    "state.tiles": 7,
+    "state.w": 10,
+    "state.h": 3,
     "idx(": 13,
     "tileAt(": 15,
     "inBounds(": 9,

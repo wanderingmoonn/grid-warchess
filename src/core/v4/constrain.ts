@@ -10,7 +10,8 @@ import { surfaceTerrain } from '../bridges.ts';
  *
  * 所以 v4 先把这个工具做对：**必须做的事不参与打分**。
  */
-import { EARTH, boardIdOf, boardOf, tileOn } from '../board.ts';
+import { EARTH, boardIdOf, boardOf } from '../board.ts';
+import { tileAtOn } from '../query.ts';
 import { passable } from '../config.ts';
 import { attackableTargets, cityCaptureProblem, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildActionFor, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
 import { occupantAt, utype } from '../rules.ts';
@@ -1920,7 +1921,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * 允许它站在桥上继续走；其余（守家的、让位的、散兵）照旧驱离。
    * 只对**桥面**放宽，城格（产兵口）不动——堵产兵口是真的不出兵。
    */
-  const onBridge = (u: Unit): boolean => surfaceTerrain(tileOn(s, boardIdOf(u), u.x, u.y)) === 'bridge';
+  const onBridge = (u: Unit): boolean => surfaceTerrain(tileAtOn(s, boardIdOf(u), u.x, u.y)) === 'bridge';
   /*
    * **桥面和桥头都算"在过桥"**（W4-4d-3，2026-11-26）。
    *
@@ -1931,7 +1932,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
   const nearBridge = (u: Unit): boolean => {
     const b = boardIdOf(u);
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      if (surfaceTerrain(tileOn(s, b, u.x + dx, u.y + dy)) === 'bridge') return true;
+      if (surfaceTerrain(tileAtOn(s, b, u.x + dx, u.y + dy)) === 'bridge') return true;
     }
     return false;
   };
@@ -2653,7 +2654,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         const dy = foe ? Math.sign(foe.y - cy) : 0;
         const far = { x: cx + dx * 2, y: cy + dy * 2 };
         const near = { x: cx + dx, y: cy + dy };
-        const okFar = passable(surfaceTerrain(tileOn(s, EARTH, far.x, far.y)) ?? 'water');
+        const okFar = passable(surfaceTerrain(tileAtOn(s, EARTH, far.x, far.y)) ?? 'water');
         const at = foe && okFar ? far : foe ? near : undefined;
         squads.push({
           id: 'guard',

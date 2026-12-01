@@ -337,6 +337,7 @@ import {
   magicAtkOf,
   magicResOf,
   idx,
+  inBounds,
   incomeOf,
   incomeResOf,
   movePower,
@@ -370,11 +371,13 @@ import {
   strikeDistance,
   threatTiles,
   unitAt,
+  unitAtOn,
   underConstruction,
   unitIncome,
   unitIncomeAt,
   unitYieldAt,
   unitsAt,
+  unitsAtOn,
   unitsOf,
   upgradeCostOf,
   unitYield,
@@ -428,7 +431,7 @@ import type {
   Unit,
   UnitTypeDef,
 } from '../src/core/types.ts';
-import { skillsOf } from '../src/core/query.ts';
+import { skillsOf, inBoundsOn } from '../src/core/query.ts';
 import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
   cultivationRank,
@@ -21469,6 +21472,83 @@ test('棋盘是一等公民：默认地球，取图不走别名', () => {
 
   // 没登记的图退回地球：旧存档/扩展写错 id 时不至于崩
   assert.ok(boardOf(s, 'nowhere').tiles === s.tiles, '找不到的图退回地球');
+});
+
+test('按图原语：inBoundsOn / unitAtOn / unitsAtOn 只看自己那张图', () => {
+  /*
+   * 2026-12-02 补的三个原语（`docs/PLAN-SPACE-2.0-2026-12-02.md` 第 1 步）。
+   *
+   * 为什么必须单独钉：这三个函数的存在意义就是"**不**看地球"。
+   * 一旦有人把它们改成转调不带 On 的版本（图省事、或者重构时手滑），
+   * 编译器不吭声、界面也不报错，只有空间站上手感变得莫名其妙。
+   * 所以这里用"地球上故意摆一个同坐标的人"来验——它是唯一能区分的场景。
+   */
+  const s = fresh();
+  const W = 6;
+  const tiles = Array.from({ length: W * W }, () => ({ terrain: 'plain' as Terrain, cityId: null }));
+  s.boards = { 'test-b': { id: 'test-b', kind: 'planet', name: '试验图', w: W, h: W, tiles } };
+
+  // 地球 (2,2) 摆一个兵；第二张图 (2,2) 也摆一个。坐标相同、图不同。
+  const onEarth = place2(s, 'B', 'militia', 2, 2);
+  s.units.push({
+    id: 'in-b',
+    type: 'militia',
+    owner: 'A',
+    x: 2,
+    y: 2,
+    hp: 100,
+    kills: 0,
+    moved: false,
+    acted: false,
+    board: 'test-b',
+  });
+
+  /* ── inBoundsOn ── */
+  // 8×8 的地球上 (6,1) 在界内；6 宽的小图上它已经出界
+  assert.equal(inBounds(s, 6, 1), true, '地球 8 宽：(6,1) 在界内');
+  assert.equal(inBoundsOn(s, 'test-b', 6, 1), false, '6 宽的小图：(6,1) 出界');
+  assert.equal(inBoundsOn(s, 'test-b', 5, 5), true, '小图右下角在界内');
+  assert.equal(inBoundsOn(s, 'test-b', -1, 0), false, '负数出界');
+  assert.equal(inBoundsOn(s, EARTH, 3, 3), true, '地球走同一条路，行为不变');
+
+  /* ── unitAtOn ── */
+  const onB = unitAtOn(s, 'test-b', 2, 2);
+  assert.equal(onB?.id, 'in-b', '问第二张图，拿到的是第二张图上那个人');
+  assert.equal(unitAt(s, 2, 2)?.id, onEarth.id, '不带 On 的老版本仍然看地球（行为零变化）');
+
+  // 第二张图没有人的格子，必须回答"没人"——哪怕地球那格站着人
+  assert.equal(unitAtOn(s, 'test-b', 3, 3), undefined, '小图空格不该借到地球的人');
+  assert.ok(unitAt(s, 3, 3) === undefined, '（地球上那个坐标确实也没人，作对照）');
+
+  /* ── unitsAtOn ── */
+  // 同一格再叠一个：地球一个 + 第二张图一个，各问各的
+  s.units.push({
+    id: 'in-b-bld',
+    type: 'camp',
+    owner: 'A',
+    x: 2,
+    y: 2,
+    hp: 50,
+    kills: 0,
+    moved: false,
+    acted: false,
+    board: 'test-b',
+  });
+  const allB = unitsAtOn(s, 'test-b', 2, 2);
+  assert.equal(allB.length, 2, '第二张图那一格有两个（兵 + 营地）');
+  assert.ok(allB.every((u) => boardIdOf(u) === 'test-b'), '一个地球的都不许混进来');
+
+  /*
+   * 注意 `unitsAt`（不带 On）的老语义是**全图混装、不筛图**——这是它和
+   * `unitsAtOn` 唯一的差别，也是它在地球上一直"碰巧正确"的原因
+   * （地球上只有地球的单位）。所以这里不断言"地球那格干净"，
+   * 只断言两件事：两个函数各自收自己那份计数正确，且 `unitsAtOn` 不外泄。
+   */
+  const allEarth = unitsAt(s, 2, 2);
+  assert.ok(
+    allEarth.length > allB.length,
+    '老 unitsAt 会把两张图的人一起收进来（它不筛图，这是既有语义）',
+  );
 });
 
 console.log('\n多图：不是月球的特例');

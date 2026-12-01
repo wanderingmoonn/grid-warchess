@@ -157,7 +157,8 @@ import { actionFeedback, combatCuesHtml, combatForecastHtml, combatResultCues, f
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
-import { boardIdOf, boardOf, boardStateOf, boardState, EARTH, hasBoard, idxOn, tileOn } from './core/board.ts';
+import { boardIdOf, boardOf, boardStateOf, boardState, EARTH, hasBoard, idxOn } from './core/board.ts';
+import { tileAtOn } from './core/query.ts';
 import { createMoonBoard } from './core/space/moon.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
@@ -3527,7 +3528,7 @@ function onBoardClick(e: Event): void {
          * 弹出来的是"地球上同一坐标"的地形，而且只弹一句 toast——
          * 侧栏什么都不变，玩家以为"点了没反应"。
          */
-        const tile = tileOn(state, activeBoardId, probe.x, probe.y);
+        const tile = tileAtOn(state, activeBoardId, probe.x, probe.y);
         if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
         selection = { kind: 'tile', x: probe.x, y: probe.y };
         render();

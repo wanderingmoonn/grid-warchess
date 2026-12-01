@@ -109,19 +109,13 @@ export function xyOn(s: GameState, id: BoardId, i: number): { x: number; y: numb
   return { x: i % w, y: Math.floor(i / w) };
 }
 
-/**
- * 按图取一格（越界返回 null）。
+/*
+ * 取一格的函数（原 `tileOn`）2026-12-02 搬去了 `query.ts` 的 `tileAtOn`。
  *
- * 和 `rules.tileAtOn` 是同一件事，但放在这里是为了**避开循环依赖**：
- * `space/transit.ts` 需要它，而 rules 那条链会绕回扩展（rules → mark-registry
- * → expansions → space-age → silo → transit）。`board.ts` 只依赖 types，
- * 谁都能安全地引它。
+ * 当年在这里另抄一份，是为了绕开 `rules → 扩展 → space → transit` 的循环依赖。
+ * 现在 `query.ts` 只依赖 `types.ts` 和本文件，谁都引得起，两份实现合并成一份。
+ * 老调用点用的是 `tileAtOn`（`rules.ts` 也 re-export 这个名字）。
  */
-export function tileOn(s: GameState, id: BoardId, x: number, y: number): Tile | null {
-  const b = boardOf(s, id);
-  if (x < 0 || y < 0 || x >= b.w || y >= b.h) return null;
-  return b.tiles[y * b.w + x] ?? null;
-}
 
 /**
  * 把一份 state 投影成"只在某一张图上"的视角，给**只读**的几何/规则计算用。

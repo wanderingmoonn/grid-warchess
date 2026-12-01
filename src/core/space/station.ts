@@ -29,7 +29,8 @@ import type {
   Unit,
   UnitTypeDef,
 } from '../types.ts';
-import { boardIdOf, boardOf, boardName, boardStateOf, EARTH, idxOn, setBoardTile, tileOn } from '../board.ts';
+import { boardIdOf, boardOf, boardName, boardStateOf, EARTH, idxOn, setBoardTile } from '../board.ts';
+import { tileAtOn } from '../query.ts';
 import { footprintOf, tilesOfUnit } from '../query.ts';
 import { passable } from '../config.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
@@ -1244,7 +1245,7 @@ function log(s: GameState, p: PlayerId, text: string, open = false): void {
  */
 function touchesDeck(s: GameState, board: string, x: number, y: number): boolean {
   const solid = (xx: number, yy: number): boolean => {
-    const t = tileOn(s, board, xx, yy)?.terrain;
+    const t = tileAtOn(s, board, xx, yy)?.terrain;
     return t === 'deck' || t === 'wreck';
   };
   return solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1) || solid(x, y + 1);
@@ -1262,7 +1263,7 @@ registerSkillTargetCells('station-expand', ({ state, self }) => {
   const out: Array<{ x: number; y: number }> = [];
   for (let y = 0; y < b.h; y++) {
     for (let x = 0; x < b.w; x++) {
-      const t = tileOn(state, board, x, y)?.terrain;
+      const t = tileAtOn(state, board, x, y)?.terrain;
       if (t !== 'void' && t !== 'wreck') continue;
       if (!touchesDeck(state, board, x, y)) continue;
       out.push({ x, y });
@@ -1280,7 +1281,7 @@ registerSkillEffect('station-expand', (c) => {
     return;
   }
   const board = boardIdOf(self);
-  const tile = tileOn(c.state, board, t.x, t.y);
+  const tile = tileAtOn(c.state, board, t.x, t.y);
   if (!tile || (tile.terrain !== 'void' && tile.terrain !== 'wreck')) {
     c.result.ok = false;
     c.result.reason = '只能铺虚空或破损舱段';
@@ -1367,7 +1368,7 @@ function emptyDeckCells(s: GameState, self: Unit): Array<{ x: number; y: number 
   const out: Array<{ x: number; y: number }> = [];
   for (let y = 0; y < b.h; y++) {
     for (let x = 0; x < b.w; x++) {
-      if (tileOn(s, board, x, y)?.terrain !== 'deck') continue;
+      if (tileAtOn(s, board, x, y)?.terrain !== 'deck') continue;
       if (occupiedAt(s, self, x, y)) continue;
       out.push({ x, y });
     }
@@ -1413,7 +1414,7 @@ function buildModule(
     return;
   }
   const board = boardIdOf(self);
-  if (tileOn(state, board, t.x, t.y)?.terrain !== 'deck') {
+  if (tileAtOn(state, board, t.x, t.y)?.terrain !== 'deck') {
     c.result.ok = false;
     c.result.reason = '只能建在甲板上';
     return;
@@ -1757,7 +1758,7 @@ registerSkillTargetCells('station-bombard', ({ state, self }) => {
   const cells: Array<{ x: number; y: number }> = [];
   for (let y = 0; y < b.h; y++) {
     for (let x = 0; x < b.w; x++) {
-      if (tileOn(state, board, x, y)?.terrain !== 'deck') continue;
+      if (tileAtOn(state, board, x, y)?.terrain !== 'deck') continue;
       if (core && core.x === x && core.y === y) continue;
       cells.push({ x, y });
     }
@@ -1779,7 +1780,7 @@ registerSkillEffect('station-bombard', (c) => {
   const t = c.target;
   if (!t) return fail('要选一格');
 
-  const tile = tileOn(state, board, t.x, t.y);
+  const tile = tileAtOn(state, board, t.x, t.y);
   if (!tile || tile.terrain !== 'deck') return fail('那一格不是甲板');
   const victim = unitOnCell(state, board, t.x, t.y);
   if (victim?.type === STATION_CORE_ID) return fail('核心舱有整座站的外壳护着，打不穿');
@@ -1867,7 +1868,7 @@ function freeDeckBeside(s: GameState, port: Unit): { x: number; y: number } | nu
   for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
     const x = port.x + dx;
     const y = port.y + dy;
-    if (tileOn(s, board, x, y)?.terrain !== 'deck') continue;
+    if (tileAtOn(s, board, x, y)?.terrain !== 'deck') continue;
     if (unitOnCell(s, board, x, y)) continue;
     return { x, y };
   }
@@ -1922,7 +1923,7 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
     const b = boardOf(s, st.board);
     for (let y = 0; y < b.h; y++) {
       for (let x = 0; x < b.w; x++) {
-        if (tileOn(s, st.board, x, y)?.terrain !== 'wreck') continue;
+        if (tileAtOn(s, st.board, x, y)?.terrain !== 'wreck') continue;
         if (unitOnCell(s, st.board, x, y)) continue;
         wrecks.push({ board: st.board, x, y });
       }
@@ -2116,7 +2117,7 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
     const y = Number(rest[4]);
     const orbit = rivalStationsOnOrbit(s, unit).find((st) => st.board === board);
     if (!orbit) return '那个破口不在同一轨道上';
-    if (tileOn(s, board, x, y)?.terrain !== 'wreck') return '那已经不是一个破口了';
+    if (tileAtOn(s, board, x, y)?.terrain !== 'wreck') return '那已经不是一个破口了';
     if (unitOnCell(s, board, x, y)) return '破口那儿已经有人了';
 
     s.units = s.units.filter((u) => u.id !== body.id);
@@ -2415,7 +2416,7 @@ export function salvageStation(s: GameState, unit: Unit): string | null {
     for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
       const nx = x + dx;
       const ny = y + dy;
-      if (tileOn(s, board, nx, ny)?.terrain !== 'deck') continue;
+      if (tileAtOn(s, board, nx, ny)?.terrain !== 'deck') continue;
       if (coveredOn(s, board, nx, ny)) continue;
       spot = { x: nx, y: ny };
       break;
@@ -2477,7 +2478,7 @@ export function landingCell(s: GameState, board: string, owner: PlayerId): { x: 
   const b = boardOf(s, board);
   const free = (x: number, y: number): boolean => {
     if (x < 0 || y < 0 || x >= b.w || y >= b.h) return false;
-    const tile = tileOn(s, board, x, y);
+    const tile = tileAtOn(s, board, x, y);
     if (!tile) return false;
     const t = tile.terrain;
     // 城格不算落点：空降进城等于绕过城墙，而"入城"在这套规则里是走进去的事

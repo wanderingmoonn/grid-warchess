@@ -52,7 +52,8 @@ import { bridgeSupportedBy, surfaceTerrain } from '../bridges.ts';
  */
 import { eraDef, passable } from '../config.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
-import { EARTH, idxOn, tileOn } from '../board.ts';
+import { EARTH, idxOn } from '../board.ts';
+import { tileAtOn } from '../query.ts';
 import {
   attackableTargets,
   attacksPerTurn,
@@ -1803,7 +1804,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       for (let x = 0; x < s.w; x++) {
         const k = y * s.w + x;
         if (inCity.has(k)) continue;
-        const terr = surfaceTerrain(tileOn(s, EARTH, x, y));
+        const terr = surfaceTerrain(tileAtOn(s, EARTH, x, y));
         if (!terr || !passable(terr)) continue;
         let steps = Infinity;
         for (const f of fields) steps = Math.min(steps, f[k] ?? Infinity);
@@ -1892,13 +1893,13 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     let best: { x: number; y: number; dir: [number, number]; cells: number; score: number } | null = null;
     for (let y = 0; y < s.h; y += 1) {
       for (let x = 0; x < s.w; x += 1) {
-        const here = surfaceTerrain(tileOn(s, EARTH, x, y));
+        const here = surfaceTerrain(tileAtOn(s, EARTH, x, y));
         if (here !== 'water' && here !== 'marsh') continue;
         for (const [dx, dy] of DIRS4) {
           const bx = x - dx;
           const by = y - dy;
           if (bx < 0 || by < 0 || bx >= s.w || by >= s.h) continue;
-          const back = surfaceTerrain(tileOn(s, EARTH, bx, by));
+          const back = surfaceTerrain(tileAtOn(s, EARTH, bx, by));
           if (!back || !passable(back) || back === 'city') continue;
           /* 朝前数：连续的"能架桥的格"，到岸为止；超过 4 格说明这条不是窄口 */
           let cells = 0;
@@ -1907,7 +1908,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
           let far: { x: number; y: number } | null = null;
           for (let k = 0; k < 4; k += 1) {
             if (cx < 0 || cy < 0 || cx >= s.w || cy >= s.h) break;
-            const t = surfaceTerrain(tileOn(s, EARTH, cx, cy));
+            const t = surfaceTerrain(tileAtOn(s, EARTH, cx, cy));
             if (!t) break;
             if (passable(t)) {
               far = { x: cx, y: cy };
@@ -1974,7 +1975,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
         if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
         const nk = ny * s.w + nx;
         if (seen.has(nk)) continue;
-        const t = surfaceTerrain(tileOn(s, EARTH, nx, ny));
+        const t = surfaceTerrain(tileAtOn(s, EARTH, nx, ny));
         if (!t || !passable(t) || t === 'bridge') continue;
         seen.add(nk);
         q.push(nk);

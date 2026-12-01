@@ -6,14 +6,27 @@ import type {
   City,
   CombatAction,
   BoardUnit,
+  BoardId,
   PlayerId,
   GameState, 
   UnitTypeDef, 
   SkillDef, 
-  Unit 
+  Unit,
+  Tile,
 } from './types.ts';
+import { boardOf } from './board.ts';
 
 // ── 几何 ──
+//
+// 两套并存，**按图的那套以 `On` 结尾**：
+//
+//   idx(s, x, y)        Σ 地球口径（这一格在**地球**上的格号）
+//   idxOn(s, b, x, y)   Σ 这一格在**图 b** 上的格号
+//
+// 为什么留着不带 `On` 的版本：地球上的调用点上千处，一次全改没法验证。
+// 但新代码一律用 `On`——`scripts/lint-boards.ts` 会把裸调用算成债务，
+// 只许降不许升（见 docs/PLAN-SPACE-2.0-2026-12-02.md）。
+
 export function idx(s: GameState, x: number, y: number): number {
   return y * s.w + x;
 }
@@ -24,6 +37,46 @@ export function xyOf(s: GameState, i: number): { x: number; y: number } {
 
 export function inBounds(s: GameState, x: number, y: number): boolean {
   return x >= 0 && y >= 0 && x < s.w && y < s.h;
+}
+
+/** 这一格在**图 `board`** 里的格号。地球传 `EARTH` 就是零开销的老写法。 */
+export function idxOn(s: GameState, board: BoardId, x: number, y: number): number {
+  return y * boardOf(s, board).w + x;
+}
+
+/** 图 `board` 里的格号 → 坐标 */
+export function xyOn(s: GameState, board: BoardId, i: number): { x: number; y: number } {
+  const w = boardOf(s, board).w;
+  return { x: i % w, y: Math.floor(i / w) };
+}
+
+/**
+ * 按图取一格（越界返回 null）。
+ *
+ * **这是唯一的一份实现**。2026-12-02 之前它有两份：`rules.ts` 的 `tileAtOn`
+ * 和 `board.ts` 的 `tileOn`，边界检查各写一遍（`tileOn` 那份是为了绕开
+ * rules → 扩展 → space 的循环依赖才另抄的）。两份同样的代码迟早会分叉，
+ * 所以现在统一在这里——`query.ts` 只依赖 `types.ts` 和 `board.ts`，
+ * 谁都引得起，不会再有人需要"再抄一份"。
+ *
+ * `rules.ts` 和 `board.ts` 各自 re-export 了这个名字，老调用点不用改。
+ */
+export function tileAtOn(s: GameState, board: BoardId, x: number, y: number): Tile | null {
+  const g = boardOf(s, board);
+  if (x < 0 || y < 0 || x >= g.w || y >= g.h) return null;
+  return g.tiles[y * g.w + x] ?? null;
+}
+
+/**
+ * 这一格在不在**图 `board`** 的范围内。
+ *
+ * 和 `inBounds` 的区别只有一张图：`inBounds` 拿地球的宽高判，
+ * 7×7 的空间站上 `(5, 5)` 会被判"越界"，而 `(9, 3)` 会被判"在界内"
+ * ——两处都是静默的错，编译器不会说话。
+ */
+export function inBoundsOn(s: GameState, board: BoardId, x: number, y: number): boolean {
+  const g = boardOf(s, board);
+  return x >= 0 && y >= 0 && x < g.w && y < g.h;
 }
 
 /** 曼哈顿距离。移动和攻击统一用它，避免"能斜着打但斜着走不过去"的怪事。 */

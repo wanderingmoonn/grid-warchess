@@ -143,7 +143,7 @@ import type {
   ProduceSource,
 } from './types.ts';
 import { seatsOf } from './types.ts';
-import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles, tileOn } from './board.ts';
+import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
@@ -166,7 +166,11 @@ import {
   tilesOfUnit,
   distToUnit,
   distBetweenUnits,
+  tileAtOn,
 } from './query.ts';
+// 老调用点从 `rules.ts` 引 `tileAtOn`；实现只有 query.ts 那一份。
+// `inBoundsOn` 这一步只补原语（第 1 步），消费它是在第 2 步，所以现在只导出不引用。
+export { tileAtOn, inBoundsOn } from './query.ts';
 import { 
   auraSourcesOf, 
   auraBonusOf, 
@@ -978,12 +982,10 @@ export function tileAt(s: GameState, x: number, y: number): Tile | null {
  * "拿目标坐标去查地形"的地方，一律走这个。
  *
  * 地球那条路不绕：`boardOf(s, EARTH)` 直接返回 `s` 自己。
+ *
+ * 实现就在 `query.ts`（2026-12-02 起只留一份，`board.ts::tileOn` 已合并进去）；
+ * 本文件在顶部 import 了它，并 re-export 给老调用点。
  */
-export function tileAtOn(s: GameState, board: BoardId, x: number, y: number): Tile | null {
-  const g = boardOf(s, board);
-  if (x < 0 || y < 0 || x >= g.w || y >= g.h) return null;
-  return g.tiles[y * g.w + x] ?? null;
-}
 
 /** 某个单位脚下（锚点）的地形，按它所在的那张图算 */
 function tileUnder(s: GameState, u: { board?: BoardId; x: number; y: number }): Tile | null {
@@ -1131,9 +1133,43 @@ export function offWorld(u: Unit): boolean {
  * 移动判定会说"那格已经有人了"，玩家看到的是一个明明站着自己的兵却动不了的格子。
  */
 export function unitAt(s: GameState, x: number, y: number): Unit | undefined {
+  // null = 不按图筛。`unitAt` 的老语义是"全图混装里第一个命中的人"，
+  // 它在地球上是对的（地球上只有地球的单位），所以保持逐位不变；
+  // 要按图问就用 `unitAtOn`。
+  return pickUnitAt(s, null, x, y);
+}
+
+/**
+ * 这一格上的单位，**只看某一张图**。
+ *
+ * 和 `unitAt` 的差别不只是"换了个宽高"：`s.units` 是**全图混装**的，
+ * 一座 7×7 空间站上的 `(3, 3)` 和地球上的 `(3, 3)` 在数组里挨着。
+ * 拿 `unitAt` 问空间站的格子，会先撞上地球那个兵，然后回答"这格有人"——
+ * 于是站内明明空的甲板盖不了舱段，或者反过来，站里的核心舱把地球某格"占住"了。
+ *
+ * 过滤放在**取单位之前**（`boardIdOf(u) === board`），不是取到之后再筛：
+ * 顺序筛的话，"地球那格站着一个飞行单位"会让这里提前返回空。
+ */
+export function unitAtOn(
+  s: GameState,
+  board: BoardId,
+  x: number,
+  y: number,
+): Unit | undefined {
+  return pickUnitAt(s, board, x, y);
+}
+
+/** `unitAt` / `unitAtOn` 共用的挑选规则。`board` 为 null 时不按图筛（老行为） */
+function pickUnitAt(
+  s: GameState,
+  board: BoardId | null,
+  x: number,
+  y: number,
+): Unit | undefined {
   let building: Unit | undefined;
   let air: Unit | undefined;
   for (const u of s.units) {
+    if (board !== null && boardIdOf(u) !== board) continue;
     if (!coversTile(s, u, x, y)) continue;
     const cat = s.unitTypes[u.type]?.category;
     if (cat === 'building') {
@@ -1547,6 +1583,17 @@ export function isAirborne(s: GameState, u: Unit): boolean {
 /** 同一格上的全部单位。空中 + 地面最多各一个，可以叠在一格。 */
 export function unitsAt(s: GameState, x: number, y: number): Unit[] {
   return s.units.filter((u) => coversTile(s, u, x, y));
+}
+
+/**
+ * 同一格上的全部单位，**只看某一张图**。
+ *
+ * 和 `unitsAt` 一样是"全收"（空中和地面都算），区别只有按图过滤。
+ * 这一层多图判定尤其要紧：空间站是 5×5 / 7×7 的小图，坐标很容易和地球撞号，
+ * 不按图筛的结果就是"站里空着的甲板显示有 3 个人"。
+ */
+export function unitsAtOn(s: GameState, board: BoardId, x: number, y: number): Unit[] {
+  return s.units.filter((u) => boardIdOf(u) === board && coversTile(s, u, x, y));
 }
 
 /** 这个单位这一下的攻击属性（运行时覆盖优先，至尊法师轮换写的就是它） */
@@ -3267,7 +3314,7 @@ export function attackableTargets(s: GameState, unit: Unit): Unit[] {
 
 export function bridgeAttackAt(s: GameState, unit: Unit, x: number, y: number): Extract<CombatAction, { type: 'ATTACK' }> | null {
   const id = boardIdOf(unit);
-  const bridge = bridgeAt(tileOn(s, id, x, y));
+  const bridge = bridgeAt(tileAtOn(s, id, x, y));
   if (bridge?.source !== 'built' || strikeReadiness(s, unit) || !canSeeTile(s, unit.owner, x, y, id)) return null;
   const action = { type: 'ATTACK', unitId: unit.id, targetId: bridge.id, x, y } as const;
   const target = bridgeCombatTarget(s, unit, action)?.target;

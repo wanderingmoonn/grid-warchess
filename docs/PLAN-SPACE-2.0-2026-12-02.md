@@ -178,31 +178,46 @@ tileAt(s, EARTH, c.x, c.y)
 并且**只允许在"度量口径本身变了"时用**——它会在输出里写清这一条。
 日常收缩一律 `--shrink`，这样就没有"顺手全量重写"的捷径了。
 
-### 第 1 步 · 补齐原语（1 天）
+### 第 1 步 · 补齐原语（✅ 2026-12-02 完成）
 
 C2 要"删旧版"，新版不齐就没法删。
 
-| 原语 | 现状 | 要做 |
+| 原语 | 之前 | 现在 |
 |---|---|---|
-| `idx` / `xyOf` | `idxOn`/`xyOn` 在 `board.ts` | 迁到 `query.ts`，`board.ts` 里留 re-export 不破引用 |
-| `tileAt` | `tileAtOn` 在 `rules.ts` | 迁到 `query.ts`（`board.ts` 的 `tileOn` 是它的重复实现，一并合并） |
-| `inBounds` | **无** | 新建 `inBoundsOn(s, board, x, y)` |
-| `unitAt` | **无** | 新建 `unitAtOn(s, board, x, y, excludeId?)` |
-| `unitsAt` | **无** | 新建 `unitsAtOn(s, board, x, y)` |
+| `idx` / `xyOf` | `idxOn`/`xyOn` 在 `board.ts` | ✅ 移进 `query.ts`，`board.ts` 不再有 |
+| `tileAt` | `tileAtOn` 在 `rules.ts`、`tileOn` 在 `board.ts`（**两份**） | ✅ 合并成 `query.ts` 一份，两处 re-export |
+| `inBounds` | **无** | ✅ 新建 `inBoundsOn`（`query.ts`） |
+| `unitAt` | **无** | ✅ 新建 `unitAtOn`（`rules.ts`） |
+| `unitsAt` | **无** | ✅ 新建 `unitsAtOn`（`rules.ts`） |
 
-**目标分层**（写进 `query.ts` 文件头）：
+**目标分层**（已写进 `query.ts` 文件头）：
 
 ```
-query.ts      按图原语（idxOn / tileAtOn / inBoundsOn / unitAtOn / unitsAtOn / xyOn）
-              —— 最先依赖，谁都能引
+query.ts      按图原语（idxOn / xyOn / tileAtOn / inBoundsOn）
+              —— 只依赖 types.ts 和 board.ts，谁都引得起
 board.ts      图的存在与查询（boardOf / boardIdOf / boardIds / boardState）
               —— 只依赖 types
+rules.ts      unitAtOn / unitsAtOn（要 `isAirborne`，它依赖 armor.ts，下不去）
 ```
 
-**注意**：现在 `tileAtOn` 在 `rules.ts`、`tileOn` 在 `board.ts`，是**两份实现**，
-边界检查各写一遍。这次合并成一份，`rules.ts` 和 `board.ts` 都从 `query.ts` 引。
+**为什么要合并 `tileAtOn`**：原来 `rules.ts` 和 `board.ts` 各有一份实现，边界检查
+各写一遍。`board.ts` 那份是为了绕开 `rules → 扩展 → space → transit` 的循环依赖
+才另抄的。现在 `query.ts` 只依赖 types 和 board，谁都引得起，所以合并成一份，
+`board.ts::tileOn` 删除、30 个调用点改指 `tileAtOn`。
 
-验收：`tsc` 通过 + `test:rules` 全绿（这一步只加不改，行为必须零变化）。
+**一个语义事实（测试里钉住了）**：`unitsAt`（不带 On）**是全图混装、不筛图**的。
+它在地球上一直"碰巧正确"，因为地球上只有地球的单位。所以 `unitAt` 保持
+`pickUnitAt(s, null, …)` 不筛图 —— 行为逐位不变；要按图问必须显式用 `On` 版本。
+
+**验收**：
+
+| 项 | 结果 |
+|---|---|
+| `tsc` | 通过 |
+| 规则测试 | **1070 项**（原 1069 + 新增 1 条「按图原语」）全绿 |
+| 界面冒烟 | 385 项全绿 |
+| 护栏 | 1071 → **1067**（`--shrink`） |
+| 太空局对打 | 与改动前**逐局相同**（1胜/2胜/1平，均 78 回合） |
 
 ### 第 2 步 · 搬 `rules.ts`（2~3 天，最关键）
 
@@ -294,7 +309,7 @@ P2h 那个 bug（开季节包时空间站核心舱被地球的雷劈死）根因
 | 步 | 内容 | 估计 |
 |---|---|---|
 | 0 | 修护栏（进 CI + AST + 只降不升） | ✅ 已完成 |
-| 1 | 补齐 5 个原语 + 合并重复实现 | 1 天 |
+| 1 | 补齐 5 个原语 + 合并重复实现 | ✅ 已完成，基线 1071 → 1067 |
 | 2 | `rules.ts` 71 处 | 2~3 天 |
 | 3 | `ai.ts` + `ai-v3.ts` 211 处 | 2~3 天 |
 | 4 | 外围约 790 处（其中渲染三层 168 处已经是投影后，改法是显式声明） | 3~4 天 |

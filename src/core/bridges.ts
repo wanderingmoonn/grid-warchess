@@ -1,4 +1,5 @@
-import { boardIdOf, boardIds, boardOf, EARTH, hasBoard, idxOn, setBoardTile, tileOn, type BoardGrid } from './board.ts';
+import { boardIdOf, boardIds, boardOf, EARTH, hasBoard, idxOn, setBoardTile, type BoardGrid } from './board.ts';
+import { tileAtOn } from './query.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { neutralFacilities } from './city.ts';
 import { memoByState, memoTable } from './memo.ts';
@@ -41,7 +42,7 @@ export function layUnitBridge(s: GameState, unit: Unit): void {
   const def = s.unitTypes[unit.type];
   const id = boardIdOf(unit);
   if (!def?.bridges || unit.hp <= 0 || underConstruction(unit) || !hasBoard(s, id)) return;
-  const tile = tileOn(s, id, unit.x, unit.y);
+  const tile = tileAtOn(s, id, unit.x, unit.y);
   if (!tile || bridgeAt(tile) || !def.buildOn?.includes(tile.terrain)) return;
   setBoardTile(boardOf(s, id), idxOn(s, id, unit.x, unit.y), { ...tile, bridge: { source: 'unit', unitId: unit.id } });
 }
@@ -49,7 +50,7 @@ export function layUnitBridge(s: GameState, unit: Unit): void {
 export function removeUnitBridge(s: GameState, unit: Unit): void {
   const id = boardIdOf(unit);
   if (!hasBoard(s, id)) return;
-  const tile = tileOn(s, id, unit.x, unit.y);
+  const tile = tileAtOn(s, id, unit.x, unit.y);
   if (tile?.bridge?.source !== 'unit' || tile.bridge.unitId !== unit.id) return;
   const next = { ...tile };
   delete next.bridge;
@@ -65,7 +66,7 @@ export function settleCompletedBridges(s: GameState): Set<string> {
     if (!def?.bridges || unit.hp <= 0 || underConstruction(unit)) continue;
     const board = boardIdOf(unit);
     if (!hasBoard(s, board)) continue;
-    const tile = tileOn(s, board, unit.x, unit.y);
+    const tile = tileAtOn(s, board, unit.x, unit.y);
     if (!tile || !bridgeSupportedBy(tile, unit)) continue;
     const i = idxOn(s, board, unit.x, unit.y);
     const bridge: BuiltBridge = {
@@ -91,7 +92,7 @@ export function bridgeCombatTarget(s: GameState, attacker: Unit, action: CombatA
   if (action.type !== 'ATTACK' || action.x === undefined || action.y === undefined) return;
   const { x, y } = action;
   if (!hasBoard(s, boardIdOf(attacker))) return;
-  const bridge = bridgeAt(tileOn(s, boardIdOf(attacker), x, y));
+  const bridge = bridgeAt(tileAtOn(s, boardIdOf(attacker), x, y));
   if (bridge?.source !== 'built' || bridge.id !== action.targetId || !s.unitTypes[bridge.type]?.bridges) return;
   return { bridge, target: {
     type: bridge.type, owner: attacker.owner, x, y, board: attacker.board, id: bridge.id,

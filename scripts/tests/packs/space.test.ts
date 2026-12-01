@@ -21,7 +21,8 @@ import {
   threatTiles,
   visibleTilesOn,
 } from '../../../src/core/rules.ts';
-import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, idxOn, tileOn, EARTH } from '../../../src/core/board.ts';
+import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, idxOn, EARTH } from '../../../src/core/board.ts';
+import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
@@ -1955,8 +1956,8 @@ test('轨道炮舱：跨站盲打——空甲板被打穿，核心舱点不亮',
   });
   assert.ok(fire.ok, fire.ok ? '' : fire.reason);
   cur = fire.state;
-  assert.equal(tileOn(cur, foe.board, 0, 0)?.terrain, 'wreck', '空甲板被打穿成破损舱段');
-  assert.equal(tileOn(cur, foe.board, 0, 1)?.terrain, 'deck', '只打穿一格');
+  assert.equal(tileAtOn(cur, foe.board, 0, 0)?.terrain, 'wreck', '空甲板被打穿成破损舱段');
+  assert.equal(tileAtOn(cur, foe.board, 0, 1)?.terrain, 'deck', '只打穿一格');
 
   // 硬点核心舱：拦下来，理由要说清是核心舱
   const atCore = applyAction(cur, {
@@ -1988,7 +1989,7 @@ test('轨道炮舱：跨站盲打——空甲板被打穿，核心舱点不亮',
     targetY: 1,
   });
   assert.ok(third.ok, third.ok ? '' : third.reason);
-  assert.equal(tileOn(third.state, foe.board, 0, 1)?.terrain, 'wreck');
+  assert.equal(tileAtOn(third.state, foe.board, 0, 1)?.terrain, 'wreck');
 });
 
 test('轨道炮舱：打中有东西的格子＝打那个舱段（装甲替甲板挨打）', () => {
@@ -2028,7 +2029,7 @@ test('轨道炮舱：打中有东西的格子＝打那个舱段（装甲替甲�
     Math.max(0, CANNON_ATK - 2),
     '伤害 = 炮击值 − 站内实际护甲',
   );
-  assert.equal(tileOn(fire.state, foe.board, 0, 0)?.terrain, 'deck', '有舱段的格子不会被一起打穿');
+  assert.equal(tileAtOn(fire.state, foe.board, 0, 0)?.terrain, 'deck', '有舱段的格子不会被一起打穿');
 });
 
 test('敌方空间站：只看得到外壳与核心舱，看不出里面装了什么', () => {
