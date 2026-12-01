@@ -22,3 +22,7 @@
 `fatalBanner`（`976a0063:src/main.ts:11288`）显示“旧存档已另存一份”。运行时错误可以直接打开此提示，此时未经过写入备份的 `recoverFromBadSave`。
 
 已有备份时，点击“清空本机存档并重开”会删除所有以 `warchess:match` 开头的存储键。此范围包含备份 `warchess:match:v1.broken` 和当前浏览器里的联机草稿。
+
+## 阶段 2 · 联机房间内的文件拖放
+
+联机时拖入本地文件，`dragover` 和 `drop` 在 `preventDefault()` 前返回（`887523cf:src/main.ts:10441`、`887523cf:src/main.ts:10451`）。模拟事件确认游戏没有导入文件，两个事件的默认动作也都未被取消。浏览器可能打开该文件并离开对局页面，实际导航未验证。
