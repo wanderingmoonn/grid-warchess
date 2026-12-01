@@ -13,7 +13,7 @@
  * 用法：npm run probe:dark-turmoil
  */
 
-import { abilityApi, applyAction, isHiddenFrom, visionOf } from '../src/core/rules.ts';
+import { abilityApi, applyAction, isHiddenFrom, refreshMemory, visionOf } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { SKILL_AI_HINTS } from '../src/core/skill-hooks.ts';
 import type { SkillAiCtx } from '../src/core/skill-hooks.ts';
@@ -53,8 +53,7 @@ import {
   DARK_TURMOIL,
 } from '../src/core/dark-turmoil-packs.ts';
 import { LEVELS } from '../src/core/level.ts';
-import { playerView } from '../src/core/fog.ts';
-import type { GameState, PlayerId, Terrain, Unit } from '../src/core/types.ts';
+import type { GameState, PlayerId, Unit } from '../src/core/types.ts';
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -1273,47 +1272,88 @@ section('3.16 面板只印有变量的');
  */
 section('3.17 暗影抹掉记忆');
 {
-  /** 造一局：所有格都先写进记忆，再指定哪些格在暗影里 */
-  const withShadow = (exps: string[], shadowCells: number[]) => {
+  /*
+   * 【注意】抹记忆发生在 **`refreshMemory`（回合末）**，不是 `playerView`。
+   *
+   * 第一版写在 `playerView` 里（"暗影格别算进记忆"），有个致命的洞：
+   * **暗影一移开，那格又变回可见** —— 玩家立刻能反推出"刚才那里有诡异"。
+   * 现在改成回合末**主动删除**，删掉就是"从没探索过"，之后走正常开视野流程。
+   */
+  const CELL = 10 * 20 + 10; // (10,10)
+  const mk = (exps: string[]) => {
     const s = createMatch(
       { ...DEFAULT_CONFIG, size: 20, startEra: 6, aiAlly: false, aiOpponent: false, expansionIds: exps } as never,
       11,
     );
     s.fog = true;
+    /* 玩家站在 (10,5)，视野 6 —— 正好看得见 (10,10)，所以正常会记住它 */
     s.units = [
-      { id: 'a1', type: SHADE, owner: 'A', x: 5, y: 5, hp: 30, kills: 0, moved: false, acted: false } as Unit,
+      { id: 'a1', type: SHADE, owner: 'A', x: 10, y: 5, hp: 30, kills: 0, moved: false, acted: false, age: 2 } as Unit,
     ];
     s.current = 'A';
-    const tiles: Record<number, string> = {};
-    for (let i = 0; i < 400; i += 1) tiles[i] = 'plain';
-    (s.memory.A as { tiles?: Record<number, string> }).tiles = tiles;
-    s.overlays = { shadow: shadowCells };
     return s;
   };
+  const has = (s: GameState): boolean => CELL in (((s.memory.A as { tiles?: Record<number, unknown> }).tiles) ?? {});
   const BASE = ['dark-turmoil', 'cultivation', 'era-arms', 'naval', 'air'];
-  const SHADOW_CELL = 10 * 20 + 10; // (10,10)
-  const FREE_CELL = 9 * 20 + 10; // (9,10)，紧挨着但不在暗影里
+  const BOTH = [...BASE, 'blackout'];
 
-  const both = playerView(withShadow([...BASE, 'blackout'], [SHADOW_CELL]), 'A');
-  const bothMem = both.rememberedTiles as Map<number, Terrain>;
-  check('两个都开：暗影格没有记忆', !bothMem.has(SHADOW_CELL), '');
-  check('两个都开：紧邻的非暗影格记忆照常保留', bothMem.has(FREE_CELL), '');
+  /* 基准：没有暗影时，看得见就该记住 */
+  const base = mk(BOTH);
+  refreshMemory(base);
+  check('基准：看得见就记住', has(base), '');
+
+  /* 暗影盖住 → 记忆被抹掉 */
+  const hit = mk(BOTH);
+  refreshMemory(hit); // 先记住
+  hit.overlays = { shadow: [CELL] };
+  refreshMemory(hit);
+  check('暗影盖住 → 记忆被抹掉', !has(hit), '');
 
   /*
-   * 只开黑暗动乱、不开浓雾：`terrainHidden` 是 false，整段记忆逻辑不跑，
-   * 所以这里断的是"行为没变"——不做任何断言反而是最好的断言，
-   * 于是改成一个具体检查：记忆地图为空（和改动前一模一样）。
+   * 暗影移开、**人还站在旁边看着** → 该重新记住。
+   * 这是作者要的"走正常的开视野流程"，不是"永久封死"。
    */
-  const solo = playerView(withShadow(BASE, [SHADOW_CELL]), 'A');
-  check('只开黑暗动乱：terrainHidden 为 false', solo.terrainHidden === false, '');
-  check('只开黑暗动乱：记忆行为不变（读不到记忆）', (solo.rememberedTiles as Map<number, Terrain>).size === 0, '');
+  const back = mk(BOTH);
+  refreshMemory(back);
+  back.overlays = { shadow: [CELL] };
+  refreshMemory(back);
+  back.overlays = { shadow: [] };
+  refreshMemory(back);
+  check('暗影移开、人还在旁边 → 重新记住', has(back), '');
+
+  /*
+   * **修复的核心**：人走开之后再被暗影抹一次，然后暗影走了、人也没回去
+   * → 那格必须**一直黑**。
+   *
+   * 这就是原来那个洞：只做"暗影在时不写"的话，暗影一移开就会重新写进去，
+   * 玩家能直接反推出"刚才那里有诡异"。
+   */
+  const lost = mk(BOTH);
+  refreshMemory(lost);
+  /* 人走远（视野罩不到 (10,10)） */
+  lost.units[0] = { ...lost.units[0], x: 2, y: 2 } as Unit;
+  lost.overlays = { shadow: [CELL] };
+  refreshMemory(lost);
+  lost.overlays = { shadow: [] };
+  refreshMemory(lost);
+  check('人走开 + 被抹过 + 暗影走了 → 一直黑（不会凭空恢复）', !has(lost), '');
+
+  /*
+   * 只开黑暗动乱、不开浓雾：**根本不做地图记忆**（`terrainHidden` 是 false），
+   * 所以这里断言的是"没记忆可抹"，而不是"记住了"。
+   */
+  const solo = mk(BASE);
+  refreshMemory(solo);
+  solo.overlays = { shadow: [CELL] };
+  refreshMemory(solo);
+  check('只开黑暗动乱：根本不记地形（行为不变）', !has(solo), '');
 }
 
 /* ── 3.18 帝骸渡：锁浓雾 / 禁血战 / 开局点灯（2026-12-01）────────────
  *
  * 作者要的三件事：
  *   · 这一关**必须开浓雾蔽野**、**不许开血战**；
- *   · 前 5 回合点亮各自那半张图当发展窗口；
+ *   · 前 5 回合点亮河左岸（发展窗口）；
  *   · 灯灭时打一句"黑暗正在笼罩"。
  *
  * 这组断言钉的是"配好了没有"，不是"渲染出来什么样"——
@@ -1334,11 +1374,17 @@ section('3.18 帝骸渡的扩展与开局点灯');
     zone: { x0: number; y0: number; x1: number; y1: number };
     turns?: number;
   }>;
-  check('first-light 点了两片区域', reveals.length === 2, `实际 ${reveals.length}`);
+  check('first-light 点了一片区域', reveals.length === 1, `实际 ${reveals.length}`);
+  /*
+   * 亮的是**河左边**：x 0~28（河在 29~44），全高 0~63。
+   *
+   * 之前按"上下各一半"写，两片加起来正好是整张图 —— 等于开局没雾，
+   * 作者 2026-12-01 指出要改成只亮左岸。
+   */
   check(
-    '两片各覆盖 64×32（正好半张图）',
-    reveals.every((r) => r.zone.x1 - r.zone.x0 === 63 && r.zone.y1 - r.zone.y0 === 31),
-    reveals.map((r) => `${r.zone.y0}~${r.zone.y1}`).join(' / '),
+    '亮的是河左岸 x 0~28、全高',
+    reveals.every((r) => r.zone.x0 === 0 && r.zone.x1 === 28 && r.zone.y0 === 0 && r.zone.y1 === 63),
+    reveals.map((r) => `x${r.zone.x0}~${r.zone.x1} y${r.zone.y0}~${r.zone.y1}`).join(' / '),
   );
   /*
    * 15 = 三家 × 5 回合。写 10 会在第 11 次行动就熄灯（实测只亮了不到 4 回合），

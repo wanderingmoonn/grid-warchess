@@ -8529,6 +8529,25 @@ export function unitInSightOf(s: GameState, p: PlayerId, u: Unit): boolean {
  * 必须每次状态迁移后都跑一次，否则幽灵位置会停在上上个回合。
  * 这段逻辑放在规则内核里而不是 UI 里，就是为了让它不可被忘记。
  */
+/**
+ * 「黑暗动乱 × 浓雾蔽野」要抹掉记忆的格（2026-12-01）。
+ *
+ * 两个扩展没同时开 → 返回 `null`（连一次数组分配都不做）。
+ * 同时开 → 返回当前暗影覆盖的地球格号。
+ *
+ * 为什么单独抽一个函数：`refreshMemory` 里有四处要问这件事，
+ * 而且这个判断以后可能还要加条件（比如"只有仙境以上才抹"），
+ * 散在四处迟早改漏一处。
+ */
+function shadowErasureCells(s: GameState): ReadonlySet<number> | null {
+  const ids = s.config.expansionIds ?? [];
+  if (!hidesTerrainInFog(ids)) return null;
+  if (!ids.includes('dark-turmoil')) return null;
+  const cells = s.overlays?.shadow;
+  if (!cells || cells.length === 0) return null;
+  return new Set(cells);
+}
+
 export function refreshMemory(s: GameState): void {
   if (!s.fog) return;
 
@@ -8613,9 +8632,33 @@ export function refreshMemory(s: GameState): void {
         const tile = board.tiles[i];
         if (tile) store[i] = tile.terrain;
       }
+      /*
+       * ── 黑暗动乱 × 浓雾蔽野：暗影把记忆抹掉（2026-12-01，作者纠正）──
+       *
+       * 语义是**"这格变回从没探索过"**，不是"这一帧不给看"。
+       *
+       * ── 为什么必须在这里删，而不是"暗影在时不写"──────────────
+       *
+       * 第一版只做了"暗影格别写进记忆"。那有个致命的洞：
+       * **暗影移开之后**，那格就重新被正常写进记忆 —— 于是玩家看到
+       * "刚才黑的那片现在又能看了"，直接反推出"那里刚才有诡异"。
+       * 这比不做还糟：等于给玩家一个免费的怪物位置提示。
+       *
+       * 现在改成**主动删**：每回合末把暗影覆盖的格从记忆里抹掉。
+       * 它立刻退回"未探索"，下次玩家自己走过去，走正常的开视野流程
+       * 就能重新记住——直到暗影再来一次。
+       *
+       * 删完再 `store` 里那份也要同步（下面 `mem.tiles` 是从 `store` 拷过去的）。
+       */
+      if (id === EARTH) {
+        const shadow = shadowErasureCells(s);
+        if (shadow) {
+          for (const i of shadow) delete store[i];
+        }
+      }
       if (id === EARTH) {
         mem.tiles ??= {};
-        for (const [key, terrain] of Object.entries(store)) mem.tiles[Number(key)] = terrain;
+        mem.tiles = {...store};
       }
     }
 
