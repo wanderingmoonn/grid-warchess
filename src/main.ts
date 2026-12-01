@@ -27,7 +27,7 @@ import {
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
 import { CITY, CONFIG, ORDER_IDLE, ORDER_UPGRADE } from './core/config.ts';
-import { goalText, levelById, validateLevel } from './core/level.ts';
+import { levelById, validateLevel } from './core/level.ts';
 import { loadUserLevels } from './core/userLevels.ts';
 import {
   canRestart,
@@ -178,6 +178,7 @@ import {
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { bindChatComposer } from './ui/chat-input.ts';
 import { battleStatusShell, detailCardHtml, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
+import { levelGoalLine } from './ui/level-goal-line.ts';
 import type { PanelInput, PanelReport } from './ui/panel.ts';
 import { buildMatchReport, reportFileName, reportJson, reportSignature } from './core/report.ts';
 import type { LoggedAction, MatchReport } from './core/report.ts';
@@ -1289,26 +1290,6 @@ function me(s = state): PlayerId {
   const humans = seatsOf(s).filter((p) => !isAiSide(s, p));
   if (humans.length === 1) return humans[0]!;
   return s.current;
-}
-
-/**
- * 顶栏那一行"这一局的目标"。
- *
- * 普通对局没有关卡，返回空串，顶栏那一块就不占位。
- * 守到第 N 次行动的那一条会带上"还剩几次"——那是玩家真正想知道的东西，
- * 光写"守住 20 次行动"他得自己数，而顶栏的回合数是**行动序号**，本来就不好数。
- */
-function levelGoalLine(s: GameState): string {
-  const goals = s.config.level?.goals;
-  if (!goals || goals.length === 0) return '';
-  const parts = goals.map((g) => {
-    if (g.kind === 'survive') {
-      const left = Math.max(0, g.untilTurn - s.turn + 1);
-      return `守住 ${g.untilTurn} 次行动（还剩 ${left}）`;
-    }
-    return goalText(g);
-  });
-  return `目标：${parts.join(' · ')}`;
 }
 
 /**
