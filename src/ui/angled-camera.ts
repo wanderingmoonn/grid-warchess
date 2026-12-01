@@ -102,6 +102,15 @@ export function computePerspectiveMetrics(cols: number, rows: number, cam: Angle
   };
 }
 
+/** 棋盘中央一格投影到画布上的横向宽度。 */
+export function angledCenterCellWidth(metrics: PerspectiveMetrics): number {
+  const { cx, cy, cosY, sinY, sinP, cosP, focal } = metrics;
+  const projectX = (x: number, y: number) => projectRaw(x, y, 0, cx, cy, cosY, sinY, sinP, cosP, focal)[0];
+  const corners = [projectX(cx - 0.5, cy - 0.5), projectX(cx + 0.5, cy - 0.5),
+    projectX(cx - 0.5, cy + 0.5), projectX(cx + 0.5, cy + 0.5)];
+  return Math.max(...corners) - Math.min(...corners);
+}
+
 export const DEFAULT_ANGLED_CAMERA: Readonly<AngledCamera> = {
   yaw: Math.PI / 4,
   tilt: DEFAULT_TILT,

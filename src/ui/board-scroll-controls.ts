@@ -25,14 +25,13 @@ interface BoardScrollDeps {
   boardEl: HTMLElement;
   boardScrollEl: HTMLElement;
   getBoardZoom: () => number;
-  zoomIndex: () => number;
-  zoomSteps: readonly number[];
+  nextZoom: (dir: 1 | -1) => number;
   setZoom: (zoom: number) => void;
 }
 
 /** main.ts 在棋盘 DOM 创建后调用一次。 */
 export function bindBoardScrollControls(deps: BoardScrollDeps, signal?: AbortSignal): void {
-  const { boardEl, boardScrollEl, getBoardZoom, zoomIndex, zoomSteps: ZOOM_STEPS, setZoom } = deps;
+  const { boardEl, boardScrollEl, getBoardZoom, nextZoom, setZoom } = deps;
 
   /*
    * 滚轮缩放（2026-11-30）。
@@ -40,7 +39,7 @@ export function bindBoardScrollControls(deps: BoardScrollDeps, signal?: AbortSig
    * 只绑在 `#board-scroll` 上。右侧卡片有独立的滚动区，事件根本不会冒到这里——
    * 这就是"滚轮在卡片上翻卡片、在棋盘上缩放"的边界，不需要额外判断位置。
    *
-   * 复用按钮那套 1× → 1.5× → 2× → 3× 档位，并以**指针所指的位置**为缩放中心：
+   * 复用按钮上随棋盘调整的缩放档位，并以**指针所指的位置**为缩放中心：
    * 放大的应该是正在看的那一格，而不是把视口从地图中心推开。
    */
   const WHEEL_STEP_PX = 50;     // 一格鼠标滚轮约 100~120；触控板要累积到这么多
@@ -65,8 +64,7 @@ export function bindBoardScrollControls(deps: BoardScrollDeps, signal?: AbortSig
     const dir = wheelAccum < 0 ? 1 : -1; // 向上滚 = 放大
     wheelAccum = 0;
 
-    const at = zoomIndex() + dir;
-    const target = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at))]!;
+    const target = nextZoom(dir);
     if (target === boardZoom) return;
 
     // 先记下"指针下面那一格"在内容里的比例位置，缩完再把它挪回指针下。

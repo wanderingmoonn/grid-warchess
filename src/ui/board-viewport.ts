@@ -1,8 +1,18 @@
 import { boardIdOf, boardOf, EARTH, hasBoard } from '../core/board.ts';
 import type { BoardId, GameState, PlayerId, Unit } from '../core/types.ts';
 import type { MatchCamera } from '../storage/save.ts';
-import { angledBoardSize, type AngledCamera } from './angled-camera.ts';
+import { angledCenterCellWidth, computePerspectiveMetrics, type AngledCamera } from './angled-camera.ts';
 import { angledBoardMarker, BOARD_PAD, fitBoardBox, refreshCellVar } from './board.ts';
+
+const MAX_CELL_WIDTH = 112;
+const STANDARD_ZOOM_STEPS = [1, 1.5, 2, 3, 4, 5];
+
+function zoomStepsFor(limit: number): number[] {
+  const steps = STANDARD_ZOOM_STEPS.filter((step) => step < limit);
+  for (let step = 7.5; step < limit; step *= 1.5) steps.push(step);
+  steps.push(limit);
+  return steps;
+}
 
 /** 页面启动时仅调用一次返回的 watchBoardResize。 */
 export function createBoardViewport(deps: {
@@ -29,15 +39,9 @@ export function createBoardViewport(deps: {
     syncTopbarScroll, spectating, me, render,
   } = deps;
 
-  /**
-   * 缩放档位。
-   *
-   * 32×32 的图上"适应屏幕"意味着每格只剩二十来像素，棋子上的字认得出、位置看不清。
-   * 放大不是把画布拉伸（那样只是糊），而是**把棋盘元素本身变宽**：
-   * 格子和棋子全是百分比定位，宽度一变，格子就真的变大了；
-   * 多出来的部分由外层的滚动容器吃掉。
-   */
-  const ZOOM_STEPS = [1, 1.5, 2, 3];
+  // 视口完成布局后，按当前格宽确定最大档位。
+  let maxZoom = 1;
+  let zoomSteps = zoomStepsFor(maxZoom);
   let boardZoom = 1;
 
   /**
@@ -57,7 +61,7 @@ export function createBoardViewport(deps: {
    */
   let lastFitZoom = 0;
   /**
-   * 1× 时棋盘外框该是多大（像素）。放大只是在这两个数上乘，不改它们。
+   * 1× 时棋盘外框的尺寸（CSS 像素），包含固定边距。
    *
    * 是**两个**数而不是一个边长：地图允许长宽不等（12×10 / 8×40），
    * 写成一个边长就等于宣布"棋盘必须是正方形"，那会把格子压成长方形。
@@ -99,8 +103,8 @@ export function createBoardViewport(deps: {
    * 每帧都在抖。offsetWidth 含滚动条，数字是稳的。
    */
   function fitBoard(): void {
-    const zoomed = boardZoom > 1;
-    boardLayoutEl.classList.toggle('board-zoomed', zoomed);
+    const zoomedLayout = boardZoom > 1;
+    boardLayoutEl.classList.toggle('board-zoomed', zoomedLayout);
     const width = boardWrapEl.offsetWidth;
     if (width <= 0) return;
 
@@ -125,23 +129,47 @@ export function createBoardViewport(deps: {
       ? Math.min(maxHeight, boardWrapEl.clientHeight)
       : maxHeight;
     // 桌面放大时侧栏有独立列，缩放倍数仍以完整区域的适应尺寸为基准。
-    const fitWidth = zoomed && window.innerWidth > 920 ? Math.max(width, boardLayoutEl.clientWidth) : width;
+    const fitWidth = zoomedLayout && window.innerWidth > 920 ? Math.max(width, boardLayoutEl.clientWidth) : width;
     /*
      * 先算一格多大，再反推外框——不能直接把 `min(宽, 可用高)` 当边长。
      * 那个写法只在正方形地图上成立；12×10 的图会被拉成长方格（玩家实机发现过）。
      */
     const board = boardOf(getState(), getActiveBoardId());
-    let fit = fitBoardBox(board.w, board.h, fitWidth, availH);
-    if (boardEl.classList.contains('has-angled-view')) {
-      const scene = angledBoardSize(board.w, board.h, getAngledCamera());
+    const angled = boardEl.classList.contains('has-angled-view');
+    const pad = angled ? 0 : BOARD_PAD;
+    let contentW: number;
+    let contentH: number;
+    let cellWidth: number;
+    if (angled) {
+      const scene = computePerspectiveMetrics(board.w, board.h, getAngledCamera());
       const scale = Math.min(fitWidth / scene.w, Math.max(1, availH) / scene.h);
-      fit = { w: Math.round(scene.w * scale), h: Math.round(scene.h * scale), cell: scale };
+      contentW = scene.w * scale;
+      contentH = scene.h * scale;
+      cellWidth = angledCenterCellWidth(scene) * scale;
+    } else {
+      cellWidth = fitBoardBox(board.w, board.h, fitWidth, availH).cell;
+      contentW = cellWidth * board.w;
+      contentH = cellWidth * board.h;
     }
-    baseBoardW = fit.w;
-    baseBoardH = fit.h;
+    const cap = Math.max(1, Math.floor((MAX_CELL_WIDTH / cellWidth) * 100) / 100);
+    if (cap !== maxZoom) {
+      maxZoom = cap;
+      zoomSteps = zoomStepsFor(maxZoom);
+    }
+    const previousCenter = boardZoom > maxZoom ? boardCamera() : null;
+    boardZoom = Math.min(boardZoom, maxZoom);
+    const zoomed = boardZoom > 1;
+    // 上限回到 1× 时用整宽布局重新量一次。
+    if (zoomedLayout && !zoomed) {
+      fitBoard();
+      return;
+    }
+    baseBoardW = Math.max(1, Math.round(contentW + pad));
+    baseBoardH = Math.max(1, Math.round(contentH + pad));
 
-    const pxW = Math.round(baseBoardW * boardZoom);
-    const pxH = Math.round(baseBoardH * boardZoom);
+    // 固定边距不参与缩放，让长方形地图上的格子也保持正方。
+    const pxW = Math.max(1, Math.round(contentW * boardZoom + pad));
+    const pxH = Math.max(1, Math.round(contentH * boardZoom + pad));
     boardEl.style.width = `${pxW}px`;
     boardEl.style.height = `${pxH}px`;
     boardEl.classList.toggle('zoomed', zoomed);
@@ -168,7 +196,8 @@ export function createBoardViewport(deps: {
 
     const fitBtn = boardWrapEl.querySelector<HTMLElement>('[data-ref="zoom-fit"]');
     const label = fitBtn?.querySelector<HTMLElement>('[data-label]') ?? fitBtn;
-    if (label) label.textContent = boardZoom > 1 ? `${boardZoom}×` : '适应';
+    if (label) label.textContent = boardZoom > 1 ? Number(boardZoom.toFixed(2)) + '×' : '适应';
+    if (previousCenter) centerBoardCamera(previousCenter);
 
     // 这一量是有效的，下一帧不必再来一遍（除非谁把 boardDirty 重新打上）
     boardDirty = false;
@@ -229,8 +258,7 @@ export function createBoardViewport(deps: {
    * 重绘一次、重新量一次，让 DOM 跟着这个数字走。
    */
   function setZoom(next: number): void {
-    const steps = ZOOM_STEPS;
-    const clamped = Math.min(steps[steps.length - 1]!, Math.max(1, next));
+    const clamped = Math.min(maxZoom, Math.max(1, next));
     const same = clamped === boardZoom;
     const camera = boardCamera();
     boardZoom = clamped;
@@ -247,28 +275,16 @@ export function createBoardViewport(deps: {
     }
   }
 
-  /**
-   * 当前档位在第几档。
-   *
-   * 用"最近的一档"而不是 `indexOf`：`indexOf` 找不到会给 -1，
-   * 再拿 -1 去 `+dir`，一次点击就变成"原地不动"，看起来就是按键失灵。
-   */
-  function zoomIndex(): number {
-    let best = 0;
-    let bestGap = Infinity;
-    for (let i = 0; i < ZOOM_STEPS.length; i++) {
-      const gap = Math.abs(ZOOM_STEPS[i]! - boardZoom);
-      if (gap < bestGap) {
-        bestGap = gap;
-        best = i;
-      }
+  function nextZoom(dir: 1 | -1): number {
+    if (dir === 1) return zoomSteps.find((step) => step > boardZoom) ?? boardZoom;
+    for (let i = zoomSteps.length - 1; i >= 0; i--) {
+      if (zoomSteps[i]! < boardZoom) return zoomSteps[i]!;
     }
-    return best;
+    return boardZoom;
   }
 
   function zoomStep(dir: 1 | -1): void {
-    const at = zoomIndex() + dir;
-    setZoom(ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at))]!);
+    setZoom(nextZoom(dir));
   }
 
   /**
@@ -313,7 +329,7 @@ export function createBoardViewport(deps: {
   }
 
   function renderWithCamera(camera: MatchCamera | null): void {
-    if (camera && (!hasBoard(getState(), camera.board) || !ZOOM_STEPS.includes(camera.zoom))) camera = null;
+    if (camera && (!hasBoard(getState(), camera.board) || !Number.isFinite(camera.zoom) || camera.zoom < 1)) camera = null;
     if (camera) {
       setActiveBoardId(camera.board);
       boardZoom = camera.zoom;
@@ -331,7 +347,8 @@ export function createBoardViewport(deps: {
     const fitCell = boardEl.classList.contains('has-angled-view')
       ? 2 * baseBoardH / (w + h)
       : Math.min((baseBoardW - BOARD_PAD) / w, (baseBoardH - BOARD_PAD) / h);
-    const zoom = ZOOM_STEPS.find((step) => step * fitCell >= 26) ?? ZOOM_STEPS.at(-1)!;
+    // 开局仍最多自动放大到 3×，更高档由玩家手动选择。
+    const zoom = Math.min(3, zoomSteps.find((step) => step * fitCell >= 26) ?? maxZoom);
     if (zoom === 1) return;
 
     const viewer = me();
@@ -374,7 +391,6 @@ export function createBoardViewport(deps: {
   return {
     get zoom() { return boardZoom; },
     get needsFit() { return boardDirty || lastFitZoom !== boardZoom || !canWatchResize; },
-    zoomSteps: ZOOM_STEPS,
     boardCamera,
     centerBoardCamera,
     fitBoard,
@@ -386,7 +402,7 @@ export function createBoardViewport(deps: {
     restoreBoardCamera,
     setZoom,
     watchBoardResize,
-    zoomIndex,
+    nextZoom,
     zoomStep,
   };
 }

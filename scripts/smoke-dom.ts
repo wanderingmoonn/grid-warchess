@@ -68,6 +68,8 @@ import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
 import { BOARD_PAD, coordsFromEvent, fitBoardBox, renderBoard } from '../src/ui/board.ts';
+import { createBoardViewport } from '../src/ui/board-viewport.ts';
+import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA } from '../src/ui/angled-camera.ts';
 import { __setArtIndexForTest, setUiArt, uiArtOn } from '../src/ui/unit-art.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
 import { hasStarRows, starRows } from '../src/ui/star-panel.ts';
@@ -4899,7 +4901,7 @@ check('放大只撑大棋盘元素，不改基准尺寸；「适应」能回到 
   click('[data-act="zoom-in"]');
   const zoomed = Number.parseFloat(board.style.width);
   // 646 是上面那一步算出来的基准，1.5× 一档
-  assert.equal(zoomed, 969, `放大一档应该是 646 × 1.5，实际 ${zoomed}`);
+  assert.equal(zoomed, 963, `放大一档应该是 (646 − 12) × 1.5 + 12，实际 ${zoomed}`);
   assert.ok(board.classList.contains('zoomed'), '棋盘要挂上 zoomed，才会取消 max-width');
   assert.ok(scroll.classList.contains('zoomed'), '滚动要挂在内层 board-scroll 上');
   assert.ok(wrap.parentElement?.classList.contains('board-zoomed'), '放大时桌面布局为详情栏留出独立列');
@@ -4907,7 +4909,7 @@ check('放大只撑大棋盘元素，不改基准尺寸；「适应」能回到 
   assert.ok(!wrap.classList.contains('zoomed'), 'board-wrap 不该承担滚动');
 
   click('[data-act="zoom-in"]');
-  assert.equal(Number.parseFloat(board.style.width), 1292, '第二档 2×');
+  assert.equal(Number.parseFloat(board.style.width), 1280, '第二档 2×');
 
   click('[data-act="zoom-fit"]');
   assert.equal(Number.parseFloat(board.style.width), 646, '「适应」应该回到基准尺寸');
@@ -4933,11 +4935,11 @@ check('滚轮在棋盘上缩放：向上放大、向下缩小，一档一档走'
   };
 
   assert.equal(wheel(-100), true, '棋盘上的滚轮要拦下来做缩放');
-  assert.equal(Number.parseFloat(board.style.width), 969, '向上滚 → 1.5×');
+  assert.equal(Number.parseFloat(board.style.width), 963, '向上滚 → 1.5×');
   wheel(-100);
-  assert.equal(Number.parseFloat(board.style.width), 1292, '再向上 → 2×');
+  assert.equal(Number.parseFloat(board.style.width), 1280, '再向上 → 2×');
   wheel(100);
-  assert.equal(Number.parseFloat(board.style.width), 969, '向下滚 → 退回 1.5×');
+  assert.equal(Number.parseFloat(board.style.width), 963, '向下滚 → 退回 1.5×');
   wheel(100);
   assert.equal(Number.parseFloat(board.style.width), 646, '再向下 → 1×');
   wheel(100);
@@ -4965,7 +4967,7 @@ check('触控板的小幅滚动要累积，不能滑一下就跳到最大档', (
   for (let i = 0; i < 6; i++) wheel(-8);
   assert.equal(Number.parseFloat(board.style.width), 646, '48px 还不够一档');
   wheel(-8);
-  assert.equal(Number.parseFloat(board.style.width), 969, '累积过 50 才走一档');
+  assert.equal(Number.parseFloat(board.style.width), 963, '累积过 50 才走一档');
   click('[data-act="zoom-fit"]');
 });
 
@@ -5120,7 +5122,7 @@ await checkAsync('换一局之后缩放必须回到「适应」，而且还能�
   click('[data-act="zoom-fit"]');
   click('[data-act="zoom-in"]');
   click('[data-act="zoom-in"]');
-  assert.equal(Number.parseFloat(board.style.width), 1292, '先放到 2×');
+  assert.equal(Number.parseFloat(board.style.width), 1280, '先放到 2×');
   assert.ok(board.classList.contains('zoomed'), '2× 时棋盘该带着 zoomed');
 
   // 开一局新的（面板里什么都不改，直接开始）
@@ -5136,7 +5138,7 @@ await checkAsync('换一局之后缩放必须回到「适应」，而且还能�
 
   // 而且档位还得能正常往回走
   click('[data-act="zoom-in"]');
-  assert.equal(Number.parseFloat(board.style.width), 969, '换局之后放大一档照样是 1.5×');
+  assert.equal(Number.parseFloat(board.style.width), 963, '换局之后放大一档照样是 1.5×');
   click('[data-act="zoom-out"]');
   assert.equal(Number.parseFloat(board.style.width), 646, '再缩回去');
 });
@@ -10944,6 +10946,69 @@ check('40×40 与 8×40 这类极端长宽也不变形', () => {
   const ch = (tall.h - BOARD_PAD) / 40;
   assert.ok(Math.abs(cw - ch) <= 1, `8×40 的格宽 ${cw.toFixed(1)} vs ${ch.toFixed(1)}`);
   assert.ok(tall.h <= 700, `不能超高，实际 ${tall.h}`);
+});
+
+check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重新夹住旧档位', () => {
+  const host = doc.createElement('div');
+  const node = () => host.appendChild(doc.createElement('div'));
+  const layout = node();
+  const boardWrap = node();
+  const board = node();
+  const scroll = node();
+  let width = 900;
+  let height = 650;
+  let state = { w: 12, h: 12 } as GameState;
+  const rootStyle = doc.documentElement.style;
+  const chrome = rootStyle.getPropertyValue('--chrome');
+  Object.defineProperty(host, 'clientHeight', { get: () => height });
+  Object.defineProperty(boardWrap, 'offsetWidth', { get: () => width });
+  const viewport = createBoardViewport({
+    appEl: host, boardEl: board, boardLayoutEl: layout, boardWrapEl: boardWrap, boardScrollEl: scroll,
+    topbarEl: node(), commanderEl: node(), getState: () => state, getActiveBoardId: () => EARTH,
+    getAngledCamera: () => DEFAULT_ANGLED_CAMERA, setActiveBoardId: () => {},
+    resetBoardView: () => {}, syncTopbarScroll: () => {}, spectating: () => false, me: () => 'A',
+    render: () => viewport.fitBoard(),
+  });
+  Object.assign(globalThis, { document: doc, window });
+  try {
+    for (const angled of [false, true]) {
+      board.classList.toggle('has-angled-view', angled);
+      for (const [w, h, screenWidth, screenHeight] of [[12, 12, 900, 650], [20, 20, 900, 650],
+        [32, 32, 900, 650], [64, 64, 390, 650], [8, 40, 900, 650]]) {
+        state = { ...state, w, h };
+        width = screenWidth;
+        height = screenHeight;
+        viewport.resetZoom();
+        viewport.fitBoard();
+        for (let i = 0; i < 20 && viewport.nextZoom(1) > viewport.zoom; i++) viewport.zoomStep(1);
+        assert.equal(viewport.nextZoom(1), viewport.zoom);
+        assert.ok(viewport.nextZoom(-1) < viewport.zoom);
+        const pixels = parseFloat(board.style.width);
+        const scene = angled ? computePerspectiveMetrics(w, h, DEFAULT_ANGLED_CAMERA) : null;
+        const cellWidth = scene ? angledCenterCellWidth(scene) * pixels / scene.w : (pixels - BOARD_PAD) / w;
+        assert.ok(Math.abs(cellWidth - 112) < 1, '实际格宽为 ' + cellWidth);
+        if (!angled) assert.ok(Math.abs(cellWidth - (parseFloat(board.style.height) - BOARD_PAD) / h) < 1);
+      }
+    }
+    board.classList.remove('has-angled-view');
+    state = { ...state, w: 32, h: 32 };
+    width = 390;
+    viewport.renderWithCamera({ board: EARTH, zoom: 100, x: 0.6, y: 0.6 });
+    const narrowZoom = viewport.zoom;
+    width = 900;
+    viewport.fitBoard();
+    assert.ok(viewport.zoom < narrowZoom, '视口变宽后应按格宽降低缩放倍数');
+    assert.ok(Math.abs((parseFloat(board.style.width) - BOARD_PAD) / state.w - 112) < 1);
+
+    state = { ...state, w: 4, h: 4 };
+    viewport.renderWithCamera({ board: EARTH, zoom: 3, x: 0.6, y: 0.6 });
+    assert.equal(viewport.zoom, 1);
+    assert.ok(!board.classList.contains('zoomed'));
+  } finally {
+    rootStyle.setProperty('--chrome', chrome);
+    Reflect.deleteProperty(globalThis, 'document');
+    Reflect.deleteProperty(globalThis, 'window');
+  }
 });
 
 /* ------------------------------------------------------------------ */

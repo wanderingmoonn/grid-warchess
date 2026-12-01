@@ -1813,7 +1813,7 @@ const boardViewport = createBoardViewport({
 });
 const {
   boardCamera, centerBoardCamera, fitBoard, focusOpeningCamera, renderWithCamera,
-  resetZoom, setZoom, watchBoardResize, zoomIndex, zoomStep, zoomSteps: ZOOM_STEPS,
+  resetZoom, setZoom, watchBoardResize, nextZoom, zoomStep,
 } = boardViewport;
 
 function rememberMatchCamera(): void {
@@ -8583,8 +8583,7 @@ bindBoardScrollControls({
   boardEl,
   boardScrollEl,
   getBoardZoom: () => boardViewport.zoom,
-  zoomIndex,
-  zoomSteps: ZOOM_STEPS,
+  nextZoom,
   setZoom,
 }, pageSignal);
 
