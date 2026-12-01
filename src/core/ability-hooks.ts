@@ -23,7 +23,7 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
 
 /** 四邻方向。规则层到处都要用，放这里省得扩展自己再抄一份 */
@@ -33,9 +33,6 @@ export const DIRS: ReadonlyArray<readonly [number, number]> = [
   [0, 1],
   [0, -1],
 ];
-
-/** 燃烧最多叠几层。命中类能力与回合结算共用同一个上限 */
-export const BURN_MAX_LAYERS = 3;
 
 /** 面板上一条算式："指挥光环 +2" */
 export interface StatItem {
@@ -90,6 +87,22 @@ export interface AbilityApi {
    * 没有空地就返回 null（不生成）。
    */
   spawnNear(s: GameState, owner: PlayerId, type: string, near: Unit): Unit | null;
+  /**
+   * 把一个单位淹死（浅水那一档，会走 hurtUnit，所以有战报、能被装甲吸掉）。
+   *
+   * 海妖把人拖进水里要用它——"拖进水域直接秒杀"如果写成 `hp = 0`，
+   * 就绕过了死亡钩子（自爆、亡语、战报全不触发），看着像"人凭空消失"。
+   */
+  drown(s: GameState, u: Unit): boolean;
+  /**
+   * 给单位一组限时能力（到期由引擎统一收回）。
+   *
+   * 精灵女王的「林海」用它给友军 5 回合的穿林 + 林地之主。
+   * **扩展不该自己往 `extraAbilities` 里塞**：那个字段是永久的，塞进去就再也拿不出来了。
+   */
+  grantTempAbility(s: GameState, u: Unit, ids: string[], turns: number): void;
+  /** 把一片格子临时改成某种地形，`turns` 回合后自动还原；返回实际改了几格 */
+  patchTerrain(s: GameState, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number): number;
   /** 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球 */
   spawn(
     s: GameState,
@@ -135,12 +148,56 @@ export interface AbilityApi {
     s: GameState,
     target: Unit,
     amount: number,
-    opts?: { source?: Unit; logText?: string },
+    opts?: {
+      source?: Unit;
+      logText?: string | ((dealt: number) => string);
+      /**
+       * **内生损耗**：自己伤自己（施法代价、反噬）。
+       *
+       * 只跳过两件事：伤害转移、受伤钩子。护甲照旧不吃——这是"该掉多少血"
+       * 的语义（见文件顶部 hurt / hurtPhysical 的分工）。
+       * 状态结算那边早就在用同一条语义（`StatusTickCtx.hurt`），这里只是把
+       * 同一个口子开给技能，免得它们各自 `hp -=` 绕开统一出口。
+       */
+      attrition?: boolean;
+    },
   ): void;
+  /**
+   * **物理直伤**：先减护甲，再把剩下的扣掉。
+   *
+   * 什么时候用它，什么时候用 `hurt`：
+   *   · 数值是"攻击力"（地雷、陷阱、自爆冲击波、落石）→ **hurtPhysical**。
+   *     这类伤害从来没有"穿甲"的理由，无视护甲会让"重甲"这个属性白买。
+   *   · 数值是"已经算好的伤害"（普攻/溅射/反击走 `computeDamage` 之后）→ **hurt**。
+   *     再减一次甲就是扣两遍。
+   *   · 法术与真元（明示"无视护甲"是卖点）→ **hurt**，并在调用处写清这是故意的。
+   *
+   * 护甲取 `ownArmorOf`：**自己身上的甲**（兵种基础 + 圣剑/石化），
+   * 不含地形掩护、也不含临时护甲（圣旗/护体丹）——地雷埋在脚下，
+   * 不给你摆阵和吃药的时间。
+   *
+   * `pierce: true` 是"破甲"（甲减半），给反装甲雷那种"名字就写着反装甲"的东西用。
+   * 别用它来表达"我想让这一下更强"——那应该调 `amount`。
+   *
+   * 返回实际扣掉的血（可能被护甲减到 0）。
+   */
+  hurtPhysical(
+    s: GameState,
+    target: Unit,
+    amount: number,
+    opts?: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean },
+  ): number;
   /** 这个单位现在的生命上限（已含境界加成、衰老等修正） */
   maxHpOf(s: GameState, u: Unit): number;
+  /**
+   * 换主（策反、侵蚀、鬼蜮）。
+   *
+   * 别直接改 `unit.owner`：那样会漏掉"本回合不能再动""击杀额度清零""双方战报"，
+   * 而且漏了也不报错。理由见 rules 里 `convertUnit` 的注释。
+   */
+  convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string): void;
   /** 算一下这个单位打那个单位能造成多少伤害 */
-  computeDamage(s: GameState, attacker: Unit, defender: any, isCounter?: boolean): number;
+  computeDamage(s: GameState, attacker: Unit, defender: BoardUnit, isCounter?: boolean): number;
   /** 算一下这个单位现在的溅射半径 */
   splashRadiusOf(s: GameState, u: Unit): number;
   attacksPerTurn(s: GameState, u: Unit): number;
@@ -156,6 +213,9 @@ export interface AbilityApi {
   killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?: string): void;
   /** 摧毁一座城市：变废墟、挤出守军、写战报。幂等（已废墟的再打不生效）。 */
   destroyCity(s: GameState, city: City, attackerOwner: PlayerId): void;
+  sameTeam(s: GameState, a: PlayerId, b: PlayerId): boolean;
+  /** 对城墙造成直伤并在耐久耗尽时结算破城。 */
+  hurtCity(s: GameState, city: City, amount: number, source: Unit, kind?: string): number;
   /** 把这一格记进战斗烈度（供被攻击方下回合闪红） */
   /**
    * 给"战况烈度"记一格。
@@ -247,6 +307,8 @@ export interface HookCtx {
  * 这一条让面板预览和 AI 试算可以随便调用它们。
  */
 export interface Staged<C> {
+  /** 攻击方钩子可以作用于固定城墙。 */
+  againstCity?: boolean;
   stage: number;
   apply: (c: C) => void;
 }
@@ -367,32 +429,16 @@ export const TURN_START = {
 } as const;
 
 /**
- * 持续状态的定义。
- * 扩展可以通过注册表注册自己的状态，从而影响单位。
+ * 持续状态的定义与结算上下文，**已经搬到 `statuses.ts`**（2026-11-13）。
+ *
+ * 搬家的原因很实在：注册表原先长在 `rules.ts` 里，而扩展包不能 import rules
+ * （运行时环），于是"扩展可以注册状态"这句话只能停在注释上——
+ * 中毒、灼烧这些奇想包的内容因此被迫写死在核心。
+ *
+ * 这里保留 re-export，只是为了不打断既有的 `import type { StatusDef }
+ * from './ability-hooks.ts'`；新代码请直接从 `./statuses.ts` 取。
  */
-export interface StatusDef {
-  id: string;
-  name: string;
-  summary: string;
-
-  /** 
-   * 回合开始时的结算（比如掉血、回血）。
-   * 返回字符串则写入战报，返回 null 表示不写。
-   */
-  onTurnStart?: (s: GameState, u: Unit, val: number) => string | null;
-
-  /** 修正移动力 */
-  modifyMove?: (s: GameState, u: Unit, val: number, move: number) => number;
-
-  /** 修正护甲 */
-  modifyArmor?: (s: GameState, u: Unit, val: number, armor: number) => number;
-
-  /** 修正攻击力（可以留给未来的面板和使用，目前先挂着） */
-  modifyAtk?: (s: GameState, u: Unit, val: number, atk: number) => number;
-  
-  /** 修正视野 */
-  modifyVision?: (s: GameState, u: Unit, val: number, vision: number) => number;
-}
+export type { StatusDef, StatusTickCtx } from './statuses.ts';
 
 export interface HitCtx {
   state: GameState;
@@ -460,6 +506,22 @@ export interface DamagedCtx {
   amount: number;
   /** 谁打的。地雷、状态、自损这类没有来源，是 undefined */
   source: Unit | undefined;
+  api: AbilityApi;
+}
+
+/**
+ * 自己回合**结束**时的上下文。
+ *
+ * 和 `onTurnStart` 的分工：那个在别人交棒过来时跑（`acted/moved` 已经被重置），
+ * 这个在**自己刚打完**、标记还没清的时候跑——"本回合攻击过没有""相邻有没有东西"
+ * 这类判断只能在这里做。
+ */
+export interface TurnEndCtx {
+  state: GameState;
+  /** 自己那张图的只读视角 */
+  view: GameState;
+  self: Unit;
+  owner: PlayerId;
   api: AbilityApi;
 }
 
@@ -694,8 +756,18 @@ export interface AuraSpec {
   maxLayers?: number;
 }
 
+export type BaseStatKey = 'ownArmor' | 'magicResistance' | 'finalMove';
+
+export interface BaseStatModifier {
+  label: string;
+  /** 返回 undefined 时能力未生效，也不会产生面板明细。 */
+  modify: (def: UnitTypeDef, unit: Unit, value: number) => number | undefined;
+}
+
 /** 一条能力能挂的全部钩子。没实现的部分留空即可。 */
 export interface AbilityHooks {
+  /** 只取兵种天赋。移动力在地形环境之后、扣除已走步数之前计算。 */
+  baseStats?: Partial<Record<BaseStatKey, BaseStatModifier>>;
   /**
    * 面板显示用的名字。不写就按属性派生一个兜底名。
    * 数据里写了就用数据的——"将军光环"和"指挥光环"可以各自显示。
@@ -753,8 +825,57 @@ export interface AbilityHooks {
   siegeLoot?: (c: SiegeLootCtx) => void;
   /** 魔法段倍率（属性精研·暗） */
   magicMul?: (c: MagicCtx) => number;
+  /**
+   * 能不能把这座**废墟**占下来。返回非空字符串 = 不能，内容原样给玩家看。
+   *
+   * 加在能力层而不是核心的 `if (type === ...)` 里：核心只负责"问一遍挂了这条能力的兵"，
+   * 至于"为什么不能"是「痴愚」那种词条自己的事。
+   */
+  canCaptureCity?: (c: { state: GameState; unit: Unit; city: City }) => string | null;
+  /**
+   * 能不能打这个目标。返回非空字符串 = 不能，内容原样给玩家看。
+   *
+   * 和 `canCaptureCity` 同一套路：核心只负责问，**"为什么不打"由能力自己说**。
+   * 用来表达"这支兵不愿意打某类目标"这种纪律（比如仆从留食物给仙帝）。
+   */
+  canAttackTarget?: (c: { state: GameState; unit: Unit; target: Unit }) => string | null;
+  /**
+   * 刚刚占下一座城（废墟重建完成、已经易手之后）。
+   *
+   * 想在城市易手这件事上做文章的扩展（比如「断传承」让城的时代降一级）
+   * 都挂这里——核心仍然只有一处易手点，不做特例。
+   */
+  onCityCaptured?: (c: {
+    state: GameState;
+    unit: Unit;
+    city: City;
+    prevOwner: PlayerId;
+  }) => void;
+  /**
+   * 亲手把一座城的耐久打到 0（它刚变成废墟的那一刻）。
+   *
+   * 和 `onCityCaptured` 是两件事：**破城**是把墙打塌，**占领**是走进去接管。
+   * 「断传承」要的是前者——它砸的不是"谁家的城"，是"那座城本身"。
+   *
+   * 只有**亲手砸开**才算：没有具体单位的那种破城（剑气、陨石这类由 `abilityApi`
+   * 直接调的）不触发——"仆从砸开的城会退步"这件事得有个砸的人。
+   */
+  onCityRazed?: (c: {
+    state: GameState;
+    unit: Unit;
+    city: City;
+    prevOwner: PlayerId;
+  }) => void;
   /** 自己回合开始（见 TURN_START） */
   onTurnStart?: Staged<TurnStartCtx>[];
+  /**
+   * 自己回合结束（标记还没被重置）。
+   *
+   * 只有"必须看清这一回合做过什么"的能力才该用它——比如"本回合攻击过就起飞"。
+   * 单纯的回血、召唤用 `onTurnStart` 就够了，别放这儿：
+   * 这里跑在切人之后、清场之前，能改动的东西比回合开始少。
+   */
+  onTurnEnd?: Staged<TurnEndCtx>[];
   /** 覆盖进入某格的步耗（穿林：森林丘陵按 1） */
   moveCost?: (c: MoveCostCtx) => number | undefined;
   /** 步耗倍率（重甲难行 ×2） */

@@ -3,10 +3,12 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（原因见 sky-step.ts 顶部）。
  */
-import type { GameState, Unit, City, SkillDef } from '../../types.ts';
+import type { GameState, Unit, SkillDef } from '../../types.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillPreview } from '../../skill-hooks.ts';
 import { getExp, getRank, addExp } from '../progression.ts';
 import { boardIdOf } from '../../board.ts';
+import { coversTile } from '../../query.ts';
+import { rayCells } from '../spell-kernel.ts';
 
 // ── 数值 ──────────────────────────────────────────
 /** 基础射程（格） */
@@ -46,34 +48,20 @@ registerSkillReadyCheck('sword-sweep', (s, u) => {
   return left > 0;
 });
 
-/** 算出剑气打向 (targetX, targetY) 时，覆盖的所有格子坐标 */
+/**
+ * 算出剑气打向 (targetX, targetY) 时，覆盖的所有格子坐标。
+ *
+ * 几何本身搬进了 `spell-kernel.ts` 的 `rayCells`（四方向吸附 + 定长射线）：
+ * 直线攻击在这个包里只该有一种画法，灭神枪和剑气纵横共用同一份。
+ * 留这个薄壳是因为调用点读起来更顺，也因为射程要按境界现算。
+ */
 function getSwordSweepCells(
   s: GameState,
   self: Unit,
   targetX: number,
   targetY: number,
 ): Array<{ x: number; y: number }> {
-  const reach = sweepReachForRank(getRank(self));
-
-  const distX = targetX - self.x;
-  const distY = targetY - self.y;
-  let dx = Math.sign(distX);
-  let dy = Math.sign(distY);
-
-  // 四方向吸附：斜着点也归到最近的正方向
-  if (Math.abs(distX) > Math.abs(distY)) dy = 0;
-  else if (Math.abs(distY) > Math.abs(distX)) dx = 0;
-  if (dx === 0 && dy === 0) dx = 1;
-
-  const cells: Array<{ x: number; y: number }> = [];
-  for (let i = 1; i <= reach; i++) {
-    const tx = self.x + dx * i;
-    const ty = self.y + dy * i;
-    if (tx >= 0 && ty >= 0 && tx < s.w && ty < s.h) {
-      cells.push({ x: tx, y: ty });
-    }
-  }
-  return cells;
+  return rayCells(s, self, { x: targetX, y: targetY }, sweepReachForRank(getRank(self)));
 }
 
 registerSkillEffect('sword-sweep', (c) => {
@@ -105,25 +93,12 @@ registerSkillEffect('sword-sweep', (c) => {
     c.api.noteHeat(c.state, cell.x, cell.y, boardIdOf(c.self));
   }
 
-  // 3. 找受害者
-  const victims = c.view.units.filter(u =>
-    u.owner !== c.self.owner &&
-    u.hp > 0 &&
-    hitCells.some(cell => cell.x === u.x && cell.y === u.y)
-  );
-
-  const cityVictims: City[] = [];
-  for (const cell of hitCells) {
-    const city = c.state.cities.find(ct =>
-      ct.owner !== c.self.owner &&
-      !ct.ruined &&
-      cell.x >= ct.x && cell.x < ct.x + ct.size &&
-      cell.y >= ct.y && cell.y < ct.y + ct.size
-    );
-    if (city && !cityVictims.includes(city)) {
-      cityVictims.push(city);
-    }
-  }
+  const board = boardIdOf(c.self);
+  const covered = (target: Parameters<typeof coversTile>[1]): boolean =>
+    boardIdOf(target) === board && target.owner !== null && !c.api.sameTeam(c.state, target.owner, c.self.owner) &&
+    hitCells.some(({ x, y }) => coversTile(c.state, target, x, y));
+  const victims = c.view.units.filter((u) => u.hp > 0 && covered(u));
+  const cityVictims = c.state.cities.filter((city) => !city.ruined && covered(city));
 
   // 4. 记起始修为：用来在战报里报本次总增长（命中基础 + onUnitKilled 给的斩杀经验）
   const expBefore = getExp(c.self);
@@ -148,21 +123,9 @@ registerSkillEffect('sword-sweep', (c) => {
         c.api.hurt(c.state, v, dmg, { source: c.self });
         totalDmg += dmg;
       }
-      for (const ct of cityVictims) {
-        const fakeCity = {
-          type: '__city__',
-          __isCity: true,
-          __city: ct,
-          x: ct.x, y: ct.y,
-          status: {},
-        } as any;
-        const dmg = c.api.computeDamage(c.state, c.self, fakeCity);
-        ct.hp -= dmg;
-        totalDmg += dmg;
-        if (ct.hp <= 0) {
-          // 调用核心统一接口：处理变废墟、挤人、写战报
-          c.api.destroyCity(c.state, ct, c.self.owner);
-        }
+      for (const city of cityVictims) {
+        const damage = c.api.computeDamage(c.state, c.self, city);
+        totalDmg += c.api.hurtCity(c.state, city, damage, c.self);
       }
     } finally {
       delete c.self.custom.swordSweepActive;

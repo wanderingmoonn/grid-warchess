@@ -25,11 +25,18 @@
 import { applyAction } from './rules.ts';
 import { createMatch } from './setup.ts';
 import { UNIT_TYPES } from './config.ts';
-import type { Action, GameState, MatchConfig, PlayerId } from './types.ts';
+import { decodeGameState } from './state-file.ts';
+import type { Action, AiCallTrace, AiPlanTrace, AiSquadLog, GameState, MatchConfig, PlayerId } from './types.ts';
 
 /** 报告里要用到的那些字段。刻意宽松：老版本、缺字段都要能读进来 */
 export interface ReplayReport {
   v?: number;
+  /** AI 的想法（见 `ReplaySession.aiTrace`）。老报告没有这一块 */
+  aiTrace?: {
+    plans?: AiPlanTrace[];
+    calls?: AiCallTrace[];
+    squads?: AiSquadLog[];
+  };
   at?: string;
   build?: string;
   seed?: number;
@@ -44,6 +51,8 @@ export interface ReplayReport {
   actionsDropped?: number;
   config?: MatchConfig;
   fog?: boolean;
+  /** 手摆局面的开局快照：有它就不靠 config+seed 重建（见 buildReplay） */
+  initial?: unknown;
 }
 
 export interface ReplayMeta {
@@ -82,6 +91,17 @@ export interface ReplaySession {
   readonly finalState: GameState;
   /** 终局胜方与报告是否一致；null = 没法比 */
   finalMatches: boolean | null;
+  /**
+   * AI 的"想法"（计划 / 决战判决 / 编队上报）。
+   *
+   * 复盘是逐条重放动作，**不跑 AI**，所以重放出来的 state 里这些日志是空的。
+   * 只能整份从报告里带过来，UI 按回合查（见界面里的「AI 想法」小窗口）。
+   */
+  aiTrace?: {
+    plans?: AiPlanTrace[];
+    calls?: AiCallTrace[];
+    squads?: AiSquadLog[];
+  };
 }
 
 export type ReplayBuild =
@@ -131,14 +151,21 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
   const warns: string[] = [];
   const size = Math.max(6, Math.round(r.board?.w ?? r.config?.size ?? 12));
   const startEra = Math.round(r.startEra ?? r.config?.startEra ?? 1);
-  const playerCount = Math.min(4, Math.max(2, Math.round(r.playerCount ?? r.config?.playerCount ?? 2))) as 2 | 3 | 4;
+  const playerCount = Math.min(6, Math.max(2, Math.round(r.playerCount ?? r.config?.playerCount ?? 2))) as 2 | 3 | 4 | 5 | 6;
   const expansions = r.expansions ?? r.config?.expansionIds ?? [];
 
   if (r.config) {
     // 新报告：原样用它。这里也要覆盖 size/startEra —— 报告顶层的这几个字段是
     // 从同一个 config 抄出来的，两边不一致说明文件被改过，以 config 为准。
     return {
-      config: { ...r.config, size: r.config.size || size, startEra: r.config.startEra ?? startEra, playerCount },
+      config: {
+        ...r.config,
+        facilityRules: r.config.facilityRules ?? 'legacy',
+        mapGenerationVersion: r.config.mapGenerationVersion ?? 1,
+        size: r.config.size || size,
+        startEra: r.config.startEra ?? startEra,
+        playerCount,
+      },
       exact: true,
       warns,
     };
@@ -146,6 +173,8 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
 
   // 老报告：只能按"原版全军 + 报告的扩展"重建
   const config: MatchConfig = {
+    facilityRules: 'legacy',
+    mapGenerationVersion: 1,
     size,
     startEra,
     playerCount,
@@ -171,10 +200,25 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
   const { config, exact, warns } = configOf(report);
 
   let initial: GameState;
-  try {
-    initial = createMatch(config, report.seed as number);
-  } catch (err) {
-    return { ok: false, reason: `按这份参数开不出局（${(err as Error).message}）。可能是自定义兵种或选卡模式的对局。` };
+  /*
+   * 局面自带的**开局快照**优先。
+   *
+   * 为什么需要：回放原来是"config + seed 重开一局"，这对种子里生成的普通对局没问题，
+   * 但**手摆的局面**（题库、关卡）根本开不出来——同一套参数重建出来是另一张图，
+   * 于是第 1 步就"走不下去"。S-013 的 v4 回放就是这么坏的（2026-11-24）。
+   *
+   * 带 `initial` 时直接从那一步开始走，`config` 只用来显示和兜底。
+   */
+  if (report.initial) {
+    const saved = decodeGameState(report.initial, config.facilityRules ?? 'legacy');
+    if (!saved) return { ok: false, reason: '这份复盘的开局快照缺失或格式有误。' };
+    initial = saved;
+  } else {
+    try {
+      initial = createMatch(config, report.seed as number);
+    } catch (err) {
+      return { ok: false, reason: `按这份参数开不出局（${(err as Error).message}）。可能是自定义兵种或选卡模式的对局。` };
+    }
   }
   if (report.board?.w && initial.w !== report.board.w) {
     warns.push(`报告里是 ${report.board.w}×${report.board.h}，重建出来是 ${initial.w}×${initial.h}——参数和当时不完全一样。`);
@@ -272,6 +316,7 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
       stateAt,
       finalState,
       finalMatches,
+      ...(report.aiTrace ? { aiTrace: report.aiTrace } : {}),
     },
   };
 }

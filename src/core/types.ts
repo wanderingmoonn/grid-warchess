@@ -16,7 +16,11 @@
  * 四个身份共用一套编号，加一种玩法就不用再对齐四个表。
  * 取颜色名（红/蓝/绿/黄）在 ui 层做，规则层只管 A/B/C/D。
  */
-export type PlayerId = 'A' | 'B' | 'C' | 'D';
+export type PlayerId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+/** 关卡/手绘地图里「额外的」席位：A/B 用地图自带城位，C~F 要单独给 */
+export type ExtraSeat = 'C' | 'D' | 'E' | 'F';
+/** 一局坐几家：2~4 可以随机生成，5~6 必须由关卡/手绘地图给城位 */
+export type SeatCount = 2 | 3 | 4 | 5 | 6;
 /**
  * 这一局用到的席位，按行动顺序。
  *
@@ -32,7 +36,7 @@ export function seatsOf(s: { config: { playerCount?: number } }): PlayerId[] {
 
 
 /** 席位的固定顺序。人数决定取前几个，行动顺序也照它环转 */
-export const PLAYER_ORDER: readonly PlayerId[] = ['A', 'B', 'C', 'D'] as const;
+export const PLAYER_ORDER: readonly PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 
 /**
  * 资源种类。
@@ -77,6 +81,8 @@ export type Terrain =
   | 'valley'
   /** 沼泽：低洼积水，走得慢但没有掩护 */
   | 'marsh'
+  /** 阴影乱流：世界阴面唯一的地貌，每回合撕扯站在上面的单位 */
+  | 'shadow'
   /** 沙丘：起伏的沙脊，比平原高一档，视野好、没掩护 */
   | 'dune'
   /** 月壤：月球表面的细碎尘土，走得动、没有掩护 */
@@ -189,6 +195,19 @@ export interface SkillDef {
   name: string;
   /** 一句话说明，直接印在按钮上——玩家点之前要能看懂会发生什么 */
   summary: string;
+  /**
+   * 这个技能要玩家先填一个值（数字或文字）。
+   *
+   * 为什么放在 `SkillDef` 而不是每条技能自己画界面：界面**由数据决定**才不会
+   * 漏——新增一条要输入的法术，只要写这个字段，面板就会自动多出一个输入框；
+   * 而引擎那边（`doHeroSkill`）也会在缺输入时直接拒绝，不会带着空值跑到底。
+   */
+  input?: {
+    kind: 'number' | 'text';
+    /** 输入框的提示语（"猜他的年龄"） */
+    label: string;
+    placeholder?: string;
+  };
   effect: SkillEffect;
   /**
    * 冷却：用完之后要等几个自己的回合。1 表示下回合就能再用。
@@ -235,8 +254,28 @@ export interface SkillDef {
   magicAtkUp?: number;
   /** 如果为 true，允许一回合放多次，由技能自己决定终止逻辑 */
   multiCast?: boolean;
-  /** 如果没就绪，界面上显示的提示文字（不写默认显示"就绪"） */
+  /** 如果没就绪，界面上显示的提示文本（不写默认显示"就绪"） */
   notReadyReason?: string;
+  /**
+   * 这条技能「别忘了放」——就绪时会被顶到侧栏最前面。
+   *
+   * 为什么需要它：一回合要放几十个技能之后，"没选中任何单位"那一页把每个兵
+   * 的每条技能都铺出来，玩家根本读不完，于是**真正重要的那条也被淹在里面**。
+   * 这个字段只回答一个问题："这条技能漏掉一回合，代价是不是永久的？"
+   *
+   * 该标的（漏了就再也补不回来的）：
+   *   · 招魂——只能复活**本轮**倒下的友军，过期作废；
+   *   · 圣剑觉醒——永久成长，早一回合就多一回合的属性；
+   *   · 陨卵——卵要两回合才孵，早放早出兵；
+   *   · 圣旗——两回合一次的团队光环，空着就是全队白亏。
+   *
+   * 不该标的（用了才赚、不用也不亏的）：投斧、再生、隐匿、裂殖这种——
+   * 它们是"什么时候用"的战术选择，提醒反而会逼玩家每回合都去点一遍。
+   *
+   * 只影响界面排序与"要不要露出来"，**不改任何规则**：没标它的技能照样能放，
+   * 只是不在"待放"那一页占位置（选中那个兵就都还在）。
+   */
+  mustCast?: boolean;
   /**
    * 技能的目标类型：
    * - 不填 或 'none'：对自己或自动索敌释放
@@ -278,8 +317,25 @@ export interface SkillDef {
   custom?: Record<string, unknown>;
 }
 
+export interface BuiltBridge {
+  source: 'built';
+  id: string;
+  type: string;
+  hp: number;
+  maxHp: number;
+  armor: number;
+}
+
+export type BridgeFacility =
+  | { source: 'map' }
+  | BuiltBridge
+  | { source: 'unit'; unitId: string }
+  | { source: 'memory' };
+
 export interface Tile {
   terrain: Terrain;
+  /** 完工后的桥面覆盖在格子的真实地形上。memory 只用于玩家视图。 */
+  bridge?: BridgeFacility;
   /** 属于哪座城市；非城市格为 null */
   cityId: string | null;
   /**
@@ -419,6 +475,13 @@ export interface UnitTypeDef {
   short: string;
   /** 需要城市达到哪个时代才能生产 */
   era: number;
+  /**
+   * 这个兵种只属于某个席位（肉鸽的卡牌强化版，2026-11-19）。
+   *
+   * 兵种表是双方共用的：不标归属的话，Boss 有城时它的 AI 会在同一张表里
+   * 挑到玩家的 `spearman~L3`，造出强化版敌人——用户实机看到过。
+   */
+  rogueOwner?: string;
   /** 战斗单位 / 经济单位 / 建筑 */
   category: UnitCategory;
   /**
@@ -846,6 +909,85 @@ export interface UnitTypeDef {
    * 每回合一次的主动选择，才让"什么时候开、开在谁身上"成为一个决策。
    */
   skills?: SkillDef[];
+
+  /**
+   * 单兵 AI 的自主分，0~1。**0（或不写）= 完全听全局 AI，行为和现在一模一样。**
+   *
+   * 它的意思不是"这个兵更聪明"，而是"这个兵自己那套判断打几折被当真"：
+   *   · 0    = 扩展说什么都不算，全听全局（默认，所有既有兵种都是这个值）；
+   *   · 0.5  = 扩展提的动作分打对折，只在全局没有更好选择时才被选中；
+   *   · 1    = 扩展提的分原样参与竞争，全局只在它没意见时补位。
+   *
+   * 写这个字段必须同时写 `aiProfile`——分数是数据，"怎么想"是代码，
+   * 后者由扩展在 `Expansion.unitAi` 里注册（见 core/unit-ai.ts）。
+   *
+   * 只该给"本来就该有主角行为"的兵用（关卡 boss、剧情单位）。
+   * 普通兵种开自主会各自为战，而协同恰好是这套全局 AI 的看家本领。
+   */
+  aiAutonomy?: number;
+
+  /**
+   * 单兵 AI 的行为表名字，指向某个扩展注册的 `UnitAiProfile.id`。
+   *
+   * 名字在、注册表里查不到时：按"没有自主行为"处理，并打一次警告
+   * （静默降级是这套代码里最难查的一类 bug，参考关卡 `spawn` 落空那次）。
+   */
+  aiProfile?: string;
+
+  /**
+   * **兵种级的扩展沙盒**。核心**不读、不写、不解释**，只负责透传。
+   *
+   * ── 这是干什么的 ──────────────────────────────────────────────
+   *
+   * 有些扩展要给兵种挂一个"每个兵都有、但核心完全用不上"的属性：
+   * 暗蚀伤害、暗影领域半径、灵气上限、水下速度……核心一个都不认识，
+   * 可它们确实属于**兵种定义**（同一兵种所有个体一样，且不随局面变）。
+   *
+   * 以前各扩展各搞一张 `Record<兵种 id, 数值>` 的表（黑暗动乱自己就有三张：
+   * 暗蚀 / 暗影半径 / 衰败）。那样有两个毛病：
+   *   · 查一个兵的三个属性要翻三张表，改一个兵要改三处；
+   *   · 数据写在兵种定义之外，看 `dark-turmoil-packs.ts` 里 `SHADE_DEF`
+   *     根本不知道它暗蚀多少。
+   *
+   * 所以给一个通用袋子：**属性写在兵种定义自己身上**，扩展读自己的命名空间。
+   *
+   * ── 键名必须带命名空间 ────────────────────────────────────────
+   *
+   * 和 `Unit.custom` / `Tile.custom` 同一个约定：**键带自己的命名空间**，
+   * 免得两个扩展撞同一个 key。例：
+   *
+   *   traits: { 'dark-turmoil:erosion': 4, 'dark-turmoil:shadow': 2 }
+   *   traits: { 'cultivation:qiMax': 100 }
+   *
+   * ── 什么时候用这个袋子，什么时候用表 ──────────────────────────
+   *
+   * **用 `traits`**（属性写在兵种上）：
+   *   · 这个数值**每个兵种都可能有**（哪怕现在只有一个扩展在用）；
+   *   · 它和兵种的其他定义（血量、攻击、射程）**放一起更好读**；
+   *   · 扩展数量会增长，不希望每加一个就多一张散落各处的表。
+   *
+   * **用扩展自己的表**（`Record<兵种 id, 数值>`）：
+   *   · 只有**极少数兵**有这个属性，大部分兵是"没有"或"默认值"——
+   *     塞进 `traits` 会让每个兵种定义都多一行空对象，反而更难读；
+   *   · 或者这张表是**派生的**（由别的属性算出来、需要集中看规律）；
+   *   · 或者它其实是**一批兵的分类**（"哪些算骨系"这种），不是单兵属性。
+   *
+   * 拿不准时：**默认用 `traits`**。它的好处是数据和兵种绑在一起，
+   * 一眼能看到"这个兵有哪些特殊属性"，不需要在三个文件之间跳。
+   *
+   * ── 不要在这里放的东西 ────────────────────────────────────────
+   *
+   * | 想放什么 | 该去哪 |
+   * |---|---|
+   * | 每个**单位实例**状态不同的（这只中毒了没有） | `Unit.custom` |
+   * | **格子**上的状态（灵气浓度、污染） | `Tile.custom` |
+   * | 派生但换得勤、要三方读到同一帧的（暗影领域铺了哪些格） | `state.overlays` |
+   * | 行为判定逻辑 | `abilities`（这条本身是通用的） |
+   *
+   * 判断标准一句话：**一个字段如果只有某一个扩展会填，它就不该在核心类型里
+   * 开成具名字段**——但"数据长什么样"归兵种，"数据怎么用"归扩展。
+   */
+  traits?: Record<string, unknown>;
 }
 
 /**
@@ -858,24 +1000,29 @@ export interface UnitTypeDef {
  * era（时代）也是城市自己的属性：每座城独立升级，
  * 升级后这座城能造更高级的兵，自身耐久和护甲也变强。
  */
-export interface City {
+/** 单位和固定设施共用的棋盘身份与耐久。 */
+export interface BoardPiece {
   id: string;
-  /** 左上角格坐标 */
+  owner: PlayerId | null;
+  /** 左上角格坐标。 */
   x: number;
   y: number;
-  /**
-   * 这座城在哪张图上；**缺省是地球**。
-   *
-   * 第一个版本里其它图（月球、空间站）不放城，所以它实际上总是 undefined；
-   * 留着是因为"占城"这个动作迟早会跨图，先让字段在，后面只改判定不改成结构。
-   */
+  /** 缺省时位于地球。 */
   board?: BoardId;
-  /** 边长，目前固定 2 */
+  hp: number;
+}
+
+/** 城市是能受击的固定单位，废墟继续使用原有 ID 和占地。 */
+export interface City extends BoardPiece {
+  kind: 'city';
+  /** 原主用于战报和失城后的返场资格。 */
+  formerOwner?: PlayerId;
+  /** 城市方形占地边长。 */
   size: number;
-  owner: PlayerId;
+  /** 联机视图省略城墙数值时使用。 */
+  statsKnown?: false;
   /** 时代等级，从 1 开始 */
   era: number;
-  hp: number;
   maxHp: number;
   armor: number;
   /**
@@ -887,30 +1034,30 @@ export interface City {
    */
   capturedTurn?: number;
   /**
-   * 已成废墟：城墙被打塌、守军全灭，但**还没被接管**。
+   * 已成废墟：城墙被打塌，但城址仍可入驻重建。
    *
-   * 废墟仍然挂在原主名下（所以它不会因为"丢了一座城"直接判负），
-   * 但不产出、不产兵、不回血；要派兵走进去并付一笔重建费才真正易主。
-   * 这样"破城"和"占领"是两件事：砸开城墙不等于拿到城市。
+   * 中立规则下，废墟的 owner 为 null。占地和 ID 沿用同一座城址。
    */
   ruined?: boolean;
 }
 
-export interface Unit {
-  id: string;
-  type: string;
+export type OwnedCity = City & { owner: PlayerId };
+export type ActiveCity = OwnedCity & { ruined?: false };
+
+/** 棋盘上的活动单位和固定设施。 */
+export type BoardUnit = Unit | City;
+export type CombatAction = Extract<Action, { type: 'ATTACK' | 'SIEGE' }>;
+
+export interface Unit extends BoardPiece {
   owner: PlayerId;
-  x: number;
-  y: number;
+  type: string;
   /**
-   * 这个单位站在哪张图上；**缺省是地球**。
+   * 肉鸽的"守卫箱"塔（2026-11-29）。
    *
-   * 为什么用可选字段而不是给每个单位都写上：旧存档、旧回放、以及绝大多数
-   * 只在地球上打的代码路径都不需要知道"图"这件事。默认值收在
-   * `core/board.ts` 的 `boardIdOf()` 里，判空只写一处。
+   * 它**不算敌人**：只是罩着箱子的障碍。算进去的话，玩家必须把每座塔都拆了才能撤离，
+   * "绕开守卫去搜别的"这条选择就不存在了——而那正是守卫箱的意义。
    */
-  board?: BoardId;
-  hp: number;
+  lootGuard?: boolean;
   /** 累计击杀数，给"老兵"这类扩展规则用；不开扩展就是纯装饰 */
   kills: number;
   /**
@@ -922,6 +1069,16 @@ export interface Unit {
    * 所以标记必须落在实例上。
    */
   summoned?: boolean;
+  /**
+   * **搁浅**（2026-11-20）：水上单位脚下变成了陆地。
+   *
+   * 现在不能移动，但还能打——"固定炮台"。地形变回水时自动解除
+   * （见 `rules.ts` 的 `applyTerrainEvent` 末尾那段）。
+   *
+   * 为什么单独一个字段而不是直接删掉：船在干地上轰人是能理解的，
+   * 凭空消失不是。而且删掉之后地形变回水，船也不会回来了。
+   */
+  stranded?: boolean;
   /* ── 「装甲时代」的单位字段（全可选，见 core/armor.ts） ───────────────── */
   /** 已装模块 id，**按装配顺序**（断电时后装的先停，武器也按这个顺序显示） */
   modules?: string[];
@@ -1208,6 +1365,14 @@ export interface Unit {
    * 规则层**不认识任何具体能力 id**，只负责合并查找。
    */
   extraAbilities?: string[];
+  /**
+   * 临时能力（2026-11-22）：带到期回合，由引擎统一发、统一收。
+   *
+   * 和 `extraAbilities` 的分工：那个是**永久**附着（模块、关卡、存档），
+   * 这个是**限时**的（精灵女王的林海给友军 5 回合穿林 + 林地之主）。
+   * 查询走 `abilitiesOf(s,u)`，到期在 `turnStartSkills` 里回收。
+   */
+  tempAbilities?: Array<{ ids: string[]; until: number }>;
 
   /** 
    * 扩展专用的自定义数据沙盒，一些其他扩展不会共用的数据就丢这里。
@@ -1264,6 +1429,10 @@ export type MapStyle =
   | 'river';
 
 export interface MatchConfig {
+  /** 旧回放使用其录制时的设施规则。 */
+  facilityRules?: 'legacy' | 'neutral';
+  /** 按种子重建开局时使用的地图生成规则版本。 */
+  mapGenerationVersion?: 1 | 2;
   /** 棋盘边长（正方形） */
   size: number;
   /** 开局城市的时代等级（1-5），用来缩短或拉长一局的节奏 */
@@ -1275,7 +1444,7 @@ export interface MatchConfig {
    * 缺省 2 而不是必填：老存档、老房间、分享链接读回来一个字都不用改，
    * 而它们全部都是两人局。
    */
-  playerCount?: 2 | 3 | 4;
+  playerCount?: SeatCount;
   /**
    * 双城市开局：每家开局两座城（**只对三人四人局生效**）。
    *
@@ -1291,6 +1460,22 @@ export interface MatchConfig {
   aiOpponent: boolean;
   /** A 方是否也由 AI 接管（双 AI 观战，用来观察平衡） */
   aiAlly: boolean;
+  /**
+   * 哪些席位由电脑操作——`aiOpponent` / `aiAlly` 的**通用写法**。
+   *
+   * 那两个布尔是两家局时代的产物：`aiOpponent` 只认 B、`aiAlly` 只认 A，
+   * 而且只在两家局生效（见 setup.ts 的 twoSeats）。三家四家局要能让丙丁也交给电脑，
+   * 就得有一个不绑定席位的说法，这就是它。
+   *
+   * 三个字段的分工（别混着读）：
+   *   · `aiSeats` 是**权威**：`isAiSide()` 优先看它；
+   *   · `aiOpponent` / `aiAlly` 继续由 `createMatch` 按 `aiSeats` 反算出来写进 config，
+   *     只为让还没改的老代码（报告、面板、指挥官模式判定）读到一致的值；
+   *   · **老存档没有 `aiSeats`**，读出来是 undefined，`isAiSide` 自动回落到那两个布尔。
+   *
+   * 空数组是有含义的（＝全是真人），不能用 `if (aiSeats.length)` 判断"有没有设置过"。
+   */
+  aiSeats?: PlayerId[];
   /**
    * AI 的思考深度。
    *
@@ -1331,7 +1516,157 @@ export interface MatchConfig {
    *
    * 缺省＝'script'，所以老存档、老房间读出来一个字都不用改。
    */
-  aiBrain?: 'script' | 'net';
+  /**
+   * 用哪份 AI 内核。
+   *
+   *   · `script`：`core/ai.ts`（老 AI，冻结的参考实现）
+   *   · `goal`  ：`core/ai-v3.ts`（实验 AI v3，远期规划走目标状态机）
+   *   · `net`   ：策略网络（测试 AI，权重单独加载）
+   */
+  aiBrain?: 'script' | 'net' | 'goal';
+  /**
+   * 实验 AI（v3）的编制上限。**只对 v3 生效**，v1 仍然写死 `CONFIG.maxUnits = 24`。
+   *
+   * 为什么要有这个开关：`CONFIG.maxUnits` 从来不是规则（规则层不拦玩家），
+   * 是 AI 给自己戴的帽子（见 config.ts 的注释与 rules.ts 的招募函数）。
+   * v3 要回答"没有编制上限时该怎么打"，就得让这条约束可调、可对照。
+   *
+   *   · 不写 = 24（等于现状，零行为变化）
+   *   · `'none'` = 不设上限
+   *
+   * 求解器（solve-economy）与战力估值必须读同一个值，否则会出现
+   * "AI 以为能无限堆、实际堆不上"。见 docs/PLAN-AI-V3-2026-11-21.md 第二节。
+   */
+  unitCap?: number | 'none';
+  /**
+   * 战略层的"决战时代"模型（v3 专用，默认不写 = 不算、不记、零行为变化）。
+   *
+   *   · `const`：L0，固定奔第 5 代（只用来把管线跑通）
+   *   · `foe`  ：L1，对面时代 + 1
+   *
+   * 现在这两档都**只算不用**——算出来写进 `aiDecisions`，没有任何消费方，
+   * 所以开不开都跑出同一盘棋。分层方法见 docs/PLAN-AI-V3 第十二节。
+   */
+  aiEraModel?: 'const' | 'foe';
+  /**
+   * 过河投送计划（v3 专用）。不写 = 开；`false` = 关。
+   *
+   * 关掉它就是"只看逐回合打分"的老行为——用来做 A/B：这条计划改变了
+   * 造桥和工程队走位，没有开关就没法和之前的数据比。
+   */
+  aiCrossing?: boolean;
+  /**
+   * 战略姿态（2 维：x 打不打 / y 发展还是军费）。**默认关**。
+   *
+   * 2026-11-21 试了三档区间，每一档都会让"baseline 刚好打赢"的那几张图
+   * 变成平局——全局乘数太钝，它只会让已经在打的一方更凶或更软，
+   * 不会改变"要不要打"。所以先留机制、默认关，等有战力估值再谈启用。
+   * 打开方式：`--posture`（跑批）或配置里写 true。
+   */
+  aiPosture?: boolean;
+  /**
+   * 每回合产兵名额（v3 专用）。不写 = 用调用方给的预算（默认 2）。
+   *
+   *   · `'auto'` = 按"产兵点周围的空格数"放开（`productionCapacity`）
+   *   · 数字     = 固定值
+   *
+   * 规则层**不限制**每回合造几个：限制只有钱和空格子。原来那个 2 是
+   * `DEFAULT_BUDGET.maxRecruit`，最初的提交里没有写任何理由，
+   * 和编制上限 24 一样是 AI 自己戴的帽子。
+   */
+  aiRecruitCap?: number | 'auto';
+  /**
+   * 决战时机（v3 专用）。不写 = 开；`false` = 不算、不拦（做 A/B 用）。
+   *
+   * 它只压"明显送死"的进攻（越等越强、且兵力不到对面 85%），
+   * 不用来催进攻——催的代价在 P4 实测过：双方一起龟缩。
+   */
+  aiDecisive?: boolean;
+  /**
+   * 侦查（v3 专用，阶段 3）。**默认关**；`true` 才派。
+   *
+   * 机制已跑通（选人判据 / 走位 / 到位不开火 / 死亡冷却），但 2026-11-22 的
+   * 固定队列首验是净负：全量配对 0 改善 / 1 变差 / 23 相同，且回合普遍变长
+   * （Q3 87→105、219、Q4 73→97）。原因见 `docs/PLAN-INTEL-2026-11-22.md`。
+   * 留开关是为了以后"兵力富余 / 有廉价斥候"时再验，不是现在的默认打法。
+   */
+  aiScout?: boolean;
+  /**
+   * 顺路观察（v3 专用，阶段 3b 的 B 方案）。**默认关**；`true` 才开。
+   *
+   * 让"已经在往目标城走"的单位偏一点、先看一眼，不额外抽人也不禁攻。
+   * 2026-11-22 首验净负（全量配对 1↑4↓，大图回合 146→179），已关。
+   */
+  aiPeek?: boolean;
+  /**
+   * 经济上限改成"地块容量"（v3 专用）。**默认关**；`true` 才开。
+   *
+   * 旧的"每城 2 个、最多 12 个"是两道玩家没有的约束，打开后经济单位会铺到
+   * 容量（Q4 实测 11 → 40 个）。但 2026-11-22 首验净负（配对 1↑6↓）：
+   * 钱变不成兵——产兵格每回合就那么几个，所以经济做大本身不改善胜负。
+   * 留着是为了配合"出兵点"改造时再开。
+   */
+  aiEconCap?: boolean;
+  /**
+   * 经济投入由求解器决定（v3 专用）。**默认关**；`true` 才开。
+   *
+   * 求解器按"到决战还剩几回合"算 `econUntil`：值得投就按它报的个数投，
+   * 不值得就保底每城一个、其余买兵。
+   *
+   * 2026-11-22 首验净负（全量 11-8-5，Q3 1-4-1）：窗口用"最前单位到敌城"会随
+   * 部队推进从 20 掉到 3，AI 在 T4 一口气投 15 个经济、之后突然转兵——
+   * 编队只剩 3 人，被反推。需要先解决窗口抖动，再打开。
+   */
+  aiEconPlan?: boolean;
+  /**
+   * 过河分流（v3 专用）。默认开；`false` 关。
+   *
+   * 主渡口连续拥堵 3 回合后，把离新渡口最近的一支编队引过去；
+   * 新渡口离旧渡口 ≥6 格，分流后锁定 10 回合。三个数都是拍的（见 `CROSSING_PLAN.orders`）。
+   */
+  aiCrossSplit?: boolean;
+  /**
+   * 威胁感知采购（v3 专用）。默认关；`true` 才开。
+   *
+   * 三种信号：敌方 2 回合能摸到城 / 近 6 回合城被打过 / 敌城离我城 ≤6 格。
+   * 信号越多，经济分越低、兵分越高（`threatScale`）。
+   */
+  aiThreatScale?: boolean;
+  /**
+   * 采购里"质量信号"的放大倍数（v3 专用）。不写 = 2.5；1 = 老行为（信号被噪声吃掉）。
+   * 拿来 A/B 用：同一批队列跑 1 和 2.5，才知道放大质量到底有没有用。
+   */
+  aiQualityScale?: number;
+  /**
+   * 屯兵计划（v3 专用）。不写 = 开；`false` = 关（做 A/B 用）。
+   *
+   * 它管的是"僵持时别再添油"：连续 6 回合没压上去，就把推进权重压到 0.15
+   * 并停火，等兵攒到对面 1.5 倍再一起上。
+   */
+  aiMass?: boolean;
+  /**
+   * 集中突破 / 绕路（v3 专用）。不写 = 开；`false` = 关（做 A/B 用）。
+   *
+   * 僵持 8 回合后：挑守军最少的那座敌城，全军压上去（`commit`），
+   * 并集火守军的防御建筑/远程单位。换了城就等于绕路——那条路要过河的话，
+   * 过河计划会自己立起来。
+   */
+  aiBreakthrough?: boolean;
+  /**
+   * 编队（v3 专用）。不写 = 开；`false` = 关（做 A/B 用）。
+   *
+   * 编队是实体：一次性收拢"没编队"的单位，成员固定，一个目标出发；
+   * 人不够就攒、缺口报给生产端；全灭/伤亡过重/没敌城就解散。
+   */
+  aiSquad?: boolean;
+  /**
+   * 计划层申报编队规模（v3 专用）。**默认关**。
+   *
+   * 结构已就位（`PlanOrders.needSquad`：突破 9 / 屯兵 8 / 过河 6 / 守城 5），
+   * 但实测默认开会让 Q4 从 4-1-1 掉到 2-2-2（配对 -3）：编队被撑大、出发更慢，
+   * 对面先把城防堆起来。所以先关着，等"多大才够打穿"这个数被量准再开。
+   */
+  aiNeedSquad?: boolean;
   /**
    * 指挥官模式：玩家不亲自走子，只排"接下来几个回合造什么"，
    * 建造、移动、攻击、升级全部交给 AI。
@@ -1368,6 +1703,16 @@ export interface MatchConfig {
    */
   recordDetail?: boolean;
   /**
+   * **考卷标记**（2026-11-23）：这一局是从题库导进来的，值就是题号（`S-003`）。
+   *
+   * 为什么放在 config 里而不是靠 URL 参数：考卷有两条进口——按题号直达（`?exam=`）
+   * 和「导入对局」粘一份快照。后者进游戏之后 URL 上什么都没变，靠参数判断就会漏。
+   * 写进局面里，局面走到哪它就跟到哪，游戏据此决定要不要露出「导出动作」。
+   *
+   * 玩家自己打的局永远没有这个字段；它不影响任何规则。
+   */
+  examId?: string;
+  /**
    * 地貌风格：random 由种子抽；也可以指定横河 / 纵河 / 山岭 / 开阔 /
    * 火山群 / 峡谷 / 高原 / 沼泽 / 群岛 / 大川（后几种要开「地形高差」）。
    */
@@ -1383,6 +1728,19 @@ export interface MatchConfig {
    * 而且这种错不会报错，只会让人以为对方作弊。
    */
   fixedMap?: import('./fixed-maps.ts').FixedMap;
+  /**
+   * 这一局用的**关卡快照**（缺省 = 普通对局）。
+   *
+   * 注意它是"快照"不是"引用"：`createMatch` 会先过一遍 `validateLevel`，
+   * 拿到的是一份深拷贝再写进来。所以这一局的关卡不会因为我们后面改了注册表而变。
+   *
+   * 为什么不只存 `level:id`：和 `fixedMap` 完全同一条理由——config 会跟着存档、
+   * 房间、分享链接一路传，只存 id 就会出现"两边用的不是同一版关卡"，
+   * 而这种错不报错，只会让人以为对方作弊或游戏出 bug。
+   *
+   * 老存档没有这个字段，读出来是 undefined，语义正好等于"普通对局"。
+   */
+  level?: import('./level.ts').LevelDef;
   /**
    * 城市边长（占 size × size 格），缺省 2。
    *
@@ -1459,6 +1817,71 @@ export interface MatchConfig {
   /** 启用的兵种 id */
   enabledUnits: string[];
   /**
+   * **完全没有收入**（肉鸽模式用，2026-11-19）。
+   *
+   * 城市与经济单位都不产金，金币只能从战果来。做成配置项而不是改 `incomeResOf`
+   * 的算法：普通对局只要不写这个字段，一个字节都不受影响。
+   */
+  noIncome?: boolean;
+  /**
+   * **只允许产这些兵种**（肉鸽：手上的花名册 + 抽到的卡，2026-11-19）。
+   *
+   * 为什么不用 `enabledUnits`：那个会把 `state.unitTypes` 一起裁掉，
+   * 关卡摆兵查不到兵种就会静默跳过（敌人凭空消失）。这个字段只夹"能不能造"，
+   * 兵种表保持完整——刷兵、事件、敌人部署都还能用。
+   */
+  recruitOnly?: string[];
+  /**
+   * 这些席位**不能造经济单位**（农民、牧民、伐木工……），战斗兵照常（2026-11-20）。
+   *
+   * 肉鸽 Boss 关用它：Boss 一座城 + 经济滚雪球，等于永远打不完；
+   * 但它该能出兵来打你——所以禁的是"生产/经济"这一档，不是全部兵种。
+   */
+  noEconomySeats?: string[];
+  /**
+   * AI 是否受战争迷雾限制（默认 **是**，2026-11-21）。
+   *
+   * 原来这条和 `state.fog`（玩家要不要看全图）是同一个字段，一关迷雾
+   * AI 就全知。现在分开：`fog` 只管显示，这条只管 AI 的视力。
+   *
+   * ⚠️ **语义是反的**：`false` 才是"AI 全知"，不写/`true` 是"受视野限制"。
+   * 这是历史遗留，v1/v3 都按这个读。**v4 不要读它**——v4 用下面正向的 `seeAll`。
+   */
+  aiVision?: boolean;
+  /**
+   * **允许 AI 看全图**（正向语义，2026-11-27，用户定）。
+   *
+   * 和 `aiVision` 是同一件事的两面，但方向是正的：`true` = 允许看全图。
+   * 为什么要再有一个：`aiVision: false` 读起来像"AI 没有视野"，实际是"AI 全知"，
+   * 排查过两次都看反了（`PLAN-V4-PHASE4` §4.23 ②）。
+   *
+   * 三档优先级（v4 的 `currentView` 就是照这个判的）：
+   *   1. 这条写 `true` → 看全图（**题目 / 调试显式开**，代码里绝不默认）；
+   *   2. `state.showAll` 为真 → 看全图（玩家自己点了界面的"看全图"）；
+   *   3. `state.seeAllSeen` 为真 → 看全图（玩家**刚开过关掉了**，见那个字段）；
+   *   都不满足 → 按 `state.fog` 走：有雾就只看视野内。
+   *
+   * **默认必须是"按视野"**：正常对局默认开雾（`CONFIG.fogDefault = true`），
+   * 代码里若默认允许看全图，那 AI 在实战里立刻就是作弊。
+   */
+  seeAll?: boolean;
+  /**
+   * 接管废墟不收重建费（2026-11-20）。
+   *
+   * 肉鸽里占领敌城没有任何回报（这一关打完就结束），还按普通对局收
+   * "城血 × 2.5" 的重建费，等于打赢了还要倒贴钱。
+   */
+  freeRebuild?: boolean;
+  /**
+   * **先别判胜负**（肉鸽撤离用，2026-11-19）。
+   *
+   * `doEndTurn` 一进来就 `checkWinner`，判到有赢家就**早退**：不换手、不推进
+   * 回合、不重置 `moved`。肉鸽里"清空敌人"正是玩家判胜的时刻，于是第一次
+   * 结束回合之后回合永远停在原地——玩家看到的是"撤离只有第一回合能动"。
+   * 打开这个开关，`checkWinner` 一律返回 null，回合照常推进。
+   */
+  holdWinner?: boolean;
+  /**
    * 被显式关掉的兵种（只记"本来会自己进场"的那些：自定义兵、已开扩展带的兵）。
    *
    * 为什么要和 `enabledUnits` 分两张表：这两类兵**默认就在池子里**——
@@ -1504,7 +1927,7 @@ export interface KnownUnit {
  */
 export interface KnownCity {
   id: string;
-  owner: PlayerId;
+  owner: PlayerId | null;
   era: number;
   ruined: boolean;
   /** 在哪一行动序号被看到的 */
@@ -1531,6 +1954,8 @@ export interface PlayerMemory {
    * 再回填——两边都能活，等真有第二张图需要浓雾时再统一。
    */
   tilesByBoard?: Record<BoardId, Record<number, Terrain>>;
+  /** 各张图最后见到的桥面。只记位置，省去记录敌方桥单位 ID。 */
+  bridgesByBoard?: Record<BoardId, Record<number, true>>;
   /** 见过的城市（含敌城），浓雾下用来还原"记忆里的城" */
   cities?: KnownCity[];
 }
@@ -1548,6 +1973,14 @@ export interface LogEntry {
    * 瞒着只会让人以为界面算错了。所以这类条目带上这个标记，谁都能读。
    */
   open?: boolean;
+  /**
+   * 关卡事件的旁白（"他们过桥了""主帅已死"）。
+   *
+   * 和普通战报的区别：它不是任何一方"干了什么"，而是这一关自己发生的事。
+   * 所以它一定 `open`（双方都该看到），并且 `player` 只是个占位的颜色，
+   * 界面以后要给它换个样式时认这个字段就够了。
+   */
+  system?: boolean;
 }
 
 /**
@@ -1632,8 +2065,259 @@ export interface DraftState {
  * 只记"在攒什么、为谁攒、几回合前立的"，不记分值：分值是每一回合重算的，
  * 记下来只会让昨天的局面决定今天的判断。
  */
+/**
+ * 产业链目标的**承诺**：AI 正在追哪一条链的哪一段。
+ *
+ * 和 `AiIntent`（攒钱目标）不是一回事，但同族：那个记"我要攒钱买什么"，
+ * 这个记"我在推进哪条产业链"。分开存是因为它们的生命周期完全不同——
+ * 攒钱买到就结束，产业链要跨很多回合、中间还要能被打断。
+ *
+ * 为什么必须存在局面里：AI 每一步都是从零重算的，没有这份记忆，
+ * "这回合想建船坞、下回合被走位挤掉、下下回合又从头开始"就会一直循环。
+ */
+export interface AiCommit {
+  goalId: string;
+  stepId: string;
+  /** 哪一回合立下的 */
+  since: number;
+  /**
+   * 立下时那个目标值多少分。
+   *
+   * 退出用**相对**判据（掉到它的几成以下才放弃），而不是绝对门槛：
+   * 海军的目标值是 0~0.5，修真可能是 0~100，绝对门槛只能照顾一家。
+   */
+  valueAt: number;
+}
+
+/**
+ * AI 的跨回合记忆：**一个对象装两件事**。
+ *
+ *   · `save`：这一回合为谁停手攒钱（每回合重选，可能为空）
+ *   · `chain`：我在追哪条产业链的哪一段（有粘性，跨回合）
+ *
+ * 为什么放在一起：它们回答的是同一个问题的两半——"我在为什么攒钱/投资"。
+ * 分成两个字段时，两处各搬一次（雾图副本 → 真状态），漏搬一处就是"攒到一半忘了"。
+ *
+ * **注意：这只是存储合并，不是语义合并。** 真正合成"一个位置、一次 argmax"
+ * 还有一步没做：现在攒钱目标（英雄/升时代）会把链承诺顶掉，两者仍是独立的判断。
+ * 要做那一步，得先决定"链的下一步"和"买英雄"谁优先——那是个需要实测的选择。
+ */
+export interface AiFocus {
+  /** 攒钱目标（形状沿用 `AiIntent`） */
+  save?: AiIntent | null;
+  /** 产业链承诺（形状沿用 `AiCommit`） */
+  chain?: AiCommit | null;
+  /**
+   * 计划排序层当值的那一条（P2/P3 起）。每条计划的状态在自己的 `pockets` 里，
+   * 加新计划不用往这里加字段。
+   */
+  plan?: PlanMemoLike | null;
+  /** 当前活着的编队（实体）。每支有独立的组建/出发/解散生命周期 */
+  squads?: AiSquad[] | null;
+  /**
+   * 决战时机的**当前承诺**（attack / develop）。
+   *
+   * 判决每回合重算会抖（实测 4 局翻 128 次），而"打不打"这种决定不能
+   * 一小时换一次主意。所以用回滞：进入要 1.30，退出掉到 0.90 才放。
+   */
+  decide?: { call: 'attack' | 'develop'; since: number; ratioAt: number } | null;
+  /**
+   * **v4 内核的记忆**（2026-11-24）。v3 不读它，两个内核各用各的。
+   *
+   * 只允许两类东西进来：
+   *   · **承诺**（`decision`）：我说过要打哪座城、管到第几手；
+   *   · **事实**（`squad`）：这支队第几手成立、当初定下打几个人。
+   *
+   * 不许放中间计算（候选表、分数、plan 树）——v3 的 `aiFocus` 里塞了
+   * `plan` / `squads` / `keep` 一堆缓存，于是"谁改了它"永远说不清。
+   * 形状定义在 `core/v4/types.ts`，这里只留一个结构占位，免得 types 反向依赖 v4。
+   */
+  v4?: {
+    decision?: { kind: string; cityId?: string; since: number; untilTurn: number; reason: string } | null;
+    squad?: { id: string; cityId: string; formedAt: number; want: number } | null;
+  } | null;
+}
+
+/** 收尾计划（接管废墟）的跨回合记忆 */
+export interface AiExpedition {
+  /** 还剩几座废墟，先追哪一座 */
+  cityId: string;
+  /** 哪一回合立的 */
+  since: number;
+}
+
+/**
+ * 排序层记忆的形状（和 `ai-plan.ts` 的 `PlanMemo` 一致）。
+ *
+ * 在 types 里重写一份而不是 import：`ai-plan.ts` 依赖 types，反过来 import
+ * 会成环。两边字段必须同步，改一处记得改另一处（探针会撞出来）。
+ */
+export interface PlanMemoLike {
+  id: string;
+  valueAt: number;
+  since: number;
+  /** 每条计划自己的口袋：planId → 状态，互不干扰 */
+  pockets: Record<string, Record<string, unknown>>;
+  /**
+   * 跨计划存活的计数器：**不随当值计划换人而清空**。
+   *
+   * 口袋（pockets）只保留"这一刻当值"的计划，计划一退场口袋就丢。
+   * 但有些计数必须活得比计划久——比如"这座桥被拆了几次"，它正是
+   * 用来决定"还要不要继续修"的；放口袋里就会每退场一次归零，
+   * 放弃条件永远不成立（2026-11-21 实测 seed 34：桥被拆 10 次，
+   * 计数只涨到 1 就被清回去了）。
+   */
+  keep?: Record<string, unknown>;
+  cooldown?: Record<string, number>;
+}
+
+/**
+ * 一支编队（实体，不是统计分段）。
+ *
+ * 2026-11-21 用户否掉了第一版"按到主攻城的距离分前/中/后"：
+ * 32×32 上所有单位都落在"后队"，高时代射程远、移速快时"后队"的作用和前队一样——
+ * **死距离是硬编码阈值，换张图或换个扩 展包就失效**。
+ *
+ * 正确的东西是编队本身：一次性收拢一批**无编队**的单位，编成之后成员固定，
+ * 整队一个目标出发；后方继续组下一支。解散只有三种：全灭 / 收到撤退 / 伤亡过重。
+ */
+export interface AiSquad {
+  /** 'atk-1' / 'atk-2'：后方可以并行组建下一支 */
+  id: string;
+  /**
+   * attack/defend：按战斗编队那套走（收拢、出发、协同）。
+   * build：建造编队（2026-11-22）——2 个工人，目标是**一个点**（渡口/桥点），
+   *        由计划层下指令，不走"凑够人数才出发"这一套。
+   */
+  role: 'attack' | 'defend' | 'build';
+  /** forming：还在收拢；marching：已经出发 */
+  state: 'forming' | 'marching';
+  /** 编成时的成员（固定；死了就从这里剔掉，不补人） */
+  memberIds: string[];
+  /** 目标城；null = 还没定 */
+  targetCityId: string | null;
+  /** 建造编队的目标点（渡口/桥点）；只有 `role === 'build'` 用 */
+  targetPoint?: { x: number; y: number } | null;
+  since: number;
+  /** 组建时打算要几个人：缺口 = want − 实到，缺口反馈给生产端。规模由战略配额给 */
+  want: number;
+  /**
+   * 队形密集度：队里最前和最后**允许**差几格。
+   *
+   * 主力小（3~4：挤得紧、能互相掩护），侦查大（8+：散开才看得见）。
+   * 它同时替代了老的"协同前进"（`aheadOfLine`）——超过密集度就跑得快的等一等，
+   * 不用再单独算一条"你比战线靠前"。
+   */
+  spread: number;
+  /** 已经报给生产端的兵种（别每回合重复请求） */
+  requested: string[];
+}
+
+/**
+ * 编队上报：编队层往回说的东西（反向通道的雏形）。
+ *
+ * 队形用**相对**的数（spread = 队里最靠前和最靠后的距离差），
+ * 不用"到城的绝对距离"——那个随地图尺寸和时代变，是上一版翻车的原因。
+ */
+export interface AiSquadReport {
+  id: string;
+  /** 编队类型：attack/defend 战斗，build 建造（工人） */
+  role?: AiSquad['role'];
+  state: AiSquad['state'];
+  /** 还剩几个人 */
+  count: number;
+  /** 队里最靠前那个人离目标的距离 */
+  lead: number;
+  /** 队形散布：最前和最后差几格（太大 = 散兵线，太小 = 挤成一团挨溅射） */
+  spread: number;
+  /** 连续几回合没推进 */
+  stalled: number;
+  /** 这一回合掉了几个人 */
+  lost: number;
+  /** 上报结论 */
+  note: 'advance' | 'blocked' | 'attrition' | 'thin';
+}
+
+/** 一回合的编队上报（结论有变化才记一条） */
+export interface AiSquadLog {
+  turn: number;
+  me: PlayerId;
+  /** 这一回合的主攻城市 */
+  cityId: string | null;
+  squads: AiSquadReport[];
+  /**
+   * 下面四个是 **v4 专用**（D6，2026-11-26）：把"为什么"写进回放。
+   *
+   * 有了它们，回放不用读代码就能回答三个问题：
+   * 这一手为什么不造兵（`spend`）· 为什么升 / 不升（`upgrade` / `upgradeBlocked`）· 为什么做这件事（`reason`）。
+   * 老记录没有这几个字段，读的时候按可选处理。
+   */
+  kind?: string;
+  reason?: string;
+  spend?: { mode: string; cap?: number; why: string };
+  upgrade?: { kind: string; cityId: string | null; targetEra: number | null; why: string } | null;
+  upgradeBlocked?: string | null;
+}
+
+/** 决战时机的一条判决 */
+export interface AiCallTrace {
+  turn: number;
+  me: PlayerId;
+  marchTurns: number;
+  /** 记忆里（此刻看不见）的敌方战力：按 0.85^age 折算，8 回合清零 */
+  knownPower?: number;
+  /** 记忆中仍计入的敌方单位数 */
+  knownUnits?: number;
+  /** 对目标城守军的情报置信度 0~1（决策时用的那个数） */
+  intelConf?: number;
+  myPower: number;
+  foePower: number;
+  myPerTurn: number;
+  foePerTurn: number;
+  call: 'attack' | 'develop';
+  why: string;
+}
+
+/** 计划当值的一条记录（换计划时记一条） */
+export interface AiPlanTrace {
+  turn: number;
+  me: PlayerId;
+  /** 当值的计划；null = 这一回合没有任何计划（权重型多条时用 + 连起来） */
+  plan: string | null;
+  /** 为什么是它 */
+  reason: string;
+  /** 当时各条的估值（取整），按高到低 */
+  values: Array<{ id: string; value: number }>;
+  /** 当时合成出来的净权重（战略姿态就是从这里读 x / y） */
+  net?: { attack: number; build: number; econ: number; save: number; advance?: number };
+}
+
+/**
+ * 战略层的一次判决（写进 `GameState.aiDecisions`，导出成 sidecar）。
+ *
+ * 字段刻意只放"当时看到的数"，不放结论的推导过程：
+ * 推导是会改的，数不会。回看时按数自己重推一遍，比读一段旧的解释靠谱。
+ */
+export interface AiDecision {
+  turn: number;
+  me: PlayerId;
+  /** 用的是哪一档模型（见 ai-v3 的 `desiredEraOf`）：const / foe / march / pace */
+  model: string;
+  /** 我方当前时代（最高的那座好城） */
+  era: number;
+  /** 对面当前时代（迷雾里只看得到已知的城） */
+  foeEra: number;
+  /** 这档模型算出来的决战时代；0 = 不表态 */
+  desiredEra: number;
+  /** 一句话理由，给看回放的人 */
+  why: string;
+}
+
 export interface AiIntent {
-  goal: 'unit' | 'hero' | 'era' | 'rebuild';
+  goal: 'unit' | 'hero' | 'era' | 'rebuild' | 'goal';
+  /** `goal === 'goal'` 时攒的是哪条产业链的哪一段 */
+  goalId?: string;
+  stepId?: string;
   /** `goal === 'unit'` 时攒的是哪个兵种 */
   unitId?: string;
   /** `goal === 'era'` 时的城、`goal === 'rebuild'` 时的废墟 */
@@ -1671,7 +2355,7 @@ export interface OrderDirective {
 export type BoardId = string;
 
 /** 这一张图是什么——地图列表的图标、以及"要不要跑气候/灵气"都看它 */
-export type BoardKind = 'planet' | 'station' | 'orbit';
+export type BoardKind = 'planet' | 'station' | 'orbit' | 'shadow';
 
 /**
  * 一张棋盘。
@@ -1873,6 +2557,38 @@ export interface Transit {
   cargo: Unit[];
 }
 
+/** 一次点亮留下的痕迹：这一格亮到 `until` 那个行动序号（含）为止 */
+export interface RevealMark {
+  /** 地球格号 */
+  i: number;
+  /** 亮到第几次行动（含）。`turn > until` 就灭 */
+  until: number;
+}
+
+/**
+ * 地上的战利品（2026-11-29，肉鸽"真拾取"）。
+ *
+ * 只记"从什么兵种身上掉的"，**不记具体物品**——因为规则层不该知道装备表。
+ * 兵种 → 物品的映射留给肉鸽那一层（`items.ts` 的 `lootForType`），
+ * 这样"打死了什么东西会掉什么"是上层的事，规则内核保持中立。
+ */
+export interface LootDrop {
+  x: number;
+  y: number;
+  /** 掉落的来源兵种 id（结算时折算成物品） */
+  fromType: string;
+}
+/**
+ * 地图上的箱子（2026-11-29，肉鸽"搜"的正主）。
+ *
+ * `tier` 只表示"这一箱值多少"（1 散落 / 2 上锁 / 3 守卫），
+ * **不记具体物品**——和 `LootDrop` 一样，规则层不认装备表。
+ */
+export interface Chest {
+  x: number;
+  y: number;
+  tier: 1 | 2 | 3;
+}
 export interface GameState {
   version: number;
   /** 种子化随机的种子，所有随机都必须从这里派生 */
@@ -1881,15 +2597,39 @@ export interface GameState {
   config: MatchConfig;
   /**
    * 本局实际使用的兵种表（内置 + 自定义）。
+   * 规则结算共享这份定义，变更兵种表时替换整张表。
    * 放在 state 里而不是查全局表，是为了让存档自包含：
    * 你把对局发给同学，对方不需要有同样的代码也能接着玩。
    */
   unitTypes: Record<string, UnitTypeDef>;
+  /**
+   * 地图上的箱子。走上去就开（把里面的东西变成 `drops`，同一步捡起来）。
+   * 只有肉鸽会填，普通对局恒为 undefined。
+   */
+  chests?: Chest[];
+  /**
+   * 谁能开箱、谁能捡地上的东西。**只有这一个席位**。
+   *
+   * 为什么要有它（2026-11-29 用户抓的问题）：不限制的话，敌人路过也会把箱子开掉——
+   * 它们没有结算流程，开了等于白开，"AI 顺手吃了你惦记的箱子"变成纯随机挫败。
+   * 普通对局不设，等于谁都不能开（`drops`/`chests` 本来也不存在）。
+   */
+  lootOwner?: PlayerId;
+  /** 本关可用的钥匙数（开锁箱扣 1）。结算时写回 run.keys。只有肉鸽会填。 */
+  lootKeys?: number;
+  /**
+   * 地上的战利品。**只有肉鸽会往里写**，普通对局恒为 undefined。
+   * 走上去就自动捡（见 `rules.ts` 的 `pickUpAt`），捡到的记到 `picked`。
+   */
+  drops?: LootDrop[];
+  /** 这一局谁捡到了什么（结算时按拾取者填装备格，捡到的人死了就白捡） */
+  picked?: { unitId: string; fromType: string }[];
   /** 行动序号：每结束一次回合 +1 */
   turn: number;
   current: PlayerId;
   w: number;
   h: number;
+  /** 对局结算通过 setBoardTile 替换格子，保留前一手与存档的地形。 */
   tiles: Tile[];
   /**
    * 地球**以外**的棋盘（月球、空间站、小行星……），按 id 索引。
@@ -1899,6 +2639,19 @@ export interface GameState {
    * 取图一律用 `core/board.ts` 的 `boardOf()`，不要自己判断。
    */
   boards?: Record<BoardId, Board>;
+  /** 缺省表示旧档的桥仍编码为地形，读取时迁移。 */
+  bridgeFormat?: 1;
+  /**
+   * **被事件点亮的格子**（地球格号 + 亮到哪个行动序号）。
+   *
+   * 「点亮」是关卡事件的一种动作（`{ kind: 'reveal', zone, turns? }`）：写进来的
+   * 格子在一段时间内对所有人可见，到了 `until` 那个行动序号之后就重新没入迷雾。
+   * 用在"终点在哪""伏兵从哪儿冒出来"这类不该让玩家瞎猜、但也不该白送情报的地方。
+   *
+   * 只记地球：关卡事件本来就只作用于地球那张图（`applyTerrainEvent` 同理）。
+   * 旧存档 / 没点亮过的对局是 undefined，等于"一格都没点亮"。
+   */
+  revealed?: RevealMark[];
   /**
    * 侦察情报（遥感观测这类）。可选：只有太空战争会写。
    *
@@ -1921,9 +2674,25 @@ export interface GameState {
    * 旧存档是 `undefined`，等于"天上没人"。
    */
   transit?: Transit[];
+  /** 固定设施，包括仍占据原城址的废墟。 */
   cities: City[];
+  /** 参与单位回合、部署与运输的棋子。 */
   units: Unit[];
   players: Record<PlayerId, PlayerState>;
+  /**
+   * 扩展的**格子叠加层**：id → 地球格号。
+   *
+   * 用来放"派生、但换得太勤不值得实时算"的东西——目前只有「黑暗动乱」的暗影领域。
+   * 约定：**每回合末由投下它的扩展整份重写**，别的一律只读。
+   * 这样局面里存着的就是"玩家看到的那一帧"，AI、规则、界面读到的是同一份，
+   * 不会出现"显示能打、点下去说不行"。
+   *
+   * 为什么不做成实时计算：诡异一边走一边刷新，一次移动就要重铺整片区域，
+   * 而 `visionOf` / `effectiveRange` 是每个兵、每个候选、每一帧都要问的热路径。
+   *
+   * 只在**地球**上用（格号是 `tiles` 的下标）。多图之后要按图分开，见文件里的说明。
+   */
+  overlays?: Record<string, number[]>;
   /**
    * 运行时的 AI 托管开关。
    *
@@ -1978,6 +2747,138 @@ export interface GameState {
    */
   aiIntent?: Partial<Record<PlayerId, AiIntent>>;
   /**
+   * 产业链目标的承诺（见 `AiCommit`）。旧存档没有这个字段，读出来是 undefined，
+   * 语义正好等于"没有在追任何产业链"。
+   */
+  aiCommit?: Partial<Record<PlayerId, AiCommit>>;
+  /**
+   * AI 的跨回合记忆（2026-11-20 起两份记忆合并到这里）。
+   *
+   * `aiIntent` / `aiCommit` 是旧字段，只为老存档保留：读的时候如果 `aiFocus`
+   * 没有，就回落到它们；写一律写 `aiFocus`。等老存档自然淘汰了可以删。
+   */
+  aiFocus?: Partial<Record<PlayerId, AiFocus>>;
+  /**
+   * 战略层的**判决日志**（默认不记，开了 `config.aiEraModel` 才写）。
+   *
+   * 为什么放在 state 里而不是直接在 AI 里写文件：AI 必须是纯的（不碰 IO、
+   * 不碰 Math.random），否则回放和联机都会分叉。所以只往局面里记，
+   * 由跑批脚本在导出回放时一并写成 sidecar（`<回放>.decisions.jsonl`）。
+   *
+   * 回放只能看"它做了什么"，看不到"它为什么"——这一列就是补后半句的。
+   */
+  aiDecisions?: AiDecision[];
+  /**
+   * 计划当值记录（只记变化）。给"计划有没有被真的用上"提供可查的证据：
+   * 一条计划 value 写坏了，表现就是"AI 一点反应都没有"，和没装一模一样。
+   */
+  aiPlanTrace?: AiPlanTrace[];
+  /**
+   * 决战时机的判决记录（每席每回合一条，只记"结论变了"的那些）。
+   * 回放时对着看"它当时觉得该打还是该等"。
+   */
+  aiCalls?: AiCallTrace[];
+  /** 编队上报（只记结论变化，上限 200 条）：给"下面有没有回话"留证据 */
+  aiSquads?: AiSquadLog[];
+  /**
+   * 上一次"回合开始时"的资源存量（AI 用来判断"产得够不够"）。
+   *
+   * 为什么不看绝对值：引擎里没有"每回合消耗多少粮/材"这个概念——支出是离散
+   * 事件（造一个兵、盖一座楼），不是流量。所以只能看**趋势**：
+   * 存量在掉 = 供不上，该补产出建筑了；持平或涨 = 够了。
+   */
+  /**
+   * 临时地形改造（2026-11-22，精灵女王的「林海」）：只记原始地形与到期回合，
+   * 到期由 `turnStartSkills` 还原。森林会牵动移速/视野/护甲/穿林/林地之主一整套
+   * 判定，逐个加 if 迟早漏；直接改 tiles，所有系统天然一致。
+   */
+  terrainPatches?: Array<{ x: number; y: number; from: Terrain; until: number }>;
+  aiResMark?: Partial<Record<PlayerId, { turn: number; stock: Record<string, number> }>>;
+  /**
+   * 僵持计数（AI 用，2026-11-15）。
+   *
+   * "双方连着几个动作都没掉血"是这游戏最典型的死局前兆：两边都在集兵、
+   * 谁都不肯先踏进对方射程，于是一路拖到回合上限。这里只记两件事：
+   * 上一次算账时两边战斗单位的总血量，以及**连续多少次 AI 决策没有掉血**。
+   * 数量变了就清零——有伤亡就说明局面在动，不需要破局。
+   *
+   * 只由 AI 自己读写，不改变任何合法动作；旧存档没有这个字段，
+   * 读出来是 undefined，语义正好等于"从没僵持过"。
+   */
+  aiStale?: { hp: number; n: number };
+  /**
+   * 本回合的"单兵接管"结果（2026-12-01，见 `core/unit-ai-turn.ts`）。
+   *
+   * ── 为什么必须放在局面里 ──────────────────────────────────────
+   *
+   * 和 `aiStale` / `levelState` 同一个理由，而且这里的代价更直接就显现了：
+   * 模块级缓存试过两版，**测试里连续跑几个同 seed 的小局面（turn / current 都一样）
+   * 会把上一局的接管表带过来**，六条断言瞬间全红。
+   *
+   * AI 决定这一步怎么走时会把几种走法在脑子里各试一遍，试的时候跑的是同一套结算。
+   * 记录放在模块里，试走那几遍会把它改乱——表现就是"有时候接管生效、有时候不生效"，
+   * 而且重开、读档、复盘全对不上。
+   *
+   * ── 结构 ────────────────────────────────────────────────────
+   *
+   * `turn` / `current` 是这张表属于哪一席；对不上就整张作废（三人局里
+   * 同一个 turn 内也会换席，所以两个都要看）。
+   * `claims` 只存**被接管**的兵（`actions` 为空表示"接管了但原地不动"）。
+   * `asked` 记已经问过的兵（含"问过但没接管"的），保证一回合只问一次——
+   * 帝骸渡里仙帝会召唤一批带 aiProfile 的召唤物，不缓存就是兵数×步数次重复追问。
+   */
+  aiUnitClaims?: {
+    turn: number;
+    current: PlayerId;
+    claims: Record<string, { actions: Action[]; reason?: string }>;
+    asked: string[];
+  };
+  /**
+   * 关卡进度：哪些事件已经触发过。
+   *
+   * **必须放在局面里**，不能放程序里。理由不是洁癖：电脑在决定这一步怎么走之前，
+   * 会把几种走法在脑子里各试一遍，试的时候跑的是同一套结算（事件也会被演练）。
+   * 记录若放在模块级变量里，试走那几遍会把它改乱，表现就是"有时候事件不触发"，
+   * 而且重开、读档、复盘全对不上——最难查的那种 bug。
+   *
+   * 普通对局没有这个字段，读出来是 undefined，语义正好等于"没有关卡"。
+   */
+  levelState?: {
+    fired: string[];
+    /**
+     * 每条事件**触发过几次**（2026-11-17）。
+     *
+     * `fired` 只回答"发生过没有"，而计数型条件要问"发生过几次"。
+     * 普通事件最多 1（触发过就不再进 pending），只有 `repeat` 的事件会往上涨。
+     *
+     * 老存档没有这一项：读的时候按 `fired` 兜底成 1（发生过就是至少一次），
+     * 不能因为加了这个字段就让老存档里的事件"没发生过"。
+     */
+    counts?: Record<string, number>;
+    /**
+     * 事件里 `{ kind: 'win' }` 判出的胜者（2026-11-17）。
+     *
+     * 存在这里而不是直接写 `s.winner`：`applyAction` 结尾会用 `checkWinner`
+     * 重新算一次，直接写会被覆盖。`checkWinner` 会**先认这个**。
+     */
+    decided?: PlayerId;
+    /**
+     * 还没登场的席位（关卡 `seats.hidden`）。
+     *
+     * 它们不占回合、不算出局、不参与"还剩几家"——但**仍然在 `seatsOf` 里**，
+     * 因为"这一局有几个席位"是配置决定的事实，不该随场上情况变。
+     */
+    hidden?: PlayerId[];
+    /**
+     * 刚刚被改过的地形。
+     *
+     * `seq` 每次改动 +1，界面靠它判断"这一手地形变了"，把那些格子闪一下。
+     * 不带这个的话，玩家只能从战报里读到"地形变了"——而他正看着棋盘，
+     * 更容易以为是显示坏了。
+     */
+    terrain?: { seq: number; cells: number[] };
+  };
+  /**
    * 指挥官模式（双人热座）：这一批计划谁已经交了。
    *
    * 只有热座用得上——单机人机时对面是 AI，它不需要"排完再交"；
@@ -1994,6 +2895,29 @@ export interface GameState {
   planStart?: PlayerId;
   nextUnitSeq: number;
   fog: boolean;
+  /**
+   * **看全图**（纯显示，2026-11-21）。
+   *
+   * 和 `fog` 分开：`fog` 是规则（这一局有没有战争迷雾），`showAll` 是
+   * "我想把整张图看清楚"。后者不改任何规则——AI 的视力、攻击的目标合法性
+   * 都不受影响。之所以要拆，是因为原来只有 `fog` 一个字段，
+   * 想看图就得关迷雾，一关 AI 全知，能打到视野外。
+   */
+  showAll?: boolean;
+  /**
+   * **玩家这一阵子点过"看全图"**（2026-11-27，用户定）。
+   *
+   * 为什么需要它：`state.showAll` 是"现在开着吗"，而玩家常常**看一眼就关掉**。
+   * 等轮到 AI 时 `showAll` 已经变回 false，AI 就又瞎了——而玩家刚刚明明看过。
+   * 所以玩家一动那个按钮就记一笔（开、关都记），AI **读到它就当自己也能看全图**，
+   * 读到之后**在自己这一手结束时清掉**（`aiNextActionV4` 返回 `null` 那一下）。
+   *
+   * 生命周期一句话：**从玩家点按钮起，到 AI 的下一个回合结束**。
+   *
+   * 只用在本地单机。联机里不能让"对面玩家点了看全图"变成"我这边 AI 全知"——
+   * 那等于把对手的兵力白送过来，所以联机时界面层不写这个字段。
+   */
+  seeAllSeen?: boolean;
   winner: PlayerId | null;
   /**
    * 已经退出的席位（认输 / 判弃权）。
@@ -2084,6 +3008,32 @@ export interface GameState {
    */
   fallen?: FallenRecord[];
   /**
+   * 从时间线上"暂时被抹掉"的单位（烂柯棋局）。
+   *
+   * 和 `fallen` 的区别：那是**死了**，这是**不在这一刻**。所以这里存的是整个
+   * 单位的快照，到期原样复制回来——血量、境界、技能、`custom` 全都在。
+   *
+   * 为什么不挂在施法者身上：施法者自己也可能被棋局吞掉（它就是最该躲进去的人），
+   * 挂在他身上会跟着一起消失。所以放在**局**上。
+   */
+  timeGap?: TimeGapRecord[];
+  /**
+   * 天衍四九的存档点（棋盘快照）。
+   *
+   * **只存棋盘**：单位的花名册与它们的血/坐标/状态。城市、金币、击杀数、
+   * 回合数都**不进快照**——作者定的口径是"只回滚棋盘，账目留下并标注"，
+   * 所以回到存点之后，那几回合的钱和人头照样算数，只是地图上发生过的
+   * 事情被抹掉了。
+   */
+  tianyan?: {
+    owner: PlayerId;
+    /** 存点的施法者：他倒下时自动回档（"人遁其一"） */
+    caster: string;
+    /** 存点时的 `s.turn`，只用来写"抹去了哪几回合" */
+    turn: number;
+    units: Unit[];
+  };
+  /**
    * 每方**按兵种**累计的击杀数：`killTally[击杀方][击杀者的兵种 id] = 人头数`。
    *
    * 为什么不数 `Unit.kills`：
@@ -2137,6 +3087,17 @@ export interface Mark {
   hidden?: boolean;
   /** kind 自己的小数据（伤害、半径、回合数……），解释权归 kind */
   data?: Record<string, number>;
+  /**
+   * kind 自己的**任意**数据。核心不读、不解释，只负责让它跟着存档走。
+   *
+   * 和 `data` 的分工：`data` 是"一堆数"（伤害、半径），这条是"还得记住是谁、
+   * 放在哪"这类**需要非数字**的东西。典型场景是「施法者移动后失效」——
+   * 场得记住是谁放的、当时站在哪，`data` 只收数字就装不下单位 id。
+   *
+   * 约定和 `Unit.custom` / `Tile.custom` 一样：**键带自己的命名空间**
+   * （修真包写 `custom.spell`），免得两个扩展撞同一个 key。
+   */
+  custom?: Record<string, unknown>;
 }
 
 export interface FallenRecord {
@@ -2152,9 +3113,22 @@ export interface FallenRecord {
   revived?: boolean;
 }
 
+/** 一段时间裂隙：谁、什么时候回来、回到哪 */
+export interface TimeGapRecord {
+  /** 完整快照（复制回来用） */
+  unit: Unit;
+  /** 还剩几个自己的回合 */
+  left: number;
+  /** 回来时落在哪 */
+  x: number;
+  y: number;
+  board?: BoardId;
+}
+
 /** 一次状态迁移的全部可能来源。新增玩法只在这里加分支。 */
 type ActionBase =
   | { type: 'MOVE'; unitId: string; x: number; y: number }
+  | { type: 'REBUILD'; unitId: string; cityId: string }
   | {
       type: 'ATTACK';
       unitId: string;
@@ -2164,7 +3138,7 @@ type ActionBase =
       /** 装甲：用哪件武器开火（不填就自动挑第一件能打的，再退到撞击） */
       weapon?: string;
     }
-  | { type: 'SIEGE'; unitId: string; cityId: string; x?: number; y?: number }
+  | { type: 'SIEGE'; unitId: string; cityId: string; x?: number; y?: number; weapon?: string }
   /**
    * 产兵。source 是城市（cityId）或军营（unitId），两者选其一。
    * 军营是"前线的产兵点"，用的还是最近城市的时代科技。
@@ -2236,7 +3210,15 @@ type ActionBase =
    */
   | { type: 'DISBAND'; unitId: string }
   /** 英雄技能：谁放、放哪个 */
-  | { type: 'HERO_SKILL'; unitId: string; skillId: string; targetX?: number; targetY?: number }
+  | {
+      type: 'HERO_SKILL';
+      unitId: string;
+      skillId: string;
+      targetX?: number;
+      targetY?: number;
+      /** 需要输入值的技能（钉头七箭书猜年龄、呼名落马术报名号） */
+      input?: string;
+    }
   /**
    * 扩展自定义的"单位操作"（学法术、遗忘法术、传功……）。
    *
@@ -2316,5 +3298,7 @@ export type ActionResult =
       state: GameState;
       /** 这一步把撤回封死了（见 SkillDef.irreversible）：界面据此清空撤回栈 */
       irreversible?: boolean;
+      /** MOVE 实际走过的锚点序列，包含起点和终点。 */
+      movePath?: Array<{ x: number; y: number }>;
     }
   | { ok: false; reason: string };

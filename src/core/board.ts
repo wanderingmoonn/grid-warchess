@@ -39,6 +39,19 @@ export interface BoardGrid {
   tiles: Tile[];
 }
 
+const sharedTiles = new WeakSet<Tile[]>();
+
+/** 保存视图或上一手的地形。之后的棋局写入通过 setBoardTile 分离数组。 */
+export function shareBoardTiles(tiles: Tile[]): Tile[] {
+  sharedTiles.add(tiles);
+  return tiles;
+}
+
+export function setBoardTile(board: Pick<BoardGrid, 'tiles'>, index: number, tile: Tile): void {
+  if (sharedTiles.has(board.tiles)) board.tiles = board.tiles.slice();
+  board.tiles[index] = tile;
+}
+
 /**
  * 取一张图的格子。
  *

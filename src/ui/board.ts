@@ -1,3 +1,4 @@
+import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 /**
  * 棋盘渲染。
  *
@@ -20,6 +21,7 @@
  * 在真机上等于把整套布局同步重算一遍，比动画本身贵得多。
  */
 
+import { hidesTerrainInFog } from '../core/blackout.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { markKindOf } from '../core/mark-registry.ts';
 import { unitStatBits } from '../core/info.ts';
@@ -28,15 +30,24 @@ import {
   cityName, 
   footprintOf, 
   isAirborne, 
+  orderedStatuses,
+  STATUS_REGISTRY,
   underConstruction, 
   utype,
   maxHpOf
 } from '../core/rules.ts';
+import { canAttack, canMove, isArmed, movePower } from '../core/rules.ts';
 import type { GameState, PlayerId, Unit } from '../core/types.ts';
 import { costLabel, resourceShort } from '../core/resources.ts';
 import type { ResourceCost } from '../core/resources.ts';
 import { heatStep } from '../core/heat.ts';
 import { unitArtUrl } from './unit-art.ts';
+import { hillRelief } from './hill-relief.ts';
+import type { AngledCamera } from './angled-camera.ts';
+import type { createAngledBoard } from './angled-board.ts';
+import { uiTerrainOn } from './terrain-art.ts';
+import { uiMotionAllowed } from './theme.ts';
+import { unitInsignia, unitRole } from './unit-insignia.ts';
 
 export interface BoardUi {
   selectedId: string | null;
@@ -166,6 +177,7 @@ export interface BoardUi {
  * 动画是锦上添花，不该让"棋盘能不能渲染"依赖它。
  */
 function playImpact(node: HTMLElement, strength: number): void {
+  if (!uiMotionAllowed(node)) return;
   const animate = node.animate;
   if (typeof animate !== 'function') return;
   const strong = strength >= 0.9;
@@ -188,6 +200,26 @@ function playImpact(node: HTMLElement, strength: number): void {
     composite: 'add',
   });
 }
+
+
+/**
+ * 城市时代 → 城区贴图档（2026-11-15）。
+ *
+ * 顺序就是 `ERAS` 的顺序（青铜→聚变），用**时代名派生的 slug** 而不是编号：
+ * 以后在中间插入一个时代，这里跟着插一格就行，不会整排错位。
+ */
+const CITY_ERA_SLUG = [
+  'bronze',
+  'iron',
+  'gunpowder',
+  'steam',
+  'mechanized',
+  'info',
+  'armor',
+  'fusion',
+] as const;
+
+const WATER_TONE: Readonly<Record<string, string>> = { shallow: 's', water: 'w', deep: 'd' };
 
 const TERRAIN_CLASS: Record<string, string> = {
   plain: 't-plain',
@@ -212,7 +244,14 @@ const TERRAIN_CLASS: Record<string, string> = {
   shallow: 't-shallow',
   lava: 't-lava',
   volcano: 't-volcano',
+  shadow: 't-shadow',
 };
+
+function ensureCombatCues(el: HTMLElement): void {
+  if (!el.querySelector('.combat-cues')) {
+    el.insertAdjacentHTML('beforeend', '<div class="combat-cues" aria-hidden="true"></div>');
+  }
+}
 
 function ensureStructure(el: HTMLElement): void {
   if (el.querySelector('.tiles')) return;
@@ -224,8 +263,9 @@ function ensureStructure(el: HTMLElement): void {
   // 最后两层都在棋子之上：烈度常驻层（上回合挨打）与它的一次性闪烁层（这一下打了哪）。
   // 闪烁层单独一层，是为了不污染常驻层的"内容相同就不写"缓存——那层按格累积、
   // 大多帧不变；这层每次动作都要重播动画，混在一起会互相把对方的 diff 打断。
-  el.innerHTML =
-    '<div class="tiles"></div><div class="board-view"></div><div class="marks"></div><div class="units"></div><div class="cities"></div><div class="heat"></div><div class="heat-flash"></div>';
+  el.insertAdjacentHTML('afterbegin',
+    '<div class="tiles"></div><div class="board-view"></div><div class="marks"></div><div class="units"></div><div class="cities"></div><div class="heat"></div><div class="heat-flash"></div>');
+  ensureCombatCues(el);
 }
 
 /**
@@ -244,6 +284,7 @@ interface TileLayer {
   cls: string[];
   /** 上一次写的角标 HTML（'' ＝ 没有角标） */
   badge: string[];
+  hillMask?: string;
 }
 
 const tileLayers = new WeakMap<HTMLElement, TileLayer>();
@@ -358,6 +399,7 @@ function writeUnitNode(node: HTMLElement, it: UnitItem): void {
  * 同一次绘制里也不会演两遍。老环境没有 `animate` 就退回 CSS 类（能动就行）。
  */
 function playChip(lag: HTMLElement, fromPct: number, toPct: number): void {
+  if (!uiMotionAllowed(lag)) return;
   const frames: Keyframe[] = [
     { width: `${fromPct}%`, opacity: 0.95, offset: 0 },
     { width: `${fromPct}%`, opacity: 0.95, offset: 0.4 },
@@ -451,7 +493,14 @@ function hpClass(ratio: number): string {
 
 /** 时代用罗马数字表示，比阿拉伯数字更像"时代" */
 function romanEra(era: number): string {
-  return ['I', 'II', 'III', 'IV', 'V'][era - 1] ?? String(era);
+  /*
+   * 八档都在表里（2026-11-16 补 VI~VIII）。
+   *
+   * 之前只写到 V，第六时代之后会掉回阿拉伯数字——棋盘上于是出现
+   * "I / V / 6 / 7 / 8" 混排：同一枚角标两种写法，看着像出了 bug。
+   * 兜底保留 String(era)：以后再加时代没来得及补表，也只是数字而不是空。
+   */
+  return ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][era - 1] ?? String(era);
 }
 
 /**
@@ -468,7 +517,83 @@ function incomeBadgeOf(cost: ResourceCost): string {
   return first ? `+${first[1]}${resourceShort(first[0])}` : '';
 }
 
-export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): void {
+/* `.board` 的内边距：左右各 6px、上下各 6px。格局要减掉它才是内容区 */
+export const BOARD_PAD = 12;
+
+export interface BoardBox {
+  /** 棋盘外框（含 padding） */
+  w: number;
+  h: number;
+  /** 一格多宽 —— 长宽同值，这就是"格子是正方形"的保证 */
+  cell: number;
+}
+
+/**
+ * 算棋盘该占多大。
+ *
+ * **不能拿 `min(容器宽, 可用高)` 当棋盘边长**——那只对正方形地图成立。
+ * 地图允许 8~40 的长宽各自取值（`12×10` 这种），一旦外框是方的、格子又按
+ * `repeat(w,1fr)` 均分，格子就会被拉成长方形：短的那边被抻长。
+ * 玩家在 2026-11-16 的实机上就是这么发现的。
+ *
+ * 正确做法是**先算一格多大，再反推外框**：宽、高各除一次取小的，
+ * 这样两轴的格宽必然相同，格子恒为正方形，多出来的屏幕空间留白。
+ *
+ * 地板沿用原来的语义（整块不小于 160px）：图太大时宁可让格子小于 16px，
+ * 也不要让棋盘撑破容器。
+ */
+export function fitBoardBox(cols: number, rows: number, availW: number, availH: number): BoardBox {
+  const c = Number.isFinite(cols) && cols > 0 ? Math.round(cols) : 1;
+  const r = Number.isFinite(rows) && rows > 0 ? Math.round(rows) : 1;
+  const innerW = Math.max(0, availW - BOARD_PAD);
+  const innerH = Math.max(0, availH - BOARD_PAD);
+  const fit = Math.min(innerW / c, innerH / r);
+  // 地板：整块不小于 160（和旧行为一致），换算成"一格"就是 160 / 长边
+  const floor = 160 / Math.max(c, r);
+  const cell = Math.max(fit, floor);
+  return {
+    w: Math.round(cell * c + BOARD_PAD),
+    h: Math.round(cell * r + BOARD_PAD),
+    cell,
+  };
+}
+
+/*
+ * 只刷新格宽和纹理取景尺寸，不重画棋盘。
+ *
+ * `fitBoard()` 改的是棋盘外框尺寸，格子是按 `1fr` 排的，会自己跟着走；
+ * 但 `--cell` 是 `renderBoard()` 里写的，缩放/窗口变化之后它还是旧值。
+ * 于是"按格取景"的背景（丘陵纹理、水面波光）用旧格宽算偏移，图案在格边界上
+ * 对不齐——表现就是"断开"，点一下棋盘触发重画又好了。
+ * 这个函数让 fitBoard 在改完尺寸后把格宽补上。
+ */
+export function refreshCellVar(el: HTMLElement, cols: number, rows: number): void {
+  if (!Number.isFinite(cols) || cols <= 0 || !Number.isFinite(rows) || rows <= 0) return;
+  const width = (el.clientWidth - BOARD_PAD) / cols;
+  const height = (el.clientHeight - BOARD_PAD) / rows;
+  setVar(el, '--cell', `${Math.max(18, width)}px`);
+  // 大图的字可以设最小字号，纹理取景仍要按实际格宽，才能跨格接起来。
+  if (width > 0 && height > 0) {
+    setVar(el, '--actual-cell-x', `${width}px`);
+    setVar(el, '--actual-cell-y', `${height}px`);
+  }
+}
+
+/**
+ * 画棋盘。
+ *
+ * `only` 是"只重画这几格"的快路径：拖动刷地形时，一次划过十几格，
+ * 每格都走完整重绘（雾视图、棋子层、城市层、侧栏）就是自己给自己找卡。
+ * 那种场合真正变的只有格子自己的 class，其余各层一个节点都不用碰。
+ * 传了 `only` 就**只动格子层**：棋子/城市/地上的东西/烈度都不重画，
+ * 调用方必须确保这几层确实没变（刷地形改不了它们，所以是安全的）。
+ */
+export function renderBoard(
+  el: HTMLElement,
+  view: PlayerView,
+  ui: BoardUi,
+  only?: ReadonlySet<number>,
+): void {
   ensureStructure(el);
   const s = view.state;
   const tilesEl = el.querySelector<HTMLElement>('.tiles');
@@ -480,13 +605,14 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
   // 读的是 dataset 不是 rect：位置本来就是按格坐标算的，四个数字在手边，
   // 没必要为此让浏览器把布局算一遍。
   const prevPos = new Map<string, { x: number; y: number }>();
-  unitsEl.querySelectorAll<HTMLElement>('.unit').forEach((node) => {
-    const id = node.dataset.id;
-    if (id) prevPos.set(id, { x: Number(node.dataset.x), y: Number(node.dataset.y) });
-  });
+  if (!only) {
+    unitsEl.querySelectorAll<HTMLElement>('.unit').forEach((node) => {
+      const id = node.dataset.id;
+      if (id) prevPos.set(id, { x: Number(node.dataset.x), y: Number(node.dataset.y) });
+    });
+  }
 
-  const cellSize = Math.max(18, (el.clientWidth - 12) / s.w);
-  setVar(el, '--cell', `${cellSize}px`);
+  refreshCellVar(el, s.w, s.h);
   setVar(el, '--cols', String(s.w));
   setVar(el, '--rows', String(s.h));
 
@@ -500,19 +626,40 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
    * 这个 class 只做一件事：让 CSS 把这些**逐格**的昂贵效果关掉（见 style.css
    * 的 `.board.big` 段），换成纯色块。规则一行不动。
    *
-   * 阈值选 1024：32×32 关雾打起来很流畅，64×64 才是需要保护的那一档。
+   * 阈值改成 **>= 1024**（2026-11-14）：原来写 > 1024，32×32 正好 1024 格，
+   * 落在"小图"这一侧——于是 32×32 上水面动画（每格两层渐变在动）、
+   * 逐格 `::after` 过渡全都开着，开关迷雾时要重绘一千格带贴图的元素，
+   * 实测中位 137ms、最差 242ms，就是用户说的卡顿。
+   *
+   * 32×32 上格子只有 ~40px，动画几乎看不出，关掉不亏。
    */
-  el.classList.toggle('big', s.w * s.h > 1024);
+  el.classList.toggle('big', s.w * s.h >= 1024);
 
   // 浓雾（blackout 扩展）：连地形都不给看。
   // 基础规则的雾只遮单位，地图本身永远可见；这个扩展把"地图"也遮掉——
   // 视野外只剩一片黑，城市要侦察到才画得出来。
-  const blackout = s.fog && s.config.expansionIds.includes('blackout');
+  const blackout = s.fog && hidesTerrainInFog(s.config.expansionIds);
   el.classList.toggle('blackout', blackout);
 
   const visibleSet = new Set(view.visible);
   // 浓雾下"去过、此刻看不见"的格：按记忆里的样子画，压暗一档
   const rememberedTiles = view.rememberedTiles;
+  /*
+   * 每格**画出来的**是什么地形（外缘阴影要用它算邻接）。
+   *
+   * 不能直接用 `tile.terrain`：雾里看到的是**记忆**里的地形（`memo`），
+   * 浓雾没去过的更是 `unknown`。第一版拿真地形算邻接，于是阴影画在了
+   * "看着相同、实际不同"的地方——用户的原话是"丘陵之间莫名其妙多了阴影，
+   * 丘陵和别的地形之间几乎没有"。看着一样就该是一条平边，这是硬要求。
+   */
+  const dispTerrain: string[] = new Array(s.w * s.h).fill('');
+  for (let i = 0; i < s.w * s.h; i++) {
+    const t = s.tiles[i];
+    if (!t) continue;
+    const lit = !blackout || visibleSet.has(i);
+    const memo = lit ? undefined : rememberedTiles.get(i);
+    dispTerrain[i] = blackout && !lit && memo === undefined ? 'unknown' : (bridgeAt(t) ? 'bridge' : memo ?? surfaceTerrain(t));
+  }
   const reachSet = new Set(ui.reach);
   const aimSet = new Set(ui.aimTiles);
   const skillThreatSet = new Set(ui.skillThreatTiles);
@@ -525,9 +672,11 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
   // 这一下刚打出去的格子：过一会儿由调用方清掉，这里只负责画出来
   const flashSet = ui.heatFlash ?? null;
   const targetPositions = new Set<number>();
-  for (const id of ui.targets) {
-    const u = s.units.find((x) => x.id === id);
-    if (u) targetPositions.add(u.y * s.w + u.x);
+  if (ui.targets.length > 0) {
+    const targetIds = new Set(ui.targets);
+    for (const unit of s.units) {
+      if (targetIds.has(unit.id)) targetPositions.add(unit.y * s.w + unit.x);
+    }
   }
 
   // ---- 格子 ----
@@ -554,45 +703,14 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
       const jx = ((x * 37 + y * 61) % 7) * 3;
       const jy = ((x * 53 + y * 17) % 7) * 3;
       /*
-       * 地形 tile 的变体号（0/1/2）——**按"林子深处/中间/边缘"分配**，不是随机。
+       * 森林的疏密（`data-v`）**不在这里定**。
        *
-       * 第一版用 (x*7+y*13)%3 纯按坐标取模：技术上确实"不连续"，但观感上
-       * 三种树一格一换，像把三张贴纸随手撒在格子上，一片林子看不出结构。
+       * 它取决于"周围几格是林子"，而那要按**画出来的地形**算（雾里看到的是记忆里的
+       * 地形，见下面 dispTerrain）。这条信息在渲染循环里才有，所以放到那儿写。
        *
-       * 现在按 8 邻居里有几格是同种地形来分层：
-       *   5~8 个 → 深处（0，大冠树）—— 林子的芯
-       *   2~4 个 → 中间（1，针叶）—— 过渡带
-       *   0~1 个 → 边缘（2，灌木）—— 贴着草地的边
-       * 单格孤立的树自然全是灌木，成片的林子外面一圈灌木、里面大树，
-       * 远看就有"林缘 → 林心"的层次。
-       *
-       * 再叠一点按坐标的微扰（约 1/9 的格子顺延一档），否则同一层会过于整齐。
+       * 那段算 8 邻居数的代码（ring/variant）随之删掉——它服务的是旧的"深处/过渡/
+       * 林缘三档"，而灌木那一档已经去掉，改成"四邻全是林子就多长一棵针叶"。
        */
-      const terrainAt = (tx: number, ty: number): string | null =>
-        tx < 0 || ty < 0 || tx >= s.w || ty >= s.h
-          ? null
-          : (s.tiles[ty * s.w + tx]?.terrain ?? null);
-      const here = s.tiles[i]?.terrain ?? null;
-      let same = 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if (dx === 0 && dy === 0) continue;
-          if (terrainAt(x + dx, y + dy) === here) same += 1;
-        }
-      }
-      /*
-       * 同种地形之间不要画格子线。
-       *
-       * `.tile` 有 1px 的右边框和下边框——那是给"每格都是一个独立方块"用的，
-       * 但同种地形连成片时，那些线拼成一张桌子，整块草地看起来是"表格"而不是"地面"。
-       * 热门战棋（Advance Wars / Wargroove）的地面之所以连成一片，一半功劳在这里。
-       *
-       * 只看右和下：左上由邻居负责，不重复画。
-       */
-      const joinR = terrainAt(x + 1, y) === here ? '1' : '0';
-      const joinD = terrainAt(x, y + 1) === here ? '1' : '0';
-      const ring = same >= 5 ? 0 : same >= 2 ? 1 : 2;
-      const variant = (ring + ((x * 17 + y * 23) % 9 === 0 ? 1 : 0)) % 3;
       /*
        * 稀疏地形的装饰密度：约 1/5 的格子带一个小图案，其余留白。
        *
@@ -602,11 +720,11 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
        */
       const deco = (x * 31 + y * 17) % 5 === 0 ? '1' : '0';
       /*
-       * `--x/--y` 也一起给：开了地形材质之后，每格要按**格坐标**去大图上取景，
-       * 相邻格取相邻区域，整盘才是一张连续的地面（而不是每格一张小贴图）。
+       * `--x/--y` 也一起给：丘陵的纹理要按格坐标去大图上取景，
+       * 相邻格取相邻区域，整片才是一块连续的地面。
        */
       shell.push(
-        `<div class="tile" data-x="${x}" data-y="${y}" data-v="${variant}" data-d="${deco}" data-jr="${joinR}" data-jd="${joinD}" style="--jx:${jx}px;--jy:${jy}px;--x:${x};--y:${y}"></div>`,
+        `<div class="tile" data-x="${x}" data-y="${y}" data-d="${deco}" style="--jx:${jx}px;--jy:${jy}px;--x:${x};--y:${y}"></div>`,
       );
     }
     // 直接写 innerHTML，绕开 paintLayer 的"内容相同就不写"——
@@ -622,9 +740,26 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
     tileLayers.set(tilesEl, layer);
   }
 
+  const { terrain } = el.ownerDocument.documentElement.dataset;
+  if (terrain === 'on') {
+    const hillMask = dispTerrain.map((kind) => {
+      if (kind === 'hill') return '1';
+      return kind === 'mountain' || kind === 'plateau' ? '2' : '0';
+    }).join('');
+    if (layer.hillMask !== hillMask) {
+      const relief = hillRelief(el.ownerDocument, s.w, s.h, hillMask);
+      layer.hillMask = hillMask;
+      tilesEl.classList.toggle('has-hill-relief', Boolean(relief));
+      if (relief) setVar(tilesEl, '--hill-relief', relief);
+      else tilesEl.style.removeProperty('--hill-relief');
+    }
+  }
+
   for (let y = 0; y < s.h; y++) {
     for (let x = 0; x < s.w; x++) {
       const i = y * s.w + x;
+      // 快路径：只碰这一段里点名的那几格
+      if (only && !only.has(i)) continue;
       const tile = s.tiles[i];
       const node = layer.nodes[i];
       if (!tile || !node) continue;
@@ -633,11 +768,63 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
       const lit = !blackout || visibleSet.has(i);
       const memo = lit ? undefined : rememberedTiles.get(i);
       const seen = lit || memo !== undefined;
-      let cls = seen ? `tile ${TERRAIN_CLASS[memo ?? tile.terrain] ?? 't-plain'}` : 'tile unknown';
+      let cls = seen ? `tile ${TERRAIN_CLASS[dispTerrain[i] ?? 'plain'] ?? 't-plain'}` : 'tile unknown';
       if (memo !== undefined) cls += ' remembered';
       if (lit && tile.cityId) {
         const city = s.cities.find((c) => c.id === tile.cityId);
-        if (city) cls += ` own-${city.owner}`;
+        if (city) {
+          cls += ` own-${city.owner}`;
+          /*
+           * 城区的贴图档（`data-era`）：由这座城的**时代等级**决定（2026-11-15）。
+           *
+           * 视觉身份定成"城区"——一片屋顶与街巷，而不是一座要塞的立面。
+           * 时代一升，屋顶的形制也该跟着换：
+           *   青铜/铁器/火器 → `civil`（夯土街、木构与茅草·陶瓦）
+           *   蒸汽 → 以后补 `brick`（砖瓦、烟囱），现在先用 `civil`
+           *   机械化/信息化 → `concrete`（平顶、沥青街、玻璃格）
+           *   装甲/聚变 → 以后补 `alloy`（合金板、发光管线），现在先用 `concrete`
+           *
+           * 档位名直接用时代名派生的词（civil/brick/concrete/alloy），
+           * 别用数字：以后加时代不会让 1~8 的映射全乱。
+           */
+          node.dataset.cityEra = CITY_ERA_SLUG[Math.min(CITY_ERA_SLUG.length, Math.max(1, city.era)) - 1]!;
+          /*
+           * 城市块的边长与"这一格在块内的偏移"（2026-11-16）。
+           *
+           * 为什么需要：512 的城区贴图**不是无缝图**，平铺时每隔几格就会露一条
+           * 接缝——倍数调小（镜头拉近）时这条缝会正好穿过城里，看着就是"断层"。
+           * 渐变混合消不掉它，镜像拼接又会变成万花筒。
+           *
+           * 所以改成**一座城铺一整张图**：`background-size` 按块边长算，
+           * 位置按块内偏移算。这样接缝只会出现在城的边界上——那里本来就画着城墙，
+           * 看不出来。代价是同代的城市图案相同，靠 `--city-jitter` 做一点色差区分。
+           */
+          node.dataset.citySize = String(city.size);
+          node.dataset.cx = String(x - city.x);
+          node.dataset.cy = String(y - city.y);
+          // 每座城一个稳定的轻微明暗/色相偏移（由 id 哈希得来，存档重开也不变）
+          let hash = 0;
+          for (let k = 0; k < city.id.length; k++) hash = (hash * 31 + city.id.charCodeAt(k)) | 0;
+          node.dataset.cityJitter = String((Math.abs(hash) % 7) - 3);
+          /*
+           * 城市块的四条边（`data-ct/cr/cb/cl`）：邻居**不是同一座城**就是块的边界。
+           *
+           * 城市是 2×2 或 3×3 的一整块，块内四格必须连成一片；只在块的边缘画墙。
+           * 用 cityId 判，不用地形：城与城紧挨着时，中间那道墙也该在。
+           */
+          const sameCity = (tx: number, ty: number): string => {
+            if (tx < 0 || ty < 0 || tx >= s.w || ty >= s.h) return '1';
+            return s.tiles[ty * s.w + tx]?.cityId === city.id ? '0' : '1';
+          };
+          const ct = sameCity(x, y - 1);
+          const cr = sameCity(x + 1, y);
+          const cb = sameCity(x, y + 1);
+          const cl = sameCity(x - 1, y);
+          if (node.dataset.ct !== ct) node.dataset.ct = ct;
+          if (node.dataset.cr !== cr) node.dataset.cr = cr;
+          if (node.dataset.cb !== cb) node.dataset.cb = cb;
+          if (node.dataset.cl !== cl) node.dataset.cl = cl;
+        }
       }
       if (targetPositions.has(i)) cls += ' attackable';
       else if (reachSet.has(i)) cls += ' reach';
@@ -651,6 +838,183 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
       if (tutSet.has(i)) cls += ' tut-ring';
       if (s.fog && !visibleSet.has(i)) cls += ' out';
 
+      /*
+       * 丘陵区的四条外缘（`data-et/er/eb/el`）：只有"这一面挨着另一种地形"才是 1，
+       * CSS 只在那几侧画内侧阴影，于是整片丘陵四周有一圈坎、中间是干净的。
+       *
+       * 逐格都画就变成每格一圈——那就是格子线，前面试过三次都栽在这上面。
+       * 邻接按 `dispTerrain`（画出来的地形）算，不是真地形：雾里看到的是记忆里的
+       * 地形，拿真地形算会让阴影出现在"看着一样"的两格之间。
+       */
+      /*
+       * 森林的疏密：**四邻全是林子 → 三棵针叶，否则两棵**。
+       *
+       * 用户的原话："针叶数量变化随周围森林数量增多，周围四格全是，两颗就变三棵"。
+       * 只看正交四邻（不看对角）——这样林子越靠里、树越密，边上自然稀，
+       * 远看就有了"林心 → 林缘"的层次，而且是**长出来的**，不是贴上去的分层。
+       *
+       * 同样按 `dispTerrain` 算：雾里看到的林子和算出来的林子必须是同一片，
+       * 否则又会出现"看着是树林却没长密"的错位（外缘阴影就栽过这个跟头）。
+       */
+      if (cls.includes('t-forest')) {
+        const isForest = (tx: number, ty: number): boolean =>
+          tx >= 0 && ty >= 0 && tx < s.w && ty < s.h && dispTerrain[ty * s.w + tx] === 'forest';
+        const dense = isForest(x, y - 1) && isForest(x, y + 1) && isForest(x - 1, y) && isForest(x + 1, y);
+        const v = dense ? '1' : '0';
+        if (node.dataset.v !== v) node.dataset.v = v;
+      }
+      /*
+       * 四条边各自"是不是这块地形的边缘"（`data-e*`）：丘陵、高山、台地都要。
+       * 丘陵靠它画"抬起来一圈坎"，高山靠它画更重的一圈，台地卡在中间——
+       * 三者共用同一套数据，只是 CSS 里的强度不同。这是"谁比谁高"的一半来源
+       * （另一半是贴图/纹理本身）。
+       *
+       * 台地是 2026-11-13 加进来的：在那之前它只是"一块更亮的绿色"，
+       * 四周没有坎、也没有投影，站在丘陵旁边完全读不出高差。
+       */
+      if (
+        cls.includes('t-hill') ||
+        cls.includes('t-mountain') ||
+        cls.includes('t-plateau') ||
+        cls.includes('t-valley') ||
+        cls.includes('t-marsh')
+      ) {
+        const isEdge = (tx: number, ty: number): string => {
+          if (tx < 0 || ty < 0 || tx >= s.w || ty >= s.h) return '1';
+          return dispTerrain[ty * s.w + tx] === dispTerrain[i] ? '0' : '1';
+        };
+        const et = isEdge(x, y - 1);
+        const er = isEdge(x + 1, y);
+        const eb = isEdge(x, y + 1);
+        const el = isEdge(x - 1, y);
+        if (node.dataset.et !== et) node.dataset.et = et;
+        if (node.dataset.er !== er) node.dataset.er = er;
+        if (node.dataset.eb !== eb) node.dataset.eb = eb;
+        if (node.dataset.el !== el) node.dataset.el = el;
+      }
+
+      /*
+       * 邻格投过来的影子（`data-mt/mr/mb/ml`）——"谁比谁高"最管用的那条线索。
+       *
+       * 一块地高不高，眼睛主要看**旁边陷不陷下去**，而不是自己画得多亮。
+       * 光从左上来，影子落在下侧：上面是高的地形，阴影压在它**上沿**（最深）；
+       * 左右各一道很淡的贴边；高的地形在下面时不投影（影子朝下走，不会往上）。
+       *
+       * 值的含义：`m` = 山投的（长、冷、深）、`p` = 台地投的（居中）、
+       * `h` = 丘陵投的（短、暖、浅）。于是同一套数据排出**三级台阶**：
+       * 丘陵把地面压低一点，台地再压一截，山压得最狠。
+       *
+       * **2026-11-13：改成有方向的**——只有"比我高"的邻居才投影。
+       * 之前是无条件投：同高的丘陵之间也互相投，整片丘陵每一格的上沿都有一道影，
+       * 放大看就是一条条横向接缝；台地挨着丘陵时，丘陵还会把影子"往上"投到台地上，
+       * 于是台地看着比丘陵还低。现在按高度排序，谁高谁投。
+       */
+      const HEIGHT_RANK: Record<string, number> = { hill: 1, plateau: 2, mountain: 3 };
+      const rankOf = (t: string | undefined): number => HEIGHT_RANK[t ?? ''] ?? 0;
+      const myRank = cls.includes('t-mountain')
+        ? 3
+        : cls.includes('t-plateau')
+          ? 2
+          : cls.includes('t-hill')
+            ? 1
+            : 0;
+      if (myRank >= 3) {
+        /*
+         * 孤峰标记（`data-iso`）：四邻里山格少于 2 个。
+         *
+         * 四缘阴影是按"一整片山"调的，单格孤立时四面同时压暗，
+         * 落到平地上读成**一个洞**而不是一座峰。CSS 见到这个标记就把四缘收弱一档，
+         * 只留"这一块比周围高"的暗示。
+         */
+        let adjMountain = 0;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
+          if (dispTerrain[ny * s.w + nx] === 'mountain') adjMountain += 1;
+        }
+        if (adjMountain < 2) node.dataset.iso = '1';
+        else if (node.dataset.iso) delete node.dataset.iso;
+        // 最高的地形不再挨别人的投影（山脊内部不该出现缝）
+        if (node.dataset.mt) {
+          delete node.dataset.mt;
+          delete node.dataset.mr;
+          delete node.dataset.mb;
+          delete node.dataset.ml;
+        }
+      } else {
+        const kindAt = (tx: number, ty: number): string => {
+          if (tx < 0 || ty < 0 || tx >= s.w || ty >= s.h) return '0';
+          const r = rankOf(dispTerrain[ty * s.w + tx]);
+          if (r <= myRank) return '0';
+          return r === 3 ? 'm' : r === 2 ? 'p' : 'h';
+        };
+        const mt = kindAt(x, y - 1);
+        const mr = kindAt(x + 1, y);
+        const mb = kindAt(x, y + 1);
+        const ml = kindAt(x - 1, y);
+        if (mt !== '0' || mr !== '0' || mb !== '0' || ml !== '0') {
+          if (node.dataset.mt !== mt) node.dataset.mt = mt;
+          if (node.dataset.mr !== mr) node.dataset.mr = mr;
+          if (node.dataset.mb !== mb) node.dataset.mb = mb;
+          if (node.dataset.ml !== ml) node.dataset.ml = ml;
+        } else if (node.dataset.mt) {
+          delete node.dataset.mt;
+          delete node.dataset.mr;
+          delete node.dataset.mb;
+          delete node.dataset.ml;
+        }
+      }
+      /*
+       * 深水 ↔ 浅水之间那道坡（`data-wt/wr/wb/wl`）。
+       *
+       * 深水 #4a7fa6、浅水 #a8cadf，硬拼是一条刀切边；而"这一脚还踩得住、
+       * 再走一步就没底"本来是连续的。做法：**挨着另一档的那一侧，在自己这一侧
+       * 朝对方铺一道半透明的对方色**，两边各铺一半，边界线上的颜色正好是
+       * 两色的中点，于是接上。
+       *
+       * 值 = **邻居那一档的代号**：`s` 浅流、`w` 水域、`d` 深水、`l` 已知陆地。
+       * 桥面和未知地形不画岸线。
+       * 以前只有 `d`/`l` 两个字母（"往深处/往浅处叠哪种色"），
+       * 因为浅流和水域被算成同一档、互相之间不铺——可它们一个是青、一个是蓝，
+       * 硬拼起来还是刀切边（2026-11-14 用户提的）。
+       *
+       * 现在三档分开排：浅流 1 / 水域 2 / 深水 3，每种邻居各有一种色，
+       * 两侧都用 0.5 的 alpha，边界线上的颜色仍是两色的中点。
+       *
+       * 按 `dispTerrain` 算而不是真地形：雾里看到的是记忆里的地形，
+       * 拿真地形算会让"看着一样的两格"之间平白多一道坡（外缘阴影栽过这个跟头）。
+       */
+      const waterTone = WATER_TONE[dispTerrain[i] ?? ''];
+      if (waterTone) {
+        const wetSide = (tx: number, ty: number): string => {
+          if (tx < 0 || ty < 0 || tx >= s.w || ty >= s.h) return '0';
+          const terrain = dispTerrain[ty * s.w + tx];
+          if (!terrain || terrain === 'unknown' || terrain === 'bridge' || terrain === 'void') return '0';
+          const adjacentTone = WATER_TONE[terrain];
+          return adjacentTone === waterTone ? '0' : (adjacentTone ?? 'l');
+        };
+        const wt = wetSide(x, y - 1);
+        const wr = wetSide(x + 1, y);
+        const wb = wetSide(x, y + 1);
+        const wl = wetSide(x - 1, y);
+        if (node.dataset.wt !== wt) node.dataset.wt = wt;
+        if (node.dataset.wr !== wr) node.dataset.wr = wr;
+        if (node.dataset.wb !== wb) node.dataset.wb = wb;
+        if (node.dataset.wl !== wl) node.dataset.wl = wl;
+      } else if (node.dataset.wt) {
+        delete node.dataset.wt;
+        delete node.dataset.wr;
+        delete node.dataset.wb;
+        delete node.dataset.wl;
+      }
+// 城市块取景参数（整张图铺满一座城，见 style.css 里 t-city 的说明）
+      if (node.dataset.citySize) {
+        node.style.setProperty('--cs', node.dataset.citySize);
+        node.style.setProperty('--cx', node.dataset.cx ?? '0');
+        node.style.setProperty('--cy', node.dataset.cy ?? '0');
+        node.style.setProperty('--cj', node.dataset.cityJitter ?? '0');
+      }
       if (layer.cls[i] !== cls) {
         // className 整体赋值比 classList 逐项增删快，而且不会有残留：
         // 上一帧的 reach、这一帧没有，整体赋值一次就干净了
@@ -675,6 +1039,16 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
       if (node.title !== tip) node.title = tip;
     }
   }
+
+  /*
+   * 快路径到此为止。
+   *
+   * 下面这些层（地上的东西、烈度、扩展视图、城市、棋子、补间）全都和
+   * "这一格的地形变了"无关，重画它们只是白花钱——而拖动刷地形时，
+   * 这条路径每个 pointermove 都会走一次。
+   * 松手之后 `godStrokeEnd` 会走一次完整重绘，那时各层照旧对齐。
+   */
+  if (only) return;
 
   // ---- 地上的东西（水雷/地雷……）----
   //
@@ -811,26 +1185,23 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
     if (ui.selectedCityId === city.id) cls.push('selected');
 
     const ratio = city.hp / city.maxHp;
-    const style = [
-      `left:${(city.x / s.w) * 100}%`,
-      `top:${(city.y / s.h) * 100}%`,
-      `width:${(city.size / s.w) * 100}%`,
-      `height:${(city.size / s.h) * 100}%`,
-    ].join(';');
+    const style = tileRect(s, city.x, city.y, city.size);
 
     // 旧情报不画血条：上次看到的耐久早就不是现在这条了，画出来是假消息
     const when = ago === 0 ? '刚刚' : `${ago} 个行动前`;
     const plate = memo
-      ? `<div class="city-stale">旧情报 · ${when}</div>`
+      ? `<div class="city-stale">旧情报<span class="city-state-detail"> · ${when}</span></div>`
       : ruined
-        ? '<div class="city-ruin">废墟 · 待接管</div>'
-        : `<div class="city-hp"><i class="${hpClass(ratio)}" style="width:${Math.max(3, ratio * 100)}%"></i></div>
+        ? '<div class="city-ruin">废墟<span class="city-state-detail"> · 待接管</span></div>'
+        : city.statsKnown === false
+          ? '<div class="city-stale">城墙状态未知</div>'
+          : `<div class="city-hp"><i class="${hpClass(ratio)}" style="width:${Math.max(3, ratio * 100)}%"></i></div>
                <div class="city-armor">甲 ${city.armor}</div>`;
     const note = memo
       ? `${when}看到的：时代 ${romanEra(era)}${ruined ? '，当时是废墟' : ''}`
       : ruined
         ? '已成废墟：派兵入驻并支付重建费才能接管'
-        : `耐久 ${city.hp}/${city.maxHp} · 护甲 ${city.armor}`;
+        : city.statsKnown === false ? '城墙状态未知' : `耐久 ${city.hp}/${city.maxHp} · 护甲 ${city.armor}`;
 
     cityParts.push(`<div class="${cls.join(' ')}" data-city-id="${city.id}" style="${style}" title="${cityName(city)} · ${note}">
       <div class="city-plate">
@@ -873,6 +1244,11 @@ export function renderBoard(el: HTMLElement, view: PlayerView, ui: BoardUi): voi
   unitsEl.querySelectorAll<HTMLElement>('.unit').forEach((node) => {
     const id = node.dataset.id;
     if (!id) return;
+    if (!uiMotionAllowed(node)) {
+      slides.get(node)?.anim.cancel();
+      slides.delete(node);
+      return;
+    }
     const old = prevPos.get(id);
     if (!old) return;
     const nowX = Number(node.dataset.x);
@@ -964,7 +1340,8 @@ function unitItem(s: GameState, u: Unit, ui: BoardUi): UnitItem {
   const isTarget = ui.targets.includes(u.id);
   const fp = footprintOf(s, u);
 
-  const cls = ['unit', `owner-${u.owner}`, `cat-${def.category}`];
+  const role = unitRole(def);
+  const cls = ['unit', `owner-${u.owner}`, `cat-${def.category}`, `role-${role}`];
   // 空中层：缩一号 + 往左上挪一点，和脚底下那个兵能同时看见
   if (isAirborne(s, u)) cls.push('air');
   if (fp > 1) cls.push('wide');
@@ -1004,16 +1381,39 @@ function unitItem(s: GameState, u: Unit, ui: BoardUi): UnitItem {
 
   const title = `${name}${siteNote}${cargo > 0 ? ` · 载 ${cargo} 个单位` : ''}`;
   /*
+   * 悬停里补上身上挂的状态。
+   *
+   * 侧栏的属性卡已经有一排徽章，但那要"先选中"才看得见；棋盘上这两方
+   * 谁中了毒、谁还在烧，过去只能在战报里翻。这里不新增视觉元素，只把
+   * 已经在 state 里的东西接到已有的悬停提示上——两边的兵一样能看。
+   */
+  const statusText = orderedStatuses(u.status)
+    .map(([key, val]) => `${STATUS_REGISTRY[key]?.name ?? key} ${val}`)
+    .join(' · ');
+  const fullTitle = statusText ? `${title} · ${statusText}` : title;
+  /*
    * 有贴图就用贴图，没有就还是那个汉字。
    *
    * 只在 `.unit-inner` 的**内容**上换，圆角方块和阵营底色都不动——
    * 阵营色回答的是"这是谁的兵"，比"这是什么兵"更该优先读到，图替换掉的只是字。
+   *
+   * **地形材质开着时一律用汉字（2026-11-12）**：地上的树、石、水都是淡彩平面，
+   * 兵种那批像素小人压在上面又碎又花，整张图变成两种画风打架。
+   * 用户的判断是"目前兵种贴图太难看"，所以材质模式下退回汉字，
+   * 棋子贴图这个开关只在"原版"地面下才有意义。
    */
-  const artUrl = unitArtUrl(u.type);
+  const artUrl = uiTerrainOn() ? null : unitArtUrl(u.type);
   const glyph = artUrl
-    ? `<img class="unit-art" src="${artUrl}" alt="" draggable="false" />`
+    ? `<span class="unit-art" aria-hidden="true" style="background-image:url(&quot;${artUrl}&quot;)"></span>`
     : def.short;
-  const inner = `<div class="unit-inner${artUrl ? ' has-art' : ''}">${glyph}${cargoBadge}
+  const moveReady = canMove(u) && movePower(s, u) > 0;
+  const attackReady = canAttack(u) && isArmed(s, u);
+  const readiness = ui.me === u.owner && u.owner === s.current && def.category !== 'building' &&
+    !site && (u.moved || u.acted)
+    ? `<span class="unit-action-mark" title="${moveReady ? '仍可移动' : attackReady ? '仍可攻击' : '本回合已行动完毕'}">${moveReady ? '移' : attackReady ? '攻' : '✓'}</span>` : '';
+  const inner = `<div class="unit-inner${artUrl ? ' has-art' : ''}"><span class="unit-glyph">${glyph}</span>${cargoBadge}
+      <span class="unit-insignia">${unitInsignia(role)}</span>
+      ${readiness}
       ${buildBar}
       <div class="unit-hp"><i class="hp-lag"></i><i class="hp-now ${hpClass(ratio)}" style="width:${Math.max(2, ratio * 100)}%"></i></div>
     </div>`;
@@ -1030,7 +1430,7 @@ function unitItem(s: GameState, u: Unit, ui: BoardUi): UnitItem {
     key: `u:${u.id}${artUrl ? ':art' : ''}`,
     cls: clsText,
     style,
-    title,
+    title: fullTitle,
     x: u.x,
     y: u.y,
     id: u.id,
@@ -1038,7 +1438,7 @@ function unitItem(s: GameState, u: Unit, ui: BoardUi): UnitItem {
     inner,
     hpRatio: Math.max(0, Math.min(1, ratio)),
     chipFrom: ui.hpDrops?.get(u.id),
-    sig: `${clsText}|${style}|${title}|${inner}`,
+    sig: `${clsText}|${style}|${fullTitle}|${inner}`,
   };
 }
 
@@ -1066,8 +1466,98 @@ function ghostItem(
   };
 }
 
+const angledBoards = new WeakMap<HTMLElement, ReturnType<typeof createAngledBoard>>();
+let angledFactory: typeof createAngledBoard | undefined;
+let angledLoad: Promise<void> | undefined;
+
+/** 只绘制当前视角。切到另一种视角时释放上一种视角的大图层。 */
+export function renderActiveBoard(
+  board: HTMLElement,
+  view: PlayerView,
+  ui: BoardUi,
+  angled: boolean,
+  camera?: AngledCamera,
+  only?: ReadonlySet<number>,
+  onAngledReady?: () => void,
+): void {
+  const wasAngled = board.classList.contains('has-angled-view');
+  let canvas = board.querySelector<HTMLCanvasElement>('.angled-board');
+  let renderer = angledBoards.get(board);
+  if (angled && !canvas && !angledFactory &&
+      typeof board.ownerDocument.defaultView?.CanvasRenderingContext2D === 'function') {
+    angledLoad ??= import('./angled-board.ts').then((mod) => {
+      angledFactory = mod.createAngledBoard;
+      if (board.isConnected) onAngledReady?.();
+    }).catch((error) => console.warn('[棋盘] 斜俯视加载失败', error));
+  }
+  if (angled && !canvas && angledFactory) {
+    canvas = board.ownerDocument.createElement('canvas');
+    canvas.className = 'angled-board';
+    canvas.setAttribute('aria-hidden', 'true');
+    renderer = angledFactory(canvas, board.ownerDocument.baseURI);
+    if (renderer) {
+      angledBoards.set(board, renderer);
+      board.appendChild(canvas);
+    }
+  }
+  const active = angled && Boolean(renderer);
+  board.classList.toggle('has-angled-view', active);
+  if (canvas) canvas.hidden = !active;
+  if (active && renderer) {
+    if (!wasAngled) {
+      for (const layer of Array.from(board.children)) {
+        if (layer.matches('.tiles, .board-view, .marks, .units, .cities, .heat, .heat-flash')) layer.remove();
+      }
+      ensureCombatCues(board);
+    }
+    const s = view.state;
+    board.classList.toggle('fog', s.fog);
+    board.classList.toggle('big', s.w * s.h >= 1024);
+    board.classList.toggle('blackout', view.terrainHidden);
+    renderer.draw(view, ui, camera);
+    return;
+  }
+  if (wasAngled) renderer?.suspend();
+  renderBoard(board, view, ui, wasAngled ? undefined : only);
+}
+
+export function refreshAngledBoardMotion(board: HTMLElement): void {
+  angledBoards.get(board)?.refreshMotion();
+}
+
+export function angledBoardCamera(board: HTMLElement): AngledCamera | null {
+  return angledBoards.get(board)?.getCamera() ?? null;
+}
+
+export function setAngledBoardCamera(
+  board: HTMLElement,
+  camera: Partial<AngledCamera>,
+): AngledCamera | null {
+  return angledBoards.get(board)?.setCamera(camera) ?? null;
+}
+
+export function resetAngledBoardCamera(board: HTMLElement): AngledCamera | null {
+  return angledBoards.get(board)?.resetCamera() ?? null;
+}
+
+export function isDefaultAngledCamera(board: HTMLElement): boolean {
+  return angledBoards.get(board)?.isDefaultCamera() ?? true;
+}
+
+export function setAngledBoardHover(
+  board: HTMLElement,
+  cell: { x: number; y: number } | null,
+): void {
+  if (!board.classList.contains('has-angled-view')) return;
+  angledBoards.get(board)?.setHover(cell);
+}
+
+export function angledBoardMarker(board: HTMLElement, x: number, y: number, span = 1, lift = 0) {
+  if (board.classList.contains('has-angled-view')) return angledBoards.get(board)?.marker(x, y, span, lift);
+}
+
 /** 从事件目标反推棋盘坐标 */
-export function coordsFromEvent(e: Event): { x: number; y: number } | null {
+export function coordsFromEvent(e: Event): { x: number; y: number; cityId?: string } | null {
   const target = e.target as HTMLElement | null;
   if (!target) return null;
   const node = target.closest<HTMLElement>('[data-x]');
@@ -1117,7 +1607,8 @@ export function cellAtPoint(
   board: HTMLElement,
   clientX: number,
   clientY: number,
-): { x: number; y: number } | null {
+): { x: number; y: number; cityId?: string } | null {
+  if (board.classList.contains('has-angled-view')) return angledBoards.get(board)?.pick(clientX, clientY) ?? null;
   const tiles = board.querySelector<HTMLElement>('.tiles');
   if (!tiles) return null;
 

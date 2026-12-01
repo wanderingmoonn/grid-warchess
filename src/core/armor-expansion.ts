@@ -37,16 +37,16 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 420,
     move: 6,
-    atk: 12,
-    armor: 8,
-    maxHp: 100,
+    atk: 16,
+    armor: 10,
+    maxHp: 130,
     range: 1,
     vision: 7,
     layer: 'air',
     flight: true,
     armorFrame: true,
     draw: 14,
-    ramAtk: 12,
+    ramAtk: 16,
     slots: { main: 1, sub: 0, plate: 0, system: 1, device: 1 },
     chassis: 'hover',
   },
@@ -58,14 +58,14 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 520,
     move: 4,
-    atk: 22,
-    armor: 17,
-    maxHp: 175,
+    atk: 29,
+    armor: 22,
+    maxHp: 228,
     range: 1,
     vision: 3,
     armorFrame: true,
     draw: 20,
-    ramAtk: 22,
+    ramAtk: 29,
     slots: { main: 1, sub: 1, plate: 2, system: 0, device: 1 },
     chassis: 'tracked',
   },
@@ -77,14 +77,14 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 470,
     move: 3,
-    atk: 16,
-    armor: 12,
-    maxHp: 145,
+    atk: 21,
+    armor: 16,
+    maxHp: 188,
     range: 1,
     vision: 4,
     armorFrame: true,
     draw: 24,
-    ramAtk: 16,
+    ramAtk: 21,
     slots: { main: 0, sub: 2, plate: 0, system: 2, device: 2 },
     chassis: 'walker',
   },
@@ -181,9 +181,9 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 60,
     move: 7,
-    atk: 8,
+    atk: 10,
     armor: 0,
-    maxHp: 16,
+    maxHp: 21,
     range: 3,
     vision: 5,
     layer: 'air',
@@ -209,15 +209,15 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 820,
     move: 3,
-    atk: 34,
-    armor: 24,
-    maxHp: 330,
+    atk: 44,
+    armor: 31,
+    maxHp: 429,
     range: 1,
     vision: 4,
     footprint: 2,
     armorFrame: true,
     draw: 36,
-    ramAtk: 34,
+    ramAtk: 44,
     slots: { main: 2, sub: 1, plate: 2, system: 2, device: 1 },
     chassis: 'quad',
   },
@@ -229,16 +229,16 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 720,
     move: 4,
-    atk: 22,
-    armor: 16,
-    maxHp: 240,
+    atk: 29,
+    armor: 21,
+    maxHp: 312,
     range: 1,
     vision: 5,
     layer: 'air',
     flight: true,
     armorFrame: true,
     draw: 30,
-    ramAtk: 22,
+    ramAtk: 29,
     slots: { main: 0, sub: 1, plate: 0, system: 1, device: 3 },
     chassis: 'hover',
   },
@@ -250,16 +250,16 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 760,
     move: 6,
-    atk: 26,
-    armor: 14,
-    maxHp: 210,
+    atk: 34,
+    armor: 18,
+    maxHp: 273,
     range: 1,
     vision: 6,
     layer: 'air',
     flight: true,
     armorFrame: true,
     draw: 26,
-    ramAtk: 26,
+    ramAtk: 34,
     slots: { main: 1, sub: 2, plate: 0, system: 1, device: 2 },
     chassis: 'hover',
   },
@@ -351,9 +351,9 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 110,
     move: 6,
-    atk: 14,
-    armor: 2,
-    maxHp: 26,
+    atk: 18,
+    armor: 3,
+    maxHp: 34,
     range: 4,
     vision: 6,
     layer: 'air',
@@ -379,7 +379,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
 const ARMOR_MINE: MarkKindDef = {
   id: MINE_KIND,
   name: '反装甲地雷',
-  summary: '敌人踩上来炸 40 点（无视护甲），炸完就没。自己人不炸。',
+  summary: '敌人踩上来炸 52 点（破甲：目标护甲减半），炸完就没。自己人不炸。',
   tags: ['mine', 'land'],
   hidden: true,
   on: ['plain', 'forest', 'hill', 'dune', 'valley', 'plateau', 'marsh', 'city'],
@@ -389,8 +389,15 @@ const ARMOR_MINE: MarkKindDef = {
     if (!c.unit) return;
     const def = c.api.utype(c.unit.type);
     const swept = (def.abilities ?? []).includes('clear-mines');
-    const dmg = swept ? 20 : 40;
-    c.api.hurt(c.unit, dmg, `${def.name} 踩中反装甲地雷，损失 ${dmg} 点生命`);
+    const dmg = swept ? 26 : 52;
+    /*
+     * 破甲，不是"无视护甲"（2026-11-13 与火器时代那两种雷统一）：
+     * 无视护甲等于把"装甲"这个属性整个作废，而破甲只砍一半——
+     * 重装素体仍然比轻甲兵扛得住，这才是"反装甲"该有的意思。
+     */
+    c.api.hurtPhysical(c.unit, dmg, (dealt) => `${def.name} 踩中反装甲地雷，损失 ${dealt} 点生命`, {
+      pierce: true,
+    });
     c.api.log(c.mark.owner, `反装甲地雷命中 ${def.name}`);
   },
 };
@@ -415,7 +422,7 @@ const ARMOR_SMOKE: MarkKindDef = {
 };
 
 /**
- * 轨道引导：下一回合开始时，3×3 里的**每一个**单位各吃 120。
+ * 轨道引导：下一回合开始时，3×3 里的**每一个**单位各吃 156。
  *
  * 不分敌我是刻意的：轨道打击本来就是"那片区域没了"。要是不打自己人，
  * 它就会退化成"贴脸放一发必中 120 的免费技能"，而不是"提前一回合标点"。
@@ -424,14 +431,14 @@ const ARMOR_SMOKE: MarkKindDef = {
 const ARMOR_LANCE: MarkKindDef = {
   id: LANCE_KIND,
   name: '轨道引导',
-  summary: '下一回合开始时，这一片里的每个单位各受 120 伤害（不分敌我）。',
+  summary: '下一回合开始时，这一片里的每个单位各受 156 伤害（不分敌我）。',
   tags: ['strike'],
   hidden: false,
   onTurnStart: (c) => {
     for (const t of [...c.state.units]) {
       if (t.hp <= 0) continue;
-      if (Math.max(Math.abs(t.x - c.mark.x), Math.abs(t.y - c.mark.y)) > 1) continue;
-      c.api.hurt(t, 120, `${c.api.utype(t.type).name} 被轨道打击命中，损失 120 点生命`);
+      if (Math.abs(t.x - c.mark.x) + Math.abs(t.y - c.mark.y) > 1) continue;
+      c.api.hurt(t, 156, `${c.api.utype(t.type).name} 被轨道打击命中，损失 156 点生命`);
     }
   },
 };
@@ -493,7 +500,7 @@ export const ARMOR_ERA7: Expansion = {
      *
      * 为什么用 `modifyDamage` 而不是 `modifyArmor`：烟幕是"看不清，打偏了"，
      * 不是"甲变厚了"。走护甲那一侧会被破甲削掉、也会影响"打不打得动"的判定，
-     * 语义完全不对。贴脸打（切比雪夫距离 ≤1）不减——那已经不是视野问题了。
+     * 语义完全不对。贴脸打（曼哈顿距离 ≤1）不减——那已经不是视野问题了。
      *
      * 只保护**布设者自己那方**：烟幕挡住的是"被自己人扬起来的灰"，
      * 不是说对面站进去也能蹭到掩体（对面要能蹭，这设备就成了给敌人用的）。
@@ -508,7 +515,7 @@ export const ARMOR_ERA7: Expansion = {
      */
     modifyDamage: ({ state, attacker, defender, damage, armor, splash }) => {
       if (damage <= 0) return damage;
-      const gap = Math.max(Math.abs(attacker.x - defender.x), Math.abs(attacker.y - defender.y));
+      const gap = Math.abs(attacker.x - defender.x) + Math.abs(attacker.y - defender.y);
       const post0 = Math.max(0, damage - armor);
       let post = post0;
 
@@ -639,7 +646,7 @@ export const ARMOR_ERA7: Expansion = {
       if (victim.type !== 'armor_fusion') return;
       for (const t of [...state.units]) {
         if (t.id === victim.id || t.hp <= 0) continue;
-        if (Math.max(Math.abs(t.x - victim.x), Math.abs(t.y - victim.y)) > 1) continue;
+        if (Math.abs(t.x - victim.x) + Math.abs(t.y - victim.y) > 1) continue;
         const name = api.utype(state, t.type).name;
         api.hurt(state, t, 60, { logText: `聚变堆爆炸，${name} 损失 60 点生命` });
       }

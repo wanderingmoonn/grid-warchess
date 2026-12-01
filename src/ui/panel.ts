@@ -1,3 +1,4 @@
+import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 /**
  * 侧栏面板。
  *
@@ -29,7 +30,9 @@ import { boardIdOf, boardOf, EARTH } from '../core/board.ts';
 import { hazardLines, hazardOn } from '../core/hazard.ts';
 import type { BoardId } from '../core/types.ts';
 import { carrierBlock } from './carrier-block.ts';
+import { foldLimit, foldRows } from './list-fold.ts';
 import { draftedCardsHtml } from './draft-panel.ts';
+import { uiIcon } from './icons.ts';
 import {
   MODULES,
   canMount,
@@ -47,7 +50,8 @@ import {
   unitDraw,
 } from '../core/armor.ts';
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
-import { expansionById, unitSourceOf, activeExpansions } from '../core/expansions.ts';
+import { expansionById, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
+import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
 import { buildMatchReport, type ReportSide } from '../core/report.ts';
@@ -69,10 +73,17 @@ import {
   citiesOf,
   cityById,
   cityName,
+  canAttack,
+  canMove,
+  isArmed,
+  movePower,
+  underConstruction,
   cityRegenOf,
+  cityGarrison,
   cityTiles,
   disbandRefundOf,
   distToCity,
+  distBetweenUnits,
   effectiveRange,
   effectiveStats,
   elementOf,
@@ -84,11 +95,12 @@ import {
   orderedStatuses,
   STATUS_REGISTRY,
   heroSkillsOf,
-  isAirborne,
   ordersOf,
   produceAt,
   recruitResCost,
   recruitSpawnCells,
+  rebuildCost,
+  rebuildProblem,
   incomeResOf,
   unitYield,
   unitsOf,
@@ -96,11 +108,13 @@ import {
   adjacentRequirementText,
   hidesInFog,
   hiddenFromAllFoes,
+  sameTeam,
+  teamNameOf,
 } from '../core/rules.ts';
 import { upgradeTargetOf } from '../core/era-routes.ts';
 import { seatsOf } from '../core/types.ts';
 import { skillsOf } from '../core/query.ts';
-import type { GameState, PlayerId, ProduceSource, Unit, UnitTypeDef } from '../core/types.ts';
+import type { City, GameState, PlayerId, ProduceSource, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
 
 /**
@@ -150,6 +164,9 @@ export interface PanelInput {
    * 触屏和鼠标党点这两个按钮。状态放在 main 里，面板只负责显示"现在是哪一档"。
    */
   forceMode?: 'move' | 'attack' | null;
+  combatInspectMode?: boolean;
+  combatTargetCount?: number;
+  battleStatusInHeader?: boolean;
   /**
    * 「操作」说明卡是不是展开着。
    *
@@ -160,6 +177,14 @@ export interface PanelInput {
    */
   opsOpen?: boolean;
   /**
+   * 「操作」说明卡的正文（可选）。
+   *
+   * 主对局不传，用下面那段默认文案；肉鸽传自己的——它的战斗里没有城、
+   * 没有生产与升级，照抄默认文案会教玩家去点不存在的按钮。
+   * 传进来的必须是**已经拼好的 HTML**（内部由调用方负责转义）。
+   */
+  opsHtml?: string;
+  /**
    * 「战报」卡是不是展开着。
    *
    * 和「操作」卡同一个理由，但更彻底：战报每回合都在长，而玩家真正在读它的时候
@@ -167,6 +192,14 @@ export interface PanelInput {
    * 常驻展开等于把「结束回合」和「认输」一路顶出屏幕。
    */
   logOpen?: boolean;
+  /**
+   * 长列表里哪些「还有 N 种」是展开着的（键是 `recruit:<城/营 id>:<分组>`）。
+   *
+   * 和 `logOpen` 同一个理由：面板每帧整块重建，`<details open>` 是 DOM 上的状态，
+   * 重建一次就没了。所以开合记在 main 那边，渲染时按这个集合把 `open` 加回去。
+   * 用集合而不是一个布尔，是因为一座城有三个类别分组，各开各的。
+   */
+  openFolds?: ReadonlySet<string>;
   /** 撤回栈里还有没有东西（联机局提交过也会清空）；不传按 false 处理 */
   canUndo?: boolean;
   /** 回合提示音的音量（0~1），按钮上直接显示档位 */
@@ -192,6 +225,21 @@ export interface PanelInput {
    * 和扩展包、搜索框都是**与**的关系——三个条件叠在一起才是最终那一屏。
    */
   recruitEra?: number;
+  /**
+   * 扩展按钮区（宗门大殿的 78 门法术、藏经阁的研读清单……）的搜索词。
+   *
+   * 和产兵那个分开存：两处同时存在的情况没有，但**切换选中**很频繁——
+   * 搜"回血"搜到一半点了个兵，回来时不该把刚打的字弄丢，也不该让产兵列表
+   * 跟着被搜空。
+   */
+  actionQuery?: string;
+  /**
+   * 扩展按钮区按哪一档筛（空串 = 全部）。
+   *
+   * 取值由扩展给（修真包现在是"最低境界"），界面只负责配对。换了单位、
+   * 这一档不存在时按"全部"处理——否则会留下一屏永远为空的死筛选。
+   */
+  actionFilter?: string;
   /**
    * 战报用谁的眼睛看：给一个 PlayerId 就只看这一方（+ 公开的战损），
    * 给 null 就是全都看得见。不传按"全都看得见"处理。
@@ -281,39 +329,179 @@ export interface PanelReport {
   detail?: string;
 }
 
-/**
- * 侧栏最近一次写下去的 HTML。
- *
- * 一帧里侧栏的开销几乎全在"把这些字符串变成 DOM"上（实测 32×32：整段 1.7ms，
- * 其中拼字符串只有 0.05ms）。而大部分 render 的触发和侧栏无关——棋盘上换了选中、
- * 顶栏换了回合、AI 走了一步但金币和战报都没动。内容一模一样还重写一遍，
- * 等于每帧白扔一百多个节点，还把滚动位置和正在输入的搜索框一起弄没。
- *
- * 所以先拼、后比、一样就不写。判"一样"用的是拼出来的整串，不是另做一份摘要：
- * 摘要漏一个字段就会让面板停在旧内容上，那种 bug 比慢难查得多。
- */
-const panelHtmlCache = new WeakMap<HTMLElement, string>();
+interface PanelCard {
+  key: string;
+  html: string;
+}
+
+interface RenderedCard {
+  html: string;
+  node: Element;
+}
+
+const panelCards = new WeakMap<HTMLElement, Map<string, RenderedCard>>();
+
+/** 没有任何长列表被展开时的占位：省掉每个调用点都写 `?? new Set()` */
+const NO_FOLDS: ReadonlySet<string> = new Set();
 
 /**
- * 让缓存作废。
+ * 「待放」那一页收起时留几条。
  *
- * 侧栏被别人直接写过之后必须调一次（上帝模式的兵种货架就是这么干的）：
- * 缓存里留着"上一次的普通面板"，下一帧内容碰巧一样就会跳过写入，
- * 货架会一直挂在屏幕上，而状态里一切正常——这类 bug 极难复现。
+ * 比产兵的 12 行小得多，因为两页的容量不是一回事：产兵列表一屏放二十行也只是
+ * "得多看两眼"，而"现在该做什么"超过五个，玩家就又开始挑不过来了。
  */
+const MUST_CAST_KEEP = 5;
+
+/**
+ * 单位卡上「说明」超过几条就收起来。
+ *
+ * 6 是照普通兵种的条数定的：原版一个兵通常三到五条（近战反击、造价、来源），
+ * 收起来只是白让人点一次；而修士一上来就是十几条，收起来能省掉大半屏。
+ */
+const UNIT_NOTES_FOLD_AT = 6;
+
+/** 扩展按钮区的搜索/筛选/展开状态（三处调用共用一份口径） */
+function actionOptsOf(input: PanelInput): {
+  query: string;
+  filter: string;
+  folds: ReadonlySet<string>;
+} {
+  return {
+    query: input.actionQuery ?? '',
+    filter: input.actionFilter ?? '',
+    folds: input.openFolds ?? NO_FOLDS,
+  };
+}
+
+/** 上帝模式货架等直接接管侧栏时，释放上一次的卡片记录。 */
 export function invalidatePanel(el: HTMLElement): void {
-  panelHtmlCache.delete(el);
+  panelCards.delete(el);
 }
 
 export function renderPanel(el: HTMLElement, input: PanelInput): void {
-  const html = panelHtml(input);
-  // firstChild 一起看：侧栏被清空过（但没走 invalidatePanel）时不能凭缓存跳过
-  if (panelHtmlCache.get(el) === html && el.firstChild) return;
-  panelHtmlCache.set(el, html);
-  el.innerHTML = html;
+  const previous = panelCards.get(el);
+  const cards = panelContent(input).filter((card) => card.html);
+  if (previous?.size === cards.length && el.children.length === cards.length &&
+      cards.every((card, i) => {
+        const current = previous.get(card.key);
+        return current?.html === card.html && current.node === el.children.item(i);
+      })) return;
+
+  const folds = new Map(
+    Array.from(el.querySelectorAll<HTMLDetailsElement>('[data-panel-fold]')).map(
+      (fold) => [fold.dataset.panelFold!, fold.open] as const,
+    ),
+  );
+  const keys = new Set(cards.map((card) => card.key));
+  for (const [key, card] of previous ?? []) {
+    if (!keys.has(key) && card.node.parentElement === el) card.node.remove();
+  }
+  const next = new Map<string, RenderedCard>();
+  for (const [i, card] of cards.entries()) {
+    const current = previous?.get(card.key);
+    let node: Element;
+    if (current?.html === card.html && current.node.parentElement === el) {
+      node = current.node;
+    } else {
+      const template = el.ownerDocument.createElement('template');
+      template.innerHTML = card.html;
+      node = template.content.firstElementChild!;
+      for (const fold of node.querySelectorAll<HTMLDetailsElement>('[data-panel-fold]')) {
+        const open = folds.get(fold.dataset.panelFold!);
+        if (open !== undefined && !fold.hasAttribute('data-force-open')) fold.open = open;
+      }
+      if (current?.node.parentElement === el) current.node.replaceWith(node);
+    }
+    const at = el.children.item(i);
+    if (node !== at) el.insertBefore(node, at);
+    next.set(card.key, { html: card.html, node });
+  }
+  while (el.children.length > cards.length) el.lastElementChild?.remove();
+  panelCards.set(el, next);
 }
 
-function panelHtml(input: PanelInput): string {
+function panelFold(key: string, title: string, body: string, forceOpen = false, className = '', label = title): string {
+  return `<details class="card-fold panel-fold${className ? ` ${className}` : ''}" data-fold="${key}" data-panel-fold="${key}"${forceOpen ? ' open data-force-open' : ''}>
+    <summary class="card-title fold-head" aria-label="${escapeHtml(label)}">${title}</summary>${body}
+  </details>`;
+}
+
+/**
+ * 「每回合收入」的文案。
+ *
+ * **不能套 `costLabel`**：那个函数是给**价格**写的，空表返回「免费」——
+ * 它描述的是"这东西不花钱"。收入是另一回事，空表说的是"一分都收不到"。
+ *
+ * 空表在两种场合是真的：
+ *   1. **关卡模式**（`config.level`）里守 N 次行动那类关：一方可能从头就没有城
+ *      （"你只有几个兵"），也可能打到中途城被打光了——`incomeResOf` 只有
+ *      `cleanCost` 之后的正数项，`gold: 0` 会被剥掉，于是整张表是空的；
+ *   2. 肉鸽整局 `config.noIncome`，一进门就 `return {}`（金币只从战果来）。
+ *
+ * 两种都该读作「0 金」（2026-11-21，用户报的是关卡模式那张截图）。
+ */
+function incomeTextOf(s: GameState, p: PlayerId): string {
+  const income = incomeResOf(s, p);
+  // 判"有没有正数"而不是判表空：普通局至少会有 gold: 0，noIncome 直接给 {}
+  const any = Object.values(income).some((n) => (n ?? 0) > 0);
+  return any ? costLabel(income) : '0 金';
+}
+
+function incomeNoteOf(s: GameState, income: string): string {
+  if (income !== '0 金') return '';
+  return s.config.noIncome
+    ? '这个模式没有回合收入：金币只能从战果拿'
+    : '没有城就没有回合产出（底薪已取消）：金币只能从战果拿';
+}
+
+export function battleStatusShell(): string {
+  return `<button type="button" class="ready-pill" data-act="focus-ready" data-ref="battle-ready" title="点击定位下一个可行动单位" hidden>${uiIcon('ready')}<span data-ref="battle-ready-text"></span></button>
+  <div class="battle-status-amounts" role="group" aria-label="本方资源">
+    <div class="battle-status-stat">${uiIcon('gold', 'stat-ico stat-ico-gold')}<span>金币</span><b data-ref="battle-gold"></b></div>
+    <div class="battle-status-stat" data-ref="battle-income-stat">${uiIcon('income', 'stat-ico stat-ico-income')}<span>每回合</span><b data-ref="battle-income"></b></div>
+  </div>
+  <button type="button" class="btn btn-sm btn-ghost-hud" data-ref="battle-undo" aria-label="撤回一步" title="撤回一步，仅本回合" disabled>${uiIcon('undo')}<span>撤回</span></button>`;
+}
+
+export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId | null, canUndo: boolean): void {
+  root.hidden = me === null;
+  const undo = root.querySelector<HTMLButtonElement>('[data-ref="battle-undo"]')!;
+  const readyBtn = root.querySelector<HTMLButtonElement>('[data-ref="battle-ready"]');
+  const readyText = root.querySelector<HTMLElement>('[data-ref="battle-ready-text"]');
+  if (me === null) {
+    delete undo.dataset.act;
+    undo.disabled = true;
+    if (readyBtn) readyBtn.hidden = true;
+    return;
+  }
+  const income = incomeTextOf(s, me);
+  const goldEl = root.querySelector<HTMLElement>('[data-ref="battle-gold"]')!;
+  const incomeEl = root.querySelector<HTMLElement>('[data-ref="battle-income"]')!;
+  const incomeStat = root.querySelector<HTMLElement>('[data-ref="battle-income-stat"]')!;
+  const gold = String(s.players[me].gold);
+  const note = incomeNoteOf(s, income);
+  const displayedIncome = note ? income : `+${income}`;
+  if (goldEl.textContent !== gold) goldEl.textContent = gold;
+  if (incomeEl.textContent !== displayedIncome) incomeEl.textContent = displayedIncome;
+  if (incomeStat.title !== note) incomeStat.title = note;
+  if (undo.dataset.act !== 'undo') undo.dataset.act = 'undo';
+  if (undo.disabled === canUndo) undo.disabled = !canUndo;
+  if (readyBtn && readyText) {
+    const myTurnNow = s.current === me && !s.winner;
+    const readyCount = myTurnNow
+      ? unitsOf(s, me).filter((u) => {
+          const def = s.unitTypes[u.type];
+          if (!def || def.category === 'building' || underConstruction(u)) return false;
+          return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
+        }).length
+      : 0;
+    readyBtn.hidden = readyCount <= 0;
+    const txt = `${readyCount} 可动`;
+    if (readyText.textContent !== txt) readyText.textContent = txt;
+  }
+}
+
+function panelContent(input: PanelInput): PanelCard[] {
   const { view, me } = input;
   const s = view.state;
   /**
@@ -324,7 +512,7 @@ function panelHtml(input: PanelInput): string {
    * 玩家照着这个数决定要不要趁现在压过去，雾就白做了。
    * 观战位例外：它本来就是全图视角（顶栏写着"全图视角"），遮一半反而自相矛盾。
    */
-  const blackout = s.config.expansionIds.includes('blackout');
+  const blackout = hidesTerrainInFog(s.config.expansionIds);
   const hideEnemyGold = (p: PlayerId) => blackout && p !== me && input.spectator !== true;
 
   // HUD 里的资源行：金币永远显示，其余资源只在"真的存在"时出现。
@@ -365,11 +553,19 @@ function panelHtml(input: PanelInput): string {
   const readOnly = spectator || quit || lostAll || input.commander === true;
   const myTurn = !spectator && !quit && !lostAll && s.current === me && !s.winner;
 
+  const sideIncome = !spectator && !input.battleStatusInHeader ? incomeTextOf(s, me) : null;
+  const noIncomeNote = sideIncome === null ? '' : incomeNoteOf(s, sideIncome);
 
+  /*
+   * 终局那一格写"谁赢了"，不再只写"对局结束"。
+   *
+   * 同盟局必须写**队名**（`teamNameOf`）：`winner` 只是队里第一个还活着的席位，
+   * 直接用它会让"两个人合作打赢了"显示成"只有红方赢了"，蓝方看着像输了。
+   */
   const turnBadge = s.winner
-    ? `<span class="turn-badge">对局结束</span>`
+    ? `<span class="turn-badge">${escapeHtml(teamNameOf(s, s.winner))} 胜利</span>`
     : spectator
-      ? `<span class="turn-badge watching">${input.replay ? '复盘 · 全图视角' : '观战中 · 全图视角'}</span>`
+      ? `<span class="turn-badge watching">${input.replay ? '复盘 · 全图视角' : '观战中 · 全知视角'}</span>`
       : quit
         ? `<span class="turn-badge watching">你已认输 · 观战中</span>`
         : lostAll
@@ -402,6 +598,18 @@ function panelHtml(input: PanelInput): string {
   const expansionText = activeNames.length > 0 ? activeNames.join(' · ') : '无';
 
   /*
+   * 电力条：**名下有电站在发电**就常驻在侧栏顶部（2026-11-12）。
+   *
+   * 以前它挂在装甲面板里，意味着"想看电，先得选一台装甲"——而玩家最需要
+   * 这个读数的时刻恰恰是"还没造装甲，正在犹豫要不要先盖电站"。
+   *
+   * 没电站时整块不出现：那时产能 0、需求 0，画出来只是一条红杠，
+   * 反而让人以为出了问题。观战/复盘也不画——那是别人名下的电。
+   */
+  const powerLine =
+    !spectator && energyBreakdown(s, me).plants > 0 ? powerBlock(s, me) : '';
+
+  /*
    * 席位条：两家时是两行，三家四家时就是三行四行。
    *
    * 以前这里是硬编码的"A vs B"——三人局里第三个人根本不会出现在这一栏里。
@@ -417,6 +625,14 @@ function panelHtml(input: PanelInput): string {
        * 于是这一行一直把红方标成"（你）"——复盘别人的棋时，第一眼就以为自己是其中一方。
        */
       const mine = !spectator && p === me;
+      /*
+       * 同队的那几家要标出来。
+       *
+       * 合作关里两个真人各看各的屏（视野不共享），但席位栏如果不写"盟友"，
+       * 玩家就得靠记位数才知道"蓝方是自己人"——尤其 3 家局里绿方一出来，
+       * 很容易把队友当成第三个敌人。
+       */
+      const mate = !spectator && p !== me && sameTeam(s, p, me);
       const cities = citiesOf(s, p).length;
       /*
        * 出局有两张脸：主动认输，和最后一座城被人接管。
@@ -426,62 +642,60 @@ function panelHtml(input: PanelInput): string {
       const on = p === s.current;
       return `<div class="seat-row${on ? ' active' : ''}${quit ? ' quit' : ''}">
         <span class="vs-dot ${p.toLowerCase()}"></span>
-        <b>${escapeHtml(s.players[p].name)}${mine ? '（你）' : ''}</b>
+        <b>${escapeHtml(s.players[p].name)}${mine ? '（你）' : mate ? '（盟友）' : ''}</b>
         <span class="seat-stats">${resLine(p)} · 城 ${cities}</span>
       </div>`;
     })
     .join('');
 
-  return `
-    <div class="card card-seats">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+  return [
+    { key: 'seats', html: `<div class="card card-seats">
+      <div class="battle-turn">
         ${turnBadge}
-        <span class="hint">第 ${s.turn} 次行动</span>
       </div>
+      ${sideIncome !== null ? `<div class="battle-resources" aria-label="本方资源概览">
+        <div><span>可用金币</span><strong>${s.players[me].gold}</strong></div>
+        <div${noIncomeNote ? ` title="${noIncomeNote}"` : ''}><span>每回合收入</span><b>${escapeHtml(sideIncome)}</b></div>
+        <div><span>控制城市</span><b>${citiesOf(s, me).length}<small> 座</small></b></div>
+      </div>` : ''}
+      ${!spectator ? `<div class="battle-extra-resources">${Object.entries(s.players[me].res ?? {})
+        .filter(([resource, amount]) => resource !== 'gold' && (amount ?? 0) > 0)
+        .map(([resource, amount]) => `<span>${escapeHtml(costLabel({ [resource]: amount }))}</span>`).join('')}</div>` : ''}
       ${
         /*
-         * 撤回放在这里，不放在「结束回合」下面。
-         *
-         * 两颗按钮原来上下紧挨着（结束回合是整行长按钮，撤回就在它正下方），
-         * 而它们一个是"这一回合我走完了"、一个是"把最后一步退回来"——
-         * 手一抖点错，代价是一次回合交接。挪到顶部信息卡，"结束回合"下面
-         * 只剩「认输」和「音效」，中间还隔着一行提示。
+         * 经典布局的撤回仍在信息卡里，和结束行动分开。
+         * 新版由顶栏提供撤回，关闭详情时也能点到。
          */
-        input.replay
+        input.replay || input.battleStatusInHeader
           ? ''
           : `<div class="undo-row">
                <button class="btn btn-sm" data-act="undo" ${
                  input.canUndo === true && myTurn ? '' : 'disabled'
                } title="退回上一步（只在同一回合内可用）">撤回一步</button>
-               <span class="hint">同一回合内可退，结束回合后就不能了</span>
+               <span class="hint">仅本回合</span>
              </div>`
       }
-      <div style="margin-top:12px">
+      ${panelFold('match', '对局与阵营', `<div class="battle-seats">
         ${seatRows}
       </div>
       <div class="meta-line">${s.fog ? '迷雾开启' : '迷雾关闭'} · 棋盘 ${s.w}×${s.h}</div>
-      <div class="meta-line">扩展：${escapeHtml(expansionText)}</div>
-    </div>
-
-    ${eggBanner}
-
-    ${input.battleCard
+      <div class="meta-line">扩展：${escapeHtml(expansionText)}</div>`, spectator)}
+      ${powerLine}
+    </div>` },
+    { key: 'egg', html: eggBanner },
+    { key: 'battle-card', html: input.battleCard
       ? `<div class="card">
            <div class="card-title">战报卡</div>
-           <div class="hint">破城回合、MVP 兵种、关键三步——一张能存下来、也能发出去的卡。</div>
            <button class="btn btn-sm btn-primary" data-act="battle-card">生成战报卡</button>
          </div>`
-      : ''}
-
-    ${renderReport(s, input.report)}
-
-    <div class="card card-detail${
+      : '' },
+    { key: 'report', html: renderReport(s, input.report) },
+    { key: 'detail', html: `<div class="card card-detail${
       input.selectedUnit || input.selectedCityId || input.selectedCampId || input.selectedTile
         ? ' card-detail-live'
         : ''
-    }">${detail}</div>
-
-    ${input.star
+    }">${detail}</div>` },
+    { key: 'star', html: input.star
       ? `<div class="card">
            <div class="card-title">${escapeHtml(input.star.title)}</div>
            ${input.star.lines.map((l) => `<div class="hint">${escapeHtml(l)}</div>`).join('')}
@@ -493,16 +707,19 @@ function panelHtml(input: PanelInput): string {
              .join(' ')}
 
          </div>`
-      : ''}
-
-    <div class="card">
+      : '' },
+    { key: 'log', html: `<div class="card card-log">
       <details class="card-fold" data-fold="log"${input.logOpen ? ' open' : ''}>
         <summary class="card-title fold-head">战报</summary>
         ${logHtml}
       </details>
-    </div>
-
-    <div class="side-footer">
+    </div>` },
+    { key: 'footer', html: `<div class="side-footer">
+      <div class="dock-quick-row" aria-label="快捷面板">
+        <button type="button" class="dock-pill" data-act="dock-open" data-dock="match" title="查看阵营与对局概况">${uiIcon('flag')}<span>阵营</span></button>
+        <button type="button" class="dock-pill" data-act="dock-open" data-dock="log" title="查看战报记录">${uiIcon('log')}<span>战报</span></button>
+        <button type="button" class="dock-pill" data-act="dock-open" data-dock="ops" title="查看操作说明">${uiIcon('book')}<span>说明</span></button>
+      </div>
       <!--
         主按钮单独包一层（2026-11-11）。
         手机上是"棋盘在上、侧栏在下一整条"，侧栏会长到两三屏（产兵表 + 战报），
@@ -536,8 +753,16 @@ function panelHtml(input: PanelInput): string {
                      : `执行 ${input.commanderRounds ?? CONFIG.commanderSlots} 回合，然后交还`
                }
              </button>`
-          : `<button class="btn btn-primary btn-block" data-act="end-turn" ${myTurn ? '' : 'disabled'}>
-               ${
+          : (() => {
+              const readyLeft = myTurn && !spectator && !s.winner
+                ? unitsOf(s, me).filter((u) => {
+                    const d = s.unitTypes[u.type];
+                    if (!d || d.category === 'building' || underConstruction(u)) return false;
+                    return (canMove(u) && movePower(s, u) > 0) || (canAttack(u) && isArmed(s, u));
+                  }).length
+                : 0;
+              return `<button class="btn btn-primary btn-block end-turn-btn" data-act="end-turn" ${myTurn ? '' : 'disabled'}>
+               <span>${
                  myTurn
                    ? '结束行动，交给对方'
                    : spectator
@@ -547,26 +772,27 @@ function panelHtml(input: PanelInput): string {
                      : quit
                        ? '你已认输 · 只能看'
                        : '等待对方行动中'
-               }
-             </button>`
+               }</span>${readyLeft > 0 ? `<span class="end-turn-badge" title="尚有 ${readyLeft} 个单位本回合可行动">剩 ${readyLeft}</span>` : ''}
+             </button>`;
+            })()
       }
       </div>
-      <div class="side-actions"${input.replay ? ' hidden' : ''}>
+      ${input.replay ? '' : panelFold('match-actions', '对局管理', `<div class="side-actions">
         <button class="btn btn-sm btn-quiet-danger" data-act="surrender" ${myTurn ? '' : 'disabled'}>
           ${quit ? '已认输' : '认输'}
         </button>
-      </div>
+      </div>`)}
       <div class="hint" style="text-align:center">
         ${
           input.replay
-            ? '复盘是全图视角：当时被雾挡住的部队也画出来了。'
+            ? '复盘 · 全图视角'
             : spectator
-              ? '这是全图视角：双方的伏兵和金币都看得见。别在两个人还在打的时候念出来。'
-              : '每一步都会自动存档，随时可以关掉页面'
+              ? '观战 · 全图视角'
+              : '自动保存'
         }
       </div>
-    </div>
-  `;
+    </div>` },
+  ];
 }
 
 /**
@@ -664,12 +890,33 @@ function renderReport(s: GameState, info: PanelInput['report']): string {
  * 现在修士、建筑也在用。函数名没改（改起来牵连一堆调用点），
  * 但**给玩家看的字里不许再出现"英雄"**。
  */
-function heroSkillBlock(s: GameState, units: Unit[]): string {
+function heroSkillBlock(
+  s: GameState,
+  units: Unit[],
+  opts?: {
+    /**
+     * 只列「别忘了放」且**现在就能放**的那几条（`SkillDef.mustCast`）。
+     *
+     * "没选中任何单位"那一页走这个模式：那一页原来把每个兵的每条技能都铺出来，
+     * 一回合几十个法术之后就是一面墙，真正要紧的那条反而没人看见。
+     * 现在只留"漏了就补不回来"的，其余的选中那个兵再看。
+     */
+    mustCastOnly?: boolean;
+    /** 收起状态（mustCastOnly 下条目也会多起来，走长列表收纳那套） */
+    open?: boolean;
+  },
+): string {
   const rows: string[] = [];
   for (const u of units) {
     const def = utype(s, u.type);
     if (!skillsOf(s, u) || skillsOf(s, u).length === 0) continue;
     for (const k of heroSkillsOf(s, u)) {
+      /*
+       * 「待放」那一页只要两样：作者标了 `mustCast`，而且**此刻就绪**。
+       * 没就绪的不列——这一页的语义是"现在该你出手了"，不是"技能一览"；
+       * 冷却中的那几条在选中这个兵之后照样是灰按钮，不会丢。
+       */
+      if (opts?.mustCastOnly && !(k.def.mustCast === true && k.ready)) continue;
       // 充能型技能要把"还剩几发"写在脸上：写成"就绪/冷却"会让人以为
       // 只能一次一次地等，而它其实是"攒着可以连开"的那一类。
       const chargeNote = k.chargeMax > 0 ? ` · ${k.charge}/${k.chargeMax} 发` : '';
@@ -685,14 +932,53 @@ function heroSkillBlock(s: GameState, units: Unit[]): string {
           status = '未就绪';
         }
       }
+      /*
+       * 状态文字拆成两份用：
+       *   · `statusBrief` 印在按钮右边，**只留最前面那个词**
+       *     （"灵力不足（40 / 60）" → "灵力不足"）；
+       *   · `status` 全文塞进 title，鼠标停上去还能读到完整理由。
+       *
+       * 为什么：状态那一格是 `white-space: nowrap` 的。法术的理由动辄十几个字
+       * （"灵力不足（40 / 60）"就是十一个字），不截断就会把左边的技能说明
+       * 挤成一列竖排的字——玩家读不出这是哪个法术。
+       * 2026-11-20：理由文案本身也压短了，`.price` 再加了宽度上限，这里只留
+       * "冒号前面那个词"，是三层里最外面的一层。
+       */
+      const statusBrief = status.split(/[（(：:]/)[0]!.trim();
+      const inner =
+        `<span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${def.short}</span>` +
+        `<span class="meta"><b>${def.name} · ${k.def.name}${chargeNote}</b><span>${escapeHtml(k.def.summary)}</span></span>` +
+        `<span class="price" title="${escapeHtml(status)}">${escapeHtml(statusBrief)}</span>`;
+      const title = `${def.name} · ${k.def.name}｜${k.def.summary.replace(/<[^>]+>/g, '')}｜${status}`;
+
+      /*
+       * 要填一个值的技能（SkillDef.input）：行本身变成**静态卡片**，
+       * 下面单独一行"输入框 + 施放"。
+       *
+       * 不把 input 塞进按钮里：那是嵌套交互元素，点输入框会连带触发按钮的点击
+       * ——玩家还没打完字，法术就已经放出去了。
+       */
+      if (k.def.input) {
+        const kind = k.def.input.kind === 'number' ? 'number' : 'text';
+        rows.push(
+          `<div class="skill-item">
+             <div class="recruit-btn skill-btn is-static" title="${escapeHtml(title)}">${inner}</div>
+             <div class="skill-input-row">
+               <input class="skill-input" type="${kind}" inputmode="${kind === 'number' ? 'numeric' : 'text'}"
+                 placeholder="${escapeHtml(k.def.input.label)}"
+                 ${k.ready ? '' : 'disabled'} />
+               <button class="btn btn-sm" data-act="hero-skill" data-id="${u.id}" data-skill="${k.def.id}"
+                 ${k.ready ? '' : 'disabled'}>施放</button>
+             </div>
+           </div>`,
+        );
+        continue;
+      }
+
       rows.push(
-        `<button class="recruit-btn" data-act="hero-skill" data-id="${u.id}" data-skill="${k.def.id}" ${
+        `<button class="recruit-btn skill-btn" data-act="hero-skill" data-id="${u.id}" data-skill="${k.def.id}" ${
           k.ready ? '' : 'disabled'
-        } title="${escapeHtml(`${def.name} · ${k.def.name}｜${k.def.summary.replace(/<[^>]+>/g, '')}｜${status}`)}">
-           <span class="unit-chip ${u.owner === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${def.short}</span>
-           <span class="meta"><b>${def.name} · ${k.def.name}${chargeNote}</b><span>${escapeHtml(k.def.summary)}</span></span>
-           <span class="price">${status}</span>
-         </button>`,
+        } title="${escapeHtml(title)}">${inner}</button>`,
       );
     }
   }
@@ -700,6 +986,23 @@ function heroSkillBlock(s: GameState, units: Unit[]): string {
   // 菜单底下原来有一句"技能不占行动，每个英雄每回合最多一次"的总说明。
   // 现在技能五花八门（有的占移动、有的耗灵石、有的能连发），一句话概括不了，
   // 所以删掉——代价与冷却都写在每个按钮自己的小字上了。
+  if (opts?.mustCastOnly) {
+    /*
+     * 「待放」这一页的标题不写"技能"：它回答的是"现在该出手了吗"，
+     * 不是"这个兵会什么"。写得含糊，玩家还是会把它当成技能一览表划过去。
+     *
+     * 条数多起来的时候走长列表收纳（和产兵同一套零件）。这里的门槛比产兵小得多：
+     * 产兵一屏放得下二十行也不算多，而"待办"超过五个就已经看不过来了。
+     */
+    const body = foldRows(rows, {
+      key: 'skill:must-cast',
+      open: opts.open === true,
+      limit: MUST_CAST_KEEP,
+      noun: '个技能',
+    });
+    return `<div class="card-title" style="margin-top:14px">待放</div>
+    <div class="recruit-list">${body}</div>`;
+  }
   return `<div class="card-title" style="margin-top:14px">技能</div>
     <div class="recruit-list">${rows.join('')}</div>`;
 }
@@ -714,33 +1017,118 @@ function heroSkillBlock(s: GameState, units: Unit[]): string {
  * 分层是"界面不认识任何扩展"。一个通用的按钮位比一条特例便宜得多，
  * 藏经阁之后的静心阁、宗门研发都能直接复用。
  */
-function unitActionBlock(s: GameState, u: Unit, me: PlayerId): string {
-  /** 按扩展给的 `group` 分组：同一组一个标题 */
-  const groups = new Map<string, string[]>();
+function unitActionBlock(
+  s: GameState,
+  u: Unit,
+  me: PlayerId,
+  opts: { query: string; filter: string; folds: ReadonlySet<string> },
+): string {
+  /** 先把所有扩展的按钮收齐，再统一筛、统一分组 */
+  const all: UnitActionOption[] = [];
   for (const e of activeExpansions(s)) {
-    const opts = e.hooks.unitActions?.({ state: s, unit: u, viewer: me }) ?? [];
-    for (const o of opts) {
-      const title = o.group ?? '研修';
-      const rows = groups.get(title) ?? [];
-      const confirmAttr = o.confirm ? ` data-confirm="${escapeHtml(o.confirm)}"` : '';
-      rows.push(
-        `<button class="recruit-btn" data-act="unit-action" data-id="${u.id}" data-action="${escapeHtml(o.id)}"${confirmAttr} ${o.disabled ? 'disabled' : ''}>
-           <span class="unit-chip ${u.owner === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${escapeHtml(o.label.slice(0, 1))}</span>
+    all.push(...(e.hooks.unitActions?.({ state: s, unit: u, viewer: me }) ?? []));
+  }
+  if (all.length === 0) return '';
+
+  /*
+   * 搜索：和产兵那个搜索框同一套口径（空格分词、全部命中才算）。
+   * `detail` 也进搜索范围——法术的说明才是玩家真正记得住的那部分。
+   */
+  const words = opts.query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const hay = (o: UnitActionOption) =>
+    `${o.label} ${o.detail ?? ''} ${o.search ?? ''}`.toLowerCase();
+  const pooled = words.length === 0 ? all : all.filter((o) => words.every((w) => hay(o).includes(w)));
+
+  /*
+   * 筛选：只有扩展给了 `filter` 的条目才分档。没给的（"服用丹药"这类不分档的
+   * 公共项）在筛选时**照样显示**——它们不属于任何一层，没理由被某一档连带藏掉。
+   */
+  const filters = new Map<string, { label: string; order: number }>();
+  for (const o of pooled) {
+    if (o.filter) filters.set(o.filter.value, { label: o.filter.label, order: o.filter.order ?? 0 });
+  }
+  const activeFilter = opts.filter !== '' && filters.has(opts.filter) ? opts.filter : '';
+  const shown =
+    activeFilter === ''
+      ? pooled
+      : pooled.filter((o) => !o.filter || o.filter.value === activeFilter);
+
+  /*
+   * 筛选栏只在"真的分得出两档以上"时出现。一档的时候摆一排按钮，
+   * 点下去一个都筛不掉——那比没有更让人困惑（和产兵的 packRow 同一条规矩）。
+   */
+  const chipRow =
+    filters.size < 2
+      ? ''
+      : `<div class="chip-row pack-row">
+           <button class="chip ${activeFilter === '' ? 'active' : ''}" data-act="action-filter" data-value="">全部 ${pooled.length}</button>
+           ${[...filters.entries()]
+             .sort((a, b) => a[1].order - b[1].order)
+             .map(([value, f]) => {
+               const n = pooled.filter((o) => o.filter?.value === value).length;
+               return `<button class="chip ${activeFilter === value ? 'active' : ''}" data-act="action-filter" data-value="${escapeHtml(value)}">${escapeHtml(f.label)} ${n}</button>`;
+             })
+             .join('')}
+         </div>`;
+
+  const queryBox =
+    all.length < 6
+      ? ''
+      : `<div class="recruit-search">
+           <input type="search" class="recruit-search-input" data-act="action-search"
+             value="${escapeHtml(opts.query)}" placeholder="搜索名称或效果" autocomplete="off" spellcheck="false" />
+           <span class="recruit-search-count">${shown.length}/${all.length}</span>
+         </div>`;
+
+  if (shown.length === 0) {
+    return `${queryBox}${chipRow}<div class="hint">没有匹配的条目。${
+      opts.query || activeFilter
+        ? '<button class="link-btn" data-act="action-clear" type="button">清掉筛选</button>'
+        : ''
+    }</div>`;
+  }
+
+  /** 按扩展给的 `group` 分组：同一组一个标题 */
+  const groups = new Map<string, UnitActionOption[]>();
+  for (const o of shown) {
+    const title = o.group ?? '研修';
+    groups.set(title, [...(groups.get(title) ?? []), o]);
+  }
+
+  /*
+   * 折叠门槛跟着**筛完之后**的条数走：搜到只剩三门法术时不该再折一次，
+   * 这和产兵那边是同一个判据（见 list-fold.ts）。
+   */
+  const keep = foldLimit(shown.length);
+  const blocks = [...groups.entries()]
+    .map(([title, rows]) => {
+      const key = `action:${u.id}:${title}`;
+      const body = foldRows(
+        rows.map((o) => {
+          const confirmAttr = o.confirm ? ` data-confirm="${escapeHtml(o.confirm)}"` : '';
+          /*
+           * `title` 里放全文：右边的理由格封了顶（见 style.css 的 .recruit-btn .price），
+           * 超长会打点。不把全文挂在这儿，玩家就只能看到一个"…"，比不显示更糟。
+           */
+          const tip = [o.label, o.detail, o.note].filter(Boolean).join('｜');
+          return `<button class="recruit-btn action-btn" data-act="unit-action" data-id="${u.id}" data-action="${escapeHtml(o.id)}"${confirmAttr} ${o.disabled ? 'disabled' : ''} title="${escapeHtml(tip)}">
+           <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${escapeHtml(o.label.slice(0, 1))}</span>
            <span class="meta"><b>${escapeHtml(o.label)}</b>${o.detail ? `<span>${escapeHtml(o.detail)}</span>` : ''}</span>
            <span class="price">${escapeHtml(o.note ?? '')}</span>
-         </button>`,
+         </button>`;
+        }),
+        { key, open: opts.folds.has(key), limit: keep, noun: '项' },
       );
-      groups.set(title, rows);
-    }
-  }
-  if (groups.size === 0) return '';
-  return [...groups.entries()]
-    .map(
-      ([title, rows]) =>
-        `<div class="card-title" style="margin-top:14px">${escapeHtml(title)}</div>
-    <div class="recruit-list">${rows.join('')}</div>`,
-    )
+      return `<div class="card-title" style="margin-top:14px">${escapeHtml(title)}</div>
+    <div class="recruit-list">${body}</div>`;
+    })
     .join('');
+
+  return `${queryBox}${chipRow}${blocks}`;
 }
 
 /**
@@ -824,7 +1212,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           ? (view.rememberedByBoard?.[board] ?? view.rememberedTiles).get(ti)
           : undefined;
       const fromMemory = memo !== undefined;
-      const terrain = seen || !view.terrainHidden ? tile.terrain : memo;
+      const terrain = seen || !view.terrainHidden ? surfaceTerrain(tile) : memo === undefined ? undefined : tile.bridge ? 'bridge' : memo;
       const coord = `${String.fromCharCode(65 + selectedTile.x)}${selectedTile.y + 1}`;
 
       if (terrain === undefined) {
@@ -836,11 +1224,12 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
             <div class="unit-sub">坐标 ${coord}</div>
           </div>
         </div>
-        <div class="unit-notes"><div>· 雾里看不透这一格。派个单位走过去，或者等它进入视野。</div></div>
+        <div class="unit-notes"><div>· 未在视野内，地形未知。</div></div>
       `;
       }
 
       const info = TERRAIN_INFO[terrain];
+      const bridge = seen ? bridgeAt(tile) : undefined;
       const lines = describeTerrain(terrain, s);
       /*
        * 这张图的**环境**（外空之类）：和地形无关，整张图都这样。
@@ -875,15 +1264,18 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
             }</div>
           </div>
         </div>
-        <div class="info-row"><span>进入消耗</span><b>${info.cost}</b></div>
-        <div class="info-row"><span>防御加成</span><b>${info.defense}</b></div>
-        ${
-          hazards.length > 0
-            ? `<div class="info-row"><span>环境</span><b style="color:#b4553f">${escapeHtml(
-                hazards.join(' · '),
-              )}</b></div>`
-            : ''
-        }
+        <div class="stat-grid stat-grid-tile">
+          <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}进入消耗</span><b>${info.cost}</b></div>
+          <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}防御加成</span><b>${info.defense}</b></div>
+          ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久</b></div>` : ''}
+          ${
+            hazards.length > 0
+              ? `<div class="info-row stat-wide"><span class="stat-lbl">环境</span><b style="color:var(--b)">${escapeHtml(
+                  hazards.join(' · '),
+                )}</b></div>`
+              : ''
+          }
+        </div>
         ${
           extLines.length > 0
             ? `<div class="unit-notes" style="color: #8b7eb6; margin-top: 8px;">${extLines
@@ -899,19 +1291,25 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
 
   if (selectedUnit) {
     const def = utype(s, selectedUnit.type);
+    const actionOpts = actionOptsOf(input);
     const ratio = selectedUnit.hp / maxHpOf(s,selectedUnit);
     const spectator = input.spectator === true;
     const readOnly = spectator || input.commander === true;
     const mine = !readOnly && selectedUnit.owner === me;
     // 残兵不给钱，按钮上就得写清楚——"回收 0 金"看着像程序出错
     const refund = disbandRefundOf(s, selectedUnit);
+    const readyToMove = canMove(selectedUnit) && movePower(s, selectedUnit) > 0 && !underConstruction(selectedUnit);
+    const readyToAttack = canAttack(selectedUnit) && isArmed(s, selectedUnit) && !underConstruction(selectedUnit);
     const status: string[] = [];
     if (spectator) {
       status.push('观战中 · 仅查看');
     } else if (mine) {
-      if (!selectedUnit.moved) status.push('可移动');
-      if (!selectedUnit.acted) status.push('可攻击');
-      if (selectedUnit.moved && selectedUnit.acted) status.push('本回合已行动完毕');
+      if (!myTurn) status.push('等待本方回合');
+      else if (underConstruction(selectedUnit)) status.push('施工中 · 无法行动');
+      else {
+        status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
+        status.push(readyToAttack ? `可攻击 · 剩 ${attacksLeftOf(s, selectedUnit)} 次` : isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
+      }
     } else {
       // 别人的单位只给看：兵种一多，临场查对面射程/护甲是刚需，
       // 但这张卡上不该出现任何能按的东西
@@ -928,10 +1326,6 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       .map((id) => s.unitTypes[id])
       .filter((x): x is UnitTypeDef => !!x);
     const notes = describeUnit(s, def, undefined, selectedUnit);
-    const noteBlock =
-      notes.length === 0
-        ? ''
-        : `<div class="unit-notes">${notes.map((n) => `<div>· ${n}</div>`).join('')}</div>`;
     // 收集所有扩展想在这个兵种面板上显示的文字
     const customLines: string[] = [];
     for (const e of activeExpansions(s)) {
@@ -939,9 +1333,45 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         customLines.push(...e.hooks.getUnitPanelLines({ state: s, unit: selectedUnit, viewer: me }));
       }
     }
-    const customBlock = customLines.length > 0 
-      ? `<div class="unit-notes" style="color: #8b7eb6; margin-top: 8px;">${customLines.map(l => `<div>· ${escapeHtml(l)}</div>`).join('')}</div>` 
-      : '';
+    /*
+     * 「说明」这一块按条数收起来（2026-11-20）。
+     *
+     * 兵种自身的说明（近战反击、造价来源）和扩展补的那几行（境界、灵力、法术位、
+     * 真元……）加起来，一个修士能到十几条——它把下面的技能、操作全顶出屏幕，
+     * 而玩家点开一个兵，最先要看的是血量攻防和"这一回合能干什么"，不是这一屏百科。
+     *
+     * 所以和战报用同一种折叠：超过 `UNIT_NOTES_FOLD_AT` 条就收起来，标题写着还有
+     * 几条。短说明（普通兵种三四行）原样铺着——给三行字加一次点击是纯添乱。
+     *
+     * ── 谁排前面：**扩展的在前，核心的在后**（2026-12-01 作者定）────────
+     *
+     * 扩展补的那几行是这个兵**这一局真正在用的东西**（暗影领域半径 8 格、
+     * 暗蚀 80 点、寿元 140/200）；核心那几行是**所有兵都一样的通用说明**
+     * （近战会反击、来自哪个时代、造价多少）。
+     *
+     * 玩家点开一个兵，先要知道"它这一局有什么特别"，再才是通用规矩。
+     * 反过来的话，黑暗动乱那 5 条关键信息会被十几条通用说明挤到折叠区下面。
+     */
+    const noteLines = notes.map((n) => `<div>· ${n}</div>`).join('');
+    const extLines = customLines.map((l) => `<div>· ${escapeHtml(l)}</div>`).join('');
+    const notesFoldOpen = (input.openFolds ?? NO_FOLDS).has('unit:notes');
+    const totalNoteLines = notes.length + customLines.length;
+    const notesBlock =
+      totalNoteLines === 0
+        ? ''
+        : totalNoteLines > UNIT_NOTES_FOLD_AT
+          ? `<details class="card-fold unit-notes-fold" data-fold="unit:notes"${notesFoldOpen ? ' open' : ''}>
+               <summary class="card-title fold-head">说明 <span class="hint">${totalNoteLines} 条</span></summary>
+               ${
+                 customLines.length > 0
+                   ? `<div class="unit-notes ext">${extLines}</div>`
+                   : ''
+               }
+               ${notes.length > 0 ? `<div class="unit-notes">${noteLines}</div>` : ''}
+             </details>`
+          : `${
+              customLines.length > 0 ? `<div class="unit-notes ext">${extLines}</div>` : ''
+            }${notes.length > 0 ? `<div class="unit-notes" style="margin-top: 8px">${noteLines}</div>` : ''}`;
     /**
      * 遣散：指挥官模式下也留着。
      *
@@ -1002,7 +1432,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                if (b.garrison) mods.push('可驻军');
                const tagLine = mods.length > 0 ? `${tag} · ${mods.join(' · ')}` : tag;
                return `<button class="recruit-btn" data-act="build" data-type="${b.id}" ${dis ? 'disabled' : ''}>
-                 <span class="unit-chip ${me === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${b.short}</span>
+                 <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${b.short}</span>
                  <span class="meta"><b>${b.name}</b><span>${unitStatLine(b)} · ${tagLine}</span></span>
                  <span class="price">${costLabel(price)}</span>
                </button>`;
@@ -1011,7 +1441,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                </div>`,
              )
              .join('')}
-           <div class="hint" style="margin-top:8px">建造要占掉这个单位的整回合，选址范围 ${CONFIG.buildRange} 格。</div>`;
+           <div class="hint" style="margin-top:8px">建造占用整回合 · 选址 ${CONFIG.buildRange} 格</div>`;
 
     // 运输船：装卸是它唯一会做的事，所以单独开一块，写清载了谁、还能装几个
     const cargo = selectedUnit.cargo ?? [];
@@ -1036,7 +1466,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
          }</div>
          <div class="recruit-list" style="margin-top:8px">
            <button class="recruit-btn" data-act="load" ${!mine || selectedUnit.acted || cargo.length >= cap ? 'disabled' : ''}>
-             <span class="unit-chip ${me === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">装</span>
+             <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">装</span>
              <span class="meta"><b>装载</b><span>把贴身的陆军接上船（占掉它这一回合）</span></span>
              <span class="price">—</span>
            </button>
@@ -1044,7 +1474,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
              cargo.length === 0
                ? ''
                : `<button class="recruit-btn" data-act="unload" ${!mine || selectedUnit.acted ? 'disabled' : ''}>
-                    <span class="unit-chip ${me === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">卸</span>
+                    <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">卸</span>
                     <span class="meta"><b>卸载</b><span>放到船边一格空地，下船后本回合不能再动</span></span>
                     <span class="price">—</span>
                   </button>`
@@ -1109,7 +1539,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
      * 看起来像"这里本该有个数字，没加载出来"。
      */
     const atkRow = `<div class="info-row">
-            <span>攻击 / 护甲</span>
+            <span class="stat-lbl">${uiIcon('atk', 'stat-ico stat-ico-atk')}攻击 / 护甲</span>
             <b>${eff.atk} / ${eff.armor}${baseNote}</b>
           </div>`;
     const atkCell = statModBlock
@@ -1118,12 +1548,23 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
 
     return `
       <div class="unit-head">
-        <div class="unit-chip ${selectedUnit.owner === 'A' ? 'a' : 'b'}">${def.short}</div>
+        <div class="unit-chip ${selectedUnit.owner.toLowerCase()}">${def.short}</div>
         <div>
           <div class="unit-title">${def.name}</div>
-          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${status.join(' / ')}</div>
+          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${CATEGORY_NAME[def.category] ?? '单位'}</div>
         </div>
       </div>
+      <div class="unit-readiness" aria-label="单位行动状态">${status
+        .map((label) => {
+          const ready = label.startsWith('可移动') || label.startsWith('可攻击');
+          return `<span${ready ? ' class="is-ready"' : ''}>${label}</span>`;
+        })
+        .join('')}</div>
+      ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
+      ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
+      ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
+        aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
+        ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : readyToAttack && input.combatTargetCount === 0 ? '无可攻击目标' : '攻击预览'}</span></button>` : ''}
       ${
         underCamp
           ? `<button class="btn btn-sm btn-block" data-act="open-camp" data-id="${underCamp.id}" style="margin-top:10px">
@@ -1169,15 +1610,15 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         ''
       }
       <div class="stat-grid">
-        <div class="info-row"><span>生命</span><b>${selectedUnit.hp} / ${maxHpOf(
+        <div class="info-row"><span class="stat-lbl">${uiIcon('hp', 'stat-ico stat-ico-hp')}生命</span><b>${selectedUnit.hp} / ${maxHpOf(
           s,
           selectedUnit,
         )}</b></div>
-        <div class="info-row"><span>移动力</span><b>${
+        <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}移动力</span><b>${
           eff.move !== eff.moveBase ? `${eff.move}（基础 ${eff.moveBase}）` : eff.move
         }</b></div>
         ${atkCell}
-        <div class="info-row"><span>射程 / 视野</span><b>${effectiveRange(
+        <div class="info-row"><span class="stat-lbl">${uiIcon('range', 'stat-ico stat-ico-range')}射程 / 视野</span><b>${effectiveRange(
           s,
           selectedUnit,
         )} / ${stats.vision}</b></div>
@@ -1221,11 +1662,18 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           // 装甲素体：插槽与耗电必须写在属性卡上。
           // "这台还能装几件""它吃了多少电"是装配前最先要判断的两件事，
           // 以前只能点进装配坞里数按钮。
+          //
+          // "本方余量"只在**有电站**时才附上：一座电站都没有的时候那是个负数，
+          // 写了只会让人以为哪里坏了（真正的原因写在装配按钮的 title 里）。
           def.armorFrame
             ? `<div class="info-row"><span>插槽</span><b>${slotLine(def, selectedUnit)}</b></div>
-             <div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)} <small style="opacity:.65">（本方余量 ${
-               energyBreakdown(s, selectedUnit.owner).headroom
-             }）</small></b></div>`
+             <div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)}${
+               energyBreakdown(s, selectedUnit.owner).plants > 0
+                 ? ` <small style="opacity:.65">（本方余量 ${
+                     energyBreakdown(s, selectedUnit.owner).headroom
+                   }）</small>`
+                 : ''
+             }</b></div>`
             : ''
         }
         ${
@@ -1251,14 +1699,13 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       ${mine && myTurn ? heroSkillBlock(s, [selectedUnit]) : ''}
       ${armorBlock(s, selectedUnit, mine && myTurn)}
       ${carrierBlock(s, selectedUnit, mine && myTurn)}
-      ${mine && myTurn ? unitActionBlock(s, selectedUnit, me) : ''}
+      ${mine && myTurn ? unitActionBlock(s, selectedUnit, me, actionOpts) : ''}
       ${cargoBlock}
       ${buildBlock}
-      ${noteBlock}
-      ${customBlock} 
+      ${notesBlock}
       ${
         mine && myTurn
-          ? `<div class="force-row">
+          ? panelFold(`advanced-${selectedUnit.id}`, '进阶操作', `<div class="force-row">
                <button class="force-btn${input.forceMode === 'move' ? ' armed' : ''}" data-act="force-move">
                  强制移动 <kbd>Alt</kbd>
                </button>
@@ -1266,28 +1713,36 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                  强制攻击 <kbd>Shift</kbd>
                </button>
              </div>
-             <div class="hint" style="margin-top:6px">
-               同一格压着多个目标时，<b>连点同一格会在它们之间轮换</b>。
-               <br /><br />
-               走不上桥、或者点不到身下那格时，按<b>强制移动</b>：期间点棋盘只有移动指令，再点一次按钮才退出。
-               按住 <kbd>Alt</kbd> 点可达格是同样的效果，只是只生效一次。
-             </div>`
+             <div class="hint">连点切换同格目标；再点按钮退出模式。</div>`, !!input.forceMode)
           : ''
       }
       ${
         canDisband
-          ? `<button class="btn btn-sm btn-block btn-quiet-danger" data-act="disband" style="margin-top:12px">
+          ? panelFold(`manage-${selectedUnit.id}`, '单位管理', `<button class="btn btn-sm btn-block btn-quiet-danger" data-act="disband">
                ${refund > 0 ? `拆除（回收 ${refund} 金）` : '拆除（残兵不回收金币）'}
-             </button>`
+             </button>`)
           : ''
       }
     `;
   }
 
-  // 没选中任何东西时的默认页：把自己的英雄技能摆出来。
+  // 没选中任何东西时的默认页：只列「别忘了放」的技能。
+  /*
+   * 以前这里列的是**所有**自己单位的**所有**技能。修真包上线之后这一页变成一面墙：
+   * 十个修士、每人四门法术，四十行铺下来，玩家真正该做的那件事（圣剑觉醒还没点、
+   * 招魂还能救一个人）就淹在中间了。
+   *
+   * 现在只留作者标了 `mustCast` 的，而且只要**此刻就绪**的。其余的选中那个兵再看——
+   * 它们一条都没少，只是不该占着"没选中任何东西"这一页。
+   */
   const myHeroes =
-    input.spectator !== true && myTurn ? unitsOf(s, me).filter((u) => skillsOf(s, u)) : [];
-  const heroBlock = heroSkillBlock(s, myHeroes);
+    input.spectator !== true && myTurn
+      ? unitsOf(s, me).filter((u) => skillsOf(s, u)?.some((k) => k.mustCast === true))
+      : [];
+  const heroBlock = heroSkillBlock(s, myHeroes, {
+    mustCastOnly: true,
+    open: (input.openFolds ?? NO_FOLDS).has('skill:must-cast'),
+  });
 
   return `
     ${heroBlock}
@@ -1299,27 +1754,35 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
        * 复盘里既没有"我的单位"，也不会画可达格，整段读下来只教人去做点不动的事。
        * 这里换成这一屏真正能做的三件事。
        */
-      input.replay
+      input.opsHtml
+        ? input.opsHtml
+        : input.replay
         ? `<div class="hint">
-      拖顶部的进度条 → 停到任意一步；也可以用 <kbd>←</kbd> <kbd>→</kbd> 一步一步走，
-      <kbd>空格</kbd> 播放 / 暂停，<kbd>Home</kbd> <kbd>End</kbd> 跳两端。<br /><br />
-      点棋子、点城市 → 看它<b>在那一刻</b>的属性卡（光环、剩余行动、驻军都在）。<br /><br />
-      这里是回放，不能走子：要接着打那局，点复盘条右边的「退出复盘」。
+      <kbd>←</kbd> <kbd>→</kbd> 逐步回放，<kbd>空格</kbd> 播放 / 暂停。<br />
+      拖动进度条定位；<kbd>Home</kbd> / <kbd>End</kbd> 跳至首尾。<br />
+      点单位或城市查看当时属性；「退出复盘」返回对局。
     </div>`
         : `<div class="hint">
-      点自己的单位 → 蓝色格子是可移动范围，红框是可攻击目标。<br /><br />
-      点自己的城市 → 产兵、以及花钱升级时代。升级后能造更高级的兵种，城市也更硬。<br /><br />
-      点对方的城市 → 查看它的时代、耐久和护甲。攻城伤害 = 攻击 − 城市护甲。<br /><br />
-      点任何一块空地 → 看这块地形能干什么、适合谁站。<br /><br />
-      同一格有好几个东西时，连点会轮换选中；选中自己的兵之后，侧栏有两个模式按钮：<br />
-      <b>强制移动</b>（<kbd>Alt</kbd>）—— 点可达格就走上去，无视压在上面的棋子（比如走上桥面）；<br />
-      <b>强制攻击</b>（<kbd>Shift</kbd>）—— 打身下的目标。<br />
-      点按钮进入的模式会一直扣着，期间棋盘只认这一个动作，<b>再点一次按钮才退出</b>；
-      按住修饰键则只对下一次点击生效。
+      <b>单位</b>：蓝格移动，红框攻击。悬停可预览；触屏先预览再确认。<br />
+      <b>城市</b>：生产、升级；点敌城查看属性。攻城伤害 = 攻击 − 城市护甲。<br />
+      <b>空地</b>：查看地形。同格目标可连点切换。<br />
+      <b>强制移动 / 攻击</b>：<kbd>Alt</kbd> / <kbd>Shift</kbd>，可处理桥面与同格目标；按钮模式再次点击退出。
     </div>`
     }
     </details>
   `;
+}
+
+function rebuildButton(s: GameState, unit: Unit, site?: City): string {
+  const city = site ?? s.cities.find((entry) =>
+    entry.ruined && entry.owner === null && boardIdOf(entry) === boardIdOf(unit) &&
+    distBetweenUnits(s, entry, unit) === 0);
+  if (!city) return '';
+  const cost = rebuildCost(city, s.config.freeRebuild === true);
+  const problem = rebuildProblem(s, unit, city);
+  return `<button class="btn btn-sm btn-block" data-act="rebuild-city" data-unit="${escapeHtml(unit.id)}"
+    data-city="${escapeHtml(city.id)}"${problem ? ' disabled title="' + escapeHtml(problem) + '"' : ''}>
+    重建 · ${cost} 金</button>`;
 }
 
 function renderCity(input: PanelInput, myTurn: boolean): string {
@@ -1346,7 +1809,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       const memo = view.rememberedCities.get(city.id);
       const coord = `${String.fromCharCode(65 + city.x)}${city.y + 1}`;
       const sub = memo
-        ? `坐标 ${coord} · 上次看到：${s.players[memo.owner]?.name ?? memo.owner} · ${
+        ? `坐标 ${coord} · 上次看到：${memo.owner ? s.players[memo.owner]?.name ?? memo.owner : '中立废墟'} · ${
             eraDef(memo.era).name
           }（第 ${memo.seenAt} 行动）`
         : `坐标 ${coord}`;
@@ -1358,9 +1821,30 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
           <div class="unit-sub">${sub}</div>
         </div>
       </div>
-      <div class="unit-notes"><div>· 城市在雾里：耐久、护甲、收入都看不到。派个单位走近，或者等它重新进入视野。</div></div>
+      <div class="unit-notes"><div>· 城市不在视野内，属性未知。</div></div>
     `;
     }
+  }
+
+  if (city.statsKnown === false) {
+    return `<div class="unit-head">
+        <div class="city-head-copy">
+          <div class="unit-title">${city.ruined ? '废墟' : '城市'} ${cityName(city)}</div>
+          <div class="unit-sub">${city.owner ? s.players[city.owner].name : '中立'} · ${eraDef(city.era).name}</div>
+        </div>
+      </div>
+      <div class="hint">城墙状态未知</div>`;
+  }
+
+  if (city.owner === null) {
+    const residents = myTurn && !input.spectator && !input.replay ? s.units.filter((unit) =>
+      unit.owner === me && boardIdOf(unit) === boardIdOf(city) && distBetweenUnits(s, unit, city) === 0) : [];
+    const resident = residents.find((unit) => rebuildProblem(s, unit, city) === null) ?? residents[0];
+    return `<div class="unit-head"><div class="city-head-copy">
+      <div class="unit-title">中立废墟 ${cityName(city)}</div>
+      <div class="unit-sub">${eraDef(city.era).name}</div>
+    </div></div>
+    ${resident ? rebuildButton(s, resident, city) : '<div class="hint">陆军入驻后可重建。</div>'}`;
   }
 
   /*
@@ -1379,14 +1863,13 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const era = eraDef(city.era);
   // 驻军只数**地面**单位。
   //
-  // 空中单位和地面单位是一格站两个（见 rules 的 sameLayerAt），
+  // 空中单位和地面单位是一格站两个（见 rules 的 canStandAt），
   // 所以"城里有几个人"和"城里还空着几格"是两个数：
   //   · 四架飞机悬在城上空，地面四个位置一个没占，照样能出四个兵；
   //   · 城里塞满四个步兵，天上还是一片空白，照样能出飞机。
   // 以前这两件事共用一个数，于是"人口满了造不出飞机"和"飞机悬着造不出步兵"
   // 两个方向都错。
-  const onCityTiles = (u: Unit) => cityTiles(city).some((t) => t.x === u.x && t.y === u.y);
-  const garrison = unitsOf(s, city.owner).filter((u) => !isAirborne(s, u) && onCityTiles(u)).length;
+  const garrison = cityGarrison(s, city).length;
   const freeSlots = city.size * city.size - garrison;
   const gold = s.players[me].gold;
 
@@ -1435,7 +1918,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       // 只能由产兵建筑造的（法器、船坞的船）城市产线不列——规则层也这么挡
       !d.campOnly &&
       eraWindowOk(s, d, city.era) &&
-      canUseType(s, city.owner, d.id),
+      canUseType(s, me, d.id),
   );
   /*
    * 升级后会解锁什么。
@@ -1490,7 +1973,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     return recruitButton(s, me, def, disabled, extra, ordering ? 'order' : 'recruit', city.id, {
       kind: 'city',
       city,
-    });
+    }, ordering ? '生产队列已满' : !myTurn ? '等待本方回合' : !slotsOk ? '没有可用出兵位置' : '');
   };
 
   const q = (input.recruitQuery ?? '').trim();
@@ -1501,6 +1984,14 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const cats = (['combat', 'economy', 'builder'] as const).filter((cat) =>
     shown.some((d) => d.category === cat),
   );
+  /*
+   * 长列表收纳（2026-11-20）。
+   *
+   * 判据用 `shown.length`（筛完之后的条数）而不是 `buildable.length`：
+   * 玩家搜了"弓"、只剩三行，那就该三行全给，不要再折一次。
+   */
+  const keep = foldLimit(shown.length);
+  const folds = input.openFolds ?? NO_FOLDS;
   const grouped = cats
     .map((cat) => {
       const items = shown.filter((d) => d.category === cat);
@@ -1512,9 +2003,12 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
        */
       const title =
         cats.length > 1 ? `<div class="recruit-group-title">${CATEGORY_NAME[cat]}</div>` : '';
-      return `<div class="recruit-group">${title}<div class="recruit-list">${items
-        .map(unitButton)
-        .join('')}</div></div>`;
+      const key = `recruit:${city.id}:${cat}`;
+      const body = foldRows(
+        items.map(unitButton),
+        { key, open: folds.has(key), limit: keep, noun: '种' },
+      );
+      return `<div class="recruit-group">${title}<div class="recruit-list recruit-grid">${body}</div></div>`;
     })
     .join('');
 
@@ -1523,11 +2017,21 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       ? emptyRecruitHint(q, pack, eraFilter, buildable.length, '这座城')
       : grouped;
 
+  /*
+   * 废墟：能点开、能看，但**不能升级**。
+   *
+   * 2026-11-21 用户报的就是这个：城被打成废墟之后，升级按钮还在，点下去钱照扣、
+   * `city.era` 照涨，可这座城一分钱产出都没有（`incomeResOf` 跳过 `ruined`）——
+   * 等于花钱把石头堆升了个时代。规则层已经拦住了（见 `doUpgrade`），
+   * 这里把按钮换成一句话，别让人先花一次点击才知道。
+   */
   const upgradeBlock =
-    mine && nextEra && upgradeCost !== null
-      ? `<button class="upgrade-btn" data-act="${ordering ? 'order-add' : 'upgrade'}"${
-          ordering ? ` data-type="${ORDER_UPGRADE}" data-site="${city.id}"` : ''
-        } ${ordering ? (queueFull ? 'disabled' : '') : !myTurn || gold < upgradeCost ? 'disabled' : ''}>
+    mine && city.ruined
+      ? '<div class="hint">这座城市已成废墟：先派一支陆军走进去接管，接管之后才能升级。</div>'
+      : mine && nextEra && upgradeCost !== null
+        ? `<button class="upgrade-btn" data-act="${ordering ? 'order-add' : 'upgrade'}"${
+            ordering ? ` data-type="${ORDER_UPGRADE}" data-site="${city.id}"` : ''
+          } ${ordering ? (queueFull ? 'disabled' : '') : !myTurn || gold < upgradeCost ? 'disabled' : ''}>
            <span class="upgrade-main">
              <b>升级到「${nextEra.name}」</b>
              <span>耐久 ${city.maxHp} → ${nextEra.cityMaxHp} · 护甲 ${city.armor} → ${nextEra.cityArmor} · 收入 ${era.cityIncome} → ${nextEra.cityIncome}</span>
@@ -1535,23 +2039,23 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
            <span class="price">${upgradeCost}</span>
            ${ordering ? '<span class="order-tag">＋队列</span>' : ''}
          </button>`
-      : mine
-        ? '<div class="hint">已经是最高时代。</div>'
-        : '';
+        : mine
+          ? '<div class="hint">已经是最高时代。</div>'
+          : '';
 
   return `
     <div class="unit-head">
-      <div class="unit-chip ${city.owner === 'A' ? 'a' : 'b'}" style="border-radius:8px">城</div>
-      <div>
-        <div class="unit-title">城市 ${cityName(city)}</div>
-        <div class="unit-sub">${s.players[city.owner].name} · ${era.name} · 驻军 ${garrison}/${city.size * city.size}</div>
+      <div class="unit-chip ${city.owner.toLowerCase()}" style="border-radius:8px">${uiIcon('city')}</div>
+      <div class="city-head-copy">
+        <div class="unit-title"><span>${city.ruined ? '废墟' : '城市'} ${cityName(city)}</span><span class="era-badge">${era.name}</span></div>
+        <div class="unit-sub">${city.ruined ? '原属 ' : ''}${s.players[city.owner].name}${city.ruined ? '' : ` · 驻军 ${garrison}/${city.size * city.size}`}</div>
       </div>
     </div>
     <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
     <div class="stat-grid">
-      <div class="info-row"><span>耐久</span><b>${city.hp} / ${city.maxHp}</b></div>
-      <div class="info-row"><span>护甲</span><b>${city.armor}</b></div>
-      <div class="info-row"><span>本城收入</span><b>${era.cityIncome} 金</b></div>
+      <div class="info-row"><span class="stat-lbl">${uiIcon('hp', 'stat-ico stat-ico-hp')}耐久</span><b>${city.hp} / ${city.maxHp}</b></div>
+      <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}护甲</span><b>${city.armor}</b></div>
+      <div class="info-row"><span class="stat-lbl">${uiIcon('gold', 'stat-ico stat-ico-gold')}本城收入</span><b>${city.ruined ? '0 金 <small>（废墟不产出）</small>' : `${era.cityIncome} 金`}</b></div>
       ${
         /*
          * 本方总收入单独一行，且只在**自己的城**上显示。
@@ -1560,13 +2064,14 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
          * 会改实际到账，两处对不上，玩家按城卡算账会差一截。
          * 二是因为对敌城显示总收入等于白送一份经济情报，浓雾就白做了。
          */
-        mine
-          ? `<div class="info-row"><span>本方每回合收入</span><b>${costLabel(
-              incomeResOf(s, city.owner),
+        mine && !city.ruined
+          ? `<div class="info-row"><span class="stat-lbl">${uiIcon('income', 'stat-ico stat-ico-income')}本方每回合收入</span><b>${incomeTextOf(
+              s,
+              city.owner,
             )}</b></div>`
           : ''
       }
-      <div class="info-row stat-wide"><span>驻军休整</span><b>${regenText}</b></div>
+      <div class="info-row stat-wide"><span class="stat-lbl">驻军休整</span><b>${regenText}</b></div>
     </div>
     ${upgradeBlock}
     ${
@@ -1574,27 +2079,27 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
         ? `<div class="card-title" style="margin-top:14px">${
                     ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : '生产'
                   }</div>
-           ${ordering && queueFull ? '<div class="hint">队列已排满，先在上面删两格或者执行一次。</div>' : ''}
+           ${ordering && queueFull ? '<div class="hint">队列已满，请删除或执行。</div>' : ''}
            ${packRow(buildable, pack)}
            ${eraChipRow(buildable, eraFilter)}
            ${recruitSearchBox(q, shown.length, buildable.length)}
            ${recruitGroups}
            ${
              input.spawnPick
-               ? `<div class="hint" style="margin-top:10px">点棋盘上亮起来的水面，把「${
+               ? `<div class="hint" style="margin-top:10px">为「${
                    s.unitTypes[input.spawnPick.type]?.name ?? input.spawnPick.type
-                 }」放下去。点别处就取消。</div>`
+                 }」选择亮起的水面；点别处取消。</div>`
                : ''
            }
            <div class="hint" style="margin-top:10px">
              ${
                ordering
-                 ? '排进队列的是「这座城 · 这个兵」，AI 执行那一回合才扣钱出兵；队列可以在顶部随时删。'
+                 ? '执行队列时扣费出兵。'
                  : freeSlots > 0
-                   ? `城内还有 ${freeSlots} 个空位。新兵当回合不能行动，建筑建成即不可移动。`
+                   ? `空位 ${freeSlots} · 新兵本回合不能行动`
                    : airReady > 0
-                     ? '城内地面位已站满，先让部队挪一挪——空军还能起飞（悬在地面单位上方不占位置）。'
-                     : '城内已站满，先让部队挪一挪。'
+                     ? '地面位已满，仍可生产空军。'
+                     : '城内已满，请先移出部队。'
              }
              ${
                /*
@@ -1619,7 +2124,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
                  ? `这是${s.players[city.owner].name}的城市（${era.name}时代），耐久 ${city.hp} / ${city.maxHp}。观战不给操作。`
                  : input.commander === true
                    ? `这是${s.players[city.owner].name}的城市（${era.name}时代），耐久 ${city.hp} / ${city.maxHp}。指挥官模式下产兵按你排的序列走。`
-                   : `这是${s.players[city.owner].name}的城市（${era.name}时代），耐久打空才能易主。攻城伤害 = 你的攻击 − ${city.armor}。`
+                   : `这是${s.players[city.owner].name}的城市（${era.name}时代），耐久打空才能易主。`
              }
              <br />攻陷后会连同它的时代一起接收。
            </div>`
@@ -1787,6 +2292,7 @@ function recruitButton(
   site = '',
   /** 从哪儿造：定价要和 doRecruit 同源（宗门里招修士收灵石，城里收金币） */
   source?: ProduceSource,
+  disabledReason = '',
 ): string {
   const price = recruitResCost(s, me, def, source);
   // 英雄的价钱是"造价 + 首次解锁费"，按钮上必须显示合计：
@@ -1799,6 +2305,14 @@ function recruitButton(
   // 用当下的余额把按钮禁掉，等于逼玩家先把钱攒够再来排计划。
   const blocked =
     mode === 'order' ? disabled || aliveHere : disabled || aliveHere || !canPay(s.players[me], payCost);
+  const missing = Object.fromEntries(
+    Object.entries(payCost).map(([resource, amount]) => [resource, Math.max(0, (amount ?? 0) - (
+      resource === 'gold' ? s.players[me].gold : s.players[me].res?.[resource] ?? 0
+    ))]).filter(([, amount]) => Number(amount) > 0),
+  );
+  const reason = !blocked ? '' : aliveHere ? '场上已有该英雄'
+    : disabled ? disabledReason || extra.replace(/^ · /, '') || '当前无法生产'
+    : `还缺 ${costLabel(missing)}`;
   const tag = aliveHere ? ' · 场上已有' : unlockFee > 0 ? ` · 解锁 ${unlockFee}` : '';
   // 血量必须出现在购买清单里：攻甲移射都是"打得怎么样"，血是"挨得怎么样"，
   // 一个新兵站上前线能顶几刀，玩家在按下生产之前就该知道。
@@ -1807,8 +2321,6 @@ function recruitButton(
   const detail = `${unitStatLine(def)}${tag}`;
   const act = mode === 'order' ? 'order-add' : 'recruit';
   const siteAttr = mode === 'order' && site ? ` data-site="${site}"` : '';
-  const tail =
-    mode === 'order' ? `<span class="order-tag">＋队列</span>` : '';
   /*
    * 悬停详情卡：造出这个工兵**之前**就能看到它能盖什么，不必先花钱造出来、
    * 再点开属性卡，或者去翻规则书。数据写在隐藏节点里，由 main.ts 那套通用
@@ -1820,15 +2332,25 @@ function recruitButton(
       <span class="tip-row">${escapeHtml(detail)}</span>
       ${builds.names.length > 0 ? `<span class="tip-row tip-abil">可建造：${escapeHtml(builds.names.join('、'))}（共 ${builds.names.length} 种）</span>` : ''}
     </span>`;
-  return `<span class="recruit-wrap" data-hover-tip>${tip}
-    <button class="recruit-btn" data-act="${act}" data-type="${def.id}"${siteAttr} ${blocked ? 'disabled' : ''}>
-    <span class="unit-chip ${me === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${def.short}</span>
-    <span class="meta">
-      <b>${def.name}${sourceTag(def)}</b>
-      <span>${detail}${extra}</span>
+  const role = `${def.category === 'combat' ? def.range > 1 ? '远程' : '近战' : CATEGORY_NAME[def.category] ?? '单位'}${def.domain === 'water' ? ' · 水' : airLayer(def) ? ' · 空' : ''}${mode === 'order' ? ' · ＋队列' : ''}`;
+  const microStats = `<span class="recruit-micro" aria-hidden="true"><span>${uiIcon('hp', 'micro-ico')}${def.maxHp}</span>${
+    def.atk > 0 ? `<span>${uiIcon('atk', 'micro-ico')}${def.atk}</span>` : ''
+  }<span>${uiIcon('armor', 'micro-ico')}${def.armor}</span><span>${uiIcon('move', 'micro-ico')}${def.move}</span></span>`;
+  return `<div class="recruit-wrap" data-hover-tip>${tip}
+    <button class="recruit-btn recruit-card" data-act="${act}" data-type="${def.id}"${siteAttr} ${blocked ? 'disabled' : ''}>
+    <span class="recruit-card-head">
+      <span class="unit-chip ${me.toLowerCase()}" style="width:24px;height:24px;font-size:var(--fs-sm)">${def.short}</span>
+      <b class="recruit-name">${def.name}${sourceTag(def)}</b>
+      <span class="price">${costLabel(payCost)}</span>
     </span>
-    <span class="price">${costLabel(payCost)}</span>${tail}
-  </button></span>`;
+    ${microStats}
+    <span class="meta">
+      <span>${escapeHtml(role)}${extra}</span>
+      ${reason ? `<span class="recruit-reason">${escapeHtml(reason)}</span>` : ''}
+    </span>
+  </button>
+  ${panelFold(`recruit-${site}-${def.id}`, '详情', `<div class="recruit-spec">${escapeHtml(detail)}</div>${builds.names.length > 0 ? `<div class="hint">可建造：${escapeHtml(builds.names.join('、'))}</div>` : ''}`, false, 'recruit-fold', `${def.name}：属性与能力`)}
+  </div>`;
 }
 
 const DIRS_4: ReadonlyArray<readonly [number, number]> = [
@@ -1848,6 +2370,7 @@ const DIRS_4: ReadonlyArray<readonly [number, number]> = [
  */
 function renderCamp(input: PanelInput, myTurn: boolean): string {
   const { view, me, selectedCampId } = input;
+  const actionOpts = actionOptsOf(input);
   const s = view.state;
   const camp = selectedCampId ? s.units.find((u) => u.id === selectedCampId) : undefined;
   if (!camp) return '';
@@ -1875,7 +2398,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
     if (!t) continue;
     if (s.units.some((u) => u.x === x && u.y === y)) continue;
     if (navigable(t.terrain)) waterSlots.push({ x, y });
-    else if (passable(t.terrain)) landOpen += 1;
+    else if (passable(surfaceTerrain(t))) landOpen += 1;
   }
   /** 这个兵种能不能从这座营出来（和 doRecruit 同一条判据） */
   const slotsOf = (d: { id: string }): number => recruitSpawnCells(s, undefined, camp.id, d.id).length;
@@ -1914,50 +2437,66 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
   const eraFilter = input.recruitEra ?? ERA_ALL;
   const shown = buildable.filter((d) => matchRecruit(d, q) && packOk(d, pack) && eraOk(d, eraFilter));
 
+  // 长列表收纳：门槛和城市面板同一个口径（见 list-fold.ts）。军营的"还造不出来"
+  // 那组自己算自己的——它可能有四十条，而能造的三条不该跟着被折。
+  const folds = input.openFolds ?? NO_FOLDS;
+
   const grouped = (['combat', 'economy', 'builder'] as const)
     .map((cat) => {
       const items = shown.filter((d) => d.category === cat);
       if (items.length === 0) return '';
+      const key = `recruit:${camp.id}:${cat}`;
+      const body = foldRows(
+        items.map((d) => {
+          const slotsOk = slotsOf(d) > 0;
+          const extra =
+            d.domain === 'water'
+              ? waterSlots.length > 1
+                ? ` · ${waterSlots.length} 处水面可选`
+                : ' · 下水'
+              : '';
+          return recruitButton(
+            s,
+            me,
+            d,
+            ordering ? queueFull : !myTurn || !slotsOk,
+            extra,
+            ordering ? 'order' : 'recruit',
+            camp.id,
+            { kind: 'camp', camp },
+          );
+        }),
+        { key, open: folds.has(key), limit: foldLimit(shown.length), noun: '种' },
+      );
       return `<div class="recruit-group">
         <div class="recruit-group-title">${CATEGORY_NAME[cat]}</div>
-        <div class="recruit-list">${items
-          .map((d) => {
-            const slotsOk = slotsOf(d) > 0;
-            const extra =
-              d.domain === 'water'
-                ? waterSlots.length > 1
-                  ? ` · ${waterSlots.length} 处水面可选`
-                  : ' · 下水'
-                : '';
-            return recruitButton(
-              s,
-              me,
-              d,
-              ordering ? queueFull : !myTurn || !slotsOk,
-              extra,
-              ordering ? 'order' : 'recruit',
-              camp.id,
-              { kind: 'camp', camp },
-            );
-          })
-          .join('')}</div>
+        <div class="recruit-list recruit-grid">${body}</div>
       </div>`;
     })
     .join('');
 
-  /** 白名单里有、但条件不满足的：按乙档灰着列出来，把原因写在按钮上 */
-  const gatedGroup =
-    gated.length === 0
-      ? ''
-      : `<div class="recruit-group">
+  /**
+   * 白名单里有、但条件不满足的：按乙档灰着列出来，把原因写在按钮上。
+   *
+   * 这一堆同样会很长（炼器炉能收几十种木器），所以走同一套收纳。
+   * 但它的门槛独立算：不能因为"能造的有 200 种"就把这堆也按 12 条切，
+   * 也不能因为它自己有 40 条就把能造的那几行也折了。
+   */
+  let gatedGroup = '';
+  if (gated.length > 0) {
+    const key = `recruit:${camp.id}:gated`;
+    const body = foldRows(
+      gated.map((d) => {
+        const v = verdictOf(d);
+        return recruitButton(s, me, d, true, ` · ${v.ok ? '' : v.reason}`);
+      }),
+      { key, open: folds.has(key), limit: foldLimit(gated.length), noun: '种' },
+    );
+    gatedGroup = `<div class="recruit-group">
         <div class="recruit-group-title">还造不出来</div>
-        <div class="recruit-list">${gated
-          .map((d) => {
-            const v = verdictOf(d);
-            return recruitButton(s, me, d, true, ` · ${v.ok ? '' : v.reason}`);
-          })
-          .join('')}</div>
+        <div class="recruit-list recruit-grid">${body}</div>
       </div>`;
+  }
 
   const groups =
     (buildable.length === 0
@@ -1967,15 +2506,26 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
   // 档位是这座营自己的，不看后方城市。写清楚是因为玩家会本能地以为"我的城已经五代了，这座营怎么还只出二代兵"。
   const supplyLine = `${eraDef(era).name}`;
 
+  /*
+   * 状态行（中毒 / 灼烧 / 减速……）在**自己的**军营卡上也要画一遍。
+   *
+   * 自己的产兵建筑走的是 `renderCamp` 这条支路，不是通用单位卡——于是同一座
+   * 军营，**敌方**点开有状态徽章、自己点开什么都没有（2026-11-12 实机反馈：
+   * "看不到自己中了什么状态，只能看见敌方的"）。军营是要挨打的建筑，
+   * 中毒掉血却看不到来源，是最难查的一类"我的东西怎么自己少了血"。
+   */
+  const statusHtml = statusRow(camp);
+
   return `
     <div class="unit-head">
-      <div class="unit-chip ${camp.owner === 'A' ? 'a' : 'b'}" style="border-radius:8px">${def.short}</div>
+      <div class="unit-chip ${camp.owner.toLowerCase()}" style="border-radius:8px">${def.short}</div>
       <div>
         <div class="unit-title">${def.name}</div>
         <div class="unit-sub">${s.players[camp.owner].name} · 前线产兵点</div>
       </div>
     </div>
     <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
+    ${statusHtml}
     <div class="info-row"><span>生命</span><b>${camp.hp} / ${def.maxHp}</b></div>
     <div class="info-row"><span>攻击 / 护甲</span><b>${def.atk} / ${def.armor}</b></div>
     ${
@@ -1990,7 +2540,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
         ? `<div class="card-title" style="margin-top:14px">${
                     ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : '生产'
                   }</div>
-           ${ordering && queueFull ? '<div class="hint">队列已排满，先在上面删两格或者执行一次。</div>' : ''}
+           ${ordering && queueFull ? '<div class="hint">队列已满，请删除或执行。</div>' : ''}
            ${packRow(buildable, pack)}
            ${eraChipRow(buildable, eraFilter)}
            ${recruitSearchBox(q, shown.length, buildable.length)}
@@ -2004,21 +2554,21 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
               * 以前只画在详情卡上，于是宗门大殿永远只剩"招募弟子"——
               * 研发和遗弃两个按钮根本不存在。
               */
-             mine && myTurn ? unitActionBlock(s, camp, me) : ''
+             mine && myTurn ? unitActionBlock(s, camp, me, actionOpts) : ''
            }
            ${
              input.spawnPick
-               ? `<div class="hint" style="margin-top:10px">点棋盘上亮起来的水面，把「${
+               ? `<div class="hint" style="margin-top:10px">为「${
                    s.unitTypes[input.spawnPick.type]?.name ?? input.spawnPick.type
-                 }」放下去。点别处就取消。</div>`
+                 }」选择亮起的水面；点别处取消。</div>`
                : ''
            }
            <div class="hint" style="margin-top:10px">
-             兵从营门四邻的空地出来（当前 ${landOpen} 个空位${
+             营门四邻：${landOpen} 个空位${
                waterSlots.length > 0 ? `、${waterSlots.length} 格空水面` : ''
-             }）。
-             <br />这座营按自己的时代出兵。
-             ${ordering ? '<br />排进队列之后，AI 执行那一回合才扣钱出兵。' : ''}
+             }。
+             <br />按军营时代出兵。
+             ${ordering ? '<br />执行队列时扣费出兵。' : ''}
            </div>`
         : `<div class="hint" style="margin-top:12px">
              这是${s.players[camp.owner].name}的产兵建筑。
@@ -2049,7 +2599,7 @@ function renderLog(input: PanelInput): string {
   const recent = entries.slice(-14).reverse();
   return `<div class="log">${recent
     .map((e) => {
-      const side = e.player === 'A' ? 'a' : 'b';
+      const side = e.player.toLowerCase();
       const label = e.player === me ? '你' : view.state.players[e.player].name;
       // 战损那条挂个"公开"的小标：读的人得知道"这条对面也看得见"
       const open = e.open === true && scope !== null;
@@ -2183,6 +2733,13 @@ export interface TopbarState {
   /** 观战位：既不是等对方，也不是轮到我 */
   spectator?: boolean;
   /**
+   * 关卡目标（"守住 20 次行动（还剩 12）"）。空串＝普通对局，不占位。
+   *
+   * 放顶栏而不是塞进战报：这是**这一局每一刻都要知道的事**，
+   * 埋在战报里等于让玩家自己记着"我到底在守到什么时候"。
+   */
+  goalLine?: string;
+  /**
    * 正在复盘（看一份回放）。
    *
    * 和观战位不是一回事：观战位至少还是**一局活着的棋**，对面可能正在走；
@@ -2223,6 +2780,8 @@ export function topbarShell(): string {
       <span class="side-dot a" data-ref="dot"></span>
       <span data-ref="who"></span>
     </div>
+    <!-- 关卡目标：普通对局没有这一块（hidden） -->
+    <span class="level-goal" data-ref="goal" hidden></span>
     <!-- 扩展的常驻徽章（季节、以后的潮汐/瘟疫……）：只读文字，由 main 填 -->
     <div class="topbar-badges" data-ref="topbar-badges"></div>
     <!--
@@ -2234,20 +2793,12 @@ export function topbarShell(): string {
     <span class="watch-chip" data-ref="watch" title="45 秒内有心跳的观战者人数" hidden></span>
     <div class="topbar-spacer"></div>
     <div class="topbar-actions">
-      <button class="btn btn-sm" data-act="ai-pause" data-ref="pause" hidden>暂停 AI</button>
-      <button class="btn btn-sm" data-act="ai-speed" data-ref="speed" hidden>速度</button>
-      <button class="btn btn-sm" data-act="toggle-ai" data-ref="toggle-ai">交给 AI</button>
-      <button class="btn btn-sm" data-act="online" data-ref="online">联机</button>
-      <button class="btn btn-sm" data-act="toggle-fog" data-ref="fog">迷雾：开</button>
-      <!--
-        低频入口不再是顶栏按钮（2026-11-11 第二版）。
-
-        上一版把它们收进「更多」下拉，用户看了一眼说：不如干脆叫「设置」。
-        他是对的——"更多"是在给一堆杂项找词，而它们的共同点恰恰是
-        "不常改、想起来才改"：那就是设置。现在全部进设置弹窗，
-        铃声这种同样"想起来才调"的也一起搬进去，顶栏只留每回合都要看的东西。
-      -->
-      <button class="btn btn-sm" data-act="settings" title="主题、声音、导出、规则书">设置</button>
+      <button class="btn btn-sm btn-ghost-hud" data-act="ai-pause" data-ref="pause" hidden>暂停 AI</button>
+      <button class="btn btn-sm btn-ghost-hud" data-act="ai-speed" data-ref="speed" hidden>速度</button>
+      <button class="btn btn-sm btn-ghost-hud" data-act="toggle-ai" data-ref="toggle-ai">${uiIcon('ai')}<span data-label>交给 AI</span></button>
+      <button class="btn btn-sm btn-ghost-hud" data-act="online" data-ref="online">${uiIcon('online')}<span data-label>联机</span></button>
+      <button class="btn btn-sm btn-ghost-hud" data-act="toggle-show-all" data-ref="show-all">${uiIcon('eye')}<span data-label>看全图</span></button>
+      <button class="btn btn-sm btn-ghost-hud" data-act="settings" title="主题、视角、声音、导出、规则书">${uiIcon('settings')}<span data-label>设置</span></button>
     </div>
   `;
 }
@@ -2280,6 +2831,8 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.god ? 1 : 0,
     s.fog ? 1 : 0,
     s.blackout ? 1 : 0,
+    // 目标那一行里的"还剩几次"每回合都会变，进签名才会跟着重绘
+    s.goalLine ?? '',
   ].join('|');
   if (topbarSigs.get(root) === sig) return false;
   topbarSigs.set(root, sig);
@@ -2290,7 +2843,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   if (turn) turn.textContent = `第 ${s.turn} 回合`;
 
   const dot = ref('dot');
-  if (dot) dot.className = `side-dot ${s.current === 'A' ? 'a' : 'b'}`;
+  if (dot) dot.className = `side-dot ${s.current.toLowerCase()}`;
 
   const who = ref('who');
   if (who) {
@@ -2311,6 +2864,13 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     if (s.roomCode) room.textContent = `${s.spectator ? '观战' : '房间'} ${s.roomCode}`;
   }
 
+  const goal = ref('goal');
+  if (goal) {
+    const text = s.goalLine ?? '';
+    goal.hidden = text === '';
+    if (text !== '') goal.textContent = text;
+  }
+
   const pause = ref('pause');
   if (pause) {
     // 复盘里没有"AI 在走"这回事：那段棋已经下完了，按钮只剩误触
@@ -2324,6 +2884,12 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     speed.textContent = `速度 ${s.speedName}`;
   }
 
+  const setBtnLabel = (el: HTMLElement, text: string): void => {
+    const span = el.querySelector<HTMLElement>('[data-label]');
+    if (span) span.textContent = text;
+    else el.textContent = text;
+  };
+
   const ai = ref('toggle-ai');
   if (ai) {
     // 沙盒里"托管某一方"这个开关没有意义：两边本来就归 AI 打，
@@ -2332,13 +2898,16 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     // 指挥官模式：这一方本来就在 AI 手里，"交给 AI / 收回操作权"没有第二种解释。
     // 这里的按钮改成同一件事的另一个入口——执行一批再交还，和参谋部那颗同源，
     // 顺手点错不会把对面也托管掉。
-    ai.textContent = s.commander
-      ? s.commanderRunning
-        ? '参谋部执行中…'
-        : '交给参谋部'
-      : s.aiCurrent
-        ? '收回操作权'
-        : '交给 AI';
+    setBtnLabel(
+      ai,
+      s.commander
+        ? s.commanderRunning
+          ? '参谋部执行中…'
+          : '交给参谋部'
+        : s.aiCurrent
+          ? '收回操作权'
+          : '交给 AI',
+    );
     ai.classList.toggle('btn-primary', s.commander ? false : s.aiCurrent);
     (ai as HTMLButtonElement).disabled = s.commander === true && s.commanderRunning === true;
   }
@@ -2347,7 +2916,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   if (fog) {
     // 浓雾扩展下不给关：这个扩展的全部意义就是"地图本身看不见"，
     // 允许关掉雾等于让它失效
-    fog.textContent = s.blackout ? '迷雾：浓雾（锁定）' : `迷雾：${s.fog ? '开' : '关'}`;
+    setBtnLabel(fog, s.blackout ? '迷雾：浓雾（锁定）' : `迷雾：${s.fog ? '开' : '关'}`);
     fog.classList.toggle('is-locked', s.blackout);
     // 复盘里这个开关改的是"别人那局"的雾：改了既存不下来，也会把画面调歪
     fog.hidden = s.replay === true;
@@ -2429,21 +2998,57 @@ function powerBlock(s: GameState, owner: PlayerId): string {
 }
 
 function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
+  /*
+   * 上帝模式（2026-11-14）：点开一台装甲就能直接配装。
+   *
+   * 沙盒里没有金币和电的概念，所以按钮不再按"钱够不够/有没有贴坞/吃不吃的下电"
+   * 去禁用；只保留"这个素体装不装得上这件"（`canMount(..., { free: true })`）。
+   * 也不看 `canAct`（这回合动过没有）——试配置不该被回合锁住。
+   */
+  const god = s.config.godMode === true;
   const def = s.unitTypes[u.type];
   if (!def?.armorFrame) return '';
   const off = offlineModules(s, u);
   const mine = modulesOf(u);
 
+  /*
+   * 已装的模块：**只读展示，不当按钮用**。
+   *
+   * 以前每一行都是一颗「拆卸」按钮，角标也被换成"拆"——于是"这台装了哪些槽"
+   * 这件事在列表里消失了：五件模块排下来全是"拆"，主武器和装甲板长得一样。
+   * 现在角标还原成槽位单字，拆卸挪到下面单独一组（见 `unmountRows`）。
+   */
   const installed = mine.map((id) => {
     const m = MODULES[id];
     if (!m) return '';
     const dead = off.has(id);
-    // 数据特性写在第二行：以前只写"耗能 N"，装甲板/系统槽装了什么都看不见
-    return `<button class="recruit-btn" data-act="unmount" data-mod="${id}" ${canAct ? '' : 'disabled'}
-      title="${escapeHtml(moduleSpecText(m))}">
-      <span class="unit-chip ${u.owner === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">拆</span>
+    return `<div class="recruit-btn is-static" title="${escapeHtml(moduleSpecText(m))}">
+      <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${
+        SLOT_CHAR[m.slot] ?? '?'
+      }</span>
       <span class="meta"><b>${m.name}${dead ? ' · 断电' : ''}</b><span>耗电 ${m.draw} · ${escapeHtml(moduleSpecText(m))}</span></span>
-      <span class="price">+${Math.floor(m.cost / 2)}</span>
+      <span class="price">已装</span>
+    </div>`;
+  });
+
+  /*
+   * 拆卸：**单独一组**，和"可装模块"分开。
+   *
+   * 要求是"装备和拆卸别混在一条列表里"——玩家的手指落在同一排按钮上，
+   * 一个是花 240 金装反装甲炮、一个是退 120 金把它拆了，代价完全反向。
+   * 所以这里换一条标题、按钮文案也写明"拆 · 槽位 名称"，并标出退款额。
+   */
+  const unmountRows = mine.map((id) => {
+    const m = MODULES[id];
+    if (!m) return '';
+    const refund = god ? 0 : Math.floor(m.cost / 2);
+    return `<button class="recruit-btn" data-act="unmount" data-mod="${id}" ${canAct || god ? '' : 'disabled'}
+      title="拆下来${god ? '（上帝模式不退钱）' : `，退 ${refund} 金`}；不消耗本回合">
+      <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">拆</span>
+      <span class="meta"><b>${SLOT_CHAR[m.slot] ?? '?'} · ${m.name}</b><span>${
+        god ? '上帝模式 · 直接拆' : `拆下退还 ${refund} 金 · 不花回合`
+      }</span></span>
+      <span class="price">${god ? '—' : `+${refund}`}</span>
     </button>`;
   });
 
@@ -2451,19 +3056,19 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
     .filter((m) => !mine.includes(m.id))
     .filter((m) => fitsFrame(u, def, m))
     .map((m) => {
-      const chk = canMount(s, u, m.id);
+      const chk = canMount(s, u, m.id, { free: god });
       const why = chk.ok ? '' : (chk.reason ?? '');
-      return `<button class="recruit-btn" data-act="mount" data-mod="${m.id}" ${chk.ok && canAct ? '' : 'disabled'} title="${escapeHtml(why)}">
-        <span class="unit-chip ${u.owner === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${m.slot === 'main' ? '主' : m.slot === 'sub' ? '副' : m.slot === 'plate' ? '甲' : m.slot === 'system' ? '统' : '设'}</span>
+      return `<button class="recruit-btn" data-act="mount" data-mod="${m.id}" ${chk.ok && (canAct || god) ? '' : 'disabled'} title="${escapeHtml(why)}">
+        <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${m.slot === 'main' ? '主' : m.slot === 'sub' ? '副' : m.slot === 'plate' ? '甲' : m.slot === 'system' ? '统' : '设'}</span>
         <span class="meta"><b>${m.name}</b><span>耗电 ${m.draw} · ${escapeHtml(moduleSpecText(m))}${
           why ? ` · <b style="color:#b4463c">${escapeHtml(why)}</b>` : ''
         }</span></span>
-        <span class="price">${m.cost}</span>
+        <span class="price">${god ? '免费' : m.cost}</span>
       </button>`;
     });
 
   // ── 设备（P5）：每件一行「用」，整备臂那种要选人的再按友军各出一行 ──
-  const chip = u.owner === 'A' ? 'a' : 'b';
+  const chip = u.owner.toLowerCase();
   const devRow = (id: string, label: string, sub: string, price: string, act: string, target?: string): string => {
     const chk = canUseDevice(s, u, id);
     const why = chk.ok ? '' : (chk.reason ?? '');
@@ -2487,7 +3092,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
           t.owner === u.owner &&
           t.id !== u.id &&
           t.hp > 0 &&
-          Math.max(Math.abs(t.x - u.x), Math.abs(t.y - u.y)) <= 1,
+          Math.abs(t.x - u.x) + Math.abs(t.y - u.y) <= 1,
       );
       const rows = allies.map((t) =>
         devRow(id, `${m.name} → ${s.unitTypes[t.type]?.name ?? t.type}`, m.note ?? '', '使用', 'use-device', t.id),
@@ -2513,12 +3118,31 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
     <span class="price">${rcChk.ok ? rc.total : '—'}</span>
   </button>`;
 
-  return `<div class="card-title" style="margin-top:14px">装配 · 电力</div>
-  ${powerBlock(s, u.owner)}
+  /*
+   * 这里**不再画电力条**（2026-11-12）：电是"这一方"的资源，不是这台车的属性。
+   * 以前只有点开一台装甲才看得见产能/已用/余量，而玩家最需要它的时刻恰恰是
+   * "还没造装甲、正在想要不要先盖电站"。现在它挪到侧栏顶部（`panelHtml`），
+   * 只要名下有电站在发电就一直在，没电站则整块不出现。
+   */
+  return `<div class="card-title" style="margin-top:14px">装配</div>
   <div class="info-row"><span>插槽</span><b>${slotLine(def, u)}</b></div>
-  <div class="hint">这台耗电 ${unitDraw(s, u)}（素体 ${def.draw ?? 0} + 模块 ${unitDraw(s, u) - (def.draw ?? 0)}）。装配要贴着装配坞、花掉它整回合；拆卸不花回合、退一半金币。</div>
-  ${installed.length > 0 ? `<div class="recruit-list" style="margin-top:8px">${installed.join('')}</div>` : `<div class="hint">还没装任何模块——素体只有撞击。</div>`}
+  <div class="hint">${
+    god
+      ? '<b>上帝模式</b>：点下面的按钮直接换装——不收金币、不看供电、不用贴着装配坞，也不消耗回合。拆卸不收也不退钱。'
+      : `这台耗电 ${unitDraw(s, u)}（素体 ${def.draw ?? 0} + 模块 ${unitDraw(s, u) - (def.draw ?? 0)}）。装配要贴着装配坞；<b>装一件这台本回合就不能再行动</b>，但同回合可以接着装（钱和电够就行）。拆卸不花回合、退一半金币。`
+  }</div>
+  ${
+    installed.length > 0
+      ? `<div class="recruit-list" style="margin-top:8px">${installed.join('')}</div>`
+      : `<div class="hint">还没装任何模块——素体只有撞击。</div>`
+  }
   ${candidates.length > 0 ? `<div class="recruit-list" style="margin-top:8px">${candidates.join('')}</div>` : ''}
+  ${
+    unmountRows.length > 0
+      ? `<div class="card-title" style="margin-top:14px">拆卸（退还一半）</div>
+         <div class="recruit-list">${unmountRows.join('')}</div>`
+      : ''
+  }
   ${
     deviceRows.length > 0
       ? `<div class="card-title" style="margin-top:14px">设备</div>${deviceRows.join('')}`

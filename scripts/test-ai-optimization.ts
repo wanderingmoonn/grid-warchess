@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { aiMood, aiActiveMood, aiLevelOf, aiNextAction, aiActionKey, aiDebugPlan, flankSplit, foeOutput, savingAllowance, cityThreatUrgency, cityDistanceField, DEFAULT_BUDGET } from '../src/core/ai.ts';
+import { aiMood, aiActiveMood, aiLevelOf, aiNextAction, aiActionKey, aiDebugPlan, flankSplit, foeOutput, savingAllowance, cityThreatUrgency, cityDistanceField, DEFAULT_BUDGET, aiStallGuard, aiProgressFingerprint } from '../src/core/ai.ts';
 import { tacticalMap } from '../src/core/ai-tactics.ts';
 import { combatCore, effectiveHp, raidPremium, NEUTRAL_CONTEXT } from '../src/core/unit-value.ts';
 import { applyAction, canStrike, previewAttack, siegeTargets, threatTiles, idx, refreshMemory, utype } from '../src/core/rules.ts';
@@ -10,9 +10,14 @@ let passed=0;
 function test(name: string, run: () => void) { run(); passed++; console.log(`✓ ${name}`); }
 function arena(): GameState {
   const s = createMatch({...DEFAULT_CONFIG,size:16,startEra:3,aiLevel:'tactic',expansionIds:['fantasy-core','fantasy-heroes']}, 7654);
-  s.fog=false; s.units=[]; s.current='A'; s.turn=15;
+  /*
+   * 这一整套测的是**战术决策**，不是视野：arena 是一张全开的斗兽场。
+   * 2026-11-21 之后 AI 默认按真实视野行动（即使 `fog=false`），
+   * 所以这里显式把 AI 的全知打开，保持这些用例原本的前提。
+   */
+  s.fog=false; s.config.aiVision=false; s.units=[]; s.current='A'; s.turn=15;
   s.players.A.gold=0; s.players.B.gold=0;
-  s.cities=[['A',1,1],['A',1,12],['B',12,1],['B',12,12]].map((v,i)=>({id:`city${i}`,owner:v[0] as PlayerId,x:v[1] as number,y:v[2] as number,size:2,era:3,hp:70,maxHp:70,armor:4}));
+  s.cities=[['A',1,1],['A',1,12],['B',12,1],['B',12,12]].map((v,i)=>({kind:'city',id:`city${i}`,owner:v[0] as PlayerId,x:v[1] as number,y:v[2] as number,size:2,era:3,hp:70,maxHp:70,armor:4}));
   for(let y=0;y<s.h;y++)for(let x=0;x<s.w;x++) {
     const c=s.cities.find(c=>x>=c.x&&x<c.x+c.size&&y>=c.y&&y<c.y+c.size);
     s.tiles[y*s.w+x]={terrain:c?'city':'plain',cityId:c?.id??null};
@@ -137,9 +142,41 @@ test('Same state gives same legal action without mutation',()=>{
   const s=arena(); s.players.A.gold=500;
   unit(s,'A','militia',5,6); unit(s,'B','archer',7,6);
   refreshMemory(s);
+  /*
+   * AI 允许改写的只有它自己的记账字段：
+   *
+   *   · `aiFocus` —— 跨回合记忆（2026-11-20 把旧的 `aiIntent`「攒钱目标」和
+   *     `aiCommit`「产业链承诺」合并成一份按席位存的袋子），必须落在 state 上，
+   *     否则跟不上下次调用；
+   *   · `aiResMark` —— 资源缺口的观察记录（哪条产出线缺粮/缺材、记到第几回合），
+   *     和 `aiFocus` 一样是跨回合的记忆；
+   *   · `aiStale` —— 局面指纹缓存（血量总和 + 计数），纯性能用途。
+   *
+   * 它们都不是"局面"，是 AI 的私有笔记本。所以这条用例的契约精确成：
+   * **除了这些，别的字段一个都不许动**。
+   *
+   * 只把这些抹掉再比，而不是干脆不比：真有人把别的东西写进 state（比如"顺手把
+   * 某个单位的 acted 置了"），这条用例照样会红。将来 AI 再加私有字段，记得加进名单——
+   * 那样这条用例才会继续提醒你"又有一个字段被偷偷写进对局事实里了"。
+   */
+  /*
+   * `aiUnitClaims` 是 2026-12-01 加的（`c32fc106 接管层提到 AI 之上`）：
+   * 一回合一份的"单兵接管表"，记哪些兵被 aiProfile 接管了、哪些已经问过。
+   *
+   * 和上面几个完全同性质——**AI 的私有笔记本**，不是局面事实：
+   * 它不改任何合法动作，旧存档没有这个字段读出来是 undefined 也照样能跑。
+   * 加进白名单正是 `types.ts` 那段注释要求的："将来 AI 再加私有字段，
+   * 记得加进名单——那样这条用例才会继续提醒你'又有一个字段被偷偷写进对局事实里了'"。
+   */
+  const AI_BOOKKEEPING = ['aiFocus', 'aiResMark', 'aiStale', 'aiIntent', 'aiCommit', 'aiUnitClaims'];
+  const withoutAiBookkeeping = (json: string): string => {
+    const o = JSON.parse(json) as Record<string, unknown>;
+    for (const k of AI_BOOKKEEPING) delete o[k];
+    return JSON.stringify(o);
+  };
   const before=JSON.stringify(s); const a=aiNextAction(s,{...DEFAULT_BUDGET});
   assert.deepEqual(a,aiNextAction(s,{...DEFAULT_BUDGET}));
-  assert.equal(JSON.stringify(s),before);
+  assert.equal(withoutAiBookkeeping(JSON.stringify(s)),withoutAiBookkeeping(before));
   assert.ok(a); assert.equal(applyAction(s,a).ok,true);
 });
 for (const breached of [false,true]) test(`A viable retreat delivers development${breached ? ' after the front city falls' : ' without reinforcing the front'}`,()=>{
@@ -318,7 +355,7 @@ function twoIslands(): GameState {
   s.fog = false; s.units = []; s.current = 'A'; s.turn = 5;
   s.players.A.gold = 1200; s.players.B.gold = 1200;
   s.cities = [['A',1,1],['A',1,12],['B',12,1],['B',12,12]].map((v,i)=>({
-    id:`city${i}`, owner:v[0] as PlayerId, x:v[1] as number, y:v[2] as number,
+    kind:'city', id:`city${i}`, owner:v[0] as PlayerId, x:v[1] as number, y:v[2] as number,
     size:2, era:3, hp:70, maxHp:70, armor:4,
   }));
   for(let y=0;y<s.h;y++) for(let x=0;x<s.w;x++){
@@ -422,15 +459,16 @@ test('攒钱意向：跨回合记住，兵力掉下去也不会把钱散回产�
    */
   assert.ok(first.savingFor, `这个局面应该有个攒钱目标，实际 ${String(first.savingFor)}`);
   assert.ok(first.targetCost > s.players.A.gold, '要真的还买不起，不然这条测的是别的东西');
-  assert.ok(s.aiIntent?.A, '意向要写进状态');
-  const since = s.aiIntent!.A!.since;
+  // 2026-11-20 起记忆合并到 `aiFocus[席位].save`（旧的 `aiIntent` 只留给老存档读）
+  assert.ok(s.aiFocus?.A?.save, '意向要写进状态');
+  const since = s.aiFocus!.A!.save!.since;
   // 兵掉到 3 个：攒钱门槛（army >= 4~6）整段被跳过——这正是那个 bug 的现场
   s.units = s.units.filter(u => u.owner!=='A' || u.id==='test-0' || u.id==='test-1' || u.id==='test-2');
   s.turn = 17;
   const again = aiDebugPlan(s,'A');
   assert.equal(again.urgent, false, '3 个兵不算急事，不然这条会被急事那条拦掉');
   assert.equal(again.savingFor, first.savingFor, `两回合后不该忘掉（原来会变成 null），实际 ${again.savingFor}`);
-  assert.equal(s.aiIntent!.A!.since, since, 'since 要保持，不能每回合重置');
+  assert.equal(s.aiFocus!.A!.save!.since, since, 'since 要保持，不能每回合重置');
 });
 test('攒钱意向：目标没了就换，不会抱着死目标',()=>{
   const s = arena();
@@ -439,16 +477,20 @@ test('攒钱意向：目标没了就换，不会抱着死目标',()=>{
   s.players.A.gold=300;
   aiDebugPlan(s,'A');
   // 同上：这个局面现在的目标是"升时代"，不再写死 hero。
-  const firstGoal = s.aiIntent?.A?.goal;
+  const firstGoal = s.aiFocus?.A?.save?.goal;
   assert.ok(firstGoal, '先立一个攒钱意向');
   // 英雄从兵种表里没了（关掉那个包 / 选卡没收录）：这一条必须接得住
   for(const [id,d] of Object.entries(s.unitTypes)) if(d.hero) delete s.unitTypes[id];
   s.turn=17;
   const p = aiDebugPlan(s,'A');
   if (firstGoal === 'hero') {
-    assert.notEqual(s.aiIntent?.A?.goal, 'hero', `英雄没了还在攒英雄，实际 ${s.aiIntent?.A?.goal}`);
+    assert.notEqual(
+      s.aiFocus?.A?.save?.goal,
+      'hero',
+      `英雄没了还在攒英雄，实际 ${String(s.aiFocus?.A?.save?.goal)}`,
+    );
   }
-  assert.equal(p.savingFor, s.aiIntent?.A?.goal ?? null, '计划和记忆要一致');
+  assert.equal(p.savingFor, s.aiFocus?.A?.save?.goal ?? null, '计划和记忆要一致');
 });
 test('攒钱意向：走 aiNextAction 时落在真状态上',()=>{
   const s = arena();
@@ -456,7 +498,7 @@ test('攒钱意向：走 aiNextAction 时落在真状态上',()=>{
   for(let i=0;i<6;i++) unit(s,'A','militia',3+(i%3),5+Math.floor(i/3));
   s.players.A.gold=300;
   aiNextAction(s,{maxRecruit:0,maxUpgrade:0,recruited:0,upgraded:0});
-  assert.ok(s.aiIntent?.A, '雾图副本上的记忆要搬回真状态，否则下一回合又忘了');
+  assert.ok(s.aiFocus?.A?.save, '雾图副本上的记忆要搬回真状态，否则下一回合又忘了');
 });
 
 test('两回合威胁：够得着但还没到的人算进 soon，不算进 exposure',()=>{
@@ -640,5 +682,56 @@ test('跨代：2 代兵放到 6 代的谱下，输出和生存都会掉',()=>{
 // 「掠空」（fly-over）2026-11-07 整个删掉了，所以它那两条定价用例也一起删：
 // 「均势下应值 0.18」「必须比飞行贵」——两条都在量一个已经不存在的词。
 // 飞行本身的价格（FLIGHT_VALUE = 0.15）由 combatCore 的用例继续盯着。
+
+/* ── 卡死检测（阶段 0b）───────────────────────────────────────────────
+ *
+ * 它防的是"成功但没进展"的动作：形态切换、开关姿态、把人塞进船又拿出来。
+ * 这类动作每一步都合法，`rejected` 记不住（那张表只记被规则拒掉的），
+ * 于是 AI 会一直选、一直成功，把一回合的步子烧光，而别人一个都没动。
+ *
+ * 为什么这几条要单独测：它没有自己的"正面场景"，只有反面——
+ * 宁可漏判（靠名额兜着），也不能误判（把正常打法掐断）。
+ */
+test('卡死检测：同一个动作重复、局面不动，第三次判定卡死', () => {
+  const g = aiStallGuard();
+  const s = arena();
+  const key = '{"type":"UNIT_ACTION","unitId":"u1","actionId":"form"}';
+  const fp = aiProgressFingerprint(s);
+  assert.equal(g.note(key, fp), false);
+  assert.equal(g.note(key, fp), false);
+  assert.equal(g.note(key, fp), true, '第 3 次应该判定卡死');
+  assert.equal(g.repeats, 2);
+});
+
+test('卡死检测：局面真的变了（走了一格）就不算卡死', () => {
+  const g = aiStallGuard();
+  const s = arena();
+  const u = unit(s, 'A', 'militia', 5, 5);
+  const key = '{"type":"MOVE","unitId":"u-0","x":6,"y":5}';
+  assert.equal(g.note(key, aiProgressFingerprint(s)), false);
+  u.x = 6;
+  assert.equal(g.note(key, aiProgressFingerprint(s)), false, '局面变了，计数该清零');
+  assert.equal(g.repeats, 0);
+});
+
+test('卡死检测：换着动作做不算卡死（哪怕局面一直没变）', () => {
+  const g = aiStallGuard();
+  const s = arena();
+  const fp = aiProgressFingerprint(s);
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(g.note(i % 2 === 0 ? 'act-a' : 'act-b', fp), false, `第 ${i + 1} 次不该判死`);
+  }
+  assert.equal(g.repeats, 0);
+});
+
+test('指纹：只看玩家看得见的变化——扩展私有状态不算，坐标算', () => {
+  const s = arena();
+  const u = unit(s, 'A', 'militia', 5, 5);
+  const before = aiProgressFingerprint(s);
+  u.custom = { form: 'second', charge: 3 };
+  assert.equal(aiProgressFingerprint(s), before, 'custom 变了不算进展（否则形态切换这类空转永远抓不到）');
+  u.x = 7;
+  assert.notEqual(aiProgressFingerprint(s), before, '坐标变了必须算');
+});
 
 console.log(`${passed} AI optimization tests passed`);

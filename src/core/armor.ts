@@ -1,3 +1,4 @@
+import { surfaceTerrain } from "./bridges.ts";
 /**
  * 「装甲与装配」的数据表与工具（时代 7）。
  *
@@ -152,7 +153,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'main',
     cost: 190,
     draw: 10,
-    weapon: { damage: 38, range: 7, shots: 2 },
+    weapon: { damage: 49, range: 7, shots: 2 },
   },
   antitank: {
     id: 'antitank',
@@ -160,7 +161,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'main',
     cost: 240,
     draw: 14,
-    weapon: { damage: 74, range: 7, pierce: true },
+    weapon: { damage: 96, range: 7, pierce: true },
     excludeFrames: ['armor_hawk'],
   },
   flamer: {
@@ -169,7 +170,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'main',
     cost: 170,
     draw: 12,
-    weapon: { damage: 48, range: 4, splash: 1 },
+    weapon: { damage: 62, range: 4, splash: 1 },
     frames: ['armor_anvil', 'armor_forge'],
   },
   twin: {
@@ -178,7 +179,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'main',
     cost: 280,
     draw: 14,
-    weapon: { damage: 55, range: 8, burst: 2 },
+    weapon: { damage: 72, range: 8, burst: 2 },
     frames: ['armor_anvil', 'armor_tower'],
   },
   chainsaw: {
@@ -187,7 +188,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'main',
     cost: 140,
     draw: 6,
-    weapon: { damage: 138, range: 1 },
+    weapon: { damage: 179, range: 1 },
   },
   coax: {
     id: 'coax',
@@ -195,7 +196,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'sub',
     cost: 90,
     draw: 4,
-    weapon: { damage: 26, range: 6, shots: 2 },
+    weapon: { damage: 34, range: 6, shots: 2 },
   },
   grenade: {
     id: 'grenade',
@@ -203,7 +204,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'sub',
     cost: 170,
     draw: 6,
-    weapon: { damage: 56, range: 7, splash: 1, vsBuilding: 1.5 },
+    weapon: { damage: 73, range: 7, splash: 1, vsBuilding: 1.5 },
     excludeFrames: ['armor_hawk'],
   },
   flak: {
@@ -212,7 +213,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'sub',
     cost: 200,
     draw: 8,
-    weapon: { damage: 44, range: 8, shots: 2, targets: 'air' },
+    weapon: { damage: 57, range: 8, shots: 2, targets: 'air' },
   },
   dozer: {
     id: 'dozer',
@@ -220,7 +221,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'sub',
     cost: 80,
     draw: 4,
-    weapon: { damage: 34, range: 1, vsBuilding: 2 },
+    weapon: { damage: 44, range: 1, vsBuilding: 2 },
     frames: ['armor_anvil'],
   },
   maghammer: {
@@ -229,7 +230,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'sub',
     cost: 160,
     draw: 8,
-    weapon: { damage: 104, range: 1, pierce: true },
+    weapon: { damage: 135, range: 1, pierce: true },
     frames: ['armor_anvil'],
     unique: true,
   },
@@ -241,7 +242,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'plate',
     cost: 160,
     draw: 0,
-    armor: 3,
+    armor: 4,
     frames: ['armor_anvil'],
   },
   reactive: {
@@ -297,7 +298,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'system',
     cost: 280,
     draw: 8,
-    extraHp: 60,
+    extraHp: 78,
     unique: true,
   },
   jammer: {
@@ -401,7 +402,7 @@ export const MODULES: Record<string, ModuleDef> = {
     cost: 420,
     draw: 20,
     frames: ['armor_tower'],
-    weapon: { damage: 210, range: 11, reload: 1, pierce: true },
+    weapon: { damage: 273, range: 11, reload: 1, pierce: true },
   },
   plasmacannon: {
     id: 'plasmacannon',
@@ -410,7 +411,7 @@ export const MODULES: Record<string, ModuleDef> = {
     cost: 380,
     draw: 16,
     excludeFrames: ['armor_hawk', 'armor_hunter'],
-    weapon: { damage: 104, range: 8, splash: 1 },
+    weapon: { damage: 135, range: 8, splash: 1 },
   },
   laserarray: {
     id: 'laserarray',
@@ -418,7 +419,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'main',
     cost: 340,
     draw: 14,
-    weapon: { damage: 96, range: 9 },
+    weapon: { damage: 125, range: 9 },
   },
   empcannon: {
     id: 'empcannon',
@@ -426,7 +427,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'main',
     cost: 300,
     draw: 12,
-    weapon: { damage: 58, range: 8, status: { id: 'slow', stacks: 2 } },
+    weapon: { damage: 75, range: 8, status: { id: 'slow', stacks: 2 } },
   },
   plasmaedge: {
     id: 'plasmaedge',
@@ -434,7 +435,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'main',
     cost: 380,
     draw: 18,
-    weapon: { damage: 240, range: 1, pierce: true },
+    weapon: { damage: 312, range: 1, pierce: true },
   },
   micromissile: {
     id: 'micromissile',
@@ -442,7 +443,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'sub',
     cost: 260,
     draw: 8,
-    weapon: { damage: 30, range: 9, shots: 3, targets: 'both' },
+    weapon: { damage: 39, range: 9, shots: 3, targets: 'both' },
   },
   ciws: {
     id: 'ciws',
@@ -450,8 +451,8 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'sub',
     cost: 200,
     draw: 6,
-    ciws: 8,
-    weapon: { damage: 36, range: 5 },
+    ciws: 10,
+    weapon: { damage: 47, range: 5 },
   },
   slowmissile: {
     id: 'slowmissile',
@@ -459,7 +460,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'sub',
     cost: 220,
     draw: 6,
-    weapon: { damage: 46, range: 8, status: { id: 'slow', stacks: 1 } },
+    weapon: { damage: 60, range: 8, status: { id: 'slow', stacks: 1 } },
   },
   gravityhammer: {
     id: 'gravityhammer',
@@ -468,7 +469,7 @@ export const MODULES: Record<string, ModuleDef> = {
     cost: 280,
     draw: 12,
     excludeFrames: ['armor_tower'],
-    weapon: { damage: 140, range: 1, splash: 1 },
+    weapon: { damage: 182, range: 1, splash: 1 },
   },
 
   // ── 装甲（3 件） ─────────────────────────────────────────────────────
@@ -478,8 +479,8 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'plate',
     cost: 300,
     draw: 6,
-    armor: 3,
-    extraHp: 90,
+    armor: 4,
+    extraHp: 117,
   },
   phasearmor: {
     id: 'phasearmor',
@@ -487,7 +488,7 @@ export const MODULES: Record<string, ModuleDef> = {
     slot: 'plate',
     cost: 360,
     draw: 10,
-    armor: 6,
+    armor: 8,
     move: -1,
     frames: ['armor_tower'],
   },
@@ -555,7 +556,7 @@ export const MODULES: Record<string, ModuleDef> = {
     cost: 300,
     draw: 6,
     move: 1,
-    vector: 6,
+    vector: 8,
   },
   sprint: {
     id: 'sprint',
@@ -834,6 +835,15 @@ export function offlineModules(s: GameState, u: Unit): Set<string> {
   const out = new Set<string>();
   if (!def?.armorFrame) return out;
   /*
+   * 上帝模式：**一律在线**（2026-11-14）。
+   *
+   * 沙盒里没有电站，按正常规则算就是"装上去立刻断电"——模块挂着但效果不生效，
+   * 那这个功能等于没做。用户的原话是"无须钱和电量"，所以这里直接短路：
+   * 供电不参与判断，装了什么就生效什么。超载停机也一并跳过——
+   * 那是资源约束带来的代价，沙盒里没有资源。
+   */
+  if (s.config.godMode === true) return out;
+  /*
    * 超载停机：这一回合整台离线。
    *
    * 「超载协议」用 "+40 额度" 换 "每 3 个自己的回合停 1 回合"，停机要停得彻底——
@@ -882,7 +892,12 @@ export function readyWeapons(s: GameState, u: Unit, turn: number): string[] {
 
 /** 装配坞的兵种 id */
 export const ARMOR_DOCK = 'armor_dock';
-/** 装配总厂的兵种 id：每回合能装 2 次、整备半价 */
+/**
+ * 装配总厂的兵种 id。
+ *
+ * 2026-11-12 起“每回合能装 2 次”不再是它的卖点（装配已经不限次数，见 `canMount`），
+ * 剩下的差别是**整备名额 2 次 + 整备半价**——补给节奏是它现在唯一的位置。
+ */
 export const ARMOR_YARD = 'armor_yard';
 
 /** 这台单位身边（相邻格，含自身格）有没有己方的装配坞 */
@@ -892,17 +907,19 @@ function dockNextTo(s: GameState, u: Unit): Unit | undefined {
       d.owner === u.owner &&
       d.hp > 0 &&
       (d.type === ARMOR_DOCK || d.type === ARMOR_YARD) &&
-      Math.max(Math.abs(d.x - u.x), Math.abs(d.y - u.y)) <= 1,
+      Math.abs(d.x - u.x) + Math.abs(d.y - u.y) <= 1,
   );
 }
 
 /**
- * 这座坞本回合还能用几次。
+ * 这座坞本回合还能接几次**整备**。
  *
  * 名额记在 `custom` 上，不再借用 `Unit.era`。借用那个字段有两个毛病：
  *   1. 它和法律意义上的"落成时代"共用一个格子，一旦别处给坞写了 era，
  *      就会莫名变成"本回合已经用过"；
  *   2. 一个数字装不下"每回合 2 次"（装配总厂）。
+ *
+ * **只管整备**：装配（`doMount`）从 2026-11-12 起不限次数，不走这个名字额。
  */
 function dockCapacity(dock: Unit): number {
   return dock.type === ARMOR_YARD ? 2 : 1;
@@ -926,18 +943,34 @@ export interface MountCheck {
 
 /**
  * 能不能装。按"先说清为什么不行"的顺序排：位置 → 槽位 → 预算 → 钱。
+ *
+ * **2026-11-12 起不再限制"每座坞每回合只接一单"。** 原来的节流是"坞的名额"，
+ * 效果是"这台今天装了一件，就别想再装第二件"——玩家装满一台要来回四五回合，
+ * 而装甲的强度本来就建立在"装满"上。现在的节流换成**行动**：装上第一件，
+ * 这台本回合就不能动了（`doMount` 里置 acted / moved），之后想继续装只管装，
+ * 钱和电够就行。整备（`doRecharge`）仍然按坞的名额走，那是另一条补给节奏。
  */
-export function canMount(s: GameState, u: Unit, moduleId: string): MountCheck {
+export function canMount(
+  s: GameState,
+  u: Unit,
+  moduleId: string,
+  opts: { free?: boolean } = {},
+): MountCheck {
   const def = s.unitTypes[u.type];
   if (!def?.armorFrame) return { ok: false, reason: '只有装甲素体才能装配模块' };
   const m = MODULES[moduleId];
   if (!m) return { ok: false, reason: '没有这个模块' };
   if (!fitsFrame(u, def, m)) return { ok: false, reason: `${def.name} 装不上「${m.name}」` };
+  /*
+   * 上帝模式（2026-11-14）：只保底"装得上"这一条。
+   *
+   * 沙盒里要的是"随手改配置看效果"——装配坞的距离、供电余量、金币，
+   * 这三条在上帝模式里全都不该拦人。**槽位与素体兼容性仍然保留**：
+   * 那不是资源，是规则（装不上的模块硬塞只会让面板显示一串不存在的数字）。
+   */
+  if (opts.free) return { ok: true };
   const dock = dockNextTo(s, u);
   if (!dock) return { ok: false, reason: '要走到装配坞旁边才能装配' };
-  if (dockUsedThisTurn(dock, s.turn) >= dockCapacity(dock)) {
-    return { ok: false, reason: '这座装配坞本回合已经用过了' };
-  }
   const rep = energyReport(s, u.owner);
   if (rep.headroom < m.draw) {
     return { ok: false, reason: `供电不足：还要 ${m.draw} 点，余量只有 ${Math.max(0, rep.headroom)}` };
@@ -948,30 +981,42 @@ export function canMount(s: GameState, u: Unit, moduleId: string): MountCheck {
 }
 
 /**
- * 装配：付钱、扣回合、占掉这座坞本回合的名额。
+ * 装配：付钱、装上去、这台本回合就不能再动了。
  *
- * 名额记在坞的 `custom` 上（见 `dockCapacity`）。以前借用 `Unit.era` 存回合号，
- * 理由是"那个字段在坞身上没有第二用途"——直到第 8 代的「装配总厂」要每回合
- * 2 次，一个数字装不下，才把这条债还掉。
+ * 2026-11-12 之前的版本还占掉"这座坞本回合的名额"（每座 1 次 / 装配总厂 2 次）。
+ * 那条限制的代价是"装满一台要跨好个回合"，而坞本身并不稀缺——真正该稀缺的是
+ * 这台单位这一回合的行动。所以名额那一步去掉了（`spendDock` 只剩整备在用），
+ * 改成：**装一件就置 acted**，之后还能接着装，只是这台这回合不动了。
  */
-export function doMount(s: GameState, unitId: string, moduleId: string): MountResult {
+export function doMount(
+  s: GameState,
+  unitId: string,
+  moduleId: string,
+  opts: { free?: boolean } = {},
+): MountResult {
   const u = s.units.find((x) => x.id === unitId && x.hp > 0);
   if (!u) return { ok: false, reason: '没有这个单位' };
-  const chk = canMount(s, u, moduleId);
+  const chk = canMount(s, u, moduleId, opts);
   if (!chk.ok) return { ok: false, reason: chk.reason ?? "装不上" };
   const m = MODULES[moduleId]!;
-  const dock = dockNextTo(s, u)!;
 
-  s.players[u.owner].gold -= m.cost;
+  if (!opts.free) s.players[u.owner].gold -= m.cost;
   u.modules = [...modulesOf(u), moduleId];
   if (m.charges) {
     u.charges = { ...(u.charges ?? {}), [moduleId]: m.charges };
   }
   if (m.extraHp) u.extraHp = Math.min(extraHpCap(s, u), (u.extraHp ?? 0) + m.extraHp);
-  spendDock(dock, s.turn);
-  // 装配消耗这台单位一回合（每座坞每回合 1~2 次，所以这一条同时也是节流）
-  u.acted = true;
-  u.moved = true;
+  /*
+   * 装配消耗这台单位一回合。
+   *
+   * 这一条现在是**唯一的节流**（见 canMount 的说明），所以别顺手删：
+   * 删了就成了"走到坞边上零成本换装"，装甲会变成一台随时改配置的变形金刚。
+   */
+  // 上帝模式下不吃回合：沙盒里要连着试几种配置，装一件就锁住太笨
+  if (!opts.free) {
+    u.acted = true;
+    u.moved = true;
+  }
   return { ok: true };
 }
 
@@ -981,7 +1026,12 @@ export function doMount(s: GameState, unitId: string, moduleId: string): MountRe
  * 卸下 `extraHp` 类模块时当前额外生命要跟着截断——否则"装上补满、卸下带着走"
  * 就是无限血包。
  */
-export function doUnmount(s: GameState, unitId: string, moduleId: string): MountResult {
+export function doUnmount(
+  s: GameState,
+  unitId: string,
+  moduleId: string,
+  opts: { free?: boolean } = {},
+): MountResult {
   const u = s.units.find((x) => x.id === unitId && x.hp > 0);
   if (!u) return { ok: false, reason: '没有这个单位' };
   const list = modulesOf(u);
@@ -991,7 +1041,8 @@ export function doUnmount(s: GameState, unitId: string, moduleId: string): Mount
   if (u.charges) delete u.charges[moduleId];
   if (u.weaponUse) delete u.weaponUse[moduleId];
   if (m.extraHp) u.extraHp = Math.max(0, Math.min(u.extraHp ?? 0, extraHpCap(s, u)));
-  s.players[u.owner].gold += Math.floor(m.cost / 2);
+  // 上帝模式不收钱也不退钱：否则"装—拆"循环就是印钞机
+  if (!opts.free) s.players[u.owner].gold += Math.floor(m.cost / 2);
   return { ok: true };
 }
 
@@ -1078,9 +1129,15 @@ export type WeaponPick =
  * 不传 `weaponId` 时退到"第一件能开火的武器"，再退到撞击——这样界面只发一个
  * ATTACK 也能用，AI 也不会因为没挑武器就哑火。
  */
-export function resolveArmorWeapon(s: GameState, u: Unit, weaponId: string | undefined, turn: number): WeaponPick {
+export function resolveArmorWeapon(
+  s: GameState,
+  u: Unit,
+  weaponId: string | undefined,
+  turn: number,
+  eligible: (w: WeaponProfile) => boolean = () => true,
+): WeaponPick {
   const off = offlineModules(s, u);
-  const list = weaponsOf(u).filter((x) => !off.has(x.id));
+  const list = weaponsOf(u).filter((x) => !off.has(x.id) && eligible(x.w));
 
   if (weaponId) {
     const own = weaponsOf(u).find((x) => x.id === weaponId);
@@ -1154,15 +1211,15 @@ export const MINE_KIND = 'armor-mine';
 export const LANCE_KIND = 'armor-lance';
 /** 一团烟幕能撑几个"自己回合的开始" */
 export const SMOKE_TURNS = 2;
-/** 护盾投影器给每个友军多少额外生命 */
-export const SHIELD_PROJ_HP = 30;
+/** 护盾投影器给每个友军多少额外生命（2026-11-12 随整包 +30%：30 → 39） */
+export const SHIELD_PROJ_HP = 39;
 
 /** 充能补给：按模块造价的这个比例收费 */
 export const CHARGE_REFILL_RATE = 0.3;
 /** 额外生命补给：多少金买 1 点（见 4.6 的「1 金 / 2 点」） */
 export const EXTRA_HP_PER_GOLD = 2;
 /** 整备臂给出去的额外生命 */
-export const SERVICE_BONUS_HP = 40;
+export const SERVICE_BONUS_HP = 52;
 /** 无人机场上上限（设计稿 6.5） */
 export const DRONE_CAP = 2;
 /** 超载协议：每这么多个"自己的回合"停一次机（见 6.3） */
@@ -1255,7 +1312,7 @@ function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean 
   if (!air) {
     if (def?.domain === 'water') {
       if (!navigable(tile.terrain)) return false;
-    } else if (!passable(tile.terrain)) return false;
+    } else if (!passable(surfaceTerrain(tile))) return false;
   }
   for (const other of s.units) {
     if (other.id === mover.id || other.hp <= 0) continue;
@@ -1276,7 +1333,7 @@ function teleportTo(s: GameState, u: Unit, target: DeviceTarget | undefined, max
   const y = target?.y;
   if (typeof x !== 'number' || typeof y !== 'number') return '要指定落点';
   if (!inBounds(s, x, y)) return '落点越界';
-  if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) > max) return `这件设备只有 ${max} 格`;
+  if (Math.abs(x - u.x) + Math.abs(y - u.y) > max) return `这件设备只有 ${max} 格`;
   if (x === u.x && y === u.y) return '已经在那一格了';
   if (!standableFor(s, u, x, y)) return '那一格站不住';
   u.x = x;
@@ -1355,7 +1412,7 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
       const t = target?.targetId ? s.units.find((x) => x.id === target.targetId && x.hp > 0) : undefined;
       if (!t) return { ok: false, reason: '要指定一个相邻的友军' };
       if (t.owner !== u.owner) return { ok: false, reason: '只能整备己方单位' };
-      if (Math.max(Math.abs(t.x - u.x), Math.abs(t.y - u.y)) > 1) {
+      if (Math.abs(t.x - u.x) + Math.abs(t.y - u.y) > 1) {
         return { ok: false, reason: '整备臂只够得着相邻的单位' };
       }
       t.extraHpBonus = (t.extraHpBonus ?? 0) + SERVICE_BONUS_HP;
@@ -1370,7 +1427,7 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
         if (n >= 2) break;
         if (!standableFor(s, u, sp.x, sp.y)) continue;
         const tile = s.tiles[sp.y * s.w + sp.x];
-        if (!tile || !passable(tile.terrain)) continue;
+        if (!tile || !passable(surfaceTerrain(tile))) continue;
         if (marksAt(s, sp.x, sp.y).some((k) => k.kind === MINE_KIND)) continue;
         addMark(s, { kind: MINE_KIND, owner: u.owner, x: sp.x, y: sp.y, charges: 1 });
         n += 1;
@@ -1409,7 +1466,7 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
       let n = 0;
       for (const t of s.units) {
         if (t.owner !== u.owner || t.hp <= 0) continue;
-        if (Math.max(Math.abs(t.x - u.x), Math.abs(t.y - u.y)) > 1) continue;
+        if (Math.abs(t.x - u.x) + Math.abs(t.y - u.y) > 1) continue;
         t.extraHpBonus = (t.extraHpBonus ?? 0) + SHIELD_PROJ_HP;
         t.extraHp = Math.min(extraHpCap(s, t), (t.extraHp ?? 0) + SHIELD_PROJ_HP);
         n += 1;

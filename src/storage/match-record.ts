@@ -1,0 +1,120 @@
+import { shareBoardTiles } from '../core/board.ts';
+import { decodeGameState, encodeGameState, type StoredGameState } from '../core/state-file.ts';
+import type { Board, BoardId, GameState, Tile } from '../core/types.ts';
+
+export const MATCH_KEY = 'warchess:match:v1';
+const deltaKey = (key: string): string => key + ':delta';
+
+type TileChange = [index: number, tile: Tile];
+type TerrainBase = Pick<Board, 'w' | 'h' | 'tiles'>;
+type BoardDelta = Omit<Board, 'tiles'> & { cells?: TileChange[] };
+interface MatchDelta {
+  saveId: string;
+  state: Omit<StoredGameState, 'unitTypes' | 'tiles' | 'boards'>;
+  cells?: TileChange[];
+  boards?: Record<BoardId, BoardDelta>;
+}
+
+interface Checkpoint extends TerrainBase {
+  key: string;
+  saveId: string;
+  seed: number;
+  unitTypes: GameState['unitTypes'];
+  boards?: Record<BoardId, TerrainBase>;
+}
+
+let checkpoint: Checkpoint | null = null;
+
+function sharedTerrain({ w, h, tiles }: TerrainBase): TerrainBase {
+  return { w, h, tiles: shareBoardTiles(tiles) };
+}
+
+function tileChanges(base: Tile[], current: Tile[]): TileChange[] | undefined {
+  if (base === current) return undefined;
+  const cells: TileChange[] = [];
+  for (let i = 0; i < current.length; i++) {
+    if (current[i] !== base[i]) cells.push([i, current[i]!]);
+  }
+  return cells.length ? cells : undefined;
+}
+
+function sameDimensions(a: TerrainBase, b: TerrainBase): boolean {
+  return a.w === b.w && a.h === b.h && a.tiles.length === b.tiles.length;
+}
+
+function compatible(base: Checkpoint, key: string, s: GameState): boolean {
+  if (base.key !== key || base.seed !== s.seed || base.unitTypes !== s.unitTypes || !sameDimensions(base, s)) return false;
+  const boards = Object.entries(s.boards ?? {});
+  return boards.length === Object.keys(base.boards ?? {}).length && boards.every(([id, board]) => {
+    const original = base.boards?.[id];
+    return original !== undefined && sameDimensions(original, board);
+  });
+}
+
+/** 主键保留可独立恢复的完整检查点。平时只覆盖同一检查点的动态字段。 */
+export function writeMatchRecord(storage: Storage, key: string, s: GameState): void {
+  if (checkpoint && compatible(checkpoint, key, s)) {
+    const { tiles, unitTypes, boards, ...state } = encodeGameState(s);
+    const base = checkpoint;
+    const delta: MatchDelta = {
+      saveId: base.saveId,
+      state,
+      cells: tileChanges(base.tiles, tiles),
+      boards: boards && Object.fromEntries(Object.entries(boards).map(([id, { tiles, ...meta }]) =>
+        [id, { ...meta, cells: tileChanges(base.boards![id]!.tiles, tiles) }])),
+    };
+    storage.setItem(deltaKey(key), JSON.stringify(delta));
+    return;
+  }
+
+  const saveId = globalThis.crypto?.randomUUID?.() ?? (Date.now() + '-' + Math.random());
+  storage.setItem(key, JSON.stringify({ ...encodeGameState(s), saveId }));
+  checkpoint = {
+    ...sharedTerrain(s), key, saveId, seed: s.seed, unitTypes: s.unitTypes,
+    boards: s.boards && Object.fromEntries(Object.entries(s.boards).map(([id, board]) => [id, sharedTerrain(board)])),
+  };
+  storage.removeItem(deltaKey(key));
+}
+
+function patchedTiles(tiles: Tile[], changes?: TileChange[]): Tile[] {
+  if (!changes?.length) return tiles;
+  const copy = tiles.slice();
+  for (const [index, tile] of changes) {
+    if (!Number.isInteger(index) || index < 0 || index >= copy.length || !tile) throw new Error('无效的存档地形增量');
+    copy[index] = tile;
+  }
+  return copy;
+}
+
+export function readMatchRecord(storage: Storage, key = MATCH_KEY): GameState | null {
+  const raw = storage.getItem(key);
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as { saveId?: string } | null;
+  if (!parsed) return null;
+  const { saveId, ...stored } = parsed;
+  const base = decodeGameState(stored);
+  if (!base || !saveId) return base;
+  const update = storage.getItem(deltaKey(key));
+  if (!update) return base;
+  try {
+    const delta = JSON.parse(update) as MatchDelta;
+    const state = delta.state;
+    if (delta.saveId !== saveId || state.seed !== base.seed || state.version !== base.version ||
+        state.w !== base.w || state.h !== base.h) return base;
+    const boards = delta.boards && Object.fromEntries(Object.entries(delta.boards).map(([id, { cells, ...board }]) =>
+      [id, { ...board, tiles: patchedTiles(base.boards![id]!.tiles, cells) }]));
+    return decodeGameState({ ...state, unitTypes: base.unitTypes, tiles: patchedTiles(base.tiles, delta.cells), boards }) ?? base;
+  } catch {
+    return base;
+  }
+}
+
+export function clearMatchRecord(storage: Storage, key: string): void {
+  forgetMatchCheckpoint(key);
+  storage.removeItem(key);
+  storage.removeItem(deltaKey(key));
+}
+
+export function forgetMatchCheckpoint(key: string | null): void {
+  if (checkpoint && (key === null || checkpoint.key === key)) checkpoint = null;
+}

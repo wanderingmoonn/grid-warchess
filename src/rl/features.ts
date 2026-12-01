@@ -108,6 +108,7 @@ const nz = (v: number, scale: number): number => clip(v / scale);
  * 水要绕、山过不去。城市格算满——城是目标，不是障碍。
  */
 const TERRAIN_VALUE: Record<Terrain, number> = {
+  shadow: 0.1,
   plain: 1,
   forest: 0.8,
   hill: 0.85,
@@ -566,7 +567,7 @@ export function encodeBoard(s: GameState, seat: PlayerId, out?: Float32Array): F
 
   // 城市：整块地盘都标上归属（城的边长 2~3，粗化后正好占一格以上）
   for (const c of s.cities) {
-    const sign = rel(c.owner, seat) * (c.ruined ? 0.3 : 1);
+    const sign = c.owner ? rel(c.owner, seat) * (c.ruined ? 0.3 : 1) : 0;
     for (let dy = 0; dy < c.size; dy++) {
       for (let dx = 0; dx < c.size; dx++) {
         const t = tileAt(s, c.x + dx, c.y + dy);
@@ -742,6 +743,7 @@ function kindOf(a: Action): number {
     case 'SIEGE': return 2;
     case 'RECRUIT': return a.cityId ? 3 : 4;
     case 'UPGRADE': return 5;
+    case 'REBUILD': return 5; // 共用城建特征，沿用现有模型的输入维度。
     case 'END_TURN': return 6;
     case 'BUILD': return 7;
     case 'LOAD': return 8;
@@ -803,7 +805,7 @@ function encodeOne(s: GameState, ctx: ActionContext, a: Action, f: Float32Array,
     tile = tgt;
   } else if (a.type === 'MOVE') {
     tile = { x: a.x, y: a.y };
-  } else if (a.type === 'SIEGE' || a.type === 'UPGRADE') {
+  } else if (a.type === 'SIEGE' || a.type === 'UPGRADE' || a.type === 'REBUILD') {
     city = ctx.cityById.get(a.cityId);
     tile = city;
   } else if (a.type === 'RECRUIT' && a.cityId) {

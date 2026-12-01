@@ -29,6 +29,7 @@ import {
   lockedEraPacks,
 } from '../core/expansions.ts';
 import { MAP_STYLES, MAP_SYMMETRIES, mapStylesFor, twoCityMinSize } from '../core/mapgen.ts';
+import { uiMotionAllowed } from './theme.ts';
 import { draftAlwaysAllowed } from '../core/draft.ts';
 import {
   MAP_MAX_BYTES,
@@ -42,15 +43,33 @@ import {
   type FixedMap,
 } from '../core/fixed-maps.ts';
 import { cachedMaps, listSharedMaps, uploadSharedMap } from '../net/maps.ts';
+import {
+  allLevels,
+  applyLevelToConfig,
+  goalText,
+  levelById,
+  demoLevels,
+  storyLevels,
+  sideLevels,
+  type LevelDef,
+} from '../core/level.ts';
+import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from '../core/userLevels.ts';
+import { cachedCloudLevels, listSharedLevels } from '../net/levels.ts';
+import { toast } from './toast.ts';
+import { openLevelEditor } from './level-editor.ts';
+import { openLevelManager } from './level-manager.ts';
 import { mapThumbSvg } from './map-thumb.ts';
+import { uiIcon } from './icons.ts';
 import {
   BOARD_SIZES,
+  DEFAULT_CONFIG,
   MAX_BOARD_SIZE,
   MIN_BOARD_SIZE,
   clampBoardSize,
   randomSeed,
+  startGoldFor,
 } from '../core/setup.ts';
-import type { MatchConfig, UnitTypeDef } from '../core/types.ts';
+import type { MatchConfig, PlayerId, SeatCount, UnitTypeDef } from '../core/types.ts';
 
 export interface SetupResult {
   config: MatchConfig;
@@ -100,6 +119,21 @@ function saveRecordPref(on: boolean): void {
   }
 }
 
+/**
+ * 关卡没固定、由玩家自己加的那些扩展。
+ *
+ * 入口那一行（"N 个额外扩展在生效"）和抽屉里的勾选状态都看这一份。
+ * `require` 是关卡强制的、`forbid` 是关卡禁掉的，都不算"玩家加的"，
+ * 列进入口会让玩家以为那是自己选的。
+ */
+function extraPacksOf(cfg: MatchConfig): string[] {
+  return cfg.expansionIds.filter(
+    (id) =>
+      !(cfg.level?.expansions?.require ?? []).includes(id) &&
+      !(cfg.level?.expansions?.forbid ?? []).includes(id),
+  );
+}
+
 export function openSetupPanel(initial: MatchConfig, seed: number): Promise<SetupResult | null> {
   return new Promise((resolve) => {
     const config: MatchConfig = {
@@ -108,9 +142,16 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       aiOpponent: initial.aiOpponent,
       aiAlly: initial.aiAlly,
       aiLevel: initial.aiLevel === 'basic' ? 'basic' : initial.aiLevel === 'tactic' ? 'tactic' : 'advanced',
-      // 内核跟着上一局走：连着跟测试 AI 打几局是常态（换阵营再来一把）。
+      // 内核跟着上一局走：连着跟测试 AI / 实验 AI 打几局是常态（换阵营再来一把）。
       // 缺省是手写引擎——老存档里没有这个字段，读出来就该是它。
-      aiBrain: initial.aiBrain === 'net' ? 'net' : 'script',
+      // `goal`（实验 AI v3）也要带过来：以前只认 `net`，选过 v3 再开面板
+      // 就会静默退回手写引擎，玩家以为"点了没生效"。
+      aiBrain:
+        initial.aiBrain === 'net'
+          ? 'net'
+          : initial.aiBrain === 'goal'
+            ? 'goal'
+            : 'script',
       // 人数跟着上一局走：连着开三人局是常态
       playerCount: initial.playerCount ?? 2,
       // 双城市开局跟着上一局走（和"人数"一样，是这一局的设定）
@@ -123,6 +164,9 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       mapSymmetry: initial.mapSymmetry ?? 'fair',
       // 固定地图跟着上一局走：同一张图连着打几局是常态（复盘 / 换阵营再来一把）
       fixedMap: initial.fixedMap,
+      // 关卡也跟着上一局走。**这一行漏了，选关卡就会在"开一次面板"之后静默消失**——
+      // 这个对象是逐个字段抄的，和 createMatch 里那份是同一个坑。
+      level: initial.level,
       expansionIds: [...initial.expansionIds],
       enabledUnits: [...initial.enabledUnits],
       // 关掉的兵种是"上一局的选择"的一部分：不抄过来的话，每次开新局
@@ -165,6 +209,20 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
 
     let currentSeed = seed;
 
+    /**
+     * 换地图之后把人数收回到这张图支持的档位。
+     *
+     * 5/6 席要求地图写了 `cities.E` / `cities.F`；选回一张只有 A/B 城位的图，
+     * 留在 6 人的结果是开局时报"没有城位"——不如当场退回 4 人。
+     * 关卡自己定人数，不进这条。
+     */
+    const clampSeatsToMap = (): void => {
+      if (config.level) return;
+      const extra = config.fixedMap?.cities;
+      const max = extra?.F ? 6 : extra?.E ? 5 : 4;
+      if ((config.playerCount ?? 2) > max) config.playerCount = max as SeatCount;
+    };
+
     // 上一次的选择（存下来的 config）可能带着"第六时代"，而这一次的扩展勾选
     // 里没有「现代战争」——先夹一次，否则面板上五颗时代按钮没有一个高亮，
     // 玩家看不出自己到底会从哪一级开局。
@@ -178,6 +236,22 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       alive = false;
       mask.remove();
       resolve(result);
+    };
+
+    /**
+     * 编辑器的「试玩」：把这一份关卡挂上去、直接开局。
+     *
+     * 和点「开始对局」走同一条收尾（补前置扩展、按注册顺序排、带上当前种子）——
+     * 两条路各写一份的话，迟早出现"试玩进去的扩展和正常开局不一样"。
+     */
+    const startWithLevel = (level: LevelDef): void => {
+      Object.assign(config, applyLevelToConfig(config, level));
+      const ids = new Set(config.expansionIds);
+      for (const id of Array.from(ids)) {
+        for (const need of expansionById(id)?.requires ?? []) ids.add(need);
+      }
+      const ordered = EXPANSIONS.filter((e) => ids.has(e.id)).map((e) => e.id);
+      close({ config: { ...config, expansionIds: ordered }, seed: currentSeed });
     };
 
     /*
@@ -264,11 +338,33 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
      * 战役页只剩一行摘要，而全表照旧在——只是要按一下才出来。
      */
     let poolOpen = false;
+    /**
+     * 「选地图」小窗口是否打开（2026-11-17）。
+     *
+     * 地图不再占一栏——只有自由对局才会选图，单开一页等于让所有人每次开局
+     * 都从它旁边经过。现在它是战役页「在哪张图上打」那一行点出来的弹层。
+     */
+    let mapPickOpen = false;
+    /**
+     * 「任务简报」小窗口是否打开（2026-11-17）。
+     *
+     * 简报以前是侧栏里的一页：选了关，导航上那一项就从「战役」改名成「简报」，
+     * 战役页整个被顶掉。玩家点错一关就再也找不到"人数 / 时代"，而且他也可以
+     * 一次都不看简报直接开打。现在它是个弹窗：底部「确定」打开，看要求、挑扩展，
+     * 窗口右下角才是「开始对局」。
+     */
+    let briefOpen = false;
+    /* 关卡模式的「换扩展」抽屉：和兵种池一样，是盖在面板上的一层 */
+    let expDrawerOpen = false;
 
     /** 把一颗按钮翻译回选择器，重绘之后靠它把键盘焦点还给同一个按钮 */
     const selectorFor = (el: HTMLElement): string | null => {
       const d = el.dataset;
+      if (d.preset) return `[data-preset="${d.preset}"]`;
       if (d.tab) return `[data-tab="${d.tab}"]`;
+      if (d.players) return `[data-players="${d.players}"]`;
+      if (d.twoCities) return '[data-two-cities]';
+      if (d.first) return `[data-first="${d.first}"]`;
       if (d.unit) return `[data-unit="${d.unit}"]`;
       if (d.era) return `[data-era="${d.era}"]`;
       if (d.size) return `[data-size="${d.size}"]`;
@@ -281,8 +377,31 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       return null;
     };
 
-    /** 左侧两页：战役（怎么打）与地图（在哪打）。默认停在战役 */
-    let tab: 'battle' | 'maps' = 'battle';
+    /**
+     * 左侧三页：关卡（打哪一关）、战役（怎么打）、地图（在哪打）。默认停在战役。
+     *
+     * 关卡单独一页，而不是塞在战役页顶上：它会一直长（每加一张关卡就多一张卡），
+     * 和"人数 / 对手 / 时代"这些一屏就放得下的开关不是一类东西。
+     */
+    let tab: 'battle' | 'levels' | 'editor' = 'battle';
+    let advancedOpen = false;
+    let appliedPreset: { id: string; settings: string } | undefined;
+    const presetSettings = () => JSON.stringify({ ...config, recordDetail: undefined });
+    /**
+     * 关卡栏里两个可折叠分组（2026-11-18）：`true` = 展开。
+     *
+     * 为什么放在这里而不是用原生 `<details>`：面板每次点一下都会整块重绘，
+     * `<details>` 的展开状态在重绘时会被重置（玩家点一张关，分组就自己收起来）。
+     * 所以状态得和 `tab` 一样活在这个渲染闭包里。
+     */
+    const folded: Record<'main' | 'side', boolean> = { main: true, side: true };
+    /**
+     * 这套面板是不是已经自动拉过一次云端关卡（2026-11-16）。
+     *
+     * 打开就拉，但**每次打开只拉一次**：paint() 会被点任意一个开关触发，
+     * 没有这个标记就会变成"点一下发一次请求"。
+     */
+    let cloudAutoTried = false;
     /** 换页的时候把滚动条拨回顶部：留在上一页的位置会让人以为页面没换 */
     let resetScroll = false;
 
@@ -355,7 +474,32 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
          <i>${size}${extra}</i>
        </button>`;
 
-    const paint = () => {
+    /**
+     * 后台拉一次云端关卡。
+     *
+     * 为什么不等玩家点「刷新」：那个按钮藏在一行小字里，没看见就等于"别人的关卡
+     * 永远是空的"。拉的是只读列表，失败也只是保持缓存，不会有副作用。
+     * 拉到之后**只在数量变了才重画**——多数时候内容和缓存一致，白重画一次会打断
+     * 正在输入的名字（重画=整块 innerHTML 换掉）。
+     */
+    const autoFetchCloudLevels = (): void => {
+      if (cloudAutoTried) return;
+      cloudAutoTried = true;
+      const before = cachedCloudLevels().map((l) => l.id).join(',');
+      void listSharedLevels()
+        .then((r) => {
+          if (!r.ok) return;
+          const after = r.levels.map((l) => l.id).join(',');
+          if (after !== before) paint();
+        })
+        .catch(() => {
+          /* 断网 / 关卡库没开通：保持缓存，别打扰玩家 */
+        });
+    };
+
+    const paint = (enter = false) => {
+      autoFetchCloudLevels();
+      advancedOpen = mask.querySelector<HTMLDetailsElement>('.start-advanced')?.open ?? advancedOpen;
       // 面板是整块 innerHTML 换掉的，重绘会把滚动位置和键盘焦点一起清零。
       // 点一个兵种就"弹回顶部"就是这么来的——所以先把两者记下来，画完再搬回去。
       const prevBody = mask.querySelector<HTMLElement>('.modal-body');
@@ -365,6 +509,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       // 兵种池弹层有自己的滚动区，而且它盖在上面——不单独记一份的话，
       // 在弹层里点「全选」这种会重绘的操作会把两百多个兵种弹回第一行。
       const prevPoolScroll = mask.querySelector<HTMLElement>('.pool-body')?.scrollTop ?? 0;
+      const prevDrawerScroll = mask.querySelector<HTMLElement>('.exp-drawer-body')?.scrollTop ?? 0;
       resetScroll = false;
       const prevFocusEl = document.activeElement;
       const prevFocus =
@@ -386,25 +531,38 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        * 所以选了三家/四家之后，下面那栏"对手"会整块收起——不留一个点了没反应的开关。
        */
       const playerCount = config.playerCount ?? 2;
-      const playerChips = [2, 3, 4]
+      /*
+       * 5/6 席只走"地图自带城位"（2026-12-01）。
+       *
+       * 随机生成器只摆 2~4 家，第六家没有城位可站；所以这两档只有在所选
+       * 手绘地图写了 `cities.E` / `cities.F` 时才出现——按钮本身就是一句
+       * "这张图支持几家"，比开完局再报错清楚。
+       */
+      const fixedExtraCities = config.fixedMap?.cities;
+      const canFive = !!fixedExtraCities?.E;
+      const canSix = canFive && !!fixedExtraCities?.F;
+      const seatChoices: SeatCount[] = [
+        2, 3, 4,
+        ...(canFive ? [5 as const] : []),
+        ...(canSix ? [6 as const] : []),
+      ];
+      const playerChips = seatChoices
         .map(
           (n) =>
             `<button class="chip ${playerCount === n ? 'active' : ''}" data-players="${n}">${n} 人</button>`,
         )
         .join('');
-      const twoCities = config.twoCities === true && playerCount > 2;
+      const twoCities = config.twoCities === true && playerCount > 2 && playerCount <= 4;
       const playerHint =
         playerCount === 2
-          ? '红蓝对峙，敌我分明'
-          : `${playerCount} 家各自为战，每家${twoCities ? '两' : '一'}座城`;
+          ? ''
+          : playerCount > 4
+            ? `${playerCount} 家各自为战，城位由所选地图提供`
+            : `${playerCount} 家各自为战，每家${twoCities ? '两' : '一'}座城`;
       const playerNote =
         playerCount === 2
-          ? '两人局可以带 AI：人机对战、双 AI 观战都行。'
-          : `${playerCount} 人局只支持全真人（本地热座或联机）：这套 AI 的目标选择只认"一个对手"，多方混战会打成一团。${
-              twoCities
-                ? '双城市开局：每家两座城，丢一座不算出局，全丢才出局。'
-                : '每方开局恰好一座城，城丢了就出局。'
-            }${config.size < 16 ? '人多地小会摆不开，建议至少 16 × 16。' : ''}`;
+          ? ''
+          : `失去全部城市即出局。${config.size < (playerCount > 4 ? 20 : 16) ? `建议至少 ${playerCount > 4 ? 20 : 16} × ${playerCount > 4 ? 20 : 16}。` : ''}`;
 
       /*
        * 双城市开局的开关：只在三人四人局出现。
@@ -414,7 +572,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        * 开关上直接把最小边长写出来，点了会自动把尺寸抬上去。
        */
       const twoCityToggle =
-        playerCount === 2
+        playerCount === 2 || playerCount > 4
           ? ''
           : `<button class="chip ${twoCities ? 'active' : ''}" data-two-cities="1"
                title="每家两座城，摆在外圈、两两相邻；两城之间不保证连通。连线不交叉、城市间距有下限">
@@ -423,10 +581,23 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
 
       const ceiling = eraCeilingFor(config.expansionIds);
       const eras = ERAS.filter((e) => e.level <= ceiling);
-      const eraChips = eras.map(
-        (e) =>
-          `<button class="chip ${config.startEra === e.level ? 'active' : ''}" data-era="${e.level}" title="${e.name}">${e.short}</button>`,
-      ).join('');
+      /*
+       * 关卡写死了时代，这一排按钮就点不动。
+       *
+       * 为什么这个必须锁：**时代决定开局金币**（青铜 120，每升一级 +240）。
+       * 一张"3 个兵守住 20 次行动"的关，玩家把时代调到信息化，光是开局那笔钱
+       * 就能堆出一条防线——难度设计当场失效，而且它不像作弊，像是"我正常玩的"。
+       */
+      const eraLock = config.level?.setup?.startEra;
+      const eraChips = eras.map((e) => {
+        const on = config.startEra === e.level;
+        const locked = eraLock !== undefined;
+        return `<button class="chip ${on ? 'active' : ''}${locked ? ' is-locked' : ''}" data-era="${e.level}" ${
+          locked ? 'disabled' : ''
+        } title="${locked ? '这一关固定了开局时代（开局金币跟着它，不能改）' : e.name}">${e.short}</button>`;
+      }).join('');
+      /** 关卡规定先手时，那一排按钮同样点不动 */
+      const firstLock = config.level?.setup?.firstSide;
 
       /*
        * 地貌跟着扩展走：勾了「地形高差」才多出高原 / 峡谷 / 沼泽 / 群岛 / 大川。
@@ -435,20 +606,20 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        */
       const multi = (config.playerCount ?? 2) > 2;
       const styles = mapStylesFor(config.expansionIds);
+      const styleLock = !!config.level;
       const styleChips = styles
         .map(
           (st) =>
-            `<button class="chip ${config.mapStyle === st.id ? 'active' : ''}" data-mapstyle="${st.id}" title="${st.note}">${st.name}</button>`,
+            `<button class="chip ${config.mapStyle === st.id ? 'active' : ''}${styleLock ? ' is-locked' : ''}" data-mapstyle="${st.id}" title="${styleLock ? '这一关的地形是写死的' : st.note}" ${styleLock ? 'disabled' : ''}>${st.name}</button>`,
         )
         .join('');
       // 提示也跟着变：没勾扩展时说清"多出来的地貌去哪了"，勾了就说现在是几种
       const extraStyles = styles.length - MAP_STYLES.length;
       const styleHint = multi
-        ? `共 ${styles.length} 种，双人多人同一份；随机＝每局抽一种。` +
-          '多人图上这几套扩展地貌只保证"有山有水有意思"，不保证逐家对称——要严格配平选本体那四种'
+        ? `共 ${styles.length} 种；扩展地貌不保证各方对称。`
         : extraStyles > 0
-          ? `共 ${styles.length} 种：扩展额外解锁了 ${extraStyles} 种；随机＝每局抽一种`
-          : '决定天险长什么样；随机＝每局抽一种。勾上带地貌的扩展会在这里多出选项';
+          ? `共 ${styles.length} 种，含扩展 ${extraStyles} 种。`
+          : '随机：每局抽取一种地貌';
 
       /*
        * 地图数据：地图那一页要用。
@@ -474,8 +645,8 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       const lockedPacks = lockedEraPacks(config.expansionIds);
       const eraHint =
         ceiling < ERAS.length && lockedPacks.length > 0
-          ? `从哪一级开始；越高一局越短。这一局科技线到${eraDef(ceiling).name}封顶——勾上「${lockedPacks.join('」「')}」可升到${eraDef(ERAS.length).name}`
-          : '从哪一级开始；越高一局越短';
+          ? `上限：${eraDef(ceiling).name}；「${lockedPacks.join('」「')}」可解锁${eraDef(ERAS.length).name}`
+          : '决定初始兵种与金币';
 
       const symChips = MAP_SYMMETRIES.map(
         (sy) =>
@@ -502,29 +673,47 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        */
       const netAllowed = !config.commanderMode;
       const netOn = netAllowed && config.aiBrain === 'net';
+      const goalOn = config.aiBrain === 'goal';
+      /*
+       * 档位按钮的高亮条件必须同时排除两颗"换内核"的按钮。
+       *
+       * 以前只写了 `!netOn`：选了实验 AI v3 之后，`aiLevel` 还停在上一次的档位，
+       * 那一颗就一直亮着——看上去像"两档同时生效"。
+       */
+      // 只剩「测试 AI · 全视野」一颗换内核的按钮了（v3 已并进「高级」档位）
+      const aiLevelOn = !netOn;
+      const aiHint = netOn
+        ? '全视野；适合青铜 10×10 / 12×12，<b>其它配置较弱</b>。'
+        : goalOn
+          ? '这一局用的是 v3 内核（旧存档里的「实验 AI」开关，现在就是「高级」）。'
+          : netAllowed
+            ? '初级熟悉规则 · 中级战术变化 · 高级 = v3 内核（目标规划 + 产能放开）'
+            : 'AI 按你的队列生产。';
+      const compact = !config.level;
       const aiLevelChips = aiOn
         ? `<div class="chip-row ai-level-row">
-            <button class="chip ${!netOn && config.aiLevel === 'basic' ? 'active' : ''}" data-ailevel="basic" title="只想着往前推：不算对面能打到哪，也不挑交换比">初级 AI</button>
-            <button class="chip ${!netOn && config.aiLevel === 'tactic' ? 'active' : ''}" data-ailevel="tactic" title="在高级的评估之上再挂三套战术：速攻压制、骚扰消耗、弃城爆发——打法会随局面换档">中级 AI</button>
-            <button class="chip ${!netOn && config.aiLevel === 'advanced' ? 'active' : ''}" data-ailevel="advanced" title="威胁范围、换子价值、有效战力、现金预算、英雄技优先级都算，走位与采购按局势定">高级 AI</button>
+            <button class="chip ${aiLevelOn && config.aiLevel === 'basic' ? 'active' : ''}" data-ailevel="basic" title="只想着往前推：不算对面能打到哪，也不挑交换比">初级 AI</button>
+            <button class="chip ${aiLevelOn && config.aiLevel === 'tactic' ? 'active' : ''}" data-ailevel="tactic" title="在高级的评估之上再挂三套战术：速攻压制、骚扰消耗、弃城爆发——打法会随局面换档">中级 AI</button>
+            <button class="chip ${aiLevelOn && config.aiLevel === 'advanced' ? 'active' : ''}" data-ailevel="advanced" title="v3 内核（core/ai-v3.ts，2026-11-22 起接替原高级 AI）：远期目标规划 + 威胁范围、换子价值、现金预算、英雄技优先级，产兵按产能放开">高级 AI</button>
             ${
               netAllowed
                 ? `<button class="chip is-brain ${netOn ? 'active' : ''}" data-aibrain="net" title="自博弈训练出来的策略网络。自带全视野：开雾也看得见你的全部部队；只会一种打法节奏，没有档位">测试 AI · 全视野</button>`
                 : ''
             }
           </div>
-          <div class="field-hint">${
-            netOn
-              ? '测试 AI 自带全视野——开雾对它没有作用，它能看见你的全部部队。它是在 10×10 / 12×12 的青铜开局上练出来的，<b>别的尺寸与时代会很弱</b>，也没有初级/中级/高级之分'
-              : netAllowed
-                ? '初级适合熟悉规则；中级会随局面换打法（速攻 / 骚扰 / 弃城）；高级算得最细，走位与采购都稳'
-                : '指挥官模式下的 AI 只执行你排好的生产序列，用的是手写引擎；测试 AI 不认队列，所以这一档不提供'
-          }</div>`
+          ${!compact || !aiLevelOn || !netAllowed ? `<div class="field-hint">${aiHint}</div>` : ''}`
         : '';
 
+      /*
+       * 尺寸：关卡局一律锁。地图就是关卡带的那一张，尺寸由它决定，
+       * 让玩家还能点"20×20"就是在说一句和事实相反的话。
+       */
+      const sizeLock = !!config.level;
       const sizeChips = BOARD_SIZES.map(
         (s) =>
-          `<button class="chip ${config.size === s ? 'active' : ''}" data-size="${s}">${s} × ${s}</button>`,
+          `<button class="chip ${config.size === s ? 'active' : ''}${
+            sizeLock ? ' is-locked' : ''
+          }" data-size="${s}" ${sizeLock ? 'disabled title="这一关的图是固定的，尺寸由地图决定"' : ''}>${s} × ${s}</button>`,
       ).join('');
 
       /*
@@ -600,19 +789,28 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        * 卡上什么都看不到，勾下去才被拒。
        */
       const nameOf = (x: string): string => expansionById(x)?.name ?? x;
+      /**
+       * 这一局是不是"按关卡来"。
+       *
+       * 定义得比用到它的地方早：扩展区（靠它判断哪些包被锁）、战役页（人数/对手）、
+       * 地图页（关卡自带地图）、关卡页（选中态）四处都要读它。
+       */
+      const levelOn = !!config.level;
+      /* 关卡局是照着打的一局：沙盒/观战/选卡这些"玩另一局"的模式一律锁掉 */
+      const roleLock = levelOn;
       const relChips = (id: string): string => {
         const out: string[] = [];
         const need = expansionById(id)?.requires ?? [];
         if (need.length > 0) {
-          out.push(`<span class="expansion-req">需先开：${need.map(nameOf).join('、')}</span>`);
+          out.push(`<span class="expansion-req">依赖：${need.map(nameOf).join('、')}</span>`);
         }
         const clash = conflictIdsOf(id);
         if (clash.length > 0) {
-          out.push(`<span class="expansion-req is-clash">不能同开：${clash.map(nameOf).join('、')}</span>`);
+          out.push(`<span class="expansion-req is-clash">冲突：${clash.map(nameOf).join('、')}</span>`);
         }
         const link = expansionById(id)?.recommends ?? [];
         if (link.length > 0) {
-          out.push(`<span class="expansion-req is-link">联动：${link.map(nameOf).join('、')}</span>`);
+          out.push(`<span class="expansion-req is-link">推荐：${link.map(nameOf).join('、')}</span>`);
         }
         return out.length > 0 ? `<span class="expansion-tags">${out.join('')}</span>` : '';
       };
@@ -623,55 +821,248 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       // （"桨帆船、德罗蒙、卡拉克、盖伦……"）。这个面板只回答"勾不勾"，
       // 想读细则的人点规则书——那里每册都有专章。没写 blurb 的退回 summary，
       // 免得将来新加的包在面板上变成一行空白。
-      const expItems = availableExpansions().map(
-        (e) => `
-        <label class="expansion-item ${config.expansionIds.includes(e.id) ? 'on' : ''}">
-          <input type="checkbox" data-exp="${e.id}" ${config.expansionIds.includes(e.id) ? 'checked' : ''} />
+      /*
+       * 关卡锁定的扩展：必须开的算"已勾且点不动"，禁用的算"没勾且点不动"。
+       *
+       * 只锁**关卡提到的那些**。没提到的照旧归玩家——关卡没有意见，
+       * 就不该替玩家做决定（这也是 `LevelExpansionRules` 的三档语义）。
+       */
+      const lockedRequire = new Set(levelOn ? config.level?.expansions?.require ?? [] : []);
+      const lockedForbid = new Set(levelOn ? config.level?.expansions?.forbid ?? [] : []);
+      // 第三档：不锁、只提醒。开了会让这一关明显变难
+      const warned = new Set(levelOn ? config.level?.expansions?.warn ?? [] : []);
+      const expLockNote = (() => {
+        const req = [...lockedRequire].map(nameOf);
+        const forb = [...lockedForbid].map(nameOf);
+        const warn = [...warned].map(nameOf);
+        const parts = [
+          req.length > 0 ? `必须开：${req.join('、')}` : '',
+          forb.length > 0 ? `禁用：${forb.join('、')}` : '',
+        ].filter(Boolean);
+        const lockLine =
+          parts.length > 0
+            ? `<div class="field-hint">这一关固定了扩展规则——${parts.join('；')}。其余包你自己定。</div>`
+            : '';
+        /*
+         * 警告档单独一行，而且**措辞要说清是"建议"不是"禁止"**：
+         * 写成"禁用"玩家会以为点不动；写成"会变难"他才知道自己还有选择。
+         */
+        const warnLine =
+          warn.length > 0
+            ? `<div class="field-hint is-warn">开了「${warn.join('、')}」这一关会明显变难。</div>`
+            : '';
+        return lockLine + warnLine;
+      })();
+      const EXP_CATS: ReadonlyArray<{ title: string; ids: ReadonlySet<string> }> = [
+        {
+          title: '时代与兵种包',
+          ids: new Set(['pack-contemporary', 'armor-era7', 'armor-era8', 'era-arms', 'naval', 'air', 'space-age', 'space-war']),
+        },
+        {
+          title: '地形与环境',
+          // 2026-11-24：地形高差并进本体，不再出现在可勾列表里
+          ids: new Set(['seasons', 'city-works', 'night-raid', 'blackout']),
+        },
+        {
+          title: '战术与规则机制',
+          ids: new Set([
+            'war-economy', 'veterans', 'trench', 'blitz', 'conscription', 'fortress',
+            'bloodbath', 'turn-order-comp', 'last-stand', 'scorched-earth', 'action-points', 'high-mobility',
+          ]),
+        },
+      ];
+      const renderExpCard = (e: ReturnType<typeof availableExpansions>[number]): string => {
+        const lock = lockedRequire.has(e.id) ? 'on' : lockedForbid.has(e.id) ? 'off' : '';
+        const on = lock === 'on' || (lock === '' && config.expansionIds.includes(e.id));
+        const tag =
+          lock === 'on'
+            ? '<span class="expansion-req">这一关必须开</span>'
+            : lock === 'off'
+              ? '<span class="expansion-req is-clash">这一关禁用</span>'
+              : warned.has(e.id)
+                ? '<span class="expansion-req is-warn">这一关会变难</span>'
+                : '';
+        return `
+        <label class="expansion-item ${on ? 'on' : ''} ${lock ? 'is-locked' : ''}">
+          <input type="checkbox" data-exp="${e.id}" ${on ? 'checked' : ''} ${lock ? 'disabled' : ''} />
           <span class="expansion-body">
             <b>${e.name}</b>
             <span>${e.blurb ?? e.summary}</span>
             ${relChips(e.id)}
+            ${tag}
           </span>
-        </label>`,
-      ).join('');
+        </label>`;
+      };
+      /*
+       * 2026-11-24：地形高差并进本体，不再作为可勾选项出现。
+       * 它仍然是注册表里的一个 pack（地形表/钩子/等高线地貌挂上面），
+       * 但玩家不该再看到这颗开关 —— 默认就是开着的。
+       */
+      const allExps = availableExpansions().filter((e) => e.id !== 'height-terrain');
+      const groupedIds = new Set<string>();
+      const expGroupBlocks = EXP_CATS.map((cat) => {
+        const list = allExps.filter((e) => cat.ids.has(e.id));
+        for (const e of list) groupedIds.add(e.id);
+        if (list.length === 0) return '';
+        const onCount = list.filter((e) => lockedRequire.has(e.id) || (!lockedForbid.has(e.id) && config.expansionIds.includes(e.id))).length;
+        return `<div class="exp-group">
+          <div class="exp-group-head"><span>${cat.title}</span>${onCount > 0 ? `<em class="exp-group-count">已选 ${onCount}</em>` : ''}</div>
+          <div class="expansion-list expansion-grid">${list.map(renderExpCard).join('')}</div>
+        </div>`;
+      }).filter(Boolean);
+      const otherExps = allExps.filter((e) => !groupedIds.has(e.id));
+      if (otherExps.length > 0) {
+        const onCount = otherExps.filter((e) => lockedRequire.has(e.id) || (!lockedForbid.has(e.id) && config.expansionIds.includes(e.id))).length;
+        expGroupBlocks.push(`<div class="exp-group">
+          <div class="exp-group-head"><span>奇幻与主题扩展</span>${onCount > 0 ? `<em class="exp-group-count">已选 ${onCount}</em>` : ''}</div>
+          <div class="expansion-list expansion-grid">${otherExps.map(renderExpCard).join('')}</div>
+        </div>`);
+      }
+      const expItems = expGroupBlocks.join('');
 
       /* ── 战役页：这一局怎么打 ── */
-      const battleView = `
-            <section class="field">
-              <div class="field-label">
-                数据收集 <span class="field-hint">会在下次开新局时沿用这次的选择</span>
-              </div>
-              <label class="expansion-item ${config.recordDetail ? 'on' : ''}">
-                <input type="checkbox" data-field="record" ${config.recordDetail ? 'checked' : ''} />
-                <span class="expansion-body">
-                  <b>记录这局的详细数据（默认开启）</b>
-                  <span>
-                    记每回合的兵力 / 城防 / 金币，以及双方的出兵与行动次数，
-                    还有每一步的动作——这局能在本地逐帧重放。
-                    不记玩家名与房间码。取消勾选就不再记录（会记住你的选择）；
-                    上传仍要你在结算卡上点一下，不点不会发出去。
-                  </span>
-                </span>
-              </label>
-            </section>
+      /*
+       * 人数和对手在选了关卡之后会变成只读说明——关卡决定了这两样，
+       * 留一排"点了不生效"的开关比没有更糟。
+       *
+       * 想自己调？去「关卡」页选「自由对局」。**改人数也会自动脱离关卡**，
+       * 因为一份"面板写 2 人、关卡写 3 人"的配置，建出来到底几家没人说得清。
+       */
 
-            <section class="field">
-              <div class="field-label">
-                人数 <span class="field-hint">${playerHint}</span>
-              </div>
-              <div class="chip-row">${playerChips}${twoCityToggle}</div>
-              <div class="field-hint">${playerNote}</div>
-            </section>
+      /*
+       * 多席位局的"谁交给电脑"。
+       *
+       * 两家局用上面那三个档（热座 / 人机 / 双 AI 观战），因为那三种组合是玩家真正
+       * 会选的；三家四家局的组合太多（八种），列成档位等于让人在菜单里做题，
+       * 所以改成**每一席一个开关**，点一下翻转。
+       */
+      const seatLabel: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
+      const aiSeatSet = new Set<string>(config.aiSeats ?? []);
+      const multiSeatChips = ['A', 'B', 'C', 'D']
+        .slice(0, playerCount)
+        .map(
+          (p) =>
+            `<button class="chip ${aiSeatSet.has(p) ? 'active' : ''}" data-ai-seat="${p}">${seatLabel[p]} · ${aiSeatSet.has(p) ? '电脑' : '真人'}</button>`,
+        )
+        .join('');
+      const levelAiText = (() => {
+        const ai = config.aiSeats ?? [];
+        if (ai.length === 0) return '这一关全是真人：可以热座轮流，也可以建房联机。';
+        return `这一关由电脑操作：${ai.map((p) => seatLabel[p] ?? p).join('、')}；其余席位是真人。`;
+      })();
 
-            <section class="field">
-              <div class="field-label">对手 <span class="field-hint">${
-                netOn ? '测试 AI 自带全视野：开雾也看得见你' : 'AI 会跟你一样受迷雾限制'
-              }</span></div>
+      const activePreset =
+        appliedPreset && !config.fixedMap && !levelOn && appliedPreset.settings === presetSettings()
+          ? appliedPreset.id
+          : undefined;
+      const presetCard = (id: string, name: string, details: string): string =>
+        `<button type="button" class="setup-preset" data-preset="${id}"${activePreset === id ? ' aria-current="true"' : ''}><b>${name}</b><span>${details}</span></button>`;
+      const playerField = `<section class="field">
+              <div class="field-label">
+                人数 ${levelOn || playerHint ? `<span class="field-hint">${levelOn ? '由关卡决定' : playerHint}</span>` : ''}
+              </div>
               ${
-                playerCount > 2
-                  ? `<div class="field-hint">${playerCount} 人局固定为「全真人」：可以本地热座轮流操作，也可以建房联机。AI 不进多方局。</div>`
+                levelOn
+                  ? `<div class="field-hint">${playerCount} 方 · 关卡指定</div>`
+                  : `<div class="chip-row">${playerChips}${twoCityToggle}</div>
+              ${playerNote ? `<div class="field-hint">${playerNote}</div>` : ''}`
+              }
+            </section>`;
+      const firstField = config.godMode
+        ? ''
+        : playerCount === 2
+          ? `<section class="field">
+              <div class="field-label">先手 <span class="field-hint">${
+                config.level?.setup?.firstSide
+                  ? '这一关固定了先手'
+                  : config.aiOpponent || config.aiAlly
+                    ? '你操作红方；选「蓝方先手」就是 AI 先动一步'
+                    : '谁先行动、谁先禁/先选卡；后手照旧拿「先后手补偿」'
+              }</span></div>
+              <div class="chip-row">
+                <button class="chip ${!config.firstSide || config.firstSide === 'A' ? 'active' : ''}${firstLock ? ' is-locked' : ''}" data-first="A" ${firstLock ? 'disabled' : ''}>红方先手</button>
+                <button class="chip ${config.firstSide === 'B' ? 'active' : ''}${firstLock ? ' is-locked' : ''}" data-first="B" ${firstLock ? 'disabled' : ''}>蓝方先手</button>
+                <button class="chip ${config.firstSide === 'random' ? 'active' : ''}${firstLock ? ' is-locked' : ''}" data-first="random" ${firstLock ? 'disabled' : ''}>随机</button>
+              </div>
+              ${
+                firstLock
+                  ? '<div class="field-hint">先手由关卡指定。</div>'
+                  : config.firstSide === 'random'
+                    ? '<div class="field-hint">随机先手，复盘保持一致。</div>'
+                    : ''
+              }
+            </section>`
+          : `<section class="field">
+              <div class="field-label">先手 <span class="field-hint">谁先行动、谁先禁/先选卡</span></div>
+              <div class="chip-row">
+                <button class="chip ${!config.firstSide || config.firstSide === 'A' ? 'active' : ''}" data-first="A">按席位顺序</button>
+                <button class="chip ${config.firstSide === 'random' ? 'active' : ''}" data-first="random">随机</button>
+              </div>
+              ${
+                config.firstSide === 'random'
+                  ? '<div class="field-hint">随机先手，复盘保持一致。</div>'
+                  : ''
+              }
+              <div class="field-hint">先手不改变出生点。</div>
+            </section>`;
+      const sizeField = `<section class="field">
+              <div class="field-label">
+                棋盘大小 <span class="field-hint">${
+                  sizeLock ? '关卡指定' : `自定义 ${MIN_BOARD_SIZE}~${MAX_BOARD_SIZE} 格`
+                }</span>
+              </div>
+              <div class="chip-row">${sizeChips}</div>
+              <div class="size-row">
+                <input class="text-input size-input" data-field="size" type="number"
+                  min="${MIN_BOARD_SIZE}" max="${MAX_BOARD_SIZE}" step="1"
+                  value="${config.size}" inputmode="numeric" aria-label="自定义棋盘边长" />
+                <span class="field-hint">边长（格）</span>
+              </div>
+            </section>`;
+
+      const battleViewFull = `
+            ${!levelOn ? `<section class="setup-presets" aria-label="推荐开局">
+              <div class="setup-section-head"><b>推荐开局</b></div>
+              <div class="setup-preset-grid">
+                ${presetCard('learn', '入门人机', '青铜 · 12×12<br>初级 AI')}
+                ${presetCard('standard', '标准人机', '铁器 · 16×16<br>中级 AI')}
+                ${presetCard('hotseat', '本地双人', '青铜 · 12×12<br>轮流操作')}
+                ${presetCard('elevation', '高差战略', '铁器 · 16×16<br>地形高差 · 高级 AI')}
+              </div>
+            </section>` : ''}
+            <section class="field" aria-label="地图">
+              <div class="field-label">
+                地图
+              </div>
+              <div class="start-map-row">
+                <span class="start-map-thumb">${
+                  config.fixedMap
+                    ? mapThumbSvg(config.fixedMap, 2, undefined)
+                    : '<span class="is-random">随机</span>'
+                }</span>
+                <span class="start-map-body">
+                  <b>${config.fixedMap ? esc(config.fixedMap.name) : '随机地形'}</b>
+                  <span>${
+                    config.fixedMap ? `${config.fixedMap.w} × ${config.fixedMap.h}` : `${config.size} × ${config.size} · 每局生成`
+                  }</span>
+                </span>
+                <button class="btn btn-sm" data-act="pick-map">换图</button>
+              </div>
+            </section>
+
+            ${compact ? '' : playerField}
+
+            <section class="field" aria-label="对手">
+              <div class="field-label">对手 ${aiOn && (!compact || netOn) ? `<span class="field-hint">${netOn ? '测试 AI 全视野' : 'AI 受迷雾限制'}</span>` : ''}</div>
+              ${
+                levelOn
+                  ? `<div class="field-hint">${levelAiText}</div>`
+                  : playerCount > 2
+                  ? `<div class="chip-row">${multiSeatChips}</div>
+              <div class="field-hint">点击席位切换真人 / 电脑。</div>
+              ${config.aiSeats && config.aiSeats.length > 0 ? aiLevelChips : ''}`
                   : config.godMode
-                  ? `<div class="field-hint">上帝模式是纯单人沙盒：两边都归你摆，AI 只在点「交给 AI」时同时操控两边。</div>`
+                  ? `<div class="field-hint">纯单人沙盒：自由摆放，点击「交给 AI」演示。</div>`
                   : `<div class="chip-row">
                 <button class="chip ${!config.aiOpponent && !config.aiAlly ? 'active' : ''}" data-ai="0">双人热座</button>
                 <button class="chip ${config.aiOpponent && !config.aiAlly ? 'active' : ''}" data-ai="1">人机对战</button>
@@ -681,78 +1072,43 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
               }
             </section>
 
-            ${
-              config.godMode
-                ? ''
-                : playerCount === 2
-                  ? `<section class="field">
-              <div class="field-label">先手 <span class="field-hint">${
-                config.aiOpponent || config.aiAlly
-                  ? '你操作红方；选「蓝方先手」就是 AI 先动一步'
-                  : '谁先行动、谁先禁/先选卡；后手照旧拿「先后手补偿」'
-              }</span></div>
-              <div class="chip-row">
-                <button class="chip ${!config.firstSide || config.firstSide === 'A' ? 'active' : ''}" data-first="A">红方先手</button>
-                <button class="chip ${config.firstSide === 'B' ? 'active' : ''}" data-first="B">蓝方先手</button>
-                <button class="chip ${config.firstSide === 'random' ? 'active' : ''}" data-first="random">随机</button>
-              </div>
-              ${config.firstSide === 'random' ? '<div class="field-hint">按这一局的种子抽，抽到什么就存成什么——复盘不会变。</div>' : ''}
-            </section>`
-                  : `<section class="field">
-              <div class="field-label">先手 <span class="field-hint">谁先行动、谁先禁/先选卡</span></div>
-              <div class="chip-row">
-                <button class="chip ${!config.firstSide || config.firstSide === 'A' ? 'active' : ''}" data-first="A">按席位顺序</button>
-                <button class="chip ${config.firstSide === 'random' ? 'active' : ''}" data-first="random">随机</button>
-              </div>
-              ${
-                config.firstSide === 'random'
-                  ? '<div class="field-hint">在参赛的席位上抽（三家就在 A/B/C 里抽），抽到谁谁先动；抽完存成具体席位，复盘不会变。</div>'
-                  : ''
-              }
-              <div class="field-hint">多人局的城位与出生点按席位固定，不跟着这个走——这里只决定谁先动。</div>
-            </section>`
-            }
+            ${compact ? '' : firstField}
 
-            <section class="field">
+            <section class="field" aria-label="起始时代">
               <div class="field-label">
-                起始时代 <span class="field-hint">${eraHint}</span>
+                起始时代 <span class="field-hint">${
+                  eraLock !== undefined
+                    ? `关卡指定：${eraDef(eraLock).name} · ${startGoldFor(eraLock)} 金`
+                    : compact ? `上限 ${eraDef(ceiling).short}` : eraHint
+                }</span>
               </div>
               <div class="chip-row">${eraChips}</div>
             </section>
 
-            <section class="field">
-              <div class="field-label">
-                棋盘大小 <span class="field-hint">预设之外可以自己填 ${MIN_BOARD_SIZE}~${MAX_BOARD_SIZE}</span>
-              </div>
-              <div class="chip-row">${sizeChips}</div>
-              <div class="size-row">
-                <input class="text-input size-input" data-field="size" type="number"
-                  min="${MIN_BOARD_SIZE}" max="${MAX_BOARD_SIZE}" step="1"
-                  value="${config.size}" inputmode="numeric" aria-label="自定义棋盘边长" />
-                <span class="field-hint">边长（格）。${MIN_BOARD_SIZE}×${MIN_BOARD_SIZE} 是"街角斗殴"图，64×64 要配合缩放看。</span>
-              </div>
-            </section>
+            ${compact ? '' : sizeField}
 
+            <details class="start-advanced"${advancedOpen ? ' open' : ''}>
+              <summary><span><b>高级与扩展设置</b><small>${compact ? `${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 个扩展 · ` : ''}人数 · 棋盘大小 · 先手 · 扩展` : `${config.expansionIds.length} 个扩展 · ${config.godMode ? '上帝模式' : config.commanderMode ? '指挥官模式' : '亲自指挥'}${config.draftMode ? ' · 已开选卡' : ''}`}</small></span><span class="setup-expand-label" aria-hidden="true"></span></summary>
+              <div class="start-advanced-body">
+            ${compact ? playerField + sizeField + firstField : ''}
             <section class="field">
               <div class="field-label">
-                你的角色 <span class="field-hint">指挥官模式：只决定造什么兵，其余交给 AI</span>
+                你的角色
               </div>
               <div class="chip-row">
-                <button class="chip ${!config.commanderMode && !config.godMode ? 'active' : ''}" data-role="full" title="每个单位都由你自己走、自己打">亲自指挥</button>
-                <button class="chip ${config.commanderMode ? 'active' : ''}" data-role="commander" title="你只排接下来几回合造什么，建造、移动、攻击、升级全部由 AI 执行">指挥官模式</button>
+                <button class="chip ${!config.commanderMode && !config.godMode ? 'active' : ''}" data-role="full" ${roleLock ? 'disabled' : ''} title="每个单位都由你自己走、自己打">亲自指挥</button>
+                <button class="chip ${config.commanderMode ? 'active' : ''}${roleLock ? ' is-locked' : ''}" data-role="commander" ${roleLock ? 'disabled' : ''} title="你只排接下来几回合造什么，建造、移动、攻击、升级全部由 AI 执行">指挥官模式</button>
                 ${
                   playerCount > 2
                     ? ''
-                    : `<button class="chip ${config.godMode ? 'active' : ''}" data-role="god" title="纯单人沙盒：不要金币、不看回合，随手摆兵摆城，然后让 AI 同时操控两边打给你看">上帝模式</button>`
+                    : `<button class="chip ${config.godMode ? 'active' : ''}${roleLock ? ' is-locked' : ''}" data-role="god" ${roleLock ? 'disabled' : ''} title="纯单人沙盒：不要金币、不看回合，随手摆兵摆城，然后让 AI 同时操控两边打给你看">上帝模式</button>`
                 }
               </div>
-              <div class="field-hint">${
+              ${config.godMode || config.commanderMode ? `<div class="field-hint">${
                 config.godMode
-                  ? '上帝模式下棋盘全图可见：点兵种→点棋盘落子，摆完点「交给 AI · 一回合」看一回合，或者「接管 · 打到全灭」看完整场。'
-                  : config.commanderMode && playerCount > 2
-                    ? '多人局也能用指挥官模式：每一方（包括你自己）只排生产序列，走位、建造、攻击、升级全部由 AI 执行。三家四家局里 AI 会按"所有敌人"打仗，但主攻方向只认最强的那一家。'
-                    : '指挥官模式下棋盘只看不碰：点自己的城 → 在右侧点兵种，就排进顶端的生产队列，点一次执行交给参谋部打完。配合「双 AI 观战」可以量出这套限制下 AI 的表现。'
-              }</div>
+                  ? '点兵种，再点棋盘摆放；「交给 AI」演示战斗。'
+                  : '你排生产队列，AI 执行走位、攻击、建造与升级。'
+              }</div>` : ''}
             </section>
 
             <section class="field">
@@ -761,21 +1117,17 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
               </div>
               ${
                 playerCount > 2
-                  ? `<div class="field-hint">多人局暂不支持选卡：禁选是"双方互相看不见"设计的，三家四家一桌要改的是整套 BP 界面，不是加两行。这一局直接按下方勾选的兵种池开局。</div>`
+                  ? `<div class="field-hint">选卡仅支持双人局。</div>`
                   : `<div class="chip-row">
-                <button class="chip ${config.draftMode ? '' : 'active'}" data-draft-mode="off" title="原版开局：这一局有哪些兵由开局面板决定">关闭</button>
-                <button class="chip ${config.draftMode ? 'active' : ''}" data-draft-mode="on" title="系统抽一个兵种池，双方各禁 1 个、各选 6 个；没选到的造不出来，经济/建造/军营不受限">开启选卡模式</button>
+                <button class="chip ${config.draftMode ? '' : 'active'}${roleLock ? ' is-locked' : ''}" data-draft-mode="off" ${roleLock ? 'disabled' : ''} title="原版开局：这一局有哪些兵由开局面板决定">关闭</button>
+                <button class="chip ${config.draftMode ? 'active' : ''}${roleLock ? ' is-locked' : ''}" data-draft-mode="on" ${roleLock ? 'disabled' : ''} title="系统抽一个兵种池，双方各禁 1 个、各选 6 个；没选到的造不出来，经济/建造/军营不受限">开启选卡模式</button>
               </div>`
               }
-              <div class="field-hint">${
-                config.draftMode
-                  ? '开局先停在「等待开局」：那里可以建房、把邀请链接发给朋友，也可以直接本机开打；点「开始选卡」之后双方同时禁用（互相看不见），再按蛇形顺序轮流选人。选卡期间不能走棋；超出时限时禁用视为放弃、选人由系统随机补；右上角可随时跳过或退出。'
-                  : '打开之后，这一局能造什么由开局的选卡决定——下方逐个勾选兵种在这个模式下不再生效。'
-              }</div>
+              ${config.draftMode ? '<div class="field-hint">双方各禁 1 种、选 6 种；选卡决定可生产兵种。禁用超时视为放弃，选人超时随机补选；经济、建造与军营不受限。</div>' : ''}
               ${
                 config.draftMode
                   ? `<div class="field-label" style="margin-top:10px">
-                       禁用时限 <span class="field-hint">只看一眼名单的事，给短一点</span>
+                       禁用时限
                      </div>
                      <div class="chip-row">
                        ${[15_000, 25_000, 40_000, 60_000]
@@ -834,12 +1186,14 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
                 </span>
                 <span class="pool-open-go">展开</span>
               </button>
-              <div class="field-hint">至少留一个；高时代兵种要城市升级后才能生产。带「扩」的是扩展 / 自定义兵种，默认就开着。</div>
+              <div class="field-hint">至少保留一种；高时代兵种需升级城市。</div>
             </section>
 
             <section class="field">
-              <div class="field-label">扩展规则 <span class="field-hint">可多选，效果叠加</span></div>
-              <div class="expansion-list">${expItems}</div>
+              <div class="field-label">扩展规则 <span class="field-hint">${config.expansionIds.length > 0 ? `已启用 ${config.expansionIds.length} 项` : '按题材分类，勾选即生效'}</span></div>
+              ${compact && lockedPacks.length > 0 ? `<div class="field-hint">${eraHint}</div>` : ''}
+              ${expLockNote}
+              <div class="exp-groups">${expItems}</div>
               ${expNote ? `<div class="map-note is-bad">${esc(expNote)}</div>` : ''}
             </section>
 
@@ -849,70 +1203,70 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
                 <code>${currentSeed}</code>
                 <button class="btn btn-sm" data-act="reroll">换一张地图</button>
               </div>
-              <div class="field-hint">同一个种子永远生成同一张地图，方便复盘和公平对战。</div>
-            </section>`;
+              <div class="field-hint">相同种子生成相同地图。</div>
+            </section>
+            <section class="field">
+              <div class="field-label">数据收集 <span class="field-hint">记住本机选择</span></div>
+              <label class="expansion-item ${config.recordDetail ? 'on' : ''}">
+                <input type="checkbox" data-field="record" ${config.recordDetail ? 'checked' : ''} />
+                <span class="expansion-body">
+                  <b>记录这局的详细数据</b>
+                  <span>本机记录动作与统计，供复盘。不含玩家名与房间码；上传需另行确认。</span>
+                </span>
+              </label>
+            </section>
+              </div>
+            </details>`;
 
       /*
-       * 地图页：选图与传图是同一件事的两头。
+       * 关卡页：打哪一关。
        *
-       * 之前"上传"藏在上帝模式侧栏里，而"选图"在开局面板里——同一条流水线的
-       * 两端被拆到两个互不相干的地方，玩家画完图得先想"我该去哪个面板"。
-       * 现在合成一页：上面挑，下面传，传完那张图直接出现在上面的画廊里并被选中。
+       * 为什么单独一页而不是塞在战役页顶上：它会一直长——每加一张关卡就多一张卡，
+       * 而"人数 / 对手 / 时代"这些一屏就放得下。地图页当年也是从"塞在战役页最下面"
+       * 搬出来的，同一条理由。
        */
-      const mapsView = `
-            ${
-              (config.playerCount ?? 2) > 2
-                ? `<section class="field">
-                     <div class="field-label">这一局的地图 <span class="field-hint">${(config.playerCount ?? 2)} 人图由种子生成</span></div>
-                     <div class="field-hint">多人局不用固定地图：一张手绘图只有两个城位（A/B），塞不下第三第四家。这一局按种子生成一张 ${(config.playerCount ?? 2)} 方对称图——四家是 90° 旋转对称（严格相同），三家是三足鼎立、各区地形数量配平。</div>
-                   </section>`
-                : `<section class="field">
-              <div class="field-label">
-                这一局的地图 <span class="field-hint">${mapHint}</span>
-              </div>
-              <div class="map-gallery">
-                <button type="button" class="map-card ${pickedMapId ? '' : 'active'}" data-map="" title="按种子每局生成">
-                  <span class="map-card-thumb is-random">随机</span>
-                  <b>随机地形</b>
-                  <i>按种子生成</i>
-                </button>
-                ${builtinCards
-                  .map((m) =>
-                    mapCard(m.id, esc(m.name), `${m.w}×${m.h}`, mapThumbSvg(m, thumbCity), m.id === pickedMapId),
-                  )
-                  .join('')}
-              </div>
-              <div class="field-hint">内置图是手摆的对称图，两边条件一样，不随机、不可改。选了固定地图，战役页里的地貌 / 对称 / 尺寸 / 种子都不再起作用。</div>
-            </section>`
-            }
-
-            <section class="field">
-              <div class="field-label">
-                玩家上传 <span class="field-hint">${userCards.length > 0 ? `${userCards.length} 张，来自地图库` : '来自地图库'}</span>
-                <button class="btn btn-sm" data-act="map-refresh" style="margin-left:auto">刷新</button>
-              </div>
-              ${
-                userCards.length > 0
-                  ? `<div class="map-gallery">${userCards
-                      .map((m) =>
-                        mapCard(
-                          m.id,
-                          esc(m.name),
-                          `${m.w}×${m.h}`,
-                          mapThumbSvg(m, thumbCity),
-                          m.id === pickedMapId,
-                          `${m.author ? ` · ${esc(m.author)}` : ''}${m.pending ? ' · 待审核' : ''}`,
-                        ),
-                      )
-                      .join('')}</div>`
-                  : `<div class="field-hint">库里还没有公开的图。下面传一张上去，审核通过后所有人都能在这里选到它。</div>`
-              }
-              ${cloudNote ? `<div class="map-note">${esc(cloudNote)}</div>` : ''}
-            </section>
-
+      const levelCard = (l: LevelDef): string => {
+        const n = l.seats?.count ?? 2;
+        const ai = l.seats?.ai ?? [];
+        const who = ai.length === 0 ? '全真人' : `${ai.map((p) => seatLabel[p] ?? p).join('、')}电脑`;
+        return `<button type="button" class="map-card ${config.level?.id === l.id ? 'active' : ''}" data-level="${esc(l.id)}" title="${esc(l.brief ?? '')}">
+           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}</span>
+           <b>${esc(l.name)}</b>
+           <i>${n} 家 · ${who}</i>
+         </button>`;
+      };
+      /*
+       * 玩家自己做的关卡。**必须从 `playableLevels()` 里摘出去**：
+       * 那个函数现在会把用户关卡一起返回（注册表已经打通了），
+       * 不摘的话同一张关会在"预制"和"我的"两个分组里各出现一次。
+       */
+      const myLevels = userLevelList();
+      // 云端关卡：读缓存（同步、不联网），点「从云端刷新」才真去拉
+      const cloudLevels = cachedCloudLevels();
+      /*
+       * 2026-11-17：菜单拆成「关卡」和「编辑器」两栏。
+       *
+       *   · 「关卡」= 主线 / 教学关（`demo` 不写）。现在是空的——主线设计还没定；
+       *   · 「编辑器」= 内建那五张示例关 + 玩家自己的关（`demo: true`）。
+       *
+       * 两栏的区别是**目的**不是难度：示例关各演示一两个编辑器能力，主线关要有
+       * 教学节奏和叙事。所以那五张全标了 `demo`。
+       */
+      const demoPresets = demoLevels().filter((l) => !isUserLevelId(l.id));
+      const storyPresets = storyLevels().filter((l) => !isUserLevelId(l.id));
+      const sidePresets = sideLevels().filter((l) => !isUserLevelId(l.id));
+      const editingMine = !!config.level && isUserLevelId(config.level.id);
+      /*
+       * 编辑器页的「地图」区：传图 + 看地图库。
+       *
+       * 和「自定义关卡」并排放在编辑器里，是因为它们是同一种东西——**交付物**。
+       * 以前一个在开局面板、一个在上帝模式侧栏，作者画完图得先想"我该去哪个面板"。
+       */
+      const mapStudioView = `
             <section class="field">
               <div class="field-label">
                 上传地图 <span class="field-hint">传上去要审核，通过之后所有玩家开局都能选到</span>
+                <button class="btn btn-sm" data-act="map-refresh" style="margin-left:auto">刷新地图库</button>
               </div>
               ${
                 mapDraft
@@ -941,50 +1295,470 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
               ${mapNote ? `<div class="map-note ${mapBad ? 'is-bad' : 'is-ok'}">${esc(mapNote)}</div>` : ''}
             </section>
 
-            <input type="file" data-field="map-file" accept=".json,.txt,application/json,text/plain" hidden />`;
+            <section class="field">
+              <div class="field-label">
+                地图库 <span class="field-hint">${
+                  userCards.length > 0 ? `${userCards.length} 张公开的图` : '还没有公开的图'
+                }</span>
+              </div>
+              ${
+                userCards.length > 0
+                  ? `<div class="map-gallery">${userCards
+                      .map((m) =>
+                        mapCard(
+                          m.id,
+                          esc(m.name),
+                          `${m.w}×${m.h}`,
+                          mapThumbSvg(m, thumbCity),
+                          m.id === pickedMapId,
+                          `${m.author ? ` · ${esc(m.author)}` : ''}${m.pending ? ' · 待审核' : ''}`,
+                        ),
+                      )
+                      .join('')}</div>`
+                  : `<div class="field-hint">库里还没有公开的图。上面传一张，审核通过后所有玩家开局都能选到。</div>`
+              }
+              ${cloudNote ? `<div class="map-note">${esc(cloudNote)}</div>` : ''}
+            </section>
+      `;
 
-      const summary = `${config.size} × ${config.size} · ${eraDef(config.startEra).name} · ${
+      const levelsViewWith = (presets: typeof demoPresets, kind: 'story' | 'demo'): string => `
+            <section class="field">
+              <div class="field-label">
+                ${kind === 'story' ? '主线 / 教学关' : '示例关'}
+                <span class="field-hint">${
+                  kind === 'story' ? '有教学节奏的关卡，目前还在设计' : '每张演示一两个编辑器能力'
+                }</span>
+              </div>
+              <div class="map-gallery">
+                ${
+                  kind === 'story'
+                    ? `<button type="button" class="map-card ${levelOn ? '' : 'active'}" data-level="" title="自己定所有设置">
+                  <span class="map-card-thumb is-random">自由</span>
+                  <b>自由对局</b>
+                  <i>自己选地图和对手</i>
+                </button>`
+                    : ''
+                }
+                ${presets.map(levelCard).join('')}
+              </div>
+              <div class="field-hint">${
+                kind === 'story'
+                  ? presets.length === 0
+                    ? '主线 / 教学关还在设计，这一栏暂时是空的。想看关卡编辑器能做什么，点左边「编辑器」——那五张关都是用它搭出来的。'
+                    : '选一张之后，「战役」和「地图」两页里对应的设置会变成只读。'
+                  : '示例关是只读的。想改就选中它，点「复制成我的关卡」——那一步之后它就归你了。选一张之后，「战役」和「地图」两页里对应的设置会变成只读。'
+              }</div>
+            </section>
+
+            ${kind === 'demo' ? `
+            <section class="field">
+              <div class="field-label">
+                我的关卡 <span class="field-hint">自己做，只存在这台设备上</span>
+                <button class="btn btn-sm level-manage-btn" data-level-manage="1">管理 / 导入导出</button>
+                <button class="btn btn-sm" data-cloud-levels="1">别人的关卡：刷新</button>
+              </div>
+              <div class="map-gallery">
+                ${myLevels.map((it) => levelCard(it.level)).join('')}
+                <button type="button" class="map-card" data-level-new="1" title="从一张能直接开打的模板开始">
+                  <span class="map-card-thumb is-random">＋</span>
+                  <b>新建关卡</b>
+                  <i>改数据，不做图</i>
+                </button>
+                ${
+                  cloudLevels.length > 0
+                    ? `<div class="field-hint" style="flex-basis:100%">别人的（云端，只读）：</div>` +
+                      cloudLevels.map((l) => levelCard(l)).join('')
+                    : ''
+                }
+              </div>
+              ${
+                config.level
+                  ? `<div class="seed-row">
+                       <button class="btn btn-sm" data-level-edit="1">${
+                         editingMine ? '编辑这张关' : '复制成我的关卡'
+                       }</button>
+                       ${editingMine ? '<button class="btn btn-sm" data-level-del="1">删除</button>' : ''}
+                     </div>`
+                  : ''
+              }
+              <div class="field-hint">${
+                myLevels.length === 0
+                  ? '还没有自己的关卡。点「新建关卡」会给你一张能直接开打的模板，改几个数字就能看出差别。'
+                  : '选一张之后可以编辑或删除。删除不影响已经存下来的对局——那一局跑的是开局时的快照。'
+              }</div>
+            </section>
+            ` : ''}
+
+            ${
+              config.level
+                ? `<section class="field">
+              <div class="field-label">这一关</div>
+              <div class="field-hint">${esc(config.level.brief ?? '')}</div>
+              <div class="field-hint">
+                ${config.level.map.w}×${config.level.map.h} ·
+                ${config.level.seats?.count ?? 2} 家 ·
+                ${(config.level.seats?.ai ?? []).length === 0 ? '全是真人' : `电脑操作：${(config.level.seats?.ai ?? []).map((p) => seatLabel[p] ?? p).join('、')}`} ·
+                地图由关卡自带，不能换
+              </div>
+              ${
+                config.level.expansions
+                  ? `<div class="field-hint">
+                      扩展：${
+                        (config.level.expansions.require ?? []).length > 0
+                          ? `必须开 ${(config.level.expansions.require ?? []).map(nameOf).join('、')}`
+                          : ''
+                      }${
+                        (config.level.expansions.require ?? []).length > 0 &&
+                        (config.level.expansions.forbid ?? []).length > 0
+                          ? '；'
+                          : ''
+                      }${
+                        (config.level.expansions.forbid ?? []).length > 0
+                          ? `禁用 ${(config.level.expansions.forbid ?? []).map(nameOf).join('、')}`
+                          : ''
+                      }（在「战役」页可以看到具体是哪几个）
+                     </div>`
+                  : ''
+              }
+              ${
+                (config.level.seats?.cityless ?? []).length > 0
+                  ? `<div class="field-hint"><b>没有城的席位：</b>${(config.level.seats?.cityless ?? [])
+                      .map((p) => seatLabel[p] ?? p)
+                      .join('、')}——没有产线、没有收入，兵打光就输。</div>`
+                  : ''
+              }
+              ${
+                config.level.deploy
+                  ? `<div class="field-hint">开局兵力由关卡指定，不再自动撒兵。</div>`
+                  : ''
+              }
+              ${
+                (config.level.seats?.hidden ?? []).length > 0
+                  ? `<div class="field-hint">开局只有 ${(config.level.seats?.count ?? 2) - (config.level.seats?.hidden ?? []).length} 家在场；${(config.level.seats?.hidden ?? [])
+                      .map((p) => seatLabel[p] ?? p)
+                      .join('、')}要到中途才登场。</div>`
+                  : ''
+              }
+              ${
+                (config.level.events ?? []).length > 0
+                  ? `<div class="field-hint">这一关有 ${(config.level.events ?? []).length} 个事件。</div>`
+                  : ''
+              }
+              ${
+                (config.level.goals ?? []).length > 0
+                  ? `<div class="field-hint"><b>胜利条件：</b>${(config.level.goals ?? [])
+                      /*
+                       * 每条目标都标上"这是谁的目标"。
+                       *
+                       * 不标的话，一眼看过去全是命令句——"守住 15 次行动"明明是敌方的
+                       * 目标（他撑住就赢），写在玩家眼前像是在让他去守。进攻关里尤其误导。
+                       */
+                      .map((g) => {
+                        const seat = g.kind === 'assassinate' ? g.winner : g.seat;
+                        return `${seatLabel[seat] ?? seat}：${goalText(g)}`;
+                      })
+                      .join('；')}。没达成就算这一局还没打完；城丢了、兵打光了，照普通规则判输。</div>`
+                  : ''
+              }
+            </section>`
+                : `<section class="field">
+              <div class="field-label">现在是自由对局</div>
+              <div class="field-hint">地图在「地图」页挑，人数和对手在「战役」页定。选择一张关卡，这三样都会按关卡来。</div>
+            </section>`
+            }
+
+            ${kind === 'demo' ? mapStudioView : ''}`;
+
+      /*
+       * 两栏长的是同一张页面，只是内容不同：
+       *   · 「关卡」= 主线 / 教学关（现在空着，有专门的空状态）；
+       *   · 「编辑器」= 内建示例关 + 我的关卡。
+       */
+      /*
+       * 关卡栏（2026-11-18 改版）：**自由对局和主线一组、支线一组**，两组都能收起。
+       *
+       * 为什么不再用 `levelsViewWith(...,'story')`：那个是"一栏平铺"的结构。
+       * 主线会一直长（每加一关多一张卡），支线还会按卷分组，平铺下去一屏放不完，
+       * 玩家每次进来都要滚半天才找得到"自由对局"。
+       */
+      const foldHead = (key: 'main' | 'side', title: string, hint: string, count: number): string => `
+        <button type="button" class="lvl-fold" data-fold="${key}">
+          <span class="lvl-fold-arrow">${folded[key] ? '▾' : '▸'}</span>
+          <b>${title}</b>
+          <span class="field-hint">${hint}${count > 0 ? ` · ${count} 关` : ''}</span>
+        </button>`;
+
+      /** 支线按 `chapter` 分卷；没写 chapter 的归到「其他」 */
+      const sideByChapter = (() => {
+        const map = new Map<string, typeof sidePresets>();
+        for (const l of sidePresets) {
+          const key = l.chapter ?? '其他';
+          const list = map.get(key);
+          if (list) list.push(l);
+          else map.set(key, [l]);
+        }
+        return [...map.entries()];
+      })();
+
+      const levelsTabView = `
+        <section class="field">
+          ${foldHead('main', '自由对局 / 主线', '自己开一局，或者一关一关往下走', storyPresets.length)}
+          ${
+            folded.main
+              ? `<div class="map-gallery">
+                   <button type="button" class="map-card ${levelOn ? '' : 'active'}" data-level="" title="自己定所有设置">
+                     <span class="map-card-thumb is-random">自由</span>
+                     <b>自由对局</b>
+                     <i>自己选地图和对手</i>
+                   </button>
+                   ${storyPresets.map(levelCard).join('')}
+                 </div>
+                 <div class="field-hint">${
+                   storyPresets.length === 0
+                     ? '主线 / 教学关还在设计，这一栏暂时只有「自由对局」。想看关卡编辑器能做什么，点左边「编辑器」——那几张关都是用它搭出来的。'
+                     : '选一张之后，「战役」和「地图」两页里对应的设置会变成只读。'
+                 }</div>`
+              : ''
+          }
+        </section>
+
+        <section class="field">
+          ${foldHead('side', '支线', '和主线共用世界观，不占主线的位置', sidePresets.length)}
+          ${
+            folded.side
+              ? sideByChapter
+                  .map(
+                    ([chapter, list]) => `
+                    <div class="side-chapter">
+                      <div class="field-label">${esc(chapter)}<span class="field-hint">${list.length} 关</span></div>
+                      <div class="map-gallery">${list.map(levelCard).join('')}</div>
+                    </div>`,
+                  )
+                  .join('') +
+                `<div class="field-hint">${
+                  sidePresets.length === 0
+                    ? '还没有支线关。'
+                    : '支线不影响主线进度，随时可以进来打。'
+                }</div>`
+              : ''
+          }
+        </section>`;
+
+      const storyView = levelsTabView;
+      const levelsView = levelsViewWith(demoPresets, 'demo');
+
+      /*
+       * ── 任务简报（选了关卡时）──
+       *
+       * 关卡模式下**不再复用那一整套配置器**：人数、时代、尺寸、先手、模式、选卡
+       * 全部由关卡决定，把它们灰一片放在这儿，玩家只会反复去点、反复想"是不是我漏了什么"。
+       * 这里只回答三件事：**这是什么关、我要面对什么、还能改什么**。
+       *
+       * 唯一留给玩家的是扩展包（换包重打同一关是一种重玩价值），它走一个抽屉，
+       * 抽屉里就是原来那份扩展列表——依赖 / 联动 / 冲突那套标记已经写好了，不要重写第二份。
+       */
+      const mySeat = (
+        (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount).find((p) => !(config.aiSeats ?? []).includes(p)) ??
+        'A'
+      ) as PlayerId;
+      const sideOf = (p: PlayerId): string => {
+        const troops = config.level?.deploy?.[p]?.length ?? 0;
+        const cities =
+          p === 'A'
+            ? config.level?.map.citiesA.length ?? 0
+            : p === 'B'
+              ? config.level?.map.citiesB.length ?? 0
+              : config.level?.seats?.cities?.[p as 'C' | 'D']?.length ?? 0;
+        const hidden = (config.level?.seats?.hidden ?? []).includes(p);
+        return `${seatLabel[p] ?? p}${hidden ? '（中途登场）' : ''}：${troops} 兵 · ${cities} 城`;
+      };
+      const others = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount).filter((p) => p !== mySeat);
+      const extraPacks = extraPacksOf(config);
+      const fixedLine = [
+        `${eraDef(config.startEra).name}（开局 ${startGoldFor(config.startEra)} 金）`,
+        `${config.level?.map.w}×${config.level?.map.h}`,
+        `你执${seatLabel[mySeat] ?? mySeat}`,
+        (config.aiSeats ?? []).length > 0
+          ? `${(config.aiSeats ?? []).map((p) => seatLabel[p] ?? p).join('、')}由电脑操作`
+          : '全部真人',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      const briefingView = `
+            <section class="field level-brief">
+              <div class="level-brief-name">${esc(config.level?.name ?? '')}</div>
+              <div class="field-hint">${esc(config.level?.brief ?? '')}</div>
+            </section>
+
+            ${
+              (config.level?.goals ?? []).length > 0
+                ? `<section class="field">
+              <div class="field-label">目标</div>
+              <div class="level-goal-lines">${(config.level?.goals ?? [])
+                .map((g) => {
+                  const seat = g.kind === 'assassinate' ? g.winner : g.seat;
+                  const mine = seat === mySeat;
+                  return `<div class="${mine ? 'is-mine' : ''}"><b>${seatLabel[seat] ?? seat}</b>${goalText(g)}</div>`;
+                })
+                .join('')}</div>
+            </section>`
+                : ''
+            }
+
+            <section class="field">
+              <div class="field-label">双方开局</div>
+              <div class="level-balance">
+                <div class="is-mine"><b>你</b><span>${sideOf(mySeat).replace(/^[^：]*：/, '')}</span></div>
+                ${others.map((p) => `<div><b>${sideOf(p).split('：')[0]}</b><span>${sideOf(p).split('：')[1]}</span></div>`).join('')}
+              </div>
+            </section>
+
+            <section class="field">
+              <div class="field-label">这一关固定</div>
+              <div class="field-hint">${fixedLine}</div>
+              ${
+                (config.level?.events ?? []).length > 0
+                  ? `<div class="field-hint">这一关有 ${(config.level?.events ?? []).length} 个事件。</div>`
+                  : ''
+              }
+              ${expLockNote}
+            </section>
+
+            <section class="field">
+              <div class="field-label">换扩展重打 <span class="field-hint">可选，会改变难度</span></div>
+              <button type="button" class="exp-entry" data-act="exp-drawer">
+                <span class="exp-entry-main">${extraPacks.length > 0 ? `${extraPacks.length} 个额外扩展在生效` : '没有额外扩展'}</span>
+                <span class="exp-entry-sub">${extraPacks.length > 0 ? extraPacks.map((id) => expansionById(id)?.name ?? id).join('、') : '点开挑'}</span>
+                <span class="exp-entry-arrow">▸</span>
+              </button>
+            </section>`;
+
+      /*
+       * 战役页**始终**是战役页（2026-11-17）。
+       *
+       * 以前选了关就把这一页换成"简报"：侧栏那一项改名叫「简报」，玩家点错一关
+       * 就再也找不到"人数 / 时代"在哪了。现在简报是个小窗口，战役页一直在原地。
+       */
+      const battleView = battleViewFull;
+
+      /*
+       * 地图页：选图与传图是同一件事的两头。
+       *
+       * 之前"上传"藏在上帝模式侧栏里，而"选图"在开局面板里——同一条流水线的
+       * 两端被拆到两个互不相干的地方，玩家画完图得先想"我该去哪个面板"。
+       * 现在合成一页：上面挑，下面传，传完那张图直接出现在上面的画廊里并被选中。
+       */
+      /*
+       * 地图从「一栏」降成「一个小窗」（2026-11-17）。
+       *
+       * 只有自由对局才会选图，单开一栏等于让所有人每次开局都从它旁边经过。
+       * 现在它挂在战役页「在哪张图上打」那一行的「换图」上，点开是个小窗口。
+       *
+       * 这里只产出**选**的一半；"传"那一半挪到「编辑器」页——那才是"做内容"的地方，
+       * 和上传关卡放在一起（地图和关卡本来就是同一种交付物）。
+       */
+      const mapPickerView = `
+        <div class="field-label">这一局的地图 <span class="field-hint">${mapHint}</span></div>
+        <div class="map-gallery">
+          <button type="button" class="map-card ${pickedMapId ? '' : 'active'}" data-map="" title="按种子每局生成">
+            <span class="map-card-thumb is-random">随机</span>
+            <b>随机地形</b>
+            <i>按种子生成</i>
+          </button>
+          ${builtinCards
+            .map((m) => mapCard(m.id, esc(m.name), `${m.w}×${m.h}`, mapThumbSvg(m, thumbCity), m.id === pickedMapId))
+            .join('')}
+        </div>
+        <div class="field-hint">内置图是手摆的对称图，两边条件一样，不随机、不可改。选了固定地图，地貌 / 对称 / 尺寸 / 种子都不再起作用。</div>
+
+        <div class="field-label" style="margin-top:16px">
+          玩家上传 <span class="field-hint">${userCards.length > 0 ? `${userCards.length} 张，来自地图库` : '来自地图库'}</span>
+          <button class="btn btn-sm" data-act="map-refresh" style="margin-left:auto">刷新</button>
+        </div>
+        ${
+          userCards.length > 0
+            ? `<div class="map-gallery">${userCards
+                .map((m) =>
+                  mapCard(
+                    m.id,
+                    esc(m.name),
+                    `${m.w}×${m.h}`,
+                    mapThumbSvg(m, thumbCity),
+                    m.id === pickedMapId,
+                    `${m.author ? ` · ${esc(m.author)}` : ''}${m.pending ? ' · 待审核' : ''}`,
+                  ),
+                )
+                .join('')}</div>`
+            : `<div class="field-hint">库里还没有公开的图。想传一张，去「编辑器」页的地图区——审核通过后所有人都能在这里选到它。</div>`
+        }
+        ${cloudNote ? `<div class="map-note">${esc(cloudNote)}</div>` : ''}
+      `;
+
+
+
+      const { w: width, h: height } = config.fixedMap ?? { w: config.size, h: config.size };
+      const summary = `${config.level ? `关卡「${esc(config.level.name)}」 · ` : ''}${width} × ${height} · ${eraDef(config.startEra).name} · ${
         (config.playerCount ?? 2) > 2 ? `${config.playerCount} 人 · ` : ''
-      }${config.fixedMap ? esc(config.fixedMap.name) : '随机地形'}`;
+      }${config.level ? '关卡地图' : config.fixedMap ? esc(config.fixedMap.name) : '随机地形'}`;
 
       mask.innerHTML = `
-        <div class="modal start-panel">
+        <div class="modal start-panel${compact && tab === 'battle' ? ' start-panel-compact' : ''}">
           <aside class="start-rail">
             <div class="start-brand">
               <b>时代与回旋镖</b>
               <span>回合制战棋</span>
             </div>
             <nav class="start-nav">
+              <button class="start-nav-item ${tab === 'levels' ? 'active' : ''}" data-tab="levels">
+                <b>${uiIcon('flag')}<span>关卡</span></b>
+                <span>主线 · 教学</span>
+              </button>
               <button class="start-nav-item ${tab === 'battle' ? 'active' : ''}" data-tab="battle">
-                <b>战役</b>
+                <b>${uiIcon('swords')}<span>战役</span></b>
                 <span>规则 · 时代 · 兵种</span>
               </button>
-              <button class="start-nav-item ${tab === 'maps' ? 'active' : ''}" data-tab="maps">
-                <b>地图</b>
-                <span>选图 · 上传</span>
+              <button class="start-nav-item ${tab === 'editor' ? 'active' : ''}" data-tab="editor">
+                <b>${uiIcon('iso')}<span>编辑器</span></b>
+                <span>关卡 · 地图</span>
               </button>
             </nav>
-            <div class="start-rail-foot">同一个种子永远生成同一张地图</div>
           </aside>
 
           <div class="start-col">
             <div class="modal-head">
               ${
                 tab === 'battle'
-                  ? `<h2>战役</h2>
-                     <p>选好规则再开局。扩展规则会改变伤害、经济或视野的计算方式。</p>`
-                  : `<h2>地图</h2>
-                     <p>挑一张现成的地图，或者把自己画的上传上去——传上去的图，所有玩家开局都能选到。</p>`
+                  ? levelOn
+                    ? `<h2>任务简报</h2>
+                       <p>地图、兵力与时代由关卡指定。</p>`
+                    : `<h2>${compact ? '设置对局' : '战役'}</h2>`
+                  : tab === 'levels'
+                    ? `<h2>关卡</h2>
+                       <p>选择关卡，或开始自由对局。</p>`
+                    : `<h2>编辑器</h2>
+                       <p>创建关卡与地图。</p>`
               }
             </div>
 
-            <div class="modal-body">${tab === 'battle' ? battleView : mapsView}</div>
+            <div class="modal-body">${
+              tab === 'battle' ? battleView : tab === 'editor' ? levelsView : storyView
+            }</div>
 
             <div class="modal-foot start-foot">
               <div class="start-summary">${summary}</div>
               <div class="start-actions">
                 <button class="btn" data-act="cancel">取消</button>
-                <button class="btn btn-primary" data-act="start">开始对局</button>
+                ${
+                  /*
+                   * 选了关：这里先是「确定」，点开简报窗口（看要求、挑扩展），
+                   * 真正的「开始对局」在窗口右下角。以前按钮直接就是开始，
+                   * 玩家可以一次都不看简报就开打，也可能点错了关却找不到回战役的路。
+                   */
+                  config.level
+                    ? `<button class="btn btn-primary" data-act="confirm-level">确定</button>`
+                    : `<button class="btn btn-primary" data-act="start">开始对局</button>`
+                }
               </div>
             </div>
           </div>
@@ -1008,8 +1782,77 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
                  </div>`
               : ''
           }
+          ${
+            /*
+             * 选地图的小窗口。只有自由对局会用到它，所以不进导航——
+             * 战役页「在哪张图上打」那一行的「换图」点开就是这里。
+             */
+            mapPickOpen
+              ? `<div class="picker-layer" data-picker="map" data-act="map-pick-backdrop" role="dialog" aria-modal="true" aria-label="选地图">
+                   <div class="picker-card">
+                     <div class="picker-head">
+                       <b>选一张地图</b>
+                       <span class="field-hint">点一张就选中，关掉窗口回战役页</span>
+                       <button class="btn btn-sm" data-act="pick-map-close">关闭</button>
+                     </div>
+                     <div class="picker-body">${mapPickerView}</div>
+                   </div>
+                 </div>`
+              : ''
+          }
+          ${
+            /*
+             * 任务简报小窗口。和选图窗口共用 `.picker-*` 那一套——都是"盖上来看
+             * 一眼、决定完就走"的层，没必要各写一份样式。
+             */
+            briefOpen && config.level
+              ? `<div class="picker-layer" data-picker="brief" data-act="brief-backdrop" role="dialog" aria-modal="true" aria-label="任务简报">
+                   <div class="picker-card">
+                     <div class="picker-head">
+                       <b>任务简报</b>
+                       <span class="field-hint">${esc(config.level.name)} —— 看一眼要求，挑好扩展再开始</span>
+                     </div>
+                     <div class="picker-body">${briefingView}</div>
+                     <div class="picker-foot">
+                       <button class="btn" data-act="brief-cancel">取消</button>
+                       <button class="btn btn-primary" data-act="start">开始对局</button>
+                     </div>
+                   </div>
+                 </div>`
+              : ''
+          }
+          <input type="file" data-field="map-file" accept=".json,.txt,application/json,text/plain" hidden />
+          ${
+            expDrawerOpen && levelOn
+              ? `<div class="exp-drawer-layer" data-act="exp-backdrop">
+                   <div class="exp-drawer">
+                     <div class="exp-drawer-head">
+                       <div>
+                         <b>换扩展重打</b>
+                         <span>同一张关，换一套规则。改完直接开始，就是新的一局。</span>
+                       </div>
+                       <button class="btn btn-sm" data-act="exp-close">关闭</button>
+                     </div>
+                     <div class="exp-drawer-locks">${expLockNote || '<span class="field-hint">这一关没有锁定任何扩展包，全部由你决定。</span>'}</div>
+                     <div class="exp-drawer-body"><div class="expansion-list">${expItems}</div></div>
+                   </div>
+                 </div>`
+              : ''
+          }
         </div>
       `;
+
+      /*
+       * 入场动画只在**真正打开**的那一次播。
+       *
+       * 面板是整块 innerHTML 换的：点一个时代、切一页、贴图加载完成都会调 paint()，
+       * 新插入的 .modal 会重新走一遍 ui-pop-in——看起来就是"点一下弹窗自己刷新了"。
+       * 所以重绘出来的节点一律标 no-enter；打开时那次 paint(true) 才留着动画，
+       * 而且动效选了「减少」时同样不播。
+       */
+      if (!enter || !uiMotionAllowed(mask)) {
+        mask.querySelector('.modal')?.classList.add('no-enter');
+      }
 
       // 把滚动位置与焦点搬回重绘前的状态
       const nextBody = mask.querySelector<HTMLElement>('.modal-body');
@@ -1019,6 +1862,8 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       }
       const nextPool = mask.querySelector<HTMLElement>('.pool-body');
       if (nextPool) nextPool.scrollTop = prevPoolScroll;
+      const nextDrawer = mask.querySelector<HTMLElement>('.exp-drawer-body');
+      if (nextDrawer) nextDrawer.scrollTop = prevDrawerScroll;
       if (prevFocus) {
         mask.querySelector<HTMLElement>(prevFocus)?.focus({ preventScroll: true });
       }
@@ -1026,7 +1871,45 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
 
     mask.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
+      const preset = target.closest<HTMLElement>('[data-preset]')?.dataset.preset;
+      if (preset === 'learn' || preset === 'standard' || preset === 'hotseat' || preset === 'elevation') {
+        const recordDetail = config.recordDetail;
+        for (const key of Object.keys(config)) Reflect.deleteProperty(config, key);
+        const presetExps = preset === 'elevation' ? ['height-terrain'] : [...DEFAULT_CONFIG.expansionIds];
+        Object.assign(config, DEFAULT_CONFIG, {
+          enabledUnits: [...DEFAULT_CONFIG.enabledUnits],
+          expansionIds: presetExps,
+          disabledUnits: [],
+          playerCount: 2,
+          startEra: preset === 'standard' || preset === 'elevation' ? 2 : 1,
+          size: preset === 'standard' || preset === 'elevation' ? 16 : 12,
+          aiOpponent: preset !== 'hotseat',
+          aiAlly: false,
+          aiLevel: preset === 'learn' ? 'basic' : preset === 'standard' ? 'tactic' : 'advanced',
+          aiBrain: 'script',
+          firstSide: 'A',
+          recordDetail,
+        });
+        appliedPreset = { id: preset, settings: presetSettings() };
+        expNote = '';
+        poolView = null;
+        resetScroll = true;
+        paint();
+        return;
+      }
 
+      // 点在小窗口的遮罩上＝关掉它（点在卡片里不算，卡片是它的子元素）
+      if ((target as HTMLElement).dataset?.act === 'brief-backdrop') {
+        briefOpen = false;
+        tab = 'levels';
+        paint();
+        return;
+      }
+      if ((target as HTMLElement).dataset?.act === 'map-pick-backdrop') {
+        mapPickOpen = false;
+        paint();
+        return;
+      }
       if (target === mask) {
         // 兵种池盖在面板上：这时候点外面是"关掉这一层"，而不是把整个开局
         // 设置也一起关掉——两百多个兵种还没看完就被弹出去，得重来一遍。
@@ -1039,13 +1922,165 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         return;
       }
 
+      // 关卡栏的分组折叠（2026-11-18）
+      const foldBtn = target.closest<HTMLElement>('[data-fold]');
+      if (foldBtn?.dataset.fold === 'main' || foldBtn?.dataset.fold === 'side') {
+        const key = foldBtn.dataset.fold;
+        folded[key] = !folded[key];
+        paint();
+        return;
+      }
+
       // 左侧导航：换页就是换一屏内容，滚动位置跟着归零
       const tabBtn = target.closest<HTMLElement>('[data-tab]');
       if (tabBtn?.dataset.tab) {
-        const next = tabBtn.dataset.tab === 'maps' ? 'maps' : 'battle';
+        const t = tabBtn.dataset.tab;
+        // 白名单要跟着导航一起长：新加的页漏在这里，点了会掉回「战役」
+        const next = t === 'levels' ? 'levels' : t === 'editor' ? 'editor' : 'battle';
         if (next === tab) return;
         tab = next;
         resetScroll = true;
+        paint();
+        return;
+      }
+
+      /*
+       * 关卡：选一张＝把面板设成这一关的样子。
+       *
+       * 翻译只在 `applyLevelToConfig` 里做一次（面板和脚本共用），这里不重复读
+       * `level.seats` —— 两处各读一份，迟早有一处漏掉，表现是"面板写三家、建出来两家"。
+       */
+      if (target.closest('[data-act="exp-drawer"]')) {
+        expDrawerOpen = true;
+        paint();
+        return;
+      }
+      if (
+        target.closest('[data-act="exp-close"]') ||
+        (target as HTMLElement).dataset.act === 'exp-backdrop'
+      ) {
+        expDrawerOpen = false;
+        paint();
+        return;
+      }
+
+      /*
+       * 关卡编辑器的入口只有这一处（选关页）。三个动作分开写，因为它们的副作用不同：
+       *   · 新建 → 不预先建关卡，存了才有（关掉不留下垃圾）；
+       *   · 编辑/复制 → 内置关卡先拷一份再进编辑器，不让人手滑改掉孤城；
+       *   · 删除 → 只删本机这一份，已存的对局跑的是快照，不受影响。
+       *
+       * 三个动作都是"关闭编辑器时才刷新面板"：编辑器存完不关窗，
+       * 中途就让面板重排的话，`config.level` 会跟着半成品闪来闪去。
+       */
+      const afterEditor = (r: { saved: boolean; level?: LevelDef }): void => {
+        if (r.saved && r.level) {
+          // 从注册表重新取一份：编辑器保存的是"新版本"，直接用它也行，
+          // 但注册表里那份才是后续 `levelById` 能查到的，别让两处不一致
+          const picked = levelById(r.level.id) ?? r.level;
+          Object.assign(config, applyLevelToConfig(config, picked));
+        }
+        paint();
+      };
+
+      if (target.closest('[data-level-manage]')) {
+        openLevelManager({
+          onClose: (changed) => {
+            // 关掉时如果动过（改名/删除/导入），把选中的那份按 id 重新对一次：
+            // 删掉的那张要退出选中，改名的要显示新名字
+            if (changed && config.level && isUserLevelId(config.level.id)) {
+              const fresh = levelById(config.level.id);
+              if (fresh) config.level = fresh;
+              else Object.assign(config, applyLevelToConfig(config, null));
+            }
+            paint();
+          },
+        });
+        return;
+      }
+
+      if (target.closest('[data-cloud-levels]')) {
+        paint();
+        void listSharedLevels().then((r) => {
+          paint();
+          toast(
+            r.ok
+              ? r.levels.length > 0
+                ? `已拉到 ${r.levels.length} 张云端关卡`
+                : '云端关卡库是空的（还没人上传，或都还没放行）'
+              : `拉取失败：${r.reason ?? '网络不通'}`,
+          );
+        });
+        return;
+      }
+
+      if (target.closest('[data-level-new]')) {
+        // 不传 level = 编辑器自己给一张能开打的模板（关掉不留垃圾）
+        openLevelEditor({ onClose: afterEditor, onTryPlay: startWithLevel });
+        return;
+      }
+
+      if (target.closest('[data-level-edit]') && config.level) {
+        const src = config.level;
+        // 内置关卡：先复制成自己的再进编辑器（不复制就没得存，只读）
+        openLevelEditor({
+          level: isUserLevelId(src.id) ? levelById(src.id) ?? src : cloneAsUserLevel(src),
+          onClose: afterEditor,
+          onTryPlay: startWithLevel,
+        });
+        return;
+      }
+
+      if (target.closest('[data-level-del]') && config.level) {
+        const id = config.level.id;
+        if (window.confirm(`删掉「${config.level.name}」？这只删本机这一份，已经存下来的对局不受影响。`)) {
+          deleteUserLevel(id);
+          Object.assign(config, applyLevelToConfig(config, null));
+          paint();
+        }
+        return;
+      }
+
+      const levelBtn = target.closest<HTMLElement>('[data-level]');
+      if (levelBtn) {
+        const id = levelBtn.dataset.level ?? '';
+        /*
+         * 云端关卡**不在 `allLevels()` 里**（那个注册表只放内置关卡和"我的关卡"）。
+         * 原来这里只查它，于是点云端卡片永远查到 null → 被当成"自由对局"，
+         * 玩家点了半天等于没选（2026-11-16 用户报的就是这个）。
+         * 云端关卡去缓存里补一次；`cloud:` 前缀保证不会和本机关卡撞 id。
+         */
+        const picked = id
+          ? (allLevels().find((l) => l.id === id) ?? cachedCloudLevels().find((l) => l.id === id) ?? null)
+          : null;
+        Object.assign(config, applyLevelToConfig(config, picked));
+        // 换了关，抽屉里「这一关锁定哪些包」已经变了，收起来重新看
+        expDrawerOpen = false;
+        /*
+         * 点「自由对局」不只是清掉关卡——它同时是"我要自己定规则"的意思，
+         * 所以顺手把页面切回战役页。以前只清数据不切页，玩家点完还站在关卡页，
+         * 得自己再点一次「战役」才知道发生了什么（2026-11-17 实机反馈：
+         * "想打自由对局要点很多次"）。
+         */
+        if (!picked) tab = 'battle';
+        paint();
+        return;
+      }
+
+      /*
+       * 多席位局：点某一席，翻转"真人 / 电脑"。
+       *
+       * 只在三家四家局出现。两家局用上面那三个档——那里的组合是玩家真正会选的，
+       * 列成"每一席一个开关"反而更难用。
+       */
+      const seatBtn = target.closest<HTMLElement>('[data-ai-seat]');
+      if (seatBtn?.dataset.aiSeat) {
+        const seat = seatBtn.dataset.aiSeat as 'A' | 'B' | 'C' | 'D';
+        const cur = new Set(config.aiSeats ?? []);
+        if (cur.has(seat)) cur.delete(seat);
+        else cur.add(seat);
+        // 按席位顺序存，存档和报告里读起来才不会随点击顺序变
+        config.aiSeats = (['A', 'B', 'C', 'D'] as const).filter((p) => cur.has(p));
         paint();
         return;
       }
@@ -1055,10 +2090,21 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       const playersBtn = target.closest<HTMLElement>('[data-players]');
       if (playersBtn?.dataset.players) {
         const n = Number(playersBtn.dataset.players);
-        config.playerCount = n === 3 ? 3 : n === 4 ? 4 : 2;
-        if (config.playerCount > 2) {
+        config.playerCount = (n >= 5 && n <= 6 ? n : n === 3 ? 3 : n === 4 ? 4 : 2) as SeatCount;
+        /*
+         * 改人数＝脱离关卡。
+         *
+         * 关卡规定了"几家"和"谁托管"，面板再改就会和它打架。与其做出一个
+         * "看着是两家、实际建三家"的面板，不如老老实实退回自由对局——
+         * 这也正好是玩家想做的事：他要自己调，那就不该还在关卡里。
+         */
+        config.level = undefined;
+        if ((config.playerCount ?? 2) > 2) {
           config.aiOpponent = false;
           config.aiAlly = false;
+          // 三家四家：从"全真人"起步，谁要电脑得自己去点那一席
+          // （不清空的话，上一局两家局留下的 ['A','B'] 会让三家局一开局就有两个电脑）
+          config.aiSeats = [];
           // 指挥官模式**留着**：多人局也能用（每一方只排生产序列，其余交给 AI）。
           // 以前这里一起关掉，是因为 AI 只认一个对手——那条限制已经放开。
           config.draftMode = false;
@@ -1083,7 +2129,16 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
           }
         }
         // 回到两人局：双城市开局这个开关不适用（两家本来就两座城），顺手关掉
-        if (config.playerCount === 2) config.twoCities = false;
+        if (config.playerCount === 2) {
+          config.twoCities = false;
+          /*
+           * 托管交回上面那三个档（热座 / 人机 / 双 AI）。
+           *
+           * 必须清成 undefined 而不是 []：`[]` 的意思是"全是真人"，
+           * 会把玩家刚点的「人机对战」压掉——面板显示人机对战、进去却两边都是人。
+           */
+          config.aiSeats = undefined;
+        }
         paint();
         return;
       }
@@ -1114,6 +2169,14 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         const mode = aiBtn.dataset.ai;
         config.aiAlly = mode === '2';
         config.aiOpponent = mode === '1' || mode === '2';
+        /*
+         * 这两个档说的就是"两边怎么分"，所以要把通用写法（`aiSeats`）清掉，
+         * 交给它们自己决定。
+         *
+         * 不清的话会出一个很隐蔽的毛病：从关卡退出来（关卡把 `aiSeats` 设成了
+         * `['B']`）、点「双人热座」、开局——**对面还是电脑**，因为 `aiSeats` 优先。
+         */
+        config.aiSeats = undefined;
         // 指挥官模式保留：双 AI 观战时两边都受"一回合一个兵"的限制，
         // 这正是用来量"这套限制下 AI 到底能打成什么样"的场景。
         paint();
@@ -1189,7 +2252,8 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
 
       const brainBtn = target.closest<HTMLElement>('[data-aibrain]');
       if (brainBtn?.dataset.aibrain) {
-        config.aiBrain = brainBtn.dataset.aibrain === 'net' ? 'net' : 'script';
+        const want = brainBtn.dataset.aibrain;
+        config.aiBrain = want === 'net' ? 'net' : want === 'goal' ? 'goal' : 'script';
         paint();
         return;
       }
@@ -1226,6 +2290,9 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         const id = mapBtn.dataset.map ?? '';
         const picked = id ? fixedMapById(id) : null;
         config.fixedMap = picked ?? undefined;
+        clampSeatsToMap();
+        // 在小窗口里点图＝"就它了"，选完把窗口收掉（主面板上的卡片不受影响）
+        mapPickOpen = false;
         // 尺寸跟着地图走：面板上那排尺寸按钮显示的是"这一局多大"，
         // 选了 16×16 的图却还亮着 20×20，就是在说一句和事实相反的话。
         if (picked) config.size = picked.w;
@@ -1269,6 +2336,33 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         const ordered = EXPANSIONS.filter((e) => ids.has(e.id)).map((e) => e.id);
         close({ config: { ...config, expansionIds: ordered }, seed: currentSeed });
       }
+      /*
+       * 选了关之后，底部那颗是「确定」不是「开始对局」：它只负责把简报窗口打开。
+       * 真正的开局在窗口右下角——这一步是用户要的"先看要求再决定"。
+       */
+      if (act === 'confirm-level') {
+        briefOpen = true;
+        paint();
+        return;
+      }
+      if (act === 'brief-cancel') {
+        // 取消 ≠ 关掉一切：退回「关卡」栏，让玩家换一张（或什么都不选）
+        briefOpen = false;
+        tab = 'levels';
+        paint();
+        return;
+      }
+      if (act === 'pick-map') {
+        mapPickOpen = true;
+        paint();
+        return;
+      }
+      if (act === 'pick-map-close') {
+        mapPickOpen = false;
+        paint();
+        return;
+      }
+
       if (act === 'reroll') {
         currentSeed = randomSeed();
         paint();
@@ -1331,6 +2425,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
             registerUserMaps([got]);
             config.fixedMap = got;
             config.size = got.w;
+            clampSeatsToMap();
             mapDraft = null;
             mapNote = `已提交「${got.name}」，等审核放行后别人就能选到它（本局已选中，你自己随时能用）`;
             mapBad = false;
@@ -1385,6 +2480,21 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       }
       const id = input.dataset.exp;
       if (!id) return;
+      /*
+       * 关卡锁定的包：点不动。
+       *
+       * 界面上那个 input 已经是 `disabled`（点不出 change），这里是第二道门——
+       * 键盘、脚本、以后换控件都可能绕开 disabled。锁的是**关卡提到的那几个**，
+       * 其余包照旧归玩家。
+       */
+      const lockedByLevel = config.level
+        ? [...(config.level.expansions?.require ?? []), ...(config.level.expansions?.forbid ?? [])]
+        : [];
+      if (lockedByLevel.includes(id)) {
+        // 把界面拨回关卡要的样子（万一它被改过），然后什么都不做
+        paint();
+        return;
+      }
       // 地貌列表是扩展的函数：勾上/取消可能让"地貌"一栏多出或少掉几个 chip。
       // 记下变动前后的选项数，变了就整块重绘（不重绘的话新 chip 要等下次重绘才出现）。
       const stylesBefore = mapStylesFor(config.expansionIds).length;
@@ -1454,9 +2564,25 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       }
       // 让卡片边框跟着变，不重绘整个面板（否则 checkbox 会闪）
       input.closest('.expansion-item')?.classList.toggle('on', input.checked);
+      /*
+       * 入口那一行单独刷一次。
+       *
+       * 有些包只改数值（战争经济这类），勾上不会让兵种池 / 时代 / 地貌的**数量**变，
+       * 上面于是走了"只改边框、不整块重绘"那条快路——入口那一行还是旧的。
+       * 玩家刚勾完，回头看见"没有额外扩展"，会以为没勾上，再点一次又取消了。
+       */
+      const packs = extraPacksOf(config);
+      const mainEl = mask.querySelector('.exp-entry-main');
+      const subEl = mask.querySelector('.exp-entry-sub');
+      if (mainEl) {
+        mainEl.textContent = packs.length > 0 ? `${packs.length} 个额外扩展在生效` : '没有额外扩展';
+      }
+      if (subEl) {
+        subEl.textContent = packs.length > 0 ? packs.map((x) => expansionById(x)?.name ?? x).join('、') : '点开挑';
+      }
     });
 
-    paint();
+    paint(true);
     document.body.appendChild(mask);
     loadCloudMaps();
   });

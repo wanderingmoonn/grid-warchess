@@ -11,6 +11,13 @@
  *   · `S`    源汇：地形与建筑每回合注入（灵矿是**汇**，负的）
  *   · `kq`   损耗：浓度越高散得越快，这是唯一防止全场爆表的闸门
  *
+ * ── 只在地球那一张图上（多图护栏的例外）──────────────────────
+ *
+ * 灵气是"天地之气"，只有地面战场有；月球与太空没有这层东西。
+ * 所以整个文件按 `state.tiles` / `idx()`（地球口径）写，修士目前也只在地球上出现。
+ * 这条口径在 `scripts/lint-boards.ts` 的基线里登记着——**别让它变多**；
+ * 哪天修士能上天，要先把整个场改成按图算，而不是在这里多写一个裸 `s.tiles`。
+ *
  * ── 三个必须守住的数值条件 ─────────────────────────────────
  *
  * 1. **稳定性 `D ≤ 0.25`**。显式欧拉解扩散方程，超过这个值会开始震荡
@@ -31,6 +38,7 @@
  */
 import type { GameState, Terrain, Tile, Unit } from '../types.ts';
 import { CONFIG } from '../config.ts';
+import { setBoardTile } from '../board.ts';
 import { idx, underConstruction } from '../query.ts';
 import { getRank } from './progression.ts';
 import { manaOf, maxManaOf, setMana } from './mana.ts';
@@ -136,8 +144,12 @@ export function qiAt(s: GameState, x: number, y: number): number {
   return qiOfTile(s.tiles[idx(s, x, y)]);
 }
 
-function writeQi(tile: Tile, v: number): void {
-  tile.custom = { ...(tile.custom ?? {}), qi: round2(clampQi(v)) };
+function writeQi(s: GameState, i: number, v: number): void {
+  const tile = s.tiles[i];
+  const qi = round2(clampQi(v));
+  if (tile && tile.custom?.qi !== qi) {
+    setBoardTile(s, i, { ...tile, custom: { ...tile.custom, qi } });
+  }
 }
 
 // ── 源汇 ──────────────────────────────────────────
@@ -231,8 +243,7 @@ export function stepQiField(s: GameState): void {
   }
 
   for (let i = 0; i < n; i++) {
-    const tile = s.tiles[i];
-    if (tile) writeQi(tile, next[i]);
+    writeQi(s, i, next[i]);
   }
 }
 
@@ -258,7 +269,8 @@ export interface ManaExchange {
  * 无底的灵气黑洞，站在森林里把周围抽干——他明明不需要。
  */
 export function exchangeMana(s: GameState, u: Unit): ManaExchange {
-  const tile = s.tiles[idx(s, u.x, u.y)];
+  const i = idx(s, u.x, u.y);
+  const tile = s.tiles[i];
   if (!tile) return { delta: 0, tile: 0 };
 
   let q = qiOfTile(tile);
@@ -286,8 +298,31 @@ export function exchangeMana(s: GameState, u: Unit): ManaExchange {
     }
   }
 
-  if (delta !== 0) writeQi(tile, q);
+  if (delta !== 0) writeQi(s, i, q);
   return { delta, tile: clampQi(q) };
+}
+
+/**
+ * 从一格抽走灵气（「吐纳术」）。`ratio` 是抽走当前浓度的比例（0.5 = 抽一半）。
+ * 返回实际抽走的点数；抽不到 0 点就什么都不写。
+ *
+ * 为什么不复用 `exchangeMana`：那条路的目的地是**灵力**，而吐纳要去**修为**。
+ * 两条路都是"从格子里拿"，但拿完之后流向完全不同——混进同一个函数，
+ * 站在灵田上的修士就会凭空多出一份谁也不想要的自动结算。
+ *
+ * `writeQi` 仍然是唯一的写入口，这里只是多了一个**调用方**。
+ * 按两位小数落库之后再取整返回：返回值和格子上少掉的量最多差 0.5 点，
+ * 玩家看到的"抽走 49"和"浓度从 100 掉到 50.25"不会打架。
+ */
+export function drainQiAt(s: GameState, x: number, y: number, ratio: number): number {
+  const i = idx(s, x, y);
+  const tile = s.tiles[i];
+  if (!tile) return 0;
+  const q = qiOfTile(tile);
+  const take = Math.min(q, Math.floor(q * Math.max(0, Math.min(1, ratio))));
+  if (take <= 0) return 0;
+  writeQi(s, i, q - take);
+  return take;
 }
 
 /**
@@ -321,6 +356,29 @@ export function previewExchange(s: GameState, u: Unit): ManaExchange {
 // ── 棋盘视图 ──────────────────────────────────────
 
 /** 浓度分几档。离散分档比连续渐变好读——玩家要答的是"这格浓不浓" */
+/**
+ * 往一格**加**灵气。返回实际加进去多少（可能被上限截断）。
+ *
+ * ── 为什么开这个口子（2026-11-14）──────────────────────────────
+ *
+ * 原先只有 `drainQiAt`（抽）对外开放，"写"一律走内部 `writeQi`，理由是
+ * "灵气只能由地形/建筑源汇产出，别让技能随手改"。这条约定立的时候
+ * **忘了法术也在这套系统里**——春风化雨要"在附近生成临时灵气源"，
+ * 没有写入口就做不了，只能退化成"发一次钱"或者干脆不做。
+ *
+ * 所以现在开口，但仍然守着一条：**只能经过 `writeQi`**（它负责夹到 0~QI_MAX）。
+ * 谁要改灵气就调这个函数，别自己去改 `tile.custom.qi`——那会绕过夹取，
+ * 出现负数或者 120/100 这种格子。
+ */
+export function raiseQiAt(s: GameState, x: number, y: number, amount: number): number {
+  const i = idx(s, x, y);
+  const tile = s.tiles[i];
+  if (!tile) return 0;
+  const before = qiOfTile(tile);
+  writeQi(s, i, before + amount);
+  return qiOfTile(s.tiles[i]) - before;
+}
+
 export const QI_VIEW_TIERS = 5;
 
 /**

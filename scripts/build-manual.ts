@@ -86,6 +86,7 @@ import {
   SPIRIT_REBIRTH_RANK_DROP,
   sweepReachForRank,
 } from '../src/core/cultivation/skills/index.ts';
+import { SPELLS, researchCostOf } from '../src/core/cultivation/spells.ts';
 import { SPIRIT_HP_BONUS_KEEP } from '../src/core/cultivation/abilities/spirit-ascension.ts';
 import { ANOMALY_MIN_RANK } from '../src/core/cultivation/abilities/anomaly.ts';
 import {
@@ -152,7 +153,25 @@ import {
   PALM_THUNDER_PER_RANK,
   PALM_THUNDER_RANGE,
   PALM_THUNDER_SKILL,
-} from '../src/core/cultivation/skills/palm-thunder.ts';
+} from '../src/core/cultivation/skills/bolt.ts';
+import {
+  SPIRIT_BREATH_COST,
+  SPIRIT_BREATH_DRAIN,
+  SPIRIT_BREATH_EXP_PER_RANK,
+  SPIRIT_BREATH_MIN_QI,
+  SPIRIT_BREATH_QI_PER_EXP,
+  SPIRIT_BREATH_SKILL,
+} from '../src/core/cultivation/skills/spirit-breath.ts';
+import {
+  GANG_WIND_BASE,
+  GANG_WIND_COST,
+  GANG_WIND_MIN_RANK,
+  GANG_WIND_PER_RANK,
+  GANG_WIND_RADIUS,
+  GANG_WIND_RANGE,
+  GANG_WIND_RESEARCH_COST,
+  GANG_WIND_SKILL,
+} from '../src/core/cultivation/skills/blast.ts';
 import {
   SPRING_FLOOR_HEAL,
   SPRING_HEAL_RATIO,
@@ -402,6 +421,22 @@ const GENERIC_TERMS: Term[] = [
     brief: '至尊法师的四种形态：火再叠一层、水挂霜缚、自然攻击时回血、暗把魔法段 ×1.5。',
     more: '所以「转属性」是在"控场"和"爆发"之间选，而不是在四种颜色里挑好看的那个。',
   },
+  {
+    key: 'slots',
+    name: '插槽',
+    brief: '装甲素体身上能装模块的位置，按类型分别计数：主 / 副 / 甲 / 统 / 设。',
+    more: `每一类各数各的：主槽只吃主武器，装甲板只能进甲槽，装满了这一类就再塞不进去。
+      素体的攻/血/甲是**空壳**的底子，真正打仗的数字全看装了什么——所以看一台装甲先看插槽，再看其它列。
+      想装满一台要先盖装配坞（贴身穿好才能装配），每装一件这台当回合就不能再动了。`,
+  },
+  {
+    key: 'power',
+    name: '供电',
+    brief: '电站给己方装甲提供的电能额度；每台素体和每件模块都在吃它。',
+    more: `电不存库存，"产能 − 需求"每回合现算；需求超过产能时，从**最后装上去的那件**开始断电，
+      被断的那件当场失效（面板上标"断电"）。所以别在过载边缘追求"再多装一件"——
+      侧栏顶部的电力条会先变红，它只在你有电站时才出现。`,
+  },
 ];
 
 const TERM_BY_KEY = new Map<string, Term>(GENERIC_TERMS.map((t) => [t.key, t]));
@@ -549,7 +584,16 @@ function traitsOf(u: UnitTypeDef): string {
   const parts: string[] = [];
   for (const id of u.abilities ?? []) {
     const a = abilityById(id);
-    parts.push(a ? ref(`ab-${id}`) : `<b>${esc(id)}</b>`);
+    if (!a) {
+      parts.push(`<b>${esc(id)}</b>`);
+      continue;
+    }
+    /*
+     * 能力名 + **这个兵身上的具体数值**。数值由能力自己算（`valueOf`），
+     * 面板走的是同一个函数——所以"面板有、规则书没有"这种不同步不会再出现。
+     */
+    const value = a.valueLabel?.(u);
+    parts.push(value ? `${ref(`ab-${id}`)}（${rich(value)}）` : ref(`ab-${id}`));
   }
   // 自带技能也要印：魔修、剑修、散灵台的本体价值全在这条上，
   // 光看攻/血那一行会以为它们只是"弱一点的兵"。
@@ -563,6 +607,31 @@ function traitsOf(u: UnitTypeDef): string {
     );
     parts.push(ref(key, `${k.name} CD${k.cooldown}`));
   }
+  /*
+   * 装甲素体：**插槽是它最重要的一列**（2026-11-12 补）。
+   *
+   * 这一列以前对装甲素体几乎是空的：攻/血在表头，而"能装几个主槽"这个决定
+   * 战力的数字整张表都查不到，只能开一局点开属性卡。现在按 `主2·副1·甲2…`
+   * 印出来；电站再把"供电 +N"印上——它是这套系统唯一的电源，不写进表等于没写。
+   *
+   * 顺序和面板里的 `SLOT_CHAR`（主/副/甲/统/设）一致，两边对着看不用换算。
+   */
+  if (u.armorFrame) {
+    const order: Array<[keyof NonNullable<UnitTypeDef['slots']>, string]> = [
+      ['main', '主'],
+      ['sub', '副'],
+      ['plate', '甲'],
+      ['system', '统'],
+      ['device', '设'],
+    ];
+    const slots = order
+      .filter(([k]) => (u.slots?.[k] ?? 0) > 0)
+      .map(([k, ch]) => `${ch}${u.slots?.[k] ?? 0}`)
+      .join(' ');
+    if (slots) parts.push(ref('slots', `插槽 ${slots}`));
+    if ((u.draw ?? 0) > 0) parts.push(ref('power', `耗电 ${u.draw}`));
+  }
+  if ((u.armorPower ?? 0) > 0) parts.push(ref('power', `供电 +${u.armorPower}`));
   if (u.incomeByTerrain) {
     const best = Object.entries(u.incomeByTerrain).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0];
     if (best) parts.push(ref('income', `产出 ${terrainName(best[0])} +${best[1]}`));
@@ -951,7 +1020,31 @@ const MANUAL_CSS = `
     border-left: 2px solid transparent;
   }
   nav a:hover { color: var(--text); border-left-color: var(--line); }
+  .pack-diagram {
+    margin: 10px 0 18px; padding: 10px 6px;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+    overflow-x: auto;
+  }
+  .pack-diagram svg { display: block; max-width: 100%; height: auto; }
+  /* 位图版的关系图（作者用 XMind 画好导出的 PNG）：同一套约束 */
+  .pack-diagram img.call-tree { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   nav a.sub { padding-left: 22px; font-size: 12px; }
+  nav a.sub2 { padding-left: 34px; font-size: 12px; opacity: .8; }
+  /* 「特殊规则」的小节收进可折叠分组：全摊开会把后面的项挤出屏幕 */
+  nav details.nav-group { margin: 2px 0; }
+  nav details.nav-group > summary {
+    display: flex; align-items: center; gap: 6px;
+    cursor: pointer; list-style: none; padding: 2px 0;
+  }
+  nav details.nav-group > summary::-webkit-details-marker { display: none; }
+  nav details.nav-group > summary::before {
+    content: '▸'; font-size: 10px; color: var(--faint); width: 10px;
+  }
+  nav details.nav-group[open] > summary::before { content: '▾'; }
+  nav details.nav-group > summary i {
+    font-style: normal; font-size: 11px; color: var(--faint);
+  }
+  nav details.nav-group > a { display: block; padding-top: 1px; padding-bottom: 1px; }
 
   main { min-width: 0; }
   header.page-head { margin-bottom: 44px; }
@@ -1423,7 +1516,7 @@ const CORE_BODY_MAIN = `    <section id="goal">
         <li><b>反应射击</b>：敌人踏进射程的那一刻就打，不是等回合末补一炮。打出去的发数从这座建筑
           本回合的攻击次数里扣，和你自己点开火<b>共用同一份</b>——一回合总共还是那么几发，
           变的只是时机：从"挨完打才还手"变成"进门就打"。先打刚进来的那个，它倒了还有余弹就转火。</li>
-        <li><b>你的回合开始</b>，结算收入：基础 ${CONFIG.baseIncome} + 每座城按自己的时代贡献 + 每个经济单位按所在地形产出。</li>
+        <li><b>你的回合开始</b>，结算收入：每座城按自己的时代贡献 + 每个经济单位按所在地形产出。没有城就没有收入。</li>
         <li>你的单位恢复行动力（移动一次、攻击一次）。</li>
         <li>你行动：移动、攻击、攻城、建造、在城市生产、升级城市。</li>
         <li>点「结束行动」，把回合交给对方。</li>
@@ -1441,10 +1534,10 @@ const CORE_BODY_MAIN = `    <section id="goal">
       <p>水和桥不是装饰，它们决定"能不能过去"：</p>
       <ul>
         <li><b>水域</b>陆军进不去，但<b>能养活一支舰队</b>。水军在水上一格一步，机动性其实比陆军好；它的短板是上不了岸、也进不了城。</li>
-        <li><b>桥</b>是修在水面（或沼泽）上的建筑：建好之后那一格变成桥面，<b>双向通行</b>——你的兵能过，对方的兵也能过。桥不是"自家专属的浮桥"，它是一条路。</li>
+        <li><b>桥</b>可架在水面或沼泽上。完工后成为中立桥面，各方陆军均可双向通行。</li>
         <li>桥上<b>能穿过，也能停</b>：桥在那一格上，人站在桥面。守桥、堵口、走到一半换气都靠这条——一格宽的桥不是"只能穿过去的门"，而是"只站得下一个人"的窄路。</li>
         <li>桥<b>不挡水路</b>：船从桥底下过，和走在河上一样。想把一条河彻底封死，得靠岸上的兵，不能靠桥。</li>
-        <li>桥有耐久（${UNIT_TYPES.bridge.maxHp}），被打掉之后地形立刻退回原样（水域还是水域，沼泽还是沼泽）。想断掉这条路，只能把桥打塌——这是真实的防守手段，也是真实的进攻目标。<b>远程也能拆桥，但一发只算半伤</b>；贴着桥头（相邻一格）打才是满伤（详见下一节）。</li>
+        <li>对局中修建的桥有耐久（木桥 ${UNIT_TYPES.bridge.maxHp}）。攻击会降低耐久，归零后桥面坍塌。桥上的单位按河床地形结算。地图自带桥可被关卡事件冲毁。</li>
         <li>桥只能架在<b>至少一侧是陆地</b>的水面或沼泽上——一片汪洋上架不了桥。沼泽本来就能踩着走（移动力 2），架桥是为了让全军的补给线快一步。</li>
       </ul>
       <h3>渡船：让人过水</h3>
@@ -1527,7 +1620,7 @@ const CORE_BODY_MAIN = `    <section id="goal">
         <li>桥是双向的，所以你先架好的桥对方也能用。架桥之前先想清楚：这个桥头堡守不守得住。</li>
         <li><b>拆桥：远程能放箭，但一发放一半</b>。射程够就能朝桥开火（${CONFIG.bridgeRangedDamageRatio * 100}% 伤害），
           贴着桥头（相邻一格）打才是满伤——所以"隔着河拆桥"是个又慢又费的消耗动作，想把一座桥真的拆干净，还得把部队压到桥边。</li>
-        <li>点桥面是<b>走过去</b>，不是选中它；想打这座桥就按住 <b>Shift</b> 点。桥没有自己的操作面板，"选中"从来不是你要的动作。</li>
+        <li>选中部队后，直接点可达的桥面即可上桥。攻击桥梁时按住 <b>Shift</b> 点桥面，触屏可先开启「强制攻击」。</li>
       </ul>
       <div class="callout">
         这才是"桥"真正变成主角的地方：在有渡口的图上桥是捷径，在无渡口的图上<b>桥是唯一的通路</b>，
@@ -1694,9 +1787,8 @@ const CORE_BODY_MAIN = `    <section id="goal">
       </div>
       <ul>
         <li>城市初始耐久 ${ERA1_HP}，随时代提升（见第 11 节）。</li>
-        <li>耐久归零 → 城市变成<b>废墟</b>：不再产出、不产兵、不回血，<b>但还不算易主</b>——它仍挂在原主名下，所以不会因为"丢了一座城"立刻判负。</li>
-        <li><b>派兵走进去才接管</b>：入驻时支付一笔重建费（= 城市耐久上限 × 2.5），付不起就进不去。接管后耐久恢复到上限的 ${Math.round(CITY.captureHpRatio * 100)}%，时代等级一起接收。</li>
-        <li>这条把"砸开城墙"和"拿到城市"拆成了两件事：攻方必须留一支部队去占，否则只是把对面打残，没拿到产能。</li>
+        <li>城市耐久归零后变成<b>中立废墟</b>，暂停产出、产兵和恢复耐久。原主还有能入驻的部队时，可以争取重建最后一座城。</li>
+        <li>陆军按普通寻路规则进出废墟。城址内没有敌军时，用入驻部队点击<b>重建</b>，支付城市耐久上限 × 2.5 金，即可恢复归属和原时代。耐久恢复到上限的 ${Math.round(CITY.captureHpRatio * 100)}%。</li>
         <li><b>刚接管的城当回合产不了兵</b>，要等下一回合恢复。否则打下一座城就等于顺手补了一支部队，攻城反而成了补员。</li>
         <li><b>城破不等于守军死</b>：城里的守军会被逐出城外（能站哪站哪），四邻全被围死时原地留在废墟里，<b>但不会随城陷落</b>。建筑则一起损失。</li>
         <li>攻陷后<b>时代等级会一起接收</b>——抢下一座时代 III 的城，你立刻就有它的产能。</li>
@@ -1723,8 +1815,7 @@ const CORE_BODY_MAIN = `    <section id="goal">
     <section id="economy">
       <h2><span class="sec-num">08</span>经济</h2>
       <div class="formula">
-        每回合收入 = ${CONFIG.baseIncome}（基础）<br />
-        &nbsp;&nbsp;+ Σ 每座城市按自己的时代贡献<br />
+        每回合收入 = Σ 每座城市按自己的时代贡献<br />
         &nbsp;&nbsp;+ Σ 每个经济单位 / 经济建筑按所在地形产出<br />
         &nbsp;&nbsp;+ 相邻水域的额外 ${CONFIG.riverTradeBonus} 金<br />
         <span class="c">再过一个扩展钩子，最后取整</span>
@@ -1971,10 +2062,7 @@ const CORE_BODY_MAIN = `    <section id="goal">
           <b>前排 / 近战输出 / 远程 / 支援</b>，目标配比 30 : 25 : 30 : 15。缺得越多，那一档加的分越多（最多 +12），
           所以一屋子近战之后它会去找弓手和牧师，而不是再买一个近战。攻城器不占常备编制，只在压到城下时才加分；
           同一个兵种买多了也会递减（第三个之后开始掉分），所以不会五个兵位全是一种兵。</li>
-        <li><b>会收废墟</b>：城被打空之后只是废墟（不产兵、不产出、不回血），
-          得派兵走进去、付重建费才易主。AI 现在会朝最近的、付得起重建费的废墟开拔，
-          站上去完成接管；钱不够就不去（规则会拒绝这一步，白走一趟只会卡住它自己）。
-          自己的城被砸成废墟时更急——那是产线断了。</li>
+        <li><b>会收废墟</b>：AI 会派地面部队进驻废墟，满足条件后花金币重建。它也可以利用废墟通行。</li>
         <li><b>会围攻</b>：每回合挑血最少的那座对方城市作为<b>主攻方向</b>，全军往那边收；
           已经贴着城的友军越多，继续往上压的分越高（一座城每回合回血 3~6，一个人打是永远打不下来的）；
           城一旦掉过半血，补刀优先级再抬一档。因为"丢光所有城市就输"，收敛攻城 = 直接赢。</li>
@@ -2532,6 +2620,12 @@ function fantasyRules(): string {
 
 /** 大包各自的补充说明：这包和别的包玩法上差在哪儿。key 是扩展 id */
 const PACK_NOTES: Record<string, string> = {
+  'dark-turmoil': `<p>剧情向扩展，依赖<b>修真</b>。它讲一位<b>会老死</b>的仙帝，
+        和它为了续命掀起的浩劫：平时缩在沉眠地延缓衰老，寿元将尽时出山清洗天地，
+        缺"食物"时连自己人一起吃。</p>
+      <p>手下分三支<b>诡异</b>：<b>影</b>（暗影领域、视野压制）、<b>血</b>（越打越多）、
+        <b>骨</b>（能拼出前两支）。所有诡异都不听指挥、按固定倾向行动——
+        具体倾向见本册「特殊规则」。</p>`,
   'fantasy-core': `<p>这本册子讲的是<b>机制</b>：它自己不带兵，是另外四包的前置。下面的"新规则"
         在你开任何一个奇想子包时都会生效。</p>`,
   'fantasy-heroes': `<p>英雄是<b>全场唯一</b>的：同一方在盘上只能有一个同名英雄。第一次招募要在造价之外
@@ -2770,8 +2864,10 @@ function armorModuleSection(): string {
   return `
     <section id="pack-mods">
       <h2><span class="sec-num">03</span>装备表</h2>
-      <p>素体本身不会打人（只有撞击），战力全在<b>装了什么</b>上。装配要贴着<b>装配坞</b>、
-        花掉它整个回合；拆卸不花回合、退一半金币。同一格槽位装满了就装不进去，
+      <p>素体本身不会打人（只有撞击），战力全在<b>装了什么</b>上。装配要贴着<b>装配坞</b>；
+        <b>装上一件，这台当回合就不能再行动</b>——但同回合可以接着装，钱和电够就行
+        （2026-11-12 起取消了"每座坞每回合只接一单"）。拆卸不花回合、退一半金币，
+        它和装配在面板里是分开的两组。同一类槽位装满了就装不进去，
         素体面板和装配坞里都写着"已用 / 总数"。</p>
       <p><b>电是硬约束。</b>每台素体自己就有基础耗电，每件模块再叠一笔（下表"耗电"列，
         最大 ${maxDraw} 点）。发电厂是唯一来源（另有「超载协议」自带额度，代价是定期停机）。
@@ -3206,7 +3302,8 @@ function cultivationRules(): string {
           这一步<b>会弹确认框</b>（误点一次就少一门法术，代价太大）。
           <b>已经学会的修士不受影响</b>——那属于遗忘，是静心阁的事。</li>
         <li><b>怎么学</b>：把修士挪到生效中的藏经阁旁边，选中它，在「研修」里点
-          <b>研读「某某」</b>。本方没研发过、法术位满了、流派不符、没站在藏书楼旁边，
+          <b>研读「某某」</b>。本方没研发过、<b>境界不够</b>（有些法术有境界门槛）、
+          法术位满了、流派不符、没站在藏书楼旁边，
           按钮会灰着并写清原因。</li>
         <li><b>${SILENT_PAVILION.name}</b>（${SILENT_PAVILION.cost} 金 +
           ${SILENT_PAVILION.costRes?.['spirit-stone'] ?? 0} 灵石，${SILENT_PAVILION.maxHp} 血 /
@@ -3214,13 +3311,51 @@ function cultivationRules(): string {
           站在旁边的修士可以<b>忘掉</b>一门已学的法术，<b>腾出法术位</b>。
           这一步会弹确认框；忘掉之后回藏经阁还能<b>重新学</b>（研发没丢），
           所以"换一门法术"的代价是走两趟路，不是重练。</li>
-        <li><b>${PALM_THUNDER_SKILL.name}</b>（样板法术）：射程 ${PALM_THUNDER_RANGE} 格，
+        <li><b>${PALM_THUNDER_SKILL.name}</b>（补刀）：射程 ${PALM_THUNDER_RANGE} 格，
           对一名敌人造成 <b>${PALM_THUNDER_BASE} + 境界 × ${PALM_THUNDER_PER_RANK}</b> 点伤害，
           <b>无视护甲</b>；耗 <b>${PALM_THUNDER_COST}</b> 灵力。
           <b>不限每回合一次</b>：灵力够就能连着放（9 期一回合能放两发），
           所以"什么时候把这池子烧掉"是玩家自己的决定；它不占攻击次数，也不占移动。
           它打不了城池，也打不了自己人。</li>
+        <li><b>${SPIRIT_BREATH_SKILL.name}</b>（成长）：抽走<b>脚下这一格</b>
+          ${Math.round(SPIRIT_BREATH_DRAIN * 100)}% 的环境灵气，每 <b>${SPIRIT_BREATH_QI_PER_EXP}</b> 点换
+          <b>1 点修为</b>，单次最多 <b>${SPIRIT_BREATH_EXP_PER_RANK} × 境界</b>；耗
+          <b>${SPIRIT_BREATH_COST}</b> 灵力。脚下少于 <b>${SPIRIT_BREATH_MIN_QI}</b> 点灵气就抽不出东西。
+          <b>它和灵力抢同一口灵气</b>——吐纳抽掉的，正是下一回合要吸来补灵力的那部分，
+          想练级就别想连放法术。灵气不分敌我，所以它也能用来抽干对面脚下的灵气。
+          同一格连抽会自己衰减（100 → 50 → 25），不需要额外限制次数。</li>
+        <li><b>${GANG_WIND_SKILL.name}</b>（面积）：射程 <b>${GANG_WIND_RANGE}</b> 格，
+          对落点 <b>${GANG_WIND_RADIUS}</b> 格内<b>所有敌人</b>（含建筑）造成
+          <b>${GANG_WIND_BASE} + 境界 × ${GANG_WIND_PER_RANK}</b> 点伤害，<b>无视护甲</b>；
+          耗 <b>${GANG_WIND_COST}</b> 灵力。<b>${GANG_WIND_MIN_RANK} 期以上</b>才学得会，
+          研发要 <b>${GANG_WIND_RESEARCH_COST}</b> 灵石。
+          它是修士面对重甲与围攻时的主力手段——甲越厚越赚，圈里的人越多越赚。</li>
       </ul>
+
+      <!--
+        法术一览：**从 SPELLS 生成**，不再手写。
+
+        为什么改：上面那三段是"导读"，写给第一次接触这个包的人；但法术一旦
+        做到几十门，手写必然漏——加了一门新法术、手册里没有，玩家就永远
+        不知道它存在，而且这种漏没有任何测试会红。所以清单交给注册表出。
+
+        文案直接用 SkillDef.summary：它本来就是"印在按钮上、玩家点之前要能
+        看懂"的那句话，和界面说的是同一份，不会两处对不上。
+      -->
+      <h3>法术一览</h3>
+      <table>
+        <thead><tr><th>法术</th><th>说明</th><th>灵力</th><th>研发</th><th>门槛</th></tr></thead>
+        <tbody>
+          ${SPELLS.map((sp) => {
+            const rank = sp.minRank ?? 0;
+            return `<tr><td class="name">${esc(sp.skill.name)}</td><td>${rich(
+              sp.skill.summary,
+            )}</td><td>${sp.cost}</td><td>${researchCostOf(sp)} 灵石</td><td>${
+              rank > 0 ? `${rank} 期` : '—'
+            }</td></tr>`;
+          }).join('')}
+        </tbody>
+      </table>
 
       <h3>灵气浓度</h3>
       <p>每个格子有一个 <b>0～${QI_MAX}</b> 的灵气浓度。它不是贴在地形上的固定标签，
@@ -3493,9 +3628,9 @@ const BOOK_GROUPS: BookGroup[] = [
     file: 'public/manual-pack-cultivation.html',
     title: '时代与回旋镖 · 修真扩展',
     subtitle: '修真系列合册',
-    ids: ['cultivation'],
+    ids: ['cultivation', 'dark-turmoil'],
     kind: 'era',  
-    intro: `<p>这一册收了修真系列的几个包……但是目前只有一个包，未来会有更多内容。</p>`,
+    intro: `<p>这一册收了修真系列的扩展包。</p>`,
     rulesHtml: () => cultivationRules(),
   },
   {
@@ -3540,7 +3675,7 @@ const BOOK_GROUPS: BookGroup[] = [
         两栖攻击舰、导弹快艇、补给舰，外加海上钻井平台——<b>这一批要同时开「信息化」</b>，
         因为第六时代是那个包开出来的。</p>
       <p><b>水雷是留在格子上的东西，不是一条船</b>：布雷舰每回合在自己两格以内布一枚，
-        布完就开走；它沉了，雷还在。敌舰开上来才炸（14 点，无视护甲），炸一枚少一枚，
+        布完就开走；它沉了，雷还在。敌舰开上来才炸（14 点，<b>按护甲结算</b>），炸一枚少一枚，
         自己的船踩不到自己的雷。对面唯一的破法是派条快船去趟——贴到一格以内雷就现形，
         然后绕开。全场上限 6 枚，不然二十回合之后整片海都是雷。</p>
       <p><b>战列舰停在第五时代，第六时代没有战列舰</b>：1945 年之后再没有任何国家
@@ -3653,6 +3788,30 @@ function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
       .join('');
 
   /**
+   * 把一条扩展的 `manualNotes` 拆成小节。
+   *
+   * 约定：**以 `## ` 开头的一条是"小节标题"**，其余是它下面的条目。
+   * 为什么用这个土办法而不是改数据结构：`manualNotes` 是 `string[]`，
+   * 好几个包已经在用了；换成 `{title, lines}[]` 等于让所有包陪跑一次重构。
+   * 而"一行里以 ## 开头"在渲染层只有一个分支，读起来也不难。
+   *
+   * 为什么要小节：黑暗动乱那种包有十来条（每个单位一条倾向），
+   * 一坨 `<ul>` 摊在页面上根本查不到"不详到底往哪走"。
+   */
+  const noteSectionsOf = (notes: readonly string[]): Array<{ title: string | null; lines: string[] }> => {
+    const out: Array<{ title: string | null; lines: string[] }> = [];
+    for (const n of notes) {
+      const m = /^##\s+(.+)$/.exec(n.trim());
+      if (m) out.push({ title: m[1]!, lines: [] });
+      else {
+        if (out.length === 0) out.push({ title: null, lines: [] });
+        out[out.length - 1]!.lines.push(n);
+      }
+    }
+    return out;
+  };
+
+  /**
    * 各包自己登记的「补充规则」（Expansion.manualNotes）。
    *
    * 这些规则只活在钩子里——"灵矿相邻高山多产灵石"写在 modifyYield 里、
@@ -3662,17 +3821,63 @@ function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
    */
   const notesFromPacks = packs
     .filter((p) => (p.manualNotes ?? []).length > 0)
-    .map(
-      (p) => `
+    .map((p) => {
+      const sections = noteSectionsOf(p.manualNotes ?? []);
+      const rendered = sections
+        .map((sec, i) => {
+          const id = `mn-${p.id}-${i + 1}`;
+          const head = sec.title ? `<h4 id="${esc(id)}">${esc(sec.title)}</h4>` : '';
+          const list = sec.lines.length
+            ? `<ul>${sec.lines.map((n) => `<li>${rich(n)}</li>`).join('')}</ul>`
+            : '';
+          return `${head}${list}`;
+        })
+        .join('');
+      // 扩展自己带的图：印在这个包的最前面（图比十行字好使）
+      const diagram = p.manualDiagram
+        ? `<figure class="pack-diagram">${p.manualDiagram}</figure>`
+        : '';
+      return `
       <h3 id="mn-${esc(p.id)}">${esc(p.name)}：补充规则</h3>
-      <ul>
-        ${(p.manualNotes ?? []).map((n) => `<li>${rich(n)}</li>`).join('\n        ')}
-      </ul>`,
-    )
+      ${diagram}
+      ${rendered}`;
+    })
     .join('');
 
   /** 有没有「特殊规则」这一节：正文或补充规则，有一样就算 */
   const hasRules = Boolean(g.rulesHtml) || notesFromPacks.length > 0;
+
+  /**
+   * 给「特殊规则」里所有 h3 / h4 **自动补锚点**，同时产出目录。
+   *
+   * 为什么要这么做：以前只有我们自己写的补充规则带 id，修真那半边的
+   * `<h3>修士流派</h3>`、`<h3>境界与修为</h3>` 全是裸标题——页面上明明有
+   * 小标题，导航里却一条都没有，读者只能滚着找（2026-11-18 作者反馈）。
+   * 现在统一在这里补，**任何包只要写 h3/h4 就自动可跳转**，不用各自记得加 id。
+   */
+  const tagHeadings = (
+    html: string,
+  ): { html: string; toc: Array<{ id: string; label: string; level: number }> } => {
+    const toc: Array<{ id: string; label: string; level: number }> = [];
+    let n = 0;
+    const out = html.replace(
+      /<h([34])([^>]*)>([\s\S]*?)<\/h\1>/g,
+      (all, lvl: string, attrs: string, inner: string) => {
+        const own = /id="([^"]+)"/.exec(attrs);
+        const id = own ? own[1]! : `r-${(n += 1)}`;
+        // 标题里可能有 <code> 之类的标签，目录里只要纯文字
+        const label = inner.replace(/<[^>]+>/g, '').trim();
+        if (label) toc.push({ id, label, level: Number(lvl) });
+        return own ? all : `<h${lvl} id="${id}"${attrs}>${inner}</h${lvl}>`;
+      },
+    );
+    return { html: out, toc };
+  };
+
+  const rulesRaw = `${
+    typeof g.rulesHtml === 'function' ? g.rulesHtml() : (g.rulesHtml ?? '')
+  }${notesFromPacks}`;
+  const rules = tagHeadings(rulesRaw);
 
   const nav = `
     <a href="#g-intro">1. 基础信息</a>
@@ -3681,7 +3886,19 @@ function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
       .filter((p) => liveUnits(p).length > 0)
       .map((p) => `<a class="sub" href="#p-${esc(p.id)}">${esc(shortPackName(p))}</a>`)
       .join('\n    ')}
-    <a href="#g-notes">3. 各包要点</a>${hasRules ? '\n    <a href="#g-rules">4. 特殊规则</a>' : ''}
+    <a href="#g-notes">3. 各包要点</a>
+    ${
+      hasRules
+        ? rules.toc.length > 0
+          ? `<details class="nav-group">
+      <summary><a href="#g-rules">4. 特殊规则</a><i>${rules.toc.length}</i></summary>
+      ${rules.toc
+        .map((a) => `<a class="${a.level === 3 ? 'sub' : 'sub2'}" href="#${esc(a.id)}">${esc(a.label)}</a>`)
+        .join('\n      ')}
+    </details>`
+          : '<a href="#g-rules">4. 特殊规则</a>'
+        : ''
+    }
     <a href="#g-terms">${hasRules ? '5' : '4'}. 机制词条</a>
   `;
 
@@ -3692,17 +3909,11 @@ function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
       ${packsOverview(packs)}
       <dl class="kv">
         <dt>兵种总数</dt><dd>${total} 个（${withUnits.length} 个包），覆盖时代 ${eras.join('、')}</dd>
-        <dt>怎么启用</dt><dd>新对局面板里勾选，效果叠加；规则以 id 记进存档，换机器打开不变</dd>
-        <dt>兵种在哪</dt><dd>生产面板里带包徽标（名字旁的小圆标写着它来自哪个包），搜索框敲包名能过滤；
-          产兵照旧卡时代：<code>兵种时代 &lt; 城市时代 − 1</code> 的不出列，和原版兵同一把尺子</dd>
-        <dt>怎么查</dt><dd>总表里带<b>虚线下划线</b>的词都能悬停看一句说明，点一下跳到本册末尾的词条</dd>
       </dl>
     </section>
 
     <section id="g-units">
       <h2><span class="sec-num">02</span>兵种总表</h2>
-      <p>按包分段（灰色的那一行），段内按时代、造价排序。同段之内价钱越往下越贵；
-        跨段比较时请对照"来源"那一列。</p>
       ${mergedTable(packs, g.kind)}
     </section>
 
@@ -3711,11 +3922,10 @@ function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
       ${notesHtml() || '<p class="era-meta">这几个包没有额外的玩法说明，看总表即可。</p>'}
     </section>
     ${
-      g.rulesHtml || notesFromPacks
+      hasRules
         ? `<section id="g-rules">
       <h2><span class="sec-num">04</span>特殊规则</h2>
-      ${typeof g.rulesHtml === 'function' ? g.rulesHtml() : (g.rulesHtml ?? '')}
-      ${notesFromPacks}
+      ${rules.html}
     </section>`
         : ''
     }

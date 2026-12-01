@@ -30,6 +30,7 @@
  *     不动，是 AI 和人的通病，而"兵多"这个数字看不出这件事。
  */
 
+import { isActiveCity } from './query.ts';
 import type { Action, GameState, PlayerId } from './types.ts';
 import { seatsOf } from './types.ts';
 
@@ -133,7 +134,7 @@ export interface MatchTimeline {
   /**
    * 造成伤害：席位 -> 兵种 id -> 累计打出去的血。
    *
-   * 只归因**主动出手那一步**（action.type === 'ATTACK'）：这一步里对方掉的血
+   * 只归因**主动出手那一步**（ATTACK / SIEGE）：这一步里对方掉的血
    * 都算在出手的这个兵种头上，溅射、多目标、连击都盖得住。
    * 反击的伤害不记在这里——那一下"是谁打的"要靠额外推断，而它占比很小；
    * 反过来，反击吃到的伤害照常记在 takenByType 里，所以不会凭空消失。
@@ -151,10 +152,10 @@ export interface MatchTimeline {
 }
 
 // 四个席位都留：三人四人局的复盘要能分家看损失
-const SIDES: PlayerId[] = ['A', 'B', 'C', 'D'];
+const SIDES: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 function emptyTally(): Record<PlayerId, Record<string, number>> {
-  return { A: {}, B: {}, C: {}, D: {} };
+  return { A: {}, B: {}, C: {}, D: {}, E: {}, F: {} };
 }
 
 function zeroLost(): Record<PlayerId, { value: number; count: number }> {
@@ -163,6 +164,8 @@ function zeroLost(): Record<PlayerId, { value: number; count: number }> {
     B: { value: 0, count: 0 },
     C: { value: 0, count: 0 },
     D: { value: 0, count: 0 },
+    E: { value: 0, count: 0 },
+    F: { value: 0, count: 0 },
   };
 }
 
@@ -221,8 +224,8 @@ export function noteDeaths(tl: MatchTimeline, s: GameState, action?: Action): vo
     alive[u.id] = [u.owner, u.type, cost, Math.max(0, u.hp)];
   }
 
-  const hpBefore: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0 };
-  const hpAfter: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0 };
+  const hpBefore: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
+  const hpAfter: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
   for (const [, info] of Object.entries(seen)) hpBefore[info[0]] += info[3];
   for (const [, info] of Object.entries(alive)) hpAfter[info[0]] += info[3];
 
@@ -244,7 +247,7 @@ export function noteDeaths(tl: MatchTimeline, s: GameState, action?: Action): vo
   }
 
   // ③ 这一步是主动出手：对方掉的血算在出手的兵种头上
-  if (action?.type === 'ATTACK' && action.unitId) {
+  if ((action?.type === 'ATTACK' || action?.type === 'SIEGE') && action.unitId) {
     const self = alive[action.unitId] ?? seen[action.unitId];
     if (self) {
       const [mySide, myType] = self;
@@ -303,7 +306,7 @@ function sideSample(s: GameState, p: PlayerId): { line: SideSample; value: numbe
     }
     hp += Math.max(0, u.hp);
   }
-  const cities = s.cities.filter((c) => c.owner === p).length;
+  const cities = s.cities.filter((c) => isActiveCity(c) && c.owner === p).length;
   return { line: [units, buildings, cities, s.players[p].gold, hp], value };
 }
 
@@ -410,6 +413,7 @@ export function timelineSummary(tl: MatchTimeline | null | undefined): string {
 /** 行动类型的中文名（报告里给人看，不给机器看） */
 export const ACTION_LABEL: Record<string, string> = {
   MOVE: '行军',
+  REBUILD: '重建城市',
   ATTACK: '交战',
   SIEGE: '攻城',
   RECRUIT: '出兵',

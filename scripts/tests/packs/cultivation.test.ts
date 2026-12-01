@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, heroSkillsOf, unitYield, idx, abilityApi, STATUS_REGISTRY, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance } from '../../../src/core/rules.ts';
+import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, heroSkillsOf, unitYield, idx, abilityApi, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance, visionOf, attacksPerTurn, effectiveRange } from '../../../src/core/rules.ts';
 import { distBetweenUnits } from '../../../src/core/query.ts';
 import { cultivationRank, getAgingYears, setCultivationExp } from '../../../src/core/cultivation-packs.ts';
 import { SPIRIT_STONE } from '../../../src/core/cultivation/resources.ts';
@@ -63,7 +63,7 @@ import { CULTIVATION_PACK } from '../../../src/core/cultivation-packs.ts';
 import { UNIT_IDS } from '../../../src/core/cultivation/identity.ts';
 import { isCultivatorUnit } from '../../../src/core/cultivation/identity.ts';
 import { SKY_STEP_SKILL } from '../../../src/core/cultivation/skills/sky-step.ts';
-import { PALM_THUNDER_SKILL } from '../../../src/core/cultivation/skills/palm-thunder.ts';
+import { PALM_THUNDER_SKILL } from '../../../src/core/cultivation/skills/bolt.ts';
 import { CULTIVATION_ABILITIES } from '../../../src/core/cultivation/abilities/index.ts';
 import { CORE_ABILITIES } from '../../../src/core/abilities.ts';
 import { CULTIVATOR_SKILL_UNLOCKS } from '../../../src/core/cultivation/skills/unlocks.ts';
@@ -108,7 +108,32 @@ import {
   teachSpell,
 } from '../../../src/core/cultivation/spells.ts';
 import { MANA_REGEN, manaLimitForRank, manaOf, maxManaOf, setMana } from '../../../src/core/cultivation/mana.ts';
-import { PALM_THUNDER_COST, palmThunderDamage } from '../../../src/core/cultivation/skills/palm-thunder.ts';
+import { PALM_THUNDER_COST, palmThunderDamage } from '../../../src/core/cultivation/skills/bolt.ts';
+import {
+  MIE_SHEN_QIANG_COST,
+  WU_LEI_ZHENG_FA_COST,
+  YUAN_CI_SHEN_GUANG_COST,
+  boltDamage,
+} from '../../../src/core/cultivation/skills/bolt.ts';
+import { isStunned, isRooted, stunFor, rootFor } from '../../../src/core/cultivation/spell-statuses.ts';
+import { shieldOf } from '../../../src/core/cultivation/skills/shield.ts';
+import { marksOf, marksAt } from '../../../src/core/marks.ts';
+import { footprintOf, coversTile } from '../../../src/core/query.ts';
+import {
+  SPIRIT_BREATH_COST,
+  SPIRIT_BREATH_EXP_FLOOR,
+  SPIRIT_BREATH_EXP_PER_RANK,
+  SPIRIT_BREATH_MIN_QI,
+  SPIRIT_BREATH_QI_PER_EXP,
+  spiritBreathCap,
+  spiritBreathExp,
+} from '../../../src/core/cultivation/skills/spirit-breath.ts';
+import {
+  GANG_WIND_COST,
+  GANG_WIND_MIN_RANK,
+  GANG_WIND_RADIUS,
+  gangWindDamage,
+} from '../../../src/core/cultivation/skills/blast.ts';
 
 export function run() {
   console.log('\n修真扩展');
@@ -492,6 +517,8 @@ export function run() {
      * 2026-11-11 起防空建筑不再"回合末补一炮"，只有落位才触发反应射击。
      */
     for (let x = 6; x <= 10; x++) s.tiles[5 * s.w + x] = { terrain: 'plain', cityId: null };
+    /* 初始兵力落点由地图决定，先把靶子要走的两格腾空，别让自家兵挡路 */
+    s.units = s.units.filter((u) => !(u.y === 5 && (u.x === 9 || u.x === 10)));
     s.units.push({
       id: 't-target', type: 'militia', owner: 'B' as const,
       x: 10, y: 5, hp: 100, kills: 0, moved: true, acted: true,
@@ -1095,6 +1122,26 @@ export function run() {
     );
   });
 
+  test('守御阵：连「焦土」砸过来的也能接——它已经不再是绕过一切的裸扣血', () => {
+    // 2026-11-13 之前，焦土是 `near.hp -= blast`：守御阵接不住、也不算"挨打"。
+    // 现在它走 hurtPhysical，和地雷、自爆同一条路，所以这条该绿。
+    const s = fresh({ expansionIds: ['cultivation', 'scorched-earth'], godMode: true });
+    s.units = [];
+    const arr = place2(s, 'A', UNIT_IDS.GUARD_FORMATION, 5, 5);
+    const mate = place2(s, 'A', 'militia', 6, 5); // 紧挨着要倒下的那个，会被焦土波及
+    const bomb = place2(s, 'B', 'militia', 7, 5);
+    bomb.hp = 1; // 一碰就倒
+    const killer = place2(s, 'A', 'archer', 7, 6);
+    s.current = 'A';
+
+    const r = applyAction(s, { type: 'ATTACK', unitId: killer.id, targetId: bomb.id });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    const at = (id: string) => r.state.units.find((u) => u.id === id)!;
+    assert.equal(at(mate.id).hp, mate.hp, '原目标一滴血没掉（这一下被阵接走了）');
+    assert.ok(at(arr.id).hp < arr.hp, '阵替友军吃了焦土');
+  });
+
   test('守御阵：友军建筑受击也转；半径外的友军不转', () => {
     const { s } = guardScene();
     s.units = [];
@@ -1123,12 +1170,20 @@ export function run() {
   });
 
   test('守御阵：中毒/灼烧这类状态伤害不转，血仍从原目标身上掉', () => {
-    const { s, arr, mate } = guardScene();
+    const { s, arr, mate } = guardScene(); // s.current === 'B'
     const before = { arr: arr.hp, mate: mate.hp };
     const dmg = Math.ceil(maxHpOf(s, mate) * 0.06);
-    STATUS_REGISTRY.poison.onTurnStart(s, mate, 1);
-    assert.equal(mate.hp, before.mate - dmg, '中毒扣的是中毒者自己的血');
-    assert.equal(arr.hp, before.arr, '阵不该替全军吃状态');
+
+    // 走真实路径：结束 B 的回合 → A 的回合开始结算中毒。
+    // 2026-11-13 起状态扣血也走 hurtUnit（internal），所以这条同时验两件事：
+    // 掉的血对得上，而且守御阵不会替全军吃状态。
+    mate.status = { poison: 1 };
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const at = (id: string) => r.state.units.find((u) => u.id === id)!;
+
+    assert.equal(at(mate.id).hp, before.mate - dmg, '中毒扣的是中毒者自己的血');
+    assert.equal(at(arr.id).hp, before.arr, '阵不该替全军吃状态');
   });
 
   test('守御阵：自己挨打就吸守阵修士的血，每回合额度=境界', () => {
@@ -2594,6 +2649,2154 @@ export function run() {
     });
     assert.equal(r.ok, false);
     assert.equal(manaOf(s.units.find((u) => u.id === mage.id)!), PALM_THUNDER_COST - 1, '失败不扣灵力');
+  });
+
+  // ── 族 1 · 直伤（2026-11-14）──────────────────────
+  //
+  // 这一组守的是"同族共用一份实现、差别只在数据行"：
+  // 掌心雷、灭神枪、元磁神光、五雷正法走的是同一个 `SKILL_EFFECTS['bolt']`，
+  // 所以任何一条的算式写错，都会在这里而不是在三个月后的对局里暴露。
+
+  /** 按 id 取单位。别用上面的 `unitOf`——那个的第二参是**兵种**，不是 id */
+  const byId = (s: GameState, id: string) => s.units.find((u) => u.id === id)!;
+
+  test('灭神枪：直线贯穿、无视护甲、只打线上的人', () => {
+    const { s, sect } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3)); // 3 期才够格学
+    const researched = doAction(s, sect.id, 'research:mie-shen-qiang');
+    assert.ok(researched.ok, researched.ok ? '' : researched.reason);
+    const learned = doAction(researched.state, mage.id, 'learn:mie-shen-qiang');
+    assert.ok(learned.ok, learned.ok ? '' : learned.reason);
+    const cur = learned.state;
+    const caster = byId(cur, mage.id);
+
+    // 三个靶子站成一条横线（都在 6,5 往东的直线上），另一个故意站偏
+    const targets = [
+      [8, 5],
+      [9, 5],
+      [10, 5],
+    ].map(([x, y]) => {
+      const u = place2(cur, 'B', 'body-cultivator', x, y);
+      u.hp = 500;
+      return u;
+    });
+    const offLine = place2(cur, 'B', 'body-cultivator', 8, 7);
+    offLine.hp = 500;
+
+    const dmg = boltDamage({ base: 0, perRank: 0, trueMul: 2 }, caster, getRank(caster));
+    assert.ok(dmg > 0, '真元×2 得打出正数');
+    const manaBefore = manaOf(caster);
+
+    const r = applyAction(cur, {
+      type: 'HERO_SKILL',
+      unitId: caster.id,
+      skillId: 'mie-shen-qiang',
+      targetX: 10,
+      targetY: 5,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    for (const t of targets) {
+      assert.equal(byId(r.state, t.id).hp, 500 - dmg, `${t.x},${t.y} 要吃到满额真元伤害（护甲不参与）`);
+    }
+    assert.equal(byId(r.state, offLine.id).hp, 500, '不在直线上的敌人不该挨打');
+    assert.equal(manaOf(byId(r.state, caster.id)), manaBefore - MIE_SHEN_QIANG_COST, '扣灵力');
+  });
+
+  test('元磁神光：麻痹 1 个自己的回合（多存 1 是因为回合切换时才递减）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(2));
+    teachSpell(mage, spellOf('yuan-ci-shen-guang')!);
+    const foe = place2(s, 'B', 'body-cultivator', 5, 7);
+    foe.hp = 500;
+
+    const dmg = 8 + 4 * getRank(byId(s, mage.id));
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'yuan-ci-shen-guang',
+      targetX: foe.x,
+      targetY: foe.y,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.equal(byId(r.state, foe.id).hp, 500 - dmg, '无视护甲');
+    assert.ok(isStunned(byId(r.state, foe.id)), '命中即麻痹');
+
+    // 轮到 B：状态刚被 tick 过一次（2 → 1），这一整回合仍不能行动
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    const stunnedFoe = byId(cur, foe.id);
+    assert.ok(isStunned(stunnedFoe), '接手回合时还在麻痹');
+    assert.ok(
+      (CULTIVATION_HOOKS.canCommand?.({ state: cur, unit: stunnedFoe }) ?? '').includes('麻痹'),
+      '规则层要给出"麻痹"这个理由，否则玩家只看到点了没反应',
+    );
+
+    // 再转两圈（B 的下一回合）：麻痹已经过期，可以行动
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.ok(!isStunned(byId(cur, foe.id)), '只麻痹一个回合，不该变成永久定身');
+  });
+
+  test('五雷正法：按护甲结算、半径内的敌人一起连锁（不是挑最近的一个）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4));
+    teachSpell(mage, spellOf('wu-lei-zheng-fa')!);
+    const caster = byId(s, mage.id);
+
+    const first = place2(s, 'B', 'body-cultivator', 5, 7); // 护甲 2
+    first.hp = 500;
+    // 挤在一起的一堆：连锁是一层层往外扩，半径内的会**同时**挨打
+    const crowd = [
+      [5, 9],
+      [6, 9],
+      [4, 9],
+      [5, 10],
+      [4, 10],
+      [6, 10],
+      [3, 10],
+    ].map(([x, y]) => {
+      const u = place2(s, 'B', 'militia', x, y);
+      u.hp = 500;
+      return u;
+    });
+    // 站得足够远的那个，连锁够不到
+    const far = place2(s, 'B', 'militia', 12, 2);
+    far.hp = 500;
+
+    const dmg = 10 + 5 * getRank(caster);
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'wu-lei-zheng-fa',
+      targetX: first.x,
+      targetY: first.y,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    const lost = 500 - byId(r.state, first.id).hp;
+    assert.equal(lost, Math.max(0, dmg - 2), '普攻型法术要被护甲削（和"无视护甲"的那几门区分开）');
+
+    const hurtCount = [first, ...crowd].filter((u) => byId(r.state, u.id).hp < 500).length;
+    assert.equal(hurtCount, crowd.length + 1, '半径内的人应该全被连锁到，一个不漏');
+    assert.equal(byId(r.state, far.id).hp, 500, '连锁够不到的人不该挨打');
+  });
+
+  // ── 族 2 · 范围伤害（2026-11-14）──────────────────
+  //
+  // 这一族守两件事：**能打到的格子才打得到**（曼哈顿，不含斜角），
+  // 以及"余韵"真的生效（击落 / 定身 / 击退 / 改地形 / 吸血）。
+  // 十条法术共用一份实现，所以这里钉的是实现，不是某一条的数值。
+
+  test('如来神掌：范围按曼哈顿算（斜角外打不到）、按护甲结算', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5)); // 灵力上限 90，刚好够一发
+    teachSpell(mage, spellOf('ru-lai-shen-zhang')!);
+    const caster = byId(s, mage.id);
+
+    // 落点 (5,7)：半径 2 的曼哈顿菱形
+    const near = place2(s, 'B', 'body-cultivator', 7, 7); // |2|+|0| = 2，在圈里
+    near.hp = 500;
+    const diagonal = place2(s, 'B', 'body-cultivator', 8, 8); // |3|+|1| = 4，圈外
+    diagonal.hp = 500;
+
+    const dmg = 20 + 8 * getRank(caster);
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'ru-lai-shen-zhang',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.equal(byId(r.state, near.id).hp, 500 - (dmg - 2), '按护甲结算');
+    assert.equal(byId(r.state, diagonal.id).hp, 500, '曼哈顿距离之外的人不该被罩住');
+  });
+
+  test('厚土镇岳：击落改 layer；落点有人就比血量，多者活、少者死', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5));
+    teachSpell(mage, spellOf('hou-tu-zhen-yue')!);
+    const caster = byId(s, mage.id);
+
+    // 地面上那个血少、空中那个血多，两者叠在同一格
+    const ground = place2(s, 'B', 'militia', 5, 7);
+    ground.hp = 200;
+    const flyer = place2(s, 'B', 'militia', 8, 7);
+    flyer.hp = 300;
+    flyer.layer = 'air';
+    flyer.x = 5;
+    flyer.y = 7;
+
+    const dmg = 12 + 5 * getRank(caster);
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'hou-tu-zhen-yue',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    const fallen = byId(r.state, flyer.id);
+    assert.equal(fallen.layer, 'ground', '被击落：layer 改成地面');
+    assert.ok(!r.state.units.some((u) => u.id === ground.id), '血少的被砸死');
+    // 双方各吃一发 dmg，落地时活的那个再扣掉死者的剩余血量
+    assert.equal(fallen.hp, 300 - dmg - (200 - dmg), '活着的那个人要扣掉死者的血量');
+    assert.ok(isRooted(fallen), '厚土镇岳还要定住活着的人');
+  });
+
+  test('移山填海：击退 + 范围内地形化为平原', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6)); // 灵力上限 100，够 100
+    teachSpell(mage, spellOf('yi-shan-tian-hai')!);
+
+    // 落点脚下是森林，要变成平原
+    s.tiles[idx(s, 5, 7)] = { terrain: 'forest', cityId: null };
+    const foe = place2(s, 'B', 'militia', 7, 7); // 在落点东侧 2 格
+    foe.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'yi-shan-tian-hai',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    // 地形写的是**新 state**：applyAction 不修改入参（和"移动是纯函数"同一条约定）
+    assert.equal(r.state.tiles[idx(r.state, 5, 7)].terrain, 'plain', '爆炸范围内的地形化为平原');
+    assert.equal(byId(r.state, foe.id).x, 9, '击退 2 格：从 7 推到 9（背向爆心）');
+  });
+
+  test('森：生命汲取按实际伤害的一半回血', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6));
+    teachSpell(mage, spellOf('sen')!);
+    const caster = byId(s, mage.id);
+    caster.hp = 10; // 残血，方便看回血
+    const before = caster.hp;
+
+    const foe = place2(s, 'B', 'body-cultivator', 5, 7);
+    foe.hp = 500;
+
+    const dmg = 18 + 7 * getRank(caster);
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'sen',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    // 回血会被生命上限夹住（这个场景里修士上限只有 20），所以按"取小"来断言：
+    // 想看出比例是对的，得让 伤害×0.5 小于剩余空间，这里两件事都写清。
+    const expected = Math.min(maxHpOf(r.state, caster), before + Math.round(dmg * 0.5));
+    assert.equal(byId(r.state, caster.id).hp, expected, '按实际伤害的一半回血（受上限约束）');
+  });
+
+  // ── 族 3 · 场域（2026-11-14）──────────────────────
+  //
+  // 场域自己不结算伤害：它把留痕放到格子上，由 core/marks.ts 在
+  // "有人走上来"和"每轮开始"时触发。所以这一组测的是**接线**：
+  // 放对了格子、触发时机对、次数按预期递减。
+
+  test('十方火海：以自己为中心铺场，踏入被烧，布设者回合再烧一次', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力上限 90，够一发 85
+    teachSpell(mage, spellOf('shi-fang-huo-hai')!);
+
+    const foe = place2(s, 'B', 'militia', 6, 7); // 在半径 3 内
+    foe.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'shi-fang-huo-hai',
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    const fires = marksOf(r.state).filter((m) => m.kind === 'spell-fire');
+    assert.equal(fires.length, 25, '半径 3 的曼哈顿菱形是 25 格');
+    assert.equal(byId(r.state, foe.id).hp, 500, '落场本身不造成伤害，伤害发生在踏入/回合开始');
+
+    // 走到 B 的回合：火不归 B 结算，这一趟不该烧
+    const toB = applyAction(r.state, { type: 'END_TURN' });
+    assert.ok(toB.ok, toB.ok ? '' : toB.reason);
+    assert.equal(byId(toB.state, foe.id).hp, 500, '对手回合开始不该烧');
+
+    // 再回到 A 的回合：布设者回合开始，站在场里的人各烧一次
+    const toA = applyAction(toB.state, { type: 'END_TURN' });
+    assert.ok(toA.ok, toA.ok ? '' : toA.reason);
+    const dmg = 12 + 4 * getRank(byId(toA.state, mage.id));
+    assert.equal(byId(toA.state, foe.id).hp, 500 - dmg, '布设者回合开始烧一次');
+    const left = marksOf(toA.state).filter((m) => m.kind === 'spell-fire');
+    assert.equal(left[0]!.charges, 2, '烧一轮扣一次，持续 3 轮');
+  });
+
+  test('万仞刀山：踩上去挨一刀，割完即散', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3)); // 4 期
+    teachSpell(mage, spellOf('wan-ren-dao-shan')!);
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'wan-ren-dao-shan',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const blades = marksOf(r.state).filter((m) => m.kind === 'spell-blade');
+    assert.equal(blades.length, 13, '半径 2 是 13 格');
+    assert.equal(blades[0]!.hidden, undefined, '刀山是明面上的，不隐藏');
+
+    // 轮到 B，让一个敌人自己走进去（走真实路径：MOVE 会触发 enterTile）
+    const toB = applyAction(r.state, { type: 'END_TURN' });
+    const walker = place2(toB.state, 'B', 'militia', 6, 7);
+    walker.hp = 500;
+    const moved = applyAction(toB.state, { type: 'MOVE', unitId: walker.id, x: 5, y: 7 });
+    assert.ok(moved.ok, moved.ok ? '' : moved.reason);
+
+    const dmg = 18 + 6 * getRank(byId(moved.state, mage.id));
+    // 民兵 2 甲：刀是物理伤害，走 hurtPhysical，先减甲
+    assert.equal(byId(moved.state, walker.id).hp, 500 - Math.max(0, dmg - 2), '按护甲结算');
+    assert.equal(marksAt(moved.state, 5, 7).length, 0, '踩过的那一片刀散了');
+  });
+
+  test('焱：炸完在范围内留下火海余烬（复用族 3 的场）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5)); // 6 期，灵力上限 100
+    teachSpell(mage, spellOf('yan')!);
+    const foe = place2(s, 'B', 'militia', 5, 7);
+    foe.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'yan',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const embers = marksOf(r.state).filter((m) => m.kind === 'spell-fire');
+    assert.equal(embers.length, 13, '半径 2 的余烬');
+    const dmg = 24 + 9 * getRank(byId(r.state, mage.id));
+    assert.equal(embers[0]!.data?.['dmg'], Math.round(dmg * 0.4), '余烬按本发伤害的 40% 算');
+  });
+
+  test('山河敕令：压住范围，施法者一动整片就散', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5)); // 6 期，灵力上限 100
+    teachSpell(mage, spellOf('shan-he-chi-ling')!);
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'shan-he-chi-ling',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const edicts = marksOf(r.state).filter((m) => m.kind === 'spell-edict');
+    assert.equal(edicts.length, 25, '半径 3 的曼哈顿菱形是 25 格');
+    assert.equal(
+      (edicts[0]!.custom as { caster?: string } | undefined)?.caster,
+      mage.id,
+      '敕令要记住是谁放的（这就是给 Mark 开 custom 的用处）',
+    );
+
+    // 施法者还在原位：这片地上的产兵点被压住
+    const camp = place2(r.state, 'B', 'militia', 5, 7);
+    const blocked = CULTIVATION_HOOKS.produceBlocked?.({
+      state: r.state,
+      source: { kind: 'camp', camp },
+      target: r.state.unitTypes['militia']!,
+    });
+    assert.ok((blocked ?? '').includes('山河敕令'), `要说明是被敕令压住：${blocked}`);
+
+    // 人一动：立刻不再压制，且下一次结算整片散掉
+    const caster = byId(r.state, mage.id);
+    caster.x = 9;
+    caster.y = 9;
+    const blockedAfter = CULTIVATION_HOOKS.produceBlocked?.({
+      state: r.state,
+      source: { kind: 'camp', camp },
+      target: r.state.unitTypes['militia']!,
+    });
+    assert.equal(blockedAfter, null, '施法者走了就不该再压着');
+
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.equal(marksOf(cur).filter((m) => m.kind === 'spell-edict').length, 0, '人走了整片敕令散掉');
+  });
+
+  test('春风化雨：治疗友军 + 在中心留一汪灵雨（真的补灵气）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(2)); // 3 期
+    teachSpell(mage, spellOf('chun-feng-hua-yu')!);
+
+    const ally = place2(s, 'A', 'qi-cultivator', 5, 7);
+    ally.hp = 5;
+
+    const qiBefore = qiAt(s, 5, 7);
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'chun-feng-hua-yu',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    const heal = 10 + 4 * getRank(byId(r.state, mage.id));
+    assert.equal(byId(r.state, ally.id).hp, Math.min(maxHpOf(r.state, ally), 5 + heal), '治疗友军');
+
+    const springs = marksOf(r.state).filter((m) => m.kind === 'spell-qi-spring');
+    assert.equal(springs.length, 1, '只在中心留一汪，铺满整片会让灵气一步到顶');
+
+    // 走到布设者自己的回合计一次，灵气真的涨了
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.ok(qiAt(cur, 5, 7) > qiBefore, `灵雨要真的补灵气：${qiBefore} → ${qiAt(cur, 5, 7)}`);
+  });
+
+  // ── 族 6 · 自身增益（2026-11-14）──────────────────
+  //
+  // 这一族最该守的是"**面板和结算是同一份数**"：状态里写加成、引擎不读，
+  // 就会出现"按钮说 ×3、伤害一点没变"。所以每条都从真实入口取数：
+  // 视野走 visionOf、射程/攻击次数走 attacksPerTurn、伤害走 computeDamage。
+
+  test('灵目术：视野 +2、射程 +1（到期自动还回去）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(2));
+    teachSpell(mage, spellOf('ling-mu-shu')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+
+    const visionBefore = visionOf(s, mage);
+    const rangeBefore = effectiveRange(s, mage);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'ling-mu-shu' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = byId(r.state, mage.id);
+    assert.equal(visionOf(r.state, after), visionBefore + 2, '视野 +2');
+    assert.equal(effectiveRange(r.state, after), rangeBefore + 1, '射程 +1');
+
+    // 转两圈（自己的两个回合）：状态到期，加成自动消失
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.equal(visionOf(cur, byId(cur, mage.id)), visionBefore, '到期后视野回到原值');
+  });
+
+  test('体术：攻击伤害 ×3（钩子层面精确、结算层面确实变高）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(2));
+    teachSpell(mage, spellOf('ti-shu')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+
+    const hook = (state: GameState, u: any) =>
+      CULTIVATION_HOOKS.modifyDamage!({
+        state,
+        attacker: u,
+        defender: foe,
+        damage: 100,
+        armor: 0,
+      } as any);
+
+    const hookBefore = hook(s, byId(s, mage.id));
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'ti-shu' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.equal(hook(r.state, byId(r.state, mage.id)), hookBefore * 3, '钩子输出正好三倍');
+
+    /*
+     * 结算层面不断言"正好三倍"：`computeDamage` 在钩子之后还会加一段固定加成
+     * （这段不该被乘）。所以这里只守"确实变高了"，精确性由上面那条钩子断言负责。
+     */
+    const dmgBefore = computeDamage(s, byId(s, mage.id), foe);
+    const dmgAfter = computeDamage(r.state, byId(r.state, mage.id), byId(r.state, foe.id));
+    assert.ok(dmgAfter > dmgBefore * 2, `体术要显著提高伤害：${dmgBefore} → ${dmgAfter}`);
+  });
+
+  test('天魔解体大法：掉四分之一生命上限，换来移动/攻击次数/溅射', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3)); // 4 期
+    teachSpell(mage, spellOf('tian-mo-jie-ti')!);
+
+    const moveBefore = movePower(s, mage);
+    const attacksBefore = attacksPerTurn(s, mage);
+    const hpBefore = mage.hp;
+    const maxHp = maxHpOf(s, mage);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'tian-mo-jie-ti' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = byId(r.state, mage.id);
+    assert.equal(after.hp, hpBefore - Math.round(maxHp * 0.25), '代价是四分之一生命上限');
+    assert.equal(movePower(r.state, after), moveBefore + 2, '移动 +2');
+    assert.equal(attacksPerTurn(r.state, after), attacksBefore + 1, '攻击次数 +1');
+  });
+
+  test('御风术：伤害额外加上本回合移动格数', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(2));
+    teachSpell(mage, spellOf('yu-feng-shu')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+
+    const base = computeDamage(s, byId(s, mage.id), foe);
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'yu-feng-shu' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    // 走了 3 格（引擎自己在 doMove 里累加 moveSpent）
+    const caster = byId(r.state, mage.id);
+    caster.moveSpent = 3;
+    assert.equal(
+      computeDamage(r.state, caster, byId(r.state, foe.id)),
+      base + 3,
+      '御风：移动了几格就加几点伤害',
+    );
+  });
+
+  // ── 族 5 · 五行免耗（2026-11-14）──────────────────
+  //
+  // 守两个边界：**第 N 次还免、第 N+1 次照扣**，以及**关系不对时不生效**。
+  // 免耗最容易出的两个 bug 是"计数器不清"（永远免）和"关系不判"（随便免）。
+
+  test('小五行相生：相生才免，免完就照常扣灵力', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5)); // 6 期：灵力上限 100
+    teachSpell(mage, spellOf('xiao-wuxing-sheng')!);
+    teachSpell(mage, spellOf('shi-fang-huo-hai')!); // 火，85
+    teachSpell(mage, spellOf('yao')!); // 土，100
+    // 垚 是范围法术，需要有敌人站在落点才放得出来
+    const dummy = place2(s, 'B', 'militia', 5, 7);
+    dummy.hp = 500;
+
+    const cast = (state: GameState, id: string) =>
+      applyAction(state, {
+        type: 'HERO_SKILL',
+        unitId: mage.id,
+        skillId: id,
+        targetX: 5,
+        targetY: 7,
+      });
+    const mana = (state: GameState) => manaOf(byId(state, mage.id));
+
+    let cur = s;
+    const credit = cast(cur, 'xiao-wuxing-sheng');
+    assert.ok(credit.ok, credit.ok ? '' : credit.reason);
+    cur = credit.state;
+    assert.equal(mana(cur), 100 - 30, '信用凭证本身要花钱');
+
+    // 第一发五行：还没有起点，算合（否则这门法术要先花一发才有用）
+    const first = cast(cur, 'shi-fang-huo-hai'); // 85 > 剩下的 70，不免就放不出来
+    assert.ok(first.ok, first.ok ? '' : first.reason);
+    cur = first.state;
+    assert.equal(mana(cur), 70, '第一发免耗：85 点没扣，剩 70');
+
+    // 第二发：火生土，相生成立
+    const second = cast(cur, 'yao'); // 100 > 70，不免也放不出来
+    assert.ok(second.ok, second.ok ? '' : second.reason);
+    cur = second.state;
+    assert.equal(mana(cur), 70, '第二发也免：额度用光为止');
+
+    // 第三发：土 → 土，相生不成立（土生金），照常扣 100，灵力不够
+    const third = cast(cur, 'yao');
+    assert.equal(third.ok, false, '第 N+1 次必须照常扣灵力');
+    assert.ok(third.ok ? '' : /灵力/.test(third.reason), `理由要说灵力：${third.ok ? '' : third.reason}`);
+  });
+
+  test('小五行相克：金克木连免两发，关系不对就停', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5));
+    teachSpell(mage, spellOf('xiao-wuxing-ke')!);
+    teachSpell(mage, spellOf('wan-ren-dao-shan')!); // 金，70
+    teachSpell(mage, spellOf('bai-li-du-zhang')!); // 木，70（要有敌人才能放）
+    const foe = place2(s, 'B', 'militia', 5, 7);
+    foe.hp = 500;
+
+    const mana = (state: GameState) => manaOf(byId(state, mage.id));
+    const cast = (state: GameState, id: string) =>
+      applyAction(state, {
+        type: 'HERO_SKILL',
+        unitId: mage.id,
+        skillId: id,
+        targetX: 5,
+        targetY: 7,
+      });
+
+    let cur = cast(s, 'xiao-wuxing-ke').state;
+    assert.equal(mana(cur), 70, '相克凭证 30');
+
+    cur = cast(cur, 'wan-ren-dao-shan').state; // 金，起手免
+    assert.equal(mana(cur), 70, '第一发（金）免');
+
+    cur = cast(cur, 'bai-li-du-zhang').state; // 木，金克木
+    assert.equal(mana(cur), 70, '第二发（木）也免，额度用光');
+
+    // 木克土，再放金不成立 → 照常扣 70，正好扣光
+    const after = cast(cur, 'wan-ren-dao-shan');
+    assert.ok(after.ok, after.ok ? '' : after.reason);
+    assert.equal(mana(after.state), 0, '关系不对就照常扣灵力');
+  });
+
+  // ── 族 7 · 攻击附加（2026-11-14）──────────────────
+
+  test('炼化：伤害换修为并回血（按实际伤害算）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(2));
+    teachSpell(mage, spellOf('lian-hua')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'lian-hua' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    caster.hp = 5;
+    const expBefore = getExp(caster);
+    const hpBefore = caster.hp;
+
+    // 命中 20 点（模拟一次攻击落地）：修为 +40、回血 +10
+    CULTIVATION_HOOKS.onUnitDamaged!({
+      state: r.state,
+      unit: byId(r.state, foe.id),
+      amount: 20,
+      source: caster,
+      api: abilityApi,
+    });
+    assert.equal(getExp(byId(r.state, mage.id)), expBefore + 40, '按伤害的 2 倍入修为');
+    assert.equal(byId(r.state, mage.id).hp, hpBefore + 10, '回复伤害的一半');
+
+    // 只生效一次
+    CULTIVATION_HOOKS.onUnitDamaged!({
+      state: r.state,
+      unit: byId(r.state, foe.id),
+      amount: 20,
+      source: byId(r.state, mage.id),
+      api: abilityApi,
+    });
+    assert.equal(getExp(byId(r.state, mage.id)), expBefore + 40, '第二下不再结算');
+  });
+
+  test('溯因果：同类的其他单位一起挨同样一刀', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3));
+    teachSpell(mage, spellOf('su-yin-guo')!);
+
+    const hit = place2(s, 'B', 'militia', 6, 7);
+    const sameA = place2(s, 'B', 'militia', 8, 7);
+    const sameB = place2(s, 'B', 'militia', 9, 7);
+    const other = place2(s, 'B', 'body-cultivator', 10, 7);
+    for (const u of [hit, sameA, sameB, other]) u.hp = 500;
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'su-yin-guo' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    CULTIVATION_HOOKS.onUnitDamaged!({
+      state: r.state,
+      unit: byId(r.state, hit.id),
+      amount: 20,
+      source: byId(r.state, mage.id),
+      api: abilityApi,
+    });
+    assert.equal(byId(r.state, sameA.id).hp, 480, '同类型的第一个也挨打');
+    assert.equal(byId(r.state, sameB.id).hp, 480, '同类型的第二个也挨打');
+    assert.equal(byId(r.state, other.id).hp, 500, '不同兵种不该被牵连');
+  });
+
+  // ── 族 9 · 资源经济（2026-11-14）──────────────────
+
+  test('行万里：走过的格数换修为，换完清零（不能原地踏步刷）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(2));
+    teachSpell(mage, spellOf('xing-wan-li')!);
+
+    const caster = byId(s, mage.id);
+    caster.moveSpent = 4;
+    const expBefore = getExp(caster);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'xing-wan-li' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.equal(getExp(byId(r.state, mage.id)), expBefore + 12, '4 格 × 3 点');
+    assert.equal(byId(r.state, mage.id).moveSpent, 0, '换过就清零');
+
+    // 再点一次：没走过路，拒绝且不扣灵力
+    const manaBefore = manaOf(byId(r.state, mage.id));
+    const again = applyAction(r.state, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'xing-wan-li' });
+    assert.equal(again.ok, false, '这一回合没走过路就不该生效');
+    assert.equal(manaOf(byId(r.state, mage.id)), manaBefore, '失败不扣灵力');
+  });
+
+  // ── 护盾 · 族 4（2026-11-14）────────────────────
+
+  test('护体灵光：盾先挨打、盾甲加甲、碎盾那一击的溢出被吃掉', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3)); // 4 期
+    teachSpell(mage, spellOf('hu-ti-ling-guang')!);
+
+    const armorBefore = effectiveStats(s, mage).armor;
+    const hpBefore = mage.hp;
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'hu-ti-ling-guang' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    const sh = shieldOf(caster)!;
+    assert.equal(sh.hp, 30 + 10 * getRank(caster), '盾血 = 30 + 境界×10');
+    assert.equal(effectiveStats(r.state, caster).armor, armorBefore + sh.armor, '盾有自己的护甲，要加上去');
+
+    // 打 20 点：全被盾吃掉，本体一点血不掉
+    abilityApi.hurt(r.state, caster, 20);
+    assert.equal(byId(r.state, mage.id).hp, hpBefore, '本体不掉血');
+    assert.equal(shieldOf(byId(r.state, mage.id))!.hp, sh.hp - 20, '盾血减少 20');
+  });
+
+  test('护体灵光：碎盾那一击的溢出不会穿透到本体', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3));
+    teachSpell(mage, spellOf('hu-ti-ling-guang')!);
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'hu-ti-ling-guang' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    const sh = shieldOf(caster)!;
+    const hpBefore = caster.hp;
+
+    // 一发打穿：溢出部分被吃掉，本体 0 伤害
+    abilityApi.hurt(r.state, caster, sh.hp + 40);
+    assert.equal(byId(r.state, mage.id).hp, hpBefore, '盾碎的那一击不穿透');
+    assert.equal(shieldOf(byId(r.state, mage.id)), undefined, '盾没了');
+
+    // 再挨一下：这次真的掉血
+    abilityApi.hurt(r.state, byId(r.state, mage.id), 10);
+    assert.equal(byId(r.state, mage.id).hp, hpBefore - 10, '之后再挨打就正常掉血');
+  });
+
+  test('牵引术：把敌人拖近，路上被占就停在上一格', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(2));
+    teachSpell(mage, spellOf('qian-yin-shu')!);
+
+    const foe = place2(s, 'B', 'militia', 6, 10); // 距离 5，正好在射程内
+    foe.hp = 500;
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'qian-yin-shu',
+      targetX: 6,
+      targetY: 10,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.equal(byId(r.state, foe.id).y, 7, '拖 3 格：10 → 7，停在施法者上面一格');
+    assert.equal(byId(r.state, foe.id).hp, 500, '牵引术不造成伤害');
+
+    // 再来一次，这次 (6,6) 上放个人挡路：拖不动了
+    setMana(byId(r.state, mage.id), 999); // 补满灵力，第二次才放得出来
+    const blocker = place2(r.state, 'A', 'militia', 6, 6);
+    const again = applyAction(r.state, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'qian-yin-shu',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(again.ok, again.ok ? '' : again.reason);
+    assert.equal(byId(again.state, foe.id).y, 7, '前面被占住了，一格都拖不动');
+    assert.equal(byId(again.state, blocker.id).y, 6, '挡路的没被挤走');
+  });
+
+  // ── G6 复活 + 族 11（2026-11-14）──────────────────
+  //
+  // 这一组最重要的是：**免死之后境界/经验不能掉**（放回去的是同一个对象），
+  // 以及**只能免一次**（否则等于无限兵源）。
+
+  test('主角光环：免死一次，原地半血，境界与经验一点不掉', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5)); // 6 期，灵力 100
+    teachSpell(mage, spellOf('zhu-jiao-guang-huan')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'zhu-jiao-guang-huan' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    const caster = byId(r.state, mage.id);
+    const rankBefore = getRank(caster);
+    const expBefore = getExp(caster);
+    const maxHp = maxHpOf(r.state, caster);
+
+    // 让它在原位被打死
+    abilityApi.killUnit(r.state, caster, byId(r.state, foe.id), '测试击杀');
+    const back = r.state.units.find((u) => u.id === mage.id);
+    assert.ok(back, '复活后要回到场上');
+    assert.equal(back!.hp, Math.round(maxHp * 0.5), '半血站起');
+    assert.equal(getRank(back!), rankBefore, '境界不能掉');
+    assert.equal(getExp(back!), expBefore, '经验不能掉');
+    assert.equal(back!.x, 6, '原地复活');
+
+    // 再死一次：这次真的没了
+    abilityApi.killUnit(r.state, back!, byId(r.state, foe.id), '第二次击杀');
+    assert.ok(!r.state.units.some((u) => u.id === mage.id), '护命符只生效一次');
+  });
+
+  test('替死转生：在凶手的位置站起来', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('ti-si-zhuan-sheng')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'ti-si-zhuan-sheng' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    abilityApi.killUnit(r.state, byId(r.state, mage.id), byId(r.state, foe.id), '测试击杀');
+    const back = r.state.units.find((u) => u.id === mage.id)!;
+    assert.equal(back.x, 6, '落在凶手的位置（x）');
+    assert.equal(back.y, 7, '落在凶手的位置（y）');
+  });
+
+  test('忘川逆流：把阵亡的同伴以半血唤回，一条记录只能唤一次', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6)); // 7 期，灵力 110
+    teachSpell(mage, spellOf('wang-chuan-ni-liu')!);
+
+    // 手动记一条"刚阵亡的同伴"（rules 会在动作清算时写，这里直接造一条）
+    s.fallen = [{ owner: 'A', type: 'qi-cultivator', x: 5, y: 5, turn: s.turn }];
+    const before = s.units.filter((u) => u.type === 'qi-cultivator').length;
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'wang-chuan-ni-liu' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = r.state.units.filter((u) => u.type === 'qi-cultivator').length;
+    assert.equal(after, before + 1, '召唤出一个同类形体');
+    assert.equal(r.state.fallen![0]!.revived, true, '记录要打上"已唤回"');
+
+    // 再放一次：没有可唤的人了
+    const again = applyAction(r.state, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'wang-chuan-ni-liu' });
+    assert.equal(again.ok, false, '一条记录只能唤一次');
+  });
+
+  test('撒豆成兵：召出三个仆役，本回合不能行动', () => {
+    const { s } = spellScene();
+    // 挪到空地上：宗门附近四周都是建筑，站不下三个
+    const mage = place2(s, 'A', 'qi-cultivator', 10, 10);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('sa-dou-cheng-bing')!);
+
+    const before = s.units.filter((u) => u.type === 'cultivation-servant').length;
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'sa-dou-cheng-bing' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const servants = r.state.units.filter((u) => u.type === 'cultivation-servant');
+    assert.equal(servants.length, before + 3, '召出 3 个');
+    assert.ok(servants.every((u) => u.moved && u.acted), '召出来的本回合不能动');
+  });
+
+  // ── 族 8 · 绑定（2026-11-14）──────────────────────
+
+  test('替劫灵身：挨打时伤害转给灵身，本体不掉血', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('ti-jie-ling-shen')!);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'ti-jie-ling-shen' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    const decoyId = caster.custom!['lingShen'] as string;
+    const decoy = r.state.units.find((u) => u.id === decoyId)!;
+    assert.ok(decoy, '灵身要在场上');
+
+    const hpBefore = caster.hp;
+    const decoyBefore = decoy.hp; // 先存数：decoy 是同一个对象的活引用，扣血后读的就是新值
+    abilityApi.hurt(r.state, caster, 20);
+    assert.equal(byId(r.state, mage.id).hp, hpBefore, '本体不掉血');
+    assert.equal(byId(r.state, decoyId).hp, decoyBefore - 20, '伤害落在灵身身上');
+  });
+
+  test('化身分神：造出能行动的分身，到期自己消散', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 10, 10);
+    setCultivationExp(mage, expForRank(5)); // 6 期，灵力 100
+    teachSpell(mage, spellOf('hua-shen-fen-shen')!);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'hua-shen-fen-shen' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const clone = r.state.units.find((u) => u.type === 'cultivation-clone');
+    assert.ok(clone, '分身要造出来');
+    assert.equal(clone!.custom?.['cloneOf'], mage.id, '分身要记住本体');
+
+    // 转一圈（自己的回合末）不该消失，第二圈才该走
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state; // → B
+    cur = applyAction(cur, { type: 'END_TURN' }).state; // → A（B 的回合末不管它）
+    assert.ok(cur.units.some((u) => u.type === 'cultivation-clone'), '第一回合还在');
+    cur = applyAction(cur, { type: 'END_TURN' }).state; // → B
+    cur = applyAction(cur, { type: 'END_TURN' }).state; // → A，A 的回合末它已经活了 2 次
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state; // 第 3 次回合末
+    assert.ok(!cur.units.some((u) => u.type === 'cultivation-clone'), '到期消散');
+  });
+
+  test('众妙之门：立起来的门每回合给半径内的修士添修为', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 10, 10);
+    setCultivationExp(mage, expForRank(7)); // 8 期，灵力 120
+    teachSpell(mage, spellOf('zhong-miao-zhi-men')!);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'zhong-miao-zhi-men' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.ok(
+      r.state.units.some((u) => u.type === 'cultivation-miao-men'),
+      '门是一个建筑单位',
+    );
+
+    const expBefore = getExp(byId(r.state, mage.id));
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state; // → B
+    cur = applyAction(cur, { type: 'END_TURN' }).state; // → A 的回合开始
+    assert.ok(getExp(byId(cur, mage.id)) > expBefore, '门要给修士添修为');
+  });
+
+  test('魂灯：主人倒下时在灯的位置重生，灯随之熄灭', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 10, 10);
+    setCultivationExp(mage, expForRank(3)); // 4 期，灵力 80
+    teachSpell(mage, spellOf('hun-deng')!);
+    const foe = place2(s, 'B', 'militia', 8, 8);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'hun-deng' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    const lampId = (caster.custom!['hunDeng'] as { id: string }).id;
+    const lamp = r.state.units.find((u) => u.id === lampId)!;
+    assert.ok(lamp, '灯要立起来');
+    const lampPos = { x: lamp.x, y: lamp.y };
+
+    abilityApi.killUnit(r.state, caster, byId(r.state, foe.id), '测试击杀');
+    const back = r.state.units.find((u) => u.id === mage.id);
+    assert.ok(back, '魂魄被灯接住');
+    assert.equal(back!.x, lampPos.x, '在灯的位置重生（x）');
+    assert.equal(back!.y, lampPos.y, '在灯的位置重生（y）');
+    assert.ok(!r.state.units.some((u) => u.id === lampId), '灯用掉了就熄灭');
+  });
+
+  // ── 族 10 · 转化 / 策反（2026-11-14）──────────────
+  //
+  // 五条只差"什么时候变"。这一组守的是：**变了之后真的是你的兵**
+  // （owner 换了、本回合不能再动），以及境界技能不丢（同一个人）。
+
+  test('心魔种道：下一次受伤当场倒戈，且本回合不能再动', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('xin-mo-zhong-dao')!);
+    const foe = place2(s, 'B', 'body-cultivator', 6, 7);
+    setCultivationExp(foe, expForRank(3)); // 敌方修士也有境界，倒戈后要保留
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'xin-mo-zhong-dao',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.equal(byId(r.state, foe.id).owner, 'B', '种下去还没发作');
+
+    const rankBefore = getRank(byId(r.state, foe.id));
+    abilityApi.hurt(r.state, byId(r.state, foe.id), 10);
+    const turned = byId(r.state, foe.id);
+    assert.equal(turned.owner, 'A', '受伤后倒戈');
+    assert.equal(getRank(turned), rankBefore, '境界保留');
+    assert.ok(turned.moved && turned.acted, '倒戈当回合不能再动');
+  });
+
+  test('胎中之谜：数够回合自己倒戈', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('tai-zhong-zhi-mi')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'tai-zhong-zhi-mi',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    /*
+     * 倒计时只在**目标的回合开始**减 1（`onTurnStart` 里判了 `u.owner === player`），
+     * 一回合 = 两个 END_TURN，所以第 5 个 END_TURN 才走到第 3 次 B 的回合开始。
+     */
+    let cur = r.state;
+    for (let i = 0; i < 4; i++) {
+      cur = applyAction(cur, { type: 'END_TURN' }).state;
+    }
+    assert.equal(byId(cur, foe.id).owner, 'B', '还没数够（才过两轮减 2）');
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.equal(byId(cur, foe.id).owner, 'A', '第三次轮到 B 时倒戈');
+  });
+
+  test('酆都鬼蜮：死在这片地上的敌人变成我方鬼卒', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(8)); // 9 期，灵力 130
+    teachSpell(mage, spellOf('feng-du-gui-yu')!);
+    const foe = place2(s, 'B', 'militia', 5, 7);
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'feng-du-gui-yu',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    abilityApi.killUnit(r.state, byId(r.state, foe.id), byId(r.state, mage.id), '测试击杀');
+    const risen = byId(r.state, foe.id);
+    assert.ok(risen, '不该真的死掉');
+    assert.equal(risen!.owner, 'A', '变成鬼卒');
+    assert.ok(risen!.hp > 0, '以半血站起来');
+  });
+
+  test('道化魔染：染满两层就倒戈', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(7)); // 8 期，灵力 120
+    teachSpell(mage, spellOf('dao-hua-mo-ran')!);
+    const foe = place2(s, 'B', 'militia', 5, 7);
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'dao-hua-mo-ran',
+      targetX: 5,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    // 自己的回合开始染一层（一回合 = 两个 END_TURN）
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.equal(byId(cur, foe.id).owner, 'B', '第一层还没倒戈');
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.equal(byId(cur, foe.id).owner, 'A', '第二层倒戈');
+  });
+
+  test('血脉侵蚀：被侵蚀倒下的人不是死，是倒戈', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5)); // 6 期，灵力 100（这一发要 95）
+    teachSpell(mage, spellOf('xue-mai-qin-shi')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.hp = 5; // 残血：一发侵蚀就够
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'xue-mai-qin-shi',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    // B 的回合开始侵蚀一次（一回合 = 两个 END_TURN）
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const after = byId(cur, foe.id);
+    assert.ok(after, '不该真的死掉');
+    assert.equal(after!.owner, 'A', '侵蚀倒下即倒戈');
+    assert.ok(after!.hp > 0, '留一口气');
+  });
+
+  // ── 簇 C · 规则豁免（2026-11-14）──────────────────
+
+  test('大道三千：学法术不再受流派限制', () => {
+    const { s } = spellScene();
+    const body = place2(s, 'A', 'body-cultivator', 6, 5);
+    setCultivationExp(body, expForRank(4)); // 5 期，灵力 90
+    teachSpell(body, spellOf('dao-san-qian')!);
+    // 假装这门已经研发过，好让闸走到"流派"那一道
+    s.researched = { ...(s.researched ?? {}), A: ['palm-thunder'] };
+    const swordOnly = { ...spellOf('palm-thunder')!, schools: ['sword-cultivator'] };
+
+    const before = spellLearnProblem(s, body, swordOnly) ?? '';
+    assert.ok(before.includes('学得会'), `体修学剑修的法术要被拦住：${before}`);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: body.id, skillId: 'dao-san-qian' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = spellLearnProblem(r.state, byId(r.state, body.id), swordOnly) ?? '';
+    /*
+     * 只断言"流派那道闸没了"：后面还有藏经阁、法术位两道闸，
+     * 这个场景里不一定站对地方，所以不断言整条为 null。
+     */
+    assert.ok(!after.includes('学得会'), `参过大道三千就不该再被流派拦：${after}`);
+  });
+
+  test('一元复始：把身上的状态与加成一次清空', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3)); // 4 期
+    teachSpell(mage, spellOf('yi-yuan-fu-shi')!);
+    rootFor(mage, 2);
+    assert.ok(isRooted(mage), '先挂个定身');
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'yi-yuan-fu-shi' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.ok(!isRooted(byId(r.state, mage.id)), '清空之后不再被定身');
+  });
+
+  test('诸邪辟易：免疫减益期间挂不上麻痹与定身', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('zhu-xie-bi-yi')!);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'zhu-xie-bi-yi' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    stunFor(caster, 2);
+    rootFor(caster, 2);
+    assert.ok(!isStunned(caster), '麻痹挂不上');
+    assert.ok(!isRooted(caster), '定身挂不上');
+  });
+
+  test('破碎虚空：射程拉满、攻击次数翻倍', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6)); // 7 期，灵力 110
+    teachSpell(mage, spellOf('po-sui-xu-kong')!);
+
+    const attacksBefore = attacksPerTurn(s, mage);
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'po-sui-xu-kong' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    assert.equal(attacksPerTurn(r.state, caster), attacksBefore * 2, '攻击次数 ×2');
+    assert.ok(effectiveRange(r.state, caster) >= 90, '射程拉到全图');
+  });
+
+  test('穷极：隔着大半张图也能打到', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 3, 3);
+    setCultivationExp(mage, expForRank(5)); // 6 期，灵力 100
+    teachSpell(mage, spellOf('qiong-ji')!);
+    const foe = place2(s, 'B', 'militia', 12, 12); // 曼哈顿距离 18
+    foe.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'qiong-ji',
+      targetX: 12,
+      targetY: 12,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const dmg = 20 + 8 * getRank(byId(r.state, mage.id));
+    assert.equal(byId(r.state, foe.id).hp, 500 - dmg, '全图范围内照常结算伤害');
+  });
+
+  test('天下皆白：别人的伤害随回合数放大，施法者豁免', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(7)); // 8 期，灵力 120
+    teachSpell(mage, spellOf('tian-xia-jie-bai')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'tian-xia-jie-bai' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    const enemy = byId(r.state, foe.id);
+
+    // 把回合数推到 20：倍率 = 20 × 0.1 = 2
+    r.state.turn = 20;
+    const enemyHitsMage = computeDamage(r.state, enemy, caster);
+    const mageHitsEnemy = computeDamage(r.state, caster, enemy);
+
+    // 关掉法术对照一次
+    caster.status = { ...(caster.status ?? {}) };
+    delete caster.status['spell-white'];
+    const enemyHitsMageOff = computeDamage(r.state, enemy, caster);
+
+    assert.equal(enemyHitsMage, enemyHitsMageOff * 2, '别人的伤害 ×2（回合 20 × 0.1）');
+    r.state.turn = 20;
+    assert.ok(mageHitsEnemy > 0, '施法者自己的伤害照旧');
+  });
+
+  test('平等图腾：境界取视野内敌方最高，离开视野掉回 0', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期
+    teachSpell(mage, spellOf('ping-deng-tu-teng')!);
+    const ally = place2(s, 'A', 'body-cultivator', 6, 6);
+    setCultivationExp(ally, 0); // 从 0 期开始，便于看"抬上去"
+
+    /*
+     * 两个敌人是**为了验连锁**：
+     *   近处 4 期（起手视野就看得见）→ 境界先抬到 4 → 视野跟着变大（+4）
+     *   → 才看得见 7 格外的 8 期 → 境界再抬到 8。
+     * 如果只放一个 3 格内的 8 期，一次就抬满了，证明不了"涨了视野再涨境界"。
+     */
+    const near = place2(s, 'B', 'sword-cultivator', 6, 8); // 距离 2
+    setCultivationExp(near, expForRank(3)); // 4 期
+    const far = place2(s, 'B', 'sword-cultivator', 6, 13); // 距离 7，起手视野看不到
+    setCultivationExp(far, expForRank(7)); // 8 期
+    const rankStrong = getRank(byId(s, far.id));
+    assert.equal(getRank(byId(s, ally.id)), 0, '起手是 0 期');
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'ping-deng-tu-teng' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    // 转一圈到自己的回合开始：境界按视野内的强敌刷新
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.equal(getRank(byId(cur, ally.id)), rankStrong, '境界被抬到视野内最强的那个');
+
+    // 把两个敌人都挪到看不见的地方：下一次刷新掉回 0
+    for (const id of [near.id, far.id]) {
+      const u = byId(cur, id);
+      u.x = 15;
+      u.y = 15;
+    }
+    let after = applyAction(cur, { type: 'END_TURN' }).state;
+    after = applyAction(after, { type: 'END_TURN' }).state;
+    assert.equal(getRank(byId(after, ally.id)), 0, '视野里没有强敌就掉回 0 期');
+  });
+
+  test('绝地天通：敌方在术中期间产不出修士', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6)); // 7 期，灵力 110
+    teachSpell(mage, spellOf('jue-di-tian-tong')!);
+    const camp = place2(s, 'B', 'militia', 8, 8);
+
+    const blockedBefore = CULTIVATION_HOOKS.produceBlocked?.({
+      state: s,
+      source: { kind: 'camp', camp },
+      target: s.unitTypes['qi-cultivator']!,
+    });
+    assert.equal(blockedBefore ?? null, null, '没放之前不受影响');
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'jue-di-tian-tong' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const blocked = CULTIVATION_HOOKS.produceBlocked?.({
+      state: r.state,
+      source: { kind: 'camp', camp: byId(r.state, camp.id) },
+      target: r.state.unitTypes['qi-cultivator']!,
+    });
+    assert.ok((blocked ?? '').includes('绝地天通'), `要说明是绝地天通挡的：${blocked}`);
+
+    // 非修士不受影响
+    const militiaOk = CULTIVATION_HOOKS.produceBlocked?.({
+      state: r.state,
+      source: { kind: 'camp', camp: byId(r.state, camp.id) },
+      target: r.state.unitTypes['militia']!,
+    });
+    assert.equal(militiaOk ?? null, null, '只封修士，不封普通兵');
+  });
+
+  test('法相天地：放大到 2×2；撑不下就卡住、动不了，腾出来就解开', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 10, 10);
+    setCultivationExp(mage, expForRank(5)); // 6 期，灵力 100
+    teachSpell(mage, spellOf('fa-xiang-tian-di')!);
+    // 下面那一格先占住：2×2 撑不开
+    const blocker = place2(s, 'A', 'militia', 11, 11);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'fa-xiang-tian-di' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const giant = byId(r.state, mage.id);
+    assert.equal(footprintOf(r.state, giant), 2, '长到 2×2');
+    assert.ok(coversTile(r.state, giant, 11, 10), '多出来的格子也算它占的');
+    assert.equal(movePower(r.state, giant), 0, '撑不下 → 不能移动');
+
+    // 挡路的走开：下一次刷新自动解开
+    const b = byId(r.state, blocker.id);
+    b.x = 14;
+    b.y = 14;
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const free = byId(cur, mage.id);
+    assert.ok(movePower(cur, free) > 0, '腾出空位后能动了');
+  });
+
+  // ── 簇 B · 输入通道（2026-11-14）──────────────────
+
+  test('G5 输入通道：需要填值的法术，空着填会被拒', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('ding-tou-qi-jian-shu')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.age = 30;
+
+    const noInput = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'ding-tou-qi-jian-shu',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.equal(noInput.ok, false, '不填就不该放出去');
+    assert.ok(
+      (noInput.ok ? '' : noInput.reason).includes('填'),
+      `理由要说清楚要填什么：${noInput.ok ? '' : noInput.reason}`,
+    );
+  });
+
+  test('钉头七箭书：猜中年龄重创并钉住，猜错只擦到', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期
+    teachSpell(mage, spellOf('ding-tou-qi-jian-shu')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.hp = 500;
+    foe.age = 30;
+
+    const wrong = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'ding-tou-qi-jian-shu',
+      targetX: 6,
+      targetY: 7,
+      input: '20',
+    });
+    assert.ok(wrong.ok, wrong.ok ? '' : wrong.reason);
+    const dmg = 50 + 12 * getRank(byId(wrong.state, mage.id));
+    assert.equal(byId(wrong.state, foe.id).hp, 500 - Math.round(dmg * 0.2), '猜错只吃两成');
+    assert.ok(!isRooted(byId(wrong.state, foe.id)), '猜错不钉住');
+
+    setMana(byId(wrong.state, mage.id), 999); // 补满灵力，第二发才放得出来
+    const right = applyAction(wrong.state, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'ding-tou-qi-jian-shu',
+      targetX: 6,
+      targetY: 7,
+      input: '30',
+    });
+    assert.ok(right.ok, right.ok ? '' : right.reason);
+    assert.equal(byId(right.state, foe.id).hp, 500 - Math.round(dmg * 0.2) - dmg, '猜中吃满');
+    assert.ok(isRooted(byId(right.state, foe.id)), '猜中钉住');
+  });
+
+  test('斩仙飞刀：记录三回合后落刀，挪开就落空', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5)); // 6 期，灵力 100
+    teachSpell(mage, spellOf('zhan-xian-fei-dao')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'zhan-xian-fei-dao',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.equal(byId(r.state, foe.id).hp, 500, '刚记下时不动刀');
+
+    // 三个自己的回合（一回合 = 两个 END_TURN）
+    let cur = r.state;
+    for (let i = 0; i < 6; i++) cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const dmg = 40 + 10 * getRank(byId(cur, mage.id));
+    assert.equal(byId(cur, foe.id).hp, 500 - dmg, '三回合后刀落');
+
+    // 再来一次，这次让目标跑开
+    const again = applyAction(cur, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'zhan-xian-fei-dao',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(again.ok, again.ok ? '' : again.reason);
+    const runner = byId(again.state, foe.id);
+    const hpBefore = runner.hp;
+    runner.x = 10;
+    runner.y = 10;
+    let cur2 = again.state;
+    for (let i = 0; i < 6; i++) cur2 = applyAction(cur2, { type: 'END_TURN' }).state;
+    assert.equal(byId(cur2, foe.id).hp, hpBefore, '离记录点太远就落空');
+  });
+
+  test('呼名落马术：报兵种名，全场同种敌人一起落马', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期
+    teachSpell(mage, spellOf('hu-ming-luo-ma-shu')!);
+    const a = place2(s, 'B', 'militia', 4, 4);
+    const b = place2(s, 'B', 'militia', 9, 9);
+    const other = place2(s, 'B', 'body-cultivator', 8, 8);
+    for (const u of [a, b, other]) u.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'hu-ming-luo-ma-shu',
+      input: '民兵',
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const dmg = 12 + 3 * getRank(byId(r.state, mage.id));
+    assert.equal(byId(r.state, a.id).hp, 500 - dmg, '第一个民兵落马');
+    assert.equal(byId(r.state, b.id).hp, 500 - dmg, '远处的民兵也落马');
+    assert.equal(byId(r.state, other.id).hp, 500, '别的兵种不受影响');
+    assert.ok(isRooted(byId(r.state, a.id)), '落马就是定身');
+
+    // 叫一个不存在名字：失败且不扣灵力
+    const manaBefore = manaOf(byId(r.state, mage.id));
+    const miss = applyAction(r.state, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'hu-ming-luo-ma-shu',
+      input: '凤凰',
+    });
+    assert.equal(miss.ok, false, '叫不中就不该空放');
+    assert.equal(manaOf(byId(r.state, mage.id)), manaBefore, '失败不扣灵力');
+  });
+
+  // ── 簇 D · 效果转移（2026-11-14）──────────────────
+
+  test('张冠李戴：冲你来的伤害全部落到替身头上，替身死了就还给你', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6)); // 7 期，灵力上限 110（这一发要 95）
+    teachSpell(mage, spellOf('zhang-guan-li-dai')!);
+    setMana(mage, 999);
+    const decoy = place2(s, 'B', 'militia', 6, 7);
+    decoy.hp = 500;
+    const attacker = place2(s, 'B', 'body-cultivator', 5, 7);
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'zhang-guan-li-dai',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    const hpBefore = caster.hp;
+
+    // 有人打施法者：伤害落到替身
+    abilityApi.hurt(r.state, caster, 20, { source: byId(r.state, attacker.id) });
+    assert.equal(byId(r.state, mage.id).hp, hpBefore, '本体不掉血');
+    assert.equal(byId(r.state, decoy.id).hp, 480, '替身挨了这 20 点');
+
+    // 替身被打死之后，转移自动失效
+    abilityApi.killUnit(r.state, byId(r.state, decoy.id), byId(r.state, attacker.id), '测试击杀');
+    abilityApi.hurt(r.state, byId(r.state, mage.id), 10);
+    assert.equal(byId(r.state, mage.id).hp, hpBefore - 10, '替身没了就还给自己');
+  });
+
+  test('张冠李戴：法术挑的目标也会被换掉（定身转到替身身上）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6));
+    teachSpell(mage, spellOf('zhang-guan-li-dai')!);
+    setMana(mage, 999);
+    const decoy = place2(s, 'B', 'militia', 6, 7);
+    decoy.hp = 500;
+
+    // 敌方也来一个修士，用元磁神光（麻痹）打施法者
+    const foe = place2(s, 'B', 'qi-cultivator', 6, 8);
+    setCultivationExp(foe, expForRank(4));
+    teachSpell(foe, spellOf('yuan-ci-shen-guang')!);
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'zhang-guan-li-dai',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    r.state.current = 'B'; // 轮到敌方出手（否则"只能给自己人下命令"）
+    const hit = applyAction(r.state, {
+      type: 'HERO_SKILL',
+      unitId: foe.id,
+      skillId: 'yuan-ci-shen-guang',
+      targetX: 6,
+      targetY: 5, // 指向施法者（A 的修士）
+    });
+    assert.ok(hit.ok, hit.ok ? '' : hit.reason);
+    assert.ok(!isStunned(byId(hit.state, mage.id)), '本体不该被麻痹');
+    assert.ok(isStunned(byId(hit.state, decoy.id)), '麻痹转到替身身上');
+  });
+
+  // ── 簇 A · 时间与序列（2026-11-14，先做四条）────────
+
+  test('一颗金丹：把这一回合的行动额度全还回来，整场只能用一次', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('yi-ke-jin-dan')!);
+    setMana(mage, 999);
+    // 先把这一回合"花光"：走过、打过、额度清空
+    mage.moved = true;
+    mage.acted = true;
+    mage.moveSpent = 2;
+    mage.attacksLeft = 0;
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'yi-ke-jin-dan' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const u = byId(r.state, mage.id);
+    assert.equal(u.moved, false, '当作没走');
+    assert.equal(u.acted, false, '当作没出手');
+    assert.equal(u.moveSpent, 0, '脚程清零');
+    assert.ok((u.attacksLeft ?? 0) > 0, '攻击次数回满');
+
+    // 第二次：整场只能吞一次
+    setMana(byId(r.state, mage.id), 999);
+    r.state.current = 'A';
+    const again = applyAction(r.state, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'yi-ke-jin-dan' });
+    assert.equal(again.ok, false, '一颗金丹只能用一次');
+  });
+
+  test('缩地成寸：落点记下后，下一回合瞬移过去', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3)); // 4 期，灵力 80
+    teachSpell(mage, spellOf('suo-di-cheng-cun')!);
+    setMana(mage, 999);
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'suo-di-cheng-cun',
+      targetX: 8,
+      targetY: 5,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.equal(byId(r.state, mage.id).x, 6, '当回合不动');
+
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.equal(byId(cur, mage.id).x, 8, '下一回合开始就到位');
+    assert.equal(byId(cur, mage.id).y, 5, '纵坐标也对');
+  });
+
+  test('天外飞仙：蓄力一回合，下一回合移动力拉满', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('tian-wai-fei-xian')!);
+    setMana(mage, 999);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'tian-wai-fei-xian' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const before = movePower(r.state, byId(r.state, mage.id));
+
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.ok(movePower(cur, byId(cur, mage.id)) > before + 50, '下一回合一步千里');
+  });
+
+  test('苍蜣登阶：每 5 回合检定一次，还活着就长修为', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期
+    teachSpell(mage, spellOf('cang-qiang-deng-jie')!);
+    setMana(mage, 999);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'cang-qiang-deng-jie' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const expBefore = getExp(byId(r.state, mage.id));
+
+    /*
+     * 修士每回合本来就会涨修为（打坐/传承），所以只能比**增量差**：
+     * 普通回合涨多少 vs 第 5 回合涨多少，差的正好是检定的那一份。
+     */
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const passive = getExp(byId(cur, mage.id)) - expBefore;
+    assert.ok(passive >= 0, '没到第 5 回合，只有日常增长');
+
+    cur.turn = 5;
+    const expAt5 = getExp(byId(cur, mage.id));
+    let at5 = applyAction(cur, { type: 'END_TURN' }).state;
+    at5 = applyAction(at5, { type: 'END_TURN' }).state;
+    const onCheck = getExp(byId(at5, mage.id)) - expAt5;
+    assert.equal(onCheck - passive, 15, '第 5 回合多出检定的那 15 点');
+  });
+
+  // ── 世界阴面（2026-11-14）────────────────────────
+
+  test('世界阴面：第一发法术才建图，尺寸与阳面一致、全境阴影乱流', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6)); // 7 期，灵力 110
+    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    setMana(mage, 999);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.hp = 500;
+
+    assert.ok(!s.boards?.['shadow-world'], '没人碰它之前不建图');
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'xu-kong-fang-zhu',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const board = r.state.boards!['shadow-world'];
+    assert.ok(board, '第一发就把它建出来');
+    assert.equal(board.w, r.state.w, '宽和阳面一样');
+    assert.equal(board.h, r.state.h, '高和阳面一样');
+    assert.ok(board.tiles.every((t) => t.terrain === 'shadow'), '全境阴影乱流');
+
+    const banished = byId(r.state, foe.id);
+    assert.equal(banished.board, 'shadow-world', '人已经在阴面了');
+    assert.ok(!r.state.units.some((u) => u.id === foe.id && (u.board ?? 'earth') === 'earth'), '阳面那格空出来了');
+  });
+
+  test('世界阴面：每回合被撕一次，三回合后自己爬回阳面', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6));
+    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    setMana(mage, 999);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'xu-kong-fang-zhu',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    // B 的回合开始被撕一次（一回合 = 两个 END_TURN）
+    let cur = applyAction(r.state, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const afterOne = byId(cur, foe.id);
+    assert.equal(afterOne.board, 'shadow-world', '还在阴面');
+    assert.equal(afterOne.hp, 500 - 6, '被乱流撕掉 6 点（真伤）');
+
+    // 再转两轮：三回合到了就回来
+    for (let i = 0; i < 4; i++) cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const back = byId(cur, foe.id);
+    assert.equal(back.board ?? 'earth', 'earth', '回到阳面');
+    assert.ok(back.hp < 500, '阴面的伤不会白挨');
+  });
+
+  // ── 冥天大梦（2026-11-14）────────────────────────
+
+  test('冥天大梦：被困的人走不出圈，外面的人可以进来', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(8)); // 9 期，灵力 130
+    teachSpell(mage, spellOf('ming-tian-da-meng')!);
+    setMana(mage, 999);
+    const ally = place2(s, 'A', 'body-cultivator', 6, 6);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'ming-tian-da-meng' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const trapped = byId(r.state, ally.id);
+
+    // 圈内可以走，圈外不行（半径 3，圆心在施法者）
+    assert.equal(
+      CULTIVATION_HOOKS.canEnterTile!({ state: r.state, unit: trapped, x: 7, y: 6 }),
+      true,
+      '圈内可以走',
+    );
+    assert.equal(
+      CULTIVATION_HOOKS.canEnterTile!({ state: r.state, unit: trapped, x: 9, y: 9 }),
+      false,
+      '圈外走不过去',
+    );
+    // 没被困的人不受限制
+    const outsider = place2(r.state, 'B', 'militia', 2, 2);
+    assert.equal(
+      CULTIVATION_HOOKS.canEnterTile!({ state: r.state, unit: outsider, x: 9, y: 9 }),
+      true,
+      '圈外的人随便走',
+    );
+  });
+
+  test('冥天大梦：打死施术者，梦里的人回到入梦那一刻，施术者自己也被拉回来', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(8));
+    teachSpell(mage, spellOf('ming-tian-da-meng')!);
+    setMana(mage, 999);
+    const ally = place2(s, 'A', 'body-cultivator', 6, 6);
+    ally.hp = 30;
+    const killer = place2(s, 'B', 'militia', 6, 8);
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'ming-tian-da-meng' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    // 梦里被打了一顿、还挪了位置
+    const a = byId(r.state, ally.id);
+    a.hp = 5;
+    a.x = 7;
+    a.y = 6;
+    const hpBefore = 30;
+
+    // 打死施术者
+    abilityApi.killUnit(r.state, byId(r.state, mage.id), byId(r.state, killer.id), '测试击杀');
+
+    const back = byId(r.state, ally.id);
+    assert.equal(back.hp, hpBefore, '血量回到入梦那一刻');
+    assert.equal(back.x, 6, '位置也回到入梦那一刻（x）');
+    assert.equal(back.y, 6, '位置也回到入梦那一刻（y）');
+    assert.ok(r.state.units.some((u) => u.id === mage.id), '施术者自己也被拉回来');
+  });
+
+  test('冥天大梦：死在梦里的人不会因为梦醒而复活', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(8));
+    teachSpell(mage, spellOf('ming-tian-da-meng')!);
+    setMana(mage, 999);
+    const ally = place2(s, 'A', 'body-cultivator', 6, 6);
+    const killer = place2(s, 'B', 'militia', 6, 8);
+    ally.hp = 500;
+
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'ming-tian-da-meng' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    // 先在梦里死一个（真死）
+    abilityApi.killUnit(r.state, byId(r.state, ally.id), byId(r.state, killer.id), '测试击杀');
+    assert.ok(!r.state.units.some((u) => u.id === ally.id), '梦里死了就是死了');
+
+    // 再打死施术者：回滚不该把尸体也拉回来
+    abilityApi.killUnit(r.state, byId(r.state, mage.id), byId(r.state, killer.id), '测试击杀');
+    assert.ok(!r.state.units.some((u) => u.id === ally.id), '梦醒了也换不回已经死透的人');
+  });
+
+  // ── 烂柯棋局（2026-11-15）────────────────────────
+
+  test('烂柯棋局：从盘上抹掉（不挡路、不挨打），到期原样回来', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力 90
+    teachSpell(mage, spellOf('lan-ke-qi-ju')!);
+    setMana(mage, 999);
+    const ally = place2(s, 'A', 'body-cultivator', 6, 6);
+    ally.hp = 22;
+    setCultivationExp(ally, expForRank(2));
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'lan-ke-qi-ju',
+      targetX: 6,
+      targetY: 6,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.ok(!r.state.units.some((u) => u.id === ally.id), '盘上没有它了：不挡路也不挨打');
+    assert.ok((r.state.timeGap ?? []).some((g) => g.unit.id === ally.id), '快照存在局上');
+
+    // 三个自己的回合后回来
+    let cur = r.state;
+    for (let i = 0; i < 6; i++) cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const back = cur.units.find((u) => u.id === ally.id);
+    assert.ok(back, '回来了');
+    assert.equal(back!.x, 6, '回原位（x）');
+    assert.equal(back!.y, 6, '回原位（y）');
+    assert.equal(back!.hp, 22, '血量原样（快照复制回来）');
+    assert.equal(getRank(back!), 3, '境界也原样');
+  });
+
+  test('烂柯棋局：归来时格子被占就把对方挤开', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4));
+    teachSpell(mage, spellOf('lan-ke-qi-ju')!);
+    setMana(mage, 999);
+    const ally = place2(s, 'A', 'body-cultivator', 8, 5); // 射程 5 之内
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'lan-ke-qi-ju',
+      targetX: 8,
+      targetY: 5,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    // 趁它不在，有人站到了那个格子上
+    const squatter = place2(r.state, 'B', 'militia', 8, 5);
+
+    let cur = r.state;
+    for (let i = 0; i < 6; i++) cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const back = cur.units.find((u) => u.id === ally.id)!;
+    const pushed = cur.units.find((u) => u.id === squatter.id);
+    assert.equal(back.x, 8, '归位');
+    assert.equal(back.y, 5, '归位');
+    assert.ok(pushed, '对方只是被挤开，没有消失');
+    assert.ok(pushed!.x !== 8 || pushed!.y !== 5, '对方被挪开了');
+  });
+
+  test('烂柯棋局：挤不开的人被时间乱流卷走', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4));
+    teachSpell(mage, spellOf('lan-ke-qi-ju')!);
+    setMana(mage, 999);
+    const ally = place2(s, 'A', 'body-cultivator', 8, 5); // 射程 5 之内
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'lan-ke-qi-ju',
+      targetX: 8,
+      targetY: 5,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    // 把落点的人和它周围两圈全站满：挤不开
+    const squatter = place2(r.state, 'B', 'militia', 8, 5);
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        place2(r.state, 'B', 'militia', 8 + dx, 5 + dy);
+      }
+    }
+
+    let cur = r.state;
+    for (let i = 0; i < 6; i++) cur = applyAction(cur, { type: 'END_TURN' }).state;
+    assert.ok(!cur.units.some((u) => u.id === squatter.id), '挤不开就被时间乱流卷走');
+    assert.ok(cur.units.some((u) => u.id === ally.id), '归来的那位站住了');
+    assert.ok(
+      (cur.log ?? []).some((l) => JSON.stringify(l).includes('时间乱流')),
+      '战报要写清楚是被乱流卷走的',
+    );
+  });
+
+  // ── 天衍四九（2026-11-15）────────────────────────
+
+  test('天衍四九：再放一次回到存点，只回滚棋盘、账目照旧', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(8)); // 9 期，灵力 130
+    teachSpell(mage, spellOf('tian-yan-si-jiu')!);
+    setMana(mage, 200);
+    const ally = place2(s, 'A', 'body-cultivator', 7, 5);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+
+    // 第一次：存点
+    const save = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'tian-yan-si-jiu' });
+    assert.ok(save.ok, save.ok ? '' : save.reason);
+    assert.ok(save.state.tianyan, '存点留下了');
+
+    // 存点之后世界变了：友军挪位、另一个友军被打死、回合数也走了
+    let cur = save.state;
+    const a = byId(cur, ally.id);
+    a.x = 10;
+    a.y = 10;
+    byId(cur, mage.id).hp = 3;
+    cur.turn = 9;
+    const turnBefore = cur.turn;
+
+    // 第二次：回档
+    setMana(byId(cur, mage.id), 200);
+    const back = applyAction(cur, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'tian-yan-si-jiu' });
+    assert.ok(back.ok, back.ok ? '' : back.reason);
+
+    const restored = byId(back.state, ally.id);
+    assert.equal(restored.x, 7, '位置回到存点（x）');
+    assert.equal(restored.y, 5, '位置回到存点（y）');
+    assert.equal(byId(back.state, mage.id).hp, 20, '血量回到存点');
+    assert.equal(back.state.turn, turnBefore, '回合数不回滚（账目留着）');
+    assert.ok(!back.state.tianyan, '存点用掉了');
+    assert.ok(
+      (back.state.log ?? []).some((l) => JSON.stringify(l).includes('抹去')),
+      '战报要写明这几回合被抹去',
+    );
+  });
+
+  test('天衍四九：施法者倒下时自动回档（人遁其一）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(8));
+    teachSpell(mage, spellOf('tian-yan-si-jiu')!);
+    setMana(mage, 200);
+    const killer = place2(s, 'B', 'militia', 6, 7);
+
+    const save = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'tian-yan-si-jiu' });
+    assert.ok(save.ok, save.ok ? '' : save.reason);
+    const ally = place2(save.state, 'A', 'body-cultivator', 8, 5);
+    byId(save.state, ally.id).hp = 7;
+
+    // 他被打死：存点还在，自动回档
+    abilityApi.killUnit(save.state, byId(save.state, mage.id), byId(save.state, killer.id), '测试击杀');
+    const back = save.state.units.find((u) => u.id === mage.id);
+    assert.ok(back, '人回来了');
+    assert.equal(back!.hp, 20, '血量是存点那一刻的');
+    assert.ok(!save.state.tianyan, '存点用掉了');
+  });
+
+  // ── 簇 E · 绝学（2026-11-15）──────────────────────
+
+  test('不周山断：击退并沉默，被沉默的人念不出法术', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(5)); // 6 期，灵力 100
+    teachSpell(mage, spellOf('bu-zhou-shan-duan')!);
+    setMana(mage, 999);
+    const foe = place2(s, 'B', 'qi-cultivator', 6, 7);
+    setCultivationExp(foe, expForRank(4));
+    teachSpell(foe, spellOf('palm-thunder')!);
+    setMana(foe, 999);
+    foe.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'bu-zhou-shan-duan',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const hit = byId(r.state, foe.id);
+    assert.ok(hit.hp < 500, '挨了伤害');
+    assert.equal(hit.y, 9, '被推远两格');
+    assert.ok(((hit.status?.['spell-silence'] as number) ?? 0) > 0, '挂上了沉默');
+
+    // 轮到他出手：法术放不出来，理由要说沉默
+    r.state.current = 'B';
+    const silenced = applyAction(r.state, {
+      type: 'HERO_SKILL',
+      unitId: foe.id,
+      skillId: 'palm-thunder',
+      targetX: 6,
+      targetY: 5,
+    });
+    assert.equal(silenced.ok, false, '沉默期间不能施法');
+    assert.ok((silenced.ok ? '' : silenced.reason).includes('沉默'), `理由要说沉默：${silenced.ok ? '' : silenced.reason}`);
+  });
+
+  test('以气御剑：射程从飞剑算起，没有剑就放不出来', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期
+    teachSpell(mage, spellOf('yi-qi-yu-jian')!);
+    setMana(mage, 999);
+    const foe = place2(s, 'B', 'militia', 12, 5); // 离人 6 格，超出"人的射程"
+    foe.hp = 500;
+
+    // 没剑：放不出来
+    const noSword = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'yi-qi-yu-jian',
+      targetX: 12,
+      targetY: 5,
+    });
+    assert.equal(noSword.ok, false, '青木剑不在场就御不动');
+    assert.ok((noSword.ok ? '' : noSword.reason).includes('剑'), `理由要说剑：${noSword.ok ? '' : noSword.reason}`);
+
+    // 把剑放到目标旁边：射程从剑算，够得着
+    place2(s, 'A', 'cultivation-artifact-wood', 10, 5);
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'yi-qi-yu-jian',
+      targetX: 12,
+      targetY: 5,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.ok(byId(r.state, foe.id).hp < 500, '从剑的位置发出这一剑');
+  });
+
+  test('虚无生道：灵力见底的那一刻自动续满', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(4)); // 5 期，灵力上限 90
+    teachSpell(mage, spellOf('xu-wu-sheng-dao')!);
+    teachSpell(mage, spellOf('palm-thunder')!);
+    setMana(mage, 999);
+
+    // 先挂上虚无生道（70）
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'xu-wu-sheng-dao' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const caster = byId(r.state, mage.id);
+    // 手动把灵力压到"刚好够放一发掌心雷"，放完就见底
+    setMana(caster, 50);
+    const foe = place2(r.state, 'B', 'militia', 6, 7);
+    foe.hp = 500;
+
+    const hit = applyAction(r.state, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'palm-thunder',
+      targetX: 6,
+      targetY: 7,
+    });
+    assert.ok(hit.ok, hit.ok ? '' : hit.reason);
+    assert.ok(manaOf(byId(hit.state, mage.id)) > 0, '见底之后又续回来了');
+  });
+
+  // ── 吐纳术 / 罡风（2026-11-13）────────────────────
+  //
+  // 「用法术补强度」的头两发：一个补成长（环境灵气换修为），
+  // 一个补面积（远距离、大范围、无视护甲）。
+  // 这一组断言守的是同一件事——**按钮上写的数就是实际发生的数**。
+
+  /** 把某一格的灵气钉死（跳过 stepQiField，免得地形缺省来搅局） */
+  const setQi = (s: GameState, x: number, y: number, qi: number) => {
+    s.tiles[idx(s, x, y)] = { terrain: 'plain', cityId: null, custom: { qi } };
+  };
+
+  test('吐纳术：抽走一半灵气换修为，账面按 2:1 平账', () => {
+    const { s } = spellScene();
+    const mon = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mon, expForRank(5)); // 6 期
+    teachSpell(mon, spellOf('spirit-breath')!);
+    setQi(s, 6, 5, 100);
+
+    const card = heroSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath');
+    assert.ok(card, '学会之后技能栏里要有它');
+    assert.ok(card!.ready, `灵气和灵力都够，就该能点：${card!.notReadyReason}`);
+
+    const expBefore = getExp(mon);
+    const manaBefore = manaOf(mon);
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mon.id, skillId: 'spirit-breath' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    const after = r.state.units.find((u) => u.id === mon.id)!;
+    const exp = spiritBreathExp(100, 6);
+    assert.equal(exp, 24, '100 的一半是 50，2 换 1 得 25，被 6 期上限 24 截掉 1');
+    assert.equal(getExp(after) - expBefore, exp, '修为按算出来的数入账');
+    assert.equal(
+      qiAt(r.state, 6, 5),
+      100 - exp * SPIRIT_BREATH_QI_PER_EXP,
+      '抽走的灵气 = 修为 × 每点修为的灵气（账要平）',
+    );
+    assert.equal(manaOf(after), manaBefore - SPIRIT_BREATH_COST, '扣灵力');
+  });
+
+  test('吐纳术：低境界有上限、灵气太薄时是灰的且不扣灵力', () => {
+    const { s } = spellScene();
+    const mon = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mon, expForRank(1)); // 2 期
+    teachSpell(mon, spellOf('spirit-breath')!);
+    setQi(s, 6, 5, 100);
+
+    assert.equal(spiritBreathCap(2), 8, '2 期一口最多 8 点（约两回合打坐）');
+    assert.equal(spiritBreathExp(100, 2), 8, '满灵气也只给上限那么多');
+
+    setQi(s, 6, 5, SPIRIT_BREATH_MIN_QI - 1);
+    const card = heroSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath')!;
+    assert.equal(card.ready, false, '灵气不够时不该是可点的');
+    assert.ok(card.notReadyReason?.includes('灵气'), `理由要说灵气：${card.notReadyReason}`);
+
+    const manaBefore = manaOf(mon);
+    const r = applyAction(s, { type: 'HERO_SKILL', unitId: mon.id, skillId: 'spirit-breath' });
+    assert.equal(r.ok, false, '硬放要被拒');
+    assert.equal(manaOf(s.units.find((u) => u.id === mon.id)!), manaBefore, '失败不扣灵力');
+  });
+
+  test('罡风：半径内全中、半径外不中，伤害无视护甲', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3)); // 4 期：刚好够门槛
+    teachSpell(mage, spellOf('gang-wind')!);
+
+    const onPoint = place2(s, 'B', 'militia', 7, 5); // 落点正上
+    const edge = place2(s, 'B', 'militia', 6, 6); // 距落点 2 格，压线
+    const outside = place2(s, 'B', 'militia', 9, 7); // 距落点 4 格
+    for (const u of [onPoint, edge, outside]) u.hp = 500;
+
+    const dmg = gangWindDamage(4);
+    const manaBefore = manaOf(mage);
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'gang-wind',
+      targetX: 7,
+      targetY: 5,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    const hpOf = (id: string) => r.state.units.find((u) => u.id === id)!.hp;
+    assert.equal(hpOf(onPoint.id), 500 - dmg, `落点上要正好掉 ${dmg}（民兵 1 甲不参与）`);
+    assert.equal(hpOf(edge.id), 500 - dmg, `半径 ${GANG_WIND_RADIUS} 内（含斜角）都要中`);
+    assert.equal(hpOf(outside.id), 500, '半径外的不能波及');
+    assert.equal(
+      manaOf(r.state.units.find((u) => u.id === mage.id)!),
+      manaBefore - GANG_WIND_COST,
+      '扣灵力',
+    );
+  });
+
+  test('罡风：空放不扣灵力，超射程直接拒', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3));
+    teachSpell(mage, spellOf('gang-wind')!);
+
+    const manaBefore = manaOf(mage);
+    const empty = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'gang-wind',
+      targetX: 7,
+      targetY: 5,
+    });
+    assert.equal(empty.ok, false, '圈里没人就该被拒');
+    assert.equal(manaOf(s.units.find((u) => u.id === mage.id)!), manaBefore, '空放不花灵力');
+
+    const far = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'gang-wind',
+      targetX: 14,
+      targetY: 14,
+    });
+    assert.equal(far.ok, false, '超出射程应该被拒');
+    assert.ok(far.ok ? '' : /射程|太远/.test(far.reason), `理由要说射程：${far.ok ? '' : far.reason}`);
+  });
+
+  test('罡风：4 期才学得会——法术位之外还有一道境界门槛', () => {
+    const { s, sect } = spellScene();
+    const low = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(low, expForRank(2)); // 3 期
+    assert.equal(spellOf('gang-wind')!.minRank, GANG_WIND_MIN_RANK, '法术池里要登记门槛');
+
+    const r = doAction(s, sect.id, 'research:gang-wind');
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+
+    const early = doAction(r.state, low.id, 'learn:gang-wind');
+    assert.equal(early.ok, false, '3 期不该学得会');
+    assert.ok(early.ok ? '' : /境界/.test(early.reason), `理由要说境界：${early.ok ? '' : early.reason}`);
+
+    // 藏经阁在 (6,4)，所以 4 期那位要站在它旁边（(7,4)）——否则会先被"站远"拦下
+    const mid = place2(r.state, 'A', 'qi-cultivator', 7, 4);
+    setCultivationExp(mid, expForRank(3)); // 4 期
+    const ok = doAction(r.state, mid.id, 'learn:gang-wind');
+    assert.ok(ok.ok, ok.ok ? '' : ok.reason);
   });
 
   test('宗门大殿的按钮：研发一组、遗弃一组，遗弃带确认文案', () => {

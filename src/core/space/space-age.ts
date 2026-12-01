@@ -44,6 +44,7 @@ import {
   tickMoonBases,
 } from './moon-base.ts';
 import { boardIdOf } from '../board.ts';
+import { PLAYER_ORDER } from '../types.ts';
 import { MOON_BOARD } from './moon.ts';
 import { ASTRONAUT } from './astronaut.ts';
 import { createStarmap, lanesFrom, MOON_LANE_TURNS, nodeName, nodeOf, peekStarmap, starmapOf } from './starmap.ts';
@@ -349,7 +350,7 @@ export const SPACE_AGE: Expansion = {
        * 而且对手得读得到"还有几回合到"，才谈得上在落点等它。
        * 每方一条（取最近的那一枚），不按人头刷屏。
        */
-      for (const owner of ['A', 'B', 'C', 'D'] as const) {
+      for (const owner of PLAYER_ORDER) {
         if (transitCountOf(state, owner) === 0) continue;
         const trips = (state.transit ?? []).filter((t) => t.owner === owner);
         const soonest = Math.min(...trips.map((t) => Math.max(0, t.left)));

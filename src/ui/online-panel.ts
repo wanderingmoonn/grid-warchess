@@ -1,24 +1,14 @@
-/**
- * 联机面板。
- *
- * 干的事很少：把当前这局挂到网上、拿一个房间码，或者用别人的码坐进去。
- * 真正麻烦的部分（提交、轮询、迷雾归属）在 main.ts 和 net/room.ts 里，
- * 这里只负责把状态说人话。
- *
- * 一块要特别注意的文案：迷雾在联机模式下仍然是"界面不给你看"，
- * 不是密码学意义上的安全。写清楚比藏着好——
- * 谁都能 F12，别让人以为这游戏能防外挂。
- */
-
 import { DEFAULT_PLAYER_NAMES } from '../core/setup.ts';
 import { seatsOf } from '../core/types.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
+import { uiIcon } from './icons.ts';
+import { copyText, showManualCopy } from './clipboard.ts';
+import { inviteLink } from '../net/invite.ts';
 import {
-  claimSeat,
+  connectRoom,
   createRoom,
   fetchRoom,
   loadSeat,
-  newToken,
   normalizeCode,
   probeCloud,
   type CloudProbe,
@@ -27,15 +17,24 @@ import {
 } from '../net/room.ts';
 
 export interface OnlineHost {
-  /** 当前本地这局，用来"挂到网上" */
-  currentState(): GameState;
   room(): RoomSeat | null;
   /** 进入房间：把云端那一局装进本地 */
   enter(seat: RoomSeat, snapshot: RoomSnapshot): void;
-  /** 以观战身份进入：不占座、不写云端，只看（两个席位都有人的时候用） */
-  watch(code: string, snapshot: RoomSnapshot): void;
   /** 退出房间，回到本机对局 */
   leave(): void;
+  sync(): Promise<void>;
+  /**
+   * 一句话说清"要上传的是哪一局"（2026-11-19）。
+   *
+   * 用户报过"一进联机就被锁在一张不认识的图上"：那不是联机的错，
+   * 是他本机还停着上一次的关卡存档，创建房间时被原样传了上去。
+   * 面板必须先把这件事说清，再让人点创建。
+   */
+  describe(): string;
+  /** 放弃当前这局，去开一局新的（关卡/对局面板） */
+  newGame(): void;
+  /** 建房前整理这一局（普通对局要把电脑关掉，否则 B 席是"电脑的座"，真人坐不进去） */
+  prepareRoom(): GameState;
 }
 
 export function openOnlinePanel(host: OnlineHost): void {
@@ -49,6 +48,7 @@ export function openOnlinePanel(host: OnlineHost): void {
   let busy = false;
   let closed = false;
   let codeInput = '';
+  let roomFog = true;
   let timer = 0;
   /** 云端自检结果：null = 还在查 */
   let probe: CloudProbe | null = null;
@@ -84,7 +84,7 @@ export function openOnlinePanel(host: OnlineHost): void {
     if (probing || !probe) {
       return '<div class="cloud-probe wait">正在检查云端连通…</div>';
     }
-    if (probe.ok) return '<div class="cloud-probe ok">云端连通正常</div>';
+    if (probe.ok) return `<div class="cloud-probe ok">${uiIcon('ready')}<span>云端连通正常</span></div>`;
     return `<div class="cloud-probe bad">${escapeHtml(probe.message)}</div>`;
   };
 
@@ -115,7 +115,7 @@ export function openOnlinePanel(host: OnlineHost): void {
       mask.innerHTML = `
         <div class="modal modal-narrow">
           <div class="modal-head">
-            <h2>联机 / 云存档</h2>
+            <h2 class="modal-title-ico">${uiIcon('online')}联机 / 云存档</h2>
             <p>把这一局存到网上，拿一个房间码。同学用手机输入这六个字符就能接着打。</p>
           </div>
           <div class="modal-body">
@@ -128,12 +128,17 @@ export function openOnlinePanel(host: OnlineHost): void {
             <section class="field">
               <div class="field-label">把当前这局放到网上</div>
               <div class="field-hint">
-                会以你现在执的一方入座，顺便把这局原样传上去。
-                之后每一步都在本机走，点「结束回合」才提交给对方。
+                可以开一局标准棋，或用当前地图和规则建房。
               </div>
+              <label><input type="checkbox" data-field="fog" ${roomFog ? 'checked' : ''}> 战争迷雾</label>
+              <div class="online-current">当前这局：<b>${escapeHtml(host.describe())}</b></div>
               <button class="btn btn-primary btn-block" data-act="create" ${busy ? 'disabled' : ''}>
-                ${busy ? '正在创建…' : '创建房间'}
+                ${busy ? '正在创建…' : '创建房间（标准双人局 12×12）'}
               </button>
+              <button class="btn btn-block" data-act="create-current" ${busy ? 'disabled' : ''}>
+                用上面这局建房（房主自己挑的图/关卡）
+              </button>
+              <button class="btn btn-block" data-act="new-game">不是这局——去开一局新的</button>
             </section>
 
             <section class="field">
@@ -146,7 +151,7 @@ export function openOnlinePanel(host: OnlineHost): void {
               </div>
               <div class="field-hint">
                 可以直接把整条邀请链接黏进来，代码会自己认出来。
-                「只看」不用抢座位，两个席位都满了也能进去看——给的是全图视角。
+                迷雾对局也能观战：观众看到的是全知视角。
               </div>
             </section>
 
@@ -154,9 +159,7 @@ export function openOnlinePanel(host: OnlineHost): void {
               <div class="field-label">须知</div>
               <ul class="online-notes">
                 <li>房间码就是钥匙，谁拿到谁能进，也就只能进这一局。</li>
-                <li>对方没提交之前，看不到你这个回合的走法——你能存档、能离线、能慢慢想。</li>
-                <li>想旁观一局？用「只看」进来，不占座位，用的是全图视角。</li>
-                <li>战争迷雾在联机里是<b>界面层面</b>的约定，不是加密：存档整局存在云上，别拿它当防外挂。</li>
+                <li>迷雾对局只下发本席位可见的局面。</li>
               </ul>
             </section>
           </div>
@@ -175,7 +178,7 @@ export function openOnlinePanel(host: OnlineHost): void {
     // 这张桌子有几个座：房间里的 config 说了算（老房间没有 playerCount = 两人局）
     const tableSeats: PlayerId[] = snap ? seatsOf(snap.state) : ['A', 'B'];
     const others = tableSeats.filter((x) => x !== room.seat);
-    const emptySeats = snap ? others.filter((x) => snap.seats[x] === null) : [];
+    const emptySeats = snap ? others.filter((x) => !snap.seats[x] && !snap.aiSeats.includes(x)) : [];
     const allSeated = snap !== null && emptySeats.length === 0;
 
     let status = '正在读取房间状态…';
@@ -201,14 +204,16 @@ export function openOnlinePanel(host: OnlineHost): void {
     mask.innerHTML = `
       <div class="modal modal-narrow">
         <div class="modal-head">
-          <h2>房间 ${room.code}</h2>
-          <p>${isWatcher ? '你是观战者：不占座位，看的是全图。' : `你执 ${seatName(room.seat)}。`}</p>
+          <h2 class="modal-title-ico">${uiIcon('online')}房间 ${room.code}</h2>
+          <p>${isWatcher ? '你是观战者：不占座位，看的是全知视角。' : `你执 ${seatName(room.seat)}。`}</p>
         </div>
         <div class="modal-body">
-          <div class="room-code">${room.code}</div>
-          <div class="room-actions">
-            <button class="btn btn-primary" data-act="copy-code">复制代码</button>
-            <button class="btn" data-act="copy-link">复制邀请链接</button>
+          <div class="room-code-card">
+            <div class="room-code">${room.code}</div>
+            <div class="room-actions">
+              <button class="btn btn-primary" data-act="copy-code">复制代码</button>
+              <button class="btn" data-act="copy-link">复制邀请链接</button>
+            </div>
           </div>
 
           <div class="room-status ${statusKind}">${escapeHtml(status)}</div>
@@ -220,7 +225,7 @@ export function openOnlinePanel(host: OnlineHost): void {
               ${tableSeats
                 .map((p) => {
                   const mine = room.seat === p && !isWatcher;
-                  const taken = snap ? snap.seats[p] !== null : false;
+                  const taken = snap ? snap.seats[p] || snap.aiSeats.includes(p) : false;
                   const tag = mine ? '（你）' : taken ? '' : '（空着）';
                   return `<span class="seat-chip ${mine ? 'mine' : ''} ${taken ? '' : 'open'}">${p} ${seatName(p)}${tag}</span>`;
                 })
@@ -229,15 +234,14 @@ export function openOnlinePanel(host: OnlineHost): void {
             </div>
             <div class="field-hint">
               ${snap ? (allSeated ? '人都到齐了。' : `还有 ${emptySeats.length} 个席位空着。`) : ''}
-              ${isWatcher ? '观战位不占座，多几个人同时看也不会互相挤掉。' : '换设备时，重新打开邀请链接就能回到你自己的席位。'}
+              ${isWatcher ? '观战位不占座，多几个人同时看也不会互相挤掉。' : '同一浏览器刷新会回到原席；新浏览器会安排到空席，不会复制房主身份。'}
             </div>
           </section>
 
           <section class="field">
             <div class="field-label">怎么走</div>
             <ul class="online-notes">
-              <li>在本机把这一回合走完，点「结束回合」＝提交，对面下次打开就能看到。</li>
-              <li>提交之前关掉页面也没关系，草稿存在这台设备的浏览器里。</li>
+              <li>每步由服务器确认，刷新后可以继续。点「结束回合」交给下一席。</li>
               <li>不想接着打了可以退出房间，本机原来的对局还在。</li>
             </ul>
           </section>
@@ -255,7 +259,7 @@ export function openOnlinePanel(host: OnlineHost): void {
     const room = host.room();
     if (!room) return;
     try {
-      snapshot = await fetchRoom(room.code);
+      snapshot = await fetchRoom(room.code, room);
       error = snapshot ? '' : '云端找不到这个房间了';
     } catch (err) {
       error = err instanceof Error ? err.message : '读取失败';
@@ -263,92 +267,27 @@ export function openOnlinePanel(host: OnlineHost): void {
     if (!closed) paint();
   };
 
-  const doCreate = async () => {
+  /** 建房模式：standard = 现造一局标准双人局；current = 用房主本机这局 */
+  const doCreate = async (mode: 'standard' | 'current') => {
     busy = true;
     error = '';
     paint();
-    const state = host.currentState();
     try {
-      const token = newToken();
-      const seat = await createRoom(state, state.current, token);
-      host.enter(seat, {
-        code: seat.code,
-        state,
-        turn: state.turn,
-        current: state.current,
-        updatedAt: new Date().toISOString(),
-        seats: {
-          A: seat.seat === 'A' ? token : null,
-          B: seat.seat === 'B' ? token : null,
-          C: seat.seat === 'C' ? token : null,
-          D: seat.seat === 'D' ? token : null,
-        },
-      });
+      const joined = await createRoom(mode, mode === 'current' ? host.prepareRoom() : undefined, roomFog);
+      if (closed) return;
+      host.enter(joined.seat, joined.snapshot);
     } catch (err) {
       error = err instanceof Error ? err.message : '创建失败';
-      // 失败了就让自检把话说明白：同一句话背后可能是域名、密钥、断网三种情况
-      void runProbe();
-    }
-    busy = false;
-    if (!closed) {
-      paint();
-      void refresh();
-    }
-  };
-
-  const doJoin = async () => {
-    const code = normalizeCode(codeInput);
-    if (code.length < 4) {
-      error = '房间码太短了，再确认一下';
-      paint();
-      return;
-    }
-
-    busy = true;
-    error = '';
-    paint();
-    try {
-      const snapshotNow = await fetchRoom(code);
-      if (!snapshotNow) {
-        error = `没有找到代码为 ${code} 的房间`;
-      } else {
-        // 优先回到自己原来的席位（靠本机存的令牌），否则坐空位。
-        // 观战记录不能拿来抢座：那条记录里的 seat 是占位用的 'A'，不是真的坐过 A。
-        const saved = loadSeat(code);
-        const mine = saved && !saved.spectator ? saved : null;
-        const token = saved?.token ?? newToken();
-        // 这张桌子有几个座，由房间里的 config 决定（老房间没有 playerCount = 两人局）
-        const seats = seatsOf(snapshotNow.state);
-        const order: PlayerId[] = mine
-          ? [mine.seat, ...seats.filter((x) => x !== mine!.seat)]
-          : seats;
-        let seated: PlayerId | null = null;
-        for (const seat of order) {
-          if ((await claimSeat(code, seat, token)) === 'ok') {
-            seated = seat;
-            break;
-          }
-        }
-        if (!seated) {
-          // 两个座位都满了——别再拦人，直接转观战
-          host.watch(code, snapshotNow);
-          close();
-          return;
-        }
-        host.enter({ code, seat: seated, token }, snapshotNow);
-        close();
-        return;
+    } finally {
+      busy = false;
+      if (!closed) {
+        paint();
+        if (host.room()) void refresh();
       }
-    } catch (err) {
-      error = err instanceof Error ? err.message : '进入失败';
-      void runProbe();
     }
-    busy = false;
-    if (!closed) paint();
   };
 
-  /** 只看：不抢座，任何房间只要存在就能进去看 */
-  const doWatch = async () => {
+  const doJoin = async (watchOnly: boolean) => {
     const code = normalizeCode(codeInput);
     if (code.length < 4) {
       error = '房间码太短了，再确认一下';
@@ -359,20 +298,20 @@ export function openOnlinePanel(host: OnlineHost): void {
     error = '';
     paint();
     try {
-      const snapshotNow = await fetchRoom(code);
-      if (!snapshotNow) {
-        error = `没有找到代码为 ${code} 的房间`;
-      } else {
-        host.watch(code, snapshotNow);
-        close();
+      const joined = await connectRoom(code, watchOnly, loadSeat(code));
+      if (closed) return;
+      if (!joined) {
+        error = '没有找到这个房间';
         return;
       }
+      host.enter(joined.seat, joined.snapshot);
+      close();
     } catch (err) {
-      error = err instanceof Error ? err.message : '进入失败';
-      void runProbe();
+      error = err instanceof Error ? err.message : '进入房间失败';
+    } finally {
+      busy = false;
+      if (!closed) paint();
     }
-    busy = false;
-    if (!closed) paint();
   };
 
   mask.addEventListener('click', (e) => {
@@ -385,11 +324,20 @@ export function openOnlinePanel(host: OnlineHost): void {
     if (!act) return;
 
     if (act === 'close') close();
-    if (act === 'create') void doCreate();
-    if (act === 'join') void doJoin();
-    if (act === 'watch') void doWatch();
-    if (act === 'refresh') void refresh();
+    if (act === 'create') void doCreate('standard');
+    if (act === 'create-current') void doCreate('current');
+    if (act === 'join') void doJoin(false);
+    if (act === 'watch') void doJoin(true);
+    if (act === 'refresh') {
+      void host.sync();
+      void refresh();
+    }
     if (act === 'probe') void runProbe();
+    if (act === 'new-game') {
+      close();
+      host.newGame();
+      return;
+    }
     if (act === 'leave') {
       host.leave();
       close();
@@ -398,19 +346,36 @@ export function openOnlinePanel(host: OnlineHost): void {
     if (act === 'copy-code' || act === 'copy-link') {
       const room = host.room();
       if (!room) return;
-      // 邀请链接必须在当前地址上加参数，不能拼一个干净的 origin+path：
-      // 分享出来的站点是靠 ?sharecode=… 才放行的，把它丢了对方会直接 403。
-      const url = new URL(location.href);
-      url.searchParams.set('room', room.code);
-      const text = act === 'copy-code' ? room.code : url.toString();
-      void navigator.clipboard?.writeText(text);
+      const text = act === 'copy-code' ? room.code : inviteLink(room.code, location.href);
       const btn = target.closest<HTMLElement>('[data-act]');
-      if (btn) btn.textContent = '已复制';
+      /*
+       * 写成功才改文案。
+       *
+       * 第一版是 `void navigator.clipboard?.writeText(text)` 紧跟一句
+       * 「已复制」：writeText 是异地的 Promise，HTTP 页面上接口干脆不存在，
+       * 两步都没被察觉——按钮写着已复制，粘出来是空的（2026-11-30 复现）。
+       */
+      void copyText(text).then((result) => {
+        if (result === 'ok') {
+          if (btn?.isConnected) {
+            const label = btn.textContent;
+            btn.textContent = '已复制';
+            window.setTimeout(() => {
+              if (btn.isConnected) btn.textContent = label;
+            }, 1600);
+          }
+          return;
+        }
+        // 两条路都被拒：给一个能选中复制的地方，别让按钮假装成功
+        if (btn?.isConnected) btn.textContent = '请手动复制';
+        showManualCopy(text, act === 'copy-code' ? '房间码' : '邀请链接');
+      });
     }
   });
   mask.addEventListener('input', (e) => {
     const input = e.target as HTMLInputElement;
     if (input.dataset.field === 'code') codeInput = input.value.toUpperCase();
+    if (input.dataset.field === 'fog') roomFog = input.checked;
   });
 
   paint();

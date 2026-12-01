@@ -45,6 +45,7 @@
  * `climate.ts` 放类型、季节、海陆距离、效果表；`climateAt` 搬到了这里。
  */
 import type { GameState, Terrain } from '../types.ts';
+import { setBoardTile } from '../board.ts';
 import {
   coastClassOf,
   seasonOf,
@@ -227,6 +228,7 @@ export const TUNING: ClimateTuning = {
   latitudeSpread: 55,
   coastAmp: { coastal: 60, nearshore: 85, inland: 115, shore: 105, shallow: 95, deep: 85 },
   terrain: {
+    shadow: { temp: 0, wet: 0, evap: 0, heat: 0 },
     plain: { temp: 0, wet: 62, evap: 2.6, heat: 480 },
     forest: { temp: -25, wet: 78, evap: 3.4, heat: 420 },
     hill: { temp: -30, wet: 72, evap: 3.0, heat: 450 },
@@ -308,7 +310,7 @@ export function isWaterTerrain(t: Terrain | undefined): boolean {
 }
 
 /**
- * 这一格离最近的陆地有几格（切比雪夫距离，只看边圈）。水格用它判"够不够外海"。
+ * 这一格离最近的陆地有几格（曼哈顿距离，只看边圈）。水格用它判"够不够外海"。
  *
  * 为什么不用 `coastClassOf` 的 deep 档：那个要求方圆 7 格没有陆地，
  * 而小地图上整片海都能在 7 格内摸到岸——于是每一格都是"沿岸"，
@@ -319,7 +321,7 @@ export function distToLandOf(s: GameState, x: number, y: number): number {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         // 只看这一圈的边：内圈上一轮已经查过了
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        if (Math.abs(dx) + Math.abs(dy) !== r) continue;
         const t = tileAt(s, x + dx, y + dy);
         if (!t) continue;
         if (!isWaterTerrain(t.terrain)) return r;
@@ -628,9 +630,11 @@ export function stepWind(s: GameState): void {
       const ry = gy + (gx * cross) / 1000;
       const wx = prev.x + Math.round((rx * TUNING.windGrad) / 1000);
       const wy = prev.y + Math.round((ry * TUNING.windGrad) / 1000);
-      tile.custom ??= {};
-      tile.custom.windX = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wx));
-      tile.custom.windY = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wy));
+      const windX = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wx));
+      const windY = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wy));
+      if (tile.custom?.windX !== windX || tile.custom?.windY !== windY) {
+        setBoardTile(s, i, { ...tile, custom: { ...tile.custom, windX, windY } });
+      }
     }
   }
 }
@@ -785,8 +789,7 @@ function stepTemperature(s: GameState): void {
   for (let i = 0; i < n; i++) {
     const tile = s.tiles[i];
     if (!tile) continue;
-    tile.custom ??= {};
-    tile.custom.temp = next[i]!;
+    if (tile.custom?.temp !== next[i]) setBoardTile(s, i, { ...tile, custom: { ...tile.custom, temp: next[i] } });
   }
 }
 
@@ -884,8 +887,7 @@ function stepHumidity(s: GameState): void {
   for (let i = 0; i < n; i++) {
     const tile = s.tiles[i];
     if (!tile) continue;
-    tile.custom ??= {};
-    tile.custom.wet = b[i]!;
+    if (tile.custom?.wet !== b[i]) setBoardTile(s, i, { ...tile, custom: { ...tile.custom, wet: b[i] } });
   }
 }
 

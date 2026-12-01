@@ -6,9 +6,9 @@
  */
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
-import { abilityById, abilityNames } from './ability-registry.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
-import { LAST_STAND_BONUS, activeExpansions, unitSourceOf } from './expansions.ts';
+import { abilityById, abilityNames } from './ability-registry.ts';
+import { activeExpansions, unitSourceOf } from './expansions.ts';
 import { adjacentRequirementText, heightOfTerrain, nearSpecText, splashRadiusOf, splashRatioOf } from './rules.ts';
 import { buildListOf } from './build-list.ts';
 import { canUseType } from './draft.ts';
@@ -29,6 +29,12 @@ export interface TerrainInfo {
 }
 
 export const TERRAIN_INFO: Record<Terrain, TerrainInfo> = {
+  shadow: {
+    name: '阴影乱流',
+    cost: '2 移动力',
+    defense: '无加成',
+    note: '世界阴面唯一的地貌：站上去每回合被撕掉一段血。',
+  },
   plain: {
     name: '平原',
     cost: '1 移动力',
@@ -184,14 +190,32 @@ export function describeUnit(
   // allow.types 里存的是兵种 id，写给人看得翻成名字（本局兵种表优先，原版表兜底）
   const nameOf = (id: string): string => s.unitTypes[id]?.name ?? UNIT_TYPES[id]?.name ?? id;
 
-  // 哀兵必胜：这条加成写在伤害结算里，面板上不写就等于没有——
-  // 玩家只看到"我打它 13 点"，永远不知道为什么是 14。
-  if (owner && s.firstCityLost === owner) {
-    lines.push(
-      `哀兵必胜：本方丢过首城，全军伤害 ×${(1 + LAST_STAND_BONUS).toFixed(2)}（+${Math.round(
-        LAST_STAND_BONUS * 100,
-      )}%，野战、反击、攻城都算）`,
-    );
+  /*
+   * ── 「特殊能力」总览 + 每条说明 ────────────────────────────────
+   *
+   * 2026-12-01 一度删掉过，**又加回来了**（作者原话："最方便的观看地方还是这里，
+   * 不然还要去看规则书，来回翻找不好"）。
+   *
+   * 删的理由是"上方技能按钮已经写过了"。但实际上：
+   *   · 按钮只管**可点的技能**，被动能力（加速衰老、断传承、痴愚）根本没按钮；
+   *   · 按钮的说明在 `title` 里，要**悬停**才看得到，手机上等于没有；
+   *   · 玩家想知道"这东西还有什么本事"，最顺的地方就是这一屏文字。
+   *
+   * 挤占该看信息的问题改在别处解决了：**扩展补的行排在最前面**
+   * （见 `ui/panel.ts` 的 `notesBlock`），所以暗影领域、暗蚀那些不会被压下去。
+   */
+  const names = abilityNames(def);
+  if (names.length > 0) {
+    lines.push(`特殊能力：${names.join('、')}`);
+    for (const id of def.abilities ?? []) {
+      const a = abilityById(id);
+      if (a) lines.push(`　${a.name} — ${a.summary}`);
+    }
+  }
+
+  for (const expansion of activeExpansions(s)) {
+    const description = expansion.unitDescription?.(s, owner);
+    if (description) lines.push(description);
   }
 
   if (def.domain === 'water') {
@@ -241,20 +265,18 @@ export function describeUnit(
     );
   }
 
-  // 英雄技能：写成"每回合一次的选择"，和界面上那块菜单对应
-  if (def.skills && def.skills.length > 0) {
-    for (const k of def.skills) {
-      // 两种模型分开说：充能型不是"多久能用一次"，而是"一共攒几次、多久回一发"
-      const cd =
-        (k.charges ?? 0) > 0
-          ? `最多 ${k.charges} 发，每 ${Math.max(1, k.regen ?? 2)} 回合回一发`
-          : (k.cooldown ?? 1) > 1
-            ? `冷却 ${k.cooldown} 回合`
-            : '每回合可用';
-      lines.push(`技能「${k.name}」（${cd}）：${k.summary}`);
-    }
-    lines.push('技能不占行动，由你主动施放——英雄的强度有一半在"什么时候开"上。');
-  }
+  /*
+   * ── 这里**不再复述技能的名字和说明**（2026-12-01 作者反馈）──────────
+   *
+   * 作者原话："两个技能也没用，因为上方就是这2个技能的按钮和说明，
+   * 这里又说了一次。"
+   *
+   * 面板上那块技能按钮本来就带着名字、可用状态和悬浮说明——同一个信息
+   * 在上面已经有一份，这里再铺一遍只会把说明区拉长。
+   *
+   * 冷却/充能这些**按钮上不一定看得全**的信息，由按钮自己的 `title` 负责
+   * （见 `ui/panel.ts` 的 `skillTitle`）。要查完整说明去规则书。
+   */
   if (def.hero) {
     lines.push(
       `英雄：同方场上只能有一个。第一次招募要额外付 ${def.unlockCost ?? 0} 金解锁，解锁后永久开放。`,
@@ -265,21 +287,34 @@ export function describeUnit(
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
+  /*
+   * 溅射：**必须按"现在这一发"的半径和比例写**，不能照兵种表写死。
+   *
+   * 两样都会被改：
+   *   · 半径 —— 扩展按境界给（修士），兵种表里根本没有 `splash`；
+   *   · 比例 —— 单位自己的 `custom.splashRatio`（`splashRatioOf`）。
+   *
+   * 侧栏要是照兵种表印，玩家看到的就是一句谎话，所以 `smoke-dom.ts` 有一条
+   * "溅射兵的面板写的是'现在这一发'的半径和比例"钉着这件事。
+   *
+   * ── 和属性行有点重复，这条重复是**故意的**（2026-12-01）────────
+   *
+   * 属性行有「溅射 1」，这里又写"主目标 1 格内各吃 50%"。
+   * 一开始我按"重复"把它删了，结果 `smoke-dom.ts` 那条
+   * "溅射兵的面板写的是'现在这一发'的半径和比例"立刻红——
+   * 因为比例（那 50% / 30%）只有这里才有，属性行只写半径。
+   *
+   * 折中过"只在比例非默认时才说"，同样不对：玩家看不到"默认是 50%"
+   * 这件事，也没法确认扩展有没有改过它。**宁可多一行，不能少一个数**。
+   */
   const baseSplash = def.splash ?? 0;
   const radius = unit ? splashRadiusOf(s, unit) : baseSplash;
+  const ratio = unit ? splashRatioOf(unit) : CONFIG.splashRatio;
   if (baseSplash > 0 || radius > 0) {
     lines.push(
       radius > 0
-        ? `溅射：主目标 ${radius} 格内的敌人各吃 ${Math.round(
-            (unit ? splashRatioOf(unit) : CONFIG.splashRatio) * 100,
-          )}% 伤害（不打自己人）`
+        ? `溅射：主目标 ${radius} 格内的敌人各吃 ${Math.round(ratio * 100)}% 伤害（不打自己人）`
         : '溅射：这个单位眼下没有溅射范围（扩展按境界/状态给的半径是 0）',
-    );
-  }
-  if (def.burst) {
-    lines.push(
-      `攻击次数：一回合能攻击 ${def.burst} 次，每次都是完整的一击，可以换目标——` +
-        `次数用完才算行动结束。反击同样按次数算，所以它会一轮换一轮地被围攻`,
     );
   }
   // 载具：说清"装什么、几个、装进去之后怎么存"，全部来自兵种数据的 carry。
@@ -313,7 +348,7 @@ export function describeUnit(
   }
   if (isProducer(def)) {
     const spec = produceOf(def) ?? {};
-    lines.push('前线产兵点：兵从营门四邻的空地出来。它按自己的时代出兵，不随后方城市换代——想要新一档的兵，就再扎一座新营。');
+    lines.push('军营类：兵从营门四邻的空地出来，按自己的时代等级出兵。');
     if (spec.units?.length) {
       lines.push(`产能：只造 ${spec.units.map(nameOf).join('、')}。`);
     }
@@ -346,15 +381,10 @@ export function describeUnit(
     // 以前这句写死在"军营"那一段里，换成别的建筑就看不见了。
     const siteNeed = adjacentRequirementText(def, nameOf);
     if (siteNeed) {
-      lines.push(`${siteNeed}（占地那几格和它自己的四邻都算，所以建在山头上也算"挨着山"）`);
+      lines.push(`${siteNeed}`);
     }
     const cost = buildCostOf(def);
-    const power = buildPowerOf(def);
-    lines.push(
-      `建造点数 ${cost}：投不够就先落一个工地——看得见、挡得住、能被打，但开不了火也产不了兵。` +
-        `施工能力 ${power} 的工兵要 ${Math.max(1, Math.ceil(cost / power))} 个回合；` +
-        '两个工兵一起修，就是两次"建造"叠在同一个工地上，进度相加。',
-    );
+    lines.push(`建造点数 ${cost}`);
   }
   if ((def.builds ?? []).length > 0) {
     lines.push(
@@ -366,17 +396,8 @@ export function describeUnit(
   }
   if (def.garrison) {
     lines.push(
-      `可驻军：友军站上来额外 +${CONFIG.garrisonArmor} 护甲、并借用它的视野。这是"进驻"唯一的意义——站上去得有用。`,
+      `可驻军：友军站上来额外 +${CONFIG.garrisonArmor} 护甲、并借用它的视野。`,
     );
-  }
-
-  const names = abilityNames(def);
-  if (names.length > 0) {
-    lines.push(`特殊能力：${names.join('、')}`);
-    for (const id of def.abilities ?? []) {
-      const a = abilityById(id);
-      if (a) lines.push(`　${a.name} — ${a.summary}`);
-    }
   }
 
   if (def.category === 'economy' || def.category === 'building') {

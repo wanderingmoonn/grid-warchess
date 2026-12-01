@@ -1,0 +1,2246 @@
+import { bridgeSupportedBy, surfaceTerrain } from '../bridges.ts';
+/**
+ * v4 的**服务层**（阶段 1a）。
+ *
+ * ── 这一层存在的理由 ────────────────────────────────────────
+ *
+ * v3 的三个翻车点都长在这一层：
+ *   · 城的角色有三个口径（谁算"前线"、谁算"受威胁"各算一遍，结果对不上）；
+ *   · `canReach` 被三处共享，谁改一处三处一起变；
+ *   · 每个模块自己算一张距离图，同一格在两个模块里能算出不同的回合数。
+ *
+ * 所以 v4 的规矩是：**这些东西只在这里算一次，别处只许读。**
+ * 任何人想再写一张 BFS，都是 bug（不是"优化"，是 bug）。
+ *
+ * ── 为什么它好验收 ──────────────────────────────────────────
+ *
+ * 它输出的是**数**（几回合、几个兵、哪一格），不是**选择**。数可以和引擎真值对拍，
+ * 选择只能看结果。所以它单独成关（`scripts/probe-v4-world.ts`）。
+ *
+ * ── 不许做的事 ──────────────────────────────────────────────
+ *
+ * 这里**不许有"该不该打"的判断**。那属于决定层。这里只回答"到那儿要几回合"。
+ *
+ * ── 距离场（BFS）：全项目只有一张，别处一律不许再写 ──────────────
+ *
+ * **所有距离用曼哈顿距离**（`|dx| + |dy|`）。这张场是"要走几步"的唯一答案
+ * （它绕水、绕山；曼哈顿不绕，只用来粗比远近）。
+ *
+ * 2026-11-24 把原来的四张合成一张了。原来那四张其实是**同一套算法 + 三个开关**：
+ *
+ *   · 起点几个（1 个 / 一组）
+ *   · 每格进入要几步（全部 1 / 按地形）
+ *   · 要不要"下一步往哪走"（前驱）
+ *
+ * 合成后只有 `distanceField(sources, 开关)` 一个入口（`World.field` 是它的门面）。
+ * 不同用途只是传不同参数：
+ *
+ * | 用途 | 起点 | 代价 | 输出 | 前驱 |
+ * |---|---|---|---|---|
+ * | 城的角色 / 行军回合 | 1 个 | 全部 1 | 回合 | 不要 |
+ * | `stepsFrom`（按格计步） | 1 个 | 全部 1 | 步 | 不要 |
+ * | 经济选岗（走几步） | 1 座城 | 按兵种（森林 2 / 穿林 1） | 步 | 不要 |
+ * | 换空岗（`flowFrom`） | 一组（空岗） | 全部 1 | 步 | **要** |
+ * | 让位搬迁（约束层） | 一组（所有空格） | 全部 1 | 步 | **要** |
+ *
+ * 后两张（多源的）只差**种子**：一个是"该被占的空岗"，一个是"该腾出来的空格"，
+ * 方向正好相反，别看混。
+ *
+ * 只有带前驱的那两张能用来搬人：前驱让整张表变成一棵以起点为根的树，
+ * 于是"从根那一头开始，一个接一个往前走一格"永远落在上一人刚腾出来的格上
+ * （引擎没有"交换两个人位置"这个动作）。
+ */
+import { eraDef, passable } from '../config.ts';
+import { upgradeTargetOf } from '../era-routes.ts';
+import { EARTH, idxOn, tileOn } from '../board.ts';
+import {
+  attackableTargets,
+  attacksPerTurn,
+  canSeeTile,
+  cityTiles,
+  previewAttack,
+  damageToCity,
+  effectiveStats,
+  incomeOf,
+  rebuildCost,
+  recruitSpawnCells,
+  recruitPriceOf,
+  unitYieldAt,
+  utype,
+} from '../rules.ts';
+import type { City, GameState, PlayerId, Unit } from '../types.ts';
+import { geometricNeeds, keepClearOf, type Need } from './needs.ts';
+import { v4Env } from './env.ts';
+
+/**
+ * **身价 = 相对战力**（2026-11-27 换，S1）。
+ *
+ * ── 旧公式为什么废掉 ────────────────────────────────────
+ *
+ * 旧的是 `攻 + 血 + 射程×4`：没有护甲、没有多段，速度当没有，
+ * 射程拍一个 4 的系数。实测（`scripts/probe-duel-table.ts`，引擎里真打）：
+ * 1 代 民兵 45 / 戈兵 46 / 弓手 45 **三个同分**，真打是弓手 **3 : 0 : 0** 全胜；
+ * 5 代火炮（射程 5）压过坦克（射程 3）。换句话说，旧尺子**分不出强弱**，
+ * 那"守的时候买错兵"就是必然的。
+ *
+ * ── 新公式（对着参照兵算，参数由标定表拟合）────────────────
+ *
+ *   每回合伤害 dmg(u→r) = 单发伤害（`previewAttack`，带护甲/破甲）× 一回合几发
+ *   能活几回合  tank     = ceil(我的血 ÷ r 的每发伤害) ÷ r 的每回合发数
+ *                          （**护甲只出现一次**：`previewAttack` 的每发伤害里已经减过护甲；
+ *                            用"整数发数"还顺带表达了**过杀浪费**——少发大伤害打厚血兵会溢出）
+ *   白打回合    stand    = r 要走进我射程才还手：(GAP − r 射程) ÷ r 移动力（我射程更远时才有）
+ *   战力        power    = dmg × (0.1 × tank + 1.0 × stand)
+ *
+ * 参数是用 `scripts/fit-combat-formula.ts` 拟合标定表得来的（网格搜，方向一致率 88%）：
+ * 标定表 = 同代每一对兵在引擎里正反各打一次、按净胜人数排名。**表是真相，公式是拟合**；
+ * 动参数要回去对表。
+ *
+ * **参照兵用组、不找"最强"**（用户 2026-11-27 定）：同代陆军里 最贵 / 最厚 / 射程最远 三个，
+ * 战力取**平均**。（取"最小"试过：远程兵被自己拖死——参照组里"射程最远"那个就是它自己，
+ * 对着自己算没有白打回合，1 代弓手排到最后。所以改成平均。）
+ *
+ * 为什么还放在服务层：三层同时读它（守城、升级阶梯、采购、分兵额度），它是事实不是投影。
+ */
+/* ── 临时开关（B1 对表用，2026-11-29）────────────────────────
+ * `V4_WORTH=old|b1`：决定三层读到的是**旧公式**还是 **B1 候选**。
+ * 默认（不设）= old，所以 CI、40 题、对打的读数都不变；
+ * 设成 `b1` 才真的换判据，用来跑"逐题归因 / 回放 / 对打"。
+ * 对表跑完、用户点头之后，把这个开关连同旧公式一起删掉（只留一个实现）。
+ */
+const useB1 = (): boolean => v4Env('V4_WORTH') === 'b1';
+
+export function unitWorthOfType(s: GameState, typeId: string): number {
+  if (useB1()) return b1PerCellOfType(s, typeId);
+  const era = utype(s, typeId).era ?? 1;
+  const vals = worthRefs(s, era).map((r) => combatPower(s, typeId, r));
+  if (vals.length === 0) return 0;
+  /* 取**最小**（对最难缠的那个参照能打出多少）。加了集火项之后 min 不再"把远程拖死"
+     （之前那个副作用是因为远程对着自己算没有白打回合），拟合也选了 min。 */
+  return Math.min(...vals);
+}
+
+/*
+ * ⚠️ 为了让 v4 的 40 题**一题不变**（B1 的硬门槛：服务层换出口，不许动决策），
+ * `unitWorthOfType` 暂时保持旧公式原样；新公式以 `b1WorthOfType` 的名字先挂着，
+ * 由 `scripts/probe-b1.ts` 拿两把尺子（同代一致 / 跨代一致）对比。
+ *
+ * 等 B1 的读数出来、用户点头之后，再把 `unitWorthOfType` 的实现换成新公式
+ * （那一步才算"换判据"，必须逐题归因）。**在那之前不许删旧的**：删了就没法回退对表。
+ */
+export function b1WorthOfType(s: GameState, typeId: string): number {
+  const era = utype(s, typeId).era ?? 1;
+  const vals = refsPool(s, era).map((r) => combatPower(s, typeId, r));
+  if (vals.length === 0) return 0;
+  return vals.reduce((n, v) => n + v, 0) / vals.length;
+}
+
+/**
+ * **`eraLadder` 要读的那一个**（B1）：升到这一代的**每格战力**。
+ *
+ * `b1WorthOfType` 的参照池是"这一代 + 下一代"，用它回答"这一代多强"是错的
+ * （它是"打下一代的成绩单"，不是"这一代自己的身板"）。
+ * 这里换回"**只对着自己这一代**"——也就是 `eraLadder` 原本的语义：
+ * **同一代里，一格能放多强的兵**。`eraLadder` 只在同代之间比，所以这把尺子是自洽的。
+ */
+export function b1PerCellOfType(s: GameState, typeId: string): number {
+  const era = utype(s, typeId).era ?? 1;
+  const vals = refsPool(s, era).map((r) => combatPower(s, typeId, r));
+  if (vals.length === 0) return 0;
+  return vals.reduce((n, v) => n + v, 0) / vals.length;
+}
+
+/**
+ * **一代的参照池**（B1）：这一代 + 下一代的全部陆军战斗兵。
+ *
+ * 为什么不是"这一代最贵/最厚/射程最远三个"：那三个是**自己这一代的尺子**，
+ * 拿两代的数直接比就是在比两把尺子（阶段 6 §2.7.1 的根因）。
+ * 改成"对着下一代全部兵取平均"，含义是**升这一代换来了什么**——
+ * 这也正好是决定层要回答的那个问题（"升到这一代，每格能放多强的兵"）。
+ * 5 代没有下一代，就只用它自己那一批。
+ */
+function refsPool(s: GameState, era: number): string[] {
+  const pick = (e: number): string[] =>
+    Object.values(s.unitTypes)
+      .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === e)
+      .map((d) => d.id);
+  const own = pick(era);
+  const next = pick(era + 1);
+  return next.length > 0 ? [...own, ...next] : own;
+}
+
+/**
+ * **提前量：敌人最多提前几手，才值得现在就召回**（2026-11-27）。
+ *
+ * 数字是"还来得及"的最小值：`D-3-01` 的敌人 1~2 手后就开打，提前一手动还能在城外接住；
+ * 再远（`S-011` 5 手、`S-013` 5~6 手）就不是"来不及"，而是"还没轮到它"——那时候召回
+ * 等于用眼前的战术动作去赌 5 手后的事，实测两道都丢城。
+ */
+const EARLY_LEAD = 3;
+
+/**
+ * 拟合参数（动它要跑 `scripts/probe-b1.ts` 对表）。
+ *
+ * `W_STAND` 现在是新公式里"白打回合"的权重；旧的 `W_HP` 已经不用了
+ * （新公式用"能扛几轮 = 血 ÷ 对面每回合伤害"，这个量的量纲是一轮，不再需要权重）。
+ */
+const W_STAND = 1;
+/** 我方阵型宽度（用户野战经验 4~6，取 5）：半平面里一排最多摆几个 */
+const FIT_W = 5;
+/** 一次交火的人数（和标定台一致：每边 6 个）——它给"它最多挨几个人打"封顶 */
+const FIT_N = 6;
+
+/**
+ * **集火能力**：方阵贴住之后，一个敌人能被几个自己人同时打到。
+ *
+ * 引擎射程是**曼哈顿距离**，所以"我方半平面内、距离 ≤ r 的格数" = Σ_{d=1..r}(2(r−d)+1) = **r²**
+ * （用户 2026-11-27 的推导，已核）。再被两件事截断：人数 N、阵型摆得开的位置 f(W)
+ * （W=5 时 r=3 正好吃满 9 格）。
+ */
+function focusOf(range: number, n: number, width: number): number {
+  let cap = 0;
+  for (let d = 1; d <= range; d++) cap += Math.max(0, width - 2 * (d - 1));
+  return Math.max(1, Math.min(n, range * range, cap));
+}
+
+/** 这一代当参照的兵种：最贵 / 最厚 / 射程最远（都按设计数据挑，不做战力排序，所以不会循环） */
+const refsCache = new Map<number, string[]>();
+function worthRefs(s: GameState, era: number): string[] {
+  const hit = refsCache.get(era);
+  if (hit) return hit;
+  const ids = Object.values(s.unitTypes)
+    .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === era)
+    .map((d) => d.id);
+  if (ids.length === 0) return [];
+  const pick = (key: (t: string) => number): string =>
+    [...ids].sort((a, b) => key(b) - key(a) || (a < b ? -1 : 1))[0]!;
+  const out = [
+    ...new Set([
+      pick((t) => utype(s, t).cost ?? 0),
+      pick((t) => utype(s, t).maxHp ?? 0),
+      pick((t) => utype(s, t).range ?? 1),
+    ]),
+  ];
+  refsCache.set(era, out);
+  return out;
+}
+
+/** 某兵种对某参照兵的"每回合伤害"（带护甲/破甲/多段） */
+export function b1TraceRow(s: GameState, type: string, ref: string): {
+  type: string; ref: string; dmg: number; foeHp: number; myHp: number; foeDmg: number; slots: number; power: number;
+} {
+  const dmg = Math.max(0, dpsOf(s, type, ref));
+  const foeDmg = Math.max(0, dpsOf(s, ref, type));
+  return {
+    type, ref, dmg,
+    foeHp: utype(s, ref).maxHp ?? 1,
+    myHp: utype(s, type).maxHp ?? 1,
+    foeDmg,
+    slots: firingAvg(utype(s, type).range ?? 1, FIT_N),
+    power: combatPower(s, type, ref),
+  };
+}
+
+/** 某兵种对某参照兵的"每回合伤害"（带护甲/破甲/多段） */
+function dpsOf(s: GameState, type: string, foe: string): number {
+  const me = { id: '__w1', owner: s.current, type, x: 0, y: 0, hp: utype(s, type).maxHp ?? 1 } as Unit;
+  const you = { id: '__w2', owner: s.current, type: foe, x: 1, y: 0, hp: utype(s, foe).maxHp ?? 1 } as Unit;
+  const one = previewAttack(s, me, you).toDefender;
+  return Math.max(0, one) * attacksPerTurn(s, me);
+}
+
+/*
+ * ── 相对战力（身价）的主项：**半平面集火模型**（阶段 6 B1，2026-11-29）──
+ *
+ * 这一段是三层共用的唯一一份"谁强"。它回答的是：
+ * **把这支兵摆在会战正面，它一次交火能吃掉对面多少血量份额、自己扛得住几轮。**
+ *
+ * ── 旧公式废在哪（阶段 6 §2.8 / §2.10.5）────────────────
+ *
+ * 旧的是 `每回合伤害 × (1.5 × 能活几回合 + 0.5 × 白打回合) × 集火份额`，有三处硬伤：
+ *   ① **伤害项没有分母**——"54 点打 100 血"和"54 点打 30 血"算一样；
+ *   ② `能活几回合` 乘 1.5，**白打回合除以 6 再乘 0.5**，射程的价值被压到几乎为零
+ *      （实测：5 代每个兵身价都比 4 代低，`eraLadder` 因此认为"升代没收益"）；
+ *   ③ 集火项只按"人数"打折，**没有位置**的概念——而位置才是集火的全部。
+ *
+ * ── 新公式（每一项都能回到引擎）──────────────────────────
+ *
+ * 计算步骤，按顺序：
+ *
+ *   ① **半平面**：把对手放在我正前方、紧贴我（同格算射程 0 的世界里先不纠结，
+ *      只看 `|dy| ≥ 1` 的那一侧）。半平面上一格 (dx, dy) 到它的曼哈顿距离是 `|dx| + |dy|`，
+ *      所以我**要走到哪一格才打得到它**，是距离 = 我的射程 的所有点——**一条斜线**。
+ *   ② **我能站几位**：那条斜线上有几个位置（= `slots`，阵型宽度封顶）。站满之后，
+ *      一轮打出的伤害 = `每回合伤害 × 位置数`；**站得下的位置数由射程自己决定**
+ *      （射程 1 → 3 位、射程 3 → 4 位、射程 4 → 5 位、射程 7 → 6 位，封顶 `FIT_W = 5~6`）。
+ *      这就是"射程为什么强"的**唯一理由**：不是白打，是**同时打得着的人多**。
+ *   ③ **它能站几位**：对称算一遍（它想打我，也要站在能打到我的那些格上）。
+ *   ④ **一轮下来**：`我打掉的血量份额 = 我的每回合伤害 × 我的位置数 ÷ 它的总血量`
+ *      （它的总血量 = 它一个兵的血，一次交火的对象是**一个兵**）。
+ *      反过来得到它打掉我多少。两边一比就是"谁更占便宜"。
+ *   ⑤ **能扛几轮**：`我的血 ÷ 它一轮的伤害`（含连发）。扛得越久，我这份输出越有可能落到第二、三个人身上。
+ *   ⑥ **白打回合**：两边都还在朝对方走的那几轮，射程宽的一方**不受反击**。
+ *      回合数 = 射程差 ÷ 被压制方的移动力（**移动力能把它补回来**，所以不能只看射程差）。
+ *   ⑦ 最后一乘：`（每回合伤害 ÷ 它一兵的血）×（位置数占比）×（能扛轮数 + 白打轮数）`，
+ *      取**它每一个兵的最小值**（对最难的对手能打成什么样）。
+ *
+ * 参考兵仍然是"这一代最贵/最厚/射程最远"三个，但**汇总方式改成"对着它这一代+
+ * 下一代全部兵取平均"**——这是跨代能比的前提：升一代的意义就是"打下下一代"。
+ */
+
+/** 一回合的总伤害：单发伤害（带护甲/破甲）× 一回合几发（连发） */
+function perTurnDamage(s: GameState, type: string, foe: string): number {
+  return Math.max(0, dpsOf(s, type, foe));
+}
+
+/**
+ * **它能挨几个人打**——只由两件事决定：**我的射程** 和 **我方有几个人**。
+ *
+ * ⚠️ 2026-11-29 09:40 实测推翻了一个直觉。先把几何锁死：
+ *
+ *   · 目标站在第 `d` 排，我的人站第 `d+1`、`d+2` … 排（**人只能在它身后**），
+ *     离它的距离 = `row + |dx|`；
+ *   · 我方**每排最多 `FIT_W = 5` 个**（`dx = −2 … +2`）。
+ *
+ * 网格上数出来（人按"从近到远、每排补满"填）：
+ *
+ *   6 个人：射程 1 → 1 个位置；射程 2 → 3；射程 3 → 5；射程 4 及以上 → 6（人用完了）
+ *   12 个人：射程 2 → 4；射程 3 → 8；射程 4 → 11；射程 5 → 12
+ *
+ * **结论：`d` 完全不影响这个数**（表里每一行 `d1…dN` 全一样）。原因很简单——
+ * 目标每退一排，我这边就有一整排人彻底够不着它，但**我也可以整队往前走一排**；
+ * 在"我方人够多、可以自由站位"这个前提下，它站第几排和挨几个人打无关。
+ * 第一版和"修正后"的第二版都在这里算错：那两版让 `d` 影响结果，等于凭空发明了一个规则。
+ *
+ * 所以真正生效的只有两件事：**射程决定"够得着的位置数"**，**人数决定"最多几个人"**。
+ * 两者取小，就是目标脸上平均挨几个人。
+ *
+ * ⚠️ 这条也说明："越近挨得越多"在**站位自由**时**不成立**——
+ * 它成立于另一种情形：**我方站死、只能往一个方向补位**（比如守城时队伍被挤在城墙后）。
+ * 那是一个**地形/阵型约束**下的结论，等身价稳定之后再单独做，别混进单兵身价里。
+ */
+/**
+ * **平均每轮能有几个人开火**（实测口径，2026-11-29 10:00；`scripts/probe-fire.ts`）。
+ *
+ * 上面那段算的是"**敌人贴脸时**能站几个位置"（射程 3 → 5 个），那是**天花板**。
+ * 但真实过程里敌人是**在 3~6 格外被慢慢磨死的**，按 6 人方阵（第 1 排 5 个、
+ * 第 2 排 1 个）摆好数出来：
+ *
+ * | 敌人离最前排 | 1 格 | 2 格 | 3 格 | 4 格 | 5 格 | 6 格 | 平均 |
+ * |---|---|---|---|---|---|---|---|
+ * | 射程 3 | 6 | 4 | 1 | 0 | 0 | 0 | **1.83** |
+ * | 射程 4 | 6 | 6 | 4 | 1 | 0 | 0 | **2.83** |
+ * | 射程 5 | 6 | 6 | 6 | 4 | 1 | 0 | **3.83** |
+ *
+ * 规律：**队形的纵深吃掉射程**——站在第几排，就白扣几格。
+ * 所以"能打到的位置数"要沿整个逼近过程摊平，不能拿贴脸那一刻当常态。
+ */
+function firingAvg(range: number, n: number): number {
+  /* 我方队形：从第 1 排开始每排最多 FIT_W 个（和 probe-fire 同一套摆法） */
+  const rowsOf: number[] = [];
+  let left = n;
+  let row = 1;
+  while (left > 0) {
+    const k = Math.min(FIT_W, left);
+    for (let i = 0; i < k; i++) rowsOf.push(row);
+    left -= k;
+    row += 1;
+  }
+  /* ⚠️ **距离从 1 格扫到两倍射程**（2026-11-29 10:10 修）。
+     原来只扫到"射程"为止，等于假设"对面永远在射程内"——
+     可对面是**从射程外走进来的**，那几轮我方一个人都打不到。
+     不把射程外那段算进来，射程就变成了"白送的人数"：
+     射程 1 和射程 7 的平均开火人数只差 5.00 对 5.86，几乎一样。 */
+  if (range <= 1) return 1; /* 射程 1：只能贴身，平均开火人数就是 1 */
+  const maxD = Math.max(1, range * 2);
+  let sum = 0;
+  for (let d = 1; d <= maxD; d++) {
+    let c = 0;
+    for (const r of rowsOf) if (r + d - 1 <= range) c += 1;
+    sum += c;
+  }
+  return sum / maxD; /* 可以是 0：射程外就是没人打得到 */
+}
+
+/**
+ * 白打回合：射程差 ÷ **被压制方**的移动力。
+ *
+ * 移动力 4 的人一格就能抹平 2 格射程差，所以这个数经常不到 1 轮——
+ * 它**必须**是"回合"，不是"格子"，否则近战兵快一点就白占便宜。
+ * 返回 0 表示"没有白打可打"（射程不占优，或者被压制方一步就到）。
+ */
+function standRounds(s: GameState, mine: string, foe: string): number {
+  const delta = (utype(s, mine).range ?? 1) - (utype(s, foe).range ?? 1);
+  if (delta <= 0) return 0;
+  return delta / Math.max(1, utype(s, foe).move ?? 2);
+}
+
+/**
+ * **相对战力**（B1 第二版）：把这一步兵摆进半平面，看它一次交火能换掉对面多少。
+ *
+ * 顺序就是计算顺序（每一项都能回到引擎的一条规则）：
+ *
+ *   ① 我打它一轮多少伤害           `dmg`   = 单发（带护甲/破甲）× 连发
+ *   ② 它打我一轮多少伤害           `foeDmg`= 同一套，反过来
+ *   ③ **它挨几个人打**             `mine`  = `incomingAvg(我的射程, FIT_N)`
+ *   ④ **我挨几个人打**             `theirs`= `incomingAvg(它的射程, FIT_N)`
+ *   ⑤ 一轮下来换掉的血量份额       `share` = `dmg × mine ÷ 它的血`
+ *   ⑥ 我能扛几轮                   `life`  = 我的血 ÷ (`foeDmg × theirs`)
+ *   ⑦ 白打轮数                     `stand` = 射程差 ÷ 它（被压制方）的移动力
+ *
+ *   power = share × (life + W_STAND × stand)
+ *
+ * **为什么"位置数"从"我能站几位"改成"它挨几个人打"**：
+ *
+ * 第一版数的是"我射程远，所以我能站很多位"，那是在给自己记功劳，而且没有人数上限——
+ * 射程 7 就敢算 29 个位置，等于说"7 代火箭炮一个人顶 29 个"。
+ * 第二版问的是"**它**在我这半边挨几个人打"，同时受三重限制：
+ * **我方几个人**（`FIT_N`）、**每排 5 个**、**它离我多近**。这三个才是战场上的真事。
+ *
+ * 而且这是**一次交火**的口径：它挨打的人数 ÷ 我挨打的人数，才是"谁更划算"。
+ * 所以 `theirs` 进 `life` 的分母——被更多位置同时打，就等于血更薄。
+ */
+function combatPower(s: GameState, type: string, ref: string): number {
+  const dmg = perTurnDamage(s, type, ref);
+  if (dmg <= 0) return 0;
+  const foeHp = Math.max(1, utype(s, ref).maxHp ?? 1);
+  const myHp = Math.max(1, utype(s, type).maxHp ?? 1);
+  const foeDmg = perTurnDamage(s, ref, type);
+
+  const mine = firingAvg(utype(s, type).range ?? 1, FIT_N);
+  const theirs = firingAvg(utype(s, ref).range ?? 1, FIT_N);
+
+  /* 一轮：它能打出 `dmg × mine` 点伤害，摊到它一兵的血上 = 这轮换掉的血量份额 */
+  const share = (dmg * mine) / foeHp;
+  /* 我能扛几轮：它的伤害也要摊上"它能站几个位置打到我" */
+  const life = foeDmg <= 0 ? 99 : myHp / (foeDmg * theirs);
+  /**
+   * **白打窗口**（2026-11-29 10:20）：对面从我方射程外走进它自己的射程，
+   * 要走 `射程差 ÷ 它的移动力` 轮；这几轮**只有我在打它，它一次都打不回来**。
+   *
+   * 为什么必须有这一项：射程 5 的兵打射程 1 的兵，射程差 4、对方移动 2 →
+   * **白打 2 轮**，而对面一队人的血通常只够挨 1~2 轮就没了。
+   * 少了这一项，射程的价值就只剩"开火人数"，而那件事上射程 1 和射程 7 只差 2.50 对 2.93。
+   *
+   * 权重 `W_STAND` 现在**用 1**（也就是"白打的轮数 1:1 记进它能扛的轮数里"），
+   * **不是拍的**：这几轮它打不出伤害，等价于"我多扛了这么多轮"。
+   */
+  const stand = standRounds(s, type, ref);
+  return share * (life + W_STAND * stand);
+}
+
+/**
+ * **一支编队的战力**（2026-11-27，用户定：编队是天然的计量单位）。
+ *
+ * 和"单兵身价"分开，因为有三件事只有**成群**才存在：
+ *   ① **集火**：一个敌人顶多被 `focus(r)` 个人同时打（`r²`，见 `focusOf`）；
+ *   ② **排队**：能同时出手的人被"槽位"卡住 —— `slots = min(N, focus × 敌人数)`；
+ *   ③ **白打的复利**：射程宽的一方在对方走过来那几轮里**不受反击**，
+ *      打掉的人会让对方后面每一轮都少一份输出（这才是平方律的那一半）。
+ *
+ * 做法是**离散递推**（最多 10 轮，每轮双方各结算一次），不是解析式——
+ * 因为复利本来就是一环扣一环，写成闭式容易算错，也不好看懂。
+ *
+ * 输入是**兵种 id 的列表**（不是单位实例）：决定层问的是"这 5 个人 + 那 6 个人谁强"，
+ * 手上还没有"谁站在哪"的细节。要按残血算，调用方先把虚弱的人剔掉。
+ */
+export function squadDuel(
+  s: GameState,
+  mine: string[],
+  foes: string[],
+  maxRounds = 10,
+): { mine: number; foes: number; rounds: number } {
+  const army = (types: string[], other: string[]) => {
+    if (types.length === 0) return null;
+    const avg = (f: (t: string) => number): number => types.reduce((n, t) => n + f(t), 0) / types.length;
+    /* 对"对面平均水平"的一套数：单发、每回合发数、血量、射程、移动力 */
+    const perHit = avg((t) => {
+      const one = other[0] ?? t;
+      return Math.max(
+        1,
+        previewAttack(
+          s,
+          { id: '__a', owner: s.current, type: t, x: 0, y: 0, hp: utype(s, t).maxHp ?? 1 } as Unit,
+          { id: '__b', owner: s.current, type: one, x: 1, y: 0, hp: utype(s, one).maxHp ?? 1 } as Unit,
+        ).toDefender,
+      );
+    });
+    return {
+      n: types.length,
+      perHit,
+      perTurn: avg((t) => attacksPerTurn(s, { id: '__c', owner: s.current, type: t, x: 0, y: 0, hp: 1 } as Unit)),
+      hp: avg((t) => utype(s, t).maxHp ?? 1),
+      range: avg((t) => utype(s, t).range ?? 1),
+      move: avg((t) => utype(s, t).move ?? 2),
+    };
+  };
+  const A = army(mine, foes);
+  const B = army(foes, mine);
+  if (!A) return { mine: 0, foes: foes.length, rounds: 0 };
+  if (!B) return { mine: mine.length, foes: 0, rounds: 0 };
+
+  /* 白打：射程宽的走在前面，对方要走 `Δ ÷ 它移动力` 轮才还得了手 */
+  const delta = A.range - B.range;
+  const freeForA = delta > 0 ? Math.ceil(delta / Math.max(1, B.move)) : 0;
+  const freeForB = delta < 0 ? Math.ceil(-delta / Math.max(1, A.move)) : 0;
+
+  let na = A.n;
+  let nb = B.n;
+  for (let r = 1; r <= maxRounds && na > 0 && nb > 0; r++) {
+    /* ① 我方这一轮：能出手的人数被集火槽位卡住 */
+    const slotA = Math.min(na, Math.max(1, focusOf(A.range, na, FIT_W)) * nb);
+    const killB = Math.min(nb, Math.floor((slotA * A.perHit * A.perTurn) / Math.max(1, B.hp)));
+    nb -= killB;
+    if (nb <= 0) return { mine: na, foes: 0, rounds: r };
+    if (r <= freeForA) continue; /* 对方还没走到，白挨这一轮 */
+
+    const slotB = Math.min(nb, Math.max(1, focusOf(B.range, nb, FIT_W)) * na);
+    const killA = Math.min(na, Math.floor((slotB * B.perHit * B.perTurn) / Math.max(1, A.hp)));
+    na -= killA;
+    if (na <= 0) return { mine: 0, foes: nb, rounds: r };
+    if (r <= freeForB) continue;
+  }
+  return { mine: na, foes: nb, rounds: maxRounds };
+}
+
+/** 一个已存在单位的身价：按剩余血量打折 */
+export function unitWorth(s: GameState, u: { type: string; hp: number }): number {
+  const d = utype(s, u.type);
+  return unitWorthOfType(s, u.type) * (u.hp / Math.max(1, d.maxHp ?? 1));
+}
+
+/** 一座城在这一局里的角色——**只有这一个口径** */
+export type CityRole =
+  /** 自家最后一座城：丢了就输 */
+  | 'home'
+  /** 离敌人近、且敌人有兵能到：要守 */
+  | 'threatened'
+  /** 离敌人近但我方有兵压着：可以往前推的跳板 */
+  | 'front'
+  /** 离敌人远：产兵的地方 */
+  | 'safe';
+
+export interface CityInfo {
+  city: City;
+  role: CityRole;
+  /** 到最近的敌城，占几回合（走不到 = Infinity） */
+  distToFoeCity: number;
+  /**
+   * **敌人最快几回合能摸到这座城**（敌战斗单位里最快的那一个，按它自己的移动力）。
+   * `Infinity` = 场上没有敌人的兵，或者路被水山堵死。
+   *
+   * 取代了原来的 `distToFoeArmy`（那个是"城到敌军的格数"）。格数没法当判断用：
+   * 3 格的近战和 3 格的炮兵完全不是一回事，而且"隔一条河"和"隔一片平原"的
+   * 3 格也差得远。回合数是这一局里唯一可比的尺度。
+   */
+  foeEta: number;
+  /** 我的战斗单位里，几回合内能赶到这座城的（守军潜力） */
+  defenders: number;
+}
+
+/** 认领表里的一条：某块地、派什么兵、能产多少、走过去要几回合、多少钱 */
+export interface EconSpot {
+  /** 兵种——**是这块地的属性**（森林→伐木工、丘陵→牧民、平原→农民） */
+  type: string;
+  x: number;
+  y: number;
+  /** 站上去每回合产多少金 */
+  yield: number;
+  /** 从城走过去要几回合（按这个兵种自己的地形消耗和移动力） */
+  turns: number;
+  /** 造价 */
+  gold: number;
+  /** 这块地离哪座城近（配岗要按城分组，不然会把 A 城的岗派给 B 城出生的兵） */
+  cityId: string;
+}
+
+/**
+ * **这座城还能撑几轮**（D3，2026-11-26）。
+ *
+ * 全项目唯一一份"守得住吗"的算术。决定层要在计划层之前回答"这座城要不要救"，
+ * 而"救不救得了"取决于"还能撑几轮"——所以这个数必须在这里算一次，别处只许读。
+ */
+export interface CityStand {
+  /** 按当前局面还能撑几回合（`Infinity` = 没人能打塌它） */
+  rounds: number;
+  /** 升一级之后还能撑几回合（`undefined` = 这一局升不了 / 到顶了） */
+  roundsAfterUpgrade?: number;
+  /**
+   * 每一轮砸在城上的伤害，**下标就是回合号 − 1**（前面的 0 = 那几轮还没人够得着）。
+   * 留它是为了让"人工手算能对上"——判据错了第一眼就能发现。
+   */
+  incoming: number[];
+  /** 有几个敌人的伤害真的落得到城上（打不动的、走不到的不算） */
+  threats: number;
+  /** 最快的那一个第几回合第一次开火（`Infinity` = 没人到得了） */
+  firstAt: number;
+}
+
+/**
+ * **这座城守得住吗**（W3.6 第 3b 步，2026-11-26；2026-11-26 22:00 拆成三档）。
+ *
+ * 用户定的口径：判据是"**现有守城部队 + 这座城自己的产能，挡不住**"，
+ * 不是"全军总身价被压到对手的几成"——后者是全军比较，回答不了"这一座城要不要救"。
+ *
+ * ── 为什么要三档（2026-11-26 22:00 用户定）────────────────────────
+ *
+ * 原来只有"守得住 / 守不住"两档，而"守得住"里数的是**窗口内能赶回来的所有人**。
+ * 结果是一个自证的循环：外面的兵越多、离城越近 → 守军身价越高 → 判"挡得住" →
+ * 决定层不派人回去 → 城掉到 0（实测 900 局：城只剩 33 血时还写着"守军 448 ≥ 来犯 121"，
+ * 28 手城塌，`defend` 一次都没出现）。
+ *
+ * 现在把"人在哪"拆开数，中间加一档：
+ *   · **在场**（1 手内能到）：这一档才配叫"挡得住"；
+ *   · **需要增援**：在场不够，但**在场 + 窗口内能赶回来的**够 —— 这一档必须派人回去，
+ *     而且要**整队回**（编队任务从"打某城"改成"守某城"），不是稀稀拉拉调个人；
+ *   · **守不住**：连"在场 + 能回来的"都不够。
+ *
+ * 三档各自对应一个动作，判据全是数：hold → 不动；reinforce → 召回编队；lose → 召回（保命）。
+ */
+export type DefendState = 'hold' | 'reinforce' | 'lose';
+
+export interface DefendOutlook {
+  /** 三档：守得住 / 需要增援 / 守不住 */
+  state: DefendState;
+  /** 兼容字段：`state === 'hold'` */
+  hold: boolean;
+  /** 城还能撑几轮（`Infinity` = 没人打得塌） */
+  rounds: number;
+  /** 判据用的时间窗（轮）——只数这个窗口内赶得到的人，产能也只在这个窗口内累计 */
+  window: number;
+  /** **已经在城边**（1 手内能到）的守军身价 */
+  onSiteWorth: number;
+  /** 1 手以外、窗口内能赶回来的**增援**身价（不含在场的那部分） */
+  incomingWorth: number;
+  /** 场上所有人的身价之和（在场 + 增援） */
+  defWorth: number;
+  /** 这个窗口内能造出来的兵折成身价 */
+  makeWorth: number;
+  /** 这个窗口内赶得到的敌方战斗单位身价 */
+  foeWorth: number;
+  /** 有几个敌人的伤害真的落得到城上 */
+  threats: number;
+  /**
+   * **敌人第几手开始打这座城**（`Infinity` = 打不着）。
+   *
+   * 和 `rounds` 在同一条时间轴上：`firstAt` 是"开始挨打"，`rounds` 是"塌"。
+   * 决定层用它判"回不来得及"，而不是等门口真的站了人。
+   */
+  firstAt: number;
+  /**
+   * **是不是"提前"判出来的危险**（2026-11-27）：城里没人、敌人却在我赶到之前就会开打。
+   *
+   * 决定层用它决定要不要绕开"城的角色门"——角色门只在敌人贴脸（1 手内）时才认威胁，
+   * 提前量是另一条路，所以必须显式标出来，不能默默改变所有城的判定。
+   */
+  early: boolean;
+  /** 一句话，进决定理由 */
+  why: string;
+}
+
+/**
+ * **这条路过不过得去、过不去要从哪架桥**（W4-4d-1，2026-11-26；只观测）。
+ *
+ * 学 v3 的三条口径：
+ *   · **判据只有"走不走得通"**（地形连通性），不数"造了几座桥"——
+ *     认桥数量时 8 座桥有 0 座真的接通（在湖里填、在河湾抄近路）；
+ *   · 渡口取**最窄**的那一段水面，不是"我脚下最近的水面"（后者会在湖心架桥）；
+ *   · 铺桥要**接着上次的方向**，所以渡口带方向。
+ */
+export interface BridgeOutlook {
+  /** 走得到吗：我方有单位能走到城下（地形连通性，不看桥的数量） */
+  reach: boolean;
+  /** 走不到时：最窄的渡口。`dir` = 铺桥方向（从 `x,y` 往对岸） */
+  crossing?: { x: number; y: number; dir: [number, number]; cells: number };
+  /** 铺完要几格、多少钱、多少工时（木桥；时代高了可换石桥/钢桥，这里先按最便宜算） */
+  cost?: { cells: number; gold: number; work: number };
+  /** 一句话，进日志/理由 */
+  why: string;
+}
+
+/**
+ * **一个时代的一步**（D4a）。`eraLadder(城)` 的返回值。
+ *
+ * 它是**枚举**，不是选择：这里只回答"如果升到这一代，累计要花多少、那一代每格能放多强的兵"。
+ * 选哪一代是决定层的事（`decide.ts`）——"枚举属于服务层，选择属于决定层"。
+ */
+export interface EraStep {
+  era: number;
+  /** 从**上一代**升到这一代要多少金（第 0 步 = 当前代，0） */
+  cost: number;
+  /** 从当前代升到这一代**累计**要多少金 */
+  acc: number;
+  /** 这一代"每格战力最强"的那个兵种（已排除水兵） */
+  type: string;
+  /** 它的单价 */
+  gold: number;
+  /** 它的每格战力（`unitWorthOfType`） */
+  worth: number;
+  /**
+   * **这一代城的收入/轮**（`eraDef(era).cityIncome`）——升级的**延迟收益**之一（S3b）。
+   *
+   * 升级是件多功能的事（用户 2026-11-27）：立刻生效的是城的护甲和回血，
+   * 延迟生效的是"能造更强的经济单位和军事单位"。城血/护甲在 `EraStep` 之外的
+   * `cityStand().roundsAfterUpgrade` 里；这里补的是"经济"那一路。
+   */
+  income: number;
+}
+
+export interface World {
+  me: PlayerId;
+  foe: PlayerId;
+  w: number;
+  h: number;
+  cities: CityInfo[];
+  myCities: City[];
+  foeCities: City[];
+  /**
+   * **我方视野里的废墟**（`ruined` 的城）。接管它要付 `ruinCost`。
+   *
+   * 单独列出来，是因为"敌城"和"敌城的废墟"要办的事完全不同：
+   * 前者是打掉，后者是塞钱 + 走进去。混在 `foeCities` 里会让"城血 0"被当成"打完了"——
+   * S-001 就是这么卡的：城打空之后还在 press，继续造兵，把 248 金花光，永远接管不了。
+   */
+  ruins: City[];
+  /** 接管一座废墟要多少钱（引擎的 `rebuildCost`，纯函数，不拍数） */
+  ruinCost(city: City): number;
+  /**
+   * **能威胁到这座废墟的敌人**：这一步能走到废墟格边、并且打得到它。
+   *
+   * 用距离场 + 它自己的移动力/射程算，不是"半径 N 格"。
+   * 清场要清的就是这一批——清完它才敢站在那儿掏钱。
+   */
+  ruinThreats(city: City): Unit[];
+  /**
+   * **敌人最快几回合能摸到这一格**（按敌战斗单位自己的移动力，绕水绕山）。
+   * `Infinity` = 场上没有敌人的兵，或者路被地形堵死。
+   *
+   * 这是全项目唯一的"威胁口径"。想知道"这座城危不危险""这一手要不要回去守"，
+   * 一律读它，别拿曼哈顿距离自己比——格数在"隔一条河"和"隔一片平原"上是一回事，
+   * 在"近战三格"和"炮兵三格"上又不是一回事。
+   */
+  foeEta(p: { x: number; y: number }): number;
+  /** 能走进废墟接管的兵：地面、活着、不是建筑 */
+  captureCandidates(): Unit[];
+  /** 战斗 / 经济单位，按"离敌人由近到远"排好序（上层不用再排） */
+  myCombat: Unit[];
+  myEcon: Unit[];
+  /** 我方的建造单位（`category === 'builder'`）——架桥要它们 */
+  myBuilders: Unit[];
+  foeCombat: Unit[];
+  /**
+   * **需求表**（批 1，2026-11-27）：这一手"谁要哪一格"。
+   *
+   * `keepClear` 现在是它的并集（`keepClearOf`），不再是手写几何。批 2 起 `want`/`rank`
+   * 才开始被读；现在它们只是标注。见 `src/core/v4/needs.ts` 顶部。
+   */
+  needs: Need[];
+  /** 这几格必须空出来（产兵格 + 城门口）。**由需求表拼出来**，别再单独手写一份 */
+  keepClear: number[];
+  /** 从某格到某格要走几回合；走不到 = Infinity */
+  marchTurns(from: { x: number; y: number }, to: { x: number; y: number }): number;
+  /**
+   * 按**指定的移动力**算几回合（`marchTurns` 固定按我方战斗兵的中位速度）。
+   *
+   * 为什么需要：整队行军的速度**不是中位数，是最慢的那个**——快的必须等慢的，
+   * 慢的不会因为队里有骑兵就变快。C1 第一版用 `marchTurns` 给全队算，队里
+   * 每个人都得同一个数，`Math.max(最慢)` 就是空转。见 `V4-CODE-MAP` 9.21。
+   */
+  marchTurnsOf(from: { x: number; y: number }, to: { x: number; y: number }, move: number): number;
+  /**
+   * 从 `p` 出发的**真实回合数距离场**（引擎的 BFS，带缓存）。
+   *
+   * 为什么需要它：`stepToward` 原来按直线距离挑落点，遇到河就全错——
+   * 直线距离说"往东一格更近"，可东边是水，得绕桥（S-005 过河 4→1 就是这么掉的）。
+   * 引擎本来就算得出真实步数，用它挑落点最省事，也不会再和规则脱节。
+   */
+  turnsFrom(p: { x: number; y: number }): Float64Array;
+  /* ── 预警（阶段 5 §2.2，2026-11-27）───────────────────────────
+   *
+   * 四件东西，**一处回答**：等时线、`T_def`、预警点、覆盖。
+   * 只算，不决定；谁派不派兵是决定层的事。
+   */
+  /**
+   * **敌人从某一格走回这座城要几手**（等时线的原料）。
+   *
+   * 按**敌方的移动力**摊开；一个敌人都看不见时，按我方速度当镜像
+   * （用户 2026-11-27 的口径："没有信息就按和自己一样快估算"）。
+   */
+  raidTurns(city: City): Float64Array;
+  /** 用来摊这张场的手数口径（日志/理由里要说清是按谁的速度算的） */
+  raidMove: number;
+  /**
+   * **我组织守军还要几手**（0 = 现在就能守住；`Infinity` = 组织不出来）。
+   *
+   * 两笔账取小的那个（用户 2026-11-27 23:50 定）：
+   *   · **补新兵**：缺口身价 → 要造几个 → 钱（存量 + **每回合收入**）和产兵格谁先卡住；
+   *   · **把现有的兵调回来**：最近的那支走到城要几手。
+   *
+   * ⚠️ "产能"指**每回合收入的金币**，不是金币存量（存量只影响第一手能不能立刻买）。
+   */
+  alertNeed(city: City): number;
+  /**
+   * **预警点**：走廊（敌城 → 我城的真实最短路）上第一个"敌人 `alertNeed` 手内能到城"的格，
+   * 再朝敌城方向退到"那一格刚好落在视野边缘"的位置。
+   *
+   * `feasible = false` 有两种原因，结论相同（这条来路来不及预警 / 组织不出守军）：
+   * 敌城太近（连在城门口看见都来不及）、地形走不通、或者根本造不出兵。
+   */
+  watchSpot(city: City, foeCity: City, vision: number): {
+    at?: { x: number; y: number };
+    edge?: { x: number; y: number };
+    feasible: boolean;
+    why: string;
+  };
+  /** 那个位置**现在**有人看得见吗（用引擎的 `canSeeTile`，和开火/记账同一个口径） */
+  alertCover(at: { x: number; y: number }): boolean;
+  /**
+   * 从 `p` 出发的**按格计步**距离场（每格 1 步，仍然绕水/山）。
+   *
+   * 为什么不能用 `turnsFrom`：那是**回合数**（兵一回合走 2 格），一格范围内的
+   * 十几格全是同一个值，`stepToward` 的"更近"就分不出大小，选点变成随机
+   * （S-011 实测：全队漂到西北角）。
+   */
+  stepsFrom(p: { x: number; y: number }): Float64Array;
+  /** 城的角色（同一份缓存） */
+  roleOf(city: City): CityRole;
+  /**
+   * **这座城还能撑几轮**（D3）：按"每一轮真能开火的人"逐轮推进，
+   * 顺带给出"升一级之后还能撑几轮"。见 `CityStand`。
+   */
+  cityStand(city: City): CityStand;
+  /**
+   * **守得住吗**：守军 + 产能 vs 来犯，时间窗 = 城还能撑几轮。
+   * 一处实现，两个读者：决定层判"要不要守"、计划层判"这支队回不回得去"。
+   */
+  /**
+   * `skip` = **不算守军的人**（已经被编队派去进攻别人的兵）。
+   * 不算进来是因为它们人不在、也不会回来——和 v1「换家」那条"着力点"是同一个事实。
+   */
+  defensible(city: City, skip?: ReadonlySet<string>): DefendOutlook;
+  /** **过不过得去、过不去从哪架桥**（W4-4d-1） */
+  bridgeOutlook(city: City): BridgeOutlook;
+  /**
+   * **这条路依赖桥吗**（W4-4d-3，2026-11-26）：**忽略已经铺好的桥面**再问一次连通性。
+   *
+   * 走不到 → 说明"必须过桥"，那就得给修桥留钱：实战里桥被打塌、反复重修是常事，
+   * 而 v4 之前会把钱在"打得顺"的那几手全变成兵，桥一塌一分钱都拿不出来
+   * （`P-2-03` 实测：900 金在桥通后的 10 手里造了 8 个兵，桥被打掉后修不起）。
+   */
+  needsBridge(city: City): boolean;
+  /**
+   * **能同时打到这座城、又站得下人的格数**（W3 上限，2026-11-26）。
+   *
+   * 这是"一批最多送几个才有用"的几何上限：第 N 个人站上去也打不到城，那他就是排队。
+   * 用"到城的步数 ≤ 我方射程"数出来，不是拍的数；城格本身不算（那是城，不是站位）。
+   */
+  siegeSeats(city: City): number;
+  /**
+   * **一条线的三个存量**（W1 影子模式，2026-11-26）：能打到城的人 / 还在路上的人 /
+   * 这一回合能造出几个。
+   *
+   * 只观测，不接任何判断——它存在的意义是先把数打出来，看"来不及"到底有多普遍、
+   * 一波到底几手（见 `docs/DESIGN-LANES-WAVES-2026-11-26.md` 的 W1）。
+   *
+   * 口径：
+   *   · `front`：`ids` 里到任意一格城的**步数 ≤ 自己的射程**（这一回合就能攻城）；
+   *   · `engaged`：原地就能打到**某个敌兵**的人数。和 `front` 一起回答"这支队算不算进入交战"——
+   *     只要一方成立就是。为什么不能只看 `front`：进城前先和守军接火是常态，
+   *     那时候按 `front` 会判成"还在路上"（2026-11-26 用户指出）。
+   *   · `road`：走得到但两个都不成立（在途）；
+   *   · `make`：空产兵格 × 钱够几个（取小）。这是"每回合能造出几个"的上限，
+   *     钱和格子任一不够都算。
+   */
+  laneStats(ids: string[], city: City): { front: number; road: number; make: number; engaged: number };
+  /**
+   * **已经到"前线"的那批人是谁**（W1，2026-11-26）：能打到城的 + 已接火的。
+   *
+   * 为什么要有"是谁"而不只是"几个"：**通过量必须按人去重**。
+   * 一条线的通过量不是几何量（代码里没有"路"这个对象），它是在**终点边界上**量的到货率：
+   * 这一手有多少个**新的**人第一次进入前线。只看"前线人数"会把它和伤亡、补人混在一起。
+   */
+  contacts(ids: string[], city: City): string[];
+  /**
+   * **升级阶梯**（D4a）：从当前代往上，每一代"累计升级价 + 每格最强的兵 + 单价"。
+   *
+   * 只枚举，不选。决定层拿它去比"哪一代的总战力最大"（闸 B 的判据）。
+   * 升不动（路线封着 / 到顶）就到此为止——所以数组长度不固定，至少 1 个（当前代）。
+   */
+  eraLadder(city: City): EraStep[];
+  /**
+   * **发展期还有几手**（D4a，地图兜底那一路）：双方非废墟城之间的最小步数 ÷ 当代众数移动力。
+   *
+   * 决定层需要它（闸 B 的"钱花不完"要乘剩余手数），而决定层跑在编队之前，
+   * 拿不到 `planHorizon` 的编队结果。**这里给的和 `planHorizon` 的 `map` 来源是同一个数**。
+   */
+  developLeft(): { left: number; fromCityId: string; cityId: string; move: number; steps: number } | undefined;
+  /** 这座城现在能造的最便宜的 N 个战斗兵（含价钱） */
+  affordableCombat(city: City, gold: number): Array<{ type: string; gold: number }>;
+  /**
+   * **所有能派经济兵去的地块**（"认领表"的原料；排哪一块是人/约束层的事）。
+   *
+   * 一格一条，兵种是**格子的属性**（森林→伐木工、丘陵→牧民、平原→农民），
+   * 不再把"造哪种"当自由变量——所以"5 个伐木工抢 2 格森林"这种错误根本表达不出来。
+   *
+   * 这里只交四个数：产出、走过去要几回合、造价、造价÷产出。**不排序、不筛、不做选择。**
+   *
+   * ── 为什么不是"每回合挑一个最肥的"（原来 `econPost()` 的写法）──
+   *
+   * 那样有三个死穴，S-015 全踩了：
+   *   ① **在途不算占格**：候选只排除"此刻有人站着"的格，新兵出生在城里、旧兵还在路上，
+   *      于是同一格森林连着 4 手都被判成"空闲且最肥"，连续造出 5 个伐木工；
+   *   ② **没排除 `keepClear`**：城圈里那 2 格森林永远不许站、也永远不会被占，
+   *      伐木工的需求永不饱和（约束层排了 `keep`，服务层没排——两份口径）；
+   *   ③ **`≥4 金` 是拍的**：一个魔数代替了"这块地值不值得占"。
+   *
+   * 认领表把这三件事一起解决：格子只出现一次，谁认领了就算占，口径和约束层同一份。
+   *
+   * `horizon`：这个决定还剩几手。走过去超过它的格子照样返回（上层可以自己比），
+   * 但 `turns` 已经给出，谁要按期限筛都有据可依。
+   */
+  econSpots(): EconSpot[];
+  /**
+   * **从一组"洞"出发的距离场**：每格离最近的洞几步，以及"下一步该往哪走"。
+   *
+   * 洞 = 空出来的岗位（不是所有空格）。穿过自己人算一步（那个人得先让开），
+   * 敌人和不可通行挡死。
+   *
+   * 为什么要它：人挨人的时候，"各自算各自最近的一格"会互相堵死——
+   * 两个人的"更近"都指向对方，于是谁也不动。一张共享的场里，洞有明确流向，
+   * 整列会像传送带一样依次前挪（这是 v3 `buildYieldPlan` 的思路，代码不抄）。
+   */
+  /**
+   * 那张唯一距离场的通用入口（上面 A/B/C/D 四张现在都走它）。
+   * 见文件顶部的表格：起点几个、代价怎么算、要不要前驱、限多远。
+   */
+  field(sources: number[], opt?: FieldOpt): { dist: Float64Array; prev: Int32Array };
+  /**
+   * 从 `p` 朝 `toward` 走，**横向能并排站几格**（走廊宽度）。
+   *
+   * 一侧一格算起，连续可站（可通行、无敌人）才计数；撞到山/水/敌人就停。
+   * 桥/窄道上是 1，开阔地能到 5~9。
+   *
+   * 为什么要有它：同一个"横向展开"，开阔地是对的，窄道是灾难——
+   * S-005 在桥上试过展开，过河从 4 掉到 0。宽度是地形的事实，不该由打分层猜。
+   */
+  corridorWidth(p: { x: number; y: number }, toward: { x: number; y: number }): number;
+}
+
+/*
+ * 格号一律走 `idxOn(s, EARTH, …)`，不自己乘宽度。
+ *
+ * 多图之后"按宽度乘"这件事默认指地球，在别的图上会静默错一格。v4 现在只处理地球，
+ * 但把这件事写在字面上——以后要接多图，搜 `idxOn` 就能一次找齐。
+ */
+
+/**
+ * **唯一的那张距离场。**（2026-11-24 把原来的四张合成这一张）
+ *
+ * ── 它是什么 ────────────────────────────────────────────────
+ *
+ * 给一组起点，算出"地图上每格离最近的起点多远"。
+ * 四个开关决定它长成什么样子（原来四张就是这四个开关的不同组合）：
+ *
+ * | 开关 | 取值 | 原来哪张表用它 |
+ * |---|---|---|
+ * | `sources` | 1 个 / 一组 | 单源 = 原来的 A / B；一组 = 原来的 C / D |
+ * | `perTurn` | 1（输出"步"）/ 兵的移动力（输出"回合"） | 回合 = A；步 = 其余三张 |
+ * | `costOf` | 全部 1 / 按地形给（森林 2，穿林 1） | 按地形 = B（选经济岗）；其余全部 1 |
+ * | `units` | `ignore`（当没有单位）/ `friendly`（自己人可穿、敌人挡死） | ignore = A/B；friendly = C/D |
+ * | `prev` | 不要 / **要**（"下一步往哪走"） | 要 = C/D（要搬人）；不要 = A/B（只问多远） |
+ * | `maxDist` | 不限 / 只算 N 步以内 | 不限 = A/B；N = C/D |
+ *
+ * ── "前驱"（`prev`）是什么 ──────────────────────────────────
+ *
+ * 每个格记一个"下一步该走到哪个格号"。整张表因此是一棵**以起点为根的树**：
+ * 从任意一格顺着它走，一定到得了起点，也不会有环。
+ *
+ * 用途是**排队**：人多的时候，"每个人自己挑一个更近的格"会互相顶死
+ * （我的更近是你、你的更近是我，谁都不动）。有了前驱就变成"链条"：
+ * 从根那一头开始，一个接一个往前走一格，每次落点都是上一个人刚腾出来的格。
+ * 所以**要搬人就一定要前驱**，只问"多远"才不需要。
+ *
+ * ── 输出 ────────────────────────────────────────────────────
+ *
+ * `dist[格号]`：离最近起点的距离（按 `perTurn` 换算后的"步"或"回合"）；走不到是 Infinity。
+ * `prev[格号]`：下一步往哪走（格号）；起点自己是 -1，走不到也是 -1。
+ *
+ * ── 实现上的两个约束 ────────────────────────────────────────
+ *
+ * ① 边代价只有 1 和 2 两种，所以用三个桶（桶号 = 距离 % 3）一轮一轮扫，
+ *    不上堆。桶内**先进先出**（用读指针），这样"同距离时谁的 prev 先写"是确定的——
+ *    顺序一变，链条就会变，行为就跟着变（纯重构时这是最要命的一处）。
+ * ② 起点是"多源"时，所有起点同时当种子（距离 0）。这不是"从每个起点各跑一遍"，
+ *    是"谁都从离自己最近的那个起点算起"。
+ */
+interface FieldOpt {
+  /** 步 → 回合：除以这个数并向上取整。默认 1（输出"步"） */
+  perTurn?: number;
+  /** 每格的进入代价。默认全部 1 */
+  costOf?: (terrain: string) => number;
+  /**
+   * **波能不能穿过单位**——这是"正着用/反着用"的开关：
+   *
+   * · `none`：完全不看单位（只算地形）。行军距离、城的角色用它；
+   * · `units`：**穿过自己人**（敌人挡死）。这是"反着用"——洞穿过人群往外扩，
+   *   意思是"这一格的人得先让开一步"；
+   * · `empty`：只走空格，碰到人就停。这是"正着用"——这些人自己能走到哪。
+   */
+  through?: 'none' | 'units' | 'empty';
+  /** 只算这么远，超出的格保持 Infinity */
+  maxDist?: number;
+  /** 要不要前驱指针（下一步往哪走）。要搬人时必须开 */
+  prev?: boolean;
+  /** `units: 'friendly'` 时，"自己人"是谁。不给就用当前行动方 */
+  ally?: PlayerId;
+}
+
+function distanceField(
+  s: GameState,
+  sources: number[],
+  opt: FieldOpt = {},
+): { dist: Float64Array; prev: Int32Array } {
+  const n = s.w * s.h;
+  const dist = new Float64Array(n).fill(Infinity);
+  const prev = new Int32Array(n).fill(-1);
+  const perTurn = Math.max(1, opt.perTurn ?? 1);
+  const costOf = opt.costOf ?? ((): number => 1);
+  const through = opt.through ?? 'none';
+  /* 边代价只有 1 / 2 两种 → 三个桶够用；桶内先进先出，保证 prev 的写入顺序稳定 */
+  const K = 3;
+  const buckets: number[][] = [[], [], []];
+  const head = [0, 0, 0];
+  const maxDist = opt.maxDist ?? Infinity;
+
+  /* 播种：所有起点同时当种子 */
+  for (const src of sources) {
+    if (src < 0 || src >= n) continue;
+    if (Number.isFinite(dist[src])) continue;
+    dist[src] = 0;
+    buckets[0]!.push(src);
+  }
+
+  /* d 就是"当前在处理的距离"，从 0 一路往上扫 */
+  for (let d = 0; ; d++) {
+    let any = false;
+    for (let i = 0; i < K; i++) if (head[i]! < buckets[i]!.length) any = true;
+    if (!any) break;
+    const bi = d % K;
+    const bucket = buckets[bi]!;
+    while (head[bi]! < bucket.length) {
+      const k = bucket[head[bi]++]!;
+      if (dist[k] !== d) continue; /* 过期记录：这一格已被更短的路重写过 */
+      if (d >= maxDist) continue; /* 只算这么远，再往外不扩 */
+      const x = k % s.w;
+      const y = (k - x) / s.w;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
+        const nk = ny * s.w + nx;
+        if (Number.isFinite(dist[nk])) continue;
+        const t = surfaceTerrain(s.tiles[nk]);
+        if (!t || !passable(t)) continue;
+        /* 波与单位的关系（见 `through`） */
+        if (through !== 'none') {
+          const occ = s.units.find((u) => u.y * s.w + u.x === nk && !bridgeSupportedBy(s.tiles[nk], u));
+          if (occ) {
+            const ally = opt.ally ?? s.current;
+            if (occ.owner !== ally) continue; /* 敌人一律挡死 */
+            if (through === 'empty') continue; /* 正着用：只走空格 */
+            /* `units`：自己人可以穿，算一步（他得先让开） */
+          }
+        }
+        const nd = d + costOf(t);
+        if (nd < dist[nk]!) {
+          dist[nk] = nd;
+          prev[nk] = k;
+          buckets[nd % K]!.push(nk);
+        }
+      }
+    }
+  }
+
+  /* 步 → 回合（走不满一回合也算一回合） */
+  if (perTurn !== 1) {
+    for (let i = 0; i < n; i++) if (Number.isFinite(dist[i])) dist[i] = Math.ceil(dist[i]! / perTurn);
+  }
+  return { dist, prev };
+}
+
+/** 这一局里最快的兵有多快（用最慢的当基准反而更保守，这里取众数附近的 2） */
+function baseMove(s: GameState, me: PlayerId): number {
+  const moves = s.units.filter((u) => u.owner === me && utype(s, u.type).category === 'combat')
+    .map((u) => effectiveStats(s, u).move);
+  if (moves.length === 0) return 2;
+  moves.sort((a, b) => a - b);
+  return Math.max(1, moves[Math.floor(moves.length / 2)] ?? 2);
+}
+
+/** 所有距离用曼哈顿距离（`|dx| + |dy|`）：斜着走一步要花两步，所以斜向不算近。 */
+const near = (a: { x: number; y: number }, b: { x: number; y: number }, r: number): boolean =>
+  Math.abs(a.x - b.x) + Math.abs(a.y - b.y) <= r;
+
+/**
+ * 建一份 World。
+ *
+ * 一次 `aiNextAction` 建一次就够——它是只读的，别在循环里反复建（那等于把缓存关掉）。
+ */
+/**
+ * **这座城升一级之后的样子**（D3）：耐久 / 护甲 / 时代一起变，兵不变。
+ *
+ * 和引擎 `doUpgrade` 逐条对齐：`maxHp` / `armor` 加两代的差，`hp` 加同样的差值
+ * （引擎是 `min(maxHp, hp + gain)`，这里同样取 min）。
+ *
+ * 这里**只算"变成什么样"**，不管钱够不够、路线通不通——那属于计划层；
+ * 更不管"要不要升"——那属于决定层（D4 之后）。
+ *
+ * ⚠️ `constrain.planUpgrade` 里现在还有一份手抄的同样三行（D4 会删掉，改调这个）。
+ * 在那之前两处必须一致：改这里的话，那边要跟着改，否则"能撑几轮"会有两个答案。
+ */
+export function upgradedCity(s: GameState, city: City): City | undefined {
+  const tgt = upgradeTargetOf(s, city);
+  if (!tgt || tgt.cost === null || tgt.blocked) return undefined;
+  const from = eraDef(city.era);
+  const dHp = tgt.era.cityMaxHp - from.cityMaxHp;
+  const dArmor = tgt.era.cityArmor - from.cityArmor;
+  const maxHp = city.maxHp + dHp;
+  return {
+    ...city,
+    era: tgt.edge.to,
+    maxHp,
+    hp: Math.min(maxHp, city.hp + dHp),
+    armor: city.armor + dArmor,
+  };
+}
+
+export function buildWorld(s: GameState, me: PlayerId): World {
+  const seats = [...new Set(s.units.map((u) => u.owner))];
+  const foe = (seats.find((p) => p !== me) ?? (me === 'A' ? 'B' : 'A')) as PlayerId;
+  const myCities = s.cities.filter((c) => c.owner === me);
+  const foeCities = s.cities.filter((c) => c.owner === foe);
+  const myCombat = s.units.filter((u) => u.owner === me && utype(s, u.type).category === 'combat');
+  const myEcon = s.units.filter((u) => u.owner === me && utype(s, u.type).category === 'economy');
+  const myBuilders = s.units.filter((u) => u.owner === me && utype(s, u.type).category === 'builder');
+  const foeCombat = s.units.filter((u) => u.owner === foe && utype(s, u.type).category === 'combat');
+
+  const move = baseMove(s, me);
+  const foeMove = (() => {
+    const ms = foeCombat.map((u) => effectiveStats(s, u).move).sort((a, b) => a - b);
+    return Math.max(1, ms[Math.floor(ms.length / 2)] ?? 2);
+  })();
+
+  /* 从每座敌城出发算一张"回合图"，城角色和行军都用它 —— 一场棋里敌城不多，值得算 */
+  /* 敌城出发的"回合场"：城的角色、行军远近都读它 */
+  const flipFromFoeCity = foeCities.map(
+    (c) => distanceField(s, [c.y * s.w + c.x], { perTurn: foeMove }).dist,
+  );
+
+  const marchCache = new Map<string, Float64Array>();
+  const marchFrom = (p: { x: number; y: number }): Float64Array => {
+    const key = `${p.x},${p.y}`;
+    const hit = marchCache.get(key);
+    if (hit) return hit;
+    const t = distanceField(s, [p.y * s.w + p.x], { perTurn: move }).dist;
+    marchCache.set(key, t);
+    return t;
+  };
+
+  /* 按格计步：和 turnsFrom 同一套 BFS，只是移动力按 1 算 */
+  const stepCache = new Map<string, Float64Array>();
+  const stepFrom = (p: { x: number; y: number }): Float64Array => {
+    const key = `${p.x},${p.y}`;
+    const hit = stepCache.get(key);
+    if (hit) return hit;
+    const t = distanceField(s, [p.y * s.w + p.x], { perTurn: 1 }).dist;
+    stepCache.set(key, t);
+    return t;
+  };
+
+  const distToNearestFoeCity = (p: { x: number; y: number }): number => {
+    let best = Infinity;
+    for (const d of flipFromFoeCity) best = Math.min(best, d[idxOn(s, EARTH, p.x, p.y)] ?? Infinity);
+    return best;
+  };
+
+  /*
+   * ── 威胁场（2026-11-25，修 9.7）─────────────────────────────
+   *
+   * **每个敌战斗单位到每一格的步数**，按地形绕水绕山、不穿人。
+   *
+   * 为什么不是"一张场再除以移动力"：一支队伍里的兵移动力不同（步兵 2、骑兵 3、炮 1），
+   * 除以谁都是错的。所以每个敌人单独一张"步"场，**读的时候按它自己的移动力折成回合**，
+   * 取最小的那个。敌人一般不超过十来个，一张 12×12 的场 144 格，这点开销比"算错"便宜。
+   *
+   * 两个读者（同一份数，不再各算一张图）：
+   *   · `foeEta(city)`：敌人最快几回合能摸到这座城 → 城的角色、守家兵留不留；
+   *   · `ruinThreats`：哪个敌人够得着这座废墟 → 接管要不要先清场。
+   * 这两件事以前各写了一套 BFS（一个按城、一个按废墟），就是"同一概念多份实现"的老病。
+   */
+  const foeSteps = foeCombat.map((u) => {
+    const st = effectiveStats(s, u);
+    return {
+      unit: u,
+      dist: distanceField(s, [u.y * s.w + u.x], { perTurn: 1 }).dist,
+      move: Math.max(1, st.move ?? 2),
+      range: Math.max(1, st.range ?? 1),
+    };
+  });
+
+  /** 敌人最快几回合能摸到这一格。`Infinity` = 没有敌人 / 来不了 */
+  const foeEtaAt = (p: { x: number; y: number }): number => {
+    const k = idxOn(s, EARTH, p.x, p.y);
+    let best = Infinity;
+    for (const f of foeSteps) {
+      const d = f.dist[k] ?? Infinity;
+      if (!Number.isFinite(d)) continue;
+      best = Math.min(best, Math.ceil(d / f.move));
+    }
+    return best;
+  };
+
+  /** 敌人最快几回合能摸到这座城的任意一格（城的角色和守家兵都读它） */
+  const foeEtaOfCity = (city: City): number => {
+    let best = Infinity;
+    for (const t of cityTiles(city)) best = Math.min(best, foeEtaAt(t));
+    return best;
+  };
+
+  const cities: CityInfo[] = myCities.map((city) => {
+    const dFoeCity = distToNearestFoeCity({ x: city.x, y: city.y });
+    const foeEta = foeEtaOfCity(city);
+    const defenders = myCombat.filter((u) => near(u, city, 6)).length;
+    /*
+     * 角色判定：只有这一处口径。别处想问"这座城算前线吗"，一律调 roleOf。
+     *
+     * **"被威胁"现在按敌军的回合数判，不再按"离敌城几格"判。**
+     * 原来那句写的是"离敌人近、且敌人有兵能到"，但代码只看敌城——
+     * 敌军贴脸、敌城却在十格外的局面会被判成"安全"（S-013：两座城都判 safe，
+     * 于是一个守军都不派，丢城是"没人守"而不是"打输了"）。
+     *
+     * 阈值 1 = "敌人下一手就能站到城下"。再早不做反应，是因为早一步的判断只能靠猜；
+     * 到了这一步是事实，而且正好还来得及派兵。
+     */
+    let role: CityRole;
+    if (foeEta <= 1) role = 'threatened';
+    else if (myCities.length === 1) role = 'home';
+    else if (dFoeCity <= 6) role = defenders >= 3 ? 'front' : 'threatened';
+    else role = 'safe';
+    return { city, role, distToFoeCity: dFoeCity, foeEta, defenders };
+  });
+
+  const roleMap = new Map(cities.map((c) => [c.city.id, c.role]));
+
+  /*
+   * **"必须空"的格子 = 需求表的并集**（批 1，2026-11-27）。
+   *
+   * 原来是三只手写循环（城格 / 城的外一圈 / 桥头），现在挪进 `needs.ts`：
+   * 每条需求带"谁要、要几格、多急"，`keepClear` 由 `keepClearOf` 拼出来。
+   * 批 1 只搬位置——`want` 全是"整圈"、`mode` 全是"要空"，所以格子、顺序、数量
+   * 都必须和改之前一模一样（39 题逐字节一致）。
+   *
+   * 三条历史结论跟着搬走了，别在原处再写一遍：
+   *   · 几何算而不用 `recruitSpawnCells`——那个函数只返回**空着的**落点，
+   *     "占满"这个状态它会返回空数组，于是最需要清人的时候一个关键格都找不到（S-009）；
+   *   · 挨打时（`foeEta <= 1`）城格可以站（+3 护甲），外圈照旧不许停（出城通道）；
+   *   · 城格 + 外一圈都保（只保城格会让 S-001 从胜变平）。
+   */
+  const needs = geometricNeeds(s, cities);
+  const keepClear = keepClearOf(needs);
+
+  /* 每个敌方战斗单位的"威胁半径"，只算一次（贴脸：移动 + 1，见 harassed 的注释） */
+
+  /* 认领表的原料算一次就够（一场棋里问很多遍），算完缓存 */
+  let spotCache: EconSpot[] | null = null;
+
+  /**
+   * 把一批人分成"能打到城 / 已接火 / 还在路上"三份（W1）。
+   *
+   * 一处实现，两个读者：`laneStats` 数人数，`contacts` 交名字（通过量按人去重要用）。
+   * 口径：`engaged` 只算**原地**能打到敌兵，不含"走一步再打"——那会偏乐观。
+   */
+  const contactSplit = (ids: string[], city: City): { front: string[]; engaged: string[]; road: string[] } => {
+    const tiles = cityTiles(city);
+    const front: string[] = [];
+    const engaged: string[] = [];
+    const road: string[] = [];
+    for (const id of ids) {
+      const u = s.units.find((x) => x.id === id);
+      if (!u) continue;
+      const range = Math.max(1, effectiveStats(s, u).range ?? 1);
+      const field = stepFrom({ x: u.x, y: u.y });
+      let steps = Infinity;
+      for (const t of tiles) steps = Math.min(steps, field[t.y * s.w + t.x] ?? Infinity);
+      const atCity = Number.isFinite(steps) && steps <= range;
+      if (atCity) front.push(id);
+      if (attackableTargets(s, u).length > 0) engaged.push(id);
+      else if (!atCity) road.push(id);
+    }
+    return { front, engaged, road };
+  };
+
+  /*
+   * ── 这座城还能撑几轮（D3，2026-11-26）─────────────────────────
+   *
+   * ── 为什么要它 ──────────────────────────────────────────────
+   *
+   * 决定层跑在计划层**之前**，却要回答"这座城要不要救"。而"救不救得了"取决于
+   * "还能撑几轮"——所以这个算术不能留在计划层，得搬到这里（算一次，全层读）。
+   *
+   * ── 逐轮推进，不是"一次性齐射" ──────────────────────────────
+   *
+   * 旧算法（`constrain.planUpgrade`）把"两轮内能摸到城"的敌人**当成现在就在全额开火**：
+   * 远处那些还没走到的人也算成这一轮就砸满，于是轮数偏小、更容易判成"马上就塌"。
+   * 这里按每一轮**真能开火的人**推进：
+   *
+   *     第 k 回合第一次开火  ⟺  ceil((到城步数 − 它的射程) ÷ 它的移动力)，最小 1
+   *
+   * 为什么不是"先走一轮、下一轮才打"：引擎允许**走完再打**（同一回合移动 + 攻击），
+   * 所以它这一回合就能补上 `move` 步、当回合开火。P-1-03 就是按这个口径手算的
+   * （戟兵离城 3 格、射程 2、移动 2 → 第 1 回合就砸 15）。
+   *
+   * `burst`（一回合多段）必须乘进去——漏了它，装甲车会被当成一半的伤害（P-1-04 踩过）。
+   */
+  const cityStand = (city: City): CityStand => {
+    const tiles = cityTiles(city);
+
+    /** 一场"齐射表"：每个敌人第几回合第一次开火、每回合砸多少 */
+    const volley = (target: City): Array<{ first: number; dmg: number }> =>
+      foeSteps.flatMap((f) => {
+        /* 到**任意一格**城格的最小步数：从哪一格进城算哪一格 */
+        let steps = Infinity;
+        for (const t of tiles) steps = Math.min(steps, f.dist[t.y * s.w + t.x] ?? Infinity);
+        if (!Number.isFinite(steps)) return []; /* 地形堵死，走不到 */
+        const dmg = damageToCity(f.unit, target, s) * attacksPerTurn(s, f.unit);
+        if (dmg <= 0) return []; /* 打不动这座城（甲的功劳），不参与 */
+        return [{ first: Math.max(1, Math.ceil(Math.max(0, steps - f.range) / f.move)), dmg }];
+      });
+
+    const run = (target: City): CityStand => {
+      const hits = volley(target);
+      if (hits.length === 0) {
+        return { rounds: Infinity, incoming: [], threats: 0, firstAt: Infinity };
+      }
+      const firstAt = Math.min(...hits.map((h) => h.first));
+      const last = Math.max(...hits.map((h) => h.first));
+      let hp = target.hp;
+      const incoming: number[] = [];
+      /*
+       * 推到"最后一个人赶到"之后再给 `hp` 轮余量——再多也不会变。
+       * 极限是 200 轮，纯粹防死循环（正常局面 20 轮内必出结论）。
+       */
+      for (let r = 1; r <= last + 200; r++) {
+        const dmg = hits.reduce((n, h) => n + (h.first <= r ? h.dmg : 0), 0);
+        incoming.push(dmg);
+        if (dmg <= 0) continue;
+        hp -= dmg;
+        if (hp <= 0) return { rounds: r, incoming, threats: hits.length, firstAt };
+      }
+      return { rounds: Infinity, incoming, threats: hits.length, firstAt };
+    };
+
+    const now = run(city);
+    const up = upgradedCity(s, city);
+    return { ...now, roundsAfterUpgrade: up ? run(up).rounds : undefined };
+  };
+
+  /** 这座城现在买得起的战斗兵（按价升序）。抽成局部函数：`eraLadder` 要在对象建好之前用它 */
+  /*
+   * **`needRoom`：要不要按"现在有没有空产兵格"筛**（2026-11-27，S3）。
+   *
+   * 采购和"这一手能造几个"必须按空位筛（没空位就是造不出来）。
+   * 但**升级阶梯不能**——它回答的是"这一代能造多强的兵"，那是时代的属性，
+   * 跟此刻城里挤不挤无关。按空位筛的后果实测过：城格被自己人站满时 `eraLadder` 返回空，
+   * 决定层的 `if (!now) continue` 直接跳过 → **一辈子不升级**（901 局：金 2205、城 3 代、
+   * 对面 5 代，40 多手一次升级都没有）。
+   */
+  const affordable = (city: City, gold: number, needRoom = true): Array<{ type: string; gold: number }> => {
+    const out: Array<{ type: string; gold: number }> = [];
+    for (const def of Object.values(s.unitTypes)) {
+      if (def.category !== 'combat') continue;
+      if ((def.era ?? 1) > (city.era ?? 1)) continue;
+      if (needRoom && recruitSpawnCells(s, city.id, undefined, def.id).length === 0) continue;
+      const price = recruitPriceOf(s, me, def).gold;
+      if (price <= gold) out.push({ type: def.id, gold: price });
+    }
+    return out.sort((a, b) => a.gold - b.gold);
+  };
+
+  /**
+   * **某一代"每格战力最强"的兵**（D4a，从 `constrain.bestPerCell` 搬来，判据一字未改）。
+   *
+   * 每格战力就是 `unitWorthOfType`——产兵格是一次性的，一格能打出多少才是瓶颈。
+   *
+   * **排除水兵**（2026-11-25 23:20 实测）：`affordableCombat` 会返回楼船/炮艇
+   * （城边有点水就能造），它们 worth 高（楼船 108）但只能在水上走。第一版因此把
+   * "2 代 + 24 个楼船"算成 2592 战力，比"3 代 + 34 个戟兵"（2550）还高，
+   * 于是 E-2-03 里 v4 升了两代就停手、去造一堆开不上岸的船。
+   */
+  const bestPerCell = (city: City, needRoom = true): { type: string; gold: number; worth: number } | undefined => {
+    let best: { type: string; gold: number; worth: number } | undefined;
+    for (const o of affordable(city, Number.MAX_SAFE_INTEGER, needRoom)) {
+      if (utype(s, o.type).domain === 'water') continue;
+      const w = unitWorthOfType(s, o.type);
+      if (!best || w > best.worth) best = { type: o.type, gold: o.gold, worth: w };
+    }
+    return best;
+  };
+
+  /**
+   * 当前代战斗兵移动力的**众数**（并列取平均，四舍五入）。
+   *
+   * 用众数而不是平均数/中位数：一代里可能有侦察兵那种异常快、或者攻城器械那种异常慢的，
+   * 平均数会被拉偏。这一代没有兵种数据时退回"≤ 这一代"的全体。
+   */
+  const eraModeMove = (era: number): number => {
+    const pick = (maxEra: number): number[] =>
+      Object.values(s.unitTypes)
+        .filter((d) => d.category === 'combat' && (d.era ?? 1) <= maxEra)
+        .map((d) => d.move ?? 1);
+    let moves = pick(era);
+    if (moves.length === 0) moves = pick(9);
+    if (moves.length === 0) return 2;
+    const count = new Map<number, number>();
+    for (const m of moves) count.set(m, (count.get(m) ?? 0) + 1);
+    let best = 0;
+    for (const c of count.values()) best = Math.max(best, c);
+    const tied = [...count.entries()].filter(([, c]) => c === best).map(([m]) => m);
+    return Math.max(1, Math.round(tied.reduce((a, b) => a + b, 0) / tied.length));
+  };
+
+  /**
+   * **发展期还有几手（地图兜底那一路）**（D4a，从 `constrain.horizonOfMap` 搬来）。
+   *
+   * 双方非废墟城之间的最小步数 ÷ 当代战斗兵移动力的众数。没有编队可看时用它——
+   * `expand` 的局面正是这个状态（没有进攻编队 → 只看地图）。
+   *
+   * 注意它是**长度**（从现在起还要几手），不是回合号（D2）。
+   */
+  const developLeft = (): { left: number; fromCityId: string; cityId: string; move: number; steps: number } | undefined => {
+    const mine = myCities.filter((c) => !c.ruined);
+    const foes = foeCities.filter((c) => !c.ruined);
+    if (mine.length === 0 || foes.length === 0) return undefined;
+    const era = Math.max(1, ...mine.map((c) => c.era ?? 1));
+    const move = eraModeMove(era);
+    let best: { left: number; fromCityId: string; cityId: string; move: number; steps: number } | undefined;
+    for (const a of mine) {
+      for (const b of foes) {
+        for (const p of cityTiles(a)) {
+          for (const q of cityTiles(b)) {
+            const steps = stepFrom(p)[idxOn(s, EARTH, q.x, q.y)] ?? Infinity;
+            if (!Number.isFinite(steps)) continue;
+            const left = Math.ceil(steps / move);
+            if (!best || left < best.left) best = { left, fromCityId: a.id, cityId: b.id, move, steps };
+          }
+        }
+      }
+    }
+    return best;
+  };
+
+  /**
+   * **这座城一手能造几个兵**：空产兵格 × 钱买得起几个。
+   * 一处实现，两个读者：`laneStats.make` 与 `defensible` 的产能项。
+   */
+  const makeAt = (city: City): number => {
+    const tiles = cityTiles(city);
+    const free = tiles.filter((p) => !s.units.some((x) => x.x === p.x && x.y === p.y)).length;
+    const price = bestPerCell(city)?.gold ?? 0;
+    const gold = s.players[me]?.gold ?? 0;
+    return price > 0 ? Math.min(free, Math.floor(gold / price)) : 0;
+  };
+
+  /**
+   * **守得住吗**（W3.6 第 3b 步，2026-11-26）。
+   *
+   * 两件事都用现成的数，**不新拍系数**：
+   *   · 时间窗 = `cityStand.rounds`（这座城按现在的火力还能撑几轮）——
+   *     只能在这个窗口内赶到的人，才算得上"守军"或"威胁"；
+   *   · 产能 = 一手能造几个 × 窗口，但被"钱总共买得起几个"卡住（钱是存量，不是每轮都有）。
+   *
+   * 判据只有一句：**守军身价 + 产能身价 ≥ 来犯身价 → 挡得住。**
+   * 没有"几成""几倍"这种倍数——那是要调参的，而这里两边都是金币。
+   */
+  const defensible = (city: City, skip?: ReadonlySet<string>): DefendOutlook => {
+    const stand = cityStand(city);
+    if (stand.threats === 0) {
+      return {
+        state: 'hold',
+        hold: true,
+        rounds: Infinity,
+        window: 0,
+        onSiteWorth: 0,
+        incomingWorth: 0,
+        defWorth: 0,
+        makeWorth: 0,
+        foeWorth: 0,
+        threats: 0,
+        firstAt: Infinity,
+        early: false,
+        why: '没人打得着这座城',
+      };
+    }
+    const window = Math.min(6, Number.isFinite(stand.rounds) ? Math.max(1, stand.rounds) : 6);
+    /*
+     * **两边用同一把尺量"现场"和"会来的"**（2026-11-26 22:10 改）。
+     *
+     * 第一版只给我方分了"在场 / 能回"，敌方仍然只按窗口求和——于是出现
+     * "来犯 0、在场 0"这种比较，`0 > 0` 不成立，判据反而把一座**暂时没人打**的城
+     * 判成"需要增援"（`T-2-01` 实测：敌人还在 10 手外，第 3 手就被召回守城，
+     * 接管废墟的事被顶掉，五道题一起翻红）。
+     *
+     * 现在两边都分成 `here`（1 手内能到）和 `coming`（1 手以外、窗口内能到）：
+     *   · 门口稳 = 门口没敌人，或者我方在场比敌方在场多；
+     *   · 算上援军能赢 = 双方在场 + 会来的，我方占优（这条就是原来的 `hold`）。
+     */
+    const bucket = (units: Unit[]): { here: number; coming: number } => {
+      let here = 0;
+      let coming = 0;
+      for (const u of units) {
+        if (skip?.has(u.id)) continue;
+        const t = world.marchTurns(u, city);
+        if (t <= 1) here += unitWorth(s, u);
+        else if (t <= window) coming += unitWorth(s, u);
+      }
+      return { here, coming };
+    };
+    const mine = bucket(myCombat);
+    const foe = bucket(foeCombat);
+    const onSiteWorth = mine.here;
+    const incomingWorth = mine.coming;
+    const defWorth = mine.here + mine.coming;
+    const foeWorth = foe.here + foe.coming;
+    const cell = bestPerCell(city);
+    const price = cell?.gold ?? 0;
+    const afford = price > 0 ? Math.floor((s.players[me]?.gold ?? 0) / price) : 0;
+    const supply = price > 0 ? Math.min(makeAt(city) * window, afford) : 0;
+    const makeWorth = supply * (cell?.worth ?? 0);
+    /*
+     * **三档（2026-11-26 22:00 用户定；22:10 修好"来犯 0"那一版）**
+     *
+     * ① `hold`：门口稳（没人打，或在场比对方多）**且**算上援军能赢 → 不用回；
+     * ② `reinforce`：门口不稳，但把能赶回来的人算上能赢 → **必须整队回去**；
+     * ③ `lose`：算上援军也赢不了 → 回去也守不住，但城不能白送。
+     *
+     * 另加一条地板：`rounds === Infinity`（按现在这股火力打不塌）→ 一律 `hold`。
+     */
+    const stableNow = foe.here === 0 || mine.here > foe.here;
+    const winsEventually = defWorth > foeWorth;
+    /*
+     * **提前看见威胁：判据是"回不来得及"，不是"敌人多近"**（2026-11-27）。
+     *
+     * 只按"门口有没有人"判，就永远等挨了第一下才动（`D-3-01`：敌人从 2~3 手外走过来，
+     * 它打到第 9 手才发现城要塌）。
+     * 但也不能按"敌人多近"判——那样前线接敌、家里 5~6 手外路过一支敌人也会被算进来。
+     *
+     * 判据：最早一批自己人 `earliestEta` 手能回城，敌人 `firstAt` 手后开始打。
+     * 回得比挨打早（`<`）→ 不用提前动，等真挨打再说；回不赢（`>=`）→ 现在就得动。
+     * 人本来就在城里（`earliestEta = 0`）时这条永远不成立——这正是"前线接敌不该回防"。
+     *
+     * 另加两个地板，都是实测出来的：
+     *   · 门口已经有人（`foe.here > 0`）→ 走老口径，别抢"当下该不该打"的判断；
+     *   · 城里已经有守军（`onSiteWorth > 0`）→ 提前把外面前锋拽回来是拿战术动作换安全感
+     *     （`X-2-01` 实测：把自己那一步"合击"顶掉了）。
+     */
+    const etas = myCombat
+      .filter((u) => !skip?.has(u.id))
+      .map((u) => world.marchTurns(u, city))
+      .filter((t) => Number.isFinite(t));
+    const earliestEta = etas.length > 0 ? Math.min(...etas) : Infinity;
+    /*
+     * **来打城的那个敌人已经被我贴住了 → 不算"来不及"**（2026-11-27，`X-2-01` 逼出来的）。
+     *
+     * `earliestEta >= firstAt` 只回答"谁先到"，回答不了"它到得了吗"：
+     * 敌人正被我方围在城外的空地上打，它根本没有余力走过去拆城，
+     * 这时候把围攻的人拽回城，等于**拿一次合击换一份安全感**（`X-2-01` 就是这么翻红的：
+     * 那一手"补一刀就收"被提前召回顶掉）。
+     *
+     * 判据是几何的、能数的：离城最近的那个敌人，身边一格内有没有我的人。
+     */
+    const nearestFoe = [...foeCombat]
+      .sort((a, b) => world.marchTurns(a, city) - world.marchTurns(b, city) || (a.id < b.id ? -1 : 1))[0];
+    const blocked =
+      !!nearestFoe &&
+      myCombat.some(
+        (u) => !skip?.has(u.id) && Math.abs(u.x - nearestFoe.x) + Math.abs(u.y - nearestFoe.y) <= 1,
+      );
+    /*
+     * **敌人得落在这个窗口里**才算"马上要开打"（2026-11-27）。
+     *
+     * `firstAt` 是"第几手开始挨打"，可以远在窗口之外（那说明这座城市眼下根本没有
+     * 威胁，只是迟早会被路过）。不设这道闸，`S-011`/`S-013` 那种"敌人 5~6 手外"的
+     * 开局就会被判成"来不及"，全军提前回城（这两道实测翻红）。
+     */
+    const soon =
+      Number.isFinite(stand.firstAt) &&
+      stand.firstAt <= EARLY_LEAD &&
+      earliestEta >= stand.firstAt &&
+      /* 现在动都赶不上（回城比城塌还晚）→ 提前召回也没用，别拿战术动作换 */
+      earliestEta < stand.rounds &&
+      onSiteWorth <= 0 &&
+      foe.here === 0 &&
+      !blocked;
+    const state: DefendState = !Number.isFinite(stand.rounds)
+      ? 'hold'
+      : stableNow && !soon && winsEventually
+        ? 'hold'
+        : winsEventually
+          ? 'reinforce'
+          : 'lose';
+    const money =
+      `在场 ${Math.round(onSiteWorth)} + 能回 ${Math.round(incomingWorth)}` +
+      `（${window} 轮补 ${supply} 个 / ${Math.round(makeWorth)}）`;
+    const cmp = !Number.isFinite(stand.rounds)
+      ? '打不塌'
+      : state === 'hold'
+        ? '稳'
+        : state === 'reinforce'
+          ? '＋能回才 ≥'
+          : '<';
+    return {
+      state,
+      hold: state === 'hold',
+      rounds: stand.rounds,
+      window,
+      onSiteWorth,
+      incomingWorth,
+      defWorth,
+      makeWorth,
+      foeWorth,
+      threats: stand.threats,
+      firstAt: stand.firstAt,
+      early: soon,
+      why: `${money} ${cmp} 来犯 ${Math.round(foeWorth)}${
+        soon ? `（${stand.firstAt} 手后开打，我最早 ${earliestEta} 手到）` : ''
+      }`,
+    };
+  };
+
+  /*
+   * ── 预警（阶段 5 §2.2，2026-11-27）──────────────────────────
+   *
+   * 三件东西：等时线（`raidTurns`）、`T_def`（`alertNeed`）、预警点（`watchSpot`）。
+   * **只算，不决定**——派不派兵是决定层的事，这里一个字节都不影响现有判断。
+   */
+
+  /**
+   * 摊等时线用的移动力：**看得见敌人就用敌人自己的（队伍按最慢的那个），
+   * 一个都看不见就用我方速度当镜像**（用户口径："没信息就按和自己一样快估算"）。
+   */
+  const raidMove = foeCombat.length > 0 ? foeMove : move;
+
+  const raidCache = new Map<string, Float64Array>();
+  const raidTurns = (city: City): Float64Array => {
+    const hit = raidCache.get(city.id);
+    if (hit) return hit;
+    /*
+     * 从**城的每一格**同时出发摊开，按敌速换算成回合。
+     * BFS 是对称的，所以"从城出发到 p"等于"从 p 走回城"，方向不用管。
+     */
+    const seeds = cityTiles(city).map((t) => t.y * s.w + t.x);
+    const f = distanceField(s, seeds, { perTurn: raidMove }).dist;
+    raidCache.set(city.id, f);
+    return f;
+  };
+
+  /**
+   * **我组织守军还要几手**：两笔账取小的那个（用户 2026-11-27 23:50 定）。
+   *
+   *   · **补新兵**：缺口身价 ÷ 单兵身价 = 要造几个；
+   *     钱走的是**存量 + 每回合收入**，同时被空产兵格卡住（一手最多造几个）。
+   *     ⚠️ 用户明确纠正过：**"产能"是每回合收入，不是金币存量**——存量只决定第一手能不能立刻买。
+   *   · **把现有的兵调回来**：最近的那支走到城要几手。
+   *
+   * 两笔都取不到（没钱没产能、手里也没兵）→ `Infinity`，意思是"组织不出来"，
+   * 这时预警的结论是"救不了，先攒钱/先修工事"，不是"再往前派人"。
+   */
+  const alertNeed = (city: City): number => {
+    /* 需要的守军身价：**镜像估**——对面一只队伍 ≈ 我现在的战斗兵（没情报就按对手和我一样强） */
+    let needWorth = 0;
+    let homeWorth = 0;
+    const outs: Array<{ w: number; t: number }> = [];
+    for (const u of myCombat) {
+      const w = unitWorth(s, u);
+      const back = marchFrom(u)[idxOn(s, EARTH, city.x, city.y)] ?? Infinity;
+      needWorth += w;
+      if (back <= 1) homeWorth += w; /* 一手能回城的，算"在家" */
+      else outs.push({ w, t: back });
+    }
+    const gap = Math.max(0, needWorth - homeWorth);
+    if (gap <= 0) return 0;
+
+    /*
+     * **调兵那条路：不是"最近那个人回来要几手"，是"人凑够要几手"。**
+     *
+     * 按到城时间排序、一个个往里加，加到"在家的 + 回来的 ≥ 需要的"那一刻为止——
+     * 一个人回来不算数（他挡不住一支队伍）。所有人都回来还凑不够 → 走不通，`Infinity`。
+     */
+    let recall = Infinity;
+    let acc = homeWorth;
+    for (const o of [...outs].sort((a, b) => a.t - b.t)) {
+      acc += o.w;
+      if (acc >= needWorth) {
+        recall = o.t;
+        break;
+      }
+    }
+
+    /* 补兵那条路：这一代每格最强的兵（不看此刻有没有空位——那是"能不能造"，不是"造多强"） */
+    const unit = bestPerCell(city, false);
+    if (!unit || unit.gold <= 0) return Number.isFinite(recall) ? recall : Infinity;
+    const men = Math.ceil(gap / Math.max(1, unit.worth));
+    const slots = cityTiles(city).filter(
+      (t) => !s.units.some((x) => x.x === t.x && x.y === t.y),
+    ).length;
+    const income = incomeOf(s, me);
+    const gold = s.players[me]?.gold ?? 0;
+    if (slots <= 0 || income <= 0) return Number.isFinite(recall) ? recall : Infinity;
+    /* 产兵格先卡：一手最多 slots 个；钱再卡：缺口那笔钱 ÷ 每回合收入 */
+    const bySlots = Math.ceil(men / slots);
+    const byGold = Math.ceil(Math.max(0, men * unit.gold - gold) / income);
+    const build = Math.max(bySlots, byGold);
+
+    return Math.min(build, recall);
+  };
+
+  /**
+   * **走廊**：敌城 → 我城的真实最短路（沿"离我城更近"的梯度一格一格走回来）。
+   *
+   * 用按格计步的场（`stepFrom`）而不是回合场：一回合走 2 格时，
+   * 十几格是同一个值，梯度就分不出方向了（这是 `stepToward` 当年踩过的坑）。
+   */
+  const corridorOf = (from: City, to: City): Array<{ x: number; y: number }> => {
+    const field = stepFrom({ x: to.x, y: to.y });
+    const path: Array<{ x: number; y: number }> = [];
+    let cur = { x: from.x, y: from.y };
+    let d = field[cur.y * s.w + cur.x] ?? Infinity;
+    if (!Number.isFinite(d)) return [];
+    for (let guard = 0; guard < s.w * s.h; guard += 1) {
+      path.push(cur);
+      if (d <= 0) break;
+      let next: { x: number; y: number } | undefined;
+      let best = d;
+      for (const [dx, dy] of DIRS4) {
+        const x = cur.x + dx;
+        const y = cur.y + dy;
+        if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
+        const v = field[y * s.w + x] ?? Infinity;
+        if (v < best) {
+          best = v;
+          next = { x, y };
+        }
+      }
+      if (!next) break;
+      cur = next;
+      d = best;
+    }
+    return path;
+  };
+
+  /**
+   * **预警点**：走廊上第一个"敌人 `alertNeed` 手内能到城"的格（`edge`），
+   * 再朝敌城方向退到"`edge` 刚好落在视野边缘"的位置（`at`）。
+   *
+   * 判"可行"只用一件事：**敌城门口到我的城，够不够 `alertNeed` 手**。
+   * 不够（城挨得太近，12×12 就是这种）→ 预警这件事本身不成立，
+   * 这时该做的是就地堆兵，不是往远处派人（用户 2026-11-27 23:50 点明）。
+   */
+  const watchSpot = (
+    city: City,
+    foeCity: City,
+    vision: number,
+  ): { at?: { x: number; y: number }; edge?: { x: number; y: number }; feasible: boolean; why: string } => {
+    const need = alertNeed(city);
+    if (!Number.isFinite(need)) return { feasible: false, why: '组织不出守军（没钱、没产兵格、手里也没兵）' };
+    if (need <= 0) return { feasible: false, why: '现在就能守住，不需要预警' };
+    const field = raidTurns(city);
+    const gate = field[idxOn(s, EARTH, foeCity.x, foeCity.y)] ?? Infinity;
+    if (!Number.isFinite(gate)) return { feasible: false, why: `${foeCity.id} 走不到我城（地形不通）` };
+    if (gate <= need) {
+      return {
+        feasible: false,
+        why: `敌城太近：从 ${foeCity.id} 出发只要 ${gate} 手就到，来不及（要 ${need} 手）`,
+      };
+    }
+    const path = corridorOf(foeCity, city);
+    if (path.length === 0) return { feasible: false, why: '找不到走廊' };
+    const idx = path.findIndex((p) => (field[p.y * s.w + p.x] ?? Infinity) <= need);
+    if (idx < 0) return { feasible: false, why: '走廊上找不到等时线（距离场和走廊不同源？）' };
+    const edge = path[idx]!;
+    /* 朝敌城方向退回"视野刚好盖住 edge"的位置：走 vision-1 格，edge 就落在视野边缘 */
+    const at = path[Math.max(0, idx - Math.max(0, Math.round(vision) - 1))]!;
+    return {
+      at,
+      edge,
+      feasible: true,
+      why: `敌人 ${need} 手内能到城的那一点是 (${edge.x},${edge.y})，站 (${at.x},${at.y}) 用 ${vision} 格视野刚好盖住`,
+    };
+  };
+
+  /** 那一格现在有人看得见吗（引擎口径，和开火/记账同一个函数） */
+  const alertCover = (at: { x: number; y: number }): boolean => canSeeTile(s, me, at.x, at.y);
+
+  /**
+   * **能同时打到这座城的格数**（W3 上限）：到任一城格的步数 ≤ 我方射程、能站人、不是城格。
+   *
+   * 为什么要它：一批送多少人，除了"送得到多少"（到货率 × 期限），还受"站得开几个"限制。
+   * 40 步的大图上把 28 个人编成一批，多出来的只是排队——S-002 实测过"送 25 个只有 6 个能展开"。
+   */
+  const seatCache = new Map<string, number>();
+  const siegeSeats = (city: City): number => {
+    const hit = seatCache.get(city.id);
+    if (hit !== undefined) return hit;
+    const tiles = cityTiles(city);
+    const inCity = new Set(tiles.map((t) => t.y * s.w + t.x));
+    /* 射程按"这座城能造的最强兵"算——它就是将来站上去的那批人 */
+    const type = bestPerCell(city)?.type;
+    const range = Math.max(1, type ? (utype(s, type).range ?? 1) : 1);
+    /* 从每一格城格出发做一次距离场，取最小（城是 2×2，从左上角算会偏 1~2 格） */
+    const fields = tiles.map((t) => stepFrom({ x: t.x, y: t.y }));
+    /* 按图取格：裸格表永远是地球那张，多图下会静默出错（`lint:boards` 会拦） */
+    let seats = 0;
+    for (let y = 0; y < s.h; y++) {
+      for (let x = 0; x < s.w; x++) {
+        const k = y * s.w + x;
+        if (inCity.has(k)) continue;
+        const terr = surfaceTerrain(tileOn(s, EARTH, x, y));
+        if (!terr || !passable(terr)) continue;
+        let steps = Infinity;
+        for (const f of fields) steps = Math.min(steps, f[k] ?? Infinity);
+        if (steps <= range) seats += 1;
+      }
+    }
+    seatCache.set(city.id, seats);
+    return seats;
+  };
+
+  /**
+   * **我方所有单位出发的距离场（按格计步）**——一次算好给三处共用：
+   * `canReach`（走不走得通）、`crossingOf`（渡口离我们多远）。
+   * 源取"我的战斗兵 + 经济兵"，一个都没有时退回我方城的格子。
+   */
+  let myFieldCache: Float64Array | undefined;
+  const myStepField = (): Float64Array => {
+    if (myFieldCache) return myFieldCache;
+    const src = [...myCombat, ...myEcon];
+    const seeds =
+      src.length > 0
+        ? src.map((u) => u.y * s.w + u.x)
+        : myCities.map((c) => c.y * s.w + c.x);
+    myFieldCache = distanceField(s, seeds, { perTurn: 1 }).dist;
+    return myFieldCache;
+  };
+
+  const reachCache = new Map<string, boolean>();
+  /**
+   * **走得到这座城吗**：城的 2×2 格 + 外面一圈里，有没有一格在我的距离场里是有限的。
+   * 水面走不通（`passable('water')` 为假），所以断河时这里一定是 `false`。
+   */
+  const canReach = (city: City): boolean => {
+    const hit = reachCache.get(city.id);
+    if (hit !== undefined) return hit;
+    const f = myStepField();
+    const size = city.size ?? 2;
+    let ok = false;
+    for (let y = city.y - 1; y <= city.y + size && !ok; y += 1) {
+      for (let x = city.x - 1; x <= city.x + size && !ok; x += 1) {
+        if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
+        if (Number.isFinite(f[y * s.w + x])) ok = true;
+      }
+    }
+    reachCache.set(city.id, ok);
+    return ok;
+  };
+
+  const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+  const crossCache = new Map<string, BridgeOutlook>();
+
+  /**
+   * **最窄的渡口在哪**（学 v3 的 `crossingPointOf`）。
+   *
+   * 遍历每一格水面/沼泽，对四个方向各问一次：
+   *   · 身后那一格必须是**能走的地**（岸，或者已经铺好的桥）；
+   *   · 朝前数连续的"能架桥的格"（水/沼泽），数到岸为止——数不出来（河太宽）就跳过。
+   * 选法：**格数最少优先**，同格数再比"从我方到岸 + 从对岸到敌城"的步数之和。
+   * 不这么选就会在湖心架桥、在河湾抄近路（v3 的实测）。
+   */
+  const bridgeOutlook = (city: City): BridgeOutlook => {
+    const hit = crossCache.get(city.id);
+    if (hit) return hit;
+    /*
+     * **废墟和自己的城不适用架桥**（2026-11-26，用户问"有没有排除废墟"）。
+     *
+     * "走不到"只可能有两种原因：地形挡死（水/山），或者我根本没有单位。
+     * **废墟不是原因**——废墟的地形是可通行的，走得到；它要办的是接管，不是架桥。
+     * 加这一条是防"调用方传错城"：`world.foeCities` 里**是含废墟的**（只按 owner 过滤），
+     * 谁哪天直接拿它喂进来，就会把"这座城已经是废墟"误报成"走不到、要架桥"。
+     */
+    if (city.ruined === true || (city.owner && city.owner === me)) {
+      const out: BridgeOutlook = { reach: true, why: '废墟/自己的城，不适用架桥' };
+      crossCache.set(city.id, out);
+      return out;
+    }
+    if (canReach(city)) {
+      const out: BridgeOutlook = { reach: true, why: '走得到，不用架桥' };
+      crossCache.set(city.id, out);
+      return out;
+    }
+    const my = myStepField();
+    const size = city.size ?? 2;
+    const center = { x: city.x + Math.floor(size / 2), y: city.y + Math.floor(size / 2) };
+    const toFoe = stepFrom(center);
+    let best: { x: number; y: number; dir: [number, number]; cells: number; score: number } | null = null;
+    for (let y = 0; y < s.h; y += 1) {
+      for (let x = 0; x < s.w; x += 1) {
+        const here = surfaceTerrain(tileOn(s, EARTH, x, y));
+        if (here !== 'water' && here !== 'marsh') continue;
+        for (const [dx, dy] of DIRS4) {
+          const bx = x - dx;
+          const by = y - dy;
+          if (bx < 0 || by < 0 || bx >= s.w || by >= s.h) continue;
+          const back = surfaceTerrain(tileOn(s, EARTH, bx, by));
+          if (!back || !passable(back) || back === 'city') continue;
+          /* 朝前数：连续的"能架桥的格"，到岸为止；超过 4 格说明这条不是窄口 */
+          let cells = 0;
+          let cx = x;
+          let cy = y;
+          let far: { x: number; y: number } | null = null;
+          for (let k = 0; k < 4; k += 1) {
+            if (cx < 0 || cy < 0 || cx >= s.w || cy >= s.h) break;
+            const t = surfaceTerrain(tileOn(s, EARTH, cx, cy));
+            if (!t) break;
+            if (passable(t)) {
+              far = { x: cx, y: cy };
+              break;
+            }
+            if (t !== 'water' && t !== 'marsh') break;
+            cells += 1;
+            cx += dx;
+            cy += dy;
+          }
+          if (!far || cells === 0) continue;
+          const fromMe = my[by * s.w + bx] ?? Infinity;
+          const onward = toFoe[far.y * s.w + far.x] ?? Infinity;
+          if (!Number.isFinite(fromMe) || !Number.isFinite(onward)) continue;
+          const score = fromMe + onward;
+          if (!best || cells < best.cells || (cells === best.cells && score < best.score)) {
+            best = { x, y, dir: [dx, dy], cells, score };
+          }
+        }
+      }
+    }
+    if (!best) {
+      const out: BridgeOutlook = { reach: false, why: '走不到，也找不到能架桥的窄口（河太宽/没有岸）' };
+      crossCache.set(city.id, out);
+      return out;
+    }
+    const bridgeDef = utype(s, 'bridge');
+    const out: BridgeOutlook = {
+      reach: false,
+      crossing: { x: best.x, y: best.y, dir: best.dir, cells: best.cells },
+      cost: {
+        cells: best.cells,
+        gold: best.cells * (bridgeDef.cost ?? 45),
+        work: best.cells * (bridgeDef.buildCost ?? 8),
+      },
+      why: `走不到，最窄的渡口在 (${best.x},${best.y}) 朝 ${best.dir[0] > 0 ? '东' : best.dir[0] < 0 ? '西' : best.dir[1] > 0 ? '南' : '北'}，要铺 ${best.cells} 格`,
+    };
+    crossCache.set(city.id, out);
+    return out;
+  };
+
+  const needsCache = new Map<string, boolean>();
+  /**
+   * **忽略桥面**的连通性（W4-4d-3）。
+   *
+   * 和 `canReach` 用的是同一个问题，只是把"桥面"当成水——因为桥会塌，
+   * 依赖桥的路随时可能断。断得起 = 要留修桥的钱。
+   */
+  const needsBridge = (city: City): boolean => {
+    const hit = needsCache.get(city.id);
+    if (hit !== undefined) return hit;
+    const src = [...myCombat, ...myBuilders, ...myEcon];
+    const seeds =
+      src.length > 0 ? src.map((u) => u.y * s.w + u.x) : myCities.map((c) => c.y * s.w + c.x);
+    const seen = new Set<number>(seeds);
+    const q = [...seeds];
+    for (let h = 0; h < q.length; h += 1) {
+      const k = q[h]!;
+      const x = k % s.w;
+      const y = (k - x) / s.w;
+      for (const [dx, dy] of DIRS4) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
+        const nk = ny * s.w + nx;
+        if (seen.has(nk)) continue;
+        const t = surfaceTerrain(tileOn(s, EARTH, nx, ny));
+        if (!t || !passable(t) || t === 'bridge') continue;
+        seen.add(nk);
+        q.push(nk);
+      }
+    }
+    const size = city.size ?? 2;
+    let ok = false;
+    for (let y = city.y - 1; y <= city.y + size && !ok; y += 1) {
+      for (let x = city.x - 1; x <= city.x + size && !ok; x += 1) {
+        if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
+        if (seen.has(y * s.w + x)) ok = true;
+      }
+    }
+    needsCache.set(city.id, !ok);
+    return !ok;
+  };
+
+  const world: World = {
+    me,
+    foe,
+    w: s.w,
+    h: s.h,
+    cities,
+    myCities,
+    foeCities,
+    myCombat: [...myCombat].sort(
+      (a, b) => (foeCities.length ? distToNearestFoeCity(a) - distToNearestFoeCity(b) : 0),
+    ),
+    myEcon,
+    myBuilders,
+    foeCombat,
+    needs,
+    keepClear: [...new Set(keepClear)],
+    turnsFrom(p) {
+      return marchFrom(p);
+    },
+    stepsFrom(p) {
+      return stepFrom(p);
+    },
+    marchTurns(from, to) {
+      if (from.x === to.x && from.y === to.y) return 0;
+      return marchFrom(from)[idxOn(s, EARTH, to.x, to.y)] ?? Infinity;
+    },
+    marchTurnsOf(from, to, move) {
+      if (from.x === to.x && from.y === to.y) return 0;
+      const steps = stepFrom(from)[idxOn(s, EARTH, to.x, to.y)] ?? Infinity;
+      if (!Number.isFinite(steps)) return Infinity;
+      return Math.ceil(steps / Math.max(1, move));
+    },
+    foeEta(p) {
+      return foeEtaAt(p);
+    },
+    raidTurns,
+    raidMove,
+    alertNeed,
+    watchSpot,
+    alertCover,
+    roleOf(city) {
+      return roleMap.get(city.id) ?? 'safe';
+    },
+    cityStand,
+    defensible,
+    bridgeOutlook,
+    needsBridge,
+    siegeSeats,
+    laneStats(ids, city) {
+      const split = contactSplit(ids, city);
+      return {
+        front: split.front.length,
+        road: split.road.length,
+        make: makeAt(city),
+        engaged: split.engaged.length,
+      };
+    },
+    contacts(ids, city) {
+      const split = contactSplit(ids, city);
+      return [...split.front, ...split.engaged];
+    },
+    corridorWidth(p, toward) {
+      const dx = Math.sign(toward.x - p.x);
+      const dy = Math.sign(toward.y - p.y);
+      /* 法向：把"朝目标"的向量转 90° */
+      const nx = -dy;
+      const ny = dx;
+      if (nx === 0 && ny === 0) return 1;
+      const walkable = (x: number, y: number): boolean => {
+        if (x < 0 || y < 0 || x >= s.w || y >= s.h) return false;
+        const t = surfaceTerrain(s.tiles[y * s.w + x]);
+        if (!t || !passable(t)) return false;
+        const occ = s.units.find((u) => u.x === x && u.y === y && !bridgeSupportedBy(s.tiles[y * s.w + x], u));
+        return !occ || occ.owner === me;
+      };
+      let w = 1;
+      for (const sgn of [1, -1] as const) {
+        for (let i = 1; i <= 4; i++) {
+          if (!walkable(p.x + nx * sgn * i, p.y + ny * sgn * i)) break;
+          w += 1;
+        }
+      }
+      return w;
+    },
+    /*
+     * 废墟：只在**看得见**的城里找（`s` 已经是玩家视角裁过的 state）。
+     * 单独列出来，是因为"敌城"和"敌城的废墟"要办的事完全不同：
+     * 前者是打掉，后者是塞钱 + 走进去。
+     */
+    ruins: s.cities.filter((c) => c.ruined === true),
+    ruinCost: (city) => rebuildCost(city, s.config?.freeRebuild === true),
+    /*
+     * 谁够得着这座废墟。
+     *
+     * **不再自己算一张 BFS**（2026-11-25）：它和威胁场问的是同一件事
+     * ——"这个敌人离这几格有多远"。现在读的是同一份 `foeSteps`：
+     * 对每个敌人看"它到废墟最近一格的步数 ≤ 自己的移动力 + 射程"。
+     */
+    ruinThreats: (city) => {
+      const cells = cityTiles(city).map((t) => t.y * s.w + t.x);
+      if (cells.length === 0) return [];
+      const nearest = (f: (typeof foeSteps)[number]): number => {
+        let best = Infinity;
+        for (const k of cells) best = Math.min(best, f.dist[k] ?? Infinity);
+        return best;
+      };
+      return foeSteps.filter((f) => nearest(f) <= f.move + f.range).map((f) => f.unit);
+    },
+    captureCandidates: () =>
+      myCombat.filter((u) => u.hp > 0 && utype(s, u.type).category !== 'building'),
+    affordableCombat: (city, gold) => affordable(city, gold),
+    eraLadder(city) {
+      /*
+       * 一直往上爬到"升不动"为止（路线封着 / 到顶 / 4 代以内）。
+       * 钱够不够**不在这里判**——那是决定层的事（它才知道金币和剩余手数）。
+       */
+      const out: EraStep[] = [];
+      let cur = city;
+      let cost = 0;
+      let acc = 0;
+      for (let i = 0; i < 8; i++) {
+        /* 阶梯不问"此刻有没有空产兵格"：那是时代的产能，不是当下的挤不挤 */
+        const pick = bestPerCell(cur, false);
+        if (!pick) break;
+        out.push({
+          era: cur.era ?? 1,
+          cost,
+          acc,
+          type: pick.type,
+          gold: pick.gold,
+          worth: pick.worth,
+          income: eraDef(cur.era ?? 1).cityIncome,
+        });
+        const tgt = upgradeTargetOf(s, cur);
+        if (!tgt || tgt.cost === null || tgt.blocked) break;
+        cost = tgt.cost;
+        acc += cost;
+        cur = { ...cur, era: tgt.edge.to };
+      }
+      return out;
+    },
+    developLeft,
+
+    econSpots() {
+      if (spotCache) return spotCache;
+      const keep = new Set(keepClear);
+      /*
+       * 桥口的八邻域也排除（沿用 `bestYieldStep` 的口径）：过道边上也是过道。
+       * 只对**桥**成立——城格那一圈不能一起排掉（S-015 那两格可用的森林贴着城墙，
+       * 一刀切会把它们也排掉，三个伐木工又只能站平原产 3）。
+       */
+      const nearBridge = new Set<number>();
+      for (const k of keepClear) {
+        if (surfaceTerrain(s.tiles[k]) !== 'bridge') continue;
+        const kx = k % s.w;
+        const ky = (k - kx) / s.w;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1], [0, 0]] as const) {
+          const x = kx + dx;
+          const y = ky + dy;
+          if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
+          nearBridge.add(y * s.w + x);
+        }
+      }
+
+      const out: EconSpot[] = [];
+      const seen = new Set<number>();
+      for (const city of myCities) {
+        const defs = Object.values(s.unitTypes).filter(
+          (d) => d.category === 'economy' && (d.era ?? 1) <= (city.era ?? 1),
+        );
+        if (defs.length === 0) continue;
+        /* 每个兵种一张"走过去要几步"的表（穿林 / 移动力都算进去） */
+        const walk = new Map<string, Float64Array>();
+        for (const d of defs) {
+          const forestWalk = (d.abilities ?? []).includes('forest-walk');
+          walk.set(
+            d.id,
+            distanceField(s, [city.y * s.w + city.x], {
+              costOf: (t) => (t === 'forest' && !forestWalk ? 2 : 1),
+            }).dist,
+          );
+        }
+
+        for (let k = 0; k < s.w * s.h; k++) {
+          if (seen.has(k) || keep.has(k) || nearBridge.has(k)) continue;
+          const t = surfaceTerrain(s.tiles[k]);
+          if (!t || !passable(t)) continue;
+          /*
+           * **自家经济兵站着的格，仍然算候选。**
+           *
+           * 全排除会出事：兵一站上自己的岗，那格就从表里消失 → 配对整体错位 →
+           * 下一手它被判"没岗"、别人被顶到远处，来回挪（实测 S-015：两个伐木工
+           * 在 (4,6)/(4,7) 之间每手互换）。
+           * 敌人和平民以外的自家单位（战斗兵）仍然排除——那种格是真的站不上。
+           */
+          const occ = s.units.find((u) => u.y * s.w + u.x === k);
+          if (occ && (occ.owner !== me || utype(s, occ.type).category !== 'economy')) continue;
+          const x = k % s.w;
+          const y = (k - x) / s.w;
+
+          let best: EconSpot | null = null;
+          for (const d of defs) {
+            /*
+             * **城格只派给"城里产出最高"的经济兵种**（2026-11-26 22:55，用户定）。
+             *
+             * 挨打的时候城格不在 `keepClear` 里（守军要站进去吃护甲），于是它们也成了
+             * 岗位候选；只要这个兵种在城里有产出（`unitYieldAt > 0`），就会被派进去占着产兵格。
+             * 原版里 `farmer/herder/lumberjack` 城里是 0，`planter` 6、`agribusiness` 32——
+             * 全都不是"城里最高"（最高分别是 7 / 8 / 12 / 20 / 48），所以**原版一个都不该进城**。
+             * 扩展包里有"城里最高"的经济单位（那是它的设计），这类照旧允许。
+             *
+             * 判据是"这一类兵种的城市场地是不是它的最高产地"，与当前局面无关：
+             * 不拍系数、也不看"别处还有没有空位"。
+             */
+            if (t === 'city') {
+              const inc = (d.incomeByTerrain ?? {}) as Record<string, number | undefined>;
+              const onCity = inc.city ?? 0;
+              const top = Math.max(0, ...Object.values(inc).map((v) => v ?? 0));
+              if (onCity <= 0 || onCity < top) continue;
+            }
+            const g = unitYieldAt(s, { type: d.id } as never, x, y).gold ?? 0;
+            if (g <= 0) continue;
+            const raw = walk.get(d.id)![k]!;
+            if (!Number.isFinite(raw)) continue;
+            /* 兵种是格子的属性：同一格派几回合产能最高的那个 */
+            if (best && g <= best.yield) continue;
+            best = {
+              type: d.id,
+              x,
+              y,
+              yield: g,
+              turns: Math.ceil(raw / Math.max(1, d.move ?? 2)),
+              gold: recruitPriceOf(s, me, d).gold,
+              cityId: city.id,
+            };
+          }
+          if (best) {
+            seen.add(k);
+            out.push(best);
+          }
+        }
+      }
+      spotCache = out;
+      return out;
+    },
+
+    field(sources, opt) {
+      return distanceField(s, sources, { ally: me, ...opt });
+    },
+  };
+  return world;
+}

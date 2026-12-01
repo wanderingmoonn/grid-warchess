@@ -81,7 +81,7 @@ const MY_ID = 'tut-mine';
 
 const myUnit = (s: GameState) => s.units.find((u) => u.id === MY_ID) ?? null;
 const bait = (s: GameState) => s.units.find((u) => u.owner === 'B') ?? null;
-const foeCity = (s: GameState) => s.cities.find((c) => c.owner === 'B') ?? null;
+const foeCity = (s: GameState) => s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') ?? null;
 const ownCity = (s: GameState) => s.cities.find((c) => c.owner === ME) ?? null;
 
 /** 敌城四邻：走到这些格子上才能攻城 */
@@ -115,8 +115,8 @@ function allowedDestinations(s: GameState): Array<{ x: number; y: number }> {
   for (const i of reachableTiles(s, u).keys()) {
     const x = i % s.w;
     const y = Math.floor(i / s.w);
-    // 八向相邻（本游戏斜着也走一步，所以用切比雪夫距离）
-    if (Math.max(Math.abs(x - b.x), Math.abs(y - b.y)) === 1) out.push({ x, y });
+    // 相邻（四邻：斜着走一步要花两步，所以斜角不算相邻）
+    if (Math.abs(x - b.x) + Math.abs(y - b.y) === 1) out.push({ x, y });
   }
   return out;
 }
@@ -173,7 +173,7 @@ const STEPS: Step[] = [
       const u = myUnit(c.state);
       const b = bait(c.state);
       if (!u || !b) return false;
-      return Math.max(Math.abs(u.x - b.x), Math.abs(u.y - b.y)) === 1;
+      return Math.abs(u.x - b.x) + Math.abs(u.y - b.y) === 1;
     },
   },
   {
@@ -185,7 +185,7 @@ const STEPS: Step[] = [
   {
     key: 'attack',
     title: '第四步：攻击',
-    body: () => '旁边那个农民不会还手，拿它练手。\n选中兵之后点它，就是攻击——注意看它的血条掉了多少。',
+    body: () => '选中兵，再点旁边的农民。按提示完成攻击，看看它的血条掉了多少。',
     mark: (c) => {
       const b = bait(c.state);
       return b ? [{ x: b.x, y: b.y }] : [];
@@ -219,8 +219,8 @@ const STEPS: Step[] = [
     title: '最后一步：把城打下来',
     body: (c) => {
       const f = foeCity(c.state);
-      if (f?.ruined) return '城已经塌了，但它还不归你——把兵走进废墟，才算接管。\n（走之前先点一下你的兵）';
-      return '走到城墙边上（亮起来的格子），再点一下你的兵，然后点那座城——这叫攻城。\n城血打完会变成废墟，再派兵走进去接管，这局就赢了。';
+      if (f?.ruined) return '让地面部队走进废墟，选中这支部队，再点击「重建」。';
+      return '让部队走到城墙边上。选中部队，再点城墙发起攻击。';
     },
     markCity: true,
     mark: (c) => {

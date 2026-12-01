@@ -38,8 +38,25 @@ export interface AbilityDef {
   name: string;
   summary: string;
   group: AbilityGroup;
+  /** 估值比例及进攻／防守倾向，由兵种估值模型读取。 */
+  aiValue?: { bonus: number; tempoTilt?: number };
   /** 引擎在哪些时机问它。没有钩子的能力只是个标签（留给将来的机制用） */
   hooks?: AbilityHooks;
+  /**
+   * 这条能力在某个兵种身上的**具体数值**，例如「暗蚀 12 点」「每 5 回合召唤一个」。
+   *
+   * 为什么放在能力上：同一个能力挂在不同的兵身上数值不同（影主 15 点、暗影 4 点），
+   * 而说明文字必须只有一份。以前的做法是——规则书印通用说明、面板另外手写一行带数字的，
+   * 于是"改了两边不同步"成了必然（2026-11-18 就是这么发现血肉的暗蚀只写在面板上的）。
+   *
+   * 现在：数字由这条函数现算，**面板和规则书都问它**，改一处两边一起变。
+   * 返回 `null` = 这个兵身上没有可展示的数值，只印通用说明。
+   */
+  /*
+   * 名字里不能带 `valueOf`：那是 `Object.prototype` 上的方法，写在接口里会和
+   * 所有对象字面量的继承成员打架（TS 会报"返回值 Object 不能赋给 string"）。
+   */
+  valueLabel?: (def: UnitTypeDef) => string | null;
 }
 
 export const ABILITY_GROUP_NAME: Record<AbilityGroup, string> = {
@@ -77,6 +94,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     hooks: {
       armorPhase: [
         {
+          againstCity: true,
           stage: ARMOR_STAGE.pierce,
           apply: (c) => {
             // 只有"我打你"才削甲。挨打时不能把自己的甲砍一半
@@ -90,14 +108,16 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'siege-master',
     name: '破城',
-    summary: '攻城伤害 ×1.5。',
+    summary: '攻城伤害 ×2。',
     group: 'attack',
     hooks: {
       siegeDamage: [
         {
           stage: 1,
           apply: (c) => {
-            c.damage = Math.round(c.damage * 1.5);
+            // 2026-11-22：×1.5 → ×2。同批城血整体 ×1.5，攻城器械要保住
+            // "比普通兵快"的优势，倍率就得压在 1.5 之上（2 / 1.5 ≈ 1.33 倍效率）。
+            c.damage = Math.round(c.damage * 2);
           },
         },
       ],
@@ -128,7 +148,10 @@ export const CORE_ABILITIES: AbilityDef[] = [
             if (c.api.utype(c.state, near.type).layer === 'air') continue;
             // 自爆也是直接伤害，走唯一出口：转移、受伤钩子、致死清场一个不少。
             // 清场本身仍由主流程按 result.blasts 统一 sweepDead。
-            c.api.hurt(c.state, near, blast, { source: c.victim });
+            //
+            // 但它同时是**物理**伤害：`blast` 是"攻击力的一半"，不是算好的伤害。
+            // 走 hurt 会让自爆白嫖无视护甲，重甲兵被炸得和民兵一样疼。
+            c.api.hurtPhysical(c.state, near, blast, { source: c.victim });
             hit += 1;
           }
         }
@@ -256,6 +279,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     hooks: {
       damage: [
         {
+          againstCity: true,
           stage: DAMAGE_STAGE.rangeMul,
           apply: (c) => {
             if (c.side !== 'attacker') return;

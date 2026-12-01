@@ -305,7 +305,7 @@ interface DrawInfo {
   }>;
   cityList: Array<{
     id: string;
-    owner: PlayerId;
+    owner: PlayerId | null;
     x: number;
     y: number;
     era: number;
@@ -415,7 +415,7 @@ function canEverReach(s: GameState, p: PlayerId, foes: City[]): boolean | null {
         if (!t) continue;
         // 陆军进不了水（桥面算路）；水军只能待在航道和桥下
         if (waterUnit) {
-          if (t.terrain !== 'water' && t.terrain !== 'bridge') continue;
+          if (t.terrain !== 'water') continue;
         } else if (CONFIG.terrainCost[t.terrain] >= 99) continue;
         const ni = idx(s, nx, ny);
         if (seen.has(ni)) continue;
@@ -879,7 +879,7 @@ function runGame(seed: number): {
     for (const c0 of before.cities) {
       const c1 = after.cities.find((c) => c.id === c0.id);
       if (c1 && c1.owner !== c0.owner) {
-        flips.push({ turn: before.turn, cityId: c0.id, from: c0.owner, to: c1.owner });
+        flips.push({ turn: before.turn, cityId: c0.id, from: c0.owner ?? '中立', to: c1.owner ?? '中立' });
       }
     }
 

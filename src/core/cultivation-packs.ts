@@ -44,17 +44,24 @@ import {
   TELEPORT_FORMATION,
   GUARD_FORMATION,
   MINE_MOUNTAIN_STONE_BONUS,
+  // 召唤物（只能由法术造出来，建造表里没有）
+  LING_SHEN,
+  CLONE,
+  MIAO_MEN,
+  HUN_DENG,
 } from './cultivation/units.ts';
 import { CULTIVATION_ABILITIES } from './cultivation/abilities/index.ts';
 import { cultivationRank, setCultivationExp } from './cultivation/progression.ts';
 import { SPIRIT_STONE_DEF } from './cultivation/resources.ts';
 import { CULTIVATION_HOOKS } from './cultivation/hooks.ts';
+import { CULTIVATION_MARK_KINDS } from './cultivation/spell-marks.ts';
 import { TOWER_CHARGE_COST, TOWER_BURST_CHARGES } from './cultivation/skills/index.ts';
 
 // 副作用注册：技能/解锁都是模块加载时自注册，必须 import 一次。
 // 技能那一侧由 skills/index.ts 统一拉起（每个技能文件 + unlocks），
 // 能力解锁已经在 abilities/index.ts 里带进来了。
 import './cultivation/skills/index.ts';
+import { CULTIVATION_AI_GOALS } from './cultivation/ai-goals.ts';
 
 export const CULTIVATION_PACK: Expansion = {
   id: 'cultivation',
@@ -64,6 +71,10 @@ export const CULTIVATION_PACK: Expansion = {
   scale: 'large',
   hooks: CULTIVATION_HOOKS,
   abilities: CULTIVATION_ABILITIES,
+  // 产业链目标：灵田 → 宗门 → 藏经阁 → 研发（见 cultivation/ai-goals.ts）
+  aiGoals: CULTIVATION_AI_GOALS,
+  // 法术留下的场（火海、刀山）。引擎负责可见性与次数，见 cultivation/spell-marks.ts
+  marks: CULTIVATION_MARK_KINDS,
   units: [
     CULTIVATOR, 
     SWORD_CULTIVATOR, 
@@ -107,6 +118,11 @@ export const CULTIVATION_PACK: Expansion = {
     SEAL_FORMATION,
     TELEPORT_FORMATION,
     GUARD_FORMATION,
+    // 族 8 的召唤物（cost 0，只能由法术造出来）
+    LING_SHEN,
+    CLONE,
+    MIAO_MEN,
+    HUN_DENG,
   ],
   resources: [SPIRIT_STONE_DEF],
   // 下面几条都只活在钩子里（配置表没有对应字段），规则书靠这里才能印全。

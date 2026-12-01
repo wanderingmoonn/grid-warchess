@@ -27,13 +27,11 @@
  *   · **能力**：查表累加，封顶 0.6（一个兵最多靠能力加价 60%）。
  *     没录进表的能力按 0.05 兜底——宁可低估，也不要给冷门能力凭空抬价。
  */
+import { allAbilities } from './ability-registry.ts';
 import type { UnitTypeDef } from './types.ts';
 
 /** 能力权重表：0.15 = 值 15% 的价钱 */
 export const ABILITY_VALUE: Record<string, number> = {
-  // 输出
-  berserk: 0.15,
-  charge: 0.12,
   /*
    * 破甲 0.10 → 0.05：它的价值现在**已经算在 `combatCore` 里**了
    * （对中甲靶子 5→2.5、对重甲 10→5），再挂 0.10 就是收两遍钱。
@@ -42,37 +40,8 @@ export const ABILITY_VALUE: Record<string, number> = {
    */
   'armor-pierce': 0.05,
   'first-strike': 0.08,
-  lifesteal: 0.08,
-  kite: 0.08,
-  'qi-true-damage': 0.1,
-  'poison-hit': 0.06,
-  'burn-hit': 0.06,
-  'elf-shot': 0.06,
-  'kill-rush': 0.06,
-  'slow-hit': 0.05,
-  'curse-hit': 0.05,
-  knockback: 0.05,
-  // 撕咬：只在目标残血时生效，比无条件的 +8 便宜
-  maul: 0.06,
-  // 生存
   'shield-wall': 0.12,
-  'regenerate-plus': 0.1,
-  regenerate: 0.08,
-  /*
-   * 石化：护甲翻倍 + 魔抗 4 + 移动减半，只在半血之后成立。
-   *
-   * 给 0.15（比盾墙高、比大多数能力都高）的理由：它翻的是**乘法**，
-   * 4 甲变 8 甲对"物理打不动"这件事的边际收益不是线性的；
-   * 而且它天然自带"已经掉了半条血"这个前提，不会像盾墙那样从头吃到尾。
-   * 减半的移速是代价，但估值模型里移动只值 15%/格，扣不回多少。
-   */
-  'stone-skin': 0.15,
-  'aoe-immune': 0.08,
-  vanish: 0.08,
   stealth: 0.06,
-  'af-stealth': 0.08,
-  phase: 0.06,
-  // 机动
   /*
    * 飞行 0.18：**必须比 `fly`（0.15，掠空）贵**，因为它严格包含掠空——
    * 飞行 = 掠水 + 林丘各 1 步（= 掠空）+ 空中层（能和地面单位共格、地面近战够不着）。
@@ -81,25 +50,7 @@ export const ABILITY_VALUE: Record<string, number> = {
    * 速攻时还要再高一截，见下面的 `ABILITY_TEMPO`。
    */
   'fly-over': 0.18,
-  leap: 0.1,
-  'forest-walk': 0.05,
-  woodland: 0.05,
-  tracker: 0.05,
-  'slow-offroad': 0.04,
-  // 支援 / 光环 / 召唤
-  summoner: 0.14,
-  'heal-aura': 0.12,
   'aura-command': 0.12,
-  'aura-armor': 0.1,
-  'aura-speed': 0.08,
-  fear: 0.08,
-  'curse-aura': 0.08,
-  'hex-weak': 0.08,
-  split: 0.1,
-  'royal-decree': 0.06,
-  purge: 0.05,
-  repair: 0.05,
-  // 攻城
   'siege-master': 0.15,
 };
 
@@ -138,23 +89,17 @@ const SPLASH_CAP = 0.15;
  * 没有人堆要穿）。
  */
 export const ABILITY_TEMPO: Record<string, number> = {
-  // 位置类：速攻更值钱
-  charge: 0.5,
-  leap: 0.4,
-  kite: 0.4,
   'first-strike': 0.3,
-  'kill-rush': 0.3,
-  'slow-hit': 0.2,
   'siege-master': 0.3,
-  // 耐久类：守更值钱
   'shield-wall': -0.4,
-  'regenerate-plus': -0.3,
-  regenerate: -0.3,
-  'aoe-immune': -0.25,
-  'heal-aura': -0.25,
-  'aura-armor': -0.3,
-  'hex-weak': -0.2,
 };
+
+// 与规则注册表使用同一份能力定义。存档和自定义兵种可以直接引用这些能力。
+for (const { id, aiValue } of allAbilities()) {
+  if (!aiValue) continue;
+  ABILITY_VALUE[id] = aiValue.bonus;
+  if (aiValue.tempoTilt !== undefined) ABILITY_TEMPO[id] = aiValue.tempoTilt;
+}
 
 /**
  * 这个兵种的能力总共值多少（0 ~ 0.6）。

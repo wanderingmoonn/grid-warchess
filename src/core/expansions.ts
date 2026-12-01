@@ -14,9 +14,10 @@
  * rules.ts 一行都不用改。
  */
 
-import type { BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
+import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
-import type { MapStyleBuild } from './mapgen.ts';
+import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -30,7 +31,8 @@ import type { AbilityDef } from './abilities.ts';
 import type { MarkKindDef } from './marks.ts';
 // 光环的声明式数据。同样只 import type：auras.ts 才是合并实现，
 // 而且它反过来要用 activeExpansions，写反了就是一个环。
-import type { AbilityApi, AuraSpec } from './ability-hooks.ts';
+import type { AbilityApi, AuraSpec, HitCtx } from './ability-hooks.ts';
+import type { AiGoal } from './ai-goal.ts';
 // 五个时代兵种包放在单独文件里：六十多个单位的数据摆在这里会把钩子表淹掉。
 // 循环依赖是安全的——那边只 `import type`，运行时没有回指。
 import { ERA_ARMS } from './era-packs.ts';
@@ -40,8 +42,12 @@ import { SEASONS } from './seasons/index.ts';
 import { SPACE_AGE } from './space/space-age.ts';
 import { SPACE_WAR } from './space/space-war.ts';
 import { HEIGHT_TERRAIN } from './height-terrain.ts';
+import { BLACKOUT } from './blackout.ts';
+import { LAST_STAND } from './last-stand.ts';
+export { LAST_STAND_BONUS } from './last-stand.ts';
 //修真扩展包
 import { CULTIVATION_PACK } from './cultivation-packs.ts';
+import { DARK_TURMOIL } from './dark-turmoil-packs.ts';
 import { CONTEMPORARY_BASE_PACK } from './contemporary-packs.ts';
 import { ARMOR_ERA7, ARMOR_ERA8 } from './armor-expansion.ts';
 // 海军两包（海战 / 现代海军）。舰船数值与两条海权规则都在 naval-packs.ts，
@@ -296,18 +302,36 @@ export interface KillCtx {
   killer?: Unit;
   killerOwner: PlayerId;
   /**
-   * 直接扣血用的接口。
+   * 钩子里能用的那套 API（伤害、战报、兵种名都在里面）。
    *
    * 为什么死亡钩子也要它：亡语里的"自爆"要在这一刻就伤到旁人，
    * 而扩展没法 import 规则层（会绕成环）。`onDeath` 那条能力钩子早就带着它，
-   * 扩展到的那条却没有——同样的活儿在两条路上门槛不一样，最后一定是"某个包里能写、别的包写不了"。
+   * 扩展到的那条却没有——同样的活儿在两条路上门槛不一样，
+   * 最后一定是"某个包里能写、别的包写不了"。
    */
   api: AbilityApi;
+  /**
+   * 清场：把场上所有血量归零的单位按"死亡"流程处理掉（战报、亡语、击杀钩子）。
+   *
+   * 在钩子里用 `api.hurtPhysical` 打死了人之后**必须**调它。别写
+   * `state.units = state.units.filter(u => u.hp > 0)`——那样尸体是被抹掉了，
+   * 但它自己的亡语不会触发，连锁反应到第二代就断（焦土砸死自爆兵，
+   * 自爆兵不会炸）。这一条是 2026-11-13 死亡合一之后才有的口子。
+   */
+  sweepDead: () => void;
 }
 
 export interface TurnStartCtx {
   state: GameState;
   player: PlayerId;
+  /**
+   * 能力层 api。
+   *
+   * 加它的理由和 `onUnitDamaged` 一样：回合开始的结算经常要副作用
+   * （侵蚀扣血、策反换主、写战报）。没有 api 就只能各自 `hp -=` 或直接改
+   * `owner`，正好绕开"扣血只有一个出口""换主只有一个出口"这两条纪律。
+   */
+  api: AbilityApi;
 }
 
 /**
@@ -322,8 +346,25 @@ export interface TurnEndCtx {
   state: GameState;
   /** 刚刚结束回合的那一方 */
   player: PlayerId;
-  /** 造成真实伤害（不吃护甲）；血量归零由规则层统一清场 */
+  /**
+   * 造成**真实伤害**（不吃护甲），给维护费不足、天气持续伤害这类用它。
+   *
+   * 没有攻击方，也不该被守御阵挡下来——但它仍然是"内生损耗"，
+   * 不是一次打击：不触发受伤钩子（挨打反击、受击回血都不该被交税触发）。
+   * 血量归零由规则层统一清场。
+   *
+   * 想造成**有攻方的物理伤害**（爆炸、落石），用 `onUnitKilled` 那个
+   * `hurtPhysical`，那条会走护甲、转移和受伤钩子。
+   */
   hurt: (u: Unit, amount: number) => void;
+  /**
+   * 能力层那套 api（判定能不能站、生成/击杀、写战报）。
+   *
+   * 加它的理由和 `onUnitDamaged` 那条一样：回合末钩子里能做的事几乎都要副作用
+   * （比如「勾魂」要把人往暗影里挪），没有 api 就只能自己 `u.x = ...`，
+   * 正好绕开"站位只有一个判定"这条纪律。
+   */
+  api: AbilityApi;
   /** 写一条战报 */
   log: (p: PlayerId, text: string) => void;
 }
@@ -417,7 +458,20 @@ export interface ExpansionHooks {
    * 不要在这里再扣血或杀人：死亡判定在 hurtUnit 之后的主流程里，
    * 这里动血会让"这一下到底打死了没有"变成两处口径。
    */
-  onUnitDamaged?: (c: { state: GameState; unit: Unit; amount: number; source?: Unit }) => void;
+  onUnitDamaged?: (c: {
+    state: GameState;
+    unit: Unit;
+    amount: number;
+    source?: Unit;
+    /**
+     * 能力层的那套 api（扣血、击杀、写战报……）。
+     *
+     * 加它的理由：这个钩子挂在"伤害已经落地"之后，能做的事几乎都要副作用
+     * ——把伤害传给同类、偷资源、回血。没有 api 的话这些只能各自去 `hp -=`，
+     * 正好绕开"扣血只有一个出口"那条纪律。
+     */
+    api: AbilityApi;
+  }) => void;
 
   /**
    * 这个单位现在**能不能下命令**。返回字符串 = 不能，字符串是给玩家的理由。
@@ -453,6 +507,24 @@ export interface ExpansionHooks {
   }) => string | null;
 
   /**
+   * 护盾：在扣血之前先把伤害吃掉一部分。返回**吸收了多少点**。
+   *
+   * 和 `redirectDamage` 的分工：那条是"换个人挨打"（伤害照样落在某个单位身上），
+   * 这条是"伤害被一层没有实体的东西吃掉"，既不进任何单位的血条，也不算挨打。
+   *
+   * 几条由规则层保证的约束：
+   * - 只在**非损耗**伤害上问（中毒、维护费不该被盾挡）；
+   * - 连续问所有扩展，`amount` 是**剩余量**；某一层吸收后剩余为 0 就停；
+   * - 钩子自己负责改自己的护盾数据，引擎不碰它。
+   */
+  absorbDamage?: (c: {
+    state: GameState;
+    victim: Unit;
+    amount: number;
+    source?: Unit;
+  }) => number;
+
+  /**
    * 这一次伤害由谁来接。返回 `null` = 不转移（默认）。
    *
    * 守御阵用它：半径内的友军挨打时，把伤害接到阵自己身上。
@@ -480,6 +552,34 @@ export interface ExpansionHooks {
   modifyRange?: (c: RangeCtx) => number;
   /** 纯函数：修正"对某个具体目标"的攻击范围（高差、遮挡） */
   modifyRangeAgainst?: (c: RangeAgainstCtx) => number;
+  /**
+   * 这个单位**能不能施法**。返回字符串 = 不能，字符串是给玩家的理由。
+   *
+   * 和 `canCommand` 的分工：那条管"能不能下命令"（移动/攻击/施法一起封），
+   * 这条只封**法术**——沉默就该是"手能动、嘴不能念"，而不是整个人被钉住。
+   */
+  canCastSkill?: (c: {
+    state: GameState;
+    unit: Unit;
+    skill: { id: string; effect: string };
+  }) => string | null;
+
+  /**
+   * 这个单位**能不能踏进这一格**。返回 false = 当成挡住。
+   *
+   * 和 `blockedFor` 的关系：那条是地形/占位/城市这些**引擎自己的**规则，
+   * 这条是扩展额外加的"软墙"。问的地方就在 `blockedFor` 里，所以寻路高亮、
+   * 实际移动、上船下船三处口径一致——不会出现"看着能走、点了走不过去"。
+   *
+   * 梦境相位就是用它：被困住的单位出不了梦的半径。
+   */
+  canEnterTile?: (c: {
+    state: GameState;
+    unit: { type: string; owner: PlayerId; id?: string; custom?: Record<string, unknown> };
+    x: number;
+    y: number;
+  }) => boolean;
+
   /** 纯函数：修正进入某一格的真实步耗（爬坡） */
   modifyStepCost?: (c: StepCostCtx) => number | undefined;
   /**
@@ -773,6 +873,169 @@ export interface UnitActionOption {
    * 哪个按钮是"能撤回"的。核心只负责把它弹出来，玩家点「取消」就什么都不发。
    */
   confirm?: string;
+  /**
+   * 这一条属于哪个筛选档（界面会把这些值收成一行 chip）。
+   *
+   * 为什么由扩展给：界面不知道"藏经阁里 78 门法术可以按境界分"，也不该知道——
+   * 换成兵种、建筑、契约，筛选维度各不相同。扩展只说"这一条属于第 5 层"，
+   * 界面负责把它变成一排能按的按钮。
+   *
+   * `label` 是印在 chip 上的字（"第 5 层"），`value` 是稳定键，`order` 决定先后
+   * （不写就按出现顺序）。不带这个字段的条目在筛选时**始终显示**——
+   * 它们是"不分档"的公共项，不该被某个档位连带藏掉。
+   */
+  filter?: { value: string; label: string; order?: number };
+  /**
+   * 搜索命中的文本（不写 = 只搜 `label`）。
+   *
+   * 法术名往往很抽象（"混元一气"），玩家真正记得的是效果（"回血""恐惧"），
+   * 所以扩展可以把它想知道的一切都塞进来：名字、说明、甚至流派。
+   */
+  search?: string;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * 单兵 AI：让一个兵种带一份自己的行为
+ *
+ * 为什么要这一层：全局 AI 是**按席位**算分的，所有兵共用一套评分，
+ * 而且它完全不认识扩展（修士在电脑手里只会走过去平砍，不会施法）。
+ * 兵种自带的技能它也不认——`heroSkillCandidate` 里是一串写死的 case。
+ * 所以"按特定流程行动的 boss"在这套结构里根本没有位置。
+ *
+ * 这一层只解决"什么时候问、问到的东西怎么接进去"：
+ * 核心在给每个兵算完候选之后问一句"你自己想做什么"，扩展回答。
+ * **想怎么打归扩展**，核心不解释它的理由。
+ *
+ * 接口刻意只有两项（`add` / `must`），不给"改全局估值"的口子：
+ * 口子越窄，以后越不会自己咬自己。真要改全局估值，那是另一个需求。
+ * ══════════════════════════════════════════════════════════════════ */
+
+/** 扩展自己提出的一条候选动作 */
+export interface UnitAiCandidate {
+  action: Action;
+  /**
+   * 这个动作值多少分——**必须是全局量级的数**，不是"我觉得很重要"的相对值。
+   *
+   * 参照（`docs/DESIGN-UNIT-AI-2026-11-17.md` 第 5 节）：走一步 3~6、
+   * 打一下 10~40、打死普通兵 40~120、抢城 60~150。
+   * 给低了它永远选不上，给高了它抢走一切——这个数只能实测调。
+   *
+   * 生效分是 `aiAutonomy × score`，所以同一个 profile 在自主分 0.5 的兵身上
+   * 会自动打折，不用自己乘。
+   */
+  score: number;
+  /**
+   * 跳过"推演削分"（前几名会被试走一步，按对手最狠的一刀扣分）。
+   *
+   * 只给**演出型**招式用：跳进人堆放大招、以伤换伤的必杀。
+   * 普攻和走位标了它，等于让这个兵站着送——那是另一个 bug。
+   */
+  ignoreRisk?: boolean;
+}
+
+/** 扩展拿到的上下文。**没有真局**，只有雾图。 */
+export interface UnitAiCtx {
+  /**
+   * 雾图投影（`playerView` 的结果），和全局 AI 看到的完全一样多。
+   *
+   * 不是真局。这一点没有商量余地：能看全图的话，boss 就会隔墙开大，
+   * 玩家一眼看出来在作弊，联机和回放也会对不上。
+   */
+  state: GameState;
+  unit: Unit;
+  def: UnitTypeDef;
+  /** 能力层那套查询工具（站位、距离、地形）。**只查不改** */
+  api: AbilityApi;
+  /** 全局已经给这个兵算好的候选（只读）。想知道"它本来想干什么"就看这里 */
+  candidates: ReadonlyArray<{ action: Action; score: number }>;
+  /** 这一回合已经被规则拒过的动作。别重复提同样的东西 */
+  rejected: ReadonlySet<string>;
+  /**
+   * 核心筛好的敌人 / 自己人（都只含活着的、按席位和同盟算）。
+   *
+   * 由核心给而不是让扩展自己 `filter`：一次 AI 决策要给每个兵问一遍，
+   * 每个 profile 自己扫一遍全图，代价是 O(兵 × 兵)。而且"谁是敌人"要认同盟，
+   * 各写一遍迟早有人漏。
+   */
+  foes: Unit[];
+  allies: Unit[];
+}
+
+/**
+ * 扩展的回答。
+ *
+ * 三个出口，按"管得多到少"排：
+ *   · `claim` —— **整回合归我**（总指挥闭嘴）
+ *   · `must`  —— 这一手必须做（其余仍归总指挥）
+ *   · `add`   —— 加分表里塞几条（大家一起排序）
+ *
+ * 别再加第四个。加之前先想清楚：是"更想"还是"归我管"，
+ * 中间地带越多，调试时越说不清"这一步到底谁决定的"。
+ */
+export interface UnitAiResult {
+  /**
+   * 这个兵"自己想做"的动作。
+   *
+   * 几条纪律（核心会校验，违反的会被丢掉并告警）：
+   *   · `action.unitId` 必须是这个兵——不能替别的兵做决定；
+   *   · 只准单兵动作（走/打/攻城/施法/装配/上下船/建造），
+   *     **不准**招募、升级、结束回合、改策略（那些是席位级的）；
+   *   · 提之前自己先查一遍合法性（距离、冷却、站位）。
+   *     被规则拒掉不会崩，但会白耗一步，一回合被拒几次就是"站着不动"。
+   */
+  add?: UnitAiCandidate[];
+  /**
+   * 这一回合**必须做**的那一手。最多一条，不受自主分打折（固定高分）。
+   *
+   * 给"剧本要求"用：第三回合变身、血量过半召唤。不加这条的话，
+   * 它会被一次普攻抢走——普攻的分常常比"看起来很重要但没伤害"的动作高。
+   */
+  must?: { action: Action; reason?: string };
+  /**
+   * **接管**：这一回合这个兵归扩展管，总指挥给的候选全部作废。
+   *
+   * ── 和 `must` 差在哪 ─────────────────────────────────────────────
+   *
+   * · `must` 只保证"有一手必须做"，做完总指挥接着管其余的；
+   * · `claim` 是整回合归扩展，扩展自己排优先级，总指挥一个字都不许插。
+   *
+   * 有了它，扩展写的剧本行为才**不会随核心 AI 换版本而失真**：
+   * 以前单兵 AI 只能往打分表里塞意见（还要乘 `aiAutonomy`），
+   * 核心 AI 一换打分口径，"回家"就可能被"拆迁"压过去。
+   *
+   * ── 纪律（2026-12-01 作者定）────────────────────────────────────
+   *
+   * · 只准单兵动作，白名单见 `unit-ai.ts` 的 `ALLOWED_ACTIONS`
+   *   ——**不准**招募、升级、结束回合、改策略（那些是席位级的决定，
+   *   一个兵不该替整家花钱）；
+   * · **只准接管自己**，不能替别的兵做主。想让仆从跟着走，
+   *   让仆从自己也写一条 `claim`——各管各的，比"一个兵接管一批"好查得多。
+   *
+   * ── 两个必须分清的写法 ───────────────────────────────────────────
+   *
+   * · 不返回 `claim`（`undefined`）= **没接管**，总指挥照常管；
+   * · 返回 `claim: { actions: [] }` = **接管了，但这一回合原地不动**。
+   *
+   * 后一种是"我决定待着"，不是"我不干预"。仙帝待在沉眠地就是这种。
+   */
+  claim?: {
+    /**
+     * 这个兵这一回合想做的事，**按数组顺序**执行。
+     *
+     * 排在前面的先做。做不到的（被拒 / 冷却 / 距离不够）会自动跳过，
+     * 接着试下一条——所以不必自己排"万一失败怎么办"。
+     */
+    actions: Action[];
+    /** 为什么接管。只写进 AI 日志，不显示给玩家。调试时全靠这一行 */
+    reason?: string;
+  };
+}
+
+/** 一个行为表。实现跟着扩展走，删掉扩展就跟着消失（和 abilities / marks 同构）。 */
+export interface UnitAiProfile {
+  /** 全局唯一。兵种数据里的 `aiProfile` 就是按它查的 */
+  id: string;
+  handler: (c: UnitAiCtx) => UnitAiResult;
 }
 
 export interface Expansion {
@@ -796,6 +1059,14 @@ export interface Expansion {
    */
   summary: string;
   hooks: ExpansionHooks;
+  draftGroup?: 'naval' | 'air' | 'era';
+  draftSynergies?: ReadonlyArray<{ units: readonly [string, string]; score: number }>;
+  /** 处理单位身上已存在的技能增益，在常驻属性命中钩子之前运行。 */
+  onSkillBuffHit?: (ctx: HitCtx, status: NonNullable<Unit['status']>, hasElementHook: boolean) => void;
+  /** 为本局启用的扩展追加最终攻击力明细。 */
+  adjustDisplayedAttack?: (state: GameState, unit: Unit, attack: number) => { value: number; label: string } | undefined;
+  /** 只为本局启用的扩展追加单位说明。 */
+  unitDescription?: (state: GameState, owner?: PlayerId) => string | undefined;
   /**
    * 这个扩展带来的**兵种能力**：名字、说明、以及实现（钩子）。
    *
@@ -811,6 +1082,29 @@ export interface Expansion {
    * "开了某个包，盾墙就换了个算法"，玩家永远查不清自己漏了什么）。
    */
   abilities?: AbilityDef[];
+  /**
+   * 这个扩展带来的**单兵行为表**（`UnitAiProfile`）。
+   *
+   * 和 `abilities` / `marks` 同一个模式：实现跟着扩展走，合并进注册表由
+   * `unit-ai.ts` 做。兵种数据里写 `aiProfile: '某个 id'` 就能用。
+   *
+   * 不看"这一局勾了哪些扩展"——和兵种能力同一条理由：行为是内容的一部分。
+   * 真要按扩展过滤是规则层的事，不进注册表（否则存档里一个 boss 关掉扩展后
+   * 就变成了"血很厚的杂兵"，而且查不出为什么）。
+   */
+  unitAi?: UnitAiProfile[];
+  /**
+   * 这个扩展的**产业链目标**：AI 跨回合的投资计划（见 `core/ai-goal.ts`）。
+   *
+   * 和 `unitAi` 差一层：那个管"一个兵这一回合干什么"，这个管"这个势力
+   * 这一阵子在攒什么"。海军要船坞、装甲要电站、修真要宗门和藏经阁——
+   * 它们的形状是同一个（目标值不值 → 缺哪一步 → 那一步给高分），
+   * 以前每种都在 `ai.ts` 里各写一份，现在由扩展自己声明。
+   *
+   * 核心不认识"宗门""法术"这些词，只说"这一段还没完成，去建它 / 去做这件事"。
+   * **写坏了是扩展的问题**：抛错按"没这个目标"处理，不会把整局打死。
+   */
+  aiGoals?: AiGoal[];
   /**
    * 这个扩展带来的**格子上留东西**的种类（水雷、地雷、火场……）。
    *
@@ -925,6 +1219,7 @@ export interface Expansion {
    * 所以老存档、老对局不会被新地形污染。
    */
   terrains?: readonly Terrain[];
+  mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。
    *
@@ -980,6 +1275,17 @@ export interface Expansion {
    * 会从数据里印，别在这里重复一遍。
    */
   manualNotes?: string[];
+
+  /**
+   * 规则书里的一张图（内联 SVG 或 HTML 片段），印在**特殊规则**中这个包的最前面。
+   *
+   * 为什么要这个字段：有些东西写十行字不如一张图——比如"这十几只怪谁把谁变出来"。
+   * 放在这里而不是让生成器去读数据画图：**"长什么样"是编辑决定**，
+   * 生成器只负责把它插进正确的位置（和 `scale` 归册同一个理由）。
+   *
+   * 约定：用内联 SVG，不要引用外部图片——规则书要能单文件分发、能打印。
+   */
+  manualDiagram?: string;
 }
 
 function nameOf(state: GameState, typeId: string): string {
@@ -1071,19 +1377,6 @@ export function turnOrderBonusFor(size: number): number {
 }
 
 /**
- * 「哀兵必胜」的攻击加成比例。
- *
- * 10% 这个量级是挑过的：它够让劣势方在野战里换得更划算，但又小于
- * "差一个时代"的兵种差距（同代民兵 atk 10，下一时代的中坚大约 14~16，
- * 也就是 40%~60%）。所以它撮合对局，但翻不了盘——这正是这条规则该待的位置：
- * 给丢城的一方一口气，不给它一条捷径。
- *
- * 伤害是整数，10% 在低伤害上会被取整放大（10 → 11 是 10%，5 → 6 就是 20%），
- * 这是刻意的：小伤害的兵本来就该从这条规则里受益更多。
- */
-export const LAST_STAND_BONUS = 0.1;
-
-/**
  * 「老兵不死」在城市地块上的每回合回复比例（占最大生命）。
  *
  * 8% 这个数是按"两回合回一次有效攻击"挑的：蒸汽时代一轮集火大约打掉 30%~40%，
@@ -1091,17 +1384,6 @@ export const LAST_STAND_BONUS = 0.1;
  * 再高（比如 15%）会让攻城变成谁先撤谁赢的拉锯，那就不是在打，是在耗。
  */
 export const VETERAN_CITY_HEAL = 0.08;
-
-/**
- * 「哀兵必胜」的伤害修正，野战和攻城共用一份，免得两边取整规则走散。
- *
- * 靠 state.firstCityLost 而不是"当前城数"：城会被抢回来，抢回来那一刻
- * 当前城数就复原了，只有这条记录留得住"谁先丢的"。加成跟着人走、不跟着城走，
- * 所以抢回城之后它也不会消失。
- */
-function lastStandDamage(state: GameState, owner: PlayerId, damage: number): number {
-  return state.firstCityLost === owner ? Math.round(damage * (1 + LAST_STAND_BONUS)) : damage;
-}
 
 /**
  * 这一族兵算不算**陆地单位**。
@@ -1248,31 +1530,14 @@ export const EXPANSIONS: Expansion[] = [
       modifyVision: ({ base }) => Math.max(1, base - 1),
     },
   },
-  {
-    id: 'blackout',
-    name: '浓雾蔽野',
-    blurb: '连地图也遮住，走过才记得。',
-    summary:
-      '基础规则的雾只遮单位，地图永远看得见。这个扩展把地图本身也遮掉：没去过的格连地形和城市都不画，只剩一片黑。走过的地方会留在记忆里——地形按上次看到的样子画（压暗），城画成虚线框的"旧情报"，敌人的位置停在最后被看见的那一格。而且迷雾锁定开启、不能关掉；对面的金币也看不见（HUD 上只有一个「?」）。',
-    // 纯表现层扩展：不改任何规则数值，只让渲染层把"没去过"画成空白，
-    // 顺带让 HUD 藏起对面的金币（见 ui/panel.ts 的 resLine）——
-    // 两件事是同一个意思：看不见的东西不该出现在屏幕上。
-    //
-    // 为什么不连 AI 一起遮：地形是静态的，走一遍就记住了，让 AI 忘掉地形
-    // 只会让它的寻路整体失灵（一支部队卡在山口来回走），而不是变成"更笨的对手"。
-    // 单位迷雾照旧——AI 本来就只拿 playerView，看不到视野外的敌人。
-    // （玩家这边的"记忆里的地形"也只画不改：它进 PlayerView 的独立字段，
-    //   不覆盖 state.tiles，所以不会顺手把 AI 也蒙上眼睛。）
-    hooks: {},
-    presentationOnly: true,
-  },
+  BLACKOUT,
   {
     id: 'scorched-earth',
     name: '死亡枕藉',
     blurb: '单位阵亡时波及周围。',
-    summary: '单位阵亡时，对它四周相邻的地面单位各造成它最大生命 20% 的伤害——砸不到空中的东西。',
+    summary: '单位阵亡时，对它四周相邻的地面单位各造成它最大生命 20% 的伤害（按护甲结算）——砸不到空中的东西。',
     hooks: {
-      onUnitKilled: ({ state, victim }) => {
+      onUnitKilled: ({ state, victim, api, sweepDead }) => {
         const dirs: ReadonlyArray<readonly [number, number]> = [
           [1, 0],
           [-1, 0],
@@ -1331,12 +1596,20 @@ export const EXPANSIONS: Expansion[] = [
             }
           }
           if (!touches) continue;
-          near.hp -= blast;
+          /*
+           * 尸体砸人是**物理**伤害：走 api.hurtPhysical 才会先减甲，
+           * 也才会被守御阵替人接下来、写统一战报。
+           * 以前这里是 `near.hp -= blast`，于是重甲兵和民兵被砸掉一样多。
+           */
+          api.hurtPhysical(state, near, blast);
           hit += 1;
         }
         if (hit > 0) {
-          log(state, victim.owner, `焦土：阵亡时波及 ${hit} 个临近单位，各 ${blast} 点`);
-          state.units = state.units.filter((u) => u.hp > 0);
+          // 报"威力"而不是"总和"：每个人挨的甲不一样，加起来是个没有含义的数
+          log(state, victim.owner, `焦土：阵亡时波及 ${hit} 个临近单位，各 ${blast} 点（按护甲结算）`);
+          // 清场走核心的 sweepDead：被砸死的单位也要跑自己的亡语，
+          // 否则"焦土砸死自爆兵"这条连锁在第二代就断了。
+          sweepDead();
         }
       },
     },
@@ -1350,8 +1623,7 @@ export const EXPANSIONS: Expansion[] = [
       onMatchStart: ({ state }) => {
         for (const city of state.cities) {
           city.armor += 1;
-          city.maxHp += 20;
-          city.hp = city.maxHp;
+          increaseCityMaxHp(city, 20);
         }
       },
     },
@@ -1403,16 +1675,7 @@ export const EXPANSIONS: Expansion[] = [
       modifySecondGold: ({ state }) => turnOrderBonusFor(state.w),
     },
   },
-  {
-    id: 'last-stand',
-    name: '哀兵必胜',
-    blurb: '先丢城的一方攻击更高。',
-    summary: `先丢掉一座城的一方，全军攻击 +${Math.round(LAST_STAND_BONUS * 100)}%——野战、反击、攻城都算。城没了，气还在。`,
-    hooks: {
-      modifyDamage: ({ state, attacker, damage }) => lastStandDamage(state, attacker.owner, damage),
-      modifySiegeDamage: ({ state, attacker, damage }) => lastStandDamage(state, attacker.owner, damage),
-    },
-  },
+  LAST_STAND,
   // 地形高差：给地形加"高度"，并让高差影响射程与机动。
   // 放在兵种包之前，因为它只动地形规则，不动兵种表。
   HEIGHT_TERRAIN,
@@ -1450,6 +1713,9 @@ export const EXPANSIONS: Expansion[] = [
   // 高机动性：只在既有的 move / range / vision 三个钩子上把数值放大，
   // 没有判定顺序可言，放哪都一样。
   HIGH_MOBILITY,
+  // 「黑暗动乱」：剧情扩展，依赖修真包。排在最后——它的钩子只碰自己的兵种
+  // （按 id 判断），不和任何别人的规则抢道。
+  DARK_TURMOIL,
 ];
 
 /**
@@ -1574,14 +1840,43 @@ export function availableExpansions(): Expansion[] {
  */
 let lastIdsKey: string | null = null;
 let lastActive: Expansion[] = [];
+/**
+ * 上一次命中时的那份**规范 id**（已过别名表）。
+ *
+ * 上面那条"按内容记"的缓存已经存在，但它每次都要先 `normalizeExpansionIds`
+ * （建一个数组）再 `join('|')`（建一个字符串）才能比对——命中率 100% 的路径上，
+ * 两笔分配照样要付。实测 32×32、一百个兵的一次 AI 决策里这个函数被调几万次，
+ * 光这两笔临时分配就占掉决策耗时的六分之一。
+ *
+ * 所以先做一次**逐位比对**：没变就直接返回，一个对象都不建。
+ * 不能只比数组引用——扩展列表是允许原地 push 的（开局面板、测试里都这么干），
+ * 只认引用会把"刚 push 进来的那个包"永远关在门外。
+ */
+let lastCanon: string[] = [];
 
 /** 按配置里勾选的顺序取出启用的扩展（顺序固定，保证确定性） */
 export function activeExpansions(state: GameState): Expansion[] {
+  const raw = state.config.expansionIds;
+  if (raw.length === lastCanon.length) {
+    let same = true;
+    for (let i = 0; i < raw.length; i += 1) {
+      const id = raw[i]!;
+      if ((MERGED_INTO[id] ?? id) !== lastCanon[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return lastActive;
+  }
   // 先过别名表：老存档里写的是合并前的 id，不迁移的话这里会一个包都取不到，
   // 表现就是"读档之后所有扩展规则突然都不生效了"
-  const ids = normalizeExpansionIds(state.config.expansionIds);
+  const ids = normalizeExpansionIds(raw);
   const key = ids.join('|');
-  if (key === lastIdsKey) return lastActive;
+  if (key === lastIdsKey) {
+    lastCanon = ids;
+    return lastActive;
+  }
+  lastCanon = ids;
   const out: Expansion[] = [];
   const on = enabledExpansionIds(ids);
   for (const id of ids) {

@@ -27,6 +27,7 @@
  */
 
 import { MAP_TERRAIN_CHARS } from './mapgen.ts';
+import type { ExtraSeat } from './types.ts';
 
 /** 一份固定地图 */
 export interface FixedMap {
@@ -41,6 +42,13 @@ export interface FixedMap {
   citiesA: MapPoint[];
   /** 乙方（蓝方）城的左上角 */
   citiesB: MapPoint[];
+  /**
+   * 第 3~6 席的城位（2026-12-01）。
+   *
+   * A/B 用上面两个字段，其余席位在这里按 `{ C: [...], D: [...] }` 写。
+   * 不写就是两/三人局——老地图文件一个字都不用改。
+   */
+  cities?: Partial<Record<ExtraSeat, MapPoint[]>>;
   author?: string;
   /** 上传时间（ISO 或时间戳字符串），内置图为空 */
   createdAt?: string;
@@ -61,10 +69,24 @@ export interface MapPoint {
   y: number;
 }
 
-/** 边长范围：太小摆不开两座城，太大手机上缩略图糊成一团 */
+/**
+ * 边长范围：太小摆不开两座城，太大手机上缩略图糊成一团。
+ *
+ * **40 → 64（2026-11-19，作者要求与战役模式齐平）**。
+ *
+ * 原来那个 40 只有一个理由："手机上缩略图糊成一团"。但 64×64 的随机图早就支持了
+ * （`MAX_BOARD_SIZE = 64`，见 setup.ts），而关卡作者实测下来 **40 格发展不开**——
+ * 兵要跑三四回合才照面，还没等工业起来就被压死了。所以两边统一到 64：
+ * 同一个引擎没必要有两套图幅上限。
+ *
+ * ⚠️ 改这个数要同时改**三处**，漏一处就是"本地能存、云端存不进去"：
+ *   · `sql/warchess_maps.sql` 的 RLS 尺寸约束（服务端会拒）；
+ *   · `src/ui/level-canvas.ts`（现在直接读这个常量，别再手写）；
+ *   · `docs/GUIDE-LEVEL-AUTHORING.md` 与 `docs/MAPS-2026-11-01-*.md` 的尺寸说明。
+ */
 export const MAP_MIN_SIZE = 8;
-export const MAP_MAX_SIZE = 40;
-/** 单份地图文件的上限（字符数）。40×40 也就 1600 个字符，256KB 已经很宽松 */
+export const MAP_MAX_SIZE = 64;
+/** 单份地图文件的上限（字符数）。64×64 也就 4096 个字符，256KB 仍然很宽松 */
 export const MAP_MAX_BYTES = 256 * 1024;
 
 /**
@@ -98,7 +120,18 @@ export const TERRAIN_LEGEND = `（可用字符：${TERRAIN_CHARS.split('').join(
  * 只返回第一处错误 + 全部错误列表：界面上要把能改的都告诉作者，
  * 而不是让他修一个再上传一次。
  */
-export function validateFixedMap(raw: unknown): { ok: true; map: FixedMap } | { ok: false; errors: string[] } {
+export function validateFixedMap(
+  raw: unknown,
+  /**
+   * 放宽项。目前只有一个：`allowEmpty` = 这些席位**允许没有城**。
+   *
+   * 只有关卡那条路会传（`validateLevel` 把 `seats.cityless` 带下来）：
+   * "无城对战"是正经玩法，而地图文件上传那条路不传——一份只有一方城位的 .txt
+   * 对普通对局仍然是坏数据。
+   */
+  opts: { allowEmpty?: string[] } = {},
+): { ok: true; map: FixedMap } | { ok: false; errors: string[] } {
+  const allowEmpty = new Set(opts.allowEmpty ?? []);
   const errors: string[] = [];
   const obj = (raw ?? {}) as Partial<FixedMap> & Record<string, unknown>;
 
@@ -137,8 +170,15 @@ export function validateFixedMap(raw: unknown): { ok: true; map: FixedMap } | { 
   };
   const citiesA = norm(obj.citiesA);
   const citiesB = norm(obj.citiesB);
-  if (citiesA.length === 0) errors.push('甲方一座城都没有（citiesA）');
-  if (citiesB.length === 0) errors.push('乙方一座城都没有（citiesB）');
+  const extraCities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
+  const rawExtra = (obj.cities ?? {}) as Record<string, unknown>;
+  for (const seat of ['C', 'D', 'E', 'F'] as const) {
+    const list = norm(rawExtra[seat]);
+    if (list.length > 0) extraCities[seat] = list;
+  }
+  const allCities = [...citiesA, ...citiesB, ...Object.values(extraCities).flat()];
+  if (citiesA.length === 0 && !allowEmpty.has('A')) errors.push('甲方一座城都没有（citiesA）');
+  if (citiesB.length === 0 && !allowEmpty.has('B')) errors.push('乙方一座城都没有（citiesB）');
   if (citiesA.length > 8 || citiesB.length > 8) errors.push('每方最多 8 座城');
 
   /*
@@ -153,7 +193,7 @@ export function validateFixedMap(raw: unknown): { ok: true; map: FixedMap } | { 
    * 开「城郭」变 3×3 时可能溢出，那一步在 setup 里按棋盘边长夹一次（物理约束，
    * 不是政策），见 `clampCityInto`。
    */
-  for (const c of [...citiesA, ...citiesB]) {
+  for (const c of allCities) {
     if (c.x < 0 || c.y < 0 || c.x + 2 > w || c.y + 2 > h) {
       errors.push(
         `城位 (${c.x}, ${c.y}) 超出棋盘了：2×2 的城左上角最多到 ${w - 2}, ${h - 2}`,
@@ -163,7 +203,7 @@ export function validateFixedMap(raw: unknown): { ok: true; map: FixedMap } | { 
   }
   // 城与城不许叠：两份地图叠在一起会出"同一格两个城"的崩坏
   const seen = new Set<string>();
-  for (const c of [...citiesA, ...citiesB]) {
+  for (const c of allCities) {
     const k = `${c.x},${c.y}`;
     if (seen.has(k)) {
       errors.push(`两座城叠在 (${c.x}, ${c.y}) 上了`);
@@ -184,6 +224,7 @@ export function validateFixedMap(raw: unknown): { ok: true; map: FixedMap } | { 
       rows,
       citiesA,
       citiesB,
+      ...(Object.keys(extraCities).length > 0 ? { cities: extraCities } : {}),
       author: typeof obj.author === 'string' ? obj.author.slice(0, 24) : undefined,
       createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : undefined,
       source: obj.source === 'builtin' ? 'builtin' : 'user',

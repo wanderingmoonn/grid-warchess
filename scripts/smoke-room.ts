@@ -1,179 +1,362 @@
-/**
- * 联机房间的联调脚本（不是常规测试，需要真实云端）。
- *
- * 它跑的是 src/net/room.ts 里那套函数，和浏览器里用的是同一份代码：
- * 建房间 → 拉取 → 抢席位 → 提交 → 再拉取 → 撞车保护。
- *
- * 运行：node --experimental-strip-types scripts/smoke-room.ts
- */
-
+/** Runs against a loopback HTTP server with a fresh data directory. */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import fs, { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { reachableTiles } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { applyAction } from '../src/core/rules.ts';
-import { remainingUnits } from '../src/core/draft.ts';
-import {
-  claimSeat,
-  createRoom,
-  fetchRoom,
-  newToken,
-  submitDraft,
-  submitTurn,
-} from '../src/net/room.ts';
+import type { StoredGameState } from '../src/core/state-file.ts';
+import type { RoomInfo, RoomSnapshot, RoomUpdate } from '../src/net/room.ts';
 
-const state = createMatch(DEFAULT_CONFIG, 20260101);
-const tokenA = newToken();
-const tokenB = newToken();
+const parent = realpathSync(tmpdir());
+const folder = mkdtempSync(join(parent, 'warchess-room-test-'));
+const previousFolder = process.env.WARCHESS_DATA;
+process.env.WARCHESS_DATA = folder;
+const { handle } = await import(new URL('../server/api.mjs', import.meta.url).href) as {
+  handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+};
+const server = createServer((req, res) => void handle(req, res));
+await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+const address = server.address();
+assert.ok(address && typeof address === 'object');
+const root = `http://127.0.0.1:${address.port}/api`;
 
-const seat = await createRoom(state, 'A', tokenA);
-console.log('房间码', seat.code);
-
-const first = await fetchRoom(seat.code);
-if (!first) throw new Error('建完立刻读不到，写入有问题');
-console.log('初始', { turn: first.turn, current: first.current, units: first.state.units.length, seats: first.seats });
-if (first.current !== 'A' || first.state.units.length !== state.units.length) throw new Error('初始状态不对');
-
-console.log('B 抢座', await claimSeat(seat.code, 'B', tokenB));
-const againA = await claimSeat(seat.code, 'A', tokenB);
-console.log('B 想抢 A 的座', againA);
-if (againA !== 'taken') throw new Error('席位没挡住');
-const reconfirmA = await claimSeat(seat.code, 'A', tokenA);
-if (reconfirmA !== 'ok') throw new Error('自己回到原席位应该成功');
-
-// A 走完一回合再提交
-const prevTurn = state.turn;
-const moved = state.units.find((u) => u.owner === 'A' && u.type === 'militia');
-if (moved) moved.hp = Math.max(1, moved.hp - 3); // 造一个可见的变化
-const ended = applyAction(state, { type: 'END_TURN' });
-if (!ended.ok) throw new Error(ended.reason);
-console.log('提交', await submitTurn(seat.code, ended.state, prevTurn));
-
-const second = await fetchRoom(seat.code);
-console.log('提交后', { turn: second?.turn, current: second?.current });
-if (!second || second.current !== 'B' || second.turn <= prevTurn) throw new Error('提交后状态不对');
-
-console.log('用过期的回合号再提交一次', await submitTurn(seat.code, ended.state, prevTurn));
-if (await submitTurn(seat.code, ended.state, prevTurn)) throw new Error('撞车保护失效了');
-
-/* ---------------------------------------------------------------------------
- * 联机 BP：两台机器轮流在同一把锁上提交
- *
- * 这一段是真刀真枪的协议验证，不是"函数能不能跑"：
- *   1. 建房时 turn 列存的是**进度号**（不是回合数 1）；
- *   2. 每一步都用"我看到的进度号"做乐观锁，过期的号必须被挡；
- *   3. 禁用是轮流的：没轮到的那一方提交要被挡，交棒之后 banTurn 必须换人；
- *   4. 被挡之后重新拉、把这一步补到最新状态上，还能交上去；
- *   5. 选完之后 turn 交还给 1，正常对局的那把锁完好无损。
- * ------------------------------------------------------------------------- */
-
-const bpBase = createMatch(
-  { ...DEFAULT_CONFIG, size: 12, expansionIds: ['naval-fleet'], draftMode: true },
-  20260102,
-);
-const bpRoom = await createRoom(bpBase, 'A', tokenA);
-const bpRow = await fetchRoom(bpRoom.code);
-console.log('\nBP 房间', bpRoom.code, '锁 =', bpRow?.turn, '进度号 =', bpBase.draft?.seq);
-if (!bpRow) throw new Error('BP 房间建完读不到');
-if (bpRow.turn !== bpBase.draft!.seq) throw new Error('建房时 turn 列应该是进度号，不是回合数');
-
-let bp = bpBase;
-// 开局停在"等待开局"：这一步也要能同步到对面（进度号 +1）
-const seqLobby = bp.draft!.seq;
-const started = applyAction(bp, { type: 'DRAFT_START', at: Date.now() }, 'A');
-if (!started.ok) throw new Error(started.reason);
-bp = started.state;
-if (!(await submitDraft(bpRoom.code, bp, seqLobby))) throw new Error('"开始选卡"没交上去');
-console.log('开始选卡', { 阶段: bp.draft!.phase, 进度号: bp.draft!.seq });
-
-const seq0 = bp.draft!.seq;
-/*
- * 禁用是**轮流**的（`draft.banTurn`），不是双方同时禁。
- *
- * 谁先禁由选卡顺序决定：后拿第一签的那一方先禁（见 draft.ts 里 banTurn 的注释），
- * 所以这里绝不能写死 'A'——12×12 这一局先禁的是 B。旧版就是这么写死的，
- * 改轮流之后这条冒烟测试一直红着（它不在 `npm test` 里，谁也没发现）。
- */
-const firstBanner = bp.draft!.banTurn!;
-if (!firstBanner) throw new Error('禁用阶段应该写明轮到谁');
-const secondBanner = firstBanner === 'A' ? 'B' : 'A';
-
-// 没轮到的那一方提交禁用，必须被挡——这是"轮流"的全部意义
-const offTurn = applyAction(
-  bp,
-  { type: 'DRAFT_BAN', unitId: bp.draft!.pool[0]!, at: bp.draft!.deadline },
-  secondBanner,
-);
-if (offTurn.ok) throw new Error(`还没轮到 ${secondBanner}，它居然也能禁`);
-
-const aBan = applyAction(
-  bp,
-  { type: 'DRAFT_BAN', unitId: bp.draft!.pool[0]!, at: bp.draft!.deadline },
-  firstBanner,
-);
-if (!aBan.ok) throw new Error(aBan.reason);
-bp = aBan.state;
-if (!(await submitDraft(bpRoom.code, bp, seq0))) throw new Error(`${firstBanner} 的禁用没交上去`);
-
-// 另一方在自己那台机器上：先拉最新，再禁
-let remote = (await fetchRoom(bpRoom.code))!;
-const seq1 = remote.state.draft!.seq;
-if (seq1 !== seq0 + 1) throw new Error('提交后进度号应该 +1');
-if (remote.state.draft!.banTurn !== secondBanner) {
-  throw new Error(`交棒之后应该轮到 ${secondBanner}，实际是 ${remote.state.draft!.banTurn}`);
-}
-const bBan = applyAction(
-  remote.state,
-  { type: 'DRAFT_BAN', unitId: remote.state.draft!.pool[1]!, at: remote.state.draft!.deadline },
-  secondBanner,
-);
-if (!bBan.ok) throw new Error(bBan.reason);
-if (!(await submitDraft(bpRoom.code, bBan.state, seq1))) throw new Error(`${secondBanner} 的禁用没交上去`);
-if (bBan.state.draft!.phase !== 'pick') {
-  throw new Error(`双方各禁 ${bBan.state.draft!.banSlots} 个之后应该进选人，现在是 ${bBan.state.draft!.phase}`);
+async function post<T>(path: string, input: unknown, status = 200): Promise<T> {
+  const response = await fetch(root + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const reply = await response.json() as { data: T; error?: string };
+  assert.equal(response.status, status, `${path}: ${reply.error ?? ''}`);
+  return reply.data;
 }
 
-// 拿已经过期的进度号再交一次：必须被挡（这就是"不会互相覆盖"的保证）
-if (await submitDraft(bpRoom.code, bBan.state, seq0)) throw new Error('过期进度号居然也能交');
+type Opened = { seat: 'A' | 'B'; snapshot: RoomSnapshot };
+type Claim = { result: 'ok' | 'taken'; snapshot?: RoomSnapshot };
 
-// 被挡之后的标准动作：拉最新 + 把自己的这一步补上去 + 用新号重交
-remote = (await fetchRoom(bpRoom.code))!;
-const merged = applyAction(
-  remote.state,
-  { type: 'DRAFT_PICK', unitId: remote.state.draft!.pool[3]!, at: remote.state.draft!.deadline },
-  remote.state.draft!.order[remote.state.draft!.step]!,
-);
-if (!merged.ok) throw new Error(merged.reason);
-if (!(await submitDraft(bpRoom.code, merged.state, remote.state.draft!.seq))) {
-  throw new Error('合并之后仍然交不上去');
-}
+try {
+  const tokenA = randomUUID();
+  let tokenB = randomUUID();
+  const fixture = createMatch({
+    ...DEFAULT_CONFIG, size: 16, expansionIds: ['blackout'], aiOpponent: false, aiAlly: false, aiSeats: [],
+  }, 424200);
+  fixture.tiles.forEach((tile) => { if (!tile.cityId) tile.terrain = 'plain'; });
+  const city = fixture.cities.find((candidate) => candidate.owner === 'A')!;
+  const a = fixture.units.find((unit) => unit.owner === 'A')!;
+  const b = fixture.units.find((unit) => unit.owner === 'B')!;
+  a.x = city.x; a.y = city.y;
+  b.x = 2; b.y = 5;
+  fixture.cities = fixture.cities.filter((candidate) => candidate.y < 8);
+  fixture.units = [a, b];
+  fixture.memory.A.known = [];
+  fixture.memory.A.tiles = {};
+  fixture.memory.A.tilesByBoard = {};
+  fixture.memory.A.cities = [];
+  fixture.memory.B.known = [];
+  fixture.memory.B.tiles = {};
+  fixture.memory.B.tilesByBoard = {};
+  const hidden = b.y * 16 + b.x;
+  fixture.tiles[hidden] = { cityId: null, terrain: 'mountain' };
+  const bridgeCell = hidden + 1;
+  fixture.tiles[bridgeCell] = {
+    cityId: null, terrain: 'marsh', bridge: { source: 'unit', unitId: 'hidden-bridge' },
+  };
+  fixture.units.push({
+    id: 'hidden-bridge', type: 'bridge', owner: 'B', x: b.x + 1, y: b.y,
+    hp: 25, kills: 0, moved: false, acted: false,
+  });
+  fixture.players.B.gold = 98765;
+  fixture.log.push({ turn: 1, player: 'B', text: 'other-seat-private-log' });
 
-// 剩下的步数：谁该选谁就拉最新、选一个、交上去
-for (let guard = 0; guard < 40; guard++) {
-  const snap = await fetchRoom(bpRoom.code);
-  if (!snap) throw new Error('房间丢了');
-  if (snap.state.draft!.phase === 'done') break;
-  const d = snap.state.draft!;
-  const side = d.order[d.step]!;
-  const left = remainingUnits(snap.state);
-  const pick = applyAction(
-    snap.state,
-    { type: 'DRAFT_PICK', unitId: left[0]!, at: d.deadline },
-    side,
+  const created = await post<Opened>('/rooms', { mode: 'current', state: fixture, token: tokenA });
+  const room = `/rooms/${created.snapshot.code}`;
+  assert.equal(created.seat, 'A');
+  assert.equal(created.snapshot.state.tiles[hidden]?.terrain, 'void');
+  assert.deepEqual(created.snapshot.state.tiles[bridgeCell], { cityId: null, terrain: 'void' });
+  assert.doesNotMatch(JSON.stringify(created.snapshot), /hidden-bridge/);
+  assert.equal(created.snapshot.state.units.some((u) => u.id === b.id), false);
+  assert.equal(created.snapshot.state.players.B.gold, 0);
+  assert.notEqual(created.snapshot.state.seed, fixture.seed);
+  assert.doesNotMatch(JSON.stringify(created), /other-seat-private-log|98765/);
+  const head = await post<RoomInfo>(room + '/info', {});
+  assert.equal(head.seats.A, true);
+  assert.equal(head.seats.B, false);
+  // 迷雾进行中也允许观战：观众拿全知视角（2026-11-30 口径，暂不做反作弊）。
+  assert.equal(head.watchable, true);
+  assert.equal('state' in head, false);
+  assert.equal(JSON.stringify(head).includes(tokenA), false);
+  const roomFile = join(folder, 'rooms', head.code + '.json');
+  const rowText = readFileSync(roomFile, 'utf8');
+  assert.equal(rowText.includes(tokenA), false);
+  assert.deepEqual(JSON.parse(rowText)._head.info, head);
+
+  /*
+   * 观战链路：无席位也能进房、能跟上回合。
+   * 此时棋盘是完整的——迷雾只约束参赛双方，不约束观众。
+   */
+  const watched = await post<RoomSnapshot>(room + '/snapshot', {});
+  assert.equal(watched.state.fog, true, '仍然是迷雾局');
+  assert.ok(watched.state.units.some((u) => u.owner === 'B'), '观众看到全知棋盘（对方棋子也在）');
+  assert.equal(watched.state.units.some((u) => u.id === b.id), true);
+  const watchedUpdate = await post<RoomSnapshot & { watchers: number }>(
+    room + '/snapshot', { sinceRevision: 0, chatAfter: 0, presenceId: 'test-observer' },
   );
-  if (!pick.ok) throw new Error(pick.reason);
-  if (!(await submitDraft(bpRoom.code, pick.state, d.seq))) throw new Error(`${side} 第 ${d.step} 步没交上去`);
+  assert.equal(watchedUpdate.watchers, 1, '观众会被算进在线人数');
+  await post(room + '/chat', {});  // 观众能读聊天（发消息同样允许，身份记为「观众」）
+  await post(room + '/presence', { clientId: 'test-observer' });
+  // 观战身份不能提交行动：没有席位就过不了那道闸
+  await post(room + '/action', { revision: 0, action: { type: 'END_TURN' } }, 403);
+  await post('/db/warchess_chat/query', {}, 410);
+  await post('/db/warchess_presence/update', {}, 410);
+  await post(room + '/snapshot', { token: randomUUID() }, 403);
+  await post('/db/warchess_rooms/query', {}, 410);
+  await post('/db/warchess_rooms/update', {}, 410);
+  await post('/rpc/warchess_room_get', {}, 410);
+
+  const competingToken = randomUUID();
+  const [first, second] = await Promise.all([
+    post<Claim>(room + '/claim', { seat: 'B', token: tokenB }),
+    post<Claim>(room + '/claim', { seat: 'B', token: competingToken }),
+  ]);
+  assert.deepEqual([first.result, second.result].sort(), ['ok', 'taken']);
+  const seated = first.result === 'ok' ? first : second;
+  if (seated === second) tokenB = competingToken;
+  assert.equal(seated.snapshot?.state.units.some((unit) => unit.id === a.id), false);
+  assert.deepEqual(seated.snapshot?.state.tiles[bridgeCell]?.bridge, {
+    source: 'built', id: 'hidden-bridge', type: 'bridge', hp: 25, maxHp: 40, armor: 0,
+  });
+  assert.equal(seated.snapshot?.state.units.some((unit) => unit.id === 'hidden-bridge'), false);
+  assert.equal(JSON.stringify(seated).includes(tokenA), false);
+  assert.equal((await post<Claim>(room + '/claim', { seat: 'B', token: tokenB })).result, 'ok');
+
+  const chat = await post<{ seat: string; body: string }>(room + '/chat', {
+    token: tokenB, message: '你好', seat: 'A',
+  });
+  assert.equal(chat.seat, 'B');
+  assert.equal(chat.body, '你好');
+  assert.deepEqual(await post(room + '/chat', { token: tokenA, afterId: 0 }), [chat]);
+  const quiet = await post<RoomUpdate>(room + '/snapshot', {
+    token: tokenA, sinceRevision: 0, chatAfter: 0, presenceId: 'test-player',
+  });
+  assert.equal('state' in quiet, false);
+  assert.equal('visibleByBoard' in quiet, false);
+  assert.equal(quiet.seats.B, true, '同一棋局版本也会收到席位变化');
+  assert.deepEqual(quiet.messages, [chat]);
+  // 前面登过一次观众心跳，所以这里是 1——计数不区分执子玩家和观众。
+  assert.equal(quiet.watchers, 1);
+  const idle = await post<RoomUpdate>(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 });
+  assert.deepEqual(idle.messages, []);
+  const fullBytes = Buffer.byteLength(JSON.stringify(created.snapshot));
+  const idleBytes = Buffer.byteLength(JSON.stringify(idle));
+  assert.ok(idleBytes * 20 < fullBytes, '空闲同步的响应应小于完整棋局的 5%');
+  console.log(`16×16 迷雾房间：完整棋局 ${fullBytes} B，空闲同步 ${idleBytes} B`);
+  const { _head, ...legacyRoom } = JSON.parse(readFileSync(roomFile, 'utf8'));
+  assert.ok(_head);
+  writeFileSync(roomFile, JSON.stringify(legacyRoom));
+  assert.deepEqual(await post(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 }), idle);
+  let bodyReads = 0;
+  const readFile = fs.readFileSync;
+  fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
+    if (typeof args[0] === 'number') bodyReads += 1;
+    return Reflect.apply(readFile, fs, args);
+  }) as typeof readFileSync;
+  try {
+    const current = await post<RoomUpdate>(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 0 });
+    assert.deepEqual(current.messages, [chat]);
+    const { messages, watchers, ...expectedHead } = quiet;
+    assert.deepEqual(await post(room + '/info', {}), expectedHead);
+    assert.equal(bodyReads, 0, '旧房间的头部缓存命中时不用再读整局');
+  } finally {
+    fs.readFileSync = readFile;
+  }
+
+  await post(room + '/action', { revision: 0, action: { type: 'END_TURN' } }, 403);
+  await post(room + '/action', { token: tokenB, revision: 0, action: { type: 'END_TURN' } }, 403);
+  await post(room + '/action', {
+    token: tokenA, revision: 0, action: { type: 'MOVE', unitId: b.id, x: b.x, y: b.y + 1 },
+  }, 403);
+  await post(room + '/action', {
+    token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: a.id, targetId: b.id },
+  }, 422);
+  await post(room + '/action', {
+    token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: a.id, targetId: 'hidden-bridge', x: b.x + 1, y: b.y },
+  }, 422);
+  const ended = await post<RoomSnapshot>(room + '/action', {
+    token: tokenA, revision: 0, action: { type: 'END_TURN' },
+  });
+  assert.equal(ended.state.current, 'B');
+  assert.equal(ended.revision, 1);
+  assert.equal(JSON.parse(readFileSync(roomFile, 'utf8'))._head.info.revision, 1);
+  // 观众跟着同一份提交走：无席位取盘也能看到新回合（全知视角）
+  const watchAfter = await post<RoomSnapshot>(room + '/snapshot', { sinceRevision: 0 });
+  assert.equal(watchAfter.revision, 1);
+  assert.equal(watchAfter.state.current, 'B');
+  const changed = await post<RoomUpdate>(room + '/snapshot', { token: tokenA, sinceRevision: 0, chatAfter: 1 });
+  assert.ok('state' in changed);
+  assert.equal(changed.state.current, 'B');
+  assert.equal(changed.state.units.some((unit) => unit.id === b.id), false);
+  assert.deepEqual(changed.messages, []);
+  await post(room + '/action', { token: tokenB, revision: 0, action: { type: 'END_TURN' } }, 409);
+  const surrendered = await post<RoomSnapshot>(room + '/action', {
+    token: tokenB, revision: 1, action: { type: 'SURRENDER' },
+  });
+  assert.equal(surrendered.state.winner, 'A');
+  const finished = await post<RoomSnapshot>(room + '/snapshot', {});
+  assert.equal(finished.state.winner, 'A');
+  assert.equal(JSON.stringify(finished).includes(tokenB), false);
+
+  const townMatch = structuredClone(fixture);
+  townMatch.config.expansionIds = [];
+  townMatch.fog = true;
+  const home = { ...city, id: 'c-home', x: 2, y: 12, size: 2, owner: 'A' as const };
+  const front = { ...home, id: 'c-front', x: 7, y: 7, owner: 'B' as const, hp: 100, maxHp: 100, armor: 4 };
+  const distant = { ...front, id: 'c-distant', x: 13, y: 1 };
+  townMatch.cities = [home, front, distant];
+  townMatch.units = [{ ...a, id: 'attacker', type: 'militia', x: 6, y: 7, moved: false, acted: false }];
+  townMatch.tiles = townMatch.tiles.map(() => ({ terrain: 'plain', cityId: null }));
+  for (const place of townMatch.cities) {
+    for (let dy = 0; dy < place.size; dy++) {
+      for (let dx = 0; dx < place.size; dx++) {
+        townMatch.tiles[(place.y + dy) * townMatch.w + place.x + dx] = { terrain: 'city', cityId: place.id };
+      }
+    }
+  }
+  const bridgeIndex = 8 * townMatch.w + 6;
+  townMatch.tiles[bridgeIndex] = {
+    terrain: 'water', cityId: null,
+    bridge: { source: 'built', id: 'visible-bridge', type: 'bridge', hp: 1, maxHp: 40, armor: 0 },
+  };
+  const townRoom = await post<Opened>('/rooms', { mode: 'current', state: townMatch, token: tokenA });
+  const townRoute = '/rooms/' + townRoom.snapshot.code;
+  const townFile = join(folder, 'rooms', townRoom.snapshot.code + '.json');
+  const disk = JSON.parse(readFileSync(townFile, 'utf8'));
+  assert.equal(disk.state.cities, undefined);
+  assert.equal(disk.state.pieces.find((p: { id: string }) => p.id === front.id)?.kind, 'city');
+  const legacyTown = { ...townMatch, cities: townMatch.cities.map(({ kind: _kind, ...rest }) => rest) };
+  writeFileSync(townFile, JSON.stringify({ ...disk, state: legacyTown }));
+  const resumed = await post<RoomSnapshot>(townRoute + '/snapshot', { token: tokenA });
+  assert.deepEqual(resumed.state.cities, townRoom.snapshot.state.cities);
+  const knownCity = townRoom.snapshot.state.cities.find((c) => c.id === front.id);
+  const unseenCity = townRoom.snapshot.state.cities.find((c) => c.id === distant.id);
+  assert.equal(knownCity?.hp, 100);
+  assert.equal(unseenCity?.statsKnown, false);
+  assert.equal(unseenCity?.ruined === true, false);
+  await post(townRoute + '/action', {
+    token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: 'attacker', targetId: distant.id },
+  }, 422);
+  const siegeResult = await post<RoomSnapshot>(townRoute + '/action', {
+    token: tokenA, revision: 0, action: { type: 'ATTACK', unitId: 'attacker', targetId: front.id, x: 7, y: 7 },
+  });
+  assert.ok((siegeResult.state.cities.find((c) => c.id === front.id)?.hp ?? 100) < 100);
+  assert.equal(siegeResult.canUndo, true);
+  const savedTown = JSON.parse(readFileSync(townFile, 'utf8')) as { state: StoredGameState; undo: StoredGameState };
+  assert.ok((savedTown.state.pieces.find((piece) => piece.id === front.id)?.hp ?? 100) < 100);
+  assert.equal(savedTown.undo.pieces.find((piece) => piece.id === front.id)?.hp, 100);
+  const restored = await post<RoomSnapshot>(townRoute + '/undo', { token: tokenA, revision: siegeResult.revision });
+  assert.deepEqual(restored.state.cities, resumed.state.cities);
+  const collapsed = await post<RoomSnapshot>(townRoute + '/action', {
+    token: tokenA, revision: restored.revision,
+    action: { type: 'ATTACK', unitId: 'attacker', targetId: 'visible-bridge', x: 6, y: 8 },
+  });
+  assert.deepEqual(collapsed.state.tiles[bridgeIndex], { terrain: 'water', cityId: null });
+  assert.equal(collapsed.canUndo, true);
+  const back = await post<RoomSnapshot>(townRoute + '/undo', { token: tokenA, revision: collapsed.revision });
+  assert.deepEqual(back.state.tiles[bridgeIndex], townMatch.tiles[bridgeIndex]);
+
+  const facilities = structuredClone(townMatch);
+  const site = facilities.cities.find((candidate) => candidate.id === front.id)!;
+  site.ruined = true;
+  site.hp = 0;
+  facilities.fog = false;
+  facilities.players.A.gold = 900;
+  facilities.units[0]!.x = site.x;
+  facilities.units[0]!.y = site.y;
+  const facilityRoom = await post<Opened>('/rooms', { mode: 'current', state: facilities, token: tokenA });
+  const facilityRoute = '/rooms/' + facilityRoom.snapshot.code;
+  await post<Claim>(facilityRoute + '/claim', { seat: 'B', token: tokenB });
+  const rebuild = { type: 'REBUILD', unitId: 'attacker', cityId: site.id };
+  await post(facilityRoute + '/action', { token: tokenB, revision: 0, action: rebuild }, 403);
+  const repaired = await post<RoomSnapshot>(facilityRoute + '/action', { token: tokenA, revision: 0, action: rebuild });
+  assert.equal(repaired.state.cities.find((candidate) => candidate.id === site.id)?.owner, 'A');
+  assert.equal(repaired.state.players.A.gold, 650);
+  assert.equal(repaired.canUndo, true);
+  const unbuilt = await post<RoomSnapshot>(facilityRoute + '/undo', { token: tokenA, revision: repaired.revision });
+  assert.equal(unbuilt.state.cities.find((candidate) => candidate.id === site.id)?.owner, null);
+  assert.equal(unbuilt.state.players.A.gold, 900);
+
+  const open = await post<Opened>('/rooms', { mode: 'standard', token: tokenA, fog: false });
+  const watch = await post<RoomSnapshot>(`/rooms/${open.snapshot.code}/snapshot`, {});
+  assert.equal(watch.state.fog, false);
+  assert.ok(watch.state.units.some((unit) => unit.owner === 'B'));
+  const openRoom = '/rooms/' + open.snapshot.code;
+  const oldChat = Array.from({ length: 145 }, (_, i) => ({ id: i + 1, body: '下一步 🗺️ '.repeat(15) }));
+  writeFileSync(join(folder, 'chat', open.snapshot.code + '.jsonl'), oldChat.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  assert.deepEqual(await post(openRoom + '/chat', { afterId: 63 }), oldChat.slice(63, 113));
+  assert.deepEqual(await post(openRoom + '/chat', { afterId: 145 }), []);
+  const appended = await post<{ id: number }>(openRoom + '/chat', { message: '继续' });
+  assert.equal(appended.id, 146);
+  assert.deepEqual(await post(openRoom + '/chat', { afterId: 145 }), [appended]);
+  const observerUpdate = await post<RoomUpdate>(openRoom + '/snapshot', {
+    sinceRevision: watch.revision, presenceId: 'test-observer',
+  });
+  assert.equal(observerUpdate.watchers, 1);
+  assert.equal('state' in observerUpdate, false);
+  assert.deepEqual(await post(openRoom + '/presence', { clientId: 'test-observer' }), { watchers: 1 });
+  assert.deepEqual(await post(openRoom + '/presence', { token: tokenA, clientId: 'test-player' }), { watchers: 1 });
+  const mover = watch.state.units.find((unit) => unit.owner === watch.state.current && reachableTiles(watch.state, unit).size > 0)!;
+  const target = reachableTiles(watch.state, mover).keys().next().value!;
+  const moved = await post<RoomSnapshot>(openRoom + '/action', {
+    token: tokenA, revision: 0, action: {
+      type: 'MOVE', unitId: mover.id, x: target % watch.state.w, y: Math.floor(target / watch.state.w),
+    },
+  });
+  assert.equal(moved.state.units.find((unit) => unit.id === mover.id)?.x, target % watch.state.w);
+  assert.equal(moved.canUndo, true);
+  const undone = await post<RoomSnapshot>(openRoom + '/undo', { token: tokenA, revision: moved.revision });
+  assert.deepEqual(undone.state.units.find((unit) => unit.id === mover.id), mover);
+  assert.equal(undone.canUndo, false);
+
+  const botFixture = createMatch({
+    ...DEFAULT_CONFIG, size: 12, aiOpponent: true, aiAlly: false, aiSeats: ['B'], aiLevel: 'basic',
+  }, 20260103);
+  const bot = await post<Opened>('/rooms', { mode: 'current', state: botFixture, token: tokenA });
+  const botRoom = '/rooms/' + bot.snapshot.code;
+  await post(botRoom + '/claim', { seat: 'B', token: tokenB }, 400);
+  const botCurrent = await post<RoomSnapshot>(botRoom + '/action', {
+    token: tokenA, revision: 0, action: { type: 'END_TURN' },
+  });
+  const botPlayed = await post<RoomSnapshot>(botRoom + '/auto', { token: tokenA, revision: botCurrent.revision });
+  assert.equal(botPlayed.revision, botCurrent.revision + 1);
+  assert.equal(botPlayed.state.current, 'A');
+
+  const draftFixture = createMatch({
+    ...DEFAULT_CONFIG, size: 12, draftMode: true, aiOpponent: false, aiAlly: false, aiSeats: [],
+  }, 20260102);
+  const draft = await post<Opened>('/rooms', { mode: 'current', state: draftFixture, token: tokenA });
+  const bp = `/rooms/${draft.snapshot.code}`;
+  await post(bp + '/action', { token: tokenA, revision: 0, action: { type: 'DRAFT_START' } }, 409);
+  const peer = await post<Claim>(bp + '/claim', { seat: 'B', token: tokenB });
+  assert.equal(peer.result, 'ok');
+  await post(bp + '/action', { token: tokenB, revision: 0, action: { type: 'DRAFT_START' } }, 403);
+  const started = await post<RoomSnapshot>(bp + '/action', {
+    token: tokenA, revision: 0, action: { type: 'DRAFT_START' },
+  });
+  assert.equal(started.state.draft?.phase, 'ban');
+  const banned = await post<RoomSnapshot>(bp + '/action', {
+    token: started.state.draft?.banTurn === 'B' ? tokenB : tokenA,
+    revision: started.revision,
+    action: { type: 'DRAFT_BAN', unitId: started.state.draft?.pool[0] },
+  });
+  assert.equal(banned.revision, 2);
+  assert.equal(banned.turn, 1);
+  console.log('联机回归通过：席位凭证、战争迷雾与浓雾、观战、回合版本、认输、选卡。');
+} finally {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (previousFolder === undefined) delete process.env.WARCHESS_DATA;
+  else process.env.WARCHESS_DATA = previousFolder;
+  assert.equal(dirname(realpathSync(folder)), parent);
+  rmSync(folder, { recursive: true });
 }
-
-const done = (await fetchRoom(bpRoom.code))!;
-const finalDraft = done.state.draft!;
-console.log('BP 结束', {
-  phase: finalDraft.phase,
-  a: finalDraft.picks.A.length,
-  b: finalDraft.picks.B.length,
-  锁: done.turn,
-  进度号: finalDraft.seq,
-});
-if (finalDraft.phase !== 'done') throw new Error('BP 没打完');
-if (finalDraft.picks.A.length !== finalDraft.pickSlots) throw new Error('甲方名单数量不对');
-if (finalDraft.picks.B.length !== finalDraft.pickSlots) throw new Error('乙方名单数量不对');
-if (done.turn !== 1) throw new Error('BP 结束后 turn 要交还给 1，否则正常对局那把锁是坏的');
-
-console.log('\n全部通过。测试房间码：', seat.code, '/ BP', bpRoom.code);

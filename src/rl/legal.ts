@@ -41,6 +41,7 @@ import {
   heroBlocked,
   heroSkillsOf,
   reachableTiles,
+  rebuildActionFor,
   rebuildCost,
   produceAt,
   recruitPriceOf,
@@ -55,6 +56,7 @@ import {
   utype,
 } from '../../src/core/rules.ts';
 import { CONFIG } from '../../src/core/config.ts';
+import { neutralFacilities } from '../../src/core/city.ts';
 import { canHold, holdOf, holdRoom } from '../../src/core/carry.ts';
 import { canUseType } from '../../src/core/draft.ts';
 import { canPay } from '../../src/core/resources.ts';
@@ -105,11 +107,10 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
         const y = Math.floor(i / s.w);
         const x = i - y * s.w;
         if (x === u.x && y === u.y) continue;
-        // 走进废墟 = 接管，得先掏重建费（doMove 的第一道钱关）。
-        // 这条是 verify 用例逼出来的：不判的话每局都会枚举出一堆
-        // "走进去但付不起"的动作。
+        // 旧回放保留入驻时扣费的规则。
         const destCity = tileAt(s, x, y)?.cityId ? cityById(s, tileAt(s, x, y)!.cityId!) : null;
-        if (destCity?.ruined && s.players[seat].gold < rebuildCost(destCity)) continue;
+        if (!neutralFacilities(s.config) && destCity?.ruined &&
+            s.players[seat].gold < rebuildCost(destCity, s.config.freeRebuild === true)) continue;
         out.push({ type: 'MOVE', unitId: u.id, x, y });
       }
     }
@@ -132,6 +133,10 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
         out.push({ type: 'SIEGE', unitId: u.id, cityId: city.id });
       }
     }
+  }
+  for (const city of s.cities) {
+    const action = rebuildActionFor(s, city);
+    if (action) out.push(action);
   }
   // ── 产兵 ────────────────────────────────────────────────────────────
   //
@@ -227,6 +232,8 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
   // ── 升级城市 ────────────────────────────────────────────────────────
   for (const city of s.cities) {
     if (city.owner !== seat) continue;
+    // 废墟不产出也不可升级，列进合法动作只会让训练里的每一脚都踩空
+    if (city.ruined) continue;
     const cost = upgradeCostOf(s, city);
     if (cost === null) continue;
     if (s.players[seat].gold < cost) continue;

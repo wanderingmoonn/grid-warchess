@@ -167,7 +167,7 @@ function sideBlock(
   opts: { seat: PlayerId; toAct: PlayerId | null; myTurnHere: boolean },
 ): string {
   const view = draftView(s)!;
-  const mine = view[side === 'A' ? 'a' : 'b'];
+  const mine = side === 'A' ? view.a : view.b;
   // 传 id 而不是名字：槽位要自己查面板上的完整详情（见 slotChip）
   const banned = mine.bans;
   const picked = mine.picks;
@@ -406,7 +406,7 @@ function pickedPanel(s: GameState, seat: PlayerId): string {
   const cards = picks.map((id, i) => pickedCard(s.unitTypes[id]!, i + 1)).join('');
   const empty = picks.length === 0;
 
-  return `<section class="draft-picked is-${seat === 'A' ? 'a' : 'b'}">
+  return `<section class="draft-picked is-${seat.toLowerCase()}">
     <div class="draft-picked-head">
       <b>我已选 · ${sideName(s, seat)}</b>
       <span class="draft-picked-count">${picks.length} / ${draft.pickSlots}</span>
@@ -439,7 +439,7 @@ export function draftedCardsHtml(s: GameState, seat: PlayerId): string {
   const picks = (draft.picks[seat] ?? []).filter((id) => !!s.unitTypes[id]);
   if (picks.length === 0) return '';
   const cards = picks.map((id, i) => pickedCard(s.unitTypes[id]!, i + 1)).join('');
-  return `<section class="draft-picked is-${seat === 'A' ? 'a' : 'b'}" style="margin-top:12px">
+  return `<section class="draft-picked is-${seat.toLowerCase()}" style="margin-top:12px">
     <div class="draft-picked-head">
       <b>${sideName(s, seat)} · 选到的卡</b>
       <span class="draft-picked-count">${picks.length} / ${draft.pickSlots}</span>
@@ -548,7 +548,7 @@ function mapPreviewHtml(s: GameState): string {
         const x = c.x + dx;
         const y = c.y + dy;
         if (x < 0 || y < 0 || x >= W || y >= s.h) continue;
-        cityOwner.set(y * W + x, c.owner);
+        if (c.owner) cityOwner.set(y * W + x, c.owner);
       }
     }
   }
@@ -691,10 +691,10 @@ export function draftScreenHtml(s: GameState, ctx: DraftScreenCtx): string {
       const who = sideName(s, h.side);
       if (h.kind === 'ban') {
         const what = h.unitId ? s.unitTypes[h.unitId]?.name ?? h.unitId : '放弃';
-        return `<li><b class="is-${h.side === 'A' ? 'a' : 'b'}">${who}</b> 禁用 ${what}${h.auto ? '（超时）' : ''}</li>`;
+        return `<li><b class="is-${h.side.toLowerCase()}">${who}</b> 禁用 ${what}${h.auto ? '（超时）' : ''}</li>`;
       }
       const what = h.unitId ? s.unitTypes[h.unitId]?.name ?? h.unitId : '—';
-      return `<li><b class="is-${h.side === 'A' ? 'a' : 'b'}">${who}</b> 选用 ${what}${h.auto ? '（超时代选）' : ''}</li>`;
+      return `<li><b class="is-${h.side.toLowerCase()}">${who}</b> 选用 ${what}${h.auto ? '（超时代选）' : ''}</li>`;
     })
     .join('');
 

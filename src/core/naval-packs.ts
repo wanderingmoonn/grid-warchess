@@ -41,9 +41,10 @@ import { DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
-import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import type { City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { navigable } from './config.ts';
-import { cityGap } from './geo.ts';
+import { boardIdOf } from './board.ts';
+import { distBetweenUnits, isActiveCity, sameTeam } from './query.ts';
 import type { ResourceCost } from './resources.ts';
 import { airwingOps, deckLine, deckSpecOf } from './naval-carrier.ts';
 
@@ -96,7 +97,7 @@ const SHORE_BOMBARD: AbilityDef = {
 const NAVAL_MINE: MarkKindDef = {
   id: 'nv-mine',
   name: '水雷',
-  summary: '敌舰踩上来就炸 14 点（无视护甲），炸完就没。自己的船踩不到自己的雷。',
+  summary: '敌舰踩上来就炸 14 点（按护甲结算），炸完就没。自己的船踩不到自己的雷。',
   // `mine` 这个标签是给扫雷舰用的：以后加磁性雷、音响雷，只要也打上它，
   // 扫雷舰就照样扫得掉——判定不能写死成"只认 nv-mine"。
   tags: ['mine', 'naval'],
@@ -112,10 +113,9 @@ const NAVAL_MINE: MarkKindDef = {
     // 换一条船来踩就该吃满 14 点。
     const swept = (def.abilities ?? []).includes('nv-sweep');
     const dmg = swept ? 4 : 14;
-    c.api.hurt(
-      c.unit,
-      dmg,
-      swept ? `${def.name} 切断了雷索，只受 ${dmg} 点` : `${def.name} 撞上水雷，损失 ${dmg} 点生命`,
+    // 水雷是物理伤害：走 hurtPhysical 先减甲（以前走 hurt，等于所有雷都无视护甲）
+    c.api.hurtPhysical(c.unit, dmg, (dealt) =>
+      swept ? `${def.name} 切断了雷索，只受 ${dealt} 点` : `${def.name} 撞上水雷，损失 ${dealt} 点生命`,
     );
     c.api.log(c.mark.owner, `水雷命中 ${def.name}`);
   },
@@ -1360,7 +1360,7 @@ const BLOCKADE_CAP = 24;
 function blockedIncome(state: GameState, player: PlayerId, income: number): number {
   let lost = 0;
   for (const city of state.cities) {
-    if (city.owner !== player || city.ruined) continue;
+    if (city.owner !== player || !isActiveCity(city)) continue;
     if (!blockaded(state, city, player)) continue;
     lost += BLOCKADE_PER_CITY;
     if (lost >= BLOCKADE_CAP) return Math.max(0, income - BLOCKADE_CAP);
@@ -1368,11 +1368,15 @@ function blockedIncome(state: GameState, player: PlayerId, income: number): numb
   return Math.max(0, income - lost);
 }
 
-/** 这一方有没有水面单位贴在城边（封锁） */
-function blockaded(s: GameState, city: { x: number; y: number; size: number }, owner: PlayerId): boolean {
-  return s.units.some(
-    (u) => u.owner !== owner && s.unitTypes[u.type]?.domain === 'water' && cityGap(city, u) <= 1,
-  );
+/** 港口服务与海上封锁共用同图、城墙状态和完整占地的判定。 */
+function atActivePort(s: GameState, city: City, ship: Unit): boolean {
+  return isActiveCity(city) && boardIdOf(city) === boardIdOf(ship) && distBetweenUnits(s, ship, city) <= 1;
+}
+
+function blockaded(s: GameState, city: City, owner: PlayerId): boolean {
+  return s.units.some((ship) =>
+    ship.hp > 0 && !sameTeam(s, ship.owner, owner) &&
+    s.unitTypes[ship.type]?.domain === 'water' && atActivePort(s, city, ship));
 }
 
 /* ---------------------------------------------------------------------------
@@ -1391,7 +1395,7 @@ function portRepair(state: GameState, player: PlayerId): void {
     const def = state.unitTypes[u.type];
     if (def?.domain !== 'water') continue;
     if (u.hp >= def.maxHp) continue;
-    const atPort = state.cities.some((c) => c.owner === player && cityGap(c, u) <= 1);
+    const atPort = state.cities.some((c) => c.owner === player && atActivePort(state, c, u));
     if (!atPort) continue;
     // 两个包同时开时这个钩子会被叫两次，靠哨兵挡住第二次
     if (u.custom?.portRepairedTurn === state.turn) continue;
@@ -1433,9 +1437,9 @@ function navalPanelLines(state: GameState, unit: Unit): string[] {
   if (deck) lines.push(deck);
   const def = state.unitTypes[unit.type];
   if (def?.domain === 'water') {
-    const enemyCity = state.cities.find((c) => c.owner !== unit.owner && cityGap(c, unit) <= 1);
+    const enemyCity = state.cities.find((c) => !sameTeam(state, c.owner, unit.owner) && atActivePort(state, c, unit));
     if (enemyCity) lines.push(`正在封锁敌城外港：它这一回合少收 ${BLOCKADE_PER_CITY} 金`);
-    const ownCity = state.cities.find((c) => c.owner === unit.owner && cityGap(c, unit) <= 1);
+    const ownCity = state.cities.find((c) => c.owner === unit.owner && atActivePort(state, c, unit));
     if (ownCity) lines.push('停在自家港口：每回合回复 4 点');
   }
   return lines;
@@ -1488,9 +1492,36 @@ const deepenWater: NonNullable<Expansion['afterTerrain']> = (g, w, h) => {
   }
   // 离岸 >=2 格才算外海：沿岸那一圈留成水域，
   // 这样"贴着岸能不能下水/靠港"的老判定一条都不用改。
+  //
+  // 2026-11-13：再加一道**腐蚀**。原来只按"离岸 2 格"一刀切，于是两格宽的小湾、
+  // 一格宽的水道拐角都会变成一颗颗孤零零的深水格——玩家看到的是"水面上零星几个
+  // 深色方块"，读起来像渲染坏了，不像"这里更深"（用户原话："零星分布还是会有违和感"）。
+  // 现在只保留"至少两个正交邻居也是外海"的格子，反复几遍直到不再变化——
+  // 孤立格和死胡同会被抹平，成片的外海原样留下。
+  const deep = new Uint8Array(g.length);
   for (let i = 0; i < g.length; i++) {
-    if (g[i] !== 'water') continue;
-    if (far[i]! >= 2) g[i] = 'deep';
+    if (g[i] === 'water' && far[i]! >= 2) deep[i] = 1;
+  }
+  for (let pass = 0; pass < 4; pass++) {
+    const kill: number[] = [];
+    for (let i = 0; i < g.length; i++) {
+      if (!deep[i]) continue;
+      const x = i % w;
+      const y = (i / w) | 0;
+      let n = 0;
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        if (deep[ny * w + nx]) n += 1;
+      }
+      if (n < 2) kill.push(i);
+    }
+    if (kill.length === 0) break;
+    for (const i of kill) deep[i] = 0;
+  }
+  for (let i = 0; i < g.length; i++) {
+    if (deep[i]) g[i] = 'deep';
   }
 };
 
@@ -1695,6 +1726,7 @@ function attachShipyards(state: GameState, ids: readonly string[]): void {
  */
 export const NAVAL: Expansion = {
   id: 'naval',
+  draftGroup: 'naval',
   name: '海军',
   blurb: '从桨帆船到航母，加水雷与海权规则。',
   scale: 'large',
