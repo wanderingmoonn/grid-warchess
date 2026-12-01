@@ -296,6 +296,10 @@ console.log('\n[1.5] claim 字段契约（阶段 1）');
     'puppet-craft-keeper',
     'soul-hooker-lurk',
     'blood-medic-tend',
+    /* 傀儡系三条（2026-12-01 从 servant-advance 拆出来） */
+    'bronze-guard-hold',
+    'shadow-guard-raid',
+    'horn-guard-bombard',
   ]);
   const unexpected = claimedIds.filter((id) => !ALLOWED_CLAIMERS.has(id));
   check(

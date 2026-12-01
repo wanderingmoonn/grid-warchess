@@ -33,7 +33,7 @@ import type { AbilityDef } from './abilities.ts';
 import type { Action, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
 import { registerStatus } from './statuses.ts';
-import type { UnitAiCtx, UnitAiProfile, UnitAiResult, UnitAiCandidate } from './expansions.ts';
+import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
 
 export const EMPEROR = 'corpse-emperor';
 export const SLUMBER = 'slumber-site';
@@ -2353,7 +2353,7 @@ const BRONZE_GUARD_DEF: UnitTypeDef = {
   // 仆从听总体指挥，但有一点自主性（0.45）：诡异才是"全凭本能"
   summonedOnly: true,
   aiAutonomy: 0.45,
-  aiProfile: 'servant-advance',
+  aiProfile: 'bronze-guard-hold',
   abilities: ['break-lineage', 'leave-food', 'shadow-drive'],
 };
 
@@ -2541,7 +2541,7 @@ const SHADOW_GUARD_DEF: UnitTypeDef = {
   summonedOnly: true,
   shadowRadius: 4,
   aiAutonomy: 0.45,
-  aiProfile: 'servant-advance',
+  aiProfile: 'shadow-guard-raid',
   abilities: ['break-lineage', 'leave-food', 'shadow-drive'],
   skills: [SHADOW_STEP_SKILL],
 };
@@ -2564,7 +2564,7 @@ const HORN_GUARD_DEF: UnitTypeDef = {
   splash: 2,
   summonedOnly: true,
   aiAutonomy: 0.45,
-  aiProfile: 'servant-advance',
+  aiProfile: 'horn-guard-bombard',
   abilities: ['break-lineage', 'leave-food', 'shadow-drive', 'weaken-cry'],
 };
 
@@ -4194,35 +4194,252 @@ const HEIR_ORDER: UnitAiProfile = {
  *   · 朝最近的**非经济**敌人挪；
  *   · 不和同类挤在同一格（机关是组装出来的，挤在一起吃一发溅射就全废）。
  */
-const SERVANT_AI: UnitAiProfile = {
-  id: 'servant-advance',
+/* ══════════════════════════════════════════════════════════════════
+ * 傀儡系三条 profile（2026-12-01 从 `servant-advance` 拆出来）
+ *
+ * 原来四个兵里三个共用 `servant-advance`（傀儡残躯是死物，没挂）。
+ * 但三个人的定位差得很远：
+ *
+ *   青铜卫  甲 12 / 血 140 / 视野 9 / move 2   —— **肉盾**（"钉子不是猎手"）
+ *   暗影卫  甲 14 / 血 70  / move 4 / 飞行     —— **空袭**（绕后、打完就跑）
+ *   号卫    射程 6 / 溅射 2 / 衰鸣 / move 3    —— **炮台**（远远地轰一群）
+ *
+ * 三种跑一份代码，改任何一个都会同时影响另外两个。所以拆开。
+ *
+ * ── 三条共有的纪律 ─────────────────────────────────────────────
+ *
+ * 都保留"不往人堆里扎"以外的共同点：**不给经济兵下死手**（`leave-food`
+ * 那条词条在管，AI 这边也不主动挑经济兵打），以及"护主"——
+ * 有人摸到仙帝/裔系 3 格内就放弃自己的立场直接扑上去。
+ * ══════════════════════════════════════════════════════════════════ */
+
+/**
+ * 青铜卫：**肉盾**。顶在最前面，别躲，把路堵住。
+ *
+ * 它是"钉子不是猎手"：甲 12、血 140、视野 9，但 `move 2`、`range 1`。
+ * 所以它**不该追人**——追不上。它该做的是：
+ *
+ *   · 站在"我方最靠前的那个敌人"和"我方后排"之间；
+ *   · 谁贴上来就打谁；
+ *   · **不因为"人堆"而后退**（肉盾退什么退）。
+ *
+ * 原来那份 `servant-advance` 里有"不和同类挤"——那是给脆皮防溅射的。
+ * 套在血 140 的肉盾身上等于让它主动让位，前面就空了。
+ */
+const BRONZE_GUARD_AI: UnitAiProfile = {
+  id: 'bronze-guard-hold',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+    const acts: Action[] = [];
     const range = c.def.range ?? 1;
-    const eco = (u: Unit): boolean => c.state.unitTypes[u.type]?.category === 'economy';
 
-    const prey = c.foes
-      .filter((f) => dist(f, c.unit) <= range && !eco(f))
-      .sort((a, b) => a.hp - b.hp)[0];
-    if (prey) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: prey.id }, score: 165 });
+    /* ① 贴到身上就打（护主时更是如此） */
+    const prey = preyOf(c, range);
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
 
-    const goal = c.foes.filter((f) => !eco(f)).sort((a, b) => dist(a, c.unit) - dist(b, c.unit))[0];
-    if (!goal) return add.length ? { add } : {};
-    const kin = c.allies.filter((a) => a.id !== c.unit.id && a.hp > 0 && a.type === c.unit.type);
+    /*
+     * ② 走位：往"最近的敌人"那边压——**但别压过头**。
+     *
+     * 目标是"站在敌人和我方后院之间"，所以打分是：
+     *   离最近的敌人近一点是好（挡住）
+     *   但不要贴太近（`move 1` 挨打不值）——用 `-|dist - 2|` 表达"站在 2 格"
+     */
+    const goal = c.foes.filter((f) => f.hp > 0).sort((a, b) => dist(a, unit) - dist(b, unit))[0];
+    if (!goal) {
+      return { claim: { actions: acts, reason: '钉子：附近没有敌人' } };
+    }
+
+    /*
+     * **只能往前，不能往后**（2026-12-01）。
+     *
+     * "站在离敌人 2 格"这个理想位有两个方向：前进到 2 格、或者后退到 2 格。
+     * 第一版两个都选，于是敌人贴到 1 格时它真的会**退一步**——
+     * 那不是肉盾，那是逃跑。
+     *
+     * 加一条硬约束：候选落点**离目标不能比现在更远**。
+     * 这样"退到 2 格"被排除，只剩"顶到 2 格"和"原地不动"。
+     */
+    const nowGap = dist(unit, goal);
     let best: { x: number; y: number } | null = null;
-    let bestScore = -Infinity;
+    let bestScore = -Math.abs(nowGap - 2);
     for (const p of steps(c, Math.max(1, c.def.move)).filter((q) => q.d > 0)) {
-      const crowd = Math.min(...kin.map((k) => dist(k, p)), 3);
-      const score = -dist(p, goal) + crowd * 1.2;
-      if (score > bestScore) {
+      const gap = dist(p, goal);
+      if (gap > nowGap) continue; // 不后退
+      /* 离敌人 2 格是理想站位：够得着（下一步）又不会立刻被围 */
+      const score = -Math.abs(gap - 2);
+      if (score > bestScore + 0.5) {
         bestScore = score;
         best = p;
       }
     }
-    if (best && dist(best, goal) < dist(c.unit, goal)) {
-      add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 110 });
+    if (best) acts.push({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
+
+    return {
+      claim: {
+        actions: acts,
+        reason: prey ? '钉子：贴上来就打' : '钉子：顶上去挡',
+      },
+    };
+  },
+};
+
+/**
+ * 暗影卫：**空袭**。绕后，专挑后排和经济兵，打完就跑。
+ *
+ * `move 4 + 飞行 + burst 2 + 暗影跳跃` —— 这一整套都是"偷袭"的底子。
+ * 它血只有 70、甲 14，**正面硬碰是亏的**。
+ *
+ * 所以它的目标顺序和别的兵**反着来**：
+ *   ① 打得到的里面挑**血最少的**（burst 2 收人头）；
+ *   ② 走位**优先找经济兵 / 远离前排的敌人**（`leave-food` 会拦住"经济兵不够多"的情况，
+ *      所以这一条只在"经济兵够多"时真的会选它们——正好）。
+ *
+ * 为什么不像别的兵那样"挑最近的非经济敌人"：那样它会被前排吸住，
+ * 变成一个更贵、更脆的青铜卫。
+ */
+const SHADOW_GUARD_AI: UnitAiProfile = {
+  id: 'shadow-guard-raid',
+  handler: (c: UnitAiCtx): UnitAiResult => {
+    const { unit } = c;
+    const acts: Action[] = [];
+    const range = c.def.range ?? 3;
+    const eco = (u: Unit): boolean => c.state.unitTypes[u.type]?.category === 'economy';
+
+    /* ① 打得到的先打：挑血最少的（burst 2，收人头最划算） */
+    const prey = c.foes
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
+      .sort((a, b) => a.hp - b.hp)[0];
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
+
+    /*
+     * ② 走位：**优先经济兵，其次"离前排最远的那个敌人"**。
+     *
+     * 经济兵交给 `leave-food` 把关（视野里经济兵不够多时词条会拦下攻击），
+     * AI 这边只管"往那边靠"——靠过去也不算犯规，是"侦察"。
+     */
+    /*
+     * 目标：**有经济兵就先抄产线，没有就去最近的敌人**。
+     *
+     * 原来"没有经济兵就选**最远**的敌人"，理由是"绕到后排"。但那是错的：
+     * "最远"不等于"后排"，它只会让暗影卫往地图另一端飞——
+     * 实测里它朝 20 格外的木桩飞过去，把眼前的敌人都放过了。
+     */
+    const ecos = c.foes.filter((f) => f.hp > 0 && eco(f));
+    const goal = ecos.length > 0
+      ? ecos.sort((a, b) => dist(a, unit) - dist(b, unit))[0]
+      : c.foes.filter((f) => f.hp > 0).sort((a, b) => dist(a, unit) - dist(b, unit))[0];
+    if (!goal) {
+      return { claim: { actions: acts, reason: '空袭：没有目标' } };
     }
-    return add.length ? { add } : {};
+
+    const gap = dist(unit, goal);
+    /* 远了就跳（暗影跳跃是它绕后的手段） */
+    if (canStep(c) && gap > range + 4) {
+      const jump = bestShadowJump(c, (x, y) => -dist({ x, y }, goal));
+      if (jump && dist({ x: jump.x, y: jump.y }, goal) <= gap - 3) {
+        acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: jump.x, targetY: jump.y });
+        return { claim: { actions: acts, reason: '空袭：跳到后排' } };
+      }
+    }
+
+    const walk = steps(c, Math.max(1, c.def.move))
+      .filter((p) => p.d > 0)
+      .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
+    if (walk && dist(walk, goal) < gap) {
+      acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
+    }
+
+    return {
+      claim: {
+        actions: acts,
+        reason: ecos.length > 0 ? '空袭：抄产线' : '空袭：绕后',
+      },
+    };
+  },
+};
+
+/** 号卫挨了打之后，最近的敌人进到这个距离内才考虑后撤 */
+const HORN_RETREAT_RANGE = 3;
+
+/**
+ * 号卫：**炮台**。站远了轰，**越不往前凑越好**。
+ *
+ * `range 6 + splash 2 + move 3`：它的杀伤半径覆盖一大片，
+ * 而 `splash 2` 意味着**打得越远、越能罩住多个**。
+ *
+ * 所以它的走位和别的兵**完全反过来**：**尽量不靠近**。
+ *   · 射程内有目标 → **打**（就算敌人贴到脸上也先打——它射程 6，够得着）；
+ *   · **挨了打**（血少了）且敌人贴近 → 往后撤一格再继续轰；
+ *   · 打不着 → **往前挪到刚好够得着**（不是"越近越好"）。
+ */
+const HORN_GUARD_AI: UnitAiProfile = {
+  id: 'horn-guard-bombard',
+  handler: (c: UnitAiCtx): UnitAiResult => {
+    const { unit } = c;
+    const acts: Action[] = [];
+    const range = c.def.range ?? 6;
+
+    /*
+     * ── 挨过打才撤（作者 2026-12-01 定）──────────────────────────
+     *
+     * 一开始写的是"被贴到 3 格内就先撤"，但射程是 6 —— 敌人在 2 格时
+     * 明明打得到，它却先跑了，白白少打一轮。号卫的价值就是"能打的时候一直打"。
+     *
+     * 改成：**只要射程内有目标就先轰；只有真的挨过打（血少了）才考虑后撤**。
+     * 这样它能在满血的时候安心输出，被反击了才挪窝。
+     */
+    const hpNow = unit.hp;
+    const maxHp = c.def.maxHp || 1;
+    const hurt = hpNow < maxHp;
+
+    /* ① 射程内有目标：挑"周围敌人最多"的那一个打（溅射 2 才不浪费） */
+    const inRange = c.foes.filter((f) => f.hp > 0 && dist(f, unit) <= range);
+    if (inRange.length > 0) {
+      const best = inRange
+        .map((f) => ({ f, n: c.foes.filter((o) => o.hp > 0 && dist(o, f) <= 2).length }))
+        .sort((a, b) => b.n - a.n || a.f.hp - b.f.hp)[0]!;
+      acts.push({ type: 'ATTACK', unitId: unit.id, targetId: best.f.id });
+    }
+
+    /*
+     * ② **挨过打**、并且身边确实有敌人：后撤一格再轰。
+     *
+     * 撤的落点要求"离最近的敌人更远"，撤不动就原地接着轰。
+     */
+    const nearest = nearestFoe(c, unit);
+    if (hurt && inRange.length > 0 && nearest <= HORN_RETREAT_RANGE) {
+      const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
+      let best: { x: number; y: number } | null = null;
+      let bestNear = nearest;
+      for (const p of tiles) {
+        const near = Math.min(nearestFoe(c, p), 99);
+        if (near > bestNear) {
+          bestNear = near;
+          best = p;
+        }
+      }
+      if (best) acts.unshift({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
+      return { claim: { actions: acts, reason: best ? '挨了打：后撤再轰' : '挨了打但退不动' } };
+    }
+
+    /* ③ 打不着：**挪到刚好够得着**，不要凑太近 */
+    const goal = c.foes.filter((f) => f.hp > 0).sort((a, b) => dist(a, unit) - dist(b, unit))[0];
+    if (goal && dist(unit, goal) > range) {
+      const gap = dist(unit, goal);
+      const walk = steps(c, Math.max(1, c.def.move))
+        .filter((p) => p.d > 0)
+        .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
+      if (walk && dist(walk, goal) < gap) {
+        acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
+      }
+    }
+
+    return {
+      claim: {
+        actions: acts,
+        reason: inRange.length > 0 ? '炮台：轰一群' : '炮台：找射程',
+      },
+    };
   },
 };
 
@@ -4953,7 +5170,9 @@ export const DARK_TURMOIL: Expansion = {
     LOCUST_AI,
     COCOON_AI,
     UNNAMABLE_AI,
-    SERVANT_AI,
+    BRONZE_GUARD_AI,
+    SHADOW_GUARD_AI,
+    HORN_GUARD_AI,
     PUPPET_MASTER_AI,
     SOUL_HOOKER_AI,
     BLOOD_MEDIC_AI,

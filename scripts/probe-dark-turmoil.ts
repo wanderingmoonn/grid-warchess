@@ -39,8 +39,11 @@ import {
   KINDRED,
   MORTAL_IMMORTAL,
   PUPPET_MASTER,
+  PUPPET_WRECK,
   SHADE,
   SHADOW_BEAST,
+  SHADOW_GUARD,
+  HORN_GUARD,
   SHADOW_KEY,
   SHADOW_LORD,
   SLUMBER,
@@ -931,6 +934,95 @@ section('3.11 仆系三条');
       '血医：周围都是满血 → 不乱动（满血治不了也毒不了）',
       !(r.claim?.actions ?? []).some((a) => a.type === 'MOVE'),
       JSON.stringify(r.claim?.actions ?? []),
+    );
+  }
+
+  /*
+   * ── 傀儡系三条（2026-12-01 从 servant-advance 拆出来）──────────
+   *
+   * 青铜卫 肉盾 / 暗影卫 空袭 / 号卫 炮台。傀儡残躯是死物（move 0 / atk 0），
+   * 本来就没挂 profile，这里不动它。
+   */
+
+  /* 青铜卫：肉盾**不因为人堆后退**（原来那条"不和同类挤"是给脆皮的） */
+  {
+    const { s, mk } = arena();
+    const bg = mk('bg', BRONZE_GUARD, 'B', 5, 5);
+    mk('f1', 'militia', 'A', 4, 5);
+    mk('f2', 'militia', 'A', 3, 5);
+    mk('f3', 'militia', 'A', 4, 6);
+    const r = pidOf(BRONZE_GUARD).handler(ctxOf(s, bg));
+    const moved = (r.claim?.actions ?? []).find((a) => a.type === 'MOVE');
+    const fled = moved && moved.type === 'MOVE' ? moved.x > 5 : false;
+    check(
+      '青铜卫遇人堆 → **不后退**（肉盾不退）',
+      !fled,
+      moved ? `走到 ${moved.x},${moved.y}` : '没走',
+    );
+  }
+
+  /* 暗影卫：往经济兵那边抄（绕后偷袭） */
+  {
+    const { s, mk } = arena();
+    const sg = mk('sg', SHADOW_GUARD, 'B', 5, 5);
+    /* 敌人必须在**视野 6 内**（放在 7 格外就看不见，它会"没有目标"） */
+    mk('foe', 'militia', 'A', 10, 5);
+    const r = pidOf(SHADOW_GUARD).handler(ctxOf(s, sg));
+    const moved = (r.claim?.actions ?? []).find((a) => a.type === 'MOVE');
+    check(
+      '暗影卫 → 朝远处的目标潜（绕后）',
+      !!moved && moved.type === 'MOVE' && moved.x > 5,
+      moved ? `走到 ${moved.x},${moved.y}` : JSON.stringify(r.claim?.actions ?? []),
+    );
+  }
+
+  /* 号卫：满血 + 敌人在射程内 → **只轰不撤**（作者定：先轰，挨打才撤） */
+  {
+    const { s, mk } = arena();
+    const hg = mk('hg', HORN_GUARD, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 5, 7);
+    const r = pidOf(HORN_GUARD).handler(ctxOf(s, hg));
+    const acts = r.claim?.actions ?? [];
+    check(
+      '号卫满血 + 敌人在射程内 → 只轰不撤',
+      acts[0]?.type === 'ATTACK' && !acts.some((a) => a.type === 'MOVE'),
+      JSON.stringify(acts),
+    );
+  }
+
+  /* 号卫：挨过打 + 敌人贴近 → 后撤再轰 */
+  {
+    const { s, mk } = arena();
+    const hg = mk('hg', HORN_GUARD, 'B', 5, 5);
+    hg.hp = Math.floor(s.unitTypes[HORN_GUARD]!.maxHp / 2);
+    mk('foe', 'militia', 'A', 5, 7);
+    const r = pidOf(HORN_GUARD).handler(ctxOf(s, hg));
+    const acts = r.claim?.actions ?? [];
+    check(
+      '号卫挨了打 + 敌人贴近 → 先撤再轰',
+      acts[0]?.type === 'MOVE' && acts.some((a) => a.type === 'ATTACK'),
+      JSON.stringify(acts),
+    );
+  }
+
+  /* 三条确实是三条不同的 profile（防止哪天又被合回去） */
+  {
+    const a = arena().s;
+    const ids = [BRONZE_GUARD, SHADOW_GUARD, HORN_GUARD].map((t) => a.unitTypes[t]!.aiProfile);
+    check(
+      '青铜卫 / 暗影卫 / 号卫 各自有独立的 profile',
+      new Set(ids).size === 3,
+      ids.join(' / '),
+    );
+  }
+
+  /* 傀儡残躯是死物，不挂 profile（挂了只会白烧 handler） */
+  {
+    const a = arena().s;
+    check(
+      '傀儡残躯不挂 aiProfile（move 0 / atk 0 的死物）',
+      !a.unitTypes[PUPPET_WRECK]?.aiProfile,
+      String(a.unitTypes[PUPPET_WRECK]?.aiProfile),
     );
   }
 
