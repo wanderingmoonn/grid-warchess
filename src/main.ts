@@ -220,6 +220,7 @@ import {
   exportMatch,
   flushMatchSave,
   importMatch,
+  isSaveScope,
   loadMatch,
   loadMatchCamera,
   queueMatchSave,
@@ -1058,6 +1059,19 @@ function watching(): boolean {
   return room?.spectator === true;
 }
 
+/** 本机对局默认走本机槽。房间缓存须传入当前席位。 */
+function persistMatch(mode: 'immediate' | 'queued' = 'immediate', seat: RoomSeat | null = null): void {
+  if (replay) return;
+  if (seat) {
+    if (room !== seat || !seat.code) return;
+  } else if (room || watching()) {
+    return;
+  }
+  if (!isSaveScope(seat?.code ?? null)) return;
+  if (mode === 'queued') queueMatchSave(state);
+  else saveMatch(state);
+}
+
 /** 双 AI 观战：谁都还没"入座"，给全图视角，否则看的是某一方的迷雾 */
 function spectating(s = state): boolean {
   // 上帝模式也是全图：沙盒里藏信息毫无意义——盘上的兵都是自己摆上去的。
@@ -1412,8 +1426,7 @@ function enterReplay(text: string, name: string): boolean {
   replay = built.session;
   replayName = name;
   replayPlayback.resetReplayPlayback(true);
-  // 存档必须停：main.ts 里二十多个地方会顺手 saveMatch(state)，
-  // 不拦的话"看一次别人的复盘"= 把自己没打完那局覆盖掉
+  // 换入复盘棋局前写完已经排队的存档，再暂停棋局和相机存档。
   suspendSaves(true);
   state = replay.stateAt(0);
   clearSelection();
@@ -2445,7 +2458,7 @@ function dispatchDraft(action: Action, actor: PlayerId): boolean {
     return false;
   }
   state = result.state;
-  saveMatch(state);
+  persistMatch();
   if (state.draft?.phase === 'done') {
     afterDraft();
   } else {
@@ -3132,8 +3145,7 @@ function dispatch(action: Action): boolean {
       render();
     }
   }
-  if (action.type === 'END_TURN' || state.winner) saveMatch(state);
-  else queueMatchSave(state);
+  persistMatch(action.type === 'END_TURN' || state.winner ? 'immediate' : 'queued');
 
   if (action.type === 'END_TURN') {
     clearActionFeedback();
@@ -3213,7 +3225,7 @@ function undoLast(): void {
   }
   // 撤回来的这一步没有"刚刚打过"这回事：闪着的格子跟着一起撤掉
   dropHeatFlash();
-  saveMatch(state);
+  persistMatch();
   clearSelection();
   render();
 }
@@ -4560,7 +4572,7 @@ function handleAction(act: string, el: HTMLElement): void {
        * （`net/room.ts` 开头写着），所以这里不为它单独开特例，免得口径分叉。
        */
       state.seeAllSeen = true;
-      saveMatch(state);
+      persistMatch('immediate', room);
       render();
       toast(state.showAll ? '看全图：开（只影响显示）' : '看全图：关');
       return;
@@ -4604,7 +4616,7 @@ function handleAction(act: string, el: HTMLElement): void {
       aiToken += 1;
       aiPaused = false;
       clearSelection();
-      saveMatch(state);
+      persistMatch();
       render();
       toast(
         nowAi
@@ -5086,7 +5098,7 @@ function handleAction(act: string, el: HTMLElement): void {
       aiToken += 1;
       godRunning = false;
       godResult = '已停止';
-      saveMatch(state);
+      persistMatch();
       render();
       return;
     }
@@ -5416,8 +5428,7 @@ async function runAiTurn(
     noteStrikeFlash(before, state);
     noteStep(actor, action);
     noteFinalFrame();
-    if (state.winner) saveMatch(state);
-    else queueMatchSave(state);
+    persistMatch(state.winner ? 'immediate' : 'queued');
     if (action.type === 'RECRUIT') budget.recruited += 1;
     if (action.type === 'UPGRADE') budget.upgraded += 1;
 
@@ -5488,7 +5499,7 @@ async function runAiTurn(
     noteStep(endActor, { type: 'END_TURN' });
   }
   if (end.ok) noteTurnEnd();
-  saveMatch(state);
+  persistMatch();
   render();
   await sleep(delay);
 }
@@ -5566,7 +5577,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
        * 不写回的话，本机存的还是脏存档——下次继续上一局又得清理一遍，
        * 而且"脏的东西一直躺在存档里"这件事本身就说不通。
        */
-      if (saved) saveMatch(state);
+      if (saved) persistMatch('immediate', room);
       refreshMemory(state);
       cachedView = null;
       clearSelection();
@@ -5615,7 +5626,7 @@ function newGameFlow(): void {
     // 开局时勾了"结束后上传详细数据"，等于对**这一局**点了头：
     // 结算卡上的许可框跟着勾上，但那一下「匿名上传」仍然要玩家自己点。
     if (result.config.recordDetail === true) saveReportOptIn(true);
-    saveMatch(state);
+    persistMatch();
     hasRealSave = true;
     render();
     focusOpeningCamera();
@@ -5990,7 +6001,7 @@ function startRogueStage(): void {
   resetRecorder();
   rogue.snap = initRunner();
   rogue.settled = false;
-  saveMatch(state);
+  persistMatch();
   hasRealSave = true;
   render();
   focusOpeningCamera();
@@ -6737,7 +6748,7 @@ function playtestLevel(level: LevelDef): void {
     resetZoom();
     clearSelection();
     resetRecorder();
-    saveMatch(state);
+    persistMatch();
     hasRealSave = true;
     /*
      * 首页是挂在 `body` 上的独立一层（见 showTitle 的注释），换局不会自动收掉它。
@@ -6855,7 +6866,7 @@ function importMatchFlow(): void {
   // 导入的这局要不要记摘要，看它自己的配置；记录器必须跟着换，
   // 否则会把上一局的摘要记到这一局头上
   resetRecorder();
-  saveMatch(state);
+  persistMatch();
   hasRealSave = true;
   render();
   kickAiIfNeeded();
@@ -7372,7 +7383,7 @@ function commitPlan(): void {
   }
   state = r.state;
   clearSelection();
-  saveMatch(state);
+  persistMatch();
   render();
   if (planBothReady(state)) void runCommanderResolve();
 }
@@ -7421,7 +7432,7 @@ async function runCommanderResolve(): Promise<void> {
     commanderSig = '';
   }
 
-  saveMatch(state);
+  persistMatch();
   render();
 }
 
@@ -7500,7 +7511,7 @@ async function runCommanderBatch(): Promise<void> {
   });
   if (rearm.ok) state = rearm.state;
 
-  saveMatch(state);
+  persistMatch();
   render();
   // 被"中断"打断时 token 已经换人，这时别报"打完了"
   if (token === aiToken) toast(`这 ${CONFIG.commanderSlots} 个回合打完了`);
@@ -7573,7 +7584,7 @@ function godBatchApply(next: GameState, msg: string): void {
   godResult = '';
   godSig = '';
   godShelfSig = '';
-  saveMatch(state);
+  persistMatch();
   render();
   toast(msg);
 }
@@ -7951,7 +7962,7 @@ function godApply(result: SandboxResult): void {
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   state = result.state;
   godResult = '';
-  saveMatch(state);
+  persistMatch();
   render();
 }
 
@@ -8223,7 +8234,7 @@ function godStrokeEnd(e: PointerEvent): void {
   undoStack.push(stroke.base);
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   godResult = '';
-  saveMatch(state);
+  persistMatch();
   render();
   // 松手这一格拖动时已经画过了，记下来吞掉随之而来的 click
   godDragTail = { x: stroke.last.x, y: stroke.last.y, at: performance.now() };
@@ -8278,7 +8289,7 @@ async function godAfterTurn(): Promise<void> {
     godResult = '';
   }
   godSig = '';
-  saveMatch(state);
+  persistMatch();
   render();
   if (godResult) toast(godResult);
 }
@@ -8351,7 +8362,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
     // 不说清楚就得自己盯顶栏才知道现在轮到谁
     godResult = `这一回合走完了，轮到${state.players[state.current].name}`;
   }
-  saveMatch(state);
+  persistMatch();
   render();
   toast(godResult);
 
@@ -8423,7 +8434,7 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   clearSelection();
   // 换房间＝换一间屋子说话：上一局的消息一条都不该跟过来
   roomChat.resetRoomChat();
-  saveMatch(state);
+  persistMatch('immediate', seat);
   renderWithCamera(watching() ? null : loadMatchCamera(state));
   startRoomPolling();
   /*
@@ -8518,8 +8529,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
     noteFinalFrame();
   }
   hasRealSave = true;
-  if (firstSnapshot || before.turn !== state.turn || state.winner) saveMatch(state);
-  else queueMatchSave(state);
+  persistMatch(firstSnapshot || before.turn !== state.turn || state.winner ? 'immediate' : 'queued', seat);
   if (firstSnapshot) renderWithCamera(seat.spectator ? null : loadMatchCamera(state));
   else if (draftInProgress(before) && !draftInProgress(state)) afterDraft();
   else render();
@@ -9150,7 +9160,7 @@ function recoverFromBadSave(err: unknown): void {
   try {
     state = createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
     refreshMemory(state);
-    saveMatch(state);
+    persistMatch();
     render();
     toast('上一局的存档读不出来，已经为你新开一局（旧存档留在本机）');
     return;
@@ -9179,7 +9189,7 @@ function dropStaleSelfControl(): void {
   delete next[me()];
   state.aiControl = Object.keys(next).length > 0 ? next : undefined;
   aiToken += 1;
-  saveMatch(state);
+  persistMatch();
   toast('已收回你的托管：这一局由你自己操作');
 }
 
@@ -9198,7 +9208,7 @@ try {
 
   const patched = resuming ? 0 : repairLoadedState();
   if (!resuming) refreshMemory(state);
-  if (bootSave && !resuming) saveMatch(state);
+  if (bootSave && !resuming) persistMatch();
   render();
   dropStaleSelfControl();
   if (patched > 0) {

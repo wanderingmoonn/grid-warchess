@@ -51,7 +51,7 @@ import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
 import { CONFIG } from '../src/core/config.ts';
 import { openTitle } from '../src/ui/title-screen.ts';
-import { readMatchRecord } from '../src/storage/match-record.ts';
+import { MATCH_KEY, readMatchRecord } from '../src/storage/match-record.ts';
 import {
   tutorialAllowsMove,
   tutorialBlocking,
@@ -7544,6 +7544,59 @@ await checkAsync('联机：刷新与切回标签页合并同步，后台不轮�
   }
 });
 
+await checkAsync('存档：参战和观战的快照写入房间槽，离页时写完队列', async () => {
+  const code = 'EF67GH';
+  const config = { ...DEFAULT_CONFIG, size: 8, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] };
+  const local = createMatch(config, 325619);
+  const initial = createMatch(config, 953251);
+  initial.fog = false;
+  const next = structuredClone(initial);
+  next.players.A.gold += 7;
+  const roomKey = `${MATCH_KEY}:room:${code}`;
+
+  for (const spectator of [false, true]) {
+    let snapshot: RoomUpdate = {
+      code, revision: 1, turn: initial.turn, current: initial.current, playerCount: 2,
+      updatedAt: new Date().toISOString(),
+      seats: { A: true, B: true, C: false, D: false, E: false, F: false },
+      aiSeats: [], watchable: true,
+      state: initial, canUndo: false, messages: [], watchers: 0,
+    };
+    const w = bootWith(local, '?loadSave=1&debug=1', (win) => {
+      win.localStorage.setItem('warchess:room-current', code);
+      win.sessionStorage.setItem('warchess:in-room', code);
+      win.localStorage.setItem(seatStorageKey(code), JSON.stringify({ code, seat: 'A', token: 'fixture-seat-token', spectator }));
+      win.fetch = async (input) => String(input).endsWith('/snapshot')
+        ? new Response(JSON.stringify({ data: snapshot }))
+        : new Response('{}', { status: 404 });
+      // 延后定时写入，单独验证 pagehide 会把同回合更新刷到原槽。
+      const setTimer = win.setTimeout.bind(win);
+      win.setTimeout = (handler, delay, ...args) => setTimer(handler, delay === 400 ? 5000 : delay, ...args);
+    });
+
+    const waitForRevision = async (revision: number) => {
+      const matches = () => w.document.getElementById('debug-hud')?.textContent?.includes(`revision=${revision} `);
+      for (let i = 0; i < 40 && !matches(); i++) await wait(20);
+      assert.ok(matches(), `房间应已接收第 ${revision} 版快照`);
+    };
+    try {
+      await waitForRevision(1);
+      assert.equal(readMatchRecord(w.localStorage, roomKey)?.seed, initial.seed, '入房后的第一份快照应立即写入房间槽');
+      assert.equal(w.localStorage.getItem(MATCH_KEY), JSON.stringify(local));
+
+      snapshot = { ...snapshot, revision: 2, state: next };
+      w.dispatchEvent(new w.Event('focus'));
+      await waitForRevision(2);
+      assert.equal(readMatchRecord(w.localStorage, roomKey)?.players.A.gold, initial.players.A.gold, '同回合快照应进入保存队列');
+      w.dispatchEvent(new w.Event('pagehide'));
+      assert.equal(readMatchRecord(w.localStorage, roomKey)?.players.A.gold, next.players.A.gold, '离页应把排队快照写到房间槽');
+      assert.equal(w.localStorage.getItem(MATCH_KEY), JSON.stringify(local));
+    } finally {
+      w.close();
+    }
+  }
+});
+
 await checkAsync('联机：同步后保留可见单位的详情，失去视野时收起', async () => {
   const roomCode = 'CD45EF';
   const initial = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] }, 51);
@@ -9145,8 +9198,7 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
    * 换成复盘视角 → 退出还原。中间任何一环断了，玩家看到的是"拖进去没反应"。
    *
    * 还有一个必须验的副作用：**复盘不能动本机存档**。
-   * main.ts 里二十多个地方会顺手 saveMatch(state)，而复盘期间 state 是别人的棋——
-   * 漏拦一处，玩家看一次复盘就把自己没打完那局覆盖了。
+   * 复盘期间 state 是别人的棋，存档入口要拦住这段时间的棋局写入。
    */
   const seed = 909090;
   const base = createMatch({ ...DEFAULT_CONFIG, size: 8 }, seed);
