@@ -8,9 +8,8 @@
 import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { openAdminPanel } from './ui/admin-panel.ts';
-import { openBattleCard } from './ui/battle-card.ts';
+import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { logEventSays } from './ui/log-fold.ts';
-import { buildBattleCard } from './core/battle-card.ts';
 import { createTutorialMatch } from './core/tutorial.ts';
 
 import { holdOf } from './core/carry.ts';
@@ -180,19 +179,16 @@ import { bindChatComposer } from './ui/chat-input.ts';
 import { createChatDrag } from './ui/chat-drag.ts';
 import { battleStatusShell, detailCardHtml, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import { levelGoalLine } from './ui/level-goal-line.ts';
-import type { PanelInput, PanelReport } from './ui/panel.ts';
-import { buildMatchReport, reportFileName, reportJson, reportSignature } from './core/report.ts';
-import type { LoggedAction, MatchReport } from './core/report.ts';
+import type { PanelInput } from './ui/panel.ts';
+import type { LoggedAction } from './core/report.ts';
 import {
   newTimeline,
   noteAction,
   noteDeaths,
   sampleTurn,
   sealTimeline,
-  timelineSummary,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { uploadReport } from './net/reports.ts';
 import { godBarHtml, godShelfHtml, godSideCountText } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';
 import { openMapUpload } from './ui/map-upload.ts';
@@ -918,60 +914,17 @@ function noteHpDrops(before: GameState, after: GameState): void {
   }
 }
 
-/**
- * 「允许上传对局数据」这个开关本身。
- *
- * 默认关，存在本机：这是一次性的意愿，不该每打完一局都拿弹窗问一遍。
- * 但它只代表"允许"——真正的发送仍然要在结算卡上点一次按钮。
- */
-const REPORT_OPT_KEY = 'warchess.report.optin';
-function loadReportOptIn(): boolean {
-  try {
-    return localStorage.getItem(REPORT_OPT_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-let reportOptIn = loadReportOptIn();
-/** 写回许可开关：开局勾了详细记录时用它，和结算卡里那个勾选框是同一份偏好 */
-function saveReportOptIn(v: boolean): void {
-  reportOptIn = v;
-  try {
-    localStorage.setItem(REPORT_OPT_KEY, v ? '1' : '0');
-  } catch {
-    // 隐私模式写不进去：这一次有效，下次打开回到默认（关）
-  }
-}
-/**
- * 结算卡上那次上传走到哪一步。
- *
- * 只活在这次会话里：刷新页面就回到 idle，反正报告随时能重新生成。
- * 也刻意不做"失败自动重试"——传不上去就明说，别在后台偷偷再发一遍。
- */
-let reportSend: { status: 'idle' | 'sending' | 'done' | 'failed'; note?: string; howTo?: string } = {
-  status: 'idle',
-};
-/** 上一份已结算对局的指纹：换了新的一局，上传状态就清回 idle */
-let reportSig = '';
-
-/**
- * 已经传过的那几局的指纹。
- *
- * 为什么要记：一局打完的存档会留在本机，刷新页面还能再看见结算卡——
- * 不记的话同一局能被传三遍，数据里就多出三个"一模一样的人"，
- * 统计出来的胜率立刻歪掉。留 20 个够用，也只占几十字节。
- */
-const REPORT_SENT_KEY = 'warchess.report.sent';
-function loadSentReports(): string[] {
-  try {
-    const raw = localStorage.getItem(REPORT_SENT_KEY);
-    const list: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-let reportSentSigs = loadSentReports();
+const {
+  saveReportOptIn, reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
+} = createMatchReportFlow({
+  getState: () => state,
+  getRecorder: () => recorder,
+  getActionHistory: () => ({ actionLog, actionDropped }),
+  isReplaying: () => replay !== null,
+  watching,
+  me,
+  render,
+});
 
 /**
  * 这一局的逐回合摘要。
@@ -1063,15 +1016,6 @@ function noteFinalFrame(): void {
   const last = recorder.samples[recorder.samples.length - 1];
   if (last && last.t === state.turn) return; // 这一回合已经采过了
   sampleTurn(state, recorder, true);
-}
-
-function markReportSent(sig: string): void {
-  reportSentSigs = [sig, ...reportSentSigs.filter((x) => x !== sig)].slice(0, 20);
-  try {
-    localStorage.setItem(REPORT_SENT_KEY, JSON.stringify(reportSentSigs));
-  } catch {
-    // 存不进去顶多下次再传一遍，不影响这一局
-  }
 }
 
 let reach: number[] = [];
@@ -1563,57 +1507,6 @@ function panelInput(known?: PlayerView): PanelInput {
      */
     battleCard: state.winner !== null && replay === null,
   };
-}
-
-/**
- * 当前对局的报告。
- *
- * 面板上的指纹和真正上传的那一份必须是同一个东西，所以在这里统一密封
- * （sealTimeline 会去掉内部用来做差分的单位表）。两处各建一次很容易漂。
- */
-function currentReport(): MatchReport {
-  return buildMatchReport(state, new Date(), recorder ? sealTimeline(recorder) : null, actionLog, actionDropped);
-}
-
-/**
- * 结算卡上的上传区块：一局打完才给。
- *
- * 三种情况不给：
- *   · 沙盒——那盘棋是摆出来试兵的（十个坦克打一个农民），交上去只会把数据搅浑；
- *   · 房间观战位——那不是你的对局，你也没法替两个当事人点头；
- *   · 还在打——没有结局的报告没有用。
- *
- * 双 AI 观战**给**：那正是最该被收集的一类数据（AI 自己打出来的平衡问题，
- * 人打十局也未必撞得上）。
- *
- * 顺手在这里做"换局就清状态"：render 每帧都会走到，不用在十几个
- * "开新局 / 读存档 / 联机同步"的地方各写一遍重置。
- */
-function reportPanel(): PanelReport | undefined {
-  /*
-   * 复盘里不给结算卡。
-   *
-   * 拖进来的那份报告**自己就有** `winner`，于是复盘一跳到终局帧，这块卡片就冒出来：
-   * "这局的数据要不要捐出来"。按下去传的是别人那局（`currentReport()` 读的是 `state`）——
-   * 等于替一个不知情的人签了同意书。这一条和观战位是同一条理由。
-   */
-  if (!state.winner || state.config.godMode === true || watching() || replay) return undefined;
-  const sig = reportSignature(currentReport());
-  if (sig !== reportSig) {
-    reportSig = sig;
-    // 这一局之前传过（刷新页面又看见结算卡），就别再让点一遍
-    reportSend = reportSentSigs.includes(sig)
-      ? { status: 'done', note: '这局已经上传过了，不用再传一遍' }
-      : { status: 'idle' };
-  }
-  // 配置里说要记、但一帧都没有：中途刷新过（记录器在内存里）或者开了沙盒。
-  // 不写这一句的话，玩家会以为"我明明勾了"，然后在数据里留下一个沉默的洞。
-  const detail =
-    timelineSummary(recorder) ||
-    (state.config.recordDetail === true
-      ? '（这局没记下摘要：中途刷新过页面，或这一局是沙盒）'
-      : '');
-  return { optedIn: reportOptIn, detail, ...reportSend };
 }
 
 /**
@@ -4844,76 +4737,6 @@ function onlineExploreAt(id: string, x: number, y: number): boolean {
   return board.tiles[cell]?.terrain === 'void' && !roomVisibility[activeBoardId]?.includes(cell);
 }
 
-/** 结算卡上要显示的和要发出去的必须是同一份：都从当前 state 现算 */
-function finishedReport() {
-  return currentReport();
-}
-
-async function sendMatchReport(): Promise<void> {
-  if (!state.winner || reportSend.status === 'sending') return;
-  if (!reportOptIn) {
-    toast('先勾上「允许上传对局数据」');
-    return;
-  }
-  reportSend = { status: 'sending' };
-  render();
-
-  const sent = finishedReport();
-  const r = await uploadReport(sent);
-  if (r.ok) markReportSent(reportSignature(sent));
-  reportSend = r.ok
-    ? { status: 'done', note: r.note }
-    : { status: 'failed', note: r.reason, howTo: r.howTo };
-  render();
-  toast(r.ok ? '这一局的数据已上传，谢谢' : '没传上去，报告还在，可以复制或下载');
-}
-
-/**
- * 复制到剪贴板。
- *
- * 有些环境没有 clipboard API（http 页面、部分旧浏览器），这时退成下载文件，
- * 而不是留一个点了没反应的按钮。
- */
-async function copyMatchReport(): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(reportJson(finishedReport()));
-    reportSend = { ...reportSend, note: '报告已复制到剪贴板，粘到哪都行' };
-    render();
-    toast('报告已复制');
-  } catch {
-    downloadMatchReport();
-    toast('这个环境不让写剪贴板，改成下载文件');
-  }
-}
-
-/**
- * 战报卡：一局打完才给。
- *
- * 用的是**当前**的 state（不是给系统看的那份报告）：卡面写的是"你这一局发生了什么"，
- * 两边字段故意不共用，免得为了报表好看去改玩家看到的话。
- */
-function openBattleCardFlow(): void {
-  if (!state.winner) {
-    toast('这局还没分出胜负，打完再来看');
-    return;
-  }
-  openBattleCard(buildBattleCard(state, me(), BUILD_VERSION), document.body, {
-    onCopied: () => toast('战报文字已复制'),
-  });
-}
-
-function downloadMatchReport(): void {
-  const rep = finishedReport();
-  const blob = new Blob([reportJson(rep)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = reportFileName(rep);
-  a.click();
-  URL.revokeObjectURL(url);
-  toast(`已导出 ${a.download}`);
-}
-
 /**
  * 星图相关的动作。
  *
@@ -5779,17 +5602,9 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     // 按扩展包筛产兵列表：再点一次当前那一档＝回到全部
-    case 'report-opt': {
-      // 勾选框的 checked 在这时候已经翻好了，照它存就行
-      reportOptIn = el instanceof HTMLInputElement ? el.checked : !reportOptIn;
-      try {
-        localStorage.setItem(REPORT_OPT_KEY, reportOptIn ? '1' : '0');
-      } catch {
-        // 隐私模式下写不进去，本次会话内仍然生效
-      }
-      render();
+    case 'report-opt':
+      handleReportOptIn(el);
       return;
-    }
 
     case 'report-upload':
       void sendMatchReport();
