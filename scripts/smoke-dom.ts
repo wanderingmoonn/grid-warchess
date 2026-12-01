@@ -72,6 +72,7 @@ import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts'
 import { createBoardViewport } from '../src/ui/board-viewport.ts';
 import { createBoardFaceIndex } from '../src/ui/board-face-index.ts';
 import { terrainSeams } from '../src/ui/terrain-transitions.ts';
+import { sampleTerrainElevation, terrainElevation } from '../src/ui/terrain-elevation.ts';
 import { createBoardTactics } from '../src/ui/board-tactics.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
@@ -208,6 +209,29 @@ check('相邻丘陵共用坡角，桥头、地基和视野边界保留高度', (
     assert.equal(fog[5]?.hillSlope?.corners[1], false);
     assert.equal(fog[6]?.hillSlope?.corners[0], false);
   }
+});
+
+check('连续高程对齐共边和格心，避开桥、地基和未知地形', () => {
+  const terrain: GameState['tiles'][number]['terrain'][] = [
+    'plain', 'hill', 'plateau', 'water',
+    'forest', 'plain', 'bridge', 'mountain',
+  ];
+  const grid = { w: 4, h: 2, tiles: terrain.map(terrain => ({ terrain, cityId: null })) };
+  const height = (type: typeof terrain[number]) =>
+    type === 'hill' ? 8 : type === 'plateau' ? 15 : type === 'mountain' ? 25 : 0;
+  const foundations = new Map([[4, 'city']]);
+  const elevations = terrainElevation(grid, () => 1, height, foundations);
+  assert.equal(sampleTerrainElevation(elevations[1]!, 0.5, 0.5), 8);
+  assert.equal(sampleTerrainElevation(elevations[1]!, 1, 0.5), 11.5);
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+    assert.equal(sampleTerrainElevation(elevations[1]!, 1, t), sampleTerrainElevation(elevations[2]!, 0, t));
+  }
+  for (const i of [3, 4, 6]) assert.equal(elevations[i], undefined);
+
+  const exposure = (i: number) => i === 2 ? 0 : i === 5 ? 2 : 1;
+  const fog = terrainElevation(grid, exposure, height, foundations);
+  grid.tiles[2]!.terrain = 'mountain';
+  assert.deepEqual(terrainElevation(grid, exposure, height, foundations), fog);
 });
 
 
@@ -5717,11 +5741,21 @@ check('设置弹窗：点主题/动效就地更新，不重建弹窗也不重播
   click('[data-act="set-motion"][data-motion="full"]');
   assert.equal(mask.querySelector('.modal'), modal, '从「减少」切回「正常」也不该重播');
 
+  const relief = (value: string) => `[data-act="set-terrain-relief"][data-relief="${value}"]`;
+  click(relief('slope'));
+  assert.equal(mask.querySelector('.modal'), modal, '切换地形高程不重建设置');
+  assert.equal(mask.querySelector(relief('slope'))?.getAttribute('aria-pressed'), 'true');
+  assert.equal(mask.querySelector(relief('terrace'))?.getAttribute('aria-pressed'), 'false');
+  assert.equal(window.localStorage.getItem('warchess:terrain-relief'), 'slope');
+
   // 关掉再开：入场动画仍然只在打开时播一次
   click('[data-act="settings-close"]');
   click('[data-act="settings"]');
   const reopened = doc.querySelector<HTMLElement>('.modal-mask .modal')!;
   assert.equal(reopened.classList.contains('no-enter'), false, '再次打开仍然播一次入场');
+  assert.equal(reopened.querySelector(relief('slope'))?.getAttribute('aria-pressed'), 'true');
+  click(relief('terrace'));
+  assert.equal(window.localStorage.getItem('warchess:terrain-relief'), 'terrace');
   click('[data-act="settings-close"]');
 });
 

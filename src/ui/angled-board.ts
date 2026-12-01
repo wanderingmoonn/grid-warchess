@@ -7,6 +7,8 @@ import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
 import { hasAngledUnitArt, paintAngledUnit } from './angled-units.ts';
 import { uiMotionAllowed } from './theme.ts';
+import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
+import type { TerrainRelief } from './terrain-relief.ts';
 import { edgePoint, HILL_SLOPE_INSET, terrainSeams, type EdgeSide, type GroundSeam, type HillSlope, type TerrainSeams } from './terrain-transitions.ts';
 
 import {
@@ -77,7 +79,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let paintedState: GameState | null = null;
   let latest: { view: PlayerView; ui?: BoardUi } | undefined;
   let paused = false;
-  let pendingDraw: { view: PlayerView; ui?: BoardUi; camera?: AngledCamera } | undefined;
+  let terrainRelief: TerrainRelief | null = null;
+  let pendingDraw: { view: PlayerView; ui?: BoardUi; camera?: AngledCamera; relief: TerrainRelief | null } | undefined;
   let hoverCell: Cell | null = null;
   let faces: Face[] = [];
   let blackoutHeights = new Map<number, number>();
@@ -892,6 +895,136 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   let boardSeams: Array<TerrainSeams | undefined> = [];
 
+  interface TerrainSurface {
+    levels: readonly number[];
+    rim: Point[];
+    patches: { points: Point[]; tone: number; distance: number }[];
+  }
+
+  let elevationCache: {
+    view: PlayerView;
+    field: ReturnType<typeof terrainElevation>;
+  } | undefined;
+  const terrainTones = new Map<string, string>();
+
+  function projectTerrainSurface(x: number, y: number, levels: readonly number[]): TerrainSurface {
+    const vertices = levels.map((z, i) => {
+      const u = (i % 3) / 2;
+      const v = Math.floor(i / 3) / 2;
+      return { u, v, z, point: project(x + u, y + v, z) };
+    });
+    const center = vertices[4]!;
+    const patches: TerrainSurface['patches'] = [];
+    for (let i = 0; i < ELEVATION_RIM.length; i++) {
+      const a = vertices[ELEVATION_RIM[i]!]!;
+      const next = vertices[ELEVATION_RIM[(i + 1) % ELEVATION_RIM.length]!]!;
+      const corner = vertices[ELEVATION_RIM[(i + 2) % ELEVATION_RIM.length]!]!;
+      // Two triangles on the same plane share one polygon and one hit face.
+      const coplanar = i % 2 === 0 && Math.abs(a.z + corner.z - 2 * next.z) < 1e-8;
+      const b = coplanar ? corner : next;
+      if (coplanar) i++;
+
+      const az = (a.z - center.z) / LIFT_PER_TILE;
+      const bz = (b.z - center.z) / LIFT_PER_TILE;
+      const ax = a.u - 0.5, ay = a.v - 0.5, bx = b.u - 0.5, by = b.v - 0.5;
+      const nx = ay * bz - az * by;
+      const ny = az * bx - ax * bz;
+      const nz = ax * by - ay * bx;
+      const light = (-0.48 * nx - 0.56 * ny + 0.68 * nz) / Math.hypot(nx, ny, nz);
+      patches.push({
+        points: [center.point, a.point, b.point],
+        tone: Math.round((light - 0.68) * 30),
+        distance: camDistSq(x + (0.5 + a.u + b.u) / 3, y + (0.5 + a.v + b.v) / 3),
+      });
+    }
+    patches.sort((a, b) => b.distance - a.distance);
+    return { levels, rim: ELEVATION_RIM.map(i => vertices[i]!.point), patches };
+  }
+
+  function terrainArtPoint(
+    x: number, y: number, elevation: number, surface: TerrainSurface | undefined,
+    u: number, v: number, lift = 0,
+  ): Point {
+    const z = surface ? sampleTerrainElevation(surface.levels, u, v) : elevation;
+    return project(x + u, y + v, z + lift);
+  }
+
+  function paintTerrainTop(
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number,
+    base: string, grid: string, surface: TerrainSurface | undefined,
+  ): void {
+    if (!surface) {
+      polygon(ctx, rhombus(x, y, 1, elevation), base, grid);
+      return;
+    }
+    for (const { points, tone } of surface.patches) {
+      const key = base + tone;
+      let fill = terrainTones.get(key);
+      if (fill === undefined) {
+        const channels = [1, 3, 5].map(i => {
+          const value = parseInt(base.slice(i, i + 2), 16) + tone;
+          return Math.max(0, Math.min(255, value)).toString(16).padStart(2, '0');
+        });
+        fill = '#' + channels.join('');
+        terrainTones.set(key, fill);
+      }
+      polygon(ctx, points, fill, fill, 0.48);
+    }
+    ctx.beginPath();
+    ctx.moveTo(...surface.rim[0]!);
+    for (const p of surface.rim.slice(1)) ctx.lineTo(...p);
+    ctx.closePath();
+    const slopeGrid = '#4b493341';
+    ctx.strokeStyle = fogDim ? dimFogColor(slopeGrid) : slopeGrid;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  }
+
+  const terrainSides = [
+    { side: 'east', dx: 1, dy: 0, opposite: 'west' },
+    { side: 'west', dx: -1, dy: 0, opposite: 'east' },
+    { side: 'south', dx: 0, dy: 1, opposite: 'north' },
+    { side: 'north', dx: 0, dy: -1, opposite: 'south' },
+  ] as const;
+
+  function paintElevationSide(
+    ctx: CanvasRenderingContext2D, x: number, y: number,
+    terrain: Terrain, neighbor: Terrain | undefined, side: EdgeSide, opposite: EdgeSide,
+    upper: number, lower: number, upperLevels: readonly number[] | undefined,
+    lowerLevels: readonly number[] | undefined, dark: boolean,
+  ): boolean {
+    if (!upperLevels && !lowerLevels) return false;
+    const edge = ELEVATION_EDGES[side];
+    const facing = ELEVATION_EDGES[opposite];
+    const top = edge.map(i => upperLevels?.[i] ?? upper);
+    const bottom = facing.map(i => lowerLevels?.[i] ?? lower);
+    if (top.every(z => z === upper) && bottom.every(z => z === lower)) return false;
+    if (top.every((z, i) => z <= bottom[i]!)) return true;
+
+    const [shadow, light, stroke] = faceColors(terrain, neighbor);
+    const fill = side === 'north' || side === 'west' ? light : shadow;
+    // Water, foundations, and fog use a separate level. Draw only the exposed part of a shared edge.
+    for (let i = 0; i < edge.length - 1; i++) {
+      const deltaA = top[i]! - bottom[i]!;
+      const deltaB = top[i + 1]! - bottom[i + 1]!;
+      if (deltaA <= 0 && deltaB <= 0) continue;
+      const a = edge[i]!, b = edge[i + 1]!;
+      const u = (a % 3) / 2, v = Math.floor(a / 3) / 2;
+      const du = (b % 3) / 2 - u, dv = Math.floor(b / 3) / 2 - v;
+      const lo = deltaA < 0 ? -deltaA / (deltaB - deltaA) : 0;
+      const hi = deltaB < 0 ? deltaA / (deltaA - deltaB) : 1;
+      const point = (t: number, z: readonly number[]) =>
+        project(x + u + du * t, y + v + dv * t, z[i]! + (z[i + 1]! - z[i]!) * t);
+      const points = [point(lo, top), point(hi, top), point(hi, bottom), point(lo, bottom)];
+      polygon(ctx, points, fill, stroke, 0.5);
+      if (dark) polygon(ctx, points, FOG_SHADE);
+      faces.push({ cell: { x, y }, points });
+    }
+    return true;
+  }
+
+
+
   interface HillVertex {
     u: number;
     v: number;
@@ -1004,13 +1137,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     width: number,
     color: string,
     roundedBankCorners = false,
+    surface?: TerrainSurface,
   ): void {
     const corners = roundedBankCorners ? seams.shoreCorners : [];
     if (!corners.length && !seams.edges.some(({ shared }) => shared.kind === kind)) return;
     ctx.beginPath();
     const atEdge = (side: EdgeSide, offset: number, inset: number): Point => {
       const [u, v] = edgePoint(side, offset, inset);
-      return project(x + u, y + v, elevation);
+      return terrainArtPoint(x, y, elevation, surface, u, v);
     };
     const trace = (side: EdgeSide, points: readonly (readonly [number, number])[]): void => {
       for (const [i, [offset, inset]] of points.entries()) {
@@ -1246,24 +1380,26 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * （高低伴生双草簇、微风斜拂长草、野花草簇、趴地苔草丛、青苔卧石伴生草、双叶幼芽）。
    * 严格控制草簇高度（2.8~4.6px），在丰富视觉细节的同时绝不遮挡棋子。
    */
-  function paintPlainArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+  function paintPlainArt(
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, surface?: TerrainSurface,
+  ): void {
     const h = tileHash(x, y, 11);
-    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, u, v, dz);
     const tonePalette = ['#dce4c7', '#d9e2c3', '#dfe7cb'] as const;
     const baseTone = tonePalette[(x * 3 + y * 5 + (h & 1)) % 3]!;
-    polygon(ctx, rhombus(x, y, 1, elevation), baseTone, '#34422a22');
+    paintTerrainTop(ctx, x, y, elevation, baseTone, '#34422a22', surface);
     const seams = boardSeams[y * state.w + x];
     if (seams) {
-      paintSeamBand(ctx, x, y, elevation, seams, 'slope', 0.20, '#b99a584f');
-      paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.16, '#91a6683d');
-      paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.15, '#85895238');
+      if (!surface) paintSeamBand(ctx, x, y, elevation, seams, 'slope', 0.20, '#b99a584f');
+      paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.16, '#91a6683d', false, surface);
+      paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.15, '#85895238', false, surface);
     }
 
     // 临水或临低谷的西北/东北岸缘亮边
-    if (heightAt(state, x - 1, y) < elevation) {
+    if (!surface && heightAt(state, x - 1, y) < elevation) {
       strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#ebf2d8', 1.1);
     }
-    if (heightAt(state, x, y - 1) < elevation) {
+    if (!surface && heightAt(state, x, y - 1) < elevation) {
       strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), '#e7efd3', 1.0);
     }
 
@@ -1484,12 +1620,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 内腹自然交织布置低反差缓坡山脊、立体高地矮灌木丛与旱地草石，富有生机且不挡棋子。
    */
   function paintHillArt(
-    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, mesh?: HillProjection,
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState,
+    mesh?: HillProjection, surface?: TerrainSurface,
   ): void {
     const h = tileHash(x, y, 23);
     const inset = mesh ? HILL_SLOPE_INSET : 0;
     const span = 1 - 2 * inset;
-    const pt = (u: number, v: number, dz = 0): Point => project(x + inset + u * span, y + inset + v * span, elevation + dz);
+    const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, inset + u * span, inset + v * span, dz);
 
     // 1. 连贯的高地台面底色（极柔和的跨格暖色过渡 + 淡雅战术格线）
     if (mesh) {
@@ -1507,14 +1644,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     } else {
       const wave = Math.sin(x * 0.7 + y * 0.5) + Math.cos(x * 0.4 - y * 0.6);
       const baseFill = wave > 0.55 ? '#dac494' : wave < -0.55 ? '#d3bd8c' : '#d6c08f';
-      polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#6d56321c');
+      paintTerrainTop(ctx, x, y, elevation, baseFill, '#6d56321c', surface);
     }
 
     // 2. 高地外缘迎光亮脊线（仅在西北/东北临低地的外沿提亮 1px 棱线，绝不切割台面内部）
-    if (!mesh && heightAt(state, x - 1, y) < elevation) {
+    if (!mesh && !surface && heightAt(state, x - 1, y) < elevation) {
       strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#eee1bf', 1.25);
     }
-    if (!mesh && heightAt(state, x, y - 1) < elevation) {
+    if (!mesh && !surface && heightAt(state, x, y - 1) < elevation) {
       strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), '#e9dab5', 1.15);
     }
 
@@ -1574,20 +1711,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 对应地形高差 +2 层，比暖金丘陵更明亮干燥偏灰白石质、比青灰高山更平坦开阔；
    * 顶面刻画干裂风化石板肌理、迎光暖白亮沿与低矮平顶石灰岩盖石，绝不遮挡棋子。
    */
-  function paintPlateauArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+  function paintPlateauArt(
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, surface?: TerrainSurface,
+  ): void {
     const h = tileHash(x, y, 37);
-    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, u, v, dz);
 
     // 1. 开阔明亮的干灰米白石灰岩台面底色（跨格柔和变化）
     const wave = Math.sin(x * 0.62 + y * 0.48) + Math.cos(x * 0.35 - y * 0.52);
     const baseFill = wave > 0.55 ? '#e3dfd0' : wave < -0.55 ? '#d7d2be' : '#ddd9c5';
-    polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#645f4f22');
+    paintTerrainTop(ctx, x, y, elevation, baseFill, '#645f4f22', surface);
 
     // 2. 高台迎光外沿亮白崖棱（西北/东北临低地时格外醒目，凸显 +2 层制高点平顶感）
-    const dropW = heightAt(state, x - 1, y) < elevation;
-    const dropN = heightAt(state, x, y - 1) < elevation;
-    const dropE = heightAt(state, x + 1, y) < elevation;
-    const dropS = heightAt(state, x, y + 1) < elevation;
+    const dropW = !surface && heightAt(state, x - 1, y) < elevation;
+    const dropN = !surface && heightAt(state, x, y - 1) < elevation;
+    const dropE = !surface && heightAt(state, x + 1, y) < elevation;
+    const dropS = !surface && heightAt(state, x, y + 1) < elevation;
     if (dropW) {
       strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#f5f2e6', 1.45);
       strokeLine(ctx, pt(0.06, 0.94, 0), pt(0.06, 0.06, 0), '#b9b49f66', 0.75);
@@ -1687,14 +1826,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 当西北/东北紧邻更高地块时在谷底投下柔和内壁阴影、东南/西南带微亮坡沿，立体呈现“陷下去”的凹谷感；
    * 谷底绘制顺谷延展的柔和浅沙冲积带与湿润溪石/细苔草，与沼泽的不规则积水塘明确区分。
    */
-  function paintValleyArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+  function paintValleyArt(
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, surface?: TerrainSurface,
+  ): void {
     const h = tileHash(x, y, 43);
-    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, u, v, dz);
 
     // 1. 略偏冷润隐蔽的青灰绿凹谷底板
     const wave = Math.sin(x * 0.52 + y * 0.61) + Math.cos(x * 0.38 - y * 0.44);
     const baseFill = wave > 0.5 ? '#c4d1aa' : wave < -0.5 ? '#b9c69e' : '#bfcca4';
-    polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#48583e24');
+    paintTerrainTop(ctx, x, y, elevation, baseFill, '#48583e24', surface);
 
     // 2. 顺谷走向的冲积浅沙/细砾丝带（呼应 谷地的流动条带，与沼泽块状水洼截然不同）
     const ribbonShift = ((x + y) % 3 - 1) * 0.06;
@@ -1718,18 +1859,18 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
 
     // 3. 凹谷内壁光影：西北/东北若高于谷地则落柔和背光内影，东南/西南若高于谷地则留细微迎光坡沿
-    if (heightAt(state, x - 1, y) > elevation) {
+    if (!surface && heightAt(state, x - 1, y) > elevation) {
       polygon(ctx, [pt(0, 0, 0), pt(0.22, 0, 0), pt(0.22, 1, 0), pt(0, 1, 0)], 'rgba(48,62,46,0.22)');
       strokeLine(ctx, pt(0, 0, 0), pt(0, 1, 0), 'rgba(38,50,37,0.34)', 1.1);
     }
-    if (heightAt(state, x, y - 1) > elevation) {
+    if (!surface && heightAt(state, x, y - 1) > elevation) {
       polygon(ctx, [pt(0, 0, 0), pt(1, 0, 0), pt(1, 0.22, 0), pt(0, 0.22, 0)], 'rgba(48,62,46,0.17)');
       strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), 'rgba(38,50,37,0.28)', 1.0);
     }
-    if (heightAt(state, x + 1, y) > elevation) {
+    if (!surface && heightAt(state, x + 1, y) > elevation) {
       strokeLine(ctx, pt(0.97, 0.04, 0), pt(0.97, 0.96, 0), 'rgba(232,240,214,0.38)', 1.1);
     }
-    if (heightAt(state, x, y + 1) > elevation) {
+    if (!surface && heightAt(state, x, y + 1) > elevation) {
       strokeLine(ctx, pt(0.04, 0.97, 0), pt(0.96, 0.97, 0), 'rgba(232,240,214,0.42)', 1.1);
     }
 
@@ -1767,20 +1908,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 标志性的深苔淤泥底板 + 不规则暗青灰积水洼（带湿泥边沿、水天高光与浮萍）+ 苔藓泥墩与香蒲芦苇，
    * 视觉上清晰传达“湿滑陷足”的战场直觉，与谷地和水体各自形成鲜明区分。
    */
-  function paintMarshArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+  function paintMarshArt(
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, surface?: TerrainSurface,
+  ): void {
     const h = tileHash(x, y, 59);
-    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, u, v, dz);
 
     // 1. 深暗潮湿的苔藓泥炭底板
     const wave = Math.sin(x * 0.65 + y * 0.42) + Math.cos(x * 0.47 - y * 0.58);
     const baseFill = wave > 0.5 ? '#a0ae89' : wave < -0.5 ? '#93a27e' : '#9aa884';
-    polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#3e4a342a');
+    paintTerrainTop(ctx, x, y, elevation, baseFill, '#3e4a342a', surface);
 
     // 2. 柔缓泥坡内影（比谷地更柔缓，表现软泥淤积缓坡）
-    if (heightAt(state, x - 1, y) > elevation) {
+    if (!surface && heightAt(state, x - 1, y) > elevation) {
       polygon(ctx, [pt(0, 0, 0), pt(0.18, 0, 0), pt(0.18, 1, 0), pt(0, 1, 0)], 'rgba(38,46,34,0.19)');
     }
-    if (heightAt(state, x, y - 1) > elevation) {
+    if (!surface && heightAt(state, x, y - 1) > elevation) {
       polygon(ctx, [pt(0, 0, 0), pt(1, 0, 0), pt(1, 0.18, 0), pt(0, 0.18, 0)], 'rgba(38,46,34,0.15)');
     }
 
@@ -2006,15 +2149,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 深苔林地底板 + 林下暗苔斑块 + 按邻格聚类的 2~3 棵立体三层松林与灌木，
    * 严格按 (u + v) 由远及近排序绘制，形成自然错落、辨识度极高的林海。
    */
-  function paintForestArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+  function paintForestArt(
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, surface?: TerrainSurface,
+  ): void {
     const h = tileHash(x, y, 37);
-    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, u, v, dz);
 
     // 1. 森林苔原底色（比平原更深沉浓郁的林地绿）
     const floorTones = ['#a8bd86', '#a4ba82', '#acc18a'] as const;
-    polygon(ctx, rhombus(x, y, 1, elevation), floorTones[(x + y * 2) % 3]!, '#2b3b2028');
+    paintTerrainTop(ctx, x, y, elevation, floorTones[(x + y * 2) % 3]!, '#2b3b2028', surface);
     const seams = boardSeams[y * state.w + x];
-    if (seams) paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.22, '#dae2ad68');
+    if (seams) paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.22, '#dae2ad68', false, surface);
 
     // 2. 林下苔藓暗斑（将树群底部凝聚成一片林地）
     polygon(ctx, [
@@ -2159,16 +2304,18 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 每格以一座饱满厚重的低多边形主山体为核心，辅以一块侧翼岩肩，
    * 块面舒展、山脊硬朗，既有高山不可通行的威压感，又与整体微缩沙盘风格高度协调。
    */
-  function paintMountainArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+  function paintMountainArt(
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, surface?: TerrainSurface,
+  ): void {
     const h = tileHash(x, y, 53);
-    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, u, v, dz);
 
     // 1. 高山岩盘基座与外缘亮坎
-    polygon(ctx, rhombus(x, y, 1, elevation), '#7f8c9a', '#3f4a5633');
-    if (heightAt(state, x - 1, y) < elevation) {
+    paintTerrainTop(ctx, x, y, elevation, '#7f8c9a', '#3f4a5633', surface);
+    if (!surface && heightAt(state, x - 1, y) < elevation) {
       strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#c4cfd9', 1.25);
     }
-    if (heightAt(state, x, y - 1) < elevation) {
+    if (!surface && heightAt(state, x, y - 1) < elevation) {
       strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), '#b4c0cc', 1.15);
     }
 
@@ -2767,7 +2914,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   }
 
   function paintTerrain(
-    ctx: CanvasRenderingContext2D, x: number, y: number, state: GameState, dark: boolean, mesh?: HillProjection,
+    ctx: CanvasRenderingContext2D, x: number, y: number, state: GameState, dark: boolean,
+    mesh: HillProjection | undefined, surface: TerrainSurface | undefined, elevationField: ReturnType<typeof terrainElevation> | undefined,
   ): void {
     const terrain = at(state, x, y) ?? 'plain';
     const elevation = heightAt(state, x, y);
@@ -2779,50 +2927,36 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const bz = blackoutHeights.get(ny * state.w + nx);
       return bz !== undefined ? bz : heightAt(state, nx, ny);
     };
-    if (sides.east) {
-      const east = neighborElevation(x + 1, y);
-      if (elevation > east && !paintHillSkirt(ctx, x, y, east, 'east', mesh, dark)) {
-        const points = paintCliffFace(ctx, terrain, x + 1, y, x + 1, y + 1, elevation, east, 'east', at(state, x + 1, y), dark, slopeOn('east'));
-        faces.push({ cell: { x, y }, points });
-      }
-    }
-    if (sides.west) {
-      const west = neighborElevation(x - 1, y);
-      if (elevation > west && !paintHillSkirt(ctx, x, y, west, 'west', mesh, dark)) {
-        const points = paintCliffFace(ctx, terrain, x, y, x, y + 1, elevation, west, 'west', at(state, x - 1, y), dark, slopeOn('west'));
-        faces.push({ cell: { x, y }, points });
-      }
-    }
-    if (sides.south) {
-      const south = neighborElevation(x, y + 1);
-      if (elevation > south && !paintHillSkirt(ctx, x, y, south, 'south', mesh, dark)) {
-        const points = paintCliffFace(ctx, terrain, x, y + 1, x + 1, y + 1, elevation, south, 'south', at(state, x, y + 1), dark, slopeOn('south'));
-        faces.push({ cell: { x, y }, points });
-      }
-    }
-    if (sides.north) {
-      const north = neighborElevation(x, y - 1);
-      if (elevation > north && !paintHillSkirt(ctx, x, y, north, 'north', mesh, dark)) {
-        const points = paintCliffFace(ctx, terrain, x, y, x + 1, y, elevation, north, 'north', at(state, x, y - 1), dark, slopeOn('north'));
-        faces.push({ cell: { x, y }, points });
-      }
+    for (const { side, dx, dy, opposite } of terrainSides) {
+      if (!sides[side]) continue;
+      const nx = x + dx, ny = y + dy;
+      const lower = neighborElevation(nx, ny);
+      const neighbor = at(state, nx, ny);
+      const lowerLevels = neighbor ? elevationField?.[ny * state.w + nx] : undefined;
+      if (paintElevationSide(ctx, x, y, terrain, neighbor, side, opposite, elevation, lower, surface?.levels, lowerLevels, dark)) continue;
+      if (elevation <= lower || paintHillSkirt(ctx, x, y, lower, side, mesh, dark)) continue;
+      const [a, , b] = ELEVATION_EDGES[side];
+      const points = paintCliffFace(ctx, terrain,
+        x + (a % 3) / 2, y + Math.floor(a / 3) / 2, x + (b % 3) / 2, y + Math.floor(b / 3) / 2,
+        elevation, lower, side, neighbor, dark, slopeOn(side));
+      faces.push({ cell: { x, y }, points });
     }
 
     if (terrain === 'plain') {
-      paintPlainArt(ctx, x, y, elevation, state);
+      paintPlainArt(ctx, x, y, elevation, state, surface);
     } else if (terrain === 'hill') {
-      paintHillArt(ctx, x, y, elevation, state, mesh);
+      paintHillArt(ctx, x, y, elevation, state, mesh, surface);
     } else if (terrain === 'plateau') {
-      paintPlateauArt(ctx, x, y, elevation, state);
+      paintPlateauArt(ctx, x, y, elevation, state, surface);
     } else if (terrain === 'valley') {
-      paintValleyArt(ctx, x, y, elevation, state);
+      paintValleyArt(ctx, x, y, elevation, state, surface);
     } else if (terrain === 'marsh') {
-      paintMarshArt(ctx, x, y, elevation, state);
+      paintMarshArt(ctx, x, y, elevation, state, surface);
     } else if (terrain === 'forest' || terrain === 'mountain') {
       fogDim = dark;
       try {
-        if (terrain === 'forest') paintForestArt(ctx, x, y, elevation, state);
-        else paintMountainArt(ctx, x, y, elevation, state);
+        if (terrain === 'forest') paintForestArt(ctx, x, y, elevation, state, surface);
+        else paintMountainArt(ctx, x, y, elevation, state, surface);
       } finally {
         fogDim = false;
       }
@@ -2830,9 +2964,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     } else if (terrain === 'bridge') {
       paintBridgeArt(ctx, x, y, elevation, state);
     } else {
-      polygon(ctx, rhombus(x, y, 1, elevation), colors[terrain] ?? colors.plain!, '#34422a27');
+      paintTerrainTop(ctx, x, y, elevation, colors[terrain] ?? colors.plain!, '#34422a27', surface);
     }
-    if (dark) polygon(ctx, mesh?.rim ?? rhombus(x, y, 1, elevation), FOG_SHADE);
+    if (dark) polygon(ctx, surface?.rim ?? mesh?.rim ?? rhombus(x, y, 1, elevation), FOG_SHADE);
   }
 
   const teams = {
@@ -3322,8 +3456,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       rafId = 0;
       if (paused || !canvas.isConnected || canvas.hidden) return;
       if (pendingDraw) {
-        const { view, ui, camera } = pendingDraw;
-        draw(view, ui, camera);
+        const { view, ui, camera, relief } = pendingDraw;
+        draw(view, ui, camera, relief);
         return;
       }
       if (!paintedState) return;
@@ -3557,13 +3691,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     paintHoverOverlay(ctx);
     paintMotionEffects(ctx);
   }
-  function draw(view: PlayerView, ui?: BoardUi, camera?: AngledCamera): void {
+  function draw(view: PlayerView, ui?: BoardUi, camera?: AngledCamera, relief = terrainRelief): void {
     if (paused) {
-      pendingDraw = { view, ui, camera };
+      pendingDraw = { view, ui, camera, relief };
       captureMotionEffects(view, ui);
       return;
     }
     pendingDraw = undefined;
+    if (terrainRelief !== relief) {
+      terrainRelief = relief;
+      elevationCache = undefined;
+      sceneCache = undefined;
+      clearGroundCache();
+      clearWaterBase();
+    }
+    if (relief) canvas.dataset.terrainRelief = relief;
+    else delete canvas.dataset.terrainRelief;
     if (camera) cam = clampAngledCamera(camera);
     canvas.dataset.projection = cam.topDown ? 'flat' : 'angled';
     latest = { view, ui };
@@ -3778,10 +3921,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       activeWaterBodies = cached.waterBodies;
       boardSeams = cached.seams;
     } else {
-      boardSeams = terrainSeams(terrain, (index) => {
+      const exposure = (index: number): TerrainExposure => {
         if (!state.fog || visible.has(index)) return 1;
         return view.terrainHidden && view.rememberedTiles.has(index) ? 2 : 0;
-      }, cityCellIds);
+      };
+      boardSeams = terrainSeams(terrain, exposure, cityCellIds, relief === null);
+      if (relief === 'slope' && elevationCache?.view !== view) {
+        const field = terrainElevation(terrain, exposure, type => heights[type] ?? 0, cityCellIds);
+        elevationCache = { view, field };
+      }
+      const elevationField = relief === 'slope' ? elevationCache?.field : undefined;
       const waterField = analyzeWater(terrain, bedAt);
       activeWaterBodies = waterField.bodies;
       if (useLayerCache) {
@@ -3811,7 +3960,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const elevation = heightAt(terrain, x, y);
         const slope = boardSeams[index]?.hillSlope;
         const mesh = slope ? projectHillSlope(x, y, elevation, slope) : undefined;
-        const top = mesh?.rim ?? rhombus(x, y, 1, elevation);
+        const levels = elevationField?.[index];
+        const surface = levels ? projectTerrainSurface(x, y, levels) : undefined;
+        const top = surface?.rim ?? mesh?.rim ?? rhombus(x, y, 1, elevation);
         const cellSides = sidesAt(x, y, 1);
 
         if (isWaterTerrain(cellTerrain)) {
@@ -3875,7 +4026,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             if (dark) polygon(targetCtx, top, FOG_SHADE);
           }
         } else {
-          paintTerrain(targetCtx, x, y, terrain, dark, mesh);
+          paintTerrain(targetCtx, x, y, terrain, dark, mesh, surface, elevationField);
         }
 
         // 若背风侧紧邻高耸暗幕高墙，投下一道柔和墙影以突出高度落差
@@ -3889,8 +4040,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           }
         }
 
-        if (mesh) {
-          for (const { points } of mesh.patches) faces.push({ cell: { x, y }, points });
+        const patches = (surface ?? mesh)?.patches;
+        if (patches) {
+          for (const { points } of patches) faces.push({ cell: { x, y }, points });
         } else {
           faces.push({ cell: { x, y }, points: top });
         }
@@ -4189,6 +4341,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       effectView = undefined;
       motionEffects = undefined;
       sceneCache = undefined;
+      elevationCache = undefined;
       overlays.length = 0;
       extraHits.clear();
       cellSurfaces.clear();

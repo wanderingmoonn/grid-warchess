@@ -50,6 +50,7 @@ export function terrainSeams(
   grid: { w: number; h: number; tiles: readonly Tile[] },
   exposure: (index: number) => number,
   cityCells: ReadonlyMap<number, string>,
+  withHillSlope = true,
 ): Array<TerrainSeams | undefined> {
   const { w, h, tiles } = grid;
   const result: Array<TerrainSeams | undefined> = new Array(w * h);
@@ -93,6 +94,8 @@ export function terrainSeams(
       }
     }
   }
+  if (!withHillSlope) return result;
+
   // Leave the highest surfaces intact beside city foundations and bridges.
   const blocked = new Uint8Array(w * h);
   for (let i = 0; i < terrain.length; i++) {

@@ -4,6 +4,7 @@ import type { ResourceCost } from '../core/resources.ts';
 import type { AngledCamera } from './angled-camera.ts';
 import type { createAngledBoard } from './angled-board.ts';
 import { renderBoardFallback } from './board-fallback.ts';
+import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface BoardUi {
   selectedId: string | null;
@@ -183,6 +184,7 @@ export function renderActiveBoard(
   ui: BoardUi,
   camera: AngledCamera,
   onAngledReady?: () => void,
+  terrainRelief?: TerrainRelief,
 ): void {
   ensureCombatCues(board);
   if (!canvasUnavailable && !unsupportedBoards.has(board) &&
@@ -224,7 +226,7 @@ export function renderActiveBoard(
       board.classList.toggle('fog', s.fog);
       board.classList.toggle('big', s.w * s.h >= 1024);
       board.classList.toggle('blackout', view.terrainHidden);
-      renderer.draw(view, ui, camera);
+      renderer.draw(view, ui, camera, terrainRelief ?? null);
       return;
     }
   }

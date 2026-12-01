@@ -16,6 +16,7 @@
 
 import { uiIcon } from './icons.ts';
 import type { UiMotionPreference } from './theme.ts';
+import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface SettingsOptions {
   /** 当前主题（legacy / modern） */
@@ -24,6 +25,7 @@ export interface SettingsOptions {
   angledBoard?: boolean;
   /** 当前局面是否支持斜俯视切换 */
   canAngle?: boolean;
+  terrainRelief?: TerrainRelief;
   motionPreference: UiMotionPreference;
   /**
    * 美术贴图（地形材质 + 棋子贴图）。
@@ -105,6 +107,13 @@ export function settingsHtml(o: SettingsOptions): string {
         </div>`
             : ''
         }
+        <div class="set-row">
+          <div class="set-label">地形高程</div>
+          <div class="chip-row" role="group" aria-label="地形高程">
+            ${chip(o.terrainRelief !== 'slope', 'set-terrain-relief', 'B 台阶', 'data-relief="terrace"')}
+            ${chip(o.terrainRelief === 'slope', 'set-terrain-relief', 'C 连续缓坡', 'data-relief="slope"')}
+          </div>
+        </div>
         <div class="set-row">
           <div class="set-label">动态效果
             <span class="set-hint">水波、受击与过渡动画</span>

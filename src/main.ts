@@ -235,6 +235,7 @@ import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, s
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
 import { settingsHtml } from './ui/settings.ts';
+import { loadTerrainRelief, saveTerrainRelief } from './ui/terrain-relief.ts';
 import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
 
@@ -250,6 +251,7 @@ import { MODULES, deviceTargetOf } from './core/armor.ts';
  *   · 控制台 `__ui('modern')` / `__ui('legacy')`（会记住偏好）。
  */
 applyUiTheme();
+let terrainRelief = loadTerrainRelief(window);
 applyUiLayout();
 window.addEventListener(UI_LAYOUT_EVENT, () => {
   clearCombatPreview();
@@ -1537,7 +1539,8 @@ function render(): void {
   const scopedView = activeBoardView(view);
   const scopedUi = boardUiFor(boardUi, activeBoardId);
   const wasAngled = boardEl.classList.contains('has-board-canvas');
-  renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render);
+  renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
+    activeBoardId === EARTH ? terrainRelief : undefined);
   const angled = boardEl.classList.contains('has-board-canvas');
   syncAngleControls();
   if (wasAngled !== angled) boardViewport.markBoardDirty();
@@ -9187,10 +9190,10 @@ let settingsMask: HTMLElement | null = null;
 /**
  * 就地刷新一组 chip 的选中态。
  *
- * 主题和动效都属于"点完立刻看得见"的选项：整块重画会让焦点掉到 body、
+ * 画面选项点完立刻生效：整块重画会让焦点掉到 body、
  * 手机上还会把滚动位置弹回顶部——为了两颗按钮的状态去重建整个面板不值当。
  */
-function paintChoice(mask: HTMLElement, act: string, key: 'theme' | 'motion', value: string): void {
+function paintChoice(mask: HTMLElement, act: string, key: 'theme' | 'motion' | 'relief', value: string): void {
   for (const btn of mask.querySelectorAll<HTMLElement>(`[data-act="${act}"]`)) {
     const on = btn.dataset[key] === value;
     btn.classList.toggle('active', on);
@@ -9224,6 +9227,7 @@ function openSettings(): void {
       theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
       angledBoard: boardRotation.prefersAngled,
       canAngle: boardRotation.canUseAngledBoard(),
+      terrainRelief,
       motionPreference: currentUiMotionPreference(),
       chime: chimeVolume,
       chimeText: chimeLabel(chimeVolume),
@@ -9286,6 +9290,18 @@ function openSettings(): void {
       const next = el!.dataset.angle === 'angled';
       boardRotation.setAngledBoardPreference(next);
       paint();
+      return;
+    }
+    if (act === 'set-terrain-relief') {
+      const preference = el?.dataset.relief;
+      if (preference === 'terrace' || preference === 'slope') {
+        if (terrainRelief !== preference) {
+          terrainRelief = preference;
+          saveTerrainRelief(window, preference);
+          render();
+        }
+        paintChoice(mask, 'set-terrain-relief', 'relief', preference);
+      }
       return;
     }
     if (act === 'set-motion') {

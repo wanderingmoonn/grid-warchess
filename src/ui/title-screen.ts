@@ -21,6 +21,7 @@ import { EARTH } from '../core/board.ts';
 import { playerView, viewOnBoard } from '../core/fog.ts';
 import { uiIcon } from './icons.ts';
 import type { GameState, Terrain } from '../core/types.ts';
+import { loadTerrainRelief } from './terrain-relief.ts';
 
 export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
@@ -226,7 +227,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         const angled = createAngledBoard(canvas, { cacheGround: false });
         if (angled) {
           if (canShowSaveIso && saveView) {
-            angled.draw(saveView);
+            angled.draw(saveView, undefined, undefined, loadTerrainRelief(win));
             table.replaceWith(wrap);
             dioramaCanvas = canvas;
           } else if (!preview) {
