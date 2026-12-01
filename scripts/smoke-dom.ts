@@ -9462,6 +9462,52 @@ await checkAsync('复盘：界面按"别人的棋"渲染——能改局的东西
   assert.equal(d.querySelector('.tile.t-city.own-A') !== null, true, '退出后还是本机那局');
 });
 
+await checkAsync('AI：新对局会使上一局仍在加载的 AI 失效', async () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 8, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [], aiBrain: 'net',
+  }, 64082);
+  let requested = false;
+  let finishPolicy!: (res: Response) => void;
+  const policy = new Promise<Response>((resolve) => { finishPolicy = resolve; });
+  const w = bootWith(base, '?loadSave=1', (win) => {
+    win.fetch = async (input) => {
+      if (!String(input).endsWith('/ai/net-v2.json')) return new Response('{}', { status: 404 });
+      requested = true;
+      return policy;
+    };
+  });
+  const tap = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, `找不到按钮 ${selector}`);
+    el.click();
+  };
+  try {
+    tap('[data-act="toggle-ai"]');
+    for (let i = 0; i < 40 && !requested; i++) await wait(20);
+    assert.equal(requested, true, '应先让上一局的 AI 等待策略加载');
+
+    tap('[data-act="settings"]');
+    tap('[data-act="new-match"]');
+    tap('[data-act="start"]');
+    const save = () => readMatchRecord(w.localStorage);
+    for (let i = 0; i < 40 && save()?.seed === base.seed; i++) await wait(20);
+    const fresh = save();
+    assert.ok(fresh && fresh.seed !== base.seed, '新对局应已经落盘');
+    assert.equal(fresh.current, base.current, '换局前后使用同一行动席位');
+    assert.equal(fresh.aiControl, undefined, '新局使用玩家操作');
+
+    finishPolicy(new Response('{}', { status: 503 }));
+    await wait(30);
+    assert.doesNotMatch(w.document.body.textContent ?? '', /测试 AI 没加载起来/);
+    const after = JSON.parse(durableMatchText(w) ?? '{}') as GameState;
+    assert.equal(after.turn, fresh.turn);
+    assert.deepEqual(after.units, fresh.units, '迟到的 AI 不应在新局移动单位');
+  } finally {
+    finishPolicy(new Response('{}', { status: 503 }));
+    w.close();
+  }
+});
+
 await checkAsync('复盘：AI 正在走的时候把文件拖进来，回放不会自己往前跑', async () => {
   /*
    * `enterReplay` 换的是全局 `state`，而 AI 走子那两条循环（runAiTurn / runCommanderBatch）

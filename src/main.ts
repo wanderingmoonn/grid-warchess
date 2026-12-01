@@ -1036,6 +1036,18 @@ let aiPaused = false;
 /** 每次启动或中止 AI 循环都 +1，旧循环看到自己的令牌过期就自己退出 */
 let aiToken = 0;
 
+function invalidateAiRun(): number {
+  godRunning = false;
+  godPassing = false;
+  return ++aiToken;
+}
+
+/** 换入另一局或复盘时，先让上一局的执行失效。走子仍直接推进当前局面。 */
+function replaceMatchState(next: GameState): void {
+  invalidateAiRun();
+  state = next;
+}
+
 /**
  * 下一步移动要走的路线，只用于画动画。
  *
@@ -1408,17 +1420,7 @@ function enterReplay(text: string, name: string): boolean {
     rememberMatchCamera();
     liveState = state;
   }
-  /*
-   * 先把还在跑的 AI / 参谋部按停，再换 `state`。
-   *
-   * 两条循环（`runAiTurn` 与 `runCommanderBatch`）都盯着 `aiToken`，改它等于
-   * 让它们在下一个检查点退出。不按停的话：`enterReplay` 把 `state` 换成别人那一局，
-   * 而 AI 循环手里攥着它自己的 `player` 与 `token`，会接着在**回放**上下子——
-   * 表现就是"拖到自己那一帧，过一会儿棋又变了"，而且明显和侧栏/回合数对不上。
-   *
-   * `aiPaused` 也要置上：退出复盘时 `kickAiIfNeeded()` 会把它清掉并重新点起来。
-   */
-  aiToken += 1;
+  // 复盘期间暂停自动执行，换入帧时让上一局的令牌失效。
   aiPaused = true;
   // 热座交接遮罩：拖文件进来的时候它可能正盖在屏幕上（那层也是 window 级拖放能触发的）
   closeHandoff();
@@ -1428,7 +1430,7 @@ function enterReplay(text: string, name: string): boolean {
   replayPlayback.resetReplayPlayback(true);
   // 换入复盘棋局前写完已经排队的存档，再暂停棋局和相机存档。
   suspendSaves(true);
-  state = replay.stateAt(0);
+  replaceMatchState(replay.stateAt(0));
   clearSelection();
   // 外壳先建一次，之后每帧只改数字
   replayEl.innerHTML = replayBarHtml(replayUiOf({
@@ -1455,7 +1457,7 @@ function exitReplay(): void {
   suspendSaves(false);
   // 原来那局可能在复盘期间被别处清掉了（换局、清存档）。真没了就开一局新的——
   // 崩在这里比丢一局更糟。
-  state = liveState ?? loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+  replaceMatchState(liveState ?? loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
   liveState = null;
   resetZoom();
   clearSelection();
@@ -4613,7 +4615,7 @@ function handleAction(act: string, el: HTMLElement): void {
       next[p] = nowAi;
       state.aiControl = next;
       // 收回操作权要立刻掐掉正在跑的循环，否则它会把这一回合走完
-      aiToken += 1;
+      invalidateAiRun();
       aiPaused = false;
       clearSelection();
       persistMatch();
@@ -4633,7 +4635,7 @@ function handleAction(act: string, el: HTMLElement): void {
         render();
         void runAiLoop();
       } else {
-        aiToken += 1; // 让正在跑的循环停在这一步
+        invalidateAiRun();
         render();
         toast('AI 已暂停');
       }
@@ -5095,8 +5097,7 @@ function handleAction(act: string, el: HTMLElement): void {
 
     case 'god-stop': {
       // 令牌一换，正在跑的 AI 循环下一步就自己退出（和参谋部中断同一个手法）
-      aiToken += 1;
-      godRunning = false;
+      invalidateAiRun();
       godResult = '已停止';
       persistMatch();
       render();
@@ -5116,11 +5117,12 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
  * 每一轮都检查令牌：玩家点了"收回操作权"，旧循环必须在下一步之前认出自己已经作废。
  */
 async function runAiLoop(): Promise<void> {
+  if (replay) return;
   if (room) {
     if (onlineComputerReady()) await writeOnline((seat, revision) => autoRoomTurn(seat, revision, false));
     return;
   }
-  const token = ++aiToken;
+  const token = invalidateAiRun();
   aiLog(`loop+ token=${token} cur=${state.current}`);
   clearSelection();
 
@@ -5152,7 +5154,8 @@ async function runAiLoop(): Promise<void> {
     await runAiTurn(token);
   }
 
-  if (token === aiToken && !state.winner && activity() === before) {
+  if (token !== aiToken) return;
+  if (!state.winner && activity() === before) {
     const aiSideSeat = (state.config.aiSeats ?? []).find((p) =>
       state.units.some((u) => u.owner === p),
     ) ?? state.current;
@@ -5181,7 +5184,6 @@ async function runAiLoop(): Promise<void> {
     `loop- token=${token}/${aiToken} rounds=${loops} cur=${state.current} aiSide=${isAiSide(state, state.current)} winner=${state.winner ?? '-'} paused=${aiPaused}`,
   );
 
-  if (token !== aiToken) return; // 被新的调用接管了，交给它渲染
   render();
   if (state.winner) return;
 
@@ -5281,9 +5283,10 @@ async function runAiTurn(
   if (state.config.aiBrain === 'net' && !state.config.commanderMode) {
     try {
       brain = await netBrain();
+      if (!alive()) return;
       netPolicy = await brain.loadNetPolicy();
     } catch (err) {
-      aiLog(`net-load: ${String(err)}`);
+      if (alive()) aiLog(`net-load: ${String(err)}`);
     }
     if (!alive()) return;
     if (!netPolicy) {
@@ -5303,6 +5306,7 @@ async function runAiTurn(
       return;
     }
   }
+  if (!alive()) return;
 
   /*
    * 这一回合最多走几步：**按规模算**，不是写死的 50。
@@ -5468,6 +5472,7 @@ async function runAiTurn(
    * 现在它至少能在控制台留痕：如果以后有人看到这句，说明式子该重推了
    * （或者有个"成功但没用"的动作在空转，那是卡死检测该管的事）。
    */
+  if (token !== aiToken) return;
   aiLog(`turn- p=${player} applied=${applied} cur=${state.current} winner=${state.winner ?? '-'}`);
   if (stepsRun >= stepCap && alive() && !state.winner) {
     const n = state.units.filter((u) => u.owner === player).length;
@@ -5536,6 +5541,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
    */
   if (opts.pauseAi) {
     rememberMatchCamera();
+    invalidateAiRun();
     aiPaused = true;
   }
 
@@ -5567,7 +5573,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
         if (state.seed !== saved.seed || state.w !== saved.w || state.h !== saved.h || !hasBoard(saved, activeBoardId)) {
           resetZoom();
         }
-        state = saved;
+        replaceMatchState(saved);
       }
       suspendSaves(false);
       /*
@@ -5610,7 +5616,7 @@ function newGameFlow(): void {
   void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed()).then((result) => {
     if (!result) return;
     suspendSaves(false);
-    state = createMatch(result.config, result.seed, loadCustomUnits());
+    replaceMatchState(createMatch(result.config, result.seed, loadCustomUnits()));
     /*
      * 托管是**这一局**的临时授权，不该跟着开下一局（2026-11-18）。
      * 不清的话：玩家上一局点过一次"托管"，新开一局自己那一席仍是电脑，
@@ -5825,7 +5831,7 @@ function startRogueStage(): void {
    */
   const allowed = buildableTypes(rogue.run);
   const buildable = allowed.length > 0 ? allowed : ['militia', 'archer'];
-  state = createMatch(
+  replaceMatchState(createMatch(
     {
       ...DEFAULT_CONFIG,
       level: checked.level,
@@ -5849,7 +5855,7 @@ function startRogueStage(): void {
     },
     randomSeed(),
     units,
-  );
+  ));
   // 肉鸽才开"地上有战利品"（2026-11-29 真拾取）；普通对局不开，rules 里那段是空转
   state.drops = [];
   // 只有玩家能开箱/捡东西：敌人路过不开箱（2026-11-29）
@@ -6479,8 +6485,6 @@ function restartRogueStage(): void {
   rogue.settled = false;
   rogue.snap = initRunner();
   rogueSave();
-  // 重开等于重进这一关：AI 令牌作废，别让上一局的走子循环接着跑
-  aiToken += 1;
   startRogueStage();
   syncRogueHud();
   toast(
@@ -6740,7 +6744,7 @@ function closeRogueRun(): void {
  */
 function playtestLevel(level: LevelDef): void {
   try {
-    state = createMatch({ ...DEFAULT_CONFIG, level }, randomSeed(), loadCustomUnits());
+    replaceMatchState(createMatch({ ...DEFAULT_CONFIG, level }, randomSeed(), loadCustomUnits()));
     state.aiControl = undefined; // 同上：试玩不该继承上一局的托管
     dropHeatFlash();
     detachRoom();
@@ -6773,7 +6777,7 @@ function playtestLevel(level: LevelDef): void {
  */
 function startTutorial(): void {
   suspendSaves(true);
-  state = createTutorialMatch();
+  replaceMatchState(createTutorialMatch());
   detachRoom();
   resetZoom();
   clearSelection();
@@ -6806,7 +6810,7 @@ function exitTutorial(): void {
   markTutorialSeen();
   tutorial.tutorialExit();
   suspendSaves(false);
-  state = loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+  replaceMatchState(loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
   clearSelection();
   render();
   showTitle();
@@ -6858,7 +6862,7 @@ function importMatchFlow(): void {
     toast(`注意：这局用了本机没有的规则（${missing.join('、')}），它们不会生效`);
   }
 
-  state = imported;
+  replaceMatchState(imported);
   detachRoom(); // 换了一局，房间就对不上了
   clearMatchCamera();
   resetZoom(); // 换局可能换尺寸，缩放档位不能跟着上一局走
@@ -7281,7 +7285,7 @@ commanderEl.addEventListener('click', (e) => {
   if (cmd === 'idle') enqueueOrder(ORDER_IDLE, '');
   if (cmd === 'stop') {
     // 令牌一换，所有正在跑的 AI 循环下一步就自己退出
-    aiToken += 1;
+    invalidateAiRun();
   }
   if (cmd === 'drop') {
     const idx = Number(el.closest<HTMLElement>('[data-idx]')?.dataset.idx ?? '-1');
@@ -7400,7 +7404,7 @@ function commitPlan(): void {
  */
 async function runCommanderResolve(): Promise<void> {
   if (commanderRunning) return;
-  const token = ++aiToken;
+  const token = invalidateAiRun();
   clearSelection();
   aiPaused = false;
   commanderRunning = true;
@@ -7460,7 +7464,7 @@ async function runCommanderBatch(): Promise<void> {
     return;
   }
   const rounds = CONFIG.commanderSlots;
-  const token = ++aiToken;
+  const token = invalidateAiRun();
   clearSelection();
   aiPaused = false;
   // 队列就是状态本身（点城市面板的那一刻就写进去了），执行时不必再"收一遍下拉"。
@@ -8262,7 +8266,7 @@ async function godAfterTurn(): Promise<void> {
   // 已经转回自己这一边：上一步是玩家自己结束的，没有对面的事
   if (state.current === godSide) return;
 
-  const token = ++aiToken;
+  const token = invalidateAiRun();
   godPassing = true;
   godSig = '';
   render();
@@ -8278,7 +8282,7 @@ async function godAfterTurn(): Promise<void> {
       if (end.ok) state = end.state;
     }
   } finally {
-    godPassing = false;
+    if (token === aiToken) godPassing = false;
   }
   // 被「停止」或别人抢了令牌：收尾交给那一下
   if (token !== aiToken) return;
@@ -8315,7 +8319,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
     return;
   }
 
-  const token = ++aiToken;
+  const token = invalidateAiRun();
   godRunning = true;
   godRound = 1;
   godResult = '';
@@ -8335,14 +8339,17 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
       // 每回合现读一次速度：跑到一半觉得太快，点一下下一回合就变慢。
       if (!godHasArmy('A') || !godHasArmy('B')) break;
       await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !godHasArmy('A') || !godHasArmy('B'));
+      if (token !== aiToken) return;
       turns += 1;
       // 顶栏那句「第 N 回合」要和实际走的一致：每走完一个回合，下一个就是 N+1
       godRound = turns + 1;
       render();
     }
   } finally {
-    godRunning = false;
-    godSig = '';
+    if (token === aiToken) {
+      godRunning = false;
+      godSig = '';
+    }
   }
 
   // 被「停止」打断：令牌已经换人，收尾交给停止那一下，这里不许再报结论
@@ -8407,7 +8414,7 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   rememberRoom(seat.code);
   setSaveScope(seat.code);
   dropHeatFlash();
-  state = snapshot.state;
+  replaceMatchState(snapshot.state);
   // 云端房间可能是老版本建的，"我方/敌方"这种旧默认名顺手换掉
   normalizePlayerNames(state);
   // 房间里的这一局记不记，看它自己的配置；换了局就得重开一个记录器
@@ -8424,7 +8431,6 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
    *   · 关卡 / 单人局开房观战：AI 保留，观战的人看到的是真在打的局面。
    */
   state.aiControl = undefined;
-  aiToken += 1;
   aiPaused = false;
   // 房间作用域已经切好，可以恢复自动存档了
   suspendSaves(false);
@@ -8454,7 +8460,7 @@ function leaveRoom(): void {
   detachRoom();
   dropHeatFlash();
   // 回到本机那局：进房间时没动过它，原样还在
-  state = loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+  replaceMatchState(loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
   resetRecorder();
   resetZoom();
   clearSelection();
@@ -9158,7 +9164,7 @@ function recoverFromBadSave(err: unknown): void {
     // 同上
   }
   try {
-    state = createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+    replaceMatchState(createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
     refreshMemory(state);
     persistMatch();
     render();
@@ -9188,7 +9194,7 @@ function dropStaleSelfControl(): void {
   const next = { ...(state.aiControl ?? {}) };
   delete next[me()];
   state.aiControl = Object.keys(next).length > 0 ? next : undefined;
-  aiToken += 1;
+  invalidateAiRun();
   persistMatch();
   toast('已收回你的托管：这一局由你自己操作');
 }
@@ -9202,7 +9208,7 @@ try {
   if (state.version !== 4) {
     clearMatch();
     detachRoom();
-    state = createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+    replaceMatchState(createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
     resuming = false;
   }
 
