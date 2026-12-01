@@ -267,10 +267,17 @@ console.log('\n[1.5] claim 字段契约（阶段 1）');
     }
   }
   console.log(`  · 试跑了 ${ranCount} 个 profile（其余依赖具体局面，跳过）`);
+  /*
+   * 这条原来守的是"没有任何 profile 写 claim"——那是阶段 1 还没接线时的状态。
+   * 现在黑暗动乱的仙帝已经用上了（`emperor-cycle`），所以改成**白名单**：
+   * 只允许已知的那几家写 claim，多冒出谁都要看一眼是不是偷偷接管了。
+   */
+  const ALLOWED_CLAIMERS = new Set(['emperor-cycle']);
+  const unexpected = claimedIds.filter((id) => !ALLOWED_CLAIMERS.has(id));
   check(
-    '现有 profile 没有任何一个写了 claim（否则等于偷偷接管）',
-    claimedIds.length === 0,
-    claimedIds.join(','),
+    '只有已知的 profile 写 claim（多出来的要逐个确认）',
+    unexpected.length === 0,
+    `意外写了 claim 的：${unexpected.join(',') || '无'}；已知：${claimedIds.join(',') || '无'}`,
   );
 
   /* 三个出口的默认值：一个都不写时全是 undefined */

@@ -100,7 +100,7 @@ import { NULL_STRATEGIST } from './ai-strategist.ts';
 import type { Strategist } from './ai-strategist.ts';
 import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from './ai-meta.ts';
 import { unitAiAddsOf, unitAiWarn } from './unit-ai.ts';
-import { claimedIdleIds, nextClaimedAction } from './unit-ai-turn.ts';
+import { claimedIdleIds, nextClaimedAction, primeUnitClaims } from './unit-ai-turn.ts';
 import { SKILL_AI_HINTS } from './skill-hooks.ts';
 import {
   COMMIT_BUILD_BONUS,
@@ -7583,8 +7583,10 @@ export function aiNextAction(
    * 放在所有 AI 版本的入口第一行，是为了让"接管"高于 AI：
    * 换新 AI、甚至换空壳，接管的兵照样动。这是这一层存在的全部理由。
    */
+  /* 接管层优先：先把接管表填满（AI 要靠它剔掉被接管的兵），再问有没有动作 */
   const claimed = nextClaimedAction(s, rejected);
   if (claimed) return claimed;
+  primeUnitClaims(s);
 
   const me = s.current;
   if (orderDirectiveOf(s, me).strategy !== 'hold') {

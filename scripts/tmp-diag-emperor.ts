@@ -42,7 +42,7 @@ while (guard++ < 200 && !s.winner) {
     lastTurn = turn;
     console.log(
       `T${turn} [C] 仙帝 ${e.x},${e.y} 血${Math.round(e.hp)} 龄${e.age} 寿${e.custom?.lifespan ?? '-'} ` +
-        `out=${e.custom?.outTurns ?? '-'} 离家${dist(e, home)} 敌城${s.cities.filter((c) => c.owner !== 'C' && !c.ruined).length}`,
+        `out=${e.custom?.outTurns ?? '-'} 离家${dist(e, home)} phase=${e.custom?.phase ?? '-'}`,
     );
   }
 

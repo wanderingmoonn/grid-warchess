@@ -90,6 +90,29 @@ export function resetUnitClaimCache(): void {
   /* 存的是局面字段，没有全局状态可清；留给测试调用保持接口稳定 */
 }
 
+/**
+ * 这个兵这一回合还能不能做这类动作？按引擎自己的标记判断。
+ *
+ * 为什么不用 `rejected`：被拒的动作才进 `rejected`，**成功的不进**。
+ * 而这里要挡的恰恰是"成功过的"——第一条 MOVE 成功了，第二手还提它。
+ */
+function alreadyDone(u: Unit, action: Action): boolean {
+  switch (action.type) {
+    case 'MOVE':
+    case 'LOAD':
+    case 'UNLOAD':
+      return u.moved === true;
+    case 'ATTACK':
+    case 'SIEGE':
+    case 'HERO_SKILL':
+    case 'USE_DEVICE':
+    case 'BUILD':
+      return u.acted === true;
+    default:
+      return false;
+  }
+}
+
 /** 一个席位的敌人 / 自己人（含同盟队友）。和 AI 内部那套口径一致 */
 function sidesOf(s: GameState, me: PlayerId): { foes: Unit[]; allies: Unit[] } {
   const foes: Unit[] = [];
@@ -102,6 +125,34 @@ function sidesOf(s: GameState, me: PlayerId): { foes: Unit[]; allies: Unit[] } {
 }
 
 /**
+ * 给扩展看的那份"局面"：**真局的单位 + view 的视野裁剪**。
+ *
+ * ── 为什么不直接传 `view` ──────────────────────────────────────
+ *
+ * `view` 是 `playerView().state`，一份独立克隆。扩展在 handler 里写
+ * `unit.custom`（记模式、记在外回合数）写的是克隆，**真局一字未变**——
+ * 下一回合读出来还是空的。实地症状：仙帝的 `phase` 永远是空，
+ * 状态机根本不转，它照旧一路往西。
+ *
+ * ── 为什么不直接传真局 ──────────────────────────────────────────
+ *
+ * 那扩展就能看见雾里没看见的敌人，boss 会隔墙开大，玩家一眼看出作弊。
+ *
+ * ── 于是：只把**自己这个兵**换成真局对象 ─────────────────────────
+ *
+ * 对自己那一席的兵来说，真局和 view 的坐标 / 血量 / custom 完全一样
+ * （view 只裁掉了看不见的敌人）。所以只换这一个单位的引用就够了，
+ * 其余都还是 view——既让 `custom` 写得回去，又不多看一个格。
+ */
+function liveView(s: GameState, view: GameState, u: Unit): GameState {
+  const real = s.units.find((x) => x.id === u.id);
+  if (!real || real === u) return view;
+  const units = view.units.map((x) => (x.id === u.id ? real : x));
+  /* 浅拷贝 view，只换 units 一张表；别的字段（tiles / overlays）照旧共用 */
+  return { ...view, units };
+}
+
+/**
  * 这个兵这一回合被接管了吗？问过就记下来，本回合不再问。
  *
  * 注意 `own` 传空数组：接管层的语义是"**先问扩展，它说了算**"，
@@ -110,16 +161,49 @@ function sidesOf(s: GameState, me: PlayerId): { foes: Unit[]; allies: Unit[] } {
  */
 function claimOf(s: GameState, view: GameState, u: Unit, sides: { foes: Unit[]; allies: Unit[] }): UnitClaim | null {
   const t = tableOf(s);
-  if (t.asked.includes(u.id)) return t.claims[u.id] ?? null;
-
+  /*
+   * ── 缓存什么、不缓存什么（2026-12-01 实地跑出来的）─────────────
+   *
+   * 一开始缓存的是**整个 `claim`（含动作）**，结果第二手拿到的还是第一手那份
+   * 动作——兵已经走过了，它还在提"走到那里"，执行方回一句"该单位本回合
+   * 已经移动过"。整回合就这么烧光。
+   *
+   * 现在只缓存**"这个兵接不接管"**这个判断（`asked`），动作每手重算。
+   * 为什么"接不接管"可以缓存：它只取决于这个兵自己的状态（寿元、模式），
+   * 一回合里不会变。而"下一步走哪"取决于战场，每手都在变。
+   */
+  /*
+   * 问过就用手上那份，**不再问**——除非"用完"了（下面见 `nextClaimedAction`）。
+   *
+   * 为什么这里可以缓存住：`claim` 给的是**这一回合的动作序列**，按顺序执行。
+   * 第一条做完了，下一手自然轮到第二条，不需要重新问 handler。
+   * 只有序列全部做完、或者序列里的东西被局面变化作废了，才重问。
+   */
+  const known = t.claims[u.id];
+  if (t.asked.includes(u.id) && known) return known;
   t.asked.push(u.id);
+  return reask(s, view, u, sides, t);
+}
+
+/** 问一次 handler，把"接不接管"记进表里，返回最新动作 */
+function reask(
+  s: GameState,
+  view: GameState,
+  u: Unit,
+  sides: { foes: Unit[]; allies: Unit[] },
+  t: NonNullable<GameState['aiUnitClaims']>,
+): UnitClaim | null {
   const def = view.unitTypes[u.type];
   if (!def) return null;
   /* 没写 aiProfile / 自主分 ≤ 0 的兵连表都不查——这一条保证了绝大多数兵零开销 */
   if (!unitAiOf(view, u)) return null;
 
   const claim = unitAiClaimsOf({
-    view,
+    /*
+     * `state` 传**真局的这个兵**：扩展会在里面写 `custom`（模式、在外回合数）。
+     * 传 view 的话写进克隆就丢了——仙帝的 `phase` 永远是空，状态机不转。
+     */
+    view: liveView(s, view, u),
     unit: u,
     def,
     api: abilityApi,
@@ -154,6 +238,29 @@ function claimOf(s: GameState, view: GameState, u: Unit, sides: { foes: Unit[]; 
  * 接管层没有全局视野，排序会引入 AI 该做的判断。
  * 一个兵这一手做完了，下一手回来继续扫，自然轮转。
  */
+/**
+ * 先把这一回合的接管表**填满**，再让 AI 跑。
+ *
+ * 为什么需要单独一步：AI 层要靠 `claimedIdleIds` 把被接管的兵从名单里剔掉，
+ * 而那张表只有"问过"才有内容。`nextClaimedAction` 在**找到第一个动作后
+ * 就返回了**，后面的兵还没问到——于是 AI 接手时看到的是"没被接管"，
+ * 照样派活。
+ *
+ * 所以入口先调一次本函数（不管有没有动作），把表填满；AI 再跑。
+ * 代价是每回合多扫一遍全席的 profile——被 `unitAiOf` 的零开销短路挡住，
+ * 没写 aiProfile 的兵连 handler 都不会调。
+ */
+export function primeUnitClaims(s: GameState): void {
+  const me = s.current;
+  const view = playerView(s, me, false, true).state;
+  const sides = sidesOf(view, me);
+  for (const u of view.units) {
+    if (u.owner !== me || u.hp <= 0) continue;
+    const real = s.units.find((x) => x.id === u.id) ?? u;
+    claimOf(s, view, real, sides);
+  }
+}
+
 export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): Action | null {
   const me = s.current;
   /*
@@ -165,20 +272,66 @@ export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): 
 
   for (const u of view.units) {
     if (u.owner !== me || u.hp <= 0) continue;
+    /*
+     * ── 读用 view，写用真局（2026-12-01 实地跑的坑）───────────────
+     *
+     * `view` 是 `playerView().state`，**一份独立克隆**。扩展在 handler 里改
+     * `unit.custom`（记模式、记在外回合）读写的是这份克隆——真局一个字没变，
+     * 下一回合读出来还是空的。症状：仙帝的 `phase` 永远是 `-`，状态机等于没跑。
+     *
+     * 所以这里把真局的单位换进去交给扩展：真局和 view 是同样的坐标和血量
+     * （view 只是把"看不见的敌人"裁掉了），对**自己的兵**来说信息完全等价，
+     * 换过去不会让扩展多看到任何东西。
+     */
+    const real = s.units.find((x) => x.id === u.id) ?? u;
     /* 本回合已经动完的兵不必再问：问了也白问，还多烧一次 handler */
     if (u.acted && u.moved) continue;
 
-    const claim = claimOf(s, view, u, sides);
+    const claim = claimOf(s, view, real, sides);
     if (!claim) continue;
 
     for (const action of claim.actions) {
-      if (rejected.has(aiActionKey(action))) continue;
+      const key = aiActionKey(action);
+      if (rejected.has(key)) continue;
+      /*
+       * **已经做过的那类动作不再提**。
+       *
+       * 引擎的规矩：一个兵一回合只能移动一次、攻击一次、放一次技能。
+       * 而接管层每一手都会从头返回"这个兵的第一条动作"——不按这个筛，
+       * 第一条成功的 MOVE 会被反复返回，执行方拿到的全是"该单位本回合
+       * 已经移动过"。实测里仙帝一回合被拒十几次，整回合白白烧光。
+       *
+       * 用引擎自己的 `moved` / `acted` 判断，不另造一套计数：
+       *   · MOVE / LOAD / UNLOAD → 看 `moved`
+       *   · ATTACK / SIEGE / HERO_SKILL / USE_DEVICE → 看 `acted`
+       */
+      /*
+       * 注意用 `real`（真局对象）判断，不是 `u`（view 里的快照）。
+       * view 是这一手**开始前**的克隆，`moved` / `acted` 停在旧值上——
+       * 拿它判断等于永远认为"还没做过"，重复提的问题就修不掉。
+       */
+      if (alreadyDone(real, action)) continue;
       return action;
     }
     /*
-     * 这一个兵的动作都被拒了（或者它本来就说"原地不动"）。
-     * **继续扫下一个**，不能因为它就整层放弃——别的兵可能还有话说。
+     * 这一个兵的动作全被筛掉了（都做过 / 都被拒 / 它本来就说"原地不动"）。
+     *
+     * 如果它**曾经给过动作**，说明局面已经变了（走完了、打完了），
+     * 重新问一次拿一份新的——否则它这一回合剩下的时间就废了。
+     * 重问只发生一次：新的一份再被筛空，就真的收手。
      */
+    if (claim.actions.length > 0) {
+      const t = s.aiUnitClaims;
+      const fresh = t ? reask(s, view, real, sides, t) : null;
+      if (fresh) {
+        for (const action of fresh.actions) {
+          if (rejected.has(aiActionKey(action))) continue;
+          if (alreadyDone(real, action)) continue;
+          return action;
+        }
+      }
+    }
+    /* **继续扫下一个**，不能因为它就整层放弃——别的兵可能还有话说 */
   }
   return null;
 }
@@ -197,9 +350,17 @@ export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): 
 export function claimedIdleIds(s: GameState): ReadonlySet<string> {
   const t = s.aiUnitClaims;
   if (!t || t.turn !== s.turn || t.current !== s.current) return EMPTY_IDS;
-  const out = new Set<string>();
-  for (const [id, rec] of Object.entries(t.claims)) if (rec.actions.length === 0) out.add(id);
-  return out;
+  /*
+   * **所有被接管的兵都算**，不只是"这一手没动作"的。
+   *
+   * 一开始只收 `actions.length === 0` 的，结果是：仙帝这一手把自己的动作
+   * 都做完了（移动过、打过、技能放完），接管层返回 null，**AI 就接过去派它
+   * 攻城**——实测 T60 冒出一次 `SIEGE c6`，正是这么来的。
+   *
+   * 语义上也只有这样才对：**接管是"这个兵归我"，不是"这一手归我"。**
+   * 被接管的兵这一回合 AI 一次都不许碰，做完了就老实待着。
+   */
+  return new Set(Object.keys(t.claims));
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();

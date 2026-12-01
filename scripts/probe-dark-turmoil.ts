@@ -335,14 +335,107 @@ section('9 仙帝');
   check(`甲 ${em.armor} 超过九级修士 ${r9.armor}`, em.armor > r9.armor);
   check(`段数 ${em.burst ?? 1} 不少于九级修士 ${r9.attacks}`, (em.burst ?? 1) >= r9.attacks);
 
-  // 出山：吃够就回家
-  const back = arena();
-  const e2 = back.mk('e', EMPEROR, 'B', 10, 10);
-  e2.custom = { lifespan: 200, dtInit: 1, outTurns: 12, homeX: 20, homeY: 10 };
-  e2.age = 135; // 寿元 65 ≥ 60
-  back.mk('sl', SLUMBER, 'B', 20, 10);
-  const out = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(back.s, e2));
-  check('寿元吃回 60 就回家', !!out.add?.some((x) => x.action.type === 'MOVE' || x.action.type === 'HERO_SKILL'), JSON.stringify(out.add));
+  /*
+   * 仙帝的四段循环（作者 2026-12-01 定），靠 `custom.phase` 记模式：
+   *   rest --寿元≤40--> out --寿元≥100 或 (≥75 且在外≥20回合)--> back --到家--> rest
+   *
+   * 判据只看"该在哪个模式"和"接管了没有"，不猜分数。
+   */
+  const cycle = (age: number, outTurns: number, phase?: 'rest' | 'out' | 'back', atHome = false) => {
+    const a = arena();
+    const e = a.mk('e', EMPEROR, 'B', 10, 10);
+    e.custom = { lifespan: 200, dtInit: 1, outTurns, homeX: atHome ? 10 : 20, homeY: atHome ? 11 : 10 };
+    if (phase) e.custom.phase = phase;
+    e.age = age;
+    a.mk('sl', SLUMBER, 'B', atHome ? 11 : 20, atHome ? 11 : 10);
+    a.mk('foe-1', 'militia', 'A', 30, 20);
+    return { s: a.s, e };
+  };
+
+  /* 休息中、寿元 100 → 不出山，交给总指挥 */
+  {
+    const { s, e } = cycle(100, 0, 'rest', true);
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(s, e));
+    check('休息中、寿元 100 → 接管但不出去（理由写的是"休息"）',
+      !!r.claim && (r.claim.reason ?? '').startsWith('休息'),
+      r.claim?.reason ?? '没接管');
+  }
+
+  /* 休息中、寿元掉到 40 → 出山 */
+  {
+    const { s, e } = cycle(160, 0, 'rest', true); // 寿元 40
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(s, e));
+    check('休息中、寿元 40 → 出山（接管）', !!r.claim && (r.claim.reason ?? '').startsWith('出山'),
+      r.claim?.reason ?? '没接管');
+  }
+
+  /* 出山中、寿元 58 → 继续出山（不是"寿元够就回家"） */
+  {
+    const { s, e } = cycle(142, 3, 'out');
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(s, e));
+    check('出山中、寿元 58 → 继续出山', !!r.claim && (r.claim.reason ?? '').startsWith('出山'),
+      r.claim?.reason ?? '没接管');
+  }
+
+  /* 出山中、寿元 75、在外 19 回合 → 还没打够，继续 */
+  {
+    const { s, e } = cycle(125, 19, 'out');
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(s, e));
+    check('出山中、寿元 75 但只在外 19 回合 → 仍出山', !!r.claim && (r.claim.reason ?? '').startsWith('出山'),
+      r.claim?.reason ?? '没接管');
+  }
+
+  /* 出山中、寿元 75、在外 20 回合 → 打够了，回城 */
+  {
+    const { s, e } = cycle(125, 20, 'out');
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(s, e));
+    check('出山中、寿元 75 且满 20 回合 → 回城', !!r.claim && (r.claim.reason ?? '').startsWith('回城'),
+      r.claim?.reason ?? '没接管');
+  }
+
+  /* 出山中、寿元补到 100 → 立刻回城 */
+  {
+    const { s, e } = cycle(100, 5, 'out');
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(s, e));
+    check('出山中、寿元补到 100 → 回城', !!r.claim && (r.claim.reason ?? '').startsWith('回城'),
+      r.claim?.reason ?? '没接管');
+  }
+
+  /* 回城中、到家 → 转休息，放手 */
+  {
+    const { s, e } = cycle(100, 5, 'back', true);
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(s, e));
+    check('回城中、已经到沉眠地 → 转休息且原地不动（0 条动作）',
+      !!r.claim && r.claim.actions.length === 0,
+      JSON.stringify(r.claim ?? null));
+  }
+
+  /* 出山中、寿元 8 → 先吃身边的自己人 */
+  {
+    const a = arena();
+    const e = a.mk('e', EMPEROR, 'B', 10, 10);
+    e.custom = { lifespan: 200, dtInit: 1, outTurns: 5, homeX: 20, homeY: 10, phase: 'out' };
+    e.age = 192; // 寿元 8
+    a.mk('sl', SLUMBER, 'B', 20, 10);
+    a.mk('snack', SHADE, 'B', 11, 10); // 贴身的小弟
+    a.mk('foe-1', 'militia', 'A', 30, 20);
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(a.s, e));
+    const devours = (r.claim?.actions ?? []).filter((x) => x.type === 'HERO_SKILL' && x.skillId === 'devour');
+    check('寿元 8 → 第一个动作就是吞噬身边的自己人', devours.length > 0,
+      JSON.stringify(r.claim?.actions ?? []));
+  }
+
+  /* 出山时视野里只有城、没有兵：不该出现 SIEGE */
+  {
+    const a = arena();
+    const e = a.mk('e', EMPEROR, 'B', 10, 10);
+    e.custom = { lifespan: 200, dtInit: 1, outTurns: 3, homeX: 20, homeY: 10 };
+    e.age = 165;
+    a.mk('sl', SLUMBER, 'B', 20, 10);
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(a.s, e));
+    const sieges = (r.claim?.actions ?? []).filter((x) => x.type === 'SIEGE').length;
+    check('出山时视野里没有敌人：一个攻城动作都不提', sieges === 0, `提了 ${sieges} 个`);
+  }
 
   // 吞噬：骨灰罐不是食物
   const banned = arena();

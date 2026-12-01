@@ -30,7 +30,7 @@ import type { Expansion } from './expansions.ts';
 import { DAMAGE_STAGE, HIT_STAGE, STRIKE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import type { AbilityDef } from './abilities.ts';
-import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import type { Action, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
 import { registerStatus } from './statuses.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult, UnitAiCandidate } from './expansions.ts';
@@ -55,34 +55,36 @@ const SLUMBER_RADIUS = 2;
 const STARVE_LEFT = 8;
 /** 周围（这个格数内）敌人少于这个数，就算"不够吃" */
 const STARVE_FOES = 2;
-/** 出山之后，寿元回到这个数就回去（"吃到够用"） */
-const HARVEST_HOME_LEFT = 60;
-/** 在外最多待这么多回合，之后就算没吃够也往家走 */
-const HARVEST_MAX_OUT = 40;
-/** 但寿元低于这个数就不算"没吃够"——那时候它还得继续找吃的 */
-const HARVEST_HUNGRY_LEFT = 30;
+/** 寿元掉到这个数才出山（作者 2026-12-01 定：剩余 40） */
+const HARVEST_WAKE_LEFT = 40;
+/** 寿元补到这个数，立刻回城（"补够了"） */
+const HARVEST_FULL_LEFT = 100;
+/** 寿元到这个数以上、且在外面待够了，也可以回城（"没补够但也该回去了"） */
+const HARVEST_ENOUGH_LEFT = 75;
+/** 出山最多待这么多回合（自己回合数，不是总回合数） */
+const HARVEST_MAX_OUT = 20;
 
 /**
  * 「出山」：仙帝的来去循环。
  *
  * 两件事：**记住沉眠地在哪**，以及**什么时候该回去**。
  *
- * 回去的判据（作者给的，两条任一成立）：
- *   · 寿元吃掉够用了（回到 `HARVEST_HOME_LEFT`）；
- *   · 在外超过 `HARVEST_MAX_OUT` 个回合、且寿元还在 `HARVEST_HUNGRY_LEFT` 以上
+ * 回去的判据（作者 2026-12-01 给，两条任一成立）：
+ *   · 寿元补够了（回到 `HARVEST_FULL_LEFT` = 100）；
+ *   · 在外待满 `HARVEST_MAX_OUT` = 20 个回合、且寿元还在 `HARVEST_ENOUGH_LEFT` = 75 以上
  *     ——"没吃够也得回去了"。
  *
- * 注意第三条的用意：寿元已经掉到 30 以下时**不算没吃够**，它还得继续找吃的。
- * 所以这个兵不是"出门 40 回合必回家"，而是"40 回合后，只要不是快饿死就回家"。
+ * 注意第三条的用意：寿元已经掉到 75 以下时**不算没吃够**，它还得继续找吃的。
+ * 所以这个兵不是"出门 20 回合必回家"，而是"20 回合后，只要寿元不低就回家"。
  *
  * 没有这条之前它出山就一路往西，永远不回来——玩家顶不住，剧本也散架了。
  */
 const EMPEROR_CYCLE: AbilityDef = {
   id: 'emperor-cycle',
   name: '出山',
-  summary: `寿元回到 ${HARVEST_HOME_LEFT} 就回沉眠地；在外超过 ${HARVEST_MAX_OUT} 回合且寿元还在 ${HARVEST_HUNGRY_LEFT} 以上，也会回去。`,
+  summary: `寿元剩 ${HARVEST_WAKE_LEFT} 才出山；补到 ${HARVEST_FULL_LEFT} 就回沉眠地，或者在外待满 ${HARVEST_MAX_OUT} 个回合且寿元还在 ${HARVEST_ENOUGH_LEFT} 以上也会回去。`,
   group: 'support',
-  valueLabel: () => `寿元 ≥ ${HARVEST_HOME_LEFT} 就回巢`,
+  valueLabel: () => `寿元 ${HARVEST_WAKE_LEFT} 出山 · ${HARVEST_FULL_LEFT} 回巢`,
   hooks: {
     onTurnStart: [
       {
@@ -3304,6 +3306,86 @@ function mortalIsOut(state: GameState, u: Unit): boolean {
  * 分数为什么要这么高：它的自主分只有 0.35，`240 × 0.35 = 84`，
  * 还得高过普通进攻（≈6~20），所以给足。
  */
+/**
+ * 仙帝的行为逻辑：**四段循环**。
+ *
+ * ── 作者定的规则（2026-12-01）────────────────────────────────────
+ *
+ *   · 寿元 ≤ 40        → **出山**：朝最近的敌方单位移动，**不攻击城市**，
+ *                        攻击视野内生命值最高的单位；
+ *   · 寿元 ≤ 10        → 出山途中的特例：**吞噬最近的己方单位**紧急补寿元；
+ *   · 寿元 ≥ 100       → **回城**：暗影跳跃最快速度回沉眠地；
+ *   · 寿元 ≥ 75 且出山 ≥ 20 回合 → **回城**（打够了就回来，别死在外面）。
+ *
+ * 于是它有了一个真正的循环：
+ *
+ * ```
+ *   沉眠地内 寿元 −1/回合  → 掉到 40 → 出山（−2/回合，吃人 +10/个）
+ *      ↑                                        ↓
+ *      └──── 回到沉眠地 ← 涨到 100（或打够 20 回合且 ≥75）
+ * ```
+ *
+ * ── 为什么必须用 `claim`，不能再用 `add` ────────────────────────
+ *
+ * 以前这套逻辑走的是 `add`：往候选表里塞动作、乘自主分（0.35）、
+ * 然后和总指挥的候选一起排序。结果是"回家"240×0.35=84 分，
+ * 说不过总指挥的拆迁分——实机里它从开局就直奔各城、一次没回过家。
+ *
+ * `claim` 是"整回合归我"，总指挥闭嘴。所以"不打城"这条才真的生效：
+ * **不是分数压得住，是压根没给它提攻城的机会。**
+ *
+ * ── 几个刻意的选择 ──────────────────────────────────────────────
+ *
+ * · **不打城**：视野里只剩城也不砸。玩家因此能看着它逼近并做应对，
+ *   这一关的节奏才立得住。
+ * · **吃自己人**：帝骸渡里 C 席无城，口粮就是它自己分裂出来的暗影。
+ *   吃不吃由 `left <= STARVE_LEFT(10)` 卡住，平时不碰。
+ * · **不接管时返回 null**：沉眠地里寿元还够、既不必出山也不必回城时，
+ *   它什么都不做——但不返回 `claim: []`，因为那时交给总指挥也合理
+ *   （万一有敌人摸到沉眠地门口，它该还手）。
+ */
+/**
+ * 仙帝的行为逻辑：**四段循环**（作者 2026-12-01 定）。
+ *
+ * ── 规则（照抄作者原话）────────────────────────────────────────
+ *
+ *   · 寿元稀少时（剩余 40）进入**出山模式**，朝最近的敌方单位移动，
+ *     **不攻击城市**，攻击视野内生命值最高的单位；
+ *   · 寿元快耗尽时（剩余 10）开始**吞噬最近的己方单位**紧急补充寿元；
+ *   · 寿元补充足够（剩余 100）时进入**回城模式**，通过暗影跳跃最快回沉眠地休息；
+ *   · 寿元补充得不够（剩余 75）但出山时间太久（20 回合）时也进入回城模式。
+ *
+ * ── 为什么要一个模式标记 ────────────────────────────────────────
+ *
+ * 光看"寿元多少 / 在外面多久"分不清两件事：
+ *
+ *   寿元 75、在外 19 回合 → 要继续打（还没打够 20 回合）
+ *   寿元 58、在外 3 回合  → 该回家（它压根没出过山）
+ *
+ * 两条都是"寿元 > 40 且在外面"，**判据完全一样**。差别只在于
+ * "它这会儿是不是处于出山状态"。所以必须先记住自己在哪个模式。
+ *
+ * 存 `custom.phase`，四个值：
+ *   · `rest` —— 在沉眠地里歇着（寿元自己往回长）；
+ *   · `out`  —— 出山中（打人、吃人）；
+ *   · `back` —— 回城中（往沉眠地赶）。
+ *
+ * ── 转换（只有这四条，不多不少）────────────────────────────────
+ *
+ * ```
+ *   rest --寿元 ≤ 40--> out
+ *   out  --寿元 ≥ 100--> back
+ *   out  --寿元 ≥ 75 且在外 ≥ 20 回合--> back
+ *   back --到沉眠地--> rest
+ * ```
+ *
+ * ── 为什么必须用 `claim`，不能再用 `add` ────────────────────────
+ *
+ * 以前这套走 `add`：往候选表里塞动作、乘自主分（0.35）、再和总指挥一起排序。
+ * 结果是"回家"240×0.35=84 分说不过总指挥的拆迁分——实机里它从开局就
+ * 直奔各城、一次没回过家。`claim` 是"整回合归我"，总指挥闭嘴。
+ * **"不打城"才因此真的生效：不是分数压得住，是压根没给它提的机会。**
+ */
 const EMPEROR_CYCLE_AI: UnitAiProfile = {
   id: 'emperor-cycle',
   handler: (c: UnitAiCtx): UnitAiResult => {
@@ -3311,70 +3393,127 @@ const EMPEROR_CYCLE_AI: UnitAiProfile = {
     const homeX = Number(unit.custom?.homeX ?? NaN);
     const homeY = Number(unit.custom?.homeY ?? NaN);
     const home = Number.isFinite(homeX) && Number.isFinite(homeY) ? { x: homeX, y: homeY } : null;
-    const out = !inSlumber(state, unit);
     const left = yearsLeft(unit);
     const outTurns = Number(unit.custom?.outTurns ?? 0);
+    const atHome = inSlumber(state, unit);
 
-    if (home && out) {
-      const shouldReturn =
-        left >= HARVEST_HOME_LEFT || (outTurns > HARVEST_MAX_OUT && left > HARVEST_HUNGRY_LEFT);
-      if (shouldReturn) {
-        const gap = dist(unit, home);
-        if (gap === 0) return {};
-        /*
-         * 回家也用它自己的暗影跳跃：8 格暗影铺出去之后，"跳一段再走"比纯走快得多。
-         * 只在不亏的时候跳（至少省 3 格），否则老实走。
-         */
-        if (canStep(c) && gap > 4) {
-          const jump = bestShadowJump(c, (x, y) => -dist({ x, y }, home));
-          if (jump && dist({ x: jump.x, y: jump.y }, home) <= gap - 3) {
-            return {
-              add: [
-                {
-                  action: { type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: jump.x, targetY: jump.y },
-                  score: 245,
-                },
-              ],
-            };
-          }
+    /* ── 状态机：先算这一回合该在哪个模式 ─────────────────────── */
+    const raw = unit.custom?.phase;
+    let phase: 'rest' | 'out' | 'back' =
+      raw === 'out' || raw === 'back' || raw === 'rest' ? raw : atHome ? 'rest' : 'rest';
+
+    if (phase === 'rest') {
+      /* 寿元低到 40 才出山 */
+      if (left <= HARVEST_WAKE_LEFT) phase = 'out';
+    }
+    if (phase === 'out') {
+      const full = left >= HARVEST_FULL_LEFT;
+      const longEnough = left >= HARVEST_ENOUGH_LEFT && outTurns >= HARVEST_MAX_OUT;
+      if (full || longEnough) phase = 'back';
+    }
+    if (phase === 'back' && atHome) phase = 'rest';
+
+    /* 写回：`custom` 是不可变对象，每次换新的一份 */
+    if (unit.custom?.phase !== phase) {
+      unit.custom = { ...(unit.custom ?? {}), phase };
+    }
+
+    /* ──rest：回巢待着，**也接管**（作者 2026-12-01 定）───────────
+     *
+     * 一开始这一支是"返回 null 交给总指挥"，理由是"真有敌人摸到门口它该还手"。
+     * 实测不行：总指挥会让它从沉眠地一路往西走 26 格，只是不砸城而已——
+     * 那不是"缩在沉眠地里"，只是"安静地满地图跑"。
+     *
+     * 所以休息阶段也接管：
+     *   · 不在沉眠地 → 往回走（开局它生在沉眠地外 3 格，这一支会把它带回去）；
+     *   · 已经在沉眠地 → claim 空动作，原地不动。
+     *
+     * "敌人摸到门口怎么办"交给关卡设计：真要它守卫沉眠地，
+     * 那是"寿元低到 40 就该出山"的活，不该让它在休息期自己去打。
+     */
+
+    /**
+     * 往沉眠地方向挪：跳一段，跳不到就老实走。
+     *
+     * **进到沉眠地半径内就停**，不是"走到沉眠地那一格才算到"。
+     * 判"在不在沉眠地"用的就是这个半径（`SLUMBER_RADIUS`），
+     * 走到边上就算到家了——再往里挪一格是白走的，而且会看起来像没停稳。
+     */
+    const marchHome = (): Action[] => {
+      if (!home) return [];
+      const gap = dist(unit, home);
+      if (gap <= SLUMBER_RADIUS) return [];
+      const acts: Action[] = [];
+      if (canStep(c) && gap > 4) {
+        const jump = bestShadowJump(c, (x, y) => -dist({ x, y }, home));
+        if (jump && dist({ x: jump.x, y: jump.y }, home) <= gap - 3) {
+          acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: jump.x, targetY: jump.y });
         }
-        const walk = steps(c, Math.max(1, c.def.move))
-          .filter((p) => p.d > 0)
-          .sort((a, b) => dist(a, home) - dist(b, home))[0];
-        if (walk && dist(walk, home) < gap) {
-          return { add: [{ action: { type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y }, score: 240 }] };
-        }
-        return {};
+      }
+      const walk = steps(c, Math.max(1, c.def.move))
+        .filter((p) => p.d > 0)
+        .sort((a, b) => dist(a, home) - dist(b, home))[0];
+      if (walk && dist(walk, home) < gap) {
+        acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
+      }
+      return acts;
+    };
+
+    /* ── rest / back：都是"往沉眠地走"，只是理由不同 ───────────── */
+    if (phase === 'rest' || phase === 'back') {
+      const why =
+        phase === 'rest'
+          ? `休息：寿元 ${left}，回巢待着`
+          : `回城：寿元 ${left}，在外 ${outTurns} 回合`;
+      return { claim: { actions: marchHome(), reason: why } };
+    }
+
+    /* ── out：出山 ─────────────────────────────────────────────── */
+    const acts: Action[] = [];
+
+    /* 寿元见底（≤10）：先吃身边最近的自己人续命 */
+    if (left <= STARVE_LEFT) {
+      const bite = c.allies
+        .filter((a) => a.id !== unit.id && a.hp > 0 && dist(a, unit) <= 2 && !isDevourBanned(a.type))
+        .sort((a, b) => dist(a, unit) - dist(b, unit))[0];
+      if (bite) {
+        acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'devour', targetX: bite.x, targetY: bite.y });
       }
     }
-    if (!out) return {};
 
-    // 在外：打得到的就打（挑血最少的收人头），打不到就往最近的人挪
-    const add: UnitAiCandidate[] = [];
+    /* 打得到的：**挑血最高的那个**（作者定：视野内生命值最高的单位） */
     const range = c.def.range ?? 1;
-    const prey = c.foes.filter((f) => dist(f, unit) <= range).sort((a, b) => a.hp - b.hp)[0];
-    if (prey) add.push({ action: { type: 'ATTACK', unitId: unit.id, targetId: prey.id }, score: 170 });
-    const goal = c.foes.sort((a, b) => dist(a, unit) - dist(b, unit))[0];
+    const prey = c.foes
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
+      .sort((a, b) => b.hp - a.hp)[0];
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
+
+    /* 打不到的：朝最近的敌方单位靠 */
+    const goal = c.foes.filter((f) => f.hp > 0).sort((a, b) => dist(a, unit) - dist(b, unit))[0];
     if (goal) {
       const gap = dist(unit, goal);
-      // 走不够快的时候跳：暗影跳跃是它 8 格暗影之外唯一的机动手段
       if (canStep(c) && gap > range + 4) {
         const jump = bestShadowJump(c, (x, y) => -dist({ x, y }, goal));
         if (jump && dist({ x: jump.x, y: jump.y }, goal) <= gap - 3) {
-          add.push({
-            action: { type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: jump.x, targetY: jump.y },
-            score: 175,
-          });
+          acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: jump.x, targetY: jump.y });
         }
       }
       const walk = steps(c, Math.max(1, c.def.move))
         .filter((p) => p.d > 0)
         .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
       if (walk && dist(walk, goal) < gap) {
-        add.push({ action: { type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y }, score: 150 });
+        acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
       }
     }
-    return add.length ? { add } : {};
+
+    /*
+     * 出山期间**接管**：动作由我们自己排好，总指挥不许插手。
+     * 这样"不攻城"才是真的——不是分不够，是压根没给它提。
+     *
+     * 一个目标都没有时 `acts` 为空 = 接管了但原地不动。
+     * 这是对的：视野里什么都没有，走也没用（往哪走都是猜）。
+     */
+    return { claim: { actions: acts, reason: `出山：寿元 ${left}，在外 ${outTurns} 回合` } };
   },
 };
 
