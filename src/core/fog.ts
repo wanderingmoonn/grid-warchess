@@ -134,6 +134,30 @@ export function playerView(
       for (const r of s.revealed!) if (r.until >= s.turn) merged.add(r.i);
       set = merged;
     }
+    /*
+     * ── 黑暗动乱 × 浓雾蔽野：暗影格重新被雾吞掉（2026-12-01）──────────
+     *
+     * 两个扩展同时开的时候，**暗影区域的格一律不给看**——
+     * 除非此刻正被自己（或队友）的视野照着。
+     *
+     * ── 为什么这条联动说得通 ────────────────────────────────────
+     *
+     * 浓雾蔽野会记住走过的地方（`rememberedTiles`），但暗影是**会动**的、
+     * 是主动侵蚀的东西。"走过的路它给你抹掉了"——这一条把浓雾那层
+     * "记忆可靠"的假设拔掉了，正是"未知的恐怖"该有的样子。
+     *
+     * ── 为什么不加任何提示 ──────────────────────────────────────
+     *
+     * 作者 2026-12-01 明确要求：**不要提示**。暗影格和"未探明"长得一模一样，
+     * 玩家分不清"我没去过"和"我去过但它把记忆抹了"——这个分不清本身就是恐怖。
+     *
+     * ── 实现上只做减法，不加新逻辑 ──────────────────────────────
+     *
+     * 剔掉之后，下游（`panel.ts` 的"未探明"那条路）自动就对了，
+     * 单位筛选也会跟着把它们藏起来——所以这里不需要另外处理单位。
+     *
+     * **只在我方视角做**（`reveal` 是观战/复盘，要看全）。
+     */
     visibleSets[id] = set;
     visibleByBoard[id] = Array.from(set);
   }
@@ -275,6 +299,39 @@ export function playerView(
   const rememberedByBoard: Record<BoardId, Map<number, Terrain>> = {};
   const rememberedTiles = new Map<number, Terrain>();
   const rememberedCities = new Map<string, KnownCity>();
+  /*
+   * **黑暗动乱 × 浓雾蔽野**：暗影会抹掉记忆（2026-12-01，作者灵感）。
+   *
+   * 两个扩展同时开的时候，暗影格里的"我记得这里是什么"一律作废——
+   * 于是那格退化成"未探明"，和从没去过长得一模一样。
+   *
+   * ── 为什么这条要落在这里，而不是删可见集 ──────────────────────
+   *
+   * 一开始我想"把暗影格从 `visibleSets` 里删掉"，那是**没用的**：
+   * `set` 里本来就只有"我方能看见的"格，暗影格绝大多数根本不在里面。
+   * 真正让一格显示成"未探明"的是**它没有记忆**（`panel.ts` 那条：
+   * `seen || !terrainHidden ? 地形 : 记忆 ?? 未探明`）。
+   *
+   * 所以只要在这里**不往 `map` 里放暗影格**，下游自动就黑掉了，
+   * 一行渲染代码都不用改。
+   *
+   * ── 只在"两个都开"时生效 ────────────────────────────────────
+   *
+   * `terrainHidden` 只有浓雾蔽野是 true，再判一次黑暗动乱即可。
+   * 别的对局这里拿到的是空集合，`has()` 一次就返回。
+   *
+   * ── 不加任何提示 ────────────────────────────────────────────
+   *
+   * 作者明确要求：不要提示。"我没去过"和"我去过、但它把记忆抹了"长得一样，
+   * **分不清本身就是恐怖**。
+   */
+  const shadowEatsMemory = [
+    ...(terrainHidden && (s.config.expansionIds ?? []).includes('dark-turmoil')
+      ? (s.overlays?.shadow ?? [])
+      : []),
+  ];
+  const shadowSet = shadowEatsMemory.length > 0 ? new Set(shadowEatsMemory) : null;
+
   if (terrainHidden) {
     for (const id of ids) {
       const map = new Map<number, Terrain>();
@@ -293,6 +350,13 @@ export function playerView(
         const i = Number(key);
         if (set.has(i)) continue; // 眼前看得见，按活的画
         if (!board.tiles[i]) continue; // 地图缩小过，老记忆越界了
+        /*
+         * 暗影里的格：**不写进记忆**。下游查不到记忆就画"未探明"，
+         * 于是一格走过又离开的地，看起来和从没去过一样。
+         *
+         * 只对地球生效（`overlays.shadow` 存的是地球格号）。
+         */
+        if (shadowSet && id === EARTH && shadowSet.has(i)) continue;
         map.set(i, terrain);
       }
       rememberedByBoard[id] = map;

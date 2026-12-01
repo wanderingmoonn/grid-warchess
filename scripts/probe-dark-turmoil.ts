@@ -53,7 +53,8 @@ import {
   DARK_TURMOIL,
 } from '../src/core/dark-turmoil-packs.ts';
 import { LEVELS } from '../src/core/level.ts';
-import type { GameState, PlayerId, Unit } from '../src/core/types.ts';
+import { playerView } from '../src/core/fog.ts';
+import type { GameState, PlayerId, Terrain, Unit } from '../src/core/types.ts';
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -1258,6 +1259,54 @@ section('3.16 面板只印有变量的');
     !panel(SHADOW_LORD).some((l) => l.includes('衰败')),
     '',
   );
+}
+
+/* ── 3.17 黑暗动乱 × 浓雾蔽野：暗影会抹掉记忆（2026-12-01）─────────
+ *
+ * 两个扩展同时开时，暗影格里的"我记得这里是什么"一律作废，
+ * 那格退化成"未探明"——和从没去过长得一模一样。
+ *
+ * 钉三件事：
+ *   · 暗影格没有记忆；
+ *   · **非暗影格的记忆照常保留**（不能一删了之）；
+ *   · 只开黑暗动乱、不开浓雾时，记忆行为完全不变。
+ */
+section('3.17 暗影抹掉记忆');
+{
+  /** 造一局：所有格都先写进记忆，再指定哪些格在暗影里 */
+  const withShadow = (exps: string[], shadowCells: number[]) => {
+    const s = createMatch(
+      { ...DEFAULT_CONFIG, size: 20, startEra: 6, aiAlly: false, aiOpponent: false, expansionIds: exps } as never,
+      11,
+    );
+    s.fog = true;
+    s.units = [
+      { id: 'a1', type: SHADE, owner: 'A', x: 5, y: 5, hp: 30, kills: 0, moved: false, acted: false } as Unit,
+    ];
+    s.current = 'A';
+    const tiles: Record<number, string> = {};
+    for (let i = 0; i < 400; i += 1) tiles[i] = 'plain';
+    (s.memory.A as { tiles?: Record<number, string> }).tiles = tiles;
+    s.overlays = { shadow: shadowCells };
+    return s;
+  };
+  const BASE = ['dark-turmoil', 'cultivation', 'era-arms', 'naval', 'air'];
+  const SHADOW_CELL = 10 * 20 + 10; // (10,10)
+  const FREE_CELL = 9 * 20 + 10; // (9,10)，紧挨着但不在暗影里
+
+  const both = playerView(withShadow([...BASE, 'blackout'], [SHADOW_CELL]), 'A');
+  const bothMem = both.rememberedTiles as Map<number, Terrain>;
+  check('两个都开：暗影格没有记忆', !bothMem.has(SHADOW_CELL), '');
+  check('两个都开：紧邻的非暗影格记忆照常保留', bothMem.has(FREE_CELL), '');
+
+  /*
+   * 只开黑暗动乱、不开浓雾：`terrainHidden` 是 false，整段记忆逻辑不跑，
+   * 所以这里断的是"行为没变"——不做任何断言反而是最好的断言，
+   * 于是改成一个具体检查：记忆地图为空（和改动前一模一样）。
+   */
+  const solo = playerView(withShadow(BASE, [SHADOW_CELL]), 'A');
+  check('只开黑暗动乱：terrainHidden 为 false', solo.terrainHidden === false, '');
+  check('只开黑暗动乱：记忆行为不变（读不到记忆）', (solo.rememberedTiles as Map<number, Terrain>).size === 0, '');
 }
 
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
