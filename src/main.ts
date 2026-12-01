@@ -140,18 +140,16 @@ import {
   cellAtPoint,
   coordsFromEvent,
   fitBoardBox,
-  isDefaultAngledCamera,
   refreshAngledBoardMotion,
   refreshCellVar,
   renderActiveBoard,
-  resetAngledBoardCamera,
-  setAngledBoardCamera,
   setAngledBoardHover,
 } from './ui/board.ts';
 import { bindBoardScrollControls } from './ui/board-scroll-controls.ts';
 import { renderBoardList } from './ui/board-list.ts';
 import { bindReplayFileInput } from './ui/replay-file-input.ts';
-import { DEFAULT_ANGLED_CAMERA, angledBoardSize, clampAngledCamera, type AngledCamera } from './ui/angled-camera.ts';
+import { angledBoardSize } from './ui/angled-camera.ts';
+import { createBoardRotation } from './ui/board-rotation.ts';
 import { toast } from './ui/toast.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
 import { actionFeedback, combatCuesHtml, combatForecastHtml, combatResultCues, forecastCombat } from './ui/combat-feedback.ts';
@@ -1600,7 +1598,7 @@ function renderPaintedCells(cells: number[]): void {
     if (y < state.h - 1) ids.add(i + state.w);
   }
   renderActiveBoard(boardEl, activeBoardView(view), boardUiFor(lastBoardUi, activeBoardId),
-    canUseAngledBoard() && preferAngledBoard, angledCam, ids);
+    canUseAngledBoard() && boardRotation.prefersAngled, boardRotation.camera, ids);
 }
 
 function render(): void {
@@ -1730,7 +1728,7 @@ function render(): void {
   const scopedView = activeBoardView(view);
   const scopedUi = boardUiFor(boardUi, activeBoardId);
   const wasAngled = boardEl.classList.contains('has-angled-view');
-  renderActiveBoard(boardEl, scopedView, scopedUi, canUseAngledBoard() && preferAngledBoard, angledCam, undefined, render);
+  renderActiveBoard(boardEl, scopedView, scopedUi, canUseAngledBoard() && boardRotation.prefersAngled, boardRotation.camera, undefined, render);
   const angled = boardEl.classList.contains('has-angled-view');
   syncAngleControls();
   if (wasAngled !== angled) boardDirty = true;
@@ -1906,158 +1904,24 @@ function render(): void {
  */
 const ZOOM_STEPS = [1, 1.5, 2, 3];
 let boardZoom = 1;
-const ANGLED_BOARD_KEY = 'warchess:board-angle';
-const ANGLED_CAM_KEY = 'warchess:board-angle-cam';
-let preferAngledBoard = (() => {
-  const view = new URLSearchParams(location.search).get('view');
-  if (view === 'angled' || view === 'flat') return view === 'angled';
-  /*
-   * 2026-11-29：**默认斜俯视**（用户点名）。
-   *
-   * 注意三条：
-   *   ① 存过 `0` 的人（自己切回正俯视的）保持正俯视——默认值只影响"从没选过"的；
-   *   ② `?view=flat` 仍然能强制正俯视（分享链接、排障、截图用）；
-   *   ③ 存不了 localStorage（隐私模式）时也按斜俯视走，别因为一次异常掉回平面。
-   */
-  try {
-    const saved = localStorage.getItem(ANGLED_BOARD_KEY);
-    return saved === null ? true : saved === '1';
-  } catch { return true; }
-})();
-let angledCam: AngledCamera = (() => {
-  try {
-    const raw = localStorage.getItem(ANGLED_CAM_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<AngledCamera>;
-      if (typeof parsed.yaw === 'number') {
-        return clampAngledCamera({ yaw: parsed.yaw, tilt: DEFAULT_ANGLED_CAMERA.tilt });
-      }
-    }
-  } catch {}
-  return { ...DEFAULT_ANGLED_CAMERA };
-})();
-let angleHudTimer = 0;
-let angleHintShown = false;
-
-function saveAngledCam(): void {
-  try { localStorage.setItem(ANGLED_CAM_KEY, JSON.stringify(angledCam)); } catch {}
-}
-
-function showAngleHud(text: string, autoHideMs = 0): void {
-  angleHudEl.textContent = text;
-  angleHudEl.hidden = false;
-  window.clearTimeout(angleHudTimer);
-  if (autoHideMs > 0) {
-    angleHudTimer = window.setTimeout(() => {
-      angleHudEl.hidden = true;
-    }, autoHideMs);
-  }
-}
-
-function formatAngleHud(cam: AngledCamera): string {
-  const yawDeg = Math.round((cam.yaw * 180) / Math.PI) % 360;
-  return `旋转 ${yawDeg}° · 右键/中键拖转 360° · 双击中键复位`;
-}
-
-function rotateBoardAngle(deltaRad: number): void {
-  if (!boardEl.classList.contains('has-angled-view')) return;
-  const center = boardZoom > 1 ? boardCamera() : null;
-  const updated = setAngledBoardCamera(boardEl, {
-    yaw: angledCam.yaw + deltaRad,
-    tilt: DEFAULT_ANGLED_CAMERA.tilt,
-  });
-  if (updated) {
-    angledCam = updated;
-    saveAngledCam();
-    boardDirty = true;
-    fitBoard();
-    if (center) centerBoardCamera(center);
-    syncAngleControls();
-    showAngleHud(formatAngleHud(angledCam), 1100);
-  }
-}
-
-function syncAngleControls(): void {
-  const canAngle = canUseAngledBoard();
-  const angled = boardEl.classList.contains('has-angled-view');
-  const angleToggle = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle"]');
-  const angleReset = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle-reset"]');
-  const angleLeft = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle-left"]');
-  const angleRight = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle-right"]');
-  const sep = boardWrapEl.querySelector<HTMLElement>('.zoom-sep');
-  if (angleToggle) {
-    angleToggle.hidden = !canAngle;
-    const label = angleToggle.querySelector<HTMLElement>('[data-label]');
-    const nextText = angled ? '斜俯视' : '正俯视';
-    if (label) {
-      if (label.textContent !== nextText) label.textContent = nextText;
-    } else {
-      angleToggle.textContent = nextText;
-    }
-    const ico = angleToggle.querySelector<HTMLElement>('[data-ref="angle-ico"]');
-    if (ico && ico.dataset.mode !== (angled ? 'iso' : 'flat')) {
-      ico.dataset.mode = angled ? 'iso' : 'flat';
-      ico.innerHTML = uiIcon(angled ? 'iso' : 'flat');
-    }
-    angleToggle.setAttribute('aria-pressed', String(angled));
-    angleToggle.title = angled
-      ? '切回正俯视（按住右键或中键可 360° 拖转视角，双击中键复位）'
-      : '切换至斜俯视（支持 360° 自由旋转视角）';
-  }
-  if (angleLeft) angleLeft.hidden = !angled;
-  if (angleRight) angleRight.hidden = !angled;
-  if (angleReset) {
-    angleReset.hidden = !angled || isDefaultAngledCamera(boardEl);
-  }
-  if (sep) {
-    sep.hidden = !canAngle;
-  }
-}
-
-function canUseAngledBoard(): boolean {
-  return typeof window.CanvasRenderingContext2D === 'function' && activeBoardId === EARTH &&
-    !godMode() && !tutorial.tutorialOn();
-}
-
-function resetBoardAngle(): void {
-  if (!boardEl.classList.contains('has-angled-view')) return;
-  const previous = boardCamera();
-  angledCam = resetAngledBoardCamera(boardEl) ?? { ...DEFAULT_ANGLED_CAMERA };
-  saveAngledCam();
-  boardDirty = true;
-  fitBoard();
-  centerBoardCamera(previous);
-  syncAngleControls();
-  showAngleHud('已复位默认视角', 1400);
-}
-
-function toggleBoardAngle(): void {
-  if (!canUseAngledBoard()) return;
-  const viewport = boardScrollEl.getBoundingClientRect();
-  const anchor = cellAtPoint(boardEl, viewport.left + boardScrollEl.clientWidth / 2, viewport.top + boardScrollEl.clientHeight / 2);
-  const previous = boardCamera();
-  preferAngledBoard = !preferAngledBoard;
-  try { localStorage.setItem(ANGLED_BOARD_KEY, preferAngledBoard ? '1' : '0'); } catch {}
-  const url = new URL(location.href);
-  if (url.searchParams.has('view')) {
-    url.searchParams.set('view', preferAngledBoard ? 'angled' : 'flat');
-    history.replaceState(history.state, '', url);
-  }
-  clearCombatPreview();
-  clearActionFeedback();
-  render();
-  const point = anchor && (angledBoardMarker(boardEl, anchor.x, anchor.y) ??
-    [(anchor.x + 0.5) / state.w, (anchor.y + 0.5) / state.h]);
-  centerBoardCamera(point ? { x: point[0], y: point[1] } : previous);
-  if (preferAngledBoard && boardEl.classList.contains('has-angled-view')) {
-    if (!angleHintShown) {
-      angleHintShown = true;
-      showAngleHud('斜俯视已开启 · 按住右键/中键可 360° 拖转，双击中键复位', 2600);
-    }
-  } else {
-    angleHudEl.hidden = true;
-  }
-}
+const boardRotation = createBoardRotation({
+  boardEl,
+  boardWrapEl,
+  boardScrollEl,
+  angleHudEl,
+  getBoardZoom: () => boardZoom,
+  getActiveBoardId: () => activeBoardId,
+  getBoardSize: () => state,
+  boardCamera: () => boardCamera(),
+  centerBoardCamera: (center) => centerBoardCamera(center),
+  fitBoard: () => fitBoard(),
+  markBoardDirty: () => { boardDirty = true; },
+  godMode,
+  clearCombatPreview,
+  clearActionFeedback,
+  render,
+});
+const { canUseAngledBoard, resetBoardAngle, rotateBoardAngle, syncAngleControls, toggleBoardAngle } = boardRotation;
 /**
  * 当前在看哪张图。
  *
@@ -2168,7 +2032,7 @@ function fitBoard(): void {
   const board = boardOf(state, activeBoardId);
   let fit = fitBoardBox(board.w, board.h, fitWidth, availH);
   if (boardEl.classList.contains('has-angled-view')) {
-    const scene = angledBoardSize(board.w, board.h, angledCam);
+    const scene = angledBoardSize(board.w, board.h, boardRotation.camera);
     const scale = Math.min(fitWidth / scene.w, Math.max(1, availH) / scene.h);
     fit = { w: Math.round(scene.w * scale), h: Math.round(scene.h * scale), cell: scale };
   }
@@ -9616,119 +9480,12 @@ function previewHoveredCombat(event: MouseEvent): void {
   if (action) showCombatPreview(action, false);
   else clearCombatPreview();
 }
-// ---------- 斜俯视 360° 水平旋转（鼠标右键或中键拖拽，按 rAF 合批保证 60fps 丝滑） ----------
-let angleOrbit: {
-  id: number;
-  button: number;
-  x: number;
-  yaw: number;
-  moved: boolean;
-} | null = null;
-let orbitRaf = 0;
-let pendingOrbitYaw: number | null = null;
-let lastMiddleClickAt = 0;
-
-function flushOrbitFrame(): void {
-  orbitRaf = 0;
-  if (pendingOrbitYaw === null) return;
-  const targetYaw = pendingOrbitYaw;
-  pendingOrbitYaw = null;
-  const center = boardZoom > 1 ? boardCamera() : null;
-  const updated = setAngledBoardCamera(boardEl, {
-    yaw: targetYaw,
-    tilt: DEFAULT_ANGLED_CAMERA.tilt,
-  });
-  if (updated) {
-    angledCam = updated;
-    boardDirty = true;
-    fitBoard();
-    if (center) centerBoardCamera(center);
-    syncAngleControls();
-    showAngleHud(formatAngleHud(angledCam));
-  }
-}
-
-boardScrollEl.addEventListener('mousedown', (e) => {
-  if ((e.button === 1 || e.button === 2) && boardEl.classList.contains('has-angled-view')) {
-    e.preventDefault();
-  }
-});
-
-boardScrollEl.addEventListener('auxclick', (e) => {
-  if (e.button === 1 && boardEl.classList.contains('has-angled-view')) {
-    e.preventDefault();
-  }
-});
-
-boardScrollEl.addEventListener('contextmenu', (e) => {
-  if (boardEl.contains(e.target as Node) || boardEl.classList.contains('has-angled-view')) {
-    e.preventDefault();
-  }
-});
-boardEl.addEventListener('dragstart', (event) => event.preventDefault());
-
-boardScrollEl.addEventListener('pointerdown', (e) => {
-  if ((e.button !== 1 && e.button !== 2) || !boardEl.classList.contains('has-angled-view')) return;
-  e.preventDefault();
-  angleOrbit = {
-    id: e.pointerId,
-    button: e.button,
-    x: e.clientX,
-    yaw: angledCam.yaw,
-    moved: false,
-  };
-  boardScrollEl.setPointerCapture?.(e.pointerId);
-  boardScrollEl.classList.add('orbiting');
-  setAngledBoardHover(boardEl, null);
-  showAngleHud(formatAngleHud(angledCam));
-});
-
-boardScrollEl.addEventListener('pointermove', (e) => {
-  if (!angleOrbit || e.pointerId !== angleOrbit.id) return;
-  const dx = e.clientX - angleOrbit.x;
-  if (!angleOrbit.moved && Math.abs(dx) >= 3) angleOrbit.moved = true;
-  pendingOrbitYaw = angleOrbit.yaw + dx * 0.0075;
-  if (!orbitRaf) {
-    orbitRaf = window.requestAnimationFrame(flushOrbitFrame);
-  }
-  e.preventDefault();
-});
-
-const endAngleOrbit = (e: PointerEvent): void => {
-  if (!angleOrbit || e.pointerId !== angleOrbit.id) return;
-  const wasMoved = angleOrbit.moved;
-  const btn = angleOrbit.button;
-  angleOrbit = null;
-  if (orbitRaf) {
-    window.cancelAnimationFrame(orbitRaf);
-    orbitRaf = 0;
-  }
-  if (pendingOrbitYaw !== null) flushOrbitFrame();
-  boardScrollEl.classList.remove('orbiting');
-  if (boardScrollEl.hasPointerCapture?.(e.pointerId)) {
-    boardScrollEl.releasePointerCapture(e.pointerId);
-  }
-  if (wasMoved) {
-    saveAngledCam();
-    showAngleHud(formatAngleHud(angledCam), 900);
-  } else if (btn === 1) {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - lastMiddleClickAt < 380) {
-      lastMiddleClickAt = 0;
-      resetBoardAngle();
-    } else {
-      lastMiddleClickAt = now;
-      showAngleHud('按住右键或中键横向拖转 360° · 双击中键复位', 1500);
-    }
-  }
-};
-boardScrollEl.addEventListener('pointerup', endAngleOrbit);
-boardScrollEl.addEventListener('pointercancel', endAngleOrbit);
+boardRotation.bindAngleOrbit();
 
 boardEl.addEventListener('mouseover', previewHoveredCombat);
 boardEl.addEventListener('mousemove', (event) => {
   if (!boardEl.classList.contains('has-angled-view')) return;
-  if (angleOrbit) return;
+  if (boardRotation.orbiting) return;
   const coords = coordsFromEvent(event);
   setAngledBoardHover(boardEl, coords);
   previewHoveredCombat(event);
@@ -10079,7 +9836,7 @@ function openSettings(): void {
 
     mask.innerHTML = settingsHtml({
       theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
-      angledBoard: preferAngledBoard,
+      angledBoard: boardRotation.prefersAngled,
       canAngle: canUseAngledBoard(),
       motionPreference: currentUiMotionPreference(),
       chime: chimeVolume,
@@ -10143,19 +9900,7 @@ function openSettings(): void {
     }
     if (act === 'set-board-angle') {
       const next = el!.dataset.angle === 'angled';
-      if (preferAngledBoard !== next) {
-        preferAngledBoard = next;
-        try { localStorage.setItem(ANGLED_BOARD_KEY, preferAngledBoard ? '1' : '0'); } catch {}
-        const url = new URL(location.href);
-        if (url.searchParams.has('view')) {
-          url.searchParams.set('view', preferAngledBoard ? 'angled' : 'flat');
-          history.replaceState(history.state, '', url);
-        }
-        clearCombatPreview();
-        clearActionFeedback();
-        boardDirty = true;
-        render();
-      }
+      boardRotation.setAngledBoardPreference(next);
       paint();
       return;
     }
