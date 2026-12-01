@@ -221,6 +221,7 @@ function belowHalfBaseHealth(def: UnitTypeDef, unit: Unit): boolean {
 const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'forest-walk',
+    aiValue: { bonus: 0.05 },
     name: '穿林',
     summary: '森林和丘陵的移动消耗按 1 算。',
     group: 'move',
@@ -230,6 +231,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'aura-armor',
+    aiValue: { bonus: 0.1, tempoTilt: -0.3 },
     name: '守护光环',
     summary: '2 格内的友军护甲 +2。',
     group: 'support',
@@ -239,6 +241,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'kill-rush',
+    aiValue: { bonus: 0.06, tempoTilt: 0.3 },
     name: '收割',
     summary:
       '亲手斩杀一个单位后，立刻恢复本回合的移动力（攻击次数不恢复）。杀完能走，但走完还是要等下回合才能再出手。',
@@ -274,6 +277,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'leap',
+    aiValue: { bonus: 0.1, tempoTilt: 0.4 },
     name: '跳跃',
     summary: '一跃过水：水面、森林、丘陵都按 1 步算，河防对它不成立。',
     group: 'move',
@@ -281,6 +285,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'charge',
+    aiValue: { bonus: 0.12, tempoTilt: 0.5 },
     name: '冲锋',
     summary: '本回合移动过时，攻击 +5。',
     group: 'attack',
@@ -298,6 +303,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'royal-decree',
+    aiValue: { bonus: 0.06 },
     name: '王命',
     summary:
       '回合开始时，半径 2 内所有「精英骑兵」晋升为「皇家骑兵」（按血量比例换装，上限不超过新兵种的生命）。每名骑兵只会晋升一次。',
@@ -334,6 +340,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'lifesteal',
+    aiValue: { bonus: 0.08 },
     name: '吸血',
     summary: '造成伤害的 40% 转成自己的生命，上限不超过生命上限。',
     group: 'attack',
@@ -357,6 +364,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'fear',
+    aiValue: { bonus: 0.08 },
     name: '威吓',
     summary: '相邻的敌军攻击 −2，最多叠两层。破解办法是拉开距离，或者先把它射掉。',
     group: 'support',
@@ -364,6 +372,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'regenerate',
+    aiValue: { bonus: 0.08, tempoTilt: -0.3 },
     name: '再生',
     summary: '每回合开始恢复 10% 生命上限，不需要站桩——代价是这种兵通常很慢。',
     group: 'defense',
@@ -388,6 +397,8 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   // 飞行要算落点、冲锋要先动过、吸血要真打疼人、威吓要贴上去、再生换的是慢。
   {
     id: 'stone-skin',
+    // 翻倍的护甲高于普通减伤估值，半血门槛与移速损失折进权重。
+    aiValue: { bonus: 0.15 },
     name: '石化',
     summary:
       '生命低于一半时护甲翻倍、魔法抗性 +4、移动力减半；回到一半以上立刻恢复。血越少越硬，也越走不动。',
@@ -415,6 +426,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'vanish',
+    aiValue: { bonus: 0.08 },
     name: '隐匿',
     summary:
       '不挑地形：只要这一回合还没动过、没出过手，敌人就得贴到相邻格才看得见它。一出手就现形。',
@@ -425,6 +437,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'phase',
+    aiValue: { bonus: 0.06 },
     name: '穿行',
     summary: '可以穿过敌军（但不能停在敌军身上）。堵枪眼对它没用，它本来就是穿过去的。',
     group: 'move',
@@ -432,6 +445,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'slow-offroad',
+    aiValue: { bonus: 0.04 },
     name: '重甲难行',
     summary: '森林、丘陵、城市的进入消耗翻倍。铁罐头在平地上是墙，在树林里是靶子。',
     group: 'move',
@@ -442,6 +456,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'woodland',
+    aiValue: { bonus: 0.05 },
     name: '林地之主',
     summary: '站在森林或丘陵上时护甲 +3。把它赶出林子，它就没那么难打了。',
     group: 'defense',
@@ -476,6 +491,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'berserk',
+    aiValue: { bonus: 0.15 },
     name: '狂暴',
     summary: '生命降到一半以下时攻击 +50%。半血之前它只是个普通兵，半血之后才是麻烦。',
     group: 'attack',
@@ -525,6 +541,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'regenerate-plus',
+    aiValue: { bonus: 0.1, tempoTilt: -0.3 },
     name: '强再生',
     summary: '再生翻倍：每回合开始恢复 20% 生命上限。',
     group: 'defense',
@@ -533,6 +550,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'tracker',
+    aiValue: { bonus: 0.05 },
     name: '追猎',
     summary: '和目标每拉开 1 格攻击 +2（最多 +6）。它擅长的是追杀，不是站桩对捅。',
     group: 'attack',
@@ -554,6 +572,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'maul',
+    aiValue: { bonus: 0.06 },
     name: '撕咬',
     summary: '对生命已不足一半的目标攻击 +8。它追的是掉队的残兵，不是排好的方阵。',
     group: 'attack',
@@ -607,6 +626,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'kite',
+    aiValue: { bonus: 0.08, tempoTilt: 0.4 },
     name: '游骑',
     summary: '远程射击时，身边没有敌人 +3 攻击；被贴住 −3。它要的是距离，不是对捅。',
     group: 'attack',
@@ -631,6 +651,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'elf-shot',
+    aiValue: { bonus: 0.06 },
     name: '穿隙',
     summary:
       '攻击无视目标脚下的地形加成（森林、丘陵、城头都不顶用）。它不是破甲，重甲照旧是重甲。',
@@ -650,6 +671,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'knockback',
+    aiValue: { bonus: 0.05 },
     name: '击退',
     summary: '攻击后把目标推开 1 格（后方可站且没人时）。推不动就只是普通一击。',
     group: 'attack',
@@ -733,6 +755,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'poison-hit',
+    aiValue: { bonus: 0.06 },
     name: '淬毒',
     summary: '打中活人就让其中毒 3 回合，每回合掉 6% 生命上限。打不死人，但会让它不敢站着。',
     group: 'attack',
@@ -749,6 +772,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'burn-hit',
+    aiValue: { bonus: 0.06 },
     name: '燃焰',
     // 文案必须跟着规则走：点燃是**按层**的（每层每回合 4 点，最多 3 层），
     // 不是"8% 生命上限"——那是老版本按百分比结算时留下的说法，早就对不上了。
@@ -768,6 +792,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'slow-hit',
+    aiValue: { bonus: 0.05, tempoTilt: 0.2 },
     name: '霜缚',
     summary: '打中就让其减速 2 回合，移动力 −1（最少 1）。',
     group: 'attack',
@@ -784,6 +809,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'curse-hit',
+    aiValue: { bonus: 0.05 },
     name: '咒缚',
     summary: '打中就让其被咒缚 3 回合，护甲 −4。和普通诅咒不叠加，取强的那一个。',
     group: 'attack',
@@ -810,6 +836,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
      * 取强不叠乘：两个女巫不会变成 −50%。
      */
     id: 'hex-weak',
+    aiValue: { bonus: 0.08, tempoTilt: -0.2 },
     name: '虚咒',
     summary: '3 格内的敌军攻击力 −25%（多道虚咒取最强的一条，不叠乘）。',
     group: 'support',
@@ -817,6 +844,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'aoe-immune',
+    aiValue: { bonus: 0.08, tempoTilt: -0.25 },
     name: '阵列',
     summary: '免疫溅射伤害：炮火、法术溅射、亡语爆炸都伤不到它。但主目标那一下照吃。',
     group: 'defense',
@@ -873,6 +901,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'split',
+    aiValue: { bonus: 0.1 },
     name: '分裂',
     summary: '阵亡时分裂成两只小史莱姆（有空地才分裂）。所以"打死它"不等于"解决它"。',
     group: 'defense',
@@ -894,6 +923,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'aura-speed',
+    aiValue: { bonus: 0.08 },
     name: '疾行光环',
     summary: '相邻友军移动力 +1。',
     group: 'support',
@@ -901,6 +931,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'curse-aura',
+    aiValue: { bonus: 0.08 },
     name: '咒域',
     summary: '相邻敌军护甲 −2。和威吓是同一类：贴上去让对面变弱，破解办法都是拉开。',
     group: 'support',
@@ -908,6 +939,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'heal-aura',
+    aiValue: { bonus: 0.12, tempoTilt: -0.25 },
     name: '治疗光环',
     summary: '回合开始时，自己和相邻友军各恢复 10% 生命上限（机械单位除外）。',
     group: 'support',
@@ -932,6 +964,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'purge',
+    aiValue: { bonus: 0.05 },
     name: '净化',
     summary: '回合开始时，自己和相邻友军各移除**一层**负面状态（中毒→点燃→减速→诅咒的顺序）。',
     group: 'support',
@@ -983,6 +1016,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'repair',
+    aiValue: { bonus: 0.05 },
     name: '修缮',
     summary: '回合开始时，修复相邻的己方城市 10 点耐久。城下挨打的时候它是第二根血条。',
     group: 'support',
@@ -1092,6 +1126,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'summoner',
+    aiValue: { bonus: 0.14 },
     name: '召唤',
     summary: '每隔几个自己的回合，在相邻空格召唤一个随从（有数量上限）。',
     group: 'support',
