@@ -1,7 +1,3 @@
-@import './styles/tokens.css';
-
-@import './styles/shell.css';
-
 /* ---------- 主区 ---------- */
 .main {
   flex: 1;
