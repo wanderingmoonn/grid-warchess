@@ -3919,8 +3919,6 @@ function groupBook(g: BookGroup, packs: readonly Exp[]): Book {
 
     <section id="g-units">
       <h2><span class="sec-num">02</span>兵种总表</h2>
-      <p>按包分段（灰色的那一行），段内按时代、造价排序。同段之内价钱越往下越贵；
-        跨段比较时请对照"来源"那一列。</p>
       ${mergedTable(packs, g.kind)}
     </section>
 

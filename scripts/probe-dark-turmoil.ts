@@ -375,6 +375,15 @@ function arenaWithShadow(): Arena {
   return a;
 }
 
+/** 只有左上角一小片暗影的场地：用来验"没有沉眠地时沉进暗影" */
+function arenaWithShadyCorner(): Arena {
+  const a = arena();
+  const cells: number[] = [];
+  for (let y = 1; y <= 4; y += 1) for (let x = 1; x <= 4; x += 1) cells.push(y * a.s.w + x);
+  a.s.overlays = { [SHADOW_KEY]: cells } as GameState['overlays'];
+  return a;
+}
+
 /* ── 3.7 血系三个走 claim（2026-12-01）────────────────────────── */
 section('3.7 血系 claim');
 {
@@ -709,6 +718,84 @@ section('3.9 红尘仙 claim');
       '红尘仙：寿元 40（仙帝会出山的数）→ 它仍在休息（自己的线是 32）',
       r.claim !== undefined && !r.claim.actions.some((a) => a.type === 'ATTACK'),
       r.claim?.reason ?? '没接管',
+    );
+  }
+}
+
+/* ── 3.10 裔系（2026-12-01）─────────────────────────────────────
+ *
+ * 裔系是唯一"分时期用两种表达方式"的一族：
+ *   平时 → `{}`（交给总指挥，它就是来听指挥的）
+ *   撤离期 → `claim`（整回合归我，一定要退）
+ */
+section('3.10 裔系 claim');
+{
+  const prof = unitAiProfileOf('heir-order')!;
+
+  /* 平时：不接管 */
+  {
+    const { s, mk } = arena();
+    const k = mk('k', KINDRED, 'B', 5, 5);
+    mk('sl', SLUMBER, 'B', 12, 12);
+    mk('foe', 'militia', 'A', 7, 7);
+    const r = prof.handler(ctxOf(s, k));
+    check(
+      '裔系平时 → **不接管**（交给总指挥，它本来就是听指挥的）',
+      r.claim === undefined,
+      JSON.stringify(r.claim ?? '{}'),
+    );
+  }
+
+  /* 撤离期：接管，往沉眠地退 */
+  {
+    const { s, mk } = arena();
+    const k = mk('k', KINDRED, 'B', 5, 5);
+    k.custom = { retreatUntil: s.turn + 20 };
+    mk('sl', SLUMBER, 'B', 12, 12);
+    mk('foe', 'militia', 'A', 7, 7);
+    const r = prof.handler(ctxOf(s, k));
+    check(
+      '裔系撤离期 → 接管并往沉眠地走',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'MOVE'),
+      JSON.stringify(r.claim ?? '{}'),
+    );
+  }
+
+  /*
+   * 撤离期、没有沉眠地 → 退而求其次沉进暗影。
+   *
+   * 这一条是必要的兜底：裔系自己只投下 1 格暗影，站在空地上时
+   * "最深处"就是脚下，不给兜底它会站着"撤离"，看起来像卡住。
+   */
+  {
+    const a = arenaWithShadyCorner();
+    const k = a.mk('k', KINDRED, 'B', 10, 10);
+    k.custom = { retreatUntil: a.s.turn + 20 };
+    a.mk('foe', 'militia', 'A', 12, 12);
+    const r = prof.handler(ctxOf(a.s, k));
+    check(
+      '裔系撤离期、没有沉眠地 → 沉进暗影',
+      r.claim !== undefined && r.claim.actions.some((x) => x.type === 'MOVE'),
+      JSON.stringify(r.claim ?? '{}'),
+    );
+  }
+
+  /*
+   * 撤离期、什么都没有 → **接管但站着不动**。
+   *
+   * 关键：这一支不能返回 `{}`。撤`{}` 是"我没意见"，总指挥会把它推回那座城——
+   * 而"别回那座城"正是撤离的全部意义。宁可站着。
+   */
+  {
+    const { s, mk } = arena();
+    const k = mk('k', KINDRED, 'B', 5, 5);
+    k.custom = { retreatUntil: s.turn + 20 };
+    mk('foe', 'militia', 'A', 7, 7);
+    const r = prof.handler(ctxOf(s, k));
+    check(
+      '裔系撤离期、无处可退 → 接管但不动（**不能放手给总指挥**）',
+      r.claim !== undefined && r.claim.actions.length === 0,
+      JSON.stringify(r.claim ?? '{}'),
     );
   }
 }

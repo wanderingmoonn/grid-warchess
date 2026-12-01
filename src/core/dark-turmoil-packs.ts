@@ -3843,47 +3843,104 @@ const MORTAL_ENOUGH_LEFT = 60;
 /**
  * 裔系：**平时听指挥往前走，撤离期往家里退**。
  *
- * "听指挥"靠 `aiAutonomy` 只有 0.25——大部分行动由总体 AI 决定；
- * 这条 profile 只在撤离期说话（分数 220，压得住其它走位）。
+ * 两种时期用两种完全不同的表达方式（2026-12-01）：
+ *
+ * | 时期 | 返回 | 含义 |
+ * |---|---|---|
+ * | 平时 | `{}` | "我没意见"，攻击/走位全交给总指挥（`aiAutonomy` 0.25） |
+ * | 撤离期 | `claim` | "这一回合归我"——总分不参与比较，一定要退 |
+ *
+ * 为什么撤离期必须 `claim`：以前用 `add` 打分 220，乘自主分 0.25 只剩 **55**，
+ * 而总指挥的攻城动作 75~100——一压就过去了。**"撤离"一直是纸面上的**。
  */
 const HEIR_ORDER: UnitAiProfile = {
   id: 'heir-order',
   handler: (c: UnitAiCtx): UnitAiResult => {
     const { state } = c;
     const until = Number(c.unit.custom?.retreatUntil ?? 0);
+
+    /*
+     * ── 非撤离期：**不接管**，交给总指挥 ───────────────────────
+     *
+     * 这是裔系的定位："听指挥往前走"。它的 `aiAutonomy` 只有 0.25，
+     * 平时本来就该让总指挥带着打仗。返回 `{}`（而不是 `claim: []`）
+     * 才是"我没意见"——`claim: []` 是"这一手归我、我什么都不做"，
+     * 那会让裔系在非撤离期集体站着不动。
+     */
     if (until <= state.turn) return {};
 
     /*
+     * ── 撤离期：**接管**，往家里退 ─────────────────────────────
+     *
+     * 以前这一支是 `add` 打分（220 分），但自主分 0.25 打完折只有 **55**——
+     * 总指挥的攻城动作 75~100，一压就过去了。所以"撤离"从来只是纸面上的：
+     * 实机里裔系看到弱城也不会真的退。
+     *
+     * `claim` 是"整回合归我"，总分不再参与比较，"退"才真的会退。
+     *
      * 撤离目标按优先级挑：
      *   1. 沉眠地（"回到仙帝身边待命"——最符合剧情）；
      *   2. 暗影最深处（没有沉眠地就沉进黑暗）；
-     *   3. 都不是自己站着的地方时才会用；否则退而求其次——**离那座弱城远一点**。
+     *   3. 前两个都够不着时退而求其次——**离那座弱城远一点**。
      *
      * 第三条是必要的兜底：裔系自己只投下 1 格暗影，站在空地上时"最深处"就是脚下，
      * 不给兜底的话它会站在原地"撤离"，看起来像卡住了。
      */
     const slumber = c.allies.find((a) => a.type === SLUMBER && a.hp > 0);
     const deep = deepestShadow(state, c.unit);
-    const weakCity = state.cities.find((city) => !city.ruined && city.owner !== c.unit.owner && city.era <= WITHDRAW_ERA);
+    const weakCity = state.cities.find(
+      (city) => !city.ruined && city.owner !== c.unit.owner && city.era <= WITHDRAW_ERA,
+    );
     let goal: { x: number; y: number } | null = slumber ?? null;
-    if (!goal && deep && (deep.x !== c.unit.x || deep.y !== c.unit.y)) goal = deep;
+    let why = '撤离：回沉眠地';
+    if (!goal && deep && (deep.x !== c.unit.x || deep.y !== c.unit.y)) {
+      goal = deep;
+      why = '撤离：沉进暗影';
+    }
 
     const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
+
     if (goal) {
       const gap = dist(c.unit, goal);
       const walk = tiles.sort((a, b) => dist(a, goal!) - dist(b, goal!))[0];
       if (walk && dist(walk, goal) < gap) {
-        return { add: [{ action: { type: 'MOVE', unitId: c.unit.id, x: walk.x, y: walk.y }, score: 220 }] };
+        return {
+          claim: {
+            actions: [{ type: 'MOVE', unitId: c.unit.id, x: walk.x, y: walk.y }],
+            reason: why,
+          },
+        };
       }
-      return {};
+      /* 已经到地方了（或者走不动）——接管但不添动作 */
+      return { claim: { actions: [], reason: '撤离：已经在位' } };
     }
+
     if (weakCity) {
       let best: { x: number; y: number } | null = null;
       let bestD = dist(c.unit, weakCity);
-      for (const p of tiles) if (dist(p, weakCity) > bestD) (bestD = dist(p, weakCity)), (best = p);
-      if (best) return { add: [{ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 220 }] };
+      for (const p of tiles) {
+        if (dist(p, weakCity) > bestD) {
+          bestD = dist(p, weakCity);
+          best = p;
+        }
+      }
+      if (best) {
+        return {
+          claim: {
+            actions: [{ type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }],
+            reason: '撤离：离弱城远一点',
+          },
+        };
+      }
     }
-    return {};
+
+    /*
+     * 三个目标都没有可走的方向：接管但不动。
+     *
+     * 为什么不用 `{}`：撤离期一旦放手，总指挥会把它推回那座城——
+     * 那正是要躲的东西。宁可站着也不回去。
+     */
+    return { claim: { actions: [], reason: '撤离：无处可退' } };
   },
 };
 
