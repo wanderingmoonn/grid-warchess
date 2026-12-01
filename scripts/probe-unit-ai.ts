@@ -25,6 +25,7 @@ import { DEFAULT_BUDGET, aiNextAction, aiStallGuard, aiProgressFingerprint } fro
 import { applyAction } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { registerUnitAiProfile, resetUnitAiWarnings, allUnitAiProfiles, unitAiOf, unitAiProfileOf, unitAiActionProblem, unitAiClaimsOf } from '../src/core/unit-ai.ts';
+import { nextClaimedAction } from '../src/core/unit-ai-turn.ts';
 import { abilityApi } from '../src/core/rules.ts';
 import type { UnitAiResult } from '../src/core/expansions.ts';
 import type { Action, GameState, Unit } from '../src/core/types.ts';
@@ -741,6 +742,83 @@ console.log('\n[6] 接管（claim）');
   );
 }
 scriptClaim = null;
+
+/* ══════════════════════════════════════════════════════════════════
+ * 第 7 段：接管结果按回合缓存
+ *
+ * 帝骸渡里仙帝会召唤，而黑暗动乱里 `shadow-beast-edge` / `shade-spread` /
+ * `shadow-lord-kite` / `blood-pool-serve` 等一长串召唤物**都带自己的 aiProfile**。
+ * 一回合内会冒出一批，而主循环是"每拿一个动作就进一次"——
+ * 不缓存就是「兵数 × 步数」次重复追问。
+ *
+ * 这一段要钉住三件事：**同一回合只问一次**、**换回合会重问**、**新生兵补问**。
+ * ══════════════════════════════════════════════════════════════════ */
+console.log('\n[7] 接管结果按回合缓存');
+{
+  /* 7.1 同一回合里反复调，handler 只被问一次 */
+  const { s } = arena();
+  let calls = 0;
+  registerUnitAiProfile({
+    id: 'probe-count',
+    handler: () => {
+      calls += 1;
+      return { claim: { actions: [] } };
+    },
+  });
+  const probe = Object.values(s.unitTypes).find((d) => d.id === 'probe-boss')!;
+  probe.aiProfile = 'probe-count';
+  const before = calls;
+  for (let i = 0; i < 5; i += 1) nextClaimedAction(s, new Set());
+  check(
+    '同一回合连问 5 次，handler 只被调用 1 次（缓存生效）',
+    calls - before === 1,
+    `实际调用 ${calls - before} 次`,
+  );
+
+  /* 7.2 换回合（turn 变）会重新问 */
+  const callsBeforeTurn = calls;
+  s.turn += 1;
+  nextClaimedAction(s, new Set());
+  check('换回合后重新问一次（缓存按回合作废）', calls - callsBeforeTurn === 1,
+    `实际调用 ${calls - callsBeforeTurn} 次`);
+
+  /* 7.3 换席（current 变）也会重新问——三人局同一 turn 内换人 */
+  const { s: s2 } = arena();
+  const probe2 = Object.values(s2.unitTypes).find((d) => d.id === 'probe-boss')!;
+  probe2.aiProfile = 'probe-count';
+  const c0 = calls;
+  nextClaimedAction(s2, new Set());
+  const afterSeat1 = calls - c0;
+  s2.current = 'A';
+  nextClaimedAction(s2, new Set());
+  check(
+    '同一个 turn 内换席，也要重新问（只看 turn 会把上一席的表带过来）',
+    afterSeat1 === 1 && calls - c0 - afterSeat1 === 0,
+    `换席后又调了 ${calls - c0 - afterSeat1} 次（A 席没有 probe-boss，应当是 0）`,
+  );
+
+  /* 7.4 新生的兵不在表里，要补问（仙帝召唤物第一回合不能集体不动） */
+  const { s: s3, boss: b3 } = arena();
+  const probe3 = Object.values(s3.unitTypes).find((d) => d.id === 'probe-boss')!;
+  probe3.aiProfile = 'probe-count';
+  const c1 = calls;
+  nextClaimedAction(s3, new Set());
+  const firstRound = calls - c1;
+  /* 新造一个同兵种的兵（模拟召唤） */
+  const born: Unit = {
+    id: 'born-1', type: 'probe-boss', owner: 'B', x: 3, y: 3,
+    hp: 200, kills: 0, moved: false, acted: false,
+  };
+  s3.units.push(born);
+  scriptClaim = null;
+  nextClaimedAction(s3, new Set());
+  check(
+    '召唤出来的新兵要补问一次（不在表里 ≠ 不接管）',
+    firstRound === 1 && calls - c1 > 1,
+    `首轮 ${firstRound} 次，加新兵后共 ${calls - c1} 次`,
+  );
+  void b3;
+}
 
 console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`);
 if (failed > 0) process.exit(1);

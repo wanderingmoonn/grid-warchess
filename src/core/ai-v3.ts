@@ -125,7 +125,8 @@ import type { AiBudget } from './ai-meta.ts';
 import { NULL_STRATEGIST } from './ai-strategist.ts';
 import type { Strategist } from './ai-strategist.ts';
 import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from './ai-meta.ts';
-import { unitAiAddsOf, unitAiClaimsOf, unitAiWarn } from './unit-ai.ts';
+import { unitAiAddsOf, unitAiWarn } from './unit-ai.ts';
+import { claimedIdleIds, nextClaimedAction } from './unit-ai-turn.ts';
 import { SKILL_AI_HINTS } from './skill-hooks.ts';
 import {
   COMMIT_BUILD_BONUS,
@@ -6506,6 +6507,14 @@ function unitCandidates(
   traits: AiTraits,
   rejected: ReadonlySet<string>,
 ): Candidate[] {  const out: Candidate[] = [];
+  /*
+   * 被接管、且这一手没有动作可做的兵（`claim: []`，比如仙帝在沉眠地歇着）
+   * **一条候选都不给它**。不挡的话，扩展说"你待着"，AI 转头就派它去打人。
+   *
+   * 放在这里而不是入口：这是"给一个兵算动作"的唯一入口，
+   * 挡住它等于挡住所有派活的路（走位、攻击、施法、建造全在下面）。
+   */
+  if (claimedIdleIds(s).has(unit.id)) return out;
   const def = utype(s, unit.type);
   /*
    * 让位（2026-11-22 第二层：递归链）。
@@ -10124,24 +10133,18 @@ function aiNextActionCoreInner(
     const skill = heroSkillCandidate(view, u);
 
     /*
-     * 单兵 AI：问一句"这个兵自己打算干什么"。
+     * 单兵 AI 的"加分插话"（`add` / `must`）。
      *
      * 只有兵种写了 `aiProfile` 且自主分 > 0 才会真的问到（闸门内部先查表），
      * 所以现有对局的行为**一个字节都不变**。
      *
-     * ── 接管优先（2026-12-01）─────────────────────────────────────
-     *
-     * `claim` 是"这一回合这个兵归扩展管"。被接管时**它自己的候选一条不留**，
-     * 只放扩展排好的动作——总指挥一个字都不许插。
-     *
-     * 为什么不是"短路返回第一个动作"：下面还有四道门（落点核真局、
-     * `rejected` 去重、分数≤0、随机带宽）。走候选表天然吃到这些过滤，
-     * 短路返回就要把它们重抄一遍，而且抄漏一处就是"行动被规则拒、白耗一步"。
-     *
-     * 分数递减 `1_000_000 - i`：保证按扩展给的顺序来，又不至于相互打平
-     * 被随机带宽抖乱。`ignoreRisk` 置真——接管是剧本，不该被推演一刀砍掉。
+     * **接管（`claim`）不在这里**：它在 `unit-ai-turn.ts`，
+     * 由入口在调本函数**之前**处理完，被接管的兵压根不会进到这个循环
+     * （2026-12-01 修订：接管层必须在 AI 之上，否则每来一个新 AI 都要打补丁）。
      */
-    const asked = {
+    candidates.push(...own);
+    if (skill) candidates.push({ ...skill, score:skill.score+300 });
+    candidates.push(...unitAiAddsOf({
       view,
       unit: u,
       def: utype(view, u.type),
@@ -10150,19 +10153,7 @@ function aiNextActionCoreInner(
       rejected,
       foes: foeUnits,
       allies: myUnitsNow,
-    };
-    const claim = unitAiClaimsOf(asked);
-    if (claim !== null) {
-      claim.actions.forEach((action, i) => {
-        candidates.push({ action, score: 1_000_000 - i, ignoreRisk: true });
-      });
-      // 空数组 = 接管了但原地不动：这个兵这一回合不产生任何候选，别的兵照常
-      continue;
-    }
-
-    candidates.push(...own);
-    if (skill) candidates.push({ ...skill, score:skill.score+300 });
-    candidates.push(...unitAiAddsOf(asked));
+    }));
   }
 
   /*
@@ -10536,6 +10527,13 @@ export function aiNextAction(
    */
   strategist: Strategist = NULL_STRATEGIST,
 ): Action | null {
+  /*
+   * **接管层优先**（2026-12-01）。被扩展接管的兵在这一行就处理完了，
+   * 下面整套 AI（打分 / 推演 / 采购）**根本看不到它**。
+   */
+  const claimed = nextClaimedAction(s, rejected);
+  if (claimed) return claimed;
+
   const me = s.current;
   if (orderDirectiveOf(s, me).strategy !== 'hold') {
     const a = aiNextActionCore(s, budget, rejected, depth, strategist);
