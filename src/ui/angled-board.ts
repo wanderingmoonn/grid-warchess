@@ -21,9 +21,9 @@ type Point = readonly [number, number];
 interface Cell { x: number; y: number; cityId?: string }
 interface Face { cell: Cell; points: readonly Point[] }
 
-// Sandstone under a soft north-west light. Keep the tonal range narrow enough to read as one hillside.
-const HILL_RAMP_TONES = ['#cbb68a', '#ceba8b', '#d1bc8d', '#d4be8e', '#d6c08f', '#d9c393', '#dcc695'] as const;
-const HILL_FLAT_TONE = HILL_RAMP_TONES[4];
+// Sandstone under a north-west light, with a brighter plateau above the slope.
+const HILL_RAMP_TONES = ['#bda576', '#c2aa7a', '#c7af7f', '#ccb584', '#d1ba89', '#d5be8c', '#d8c291'] as const;
+const HILL_FLAT_TONE = '#ddc89a';
 const LIFT_PER_TILE = BASE_SCALE * Math.sqrt(1 - DEFAULT_ANGLED_CAMERA.tilt ** 2);
 
 /** 2D 凸包（Monotone Chain）：用于任意 360° 旋转下生成 3D 城体迷雾轮廓与命中热区 */
@@ -901,7 +901,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   interface HillProjection {
     rim: Point[];
-    patches: { points: Point[]; fill: string; distance: number }[];
+    patches: { vertices: readonly HillVertex[]; points: Point[]; fill: string; distance: number }[];
     sides: Record<EdgeSide, HillVertex[]>;
   }
 
@@ -941,6 +941,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       west: [12, 8, 4, 0].map(i => dots[i]!),
     };
     const patches: HillProjection['patches'] = [];
+    function addPatch(vertices: readonly HillVertex[], distance: number): void {
+      patches.push({
+        vertices,
+        points: vertices.map(vertex => vertex.point),
+        fill: hillRampTone(vertices[0]!, vertices[1]!, vertices[2]!),
+        distance,
+      });
+    }
+
     for (let j = 0; j < 3; j++) {
       for (let i = 0; i < 3; i++) {
         const first = j * 4 + i;
@@ -949,16 +958,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const ac = a.z + c.z;
         const bd = b.z + d.z;
         if (ac === bd) {
-          patches.push({ points: [a.point, b.point, c.point, d.point], fill: hillRampTone(a, b, c), distance });
+          addPatch([a, b, c, d], distance);
           continue;
         }
         // Only bent patches need a diagonal. Light each resulting plane from the same direction.
         if (ac > bd) {
-          patches.push({ points: [a.point, b.point, c.point], fill: hillRampTone(a, b, c), distance });
-          patches.push({ points: [a.point, c.point, d.point], fill: hillRampTone(a, c, d), distance });
+          addPatch([a, b, c], distance);
+          addPatch([a, c, d], distance);
         } else {
-          patches.push({ points: [a.point, b.point, d.point], fill: hillRampTone(a, b, d), distance });
-          patches.push({ points: [b.point, c.point, d.point], fill: hillRampTone(b, c, d), distance });
+          addPatch([a, b, d], distance);
+          addPatch([b, c, d], distance);
         }
       }
     }
@@ -1452,6 +1461,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     strokeLine(ctx, [cx - 2.7 * s, cy - 3.5 * s], [cx - 0.2 * s, cy - 4.9 * s], '#cac49b99', 0.75);
   }
 
+  function paintHillContours(
+    ctx: CanvasRenderingContext2D, vertices: readonly HillVertex[], elevation: number, fill: string,
+  ): void {
+    const sunward = fill === HILL_RAMP_TONES[5] || fill === HILL_RAMP_TONES[6];
+    // Across the slope the edge stays level at the crest or foot. Edges running down the slope stay unmarked.
+    for (let i = 0; i < vertices.length; i++) {
+      const a = vertices[i]!;
+      const b = vertices[(i + 1) % vertices.length]!;
+      if (a.z !== b.z) continue;
+      if (a.z === elevation) {
+        strokeLine(ctx, a.point, b.point, sunward ? '#f2dfb3' : '#ad905b92', sunward ? 1.15 : 0.85);
+      } else {
+        strokeLine(ctx, a.point, b.point, '#826f4c88', 1.2);
+      }
+    }
+  }
+
   /**
    * 丘陵建模（《陷阵之志》连绵高地台原、缓坡山脊与高地灌木点缀）：
    * 顶面保持开阔连贯的暖金砂岩台原 + 迎光外沿亮脊线，
@@ -1466,11 +1492,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const pt = (u: number, v: number, dz = 0): Point => project(x + inset + u * span, y + inset + v * span, elevation + dz);
 
     // 1. 连贯的高地台面底色（极柔和的跨格暖色过渡 + 淡雅战术格线）
-    const wave = Math.sin(x * 0.7 + y * 0.5) + Math.cos(x * 0.4 - y * 0.6);
-    const baseFill = wave > 0.55 ? '#dac494' : wave < -0.55 ? '#d3bd8c' : '#d6c08f';
     if (mesh) {
-      for (const { points, fill } of mesh.patches) {
+      for (const { vertices, points, fill } of mesh.patches) {
         polygon(ctx, points, fill, fill, 0.45);
+        if (fill !== HILL_FLAT_TONE) paintHillContours(ctx, vertices, elevation, fill);
       }
       ctx.beginPath();
       ctx.moveTo(...mesh.rim[0]!);
@@ -1480,6 +1505,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       ctx.lineWidth = 0.8;
       ctx.stroke();
     } else {
+      const wave = Math.sin(x * 0.7 + y * 0.5) + Math.cos(x * 0.4 - y * 0.6);
+      const baseFill = wave > 0.55 ? '#dac494' : wave < -0.55 ? '#d3bd8c' : '#d6c08f';
       polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#6d56321c');
     }
 
