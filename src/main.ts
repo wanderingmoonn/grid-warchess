@@ -775,7 +775,13 @@ function computeBoardGlyph(visible: readonly number[]): Map<number, string> | un
   }
   return out;
 }
-let selectedId: string | null = null;
+type Selection =
+  | { kind: 'none' }
+  | { kind: 'unit'; id: string; as?: 'camp' }
+  | { kind: 'city'; id: string }
+  | { kind: 'tile'; x: number; y: number };
+
+let selection: Selection = { kind: 'none' };
 
 // ---------- 复盘 ----------
 
@@ -839,11 +845,6 @@ let lastTurnPlayer: PlayerId | null = null;
  * 一定会漏掉其中几条，而且漏掉的那条恰好最需要提示。render 是唯一都经过的地方。
  */
 let settledNotified = false;
-let selectedCityId: string | null = null;
-/** 选中的己方军营（点开来当产兵面板用） */
-let selectedCampId: string | null = null;
-/** 点空地时选中的地形，用来在面板里看说明 */
-let selectedTile: { x: number; y: number } | null = null;
 /**
  * 产兵搜索框里的字。
  *
@@ -1467,15 +1468,19 @@ function starPanelInfo(): StarPanelInfo | null {
   return { kind: 'lane', title: `航道 · ${lane.a.name} ⇄ ${lane.b.name}`, lines };
 }
 
-function selectedUnit(s: GameState, includeCamp = false): Unit | undefined {
-  // 抽屉仍兼容独立的营地选中记录。
-  const campId = includeCamp ? selectedCampId : null;
-  if (!selectedId && !campId) return undefined;
-  return s.units.find((unit) => unit.id === selectedId || unit.id === campId);
+function selectedUnitId(): string | null {
+  return selection.kind === 'unit' ? selection.id : null;
+}
+
+function selectedUnit(s: GameState): Unit | undefined {
+  const id = selectedUnitId();
+  return id ? s.units.find((unit) => unit.id === id) : undefined;
 }
 
 function selectedCity(s: GameState): City | undefined {
-  return selectedCityId ? s.cities.find((city) => city.id === selectedCityId) : undefined;
+  if (selection.kind !== 'city') return undefined;
+  const { id } = selection;
+  return s.cities.find((city) => city.id === id);
 }
 
 function panelInput(known?: PlayerView): PanelInput {
@@ -1525,9 +1530,9 @@ function panelInput(known?: PlayerView): PanelInput {
      * 选中本身不清（关掉星图还要用），只是这一帧不显示。
      */
     selectedUnit: starOpen ? null : picked,
-    selectedCityId: starOpen ? null : selectedCityId,
-    selectedCampId: starOpen ? null : selectedCampId,
-    selectedTile: starOpen ? null : selectedTile,
+    selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
+    selectedCampId: !starOpen && selection.kind === 'unit' && selection.as === 'camp' ? selection.id : null,
+    selectedTile: !starOpen && selection.kind === 'tile' ? selection : null,
     activeBoard: activeBoardId,
     star: starPanelInfo(),
     opsOpen,
@@ -2116,7 +2121,7 @@ function renderAiHud(): void {
 
 function render(): void {
   if (combatAim && (combatAim.source !== state || combatAim.sourceFog !== state.fog || combatAim.sourceBoard !== activeBoardId ||
-    combatAim.forecast.action.unitId !== selectedId || state.config.commanderMode || godMode() || forceMode === 'move' ||
+    combatAim.forecast.action.unitId !== selectedUnitId() || state.config.commanderMode || godMode() || forceMode === 'move' ||
     !myTurn() || watching() || replay || starOpen || buildPlan || pendingSkill || spawnPlan || loadPlan || unloadPlan)) {
     clearCombatPreview();
   }
@@ -2200,13 +2205,13 @@ function render(): void {
   }
 
   const boardUi: BoardUi = {
-    selectedId,
+    selectedId: selectedUnitId(),
     reach,
     targets,
     aimTiles,
     skillThreatTiles, 
     siegeTargets: siege,
-    selectedCityId,
+    selectedCityId: selection.kind === 'city' ? selection.id : null,
     placeable: computePlaceable(),
     // 框选：拖动中显示临时矩形，松手后显示提交的那一块
     marqueeTiles: godRectIndices(),
@@ -2390,7 +2395,7 @@ function render(): void {
    */
   if (tutorial.tutorialOn()) {
     const before = tutorial.tutorialStep();
-    tutorial.tutorialTick(state, selectedId, selectedTile);
+    tutorial.tutorialTick(state, selectedUnitId(), selection.kind === 'tile' ? selection : null);
     /*
      * 教程刚翻页：这一帧的棋盘还是按**上一步**的标记画的（圈在哪、框哪座城）。
      * 不补一帧的话，红框要等到玩家下一次点击才出现——"该打这座城了"却什么都没框。
@@ -3100,10 +3105,7 @@ function switchBoard(id: BoardId): void {
    * 它们记的是**地球**的格坐标；原样带到 7×7 的空间站上，要么越界，
    * 要么指向完全无关的格子。清掉是最不容易出错的做法——重新点一下就是了。
    */
-  selectedId = null;
-  selectedTile = null;
-  selectedCityId = null;
-  selectedCampId = null;
+  selection = { kind: 'none' };
   pendingMovePath = null;
   pendingSkill = null;
   pendingDevice = null;
@@ -3297,7 +3299,7 @@ function refreshSelection(): void {
   }
   aimTiles = [];
   skillThreatTiles = [];
-  if (!selectedId) {
+  if (!selectedUnitId()) {
     reach = [];
     targets = [];
     siege = [];
@@ -3305,7 +3307,7 @@ function refreshSelection(): void {
   }
   const unit = selectedUnit(state);
   if (!unit) {
-    selectedId = null;
+    selection = { kind: 'none' };
     reach = [];
     targets = [];
     siege = [];
@@ -3360,10 +3362,7 @@ function clearSelection(): void {
   clearSelectionActions();
   recruitQuery = '';
   // 招募的扩展包和时代筛选随玩家设置保留。
-  selectedId = null;
-  selectedCityId = null;
-  selectedCampId = null;
-  selectedTile = null;
+  selection = { kind: 'none' };
   desktopDockOpen = false;
 }
 
@@ -3492,17 +3491,14 @@ function activeBoardView(view: PlayerView): PlayerView {
 }
 
 function selectUnit(u: Unit): void {
-  if (selectedId !== u.id) sideEl.scrollTop = 0;
+  if (selectedUnitId() !== u.id) sideEl.scrollTop = 0;
   clearCombatPreview();
   combatInspectMode = false;
-  selectedCityId = null;
-  selectedCampId = null;
-  selectedTile = null;
   desktopDockOpen = false;
   buildPlan = null;
   loadPlan = null;
   unloadPlan = null;
-  selectedId = u.id;
+  selection = { kind: 'unit', id: u.id };
   refreshSelection();
   render();
 }
@@ -3514,27 +3510,25 @@ function selectUnit(u: Unit): void {
  * 只有自己（或同盟视角）的军营才这么处理，敌方的还是走普通单位面板看属性。
  */
 function selectCamp(u: Unit): void {
-  if (selectedCampId !== u.id) sideEl.scrollTop = 0;
-  if (selectedCampId !== u.id) recruitQuery = '';
-  selectedCityId = null;
-  selectedTile = null;
+  if (selection.kind !== 'unit' || selection.as !== 'camp' || selection.id !== u.id) {
+    sideEl.scrollTop = 0;
+    recruitQuery = '';
+  }
   desktopDockOpen = false;
   buildPlan = null;
   spawnPlan = null;
-  selectedCampId = u.id;
-  selectedId = u.id;
+  selection = { kind: 'unit', id: u.id, as: 'camp' };
   refreshSelection();
   render();
 }
 
 function selectCity(cityId: string): void {
-  if (selectedCityId !== cityId) sideEl.scrollTop = 0;
   // 换了城就把搜索词清掉：上一座城搜的「龙」，套到下一座城上只会显示「没有匹配」。
   // 同一座城里连着买不清——连买三个弓手不该每次重新打字。
-  if (selectedCityId !== cityId) recruitQuery = '';
-  selectedId = null;
-  selectedCampId = null;
-  selectedTile = null;
+  if (selection.kind !== 'city' || selection.id !== cityId) {
+    sideEl.scrollTop = 0;
+    recruitQuery = '';
+  }
   desktopDockOpen = false;
   buildPlan = null;
   spawnPlan = null;
@@ -3543,7 +3537,7 @@ function selectCity(cityId: string): void {
   reach = [];
   targets = [];
   siege = [];
-  selectedCityId = cityId;
+  selection = { kind: 'city', id: cityId };
   render();
 }
 
@@ -4096,9 +4090,9 @@ function paintCombatCues(cues: readonly CombatCue[], phase?: 'preview' | 'result
 }
 
 function updateDrawer(view: PlayerView): void {
-  const unit = selectedUnit(view.state, true);
+  const unit = selectedUnit(view.state);
   const city = selectedCity(view.state);
-  const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedTile ? '地形详情' : godMode() ? '沙盒兵种库' : '战场概览';
+  const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selection.kind === 'tile' ? '地形详情' : godMode() ? '沙盒兵种库' : '战场概览';
   const context = state.winner
     ? 'winner'
     : godMode()
@@ -4109,13 +4103,13 @@ function updateDrawer(view: PlayerView): void {
           ? 'unit'
           : city
             ? 'city'
-            : selectedTile
+            : selection.kind === 'tile'
               ? 'tile'
               : desktopDockOpen
                 ? 'dock'
                 : 'idle';
   if (drawerEl.dataset.context !== context) drawerEl.dataset.context = context;
-  const compactUnit = !!unit && unit.id === selectedId && unit.id !== selectedCampId &&
+  const compactUnit = !!unit && selection.kind === 'unit' && selection.as !== 'camp' &&
     unit.owner === me() && !state.config.commanderMode && !spectating() && !replay && !starOpen;
   drawerEl.dataset.compactUnit = String(compactUnit);
   const readiness = compactUnit && myTurn() ? [reach.length ? '可移动' : '', targets.length || siege.length ? '可攻击' : ''].filter(Boolean) : [];
@@ -4179,7 +4173,7 @@ combatPreviewEl.addEventListener('click', (event) => {
   }
   const aim = combatAim;
   if (!aim || aim.source !== state || aim.sourceFog !== state.fog || aim.sourceBoard !== activeBoardId ||
-    aim.forecast.action.unitId !== selectedId) {
+    aim.forecast.action.unitId !== selectedUnitId()) {
     clearCombatPreview();
     return;
   }
@@ -4487,7 +4481,8 @@ function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boole
 
 /** 强制移动走不上这一格时，说清楚是为什么——静默无反应比报错更让人困惑 */
 function moveRefusal(coords: { x: number; y: number }): string {
-  const blockers = stackAt(coords.x, coords.y).filter((u) => u.id !== selectedId);
+  const unitId = selectedUnitId();
+  const blockers = stackAt(coords.x, coords.y).filter((u) => u.id !== unitId);
   if (blockers.length > 0) {
     const b = blockers[0]!;
     return `这一格被「${utype(state, b.type).name}」占着，走不上去`;
@@ -4516,7 +4511,7 @@ function moveRefusal(coords: { x: number; y: number }): string {
  * 比如对手正好提交了回合，模式不该继续拦着人看棋盘。
  */
 function forceSource(): string | null {
-  if (!selectedId) return null;
+  if (!selectedUnitId()) return null;
   if (watching() || !myTurn() || state.config.commanderMode === true) return null;
   if (buildPlan || loadPlan || unloadPlan || spawnPlan) return null;
   const u = selectedUnit(viewNow().state);
@@ -4588,7 +4583,7 @@ function inspectAt(coords: { x: number; y: number; cityId?: string } | null): vo
   }
 
   clearSelection();
-  selectedTile = coords;
+  selection = { kind: 'tile', x: coords.x, y: coords.y };
   render();
 }
 
@@ -4732,27 +4727,19 @@ function onBoardClick(e: Event): void {
       here.filter((u) => state.unitTypes[u.type]?.category !== 'building').at(-1) ?? here.at(-1);
 
     // 点空地、手上又选着自己的人：下移动命令（走不走得通由规则层说）
-    if (!pick && selectedId) {
+    if (!pick) {
       const sel = selectedUnit(state);
       if (sel && sel.owner === me() && boardIdOf(sel) === id && !sel.acted) {
         if (dispatch({ type: 'MOVE', unitId: sel.id, x: at.x, y: at.y })) return;
       }
     }
 
-    selectedId = pick?.id ?? null;
-    selectedCityId = null;
-    /*
-     * 点空地：**把这一格交给侧栏**。
-     *
-     * 以前这里写死 `selectedTile = null` 再弹一句 toast，于是侧栏永远
-     * 只显示上一次选中的东西——在空间站上点虚空看起来"什么都没发生"。
-     * 选中的是一个单位时才清格子。
-     */
-    selectedTile = pick || selectedId ? null : at;
+    // 空地也要交给侧栏，让空间站上的虚空格可以看地形详情。
+    selection = pick ? { kind: 'unit', id: pick.id } : { kind: 'tile', x: at.x, y: at.y };
     aimTiles = [];
     skillThreatTiles = [];
     refreshSelection();
-    if (!pick && !selectedId) {
+    if (!pick) {
       const tile = board.tiles[at.y * board.w + at.x];
       if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
     }
@@ -4772,8 +4759,7 @@ function onBoardClick(e: Event): void {
     if (!at) return;
     const here = stackAt(at.x, at.y);
     if (here.length > 0) {
-      selectedId = here[here.length - 1]!.id;
-      selectedCityId = null;
+      selection = { kind: 'unit', id: here[here.length - 1]!.id };
     } else {
       /*
        * 城里没站兵的那几格要能点开城。
@@ -4783,9 +4769,7 @@ function onBoardClick(e: Event): void {
        * 不单独认一下的话，城市卡在复盘里永远打不开。
        */
       const city = cityAt(state, at.x, at.y);
-      selectedId = null;
-      selectedCityId = city?.id ?? null;
-      selectedTile = city ? null : at;
+      selection = city ? { kind: 'city', id: city.id } : { kind: 'tile', x: at.x, y: at.y };
     }
     // 只换选中，不重算可达格/目标：那两样会让棋盘看起来像能操作
     reach = [];
@@ -4821,7 +4805,7 @@ function onBoardClick(e: Event): void {
     // 只在**手上没选中任何东西**时提示——手上有一支兵的时候，点别处
     // 几乎总是"想走到那儿"，这时候弹地形名就是噪声。
     const probe = coordsFromEvent(e);
-    if (!selectedId && probe && !cityAt(state, probe.x, probe.y)) {
+    if (!selectedUnitId() && probe && !cityAt(state, probe.x, probe.y)) {
       if (stackAt(probe.x, probe.y).length === 0) {
         /*
          * 按**当前这张图**取格。
@@ -4832,10 +4816,7 @@ function onBoardClick(e: Event): void {
          */
         const tile = tileOn(state, activeBoardId, probe.x, probe.y);
         if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
-        selectedId = null;
-        selectedCityId = null;
-        selectedCampId = null;
-        selectedTile = probe;
+        selection = { kind: 'tile', x: probe.x, y: probe.y };
         render();
         return;
       }
@@ -4910,6 +4891,8 @@ function onBoardClick(e: Event): void {
     return;
   }
 
+  const unitId = selectedUnitId();
+
   // 0.5) 强制移动（按住 Alt 的那条路）：无视这一格上压着谁，直接按"走上去"解释。
   //
   // 和上面 0.4 是同一个动词的两条入口：0.4 是按钮扣住的模式，这一条是一次性
@@ -4924,14 +4907,14 @@ function onBoardClick(e: Event): void {
     !watching() &&
     myTurn() &&
     !state.config.commanderMode &&
-    selectedId &&
+    unitId &&
     !buildPlan &&
     !loadPlan &&
     !unloadPlan
   ) {
     const cell = idx(state, coords.x, coords.y);
     if (reach.includes(cell)) {
-      dispatch({ type: 'MOVE', unitId: selectedId, x: coords.x, y: coords.y });
+      dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
       return;
     }
     toast(moveRefusal(coords));
@@ -4964,12 +4947,12 @@ function onBoardClick(e: Event): void {
   const walkable = coords ? idx(state, coords.x, coords.y) : -1;
   const bridgeWalk =
     myTurn() && !watching() && !state.config.commanderMode &&
-    coords && selectedId && !wantAttack && !buildPlan && !loadPlan && !unloadPlan &&
+    coords && unitId && !wantAttack && !buildPlan && !loadPlan && !unloadPlan &&
     reach.includes(walkable)
       ? stackAt(coords.x, coords.y).find((u) => utype(state, u.type).bridges)
       : undefined;
-  if (bridgeWalk && coords && selectedId) {
-    dispatch({ type: 'MOVE', unitId: selectedId, x: coords.x, y: coords.y });
+  if (bridgeWalk && coords && unitId) {
+    dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
     // 敌桥既能走又能打，两种点法差一个 Shift——不说一句，玩家会以为"打不了"
     if (bridgeWalk.owner !== me()) toast('走上桥面了。想拆这座桥：按住 Shift 点它');
     return;
@@ -4988,7 +4971,7 @@ function onBoardClick(e: Event): void {
     myTurn() &&
     !watching() &&
     !state.config.commanderMode &&
-    Boolean(clickedUnitId && selectedId && targets.includes(clickedUnitId));
+    Boolean(clickedUnitId && unitId && targets.includes(clickedUnitId));
   if (clickedUnitId && !attackingNow) {
     const preview = viewNow().state.units.find((u) => u.id === clickedUnitId);
     if (preview && (watching() || preview.owner !== me())) {
@@ -5007,7 +4990,7 @@ function onBoardClick(e: Event): void {
         return;
       }
       clearSelection();
-      selectedTile = coords;
+      selection = { kind: 'tile', x: coords.x, y: coords.y };
       render();
     }
     return;
@@ -5031,7 +5014,7 @@ function onBoardClick(e: Event): void {
   if (!myTurn()) {
     const hitsUnit = Boolean(pickUnitId(coords, false));
     const hitsCity = coords ? Boolean(cityAt(state, coords.x, coords.y)) : false;
-    if (!hitsUnit && !hitsCity && selectedId) {
+    if (!hitsUnit && !hitsCity && unitId) {
       clearSelection();
       toast('等对方提交这一回合');
       return;
@@ -5061,14 +5044,14 @@ function onBoardClick(e: Event): void {
   //    点这一格点到的永远是上面那个 DOM 元素，下面那个就再也选不中、更打不着。
   //    所以先按格子找"这一格里有没有我能打的目标"，有就直接开火——
   //    规则层本来就允许距离 0 的对射（空中打地面），只是界面点不到。
-  if (coords && selectedId && targets.length > 0) {
+  if (coords && unitId && targets.length > 0) {
     const stacked = state.units.find(
       (u) => u.x === coords.x && u.y === coords.y && targets.includes(u.id),
     );
     if (stacked) {
       dispatch({
         type: 'ATTACK',
-        unitId: selectedId,
+        unitId,
         targetId: stacked.id,
         x: coords.x,
         y: coords.y,
@@ -5078,10 +5061,10 @@ function onBoardClick(e: Event): void {
   }
 
   // 1) 点到了攻击目标
-  if (clickedUnitId && selectedId && targets.includes(clickedUnitId)) {
+  if (clickedUnitId && unitId && targets.includes(clickedUnitId)) {
     dispatch({
       type: 'ATTACK',
-      unitId: selectedId,
+      unitId,
       targetId: clickedUnitId,
       x: coords?.x,
       y: coords?.y,
@@ -5173,10 +5156,10 @@ function onBoardClick(e: Event): void {
   const city = cityAt(state, coords.x, coords.y);
 
   // 3) 城市格：攻城优先（单位不可能站在敌城格上，所以和移动不冲突）
-  if (city && selectedId && siege.includes(city.id)) {
+  if (city && unitId && siege.includes(city.id)) {
     const attacker = selectedUnit(state);
     if (attacker && canSiegeAt(state, attacker, city, coords.x, coords.y)) {
-      dispatch({ type: 'ATTACK', unitId: selectedId, targetId: city.id, x: coords.x, y: coords.y });
+      dispatch({ type: 'ATTACK', unitId, targetId: city.id, x: coords.x, y: coords.y });
     } else {
       toast('请选择射程内的城墙');
     }
@@ -5190,7 +5173,7 @@ function onBoardClick(e: Event): void {
   }
 
   // 4) 可达格 → 移动（自己的城市格也算普通可走格）
-  if (selectedId && (reach.includes(cell) || onlineExploreAt(selectedId, coords.x, coords.y))) {
+  if (unitId && (reach.includes(cell) || onlineExploreAt(unitId, coords.x, coords.y))) {
     /*
      * 教程的"走过去"那一步只放行**走完能贴着对手**的格子。
      *
@@ -5201,7 +5184,7 @@ function onBoardClick(e: Event): void {
       toast('这一课只学一步：走到那个农民旁边（亮着的格子）');
       return;
     }
-    dispatch({ type: 'MOVE', unitId: selectedId, x: coords.x, y: coords.y });
+    dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
     return;
   }
 
@@ -5213,7 +5196,7 @@ function onBoardClick(e: Event): void {
 
   // 6) 点空地 → 看看这块地是什么
   clearSelection();
-  selectedTile = coords;
+  selection = { kind: 'tile', x: coords.x, y: coords.y };
   render();
 }
 
@@ -5416,6 +5399,7 @@ function handleAction(act: string, el: HTMLElement): void {
     // 不还原的话，开局面板拿到的 `state.config` 是**别人那局**的配置。
     if (act === 'new-game' || act === 'new-match') exitReplay();
   }
+  const unitId = selectedUnitId();
   switch (act) {
     case 'drawer-toggle': {
       drawerExpanded = !drawerExpanded;
@@ -5470,7 +5454,7 @@ function handleAction(act: string, el: HTMLElement): void {
       const target = pool[readyFocusIdx]!;
       if (boardIdOf(target) !== activeBoardId) activeBoardId = boardIdOf(target);
       clearSelection();
-      selectedId = target.id;
+      selection = { kind: 'unit', id: target.id };
       refreshSelection();
       render();
       const b = boardOf(state, activeBoardId);
@@ -5578,32 +5562,32 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'launch': {
-      if (!selectedId) return;
-      dispatch({ type: 'LAUNCH', unitId: selectedId });
+      if (!unitId) return;
+      dispatch({ type: 'LAUNCH', unitId });
       refreshSelection();
       return;
     }
 
     case 'recover': {
       const planeId = el.dataset.plane;
-      if (!selectedId || !planeId) return;
-      dispatch({ type: 'RECOVER', unitId: selectedId, planeId });
+      if (!unitId || !planeId) return;
+      dispatch({ type: 'RECOVER', unitId, planeId });
       refreshSelection();
       return;
     }
 
     case 'mount': {
       const mod = el.dataset.mod;
-      if (!selectedId || !mod) return;
-      dispatch({ type: 'MOUNT', unitId: selectedId, moduleId: mod });
+      if (!unitId || !mod) return;
+      dispatch({ type: 'MOUNT', unitId, moduleId: mod });
       refreshSelection();
       return;
     }
 
     case 'unmount': {
       const mod = el.dataset.mod;
-      if (!selectedId || !mod) return;
-      dispatch({ type: 'UNMOUNT', unitId: selectedId, moduleId: mod });
+      if (!unitId || !mod) return;
+      dispatch({ type: 'UNMOUNT', unitId, moduleId: mod });
       refreshSelection();
       return;
     }
@@ -5613,36 +5597,36 @@ function handleAction(act: string, el: HTMLElement): void {
     // 所以 `data-target` 已经带上了目标 id。
     case 'use-device': {
       const mod = el.dataset.mod;
-      if (!selectedId || !mod) return;
+      if (!unitId || !mod) return;
       const target = el.dataset.target;
       if (target) {
-        dispatch({ type: 'USE_DEVICE', unitId: selectedId, deviceId: mod, targetId: target });
+        dispatch({ type: 'USE_DEVICE', unitId, deviceId: mod, targetId: target });
         refreshSelection();
         return;
       }
       const u = selectedUnit(state);
       const kind = u ? MODULES[mod]?.device : undefined;
       if (kind && deviceTargetOf(kind) === 'tile') {
-        pendingDevice = { unitId: selectedId, deviceId: mod };
+        pendingDevice = { unitId, deviceId: mod };
         toast('在地图上点一个 3 格内的空地作为落点');
         refreshSelection();
         render();
         return;
       }
-      dispatch({ type: 'USE_DEVICE', unitId: selectedId, deviceId: mod });
+      dispatch({ type: 'USE_DEVICE', unitId, deviceId: mod });
       refreshSelection();
       return;
     }
 
     case 'recharge': {
-      if (!selectedId) return;
-      dispatch({ type: 'RECHARGE', unitId: selectedId });
+      if (!unitId) return;
+      dispatch({ type: 'RECHARGE', unitId });
       refreshSelection();
       return;
     }
 
     case 'disband': {
-      if (!selectedId) return;
+      if (!unitId) return;
       const u = selectedUnit(state);
       if (!u) return;
       const def = utype(state, u.type);
@@ -5652,8 +5636,8 @@ function handleAction(act: string, el: HTMLElement): void {
           ? `回收约 ${refund} 金。`
           : '这支部队已经残破，遣散不回收金币。';
       if (!window.confirm(`确认拆除「${def.name}」？${hint}`)) return;
-      if (dispatch({ type: 'DISBAND', unitId: selectedId })) {
-        selectedId = null;
+      if (dispatch({ type: 'DISBAND', unitId })) {
+        selection = { kind: 'none' };
         render();
       }
       return;
@@ -5755,8 +5739,8 @@ function handleAction(act: string, el: HTMLElement): void {
       const type = el.dataset.type;
       if (!type) return;
       const def = state.unitTypes[type];
-      const cityId = selectedCityId ?? undefined;
-      const campId = selectedCampId ?? undefined;
+      const cityId = selection.kind === 'city' ? selection.id : undefined;
+      const campId = selection.kind === 'unit' && selection.as === 'camp' ? selection.id : undefined;
 
       // 水军：能下水的位置不止一格时，先让玩家点一格。
       //
@@ -5786,12 +5770,12 @@ function handleAction(act: string, el: HTMLElement): void {
 
     case 'build': {
       const type = el.dataset.type;
-      if (!type || !selectedId) return;
+      if (!type || !unitId) return;
       // 再点一次同一个建筑等于取消
       if (buildPlan && buildPlan.type === type) {
         buildPlan = null;
       } else {
-        buildPlan = { unitId: selectedId, type };
+        buildPlan = { unitId, type };
         toast('点击高亮的空地开工');
       }
       render();
@@ -5799,7 +5783,7 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'load': {
-      if (!selectedId) return;
+      if (!unitId) return;
       const ferry = selectedUnit(state);
       if (!ferry || !holdOf(state.unitTypes[ferry.type])) return;
       loadPlan = loadPlan ? null : ferry.id;
@@ -5810,7 +5794,7 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'unload': {
-      if (!selectedId) return;
+      if (!unitId) return;
       const ferry = selectedUnit(state);
       if (!ferry?.cargo || ferry.cargo.length === 0) return;
       unloadPlan = unloadPlan ? null : ferry.id;
@@ -5827,8 +5811,8 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'upgrade': {
-      if (!selectedCityId) return;
-      dispatch({ type: 'UPGRADE', cityId: selectedCityId });
+      if (selection.kind !== 'city') return;
+      dispatch({ type: 'UPGRADE', cityId: selection.id });
       render();
       return;
     }
@@ -7903,7 +7887,7 @@ if (new URLSearchParams(location.search).has('roguedebug')) {
       ),
     hud: (): string => (document.getElementById('rogue-hud')?.textContent ?? '').trim(),
     snap: () => rogue?.snap ?? null,
-    sel: (): string | null => selectedId,
+    sel: selectedUnitId,
     /** 撤离期排查：回合/席位/胜负 + 我方的 moved/acted 标记 */
     probeTurn: (): string =>
       `turn=${state.turn} cur=${state.current} winner=${state.winner ?? '-'} | ` +
@@ -8108,7 +8092,7 @@ function startTutorial(): void {
   clearSelection();
   aiPaused = true;
   tutorialStartHooks();
-  tutorial.tutorialSnapshot(state, selectedTile);
+  tutorial.tutorialSnapshot(state, selection.kind === 'tile' ? selection : null);
   render();
   toast('新手教程：跟着卡片走就行，随时可以跳过');
 }
@@ -9122,7 +9106,7 @@ function godUi() {
  * 「手上这支兵」这一路会变的所有状态：血量、还能走/打、技能冷却。
  *
  * 两个签名都要它：工具栏那行状态文字写的是血量与行动力，侧栏那块卡写的是
- * 同一批数字再加技能按钮。只认 `selectedId` 的话，同一个兵挨了一刀、
+ * 同一批数字再加技能按钮。只认单位 id 的话，同一个兵挨了一刀、
  * 或者刚开完技能，两块地方都会停在旧内容上——而那正是最需要看准的时刻。
  */
 function godPickedSig(): string {
@@ -9146,7 +9130,7 @@ function godPickedSig(): string {
  */
 function godDetailHtml(): string {
   if (state.config.godMode !== true) return '';
-  if (!selectedId && !selectedCityId && !selectedCampId && !selectedTile) return '';
+  if (selection.kind === 'none') return '';
   return detailCardHtml(panelInput(), godMyTurn());
 }
 
@@ -9196,7 +9180,7 @@ function renderGodBar(): void {
 /** 属性卡的内容指纹：进签名用，避免每帧都白比一遍长字符串 */
 function godDetailSig(): string {
   if (state.config.godMode !== true) return '-';
-  if (!selectedId && !selectedCityId && !selectedCampId && !selectedTile) return '-';
+  if (selection.kind === 'none') return '-';
   const h = godDetailHtml();
   // 长度 + 前 64 字足够区分"换了一张卡"，又不用把整块 HTML 塞进签名比
   return `${h.length}:${h.slice(0, 64)}`;
@@ -9867,7 +9851,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   peerSeated = seat.spectator === true || peersAllSeated(snapshot, seat.seat);
   if (before.turn !== state.turn || before.current !== state.current || state.winner || !action) {
     // 局面变了，待选落点和攻击预览要清理。仍在当前棋盘可见的单位可以接着查看。
-    const visibleUnit = !firstSnapshot && !state.winner && selectedId !== null
+    const visibleUnit = !firstSnapshot && !state.winner && selection.kind === 'unit'
       ? selectedUnit(viewNow().state)
       : undefined;
     if (visibleUnit && boardIdOf(visibleUnit) === activeBoardId) {
@@ -11077,7 +11061,8 @@ boardEl.addEventListener('pointerdown', (event) => {
 });
 
 function previewHoveredCombat(event: MouseEvent): void {
-  if (touchCombatInput || combatAim?.pinned || !selectedId || !myTurn() || watching() || replay ||
+  const unitId = selectedUnitId();
+  if (touchCombatInput || combatAim?.pinned || !unitId || !myTurn() || watching() || replay ||
     state.config.commanderMode || godMode() || starOpen || pendingSkill || buildPlan ||
     spawnPlan || loadPlan || unloadPlan || forceMode === 'move') return;
   const coords = coordsFromEvent(event);
@@ -11091,8 +11076,8 @@ function previewHoveredCombat(event: MouseEvent): void {
   const city = attacker && known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
     canSiegeAt(known.state, attacker, entry, coords.x, coords.y));
   const action: CombatAction | null = target
-    ? { type: 'ATTACK', unitId: selectedId, targetId: target.id, x: coords.x, y: coords.y }
-    : city ? { type: 'ATTACK', unitId: selectedId, targetId: city.id, x: coords.x, y: coords.y } : null;
+    ? { type: 'ATTACK', unitId, targetId: target.id, x: coords.x, y: coords.y }
+    : city ? { type: 'ATTACK', unitId, targetId: city.id, x: coords.x, y: coords.y } : null;
   if (action) showCombatPreview(action, false);
   else clearCombatPreview();
 }
