@@ -1,0 +1,372 @@
+/* ---------- 主区 ---------- */
+.main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 18px;
+  padding: 18px;
+  min-height: 0;
+}
+
+.board-wrap {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+/* 滚动发生在这个内层容器里，缩放条留在外层（fixed 定位，见下）。
+   之前滚动直接开在 board-wrap 上，绝对定位的缩放条就成了"可滚动内容"的一部分，
+   放大后一拖动地图，按钮跟着内容一起走掉。
+   注意：这里刻意**不用** position:absolute —— 窄屏单列布局下 board-wrap 是
+   "按内容撑开"的高度，绝对定位的子元素不参与撑高，会把整块棋盘区压成 0 高。 */
+.board-scroll {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 关键：宽度只能由父级给，不能由里面的棋盘反推。
+     flex-basis 0 + width 0 让它的"固有宽度"是 0，否则窄屏单列
+     （grid-template-columns: 1fr，min 是 min-content）会被棋盘撑宽，
+     整页横向溢出——棋盘右侧和侧栏文字都被裁掉一截。 */
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.board-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.board-stage {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 放大后由舞台撑出实际滚动范围，同时在较短的轴上居中。 */
+.board-scroll.zoomed {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  border-radius: 0;
+  cursor: grab;
+  flex: 0 0 auto;
+}
+
+.board-scroll.zoomed > .board-stage {
+  width: max-content;
+  min-height: 100%;
+}
+
+@media (min-width: 921px) {
+  /* 宽屏上棋盘缩放后仍可能横向放得下，保留一小段横移空间。 */
+  .board-scroll.zoomed > .board-stage {
+    min-width: calc(100% + clamp(64px, 8vw, 144px));
+  }
+}
+
+.board-scroll.zoomed.dragging {
+  cursor: grabbing;
+  /* 拖的时候别选中格子里的字 */
+  user-select: none;
+}
+
+.board-scroll.orbiting,
+.board-scroll.orbiting .board {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.angle-hud {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 55;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(24, 34, 42, 0.88);
+  color: #f6f8fa;
+  font-size: var(--fs-sm);
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.angle-hud[hidden] {
+  display: none;
+}
+
+/* ---------- 缩放与视角胶囊 ---------- */
+.zoom-bar {
+  position: fixed;
+  right: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--hud-glass);
+  box-shadow: var(--hud-shadow-sm);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: 60;
+  transition: opacity 0.15s ease, box-shadow 0.15s ease;
+  pointer-events: auto;
+}
+
+.zoom-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--line);
+  flex: 0 0 auto;
+}
+
+.zoom-sep[hidden] {
+  display: none;
+}
+
+.zoom-ico {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 桌面 Canvas-First：左下角独立视角与缩放胶囊，不与右下角悬浮指挥坞冲突 */
+@media (min-width: 921px) {
+  .zoom-bar {
+    left: 16px;
+    right: auto;
+    bottom: 16px;
+  }
+}
+
+.zoom-bar:hover,
+.zoom-bar:focus-within {
+  box-shadow: var(--hud-shadow);
+}
+
+.angle-view-toggle[hidden],
+.angle-reset-btn[hidden] {
+  display: none;
+}
+
+.angle-view-toggle {
+  font-weight: 600;
+}
+
+.angle-view-toggle[aria-pressed='true'] {
+  background: var(--a-fill);
+  border-color: var(--a-fill);
+  color: #ffffff;
+}
+
+.angle-view-toggle[aria-pressed='true']:hover {
+  background: var(--a-fill);
+  border-color: var(--a);
+  color: #ffffff;
+  filter: brightness(1.08);
+}
+
+.board.has-angled-view {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.board.has-angled-view > :not(.angled-board, .combat-cues) {
+  display: none;
+}
+
+.angled-board {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.angled-board[hidden] {
+  display: none;
+}
+
+.board.has-angled-view .combat-cues {
+  inset: 0;
+  display: block;
+}
+
+.board.has-angled-view .combat-cue {
+  position: absolute;
+}
+
+.zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 9px;
+  font-size: var(--fs-sm);
+  line-height: 1;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.zoom-btn-icon {
+  padding: 0;
+  width: 30px;
+}
+
+.zoom-btn:hover {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.zoom-btn:active {
+  transform: translateY(1px);
+}
+
+/* ---------- 左上角：星图（地图切换 + 在途） ---------- */
+/*
+ * 收起时只有一枚"当前图"的按钮，点开在它**下面**列出所有节点、相连关系和在途。
+ *
+ * 为什么从右下角搬到左上：左下角挤着缩放条和底栏，玩家反馈"手感不好"——
+ * 一枚要经常点的按钮不该和缩放挤在同一个角上。左上角在顶栏下面，
+ * 平时是空的，点起来也不挡地图中央。
+ *
+ * 容器本身不接点击，只有按钮接。
+ */
+.board-list {
+  position: fixed;
+  left: 14px;
+  /*
+   * 顶栏 +（可能存在的）指挥官条 + 10px。
+   *
+   * 以前写死 `54px + 10px`：上帝模式和 AI 观战会在顶栏下面多一条指挥官条，
+   * 列表就正好压在它上面，两边都点不顺手。`--chrome` 由 `fitBoard()` 写
+   * （它就是算棋盘可用高度时用的那个数），默认 54 是"只有顶栏"。
+   */
+  top: calc(var(--chrome, 54px) + 10px);
+  z-index: 60;
+  display: flex;
+  /* 向下展开：按钮在上，菜单在它下面（以前在左下角是向上展开的） */
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  opacity: 0.8;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+/*
+ * 只有一张图时整个列表都不出现。
+ *
+ * 它存在的理由是"在地球和月球之间切换"；只有地球的时候，它是一块永远
+ * 只有一个选项的按钮，占着左下角还挡地图。`display:none` 必须写在
+ * `.board-list` 之后（同优先级靠源码顺序压过上面的 `display:flex`），
+ * 也别改成 `visibility`——那还占着点击区。
+ */
+.board-list.single {
+  display: none;
+}
+
+.board-list:hover,
+.board-list:focus-within,
+.board-list.open {
+  opacity: 1;
+}
+
+.bl-current,
+.bl-row,
+.bl-add {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 110, 92, 0.35);
+  background: rgba(252, 250, 244, 0.92);
+  color: #4a463d;
+  font-size: var(--fs-sm);
+  line-height: 1;
+  cursor: pointer;
+  backdrop-filter: blur(2px);
+}
+
+/*
+ * hover / 选中态把底色换成了更亮的浅色，这里必须**显式再写一遍字色**：
+ * 只有底色、没有 color 的规则，`npm run test:contrast` 会按"继承 --text"去算，
+ * 而现代主题下 --text 近白 —— 于是报"浅底浅字"。
+ * 实际渲染没问题（文字色由上面那条基础规则给死），但显式写出来既不靠推断，
+ * 也把"这族按钮永远浅底深字、不跟主题变深"这条意图写在原地。
+ */
+.bl-current:hover,
+.bl-row:hover {
+  background: #fffdf6;
+  border-color: rgba(120, 110, 92, 0.6);
+  color: #4a463d;
+}
+
+.bl-current {
+  font-weight: 500;
+}
+
+.bl-menu {
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  /* 图多的时候别顶出屏幕；超过就自己滚 */
+  max-height: 42vh;
+  overflow-y: auto;
+}
+
+.board-list.open .bl-menu {
+  display: flex;
+}
+
+.bl-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: rgba(120, 110, 92, 0.16);
+  font-size: var(--fs-xs);
+  color: #6b6459;
+}
+
+.bl-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
