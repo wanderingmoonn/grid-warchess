@@ -8828,12 +8828,11 @@ boardEl.addEventListener('pointerdown', (event) => {
   touchCombatInput = event.pointerType === 'touch' || event.pointerType === 'pen';
 });
 
-function previewHoveredCombat(event: MouseEvent): void {
+function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coordsFromEvent>): void {
   const unitId = selectedUnitId();
   if (touchCombatInput || boardOperation.combatAim?.pinned || !unitId || !myTurn() || watching() || replay ||
     state.config.commanderMode || godMode() || starOpen || boardOperation.pendingSkill || boardOperation.buildPlan ||
     boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan || boardOperation.forceMode === 'move') return;
-  const coords = coordsFromEvent(event);
   if (!coords) return;
   const known = viewNow();
   const directId = (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
@@ -8851,13 +8850,15 @@ function previewHoveredCombat(event: MouseEvent): void {
 }
 boardRotation.bindAngleOrbit(pageSignal);
 
-boardEl.addEventListener('mouseover', previewHoveredCombat);
+boardEl.addEventListener('mouseover', (event) => {
+  if (!boardEl.classList.contains('has-board-canvas')) previewHoveredCombat(event, coordsFromEvent(event));
+});
 boardEl.addEventListener('mousemove', (event) => {
   if (!boardEl.classList.contains('has-board-canvas')) return;
   if (boardRotation.orbiting) return;
   const coords = coordsFromEvent(event);
   setAngledBoardHover(boardEl, coords);
-  previewHoveredCombat(event);
+  previewHoveredCombat(event, coords);
   // 选点技能在斜俯视画布上同样实时预览落点
   const pending = boardOperation.pendingSkill;
   if (pending && pending.targeting === 'point' && coords) {
