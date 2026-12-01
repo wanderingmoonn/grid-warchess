@@ -17,6 +17,7 @@ import { bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, expansionById } from './core/expansions.ts';
+import { hidesTerrainInFog } from './core/blackout.ts';
 import type { BoardView } from './core/expansions.ts';
 // 只取"这一方是不是 AI / 难度叫什么"这几个判断——它们要用来画首屏。
 import {
@@ -68,6 +69,7 @@ import { onlyVisibleCells, playerView, viewOnBoard } from './core/fog.ts';
 import { newHeatCells, visibleHeat } from './core/heat.ts';
 import type { PlayerView } from './core/fog.ts';
 import {
+  abilityApi,
   applyAction,
   attackableTargets,
   bridgeAttackAt,
@@ -1784,7 +1786,7 @@ function render(): void {
   updateBattleStatus(battleStatusEl, state, statusPlayer, canUndo);
   const topbarChanged = updateTopbar(topbarEl, {
     fog: state.fog,
-    blackout: state.config.expansionIds.includes('blackout'),
+    blackout: hidesTerrainInFog(state.config.expansionIds),
     turn: state.turn,
     current: state.current,
     currentName: state.players[state.current].name,
@@ -2113,7 +2115,7 @@ function refreshSelection(): void {
            * 遥感模块这类跨图技能会明确指定"脚下那颗星球表面"。
            * 格号不通用（地球 20 宽的 i=45 和月球 9 宽的 i=45 不是一个位置）。
            */
-          const res = cellsOf({ state, view: boardStateOf(state, caster), self: caster, skill: skillDef });
+          const res = cellsOf({ state, view: boardStateOf(state, caster), self: caster, skill: skillDef }, abilityApi);
           const cells = Array.isArray(res) ? res : res.cells;
           const board = Array.isArray(res) ? boardIdOf(caster) : (res.board ?? boardIdOf(caster));
           for (const p of cells) aimTiles.push(idxOn(state, board, p.x, p.y));
@@ -4026,7 +4028,7 @@ function onBoardClick(e: Event): void {
 }
 
 function onlineExploreAt(id: string, x: number, y: number): boolean {
-  if (!room || !myTurn() || !state.fog || !roomVisibility || !state.config.expansionIds.includes('blackout')) return false;
+  if (!room || !myTurn() || !state.fog || !roomVisibility || !hidesTerrainInFog(state.config.expansionIds)) return false;
   const unit = state.units.find((candidate) => candidate.id === id);
   if (!unit || unit.owner !== room.seat || boardIdOf(unit) !== activeBoardId || !canMove(unit)) return false;
   const board = boardOf(state, activeBoardId);
@@ -4413,7 +4415,7 @@ function handleAction(act: string, el: HTMLElement): void {
          */
         if (targeting === 'point' && unit) {
           const fn = SKILL_TARGET_CELLS[skillDef.effect];
-          const res = fn?.({ state, view: boardStateOf(state, unit), self: unit, skill: skillDef });
+          const res = fn?.({ state, view: boardStateOf(state, unit), self: unit, skill: skillDef }, abilityApi);
           const want = res && !Array.isArray(res) ? res.board : undefined;
           if (want && want !== activeBoardId && hasBoard(state, want)) switchBoard(want);
         }
@@ -9393,7 +9395,7 @@ function openSettings(): void {
           ? window.matchMedia('(max-width: 640px)').matches
           : window.innerWidth <= 640,
       fog: state.fog !== false,
-      blackout: state.config.expansionIds.includes('blackout'),
+      blackout: hidesTerrainInFog(state.config.expansionIds),
       roomCode: room?.code ?? null,
     });
 

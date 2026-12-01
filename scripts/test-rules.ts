@@ -3624,7 +3624,7 @@ test('陨卵：落点由玩家点，空地也能放（2026-11-10 放宽）', () 
   const skill = (s.unitTypes['evil-dragon-king']!.skills ?? []).find((k) => k.id === 'dragon-egg')!;
   assert.equal(skill.targeting, 'point', '要声明成选点技能，界面才会进瞄准模式');
 
-  const cells = SKILL_TARGET_CELLS['dragon-egg']!({ state: s, view: s, self: dragon, skill });
+  const cells = SKILL_TARGET_CELLS['dragon-egg']!({ state: s, view: s, self: dragon, skill }, abilityApi);
   assert.ok(cells.length > 0, '射程内放得下蛋的格子都该高亮');
   assert.ok(cells.some((p) => p.x === 10 && p.y === 5), '(10,5) 贴着敌人，是合法落点');
   assert.ok(

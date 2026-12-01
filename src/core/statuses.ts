@@ -58,6 +58,8 @@ export interface StatusDef {
   id: string;
   name: string;
   summary: string;
+  /** 累加状态的上限，按回合计时的状态不需要声明。 */
+  stackLimit?: number;
 
   /**
    * 回合开始时的结算（比如掉血、回血）。
@@ -93,4 +95,12 @@ export function registerStatus(def: StatusDef): void {
     throw new Error(`状态「${def.id}」已经注册过了`);
   }
   STATUS_REGISTRY[def.id] = def;
+}
+
+export function addStatusLayer(status: NonNullable<Unit['status']>, id: string): number | undefined {
+  const limit = STATUS_REGISTRY[id]?.stackLimit;
+  const current = status[id] ?? 0;
+  if (limit === undefined || current >= limit) return undefined;
+  status[id] = current + 1;
+  return status[id];
 }

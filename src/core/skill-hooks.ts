@@ -1,6 +1,23 @@
 // src/core/skill-hooks.ts
-import type { BoardId, GameState, Unit, UnitTypeDef, SkillDef } from './types.ts';
+import type { BoardId, Element, GameState, PlayerId, Unit, UnitTypeDef, SkillDef } from './types.ts';
 import type { AbilityApi } from './ability-hooks.ts';
+import type { ResourceCost } from './resources.ts';
+
+export interface SkillApi extends AbilityApi {
+  applyElementMul(
+    damage: number,
+    element: Element | undefined,
+    weak?: Partial<Record<Element, number>>,
+    resist?: Partial<Record<Element, number>>,
+  ): number;
+  freeSpotWithin(s: GameState, u: Unit, type: string, radius: number): { x: number; y: number } | null;
+  magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number;
+  /** 创建单位并分配编号，交给技能决定何时入场。 */
+  makeUnit(s: GameState, owner: PlayerId, type: string, x: number, y: number, board?: BoardId): Unit;
+  recruitCost(s: GameState, owner: PlayerId, def: UnitTypeDef): number;
+  recruitResCost(s: GameState, owner: PlayerId, def: UnitTypeDef): ResourceCost;
+  sweepDead(s: GameState): void;
+}
 
 export interface SkillCtx {
   state: GameState;
@@ -13,7 +30,7 @@ export interface SkillCtx {
   self: Unit;
   skill: any; // 这里建议换成 import type { SkillDef } from './types.ts' 如果 types.ts 定义了的话
   /** 提供给技能引擎工具（比如算伤害、算溅射） */
-  api: AbilityApi;
+  api: SkillApi;
   /** 如果 UI 传了目标坐标 */
   target?: { x: number; y: number };
   /** 玩家在界面上填的那个值（`SkillDef.input` 声明要填时才可能有） */
@@ -160,7 +177,7 @@ export type SkillTargetCells = (c: {
   view: GameState;
   self: Unit;
   skill: any;
-}) =>
+}, api: Pick<AbilityApi, 'canStandAt'>) =>
   | Array<{ x: number; y: number }>
   | {
       /**

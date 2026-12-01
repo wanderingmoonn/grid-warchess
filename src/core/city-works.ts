@@ -406,6 +406,12 @@ const EXTRA_BUILDS: Record<string, string[]> = {
   crew: ['quarry', 'granary', 'brickworks', 'cementworks', 'materialbase'],
 };
 
+export function cityWorksRecruitBonus(s: GameState, player: PlayerId, earners: number, targetEarners: number): number {
+  if (!s.config.expansionIds.includes('city-works') || !(earners < targetEarners)) return 0;
+  const res = s.players[player].res;
+  return (res?.food ?? 0) < 120 || (res?.material ?? 0) < 100 ? 30 : 0;
+}
+
 export const CITY_WORKS: Expansion = {
   id: 'city-works',
   name: '城郭与物料',

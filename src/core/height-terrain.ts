@@ -25,7 +25,7 @@
  * 写进兵种表就变成"每个兵种都要为每类地形各写一份"。
  */
 
-import { buildContour } from './height-mapgen.ts';
+import { buildContour, HEIGHT_MAP_TERRAIN } from './height-mapgen.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, Terrain, Unit } from './types.ts';
 
@@ -300,6 +300,7 @@ export const HEIGHT_TERRAIN: Expansion = {
   // 换句话说："勾了才有那些按钮"，勾选本身就是这一整套规则的开关。
   // 这些地形只有勾了本扩展才会被画进地图、才会出现在上帝模式的画笔里
   terrains: HEIGHT_PAINT_TERRAINS,
+  mapTerrain: HEIGHT_MAP_TERRAIN,
   // 六种高差地貌同理：开局界面的"地貌"一栏跟着扩展开关一起增减
   mapStyles: HEIGHT_MAP_STYLES,
   // 不论哪张地貌（包括本体的开阔/山岭/横河/纵河），长完都补一遍"山脚"

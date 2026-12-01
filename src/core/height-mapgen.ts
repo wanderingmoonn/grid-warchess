@@ -24,7 +24,8 @@
  * symmetrize 统一处理，这里不用管。
  */
 
-import type { MapBuildCtx } from './mapgen.ts';
+import { DIRS } from './ability-hooks.ts';
+import type { MapBuildCtx, MapTerrainHooks, TerrainGrid } from './mapgen.ts';
 import type { Terrain } from './types.ts';
 
 type Pos = { x: number; y: number };
@@ -607,3 +608,53 @@ export function buildContour(c: MapBuildCtx, kind: string): void {
   // 群岛再补一道：填地之后必须有出海口，否则这张图的两条海军线都是死的
   if (kind === 'isles') ensureHarbor(c);
 }
+
+const NEIGHBORS_8 = [...DIRS, [1, 1], [-1, -1], [1, -1], [-1, 1]] as const;
+
+function touchesWater(c: TerrainGrid, x: number, y: number): boolean {
+  return NEIGHBORS_8.some(([dx, dy]) => {
+    const terrain = c.at(x + dx, y + dy);
+    return terrain === 'water' || terrain === 'deep' || terrain === 'shallow';
+  });
+}
+
+/** 沼泽和谷地候选按已有河湖分布撒点。 */
+function sprinkleWetTerrain(c: TerrainGrid, rng: () => number, blocked: ReadonlySet<number>): void {
+  const { w, h } = c;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (c.at(x, y) !== 'plain') continue;
+      if (blocked.has(y * w + x)) continue;
+      if (!touchesWater(c, x, y)) continue;
+      const roll = rng();
+      if (roll < 0.28) c.put(x, y, 'marsh');
+      else if (roll < 0.46) c.put(x, y, 'valley');
+    }
+  }
+}
+
+/** 水系完成后清理贴水的谷地。本体地貌可把候选挪到城郊之外的干燥空地。 */
+function separateValleysFromWater(c: TerrainGrid, keepAroundCity?: ReadonlySet<number>): void {
+  for (let y = 0; y < c.h; y++) {
+    for (let x = 0; x < c.w; x++) {
+      if (c.at(x, y) !== 'valley' || !touchesWater(c, x, y)) continue;
+      // 地形高差用台地接住高山的第一圈山脚。
+      const atMountainFoot = DIRS.some(([dx, dy]) => c.at(x + dx, y + dy) === 'mountain');
+      c.put(x, y, atMountainFoot ? 'plateau' : 'plain');
+      if (!keepAroundCity) continue;
+      const inland = NEIGHBORS_8.find(([dx, dy]) => {
+        const nx = x + dx;
+        const ny = y + dy;
+        return c.at(nx, ny) === 'plain' && !keepAroundCity.has(ny * c.w + nx) && !touchesWater(c, nx, ny);
+      });
+      if (inland) c.put(x + inland[0], y + inland[1], 'valley');
+    }
+  }
+}
+
+export const HEIGHT_MAP_TERRAIN: MapTerrainHooks = {
+  // 台地和沙丘先以低比例长团块。谷地和沼泽等河湖生成后再布置。
+  blobs: [{ t: 'plateau', r: 0.02 }, { t: 'dune', r: 0.015 }],
+  afterEnrichment: sprinkleWetTerrain,
+  finalize: separateValleysFromWater,
+};

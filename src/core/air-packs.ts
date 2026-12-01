@@ -712,6 +712,7 @@ export function recoverToCarrier(state: GameState, carrier: Unit, plane: Unit): 
  */
 export const AIR: Expansion = {
   id: 'air',
+  draftGroup: 'air',
   name: '空军',
   blurb: '从侦察气球到喷气机，能上航母甲板。',
   scale: 'large',

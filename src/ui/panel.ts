@@ -51,6 +51,7 @@ import {
 } from '../core/armor.ts';
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
+import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
 import { buildMatchReport, type ReportSide } from '../core/report.ts';
@@ -493,7 +494,7 @@ function panelHtml(input: PanelInput): string {
    * 玩家照着这个数决定要不要趁现在压过去，雾就白做了。
    * 观战位例外：它本来就是全图视角（顶栏写着"全图视角"），遮一半反而自相矛盾。
    */
-  const blackout = s.config.expansionIds.includes('blackout');
+  const blackout = hidesTerrainInFog(s.config.expansionIds);
   const hideEnemyGold = (p: PlayerId) => blackout && p !== me && input.spectator !== true;
 
   // HUD 里的资源行：金币永远显示，其余资源只在"真的存在"时出现。

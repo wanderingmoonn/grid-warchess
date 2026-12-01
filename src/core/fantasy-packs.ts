@@ -29,6 +29,8 @@
  */
 
 import { boardIdOf } from './board.ts';
+import './fantasy-skills.ts';
+import { BURN_MAX_LAYERS, applyFantasySkillBuffHit } from './fantasy-hit.ts';
 import { distBetweenUnits, isActiveCity } from './query.ts';
 import {
   ARMOR_STAGE,
@@ -45,7 +47,7 @@ import { addMark, markCountOf, marksAt } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
 import { registerStatus } from './statuses.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
-import type { GameState, UnitTypeDef } from './types.ts';
+import type { GameState, Unit, UnitTypeDef } from './types.ts';
 
 /* ==========================================================================
  * 一、这个包自己的两条持续状态（中毒 / 灼烧）
@@ -89,6 +91,7 @@ registerStatus({
 registerStatus({
   id: 'burn',
   name: '灼烧',
+  stackLimit: BURN_MAX_LAYERS,
   summary: `每层每回合掉 ${BURN_PER_LAYER} 点生命（怕火翻倍）`,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
@@ -210,6 +213,11 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
  * 顺序有意义：它同时是规则书、编辑器里的显示顺序，也是同一个 stage 上
  * 几条钩子的执行顺序。要重排就整块重排，然后跑一遍行为快照。
  */
+/** 石化随当前生命即时变化，阈值以兵种的基础生命上限计算。 */
+function belowHalfBaseHealth(def: UnitTypeDef, unit: Unit): boolean {
+  return unit.hp * 2 < def.maxHp;
+}
+
 const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'forest-walk',
@@ -379,28 +387,31 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   // 这五条都刻意做成"有代价/有前提"的机制，而不是纯数值加成：
   // 飞行要算落点、冲锋要先动过、吸血要真打疼人、威吓要贴上去、再生换的是慢。
   {
-    /*
-     * 石化：血量过半之后的另一副身子。
-     *
-     * 这里**不写任何钩子**，因为它的三件事（护甲翻倍、魔抗 +4、移动减半）
-     * 不是"结算时改一个数"，而是要同时影响面板、伤害、走位和 AI 的估算。
-     * 做成钩子只能在伤害公式里生效一半，面板和移动力会各说各话。
-     *
-     * 实际实现放在 `rules.ts` 的 `isPetrified()`，由三个取值口统一读取
-     * （ownArmorOf / magicResOf / movePower）。好处是**没有状态**：
-     * 血量过线的那一刻它就成立，回到一半以上立刻消失，
-     * 不存在"叠了两层只撤一层"或者"血回来了甲还在"这种残留。
-     *
-     * 判据是严格低于一半（`hp × 2 < maxHp`）。正好半血不触发——
-     * 用户给的两条规矩（低于 50% 触发、回到 50% 及以上解除）在 50% 这一点上
-     * 是重叠的，取"低于"才不会自相矛盾。
-     */
     id: 'stone-skin',
     name: '石化',
     summary:
       '生命低于一半时护甲翻倍、魔法抗性 +4、移动力减半；回到一半以上立刻恢复。血越少越硬，也越走不动。',
     group: 'defense',
-    hooks: {},
+    hooks: {
+      baseStats: {
+        ownArmor: {
+          label: '石化 ×2',
+          modify: (def, unit, armor) => belowHalfBaseHealth(def, unit) ? armor * 2 : undefined,
+        },
+        magicResistance: {
+          label: '石化',
+          modify: (def, unit, resistance) => belowHalfBaseHealth(def, unit) ? resistance + 4 : undefined,
+        },
+        finalMove: {
+          label: '石化 ×0.5',
+          modify: (def, unit, move) => {
+            if (!(move > 0) || !belowHalfBaseHealth(def, unit)) return undefined;
+            const reduced = Math.max(1, Math.floor(move / 2));
+            return reduced === move ? undefined : reduced;
+          },
+        },
+      },
+    },
   },
   {
     id: 'vanish',
@@ -3386,6 +3397,9 @@ registerSkillAi('dragon-egg', (c) => {
  */
 export const FANTASY: Expansion = {
   id: 'fantasy',
+  // 王命能反复把精英骑兵晋升为皇家骑兵，配套牌比普通单卡多 45 分。
+  draftSynergies: [{ units: ['elite-cavalry', 'royal-king'], score: 45 }],
+  onSkillBuffHit: applyFantasySkillBuffHit,
   scale: 'large',
   name: '奇想',
   blurb: '魔法、荒兽与英雄，一整套奇幻军备。',

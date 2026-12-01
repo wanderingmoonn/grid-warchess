@@ -1,4 +1,5 @@
 import { boardIdOf, boardIds, boardOf, EARTH, hasBoard, idxOn, setBoardTile, tileOn, type BoardGrid } from './board.ts';
+import { hidesTerrainInFog } from './blackout.ts';
 import { neutralFacilities } from './city.ts';
 import { memoByState, memoTable } from './memo.ts';
 import { underConstruction } from './query.ts';
@@ -145,7 +146,7 @@ export function migrateBridges(s: GameState): GameState {
     for (const p of seatsOf(s)) {
       const mem = s.memory[p];
       if (!mem) continue;
-      const bridges = { ...(s.config.expansionIds.includes('blackout') ? {} : publicBridges), ...mem.bridgesByBoard?.[id] };
+      const bridges = { ...(hidesTerrainInFog(s.config.expansionIds) ? {} : publicBridges), ...mem.bridgesByBoard?.[id] };
       for (const old of [mem.tilesByBoard?.[id], ...(id === EARTH ? [mem.tiles] : [])]) {
         for (const [i, terrain] of Object.entries(old ?? {})) {
           if (terrain !== 'bridge' || !old) continue;

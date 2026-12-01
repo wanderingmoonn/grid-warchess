@@ -15,10 +15,12 @@ import type { AbilityDef } from './abilities.ts';
 import type { 
   AbilityHooks, 
   AuraSpec,
-  Staged 
+  BaseStatKey,
+  Staged,
+  StatItem
 } from './ability-hooks.ts';
 import { EXPANSIONS } from './expansions.ts';
-import type { Terrain, UnitTypeDef } from './types.ts';
+import type { Terrain, Unit, UnitTypeDef } from './types.ts';
 
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
@@ -107,6 +109,25 @@ export function hooksFor(def: UnitTypeDef | undefined, extra?: string[]): Abilit
   const frozen = list.length === 0 ? EMPTY : list;
   cache.set(key, frozen);
   return frozen;
+}
+
+export function applyBaseStatModifiers(
+  def: UnitTypeDef,
+  unit: Unit,
+  key: BaseStatKey,
+  value: number,
+  items?: StatItem[],
+): number {
+  const ids = def.abilities ?? [];
+  for (const [index, id] of ids.entries()) {
+    const modifier = byId.get(id)?.hooks?.baseStats?.[key];
+    if (!modifier || ids.indexOf(id) !== index) continue;
+    const adjusted = modifier.modify(def, unit, value);
+    if (adjusted === undefined) continue;
+    items?.push({ label: modifier.label, delta: adjusted - value });
+    value = adjusted;
+  }
+  return value;
 }
 
 /**
