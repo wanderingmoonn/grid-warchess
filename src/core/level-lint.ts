@@ -162,7 +162,7 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   const known = knownUnits(level);
   const cities = cityCells(level);
   const seats = level.seats?.count ?? 2;
-  const seatList: PlayerId[] = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, seats);
+  const seatList: PlayerId[] = (['A', 'B', 'C', 'D', 'E', 'F'] as PlayerId[]).slice(0, seats);
 
   /* ---- 开局部署 ---- */
   for (const [key, units] of Object.entries(level.deploy ?? {})) {

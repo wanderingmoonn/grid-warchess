@@ -1166,6 +1166,55 @@ section('3.14 知识污染门槛');
   );
 }
 
+/* ── 3.15 衰败：真的会掉血（2026-12-01 补）─────────────────────────
+ *
+ * 【这条是补的疏漏】初版只测了"能力挂上了"，**没测它真的扣血**。
+ * 结果 `hurtPhysical(..., { pierce: true })` 的护甲仍然吃一半
+ * （`floor(armor/2)`），暗影护甲 16 → 每回合衰减 1 被完全吃掉，
+ * 衰败一点效果都没有，而探针全绿。
+ *
+ * 现在钉三件事：
+ *   · 血量确实在掉；
+ *   · **护甲挡不住衰败**（高护甲的兵该掉多少还是多少）；
+ *   · 会老死。
+ */
+section('3.15 衰败真的会掉血');
+{
+  /* 暗影（护甲 16）——如果衰败被护甲吃掉，这里会一直不掉血 */
+  const a = arena();
+  const u = a.mk('d', SHADE, 'A', 10, 10);
+  const hp0 = u.hp;
+  let cur = a.s;
+  /* 让 A 自己结束回合：能力钩子只对"结束回合的一方"跑 */
+  for (let i = 0; i < 3; i += 1) {
+    cur.current = 'A';
+    const e = applyAction(cur, { type: 'END_TURN' });
+    if (!e.ok) break;
+    cur = e.state;
+    cur.current = 'A';
+    const e2 = applyAction(cur, { type: 'END_TURN' });
+    if (!e2.ok) break;
+    cur = e2.state;
+  }
+  const after = cur.units.find((x) => x.id === u.id);
+  check(
+    '暗影（护甲 16）的衰败没有被护甲吃掉',
+    !!after && after.hp < hp0,
+    after ? `血 ${hp0} → ${after.hp}` : '已经不在了',
+  );
+
+  /* 老死：推到够久 */
+  let c2 = a.s;
+  c2.units = [{ ...u, hp: hp0 } as Unit];
+  for (let i = 0; i < 40 && c2.units.some((x) => x.id === u.id); i += 1) {
+    c2.current = 'A';
+    const e = applyAction(c2, { type: 'END_TURN' });
+    if (!e.ok) break;
+    c2 = e.state;
+  }
+  check('推够回合之后被衰败熬死', !c2.units.some((x) => x.id === u.id), '');
+}
+
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
 section('4 黑蝗与诡异');
 {

@@ -1610,6 +1610,7 @@ const MODERN: UnitTypeDef[] = [
  */
 export const ERA_ARMS: Expansion = {
   id: 'era-arms',
+  draftGroup: 'era',
   scale: 'large',
   // 第六代那 15 个专精兵挂在「信息化」上（兵种级 requiresPack），不开它就不进场
   recommends: ['pack-contemporary'],

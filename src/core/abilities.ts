@@ -38,6 +38,8 @@ export interface AbilityDef {
   name: string;
   summary: string;
   group: AbilityGroup;
+  /** 估值比例及进攻／防守倾向，由兵种估值模型读取。 */
+  aiValue?: { bonus: number; tempoTilt?: number };
   /** 引擎在哪些时机问它。没有钩子的能力只是个标签（留给将来的机制用） */
   hooks?: AbilityHooks;
   /**

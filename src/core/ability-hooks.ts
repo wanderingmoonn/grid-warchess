@@ -34,9 +34,6 @@ export const DIRS: ReadonlyArray<readonly [number, number]> = [
   [0, -1],
 ];
 
-/** 燃烧最多叠几层。命中类能力与回合结算共用同一个上限 */
-export const BURN_MAX_LAYERS = 3;
-
 /** 面板上一条算式："指挥光环 +2" */
 export interface StatItem {
   label: string;
@@ -759,8 +756,18 @@ export interface AuraSpec {
   maxLayers?: number;
 }
 
+export type BaseStatKey = 'ownArmor' | 'magicResistance' | 'finalMove';
+
+export interface BaseStatModifier {
+  label: string;
+  /** 返回 undefined 时能力未生效，也不会产生面板明细。 */
+  modify: (def: UnitTypeDef, unit: Unit, value: number) => number | undefined;
+}
+
 /** 一条能力能挂的全部钩子。没实现的部分留空即可。 */
 export interface AbilityHooks {
+  /** 只取兵种天赋。移动力在地形环境之后、扣除已走步数之前计算。 */
+  baseStats?: Partial<Record<BaseStatKey, BaseStatModifier>>;
   /**
    * 面板显示用的名字。不写就按属性派生一个兜底名。
    * 数据里写了就用数据的——"将军光环"和"指挥光环"可以各自显示。

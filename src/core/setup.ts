@@ -23,7 +23,7 @@ import { validateFixedMap } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
 import { PLAYER_ORDER } from './types.ts';
-import type { City, GameState, MatchConfig, PlayerId, Tile, Unit, UnitTypeDef } from './types.ts';
+import type { City, ExtraSeat, GameState, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -116,14 +116,18 @@ export function startGoldFor(startEra: number): number {
  */
 // C/D 从来没有过"我方/敌方"这种旧默认名，所以它们的旧值就等于新值——
 // 这条迁移只对 A/B 生效，写成同一份只是为了满足 Record 的四个键。
-const LEGACY_PLAYER_NAMES: Record<PlayerId, string> = { A: '我方', B: '敌方', C: '绿方', D: '黄方' };
+const LEGACY_PLAYER_NAMES: Record<PlayerId, string> = {
+  A: '我方', B: '敌方', C: '绿方', D: '黄方', E: '紫方', F: '青方',
+};
 /**
  * 默认名字跟着席位走：红 / 蓝 / 绿 / 黄。
  *
  * 三家四家局里光看"我方/敌方"是分不清的，所以默认名直接用颜色——
  * 棋盘上的配色、血条、战报名字用的也是同一套（见 style.css 的 own-*）。
  */
-export const DEFAULT_PLAYER_NAMES: Record<PlayerId, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
+export const DEFAULT_PLAYER_NAMES: Record<PlayerId, string> = {
+  A: '红方', B: '蓝方', C: '绿方', D: '黄方', E: '紫方', F: '青方',
+};
 
 /** 就地把旧默认名换成新默认名；返回是否动过（调用方据此决定要不要回存） */
 export function normalizePlayerNames(s: GameState): boolean {
@@ -275,7 +279,7 @@ export function createMatch(
    * （`citiesA/B`），所以不提供第三四家的城。**关卡不受这条限制**——它自己带
    * `seats.cities` 给第三四席，见 `LevelSeats`。
    */
-  const playerCount = (level?.seats?.count ?? config.playerCount ?? 2) as 2 | 3 | 4;
+  const playerCount = (level?.seats?.count ?? config.playerCount ?? 2) as SeatCount;
   /**
    * 三人四人局：托管整方的 AI 开关以前按两席关掉，现在不关了。
    *
@@ -416,7 +420,16 @@ export function createMatch(
    * 缺一个就不走固定布局，退回生成器——宁可换一张随机图，也不要造出
    * "有一家没城、第一回合就出局"的局面（那看起来像 bug，其实是配置错）。
    */
-  const extraCities = level?.seats?.cities ?? {};
+  /*
+   * 第 3~6 席的城位：关卡与手绘地图都可以给，关卡优先（同一席位两处都写时以关卡为准）。
+   *
+   * 手绘图以前只有 A/B 两个城位，所以三家局也必须靠关卡补 C；
+   * 现在地图文件里可以直接写 `cities: { C: [...], E: [...] }`。
+   */
+  const extraCities: Partial<Record<ExtraSeat, Array<{ x: number; y: number }>>> = {
+    ...(fixedMap?.cities ?? {}),
+    ...(level?.seats?.cities ?? {}),
+  };
   /*
    * "没有城"的席位不算缺城。
    *
@@ -430,13 +443,16 @@ export function createMatch(
     seatList
       .slice(2)
       .every(
-        (p) => citylessSeats.includes(p) || (extraCities[p as 'C' | 'D']?.length ?? 0) > 0,
+        (p) => citylessSeats.includes(p) || (extraCities[p as ExtraSeat]?.length ?? 0) > 0,
       );
   /* 第三四席的城也要夹一次：理由和 A/B 完全相同（开城郭之后 3×3 会伸出棋盘） */
-  const clampExtraCities = (): Partial<Record<'C' | 'D', Array<{ x: number; y: number }>>> => {
-    const out: Partial<Record<'C' | 'D', Array<{ x: number; y: number }>>> = {};
-    if (extraCities.C) out.C = extraCities.C.map(clampCityInto);
-    if (extraCities.D) out.D = extraCities.D.map(clampCityInto);
+  /* 第 3~6 席的城也要夹一次：理由和 A/B 完全相同（开城郭之后 3×3 会伸出棋盘） */
+  const clampExtraCities = (): Partial<Record<ExtraSeat, Array<{ x: number; y: number }>>> => {
+    const out: Partial<Record<ExtraSeat, Array<{ x: number; y: number }>>> = {};
+    for (const seat of ['C', 'D', 'E', 'F'] as const) {
+      const list = extraCities[seat];
+      if (list) out[seat] = list.map(clampCityInto);
+    }
     return out;
   };
   const mapGenerationVersion = config.mapGenerationVersion === 1 ? 1 : 2;
@@ -450,7 +466,17 @@ export function createMatch(
           citySize,
           clampExtraCities(),
         )
-      : playerCount > 2
+      : playerCount > 4
+        ? (() => {
+            /*
+             * 5/6 席只走"作者指定城位"（关卡或手绘地图）。
+             *
+             * 随机生成器的锚点是四角/三等分，六家挤在同一张随机图上没有意义；
+             * 与其生成一张每席贴脸的图，不如把问题说清楚——少一个城位就是少一个家。
+             */
+            throw new Error(`这一局有 ${playerCount} 家，但地图没有给第 5/6 席留城位：请用关卡或手绘地图`);
+          })()
+        : playerCount > 2
         ? generateMultiLayout(
             /*
              * 双城市开局：棋盘**不许小于约束要求**。
@@ -622,12 +648,17 @@ export function createMatch(
     B: layout.citiesB,
     C: layout.citiesC ?? [],
     D: layout.citiesD ?? [],
+    // 随机生成器只摆 2~4 家；第 5/6 席的城位一律由关卡/手绘地图给（见 extraCities）
+    E: extraCities.E ?? [],
+    F: extraCities.F ?? [],
   };
   const layoutSpawns: Record<PlayerId, SpawnDef[]> = {
     A: layout.spawnsA,
     B: layout.spawnsB,
     C: layout.spawnsC ?? [],
     D: layout.spawnsD ?? [],
+    E: layout.spawnsE ?? [],
+    F: layout.spawnsF ?? [],
   };
 
   /**
@@ -884,6 +915,8 @@ export function createMatch(
       B: { id: 'B', name: DEFAULT_PLAYER_NAMES.B, gold: goldOf('B') },
       C: { id: 'C', name: DEFAULT_PLAYER_NAMES.C, gold: goldOf('C') },
       D: { id: 'D', name: DEFAULT_PLAYER_NAMES.D, gold: goldOf('D') },
+      E: { id: 'E', name: DEFAULT_PLAYER_NAMES.E, gold: goldOf('E') },
+      F: { id: 'F', name: DEFAULT_PLAYER_NAMES.F, gold: goldOf('F') },
     },
     nextUnitSeq: unitSeq,
     // 上帝模式一律关雾。
@@ -902,6 +935,8 @@ export function createMatch(
       B: { known: [] },
       C: { known: [] },
       D: { known: [] },
+      E: { known: [] },
+      F: { known: [] },
     },
     // 有未登场的席位才写这个字段：普通对局和以前一字不差
     ...(hiddenSeatList.length > 0 ? { levelState: { fired: [], hidden: [...hiddenSeatList] } } : {}),

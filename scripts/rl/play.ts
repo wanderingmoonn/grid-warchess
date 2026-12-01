@@ -127,7 +127,7 @@ export function playMatch(o: MatchOptions): MatchOutcome {
     winner: null,
     turns: 0,
     steps: 0,
-    stepsBySeat: { A: 0, B: 0, C: 0, D: 0 },
+    stepsBySeat: { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 },
     rejected: 0,
     timeout: false,
     // 下面循环结束时会被替换成真正的终局；这里的占位不会被任何人读到

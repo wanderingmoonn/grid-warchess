@@ -1726,6 +1726,7 @@ function attachShipyards(state: GameState, ids: readonly string[]): void {
  */
 export const NAVAL: Expansion = {
   id: 'naval',
+  draftGroup: 'naval',
   name: '海军',
   blurb: '从桨帆船到航母，加水雷与海权规则。',
   scale: 'large',

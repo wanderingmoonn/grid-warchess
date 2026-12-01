@@ -51,6 +51,7 @@ import {
 } from '../core/armor.ts';
 import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
 import { expansionById, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
+import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
 import { buildMatchReport, type ReportSide } from '../core/report.ts';
@@ -328,18 +329,17 @@ export interface PanelReport {
   detail?: string;
 }
 
-/**
- * 侧栏最近一次写下去的 HTML。
- *
- * 一帧里侧栏的开销几乎全在"把这些字符串变成 DOM"上（实测 32×32：整段 1.7ms，
- * 其中拼字符串只有 0.05ms）。而大部分 render 的触发和侧栏无关——棋盘上换了选中、
- * 顶栏换了回合、AI 走了一步但金币和战报都没动。内容一模一样还重写一遍，
- * 等于每帧白扔一百多个节点，还把滚动位置和正在输入的搜索框一起弄没。
- *
- * 所以先拼、后比、一样就不写。判"一样"用的是拼出来的整串，不是另做一份摘要：
- * 摘要漏一个字段就会让面板停在旧内容上，那种 bug 比慢难查得多。
- */
-const panelHtmlCache = new WeakMap<HTMLElement, string>();
+interface PanelCard {
+  key: string;
+  html: string;
+}
+
+interface RenderedCard {
+  html: string;
+  node: Element;
+}
+
+const panelCards = new WeakMap<HTMLElement, Map<string, RenderedCard>>();
 
 /** 没有任何长列表被展开时的占位：省掉每个调用点都写 `?? new Set()` */
 const NO_FOLDS: ReadonlySet<string> = new Set();
@@ -373,32 +373,51 @@ function actionOptsOf(input: PanelInput): {
   };
 }
 
-/**
- * 让缓存作废。
- *
- * 侧栏被别人直接写过之后必须调一次（上帝模式的兵种货架就是这么干的）：
- * 缓存里留着"上一次的普通面板"，下一帧内容碰巧一样就会跳过写入，
- * 货架会一直挂在屏幕上，而状态里一切正常——这类 bug 极难复现。
- */
+/** 上帝模式货架等直接接管侧栏时，释放上一次的卡片记录。 */
 export function invalidatePanel(el: HTMLElement): void {
-  panelHtmlCache.delete(el);
+  panelCards.delete(el);
 }
 
 export function renderPanel(el: HTMLElement, input: PanelInput): void {
-  const html = panelHtml(input);
-  // firstChild 一起看：侧栏被清空过（但没走 invalidatePanel）时不能凭缓存跳过
-  if (panelHtmlCache.get(el) === html && el.firstChild) return;
+  const previous = panelCards.get(el);
+  const cards = panelContent(input).filter((card) => card.html);
+  if (previous?.size === cards.length && el.children.length === cards.length &&
+      cards.every((card, i) => {
+        const current = previous.get(card.key);
+        return current?.html === card.html && current.node === el.children.item(i);
+      })) return;
+
   const folds = new Map(
     Array.from(el.querySelectorAll<HTMLDetailsElement>('[data-panel-fold]')).map(
       (fold) => [fold.dataset.panelFold!, fold.open] as const,
     ),
   );
-  panelHtmlCache.set(el, html);
-  el.innerHTML = html;
-  for (const fold of el.querySelectorAll<HTMLDetailsElement>('[data-panel-fold]')) {
-    const open = folds.get(fold.dataset.panelFold!);
-    if (open !== undefined && !fold.hasAttribute('data-force-open')) fold.open = open;
+  const keys = new Set(cards.map((card) => card.key));
+  for (const [key, card] of previous ?? []) {
+    if (!keys.has(key) && card.node.parentElement === el) card.node.remove();
   }
+  const next = new Map<string, RenderedCard>();
+  for (const [i, card] of cards.entries()) {
+    const current = previous?.get(card.key);
+    let node: Element;
+    if (current?.html === card.html && current.node.parentElement === el) {
+      node = current.node;
+    } else {
+      const template = el.ownerDocument.createElement('template');
+      template.innerHTML = card.html;
+      node = template.content.firstElementChild!;
+      for (const fold of node.querySelectorAll<HTMLDetailsElement>('[data-panel-fold]')) {
+        const open = folds.get(fold.dataset.panelFold!);
+        if (open !== undefined && !fold.hasAttribute('data-force-open')) fold.open = open;
+      }
+      if (current?.node.parentElement === el) current.node.replaceWith(node);
+    }
+    const at = el.children.item(i);
+    if (node !== at) el.insertBefore(node, at);
+    next.set(card.key, { html: card.html, node });
+  }
+  while (el.children.length > cards.length) el.lastElementChild?.remove();
+  panelCards.set(el, next);
 }
 
 function panelFold(key: string, title: string, body: string, forceOpen = false, className = '', label = title): string {
@@ -482,7 +501,7 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   }
 }
 
-function panelHtml(input: PanelInput): string {
+function panelContent(input: PanelInput): PanelCard[] {
   const { view, me } = input;
   const s = view.state;
   /**
@@ -493,7 +512,7 @@ function panelHtml(input: PanelInput): string {
    * 玩家照着这个数决定要不要趁现在压过去，雾就白做了。
    * 观战位例外：它本来就是全图视角（顶栏写着"全图视角"），遮一半反而自相矛盾。
    */
-  const blackout = s.config.expansionIds.includes('blackout');
+  const blackout = hidesTerrainInFog(s.config.expansionIds);
   const hideEnemyGold = (p: PlayerId) => blackout && p !== me && input.spectator !== true;
 
   // HUD 里的资源行：金币永远显示，其余资源只在"真的存在"时出现。
@@ -629,8 +648,8 @@ function panelHtml(input: PanelInput): string {
     })
     .join('');
 
-  return `
-    <div class="card card-seats">
+  return [
+    { key: 'seats', html: `<div class="card card-seats">
       <div class="battle-turn">
         ${turnBadge}
       </div>
@@ -662,26 +681,21 @@ function panelHtml(input: PanelInput): string {
       <div class="meta-line">${s.fog ? '迷雾开启' : '迷雾关闭'} · 棋盘 ${s.w}×${s.h}</div>
       <div class="meta-line">扩展：${escapeHtml(expansionText)}</div>`, spectator)}
       ${powerLine}
-    </div>
-
-    ${eggBanner}
-
-    ${input.battleCard
+    </div>` },
+    { key: 'egg', html: eggBanner },
+    { key: 'battle-card', html: input.battleCard
       ? `<div class="card">
            <div class="card-title">战报卡</div>
            <button class="btn btn-sm btn-primary" data-act="battle-card">生成战报卡</button>
          </div>`
-      : ''}
-
-    ${renderReport(s, input.report)}
-
-    <div class="card card-detail${
+      : '' },
+    { key: 'report', html: renderReport(s, input.report) },
+    { key: 'detail', html: `<div class="card card-detail${
       input.selectedUnit || input.selectedCityId || input.selectedCampId || input.selectedTile
         ? ' card-detail-live'
         : ''
-    }">${detail}</div>
-
-    ${input.star
+    }">${detail}</div>` },
+    { key: 'star', html: input.star
       ? `<div class="card">
            <div class="card-title">${escapeHtml(input.star.title)}</div>
            ${input.star.lines.map((l) => `<div class="hint">${escapeHtml(l)}</div>`).join('')}
@@ -693,16 +707,14 @@ function panelHtml(input: PanelInput): string {
              .join(' ')}
 
          </div>`
-      : ''}
-
-    <div class="card card-log">
+      : '' },
+    { key: 'log', html: `<div class="card card-log">
       <details class="card-fold" data-fold="log"${input.logOpen ? ' open' : ''}>
         <summary class="card-title fold-head">战报</summary>
         ${logHtml}
       </details>
-    </div>
-
-    <div class="side-footer">
+    </div>` },
+    { key: 'footer', html: `<div class="side-footer">
       <div class="dock-quick-row" aria-label="快捷面板">
         <button type="button" class="dock-pill" data-act="dock-open" data-dock="match" title="查看阵营与对局概况">${uiIcon('flag')}<span>阵营</span></button>
         <button type="button" class="dock-pill" data-act="dock-open" data-dock="log" title="查看战报记录">${uiIcon('log')}<span>战报</span></button>
@@ -779,8 +791,8 @@ function panelHtml(input: PanelInput): string {
               : '自动保存'
         }
       </div>
-    </div>
-  `;
+    </div>` },
+  ];
 }
 
 /**
@@ -934,7 +946,7 @@ function heroSkillBlock(
        */
       const statusBrief = status.split(/[（(：:]/)[0]!.trim();
       const inner =
-        `<span class="unit-chip ${u.owner === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${def.short}</span>` +
+        `<span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${def.short}</span>` +
         `<span class="meta"><b>${def.name} · ${k.def.name}${chargeNote}</b><span>${escapeHtml(k.def.summary)}</span></span>` +
         `<span class="price" title="${escapeHtml(status)}">${escapeHtml(statusBrief)}</span>`;
       const title = `${def.name} · ${k.def.name}｜${k.def.summary.replace(/<[^>]+>/g, '')}｜${status}`;
@@ -1104,7 +1116,7 @@ function unitActionBlock(
            */
           const tip = [o.label, o.detail, o.note].filter(Boolean).join('｜');
           return `<button class="recruit-btn action-btn" data-act="unit-action" data-id="${u.id}" data-action="${escapeHtml(o.id)}"${confirmAttr} ${o.disabled ? 'disabled' : ''} title="${escapeHtml(tip)}">
-           <span class="unit-chip ${u.owner === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${escapeHtml(o.label.slice(0, 1))}</span>
+           <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${escapeHtml(o.label.slice(0, 1))}</span>
            <span class="meta"><b>${escapeHtml(o.label)}</b>${o.detail ? `<span>${escapeHtml(o.detail)}</span>` : ''}</span>
            <span class="price">${escapeHtml(o.note ?? '')}</span>
          </button>`;
@@ -1411,7 +1423,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                if (b.garrison) mods.push('可驻军');
                const tagLine = mods.length > 0 ? `${tag} · ${mods.join(' · ')}` : tag;
                return `<button class="recruit-btn" data-act="build" data-type="${b.id}" ${dis ? 'disabled' : ''}>
-                 <span class="unit-chip ${me === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${b.short}</span>
+                 <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${b.short}</span>
                  <span class="meta"><b>${b.name}</b><span>${unitStatLine(b)} · ${tagLine}</span></span>
                  <span class="price">${costLabel(price)}</span>
                </button>`;
@@ -1445,7 +1457,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
          }</div>
          <div class="recruit-list" style="margin-top:8px">
            <button class="recruit-btn" data-act="load" ${!mine || selectedUnit.acted || cargo.length >= cap ? 'disabled' : ''}>
-             <span class="unit-chip ${me === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">装</span>
+             <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">装</span>
              <span class="meta"><b>装载</b><span>把贴身的陆军接上船（占掉它这一回合）</span></span>
              <span class="price">—</span>
            </button>
@@ -1453,7 +1465,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
              cargo.length === 0
                ? ''
                : `<button class="recruit-btn" data-act="unload" ${!mine || selectedUnit.acted ? 'disabled' : ''}>
-                    <span class="unit-chip ${me === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">卸</span>
+                    <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">卸</span>
                     <span class="meta"><b>卸载</b><span>放到船边一格空地，下船后本回合不能再动</span></span>
                     <span class="price">—</span>
                   </button>`
@@ -1527,7 +1539,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
 
     return `
       <div class="unit-head">
-        <div class="unit-chip ${selectedUnit.owner === 'A' ? 'a' : 'b'}">${def.short}</div>
+        <div class="unit-chip ${selectedUnit.owner.toLowerCase()}">${def.short}</div>
         <div>
           <div class="unit-title">${def.name}</div>
           <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${CATEGORY_NAME[def.category] ?? '单位'}</div>
@@ -2024,7 +2036,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
 
   return `
     <div class="unit-head">
-      <div class="unit-chip ${city.owner === 'A' ? 'a' : 'b'}" style="border-radius:8px">${uiIcon('city')}</div>
+      <div class="unit-chip ${city.owner.toLowerCase()}" style="border-radius:8px">${uiIcon('city')}</div>
       <div class="city-head-copy">
         <div class="unit-title"><span>${city.ruined ? '废墟' : '城市'} ${cityName(city)}</span><span class="era-badge">${era.name}</span></div>
         <div class="unit-sub">${city.ruined ? '原属 ' : ''}${s.players[city.owner].name}${city.ruined ? '' : ` · 驻军 ${garrison}/${city.size * city.size}`}</div>
@@ -2318,7 +2330,7 @@ function recruitButton(
   return `<div class="recruit-wrap" data-hover-tip>${tip}
     <button class="recruit-btn recruit-card" data-act="${act}" data-type="${def.id}"${siteAttr} ${blocked ? 'disabled' : ''}>
     <span class="recruit-card-head">
-      <span class="unit-chip ${me === 'A' ? 'a' : 'b'}" style="width:24px;height:24px;font-size:var(--fs-sm)">${def.short}</span>
+      <span class="unit-chip ${me.toLowerCase()}" style="width:24px;height:24px;font-size:var(--fs-sm)">${def.short}</span>
       <b class="recruit-name">${def.name}${sourceTag(def)}</b>
       <span class="price">${costLabel(payCost)}</span>
     </span>
@@ -2497,7 +2509,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
 
   return `
     <div class="unit-head">
-      <div class="unit-chip ${camp.owner === 'A' ? 'a' : 'b'}" style="border-radius:8px">${def.short}</div>
+      <div class="unit-chip ${camp.owner.toLowerCase()}" style="border-radius:8px">${def.short}</div>
       <div>
         <div class="unit-title">${def.name}</div>
         <div class="unit-sub">${s.players[camp.owner].name} · 前线产兵点</div>
@@ -2578,7 +2590,7 @@ function renderLog(input: PanelInput): string {
   const recent = entries.slice(-14).reverse();
   return `<div class="log">${recent
     .map((e) => {
-      const side = e.player === 'A' ? 'a' : 'b';
+      const side = e.player.toLowerCase();
       const label = e.player === me ? '你' : view.state.players[e.player].name;
       // 战损那条挂个"公开"的小标：读的人得知道"这条对面也看得见"
       const open = e.open === true && scope !== null;
@@ -2822,7 +2834,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   if (turn) turn.textContent = `第 ${s.turn} 回合`;
 
   const dot = ref('dot');
-  if (dot) dot.className = `side-dot ${s.current === 'A' ? 'a' : 'b'}`;
+  if (dot) dot.className = `side-dot ${s.current.toLowerCase()}`;
 
   const who = ref('who');
   if (who) {
@@ -3002,7 +3014,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
     if (!m) return '';
     const dead = off.has(id);
     return `<div class="recruit-btn is-static" title="${escapeHtml(moduleSpecText(m))}">
-      <span class="unit-chip ${u.owner === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${
+      <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${
         SLOT_CHAR[m.slot] ?? '?'
       }</span>
       <span class="meta"><b>${m.name}${dead ? ' · 断电' : ''}</b><span>耗电 ${m.draw} · ${escapeHtml(moduleSpecText(m))}</span></span>
@@ -3023,7 +3035,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
     const refund = god ? 0 : Math.floor(m.cost / 2);
     return `<button class="recruit-btn" data-act="unmount" data-mod="${id}" ${canAct || god ? '' : 'disabled'}
       title="拆下来${god ? '（上帝模式不退钱）' : `，退 ${refund} 金`}；不消耗本回合">
-      <span class="unit-chip ${u.owner === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">拆</span>
+      <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">拆</span>
       <span class="meta"><b>${SLOT_CHAR[m.slot] ?? '?'} · ${m.name}</b><span>${
         god ? '上帝模式 · 直接拆' : `拆下退还 ${refund} 金 · 不花回合`
       }</span></span>
@@ -3038,7 +3050,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
       const chk = canMount(s, u, m.id, { free: god });
       const why = chk.ok ? '' : (chk.reason ?? '');
       return `<button class="recruit-btn" data-act="mount" data-mod="${m.id}" ${chk.ok && (canAct || god) ? '' : 'disabled'} title="${escapeHtml(why)}">
-        <span class="unit-chip ${u.owner === 'A' ? 'a' : 'b'}" style="width:26px;height:26px;font-size:var(--fs-sm)">${m.slot === 'main' ? '主' : m.slot === 'sub' ? '副' : m.slot === 'plate' ? '甲' : m.slot === 'system' ? '统' : '设'}</span>
+        <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${m.slot === 'main' ? '主' : m.slot === 'sub' ? '副' : m.slot === 'plate' ? '甲' : m.slot === 'system' ? '统' : '设'}</span>
         <span class="meta"><b>${m.name}</b><span>耗电 ${m.draw} · ${escapeHtml(moduleSpecText(m))}${
           why ? ` · <b style="color:#b4463c">${escapeHtml(why)}</b>` : ''
         }</span></span>
@@ -3047,7 +3059,7 @@ function armorBlock(s: GameState, u: Unit, canAct: boolean): string {
     });
 
   // ── 设备（P5）：每件一行「用」，整备臂那种要选人的再按友军各出一行 ──
-  const chip = u.owner === 'A' ? 'a' : 'b';
+  const chip = u.owner.toLowerCase();
   const devRow = (id: string, label: string, sub: string, price: string, act: string, target?: string): string => {
     const chk = canUseDevice(s, u, id);
     const why = chk.ok ? '' : (chk.reason ?? '');

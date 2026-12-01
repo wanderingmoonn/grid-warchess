@@ -16,7 +16,7 @@
  */
 
 import { passable } from './config.ts';
-import { expansionById } from './expansions.ts';
+import { EXPANSIONS, expansionById } from './expansions.ts';
 import type { MapStyle, MatchConfig, Terrain } from './types.ts';
 
 // 地貌风格的联合类型只有一个来源（types.ts），这里只是转出去，
@@ -61,6 +61,17 @@ export interface MapBuildCtx {
   grow: (x: number, y: number, t: Terrain, area: number) => void;
   /** 在某一半区里挑一块空地（已排除城市和已有地形） */
   pick: (zone: 'A' | 'B') => { x: number; y: number } | null;
+}
+
+export type TerrainGrid = Pick<MapBuildCtx, 'w' | 'h' | 'at' | 'put'>;
+
+export interface MapTerrainHooks {
+  /** 双人图采用本体地貌时，追加到基础团块配方末尾。 */
+  blobs?: ReadonlyArray<{ t: Terrain; r: number }>;
+  /** 双人图采用本体地貌时，在补河湖和空地之后、镜像之前运行。 */
+  afterEnrichment?: (grid: TerrainGrid, rng: () => number, blocked: ReadonlySet<number>) => void;
+  /** 新版生成器在出生点落位前清理已生成的地形。手工地图不经过这一步。 */
+  finalize?: (grid: TerrainGrid, keepAroundCity?: ReadonlySet<number>) => void;
 }
 
 export interface MapStyleOption {
@@ -201,10 +212,15 @@ export interface MapLayout {
    */
   citiesC?: Array<{ x: number; y: number }>;
   citiesD?: Array<{ x: number; y: number }>;
+  /** 第 5/6 席：随机生成器不产生，只有关卡/手绘地图会填 */
+  citiesE?: Array<{ x: number; y: number }>;
+  citiesF?: Array<{ x: number; y: number }>;
   spawnsA: SpawnDef[];
   spawnsB: SpawnDef[];
   spawnsC?: SpawnDef[];
   spawnsD?: SpawnDef[];
+  spawnsE?: SpawnDef[];
+  spawnsF?: SpawnDef[];
   /** 本局实际用的地貌（random 会被落成具体的一种） */
   style: Exclude<MapStyle, 'random'>;
   symmetry: MapSymmetry;
@@ -921,44 +937,19 @@ function scatterTerrain(
   }
 }
 
-const NEIGHBORS_8 = [...DIRS, [1, 1], [-1, -1], [1, -1], [-1, 1]] as const;
-
-function touchesWater(c: Ctx, x: number, y: number): boolean {
-  return NEIGHBORS_8.some(([dx, dy]) => isWet(at(c, x + dx, y + dy)));
+function terrainGrid(c: Ctx): TerrainGrid {
+  return {
+    w: c.w,
+    h: c.h,
+    at: (x, y) => at(c, x, y),
+    put: (x, y, t) => put(c, x, y, t),
+  };
 }
 
-/** 沼泽和谷地候选按已有河湖分布撒点。 */
-function sprinkleWetTerrain(c: Ctx, rng: () => number, blocked: Set<number>): void {
-  const { w, h } = c;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (at(c, x, y) !== 'plain') continue;
-      if (blocked.has(y * w + x)) continue;
-      if (!touchesWater(c, x, y)) continue;
-      const roll = rng();
-      if (roll < 0.28) put(c, x, y, 'marsh');
-      else if (roll < 0.46) put(c, x, y, 'valley');
-    }
-  }
-}
-
-/** 水系完成后清理贴水的谷地。本体地貌可把候选挪到城郊之外的干燥空地。 */
-function separateValleysFromWater(c: Ctx, keepAroundCity?: ReadonlySet<number>): void {
-  for (let y = 0; y < c.h; y++) {
-    for (let x = 0; x < c.w; x++) {
-      if (at(c, x, y) !== 'valley' || !touchesWater(c, x, y)) continue;
-      // 地形高差用台地接住高山的第一圈山脚。
-      const atMountainFoot = DIRS.some(([dx, dy]) => at(c, x + dx, y + dy) === 'mountain');
-      put(c, x, y, atMountainFoot ? 'plateau' : 'plain');
-      if (!keepAroundCity) continue;
-      const inland = NEIGHBORS_8.find(([dx, dy]) => {
-        const nx = x + dx;
-        const ny = y + dy;
-        return at(c, nx, ny) === 'plain' && !keepAroundCity.has(ny * c.w + nx) && !touchesWater(c, nx, ny);
-      });
-      if (inland) put(c, x + inland[0], y + inland[1], 'valley');
-    }
-  }
+function finalizeGeneratedTerrain(c: Ctx, keepAroundCity?: ReadonlySet<number>): void {
+  const grid = terrainGrid(c);
+  // 按生成出来的地形清理，避免依赖某种地形来自哪个已选扩展。
+  for (const expansion of EXPANSIONS) expansion.mapTerrain?.finalize?.(grid, keepAroundCity);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1796,7 +1787,7 @@ export function layoutFromRows(
   citiesB: Pos[],
   unitPool: string[] = [],
   citySize = 2,
-  extraCities: Partial<Record<'C' | 'D', Pos[]>> = {},
+  extraCities: Partial<Record<'C' | 'D' | 'E' | 'F', Pos[]>> = {},
 ): MapLayout {
   const h = rows.length;
   const w = rows[0]?.length ?? 0;
@@ -1811,7 +1802,9 @@ export function layoutFromRows(
   const blocked = new Set<number>();
   const citiesC = extraCities.C ?? [];
   const citiesD = extraCities.D ?? [];
-  for (const city of [...citiesA, ...citiesB, ...citiesC, ...citiesD]) {
+  const citiesE = extraCities.E ?? [];
+  const citiesF = extraCities.F ?? [];
+  for (const city of [...citiesA, ...citiesB, ...citiesC, ...citiesD, ...citiesE, ...citiesF]) {
     for (let dy = 0; dy < citySize; dy += 1) {
       for (let dx = 0; dx < citySize; dx += 1) {
         put(c, city.x + dx, city.y + dy, 'city');
@@ -1826,11 +1819,15 @@ export function layoutFromRows(
   const spawnsB: SpawnDef[] = [];
   const spawnsC: SpawnDef[] = [];
   const spawnsD: SpawnDef[] = [];
+  const spawnsE: SpawnDef[] = [];
+  const spawnsF: SpawnDef[] = [];
   citiesA.forEach((city, i) => spawnsA.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
   citiesB.forEach((city, i) => spawnsB.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
   // 第三四席用同一套撒点规则：手绘图不该自己定"谁站哪"
   citiesC.forEach((city, i) => spawnsC.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
   citiesD.forEach((city, i) => spawnsD.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
+  citiesE.forEach((city, i) => spawnsE.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
+  citiesF.forEach((city, i) => spawnsF.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
 
   return {
     w,
@@ -1843,10 +1840,14 @@ export function layoutFromRows(
     // 两家局留 undefined，和以前完全一样（老存档、老测试断言都读这两个字段）
     citiesC: citiesC.length > 0 ? citiesC : undefined,
     citiesD: citiesD.length > 0 ? citiesD : undefined,
+    citiesE: citiesE.length > 0 ? citiesE : undefined,
+    citiesF: citiesF.length > 0 ? citiesF : undefined,
     spawnsA,
     spawnsB,
     spawnsC: spawnsC.length > 0 ? spawnsC : undefined,
     spawnsD: spawnsD.length > 0 ? spawnsD : undefined,
+    spawnsE: spawnsE.length > 0 ? spawnsE : undefined,
+    spawnsF: spawnsF.length > 0 ? spawnsF : undefined,
     // 固定地图没有"风格"可言：`style` 只用于界面显示，给它一个中性值
     style: 'open',
     symmetry: 'fair',
@@ -2073,24 +2074,13 @@ export function generateLayout(
     // （它们是给撒点式地图补纹理的，会把山脊掏出一堆碎林子和小湖）。
   } else {
     // 本体五种地貌的配方。扩展地貌走上面那条路，不会进到这里。
-    /*
-     * 2026-11-24：地形高差并进本体 —— **新对局默认带它**（见 setup 的默认配置），
-     * 但生成端仍认这个开关：老存档、沙盒与用例里显式关掉时，地图一格都不变，
-     * 这样"没开的时候和从前逐格相同"这条契约还立得住。
-     */
-    const heightOn = (opts.expansions ?? []).includes('height-terrain');
+    const selectedIds = opts.expansions ?? [];
+    const additions = EXPANSIONS.filter((e) => e.mapTerrain && selectedIds.includes(e.id));
     const ratio: Array<{ t: Terrain; r: number }> = [
       { t: 'forest', r: style === 'open' ? 0.06 : 0.11 },
       { t: 'hill', r: style === 'ridge' ? 0.13 : style === 'open' ? 0.05 : 0.08 },
       { t: 'mountain', r: style === 'open' ? 0 : 0.03 },
-      /*
-       * 台地 / 沙丘（2026-11-24 用户要求"随机也能抽到"）。
-       *
-       * 这两种不靠水，按团块撒：台地是"抬起来的一块平地"，沙丘是"干的沙脊"。
-       * 份额压得很低——它们不是常规地貌，是让图面有起伏的调味，撒多了会挤掉
-       * 本体的空地林子。谷地和沼泽根据水系分布，等河湖生成后再撒。
-       */
-      ...(heightOn ? [{ t: 'plateau' as Terrain, r: 0.02 }, { t: 'dune' as Terrain, r: 0.015 }] : []),
+      ...additions.flatMap((e) => e.mapTerrain?.blobs ?? []),
     ];
     for (const { t, r } of ratio) {
       const n = Math.round(base * r);
@@ -2112,8 +2102,8 @@ export function generateLayout(
         blob: [3, Math.max(5, Math.min(10, Math.round(Math.min(c.w, c.h) / 4)))],
       });
     }
-    // 在镜像前为河湖周围撒沼泽和谷地。
-    if (heightOn) sprinkleWetTerrain(c, rngTerrain, blocked);
+    const grid = terrainGrid(c);
+    for (const expansion of additions) expansion.mapTerrain?.afterEnrichment?.(grid, rngTerrain, blocked);
   }
 
 /**
@@ -2375,7 +2365,7 @@ function consolidateMountains(
   // 而下一个写 afterTerrain 的人未必守这条——一处不对称，整张镜像图就废了。
   symmetrize();
   if (opts.mapGenerationVersion !== 1) {
-    separateValleysFromWater(c, build ? undefined : keepAroundCity);
+    finalizeGeneratedTerrain(c, build ? undefined : keepAroundCity);
     if (!build) symmetrize();
   }
 
@@ -3240,7 +3230,7 @@ export function generateMultiLayout(
       for (let dx = -1; dx <= citySize; dx += 1) put(c, a.x + dx, a.y + dy, 'plain');
     }
   }
-  if (opts.mapGenerationVersion !== 1) separateValleysFromWater(c);
+  if (opts.mapGenerationVersion !== 1) finalizeGeneratedTerrain(c);
 
   // ---- 出生点 ----
   const pool = unitPool.length > 0 ? unitPool : ['infantry'];

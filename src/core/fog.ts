@@ -13,6 +13,7 @@
 
 import { CONFIG } from './config.ts';
 import { activeExpansions } from './expansions.ts';
+import { hidesTerrainInFog } from './blackout.ts';
 import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board.ts';
 import { bridgeAt, migrateBridges } from './bridges.ts';
 import { migrateRuins } from './city.ts';
@@ -159,7 +160,7 @@ export function playerView(
   }
 
   // 「浓雾蔽野」连地形一起遮。判断只做这一次，下游（面板、棋子）都读这个字段。
-  const terrainHidden = s.fog && !reveal && s.config.expansionIds.includes('blackout');
+  const terrainHidden = s.fog && !reveal && hidesTerrainInFog(s.config.expansionIds);
 
   /*
    * "设计上不给看"的单位（敌方空间站里的舱段）。

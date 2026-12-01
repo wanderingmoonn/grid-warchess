@@ -42,6 +42,7 @@ import { placeUnit } from '../src/core/sandbox.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { threatTiles } from '../src/core/rules.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
+import { readAppCss } from './lib/read-app-css.ts';
 
 // ---------------------------------------------------------------- 命令行参数
 
@@ -734,10 +735,10 @@ function printBudget(rows: ScenarioResult[]): void {
  * 这一段存在的理由：同一份代码在你机器上不卡、在朋友机器上卡，
  * 差的就是这一半（显卡、屏幕分辨率、合成层预算）。
  */
-function printBrowserSide(rows: ScenarioResult[]): string[] {
+async function printBrowserSide(rows: ScenarioResult[]): Promise<string[]> {
   let css = '';
   try {
-    css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+    css = await readAppCss();
   } catch {
     console.log(dim('  读不到 style.css，跳过这一段'));
     return [];
@@ -1260,7 +1261,7 @@ async function main(): Promise<void> {
   printBudget(rows);
   console.log('');
   console.log(bold('■ 浏览器那边') + dim('（脚本测不到的一半，只能估量级）'));
-  const browserNotes = printBrowserSide(rows);
+  const browserNotes = await printBrowserSide(rows);
   console.log('');
   console.log(bold('■ 阶段拆解') + dim('（p50，ms；右侧是各阶段占最大一档总耗时的比例）'));
   printStages(rows);

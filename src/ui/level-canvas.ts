@@ -30,7 +30,7 @@ const MAX_SIZE = MAP_MAX_SIZE;
 /** 城的边长。开了「城郭」会变 3，但那是开局设置，地图数据里没这个字段。 */
 const CITY_SIZE = 2;
 
-const SEATS: PlayerId[] = ['A', 'B', 'C', 'D'];
+const SEATS: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
 const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
 
 /**

@@ -3624,7 +3624,7 @@ test('陨卵：落点由玩家点，空地也能放（2026-11-10 放宽）', () 
   const skill = (s.unitTypes['evil-dragon-king']!.skills ?? []).find((k) => k.id === 'dragon-egg')!;
   assert.equal(skill.targeting, 'point', '要声明成选点技能，界面才会进瞄准模式');
 
-  const cells = SKILL_TARGET_CELLS['dragon-egg']!({ state: s, view: s, self: dragon, skill });
+  const cells = SKILL_TARGET_CELLS['dragon-egg']!({ state: s, view: s, self: dragon, skill }, abilityApi);
   assert.ok(cells.length > 0, '射程内放得下蛋的格子都该高亮');
   assert.ok(cells.some((p) => p.x === 10 && p.y === 5), '(10,5) 贴着敌人，是合法落点');
   assert.ok(
@@ -12152,6 +12152,19 @@ test('effectiveStats：哀兵必胜让先丢城的一方全军 +10%', () => {
   assert.ok(eff.atkItems.some((it) => it.label.includes('哀兵必胜')));
 });
 
+test('effectiveStats：未开哀兵必胜时，丢城历史不影响属性面板和实际伤害', () => {
+  const s = arena(fresh({ expansionIds: [] }));
+  const unit = place2(s, 'A', 'militia', 6, 6);
+  const target = place2(s, 'B', 'militia', 7, 6);
+  const base = effectiveStats(s, unit);
+  const damage = computeDamage(s, unit, target, false);
+  s.firstCityLost = 'A';
+  const stats = effectiveStats(s, unit);
+  assert.equal(stats.atk, base.atk);
+  assert.deepEqual(stats.atkItems, base.atkItems);
+  assert.equal(computeDamage(s, unit, target, false), damage);
+});
+
 test('effectiveStats：堑壕战让林地多 2 甲，并用扩展名标注来源', () => {
   const s = arena(fresh({ expansionIds: ['trench'] }));
   const spot = { x: 6, y: 6 };
@@ -15767,9 +15780,9 @@ test('联机轮询：旧响应、写入期间响应、换房后的响应都不�
   assert.equal(gate.canApply(oldPoll), false, '后发起的轮询已经取代旧轮询');
   assert.equal(gate.canApply(newPoll), true, '最新轮询可以采纳');
 
-  gate.beginWrite();
+  const write = gate.beginWrite();
   assert.equal(gate.canApply(newPoll), false, '提交期间的轮询不能采纳');
-  gate.endWrite();
+  gate.endWrite(write);
   assert.equal(gate.canApply(newPoll), false, '提交开始后，之前发出的响应仍然作废');
 
   const afterWrite = gate.beginPoll();
@@ -18650,6 +18663,62 @@ test('三人四人不认固定地图：固定地图只有两个城位，硬套�
   // 两人局还是照样用固定地图（不作为反例，只确认这条改动没有波及它）
   const two = fresh({ fixedMap: map.id });
   assert.equal(two.cities.length, 4, '两人局：每家两座城，一共四座');
+});
+
+test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有兵', () => {
+  /*
+   * 2026-12-01：席位上限从 4 放到 6，但**只走关卡/手绘地图**。
+   * 随机生成器的锚点是四角/三等分，没有第六个位置可摆——所以这里用一张
+   * 24×24 的手绘图 + 关卡给定的 C~F 城位，验证整条链路能开出一局六家。
+   */
+  const W = 24;
+  const rows = Array.from({ length: W }, () => '.'.repeat(W));
+  const level = {
+    id: 'dev:six-seats',
+    version: 1,
+    name: '六席探针',
+    map: {
+      id: 'levelmap:six-seats',
+      name: '六席探针',
+      w: W,
+      h: W,
+      rows,
+      citiesA: [{ x: 2, y: 2 }],
+      citiesB: [{ x: 20, y: 2 }],
+      source: 'user',
+    },
+    seats: {
+      count: 6,
+      cities: {
+        C: [{ x: 2, y: 20 }],
+        D: [{ x: 20, y: 20 }],
+        E: [{ x: 11, y: 2 }],
+        F: [{ x: 11, y: 21 }],
+      },
+    },
+    setup: { startEra: 1 },
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 11);
+  assert.deepEqual(seatsOf(s), ['A', 'B', 'C', 'D', 'E', 'F'], '六个席位按 A~F 排');
+  assert.equal(s.config.playerCount, 6, '人数要活进 config');
+  assert.equal(s.cities.length, 6, '六座城都要摆上');
+  for (const p of seatsOf(s)) {
+    assert.equal(citiesOf(s, p).length, 1, `${p} 应该正好一座城`);
+    assert.ok(unitsOf(s, p).length > 0, `${p} 开局得有兵`);
+    assert.ok(s.players[p], `${p} 的玩家记录要建出来`);
+    assert.ok(s.memory[p], `${p} 的记忆要建出来`);
+  }
+  // 六席的默认名跟着颜色走（紫、青）
+  assert.equal(s.players.E!.name, '紫方');
+  assert.equal(s.players.F!.name, '青方');
+});
+
+test('六人局没有城位时明确报错，不静默退回四人图', () => {
+  assert.throws(
+    () => createMatch({ ...DEFAULT_CONFIG, playerCount: 6 }, 12),
+    /城位|第 5\/6 席/,
+    '随机生成器不摆第 5 家，必须直接说清楚而不是开出一局四家的图',
+  );
 });
 
 test('行动权按座位环转，出局的座位被跳过', () => {

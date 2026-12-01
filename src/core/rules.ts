@@ -20,7 +20,6 @@
  */
 import {
   ARMOR_STAGE,
-  BURN_MAX_LAYERS,
   DAMAGE_STAGE,
   DIRS,
   HIT_STAGE,
@@ -45,7 +44,7 @@ import type {
   StrikeCtx,
   TurnStartCtx,
 } from './ability-hooks.ts';
-import { canBeHealed, hasAbilityIn, hasFlag, hooksFor, stagedFor } from './ability-registry.ts';
+import { applyBaseStatModifiers, canBeHealed, hasAbilityIn, hasFlag, hooksFor, stagedFor } from './ability-registry.ts';
 import type { StagedKey } from './ability-registry.ts';
 import {
   CITY,
@@ -61,7 +60,8 @@ import {
   navigable,
   passable,
 } from './config.ts';
-import { LAST_STAND_BONUS, activeExpansions, eraCeilingOf, lockedEraPacks } from './expansions.ts';
+import { EXPANSIONS, activeExpansions, eraCeilingOf, lockedEraPacks } from './expansions.ts';
+import { hidesTerrainInFog } from './blackout.ts';
 import { upgradeTargetOf } from './era-routes.ts';
 import {
   doMount,
@@ -132,6 +132,7 @@ import type {
   NearSpec,
   OrderDirective,
   SkillDef,
+  ExtraSeat,
   PlayerId,
   ResourceId,
   Terrain,
@@ -152,8 +153,8 @@ import { memoByState, memoTable } from './memo.ts';
 import { combatTargetOf, isActiveCity, isCityUnit, sameTeam, skillsOf } from './query.ts';
 export { isActiveCity, sameTeam } from './query.ts';
 export { cityTiles, seatsOf };
-import { SKILL_EFFECTS, registerSkillEffect, SKILL_READY_CHECKS, registerSkillTargetCells } from './skill-hooks.ts';
-import type { SkillCtx, SkillHandler } from './skill-hooks.ts';
+import { SKILL_EFFECTS, registerSkillEffect, SKILL_READY_CHECKS } from './skill-hooks.ts';
+import type { SkillApi, SkillCtx, SkillHandler } from './skill-hooks.ts';
 import {
   idx, 
   xyOf, 
@@ -446,13 +447,7 @@ export const abilityApi: AbilityApi = {
     st[key] = turns;
     return true;
   },
-  addBurnLayer: (target) => {
-    const st = (target.status ??= {});
-    const now = st.burn ?? 0;
-    if (now >= BURN_MAX_LAYERS) return 0;
-    st.burn = now + 1;
-    return st.burn;
-  },
+  addBurnLayer: (target) => addStatusLayer((target.status ??= {}), 'burn') ?? 0,
   hurt: (s, target, amount, opts) => {
     hurtUnit(s, target, amount, opts);
   },
@@ -474,6 +469,17 @@ export const abilityApi: AbilityApi = {
   isAirborne: (s, u) => isAirborne(s, u),
   unitsAt: (s, x, y) => unitsAt(s, x, y),
   movePower: (s, u) => movePower(s, u),
+};
+
+const skillApi: SkillApi = {
+  ...abilityApi,
+  applyElementMul,
+  freeSpotWithin,
+  magicDamageOf,
+  makeUnit,
+  recruitCost,
+  recruitResCost,
+  sweepDead,
 };
 
 /**
@@ -1606,42 +1612,17 @@ export function magicAtkOf(s: GameState, u: Unit): number {
   return (utype(s, u.type).magicAtk ?? 0) + (u.magicAtkBonus ?? 0);
 }
 
-/**
- * 石化（巨魔的被动）：生命**严格低于**一半时成立。
- *
- * 为什么不做成"加一个状态、到点了再删掉"：那样每一处掉血、回血、治疗、复活
- * 之后都得检查一次，漏一处就是"血回来了护甲还翻倍"，或者叠了两层只撤一层。
- * 这里改成**每次读属性时现算**——血量过线，下一次读就是新值，没有可残留的东西，
- * 也就不可能重复叠加。和「狂暴」（低血加攻）走的是同一条路子。
- *
- * 判据是"严格低于"：正好半血不触发（设成 ≤ 半血的话，50% 那一刻会同时满足
- * "恢复到 50% 及以上应当消失"，两条规则会打架）。
- */
-export function isPetrified(s: GameState, u: Unit): boolean {
-  const def = utype(s, u.type);
-  if (!(def.abilities ?? []).includes('stone-skin')) return false;
-  return u.hp * 2 < def.maxHp;
-}
-
-/**
- * 单位**自身**的护甲：兵种基础 + 圣剑觉醒这类长在身上的加成。
- *
- * 不含地形、光环、驻军、诅咒——石化翻倍翻的是"它自己的甲"，
- * 不是"脚下这块地的甲"。所以翻倍放在这一个取值口上，
- * 面板（effectiveStats）和伤害结算（computeDamage）都走它，
- * 两边才不会出现"面板 ×2、打出来没翻"。
- */
-function ownArmorOf(s: GameState, u: Unit): number {
+/** 单位自身的护甲，地形和光环等修正另算。 */
+function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
   const def = utype(s, u.type);
   const base = def.armor + (u.armorBonus ?? 0);
-  return isPetrified(s, u) ? base * 2 : base;
+  return applyBaseStatModifiers(def, u, 'ownArmor', base, items);
 }
 
 export function magicResOf(s: GameState, u: Unit): number {
-  const base = (utype(s, u.type).magicRes ?? 0) + (u.magicResBonus ?? 0);
-  // 石化 +4。这里是魔抗**唯一**的取值口（面板、伤害、AI 估算都读它），
-  // 加在这一处就同时管住三边，不用各自再写一遍。
-  return isPetrified(s, u) ? base + 4 : base;
+  const def = utype(s, u.type);
+  const base = (def.magicRes ?? 0) + (u.magicResBonus ?? 0);
+  return applyBaseStatModifiers(def, u, 'magicResistance', base);
 }
 
 /**
@@ -1732,7 +1713,7 @@ export function applyElementMul(
   return out;
 }
 
-import { STATUS_REGISTRY, registerStatus } from './statuses.ts';
+import { STATUS_REGISTRY, addStatusLayer, registerStatus } from './statuses.ts';
 import type { StatusDef } from './statuses.ts';
 
 /*
@@ -1840,44 +1821,17 @@ export function orderedStatuses(status: Unit['status']): Array<[string, number]>
 }
 
 /**
- * 燃烧：每层每回合多少伤害。
- *
- * 从"按生命上限的百分比"改成固定值，是因为百分比对高血量单位太狠：
- * 九头蛇 115 血，8% 就是 9 点，一个 70 血的恶魔才 5 点——
- * 同一把火在体型大的身上烧得更旺，这件事在直觉上说不通，
- * 而且它让"怕火的巨型单位"直接没法上场。
- *
- * 现在叠层负责强度：挨一次火加一层，最多三层，每层 4 点，
- * 结算完掉一层。站着挨烤会越烧越旺，走出去两回合就熄了。
- */
-// 「每层烧多少」是奇想包的内容（见 fantasy-packs.ts 的 BURN_PER_LAYER）。
-// 核心只留「最多几层」：那是命中类能力和回合结算共用的上限，属于机制。
-export { BURN_MAX_LAYERS };
-
-/**
  * 攻击命中后把状态贴上去。返回贴上了哪几种，给战报用。
  *
  * 只在"真打出伤害、目标还活着"时生效：打不穿护甲的一下不该带毒，
  * 否则淬毒就成了"无视护甲的软刀"，那是另一条规则了。
- *
- * 燃烧是唯一**累加**的一条：反复打就反复加层，最多三层。
- * 其余三条都是"贴上时长"，重复命中只是续命——中毒不会因为被打三次就更毒。
  */
 function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: number): string[] {
   if (dmg <= 0 || target.hp <= 0) return [];
   const touched: string[] = [];
   // 即使一条状态都没贴上，也要把 status 建出来：老实现在这里 `??= {}`，
   // 一旦哪天不建了，"空对象"和"没有字段"的区别会从存档和战报里漏出来。
-  target.status ??= {};
-  const st = target.status;
-  /** 点燃一层；已经满了就不再报"点燃"（否则战报会天天说一件没发生的事） */
-  const burn = () => {
-    const now = st.burn ?? 0;
-    if (now >= BURN_MAX_LAYERS) return;
-    st.burn = now + 1;
-    touched.push(now === 0 ? '点燃' : `点燃 ${st.burn} 层`);
-  };
-
+  const status = (target.status ??= {});
   const hitCtx: HitCtx = { state: s, self: attacker, target, damage: dmg, api: abilityApi, touched };
   const hitHooks = stagedOfUnit<HitCtx>(s, attacker, 'onHit');
 
@@ -1887,22 +1841,11 @@ function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: numbe
   // 空槽：普通状态之后，属性精研之前（150 ~ 199）
   runStaged(hitHooks, hitCtx, { from: HIT_STAGE.postStatus, to: HIT_STAGE.element });
 
-  // 技能附带的属性效果（不死鸟俯冲是"这一下多点几层"）
-  const layers = attacker.heroBuff?.burnLayers ?? 0;
-  for (let i = 0; i < layers; i++) burn();
+  const hasElementHook = hitHooks.some((hook) => hook.stage >= HIT_STAGE.element);
+  // 技能增益属于单位数据，旧局关闭扩展时也需要结算。
+  for (const expansion of EXPANSIONS) expansion.onSkillBuffHit?.(hitCtx, status, hasElementHook);
 
-  // 转属性：这一回合的攻击带上切到的属性状态。
-  //
-  // 有「属性精研」这种能力的兵种跳过这一支——它按**当前属性**永久生效，
-  // 两支都跑会让火属性一次叠两层，等于偷偷加强。判据不用点名能力：
-  // 谁在 element 那一档自己挂了命中钩子，谁就是"常驻属性"，这里让位给它。
-  if (!hitHooks.some((h) => h.stage >= HIT_STAGE.element)) {
-    const el = attacker.heroBuff?.elementHit;
-    if (el === 'fire') burn();
-    else if (el === 'water') put(st, 'slow', 2, '减速', touched);
-    else if (el === 'nature') put(st, 'poison', 3, '中毒', touched);
-    else if (el === 'dark') put(st, 'curse', 3, '诅咒', touched);
-  } else {
+  if (hasElementHook) {
     // 属性精研
     runStaged(hitHooks, hitCtx, { from: HIT_STAGE.element, to: HIT_STAGE.postElement });
     // 属性精研之后
@@ -1910,19 +1853,6 @@ function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: numbe
   }
 
   return touched;
-}
-
-/** 贴一层持续状态：已经贴够时长就不重复报（战报只报真正发生的事） */
-function put(
-  st: NonNullable<Unit['status']>,
-  key: 'poison' | 'burn' | 'slow' | 'curse',
-  turns: number,
-  label: string,
-  touched: string[],
-): void {
-  if ((st[key] ?? 0) >= turns) return;
-  st[key] = turns;
-  touched.push(label);
 }
 
 /** 确定性抽样：规则层不许用 Math.random，随机召唤也得从种子派生 */
@@ -2198,7 +2128,8 @@ export function curseAuraPenalty(s: GameState, unit: Unit): number {
 
 /** 算上扩展规则后的移动力。建筑（move 0）永远是 0，也不吃加速。 */
 export function movePower(s: GameState, unit: Unit): number {
-  const base = utype(s, unit.type).move;
+  const def = utype(s, unit.type);
+  const base = def.move;
   if (base <= 0) return 0;
   let move = base;
 
@@ -2237,23 +2168,9 @@ export function movePower(s: GameState, unit: Unit): number {
       move = e.hooks.modifyMove({ state: s, unit, move, visionOf: (x) => visionOf(s, x) });
     }
   }
-  /*
-   * 石化：移动力减半（向下取整，最低 1）。
-   *
-   * 放在所有加减法**之后**：玩家看到的是"它现在只能走一半的路"，
-   * 所以连血战那种全军 +1 也一起折半，而不是"先折半再 +1"。
-   * `move > 0` 那道守卫不能省：扩展钩子返回 0 是引擎写明的"这一回合动不了"
-   * （封冻、行动点耗尽），减半之后若再套"保底 1"，封冻就被悄悄解开了。
-   */
-  /*
-   * 地图环境（外空、辐射、毒雾）：**先环境、后状态**。
-   *
-   * 顺序有讲究：环境是"这张图让所有人变慢"，石化是"这个单位自己变慢"。
-   * 反过来先折石化再折环境，同一支兵在两张图上会得到不一样的结果，
-   * 玩家没法用"我在月球上就是慢一半"来解释。
-   */
+  // 地图环境先作用于整张图，兵种天赋再修正单位的最终移动力。
   move = hazardMoveOf(move, hazardFor(s, unit));
-  if (move > 0 && isPetrified(s, unit)) move = Math.max(1, Math.floor(move / 2));
+  move = applyBaseStatModifiers(def, unit, 'finalMove', move);
   // 钩子返回 0 = 这一回合动不了（封冻的海军）。
   move -= unit.moveSpent ?? 0; 
   return Math.max(0, move);
@@ -2387,6 +2304,7 @@ export interface EffectiveStats {
  */
 export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const def = utype(s, u.type);
+  const expansions = activeExpansions(s);
 
   // ── 攻击 ──
   const atkBase = def.atk + (u.atkBonus ?? 0);
@@ -2415,8 +2333,8 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     atk = sdef.modifyAtk(s, u, val, atk);
     if (atk !== before) atkItems.push({ label: sdef.name, delta: atk - before });
   }
-  // 扩展修改攻击力面板面板
-  for (const e of activeExpansions(s)) {
+  // 扩展修改攻击力明细
+  for (const e of expansions) {
     if (e.hooks.modifyStatAtk) {
       const before = atk;
       atk = e.hooks.modifyStatAtk({ state: s, unit: u, atk });
@@ -2459,22 +2377,18 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   };
   runStaged(stagedOfUnit<HookCtx>(s, u, 'statAttack'), atkCtx);
   atk = atkCtx.atk;
-  // 哀兵必胜：先丢过城的一方全军 +10%，取整规则与 lastStandDamage 同源
-  if (s.firstCityLost === u.owner) {
-    const after = Math.round(atk * (1 + LAST_STAND_BONUS));
-    atkItems.push({ label: '哀兵必胜 +10%', delta: after - atk });
-    atk = after;
+  for (const expansion of expansions) {
+    const adjustment = expansion.adjustDisplayedAttack?.(s, u, atk);
+    if (!adjustment) continue;
+    atkItems.push({ label: adjustment.label, delta: adjustment.value - atk });
+    atk = adjustment.value;
   }
 
   // ── 护甲（按当前所在格算）──
-  const armorBase = ownArmorOf(s, u);
   const armorItems: StatItem[] = [];
-  let armor = armorBase;
   if (u.armorBonus) armorItems.push({ label: '圣剑觉醒', delta: u.armorBonus });
-  // 石化翻倍的是"它自己的甲"，所以只在 armorBase 上生效，写一条明细给面板看
-  if (isPetrified(s, u)) {
-    armorItems.push({ label: '石化 ×2', delta: armorBase - (def.armor + (u.armorBonus ?? 0)) });
-  }
+  const armorBase = ownArmorOf(s, u, armorItems);
+  let armor = armorBase;
   // 地形加成按**这个单位所在的图**取：月球上站在环形山里，面板该写环形山的 +2 甲
   const tile = tileUnder(s, u);
   for (const src of auraSourcesOf(s, u, 'allyArmor')) {
@@ -2654,19 +2568,13 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
         if (moveNow !== before) moveItems.push({ label: e.name, delta: moveNow - before });
       }
     }
-    // 地图环境：和 movePower 同一个位置（扩展钩子之后、石化之前）
+    // 与 movePower 一样，先应用地图环境，再应用兵种天赋。
     if (hz) {
       const before = moveNow;
       moveNow = hazardMoveOf(moveNow, hz);
       if (moveNow !== before) moveItems.push({ label: hz.name, delta: moveNow - before });
     }
-    // 石化减半：和 movePower 同一个位置（扩展钩子之后）、同一个算法，
-    // 面板和实际走位才对得上
-    if (moveNow > 0 && isPetrified(s, u)) {
-      const before = moveNow;
-      moveNow = Math.max(1, Math.floor(moveNow / 2));
-      if (moveNow !== before) moveItems.push({ label: '石化 ×0.5', delta: moveNow - before });
-    }
+    moveNow = applyBaseStatModifiers(def, u, 'finalMove', moveNow, moveItems);
     const spent = u.moveSpent ?? 0;
     if (spent > 0) {
       moveNow = Math.max(0, moveNow - spent);
@@ -5307,7 +5215,7 @@ function deploySeat(s: GameState, seat: PlayerId): void {
       ? lv?.map.citiesA
       : seat === 'B'
         ? lv?.map.citiesB
-        : lv?.seats?.cities?.[seat as 'C' | 'D'];
+        : lv?.seats?.cities?.[seat as ExtraSeat];
   for (const p of pts ?? []) addCityFor(s, seat, p.x, p.y);
 
   s.levelState = { ...(s.levelState ?? { fired: [] }), hidden: hidden.filter((x) => x !== seat) };
@@ -7715,351 +7623,6 @@ export function heroSkillsOf(
   });
 }
 
-/*
- * 技能实现。
- *
- * 简单的四个（投斧 / 再生 / 俯冲 / 切属性）已经搬回奇想包
- * （`fantasy-packs.ts` 第三节），走的是同一个 `registerSkillEffect` 表。
- * 留在这里的是**要用规则层内部函数**的那些：hurtUnit、sweepDead、armySize…
- * 它们要搬，得先给技能上下文补口子。
- */
-/**
- * 招魂（暗夜死灵法师）：付这个兵的生产价格，把本回合倒下的一名友军拉回来。
- *
- * 三个刻意的选择：
- *   · **自动挑最贵的那个**。技能按钮不带选目标（引擎的 HERO_SKILL 没有目标字段），
- *     而"救便宜的那个"等于替玩家做了一笔亏本买卖——按造价排序，
- *     最贵的那次牺牲先被拉回来，这是唯一不需要额外操作、也不会被骂的判断。
- *   · **出场即"本回合不能动"**。走 makeUnit 的老规矩（moved/acted 都是 true），
- *     否则招魂就成了一次白送的行动，节奏上等于凭空多出一个回合。
- *   · **一条记录只能复活一次**。不标记的话，同一具尸体能被反复招起来，
- *     那就不是"复活"而是"无限兵源"，一条技能就能拖死整局。
- */
-SKILL_EFFECTS['raise-dead'] = (c) => {
-  const owner = c.self.owner;
-  // `turn >= 当前-1`：上一回合（对手刚打完的那一轮）+ 本回合。
-  // 只看"当前 turn"不够用——你的兵基本都死在对面回合里。
-  // 英雄不进名单：全场唯一，招魂再拉一个出来就变成"两个牢大"，
-  // 而"唯一"是英雄这条设计的根。活着的时候不能有两只，死了也不该被造出第二只。
-  const pool = (c.state.fallen ?? []).filter(
-    (r) =>
-      r.owner === owner &&
-      r.turn >= c.state.turn - 1 &&
-      !r.revived &&
-      !!c.state.unitTypes[r.type] &&
-      c.state.unitTypes[r.type]!.hero !== true,
-  );
-  if (pool.length === 0) {
-    c.result.ok = false;
-    c.result.reason = '本轮没有可招魂的友军（英雄不在其列）';
-    return;
-  }
-  // 造价高的排前面：钱是按生产价格付的，先救回最值钱的那一次牺牲
-  const ranked = [...pool].sort(
-    (a, b) =>
-      recruitCost(c.state, owner, c.state.unitTypes[b.type] as UnitTypeDef) -
-      recruitCost(c.state, owner, c.state.unitTypes[a.type] as UnitTypeDef),
-  );
-  const pick = ranked[0] as FallenRecord;
-  const def = c.state.unitTypes[pick.type] as UnitTypeDef;
-  const cost = recruitResCost(c.state, owner, def);
-  const me = c.state.players[owner];
-  if (!canPay(me, cost)) {
-    c.result.ok = false;
-    c.result.reason = `招魂「${def.name}」还差：${missingLabel(me, cost)}`;
-    return;
-  }
-  // 两格以内（2026-10-31 从"相邻一格"放宽）：混战里贴身的四格基本是满的。
-  // 落点按**施法者所在的那张图**找：月球上招魂，不该站起来一个地球单位。
-  const view = boardStateOf(c.state, c.self);
-  const spot = freeSpotWithin(view, c.self, pick.type, 2);
-  if (!spot) {
-    c.result.ok = false;
-    c.result.reason = '两格内没有能站起来的空地';
-    return;
-  }
-  payRes(me, cost);
-  c.api.spawn(c.state, owner, pick.type, spot.x, spot.y, boardIdOf(c.self));
-  pick.revived = true;
-  c.api.pushLog(
-    c.state,
-    owner,
-    `招魂：${def.name} 重新站起（支付 ${costLabel(cost)}，落位 ${spot.x},${spot.y}）`,
-    true,
-  );
-};
-/**
- * 圣旗（神圣骑士长）：半径内的友军（含自己）获得护甲、魔抗与阵列。
- *
- * 三样东西一起给，是因为它们各自单拎出来都不够看：+3 甲挡不住一轮集火、
- * +4 魔抗只对法师有用、阵列只免疫溅射。合起来才是"这一片阵线顶住了这一轮"，
- * 也才对得起一个英雄的一次出手。
- */
-SKILL_EFFECTS['holy-banner'] = (c) => {
-  const radius = c.skill.radius ?? 2;
-  const armorUp = c.skill.armorUp ?? 3;
-  const magicUp = c.skill.magicResUp ?? 4;
-  let n = 0;
-  for (const t of c.state.units) {
-    if (t.owner !== c.self.owner || t.hp <= 0) continue;
-    if (c.api.distance(t, c.self) > radius) continue;
-    t.buff = {
-      armor: armorUp,
-      magicRes: magicUp,
-      splashImmune: true,
-      // 撑到自己的下个回合开始：要保护的是**对面**那一个回合
-      turns: 1,
-      label: '圣旗',
-    };
-    n += 1;
-  }
-  if (n === 0) {
-    c.result.ok = false;
-    c.result.reason = '半径内没有友军';
-    return;
-  }
-  c.api.pushLog(c.state, c.self.owner, `圣旗：${n} 个友军获得护甲 +${armorUp}、魔抗 +${magicUp}、阵列`);
-};
-
-/**
- * 圣剑觉醒（圣剑勇者）：永久强化自己，并回一口血。
- *
- * 为什么是**永久**而不是"这一回合"：这个英雄的定位就是"越打越强"，
- * 它没有位移、没有控场，全部价值都压在"给它两三个回合，它就变成另一个兵"。
- * 加成写在单位上（`atkBonus` / `armorBonus` / `maxHpBonus`），不写兵种表——
- * 兵种表是这一局的公共表，动了它等于全场同名单位一起变强。
- */
-SKILL_EFFECTS['ascend'] = (c) => {
-  const atkUp = c.skill.atkUp ?? 8;
-  const armorUp = c.skill.armorUp ?? 2;
-  const hpUp = c.skill.hpUp ?? 30;
-  const magicAtkUp = c.skill.magicAtkUp ?? 0;
-  const magicResUp = c.skill.magicResUp ?? 0;
-  const heal = c.skill.power ?? 0.3;
-  c.self.atkBonus = (c.self.atkBonus ?? 0) + atkUp;
-  c.self.armorBonus = (c.self.armorBonus ?? 0) + armorUp;
-  c.self.maxHpBonus = (c.self.maxHpBonus ?? 0) + hpUp;
-  // 魔法段的两项：只在这条技能真的配了值时才写，免得老数据平白多出 0 字段
-  if (magicAtkUp) c.self.magicAtkBonus = (c.self.magicAtkBonus ?? 0) + magicAtkUp;
-  if (magicResUp) c.self.magicResBonus = (c.self.magicResBonus ?? 0) + magicResUp;
-  // 上限涨了，回血按**新的**上限算：先加上限再回血，这一口才吃得到自己刚长出来的那截
-  const max = maxHpOf(c.state, c.self);
-  const healed = Math.max(1, Math.round(max * heal)) + hpUp;
-  c.self.hp = Math.min(max, c.self.hp + healed);
-  const extra = (magicAtkUp ? `、魔攻 +${magicAtkUp}` : '') + (magicResUp ? `、魔抗 +${magicResUp}` : '');
-  c.result.log = `圣剑觉醒：攻 +${atkUp}、甲 +${armorUp}${extra}、生命上限 +${hpUp}，回复 ${healed} 点`;
-};
-
-/**
- * 陨卵能落在哪些格：曼哈顿半径 `reach` 内、棋盘里、那一格放得下蛋。
- *
- * `blast` 给了就再多筛一层"砸得到人"——界面高亮用这个口径。
- * 一处口径给两个消费者（界面高亮 / 效果实现兜底），避免"高亮了点下去说不行"。
- */
-export function eggDropCells(
-  s: GameState,
-  self: Unit,
-  reach: number,
-  blast?: number,
-  eggType = 'dragon-egg',
-): Array<{ x: number; y: number }> {
-  const foes =
-    blast === undefined
-      ? []
-      : s.units.filter((u) => u.owner !== self.owner && u.hp > 0);
-  const out: Array<{ x: number; y: number }> = [];
-  for (let dy = -reach; dy <= reach; dy += 1) {
-    for (let dx = -reach; dx <= reach; dx += 1) {
-      if (Math.abs(dx) + Math.abs(dy) > reach) continue;
-      const x = self.x + dx;
-      const y = self.y + dy;
-      if (!canStandAt(s, x, y, eggType)) continue;
-      if (blast !== undefined) {
-        const hits = foes.some((f) => Math.abs(f.x - x) + Math.abs(f.y - y) <= blast);
-        if (!hits) continue;
-      }
-      out.push({ x, y });
-    }
-  }
-  return out;
-}
-
-// 界面：把"能落蛋"的格子高亮出来（选点类技能的统一入口）。
-// 2026-11-10 起不再筛"砸得到人"——点空地也能放蛋，高亮就得跟着放宽，
-// 否则玩家会遇到"这一格能用却没亮"的反向挫败。
-registerSkillTargetCells('dragon-egg', ({ view, self, skill }) =>
-  // 落点按**施法者那张图**算：月面上放蛋，能点的格子是月球那一片
-  eggDropCells(view, self, skill.radius ?? 11, undefined, 'dragon-egg'),
-);
-
-/**
- * 陨卵（邪龙王）：在超大范围内落下一枚魔龙卵，落点周围吃一发暗属性魔法。
- *
- * 落点**由玩家选**（技能声明了 `targeting: 'point'`，界面会把合法格子高亮，
- * 点哪格就落哪格）。只有一种情况会退回自动挑：`c.target` 没传——
- * AI 走这条（它不需要"看一眼再决定"的操作节奏），旧复盘也走这条，
- * 所以老录像仍然能一模一样地重放。
- *
- * 自动挑的规则沿用原来的：按"这一发能打出最多伤害"选——先算每个可站格子里
- * 能覆盖到多少敌人、各吃多少，再挑总和最高的那个；并列时取扫描顺序里的第一个
- * （左上到右下），和改动前逐字一致，旧复盘才能重放成一模一样。
- *
- * 伤害走魔法段（不吃护甲、只被魔抗挡），再过一遍属性倍率——
- * 光属性的敌人会吃双倍，这正是邪龙王那条属性弱点的另一半。
- */
-SKILL_EFFECTS['dragon-egg'] = (c) => {
-  const reach = c.skill.radius ?? 6;
-  const blast = c.skill.power ?? 1;
-  const eggType = 'dragon-egg';
-  if (!c.state.unitTypes[eggType]) {
-    c.result.ok = false;
-    c.result.reason = '这个版本里没有魔龙卵';
-    return;
-  }
-  // 落点、遮挡、能砸到谁，全都按**施法者那张图**看：月球上放的卵不该去砸地球的人
-  const view = boardStateOf(c.state, c.self);
-  const foes = view.units.filter((u) => u.owner !== c.self.owner && u.hp > 0);
-
-  /*
-   * 玩家能点的格子 = 射程内放得下蛋的格子，**不要求周围有敌人**（2026-11-10）。
-   *
-   * 以前这里把"砸得到人"当合法性的一部分，于是想往空地上放蛋（等两回合后
-   * 孵出一条龙、当筹码用）会被回一句"那一格周围没有敌人"。卵本身是战力，
-   * 不是只能当陨石——所以合法性只看"落得下"，伤害交给下面那一段自己算：
-   * 一个都没砸到就写"这一下没砸到人"。
-   */
-  const spots = eggDropCells(view, c.self, reach, undefined, eggType);
-  if (spots.length === 0) {
-    c.result.ok = false;
-    c.result.reason = `陨卵只能落在 ${reach} 格内的空地上`;
-    return;
-  }
-
-  let best: { x: number; y: number } | null = null;
-  if (c.target) {
-    const hit = spots.find((p) => p.x === c.target!.x && p.y === c.target!.y);
-    if (!hit) {
-      c.result.ok = false;
-      // 两种失败要分开说：射程外 / 那一格放不下
-      const inReach =
-        Math.abs(c.target.x - c.self.x) + Math.abs(c.target.y - c.self.y) <= reach;
-      c.result.reason = !inReach
-        ? `陨卵只能落在 ${reach} 格内`
-        : '那一格放不下魔龙卵';
-      return;
-    }
-    best = hit;
-  } else {
-    /*
-     * 自动挑（AI / 旧复盘）：口径**故意不跟着放宽**——AI 只有当这一发能伤到人
-     * 才算"值得放"，而且老录像要能逐字重放（当年就是在"砸得到人"的格子里挑的）。
-     * 玩家手动点空地的自由不影响这条。
-     */
-    const legal = eggDropCells(view, c.self, reach, blast, eggType);
-    let bestScore = -1;
-    for (const p of legal) {
-      let score = 0;
-      for (const f of foes) {
-        if (Math.abs(f.x - p.x) + Math.abs(f.y - p.y) > blast) continue;
-        score += magicDamageOf(c.state, c.self, f);
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        best = p;
-      }
-    }
-    // 和旧行为对齐：自动挑的时候，"砸下去一个人都伤不到"不算找到落点。
-    // （手动选点不套这一条——玩家点的那一格，地是他自己挑的。）
-    if (bestScore <= 0) best = null;
-  }
-  if (!best) {
-    c.result.ok = false;
-    c.result.reason = '没有能砸到敌人的落点';
-    return;
-  }
-
-  c.api.spawn(c.state, c.self.owner, eggType, best.x, best.y, boardIdOf(c.self));
-  let hit = 0;
-  let dealt = 0;
-  for (const f of foes) {
-    if (Math.abs(f.x - best.x) + Math.abs(f.y - best.y) > blast) continue;
-    const fd = utype(c.state, f.type);
-    const raw = magicDamageOf(c.state, c.self, f);
-    const dmg = Math.max(0, Math.round(applyElementMul(raw, 'dark', fd.weak, fd.resist)));
-    if (dmg <= 0) continue;
-    // 扩展技能的直伤也算"敌人打过来的伤害"，走唯一出口才能被守御阵接走
-    hurtUnit(c.state, f, dmg, { source: c.self });
-    hit += 1;
-    dealt += dmg;
-  }
-  sweepDead(c.state);
-  c.result.log =
-    hit > 0
-      ? `陨卵落在 (${best.x},${best.y})：${hit} 个敌人共受 ${dealt} 点暗属性伤害`
-      : `陨卵落在 (${best.x},${best.y})，这一下没砸到人`;
-};
-SKILL_EFFECTS['mitosis'] = (c) => {
-  const def = utype(c.state, c.self.type);
-  const kid = def.splitInto;
-  if (!kid || !c.state.unitTypes[kid]) {
-    c.result.ok = false;
-    c.result.reason = '这个单位没有可裂出的形态';
-    return;
-  }
-  const spots: Array<{ x: number; y: number }> = [];
-  for (const [dx, dy] of DIRS) {
-    if (canStandAt(c.state, c.self.x + dx, c.self.y + dy, kid)) {
-      spots.push({ x: c.self.x + dx, y: c.self.y + dy });
-    }
-  }
-  if (spots.length < 4) {
-    c.result.ok = false;
-    c.result.reason = `周围只有 ${spots.length} 格空地，裂成四个需要 4 格`;
-    return;
-  }
-  const share = Math.max(1, Math.floor(c.self.hp / 4));
-  let left = c.self.hp;
-  // 把自己从棋盘上删掉
-  c.state.units = c.state.units.filter((x) => x.id !== c.self.id);
-  for (let i = 0; i < 4; i += 1) {
-    const spot = spots[i]!;
-    const born = makeUnit(c.state, c.self.owner, kid, spot.x, spot.y);
-    const hp = i === 3 ? Math.max(1, left) : share;
-    born.hp = Math.max(1, Math.min(maxHpOf(c.state, born), hp));
-    left -= hp;
-    c.state.units.push(born);
-  }
-};
-
-SKILL_EFFECTS['fuse'] = (c) => {
-  const def = utype(c.state, c.self.type);
-  const bossId = def.mergeInto;
-  if (!bossId || !c.state.unitTypes[bossId]) {
-    c.result.ok = false;
-    c.result.reason = '这个单位没有可合体的形态';
-    return;
-  }
-  if (c.state.units.some((x) => x.owner === c.self.owner && x.type === bossId && x.hp > 0)) {
-    c.result.ok = false;
-    c.result.reason = '牢大已经在场上了';
-    return;
-  }
-  const kin = c.state.units.filter((x) => x.owner === c.self.owner && x.type === c.self.type && x.hp > 0);
-  if (kin.length < 2) {
-    c.result.ok = false;
-    c.result.reason = '至少要有两只大史莱姆才能合体';
-    return;
-  }
-  const bossDef = utype(c.state, bossId);
-  const total = kin.reduce((n, x) => n + x.hp, 0);
-  const at = { x: c.self.x, y: c.self.y };
-  c.state.units = c.state.units.filter((n) => !kin.some((k) => k.id === n.id));
-  const boss = makeUnit(c.state, c.self.owner, bossId, at.x, at.y);
-  boss.hp = Math.max(1, Math.min(maxHpOf(c.state, boss), total));
-  c.state.units.push(boss);
-  pushLog(c.state, c.self.owner, `${kin.length} 只大史莱姆聚合，${bossDef.name}带着 ${boss.hp} 点生命归位`);
-};
-
 /**
  * 扩展自定义的单位操作（`UNIT_ACTION`）。
  *
@@ -8168,7 +7731,7 @@ function doHeroSkill(
     view: boardStateOf(s, u),
     self: u, 
     skill, 
-    api: abilityApi,
+    api: skillApi,
     target: (typeof targetX === 'number' && typeof targetY === 'number') ? { x: targetX, y: targetY } : undefined,
     input,
     result: { ok: true, log: `${def.name} 使用「${skill.name}」` }
@@ -8971,7 +8534,7 @@ export function refreshMemory(s: GameState): void {
 
   // 只有「浓雾蔽野」需要地形与城市的记忆：它把地图也遮了，
   // 走过的地方必须留下个样子，否则第二次经过等于第一次来。
-  const keepMap = s.config.expansionIds.includes('blackout');
+  const keepMap = hidesTerrainInFog(s.config.expansionIds);
   const ids = boardIds(s);
 
   for (const p of seatsOf(s)) {

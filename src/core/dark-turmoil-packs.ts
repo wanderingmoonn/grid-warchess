@@ -469,15 +469,26 @@ function decayAbility(n: number): AbilityDef {
             const lived = (self.age ?? 0) - born;
             /* 第 n 回合起翻倍：lived < n 时恒为 1，之后 2^(lived-n+1) */
             const dmg = lived < n ? 1 : 2 ** (lived - n + 1);
-            const before = self.hp;
-            self.hp -= dmg;
-            if (self.hp > 0) return;
             /*
-             * 掉到 0 以下：**走正常死亡**（`api.killUnit`），
-             * 这样它照样会留下血肉 / 骸骨 / 暗影——衰败死和被打死是同一个出口。
+             * 走 `api.hurt(..., { attrition: true })` —— 这是**内生损耗**的
+             * 专门入口（施法代价、反噬、老死都用它）。它只跳过"伤害转移"和
+             * "受伤钩子"，死亡仍然走统一的 `killUnit`，所以亡语照常触发
+             * （骸骨死了散暗影、血肉死了留淤血）。
+             *
+             * ── 为什么不用 `hurtPhysical`（2026-12-01 踩的坑）─────────
+             *
+             * 一开始用的 `hurtPhysical(..., { pierce: true })`，想当然地以为
+             * "pierce 就是无视护甲"。实际上它的实现是
+             * `effective = pierce ? floor(armor/2) : armor` —— **护甲仍然吃一半**。
+             *
+             * 暗影护甲 16 → 每回合衰减 1 点，`1 - 8 < 0`，**被甲完全吃掉**，
+             * 衰败一点效果都没有。而 `attrition` 才是不吃护甲的那条路：
+             * 一身装甲挡不住岁数。
              */
-            self.hp = before; // 先把血还回去，让 killUnit 记的"死因"看着正常
-            api.killUnit(state, self, undefined, `${state.unitTypes[self.type]?.name ?? '它'}老得站不住了`);
+            api.hurt(state, self, dmg, {
+              attrition: true,
+              logText: (dealt) => `${state.unitTypes[self.type]?.name ?? '它'}又老了一分（−${dealt}）`,
+            });
           },
         },
       ],

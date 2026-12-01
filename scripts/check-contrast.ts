@@ -16,9 +16,9 @@
 // @ts-nocheck
 
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import { readAppCss } from './lib/read-app-css.ts';
 
-const css = fs.readFileSync('src/style.css', 'utf8');
+const css = await readAppCss();
 
 /** 从某个选择器块里取变量值 */
 function varsOf(selector: string): Record<string, string> {

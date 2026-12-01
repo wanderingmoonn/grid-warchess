@@ -26,9 +26,10 @@
  */
 
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SRC = join(ROOT, 'src');
 const BASELINE = join(ROOT, 'scripts', 'lint-boards.baseline.json');
 
@@ -85,7 +86,7 @@ function countIn(file: string): Record<string, number> {
 
 const current: Record<string, Record<string, number>> = {};
 for (const file of walk(SRC)) {
-  const rel = relative(ROOT, file);
+  const rel = relative(ROOT, file).split(sep).join('/');
   if (EXEMPT.has(rel)) continue;
   const hits = countIn(file);
   if (Object.keys(hits).length > 0) current[rel] = hits;

@@ -17,7 +17,7 @@
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readAppCss } from './lib/read-app-css.ts';
 
 import { UNIT_TYPES } from '../src/core/config.ts';
 import { playerView } from '../src/core/fog.ts';
@@ -51,7 +51,7 @@ import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
 import { CONFIG } from '../src/core/config.ts';
 import { openTitle } from '../src/ui/title-screen.ts';
-import { readMatchRecord } from '../src/storage/match-record.ts';
+import { MATCH_KEY, readMatchRecord } from '../src/storage/match-record.ts';
 import {
   tutorialAllowsMove,
   tutorialBlocking,
@@ -83,7 +83,8 @@ import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
 import { ROGUE_PROGRESS_KEY, loadRogueProgress } from '../src/storage/rogue.ts';
-import { seatStorageKey, type RoomInfo, type RoomUpdate } from '../src/net/room.ts';
+import { RoomRequestGate, seatStorageKey, type RoomInfo, type RoomSeat, type RoomSnapshot, type RoomUpdate } from '../src/net/room.ts';
+import { createRoomSession } from '../src/net/room-session.ts';
 
 const result = await build({
   entryPoints: ['src/main.ts'],
@@ -546,6 +547,8 @@ check('迷雾开启时视野外格子被标记', () => {
   assert.ok(doc.querySelectorAll('.tile.out').length > 0, '应该有视野外的格子');
 });
 
+const css = await readAppCss();
+
 /**
  * 布局契约：开局面板在窄屏 / 矮屏里必须"滚得动"。
  *
@@ -561,7 +564,6 @@ check('迷雾开启时视野外格子被标记', () => {
  * 三条任意一条被删掉，这个 bug 就会回来，所以在样式表上钉住。
  */
 check('布局契约：窄屏/矮屏的开局面板能滚（样式表里那三条关键声明）', () => {
-  const css = readFileSync('src/style.css', 'utf8');
   /** 取某条选择器的声明块（够用：这些选择器在文件里只出现一次） */
   const block = (sel: string): string => {
     const i = css.indexOf(sel);
@@ -693,7 +695,6 @@ check('迷雾压暗改成盖层，不再逐格挂 CSS filter', () => {
    * 换成 `::after` 纯色盖层（只走绘制）。这条用例把"别改回去"钉死：
    * 谁要是图省事把 filter 写回逐格规则上，这里立刻红。
    */
-  const css = readFileSync('src/style.css', 'utf8');
   assert.ok(css.includes('.board.fog .tile.out::after'), '视野外压暗应该走 ::after 盖层');
   assert.ok(
     css.includes('.board.blackout .tile.remembered::after'),
@@ -720,7 +721,6 @@ check('迷雾里的格子边框不许发亮：盖层之外的 1px 边线也要�
    * 修法：把 `.out` / `.remembered` 的边框刷成盖层用的半透明色。边框画在地形色之上，
    * 混出来的值和格心一致，网格自然消失。这条用例把"别只压 background"钉住。
    */
-  const css = readFileSync('src/style.css', 'utf8');
   const ruleOf = (sel: string): string => {
     const i = css.indexOf(sel);
     return i < 0 ? '' : css.slice(css.indexOf('{', i) + 1, css.indexOf('}', i));
@@ -775,7 +775,6 @@ check('地形不许决定鼠标光标：水/深水/山/火山上不该再有禁�
    * 现在的分工：地形只管颜色，光标只由交互状态决定（.reach / .attackable / .aim）。
    * 这条用例盯的就是"别再把 cursor 写回地形规则里"。
    */
-  const css = readFileSync('src/style.css', 'utf8');
   for (const t of ['water', 'deep', 'mountain', 'volcano', 'shallow', 'plateau', 'valley', 'marsh', 'dune']) {
     const i = css.indexOf(`.tile.t-${t} {`);
     if (i < 0) continue;
@@ -7479,13 +7478,80 @@ check('肉鸽：查看进度后回到普通对局，普通输赢不会结算肉�
   }
 });
 
+await checkAsync('联机：旧会话的提交不占新会话的轮询和写入锁', async () => {
+  const first: RoomSeat = { code: 'AB23CD', seat: 'A', token: 'fixture-first' };
+  const second: RoomSeat = { code: 'EF67GH', seat: 'A', token: 'fixture-second' };
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 8 }, 61375);
+  const snapshotFor = (seat: RoomSeat, revision: number): RoomSnapshot => ({
+    code: seat.code, revision, turn: state.turn, current: state.current, playerCount: 2,
+    updatedAt: '2026-11-05T00:00:00Z',
+    seats: { A: true, B: true, C: false, D: false, E: false, F: false },
+    aiSeats: [], watchable: true, state, canUndo: false,
+  });
+  let room = first;
+  const adopted: RoomSnapshot[] = [];
+  const roomRequests = new RoomRequestGate();
+  const session = createRoomSession({
+    getRoom: () => room,
+    getRoomRevision: () => 1,
+    setRoom: (seat) => { room = seat; },
+    resetRoomRevision: () => {},
+    clearRoom: () => {},
+    roomRequests,
+    startRoomPolling: () => {},
+    stopRoomPolling: () => {},
+    refreshOnlineRoom: async () => {},
+    applyRoom: () => {},
+    adoptOnlineSnapshot: (snapshot) => adopted.push(snapshot),
+    onlineComputerReady: () => false,
+    runAiLoop: async () => {},
+    toast: (message) => assert.fail(message),
+  });
+  const startWrite = () => {
+    let finish!: (snapshot: RoomSnapshot) => void;
+    const response = new Promise<RoomSnapshot>((resolve) => { finish = resolve; });
+    const done = session.writeOnline(() => response);
+    return { finish, done };
+  };
+  const switchRoom = (seat: RoomSeat) => {
+    roomRequests.invalidate();
+    room = seat;
+    session.resetRoomWriting();
+  };
+
+  const old = startWrite();
+  const oldPoll = roomRequests.beginPoll();
+  assert.equal(roomRequests.canApply(oldPoll), false, '同一会话仍应等待正在提交的操作');
+  switchRoom(second);
+  assert.equal(roomRequests.canApply(oldPoll), false, '先前的轮询票据应失效');
+  assert.equal(roomRequests.canApply(roomRequests.beginPoll()), true, '新房间应能立即采纳自己的轮询');
+
+  const current = startWrite();
+  old.finish(snapshotFor(first, 2));
+  await old.done;
+  assert.deepEqual(adopted, []);
+  assert.equal(session.isWriting, true, '旧请求收尾时应保留新房间的写入锁');
+  assert.equal(roomRequests.canApply(roomRequests.beginPoll()), false);
+  const latest = snapshotFor(second, 2);
+  current.finish(latest);
+  await current.done;
+  assert.deepEqual(adopted, [latest]);
+  assert.equal(roomRequests.canApply(roomRequests.beginPoll()), true);
+
+  const beforeReconnect = startWrite();
+  switchRoom(second);
+  beforeReconnect.finish(snapshotFor(second, 3));
+  await beforeReconnect.done;
+  assert.deepEqual(adopted, [latest], '复用同一席位对象重连时，旧提交也应作废');
+});
+
 await checkAsync('联机：刷新与切回标签页合并同步，后台不轮询', async () => {
   const code = 'AB23CD';
   const state = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] }, 48);
   state.fog = false;
   const head: RoomInfo = {
     code, revision: 3, turn: state.turn, current: state.current, playerCount: 2,
-    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false },
+    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false, E: false, F: false },
     aiSeats: [], watchable: true,
   };
   const polls: { body: Record<string, unknown>; respond: (data: RoomUpdate) => void }[] = [];
@@ -7544,6 +7610,113 @@ await checkAsync('联机：刷新与切回标签页合并同步，后台不轮�
   }
 });
 
+await checkAsync('存档：参战和观战的快照写入房间槽，离页时写完队列', async () => {
+  const code = 'EF67GH';
+  const config = { ...DEFAULT_CONFIG, size: 8, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] };
+  const local = createMatch(config, 325619);
+  const initial = createMatch(config, 953251);
+  initial.fog = false;
+  const next = structuredClone(initial);
+  next.players.A.gold += 7;
+  const roomKey = `${MATCH_KEY}:room:${code}`;
+
+  for (const spectator of [false, true]) {
+    let snapshot: RoomUpdate = {
+      code, revision: 1, turn: initial.turn, current: initial.current, playerCount: 2,
+      updatedAt: new Date().toISOString(),
+      seats: { A: true, B: true, C: false, D: false, E: false, F: false },
+      aiSeats: [], watchable: true,
+      state: initial, canUndo: false, messages: [], watchers: 0,
+    };
+    const w = bootWith(local, '?loadSave=1&debug=1', (win) => {
+      win.localStorage.setItem('warchess:room-current', code);
+      win.sessionStorage.setItem('warchess:in-room', code);
+      win.localStorage.setItem(seatStorageKey(code), JSON.stringify({ code, seat: 'A', token: 'fixture-seat-token', spectator }));
+      win.fetch = async (input) => String(input).endsWith('/snapshot')
+        ? new Response(JSON.stringify({ data: snapshot }))
+        : new Response('{}', { status: 404 });
+      // 延后定时写入，单独验证 pagehide 会把同回合更新刷到原槽。
+      const setTimer = win.setTimeout.bind(win);
+      win.setTimeout = (handler, delay, ...args) => setTimer(handler, delay === 400 ? 5000 : delay, ...args);
+    });
+
+    const waitForRevision = async (revision: number) => {
+      const matches = () => w.document.getElementById('debug-hud')?.textContent?.includes(`revision=${revision} `);
+      for (let i = 0; i < 40 && !matches(); i++) await wait(20);
+      assert.ok(matches(), `房间应已接收第 ${revision} 版快照`);
+    };
+    try {
+      await waitForRevision(1);
+      assert.equal(readMatchRecord(w.localStorage, roomKey)?.seed, initial.seed, '入房后的第一份快照应立即写入房间槽');
+      assert.equal(w.localStorage.getItem(MATCH_KEY), JSON.stringify(local));
+
+      snapshot = { ...snapshot, revision: 2, state: next };
+      w.dispatchEvent(new w.Event('focus'));
+      await waitForRevision(2);
+      assert.equal(readMatchRecord(w.localStorage, roomKey)?.players.A.gold, initial.players.A.gold, '同回合快照应进入保存队列');
+      w.dispatchEvent(new w.Event('pagehide'));
+      assert.equal(readMatchRecord(w.localStorage, roomKey)?.players.A.gold, next.players.A.gold, '离页应把排队快照写到房间槽');
+      assert.equal(w.localStorage.getItem(MATCH_KEY), JSON.stringify(local));
+    } finally {
+      w.close();
+    }
+  }
+});
+
+await checkAsync('联机：拖文件留在房间，切房立即清除上一间的聊天', async () => {
+  const oldCode = 'OLD123';
+  const nextCode = 'NEW124';
+  const state = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false }, 620074);
+  const snapshot = (code: string) => ({
+    code, revision: 1, turn: state.turn, current: state.current, playerCount: 2, state,
+    updatedAt: '2026-12-01T00:00:00Z', canUndo: false,
+    seats: { A: true, B: true, C: false, D: false, E: false, F: false }, aiSeats: [], watchable: true,
+    messages: code === oldCode
+      ? [{ id: 1, seat: 'B', name: '旧对手', body: '上一间的聊天', created_at: '2026-12-01T00:00:00Z' }]
+      : [],
+    watchers: 0,
+  });
+  let allowNextRoom!: () => void;
+  const secondRoomReady = new Promise<void>((resolve) => { allowNextRoom = resolve; });
+  const w = bootWith(state, `?loadSave=1&room=${nextCode}`, (win) => {
+    win.localStorage.setItem('warchess:room-current', oldCode);
+    win.sessionStorage.setItem('warchess:in-room', oldCode);
+    win.localStorage.setItem('warchess:chat-mode', 'open');
+    win.localStorage.setItem(seatStorageKey(oldCode), JSON.stringify({ code: oldCode, seat: 'A', token: 'fixture' }));
+    win.localStorage.setItem(seatStorageKey(nextCode), JSON.stringify({ code: nextCode, seat: 'A', token: '', spectator: true }));
+    win.fetch = async (input) => {
+      const url = String(input);
+      if (url === `/api/rooms/${nextCode}/info`) await secondRoomReady;
+      return new Response(JSON.stringify({ data: snapshot(url.includes(nextCode) ? nextCode : oldCode) }));
+    };
+  });
+  try {
+    const d = w.document;
+    const log = () => d.querySelector('.chat-log')?.textContent;
+    assert.ok(await until(() => log()?.includes('上一间的聊天') === true));
+    const input = d.querySelector<HTMLInputElement>('.chat-input')!;
+    input.value = '旧房间草稿';
+    let fileRead = false;
+    const file = { name: 'replay.json', text: () => { fileRead = true; return Promise.resolve('{}'); } };
+    for (const type of ['dragover', 'drop']) {
+      const event = new w.Event(type, { cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
+      w.dispatchEvent(event);
+      assert.equal(event.defaultPrevented, true, `${type} 应阻止浏览器打开文件`);
+    }
+    assert.equal(fileRead, false);
+    assert.equal(d.querySelector<HTMLElement>('#replay')?.hidden, true);
+    allowNextRoom();
+    assert.ok(await until(() => w.localStorage.getItem('warchess:room-current') === nextCode));
+    assert.ok(d.querySelector('.chat-log .chat-empty'), '新房间应显示空聊天状态');
+    assert.equal(d.querySelector('.chat-log .chat-line'), null);
+    assert.equal(input.value, '');
+    assert.match(d.querySelector('.chat-who')?.textContent ?? '', /NEW124/);
+  } finally {
+    w.close();
+  }
+});
+
 await checkAsync('联机：同步后保留可见单位的详情，失去视野时收起', async () => {
   const roomCode = 'CD45EF';
   const initial = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] }, 51);
@@ -7557,7 +7730,7 @@ await checkAsync('联机：同步后保留可见单位的详情，失去视野�
   const visible = initial.tiles.map((_, index) => index);
   const head: RoomInfo = {
     code: roomCode, revision: 1, turn: initial.turn, current: initial.current, playerCount: 2,
-    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false },
+    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false, E: false, F: false },
     aiSeats: [], watchable: true,
   };
   let snapshot = {
@@ -8120,6 +8293,50 @@ check('没开「季节与气候」时，界面一点天气都不出现', () => {
   assert.ok(!box || box.childElementCount === 0, '没开扩展就不该有常驻徽章');
 });
 
+check('错误恢复：清空本机对局前备份，保留房间草稿和旧备份', () => {
+  for (const denyBackup of [true, false]) {
+    const seed = 620071;
+    const st = createMatch({ ...DEFAULT_CONFIG }, seed);
+    const w = bootWith(st);
+    const storage = w.localStorage;
+    const oldBackup = `${MATCH_KEY}.broken`;
+    const roomKey = `${MATCH_KEY}:room:FIX001`;
+    try {
+      storage.setItem(oldBackup, '旧备份');
+      storage.setItem(roomKey, '房间检查点');
+      storage.setItem(`${roomKey}:delta`, '房间增量');
+      storage.setItem(`${roomKey}:camera`, '房间相机');
+      const setItem = w.Storage.prototype.setItem;
+      if (denyBackup) {
+        w.Storage.prototype.setItem = function (key: string, value: string) {
+          if (key.startsWith(oldBackup)) throw new w.DOMException('测试存储已满', 'QuotaExceededError');
+          setItem.call(this, key, value);
+        };
+      }
+      w.dispatchEvent(new w.ErrorEvent('error', { error: new w.Error('测试错误恢复') }));
+      const banner = w.document.getElementById('fatal-banner')!;
+      assert.doesNotMatch(banner.textContent ?? '', /旧存档已另存/);
+      banner.querySelector<HTMLButtonElement>('button')!.click();
+      assert.equal(storage.getItem(roomKey), '房间检查点');
+      assert.equal(storage.getItem(`${roomKey}:delta`), '房间增量');
+      assert.equal(storage.getItem(`${roomKey}:camera`), '房间相机');
+      assert.equal(storage.getItem(oldBackup), '旧备份');
+      if (denyBackup) {
+        assert.equal(readMatchRecord(storage)?.seed, seed);
+        assert.match(banner.textContent ?? '', /无法完成存档备份/);
+      } else {
+        w.dispatchEvent(new w.Event('pagehide'));
+        assert.equal(storage.getItem(MATCH_KEY), null);
+        assert.equal(storage.getItem(`${MATCH_KEY}:delta`), null);
+        assert.equal(storage.getItem(`${MATCH_KEY}:camera`), null);
+        assert.equal(readMatchRecord(storage, `${oldBackup}.2`)?.seed, seed);
+      }
+    } finally {
+      w.close();
+    }
+  }
+});
+
 console.log('\n对局数据上传');
 
 check('结算卡：对局数据默认不上传，勾上才给传', () => {
@@ -8154,6 +8371,46 @@ check('结算卡：对局数据默认不上传，勾上才给传', () => {
   assert.equal(w.localStorage.getItem('warchess.report.optin'), '1', '勾选状态应该存到本机，别每局都问一遍');
   const after = d.querySelector('[data-act="report-upload"]') as HTMLButtonElement | null;
   assert.equal(after?.disabled, false, '勾了就该能点上传');
+});
+
+await checkAsync('结算卡：上一局上传返回后，当前对局仍可独立上传', async () => {
+  const previous = createMatch({ ...DEFAULT_CONFIG }, 620072);
+  const current = createMatch({ ...DEFAULT_CONFIG }, 620073);
+  previous.winner = 'A';
+  current.winner = 'B';
+  const requests: Array<{ seed: number; finish: () => void }> = [];
+  const w = bootWith(previous, '?loadSave=1', (win) => {
+    win.localStorage.setItem('warchess.report.optin', '1');
+    win.fetch = async (url, init) => {
+      assert.equal(String(url), '/api/db/warchess_reports/insert');
+      const { rows } = JSON.parse(String(init?.body));
+      return new Promise((resolve) => requests.push({
+        seed: rows[0].seed,
+        finish: () => resolve(new Response('{"data":null}')),
+      }));
+    };
+    win.prompt = () => JSON.stringify({ kind: 'warchess-match', version: 2, state: current });
+  });
+  const query = (sel: string) => w.document.querySelector<HTMLButtonElement>(sel)!;
+  const upload = () => query('[data-act="report-upload"]');
+  try {
+    upload().click();
+    assert.ok(await until(() => requests.length === 1));
+    query('[data-act="settings"]').click();
+    query('.modal-mask [data-act="new-game"]').click();
+    query('[data-title="import"]').click();
+    assert.equal(upload().disabled, false);
+    requests[0]!.finish();
+    assert.ok(await until(() => w.localStorage.getItem('warchess.report.sent')?.includes('620072:') === true));
+    assert.equal(upload().disabled, false);
+    upload().click();
+    assert.ok(await until(() => requests.length === 2));
+    assert.deepEqual(requests.map((request) => request.seed), [previous.seed, current.seed]);
+    requests[1]!.finish();
+    assert.ok(await until(() => upload().textContent?.includes('已上传') === true));
+  } finally {
+    w.close();
+  }
 });
 
 check('结算卡：上传失败要说清是哪一步不对，并给下一步', () => {
@@ -9139,14 +9396,90 @@ check('点地图：落点不在格子上，也要能算出是哪一格', () => {
 });
 
 
+await checkAsync('页面退出：返回缓存保留控制器，真正离开后停止输入、布局与在读复盘', async () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 12, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [],
+  }, 64084);
+  const endTurn = { type: 'END_TURN' } as const;
+  const next = applyAction(base, endTurn);
+  assert.ok(next.ok);
+  const report = buildMatchReport(next.state, new Date('2026-11-06T00:00:00Z'), null, [endTurn]);
+
+  let resize!: () => void;
+  let disconnects = 0;
+  const w = bootWith(base, '?loadSave=1', (win) => {
+    (win as unknown as { ResizeObserver: typeof FakeResizeObserver }).ResizeObserver =
+      class extends FakeResizeObserver {
+        constructor(callback: () => void) {
+          super(callback);
+          resize = callback;
+        }
+        disconnect(): void { disconnects += 1; }
+      };
+  });
+  const { document: d } = w;
+  const scroll = d.querySelector<HTMLElement>('#board-scroll')!;
+  const wheel = () => {
+    const event = new w.WheelEvent('wheel', { deltaY: -8, bubbles: true, cancelable: true });
+    scroll.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  let reading = false;
+  let finishRead!: (text: string) => void;
+  const pendingRead = new Promise<string>((resolve) => { finishRead = resolve; });
+  const file = Object.assign(new w.File([], 'replay.json'), {
+    text: () => {
+      reading = true;
+      return pendingRead;
+    },
+  });
+  const drag = (type: 'dragenter' | 'drop') => {
+    const event = new w.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { files: [file], types: ['Files'] } });
+    return w.dispatchEvent(event);
+  };
+  const app = d.querySelector('#app')!;
+
+  try {
+    w.dispatchEvent(new w.PageTransitionEvent('pagehide', { persisted: true }));
+    w.dispatchEvent(new w.PageTransitionEvent('pageshow', { persisted: true }));
+    assert.equal(wheel(), true, '返回缓存恢复后仍能滚轮缩放');
+    assert.equal(disconnects, 0);
+    assert.equal(drag('drop'), false, '恢复后仍能拖入复盘文件');
+    assert.equal(reading, true);
+    drag('dragenter');
+    assert.equal(app.classList.contains('dropping'), true);
+
+    let queuedFrame = 0;
+    const requestFrame = w.requestAnimationFrame.bind(w);
+    const cancelFrame = w.cancelAnimationFrame.bind(w);
+    const cancelled = new Set<number>();
+    w.requestAnimationFrame = (callback) => (queuedFrame = requestFrame(callback));
+    w.cancelAnimationFrame = (frame) => { cancelled.add(frame); cancelFrame(frame); };
+    resize();
+    assert.ok(queuedFrame, '观察者应有待执行的适配');
+
+    w.dispatchEvent(new w.PageTransitionEvent('pagehide', { persisted: false }));
+    assert.equal(disconnects, 1);
+    assert.ok(cancelled.has(queuedFrame), '离页应取消已经排队的适配');
+    assert.equal(wheel(), false, '离页后已移除棋盘滚轮监听');
+    drag('dragenter');
+    assert.equal(app.classList.contains('dropping'), false, '离页后已移除拖放监听并清除提示');
+    finishRead(JSON.stringify(report));
+    await wait(30);
+    assert.equal(d.querySelector<HTMLElement>('#replay')?.hidden, true, '晚到的文件内容不能进入复盘');
+  } finally {
+    w.close();
+  }
+});
+
 await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看，退出后本机那局原样还在', async () => {
   /*
    * 这条守的是整条链路，而不是某个函数：拖放 → 读文件 → 重建开局 → 走动作 →
    * 换成复盘视角 → 退出还原。中间任何一环断了，玩家看到的是"拖进去没反应"。
    *
    * 还有一个必须验的副作用：**复盘不能动本机存档**。
-   * main.ts 里二十多个地方会顺手 saveMatch(state)，而复盘期间 state 是别人的棋——
-   * 漏拦一处，玩家看一次复盘就把自己没打完那局覆盖了。
+   * 复盘期间 state 是别人的棋，存档入口要拦住这段时间的棋局写入。
    */
   const seed = 909090;
   const base = createMatch({ ...DEFAULT_CONFIG, size: 8 }, seed);
@@ -9188,6 +9521,12 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
     assert.ok(el, `找不到 ${sel}`);
     el!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   };
+
+  click('[data-act="rp-toggle"]');
+  assert.match(bar()!.querySelector('[data-act="rp-toggle"]')?.textContent ?? '', /暂停/);
+  w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', cancelable: true }));
+  assert.match(bar()!.querySelector('[data-act="rp-toggle"]')?.textContent ?? '', /播放/);
+  assert.equal(bar()!.querySelector<HTMLInputElement>('[data-act="rp-seek"]')?.value, '0');
 
   // 下一步
   click('[data-act="rp-next"]');
@@ -9340,6 +9679,111 @@ await checkAsync('复盘：界面按"别人的棋"渲染——能改局的东西
     new w.MouseEvent('click', { bubbles: true }),
   );
   assert.equal(d.querySelector('.tile.t-city.own-A') !== null, true, '退出后还是本机那局');
+});
+
+await checkAsync('AI：新对局会使上一局仍在加载的 AI 失效', async () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 8, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [], aiBrain: 'net',
+  }, 64082);
+  let requested = false;
+  let finishPolicy!: (res: Response) => void;
+  const policy = new Promise<Response>((resolve) => { finishPolicy = resolve; });
+  const w = bootWith(base, '?loadSave=1', (win) => {
+    win.fetch = async (input) => {
+      if (!String(input).endsWith('/ai/net-v2.json')) return new Response('{}', { status: 404 });
+      requested = true;
+      return policy;
+    };
+  });
+  const tap = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, `找不到按钮 ${selector}`);
+    el.click();
+  };
+  try {
+    tap('[data-act="toggle-ai"]');
+    for (let i = 0; i < 40 && !requested; i++) await wait(20);
+    assert.equal(requested, true, '应先让上一局的 AI 等待策略加载');
+
+    tap('[data-act="settings"]');
+    tap('[data-act="new-match"]');
+    tap('[data-act="start"]');
+    const save = () => readMatchRecord(w.localStorage);
+    for (let i = 0; i < 40 && save()?.seed === base.seed; i++) await wait(20);
+    const fresh = save();
+    assert.ok(fresh && fresh.seed !== base.seed, '新对局应已经落盘');
+    assert.equal(fresh.current, base.current, '换局前后使用同一行动席位');
+    assert.equal(fresh.aiControl, undefined, '新局使用玩家操作');
+
+    finishPolicy(new Response('{}', { status: 503 }));
+    await wait(30);
+    assert.doesNotMatch(w.document.body.textContent ?? '', /测试 AI 没加载起来/);
+    const after = JSON.parse(durableMatchText(w) ?? '{}') as GameState;
+    assert.equal(after.turn, fresh.turn);
+    assert.deepEqual(after.units, fresh.units, '迟到的 AI 不应在新局移动单位');
+  } finally {
+    finishPolicy(new Response('{}', { status: 503 }));
+    w.close();
+  }
+});
+
+await checkAsync('指挥官模式：上一局的批次退出时不收尾新一局的批次', async () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 12, commanderMode: true, aiOpponent: true, aiAlly: false,
+    aiSeats: ['B'], expansionIds: [],
+  }, 64083);
+  base.current = 'A';
+  const heldSteps: Array<() => void> = [];
+  let holdSteps = false;
+  const w = bootWith(base, '?loadSave=1', (win) => {
+    const setTimer = win.setTimeout.bind(win);
+    win.setTimeout = (handler, delay, ...args) => {
+      if (holdSteps && delay === 40 && typeof handler === 'function') {
+        heldSteps.push(() => handler(...args));
+        return 0;
+      }
+      return setTimer(handler, delay, ...args);
+    };
+  });
+  const tap = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, `找不到按钮 ${selector}`);
+    el.click();
+  };
+  const run = '#commander [data-cmd="run"]';
+  const stop = '#commander [data-cmd="stop"]';
+  try {
+    holdSteps = true;
+    tap(run);
+    assert.ok(await until(() => heldSteps.length > 0), '上一批应停在逐步执行的等待');
+    const resumeOld = heldSteps.shift()!;
+
+    holdSteps = false;
+    tap('[data-act="settings"]');
+    tap('[data-act="new-match"]');
+    tap('[data-ai="1"]');
+    tap('[data-role="commander"]');
+    tap('[data-first="A"]');
+    tap('[data-act="start"]');
+    assert.ok(await until(() => readMatchRecord(w.localStorage)?.seed !== base.seed), '新对局应已开始');
+    assert.ok(w.document.querySelector(run), '新对局应立即允许执行第一批');
+
+    holdSteps = true;
+    tap(run);
+    assert.ok(await until(() => heldSteps.length > 0), '新一批也应处于执行中');
+    const before = durableMatchText(w);
+    resumeOld();
+    await wait(30);
+    assert.ok(w.document.querySelector(stop), '旧批次退出后，新批次应继续显示进度');
+    assert.equal(durableMatchText(w), before, '旧批次收尾不能写新一局的存档');
+
+    tap(stop);
+    holdSteps = false;
+    for (const resume of heldSteps) resume();
+    assert.ok(await until(() => !!w.document.querySelector(run)), '中断当前批次仍应回到计划界面');
+  } finally {
+    w.close();
+  }
 });
 
 await checkAsync('复盘：AI 正在走的时候把文件拖进来，回放不会自己往前跑', async () => {
@@ -10856,7 +11300,8 @@ check('席位面板：开局时代、几家、每家的托管/晚登场/城的�
 
   assert.ok(doc.querySelector('[data-start-era]'), '要有开局时代的下拉');
   const chips = [...doc.querySelectorAll<HTMLElement>('[data-count-btn]')].map((el) => el.dataset.countBtn);
-  assert.deepEqual(chips, ['2', '3', '4'], `几家只能 2/3/4，实际 ${chips.join(',')}`);
+  // 2026-12-01：席位上限放到 6。5/6 席只走关卡/手绘地图（随机生成器不摆第 5 家）
+  assert.deepEqual(chips, ['2', '3', '4', '5', '6'], `几家应该是 2~6，实际 ${chips.join(',')}`);
   assert.ok(doc.querySelector('[data-ai-for="A"]'), '每家要有托管开关');
   assert.ok(doc.querySelector('[data-hidden-for="A"]'), '每家要有晚登场开关');
   assert.ok(doc.querySelector('[data-era-for="A"]'), '每家要有城的时代下拉');
@@ -11938,9 +12383,10 @@ check('触屏攻击：首次点击仅预览，确认后才结算并显示结果'
 });
 
 check('退役旧布局分支：?layout=classic 自动归并至现代布局，首页与设置不再保留回滚入口', () => {
-  const fresh = bootWith(combatFixture(), '?loadSave=1&layout=classic');
+  const fresh = bootWith(combatFixture(), '?loadSave=1&layout=classic&ui=legacy');
   try {
     assert.equal(fresh.document.documentElement.dataset.uiLayout, 'refined');
+    assert.equal(fresh.document.documentElement.dataset.ui, 'legacy');
     fresh.document.querySelector<HTMLElement>('[data-act="settings"]')!.click();
     assert.equal(fresh.document.querySelector('[data-act="set-ui-layout"]'), null);
     fresh.document.querySelector<HTMLElement>('[data-act="new-game"]')!.click();

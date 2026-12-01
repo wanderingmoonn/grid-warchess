@@ -17,7 +17,7 @@
 import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
-import type { MapStyleBuild } from './mapgen.ts';
+import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -31,7 +31,7 @@ import type { AbilityDef } from './abilities.ts';
 import type { MarkKindDef } from './marks.ts';
 // 光环的声明式数据。同样只 import type：auras.ts 才是合并实现，
 // 而且它反过来要用 activeExpansions，写反了就是一个环。
-import type { AbilityApi, AuraSpec } from './ability-hooks.ts';
+import type { AbilityApi, AuraSpec, HitCtx } from './ability-hooks.ts';
 import type { AiGoal } from './ai-goal.ts';
 // 五个时代兵种包放在单独文件里：六十多个单位的数据摆在这里会把钩子表淹掉。
 // 循环依赖是安全的——那边只 `import type`，运行时没有回指。
@@ -42,6 +42,9 @@ import { SEASONS } from './seasons/index.ts';
 import { SPACE_AGE } from './space/space-age.ts';
 import { SPACE_WAR } from './space/space-war.ts';
 import { HEIGHT_TERRAIN } from './height-terrain.ts';
+import { BLACKOUT } from './blackout.ts';
+import { LAST_STAND } from './last-stand.ts';
+export { LAST_STAND_BONUS } from './last-stand.ts';
 //修真扩展包
 import { CULTIVATION_PACK } from './cultivation-packs.ts';
 import { DARK_TURMOIL } from './dark-turmoil-packs.ts';
@@ -1056,6 +1059,14 @@ export interface Expansion {
    */
   summary: string;
   hooks: ExpansionHooks;
+  draftGroup?: 'naval' | 'air' | 'era';
+  draftSynergies?: ReadonlyArray<{ units: readonly [string, string]; score: number }>;
+  /** 处理单位身上已存在的技能增益，在常驻属性命中钩子之前运行。 */
+  onSkillBuffHit?: (ctx: HitCtx, status: NonNullable<Unit['status']>, hasElementHook: boolean) => void;
+  /** 为本局启用的扩展追加最终攻击力明细。 */
+  adjustDisplayedAttack?: (state: GameState, unit: Unit, attack: number) => { value: number; label: string } | undefined;
+  /** 只为本局启用的扩展追加单位说明。 */
+  unitDescription?: (state: GameState, owner?: PlayerId) => string | undefined;
   /**
    * 这个扩展带来的**兵种能力**：名字、说明、以及实现（钩子）。
    *
@@ -1208,6 +1219,7 @@ export interface Expansion {
    * 所以老存档、老对局不会被新地形污染。
    */
   terrains?: readonly Terrain[];
+  mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。
    *
@@ -1365,19 +1377,6 @@ export function turnOrderBonusFor(size: number): number {
 }
 
 /**
- * 「哀兵必胜」的攻击加成比例。
- *
- * 10% 这个量级是挑过的：它够让劣势方在野战里换得更划算，但又小于
- * "差一个时代"的兵种差距（同代民兵 atk 10，下一时代的中坚大约 14~16，
- * 也就是 40%~60%）。所以它撮合对局，但翻不了盘——这正是这条规则该待的位置：
- * 给丢城的一方一口气，不给它一条捷径。
- *
- * 伤害是整数，10% 在低伤害上会被取整放大（10 → 11 是 10%，5 → 6 就是 20%），
- * 这是刻意的：小伤害的兵本来就该从这条规则里受益更多。
- */
-export const LAST_STAND_BONUS = 0.1;
-
-/**
  * 「老兵不死」在城市地块上的每回合回复比例（占最大生命）。
  *
  * 8% 这个数是按"两回合回一次有效攻击"挑的：蒸汽时代一轮集火大约打掉 30%~40%，
@@ -1385,17 +1384,6 @@ export const LAST_STAND_BONUS = 0.1;
  * 再高（比如 15%）会让攻城变成谁先撤谁赢的拉锯，那就不是在打，是在耗。
  */
 export const VETERAN_CITY_HEAL = 0.08;
-
-/**
- * 「哀兵必胜」的伤害修正，野战和攻城共用一份，免得两边取整规则走散。
- *
- * 靠 state.firstCityLost 而不是"当前城数"：城会被抢回来，抢回来那一刻
- * 当前城数就复原了，只有这条记录留得住"谁先丢的"。加成跟着人走、不跟着城走，
- * 所以抢回城之后它也不会消失。
- */
-function lastStandDamage(state: GameState, owner: PlayerId, damage: number): number {
-  return state.firstCityLost === owner ? Math.round(damage * (1 + LAST_STAND_BONUS)) : damage;
-}
 
 /**
  * 这一族兵算不算**陆地单位**。
@@ -1542,24 +1530,7 @@ export const EXPANSIONS: Expansion[] = [
       modifyVision: ({ base }) => Math.max(1, base - 1),
     },
   },
-  {
-    id: 'blackout',
-    name: '浓雾蔽野',
-    blurb: '连地图也遮住，走过才记得。',
-    summary:
-      '基础规则的雾只遮单位，地图永远看得见。这个扩展把地图本身也遮掉：没去过的格连地形和城市都不画，只剩一片黑。走过的地方会留在记忆里——地形按上次看到的样子画（压暗），城画成虚线框的"旧情报"，敌人的位置停在最后被看见的那一格。而且迷雾锁定开启、不能关掉；对面的金币也看不见（HUD 上只有一个「?」）。',
-    // 纯表现层扩展：不改任何规则数值，只让渲染层把"没去过"画成空白，
-    // 顺带让 HUD 藏起对面的金币（见 ui/panel.ts 的 resLine）——
-    // 两件事是同一个意思：看不见的东西不该出现在屏幕上。
-    //
-    // 为什么不连 AI 一起遮：地形是静态的，走一遍就记住了，让 AI 忘掉地形
-    // 只会让它的寻路整体失灵（一支部队卡在山口来回走），而不是变成"更笨的对手"。
-    // 单位迷雾照旧——AI 本来就只拿 playerView，看不到视野外的敌人。
-    // （玩家这边的"记忆里的地形"也只画不改：它进 PlayerView 的独立字段，
-    //   不覆盖 state.tiles，所以不会顺手把 AI 也蒙上眼睛。）
-    hooks: {},
-    presentationOnly: true,
-  },
+  BLACKOUT,
   {
     id: 'scorched-earth',
     name: '死亡枕藉',
@@ -1704,16 +1675,7 @@ export const EXPANSIONS: Expansion[] = [
       modifySecondGold: ({ state }) => turnOrderBonusFor(state.w),
     },
   },
-  {
-    id: 'last-stand',
-    name: '哀兵必胜',
-    blurb: '先丢城的一方攻击更高。',
-    summary: `先丢掉一座城的一方，全军攻击 +${Math.round(LAST_STAND_BONUS * 100)}%——野战、反击、攻城都算。城没了，气还在。`,
-    hooks: {
-      modifyDamage: ({ state, attacker, damage }) => lastStandDamage(state, attacker.owner, damage),
-      modifySiegeDamage: ({ state, attacker, damage }) => lastStandDamage(state, attacker.owner, damage),
-    },
-  },
+  LAST_STAND,
   // 地形高差：给地形加"高度"，并让高差影响射程与机动。
   // 放在兵种包之前，因为它只动地形规则，不动兵种表。
   HEIGHT_TERRAIN,

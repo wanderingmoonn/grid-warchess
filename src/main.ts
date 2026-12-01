@@ -8,9 +8,8 @@
 import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { openAdminPanel } from './ui/admin-panel.ts';
-import { openBattleCard } from './ui/battle-card.ts';
-import { logEventSays } from './ui/log-fold.ts';
-import { buildBattleCard } from './core/battle-card.ts';
+import { createMatchReportFlow } from './ui/match-report-flow.ts';
+import { createSideDrawer } from './ui/side-drawer.ts';
 import { createTutorialMatch } from './core/tutorial.ts';
 
 import { holdOf } from './core/carry.ts';
@@ -18,6 +17,7 @@ import { bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, expansionById } from './core/expansions.ts';
+import { hidesTerrainInFog } from './core/blackout.ts';
 import type { BoardView } from './core/expansions.ts';
 // 只取"这一方是不是 AI / 难度叫什么"这几个判断——它们要用来画首屏。
 import {
@@ -27,7 +27,7 @@ import {
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
 import { CITY, CONFIG, ORDER_IDLE, ORDER_UPGRADE } from './core/config.ts';
-import { goalText, levelById, validateLevel } from './core/level.ts';
+import { levelById, validateLevel } from './core/level.ts';
 import { loadUserLevels } from './core/userLevels.ts';
 import {
   canRestart,
@@ -65,10 +65,13 @@ import {
 } from './core/roguelike/relics.ts';
 import { UNIT_TYPES } from './core/config.ts';
 import type { LevelDef } from './core/level.ts';
-import { onlyVisibleCells, playerView, viewOnBoard } from './core/fog.ts';
+import { playerView, viewOnBoard } from './core/fog.ts';
+import { projectBoardOverlays } from './ui/board-overlays.ts';
+import { clearBoardTargeting, createBoardOperation } from './ui/board-operation.ts';
 import { newHeatCells, visibleHeat } from './core/heat.ts';
 import type { PlayerView } from './core/fog.ts';
 import {
+  abilityApi,
   applyAction,
   attackableTargets,
   bridgeAttackAt,
@@ -111,7 +114,6 @@ import {
   unitsOf,
   upgradeCostOf,
   utype,
-  teamNameOf,
 } from './core/rules.ts';
 import {
   clearUnits,
@@ -131,34 +133,32 @@ import {
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
 import { loadCustomUnits } from './core/customUnits.ts';
-import { createMatch, DEFAULT_CONFIG, DEFAULT_PLAYER_NAMES, normalizePlayerNames, randomSeed } from './core/setup.ts';
+import { createMatch, DEFAULT_CONFIG, normalizePlayerNames, randomSeed } from './core/setup.ts';
 import type { ResourceCost } from './core/resources.ts';
 import { PLAYER_ORDER, seatsOf } from './core/types.ts';
-import type { Action, BoardId, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
+import type { Action, BoardId, City, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
 import {
-  BOARD_PAD,
   angledBoardMarker,
   cellAtPoint,
   coordsFromEvent,
-  fitBoardBox,
-  isDefaultAngledCamera,
   refreshAngledBoardMotion,
-  refreshCellVar,
   renderActiveBoard,
-  resetAngledBoardCamera,
-  setAngledBoardCamera,
   setAngledBoardHover,
 } from './ui/board.ts';
-import { DEFAULT_ANGLED_CAMERA, angledBoardSize, clampAngledCamera, type AngledCamera } from './ui/angled-camera.ts';
+import { bindBoardScrollControls } from './ui/board-scroll-controls.ts';
+import { renderBoardList } from './ui/board-list.ts';
+import { bindReplayFileInput } from './ui/replay-file-input.ts';
+import { createBoardRotation } from './ui/board-rotation.ts';
+import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
+import { fatalBanner } from './ui/fatal-banner.ts';
 import { actionFeedback, combatCuesHtml, combatForecastHtml, combatResultCues, forecastCombat } from './ui/combat-feedback.ts';
-import type { CombatAction, CombatCue, CombatForecast } from './ui/combat-feedback.ts';
+import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
-import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, boardStateOf, boardState, EARTH, hasBoard, idxOn, tileOn } from './core/board.ts';
+import { boardIdOf, boardOf, boardStateOf, boardState, EARTH, hasBoard, idxOn, tileOn } from './core/board.ts';
 import { createMoonBoard } from './core/space/moon.ts';
-import { hasStarRows, starRows } from './ui/star-panel.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
 import { starLayout } from './ui/star-layout.ts';
@@ -174,21 +174,19 @@ import {
   draftView,
 } from './core/draft.ts';
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
-import { bindChatComposer } from './ui/chat-input.ts';
+import { createRoomChat } from './ui/room-chat.ts';
 import { battleStatusShell, detailCardHtml, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
-import type { PanelInput, PanelReport } from './ui/panel.ts';
-import { buildMatchReport, reportFileName, reportJson, reportSignature } from './core/report.ts';
-import type { LoggedAction, MatchReport } from './core/report.ts';
+import { levelGoalLine } from './ui/level-goal-line.ts';
+import type { PanelInput } from './ui/panel.ts';
+import type { LoggedAction } from './core/report.ts';
 import {
   newTimeline,
   noteAction,
   noteDeaths,
   sampleTurn,
   sealTimeline,
-  timelineSummary,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { uploadReport } from './net/reports.ts';
 import { godBarHtml, godShelfHtml, godSideCountText } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';
 import { openMapUpload } from './ui/map-upload.ts';
@@ -197,7 +195,9 @@ import { openSetupPanel } from './ui/setup-panel.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
 import type { ReplaySession } from './core/replay-file.ts';
-import { replayBarHtml, syncReplayBar, type ReplayUi } from './ui/replay-bar.ts';
+import { bindReplayShortcuts, replayBarHtml, replayUiOf, syncReplayBar } from './ui/replay-bar.ts';
+import { createReplayPlayback } from './ui/replay-playback.ts';
+import { createV4HudRenderer, renderAiHud } from './ui/ai-hud.ts';
 import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
 import { manualBooks, openManualChooser } from './ui/books.ts';
@@ -205,22 +205,17 @@ import { openUnitEditor } from './ui/unit-editor.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
   autoRoomTurn,
-  connectRoom,
-  fetchRoomUpdate,
-  loadSeat,
   normalizeCode,
   originMismatch,
   saveSeat,
-  roomConflict,
-  roomGone,
-  submitRoomAction,
   undoRoomAction,
   RoomRequestGate,
   type RoomInfo,
-  type RoomPollTicket,
   type RoomSeat,
   type RoomSnapshot,
 } from './net/room.ts';
+import { createRoomPolling } from './net/room-polling.ts';
+import { createRoomSession } from './net/room-session.ts';
 import { inviteLink as inviteLinkOf } from './net/invite.ts';
 import {
   backupMatch,
@@ -229,6 +224,7 @@ import {
   exportMatch,
   flushMatchSave,
   importMatch,
+  isSaveScope,
   loadMatch,
   loadMatchCamera,
   queueMatchSave,
@@ -236,27 +232,8 @@ import {
   saveMatchCamera,
   setSaveScope,
   suspendSaves,
-  type MatchCamera,
 } from './storage/save.ts';
-import {
-  CHAT_MAX_LEN,
-  ChatFeed,
-  chatLineOf,
-  chatBodyLength,
-  chatBodyOverflows,
-  chatLinesHtml,
-  shouldAutoExpand,
-  fetchChat,
-  sendChat,
-  trimChatBody,
-  type ChatLine,
-  type ChatSeat,
-} from './net/chat.ts';
-import {
-  PRESENCE_BEAT_MS,
-  syncRoomPresence,
-} from './net/presence.ts';
-import { clientId } from './net/client-id.ts';
+import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
 import { SKILL_PREVIEWERS, SKILL_TARGET_CELLS } from './core/skill-hooks.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
 import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT, uiMotionAllowed } from './ui/theme.ts';
@@ -284,8 +261,8 @@ applyUiLayout();
 window.addEventListener(UI_LAYOUT_EVENT, () => {
   clearCombatPreview();
   clearActionFeedback();
-  combatInspectMode = false;
-  boardDirty = true;
+  boardOperation.combatInspectMode = false;
+  boardViewport.markBoardDirty();
   render();
 });
 installUiConsole();
@@ -296,31 +273,7 @@ installUiConsole();
 initUnitArt();
 initTerrainArt();
 
-
-/**
- * 非空时表示某个英雄正在等玩家选技能目标。
- *
- * `targeting` 必须一起记下来：方向型技能只有四邻可以点，选点型（传送阵）
- * 则是全图任意格。以前这里只存 unitId/skillId，所有技能都按"四邻热区"处理，
- * 于是「挪移」只能往身边一格挪——技能数据里的 `targeting: 'point'` 白写了。
- */
-let pendingSkill:
-  | { unitId: string; skillId: string; targeting: 'point' | 'direction'; input?: string }
-  | null = null;
-
-/**
- * 上一次悬停预览过的落点（"x,y"）。只在全图选点时用：同一格里反复 mousemove
- * 不必重算一遍预览，棋盘也不用跟着重绘。
- */
-let skillAimKey = '';
-
-/**
- * 非空时表示某台装甲正在等玩家给设备选落点（弹射钩索）。
- *
- * 和 `pendingSkill` 是同一个套路，但不合并：技能有冷却/连发这一整套要处理，
- * 设备只有"选一格"。合成一个字段之后，"取消"该退回哪一层就说不清了。
- */
-let pendingDevice: { unitId: string; deviceId: string } | null = null;
+const boardOperation = createBoardOperation();
 
 /**
  * 邀请链接：在当前地址上加 `?room=CODE`。
@@ -338,6 +291,8 @@ function pick<T extends Element>(parent: ParentNode, sel: string): T {
 }
 
 const appEl = pick<HTMLElement>(document, '#app');
+const pageControllers = new AbortController();
+const pageSignal = pageControllers.signal;
 
 appEl.innerHTML = `
   <div class="app">
@@ -421,39 +376,31 @@ const forceFlagEl = pick<HTMLElement>(appEl, '#force-flag');
 const sideEl = pick<HTMLElement>(appEl, '#side');
 const drawerEl = pick<HTMLElement>(appEl, '#side-drawer');
 
-/*
- * 侧栏两张折叠卡（「操作」「战报」）的开合状态记录点。
- *
- * `<details>` 的 `toggle` 事件**不冒泡**，所以只能用捕获阶段挂在容器上。
- * 面板每次重建都会按这个标记重新加 `open`，收起/展开才不会一刷新就弹回去。
- */
-sideEl.addEventListener(
-  'toggle',
-  (e) => {
-    const el = e.target as HTMLElement | null;
-    if (!el) return;
-    const open = (el as HTMLDetailsElement).open;
-    /*
-     * 长列表的「还有 N 种」：键由面板生成（`recruit:<id>:<组>`），开合记进集合。
-     * 这一支必须放在 `card-fold` 判断**之前**吗？不必——两个 class 不会同时出现，
-     * 但先判哪一个都得用 classList，不能只看 `data-fold`：卡片的 data-fold 是
-     * `log`/`ops`，键的命名空间和这里不一样。
-     */
-    if (el.classList.contains('list-fold')) {
-      const key = el.dataset.fold;
-      if (key) {
-        if (open) openFolds.add(key);
-        else openFolds.delete(key);
-      }
-      return;
-    }
-    if (!el.classList.contains('card-fold')) return;
-    // 用 data-fold 区分是哪一张：以后再加折叠卡只要加一个分支，不用改写这一处
-    if (el.dataset.fold === 'log') logOpen = open;
-    else if (!el.dataset.fold || el.dataset.fold === 'ops') opsOpen = open;
-  },
-  true,
-);
+const sideDrawer = createSideDrawer({
+  sideEl,
+  drawerEl,
+  getDrawerState: () => ({
+    state,
+    starOpen,
+    selectedKind: selection.kind,
+    camp: selection.kind === 'unit' && selection.as === 'camp',
+    replaying: replay !== null,
+    moveAvailable: reach.length > 0,
+    attackAvailable: targets.length > 0 || siege.length > 0,
+  }),
+  selectedUnit,
+  selectedCity,
+  me,
+  myTurn,
+  watching,
+  godMode,
+  spectating,
+  showBattleStatus,
+  clearSelection,
+  markBoardDirty: () => boardViewport.markBoardDirty(),
+  render,
+}, pageSignal);
+const { keepSideScroll, updateDrawer } = sideDrawer;
 const topbarEl = pick<HTMLElement>(appEl, '#topbar');
 const battleStatusEl = pick<HTMLElement>(appEl, '#battle-status');
 const commanderEl = pick<HTMLElement>(appEl, '#commander');
@@ -554,12 +501,6 @@ if (examParam) loadUserLevels();
  */
 function v4Forced(): boolean {
   return new URLSearchParams(location.search).get('ai') === 'v4';
-}
-
-/** v4 的三层面板：`?ai=v4` 或 `?debug=v4` 时出现 */
-function v4HudWanted(): boolean {
-  const q = new URLSearchParams(location.search);
-  return q.get('ai') === 'v4' || q.get('debug') === 'v4';
 }
 
 function examActionsWanted(): boolean {
@@ -725,57 +666,14 @@ function syncTopbarBadges(): void {
  * 所以按"留面板、不留硬拦"收口：点得开，但念不出东西——这比"点不动"信息量更大，
  * 也让普通雾与浓雾共用一条判断（`terrainHidden`）。
  *
- * 视图染色那条闸门（`onlyVisibleCells`）仍然在：它管的是"别把天气画到黑区"，
- * 和点击是两回事。
  */
+type Selection =
+  | { kind: 'none' }
+  | { kind: 'unit'; id: string; as?: 'camp' }
+  | { kind: 'city'; id: string }
+  | { kind: 'tile'; x: number; y: number };
 
-/**
- * 这一帧要染的格子（格索引 → 颜色）。没有激活的视图就返回 undefined。
- *
- * `visible` 是这一帧的视野：视图染色必须过一遍 `onlyVisibleCells`。
- * 天气、灵气这些场都是**按全图算的**（存在各自的 `Tile.custom` 里），
- * 不裁的话，看视图就等于开了一张全图透视——对面城市在哪、附近是山是林，
- * 一眼就能读出来。遮蔽放在核心而不是各个扩展里，是为了只有一个地方能漏。
- */
-function computeBoardView(visible: readonly number[]): Map<number, string> | undefined {
-  const id = activeBoardViewId();
-  if (!id) return undefined;
-  const def = boardViewsOf().find((v) => v.id === id);
-  const cells = def?.cells?.({ state, viewer: me(), board: activeBoardId });
-  if (!cells || cells.length === 0) return undefined;
-
-  /*
-   * 格号是**这张图**的格号，宽也必须取这张图的：以前写死 `state.w`，
-   * 于是在月球/空间站上打开的视图会按地球的列宽换算，颜色整体错行。
-   * `visible` 由调用方给（那张图的可见集），不是地球那一份。
-   */
-  const w = boardOf(state, activeBoardId).w;
-  const out = new Map<number, string>();
-  for (const c of onlyVisibleCells(state, visible, cells, activeBoardId)) {
-    out.set(c.y * w + c.x, c.color);
-  }
-  return out;
-}
-
-/**
- * 视图层上的字符（风向箭头）。和染色同一条可见性闸门：
- * 雾外的箭头同样不许出现——它泄露的信息（哪边风大）和颜色一样多。
- */
-function computeBoardGlyph(visible: readonly number[]): Map<number, string> | undefined {
-  const id = activeBoardViewId();
-  if (!id) return undefined;
-  const def = boardViewsOf().find((v) => v.id === id);
-  const glyphs = def?.glyph?.({ state, viewer: me(), board: activeBoardId });
-  if (!glyphs || glyphs.length === 0) return undefined;
-  // 和染色同一个道理：格号属于这张图，列宽也得取这张图的
-  const w = boardOf(state, activeBoardId).w;
-  const out = new Map<number, string>();
-  for (const g of onlyVisibleCells(state, visible, glyphs, activeBoardId)) {
-    out.set(g.y * w + g.x, g.text);
-  }
-  return out;
-}
-let selectedId: string | null = null;
+let selection: Selection = { kind: 'none' };
 
 // ---------- 复盘 ----------
 
@@ -787,25 +685,15 @@ let selectedId: string | null = null;
  * 见 `dispatch` / `onBoardClick` / `saveMatch` 的暂停。三处，不多不少。
  */
 let replay: ReplaySession | null = null;
-/** 现在停在第几步（0 = 开局） */
-let replayIndex = 0;
-let replayPlaying = false;
-/** 播放倍速：1 / 2 / 4 */
-let replaySpeed = 1;
+const replayPlayback = createReplayPlayback({
+  getReplay: () => replay,
+  setFrame: (frame) => { state = frame; },
+  render,
+  exitReplay,
+}, pageSignal);
 let replayName = '';
-/** 播放定时器。用 setTimeout 链而不是 setInterval：每步的重绘时长不一样，定长会越拖越后 */
-let replayTimer: ReturnType<typeof setTimeout> | null = null;
 /** 进复盘之前那一局。退出时必须原样还回去 */
 let liveState: GameState | null = null;
-/** 复盘里每步的重绘最小间隔（毫秒），按倍速折算 */
-const REPLAY_STEP_MS = 260;
-/**
- * 玩家正在拖进度条。
- *
- * 拖动期间**不许写回 slider.value**：手指按住的时候把它改成一个和手指不一样的值，
- * 滑块会当场跳回去。这是浏览器在跟输入打架，不是样式问题。
- */
-let replaySeeking = false;
 
 /**
  * 撤回栈：每一步成功的操作之前，把旧 state 存进来。
@@ -839,11 +727,6 @@ let lastTurnPlayer: PlayerId | null = null;
  * 一定会漏掉其中几条，而且漏掉的那条恰好最需要提示。render 是唯一都经过的地方。
  */
 let settledNotified = false;
-let selectedCityId: string | null = null;
-/** 选中的己方军营（点开来当产兵面板用） */
-let selectedCampId: string | null = null;
-/** 点空地时选中的地形，用来在面板里看说明 */
-let selectedTile: { x: number; y: number } | null = null;
 /**
  * 产兵搜索框里的字。
  *
@@ -916,60 +799,17 @@ function noteHpDrops(before: GameState, after: GameState): void {
   }
 }
 
-/**
- * 「允许上传对局数据」这个开关本身。
- *
- * 默认关，存在本机：这是一次性的意愿，不该每打完一局都拿弹窗问一遍。
- * 但它只代表"允许"——真正的发送仍然要在结算卡上点一次按钮。
- */
-const REPORT_OPT_KEY = 'warchess.report.optin';
-function loadReportOptIn(): boolean {
-  try {
-    return localStorage.getItem(REPORT_OPT_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-let reportOptIn = loadReportOptIn();
-/** 写回许可开关：开局勾了详细记录时用它，和结算卡里那个勾选框是同一份偏好 */
-function saveReportOptIn(v: boolean): void {
-  reportOptIn = v;
-  try {
-    localStorage.setItem(REPORT_OPT_KEY, v ? '1' : '0');
-  } catch {
-    // 隐私模式写不进去：这一次有效，下次打开回到默认（关）
-  }
-}
-/**
- * 结算卡上那次上传走到哪一步。
- *
- * 只活在这次会话里：刷新页面就回到 idle，反正报告随时能重新生成。
- * 也刻意不做"失败自动重试"——传不上去就明说，别在后台偷偷再发一遍。
- */
-let reportSend: { status: 'idle' | 'sending' | 'done' | 'failed'; note?: string; howTo?: string } = {
-  status: 'idle',
-};
-/** 上一份已结算对局的指纹：换了新的一局，上传状态就清回 idle */
-let reportSig = '';
-
-/**
- * 已经传过的那几局的指纹。
- *
- * 为什么要记：一局打完的存档会留在本机，刷新页面还能再看见结算卡——
- * 不记的话同一局能被传三遍，数据里就多出三个"一模一样的人"，
- * 统计出来的胜率立刻歪掉。留 20 个够用，也只占几十字节。
- */
-const REPORT_SENT_KEY = 'warchess.report.sent';
-function loadSentReports(): string[] {
-  try {
-    const raw = localStorage.getItem(REPORT_SENT_KEY);
-    const list: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-let reportSentSigs = loadSentReports();
+const {
+  saveReportOptIn, reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
+} = createMatchReportFlow({
+  getState: () => state,
+  getRecorder: () => recorder,
+  getActionHistory: () => ({ actionLog, actionDropped }),
+  isReplaying: () => replay !== null,
+  watching,
+  me,
+  render,
+});
 
 /**
  * 这一局的逐回合摘要。
@@ -1063,15 +903,6 @@ function noteFinalFrame(): void {
   sampleTurn(state, recorder, true);
 }
 
-function markReportSent(sig: string): void {
-  reportSentSigs = [sig, ...reportSentSigs.filter((x) => x !== sig)].slice(0, 20);
-  try {
-    localStorage.setItem(REPORT_SENT_KEY, JSON.stringify(reportSentSigs));
-  } catch {
-    // 存不进去顶多下次再传一遍，不影响这一局
-  }
-}
-
 let reach: number[] = [];
 let targets: string[] = [];
 /** 非空时表示技能正在选方向，里面是四周四个格子的坐标 */
@@ -1079,54 +910,10 @@ let aimTiles: number[] = [];
 /** 技能波及范围格子 */
 let skillThreatTiles: number[] = [];
 let siege: string[] = [];
-/** 非空时表示某个建造单位正在选址 */
-let buildPlan: { unitId: string; type: string } | null = null;
-/**
- * 非空时表示"正在给这一船选下水的位置"。
- *
- * 临水的城常常挨着好几片水（城角一片湖、另一侧一条河），以前只能从
- * 列表里的第一格下水——想让它从另一侧绕过去，唯一的办法是先把那格水填了。
- * 现在点水军的产兵按钮先"上膛"，棋盘上把能下水的格点亮，点哪格就从哪格出。
- */
-let spawnPlan: {
-  cityId?: string;
-  campId?: string;
-  type: string;
-  cells: number[];
-} | null = null;
-/** 非空时表示这条船正在等人上船（值是船的 id） */
-let loadPlan: string | null = null;
-/** 非空时表示这条船正在找地方下船（值是船的 id） */
-let unloadPlan: string | null = null;
 let handoffOpen = false;
-/**
- * 强制模式：**扣住**的，不是"上膛一次"。
- *
- * 早先这里是"点一下按钮 = 给下一次点击换一种解释，然后自动卸下"。实战里
- * 这条最坑人：强制移动往往要连点几下（先往桥上挪、再挪到桥中间、发现走错了
- * 换一格），而第二下点击就已经回到普通语义——那一下要是点在别的单位上，
- * 手上的兵就被换掉了，"强制"这件事还没做完，先被自己的操作打断。
- * 飞行单位最明显：它停在敌人头顶，脚底下那格永远压着一个单位，
- * 第二下点击必定选中敌人，飞行的走位就此断在半路。
- *
- * 现在按"模式"来：点按钮进入并**保持**，期间棋盘的点击只按这一个动词解释
- * （不选中、不下别的指令），再点同一个按钮才退出。按住 Alt/Shift 仍然是
- * 一次性的修饰键，两边互不干扰——老玩家的手感不动。
- */
-let forceMode: 'move' | 'attack' | null = null;
-let combatAim: { forecast: CombatForecast; source: GameState; sourceFog: boolean; sourceBoard: string; pinned: boolean } | null = null;
-let combatInspectMode = false;
 let touchCombatInput = false;
 let confirmingCombat = false;
 let actionFeedbackTimer = 0;
-/**
- * 同一格上压着好几个东西时的轮换位置。
- *
- * 为什么需要它：兵站在自己的塔上、飞行单位停在敌人头顶，点这一格
- * 永远只会命中 DOM 最上面那一个，下面那个就再也选不中——而"选中它"
- * 是拆塔、驻军、看属性的前提。连点同一格 = 往下翻一层。
- */
-let pickState: { key: number; ids: string[]; index: number } | null = null;
 
 /** AI 每一步之间的停顿，三档：慢、快、极快（0 = 不等，但仍然让出主线程） */
 const AI_SPEED_MS = [180, 70, 0];
@@ -1137,6 +924,19 @@ let aiSpeed = 0;
 let aiPaused = false;
 /** 每次启动或中止 AI 循环都 +1，旧循环看到自己的令牌过期就自己退出 */
 let aiToken = 0;
+
+function invalidateAiRun(): number {
+  godRunning = false;
+  godPassing = false;
+  return ++aiToken;
+}
+
+/** 换入另一局或复盘时，先让上一局的执行失效。走子仍直接推进当前局面。 */
+function replaceMatchState(next: GameState): void {
+  invalidateAiRun();
+  resetCommanderRun();
+  state = next;
+}
 
 /**
  * 下一步移动要走的路线，只用于画动画。
@@ -1161,6 +961,19 @@ function watching(): boolean {
   return room?.spectator === true;
 }
 
+/** 本机对局默认走本机槽。房间缓存须传入当前席位。 */
+function persistMatch(mode: 'immediate' | 'queued' = 'immediate', seat: RoomSeat | null = null): void {
+  if (replay) return;
+  if (seat) {
+    if (room !== seat || !seat.code) return;
+  } else if (room || watching()) {
+    return;
+  }
+  if (!isSaveScope(seat?.code ?? null)) return;
+  if (mode === 'queued') queueMatchSave(state);
+  else saveMatch(state);
+}
+
 /** 双 AI 观战：谁都还没"入座"，给全图视角，否则看的是某一方的迷雾 */
 function spectating(s = state): boolean {
   // 上帝模式也是全图：沙盒里藏信息毫无意义——盘上的兵都是自己摆上去的。
@@ -1182,85 +995,53 @@ let room: RoomSeat | null = null;
 let roomRevision = -1;
 let roomCanUndo = false;
 let roomVisibility: RoomSnapshot['visibleByBoard'];
-let roomWriting: RoomSeat | null = null;
-let roomTimer = 0;
-let roomReading: { seat: RoomSeat; ticket: RoomPollTicket; done: Promise<string | null> } | null = null;
 const roomRequests = new RoomRequestGate();
-/** 所有房间写入都走这层：让在途旧轮询失效，避免旧响应回滚新回合。 */
-async function withRoomWrite<T>(write: () => Promise<T>): Promise<T> {
-  roomRequests.beginWrite();
-  try {
-    return await write();
-  } finally {
-    roomRequests.endWrite();
-  }
-}
-/** 诊断用：进房以来成功提交过几次（?debug=1 里看） */
-let pushOkCount = 0;
-/** 诊断用：最近一次拉到云端快照的时刻与它的 updated_at */
-let lastSnapAt = 0;
-let lastSnapUpdated = '';
-/** 诊断用：最近一次拉到的云端那一局是什么样 */
-let lastSnapHead = '';
-/** 观战人数随房间同步拉取，观战席只在到期时写心跳。 */
-let lastPresenceAt = 0;
-/** 最近一次拉到的观战人数。顶栏重画之后要靠它把数字补回去 */
-let watchCount = 0;
-
-/** 记住"我现在在哪一局房间里"，刷新页面能自己回到那一局 */
-const ROOM_KEY = 'warchess:room-current';
-
-/** 会话级标记：这一趟会话是不是在这个房间里（关标签页即失效） */
-const IN_ROOM_KEY = 'warchess:in-room';
-
-function rememberRoom(code: string | null): void {
-  try {
-    if (code) {
-      localStorage.setItem(ROOM_KEY, code);
-      // 这一趟会话里是在房间中：刷新可以回房，重新打开不会
-      sessionStorage.setItem(IN_ROOM_KEY, code);
-    } else {
-      localStorage.removeItem(ROOM_KEY);
-      sessionStorage.removeItem(IN_ROOM_KEY);
-    }
-  } catch {
-    // 隐私模式无所谓，顶多刷新之后要重新输一次代码
-  }
-}
-
-/**
- * 刷新页面时回到上一局房间。
- *
- * 关键点：先把存档作用域切到房间槽，**再**去读草稿——
- * 否则读到的会是本机那局，把没提交的走法弄丢。
- */
-function resumeRoom(): boolean {
-  if (new URLSearchParams(location.search).get('home') === '1') return false;
-  try {
-    const code = localStorage.getItem(ROOM_KEY);
-    if (!code) return false;
-    /*
-     * **只有"同一标签页里刷新"才自动回房**（2026-11-19）。
-     *
-     * 原来只看 localStorage，于是关掉浏览器、第二天打开，人还被塞回
-     * 上次那个房间和那张旧图里，看着像"一进联机就锁死在这张图"。
-     * sessionStorage 在关标签页时自动清空，正好表达"这一趟会话"。
-     */
-    if (sessionStorage.getItem(IN_ROOM_KEY) !== code) return false;
-    const seat = loadSeat(code);
-    if (!seat) return false;
-    room = seat;
-    roomRequests.invalidate();
-    setSaveScope(code);
+const roomPolling = createRoomPolling({
+  getRoom: () => room,
+  getRoomRevision: () => roomRevision,
+  isRoomWriting: (): boolean => roomSession.isWriting,
+  roomRequests,
+  draftInProgress: () => draftInProgress(state),
+  watching,
+  getChatMode: () => roomChat.mode,
+  getChatCursor: () => roomChat.cursor,
+  adoptOnlineInfo,
+  adoptOnlineSnapshot,
+  acceptOnlineChat: (lines, error) => roomChat.acceptOnlineChat(lines, error),
+  setWatchCount,
+  onlineComputerReady,
+  runAiLoop,
+  leaveRoom,
+  toast,
+}, pageSignal);
+const { pollRoom, refreshOnlineRoom, scheduleRoomPoll, startRoomPolling } = roomPolling;
+const roomSession = createRoomSession({
+  getRoom: () => room,
+  getRoomRevision: () => roomRevision,
+  setRoom: (seat) => { room = seat; },
+  resetRoomRevision: () => {
     roomRevision = -1;
     roomCanUndo = false;
-    startRoomPolling();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
+  },
+  clearRoom: () => {
+    room = null;
+    roomRevision = -1;
+    roomCanUndo = false;
+    roomVisibility = undefined;
+  },
+  roomRequests,
+  startRoomPolling,
+  stopRoomPolling: roomPolling.stopRoomPolling,
+  refreshOnlineRoom,
+  applyRoom,
+  adoptOnlineSnapshot,
+  onlineComputerReady,
+  runAiLoop,
+  toast,
+});
+const {
+  detachRoom, enterRoomFromUrl, rememberRoom, resumeRoom, sendOnlineAction, writeOnline,
+} = roomSession;
 /** 视角玩家：联机时永远是自己那一方，而不是"现在轮到谁" */
 function me(s = state): PlayerId {
   // 上帝模式没有"我的一方"：两边都归你摆，所以视角跟着当前行动方走。
@@ -1284,26 +1065,6 @@ function me(s = state): PlayerId {
   const humans = seatsOf(s).filter((p) => !isAiSide(s, p));
   if (humans.length === 1) return humans[0]!;
   return s.current;
-}
-
-/**
- * 顶栏那一行"这一局的目标"。
- *
- * 普通对局没有关卡，返回空串，顶栏那一块就不占位。
- * 守到第 N 次行动的那一条会带上"还剩几次"——那是玩家真正想知道的东西，
- * 光写"守住 20 次行动"他得自己数，而顶栏的回合数是**行动序号**，本来就不好数。
- */
-function levelGoalLine(s: GameState): string {
-  const goals = s.config.level?.goals;
-  if (!goals || goals.length === 0) return '';
-  const parts = goals.map((g) => {
-    if (g.kind === 'survive') {
-      const left = Math.max(0, g.untilTurn - s.turn + 1);
-      return `守住 ${g.untilTurn} 次行动（还剩 ${left}）`;
-    }
-    return goalText(g);
-  });
-  return `目标：${parts.join(' · ')}`;
 }
 
 /**
@@ -1335,7 +1096,7 @@ function myTurn(): boolean {
   if (!room) return true;
   // 观战位永远"不是我的回合"：这一个判断同时挡住了走子、产兵、提交、认输
   if (room.spectator) return false;
-  return roomRevision >= 0 && !roomWriting && state.current === room.seat;
+  return roomRevision >= 0 && !roomSession.isWriting && state.current === room.seat;
 }
 
 function showBattleStatus(): boolean {
@@ -1351,36 +1112,8 @@ function showBattleStatus(): boolean {
  * 这里再算一遍纯属白烧——`playerView` 每帧 1.4ms，32×32 上占单帧的 7%。
  * 单独重画面板的那条路没有，就现算。
  */
-/**
- * 侧栏折叠卡是否展开（「操作」「战报」各一个）。
- *
- * 面板是**整块重建**的（每回合、每次金币变动都会重写 innerHTML），`<details>`
- * 的 open 状态一重建就没了。所以状态存在这里，渲染时带上去；`<details>` 的
- * toggle 不冒泡，监听挂在 sideEl 上用捕获。
- */
-let opsOpen = false;
-let drawerExpanded = false;
-let logOpen = false;
-/** 桌面 Canvas-First 模式下，玩家通过右下角快捷入口主动展开右侧概况/战报/说明面板 */
-let desktopDockOpen = false;
 /** 顶栏「N 可动」轮巡索引 */
 let readyFocusIdx = -1;
-/**
- * 长列表里哪几个「还有 N 种」被点开了。
- *
- * 用集合而不是单个布尔：一座城按类别有三组（战斗/经济/建造），军营还多一组
- * 「还造不出来」，它们各开各的。键里带着城/营的 id，所以换一座城是新的账，
- * 不会串味。
- */
-const openFolds = new Set<string>();
-/**
- * 上一次渲染时，这一局已经触发过哪些关卡事件（id）。
- *
- * 只用来判断"**刚刚**触发了哪几条"，进而在它们带 `say` 时把战报展开。
- * 用集合而不是计数：`fired` 是 Set，重复触发同一 id 不会让长度变化，
- * 而我们要的正是"这条 id 是不是新的"。
- */
-const lastFired = new Set<string>();
 
 /**
  * 星图上选中节点/航线时，侧栏那张卡的内容。
@@ -1467,41 +1200,26 @@ function starPanelInfo(): StarPanelInfo | null {
   return { kind: 'lane', title: `航道 · ${lane.a.name} ⇄ ${lane.b.name}`, lines };
 }
 
+function selectedUnitId(): string | null {
+  return selection.kind === 'unit' ? selection.id : null;
+}
+
+function selectedUnit(s: GameState): Unit | undefined {
+  const id = selectedUnitId();
+  return id ? s.units.find((unit) => unit.id === id) : undefined;
+}
+
+function selectedCity(s: GameState): City | undefined {
+  if (selection.kind !== 'city') return undefined;
+  const { id } = selection;
+  return s.cities.find((city) => city.id === id);
+}
+
 function panelInput(known?: PlayerView): PanelInput {
-  /*
-   * 关卡事件刚触发 → 把战报展开。
-   *
-   * 战报默认是收起的（它一场能滚几十行），事件却可能只在战报里说一句话：
-   * 援军来了、桥塌了、邪龙又下了一颗蛋。收着的时候玩家根本不知道发生了什么，
-   * 只能靠棋盘上突然多出来的一队兵自己猜。所以每次有新事件触发就展开一次，
-   * 不管玩家上一秒是不是刚把它收起来——这是"有事发生了"的强制提示。
-   *
-   * 复盘里不展开：那是回放别人（或自己）的棋，翻到某一手时不该突然把面板撑开。
-   */
-  /*
-   * 战报只在**带 `say` 的事件**触发时展开。
-   *
-   * 不带 `say` 的事件（刷兵、改地形、点亮一片）很可能是作者有意不让玩家知道的
-   * 暗手，替它写进战报等于剧透；带 `say` 的则是作者明确要说的那句话。
-   */
-  const fired = state.levelState?.fired ?? [];
-  if (replay === null) {
-    const events = state.config.level?.events ?? [];
-    const says = logEventSays(lastFired, fired, (id) => {
-      const ev = events.find((e) => e.id === id);
-      return ev?.do.some((a) => a.kind === 'say') ?? false;
-    });
-    if (says) logOpen = true;
-    /*
-     * 复盘期间不动基线：回放的 `state` 是另一份（跳到某一手的快照），
-     * 拿它当基线，退出复盘后会把老事件当成"刚刚发生"再展开一次。
-     */
-    lastFired.clear();
-    for (const id of fired) lastFired.add(id);
-  }
+  sideDrawer.syncLevelLog(state, replay !== null);
 
   const view = known ?? viewNow();
-  const picked = selectedId ? (view.state.units.find((u) => u.id === selectedId) ?? null) : null;
+  const picked = selectedUnit(view.state) ?? null;
   return {
     view,
     me: me(),
@@ -1514,14 +1232,14 @@ function panelInput(known?: PlayerView): PanelInput {
      * 选中本身不清（关掉星图还要用），只是这一帧不显示。
      */
     selectedUnit: starOpen ? null : picked,
-    selectedCityId: starOpen ? null : selectedCityId,
-    selectedCampId: starOpen ? null : selectedCampId,
-    selectedTile: starOpen ? null : selectedTile,
+    selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
+    selectedCampId: !starOpen && selection.kind === 'unit' && selection.as === 'camp' ? selection.id : null,
+    selectedTile: !starOpen && selection.kind === 'tile' ? selection : null,
     activeBoard: activeBoardId,
     star: starPanelInfo(),
-    opsOpen,
-    logOpen,
-    openFolds,
+    opsOpen: sideDrawer.opsOpen,
+    logOpen: sideDrawer.logOpen,
+    openFolds: sideDrawer.openFolds,
     // 联机同样能撤：提交（结束回合）会把栈清空，所以「还能撤」本身就等于「还没提交」
     canUndo: room ? roomCanUndo : undoStack.length > 0,
     battleStatusInHeader: showBattleStatus(),
@@ -1532,7 +1250,7 @@ function panelInput(known?: PlayerView): PanelInput {
     actionQuery,
     actionFilter,
     logSide: logScope(),
-    spawnPick: spawnPlan ? { type: spawnPlan.type } : null,
+    spawnPick: boardOperation.spawnPlan ? { type: boardOperation.spawnPlan.type } : null,
     /*
      * 复盘时侧栏必须按"别人的棋"渲染。
      *
@@ -1547,13 +1265,13 @@ function panelInput(known?: PlayerView): PanelInput {
     // 复盘里哪怕这一局是 commanders 局，也不该出现"执行一批"的入口。
     commander: replay === null && state.config.commanderMode === true,
     // 底栏那颗按钮在指挥官模式里是"执行一批再交还"的入口，得知道这批打几个回合
-    commanderRunning,
+    commanderRunning: commanderRun !== null,
     commanderRounds: room ? 1 : CONFIG.commanderSlots,
     // 热座：底栏那颗按钮变成「提交作战计划」，两边都交完才开推
     planHotseat: commanderHotseat(),
     planReady: state.orderReady?.[me()] === true,
-    forceMode,
-    combatInspectMode,
+    forceMode: boardOperation.forceMode,
+    combatInspectMode: boardOperation.combatInspectMode,
     combatTargetCount: targets.length + siege.length,
     report: reportPanel(),
     /*
@@ -1568,105 +1286,8 @@ function panelInput(known?: PlayerView): PanelInput {
   };
 }
 
-/**
- * 当前对局的报告。
- *
- * 面板上的指纹和真正上传的那一份必须是同一个东西，所以在这里统一密封
- * （sealTimeline 会去掉内部用来做差分的单位表）。两处各建一次很容易漂。
- */
-function currentReport(): MatchReport {
-  return buildMatchReport(state, new Date(), recorder ? sealTimeline(recorder) : null, actionLog, actionDropped);
-}
-
-/**
- * 结算卡上的上传区块：一局打完才给。
- *
- * 三种情况不给：
- *   · 沙盒——那盘棋是摆出来试兵的（十个坦克打一个农民），交上去只会把数据搅浑；
- *   · 房间观战位——那不是你的对局，你也没法替两个当事人点头；
- *   · 还在打——没有结局的报告没有用。
- *
- * 双 AI 观战**给**：那正是最该被收集的一类数据（AI 自己打出来的平衡问题，
- * 人打十局也未必撞得上）。
- *
- * 顺手在这里做"换局就清状态"：render 每帧都会走到，不用在十几个
- * "开新局 / 读存档 / 联机同步"的地方各写一遍重置。
- */
-function reportPanel(): PanelReport | undefined {
-  /*
-   * 复盘里不给结算卡。
-   *
-   * 拖进来的那份报告**自己就有** `winner`，于是复盘一跳到终局帧，这块卡片就冒出来：
-   * "这局的数据要不要捐出来"。按下去传的是别人那局（`currentReport()` 读的是 `state`）——
-   * 等于替一个不知情的人签了同意书。这一条和观战位是同一条理由。
-   */
-  if (!state.winner || state.config.godMode === true || watching() || replay) return undefined;
-  const sig = reportSignature(currentReport());
-  if (sig !== reportSig) {
-    reportSig = sig;
-    // 这一局之前传过（刷新页面又看见结算卡），就别再让点一遍
-    reportSend = reportSentSigs.includes(sig)
-      ? { status: 'done', note: '这局已经上传过了，不用再传一遍' }
-      : { status: 'idle' };
-  }
-  // 配置里说要记、但一帧都没有：中途刷新过（记录器在内存里）或者开了沙盒。
-  // 不写这一句的话，玩家会以为"我明明勾了"，然后在数据里留下一个沉默的洞。
-  const detail =
-    timelineSummary(recorder) ||
-    (state.config.recordDetail === true
-      ? '（这局没记下摘要：中途刷新过页面，或这一局是沙盒）'
-      : '');
-  return { optedIn: reportOptIn, detail, ...reportSend };
-}
-
-/**
- * 侧栏整块重绘，但保住滚动位置。
- *
- * innerHTML 一换，滚动条就回到顶端。普通对局里这不过是"面板跳了一下"，
- * 在沙盒里却很致命：一场几十回合的仗打完，玩家正顺着战报往下读，
- * 收尾那一帧就把他甩回顶部，得重新往下滚一遍才找得到刚才看到哪。
- *
- * 内外两层一起记：侧栏自己会滚（.side），战报和货架还各有一个内层滚动条。
- */
-function keepSideScroll(paint: () => void): void {
-  const outer = sideEl.scrollTop;
-  const inner = Array.from(sideEl.querySelectorAll<HTMLElement>('.log, .god-shelf')).map(
-    (el) => el.scrollTop,
-  );
-
-  paint();
-
-  sideEl.scrollTop = outer;
-  Array.from(sideEl.querySelectorAll<HTMLElement>('.log, .god-shelf')).forEach((el, i) => {
-    el.scrollTop = inner[i] ?? 0;
-  });
-}
-
 
 // ---------- 复盘 ----------
-
-/** 复盘条要的全部数据。每次重绘现算：都是标量，比维护一份副本便宜 */
-function replayUiOf(): ReplayUi {
-  const s = replay!;
-  const m = s.meta;
-  const parts = [`${m.size}×${m.size}`, `${m.players} 人`, m.expansionsText, `种子 ${m.seed}`];
-  if (m.build) parts.push(`v${m.build}`);
-  // 同盟局要写队名：`winner` 只是队里第一个活着的席位
-  const winner = state.winner ? teamNameOf(state, state.winner) : null;
-  return {
-    name: replayName,
-    index: replayIndex,
-    total: s.applied,
-    turn: state.turn,
-    current: state.players[state.current].name,
-    winner,
-    playing: replayPlaying,
-    speed: replaySpeed,
-    metaLine: parts.join(' · '),
-    exact: m.exact,
-    warnings: s.warnings,
-  };
-}
 
 /**
  * 进入复盘。
@@ -1689,33 +1310,25 @@ function enterReplay(text: string, name: string): boolean {
     rememberMatchCamera();
     liveState = state;
   }
-  /*
-   * 先把还在跑的 AI / 参谋部按停，再换 `state`。
-   *
-   * 两条循环（`runAiTurn` 与 `runCommanderBatch`）都盯着 `aiToken`，改它等于
-   * 让它们在下一个检查点退出。不按停的话：`enterReplay` 把 `state` 换成别人那一局，
-   * 而 AI 循环手里攥着它自己的 `player` 与 `token`，会接着在**回放**上下子——
-   * 表现就是"拖到自己那一帧，过一会儿棋又变了"，而且明显和侧栏/回合数对不上。
-   *
-   * `aiPaused` 也要置上：退出复盘时 `kickAiIfNeeded()` 会把它清掉并重新点起来。
-   */
-  aiToken += 1;
+  // 复盘期间暂停自动执行，换入帧时让上一局的令牌失效。
   aiPaused = true;
   // 热座交接遮罩：拖文件进来的时候它可能正盖在屏幕上（那层也是 window 级拖放能触发的）
   closeHandoff();
-  replayStopTimer();
+  replayPlayback.replayStopTimer();
   replay = built.session;
   replayName = name;
-  replayIndex = 0;
-  replayPlaying = false;
-  replaySpeed = 1;
-  // 存档必须停：main.ts 里二十多个地方会顺手 saveMatch(state)，
-  // 不拦的话"看一次别人的复盘"= 把自己没打完那局覆盖掉
+  replayPlayback.resetReplayPlayback(true);
+  // 换入复盘棋局前写完已经排队的存档，再暂停棋局和相机存档。
   suspendSaves(true);
-  state = replay.stateAt(0);
+  replaceMatchState(replay.stateAt(0));
   clearSelection();
   // 外壳先建一次，之后每帧只改数字
-  replayEl.innerHTML = replayBarHtml(replayUiOf());
+  replayEl.innerHTML = replayBarHtml(replayUiOf({
+    replay, state, replayName,
+    replayIndex: replayPlayback.index,
+    replayPlaying: replayPlayback.playing,
+    replaySpeed: replayPlayback.speed,
+  }));
   replayEl.hidden = false;
   render();
   if (built.session.stopReason) toast(`复盘只能走到第 ${built.session.applied} 步，原因见上方提示`);
@@ -1725,17 +1338,16 @@ function enterReplay(text: string, name: string): boolean {
 /** 退出复盘：把进之前那一局原样还回去 */
 function exitReplay(): void {
   if (!replay) return;
-  replayStopTimer();
+  replayPlayback.replayStopTimer();
   replay = null;
-  replayPlaying = false;
-  replayIndex = 0;
+  replayPlayback.resetReplayPlayback(false);
   replayName = '';
   replayEl.hidden = true;
   replayEl.innerHTML = '';
   suspendSaves(false);
   // 原来那局可能在复盘期间被别处清掉了（换局、清存档）。真没了就开一局新的——
   // 崩在这里比丢一局更糟。
-  state = liveState ?? loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+  replaceMatchState(liveState ?? loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
   liveState = null;
   resetZoom();
   clearSelection();
@@ -1749,141 +1361,6 @@ function exitReplay(): void {
    * 而首页用 `pauseAi` 明确要求"别在没人看的时候自己下"。
    */
   showTitle({ pauseAi: true });
-}
-
-/** 跳到第 index 步（会被夹到 [0, 真的走到的那一步]） */
-function replayGoto(index: number): void {
-  if (!replay) return;
-  const target = Math.max(0, Math.min(replay.applied, Math.round(index)));
-  if (target === replayIndex) return;
-  replayIndex = target;
-  state = replay.stateAt(target);
-  render();
-}
-
-/** 复盘条上的按钮。和 `handleAction` 分开，是因为它不碰对局规则 */
-function handleReplayAction(act: string, el: HTMLElement): void {
-  if (!replay) return;
-  switch (act) {
-    case 'rp-first':
-      replayStopTimer();
-      replayPlaying = false;
-      replayGoto(0);
-      return;
-    case 'rp-prev':
-      replayStepBy(-1);
-      return;
-    case 'rp-next':
-      replayStepBy(1);
-      return;
-    case 'rp-last':
-      replayStopTimer();
-      replayPlaying = false;
-      replayGoto(replay.applied);
-      return;
-    case 'rp-toggle':
-      replayTogglePlay();
-      return;
-    case 'rp-speed': {
-      const n = Number(el.dataset.speed);
-      replaySpeed = n === 2 || n === 4 ? n : 1;
-      // 正在放就按新倍速重排下一帧，别等这一帧睡完
-      if (replayPlaying) {
-        replayStopTimer();
-        replayTimer = setTimeout(replayTick, Math.round(REPLAY_STEP_MS / replaySpeed));
-      }
-      render();
-      return;
-    }
-    case 'rp-exit':
-      exitReplay();
-      return;
-  }
-}
-
-function replayStepBy(delta: number): void {
-  if (!replay) return;
-  replayStopTimer();
-  replayPlaying = false;
-  replayGoto(replayIndex + delta);
-}
-
-function replayStopTimer(): void {
-  if (replayTimer !== null) {
-    clearTimeout(replayTimer);
-    replayTimer = null;
-  }
-}
-
-/**
- * 播放。
- *
- * 用 setTimeout 链而不是 setInterval：每步的重绘耗时不一样（残局兵多就慢），
- * 定长间隔会在慢帧上堆积，最后变成"越放越快、还夹着卡顿"。
- */
-function replayTick(): void {
-  replayTimer = null;
-  if (!replay || !replayPlaying) return;
-  if (replayIndex >= replay.applied) {
-    replayPlaying = false;
-    render();
-    return;
-  }
-  replayIndex += 1;
-  state = replay.stateAt(replayIndex);
-  render();
-  replayTimer = setTimeout(replayTick, Math.max(16, Math.round(REPLAY_STEP_MS / replaySpeed)));
-}
-
-function replayTogglePlay(): void {
-  if (!replay) return;
-  if (replayPlaying) {
-    replayPlaying = false;
-    replayStopTimer();
-    render();
-    return;
-  }
-  // 已经放到尾巴了：再按一次当"从头放"，不然按钮点了没反应
-  if (replayIndex >= replay.applied) {
-    replayIndex = 0;
-    state = replay.stateAt(0);
-  }
-  replayPlaying = true;
-  render();
-  replayTimer = setTimeout(replayTick, Math.round(REPLAY_STEP_MS / replaySpeed));
-}
-
-/** 读文件 → 复盘。文件读失败和"不是对局报告"要分开说 */
-async function importReplayFile(file: File): Promise<void> {
-  let text = '';
-  try {
-    text = typeof file.text === 'function' ? await file.text() : await readAsText(file);
-  } catch {
-    toast('这个文件读不出来（不是文本，或者被占用）');
-    return;
-  }
-  enterReplay(text, file.name || '未命名.json');
-}
-
-function readAsText(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const fr = new FileReader();
-    fr.onload = () => resolve(String(fr.result ?? ''));
-    fr.onerror = () => reject(new Error('read failed'));
-    fr.readAsText(file);
-  });
-}
-
-/** 选文件。首页的「复盘」和拖放走同一条路 */
-function pickReplayFile(): void {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = '.json,application/json';
-  input.addEventListener('change', () => {
-    const file = input.files?.[0];
-    if (file) void importReplayFile(file);
-  });
-  input.click();
 }
 
 /** 教程这一步要圈的格子 / 要框的城（转成棋盘渲染认识的两个字段） */
@@ -1910,6 +1387,8 @@ function ensureArtIndex(): void {
   void loadUnitArtIndex().then(() => render());
 }
 
+const renderV4Hud = createV4HudRenderer({ getState: () => state });
+
 /**
  * 诊断浮层：`?debug=1` 才出现（2026-11-16）。
  *
@@ -1917,45 +1396,9 @@ function ensureArtIndex(): void {
  * 还是**点起来了但提交被挡**。把这几项直接打在屏幕上，一眼就能定位：
  * 轮到的席位、AI 席位表、暂停标记、令牌、以及房间里的进度号。
  */
-/**
- * v4 的三层面板。
- *
- * **按回合缓存**：`buildWorld` + `decide` + `constrain` 不便宜，而 render 每帧都跑。
- * 只有回合号 / 当前方 / 单位数 / 金币变了才重建（和 ai-v4 里的缓存同一个理由）。
- */
-let v4HudKey = '';
-let v4HudRequested = false;
-let v4Hud: (typeof import('./ui/v4-hud.ts') & Pick<Awaited<ReturnType<typeof aiEngines.v4>>, 'v4Snapshot'>) | null = null;
-
-function renderV4Hud(): void {
-  if (!v4HudWanted()) return;
-  if (!v4Hud) {
-    if (v4HudRequested) return;
-    v4HudRequested = true;
-    void Promise.all([import('./ui/v4-hud.ts'), aiEngines.v4()])
-      .then(([hud, { v4Snapshot }]) => {
-        v4Hud = { ...hud, v4Snapshot };
-        renderV4Hud();
-      })
-      .catch((err) => console.warn('[ai] 无法加载 v4 调试面板', err));
-    return;
-  }
-  const el = v4Hud.ensureV4Hud();
-  /* 面板展示"当前这一方如果按 v4 走会怎么想"。轮到人时也能看——正好用来对照 */
-  const me = state.current;
-  const key = `${state.seed}:${state.turn}:${me}:${state.units.length}:${state.players[me]?.gold ?? 0}`;
-  if (key === v4HudKey) return;
-  v4HudKey = key;
-  try {
-    el.innerHTML = v4Hud.v4HudHtml(state, me, v4Hud.v4Snapshot(state, me));
-  } catch (err) {
-    /* 面板是调试工具：它自己出错不该把对局弄崩 */
-    el.textContent = `v4 面板出错：${err instanceof Error ? err.message : String(err)}`;
-  }
-}
-
 function renderDebugHud(): void {
   if (!new URLSearchParams(location.search).has('debug')) return;
+  const { lastSnapAt, lastSnapUpdated, lastSnapHead } = roomPolling;
   const el =
     document.getElementById('debug-hud') ??
     (() => {
@@ -1974,7 +1417,7 @@ function renderDebugHud(): void {
     `aiControl=${JSON.stringify(state.aiControl)} isAiSide(${state.current})=${isAiSide(state, state.current)}`,
     `aiPaused=${aiPaused} aiToken=${aiToken} aiBusy=${aiBusy()} watching=${watching()}`,
     `room=${room ? `${room.code}/${room.seat}${room.spectator ? '(watcher)' : ''}` : 'null'} peerSeated=${peerSeated}`,
-    `level=${state.config.level?.id ?? '-'} revision=${roomRevision} 已提交=${pushOkCount}`,
+    `level=${state.config.level?.id ?? '-'} revision=${roomRevision} 已提交=${roomSession.pushOkCount}`,
     // 最近两条 AI 调度痕迹：排查"电脑不行动"时截图就能读到（2026-11-19）
     `ai: ${aiTrace.slice(-3).join(' | ') || '(无)'}`,
     `empty=${aiEmptyTurns} 单位=${state.units.length} 城=${state.cities.map((c) => `${c.owner}:${c.hp}`).join(',')}`,
@@ -2014,116 +1457,31 @@ function renderPaintedCells(cells: number[]): void {
     if (y < state.h - 1) ids.add(i + state.w);
   }
   renderActiveBoard(boardEl, activeBoardView(view), boardUiFor(lastBoardUi, activeBoardId),
-    canUseAngledBoard() && preferAngledBoard, angledCam, ids);
-}
-
-/**
- * 「AI 在想什么」小窗口（回放时默认开，对局里 `?aihud` 打开）。
- *
- * 数据全是 AI 自己写进局面的：
- *   · `aiPlanTrace` —— 计划排序层当值的是哪条、净权重多少；
- *   · `aiCalls`     —— 决战时机判"打"还是"发展"、投影比、行军回合；
- *   · `aiSquads`    —— 编队（几支、几人、队形散布、上报结论）。
- *
- * 回放时按**当前帧的回合**往回找最近一条，所以拖动进度条时它会跟着变。
- */
-function renderAiHud(): void {
-  const on = replay !== null || new URLSearchParams(location.search).has('aihud');
-  const old = document.getElementById('ai-hud');
-  if (!on) {
-    old?.remove();
-    return;
-  }
-  const el =
-    old ??
-    (() => {
-      const d = document.createElement('div');
-      d.id = 'ai-hud';
-      d.style.cssText =
-        'position:fixed;right:10px;bottom:10px;z-index:99998;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;' +
-        'background:rgba(16,18,22,.9);color:#dbe4ee;padding:10px 12px;border-radius:8px;white-space:pre;' +
-        'pointer-events:none;max-width:48ch;box-shadow:0 6px 22px rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.08)';
-      document.body.appendChild(d);
-      return d;
-    })();
-
-  const t = state.turn;
-  /*
-   * 回放里这些日志**不在 state 上**：重放只跑 applyAction，不跑 AI。
-   * 所以优先读报告里带过来的那一份（`buildMatchReport` 存的 `aiTrace`）。
-   */
-  const tracePlans = replay?.aiTrace?.plans ?? state.aiPlanTrace;
-  const traceCalls = replay?.aiTrace?.calls ?? state.aiCalls;
-  const traceSquads = replay?.aiTrace?.squads ?? state.aiSquads;
-  const lastOf = <T extends { turn: number; me: PlayerId }>(list: T[] | undefined, p: PlayerId): T | undefined =>
-    [...(list ?? [])].reverse().find((x) => x.me === p && x.turn <= t);
-
-  const lines: string[] = [`AI 想法 · t=${t}${replay ? ' · 回放' : ''}`];
-  for (const p of ['A', 'B'] as PlayerId[]) {
-    const plan = lastOf(tracePlans, p);
-    const call = lastOf(traceCalls, p);
-    const squad = lastOf(traceSquads, p);
-    if (!plan && !call && !squad) continue;
-    lines.push(`── ${p} ──`);
-    if (plan) {
-      const net = plan.net;
-      const w = net
-        ? ` ÷攻${net.attack.toFixed(2)} 经${net.econ.toFixed(2)}${net.advance !== undefined ? ` 推${net.advance.toFixed(2)}` : ''}`
-        : '';
-      lines.push(`计划 ${plan.plan ?? '无'}${w}`);
-    }
-    if (call) {
-      const ratio = call.myPower / Math.max(1, call.foePower);
-      lines.push(`决战 ${call.call === 'attack' ? '打' : '发展'} · 投影比 ${ratio.toFixed(2)} · 行军 ${call.marchTurns}`);
-    }
-    /* v4 把决定类型也记在队长上（`kind`），有就显示——它的三层链路口径和 v3 不同 */
-    const kindOfTurn = (squad as { kind?: string } | undefined)?.kind;
-    if (kindOfTurn) lines.push(`决定 ${kindOfTurn}${squad?.cityId ? ` · ${squad.cityId}` : ''}`);
-    for (const sq of squad?.squads ?? []) {
-      /* v4 的 `assemble`（集结）等价于 v3 的 `forming`（组队） */
-      const stateName = sq.state === 'forming' || (sq.state as string) === 'assemble' ? '组' : '走';
-      /*
-       * 标出编队类型：之前只显示 id（`atk-3`），建造编队 `build-120` 会被当成
-       * 另一种 atk；用户 2026-11-22 要求"不同种类的编队都要能看到"。
-       */
-      const kind = sq.role === 'build' ? '建造' : sq.role === 'defend' ? '防守' : '进攻';
-      /* v4 多带的三样：要几个人、打谁、分几列（v3 的日志没有，读不到就不显示）
-       * `columns` 是 2026-11-26 之后的名字；老回放里叫 `lanes`，两个都认。 */
-      const extra: string[] = [];
-      const q = sq as unknown as { want?: number; focusId?: string | null; columns?: number; lanes?: number };
-      if (typeof q.want === 'number' && q.want > 0) extra.push(`要${q.want}人`);
-      if (q.focusId) extra.push(`集火${q.focusId}`);
-      const cols = typeof q.columns === 'number' ? q.columns : q.lanes;
-      if (typeof cols === 'number' && cols > 1) extra.push(`${cols}列`);
-      lines.push(
-        `编队[${kind}] ${sq.id} ${stateName} ${sq.count}人 散${sq.spread} ${sq.note}${extra.length > 0 ? ` · ${extra.join(' ')}` : ''}`,
-      );
-    }
-  }
-  el.textContent = lines.length > 1 ? lines.join('\n') : `AI 想法 · t=${t}\n（这一帧没有 AI 记录）`;
+    canUseAngledBoard() && boardRotation.prefersAngled, boardRotation.camera, ids);
 }
 
 function render(): void {
-  if (combatAim && (combatAim.source !== state || combatAim.sourceFog !== state.fog || combatAim.sourceBoard !== activeBoardId ||
-    combatAim.forecast.action.unitId !== selectedId || state.config.commanderMode || godMode() || forceMode === 'move' ||
-    !myTurn() || watching() || replay || starOpen || buildPlan || pendingSkill || spawnPlan || loadPlan || unloadPlan)) {
+  if (boardOperation.combatAim && (boardOperation.combatAim.source !== state || boardOperation.combatAim.sourceFog !== state.fog || boardOperation.combatAim.sourceBoard !== activeBoardId ||
+    boardOperation.combatAim.forecast.action.unitId !== selectedUnitId() || state.config.commanderMode || godMode() || boardOperation.forceMode === 'move' ||
+    !myTurn() || watching() || replay || starOpen || boardOperation.buildPlan || boardOperation.pendingSkill || boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan)) {
     clearCombatPreview();
   }
   ensureArtIndex();
   renderDebugHud();
   renderV4Hud();
-  renderAiHud();
+  renderAiHud(state, replay);
   // 选卡没打完时，棋盘只是一个背景：遮罩在它上面，且不响应点击
   renderDraft();
   // 全图选点模式（传送阵）：整张图都是落点，用十字光标说明"这里能点"。
   // 不逐格染红——`.tile.aim` 是红斜纹，铺满全图就没法看了。
-  boardEl.classList.toggle('aim-point', pendingSkill?.targeting === 'point');
+  boardEl.classList.toggle('aim-point', boardOperation.pendingSkill?.targeting === 'point');
   // 顶栏可能被整块重建（换局、导入存档），观战人数不在对局状态里，
   // 重建之后要补写一次；不补的话它会一直空着，直到下一次心跳。
-  setWatchCount(watchCount);
+  setWatchCount(roomPolling.watchCount);
   // 顶栏的扩展槽位：常驻徽章（季节）+ 棋盘视图 chip。都没有就整块不占位。
   syncTopbarBadges();
-  syncBoardViewChips(boardViewsOf());
+  const boardViews = boardViewsOf();
+  syncBoardViewChips(boardViews);
   /*
    * 复盘时换一副眼镜：**旁观 + 全信息**。
    *
@@ -2139,10 +1497,10 @@ function render(): void {
   starMapEl.hidden = !starOpen;
   if (starOpen) renderStarMap(starMapEl, view, me(), starSel);
 
-  const selected = selectedId ? state.units.find((u) => u.id === selectedId) : undefined;
+  const selected = selectedUnit(state);
   boardEl.classList.toggle('combat-readable', currentUiLayout(document.documentElement) === 'refined' && !!selected &&
     selected.owner === me() && myTurn() && !watching() && !replay && !godMode() &&
-    !state.config.commanderMode && !pendingSkill && !forceMode && !buildPlan && !spawnPlan && !loadPlan && !unloadPlan);
+    !state.config.commanderMode && !boardOperation.pendingSkill && !boardOperation.forceMode && !boardOperation.buildPlan && !boardOperation.spawnPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan);
   // 复盘里选中只用来"看这张卡"：可达格与攻击目标一律不画，否则看起来像能操作
   const threat =
     !replay &&
@@ -2151,7 +1509,7 @@ function render(): void {
     // 限定地球会让月面上的兵永远看不到"我这一步能威胁到哪"。
     selected.owner === state.current &&
     !selected.acted &&
-    !pendingSkill
+    !boardOperation.pendingSkill
       ? Array.from(threatTiles(state, selected))
       : [];
 
@@ -2159,10 +1517,11 @@ function render(): void {
   //
   // 轮到自己就生效，不依赖"选中了谁"；这一回合**出手一次之后就收起**——
   // 它是"上回合的答卷"，看一眼就该让位给可达格与攻击目标。
+  const seenNow = new Set(view.visible);
   const heat = replay
     ? new Map<number, number>()
     : visibleHeat(state, me(), {
-        visible: new Set(view.visible),
+        visible: seenNow,
         dismissed: heatDismissTurn === state.turn,
         active: state.current === me() && !spectating(),
       });
@@ -2171,7 +1530,6 @@ function render(): void {
   // 复盘不闪——那是别人的历史回放，没有"刚刚"可言；雾外不画，和红层同一口径。
   let heatFlashView: Map<number, number> | undefined;
   if (!replay && heatFlash && Date.now() < heatFlash.until) {
-    const seenNow = new Set(view.visible);
     const out = new Map<number, number>();
     for (const [i, n] of heatFlash.cells) if (seenNow.has(i)) out.set(i, n);
     if (out.size > 0) heatFlashView = out;
@@ -2189,13 +1547,13 @@ function render(): void {
   }
 
   const boardUi: BoardUi = {
-    selectedId,
+    selectedId: selectedUnitId(),
     reach,
     targets,
     aimTiles,
     skillThreatTiles, 
     siegeTargets: siege,
-    selectedCityId,
+    selectedCityId: selection.kind === 'city' ? selection.id : null,
     placeable: computePlaceable(),
     // 框选：拖动中显示临时矩形，松手后显示提交的那一块
     marqueeTiles: godRectIndices(),
@@ -2203,8 +1561,8 @@ function render(): void {
     heat,
     // 扩展染的那一层（灵气浓度等）。只在视图打开时有值，且按视野裁过。
     // 可见集按**正在看的那张图**给：地球的索引在月球上不是一个位置
-    boardView: computeBoardView(view.visibleByBoard[activeBoardId] ?? []),
-    boardGlyph: computeBoardGlyph(view.visibleByBoard[activeBoardId] ?? []),
+    ...projectBoardOverlays(state, me(), activeBoardId, view.visibleByBoard[activeBoardId] ?? [],
+      boardViews.find((entry) => entry.id === activeBoardViewId())),
     heatFlash: heatFlashView,
     flashSeq: heatFlash?.seq ?? 0,
     movePath: pendingMovePath ?? undefined,
@@ -2230,10 +1588,10 @@ function render(): void {
   const scopedView = activeBoardView(view);
   const scopedUi = boardUiFor(boardUi, activeBoardId);
   const wasAngled = boardEl.classList.contains('has-angled-view');
-  renderActiveBoard(boardEl, scopedView, scopedUi, canUseAngledBoard() && preferAngledBoard, angledCam, undefined, render);
+  renderActiveBoard(boardEl, scopedView, scopedUi, canUseAngledBoard() && boardRotation.prefersAngled, boardRotation.camera, undefined, render);
   const angled = boardEl.classList.contains('has-angled-view');
   syncAngleControls();
-  if (wasAngled !== angled) boardDirty = true;
+  if (wasAngled !== angled) boardViewport.markBoardDirty();
   // 快路径要复用这一份：拖动刷地形时只有几格变了，没必要把上面那套重算一遍
   lastBoardUi = boardUi;
   lastBoardCells = state.w * state.h;
@@ -2255,15 +1613,15 @@ function render(): void {
 
   // 强制模式的横幅。文字只在档位变了才写一次：每帧重写一遍是白干活，
   // 也会让读屏软件把同一句话反复念。
-  if (forceMode && state.config.godMode !== true) {
+  if (boardOperation.forceMode && state.config.godMode !== true) {
     // 沙盒里点棋盘是"落子"，走的不是这条分支，横幅在那儿没有意义
     const text =
-      forceMode === 'move'
+      boardOperation.forceMode === 'move'
         ? '强制移动：点可达格就走上去 · 再点按钮退出'
         : '强制攻击：点目标就开火（含身下那个）· 再点按钮退出';
     forceFlagEl.hidden = false;
     if (forceFlagEl.textContent !== text) forceFlagEl.textContent = text;
-    if (forceFlagEl.dataset.mode !== forceMode) forceFlagEl.dataset.mode = forceMode;
+    if (forceFlagEl.dataset.mode !== boardOperation.forceMode) forceFlagEl.dataset.mode = boardOperation.forceMode;
   } else {
     forceFlagEl.hidden = true;
   }
@@ -2314,7 +1672,7 @@ function render(): void {
   updateBattleStatus(battleStatusEl, state, statusPlayer, canUndo);
   const topbarChanged = updateTopbar(topbarEl, {
     fog: state.fog,
-    blackout: state.config.expansionIds.includes('blackout'),
+    blackout: hidesTerrainInFog(state.config.expansionIds),
     turn: state.turn,
     current: state.current,
     currentName: state.players[state.current].name,
@@ -2329,25 +1687,30 @@ function render(): void {
     replay: replay !== null,
     god: state.config.godMode === true,
     commander: state.config.commanderMode === true,
-    commanderRunning,
+    commanderRunning: commanderRun !== null,
     goalLine: levelGoalLine(state),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
   // 第三个条件是那道对账单：档位换了但 DOM 没跟上，必须补量一次。
-  const remeasure = boardDirty || lastFitZoom !== boardZoom || !canWatchResize;
+  const remeasure = boardViewport.needsFit;
   if (remeasure) fitBoard();
   // 顶栏内容没动、尺寸也没动，"还能不能往两边滚"就不会变——那道判断要读
   // scrollWidth，是笔强制布局，不值得每帧付一遍。滚动本身另有 scroll 监听。
   if (topbarChanged || remeasure) syncTopbarScroll();
 
   // 聊天入口跟着房间走：进房间才出现，退出去就收起
-  renderChatDock();
+  roomChat.renderChatDock();
 
   // 复盘条：只改数字，不重建节点（重建会把正在拖的滑块抽走）
   if (replay) {
     replayEl.hidden = false;
-    syncReplayBar(replayEl, replayUiOf(), replaySeeking);
+    syncReplayBar(replayEl, replayUiOf({
+      replay, state, replayName,
+      replayIndex: replayPlayback.index,
+      replayPlaying: replayPlayback.playing,
+      replaySpeed: replayPlayback.speed,
+    }), replayPlayback.seeking);
   } else if (!replayEl.hidden) {
     replayEl.hidden = true;
   }
@@ -2379,7 +1742,7 @@ function render(): void {
    */
   if (tutorial.tutorialOn()) {
     const before = tutorial.tutorialStep();
-    tutorial.tutorialTick(state, selectedId, selectedTile);
+    tutorial.tutorialTick(state, selectedUnitId(), selection.kind === 'tile' ? selection : null);
     /*
      * 教程刚翻页：这一帧的棋盘还是按**上一步**的标记画的（圈在哪、框哪座城）。
      * 不补一帧的话，红框要等到玩家下一次点击才出现——"该打这座城了"却什么都没框。
@@ -2391,168 +1754,24 @@ function render(): void {
   }
 }
 
-/**
- * 缩放档位。
- *
- * 32×32 的图上"适应屏幕"意味着每格只剩二十来像素，棋子上的字认得出、位置看不清。
- * 放大不是把画布拉伸（那样只是糊），而是**把棋盘元素本身变宽**：
- * 格子和棋子全是百分比定位，宽度一变，格子就真的变大了；
- * 多出来的部分由外层的滚动容器吃掉。
- */
-const ZOOM_STEPS = [1, 1.5, 2, 3];
-let boardZoom = 1;
-const ANGLED_BOARD_KEY = 'warchess:board-angle';
-const ANGLED_CAM_KEY = 'warchess:board-angle-cam';
-let preferAngledBoard = (() => {
-  const view = new URLSearchParams(location.search).get('view');
-  if (view === 'angled' || view === 'flat') return view === 'angled';
-  /*
-   * 2026-11-29：**默认斜俯视**（用户点名）。
-   *
-   * 注意三条：
-   *   ① 存过 `0` 的人（自己切回正俯视的）保持正俯视——默认值只影响"从没选过"的；
-   *   ② `?view=flat` 仍然能强制正俯视（分享链接、排障、截图用）；
-   *   ③ 存不了 localStorage（隐私模式）时也按斜俯视走，别因为一次异常掉回平面。
-   */
-  try {
-    const saved = localStorage.getItem(ANGLED_BOARD_KEY);
-    return saved === null ? true : saved === '1';
-  } catch { return true; }
-})();
-let angledCam: AngledCamera = (() => {
-  try {
-    const raw = localStorage.getItem(ANGLED_CAM_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<AngledCamera>;
-      if (typeof parsed.yaw === 'number') {
-        return clampAngledCamera({ yaw: parsed.yaw, tilt: DEFAULT_ANGLED_CAMERA.tilt });
-      }
-    }
-  } catch {}
-  return { ...DEFAULT_ANGLED_CAMERA };
-})();
-let angleHudTimer = 0;
-let angleHintShown = false;
-
-function saveAngledCam(): void {
-  try { localStorage.setItem(ANGLED_CAM_KEY, JSON.stringify(angledCam)); } catch {}
-}
-
-function showAngleHud(text: string, autoHideMs = 0): void {
-  angleHudEl.textContent = text;
-  angleHudEl.hidden = false;
-  window.clearTimeout(angleHudTimer);
-  if (autoHideMs > 0) {
-    angleHudTimer = window.setTimeout(() => {
-      angleHudEl.hidden = true;
-    }, autoHideMs);
-  }
-}
-
-function formatAngleHud(cam: AngledCamera): string {
-  const yawDeg = Math.round((cam.yaw * 180) / Math.PI) % 360;
-  return `旋转 ${yawDeg}° · 右键/中键拖转 360° · 双击中键复位`;
-}
-
-function rotateBoardAngle(deltaRad: number): void {
-  if (!boardEl.classList.contains('has-angled-view')) return;
-  const center = boardZoom > 1 ? boardCamera() : null;
-  const updated = setAngledBoardCamera(boardEl, {
-    yaw: angledCam.yaw + deltaRad,
-    tilt: DEFAULT_ANGLED_CAMERA.tilt,
-  });
-  if (updated) {
-    angledCam = updated;
-    saveAngledCam();
-    boardDirty = true;
-    fitBoard();
-    if (center) centerBoardCamera(center);
-    syncAngleControls();
-    showAngleHud(formatAngleHud(angledCam), 1100);
-  }
-}
-
-function syncAngleControls(): void {
-  const canAngle = canUseAngledBoard();
-  const angled = boardEl.classList.contains('has-angled-view');
-  const angleToggle = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle"]');
-  const angleReset = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle-reset"]');
-  const angleLeft = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle-left"]');
-  const angleRight = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle-right"]');
-  const sep = boardWrapEl.querySelector<HTMLElement>('.zoom-sep');
-  if (angleToggle) {
-    angleToggle.hidden = !canAngle;
-    const label = angleToggle.querySelector<HTMLElement>('[data-label]');
-    const nextText = angled ? '斜俯视' : '正俯视';
-    if (label) {
-      if (label.textContent !== nextText) label.textContent = nextText;
-    } else {
-      angleToggle.textContent = nextText;
-    }
-    const ico = angleToggle.querySelector<HTMLElement>('[data-ref="angle-ico"]');
-    if (ico && ico.dataset.mode !== (angled ? 'iso' : 'flat')) {
-      ico.dataset.mode = angled ? 'iso' : 'flat';
-      ico.innerHTML = uiIcon(angled ? 'iso' : 'flat');
-    }
-    angleToggle.setAttribute('aria-pressed', String(angled));
-    angleToggle.title = angled
-      ? '切回正俯视（按住右键或中键可 360° 拖转视角，双击中键复位）'
-      : '切换至斜俯视（支持 360° 自由旋转视角）';
-  }
-  if (angleLeft) angleLeft.hidden = !angled;
-  if (angleRight) angleRight.hidden = !angled;
-  if (angleReset) {
-    angleReset.hidden = !angled || isDefaultAngledCamera(boardEl);
-  }
-  if (sep) {
-    sep.hidden = !canAngle;
-  }
-}
-
-function canUseAngledBoard(): boolean {
-  return typeof window.CanvasRenderingContext2D === 'function' && activeBoardId === EARTH &&
-    !godMode() && !tutorial.tutorialOn();
-}
-
-function resetBoardAngle(): void {
-  if (!boardEl.classList.contains('has-angled-view')) return;
-  const previous = boardCamera();
-  angledCam = resetAngledBoardCamera(boardEl) ?? { ...DEFAULT_ANGLED_CAMERA };
-  saveAngledCam();
-  boardDirty = true;
-  fitBoard();
-  centerBoardCamera(previous);
-  syncAngleControls();
-  showAngleHud('已复位默认视角', 1400);
-}
-
-function toggleBoardAngle(): void {
-  if (!canUseAngledBoard()) return;
-  const viewport = boardScrollEl.getBoundingClientRect();
-  const anchor = cellAtPoint(boardEl, viewport.left + boardScrollEl.clientWidth / 2, viewport.top + boardScrollEl.clientHeight / 2);
-  const previous = boardCamera();
-  preferAngledBoard = !preferAngledBoard;
-  try { localStorage.setItem(ANGLED_BOARD_KEY, preferAngledBoard ? '1' : '0'); } catch {}
-  const url = new URL(location.href);
-  if (url.searchParams.has('view')) {
-    url.searchParams.set('view', preferAngledBoard ? 'angled' : 'flat');
-    history.replaceState(history.state, '', url);
-  }
-  clearCombatPreview();
-  clearActionFeedback();
-  render();
-  const point = anchor && (angledBoardMarker(boardEl, anchor.x, anchor.y) ??
-    [(anchor.x + 0.5) / state.w, (anchor.y + 0.5) / state.h]);
-  centerBoardCamera(point ? { x: point[0], y: point[1] } : previous);
-  if (preferAngledBoard && boardEl.classList.contains('has-angled-view')) {
-    if (!angleHintShown) {
-      angleHintShown = true;
-      showAngleHud('斜俯视已开启 · 按住右键/中键可 360° 拖转，双击中键复位', 2600);
-    }
-  } else {
-    angleHudEl.hidden = true;
-  }
-}
+const boardRotation = createBoardRotation({
+  boardEl,
+  boardWrapEl,
+  boardScrollEl,
+  angleHudEl,
+  getBoardZoom: (): number => boardViewport.zoom,
+  getActiveBoardId: () => activeBoardId,
+  getBoardSize: () => state,
+  boardCamera: () => boardCamera(),
+  centerBoardCamera: (center) => centerBoardCamera(center),
+  fitBoard: () => fitBoard(),
+  markBoardDirty: () => boardViewport.markBoardDirty(),
+  godMode,
+  clearCombatPreview,
+  clearActionFeedback,
+  render,
+});
+const { canUseAngledBoard, resetBoardAngle, rotateBoardAngle, syncAngleControls, toggleBoardAngle } = boardRotation;
 /**
  * 当前在看哪张图。
  *
@@ -2568,284 +1787,34 @@ let activeBoardId: BoardId = EARTH;
 let starOpen = false;
 /** 星图上选中了哪个节点/航线。切图或关星图时清掉 */
 let starSel: StarSelection | null = null;
-/** 左下角地图列表是否展开 */
-let boardListOpen = false;
-/** 地图列表已经画出来的签名，避免每帧重建 DOM */
-let boardListSig = '';
-/**
- * 每张图各自的相机（缩放档 + 视口中心）。
- *
- * 切图要还原相机：32×32 的地球放大到中间看战场，切到 7×7 的空间站再切回来，
- * 如果回到左上角，玩家得重新拖一遍——多图玩法里这个动作一天要做几十次。
- */
-const boardCameras = new Map<BoardId, MatchCamera>();
-/**
- * 上一次 `fitBoard()` 用的是哪一档。
- *
- * 这是"我想要的档位"和"屏幕上真的写进去的档位"之间的对账单。
- * 两者对不上就说明 DOM 落后了——不管 `boardDirty` 是谁忘了打上，
- * 下一帧都会重新量一次。玩家报的"放大之后缩不回去、而且一直缩不回去"，
- * 本质上就是这两个值悄悄分家了，却没人负责把它们捏回去。
- */
-let lastFitZoom = 0;
-/**
- * 1× 时棋盘外框该是多大（像素）。放大只是在这两个数上乘，不改它们。
- *
- * 是**两个**数而不是一个边长：地图允许长宽不等（12×10 / 8×40），
- * 写成一个边长就等于宣布"棋盘必须是正方形"，那会把格子压成长方形。
- * 见 `ui/board.ts` 的 `fitBoardBox()`。
- */
-let baseBoardW = 0;
-let baseBoardH = 0;
-
-/**
- * 棋盘尺寸还有效吗。
- *
- * `fitBoard()` 要读 `offsetWidth` / `offsetHeight` / 计算样式，再写 `style`。
- * 读-写这一对放在渲染流水线的末尾，在真机上就是一次**强制同步布局**：
- * 刚写完一千个格子的样式，浏览器为了回答"容器多宽"必须先把这一切算完。
- * 而棋盘尺寸一年也变不了几次——窗口改大小、缩放换档、参谋部栏展开/收起，
- * 就这三件事。所以默认不量：由 ResizeObserver 在真变了的时候把它标脏。
- *
- * 没有 ResizeObserver 的宿主（jsdom、很老的浏览器）量不到这些变化，
- * 就老老实实每帧都量——那是从前的行为，慢一点，但不会算错。
- */
-let boardDirty = true;
-const canWatchResize = typeof ResizeObserver === 'function';
-
-/**
- * 把棋盘压进容器。
- *
- * 为什么要用 JS 量而不是交给 CSS：
- *   · calc(100dvh - 108px) 把"顶栏多高"写死了，后来加参谋部栏就顶穿容器；
- *   · 容器查询（100cqh）在不支持的客户端上整条声明失效，棋盘退回 100% 宽，
- *     容器比它矮时就裁掉最后一两行——就是"只能看到 11 行"那个现象。
- * 量一次写像素，就不存在"支持不支持"的问题了。
- *
- * 量的是"容器宽"和"视口高减去实际工具栏高度"：
- * 容器高度在窄屏下是由内容撑出来的，直接量它自己会绕成环
- * （棋盘变高 → 容器变高 → 棋盘更高）。
- *
- * 宽度用 offsetWidth 而不是 clientWidth：放大之后容器会长出滚动条，
- * clientWidth 会跟着少掉一条滚动条的宽度，于是"放大→基准变小→格子变小"，
- * 每帧都在抖。offsetWidth 含滚动条，数字是稳的。
- */
-function fitBoard(): void {
-  const zoomed = boardZoom > 1;
-  boardLayoutEl.classList.toggle('board-zoomed', zoomed);
-  const width = boardWrapEl.offsetWidth;
-  if (width <= 0) return;
-
-  const headerH = topbarEl.parentElement?.offsetHeight || topbarEl.offsetHeight;
-  const chrome = headerH + (commanderEl.hidden ? 0 : commanderEl.offsetHeight);
-  /*
-   * 把"顶部占了多少"写给 CSS：左上角的地图列表是 `position: fixed`，
-   * 它不知道指挥官条（上帝模式 / AI 观战时会多出一条）有多高，
-   * 写死 54px 就会压在条上。变量名一次说清，别的地方也能用。
-   */
-  document.documentElement.style.setProperty('--chrome', `${chrome}px`);
-  const box = boardWrapEl.parentElement;
-  const cs = box ? window.getComputedStyle(box) : null;
-  const padY = cs
-    ? parseFloat(cs.paddingTop || '0') + parseFloat(cs.paddingBottom || '0')
-    : 36;
-
-  // 用 #app 的实际高度而不是 window.innerHeight：有的客户端里两者会差一个滚动条
-  const viewportH = appEl.clientHeight || window.innerHeight;
-  const maxHeight = viewportH - chrome - padY;
-  const availH = boardWrapEl.clientHeight > 0
-    ? Math.min(maxHeight, boardWrapEl.clientHeight)
-    : maxHeight;
-  // 桌面放大时侧栏有独立列，缩放倍数仍以完整区域的适应尺寸为基准。
-  const fitWidth = zoomed && window.innerWidth > 920 ? Math.max(width, boardLayoutEl.clientWidth) : width;
-  /*
-   * 先算一格多大，再反推外框——不能直接把 `min(宽, 可用高)` 当边长。
-   * 那个写法只在正方形地图上成立；12×10 的图会被拉成长方格（玩家实机发现过）。
-   */
-  const board = boardOf(state, activeBoardId);
-  let fit = fitBoardBox(board.w, board.h, fitWidth, availH);
-  if (boardEl.classList.contains('has-angled-view')) {
-    const scene = angledBoardSize(board.w, board.h, angledCam);
-    const scale = Math.min(fitWidth / scene.w, Math.max(1, availH) / scene.h);
-    fit = { w: Math.round(scene.w * scale), h: Math.round(scene.h * scale), cell: scale };
-  }
-  baseBoardW = fit.w;
-  baseBoardH = fit.h;
-
-  const pxW = Math.round(baseBoardW * boardZoom);
-  const pxH = Math.round(baseBoardH * boardZoom);
-  boardEl.style.width = `${pxW}px`;
-  boardEl.style.height = `${pxH}px`;
-  boardEl.classList.toggle('zoomed', zoomed);
-  boardScrollEl.classList.toggle('zoomed', zoomed);
-
-  // 放大后的滚动视口铺满棋盘区，棋盘的实际尺寸由缩放档位决定。
-  if (zoomed) {
-    boardScrollEl.style.width = `${width}px`;
-    boardScrollEl.style.height = `${Math.max(1, Math.round(availH))}px`;
-  } else {
-    boardScrollEl.style.width = '';
-    boardScrollEl.style.height = '';
-  }
-
-  /*
-   * 尺寸变了，格宽也要跟着变。
-   *
-   * `--cell` 是 renderBoard 写的，而这里只改棋盘外框、不重画内容；
-   * 格子按 `1fr` 排会自己跟着走，但"按格取景"的背景（丘陵纹理、水面波光）
-   * 还在用旧格宽算偏移，图案在格边界上就对不齐——表现是缩放后丘陵/水面
-   * "断开"，点一下棋盘（触发重画）又好了。这一句把这个窗口关掉。
-   */
-  refreshCellVar(boardEl, board.w, board.h);
-
-  const fitBtn = boardWrapEl.querySelector<HTMLElement>('[data-ref="zoom-fit"]');
-  const label = fitBtn?.querySelector<HTMLElement>('[data-label]') ?? fitBtn;
-  if (label) label.textContent = boardZoom > 1 ? `${boardZoom}×` : '适应';
-
-  // 这一量是有效的，下一帧不必再来一遍（除非谁把 boardDirty 重新打上）
-  boardDirty = false;
-  lastFitZoom = boardZoom;
-}
-
-/**
- * 盯着会改变棋盘可用空间的三个东西。
- *
- * 回调里只标脏、并顺手排一次 fitBoard，不调整个 render()：
- * 尺寸变了不需要重画棋盘内容，格子是按百分比排的，跟着走就行。
- * 排一次而不是就地做，是因为回调本身就在布局之后，就地写样式会让
- * 观察者再触发一轮；隔一帧再写，同一轮里的多次变化能合并成一次。
- */
-function watchBoardResize(): void {
-  if (!canWatchResize) return;
-  let queued = false;
-  const ro = new ResizeObserver(() => {
-    boardDirty = true;
-    if (queued) return;
-    queued = true;
-    const next = (): void => {
-      queued = false;
-      if (!boardDirty) return;
-      fitBoard();
-      // 顶栏换了宽度，"还能不能往两边滚"也跟着变——这一步读 scrollWidth，
-      // 放在这里正好，反正刚量完布局，读一次是顺手的
-      syncTopbarScroll();
-    };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(next);
-    else window.setTimeout(next, 16);
-  });
-  // 容器宽、顶栏高（会换行）、参谋部栏高（会展开）—— 这三项决定可用空间
-  for (const el of [boardWrapEl, topbarEl, commanderEl]) ro.observe(el);
-}
-
-/**
- * 换一档缩放。
- *
- * 放大之后把视口挪回中间：32×32 上放大的目的通常是"看中间那片战场"，
- * 停在左上角等于放大了一个空的角落。
- *
- * **不能用"数字没变就直接 return"**。`boardZoom` 只是"我想要的档位"，
- * 屏幕上真实的大小由 `fitBoard()` 写进 `style` 和 `zoomed` 类——这两者会脱钩
- * （换局、导入存档、窗口从隐藏变可见都会改 DOM 而不改这个变量）。
- * 一旦脱钩，早退就变成了"数字是 1、画面是 3×，点缩小永远没反应"，
- * 也就是玩家报的那个"放大之后缩不回去、开新局也缩不回去"。所以每次调用都
- * 重绘一次、重新量一次，让 DOM 跟着这个数字走。
- */
-function setZoom(next: number): void {
-  const steps = ZOOM_STEPS;
-  const clamped = Math.min(steps[steps.length - 1]!, Math.max(1, next));
-  const same = clamped === boardZoom;
-  const camera = boardCamera();
-  boardZoom = clamped;
-  // 缩放直接改的是"棋盘该多大"，尺寸缓存必须作废
-  boardDirty = true;
-  // 先重绘再量：格子大小是从元素宽度推出来的，宽度变了必须重算一次
-  render();
-  if (same) return;
-  if (boardZoom > 1) {
-    centerBoardCamera(camera);
-  } else {
-    boardScrollEl.scrollLeft = 0;
-    boardScrollEl.scrollTop = 0;
-  }
-}
-
-/**
- * 当前档位在第几档。
- *
- * 用"最近的一档"而不是 `indexOf`：`indexOf` 找不到会给 -1，
- * 再拿 -1 去 `+dir`，一次点击就变成"原地不动"，看起来就是按键失灵。
- */
-function zoomIndex(): number {
-  let best = 0;
-  let bestGap = Infinity;
-  for (let i = 0; i < ZOOM_STEPS.length; i++) {
-    const gap = Math.abs(ZOOM_STEPS[i]! - boardZoom);
-    if (gap < bestGap) {
-      bestGap = gap;
-      best = i;
-    }
-  }
-  return best;
-}
-
-function zoomStep(dir: 1 | -1): void {
-  const at = zoomIndex() + dir;
-  setZoom(ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at))]!);
-}
-
-/**
- * 缩放退回"适应屏幕"。
- *
- * 换局、导入存档、进房间都必须走这里，而不是写一句 `boardZoom = 1`：
- * 只改数字不把 `boardDirty` 打上，`render()` 里那句
- * `const remeasure = boardDirty || !canWatchResize;` 就不成立，`fitBoard()` 根本不跑，
- * 棋盘尺寸、滚动窗口、右下角那个档位标签全部停在上一局的放大状态。
- * 于是变量是 1、画面是 3×，点"缩小"被 `setZoom` 的早退挡掉——怎么点都没反应，
- * 而且再开一局还是这样（新局同样只改了数字）。
- */
-function resetZoom(): void {
-  activeBoardId = EARTH;
-  boardListOpen = false;
-  boardListSig = '';
-  boardCameras.clear();
-  boardZoom = 1;
-  // 尺寸缓存必须作废，否则下一帧不会重新量
-  boardDirty = true;
-  // 视口也回去：换局之后还停在上一局拖到的位置，会看着像"棋盘缺了一块"
-  boardScrollEl.scrollLeft = 0;
-  boardScrollEl.scrollTop = 0;
-  boardScrollEl.classList.remove('dragging', 'zoomed');
-  boardEl.classList.remove('zoomed');
-  boardLayoutEl.classList.remove('board-zoomed');
-}
-
-function boardCamera(): MatchCamera {
-  const { clientWidth, clientHeight, scrollLeft, scrollTop } = boardScrollEl;
-  const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = boardEl;
-  return {
-    board: activeBoardId,
-    zoom: boardZoom,
-    x: boardZoom > 1 && offsetWidth > 0 ? Math.min(1, Math.max(0, (scrollLeft + clientWidth / 2 - offsetLeft) / offsetWidth)) : 0.5,
-    y: boardZoom > 1 && offsetHeight > 0 ? Math.min(1, Math.max(0, (scrollTop + clientHeight / 2 - offsetTop) / offsetHeight)) : 0.5,
-  };
-}
-
-function centerBoardCamera({ x, y }: Pick<MatchCamera, 'x' | 'y'>): void {
-  if (boardZoom <= 1) return;
-  boardScrollEl.scrollLeft = Math.max(0, boardEl.offsetLeft + boardEl.offsetWidth * x - boardScrollEl.clientWidth / 2);
-  boardScrollEl.scrollTop = Math.max(0, boardEl.offsetTop + boardEl.offsetHeight * y - boardScrollEl.clientHeight / 2);
-}
-
-function renderWithCamera(camera: MatchCamera | null): void {
-  if (camera && (!hasBoard(state, camera.board) || !ZOOM_STEPS.includes(camera.zoom))) camera = null;
-  if (camera) {
-    activeBoardId = camera.board;
-    boardZoom = camera.zoom;
-    boardDirty = true;
-  }
-  render();
-  if (camera) centerBoardCamera(camera);
-}
+/** 左下角地图列表的展开状态和渲染签名。 */
+const boardList = { open: false, signature: '' };
+const boardViewport = createBoardViewport({
+  appEl,
+  boardEl,
+  boardLayoutEl,
+  boardWrapEl,
+  boardScrollEl,
+  topbarEl,
+  commanderEl,
+  getState: () => state,
+  getActiveBoardId: () => activeBoardId,
+  getAngledCamera: () => boardRotation.camera,
+  setActiveBoardId: (id) => { activeBoardId = id; },
+  resetBoardView: () => {
+    activeBoardId = EARTH;
+    boardList.open = false;
+    boardList.signature = '';
+  },
+  syncTopbarScroll,
+  spectating,
+  me,
+  render,
+});
+const {
+  boardCamera, centerBoardCamera, fitBoard, focusOpeningCamera, renderWithCamera,
+  resetZoom, setZoom, watchBoardResize, zoomIndex, zoomStep, zoomSteps: ZOOM_STEPS,
+} = boardViewport;
 
 function rememberMatchCamera(): void {
   if ((room && roomRevision < 0) || (!hasRealSave && !room) || replay || tutorial.tutorialOn() || watching() ||
@@ -2853,220 +1822,18 @@ function rememberMatchCamera(): void {
   saveMatchCamera(state, boardCamera());
 }
 
-/** 新局先尝试显示全图，格子过小时放大到己方起点。 */
-function focusOpeningCamera(): void {
-  if (spectating() || baseBoardW <= BOARD_PAD || baseBoardH <= BOARD_PAD) return;
-  const { w, h } = state;
-  const fitCell = boardEl.classList.contains('has-angled-view')
-    ? 2 * baseBoardH / (w + h)
-    : Math.min((baseBoardW - BOARD_PAD) / w, (baseBoardH - BOARD_PAD) / h);
-  const zoom = ZOOM_STEPS.find((step) => step * fitCell >= 26) ?? ZOOM_STEPS.at(-1)!;
-  if (zoom === 1) return;
-
-  const viewer = me();
-  const city = state.cities.find((c) => c.owner === viewer && !c.ruined && boardIdOf(c) === EARTH);
-  const units = state.units.filter((u) => u.owner === viewer && boardIdOf(u) === EARTH);
-  const anchor = city ?? units[0];
-  if (!anchor) return;
-  const halfSize = city ? city.size / 2 : 0.5;
-  const origin = { x: anchor.x + halfSize, y: anchor.y + halfSize };
-
-  let nearest: Unit | undefined;
-  let distance = 5;
-  for (const unit of units) {
-    if (state.unitTypes[unit.type]?.category !== 'combat') continue;
-    const gap = Math.hypot(unit.x + 0.5 - origin.x, unit.y + 0.5 - origin.y);
-    if (gap >= distance) continue;
-    nearest = unit;
-    distance = gap;
-  }
-  const x = nearest ? (origin.x + nearest.x + 0.5) / 2 : origin.x;
-  const y = nearest ? (origin.y + nearest.y + 0.5) / 2 : origin.y;
-  boardZoom = zoom;
-  fitBoard();
-  const marker = angledBoardMarker(boardEl, x - 0.5, y - 0.5);
-  centerBoardCamera(marker ? { x: marker[0], y: marker[1] } : { x: x / w, y: y / h });
-}
-
-/** 地图列表里的小标记：图的类型（地球单独给个"地"） */
-function boardGlyphOf(id: BoardId): string {
-  if (id === EARTH) return '地';
-  const kind = boardKindOf(state, id);
-  return kind === 'station' ? '站' : kind === 'orbit' ? '轨' : '星';
-}
-
-/** 这一张图上还有几个自家单位能动（建筑不算） */
-function boardReadyCount(view: PlayerView, id: BoardId): number {
-  if (replay || spectating()) return 0;
-  return view.state.units.filter((u) => {
-    if (u.owner !== me() || boardIdOf(u) !== id || u.acted) return false;
-    return view.state.unitTypes[u.type]?.category !== 'building';
-  }).length;
-}
-
-/** 这一张图上有没有看得见的敌人（地图列表上的红点） */
-function boardHasContact(view: PlayerView, id: BoardId): boolean {
-  if (replay || spectating()) return false;
-  return view.state.units.some((u) => u.owner !== me() && boardIdOf(u) === id);
-}
-
-/** 地图列表里的文字来自扩展，转义一遍再拼 HTML */
-function escapeBoardText(t: string): string {
-  return t
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-/**
- * 左下角的地图列表。
- *
- * 收起时只显示当前图（名字 + 待命数 + 敌人红点），点开列出所有图。
- * 用签名挡住每帧重建：棋盘一帧要重画很多次，列表没必要跟着抖。
- */
 function syncBoardList(view: PlayerView): void {
   if (!hasBoard(state, activeBoardId)) activeBoardId = EARTH;
-  /*
-   * 废墟的倒计时也要进列表。
-   *
-   * 一座站变成废墟之后，它没有核心舱、所有舱段停摆——玩家最需要知道的
-   * 就是"还剩几个回合"，而这个数字只在站内面板上看得到。列表是全局面板里
-   * 唯一一栏一直亮着的东西，所以这里给一个「废 N」角标。
-   */
-  const ruinLeftOf = (id: BoardId): number =>
-    peekStarmap(state)?.stations.find((st) => st.board === id)?.ruin?.left ?? 0;
-  const entryOf = (id: BoardId) => ({
-    id,
-    name: boardName(state, id),
-    ready: boardReadyCount(view, id),
-    contact: boardHasContact(view, id),
-    ruin: ruinLeftOf(id),
-  });
-  /*
-   * 面板的顺序：**星图 → 星球 → 自己的空间站**。
-   *
-   * 以前站不进这个列表（"站是进得去的地方，不是要切的战场"），但实际用下来
-   * "回自己的站"是高频操作，而星图要三步（开星图 → 点星球 → 点前往）。
-   * 列表里直接放一个「站」，一步就到。
-   *
-   * 站排在最后：只有地球和月球的局，这个列表长得还和以前一样，
-   * 多出来的那一截在下面。
-   */
-  const ids = boardIds(state);
-  const isStation = (id: BoardId) => state.boards?.[id]?.kind === 'station';
-  const planetIds = ids.filter((id) => !isStation(id));
-  const stationIds = ids.filter(isStation);
-  const entries = [...planetIds, ...stationIds].map(entryOf);
-  const devAdd = godMode() && !replay;
-  const showList = entries.length > 1 || devAdd;
-  const sig = [
-    // show/hide 也算进签名：隐藏时 DOM 被清空了，切回来必须重建
-    showList ? 'show' : 'hide',
-    boardListOpen ? 'open' : 'shut',
+  const inReplay = replay !== null;
+  renderBoardList(boardListEl, boardList, {
+    state,
+    view,
     activeBoardId,
-    replay ? 'replay' : '',
-    ...entries.map((e) => `${e.id}/${e.name}/${e.ready}/${e.contact}/${e.ruin}`),
-    // 在途的倒计时：面板展开时它每回合都在变，不进签名就永远停在旧数字
-    ...(state.transit ?? []).map((t) => `${t.owner}/${t.to}/${t.left}`),
-  ].join('|');
-  if (sig === boardListSig) return;
-  boardListSig = sig;
-
-  /*
-   * 只有一张图时**整个面板都不出现**。
-   *
-   * 它存在的理由是"在图之间切换 + 看在途"；只有地球的时候，它是一块永远
-   * 只有一个选项的按钮，占着角落还挡地图。判据用"这一局有几张图"，
-   * 不是"有没有开某个扩展"——以后加空间站、别的星球不用回来改。
-   *
-   * 唯一的例外是上帝模式的开发按钮（生成月球图）：那东西本来就是为了
-   * "还没有图的时候造一张图"而存在的，藏起来就点不到了。
-   *
-   * 隐藏用**内联 `display:none`**，不再只靠 `.board-list.single` 那个类：
-   * 玩家反馈"还是看得见"，而类样式会被 `display:flex` 或别处的覆盖层吃掉，
-   * 内联样式没有这个问题（CSS 那条留作兜底）。
-   */
-  boardListEl.style.display = showList ? '' : 'none';
-  boardListEl.classList.toggle('single', !showList);
-  if (!showList) {
-    // 收起时把展开状态归位、DOM 也清掉：否则下一局多图时会一进场就是展开的
-    boardListOpen = false;
-    boardListEl.classList.remove('open');
-    boardListEl.innerHTML = '';
-    return;
-  }
-
-  boardListEl.classList.toggle('open', boardListOpen);
-  const cur = entries.find((e) => e.id === activeBoardId) ?? entryOf(activeBoardId);
-  const current =
-    `<button class="bl-current" data-act="bl-toggle" title="切换地图（共 ${entries.length} 个地方）">` +
-    `<span class="bl-kind">${boardGlyphOf(cur.id)}</span>` +
-    `<span class="bl-name">${escapeBoardText(cur.name)}</span>` +
-    (cur.ready > 0 ? `<span class="bl-ready">${cur.ready}</span>` : '') +
-    (cur.ruin > 0 ? `<span class="bl-ruin" title="废墟：${cur.ruin} 个回合后消失">废 ${cur.ruin}</span>` : '') +
-    (cur.contact ? '<i class="bl-contact" title="这张图上有敌人"></i>' : '') +
-    `<span class="bl-caret">▾</span>` +
-    `</button>`;
-
-  const rowOf = (e: { id: BoardId; name: string; ready: number; contact: boolean; ruin: number }): string =>
-    `<button class="bl-row${e.id === activeBoardId ? ' on' : ''}" data-board="${escapeBoardText(e.id)}" title="${escapeBoardText(e.name)}">` +
-    `<span class="bl-kind">${boardGlyphOf(e.id)}</span>` +
-    `<span class="bl-name">${escapeBoardText(e.name)}</span>` +
-    (e.ready > 0 ? `<span class="bl-ready">${e.ready}</span>` : '') +
-    (e.ruin > 0 ? `<span class="bl-ruin" title="废墟：${e.ruin} 个回合后消失">废 ${e.ruin}</span>` : '') +
-    (e.contact ? '<i class="bl-contact"></i>' : '') +
-    `</button>`;
-  const rows =
-    planetIds.map((id) => rowOf(entryOf(id))).join('') +
-    (stationIds.length > 0
-      ? `<div class="bl-sep">空间站</div>${stationIds.map((id) => rowOf(entryOf(id))).join('')}`
-      : '');
-
-  /*
-   * 星图：**相连**与**在途**。
-   *
-   * 星图放在这个面板里而不是单独开一块，是因为它们回答的是同一个问题
-   * "我在哪、还能去哪"。只有一张图时整个面板是隐藏的，玩家也就不会
-   * 被这一堆信息淹没——要看的时候它才在。
-   *
-   * 航道只写"谁连着谁、几回合"：太空里可以向任何方向飞，没有"封哪条路"
-   * 这回事（见 `StarLane` 的注释）。
-   */
-  const star = starRows(state);
-  // 航道属于星图（战争包）；"在途"是发射的一部分，基础包也该看得见
-  if (!hasSpaceWar()) star.lanes = [];
-  const laneRows = star.lanes
-    .map(
-      (l) =>
-        `<div class="bl-lane">${escapeBoardText(l.a)} ⇄ ${escapeBoardText(l.b)}` +
-        `<span class="bl-lane-t">${l.turns} 回合</span></div>`,
-    )
-    .join('');
-  const tripRows = star.trips
-    .map(
-      (t) =>
-        `<div class="bl-trip" title="${escapeBoardText(t.who)}的火箭还有 ${t.left} 个回合到达">` +
-        `<span class="bl-trip-who">${escapeBoardText(t.who)}</span>` +
-        `<span class="bl-trip-to">→ ${escapeBoardText(t.to)}</span>` +
-        `<span class="bl-trip-left">${t.left}</span>` +
-        `</div>`,
-    )
-    .join('');
-  const starHtml = hasStarRows(star) ? `<div class="bl-star">${laneRows}${tripRows}</div>` : '';
-
-  // 星图入口：单图时整个面板是隐藏的，走不到这里
-  const starBtn = hasSpaceWar()
-    ? `<button class="bl-row bl-star-open" data-act="star-open">` +
-      `<span class="bl-kind">图</span><span class="bl-name">查看星图</span></button>`
-    : '';
-
-  // 调试脚手架：第四步接入真正的月球后删掉
-  const debug = devAdd
-    ? `<button class="bl-add" data-act="bl-add" title="开发用：按地球的尺寸生成月球图">＋ 月球</button>`
-    : '';
-
-  boardListEl.innerHTML = `${current}<div class="bl-menu">${starBtn}${rows}${starHtml}${debug}</div>`;
+    viewer: inReplay || spectating() ? null : me(),
+    replay: inReplay,
+    devAdd: godMode() && !inReplay,
+    spaceWar: hasSpaceWar(),
+  });
 }
 
 /**
@@ -3080,7 +1847,7 @@ function switchBoard(id: BoardId): void {
   clearCombatPreview();
   clearActionFeedback();
   // 走之前把相机存下来
-  boardCameras.set(activeBoardId, boardCamera());
+  boardViewport.rememberBoardCamera();
 
   activeBoardId = id;
   /*
@@ -3089,15 +1856,12 @@ function switchBoard(id: BoardId): void {
    * 它们记的是**地球**的格坐标；原样带到 7×7 的空间站上，要么越界，
    * 要么指向完全无关的格子。清掉是最不容易出错的做法——重新点一下就是了。
    */
-  selectedId = null;
-  selectedTile = null;
-  selectedCityId = null;
-  selectedCampId = null;
+  selection = { kind: 'none' };
   pendingMovePath = null;
-  pendingSkill = null;
-  pendingDevice = null;
+  clearBoardTargeting(boardOperation);
+  clearBoardHighlights();
   /*
-   * 切图**不动** `boardListOpen`：玩家要"保持展开/关闭状态"。
+   * 切图**不动** `boardList.open`：玩家要"保持展开/关闭状态"。
    * 以前这里强制收起，于是"点完一座站想再点另一座"要重新展开一次——
    * 而这个列表本来就是连着点的地方。
    */
@@ -3105,7 +1869,7 @@ function switchBoard(id: BoardId): void {
   starOpen = false;
   starSel = null;
 
-  renderWithCamera(boardCameras.get(id) ?? { board: id, zoom: 1, x: 0.5, y: 0.5 });
+  boardViewport.restoreBoardCamera(id);
 }
 
 /**
@@ -3144,7 +1908,7 @@ boardListEl.addEventListener('click', (e) => {
   if (!el) return;
   const act = el.dataset.act;
   if (act === 'bl-toggle') {
-    boardListOpen = !boardListOpen;
+    boardList.open = !boardList.open;
     syncBoardList(viewNow());
     return;
   }
@@ -3174,7 +1938,7 @@ function refreshSelection(): void {
    * 在月球上算一遍只会把地球那套高亮带过去（它们最终也会被 boardUiFor 清掉）。
    * 直接清空，省一次错误的寻路。
    */
-  if (activeBoardId !== EARTH && !pendingSkill) {
+  if (activeBoardId !== EARTH && !boardOperation.pendingSkill) {
     /*
      * 别的图也能走（第 8 步起的月面行动）：可达格由 `reachableTiles` 按
      * 单位所在的图算，索引也是那张图的索引，和渲染层对得上。
@@ -3187,23 +1951,23 @@ function refreshSelection(): void {
     siege = [];
     aimTiles = [];
     skillThreatTiles = [];
-    const unit = selectedId ? state.units.find((u) => u.id === selectedId) : undefined;
+    const unit = selectedUnit(state);
     if (unit && unit.owner === me() && boardIdOf(unit) === activeBoardId && !unit.acted) {
       reach = canMove(unit) ? Array.from(reachableTiles(viewNow().state, unit).keys()) : [];
     }
     return;
   }
 
-  if (pendingSkill) {
+  if (boardOperation.pendingSkill) {
     reach = [];
     targets = [];
     siege = [];
     aimTiles = []; 
     skillThreatTiles = [];
-    skillAimKey = '';
+    boardOperation.skillAimKey = '';
 
-    const caster = state.units.find(u => u.id === pendingSkill?.unitId);
-    const skillId = pendingSkill.skillId;
+    const caster = state.units.find(u => u.id === boardOperation.pendingSkill?.unitId);
+    const skillId = boardOperation.pendingSkill.skillId;
     const previewer = SKILL_PREVIEWERS[skillId];
 
     if (caster) {
@@ -3214,7 +1978,7 @@ function refreshSelection(): void {
        * 一千个格子全点亮会变成一片红海，什么也看不清。所以这里只清空高亮，
        * 落点范围改由鼠标悬停时现算（见 boardEl 上的 skillAimPreview）。
        */
-      if (pendingSkill.targeting === 'point') {
+      if (boardOperation.pendingSkill.targeting === 'point') {
         /*
          * 先点亮**可落点的范围圈**。
          *
@@ -3237,7 +2001,7 @@ function refreshSelection(): void {
            * 遥感模块这类跨图技能会明确指定"脚下那颗星球表面"。
            * 格号不通用（地球 20 宽的 i=45 和月球 9 宽的 i=45 不是一个位置）。
            */
-          const res = cellsOf({ state, view: boardStateOf(state, caster), self: caster, skill: skillDef });
+          const res = cellsOf({ state, view: boardStateOf(state, caster), self: caster, skill: skillDef }, abilityApi);
           const cells = Array.isArray(res) ? res : res.cells;
           const board = Array.isArray(res) ? boardIdOf(caster) : (res.board ?? boardIdOf(caster));
           for (const p of cells) aimTiles.push(idxOn(state, board, p.x, p.y));
@@ -3286,15 +2050,15 @@ function refreshSelection(): void {
   }
   aimTiles = [];
   skillThreatTiles = [];
-  if (!selectedId) {
+  if (!selectedUnitId()) {
     reach = [];
     targets = [];
     siege = [];
     return;
   }
-  const unit = state.units.find((u) => u.id === selectedId);
+  const unit = selectedUnit(state);
   if (!unit) {
-    selectedId = null;
+    selection = { kind: 'none' };
     reach = [];
     targets = [];
     siege = [];
@@ -3328,16 +2092,7 @@ function refreshSelection(): void {
   siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
 }
 
-function clearSelectionActions(): void {
-  clearCombatPreview();
-  combatInspectMode = false;
-  forceMode = null;
-  pickState = null;
-  buildPlan = null;
-  spawnPlan = null;
-  pendingSkill = null;
-  loadPlan = null;
-  unloadPlan = null;
+function clearBoardHighlights(): void {
   reach = [];
   targets = [];
   siege = [];
@@ -3345,15 +2100,21 @@ function clearSelectionActions(): void {
   skillThreatTiles = [];
 }
 
+function clearSelectionActions(): void {
+  clearCombatPreview();
+  boardOperation.combatInspectMode = false;
+  boardOperation.forceMode = null;
+  boardOperation.pickState = null;
+  clearBoardTargeting(boardOperation);
+  clearBoardHighlights();
+}
+
 function clearSelection(): void {
   clearSelectionActions();
   recruitQuery = '';
   // 招募的扩展包和时代筛选随玩家设置保留。
-  selectedId = null;
-  selectedCityId = null;
-  selectedCampId = null;
-  selectedTile = null;
-  desktopDockOpen = false;
+  selection = { kind: 'none' };
+  sideDrawer.closeDesktopDock();
 }
 
 /**
@@ -3390,7 +2151,7 @@ function computePlaceable(): number[] {
 
   // 水军选下水点：把能下水的几格点亮，点哪格就从哪格出。
   // 放在最前面——它是个"已经上膛"的操作，别的选择都该让位。
-  if (spawnPlan) return spawnPlan.cells;
+  if (boardOperation.spawnPlan) return boardOperation.spawnPlan.cells;
 
   // 蛋落位也复用这一层橙格：轮到我了、手里还有一枚蛋，就把可选格点亮。
   // 它比"点错了再弹提示"友好得多——玩家一眼就知道能放哪儿。
@@ -3400,8 +2161,8 @@ function computePlaceable(): number[] {
 
   // 下船选址复用同一层高亮（橙格 = 点这里）。两件事不会同时进行：
   // 一条船在等卸货时，不可能另有一个建造单位在选址。
-  if (unloadPlan) {
-    const ferry = state.units.find((u) => u.id === unloadPlan);
+  if (boardOperation.unloadPlan) {
+    const ferry = state.units.find((u) => u.id === boardOperation.unloadPlan);
     if (!ferry) return [];
     const view = viewNow().state;
     const board = boardStateOf(view, ferry);
@@ -3414,10 +2175,10 @@ function computePlaceable(): number[] {
     return out;
   }
 
-  if (!buildPlan) return [];
-  const builder = state.units.find((u) => u.id === buildPlan?.unitId);
+  if (!boardOperation.buildPlan) return [];
+  const builder = state.units.find((u) => u.id === boardOperation.buildPlan?.unitId);
   if (!builder) return [];
-  const def = state.unitTypes[buildPlan.type];
+  const def = state.unitTypes[boardOperation.buildPlan.type];
   if (!def) return [];
 
   // 高亮的含义是"点下去一定建得成"，所以不在这里另写一套判据，直接问规则。
@@ -3481,17 +2242,14 @@ function activeBoardView(view: PlayerView): PlayerView {
 }
 
 function selectUnit(u: Unit): void {
-  if (selectedId !== u.id) sideEl.scrollTop = 0;
+  if (selectedUnitId() !== u.id) sideEl.scrollTop = 0;
   clearCombatPreview();
-  combatInspectMode = false;
-  selectedCityId = null;
-  selectedCampId = null;
-  selectedTile = null;
-  desktopDockOpen = false;
-  buildPlan = null;
-  loadPlan = null;
-  unloadPlan = null;
-  selectedId = u.id;
+  boardOperation.combatInspectMode = false;
+  sideDrawer.closeDesktopDock();
+  boardOperation.buildPlan = null;
+  boardOperation.loadPlan = null;
+  boardOperation.unloadPlan = null;
+  selection = { kind: 'unit', id: u.id };
   refreshSelection();
   render();
 }
@@ -3503,36 +2261,34 @@ function selectUnit(u: Unit): void {
  * 只有自己（或同盟视角）的军营才这么处理，敌方的还是走普通单位面板看属性。
  */
 function selectCamp(u: Unit): void {
-  if (selectedCampId !== u.id) sideEl.scrollTop = 0;
-  if (selectedCampId !== u.id) recruitQuery = '';
-  selectedCityId = null;
-  selectedTile = null;
-  desktopDockOpen = false;
-  buildPlan = null;
-  spawnPlan = null;
-  selectedCampId = u.id;
-  selectedId = u.id;
+  if (selection.kind !== 'unit' || selection.as !== 'camp' || selection.id !== u.id) {
+    sideEl.scrollTop = 0;
+    recruitQuery = '';
+  }
+  sideDrawer.closeDesktopDock();
+  boardOperation.buildPlan = null;
+  boardOperation.spawnPlan = null;
+  selection = { kind: 'unit', id: u.id, as: 'camp' };
   refreshSelection();
   render();
 }
 
 function selectCity(cityId: string): void {
-  if (selectedCityId !== cityId) sideEl.scrollTop = 0;
   // 换了城就把搜索词清掉：上一座城搜的「龙」，套到下一座城上只会显示「没有匹配」。
   // 同一座城里连着买不清——连买三个弓手不该每次重新打字。
-  if (selectedCityId !== cityId) recruitQuery = '';
-  selectedId = null;
-  selectedCampId = null;
-  selectedTile = null;
-  desktopDockOpen = false;
-  buildPlan = null;
-  spawnPlan = null;
-  loadPlan = null;
-  unloadPlan = null;
+  if (selection.kind !== 'city' || selection.id !== cityId) {
+    sideEl.scrollTop = 0;
+    recruitQuery = '';
+  }
+  sideDrawer.closeDesktopDock();
+  boardOperation.buildPlan = null;
+  boardOperation.spawnPlan = null;
+  boardOperation.loadPlan = null;
+  boardOperation.unloadPlan = null;
   reach = [];
   targets = [];
   siege = [];
-  selectedCityId = cityId;
+  selection = { kind: 'city', id: cityId };
   render();
 }
 
@@ -3595,7 +2351,7 @@ function dispatchDraft(action: Action, actor: PlayerId): boolean {
     return false;
   }
   state = result.state;
-  saveMatch(state);
+  persistMatch();
   if (state.draft?.phase === 'done') {
     afterDraft();
   } else {
@@ -4051,7 +2807,7 @@ function dropHeatFlash(): void {
 }
 
 function clearCombatPreview(): void {
-  combatAim = null;
+  boardOperation.combatAim = null;
   combatPreviewEl.hidden = true;
   delete appEl.dataset.combatConfirm;
   if (boardEl.querySelector('.combat-cues[data-phase="preview"]')) paintCombatCues([]);
@@ -4084,43 +2840,6 @@ function paintCombatCues(cues: readonly CombatCue[], phase?: 'preview' | 'result
   else delete layer.dataset.phase;
 }
 
-function updateDrawer(view: PlayerView): void {
-  const unit = view.state.units.find((entry) => entry.id === selectedId || entry.id === selectedCampId);
-  const city = view.state.cities.find((entry) => entry.id === selectedCityId);
-  const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedTile ? '地形详情' : godMode() ? '沙盒兵种库' : '战场概览';
-  const context = state.winner
-    ? 'winner'
-    : godMode()
-      ? 'god'
-      : starOpen
-        ? 'star'
-        : unit
-          ? 'unit'
-          : city
-            ? 'city'
-            : selectedTile
-              ? 'tile'
-              : desktopDockOpen
-                ? 'dock'
-                : 'idle';
-  if (drawerEl.dataset.context !== context) drawerEl.dataset.context = context;
-  const compactUnit = !!unit && unit.id === selectedId && unit.id !== selectedCampId &&
-    unit.owner === me() && !state.config.commanderMode && !spectating() && !replay && !starOpen;
-  drawerEl.dataset.compactUnit = String(compactUnit);
-  const readiness = compactUnit && myTurn() ? [reach.length ? '可移动' : '', targets.length || siege.length ? '可攻击' : ''].filter(Boolean) : [];
-  const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
-    : watching() || replay ? '全知视角 · 点棋盘查看详情'
-    : `${showBattleStatus() ? '' : `${view.state.players[me()].gold} 金 · `}${citiesOf(view.state, me()).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
-  drawerEl.dataset.expanded = String(drawerExpanded);
-  drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));
-  const desktopTitle = drawerEl.querySelector<HTMLElement>('[data-ref="desktop-title"]');
-  if (desktopTitle && desktopTitle.textContent !== title) desktopTitle.textContent = title;
-  for (const [key, value] of [['title', title], ['caption', caption], ['state', drawerExpanded ? '收起详情' : '展开详情']]) {
-    const label = drawerEl.querySelector<HTMLElement>(`[data-ref="drawer-${key}"]`);
-    if (label && label.textContent !== value) label.textContent = value;
-  }
-}
-
 function showActionFeedback(message: string, cues: readonly CombatCue[] = []): void {
   clearActionFeedback();
   if (cues.length && currentUiLayout(document.documentElement) === 'refined') {
@@ -4135,25 +2854,25 @@ function showActionFeedback(message: string, cues: readonly CombatCue[] = []): v
 function showCombatPreview(action: CombatAction, pinned: boolean): boolean {
   if (!myTurn() || watching() || replay || state.config.commanderMode || godMode()) return false;
   const key = JSON.stringify(action);
-  if (combatAim?.source === state && combatAim.sourceFog === state.fog && combatAim.sourceBoard === activeBoardId &&
-    JSON.stringify(combatAim.forecast.action) === key) {
-    if (!pinned || combatAim.pinned) return true;
-    combatAim.pinned = true;
+  if (boardOperation.combatAim?.source === state && boardOperation.combatAim.sourceFog === state.fog && boardOperation.combatAim.sourceBoard === activeBoardId &&
+    JSON.stringify(boardOperation.combatAim.forecast.action) === key) {
+    if (!pinned || boardOperation.combatAim.pinned) return true;
+    boardOperation.combatAim.pinned = true;
   } else {
     const forecast = forecastCombat(viewNow(), me(), action);
     if (!forecast) return false;
-    combatAim = { forecast, source: state, sourceFog: state.fog, sourceBoard: activeBoardId, pinned };
+    boardOperation.combatAim = { forecast, source: state, sourceFog: state.fog, sourceBoard: activeBoardId, pinned };
   }
   const compact = currentUiLayout(document.documentElement) === 'refined';
   if (compact) {
     drawerEl.appendChild(combatPreviewEl);
-    paintCombatCues(combatAim.forecast.cues, 'preview');
+    paintCombatCues(boardOperation.combatAim.forecast.cues, 'preview');
   } else if (combatPreviewEl.parentElement !== boardWrapEl) {
     boardWrapEl.appendChild(combatPreviewEl);
   }
-  combatPreviewEl.innerHTML = combatForecastHtml(combatAim.forecast, combatAim.pinned, compact);
-  combatPreviewEl.hidden = compact && !combatAim.pinned;
-  if (compact && combatAim.pinned) appEl.dataset.combatConfirm = 'true';
+  combatPreviewEl.innerHTML = combatForecastHtml(boardOperation.combatAim.forecast, boardOperation.combatAim.pinned, compact);
+  combatPreviewEl.hidden = compact && !boardOperation.combatAim.pinned;
+  if (compact && boardOperation.combatAim.pinned) appEl.dataset.combatConfirm = 'true';
   actionFeedbackEl.hidden = true;
   return true;
 }
@@ -4166,9 +2885,9 @@ combatPreviewEl.addEventListener('click', (event) => {
     clearCombatPreview();
     return;
   }
-  const aim = combatAim;
+  const aim = boardOperation.combatAim;
   if (!aim || aim.source !== state || aim.sourceFog !== state.fog || aim.sourceBoard !== activeBoardId ||
-    aim.forecast.action.unitId !== selectedId) {
+    aim.forecast.action.unitId !== selectedUnitId()) {
     clearCombatPreview();
     return;
   }
@@ -4246,7 +2965,7 @@ function dispatch(action: Action): boolean {
   }
 
   if ((action.type === 'ATTACK' || action.type === 'SIEGE') && !confirmingCombat &&
-    (touchCombatInput || combatInspectMode) && !godMode()) {
+    (touchCombatInput || boardOperation.combatInspectMode) && !godMode()) {
     const attacker = action.type === 'ATTACK' ? state.units.find((u) => u.id === action.unitId) : undefined;
     if (!attacker || !bridgeCombatTarget(state, attacker, action)) {
       if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
@@ -4287,7 +3006,7 @@ function dispatch(action: Action): boolean {
   }
   state = result.state;
   clearCombatPreview();
-  combatInspectMode = false;
+  boardOperation.combatInspectMode = false;
   if (feedbackBefore) {
     const feedbackAfter = viewNow();
     const message = actionFeedback(feedbackBefore, feedbackAfter, action);
@@ -4319,8 +3038,7 @@ function dispatch(action: Action): boolean {
       render();
     }
   }
-  if (action.type === 'END_TURN' || state.winner) saveMatch(state);
-  else queueMatchSave(state);
+  persistMatch(action.type === 'END_TURN' || state.winner ? 'immediate' : 'queued');
 
   if (action.type === 'END_TURN') {
     clearActionFeedback();
@@ -4400,7 +3118,7 @@ function undoLast(): void {
   }
   // 撤回来的这一步没有"刚刚打过"这回事：闪着的格子跟着一起撤掉
   dropHeatFlash();
-  saveMatch(state);
+  persistMatch();
   clearSelection();
   render();
 }
@@ -4439,12 +3157,12 @@ function stackAt(x: number, y: number): Unit[] {
  */
 function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boolean): string | null {
   if (!coords) {
-    pickState = null;
+    boardOperation.pickState = null;
     return null;
   }
   const list = stackAt(coords.x, coords.y);
   if (list.length === 0) {
-    pickState = null;
+    boardOperation.pickState = null;
     return null;
   }
   const key = coords.y * state.w + coords.x;
@@ -4453,35 +3171,36 @@ function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boole
   if (preferTarget) {
     const hit = list.find((u) => targets.includes(u.id));
     if (hit) {
-      pickState = { key, ids, index: list.indexOf(hit) };
+      boardOperation.pickState = { key, ids, index: list.indexOf(hit) };
       return hit.id;
     }
   }
 
-  if (!pickState || pickState.key !== key) {
-    pickState = { key, ids, index: 0 };
+  if (!boardOperation.pickState || boardOperation.pickState.key !== key) {
+    boardOperation.pickState = { key, ids, index: 0 };
     return ids[0]!;
   }
   // 抓成局部常量再进闭包：TS 不会把模块级 let 的收窄带进回调，
   // 直接写 pickState.ids[i] 会被判成"可能是 null"
-  const cur = pickState;
+  const cur = boardOperation.pickState;
   const same = cur.ids.length === ids.length && ids.every((id, i) => id === cur.ids[i]);
   if (!same) {
-    pickState = { key, ids, index: 0 };
+    boardOperation.pickState = { key, ids, index: 0 };
     return ids[0]!;
   }
-  pickState.index = (pickState.index + 1) % ids.length;
-  return ids[pickState.index]!;
+  boardOperation.pickState.index = (boardOperation.pickState.index + 1) % ids.length;
+  return ids[boardOperation.pickState.index]!;
 }
 
 /** 强制移动走不上这一格时，说清楚是为什么——静默无反应比报错更让人困惑 */
 function moveRefusal(coords: { x: number; y: number }): string {
-  const blockers = stackAt(coords.x, coords.y).filter((u) => u.id !== selectedId);
+  const unitId = selectedUnitId();
+  const blockers = stackAt(coords.x, coords.y).filter((u) => u.id !== unitId);
   if (blockers.length > 0) {
     const b = blockers[0]!;
     return `这一格被「${utype(state, b.type).name}」占着，走不上去`;
   }
-  const mover = selectedId ? state.units.find((u) => u.id === selectedId) : undefined;
+  const mover = selectedUnit(state);
   if (mover && mover.x === coords.x && mover.y === coords.y) return '它已经站在这了';
   const tile = state.tiles[idx(state, coords.x, coords.y)];
   const moverDef = mover ? utype(state, mover.type) : null;
@@ -4505,10 +3224,10 @@ function moveRefusal(coords: { x: number; y: number }): string {
  * 比如对手正好提交了回合，模式不该继续拦着人看棋盘。
  */
 function forceSource(): string | null {
-  if (!selectedId) return null;
+  if (!selectedUnitId()) return null;
   if (watching() || !myTurn() || state.config.commanderMode === true) return null;
-  if (buildPlan || loadPlan || unloadPlan || spawnPlan) return null;
-  const u = viewNow().state.units.find((x) => x.id === selectedId);
+  if (boardOperation.buildPlan || boardOperation.loadPlan || boardOperation.unloadPlan || boardOperation.spawnPlan) return null;
+  const u = selectedUnit(viewNow().state);
   if (!u || u.owner !== me()) return null;
   return u.id;
 }
@@ -4577,7 +3296,7 @@ function inspectAt(coords: { x: number; y: number; cityId?: string } | null): vo
   }
 
   clearSelection();
-  selectedTile = coords;
+  selection = { kind: 'tile', x: coords.x, y: coords.y };
   render();
 }
 
@@ -4613,7 +3332,7 @@ function onBoardClick(e: Event): void {
   const mouse = e instanceof MouseEvent ? e : null;
 
   // 0.1) 正在等待技能选点
-  if (pendingSkill && coords) {
+  if (boardOperation.pendingSkill && coords) {
     /*
      * 格号必须按**当前正在看的这张图**算。
      *
@@ -4623,7 +3342,7 @@ function onBoardClick(e: Event): void {
      * 表现就是**技能点不中任何格子**，连提示都没有。
      */
     const cell = idxOn(state, activeBoardId, coords.x, coords.y);
-    const { unitId, skillId, targeting } = pendingSkill;
+    const { unitId, skillId, targeting } = boardOperation.pendingSkill;
     const caster = state.units.find((u) => u.id === unitId);
     // 点自己脚下：全图选点时当作"取消"。技能那边会把"落点 = 自己"判成过载并
     // **照扣灵石**，玩家手一抖点到自家阵上就白亏 10 灵石，没必要。
@@ -4646,7 +3365,7 @@ function onBoardClick(e: Event): void {
         targetX: coords.x,
         targetY: coords.y,
         // 需要输入值的技能（钉头七箭书）：把"点按钮那一刻填的值"带进瞄准后的这一发
-        input: pendingSkill?.input,
+        input: boardOperation.pendingSkill?.input,
       });
 
       // 放完之后还放不放得出去：
@@ -4654,11 +3373,11 @@ function onBoardClick(e: Event): void {
       //   · 成功 + 次数/冷却已经不够     → 退出，回到普通操作
       //   · 失败（dispatch 已经 toast 了原因）→ 也退出，别让玩家困在一个必然失败的模式里
       if (!(ok && canRepeatSkill(unitId, skillId))) {
-        pendingSkill = null;
+        boardOperation.pendingSkill = null;
       }
     } else {
       // 方向型点到 4 格之外、或全图选点点到自己脚下：取消施法
-      pendingSkill = null;
+      boardOperation.pendingSkill = null;
       toast('已取消施法');
     }
     refreshSelection(); // 恢复常规的移动/攻击高亮
@@ -4667,9 +3386,9 @@ function onBoardClick(e: Event): void {
   }
 
   // 0.15) 正在等待设备选点（弹射钩索）
-  if (pendingDevice && coords) {
-    const { unitId, deviceId } = pendingDevice;
-    pendingDevice = null;
+  if (boardOperation.pendingDevice && coords) {
+    const { unitId, deviceId } = boardOperation.pendingDevice;
+    boardOperation.pendingDevice = null;
     const self = state.units.find((x) => x.id === unitId);
     // 点回自己脚下 = 放弃：钩索"落点等于原地"本来就是非法目标，
     // 与其让规则层回一句"已经在那一格了"，不如当取消。
@@ -4691,8 +3410,8 @@ function onBoardClick(e: Event): void {
     const board = boardOf(state, id);
     if (at.x < 0 || at.y < 0 || at.x >= board.w || at.y >= board.h) return;
 
-    if (buildPlan) {
-      const plan = buildPlan;
+    if (boardOperation.buildPlan) {
+      const plan = boardOperation.buildPlan;
       const built = dispatch({
         type: 'BUILD',
         unitId: plan.unitId,
@@ -4700,16 +3419,16 @@ function onBoardClick(e: Event): void {
         x: at.x,
         y: at.y,
       });
-      if (built) buildPlan = null;
+      if (built) boardOperation.buildPlan = null;
       refreshSelection();
       render();
       return;
     }
 
-    if (!replay && (forceMode === 'attack' || mouse?.shiftKey)) {
+    if (!replay && (boardOperation.forceMode === 'attack' || mouse?.shiftKey)) {
       const striker = forceSource();
       if (striker && fireAtBridge(striker, at)) return;
-      if (striker && forceMode === 'attack') {
+      if (striker && boardOperation.forceMode === 'attack') {
         toast('这一格没有能攻击的桥梁');
         return;
       }
@@ -4721,27 +3440,19 @@ function onBoardClick(e: Event): void {
       here.filter((u) => state.unitTypes[u.type]?.category !== 'building').at(-1) ?? here.at(-1);
 
     // 点空地、手上又选着自己的人：下移动命令（走不走得通由规则层说）
-    if (!pick && selectedId) {
-      const sel = state.units.find((u) => u.id === selectedId);
+    if (!pick) {
+      const sel = selectedUnit(state);
       if (sel && sel.owner === me() && boardIdOf(sel) === id && !sel.acted) {
         if (dispatch({ type: 'MOVE', unitId: sel.id, x: at.x, y: at.y })) return;
       }
     }
 
-    selectedId = pick?.id ?? null;
-    selectedCityId = null;
-    /*
-     * 点空地：**把这一格交给侧栏**。
-     *
-     * 以前这里写死 `selectedTile = null` 再弹一句 toast，于是侧栏永远
-     * 只显示上一次选中的东西——在空间站上点虚空看起来"什么都没发生"。
-     * 选中的是一个单位时才清格子。
-     */
-    selectedTile = pick || selectedId ? null : at;
+    // 空地也要交给侧栏，让空间站上的虚空格可以看地形详情。
+    selection = pick ? { kind: 'unit', id: pick.id } : { kind: 'tile', x: at.x, y: at.y };
     aimTiles = [];
     skillThreatTiles = [];
     refreshSelection();
-    if (!pick && !selectedId) {
+    if (!pick) {
       const tile = board.tiles[at.y * board.w + at.x];
       if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
     }
@@ -4761,8 +3472,7 @@ function onBoardClick(e: Event): void {
     if (!at) return;
     const here = stackAt(at.x, at.y);
     if (here.length > 0) {
-      selectedId = here[here.length - 1]!.id;
-      selectedCityId = null;
+      selection = { kind: 'unit', id: here[here.length - 1]!.id };
     } else {
       /*
        * 城里没站兵的那几格要能点开城。
@@ -4772,9 +3482,7 @@ function onBoardClick(e: Event): void {
        * 不单独认一下的话，城市卡在复盘里永远打不开。
        */
       const city = cityAt(state, at.x, at.y);
-      selectedId = null;
-      selectedCityId = city?.id ?? null;
-      selectedTile = city ? null : at;
+      selection = city ? { kind: 'city', id: city.id } : { kind: 'tile', x: at.x, y: at.y };
     }
     // 只换选中，不重算可达格/目标：那两样会让棋盘看起来像能操作
     reach = [];
@@ -4810,7 +3518,7 @@ function onBoardClick(e: Event): void {
     // 只在**手上没选中任何东西**时提示——手上有一支兵的时候，点别处
     // 几乎总是"想走到那儿"，这时候弹地形名就是噪声。
     const probe = coordsFromEvent(e);
-    if (!selectedId && probe && !cityAt(state, probe.x, probe.y)) {
+    if (!selectedUnitId() && probe && !cityAt(state, probe.x, probe.y)) {
       if (stackAt(probe.x, probe.y).length === 0) {
         /*
          * 按**当前这张图**取格。
@@ -4821,10 +3529,7 @@ function onBoardClick(e: Event): void {
          */
         const tile = tileOn(state, activeBoardId, probe.x, probe.y);
         if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
-        selectedId = null;
-        selectedCityId = null;
-        selectedCampId = null;
-        selectedTile = probe;
+        selection = { kind: 'tile', x: probe.x, y: probe.y };
         render();
         return;
       }
@@ -4843,23 +3548,23 @@ function onBoardClick(e: Event): void {
   //
   // 这里**不能**再清 forceMode——旧语义"上膛一次、点一下就用掉"正是
   // "强制移动被别的交互打断"的根源（见 forceMode 的注释）。
-  const latched = forceMode;
+  const latched = boardOperation.forceMode;
   const wantMove = latched === 'move' || mouse?.altKey === true;
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
 
   // 0) 正在选下水点：点亮的格子就是答案，点别处就当取消。
   // 排在最前面，因为它是一个"已经上膛"的操作——这时候点棋盘的意思
   // 一定是"从这儿下水"，不该被下面任何一条选择逻辑抢走。
-  if (spawnPlan) {
+  if (boardOperation.spawnPlan) {
     const spot = coords ? idx(state, coords.x, coords.y) : -1;
-    if (coords && spot >= 0 && spawnPlan.cells.includes(spot)) {
-      const { cityId, campId, type } = spawnPlan;
-      spawnPlan = null;
+    if (coords && spot >= 0 && boardOperation.spawnPlan.cells.includes(spot)) {
+      const { cityId, campId, type } = boardOperation.spawnPlan;
+      boardOperation.spawnPlan = null;
       dispatch({ type: 'RECRUIT', cityId, unitId: campId, unitType: type, x: coords.x, y: coords.y });
       render();
       return;
     }
-    spawnPlan = null;
+    boardOperation.spawnPlan = null;
     render();
   }
 
@@ -4899,6 +3604,8 @@ function onBoardClick(e: Event): void {
     return;
   }
 
+  const unitId = selectedUnitId();
+
   // 0.5) 强制移动（按住 Alt 的那条路）：无视这一格上压着谁，直接按"走上去"解释。
   //
   // 和上面 0.4 是同一个动词的两条入口：0.4 是按钮扣住的模式，这一条是一次性
@@ -4913,14 +3620,14 @@ function onBoardClick(e: Event): void {
     !watching() &&
     myTurn() &&
     !state.config.commanderMode &&
-    selectedId &&
-    !buildPlan &&
-    !loadPlan &&
-    !unloadPlan
+    unitId &&
+    !boardOperation.buildPlan &&
+    !boardOperation.loadPlan &&
+    !boardOperation.unloadPlan
   ) {
     const cell = idx(state, coords.x, coords.y);
     if (reach.includes(cell)) {
-      dispatch({ type: 'MOVE', unitId: selectedId, x: coords.x, y: coords.y });
+      dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
       return;
     }
     toast(moveRefusal(coords));
@@ -4953,12 +3660,12 @@ function onBoardClick(e: Event): void {
   const walkable = coords ? idx(state, coords.x, coords.y) : -1;
   const bridgeWalk =
     myTurn() && !watching() && !state.config.commanderMode &&
-    coords && selectedId && !wantAttack && !buildPlan && !loadPlan && !unloadPlan &&
+    coords && unitId && !wantAttack && !boardOperation.buildPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan &&
     reach.includes(walkable)
       ? stackAt(coords.x, coords.y).find((u) => utype(state, u.type).bridges)
       : undefined;
-  if (bridgeWalk && coords && selectedId) {
-    dispatch({ type: 'MOVE', unitId: selectedId, x: coords.x, y: coords.y });
+  if (bridgeWalk && coords && unitId) {
+    dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
     // 敌桥既能走又能打，两种点法差一个 Shift——不说一句，玩家会以为"打不了"
     if (bridgeWalk.owner !== me()) toast('走上桥面了。想拆这座桥：按住 Shift 点它');
     return;
@@ -4977,7 +3684,7 @@ function onBoardClick(e: Event): void {
     myTurn() &&
     !watching() &&
     !state.config.commanderMode &&
-    Boolean(clickedUnitId && selectedId && targets.includes(clickedUnitId));
+    Boolean(clickedUnitId && unitId && targets.includes(clickedUnitId));
   if (clickedUnitId && !attackingNow) {
     const preview = viewNow().state.units.find((u) => u.id === clickedUnitId);
     if (preview && (watching() || preview.owner !== me())) {
@@ -4996,7 +3703,7 @@ function onBoardClick(e: Event): void {
         return;
       }
       clearSelection();
-      selectedTile = coords;
+      selection = { kind: 'tile', x: coords.x, y: coords.y };
       render();
     }
     return;
@@ -5020,7 +3727,7 @@ function onBoardClick(e: Event): void {
   if (!myTurn()) {
     const hitsUnit = Boolean(pickUnitId(coords, false));
     const hitsCity = coords ? Boolean(cityAt(state, coords.x, coords.y)) : false;
-    if (!hitsUnit && !hitsCity && selectedId) {
+    if (!hitsUnit && !hitsCity && unitId) {
       clearSelection();
       toast('等对方提交这一回合');
       return;
@@ -5030,17 +3737,17 @@ function onBoardClick(e: Event): void {
   }
 
   // 正在选址：点哪儿就让建造者在那儿开工
-  if (buildPlan) {
+  if (boardOperation.buildPlan) {
     if (!coords) return;
     const ok = dispatch({
       type: 'BUILD',
-      unitId: buildPlan.unitId,
-      unitType: buildPlan.type,
+      unitId: boardOperation.buildPlan.unitId,
+      unitType: boardOperation.buildPlan.type,
       x: coords.x,
       y: coords.y,
     });
     if (ok) {
-      buildPlan = null;
+      boardOperation.buildPlan = null;
       render();
     }
     return;
@@ -5050,14 +3757,14 @@ function onBoardClick(e: Event): void {
   //    点这一格点到的永远是上面那个 DOM 元素，下面那个就再也选不中、更打不着。
   //    所以先按格子找"这一格里有没有我能打的目标"，有就直接开火——
   //    规则层本来就允许距离 0 的对射（空中打地面），只是界面点不到。
-  if (coords && selectedId && targets.length > 0) {
+  if (coords && unitId && targets.length > 0) {
     const stacked = state.units.find(
       (u) => u.x === coords.x && u.y === coords.y && targets.includes(u.id),
     );
     if (stacked) {
       dispatch({
         type: 'ATTACK',
-        unitId: selectedId,
+        unitId,
         targetId: stacked.id,
         x: coords.x,
         y: coords.y,
@@ -5067,10 +3774,10 @@ function onBoardClick(e: Event): void {
   }
 
   // 1) 点到了攻击目标
-  if (clickedUnitId && selectedId && targets.includes(clickedUnitId)) {
+  if (clickedUnitId && unitId && targets.includes(clickedUnitId)) {
     dispatch({
       type: 'ATTACK',
-      unitId: selectedId,
+      unitId,
       targetId: clickedUnitId,
       x: coords?.x,
       y: coords?.y,
@@ -5079,8 +3786,8 @@ function onBoardClick(e: Event): void {
   }
 
   // 1.5) 装卸模式：这两件事优先于"选中单位"
-  if (loadPlan) {
-    const ferry = state.units.find((u) => u.id === loadPlan);
+  if (boardOperation.loadPlan) {
+    const ferry = state.units.find((u) => u.id === boardOperation.loadPlan);
     const cargo = clickedUnitId ? state.units.find((u) => u.id === clickedUnitId) : null;
     /*
      * 贴身按**占地**算，不是锚点：2×2 的发射井锚点在左上角，
@@ -5094,18 +3801,18 @@ function onBoardClick(e: Event): void {
       distBetweenUnits(state, ferry, cargo) === 1
     ) {
       dispatch({ type: 'LOAD', unitId: ferry.id, cargoId: cargo.id });
-      loadPlan = null;
+      boardOperation.loadPlan = null;
       return;
     }
     if (ferry) {
       toast('点一个贴着船的己方陆军');
       return;
     }
-    loadPlan = null;
+    boardOperation.loadPlan = null;
   }
 
-  if (unloadPlan) {
-    const ferry = state.units.find((u) => u.id === unloadPlan);
+  if (boardOperation.unloadPlan) {
+    const ferry = state.units.find((u) => u.id === boardOperation.unloadPlan);
     if (ferry?.cargo?.length && coords && distToUnit(state, coords, ferry) === 1) {
       const cargoId = ferry.cargo[0]!.id;
       const ok = dispatch({
@@ -5115,7 +3822,7 @@ function onBoardClick(e: Event): void {
         x: coords.x,
         y: coords.y,
       });
-      unloadPlan = null;
+      boardOperation.unloadPlan = null;
       // 加强渡船：下船之后那个兵还能动（本回合没行动过的话），
       // 顺势把它选中——否则玩家看到的是"人都上岸了，但什么事都做不了"，
       // 得再点一次才知道它其实还亮着。
@@ -5127,7 +3834,7 @@ function onBoardClick(e: Event): void {
       toast('点船边一格空地');
       return;
     }
-    unloadPlan = null;
+    boardOperation.unloadPlan = null;
   }
 
   // 2) 点到了某个单位
@@ -5162,10 +3869,10 @@ function onBoardClick(e: Event): void {
   const city = cityAt(state, coords.x, coords.y);
 
   // 3) 城市格：攻城优先（单位不可能站在敌城格上，所以和移动不冲突）
-  if (city && selectedId && siege.includes(city.id)) {
-    const attacker = state.units.find((unit) => unit.id === selectedId);
+  if (city && unitId && siege.includes(city.id)) {
+    const attacker = selectedUnit(state);
     if (attacker && canSiegeAt(state, attacker, city, coords.x, coords.y)) {
-      dispatch({ type: 'ATTACK', unitId: selectedId, targetId: city.id, x: coords.x, y: coords.y });
+      dispatch({ type: 'ATTACK', unitId, targetId: city.id, x: coords.x, y: coords.y });
     } else {
       toast('请选择射程内的城墙');
     }
@@ -5179,7 +3886,7 @@ function onBoardClick(e: Event): void {
   }
 
   // 4) 可达格 → 移动（自己的城市格也算普通可走格）
-  if (selectedId && (reach.includes(cell) || onlineExploreAt(selectedId, coords.x, coords.y))) {
+  if (unitId && (reach.includes(cell) || onlineExploreAt(unitId, coords.x, coords.y))) {
     /*
      * 教程的"走过去"那一步只放行**走完能贴着对手**的格子。
      *
@@ -5190,7 +3897,7 @@ function onBoardClick(e: Event): void {
       toast('这一课只学一步：走到那个农民旁边（亮着的格子）');
       return;
     }
-    dispatch({ type: 'MOVE', unitId: selectedId, x: coords.x, y: coords.y });
+    dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
     return;
   }
 
@@ -5202,87 +3909,17 @@ function onBoardClick(e: Event): void {
 
   // 6) 点空地 → 看看这块地是什么
   clearSelection();
-  selectedTile = coords;
+  selection = { kind: 'tile', x: coords.x, y: coords.y };
   render();
 }
 
 function onlineExploreAt(id: string, x: number, y: number): boolean {
-  if (!room || !myTurn() || !state.fog || !roomVisibility || !state.config.expansionIds.includes('blackout')) return false;
+  if (!room || !myTurn() || !state.fog || !roomVisibility || !hidesTerrainInFog(state.config.expansionIds)) return false;
   const unit = state.units.find((candidate) => candidate.id === id);
   if (!unit || unit.owner !== room.seat || boardIdOf(unit) !== activeBoardId || !canMove(unit)) return false;
   const board = boardOf(state, activeBoardId);
   const cell = y * board.w + x;
   return board.tiles[cell]?.terrain === 'void' && !roomVisibility[activeBoardId]?.includes(cell);
-}
-
-/** 结算卡上要显示的和要发出去的必须是同一份：都从当前 state 现算 */
-function finishedReport() {
-  return currentReport();
-}
-
-async function sendMatchReport(): Promise<void> {
-  if (!state.winner || reportSend.status === 'sending') return;
-  if (!reportOptIn) {
-    toast('先勾上「允许上传对局数据」');
-    return;
-  }
-  reportSend = { status: 'sending' };
-  render();
-
-  const sent = finishedReport();
-  const r = await uploadReport(sent);
-  if (r.ok) markReportSent(reportSignature(sent));
-  reportSend = r.ok
-    ? { status: 'done', note: r.note }
-    : { status: 'failed', note: r.reason, howTo: r.howTo };
-  render();
-  toast(r.ok ? '这一局的数据已上传，谢谢' : '没传上去，报告还在，可以复制或下载');
-}
-
-/**
- * 复制到剪贴板。
- *
- * 有些环境没有 clipboard API（http 页面、部分旧浏览器），这时退成下载文件，
- * 而不是留一个点了没反应的按钮。
- */
-async function copyMatchReport(): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(reportJson(finishedReport()));
-    reportSend = { ...reportSend, note: '报告已复制到剪贴板，粘到哪都行' };
-    render();
-    toast('报告已复制');
-  } catch {
-    downloadMatchReport();
-    toast('这个环境不让写剪贴板，改成下载文件');
-  }
-}
-
-/**
- * 战报卡：一局打完才给。
- *
- * 用的是**当前**的 state（不是给系统看的那份报告）：卡面写的是"你这一局发生了什么"，
- * 两边字段故意不共用，免得为了报表好看去改玩家看到的话。
- */
-function openBattleCardFlow(): void {
-  if (!state.winner) {
-    toast('这局还没分出胜负，打完再来看');
-    return;
-  }
-  openBattleCard(buildBattleCard(state, me(), BUILD_VERSION), document.body, {
-    onCopied: () => toast('战报文字已复制'),
-  });
-}
-
-function downloadMatchReport(): void {
-  const rep = finishedReport();
-  const blob = new Blob([reportJson(rep)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = reportFileName(rep);
-  a.click();
-  URL.revokeObjectURL(url);
-  toast(`已导出 ${a.download}`);
 }
 
 /**
@@ -5363,7 +4000,7 @@ function handleAction(act: string, el: HTMLElement): void {
   // 复盘控件先处理：它在"对局已经结束/不该能操作"的时候仍然要能按，
   // 所以不能跟着下面那堆对局动作一起被挡掉
   if (act.startsWith('rp-')) {
-    handleReplayAction(act, el);
+    replayPlayback.handleReplayAction(act, el);
     return;
   }
   // 星图是只读视图，不走对局那道闸（复盘里也要能开）
@@ -5405,45 +4042,17 @@ function handleAction(act: string, el: HTMLElement): void {
     // 不还原的话，开局面板拿到的 `state.config` 是**别人那局**的配置。
     if (act === 'new-game' || act === 'new-match') exitReplay();
   }
+  const unitId = selectedUnitId();
   switch (act) {
-    case 'drawer-toggle': {
-      drawerExpanded = !drawerExpanded;
-      boardDirty = true;
-      render();
+    case 'drawer-toggle':
+      sideDrawer.toggleDrawer();
       return;
-    }
-    case 'clear-selection': {
-      clearSelection();
-      opsOpen = false;
-      logOpen = false;
-      drawerExpanded = false;
-      render();
+    case 'clear-selection':
+      sideDrawer.clearSelectionAndDrawer();
       return;
-    }
-    case 'dock-open': {
-      const tab = el.dataset.dock ?? 'match';
-      clearSelection();
-      desktopDockOpen = true;
-      if (tab === 'log') {
-        logOpen = true;
-        opsOpen = false;
-      } else if (tab === 'ops') {
-        opsOpen = true;
-      }
-      render();
-      if (tab === 'match') {
-        const fold = sideEl.querySelector<HTMLDetailsElement>('[data-panel-fold="match"]');
-        if (fold) fold.open = true;
-        sideEl.scrollTop = 0;
-      } else if (tab === 'log') {
-        const node = sideEl.querySelector<HTMLElement>('.card-log');
-        if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest' });
-      } else if (tab === 'ops') {
-        const node = sideEl.querySelector<HTMLElement>('.card-detail');
-        if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest' });
-      }
+    case 'dock-open':
+      sideDrawer.openDesktopDock(el);
       return;
-    }
     case 'focus-ready': {
       if (!myTurn() || state.winner) return;
       const side = me();
@@ -5459,21 +4068,21 @@ function handleAction(act: string, el: HTMLElement): void {
       const target = pool[readyFocusIdx]!;
       if (boardIdOf(target) !== activeBoardId) activeBoardId = boardIdOf(target);
       clearSelection();
-      selectedId = target.id;
+      selection = { kind: 'unit', id: target.id };
       refreshSelection();
       render();
       const b = boardOf(state, activeBoardId);
       const marker = angledBoardMarker(boardEl, target.x, target.y);
-      if (boardZoom > 1) {
+      if (boardViewport.zoom > 1) {
         centerBoardCamera(marker ? { x: marker[0], y: marker[1] } : { x: (target.x + 0.5) / b.w, y: (target.y + 0.5) / b.h });
       }
       return;
     }
     case 'combat-aim': {
-      combatInspectMode = !combatInspectMode;
+      boardOperation.combatInspectMode = !boardOperation.combatInspectMode;
       clearCombatPreview();
       render();
-      if (combatInspectMode) toast('点一个红框目标查看交锋结果，确认后再攻击');
+      if (boardOperation.combatInspectMode) toast('点一个红框目标查看交锋结果，确认后再攻击');
       return;
     }
     case 'force-move':
@@ -5482,11 +4091,11 @@ function handleAction(act: string, el: HTMLElement): void {
       // 以前这两个按钮只有壳子，data-act 没有对应的分支——点下去什么都不会发生，
       // 等于把"强制"这件事彻底锁在 Alt/Shift 后面（触屏用户完全没有入口）。
       const want: 'move' | 'attack' = act === 'force-move' ? 'move' : 'attack';
-      forceMode = forceMode === want ? null : want;
+      boardOperation.forceMode = boardOperation.forceMode === want ? null : want;
       render();
-      if (forceMode === 'move') {
+      if (boardOperation.forceMode === 'move') {
         toast('强制移动：点可达格就走上去，再点一次按钮退出');
-      } else if (forceMode === 'attack') {
+      } else if (boardOperation.forceMode === 'attack') {
         toast('强制攻击：点目标就开火，再点一次按钮退出');
       } else {
         toast('已退出强制模式');
@@ -5567,32 +4176,32 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'launch': {
-      if (!selectedId) return;
-      dispatch({ type: 'LAUNCH', unitId: selectedId });
+      if (!unitId) return;
+      dispatch({ type: 'LAUNCH', unitId });
       refreshSelection();
       return;
     }
 
     case 'recover': {
       const planeId = el.dataset.plane;
-      if (!selectedId || !planeId) return;
-      dispatch({ type: 'RECOVER', unitId: selectedId, planeId });
+      if (!unitId || !planeId) return;
+      dispatch({ type: 'RECOVER', unitId, planeId });
       refreshSelection();
       return;
     }
 
     case 'mount': {
       const mod = el.dataset.mod;
-      if (!selectedId || !mod) return;
-      dispatch({ type: 'MOUNT', unitId: selectedId, moduleId: mod });
+      if (!unitId || !mod) return;
+      dispatch({ type: 'MOUNT', unitId, moduleId: mod });
       refreshSelection();
       return;
     }
 
     case 'unmount': {
       const mod = el.dataset.mod;
-      if (!selectedId || !mod) return;
-      dispatch({ type: 'UNMOUNT', unitId: selectedId, moduleId: mod });
+      if (!unitId || !mod) return;
+      dispatch({ type: 'UNMOUNT', unitId, moduleId: mod });
       refreshSelection();
       return;
     }
@@ -5602,37 +4211,37 @@ function handleAction(act: string, el: HTMLElement): void {
     // 所以 `data-target` 已经带上了目标 id。
     case 'use-device': {
       const mod = el.dataset.mod;
-      if (!selectedId || !mod) return;
+      if (!unitId || !mod) return;
       const target = el.dataset.target;
       if (target) {
-        dispatch({ type: 'USE_DEVICE', unitId: selectedId, deviceId: mod, targetId: target });
+        dispatch({ type: 'USE_DEVICE', unitId, deviceId: mod, targetId: target });
         refreshSelection();
         return;
       }
-      const u = state.units.find((x) => x.id === selectedId);
+      const u = selectedUnit(state);
       const kind = u ? MODULES[mod]?.device : undefined;
       if (kind && deviceTargetOf(kind) === 'tile') {
-        pendingDevice = { unitId: selectedId, deviceId: mod };
+        boardOperation.pendingDevice = { unitId, deviceId: mod };
         toast('在地图上点一个 3 格内的空地作为落点');
         refreshSelection();
         render();
         return;
       }
-      dispatch({ type: 'USE_DEVICE', unitId: selectedId, deviceId: mod });
+      dispatch({ type: 'USE_DEVICE', unitId, deviceId: mod });
       refreshSelection();
       return;
     }
 
     case 'recharge': {
-      if (!selectedId) return;
-      dispatch({ type: 'RECHARGE', unitId: selectedId });
+      if (!unitId) return;
+      dispatch({ type: 'RECHARGE', unitId });
       refreshSelection();
       return;
     }
 
     case 'disband': {
-      if (!selectedId) return;
-      const u = state.units.find((x) => x.id === selectedId);
+      if (!unitId) return;
+      const u = selectedUnit(state);
       if (!u) return;
       const def = utype(state, u.type);
       const refund = disbandRefundOf(state, u);
@@ -5641,8 +4250,8 @@ function handleAction(act: string, el: HTMLElement): void {
           ? `回收约 ${refund} 金。`
           : '这支部队已经残破，遣散不回收金币。';
       if (!window.confirm(`确认拆除「${def.name}」？${hint}`)) return;
-      if (dispatch({ type: 'DISBAND', unitId: selectedId })) {
-        selectedId = null;
+      if (dispatch({ type: 'DISBAND', unitId })) {
+        selection = { kind: 'none' };
         render();
       }
       return;
@@ -5692,12 +4301,12 @@ function handleAction(act: string, el: HTMLElement): void {
          */
         if (targeting === 'point' && unit) {
           const fn = SKILL_TARGET_CELLS[skillDef.effect];
-          const res = fn?.({ state, view: boardStateOf(state, unit), self: unit, skill: skillDef });
+          const res = fn?.({ state, view: boardStateOf(state, unit), self: unit, skill: skillDef }, abilityApi);
           const want = res && !Array.isArray(res) ? res.board : undefined;
           if (want && want !== activeBoardId && hasBoard(state, want)) switchBoard(want);
         }
 
-        pendingSkill = { unitId, skillId, targeting, input: inputValue };
+        boardOperation.pendingSkill = { unitId, skillId, targeting, input: inputValue };
         refreshSelection(); // 刷新高亮
         toast(
           targeting === 'point'
@@ -5744,8 +4353,8 @@ function handleAction(act: string, el: HTMLElement): void {
       const type = el.dataset.type;
       if (!type) return;
       const def = state.unitTypes[type];
-      const cityId = selectedCityId ?? undefined;
-      const campId = selectedCampId ?? undefined;
+      const cityId = selection.kind === 'city' ? selection.id : undefined;
+      const campId = selection.kind === 'unit' && selection.as === 'camp' ? selection.id : undefined;
 
       // 水军：能下水的位置不止一格时，先让玩家点一格。
       //
@@ -5754,7 +4363,7 @@ function handleAction(act: string, el: HTMLElement): void {
       if (def?.domain === 'water') {
         const cells = recruitSpawnCells(state, cityId, campId, type);
         if (cells.length > 1) {
-          spawnPlan = { cityId, campId, type, cells: cells.map((c) => c.y * state.w + c.x) };
+          boardOperation.spawnPlan = { cityId, campId, type, cells: cells.map((c) => c.y * state.w + c.x) };
           toast(`${def.name}：点一格亮起来的水面下水（再点一次别的兵种就取消）`);
           render();
           return;
@@ -5775,12 +4384,12 @@ function handleAction(act: string, el: HTMLElement): void {
 
     case 'build': {
       const type = el.dataset.type;
-      if (!type || !selectedId) return;
+      if (!type || !unitId) return;
       // 再点一次同一个建筑等于取消
-      if (buildPlan && buildPlan.type === type) {
-        buildPlan = null;
+      if (boardOperation.buildPlan && boardOperation.buildPlan.type === type) {
+        boardOperation.buildPlan = null;
       } else {
-        buildPlan = { unitId: selectedId, type };
+        boardOperation.buildPlan = { unitId, type };
         toast('点击高亮的空地开工');
       }
       render();
@@ -5788,23 +4397,23 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'load': {
-      if (!selectedId) return;
-      const ferry = state.units.find((u) => u.id === selectedId);
+      if (!unitId) return;
+      const ferry = selectedUnit(state);
       if (!ferry || !holdOf(state.unitTypes[ferry.type])) return;
-      loadPlan = loadPlan ? null : ferry.id;
-      unloadPlan = null;
-      if (loadPlan) toast('点一个贴着船的己方陆军，让它上船');
+      boardOperation.loadPlan = boardOperation.loadPlan ? null : ferry.id;
+      boardOperation.unloadPlan = null;
+      if (boardOperation.loadPlan) toast('点一个贴着船的己方陆军，让它上船');
       render();
       return;
     }
 
     case 'unload': {
-      if (!selectedId) return;
-      const ferry = state.units.find((u) => u.id === selectedId);
+      if (!unitId) return;
+      const ferry = selectedUnit(state);
       if (!ferry?.cargo || ferry.cargo.length === 0) return;
-      unloadPlan = unloadPlan ? null : ferry.id;
-      loadPlan = null;
-      if (unloadPlan) toast('点船边一格空地，让他们下船');
+      boardOperation.unloadPlan = boardOperation.unloadPlan ? null : ferry.id;
+      boardOperation.loadPlan = null;
+      if (boardOperation.unloadPlan) toast('点船边一格空地，让他们下船');
       render();
       return;
     }
@@ -5816,8 +4425,8 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'upgrade': {
-      if (!selectedCityId) return;
-      dispatch({ type: 'UPGRADE', cityId: selectedCityId });
+      if (selection.kind !== 'city') return;
+      dispatch({ type: 'UPGRADE', cityId: selection.id });
       render();
       return;
     }
@@ -5856,7 +4465,7 @@ function handleAction(act: string, el: HTMLElement): void {
        * （`net/room.ts` 开头写着），所以这里不为它单独开特例，免得口径分叉。
        */
       state.seeAllSeen = true;
-      saveMatch(state);
+      persistMatch('immediate', room);
       render();
       toast(state.showAll ? '看全图：开（只影响显示）' : '看全图：关');
       return;
@@ -5891,19 +4500,16 @@ function handleAction(act: string, el: HTMLElement): void {
       const nowAi = !isAiSide(state, p);
       // 两边都写一遍，避免"收回 A 的托管"时 B 的托管状态被顺手抹掉
       // 四个席位都写一遍：这一局没坐人的席位也留着 false，别让 AI 接管空座
-      const next = {
-        A: isAiSide(state, 'A'),
-        B: isAiSide(state, 'B'),
-        C: isAiSide(state, 'C'),
-        D: isAiSide(state, 'D'),
-      };
+      const next = Object.fromEntries(
+        PLAYER_ORDER.map((seat) => [seat, isAiSide(state, seat)]),
+      ) as Record<PlayerId, boolean>;
       next[p] = nowAi;
       state.aiControl = next;
       // 收回操作权要立刻掐掉正在跑的循环，否则它会把这一回合走完
-      aiToken += 1;
+      invalidateAiRun();
       aiPaused = false;
       clearSelection();
-      saveMatch(state);
+      persistMatch();
       render();
       toast(
         nowAi
@@ -5920,7 +4526,7 @@ function handleAction(act: string, el: HTMLElement): void {
         render();
         void runAiLoop();
       } else {
-        aiToken += 1; // 让正在跑的循环停在这一步
+        invalidateAiRun();
         render();
         toast('AI 已暂停');
       }
@@ -6099,7 +4705,8 @@ function handleAction(act: string, el: HTMLElement): void {
     // ---------- 上帝模式 ----------
 
     case 'god-side': {
-      godSide = el.dataset.side === 'B' ? 'B' : 'A';
+      // 合法席位就认：六席局里紫方/青方也要能「摆给」
+      godSide = PLAYER_ORDER.find((seat) => seat === el.dataset.side) ?? 'A';
       // 「我打这一方」跟着「摆给」走：换边摆的时候，操控的那一方也跟着换，
       // 否则会出现"摆给蓝方、却还在走红方"，两件事对不上
       godSig = '';
@@ -6151,17 +4758,9 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     // 按扩展包筛产兵列表：再点一次当前那一档＝回到全部
-    case 'report-opt': {
-      // 勾选框的 checked 在这时候已经翻好了，照它存就行
-      reportOptIn = el instanceof HTMLInputElement ? el.checked : !reportOptIn;
-      try {
-        localStorage.setItem(REPORT_OPT_KEY, reportOptIn ? '1' : '0');
-      } catch {
-        // 隐私模式下写不进去，本次会话内仍然生效
-      }
-      render();
+    case 'report-opt':
+      handleReportOptIn(el);
       return;
-    }
 
     case 'report-upload':
       void sendMatchReport();
@@ -6389,10 +4988,9 @@ function handleAction(act: string, el: HTMLElement): void {
 
     case 'god-stop': {
       // 令牌一换，正在跑的 AI 循环下一步就自己退出（和参谋部中断同一个手法）
-      aiToken += 1;
-      godRunning = false;
+      invalidateAiRun();
       godResult = '已停止';
-      saveMatch(state);
+      persistMatch();
       render();
       return;
     }
@@ -6410,11 +5008,12 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
  * 每一轮都检查令牌：玩家点了"收回操作权"，旧循环必须在下一步之前认出自己已经作废。
  */
 async function runAiLoop(): Promise<void> {
+  if (replay) return;
   if (room) {
     if (onlineComputerReady()) await writeOnline((seat, revision) => autoRoomTurn(seat, revision, false));
     return;
   }
-  const token = ++aiToken;
+  const token = invalidateAiRun();
   aiLog(`loop+ token=${token} cur=${state.current}`);
   clearSelection();
 
@@ -6446,7 +5045,8 @@ async function runAiLoop(): Promise<void> {
     await runAiTurn(token);
   }
 
-  if (token === aiToken && !state.winner && activity() === before) {
+  if (token !== aiToken) return;
+  if (!state.winner && activity() === before) {
     const aiSideSeat = (state.config.aiSeats ?? []).find((p) =>
       state.units.some((u) => u.owner === p),
     ) ?? state.current;
@@ -6475,7 +5075,6 @@ async function runAiLoop(): Promise<void> {
     `loop- token=${token}/${aiToken} rounds=${loops} cur=${state.current} aiSide=${isAiSide(state, state.current)} winner=${state.winner ?? '-'} paused=${aiPaused}`,
   );
 
-  if (token !== aiToken) return; // 被新的调用接管了，交给它渲染
   render();
   if (state.winner) return;
 
@@ -6575,9 +5174,10 @@ async function runAiTurn(
   if (state.config.aiBrain === 'net' && !state.config.commanderMode) {
     try {
       brain = await netBrain();
+      if (!alive()) return;
       netPolicy = await brain.loadNetPolicy();
     } catch (err) {
-      aiLog(`net-load: ${String(err)}`);
+      if (alive()) aiLog(`net-load: ${String(err)}`);
     }
     if (!alive()) return;
     if (!netPolicy) {
@@ -6597,6 +5197,7 @@ async function runAiTurn(
       return;
     }
   }
+  if (!alive()) return;
 
   /*
    * 这一回合最多走几步：**按规模算**，不是写死的 50。
@@ -6722,8 +5323,7 @@ async function runAiTurn(
     noteStrikeFlash(before, state);
     noteStep(actor, action);
     noteFinalFrame();
-    if (state.winner) saveMatch(state);
-    else queueMatchSave(state);
+    persistMatch(state.winner ? 'immediate' : 'queued');
     if (action.type === 'RECRUIT') budget.recruited += 1;
     if (action.type === 'UPGRADE') budget.upgraded += 1;
 
@@ -6763,6 +5363,7 @@ async function runAiTurn(
    * 现在它至少能在控制台留痕：如果以后有人看到这句，说明式子该重推了
    * （或者有个"成功但没用"的动作在空转，那是卡死检测该管的事）。
    */
+  if (token !== aiToken) return;
   aiLog(`turn- p=${player} applied=${applied} cur=${state.current} winner=${state.winner ?? '-'}`);
   if (stepsRun >= stepCap && alive() && !state.winner) {
     const n = state.units.filter((u) => u.owner === player).length;
@@ -6794,7 +5395,7 @@ async function runAiTurn(
     noteStep(endActor, { type: 'END_TURN' });
   }
   if (end.ok) noteTurnEnd();
-  saveMatch(state);
+  persistMatch();
   render();
   await sleep(delay);
 }
@@ -6831,6 +5432,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
    */
   if (opts.pauseAi) {
     rememberMatchCamera();
+    invalidateAiRun();
     aiPaused = true;
   }
 
@@ -6862,7 +5464,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
         if (state.seed !== saved.seed || state.w !== saved.w || state.h !== saved.h || !hasBoard(saved, activeBoardId)) {
           resetZoom();
         }
-        state = saved;
+        replaceMatchState(saved);
       }
       suspendSaves(false);
       /*
@@ -6872,7 +5474,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
        * 不写回的话，本机存的还是脏存档——下次继续上一局又得清理一遍，
        * 而且"脏的东西一直躺在存档里"这件事本身就说不通。
        */
-      if (saved) saveMatch(state);
+      if (saved) persistMatch('immediate', room);
       refreshMemory(state);
       cachedView = null;
       clearSelection();
@@ -6905,7 +5507,7 @@ function newGameFlow(): void {
   void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed()).then((result) => {
     if (!result) return;
     suspendSaves(false);
-    state = createMatch(result.config, result.seed, loadCustomUnits());
+    replaceMatchState(createMatch(result.config, result.seed, loadCustomUnits()));
     /*
      * 托管是**这一局**的临时授权，不该跟着开下一局（2026-11-18）。
      * 不清的话：玩家上一局点过一次"托管"，新开一局自己那一席仍是电脑，
@@ -6921,7 +5523,7 @@ function newGameFlow(): void {
     // 开局时勾了"结束后上传详细数据"，等于对**这一局**点了头：
     // 结算卡上的许可框跟着勾上，但那一下「匿名上传」仍然要玩家自己点。
     if (result.config.recordDetail === true) saveReportOptIn(true);
-    saveMatch(state);
+    persistMatch();
     hasRealSave = true;
     render();
     focusOpeningCamera();
@@ -7120,7 +5722,7 @@ function startRogueStage(): void {
    */
   const allowed = buildableTypes(rogue.run);
   const buildable = allowed.length > 0 ? allowed : ['militia', 'archer'];
-  state = createMatch(
+  replaceMatchState(createMatch(
     {
       ...DEFAULT_CONFIG,
       level: checked.level,
@@ -7144,7 +5746,7 @@ function startRogueStage(): void {
     },
     randomSeed(),
     units,
-  );
+  ));
   // 肉鸽才开"地上有战利品"（2026-11-29 真拾取）；普通对局不开，rules 里那段是空转
   state.drops = [];
   // 只有玩家能开箱/捡东西：敌人路过不开箱（2026-11-29）
@@ -7296,7 +5898,7 @@ function startRogueStage(): void {
   resetRecorder();
   rogue.snap = initRunner();
   rogue.settled = false;
-  saveMatch(state);
+  persistMatch();
   hasRealSave = true;
   render();
   focusOpeningCamera();
@@ -7774,8 +6376,6 @@ function restartRogueStage(): void {
   rogue.settled = false;
   rogue.snap = initRunner();
   rogueSave();
-  // 重开等于重进这一关：AI 令牌作废，别让上一局的走子循环接着跑
-  aiToken += 1;
   startRogueStage();
   syncRogueHud();
   toast(
@@ -7894,7 +6494,7 @@ if (new URLSearchParams(location.search).has('roguedebug')) {
       ),
     hud: (): string => (document.getElementById('rogue-hud')?.textContent ?? '').trim(),
     snap: () => rogue?.snap ?? null,
-    sel: (): string | null => selectedId,
+    sel: selectedUnitId,
     /** 撤离期排查：回合/席位/胜负 + 我方的 moved/acted 标记 */
     probeTurn: (): string =>
       `turn=${state.turn} cur=${state.current} winner=${state.winner ?? '-'} | ` +
@@ -8035,7 +6635,7 @@ function closeRogueRun(): void {
  */
 function playtestLevel(level: LevelDef): void {
   try {
-    state = createMatch({ ...DEFAULT_CONFIG, level }, randomSeed(), loadCustomUnits());
+    replaceMatchState(createMatch({ ...DEFAULT_CONFIG, level }, randomSeed(), loadCustomUnits()));
     state.aiControl = undefined; // 同上：试玩不该继承上一局的托管
     dropHeatFlash();
     detachRoom();
@@ -8043,7 +6643,7 @@ function playtestLevel(level: LevelDef): void {
     resetZoom();
     clearSelection();
     resetRecorder();
-    saveMatch(state);
+    persistMatch();
     hasRealSave = true;
     /*
      * 首页是挂在 `body` 上的独立一层（见 showTitle 的注释），换局不会自动收掉它。
@@ -8066,40 +6666,15 @@ function playtestLevel(level: LevelDef): void {
  * 都会调 saveMatch，不挂起的话玩家正在打的那局会被一张教学棋盘顶掉，
  * 而且没有任何提示——退出教程时再把存档读回来，他原来那局还在原地。
  */
-/**
- * 看过教程了没有。
- *
- * 跳过也算看过——跳过一次的人不该每次回来都被摆一次"先学三分钟"。
- * 这个标记和"打过一局"是两件事：看教程不产生存档（教程期间存档是挂起的），
- * 所以只用 hasRealSave 判断的话，学完教程回首页还会被再推一次。
- */
-const TUTORIAL_SEEN_KEY = 'warchess:tutorial-seen:v1';
-
-function tutorialSeen(): boolean {
-  try {
-    return localStorage.getItem(TUTORIAL_SEEN_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function markTutorialSeen(): void {
-  try {
-    localStorage.setItem(TUTORIAL_SEEN_KEY, '1');
-  } catch {
-    /* 隐私模式下存不了：不影响这一局，下次还会提示一遍而已 */
-  }
-}
-
 function startTutorial(): void {
   suspendSaves(true);
-  state = createTutorialMatch();
+  replaceMatchState(createTutorialMatch());
   detachRoom();
   resetZoom();
   clearSelection();
   aiPaused = true;
   tutorialStartHooks();
-  tutorial.tutorialSnapshot(state, selectedTile);
+  tutorial.tutorialSnapshot(state, selection.kind === 'tile' ? selection : null);
   render();
   toast('新手教程：跟着卡片走就行，随时可以跳过');
 }
@@ -8126,7 +6701,7 @@ function exitTutorial(): void {
   markTutorialSeen();
   tutorial.tutorialExit();
   suspendSaves(false);
-  state = loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+  replaceMatchState(loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
   clearSelection();
   render();
   showTitle();
@@ -8178,7 +6753,7 @@ function importMatchFlow(): void {
     toast(`注意：这局用了本机没有的规则（${missing.join('、')}），它们不会生效`);
   }
 
-  state = imported;
+  replaceMatchState(imported);
   detachRoom(); // 换了一局，房间就对不上了
   clearMatchCamera();
   resetZoom(); // 换局可能换尺寸，缩放档位不能跟着上一局走
@@ -8186,7 +6761,7 @@ function importMatchFlow(): void {
   // 导入的这局要不要记摘要，看它自己的配置；记录器必须跟着换，
   // 否则会把上一局的摘要记到这一局头上
   resetRecorder();
-  saveMatch(state);
+  persistMatch();
   hasRealSave = true;
   render();
   kickAiIfNeeded();
@@ -8211,10 +6786,16 @@ function openManualFlow(): void {
 
 /** 面板上一次重建时对应的局面签名，用来避免无谓重建（重建会把下拉框抽走） */
 let commanderSig = '';
-/** 批量执行中：面板换成进度条，按钮禁用 */
-let commanderRunning = false;
+/** 当前批次的令牌。中断 AI 后，该批仍负责收尾，直到棋局被替换。 */
+let commanderRun: number | null = null;
 /** 批量执行到第几个回合（1..5），0 表示没在跑 */
 let commanderRound = 0;
+
+function resetCommanderRun(): void {
+  commanderRun = null;
+  commanderRound = 0;
+  commanderSig = '';
+}
 
 /** 批量执行时每步的停顿。比"慢档"快得多：一次要跑 5 个回合，180ms 会拖成一分钟 */
 const BATCH_DELAY = 40;
@@ -8445,7 +7026,7 @@ function renderCommander(): void {
   }
   commanderEl.hidden = false;
 
-  if (commanderRunning) {
+  if (commanderRun !== null) {
     const sig = `run|${commanderRound}`;
     if (sig === commanderSig) return;
     commanderSig = sig;
@@ -8601,7 +7182,7 @@ commanderEl.addEventListener('click', (e) => {
   if (cmd === 'idle') enqueueOrder(ORDER_IDLE, '');
   if (cmd === 'stop') {
     // 令牌一换，所有正在跑的 AI 循环下一步就自己退出
-    aiToken += 1;
+    invalidateAiRun();
   }
   if (cmd === 'drop') {
     const idx = Number(el.closest<HTMLElement>('[data-idx]')?.dataset.idx ?? '-1');
@@ -8695,7 +7276,7 @@ function commanderBudget(player: PlayerId): Partial<AiBudget> {
  * 两边齐了才真正开推——这正是"各自排五回合、齐了再轮流推"的意思。
  */
 function commitPlan(): void {
-  if (!commanderHotseat() || commanderRunning) return;
+  if (!commanderHotseat() || commanderRun !== null) return;
   const r = applyAction(state, { type: 'PLAN_COMMIT' });
   if (!r.ok) {
     toast(r.reason);
@@ -8703,7 +7284,7 @@ function commitPlan(): void {
   }
   state = r.state;
   clearSelection();
-  saveMatch(state);
+  persistMatch();
   render();
   if (planBothReady(state)) void runCommanderResolve();
 }
@@ -8719,15 +7300,16 @@ function commitPlan(): void {
  * 于是 A 排的两个火枪、B 排的三艘船会各自按自己的顺序落到各自那五个回合里。
  */
 async function runCommanderResolve(): Promise<void> {
-  if (commanderRunning) return;
-  const token = ++aiToken;
+  if (commanderRun !== null) return;
+  const token = invalidateAiRun();
   clearSelection();
   aiPaused = false;
-  commanderRunning = true;
+  commanderRun = token;
   commanderRound = 0;
   commanderSig = '';
   render();
 
+  let ownsFinish = false;
   try {
     for (let r = 0; r < CONFIG.commanderSlots; r++) {
       // 一"轮"= 每一席各走一次。两家局就是两半回合，三家四家局跟着席位走。
@@ -8741,18 +7323,19 @@ async function runCommanderResolve(): Promise<void> {
       if (token !== aiToken || state.winner) break;
     }
   } finally {
-    // 标记要清在"跑完之后"：清早了，进场那一刻两边又变成"未提交"，
-    // 面板立刻又能点提交，和正在跑的这批撞在一起。
-    if (token === aiToken) {
-      const end = applyAction(state, { type: 'PLAN_END' });
-      if (end.ok) state = end.state;
+    ownsFinish = commanderRun === token;
+    if (ownsFinish) {
+      // 保留提交标记直到这批跑完，执行中不能再提交计划。
+      if (token === aiToken) {
+        const end = applyAction(state, { type: 'PLAN_END' });
+        if (end.ok) state = end.state;
+      }
+      resetCommanderRun();
     }
-    commanderRunning = false;
-    commanderRound = 0;
-    commanderSig = '';
   }
 
-  saveMatch(state);
+  if (!ownsFinish) return;
+  persistMatch();
   render();
 }
 
@@ -8773,24 +7356,25 @@ async function runCommanderResolve(): Promise<void> {
 async function runCommanderBatch(): Promise<void> {
   // 热座不走这条：那边必须先两边都交计划再开推，见 commitPlan / runCommanderResolve
   if (commanderHotseat()) return commitPlan();
-  if (!commanderActive() || commanderRunning) return;
+  if (!commanderActive() || commanderRun !== null) return;
 
   if (room) {
     await writeOnline((seat, revision) => autoRoomTurn(seat, revision, true));
     return;
   }
   const rounds = CONFIG.commanderSlots;
-  const token = ++aiToken;
+  const token = invalidateAiRun();
   clearSelection();
   aiPaused = false;
   // 队列就是状态本身（点城市面板的那一刻就写进去了），执行时不必再"收一遍下拉"。
   // 以前那一步是必需的：下拉是界面的临时值，不收就会把玩家刚改的那一格漏掉。
 
-  commanderRunning = true;
+  commanderRun = token;
   commanderRound = 0;
   commanderSig = '';
   renderCommander();
 
+  let ownsFinish = false;
   try {
     for (let r = 0; r < rounds; r++) {
       if (token !== aiToken || state.winner) break;
@@ -8812,11 +7396,11 @@ async function runCommanderBatch(): Promise<void> {
     }
 
   } finally {
-    commanderRunning = false;
-    commanderRound = 0;
-    commanderSig = '';
+    ownsFinish = commanderRun === token;
+    if (ownsFinish) resetCommanderRun();
   }
 
+  if (!ownsFinish) return;
   if (state.winner) {
     render();
     return;
@@ -8831,7 +7415,7 @@ async function runCommanderBatch(): Promise<void> {
   });
   if (rearm.ok) state = rearm.state;
 
-  saveMatch(state);
+  persistMatch();
   render();
   // 被"中断"打断时 token 已经换人，这时别报"打完了"
   if (token === aiToken) toast(`这 ${CONFIG.commanderSlots} 个回合打完了`);
@@ -8904,7 +7488,7 @@ function godBatchApply(next: GameState, msg: string): void {
   godResult = '';
   godSig = '';
   godShelfSig = '';
-  saveMatch(state);
+  persistMatch();
   render();
   toast(msg);
 }
@@ -9113,11 +7697,11 @@ function godUi() {
  * 「手上这支兵」这一路会变的所有状态：血量、还能走/打、技能冷却。
  *
  * 两个签名都要它：工具栏那行状态文字写的是血量与行动力，侧栏那块卡写的是
- * 同一批数字再加技能按钮。只认 `selectedId` 的话，同一个兵挨了一刀、
+ * 同一批数字再加技能按钮。只认单位 id 的话，同一个兵挨了一刀、
  * 或者刚开完技能，两块地方都会停在旧内容上——而那正是最需要看准的时刻。
  */
 function godPickedSig(): string {
-  const u = selectedId ? state.units.find((x) => x.id === selectedId) : undefined;
+  const u = selectedUnit(state);
   if (!u) return '-';
   return `${u.id}:${u.hp}:${u.moved ? 'm' : '-'}${u.acted ? 'a' : '-'}:${
     u.attacksLeft ?? ''
@@ -9137,7 +7721,7 @@ function godPickedSig(): string {
  */
 function godDetailHtml(): string {
   if (state.config.godMode !== true) return '';
-  if (!selectedId && !selectedCityId && !selectedCampId && !selectedTile) return '';
+  if (selection.kind === 'none') return '';
   return detailCardHtml(panelInput(), godMyTurn());
 }
 
@@ -9187,7 +7771,7 @@ function renderGodBar(): void {
 /** 属性卡的内容指纹：进签名用，避免每帧都白比一遍长字符串 */
 function godDetailSig(): string {
   if (state.config.godMode !== true) return '-';
-  if (!selectedId && !selectedCityId && !selectedCampId && !selectedTile) return '-';
+  if (selection.kind === 'none') return '-';
   const h = godDetailHtml();
   // 长度 + 前 64 字足够区分"换了一张卡"，又不用把整块 HTML 塞进签名比
   return `${h.length}:${h.slice(0, 64)}`;
@@ -9282,7 +7866,7 @@ function godApply(result: SandboxResult): void {
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   state = result.state;
   godResult = '';
-  saveMatch(state);
+  persistMatch();
   render();
 }
 
@@ -9554,7 +8138,7 @@ function godStrokeEnd(e: PointerEvent): void {
   undoStack.push(stroke.base);
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   godResult = '';
-  saveMatch(state);
+  persistMatch();
   render();
   // 松手这一格拖动时已经画过了，记下来吞掉随之而来的 click
   godDragTail = { x: stroke.last.x, y: stroke.last.y, at: performance.now() };
@@ -9582,7 +8166,7 @@ async function godAfterTurn(): Promise<void> {
   // 已经转回自己这一边：上一步是玩家自己结束的，没有对面的事
   if (state.current === godSide) return;
 
-  const token = ++aiToken;
+  const token = invalidateAiRun();
   godPassing = true;
   godSig = '';
   render();
@@ -9598,7 +8182,7 @@ async function godAfterTurn(): Promise<void> {
       if (end.ok) state = end.state;
     }
   } finally {
-    godPassing = false;
+    if (token === aiToken) godPassing = false;
   }
   // 被「停止」或别人抢了令牌：收尾交给那一下
   if (token !== aiToken) return;
@@ -9609,7 +8193,7 @@ async function godAfterTurn(): Promise<void> {
     godResult = '';
   }
   godSig = '';
-  saveMatch(state);
+  persistMatch();
   render();
   if (godResult) toast(godResult);
 }
@@ -9635,7 +8219,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
     return;
   }
 
-  const token = ++aiToken;
+  const token = invalidateAiRun();
   godRunning = true;
   godRound = 1;
   godResult = '';
@@ -9655,14 +8239,17 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
       // 每回合现读一次速度：跑到一半觉得太快，点一下下一回合就变慢。
       if (!godHasArmy('A') || !godHasArmy('B')) break;
       await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !godHasArmy('A') || !godHasArmy('B'));
+      if (token !== aiToken) return;
       turns += 1;
       // 顶栏那句「第 N 回合」要和实际走的一致：每走完一个回合，下一个就是 N+1
       godRound = turns + 1;
       render();
     }
   } finally {
-    godRunning = false;
-    godSig = '';
+    if (token === aiToken) {
+      godRunning = false;
+      godSig = '';
+    }
   }
 
   // 被「停止」打断：令牌已经换人，收尾交给停止那一下，这里不许再报结论
@@ -9682,7 +8269,7 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
     // 不说清楚就得自己盯顶栏才知道现在轮到谁
     godResult = `这一回合走完了，轮到${state.players[state.current].name}`;
   }
-  saveMatch(state);
+  persistMatch();
   render();
   toast(godResult);
 
@@ -9721,13 +8308,13 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   roomRevision = snapshot.revision;
   roomCanUndo = snapshot.canUndo;
   roomVisibility = snapshot.visibleByBoard;
-  roomWriting = null;
+  roomSession.resetRoomWriting();
   peerSeated = seat.spectator === true ? true : peersAllSeated(snapshot, seat.seat);
   saveSeat(seat);
   rememberRoom(seat.code);
   setSaveScope(seat.code);
   dropHeatFlash();
-  state = snapshot.state;
+  replaceMatchState(snapshot.state);
   // 云端房间可能是老版本建的，"我方/敌方"这种旧默认名顺手换掉
   normalizePlayerNames(state);
   // 房间里的这一局记不记，看它自己的配置；换了局就得重开一个记录器
@@ -9744,7 +8331,6 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
    *   · 关卡 / 单人局开房观战：AI 保留，观战的人看到的是真在打的局面。
    */
   state.aiControl = undefined;
-  aiToken += 1;
   aiPaused = false;
   // 房间作用域已经切好，可以恢复自动存档了
   suspendSaves(false);
@@ -9752,11 +8338,7 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   // 换了一局就是换了一张图：上一局放大到 3× 拖着看的位置，到这一局毫无意义
   resetZoom();
   clearSelection();
-  // 换房间＝换一间屋子说话：上一局的消息一条都不该跟过来
-  chatFeed.reset();
-  chatNotice = '';
-  chatUnread = 0;
-  saveMatch(state);
+  persistMatch('immediate', seat);
   renderWithCamera(watching() ? null : loadMatchCamera(state));
   startRoomPolling();
   /*
@@ -9776,7 +8358,7 @@ function leaveRoom(): void {
   detachRoom();
   dropHeatFlash();
   // 回到本机那局：进房间时没动过它，原样还在
-  state = loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+  replaceMatchState(loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
   resetRecorder();
   resetZoom();
   clearSelection();
@@ -9784,44 +8366,9 @@ function leaveRoom(): void {
   toast(wasWatching ? '已退出观战，回到本机对局' : '已退出房间，回到本机对局');
 }
 
-/** 只断开房间、不载入本机对局：换局或导入存档时用 */
-function detachRoom(): void {
-  if (!room) return;
-  roomRequests.invalidate();
-  window.clearTimeout(roomTimer);
-  roomTimer = 0;
-  roomReading = null;
-  watchCount = 0;
-  setWatchCount(0);
-  room = null;
-  roomRevision = -1;
-  roomCanUndo = false;
-  roomVisibility = undefined;
-  roomWriting = null;
-  rememberRoom(null);
-  setSaveScope(null);
-}
-
-function startRoomPolling(): void {
-  roomReading = null;
-  lastPresenceAt = 0;
-  watchCount = 0;
-  setWatchCount(0);
-  scheduleRoomPoll(0);
-}
-
-function scheduleRoomPoll(delay?: number): void {
-  window.clearTimeout(roomTimer);
-  roomTimer = 0;
-  if (!room || document.visibilityState !== 'visible') return;
-  const beat = delay ?? (draftInProgress(state) ? 1500
-    : watching() || chatMode === 'open' ? 4000 : chatMode === 'muted' ? 12000 : 8000);
-  roomTimer = window.setTimeout(() => void pollRoom(), beat);
-}
-
 
 function onlineComputerReady(): boolean {
-  if (!room || room.spectator || roomWriting || roomRevision < 0 || state.winner) return false;
+  if (!room || room.spectator || roomSession.isWriting || roomRevision < 0 || state.winner) return false;
   if (!draftInProgress(state)) return isAiSide(state, state.current);
   const draft = draftView(state);
   const actor = draft?.phase === 'ban' ? draft.banTurn : draft?.phase === 'pick' ? draft.toAct : null;
@@ -9858,9 +8405,10 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   peerSeated = seat.spectator === true || peersAllSeated(snapshot, seat.seat);
   if (before.turn !== state.turn || before.current !== state.current || state.winner || !action) {
     // 局面变了，待选落点和攻击预览要清理。仍在当前棋盘可见的单位可以接着查看。
-    const keepUnit = !firstSnapshot && !state.winner && selectedId !== null &&
-      viewNow().state.units.some((unit) => unit.id === selectedId && boardIdOf(unit) === activeBoardId);
-    if (keepUnit) {
+    const visibleUnit = !firstSnapshot && !state.winner && selection.kind === 'unit'
+      ? selectedUnit(viewNow().state)
+      : undefined;
+    if (visibleUnit && boardIdOf(visibleUnit) === activeBoardId) {
       clearSelectionActions();
       if (myTurn() || watching()) refreshSelection();
     } else {
@@ -9868,7 +8416,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
     }
   } else {
     clearCombatPreview();
-    combatInspectMode = false;
+    boardOperation.combatInspectMode = false;
     refreshSelection();
   }
   if (feedback && action) {
@@ -9885,524 +8433,22 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
     noteFinalFrame();
   }
   hasRealSave = true;
-  if (firstSnapshot || before.turn !== state.turn || state.winner) saveMatch(state);
-  else queueMatchSave(state);
+  persistMatch(firstSnapshot || before.turn !== state.turn || state.winner ? 'immediate' : 'queued', seat);
   if (firstSnapshot) renderWithCamera(seat.spectator ? null : loadMatchCamera(state));
   else if (draftInProgress(before) && !draftInProgress(state)) afterDraft();
   else render();
 }
 
-async function readOnlineRoom(seat: RoomSeat, ticket: RoomPollTicket): Promise<string | null> {
-  try {
-    const afterId = chatMode === 'muted' ? undefined : chatFeed.lastId;
-    const heartbeat = Date.now() - lastPresenceAt >= PRESENCE_BEAT_MS;
-    const update = await fetchRoomUpdate(seat, roomRevision, afterId, heartbeat ? clientId() : undefined);
-    if (room !== seat || !roomRequests.canApply(ticket)) return null;
-
-    // 滚动更新期间，旧服务端会回完整快照，聊天和人数可继续用旧接口。
-    const [oldChat, oldWatchers] = await Promise.all([
-      afterId !== undefined && update.messages === undefined ? fetchChat(seat, afterId) : undefined,
-      heartbeat && update.watchers === undefined ? syncRoomPresence(seat) : undefined,
-    ]);
-    if (room !== seat || !roomRequests.canApply(ticket)) return null;
-
-    lastSnapAt = Date.now();
-    lastSnapUpdated = update.updatedAt;
-    lastSnapHead = `code=${update.code} turn=${update.turn} current=${update.current}`;
-    if ('state' in update) adoptOnlineSnapshot(update);
-    else adoptOnlineInfo(update);
-    const watchers = update.watchers ?? oldWatchers;
-    if (watchers !== undefined) {
-      lastPresenceAt = Date.now();
-      watchCount = watchers;
-      setWatchCount(watchCount);
-    }
-    if (update.messages) acceptOnlineChat(update.messages.map(chatLineOf));
-    else if (oldChat) acceptOnlineChat(oldChat.lines, oldChat.reason);
-    if (onlineComputerReady()) void runAiLoop();
-    return '';
-  } catch (err) {
-    if (room !== seat || !roomRequests.canApply(ticket)) return null;
-    const message = err instanceof Error ? err.message : '读取房间状态失败';
-    if (roomGone(err)) {
-      leaveRoom();
-      toast(message);
-      return null;
-    }
-    return message;
-  }
-}
-
-async function refreshOnlineRoom(seat: RoomSeat, manual = false): Promise<void> {
-  if (room !== seat || roomWriting) return;
-  let read = roomReading?.seat === seat ? roomReading : null;
-  if (read && !roomRequests.canApply(read.ticket)) {
-    await read.done;
-    return refreshOnlineRoom(seat, manual);
-  }
-  if (!read) {
-    window.clearTimeout(roomTimer);
-    roomTimer = 0;
-    const ticket = roomRequests.beginPoll();
-    const done = readOnlineRoom(seat, ticket).finally(() => {
-      if (roomReading?.ticket !== ticket) return;
-      roomReading = null;
-      scheduleRoomPoll();
-    });
-    read = roomReading = { seat, ticket, done };
-  }
-  const message = await read.done;
-  if (manual && room === seat && message !== null) toast(message || '已同步房间状态');
-}
-
-async function pollRoom(): Promise<void> {
-  if (!room || document.visibilityState !== 'visible') return;
-  if (roomWriting) {
-    scheduleRoomPoll();
-    return;
-  }
-  await refreshOnlineRoom(room);
-}
-
-async function writeOnline(
-  submit: (seat: RoomSeat, revision: number) => Promise<RoomSnapshot>,
-  action?: Action,
-): Promise<void> {
-  const seat = room;
-  if (!seat || seat.spectator || roomRevision < 0 || roomWriting) return;
-  roomWriting = seat;
-  let applied = false;
-  try {
-    const snapshot = await withRoomWrite(() => submit(seat, roomRevision));
-    if (room !== seat) return;
-    roomWriting = null;
-    pushOkCount += 1;
-    adoptOnlineSnapshot(snapshot, action);
-    applied = true;
-  } catch (err) {
-    if (room !== seat) return;
-    roomWriting = null;
-    toast(err instanceof Error ? err.message : '这一步未确认，请刷新房间状态');
-    if (roomConflict(err) || roomGone(err)) await refreshOnlineRoom(seat);
-  } finally {
-    if (roomWriting === seat) roomWriting = null;
-  }
-  if (applied && onlineComputerReady()) window.setTimeout(() => void runAiLoop(), 0);
-}
-
-function sendOnlineAction(action: Action): boolean {
-  if (!room || room.spectator || roomRevision < 0 || roomWriting) return false;
-  void writeOnline((seat, revision) => submitRoomAction(seat, revision, action), action);
-  return true;
-}
-
-async function enterRoomFromUrl(code: string): Promise<void> {
-  try {
-    const saved = loadSeat(code);
-    const joined = await connectRoom(code, saved?.spectator === true, saved);
-    if (!joined) {
-      toast(`没有找到房间 ${code}`);
-      return;
-    }
-    applyRoom(joined.seat, joined.snapshot);
-    toast(joined.seat.spectator ? `已进入房间 ${code} 观战` : `已进入房间 ${code}，你执${DEFAULT_PLAYER_NAMES[joined.seat.seat]}`);
-  } catch (err) {
-    toast(err instanceof Error ? err.message : '进入房间失败');
-  }
-}
-
 // ---------- 房间聊天 ----------
 
-/**
- * 聊天只开在房间里。
- *
- * 本机对局没有"别人"可说话：双人热座是把设备递过去，AI 局是对着电脑；
- * 在这两种局里放一个永远没回应的输入框，比没有更让人困惑。
- * 观战位**有**（这正是它存在的意义之一）：看局的人也能说话，两边都看得见。
- */
-/**
- * 聊天框的三种状态。
- *
- *   open   —— 开着，正常收发；
- *   folded —— 折叠：只留右下角那颗按钮，**对方一说话就自动展开**；
- *             这是"暂时收起来，但别错过他这句话"。
- *   muted  —— 屏蔽发言：不自动展开、不计数、不再提示；
- *             这是"这一局我不想听对面说话"，是社交选择，不是界面状态。
- *
- * 以前只有一个 `chatOpen` 布尔：关掉之后既不会自动弹，也不再有未读提示，
- * 两件不同的事被压成了同一件。
- */
-type ChatMode = 'open' | 'folded' | 'muted';
-const CHAT_MODE_KEY = 'warchess:chat-mode';
-
-function loadChatMode(): ChatMode {
-  try {
-    const raw = localStorage.getItem(CHAT_MODE_KEY);
-    if (raw === 'open' || raw === 'muted' || raw === 'folded') return raw;
-  } catch {
-    // 隐私模式读不到就用默认值
-  }
-  // 默认折叠：收着，但对方开口时会自己弹出来——比"默认关死"更像有人在家
-  return 'folded';
-}
-
-function saveChatMode(mode: ChatMode): void {
-  try {
-    localStorage.setItem(CHAT_MODE_KEY, mode);
-  } catch {
-    // 写不进去就只在本次会话内生效
-  }
-}
-
-let chatMode: ChatMode = loadChatMode();
-const chatIsOpen = (): boolean => chatMode === 'open';
-/**
- * 已经收到的消息 + "拉到哪儿了"。
- *
- * 水位（`lastId`）只能由服务器返回的数据推，见 net/chat.ts 里 `ChatFeed` 的注释：
- * 以前自己发一条就把水位推到自己那条的 id，两个人几乎同时说话时，
- * 夹在中间的那条会被永久跳过——"对方说的我这边缺一句"就是这么来的。
- */
-const chatFeed = new ChatFeed();
-let chatDock: HTMLElement | null = null;
-let chatNotice = '';
-/** 收起面板时来了新消息，就在按钮上点一下——不然说完话没人知道 */
-let chatUnread = 0;
-/**
- * 聊天面板被拖到哪了（相对出厂位置的像素偏移）。
- *
- * 出厂位置是"钉在视口右下"，这个偏移只在它上面加一层 transform：
- * 换成 left/top 的话，每换一次窗口大小、每换一档缩放，都得重新算一遍基准。
- */
-let chatShift = { x: 0, y: 0 };
-/** 至少留这么多像素在视口里，拖到边上也还能抓回来 */
-const CHAT_EDGE = 8;
-
-const chatSeat = (): ChatSeat => (watching() ? 'watch' : (room?.seat ?? 'A'));
-
-/** 我在这条聊天里的名字：玩家用他那一方的名字，观战就叫"观众" */
-
-/**
- * 聊天面板（一次建好，之后只更新里面的日志）。
- *
- * 为什么不像交接遮罩那样每次重建：里面有一个正在输入的 `<input>`。
- * 重建＝把节点换掉＝焦点丢失、光标回到开头，一边打字一边被"新消息"打断。
- * 所以壳子只建一次，`paintChat` 只改 `.chat-log` 那一块。
- */
-function ensureChatDock(): HTMLElement {
-  if (chatDock) return chatDock;
-  const el = document.createElement('div');
-  el.className = 'chat-dock';
-  el.innerHTML = `
-    <button class="chat-fab" data-chat="toggle" hidden>聊天</button>
-    <section class="chat-panel" hidden aria-label="房间聊天">
-      <header class="chat-head" title="按住这里可以拖动面板">
-        <b>房间聊天</b>
-        <span class="chat-who"></span>
-        <button class="chat-x chat-fold" data-chat="fold" title="折叠：收起来，对方说话时自动展开" aria-label="折叠">–</button>
-        <button class="chat-x chat-mute" data-chat="mute" title="屏蔽发言：不再提示，也不自动展开" aria-label="屏蔽发言">屏蔽</button>
-      </header>
-      <div class="chat-banner" hidden>
-        已屏蔽对方的发言 —— 新消息不会自动弹出，也不会计数。
-        <button class="link-btn" data-chat="unmute" type="button">恢复</button>
-      </div>
-      <div class="chat-log"></div>
-      <form class="chat-send">
-        <input class="chat-input" type="text" maxlength="${CHAT_MAX_LEN}"
-               placeholder="说点什么…（Enter 发送）" autocomplete="off" />
-        <button class="btn btn-sm" type="submit">发送</button>
-      </form>
-      <div class="chat-note"></div>
-    </section>`;
-  document.body.append(el);
-
-  el.addEventListener('click', (e) => {
-    const act = (e.target as HTMLElement).closest<HTMLElement>('[data-chat]')?.dataset.chat;
-    if (act === 'toggle') openChat();
-    if (act === 'fold') foldChat();
-    if (act === 'mute') muteChat();
-    if (act === 'unmute') openChat();
-  });
-
-  // 输入法组字的时候按 Enter 是"选词"，不是"发送"（见 ui/chat-input.ts）
-  const input = el.querySelector<HTMLInputElement>('.chat-input');
-  if (input) bindChatComposer(input, () => void sendChatNow());
-
-  bindChatDrag(el);
-
-  chatDock = el;
-  return el;
-}
-
-/**
- * 让聊天面板能被拖着走。
- *
- * 为什么抓手是标题栏而不是整块面板：面板里有滚动的聊天记录和输入框，
- * 整块可拖会把"选中一句话 / 拖滚动条 / 点输入框"统统变成"挪窗口"。
- * 标题栏上没有别的功能（除了那个 ×，它被排除掉了），是唯一不妨碍任何操作的抓手。
- *
- * 位移只写 `transform`，不碰 right/bottom：出厂位置按视口右下钉着，
- * 改定位属性就得跟着视口尺寸重算，而 transform 是个与基准无关的偏移。
- * 拖动范围夹在视口里，最少留 CHAT_EDGE 个像素——不然一拖就再也抓不回来了。
- */
-function bindChatDrag(el: HTMLElement): void {
-  const panel = el.querySelector<HTMLElement>('.chat-panel');
-  const head = el.querySelector<HTMLElement>('.chat-head');
-  if (!panel || !head) return;
-
-  /**
-   * 拖动开始时的现场：指针位置、面板当时的位置、以及当时的偏移量。
-   *
-   * `l/t` 是**含当前偏移**的位置。用"没偏移的基准"去加位移是错的：
-   * 面板已经被拖过一次之后再拖，它会被拉回基准位置重新起步，看着像"跳了一下"。
-   */
-  let drag: {
-    id: number;
-    x: number;
-    y: number;
-    l: number;
-    t: number;
-    w: number;
-    h: number;
-    sx: number;
-    sy: number;
-  } | null = null;
-
-  const paint = (): void => {
-    panel.style.transform =
-      chatShift.x || chatShift.y ? `translate(${chatShift.x}px, ${chatShift.y}px)` : '';
-  };
-
-  head.addEventListener('pointerdown', (e) => {
-    // 点在 × 上是要关面板，不是要拖
-    if ((e.target as HTMLElement).closest('button')) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const box = panel.getBoundingClientRect();
-    if (box.width <= 0) return; // 还没显示出来，量不到基准
-    drag = {
-      id: e.pointerId,
-      x: e.clientX,
-      y: e.clientY,
-      l: box.left,
-      t: box.top,
-      w: box.width,
-      h: box.height,
-      sx: chatShift.x,
-      sy: chatShift.y,
-    };
-    head.setPointerCapture?.(e.pointerId);
-    panel.classList.add('dragging');
-    // 不拦这一下，标题文字会被顺手选中，拖起来像在划词
-    e.preventDefault();
-  });
-
-  head.addEventListener('pointermove', (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const maxL = Math.max(CHAT_EDGE, window.innerWidth - drag.w - CHAT_EDGE);
-    const maxT = Math.max(CHAT_EDGE, window.innerHeight - drag.h - CHAT_EDGE);
-    const l = Math.min(maxL, Math.max(CHAT_EDGE, drag.l + (e.clientX - drag.x)));
-    const t = Math.min(maxT, Math.max(CHAT_EDGE, drag.t + (e.clientY - drag.y)));
-    chatShift = {
-      x: Math.round(drag.sx + (l - drag.l)),
-      y: Math.round(drag.sy + (t - drag.t)),
-    };
-    paint();
-  });
-
-  const end = (e: PointerEvent): void => {
-    if (!drag || e.pointerId !== drag.id) return;
-    drag = null;
-    panel.classList.remove('dragging');
-    head.releasePointerCapture?.(e.pointerId);
-  };
-  head.addEventListener('pointerup', end);
-  head.addEventListener('pointercancel', end);
-}
-
-/**
- * 把拖过的位置夹回视口。
- *
- * 只在"打开面板"时做一次：窗口可能在上次关掉之后被改小了，
- * 或者手机横竖屏换过，不夹一下面板就有一半在屏幕外，而且抓不回来。
- */
-function clampChatShift(): void {
-  const panel = chatDock?.querySelector<HTMLElement>('.chat-panel');
-  if (!panel || panel.hidden) return;
-  if (!chatShift.x && !chatShift.y) return;
-  const box = panel.getBoundingClientRect();
-  if (box.width <= 0) return;
-  const maxL = Math.max(CHAT_EDGE, window.innerWidth - box.width - CHAT_EDGE);
-  const maxT = Math.max(CHAT_EDGE, window.innerHeight - box.height - CHAT_EDGE);
-  const l = Math.min(maxL, Math.max(CHAT_EDGE, box.left));
-  const t = Math.min(maxT, Math.max(CHAT_EDGE, box.top));
-  const nx = Math.round(chatShift.x + (l - box.left));
-  const ny = Math.round(chatShift.y + (t - box.top));
-  if (nx === chatShift.x && ny === chatShift.y) return;
-  chatShift = { x: nx, y: ny };
-  panel.style.transform = `translate(${nx}px, ${ny}px)`;
-}
-
-/** 显示 / 隐藏聊天入口。跟着 `room` 走——没房间就没有聊天这回事 */
-function renderChatDock(): void {
-  const el = ensureChatDock();
-  const fab = el.querySelector<HTMLElement>('.chat-fab')!;
-  const panel = el.querySelector<HTMLElement>('.chat-panel')!;
-  if (!room) {
-    // 退出房间：把面板收掉，记录清空——换到另一局时不该看见上一局的对话
-    if (chatIsOpen()) foldChat();
-    chatFeed.reset();
-    chatNotice = '';
-    chatUnread = 0;
-  }
-  fab.hidden = !room;
-  panel.hidden = !(room && chatIsOpen());
-  panel.classList.toggle('chat-muted', chatMode === 'muted');
-  const muted = chatMode === 'muted';
-  fab.classList.toggle('is-muted', muted);
-  fab.classList.toggle('has-new', !muted && chatUnread > 0);
-  fab.textContent = muted
-    ? '聊天 · 已屏蔽'
-    : chatUnread > 0
-      ? `聊天 · ${chatUnread}`
-      : '聊天';
-  // 被屏蔽时面板里要有一句话和一个开关：否则玩家只能靠"再点一次那颗按钮"
-  // 去猜自己是不是屏蔽了对方
-  const banner = el.querySelector<HTMLElement>('.chat-banner');
-  if (banner) banner.hidden = !muted;
-}
-
-/** 只重画日志那一块（壳子里的输入框不动） */
-function paintChat(): void {
-  const el = ensureChatDock();
-  const log = el.querySelector<HTMLElement>('.chat-log')!;
-  log.innerHTML = chatLinesHtml(chatFeed.lines, chatSeat());
-  // 贴在底部：新消息进来时不往上翻就等于没看见
-  log.scrollTop = log.scrollHeight;
-  const who = el.querySelector<HTMLElement>('.chat-who');
-  if (who) {
-    who.textContent = room
-      ? `${(watching() ? '观众' : state.players[me()].name)} · 房间 ${room.code}${watching() ? '（观战）' : ''}`
-      : '';
-  }
-  const note = el.querySelector<HTMLElement>('.chat-note');
-  if (note) note.textContent = chatNotice;
-}
-
-function openChat(): void {
-  if (!room) return;
-  chatMode = 'open';
-  saveChatMode(chatMode);
-  chatUnread = 0;
-  renderChatDock();
-  paintChat();
-  // 上次拖到的位置可能已经不在视口里（换过窗口、转过屏幕），先夹回来
-  clampChatShift();
-  chatDock?.querySelector<HTMLInputElement>('.chat-input')?.focus({ preventScroll: true });
-  void pollRoom();
-}
-
-/**
- * 折叠：面板收起来，但**继续拉消息**。
- *
- * 和"屏蔽"的关键差别就在这里——折叠期间必须还在轮询，否则对面说了话，
- * 我们根本不会知道，也就不可能"自动展开"。轮询停不停是这两种模式的分水岭。
- */
-function foldChat(): void {
-  chatMode = 'folded';
-  saveChatMode(chatMode);
-  chatUnread = 0;
-  renderChatDock();
-  if (room && !roomReading) scheduleRoomPoll();
-}
-
-/** 屏蔽发言：停掉轮询、清掉未读，面板也不弹 */
-function muteChat(): void {
-  chatMode = 'muted';
-  saveChatMode(chatMode);
-  chatUnread = 0;
-  if (room && !roomReading) scheduleRoomPoll();
-  renderChatDock();
-}
-
-function acceptOnlineChat(lines: ChatLine[], error?: string): void {
-  if (!room || chatMode === 'muted') return;
-  if (error) {
-    if (error !== chatNotice) {
-      chatNotice = error;
-      paintChat();
-    }
-    return;
-  }
-  if (lines.length === 0) {
-    if (chatNotice) {
-      chatNotice = '';
-      paintChat();
-    }
-    return;
-  }
-  // 水位由这一页推（见 ChatFeed.accept）；这里是唯一推进它的地方
-  const fresh = chatFeed.accept(lines);
-  if (!chatIsOpen()) {
-    // 折叠时：只有**对方**开口才自动展开。自己刚发出去那条（乐观显示）
-    // 也会从服务器拉回来，拿它触发展开就等于"我说话把我自己的面板弹开"。
-    const mine = chatSeat();
-    const foeSpoke = shouldAutoExpand(chatMode, fresh, mine);
-    chatUnread += fresh.length;
-    renderChatDock();
-    if (foeSpoke) {
-      openChat();
-      // 自动展开时给一句话，解释"它为什么自己弹开了"
-      chatNotice = '对方刚发来一条消息，已为你展开';
-      paintChat();
-      return;
-    }
-  }
-  paintChat();
-}
-
-async function sendChatNow(): Promise<void> {
-  const seat = room;
-  if (!seat) return;
-  const input = chatDock?.querySelector<HTMLInputElement>('.chat-input');
-  const raw = input?.value ?? '';
-  // 先问一句"会不会被截"：`maxlength` 是输入框自己在拦，输入法和某些粘贴
-  // 并不总是听话。真超了就不发、把字留在框里——让对面收到半句比拒发更糟。
-  if (chatBodyOverflows(raw)) {
-    chatNotice = `太长了，最多 ${CHAT_MAX_LEN} 字（现在 ${chatBodyLength(raw)} 字）。拆成两条发吧，字还留在框里。`;
-    paintChat();
-    input?.focus();
-    return;
-  }
-  const body = trimChatBody(raw);
-  if (!body) {
-    input?.focus();
-    return;
-  }
-  if (input) input.value = '';
-  const res = await sendChat(seat, body);
-  if (room !== seat) return;
-  if (!res.ok) {
-    // 发失败就把字还回去：重打一遍是最气人的一种失败
-    if (input && !input.value) input.value = body;
-    chatNotice = res.reason ?? '没发出去';
-    paintChat();
-    return;
-  }
-  chatNotice = '';
-  if (res.line) {
-    // 自己这条先显示出来。注意 `adopt` **不推水位**：见 ChatFeed 的注释，
-    // 推了就会跳过别人夹在中间发的那条。
-    chatFeed.adopt(res.line);
-    chatUnread = 0;
-    paintChat();
-    // 顺手补一次增量：自己这条的 id 之前可能还有别人刚发的消息
-    void pollRoom();
-  } else {
-    // 云端没回那一行：立刻增量取一次，别让人对着空白等
-    await pollRoom();
-    paintChat();
-  }
-}
+const roomChat = createRoomChat({
+  getRoom: () => room,
+  getSpeakerName: () => state.players[me()].name,
+  watching,
+  isReadingRoom: () => roomPolling.isReading,
+  pollRoom,
+  scheduleRoomPoll,
+}, pageSignal);
 
 // ---------- 交接遮罩 ----------
 
@@ -10465,7 +8511,7 @@ boardScrollEl.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   // 新手势开始时清掉上一轮拖动遗留的点击抑制。
   suppressClick = false;
-  if (boardZoom <= 1 || e.pointerType === 'touch') return;
+  if (boardViewport.zoom <= 1 || e.pointerType === 'touch') return;
   panning = true;
   panMoved = false;
   panFrom = { id: e.pointerId, x: e.clientX, y: e.clientY, left: boardScrollEl.scrollLeft, top: boardScrollEl.scrollTop };
@@ -10533,163 +8579,14 @@ boardScrollEl.addEventListener('pointerleave', (e) => {
   endPan(e);
 });
 
-/*
- * 滚轮缩放（2026-11-30）。
- *
- * 只绑在 `#board-scroll` 上。右侧卡片有独立的滚动区，事件根本不会冒到这里——
- * 这就是"滚轮在卡片上翻卡片、在棋盘上缩放"的边界，不需要额外判断位置。
- *
- * 复用按钮那套 1× → 1.5× → 2× → 3× 档位，并以**指针所指的位置**为缩放中心：
- * 放大的应该是正在看的那一格，而不是把视口从地图中心推开。
- */
-const WHEEL_STEP_PX = 50;     // 一格鼠标滚轮约 100~120；触控板要累积到这么多
-const WHEEL_IDLE_MS = 220;    // 隔这么久算新手势，别把上一次剩下的累积带过来
-let wheelAccum = 0;
-let wheelLastAt = 0;
-
-function wheelZoom(e: WheelEvent): void {
-  // 弹窗里滚轮归弹窗（面板列表、设置页的滚动）
-  if (document.querySelector('.modal-mask')) return;
-  // deltaMode：0=像素、1=行、2=页。触控板给像素，老式滚轮有的按行。
-  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? boardScrollEl.clientHeight : 1;
-  const delta = e.deltaY * unit;
-  if (!delta) return;
-  e.preventDefault();
-
-  const now = e.timeStamp || performance.now();
-  if (now - wheelLastAt > WHEEL_IDLE_MS) wheelAccum = 0;
-  wheelLastAt = now;
-  wheelAccum += delta;
-  if (Math.abs(wheelAccum) < WHEEL_STEP_PX) return;
-  const dir = wheelAccum < 0 ? 1 : -1; // 向上滚 = 放大
-  wheelAccum = 0;
-
-  const at = zoomIndex() + dir;
-  const target = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at))]!;
-  if (target === boardZoom) return;
-
-  // 先记下"指针下面那一格"在内容里的比例位置，缩完再把它挪回指针下。
-  const rect = boardScrollEl.getBoundingClientRect();
-  const localX = e.clientX - rect.left;
-  const localY = e.clientY - rect.top;
-  const contentX = boardScrollEl.scrollLeft + localX - boardEl.offsetLeft;
-  const contentY = boardScrollEl.scrollTop + localY - boardEl.offsetTop;
-  const ratioX = contentX / Math.max(1, boardEl.offsetWidth);
-  const ratioY = contentY / Math.max(1, boardEl.offsetHeight);
-
-  setZoom(target);
-
-  // setZoom 会把视口搬到相机中心；这里覆盖回去，保证指针下那一点不动。
-  const maxLeft = Math.max(0, boardScrollEl.scrollWidth - boardScrollEl.clientWidth);
-  const maxTop = Math.max(0, boardScrollEl.scrollHeight - boardScrollEl.clientHeight);
-  boardScrollEl.scrollLeft = Math.min(
-    maxLeft,
-    Math.max(0, ratioX * boardEl.offsetWidth + boardEl.offsetLeft - localX),
-  );
-  boardScrollEl.scrollTop = Math.min(
-    maxTop,
-    Math.max(0, ratioY * boardEl.offsetHeight + boardEl.offsetTop - localY),
-  );
-}
-
-boardScrollEl.addEventListener('wheel', wheelZoom, { passive: false });
-
-/*
- * WASD 平移（2026-11-30）。
- *
- * 走的是拖地图那套 `scrollLeft/scrollTop`：到边缘浏览器自己会夹住，
- * 整张图已经适配屏幕时滚动量本来就是 0，按了也不会动。
- * 斜俯视旋转之后仍然是屏幕方向——因为滚动条本来就是屏幕轴。
- */
-const PAN_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
-const PAN_SPEED = 0.9; // px / ms ≈ 900px/s
-const panHeld = new Set<string>();
-let panFrame = 0;
-let panLastAt = 0;
-
-/** 棋盘上是否真有可移动的余量。1× 且整图适配时没有，就别抢这四个键。 */
-function boardCanPan(): boolean {
-  return (
-    boardScrollEl.scrollWidth > boardScrollEl.clientWidth + 1 ||
-    boardScrollEl.scrollHeight > boardScrollEl.clientHeight + 1
-  );
-}
-
-/**
- * 按键该不该由棋盘接管。
- *
- * 输入框、搜索框、输入法组字、弹窗打开时一律还回去：那里 W/A/S/D 是文字，
- * 不是移动镜头。切出窗口（blur）也要停，否则切回来地图还在自己走。
- */
-function panKeysAllowed(e: KeyboardEvent): boolean {
-  if (e.isComposing || e.keyCode === 229) return false;
-  if (e.ctrlKey || e.metaKey || e.altKey) return false;
-  const t = e.target as HTMLElement | null;
-  if (
-    t &&
-    (t instanceof HTMLInputElement ||
-      t instanceof HTMLTextAreaElement ||
-      t instanceof HTMLSelectElement ||
-      t.isContentEditable)
-  ) {
-    return false;
-  }
-  if (document.querySelector('.modal-mask')) return false;
-  return true;
-}
-
-function panTick(now: number): void {
-  if (panHeld.size === 0) {
-    panFrame = 0;
-    panLastAt = 0;
-    return;
-  }
-  // 标签页切回来时 now 会跳一大截，夹住避免一帧冲出半张地图
-  const dt = panLastAt ? Math.min(48, now - panLastAt) : 16;
-  panLastAt = now;
-  const step = PAN_SPEED * dt;
-  let dx = 0;
-  let dy = 0;
-  if (panHeld.has('KeyA')) dx -= step;
-  if (panHeld.has('KeyD')) dx += step;
-  if (panHeld.has('KeyW')) dy -= step;
-  if (panHeld.has('KeyS')) dy += step;
-  if (dx) boardScrollEl.scrollLeft += dx;
-  if (dy) boardScrollEl.scrollTop += dy;
-  panFrame = requestAnimationFrame(panTick);
-}
-
-function stopPan(): void {
-  panHeld.clear();
-  if (panFrame) cancelAnimationFrame(panFrame);
-  panFrame = 0;
-  panLastAt = 0;
-}
-
-window.addEventListener('keydown', (e) => {
-  if (!PAN_CODES.has(e.code)) return;
-  if (!panKeysAllowed(e)) return;
-  if (!boardCanPan()) return;
-  // 滚到头还在按着也要吃掉这个键：否则页面会开始滚动，镜头和页面抢着动
-  e.preventDefault();
-  if (panHeld.has(e.code)) return;
-  panHeld.add(e.code);
-  if (!panFrame) {
-    panLastAt = 0;
-    panFrame = requestAnimationFrame(panTick);
-  }
-});
-
-window.addEventListener('keyup', (e) => {
-  if (!PAN_CODES.has(e.code)) return;
-  panHeld.delete(e.code);
-});
-
-// 切出窗口、切标签页：按住状态全部作废，回来不会继续跑
-window.addEventListener('blur', stopPan);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopPan();
-});
+bindBoardScrollControls({
+  boardEl,
+  boardScrollEl,
+  getBoardZoom: () => boardViewport.zoom,
+  zoomIndex,
+  zoomSteps: ZOOM_STEPS,
+  setZoom,
+}, pageSignal);
 
 /*
  * 笔刷拖动：按下起笔、移动补格、松开提交。
@@ -10935,81 +8832,18 @@ window.addEventListener('keydown', (e) => {
   dispatch({ type: 'END_TURN' });
 });
 
-/*
- * 复盘：拖文件进来。
- *
- * 挂在 window 上而不是棋盘上，因为玩家的第一反应是"把文件拖到窗口里"，
- * 不会先去找一块指定区域。代价是要自己判断"现在该不该接"：
- *   · 进房间了就不接（复盘会和对端提交抢 state）；
- *   · 拖的不是文件（拖的是选中的文字、图片）就放行，别抢浏览器的默认行为。
- */
-let dragDepth = 0;
-const hasFiles = (e: DragEvent): boolean => !!e.dataTransfer && Array.from(e.dataTransfer.types ?? []).includes('Files');
+const pickReplayFile = bindReplayFileInput({
+  appEl,
+  enterReplay,
+  inRoom: () => room !== null,
+}, pageSignal);
 
-window.addEventListener('dragenter', (e) => {
-  if (!hasFiles(e) || room) return;
-  dragDepth += 1;
-  appEl.classList.add('dropping');
-});
-window.addEventListener('dragover', (e) => {
-  if (!hasFiles(e) || room) return;
-  // 不 preventDefault 的话浏览器会拿文件当导航（直接打开那个 json），页面就没了
-  e.preventDefault();
-  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-});
-window.addEventListener('dragleave', () => {
-  dragDepth = Math.max(0, dragDepth - 1);
-  if (dragDepth === 0) appEl.classList.remove('dropping');
-});
-window.addEventListener('drop', (e) => {
-  dragDepth = 0;
-  appEl.classList.remove('dropping');
-  if (!hasFiles(e) || room) return;
-  e.preventDefault();
-  const file = e.dataTransfer?.files?.[0];
-  if (file) void importReplayFile(file);
-});
-
-/*
- * 复盘快捷键。
- *
- * 单独一个监听、而且在**复盘时才接管**：左/右/空格/Home/End 在别的地方
- * 各有各的用处（比如空格是上帝模式的"结束回合"），不能全局抢。
- */
-window.addEventListener('keydown', (e) => {
-  if (!replay) return;
-  const t = e.target as HTMLElement | null;
-  if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable)) return;
-  switch (e.key) {
-    case 'ArrowLeft':
-      e.preventDefault();
-      replayStepBy(-1);
-      return;
-    case 'ArrowRight':
-      e.preventDefault();
-      replayStepBy(1);
-      return;
-    case ' ':
-    case 'Spacebar':
-      // 焦点在按钮上时空格是"按这个按钮"，不是"播放"——那条规矩和上帝模式一致
-      if (t instanceof HTMLButtonElement) return;
-      e.preventDefault();
-      replayTogglePlay();
-      return;
-    case 'Home':
-      e.preventDefault();
-      replayStepBy(-replay.applied);
-      return;
-    case 'End':
-      e.preventDefault();
-      replayStepBy(replay.applied);
-      return;
-    case 'Escape':
-      e.preventDefault();
-      exitReplay();
-      return;
-  }
-});
+bindReplayShortcuts({
+  getReplay: () => replay,
+  replayStepBy: replayPlayback.replayStepBy,
+  replayTogglePlay: replayPlayback.replayTogglePlay,
+  exitReplay,
+}, pageSignal);
 
 /*
  * 新对局快捷键：Alt + N（设置里写着，见 `settingsHtml`）。
@@ -11040,36 +8874,17 @@ window.addEventListener('keydown', (e) => {
   handleAction('new-match', document.body);
 });
 
-/*
- * 复盘进度条。
- *
- * `input` 是拖动过程中连续触发的（跟手），`change` 是松手那一下。
- * 拖动期间把 `replaySeeking` 立起来，render 就不再去改 slider.value——
- * 不然每一帧都会把滑块拽回上一格，手感是"拖不动"。
- */
-replayEl.addEventListener('input', (e) => {
-  const el = e.target as HTMLInputElement | null;
-  if (!replay || !el || el.dataset.act !== 'rp-seek') return;
-  replaySeeking = true;
-  replayStopTimer();
-  replayPlaying = false;
-  replayGoto(Number(el.value));
-});
-const endSeek = (): void => {
-  replaySeeking = false;
-};
-replayEl.addEventListener('change', endSeek);
-replayEl.addEventListener('pointerup', endSeek);
-replayEl.addEventListener('pointercancel', endSeek);
+replayPlayback.bindReplaySlider(replayEl);
 
 boardEl.addEventListener('pointerdown', (event) => {
   touchCombatInput = event.pointerType === 'touch' || event.pointerType === 'pen';
 });
 
 function previewHoveredCombat(event: MouseEvent): void {
-  if (touchCombatInput || combatAim?.pinned || !selectedId || !myTurn() || watching() || replay ||
-    state.config.commanderMode || godMode() || starOpen || pendingSkill || buildPlan ||
-    spawnPlan || loadPlan || unloadPlan || forceMode === 'move') return;
+  const unitId = selectedUnitId();
+  if (touchCombatInput || boardOperation.combatAim?.pinned || !unitId || !myTurn() || watching() || replay ||
+    state.config.commanderMode || godMode() || starOpen || boardOperation.pendingSkill || boardOperation.buildPlan ||
+    boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan || boardOperation.forceMode === 'move') return;
   const coords = coordsFromEvent(event);
   if (!coords) return;
   const known = viewNow();
@@ -11077,140 +8892,33 @@ function previewHoveredCombat(event: MouseEvent): void {
   const target = known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
     known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
       coversTile(known.state, unit, coords.x, coords.y));
-  const attacker = known.state.units.find((unit) => unit.id === selectedId);
+  const attacker = selectedUnit(known.state);
   const city = attacker && known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
     canSiegeAt(known.state, attacker, entry, coords.x, coords.y));
   const action: CombatAction | null = target
-    ? { type: 'ATTACK', unitId: selectedId, targetId: target.id, x: coords.x, y: coords.y }
-    : city ? { type: 'ATTACK', unitId: selectedId, targetId: city.id, x: coords.x, y: coords.y } : null;
+    ? { type: 'ATTACK', unitId, targetId: target.id, x: coords.x, y: coords.y }
+    : city ? { type: 'ATTACK', unitId, targetId: city.id, x: coords.x, y: coords.y } : null;
   if (action) showCombatPreview(action, false);
   else clearCombatPreview();
 }
-// ---------- 斜俯视 360° 水平旋转（鼠标右键或中键拖拽，按 rAF 合批保证 60fps 丝滑） ----------
-let angleOrbit: {
-  id: number;
-  button: number;
-  x: number;
-  yaw: number;
-  moved: boolean;
-} | null = null;
-let orbitRaf = 0;
-let pendingOrbitYaw: number | null = null;
-let lastMiddleClickAt = 0;
-
-function flushOrbitFrame(): void {
-  orbitRaf = 0;
-  if (pendingOrbitYaw === null) return;
-  const targetYaw = pendingOrbitYaw;
-  pendingOrbitYaw = null;
-  const center = boardZoom > 1 ? boardCamera() : null;
-  const updated = setAngledBoardCamera(boardEl, {
-    yaw: targetYaw,
-    tilt: DEFAULT_ANGLED_CAMERA.tilt,
-  });
-  if (updated) {
-    angledCam = updated;
-    boardDirty = true;
-    fitBoard();
-    if (center) centerBoardCamera(center);
-    syncAngleControls();
-    showAngleHud(formatAngleHud(angledCam));
-  }
-}
-
-boardScrollEl.addEventListener('mousedown', (e) => {
-  if ((e.button === 1 || e.button === 2) && boardEl.classList.contains('has-angled-view')) {
-    e.preventDefault();
-  }
-});
-
-boardScrollEl.addEventListener('auxclick', (e) => {
-  if (e.button === 1 && boardEl.classList.contains('has-angled-view')) {
-    e.preventDefault();
-  }
-});
-
-boardScrollEl.addEventListener('contextmenu', (e) => {
-  if (boardEl.contains(e.target as Node) || boardEl.classList.contains('has-angled-view')) {
-    e.preventDefault();
-  }
-});
-boardEl.addEventListener('dragstart', (event) => event.preventDefault());
-
-boardScrollEl.addEventListener('pointerdown', (e) => {
-  if ((e.button !== 1 && e.button !== 2) || !boardEl.classList.contains('has-angled-view')) return;
-  e.preventDefault();
-  angleOrbit = {
-    id: e.pointerId,
-    button: e.button,
-    x: e.clientX,
-    yaw: angledCam.yaw,
-    moved: false,
-  };
-  boardScrollEl.setPointerCapture?.(e.pointerId);
-  boardScrollEl.classList.add('orbiting');
-  setAngledBoardHover(boardEl, null);
-  showAngleHud(formatAngleHud(angledCam));
-});
-
-boardScrollEl.addEventListener('pointermove', (e) => {
-  if (!angleOrbit || e.pointerId !== angleOrbit.id) return;
-  const dx = e.clientX - angleOrbit.x;
-  if (!angleOrbit.moved && Math.abs(dx) >= 3) angleOrbit.moved = true;
-  pendingOrbitYaw = angleOrbit.yaw + dx * 0.0075;
-  if (!orbitRaf) {
-    orbitRaf = window.requestAnimationFrame(flushOrbitFrame);
-  }
-  e.preventDefault();
-});
-
-const endAngleOrbit = (e: PointerEvent): void => {
-  if (!angleOrbit || e.pointerId !== angleOrbit.id) return;
-  const wasMoved = angleOrbit.moved;
-  const btn = angleOrbit.button;
-  angleOrbit = null;
-  if (orbitRaf) {
-    window.cancelAnimationFrame(orbitRaf);
-    orbitRaf = 0;
-  }
-  if (pendingOrbitYaw !== null) flushOrbitFrame();
-  boardScrollEl.classList.remove('orbiting');
-  if (boardScrollEl.hasPointerCapture?.(e.pointerId)) {
-    boardScrollEl.releasePointerCapture(e.pointerId);
-  }
-  if (wasMoved) {
-    saveAngledCam();
-    showAngleHud(formatAngleHud(angledCam), 900);
-  } else if (btn === 1) {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - lastMiddleClickAt < 380) {
-      lastMiddleClickAt = 0;
-      resetBoardAngle();
-    } else {
-      lastMiddleClickAt = now;
-      showAngleHud('按住右键或中键横向拖转 360° · 双击中键复位', 1500);
-    }
-  }
-};
-boardScrollEl.addEventListener('pointerup', endAngleOrbit);
-boardScrollEl.addEventListener('pointercancel', endAngleOrbit);
+boardRotation.bindAngleOrbit(pageSignal);
 
 boardEl.addEventListener('mouseover', previewHoveredCombat);
 boardEl.addEventListener('mousemove', (event) => {
   if (!boardEl.classList.contains('has-angled-view')) return;
-  if (angleOrbit) return;
+  if (boardRotation.orbiting) return;
   const coords = coordsFromEvent(event);
   setAngledBoardHover(boardEl, coords);
   previewHoveredCombat(event);
   // 选点技能在斜俯视画布上同样实时预览落点
-  const pending = pendingSkill;
+  const pending = boardOperation.pendingSkill;
   if (pending && pending.targeting === 'point' && coords) {
     const key = `${coords.x},${coords.y}`;
-    if (key !== skillAimKey) {
+    if (key !== boardOperation.skillAimKey) {
       const caster = state.units.find((u) => u.id === pending.unitId);
       const previewer = SKILL_PREVIEWERS[pending.skillId];
       if (caster && previewer) {
-        skillAimKey = key;
+        boardOperation.skillAimKey = key;
         skillThreatTiles = previewer({
           state,
           view: boardStateOf(state, caster),
@@ -11225,14 +8933,14 @@ boardEl.addEventListener('mousemove', (event) => {
 
 boardWrapEl.addEventListener('mouseleave', () => {
   setAngledBoardHover(boardEl, null);
-  if (!combatAim?.pinned) clearCombatPreview();
+  if (!boardOperation.combatAim?.pinned) clearCombatPreview();
 });
 
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || document.querySelector('.modal-mask, .title-screen')) return;
-  if (!combatAim && !combatInspectMode) return;
+  if (!boardOperation.combatAim && !boardOperation.combatInspectMode) return;
   clearCombatPreview();
-  combatInspectMode = false;
+  boardOperation.combatInspectMode = false;
   render();
 });
 
@@ -11261,33 +8969,33 @@ boardEl.addEventListener('mouseout', (e) => {
  * 换格才重算：同一格里 mousemove 会连发几十次，没必要每次都跑一遍预览再重绘。
  */
 boardEl.addEventListener('mouseover', (e) => {
-  const pending = pendingSkill;
+  const pending = boardOperation.pendingSkill;
   if (!pending || pending.targeting !== 'point') return;
   const tile = (e.target as HTMLElement | null)?.closest<HTMLElement>('.tile');
   if (!tile) return;
   const x = Number(tile.dataset.x);
   const y = Number(tile.dataset.y);
   const key = `${x},${y}`;
-  if (key === skillAimKey) return;
+  if (key === boardOperation.skillAimKey) return;
 
   const caster = state.units.find((u) => u.id === pending.unitId);
   const previewer = SKILL_PREVIEWERS[pending.skillId];
   if (!caster || !previewer) return;
-  skillAimKey = key;
+  boardOperation.skillAimKey = key;
   skillThreatTiles = previewer({ state, view: boardStateOf(state, caster), self: caster, target: { x, y } });
   render();
 });
 
 boardEl.addEventListener('mouseout', (e) => {
-  if (!pendingSkill || pendingSkill.targeting !== 'point') return;
+  if (!boardOperation.pendingSkill || boardOperation.pendingSkill.targeting !== 'point') return;
   // 在格子之间移动不算离开棋盘：relatedTarget 还在棋盘里，预览就该留着
   const to = (e as MouseEvent).relatedTarget as Node | null;
   if (to && boardEl.contains(to)) return;
   // 离开棋盘不清空，而是退回"基础范围"（落点=自己）。技能还端着，
   // 射程就该一直看得见——清空会让人误以为技能已经取消了。
-  const caster = state.units.find((u) => u.id === pendingSkill!.unitId);
-  const previewer = SKILL_PREVIEWERS[pendingSkill.skillId];
-  skillAimKey = '';
+  const caster = state.units.find((u) => u.id === boardOperation.pendingSkill!.unitId);
+  const previewer = SKILL_PREVIEWERS[boardOperation.pendingSkill.skillId];
+  boardOperation.skillAimKey = '';
   skillThreatTiles =
     caster && previewer
       ? previewer({
@@ -11304,65 +9012,12 @@ let resizeTimer = 0;
 window.addEventListener('resize', () => {
   window.clearTimeout(resizeTimer);
   resizeTimer = window.setTimeout(() => render(), 120);
-});
+}, { signal: pageSignal });
 
 // 尺寸变化走观察者，不必每帧去量（见 watchBoardResize）
-watchBoardResize();
+watchBoardResize(pageSignal);
 
 // ---------- 启动 ----------
-
-/**
- * 白屏兜底。
- *
- * 启动是整套界面里唯一"一炸就什么都没了"的地方：state 从存档读出来可能是脏的，
- * 兵种表对不上存档里的 id 时 `utype` 会直接 throw，而 `render()` 要给每个棋子
- * 查兵种——一抛错，页面上一个字都不会出现。
- *
- * 玩家那边看到的就是白屏：没有提示、没有按钮，不知道是网断了、站点挂了、
- * 还是自己点坏了，只知道"登不上去了"。这是最糟糕的失败方式。
- *
- * 所以这里必须做两件事：把错误**显示出来**，并且留一条**一定能进来**的路。
- */
-function fatalBanner(err: unknown, title = '启动出错'): void {
-  const msg = err instanceof Error ? err.message : String(err);
-  console.error('[时代与回旋镖]', title, err);
-  if (document.getElementById('fatal-banner')) return;
-
-  const box = document.createElement('div');
-  box.id = 'fatal-banner';
-  box.className = 'fatal-banner';
-  const head = document.createElement('div');
-  head.className = 'fatal-title';
-  head.textContent = `${title}，页面没能启动`;
-  const body = document.createElement('div');
-  body.className = 'fatal-msg';
-  body.textContent = msg;
-  const hint = document.createElement('div');
-  hint.className = 'fatal-hint';
-  hint.textContent = '详情在浏览器控制台。旧存档已另存一份（warchess:match:v1.broken），不会丢。';
-  const actions = document.createElement('div');
-  actions.className = 'fatal-actions';
-  const reset = document.createElement('button');
-  reset.className = 'btn btn-sm';
-  reset.textContent = '清空本机存档并重开';
-  reset.addEventListener('click', () => {
-    try {
-      for (const k of Object.keys(localStorage)) {
-        if (k.startsWith('warchess:match')) localStorage.removeItem(k);
-      }
-    } catch {
-      // 隐私模式写不了就算了
-    }
-    location.reload();
-  });
-  const reload = document.createElement('button');
-  reload.className = 'btn btn-sm btn-quiet';
-  reload.textContent = '刷新页面';
-  reload.addEventListener('click', () => location.reload());
-  actions.append(reset, reload);
-  box.append(head, body, actions, hint);
-  document.body.prepend(box);
-}
 
 /**
  * 先尝试"修"存档，而不是直接扔掉。
@@ -11394,27 +9049,23 @@ function repairLoadedState(): number {
  * 宁可丢掉一局，也不能让人卡在进不去的白屏上——前者是可惜，后者是断绝。
  */
 function recoverFromBadSave(err: unknown): void {
-  console.error('[时代与回旋镖] 存档读不动了，改开新局', err);
+  console.error('[时代与回旋镖] 存档读不动了', err);
+  const fromRoom = room !== null;
   try {
-    backupMatch();
-  } catch {
-    // 隐私模式写不了，忽略
-  }
-  try {
-    clearMatch();
-    detachRoom();
-  } catch {
-    // 同上
-  }
-  try {
-    state = createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+    let backedUp = false;
+    if (fromRoom) detachRoom();
+    else {
+      backedUp = backupMatch();
+      clearMatch();
+    }
+    replaceMatchState((fromRoom ? loadMatch() : null) ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
     refreshMemory(state);
-    saveMatch(state);
+    if (!fromRoom) persistMatch();
     render();
-    toast('上一局的存档读不出来，已经为你新开一局（旧存档留在本机）');
-    return;
+    if (fromRoom) toast('房间存档读取失败，已返回本机对局');
+    else toast(backedUp ? '存档读取失败，已备份并新开一局' : '存档读取失败，已新开一局');
   } catch (err2) {
-    fatalBanner(err2, '存档已重置但仍然出错');
+    fatalBanner(err2, '恢复对局失败');
   }
 }
 
@@ -11437,8 +9088,8 @@ function dropStaleSelfControl(): void {
   const next = { ...(state.aiControl ?? {}) };
   delete next[me()];
   state.aiControl = Object.keys(next).length > 0 ? next : undefined;
-  aiToken += 1;
-  saveMatch(state);
+  invalidateAiRun();
+  persistMatch();
   toast('已收回你的托管：这一局由你自己操作');
 }
 
@@ -11451,13 +9102,13 @@ try {
   if (state.version !== 4) {
     clearMatch();
     detachRoom();
-    state = createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits());
+    replaceMatchState(createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
     resuming = false;
   }
 
   const patched = resuming ? 0 : repairLoadedState();
   if (!resuming) refreshMemory(state);
-  if (bootSave && !resuming) saveMatch(state);
+  if (bootSave && !resuming) persistMatch();
   render();
   dropStaleSelfControl();
   if (patched > 0) {
@@ -11473,21 +9124,32 @@ kickAiIfNeeded();
 
 // 回到这个页面、或者切回这个标签页时，先问一句对面走完没有——
 // 轮询是兜底，用户切回来那一下才是真正会被感知到的时机。
-window.addEventListener('focus', () => void pollRoom());
+window.addEventListener('focus', () => void pollRoom(), { signal: pageSignal });
 function saveBeforeLeavingPage(): void {
   flushMatchSave();
   rememberMatchCamera();
 }
 
-window.addEventListener('pagehide', saveBeforeLeavingPage);
+function disposePageControllers(): void {
+  invalidateAiRun();
+  resetCommanderRun();
+  roomRequests.invalidate();
+  window.clearTimeout(resizeTimer);
+  pageControllers.abort();
+}
+
+window.addEventListener('pagehide', (event) => {
+  saveBeforeLeavingPage();
+  // 进入浏览器返回缓存时，后续可能恢复这一页。
+  if (event.persisted === false) disposePageControllers();
+}, { signal: pageSignal });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void pollRoom();
   else if (document.visibilityState === 'hidden') {
-    window.clearTimeout(roomTimer);
-    roomTimer = 0;
+    roomPolling.clearRoomPollTimer();
     saveBeforeLeavingPage();
   }
-});
+}, { signal: pageSignal });
 
 // 邀请链接 ?room=CODE：点开就直接入座，不用再填一遍代码
 const invited = normalizeCode(new URLSearchParams(location.search).get('room') ?? '');
@@ -11602,7 +9264,7 @@ function openSettings(): void {
 
     mask.innerHTML = settingsHtml({
       theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
-      angledBoard: preferAngledBoard,
+      angledBoard: boardRotation.prefersAngled,
       canAngle: canUseAngledBoard(),
       motionPreference: currentUiMotionPreference(),
       chime: chimeVolume,
@@ -11619,7 +9281,7 @@ function openSettings(): void {
           ? window.matchMedia('(max-width: 640px)').matches
           : window.innerWidth <= 640,
       fog: state.fog !== false,
-      blackout: state.config.expansionIds.includes('blackout'),
+      blackout: hidesTerrainInFog(state.config.expansionIds),
       roomCode: room?.code ?? null,
     });
 
@@ -11666,19 +9328,7 @@ function openSettings(): void {
     }
     if (act === 'set-board-angle') {
       const next = el!.dataset.angle === 'angled';
-      if (preferAngledBoard !== next) {
-        preferAngledBoard = next;
-        try { localStorage.setItem(ANGLED_BOARD_KEY, preferAngledBoard ? '1' : '0'); } catch {}
-        const url = new URL(location.href);
-        if (url.searchParams.has('view')) {
-          url.searchParams.set('view', preferAngledBoard ? 'angled' : 'flat');
-          history.replaceState(history.state, '', url);
-        }
-        clearCombatPreview();
-        clearActionFeedback();
-        boardDirty = true;
-        render();
-      }
+      boardRotation.setAngledBoardPreference(next);
       paint();
       return;
     }

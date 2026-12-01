@@ -151,7 +151,7 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
   const warns: string[] = [];
   const size = Math.max(6, Math.round(r.board?.w ?? r.config?.size ?? 12));
   const startEra = Math.round(r.startEra ?? r.config?.startEra ?? 1);
-  const playerCount = Math.min(4, Math.max(2, Math.round(r.playerCount ?? r.config?.playerCount ?? 2))) as 2 | 3 | 4;
+  const playerCount = Math.min(6, Math.max(2, Math.round(r.playerCount ?? r.config?.playerCount ?? 2))) as 2 | 3 | 4 | 5 | 6;
   const expansions = r.expansions ?? r.config?.expansionIds ?? [];
 
   if (r.config) {

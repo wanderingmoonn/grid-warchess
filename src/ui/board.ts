@@ -21,6 +21,7 @@ import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
  * 在真机上等于把整套布局同步重算一遍，比动画本身贵得多。
  */
 
+import { hidesTerrainInFog } from '../core/blackout.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { markKindOf } from '../core/mark-registry.ts';
 import { unitStatBits } from '../core/info.ts';
@@ -637,7 +638,7 @@ export function renderBoard(
   // 浓雾（blackout 扩展）：连地形都不给看。
   // 基础规则的雾只遮单位，地图本身永远可见；这个扩展把"地图"也遮掉——
   // 视野外只剩一片黑，城市要侦察到才画得出来。
-  const blackout = s.fog && s.config.expansionIds.includes('blackout');
+  const blackout = s.fog && hidesTerrainInFog(s.config.expansionIds);
   el.classList.toggle('blackout', blackout);
 
   const visibleSet = new Set(view.visible);
@@ -671,9 +672,11 @@ export function renderBoard(
   // 这一下刚打出去的格子：过一会儿由调用方清掉，这里只负责画出来
   const flashSet = ui.heatFlash ?? null;
   const targetPositions = new Set<number>();
-  for (const id of ui.targets) {
-    const u = s.units.find((x) => x.id === id);
-    if (u) targetPositions.add(u.y * s.w + u.x);
+  if (ui.targets.length > 0) {
+    const targetIds = new Set(ui.targets);
+    for (const unit of s.units) {
+      if (targetIds.has(unit.id)) targetPositions.add(unit.y * s.w + unit.x);
+    }
   }
 
   // ---- 格子 ----
@@ -737,8 +740,8 @@ export function renderBoard(
     tileLayers.set(tilesEl, layer);
   }
 
-  const { terrain, uiLayout } = el.ownerDocument.documentElement.dataset;
-  if (terrain === 'on' && uiLayout !== 'classic') {
+  const { terrain } = el.ownerDocument.documentElement.dataset;
+  if (terrain === 'on') {
     const hillMask = dispTerrain.map((kind) => {
       if (kind === 'hill') return '1';
       return kind === 'mountain' || kind === 'plateau' ? '2' : '0';

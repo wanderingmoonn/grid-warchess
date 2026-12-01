@@ -124,6 +124,7 @@ const ANTI_SHIP: AbilityDef = {
  */
 const STEALTH: AbilityDef = {
   id: 'af-stealth',
+  aiValue: { bonus: 0.08 },
   name: '隐身',
   summary:
     '迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新隐身。',
@@ -712,6 +713,7 @@ export function recoverToCarrier(state: GameState, carrier: Unit, plane: Unit): 
  */
 export const AIR: Expansion = {
   id: 'air',
+  draftGroup: 'air',
   name: '空军',
   blurb: '从侦察气球到喷气机，能上航母甲板。',
   scale: 'large',

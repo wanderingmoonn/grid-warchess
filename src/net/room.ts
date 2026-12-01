@@ -1,5 +1,6 @@
 import type { createWorkBuddyCloud } from '@tencent-ai/workbuddy-cloud-sdk';
 
+import { PLAYER_ORDER } from '../core/types.ts';
 import type { Action, GameState, PlayerId } from '../core/types.ts';
 import type { RoomChatRow } from './chat.ts';
 import { CLOUD_CONFIG } from './cloud-config.ts';
@@ -185,7 +186,7 @@ export async function connectRoom(code: string, watchOnly = false, saved?: RoomS
   if (!watchOnly) {
     const remembered = saved && !saved.spectator ? saved : null;
     const token = remembered?.token ?? newToken();
-    const all: Seat[] = ['A', 'B', 'C', 'D'];
+    const all: Seat[] = PLAYER_ORDER.map((seat) => seat as Seat);
     const available = all.slice(0, room.playerCount).filter((seat) => !room.aiSeats.includes(seat));
     const order = remembered && available.includes(remembered.seat)
       ? [remembered.seat, ...available.filter((seat) => seat !== remembered.seat)] : available;
@@ -215,38 +216,50 @@ export function undoRoomAction(seat: RoomSeat, revision: number): Promise<RoomSn
   return roomApi(seat.code, 'undo', { token: seat.token, revision });
 }
 
-export interface RoomPollTicket {
+export interface RoomRequestTicket {
+  readonly generation: symbol;
+}
+
+export interface RoomPollTicket extends RoomRequestTicket {
   poll: number;
   write: number;
 }
 
 export class RoomRequestGate {
+  private generation = Symbol();
   private pollSeq = 0;
   private writeSeq = 0;
-  private activeWrites = 0;
+  private readonly activeWrites = new Set<RoomRequestTicket>();
 
   beginPoll(): RoomPollTicket {
-    return { poll: ++this.pollSeq, write: this.writeSeq };
+    return { generation: this.generation, poll: ++this.pollSeq, write: this.writeSeq };
   }
 
-  beginWrite(): void {
+  beginWrite(): RoomRequestTicket {
+    const ticket = { generation: this.generation };
     this.writeSeq += 1;
-    this.activeWrites += 1;
+    this.activeWrites.add(ticket);
+    return ticket;
   }
 
-  endWrite(): void {
-    this.activeWrites = Math.max(0, this.activeWrites - 1);
+  endWrite(ticket: RoomRequestTicket): void {
+    this.activeWrites.delete(ticket);
   }
 
-  /** 进房、退房或换房时，让所有在途旧响应失效 */
+  /** 进房、退房或换房时，丢弃旧响应和旧会话的写入锁。 */
   invalidate(): void {
-    this.pollSeq += 1;
-    this.writeSeq += 1;
+    this.generation = Symbol();
+    this.activeWrites.clear();
+  }
+
+  isCurrent(ticket: RoomRequestTicket): boolean {
+    return ticket.generation === this.generation;
   }
 
   canApply(ticket: RoomPollTicket): boolean {
     return (
-      this.activeWrites === 0 &&
+      this.isCurrent(ticket) &&
+      this.activeWrites.size === 0 &&
       ticket.poll === this.pollSeq &&
       ticket.write === this.writeSeq
     );

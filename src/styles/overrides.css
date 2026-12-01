@@ -1,0 +1,2581 @@
+/* ---------------------------------------------------------------------------
+ * 复盘条
+ *
+ * 和指挥官栏同一个槽、同一套排版语言：它俩都是"顶栏下面那一条说明现状 + 下手"
+ * 的东西，长成两个样子只会让人以为它们是两种模式。
+ *
+ * 唯一的形态差别是多了一整行进度条：复盘的主操作是"往回拖"，那个控件必须够宽。
+ * ------------------------------------------------------------------------- */
+.replay-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 8px 18px 10px;
+  border-bottom: 1px solid var(--line);
+  /* 和普通对局区分开：复盘条用统一磨砂层，浅深色主题都保持柔和对比 */
+  background: var(--hud-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.replay-bar[hidden] {
+  display: none;
+}
+
+.rp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rp-badge {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--a-fill);
+  color: #fff;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.5px;
+}
+
+.rp-name {
+  font-weight: 600;
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rp-meta {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+.rp-pos {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  font-size: var(--fs-body);
+}
+
+.rp-pos b {
+  color: var(--text);
+  font-size: var(--fs-h2);
+}
+
+.rp-pos i {
+  font-style: normal;
+  color: var(--text-3);
+}
+
+.rp-spacer {
+  flex: 1 1 auto;
+}
+
+.rp-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rp-chip {
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.rp-chip.active {
+  border-color: var(--a);
+  background: var(--a-soft);
+  color: var(--a);
+  font-weight: 600;
+}
+
+.rp-seek input[type='range'] {
+  width: 100%;
+  /* 滑块要粗一点：复盘是按步挪的，一年也点不到准位置，手指得能压住 */
+  height: 22px;
+  accent-color: var(--a);
+}
+
+.rp-warn {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--surface-warm);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.rp-warn b {
+  flex: 0 0 auto;
+  color: var(--price);
+}
+
+/*
+ * 拖文件进来时的整页提示。
+ *
+ * 盖在棋盘上而不是只提示"拖到这儿"：玩家不知道哪块能接，所以能接的就是整页。
+ * 虚线框 + 半透明底，既不挡住局面也能一眼看出"现在松手就会接"。
+ */
+#app.dropping::after {
+  content: '松手就用这份对局数据复盘';
+  position: fixed;
+  inset: 12px;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px dashed var(--a);
+  border-radius: 14px;
+  background: rgba(47, 110, 168, 0.08);
+  color: var(--a);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .replay-bar {
+    padding: 6px 12px 8px;
+  }
+
+  .rp-meta,
+  .rp-name {
+    max-width: 14ch;
+  }
+}
+
+/* ── 新手教程：教练层 ──
+ *
+ * 卡片挂在 body 上、固定在底部居中：它的位置唯一要满足的条件是"不挡棋盘中间"，
+ * 因为所有要点的东西都在棋盘和右侧面板上。层级取 75——高于棋盘上的小浮件和
+ * toast（60），低于模态框（100），和首页那套层级约定一致。
+ */
+.tut-card {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 75;
+  width: min(560px, calc(100vw - 20px));
+  box-sizing: border-box;
+  padding: 14px 16px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(43, 40, 35, 0.18);
+  color: var(--text);
+}
+
+.tut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.tut-step {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+}
+
+.tut-skip {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.tut-skip:hover { color: var(--text); }
+
+.tut-title {
+  margin: 0 0 6px;
+  font-size: var(--fs-h1);
+  line-height: 1.3;
+}
+
+.tut-body {
+  margin: 0 0 12px;
+  font-size: var(--fs-md);
+  line-height: 1.7;
+  color: var(--text-2);
+  /* 正文里用 \n 分段：新手读两行就够，写成一坨没人看 */
+  white-space: pre-line;
+}
+
+.tut-foot {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* 高亮圈：画在格子内侧，不动布局；闪烁是为了"这一格可以被点"这件事能被余光看见 */
+.tut-ring {
+  outline: 3px solid var(--warn-deep);
+  outline-offset: -3px;
+  animation: tut-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes tut-pulse {
+  0%, 100% { outline-color: rgba(216, 137, 43, 0.95); }
+  50% { outline-color: rgba(216, 137, 43, 0.35); }
+}
+
+/* ── 新手教程：整座敌城的红框 ──
+ *
+ * 挂在城市自己的 `.city-block` 上（那块本来就是一座城的整框），而不是给四个格子
+ * 各描一圈——逐格描边的边框会落在格子交界处，中央还会拉出一个十字，看着像把城
+ * 切成了四块。这里只换颜色、加粗、加一点外发光。
+ */
+.city-block.tut-city-ring {
+  border-color: var(--danger-ring);
+  border-width: 3px;
+  box-shadow: 0 0 0 3px rgba(217, 72, 63, 0.16);
+  animation: tut-city-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes tut-city-pulse {
+  0%, 100% { border-color: var(--danger-ring); box-shadow: 0 0 0 3px rgba(217, 72, 63, 0.16); }
+  50% { border-color: rgba(217, 72, 63, 0.55); box-shadow: 0 0 0 6px rgba(217, 72, 63, 0.06); }
+}
+
+/* 自家城的教程框用琥珀色：和"敌城红框"分开，也和红方自身的红色边不撞色 */
+.city-block.tut-city-ring-own {
+  border-color: var(--warn-deep);
+  border-width: 3px;
+  box-shadow: 0 0 0 3px rgba(216, 137, 43, 0.18);
+  animation: tut-city-pulse-own 1.2s ease-in-out infinite;
+}
+
+@keyframes tut-city-pulse-own {
+  0%, 100% { border-color: var(--warn-deep); box-shadow: 0 0 0 3px rgba(216, 137, 43, 0.18); }
+  50% { border-color: rgba(216, 137, 43, 0.55); box-shadow: 0 0 0 6px rgba(216, 137, 43, 0.08); }
+}
+
+html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-block.tut-city-ring-own) {
+  animation: none;
+}
+
+/* ── 战报卡 ──
+ * 层级 96：盖住棋盘和教程卡片（75），低于通用模态框（100）——它是"看结果"，
+ * 任何时候都不该挡住真正需要交互的对话框。
+ */
+.bc-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(30, 28, 24, 0.45);
+}
+
+.bc-box {
+  width: min(760px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 14px 16px 12px;
+  background: var(--panel);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(30, 28, 24, 0.28);
+}
+
+.bc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.bc-close {
+  border: 0;
+  background: none;
+  padding: 2px 6px;
+  font-size: var(--fs-xl);
+  line-height: 1;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.bc-close:hover { color: var(--text); }
+
+.bc-img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+/* 画不出图的环境（jsdom / 老浏览器）退回纯文字，也要能读 */
+.bc-fallback {
+  margin: 0;
+  padding: 12px;
+  background: var(--panel-2);
+  border-radius: 10px;
+  font-size: var(--fs-body);
+  line-height: 1.7;
+  color: var(--text-2);
+  white-space: pre-line;
+}
+
+.bc-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+/* 提示放在按钮**上面**：按钮是这张卡的最后一件东西，贴着底边才像"操作区" */
+.bc-tip { margin: 10px 0 0; }
+
+/* 顶部信息卡里的「撤回一步」。
+   它原来紧贴在「结束回合」下面：两颗按钮一个整行、一个半行，上下相邻，
+   而"走完了"和"退回上一步"点错的代价完全不对等。挪到顶栏之后靠这条留白
+   和下面那排玩家信息分开，别让人再把它当成回合按钮的一部分。 */
+.undo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.undo-row .hint {
+  flex: 1 1 auto;
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+}
+
+/* ---------- 手机适配 ---------- */
+/*
+ * 这一批只有一条判据：**窄屏下把"并排"改成"竖排"**。
+ *
+ * 桌面侧栏固定 340px，两列属性表按容器宽度算就行；手机上侧栏变成
+ * 棋盘下面的一条整宽面板，视口宽度直接就是它的宽度，所以断点用视口就够。
+ */
+
+/* 设置弹窗：一行一件事（左标签 + 右控件）在 340px 以下会互相挤。
+   「减少动态效果」那条解释会折成四行、chip 被压到贴边——改成上下两段。 */
+@media (max-width: 560px) {
+  .modal-mask {
+    /* 24px 的留白在手机上等于白扔 48px 宽度，面板会显得比屏幕还窄一截 */
+    padding: 10px;
+  }
+
+  .modal-head {
+    padding: 16px 16px 0;
+  }
+
+  .modal-body {
+    padding: 14px 16px;
+  }
+
+  .modal-foot {
+    padding: 12px 16px;
+  }
+
+  .set-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .set-control {
+    /* 滑块吃掉多余宽度，数值和「试听」贴右边，一行正好 */
+    justify-content: flex-start;
+  }
+
+  .set-range {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 88px;
+  }
+
+  .set-value {
+    min-width: 56px;
+  }
+}
+
+/* 极窄屏（iPhone SE 一代那种 320px）：两列属性会窄到"基础 1 / 1"自己折行，
+   折出来的第二行看着像另一条属性的值。退回一列。 */
+@media (max-width: 360px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/*
+ * 开局面板的字段标题：`起始时代` + 一句解释，桌面是同一行的两段。
+ *
+ * 窄屏上它会被挤成**一列一个字**（"起/始/时/代"竖着排）。原因在 flex 的
+ * 最小尺寸：两段都是中文，中文的 min-content 就是一个字，于是两边都能
+ * 合法地缩到 1 个字宽，浏览器就这么分了——不是"字号太大"，是"允许它缩"。
+ *
+ * 所以这里不调字号，改成上下两段：标题独占一行，解释另起一行。
+ * 这也顺带解决了"解释太长时标题被压到只剩半行"的老问题。
+ */
+@media (max-width: 560px) {
+  .field-label {
+    display: block;
+  }
+
+  .field-label > .field-hint {
+    display: block;
+    margin-top: 3px;
+  }
+}
+
+/* 升级解锁预览（折叠）。
+   一条一句"解锁 N 种兵"，点开才是名单——它是"以后才用得上"的信息，
+   常驻展开会在侧栏底部糊两百多字，把结束回合顶出屏幕。 */
+.unlock-fold {
+  margin-top: 6px;
+}
+
+.unlock-fold > summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  /* 虚下划线：看得出"这是能点的"，又不像链接那样抢眼 */
+  text-decoration: underline dotted currentColor;
+  text-underline-offset: 3px;
+}
+
+.unlock-fold > summary:hover {
+  color: var(--text);
+}
+
+.unlock-list {
+  margin-top: 5px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+/*
+ * 手机上把「详情卡」提到最前面。
+ *
+ * 桌面是"棋盘在左、侧栏在右"，席位栏在最上面是对的：它和棋盘一起看，
+ * 一眼知道现在轮到谁、双方还剩几座城。
+ *
+ * 手机是"棋盘在上、侧栏在下一整条"，顺序就变成了"棋盘 → 席位 → 你点的那个东西"。
+ * 点完一座城要先划过一张席位卡才看得见能造什么，而那张卡上的数字这一秒并不需要。
+ * 详情卡用 order 提上去，桌面的顺序一点不变（同一条规则只在窄屏生效）。
+ *
+ * 只对**真的选中了东西**的那张生效（`card-detail-live`）。什么都不选时，
+ * 详情卡里只有「操作」折叠行和英雄技能，把它提到席位栏前面反而更怪：
+ * 一眼看到的是一行"操作"，而不是"轮到谁、双方还有多少钱"。
+ */
+@media (max-width: 920px) {
+  .card-detail-live {
+    order: -1;
+  }
+}
+
+/*
+ * ── 手机：把「结束行动」钉在屏幕底部 ──────────────────────────────────────
+ *
+ * 手机上侧栏是棋盘下面的一整条，会长到两三屏（席位 + 详情 + 产兵表 + 战报）。
+ * 而「结束行动」是**每回合必点一次**的按钮，它排在最后——于是每回合都要
+ * 往回滑两屏。滑两次还能忍，一局几十回合就是几十次。
+ *
+ * 只固定主按钮那一层（.footer-main）：认输和底部那句提示仍随内容滚，
+ * 它们不该常驻遮挡棋盘。z-index 取 45——高于棋盘浮件（缩放条 60 反而在它上面，
+ * 靠位置错开），低于交接遮罩（50）和所有弹窗（70+），免得盖住必须读的东西。
+ */
+@media (max-width: 920px) {
+  .footer-main {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px)) 206px;
+    background: var(--hud-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 18px rgba(40, 35, 25, 0.08);
+  }
+
+  .footer-main .btn-primary {
+    font-size: var(--fs-sm);
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+
+  .side {
+    padding-bottom: 12px;
+  }
+
+  /* 缩放与视角控件贴左并入磨砂底栏，与右侧「结束行动」互不遮挡 */
+  .zoom-bar {
+    position: fixed;
+    left: 6px;
+    right: auto;
+    bottom: calc(7px + env(safe-area-inset-bottom, 0px));
+    padding: 0;
+    gap: 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .zoom-bar .zoom-btn {
+    height: 34px;
+    min-width: 28px;
+    padding: 0 5px;
+    gap: 3px;
+    font-size: var(--fs-sm);
+  }
+
+  .zoom-bar .zoom-btn-icon {
+    width: 28px;
+    padding: 0;
+  }
+
+  .zoom-bar .angle-reset-btn [data-label],
+  .zoom-bar [data-act='zoom-fit'] .ui-ico {
+    display: none;
+  }
+
+  .zoom-bar .zoom-sep {
+    margin: 0 1px;
+  }
+
+  .chat-dock {
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .toast {
+    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/*
+ * 手机：「撤回一步」后面那句解释让位。
+ *
+ * "同一回合内可退，结束回合后就不能了"是**看懂一次就够**的说明，
+ * 却常驻占掉撤回按钮右边一大半行宽。手机上这张卡（席位栏）每屏都在，
+ * 而那一秒玩家要看的是双方金币和城数。按钮本身有 title，长按能看。
+ */
+@media (max-width: 560px) {
+  .undo-row .hint {
+    display: none;
+  }
+}
+
+/*
+ * 手机：「设置」钉在顶栏右缘。
+ *
+ * 360px 上顶栏放不下整套按钮（回合胶囊 + 交给 AI + 联机 + 迷雾 + 设置），
+ * 靠横滚才够得着——而它是**唯一**必须永远够得着的那个：主题、铃声、导出、
+ * 规则书、反馈全在里面。实测 360px 下它被裁得只剩半个"设"字。
+ *
+ * sticky 而不是把它移出滚动容器：顶栏的骨架只插一次 DOM（AI 每走一步都在
+ * render，重建按钮会让 mousedown/mouseup 之间换掉节点、点击丢失），
+ * 所以不能为了这件事改结构。sticky 只改定位，不动节点。
+ */
+@media (max-width: 640px) {
+  .topbar [data-act='settings'] {
+    position: sticky;
+    right: 0;
+    /* 别的按钮滚到它下面时不许透出来 */
+    background: var(--panel);
+    /* 左侧一道渐隐：看得出"从这儿开始是固定的" */
+    box-shadow: -10px 0 10px -8px rgba(40, 35, 25, 0.35);
+  }
+}
+
+/*
+ * 手机：顶栏只留「回合胶囊 · 交给 AI · 设置」。
+ *
+ * 「联机」一局里点不到一次（它是开局前的事），
+ * 却每回合都占着横向空间——360px 上正是它们把「设置」挤出了屏幕。
+ * 现在这两颗搬进设置弹窗（settingsHtml 的 compact 组），顶栏一条都不用滚。
+ */
+@media (max-width: 640px) {
+  .topbar-actions [data-act='online'] {
+    display: none;
+  }
+}
+
+/*
+ * 手机上的选卡卡片：数值行允许折行。
+ *
+ * `.dc-meta` 是 nowrap + ellipsis——桌面上池子是多列窄卡，截断是对的
+ * （一屏 20 张，靠悬停看详情）。手机上单列，一张卡有 300px 宽，
+ * 截断反而切在最要命的地方："攻 15 · 血 85 · 射程 2 · 视…" 永远看不到视野。
+ *
+ * 折成两行只多 14px 高，但"能不能打到它"这件事不用再悬停问了。
+ */
+@media (max-width: 640px) {
+  .dc-meta {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.35;
+  }
+
+  /* 折行之后卡片会变高，把内边距和图标收一点，一屏仍然能看到十来张 */
+  .draft-card {
+    padding: 7px 9px;
+  }
+
+  .dc-icon {
+    flex: 0 0 auto;
+  }
+}
+
+/*
+ * 手机上「地图列表」也要抬到固定底栏上方。
+ *
+ * 它和缩放条都钉在左下角（这是 2026-11-11 上游加的功能，`left:14 / bottom:14`），
+ * 而底栏占了屏幕最下面一条——三样东西落在同一个角上，实测在 360px 上
+ * 叠成一团，"地"字、地图名和「+」挤在十几像素里互相盖。
+ *
+ * 现在：底栏左侧只留给缩放条（三颗），地图列表浮在底栏正上方。
+ * 它的菜单本来就是向上展开（column-reverse），抬高之后不会撞到底栏。
+ */
+@media (max-width: 920px) {
+  .board-list {
+    left: 10px;
+    top: calc(54px + 8px);
+    /*
+     * 触屏上没有 hover，那条 `opacity: .8` 会**一直**生效：
+     * 按钮本身 92% 白底，再乘 0.8 就只剩七成多，底下滚过去的文字直接透上来，
+     * 看着像两个图层叠在一起。桌面上能靠 hover 恢复，手机上恢复不了。
+     */
+    opacity: 1;
+  }
+}
+
+/*
+ * ── 任务简报（关卡模式的「战役」页）──
+ *
+ * 这一页替代了原来的配置器：不再有"点不动的开关"，只有"这一关是什么"。
+ * 唯一能点的是扩展抽屉——换一套规则重打同一张图，是这一关的重玩价值。
+ */
+.level-brief {
+  gap: 6px;
+}
+
+/*
+ * 战役页（自由对局）顶部的"在哪张图上打"。
+ *
+ * 以前地图只能在「地图」页看，选完图回到战役页就只剩底部摘要里一行小字。
+ * 这一条把"这张图长什么样"钉在规则页最上面，配一个「换图」直达按钮。
+ */
+/*
+ * 「选地图」小窗口（2026-11-17）。
+ *
+ * 地图原来是独立一页，现在只有自由对局会用到它，于是降成战役页里的一层弹窗。
+ * 样式上跟 `.pool-layer` 不同：那个是整面覆盖（兵种池内容极多），
+ * 这个是居中一张卡（挑一张图就走）。
+ */
+.picker-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(20, 18, 14, 0.42);
+  border-radius: inherit;
+}
+
+.picker-card {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 100%);
+  max-height: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.picker-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.picker-head b {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.picker-head .field-hint {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-body {
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+}
+
+/* 弹层自己的按钮条：不能再借用外面那一条（那个属于整块面板） */
+.picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.start-map-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.start-map-thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 42px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel);
+  flex: none;
+}
+
+.start-map-thumb svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.start-map-thumb .is-random {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.start-map-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.start-map-body b {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.start-map-body span {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.level-brief-name {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+
+/* 目标逐条列开：谁的目标、要做什么，比挤成一句好读 */
+.level-goal-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.level-goal-lines > div {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.level-goal-lines > div.is-mine {
+  border-color: var(--a);
+  color: var(--text);
+}
+
+.level-goal-lines b {
+  color: var(--text-3);
+  font-weight: 500;
+  flex: none;
+}
+
+.level-goal-lines > div.is-mine b {
+  color: var(--accent, var(--a));
+}
+
+/* 双方开局：一眼看清"我几个兵、对面几个兵" */
+.level-balance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.level-balance > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 120px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+}
+
+.level-balance > div.is-mine {
+  border-color: var(--a);
+}
+
+.level-balance b {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.level-balance > div.is-mine b {
+  color: var(--a);
+}
+
+.level-balance span {
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+
+/* 抽屉入口：一行，写得下"开了几个包"，不用点开也知道状态 */
+.exp-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.exp-entry:hover {
+  border-color: var(--a);
+}
+
+.exp-entry-main {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.exp-entry-sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.exp-entry-arrow {
+  color: var(--text-3);
+}
+
+/*
+ * 扩展抽屉：盖在整个面板上，而不是挤在简报页里。
+ *
+ * 27 个包各自带一句说明、还带依赖 / 冲突标记，塞进简报页要么撑爆版面，
+ * 要么压成两字缩写让人猜。给一整屏，才装得下"看明白再勾"这件事。
+ */
+.exp-drawer-layer {
+  position: absolute;
+  inset: 0;
+  /* 要压过任务简报那层弹窗（同 z-index 时靠 DOM 顺序太脆） */
+  z-index: 7;
+  display: flex;
+  background: rgba(0, 0, 0, 0.42);
+  border-radius: inherit;
+}
+
+.exp-drawer {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, calc(100% - 48px));
+  max-height: calc(100% - 48px);
+  margin: auto;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+
+.exp-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.exp-drawer-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.exp-drawer-head b {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.exp-drawer-head span {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.exp-drawer-locks {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.exp-drawer-locks .field-hint {
+  margin: 0;
+}
+
+.exp-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 18px 16px;
+}
+
+/*
+ * 扩展包的第三档：警告。
+ *
+ * 「必须开」和「禁用」是关卡对规则的硬要求，玩家没得选；这一档是作者的建议——
+ * 能开，但开了这一关就不再是设计过的那个难度。所以用琥珀而不是红/蓝：
+ * 红色读起来像"被禁了"，蓝色像"要你开"。
+ */
+.expansion-body .expansion-req.is-warn {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn-deep);
+}
+
+.field-hint.is-warn {
+  color: var(--warn-deep);
+}
+
+.field-hint.is-warn::before {
+  content: '⚠ ';
+}
+
+/* ── 审核台（`&admin=1`）─────────────────────────────────────────────────
+ *
+ * 只在需要放行/下架时打开，所以样式不跟主题走太深：浅底深字，和设置弹窗同一套
+ * 尺寸感。列表用「行 + 右侧按钮」而不是表格——手机上表格会横向溢出，
+ * 而这几栏（关卡/地图/快照）每行只有四五项，不值得上表格。
+ */
+.admin-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(20 22 26 / 55%);
+  backdrop-filter: blur(2px);
+}
+
+.admin-card {
+  width: min(760px, 100%);
+  max-height: min(84vh, 720px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #fbfaf7;
+  color: #23201b;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 28%);
+  font-size: 13px;
+}
+
+.admin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-head h2 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: .02em;
+}
+
+.admin-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #efece5;
+  color: #554f45;
+  font-size: 12px;
+}
+
+.admin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-msg {
+  min-height: 18px;
+  color: #8a6a3a;
+  font-size: 12px;
+}
+
+.admin-list {
+  flex: 1;
+  min-height: 90px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.admin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid #e6e1d6;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.admin-row-main {
+  min-width: 0;
+}
+
+.admin-row-main b {
+  font-weight: 600;
+}
+
+.admin-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.admin-badge.ok { background: #e6f2e6; color: #2f6b34; }
+.admin-badge.wait { background: #fdeedd; color: #94550f; }
+
+.admin-meta {
+  margin-top: 2px;
+  color: #7c766a;
+  font-size: 12px;
+}
+
+.admin-row-act {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.admin-empty {
+  margin: 12px 0;
+  color: #8b8579;
+  text-align: center;
+}
+
+.admin-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #ece7dc;
+}
+
+.admin-note { color: #8b8579; font-size: 12px; }
+
+.admin-token {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #ddd7c9;
+  border-radius: 8px;
+  font: inherit;
+}
+
+/* 审核台：详情与操作留痕（`&admin=1`） */
+.admin-detail {
+  max-height: 200px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #2b2925;
+  color: #e8e2d4;
+  font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.admin-log {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: #7c766a;
+  font-size: 12px;
+}
+
+.admin-log b { color: #554f45; font-weight: 600; }
+
+/*
+ * 审核台的这两块底色是**写死的浅色**（审核台不跟主题走，它就是一张值班表）。
+ * 所以文字也必须钉成 `--on-light`——不写的话会继承 `--text`，
+ * modern 主题下那是近白色，浅底白字直接看不见（对比度 1.05:1）。
+ */
+.admin-log-item {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f1eee6;
+  color: var(--on-light);
+}
+
+/* 审核台：查看面板里的地图缩略图与折叠 JSON */
+.admin-thumb {
+  padding: 6px;
+  border-radius: 8px;
+  background: #efece5;
+  color: var(--on-light);
+}
+
+.admin-thumb svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 220px;
+}
+
+.admin-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-raw summary {
+  cursor: pointer;
+  color: #7c766a;
+  font-size: 12px;
+}
+
+/* 审核台：查看面板里的「试玩」一行 */
+.admin-play {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 关卡编辑器：胜负条件的分组芯片 */
+.level-goal-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.level-goal-group input {
+  width: 44px;
+}
+
+/* ── 关卡栏：可折叠分组（2026-11-18） ─────────────────────────────
+ *
+ * 主线会一直长，支线还要按卷分组，平铺下去一屏放不完。
+ * 做成"整行可点的标题条"而不是小三角：手机上更好点。
+ */
+.lvl-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 6px;
+  margin-bottom: 8px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--line, #e3e0da);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lvl-fold:hover { background: rgba(0, 0, 0, 0.03); }
+.lvl-fold-arrow {
+  width: 14px;
+  color: var(--muted, #8a8578);
+  font-size: 12px;
+}
+.lvl-fold b { font-size: 13px; }
+.lvl-fold .field-hint { margin-left: auto; }
+
+/* 支线里的一卷：标题 + 这一卷的关卡 */
+.side-chapter { margin: 10px 0 14px; }
+.side-chapter .field-label { margin-bottom: 6px; }
+
+/* 肉鸽面板（切片） */
+.rogue-panel {
+  width: min(560px, 100%);
+}
+
+.rogue-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.rogue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.rogue-chip b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 肉鸽三选一 */
+.rogue-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.rogue-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.rogue-card:hover {
+  border-color: var(--a);
+  background: var(--surface-hover);
+  color: var(--text);
+  transform: translateY(-1px);
+  box-shadow: var(--hud-shadow-sm);
+}
+
+.rogue-card.is-upgrade-ready {
+  border-color: var(--a);
+}
+
+.rogue-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rogue-card-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.rogue-card-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rogue-card-note,
+.rogue-card-owned {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+/* 肉鸽：常驻的"下一关"入口（避开右下命令坞与左下缩放胶囊，锚定在顶栏下方左侧） */
+.rogue-hud {
+  position: fixed;
+  top: calc(var(--chrome, 50px) + 12px);
+  left: 16px;
+  z-index: 60;
+  box-shadow: var(--hud-shadow-sm);
+  background: #e8c96a;
+  border: 1px solid #c9a83f;
+  color: #2f2b26;
+  font-weight: 600;
+}
+
+.rogue-hud:hover {
+  background: #efd580;
+  border-color: #b7942e;
+  color: #2f2b26;
+}
+
+/*
+ * 「重开本关」（2026-11-21）：常驻在肉鸽入口的下方，同样避开底部浮层。
+ * 2026-11-30：下移一格，把 52px 那一档让给「撤离」。
+ */
+.rogue-restart {
+  position: fixed;
+  top: calc(var(--chrome, 50px) + 92px);
+  left: 16px;
+  z-index: 60;
+  background: var(--hud-glass);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-weight: 600;
+  box-shadow: var(--hud-shadow-sm);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.rogue-restart:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+/* 遗物页：未获得的置灰 */
+.rogue-card.is-locked {
+  opacity: 0.5;
+  filter: grayscale(0.5);
+  cursor: default;
+}
+
+.rogue-card.is-locked:hover {
+  border-color: var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  transform: none;
+  box-shadow: none;
+}
+
+/* 联机面板：提示"要上传的是哪一局" */
+.online-current {
+  margin: 8px 0 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--a);
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.online-current b {
+  color: var(--text);
+}
+
+@media (max-width: 920px) {
+  .main {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    padding: 0;
+  }
+
+  .board-wrap {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+  }
+
+  .board-scroll.zoomed {
+    padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+    box-sizing: border-box;
+  }
+
+  /* 手机端 Canvas-First：地图铺满全屏，抽屉以磨砂浮层覆在地图底部（不挤压画布高度）。
+     注意：.side-drawer 自身绝不挂 backdrop-filter/transform，确保内部的 fixed .footer-main 仍锚定视口底边。 */
+  .side-drawer {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+    z-index: 44;
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .side-drawer[data-expanded='true'] {
+    height: auto;
+  }
+
+  .mobile-drawer-head {
+    display: block;
+    flex: 0 0 auto;
+    pointer-events: auto;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--hud-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: var(--hud-shadow-sm);
+    overflow: hidden;
+  }
+
+  .side-drawer[data-expanded='true'] .mobile-drawer-head {
+    border-radius: 14px 14px 0 0;
+    border-bottom: 1px solid var(--line);
+    box-shadow: none;
+  }
+
+  .mobile-drawer-head::before {
+    content: '';
+    display: block;
+    width: 30px;
+    height: 3px;
+    margin: 5px auto 0;
+    border-radius: 3px;
+    background: var(--line-strong);
+  }
+
+  .drawer-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .drawer-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .drawer-copy b {
+    font-size: var(--fs-md);
+  }
+
+  .drawer-copy small {
+    overflow: hidden;
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .drawer-state {
+    flex: 0 0 auto;
+    color: var(--brand-ink);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+
+  .side-drawer[data-expanded='false'] > .side {
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .side-drawer[data-expanded='false'] > .side > :not(.side-footer),
+  .side-drawer[data-expanded='false'] .side-footer > :not(.footer-main) {
+    display: none;
+  }
+
+  .side-drawer[data-expanded='false'] .side-footer {
+    padding: 0;
+    margin: 0;
+    pointer-events: auto;
+  }
+
+  .side-drawer[data-expanded='true'] > .side {
+    pointer-events: auto;
+    min-height: 0;
+    max-height: min(50dvh, 420px);
+    gap: 8px;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 4px 0 12px;
+    border: 1px solid var(--line);
+    border-top: 0;
+    border-radius: 0 0 14px 14px;
+    background: var(--panel);
+    box-shadow: var(--hud-shadow);
+  }
+
+  .side-drawer .side > .card {
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .side-drawer .side > .side-footer {
+    padding: 0 12px 8px;
+  }
+
+  .board-list {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: auto;
+    bottom: auto;
+    z-index: 30;
+  }
+
+  .board-list .bl-menu {
+    top: calc(100% + 6px);
+    bottom: auto;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 920px) and (max-height: 560px) {
+  .side-drawer {
+    left: auto;
+    right: 8px;
+    width: 290px;
+  }
+
+  .side-drawer[data-expanded='true'] > .side {
+    max-height: min(64dvh, 320px);
+  }
+}
+
+@media (max-width: 639px), (max-width: 920px) and (min-height: 561px) {
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] {
+    height: auto;
+  }
+
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] > .side {
+    padding: 0;
+  }
+
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] > .side > :not(.side-footer),
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] .side-footer > :not(.footer-main) {
+    display: none;
+  }
+
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] .side-footer {
+    padding: 0;
+    margin: 0;
+  }
+
+  #app[data-combat-confirm] .side-drawer {
+    visibility: hidden;
+  }
+
+  #app[data-combat-confirm] .side-drawer > .combat-preview {
+    visibility: visible;
+  }
+
+  .desktop-panel-bar,
+  .dock-quick-row {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   Canvas-First 桌面战场布局（≥ 921px）
+   ==========================================================================
+   · 棋盘占满整个可视画布，不再被右侧常驻 340px 灰柱挤窄；
+   · 右上角：空闲（idle）态仅浮停紧凑快捷条（阵营 / 战报 / 说明）；
+     选中（unit / city / tile / dock / star / winner / god）态在右上角向下
+     平滑展开磨砂战术浮层卡片，不引起棋盘重排，且与右下角留出安全间距；
+   · 右下角：「结束行动」主按钮始终稳固锚定在视口右下角独立磨砂坞内。
+   ========================================================================== */
+
+.desktop-panel-bar {
+  display: none;
+}
+
+.dock-quick-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 920px) {
+  .desktop-panel-bar,
+  .dock-quick-row {
+    display: none;
+  }
+}
+
+.dock-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.dock-pill:hover {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.panel-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-close-btn:hover {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+@media (min-width: 921px) {
+  .main {
+    display: block;
+    position: relative;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .board-wrap {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* 注意：.side-drawer 自身不挂 backdrop-filter/transform（改由 ::before 承载磨砂），
+     确保内部的 fixed .footer-main（结束行动）始终锚定在视口右下角，与右上角浮层分离。 */
+  .side-drawer {
+    position: fixed;
+    top: calc(var(--chrome, 50px) + 12px);
+    right: 16px;
+    bottom: auto;
+    z-index: 48;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--hud-glass);
+    box-shadow: var(--hud-shadow);
+    overflow: visible;
+    transition: width 0.18s ease, box-shadow 0.18s ease;
+  }
+
+  .side-drawer::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    pointer-events: none;
+  }
+
+  .side-drawer[data-context='idle'] {
+    top: calc(var(--chrome, 50px) + 12px);
+    bottom: auto;
+    width: 244px;
+    max-height: 120px;
+  }
+
+  .side-drawer[data-context='idle'] > .side {
+    padding: 8px;
+    gap: 0;
+    overflow: visible;
+  }
+
+  .side-drawer[data-context='idle'] .card-seats,
+  .side-drawer[data-context='idle'] .card-detail,
+  .side-drawer[data-context='idle'] .card-log,
+  .side-drawer[data-context='idle'] .side-footer > .panel-fold,
+  .side-drawer[data-context='idle'] .side-footer > .hint {
+    display: none;
+  }
+
+  .side-drawer[data-context='idle'] .side-footer {
+    position: static;
+    gap: 0;
+    margin-top: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /* 结束行动按钮独立常驻视口右下角（不随右上角抽屉开合跳动） */
+  .side-drawer .side-footer .footer-main {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 49;
+    width: 256px;
+    padding: 9px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--hud-glass);
+    box-shadow: var(--hud-shadow);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .side-drawer:not([data-context='idle']) {
+    top: calc(var(--chrome, 50px) + 12px);
+    bottom: auto;
+    max-height: calc(100dvh - var(--chrome, 50px) - 96px);
+    width: 336px;
+  }
+
+  .side-drawer[data-context='tile'] {
+    width: 300px;
+  }
+
+  .side-drawer[data-context='city'] {
+    width: 376px;
+  }
+
+  .side-drawer[data-context='god'] {
+    width: 368px;
+  }
+
+  .side-drawer[data-context='dock'] {
+    width: 348px;
+  }
+
+  .main.board-zoomed {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(404px, 42%);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .main.board-zoomed > .side-drawer {
+    position: relative;
+    inset: auto;
+    align-self: start;
+    justify-self: end;
+    max-width: calc(100% - 28px);
+    margin: 12px 16px 0 12px;
+  }
+
+  #replay:not([hidden]) + .main:not(.board-zoomed) > .side-drawer {
+    position: absolute;
+    top: 12px;
+  }
+
+  #replay:not([hidden]) + .main > .side-drawer:not([data-context='idle']) {
+    max-height: calc(100% - 24px);
+  }
+
+  .toast {
+    top: calc(var(--chrome, 48px) + 12px);
+    bottom: auto;
+    border-radius: 999px;
+    padding: 7px 16px;
+    font-size: var(--fs-sm);
+  }
+
+  .side-drawer:not([data-context='idle']) > .desktop-panel-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 10px 9px 14px;
+    border-bottom: 1px solid var(--line);
+    border-radius: 13px 13px 0 0;
+    flex: 0 0 auto;
+  }
+
+  .desktop-panel-title {
+    font-size: var(--fs-md);
+    font-weight: 650;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .side-drawer:not([data-context='idle']) > .side {
+    padding: 10px 12px 12px;
+    gap: 10px;
+    border-radius: 0 0 13px 13px;
+  }
+
+  .side-drawer[data-context='unit'] .card-seats,
+  .side-drawer[data-context='unit'] .card-log,
+  .side-drawer[data-context='unit'] .dock-quick-row,
+  .side-drawer[data-context='unit'] .side-footer > .panel-fold,
+  .side-drawer[data-context='unit'] .side-footer > .hint,
+  .side-drawer[data-context='city'] .card-seats,
+  .side-drawer[data-context='city'] .card-log,
+  .side-drawer[data-context='city'] .dock-quick-row,
+  .side-drawer[data-context='city'] .side-footer > .panel-fold,
+  .side-drawer[data-context='city'] .side-footer > .hint,
+  .side-drawer[data-context='tile'] .card-seats,
+  .side-drawer[data-context='tile'] .card-log,
+  .side-drawer[data-context='tile'] .dock-quick-row,
+  .side-drawer[data-context='tile'] .side-footer > .panel-fold,
+  .side-drawer[data-context='tile'] .side-footer > .hint {
+    display: none;
+  }
+
+  .side-drawer[data-context='unit'] .side-footer,
+  .side-drawer[data-context='city'] .side-footer,
+  .side-drawer[data-context='tile'] .side-footer {
+    position: static;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .side-drawer[data-context='dock'] .side-footer,
+  .side-drawer[data-context='star'] .side-footer,
+  .side-drawer[data-context='winner'] .side-footer,
+  .side-drawer[data-context='god'] .side-footer {
+    position: static;
+    margin: 2px -12px -12px;
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 13px 13px;
+    background: var(--panel);
+    box-shadow: none;
+  }
+
+  .side-drawer:not([data-context='idle']) .side-footer > .panel-fold {
+    padding: 0 4px;
+  }
+
+  .topbar .btn.btn-ghost-hud,
+  .battle-status .btn.btn-ghost-hud {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-2);
+  }
+
+  .topbar .btn.btn-ghost-hud:hover:not(:disabled),
+  .battle-status .btn.btn-ghost-hud:hover:not(:disabled) {
+    background: var(--panel-2);
+    border-color: var(--line);
+    color: var(--text);
+  }
+
+  .side-drawer:not([data-context='idle']) .side > .card {
+    background: var(--panel);
+    box-shadow: 0 1px 2px rgba(24, 21, 16, 0.04);
+  }
+
+  .side-drawer:not([data-context='idle']) > .combat-preview {
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 13px 13px;
+    background: var(--panel);
+  }
+
+  .side-drawer .side-footer .footer-main > .btn-primary {
+    height: 40px;
+    border-radius: 10px;
+    font-weight: 650;
+    letter-spacing: 0.02em;
+  }
+
+  .chat-dock {
+    right: 16px;
+    bottom: 84px;
+  }
+}
+
+/* Title Screen Live Isometric Diorama */
+.title-iso-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: radial-gradient(ellipse at 50% 45%, var(--panel), var(--panel-2) 78%);
+}
+
+/* ==========================================================================
+   Phase 2：图标化属性卡、双列网格产兵、结束回合余兵徽标
+   ========================================================================== */
+
+.stat-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.stat-ico-hp {
+  color: var(--ok-deep);
+}
+
+.stat-ico-atk {
+  color: var(--b);
+}
+
+.stat-ico-armor {
+  color: var(--a);
+}
+
+.stat-ico-move {
+  color: var(--brand-ink);
+}
+
+.stat-ico-range {
+  color: var(--text-2);
+}
+
+.stat-grid {
+  gap: 7px;
+  margin: 8px 0 4px;
+}
+
+.stat-grid > .info-row,
+.stat-span > .info-row {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+  gap: 3px;
+}
+
+.stat-grid > .info-row > b,
+.stat-span > .info-row > b {
+  font-variant-numeric: tabular-nums;
+}
+
+.combat-aim-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.city-head-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.city-head-copy .unit-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.era-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+/* 结束回合主按钮内的剩余可动兵力徽标 */
+.end-turn-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.end-turn-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  color: inherit;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='modern'] .end-turn-badge {
+  background: rgba(18, 22, 28, 0.16);
+}
+
+@media (max-width: 920px) {
+  .end-turn-badge {
+    display: none;
+  }
+}
+
+/* 双列紧凑网格产兵卡（城市 / 军营） */
+.recruit-list.recruit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.recruit-list.recruit-grid > .fold-more {
+  grid-column: 1 / -1;
+}
+
+.recruit-grid > .recruit-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+  min-height: 0;
+  margin-right: 0;
+  flex: 1 1 auto;
+  padding: 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.recruit-card-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.recruit-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recruit-card-head > .price {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--price);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.recruit-micro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.recruit-micro > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.micro-ico {
+  width: 11px;
+  height: 11px;
+  opacity: 0.78;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card > .meta {
+  gap: 2px;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card > .meta > span {
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold > .fold-head {
+  position: static;
+  width: auto;
+  min-height: 0;
+  flex-direction: row;
+  justify-content: space-between;
+  border-left: 0;
+  padding: 4px 8px;
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold[open] > .recruit-spec {
+  padding: 6px 8px;
+  font-size: var(--fs-micro);
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold[open] > .hint {
+  padding: 0 8px 6px;
+  font-size: var(--fs-micro);
+}
+
+@media (max-width: 360px) {
+  .recruit-list.recruit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.title-iso-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.title-iso-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--hud-glass);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
+/* ==========================================================================
+   Phase 3：首页 3D 实景卡、开局 4 预设 & 分类双列扩展、设置弹窗图标化
+   ========================================================================== */
+
+.title-resume .title-iso-wrap {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.title-resume:hover .title-iso-wrap {
+  border-color: var(--a);
+  box-shadow: 0 4px 14px rgba(47, 110, 168, 0.14);
+}
+
+.title-era li {
+  cursor: default;
+}
+
+.setup-preset-grid,
+.start-panel-compact .setup-preset-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .setup-preset-grid,
+  .start-panel-compact .setup-preset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+}
+
+.start-nav-item > b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.exp-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.exp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.exp-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text-2);
+}
+
+.exp-group-count {
+  font-style: normal;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.expansion-list.expansion-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+@media (max-width: 640px) {
+  .expansion-list.expansion-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.modal-title-ico {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-mask {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* ==========================================================================
+   Phase 4：衍生模式进度步进、房间码卡片、克制微交互与无障碍动效兜底
+   ========================================================================== */
+
+.rogue-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.rogue-step {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rogue-step b {
+  font-weight: 700;
+}
+
+.rogue-step.is-done {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok-deep);
+}
+
+.rogue-step.is-current {
+  border-color: var(--a-fill);
+  background: var(--a-fill);
+  color: #fff;
+  box-shadow: 0 0 0 3px var(--a-soft);
+}
+
+.rogue-step-line {
+  flex: 1 1 auto;
+  height: 2px;
+  margin: 0 6px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.rogue-step-line.is-done {
+  background: var(--ok);
+}
+
+.room-code-card {
+  margin-bottom: 14px;
+  padding: 14px 16px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.room-code-card .room-code {
+  padding: 2px 0 12px;
+}
+
+.room-code-card .room-actions {
+  margin-bottom: 0;
+}
+
+/* 克制微交互：弹窗与浮层微入场，桌面交互卡轻悬浮 */
+@keyframes ui-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-mask > .modal,
+.handoff-card {
+  animation: ui-pop-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/*
+ * 会反复重绘的弹窗（设置 / 新对局）用一次性入场标记：重绘出来的 .modal 带 no-enter，
+ * 入场动画只在真正打开的那一次播。否则点一个选项就整块 innerHTML 换掉，
+ * 新节点又把 ui-pop-in 播一遍——看着像弹窗自己刷新重开了。
+ */
+.modal-mask > .modal.no-enter {
+  animation: none;
+}
+
+/* 浏览器不让写剪贴板时的手动复制框：必须可选中、整行显示。 */
+.manual-copy-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  user-select: text;
+}
+
+.setup-preset,
+.recruit-grid > .recruit-wrap {
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.setup-preset:hover,
+.recruit-grid > .recruit-wrap:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--hud-shadow-sm);
+}
+
+html[data-motion='reduced'] .modal-mask > .modal,
+html[data-motion='reduced'] .handoff-card {
+  animation: none;
+}
+
+html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .recruit-wrap, .title-resume .title-iso-wrap, .side-drawer) {
+  transition: none;
+}
+
+/*
+ * 「撤离」（2026-11-30）：肉鸽战斗里最常看的一颗按钮。
+ * 绿色 = 明确的收益动作；`.is-off` 是"条件没满足"，仍然可点（点了会说原因）。
+ */
+.rogue-evac {
+  position: fixed;
+  top: calc(var(--chrome, 50px) + 52px);
+  left: 16px;
+  z-index: 60;
+  background: #2f7d5b;
+  border: 1px solid #256349;
+  color: #f2f7f4;
+  font-weight: 600;
+  box-shadow: var(--hud-shadow-sm);
+}
+
+.rogue-evac:hover {
+  background: #308260;
+  border-color: #1d523c;
+  color: #ffffff;
+}
+
+.rogue-evac.is-off {
+  background: var(--hud-glass);
+  border-color: var(--line);
+  color: var(--text-3);
+}
+
+.rogue-evac.is-off:hover {
+  background: var(--surface-hover);
+  color: var(--text-2);
+}
+
+/* 编制面板：每个兵 + 3 格装备（2026-11-30） */
+.rogue-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+
+.rogue-unit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2, transparent);
+}
+
+.rogue-unit-name {
+  min-width: 130px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.rogue-slots {
+  display: flex;
+  gap: 5px;
+}
+
+.rogue-slot {
+  min-width: 56px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--hud-glass);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rogue-slot:hover {
+  border-color: #2f7d5b;
+  color: #2f7d5b;
+}
+
+.rogue-slot.is-empty {
+  border-style: dashed;
+  border-color: var(--line);
+  background: transparent;
+  cursor: default;
+}

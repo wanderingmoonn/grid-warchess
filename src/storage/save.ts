@@ -38,12 +38,8 @@ if (typeof window !== 'undefined') {
 /**
  * 存档暂停开关。
  *
- * 复盘时 `state` 会被临时换成"别人那一局"，而 main.ts 里二十多个地方都会
- * 顺手 `saveMatch(state)`——不拦住的话，玩家看一次复盘就等于把自己没打完的那局
- * 覆盖掉了，而且没有任何提示（下次打开就是别人的棋）。
- *
- * 为什么做在存档层而不是改那二十多个调用点：那种改法漏一处就出一次事故，
- * 而且以后新加的动作路径还会再漏一次。**开关只该有一处**。
+ * 复盘、教程或首页占位局面期间暂停写入棋局和相机。
+ * 暂停前先把已经排队的棋局写入原槽。
  */
 let suspended = false;
 
@@ -52,9 +48,17 @@ export function suspendSaves(on: boolean): void {
   suspended = on;
 }
 
+function saveScopeKey(roomCode: string | null): string {
+  return roomCode ? `${MATCH_KEY}:room:${roomCode}` : MATCH_KEY;
+}
+
+export function isSaveScope(roomCode: string | null): boolean {
+  return scopedKey === saveScopeKey(roomCode);
+}
+
 /** 切到某个房间的草稿槽；传 null 回到本机对局 */
 export function setSaveScope(roomCode: string | null): void {
-  const key = roomCode ? `${MATCH_KEY}:room:${roomCode}` : MATCH_KEY;
+  const key = saveScopeKey(roomCode);
   if (key === scopedKey) return;
   flushMatchSave();
   scopedKey = key;
@@ -256,16 +260,43 @@ export function clearMatch(): void {
   }
 }
 
-export function backupMatch(): void {
-  const key = MATCH_KEY + '.broken';
-  let raw = localStorage.getItem(MATCH_KEY);
-  try {
-    const full = readMatchRecord(localStorage);
-    if (full) raw = JSON.stringify(full);
-  } catch {
-    // JSON 已损坏时保留原文本。
+export function backupMatch(key = scopedKey): boolean {
+  let raw = localStorage.getItem(key);
+  let delta = localStorage.getItem(`${key}:delta`);
+  if (pending?.key === key) {
+    raw = JSON.stringify(encodeGameState(pending.state));
+    delta = null;
+  } else {
+    try {
+      const full = readMatchRecord(localStorage, key);
+      if (full) {
+        raw = JSON.stringify(full);
+        delta = null;
+      }
+    } catch {
+      // 检查点损坏时保留原文和增量。
+    }
   }
-  if (raw) localStorage.setItem(key, raw);
+  if (raw === null && delta === null) return false;
+  const base = `${key}.broken`;
+  let backup = base;
+  for (let index = 2; localStorage.getItem(backup) !== null || localStorage.getItem(`${backup}:delta`) !== null; index++) {
+    backup = `${base}.${index}`;
+  }
+  if (raw !== null) localStorage.setItem(backup, raw);
+  if (delta !== null) localStorage.setItem(`${backup}:delta`, delta);
+  return true;
+}
+
+export function resetLocalMatch(): void {
+  backupMatch(MATCH_KEY);
+  if (pending?.key === MATCH_KEY) takePending();
+  clearMatchRecord(localStorage, MATCH_KEY);
+  localStorage.removeItem(`${MATCH_KEY}:camera`);
+  if (scopedKey === MATCH_KEY) {
+    suspended = true;
+    localStorage.removeItem(KEY_META);
+  }
 }
 
 /** 导出成一段文本，可以直接发微信给对方 */

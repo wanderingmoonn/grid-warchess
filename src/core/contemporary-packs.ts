@@ -622,6 +622,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
  */
 export const CONTEMPORARY_BASE_PACK: Expansion = {
   id: 'pack-contemporary',
+  draftGroup: 'era',
   name: '信息化',
   blurb: '解锁第六时代与它的基础兵。',
   scale: 'large',

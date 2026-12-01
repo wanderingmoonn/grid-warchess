@@ -32,7 +32,7 @@ import { ERAS, UNIT_TYPES } from './config.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
-import type { MatchConfig, PlayerId, Terrain, UnitTypeDef } from './types.ts';
+import type { ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
 
 /**
  * 关卡规定的一个开局兵。
@@ -483,14 +483,14 @@ export interface LevelExpansionRules {
  */
 export interface LevelSeats {
   /** 这一关几家 */
-  count: 2 | 3 | 4;
+  count: SeatCount;
   /**
    * 第三、第四席的城（左上角）。A/B 用地图自带的那两组，这里只写多出来的。
    *
    * `count` 是 3 就必须给 C；是 4 就必须给 C 和 D。
    * **例外**：在 `cityless` 里点名的席位不需要城，见下面那个字段。
    */
-  cities?: Partial<Record<'C' | 'D', MapPoint[]>>;
+  cities?: Partial<Record<ExtraSeat, MapPoint[]>>;
   /** 哪些席位由电脑操作。不写＝全是真人；写了 B 就是 B 交给电脑 */
   ai?: PlayerId[];
   /**
@@ -3057,7 +3057,7 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   const rawSeats = (obj.seats ?? {}) as Partial<LevelSeats> & Record<string, unknown>;
   const rawCityless = (Array.isArray(rawSeats.cityless) ? rawSeats.cityless : [])
     .map((p) => String(p).toUpperCase())
-    .filter((p) => SEAT_ORDER.includes(p as 'A' | 'B' | 'C' | 'D'));
+    .filter((p) => SEAT_ORDER.includes(p as 'A' | 'B' | ExtraSeat));
   const checkedMap = validateFixedMap(obj.map, { allowEmpty: rawCityless });
   if (!checkedMap.ok) {
     // 地图的错因原样带出来：作者在关卡里写错一格，和在地图文件里写错一格，
@@ -3172,7 +3172,7 @@ function normalizeDeploy(
   const taken = new Set<string>();
   for (const key of Object.keys(obj)) {
     const seat = String(key).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
       errors.push(`部署里的席位「${key}」不是 A/B/C/D`);
       continue;
     }
@@ -3243,7 +3243,7 @@ function normUnits(
 }
 
 /** 席位顺序。和 `PLAYER_ORDER` 同一份；本地重复一遍是为了不把运行期依赖引进来 */
-const SEAT_ORDER = ['A', 'B', 'C', 'D'] as const;
+const SEAT_ORDER = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 
 /**
  * 校验事件表。
@@ -4007,8 +4007,8 @@ function normalizeSeats(
   const obj = raw as Partial<LevelSeats> & Record<string, unknown>;
 
   const count = Math.round(Number(obj.count));
-  if (!(count === 2 || count === 3 || count === 4)) {
-    errors.push(`关卡有几家（seats.count）只能是 2 / 3 / 4，现在是 ${String(obj.count)}`);
+  if (!(count >= 2 && count <= 6)) {
+    errors.push(`关卡有几家（seats.count）只能是 2~6，现在是 ${String(obj.count)}`);
     return undefined;
   }
   const seated = SEAT_ORDER.slice(0, count) as readonly PlayerId[];
@@ -4022,8 +4022,8 @@ function normalizeSeats(
   const cityless: PlayerId[] = [];
   for (const p of Array.isArray(obj.cityless) ? obj.cityless : []) {
     const seat = String(p).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
-      errors.push(`「没有城」的席位「${String(p)}」不是有效席位（只能是 A/B/C/D）`);
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`「没有城」的席位「${String(p)}」不是有效席位（只能是 A~F）`);
       continue;
     }
     if (!seated.includes(seat)) {
@@ -4035,7 +4035,7 @@ function normalizeSeats(
   for (const seat of cityless) {
     const own = [
       ...(seat === 'A' ? map.citiesA : seat === 'B' ? map.citiesB : []),
-      ...(((obj.cities ?? {}) as Partial<Record<'C' | 'D', MapPoint[]>>)[seat as 'C' | 'D'] ?? []),
+      ...(((obj.cities ?? {}) as Partial<Record<ExtraSeat, MapPoint[]>>)[seat as ExtraSeat] ?? []),
     ];
     if (own.length > 0) {
       errors.push(
@@ -4058,8 +4058,8 @@ function normalizeSeats(
       const group: PlayerId[] = [];
       for (const p of Array.isArray(raw) ? raw : []) {
         const seat = String(p).toUpperCase() as PlayerId;
-        if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
-          errors.push(`同盟第 ${gi + 1} 队里有「${String(p)}」，不是有效席位（只能是 A/B/C/D）`);
+        if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+          errors.push(`同盟第 ${gi + 1} 队里有「${String(p)}」，不是有效席位（只能是 A~F）`);
           continue;
         }
         if (!seated.includes(seat)) {
@@ -4089,7 +4089,7 @@ function normalizeSeats(
   const ai: PlayerId[] = [];
   for (const p of aiRaw) {
     const seat = String(p).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
       errors.push(`AI 席位「${String(p)}」不是有效席位（只能是 A/B/C/D）`);
       continue;
     }
@@ -4100,9 +4100,9 @@ function normalizeSeats(
     if (!ai.includes(seat)) ai.push(seat);
   }
 
-  const cities: Partial<Record<'C' | 'D', MapPoint[]>> = {};
-  const extraSeats = seated.slice(2) as Array<'C' | 'D'>;
-  const rawCities = (obj.cities ?? {}) as Partial<Record<'C' | 'D', unknown>>;
+  const cities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
+  const extraSeats = seated.slice(2) as Array<ExtraSeat>;
+  const rawCities = (obj.cities ?? {}) as Partial<Record<ExtraSeat, unknown>>;
   /** 已经占掉的城位：地图自带的 A/B 也进来，防止第三家的城压在别人的城上 */
   const taken: MapPoint[] = [...map.citiesA, ...map.citiesB];
   const overlaps = (p: MapPoint): boolean =>
@@ -4176,7 +4176,7 @@ function normalizeSeats(
   const hidden: PlayerId[] = [];
   for (const raw of Array.isArray(obj.hidden) ? obj.hidden : []) {
     const seat = String(raw).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
       errors.push(`未登场的席位「${String(raw)}」不是 A/B/C/D`);
       continue;
     }
