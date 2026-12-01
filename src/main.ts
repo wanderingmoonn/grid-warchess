@@ -241,6 +241,7 @@ import {
   type MatchCamera,
 } from './storage/save.ts';
 import { loadChatMode, saveChatMode, type ChatMode } from './storage/chat-mode.ts';
+import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
 import {
   CHAT_MAX_LEN,
   ChatFeed,
@@ -8062,31 +8063,6 @@ function playtestLevel(level: LevelDef): void {
  * 都会调 saveMatch，不挂起的话玩家正在打的那局会被一张教学棋盘顶掉，
  * 而且没有任何提示——退出教程时再把存档读回来，他原来那局还在原地。
  */
-/**
- * 看过教程了没有。
- *
- * 跳过也算看过——跳过一次的人不该每次回来都被摆一次"先学三分钟"。
- * 这个标记和"打过一局"是两件事：看教程不产生存档（教程期间存档是挂起的），
- * 所以只用 hasRealSave 判断的话，学完教程回首页还会被再推一次。
- */
-const TUTORIAL_SEEN_KEY = 'warchess:tutorial-seen:v1';
-
-function tutorialSeen(): boolean {
-  try {
-    return localStorage.getItem(TUTORIAL_SEEN_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function markTutorialSeen(): void {
-  try {
-    localStorage.setItem(TUTORIAL_SEEN_KEY, '1');
-  } catch {
-    /* 隐私模式下存不了：不影响这一局，下次还会提示一遍而已 */
-  }
-}
-
 function startTutorial(): void {
   suspendSaves(true);
   state = createTutorialMatch();
