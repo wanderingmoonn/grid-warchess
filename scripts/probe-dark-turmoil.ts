@@ -1089,6 +1089,47 @@ section('3.12 暗影半径表');
   }
 }
 
+/* ── 3.13 traits 袋（2026-12-01：数值从独立表搬进兵种定义）──────────
+ *
+ * `dark-turmoil:erosion` 和 `dark-turmoil:shadow` 现在写在 `UnitTypeDef.traits` 上。
+ * 这组断言钉住**"没有这个 trait" 和 "0" 是两件事**——
+ * 尤其是黑蝗的 shadow=0（只投脚下那一格），不能被当成"没有暗影"。
+ */
+section('3.13 traits 袋');
+{
+  const a = arena().s;
+  const tr = (t: string): Record<string, unknown> => (a.unitTypes[t]?.traits ?? {}) as Record<string, unknown>;
+
+  const shade = tr('shade');
+  check(
+    '暗影的 traits 里 erosion=4、shadow=2',
+    shade['dark-turmoil:erosion'] === 4 && shade['dark-turmoil:shadow'] === 2,
+    JSON.stringify(shade),
+  );
+
+  /* 黑蝗：shadow 存在且 = 0（不是"没有"） */
+  const locust = tr('black-locust');
+  check(
+    '黑蝗的 shadow trait 存在且 = 0（不能当成"没有暗影"）',
+    'dark-turmoil:shadow' in locust && locust['dark-turmoil:shadow'] === 0,
+    JSON.stringify(locust),
+  );
+
+  /* 没挂 traits 的兵：两个键都不存在 */
+  check(
+    '民兵没有任何 dark-turmoil trait',
+    !('dark-turmoil:erosion' in tr('militia')) && !('dark-turmoil:shadow' in tr('militia')),
+    JSON.stringify(tr('militia')),
+  );
+
+  /* 暗蚀为 0 的兵（淤血）写了 0，和"没写"效果一样但数据上分得开 */
+  check(
+    '淤血的 erosion 显式写 0',
+    tr('blood-pool')['dark-turmoil:erosion'] === 0,
+    JSON.stringify(tr('blood-pool')),
+  );
+}
+
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
 section('4 黑蝗与诡异');
 {

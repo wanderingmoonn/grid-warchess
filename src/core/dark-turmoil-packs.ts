@@ -262,6 +262,7 @@ const EMPEROR_DEF: UnitTypeDef = {
       multiCast: true,
     },
   ],
+  traits: { 'dark-turmoil:erosion': 80, 'dark-turmoil:shadow': 8 },
 };
 
 /**
@@ -448,7 +449,6 @@ function decayAbility(n: number): AbilityDef {
     name: `衰败 ${n}`,
     summary: `回合结束时失去 1 点生命；第 ${n} 回合之后，每回合损失翻倍。`,
     group: 'defense',
-    valueLabel: () => `衰败 ${n}`,
     hooks: {
       /*
        * 放在 `onTurnEnd` 而不是 `onTurnStart`：这样"召唤出来的那一回合"
@@ -535,28 +535,15 @@ export const SHADOW_LORD = 'shadow-lord';
 /** 本包注册的能力，按 id 索引（面板印词条时查它，不依赖全局注册表） */
 const PACK_ABILITIES = new Map<string, AbilityDef>();
 
-const EROSION_BY_TYPE: Record<string, number> = {
-  [SHADOW_BEAST]: 8,
-  [SHADE]: 4,
-  [SHADOW_LORD]: 15,
-  // 血系（2026-11-18）：淤血没有暗蚀，血肉弱，血核强
-  'blood-pool': 0,
-  flesh: 5,
-  'blood-core': 12,
-  // 不成系的三个（2026-11-18）：黑蝗几乎不疼、黑茧中等、诡异中等偏高
-  'black-locust': 3,
-  'black-cocoon': 8,
-  unnamable: 10,
-  // 裔系里只有子嗣带暗蚀（作者：它"同时拥有真元和暗蚀"）。
-  // 眷属/后裔不写：写了也没用——没有「暗蚀」这条能力，那个数不会被读到。
-  offspring: 20,
-  'mortal-immortal': 50,
-  // 仙帝：原 magicAtk 120 指的是同一段伤害，改成暗蚀后取 80
-  'corpse-emperor': 80,
-};
-
-function erosionOf(u: Unit): number {
-  return EROSION_BY_TYPE[u.type] ?? 0;
+/**
+ * 这个单位有多少「暗蚀」（无视护甲的真实伤害）。
+ *
+ * 数值写在兵种定义的 `traits['dark-turmoil:erosion']` 上
+ * （2026-12-01 从一张独立的表搬过来）。
+ * **没有这个 trait = 0** —— 大部分兵没有暗蚀，不用逐个写 0。
+ */
+function erosionOf(u: Unit, state: GameState): number {
+  return Number(state.unitTypes[u.type]?.traits?.['dark-turmoil:erosion'] ?? 0);
 }
 
 /**
@@ -569,7 +556,7 @@ const EROSION_ABILITY: AbilityDef = {
   id: 'shadow-erosion',
   name: '暗蚀',
   summary: '每次攻击附带一段无视护甲的暗蚀伤害。',
-  valueLabel: (def) => `${EROSION_BY_TYPE[def.id] ?? 0} 点`,
+  valueLabel: (def) => `${Number(def.traits?.['dark-turmoil:erosion'] ?? 0)} 点`,
   group: 'attack',
   hooks: {
     damage: [
@@ -577,7 +564,7 @@ const EROSION_ABILITY: AbilityDef = {
         stage: DAMAGE_STAGE.trueDamage,
         apply: (c) => {
           if (c.side !== 'attacker') return;
-          const amt = erosionOf(c.self);
+          const amt = erosionOf(c.self, c.state);
           if (amt > 0) c.damage += amt;
         },
       },
@@ -749,6 +736,7 @@ const SHADOW_BEAST_DEF: UnitTypeDef = {
    */
   abilities: ['shadow-erosion', 'shadow-possess', 'dull-wit', 'decay-3' ],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:erosion': 8, 'dark-turmoil:shadow': 4 },
 };
 
 /**
@@ -784,6 +772,7 @@ const SHADE_DEF: UnitTypeDef = {
   aiProfile: 'shade-spread',
   abilities: ['shadow-erosion', 'shadow-possess', 'dull-wit', 'decay-4' ],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:erosion': 4, 'dark-turmoil:shadow': 2 },
 };
 
 /**
@@ -815,6 +804,7 @@ const SHADOW_LORD_DEF: UnitTypeDef = {
   // 影主也带「暗影侵蚀」：它自己打死的也要站起来
   abilities: ['shadow-erosion', 'shadow-spawn', 'shadow-possess', 'dull-wit'],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:erosion': 15, 'dark-turmoil:shadow': 8 },
 };
 
 /* ── 行为：三个 profile ─────────────────────────────────────────── */
@@ -1492,6 +1482,7 @@ const BLOOD_POOL_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'blood-pool-seek',
   abilities: ['blood-clot', 'blood-infect', 'dull-wit', 'decay-4' ],
+  traits: { 'dark-turmoil:erosion': 0, 'dark-turmoil:shadow': 1 },
 };
 
 /** 血肉：一团活着的死肉。慢、近战、血厚甲高，会吸血。 */
@@ -1515,6 +1506,7 @@ const FLESH_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'flesh-away-core',
   abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'shadow-erosion', 'dull-wit', 'decay-5' ],
+  traits: { 'dark-turmoil:erosion': 5, 'dark-turmoil:shadow': 1 },
 };
 
 /** 血核：血肉结晶。慢、中近程、溅射大、会增生。 */
@@ -1537,6 +1529,7 @@ const BLOOD_CORE_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'blood-core-deep',
   abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'blood-grow', 'shadow-erosion', 'dull-wit'],
+  traits: { 'dark-turmoil:erosion': 12, 'dark-turmoil:shadow': 4 },
 };
 
 /* ── 结算：化血长出淤血、血核增生 ───────────────────────────────── */
@@ -2022,6 +2015,7 @@ const BONE_SKELETON_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'bone-seek-flesh',
   abilities: ['blood-clot', 'shadow-possess', 'shadow-spawn', 'bone-seek-body', 'dull-wit', 'decay-4' ],
+  traits: { 'dark-turmoil:shadow': 1 },
 };
 
 /** 尸骸：拼装物。中程、溅射 1、会吞暗影长成不详、死了还掉零件。 */
@@ -2043,6 +2037,7 @@ const BONE_CORPSE_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'corpse-toward-shade',
   abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'shadow-possess', 'bone-airborne', 'bone-assemble', 'bone-revive', 'dull-wit'],
+  traits: { 'dark-turmoil:shadow': 3 },
 };
 
 /** 不详：残次品。会飞、会跳、杀了东西还要现场拼出一支小队。 */
@@ -2073,6 +2068,7 @@ const BONE_UNNAMED_DEF: UnitTypeDef = {
   aiProfile: 'unnamed-toward-emperor',
   abilities: ['shadow-spawn', 'blood-infect', 'blood-siphon', 'bone-airborne', 'bone-transmute', 'bone-dissolve', 'dull-wit'],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:shadow': 5 },
 };
 
 /* ══════════════════════════════════════════════════════════════════
@@ -2363,6 +2359,7 @@ const BLACK_LOCUST_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'locust-swarm',
   abilities: ['shadow-erosion', 'blood-siphon', 'locust-breed', 'locust-cocoon', 'dull-wit'],
+  traits: { 'dark-turmoil:erosion': 3, 'dark-turmoil:shadow': 0 },
 };
 
 /** 黑茧：黑暗结晶，不会动的炮台。血厚甲高，等着升华。 */
@@ -2384,6 +2381,7 @@ const BLACK_COCOON_DEF: UnitTypeDef = {
   aiAutonomy: 1,
   aiProfile: 'cocoon-nearest',
   abilities: ['shadow-erosion', 'blood-siphon', 'cocoon-ascend', 'dull-wit'],
+  traits: { 'dark-turmoil:erosion': 8, 'dark-turmoil:shadow': 6 },
 };
 
 /** 诡异：不可言说之物。看不见、跳得远、打完就跑。 */
@@ -2408,6 +2406,7 @@ const UNNAMABLE_DEF: UnitTypeDef = {
   // 2026-11-19：它自己也是"黑暗的产物"，所以自己也带「黑暗之源」
   abilities: ['shadow-erosion', 'unnamable-formless', 'shadow-breath', 'dull-wit', 'dark-source'],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:erosion': 10, 'dark-turmoil:shadow': 6 },
 };
 
 /* ══════════════════════════════════════════════════════════════════
@@ -2672,6 +2671,7 @@ const SHADOW_GUARD_DEF: UnitTypeDef = {
   aiProfile: 'shadow-guard-raid',
   abilities: ['break-lineage', 'leave-food', 'shadow-drive'],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:shadow': 4 },
 };
 
 /** 号卫：射得远、打得广，还让挨打的人虚下去。 */
@@ -2953,6 +2953,7 @@ const SOUL_HOOKER_DEF: UnitTypeDef = {
   aiProfile: 'soul-hooker-lurk',
   abilities: ['break-lineage', 'leave-food', 'shadow-stalk', 'soul-hook'],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:shadow': 5 },
 };
 
 /** 血医：用受污染的血救人。 */
@@ -3450,6 +3451,7 @@ const KINDRED_DEF: UnitTypeDef = {
   aiProfile: 'heir-order',
   abilities: ['break-lineage', 'leave-food', 'heir-withdraw', 'scorn-city', 'kindred-convert'],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:shadow': 1 },
 };
 
 /** 后裔：比子嗣弱一层，会生出眷属。 */
@@ -3477,6 +3479,7 @@ const DESCENDANT_DEF: UnitTypeDef = {
     'heir-summon-descendant',
   ],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:shadow': 1 },
 };
 
 /** 子嗣：全方位的强，会飞，会生后裔。 */
@@ -3512,6 +3515,7 @@ const OFFSPRING_DEF: UnitTypeDef = {
     'shadow-erosion',
   ],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:erosion': 20, 'dark-turmoil:shadow': 1 },
 };
 
 /** 「传裔」：后裔每 3 回合生一个眷属（上限 2） */
@@ -3708,6 +3712,7 @@ const URN_DEF: UnitTypeDef = {
   summonedOnly: true,
   // 罐子不只是遗物：它自己也在往黑暗里吐东西（黑暗之源 + 衍脉）
   abilities: ['transcend', 'dark-source', 'lineage-well'],
+  traits: { 'dark-turmoil:shadow': 10 },
 };
 
 /** 成帝碑：碑文本身就是武器。 */
@@ -3726,6 +3731,7 @@ const STELE_DEF: UnitTypeDef = {
   vision: 4,
   summonedOnly: true,
   abilities: ['knowledge-pollution'],
+  traits: { 'dark-turmoil:shadow': 3 },
 };
 
 /**
@@ -3758,6 +3764,7 @@ const MORTAL_IMMORTAL_DEF: UnitTypeDef = {
   // 2026-11-19 作者给的一套：飞、跳、化血、暗影侵蚀、断传承、痴愚
   abilities: ['swift-aging', 'shadow-erosion', 'blood-clot', 'shadow-possess', 'break-lineage', 'dull-wit'],
   skills: [SHADOW_STEP_SKILL],
+  traits: { 'dark-turmoil:erosion': 50, 'dark-turmoil:shadow': 3 },
 };
 
 /** 每个兵种的老化参数：寿元上限、登场年龄 */
@@ -7944,11 +7951,11 @@ export const DARK_TURMOIL: Expansion = {
      * 等于自己把自己废了。语义上也说得通：影子是它们的介质，不是它们的雾。
      */
     modifyVision: ({ state, unit, base }) =>
-      unit && shadowRadiusOf(unit.type) === undefined && inShadow(state, unit, base)
+      unit && shadowRadiusOf(state, unit.type) === undefined && inShadow(state, unit, base)
         ? Math.max(1, Math.ceil(base / 2))
         : base,
     modifyRange: ({ state, unit, range }) =>
-      shadowRadiusOf(unit.type) === undefined && inShadow(state, unit, range)
+      shadowRadiusOf(state, unit.type) === undefined && inShadow(state, unit, range)
         ? Math.max(1, Math.ceil(range / 2))
         : range,
     // 开局铺一次，之后每回合末重铺（诡异是这回合才走过去的，下一回合才生效）
@@ -8069,7 +8076,7 @@ export const DARK_TURMOIL: Expansion = {
       const def = state.unitTypes[unit.type];
       const lines: string[] = [];
 
-      const radius = def ? (shadowRadiusOf(def.id) ?? 0) : 0;
+      const radius = shadowRadiusOf(state, def.id) ?? 0;
       if (radius > 0) lines.push(`暗影领域：半径 ${radius} 格（里面的单位视野与射程减半）`);
 
       /*
@@ -8166,33 +8173,25 @@ export const DARK_TURMOIL: Expansion = {
  * 以前一律 `?? 0` 再 `<= 0 continue`，于是"半径 0"和"没有暗影"变成同一件事，
  * 黑蝗那格暗影就没了。现在用 `in` 判断有没有这个键，两者分得开。
  */
-const SHADOW_RADIUS_OF: Record<string, number> = {
-  'corpse-emperor': 8, // 尸骸仙帝
-  'shadow-beast': 4, // 蚀影
-  shade: 2, // 暗影
-  'shadow-lord': 8, // 影主
-  'blood-pool': 1, // 淤血
-  flesh: 1, // 血肉
-  'blood-core': 4, // 血核
-  'bone-skeleton': 1, // 骸骨
-  'bone-corpse': 3, // 尸骸
-  'bone-unnamed': 5, // 不详
-  'black-locust': 0, // 黑蝗：只有脚下那一格
-  'black-cocoon': 6, // 黑茧
-  unnamable: 6, // 诡异
-  'shadow-guard': 4, // 暗影卫
-  'soul-hooker': 5, // 勾魂使
-  kindred: 1, // 眷属
-  descendant: 1, // 后裔
-  offspring: 1, // 子嗣
-  'funerary-urn': 10, // 骨灰罐
-  'imperial-stele': 3, // 成帝碑
-  'mortal-immortal': 3, // 红尘仙
-};
-
-/** 这个兵种投不投暗影、投多大（`undefined` = 不投） */
-function shadowRadiusOf(type: string): number | undefined {
-  return SHADOW_RADIUS_OF[type];
+/**
+ * 这个兵种投不投暗影、投多大（`undefined` = 不投）。
+ *
+ * 数值写在兵种定义的 `traits['dark-turmoil:shadow']` 上
+ * （2026-12-01 从一张独立的表搬过来）。
+ *
+ * ── 三种状态必须分开 ──────────────────────────────────────────
+ *
+ *   **没有这个 trait** = 不投下暗影（绝大多数兵）
+ *   **0**              = **只投脚下那一格**（黑蝗——它自己那点暗影是唯一的地盘）
+ *   **n**              = 半径 n 的菱形
+ *
+ * 以前一律 `?? 0` 再 `<= 0 continue`，于是"半径 0"和"没有暗影"变成同一件事，
+ * 黑蝗那格暗影就没了。所以这里返回 `undefined` 而不是 `0`，
+ * 让调用方用 `=== undefined` 判断"到底投不投"。
+ */
+function shadowRadiusOf(state: GameState, type: string): number | undefined {
+  const v = state.unitTypes[type]?.traits?.['dark-turmoil:shadow'];
+  return v === undefined ? undefined : Number(v);
 }
 
 export const SHADOW_KEY = 'shadow';
@@ -8257,7 +8256,7 @@ export function refreshShadow(state: GameState): void {
      * 这两种必须分开：以前一律 `?? 0` 然后 `<= 0 continue`，
      * 于是"半径 0"和"没有暗影"变成了同一件事。
      */
-    const r = shadowRadiusOf(u.type);
+    const r = shadowRadiusOf(state, u.type);
     if (r === undefined) continue;
     if (u.board && u.board !== 'earth') continue;
     for (let dy = -r; dy <= r; dy += 1) {
