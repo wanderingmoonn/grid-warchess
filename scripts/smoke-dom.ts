@@ -181,6 +181,35 @@ check('地形衔接按共享边和视野分类生成，桥面和未知格保留�
     '对角的未探明大陆不会改变岸线');
 });
 
+check('相邻丘陵共用坡角，桥头、地基和视野边界保留高度', () => {
+  const grid = {
+    w: 4, h: 3,
+    tiles: Array.from({ length: 12 }, (_, i): GameState['tiles'][number] => ({
+      terrain: i === 5 || i === 6 ? 'hill' : 'plain', cityId: null,
+    })),
+  };
+  const open = terrainSeams(grid, () => 1, new Map());
+  assert.deepEqual(open[5]?.hillSlope?.sides.slice().sort(), ['north', 'south', 'west']);
+  assert.equal(open[5]?.hillSlope?.corners[1], true, '左丘的东北角落地');
+  assert.equal(open[6]?.hillSlope?.corners[0], true, '右丘共用的西北角同时落地');
+
+  const city = terrainSeams(grid, () => 1, new Map([[4, 'city']]));
+  assert.equal(city[5]?.hillSlope, undefined);
+  assert.equal(city[6]?.hillSlope?.corners[0], false);
+  grid.tiles[4]!.terrain = 'bridge';
+  const bridge = terrainSeams(grid, () => 1, new Map());
+  assert.equal(bridge[5]?.hillSlope, undefined);
+  assert.equal(bridge[6]?.hillSlope?.corners[0], false);
+  grid.tiles[4]!.terrain = 'plain';
+
+  for (const exposure of [0, 2]) {
+    const fog = terrainSeams(grid, i => i === 1 ? exposure : 1, new Map());
+    assert.deepEqual(fog[5]?.hillSlope?.sides.slice().sort(), ['south', 'west']);
+    assert.equal(fog[5]?.hillSlope?.corners[1], false);
+    assert.equal(fog[6]?.hillSlope?.corners[0], false);
+  }
+});
+
 
 /** 模拟关页，让断言检查实际写入浏览器的那一份存档。 */
 function durableMatchText(w: JSDOM['window']): string | null {

@@ -7,7 +7,7 @@ import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
 import { hasAngledUnitArt, paintAngledUnit } from './angled-units.ts';
 import { uiMotionAllowed } from './theme.ts';
-import { edgePoint, terrainSeams, type EdgeSide, type GroundSeam, type TerrainSeams } from './terrain-transitions.ts';
+import { edgePoint, HILL_SLOPE_INSET, terrainSeams, type EdgeSide, type GroundSeam, type HillSlope, type TerrainSeams } from './terrain-transitions.ts';
 
 import {
   DEFAULT_ANGLED_CAMERA, BASE_SCALE, clampAngledCamera, projectRaw, computePerspectiveMetrics,
@@ -887,6 +887,87 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   let boardSeams: Array<TerrainSeams | undefined> = [];
 
+  interface HillVertex {
+    u: number;
+    v: number;
+    z: number;
+    point: Point;
+  }
+
+  interface HillProjection {
+    rim: Point[];
+    patches: { points: Point[]; shade?: string; distance: number }[];
+    sides: Record<EdgeSide, HillVertex[]>;
+  }
+
+  function projectHillSlope(x: number, y: number, elevation: number, field: HillSlope): HillProjection {
+    const ticks = [0, HILL_SLOPE_INSET, 1 - HILL_SLOPE_INSET, 1] as const;
+    const { sides, corners: [nw, ne, se, sw] } = field;
+    // The shared corner samples and the four edge strips make up the outer ring.
+    // The center quadrilateral stays at the normal unit placement height.
+    const foot = [
+      nw, sides.includes('north'), sides.includes('north'), ne,
+      sides.includes('west'), false, false, sides.includes('east'),
+      sides.includes('west'), false, false, sides.includes('east'),
+      sw, sides.includes('south'), sides.includes('south'), se,
+    ];
+    const dots = ticks.flatMap((v, j) => ticks.map((u, i) => {
+      const z = foot[j * 4 + i] ? (heights.plain ?? 0) : elevation;
+      return { u, v, z, point: project(x + u, y + v, z) };
+    }));
+    const points = (indices: readonly number[]) => indices.map(i => dots[i]!.point);
+    const sidesAtHeight = {
+      north: [0, 1, 2, 3].map(i => dots[i]!),
+      east: [3, 7, 11, 15].map(i => dots[i]!),
+      south: [15, 14, 13, 12].map(i => dots[i]!),
+      west: [12, 8, 4, 0].map(i => dots[i]!),
+    };
+    const patches: HillProjection['patches'] = [];
+    for (let j = 0; j < 3; j++) {
+      for (let i = 0; i < 3; i++) {
+        const first = j * 4 + i;
+        const indices = [first, first + 1, first + 5, first + 4] as const;
+        const topHeights = indices.map(k => dots[k]!.z);
+        const flat = topHeights.every(z => z === topHeights[0]);
+        const shade = flat ? (topHeights[0] === elevation ? undefined : '#c9bd8e')
+          : i === 0 || j === 0 ? '#cabc8e' : '#b8a579';
+        const distance = camDistSq(x + (ticks[i]! + ticks[i + 1]!) / 2, y + (ticks[j]! + ticks[j + 1]!) / 2);
+        if (flat || i === 1 || j === 1) {
+          patches.push({ points: points(indices), shade, distance });
+          continue;
+        }
+        // A bent corner can be non-planar, so split it along the higher diagonal.
+        const [a, b, c, d] = indices;
+        const highAC = topHeights[0]! + topHeights[2]! > topHeights[1]! + topHeights[3]!;
+        const firstTriangle = highAC ? [a, b, c] : [a, b, d];
+        const secondTriangle = highAC ? [a, c, d] : [b, c, d];
+        patches.push({ points: points(firstTriangle), shade, distance });
+        patches.push({ points: points(secondTriangle), shade, distance });
+      }
+    }
+    patches.sort((a, b) => b.distance - a.distance);
+    return { rim: points([0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4]), patches, sides: sidesAtHeight };
+  }
+
+  function paintHillSkirt(
+    ctx: CanvasRenderingContext2D, x: number, y: number, lower: number,
+    side: EdgeSide, mesh: HillProjection | undefined, dark: boolean,
+  ): boolean {
+    if (!mesh) return false;
+    const edge = mesh.sides[side];
+    const fill = side === 'north' || side === 'west' ? '#ab9363' : '#947951';
+    for (let i = 0; i < edge.length - 1; i++) {
+      const a = edge[i]!;
+      const b = edge[i + 1]!;
+      if (a.z <= lower && b.z <= lower) continue;
+      const points = [a.point, b.point, project(x + b.u, y + b.v, lower), project(x + a.u, y + a.v, lower)];
+      polygon(ctx, points, fill, '#80663a42');
+      if (dark) polygon(ctx, points, FOG_SHADE);
+      faces.push({ cell: { x, y }, points });
+    }
+    return true;
+  }
+
   function paintSeamBand(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -901,10 +982,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const corners = roundedBankCorners ? seams.shoreCorners : [];
     if (!corners.length && !seams.edges.some(({ shared }) => shared.kind === kind)) return;
     ctx.beginPath();
+    const atEdge = (side: EdgeSide, offset: number, inset: number): Point => {
+      const [u, v] = edgePoint(side, offset, inset);
+      return project(x + u, y + v, elevation);
+    };
     const trace = (side: EdgeSide, points: readonly (readonly [number, number])[]): void => {
       for (const [i, [offset, inset]] of points.entries()) {
-        const [u, v] = edgePoint(side, offset, inset);
-        const p = project(x + u, y + v, elevation);
+        const p = atEdge(side, offset, inset);
         if (i === 0) ctx.moveTo(...p);
         else ctx.lineTo(...p);
       }
@@ -914,10 +998,21 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     // Fill all sides together to keep joined bands from accumulating opacity.
     for (const { side, shared } of seams.edges) {
       if (shared.kind !== kind) continue;
-      trace(side, [[0, 0], [1, 0], [1, width * 0.76], [0.55, width + shared.bend], [0, width * 0.76]]);
+      if (roundedBankCorners) {
+        ctx.moveTo(...atEdge(side, 0, 0));
+        ctx.lineTo(...atEdge(side, 1, 0));
+        ctx.lineTo(...atEdge(side, 1, width * 0.67));
+        ctx.quadraticCurveTo(...atEdge(side, 0.52, width * 1.2 + shared.bend), ...atEdge(side, 0, width * 0.67));
+        ctx.closePath();
+      } else {
+        trace(side, [[0, 0], [1, 0], [1, width * 0.76], [0.55, width + shared.bend], [0, width * 0.76]]);
+      }
     }
     for (const side of corners) {
-      trace(side, [[0, 0], [width, 0], [width * 0.56, width * 0.48], [0, width]]);
+      ctx.moveTo(...atEdge(side, 0, 0));
+      ctx.lineTo(...atEdge(side, width * 1.28, 0));
+      ctx.quadraticCurveTo(...atEdge(side, width * 0.72, width * 0.72), ...atEdge(side, 0, width * 1.28));
+      ctx.closePath();
     }
     ctx.fillStyle = fogDim ? dimFogColor(color) : color;
     ctx.fill();
@@ -1345,20 +1440,38 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 顶面保持开阔连贯的暖金砂岩台原 + 迎光外沿亮脊线，
    * 内腹自然交织布置低反差缓坡山脊、立体高地矮灌木丛与旱地草石，富有生机且不挡棋子。
    */
-  function paintHillArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+  function paintHillArt(
+    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, mesh?: HillProjection,
+  ): void {
     const h = tileHash(x, y, 23);
-    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const inset = mesh ? HILL_SLOPE_INSET : 0;
+    const span = 1 - 2 * inset;
+    const pt = (u: number, v: number, dz = 0): Point => project(x + inset + u * span, y + inset + v * span, elevation + dz);
 
     // 1. 连贯的高地台面底色（极柔和的跨格暖色过渡 + 淡雅战术格线）
     const wave = Math.sin(x * 0.7 + y * 0.5) + Math.cos(x * 0.4 - y * 0.6);
     const baseFill = wave > 0.55 ? '#dac494' : wave < -0.55 ? '#d3bd8c' : '#d6c08f';
-    polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#6d56321c');
+    if (mesh) {
+      for (const { points, shade } of mesh.patches) {
+        const fill = shade ?? baseFill;
+        polygon(ctx, points, fill, fill, 0.45);
+      }
+      ctx.beginPath();
+      ctx.moveTo(...mesh.rim[0]!);
+      for (const p of mesh.rim.slice(1)) ctx.lineTo(...p);
+      ctx.closePath();
+      ctx.strokeStyle = '#66543a49';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    } else {
+      polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#6d56321c');
+    }
 
     // 2. 高地外缘迎光亮脊线（仅在西北/东北临低地的外沿提亮 1px 棱线，绝不切割台面内部）
-    if (heightAt(state, x - 1, y) < elevation) {
+    if (!mesh && heightAt(state, x - 1, y) < elevation) {
       strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#eee1bf', 1.25);
     }
-    if (heightAt(state, x, y - 1) < elevation) {
+    if (!mesh && heightAt(state, x, y - 1) < elevation) {
       strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), '#e9dab5', 1.15);
     }
 
@@ -2610,7 +2723,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
   }
 
-  function paintTerrain(ctx: CanvasRenderingContext2D, x: number, y: number, state: GameState, dark: boolean): void {
+  function paintTerrain(
+    ctx: CanvasRenderingContext2D, x: number, y: number, state: GameState, dark: boolean, mesh?: HillProjection,
+  ): void {
     const terrain = at(state, x, y) ?? 'plain';
     const elevation = heightAt(state, x, y);
     const sides = sidesAt(x, y, 1);
@@ -2623,28 +2738,28 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     };
     if (sides.east) {
       const east = neighborElevation(x + 1, y);
-      if (elevation > east) {
+      if (elevation > east && !paintHillSkirt(ctx, x, y, east, 'east', mesh, dark)) {
         const points = paintCliffFace(ctx, terrain, x + 1, y, x + 1, y + 1, elevation, east, 'east', at(state, x + 1, y), dark, slopeOn('east'));
         faces.push({ cell: { x, y }, points });
       }
     }
     if (sides.west) {
       const west = neighborElevation(x - 1, y);
-      if (elevation > west) {
+      if (elevation > west && !paintHillSkirt(ctx, x, y, west, 'west', mesh, dark)) {
         const points = paintCliffFace(ctx, terrain, x, y, x, y + 1, elevation, west, 'west', at(state, x - 1, y), dark, slopeOn('west'));
         faces.push({ cell: { x, y }, points });
       }
     }
     if (sides.south) {
       const south = neighborElevation(x, y + 1);
-      if (elevation > south) {
+      if (elevation > south && !paintHillSkirt(ctx, x, y, south, 'south', mesh, dark)) {
         const points = paintCliffFace(ctx, terrain, x, y + 1, x + 1, y + 1, elevation, south, 'south', at(state, x, y + 1), dark, slopeOn('south'));
         faces.push({ cell: { x, y }, points });
       }
     }
     if (sides.north) {
       const north = neighborElevation(x, y - 1);
-      if (elevation > north) {
+      if (elevation > north && !paintHillSkirt(ctx, x, y, north, 'north', mesh, dark)) {
         const points = paintCliffFace(ctx, terrain, x, y, x + 1, y, elevation, north, 'north', at(state, x, y - 1), dark, slopeOn('north'));
         faces.push({ cell: { x, y }, points });
       }
@@ -2653,7 +2768,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (terrain === 'plain') {
       paintPlainArt(ctx, x, y, elevation, state);
     } else if (terrain === 'hill') {
-      paintHillArt(ctx, x, y, elevation, state);
+      paintHillArt(ctx, x, y, elevation, state, mesh);
     } else if (terrain === 'plateau') {
       paintPlateauArt(ctx, x, y, elevation, state);
     } else if (terrain === 'valley') {
@@ -2674,7 +2789,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     } else {
       polygon(ctx, rhombus(x, y, 1, elevation), colors[terrain] ?? colors.plain!, '#34422a27');
     }
-    if (dark) polygon(ctx, rhombus(x, y, 1, elevation), FOG_SHADE);
+    if (dark) polygon(ctx, mesh?.rim ?? rhombus(x, y, 1, elevation), FOG_SHADE);
   }
 
   const teams = {
@@ -2892,7 +3007,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const idxCell = y * paintedState.w + x;
     const bz = blackoutHeights.get(idxCell);
     const elev = bz !== undefined ? bz : heightAt(paintedState, x, y);
-    const poly = rhombus(x, y, 1, elev);
+    const poly = cellSurfaces.get(idxCell)?.points ?? rhombus(x, y, 1, elev);
     const isReach = Boolean(latest?.ui?.reach?.includes(idxCell));
     ctx.save();
     ctx.beginPath();
@@ -3651,7 +3766,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const dark = state.fog && !visible.has(index);
         const cellTerrain = at(terrain, x, y) ?? 'plain';
         const elevation = heightAt(terrain, x, y);
-        const top = rhombus(x, y, 1, elevation);
+        const slope = boardSeams[index]?.hillSlope;
+        const mesh = slope ? projectHillSlope(x, y, elevation, slope) : undefined;
+        const top = mesh?.rim ?? rhombus(x, y, 1, elevation);
         const cellSides = sidesAt(x, y, 1);
 
         if (isWaterTerrain(cellTerrain)) {
@@ -3715,7 +3832,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             if (dark) polygon(targetCtx, top, FOG_SHADE);
           }
         } else {
-          paintTerrain(targetCtx, x, y, terrain, dark);
+          paintTerrain(targetCtx, x, y, terrain, dark, mesh);
         }
 
         // 若背风侧紧邻高耸暗幕高墙，投下一道柔和墙影以突出高度落差
@@ -3729,7 +3846,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           }
         }
 
-        faces.push({ cell: { x, y }, points: top });
+        if (mesh) {
+          for (const { points } of mesh.patches) faces.push({ cell: { x, y }, points });
+        } else {
+          faces.push({ cell: { x, y }, points: top });
+        }
 
         // 扩展棋盘染色视图
         const viewTint = ui?.boardView?.get(index);
@@ -3744,7 +3865,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           targetCtx.fillText(glyph, gx, gy);
         }
 
-        cellSurfaces.set(index, { ...site(), x, y, z: elevation });
+        cellSurfaces.set(index, { order: faces.length - 1, points: top, x, y, z: elevation });
 
         // 地雷/水雷等地面标记
         const marks = marksByCell.get(index);

@@ -13,9 +13,18 @@ export interface TerrainEdge {
   shared: SharedEdge;
 }
 
+export const HILL_SLOPE_INSET = 0.28;
+
+export interface HillSlope {
+  sides: readonly EdgeSide[];
+  /** North-west, north-east, south-east and south-west. */
+  corners: readonly [boolean, boolean, boolean, boolean];
+}
+
 export interface TerrainSeams {
   edges: TerrainEdge[];
   shoreCorners: EdgeSide[];
+  hillSlope?: HillSlope;
 }
 
 const shoreLand = new Set<Terrain>(['plain', 'forest', 'hill', 'plateau', 'valley', 'marsh', 'dune', 'mountain']);
@@ -84,6 +93,45 @@ export function terrainSeams(
       }
     }
   }
+  // Leave the highest surfaces intact beside city foundations and bridges.
+  const blocked = new Uint8Array(w * h);
+  for (let i = 0; i < terrain.length; i++) {
+    if (terrain[i] !== 'hill') continue;
+    const x = i % w;
+    const sides = [i >= w ? i - w : -1, x + 1 < w ? i + 1 : -1, i + w, x > 0 ? i - 1 : -1];
+    if (sides.some(j => visible[j] === visible[i] && (terrain[j] === 'bridge' || cityCells.has(j)))) {
+      blocked[i] = 1;
+    }
+  }
+
+  // Join the slope of every hill that shares a fully visible plain/hill corner.
+  // A corner next to any other terrain, foundation, or fog boundary keeps the old height.
+  const stride = w + 1;
+  const lowerCorners = new Set<number>();
+  for (let y = 1; y < h; y++) {
+    for (let x = 1; x < w; x++) {
+      const i = y * w + x;
+      const around = [i - w - 1, i - w, i - 1, i];
+      if (!visible[i] || !around.every(j =>
+        visible[j] === visible[i] && !blocked[j] && (terrain[j] === 'hill' || terrain[j] === 'plain')
+      )) continue;
+      if (around.some(j => terrain[j] === 'hill') && around.some(j => terrain[j] === 'plain')) {
+        lowerCorners.add(y * stride + x);
+      }
+    }
+  }
+
+  for (let i = 0; i < terrain.length; i++) {
+    if (terrain[i] !== 'hill' || blocked[i]) continue;
+    const nw = Math.floor(i / w) * stride + i % w;
+    const corners: HillSlope['corners'] = [
+      lowerCorners.has(nw), lowerCorners.has(nw + 1),
+      lowerCorners.has(nw + stride + 1), lowerCorners.has(nw + stride),
+    ];
+    const sides = result[i]?.edges.filter(edge => edge.shared.kind === 'slope').map(edge => edge.side) ?? [];
+    if (sides.length || corners.some(Boolean)) ensure(i).hillSlope = { sides, corners };
+  }
+
   return result;
 }
 
