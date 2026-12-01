@@ -625,6 +625,94 @@ section('3.8 虫与诡异 claim');
   }
 }
 
+/* ── 3.9 红尘仙走 claim（2026-12-01）───────────────────────────
+ *
+ * 作者定的关系：不该完全依赖仙帝 —— 和仙帝基本同一套循环，
+ * 只是多一条"仙帝出门时自己也出门"；仙帝不出门就按自己的寿元来。
+ */
+section('3.9 红尘仙 claim');
+{
+  const prof = unitAiProfileOf('mortal-immortal-harvest')!;
+  const MORTAL_MAX = 160; // 红尘仙寿元（和 AGING 表一致）
+
+  /** 搭一个"仙帝在不在家"的场景 */
+  const scene = (emperorAtHome: boolean, age: number) => {
+    const { s, mk } = arenaWithShadow();
+    const em = mk('em', EMPEROR, 'B', emperorAtHome ? 10 : 2, emperorAtHome ? 10 : 2);
+    mk('sl', SLUMBER, 'B', 11, 10); // 沉眠地贴着 em
+    const m = mk('m', MORTAL_IMMORTAL, 'B', 10, 10);
+    m.age = age;
+    mk('foe', 'militia', 'A', 10, 13);
+    void em;
+    return { s, m };
+  };
+
+  /* 仙帝在家、寿元充足（60）→ 休息 */
+  {
+    const { s, m } = scene(true, MORTAL_MAX - 60);
+    const r = prof.handler(ctxOf(s, m));
+    check(
+      '红尘仙：仙帝在家、寿元 60 → 休息（不出战）',
+      r.claim !== undefined && !r.claim.actions.some((a) => a.type === 'ATTACK'),
+      r.claim?.reason ?? '没接管',
+    );
+  }
+
+  /* 仙帝出门、寿元充足（60）→ 跟着出山 */
+  {
+    const { s, m } = scene(false, MORTAL_MAX - 60);
+    const r = prof.handler(ctxOf(s, m));
+    check(
+      '红尘仙：仙帝出门、寿元 60 → 跟着出山（打人）',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'ATTACK'),
+      r.claim?.reason ?? '没接管',
+    );
+  }
+
+  /* 仙帝在家、自己的寿元见底（30 ≤ 32）→ 按自己的来，出山 */
+  {
+    const { s, m } = scene(true, MORTAL_MAX - 30);
+    const r = prof.handler(ctxOf(s, m));
+    check(
+      '红尘仙：仙帝在家但自己寿元 30（≤32）→ 照样出山（按自己的来）',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'ATTACK'),
+      r.claim?.reason ?? '没接管',
+    );
+  }
+
+  /* 没有仙帝、寿元 30 → 自己出山 */
+  {
+    const { s, mk } = arenaWithShadow();
+    mk('sl', SLUMBER, 'B', 11, 10);
+    const m = mk('m', MORTAL_IMMORTAL, 'B', 10, 10);
+    m.age = MORTAL_MAX - 30;
+    mk('foe', 'militia', 'A', 10, 13);
+    const r = prof.handler(ctxOf(s, m));
+    check(
+      '红尘仙：场上没有仙帝、自己寿元 30 → 出山',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'ATTACK'),
+      r.claim?.reason ?? '没接管',
+    );
+  }
+
+  /*
+   * 阈值必须是**比例**不是绝对 40。
+   *
+   * 红尘仙寿元 160、登场 120（剩 40）。如果直接抄仙帝的"≤40 出山"，
+   * 它一登场就永远在出山状态，等于没有"缩着"这一段。
+   * 这条钉住"寿元 40 时它仍然在休息"。
+   */
+  {
+    const { s, m } = scene(true, MORTAL_MAX - 40);
+    const r = prof.handler(ctxOf(s, m));
+    check(
+      '红尘仙：寿元 40（仙帝会出山的数）→ 它仍在休息（自己的线是 32）',
+      r.claim !== undefined && !r.claim.actions.some((a) => a.type === 'ATTACK'),
+      r.claim?.reason ?? '没接管',
+    );
+  }
+}
+
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
 section('4 黑蝗与诡异');
 {

@@ -3474,14 +3474,6 @@ function tickDoomed(state: GameState, api: AbilityApi): void {
   }
 }
 
-/** 红尘仙该不该出山 */
-function mortalIsOut(state: GameState, u: Unit): boolean {
-  const left = (lifespanOf(u) ?? MORTAL_LIFESPAN) - (u.age ?? 0);
-  if (left <= STARVE_LEFT) return true;
-  const emperor = state.units.find((o) => o.owner === u.owner && o.type === EMPEROR && o.hp > 0);
-  return !!emperor && !inSlumber(state, emperor);
-}
-
 /**
  * 仙帝的来去：**该回家就回家，在家就待着**。
  *
@@ -3709,43 +3701,142 @@ const EMPEROR_CYCLE_AI: UnitAiProfile = {
  *
  * 不打同族（这是仙帝的特权），所以它的目标永远是敌人。
  */
+/**
+ * 红尘仙：**和仙帝基本同一套循环**，只是多一条"跟着出门"。
+ *
+ * ── 作者定的关系（2026-12-01）────────────────────────────────────
+ *
+ * > 不该完全依赖仙帝。总体上行为应该和仙帝基本相同，只是多了一个
+ * > 会在仙帝出门的时候同时出门；仙帝不出门的时候就按自己的来。
+ *
+ * 所以它的"出山"有**两个触发源**，任一成立就出：
+ *
+ *   ① **自己的寿元**：掉到自己那条线以下（下面解释为什么不能直接抄仙帝的数）；
+ *   ② **仙帝出门了**：仙帝那一边在 `out`/`back`（不在沉眠地），它就跟上。
+ *
+ * 仙帝在家的时候，它回到"只看自己寿元"的节奏——那正是"按自己的来"。
+ *
+ * ── 为什么用自己的比例，不抄仙帝的绝对值 ────────────────────────
+ *
+ * 仙帝寿元 200、登场 140（剩 60）；红尘仙寿元 160、登场 120（剩 40）。
+ * 两个 LIFESPAN 不一样，绝对值不能通用：
+ *
+ * | 仙帝（200） | 比例 | 红尘仙（160） |
+ * |---|---|---|
+ * | 出山 ≤ 40  | 20%   | **≤ 32** |
+ * | 回城 ≥ 100 | 50%   | **≥ 80** |
+ * | 没补够 ≥ 75| 37.5% | **≥ 60** |
+ *
+ * 如果直接抄 40，它一登场（剩 40）就永远在出山状态，等于没有"缩着"这一段。
+ *
+ * ── 它和仙帝的两处不同 ────────────────────────────────────────
+ *
+ * · **不打同族**（仙帝的特权）：目标永远是敌人；
+ * · **不吞同伴补寿**：它的回血靠 8 级境界自己的回复，不靠吃人。
+ */
 const MORTAL_IMMORTAL_AI: UnitAiProfile = {
   id: 'mortal-immortal-harvest',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+
+    const maxLife = lifespanOf(unit) ?? MORTAL_LIFESPAN;
+    const left = maxLife - (unit.age ?? 0);
+    const outTurns = Number(unit.custom?.outTurns ?? 0);
+
+    /* 仙帝在这一局里忙不忙 */
+    const emperor = c.allies.find((a) => a.type === EMPEROR && a.hp > 0);
+    const emperorOut = !!emperor && !inSlumber(c.state, emperor);
+
+    /*
+     * ── 状态机：`custom.phase`（rest / out / back），和仙帝同一套 ──
+     *
+     * 阈值按自己的寿命比例算（见上面那张表）。`emperorOut` 是额外的出山触发：
+     * 仙帝出门了，它也不该在家里蹲着。
+     */
+    const raw = unit.custom?.phase;
+    let phase: 'rest' | 'out' | 'back' = raw === 'out' || raw === 'back' || raw === 'rest' ? raw : 'rest';
+    const atHome = inSlumber(c.state, unit);
+
+    if (phase === 'rest') {
+      /* 自己的寿元见底，或者仙帝出门了 → 出山 */
+      if (left <= MORTAL_WAKE_LEFT || emperorOut) phase = 'out';
+    }
+    if (phase === 'out') {
+      const full = left >= MORTAL_FULL_LEFT;
+      const longEnough = left >= MORTAL_ENOUGH_LEFT && outTurns >= HARVEST_MAX_OUT;
+      /* 仙帝回巢了而自己还够用 → 也跟着回来 */
+      const emperorHome = !emperorOut && left > MORTAL_WAKE_LEFT;
+      if (full || longEnough || emperorHome) phase = 'back';
+    }
+    if (phase === 'back' && atHome) phase = 'rest';
+
+    if (unit.custom?.phase !== phase) {
+      unit.custom = { ...(unit.custom ?? {}), phase };
+    }
+
+    const acts: Action[] = [];
     const range = c.def.range ?? 4;
-    const out = mortalIsOut(c.state, c.unit);
 
-    const prey = c.foes
-      .filter((f) => dist(f, c.unit) <= range)
-      .sort((a, b) => a.hp - b.hp)[0];
-    if (prey && out) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: prey.id }, score: 185 });
-
-    if (out) {
-      const goal = c.foes.sort((a, b) => dist(a, c.unit) - dist(b, c.unit))[0];
-      if (goal) {
+    /* ── rest / back：回沉眠地附近待着 ─────────────────────────── */
+    if (phase === 'rest' || phase === 'back') {
+      const slumber = c.allies.find((a) => a.type === SLUMBER && a.hp > 0);
+      if (!slumber) {
+        return { claim: { actions: [], reason: `休息：没有沉眠地（寿元 ${left}）` } };
+      }
+      if (dist(unit, slumber) > SLUMBER_RADIUS) {
         const walk = steps(c, Math.max(1, c.def.move))
           .filter((p) => p.d > 0)
-          .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
-        if (walk && dist(walk, goal) < dist(c.unit, goal)) {
-          add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: walk.x, y: walk.y }, score: 150 });
+          .sort((a, b) => dist(a, slumber) - dist(b, slumber))[0];
+        if (walk && dist(walk, slumber) < dist(unit, slumber)) {
+          acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
         }
       }
-      return add.length ? { add } : {};
+      return {
+        claim: {
+          actions: acts,
+          reason: phase === 'back' ? `回巢：寿元 ${left}` : `休息：寿元 ${left}`,
+        },
+      };
     }
 
-    // 没出山：缩回沉眠地附近
-    const slumber = c.allies.find((a) => a.type === SLUMBER && a.hp > 0);
-    if (!slumber) return add.length ? { add } : {};
-    const walk = steps(c, Math.max(1, c.def.move))
-      .filter((p) => p.d > 0)
-      .sort((a, b) => dist(a, slumber) - dist(b, slumber))[0];
-    if (walk && dist(walk, slumber) < dist(c.unit, slumber)) {
-      add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: walk.x, y: walk.y }, score: 140 });
+    /* ── out：收割。目标永远是敌人（不打同族）──────────────────── */
+    const prey = c.foes
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
+      .sort((a, b) => a.hp - b.hp)[0];
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
+
+    const goal = c.foes.filter((f) => f.hp > 0).sort((a, b) => dist(a, unit) - dist(b, unit))[0];
+    if (goal) {
+      const gap = dist(unit, goal);
+      const walk = steps(c, Math.max(1, c.def.move))
+        .filter((p) => p.d > 0)
+        .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
+      if (walk && dist(walk, goal) < gap) {
+        acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
+      }
     }
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: acts,
+        reason: `收割：寿元 ${left}${emperorOut ? '，随仙帝出山' : ''}`,
+      },
+    };
   },
 };
+
+/*
+ * 红尘仙自己的阈值：按比例从仙帝那套换算过来（寿元 160 / 仙帝 200）。
+ *
+ * 为什么不共用 `HARVEST_*`：那是**绝对值**，两个 LIFESPAN 不同就不能通用。
+ * 直接抄 40 的话，红尘仙开局剩 40，一登场就永远在出山状态。
+ */
+/** 出山：寿元 ≤ 32（仙帝 40 / 200 = 20%，红尘仙 160 × 20% = 32） */
+const MORTAL_WAKE_LEFT = 32;
+/** 补够了回巢：寿元 ≥ 80（仙帝 100 / 200 = 50%） */
+const MORTAL_FULL_LEFT = 80;
+/** 没补够但打够了也回巢：寿元 ≥ 60（仙帝 75 / 200 = 37.5%） */
+const MORTAL_ENOUGH_LEFT = 60;
 
 /* ── 裔系行为 ───────────────────────────────────────────────────── */
 

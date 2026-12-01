@@ -290,6 +290,8 @@ console.log('\n[1.5] claim 字段契约（阶段 1）');
     'locust-swarm',
     'cocoon-nearest',
     'unnamable-stalk',
+    /* 红尘仙（2026-12-01） */
+    'mortal-immortal-harvest',
   ]);
   const unexpected = claimedIds.filter((id) => !ALLOWED_CLAIMERS.has(id));
   check(
