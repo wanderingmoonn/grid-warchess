@@ -1,3 +1,7 @@
+import type { ReplaySession } from '../core/replay-file.ts';
+import { teamNameOf } from '../core/rules.ts';
+import type { GameState } from '../core/types.ts';
+
 /**
  * 复盘控制条。
  *
@@ -43,6 +47,94 @@ export interface ReplayUi {
   /** 是不是"按参数原样还原"（false 就是按种子重建，可能不完全一致） */
   exact: boolean;
   warnings: string[];
+}
+
+/** 复盘条要的全部数据。每次重绘现算：都是标量，比维护一份副本便宜 */
+export function replayUiOf({
+  replay,
+  state,
+  replayName,
+  replayIndex,
+  replayPlaying,
+  replaySpeed,
+}: {
+  replay: ReplaySession;
+  state: GameState;
+  replayName: string;
+  replayIndex: number;
+  replayPlaying: boolean;
+  replaySpeed: number;
+}): ReplayUi {
+  const s = replay!;
+  const m = s.meta;
+  const parts = [`${m.size}×${m.size}`, `${m.players} 人`, m.expansionsText, `种子 ${m.seed}`];
+  if (m.build) parts.push(`v${m.build}`);
+  // 同盟局要写队名：`winner` 只是队里第一个活着的席位
+  const winner = state.winner ? teamNameOf(state, state.winner) : null;
+  return {
+    name: replayName,
+    index: replayIndex,
+    total: s.applied,
+    turn: state.turn,
+    current: state.players[state.current].name,
+    winner,
+    playing: replayPlaying,
+    speed: replaySpeed,
+    metaLine: parts.join(' · '),
+    exact: m.exact,
+    warnings: s.warnings,
+  };
+}
+
+/** 页面启动时绑定一次。 */
+export function bindReplayShortcuts(deps: {
+  getReplay: () => Pick<ReplaySession, 'applied'> | null;
+  replayStepBy: (delta: number) => void;
+  replayTogglePlay: () => void;
+  exitReplay: () => void;
+}): void {
+  const { getReplay, replayStepBy, replayTogglePlay, exitReplay } = deps;
+
+  /*
+   * 复盘快捷键。
+   *
+   * 单独一个监听、而且在**复盘时才接管**：左/右/空格/Home/End 在别的地方
+   * 各有各的用处（比如空格是上帝模式的"结束回合"），不能全局抢。
+   */
+  window.addEventListener('keydown', (e, replay = getReplay()) => {
+    if (!replay) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable)) return;
+    switch (e.key) {
+      case 'ArrowLeft':
+        e.preventDefault();
+        replayStepBy(-1);
+        return;
+      case 'ArrowRight':
+        e.preventDefault();
+        replayStepBy(1);
+        return;
+      case ' ':
+      case 'Spacebar':
+        // 焦点在按钮上时空格是"按这个按钮"，不是"播放"——那条规矩和上帝模式一致
+        if (t instanceof HTMLButtonElement) return;
+        e.preventDefault();
+        replayTogglePlay();
+        return;
+      case 'Home':
+        e.preventDefault();
+        replayStepBy(-replay.applied);
+        return;
+      case 'End':
+        e.preventDefault();
+        replayStepBy(replay.applied);
+        return;
+      case 'Escape':
+        e.preventDefault();
+        exitReplay();
+        return;
+    }
+  });
 }
 
 const esc = (s: string): string =>
