@@ -1,3 +1,320 @@
+.admin-row-act {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.admin-empty {
+  margin: 12px 0;
+  color: #8b8579;
+  text-align: center;
+}
+
+.admin-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #ece7dc;
+}
+
+.admin-note { color: #8b8579; font-size: 12px; }
+
+.admin-token {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #ddd7c9;
+  border-radius: 8px;
+  font: inherit;
+}
+
+/* 审核台：详情与操作留痕（`&admin=1`） */
+.admin-detail {
+  max-height: 200px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #2b2925;
+  color: #e8e2d4;
+  font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.admin-log {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: #7c766a;
+  font-size: 12px;
+}
+
+.admin-log b { color: #554f45; font-weight: 600; }
+
+/*
+ * 审核台的这两块底色是**写死的浅色**（审核台不跟主题走，它就是一张值班表）。
+ * 所以文字也必须钉成 `--on-light`——不写的话会继承 `--text`，
+ * modern 主题下那是近白色，浅底白字直接看不见（对比度 1.05:1）。
+ */
+.admin-log-item {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f1eee6;
+  color: var(--on-light);
+}
+
+/* 审核台：查看面板里的地图缩略图与折叠 JSON */
+.admin-thumb {
+  padding: 6px;
+  border-radius: 8px;
+  background: #efece5;
+  color: var(--on-light);
+}
+
+.admin-thumb svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 220px;
+}
+
+.admin-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-raw summary {
+  cursor: pointer;
+  color: #7c766a;
+  font-size: 12px;
+}
+
+/* 审核台：查看面板里的「试玩」一行 */
+.admin-play {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 关卡编辑器：胜负条件的分组芯片 */
+.level-goal-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.level-goal-group input {
+  width: 44px;
+}
+
+/* ── 关卡栏：可折叠分组（2026-11-18） ─────────────────────────────
+ *
+ * 主线会一直长，支线还要按卷分组，平铺下去一屏放不完。
+ * 做成"整行可点的标题条"而不是小三角：手机上更好点。
+ */
+.lvl-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 6px;
+  margin-bottom: 8px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--line, #e3e0da);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lvl-fold:hover { background: rgba(0, 0, 0, 0.03); }
+.lvl-fold-arrow {
+  width: 14px;
+  color: var(--muted, #8a8578);
+  font-size: 12px;
+}
+.lvl-fold b { font-size: 13px; }
+.lvl-fold .field-hint { margin-left: auto; }
+
+/* 支线里的一卷：标题 + 这一卷的关卡 */
+.side-chapter { margin: 10px 0 14px; }
+.side-chapter .field-label { margin-bottom: 6px; }
+
+/* 肉鸽面板（切片） */
+.rogue-panel {
+  width: min(560px, 100%);
+}
+
+.rogue-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.rogue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.rogue-chip b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 肉鸽三选一 */
+.rogue-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.rogue-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.rogue-card:hover {
+  border-color: var(--a);
+  background: var(--surface-hover);
+  color: var(--text);
+  transform: translateY(-1px);
+  box-shadow: var(--hud-shadow-sm);
+}
+
+.rogue-card.is-upgrade-ready {
+  border-color: var(--a);
+}
+
+.rogue-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rogue-card-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.rogue-card-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rogue-card-note,
+.rogue-card-owned {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+/* 肉鸽：常驻的"下一关"入口（避开右下命令坞与左下缩放胶囊，锚定在顶栏下方左侧） */
+.rogue-hud {
+  position: fixed;
+  top: calc(var(--chrome, 50px) + 12px);
+  left: 16px;
+  z-index: 60;
+  box-shadow: var(--hud-shadow-sm);
+  background: #e8c96a;
+  border: 1px solid #c9a83f;
+  color: #2f2b26;
+  font-weight: 600;
+}
+
+.rogue-hud:hover {
+  background: #efd580;
+  border-color: #b7942e;
+  color: #2f2b26;
+}
+
+/*
+ * 「重开本关」（2026-11-21）：常驻在肉鸽入口的下方，同样避开底部浮层。
+ * 2026-11-30：下移一格，把 52px 那一档让给「撤离」。
+ */
+.rogue-restart {
+  position: fixed;
+  top: calc(var(--chrome, 50px) + 92px);
+  left: 16px;
+  z-index: 60;
+  background: var(--hud-glass);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-weight: 600;
+  box-shadow: var(--hud-shadow-sm);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.rogue-restart:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+/* 遗物页：未获得的置灰 */
+.rogue-card.is-locked {
+  opacity: 0.5;
+  filter: grayscale(0.5);
+  cursor: default;
+}
+
+.rogue-card.is-locked:hover {
+  border-color: var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  transform: none;
+  box-shadow: none;
+}
+
+/* 联机面板：提示"要上传的是哪一局" */
+.online-current {
+  margin: 8px 0 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--a);
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.online-current b {
+  color: var(--text);
+}
+
 @media (max-width: 920px) {
   .main {
     display: block;
