@@ -5891,12 +5891,9 @@ function handleAction(act: string, el: HTMLElement): void {
       const nowAi = !isAiSide(state, p);
       // 两边都写一遍，避免"收回 A 的托管"时 B 的托管状态被顺手抹掉
       // 四个席位都写一遍：这一局没坐人的席位也留着 false，别让 AI 接管空座
-      const next = {
-        A: isAiSide(state, 'A'),
-        B: isAiSide(state, 'B'),
-        C: isAiSide(state, 'C'),
-        D: isAiSide(state, 'D'),
-      };
+      const next = Object.fromEntries(
+        PLAYER_ORDER.map((seat) => [seat, isAiSide(state, seat)]),
+      ) as Record<PlayerId, boolean>;
       next[p] = nowAi;
       state.aiControl = next;
       // 收回操作权要立刻掐掉正在跑的循环，否则它会把这一回合走完
@@ -6099,7 +6096,8 @@ function handleAction(act: string, el: HTMLElement): void {
     // ---------- 上帝模式 ----------
 
     case 'god-side': {
-      godSide = el.dataset.side === 'B' ? 'B' : 'A';
+      // 合法席位就认：六席局里紫方/青方也要能「摆给」
+      godSide = PLAYER_ORDER.find((seat) => seat === el.dataset.side) ?? 'A';
       // 「我打这一方」跟着「摆给」走：换边摆的时候，操控的那一方也跟着换，
       // 否则会出现"摆给蓝方、却还在走红方"，两件事对不上
       godSig = '';

@@ -69,7 +69,7 @@ import {
   randomSeed,
   startGoldFor,
 } from '../core/setup.ts';
-import type { MatchConfig, PlayerId, UnitTypeDef } from '../core/types.ts';
+import type { MatchConfig, PlayerId, SeatCount, UnitTypeDef } from '../core/types.ts';
 
 export interface SetupResult {
   config: MatchConfig;
@@ -208,6 +208,20 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
     }
 
     let currentSeed = seed;
+
+    /**
+     * 换地图之后把人数收回到这张图支持的档位。
+     *
+     * 5/6 席要求地图写了 `cities.E` / `cities.F`；选回一张只有 A/B 城位的图，
+     * 留在 6 人的结果是开局时报"没有城位"——不如当场退回 4 人。
+     * 关卡自己定人数，不进这条。
+     */
+    const clampSeatsToMap = (): void => {
+      if (config.level) return;
+      const extra = config.fixedMap?.cities;
+      const max = extra?.F ? 6 : extra?.E ? 5 : 4;
+      if ((config.playerCount ?? 2) > max) config.playerCount = max as SeatCount;
+    };
 
     // 上一次的选择（存下来的 config）可能带着"第六时代"，而这一次的扩展勾选
     // 里没有「现代战争」——先夹一次，否则面板上五颗时代按钮没有一个高亮，
@@ -517,21 +531,38 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        * 所以选了三家/四家之后，下面那栏"对手"会整块收起——不留一个点了没反应的开关。
        */
       const playerCount = config.playerCount ?? 2;
-      const playerChips = [2, 3, 4]
+      /*
+       * 5/6 席只走"地图自带城位"（2026-12-01）。
+       *
+       * 随机生成器只摆 2~4 家，第六家没有城位可站；所以这两档只有在所选
+       * 手绘地图写了 `cities.E` / `cities.F` 时才出现——按钮本身就是一句
+       * "这张图支持几家"，比开完局再报错清楚。
+       */
+      const fixedExtraCities = config.fixedMap?.cities;
+      const canFive = !!fixedExtraCities?.E;
+      const canSix = canFive && !!fixedExtraCities?.F;
+      const seatChoices: SeatCount[] = [
+        2, 3, 4,
+        ...(canFive ? [5 as const] : []),
+        ...(canSix ? [6 as const] : []),
+      ];
+      const playerChips = seatChoices
         .map(
           (n) =>
             `<button class="chip ${playerCount === n ? 'active' : ''}" data-players="${n}">${n} 人</button>`,
         )
         .join('');
-      const twoCities = config.twoCities === true && playerCount > 2;
+      const twoCities = config.twoCities === true && playerCount > 2 && playerCount <= 4;
       const playerHint =
         playerCount === 2
           ? ''
-          : `${playerCount} 家各自为战，每家${twoCities ? '两' : '一'}座城`;
+          : playerCount > 4
+            ? `${playerCount} 家各自为战，城位由所选地图提供`
+            : `${playerCount} 家各自为战，每家${twoCities ? '两' : '一'}座城`;
       const playerNote =
         playerCount === 2
           ? ''
-          : `失去全部城市即出局。${config.size < 16 ? '建议至少 16 × 16。' : ''}`;
+          : `失去全部城市即出局。${config.size < (playerCount > 4 ? 20 : 16) ? `建议至少 ${playerCount > 4 ? 20 : 16} × ${playerCount > 4 ? 20 : 16}。` : ''}`;
 
       /*
        * 双城市开局的开关：只在三人四人局出现。
@@ -541,7 +572,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        * 开关上直接把最小边长写出来，点了会自动把尺寸抬上去。
        */
       const twoCityToggle =
-        playerCount === 2
+        playerCount === 2 || playerCount > 4
           ? ''
           : `<button class="chip ${twoCities ? 'active' : ''}" data-two-cities="1"
                title="每家两座城，摆在外圈、两两相邻；两城之间不保证连通。连线不交叉、城市间距有下限">
@@ -2059,7 +2090,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       const playersBtn = target.closest<HTMLElement>('[data-players]');
       if (playersBtn?.dataset.players) {
         const n = Number(playersBtn.dataset.players);
-        config.playerCount = n === 3 ? 3 : n === 4 ? 4 : 2;
+        config.playerCount = (n >= 5 && n <= 6 ? n : n === 3 ? 3 : n === 4 ? 4 : 2) as SeatCount;
         /*
          * 改人数＝脱离关卡。
          *
@@ -2068,7 +2099,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
          * 这也正好是玩家想做的事：他要自己调，那就不该还在关卡里。
          */
         config.level = undefined;
-        if (config.playerCount > 2) {
+        if ((config.playerCount ?? 2) > 2) {
           config.aiOpponent = false;
           config.aiAlly = false;
           // 三家四家：从"全真人"起步，谁要电脑得自己去点那一席
@@ -2259,6 +2290,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         const id = mapBtn.dataset.map ?? '';
         const picked = id ? fixedMapById(id) : null;
         config.fixedMap = picked ?? undefined;
+        clampSeatsToMap();
         // 在小窗口里点图＝"就它了"，选完把窗口收掉（主面板上的卡片不受影响）
         mapPickOpen = false;
         // 尺寸跟着地图走：面板上那排尺寸按钮显示的是"这一局多大"，
@@ -2393,6 +2425,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
             registerUserMaps([got]);
             config.fixedMap = got;
             config.size = got.w;
+            clampSeatsToMap();
             mapDraft = null;
             mapNote = `已提交「${got.name}」，等审核放行后别人就能选到它（本局已选中，你自己随时能用）`;
             mapBad = false;

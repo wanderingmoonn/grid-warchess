@@ -88,6 +88,27 @@ const TEAM_PALETTES: Record<PlayerId, TeamClothPalette> = {
     ring: 'rgba(161, 119, 34, 0.80)',
     ringFill: 'rgba(161, 119, 34, 0.15)',
   },
+  /*
+   * 第 5/6 席（2026-12-01）：紫、青。
+   *
+   * 前四个颜色是红蓝绿黄——6 席时最容易撞的是"红 vs 橙"和"绿 vs 青"，
+   * 所以第五个取紫（色相离红蓝都远），第六个取青（明度压得比绿低一档，
+   * 缩到一格大小时靠明度也能分开）。
+   */
+  E: {
+    lit: '#927dd0',
+    mid: '#6f5aa8',
+    shade: '#463569',
+    ring: 'rgba(111, 90, 168, 0.80)',
+    ringFill: 'rgba(111, 90, 168, 0.15)',
+  },
+  F: {
+    lit: '#4fa8a9',
+    mid: '#2f7f80',
+    shade: '#1c4d4e',
+    ring: 'rgba(47, 127, 128, 0.80)',
+    ringFill: 'rgba(47, 127, 128, 0.15)',
+  },
 };
 
 const DIM_PALETTE: TeamClothPalette = {

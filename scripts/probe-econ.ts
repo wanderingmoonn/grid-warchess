@@ -50,7 +50,7 @@ function playOne(seed: number): Record<PlayerId, Side> {
     { ...DEFAULT_CONFIG, startEra: ERA, size: SIZE, aiLevel: 'advanced', aiAlly: true, aiOpponent: true },
     seed,
   );
-  const out: Record<PlayerId, Side> = { A: blank(), B: blank(), C: blank(), D: blank() };
+  const out: Record<PlayerId, Side> = { A: blank(), B: blank(), C: blank(), D: blank(), E: blank(), F: blank() };
   while (!s.winner && s.turn <= 200) {
     const me = s.current;
     out[me].turns += 1;
@@ -95,7 +95,7 @@ function playOne(seed: number): Record<PlayerId, Side> {
   return out;
 }
 
-const sum: Record<PlayerId, Side> = { A: blank(), B: blank(), C: blank(), D: blank() };
+const sum: Record<PlayerId, Side> = { A: blank(), B: blank(), C: blank(), D: blank(), E: blank(), F: blank() };
 for (let i = 0; i < GAMES; i++) {
   const g = playOne(SEED + i);
   for (const p of ['A', 'B'] as PlayerId[]) {

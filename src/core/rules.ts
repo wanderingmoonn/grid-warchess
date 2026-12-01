@@ -132,6 +132,7 @@ import type {
   NearSpec,
   OrderDirective,
   SkillDef,
+  ExtraSeat,
   PlayerId,
   ResourceId,
   Terrain,
@@ -5307,7 +5308,7 @@ function deploySeat(s: GameState, seat: PlayerId): void {
       ? lv?.map.citiesA
       : seat === 'B'
         ? lv?.map.citiesB
-        : lv?.seats?.cities?.[seat as 'C' | 'D'];
+        : lv?.seats?.cities?.[seat as ExtraSeat];
   for (const p of pts ?? []) addCityFor(s, seat, p.x, p.y);
 
   s.levelState = { ...(s.levelState ?? { fired: [] }), hidden: hidden.filter((x) => x !== seat) };

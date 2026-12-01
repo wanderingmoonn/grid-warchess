@@ -28,7 +28,7 @@ import {
 } from './fixed-maps.ts';
 import { surfaceTerrain } from './bridges.ts';
 import { terrainCharOf } from './mapgen.ts';
-import type { GameState } from './types.ts';
+import type { ExtraSeat, GameState } from './types.ts';
 
 /**
  * "扩展地形"：地图生成器只有在开对应扩展时才会画出来的那几种。
@@ -119,15 +119,20 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
     rows.push(line);
   }
 
-  // 城位：左上角原样取，按归属分两堆
+  // 城位：左上角原样取，A/B 各一堆，其余席位进 `cities`
   const citiesA: MapPoint[] = [];
   const citiesB: MapPoint[] = [];
+  const extraCities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
   for (const c of state.cities ?? []) {
     const owner = c.owner;
+    if (!owner) continue;
     const point = { x: c.x, y: c.y };
     if (owner === 'A') citiesA.push(point);
     else if (owner === 'B') citiesB.push(point);
-    // 三/四人局里的 C/D 没有位置放，直接丢掉——固定地图只认两方
+    else {
+      // 2026-12-01：地图格式认 C~F 了，6 席沙盒导出的城不用再丢掉
+      (extraCities[owner as ExtraSeat] ??= []).push(point);
+    }
   }
   if (citiesA.length === 0) errors.push('甲方一座城都没有：先用「城市」笔刷给红方摆一座');
   if (citiesB.length === 0) errors.push('乙方一座城都没有：先用「城市」笔刷给蓝方摆一座');
@@ -148,7 +153,10 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   if (errors.length > 0) return { ok: false, errors, note };
 
   // 最后过一遍公开格式的校验：城放不放得下、叠不叠、每方上限都在那里面
-  const checked = validateFixedMap({ name, rows, citiesA, citiesB });
+  const checked = validateFixedMap({
+    name, rows, citiesA, citiesB,
+    ...(Object.keys(extraCities).length > 0 ? { cities: extraCities } : {}),
+  });
   if (!checked.ok) return { ok: false, errors: checked.errors, note };
 
   return {

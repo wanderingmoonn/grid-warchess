@@ -27,6 +27,7 @@
  */
 
 import { MAP_TERRAIN_CHARS } from './mapgen.ts';
+import type { ExtraSeat } from './types.ts';
 
 /** 一份固定地图 */
 export interface FixedMap {
@@ -41,6 +42,13 @@ export interface FixedMap {
   citiesA: MapPoint[];
   /** 乙方（蓝方）城的左上角 */
   citiesB: MapPoint[];
+  /**
+   * 第 3~6 席的城位（2026-12-01）。
+   *
+   * A/B 用上面两个字段，其余席位在这里按 `{ C: [...], D: [...] }` 写。
+   * 不写就是两/三人局——老地图文件一个字都不用改。
+   */
+  cities?: Partial<Record<ExtraSeat, MapPoint[]>>;
   author?: string;
   /** 上传时间（ISO 或时间戳字符串），内置图为空 */
   createdAt?: string;
@@ -162,6 +170,13 @@ export function validateFixedMap(
   };
   const citiesA = norm(obj.citiesA);
   const citiesB = norm(obj.citiesB);
+  const extraCities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
+  const rawExtra = (obj.cities ?? {}) as Record<string, unknown>;
+  for (const seat of ['C', 'D', 'E', 'F'] as const) {
+    const list = norm(rawExtra[seat]);
+    if (list.length > 0) extraCities[seat] = list;
+  }
+  const allCities = [...citiesA, ...citiesB, ...Object.values(extraCities).flat()];
   if (citiesA.length === 0 && !allowEmpty.has('A')) errors.push('甲方一座城都没有（citiesA）');
   if (citiesB.length === 0 && !allowEmpty.has('B')) errors.push('乙方一座城都没有（citiesB）');
   if (citiesA.length > 8 || citiesB.length > 8) errors.push('每方最多 8 座城');
@@ -178,7 +193,7 @@ export function validateFixedMap(
    * 开「城郭」变 3×3 时可能溢出，那一步在 setup 里按棋盘边长夹一次（物理约束，
    * 不是政策），见 `clampCityInto`。
    */
-  for (const c of [...citiesA, ...citiesB]) {
+  for (const c of allCities) {
     if (c.x < 0 || c.y < 0 || c.x + 2 > w || c.y + 2 > h) {
       errors.push(
         `城位 (${c.x}, ${c.y}) 超出棋盘了：2×2 的城左上角最多到 ${w - 2}, ${h - 2}`,
@@ -188,7 +203,7 @@ export function validateFixedMap(
   }
   // 城与城不许叠：两份地图叠在一起会出"同一格两个城"的崩坏
   const seen = new Set<string>();
-  for (const c of [...citiesA, ...citiesB]) {
+  for (const c of allCities) {
     const k = `${c.x},${c.y}`;
     if (seen.has(k)) {
       errors.push(`两座城叠在 (${c.x}, ${c.y}) 上了`);
@@ -209,6 +224,7 @@ export function validateFixedMap(
       rows,
       citiesA,
       citiesB,
+      ...(Object.keys(extraCities).length > 0 ? { cities: extraCities } : {}),
       author: typeof obj.author === 'string' ? obj.author.slice(0, 24) : undefined,
       createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : undefined,
       source: obj.source === 'builtin' ? 'builtin' : 'user',

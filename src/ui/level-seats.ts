@@ -15,11 +15,13 @@ import { passable } from '../core/config.ts';
 import { terrainFromChar } from '../core/mapgen.ts';
 import type { LevelDef, LevelSeats } from '../core/level.ts';
 import type { MapPoint } from '../core/fixed-maps.ts';
-import type { PlayerId } from '../core/types.ts';
+import type { ExtraSeat, PlayerId, SeatCount } from '../core/types.ts';
 import { toast } from './toast.ts';
 
-const SEAT_ORDER: PlayerId[] = ['A', 'B', 'C', 'D'];
-const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
+const SEAT_ORDER: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
+const SEAT_NAME: Record<string, string> = {
+  A: '红方', B: '蓝方', C: '绿方', D: '黄方', E: '紫方', F: '青方',
+};
 const CITY_SIZE = 2;
 
 export interface LevelSeatsOptions {
@@ -36,7 +38,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
   const w = level.map.w;
   const h = level.map.h;
 
-  let count: 2 | 3 | 4 = (level.seats?.count ?? 2) as 2 | 3 | 4;
+  let count: SeatCount = (level.seats?.count ?? 2) as SeatCount;
   const ai = new Set<PlayerId>(level.seats?.ai ?? []);
   const hidden = new Set<PlayerId>(level.seats?.hidden ?? []);
   /** 没有城的席位（靠开局兵力打）。和"中途登场"互斥，apply 时会拦 */
@@ -56,11 +58,12 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
   for (const [gi, group] of (level.seats?.teams ?? []).entries()) {
     for (const seat of group) teamNo[seat] = gi + 1;
   }
-  /** C / D 的城位（A / B 在地图里） */
-  const extraCities: Partial<Record<'C' | 'D', MapPoint[]>> = {
-    ...(level.seats?.cities?.C ? { C: level.seats.cities.C.map((p) => ({ ...p })) } : {}),
-    ...(level.seats?.cities?.D ? { D: level.seats.cities.D.map((p) => ({ ...p })) } : {}),
-  };
+  /** C~F 的城位（A / B 在地图里） */
+  const extraCities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
+  for (const seat of ['C', 'D', 'E', 'F'] as const) {
+    const list = level.seats?.cities?.[seat];
+    if (list) extraCities[seat] = list.map((p) => ({ ...p }));
+  }
   let startEra = level.setup?.startEra;
 
   const mask = document.createElement('div');
@@ -140,8 +143,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
   const allCityPoints = (): MapPoint[] => [
     ...level.map.citiesA,
     ...level.map.citiesB,
-    ...(extraCities.C ?? []),
-    ...(extraCities.D ?? []),
+    ...(['C', 'D', 'E', 'F'] as const).flatMap((seat) => extraCities[seat] ?? []),
   ];
 
   /**
@@ -175,12 +177,12 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     return null;
   };
 
-  const setCount = (n: 2 | 3 | 4): void => {
+  const setCount = (n: SeatCount): void => {
     if (n === count) return;
     if (n > count) {
       // 加席位：每一家都要有城，否则数据过不了校验（也就打不开画布）
       for (const seat of SEAT_ORDER.slice(count, n)) {
-        if (seat !== 'C' && seat !== 'D') continue;
+        if (seat === 'A' || seat === 'B') continue;
         if ((extraCities[seat] ?? []).length > 0) continue;
         const spot = findCitySpot();
         if (!spot) {
@@ -192,7 +194,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     } else {
       // 减席位：把尾巴上那几家的城 / 晚登场 / 时代一起清掉，别留下查不到的脏数据
       for (const seat of SEAT_ORDER.slice(n, count)) {
-        if (seat === 'C' || seat === 'D') delete extraCities[seat];
+        if (seat !== 'A' && seat !== 'B') delete extraCities[seat];
         hidden.delete(seat);
         delete cityEra[seat];
         delete teamNo[seat];
@@ -217,7 +219,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
         : allied
           ? '队号相同的互为友军：不能互打、可以穿过对方的兵、按队判胜负。视野仍然各看各的。'
           : '不勾就是各自为战。勾上之后每家行尾会出现「第 N 队」。';
-    countEl.innerHTML = [2, 3, 4]
+    countEl.innerHTML = [2, 3, 4, 5, 6]
       .map(
         (n) => `<button type="button" class="chip ${count === n ? 'active' : ''}" data-count-btn="${n}">${n} 家</button>`,
       )
@@ -225,7 +227,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
 
     rowsEl.innerHTML = seated()
       .map((seat) => {
-        const hasCity = seat === 'A' || seat === 'B' ? (seat === 'A' ? level.map.citiesA : level.map.citiesB).length > 0 : (extraCities[seat as 'C' | 'D'] ?? []).length > 0;
+        const hasCity = seat === 'A' || seat === 'B' ? (seat === 'A' ? level.map.citiesA : level.map.citiesB).length > 0 : (extraCities[seat as ExtraSeat] ?? []).length > 0;
         const eraSel = `<select data-era-for="${seat}">
             <option value="">跟开局一样</option>
             ${ERAS.map(
@@ -276,12 +278,12 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
 
     const noCity = seated().filter((seat) => {
       if (cityless.has(seat)) return false; // 标了"没有城"的席位本来就不该有城
-      const list = seat === 'A' ? level.map.citiesA : seat === 'B' ? level.map.citiesB : extraCities[seat as 'C' | 'D'] ?? [];
+      const list = seat === 'A' ? level.map.citiesA : seat === 'B' ? level.map.citiesB : extraCities[seat as ExtraSeat] ?? [];
       return list.length === 0;
     });
     footEl.textContent =
       noCity.length > 0
-        ? `${noCity.map((s) => SEAT_NAME[s] ?? s).join('、')}还没有城。${noCity.some((s) => s === 'C' || s === 'D') ? '去「画地图」给它们各摆一座。' : ''}`
+        ? `${noCity.map((s) => SEAT_NAME[s] ?? s).join('、')}还没有城。${noCity.some((s) => s !== 'A' && s !== 'B') ? '去「画地图」给它们各摆一座。' : ''}`
         : '中途登场的席位要有事件把它叫上场（现在是 lint 在提醒，事件表单还没做）。';
   };
 
@@ -362,7 +364,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     const t = ev.target as HTMLElement;
     const countBtn = t.closest<HTMLElement>('[data-count-btn]');
     if (countBtn) {
-      setCount(Number(countBtn.dataset.countBtn) as 2 | 3 | 4);
+      setCount(Number(countBtn.dataset.countBtn) as SeatCount);
       return;
     }
     const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
@@ -419,10 +421,11 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
         ...(Object.keys(cityEra).length > 0 ? { cityEra: { ...cityEra } } : {}),
         ...(count > 2
           ? {
-              cities: {
-                ...(extraCities.C ? { C: extraCities.C.map((p) => ({ ...p })) } : {}),
-                ...(extraCities.D ? { D: extraCities.D.map((p) => ({ ...p })) } : {}),
-              },
+              cities: Object.fromEntries(
+                (['C', 'D', 'E', 'F'] as const)
+                  .filter((seat) => (extraCities[seat] ?? []).length > 0)
+                  .map((seat) => [seat, extraCities[seat]!.map((p) => ({ ...p }))]),
+              ),
             }
           : {}),
       };

@@ -7485,7 +7485,7 @@ await checkAsync('联机：刷新与切回标签页合并同步，后台不轮�
   state.fog = false;
   const head: RoomInfo = {
     code, revision: 3, turn: state.turn, current: state.current, playerCount: 2,
-    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false },
+    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false, E: false, F: false },
     aiSeats: [], watchable: true,
   };
   const polls: { body: Record<string, unknown>; respond: (data: RoomUpdate) => void }[] = [];
@@ -7557,7 +7557,7 @@ await checkAsync('联机：同步后保留可见单位的详情，失去视野�
   const visible = initial.tiles.map((_, index) => index);
   const head: RoomInfo = {
     code: roomCode, revision: 1, turn: initial.turn, current: initial.current, playerCount: 2,
-    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false },
+    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false, E: false, F: false },
     aiSeats: [], watchable: true,
   };
   let snapshot = {
@@ -10856,7 +10856,8 @@ check('席位面板：开局时代、几家、每家的托管/晚登场/城的�
 
   assert.ok(doc.querySelector('[data-start-era]'), '要有开局时代的下拉');
   const chips = [...doc.querySelectorAll<HTMLElement>('[data-count-btn]')].map((el) => el.dataset.countBtn);
-  assert.deepEqual(chips, ['2', '3', '4'], `几家只能 2/3/4，实际 ${chips.join(',')}`);
+  // 2026-12-01：席位上限放到 6。5/6 席只走关卡/手绘地图（随机生成器不摆第 5 家）
+  assert.deepEqual(chips, ['2', '3', '4', '5', '6'], `几家应该是 2~6，实际 ${chips.join(',')}`);
   assert.ok(doc.querySelector('[data-ai-for="A"]'), '每家要有托管开关');
   assert.ok(doc.querySelector('[data-hidden-for="A"]'), '每家要有晚登场开关');
   assert.ok(doc.querySelector('[data-era-for="A"]'), '每家要有城的时代下拉');

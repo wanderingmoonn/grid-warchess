@@ -201,10 +201,15 @@ export interface MapLayout {
    */
   citiesC?: Array<{ x: number; y: number }>;
   citiesD?: Array<{ x: number; y: number }>;
+  /** 第 5/6 席：随机生成器不产生，只有关卡/手绘地图会填 */
+  citiesE?: Array<{ x: number; y: number }>;
+  citiesF?: Array<{ x: number; y: number }>;
   spawnsA: SpawnDef[];
   spawnsB: SpawnDef[];
   spawnsC?: SpawnDef[];
   spawnsD?: SpawnDef[];
+  spawnsE?: SpawnDef[];
+  spawnsF?: SpawnDef[];
   /** 本局实际用的地貌（random 会被落成具体的一种） */
   style: Exclude<MapStyle, 'random'>;
   symmetry: MapSymmetry;
@@ -1796,7 +1801,7 @@ export function layoutFromRows(
   citiesB: Pos[],
   unitPool: string[] = [],
   citySize = 2,
-  extraCities: Partial<Record<'C' | 'D', Pos[]>> = {},
+  extraCities: Partial<Record<'C' | 'D' | 'E' | 'F', Pos[]>> = {},
 ): MapLayout {
   const h = rows.length;
   const w = rows[0]?.length ?? 0;
@@ -1811,7 +1816,9 @@ export function layoutFromRows(
   const blocked = new Set<number>();
   const citiesC = extraCities.C ?? [];
   const citiesD = extraCities.D ?? [];
-  for (const city of [...citiesA, ...citiesB, ...citiesC, ...citiesD]) {
+  const citiesE = extraCities.E ?? [];
+  const citiesF = extraCities.F ?? [];
+  for (const city of [...citiesA, ...citiesB, ...citiesC, ...citiesD, ...citiesE, ...citiesF]) {
     for (let dy = 0; dy < citySize; dy += 1) {
       for (let dx = 0; dx < citySize; dx += 1) {
         put(c, city.x + dx, city.y + dy, 'city');
@@ -1826,11 +1833,15 @@ export function layoutFromRows(
   const spawnsB: SpawnDef[] = [];
   const spawnsC: SpawnDef[] = [];
   const spawnsD: SpawnDef[] = [];
+  const spawnsE: SpawnDef[] = [];
+  const spawnsF: SpawnDef[] = [];
   citiesA.forEach((city, i) => spawnsA.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
   citiesB.forEach((city, i) => spawnsB.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
   // 第三四席用同一套撒点规则：手绘图不该自己定"谁站哪"
   citiesC.forEach((city, i) => spawnsC.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
   citiesD.forEach((city, i) => spawnsD.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
+  citiesE.forEach((city, i) => spawnsE.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
+  citiesF.forEach((city, i) => spawnsF.push(...spawnsAround(c, city, i === 0 ? 3 : 2, used, pool, i * 3)));
 
   return {
     w,
@@ -1843,10 +1854,14 @@ export function layoutFromRows(
     // 两家局留 undefined，和以前完全一样（老存档、老测试断言都读这两个字段）
     citiesC: citiesC.length > 0 ? citiesC : undefined,
     citiesD: citiesD.length > 0 ? citiesD : undefined,
+    citiesE: citiesE.length > 0 ? citiesE : undefined,
+    citiesF: citiesF.length > 0 ? citiesF : undefined,
     spawnsA,
     spawnsB,
     spawnsC: spawnsC.length > 0 ? spawnsC : undefined,
     spawnsD: spawnsD.length > 0 ? spawnsD : undefined,
+    spawnsE: spawnsE.length > 0 ? spawnsE : undefined,
+    spawnsF: spawnsF.length > 0 ? spawnsF : undefined,
     // 固定地图没有"风格"可言：`style` 只用于界面显示，给它一个中性值
     style: 'open',
     symmetry: 'fair',

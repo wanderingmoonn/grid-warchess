@@ -9,14 +9,15 @@ import { draftInProgress, aiDraftBan, aiDraftPick, draftView } from '../src/core
 import { applyAction, cityTiles, footprintOf, ordersOf, orderSitesOf, visibleTilesOn } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
-import { seatsOf } from '../src/core/types.ts';
+import { PLAYER_ORDER, seatsOf } from '../src/core/types.ts';
 import { trimChatBody } from '../src/net/chat.ts';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
 import { allKeys, appendChat, readChatAfter, readRow, withRowHead, writeRow } from './store.mjs';
 import { roomView } from './room-view.mjs';
 
 const TABLE = 'warchess_rooms';
-const SEATS = ['A', 'B', 'C', 'D'];
+// 座位表跟规则层同源：加席位不用记得改第二处
+const SEATS = PLAYER_ORDER;
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOKEN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const DRAFT_ACTIONS = new Set(['DRAFT_START', 'DRAFT_SKIP', 'DRAFT_BAN', 'DRAFT_PICK', 'DRAFT_TIMEOUT']);

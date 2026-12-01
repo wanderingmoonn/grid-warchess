@@ -18652,6 +18652,62 @@ test('三人四人不认固定地图：固定地图只有两个城位，硬套�
   assert.equal(two.cities.length, 4, '两人局：每家两座城，一共四座');
 });
 
+test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有兵', () => {
+  /*
+   * 2026-12-01：席位上限从 4 放到 6，但**只走关卡/手绘地图**。
+   * 随机生成器的锚点是四角/三等分，没有第六个位置可摆——所以这里用一张
+   * 24×24 的手绘图 + 关卡给定的 C~F 城位，验证整条链路能开出一局六家。
+   */
+  const W = 24;
+  const rows = Array.from({ length: W }, () => '.'.repeat(W));
+  const level = {
+    id: 'dev:six-seats',
+    version: 1,
+    name: '六席探针',
+    map: {
+      id: 'levelmap:six-seats',
+      name: '六席探针',
+      w: W,
+      h: W,
+      rows,
+      citiesA: [{ x: 2, y: 2 }],
+      citiesB: [{ x: 20, y: 2 }],
+      source: 'user',
+    },
+    seats: {
+      count: 6,
+      cities: {
+        C: [{ x: 2, y: 20 }],
+        D: [{ x: 20, y: 20 }],
+        E: [{ x: 11, y: 2 }],
+        F: [{ x: 11, y: 21 }],
+      },
+    },
+    setup: { startEra: 1 },
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 11);
+  assert.deepEqual(seatsOf(s), ['A', 'B', 'C', 'D', 'E', 'F'], '六个席位按 A~F 排');
+  assert.equal(s.config.playerCount, 6, '人数要活进 config');
+  assert.equal(s.cities.length, 6, '六座城都要摆上');
+  for (const p of seatsOf(s)) {
+    assert.equal(citiesOf(s, p).length, 1, `${p} 应该正好一座城`);
+    assert.ok(unitsOf(s, p).length > 0, `${p} 开局得有兵`);
+    assert.ok(s.players[p], `${p} 的玩家记录要建出来`);
+    assert.ok(s.memory[p], `${p} 的记忆要建出来`);
+  }
+  // 六席的默认名跟着颜色走（紫、青）
+  assert.equal(s.players.E!.name, '紫方');
+  assert.equal(s.players.F!.name, '青方');
+});
+
+test('六人局没有城位时明确报错，不静默退回四人图', () => {
+  assert.throws(
+    () => createMatch({ ...DEFAULT_CONFIG, playerCount: 6 }, 12),
+    /城位|第 5\/6 席/,
+    '随机生成器不摆第 5 家，必须直接说清楚而不是开出一局四家的图',
+  );
+});
+
 test('行动权按座位环转，出局的座位被跳过', () => {
   const s = freshMulti(4);
   assert.equal(s.current, 'A');

@@ -2572,8 +2572,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     if (dark) polygon(ctx, rhombus(x, y, 1, elevation), FOG_SHADE);
   }
 
-  const teams = { A: '#a64b40', B: '#356689', C: '#53714c', D: '#99722d' };
-  const teamTints = { A: '#c46357', B: '#4e84ab', C: '#6c8f64', D: '#b88f42' };
+  const teams = {
+    A: '#a64b40', B: '#356689', C: '#53714c', D: '#99722d', E: '#6f5aa8', F: '#2f7f80',
+  };
+  const teamTints = {
+    A: '#c46357', B: '#4e84ab', C: '#6c8f64', D: '#b88f42', E: '#927dd0', F: '#4fa8a9',
+  };
 
   type CityPt = (u: number, v: number, dz?: number) => Point;
 

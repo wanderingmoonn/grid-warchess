@@ -152,10 +152,10 @@ export interface MatchTimeline {
 }
 
 // 四个席位都留：三人四人局的复盘要能分家看损失
-const SIDES: PlayerId[] = ['A', 'B', 'C', 'D'];
+const SIDES: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 function emptyTally(): Record<PlayerId, Record<string, number>> {
-  return { A: {}, B: {}, C: {}, D: {} };
+  return { A: {}, B: {}, C: {}, D: {}, E: {}, F: {} };
 }
 
 function zeroLost(): Record<PlayerId, { value: number; count: number }> {
@@ -164,6 +164,8 @@ function zeroLost(): Record<PlayerId, { value: number; count: number }> {
     B: { value: 0, count: 0 },
     C: { value: 0, count: 0 },
     D: { value: 0, count: 0 },
+    E: { value: 0, count: 0 },
+    F: { value: 0, count: 0 },
   };
 }
 
@@ -222,8 +224,8 @@ export function noteDeaths(tl: MatchTimeline, s: GameState, action?: Action): vo
     alive[u.id] = [u.owner, u.type, cost, Math.max(0, u.hp)];
   }
 
-  const hpBefore: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0 };
-  const hpAfter: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0 };
+  const hpBefore: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
+  const hpAfter: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
   for (const [, info] of Object.entries(seen)) hpBefore[info[0]] += info[3];
   for (const [, info] of Object.entries(alive)) hpAfter[info[0]] += info[3];
 

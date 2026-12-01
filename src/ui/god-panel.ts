@@ -21,6 +21,7 @@ import { buildListOf } from '../core/build-list.ts';
 import { unitStatLine } from '../core/info.ts';
 
 import { paintTerrainsFor } from '../core/sandbox.ts';
+import { seatsOf } from '../core/types.ts';
 import type { GameState, LogEntry, PlayerId, Terrain } from '../core/types.ts';
 import { packOk, packRow, eraChipRow, eraOk } from './packs.ts';
 import { matchRecruit } from './panel.ts';
@@ -166,7 +167,8 @@ export function godBarHtml(ui: GodUi): string {
          </div>`
       : '';
 
-  const sideChips = (['A', 'B'] as PlayerId[])
+  // 座位跟着这一局的人数走：六席局要能摆紫方/青方的城，而不是只有红蓝
+  const sideChips = seatsOf(s)
     .map((p) => chip(ui.side === p, 'god-side', s.players[p].name, `data-side="${p}"`))
     .join('');
 
@@ -404,7 +406,7 @@ function godLogHtml(ui: GodUi): string {
   const recent = ui.log.slice(-LOG_ROWS).reverse();
   return `<div class="log">${recent
     .map((e) => {
-      const side = e.player === 'A' ? 'a' : 'b';
+      const side = e.player.toLowerCase();
       return `<div class="log-item ${side}"><span class="who">${escapeHtml(ui.state.players[e.player].name)}</span>${escapeHtml(e.text)}</div>`;
     })
     .join('')}</div>`;
@@ -462,7 +464,7 @@ export function godShelfHtml(ui: GodUi): string {
 
   const side = (p: PlayerId) => `
     <div class="god-side-row">
-      <span class="vs-dot ${p === 'A' ? 'a' : 'b'}"></span>
+      <span class="vs-dot ${p.toLowerCase()}"></span>
       <b>${s.players[p].name}</b>
       <span class="hint" data-god-count="${p}">${godSideCountText(s, p)}</span>
       <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}">撤走部队</button>

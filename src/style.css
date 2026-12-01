@@ -196,6 +196,10 @@
   --team-c-soft: #1e3227;
   --team-d: #d2a13c;
   --team-d-soft: #33291a;
+  --team-e: #a48ee0;
+  --team-e-soft: #2a2338;
+  --team-f: #5fc0c1;
+  --team-f-soft: #1b3334;
 
   /* 圆角略收紧：现代面板偏"直角+小圆"，12px 在大卡片上显圆 */
   --radius: 10px;
@@ -2861,6 +2865,14 @@ html[data-terrain='on'] .tile.t-mountain {
   color: var(--team-d);
 }
 
+.fx-mark.own-E {
+  color: var(--team-e);
+}
+
+.fx-mark.own-F {
+  color: var(--team-f);
+}
+
 .fx-mark.mine {
   background: currentColor;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.75);
@@ -3668,6 +3680,14 @@ html[data-ui-layout='refined'] .board.fog {
 
 .unit.owner-D {
   --piece-team: var(--team-d);
+}
+
+.unit.owner-E {
+  --piece-team: var(--team-e);
+}
+
+.unit.owner-F {
+  --piece-team: var(--team-f);
 }
 
 .board .unit .unit-inner:not(.has-art) {
@@ -4811,9 +4831,25 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
 .unit-chip.b {
   background: var(--team-b);
 }
+.unit-chip.c {
+  background: var(--team-c);
+}
+.unit-chip.d {
+  background: var(--team-d);
+}
+.unit-chip.e {
+  background: var(--team-e);
+}
+.unit-chip.f {
+  background: var(--team-f);
+}
 
 .unit-chip.a,
-.unit-chip.b {
+.unit-chip.b,
+.unit-chip.c,
+.unit-chip.d,
+.unit-chip.e,
+.unit-chip.f {
   border: 1px solid var(--piece-team);
   border-top: 3px solid var(--piece-team);
   border-radius: 5px;
@@ -9428,6 +9464,14 @@ a.btn {
   border-left-color: var(--team-d);
 }
 
+.chat-line.seat-e {
+  border-left-color: var(--team-e);
+}
+
+.chat-line.seat-f {
+  border-left-color: var(--team-f);
+}
+
 .chat-line.watch {
   color: var(--text-2);
 }
@@ -9876,6 +9920,8 @@ a.btn {
 .draft-map-grid .mp.own-B { box-shadow: inset 0 0 0 2px var(--team-b); }
 .draft-map-grid .mp.own-C { box-shadow: inset 0 0 0 2px #4b8a52; }
 .draft-map-grid .mp.own-D { box-shadow: inset 0 0 0 2px #9a6a2f; }
+.draft-map-grid .mp.own-E { box-shadow: inset 0 0 0 2px #6a4fa3; }
+.draft-map-grid .mp.own-F { box-shadow: inset 0 0 0 2px #1f6f70; }
 
 .draft-map-note {
   margin: 8px 0 0;
@@ -10502,6 +10548,11 @@ a.btn {
   --team-c-soft: #e0efe4;
   --team-d: #a8791b;
   --team-d-soft: #f6ecd4;
+  /* 第 5/6 席（2026-12-01）：紫、青。明度按浅底调过，白纸上不糊 */
+  --team-e: #6a4fa3;
+  --team-e-soft: #e9e3f5;
+  --team-f: #1f6f70;
+  --team-f-soft: #dcefee;
 }
 
 .unit.owner-C .unit-inner {
@@ -10512,12 +10563,58 @@ a.btn {
   background: var(--team-d);
 }
 
+.unit.owner-E .unit-inner {
+  background: var(--team-e);
+}
+
+.unit.owner-F .unit-inner {
+  background: var(--team-f);
+}
+
 .tile.t-city.own-C {
   background: #dcecdf;
 }
 
 .tile.t-city.own-D {
   background: #f3e8cc;
+}
+
+.tile.t-city.own-E {
+  background: #e6e0f2;
+}
+
+.tile.t-city.own-F {
+  background: #d8ecec;
+}
+
+.vs-dot.e {
+  background: var(--team-e);
+}
+
+.vs-dot.f {
+  background: var(--team-f);
+}
+
+.turn-badge.active-E {
+  background: var(--team-e-soft);
+  border-color: rgba(106, 79, 163, 0.35);
+  color: var(--team-e);
+}
+
+.turn-badge.active-F {
+  background: var(--team-f-soft);
+  border-color: rgba(31, 111, 112, 0.35);
+  color: var(--team-f);
+}
+
+.handoff-badge.e {
+  background: var(--team-e-soft);
+  color: var(--team-e);
+}
+
+.handoff-badge.f {
+  background: var(--team-f-soft);
+  color: var(--team-f);
 }
 
 .vs-dot.c {

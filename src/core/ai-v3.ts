@@ -9237,12 +9237,14 @@ export function planOrders(s: GameState, player: PlayerId = s.current): string[]
     current: player,
     cities: s.cities.map((c) => ({ ...c })),
     units: [...s.units],
-    // 四个席位都拷一份：AI 只在两人局出场，但 GameState 的字段是四键的
+    // 六个席位都拷一份：GameState 的字段是六键的，少一个键 `players[p]` 就是 undefined
     players: {
       A: { ...s.players.A },
       B: { ...s.players.B },
       C: { ...s.players.C },
       D: { ...s.players.D },
+      E: { ...s.players.E },
+      F: { ...s.players.F },
     },
     unlocked: unlockedCopy,
   };

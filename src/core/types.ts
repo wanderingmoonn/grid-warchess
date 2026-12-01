@@ -16,7 +16,11 @@
  * 四个身份共用一套编号，加一种玩法就不用再对齐四个表。
  * 取颜色名（红/蓝/绿/黄）在 ui 层做，规则层只管 A/B/C/D。
  */
-export type PlayerId = 'A' | 'B' | 'C' | 'D';
+export type PlayerId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+/** 关卡/手绘地图里「额外的」席位：A/B 用地图自带城位，C~F 要单独给 */
+export type ExtraSeat = 'C' | 'D' | 'E' | 'F';
+/** 一局坐几家：2~4 可以随机生成，5~6 必须由关卡/手绘地图给城位 */
+export type SeatCount = 2 | 3 | 4 | 5 | 6;
 /**
  * 这一局用到的席位，按行动顺序。
  *
@@ -32,7 +36,7 @@ export function seatsOf(s: { config: { playerCount?: number } }): PlayerId[] {
 
 
 /** 席位的固定顺序。人数决定取前几个，行动顺序也照它环转 */
-export const PLAYER_ORDER: readonly PlayerId[] = ['A', 'B', 'C', 'D'] as const;
+export const PLAYER_ORDER: readonly PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 
 /**
  * 资源种类。
@@ -1397,7 +1401,7 @@ export interface MatchConfig {
    * 缺省 2 而不是必填：老存档、老房间、分享链接读回来一个字都不用改，
    * 而它们全部都是两人局。
    */
-  playerCount?: 2 | 3 | 4;
+  playerCount?: SeatCount;
   /**
    * 双城市开局：每家开局两座城（**只对三人四人局生效**）。
    *

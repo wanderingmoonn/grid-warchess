@@ -659,9 +659,9 @@ export function createDraft(state: GameState): DraftState {
     pool: sampled.pool,
     banSlots: budget.bans,
     pickSlots: budget.picks,
-    // 四个席位都开出来：三人四人局的 BP 也走同一套蛇形
-    bans: { A: [], B: [], C: [], D: [] },
-    picks: { A: [], B: [], C: [], D: [] },
+    // 六个席位都开出来：多人局的 BP 也走同一套蛇形
+    bans: { A: [], B: [], C: [], D: [], E: [], F: [] },
+    picks: { A: [], B: [], C: [], D: [], E: [], F: [] },
     order,
     /*
      * 轮流禁用**从后拿第一签的那一方开始**。

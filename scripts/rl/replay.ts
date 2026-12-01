@@ -208,7 +208,7 @@ export function recordMatch(o: RecordOptions): MatchRecord {
       draftMode: false,
       godMode: false,
     },
-    drivers: { A: drivers[0], B: drivers[1], C: 'ai', D: 'ai' },
+    drivers: { A: drivers[0], B: drivers[1], C: 'ai', D: 'ai', E: 'ai', F: 'ai' },
     ...(o.weights && o.weightsFile
       ? {
           weights: {
