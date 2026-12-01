@@ -21,7 +21,6 @@ import { readAppCss } from './lib/read-app-css.ts';
 
 import { UNIT_TYPES } from '../src/core/config.ts';
 import { playerView } from '../src/core/fog.ts';
-import { addMark } from '../src/core/marks.ts';
 import { EXPANSIONS, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
 import { draftScreenHtml } from '../src/ui/draft-panel.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
@@ -67,10 +66,10 @@ import { createTutorialMatch } from '../src/core/tutorial.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
-import { BOARD_PAD, coordsFromEvent, fitBoardBox, renderBoard } from '../src/ui/board.ts';
+import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
+import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
 import { createBoardViewport } from '../src/ui/board-viewport.ts';
-import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA } from '../src/ui/angled-camera.ts';
-import { __setArtIndexForTest, setUiArt, uiArtOn } from '../src/ui/unit-art.ts';
+import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
 import { hasStarRows, starRows } from '../src/ui/star-panel.ts';
 import { starLayout } from '../src/ui/star-layout.ts';
@@ -791,239 +790,6 @@ check('地形不许决定鼠标光标：水/深水/山/火山上不该再有禁�
   assert.ok(/cursor:\s*pointer/.test(base), '格子基线光标应该是 pointer');
 });
 
-check('地上的东西：自己的雷画实心，敌方已发现的画空心', () => {
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 4, expansionIds: ['naval-fleet'] }, 909);
-  // 一格自己的、一格敌人的（都摆在视野里，否则按迷雾规则根本不该画）
-  const mine = addMark(st, { kind: 'nv-mine', owner: 'A', x: 2, y: 2, charges: 1, hidden: true });
-  const foe = addMark(st, { kind: 'nv-mine', owner: 'B', x: 3, y: 2, charges: 1, hidden: false });
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  renderBoard(
-    host,
-    {
-      state: st,
-      visible: allSeen,
-      visibleByBoard: { earth: allSeen },
-      ghosts: [],
-      rememberedTiles: new Map(),
-      rememberedByBoard: {},
-      rememberedCities: new Map(),
-      terrainHidden: false,
-    },
-    {
-      selectedId: null,
-      reach: [],
-      targets: [],
-      siegeTargets: [],
-      selectedCityId: null,
-      placeable: [],
-      threat: [],
-      me: 'A',
-    },
-  );
-check('深水 ↔ 浅水：朝对方那一侧要标出过渡方向，同档之间不标', () => {
-  /*
-   * 深水 #4a7fa6 / 浅水 #a8cadf 硬拼是一条刀切边，所以 board.ts 会给"挨着
-   * 另一档"的那几侧写 `data-wt/wr/wb/wl`，CSS 在那一侧铺一道半透明的对方色，
-   * 两侧各铺一半、边界线上的颜色正好是两档的中点。
-   *
-   * 这条钉两件事：
-   *   1. 方向要对。2026-11-14 起三档分开排（浅流 1 / 水域 2 / 深水 3），
-   *      标记值改成**邻居那一档的代号**：`s` 浅流、`w` 水域、`d` 深水。
-   *      以前只有 `d`/`l` 两个字母，而且浅流与水域算同档、互相不铺——
-   *      可它俩一个青一个蓝，硬拼仍是刀切边（用户看过截图后提的）。
-   *   2. **同档之间不标**——标了就会在同一种水之间平白多一道坡。
-   */
-  const host = doc.createElement('div');
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['naval-fleet'] }, 313);
-
-  const put = (x: number, y: number, t: string) => {
-    st.tiles[y * st.w + x]!.terrain = t as never;
-  };
-  // 第 0 行：深 深 水 水
-  put(0, 0, 'deep');
-  put(1, 0, 'deep');
-  put(2, 0, 'water');
-  put(3, 0, 'water');
-  put(4, 0, 'plain');
-  // 第 1 行：深 浅（竖直方向）；(3,1) 固定成水域，别让生成的地形左右断言
-  put(1, 1, 'shallow');
-  put(3, 1, 'water');
-  put(4, 1, 'bridge');
-
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  renderBoard(
-    host,
-    {
-      state: st,
-      visible: allSeen,
-      visibleByBoard: { earth: allSeen },
-      ghosts: [],
-      rememberedTiles: new Map(),
-      rememberedByBoard: {},
-      rememberedCities: new Map(),
-      terrainHidden: false,
-    },
-    {
-      selectedId: null,
-      reach: [],
-      targets: [],
-      siegeTargets: [],
-      selectedCityId: null,
-      placeable: [],
-      threat: [],
-      me: 'A',
-    },
-  );
-
-  const tile = (x: number, y: number) => host.querySelector(`.tile[data-x="${x}"][data-y="${y}"]`)!;
-
-  // (1,0) 深水：右边是水域 → 朝右铺"水域色"；左边是深水 → 不铺
-  assert.equal(tile(1, 0).getAttribute('data-wr'), 'w', '深水挨水域，右边该叠水域色');
-  assert.equal(tile(1, 0).getAttribute('data-wl'), '0', '左边还是深水，不该铺');
-  // (2,0) 水域：左边是深水 → 朝左叠深色
-  assert.equal(tile(2, 0).getAttribute('data-wl'), 'd', '浅水挨深水，左边该叠深色');
-  // (0,0) 深水：右边也是深水 → 一个方向都不该标
-  assert.equal(tile(0, 0).getAttribute('data-wr'), '0', '同档之间不铺');
-  // (3,0) 水域：左边是水域（同档），下边也按同档算 → 不铺
-  assert.equal(tile(3, 0).getAttribute('data-wl'), '0', '水域之间不铺');
-  // (1,0) 下面是浅流：浅流是独立一档，要铺浅流色（竖直方向也要连上）
-  assert.equal(tile(1, 0).getAttribute('data-wb'), 's', '深水挨浅流，下边该叠浅流色');
-  // (3,0) 下面是水域：同档，不铺
-  assert.equal(tile(3, 0).getAttribute('data-wb'), '0', '水域和水域不铺');
-  assert.equal(tile(3, 0).getAttribute('data-wr'), 'l', '陆地相邻的一侧画岸线');
-  assert.equal(tile(3, 1).getAttribute('data-wr'), '0', '桥面旁不画陆地岸线');
-  host.remove();
-});
-
-  try {
-    const marks = host.querySelectorAll('.fx-mark');
-    assert.equal(marks.length, 2, `两条留痕都该画出来，实际 ${marks.length}`);
-    assert.ok(host.querySelector('.fx-mark.mine'), '自己布的应该是实心（.mine）');
-    assert.ok(host.querySelector('.fx-mark.seen'), '敌方已发现的应该是空心（.seen）');
-    assert.equal(host.querySelector(`.fx-mark[title="水雷"]`) !== null, true, '要有名字，悬停能看出来是什么');
-    // 它不该混进棋子层：雷不是单位
-    assert.equal(host.querySelectorAll('.unit').length, st.units.length);
-    assert.ok(mine.id !== foe.id, '两枚雷的 id 不能撞');
-  } finally {
-    host.remove();
-  }
-});
-
-check('棋子贴图：默认关，有图也仍然显示汉字', () => {
-  /*
-   * 这是 2026-11-11 那个兵种美术试验的开关。默认必须是关的：
-   * 现在只有 4 个兵种有图，默认打开会让棋盘变成"一半图一半字"，比全字更乱。
-   * 关着的时候**一个 img 都不该出现**，也不该去拉清单。
-   */
-  const was = uiArtOn();
-  setUiArt(false);
-  __setArtIndexForTest(['militia']);
-
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1 }, 4242);
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  renderBoard(
-    host,
-    {
-      state: st,
-      visible: allSeen,
-      visibleByBoard: { earth: allSeen },
-      ghosts: [],
-      rememberedTiles: new Map(),
-      rememberedByBoard: {},
-      rememberedCities: new Map(),
-      terrainHidden: false,
-    },
-    {
-      selectedId: null,
-      reach: [],
-      targets: [],
-      siegeTargets: [],
-      selectedCityId: null,
-      placeable: [],
-      threat: [],
-      me: 'A',
-    },
-  );
-  try {
-    assert.equal(host.querySelectorAll('.unit-art').length, 0, '关着就不该有贴图');
-    const inner = host.querySelector('.unit-inner');
-    assert.ok((inner?.textContent ?? '').trim().length > 0, '应该还是汉字');
-  } finally {
-    host.remove();
-  }
-
-  setUiArt(was);
-  __setArtIndexForTest(null);
-});
-
-check('棋子贴图：打开后只有清单里的兵种换成图，没图的回退汉字', () => {
-  /*
-   * 这条守的是"绝不出现空格子"：清单里没有的、或者图加载失败的，
-   * 都必须退回汉字。棋盘上出现一个没有任何标识的方块，玩家没法判断那是什么。
-   */
-  const was = uiArtOn();
-  setUiArt(true);
-  __setArtIndexForTest(['militia']);
-
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1 }, 4243);
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  renderBoard(
-    host,
-    {
-      state: st,
-      visible: allSeen,
-      visibleByBoard: { earth: allSeen },
-      ghosts: [],
-      rememberedTiles: new Map(),
-      rememberedByBoard: {},
-      rememberedCities: new Map(),
-      terrainHidden: false,
-    },
-    {
-      selectedId: null,
-      reach: [],
-      targets: [],
-      siegeTargets: [],
-      selectedCityId: null,
-      placeable: [],
-      threat: [],
-      me: 'A',
-    },
-  );
-  try {
-    const militiaCount = st.units.filter((u) => u.type === 'militia').length;
-    const art = [...host.querySelectorAll<HTMLElement>('.unit-art')];
-    assert.equal(art.length, militiaCount, '只有清单里的民兵该换成图');
-    assert.equal(host.querySelectorAll('img').length, 0, '棋盘贴图不暴露图片点击目标');
-    for (const sprite of art) {
-      assert.ok(
-        sprite.style.backgroundImage.includes('art/units/militia.png'),
-        '路径要按兵种 id 约定，加新图不用改代码',
-      );
-    }
-    // 其余兵种仍然是字
-    const glyphs = [...host.querySelectorAll('.unit-inner')].filter((el) => !el.querySelector('.unit-art'));
-    assert.ok(glyphs.length > 0, '没图的兵种应该还有汉字');
-    for (const el of glyphs) {
-      assert.ok((el.textContent ?? '').trim().length > 0, '没图也不能变空');
-    }
-  } finally {
-    host.remove();
-  }
-
-  setUiArt(was);
-  __setArtIndexForTest(null);
-});
-
 check('顶栏：给扩展的棋盘视图留了容器', () => {
   // 容器是空的，没有扩展提供视图时靠 CSS 的 :empty 收起来（style.css 的 .topbar-ext）。
   // 钉这一条是因为"顶栏骨架只插一次"，删了容器就得改 main 的挂载方式。
@@ -1032,46 +798,6 @@ check('顶栏：给扩展的棋盘视图留了容器', () => {
   assert.ok(shell.includes('class="topbar-ext"'), '容器要带自己的 class');
 });
 
-check('棋盘视图：扩展给颜色，核心只负责画，而且不挡棋子', () => {
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 1 }, 77);
-  const base = {
-    selectedId: null,
-    reach: [],
-    targets: [],
-    siegeTargets: [],
-    selectedCityId: null,
-    placeable: [],
-    threat: [],
-    me: 'A' as const,
-  };
-  try {
-    // 视图没打开：这一层一个节点都不该有
-    renderBoard(host, playerView(st, 'A'), { ...base });
-    assert.equal(host.querySelectorAll('.fx-qi').length, 0, '没打开就不该染色');
-
-    // 打开：只画"给了颜色"的格子
-    const cells = new Map<number, string>([
-      [0, 'rgba(64, 160, 120, 0.28)'],
-      [5, 'rgba(40, 140, 100, 0.58)'],
-    ]);
-    renderBoard(host, playerView(st, 'A'), { ...base, boardView: cells });
-    const nodes = host.querySelectorAll<HTMLElement>('.fx-qi');
-    assert.equal(nodes.length, 2, `只画给了颜色的格，实际 ${nodes.length}`);
-    const style = nodes[0]!.getAttribute('style') ?? '';
-    assert.ok(style.includes('rgba'), '颜色必须来自参数，不能写死');
-    assert.ok(style.includes('grid-column:1'), '按格定位');
-
-    // 层序：盖住地面、但不盖住棋子
-    const layers = Array.from(host.children).map((e) => e.className);
-    assert.ok(layers.indexOf('board-view') > layers.indexOf('tiles'), '要在格子之上');
-    assert.ok(layers.indexOf('board-view') < layers.indexOf('units'), '不该盖住棋子');
-  } finally {
-    host.remove();
-  }
-});
 
 check('浓雾扩展：走过的地形和城会留在记忆里', () => {
   // 三档雾的分界要经得起考验：
@@ -1110,9 +836,9 @@ check('浓雾扩展：走过的地形和城会留在记忆里', () => {
     });
 
     const stale = host.querySelector('.city-block.stale');
-    assert.ok(stale, '去过的敌城该按旧情报画出来');
-    assert.ok(stale!.textContent?.includes('旧情报'), '旧情报得写在牌子上，不能让人以为是实时情报');
-    assert.equal(stale!.querySelector('.city-hp'), null, '旧情报不该画血条——那是过期数字');
+    assert.ok(stale, '去过的敌城该按侦察记忆画出来');
+    assert.ok(stale!.textContent?.includes('侦察记忆'), '侦察记忆得写在牌子上，不能让人以为是实时情报');
+    assert.equal(stale!.querySelector('.city-hp'), null, '侦察记忆不该画血条——那是过期数字');
 
     const remembered = host.querySelectorAll('.tile.remembered');
     assert.ok(remembered.length > 0, '走过的地形不该还是一片黑');
@@ -1145,43 +871,8 @@ const emptyUi = {
   threat: [] as number[],
 };
 
-check('棋盘视图的字符层：只画给了字的格，没字时一节点不多', () => {
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 2, expansionIds: [] }, 9191);
-  const view = playerView(st, 'A');
-  const a = 3 * st.w + 2;
-  const b = 4 * st.w + 5;
-  try {
-    // 只有颜色：和从前一样，一个字都没有
-    renderBoard(host, view, {
-      ...emptyUi,
-      boardView: new Map([[a, 'rgba(0,0,0,0.2)']]),
-    });
-    assert.equal(host.querySelectorAll('.fx-qi').length, 1, '一格染色就是一个节点');
-    assert.equal(host.querySelector('.fx-qi.wind'), null, '没给字就不该有字符类');
 
-    // 给了字：同一个节点，字在格中央
-    renderBoard(host, view, {
-      ...emptyUi,
-      boardView: new Map([
-        [a, 'rgba(0,0,0,0.2)'],
-        [b, 'rgba(0,0,0,0.2)'],
-      ]),
-      boardGlyph: new Map([[a, '→']]),
-    });
-    const wind = host.querySelector('.fx-qi.wind');
-    assert.ok(wind, '有字的格要挂上 wind 类');
-    assert.equal(wind.textContent, '→', '字要落在染色层里');
-    assert.equal((wind as HTMLElement).style.gridColumn, '3', '位置还是那一格');
-    assert.equal(host.querySelectorAll('.fx-qi.wind').length, 1, '没给字的格不许跟着长字');
-  } finally {
-    host.remove();
-  }
-});
-
-check('同一局面重画：格子、棋子、城市的节点身份不变', () => {
+check('画布不可用时，重画会复用简化网格的格子', () => {
   const host = doc.createElement('div');
   host.className = 'board';
   doc.body.appendChild(host);
@@ -1190,80 +881,16 @@ check('同一局面重画：格子、棋子、城市的节点身份不变', () =
   try {
     renderBoard(host, view, emptyUi);
     const tile = host.querySelector('.tile[data-x="3"][data-y="4"]');
-    const unit = host.querySelector('.unit[data-id]');
-    const city = host.querySelector('.city-block');
-    assert.ok(tile && unit && city, '第一帧就该画出格子、棋子、城市');
+    assert.ok(tile, '第一帧就该画出格子');
 
     renderBoard(host, view, emptyUi);
     assert.equal(host.querySelector('.tile[data-x="3"][data-y="4"]'), tile, '格子节点该留着复用');
-    assert.equal(host.querySelector('.unit[data-id]'), unit, '棋子节点该留着复用');
-    assert.equal(host.querySelector('.city-block'), city, '城市节点该留着复用');
     assert.equal(host.querySelectorAll('.tile').length, 256, '复用不该改变格子总数');
   } finally {
     host.remove();
   }
 });
 
-check('受击：只有这一次真掉血的那个兵演残留，老伤号不许跟着演', () => {
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: [] }, 9091);
-  try {
-    // 先让两个兵都带伤（模拟"上一轮被打过"），并且先画一帧
-    const hurt = st.units.filter((u) => u.owner === 'A').slice(0, 2);
-    assert.ok(hurt.length >= 2, '开局至少要有两个 A 方单位');
-    for (const u of hurt) u.hp = Math.max(1, Math.floor(st.unitTypes[u.type]!.maxHp / 2));
-    renderBoard(host, playerView(st, 'A'), emptyUi);
-    const chippedNow = () =>
-      Array.from(host.querySelectorAll('.unit .hp-lag.chipped'))
-        .map((n) => n.closest<HTMLElement>('.unit')?.dataset.id)
-        .filter((v): v is string => !!v);
-    assert.deepEqual(chippedNow(), [], '两个兵是"上一轮"受的伤：这一帧不该有人演残留');
-
-    // 只打其中一个：只有它该演，另一个必须一动不动
-    const [target, bystander] = hurt as [typeof hurt[0], typeof hurt[0]];
-    const beforeRatio = target.hp / st.unitTypes[target.type]!.maxHp;
-    target.hp = Math.max(1, Math.floor(target.hp * 0.6));
-    renderBoard(host, playerView(st, 'A'), {
-      ...emptyUi,
-      hpDrops: new Map([[target.id, beforeRatio]]),
-      impacts: new Map([[target.id, 1]]),
-    });
-    assert.deepEqual(
-      chippedNow(),
-      [target.id],
-      `只该有被打的那个演残留（实际 ${JSON.stringify(chippedNow())}）`,
-    );
-    assert.ok(
-      !chippedNow().includes(bystander.id),
-      '旁边那个老伤号不许跟着演一次——这就是这次要修的 bug',
-    );
-    // 残留的起点是"掉之前的比例"，终点是当前比例
-    const lag = host.querySelector<HTMLElement>(`.unit[data-id="${target.id}"] .hp-lag`)!;
-    assert.equal(lag.style.getPropertyValue('--chip-from'), `${beforeRatio * 100}%`);
-    assert.ok(Number(lag.style.getPropertyValue('--chip-to').replace('%', '')) < beforeRatio * 100);
-
-    // 没有新动作的重绘不该再演第二次：换一次选中（这会让节点内容重建），
-    // 重建出来的残留条上不该再挂 chipped
-    renderBoard(host, playerView(st, 'A'), { ...emptyUi, selectedId: target.id });
-    assert.deepEqual(chippedNow(), [], '同一份状态重绘不该重播残留');
-
-    // 回血同样不演：那不是挨打
-    target.hp = st.unitTypes[target.type]!.maxHp;
-    renderBoard(host, playerView(st, 'A'), { ...emptyUi, hpDrops: new Map() });
-    assert.deepEqual(chippedNow(), [], '回血不该出现残留条');
-
-    // 打击记账照旧：给了 impacts 就要在节点上记一笔（jsdom 没有 animate，记账那一步仍在）
-    const stampBefore = host.querySelector<HTMLElement>(`.unit[data-id="${target.id}"]`)!.dataset.impactAt;
-    renderBoard(host, playerView(st, 'A'), { ...emptyUi, impacts: new Map([[target.id, 1]]) });
-    const node = host.querySelector<HTMLElement>(`.unit[data-id="${target.id}"]`)!;
-    assert.ok(node.dataset.impactAt, '挨打要在这个单位上记一笔');
-    assert.notEqual(node.dataset.impactAt, stampBefore, '新的一次绘制要重新记');
-  } finally {
-    host.remove();
-  }
-});
 
 check('地形底色：深水有自己的样式，不再被兜底成平原', () => {
   const host = doc.createElement('div');
@@ -1927,117 +1554,7 @@ check('没有浓雾的对局里，对面的金币照旧显示', () => {
 
 console.log('\n战况烈度');
 
-check('挨过打的格子挂烈度层：档位、数量、收起都对', () => {
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 4242);
-  const view = playerView(st, 'A');
-  const vis = new Set(view.visible);
-  const shown = view.visible.slice(0, 2);
-  let hidden = -1;
-  for (let i = 0; i < st.w * st.h; i += 1) if (!vis.has(i)) { hidden = i; break; }
-  assert.ok(shown.length === 2 && hidden >= 0, '这条用例要有两格可见、一格不可见');
 
-  const host = doc.createElement('div');
-  const empty = {
-    selectedId: null,
-    reach: [],
-    targets: [],
-    siegeTargets: [],
-    selectedCityId: null,
-    placeable: [],
-    threat: [],
-  };
-  const cell = (i: number) => ({ x: i % st.w, y: Math.floor(i / st.w) });
-  const [a, b] = shown as [number, number];
-
-  renderBoard(host, view, { ...empty, heat: new Map([[a, 1], [b, 3]]) });
-
-  const at = (i: number) =>
-    host.querySelector<HTMLElement>(
-      `.heat .fx-heat[data-x="${cell(i).x}"][data-y="${cell(i).y}"]`,
-    );
-  assert.ok(host.querySelector('.heat'), '棋盘里应该有一条独立的烈度层');
-  assert.equal(host.querySelectorAll('.heat .fx-heat').length, 2, '只该画两个格子');
-  assert.ok(at(a), '挨了一下的那格要有红罩');
-  assert.ok(at(a)!.classList.contains('d1'), '档位应该是 d1');
-  assert.ok(at(b)!.classList.contains('d3'), '挨了三下的档位更高');
-  // 不写数字：烈度靠"闪多快 + 描边多粗 + 底色多深"表达，血条已经说明伤得多重
-  assert.equal(at(a)!.querySelector('b'), null, '红罩上不该有数字');
-  assert.equal(at(b)!.textContent?.trim(), '', '红罩里不该有文字');
-
-  // 这一层必须排在棋子之后：否则兵站上去就把红盖掉了
-  const order = Array.from(host.children).map((n) => n.className);
-  assert.ok(
-    order.indexOf('heat') > order.indexOf('units'),
-    `烈度层要压在棋子上面（实际顺序 ${order.join(' → ')}）`,
-  );
-
-  // 档位封顶：挨了九下也还是 d5
-  renderBoard(host, view, { ...empty, heat: new Map([[a, 9]]) });
-  assert.ok(at(a)!.classList.contains('d5'), '次数再多也只到第五档');
-
-  // 雾里的格子不画：调用方漏过滤，这一层也要兜住
-  renderBoard(host, view, { ...empty, heat: new Map([[hidden, 2]]) });
-  assert.equal(host.querySelectorAll('.heat .fx-heat').length, 0, '雾外的格子不该画红罩');
-
-  // 换回合 / 没挨打：整层清空
-  renderBoard(host, view, empty);
-  assert.equal(host.querySelectorAll('.heat .fx-heat').length, 0, '不给 heat 就该清干净');
-});
-
-check('出手闪烁层：打到哪就闪哪，用完即散', () => {
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 4243);
-  const view = playerView(st, 'A');
-  const vis = new Set(view.visible);
-  const shown = view.visible.slice(0, 2);
-  let hidden = -1;
-  for (let i = 0; i < st.w * st.h; i += 1) if (!vis.has(i)) { hidden = i; break; }
-  assert.ok(shown.length === 2 && hidden >= 0, '这条用例要有两格可见、一格不可见');
-
-  const host = doc.createElement('div');
-  const empty = {
-    selectedId: null,
-    reach: [],
-    targets: [],
-    siegeTargets: [],
-    selectedCityId: null,
-    placeable: [],
-    threat: [],
-  };
-  const cell = (i: number) => ({ x: i % st.w, y: Math.floor(i / st.w) });
-  const [a, b] = shown as [number, number];
-  const at = (i: number) =>
-    host.querySelector<HTMLElement>(
-      `.heat-flash .fx-heat[data-x="${cell(i).x}"][data-y="${cell(i).y}"]`,
-    );
-
-  renderBoard(host, view, { ...empty, heatFlash: new Map([[a, 2], [b, 1]]), flashSeq: 1 });
-  assert.ok(host.querySelector('.heat-flash'), '棋盘里应该有一条独立的闪烁层');
-  assert.equal(host.querySelectorAll('.heat-flash .fx-heat').length, 2, '打到两格就闪两格');
-  assert.ok(at(a)!.classList.contains('flash'), '闪烁格要挂一次性动画的类');
-  assert.ok(at(a)!.classList.contains('d2'), '沿用烈度的分档：挨两下是 d2');
-  assert.equal(at(a)!.getAttribute('data-flash'), '1', '批次号要写到节点上');
-
-  // 闪烁层压在常驻烈度层之上：同一块地方同时出现时，是"刚刚这一下"更该被看见
-  const order = Array.from(host.children).map((n) => n.className);
-  assert.ok(
-    order.indexOf('heat-flash') > order.indexOf('heat'),
-    `闪烁层要排在烈度层之后（实际顺序 ${order.join(' → ')}）`,
-  );
-
-  // 同一批格子再挨一下：批次号变了就必须重写节点，否则动画不会重播
-  const before = at(a);
-  renderBoard(host, view, { ...empty, heatFlash: new Map([[a, 2], [b, 1]]), flashSeq: 2 });
-  assert.equal(at(a)!.getAttribute('data-flash'), '2', '批次号要跟着更新');
-  assert.ok(before !== at(a), '同内容不同批次也要重建节点，动画才会从头播');
-
-  // 雾外不画：调用方漏过滤，这一层也要兜住
-  renderBoard(host, view, { ...empty, heatFlash: new Map([[hidden, 1]]), flashSeq: 3 });
-  assert.equal(host.querySelectorAll('.heat-flash .fx-heat').length, 0, '雾外的格子不该闪');
-
-  // 时间到了调用方清空数据：这一层跟着空掉，不留一块红在地上
-  renderBoard(host, view, empty);
-  assert.equal(host.querySelectorAll('.heat-flash .fx-heat').length, 0, '不给数据就该清干净');
-});
 
 check('点自己的单位会高亮可移动范围', () => {
   const unit = doc.querySelector<HTMLElement>('.unit.owner-A');
@@ -3259,7 +2776,7 @@ check('斜俯视棋盘：没有 canvas 的环境里安静退化，不炸也不�
    * 2026-11-23。斜俯视是 canvas 渲染，而 jsdom 没有 CanvasRenderingContext2D。
    * 这条守的是**降级**，不是渲染：
    *   · 页面照常起来，DOM 棋盘还在（`.tile` 有货）；
-   *   · 不生成 `.angled-board` 画布，也不把 `has-angled-view` 挂到 .board 上；
+   *   · 不生成 `.angled-board` 画布，也不把 `has-board-canvas` 挂到 .board 上；
    *   · 视角按钮不出现（canUseAngledBoard 为假）。
    * 真渲染由 `scripts/ui-shot.ts angled` 拍图验证——jsdom 里验不了"看得见"。
    */
@@ -3270,9 +2787,9 @@ check('斜俯视棋盘：没有 canvas 的环境里安静退化，不炸也不�
     assert.ok(d.querySelectorAll('.tile').length > 0, 'DOM 棋盘照常渲染');
     assert.equal(d.querySelector('.angled-board'), null, '没有 canvas 就不该造画布');
     assert.equal(
-      d.querySelector('.board')?.classList.contains('has-angled-view'),
+      d.querySelector('.board')?.classList.contains('has-board-canvas'),
       false,
-      '不该挂 has-angled-view',
+      '不该挂 has-board-canvas',
     );
     const toggle = d.querySelector<HTMLElement>('[data-act="board-angle"]');
     assert.ok(!toggle || toggle.hidden, '没有 canvas 时视角按钮要么不存在、要么是隐藏的');
@@ -9248,91 +8765,6 @@ check('同盟局结算：顶栏写队名、"盟友"标在队友头上', () => {
   assert.ok(!rowText('C').includes('盟友'), `敌人那行不能标盟友，实际：${rowText('C')}`);
 });
 
-check('掉血动画：一笔扣血只演一次，DOM 重排（有人倒下）也不重播', () => {
-  /*
-   * 病根不在我们自己的调用次数，而在浏览器：`paintUnits` 为了对齐顺序会
-   * `insertBefore`，节点被摘下再插回时**正在跑的 CSS 动画会从头再来**。
-   * 而顺序变化最常发生在"这一下有单位死了"的那一帧——正好和掉血同帧。
-   * 所以上一版"按动作对账"只能堵住渲染重放，堵不住浏览器自己的重播。
-   *
-   * 现在残留条走 Web Animations（挂在元素上，重插入不重播），
-   * 再加一个绘制序号防止同一次绘制里演两遍。这条用例数 `animate` 的调用次数。
-   */
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 771);
-  const ui = {
-    selectedId: null,
-    reach: [] as number[],
-    targets: [] as string[],
-    siegeTargets: [] as string[],
-    selectedCityId: null,
-    placeable: [] as number[],
-    threat: [] as number[],
-    me: 'A' as const,
-  };
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  const allVisible = {
-    state: st,
-    visible: allSeen,
-    visibleByBoard: { earth: allSeen },
-    ghosts: [] as never[],
-    rememberedTiles: new Map(),
-    rememberedByBoard: {},
-    rememberedCities: new Map(),
-    terrainHidden: false,
-  };
-
-  const calls: string[] = [];
-  const proto = (dom.window as unknown as { HTMLElement: { prototype: Record<string, unknown> } })
-    .HTMLElement.prototype;
-  const orig = proto.animate;
-  proto.animate = function (this: HTMLElement, frames: Keyframe[]) {
-    calls.push(String((frames[0] as { width?: string }).width ?? ''));
-    return { cancel() {}, finished: Promise.resolve() } as unknown as Animation;
-  };
-
-  try {
-    const victim = st.units.find((u) => u.owner === 'B')!;
-    const maxHp = st.unitTypes[victim.type]!.maxHp;
-    const before = victim.hp / maxHp;
-    victim.hp = Math.max(1, Math.floor(maxHp / 2));
-    const after = victim.hp / maxHp;
-
-    renderBoard(host, allVisible, { ...ui, hpDrops: new Map([[victim.id, before]]) });
-    assert.equal(calls.length, 1, `一次掉血只该演一遍，实际 ${calls.length} 次`);
-    // 起点是"掉血前"的比例：没有这句，橙条会从新血线开始，等于没演
-    assert.equal(calls[0], `${Math.max(2, before * 100)}%`, '橙条要从掉血前的宽度起跑');
-
-    // 走的是 Web Animations，不是 CSS 类：类动画会被 DOM 重排从头再播
-    assert.equal(
-      host.querySelector('.hp-lag.chipped'),
-      null,
-      '有 animate 时不该再退回会被重排打断的 CSS 类动画',
-    );
-
-    // 同一笔掉血再画一遍（顶栏 / 缩放 / 轮询都会触发）：不该再演
-    renderBoard(host, allVisible, { ...ui });
-    assert.equal(calls.length, 1, '重复渲染不该重播');
-    void after;
-
-    // 有人倒下 → 后面的节点要前移（insertBefore）。以前 CSS 动画会因此从头再来
-    const dead = st.units.find((u) => u.owner === 'A' && u.id !== victim.id)!;
-    st.units = st.units.filter((u) => u.id !== dead.id);
-    renderBoard(host, allVisible, { ...ui });
-    assert.equal(calls.length, 1, 'DOM 重排不该让已经播过的掉血动画重播');
-
-    // 老环境（没有 animate）：退回 CSS 类，至少还能看见——这条路径不能被删掉
-    delete (proto as { animate?: unknown }).animate;
-    victim.hp = Math.max(1, victim.hp - 3);
-    renderBoard(host, allVisible, { ...ui, hpDrops: new Map([[victim.id, after]]) });
-    assert.ok(host.querySelector('.hp-lag.chipped'), '没有 animate 时要用类动画兜底');
-  } finally {
-    proto.animate = orig;
-    host.remove();
-  }
-});
 
 /*
  * 点地图这件事的命中检测。
@@ -10948,6 +10380,17 @@ check('40×40 与 8×40 这类极端长宽也不变形', () => {
   assert.ok(tall.h <= 700, `不能超高，实际 ${tall.h}`);
 });
 
+check('正俯视正交投影：矩形格宽一致，深度和地势不改变平面坐标', () => {
+  const m = computePerspectiveMetrics(8, 40, TOP_DOWN_CAMERA);
+  const p = (x: number, y: number, z: number) =>
+    projectRaw(x, y, z, m.cx, m.cy, m.cosY, m.sinY, m.sinP, m.cosP, m.focal);
+  assert.deepEqual(p(0, 0, -13), [0, 0, 1]);
+  assert.deepEqual(p(8, 40, 46), [m.w, m.h, 1]);
+  assert.deepEqual(p(2, 3, 0), p(2, 3, 35));
+  assert.equal(m.w / 8, m.h / 40);
+  assert.equal(angledCenterCellWidth(m), m.w / 8);
+});
+
 check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重新夹住旧档位', () => {
   const host = doc.createElement('div');
   const node = () => host.appendChild(doc.createElement('div'));
@@ -10972,7 +10415,7 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
   Object.assign(globalThis, { document: doc, window });
   try {
     for (const angled of [false, true]) {
-      board.classList.toggle('has-angled-view', angled);
+      board.classList.toggle('has-board-canvas', angled);
       for (const [w, h, screenWidth, screenHeight] of [[12, 12, 900, 650], [20, 20, 900, 650],
         [32, 32, 900, 650], [64, 64, 390, 650], [8, 40, 900, 650]]) {
         state = { ...state, w, h };
@@ -10990,7 +10433,7 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
         if (!angled) assert.ok(Math.abs(cellWidth - (parseFloat(board.style.height) - BOARD_PAD) / h) < 1);
       }
     }
-    board.classList.remove('has-angled-view');
+    board.classList.remove('has-board-canvas');
     state = { ...state, w: 32, h: 32 };
     width = 390;
     viewport.renderWithCamera({ board: EARTH, zoom: 100, x: 0.6, y: 0.6 });
@@ -12347,39 +11790,19 @@ check('交锋预览：正确计算额外生命吸收，不消耗真实的多次�
   assert.equal(actual.state.units.find((unit) => unit.id === 'forecast-own')!.attacksLeft, 1);
 });
 
-check('减少动态：受击和掉血补间停止，行动角标仍明确显示剩余操作', () => {
+check('简化棋盘的行动角标明确显示剩余操作', () => {
   const st = combatFixture();
   const host = doc.createElement('div');
-  const prototype = window.HTMLElement.prototype;
-  const original = prototype.animate;
-  const previousMotion = doc.documentElement.dataset.motion;
-  let animations = 0;
-  Object.defineProperty(prototype, 'animate', { configurable: true, writable: true, value: () => {
-    animations += 1;
-    return { cancel() {}, finished: Promise.resolve() };
-  } });
   const ui: BoardUi = {
-    selectedId: null, selectedCityId: null, reach: [], targets: [], siegeTargets: [], placeable: [], threat: [],
-    me: 'A', impacts: new Map([['forecast-own', 1]]),
+    selectedId: null, selectedCityId: null, reach: [], targets: [], siegeTargets: [], placeable: [], threat: [], me: 'A',
   };
-  try {
-    doc.documentElement.dataset.motion = 'reduced';
-    st.units[0]!.moved = true;
-    renderBoard(host, playerView(st, 'A'), ui);
-    assert.equal(animations, 0);
-    assert.equal(host.querySelector('.unit[data-id="forecast-own"] .unit-action-mark')?.textContent, '攻');
-    st.units[0]!.acted = true;
-    renderBoard(host, playerView(st, 'A'), ui);
-    assert.equal(host.querySelector('.unit[data-id="forecast-own"] .unit-action-mark')?.textContent, '✓');
-    doc.documentElement.dataset.motion = 'full';
-    renderBoard(host, playerView(st, 'A'), ui);
-    assert.ok(animations > 0);
-  } finally {
-    if (original) prototype.animate = original;
-    else Reflect.deleteProperty(prototype, 'animate');
-    if (previousMotion) doc.documentElement.dataset.motion = previousMotion;
-    else delete doc.documentElement.dataset.motion;
-  }
+  const mark = () => host.querySelector('.unit[data-id="forecast-own"] .unit-action-mark')?.textContent;
+  st.units[0]!.moved = true;
+  renderBoard(host, playerView(st, 'A'), ui);
+  assert.equal(mark(), '攻');
+  st.units[0]!.acted = true;
+  renderBoard(host, playerView(st, 'A'), ui);
+  assert.equal(mark(), '✓');
 });
 
 check('攻城预览：城墙攻破与生命结果吻合，提示仍需入驻接管', () => {

@@ -239,8 +239,6 @@ import { skillTargetPicked } from './ui/skill-aim.ts';
 import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT, uiMotionAllowed } from './ui/theme.ts';
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
-import { initUnitArt, loadUnitArtIndex, setUiArt, uiArtOn } from './ui/unit-art.ts';
-import { initTerrainArt, setUiTerrain, uiTerrainOn } from './ui/terrain-art.ts';
 import { settingsHtml } from './ui/settings.ts';
 import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
@@ -266,13 +264,6 @@ window.addEventListener(UI_LAYOUT_EVENT, () => {
   render();
 });
 installUiConsole();
-/*
- * 兵种贴图：默认关，只把 `<html data-art>` 定下来。
- * 真的打开时才去拉清单——关着的时候一个字节都不多请求。
- */
-initUnitArt();
-initTerrainArt();
-
 const boardOperation = createBoardOperation();
 
 /**
@@ -1380,12 +1371,6 @@ function tutorialMarksOf(): {
  * 结果就是"打开了开关、棋盘照旧全是汉字"，看着像开关失效。
  * 放在 render 里惰性触发：清单到货后补画一帧，只补一次。
  */
-let artIndexAsked = false;
-function ensureArtIndex(): void {
-  if (artIndexAsked || !uiArtOn()) return;
-  artIndexAsked = true;
-  void loadUnitArtIndex().then(() => render());
-}
 
 const renderV4Hud = createV4HudRenderer({ getState: () => state });
 
@@ -1426,38 +1411,14 @@ function renderDebugHud(): void {
   ].join('\n');
 }
 
-/**
- * 上一次完整渲染交给棋盘的参数，供"只刷几格"的快路径复用。
- *
- * 拖动刷地形时唯一会变的是格子自己的地形 class：可达格、威胁圈、选区、
- * 城市、棋子都没动。所以这几格不需要重算一整套，把它们连同上下左右
- * 交给 `renderBoard` 的 `only` 参数就够了（邻格要跟，是因为丘陵的外缘阴影
- * 和森林的疏密是看邻居算的）。
- */
-let lastBoardUi: BoardUi | null = null;
-/** 上次渲染时的格子数：地图换了（新开一局、换图）就不许再走快路径 */
-let lastBoardCells = 0;
-
-/** 拖动刷地形的轻量重绘：只碰这几格（含四邻），其余层一个节点都不动 */
-function renderPaintedCells(cells: number[]): void {
-  if (!lastBoardUi || lastBoardCells !== state.w * state.h) {
+/** 连续绘制地形时将重画合并到浏览器的下一帧。 */
+let terrainPaintFrame = 0;
+function queueTerrainPaint(): void {
+  if (terrainPaintFrame) return;
+  terrainPaintFrame = window.requestAnimationFrame(() => {
+    terrainPaintFrame = 0;
     render();
-    return;
-  }
-  const view = viewNow();
-  updateDrawer(view);
-  const ids = new Set<number>();
-  for (const i of cells) {
-    ids.add(i);
-    const x = i % state.w;
-    const y = (i - x) / state.w;
-    if (x > 0) ids.add(i - 1);
-    if (x < state.w - 1) ids.add(i + 1);
-    if (y > 0) ids.add(i - state.w);
-    if (y < state.h - 1) ids.add(i + state.w);
-  }
-  renderActiveBoard(boardEl, activeBoardView(view), boardUiFor(lastBoardUi, activeBoardId),
-    canUseAngledBoard() && boardRotation.prefersAngled, boardRotation.camera, ids);
+  });
 }
 
 function render(): void {
@@ -1466,7 +1427,6 @@ function render(): void {
     !myTurn() || watching() || replay || starOpen || boardOperation.buildPlan || boardOperation.pendingSkill || boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan)) {
     clearCombatPreview();
   }
-  ensureArtIndex();
   renderDebugHud();
   renderV4Hud();
   renderAiHud(state, replay);
@@ -1587,14 +1547,11 @@ function render(): void {
    */
   const scopedView = activeBoardView(view);
   const scopedUi = boardUiFor(boardUi, activeBoardId);
-  const wasAngled = boardEl.classList.contains('has-angled-view');
-  renderActiveBoard(boardEl, scopedView, scopedUi, canUseAngledBoard() && boardRotation.prefersAngled, boardRotation.camera, undefined, render);
-  const angled = boardEl.classList.contains('has-angled-view');
+  const wasAngled = boardEl.classList.contains('has-board-canvas');
+  renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render);
+  const angled = boardEl.classList.contains('has-board-canvas');
   syncAngleControls();
   if (wasAngled !== angled) boardViewport.markBoardDirty();
-  // 快路径要复用这一份：拖动刷地形时只有几格变了，没必要把上面那套重算一遍
-  lastBoardUi = boardUi;
-  lastBoardCells = state.w * state.h;
 
   /*
    * 笔刷在手时，棋盘自己吃掉触摸手势。
@@ -1771,7 +1728,7 @@ const boardRotation = createBoardRotation({
   clearActionFeedback,
   render,
 });
-const { canUseAngledBoard, resetBoardAngle, rotateBoardAngle, syncAngleControls, toggleBoardAngle } = boardRotation;
+const { resetBoardAngle, rotateBoardAngle, syncAngleControls, toggleBoardAngle } = boardRotation;
 /**
  * 当前在看哪张图。
  *
@@ -2827,7 +2784,7 @@ function paintCombatCues(cues: readonly CombatCue[], phase?: 'preview' | 'result
   const layer = boardEl.querySelector<HTMLElement>('.combat-cues');
   if (!layer) return;
   layer.innerHTML = combatCuesHtml(cues);
-  if (boardEl.classList.contains('has-angled-view')) {
+  if (boardEl.classList.contains('has-board-canvas')) {
     for (const [index, node] of layer.querySelectorAll<HTMLElement>('.combat-cue').entries()) {
       const cue = cues[index]!;
       const marker = angledBoardMarker(boardEl, cue.x, cue.y, cue.size, cue.below ? -2 : 31);
@@ -7971,8 +7928,8 @@ let godStroke: {
 /** 拖动刚结束的那一格。用来吞掉松手后派生出来的那一下 click */
 let godDragTail: { x: number; y: number; at: number } | null = null;
 
-/** 画一格（同一笔里画过的跳过）。`touched` 收下真画上的那些格，供轻量重绘用 */
-function godStrokePaint(x: number, y: number, touched?: number[]): void {
+/** 同一笔里每格只画一次。 */
+function godStrokePaint(x: number, y: number): void {
   const stroke = godStroke;
   if (!stroke) return;
   const key = y * state.w + x;
@@ -7985,7 +7942,6 @@ function godStrokePaint(x: number, y: number, touched?: number[]): void {
   }
   state = r.state;
   stroke.painted += 1;
-  if (touched) touched.push(key);
 }
 
 /** 能不能起笔：和 `onGodClick` 的门槛保持一致（那边拦什么，这边也拦什么） */
@@ -8062,7 +8018,6 @@ function godStrokeMove(e: PointerEvent): void {
 
   let dirty = false;
   /** 这一批真画上的格：地形笔刷只需要重画它们 */
-  const touched: number[] = [];
   for (const ev of points) {
     const at = cellAtPoint(boardEl, ev.clientX, ev.clientY);
     if (!at) continue;
@@ -8075,24 +8030,18 @@ function godStrokeMove(e: PointerEvent): void {
      */
     if (stroke.cells.size === 0) {
       const beforeFirst = stroke.painted;
-      godStrokePaint(stroke.last.x, stroke.last.y, touched);
+      godStrokePaint(stroke.last.x, stroke.last.y);
       if (stroke.painted !== beforeFirst) dirty = true;
     }
     if (at.x === stroke.last.x && at.y === stroke.last.y) continue;
     const before = stroke.painted;
-    for (const c of lineBetween(stroke.last, at)) godStrokePaint(c.x, c.y, touched);
+    for (const c of lineBetween(stroke.last, at)) godStrokePaint(c.x, c.y);
     stroke.last = at;
     if (stroke.painted !== before) dirty = true;
   }
   // 一帧最多重绘一次：每个格子都 render 会让 20×20 的拖动掉到个位数帧
   if (dirty) {
-    /*
-     * 地形笔刷只动了格子自己的 class，走轻量重绘；其余笔刷（摆兵、摆城、
-     * 橡皮）会改棋子层和侧栏的数字，还是走完整重绘——它们每帧也才一两下。
-     *
-     * 松手时 `godStrokeEnd` 会完整重绘一次，所以这里省下的只是"划过的那几十帧"。
-     */
-    if (godBrush.kind === 'terrain') renderPaintedCells(touched);
+    if (godBrush.kind === 'terrain') queueTerrainPaint();
     else render();
   }
 }
@@ -8904,7 +8853,7 @@ boardRotation.bindAngleOrbit(pageSignal);
 
 boardEl.addEventListener('mouseover', previewHoveredCombat);
 boardEl.addEventListener('mousemove', (event) => {
-  if (!boardEl.classList.contains('has-angled-view')) return;
+  if (!boardEl.classList.contains('has-board-canvas')) return;
   if (boardRotation.orbiting) return;
   const coords = coordsFromEvent(event);
   setAngledBoardHover(boardEl, coords);
@@ -9264,12 +9213,10 @@ function openSettings(): void {
     mask.innerHTML = settingsHtml({
       theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
       angledBoard: boardRotation.prefersAngled,
-      canAngle: canUseAngledBoard(),
+      canAngle: boardRotation.canUseAngledBoard(),
       motionPreference: currentUiMotionPreference(),
       chime: chimeVolume,
       chimeText: chimeLabel(chimeVolume),
-      unitArt: uiArtOn(),
-      terrainArt: uiTerrainOn(),
       replay: replay !== null,
       exam: examLevel !== null || examActionsWanted(),
       showAll: state.showAll === true,
@@ -9340,39 +9287,7 @@ function openSettings(): void {
       }
       return;
     }
-    if (act === 'set-fx') {
-      /*
-       * 一个按钮管两件事：地面材质 + 棋子贴图。
-       *
-       * 拆成两个开关的那一版，用户点了「棋子贴图」发现地面没变——
-       * "切换贴图"在他脑子里是一个动作。合并之后仍然两个状态分开存，
-       * 只是入口只有一个。
-       */
-      const on = el!.dataset.fx === 'on';
-      setUiTerrain(on);
-      setUiArt(on);
-      if (on) {
-        // 棋子清单要等拉回来，先画一帧地形，到货后再补一帧
-        void loadUnitArtIndex().then(() => paint());
-      }
-      paint();
-      return;
-    }
-    if (act === 'set-terrain') {
-      setUiTerrain(el!.dataset.terrain === 'on');
-      paint();
-      return;
-    }
-    if (act === 'set-art') {
-      const on = el!.dataset.art === 'on';
-      setUiArt(on);
-      if (on) {
-        // 清单要先到，否则这一帧仍然全是汉字，看起来像"点了没反应"
-        void loadUnitArtIndex().then(() => paint());
-      }
-      paint();
-      return;
-    }
+
     if (act === 'chime-test') {
       playChime(chimeVolume);
       return;

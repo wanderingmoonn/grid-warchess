@@ -1,7 +1,7 @@
 import { EARTH } from '../core/board.ts';
 import type { BoardId } from '../core/types.ts';
 import type { MatchCamera } from '../storage/save.ts';
-import { DEFAULT_ANGLED_CAMERA, clampAngledCamera, type AngledCamera } from './angled-camera.ts';
+import { DEFAULT_ANGLED_CAMERA, TOP_DOWN_CAMERA, clampAngledCamera, type AngledCamera } from './angled-camera.ts';
 import {
   angledBoardMarker, cellAtPoint, isDefaultAngledCamera, resetAngledBoardCamera,
   setAngledBoardCamera, setAngledBoardHover,
@@ -84,8 +84,16 @@ export function createBoardRotation(deps: {
     return `旋转 ${yawDeg}° · 右键/中键拖转 360° · 双击中键复位`;
   }
 
+  function usesAngledProjection(): boolean {
+    return canUseAngledBoard() && preferAngledBoard;
+  }
+
+  function canOrbit(): boolean {
+    return usesAngledProjection() && boardEl.classList.contains('has-board-canvas');
+  }
+
   function rotateBoardAngle(deltaRad: number): void {
-    if (!boardEl.classList.contains('has-angled-view')) return;
+    if (!canOrbit()) return;
     const center = getBoardZoom() > 1 ? boardCamera() : null;
     const updated = setAngledBoardCamera(boardEl, {
       yaw: angledCam.yaw + deltaRad,
@@ -104,7 +112,7 @@ export function createBoardRotation(deps: {
 
   function syncAngleControls(): void {
     const canAngle = canUseAngledBoard();
-    const angled = boardEl.classList.contains('has-angled-view');
+    const angled = canOrbit();
     const angleToggle = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle"]');
     const angleReset = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle-reset"]');
     const angleLeft = boardWrapEl.querySelector<HTMLButtonElement>('[data-act="board-angle-left"]');
@@ -145,7 +153,7 @@ export function createBoardRotation(deps: {
   }
 
   function resetBoardAngle(): void {
-    if (!boardEl.classList.contains('has-angled-view')) return;
+    if (!canOrbit()) return;
     const previous = boardCamera();
     angledCam = resetAngledBoardCamera(boardEl) ?? { ...DEFAULT_ANGLED_CAMERA };
     saveAngledCam();
@@ -170,11 +178,12 @@ export function createBoardRotation(deps: {
     }
     clearCombatPreview();
     clearActionFeedback();
+    markBoardDirty();
     render();
     const point = anchor && (angledBoardMarker(boardEl, anchor.x, anchor.y) ??
       [(anchor.x + 0.5) / getBoardSize().w, (anchor.y + 0.5) / getBoardSize().h]);
     centerBoardCamera(point ? { x: point[0], y: point[1] } : previous);
-    if (preferAngledBoard && boardEl.classList.contains('has-angled-view')) {
+    if (canOrbit()) {
       if (!angleHintShown) {
         angleHintShown = true;
         showAngleHud('斜俯视已开启 · 按住右键/中键可 360° 拖转，双击中键复位', 2600);
@@ -236,26 +245,26 @@ export function createBoardRotation(deps: {
     }
 
     boardScrollEl.addEventListener('mousedown', (e) => {
-      if ((e.button === 1 || e.button === 2) && boardEl.classList.contains('has-angled-view')) {
+      if ((e.button === 1 || e.button === 2) && canOrbit()) {
         e.preventDefault();
       }
     }, { signal });
 
     boardScrollEl.addEventListener('auxclick', (e) => {
-      if (e.button === 1 && boardEl.classList.contains('has-angled-view')) {
+      if (e.button === 1 && canOrbit()) {
         e.preventDefault();
       }
     }, { signal });
 
     boardScrollEl.addEventListener('contextmenu', (e) => {
-      if (boardEl.contains(e.target as Node) || boardEl.classList.contains('has-angled-view')) {
+      if (boardEl.contains(e.target as Node) || boardEl.classList.contains('has-board-canvas')) {
         e.preventDefault();
       }
     }, { signal });
     boardEl.addEventListener('dragstart', (event) => event.preventDefault(), { signal });
 
     boardScrollEl.addEventListener('pointerdown', (e) => {
-      if ((e.button !== 1 && e.button !== 2) || !boardEl.classList.contains('has-angled-view')) return;
+      if ((e.button !== 1 && e.button !== 2) || !canOrbit()) return;
       e.preventDefault();
       angleOrbit = {
         id: e.pointerId,
@@ -327,7 +336,7 @@ export function createBoardRotation(deps: {
   }
 
   return {
-    get camera() { return angledCam; },
+    get camera() { return usesAngledProjection() ? angledCam : TOP_DOWN_CAMERA; },
     get prefersAngled() { return preferAngledBoard; },
     get orbiting() { return angleOrbit !== null; },
     bindAngleOrbit,

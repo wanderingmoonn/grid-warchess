@@ -222,13 +222,30 @@ async function click(selector: string) {
   await sleep(280);
 }
 
+
+async function clickFlatCell(x: number, y: number, cols: number, rows: number): Promise<void> {
+  const hit = await evaluate(`(() => {
+    const canvas = document.querySelector('#board canvas[data-projection="flat"]');
+    if (!canvas) return false;
+    const rect = canvas.getBoundingClientRect();
+    const clientX = rect.left + (${x} + 0.5) * rect.width / ${cols};
+    const clientY = rect.top + (${y} + 0.5) * rect.height / ${rows};
+    if (!canvas.parentElement.contains(document.elementFromPoint(clientX, clientY))) return false;
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, clientX, clientY, pointerType: ${JSON.stringify(MOBILE ? 'touch' : 'mouse')},
+    }));
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY }));
+    return true;
+  })()`);
+  if (!hit) throw new Error('画布格无法命中 (' + x + ',' + y + ')');
+  await sleep(280);
+}
+
 /* ── 场景 ─────────────────────────────────────────────────────────────── */
 
 const theme =
   (ARGS.includes('modern') ? '&ui=modern' : '') +
-  (ARGS.includes('reduced') ? '&motion=reduced' : '') +
-  (ARGS.includes('art') ? '&art=on' : '') +
-  (ARGS.includes('terrain') ? '&terrain=on' : '');
+  (ARGS.includes('reduced') ? '&motion=reduced' : '');
 const tag =
   (ARGS.includes('modern') ? 'modern' : 'legacy') +
   (MOBILE ? '-m' : '') +
@@ -297,15 +314,12 @@ if (ARGS.includes('combat')) {
     { id: 'forecast-foe', type: 'militia', owner: 'B', x: 5, y: 5, hp: scene.unitTypes.militia.maxHp, moved: false, acted: false, kills: 0 },
   ];
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
-  await goto(BASE + '?loadSave=1' + theme);
+  await goto(BASE + '?loadSave=1&view=flat' + theme);
   const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
   if (titleOpen) await click('[data-title="continue"]');
-  await click('.unit[data-id="forecast-own"]');
+  await clickFlatCell(4, 5, scene.w, scene.h);
   await shot(`11-combat-ready-${tag}`);
-  if (MOBILE) {
-    await evaluate(`document.querySelector('.unit[data-id="forecast-foe"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))`);
-  }
-  await click('.unit[data-id="forecast-foe"]');
+  await clickFlatCell(5, 5, scene.w, scene.h);
   const visible = await evaluate(`document.querySelector('#combat-preview')?.hidden === false`);
   if (!visible) throw new Error('交锋预览没有显示');
   const confirmationLayout = await evaluate(`(() => ({
@@ -393,7 +407,10 @@ if (ARGS.includes('angled')) {
       tiles: board.querySelectorAll('.tile').length,
       hasCues: !!board.querySelector('.combat-cues'),
       bitmap: canvas ? [canvas.width, canvas.height] : null,
-      angled: !canvas?.hidden && board.classList.contains('has-angled-view'),
+      projection: canvas?.dataset.projection,
+      canvases: board.querySelectorAll('canvas').length,
+      width: canvas?.getBoundingClientRect().width,
+      height: canvas?.getBoundingClientRect().height,
       zoomed: board.classList.contains('zoomed'),
       desktop: innerWidth > 920,
       horizontalPan: scroll.scrollWidth - scroll.clientWidth,
@@ -401,22 +418,28 @@ if (ARGS.includes('angled')) {
     };
   })()`);
   const first = await layers();
-  if (!first.angled || first.tiles !== 0 || !first.hasCues) throw new Error(JSON.stringify(first));
+  if (first.projection !== 'angled' || first.canvases !== 1 || first.tiles !== 0 || !first.hasCues) {
+    throw new Error(JSON.stringify(first));
+  }
+  await evaluate('window.initialBoardCanvas = document.querySelector("#board canvas")');
   await click('[data-act="board-angle"]');
   const flat = await layers();
-  if (flat.angled || flat.tiles !== scene.w * scene.h || flat.bitmap?.some((n) => n > 1)) {
-    throw new Error(`切回正俯视后图层有误：${JSON.stringify(flat)}`);
+  if (flat.projection !== 'flat' || flat.canvases !== 1 || flat.tiles !== 0 ||
+      Math.abs(flat.width / scene.w - flat.height / scene.h) > 0.3 ||
+      !(await evaluate('window.initialBoardCanvas === document.querySelector("#board canvas")'))) {
+    throw new Error('切到正俯视后没有复用同一个正交画布：' + JSON.stringify(flat));
   }
+  await shot('31-top-down-' + (BIG ? '32-' : '') + tag);
   await click('[data-act="board-angle"]');
   await click('[data-act="zoom-in"]');
   const zoomed = await layers();
-  if (!zoomed.angled || !zoomed.zoomed || zoomed.tiles !== 0 || zoomed.bitmap?.some((n) => n <= 1)) {
+  if (zoomed.projection !== 'angled' || !zoomed.zoomed || zoomed.tiles !== 0 || zoomed.bitmap?.some((n) => n <= 1)) {
     throw new Error(`斜俯视放大后图层有误：${JSON.stringify(zoomed)}`);
   }
   if (zoomed.desktop && (zoomed.horizontalPan <= 0 || zoomed.panelOverlap > 1)) {
     throw new Error(`桌面放大后的横移空间或侧栏布局有误：${JSON.stringify(zoomed)}`);
   }
-  console.log(`${scene.w}×${scene.h} 正俯视绘制 ${flat.tiles} 格，斜俯视保留 ${zoomed.tiles} 个隐藏的平面格`);
+  console.log(`${scene.w}×${scene.h} 正俯视和斜俯视共用单一画布`);
   proc.kill();
   staticServer.close();
   console.log('\n完成：', OUT);
@@ -458,7 +481,7 @@ if (ARGS.includes('manual')) {
   process.exit(0);
 }
 
-await goto(BASE + '?home=1' + theme);
+await goto(BASE + '?home=1&view=flat' + theme);
 await shot(`01-title-${tag}`);
 
 if (ARGS.includes('phase3')) {
@@ -563,12 +586,14 @@ await shot(`05-settings-${tag}`);
 await evaluate(`document.querySelector('[data-act="settings-close"]')?.click()`);
 await sleep(250);
 
-// 侧栏：点一个自己的单位，看属性卡（信息密度最高的地方）
-await evaluate(`(() => {
-  const u = document.querySelector('.unit');
-  if (u) u.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-})()`);
-await sleep(700);
+const { MATCH_KEY, readMatchRecord } = await import('../src/storage/match-record.ts');
+const matchKeys = [MATCH_KEY, MATCH_KEY + ':delta'];
+const matchEntries = await evaluate(`Object.fromEntries(${JSON.stringify(matchKeys)}.map((key) => [key, localStorage.getItem(key)]))`);
+const currentMatch = readMatchRecord({ getItem: (key) => matchEntries[key] ?? null });
+if (!currentMatch) throw new Error('对局存档没有初始化');
+const friendlyUnits = currentMatch.units.filter((unit) => unit.owner === currentMatch.current);
+if (!friendlyUnits.length) throw new Error('截图局没有己方棋子');
+await clickFlatCell(friendlyUnits[0].x, friendlyUnits[0].y, currentMatch.w, currentMatch.h);
 await shot(`04-unit-${tag}`);
 
 if (ARGS.includes('phase3') && W <= 920) {
@@ -582,7 +607,8 @@ if (ARGS.includes('phase3') && W <= 920) {
       if (document.querySelector('[data-act="drawer-toggle"]').getAttribute('aria-expanded') !== '${expanded}') return '详情抽屉无障碍状态未更新';
       if (board.top < viewport.top - 1 || board.bottom > viewport.bottom + 1 || board.right > viewport.right + 1) return '棋盘超出可见战场';
       if (drawer.bottom > footer.top + 1) return '详情抽屉与结束回合按钮重叠';
-      if (document.querySelector('#side').clientHeight < 40) return '详情内容区高度不足';
+      if (${expanded} && document.querySelector('#side').clientHeight < 40) return '详情内容区高度不足';
+      if (!${expanded} && document.querySelector('.mobile-drawer-head').clientHeight < 40) return '收起时没有显示详情摘要';
       return '';
     })()`);
     if (issue) throw new Error(issue);
@@ -603,94 +629,18 @@ if (ARGS.includes('phase3') && W <= 920) {
   }
 }
 
-if (ARGS.includes('clickswitch') || ARGS.includes('terrain')) {
-  const probe = await evaluate(`(() => {
-    const el = document.querySelector('.tile.t-forest');
-    if (!el) return { err: '盘上没有森林格' };
-    const cs = getComputedStyle(el);
-    return {
-      flag: document.documentElement.dataset.terrain ?? '(无)',
-      v: el.dataset.v,
-      img: cs.backgroundImage.slice(0, 80),
-      withImg: [...document.querySelectorAll('.tile')]
-        .filter((t) => getComputedStyle(t).backgroundImage !== 'none')
-        .slice(0, 6)
-        .map((t) => t.className + ' @' + t.dataset.x + ',' + t.dataset.y),
-      size: cs.backgroundSize,
-      w: Math.round(el.getBoundingClientRect().width),
-    };
-  })()`);
-  console.log('  [terrain]', JSON.stringify(probe));
-}
-
-if (ARGS.includes('clickswitch')) {
-  // 诊断：走真实点击路径（设置 → 地形材质 → 材质），看 html 上的属性有没有变
-  const before = await evaluate(
-    `(document.documentElement.dataset.terrain ?? '-') + '/' + (document.documentElement.dataset.art ?? '-')`,
-  );
-  await click('[data-act="settings"]');
-  await sleep(300);
-  const btns = await evaluate(`(() => {
-    const b = document.querySelector('[data-act="set-fx"][data-fx="on"]');
-    return b ? b.textContent.trim() : '(找不到按钮)';
-  })()`);
-  await evaluate(`(() => {
-    const b = document.querySelector('[data-act="set-fx"][data-fx="on"]');
-    if (b) b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    return true;
-  })()`);
-  await sleep(500);
-  const after = await evaluate(
-    `(document.documentElement.dataset.terrain ?? '-') + '/' + (document.documentElement.dataset.art ?? '-')`,
-  );
-  console.log('  [switch] 按钮:', btns, ' 点前:', before, ' 点后:', after);
-  await shot(`04c-switch-${tag}`);
-}
-
-if (ARGS.includes('art')) {
-  // 诊断：开关到底有没有生效、清单有没有拉到、盘上有没有 img
-  const info = await evaluate(`(() => ({
-    flag: document.documentElement.dataset.art ?? '(无)',
-    imgs: document.querySelectorAll('img.unit-art').length,
-    inners: document.querySelectorAll('.unit-inner').length,
-    src: document.querySelector('img.unit-art')?.getAttribute('src') ?? null,
-    html: (document.querySelector('.unit-inner')?.outerHTML ?? '').slice(0, 220),
-    box: (() => { const i = document.querySelector('img.unit-art'); if (!i) return null; const r = i.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })(),
-  }))()`);
-  console.log('  [art]', JSON.stringify(info));
-}
-
 if (ARGS.includes('builder')) {
-  /*
-   * 建造面板：整合之后一个建筑队能盖 33 种，靠"分组"才找得到东西。
-   * 点棋盘上的单位直到侧栏出现「可建造」——建造单位是哪一个不固定。
-   */
-  await evaluate(`(() => {
-    const units = [...document.querySelectorAll('.unit')].slice(0, 16);
-    for (const u of units) {
-      u.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      if ((document.querySelector('#side')?.textContent ?? '').includes('可建造')) return true;
-    }
-    return false;
-  })()`);
-  await sleep(600);
+  for (const unit of friendlyUnits) {
+    await clickFlatCell(unit.x, unit.y, currentMatch.w, currentMatch.h);
+    if (await evaluate("(document.querySelector('#side')?.textContent ?? '').includes('可建造')")) break;
+  }
   await shot(`04b-builder-${tag}`);
 }
 
-// 城市卡：侧栏里最长的一张（属性 + 升级 + 整张产兵表），也是窄屏最容易顶出屏幕的。
-// 城是 2×2，有的格子上压着兵（点下去选中的是兵），所以逐格试到面板标题变成「城市」为止；
-// 同一格连点会轮换、反而更不稳，这里每格只点一次。
-await evaluate(`(() => {
-  const title = () => document.querySelector('#side .unit-title')?.textContent ?? '';
-  const n = document.querySelectorAll('.tile.t-city.own-A').length;
-  for (let i = 0; i < n; i += 1) {
-    const t = document.querySelectorAll('.tile.t-city.own-A')[i];
-    if (!t) continue;
-    t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    if (title().includes('城市')) break;
-  }
-})()`);
-await sleep(600);
+const { cityTiles } = await import('../src/core/rules.ts');
+const city = currentMatch.cities.find((entry) => entry.owner === currentMatch.current);
+const cell = city && cityTiles(city).find(({ x, y }) => !currentMatch.units.some((u) => u.x === x && u.y === y));
+if (cell) await clickFlatCell(cell.x, cell.y, currentMatch.w, currentMatch.h);
 await shot(`07-city-${tag}`);
 
 if (ARGS.includes('phase3') && W <= 920 && (W < 640 || H > 560)) {

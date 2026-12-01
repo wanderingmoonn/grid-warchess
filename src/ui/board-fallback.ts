@@ -1,0 +1,161 @@
+import { surfaceTerrain } from '../core/bridges.ts';
+import type { PlayerView } from '../core/fog.ts';
+import { unitStatBits } from '../core/info.ts';
+import { canAttack, canMove, cityTiles, footprintOf, isArmed, movePower } from '../core/rules.ts';
+import type { BoardUi } from './board.ts';
+import { unitInsignia, unitRole } from './unit-insignia.ts';
+
+interface Layers {
+  grid: HTMLElement;
+  units: HTMLElement;
+  cities: HTMLElement;
+  cols: number;
+  rows: number;
+}
+
+const boards = new WeakMap<HTMLElement, Layers>();
+
+/** Canvas 不可用时的可交互网格，提供地形颜色、文字和选中状态。 */
+export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: BoardUi): void {
+  const { state, terrainHidden, rememberedTiles, rememberedCities } = view;
+  const { w, h } = state;
+  board.classList.toggle('fog', state.fog);
+  board.classList.toggle('big', w * h >= 1024);
+  board.classList.toggle('blackout', terrainHidden);
+  const doc = board.ownerDocument;
+  let layers = boards.get(board);
+  if (!layers) {
+    const layer = (cls: string) => {
+      const node = doc.createElement('div');
+      node.className = cls;
+      board.append(node);
+      return node;
+    };
+    layers = { grid: layer('tiles'), units: layer('units'), cities: layer('cities'), cols: 0, rows: 0 };
+    board.classList.add('board-fallback');
+    boards.set(board, layers);
+  }
+  if (layers.cols !== w || layers.rows !== h) {
+    layers.cols = w;
+    layers.rows = h;
+    const cells = doc.createDocumentFragment();
+    for (let i = 0; i < w * h; i++) {
+      const node = doc.createElement('div');
+      node.dataset.x = String(i % w);
+      node.dataset.y = String(Math.floor(i / w));
+      cells.append(node);
+    }
+    layers.grid.replaceChildren(cells);
+  }
+  const visible = new Set(view.visible);
+  const reach = new Set(ui.reach);
+  const threat = new Set(ui.threat);
+  const aim = new Set(ui.aimTiles);
+  const place = new Set(ui.placeable);
+  const skill = new Set(ui.skillThreatTiles);
+  const tutorial = new Set(ui.tutorialTiles);
+  const marquee = new Set(ui.marqueeTiles);
+  const spanAt = (node: HTMLElement, x: number, y: number, size: number) => {
+    node.dataset.x = String(x);
+    node.dataset.y = String(y);
+    node.style.cssText = `left:${x / w * 100}%;top:${y / h * 100}%;width:${size / w * 100}%;height:${size / h * 100}%`;
+  };
+  const cityOwners = new Map<number, string>();
+  const cities = doc.createDocumentFragment();
+  for (const city of state.cities) {
+    const cells = cityTiles(city);
+    const known = !terrainHidden || cells.some(({ x, y }) => visible.has(y * w + x));
+    const memory = known ? undefined : rememberedCities.get(city.id);
+    if (!known && !memory) continue;
+    const shown = memory ?? city;
+    const node = doc.createElement('div');
+    node.className = [
+      'city-block', shown.owner ? 'owner-' + shown.owner : 'neutral', memory ? 'stale' : '',
+      ui.selectedCityId === city.id ? 'selected' : '', shown.ruined ? 'ruined' : '',
+      ui.tutorialCityId === city.id || ui.tutorialOwnCityId === city.id ? 'tut-city-ring' : '',
+    ].filter(Boolean).join(' ');
+    node.dataset.cityId = city.id;
+    spanAt(node, city.x, city.y, city.size);
+    const era = doc.createElement('span');
+    era.className = 'city-era';
+    era.textContent = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][shown.era] ?? String(shown.era);
+    node.append(era);
+    if (memory) {
+      const label = doc.createElement('span');
+      label.textContent = '侦察记忆';
+      node.append(label);
+    }
+    if (known && !city.ruined && city.statsKnown !== false) {
+      const armor = doc.createElement('span');
+      armor.className = 'city-armor';
+      armor.textContent = '甲 ' + city.armor;
+      node.append(armor);
+    }
+    if (known && !city.ruined && city.statsKnown !== false) {
+      const hp = doc.createElement('span');
+      hp.className = 'city-hp';
+      hp.textContent = `${city.hp}/${city.maxHp}`;
+      node.append(hp);
+    }
+    for (const { x, y } of cells) if (shown.owner && !shown.ruined) cityOwners.set(y * w + x, shown.owner);
+    cities.append(node);
+  }
+  layers.cities.replaceChildren(cities);
+  const targets = new Set(ui.targets);
+  const units = doc.createDocumentFragment();
+  for (const unit of state.units) {
+    const def = state.unitTypes[unit.type];
+    if (!def) continue;
+    const node = doc.createElement('div');
+    node.className = [
+      'unit', 'owner-' + unit.owner, 'cat-' + def.category, unit.id === ui.selectedId ? 'selected' : '',
+      targets.has(unit.id) ? 'targeted' : '',
+    ].filter(Boolean).join(' ');
+    node.dataset.id = unit.id;
+    spanAt(node, unit.x, unit.y, footprintOf(state, unit));
+    node.title = `${def.name} · ${unit.hp}/${def.maxHp} · ${unitStatBits(def).join(' · ')}`;
+    const glyph = doc.createElement('span');
+    glyph.className = 'unit-glyph';
+    glyph.textContent = def.short;
+    node.append(glyph);
+    const insignia = doc.createElement('span');
+    insignia.className = 'unit-insignia';
+    insignia.innerHTML = unitInsignia(unitRole(def));
+    node.append(insignia);
+    if (unit.owner === ui.me && unit.owner === state.current && (unit.moved || unit.acted) && def.category !== 'building') {
+      const ready = doc.createElement('span');
+      ready.className = 'unit-action-mark';
+      ready.textContent = canMove(unit) && movePower(state, unit) > 0 ? '移'
+        : canAttack(unit) && isArmed(state, unit) ? '攻' : '✓';
+      node.append(ready);
+    }
+    units.append(node);
+  }
+  layers.units.replaceChildren(units);
+  for (let i = 0; i < layers.grid.children.length; i++) {
+    const node = layers.grid.children[i] as HTMLElement;
+    const out = state.fog && !visible.has(i);
+    const memory = terrainHidden && out ? rememberedTiles.get(i) : undefined;
+    const unknown = terrainHidden && out && memory === undefined;
+    const tile = state.tiles[i];
+    const kind = unknown ? undefined : memory ?? (tile ? surfaceTerrain(tile) : 'plain');
+    const owner = !unknown ? cityOwners.get(i) : undefined;
+    node.className = [
+      'tile', kind ? 't-' + kind : 'unknown', out ? 'out' : '', memory ? 'remembered' : '',
+      owner ? 'own-' + owner : '', reach.has(i) ? 'reach' : '', threat.has(i) && !reach.has(i) ? 'threat' : '',
+      aim.has(i) ? 'aim' : '', place.has(i) ? 'placeable' : '', skill.has(i) ? 'skill-threat' : '',
+      tutorial.has(i) ? 'tut-ring' : '', marquee.has(i) ? 'god-sel' : '',
+    ].filter(Boolean).join(' ');
+    const income = ui.incomeHints?.get(i)?.gold ?? 0;
+    if (income > 0) {
+      const badge = doc.createElement('span');
+      badge.className = 'tile-income';
+      badge.textContent = '+' + income;
+      node.replaceChildren(badge);
+    } else if (node.firstChild) {
+      node.replaceChildren();
+    }
+  }
+  board.style.setProperty('--cols', String(w));
+  board.style.setProperty('--rows', String(h));
+}

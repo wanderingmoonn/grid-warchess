@@ -1,4 +1,5 @@
 export interface AngledCamera {
+  topDown?: boolean;
   /** 水平方位角（弧度），默认 π/4 (45°)，支持全 360° 自由旋转 [0, 2π) */
   yaw: number;
   /** 俯仰压扁比（sin(pitch)），默认 11.3/19 ≈ 0.595，范围 [0.36, 0.92] */
@@ -51,11 +52,19 @@ export function projectRaw(
   const wz = lift / DEFAULT_Z_COS;
   const camDown = ry * sinP - wz * cosP;
   const camDepth = -ry * cosP - wz * sinP;
-  const persp = focal / Math.max(focal * 0.25, focal + camDepth);
+  const persp = focal === Infinity ? 1 : focal / Math.max(focal * 0.25, focal + camDepth);
   return [rx * persp, camDown * persp, persp];
 }
 
 export function computePerspectiveMetrics(cols: number, rows: number, cam: AngledCamera): PerspectiveMetrics {
+  if (cam.topDown) {
+    return {
+      w: cols * BASE_SCALE, h: rows * BASE_SCALE,
+      originX: 0, originY: 0, cx: 0, cy: 0,
+      cosY: 1, sinY: 0, sinP: 1, cosP: 0, focal: Infinity,
+      camWorldX: cols / 2, camWorldY: rows / 2,
+    };
+  }
   const cx = cols * 0.5;
   const cy = rows * 0.5;
   const cosY = Math.cos(cam.yaw);
@@ -116,6 +125,8 @@ export const DEFAULT_ANGLED_CAMERA: Readonly<AngledCamera> = {
   tilt: DEFAULT_TILT,
 };
 
+export const TOP_DOWN_CAMERA: Readonly<AngledCamera> = { yaw: 0, tilt: 1, topDown: true };
+
 export const ANGLED_YAW_MIN = 0;
 export const ANGLED_YAW_MAX = TAU;
 export const ANGLED_TILT_MIN = 0.36;
@@ -132,6 +143,7 @@ export function yawDiff(a: number, b: number): number {
 }
 
 export function clampAngledCamera(cam: Partial<AngledCamera>): AngledCamera {
+  if (cam.topDown) return { ...TOP_DOWN_CAMERA };
   const yaw = typeof cam.yaw === 'number' && Number.isFinite(cam.yaw)
     ? normalizeYaw(cam.yaw)
     : DEFAULT_ANGLED_CAMERA.yaw;

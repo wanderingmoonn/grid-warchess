@@ -2,7 +2,7 @@ import { boardIdOf, boardOf, EARTH, hasBoard } from '../core/board.ts';
 import type { BoardId, GameState, PlayerId, Unit } from '../core/types.ts';
 import type { MatchCamera } from '../storage/save.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, type AngledCamera } from './angled-camera.ts';
-import { angledBoardMarker, BOARD_PAD, fitBoardBox, refreshCellVar } from './board.ts';
+import { angledBoardMarker, BOARD_PAD, fitBoardBox } from './board.ts';
 
 const MAX_CELL_WIDTH = 112;
 const STANDARD_ZOOM_STEPS = [1, 1.5, 2, 3, 4, 5];
@@ -135,7 +135,7 @@ export function createBoardViewport(deps: {
      * 那个写法只在正方形地图上成立；12×10 的图会被拉成长方格（玩家实机发现过）。
      */
     const board = boardOf(getState(), getActiveBoardId());
-    const angled = boardEl.classList.contains('has-angled-view');
+    const angled = boardEl.classList.contains('has-board-canvas');
     const pad = angled ? 0 : BOARD_PAD;
     let contentW: number;
     let contentH: number;
@@ -183,16 +183,6 @@ export function createBoardViewport(deps: {
       boardScrollEl.style.width = '';
       boardScrollEl.style.height = '';
     }
-
-    /*
-     * 尺寸变了，格宽也要跟着变。
-     *
-     * `--cell` 是 renderBoard 写的，而这里只改棋盘外框、不重画内容；
-     * 格子按 `1fr` 排会自己跟着走，但"按格取景"的背景（丘陵纹理、水面波光）
-     * 还在用旧格宽算偏移，图案在格边界上就对不齐——表现是缩放后丘陵/水面
-     * "断开"，点一下棋盘（触发重画）又好了。这一句把这个窗口关掉。
-     */
-    refreshCellVar(boardEl, board.w, board.h);
 
     const fitBtn = boardWrapEl.querySelector<HTMLElement>('[data-ref="zoom-fit"]');
     const label = fitBtn?.querySelector<HTMLElement>('[data-label]') ?? fitBtn;
@@ -344,7 +334,7 @@ export function createBoardViewport(deps: {
     if (spectating() || baseBoardW <= BOARD_PAD || baseBoardH <= BOARD_PAD) return;
     const state = getState();
     const { w, h } = state;
-    const fitCell = boardEl.classList.contains('has-angled-view')
+    const fitCell = boardEl.classList.contains('has-board-canvas') && !getAngledCamera().topDown
       ? 2 * baseBoardH / (w + h)
       : Math.min((baseBoardW - BOARD_PAD) / w, (baseBoardH - BOARD_PAD) / h);
     // 开局仍最多自动放大到 3×，更高档由玩家手动选择。

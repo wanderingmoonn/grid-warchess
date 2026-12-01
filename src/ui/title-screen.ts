@@ -222,7 +222,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         const canShowSaveIso = !!saveView && saveView.state.w <= 24 && saveView.state.h <= 24;
         badge.textContent = canShowSaveIso ? '3D 实景战局' : '3D 斜俯视';
         wrap.append(canvas, badge);
-        const angled = createAngledBoard(canvas, doc.baseURI || win.location.href);
+        const angled = createAngledBoard(canvas);
         if (angled) {
           if (canShowSaveIso && saveView) {
             angled.draw(saveView);

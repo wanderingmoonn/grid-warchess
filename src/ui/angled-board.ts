@@ -7,8 +7,8 @@ import { hasAngledUnitArt, paintAngledUnit } from './angled-units.ts';
 import { uiMotionAllowed } from './theme.ts';
 
 import {
-  DEFAULT_ANGLED_CAMERA, clampAngledCamera, BASE_SCALE, projectRaw, computePerspectiveMetrics,
-  halfWidth, halfHeight, yawDiff,
+  DEFAULT_ANGLED_CAMERA, clampAngledCamera, projectRaw, computePerspectiveMetrics,
+  halfWidth, yawDiff,
 } from './angled-camera.ts';
 import type { AngledCamera, PerspectiveMetrics } from './angled-camera.ts';
 export { DEFAULT_ANGLED_CAMERA, ANGLED_TILT_MIN, ANGLED_TILT_MAX, ANGLED_YAW_MIN, ANGLED_YAW_MAX, clampAngledCamera, angledBoardSize } from './angled-camera.ts';
@@ -54,16 +54,12 @@ function contains(points: readonly Point[], x: number, y: number): boolean {
   return true;
 }
 
-export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) {
+export function createAngledBoard(canvas: HTMLCanvasElement) {
   if (typeof canvas.ownerDocument.defaultView?.CanvasRenderingContext2D !== 'function') return null;
   const context = canvas.getContext('2d');
   if (!context) return null;
   const ctx = context;
   let cam: AngledCamera = { ...DEFAULT_ANGLED_CAMERA };
-  let ux = halfWidth;
-  let uy = halfHeight;
-  let vx = -halfWidth;
-  let vy = halfHeight;
   let metrics: PerspectiveMetrics = computePerspectiveMetrics(1, 1, cam);
   let scene = { w: metrics.w, h: metrics.h };
   let paintedState: GameState | null = null;
@@ -75,10 +71,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   function syncCameraVectors(cols: number, rows: number): void {
     metrics = computePerspectiveMetrics(cols, rows, cam);
     scene = { w: metrics.w, h: metrics.h };
-    ux = metrics.cosY * BASE_SCALE;
-    uy = metrics.sinY * BASE_SCALE * metrics.sinP;
-    vx = -metrics.sinY * BASE_SCALE;
-    vy = metrics.cosY * BASE_SCALE * metrics.sinP;
   }
 
   const project = (x: number, y: number, lift = 0): Point => {
@@ -122,10 +114,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
 
   /** 真 3D 透视下按地块/建筑相对真实相机位置判定 4 个侧面朝向 */
   const sidesAt = (x: number, y: number, span = 1) => ({
-    east: metrics.camWorldX > x + span,
-    west: metrics.camWorldX < x,
-    south: metrics.camWorldY > y + span,
-    north: metrics.camWorldY < y,
+    east: !cam.topDown && metrics.camWorldX > x + span,
+    west: !cam.topDown && metrics.camWorldX < x,
+    south: !cam.topDown && metrics.camWorldY > y + span,
+    north: !cam.topDown && metrics.camWorldY < y,
   });
 
   const boardFloor = -13;
@@ -146,7 +138,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
    * 比原来的浅流略低半格（避免"水比岸高"），和深水之间不再有台阶。
    */
   const WATER_SURFACE = -3.5;
-  /** 迷雾压暗色：与正俯视 `--fog-shade` 对齐，确保视野内外边界一眼可辨 */
+  /** 已探索的格子与当前视野内的格子之间保留明显对比。 */
   const FOG_SHADE = 'rgba(13, 20, 28, 0.54)';
   const FOG_CITY_SHADE = 'rgba(13, 20, 28, 0.50)';
   /** 浓雾蔽野未知区域的「暗幕高墙」高度：高于高山雪顶(z≈41)，前沿紧邻可见格时做两级缓降防遮挡 */
@@ -1397,7 +1389,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       return;
     }
 
-    // 3. 贴地风化石板拼块与干裂岩纹（还原 plateau.webp 标志性多边形灰白石板质感）
+    // 3. 贴地风化石板拼块与干裂岩纹（还原 台地的多边形灰白石板质感）
     if ((h % 9) < 5) {
       const cu = 0.28 + ((h >>> 4) % 36) * 0.01;
       const cv = 0.28 + ((h >>> 9) % 36) * 0.01;
@@ -1414,7 +1406,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     // 4. 台地细节：低矮平顶石灰岩盖石、裂纹石台、稀疏灰白旱草
     const mode = h % 8;
     if (mode === 0 || mode === 1) {
-      // 平顶圆角石灰岩盖石（呼应 plateau.webp 标志性浅灰白台石，高度仅 ~2.6px）
+      // 平顶圆角石灰岩盖石（呼应 台地的浅灰白台石，高度仅 ~2.6px）
       const su = 0.34 + ((h >>> 4) % 30) * 0.01;
       const sv = 0.34 + ((h >>> 9) % 28) * 0.01;
       const [rx, ry] = pt(su, sv, 0);
@@ -1486,7 +1478,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     const baseFill = wave > 0.5 ? '#c4d1aa' : wave < -0.5 ? '#b9c69e' : '#bfcca4';
     polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#48583e24');
 
-    // 2. 顺谷走向的冲积浅沙/细砾丝带（呼应 valley.webp 标志性流动条带，与沼泽块状水洼截然不同）
+    // 2. 顺谷走向的冲积浅沙/细砾丝带（呼应 谷地的流动条带，与沼泽块状水洼截然不同）
     const ribbonShift = ((x + y) % 3 - 1) * 0.06;
     const drawRibbon = (vCenter: number, halfW: number, col: string): void => {
       const v0 = Math.max(0.06, Math.min(0.92, vCenter + ribbonShift));
@@ -1772,6 +1764,25 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     ], '#567545');
   }
 
+  /** 正俯视下看得到枝冠的放射形和明暗。 */
+  function drawCanopy(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, tint: number): void {
+    const points: Point[] = [];
+    for (let i = 0; i < 12; i++) {
+      const angle = i * Math.PI / 6 + tint * 0.23;
+      const edge = i % 2 === 0 ? radius : radius * 0.72;
+      points.push([x + Math.cos(angle) * edge, y + Math.sin(angle) * edge]);
+    }
+    polygon(ctx, points.map(([px, py]) => [px + 1.3, py + 1.5]), '#2c472644');
+    polygon(ctx, points, '#547442', '#3f59384f', 0.55);
+    for (let i = 0; i < points.length; i++) {
+      const fill = i >= 5 && i <= 10 ? (i % 2 ? '#86a760' : '#789954')
+        : (i % 2 ? '#607f48' : '#527141');
+      polygon(ctx, [[x, y], points[i]!, points[(i + 1) % points.length]!], fill);
+    }
+    polygon(ctx, points.filter((_, i) => i % 2 === 0).map(([px, py]) =>
+      [x + (px - x) * 0.34, y + (py - y) * 0.34]), '#9ab66b');
+  }
+
   /**
    * 森林建模：
    * 深苔林地底板 + 林下暗苔斑块 + 按邻格聚类的 2~3 棵立体三层松林与灌木，
@@ -1838,7 +1849,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     const sorted = [...chosen].sort((a, b) => (a.u + a.v) - (b.u + b.v));
     for (const item of sorted) {
       const [px, py] = pt(item.u, item.v, 0);
-      if (item.kind === 'pine') drawPineTree(ctx, px, py, item.scale, item.tint);
+      if (cam.topDown) drawCanopy(ctx, px, py, item.scale * (item.kind === 'pine' ? 5.7 : 3.7), item.tint);
+      else if (item.kind === 'pine') drawPineTree(ctx, px, py, item.scale, item.tint);
       else drawWoodlandShrub(ctx, px, py, item.scale);
     }
   }
@@ -4534,7 +4546,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   function paintCity(
     ctx: CanvasRenderingContext2D,
     city: City,
-    texture: HTMLImageElement | undefined,
     target: boolean,
     selected: boolean,
     dark: boolean,
@@ -4609,7 +4620,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       return;
     }
 
-    // 兜底（超纲时代号仍保留原有贴图方案）
+    // 自定义时代共用简化的城体模型。
     const base = rhombus(x, y, width, 0);
     const roof = rhombus(x, y, width, 13);
     const sides = sidesAt(city.x, city.y, city.size);
@@ -4619,13 +4630,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     if (sides.north) polygon(ctx, [roof[0]!, roof[1]!, base[1]!, base[0]!], '#94856a', '#473e31');
     polygon(ctx, roof, '#d6c49a', outline);
 
-    if (texture?.complete && texture.naturalWidth) {
-      ctx.save();
-      ctx.clip();
-      ctx.transform(ux, uy, vx, vy, ...roof[0]!);
-      ctx.drawImage(texture, 0, 0, width, width);
-      ctx.restore();
-    }
     if (dark) polygon(ctx, roof, FOG_SHADE);
     ctx.lineWidth = target || selected ? 3.4 : 2.4;
     ctx.strokeStyle = outline;
@@ -4646,13 +4650,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     const center = (def.footprint ?? 1) / 2;
     const airborne = isAirborne(state, unit);
     const lift = heightAt(state, unit.x, unit.y) + (airborne ? 10 : 0);
-    const [x, y] = project(unit.x + center, unit.y + center, lift);
-    const pScale = perspAt(unit.x + center, unit.y + center, lift);
+    const [x, groundY] = project(unit.x + center, unit.y + center, lift);
+    const y = groundY + (cam.topDown ? 15.5 : 0);
+    const pScale = cam.topDown ? 0.88 : perspAt(unit.x + center, unit.y + center, lift);
     const isMine = me !== undefined && unit.owner === me;
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
     const dim = isMine && spent && !selected && !target;
 
-    if (hasAngledUnitArt(unit.type)) {
+    if (!cam.topDown && hasAngledUnitArt(unit.type)) {
       const hitPoly = paintAngledUnit(ctx, {
         typeId: unit.type,
         owner: unit.owner,
@@ -4765,22 +4770,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     ctx.restore();
   }
 
-  const roofs = ['bronze', 'iron', 'gunpowder', 'steam', 'mechanized', 'info', 'armor', 'fusion'];
-  const textures = new Map<string, HTMLImageElement>();
-  function cityTexture(era: number): HTMLImageElement {
-    const name = roofs[era - 1] ?? 'iron';
-    const existing = textures.get(name);
-    if (existing) return existing;
-    const texture = canvas.ownerDocument.createElement('img');
-    textures.set(name, texture);
-    texture.addEventListener('load', () => {
-      sceneCache = undefined;
-      if (latest && !canvas.hidden) draw(latest.view, latest.ui);
-    }, { once: true });
-    texture.src = new URL('art/terrain/city-' + name + '.webp', assetBase).href;
-    return texture;
-  }
-
   // 视图和镜头变化时重建静态前景。战术高亮、鼠标与动态水面独立合成。
   const staticCanvas = canvas.ownerDocument.createElement('canvas');
   const staticCtx = staticCanvas.getContext('2d');
@@ -4801,6 +4790,64 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   const extraHits = new Map<number, Face[]>();
   let rafId = 0;
   let lastFrameAt = 0;
+  let effectView: PlayerView | undefined;
+  let effectStart = 0;
+  let motionEffects: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'> | undefined;
+  const effectDuration = 620;
+
+  function hasMotionEffects(now: number): boolean {
+    return !!motionEffects && now - effectStart < effectDuration && uiMotionAllowed(canvas);
+  }
+
+  function captureMotionEffects(view: PlayerView, ui?: BoardUi): void {
+    if (view === effectView) return;
+    effectView = view;
+    effectStart = performance.now();
+    motionEffects = ui && (ui.movePath?.size || ui.impacts?.size || ui.hpDrops?.size)
+      ? { movePath: ui.movePath, impacts: ui.impacts, hpDrops: ui.hpDrops }
+      : undefined;
+  }
+
+  function paintMotionEffects(ctx: CanvasRenderingContext2D): void {
+    const now = performance.now();
+    if (!paintedState || !hasMotionEffects(now) || !motionEffects) return;
+    const fade = 1 - (now - effectStart) / effectDuration;
+    const ground = (x: number, y: number) => project(x + 0.5, y + 0.5, heightAt(paintedState!, x, y));
+    const seen = paintedState.fog ? new Set(latest?.view.visible) : undefined;
+    const visible = (x: number, y: number) => !seen || seen.has(y * paintedState!.w + x);
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.setLineDash([3, 2]);
+    for (const path of motionEffects.movePath?.values() ?? []) {
+      for (let i = 1; i < path.length; i++) {
+        const from = path[i - 1]!;
+        const to = path[i]!;
+        if (visible(from.x, from.y) && visible(to.x, to.y)) {
+          strokeLine(ctx, ground(from.x, from.y), ground(to.x, to.y), '#1b749d', 2);
+        }
+      }
+    }
+    ctx.setLineDash([]);
+    for (const [id, strength] of motionEffects.impacts ?? []) {
+      const unit = paintedState.units.find((u) => u.id === id);
+      if (!unit || !visible(unit.x, unit.y)) continue;
+      const [x, y] = ground(unit.x, unit.y);
+      const radius = 8 + (1 - fade) * 8;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = strength >= 0.9 ? '#b33a30' : '#a9651f';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      const before = motionEffects.hpDrops?.get(id);
+      const maxHp = paintedState.unitTypes[unit.type]?.maxHp;
+      if (before !== undefined && maxHp) {
+        const current = Math.max(0, Math.min(1, unit.hp / maxHp));
+        ctx.fillStyle = '#cc7944';
+        ctx.fillRect(x - 8 + current * 16, y + 5, Math.max(0, before - current) * 16, 2);
+      }
+    }
+    ctx.restore();
+  }
   const animOrigin = typeof performance !== 'undefined' ? performance.now() : 0;
 
   function stopAnimation(): void {
@@ -4864,12 +4911,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     if (paintOverlays) paintInteractionFrame(ctx);
   }
 
-  function scheduleWaterTick(): void {
+  function scheduleCanvasTick(): void {
     const win = canvas.ownerDocument.defaultView;
     if (!win || typeof win.requestAnimationFrame !== 'function' || rafId || canvas.hidden || !canvas.isConnected) return;
     const tick = (now: number): void => {
       rafId = 0;
-      if (!paintedState || !canvas.isConnected || canvas.hidden || !canAnimateWater(paintedState)) return;
+      if (!paintedState || !canvas.isConnected || canvas.hidden) return;
+      const water = canAnimateWater(paintedState);
+      if (!water && !hasMotionEffects(now)) {
+        renderWaterFrame(0);
+        return;
+      }
       if (!canvas.ownerDocument.hidden && now - lastFrameAt >= 32) {
         lastFrameAt = now;
         renderWaterFrame((now - animOrigin) / 1000);
@@ -5012,8 +5064,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     if (!ui) return;
     const moves = new Set(ui.reach);
     const threats = new Set(ui.threat);
-    const places = new Set([...(ui.placeable ?? []), ...(ui.aimTiles ?? [])]);
-    const highlighted = new Set([...moves, ...threats, ...places, ...(ui.incomeHints?.keys() ?? [])]);
+    const places = new Set(ui.placeable);
+    const aim = new Set([...(ui.aimTiles ?? []), ...(ui.skillThreatTiles ?? [])]);
+    const tutorial = new Set(ui.tutorialTiles);
+    const marquee = new Set(ui.marqueeTiles);
+    const highlighted = new Set([
+      ...moves, ...threats, ...places, ...aim, ...tutorial, ...marquee, ...(ui.incomeHints?.keys() ?? []),
+      ...(ui.heat?.keys() ?? []), ...(ui.heatFlash?.keys() ?? []),
+    ]);
+    const visible = paintedState?.fog ? new Set(latest?.view.visible) : undefined;
     for (const i of highlighted) {
       const at = cellSurfaces.get(i);
       if (!at) continue;
@@ -5023,7 +5082,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       overlay(tint, 12, (ctx) => {
         if (threats.has(i) && !moves.has(i)) polygon(ctx, tint.points, '#c94a4236', '#b83c3577');
         if (moves.has(i)) polygon(ctx, tint.points, walk ? '#3d8ecb45' : '#3d8ecb58', '#2873a5cc');
+        if (!visible || visible.has(i)) {
+          const heat = (ui.heat?.get(i) ?? 0) + (ui.heatFlash?.get(i) ?? 0);
+          if (heat > 0) polygon(ctx, tint.points, `rgba(190, 55, 35, ${Math.min(0.5, 0.12 + heat * 0.09)})`);
+        }
         if (places.has(i)) polygon(ctx, tint.points, '#e7a34c66', '#ba7830');
+        if (aim.has(i)) polygon(ctx, tint.points, '#d6504b54', '#9f302d');
+        if (marquee.has(i)) polygon(ctx, tint.points, '#4983c743', '#254d96', 1.8);
+        if (tutorial.has(i)) polygon(ctx, tint.points, '#f3c35930', '#bd760d', 2.2);
         if (gold <= 0) return;
         const [hx, hy] = project(at.x + 0.5, at.y + 0.5, at.z + 0.5);
         ctx.fillStyle = 'rgba(255,248,224,0.92)';
@@ -5047,13 +5113,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       if (symbol) overlay(symbol.at, 10, (ctx) => symbol.paint(ctx, id === ui.selectedId, targets.has(id)));
     }
     const sieges = new Set(ui.siegeTargets);
-    for (const id of new Set([...sieges, ...(ui.selectedCityId ? [ui.selectedCityId] : [])])) {
+    const cityHighlights = new Set([ui.selectedCityId, ui.tutorialCityId, ui.tutorialOwnCityId]);
+    for (const id of new Set([...sieges, ...cityHighlights])) {
+      if (!id) continue;
       const symbol = citySymbols.get(id);
-      if (symbol) overlay(symbol.at, 14, (ctx) => symbol.paint(ctx, id === ui.selectedCityId, sieges.has(id)));
+      if (symbol) overlay(symbol.at, 14, (ctx) => symbol.paint(ctx, cityHighlights.has(id), sieges.has(id)));
       const badge = cityBadges.get(id);
       if (badge) {
         const { at, hit } = badge;
-        overlay(at, 14, (ctx) => { badge.paint(ctx, id === ui.selectedCityId, sieges.has(id)); });
+        overlay(at, 14, (ctx) => { badge.paint(ctx, cityHighlights.has(id), sieges.has(id)); });
         addHit(at, hit);
       }
     }
@@ -5063,19 +5131,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   function paintInteractionFrame(ctx: CanvasRenderingContext2D): void {
     for (const { paint } of overlays) paint(ctx);
     paintHoverOverlay(ctx);
+    paintMotionEffects(ctx);
   }
   function draw(view: PlayerView, ui?: BoardUi, camera?: AngledCamera): void {
     if (camera) cam = clampAngledCamera(camera);
+    canvas.dataset.projection = cam.topDown ? 'flat' : 'angled';
     latest = { view, ui };
+    captureMotionEffects(view, ui);
     const nowSec = typeof performance !== 'undefined' ? (performance.now() - animOrigin) / 1000 : 0;
     if (staticCtx && sceneCache?.view === view && sceneCache.camera.yaw === cam.yaw &&
-        sceneCache.camera.tilt === cam.tilt && sceneCache.ui?.me === ui?.me &&
+        sceneCache.camera.tilt === cam.tilt && sceneCache.camera.topDown === cam.topDown && sceneCache.ui?.me === ui?.me &&
         paintedState && stillWater === !canAnimateWater(paintedState) &&
         sameCellMap(sceneCache.ui?.boardView, ui?.boardView) &&
         sameCellMap(sceneCache.ui?.boardGlyph, ui?.boardGlyph)) {
       prepareInteractions(ui);
       renderWaterFrame(stillWater ? 0 : nowSec);
-      if (!stillWater) scheduleWaterTick();
+      if (!stillWater || hasMotionEffects(performance.now())) scheduleCanvasTick();
       return;
     }
     sceneCache = { view, camera: { ...cam }, ui };
@@ -5172,7 +5243,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
           ...state,
           tiles: state.tiles.map((tile, i) => {
             const bed = bedAt(i) ?? 'void';
-            const surface = bed !== 'void' && bridgeAt(tile) ? 'bridge' : bed;
+            const surface = bed !== 'void' && (!view.terrainHidden || visible.has(i)) && bridgeAt(tile) ? 'bridge' : bed;
             return surface === tile.terrain ? tile : { ...tile, terrain: surface };
           }),
         }
@@ -5471,11 +5542,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       const city = cities.get(index);
       if (city) {
         const hitCell = cityHitCells.get(city.id) ?? { x: city.x, y: city.y };
-        const texture = city.era < 1 || city.era > 8 ? cityTexture(city.era) : undefined;
-        paintCity(targetCtx, city, texture, false, false, dark, hitCell);
+        paintCity(targetCtx, city, false, false, dark, hitCell);
         const at = site();
         citySymbols.set(city.id, { at, paint: (ctx, selected, target) =>
-          paintCity(ctx, city, texture, target, selected, dark, hitCell, false) });
+          paintCity(ctx, city, target, selected, dark, hitCell, false) });
         for (const ct of cityTiles(city)) {
           cityWalkSurfaces.set(ct.y * state.w + ct.x, {
             order: at.order, points: rhombus(ct.x, ct.y, 1, 0.35), x: ct.x, y: ct.y, z: 0.35,
@@ -5512,6 +5582,20 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     // 地形全部落地之后，再把城外单位按脚点距离从远到近补上。
     pendingUnits.sort((a, b) => b.key - a.key);
     for (const { unit } of pendingUnits) drawUnit(unit);
+
+    for (const ghost of view.ghosts) {
+      const def = state.unitTypes[ghost.type];
+      if (!def) continue;
+      const [x, y] = project(ghost.x + 0.5, ghost.y + 0.5, heightAt(terrain, ghost.x, ghost.y));
+      targetCtx.save();
+      targetCtx.fillStyle = '#333e4a';
+      targetCtx.globalAlpha = 0.65;
+      targetCtx.textAlign = 'center';
+      targetCtx.textBaseline = 'middle';
+      targetCtx.font = 'bold 14px system-ui, sans-serif';
+      targetCtx.fillText(def.short + '⋯', x, y);
+      targetCtx.restore();
+    }
 
     // 前景城市信息铭牌层：统一画在所有地块、树林与建筑之后，避免被前景地格或松树截断
     for (const city of cities.values()) {
@@ -5591,7 +5675,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
         renderWaterFrame(nowSec);
         if (!canvas.hidden) {
           lastFrameAt = typeof performance !== 'undefined' ? performance.now() : 0;
-          scheduleWaterTick();
+          scheduleCanvasTick();
         }
       } else {
         stopAnimation();
@@ -5601,6 +5685,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
         staticCtx.drawImage(canvas, 0, 0);
         stillWater = true;
         paintInteractionFrame(ctx);
+        if (hasMotionEffects(performance.now())) scheduleCanvasTick();
       }
     } else {
       paintInteractionFrame(targetCtx);
@@ -5617,6 +5702,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     suspend(): void {
       stopAnimation();
       latest = undefined;
+      effectView = undefined;
+      motionEffects = undefined;
       sceneCache = undefined;
       overlays.length = 0;
       extraHits.clear();
@@ -5645,7 +5732,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     },
     setCamera(next: Partial<AngledCamera>): AngledCamera {
       const clamped = clampAngledCamera({ yaw: next.yaw ?? cam.yaw, tilt: next.tilt ?? cam.tilt });
-      if (yawDiff(clamped.yaw, cam.yaw) < 0.0005 && Math.abs(clamped.tilt - cam.tilt) < 0.0005) {
+      if (clamped.topDown === cam.topDown && yawDiff(clamped.yaw, cam.yaw) < 0.0005 && Math.abs(clamped.tilt - cam.tilt) < 0.0005) {
         return { ...cam };
       }
       cam = clamped;
