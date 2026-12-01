@@ -3767,32 +3767,71 @@ const UNNAMABLE_AI: UnitAiProfile = {
  * 它自己不会变强——它只是在找一副能装下自己的躯壳。所以"吞血肉变尸骸"
  * 是它的全部目标，打人只是顺手。
  */
+/**
+ * 骸骨：**去找血肉**，找不到就去找最虚的敌人。
+ *
+ * 它自己不会变强——它只是在找一副能装下自己的躯壳。所以"吞血肉变尸骸"
+ * 是它的全部目标，打人只是顺手。
+ *
+ * ── 为什么用 `claim`（2026-12-01 作者定）────────────────────────
+ *
+ * 因为它有一个 `add` 表达不了的硬要求：**凝结期必须站着不动**。
+ *
+ * 吞下血肉之后它进入"凝结"，下一个回合结束时如果**没动过**才变成尸骸。
+ * 以前这里只写 `return {}`（不主动提动作），看起来像"不动"，其实只是
+ * "我没意见"——总指挥照样可以把它派走，**一被派走变形链就断了**。
+ * 玩家看到的是"它正在凝聚"，下一秒它却跑了，观感很怪，而且从此再也变不成。
+ *
+ * `claim` 的含义是"这个兵归我"，AI 一个字都不许提。这才是"锁死"。
+ *
+ * ── 三个模式 ────────────────────────────────────────────────────
+ *
+ *   · `forming`（`custom.formTo` 已写）→ 接管 + 空动作，一步都不许走；
+ *   · 其余 → 接管 + 自己排好的动作（打人、朝血肉走）。
+ *
+ * 也就是说骸骨**永远接管**：它的行为从头到尾都只由这一份逻辑决定。
+ */
 const BONE_SKELETON_AI: UnitAiProfile = {
   id: 'bone-seek-flesh',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+
+    /* ── 凝结中：锁死，一步都不许走 ──────────────────────────────
+     *
+     * 这是"变形链不断"的唯一保证。返回空数组 = 接管了但原地不动，
+     * 和"没接管"（`undefined`）是两件事——后者会让 AI 接手。
+     */
+    if (typeof unit.custom?.formTo === 'string') {
+      return { claim: { actions: [], reason: '凝结中：原地不动，等变形' } };
+    }
+
+    const acts: Action[] = [];
     const range = c.def.range ?? 1;
 
-    // 正在凝结（寻躯的第二段）：站着别动，动来动去永远变不成尸骸
-    if (typeof c.unit.custom?.formTo === 'string') return {};
+    /* 打得到的先打（顺手的事） */
+    const prey = c.foes.filter((f) => f.hp > 0 && dist(f, unit) <= range).sort((a, b) => a.hp - b.hp)[0];
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
 
-    const prey = c.foes.filter((f) => dist(f, c.unit) <= range).sort((a, b) => a.hp - b.hp)[0];
-    if (prey) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: prey.id }, score: 170 });
-
+    /* 目标：血肉优先；没有血肉就找血最少的敌人 */
     const flesh = c.allies.filter((a) => a.type === FLESH && a.hp > 0);
     const targets = flesh.length > 0 ? flesh : c.foes.filter((f) => f.hp > 0);
-    if (targets.length === 0) return add.length ? { add } : {};
-    // 血肉优先；没有血肉就朝血最少的敌人爬
-    const goal = targets.sort(
-      (a, b) => dist(a, c.unit) - dist(b, c.unit) || a.hp - b.hp,
-    )[0]!;
-    const walk = steps(c, Math.max(1, c.def.move))
-      .filter((p) => p.d > 0)
-      .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
-    if (walk && dist(walk, goal) < dist(c.unit, goal)) {
-      add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: walk.x, y: walk.y }, score: 110 });
+    const goal = targets.sort((a, b) => dist(a, unit) - dist(b, unit) || a.hp - b.hp)[0];
+
+    if (goal) {
+      const walk = steps(c, Math.max(1, c.def.move))
+        .filter((p) => p.d > 0)
+        .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
+      if (walk && dist(walk, goal) < dist(unit, goal)) {
+        acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
+      }
     }
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: acts,
+        reason: goal ? `寻躯：朝${goal.type === FLESH ? '血肉' : '敌人'}去` : '寻躯：没有目标',
+      },
+    };
   },
 };
 
@@ -3802,27 +3841,53 @@ const BONE_SKELETON_AI: UnitAiProfile = {
  * 它只在有暗影可吞的时候才有目标（吞了变不详）；没有暗影就原地待着——
  * 一具拼起来的东西没有"巡逻"这种想法。
  */
+/**
+ * 尸骸：**朝暗影去**，够不着就不动。
+ *
+ * 它只在有暗影可吞的时候才有目标（吞了变不详）；没有暗影就原地待着——
+ * 一具拼起来的东西没有"巡逻"这种想法。
+ *
+ * 和骸骨一样走 `claim`：**凝结期必须锁死**（理由见骸骨那段）。
+ * 区别是它平时本来就不爱动，所以"没暗影"时返回空动作也是常态，不是异常。
+ */
 const BONE_CORPSE_AI: UnitAiProfile = {
   id: 'corpse-toward-shade',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+
+    /* 凝结中（吞了暗影、等变形）：锁死 */
+    if (typeof unit.custom?.formTo === 'string') {
+      return { claim: { actions: [], reason: '凝结中：原地不动，等变形' } };
+    }
+
+    const acts: Action[] = [];
     const range = c.def.range ?? 3;
 
+    /* 打得到的先打：挑攻击力最高的（"威胁最大"） */
     const scary = c.foes
-      .filter((f) => dist(f, c.unit) <= range)
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
       .sort((a, b) => (c.state.unitTypes[b.type]?.atk ?? 0) - (c.state.unitTypes[a.type]?.atk ?? 0))[0];
-    if (scary) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: scary.id }, score: 175 });
+    if (scary) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: scary.id });
 
+    /* 目标：暗影。没有就停手（一具拼装物不会自己去找人） */
     const shades = c.allies.filter((a) => a.type === SHADE && a.hp > 0);
-    if (shades.length === 0) return add.length ? { add } : {};
-    const goal = shades.sort((a, b) => dist(a, c.unit) - dist(b, c.unit))[0]!;
-    const walk = steps(c, Math.max(1, c.def.move))
-      .filter((p) => p.d > 0)
-      .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
-    if (walk && dist(walk, goal) < dist(c.unit, goal)) {
-      add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: walk.x, y: walk.y }, score: 115 });
+    const goal = shades.sort((a, b) => dist(a, unit) - dist(b, unit))[0];
+
+    if (goal) {
+      const walk = steps(c, Math.max(1, c.def.move))
+        .filter((p) => p.d > 0)
+        .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
+      if (walk && dist(walk, goal) < dist(unit, goal)) {
+        acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
+      }
     }
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: acts,
+        reason: goal ? '复苏：朝暗影去' : '复苏：没有暗影，停手',
+      },
+    };
   },
 };
 
@@ -3832,35 +3897,63 @@ const BONE_CORPSE_AI: UnitAiProfile = {
  * "不贴上去"是它的性格：那些碎块想合回仙帝身上，又不敢真的回去。
  * 所以到 4 格就停手，只在射程里挑护甲最厚的打——它想找一副最硬的壳。
  */
+/**
+ * 不详：**朝尸骸仙帝去，但不贴上去**；看不见仙帝就沉进暗影最深处。
+ *
+ * "不贴上去"是它的性格：那些碎块想合回仙帝身上，又不敢真的回去。
+ * 所以到 4 格就停手，只在射程里挑护甲最厚的打——它想找一副最硬的壳。
+ *
+ * ── 为什么走 `claim`（2026-12-01 作者定）────────────────────────
+ *
+ * 它是"怪异"，设计上**AI 管不了**。以前靠 `add` 加分（190 × 自主分 1.0），
+ * 分数虽然高，但终究是"参与排序"——总指挥哪天给个更高分的动作，它就走了。
+ * `claim` 才是"它说了算"。
+ *
+ * ── "站着不动"是设计如此（作者 2026-12-01 确认）─────────────────
+ *
+ * 没有仙帝、也没有暗影时它**一步不动**，哪怕敌人就在射程外。
+ * 那些碎块没有"巡逻"这种念头——找不到自己要找的东西，它就停在那儿。
+ * 这不是兜底漏了，是本来的意思。
+ */
 const BONE_UNNAMED_AI: UnitAiProfile = {
   id: 'unnamed-toward-emperor',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+    const acts: Action[] = [];
     const range = c.def.range ?? 3;
 
+    /* 打得到的先打：挑护甲最厚的（想找一副最硬的壳） */
     const hard = c.foes
-      .filter((f) => dist(f, c.unit) <= range)
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
       .sort(
         (a, b) =>
           (c.state.unitTypes[b.type]?.armor ?? 0) - (c.state.unitTypes[a.type]?.armor ?? 0) || a.hp - b.hp,
       )[0];
-    if (hard) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: hard.id }, score: 190 });
+    if (hard) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: hard.id });
 
+    /* 目标：仙帝（>4 格才靠近）；没有仙帝就沉进暗影最深处 */
     const emperor = c.allies.find((a) => a.type === EMPEROR && a.hp > 0);
     let goal: { x: number; y: number } | null = null;
     if (emperor) {
-      if (dist(emperor, c.unit) > 4) goal = emperor; // 太远才靠近，4 格内就停
+      if (dist(emperor, unit) > 4) goal = emperor;
     } else {
-      goal = deepestShadow(c.state, c.unit); // 看不见仙帝：沉进最深的地方
+      goal = deepestShadow(c.state, unit);
     }
-    if (!goal || (goal.x === c.unit.x && goal.y === c.unit.y)) return add.length ? { add } : {};
-    const walk = steps(c, Math.max(1, c.def.move))
-      .filter((p) => p.d > 0)
-      .sort((a, b) => dist(a, goal) - dist(b, goal))[0];
-    if (walk && dist(walk, goal!) < dist(c.unit, goal)) {
-      add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: walk.x, y: walk.y }, score: 120 });
+    if (goal && !(goal.x === unit.x && goal.y === unit.y)) {
+      const walk = steps(c, Math.max(1, c.def.move))
+        .filter((p) => p.d > 0)
+        .sort((a, b) => dist(a, goal!) - dist(b, goal!))[0];
+      if (walk && dist(walk, goal) < dist(unit, goal)) {
+        acts.push({ type: 'MOVE', unitId: unit.id, x: walk.x, y: walk.y });
+      }
     }
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: acts,
+        reason: goal ? (emperor ? '朝仙帝去' : '沉进暗影') : emperor ? '已到仙帝 4 格内，停手' : '无目标，停着',
+      },
+    };
   },
 };
 

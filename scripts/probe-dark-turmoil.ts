@@ -26,6 +26,7 @@ import {
   BLACK_LOCUST,
   BLOOD_MEDIC,
   BLOOD_POOL,
+  BONE_CORPSE,
   BONE_SKELETON,
   BONE_UNNAMED,
   BRONZE_GUARD,
@@ -172,6 +173,101 @@ section('3 寻躯');
   check('但当回合不变形（要停一拍）', t1.units.find((u) => u.id === 'bone')!.type === BONE_SKELETON);
   const t2 = endTurnOf(beginTurnOf(t1, 'B'), 'B');
   check('第二回合末变成尸骸', t2.units.find((u) => u.id === 'bone')!.type === BONE_SKELETON.replace('skeleton', 'corpse'));
+}
+
+/* ── 3.5 骨系三个走 claim（2026-12-01 作者定）────────────────────
+ *
+ * 三条都要钉住：
+ *   1. 凝结期**锁死**——返回 claim 空动作，不是"没意见"。后者会让总指挥接手，
+ *      一被派走变形链就断了（玩家看到"它正在凝聚"，下一秒它却跑了）。
+ *   2. 平时也接管——怪异"AI 管不了"，不是"意见权重高"。
+ *   3. 不详在没仙帝没暗影时**站着不动**，这是设计（作者确认）。
+ */
+section('3.5 骨系 claim');
+{
+  const prof = (id: string) => unitAiProfileOf(id)!;
+
+  /* 骸骨凝结中：锁死 */
+  {
+    const { s, mk } = arena();
+    const bone = mk('bone', BONE_SKELETON, 'B', 5, 5);
+    bone.custom = { formTo: BONE_CORPSE };
+    mk('flesh', FLESH, 'B', 5, 6);
+    mk('foe', 'militia', 'A', 12, 12);
+    const r = prof('bone-seek-flesh').handler(ctxOf(s, bone));
+    check(
+      '骸骨凝结中 → claim 空动作（锁死，总指挥不许碰）',
+      r.claim !== undefined && r.claim.actions.length === 0,
+      JSON.stringify(r.claim ?? 'undefined（没接管，会被 AI 派走）'),
+    );
+  }
+
+  /* 骸骨平时：也接管，且给出动作 */
+  {
+    const { s, mk } = arena();
+    const bone = mk('bone', BONE_SKELETON, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 9, 5);
+    const r = prof('bone-seek-flesh').handler(ctxOf(s, bone));
+    check(
+      '骸骨平时 → 也走 claim（不是加分插话）',
+      r.claim !== undefined && r.claim.actions.length > 0,
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 尸骸凝结中：锁死 */
+  {
+    const { s, mk } = arena();
+    const cp = mk('cp', BONE_CORPSE, 'B', 5, 5);
+    cp.custom = { formTo: BONE_UNNAMED };
+    mk('shade', SHADE, 'B', 5, 6);
+    mk('foe', 'militia', 'A', 12, 12);
+    const r = prof('corpse-toward-shade').handler(ctxOf(s, cp));
+    check(
+      '尸骸凝结中 → claim 空动作（锁死）',
+      r.claim !== undefined && r.claim.actions.length === 0,
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 不详：没仙帝、没暗影、敌人在射程外 → 站着不动（设计如此） */
+  {
+    const { s, mk } = arena();
+    const un = mk('un', BONE_UNNAMED, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 15, 15); // 远在射程 3 之外
+    const r = prof('unnamed-toward-emperor').handler(ctxOf(s, un));
+    check(
+      '不详没仙帝没暗影 → 接管但一步不动（设计如此，作者确认）',
+      r.claim !== undefined && r.claim.actions.length === 0,
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 不详：仙帝在 8 格外 → 朝仙帝走 */
+  {
+    const { s, mk } = arena();
+    const un = mk('un', BONE_UNNAMED, 'B', 5, 5);
+    mk('em', EMPEROR, 'B', 13, 5);
+    const r = prof('unnamed-toward-emperor').handler(ctxOf(s, un));
+    check(
+      '不详仙帝在 8 格外 → 朝仙帝走',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'MOVE'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 不详：仙帝在 4 格内 → 停手（不贴上去） */
+  {
+    const { s, mk } = arena();
+    const un = mk('un', BONE_UNNAMED, 'B', 5, 5);
+    mk('em', EMPEROR, 'B', 8, 5); // 距离 3
+    const r = prof('unnamed-toward-emperor').handler(ctxOf(s, un));
+    check(
+      '不详仙帝在 4 格内 → 不再靠近（不贴上去）',
+      r.claim !== undefined && !r.claim.actions.some((a) => a.type === 'MOVE'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
 }
 
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */

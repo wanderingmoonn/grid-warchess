@@ -179,8 +179,18 @@ function claimOf(s: GameState, view: GameState, u: Unit, sides: { foes: Unit[]; 
    * 第一条做完了，下一手自然轮到第二条，不需要重新问 handler。
    * 只有序列全部做完、或者序列里的东西被局面变化作废了，才重问。
    */
-  const known = t.claims[u.id];
-  if (t.asked.includes(u.id) && known) return known;
+  /*
+   * ── 缓存什么（2026-12-01 第五次修正，这次跑真实对局才看清）──────
+   *
+   * **只缓存"接不接管"，动作每手重算。**
+   *
+   * 曾经缓存过整份 `claim`（含动作），代价很实：骸骨第一手算出来"朝血肉走 2 格"，
+   * 下一手血肉已经贴到身边了，它还在执行上一手那份动作——**反而走远了**。
+   * 实测表现就是"骸骨明明贴着血肉，却往外走，永远吃不到"。
+   *
+   * 为什么"接不接管"能缓存：它只看这个兵自己的状态（寿元、模式、formTo），
+   * 一回合里不会变。而"下一步走哪"看的是整张棋盘，每手都在变。
+   */
   t.asked.push(u.id);
   return reask(s, view, u, sides, t);
 }

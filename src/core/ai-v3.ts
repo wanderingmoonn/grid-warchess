@@ -10496,8 +10496,17 @@ function pressureAdvance(s: GameState): Action | null {
 
   /** 找"还能动、且这一步真的更接近敌城"的单位里最靠前的那一个 */
   let picked: { action: Action; gain: number } | null = null;
+  /*
+   * **被接管的兵不督战**（2026-12-01）。
+   *
+   * 督战是"没城时推着所有兵往敌城走"的兜底，它**直接遍历单位派 MOVE**，
+   * 不经过候选表——所以 `unitCandidates` 里那道拦截挡不住它。
+   * 实测：一局无城的 C 席，骸骨明明已经被接管了，还是被督战推着走了 4 格。
+   */
+  const idle = claimedIdleIds(s);
   for (const u of unitsOf(s, me)) {
     if (u.moved || u.acted) continue;
+    if (idle.has(u.id)) continue;
     const cat = utype(s, u.type).category;
     if (cat === 'economy' || cat === 'builder') continue;
     const now = nearest(u.x, u.y);
