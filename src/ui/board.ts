@@ -672,9 +672,11 @@ export function renderBoard(
   // 这一下刚打出去的格子：过一会儿由调用方清掉，这里只负责画出来
   const flashSet = ui.heatFlash ?? null;
   const targetPositions = new Set<number>();
-  for (const id of ui.targets) {
-    const u = s.units.find((x) => x.id === id);
-    if (u) targetPositions.add(u.y * s.w + u.x);
+  if (ui.targets.length > 0) {
+    const targetIds = new Set(ui.targets);
+    for (const unit of s.units) {
+      if (targetIds.has(unit.id)) targetPositions.add(unit.y * s.w + unit.x);
+    }
   }
 
   // ---- 格子 ----

@@ -65,7 +65,8 @@ import {
 } from './core/roguelike/relics.ts';
 import { UNIT_TYPES } from './core/config.ts';
 import type { LevelDef } from './core/level.ts';
-import { onlyVisibleCells, playerView, viewOnBoard } from './core/fog.ts';
+import { playerView, viewOnBoard } from './core/fog.ts';
+import { projectBoardOverlays } from './ui/board-overlays.ts';
 import { newHeatCells, visibleHeat } from './core/heat.ts';
 import type { PlayerView } from './core/fog.ts';
 import {
@@ -688,56 +689,7 @@ function syncTopbarBadges(): void {
  * 所以按"留面板、不留硬拦"收口：点得开，但念不出东西——这比"点不动"信息量更大，
  * 也让普通雾与浓雾共用一条判断（`terrainHidden`）。
  *
- * 视图染色那条闸门（`onlyVisibleCells`）仍然在：它管的是"别把天气画到黑区"，
- * 和点击是两回事。
  */
-
-/**
- * 这一帧要染的格子（格索引 → 颜色）。没有激活的视图就返回 undefined。
- *
- * `visible` 是这一帧的视野：视图染色必须过一遍 `onlyVisibleCells`。
- * 天气、灵气这些场都是**按全图算的**（存在各自的 `Tile.custom` 里），
- * 不裁的话，看视图就等于开了一张全图透视——对面城市在哪、附近是山是林，
- * 一眼就能读出来。遮蔽放在核心而不是各个扩展里，是为了只有一个地方能漏。
- */
-function computeBoardView(visible: readonly number[]): Map<number, string> | undefined {
-  const id = activeBoardViewId();
-  if (!id) return undefined;
-  const def = boardViewsOf().find((v) => v.id === id);
-  const cells = def?.cells?.({ state, viewer: me(), board: activeBoardId });
-  if (!cells || cells.length === 0) return undefined;
-
-  /*
-   * 格号是**这张图**的格号，宽也必须取这张图的：以前写死 `state.w`，
-   * 于是在月球/空间站上打开的视图会按地球的列宽换算，颜色整体错行。
-   * `visible` 由调用方给（那张图的可见集），不是地球那一份。
-   */
-  const w = boardOf(state, activeBoardId).w;
-  const out = new Map<number, string>();
-  for (const c of onlyVisibleCells(state, visible, cells, activeBoardId)) {
-    out.set(c.y * w + c.x, c.color);
-  }
-  return out;
-}
-
-/**
- * 视图层上的字符（风向箭头）。和染色同一条可见性闸门：
- * 雾外的箭头同样不许出现——它泄露的信息（哪边风大）和颜色一样多。
- */
-function computeBoardGlyph(visible: readonly number[]): Map<number, string> | undefined {
-  const id = activeBoardViewId();
-  if (!id) return undefined;
-  const def = boardViewsOf().find((v) => v.id === id);
-  const glyphs = def?.glyph?.({ state, viewer: me(), board: activeBoardId });
-  if (!glyphs || glyphs.length === 0) return undefined;
-  // 和染色同一个道理：格号属于这张图，列宽也得取这张图的
-  const w = boardOf(state, activeBoardId).w;
-  const out = new Map<number, string>();
-  for (const g of onlyVisibleCells(state, visible, glyphs, activeBoardId)) {
-    out.set(g.y * w + g.x, g.text);
-  }
-  return out;
-}
 type Selection =
   | { kind: 'none' }
   | { kind: 'unit'; id: string; as?: 'camp' }
@@ -1595,7 +1547,8 @@ function render(): void {
   setWatchCount(roomPolling.watchCount);
   // 顶栏的扩展槽位：常驻徽章（季节）+ 棋盘视图 chip。都没有就整块不占位。
   syncTopbarBadges();
-  syncBoardViewChips(boardViewsOf());
+  const boardViews = boardViewsOf();
+  syncBoardViewChips(boardViews);
   /*
    * 复盘时换一副眼镜：**旁观 + 全信息**。
    *
@@ -1631,10 +1584,11 @@ function render(): void {
   //
   // 轮到自己就生效，不依赖"选中了谁"；这一回合**出手一次之后就收起**——
   // 它是"上回合的答卷"，看一眼就该让位给可达格与攻击目标。
+  const seenNow = new Set(view.visible);
   const heat = replay
     ? new Map<number, number>()
     : visibleHeat(state, me(), {
-        visible: new Set(view.visible),
+        visible: seenNow,
         dismissed: heatDismissTurn === state.turn,
         active: state.current === me() && !spectating(),
       });
@@ -1643,7 +1597,6 @@ function render(): void {
   // 复盘不闪——那是别人的历史回放，没有"刚刚"可言；雾外不画，和红层同一口径。
   let heatFlashView: Map<number, number> | undefined;
   if (!replay && heatFlash && Date.now() < heatFlash.until) {
-    const seenNow = new Set(view.visible);
     const out = new Map<number, number>();
     for (const [i, n] of heatFlash.cells) if (seenNow.has(i)) out.set(i, n);
     if (out.size > 0) heatFlashView = out;
@@ -1675,8 +1628,8 @@ function render(): void {
     heat,
     // 扩展染的那一层（灵气浓度等）。只在视图打开时有值，且按视野裁过。
     // 可见集按**正在看的那张图**给：地球的索引在月球上不是一个位置
-    boardView: computeBoardView(view.visibleByBoard[activeBoardId] ?? []),
-    boardGlyph: computeBoardGlyph(view.visibleByBoard[activeBoardId] ?? []),
+    ...projectBoardOverlays(state, me(), activeBoardId, view.visibleByBoard[activeBoardId] ?? [],
+      boardViews.find((entry) => entry.id === activeBoardViewId())),
     heatFlash: heatFlashView,
     flashSeq: heatFlash?.seq ?? 0,
     movePath: pendingMovePath ?? undefined,
