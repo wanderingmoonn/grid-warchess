@@ -2599,6 +2599,14 @@ const CORRUPT_RATIO = 0.3;
 const isWard = (u: Unit): boolean => u.type === EMPEROR || u.type.startsWith('heir-');
 
 /**
+ * 血医"看得见的潜力半径"：光环之外再多几格。
+ *
+ * 光环自己只罩 3 格，但 AI 挑落点时得看得更远——否则它会走到
+ * "半径里全空、敌人还在 5 格外"的位置就停下，永远够不着。
+ */
+const AURA_REACH = 4;
+
+/**
  * 「傀儡制造」：每 3 个自己的回合，按 青铜卫 → 暗影卫 → 号卫 的顺序造一个。
  *
  * 每种最多 2 个；某一种满了就跳过它看下一种；全都满就不造。
@@ -3000,56 +3008,118 @@ const SOUL_HOOKER_AI: UnitAiProfile = {
 };
 
 /**
- * 血医：**奶妈**。靠向伤兵，让光环同时罩住几个人。
+ * 血医：**双向的血**。对自己人是续航，对敌人是收割（作者 2026-12-01 定）。
  *
- * 它的「增生光环」是**不分敌我**的（作者 2026-12-01 确认这是有意的）——
- * 治疗 3 格内所有单位失去血量的一半，包括敌人。
- * 所以它的行为不能是"简单跟大队走"，而是**找一个能同时罩住最多自己人的位置**。
+ * ── 它的光环到底在干什么 ──────────────────────────────────────
  *
- * 打人照打（它的光环会顺手把敌人也治一点，那是设计的一部分），
- * 但**优先级低于走位**：奶妈跑位比输出重要。
+ * 「增生光环」治 3 格内**所有**单位"已失去血量的一半"（一次最多 12），
+ * 同时在被治的人身上积等量「影蚀之血」。积到**最大生命的 30%**，
+ * 那个人就化成血肉 + 暗影。
+ *
+ * 所以它不是奶妈，也不是处决者，**是两头都赚的一台机器**：
+ *
+ * | 对象 | 收益 |
+ * |---|---|
+ * | **自己人** | 治疗 = 续航；就算治死了，也会变成血肉（骨系/血系的养料）继续输出 |
+ * | **敌人** | 治疗 = 慢慢处决，治得越快死得越快 |
+ *
+ * ── 那 AI 该怎么站 ────────────────────────────────────────────
+ *
+ * 既然两头都赚，目标就是**站在"收益最大"的位置**：把光环范围内
+ * 所有单位的"毒收益"加起来，挑总和最高的那一格。
+ *
+ * 权重这样定（理由逐条写在 `toxinOf` 里）：
+ *   · **敌人**：失血越多、越容易治死，价值越高 —— 满血敌人治不动（`missing` 为 0）
+ *   · **自己人**：只有当"治疗救得活"时才是净收益；快被毒死的自己人是负收益
+ *
+ * ── 原来错在哪（2026-12-01 之前）──────────────────────────────
+ *
+ * 只写了"往自己人伤兵身边靠"，**只算了续航那一半**，
+ * 结果就是：它一边毒自己的兵、一边指望治好他们。
+ * 而按机制，一个失血 40 的兵被治 4 次就积满 30% 死了 ——
+ * 那时候的 AI 实际上是在**主动处决自己人**。
  */
 const BLOOD_MEDIC_AI: UnitAiProfile = {
   id: 'blood-medic-tend',
   handler: (c: UnitAiCtx): UnitAiResult => {
     const { unit } = c;
-    const acts: Action[] = [];
 
-    /*
-     * ① 走位：找一个"3 格内自己人的总失血量最多"的格子。
+    /** 这个人会被毒死吗（已经积了多少 + 还能治多少） */
+    const toxinOf = (u: Unit): number => {
+      const max = c.state.unitTypes[u.type]?.maxHp ?? 1;
+      const missing = Math.max(0, max - u.hp);
+      if (missing <= 0) return 0; // 满血治不了，也就毒不了
+      const heal = Math.min(AURA_CAP, Math.floor(missing / 2));
+      if (heal <= 0) return 0;
+      const already = Number(u.custom?.shadowBlood ?? 0);
+      const willDie = already + heal > max * CORRUPT_RATIO;
+
+      if (u.owner !== unit.owner) {
+        /*
+         * 敌人：**治死是纯赚**，治不死也是在削弱续航。
+         * 打分为"这次治多少"——失血多的一次治得多、离致死也更近。
+         */
+        return willDie ? heal * 2.5 : heal;
+      }
+      /*
+       * 自己人：治疗 = 续航收益，但**治死就是纯亏**。
+       * 所以快被毒死的人要记负分，让 AI 主动避开这种位置。
+       */
+      return willDie ? -heal * 3 : heal * 0.6;
+    };
+
+    /**
+     * 站在这一格的价值 = **已罩住的收益 + 够得着的潜力**。
      *
-     * 为什么不直接冲向最伤的一个人：光环是**范围**治疗，
-     * 站对位置能一次罩住三四个，站错位置只能罩一个。
+     * ── 为什么必须算"还够不着"的那部分 ────────────────────────
+     *
+     * 第一版只算了"已经落在半径内"的单位，结果很傻：
+     * 它走到 3 格内的第一个空位就停了（那时半径里全是空地，收益 0），
+     * 而敌人还在 5 格之外——**光环永远够不着，站着白等**。
+     *
+     * 所以半径外的目标也要给分，按距离衰减（`AURA_REACH` 格内才开始有分）。
+     * 这样它会一路朝敌人密集的方向挪，挪到能罩住为止。
      */
-    const allies = c.allies.filter((a) => a.id !== unit.id && a.hp > 0);
-    const lostOf = (u: Unit): number => Math.max(0, (c.state.unitTypes[u.type]?.maxHp ?? 0) - u.hp);
-    const coverOf = (p: { x: number; y: number }): number => {
+    const valueOf = (p: { x: number; y: number }): number => {
       let sum = 0;
-      for (const a of allies) if (dist(a, p) <= AURA_RADIUS) sum += lostOf(a);
+      for (const u of c.state.units) {
+        if (u.hp <= 0) continue;
+        const d = Math.abs(u.x - p.x) + Math.abs(u.y - p.y);
+        const own = toxinOf(u);
+        if (own === 0) continue;
+        if (d <= AURA_RADIUS) {
+          sum += own;
+        } else if (d <= AURA_RADIUS + AURA_REACH && own > 0) {
+          /* 够不着但是好目标：按距离给潜势分（越近越多），只对"正收益"生效 */
+          sum += (own * (AURA_RADIUS + AURA_REACH + 1 - d)) / (AURA_REACH + 1) * 0.5;
+        }
+      }
       return sum;
     };
 
-    const hereCover = coverOf(unit);
+    const acts: Action[] = [];
+
+    /* ① 走位：找收益最大的位置（明显更好才挪，+1 防抖） */
+    const here = valueOf(unit);
     let best: { x: number; y: number } | null = null;
-    let bestCover = hereCover;
+    let bestValue = here;
     for (const p of steps(c, Math.max(1, c.def.move)).filter((q) => q.d > 0)) {
-      const cover = coverOf(p);
-      /* 明显更值得去才走（+1 是防抖：一样好就不动） */
-      if (cover > bestCover + 1) {
-        bestCover = cover;
+      const v = valueOf(p);
+      if (v > bestValue + 1) {
+        bestValue = v;
         best = p;
       }
     }
     if (best) acts.push({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
 
-    /* ② 打人：顺手的事，排在看护后面 */
+    /* ② 打人：顺手的事，排在看位后面（它的价值在光环，不在 atk 10） */
     const prey = preyOf(c, c.def.range ?? 2);
     if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
 
     return {
       claim: {
         actions: acts,
-        reason: best ? '靠向伤兵，让光环罩住更多人' : '位置很好，照看周围',
+        reason: best ? `换位：光环收益 ${Math.round(here)} → ${Math.round(bestValue)}` : '位置已是最优',
       },
     };
   },

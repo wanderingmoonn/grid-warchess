@@ -870,34 +870,65 @@ section('3.11 仆系三条');
     );
   }
 
-  /* 血医：有伤兵就靠过去（光环是范围的，站对位置罩更多人） */
+  /*
+   * 血医：**双向的血**（作者 2026-12-01 定）。
+   *
+   * 对自己人是续航，对敌人是收割。三条断言分别钉住：
+   *   · 敌人多就朝敌人去（收割那一半）
+   *   · 自己人快被毒死就躲开（不能主动处决自己人）
+   *   · 满血目标不算收益（治不了也毒不了）
+   */
+
+  /* 受伤的敌人比受伤的自己人更值钱 → 朝敌人去 */
   {
     const { s, mk } = arena();
     const md = mk('md', BLOOD_MEDIC, 'B', 5, 5);
-    const a1 = mk('a1', BRONZE_GUARD, 'B', 9, 5);
-    a1.hp = 10;
-    const a2 = mk('a2', BRONZE_GUARD, 'B', 9, 6);
-    a2.hp = 12;
-    mk('foe', 'militia', 'A', 18, 18);
+    for (const x of [9, 10, 11]) {
+      const e = mk(`e${x}`, 'militia', 'A', x, 5);
+      e.hp = 10; // militia maxHp 30，缺 20
+    }
+    const own = mk('own', BRONZE_GUARD, 'B', 1, 5);
+    own.hp = 40; // 缺 60
     const r = pidOf(BLOOD_MEDIC).handler(ctxOf(s, md));
     const moved = (r.claim?.actions ?? []).find((a) => a.type === 'MOVE');
-    const closer = moved && moved.type === 'MOVE' ? moved.x > 5 : false;
     check(
-      '血医 → 朝伤兵那边靠（3 格内罩住更多人）',
-      closer,
+      '血医：3 个伤敌 vs 1 个伤己 → 朝敌人那边去（收割那一半）',
+      !!moved && moved.type === 'MOVE' && moved.x > 5,
       moved ? `走到 ${moved.x},${moved.y}` : '没走',
     );
   }
 
-  /* 血医：周围都满血就不乱动（+1 防抖） */
+  /* 自己人快被毒死 → 必须躲开（不能主动处决自己人） */
   {
     const { s, mk } = arena();
     const md = mk('md', BLOOD_MEDIC, 'B', 5, 5);
-    mk('a1', BRONZE_GUARD, 'B', 6, 5);
-    mk('foe', 'militia', 'A', 18, 18);
+    const dying = mk('dying', BRONZE_GUARD, 'B', 6, 5);
+    dying.hp = 20;
+    /* 影蚀之血已积 45（> 100×0.3=30），再治一下就炸 */
+    dying.custom = { shadowBlood: 45 };
+    const r = pidOf(BLOOD_MEDIC).handler(ctxOf(s, md));
+    const moved = (r.claim?.actions ?? []).find((a) => a.type === 'MOVE');
+    check(
+      '血医：自己人快被毒死 → 主动挪开（负收益要躲）',
+      !!moved,
+      JSON.stringify(r.claim?.actions ?? []),
+    );
+  }
+
+  /*
+   * 满血目标不算收益。
+   *
+   * 光环治的是"已失去血量的一半"——满血的人治不了，也就毒不了。
+   * 这一条是踩过的坑：测试里拿 `hp=30` 的 militia 当"伤员"，
+   * 但 militia 的 maxHp 就是 30，那是**满血**，收益自然是 0。
+   */
+  {
+    const { s, mk } = arena();
+    const md = mk('md', BLOOD_MEDIC, 'B', 5, 5);
+    mk('full', BRONZE_GUARD, 'B', 6, 5); // 满血
     const r = pidOf(BLOOD_MEDIC).handler(ctxOf(s, md));
     check(
-      '血医保周围都满血 → 不乱动（防抖）',
+      '血医：周围都是满血 → 不乱动（满血治不了也毒不了）',
       !(r.claim?.actions ?? []).some((a) => a.type === 'MOVE'),
       JSON.stringify(r.claim?.actions ?? []),
     );
