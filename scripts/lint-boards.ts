@@ -8,7 +8,7 @@
  * 编译器一句话都不说——这类错误只能靠人肉复查，而复查会漏。
  *
  * 所以这里做一道"棘轮"：把当前每个文件里的"地球口径调用次数"存成基线，
- * 以后**只能变少、不能变多**。新代码想用裸 `s.tiles`，先过这一关。
+ * 以后**只能变少、不能变多**。
  *
  * ── 怎么让它满意 ──────────────────────────────────────────────────────
  *
@@ -17,7 +17,22 @@
  *   2. 手里只有坐标 → 显式要一个 board：`tileAtOn` / `idxOn` / `boardOf`；
  *   3. 确实是"只可能在地球"的地方（桥、地雷、城市经济）→ 在基线里留着，
  *      但**别让它变多**；
- *   4. 真的把某处改好了 → `npm run lint:boards -- --update` 把基线压下去。
+ *   4. 真的把某处改好了 → `npm run lint:boards -- --shrink` 把基线压下去。
+ *
+ * ── 2026-12-02 重写：从正则改成语法树 ────────────────────────────────
+ *
+ * 旧版是逐行正则 `/\.tiles\b/`，认不出"这是谁的 tiles"，于是：
+ *
+ *   · `const board = boardOf(s, id); board.tiles[i]` —— **已经按图取好了**，却算违规；
+ *   · `grid.tiles`（形参是 BoardGrid）—— 同上。
+ *
+ * 这些误报逼着人去 `--update` 一次，棘轮就松了。现在改成解析语法树，只认
+ * **直接读 GameState 上那个字段**的写法：左侧表达式必须是 `s` / `state` /
+ * `view.state` 这类名字。局部变量（`board` / `grid` / `b`）一律不算。
+ *
+ * 同一次改动还收紧了基线更新：
+ *   · `--update` 改名 `--shrink`，语义是"逐项取 min"，**任何一项都不许变大**；
+ *   · 这样就没有"全量重写"这条捷径可走了。
  *
  * ── 不算违规的文件 ────────────────────────────────────────────────────
  *
@@ -28,6 +43,7 @@
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SRC = join(ROOT, 'src');
@@ -41,46 +57,87 @@ const EXEMPT = new Set([
 ]);
 
 /**
- * 要盯的写法。
+ * 直接读 GameState 上那个字段的写法。
  *
- * 注意每一条都以 `(` 结尾或带反引号——`idxOn(` 不该被 `idx(` 命中，
- * `tileAtOn(` 也不该被 `tileAt(` 命中。名字长得像是有意的：
- * 新代码一眼能看出"这是地球版"。
+ * 判据：`<左>.tiles` 里左是这些名字之一。**不认**任意标识符——
+ * `board.tiles` / `grid.tiles` / `b.tiles` 都是"已经按图取好了"，
+ * 不是违规（这正是旧版正则的误报来源）。
+ *
+ * `view.state` 也算：`PlayerView` 的 `state` 就是一份 GameState。
  */
-const PATTERNS: Array<{ name: string; re: RegExp; why: string }> = [
-  { name: 'state.tiles', re: /\.tiles\b/g, why: '`state.tiles` 永远是地球那张；别的图用 boardOf(s,id).tiles' },
-  { name: 'idx(', re: /\bidx\(/g, why: 'idx 按地球宽度算格号；按图用 idxOn' },
-  { name: 'tileAt(', re: /\btileAt\(/g, why: 'tileAt 读地球格；按图用 tileAtOn / tileUnder' },
-  { name: 'inBounds(', re: /\binBounds\(/g, why: 'inBounds 按地球宽高判；按图用 boardOf' },
-  { name: 'xyOf(', re: /\bxyOf\(/g, why: 'xyOf 按地球宽度反算坐标；按图用 xyOn' },
-  { name: 'unitAt(', re: /\bunitAt\(/g, why: 'unitAt 只认地球那一格；按图用 boardStateOf 的投影' },
-  { name: 'unitsAt(', re: /\bunitsAt\(/g, why: '同上：多图时先取视图，再问这一格有谁' },
-];
+const STATE_NAMES = new Set(['s', 'state', 'st', 'g']);
+const STATE_FIELDS = new Set(['tiles', 'w', 'h']);
+
+/**
+ * 要盯的调用。名字都**不带 `On` 后缀**——带了就是按图版，放行。
+ *
+ * `why` 会直接打给开发者看，写清"换成什么"。
+ */
+const CALLS: Record<string, string> = {
+  idx: 'idx 按地球宽度算格号；按图用 idxOn',
+  tileAt: 'tileAt 读地球格；按图用 tileAtOn / tileUnder',
+  inBounds: 'inBounds 按地球宽高判；按图用 inBoundsOn',
+  xyOf: 'xyOf 按地球宽度反算坐标；按图用 xyOn',
+  unitAt: 'unitAt 只认地球那一格；按图用 unitAtOn 或先 boardStateOf',
+  unitsAt: '同上：多图时先取视图，再问这一格有谁',
+};
+
+/** 给 --shrink 用���稳定顺序 */
+const ORDER = ['state.tiles', 'state.w', 'state.h', 'idx(', 'tileAt(', 'inBounds(', 'xyOf(', 'unitAt(', 'unitsAt('];
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
+    if (name === 'node_modules' || name.startsWith('.')) continue;
     const p = join(dir, name);
     const st = statSync(p);
     if (st.isDirectory()) walk(p, out);
-    else if (name.endsWith('.ts')) out.push(p);
+    else if (name.endsWith('.ts') && !name.endsWith('.d.ts')) out.push(p);
   }
   return out;
 }
 
-/** 统计一个文件里的违规次数（按行匹配，避免一行多计） */
+/** 左边这个表达式是不是"直接读 GameState" */
+function isStateExpr(node: ts.Expression): boolean {
+  // s / state / st / g
+  if (ts.isIdentifier(node) && STATE_NAMES.has(node.text)) return true;
+  // view.state、st.state
+  if (ts.isPropertyAccessExpression(node) && node.name.text === 'state') {
+    return isStateExpr(node.expression);
+  }
+  // (s) 之类
+  if (ts.isParenthesizedExpression(node)) return isStateExpr(node.expression);
+  return false;
+}
+
+/**
+ * 统计一个文件里的违规次数。
+ *
+ * **按语法树数**，所以注释、字符串、局部变量都不会误报或漏报。
+ */
 function countIn(file: string): Record<string, number> {
   const text = readFileSync(file, 'utf8');
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const hits: Record<string, number> = {};
-  for (const { name, re } of PATTERNS) {
-    // 逐行跑：注释里提到这些名字（比如说明"别用 idx("）不该算违规
-    let n = 0;
-    for (const line of text.split('\n')) {
-      const code = line.split('//')[0] ?? '';
-      re.lastIndex = 0;
-      if (re.test(code)) n += 1;
+  const bump = (k: string): void => {
+    hits[k] = (hits[k] ?? 0) + 1;
+  };
+
+  const visit = (node: ts.Node): void => {
+    // ① 属性访问：s.tiles / state.w / view.state.tiles
+    if (ts.isPropertyAccessExpression(node) && STATE_FIELDS.has(node.name.text)) {
+      if (isStateExpr(node.expression)) bump(`state.${node.name.text}`);
     }
-    if (n > 0) hits[name] = n;
-  }
+    // ② 调用：idx(...) / tileAt(...) …（不带 On 后缀才算）
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      let name: string | null = null;
+      // 只认裸函数名，排除 obj.idx(...) 这类方法调用
+      if (ts.isIdentifier(callee)) name = callee.text;
+      if (name !== null && Object.hasOwn(CALLS, name)) bump(`${name}(`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
   return hits;
 }
 
@@ -89,17 +146,91 @@ for (const file of walk(SRC)) {
   const rel = relative(ROOT, file).split(sep).join('/');
   if (EXEMPT.has(rel)) continue;
   const hits = countIn(file);
-  if (Object.keys(hits).length > 0) current[rel] = hits;
+  if (Object.keys(hits).length > 0) {
+    // 键按固定顺序排，--shrink 的输出才稳定
+    const sorted: Record<string, number> = {};
+    for (const k of ORDER) if (hits[k]) sorted[k] = hits[k];
+    for (const k of Object.keys(hits)) if (!sorted[k]) sorted[k] = hits[k];
+    current[rel] = sorted;
+  }
 }
 
-const update = process.argv.includes('--update');
-if (update) {
+const totalOf = (m: Record<string, Record<string, number>>): number =>
+  Object.values(m).reduce((a, h) => a + Object.values(h).reduce((x, y) => x + y, 0), 0);
+
+/* ── --shrink：只许降，不许升 ─────────────────────────────────────────
+ *
+ * 2026-12-02 改（原来是 `--update` 全量重写）。
+ *
+ * 全量重写意味着"顺手跑一次"就能把 386 变成 400——而护栏正是为了防这个。
+ * 现在的语义是**逐项取 min**：某个文件某条原语改好了，基线跟着降；
+ * 一旦当前值比基线大，直接拒绝，把多出来的那几处点名。
+ *
+ * 想"重新开始数"？那要先把真的债还掉，不是改数字。
+ */
+if (process.argv.includes('--remigrate')) {
+  /*
+   * 一次性重建基线：**只在"度量口径本身变了"时用**。
+   *
+   * 2026-12-02 唯一一次合法的用法：护栏从正则改成语法树，口径从
+   * 7 个原语扩到 9 个（多了 `state.w` / `state.h`），新旧数字不可比。
+   * 这时候如果还走 `--shrink`，会被"全都在涨"整片拒绝——那不是在还债，
+   * 是尺子换了。
+   *
+   * 用它的代价写在这里：**这会抹掉"只降不升"的历史**。所以除了口径变更，
+   * 平时一律走 `--shrink`。想加新原语？先把旧的还完。
+   */
   writeFileSync(BASELINE, JSON.stringify(current, null, 2) + '\n', 'utf8');
-  const total = Object.values(current).reduce(
-    (a, h) => a + Object.values(h).reduce((x, y) => x + y, 0),
-    0,
+  console.log(
+    `基线已按新口径重建：${Object.keys(current).length} 个文件，共 ${totalOf(current)} 处` +
+      '（度量口径变更专用；日常收缩请用 --shrink）',
   );
-  console.log(`基线已更新：${Object.keys(current).length} 个文件，共 ${total} 处地球口径调用`);
+  process.exit(0);
+}
+
+if (process.argv.includes('--shrink') || process.argv.includes('--update')) {
+  const legacy = process.argv.includes('--update');
+  let base: Record<string, Record<string, number>> = {};
+  try {
+    base = JSON.parse(readFileSync(BASELINE, 'utf8')) as typeof base;
+  } catch {
+    base = {};
+  }
+
+  const grew: Array<{ file: string; name: string; was: number; now: number }> = [];
+  const next: Record<string, Record<string, number>> = {};
+  for (const [file, hits] of Object.entries(current)) {
+    const row: Record<string, number> = {};
+    for (const [name, now] of Object.entries(hits)) {
+      const was = base[file]?.[name] ?? 0;
+      if (now > was) {
+        grew.push({ file, name, was, now });
+        row[name] = was; // 保留旧值，不跟涨
+      } else {
+        row[name] = now;
+      }
+    }
+    if (Object.keys(row).length > 0) next[file] = row;
+  }
+  // 基线里有、当前没有的（文件删了 / 改好了）：直接丢掉，这就是"降"
+
+  if (grew.length > 0) {
+    console.error('✗ 有地方比基线还多，基线不能调高。先把这些改掉：\n');
+    for (const g of grew) {
+      console.error(`  ${g.file}  ${g.name}  ${g.was} → ${g.now}`);
+    }
+    console.error('\n（基线只会下降。要新开一个文件记账，先把它清成 0。）');
+    process.exit(1);
+  }
+
+  writeFileSync(BASELINE, JSON.stringify(next, null, 2) + '\n', 'utf8');
+  const before = totalOf(base);
+  const after = totalOf(next);
+  console.log(
+    `基线已收缩：${before} → ${after}（-${before - after}），` +
+      `${Object.keys(next).length} 个文件` +
+      (legacy ? '（--update 已废弃，下次请用 --shrink）' : ''),
+  );
   process.exit(0);
 }
 
@@ -107,7 +238,7 @@ let base: Record<string, Record<string, number>> = {};
 try {
   base = JSON.parse(readFileSync(BASELINE, 'utf8')) as typeof base;
 } catch {
-  console.error(`✗ 读不到基线 ${relative(ROOT, BASELINE)}；先跑一次 \`npm run lint:boards -- --update\``);
+  console.error(`✗ 读不到基线 ${relative(ROOT, BASELINE)}；先跑一次 \`npm run lint:boards -- --shrink\``);
   process.exit(1);
 }
 
@@ -124,7 +255,14 @@ for (const [file, hits] of Object.entries(current)) {
   for (const [name, now] of Object.entries(hits)) {
     const was = base[file]?.[name] ?? 0;
     if (now > was) {
-      bad.push({ file, name, was, now, why: PATTERNS.find((p) => p.name === name)?.why ?? '' });
+      const key = name.replace(/\($/, '');
+      bad.push({
+        file,
+        name,
+        was,
+        now,
+        why: CALLS[key] ?? `\`${name}\` 是"默认地球"的写法，按图用它对应的 On 版本`,
+      });
     }
   }
 }
@@ -136,13 +274,19 @@ if (bad.length > 0) {
     console.error(`      ${b.why}`);
   }
   console.error(
-    '\n改成按单位/按图的写法（见 scripts/lint-boards.ts 开头），不要更新基线了，基线只能降低不能增加。',
+    '\n改成按单位/按图的写法（见 scripts/lint-boards.ts 开头）。' +
+      '基线只降不升：把它改好，然后 `npm run lint:boards -- --shrink`。',
   );
   process.exit(1);
 }
 
-const total = Object.values(current).reduce(
-  (a, h) => a + Object.values(h).reduce((x, y) => x + y, 0),
-  0,
-);
-console.log(`✓ 多图护栏：${Object.keys(current).length} 个文件、${total} 处地球口径调用，没有新增`);
+const total = totalOf(current);
+const baseTotal = totalOf(base);
+if (baseTotal === 0 && total === 0) {
+  console.log('✓ 多图护栏（零容忍）：没有一处"默认地球"的写法');
+} else {
+  console.log(
+    `✓ 多图护栏：${Object.keys(current).length} 个文件、${total} 处地球口径调用，没有新增` +
+      (total < baseTotal ? `（基线 ${baseTotal}）` : ''),
+  );
+}

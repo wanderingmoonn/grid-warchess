@@ -32,6 +32,11 @@ jobs:
       - name: 类型检查
         run: npx tsc --noEmit
 
+      # 多图护栏：谁再把地球当成唯一那张图（裸用 s.tiles / idx / tileAt …），
+      # 这里直接红。基线只降不升，日常收缩用 `npm run lint:boards -- --shrink`。
+      - name: 多图护栏
+        run: npm run lint:boards
+
       - name: 规则内核测试
         run: npm run test:rules
 
