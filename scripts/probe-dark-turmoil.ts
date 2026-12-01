@@ -1309,6 +1309,50 @@ section('3.17 暗影抹掉记忆');
   check('只开黑暗动乱：记忆行为不变（读不到记忆）', (solo.rememberedTiles as Map<number, Terrain>).size === 0, '');
 }
 
+/* ── 3.18 帝骸渡：锁浓雾 / 禁血战 / 开局点灯（2026-12-01）────────────
+ *
+ * 作者要的三件事：
+ *   · 这一关**必须开浓雾蔽野**、**不许开血战**；
+ *   · 前 5 回合点亮各自那半张图当发展窗口；
+ *   · 灯灭时打一句"黑暗正在笼罩"。
+ *
+ * 这组断言钉的是"配好了没有"，不是"渲染出来什么样"——
+ * 渲染那条已经由 `3.17`（暗影抹记忆）守着了。
+ */
+section('3.18 帝骸渡的扩展与开局点灯');
+{
+  const lvl = LEVELS.find((l) => l.id === 'level:bone-sea');
+  check('找得到「帝骸渡」', !!lvl, '');
+  check('require 里有 blackout', (lvl?.expansions?.require ?? []).includes('blackout'), '');
+  check('forbid 里有 bloodbath', (lvl?.expansions?.forbid ?? []).includes('bloodbath'), '');
+
+  /* 开局点灯那条事件：亮的是上下两半（各 32 行 × 64 列），亮 15 次行动 */
+  const light = (lvl?.events ?? []).find((e) => e.id === 'first-light');
+  check('有 first-light 事件', !!light, '');
+  const reveals = (light?.do ?? []).filter((a) => a.kind === 'reveal') as Array<{
+    kind: 'reveal';
+    zone: { x0: number; y0: number; x1: number; y1: number };
+    turns?: number;
+  }>;
+  check('first-light 点了两片区域', reveals.length === 2, `实际 ${reveals.length}`);
+  check(
+    '两片各覆盖 64×32（正好半张图）',
+    reveals.every((r) => r.zone.x1 - r.zone.x0 === 63 && r.zone.y1 - r.zone.y0 === 31),
+    reveals.map((r) => `${r.zone.y0}~${r.zone.y1}`).join(' / '),
+  );
+  /*
+   * 15 = 三家 × 5 回合。写 10 会在第 11 次行动就熄灯（实测只亮了不到 4 回合），
+   * 写 1 的话另外两家连轮都轮不到——这条数字是有来处的，别随手改。
+   */
+  check('亮了 15 次行动（三家 × 5 回合）', reveals.every((r) => r.turns === 15), '');
+
+  /* 氛围战报 */
+  const dark = (lvl?.events ?? []).find((e) => e.id === 'dark-closing');
+  check('有「黑暗正在笼罩」那条战报', !!dark, '');
+  const say = (dark?.do ?? []).find((a) => a.kind === 'say') as { text?: string } | undefined;
+  check('战报文案里有「黑暗正在笼罩」', (say?.text ?? '').includes('黑暗正在笼罩'), say?.text ?? '');
+}
+
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
 section('4 黑蝗与诡异');
 {
