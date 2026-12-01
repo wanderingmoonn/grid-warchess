@@ -22,6 +22,7 @@
  * 只有局面真变了（单位数、金币）才重建。
  */
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai-meta.ts';
+import { nextClaimedAction, primeUnitClaims } from '../unit-ai-turn.ts';
 import { playerView } from '../fog.ts';
 import { EARTH } from '../board.ts';
 import { buildWorld, unitWorth, type World } from './world.ts';
@@ -860,6 +861,17 @@ export function aiNextActionV4(
   _budget: typeof DEFAULT_BUDGET = DEFAULT_BUDGET,
   rejected: ReadonlySet<string> = new Set(),
 ): Action | null {
+  /*
+   * **接管层优先**（2026-12-01，和 v1 / v3 完全同一行）。
+   *
+   * 这正是"接管高于 AI"这个设计的收益：v4 是一套完全不同的架构
+   * （优先级流水线而不是打分表），接入接管层**只需要这一行**。
+   * 以后再来 v5、v6，也是这一行。
+   */
+  const claimed = nextClaimedAction(s, rejected);
+  if (claimed) return claimed;
+  primeUnitClaims(s);
+
   const me = s.current;
   const view = currentView(s, me);
   const { world, con } = view;
