@@ -16,6 +16,7 @@
 
 import { uiIcon } from './icons.ts';
 import type { UiMotionPreference } from './theme.ts';
+import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface SettingsOptions {
   /** 当前主题（legacy / modern） */
@@ -24,6 +25,7 @@ export interface SettingsOptions {
   angledBoard?: boolean;
   /** 当前局面是否支持斜俯视切换 */
   canAngle?: boolean;
+  terrainRelief?: TerrainRelief;
   motionPreference: UiMotionPreference;
   /**
    * 美术贴图（地形材质 + 棋子贴图）。
@@ -33,8 +35,6 @@ export interface SettingsOptions {
    * 现在合并成一个按钮，两个状态仍然分开存（URL 上 `?terrain=on` / `?art=on`
    * 还能各自压控制，做 A/B 时用得上）。
    */
-  unitArt?: boolean;
-  terrainArt?: boolean;
   /** 铃声音量 0~1 */
   chime: number;
   /** 铃声那一行右边显示的文字（"铃声 60%"，来自 sound.ts） */
@@ -108,6 +108,13 @@ export function settingsHtml(o: SettingsOptions): string {
             : ''
         }
         <div class="set-row">
+          <div class="set-label">地形高程</div>
+          <div class="chip-row" role="group" aria-label="地形高程">
+            ${chip(o.terrainRelief !== 'slope', 'set-terrain-relief', 'B 台阶', 'data-relief="terrace"')}
+            ${chip(o.terrainRelief === 'slope', 'set-terrain-relief', 'C 连续缓坡', 'data-relief="slope"')}
+          </div>
+        </div>
+        <div class="set-row">
           <div class="set-label">动态效果
             <span class="set-hint">水波、受击与过渡动画</span>
           </div>
@@ -115,15 +122,6 @@ export function settingsHtml(o: SettingsOptions): string {
             ${chip(o.motionPreference === 'system', 'set-motion', '跟随系统', 'data-motion="system"')}
             ${chip(o.motionPreference === 'full', 'set-motion', '正常', 'data-motion="full"')}
             ${chip(o.motionPreference === 'reduced', 'set-motion', '减少', 'data-motion="reduced"')}
-          </div>
-        </div>
-        <div class="set-row">
-          <div class="set-label">棋盘风格
-            <span class="set-hint">正俯视地形与棋子贴图</span>
-          </div>
-          <div class="chip-row">
-            ${chip(!(o.terrainArt || o.unitArt), 'set-fx', '原版', 'data-fx="off"')}
-            ${chip(!!(o.terrainArt || o.unitArt), 'set-fx', '材质', 'data-fx="on"')}
           </div>
         </div>
       </section>

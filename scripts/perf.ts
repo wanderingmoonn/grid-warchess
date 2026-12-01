@@ -1215,7 +1215,7 @@ async function main(): Promise<void> {
   const html = instrumentHtml(win);
 
   // 必须在 document 就位之后再加载渲染层
-  const { renderBoard } = await import('../src/ui/board.ts');
+  const { renderBoardFallback: renderBoard } = await import('../src/ui/board-fallback.ts');
   const { renderPanel } = await import('../src/ui/panel.ts');
 
   console.log('');

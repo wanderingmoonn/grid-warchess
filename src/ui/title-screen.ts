@@ -21,6 +21,7 @@ import { EARTH } from '../core/board.ts';
 import { playerView, viewOnBoard } from '../core/fog.ts';
 import { uiIcon } from './icons.ts';
 import type { GameState, Terrain } from '../core/types.ts';
+import { loadTerrainRelief } from './terrain-relief.ts';
 
 export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
@@ -44,6 +45,7 @@ export interface TitleOptions {
    */
   firstVisit?: boolean;
   onContinue: () => void;
+  onClose?: () => void;
   onOnline: () => void;
   onManual: () => void;
   /** 兵种编辑器：原来在顶栏，现在只留在这里 */
@@ -222,10 +224,10 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         const canShowSaveIso = !!saveView && saveView.state.w <= 24 && saveView.state.h <= 24;
         badge.textContent = canShowSaveIso ? '3D 实景战局' : '3D 斜俯视';
         wrap.append(canvas, badge);
-        const angled = createAngledBoard(canvas, doc.baseURI || win.location.href);
+        const angled = createAngledBoard(canvas, { cacheGround: false });
         if (angled) {
           if (canShowSaveIso && saveView) {
-            angled.draw(saveView);
+            angled.draw(saveView, undefined, undefined, loadTerrainRelief(win));
             table.replaceWith(wrap);
             dioramaCanvas = canvas;
           } else if (!preview) {
@@ -239,10 +241,14 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     }, 0));
   }
 
+  let closed = false;
   const close = (): void => {
+    if (closed) return;
+    closed = true;
     if (dioramaCanvas) dioramaCanvas.hidden = true;
     layer.remove();
     win.removeEventListener('keydown', onKey);
+    opts.onClose?.();
   };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Escape' && opts.hasSave) close();

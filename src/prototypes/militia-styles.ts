@@ -164,7 +164,7 @@ const canvas = document.querySelector<HTMLCanvasElement>('#militia-board')!;
 const markersEl = document.querySelector<HTMLElement>('#markers')!;
 const inspectPill = document.querySelector<HTMLElement>('#inspect-pill')!;
 
-const angled = createAngledBoard(canvas, new URL('../../', document.baseURI).href);
+const angled = createAngledBoard(canvas);
 
 let zoom = 1;
 let teamMode: TeamMode = 'A';

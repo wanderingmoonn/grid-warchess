@@ -38,7 +38,8 @@ import {
   utype,
 } from '../core/rules.ts';
 import { playerView } from '../core/fog.ts';
-import { cellAtPoint, fitBoardBox, refreshCellVar, renderBoard } from '../ui/board.ts';
+import { cellAtPoint, fitBoardBox, renderActiveBoard } from '../ui/board.ts';
+import { TOP_DOWN_CAMERA } from '../ui/angled-camera.ts';
 import type { BoardUi } from '../ui/board.ts';
 import {
   actionFeedback,
@@ -284,7 +285,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     const h = state.h;
     const availW = Math.max(180, boardWrapEl!.clientWidth - 24);
     const availH = Math.max(180, boardWrapEl!.clientHeight - 24);
-    const fit = fitBoardBox(w, h, availW, availH);
+    const fit = fitBoardBox(w, h, availW, availH, boardEl!.classList.contains('has-board-canvas') ? 0 : undefined);
     const pxW = Math.round(fit.w * boardZoom);
     const pxH = Math.round(fit.h * boardZoom);
     boardEl!.style.width = `${pxW}px`;
@@ -299,7 +300,6 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       boardScrollEl!.style.width = '';
       boardScrollEl!.style.height = '';
     }
-    refreshCellVar(boardEl!, w, h);
     const label = host.querySelector<HTMLElement>('[data-act="zoom-fit"]');
     if (label) label.textContent = boardZoom > 1 ? `${boardZoom}×` : '适应';
   }
@@ -423,7 +423,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
         ui.boardGlyph = new Map(glyphs.map((g) => [g.y * state.w + g.x, g.text]));
       }
     }
-    renderBoard(boardEl!, view, ui);
+    renderActiveBoard(boardEl!, view, ui, TOP_DOWN_CAMERA, () => { fitDirty = true; render(); });
     applyFit();
 
     updateBattleStatus(statusEl!, state, 'A', !busy && state.current === 'A' && undoStack.length > 0);
