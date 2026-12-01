@@ -1026,6 +1026,8 @@ const MANUAL_CSS = `
     overflow-x: auto;
   }
   .pack-diagram svg { display: block; max-width: 100%; height: auto; }
+  /* 位图版的关系图（作者用 XMind 画好导出的 PNG）：同一套约束 */
+  .pack-diagram img.call-tree { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   nav a.sub { padding-left: 22px; font-size: 12px; }
   nav a.sub2 { padding-left: 34px; font-size: 12px; opacity: .8; }
   /* 「特殊规则」的小节收进可折叠分组：全摊开会把后面的项挤出屏幕 */
