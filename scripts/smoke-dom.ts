@@ -9508,6 +9508,65 @@ await checkAsync('AI：新对局会使上一局仍在加载的 AI 失效', async
   }
 });
 
+await checkAsync('指挥官模式：上一局的批次退出时不收尾新一局的批次', async () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 12, commanderMode: true, aiOpponent: true, aiAlly: false,
+    aiSeats: ['B'], expansionIds: [],
+  }, 64083);
+  base.current = 'A';
+  const heldSteps: Array<() => void> = [];
+  let holdSteps = false;
+  const w = bootWith(base, '?loadSave=1', (win) => {
+    const setTimer = win.setTimeout.bind(win);
+    win.setTimeout = (handler, delay, ...args) => {
+      if (holdSteps && delay === 40 && typeof handler === 'function') {
+        heldSteps.push(() => handler(...args));
+        return 0;
+      }
+      return setTimer(handler, delay, ...args);
+    };
+  });
+  const tap = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, `找不到按钮 ${selector}`);
+    el.click();
+  };
+  const run = '#commander [data-cmd="run"]';
+  const stop = '#commander [data-cmd="stop"]';
+  try {
+    holdSteps = true;
+    tap(run);
+    assert.ok(await until(() => heldSteps.length > 0), '上一批应停在逐步执行的等待');
+    const resumeOld = heldSteps.shift()!;
+
+    holdSteps = false;
+    tap('[data-act="settings"]');
+    tap('[data-act="new-match"]');
+    tap('[data-ai="1"]');
+    tap('[data-role="commander"]');
+    tap('[data-first="A"]');
+    tap('[data-act="start"]');
+    assert.ok(await until(() => readMatchRecord(w.localStorage)?.seed !== base.seed), '新对局应已开始');
+    assert.ok(w.document.querySelector(run), '新对局应立即允许执行第一批');
+
+    holdSteps = true;
+    tap(run);
+    assert.ok(await until(() => heldSteps.length > 0), '新一批也应处于执行中');
+    const before = durableMatchText(w);
+    resumeOld();
+    await wait(30);
+    assert.ok(w.document.querySelector(stop), '旧批次退出后，新批次应继续显示进度');
+    assert.equal(durableMatchText(w), before, '旧批次收尾不能写新一局的存档');
+
+    tap(stop);
+    holdSteps = false;
+    for (const resume of heldSteps) resume();
+    assert.ok(await until(() => !!w.document.querySelector(run)), '中断当前批次仍应回到计划界面');
+  } finally {
+    w.close();
+  }
+});
+
 await checkAsync('复盘：AI 正在走的时候把文件拖进来，回放不会自己往前跑', async () => {
   /*
    * `enterReplay` 换的是全局 `state`，而 AI 走子那两条循环（runAiTurn / runCommanderBatch）

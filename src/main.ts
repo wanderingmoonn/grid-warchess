@@ -1045,6 +1045,7 @@ function invalidateAiRun(): number {
 /** 换入另一局或复盘时，先让上一局的执行失效。走子仍直接推进当前局面。 */
 function replaceMatchState(next: GameState): void {
   invalidateAiRun();
+  resetCommanderRun();
   state = next;
 }
 
@@ -1375,7 +1376,7 @@ function panelInput(known?: PlayerView): PanelInput {
     // 复盘里哪怕这一局是 commanders 局，也不该出现"执行一批"的入口。
     commander: replay === null && state.config.commanderMode === true,
     // 底栏那颗按钮在指挥官模式里是"执行一批再交还"的入口，得知道这批打几个回合
-    commanderRunning,
+    commanderRunning: commanderRun !== null,
     commanderRounds: room ? 1 : CONFIG.commanderSlots,
     // 热座：底栏那颗按钮变成「提交作战计划」，两边都交完才开推
     planHotseat: commanderHotseat(),
@@ -1796,7 +1797,7 @@ function render(): void {
     replay: replay !== null,
     god: state.config.godMode === true,
     commander: state.config.commanderMode === true,
-    commanderRunning,
+    commanderRunning: commanderRun !== null,
     goalLine: levelGoalLine(state),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
@@ -6895,10 +6896,16 @@ function openManualFlow(): void {
 
 /** 面板上一次重建时对应的局面签名，用来避免无谓重建（重建会把下拉框抽走） */
 let commanderSig = '';
-/** 批量执行中：面板换成进度条，按钮禁用 */
-let commanderRunning = false;
+/** 当前批次的令牌。中断 AI 后，该批仍负责收尾，直到棋局被替换。 */
+let commanderRun: number | null = null;
 /** 批量执行到第几个回合（1..5），0 表示没在跑 */
 let commanderRound = 0;
+
+function resetCommanderRun(): void {
+  commanderRun = null;
+  commanderRound = 0;
+  commanderSig = '';
+}
 
 /** 批量执行时每步的停顿。比"慢档"快得多：一次要跑 5 个回合，180ms 会拖成一分钟 */
 const BATCH_DELAY = 40;
@@ -7129,7 +7136,7 @@ function renderCommander(): void {
   }
   commanderEl.hidden = false;
 
-  if (commanderRunning) {
+  if (commanderRun !== null) {
     const sig = `run|${commanderRound}`;
     if (sig === commanderSig) return;
     commanderSig = sig;
@@ -7379,7 +7386,7 @@ function commanderBudget(player: PlayerId): Partial<AiBudget> {
  * 两边齐了才真正开推——这正是"各自排五回合、齐了再轮流推"的意思。
  */
 function commitPlan(): void {
-  if (!commanderHotseat() || commanderRunning) return;
+  if (!commanderHotseat() || commanderRun !== null) return;
   const r = applyAction(state, { type: 'PLAN_COMMIT' });
   if (!r.ok) {
     toast(r.reason);
@@ -7403,15 +7410,16 @@ function commitPlan(): void {
  * 于是 A 排的两个火枪、B 排的三艘船会各自按自己的顺序落到各自那五个回合里。
  */
 async function runCommanderResolve(): Promise<void> {
-  if (commanderRunning) return;
+  if (commanderRun !== null) return;
   const token = invalidateAiRun();
   clearSelection();
   aiPaused = false;
-  commanderRunning = true;
+  commanderRun = token;
   commanderRound = 0;
   commanderSig = '';
   render();
 
+  let ownsFinish = false;
   try {
     for (let r = 0; r < CONFIG.commanderSlots; r++) {
       // 一"轮"= 每一席各走一次。两家局就是两半回合，三家四家局跟着席位走。
@@ -7425,17 +7433,18 @@ async function runCommanderResolve(): Promise<void> {
       if (token !== aiToken || state.winner) break;
     }
   } finally {
-    // 标记要清在"跑完之后"：清早了，进场那一刻两边又变成"未提交"，
-    // 面板立刻又能点提交，和正在跑的这批撞在一起。
-    if (token === aiToken) {
-      const end = applyAction(state, { type: 'PLAN_END' });
-      if (end.ok) state = end.state;
+    ownsFinish = commanderRun === token;
+    if (ownsFinish) {
+      // 保留提交标记直到这批跑完，执行中不能再提交计划。
+      if (token === aiToken) {
+        const end = applyAction(state, { type: 'PLAN_END' });
+        if (end.ok) state = end.state;
+      }
+      resetCommanderRun();
     }
-    commanderRunning = false;
-    commanderRound = 0;
-    commanderSig = '';
   }
 
+  if (!ownsFinish) return;
   persistMatch();
   render();
 }
@@ -7457,7 +7466,7 @@ async function runCommanderResolve(): Promise<void> {
 async function runCommanderBatch(): Promise<void> {
   // 热座不走这条：那边必须先两边都交计划再开推，见 commitPlan / runCommanderResolve
   if (commanderHotseat()) return commitPlan();
-  if (!commanderActive() || commanderRunning) return;
+  if (!commanderActive() || commanderRun !== null) return;
 
   if (room) {
     await writeOnline((seat, revision) => autoRoomTurn(seat, revision, true));
@@ -7470,11 +7479,12 @@ async function runCommanderBatch(): Promise<void> {
   // 队列就是状态本身（点城市面板的那一刻就写进去了），执行时不必再"收一遍下拉"。
   // 以前那一步是必需的：下拉是界面的临时值，不收就会把玩家刚改的那一格漏掉。
 
-  commanderRunning = true;
+  commanderRun = token;
   commanderRound = 0;
   commanderSig = '';
   renderCommander();
 
+  let ownsFinish = false;
   try {
     for (let r = 0; r < rounds; r++) {
       if (token !== aiToken || state.winner) break;
@@ -7496,11 +7506,11 @@ async function runCommanderBatch(): Promise<void> {
     }
 
   } finally {
-    commanderRunning = false;
-    commanderRound = 0;
-    commanderSig = '';
+    ownsFinish = commanderRun === token;
+    if (ownsFinish) resetCommanderRun();
   }
 
+  if (!ownsFinish) return;
   if (state.winner) {
     render();
     return;
