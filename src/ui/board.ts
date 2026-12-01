@@ -737,8 +737,8 @@ export function renderBoard(
     tileLayers.set(tilesEl, layer);
   }
 
-  const { terrain, uiLayout } = el.ownerDocument.documentElement.dataset;
-  if (terrain === 'on' && uiLayout !== 'classic') {
+  const { terrain } = el.ownerDocument.documentElement.dataset;
+  if (terrain === 'on') {
     const hillMask = dispTerrain.map((kind) => {
       if (kind === 'hill') return '1';
       return kind === 'mountain' || kind === 'plateau' ? '2' : '0';

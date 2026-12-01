@@ -12383,9 +12383,10 @@ check('触屏攻击：首次点击仅预览，确认后才结算并显示结果'
 });
 
 check('退役旧布局分支：?layout=classic 自动归并至现代布局，首页与设置不再保留回滚入口', () => {
-  const fresh = bootWith(combatFixture(), '?loadSave=1&layout=classic');
+  const fresh = bootWith(combatFixture(), '?loadSave=1&layout=classic&ui=legacy');
   try {
     assert.equal(fresh.document.documentElement.dataset.uiLayout, 'refined');
+    assert.equal(fresh.document.documentElement.dataset.ui, 'legacy');
     fresh.document.querySelector<HTMLElement>('[data-act="settings"]')!.click();
     assert.equal(fresh.document.querySelector('[data-act="set-ui-layout"]'), null);
     fresh.document.querySelector<HTMLElement>('[data-act="new-game"]')!.click();
