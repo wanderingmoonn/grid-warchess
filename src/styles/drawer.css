@@ -745,3 +745,383 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
   color: var(--text-2);
   font-size: var(--fs-sm);
 }
+
+.unit-readiness span.is-ready {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok-deep);
+  font-weight: 600;
+}
+
+.unit-next-action {
+  margin: 10px 0;
+  font-size: var(--fs-body);
+  color: var(--text-2);
+}
+
+/* 双方对比 */
+.versus {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vs-side {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vs-side.right {
+  text-align: right;
+}
+
+.vs-name {
+  font-weight: 600;
+  font-size: var(--fs-body);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vs-side.right .vs-name {
+  justify-content: flex-end;
+}
+
+.vs-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.vs-dot.a {
+  background: var(--team-a);
+}
+.vs-dot.b {
+  background: var(--team-b);
+}
+
+.vs-stats {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+.vs-mid {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  text-align: center;
+  min-width: 52px;
+}
+
+.turn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.turn-badge.active-A {
+  background: var(--team-a-soft);
+  border-color: rgba(184, 67, 58, 0.35);
+  color: var(--team-a);
+}
+
+.turn-badge.active-B {
+  background: var(--team-b-soft);
+  border-color: rgba(47, 110, 168, 0.35);
+  color: var(--team-b);
+}
+
+/* 观战：中性灰，不站任何一边 */
+.turn-badge.watching {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+  color: var(--text-2);
+}
+
+/* 单位信息 */
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-body);
+  padding: 3px 0;
+  color: var(--text-2);
+}
+
+/* 数值列用等宽数字（tabular-nums）。
+   战棋里"17/175""护甲 4""剩 2 次"这类数字每秒都在扫，比例字体的 1 比 7 窄，
+   上下两行就对不齐；等宽之后竖着一列能直接比大小。成本是零——只影响字形宽度，不改字号。 */
+.info-row b,
+.recruit-btn .price,
+.upgrade-btn .price,
+.unit-sub,
+.city-line {
+  font-variant-numeric: tabular-nums;
+}
+
+.info-row b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/*
+ * 单位属性表：两列。
+ *
+ * 来历：一行一条的排法，每行右边半截永远是空的（13px 字，一行只用掉
+ * 十二三个字符宽），一个普通兵光属性就吃掉 140px 竖向空间，玩家看兵得先
+ * 滚一屏才够得着「拆除」。
+ *
+ * 这里的排法是**竖排**（标签在上、数值在下），不是"两个 标签—数值 并排"：
+ * 并排时一格只剩 ~150px，「攻击 / 护甲 13 / 2（基础 1）」必然折行，折完
+ * 标签和数值对不上号；竖排让数值独占整格宽度，长也就自己换第二行。
+ *
+ * `minmax(0, 1fr)` 而不是 `1fr`：1fr 的下限是 min-content，
+ * 一条长数值会把整列撑宽顶出侧栏——和 `.main` 那次踩的是同一个坑。
+ */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 14px;
+  margin: 6px 0 2px;
+}
+
+/* 跨两列：带修正明细的攻击组、以及收入这种一行装不下的 */
+/*
+ * 跨两列的格子（攻击组、城市卡的「驻军休整」）。
+ *
+ * 内部也是两列：左边是数值，右边是修正明细。
+ * 最初写成"数值一行、明细整行铺在下面"，结果攻击跨列之后，
+ * 紧跟其后的「射程 / 视野」只剩半格，右边空出整整一格——看着像有个数字没加载出来。
+ * 明细挪到右边之后，那块宽度被用掉了，而且"哪里来的 +3"就贴在自己那个 13 的旁边。
+ */
+.stat-span,
+.stat-grid > .stat-wide {
+  grid-column: 1 / -1;
+}
+
+.stat-span {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+  align-items: start;
+}
+
+.stat-grid > .info-row,
+.stat-span > .info-row {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 0;
+}
+
+/* 标签降一档、降一级灰度；数值升一档字重——一眼先看数字，再看它是什么 */
+.stat-grid > .info-row > span,
+.stat-span > .info-row > span {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.3;
+}
+
+.stat-grid > .info-row > b,
+.stat-span > .info-row > b {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.35;
+  /* 数值再长也不许撑破格子：宁可折行，不许把第二列挤出去 */
+  overflow-wrap: anywhere;
+}
+
+/* 明细收紧一点：它现在是跨列块的一部分，左边距要留给那条竖线 */
+.stat-span .stat-mods {
+  margin: 0 0 0 2px;
+}
+
+/* 真实数值的修正明细：攻击/护甲下面逐条列出"哪里来的几点"。
+   加成用绿、削弱用红——和血条的红绿语义一致（绿=好，红=糟）；
+   字号比主行小一档、缩一点，视觉上是主行的附属说明。 */
+.stat-mods {
+  margin: 2px 0 2px 10px;
+  border-left: 2px solid var(--line);
+  padding-left: 8px;
+}
+
+.info-row.stat-mod {
+  font-size: var(--fs-sm);
+  padding: 1.5px 0;
+  color: var(--text-3);
+}
+
+.info-row.stat-mod b.up {
+  color: #4d8a4d;
+  font-weight: 600;
+}
+
+.info-row.stat-mod b.down {
+  color: #b8544a;
+  font-weight: 600;
+}
+
+/* 状态栏：中毒 / 灼烧 / 减速 / 诅咒 / 咒缚。
+   颜色只做区分，不做强度暗示；剩余回合写成一个小小的角标，
+   因为它每回合都在变，写进正文会让人误以为是固定属性。 */
+.status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 2px;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--text-2);
+  background: var(--panel-2);
+}
+
+.status-chip b {
+  font-weight: 600;
+}
+
+.status-chip i {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  opacity: 0.75;
+}
+
+/* 中毒：绿里带一点黄，和森林/草地的绿区分开 */
+.status-chip.st-poison {
+  color: #6f8a2f;
+}
+
+/* 灼烧：橙红 */
+.status-chip.st-burn {
+  color: #b45a1f;
+}
+
+/* 减速：冷蓝 */
+.status-chip.st-slow {
+  color: #3f6f96;
+}
+
+/* 诅咒 / 咒缚：紫，咒缚深一档 */
+.status-chip.st-curse {
+  color: #7a5aa0;
+}
+
+.status-chip.st-curse-deep {
+  color: #5b3a86;
+  border-width: 2px;
+}
+
+/* 隐匿：藏住了是冷灰蓝（"不显眼"），露出来是暖红（"你快挨打了"） */
+.status-chip.st-stealth {
+  color: #4a6b8a;
+  border-style: dashed;
+}
+
+.status-chip.st-exposed {
+  color: #b4463c;
+}
+
+/* 增益（药力、圣旗……）：青绿，和四种减益的色系分开。
+   它和减益排在同一行、用同一个形状，因为它们要回答的是同一个问题：
+   "这东西还剩几回合"——而不是"我的属性为什么是这个数"。 */
+.status-chip.st-buff {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--panel-2));
+}
+
+/* 单位与地形的"说明书" */
+.unit-notes {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  line-height: 1.85;
+}
+
+/*
+ * 扩展往兵种卡上补的那几行（境界、灵力、法术位、真元……）。
+ * 换个颜色是为了让玩家一眼分清"这条是兵种表里本来就有的"和"这条是某个
+ * 扩展算出来的"——两者混成一色时，查数值差异会从第一行就开始看错。
+ */
+.unit-notes.ext {
+  color: #8b7eb6;
+}
+
+/*
+ * 「说明」被折起来的时候（条数超过 UNIT_NOTES_FOLD_AT）。
+ * 折叠标题本身已经有一条分隔线，里面的第一块就不该再画一条——两条虚线上下
+ * 夹着标题，看着像排版坏了。
+ */
+.unit-notes-fold .unit-notes {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+/* 兵种说明和扩展说明是两块，折起来之后仍然要隔开 */
+.unit-notes-fold .unit-notes.ext {
+  margin-top: 8px;
+}
+
+.hpbar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--track);
+  overflow: hidden;
+  margin: 8px 0 10px;
+}
+
+.hpbar > i {
+  display: block;
+  height: 100%;
+  background: var(--hp-high);
+  transition: width 0.2s ease;
+}
+
+/* 装配坞的电力收支条。
+   横向条 = 已用 / 产能，过载时整条变红并铺满——装配坞里最常见的挫败
+   就是"装上去才发现过载"，数字要先于按钮被看见。 */
+.power-line {
+  margin: 6px 0 4px;
+}
+
+.power-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.power-bar > i {
+  display: block;
+  height: 100%;
+  background: #5b9bd5;
+  transition: width 0.2s ease;
+}
+
+.power-bar > i.over {
+  background: var(--danger-strong);
+}
+
+/* 空间站的能量条：青绿，和地面电网的蓝区分开。
+   同一条横条、同一组数字，玩家不用再学一遍怎么读。 */
+.power-bar.station > i {
+  background: #3fae96;
+}
