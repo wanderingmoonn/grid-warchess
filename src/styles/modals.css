@@ -376,3 +376,378 @@
   border-top: 1px solid var(--line-strong);
   padding-top: 4px;
 }
+
+.start-advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.start-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.start-advanced > summary > span:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.start-advanced summary b {
+  font-size: var(--fs-md);
+}
+
+.start-advanced summary small,
+.setup-expand-label {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.setup-expand-label::after {
+  content: '展开';
+}
+
+.start-advanced[open] > summary .setup-expand-label::after {
+  content: '收起';
+}
+
+.start-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 12px;
+}
+
+.start-panel .field-label {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+@media (max-width: 560px) {
+  .setup-preset-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setup-preset {
+    gap: 4px;
+    padding: 10px 12px;
+  }
+
+  .start-panel-compact .setup-presets {
+    padding: 10px;
+  }
+
+  .start-panel-compact .setup-preset-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .start-panel-compact .setup-preset {
+    padding: 9px 5px;
+    text-align: center;
+    align-items: center;
+  }
+
+  .start-panel-compact .setup-preset span {
+    font-size: var(--fs-xs);
+  }
+}
+
+/*
+ * 上传地图那一屏的结果条。
+ *
+ * 两种状态用同一个盒子，只换色：作者要的是"成了没有"，
+ * 而不是两条位置不同的提示里去找哪一条是这次的。
+ */
+.map-err,
+.map-ok {
+  padding: 8px 10px;
+  margin-top: 8px;
+  border-radius: 8px;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+.map-err {
+  background: rgba(178, 62, 48, 0.08);
+  border: 1px solid rgba(178, 62, 48, 0.28);
+  color: #8d2f24;
+}
+.map-ok {
+  background: rgba(47, 110, 168, 0.08);
+  border: 1px solid rgba(47, 110, 168, 0.24);
+  color: #23527c;
+}
+.map-err ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.map-err li + li {
+  margin-top: 3px;
+}
+
+
+/* ---------- 开局设置：固定地图画廊 ----------
+
+ * 三列小卡：缩略图在上，名字和尺寸在下。
+ * 缩略图是内联 SVG（一格一个 rect），所以它和进局后看到的地形**同源**——
+ * 这里长得像水的，进局就是水，不存在"预览图是另一套画法"。
+ */
+.map-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+
+.map-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+
+.map-card:hover {
+  border-color: var(--a);
+  transform: translateY(-1px);
+}
+
+.map-card.active {
+  border-color: var(--a);
+  background: var(--a-soft);
+  box-shadow: inset 0 0 0 1px var(--a);
+}
+
+.map-card-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 6px;
+  overflow: hidden;
+  /*
+   * 底色用**斜条纹**，不用平原色。
+   *
+   * 缩略图里认不出/没配色的格子是透明的（`mapThumbSvg` 跳过它们）。
+   * 以前底色写的是 `--plain`（和平原一模一样），于是"空/无"和"平原"
+   * 在预览里完全分不出来——玩家会以为那片是草地。条纹是"这里没有内容"
+   * 的通用表示，和「自由对局」的占位框同一套语言。
+   */
+  background-color: var(--panel-2);
+  background-image: repeating-linear-gradient(
+    45deg,
+    var(--panel-2) 0 6px,
+    var(--panel) 6px 12px
+  );
+  border: 1px solid var(--line);
+}
+
+/* 随机地形没有缩略图，给一块"问号"质感的占位（底色条纹沿基础类，这里只管文字居中） */
+.map-card-thumb.is-random {
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.map-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* 缩略图是"地图"不是"图片"：放大时不要插值糊成一片 */
+  shape-rendering: crispEdges;
+}
+
+.map-card > b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  /* 名字长也不许截断，允许两行 */
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.map-card > i {
+  font-style: normal;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  /* 竖着对齐：这一行里既有 12px 的说明文字，也有 22~30px 高的按钮，
+     不居中的话文字会贴着顶部，看起来像"按钮掉下来了"或"字浮上去了" */
+  align-items: center;
+  gap: 7px;
+}
+
+/* AI 难度那一行：跟上面的对手模式分个层，别让人以为它是第四种模式 */
+.ai-level-row {
+  margin-top: 8px;
+}
+
+/*
+ * 「测试 AI · 全视野」：它和三个档位排在同一行，但不是第四档——是换了一个内核
+ * （策略网络）。虚线边就是为这个：档位是"同一个脑子算多细"，它换的是脑子。
+ */
+.chip.is-brain {
+  border-style: dashed;
+}
+
+.era-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.era-group:last-child {
+  margin-bottom: 0;
+}
+
+.era-tag {
+  flex: 0 0 38px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  text-align: right;
+}
+
+.chip {
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  padding: 6px 12px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.chip:hover {
+  border-color: var(--text-3);
+}
+
+.chip.active {
+  /* 反色态：底色用文字色、文字用**面板色**。
+     原来这里写死 #fff —— 深色主题下 --text 变成近白，于是白底白字。
+     写成 var(--panel) 之后两套主题都自洽：浅底深字 / 深底浅字。 */
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--panel);
+}
+
+/*
+ * 关卡钉住的选项（时代 / 尺寸 / 先手）。
+ *
+ * 用 `:disabled` 而不是只加一个类：禁用是真的，不是"看起来禁用"——
+ * 这几个按钮改的是**这一局的强度**（时代直接决定开局金币），不能只靠 handler 拦。
+ * 视觉上压暗但仍保留选中态的反色，让人看得出"现在是这一档、但换不了"。
+ */
+.chip:disabled,
+.chip.is-locked {
+  cursor: default;
+  opacity: 0.62;
+}
+
+.chip:disabled:hover,
+.chip.is-locked:hover {
+  border-color: var(--line-strong);
+}
+
+.chip.active:disabled {
+  opacity: 0.8;
+}
+
+/*
+ * 扩展 / 自定义兵种：名字后面挂一个淡淡的「扩」。
+ *
+ * 它是"勾了包才在名单里"的——和本体兵种不是一回事：本体兵种关掉只是这一局
+ * 不造，扩展兵关掉更接近"这一包的东西我不想要"。用一颗字标出来，比让玩家
+ * 自己去猜"这条船哪来的"省事。
+ */
+.chip.is-extra::after {
+  content: '扩';
+  margin-left: 4px;
+  font-size: var(--fs-micro);
+  opacity: 0.6;
+}
+
+/*
+ * 选卡模式下「开局自带、不进卡池」的兵种。
+ *
+ * 兵种池这张表列的是"这一局能造什么"，所以经济建筑、军营、桥、经济/建造单位
+ * 都会出现——但它们不参与 BP，不该让人以为能在池子里选到。
+ * 2026-11-08 有人问"磨坊怎么还在选卡池里"，就是因为这个差别没画在脸上。
+ */
+.chip-auto {
+  margin-left: 5px;
+  font-size: var(--fs-micro);
+  opacity: 0.55;
+  letter-spacing: 0.02em;
+}
+
+.expansion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.expansion-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.expansion-item:hover {
+  border-color: var(--line-strong);
+}
+
+.expansion-item.on {
+  border-color: #8fb0cc;
+  background: var(--surface-hl);
+}
+
+/*
+ * 关卡锁定的扩展：勾不动。
+ *
+ * 只是压一点亮度、把指针改成默认——**不能做成"看起来禁用"的灰色**：
+ * 那条规则是这一关的一部分（比如"这一关必须开哀兵必胜"），要让人看得出
+ * "是被关卡钉住的"，而不是"这个包坏了"。真正的解释在条目里那行小字上。
+ */
+.expansion-item.is-locked {
+  opacity: 0.78;
+  cursor: default;
+}
+
+.expansion-item.is-locked:hover {
+  border-color: var(--line);
+}
+
+.expansion-item input {
+  margin-top: 3px;
+  accent-color: var(--a);
+}
