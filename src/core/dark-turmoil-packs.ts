@@ -193,7 +193,7 @@ function lifespanWords(left: number): string {
 const SHADOW_STEP_SKILL = {
   id: 'shadow-step',
   name: '暗影跳跃',
-  summary: '瞬间移动到任意一个暗影格子。走完可以跳、跳完还能走，但攻击之后就不行了。',
+  summary: '瞬间移动到任意一个暗影格子。',
   effect: 'shadow-step',
   targeting: 'point' as const,
   radius: 40,
@@ -449,6 +449,14 @@ function decayAbility(n: number): AbilityDef {
     name: `衰败 ${n}`,
     summary: `回合结束时失去 1 点生命；第 ${n} 回合之后，每回合损失翻倍。`,
     group: 'defense',
+    /*
+     * 面板上印「衰败：第 N 回合起加速」。
+     *
+     * 有 `valueLabel` 的面板才会印这行（没变量的能力一律不印，见
+     * `getUnitPanelLines` 里那段注释）。衰败的 n 是这个兵唯一的数字，
+     * 也是玩家判断"这东西还能撑多久"的依据，必须留着。
+     */
+    valueLabel: () => `第 ${n} 回合起加速衰老`,
     hooks: {
       /*
        * 放在 `onTurnEnd` 而不是 `onTurnStart`：这样"召唤出来的那一回合"
@@ -2897,6 +2905,8 @@ const BLOOD_AURA: AbilityDef = {
   name: '增生光环',
   summary: `${AURA_RADIUS} 格内不分敌我治疗"已失去血量的一半"（一次最多 ${AURA_CAP} 点），并在被治疗者身上积累等量「影蚀之血」。`,
   group: 'support',
+  /* 面板要印半径和治疗上限——这两个是玩家判断"站多远能被奶"的依据 */
+  valueLabel: () => `${AURA_RADIUS} 格内 · 每次最多 +${AURA_CAP}`,
   hooks: {
     onTurnStart: [
       {
@@ -5130,6 +5140,17 @@ for (const a of [
   LINEAGE_WELL,
   SWIFT_AGING,
   EMPEROR_CYCLE,
+  /*
+   * 「衰败」那条也必须进这张表，否则**面板上什么都不显示**（它是新加的能力，
+   * 忘了登记，2026-12-01 实测发现的）。
+   *
+   * 用 `DECAY_OF` 展开而不是手写 `decay-3 / decay-4 / decay-5`：
+   * 以后调 n 只改那张口径表，这里自动跟上。
+   *
+   * 注：这张表本质上是"本包能力 id → 定义"的索引，和扩展注册的
+   * `abilities` 数组是两份要同步的清单。现在靠这行展开保证衰败不会漏。
+   */
+  ...[...new Set(Object.values(DECAY_OF))].map(decayAbility),
 ]) {
   PACK_ABILITIES.set(a.id, a);
 }
@@ -8193,17 +8214,17 @@ export const DARK_TURMOIL: Expansion = {
       if (radius > 0) lines.push(`暗影领域：半径 ${radius} 格（里面的单位视野与射程减半）`);
 
       /*
-       * 会老的单位：把年龄和寿元印出来。
+       * 会老的单位：**只给一句模糊的**（"将熄 / 将尽 / 尚可 / 绵长"），
+       * 具体年数由下面的 `isEmperor` 那段印。
        *
-       * 这一行是"玩家为什么看不懂它在掉血/倒下"的答案——以前这件事只写在后端的
-       * 回合钩子里，面板上一个字都没有，看的人以为它是被谁打死的。
+       * 2026-12-01 删掉了这里原本的 `寿元：140 / 200（每回合 +1…）`：
+       *   · 它和下面那行的"尚可"**重复**，同一个面板上两个"寿元"；
+       *   · 更要紧的是它**违背了文件头第 4 条**——"面板上不印具体年数，
+       *     只说模糊的话"。寿元是这个 boss 的节奏，不该变成玩家能精算的倒计时。
+       *
+       * 衰老速度（沉眠地 +1 / 在外 +2）已经由「加速衰老」词条自己说明，
+       * 不需要在这里再抄一遍。
        */
-      const aging = AGING[unit.type];
-      if (aging) {
-        const life = lifespanOf(unit) ?? aging.lifespan;
-        const age = unit.age ?? aging.startAge;
-        lines.push(`寿元：${Math.round(age)} / ${Math.round(life)}（在沉眠地附近每回合 +1，离开则 +2）`);
-      }
 
       /*
        * 能力行：**遍历这个兵挂的词条**，数值问词条自己（`valueLabel`）。
@@ -8216,7 +8237,18 @@ export const DARK_TURMOIL: Expansion = {
         const a = PACK_ABILITIES.get(id);
         if (!a) continue; // 不是本包的能力，交给别人印
         const value = def ? a.valueLabel?.(def) : null;
-        lines.push(value ? `${a.name}：${value}` : a.name);
+        /*
+         * **只印"这个兵身上有具体数值"的那几条**（作者 2026-12-01）。
+         *
+         * 能力名和通用说明由核心的 `unitPanelLines` 统一印一次（那一段所有
+         * 兵种都有），这里再列一遍就是重复——而且十几条纯名字铺满一屏，
+         * 把真正该看的那两三个数字埋掉了。
+         *
+         * 所以：`valueLabel` 返回 null / 没定义 = 这条对这个兵没有可说的数字
+         * → **不印**。有数值才印成「暗蚀：80 点」这样一行。
+         */
+        if (!value) continue;
+        lines.push(`${a.name}：${value}`);
       }
 
       // 化血当前攒了多少（只在真的攒过时印，免得每行都挂个 0/80）

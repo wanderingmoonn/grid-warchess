@@ -50,6 +50,7 @@ import {
   SOUL_HOOKER,
   UNNAMABLE,
   refreshShadow,
+  DARK_TURMOIL,
 } from '../src/core/dark-turmoil-packs.ts';
 import { LEVELS } from '../src/core/level.ts';
 import type { GameState, PlayerId, Unit } from '../src/core/types.ts';
@@ -1213,6 +1214,50 @@ section('3.15 衰败真的会掉血');
     c2 = e.state;
   }
   check('推够回合之后被衰败熬死', !c2.units.some((x) => x.id === u.id), '');
+}
+
+/* ── 3.16 面板只印"有变量"的那几行（2026-12-01）───────────────────
+ *
+ * 作者反馈：面板上一堆纯名字（化血、勾魂、化影…），把真正该看的数字埋掉了。
+ * 能力名和通用说明由核心统一印一次，扩展这边**只该印带数值的**。
+ *
+ * 钉两件事：
+ *   · 面板行数很少（仙帝从 17 行降到 5 行）；
+ *   · **衰败必须在面板上出现**——它是新能力，之前忘了登记到
+ *     `PACK_ABILITIES`，面板上什么都不显示。
+ */
+section('3.16 面板只印有变量的');
+{
+  const a = arena();
+  const panel = (type: string): string[] => {
+    const def = a.s.unitTypes[type]!;
+    const u: Unit = { id: 'p', type, owner: 'C', x: 8, y: 8, hp: def.maxHp, kills: 0, moved: false, acted: false, age: 2 };
+    a.s.units = [u];
+    return DARK_TURMOIL.hooks.getUnitPanelLines?.({ state: a.s, unit: u }) ?? [];
+  };
+
+  const emp = panel(EMPEROR);
+  check('仙帝面板不超过 6 行（原 17 行）', emp.length <= 6, `实际 ${emp.length} 行`);
+  check(
+    '仙帝面板没有纯能力名（每行都带冒号和数值）',
+    emp.every((l) => l.includes('：') || l.includes('（')),
+    emp.join(' / '),
+  );
+
+  /* 衰败必须印出来（这条是防"忘记登记到 PACK_ABILITIES"） */
+  const shadeLines = panel(SHADE);
+  check(
+    '暗影面板上有「衰败」',
+    shadeLines.some((l) => l.includes('衰败')),
+    shadeLines.join(' / '),
+  );
+
+  /* 影主没有衰败：不该出现 */
+  check(
+    '影主面板上没有「衰败」',
+    !panel(SHADOW_LORD).some((l) => l.includes('衰败')),
+    '',
+  );
 }
 
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
