@@ -1015,7 +1015,7 @@ export interface Expansion {
   draftSynergies?: ReadonlyArray<{ units: readonly [string, string]; score: number }>;
   /** 处理单位身上已存在的技能增益，在常驻属性命中钩子之前运行。 */
   onSkillBuffHit?: (ctx: HitCtx, status: NonNullable<Unit['status']>, hasElementHook: boolean) => void;
-  /** 根据局面字段提供攻击面板明细。旧对局里的字段即使关闭扩展也可能存在。 */
+  /** 为本局启用的扩展追加最终攻击力明细。 */
   adjustDisplayedAttack?: (state: GameState, unit: Unit, attack: number) => { value: number; label: string } | undefined;
   /** 只为本局启用的扩展追加单位说明。 */
   unitDescription?: (state: GameState, owner?: PlayerId) => string | undefined;

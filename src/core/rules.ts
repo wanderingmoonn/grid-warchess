@@ -2304,6 +2304,7 @@ export interface EffectiveStats {
  */
 export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const def = utype(s, u.type);
+  const expansions = activeExpansions(s);
 
   // ── 攻击 ──
   const atkBase = def.atk + (u.atkBonus ?? 0);
@@ -2332,8 +2333,8 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     atk = sdef.modifyAtk(s, u, val, atk);
     if (atk !== before) atkItems.push({ label: sdef.name, delta: atk - before });
   }
-  // 扩展修改攻击力面板面板
-  for (const e of activeExpansions(s)) {
+  // 扩展修改攻击力明细
+  for (const e of expansions) {
     if (e.hooks.modifyStatAtk) {
       const before = atk;
       atk = e.hooks.modifyStatAtk({ state: s, unit: u, atk });
@@ -2376,7 +2377,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   };
   runStaged(stagedOfUnit<HookCtx>(s, u, 'statAttack'), atkCtx);
   atk = atkCtx.atk;
-  for (const expansion of EXPANSIONS) {
+  for (const expansion of expansions) {
     const adjustment = expansion.adjustDisplayedAttack?.(s, u, atk);
     if (!adjustment) continue;
     atkItems.push({ label: adjustment.label, delta: adjustment.value - atk });

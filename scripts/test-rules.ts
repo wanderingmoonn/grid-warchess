@@ -12152,6 +12152,19 @@ test('effectiveStats：哀兵必胜让先丢城的一方全军 +10%', () => {
   assert.ok(eff.atkItems.some((it) => it.label.includes('哀兵必胜')));
 });
 
+test('effectiveStats：未开哀兵必胜时，丢城历史不影响属性面板和实际伤害', () => {
+  const s = arena(fresh({ expansionIds: [] }));
+  const unit = place2(s, 'A', 'militia', 6, 6);
+  const target = place2(s, 'B', 'militia', 7, 6);
+  const base = effectiveStats(s, unit);
+  const damage = computeDamage(s, unit, target, false);
+  s.firstCityLost = 'A';
+  const stats = effectiveStats(s, unit);
+  assert.equal(stats.atk, base.atk);
+  assert.deepEqual(stats.atkItems, base.atkItems);
+  assert.equal(computeDamage(s, unit, target, false), damage);
+});
+
 test('effectiveStats：堑壕战让林地多 2 甲，并用扩展名标注来源', () => {
   const s = arena(fresh({ expansionIds: ['trench'] }));
   const spot = { x: 6, y: 6 };
