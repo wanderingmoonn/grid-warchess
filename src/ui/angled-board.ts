@@ -1,3 +1,4 @@
+import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
 import { cityTiles, isAirborne } from '../core/rules.ts';
 import type { PlayerView } from '../core/fog.ts';
@@ -158,7 +159,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   /** 已探索的格子与当前视野内的格子之间保留明显对比。 */
   const FOG_SHADE = 'rgba(13, 20, 28, 0.54)';
   const FOG_CITY_SHADE = 'rgba(13, 20, 28, 0.50)';
-  /** 浓雾蔽野未知区域的「暗幕高墙」高度：高于高山雪顶(z≈41)，前沿紧邻可见格时做两级缓降防遮挡 */
+  /** 浓雾蔽野未知区域的「暗幕高墙」高度，前沿紧邻可见格时分级降低 */
   const BLACKOUT_WALL_Z = 46;
   const BLACKOUT_EDGE_Z = 37;
   const BLACKOUT_FRONT2_Z = 27;
@@ -905,6 +906,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     view: PlayerView;
     field: ReturnType<typeof terrainElevation>;
   } | undefined;
+  let crestCache: { view: PlayerView; field: ReturnType<typeof mountainCrests> } | undefined;
   const terrainTones = new Map<string, string>();
 
   function projectTerrainSurface(x: number, y: number, levels: readonly number[]): TerrainSurface {
@@ -2241,100 +2243,77 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
   }
 
-  /**
-   * 块面感低多边形山体（《陷阵之志》Into the Breach 厚重折面岩块风格）：
-   * 放弃细碎针状尖刺，改用宽底、厚肩、带平缓刀脊线的多面体花岗岩巨岩，
-   * 大块面明暗对比干净利落，在 16×16 与 32×32 下都具备极佳的块面雕塑感。
-   */
-  function drawAlpineMassif(
-    ctx: CanvasRenderingContext2D,
-    pt: (u: number, v: number, dz?: number) => Point,
-    cu: number,
-    cv: number,
-    ru: number,
-    rv: number,
-    peakH: number,
-    snowCap: boolean,
-    skew = 0,
-  ): void {
-    // 宽厚六边形岩基（稳稳咬合山盘底座）
-    const bN = pt(cu - ru * 0.12, cv - rv, 0);
-    const bNE = pt(cu + ru * 0.82, cv - rv * 0.50, 0);
-    const bE = pt(cu + ru, cv + rv * 0.22, 0);
-    const bS = pt(cu + ru * 0.10, cv + rv, 0);
-    const bSW = pt(cu - ru * 0.80, cv + rv * 0.52, 0);
-    const bW = pt(cu - ru, cv - rv * 0.20, 0);
-
-    // 宽脊双峰顶（形成有厚度的山脊顶棱，而不是一根针尖）
-    const crestNW = pt(cu - ru * (0.22 - skew), cv - rv * 0.18, peakH);
-    const crestSE = pt(cu + ru * (0.16 + skew), cv + rv * 0.14, peakH * 0.90);
-    // 两侧山肩折点（塑造《陷阵之志》式的阶梯岩肩）
-    const ledgeW = pt(cu - ru * 0.56, cv + rv * 0.18, peakH * 0.52);
-    const ledgeE = pt(cu + ru * 0.54, cv - rv * 0.16, peakH * 0.48);
-
-    // 1. 西北迎光主岩面（大面积亮灰花岗岩）
-    polygon(ctx, [bW, bN, crestNW, ledgeW], '#c2cdd8');
-    // 2. 东北侧坡过渡面
-    polygon(ctx, [bN, bNE, ledgeE, crestNW], '#96a4b3');
-    // 3. 西南受光前坡与山肩面（中亮板岩）
-    polygon(ctx, [bW, ledgeW, crestSE, bS, bSW], '#9ca9b7');
-    polygon(ctx, [ledgeW, crestNW, crestSE], '#b0bcc9');
-    // 4. 东南与正东背光陡壁（深冷岩石暗面）
-    polygon(ctx, [crestNW, ledgeE, bE, bS, crestSE], '#627181');
-    polygon(ctx, [ledgeE, bNE, bE], '#515f6e');
-
-    // 5. 山脊浅雪/亮石英岩冠（大块几何折面，干净醒目）
-    if (snowCap && peakH >= 12) {
-      const sW = pt(cu - ru * 0.44, cv - rv * 0.04, peakH * 0.62);
-      const sN = pt(cu - ru * 0.10, cv - rv * 0.44, peakH * 0.64);
-      const sS = pt(cu + ru * 0.04, cv + rv * 0.34, peakH * 0.60);
-      const sE = pt(cu + ru * 0.38, cv + rv * 0.00, peakH * 0.58);
-      polygon(ctx, [sW, sN, crestNW, crestSE, sS], '#edf2f7');
-      polygon(ctx, [sN, sE, crestSE, crestNW], '#c5d0dc');
-    }
-
-    // 6. 干净利落的岩棱高光线
-    strokeLine(ctx, bN, crestNW, '#f2f6fa90', 0.9);
-    strokeLine(ctx, crestNW, crestSE, '#f5f8fb', 1.1);
-    strokeLine(ctx, crestSE, bS, '#414d5966', 0.85);
+  interface MountainVertex {
+    u: number;
+    v: number;
+    z: number;
+    point: Point;
+    aboveSnow: number;
   }
 
-  /**
-   * 高山建模（《陷阵之志》厚重块面岩山风格）：
-   * 每格以一座饱满厚重的低多边形主山体为核心，辅以一块侧翼岩肩，
-   * 块面舒展、山脊硬朗，既有高山不可通行的威压感，又与整体微缩沙盘风格高度协调。
-   */
-  function paintMountainArt(
-    ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, surface?: TerrainSurface,
-  ): void {
-    const h = tileHash(x, y, 53);
-    const pt = (u: number, v: number, dz = 0): Point => terrainArtPoint(x, y, elevation, surface, u, v, dz);
+  interface MountainSurface {
+    rim: Point[];
+    faces: { points: Point[]; shade: number; snow: Point[]; order: number }[];
+  }
 
-    // 1. 高山岩盘基座与外缘亮坎
-    paintTerrainTop(ctx, x, y, elevation, '#7f8c9a', '#3f4a5633', surface);
-    if (!surface && heightAt(state, x - 1, y) < elevation) {
-      strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#c4cfd9', 1.25);
+  function projectMountain(
+    x: number, y: number, elevation: number, ground: TerrainSurface | undefined, tile: MountainCrest,
+  ): MountainSurface {
+    const vertex = ([u, v, lift]: CrestVertex): MountainVertex => {
+      const floor = ground ? sampleTerrainElevation(ground.levels, u, v) : elevation;
+      const z = floor + lift;
+      const sx = x + u, sy = y + v;
+      const extraSnowHeight = Math.max(0, tile.peakLift - 28.5) * 0.7;
+      const snowline = 45.4 + extraSnowHeight
+        + Math.sin(sx * 2.1 + sy * 0.68) * 1.7 + Math.cos(sx * 0.73 - sy * 2.35) * 1.15;
+      return { u, v, z, aboveSnow: z - snowline, point: project(x + u, y + v, z) };
+    };
+    const summit = vertex(tile.center);
+    const rim = tile.rim.map(vertex);
+    const faces = rim.map((a, i) => {
+      const b = rim[(i + 1) % rim.length]!;
+      const vertices = [summit, a, b];
+      const ax = a.u - summit.u, ay = a.v - summit.v, az = (a.z - summit.z) / LIFT_PER_TILE;
+      const bx = b.u - summit.u, by = b.v - summit.v, bz = (b.z - summit.z) / LIFT_PER_TILE;
+      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+      const lit = (-0.48 * nx - 0.56 * ny + 0.68 * nz) / Math.hypot(nx, ny, nz);
+      const shade = Math.max(0, Math.min(5, Math.round((lit + 0.14) * 4.8)));
+      const snow: Point[] = [];
+      for (let j = 0; j < vertices.length; j++) {
+        const start = vertices[j]!;
+        const end = vertices[(j + 1) % vertices.length]!;
+        if (start.aboveSnow >= 0) snow.push(start.point);
+        if ((start.aboveSnow >= 0) === (end.aboveSnow >= 0)) continue;
+        const t = start.aboveSnow / (start.aboveSnow - end.aboveSnow);
+        snow.push(project(
+          x + start.u + (end.u - start.u) * t,
+          y + start.v + (end.v - start.v) * t,
+          start.z + (end.z - start.z) * t,
+        ));
+      }
+      // Elevation brings a surface toward the eye even when its ground cell is behind another face.
+      const depth = camForward(x + (summit.u + a.u + b.u) / 3, y + (summit.v + a.v + b.v) / 3) * metrics.cosP
+        + (summit.z + a.z + b.z) / (3 * LIFT_PER_TILE) * metrics.sinP;
+      return { points: vertices.map(p => p.point), shade, snow, order: depth };
+    });
+    faces.sort((a, b) => a.order - b.order);
+    return { rim: rim.map(vertex => vertex.point), faces };
+  }
+
+  const mountainRock = ['#5c6c7d', '#6a7b8e', '#798b9b', '#8899a9', '#97a7b7', '#a8b6c5'] as const;
+  const mountainSnow = ['#a8b7c6', '#b4c2cf', '#c0ccd7', '#cbd6df', '#d6e0e7', '#e1e9ef'] as const;
+
+  function paintMountainSurface(ctx: CanvasRenderingContext2D, mountain: MountainSurface): void {
+    for (const { points, shade, snow } of mountain.faces) {
+      const rock = mountainRock[shade]!;
+      polygon(ctx, points, rock, rock, 0.48);
+      if (snow.length >= 3) polygon(ctx, snow, mountainSnow[shade]!, mountainSnow[shade]!, 0.36);
     }
-    if (!surface && heightAt(state, x, y - 1) < elevation) {
-      strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), '#b4c0cc', 1.15);
-    }
-
-    // 统计四邻高山，处于山脉腹地的山体略微抬高主脊，形成自然的山脉主峰层次
-    const mtnNeighbors =
-      Number(at(state, x, y - 1) === 'mountain') +
-      Number(at(state, x - 1, y) === 'mountain') +
-      Number(at(state, x + 1, y) === 'mountain') +
-      Number(at(state, x, y + 1) === 'mountain');
-    const boost = mtnNeighbors >= 2 ? 2.2 : mtnNeighbors === 1 ? 1.0 : 0;
-
-    // 2. 每格塑造一座完整、宽底、带阶梯岩肩的低多边形块面主山体（避免一格多峰造成的细碎感）
-    const variant = h % 3;
-    if (variant === 0) {
-      drawAlpineMassif(ctx, pt, 0.48, 0.50, 0.46, 0.44, 14.5 + boost, true, -0.04);
-    } else if (variant === 1) {
-      drawAlpineMassif(ctx, pt, 0.51, 0.47, 0.45, 0.44, 15.2 + boost, true, 0.04);
-    } else {
-      drawAlpineMassif(ctx, pt, 0.49, 0.51, 0.46, 0.45, 14.8 + boost, true, 0.0);
+    if (cam.topDown) {
+      for (let i = 0; i < mountain.rim.length; i++) {
+        const next = (i + 1) % mountain.rim.length;
+        strokeLine(ctx, mountain.rim[i]!, mountain.rim[next]!, '#3c465930', 0.7);
+      }
     }
   }
 
@@ -2916,6 +2895,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function paintTerrain(
     ctx: CanvasRenderingContext2D, x: number, y: number, state: GameState, dark: boolean,
     mesh: HillProjection | undefined, surface: TerrainSurface | undefined, elevationField: ReturnType<typeof terrainElevation> | undefined,
+    mountain: MountainSurface | undefined,
   ): void {
     const terrain = at(state, x, y) ?? 'plain';
     const elevation = heightAt(state, x, y);
@@ -2956,7 +2936,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       fogDim = dark;
       try {
         if (terrain === 'forest') paintForestArt(ctx, x, y, elevation, state, surface);
-        else paintMountainArt(ctx, x, y, elevation, state, surface);
+        else if (mountain) paintMountainSurface(ctx, mountain);
+        else paintTerrainTop(ctx, x, y, elevation, '#7f8c9a', '#3f4a5633', surface);
       } finally {
         fogDim = false;
       }
@@ -3926,6 +3907,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         return view.terrainHidden && view.rememberedTiles.has(index) ? 2 : 0;
       };
       boardSeams = terrainSeams(terrain, exposure, cityCellIds, relief === null);
+      if (crestCache?.view !== view) {
+        // Ordinary fog dims terrain that is already public. Blackout uses remembered terrain only.
+        const crestExposure = (index: number): TerrainExposure => exposure(index) || (view.terrainHidden ? 0 : 2);
+        crestCache = { view, field: mountainCrests(terrain, crestExposure, cityCellIds) };
+      }
       if (relief === 'slope' && elevationCache?.view !== view) {
         const field = terrainElevation(terrain, exposure, type => heights[type] ?? 0, cityCellIds);
         elevationCache = { view, field };
@@ -3962,7 +3948,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const mesh = slope ? projectHillSlope(x, y, elevation, slope) : undefined;
         const levels = elevationField?.[index];
         const surface = levels ? projectTerrainSurface(x, y, levels) : undefined;
-        const top = surface?.rim ?? mesh?.rim ?? rhombus(x, y, 1, elevation);
+        const crest = crestCache.field[index];
+        const mountain = crest ? projectMountain(x, y, elevation, surface, crest) : undefined;
+        const top = mountain?.rim ?? surface?.rim ?? mesh?.rim ?? rhombus(x, y, 1, elevation);
         const cellSides = sidesAt(x, y, 1);
 
         if (isWaterTerrain(cellTerrain)) {
@@ -4026,7 +4014,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             if (dark) polygon(targetCtx, top, FOG_SHADE);
           }
         } else {
-          paintTerrain(targetCtx, x, y, terrain, dark, mesh, surface, elevationField);
+          paintTerrain(targetCtx, x, y, terrain, dark, mesh, surface, elevationField, mountain);
         }
 
         // 若背风侧紧邻高耸暗幕高墙，投下一道柔和墙影以突出高度落差
@@ -4040,7 +4028,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           }
         }
 
-        const patches = (surface ?? mesh)?.patches;
+        const patches = mountain?.faces ?? (surface ?? mesh)?.patches;
         if (patches) {
           for (const { points } of patches) faces.push({ cell: { x, y }, points });
         } else {
@@ -4342,6 +4330,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       motionEffects = undefined;
       sceneCache = undefined;
       elevationCache = undefined;
+      crestCache = undefined;
       overlays.length = 0;
       extraHits.clear();
       cellSurfaces.clear();

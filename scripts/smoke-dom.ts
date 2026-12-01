@@ -73,6 +73,7 @@ import { createBoardViewport } from '../src/ui/board-viewport.ts';
 import { createBoardFaceIndex } from '../src/ui/board-face-index.ts';
 import { terrainSeams } from '../src/ui/terrain-transitions.ts';
 import { sampleTerrainElevation, terrainElevation } from '../src/ui/terrain-elevation.ts';
+import { mountainCrests } from '../src/ui/mountain-crest.ts';
 import { createBoardTactics } from '../src/ui/board-tactics.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
@@ -234,6 +235,34 @@ check('连续高程对齐共边和格心，避开桥、地基和未知地形', (
   assert.deepEqual(terrainElevation(grid, exposure, height, foundations), fog);
 });
 
+
+check('高山每片一个主峰，按面积增高并在迷雾与地基边界断开', () => {
+  const w = 16, h = 10;
+  const tiles: GameState['tiles'] = Array.from({ length: w * h }, (_, i) => {
+    const x = i % w, y = Math.floor(i / w);
+    const mountain = (x < 3 && y < 3) || (x >= 5 && x < 14 && y < 9);
+    return { terrain: mountain ? 'mountain' : 'plain', cityId: null };
+  });
+  const grid = { w, h, tiles };
+  const field = mountainCrests(grid, () => 1, new Map());
+  const small = field.filter((crest, i) => crest && i % w < 3);
+  const large = field.filter((crest, i) => crest && i % w >= 5);
+  for (const [group, area, lift] of [[small, 9, 22.15], [large, 81, 43.45]] as const) {
+    assert.equal(group.length, area);
+    assert.equal(group.filter(crest => Math.abs(crest!.center[2] - lift) < 1e-8).length, 1);
+    assert.ok(group.every(crest => crest!.center[2] <= lift + 1e-8));
+  }
+  assert.equal(field[0]?.rim[3]?.[2], field[1]?.rim[7]?.[2], '同一山体共用格边高度');
+
+  const exposure = (i: number) => i === 0 ? 0 : i === 2 ? 2 : 1;
+  const foundations = new Map([[w + 1, 'city']]);
+  const fogged = mountainCrests(grid, exposure, foundations);
+  assert.equal(fogged[0], undefined);
+  assert.equal(fogged[w + 1], undefined);
+  assert.equal(fogged[1]?.rim[3]?.[2], 0, '可见格与记忆格的岩面分别计算');
+  tiles[0]!.terrain = 'plain';
+  assert.deepEqual(mountainCrests(grid, exposure, foundations), fogged);
+});
 
 /** 模拟关页，让断言检查实际写入浏览器的那一份存档。 */
 function durableMatchText(w: JSDOM['window']): string | null {

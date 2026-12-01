@@ -15,7 +15,8 @@ const TAU = Math.PI * 2;
 /** 战术长焦透视焦距系数：近大远小约 1.28:1，彻底消除平行边正交“近小远大”错觉，同时避免广角畸变 */
 const PERSP_FOCAL_RATIO = 3.2;
 const BOARD_FLOOR_REF = -13;
-const BOARD_CEIL_REF = 46;
+// High mountain groups can rise 54 units above their 25-unit base.
+const BOARD_CEIL_REF = 80;
 
 export interface PerspectiveMetrics {
   w: number;
