@@ -67,6 +67,7 @@ import { UNIT_TYPES } from './core/config.ts';
 import type { LevelDef } from './core/level.ts';
 import { playerView, viewOnBoard } from './core/fog.ts';
 import { projectBoardOverlays } from './ui/board-overlays.ts';
+import { clearBoardTargeting, createBoardOperation } from './ui/board-operation.ts';
 import { newHeatCells, visibleHeat } from './core/heat.ts';
 import type { PlayerView } from './core/fog.ts';
 import {
@@ -153,7 +154,7 @@ import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
 import { actionFeedback, combatCuesHtml, combatForecastHtml, combatResultCues, forecastCombat } from './ui/combat-feedback.ts';
-import type { CombatAction, CombatCue, CombatForecast } from './ui/combat-feedback.ts';
+import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
 import { boardIdOf, boardOf, boardStateOf, boardState, EARTH, hasBoard, idxOn, tileOn } from './core/board.ts';
@@ -260,7 +261,7 @@ applyUiLayout();
 window.addEventListener(UI_LAYOUT_EVENT, () => {
   clearCombatPreview();
   clearActionFeedback();
-  combatInspectMode = false;
+  boardOperation.combatInspectMode = false;
   boardViewport.markBoardDirty();
   render();
 });
@@ -272,31 +273,7 @@ installUiConsole();
 initUnitArt();
 initTerrainArt();
 
-
-/**
- * 非空时表示某个英雄正在等玩家选技能目标。
- *
- * `targeting` 必须一起记下来：方向型技能只有四邻可以点，选点型（传送阵）
- * 则是全图任意格。以前这里只存 unitId/skillId，所有技能都按"四邻热区"处理，
- * 于是「挪移」只能往身边一格挪——技能数据里的 `targeting: 'point'` 白写了。
- */
-let pendingSkill:
-  | { unitId: string; skillId: string; targeting: 'point' | 'direction'; input?: string }
-  | null = null;
-
-/**
- * 上一次悬停预览过的落点（"x,y"）。只在全图选点时用：同一格里反复 mousemove
- * 不必重算一遍预览，棋盘也不用跟着重绘。
- */
-let skillAimKey = '';
-
-/**
- * 非空时表示某台装甲正在等玩家给设备选落点（弹射钩索）。
- *
- * 和 `pendingSkill` 是同一个套路，但不合并：技能有冷却/连发这一整套要处理，
- * 设备只有"选一格"。合成一个字段之后，"取消"该退回哪一层就说不清了。
- */
-let pendingDevice: { unitId: string; deviceId: string } | null = null;
+const boardOperation = createBoardOperation();
 
 /**
  * 邀请链接：在当前地址上加 `?room=CODE`。
@@ -933,54 +910,10 @@ let aimTiles: number[] = [];
 /** 技能波及范围格子 */
 let skillThreatTiles: number[] = [];
 let siege: string[] = [];
-/** 非空时表示某个建造单位正在选址 */
-let buildPlan: { unitId: string; type: string } | null = null;
-/**
- * 非空时表示"正在给这一船选下水的位置"。
- *
- * 临水的城常常挨着好几片水（城角一片湖、另一侧一条河），以前只能从
- * 列表里的第一格下水——想让它从另一侧绕过去，唯一的办法是先把那格水填了。
- * 现在点水军的产兵按钮先"上膛"，棋盘上把能下水的格点亮，点哪格就从哪格出。
- */
-let spawnPlan: {
-  cityId?: string;
-  campId?: string;
-  type: string;
-  cells: number[];
-} | null = null;
-/** 非空时表示这条船正在等人上船（值是船的 id） */
-let loadPlan: string | null = null;
-/** 非空时表示这条船正在找地方下船（值是船的 id） */
-let unloadPlan: string | null = null;
 let handoffOpen = false;
-/**
- * 强制模式：**扣住**的，不是"上膛一次"。
- *
- * 早先这里是"点一下按钮 = 给下一次点击换一种解释，然后自动卸下"。实战里
- * 这条最坑人：强制移动往往要连点几下（先往桥上挪、再挪到桥中间、发现走错了
- * 换一格），而第二下点击就已经回到普通语义——那一下要是点在别的单位上，
- * 手上的兵就被换掉了，"强制"这件事还没做完，先被自己的操作打断。
- * 飞行单位最明显：它停在敌人头顶，脚底下那格永远压着一个单位，
- * 第二下点击必定选中敌人，飞行的走位就此断在半路。
- *
- * 现在按"模式"来：点按钮进入并**保持**，期间棋盘的点击只按这一个动词解释
- * （不选中、不下别的指令），再点同一个按钮才退出。按住 Alt/Shift 仍然是
- * 一次性的修饰键，两边互不干扰——老玩家的手感不动。
- */
-let forceMode: 'move' | 'attack' | null = null;
-let combatAim: { forecast: CombatForecast; source: GameState; sourceFog: boolean; sourceBoard: string; pinned: boolean } | null = null;
-let combatInspectMode = false;
 let touchCombatInput = false;
 let confirmingCombat = false;
 let actionFeedbackTimer = 0;
-/**
- * 同一格上压着好几个东西时的轮换位置。
- *
- * 为什么需要它：兵站在自己的塔上、飞行单位停在敌人头顶，点这一格
- * 永远只会命中 DOM 最上面那一个，下面那个就再也选不中——而"选中它"
- * 是拆塔、驻军、看属性的前提。连点同一格 = 往下翻一层。
- */
-let pickState: { key: number; ids: string[]; index: number } | null = null;
 
 /** AI 每一步之间的停顿，三档：慢、快、极快（0 = 不等，但仍然让出主线程） */
 const AI_SPEED_MS = [180, 70, 0];
@@ -1317,7 +1250,7 @@ function panelInput(known?: PlayerView): PanelInput {
     actionQuery,
     actionFilter,
     logSide: logScope(),
-    spawnPick: spawnPlan ? { type: spawnPlan.type } : null,
+    spawnPick: boardOperation.spawnPlan ? { type: boardOperation.spawnPlan.type } : null,
     /*
      * 复盘时侧栏必须按"别人的棋"渲染。
      *
@@ -1337,8 +1270,8 @@ function panelInput(known?: PlayerView): PanelInput {
     // 热座：底栏那颗按钮变成「提交作战计划」，两边都交完才开推
     planHotseat: commanderHotseat(),
     planReady: state.orderReady?.[me()] === true,
-    forceMode,
-    combatInspectMode,
+    forceMode: boardOperation.forceMode,
+    combatInspectMode: boardOperation.combatInspectMode,
     combatTargetCount: targets.length + siege.length,
     report: reportPanel(),
     /*
@@ -1528,9 +1461,9 @@ function renderPaintedCells(cells: number[]): void {
 }
 
 function render(): void {
-  if (combatAim && (combatAim.source !== state || combatAim.sourceFog !== state.fog || combatAim.sourceBoard !== activeBoardId ||
-    combatAim.forecast.action.unitId !== selectedUnitId() || state.config.commanderMode || godMode() || forceMode === 'move' ||
-    !myTurn() || watching() || replay || starOpen || buildPlan || pendingSkill || spawnPlan || loadPlan || unloadPlan)) {
+  if (boardOperation.combatAim && (boardOperation.combatAim.source !== state || boardOperation.combatAim.sourceFog !== state.fog || boardOperation.combatAim.sourceBoard !== activeBoardId ||
+    boardOperation.combatAim.forecast.action.unitId !== selectedUnitId() || state.config.commanderMode || godMode() || boardOperation.forceMode === 'move' ||
+    !myTurn() || watching() || replay || starOpen || boardOperation.buildPlan || boardOperation.pendingSkill || boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan)) {
     clearCombatPreview();
   }
   ensureArtIndex();
@@ -1541,7 +1474,7 @@ function render(): void {
   renderDraft();
   // 全图选点模式（传送阵）：整张图都是落点，用十字光标说明"这里能点"。
   // 不逐格染红——`.tile.aim` 是红斜纹，铺满全图就没法看了。
-  boardEl.classList.toggle('aim-point', pendingSkill?.targeting === 'point');
+  boardEl.classList.toggle('aim-point', boardOperation.pendingSkill?.targeting === 'point');
   // 顶栏可能被整块重建（换局、导入存档），观战人数不在对局状态里，
   // 重建之后要补写一次；不补的话它会一直空着，直到下一次心跳。
   setWatchCount(roomPolling.watchCount);
@@ -1567,7 +1500,7 @@ function render(): void {
   const selected = selectedUnit(state);
   boardEl.classList.toggle('combat-readable', currentUiLayout(document.documentElement) === 'refined' && !!selected &&
     selected.owner === me() && myTurn() && !watching() && !replay && !godMode() &&
-    !state.config.commanderMode && !pendingSkill && !forceMode && !buildPlan && !spawnPlan && !loadPlan && !unloadPlan);
+    !state.config.commanderMode && !boardOperation.pendingSkill && !boardOperation.forceMode && !boardOperation.buildPlan && !boardOperation.spawnPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan);
   // 复盘里选中只用来"看这张卡"：可达格与攻击目标一律不画，否则看起来像能操作
   const threat =
     !replay &&
@@ -1576,7 +1509,7 @@ function render(): void {
     // 限定地球会让月面上的兵永远看不到"我这一步能威胁到哪"。
     selected.owner === state.current &&
     !selected.acted &&
-    !pendingSkill
+    !boardOperation.pendingSkill
       ? Array.from(threatTiles(state, selected))
       : [];
 
@@ -1680,15 +1613,15 @@ function render(): void {
 
   // 强制模式的横幅。文字只在档位变了才写一次：每帧重写一遍是白干活，
   // 也会让读屏软件把同一句话反复念。
-  if (forceMode && state.config.godMode !== true) {
+  if (boardOperation.forceMode && state.config.godMode !== true) {
     // 沙盒里点棋盘是"落子"，走的不是这条分支，横幅在那儿没有意义
     const text =
-      forceMode === 'move'
+      boardOperation.forceMode === 'move'
         ? '强制移动：点可达格就走上去 · 再点按钮退出'
         : '强制攻击：点目标就开火（含身下那个）· 再点按钮退出';
     forceFlagEl.hidden = false;
     if (forceFlagEl.textContent !== text) forceFlagEl.textContent = text;
-    if (forceFlagEl.dataset.mode !== forceMode) forceFlagEl.dataset.mode = forceMode;
+    if (forceFlagEl.dataset.mode !== boardOperation.forceMode) forceFlagEl.dataset.mode = boardOperation.forceMode;
   } else {
     forceFlagEl.hidden = true;
   }
@@ -1925,8 +1858,8 @@ function switchBoard(id: BoardId): void {
    */
   selection = { kind: 'none' };
   pendingMovePath = null;
-  pendingSkill = null;
-  pendingDevice = null;
+  clearBoardTargeting(boardOperation);
+  clearBoardHighlights();
   /*
    * 切图**不动** `boardList.open`：玩家要"保持展开/关闭状态"。
    * 以前这里强制收起，于是"点完一座站想再点另一座"要重新展开一次——
@@ -2005,7 +1938,7 @@ function refreshSelection(): void {
    * 在月球上算一遍只会把地球那套高亮带过去（它们最终也会被 boardUiFor 清掉）。
    * 直接清空，省一次错误的寻路。
    */
-  if (activeBoardId !== EARTH && !pendingSkill) {
+  if (activeBoardId !== EARTH && !boardOperation.pendingSkill) {
     /*
      * 别的图也能走（第 8 步起的月面行动）：可达格由 `reachableTiles` 按
      * 单位所在的图算，索引也是那张图的索引，和渲染层对得上。
@@ -2025,16 +1958,16 @@ function refreshSelection(): void {
     return;
   }
 
-  if (pendingSkill) {
+  if (boardOperation.pendingSkill) {
     reach = [];
     targets = [];
     siege = [];
     aimTiles = []; 
     skillThreatTiles = [];
-    skillAimKey = '';
+    boardOperation.skillAimKey = '';
 
-    const caster = state.units.find(u => u.id === pendingSkill?.unitId);
-    const skillId = pendingSkill.skillId;
+    const caster = state.units.find(u => u.id === boardOperation.pendingSkill?.unitId);
+    const skillId = boardOperation.pendingSkill.skillId;
     const previewer = SKILL_PREVIEWERS[skillId];
 
     if (caster) {
@@ -2045,7 +1978,7 @@ function refreshSelection(): void {
        * 一千个格子全点亮会变成一片红海，什么也看不清。所以这里只清空高亮，
        * 落点范围改由鼠标悬停时现算（见 boardEl 上的 skillAimPreview）。
        */
-      if (pendingSkill.targeting === 'point') {
+      if (boardOperation.pendingSkill.targeting === 'point') {
         /*
          * 先点亮**可落点的范围圈**。
          *
@@ -2159,21 +2092,21 @@ function refreshSelection(): void {
   siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
 }
 
-function clearSelectionActions(): void {
-  clearCombatPreview();
-  combatInspectMode = false;
-  forceMode = null;
-  pickState = null;
-  buildPlan = null;
-  spawnPlan = null;
-  pendingSkill = null;
-  loadPlan = null;
-  unloadPlan = null;
+function clearBoardHighlights(): void {
   reach = [];
   targets = [];
   siege = [];
   aimTiles = [];
   skillThreatTiles = [];
+}
+
+function clearSelectionActions(): void {
+  clearCombatPreview();
+  boardOperation.combatInspectMode = false;
+  boardOperation.forceMode = null;
+  boardOperation.pickState = null;
+  clearBoardTargeting(boardOperation);
+  clearBoardHighlights();
 }
 
 function clearSelection(): void {
@@ -2218,7 +2151,7 @@ function computePlaceable(): number[] {
 
   // 水军选下水点：把能下水的几格点亮，点哪格就从哪格出。
   // 放在最前面——它是个"已经上膛"的操作，别的选择都该让位。
-  if (spawnPlan) return spawnPlan.cells;
+  if (boardOperation.spawnPlan) return boardOperation.spawnPlan.cells;
 
   // 蛋落位也复用这一层橙格：轮到我了、手里还有一枚蛋，就把可选格点亮。
   // 它比"点错了再弹提示"友好得多——玩家一眼就知道能放哪儿。
@@ -2228,8 +2161,8 @@ function computePlaceable(): number[] {
 
   // 下船选址复用同一层高亮（橙格 = 点这里）。两件事不会同时进行：
   // 一条船在等卸货时，不可能另有一个建造单位在选址。
-  if (unloadPlan) {
-    const ferry = state.units.find((u) => u.id === unloadPlan);
+  if (boardOperation.unloadPlan) {
+    const ferry = state.units.find((u) => u.id === boardOperation.unloadPlan);
     if (!ferry) return [];
     const view = viewNow().state;
     const board = boardStateOf(view, ferry);
@@ -2242,10 +2175,10 @@ function computePlaceable(): number[] {
     return out;
   }
 
-  if (!buildPlan) return [];
-  const builder = state.units.find((u) => u.id === buildPlan?.unitId);
+  if (!boardOperation.buildPlan) return [];
+  const builder = state.units.find((u) => u.id === boardOperation.buildPlan?.unitId);
   if (!builder) return [];
-  const def = state.unitTypes[buildPlan.type];
+  const def = state.unitTypes[boardOperation.buildPlan.type];
   if (!def) return [];
 
   // 高亮的含义是"点下去一定建得成"，所以不在这里另写一套判据，直接问规则。
@@ -2311,11 +2244,11 @@ function activeBoardView(view: PlayerView): PlayerView {
 function selectUnit(u: Unit): void {
   if (selectedUnitId() !== u.id) sideEl.scrollTop = 0;
   clearCombatPreview();
-  combatInspectMode = false;
+  boardOperation.combatInspectMode = false;
   sideDrawer.closeDesktopDock();
-  buildPlan = null;
-  loadPlan = null;
-  unloadPlan = null;
+  boardOperation.buildPlan = null;
+  boardOperation.loadPlan = null;
+  boardOperation.unloadPlan = null;
   selection = { kind: 'unit', id: u.id };
   refreshSelection();
   render();
@@ -2333,8 +2266,8 @@ function selectCamp(u: Unit): void {
     recruitQuery = '';
   }
   sideDrawer.closeDesktopDock();
-  buildPlan = null;
-  spawnPlan = null;
+  boardOperation.buildPlan = null;
+  boardOperation.spawnPlan = null;
   selection = { kind: 'unit', id: u.id, as: 'camp' };
   refreshSelection();
   render();
@@ -2348,10 +2281,10 @@ function selectCity(cityId: string): void {
     recruitQuery = '';
   }
   sideDrawer.closeDesktopDock();
-  buildPlan = null;
-  spawnPlan = null;
-  loadPlan = null;
-  unloadPlan = null;
+  boardOperation.buildPlan = null;
+  boardOperation.spawnPlan = null;
+  boardOperation.loadPlan = null;
+  boardOperation.unloadPlan = null;
   reach = [];
   targets = [];
   siege = [];
@@ -2874,7 +2807,7 @@ function dropHeatFlash(): void {
 }
 
 function clearCombatPreview(): void {
-  combatAim = null;
+  boardOperation.combatAim = null;
   combatPreviewEl.hidden = true;
   delete appEl.dataset.combatConfirm;
   if (boardEl.querySelector('.combat-cues[data-phase="preview"]')) paintCombatCues([]);
@@ -2921,25 +2854,25 @@ function showActionFeedback(message: string, cues: readonly CombatCue[] = []): v
 function showCombatPreview(action: CombatAction, pinned: boolean): boolean {
   if (!myTurn() || watching() || replay || state.config.commanderMode || godMode()) return false;
   const key = JSON.stringify(action);
-  if (combatAim?.source === state && combatAim.sourceFog === state.fog && combatAim.sourceBoard === activeBoardId &&
-    JSON.stringify(combatAim.forecast.action) === key) {
-    if (!pinned || combatAim.pinned) return true;
-    combatAim.pinned = true;
+  if (boardOperation.combatAim?.source === state && boardOperation.combatAim.sourceFog === state.fog && boardOperation.combatAim.sourceBoard === activeBoardId &&
+    JSON.stringify(boardOperation.combatAim.forecast.action) === key) {
+    if (!pinned || boardOperation.combatAim.pinned) return true;
+    boardOperation.combatAim.pinned = true;
   } else {
     const forecast = forecastCombat(viewNow(), me(), action);
     if (!forecast) return false;
-    combatAim = { forecast, source: state, sourceFog: state.fog, sourceBoard: activeBoardId, pinned };
+    boardOperation.combatAim = { forecast, source: state, sourceFog: state.fog, sourceBoard: activeBoardId, pinned };
   }
   const compact = currentUiLayout(document.documentElement) === 'refined';
   if (compact) {
     drawerEl.appendChild(combatPreviewEl);
-    paintCombatCues(combatAim.forecast.cues, 'preview');
+    paintCombatCues(boardOperation.combatAim.forecast.cues, 'preview');
   } else if (combatPreviewEl.parentElement !== boardWrapEl) {
     boardWrapEl.appendChild(combatPreviewEl);
   }
-  combatPreviewEl.innerHTML = combatForecastHtml(combatAim.forecast, combatAim.pinned, compact);
-  combatPreviewEl.hidden = compact && !combatAim.pinned;
-  if (compact && combatAim.pinned) appEl.dataset.combatConfirm = 'true';
+  combatPreviewEl.innerHTML = combatForecastHtml(boardOperation.combatAim.forecast, boardOperation.combatAim.pinned, compact);
+  combatPreviewEl.hidden = compact && !boardOperation.combatAim.pinned;
+  if (compact && boardOperation.combatAim.pinned) appEl.dataset.combatConfirm = 'true';
   actionFeedbackEl.hidden = true;
   return true;
 }
@@ -2952,7 +2885,7 @@ combatPreviewEl.addEventListener('click', (event) => {
     clearCombatPreview();
     return;
   }
-  const aim = combatAim;
+  const aim = boardOperation.combatAim;
   if (!aim || aim.source !== state || aim.sourceFog !== state.fog || aim.sourceBoard !== activeBoardId ||
     aim.forecast.action.unitId !== selectedUnitId()) {
     clearCombatPreview();
@@ -3032,7 +2965,7 @@ function dispatch(action: Action): boolean {
   }
 
   if ((action.type === 'ATTACK' || action.type === 'SIEGE') && !confirmingCombat &&
-    (touchCombatInput || combatInspectMode) && !godMode()) {
+    (touchCombatInput || boardOperation.combatInspectMode) && !godMode()) {
     const attacker = action.type === 'ATTACK' ? state.units.find((u) => u.id === action.unitId) : undefined;
     if (!attacker || !bridgeCombatTarget(state, attacker, action)) {
       if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
@@ -3073,7 +3006,7 @@ function dispatch(action: Action): boolean {
   }
   state = result.state;
   clearCombatPreview();
-  combatInspectMode = false;
+  boardOperation.combatInspectMode = false;
   if (feedbackBefore) {
     const feedbackAfter = viewNow();
     const message = actionFeedback(feedbackBefore, feedbackAfter, action);
@@ -3224,12 +3157,12 @@ function stackAt(x: number, y: number): Unit[] {
  */
 function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boolean): string | null {
   if (!coords) {
-    pickState = null;
+    boardOperation.pickState = null;
     return null;
   }
   const list = stackAt(coords.x, coords.y);
   if (list.length === 0) {
-    pickState = null;
+    boardOperation.pickState = null;
     return null;
   }
   const key = coords.y * state.w + coords.x;
@@ -3238,25 +3171,25 @@ function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boole
   if (preferTarget) {
     const hit = list.find((u) => targets.includes(u.id));
     if (hit) {
-      pickState = { key, ids, index: list.indexOf(hit) };
+      boardOperation.pickState = { key, ids, index: list.indexOf(hit) };
       return hit.id;
     }
   }
 
-  if (!pickState || pickState.key !== key) {
-    pickState = { key, ids, index: 0 };
+  if (!boardOperation.pickState || boardOperation.pickState.key !== key) {
+    boardOperation.pickState = { key, ids, index: 0 };
     return ids[0]!;
   }
   // 抓成局部常量再进闭包：TS 不会把模块级 let 的收窄带进回调，
   // 直接写 pickState.ids[i] 会被判成"可能是 null"
-  const cur = pickState;
+  const cur = boardOperation.pickState;
   const same = cur.ids.length === ids.length && ids.every((id, i) => id === cur.ids[i]);
   if (!same) {
-    pickState = { key, ids, index: 0 };
+    boardOperation.pickState = { key, ids, index: 0 };
     return ids[0]!;
   }
-  pickState.index = (pickState.index + 1) % ids.length;
-  return ids[pickState.index]!;
+  boardOperation.pickState.index = (boardOperation.pickState.index + 1) % ids.length;
+  return ids[boardOperation.pickState.index]!;
 }
 
 /** 强制移动走不上这一格时，说清楚是为什么——静默无反应比报错更让人困惑 */
@@ -3293,7 +3226,7 @@ function moveRefusal(coords: { x: number; y: number }): string {
 function forceSource(): string | null {
   if (!selectedUnitId()) return null;
   if (watching() || !myTurn() || state.config.commanderMode === true) return null;
-  if (buildPlan || loadPlan || unloadPlan || spawnPlan) return null;
+  if (boardOperation.buildPlan || boardOperation.loadPlan || boardOperation.unloadPlan || boardOperation.spawnPlan) return null;
   const u = selectedUnit(viewNow().state);
   if (!u || u.owner !== me()) return null;
   return u.id;
@@ -3399,7 +3332,7 @@ function onBoardClick(e: Event): void {
   const mouse = e instanceof MouseEvent ? e : null;
 
   // 0.1) 正在等待技能选点
-  if (pendingSkill && coords) {
+  if (boardOperation.pendingSkill && coords) {
     /*
      * 格号必须按**当前正在看的这张图**算。
      *
@@ -3409,7 +3342,7 @@ function onBoardClick(e: Event): void {
      * 表现就是**技能点不中任何格子**，连提示都没有。
      */
     const cell = idxOn(state, activeBoardId, coords.x, coords.y);
-    const { unitId, skillId, targeting } = pendingSkill;
+    const { unitId, skillId, targeting } = boardOperation.pendingSkill;
     const caster = state.units.find((u) => u.id === unitId);
     // 点自己脚下：全图选点时当作"取消"。技能那边会把"落点 = 自己"判成过载并
     // **照扣灵石**，玩家手一抖点到自家阵上就白亏 10 灵石，没必要。
@@ -3432,7 +3365,7 @@ function onBoardClick(e: Event): void {
         targetX: coords.x,
         targetY: coords.y,
         // 需要输入值的技能（钉头七箭书）：把"点按钮那一刻填的值"带进瞄准后的这一发
-        input: pendingSkill?.input,
+        input: boardOperation.pendingSkill?.input,
       });
 
       // 放完之后还放不放得出去：
@@ -3440,11 +3373,11 @@ function onBoardClick(e: Event): void {
       //   · 成功 + 次数/冷却已经不够     → 退出，回到普通操作
       //   · 失败（dispatch 已经 toast 了原因）→ 也退出，别让玩家困在一个必然失败的模式里
       if (!(ok && canRepeatSkill(unitId, skillId))) {
-        pendingSkill = null;
+        boardOperation.pendingSkill = null;
       }
     } else {
       // 方向型点到 4 格之外、或全图选点点到自己脚下：取消施法
-      pendingSkill = null;
+      boardOperation.pendingSkill = null;
       toast('已取消施法');
     }
     refreshSelection(); // 恢复常规的移动/攻击高亮
@@ -3453,9 +3386,9 @@ function onBoardClick(e: Event): void {
   }
 
   // 0.15) 正在等待设备选点（弹射钩索）
-  if (pendingDevice && coords) {
-    const { unitId, deviceId } = pendingDevice;
-    pendingDevice = null;
+  if (boardOperation.pendingDevice && coords) {
+    const { unitId, deviceId } = boardOperation.pendingDevice;
+    boardOperation.pendingDevice = null;
     const self = state.units.find((x) => x.id === unitId);
     // 点回自己脚下 = 放弃：钩索"落点等于原地"本来就是非法目标，
     // 与其让规则层回一句"已经在那一格了"，不如当取消。
@@ -3477,8 +3410,8 @@ function onBoardClick(e: Event): void {
     const board = boardOf(state, id);
     if (at.x < 0 || at.y < 0 || at.x >= board.w || at.y >= board.h) return;
 
-    if (buildPlan) {
-      const plan = buildPlan;
+    if (boardOperation.buildPlan) {
+      const plan = boardOperation.buildPlan;
       const built = dispatch({
         type: 'BUILD',
         unitId: plan.unitId,
@@ -3486,16 +3419,16 @@ function onBoardClick(e: Event): void {
         x: at.x,
         y: at.y,
       });
-      if (built) buildPlan = null;
+      if (built) boardOperation.buildPlan = null;
       refreshSelection();
       render();
       return;
     }
 
-    if (!replay && (forceMode === 'attack' || mouse?.shiftKey)) {
+    if (!replay && (boardOperation.forceMode === 'attack' || mouse?.shiftKey)) {
       const striker = forceSource();
       if (striker && fireAtBridge(striker, at)) return;
-      if (striker && forceMode === 'attack') {
+      if (striker && boardOperation.forceMode === 'attack') {
         toast('这一格没有能攻击的桥梁');
         return;
       }
@@ -3615,23 +3548,23 @@ function onBoardClick(e: Event): void {
   //
   // 这里**不能**再清 forceMode——旧语义"上膛一次、点一下就用掉"正是
   // "强制移动被别的交互打断"的根源（见 forceMode 的注释）。
-  const latched = forceMode;
+  const latched = boardOperation.forceMode;
   const wantMove = latched === 'move' || mouse?.altKey === true;
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
 
   // 0) 正在选下水点：点亮的格子就是答案，点别处就当取消。
   // 排在最前面，因为它是一个"已经上膛"的操作——这时候点棋盘的意思
   // 一定是"从这儿下水"，不该被下面任何一条选择逻辑抢走。
-  if (spawnPlan) {
+  if (boardOperation.spawnPlan) {
     const spot = coords ? idx(state, coords.x, coords.y) : -1;
-    if (coords && spot >= 0 && spawnPlan.cells.includes(spot)) {
-      const { cityId, campId, type } = spawnPlan;
-      spawnPlan = null;
+    if (coords && spot >= 0 && boardOperation.spawnPlan.cells.includes(spot)) {
+      const { cityId, campId, type } = boardOperation.spawnPlan;
+      boardOperation.spawnPlan = null;
       dispatch({ type: 'RECRUIT', cityId, unitId: campId, unitType: type, x: coords.x, y: coords.y });
       render();
       return;
     }
-    spawnPlan = null;
+    boardOperation.spawnPlan = null;
     render();
   }
 
@@ -3688,9 +3621,9 @@ function onBoardClick(e: Event): void {
     myTurn() &&
     !state.config.commanderMode &&
     unitId &&
-    !buildPlan &&
-    !loadPlan &&
-    !unloadPlan
+    !boardOperation.buildPlan &&
+    !boardOperation.loadPlan &&
+    !boardOperation.unloadPlan
   ) {
     const cell = idx(state, coords.x, coords.y);
     if (reach.includes(cell)) {
@@ -3727,7 +3660,7 @@ function onBoardClick(e: Event): void {
   const walkable = coords ? idx(state, coords.x, coords.y) : -1;
   const bridgeWalk =
     myTurn() && !watching() && !state.config.commanderMode &&
-    coords && unitId && !wantAttack && !buildPlan && !loadPlan && !unloadPlan &&
+    coords && unitId && !wantAttack && !boardOperation.buildPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan &&
     reach.includes(walkable)
       ? stackAt(coords.x, coords.y).find((u) => utype(state, u.type).bridges)
       : undefined;
@@ -3804,17 +3737,17 @@ function onBoardClick(e: Event): void {
   }
 
   // 正在选址：点哪儿就让建造者在那儿开工
-  if (buildPlan) {
+  if (boardOperation.buildPlan) {
     if (!coords) return;
     const ok = dispatch({
       type: 'BUILD',
-      unitId: buildPlan.unitId,
-      unitType: buildPlan.type,
+      unitId: boardOperation.buildPlan.unitId,
+      unitType: boardOperation.buildPlan.type,
       x: coords.x,
       y: coords.y,
     });
     if (ok) {
-      buildPlan = null;
+      boardOperation.buildPlan = null;
       render();
     }
     return;
@@ -3853,8 +3786,8 @@ function onBoardClick(e: Event): void {
   }
 
   // 1.5) 装卸模式：这两件事优先于"选中单位"
-  if (loadPlan) {
-    const ferry = state.units.find((u) => u.id === loadPlan);
+  if (boardOperation.loadPlan) {
+    const ferry = state.units.find((u) => u.id === boardOperation.loadPlan);
     const cargo = clickedUnitId ? state.units.find((u) => u.id === clickedUnitId) : null;
     /*
      * 贴身按**占地**算，不是锚点：2×2 的发射井锚点在左上角，
@@ -3868,18 +3801,18 @@ function onBoardClick(e: Event): void {
       distBetweenUnits(state, ferry, cargo) === 1
     ) {
       dispatch({ type: 'LOAD', unitId: ferry.id, cargoId: cargo.id });
-      loadPlan = null;
+      boardOperation.loadPlan = null;
       return;
     }
     if (ferry) {
       toast('点一个贴着船的己方陆军');
       return;
     }
-    loadPlan = null;
+    boardOperation.loadPlan = null;
   }
 
-  if (unloadPlan) {
-    const ferry = state.units.find((u) => u.id === unloadPlan);
+  if (boardOperation.unloadPlan) {
+    const ferry = state.units.find((u) => u.id === boardOperation.unloadPlan);
     if (ferry?.cargo?.length && coords && distToUnit(state, coords, ferry) === 1) {
       const cargoId = ferry.cargo[0]!.id;
       const ok = dispatch({
@@ -3889,7 +3822,7 @@ function onBoardClick(e: Event): void {
         x: coords.x,
         y: coords.y,
       });
-      unloadPlan = null;
+      boardOperation.unloadPlan = null;
       // 加强渡船：下船之后那个兵还能动（本回合没行动过的话），
       // 顺势把它选中——否则玩家看到的是"人都上岸了，但什么事都做不了"，
       // 得再点一次才知道它其实还亮着。
@@ -3901,7 +3834,7 @@ function onBoardClick(e: Event): void {
       toast('点船边一格空地');
       return;
     }
-    unloadPlan = null;
+    boardOperation.unloadPlan = null;
   }
 
   // 2) 点到了某个单位
@@ -4146,10 +4079,10 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
     case 'combat-aim': {
-      combatInspectMode = !combatInspectMode;
+      boardOperation.combatInspectMode = !boardOperation.combatInspectMode;
       clearCombatPreview();
       render();
-      if (combatInspectMode) toast('点一个红框目标查看交锋结果，确认后再攻击');
+      if (boardOperation.combatInspectMode) toast('点一个红框目标查看交锋结果，确认后再攻击');
       return;
     }
     case 'force-move':
@@ -4158,11 +4091,11 @@ function handleAction(act: string, el: HTMLElement): void {
       // 以前这两个按钮只有壳子，data-act 没有对应的分支——点下去什么都不会发生，
       // 等于把"强制"这件事彻底锁在 Alt/Shift 后面（触屏用户完全没有入口）。
       const want: 'move' | 'attack' = act === 'force-move' ? 'move' : 'attack';
-      forceMode = forceMode === want ? null : want;
+      boardOperation.forceMode = boardOperation.forceMode === want ? null : want;
       render();
-      if (forceMode === 'move') {
+      if (boardOperation.forceMode === 'move') {
         toast('强制移动：点可达格就走上去，再点一次按钮退出');
-      } else if (forceMode === 'attack') {
+      } else if (boardOperation.forceMode === 'attack') {
         toast('强制攻击：点目标就开火，再点一次按钮退出');
       } else {
         toast('已退出强制模式');
@@ -4288,7 +4221,7 @@ function handleAction(act: string, el: HTMLElement): void {
       const u = selectedUnit(state);
       const kind = u ? MODULES[mod]?.device : undefined;
       if (kind && deviceTargetOf(kind) === 'tile') {
-        pendingDevice = { unitId, deviceId: mod };
+        boardOperation.pendingDevice = { unitId, deviceId: mod };
         toast('在地图上点一个 3 格内的空地作为落点');
         refreshSelection();
         render();
@@ -4373,7 +4306,7 @@ function handleAction(act: string, el: HTMLElement): void {
           if (want && want !== activeBoardId && hasBoard(state, want)) switchBoard(want);
         }
 
-        pendingSkill = { unitId, skillId, targeting, input: inputValue };
+        boardOperation.pendingSkill = { unitId, skillId, targeting, input: inputValue };
         refreshSelection(); // 刷新高亮
         toast(
           targeting === 'point'
@@ -4430,7 +4363,7 @@ function handleAction(act: string, el: HTMLElement): void {
       if (def?.domain === 'water') {
         const cells = recruitSpawnCells(state, cityId, campId, type);
         if (cells.length > 1) {
-          spawnPlan = { cityId, campId, type, cells: cells.map((c) => c.y * state.w + c.x) };
+          boardOperation.spawnPlan = { cityId, campId, type, cells: cells.map((c) => c.y * state.w + c.x) };
           toast(`${def.name}：点一格亮起来的水面下水（再点一次别的兵种就取消）`);
           render();
           return;
@@ -4453,10 +4386,10 @@ function handleAction(act: string, el: HTMLElement): void {
       const type = el.dataset.type;
       if (!type || !unitId) return;
       // 再点一次同一个建筑等于取消
-      if (buildPlan && buildPlan.type === type) {
-        buildPlan = null;
+      if (boardOperation.buildPlan && boardOperation.buildPlan.type === type) {
+        boardOperation.buildPlan = null;
       } else {
-        buildPlan = { unitId, type };
+        boardOperation.buildPlan = { unitId, type };
         toast('点击高亮的空地开工');
       }
       render();
@@ -4467,9 +4400,9 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!unitId) return;
       const ferry = selectedUnit(state);
       if (!ferry || !holdOf(state.unitTypes[ferry.type])) return;
-      loadPlan = loadPlan ? null : ferry.id;
-      unloadPlan = null;
-      if (loadPlan) toast('点一个贴着船的己方陆军，让它上船');
+      boardOperation.loadPlan = boardOperation.loadPlan ? null : ferry.id;
+      boardOperation.unloadPlan = null;
+      if (boardOperation.loadPlan) toast('点一个贴着船的己方陆军，让它上船');
       render();
       return;
     }
@@ -4478,9 +4411,9 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!unitId) return;
       const ferry = selectedUnit(state);
       if (!ferry?.cargo || ferry.cargo.length === 0) return;
-      unloadPlan = unloadPlan ? null : ferry.id;
-      loadPlan = null;
-      if (unloadPlan) toast('点船边一格空地，让他们下船');
+      boardOperation.unloadPlan = boardOperation.unloadPlan ? null : ferry.id;
+      boardOperation.loadPlan = null;
+      if (boardOperation.unloadPlan) toast('点船边一格空地，让他们下船');
       render();
       return;
     }
@@ -8483,7 +8416,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
     }
   } else {
     clearCombatPreview();
-    combatInspectMode = false;
+    boardOperation.combatInspectMode = false;
     refreshSelection();
   }
   if (feedback && action) {
@@ -8949,9 +8882,9 @@ boardEl.addEventListener('pointerdown', (event) => {
 
 function previewHoveredCombat(event: MouseEvent): void {
   const unitId = selectedUnitId();
-  if (touchCombatInput || combatAim?.pinned || !unitId || !myTurn() || watching() || replay ||
-    state.config.commanderMode || godMode() || starOpen || pendingSkill || buildPlan ||
-    spawnPlan || loadPlan || unloadPlan || forceMode === 'move') return;
+  if (touchCombatInput || boardOperation.combatAim?.pinned || !unitId || !myTurn() || watching() || replay ||
+    state.config.commanderMode || godMode() || starOpen || boardOperation.pendingSkill || boardOperation.buildPlan ||
+    boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan || boardOperation.forceMode === 'move') return;
   const coords = coordsFromEvent(event);
   if (!coords) return;
   const known = viewNow();
@@ -8978,14 +8911,14 @@ boardEl.addEventListener('mousemove', (event) => {
   setAngledBoardHover(boardEl, coords);
   previewHoveredCombat(event);
   // 选点技能在斜俯视画布上同样实时预览落点
-  const pending = pendingSkill;
+  const pending = boardOperation.pendingSkill;
   if (pending && pending.targeting === 'point' && coords) {
     const key = `${coords.x},${coords.y}`;
-    if (key !== skillAimKey) {
+    if (key !== boardOperation.skillAimKey) {
       const caster = state.units.find((u) => u.id === pending.unitId);
       const previewer = SKILL_PREVIEWERS[pending.skillId];
       if (caster && previewer) {
-        skillAimKey = key;
+        boardOperation.skillAimKey = key;
         skillThreatTiles = previewer({
           state,
           view: boardStateOf(state, caster),
@@ -9000,14 +8933,14 @@ boardEl.addEventListener('mousemove', (event) => {
 
 boardWrapEl.addEventListener('mouseleave', () => {
   setAngledBoardHover(boardEl, null);
-  if (!combatAim?.pinned) clearCombatPreview();
+  if (!boardOperation.combatAim?.pinned) clearCombatPreview();
 });
 
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || document.querySelector('.modal-mask, .title-screen')) return;
-  if (!combatAim && !combatInspectMode) return;
+  if (!boardOperation.combatAim && !boardOperation.combatInspectMode) return;
   clearCombatPreview();
-  combatInspectMode = false;
+  boardOperation.combatInspectMode = false;
   render();
 });
 
@@ -9036,33 +8969,33 @@ boardEl.addEventListener('mouseout', (e) => {
  * 换格才重算：同一格里 mousemove 会连发几十次，没必要每次都跑一遍预览再重绘。
  */
 boardEl.addEventListener('mouseover', (e) => {
-  const pending = pendingSkill;
+  const pending = boardOperation.pendingSkill;
   if (!pending || pending.targeting !== 'point') return;
   const tile = (e.target as HTMLElement | null)?.closest<HTMLElement>('.tile');
   if (!tile) return;
   const x = Number(tile.dataset.x);
   const y = Number(tile.dataset.y);
   const key = `${x},${y}`;
-  if (key === skillAimKey) return;
+  if (key === boardOperation.skillAimKey) return;
 
   const caster = state.units.find((u) => u.id === pending.unitId);
   const previewer = SKILL_PREVIEWERS[pending.skillId];
   if (!caster || !previewer) return;
-  skillAimKey = key;
+  boardOperation.skillAimKey = key;
   skillThreatTiles = previewer({ state, view: boardStateOf(state, caster), self: caster, target: { x, y } });
   render();
 });
 
 boardEl.addEventListener('mouseout', (e) => {
-  if (!pendingSkill || pendingSkill.targeting !== 'point') return;
+  if (!boardOperation.pendingSkill || boardOperation.pendingSkill.targeting !== 'point') return;
   // 在格子之间移动不算离开棋盘：relatedTarget 还在棋盘里，预览就该留着
   const to = (e as MouseEvent).relatedTarget as Node | null;
   if (to && boardEl.contains(to)) return;
   // 离开棋盘不清空，而是退回"基础范围"（落点=自己）。技能还端着，
   // 射程就该一直看得见——清空会让人误以为技能已经取消了。
-  const caster = state.units.find((u) => u.id === pendingSkill!.unitId);
-  const previewer = SKILL_PREVIEWERS[pendingSkill.skillId];
-  skillAimKey = '';
+  const caster = state.units.find((u) => u.id === boardOperation.pendingSkill!.unitId);
+  const previewer = SKILL_PREVIEWERS[boardOperation.pendingSkill.skillId];
+  boardOperation.skillAimKey = '';
   skillThreatTiles =
     caster && previewer
       ? previewer({
