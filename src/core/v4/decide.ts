@@ -252,6 +252,62 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
   const gold = s.players[world.me]?.gold ?? 0;
   const keep = d.untilTurn;
 
+  /*
+   * ══════════════════════════════════════════════════════════════════════
+   * **守城时，如果有打空的城还差钱重建 → 这一手不采购**
+   * （阶段 8 问题 b，2026-12-01）
+   *
+   * 上面 `decide` 的 1.25 段已经把决定做成 `defend`（守军、走位一律不变），
+   * 这一段的**全部职责**是把钱封住：`save` + `cap = 金 − 重建费`。
+   *
+   * 为什么必须在这里而不是在上游判断"该不该守"：
+   * 守城这件事本身**不花钱**（人在动、不造兵），花钱的只有采购。
+   * 所以"守"和"攒钱"**不冲突**——冲突的只是"守的时候顺手造兵"。
+   * 拆开之后两边都对：城照样守，重建费也攒得住。
+   *
+   * 判据和 1.25 段是同一份（`world.ruins` + `ruinCost` + 付不起），不另算一遍。
+   * ══════════════════════════════════════════════════════════════════════
+   */
+  if (d.kind === 'defend' && world.ruins.length > 0) {
+    /*
+     * **付得起的时候也要留**（2026-12-01，实测踩的第二脚）。
+     *
+     * 第一版写的是"钱够了就不攒（那时应该是 `takeover` 了）"。`R-1-01` 实测不成立：
+     * T5 金 640 ≥ 203，于是这一手不封钱 → `army` 模式又买了一个火枪 →
+     * T7 只剩 460 → 再买 → 占城时刚好够，**但整个过程的钱一直在往兵上砸**。
+     *
+     * 真正该做的是：**只要还有一座打空的城没接，这一手就不采购**。
+     * "钱够了要不要去接"是 `takeover` 的判断，不是这一段的判断——
+     * 这一段只回答"花钱"这一件事。
+     */
+    let need = 0;
+    for (const ruin of world.ruins) {
+      /*
+       * ⚠️ **不看 `ruinThreats`**（2026-12-01 实测踩的）。
+       *
+       * `R-1-01` 里 c2 打空时，城下还剩 2 个戟兵（`u10/u11`）——`ruinThreats` 有值，
+       * 于是这里跳过、不算攒钱；可那两个守军**前线正在打**，不需要老家这边花钱。
+       *
+       * 正确的判断只有一件：**这笔重建费迟早要花**。
+       * "废墟上有没有敌人"是 `takeover` 的 `clear` 段管的（前线去打），不是"要不要攒钱"管的。
+       */
+      const cost = world.ruinCost(ruin);
+      if (need === 0 || cost < need) need = cost;
+    }
+    if (need > 0) {
+      const cap = Math.max(0, gold - need);
+      return {
+        ...d,
+        spend: {
+          mode: 'save',
+          cap,
+          untilTurn: keep,
+          why: `守 ${d.cityId ?? ''} 的同时留 ${need} 金重建打空的城：这一手最多花 ${cap}（现有 ${gold}）`,
+        },
+      };
+    }
+  }
+
   /* ① 攒钱：接管废墟、还在 save 或 enter 段（clear 段要打仗，照花） */
   if (d.kind === 'takeover' && d.stage !== 'clear') {
     const ruin = d.cityId ? s.cities.find((c) => c.id === d.cityId) : undefined;

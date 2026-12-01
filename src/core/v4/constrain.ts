@@ -2193,9 +2193,23 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
   const bridgePlan =
     !!city && (decision.kind === 'bridge' || decision.kind === 'press');
   const reserveGold = bridgePlan && city && world.needsBridge(city) ? bridgePrice : 0;
+  /*
+   * **`save` 就是"这一手不采购"**（阶段 8 问题 b，2026-12-01）。
+   *
+   * `R-1-01` 实测：T5 起 `spend.mode` 已经是 `save`、`cap = 金 − 重建费 = 437`，
+   * 但 `recruitAction` 把 `cap` 当成"**最多**能花 437"，于是照样买了 1 个农民 +
+   * 下一手又买了 3 个火枪——**钱全花在采购上，重建费没了**。
+   *
+   * "留 203 金给重建费"这句话的语义是**一分都不花**（钱留在账上，下一手还在），
+   * 不是"最多花 437"。所以 `save` 一律封到 0。
+   * `cap` 仍然算出来，保留它作为"重建费预算"的记录（面板和理由都用得着）。
+   *
+   * ⚠️ 这条**只改"已经在 save 的钱"**：`save` 的语义本来就是"这一期不花"，
+   * 之前之所以没做到，是 `cap` 被下游当成了额度。修的是这一处不一致。
+   */
   let spendCap: number | undefined =
     decision.spend.mode === 'save'
-      ? decision.spend.cap
+      ? 0
       : reserveGold > 0
         ? Math.max(0, (s.players[world.me]?.gold ?? 0) - reserveGold)
         : undefined;
