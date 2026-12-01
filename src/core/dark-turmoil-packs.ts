@@ -3292,7 +3292,6 @@ const HEIR_WITHDRAW: AbilityDef = {
   name: '避城',
   summary: `看到时代 ≤ ${WITHDRAW_ERA} 的敌方城市就撤离 ${WITHDRAW_TURNS} 个回合，退回沉眠地附近或暗影深处。`,
   group: 'move',
-  valueLabel: () => `见弱城撤离 ${WITHDRAW_TURNS} 回合`,
   hooks: {
     onTurnStart: [
       {
@@ -3343,7 +3342,6 @@ const KINDRED_CONVERT: AbilityDef = {
   name: '归附',
   summary: '在场上待够回合后变成一名**仆系**单位（场上仆系越多等得越久；变成三种里最少的那种）。',
   group: 'support',
-  valueLabel: () => '待够就变仆从',
   hooks: {
     onTurnStart: [
       {
@@ -3401,7 +3399,6 @@ function heirSummon(o: {
     name: o.name,
     summary: o.summary,
     group: 'support',
-    valueLabel: () => `每 ${o.every} 回合一个，上限 ${o.max}`,
     hooks: {
       onTurnStart: [
         {
@@ -3543,7 +3540,6 @@ const DARK_SOURCE: AbilityDef = {
   name: '黑暗之源',
   summary: '每 3 个自己的回合爬出一只黑蝗和一个诡异（每种上限 3）。',
   group: 'support',
-  valueLabel: () => '每 3 回合：黑蝗 + 诡异',
   hooks: {
     onTurnStart: [
       {
@@ -3647,7 +3643,6 @@ const TRANSCEND: AbilityDef = {
   name: '超脱',
   summary: '尸骸仙帝倒下时，在罐边以 0 岁、寿元减半、生命上限减半的状态复活；上限跌破底线后不再复活。',
   group: 'support',
-  valueLabel: () => '仙帝倒下就拉回来（每次更弱）',
 };
 
 /**
@@ -3663,7 +3658,6 @@ const KNOWLEDGE_POLLUTION: AbilityDef = {
   name: '知识污染',
   summary: `视野一半内的敌人都变成 1 不详 + 2 黑蝗；${STELE_RANK_GATE} 级以上的修士免疫。`,
   group: 'attack',
-  valueLabel: () => `视野 1/2 内污染`,
   hooks: {
     onTurnStart: [
       {
@@ -3789,7 +3783,6 @@ const SWIFT_AGING: AbilityDef = {
   name: '加速衰老',
   summary: '在沉眠地附近每回合老 1 岁，离开沉眠地加倍。年龄超过寿元就会死。',
   group: 'defense',
-  valueLabel: () => '沉眠地外衰老加倍',
   hooks: {
     onTurnStart: [
       {
