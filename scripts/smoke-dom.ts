@@ -71,6 +71,7 @@ import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
 import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
 import { createBoardViewport } from '../src/ui/board-viewport.ts';
 import { createBoardFaceIndex } from '../src/ui/board-face-index.ts';
+import { terrainSeams } from '../src/ui/terrain-transitions.ts';
 import { createBoardTactics } from '../src/ui/board-tactics.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
@@ -157,6 +158,29 @@ function check(name: string, fn: () => void): void {
     console.log(`  FAIL ${name}\n       ${err instanceof Error ? err.message : String(err)}`);
   }
 }
+
+check('地形衔接按共享边和视野分类生成，桥面和未知格保留原边界', () => {
+  const make = (tiles: GameState['tiles'][number]['terrain'][]) => ({
+    w: 2, h: 2, tiles: tiles.map(terrain => ({ terrain, cityId: null })),
+  });
+  const grid = make(['plain', 'hill', 'forest', 'bridge']);
+  const seams = terrainSeams(grid, () => 1, new Map());
+  assert.equal(seams[0]?.edges[0]?.shared, seams[1]?.edges[0]?.shared, '相邻格共用坡脚描述');
+  assert.equal(seams[1]?.edges[0]?.side, 'west');
+  assert.equal(seams[2]?.edges[0]?.shared.kind, 'woods');
+  assert.equal(seams[3], undefined, '桥头沿用原样');
+
+  const mixed = terrainSeams(grid, i => [1, 0, 2, 1][i]!, new Map());
+  assert.ok(mixed.every(value => value === undefined), '可见格与未知或记忆格不跨线衔接');
+  const buried = terrainSeams(grid, () => 2, new Map([[0, 'city']]));
+  assert.ok(buried.every(value => value === undefined), '城市地基保留完整');
+
+  const coast = make(['shallow', 'water', 'shallow', 'plain']);
+  assert.deepEqual(terrainSeams(coast, () => 1, new Map())[0]?.shoreCorners, ['south']);
+  assert.equal(terrainSeams(coast, i => i === 3 ? 0 : 1, new Map())[0], undefined,
+    '对角的未探明大陆不会改变岸线');
+});
+
 
 /** 模拟关页，让断言检查实际写入浏览器的那一份存档。 */
 function durableMatchText(w: JSDOM['window']): string | null {

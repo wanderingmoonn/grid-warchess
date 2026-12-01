@@ -7,6 +7,7 @@ import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
 import { hasAngledUnitArt, paintAngledUnit } from './angled-units.ts';
 import { uiMotionAllowed } from './theme.ts';
+import { edgePoint, terrainSeams, type EdgeSide, type GroundSeam, type TerrainSeams } from './terrain-transitions.ts';
 
 import {
   DEFAULT_ANGLED_CAMERA, BASE_SCALE, clampAngledCamera, projectRaw, computePerspectiveMetrics,
@@ -884,6 +885,44 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return heights[terrain] ?? 0;
   }
 
+  let boardSeams: Array<TerrainSeams | undefined> = [];
+
+  function paintSeamBand(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    elevation: number,
+    seams: TerrainSeams,
+    kind: GroundSeam,
+    width: number,
+    color: string,
+    roundedBankCorners = false,
+  ): void {
+    const corners = roundedBankCorners ? seams.shoreCorners : [];
+    if (!corners.length && !seams.edges.some(({ shared }) => shared.kind === kind)) return;
+    ctx.beginPath();
+    const trace = (side: EdgeSide, points: readonly (readonly [number, number])[]): void => {
+      for (const [i, [offset, inset]] of points.entries()) {
+        const [u, v] = edgePoint(side, offset, inset);
+        const p = project(x + u, y + v, elevation);
+        if (i === 0) ctx.moveTo(...p);
+        else ctx.lineTo(...p);
+      }
+      ctx.closePath();
+    };
+
+    // Fill all sides together to keep joined bands from accumulating opacity.
+    for (const { side, shared } of seams.edges) {
+      if (shared.kind !== kind) continue;
+      trace(side, [[0, 0], [1, 0], [1, width * 0.76], [0.55, width + shared.bend], [0, width * 0.76]]);
+    }
+    for (const side of corners) {
+      trace(side, [[0, 0], [width, 0], [width * 0.56, width * 0.48], [0, width]]);
+    }
+    ctx.fillStyle = fogDim ? dimFogColor(color) : color;
+    ctx.fill();
+  }
+
   function faceColors(terrain: Terrain, neighbor: Terrain | undefined): readonly [string, string, string] {
     if (!neighbor) return ['#695c4d', '#81745e', '#534638'];
     if (terrain === 'mountain') return ['#586675', '#6e7d8d', '#3e4854'];
@@ -914,6 +953,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     side: 'east' | 'west' | 'south' | 'north',
     neighbor: Terrain | undefined,
     dark: boolean,
+    softenFoot = false,
   ): Point[] {
     const [eastFill, southFill, edge] = faceColors(terrain, neighbor);
     const coolSide = side === 'east' || side === 'west';
@@ -959,7 +999,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         project(x1, y1, footZ),
         project(x1, y1, botZ),
         project(x0, y0, botZ),
-      ], side === 'east' ? '#7e643d' : '#93774c');
+      ], softenFoot ? (coolSide ? '#9c8254' : '#ad9364') : (side === 'east' ? '#7e643d' : '#93774c'));
       strokeLine(ctx, project(x0, y0, upperZ), project(x1, y1, upperZ), '#6e563455', 0.75);
     } else if (terrain === 'plateau') {
       // 台地石灰岩层理峭壁：顶部厚实灰白盖岩层 + 中段水平沉积岩带 + 底部深灰褐岩脚与细垂直节理
@@ -1091,6 +1131,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const tonePalette = ['#dce4c7', '#d9e2c3', '#dfe7cb'] as const;
     const baseTone = tonePalette[(x * 3 + y * 5 + (h & 1)) % 3]!;
     polygon(ctx, rhombus(x, y, 1, elevation), baseTone, '#34422a22');
+    const seams = boardSeams[y * state.w + x];
+    if (seams) {
+      paintSeamBand(ctx, x, y, elevation, seams, 'slope', 0.20, '#b99a584f');
+      paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.16, '#91a6683d');
+      paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.15, '#85895238');
+    }
 
     // 临水或临低谷的西北/东北岸缘亮边
     if (heightAt(state, x - 1, y) < elevation) {
@@ -1811,6 +1857,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     // 1. 森林苔原底色（比平原更深沉浓郁的林地绿）
     const floorTones = ['#a8bd86', '#a4ba82', '#acc18a'] as const;
     polygon(ctx, rhombus(x, y, 1, elevation), floorTones[(x + y * 2) % 3]!, '#2b3b2028');
+    const seams = boardSeams[y * state.w + x];
+    if (seams) paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.22, '#dae2ad68');
 
     // 2. 林下苔藓暗斑（将树群底部凝聚成一片林地）
     polygon(ctx, [
@@ -1861,8 +1909,29 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       ],
     ];
 
-    const chosen = dense ? layouts[h % 2]! : layouts[2]!;
-    const sorted = [...chosen].sort((a, b) => (a.u + a.v) - (b.u + b.v));
+    const margins = seams?.edges.filter(({ shared }) => shared.kind === 'woods');
+    const chosen = [...(dense ? layouts[h % 2]! : layouts[2]!)];
+    if (margins?.length) {
+      // Trade the tree closest to the meadow for an existing low shrub.
+      let nearest = -1;
+      let depth = 1;
+      let edgeSide: EdgeSide = 'north';
+      for (const [index, tree] of chosen.entries()) {
+        if (tree.kind !== 'pine') continue;
+        const distances = { north: tree.v, east: 1 - tree.u, south: 1 - tree.v, west: tree.u };
+        for (const { side } of margins) {
+          if (distances[side] >= depth) continue;
+          nearest = index;
+          depth = distances[side];
+          edgeSide = side;
+        }
+      }
+      if (nearest !== -1) {
+        const [u, v] = edgePoint(edgeSide, 0.38 + (h % 7) * 0.045, 0.24);
+        chosen[nearest] = { u, v, scale: 0.86, kind: 'shrub', tint: 1 };
+      }
+    }
+    const sorted = chosen.sort((a, b) => (a.u + a.v) - (b.u + b.v));
     for (const item of sorted) {
       const [px, py] = pt(item.u, item.v, 0);
       if (cam.topDown) drawCanopy(ctx, px, py, item.scale * (item.kind === 'pine' ? 5.7 : 3.7), item.tint);
@@ -2147,6 +2216,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.lineTo(...top[3]!);
     ctx.closePath();
     ctx.clip();
+
+    const seams = boardSeams[y * state.w + x];
+    if (terrain === 'shallow' && seams) {
+      paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.20, '#58694a43', true);
+      paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.09, '#a7af763a', true);
+    }
 
     // 2. 深浅水体之间的三层羽化过渡坡带（浅流 ↔ 水域 ↔ 深水）
     const myDepth = bedDepth[terrain] ?? 4;
@@ -2539,6 +2614,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const terrain = at(state, x, y) ?? 'plain';
     const elevation = heightAt(state, x, y);
     const sides = sidesAt(x, y, 1);
+    const seams = terrain === 'hill' ? boardSeams[y * state.w + x] : undefined;
+    const slopeOn = (side: EdgeSide) => seams?.edges.some(edge => edge.side === side && edge.shared.kind === 'slope');
     const neighborElevation = (nx: number, ny: number): number => {
       if (nx < 0 || nx >= state.w || ny < 0 || ny >= state.h) return boardFloor;
       const bz = blackoutHeights.get(ny * state.w + nx);
@@ -2547,28 +2624,28 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (sides.east) {
       const east = neighborElevation(x + 1, y);
       if (elevation > east) {
-        const points = paintCliffFace(ctx, terrain, x + 1, y, x + 1, y + 1, elevation, east, 'east', at(state, x + 1, y), dark);
+        const points = paintCliffFace(ctx, terrain, x + 1, y, x + 1, y + 1, elevation, east, 'east', at(state, x + 1, y), dark, slopeOn('east'));
         faces.push({ cell: { x, y }, points });
       }
     }
     if (sides.west) {
       const west = neighborElevation(x - 1, y);
       if (elevation > west) {
-        const points = paintCliffFace(ctx, terrain, x, y, x, y + 1, elevation, west, 'west', at(state, x - 1, y), dark);
+        const points = paintCliffFace(ctx, terrain, x, y, x, y + 1, elevation, west, 'west', at(state, x - 1, y), dark, slopeOn('west'));
         faces.push({ cell: { x, y }, points });
       }
     }
     if (sides.south) {
       const south = neighborElevation(x, y + 1);
       if (elevation > south) {
-        const points = paintCliffFace(ctx, terrain, x, y + 1, x + 1, y + 1, elevation, south, 'south', at(state, x, y + 1), dark);
+        const points = paintCliffFace(ctx, terrain, x, y + 1, x + 1, y + 1, elevation, south, 'south', at(state, x, y + 1), dark, slopeOn('south'));
         faces.push({ cell: { x, y }, points });
       }
     }
     if (sides.north) {
       const north = neighborElevation(x, y - 1);
       if (elevation > north) {
-        const points = paintCliffFace(ctx, terrain, x, y, x + 1, y, elevation, north, 'north', at(state, x, y - 1), dark);
+        const points = paintCliffFace(ctx, terrain, x, y, x + 1, y, elevation, north, 'north', at(state, x, y - 1), dark, slopeOn('north'));
         faces.push({ cell: { x, y }, points });
       }
     }
@@ -2871,6 +2948,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     cities: typeof citySymbols;
     waterCells: AnimatedWaterCell[];
     waterBodies: WaterBodyInfo[];
+    seams: typeof boardSeams;
   } | undefined;
 
   function clearGroundCache(): void {
@@ -3540,7 +3618,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       citySymbols = cached.cities;
       waterCells = cached.waterCells;
       activeWaterBodies = cached.waterBodies;
+      boardSeams = cached.seams;
     } else {
+      boardSeams = terrainSeams(terrain, (index) => {
+        if (!state.fog || visible.has(index)) return 1;
+        return view.terrainHidden && view.rememberedTiles.has(index) ? 2 : 0;
+      }, cityCellIds);
       const waterField = analyzeWater(terrain, bedAt);
       activeWaterBodies = waterField.bodies;
       if (useLayerCache) {
@@ -3787,7 +3870,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           copyPixels(buffer, staticCanvas);
           groundCache = {
             key: signature, faces: faces.slice(), surfaces: cellSurfaces, walks: cityWalkSurfaces,
-            units: new Map(unitSymbols), cities: citySymbols, waterCells, waterBodies: activeWaterBodies,
+            units: new Map(unitSymbols), cities: citySymbols, waterCells, waterBodies: activeWaterBodies, seams: boardSeams,
           };
         }
       }
@@ -3957,6 +4040,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       blackoutHeights.clear();
       waterCells = [];
       activeWaterBodies = [];
+      boardSeams = [];
       cachedBottom = [];
       canvas.width = canvas.height = 1;
       staticCanvas.width = staticCanvas.height = 1;
