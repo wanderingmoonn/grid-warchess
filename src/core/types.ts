@@ -2791,8 +2791,11 @@ export interface GameState {
    * 临时地形改造（2026-11-22，精灵女王的「林海」）：只记原始地形与到期回合，
    * 到期由 `turnStartSkills` 还原。森林会牵动移速/视野/护甲/穿林/林地之主一整套
    * 判定，逐个加 if 迟早漏；直接改 tiles，所有系统天然一致。
+   *
+   * `board`（2026-12-02 加）：这笔改造落在哪张图上。地球不写（老存档的语义），
+   * 别的图必须写——否则还原时会按地球的格号去改，把地球那块地搅乱。
    */
-  terrainPatches?: Array<{ x: number; y: number; from: Terrain; until: number }>;
+  terrainPatches?: Array<{ x: number; y: number; board?: BoardId; from: Terrain; until: number }>;
   aiResMark?: Partial<Record<PlayerId, { turn: number; stock: Record<string, number> }>>;
   /**
    * 僵持计数（AI 用，2026-11-15）。

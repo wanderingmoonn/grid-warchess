@@ -341,6 +341,7 @@ import {
   incomeOf,
   incomeResOf,
   movePower,
+  patchTerrain,
   orderSitesOf,
   orderDirectiveOf,
   ordersOf,
@@ -431,7 +432,7 @@ import type {
   Unit,
   UnitTypeDef,
 } from '../src/core/types.ts';
-import { skillsOf, inBoundsOn } from '../src/core/query.ts';
+import { skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
 import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
   cultivationRank,
@@ -21549,6 +21550,58 @@ test('按图原语：inBoundsOn / unitAtOn / unitsAtOn 只看自己那张图', (
     allEarth.length > allB.length,
     '老 unitsAt 会把两张图的人一起收进来（它不筛图，这是既有语义）',
   );
+});
+
+test('patchTerrain 按图改地形：月球上放林海不动地球，到期还原回月球原地形', () => {
+  /*
+   * 2026-12-02 修的真 bug。
+   *
+   * 旧实现读 `s.tiles` / `s.w`，而扩展传进来的是 `c.view`（可能是月球投影）。
+   * 于是在月球上放「林海」：月球毫无变化，**地球那一格却长了树**，
+   * 五回合后再被还原成"月球那格的地形"。
+   *
+   * 这条测试用"地球和月球在同一坐标放不同的地形"来验——
+   * 只有真的按图区分，才能两边都对。
+   */
+  const s = fresh();
+  const W = 5;
+  s.boards = {
+    'test-m': {
+      id: 'test-m',
+      kind: 'planet',
+      name: '试验月面',
+      w: W,
+      h: W,
+      tiles: Array.from({ length: W * W }, () => ({ terrain: 'regolith' as Terrain, cityId: null })),
+    },
+  };
+  // 地球 (1,1) 摆成平原，和月面的月壤区分开
+  const earthIdx = idxOn(s, EARTH, 1, 1);
+  s.tiles[earthIdx] = { ...s.tiles[earthIdx]!, terrain: 'plain' };
+
+  const earthBefore = s.tiles[earthIdx]!.terrain;
+
+  const changed = patchTerrain(s, 'test-m', [{ x: 1, y: 1 }], 'forest', 3);
+  assert.equal(changed, 1, '月面那一格改成功');
+  assert.equal(tileAtOn(s, 'test-m', 1, 1)?.terrain, 'forest', '月面变成森林');
+  assert.equal(s.tiles[earthIdx]!.terrain, earthBefore, '**地球那一格一个字节都不许动**');
+
+  /*
+   * 还原那一段要验证的是"记录里记住了哪张图"——因为到期时只有这条记录可用。
+   * 没有 board 的话它会按地球格号去改，把地球那一格写成月壤（正是旧 bug 的尾巴）。
+   */
+  const rec = (s.terrainPatches ?? []).find((p) => p.x === 1 && p.y === 1);
+  assert.ok(rec, '记了一笔待还原的临时地形');
+  assert.equal(rec!.board, 'test-m', '记录里写明是哪张图（否则还原会写错地方）');
+
+  // 地球那条路不写 board：老存档语义不变
+  // 先把 (2,2) 钉成平原，确保"改成森林"一定算一次改动
+  const e22 = idxOn(s, EARTH, 2, 2);
+  s.tiles[e22] = { ...s.tiles[e22]!, terrain: 'plain' };
+  patchTerrain(s, EARTH, [{ x: 2, y: 2 }], 'forest', 3);
+  const earthRec = (s.terrainPatches ?? []).find((p) => p.x === 2 && p.y === 2);
+  assert.ok(earthRec, '地球那笔也记了');
+  assert.equal(earthRec!.board, undefined, '地球不写 board（老存档读出来就是这个形状）');
 });
 
 console.log('\n多图：不是月球的特例');

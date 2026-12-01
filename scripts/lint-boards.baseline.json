@@ -143,17 +143,6 @@
     "state.w": 19,
     "state.h": 5
   },
-  "src/core/rules.ts": {
-    "state.tiles": 7,
-    "state.w": 10,
-    "state.h": 3,
-    "idx(": 13,
-    "tileAt(": 15,
-    "inBounds(": 9,
-    "xyOf(": 6,
-    "unitAt(": 3,
-    "unitsAt(": 1
-  },
   "src/core/sandbox.ts": {
     "state.tiles": 3,
     "state.w": 7,

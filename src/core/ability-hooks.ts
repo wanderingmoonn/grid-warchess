@@ -101,8 +101,14 @@ export interface AbilityApi {
    * **扩展不该自己往 `extraAbilities` 里塞**：那个字段是永久的，塞进去就再也拿不出来了。
    */
   grantTempAbility(s: GameState, u: Unit, ids: string[], turns: number): void;
-  /** 把一片格子临时改成某种地形，`turns` 回合后自动还原；返回实际改了几格 */
-  patchTerrain(s: GameState, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number): number;
+  /**
+   * 把一片格子临时改成某种地形，`turns` 回合后自动还原；返回实际改了几格。
+   *
+   * `board` 是必填的（2026-12-02 改）：以前只有 `s`，扩展传 `c.view`（可能是
+   * 月球投影）时，写入落在**地球**那一格——月球没变、地球凭空长树。
+   * 现在读、写、记三处都认这一张图，别再用"传投影、写真相"的写法。
+   */
+  patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number): number;
   /** 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球 */
   spawn(
     s: GameState,

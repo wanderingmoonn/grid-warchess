@@ -96,6 +96,25 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+/**
+ * 行级豁免：`// lint-boards: ok ——原因`（写在那一行，或正上方一行）。
+ *
+ * 为什么需要它：有些地方**必须**用地球口径，而且不是"懒"，是它有理由——
+ * 比如 `tileAt` 它自己（它就是"地球版"那个函数，实现当然读 `s.tiles`）、
+ * 以及吃格号参数的函数（格号是调用方按图算好后传进来的）。
+ *
+ * 和"改基线"的区别：豁免要**写在代码里、带理由、能过 code review**；
+ * 基线是一个数字，谁也看不见它为什么在那儿。
+ */
+function hasWaiver(sf: ts.SourceFile, line: number): boolean {
+  const lines = sf.text.split('\n');
+  for (const probe of [line, line - 1]) {
+    const t = lines[probe];
+    if (t && t.includes('lint-boards: ok')) return true;
+  }
+  return false;
+}
+
 /** 左边这个表达式是不是"直接读 GameState" */
 function isStateExpr(node: ts.Expression): boolean {
   // s / state / st / g
@@ -118,14 +137,17 @@ function countIn(file: string): Record<string, number> {
   const text = readFileSync(file, 'utf8');
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const hits: Record<string, number> = {};
-  const bump = (k: string): void => {
+  const bump = (k: string, node: ts.Node): void => {
+    // 行级豁免：该节点所在的行（或上一行）写了 `lint-boards: ok ——原因`
+    const line = sf.getLineAndCharacterOfPosition(node.getStart()).line;
+    if (hasWaiver(sf, line)) return;
     hits[k] = (hits[k] ?? 0) + 1;
   };
 
   const visit = (node: ts.Node): void => {
     // ① 属性访问：s.tiles / state.w / view.state.tiles
     if (ts.isPropertyAccessExpression(node) && STATE_FIELDS.has(node.name.text)) {
-      if (isStateExpr(node.expression)) bump(`state.${node.name.text}`);
+      if (isStateExpr(node.expression)) bump(`state.${node.name.text}`, node);
     }
     // ② 调用：idx(...) / tileAt(...) …（不带 On 后缀才算）
     if (ts.isCallExpression(node)) {
@@ -133,7 +155,7 @@ function countIn(file: string): Record<string, number> {
       let name: string | null = null;
       // 只认裸函数名，排除 obj.idx(...) 这类方法调用
       if (ts.isIdentifier(callee)) name = callee.text;
-      if (name !== null && Object.hasOwn(CALLS, name)) bump(`${name}(`);
+      if (name !== null && Object.hasOwn(CALLS, name)) bump(`${name}(`, node);
     }
     ts.forEachChild(node, visit);
   };

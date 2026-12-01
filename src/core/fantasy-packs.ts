@@ -3252,7 +3252,7 @@ registerSkillEffect('forest-tide', (c) => {
       cells.push({ x, y });
     }
   }
-  const changed = c.api.patchTerrain(c.view, cells, 'forest', turns);
+  const changed = c.api.patchTerrain(c.view, boardIdOf(c.self), cells, 'forest', turns);
 
   let buffed = 0;
   for (const u of c.state.units) {
