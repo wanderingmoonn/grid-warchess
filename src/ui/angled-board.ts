@@ -21,6 +21,11 @@ type Point = readonly [number, number];
 interface Cell { x: number; y: number; cityId?: string }
 interface Face { cell: Cell; points: readonly Point[] }
 
+// Sandstone under a soft north-west light. Keep the tonal range narrow enough to read as one hillside.
+const HILL_RAMP_TONES = ['#cbb68a', '#ceba8b', '#d1bc8d', '#d4be8e', '#d6c08f', '#d9c393', '#dcc695'] as const;
+const HILL_FLAT_TONE = HILL_RAMP_TONES[4];
+const LIFT_PER_TILE = BASE_SCALE * Math.sqrt(1 - DEFAULT_ANGLED_CAMERA.tilt ** 2);
+
 /** 2D 凸包（Monotone Chain）：用于任意 360° 旋转下生成 3D 城体迷雾轮廓与命中热区 */
 function convexHull(pts: readonly Point[]): Point[] {
   if (pts.length <= 3) return [...pts];
@@ -896,8 +901,21 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   interface HillProjection {
     rim: Point[];
-    patches: { points: Point[]; shade?: string; distance: number }[];
+    patches: { points: Point[]; fill: string; distance: number }[];
     sides: Record<EdgeSide, HillVertex[]>;
+  }
+
+  function hillRampTone(a: HillVertex, b: HillVertex, c: HillVertex): string {
+    if (a.z === b.z && a.z === c.z) return HILL_FLAT_TONE;
+    // Use the world-space normal, so a strip has the same tone on either side of a grid line.
+    const abZ = (b.z - a.z) / LIFT_PER_TILE;
+    const acZ = (c.z - a.z) / LIFT_PER_TILE;
+    const nx = (b.v - a.v) * acZ - abZ * (c.v - a.v);
+    const ny = abZ * (c.u - a.u) - (b.u - a.u) * acZ;
+    const nz = (b.u - a.u) * (c.v - a.v) - (b.v - a.v) * (c.u - a.u);
+    const light = (-0.48 * nx - 0.56 * ny + 0.68 * nz) / Math.hypot(nx, ny, nz);
+    const tone = 4 + Math.round((light - 0.68) * 6);
+    return HILL_RAMP_TONES[Math.min(HILL_RAMP_TONES.length - 1, Math.max(0, tone))]!;
   }
 
   function projectHillSlope(x: number, y: number, elevation: number, field: HillSlope): HillProjection {
@@ -926,23 +944,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     for (let j = 0; j < 3; j++) {
       for (let i = 0; i < 3; i++) {
         const first = j * 4 + i;
-        const indices = [first, first + 1, first + 5, first + 4] as const;
-        const topHeights = indices.map(k => dots[k]!.z);
-        const flat = topHeights.every(z => z === topHeights[0]);
-        const shade = flat ? (topHeights[0] === elevation ? undefined : '#c9bd8e')
-          : i === 0 || j === 0 ? '#cabc8e' : '#b8a579';
+        const [a, b, c, d] = [dots[first]!, dots[first + 1]!, dots[first + 5]!, dots[first + 4]!];
         const distance = camDistSq(x + (ticks[i]! + ticks[i + 1]!) / 2, y + (ticks[j]! + ticks[j + 1]!) / 2);
-        if (flat || i === 1 || j === 1) {
-          patches.push({ points: points(indices), shade, distance });
+        const ac = a.z + c.z;
+        const bd = b.z + d.z;
+        if (ac === bd) {
+          patches.push({ points: [a.point, b.point, c.point, d.point], fill: hillRampTone(a, b, c), distance });
           continue;
         }
-        // A bent corner can be non-planar, so split it along the higher diagonal.
-        const [a, b, c, d] = indices;
-        const highAC = topHeights[0]! + topHeights[2]! > topHeights[1]! + topHeights[3]!;
-        const firstTriangle = highAC ? [a, b, c] : [a, b, d];
-        const secondTriangle = highAC ? [a, c, d] : [b, c, d];
-        patches.push({ points: points(firstTriangle), shade, distance });
-        patches.push({ points: points(secondTriangle), shade, distance });
+        // Only bent patches need a diagonal. Light each resulting plane from the same direction.
+        if (ac > bd) {
+          patches.push({ points: [a.point, b.point, c.point], fill: hillRampTone(a, b, c), distance });
+          patches.push({ points: [a.point, c.point, d.point], fill: hillRampTone(a, c, d), distance });
+        } else {
+          patches.push({ points: [a.point, b.point, d.point], fill: hillRampTone(a, b, d), distance });
+          patches.push({ points: [b.point, c.point, d.point], fill: hillRampTone(b, c, d), distance });
+        }
       }
     }
     patches.sort((a, b) => b.distance - a.distance);
@@ -955,13 +972,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   ): boolean {
     if (!mesh) return false;
     const edge = mesh.sides[side];
-    const fill = side === 'north' || side === 'west' ? '#ab9363' : '#947951';
+    const fill = side === 'north' || side === 'west' ? '#b69f72' : '#a88f65';
     for (let i = 0; i < edge.length - 1; i++) {
       const a = edge[i]!;
       const b = edge[i + 1]!;
       if (a.z <= lower && b.z <= lower) continue;
       const points = [a.point, b.point, project(x + b.u, y + b.v, lower), project(x + a.u, y + a.v, lower)];
-      polygon(ctx, points, fill, '#80663a42');
+      polygon(ctx, points, fill, fill, 0.45);
       if (dark) polygon(ctx, points, FOG_SHADE);
       faces.push({ cell: { x, y }, points });
     }
@@ -1452,15 +1469,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const wave = Math.sin(x * 0.7 + y * 0.5) + Math.cos(x * 0.4 - y * 0.6);
     const baseFill = wave > 0.55 ? '#dac494' : wave < -0.55 ? '#d3bd8c' : '#d6c08f';
     if (mesh) {
-      for (const { points, shade } of mesh.patches) {
-        const fill = shade ?? baseFill;
+      for (const { points, fill } of mesh.patches) {
         polygon(ctx, points, fill, fill, 0.45);
       }
       ctx.beginPath();
       ctx.moveTo(...mesh.rim[0]!);
       for (const p of mesh.rim.slice(1)) ctx.lineTo(...p);
       ctx.closePath();
-      ctx.strokeStyle = '#66543a49';
+      ctx.strokeStyle = '#6d56321c';
       ctx.lineWidth = 0.8;
       ctx.stroke();
     } else {
