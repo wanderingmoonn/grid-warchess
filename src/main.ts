@@ -5,7 +5,7 @@
  * 它不允许直接改 state 的任何字段（切换迷雾除外，那不是规则行为）。
  */
 
-import './styles/index.css';
+import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { openAdminPanel } from './ui/admin-panel.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
