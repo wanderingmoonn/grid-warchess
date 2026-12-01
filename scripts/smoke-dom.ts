@@ -17,7 +17,7 @@
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readAppCss } from './lib/read-app-css.ts';
 
 import { UNIT_TYPES } from '../src/core/config.ts';
 import { playerView } from '../src/core/fog.ts';
@@ -547,6 +547,8 @@ check('迷雾开启时视野外格子被标记', () => {
   assert.ok(doc.querySelectorAll('.tile.out').length > 0, '应该有视野外的格子');
 });
 
+const css = await readAppCss();
+
 /**
  * 布局契约：开局面板在窄屏 / 矮屏里必须"滚得动"。
  *
@@ -562,7 +564,6 @@ check('迷雾开启时视野外格子被标记', () => {
  * 三条任意一条被删掉，这个 bug 就会回来，所以在样式表上钉住。
  */
 check('布局契约：窄屏/矮屏的开局面板能滚（样式表里那三条关键声明）', () => {
-  const css = readFileSync('src/style.css', 'utf8');
   /** 取某条选择器的声明块（够用：这些选择器在文件里只出现一次） */
   const block = (sel: string): string => {
     const i = css.indexOf(sel);
@@ -694,7 +695,6 @@ check('迷雾压暗改成盖层，不再逐格挂 CSS filter', () => {
    * 换成 `::after` 纯色盖层（只走绘制）。这条用例把"别改回去"钉死：
    * 谁要是图省事把 filter 写回逐格规则上，这里立刻红。
    */
-  const css = readFileSync('src/style.css', 'utf8');
   assert.ok(css.includes('.board.fog .tile.out::after'), '视野外压暗应该走 ::after 盖层');
   assert.ok(
     css.includes('.board.blackout .tile.remembered::after'),
@@ -721,7 +721,6 @@ check('迷雾里的格子边框不许发亮：盖层之外的 1px 边线也要�
    * 修法：把 `.out` / `.remembered` 的边框刷成盖层用的半透明色。边框画在地形色之上，
    * 混出来的值和格心一致，网格自然消失。这条用例把"别只压 background"钉住。
    */
-  const css = readFileSync('src/style.css', 'utf8');
   const ruleOf = (sel: string): string => {
     const i = css.indexOf(sel);
     return i < 0 ? '' : css.slice(css.indexOf('{', i) + 1, css.indexOf('}', i));
@@ -776,7 +775,6 @@ check('地形不许决定鼠标光标：水/深水/山/火山上不该再有禁�
    * 现在的分工：地形只管颜色，光标只由交互状态决定（.reach / .attackable / .aim）。
    * 这条用例盯的就是"别再把 cursor 写回地形规则里"。
    */
-  const css = readFileSync('src/style.css', 'utf8');
   for (const t of ['water', 'deep', 'mountain', 'volcano', 'shallow', 'plateau', 'valley', 'marsh', 'dune']) {
     const i = css.indexOf(`.tile.t-${t} {`);
     if (i < 0) continue;

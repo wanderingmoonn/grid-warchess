@@ -19,7 +19,7 @@
 // @ts-nocheck
 
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import { readAppCss } from './lib/read-app-css.ts';
 
 const SRC = 'src/style.css';
 
@@ -85,7 +85,7 @@ function inspect(css) {
   return problems;
 }
 
-const css = fs.readFileSync(SRC, 'utf8');
+const css = await readAppCss();
 
 /* 1 + 2. 结构 */
 const problems = inspect(css);
