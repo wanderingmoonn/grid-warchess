@@ -1,3 +1,382 @@
+/* 双列紧凑网格产兵卡（城市 / 军营） */
+.recruit-list.recruit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.recruit-list.recruit-grid > .fold-more {
+  grid-column: 1 / -1;
+}
+
+.recruit-grid > .recruit-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+  min-height: 0;
+  margin-right: 0;
+  flex: 1 1 auto;
+  padding: 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.recruit-card-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.recruit-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recruit-card-head > .price {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--price);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.recruit-micro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.recruit-micro > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.micro-ico {
+  width: 11px;
+  height: 11px;
+  opacity: 0.78;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card > .meta {
+  gap: 2px;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card > .meta > span {
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold > .fold-head {
+  position: static;
+  width: auto;
+  min-height: 0;
+  flex-direction: row;
+  justify-content: space-between;
+  border-left: 0;
+  padding: 4px 8px;
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold[open] > .recruit-spec {
+  padding: 6px 8px;
+  font-size: var(--fs-micro);
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold[open] > .hint {
+  padding: 0 8px 6px;
+  font-size: var(--fs-micro);
+}
+
+@media (max-width: 360px) {
+  .recruit-list.recruit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.title-iso-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.title-iso-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--hud-glass);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
+/* ==========================================================================
+   Phase 3：首页 3D 实景卡、开局 4 预设 & 分类双列扩展、设置弹窗图标化
+   ========================================================================== */
+
+.title-resume .title-iso-wrap {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.title-resume:hover .title-iso-wrap {
+  border-color: var(--a);
+  box-shadow: 0 4px 14px rgba(47, 110, 168, 0.14);
+}
+
+.title-era li {
+  cursor: default;
+}
+
+.setup-preset-grid,
+.start-panel-compact .setup-preset-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .setup-preset-grid,
+  .start-panel-compact .setup-preset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+}
+
+.start-nav-item > b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.exp-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.exp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.exp-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text-2);
+}
+
+.exp-group-count {
+  font-style: normal;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.expansion-list.expansion-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+@media (max-width: 640px) {
+  .expansion-list.expansion-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.modal-title-ico {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-mask {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* ==========================================================================
+   Phase 4：衍生模式进度步进、房间码卡片、克制微交互与无障碍动效兜底
+   ========================================================================== */
+
+.rogue-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.rogue-step {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rogue-step b {
+  font-weight: 700;
+}
+
+.rogue-step.is-done {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok-deep);
+}
+
+.rogue-step.is-current {
+  border-color: var(--a-fill);
+  background: var(--a-fill);
+  color: #fff;
+  box-shadow: 0 0 0 3px var(--a-soft);
+}
+
+.rogue-step-line {
+  flex: 1 1 auto;
+  height: 2px;
+  margin: 0 6px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.rogue-step-line.is-done {
+  background: var(--ok);
+}
+
+.room-code-card {
+  margin-bottom: 14px;
+  padding: 14px 16px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.room-code-card .room-code {
+  padding: 2px 0 12px;
+}
+
+.room-code-card .room-actions {
+  margin-bottom: 0;
+}
+
+/* 克制微交互：弹窗与浮层微入场，桌面交互卡轻悬浮 */
+@keyframes ui-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-mask > .modal,
+.handoff-card {
+  animation: ui-pop-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/*
+ * 会反复重绘的弹窗（设置 / 新对局）用一次性入场标记：重绘出来的 .modal 带 no-enter，
+ * 入场动画只在真正打开的那一次播。否则点一个选项就整块 innerHTML 换掉，
+ * 新节点又把 ui-pop-in 播一遍——看着像弹窗自己刷新重开了。
+ */
+.modal-mask > .modal.no-enter {
+  animation: none;
+}
+
+/* 浏览器不让写剪贴板时的手动复制框：必须可选中、整行显示。 */
+.manual-copy-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  user-select: text;
+}
+
+.setup-preset,
+.recruit-grid > .recruit-wrap {
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.setup-preset:hover,
+.recruit-grid > .recruit-wrap:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--hud-shadow-sm);
+}
+
+html[data-motion='reduced'] .modal-mask > .modal,
+html[data-motion='reduced'] .handoff-card {
+  animation: none;
+}
+
 html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .recruit-wrap, .title-resume .title-iso-wrap, .side-drawer) {
   transition: none;
 }
