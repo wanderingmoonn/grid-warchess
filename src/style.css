@@ -13698,7 +13698,7 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
 }
 
 .rogue-evac:hover {
-  background: #36916a;
+  background: #308260;
   border-color: #1d523c;
   color: #ffffff;
 }
