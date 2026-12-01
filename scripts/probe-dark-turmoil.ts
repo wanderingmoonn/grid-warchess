@@ -1716,27 +1716,56 @@ section('9 仙帝');
     check('朝敌人（-x 侧）走', (moves[0]?.x ?? 99) < 14, moves[0] ? `走到 (${moves[0].x},${moves[0].y})` : '没有移动');
   }
 
-  /* 真正的惯性：把场上所有敌方单位挪出视野，它该沿 fromX→x 的方向走 */
+  /*
+   * 视野空了：**朝敌方重心挪一格**（2026-12-01 作者定）。
+   *
+   * 作者原话："往敌方人单位分布的重心移动，一次移动一格，
+   * 意思是『凭借本能缓慢沿着气息寻找活人』。"
+   *
+   * 这里必须让 `c.foes` 真的为空（视野内一个敌人都没有），才会走到这条分支。
+   * 所以先把所有敌人删掉，只留远处的。
+   */
   {
     const a = arena();
-    /*
-     * **必须把敌方单位整个删掉**，不能只是挪远。
-     *
-     * 挪远了它照样在 `c.foes` 里，走的是"朝最近敌人靠"那条路（一次走满移动力 3 格），
-     * 反过来测不到惯性。第一版就是这么写错的。
-     */
     a.s.units = a.s.units.filter((u) => u.owner === 'B');
     const e = a.mk('e', EMPEROR, 'B', 14, 10);
-    e.custom = { lifespan: 200, dtInit: 1, outTurns: 3, homeX: 18, homeY: 18, fromX: 12, fromY: 10 };
+    e.custom = { lifespan: 200, dtInit: 1, outTurns: 3, homeX: 18, homeY: 18 };
     e.age = 165;
     a.mk('sl', SLUMBER, 'B', 18, 18);
-    const r = unitAiProfileOf('emperor-cycle')!.handler(ctxOf(a.s, e));
+    /* 三个敌人挤在地图右上角（重心约 (20,20)），都在视野外 */
+    a.mk('f1', 'militia', 'A', 20, 20);
+    a.mk('f2', 'militia', 'A', 21, 20);
+    a.mk('f3', 'militia', 'A', 20, 21);
+    /*
+     * ⚠️ `ctxOf` 的 `foes` 是**全图敌人**（不是视野内的）。所以这里要手工
+     * 把它清空，才能模拟"视野里一个敌人都看不见"——否则走的是
+     * "朝最近敌人靠"那条路，一次走满移动力，测不到重心。
+     */
+    const ctx = { ...ctxOf(a.s, e), foes: [] };
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctx);
     const moves = (r.claim?.actions ?? []).filter((x) => x.type === 'MOVE') as Array<{ x: number; y: number }>;
-    check(
-      '视野空了沿惯性走（从 x=12 来 → 往 +x，且只走 1 格）',
-      moves.length === 1 && moves[0]?.x === 15 && moves[0]?.y === 10,
-      moves[0] ? `走到 (${moves[0].x},${moves[0].y})` : '没有移动',
-    );
+    check('视野空了会挪一格（不罚站）', moves.length === 1, `走了 ${moves.length} 步`);
+    /*
+     * 重心在 (20,20)，它在 (14,10) —— 所以该往 +x 或 +y 挪，而且是**一格**。
+     * 只断言"离重心更近了 1 格"，不写死具体哪一格：四个方向里
+     * 只要满足"曼哈顿距离减 1"就是对的。
+     */
+    const d0 = Math.abs(14 - 20) + Math.abs(10 - 20);
+    const d1 = moves[0] ? Math.abs(moves[0].x - 20) + Math.abs(moves[0].y - 20) : 99;
+    check('朝重心方向挪（距离只减 1 格）', d1 === d0 - 1, moves[0] ? `(${moves[0].x},${moves[0].y}) 距离 ${d0}→${d1}` : '没有移动');
+  }
+
+  /* 一个敌人都没有：没气息可闻，该交回总指挥（不 claim） */
+  {
+    const a = arena();
+    a.s.units = a.s.units.filter((u) => u.owner === 'B');
+    const e = a.mk('e', EMPEROR, 'B', 14, 10);
+    e.custom = { lifespan: 200, dtInit: 1, outTurns: 3, homeX: 18, homeY: 18 };
+    e.age = 165;
+    a.mk('sl', SLUMBER, 'B', 18, 18);
+    const ctx = { ...ctxOf(a.s, e), foes: [] };
+    const r = unitAiProfileOf('emperor-cycle')!.handler(ctx);
+    check('一个敌人都没有 → 不接管（交回总指挥）', !r.claim, r.claim ? '仍然接管了' : '');
   }
 
   // 吞噬：骨灰罐不是食物

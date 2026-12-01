@@ -33,6 +33,7 @@ import type { AbilityDef } from './abilities.ts';
 import type { Action, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
 import { registerStatus } from './statuses.ts';
+import { sameTeam } from './query.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
 
 export const EMPEROR = 'corpse-emperor';
@@ -4156,8 +4157,6 @@ const EMPEROR_CYCLE_AI: UnitAiProfile = {
 
     /* 打不到的：朝最近的敌方单位靠 */
     const goal = c.foes.filter((f) => f.hp > 0).sort((a, b) => dist(a, unit) - dist(b, unit))[0];
-    const fromX = Number(unit.custom?.fromX ?? NaN);
-    const fromY = Number(unit.custom?.fromY ?? NaN);
     if (goal) {
       const gap = dist(unit, goal);
       if (canStep(c) && gap > range + 4) {
@@ -4174,42 +4173,56 @@ const EMPEROR_CYCLE_AI: UnitAiProfile = {
       }
     } else if (canStep(c)) {
       /*
-       * ── 视野空了：**沿着上回合的方向再走一格**（2026-12-01 作者定）──
+       * ── 视野空了：**朝敌方重心挪一格**（2026-12-01 作者定）──────────
        *
-       * ── 不这么做会怎样 ──────────────────────────────────────────
+       * 作者原话："改成往敌方人单位分布的重心移动，一次移动一格，
+       * 意思是『凭借本能缓慢沿着气息寻找活人』。"
        *
-       * `out` 阶段是 `claim`（总指挥闭嘴），而这里原本一条动作都不给。
-       * 于是"视野里没有敌人"= **原地罚站，而且永不恢复**——`claim` 挡着，
-       * 总指挥连"去别处看看"都做不到。
+       * ── 不这么做会出事 ──────────────────────────────────────────
        *
-       * 实测就撞上了：仙帝走到 (16,25)，最近的敌人在 **18 格外**、
-       * 它视野只有 9，于是连站 4 个回合一条动作都不发，寿元一路掉到 10。
-       * 玩家看到的就是"走出去了，然后站着不动"。
+       * `out` 阶段是 `claim`（总指挥闭嘴），这里原本一条动作都不给。
+       * 于是"视野里没有敌人" = **原地罚站且永不恢复**——总指挥连
+       * "去别处看看"都做不到。实测：仙帝走到 (16,25)，最近的敌人在
+       * 18 格外、视野只有 9，连站 4 个回合一条动作都不发。
        *
-       * ── 为什么是"惯性 + 只走一格" ──────────────────────────────
+       * ── 为什么用"全图真实位置" ──────────────────────────────────
        *
-       *   · **惯性**：它出门时是有方向的，视野断掉不该让方向也断掉；
-       *     沿原方向继续走，才有"追出去"的样子，也比随机晃更像僵尸。
-       *   · **只走一格**：一次走满移动力的话，它会沿着惯性一路冲到地图边上，
-       *     撞墙之后照样站住。一格一格挪，撞墙下次自然会换（见下面）。
+       * 作者明确要求（2026-12-01）。语义上这**不是"看见"**，是
+       * **闻得到活人的气息**——所以每回合只挪一格，慢慢摸过去，
+       * 而不是像雷达锁定了一样冲过去。
        *
-       * ── 方向从哪来 ──────────────────────────────────────────────
+       * ── 为什么是"重心"而不是"最近的那个" ────────────────────────
        *
-       * `fromX/fromY` 记的是**上一次的落脚点**。上次从哪来，这次就往哪去。
-       * 用"上一格"而不是"存一个 dx,dy"：位置是现成的，少一个要维护的字段，
-       * 存档里也不会多出一份可能对不上的冗余。
+       * 最近的那个可能是一支落单的侦察兵，追过去白跑一趟。
+       * 重心 = 敌人大部队大概在哪边，那是"气息最浓"的方向。
+       * 而且重心每回合都在动，它不会死盯着一个点。
+       *
+       * ── 一格一格挪，撞墙换一格 ──────────────────────────────────
+       *
+       * 一次走满移动力的话，它会朝重心一路冲过去、撞墙又站住。
+       * 一格一格挪，那格走不了就挑次好的，永远有得走。
        */
-      const px = Number.isFinite(fromX) ? fromX : unit.x;
-      const py = Number.isFinite(fromY) ? fromY : unit.y;
-      const dx = Math.sign(unit.x - px);
-      const dy = Math.sign(unit.y - py);
-      const one = steps(c, 1).filter((p) => p.d === 1);
-      /* 优先沿惯性；惯性那格走不了（撞墙/水）就换一格，别站死 */
-      const along =
-        (dx !== 0 || dy !== 0 ? one.find((p) => p.x === unit.x + dx && p.y === unit.y + dy) : undefined) ??
-        /* 没有惯性（刚出生/刚跳过）或惯性受阻：随便挑一格能走的 */
-        [...one].sort((a, b) => a.d - b.d)[0];
-      if (along) acts.push({ type: 'MOVE', unitId: unit.id, x: along.x, y: along.y });
+      const enemies = state.units.filter((u) => u.hp > 0 && !sameTeam(state, u.owner, unit.owner));
+      if (enemies.length === 0) {
+        /*
+         * 一个敌人都没有（都死光了）：**没气息可闻**。
+         *
+         * 这时候不接管，交回总指挥——它会去拆城收尾，总比在这儿站着强。
+         *
+         * 返回 `{}`（不带 `claim`）就是"没接管"，总指挥照常管。
+         */
+        return {};
+      }
+      /*
+       * 重心按"每个单位等权"算。不按血量加权：那是"打谁更划算"的算法，
+       * "闻气息"只关心人多在哪。
+       */
+      const gx = Math.round(enemies.reduce((acc, e) => acc + e.x, 0) / enemies.length);
+      const gy = Math.round(enemies.reduce((acc, e) => acc + e.y, 0) / enemies.length);
+      const best = steps(c, 1)
+        .filter((p) => p.d === 1)
+        .sort((a, b) => dist(a, { x: gx, y: gy }) - dist(b, { x: gx, y: gy }))[0];
+      if (best) acts.push({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
     }
 
     /*
@@ -8162,22 +8175,6 @@ export const DARK_TURMOIL: Expansion = {
       });
     },
     onTurnEnd: ({ state, player, api }) => {
-      /*
-       * ── 记下"这回合停在哪"，给下回合的惯性用（2026-12-01）──────────
-       *
-       * 为什么放在**回合末**而不是回合开始：惯性要的是"从哪来"。
-       * 回合开始存的是"这回合刚出发的地方"，可 AI 是在**走完之后**才问
-       * "视野空了往哪走"——那时 `fromX` 已经被本回合的起点覆盖，
-       * 算出来的方向永远是 0（实测：该往 +x 走，实际往 -x 走了）。
-       *
-       * 放在回合末：存的是"这回合最后停下的位置"，下回合拿来算方向正好是来路。
-       */
-      for (const u of state.units) {
-        if (u.owner !== player || u.hp <= 0) continue;
-        if (!isEmperor(u)) continue;
-        u.custom = { ...(u.custom ?? {}), fromX: u.x, fromY: u.y };
-      }
-
       /*
        * 先完成上一回合的凝结，再重铺暗影。
        *
