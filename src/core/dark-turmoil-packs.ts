@@ -1533,72 +1533,70 @@ const FLESH_AI: UnitAiProfile = {
  *
  * ── 走 `claim`（2026-12-01 作者定）────────────────────────────
  *
- * 它是"怪异"，AI 管不了。而且和影主有同一个死代码：射程 3 而贴身线 3，
- * "被贴身就退"永远轮不到（一进 3 格就已经能打了）。
- * 现在改成"被贴身先退再打，退的落点仍在射程内"。
+ * 它是"怪异"，AI 管不了，所以从 `add` 改成 `claim`。
+ *
+ * ── 它**不风筝**（作者 2026-12-01 定）────────────────────────
+ *
+ * 原设计抄的是影主那套"被贴身就退"。但血核血厚（`maxHp` 250，比影主 220 还高），
+ * 再让它跑就太滑了：玩家明明贴住了、砍得动，它却一直退——这一族会变成
+ * "打不死"而不是"打得累"。所以它反过来**往前压**：
+ * 打威胁最大的那个，然后朝它走过去。
+ *
+ * 视野里没有敌人时才回暗影最深处，且全程保持同类间距 ≥2 格。
  */
 const BLOOD_CORE_AI: UnitAiProfile = {
   id: 'blood-core-deep',
   handler: (c: UnitAiCtx): UnitAiResult => {
     const { unit } = c;
+    const acts: Action[] = [];
     const range = c.def.range ?? 3;
 
-    const inRange = c.foes.filter((f) => f.hp > 0 && dist(f, unit) <= range);
-    const nearest = nearestFoe(c, unit);
+    /* 视野里有敌人：**打威胁最大的，并且朝它走过去** */
+    const scary = [...c.foes.filter((f) => f.hp > 0 && dist(f, unit) <= range)].sort(
+      (a, b) => threatOf(c, b) - threatOf(c, a) || a.hp - b.hp,
+    )[0];
 
-    /*
-     * 和影主同构：**被贴身先退再打**，退的落点必须还在射程内。
-     *
-     * 原设计是"射程内先打 → 再考虑走位"，而射程 3 —— 和影主一样，
-     * "退"这条永远轮不到（一进贴身线就已经能打）。血核是这一族的根，
-     * 被贴住站着换血等于把根挖出来给玩家砍。
-     *
-     * 落点同样算同类间距（`kinCrowd`）：两个血核不该挤在一个深处。
-     */
-    if (nearest <= KITE_RANGE && inRange.length > 0) {
-      const scary = [...inRange].sort((a, b) => threatOf(c, b) - threatOf(c, a) || a.hp - b.hp)[0]!;
-      const tiles = steps(c, Math.max(1, c.def.move))
-        .filter((p) => p.d > 0)
-        .filter((p) => dist(p, scary) <= range);
-      let retreat: { x: number; y: number } | null = null;
+    if (scary) {
+      acts.push({ type: 'ATTACK', unitId: unit.id, targetId: scary.id });
+
+      /*
+       * 打完之后再朝它挪——**不风筝**（作者 2026-12-01 定）。
+       *
+       * 原设计里它学的是影主那套"被贴身就退"，但血核血厚（`maxHp` 比影主还高），
+       * 再让它跑就太滑了：玩家明明贴住了、砍得动，它却一直退，这一族就变成
+       * "打不死"而不是"打得累"。所以它反而要**往前压**——威胁最大的那个就是它的目标。
+       *
+       * 落点仍然算同类间距（`kinCrowd`）：两个血核不该挤在同一个点上。
+       */
+      let step: { x: number; y: number } | null = null;
       let bestScore = -Infinity;
-      for (const p of tiles) {
-        const score = Math.min(nearestFoe(c, p), 99) - kinCrowd(c, p, BLOOD_CORE);
+      for (const p of steps(c, Math.max(1, c.def.move)).filter((q) => q.d > 0)) {
+        /* 离目标近是好，但别和同类挤（同类间距 ≥2 格） */
+        const score = -dist(p, scary) - kinCrowd(c, p, BLOOD_CORE) * 0.5;
         if (score > bestScore) {
           bestScore = score;
-          retreat = p;
+          step = p;
         }
       }
-      /*
-       * 血核不会跳（没有暗影跳跃），只能一步步挪——所以"退不动"就是真的退不动，
-       * 那时原地打，不硬撑。
-       */
-      return {
-        claim: {
-          actions: retreat
-            ? [
-                { type: 'MOVE', unitId: unit.id, x: retreat.x, y: retreat.y },
-                { type: 'ATTACK', unitId: unit.id, targetId: scary.id },
-              ]
-            : [{ type: 'ATTACK', unitId: unit.id, targetId: scary.id }],
-          reason: retreat ? '被贴身：挪一格再打' : '被贴身但挪不动，原地打',
-        },
-      };
+      /* 只有真的更近才走（原地已经够近的话不必白费一步） */
+      if (step && dist(step, scary) < dist(unit, scary)) {
+        acts.push({ type: 'MOVE', unitId: unit.id, x: step.x, y: step.y });
+      }
+      return { claim: { actions: acts, reason: '打威胁最大的，往前压' } };
     }
 
-    /* ② 没被贴身，但射程内能打：打威胁最大的 */
-    if (inRange.length > 0) {
-      const scary = [...inRange].sort((a, b) => threatOf(c, b) - threatOf(c, a) || a.hp - b.hp)[0]!;
-      return { claim: { actions: [{ type: 'ATTACK', unitId: unit.id, targetId: scary.id }], reason: '打威胁最大的' } };
-    }
-
-    /* ③ 没有敌人：回暗影最深处（至少 2 格不让给同类） */
+    /*
+     * 视野里没有敌人：回暗影最深处。
+     *
+     * 和影主同一条逻辑：往深处走，但也保持同类间距 ≥2 格
+     * （站在深处也一样要判，否则两个血核会叠在同一个最深点上）。
+     */
     const deep = deepestShadow(c.state, unit);
     if (!deep) return { claim: { actions: [], reason: '没有暗影可选，停着' } };
 
     const here = -dist(unit, deep) - kinCrowd(c, unit, BLOOD_CORE);
     let best: { x: number; y: number; s: number } | null = null;
-    for (const p of steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0)) {
+    for (const p of steps(c, Math.max(1, c.def.move)).filter((q) => q.d > 0)) {
       const s2 = -dist(p, deep) - kinCrowd(c, p, BLOOD_CORE);
       if (s2 > here + 0.5 && (!best || s2 > best.s)) best = { x: p.x, y: p.y, s: s2 };
     }

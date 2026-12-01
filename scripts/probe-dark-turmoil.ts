@@ -41,6 +41,7 @@ import {
   PUPPET_MASTER,
   SHADE,
   SHADOW_BEAST,
+  SHADOW_KEY,
   SHADOW_LORD,
   SLUMBER,
   SOUL_HOOKER,
@@ -360,6 +361,20 @@ section('3.6 影系 claim');
   }
 }
 
+/**
+ * 带暗影的场地：血核的"回暗影最深处"必须有暗影才验得出来。
+ *
+ * 在默认 arena 上铺一片 9×9 的暗影（中心大约在 10,10），
+ * 血核放在边缘时才有地方可走。
+ */
+function arenaWithShadow(): Arena {
+  const a = arena();
+  const cells: number[] = [];
+  for (let y = 2; y <= 18; y += 1) for (let x = 2; x <= 18; x += 1) cells.push(y * a.s.w + x);
+  a.s.overlays = { [SHADOW_KEY]: cells } as GameState['overlays'];
+  return a;
+}
+
 /* ── 3.7 血系三个走 claim（2026-12-01）────────────────────────── */
 section('3.7 血系 claim');
 {
@@ -424,22 +439,40 @@ section('3.7 血系 claim');
     );
   }
 
-  /* 血核：被贴身 → 先挪再打，且挪完仍在射程 3 内 */
+  /* 血核：被贴身 → **打 + 往前压**，不后退（作者 2026-12-01 定） */
   {
     const { s, mk } = arena();
     const bc = mk('bc', BLOOD_CORE, 'B', 5, 5);
-    const foe = mk('foe', 'militia', 'A', 5, 7);
+    const foe = mk('foe', 'militia', 'A', 5, 7); // 距离 2，贴身
     const r = prof('blood-core-deep').handler(ctxOf(s, bc));
     const acts = r.claim?.actions ?? [];
-    const moved = acts.find((a) => a.type === 'MOVE');
     check(
-      '血核被贴身 → 先挪一格再打（MOVE 在前）',
-      !!moved && acts.some((a) => a.type === 'ATTACK') && acts[0]?.type === 'MOVE',
+      '血核被贴身 → 先打（ATTACK 在第一位）',
+      acts[0]?.type === 'ATTACK',
       JSON.stringify(acts),
     );
-    const inRange =
-      moved && moved.type === 'MOVE' ? Math.abs(moved.x - foe.x) + Math.abs(moved.y - foe.y) <= 3 : false;
-    check('血核挪的落点仍在射程 3 内', inRange, moved ? `挪到 ${moved.x},${moved.y}` : '没挪');
+    const moved = acts.find((a) => a.type === 'MOVE');
+    const closer =
+      moved && moved.type === 'MOVE' ? Math.abs(moved.x - foe.x) + Math.abs(moved.y - foe.y) < 2 : false;
+    check(
+      '血核被贴身 → 往前压，不是后退（作者定：它血厚，不风筝）',
+      closer,
+      moved ? `挪到 ${moved.x},${moved.y}，与敌人距离 ${Math.abs((moved as { x: number }).x - foe.x) + Math.abs((moved as { y: number }).y - foe.y)}` : '没挪',
+    );
+  }
+
+  /* 血核：射程外的敌人当看不见（作者定：只在射程内动手） */
+  {
+    const { s, mk } = arena();
+    const bc = mk('bc', BLOOD_CORE, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 11, 5); // 距离 6：视野内、射程 3 外
+    const r = prof('blood-core-deep').handler(ctxOf(s, bc));
+    const acts = r.claim?.actions ?? [];
+    check(
+      '血核射程外的敌人当看不见：不出现 ATTACK',
+      !acts.some((a) => a.type === 'ATTACK'),
+      JSON.stringify(acts),
+    );
   }
 
   /* 血核：没敌人 → 也走 claim，往暗影深处去 */
@@ -449,6 +482,24 @@ section('3.7 血系 claim');
     mk('foe', 'militia', 'A', 18, 18);
     const r = prof('blood-core-deep').handler(ctxOf(s, bc));
     check('血核没敌人 → 也走 claim（不是加分插话）', r.claim !== undefined, JSON.stringify(r.claim ?? 'undefined'));
+  }
+
+  /*
+   * 血核：两个相邻、没敌人 → 挪开后同类间距 ≥2 格。
+   *
+   * 注意这一段**必须有暗影**才验得出来：`deepestShadow()` 只在北京有暗影时
+   * 才有落点。没有暗影时它返回空动作（"没有暗影可选，停着"），那是另一条路。
+   */
+  {
+    const { s, mk } = arenaWithShadow();
+    const bc = mk('bc', BLOOD_CORE, 'B', 5, 5);
+    const bc2 = mk('bc2', BLOOD_CORE, 'B', 5, 6);
+    mk('foe', 'militia', 'A', 18, 18);
+    const r = prof('blood-core-deep').handler(ctxOf(s, bc));
+    const moved = (r.claim?.actions ?? []).find((a) => a.type === 'MOVE');
+    const apart =
+      moved && moved.type === 'MOVE' ? Math.abs(moved.x - bc2.x) + Math.abs(moved.y - bc2.y) >= 2 : false;
+    check('血核挪动后与同类距离 ≥2 格', apart, moved ? `挪到 ${moved.x},${moved.y}` : '没挪');
   }
 }
 
