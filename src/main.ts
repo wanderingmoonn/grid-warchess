@@ -151,6 +151,7 @@ import {
   setAngledBoardHover,
 } from './ui/board.ts';
 import { panKeysAllowed } from './ui/board-pan-keys.ts';
+import { renderBoardList } from './ui/board-list.ts';
 import { DEFAULT_ANGLED_CAMERA, angledBoardSize, clampAngledCamera, type AngledCamera } from './ui/angled-camera.ts';
 import { toast } from './ui/toast.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
@@ -158,9 +159,8 @@ import { actionFeedback, combatCuesHtml, combatForecastHtml, combatResultCues, f
 import type { CombatAction, CombatCue, CombatForecast } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
-import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, boardStateOf, boardState, EARTH, hasBoard, idxOn, tileOn } from './core/board.ts';
+import { boardIdOf, boardOf, boardStateOf, boardState, EARTH, hasBoard, idxOn, tileOn } from './core/board.ts';
 import { createMoonBoard } from './core/space/moon.ts';
-import { hasStarRows, starRows } from './ui/star-panel.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
 import { starLayout } from './ui/star-layout.ts';
@@ -2569,10 +2569,8 @@ let activeBoardId: BoardId = EARTH;
 let starOpen = false;
 /** 星图上选中了哪个节点/航线。切图或关星图时清掉 */
 let starSel: StarSelection | null = null;
-/** 左下角地图列表是否展开 */
-let boardListOpen = false;
-/** 地图列表已经画出来的签名，避免每帧重建 DOM */
-let boardListSig = '';
+/** 左下角地图列表的展开状态和渲染签名。 */
+const boardList = { open: false, signature: '' };
 /**
  * 每张图各自的相机（缩放档 + 视口中心）。
  *
@@ -2806,8 +2804,8 @@ function zoomStep(dir: 1 | -1): void {
  */
 function resetZoom(): void {
   activeBoardId = EARTH;
-  boardListOpen = false;
-  boardListSig = '';
+  boardList.open = false;
+  boardList.signature = '';
   boardCameras.clear();
   boardZoom = 1;
   // 尺寸缓存必须作废，否则下一帧不会重新量
@@ -2889,185 +2887,18 @@ function focusOpeningCamera(): void {
   centerBoardCamera(marker ? { x: marker[0], y: marker[1] } : { x: x / w, y: y / h });
 }
 
-/** 地图列表里的小标记：图的类型（地球单独给个"地"） */
-function boardGlyphOf(id: BoardId): string {
-  if (id === EARTH) return '地';
-  const kind = boardKindOf(state, id);
-  return kind === 'station' ? '站' : kind === 'orbit' ? '轨' : '星';
-}
-
-/** 这一张图上还有几个自家单位能动（建筑不算） */
-function boardReadyCount(view: PlayerView, id: BoardId): number {
-  if (replay || spectating()) return 0;
-  return view.state.units.filter((u) => {
-    if (u.owner !== me() || boardIdOf(u) !== id || u.acted) return false;
-    return view.state.unitTypes[u.type]?.category !== 'building';
-  }).length;
-}
-
-/** 这一张图上有没有看得见的敌人（地图列表上的红点） */
-function boardHasContact(view: PlayerView, id: BoardId): boolean {
-  if (replay || spectating()) return false;
-  return view.state.units.some((u) => u.owner !== me() && boardIdOf(u) === id);
-}
-
-/** 地图列表里的文字来自扩展，转义一遍再拼 HTML */
-function escapeBoardText(t: string): string {
-  return t
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-/**
- * 左下角的地图列表。
- *
- * 收起时只显示当前图（名字 + 待命数 + 敌人红点），点开列出所有图。
- * 用签名挡住每帧重建：棋盘一帧要重画很多次，列表没必要跟着抖。
- */
 function syncBoardList(view: PlayerView): void {
   if (!hasBoard(state, activeBoardId)) activeBoardId = EARTH;
-  /*
-   * 废墟的倒计时也要进列表。
-   *
-   * 一座站变成废墟之后，它没有核心舱、所有舱段停摆——玩家最需要知道的
-   * 就是"还剩几个回合"，而这个数字只在站内面板上看得到。列表是全局面板里
-   * 唯一一栏一直亮着的东西，所以这里给一个「废 N」角标。
-   */
-  const ruinLeftOf = (id: BoardId): number =>
-    peekStarmap(state)?.stations.find((st) => st.board === id)?.ruin?.left ?? 0;
-  const entryOf = (id: BoardId) => ({
-    id,
-    name: boardName(state, id),
-    ready: boardReadyCount(view, id),
-    contact: boardHasContact(view, id),
-    ruin: ruinLeftOf(id),
-  });
-  /*
-   * 面板的顺序：**星图 → 星球 → 自己的空间站**。
-   *
-   * 以前站不进这个列表（"站是进得去的地方，不是要切的战场"），但实际用下来
-   * "回自己的站"是高频操作，而星图要三步（开星图 → 点星球 → 点前往）。
-   * 列表里直接放一个「站」，一步就到。
-   *
-   * 站排在最后：只有地球和月球的局，这个列表长得还和以前一样，
-   * 多出来的那一截在下面。
-   */
-  const ids = boardIds(state);
-  const isStation = (id: BoardId) => state.boards?.[id]?.kind === 'station';
-  const planetIds = ids.filter((id) => !isStation(id));
-  const stationIds = ids.filter(isStation);
-  const entries = [...planetIds, ...stationIds].map(entryOf);
-  const devAdd = godMode() && !replay;
-  const showList = entries.length > 1 || devAdd;
-  const sig = [
-    // show/hide 也算进签名：隐藏时 DOM 被清空了，切回来必须重建
-    showList ? 'show' : 'hide',
-    boardListOpen ? 'open' : 'shut',
+  const inReplay = replay !== null;
+  renderBoardList(boardListEl, boardList, {
+    state,
+    view,
     activeBoardId,
-    replay ? 'replay' : '',
-    ...entries.map((e) => `${e.id}/${e.name}/${e.ready}/${e.contact}/${e.ruin}`),
-    // 在途的倒计时：面板展开时它每回合都在变，不进签名就永远停在旧数字
-    ...(state.transit ?? []).map((t) => `${t.owner}/${t.to}/${t.left}`),
-  ].join('|');
-  if (sig === boardListSig) return;
-  boardListSig = sig;
-
-  /*
-   * 只有一张图时**整个面板都不出现**。
-   *
-   * 它存在的理由是"在图之间切换 + 看在途"；只有地球的时候，它是一块永远
-   * 只有一个选项的按钮，占着角落还挡地图。判据用"这一局有几张图"，
-   * 不是"有没有开某个扩展"——以后加空间站、别的星球不用回来改。
-   *
-   * 唯一的例外是上帝模式的开发按钮（生成月球图）：那东西本来就是为了
-   * "还没有图的时候造一张图"而存在的，藏起来就点不到了。
-   *
-   * 隐藏用**内联 `display:none`**，不再只靠 `.board-list.single` 那个类：
-   * 玩家反馈"还是看得见"，而类样式会被 `display:flex` 或别处的覆盖层吃掉，
-   * 内联样式没有这个问题（CSS 那条留作兜底）。
-   */
-  boardListEl.style.display = showList ? '' : 'none';
-  boardListEl.classList.toggle('single', !showList);
-  if (!showList) {
-    // 收起时把展开状态归位、DOM 也清掉：否则下一局多图时会一进场就是展开的
-    boardListOpen = false;
-    boardListEl.classList.remove('open');
-    boardListEl.innerHTML = '';
-    return;
-  }
-
-  boardListEl.classList.toggle('open', boardListOpen);
-  const cur = entries.find((e) => e.id === activeBoardId) ?? entryOf(activeBoardId);
-  const current =
-    `<button class="bl-current" data-act="bl-toggle" title="切换地图（共 ${entries.length} 个地方）">` +
-    `<span class="bl-kind">${boardGlyphOf(cur.id)}</span>` +
-    `<span class="bl-name">${escapeBoardText(cur.name)}</span>` +
-    (cur.ready > 0 ? `<span class="bl-ready">${cur.ready}</span>` : '') +
-    (cur.ruin > 0 ? `<span class="bl-ruin" title="废墟：${cur.ruin} 个回合后消失">废 ${cur.ruin}</span>` : '') +
-    (cur.contact ? '<i class="bl-contact" title="这张图上有敌人"></i>' : '') +
-    `<span class="bl-caret">▾</span>` +
-    `</button>`;
-
-  const rowOf = (e: { id: BoardId; name: string; ready: number; contact: boolean; ruin: number }): string =>
-    `<button class="bl-row${e.id === activeBoardId ? ' on' : ''}" data-board="${escapeBoardText(e.id)}" title="${escapeBoardText(e.name)}">` +
-    `<span class="bl-kind">${boardGlyphOf(e.id)}</span>` +
-    `<span class="bl-name">${escapeBoardText(e.name)}</span>` +
-    (e.ready > 0 ? `<span class="bl-ready">${e.ready}</span>` : '') +
-    (e.ruin > 0 ? `<span class="bl-ruin" title="废墟：${e.ruin} 个回合后消失">废 ${e.ruin}</span>` : '') +
-    (e.contact ? '<i class="bl-contact"></i>' : '') +
-    `</button>`;
-  const rows =
-    planetIds.map((id) => rowOf(entryOf(id))).join('') +
-    (stationIds.length > 0
-      ? `<div class="bl-sep">空间站</div>${stationIds.map((id) => rowOf(entryOf(id))).join('')}`
-      : '');
-
-  /*
-   * 星图：**相连**与**在途**。
-   *
-   * 星图放在这个面板里而不是单独开一块，是因为它们回答的是同一个问题
-   * "我在哪、还能去哪"。只有一张图时整个面板是隐藏的，玩家也就不会
-   * 被这一堆信息淹没——要看的时候它才在。
-   *
-   * 航道只写"谁连着谁、几回合"：太空里可以向任何方向飞，没有"封哪条路"
-   * 这回事（见 `StarLane` 的注释）。
-   */
-  const star = starRows(state);
-  // 航道属于星图（战争包）；"在途"是发射的一部分，基础包也该看得见
-  if (!hasSpaceWar()) star.lanes = [];
-  const laneRows = star.lanes
-    .map(
-      (l) =>
-        `<div class="bl-lane">${escapeBoardText(l.a)} ⇄ ${escapeBoardText(l.b)}` +
-        `<span class="bl-lane-t">${l.turns} 回合</span></div>`,
-    )
-    .join('');
-  const tripRows = star.trips
-    .map(
-      (t) =>
-        `<div class="bl-trip" title="${escapeBoardText(t.who)}的火箭还有 ${t.left} 个回合到达">` +
-        `<span class="bl-trip-who">${escapeBoardText(t.who)}</span>` +
-        `<span class="bl-trip-to">→ ${escapeBoardText(t.to)}</span>` +
-        `<span class="bl-trip-left">${t.left}</span>` +
-        `</div>`,
-    )
-    .join('');
-  const starHtml = hasStarRows(star) ? `<div class="bl-star">${laneRows}${tripRows}</div>` : '';
-
-  // 星图入口：单图时整个面板是隐藏的，走不到这里
-  const starBtn = hasSpaceWar()
-    ? `<button class="bl-row bl-star-open" data-act="star-open">` +
-      `<span class="bl-kind">图</span><span class="bl-name">查看星图</span></button>`
-    : '';
-
-  // 调试脚手架：第四步接入真正的月球后删掉
-  const debug = devAdd
-    ? `<button class="bl-add" data-act="bl-add" title="开发用：按地球的尺寸生成月球图">＋ 月球</button>`
-    : '';
-
-  boardListEl.innerHTML = `${current}<div class="bl-menu">${starBtn}${rows}${starHtml}${debug}</div>`;
+    viewer: inReplay || spectating() ? null : me(),
+    replay: inReplay,
+    devAdd: godMode() && !inReplay,
+    spaceWar: hasSpaceWar(),
+  });
 }
 
 /**
@@ -3095,7 +2926,7 @@ function switchBoard(id: BoardId): void {
   pendingSkill = null;
   pendingDevice = null;
   /*
-   * 切图**不动** `boardListOpen`：玩家要"保持展开/关闭状态"。
+   * 切图**不动** `boardList.open`：玩家要"保持展开/关闭状态"。
    * 以前这里强制收起，于是"点完一座站想再点另一座"要重新展开一次——
    * 而这个列表本来就是连着点的地方。
    */
@@ -3142,7 +2973,7 @@ boardListEl.addEventListener('click', (e) => {
   if (!el) return;
   const act = el.dataset.act;
   if (act === 'bl-toggle') {
-    boardListOpen = !boardListOpen;
+    boardList.open = !boardList.open;
     syncBoardList(viewNow());
     return;
   }
