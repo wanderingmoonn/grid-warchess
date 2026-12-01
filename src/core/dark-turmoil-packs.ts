@@ -4897,144 +4897,169 @@ for (const a of [
 }
 
 /**
- * 规则书里那张关系图（2026-12-01 第二次重画）。
+ * 规则书里那张关系图（2026-12-01 第三次重画）。
  *
- * ── 第一版重画的两个问题（作者 2026-12-01 指出）──────────────
+ * ── v2 的两个错（作者 2026-12-01 指出）────────────────────────
  *
- * ① **源头连出去的线太多、第二行又太近**，一堆线叠成一团看不清；
- * ② **看不出"影 / 血 / 骨"这些分类了**——旧图是横链、分类一目了然，
- *    第一版改成放射状之后反而散了。
+ * ① **眷属 / 后裔 / 子嗣 方向反了**。代码里是
+ *    `仙帝 --衍脉--> 子嗣 --衍嗣--> 后裔 --传裔--> 眷属`，
+ *    我画成了 眷属 → 后裔 → 子嗣，正好颠倒。
+ * ② **召唤箭头画反了一批**。人看箭头是"**起点 = 召唤者，终点 = 召唤物**"，
+ *    我只画了"变形"（A 吃掉 B 变成 C），漏了"谁把谁造出来"，
+ *    而且有几条是倒着画的。
  *
- * ── 这一版的解法 ───────────────────────────────────────────────
+ * ── 这一版的规矩（唯一的）────────────────────────────────────
  *
- * · **一族一竖列**：影 / 血 / 骨 / 虫 / 仆 各占一竖条，从上往下一路演化；
- * · **源头先汇到一条主干线**：三个源头各自向下落一小段，汇到 y=110 那条横线，
- *   再从横线上分五根竖线插进五列的顶端。**源头只有 3 根线出来**，不会糊。
- * · 列顶端的小圆点表示"从这里开始"，接的是哪根源头看颜色。
+ * **所有箭头一律：起点 = 召唤者 / 变形者，终点 = 被造出来 / 变出来的东西。**
  *
- * 用内联 SVG 而不是图片文件：规则书要能单文件分发、能打印、能跟着主题走。
+ * 线型：
+ *   实线  = 主动召唤（每 N 回合自己造一个）
+ *   虚线  = 吃 / 死 / 击杀 触发的（侵蚀、拼装、化血）
+ *   点线  = 外来触媒（黑茧升华、成帝碑污染）
  */
-const TURMOIL_DIAGRAM = '<svg viewBox="0 0 1240 800" xmlns="http://www.w3.org/2000/svg" ' +
+const TURMOIL_DIAGRAM = '<svg viewBox="0 0 1300 880" xmlns="http://www.w3.org/2000/svg" ' +
   'font-family="ui-sans-serif, system-ui, -apple-system, PingFang SC, Microsoft YaHei, sans-serif">' +
   '<defs>' +
-  '<marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
-  '<path d="M0,0 L10,5 L0,10 z" fill="#8a8278"/></marker>' +
-  '<marker id="arw2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
-  '<path d="M0,0 L10,5 L0,10 z" fill="#b9b1a0"/></marker>' +
+  '<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
+  '<path d="M0,0 L10,5 L0,10 z" fill="#6f6a60"/></marker>' +
+  '<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
+  '<path d="M0,0 L10,5 L0,10 z" fill="#a89f8d"/></marker>' +
+  '<marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
+  '<path d="M0,0 L10,5 L0,10 z" fill="#b08070"/></marker>' +
   '</defs>' +
 
-  // ── 图例 ──
   '<text x="10" y="16" font-size="11.5" fill="#6b6459">' +
-  '<tspan font-weight="600">实线</tspan> = 召唤　<tspan font-weight="600">虚线</tspan> = 变形（吃掉别的再变）　' +
-  '<tspan font-weight="600">红框</tspan> = 三个源头</text>' +
+  '<tspan font-weight="600">箭头：起点召唤 / 变出 → 终点</tspan>　' +
+  '实线 = 主动召唤　虚线 = 吃 / 死 / 击杀触发　点线 = 外来触媒　' +
+  '<tspan font-weight="600" fill="#b08070">红 = 源头</tspan></text>' +
 
-  // ══════════ 源头（顶行）═════════
-  srcBox(40, 30, '成帝碑', '读碑的人会变') +
-  srcBox(460, 30, '尸骸仙帝', '会老死，出山换寿元') +
-  srcBox(880, 30, '骨灰罐', '他倒下时拉他回来') +
+  // ══════════ 源头 ══════════
+  srcBox(40, 34, '成帝碑', '读碑的人会变') +
+  srcBox(520, 34, '尸骸仙帝', '会老死，出山换寿元') +
+  srcBox(1000, 34, '骨灰罐', '他倒下时拉他回来') +
 
-  /*
-   * ── 主干线：源头只往外走 3 根线 ─────────────────────────────
-   *
-   * 三个源头各自向下落到 y=106，汇到 y=114 的横线；
-   * 再从横线上分出五根竖线插进五列顶端。
-   * 这样"从哪来"清楚，画面又不会一团乱麻（第一版就是源头放射出去太多线）。
-   */
-  '<line x1="122" y1="86" x2="122" y2="114" stroke="#c08a7a" stroke-width="1.8" opacity="0.7"/>' +
-  '<line x1="542" y1="86" x2="542" y2="114" stroke="#c08a7a" stroke-width="1.8" opacity="0.7"/>' +
-  '<line x1="962" y1="86" x2="962" y2="114" stroke="#c08a7a" stroke-width="1.8" opacity="0.7"/>' +
-  '<line x1="110" y1="114" x2="970" y2="114" stroke="#c08a7a" stroke-width="1.8" opacity="0.7"/>' +
-  /*
-   * 这条横线是"共同母线"，**不是每个源头管一列**。
-   * 不加这句说明，读者会以为"影列来自成帝碑"——因为成帝碑正好在左边。
-   * 每列到底从哪来，写在列标题下面那行小字里（见 colHead 的第 5 个参数）。
-   */
-  '<text x="540" y="128" font-size="10" text-anchor="middle" fill="#b08070">' +
-  '三样东西共同往上长 · 每列具体来源见列标题下方</text>' +
+  '<path d="M1010,48 C 950,18 660,18 600,44" fill="none" stroke="#b08070" stroke-width="1.6" ' +
+  'stroke-dasharray="5 4" marker-end="url(#a3)"/>' +
+  '<text x="806" y="18" font-size="10.5" text-anchor="middle" fill="#b08070">超脱：复活，一次比一次薄</text>' +
 
-  // 骨灰罐 → 仙帝（复活）
-  '<path d="M892,44 C 830,20 620,20 560,42" fill="none" stroke="#b9b1a0" stroke-width="1.6" ' +
-  'stroke-dasharray="5 4" marker-end="url(#arw2)"/>' +
-  '<text x="726" y="20" font-size="10.5" text-anchor="middle" fill="#9a9287">超脱：复活，一次比一次薄</text>' +
+  '<line x1="602" y1="90" x2="602" y2="118" stroke="#b08070" stroke-width="1.8" opacity="0.7"/>' +
+  '<line x1="120" y1="118" x2="1108" y2="118" stroke="#b08070" stroke-width="1.8" opacity="0.7"/>' +
+  '<text x="602" y="112" font-size="10" text-anchor="middle" fill="#b08070">仙帝身上的召唤能力，分给下面五列</text>' +
 
   // ══════════ 五列 ══════════
-  // 列 x：45 / 245 / 445 / 645 / 845（宽 150，间距 200）
-  colHead(120, '影', '#3f5878', '暗影领域', '仙帝') +
-  colHead(320, '血', '#b8433a', '越打越多', '仙帝') +
-  colHead(520, '骨', '#8a7b5a', '会拼装', '仙帝 + 成帝碑') +
-  colHead(720, '虫', '#5a6b52', '不成一支', '仙帝 + 成帝碑') +
-  colHead(920, '仆从', '#6b6459', '听指挥', '仙帝') +
+  colHead(130, '影', '#3f5878', '暗影领域') +
+  colHead(360, '血', '#b8433a', '越打越多') +
+  colHead(590, '骨', '#8a7b5a', '会拼装') +
+  colHead(820, '虫', '#5a6b52', '不成一支') +
+  colHead(1050, '仆从', '#6b6459', '听指挥') +
 
-  colLine(120) + colLine(320) + colLine(520) + colLine(720) + colLine(920) +
+  colLine(130) + colLine(360) + colLine(590) + colLine(820) + colLine(1050) +
 
-  // ── 影列 ──
-  box(45, 182, '蚀影', '扑落单的，守暗影边界') +
-  box(45, 280, '暗影', '补刀血最少的') +
-  box(45, 378, '影主', '打威胁最大的；先退再打') +
-  arrowV(120, 238, 280, 'arw', '击杀') +
-  arrowV(120, 336, 378, 'arw2', '黑茧升华') +
+  // ── 影列：影主 → 暗影 → 蚀影 ──
+  box(55, 200, '影主', '每 4 回合化出两团暗影') +
+  box(55, 300, '暗影', '射程内补刀血最少的') +
+  box(55, 400, '蚀影', '扑落单的，守暗影边界') +
+  arrowV(130, 256, 300, 'a1', '化影 ×2') +
+  arrowV(130, 356, 400, 'a2', '暗影侵蚀') +
 
-  // ── 血列 ──
-  box(245, 182, '淤血', '咬经济单位') +
-  box(245, 280, '血肉', '啃护甲最薄的') +
-  box(245, 378, '血核', '打威胁最大的；往前压') +
-  arrowV(320, 238, 280, 'arw', '击杀') +
-  arrowV(320, 336, 378, 'arw2', '黑茧升华') +
+  // ── 血列：血核 → 血肉 → 淤血 ──
+  box(285, 200, '血核', '满血时剥出一团血肉') +
+  box(285, 300, '血肉', '啃护甲最薄的') +
+  box(285, 400, '淤血', '咬经济单位') +
+  arrowV(360, 256, 300, 'a1', '增生') +
+  arrowV(360, 356, 400, 'a2', '化血') +
 
-  // ── 骨列 ──
-  box(445, 182, '骸骨', '找血肉') +
-  box(445, 280, '尸骸', '朝暗影走') +
-  box(445, 378, '不详', '朝仙帝走，4 格停') +
-  arrowV(520, 238, 280, 'arw2', '寻躯：吞血肉') +
-  arrowV(520, 336, 378, 'arw2', '复苏：吞暗影') +
+  // ── 骨列：骸骨 → 尸骸 → 不详 →（死了）骸骨 ──
+  box(515, 200, '骸骨', '找血肉') +
+  box(515, 300, '尸骸', '朝暗影走') +
+  box(515, 400, '不详', '朝仙帝走，4 格停') +
+  arrowV(590, 256, 300, 'a2', '寻躯：吞血肉') +
+  arrowV(590, 356, 400, 'a2', '复苏：吞暗影') +
+  '<path d="M515,428 C 455,470 455,240 512,228" fill="none" stroke="#a89f8d" stroke-width="1.6" ' +
+  'stroke-dasharray="5 4" marker-end="url(#a2)"/>' +
+  '<text x="462" y="356" font-size="9.5" fill="#a89f8d" transform="rotate(-90 462 356)">' +
+  '解离：死了散回骸骨</text>' +
 
-  // ── 虫列 ──
-  box(645, 182, '黑蝗', '咬甲厚的，躲人堆') +
-  box(645, 280, '黑茧', '不会动的炮台') +
-  box(645, 378, '诡异', '双模式：猎杀 / 躲藏') +
-  arrowV(720, 238, 280, 'arw2', '结茧') +
+  // ── 虫列：黑蝗 → 黑茧 →（升华）影主/血核 ──
+  box(745, 200, '黑蝗', '咬甲厚的，躲人堆') +
+  box(745, 300, '黑茧', '不会动的炮台') +
+  box(745, 400, '诡异', '双模式：猎杀 / 躲藏') +
+  arrowV(820, 256, 300, 'a2', '结茧') +
+  /* 黑茧 升华 → 把旁边的暗影/血肉催成 影主/血核（点线，指向左方那两列） */
+  /*
+   * 黑茧 --升华--> 影主 / 血核（**不是"变成"影主，是"把旁边的暗影/血肉催成"**）。
+   * 两条点线：上面那条走影主，下面那条走血核。
+   */
+  '<path d="M745,308 C 620,270 400,250 210,228" fill="none" stroke="#b08070" stroke-width="1.5" ' +
+  'stroke-dasharray="2 4" marker-end="url(#a3)"/>' +
+  '<path d="M745,318 C 640,300 480,268 380,256" fill="none" stroke="#b08070" stroke-width="1.3" ' +
+  'stroke-dasharray="2 4" opacity="0.75" marker-end="url(#a3)"/>' +
+  '<text x="560" y="286" font-size="9.5" fill="#b08070">升华：把旁边的暗影 / 血肉催成影主 / 血核</text>' +
 
-  // ── 仆从列 ──
-  box(845, 182, '眷属', '归附前是它') +
-  box(845, 280, '后裔', '每 3 回合生眷属') +
-  box(845, 378, '子嗣', '每 2 回合生后裔') +
-  box(845, 476, '仆系三职', '傀儡师 / 勾魂使 / 血医') +
-  box(845, 574, '傀儡', '青铜卫 → 暗影卫 → 号卫') +
-  arrowV(920, 238, 280, 'arw', '') +
-  arrowV(920, 336, 378, 'arw', '') +
-  arrowV(920, 434, 476, 'arw2', '归附') +
-  arrowV(920, 532, 574, 'arw', '傀儡师造') +
+  // ── 仆从列：子嗣 → 后裔 → 眷属 → 仆系三职 → 傀儡 ──
+  box(975, 200, '子嗣', '每 2 回合生一个后裔') +
+  box(975, 300, '后裔', '每 3 回合生一个眷属') +
+  box(975, 400, '眷属', '待够就归附') +
+  box(975, 500, '仆系三职', '傀儡师 / 勾魂使 / 血医') +
+  box(975, 600, '傀儡', '青铜卫 → 暗影卫 → 号卫') +
+  arrowV(1050, 256, 300, 'a1', '衍嗣') +
+  arrowV(1050, 356, 400, 'a1', '传裔') +
+  arrowV(1050, 456, 500, 'a2', '归附') +
+  arrowV(1050, 556, 600, 'a1', '傀儡师造') +
 
-  // ══════════ 循环说明（右下空白）══════════
-  '<rect x="45" y="500" width="750" height="132" rx="8" fill="#fdf8f3" stroke="#d9c9b5"/>' +
-  '<text x="66" y="524" font-size="13" font-weight="600" fill="#2b2823">循环：这才是它滚起来的原因</text>' +
-  '<text x="66" y="550" font-size="12" fill="#4a4438">不详倒下 → 骸骨 + 淤血 + 暗影　　尸骸倒下 → 骸骨 + 淤血</text>' +
-  '<text x="66" y="572" font-size="12" fill="#4a4438">骸骨吞血肉 → 尸骸　　　　　　　尸骸吞暗影 → 不详</text>' +
-  '<text x="66" y="600" font-size="12" fill="#8a7b5a">影、血、骨三支互为养料：' +
-  '只杀其中一两种，剩下的会把链条补回来。</text>' +
-  '<text x="66" y="622" font-size="11.5" fill="#8a7b5a">成帝碑：视野一半内的低阶敌人 → 1 不详 + 2 黑蝗（6 级以上修士免疫）。</text>' +
+  // 仙帝 → 子嗣（衍脉）：从源头沿右边绕下去
+  /* 仙帝 --衍脉--> 子嗣：从仙帝右侧沿外圈绕下去，别穿过血/骨/虫三列 */
+  '<path d="M685,62 C 900,40 1180,80 1120,196" fill="none" stroke="#6f6a60" stroke-width="1.6" ' +
+  'opacity="0.6" marker-end="url(#a1)"/>' +
+  '<text x="980" y="72" font-size="9.5" fill="#8a8278">衍脉</text>' +
 
-  // ══════════ 底部常识 ══════════
-  '<text x="45" y="666" font-size="11.5" fill="#6b6459">' +
-  '<tspan font-weight="600">变形要停一回合：</tspan>寻躯 / 复苏 / 升华都会让目标原地一回合不动。</text>' +
-  '<text x="45" y="690" font-size="11.5" fill="#6b6459">' +
-  '<tspan font-weight="600">红尘仙：</tspan>6 级以上的修士读碑文，三回合后倒下，原地站起的就是它；不属于上面任何一支。</text>' +
-  '<text x="45" y="714" font-size="11.5" fill="#6b6459">' +
-  '<tspan font-weight="600">仆从 vs 怪异：</tspan>仆从（最右列）听总指挥、会撤离；其余四列都自主行动，命令不了。</text>' +
+  // 成帝碑 → 不详 + 黑蝗
+  /*
+   * 成帝碑 --知识污染--> 不详 + 黑蝗。
+   * 两条分开画：一条一路向右下扎到「不详」头顶，一条浅一些扎到「黑蝗」头顶。
+   */
+  '<path d="M150,90 C 260,220 420,380 540,404" fill="none" stroke="#b08070" stroke-width="1.6" ' +
+  'stroke-dasharray="2 4" marker-end="url(#a3)"/>' +
+  '<path d="M165,84 C 380,120 660,186 775,198" fill="none" stroke="#b08070" stroke-width="1.3" ' +
+  'stroke-dasharray="2 4" opacity="0.7" marker-end="url(#a3)"/>' +
+  '<text x="330" y="150" font-size="9.5" fill="#b08070">知识污染 → 1 不详 + 2 黑蝗</text>' +
+
+  // 诡异 → 黑蝗（黑暗之源，诡异自己也带这条）
+  /*
+   * 诡异 --黑暗之源--> 黑蝗：**往上指**（起点诡异在下面，终点黑蝗在上面）。
+   * 从右侧绕一小段，别压到「黑茧」。
+   */
+  '<path d="M895,414 C 930,360 930,260 897,232" fill="none" stroke="#a89f8d" stroke-width="1.4" ' +
+  'opacity="0.7" marker-end="url(#a2)"/>' +
+  '<text x="936" y="330" font-size="9.5" fill="#a89f8d" transform="rotate(90 936 330)">' +
+  '黑暗之源 → 黑蝗</text>' +
+
+  // ══════════ 底部说明 ══════════
+  '<rect x="40" y="700" width="700" height="126" rx="8" fill="#fdf8f3" stroke="#d9c9b5"/>' +
+  '<text x="60" y="724" font-size="13" font-weight="600" fill="#2b2823">为什么它会越滚越大</text>' +
+  '<text x="60" y="748" font-size="12" fill="#4a4438">影、血、骨三支互为养料：骨吞血 → 尸骸吞影 → 不详；' +
+  '不详倒下又散回骸骨 + 淤血 + 暗影。</text>' +
+  '<text x="60" y="770" font-size="12" fill="#4a4438">只清掉其中一两支，剩下的会把链条补回来——这也是它难清的原因。</text>' +
+  '<text x="60" y="798" font-size="11.5" fill="#8a7b5a">尸骸倒下留「骸骨 + 淤血」；不详倒下留「骸骨 + 淤血 + 暗影」。</text>' +
+
+  '<rect x="760" y="700" width="500" height="126" rx="8" fill="#f7f5f1" stroke="#d9c9b5"/>' +
+  '<text x="780" y="724" font-size="13" font-weight="600" fill="#2b2823">两件要注意的事</text>' +
+  '<text x="780" y="748" font-size="12" fill="#4a4438">变形会停一回合：寻躯 / 复苏 / 升华，目标原地不动一拍。</text>' +
+  '<text x="780" y="770" font-size="12" fill="#4a4438">红尘仙：6 级以上修士读碑文，三回合后倒下，原地站起它。</text>' +
+  '<text x="780" y="798" font-size="11.5" fill="#8a7b5a">仆从（最右列）听总指挥；其余四列自主行动，命令不了。</text>' +
   '</svg>';
 
-/** 列标题：名字 + 一句小注 + **这一列从哪来** */
-function colHead(cx: number, name: string, color: string, note: string, from: string): string {
+/** 列标题 + 一句小注 */
+function colHead(cx: number, name: string, color: string, note: string): string {
   return (
-    `<text x="${cx}" y="144" font-size="15" font-weight="600" text-anchor="middle" fill="${color}">${name}</text>` +
-    `<text x="${cx}" y="160" font-size="10.5" text-anchor="middle" fill="#9a9287">${note}</text>` +
-    `<text x="${cx}" y="175" font-size="9.5" text-anchor="middle" fill="#b08070">← ${from}</text>`
+    `<text x="${cx}" y="148" font-size="15" font-weight="600" text-anchor="middle" fill="${color}">${name}</text>` +
+    `<text x="${cx}" y="166" font-size="10.5" text-anchor="middle" fill="#9a9287">${note}</text>`
   );
 }
 
 /** 从主干线（y=114）竖直插到本列顶端（y=168） */
 function colLine(cx: number): string {
-  return `<line x1="${cx}" y1="130" x2="${cx}" y2="186" stroke="#c08a7a" stroke-width="1.6" opacity="0.6"/>`;
+  return `<line x1="${cx}" y1="118" x2="${cx}" y2="186" stroke="#c08a7a" stroke-width="1.6" opacity="0.6"/>`;
 }
 
 
@@ -5049,9 +5074,12 @@ function srcBox(x: number, y: number, name: string, note: string): string {
 
 /** 竖直向下的一支箭头（自上而下，带标签） */
 function arrowV(x: number, y1: number, y2: number, mark: string, label: string): string {
+  const color = mark === 'a1' ? '#6f6a60' : mark === 'a2' ? '#a89f8d' : '#b08070';
+  const dash = mark === 'a1' ? '' : ' stroke-dasharray="5 4"';
   return (
-    `<line x1="${x}" y1="${y1}" x2="${x}" y2="${y2}" stroke="#8a8278" stroke-width="2" marker-end="url(#${mark})"/>` +
-    `<text x="${x + 6}" y="${(y1 + y2) / 2 + 4}" font-size="10" fill="#9a9287">${label}</text>`
+    `<line x1="${x}" y1="${y1}" x2="${x}" y2="${y2}" stroke="${color}" stroke-width="2"${dash} ` +
+    `marker-end="url(#${mark})"/>` +
+    `<text x="${x + 7}" y="${(y1 + y2) / 2 + 4}" font-size="10" fill="${color}">${label}</text>`
   );
 }
 
