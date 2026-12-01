@@ -202,7 +202,6 @@ import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
   autoRoomTurn,
   connectRoom,
-  fetchRoomUpdate,
   loadSeat,
   normalizeCode,
   originMismatch,
@@ -213,10 +212,10 @@ import {
   undoRoomAction,
   RoomRequestGate,
   type RoomInfo,
-  type RoomPollTicket,
   type RoomSeat,
   type RoomSnapshot,
 } from './net/room.ts';
+import { createRoomPolling } from './net/room-polling.ts';
 import { inviteLink as inviteLinkOf } from './net/invite.ts';
 import {
   backupMatch,
@@ -234,12 +233,6 @@ import {
   suspendSaves,
 } from './storage/save.ts';
 import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
-import { chatLineOf, fetchChat } from './net/chat.ts';
-import {
-  PRESENCE_BEAT_MS,
-  syncRoomPresence,
-} from './net/presence.ts';
-import { clientId } from './net/client-id.ts';
 import { SKILL_PREVIEWERS, SKILL_TARGET_CELLS } from './core/skill-hooks.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
 import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT, uiMotionAllowed } from './ui/theme.ts';
@@ -1091,9 +1084,26 @@ let roomRevision = -1;
 let roomCanUndo = false;
 let roomVisibility: RoomSnapshot['visibleByBoard'];
 let roomWriting: RoomSeat | null = null;
-let roomTimer = 0;
-let roomReading: { seat: RoomSeat; ticket: RoomPollTicket; done: Promise<string | null> } | null = null;
 const roomRequests = new RoomRequestGate();
+const roomPolling = createRoomPolling({
+  getRoom: () => room,
+  getRoomRevision: () => roomRevision,
+  isRoomWriting: () => roomWriting !== null,
+  roomRequests,
+  draftInProgress: () => draftInProgress(state),
+  watching,
+  getChatMode: () => roomChat.mode,
+  getChatCursor: () => roomChat.cursor,
+  adoptOnlineInfo,
+  adoptOnlineSnapshot,
+  acceptOnlineChat: (lines, error) => roomChat.acceptOnlineChat(lines, error),
+  setWatchCount,
+  onlineComputerReady,
+  runAiLoop,
+  leaveRoom,
+  toast,
+});
+const { pollRoom, refreshOnlineRoom, scheduleRoomPoll, startRoomPolling } = roomPolling;
 /** 所有房间写入都走这层：让在途旧轮询失效，避免旧响应回滚新回合。 */
 async function withRoomWrite<T>(write: () => Promise<T>): Promise<T> {
   roomRequests.beginWrite();
@@ -1105,16 +1115,6 @@ async function withRoomWrite<T>(write: () => Promise<T>): Promise<T> {
 }
 /** 诊断用：进房以来成功提交过几次（?debug=1 里看） */
 let pushOkCount = 0;
-/** 诊断用：最近一次拉到云端快照的时刻与它的 updated_at */
-let lastSnapAt = 0;
-let lastSnapUpdated = '';
-/** 诊断用：最近一次拉到的云端那一局是什么样 */
-let lastSnapHead = '';
-/** 观战人数随房间同步拉取，观战席只在到期时写心跳。 */
-let lastPresenceAt = 0;
-/** 最近一次拉到的观战人数。顶栏重画之后要靠它把数字补回去 */
-let watchCount = 0;
-
 /** 记住"我现在在哪一局房间里"，刷新页面能自己回到那一局 */
 const ROOM_KEY = 'warchess:room-current';
 
@@ -1536,6 +1536,7 @@ const renderV4Hud = createV4HudRenderer({ getState: () => state });
  */
 function renderDebugHud(): void {
   if (!new URLSearchParams(location.search).has('debug')) return;
+  const { lastSnapAt, lastSnapUpdated, lastSnapHead } = roomPolling;
   const el =
     document.getElementById('debug-hud') ??
     (() => {
@@ -1614,7 +1615,7 @@ function render(): void {
   boardEl.classList.toggle('aim-point', pendingSkill?.targeting === 'point');
   // 顶栏可能被整块重建（换局、导入存档），观战人数不在对局状态里，
   // 重建之后要补写一次；不补的话它会一直空着，直到下一次心跳。
-  setWatchCount(watchCount);
+  setWatchCount(roomPolling.watchCount);
   // 顶栏的扩展槽位：常驻徽章（季节）+ 棋盘视图 chip。都没有就整块不占位。
   syncTopbarBadges();
   syncBoardViewChips(boardViewsOf());
@@ -8497,11 +8498,7 @@ function leaveRoom(): void {
 function detachRoom(): void {
   if (!room) return;
   roomRequests.invalidate();
-  window.clearTimeout(roomTimer);
-  roomTimer = 0;
-  roomReading = null;
-  watchCount = 0;
-  setWatchCount(0);
+  roomPolling.stopRoomPolling();
   room = null;
   roomRevision = -1;
   roomCanUndo = false;
@@ -8509,23 +8506,6 @@ function detachRoom(): void {
   roomWriting = null;
   rememberRoom(null);
   setSaveScope(null);
-}
-
-function startRoomPolling(): void {
-  roomReading = null;
-  lastPresenceAt = 0;
-  watchCount = 0;
-  setWatchCount(0);
-  scheduleRoomPoll(0);
-}
-
-function scheduleRoomPoll(delay?: number): void {
-  window.clearTimeout(roomTimer);
-  roomTimer = 0;
-  if (!room || document.visibilityState !== 'visible') return;
-  const beat = delay ?? (draftInProgress(state) ? 1500
-    : watching() || roomChat.mode === 'open' ? 4000 : roomChat.mode === 'muted' ? 12000 : 8000);
-  roomTimer = window.setTimeout(() => void pollRoom(), beat);
 }
 
 
@@ -8602,78 +8582,6 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   else render();
 }
 
-async function readOnlineRoom(seat: RoomSeat, ticket: RoomPollTicket): Promise<string | null> {
-  try {
-    const afterId = roomChat.cursor;
-    const heartbeat = Date.now() - lastPresenceAt >= PRESENCE_BEAT_MS;
-    const update = await fetchRoomUpdate(seat, roomRevision, afterId, heartbeat ? clientId() : undefined);
-    if (room !== seat || !roomRequests.canApply(ticket)) return null;
-
-    // 滚动更新期间，旧服务端会回完整快照，聊天和人数可继续用旧接口。
-    const [oldChat, oldWatchers] = await Promise.all([
-      afterId !== undefined && update.messages === undefined ? fetchChat(seat, afterId) : undefined,
-      heartbeat && update.watchers === undefined ? syncRoomPresence(seat) : undefined,
-    ]);
-    if (room !== seat || !roomRequests.canApply(ticket)) return null;
-
-    lastSnapAt = Date.now();
-    lastSnapUpdated = update.updatedAt;
-    lastSnapHead = `code=${update.code} turn=${update.turn} current=${update.current}`;
-    if ('state' in update) adoptOnlineSnapshot(update);
-    else adoptOnlineInfo(update);
-    const watchers = update.watchers ?? oldWatchers;
-    if (watchers !== undefined) {
-      lastPresenceAt = Date.now();
-      watchCount = watchers;
-      setWatchCount(watchCount);
-    }
-    if (update.messages) roomChat.acceptOnlineChat(update.messages.map(chatLineOf));
-    else if (oldChat) roomChat.acceptOnlineChat(oldChat.lines, oldChat.reason);
-    if (onlineComputerReady()) void runAiLoop();
-    return '';
-  } catch (err) {
-    if (room !== seat || !roomRequests.canApply(ticket)) return null;
-    const message = err instanceof Error ? err.message : '读取房间状态失败';
-    if (roomGone(err)) {
-      leaveRoom();
-      toast(message);
-      return null;
-    }
-    return message;
-  }
-}
-
-async function refreshOnlineRoom(seat: RoomSeat, manual = false): Promise<void> {
-  if (room !== seat || roomWriting) return;
-  let read = roomReading?.seat === seat ? roomReading : null;
-  if (read && !roomRequests.canApply(read.ticket)) {
-    await read.done;
-    return refreshOnlineRoom(seat, manual);
-  }
-  if (!read) {
-    window.clearTimeout(roomTimer);
-    roomTimer = 0;
-    const ticket = roomRequests.beginPoll();
-    const done = readOnlineRoom(seat, ticket).finally(() => {
-      if (roomReading?.ticket !== ticket) return;
-      roomReading = null;
-      scheduleRoomPoll();
-    });
-    read = roomReading = { seat, ticket, done };
-  }
-  const message = await read.done;
-  if (manual && room === seat && message !== null) toast(message || '已同步房间状态');
-}
-
-async function pollRoom(): Promise<void> {
-  if (!room || document.visibilityState !== 'visible') return;
-  if (roomWriting) {
-    scheduleRoomPoll();
-    return;
-  }
-  await refreshOnlineRoom(room);
-}
-
 async function writeOnline(
   submit: (seat: RoomSeat, revision: number) => Promise<RoomSnapshot>,
   action?: Action,
@@ -8727,7 +8635,7 @@ const roomChat = createRoomChat({
   getRoom: () => room,
   getSpeakerName: () => state.players[me()].name,
   watching,
-  isReadingRoom: () => roomReading !== null,
+  isReadingRoom: () => roomPolling.isReading,
   pollRoom,
   scheduleRoomPoll,
 });
@@ -9420,8 +9328,7 @@ window.addEventListener('pagehide', saveBeforeLeavingPage);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void pollRoom();
   else if (document.visibilityState === 'hidden') {
-    window.clearTimeout(roomTimer);
-    roomTimer = 0;
+    roomPolling.clearRoomPollTimer();
     saveBeforeLeavingPage();
   }
 });
