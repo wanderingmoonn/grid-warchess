@@ -1,0 +1,369 @@
+/* ---------- 侧栏 ---------- */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  flex: 1;
+}
+
+.side-drawer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mobile-drawer-head {
+  display: none;
+}
+
+.unit.owner-A,
+.unit-chip.a,
+.hero-piece.a,
+.hero-city.a {
+  --piece-team: var(--team-a);
+}
+
+.unit.owner-B,
+.unit-chip.b,
+.hero-piece.b,
+.hero-city.b {
+  --piece-team: var(--team-b);
+}
+
+.unit.owner-C {
+  --piece-team: var(--team-c);
+}
+
+.unit.owner-D {
+  --piece-team: var(--team-d);
+}
+
+.unit.owner-E {
+  --piece-team: var(--team-e);
+}
+
+.unit.owner-F {
+  --piece-team: var(--team-f);
+}
+
+.board .unit .unit-inner:not(.has-art) {
+  border: 1px solid var(--piece-team, var(--counter-edge));
+  border-top: 3px solid var(--piece-team, var(--counter-edge));
+  border-radius: 16%;
+  background: var(--counter-face);
+  color: var(--on-light);
+  font-size: calc(var(--cell) * 0.36);
+  font-weight: 700;
+  box-shadow: 0 3px 0 var(--counter-edge), 0 5px 8px rgba(43, 40, 35, 0.18);
+}
+
+.unit-glyph {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.unit-insignia {
+  position: absolute;
+  right: 4%;
+  bottom: 16%;
+  width: 23%;
+  height: 23%;
+  color: var(--piece-team, var(--on-light));
+  pointer-events: none;
+}
+
+.unit-insignia svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.board .unit.role-economy .unit-inner:not(.has-art) {
+  border-radius: 45%;
+}
+
+.board .unit.role-building .unit-inner:not(.has-art),
+.board .unit.role-builder .unit-inner:not(.has-art) {
+  border-radius: 7%;
+}
+
+.board .unit.wide .unit-inner:not(.has-art) {
+  font-size: calc(var(--cell) * 0.6);
+}
+
+.board .unit.selected .unit-inner:not(.has-art) {
+  box-shadow: 0 0 0 2px var(--counter-face), 0 0 0 4px var(--warn), 0 4px 8px rgba(43, 40, 35, 0.2);
+}
+
+.board.big .unit-insignia {
+  display: none;
+}
+
+.city-block[class*='era-']:not(.selected):not(.siege-target) {
+  border-width: 2px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px rgba(248, 242, 228, 0.65);
+}
+
+.city-plate {
+  padding: 3px;
+  border: 1px solid var(--counter-edge);
+  border-radius: 4px;
+  background: var(--counter-face);
+  color: var(--on-light);
+}
+
+.city-plate .city-name {
+  color: var(--on-light);
+}
+
+html[data-ui-layout='refined'] .city-state-detail {
+  display: none;
+}
+
+html[data-ui-layout='refined'] .city-plate :is(.city-stale, .city-ruin) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 760px) {
+  html[data-ui-layout='refined'] .city-plate {
+    left: 6%;
+    right: 6%;
+    gap: 2px;
+    padding: 2px;
+  }
+
+  html[data-ui-layout='refined'] .city-plate :is(.city-era, .city-armor) {
+    padding-inline: 3px;
+  }
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 13px;
+  flex: 0 0 auto;
+}
+
+/* 可折叠的信息卡：标题行就是开关，右侧一个箭头指示开合。
+   用原生 <details> 而不是自己写开合：键盘（Enter/空格）、读屏、默认焦点行为
+   全都白送，而这些自己实现起来最容易漏。 */
+.card-fold {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+/* 卡片里只剩这一块（还没选任何东西时的默认页）：别再画卡片的框。
+   留着框会变成一条 34px 高的空盒子，看起来像个坏掉的输入框。 */
+.card:has(> .card-fold:only-child) {
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+
+/* 它要是卡片里的第一块，就不该再画一条分隔线——那是"和上面分开"的意思，
+   而上面什么都没有。 */
+.card-fold:first-child {
+  margin-top: 0;
+  border-top: none;
+  padding-top: 0;
+}
+
+.card-fold > .fold-head {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  margin: 0;
+}
+
+/* 展开时才需要它和正文拉开一点 */
+.card-fold[open] > .fold-head {
+  margin-bottom: 8px;
+}
+
+.card-fold > .fold-head::-webkit-details-marker {
+  display: none;
+}
+
+.card-fold > .fold-head::after {
+  content: '⌄';
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  transition: transform 0.15s ease;
+}
+
+.card-fold[open] > .fold-head::after {
+  content: '⌃';
+}
+
+.card-fold > .fold-head:hover {
+  color: var(--text);
+}
+
+.card-title {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-3);
+  letter-spacing: 0.06em;
+  margin-bottom: 10px;
+}
+
+.battle-turn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.combat-preview {
+  position: absolute;
+  right: 16px;
+  bottom: 64px;
+  z-index: 65;
+  width: min(340px, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.2);
+}
+
+.combat-preview[hidden],
+.action-feedback[hidden] {
+  display: none;
+}
+
+.combat-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.combat-preview-head > b {
+  font-size: var(--fs-h2);
+}
+
+.combat-clash-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.combat-health {
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+
+.combat-health-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.combat-health-head > span {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.combat-ko {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--b-fill);
+  color: #ffffff;
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.combat-health > small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  line-height: 1.4;
+}
+
+.combat-health-nums {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: var(--fs-h2);
+  font-variant-numeric: tabular-nums;
+}
+
+.combat-hp-track {
+  height: 5px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.combat-hp-track > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--a);
+  transition: width 0.18s ease;
+}
+
+.combat-hp-track.is-ko > i {
+  background: var(--b);
+}
+
+.combat-health .loss {
+  color: var(--b);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.combat-health .gain {
+  color: var(--ok-deep);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.combat-preview-note {
+  margin: 10px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.combat-aim-btn {
+  margin: 8px 0;
+}
+
+.combat-aim-btn[aria-pressed='true'] {
+  border-color: var(--a);
+  background: var(--a-soft);
+  color: var(--a);
+}
