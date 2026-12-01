@@ -3,7 +3,7 @@ import type { Action } from '../core/types.ts';
 import { setSaveScope } from '../storage/save.ts';
 import {
   connectRoom, loadSeat, roomConflict, roomGone, submitRoomAction,
-  type RoomRequestGate, type RoomSeat, type RoomSnapshot,
+  type RoomRequestGate, type RoomRequestTicket, type RoomSeat, type RoomSnapshot,
 } from './room.ts';
 
 export function createRoomSession(deps: {
@@ -28,15 +28,14 @@ export function createRoomSession(deps: {
     onlineComputerReady, runAiLoop, toast,
   } = deps;
 
-  let roomWriting: RoomSeat | null = null;
+  let roomWriting: RoomRequestTicket | null = null;
 
   /** 所有房间写入都走这层：让在途旧轮询失效，避免旧响应回滚新回合。 */
-  async function withRoomWrite<T>(write: () => Promise<T>): Promise<T> {
-    roomRequests.beginWrite();
+  async function withRoomWrite<T>(ticket: RoomRequestTicket, write: () => Promise<T>): Promise<T> {
     try {
       return await write();
     } finally {
-      roomRequests.endWrite();
+      roomRequests.endWrite(ticket);
     }
   }
   /** 诊断用：进房以来成功提交过几次（?debug=1 里看） */
@@ -112,24 +111,30 @@ export function createRoomSession(deps: {
   ): Promise<void> {
     const seat = getRoom();
     if (!seat || seat.spectator || getRoomRevision() < 0 || roomWriting) return;
-    roomWriting = seat;
+    const ticket = roomRequests.beginWrite();
+    roomWriting = ticket;
+    const isCurrentRoom = () => getRoom() === seat && roomRequests.isCurrent(ticket);
     let applied = false;
     try {
-      const snapshot = await withRoomWrite(() => submit(seat, getRoomRevision()));
-      if (getRoom() !== seat) return;
+      const snapshot = await withRoomWrite(ticket, () => submit(seat, getRoomRevision()));
+      if (!isCurrentRoom()) return;
       roomWriting = null;
       pushOkCount += 1;
       adoptOnlineSnapshot(snapshot, action);
       applied = true;
     } catch (err) {
-      if (getRoom() !== seat) return;
+      if (!isCurrentRoom()) return;
       roomWriting = null;
       toast(err instanceof Error ? err.message : '这一步未确认，请刷新房间状态');
       if (roomConflict(err) || roomGone(err)) await refreshOnlineRoom(seat);
     } finally {
-      if (roomWriting === seat) roomWriting = null;
+      if (roomWriting === ticket) roomWriting = null;
     }
-    if (applied && onlineComputerReady()) window.setTimeout(() => void runAiLoop(), 0);
+    if (applied && onlineComputerReady()) {
+      window.setTimeout(() => {
+        if (isCurrentRoom()) void runAiLoop();
+      }, 0);
+    }
   }
 
   function sendOnlineAction(action: Action): boolean {

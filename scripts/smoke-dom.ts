@@ -83,7 +83,8 @@ import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
 import { ROGUE_PROGRESS_KEY, loadRogueProgress } from '../src/storage/rogue.ts';
-import { seatStorageKey, type RoomInfo, type RoomUpdate } from '../src/net/room.ts';
+import { RoomRequestGate, seatStorageKey, type RoomInfo, type RoomSeat, type RoomSnapshot, type RoomUpdate } from '../src/net/room.ts';
+import { createRoomSession } from '../src/net/room-session.ts';
 
 const result = await build({
   entryPoints: ['src/main.ts'],
@@ -7477,6 +7478,73 @@ check('肉鸽：查看进度后回到普通对局，普通输赢不会结算肉�
   } finally {
     w.close();
   }
+});
+
+await checkAsync('联机：旧会话的提交不占新会话的轮询和写入锁', async () => {
+  const first: RoomSeat = { code: 'AB23CD', seat: 'A', token: 'fixture-first' };
+  const second: RoomSeat = { code: 'EF67GH', seat: 'A', token: 'fixture-second' };
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 8 }, 61375);
+  const snapshotFor = (seat: RoomSeat, revision: number): RoomSnapshot => ({
+    code: seat.code, revision, turn: state.turn, current: state.current, playerCount: 2,
+    updatedAt: '2026-11-05T00:00:00Z',
+    seats: { A: true, B: true, C: false, D: false, E: false, F: false },
+    aiSeats: [], watchable: true, state, canUndo: false,
+  });
+  let room = first;
+  const adopted: RoomSnapshot[] = [];
+  const roomRequests = new RoomRequestGate();
+  const session = createRoomSession({
+    getRoom: () => room,
+    getRoomRevision: () => 1,
+    setRoom: (seat) => { room = seat; },
+    resetRoomRevision: () => {},
+    clearRoom: () => {},
+    roomRequests,
+    startRoomPolling: () => {},
+    stopRoomPolling: () => {},
+    refreshOnlineRoom: async () => {},
+    applyRoom: () => {},
+    adoptOnlineSnapshot: (snapshot) => adopted.push(snapshot),
+    onlineComputerReady: () => false,
+    runAiLoop: async () => {},
+    toast: (message) => assert.fail(message),
+  });
+  const startWrite = () => {
+    let finish!: (snapshot: RoomSnapshot) => void;
+    const response = new Promise<RoomSnapshot>((resolve) => { finish = resolve; });
+    const done = session.writeOnline(() => response);
+    return { finish, done };
+  };
+  const switchRoom = (seat: RoomSeat) => {
+    roomRequests.invalidate();
+    room = seat;
+    session.resetRoomWriting();
+  };
+
+  const old = startWrite();
+  const oldPoll = roomRequests.beginPoll();
+  assert.equal(roomRequests.canApply(oldPoll), false, '同一会话仍应等待正在提交的操作');
+  switchRoom(second);
+  assert.equal(roomRequests.canApply(oldPoll), false, '先前的轮询票据应失效');
+  assert.equal(roomRequests.canApply(roomRequests.beginPoll()), true, '新房间应能立即采纳自己的轮询');
+
+  const current = startWrite();
+  old.finish(snapshotFor(first, 2));
+  await old.done;
+  assert.deepEqual(adopted, []);
+  assert.equal(session.isWriting, true, '旧请求收尾时应保留新房间的写入锁');
+  assert.equal(roomRequests.canApply(roomRequests.beginPoll()), false);
+  const latest = snapshotFor(second, 2);
+  current.finish(latest);
+  await current.done;
+  assert.deepEqual(adopted, [latest]);
+  assert.equal(roomRequests.canApply(roomRequests.beginPoll()), true);
+
+  const beforeReconnect = startWrite();
+  switchRoom(second);
+  beforeReconnect.finish(snapshotFor(second, 3));
+  await beforeReconnect.done;
+  assert.deepEqual(adopted, [latest], '复用同一席位对象重连时，旧提交也应作废');
 });
 
 await checkAsync('联机：刷新与切回标签页合并同步，后台不轮询', async () => {

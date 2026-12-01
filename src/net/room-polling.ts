@@ -114,9 +114,12 @@ export function createRoomPolling(deps: {
 
   async function refreshOnlineRoom(seat: RoomSeat, manual = false): Promise<void> {
     if (getRoom() !== seat || isRoomWriting()) return;
-    let read = roomReading?.seat === seat ? roomReading : null;
+    let read = roomReading?.seat === seat && roomRequests.isCurrent(roomReading.ticket)
+      ? roomReading
+      : null;
     if (read && !roomRequests.canApply(read.ticket)) {
       await read.done;
+      if (!roomRequests.isCurrent(read.ticket)) return;
       return refreshOnlineRoom(seat, manual);
     }
     if (!read) {
@@ -125,12 +128,14 @@ export function createRoomPolling(deps: {
       const done = readOnlineRoom(seat, ticket).finally(() => {
         if (roomReading?.ticket !== ticket) return;
         roomReading = null;
-        scheduleRoomPoll();
+        if (roomRequests.isCurrent(ticket)) scheduleRoomPoll();
       });
       read = roomReading = { seat, ticket, done };
     }
     const message = await read.done;
-    if (manual && getRoom() === seat && message !== null) toast(message || '已同步房间状态');
+    if (manual && getRoom() === seat && roomRequests.isCurrent(read.ticket) && message !== null) {
+      toast(message || '已同步房间状态');
+    }
   }
 
   async function pollRoom(): Promise<void> {

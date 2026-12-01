@@ -15767,9 +15767,9 @@ test('联机轮询：旧响应、写入期间响应、换房后的响应都不�
   assert.equal(gate.canApply(oldPoll), false, '后发起的轮询已经取代旧轮询');
   assert.equal(gate.canApply(newPoll), true, '最新轮询可以采纳');
 
-  gate.beginWrite();
+  const write = gate.beginWrite();
   assert.equal(gate.canApply(newPoll), false, '提交期间的轮询不能采纳');
-  gate.endWrite();
+  gate.endWrite(write);
   assert.equal(gate.canApply(newPoll), false, '提交开始后，之前发出的响应仍然作废');
 
   const afterWrite = gate.beginPoll();
