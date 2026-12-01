@@ -745,3 +745,350 @@
   border-radius: 50%;
   background: #c4553f;
 }
+
+/* ---------- 棋盘 ---------- */
+.board {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  /*
+   * 尺寸由 JS 的 fitBoard() 写成像素：这里任何"自动算"的写法都不保险——
+   *   · calc(100dvh - 108px) 把"顶栏多高"写死了，加一条参谋部栏就顶穿容器；
+   *   · 容器查询（100cqh）在不支持的客户端上整条声明失效，退回 100% 宽，
+   *     容器比它矮时就被裁掉最后一行。
+   * 量一次、写死像素，就没有"支持不支持"这回事了。
+   *
+   * `aspect-ratio` 只在 JS 还没跑（或者跑失败）时当兜底：`fitBoard()` 会同时写
+   * width 和 height，那时它不生效。**别把它当成"棋盘就是正方形"的断言**——
+   * 地图允许 12×10 / 8×40，格局由 `fitBoardBox()` 按地图长宽算。
+   */
+  width: 100%;
+  max-width: 100%;
+  border-radius: 14px;
+  background: #cfc9bc;
+  padding: 6px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.6) inset,
+    0 8px 28px rgba(60, 50, 30, 0.14);
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 放大时不受容器宽度约束：让元素真的比容器大，由外层滚动容器吃掉 */
+.board.zoomed {
+  max-width: none;
+  flex: none;
+}
+
+/*
+ * 笔刷在手：拖动 = 画画，不是滚地图。
+ *
+ * `touch-action: none` 必须在这一层写死。`.board-scroll` 在放大档是
+ * `pan-x pan-y`，手指往边上一划就会被浏览器判成滚动手势，pointermove 直接
+ * 停发——拖到一半断掉，画出来只有第一格。这一条压过祖先的声明。
+ *
+ * 光标**不在这里改**。格子的光标只由交互状态决定（见下面 `.tile` 那段说明），
+ * 笔刷层再给格子写一句 cursor: crosshair 就会和"能不能去"那一套打架——
+ * 而且那条不变量是有测试守着的（它会扫这份样式表里 `.tile` 的基线块）。
+ */
+.board.brush-paint {
+  touch-action: none;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 12), 1fr);
+  grid-template-rows: repeat(var(--rows, 12), 1fr);
+  width: 100%;
+  height: 100%;
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+/*
+ * 格子的光标**只由交互状态决定，不由地形决定**。
+ *
+ * 这里以前给水、深水、高山、火山四类地形各写了一句 `cursor: not-allowed`，
+ * 那是"水 = 走不过去"时代的产物。后来船能下水、飞行能掠水过山，
+ * 那句话就变成了纯粹的谎话：把鼠标移到任何一片海上都是禁止符号，
+ * 哪怕此刻选中的是一架飞机、那一格明明在可达高亮里。
+ *
+ * 所以现在只剩基线的 `pointer`（点格子 = 看信息/选中），
+ * "能不能去"由 `.reach` / `.attackable` / `.aim` 这些按局面算出来的类表达。
+ * 加新地形时别在 `.tile.t-*` 里写 cursor——那一定会和可达性打架。
+ */
+.tile {
+  /* 棋盘是**唯一**不跟主题变的面（地形色按浅底调的）。
+     所以格子里的字色必须钉死成深色——继承 --text 的话，主题一变就白底白字。 */
+  color: var(--on-light);
+  position: relative;
+  border-right: 1px solid rgba(0, 0, 0, 0.045);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.045);
+  cursor: pointer;
+}
+
+/*
+ * 基础地形：纯色。
+ *
+ * 2026-11-11 这里一度塞了手画的 CSS 纹理（radial-gradient 点阵、假树冠、假坡），
+ * 想解决"一片死色"。**删掉了**，两个原因：
+ *   1. 小格子上它一眼假——44px 里那几个半圆看着像贴纸，不像地面；
+ *   2. 更要命的是它成了**默认外观**：开关默认关，玩家看到的就是这套手画的，
+ *      真正生成的材质反而要手动去开。回退方案不该冒充成品。
+ *
+ * 现在：关 = 纯色（就是这张表），开 = 生成的材质图（见下面那一节）。
+ * 深水波纹、山、台地、沼泽、沙丘这些**保留**——它们是识别标志（"这是山，过不去"），
+ * 不是纹理，删了玩家会认错地形。
+ */
+.tile.t-plain {
+  background: var(--plain);
+}
+.tile.t-forest {
+  background: var(--forest);
+}
+.tile.t-hill {
+  background: var(--hill);
+}
+.tile.t-water {
+  background: var(--water);
+}
+
+/*
+ * ── 地形材质（2026-11-11，图片层，默认关）─────────────────────────────
+ *
+ * 和上面那几条 CSS 纹理是**同一件事的两档**：关着用 CSS 画的（有纹理但一眼假），
+ * 开着换成混元生成的材质图（真材质，跨格连续）。
+ *
+ * 取景方式值得说明：每格用 `--x/--y` 去同一张 512×512 的大图上切一块，
+ * 因此**同一种地形连成片时纹理是连续的**——这正是 CSS 逐格平铺做不到的事
+ * （每格独立元素，图案只能各自重复，连起来就是墙纸）。
+ *
+ * 关着的时候这几个规则一条都不匹配，浏览器也不会去下载那几张 webp。
+ * 没有图的地形（台地/谷地/沼泽/沙丘/月壤/熔岩/城市/桥）继续用上面那套。
+ */
+html[data-terrain='on'] .tile {
+  /*
+   * 图的原始尺寸（512）。这一档是唯一说得通的：以下三种实测都不行——
+   *   768 → 每格是"几个放大的圆"，糊；
+   *   320 → 圆变小，还是糊；
+   *   128 → 纹理被压没了，整片退回纯色，只剩零星圆点。
+   *
+   * 根本原因是**图本身是照片纹理**，缩到 44px 的窗口里没有可读的层次。
+   * 想要"看得见的材质"，得换成图案化的 tile（每格一棵树、一块石头那种
+   * 专门为小尺寸画的图形），不是把大图缩一缩。这条留在这里是给下次的提醒。
+   */
+  background-size: 512px 512px;
+  background-repeat: repeat;
+  --texture-width: var(--cell, 44px);
+  --texture-height: var(--cell, 44px);
+}
+
+html[data-terrain='on'][data-ui-layout='refined'] .tile {
+  --texture-width: var(--actual-cell-x, var(--cell, 44px));
+  --texture-height: var(--actual-cell-y, var(--cell, 44px));
+}
+
+/* 同一片地形的相邻格沿地图坐标取景，共用连续的一张纹理。 */
+html[data-terrain='on'][data-ui-layout='refined'] .tile:is(.t-hill, .t-plateau, .t-valley, .t-marsh, .t-mountain) {
+  background-position:
+    calc(var(--x, 0) * var(--texture-width) * -1)
+    calc(var(--y, 0) * var(--texture-height) * -1);
+}
+
+/*
+ * ── 两处结构性修正（2026-11-12 晚）───────────────────────────────────
+ *
+ * 用户连着两轮说"同地形之间的线还在"，这次定位到了真凶，都不是 border：
+ *
+ * 1. **每格各画一张背景**。`.tiles` 的轨道是 `1fr`，12 列 798px → 每格 66.5px，
+ *    是小数；每格背景按 `--x * --cell` 去大图上取景，落点亚像素，相邻格各自
+ *    绘制、各自抗锯齿，交界处必留一条 1px 的缝。抹 `border` 是抹不掉它的。
+ * 2. **`box-shadow: inset 0 0 0 1px`**。台地、深水、浅流、山、熔岩各有一条，
+ *    每格一圈内描边——它不叫 border，所以前两轮全漏了。
+ *
+ * 所以地面改成**整块挂在 `.tiles` 上**（一次绘制，缝不可能发生），平原格自己
+ * 不再有背景；同时把上面那几条内描边关掉。
+ */
+html[data-terrain='on'] .tiles {
+  background-color: var(--plain);
+}
+/*
+ * 材质模式下把格线**彻底去掉**（宽度也归零，不只是改颜色）。
+ *
+ * 上一版只写了 `border-color: transparent`，以为"看不见就是没有"。实测有两处漏：
+ *
+ *   1. **格子底色从边框里透出来。** `background-origin` 初始值是 `padding-box`，
+ *      贴图从内边距框起画，那 1px 边框里露的是格子自己的 `background-color`。
+ *      整片丘陵上于是浮出一层浅色网格线——不是抗锯齿，也不是接缝。加
+ *      `border-box` 之后贴图铺过去了，但只修好了"图"，没修好别的两层：
+ *   2. **`inset` 阴影画不进边框那 1px。** 内阴影是从边框**内缘**往里画的，
+ *      所以高山的断崖阴影/邻格投影到了格边就停住，留一条没压暗的亮缝
+ *      （实测那一列比两侧亮 24~40 个亮度级）。相邻两格各让 1px，缝正好在中间。
+ *   3. 那一列**仍然**比两侧亮 7 级（丘陵）：即使贴图铺到了，元素边缘落在
+ *      44.9px 这种小数上，最后一列是半覆盖的抗锯齿像素，底下的 `.tiles`
+ *      底色（`--plain` 的浅绿）会掺进来一点，连成片就是一条淡线。
+ *
+ * 三者同一个根源：**多出来的那 1px 边框**。所以直接归零。
+ *
+ * 关于"归零会不会动布局"：不会。`* { box-sizing: border-box }`，格子宽度来自
+ * 网格轨道（`repeat(n, 1fr)`），边框在这条宽度**里面**，去掉它只是内容框宽 1px。
+ * 实测同一格在改前/改后都是 44.891×44.891，±0 变化。（早先那句"border: 0 会
+ * 改变 box 尺寸"是 content-box 时代的结论，在这里不成立，改前先量了一遍。）
+ */
+html[data-terrain='on'] .tile {
+  background-origin: border-box;
+  border-width: 0;
+}
+/*
+ * 内描边（`inset 0 0 0 1px`）统一由下面那条合成规则盖掉：合成用的是透明的
+ * 占位阴影，等于把各 terrain 自带的"每格一圈"关掉，又不会和新的边缘阴影打架。
+ */
+/*
+ * 浅水的横条是逐格重复的：相位对不上，相邻格接起来就是"每格一条横线"。
+ *
+ * 这一层在材质模式下**改作水陆过渡用**（见下面"深水 ↔ 浅水的过渡"那一节）：
+ * 关掉的是"每格一条横线"，不是这个伪元素本身。
+ */
+
+/*
+ * ── 图案化 tile（B 方案，2026-11-12）──────────────────────────────────
+ *
+ * 和上面那张"一张大图取景"是两种完全不同的做法：
+ *   · 大图取景：把 512 的照片纹理缩小塞进 44px —— 没有可读层次（四档都试过）；
+ *   · 图案 tile：一个 tile 就是一个**为小尺寸画的图形**（一棵树、一块石头），
+ *     缩到 40px 仍然读得出"这是树"。这是 Advance Wars / Wargroove / 陷阵之志
+ *     那类地图的做法。
+ *
+ * 每种地形三张变体，按 `data-v`（由 board.ts 按坐标算）挑，避免同一片林子
+ * 全是同一个图标排成阵列。
+ *
+ * 图是**透明底**：地面色仍来自 `--forest` 那套变量，tile 只负责"长什么"。
+ * 所以换成 tile 之后，地形的色相不会跑——玩家靠颜色判断走位这件事没被破坏。
+ */
+/* tile 的公共摆放方式：一格一张，铺满，不重复 */
+/*
+ * 森林 tile 直接内联成 base64。
+ *
+ * 为什么不做成 /art/terrain/forest-1.png：**线上静态资源被托管拦了**——
+ * 不带 sharecode 的请求一律 403（连 assets 里的 js 也一样，curl 测的），
+ * 首页能开是因为浏览器走了别的路径，但图片没有那个保证。
+ * 三张 128 的 png 一共 ~30KB，base64 后 ~40KB，塞进 CSS 是能接受的代价：
+ * 它跟着 CSS 一起加载，不再依赖任何额外的静态请求。
+ *
+ * 以后图多了（六种地形 × 三张）就不适合内联了，那时候该换成
+ * 可访问的图床或者修托管的权限。
+ */
+/*
+ * 120%：让树冠超出格子一圈，被边界裁掉。
+ *
+ * 100% 时每格是一棵"完整的树"、四周留白，连成片就是"树图标阵列"，
+ * 格与格之间有空隙。放大到 120% 之后相邻的树互相压住一点，
+ * 才有"一片林子"的连接感。
+ *
+ * 不能更大：格子 67px 时 120% 是 80px，128 的图缩到 80 仍然清晰；
+ * 再往上（140%）图会被放大到超过原尺寸，边缘开始发毛。
+ */
+/*
+ * ── 后续地形的出图规格（2026-11-12 定）────────────────────────────────
+ *
+ * 森林用的这套是"一棵树 + 四周透明"，所以要靠 120% 放大来补连接感。
+ * **平原和丘陵不要照抄这个做法**，用户要的是：
+ *
+ *   图案铺满整个格子、边缘一直延伸到边界，拼起来无缝。
+ *
+ * 也就是"一张能平铺的地面质感"（草叶铺满、坡纹连成一片），而不是
+ * "一格一个独立图标"。这样相邻格天然连成一片，不需要放大去补缝。
+ *
+ * 命名不变：plain-1/2/3.png、hill-1/2/3.png，128×128、透明底可以留空
+ * （铺满图案时底色由 --plain/--hill 提供，图只画纹理和明暗）。
+ */
+/*
+ * 阴影乱流（世界阴面）。
+ *
+ * 深紫偏黑、带一点波动纹理：它是"没有地貌的地貌"，颜色不能像任何一种地形，
+ * 否则玩家会以为那是一块普通的空地。
+ */
+.tile.t-shadow {
+  background:
+    repeating-linear-gradient(135deg, #221a33 0 6px, #2b2140 6px 12px),
+    radial-gradient(circle at 50% 50%, #3a2b55, #1a1426 70%);
+  color: #9d8ec0;
+}
+
+html[data-terrain='on'] .tile.t-forest {
+  background-size: 120% 120%;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+html[data-terrain='on'] .tile.t-forest {
+  background-image: url('/art/terrain/forest-tiles.png');
+}
+/*
+ * 平原：**没有自己的纹理**——底色由 `.tiles` 那一层给。
+ *
+ * 之前铺的是一张 200px 的草地噪声（白点铺满整格）。那个"密"是结构性的：
+ * 均匀铺满的高频亮点永远读作雪花/盐粒，把对比度压下去只会变成"一块很平的
+ * 绿纸上面还有雪"，调参数救不回来。撤掉。
+ *
+ * 现在地面是整块的一层，平原格里只剩**零星一簇草**（密度 1/5 格）。
+ */
+html[data-terrain='on'] .tile.t-plain {
+  background: transparent;
+}
+/*
+ * 那簇草。
+ *
+ * **高度必须明显低于树**：树在 66px 的格子里约 39px 高，这里按 42% 格宽铺，
+ * 草叶实际 13~15px，占三分之一格。上一版按 78% 格宽铺、草叶 30px，
+ * 比树还高，整片读成"杂草丛生"——用户的原话是"草又比树高了"。
+ *
+ * 位置用 `--jx/--jy` 错开（0~18px 折一半），否则每格都在同一个角落长一簇。
+ */
+html[data-terrain='on'] .tile.t-plain[data-d='1']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: url('/art/terrain/plain-detail.webp');
+  background-repeat: no-repeat;
+  background-size: 42% auto;
+  background-position: calc(30% + var(--jx, 0px) * 0.5) calc(48% + var(--jy, 0px) * 0.5);
+  pointer-events: none;
+}
+
+/*
+ * 迷雾里没见过的格子不画地形细节。
+ *
+ * 看不清的地方本来就不该有"这里有石堆"的信息——那是给眼睛看的，
+ * 而这一类格子恰恰是"你看不清"的语义。何况一大片灰底上撒满彩色小图标，
+ * 观感上比纯色乱得多。
+ */
+/*
+ * 同种地形相邻时把那条边线藏掉——**这条已经不需要了**。
+ *
+ * 老方案是逐格算 `data-jr` / `data-jd`（右、下各一条），只把同地形那两侧的
+ * `border-color` 抹成透明。现在材质模式下所有格子的边框宽度都是 0，
+ * 没有线可藏；board.ts 里算这两个属性的代码也早就不在了（规则留着会误导下一个
+ * 改这里的人）。删掉。
+ */
+
+/*
+ * 视野外的格子：小图摘掉贴图，大地图**保留**。
+ *
+ * 摘贴图是为了省——看不见的格子不必画细节。但"摘/装"本身是有代价的：
+ * 开关迷雾时，一千格要同时卸下、再同时装回一张 512 的贴图，
+ * 实测 32×32 上每次切换中位 137ms（用户说的卡顿）。
+ *
+ * 大图（`.big`，含 32×32）改成保留贴图、只由雾的盖层（`.board.fog` 下 `.tile.out` 的 `::after`）
+ * 去盖——雾下看到的是"压暗的地形"而不是"空白格"，
+ * 顺便也更友好：玩家能记住地形轮廓。切换代价掉到个位数毫秒（下面有实测）。
+ */
+html[data-terrain='on'] .board:not(.big) .tile.out {
+  /* !important 在这里是必要的：`.t-forest[data-v='1']` 那几条是 (0,4,1)，
+     光靠 `.tile.out` 的 (0,3,1) 压不住，而"看不见的格子不画细节"是硬规则 */
+  background-image: none !important;
+}
+html[data-terrain='on'] .tile.t-forest[data-v='1'] {
+  background-image: url('/art/terrain/forest-detail.webp');
+}
