@@ -1092,3 +1092,354 @@ html[data-terrain='on'] .board:not(.big) .tile.out {
 html[data-terrain='on'] .tile.t-forest[data-v='1'] {
   background-image: url('/art/terrain/forest-detail.webp');
 }
+
+/*
+ * 关掉为"纯色块"配的那几个几何装饰。
+ *
+ * `.t-forest::before` 是一个半透明圆、`.t-hill::before` 是一道拱形——
+ * 它们是给纯色地面加"这里有点东西"的暗示用的。但它们画在**背景图之上**，
+ * 所以接上 tile 之后，看到的永远是那个圆，图再换也没用。
+ * 排查了两轮才想到这一层：一直以为是图糊了。
+ *
+ * 山、火山、台地、沼泽、沙丘的 `::before` **不在此列**：那些是形状标志
+ * （"这是山、过不去"），删了玩家会认错地形。
+ */
+html[data-terrain='on'] .tile.t-forest::before,
+html[data-terrain='on'] .tile.t-hill::before {
+  display: none;
+}
+/*
+ * 丘陵：**一张铺满整格、四边可平铺的"地面"**，不是"中心摆几块石头"。
+ *
+ * 这是第三次改。前两版都是"一格一张透明底的物件图"（中心两三个土丘），
+ * 结果格与格之间留着一圈底色，读成"沙地上摆了几块大石头"。
+ * 丘陵是**地形**，应该像草地那样满幅铺开、纹样一直画到边界、相邻格接得上。
+ *
+ * 做法：用混元生成一张"满地小土包"的纹理，裁掉右下角角标后缩到 198px，
+ * 按亮度重新映射到四档固定调色板（#8f774e / #a98e62 / #c6b284 / #d6c59b）
+ * ——生成图本身偏橙、对比也重，不重新上色会和树/草不是一套语言。
+ *
+ * `background-size` 跟着 `--cell` 走（3 格），所以棋盘缩放时颗粒大小不变；
+ * 取景按格坐标偏移（`--x/--y`），相邻格取纹理上相邻的一块，整片丘陵连续，
+ * 不会出现"每格贴一张同样的图"的阵列感。
+ */
+/*
+ * 丘陵：**一张铺满整格、四边可平铺的"地面"**，不是"中心摆几块石头"。
+ *
+ * 这是第三次改。前两版都是"一格一张透明底的物件图"（中心两三个土丘），
+ * 结果格与格之间留着一圈底色，读成"沙地上摆了几块大石头"。
+ * 丘陵是**地形**，应该像草地那样满幅铺开、纹样一直画到边界、相邻格接得上。
+ *
+ * 做法：用混元生成一张"满地小土包"的纹理，裁掉右下角角标后缩到 198px，
+ * 按亮度重新映射到四档固定调色板（#8f774e / #a98e62 / #c6b284 / #d6c59b）
+ * ——生成图本身偏橙、对比也重，不重新上色会和树/草不是一套语言。
+ *
+ * `background-size` 跟着 `--cell` 走（3 格），所以棋盘缩放时颗粒大小不变；
+ * 取景按格坐标偏移（`--x/--y`），相邻格取纹理上相邻的一块，整片丘陵连续，
+ * 不会出现"每格贴一张同样的图"的阵列感。
+ */
+/*
+ * 参考图在 docs/art-reference/（本轮使用的纹理在 public/art/terrain/）。
+ * 上一轮做台地时照着 public 里的历史文件调色，结果和游戏里看到的完全对不上。
+ */
+html[data-terrain='on'] .tile.t-hill {
+  background-image: url('/art/terrain/hill-tiles.png');
+  background-size: calc(var(--texture-width) * 5) calc(var(--texture-height) * 5);
+  background-repeat: repeat;
+}
+
+/*
+ * 台地：**一片平整的干土台面**（材质模式）。
+ *
+ * 和前两版的区别：第一版画成等高线地图，第二版把台阶明暗拉开成绗缝被面。
+ * 这一版把它当材质——细密的水平层理（11px 一道、对比只有 3~5 级）+ 极轻的
+ * 大尺度起伏，铺满整格、按格取景，只负责"这是一块晒干的台面"。
+ *
+ * **高差不指望贴图**：台地的高低由下面那套 `--e-*` 区域外缘阴影来说，
+ * 和丘陵/高山共用一条 `box-shadow`，只是强度卡在两者中间。
+ */
+html[data-terrain='on'] .tile.t-plateau {
+  background-image: url('/art/terrain/plateau.webp');
+  background-size: calc(var(--texture-width) * 5) calc(var(--texture-height) * 7);
+  background-repeat: repeat;
+}
+/* 材质模式下不再叠形状：贴图已经说明"这是台面"，再压一个梯形会重复 */
+html[data-terrain='on'] .tile.t-plateau::before {
+  display: none;
+}
+/*
+ * 沼泽：**湿草 + 不规则水塘**（材质模式）。
+ *
+ * 和谷地同为 -1 层，所以两者必须靠**形体**分开，不能只靠颜色：
+ *   谷地 = 顺谷方向的沙带（线）　沼泽 = 不规则的水塘斑（块）。
+ * 颜色也比谷地深一档（亮度 155 vs 176）——湿的地方不该比干的亮。
+ *
+ * 这里"水"是对的：沼泽本来就积水。谷地那轮我一直在防"像水"，
+ * 到了这里反而是唯一该出现水的地形。
+ */
+html[data-terrain='on'] .tile.t-marsh {
+  background-image: url('/art/terrain/marsh.webp');
+  background-size: calc(var(--texture-width) * 5) calc(var(--texture-height) * 5);
+  background-repeat: repeat;
+}
+/* 材质模式下不再叠那两点水洼：贴图里已经有不规则水塘，再压两个圆点会露馅 */
+html[data-terrain='on'] .tile.t-marsh::before {
+  display: none;
+}
+
+/*
+ * 沼泽的外缘：凹地式（上沿暗、下沿亮），但**比谷地更弱**。
+ * 沼泽是软泥淤积的缓坡，没有坎；留一点点只是为了让成片的沼泽在棋盘上"落下去"，
+ * 不垮成一张平贴纸。
+ */
+html[data-terrain='on'] .tile.t-marsh[data-et='1'] {
+  --e-t: inset 0 calc(var(--u) * 0.20) calc(var(--u) * 0.20) calc(var(--u) * -0.10) rgba(26, 38, 22, 0.28);
+}
+html[data-terrain='on'] .tile.t-marsh[data-eb='1'] {
+  --e-b: inset 0 calc(var(--u) * -0.08) calc(var(--u) * 0.10) calc(var(--u) * -0.05) rgba(240, 246, 226, 0.22);
+}
+html[data-terrain='on'] .tile.t-marsh[data-el='1'] {
+  --e-l: inset calc(var(--u) * 0.10) 0 calc(var(--u) * 0.14) calc(var(--u) * -0.08) rgba(26, 38, 22, 0.14);
+}
+html[data-terrain='on'] .tile.t-marsh[data-er='1'] {
+  --e-r: inset calc(var(--u) * -0.10) 0 calc(var(--u) * 0.14) calc(var(--u) * -0.08) rgba(26, 38, 22, 0.14);
+}
+
+/*
+ * 城市 = **一片城区**（材质模式，2026-11-15）。
+ *
+ * 视觉身份定在"城区"而不是"要塞"：俯视的屋顶群 + 街巷，读起来是人口和产能。
+ * 城堡式的立面留给以后，因为那会和"城里能出兵、能被围"的玩法抢语义。
+ *
+ * **贴图跟着时代换**（`data-city-era`，由 city.era 决定），一个时代一张：
+ *   bronze 青铜（土坯茅草）· iron 铁器（陶瓦木构）· gunpowder 火器（青砖炮位）
+ *   steam 蒸汽（红砖烟囱）· mechanized 机械化（混凝土厂房）· info 信息化（玻璃幕墙）
+ *   armor 装甲（合金板工事）· fusion 聚变（白陶瓷与青管线）
+ *
+ * 阵营色不再靠整块底色，改成**在贴图上叠一层淡色**（`--city-tint`）：
+ * 底色会盖掉材质，而"这是谁的城"是玩法信息，不能丢——所以留 0.30 的透明度，
+ * 既能一眼看出归属，又看得见屋顶。
+ */
+html[data-terrain='on'] .tile.t-city {
+  --city-tex: none;
+  --city-tint: rgba(0, 0, 0, 0);
+  background-image:
+    linear-gradient(var(--city-tint), var(--city-tint)),
+    var(--city-tex);
+  /*
+   * 默认（七档）：**5 格平铺 + 按格坐标偏移**。
+   *
+   * 相邻格取图上相邻的一块，同代的城摊开是连续的。前提是那张图自己首尾相接；
+   * 接不上的那一档（信息化）会单独覆盖，见下面。
+   */
+  --wx: calc(var(--x, 0) * var(--texture-width) * -1);
+  --wy: calc(var(--y, 0) * var(--texture-height) * -1);
+  background-size:
+    100% 100%,
+    calc(var(--texture-width) * 5) calc(var(--texture-height) * 5);
+  background-position: 0 0, var(--wx) var(--wy);
+  background-repeat: repeat;
+  background-blend-mode: normal, soft-light;
+}
+
+/* 让各时代的原始贴图直接呈现，阵营识别由城墙描边和淡色覆盖提供。 */
+html[data-terrain='on'][data-ui-layout='refined'] .tile.t-city {
+  background-blend-mode: normal, normal;
+}
+
+/*
+ * **只有信息化用"一整张图铺满一座城"**（`--cs/--cx/--cy` 由 board.ts 写到格子上）。
+ *
+ * 为什么单给它开小灶：那张图主体是"一大片玻璃屋顶 + 周边场地"，5 格平铺时
+ * 它的接缝正好穿过城内部（用户截图里那条竖线），而渐变混合消不掉、
+ * 镜像拼接会变万花筒。铺满整座城之后，接缝只可能落在城块边界上——
+ * 那儿有城墙阴影，看不见。
+ *
+ * 其它七档不用：它们纹理细碎，平铺看不出周期，保留平铺还能让相邻的城连成一片。
+ */
+html[data-terrain='on'] .tile.t-city[data-city-era='info'] {
+  background-size:
+    100% 100%,
+    calc(var(--texture-width) * var(--cs, 2)) calc(var(--texture-height) * var(--cs, 2));
+  background-position:
+    0 0,
+    calc(var(--cx, 0) * var(--texture-width) * -1) calc(var(--cy, 0) * var(--texture-height) * -1);
+  /*
+   * 整张图铺满后同代城市会一模一样，一排城看过去就是盖章。
+   * 这点偏移小到看不出"不同"，只够打散机械感：明暗 ±3%、色相 ±6 度。
+   */
+  filter: brightness(calc(1 + var(--cj, 0) * 0.01)) hue-rotate(calc(var(--cj, 0) * 2deg));
+}
+
+/*
+ * 台地：**一片平整的干土台面**（材质模式）。
+ *
+ * 和前两版的区别：第一版画成等高线地图，第二版把台阶明暗拉开成绗缝被面。
+ * 这一版把它当材质——细密的水平层理（11px 一道、对比只有 3~5 级）+ 极轻的
+ * 大尺度起伏，铺满整格、按格取景，只负责"这是一块晒干的台面"。
+ *
+ * **高差不指望贴图**：台地的高低由下面那套 `--e-*` 区域外缘阴影来说，
+ * 和丘陵/高山共用一条 `box-shadow`，只是强度卡在两者中间。
+ */
+html[data-terrain='on'] .tile.t-plateau {
+  background-image: url('/art/terrain/plateau.webp');
+  background-size: calc(var(--texture-width) * 5) calc(var(--texture-height) * 7);
+  background-repeat: repeat;
+}
+/* 材质模式下不再叠形状：贴图已经说明"这是台面"，再压一个梯形会重复 */
+html[data-terrain='on'] .tile.t-plateau::before {
+  display: none;
+}
+/*
+ * 沼泽：**湿草 + 不规则水塘**（材质模式）。
+ *
+ * 和谷地同为 -1 层，所以两者必须靠**形体**分开，不能只靠颜色：
+ *   谷地 = 顺谷方向的沙带（线）　沼泽 = 不规则的水塘斑（块）。
+ * 颜色也比谷地深一档（亮度 155 vs 176）——湿的地方不该比干的亮。
+ *
+ * 这里"水"是对的：沼泽本来就积水。谷地那轮我一直在防"像水"，
+ * 到了这里反而是唯一该出现水的地形。
+ */
+html[data-terrain='on'] .tile.t-marsh {
+  background-image: url('/art/terrain/marsh.webp');
+  background-size: calc(var(--texture-width) * 5) calc(var(--texture-height) * 5);
+  background-repeat: repeat;
+}
+/* 材质模式下不再叠那两点水洼：贴图里已经有不规则水塘，再压两个圆点会露馅 */
+html[data-terrain='on'] .tile.t-marsh::before {
+  display: none;
+}
+
+/*
+ * 沼泽的外缘：凹地式（上沿暗、下沿亮），但**比谷地更弱**。
+ * 沼泽是软泥淤积的缓坡，没有坎；留一点点只是为了让成片的沼泽在棋盘上"落下去"，
+ * 不垮成一张平贴纸。
+ */
+html[data-terrain='on'] .tile.t-marsh[data-et='1'] {
+  --e-t: inset 0 calc(var(--u) * 0.20) calc(var(--u) * 0.20) calc(var(--u) * -0.10) rgba(26, 38, 22, 0.28);
+}
+html[data-terrain='on'] .tile.t-marsh[data-eb='1'] {
+  --e-b: inset 0 calc(var(--u) * -0.08) calc(var(--u) * 0.10) calc(var(--u) * -0.05) rgba(240, 246, 226, 0.22);
+}
+html[data-terrain='on'] .tile.t-marsh[data-el='1'] {
+  --e-l: inset calc(var(--u) * 0.10) 0 calc(var(--u) * 0.14) calc(var(--u) * -0.08) rgba(26, 38, 22, 0.14);
+}
+html[data-terrain='on'] .tile.t-marsh[data-er='1'] {
+  --e-r: inset calc(var(--u) * -0.10) 0 calc(var(--u) * 0.14) calc(var(--u) * -0.08) rgba(26, 38, 22, 0.14);
+}
+
+/*
+ * 城市 = **一片城区**（材质模式，2026-11-15）。
+ *
+ * 视觉身份定在"城区"而不是"要塞"：俯视的屋顶群 + 街巷，读起来是人口和产能。
+ * 城堡式的立面留给以后，因为那会和"城里能出兵、能被围"的玩法抢语义。
+ *
+ * **贴图跟着时代换**（`data-city-era`，由 city.era 决定），一个时代一张：
+ *   bronze 青铜（土坯茅草）· iron 铁器（陶瓦木构）· gunpowder 火器（青砖炮位）
+ *   steam 蒸汽（红砖烟囱）· mechanized 机械化（混凝土厂房）· info 信息化（玻璃幕墙）
+ *   armor 装甲（合金板工事）· fusion 聚变（白陶瓷与青管线）
+ *
+ * 阵营色不再靠整块底色，改成**在贴图上叠一层淡色**（`--city-tint`）：
+ * 底色会盖掉材质，而"这是谁的城"是玩法信息，不能丢——所以留 0.30 的透明度，
+ * 既能一眼看出归属，又看得见屋顶。
+ */
+/*
+ * 八档城区贴图，**一个时代一张**（2026-11-15）。
+ *
+ * slug 直接用时代名派生，不编号：以后插入/改名时代，映射表改一处即可，
+ * 不会像 1~8 的数字那样整体错位。
+ * 贴图放外链文件（`/art/terrain/city-*.webp`）而不是内联 base64：
+ * 八张 512 图内联会把 style.css 撑大 200KB 以上，而且每次改风格都要重写整段。
+ */
+html[data-terrain='on'] .tile.t-city[data-city-era='bronze'] { --city-tex: url('/art/terrain/city-bronze.webp'); }
+html[data-terrain='on'] .tile.t-city[data-city-era='iron'] { --city-tex: url('/art/terrain/city-iron.webp'); }
+html[data-terrain='on'] .tile.t-city[data-city-era='gunpowder'] { --city-tex: url('/art/terrain/city-gunpowder.webp'); }
+html[data-terrain='on'] .tile.t-city[data-city-era='steam'] { --city-tex: url('/art/terrain/city-steam.webp'); }
+html[data-terrain='on'] .tile.t-city[data-city-era='mechanized'] { --city-tex: url('/art/terrain/city-mechanized.webp'); }
+html[data-terrain='on'] .tile.t-city[data-city-era='info'] { --city-tex: url('/art/terrain/city-info.webp'); }
+html[data-terrain='on'] .tile.t-city[data-city-era='armor'] { --city-tex: url('/art/terrain/city-armor.webp'); }
+
+html[data-terrain='on'] .tile.t-city[data-city-era='fusion'] { --city-tex: url('/art/terrain/city-fusion.webp'); }
+/* 归属色：A 冷蓝、B 暖红。0.20 透明——0.30 会把八档材质压成一片灰粉（2026-11-15 实测） */
+html[data-terrain='on'] .tile.t-city.own-A { --city-tint: rgba(184, 67, 58, 0.10); }
+html[data-terrain='on'] .tile.t-city.own-B { --city-tint: rgba(47, 110, 168, 0.10); }
+
+/*
+ * 城市块的边缘：一圈城墙。
+ *
+ * 上沿是墙顶（受光、亮），下沿是墙体投在地上的影（暗），左右各一点点。
+ * 只在**块的边界**画（`data-ct/cr/cb/cl`，由 board.ts 按 cityId 算），
+ * 块内四格之间不画——否则 2×2 的城会被切成四块。
+ */
+html[data-terrain='on'] .tile.t-city[data-ct='1'] {
+  --e-t: inset 0 calc(var(--u) * 0.14) calc(var(--u) * 0.12) calc(var(--u) * -0.06) rgba(255, 252, 236, 0.55);
+}
+html[data-terrain='on'] .tile.t-city[data-cb='1'] {
+  --e-b: inset 0 calc(var(--u) * -0.16) calc(var(--u) * 0.16) calc(var(--u) * -0.08) rgba(48, 40, 30, 0.38);
+}
+html[data-terrain='on'] .tile.t-city[data-cl='1'] {
+  --e-l: inset calc(var(--u) * 0.12) 0 calc(var(--u) * 0.14) calc(var(--u) * -0.08) rgba(48, 40, 30, 0.22);
+}
+html[data-terrain='on'] .tile.t-city[data-cr='1'] {
+  --e-r: inset calc(var(--u) * -0.12) 0 calc(var(--u) * 0.14) calc(var(--u) * -0.08) rgba(48, 40, 30, 0.22);
+}
+
+/*
+ * 谷地：**低洼、湿润的草土面**（材质模式）。
+ *
+ * 和台地同一套做法（图生图 → 裁 96px 角标 → 均值对齐 → 控对比），
+ * 但目标亮度压在 172：比丘陵（181）暗、比台地（161）亮一点点，
+ * 因为它是"比平原低"的那一档——**颜色本身就要读出低**，不能只靠阴影。
+ *
+ * 贴图取景与丘陵/台地一致：按格坐标切同一张 512 的图，连成片时纹理连续。
+ */
+html[data-terrain='on'] .tile.t-valley {
+  background-image: url('/art/terrain/valley.webp');
+  background-size: calc(var(--texture-width) * 5) calc(var(--texture-height) * 5);
+  background-repeat: repeat;
+}
+
+/*
+ * 谷地的外缘：**和丘陵相反的明暗**。
+ *
+ * 丘陵是"抬起来的一块地"——上沿吃光（亮）、下沿投影（暗）。
+ * 谷地是"陷下去的一块地"，光从左上进来时，北边的内壁背光（暗），
+ * 南边的内壁受光（亮）。所以这里把上沿写成暗影、下沿写成亮线。
+ * 强度取三者里最弱的一档：谷地是缓坡，不是断崖。
+ */
+html[data-terrain='on'] .tile.t-valley[data-et='1'] {
+  --e-t: inset 0 calc(var(--u) * 0.26) calc(var(--u) * 0.24) calc(var(--u) * -0.12) rgba(30, 44, 24, 0.34);
+}
+html[data-terrain='on'] .tile.t-valley[data-eb='1'] {
+  --e-b: inset 0 calc(var(--u) * -0.10) calc(var(--u) * 0.12) calc(var(--u) * -0.06) rgba(255, 253, 236, 0.30);
+}
+html[data-terrain='on'] .tile.t-valley[data-el='1'] {
+  --e-l: inset calc(var(--u) * 0.14) 0 calc(var(--u) * 0.18) calc(var(--u) * -0.10) rgba(30, 44, 24, 0.18);
+}
+html[data-terrain='on'] .tile.t-valley[data-er='1'] {
+  --e-r: inset calc(var(--u) * -0.14) 0 calc(var(--u) * 0.18) calc(var(--u) * -0.10) rgba(30, 44, 24, 0.18);
+}
+
+/*
+ * 台地的外缘：**卡在丘陵和高山之间**。
+ *
+ * 丘陵 0.12~0.28 格 / α0.30~0.55，高山 0.24~0.56 格 / α0.45~0.60。
+ * 台地取 0.18~0.36：比丘陵那道坎高，比山的断崖浅——三条地形并排时，
+ * 光看坎的深浅就能排出"低→中→高"。
+ * 上沿的亮边给到 0.58（三者里最亮）：平顶被太阳直射，是台地最认得出来的一笔。
+ */
+html[data-terrain='on'] .tile.t-plateau[data-et='1'] {
+  --e-t:
+    /* 亮而窄：台地底子浅，暖白摊开成一片就看不见了——收窄之后峰值才够 */
+    inset 0 calc(var(--u) * 0.10) calc(var(--u) * 0.05) 0 rgba(255, 255, 250, 0.34);
+}
+html[data-terrain='on'] .tile.t-plateau[data-eb='1'] {
+  --e-b:/n    inset 0 calc(var(--u) * -0.34) calc(var(--u) * 0.30) calc(var(--u) * -0.18) rgba(96, 86, 56, 0.42),
+    inset 0 calc(var(--u) * -0.07) calc(var(--u) * 0.05) 0 rgba(88, 78, 50, 0.34);
+}
+html[data-terrain='on'] .tile.t-plateau[data-el='1'] {
+  --e-l: inset calc(var(--u) * 0.22) 0 calc(var(--u) * 0.22) calc(var(--u) * -0.14) rgba(104, 96, 66, 0.28);
+}
+html[data-terrain='on'] .tile.t-plateau[data-er='1'] {
+  --e-r: inset calc(var(--u) * -0.22) 0 calc(var(--u) * 0.22) calc(var(--u) * -0.14) rgba(104, 96, 66, 0.28);
+}
