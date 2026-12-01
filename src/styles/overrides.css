@@ -1,3 +1,382 @@
+/* 设置弹窗：一行一件事（左标签 + 右控件）在 340px 以下会互相挤。
+   「减少动态效果」那条解释会折成四行、chip 被压到贴边——改成上下两段。 */
+@media (max-width: 560px) {
+  .modal-mask {
+    /* 24px 的留白在手机上等于白扔 48px 宽度，面板会显得比屏幕还窄一截 */
+    padding: 10px;
+  }
+
+  .modal-head {
+    padding: 16px 16px 0;
+  }
+
+  .modal-body {
+    padding: 14px 16px;
+  }
+
+  .modal-foot {
+    padding: 12px 16px;
+  }
+
+  .set-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .set-control {
+    /* 滑块吃掉多余宽度，数值和「试听」贴右边，一行正好 */
+    justify-content: flex-start;
+  }
+
+  .set-range {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 88px;
+  }
+
+  .set-value {
+    min-width: 56px;
+  }
+}
+
+/* 极窄屏（iPhone SE 一代那种 320px）：两列属性会窄到"基础 1 / 1"自己折行，
+   折出来的第二行看着像另一条属性的值。退回一列。 */
+@media (max-width: 360px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/*
+ * 开局面板的字段标题：`起始时代` + 一句解释，桌面是同一行的两段。
+ *
+ * 窄屏上它会被挤成**一列一个字**（"起/始/时/代"竖着排）。原因在 flex 的
+ * 最小尺寸：两段都是中文，中文的 min-content 就是一个字，于是两边都能
+ * 合法地缩到 1 个字宽，浏览器就这么分了——不是"字号太大"，是"允许它缩"。
+ *
+ * 所以这里不调字号，改成上下两段：标题独占一行，解释另起一行。
+ * 这也顺带解决了"解释太长时标题被压到只剩半行"的老问题。
+ */
+@media (max-width: 560px) {
+  .field-label {
+    display: block;
+  }
+
+  .field-label > .field-hint {
+    display: block;
+    margin-top: 3px;
+  }
+}
+
+/* 升级解锁预览（折叠）。
+   一条一句"解锁 N 种兵"，点开才是名单——它是"以后才用得上"的信息，
+   常驻展开会在侧栏底部糊两百多字，把结束回合顶出屏幕。 */
+.unlock-fold {
+  margin-top: 6px;
+}
+
+.unlock-fold > summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  /* 虚下划线：看得出"这是能点的"，又不像链接那样抢眼 */
+  text-decoration: underline dotted currentColor;
+  text-underline-offset: 3px;
+}
+
+.unlock-fold > summary:hover {
+  color: var(--text);
+}
+
+.unlock-list {
+  margin-top: 5px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+/*
+ * 手机上把「详情卡」提到最前面。
+ *
+ * 桌面是"棋盘在左、侧栏在右"，席位栏在最上面是对的：它和棋盘一起看，
+ * 一眼知道现在轮到谁、双方还剩几座城。
+ *
+ * 手机是"棋盘在上、侧栏在下一整条"，顺序就变成了"棋盘 → 席位 → 你点的那个东西"。
+ * 点完一座城要先划过一张席位卡才看得见能造什么，而那张卡上的数字这一秒并不需要。
+ * 详情卡用 order 提上去，桌面的顺序一点不变（同一条规则只在窄屏生效）。
+ *
+ * 只对**真的选中了东西**的那张生效（`card-detail-live`）。什么都不选时，
+ * 详情卡里只有「操作」折叠行和英雄技能，把它提到席位栏前面反而更怪：
+ * 一眼看到的是一行"操作"，而不是"轮到谁、双方还有多少钱"。
+ */
+@media (max-width: 920px) {
+  .card-detail-live {
+    order: -1;
+  }
+}
+
+/*
+ * ── 手机：把「结束行动」钉在屏幕底部 ──────────────────────────────────────
+ *
+ * 手机上侧栏是棋盘下面的一整条，会长到两三屏（席位 + 详情 + 产兵表 + 战报）。
+ * 而「结束行动」是**每回合必点一次**的按钮，它排在最后——于是每回合都要
+ * 往回滑两屏。滑两次还能忍，一局几十回合就是几十次。
+ *
+ * 只固定主按钮那一层（.footer-main）：认输和底部那句提示仍随内容滚，
+ * 它们不该常驻遮挡棋盘。z-index 取 45——高于棋盘浮件（缩放条 60 反而在它上面，
+ * 靠位置错开），低于交接遮罩（50）和所有弹窗（70+），免得盖住必须读的东西。
+ */
+@media (max-width: 920px) {
+  .footer-main {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px)) 206px;
+    background: var(--hud-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 18px rgba(40, 35, 25, 0.08);
+  }
+
+  .footer-main .btn-primary {
+    font-size: var(--fs-sm);
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+
+  .side {
+    padding-bottom: 12px;
+  }
+
+  /* 缩放与视角控件贴左并入磨砂底栏，与右侧「结束行动」互不遮挡 */
+  .zoom-bar {
+    position: fixed;
+    left: 6px;
+    right: auto;
+    bottom: calc(7px + env(safe-area-inset-bottom, 0px));
+    padding: 0;
+    gap: 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .zoom-bar .zoom-btn {
+    height: 34px;
+    min-width: 28px;
+    padding: 0 5px;
+    gap: 3px;
+    font-size: var(--fs-sm);
+  }
+
+  .zoom-bar .zoom-btn-icon {
+    width: 28px;
+    padding: 0;
+  }
+
+  .zoom-bar .angle-reset-btn [data-label],
+  .zoom-bar [data-act='zoom-fit'] .ui-ico {
+    display: none;
+  }
+
+  .zoom-bar .zoom-sep {
+    margin: 0 1px;
+  }
+
+  .chat-dock {
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .toast {
+    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/*
+ * 手机：「撤回一步」后面那句解释让位。
+ *
+ * "同一回合内可退，结束回合后就不能了"是**看懂一次就够**的说明，
+ * 却常驻占掉撤回按钮右边一大半行宽。手机上这张卡（席位栏）每屏都在，
+ * 而那一秒玩家要看的是双方金币和城数。按钮本身有 title，长按能看。
+ */
+@media (max-width: 560px) {
+  .undo-row .hint {
+    display: none;
+  }
+}
+
+/*
+ * 手机：「设置」钉在顶栏右缘。
+ *
+ * 360px 上顶栏放不下整套按钮（回合胶囊 + 交给 AI + 联机 + 迷雾 + 设置），
+ * 靠横滚才够得着——而它是**唯一**必须永远够得着的那个：主题、铃声、导出、
+ * 规则书、反馈全在里面。实测 360px 下它被裁得只剩半个"设"字。
+ *
+ * sticky 而不是把它移出滚动容器：顶栏的骨架只插一次 DOM（AI 每走一步都在
+ * render，重建按钮会让 mousedown/mouseup 之间换掉节点、点击丢失），
+ * 所以不能为了这件事改结构。sticky 只改定位，不动节点。
+ */
+@media (max-width: 640px) {
+  .topbar [data-act='settings'] {
+    position: sticky;
+    right: 0;
+    /* 别的按钮滚到它下面时不许透出来 */
+    background: var(--panel);
+    /* 左侧一道渐隐：看得出"从这儿开始是固定的" */
+    box-shadow: -10px 0 10px -8px rgba(40, 35, 25, 0.35);
+  }
+}
+
+/*
+ * 手机：顶栏只留「回合胶囊 · 交给 AI · 设置」。
+ *
+ * 「联机」一局里点不到一次（它是开局前的事），
+ * 却每回合都占着横向空间——360px 上正是它们把「设置」挤出了屏幕。
+ * 现在这两颗搬进设置弹窗（settingsHtml 的 compact 组），顶栏一条都不用滚。
+ */
+@media (max-width: 640px) {
+  .topbar-actions [data-act='online'] {
+    display: none;
+  }
+}
+
+/*
+ * 手机上的选卡卡片：数值行允许折行。
+ *
+ * `.dc-meta` 是 nowrap + ellipsis——桌面上池子是多列窄卡，截断是对的
+ * （一屏 20 张，靠悬停看详情）。手机上单列，一张卡有 300px 宽，
+ * 截断反而切在最要命的地方："攻 15 · 血 85 · 射程 2 · 视…" 永远看不到视野。
+ *
+ * 折成两行只多 14px 高，但"能不能打到它"这件事不用再悬停问了。
+ */
+@media (max-width: 640px) {
+  .dc-meta {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.35;
+  }
+
+  /* 折行之后卡片会变高，把内边距和图标收一点，一屏仍然能看到十来张 */
+  .draft-card {
+    padding: 7px 9px;
+  }
+
+  .dc-icon {
+    flex: 0 0 auto;
+  }
+}
+
+/*
+ * 手机上「地图列表」也要抬到固定底栏上方。
+ *
+ * 它和缩放条都钉在左下角（这是 2026-11-11 上游加的功能，`left:14 / bottom:14`），
+ * 而底栏占了屏幕最下面一条——三样东西落在同一个角上，实测在 360px 上
+ * 叠成一团，"地"字、地图名和「+」挤在十几像素里互相盖。
+ *
+ * 现在：底栏左侧只留给缩放条（三颗），地图列表浮在底栏正上方。
+ * 它的菜单本来就是向上展开（column-reverse），抬高之后不会撞到底栏。
+ */
+@media (max-width: 920px) {
+  .board-list {
+    left: 10px;
+    top: calc(54px + 8px);
+    /*
+     * 触屏上没有 hover，那条 `opacity: .8` 会**一直**生效：
+     * 按钮本身 92% 白底，再乘 0.8 就只剩七成多，底下滚过去的文字直接透上来，
+     * 看着像两个图层叠在一起。桌面上能靠 hover 恢复，手机上恢复不了。
+     */
+    opacity: 1;
+  }
+}
+
+/*
+ * ── 任务简报（关卡模式的「战役」页）──
+ *
+ * 这一页替代了原来的配置器：不再有"点不动的开关"，只有"这一关是什么"。
+ * 唯一能点的是扩展抽屉——换一套规则重打同一张图，是这一关的重玩价值。
+ */
+.level-brief {
+  gap: 6px;
+}
+
+/*
+ * 战役页（自由对局）顶部的"在哪张图上打"。
+ *
+ * 以前地图只能在「地图」页看，选完图回到战役页就只剩底部摘要里一行小字。
+ * 这一条把"这张图长什么样"钉在规则页最上面，配一个「换图」直达按钮。
+ */
+/*
+ * 「选地图」小窗口（2026-11-17）。
+ *
+ * 地图原来是独立一页，现在只有自由对局会用到它，于是降成战役页里的一层弹窗。
+ * 样式上跟 `.pool-layer` 不同：那个是整面覆盖（兵种池内容极多），
+ * 这个是居中一张卡（挑一张图就走）。
+ */
+.picker-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(20, 18, 14, 0.42);
+  border-radius: inherit;
+}
+
+.picker-card {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 100%);
+  max-height: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.picker-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.picker-head b {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.picker-head .field-hint {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-body {
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+}
+
+/* 弹层自己的按钮条：不能再借用外面那一条（那个属于整块面板） */
+.picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
 .start-map-row {
   display: flex;
   align-items: center;
