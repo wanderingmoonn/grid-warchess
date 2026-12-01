@@ -800,6 +800,121 @@ section('3.10 裔系 claim');
   }
 }
 
+/* ── 3.11 仆系三条 profile 拆开（2026-12-01）───────────────────
+ *
+ * 傀儡师 / 勾魂使 / 血医 原来共用 `servant-hang-back`，实测行为一模一样
+ * （都只是"打最近的敌人"）。但三个角色差得很远：
+ *   傀儡师 兵工厂  勾魂使 控场者  血医 奶妈
+ * 拆成三条后各管各的，断言按"职责"验，不按"分数"验。
+ */
+section('3.11 仆系三条');
+{
+  const pidOf = (t: string) => unitAiProfileOf(arena().s.unitTypes[t]!.aiProfile!)!;
+
+  /* 傀儡师：遇人堆要躲，而且躲的动作排在打前面 */
+  {
+    const { s, mk } = arena();
+    const pm = mk('pm', PUPPET_MASTER, 'B', 5, 5);
+    mk('f1', 'militia', 'A', 4, 5);
+    mk('f2', 'militia', 'A', 3, 5);
+    mk('f3', 'militia', 'A', 4, 6);
+    const r = pidOf(PUPPET_MASTER).handler(ctxOf(s, pm));
+    const acts = r.claim?.actions ?? [];
+    check(
+      '傀儡师遇人堆 → 第一条动作是躲（兵工厂先保命）',
+      acts[0]?.type === 'MOVE',
+      JSON.stringify(acts),
+    );
+  }
+
+  /* 傀儡师：护主时放弃龟缩 */
+  {
+    const { s, mk } = arena();
+    const pm = mk('pm', PUPPET_MASTER, 'B', 5, 5);
+    mk('em', EMPEROR, 'B', 6, 5);
+    mk('foe', 'militia', 'A', 7, 5);
+    const r = pidOf(PUPPET_MASTER).handler(ctxOf(s, pm));
+    check(
+      '傀儡师护主（仙帝 3 格内被贴）→ 不躲，先打',
+      (r.claim?.actions ?? []).some((a) => a.type === 'ATTACK'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 勾魂使：先走位再打（站好能隐身的位置比多打一下值钱） */
+  {
+    const { s, mk } = arena();
+    const sh = mk('sh', SOUL_HOOKER, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 5, 7);
+    const r = pidOf(SOUL_HOOKER).handler(ctxOf(s, sh));
+    const acts = r.claim?.actions ?? [];
+    check(
+      '勾魂使 → 先走位、后打（MOVE 在 ATTACK 前面）',
+      acts[0]?.type === 'MOVE' && acts.some((a) => a.type === 'ATTACK'),
+      JSON.stringify(acts),
+    );
+  }
+
+  /* 勾魂使：往远处的敌人潜（6 格内才拉得动人） */
+  {
+    const { s, mk } = arena();
+    const sh = mk('sh', SOUL_HOOKER, 'B', 2, 5);
+    mk('foe', 'militia', 'A', 10, 5);
+    const r = pidOf(SOUL_HOOKER).handler(ctxOf(s, sh));
+    const moved = (r.claim?.actions ?? []).find((a) => a.type === 'MOVE');
+    const closer = moved && moved.type === 'MOVE' ? moved.x > 2 : false;
+    check(
+      '勾魂使 → 朝远处的敌人潜（离得近才拉得动）',
+      closer,
+      moved ? `走到 ${moved.x},${moved.y}` : '没走',
+    );
+  }
+
+  /* 血医：有伤兵就靠过去（光环是范围的，站对位置罩更多人） */
+  {
+    const { s, mk } = arena();
+    const md = mk('md', BLOOD_MEDIC, 'B', 5, 5);
+    const a1 = mk('a1', BRONZE_GUARD, 'B', 9, 5);
+    a1.hp = 10;
+    const a2 = mk('a2', BRONZE_GUARD, 'B', 9, 6);
+    a2.hp = 12;
+    mk('foe', 'militia', 'A', 18, 18);
+    const r = pidOf(BLOOD_MEDIC).handler(ctxOf(s, md));
+    const moved = (r.claim?.actions ?? []).find((a) => a.type === 'MOVE');
+    const closer = moved && moved.type === 'MOVE' ? moved.x > 5 : false;
+    check(
+      '血医 → 朝伤兵那边靠（3 格内罩住更多人）',
+      closer,
+      moved ? `走到 ${moved.x},${moved.y}` : '没走',
+    );
+  }
+
+  /* 血医：周围都满血就不乱动（+1 防抖） */
+  {
+    const { s, mk } = arena();
+    const md = mk('md', BLOOD_MEDIC, 'B', 5, 5);
+    mk('a1', BRONZE_GUARD, 'B', 6, 5);
+    mk('foe', 'militia', 'A', 18, 18);
+    const r = pidOf(BLOOD_MEDIC).handler(ctxOf(s, md));
+    check(
+      '血医保周围都满血 → 不乱动（防抖）',
+      !(r.claim?.actions ?? []).some((a) => a.type === 'MOVE'),
+      JSON.stringify(r.claim?.actions ?? []),
+    );
+  }
+
+  /* 三条确实是三条不同的 profile（防止哪天又被合回去） */
+  {
+    const a = arena().s;
+    const ids = [PUPPET_MASTER, SOUL_HOOKER, BLOOD_MEDIC].map((t) => a.unitTypes[t]!.aiProfile);
+    check(
+      '傀儡师 / 勾魂使 / 血医 各自有独立的 profile',
+      new Set(ids).size === 3,
+      ids.join(' / '),
+    );
+  }
+}
+
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
 section('4 黑蝗与诡异');
 {

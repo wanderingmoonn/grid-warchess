@@ -292,6 +292,10 @@ console.log('\n[1.5] claim 字段契约（阶段 1）');
     'unnamable-stalk',
     /* 红尘仙（2026-12-01） */
     'mortal-immortal-harvest',
+    /* 仆系三条（2026-12-01 从 servant-hang-back 拆出来） */
+    'puppet-craft-keeper',
+    'soul-hooker-lurk',
+    'blood-medic-tend',
   ]);
   const unexpected = claimedIds.filter((id) => !ALLOWED_CLAIMERS.has(id));
   check(

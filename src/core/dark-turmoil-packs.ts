@@ -2792,7 +2792,7 @@ const PUPPET_MASTER_DEF: UnitTypeDef = {
   vision: 6,
   summonedOnly: true,
   aiAutonomy: 0.35,
-  aiProfile: 'servant-hang-back',
+  aiProfile: 'puppet-craft-keeper',
   abilities: ['break-lineage', 'leave-food', 'puppet-craft'],
 };
 
@@ -2815,7 +2815,7 @@ const SOUL_HOOKER_DEF: UnitTypeDef = {
   summonedOnly: true,
   shadowRadius: 5,
   aiAutonomy: 0.35,
-  aiProfile: 'servant-hang-back',
+  aiProfile: 'soul-hooker-lurk',
   abilities: ['break-lineage', 'leave-food', 'shadow-stalk', 'soul-hook'],
   skills: [SHADOW_STEP_SKILL],
 };
@@ -2836,52 +2836,222 @@ const BLOOD_MEDIC_DEF: UnitTypeDef = {
   vision: 5,
   summonedOnly: true,
   aiAutonomy: 0.35,
-  aiProfile: 'servant-hang-back',
+  aiProfile: 'blood-medic-tend',
   abilities: ['break-lineage', 'leave-food', 'blood-aura'],
 };
 
-/* ── 仆系行为 ───────────────────────────────────────────────────── */
+/* ── 仆系行为（2026-12-01 拆成三条）─────────────────────────────────
+ *
+ * 这三个兵原来共用 `servant-hang-back` 一条 profile，实测**行为完全一样**：
+ * 都只是"打最近的敌人"。但它们的角色差得很远：
+ *
+ *   傀儡师  每 3 回合造一个傀儡（青铜卫→暗影卫→号卫）—— 它是个**兵工厂**
+ *   勾魂使  6 格内没动的单位被拽向暗影深处，会飞会跳 —— 它是个**控场者**
+ *   血医    3 格内不分敌我治疗 —— 它是个**奶妈**（作者确认"不分敌我"是有意的）
+ *
+ * 三种角色跑一份代码，改任何一个都会同时影响另外两个。所以拆开。
+ *
+ * ── 三条共有的纪律 ─────────────────────────────────────────────
+ *
+ * 都保留原来那条"不往人堆里扎"，但**有人摸到仙帝/裔系旁边时立刻作废**——
+ * 那时候它们直接扑上去。所以"逼近仙帝"能解掉这个龟缩。
+ */
+
+/** 护的人被贴到几格内算"被威胁" */
+const WARD_THREAT_RANGE = 3;
+
+/** 护的人（仙帝、裔系）现在被威胁了吗 */
+function wardThreatened(c: UnitAiCtx): boolean {
+  const wards = c.allies.filter((a) => a.hp > 0 && isWard(a));
+  return wards.some((w) => c.foes.some((f) => f.hp > 0 && dist(f, w) <= WARD_THREAT_RANGE));
+}
+
+/** 射程内最该打的敌人：**非经济**、血最少。经济兵留给仙帝 */
+function preyOf(c: UnitAiCtx, range: number): Unit | undefined {
+  const eco = (u: Unit): boolean => c.state.unitTypes[u.type]?.category === 'economy';
+  return c.foes
+    .filter((f) => f.hp > 0 && dist(f, c.unit) <= range && !eco(f))
+    .sort((a, b) => a.hp - b.hp)[0];
+}
+
+/** 离"最挤的一团敌人"太近就往后退（不往人堆里扎） */
+function backOffIfCrowded(c: UnitAiCtx): Action | null {
+  let worst: { x: number; y: number; n: number } | null = null;
+  for (const f of c.foes) {
+    if (f.hp <= 0) continue;
+    const n = c.foes.filter((o) => o.hp > 0 && dist(o, f) <= 2).length;
+    if (!worst || n > worst.n) worst = { x: f.x, y: f.y, n };
+  }
+  if (!worst || worst.n < 3 || dist(c.unit, worst) > 3) return null;
+  const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
+  let best: { x: number; y: number } | null = null;
+  let bestD = dist(c.unit, worst);
+  for (const p of tiles) {
+    if (dist(p, worst) > bestD) {
+      bestD = dist(p, worst);
+      best = p;
+    }
+  }
+  return best ? { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y } : null;
+}
 
 /**
- * 「不往人堆里扎」：这是仆系的共同纪律。
+ * 傀儡师：**兵工厂**。躲在后方别死，造出来的傀儡替它打。
  *
- * 但有一条例外——**有人摸到仙帝（或裔系）旁边时，这条立刻作废**：
- * 那时候它们会直接扑上去。所以"逼近仙帝"是能解掉这个龟缩的。
+ * 它的全部价值在 `puppet-craft`（每 3 回合造一个傀儡，回合开始自动跑）。
+ * 所以 AI 这边只做两件事：**别死**（躲人堆）、**别被人贴**。
+ * 打人只是顺手——它 `atk 18` 射程 2，本来也不是主力。
  */
-const SERVANT_HANG_BACK: UnitAiProfile = {
-  id: 'servant-hang-back',
+const PUPPET_MASTER_AI: UnitAiProfile = {
+  id: 'puppet-craft-keeper',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
-    const range = c.def.range ?? 1;
-    const eco = (u: Unit): boolean => c.state.unitTypes[u.type]?.category === 'economy';
+    const { unit } = c;
+    const acts: Action[] = [];
+    const threatened = wardThreatened(c);
 
-    // 护的人被贴上了？那就没有"往后站"这回事了
-    const wards = c.allies.filter((a) => a.hp > 0 && isWard(a));
-    const threatened = wards.some((w) => c.foes.some((f) => dist(f, w) <= 3));
+    /* 护的人被贴：放弃龟缩，先打 */
+    const prey = preyOf(c, c.def.range ?? 2);
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
 
+    /*
+     * 没在护主的时候**优先躲人堆**。
+     *
+     * 注意顺序：这里是 `if (!threatened)` 才躲，而且躲的动作用
+     * `unshift` 放到攻击前面——它是兵工厂，保命比输出重要。
+     */
     if (!threatened) {
-      // 找"最挤的那一团"：以每个敌人为中心，数 2 格内有几个敌人
-      let worst: { x: number; y: number; n: number } | null = null;
-      for (const f of c.foes) {
-        const n = c.foes.filter((o) => dist(o, f) <= 2).length;
-        if (!worst || n > worst.n) worst = { x: f.x, y: f.y, n };
-      }
-      if (worst && worst.n >= 3 && dist(c.unit, worst) <= 3) {
-        const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
-        let best: { x: number; y: number } | null = null;
-        let bestD = dist(c.unit, worst);
-        for (const p of tiles) if (dist(p, worst) > bestD) (bestD = dist(p, worst)), (best = p);
-        if (best) add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 115 });
-      }
+      const back = backOffIfCrowded(c);
+      if (back) acts.unshift(back);
     }
 
-    // 常规：打射程内非经济的血少目标
-    const prey = c.foes
-      .filter((f) => dist(f, c.unit) <= range && !eco(f))
-      .sort((a, b) => a.hp - b.hp)[0];
-    if (prey) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: prey.id }, score: threatened ? 180 : 160 });
+    return {
+      claim: {
+        actions: acts,
+        reason: threatened ? '护主：先打' : backOf(acts) ? '躲人堆，保住兵工厂' : '待在后排造傀儡',
+      },
+    };
+  },
+};
 
-    return add.length ? { add } : {};
+/** 这一串动作里第一个是不是走位（只给 reason 用） */
+function backOf(acts: Action[]): boolean {
+  return acts.length > 0 && acts[0]!.type === 'MOVE';
+}
+
+/**
+ * 勾魂使：**控场者**。藏在暗影里，把附近的单位往黑雾深处拽。
+ *
+ * 它的 `soul-hook` 是回合末统一结算的（6 格内没动过的单位被拉向暗影最深处），
+ * 所以 AI 这边要做的不是"拉人"，而是**让自己待在敌人附近、同时活着**：
+ *
+ *   · 射程 3、`move 4`、飞行、带暗影跳跃 —— 是一套**机动骚扰**的底子；
+ *   · 它有「暗影潜行」（在暗影里、没出手就隐形），所以**待在暗影里**最划算；
+ *   · 打不打得中不重要，重要的是"站在 6 格内、并且没被打死"。
+ *
+ * 所以它的走位偏好是：**离最近的敌人尽量近（在 6 格内），但站在暗影格里**。
+ */
+const SOUL_HOOKER_AI: UnitAiProfile = {
+  id: 'soul-hooker-lurk',
+  handler: (c: UnitAiCtx): UnitAiResult => {
+    const { unit } = c;
+    const acts: Action[] = [];
+    const threatened = wardThreatened(c);
+
+    /*
+     * 走位：**站在暗影里，且离敌人不超过勾魂半径**。
+     *
+     * 放在攻击**前面**：引擎的规矩是"动过就不能再动、打过就不能再走"，
+     * 但"先走再打"是合法的。勾魂使的输出本来就不重要（`atk 20` 也不是主力），
+     * 站到能隐身的暗影格里活着、让 `soul-hook` 一直生效，比多打一下值钱得多。
+     *
+     * 打分为三块：
+     *   · 在暗影里 +6（能隐身，玩家看不见它，勾魂才拉得动）
+     *   · 离最近敌人越近越好，但**够 6 格就够了**（再近没意义，还容易挨打）
+     *   · 别往人堆里扎（`backOffIfCrowded` 那套用不上，这里用团退分）
+     */
+    const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
+    let best: { x: number; y: number } | null = null;
+    let bestScore = -Infinity;
+    for (const p of tiles) {
+      const inShadow = inShadowCell(c.state, p.x, p.y, unit.board) ? 6 : 0;
+      const nearFoe = Math.min(nearestFoe(c, p), SOUL_RADIUS);
+      const crowd = c.foes.filter((f) => f.hp > 0 && dist(f, p) <= 1).length;
+      /* 在勾魂半径内是好事（越近越好，封顶 SOUL_RADIUS），扎堆扣分 */
+      const reach = SOUL_RADIUS - nearFoe;
+      const score = inShadow + reach * 0.6 - crowd * 1.5;
+      if (score > bestScore) {
+        bestScore = score;
+        best = p;
+      }
+    }
+    if (best) acts.push({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
+
+    /* 站好位之后才打 */
+    const prey = preyOf(c, c.def.range ?? 3);
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
+
+    return {
+      claim: {
+        actions: acts,
+        reason: threatened ? '护主：站位并打' : '潜进暗影，等勾魂',
+      },
+    };
+  },
+};
+
+/**
+ * 血医：**奶妈**。靠向伤兵，让光环同时罩住几个人。
+ *
+ * 它的「增生光环」是**不分敌我**的（作者 2026-12-01 确认这是有意的）——
+ * 治疗 3 格内所有单位失去血量的一半，包括敌人。
+ * 所以它的行为不能是"简单跟大队走"，而是**找一个能同时罩住最多自己人的位置**。
+ *
+ * 打人照打（它的光环会顺手把敌人也治一点，那是设计的一部分），
+ * 但**优先级低于走位**：奶妈跑位比输出重要。
+ */
+const BLOOD_MEDIC_AI: UnitAiProfile = {
+  id: 'blood-medic-tend',
+  handler: (c: UnitAiCtx): UnitAiResult => {
+    const { unit } = c;
+    const acts: Action[] = [];
+
+    /*
+     * ① 走位：找一个"3 格内自己人的总失血量最多"的格子。
+     *
+     * 为什么不直接冲向最伤的一个人：光环是**范围**治疗，
+     * 站对位置能一次罩住三四个，站错位置只能罩一个。
+     */
+    const allies = c.allies.filter((a) => a.id !== unit.id && a.hp > 0);
+    const lostOf = (u: Unit): number => Math.max(0, (c.state.unitTypes[u.type]?.maxHp ?? 0) - u.hp);
+    const coverOf = (p: { x: number; y: number }): number => {
+      let sum = 0;
+      for (const a of allies) if (dist(a, p) <= AURA_RADIUS) sum += lostOf(a);
+      return sum;
+    };
+
+    const hereCover = coverOf(unit);
+    let best: { x: number; y: number } | null = null;
+    let bestCover = hereCover;
+    for (const p of steps(c, Math.max(1, c.def.move)).filter((q) => q.d > 0)) {
+      const cover = coverOf(p);
+      /* 明显更值得去才走（+1 是防抖：一样好就不动） */
+      if (cover > bestCover + 1) {
+        bestCover = cover;
+        best = p;
+      }
+    }
+    if (best) acts.push({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
+
+    /* ② 打人：顺手的事，排在看护后面 */
+    const prey = preyOf(c, c.def.range ?? 2);
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
+
+    return {
+      claim: {
+        actions: acts,
+        reason: best ? '靠向伤兵，让光环罩住更多人' : '位置很好，照看周围',
+      },
+    };
   },
 };
 
@@ -4714,7 +4884,9 @@ export const DARK_TURMOIL: Expansion = {
     COCOON_AI,
     UNNAMABLE_AI,
     SERVANT_AI,
-    SERVANT_HANG_BACK,
+    PUPPET_MASTER_AI,
+    SOUL_HOOKER_AI,
+    BLOOD_MEDIC_AI,
     HEIR_ORDER,
     MORTAL_IMMORTAL_AI,
     EMPEROR_CYCLE_AI,
