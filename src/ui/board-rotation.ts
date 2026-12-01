@@ -210,7 +210,7 @@ export function createBoardRotation(deps: {
   } | null = null;
 
   /** 由 main.ts 在页面初始化时绑定一次。 */
-  function bindAngleOrbit(): void {
+  function bindAngleOrbit(signal?: AbortSignal): void {
     let orbitRaf = 0;
     let pendingOrbitYaw: number | null = null;
     let lastMiddleClickAt = 0;
@@ -239,20 +239,20 @@ export function createBoardRotation(deps: {
       if ((e.button === 1 || e.button === 2) && boardEl.classList.contains('has-angled-view')) {
         e.preventDefault();
       }
-    });
+    }, { signal });
 
     boardScrollEl.addEventListener('auxclick', (e) => {
       if (e.button === 1 && boardEl.classList.contains('has-angled-view')) {
         e.preventDefault();
       }
-    });
+    }, { signal });
 
     boardScrollEl.addEventListener('contextmenu', (e) => {
       if (boardEl.contains(e.target as Node) || boardEl.classList.contains('has-angled-view')) {
         e.preventDefault();
       }
-    });
-    boardEl.addEventListener('dragstart', (event) => event.preventDefault());
+    }, { signal });
+    boardEl.addEventListener('dragstart', (event) => event.preventDefault(), { signal });
 
     boardScrollEl.addEventListener('pointerdown', (e) => {
       if ((e.button !== 1 && e.button !== 2) || !boardEl.classList.contains('has-angled-view')) return;
@@ -268,7 +268,7 @@ export function createBoardRotation(deps: {
       boardScrollEl.classList.add('orbiting');
       setAngledBoardHover(boardEl, null);
       showAngleHud(formatAngleHud(angledCam));
-    });
+    }, { signal });
 
     boardScrollEl.addEventListener('pointermove', (e) => {
       if (!angleOrbit || e.pointerId !== angleOrbit.id) return;
@@ -279,7 +279,7 @@ export function createBoardRotation(deps: {
         orbitRaf = window.requestAnimationFrame(flushOrbitFrame);
       }
       e.preventDefault();
-    });
+    }, { signal });
 
     const endAngleOrbit = (e: PointerEvent): void => {
       if (!angleOrbit || e.pointerId !== angleOrbit.id) return;
@@ -309,8 +309,21 @@ export function createBoardRotation(deps: {
         }
       }
     };
-    boardScrollEl.addEventListener('pointerup', endAngleOrbit);
-    boardScrollEl.addEventListener('pointercancel', endAngleOrbit);
+    boardScrollEl.addEventListener('pointerup', endAngleOrbit, { signal });
+    boardScrollEl.addEventListener('pointercancel', endAngleOrbit, { signal });
+    signal?.addEventListener('abort', () => {
+      window.clearTimeout(angleHudTimer);
+      angleHudEl.hidden = true;
+      if (orbitRaf) window.cancelAnimationFrame(orbitRaf);
+      orbitRaf = 0;
+      pendingOrbitYaw = null;
+      const pointer = angleOrbit?.id;
+      angleOrbit = null;
+      boardScrollEl.classList.remove('orbiting');
+      if (pointer !== undefined && boardScrollEl.hasPointerCapture?.(pointer)) {
+        boardScrollEl.releasePointerCapture(pointer);
+      }
+    }, { once: true });
   }
 
   return {

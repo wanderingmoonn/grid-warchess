@@ -6,7 +6,7 @@ export function createReplayPlayback(deps: {
   setFrame: (frame: GameState) => void;
   render: () => void;
   exitReplay: () => void;
-}) {
+}, signal?: AbortSignal) {
   const { getReplay, setFrame, render, exitReplay } = deps;
 
   /** 现在停在第几步（0 = 开局） */
@@ -45,6 +45,7 @@ export function createReplayPlayback(deps: {
 
   /** 复盘条上的按钮。和 `handleAction` 分开，是因为它不碰对局规则 */
   function handleReplayAction(act: string, el: HTMLElement): void {
+    if (signal?.aborted) return;
     const replay = getReplay();
     if (!replay) return;
     switch (act) {
@@ -154,14 +155,20 @@ export function createReplayPlayback(deps: {
       replayStopTimer();
       replayPlaying = false;
       replayGoto(Number(el.value));
-    });
+    }, { signal });
     const endSeek = (): void => {
       replaySeeking = false;
     };
-    replayEl.addEventListener('change', endSeek);
-    replayEl.addEventListener('pointerup', endSeek);
-    replayEl.addEventListener('pointercancel', endSeek);
+    replayEl.addEventListener('change', endSeek, { signal });
+    replayEl.addEventListener('pointerup', endSeek, { signal });
+    replayEl.addEventListener('pointercancel', endSeek, { signal });
   }
+
+  signal?.addEventListener('abort', () => {
+    replayStopTimer();
+    replayPlaying = false;
+    replaySeeking = false;
+  }, { once: true });
 
   return {
     get index() { return replayIndex; },

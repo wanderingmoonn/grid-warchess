@@ -183,26 +183,36 @@ export function createBoardViewport(deps: {
    * 排一次而不是就地做，是因为回调本身就在布局之后，就地写样式会让
    * 观察者再触发一轮；隔一帧再写，同一轮里的多次变化能合并成一次。
    */
-  function watchBoardResize(): void {
-    if (!canWatchResize) return;
-    let queued = false;
+  function watchBoardResize(signal?: AbortSignal): void {
+    if (!canWatchResize || signal?.aborted) return;
+    let cancelQueuedFit: (() => void) | undefined;
     const ro = new ResizeObserver(() => {
+      if (signal?.aborted) return;
       boardDirty = true;
-      if (queued) return;
-      queued = true;
+      if (cancelQueuedFit) return;
       const next = (): void => {
-        queued = false;
+        cancelQueuedFit = undefined;
         if (!boardDirty) return;
         fitBoard();
         // 顶栏换了宽度，"还能不能往两边滚"也跟着变——这一步读 scrollWidth，
         // 放在这里正好，反正刚量完布局，读一次是顺手的
         syncTopbarScroll();
       };
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(next);
-      else window.setTimeout(next, 16);
+      if (typeof requestAnimationFrame === 'function') {
+        const frame = requestAnimationFrame(next);
+        cancelQueuedFit = () => cancelAnimationFrame(frame);
+      } else {
+        const timer = window.setTimeout(next, 16);
+        cancelQueuedFit = () => window.clearTimeout(timer);
+      }
     });
     // 容器宽、顶栏高（会换行）、参谋部栏高（会展开）—— 这三项决定可用空间
     for (const el of [boardWrapEl, topbarEl, commanderEl]) ro.observe(el);
+    signal?.addEventListener('abort', () => {
+      ro.disconnect();
+      cancelQueuedFit?.();
+      cancelQueuedFit = undefined;
+    }, { once: true });
   }
 
   /**

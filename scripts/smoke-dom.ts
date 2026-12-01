@@ -9260,6 +9260,83 @@ check('点地图：落点不在格子上，也要能算出是哪一格', () => {
 });
 
 
+await checkAsync('页面退出：返回缓存保留控制器，真正离开后停止输入、布局与在读复盘', async () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 12, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [],
+  }, 64084);
+  const endTurn = { type: 'END_TURN' } as const;
+  const next = applyAction(base, endTurn);
+  assert.ok(next.ok);
+  const report = buildMatchReport(next.state, new Date('2026-11-06T00:00:00Z'), null, [endTurn]);
+
+  let resize!: () => void;
+  let disconnects = 0;
+  const w = bootWith(base, '?loadSave=1', (win) => {
+    (win as unknown as { ResizeObserver: typeof FakeResizeObserver }).ResizeObserver =
+      class extends FakeResizeObserver {
+        constructor(callback: () => void) {
+          super(callback);
+          resize = callback;
+        }
+        disconnect(): void { disconnects += 1; }
+      };
+  });
+  const { document: d } = w;
+  const scroll = d.querySelector<HTMLElement>('#board-scroll')!;
+  const wheel = () => {
+    const event = new w.WheelEvent('wheel', { deltaY: -8, bubbles: true, cancelable: true });
+    scroll.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  let reading = false;
+  let finishRead!: (text: string) => void;
+  const pendingRead = new Promise<string>((resolve) => { finishRead = resolve; });
+  const file = Object.assign(new w.File([], 'replay.json'), {
+    text: () => {
+      reading = true;
+      return pendingRead;
+    },
+  });
+  const drag = (type: 'dragenter' | 'drop') => {
+    const event = new w.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { files: [file], types: ['Files'] } });
+    return w.dispatchEvent(event);
+  };
+  const app = d.querySelector('#app')!;
+
+  try {
+    w.dispatchEvent(new w.PageTransitionEvent('pagehide', { persisted: true }));
+    w.dispatchEvent(new w.PageTransitionEvent('pageshow', { persisted: true }));
+    assert.equal(wheel(), true, '返回缓存恢复后仍能滚轮缩放');
+    assert.equal(disconnects, 0);
+    assert.equal(drag('drop'), false, '恢复后仍能拖入复盘文件');
+    assert.equal(reading, true);
+    drag('dragenter');
+    assert.equal(app.classList.contains('dropping'), true);
+
+    let queuedFrame = 0;
+    const requestFrame = w.requestAnimationFrame.bind(w);
+    const cancelFrame = w.cancelAnimationFrame.bind(w);
+    const cancelled = new Set<number>();
+    w.requestAnimationFrame = (callback) => (queuedFrame = requestFrame(callback));
+    w.cancelAnimationFrame = (frame) => { cancelled.add(frame); cancelFrame(frame); };
+    resize();
+    assert.ok(queuedFrame, '观察者应有待执行的适配');
+
+    w.dispatchEvent(new w.PageTransitionEvent('pagehide', { persisted: false }));
+    assert.equal(disconnects, 1);
+    assert.ok(cancelled.has(queuedFrame), '离页应取消已经排队的适配');
+    assert.equal(wheel(), false, '离页后已移除棋盘滚轮监听');
+    drag('dragenter');
+    assert.equal(app.classList.contains('dropping'), false, '离页后已移除拖放监听并清除提示');
+    finishRead(JSON.stringify(report));
+    await wait(30);
+    assert.equal(d.querySelector<HTMLElement>('#replay')?.hidden, true, '晚到的文件内容不能进入复盘');
+  } finally {
+    w.close();
+  }
+});
+
 await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看，退出后本机那局原样还在', async () => {
   /*
    * 这条守的是整条链路，而不是某个函数：拖放 → 读文件 → 重建开局 → 走动作 →

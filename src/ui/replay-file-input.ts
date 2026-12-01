@@ -5,19 +5,20 @@ export function bindReplayFileInput(deps: {
   appEl: HTMLElement;
   enterReplay: (text: string, name: string) => boolean;
   inRoom: () => boolean;
-}): () => void {
+}, signal?: AbortSignal): () => void {
   const { appEl, enterReplay, inRoom } = deps;
 
   /** 读文件 → 复盘。文件读失败和"不是对局报告"要分开说 */
   async function importReplayFile(file: File): Promise<void> {
+    if (signal?.aborted) return;
     let text = '';
     try {
       text = typeof file.text === 'function' ? await file.text() : await readAsText(file);
     } catch {
-      toast('这个文件读不出来（不是文本，或者被占用）');
+      if (!signal?.aborted) toast('这个文件读不出来（不是文本，或者被占用）');
       return;
     }
-    enterReplay(text, file.name || '未命名.json');
+    if (!signal?.aborted) enterReplay(text, file.name || '未命名.json');
   }
 
   function readAsText(file: File): Promise<string> {
@@ -31,6 +32,7 @@ export function bindReplayFileInput(deps: {
 
   /** 选文件。首页的「复盘」和拖放走同一条路 */
   function pickReplayFile(): void {
+    if (signal?.aborted) return;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json,application/json';
@@ -56,17 +58,17 @@ export function bindReplayFileInput(deps: {
     if (!hasFiles(e) || room) return;
     dragDepth += 1;
     appEl.classList.add('dropping');
-  });
+  }, { signal });
   window.addEventListener('dragover', (e, room = inRoom()) => {
     if (!hasFiles(e) || room) return;
     // 不 preventDefault 的话浏览器会拿文件当导航（直接打开那个 json），页面就没了
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-  });
+  }, { signal });
   window.addEventListener('dragleave', () => {
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) appEl.classList.remove('dropping');
-  });
+  }, { signal });
   window.addEventListener('drop', (e, room = inRoom()) => {
     dragDepth = 0;
     appEl.classList.remove('dropping');
@@ -74,7 +76,11 @@ export function bindReplayFileInput(deps: {
     e.preventDefault();
     const file = e.dataTransfer?.files?.[0];
     if (file) void importReplayFile(file);
-  });
+  }, { signal });
+  signal?.addEventListener('abort', () => {
+    dragDepth = 0;
+    appEl.classList.remove('dropping');
+  }, { once: true });
 
   return pickReplayFile;
 }

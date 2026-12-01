@@ -27,7 +27,7 @@ export function createSideDrawer(deps: {
   clearSelection: () => void;
   markBoardDirty: () => void;
   render: () => void;
-}) {
+}, signal?: AbortSignal) {
   const {
     sideEl, drawerEl, getDrawerState, selectedUnit, selectedCity, me, myTurn, watching,
     godMode, spectating, showBattleStatus, clearSelection, markBoardDirty, render,
@@ -94,7 +94,7 @@ export function createSideDrawer(deps: {
       if (el.dataset.fold === 'log') logOpen = open;
       else if (!el.dataset.fold || el.dataset.fold === 'ops') opsOpen = open;
     },
-    true,
+    { capture: true, signal },
   );
 
   function syncLevelLog(state: GameState, replaying: boolean): void {

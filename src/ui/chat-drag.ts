@@ -21,7 +21,7 @@ export function createChatDrag(deps: { getChatDock: () => HTMLElement | null }) 
    * 改定位属性就得跟着视口尺寸重算，而 transform 是个与基准无关的偏移。
    * 拖动范围夹在视口里，最少留 CHAT_EDGE 个像素——不然一拖就再也抓不回来了。
    */
-  function bindChatDrag(el: HTMLElement): void {
+  function bindChatDrag(el: HTMLElement, signal?: AbortSignal): void {
     const panel = el.querySelector<HTMLElement>('.chat-panel');
     const head = el.querySelector<HTMLElement>('.chat-head');
     if (!panel || !head) return;
@@ -70,7 +70,7 @@ export function createChatDrag(deps: { getChatDock: () => HTMLElement | null }) 
       panel.classList.add('dragging');
       // 不拦这一下，标题文字会被顺手选中，拖起来像在划词
       e.preventDefault();
-    });
+    }, { signal });
 
     head.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id) return;
@@ -83,7 +83,7 @@ export function createChatDrag(deps: { getChatDock: () => HTMLElement | null }) 
         y: Math.round(drag.sy + (t - drag.t)),
       };
       paint();
-    });
+    }, { signal });
 
     const end = (e: PointerEvent): void => {
       if (!drag || e.pointerId !== drag.id) return;
@@ -91,8 +91,16 @@ export function createChatDrag(deps: { getChatDock: () => HTMLElement | null }) 
       panel.classList.remove('dragging');
       head.releasePointerCapture?.(e.pointerId);
     };
-    head.addEventListener('pointerup', end);
-    head.addEventListener('pointercancel', end);
+    head.addEventListener('pointerup', end, { signal });
+    head.addEventListener('pointercancel', end, { signal });
+    signal?.addEventListener('abort', () => {
+      const pointer = drag?.id;
+      drag = null;
+      panel.classList.remove('dragging');
+      if (pointer !== undefined && head.hasPointerCapture?.(pointer)) {
+        head.releasePointerCapture(pointer);
+      }
+    }, { once: true });
   }
 
   /**

@@ -24,7 +24,7 @@ export function createRoomPolling(deps: {
   runAiLoop: () => Promise<void>;
   leaveRoom: () => void;
   toast: (message: string) => void;
-}) {
+}, signal?: AbortSignal) {
   const {
     getRoom, getRoomRevision, isRoomWriting, roomRequests, draftInProgress, watching, getChatMode,
     getChatCursor, adoptOnlineInfo, adoptOnlineSnapshot, acceptOnlineChat, setWatchCount,
@@ -56,6 +56,7 @@ export function createRoomPolling(deps: {
   }
 
   function startRoomPolling(): void {
+    if (signal?.aborted) return;
     roomReading = null;
     lastPresenceAt = 0;
     watchCount = 0;
@@ -65,25 +66,26 @@ export function createRoomPolling(deps: {
 
   function scheduleRoomPoll(delay?: number): void {
     clearRoomPollTimer();
-    if (!getRoom() || document.visibilityState !== 'visible') return;
+    if (signal?.aborted || !getRoom() || document.visibilityState !== 'visible') return;
     const beat = delay ?? (draftInProgress() ? 1500
       : watching() || getChatMode() === 'open' ? 4000 : getChatMode() === 'muted' ? 12000 : 8000);
     roomTimer = window.setTimeout(() => void pollRoom(), beat);
   }
 
   async function readOnlineRoom(seat: RoomSeat, ticket: RoomPollTicket): Promise<string | null> {
+    const canApply = () => !signal?.aborted && getRoom() === seat && roomRequests.canApply(ticket);
     try {
       const afterId = getChatCursor();
       const heartbeat = Date.now() - lastPresenceAt >= PRESENCE_BEAT_MS;
       const update = await fetchRoomUpdate(seat, getRoomRevision(), afterId, heartbeat ? clientId() : undefined);
-      if (getRoom() !== seat || !roomRequests.canApply(ticket)) return null;
+      if (!canApply()) return null;
 
       // 滚动更新期间，旧服务端会回完整快照，聊天和人数可继续用旧接口。
       const [oldChat, oldWatchers] = await Promise.all([
         afterId !== undefined && update.messages === undefined ? fetchChat(seat, afterId) : undefined,
         heartbeat && update.watchers === undefined ? syncRoomPresence(seat) : undefined,
       ]);
-      if (getRoom() !== seat || !roomRequests.canApply(ticket)) return null;
+      if (!canApply()) return null;
 
       lastSnapAt = Date.now();
       lastSnapUpdated = update.updatedAt;
@@ -101,7 +103,7 @@ export function createRoomPolling(deps: {
       if (onlineComputerReady()) void runAiLoop();
       return '';
     } catch (err) {
-      if (getRoom() !== seat || !roomRequests.canApply(ticket)) return null;
+      if (!canApply()) return null;
       const message = err instanceof Error ? err.message : '读取房间状态失败';
       if (roomGone(err)) {
         leaveRoom();
@@ -113,7 +115,7 @@ export function createRoomPolling(deps: {
   }
 
   async function refreshOnlineRoom(seat: RoomSeat, manual = false): Promise<void> {
-    if (getRoom() !== seat || isRoomWriting()) return;
+    if (signal?.aborted || getRoom() !== seat || isRoomWriting()) return;
     let read = roomReading?.seat === seat && roomRequests.isCurrent(roomReading.ticket)
       ? roomReading
       : null;
@@ -133,7 +135,7 @@ export function createRoomPolling(deps: {
       read = roomReading = { seat, ticket, done };
     }
     const message = await read.done;
-    if (manual && getRoom() === seat && roomRequests.isCurrent(read.ticket) && message !== null) {
+    if (manual && !signal?.aborted && getRoom() === seat && roomRequests.isCurrent(read.ticket) && message !== null) {
       toast(message || '已同步房间状态');
     }
   }
@@ -147,6 +149,8 @@ export function createRoomPolling(deps: {
     }
     await refreshOnlineRoom(room);
   }
+
+  signal?.addEventListener('abort', stopRoomPolling, { once: true });
 
   return {
     get isReading() { return roomReading !== null; },

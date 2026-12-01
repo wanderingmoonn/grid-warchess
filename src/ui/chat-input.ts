@@ -12,24 +12,24 @@
  * 为什么抽成函数：jsdom 里能真的派发 `compositionstart` / `submit` 来测。
  * 写在 main.ts 里就只能靠肉眼看了。
  */
-export function bindChatComposer(input: HTMLInputElement, send: () => void): void {
+export function bindChatComposer(input: HTMLInputElement, send: () => void, signal?: AbortSignal): void {
   let composing = false;
 
   input.addEventListener('compositionstart', () => {
     composing = true;
-  });
+  }, { signal });
   input.addEventListener('compositionend', () => {
     composing = false;
-  });
+  }, { signal });
   // 兜底：某些环境不发 compositionend（失焦、被别的事件打断），
   // 下一次"不在组字中的按键"就把状态清掉，免得从此再也发不出消息
   input.addEventListener('keydown', (e) => {
     if (!e.isComposing) composing = false;
-  });
+  }, { signal });
 
   input.closest('form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (composing) return; // 这次 Enter 归输入法：只是选词，不是发送
     send();
-  });
+  }, { signal });
 }

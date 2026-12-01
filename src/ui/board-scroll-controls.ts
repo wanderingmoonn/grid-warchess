@@ -31,7 +31,7 @@ interface BoardScrollDeps {
 }
 
 /** main.ts 在棋盘 DOM 创建后调用一次。 */
-export function bindBoardScrollControls(deps: BoardScrollDeps): void {
+export function bindBoardScrollControls(deps: BoardScrollDeps, signal?: AbortSignal): void {
   const { boardEl, boardScrollEl, getBoardZoom, zoomIndex, zoomSteps: ZOOM_STEPS, setZoom } = deps;
 
   /*
@@ -93,7 +93,7 @@ export function bindBoardScrollControls(deps: BoardScrollDeps): void {
     );
   }
 
-  boardScrollEl.addEventListener('wheel', wheelZoom, { passive: false });
+  boardScrollEl.addEventListener('wheel', wheelZoom, { passive: false, signal });
 
   /*
    * WASD 平移（2026-11-30）。
@@ -156,16 +156,17 @@ export function bindBoardScrollControls(deps: BoardScrollDeps): void {
       panLastAt = 0;
       panFrame = requestAnimationFrame(panTick);
     }
-  });
+  }, { signal });
 
   window.addEventListener('keyup', (e) => {
     if (!PAN_CODES.has(e.code)) return;
     panHeld.delete(e.code);
-  });
+  }, { signal });
 
   // 切出窗口、切标签页：按住状态全部作废，回来不会继续跑
-  window.addEventListener('blur', stopPan);
+  window.addEventListener('blur', stopPan, { signal });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopPan();
-  });
+  }, { signal });
+  signal?.addEventListener('abort', stopPan, { once: true });
 }

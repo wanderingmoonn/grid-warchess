@@ -92,7 +92,7 @@ export function bindReplayShortcuts(deps: {
   replayStepBy: (delta: number) => void;
   replayTogglePlay: () => void;
   exitReplay: () => void;
-}): void {
+}, signal?: AbortSignal): void {
   const { getReplay, replayStepBy, replayTogglePlay, exitReplay } = deps;
 
   /*
@@ -134,7 +134,7 @@ export function bindReplayShortcuts(deps: {
         exitReplay();
         return;
     }
-  });
+  }, { signal });
 }
 
 const esc = (s: string): string =>

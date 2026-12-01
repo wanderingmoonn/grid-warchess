@@ -23,7 +23,7 @@ export function createRoomChat(deps: {
   isReadingRoom: () => boolean;
   pollRoom: () => Promise<void>;
   scheduleRoomPoll: () => void;
-}) {
+}, signal?: AbortSignal) {
   const { getRoom, getSpeakerName, watching, isReadingRoom, pollRoom, scheduleRoomPoll } = deps;
 
   /**
@@ -93,13 +93,13 @@ export function createRoomChat(deps: {
       if (act === 'fold') foldChat();
       if (act === 'mute') muteChat();
       if (act === 'unmute') openChat();
-    });
+    }, { signal });
 
     // 输入法组字的时候按 Enter 是"选词"，不是"发送"（见 ui/chat-input.ts）
     const input = el.querySelector<HTMLInputElement>('.chat-input');
-    if (input) bindChatComposer(input, () => void sendChatNow());
+    if (input) bindChatComposer(input, () => void sendChatNow(), signal);
 
-    bindChatDrag(el);
+    bindChatDrag(el, signal);
 
     chatDock = el;
     return el;
@@ -107,6 +107,7 @@ export function createRoomChat(deps: {
 
   /** 显示 / 隐藏聊天入口。跟着 `room` 走——没房间就没有聊天这回事 */
   function renderChatDock(): void {
+    if (signal?.aborted) return;
     const el = ensureChatDock();
     const fab = el.querySelector<HTMLElement>('.chat-fab')!;
     const panel = el.querySelector<HTMLElement>('.chat-panel')!;
@@ -188,7 +189,7 @@ export function createRoomChat(deps: {
   }
 
   function acceptOnlineChat(lines: ChatLine[], error?: string): void {
-    if (!getRoom() || chatMode === 'muted') return;
+    if (signal?.aborted || !getRoom() || chatMode === 'muted') return;
     if (error) {
       if (error !== chatNotice) {
         chatNotice = error;
@@ -243,7 +244,7 @@ export function createRoomChat(deps: {
     }
     if (input) input.value = '';
     const res = await sendChat(seat, body);
-    if (getRoom() !== seat) return;
+    if (signal?.aborted || getRoom() !== seat) return;
     if (!res.ok) {
       // 发失败就把字还回去：重打一遍是最气人的一种失败
       if (input && !input.value) input.value = body;
@@ -263,7 +264,7 @@ export function createRoomChat(deps: {
     } else {
       // 云端没回那一行：立刻增量取一次，别让人对着空白等
       await pollRoom();
-      paintChat();
+      if (!signal?.aborted) paintChat();
     }
   }
 

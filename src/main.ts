@@ -311,6 +311,8 @@ function pick<T extends Element>(parent: ParentNode, sel: string): T {
 }
 
 const appEl = pick<HTMLElement>(document, '#app');
+const pageControllers = new AbortController();
+const pageSignal = pageControllers.signal;
 
 appEl.innerHTML = `
   <div class="app">
@@ -417,7 +419,7 @@ const sideDrawer = createSideDrawer({
   clearSelection,
   markBoardDirty: () => boardViewport.markBoardDirty(),
   render,
-});
+}, pageSignal);
 const { keepSideScroll, updateDrawer } = sideDrawer;
 const topbarEl = pick<HTMLElement>(appEl, '#topbar');
 const battleStatusEl = pick<HTMLElement>(appEl, '#battle-status');
@@ -757,7 +759,7 @@ const replayPlayback = createReplayPlayback({
   setFrame: (frame) => { state = frame; },
   render,
   exitReplay,
-});
+}, pageSignal);
 let replayName = '';
 /** 进复盘之前那一局。退出时必须原样还回去 */
 let liveState: GameState | null = null;
@@ -1124,7 +1126,7 @@ const roomPolling = createRoomPolling({
   runAiLoop,
   leaveRoom,
   toast,
-});
+}, pageSignal);
 const { pollRoom, refreshOnlineRoom, scheduleRoomPoll, startRoomPolling } = roomPolling;
 const roomSession = createRoomSession({
   getRoom: () => room,
@@ -8560,7 +8562,7 @@ const roomChat = createRoomChat({
   isReadingRoom: () => roomPolling.isReading,
   pollRoom,
   scheduleRoomPoll,
-});
+}, pageSignal);
 
 // ---------- 交接遮罩 ----------
 
@@ -8698,7 +8700,7 @@ bindBoardScrollControls({
   zoomIndex,
   zoomSteps: ZOOM_STEPS,
   setZoom,
-});
+}, pageSignal);
 
 /*
  * 笔刷拖动：按下起笔、移动补格、松开提交。
@@ -8948,14 +8950,14 @@ const pickReplayFile = bindReplayFileInput({
   appEl,
   enterReplay,
   inRoom: () => room !== null,
-});
+}, pageSignal);
 
 bindReplayShortcuts({
   getReplay: () => replay,
   replayStepBy: replayPlayback.replayStepBy,
   replayTogglePlay: replayPlayback.replayTogglePlay,
   exitReplay,
-});
+}, pageSignal);
 
 /*
  * 新对局快捷键：Alt + N（设置里写着，见 `settingsHtml`）。
@@ -9013,7 +9015,7 @@ function previewHoveredCombat(event: MouseEvent): void {
   if (action) showCombatPreview(action, false);
   else clearCombatPreview();
 }
-boardRotation.bindAngleOrbit();
+boardRotation.bindAngleOrbit(pageSignal);
 
 boardEl.addEventListener('mouseover', previewHoveredCombat);
 boardEl.addEventListener('mousemove', (event) => {
@@ -9124,10 +9126,10 @@ let resizeTimer = 0;
 window.addEventListener('resize', () => {
   window.clearTimeout(resizeTimer);
   resizeTimer = window.setTimeout(() => render(), 120);
-});
+}, { signal: pageSignal });
 
 // 尺寸变化走观察者，不必每帧去量（见 watchBoardResize）
-watchBoardResize();
+watchBoardResize(pageSignal);
 
 // ---------- 启动 ----------
 
@@ -9240,20 +9242,32 @@ kickAiIfNeeded();
 
 // 回到这个页面、或者切回这个标签页时，先问一句对面走完没有——
 // 轮询是兜底，用户切回来那一下才是真正会被感知到的时机。
-window.addEventListener('focus', () => void pollRoom());
+window.addEventListener('focus', () => void pollRoom(), { signal: pageSignal });
 function saveBeforeLeavingPage(): void {
   flushMatchSave();
   rememberMatchCamera();
 }
 
-window.addEventListener('pagehide', saveBeforeLeavingPage);
+function disposePageControllers(): void {
+  invalidateAiRun();
+  resetCommanderRun();
+  roomRequests.invalidate();
+  window.clearTimeout(resizeTimer);
+  pageControllers.abort();
+}
+
+window.addEventListener('pagehide', (event) => {
+  saveBeforeLeavingPage();
+  // 进入浏览器返回缓存时，后续可能恢复这一页。
+  if (event.persisted === false) disposePageControllers();
+}, { signal: pageSignal });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void pollRoom();
   else if (document.visibilityState === 'hidden') {
     roomPolling.clearRoomPollTimer();
     saveBeforeLeavingPage();
   }
-});
+}, { signal: pageSignal });
 
 // 邀请链接 ?room=CODE：点开就直接入座，不用再填一遍代码
 const invited = normalizeCode(new URLSearchParams(location.search).get('room') ?? '');
