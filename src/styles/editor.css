@@ -1,0 +1,377 @@
+/* ---------- 兵种编辑器 ---------- */
+.modal.wide {
+  width: min(680px, 100%);
+}
+
+.editor-toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.editor-group {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.editor-group:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+
+.editor-group-title {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  letter-spacing: 0.05em;
+  margin-bottom: 7px;
+}
+
+.editor-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.editor-row:hover {
+  background: var(--panel-2);
+}
+
+.editor-chip {
+  flex: 0 0 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--panel);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.editor-name {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: var(--fs-body);
+}
+
+.editor-name small {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.editor-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.editor-empty {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  line-height: 1.7;
+  padding: 8px 2px;
+}
+
+.editor-block {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.editor-block:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+
+.editor-block-title {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  margin-bottom: 8px;
+}
+
+.editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.editor-field input,
+.editor-field select {
+  font: inherit;
+  font-size: var(--fs-body);
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.editor-field input:focus,
+.editor-field select:focus {
+  outline: 2px solid rgba(47, 110, 168, 0.35);
+  outline-offset: 1px;
+}
+
+.editor-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+.editor-check input {
+  accent-color: var(--a);
+}
+
+/* ── 关卡编辑器（2026-11-16，E1）───────────────────────────────────────
+ * 左边数据、右边问题列表。两栏都给 minmax(0, …)，否则 JSON 那栏会把
+ * 整行撑破（pre 内容的 min-width 是内容宽度，不是 0）。
+ */
+.level-editor-head {
+  margin-bottom: 10px;
+}
+
+.level-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+  margin: 10px 0 8px;
+  align-items: start;
+}
+
+.level-json {
+  width: 100%;
+  min-height: 360px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  tab-size: 2;
+  resize: vertical;
+}
+
+.level-json:focus {
+  outline: 2px solid rgba(47, 110, 168, 0.35);
+  outline-offset: 1px;
+}
+
+.level-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.level-summary {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  line-height: 1.6;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+
+.level-summary-line b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.level-summary-id {
+  color: var(--text-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.level-draft-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 4px;
+  padding: 6px 9px;
+  border: 1px dashed var(--warn-deep);
+  border-radius: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.level-draft-bar[hidden] {
+  display: none;
+}
+
+.level-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow: auto;
+}
+
+.level-issue {
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-2);
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.level-issue b {
+  display: block;
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.level-issue.is-error {
+  border-left-color: var(--danger-strong);
+}
+
+.level-issue.is-warn {
+  border-left-color: var(--warn-deep);
+}
+
+.level-issue.is-ok {
+  border-left-color: var(--ok);
+}
+
+.level-issue-meta {
+  color: var(--text-3);
+}
+
+/* ── 地图画布（E2）───────────────────────────────────────────────────
+ * 格子本身不在这儿上色：直接套 `.tile.t-<地形>`，和棋盘用同一份样式。
+ * 自己配一套颜色的话，迟早出现"画布上是沼泽、进局变沙丘"。
+ * 正方形的保证来自容器的 `aspect-ratio: w / h`（JS 按地图尺寸写），
+ * 格子按 1fr 均分——和对局棋盘是同一条道理。
+ */
+.level-canvas-wrap {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin: 8px 0;
+}
+
+.level-palette {
+  flex: 0 0 142px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.level-brushes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.level-brush {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  text-align: left;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.level-brush.active {
+  border-color: var(--a);
+  color: var(--text);
+}
+
+.level-swatch {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.level-brush-char {
+  color: var(--text-3);
+  font-style: normal;
+  margin-left: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.level-canvas-box {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.level-canvas {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #cfc9bc;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.level-canvas .tile,
+.lv-grid .tile {
+  display: grid;
+  place-items: center;
+  font-weight: 500;
+  color: rgba(0, 0, 0, 0.5);
+}
+
+.level-canvas-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+/* ── 摆兵（E3）──────────────────────────────────────────────────────
+ * 席位颜色只在编辑器和画布里用，不参与对局渲染（那边有自己的阵营色）。
+ * 写成 `--lv-seat` 变量，一处定义、swatch / 兵棋 / 页签三处共用。
+ */
+/* ── 关卡管理（E6）────────────────────────────────────────────────── */
+.level-manage-btn {
+  margin-left: auto;
+}
+
+.level-mgr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 12px;
+  max-height: 300px;
+  overflow: auto;
+}
