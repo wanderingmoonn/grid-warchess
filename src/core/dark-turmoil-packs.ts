@@ -253,8 +253,7 @@ const EMPEROR_DEF: UnitTypeDef = {
       id: 'devour',
       name: '吞噬',
       summary:
-        '吞下一个**自己人**，用它的生机换自己的寿元。不耗灵力、没有冷却，' +
-        '因为这是它续命的本能，不是战术选择。',
+        '吞下一个己方单位，用它的生机换自己的寿元。',
       effect: 'soul-devour',
       targeting: 'point',
       radius: 2,
