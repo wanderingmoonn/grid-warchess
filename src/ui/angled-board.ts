@@ -60,7 +60,7 @@ function contains(face: Face, box: FaceBounds, x: number, y: number): boolean {
   return true;
 }
 
-export function createAngledBoard(canvas: HTMLCanvasElement) {
+export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = true } = {}) {
   if (typeof canvas.ownerDocument.defaultView?.CanvasRenderingContext2D !== 'function') return null;
   const context = canvas.getContext('2d');
   if (!context) return null;
@@ -70,6 +70,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
   let scene = { w: metrics.w, h: metrics.h };
   let paintedState: GameState | null = null;
   let latest: { view: PlayerView; ui?: BoardUi } | undefined;
+  let paused = false;
+  let pendingDraw: { view: PlayerView; ui?: BoardUi; camera?: AngledCamera } | undefined;
   let hoverCell: Cell | null = null;
   let faces: Face[] = [];
   let blackoutHeights = new Map<number, number>();
@@ -2831,10 +2833,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
   type OverlaySite = { order: number; points: readonly Point[] };
   type Surface = OverlaySite & { x: number; y: number; z: number };
   type DrawOverlay = (ctx: CanvasRenderingContext2D) => void;
-  const cellSurfaces = new Map<number, Surface>();
-  const cityWalkSurfaces = new Map<number, Surface>();
-  const unitSymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
-  const citySymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
+  let cellSurfaces = new Map<number, Surface>();
+  let cityWalkSurfaces = new Map<number, Surface>();
+  let unitSymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
+  let citySymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   const cityBadges = new Map<string, { at: OverlaySite; hit: Face; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => Face }>();
   let faceBoxes: FaceBounds[] = [];
   let faceIndex: ReturnType<typeof createBoardFaceIndex> | undefined;
@@ -2843,6 +2845,56 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
   let rafId = 0;
   let frameRequested = false;
   let lastFrameAt = 0;
+
+  // 独立保存地形与落在地形绘制顺序中的城体、驻军和场景装饰。
+  // 画布大小沿用现有的 800 万像素预算，每个渲染器只保留当前场景。
+  let groundBitmap: HTMLCanvasElement | undefined;
+  let groundCache: {
+    key: string;
+    faces: Face[];
+    surfaces: typeof cellSurfaces;
+    walks: typeof cityWalkSurfaces;
+    units: typeof unitSymbols;
+    cities: typeof citySymbols;
+    waterCells: AnimatedWaterCell[];
+    waterBodies: WaterBodyInfo[];
+  } | undefined;
+
+  function clearGroundCache(): void {
+    groundCache = undefined;
+    if (groundBitmap) groundBitmap.width = groundBitmap.height = 1;
+    groundBitmap = undefined;
+  }
+
+  function copyPixels(target: CanvasRenderingContext2D, source: HTMLCanvasElement): void {
+    target.save();
+    target.setTransform(1, 0, 0, 1, 0, 0);
+    target.drawImage(source, 0, 0);
+    target.restore();
+  }
+
+  function groundSignature(
+    view: PlayerView,
+    terrain: GameState,
+    visible: ReadonlySet<number>,
+    bedAt: (i: number) => Terrain | undefined,
+    garrison: readonly Unit[],
+    ui: BoardUi | undefined,
+  ): string {
+    const state = view.state;
+    const ground = terrain.tiles.map((tile, i) => [
+      tile.terrain,
+      tile.terrain === 'bridge' ? bedAt(i) : '',
+      !state.fog || visible.has(i) ? 1 : view.terrainHidden && view.rememberedTiles.has(i) ? 2 : 0,
+    ].join('/')).join(',');
+    return JSON.stringify([
+      state.w, state.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me,
+      ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests,
+      garrison.map((unit) => [unit, state.unitTypes[unit.type]]),
+      ui?.boardView ? [...ui.boardView] : null,
+      ui?.boardGlyph ? [...ui.boardGlyph] : null,
+    ]);
+  }
   let effectView: PlayerView | undefined;
   let effectStart = 0;
   let motionEffects: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'> | undefined;
@@ -2967,10 +3019,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
 
   function scheduleCanvasTick(): void {
     const win = canvas.ownerDocument.defaultView;
-    if (!win || typeof win.requestAnimationFrame !== 'function' || rafId || canvas.hidden || !canvas.isConnected) return;
+    if (!win || typeof win.requestAnimationFrame !== 'function' || rafId || paused || canvas.hidden || !canvas.isConnected) return;
     rafId = win.requestAnimationFrame((now) => {
       rafId = 0;
-      if (!paintedState || !canvas.isConnected || canvas.hidden) return;
+      if (paused || !canvas.isConnected || canvas.hidden) return;
+      if (pendingDraw) {
+        const { view, ui, camera } = pendingDraw;
+        draw(view, ui, camera);
+        return;
+      }
+      if (!paintedState) return;
       const water = canAnimateWater(paintedState);
       const animating = water || hasMotionEffects(now);
       if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= 32)) {
@@ -2984,13 +3042,20 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
 
   /** 悬停、高亮和动画共用同一个待绘制帧。 */
   function queueCanvasFrame(): void {
-    if (!paintedState || canvas.hidden) return;
+    if (paused || !paintedState || canvas.hidden) return;
     if (!canvas.isConnected || typeof canvas.ownerDocument.defaultView?.requestAnimationFrame !== 'function') {
       composeCanvasFrame(canAnimateWater(paintedState) ? (performance.now() - animOrigin) / 1000 : 0);
       return;
     }
     frameRequested = true;
     scheduleCanvasTick();
+  }
+
+  function refreshMotion(): void {
+    if (paused || !latest || !staticCtx || !paintedState || canvas.hidden || !canvas.isConnected) return;
+    const nextStillWater = !canAnimateWater(paintedState);
+    if (stillWater !== nextStillWater) draw(latest.view, latest.ui);
+    else queueCanvasFrame();
   }
 
   /** 浓雾蔽野未知区域的「暗幕高墙」（高于高山峰顶 + 前沿紧邻可见格自动降阶半透防遮挡） */
@@ -3195,6 +3260,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
     paintMotionEffects(ctx);
   }
   function draw(view: PlayerView, ui?: BoardUi, camera?: AngledCamera): void {
+    if (paused) {
+      pendingDraw = { view, ui, camera };
+      captureMotionEffects(view, ui);
+      return;
+    }
+    pendingDraw = undefined;
     if (camera) cam = clampAngledCamera(camera);
     canvas.dataset.projection = cam.topDown ? 'flat' : 'angled';
     latest = { view, ui };
@@ -3213,10 +3284,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
     frameRequested = false;
     sceneCache = { view, camera: { ...cam }, ui };
     stillWater = false;
-    cellSurfaces.clear();
-    cityWalkSurfaces.clear();
-    unitSymbols.clear();
-    citySymbols.clear();
+    cellSurfaces = new Map();
+    cityWalkSurfaces = new Map();
+    unitSymbols = new Map();
+    citySymbols = new Map();
     cityBadges.clear();
     const state = view.state;
     syncCameraVectors(state.w, state.h);
@@ -3311,9 +3382,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
         }
       : state;
     paintedState = terrain;
-    const waterField = analyzeWater(terrain, bedAt);
-    activeWaterBodies = waterField.bodies;
-
     const marksByCell = new Map<number, Array<{ owner: string }>>();
     for (const m of state.marks ?? []) {
       const mi = m.y * state.w + m.x;
@@ -3396,248 +3464,277 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
      * 延后之后仍然是画家算法（按脚点距离从远到近），单位之间该遮挡的还遮挡；
      * 城内驻军留在原地，它们是"在城墙之后"，不能被这一层带出来。
      */
-    const pendingUnits: Array<{ unit: Unit; key: number }> = [];
-    for (const { x, y } of orderedCells) {
-      const index = y * state.w + x;
-      const blackoutZ = blackoutHeights.get(index);
-      if (blackoutZ !== undefined) {
-        const top = paintBlackoutMonolith(targetCtx, x, y, blackoutZ, blackoutAlphas.get(index) ?? 0.98, terrain);
-        faces.push({ cell: { x, y }, points: top });
-        continue;
-      }
+    const garrisons = state.units.filter((unit) => cityCellIds.has(unit.y * state.w + unit.x));
+    const signature = cacheGround && staticCtx
+      ? groundSignature(view, terrain, visible, bedAt, garrisons, ui) : undefined;
+    const cached = signature !== undefined && groundCache?.key === signature ? groundCache : undefined;
+    if (cached && groundBitmap) {
+      copyPixels(targetCtx, groundBitmap);
+      faces = cached.faces.slice();
+      cellSurfaces = cached.surfaces;
+      cityWalkSurfaces = cached.walks;
+      unitSymbols = new Map(cached.units);
+      citySymbols = cached.cities;
+      waterCells = cached.waterCells;
+      activeWaterBodies = cached.waterBodies;
+    } else {
+      const waterField = analyzeWater(terrain, bedAt);
+      activeWaterBodies = waterField.bodies;
+      for (const { x, y } of orderedCells) {
+        const index = y * state.w + x;
+        const blackoutZ = blackoutHeights.get(index);
+        if (blackoutZ !== undefined) {
+          const top = paintBlackoutMonolith(targetCtx, x, y, blackoutZ, blackoutAlphas.get(index) ?? 0.98, terrain);
+          faces.push({ cell: { x, y }, points: top });
+          continue;
+        }
 
-      const dark = state.fog && !visible.has(index);
-      const cellTerrain = at(terrain, x, y) ?? 'plain';
-      const elevation = heightAt(terrain, x, y);
-      const top = rhombus(x, y, 1, elevation);
-      const cellSides = sidesAt(x, y, 1);
+        const dark = state.fog && !visible.has(index);
+        const cellTerrain = at(terrain, x, y) ?? 'plain';
+        const elevation = heightAt(terrain, x, y);
+        const top = rhombus(x, y, 1, elevation);
+        const cellSides = sidesAt(x, y, 1);
 
-      if (isWaterTerrain(cellTerrain)) {
-        const meta = waterField.meta[index] ?? {
-          kind: 'lake' as const,
-          flowX: 0.707,
-          flowY: 0.707,
-          distToLand: 1,
-          phaseCoord: 0,
-          shoreMask: 0,
-        };
-        const eastEdge = x === state.w - 1;
-        const westEdge = x === 0;
-        const southEdge = y === state.h - 1;
-        const northEdge = y === 0;
-        if (eastEdge && cellSides.east) {
-          faces.push({
-            cell: { x, y },
-            points: [
-              project(x + 1, y, elevation),
-              project(x + 1, y + 1, elevation),
-              project(x + 1, y + 1, boardFloor),
-              project(x + 1, y, boardFloor),
-            ],
-          });
-        }
-        if (westEdge && cellSides.west) {
-          faces.push({
-            cell: { x, y },
-            points: [
-              project(x, y, elevation),
-              project(x, y + 1, elevation),
-              project(x, y + 1, boardFloor),
-              project(x, y, boardFloor),
-            ],
-          });
-        }
-        if (southEdge && cellSides.south) {
-          faces.push({
-            cell: { x, y },
-            points: [
-              project(x, y + 1, elevation),
-              project(x + 1, y + 1, elevation),
-              project(x + 1, y + 1, boardFloor),
-              project(x, y + 1, boardFloor),
-            ],
-          });
-        }
-        if (northEdge && cellSides.north) {
-          faces.push({
-            cell: { x, y },
-            points: [
-              project(x, y, elevation),
-              project(x + 1, y, elevation),
-              project(x + 1, y, boardFloor),
-              project(x, y, boardFloor),
-            ],
-          });
-        }
-        if (useLayerCache) {
-          waterCells.push({ x, y, terrain: cellTerrain, dark, eastEdge, westEdge, southEdge, northEdge, meta });
-          if (dark) polygon(targetCtx, top, FOG_SHADE);
-        } else {
-          if (eastEdge && cellSides.east) paintWaterCutawayFace(targetCtx, cellTerrain, x + 1, y, x + 1, y + 1, 'east', dark, nowSec);
-          if (westEdge && cellSides.west) paintWaterCutawayFace(targetCtx, cellTerrain, x, y, x, y + 1, 'west', dark, nowSec);
-          if (southEdge && cellSides.south) paintWaterCutawayFace(targetCtx, cellTerrain, x, y + 1, x + 1, y + 1, 'south', dark, nowSec);
-          if (northEdge && cellSides.north) paintWaterCutawayFace(targetCtx, cellTerrain, x, y, x + 1, y, 'north', dark, nowSec);
-          paintWaterBaseTile(targetCtx, x, y, cellTerrain, terrain, meta);
-          paintWaterGridAndContours(targetCtx, x, y, cellTerrain, terrain);
-          if (dark) polygon(targetCtx, top, FOG_SHADE);
-        }
-      } else {
-        paintTerrain(targetCtx, x, y, terrain, dark);
-      }
-
-      // 若背风侧紧邻高耸暗幕高墙，投下一道柔和墙影以突出高度落差
-      if (blackoutHeights.size > 0) {
-        const backX = cellSides.east ? x - 1 : cellSides.west ? x + 1 : -1;
-        const backY = cellSides.south ? y - 1 : cellSides.north ? y + 1 : -1;
-        const b1 = backX >= 0 && backX < state.w ? blackoutHeights.get(y * state.w + backX) : undefined;
-        const b2 = backY >= 0 && backY < state.h ? blackoutHeights.get(backY * state.w + x) : undefined;
-        if ((b1 !== undefined && b1 > elevation + 8) || (b2 !== undefined && b2 > elevation + 8)) {
-          polygon(targetCtx, top, 'rgba(14, 22, 32, 0.16)');
-        }
-      }
-
-      faces.push({ cell: { x, y }, points: top });
-
-      // 扩展棋盘染色视图
-      const viewTint = ui?.boardView?.get(index);
-      if (viewTint) polygon(targetCtx, top, viewTint);
-      const glyph = ui?.boardGlyph?.get(index);
-      if (glyph) {
-        const [gx, gy] = project(x + 0.5, y + 0.5, elevation);
-        targetCtx.fillStyle = '#24302a';
-        targetCtx.font = 'bold 11px system-ui, sans-serif';
-        targetCtx.textAlign = 'center';
-        targetCtx.textBaseline = 'middle';
-        targetCtx.fillText(glyph, gx, gy);
-      }
-
-      cellSurfaces.set(index, { ...site(), x, y, z: elevation });
-
-      // 地雷/水雷等地面标记
-      const marks = marksByCell.get(index);
-      if (marks && marks.length > 0) {
-        const [mx, my] = project(x + 0.5, y + 0.5, elevation + 0.5);
-        const mine = ui?.me !== undefined && marks[0]!.owner === ui.me;
-        targetCtx.save();
-        targetCtx.beginPath();
-        targetCtx.ellipse(mx, my, 5.2, 3.2, 0, 0, Math.PI * 2);
-        if (mine) {
-          targetCtx.fillStyle = '#363b40cc';
-          targetCtx.fill();
-          targetCtx.fillStyle = '#e56847';
-          targetCtx.beginPath();
-          targetCtx.arc(mx, my - 0.5, 1.5, 0, Math.PI * 2);
-          targetCtx.fill();
-        } else {
-          targetCtx.setLineDash([2.5, 2]);
-          targetCtx.strokeStyle = '#c43b33';
-          targetCtx.lineWidth = 1.3;
-          targetCtx.stroke();
-        }
-        targetCtx.restore();
-      }
-
-      /*
-       * 地上的战利品（2026-11-29 真拾取）：一小团金色，走上去自动捡。
-       * 注意：这里没做迷雾过滤（fog 是按整块棋盘压暗的，没有逐格判据）——
-       */
-      if (state.drops && state.drops.length > 0) {
-        const onTile = state.drops.filter((d) => d.x === x && d.y === y);
-        const hasKey = onTile.some((d) => d.fromType === 'key');
-        const here = onTile.filter((d) => d.fromType !== 'key').length;
-        if (here > 0 || hasKey) {
-          const [lx, ly] = project(x + 0.5, y + 0.5, elevation + 0.34);
-          targetCtx.save();
-          targetCtx.beginPath();
-          targetCtx.ellipse(lx, ly, 3.6, 2.2, 0, 0, Math.PI * 2);
-          targetCtx.fillStyle = '#e0b04acc';
-          targetCtx.fill();
-          targetCtx.fillStyle = '#7a5410';
-          targetCtx.font = 'bold 7px system-ui, sans-serif';
-          targetCtx.textAlign = 'center';
-          targetCtx.textBaseline = 'middle';
-          if (hasKey) {
-            targetCtx.beginPath();
-            targetCtx.arc(lx, ly, 1.4, 0, Math.PI * 2);
-            targetCtx.fillStyle = '#c9a227';
-            targetCtx.fill();
-          }
-          if (here > 0) targetCtx.fillText(String(here), lx, ly + 0.2);
-          targetCtx.restore();
-        }
-      }
-
-      /*
-       * 箱子（2026-11-29）：走上去就开。三档用不同颜色，
-       * 让玩家远远看一眼就知道"那一个值不值得绕路"。
-       */
-      if (state.chests && state.chests.length > 0) {
-        const chest = state.chests.find((c) => c.x === x && c.y === y);
-        if (chest) {
-          const [cx2, cy2] = project(x + 0.5, y + 0.5, elevation + 0.3);
-          targetCtx.save();
-          targetCtx.beginPath();
-          targetCtx.rect(cx2 - 3, cy2 - 2.6, 6, 5.2);
-          // 二档以上是上锁的：颜色更深、箱盖上加一道锁扣（2026-11-29）
-          targetCtx.fillStyle = chest.tier === 3 ? '#8a5f24' : chest.tier === 2 ? '#6f5a3c' : '#8a7255';
-          targetCtx.fill();
-          targetCtx.strokeStyle = '#3a2d1c';
-          targetCtx.lineWidth = 0.8;
-          targetCtx.stroke();
-          if (chest.tier >= 2) {
-            targetCtx.beginPath();
-            targetCtx.arc(cx2, cy2 - 0.2, 1.1, 0, Math.PI * 2);
-            targetCtx.fillStyle = '#e6cf8a';
-            targetCtx.fill();
-          }
-          targetCtx.beginPath();
-          targetCtx.moveTo(cx2 - 3, cy2 - 0.2);
-          targetCtx.lineTo(cx2 + 3, cy2 - 0.2);
-          targetCtx.strokeStyle = '#e0c9a0';
-          targetCtx.lineWidth = 0.6;
-          targetCtx.stroke();
-          targetCtx.restore();
-        }
-      }
-
-
-      const city = cities.get(index);
-      if (city) {
-        const hitCell = cityHitCells.get(city.id) ?? { x: city.x, y: city.y };
-        paintCity(targetCtx, city, false, false, dark, hitCell);
-        const at = site();
-        citySymbols.set(city.id, { at, paint: (ctx, selected, target) =>
-          paintCity(ctx, city, target, selected, dark, hitCell, false) });
-        for (const ct of cityTiles(city)) {
-          cityWalkSurfaces.set(ct.y * state.w + ct.x, {
-            order: at.order, points: rhombus(ct.x, ct.y, 1, 0.35), x: ct.x, y: ct.y, z: 0.35,
-          });
-        }
-        // 城内驻军统一在 3D 城体之后按从远到近绘制，既不被城墙挡住，也能准确点选每个驻军
-        const garrisonUnits: Unit[] = [];
-        for (const ct of cityTiles(city)) {
-          const g = units.get(ct.y * state.w + ct.x);
-          if (g) garrisonUnits.push(...g);
-        }
-        garrisonUnits.sort(
-          (a, b) => camDistSq(b.x + 0.5, b.y + 0.5) - camDistSq(a.x + 0.5, a.y + 0.5) || Number(isAirborne(state, a)) - Number(isAirborne(state, b)),
-        );
-        for (const unit of garrisonUnits) {
-          drawUnit(unit);
-        }
-      }
-      if (!cityCellIds.has(index)) {
-        const group = units.get(index);
-        if (group) {
-          group.sort((a, b) => Number(isAirborne(state, a)) - Number(isAirborne(state, b)));
-          for (const unit of group) {
-            // 空军排在最上：给它一个足够小的 key，排序后最后画。
-            pendingUnits.push({
-              unit,
-              key: camDistSq(unit.x + 0.5, unit.y + 0.5) - (isAirborne(state, unit) ? 1e6 : 0),
+        if (isWaterTerrain(cellTerrain)) {
+          const meta = waterField.meta[index] ?? {
+            kind: 'lake' as const,
+            flowX: 0.707,
+            flowY: 0.707,
+            distToLand: 1,
+            phaseCoord: 0,
+            shoreMask: 0,
+          };
+          const eastEdge = x === state.w - 1;
+          const westEdge = x === 0;
+          const southEdge = y === state.h - 1;
+          const northEdge = y === 0;
+          if (eastEdge && cellSides.east) {
+            faces.push({
+              cell: { x, y },
+              points: [
+                project(x + 1, y, elevation),
+                project(x + 1, y + 1, elevation),
+                project(x + 1, y + 1, boardFloor),
+                project(x + 1, y, boardFloor),
+              ],
             });
           }
+          if (westEdge && cellSides.west) {
+            faces.push({
+              cell: { x, y },
+              points: [
+                project(x, y, elevation),
+                project(x, y + 1, elevation),
+                project(x, y + 1, boardFloor),
+                project(x, y, boardFloor),
+              ],
+            });
+          }
+          if (southEdge && cellSides.south) {
+            faces.push({
+              cell: { x, y },
+              points: [
+                project(x, y + 1, elevation),
+                project(x + 1, y + 1, elevation),
+                project(x + 1, y + 1, boardFloor),
+                project(x, y + 1, boardFloor),
+              ],
+            });
+          }
+          if (northEdge && cellSides.north) {
+            faces.push({
+              cell: { x, y },
+              points: [
+                project(x, y, elevation),
+                project(x + 1, y, elevation),
+                project(x + 1, y, boardFloor),
+                project(x, y, boardFloor),
+              ],
+            });
+          }
+          if (useLayerCache) {
+            waterCells.push({ x, y, terrain: cellTerrain, dark, eastEdge, westEdge, southEdge, northEdge, meta });
+            if (dark) polygon(targetCtx, top, FOG_SHADE);
+          } else {
+            if (eastEdge && cellSides.east) paintWaterCutawayFace(targetCtx, cellTerrain, x + 1, y, x + 1, y + 1, 'east', dark, nowSec);
+            if (westEdge && cellSides.west) paintWaterCutawayFace(targetCtx, cellTerrain, x, y, x, y + 1, 'west', dark, nowSec);
+            if (southEdge && cellSides.south) paintWaterCutawayFace(targetCtx, cellTerrain, x, y + 1, x + 1, y + 1, 'south', dark, nowSec);
+            if (northEdge && cellSides.north) paintWaterCutawayFace(targetCtx, cellTerrain, x, y, x + 1, y, 'north', dark, nowSec);
+            paintWaterBaseTile(targetCtx, x, y, cellTerrain, terrain, meta);
+            paintWaterGridAndContours(targetCtx, x, y, cellTerrain, terrain);
+            if (dark) polygon(targetCtx, top, FOG_SHADE);
+          }
+        } else {
+          paintTerrain(targetCtx, x, y, terrain, dark);
         }
+
+        // 若背风侧紧邻高耸暗幕高墙，投下一道柔和墙影以突出高度落差
+        if (blackoutHeights.size > 0) {
+          const backX = cellSides.east ? x - 1 : cellSides.west ? x + 1 : -1;
+          const backY = cellSides.south ? y - 1 : cellSides.north ? y + 1 : -1;
+          const b1 = backX >= 0 && backX < state.w ? blackoutHeights.get(y * state.w + backX) : undefined;
+          const b2 = backY >= 0 && backY < state.h ? blackoutHeights.get(backY * state.w + x) : undefined;
+          if ((b1 !== undefined && b1 > elevation + 8) || (b2 !== undefined && b2 > elevation + 8)) {
+            polygon(targetCtx, top, 'rgba(14, 22, 32, 0.16)');
+          }
+        }
+
+        faces.push({ cell: { x, y }, points: top });
+
+        // 扩展棋盘染色视图
+        const viewTint = ui?.boardView?.get(index);
+        if (viewTint) polygon(targetCtx, top, viewTint);
+        const glyph = ui?.boardGlyph?.get(index);
+        if (glyph) {
+          const [gx, gy] = project(x + 0.5, y + 0.5, elevation);
+          targetCtx.fillStyle = '#24302a';
+          targetCtx.font = 'bold 11px system-ui, sans-serif';
+          targetCtx.textAlign = 'center';
+          targetCtx.textBaseline = 'middle';
+          targetCtx.fillText(glyph, gx, gy);
+        }
+
+        cellSurfaces.set(index, { ...site(), x, y, z: elevation });
+
+        // 地雷/水雷等地面标记
+        const marks = marksByCell.get(index);
+        if (marks && marks.length > 0) {
+          const [mx, my] = project(x + 0.5, y + 0.5, elevation + 0.5);
+          const mine = ui?.me !== undefined && marks[0]!.owner === ui.me;
+          targetCtx.save();
+          targetCtx.beginPath();
+          targetCtx.ellipse(mx, my, 5.2, 3.2, 0, 0, Math.PI * 2);
+          if (mine) {
+            targetCtx.fillStyle = '#363b40cc';
+            targetCtx.fill();
+            targetCtx.fillStyle = '#e56847';
+            targetCtx.beginPath();
+            targetCtx.arc(mx, my - 0.5, 1.5, 0, Math.PI * 2);
+            targetCtx.fill();
+          } else {
+            targetCtx.setLineDash([2.5, 2]);
+            targetCtx.strokeStyle = '#c43b33';
+            targetCtx.lineWidth = 1.3;
+            targetCtx.stroke();
+          }
+          targetCtx.restore();
+        }
+
+        /*
+         * 地上的战利品（2026-11-29 真拾取）：一小团金色，走上去自动捡。
+         * 注意：这里没做迷雾过滤（fog 是按整块棋盘压暗的，没有逐格判据）——
+         */
+        if (state.drops && state.drops.length > 0) {
+          const onTile = state.drops.filter((d) => d.x === x && d.y === y);
+          const hasKey = onTile.some((d) => d.fromType === 'key');
+          const here = onTile.filter((d) => d.fromType !== 'key').length;
+          if (here > 0 || hasKey) {
+            const [lx, ly] = project(x + 0.5, y + 0.5, elevation + 0.34);
+            targetCtx.save();
+            targetCtx.beginPath();
+            targetCtx.ellipse(lx, ly, 3.6, 2.2, 0, 0, Math.PI * 2);
+            targetCtx.fillStyle = '#e0b04acc';
+            targetCtx.fill();
+            targetCtx.fillStyle = '#7a5410';
+            targetCtx.font = 'bold 7px system-ui, sans-serif';
+            targetCtx.textAlign = 'center';
+            targetCtx.textBaseline = 'middle';
+            if (hasKey) {
+              targetCtx.beginPath();
+              targetCtx.arc(lx, ly, 1.4, 0, Math.PI * 2);
+              targetCtx.fillStyle = '#c9a227';
+              targetCtx.fill();
+            }
+            if (here > 0) targetCtx.fillText(String(here), lx, ly + 0.2);
+            targetCtx.restore();
+          }
+        }
+
+        /*
+         * 箱子（2026-11-29）：走上去就开。三档用不同颜色，
+         * 让玩家远远看一眼就知道"那一个值不值得绕路"。
+         */
+        if (state.chests && state.chests.length > 0) {
+          const chest = state.chests.find((c) => c.x === x && c.y === y);
+          if (chest) {
+            const [cx2, cy2] = project(x + 0.5, y + 0.5, elevation + 0.3);
+            targetCtx.save();
+            targetCtx.beginPath();
+            targetCtx.rect(cx2 - 3, cy2 - 2.6, 6, 5.2);
+            // 二档以上是上锁的：颜色更深、箱盖上加一道锁扣（2026-11-29）
+            targetCtx.fillStyle = chest.tier === 3 ? '#8a5f24' : chest.tier === 2 ? '#6f5a3c' : '#8a7255';
+            targetCtx.fill();
+            targetCtx.strokeStyle = '#3a2d1c';
+            targetCtx.lineWidth = 0.8;
+            targetCtx.stroke();
+            if (chest.tier >= 2) {
+              targetCtx.beginPath();
+              targetCtx.arc(cx2, cy2 - 0.2, 1.1, 0, Math.PI * 2);
+              targetCtx.fillStyle = '#e6cf8a';
+              targetCtx.fill();
+            }
+            targetCtx.beginPath();
+            targetCtx.moveTo(cx2 - 3, cy2 - 0.2);
+            targetCtx.lineTo(cx2 + 3, cy2 - 0.2);
+            targetCtx.strokeStyle = '#e0c9a0';
+            targetCtx.lineWidth = 0.6;
+            targetCtx.stroke();
+            targetCtx.restore();
+          }
+        }
+
+
+        const city = cities.get(index);
+        if (city) {
+          const hitCell = cityHitCells.get(city.id) ?? { x: city.x, y: city.y };
+          paintCity(targetCtx, city, false, false, dark, hitCell);
+          const at = site();
+          citySymbols.set(city.id, { at, paint: (ctx, selected, target) =>
+            paintCity(ctx, city, target, selected, dark, hitCell, false) });
+          for (const ct of cityTiles(city)) {
+            cityWalkSurfaces.set(ct.y * state.w + ct.x, {
+              order: at.order, points: rhombus(ct.x, ct.y, 1, 0.35), x: ct.x, y: ct.y, z: 0.35,
+            });
+          }
+          // 城内驻军统一在 3D 城体之后按从远到近绘制，既不被城墙挡住，也能准确点选每个驻军
+          const garrisonUnits: Unit[] = [];
+          for (const ct of cityTiles(city)) {
+            const g = units.get(ct.y * state.w + ct.x);
+            if (g) garrisonUnits.push(...g);
+          }
+          garrisonUnits.sort(
+            (a, b) => camDistSq(b.x + 0.5, b.y + 0.5) - camDistSq(a.x + 0.5, a.y + 0.5) || Number(isAirborne(state, a)) - Number(isAirborne(state, b)),
+          );
+          for (const unit of garrisonUnits) {
+            drawUnit(unit);
+          }
+        }
+      }
+      if (signature !== undefined) {
+        groundBitmap ??= canvas.ownerDocument.createElement('canvas');
+        const buffer = groundBitmap.getContext('2d');
+        if (buffer) {
+          if (groundBitmap.width !== width) groundBitmap.width = width;
+          if (groundBitmap.height !== height) groundBitmap.height = height;
+          buffer.clearRect(0, 0, width, height);
+          copyPixels(buffer, staticCanvas);
+          groundCache = {
+            key: signature, faces: faces.slice(), surfaces: cellSurfaces, walks: cityWalkSurfaces,
+            units: new Map(unitSymbols), cities: citySymbols, waterCells, waterBodies: activeWaterBodies,
+          };
+        }
+      }
+    }
+
+    const pendingUnits: Array<{ unit: Unit; key: number }> = [];
+    for (const { x, y, distSq } of orderedCells) {
+      const index = y * state.w + x;
+      if (blackoutHeights.has(index) || cityCellIds.has(index)) continue;
+      const group = units.get(index);
+      if (!group) continue;
+      group.sort((a, b) => Number(isAirborne(state, a)) - Number(isAirborne(state, b)));
+      for (const unit of group) {
+        pendingUnits.push({ unit, key: distSq - (isAirborne(state, unit) ? 1e6 : 0) });
       }
     }
 
@@ -3757,15 +3854,21 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
 
   return {
     draw,
-    refreshMotion(): void {
-      if (!latest || !staticCtx || !paintedState || canvas.hidden || !canvas.isConnected) return;
-      const nextStillWater = !canAnimateWater(paintedState);
-      if (stillWater !== nextStillWater) draw(latest.view, latest.ui);
-      else queueCanvasFrame();
+    setPaused(next: boolean): void {
+      if (paused === next) return;
+      paused = next;
+      if (paused) {
+        stopAnimation();
+        clearGroundCache();
+      } else if (pendingDraw) scheduleCanvasTick();
+      else refreshMotion();
     },
+    refreshMotion,
     suspend(): void {
       stopAnimation();
+      clearGroundCache();
       latest = undefined;
+      pendingDraw = undefined;
       effectView = undefined;
       motionEffects = undefined;
       sceneCache = undefined;

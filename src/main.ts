@@ -140,6 +140,7 @@ import {
   cellAtPoint,
   coordsFromEvent,
   refreshAngledBoardMotion,
+  setBoardCanvasPaused,
   renderActiveBoard,
   setAngledBoardHover,
 } from './ui/board.ts';
@@ -5360,6 +5361,8 @@ async function runAiTurn(
  * 2026-11-04 之前顶栏那颗「新对局」是直接换一局（跳过门面），结果是
  * "开局"这件事有两个门：一个有选项、一个没有。现在它只负责回门口。
  */
+let closeTitle: (() => void) | null = null;
+
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
   /*
    * 挂到 body，不挂 #app：`appEl.innerHTML` 在启动时会被整块写一次，
@@ -5400,7 +5403,12 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
       // 无法预览的旧存档仍可从原入口尝试继续。
     }
   }
-  openTitle(host, {
+  setBoardCanvasPaused(boardEl, true);
+  closeTitle = openTitle(host, {
+    onClose: () => {
+      closeTitle = null;
+      setBoardCanvasPaused(boardEl, false);
+    },
     // 「继续上一局」只认真打过的一局，见 hasRealSave 的注释
     hasSave: hasRealSave || saved !== null,
     preview,
@@ -5842,7 +5850,7 @@ function startRogueStage(): void {
   }
   applyRogueStageSetup();
   state.aiControl = undefined;
-  document.querySelector('.title-screen')?.remove();
+  closeTitle?.();
   dropHeatFlash();
   detachRoom();
   clearMatchCamera();
@@ -6602,7 +6610,7 @@ function playtestLevel(level: LevelDef): void {
      * 首页是挂在 `body` 上的独立一层（见 showTitle 的注释），换局不会自动收掉它。
      * 不摘掉这一层，试玩就变成"棋盘在下面、首页在上面"——看起来像没开。
      */
-    document.querySelector('.title-screen')?.remove();
+    closeTitle?.();
     render();
     focusOpeningCamera();
     toast(`试玩：${level.name}（不想要了就点「新对局」）`);

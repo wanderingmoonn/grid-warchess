@@ -44,6 +44,7 @@ export interface TitleOptions {
    */
   firstVisit?: boolean;
   onContinue: () => void;
+  onClose?: () => void;
   onOnline: () => void;
   onManual: () => void;
   /** 兵种编辑器：原来在顶栏，现在只留在这里 */
@@ -222,7 +223,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         const canShowSaveIso = !!saveView && saveView.state.w <= 24 && saveView.state.h <= 24;
         badge.textContent = canShowSaveIso ? '3D 实景战局' : '3D 斜俯视';
         wrap.append(canvas, badge);
-        const angled = createAngledBoard(canvas);
+        const angled = createAngledBoard(canvas, { cacheGround: false });
         if (angled) {
           if (canShowSaveIso && saveView) {
             angled.draw(saveView);
@@ -239,10 +240,14 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     }, 0));
   }
 
+  let closed = false;
   const close = (): void => {
+    if (closed) return;
+    closed = true;
     if (dioramaCanvas) dioramaCanvas.hidden = true;
     layer.remove();
     win.removeEventListener('keydown', onKey);
+    opts.onClose?.();
   };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Escape' && opts.hasSave) close();

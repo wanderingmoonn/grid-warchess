@@ -171,6 +171,7 @@ function ensureCombatCues(el: HTMLElement): void {
 const angledBoards = new WeakMap<HTMLElement, NonNullable<ReturnType<typeof createAngledBoard>>>();
 const loadingBoards = new WeakSet<HTMLElement>();
 const unsupportedBoards = new WeakSet<HTMLElement>();
+const pausedBoards = new WeakSet<HTMLElement>();
 let angledFactory: typeof createAngledBoard | undefined;
 let angledLoad: Promise<void> | undefined;
 let canvasUnavailable = false;
@@ -211,6 +212,7 @@ export function renderActiveBoard(
       if (created) {
         renderer = created;
         angledBoards.set(board, created);
+        if (pausedBoards.has(board)) created.setPaused(true);
         board.append(canvas);
         board.classList.add('has-board-canvas');
       } else {
@@ -227,6 +229,12 @@ export function renderActiveBoard(
     }
   }
   renderBoardFallback(board, view, ui);
+}
+
+export function setBoardCanvasPaused(board: HTMLElement, paused: boolean): void {
+  if (paused) pausedBoards.add(board);
+  else pausedBoards.delete(board);
+  angledBoards.get(board)?.setPaused(paused);
 }
 
 export function refreshAngledBoardMotion(board: HTMLElement): void {
