@@ -134,7 +134,7 @@ import { loadCustomUnits } from './core/customUnits.ts';
 import { createMatch, DEFAULT_CONFIG, DEFAULT_PLAYER_NAMES, normalizePlayerNames, randomSeed } from './core/setup.ts';
 import type { ResourceCost } from './core/resources.ts';
 import { PLAYER_ORDER, seatsOf } from './core/types.ts';
-import type { Action, BoardId, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
+import type { Action, BoardId, City, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
 import {
   BOARD_PAD,
@@ -1467,6 +1467,17 @@ function starPanelInfo(): StarPanelInfo | null {
   return { kind: 'lane', title: `航道 · ${lane.a.name} ⇄ ${lane.b.name}`, lines };
 }
 
+function selectedUnit(s: GameState, includeCamp = false): Unit | undefined {
+  // 抽屉仍兼容独立的营地选中记录。
+  const campId = includeCamp ? selectedCampId : null;
+  if (!selectedId && !campId) return undefined;
+  return s.units.find((unit) => unit.id === selectedId || unit.id === campId);
+}
+
+function selectedCity(s: GameState): City | undefined {
+  return selectedCityId ? s.cities.find((city) => city.id === selectedCityId) : undefined;
+}
+
 function panelInput(known?: PlayerView): PanelInput {
   /*
    * 关卡事件刚触发 → 把战报展开。
@@ -1501,7 +1512,7 @@ function panelInput(known?: PlayerView): PanelInput {
   }
 
   const view = known ?? viewNow();
-  const picked = selectedId ? (view.state.units.find((u) => u.id === selectedId) ?? null) : null;
+  const picked = selectedUnit(view.state) ?? null;
   return {
     view,
     me: me(),
@@ -2139,7 +2150,7 @@ function render(): void {
   starMapEl.hidden = !starOpen;
   if (starOpen) renderStarMap(starMapEl, view, me(), starSel);
 
-  const selected = selectedId ? state.units.find((u) => u.id === selectedId) : undefined;
+  const selected = selectedUnit(state);
   boardEl.classList.toggle('combat-readable', currentUiLayout(document.documentElement) === 'refined' && !!selected &&
     selected.owner === me() && myTurn() && !watching() && !replay && !godMode() &&
     !state.config.commanderMode && !pendingSkill && !forceMode && !buildPlan && !spawnPlan && !loadPlan && !unloadPlan);
@@ -3187,7 +3198,7 @@ function refreshSelection(): void {
     siege = [];
     aimTiles = [];
     skillThreatTiles = [];
-    const unit = selectedId ? state.units.find((u) => u.id === selectedId) : undefined;
+    const unit = selectedUnit(state);
     if (unit && unit.owner === me() && boardIdOf(unit) === activeBoardId && !unit.acted) {
       reach = canMove(unit) ? Array.from(reachableTiles(viewNow().state, unit).keys()) : [];
     }
@@ -3292,7 +3303,7 @@ function refreshSelection(): void {
     siege = [];
     return;
   }
-  const unit = state.units.find((u) => u.id === selectedId);
+  const unit = selectedUnit(state);
   if (!unit) {
     selectedId = null;
     reach = [];
@@ -4085,8 +4096,8 @@ function paintCombatCues(cues: readonly CombatCue[], phase?: 'preview' | 'result
 }
 
 function updateDrawer(view: PlayerView): void {
-  const unit = view.state.units.find((entry) => entry.id === selectedId || entry.id === selectedCampId);
-  const city = view.state.cities.find((entry) => entry.id === selectedCityId);
+  const unit = selectedUnit(view.state, true);
+  const city = selectedCity(view.state);
   const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedTile ? '地形详情' : godMode() ? '沙盒兵种库' : '战场概览';
   const context = state.winner
     ? 'winner'
@@ -4481,7 +4492,7 @@ function moveRefusal(coords: { x: number; y: number }): string {
     const b = blockers[0]!;
     return `这一格被「${utype(state, b.type).name}」占着，走不上去`;
   }
-  const mover = selectedId ? state.units.find((u) => u.id === selectedId) : undefined;
+  const mover = selectedUnit(state);
   if (mover && mover.x === coords.x && mover.y === coords.y) return '它已经站在这了';
   const tile = state.tiles[idx(state, coords.x, coords.y)];
   const moverDef = mover ? utype(state, mover.type) : null;
@@ -4508,7 +4519,7 @@ function forceSource(): string | null {
   if (!selectedId) return null;
   if (watching() || !myTurn() || state.config.commanderMode === true) return null;
   if (buildPlan || loadPlan || unloadPlan || spawnPlan) return null;
-  const u = viewNow().state.units.find((x) => x.id === selectedId);
+  const u = selectedUnit(viewNow().state);
   if (!u || u.owner !== me()) return null;
   return u.id;
 }
@@ -4722,7 +4733,7 @@ function onBoardClick(e: Event): void {
 
     // 点空地、手上又选着自己的人：下移动命令（走不走得通由规则层说）
     if (!pick && selectedId) {
-      const sel = state.units.find((u) => u.id === selectedId);
+      const sel = selectedUnit(state);
       if (sel && sel.owner === me() && boardIdOf(sel) === id && !sel.acted) {
         if (dispatch({ type: 'MOVE', unitId: sel.id, x: at.x, y: at.y })) return;
       }
@@ -5163,7 +5174,7 @@ function onBoardClick(e: Event): void {
 
   // 3) 城市格：攻城优先（单位不可能站在敌城格上，所以和移动不冲突）
   if (city && selectedId && siege.includes(city.id)) {
-    const attacker = state.units.find((unit) => unit.id === selectedId);
+    const attacker = selectedUnit(state);
     if (attacker && canSiegeAt(state, attacker, city, coords.x, coords.y)) {
       dispatch({ type: 'ATTACK', unitId: selectedId, targetId: city.id, x: coords.x, y: coords.y });
     } else {
@@ -5609,7 +5620,7 @@ function handleAction(act: string, el: HTMLElement): void {
         refreshSelection();
         return;
       }
-      const u = state.units.find((x) => x.id === selectedId);
+      const u = selectedUnit(state);
       const kind = u ? MODULES[mod]?.device : undefined;
       if (kind && deviceTargetOf(kind) === 'tile') {
         pendingDevice = { unitId: selectedId, deviceId: mod };
@@ -5632,7 +5643,7 @@ function handleAction(act: string, el: HTMLElement): void {
 
     case 'disband': {
       if (!selectedId) return;
-      const u = state.units.find((x) => x.id === selectedId);
+      const u = selectedUnit(state);
       if (!u) return;
       const def = utype(state, u.type);
       const refund = disbandRefundOf(state, u);
@@ -5789,7 +5800,7 @@ function handleAction(act: string, el: HTMLElement): void {
 
     case 'load': {
       if (!selectedId) return;
-      const ferry = state.units.find((u) => u.id === selectedId);
+      const ferry = selectedUnit(state);
       if (!ferry || !holdOf(state.unitTypes[ferry.type])) return;
       loadPlan = loadPlan ? null : ferry.id;
       unloadPlan = null;
@@ -5800,7 +5811,7 @@ function handleAction(act: string, el: HTMLElement): void {
 
     case 'unload': {
       if (!selectedId) return;
-      const ferry = state.units.find((u) => u.id === selectedId);
+      const ferry = selectedUnit(state);
       if (!ferry?.cargo || ferry.cargo.length === 0) return;
       unloadPlan = unloadPlan ? null : ferry.id;
       loadPlan = null;
@@ -9115,7 +9126,7 @@ function godUi() {
  * 或者刚开完技能，两块地方都会停在旧内容上——而那正是最需要看准的时刻。
  */
 function godPickedSig(): string {
-  const u = selectedId ? state.units.find((x) => x.id === selectedId) : undefined;
+  const u = selectedUnit(state);
   if (!u) return '-';
   return `${u.id}:${u.hp}:${u.moved ? 'm' : '-'}${u.acted ? 'a' : '-'}:${
     u.attacksLeft ?? ''
@@ -9856,9 +9867,10 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   peerSeated = seat.spectator === true || peersAllSeated(snapshot, seat.seat);
   if (before.turn !== state.turn || before.current !== state.current || state.winner || !action) {
     // 局面变了，待选落点和攻击预览要清理。仍在当前棋盘可见的单位可以接着查看。
-    const keepUnit = !firstSnapshot && !state.winner && selectedId !== null &&
-      viewNow().state.units.some((unit) => unit.id === selectedId && boardIdOf(unit) === activeBoardId);
-    if (keepUnit) {
+    const visibleUnit = !firstSnapshot && !state.winner && selectedId !== null
+      ? selectedUnit(viewNow().state)
+      : undefined;
+    if (visibleUnit && boardIdOf(visibleUnit) === activeBoardId) {
       clearSelectionActions();
       if (myTurn() || watching()) refreshSelection();
     } else {
@@ -11075,7 +11087,7 @@ function previewHoveredCombat(event: MouseEvent): void {
   const target = known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
     known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
       coversTile(known.state, unit, coords.x, coords.y));
-  const attacker = known.state.units.find((unit) => unit.id === selectedId);
+  const attacker = selectedUnit(known.state);
   const city = attacker && known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
     canSiegeAt(known.state, attacker, entry, coords.x, coords.y));
   const action: CombatAction | null = target
