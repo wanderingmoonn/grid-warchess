@@ -329,18 +329,17 @@ export interface PanelReport {
   detail?: string;
 }
 
-/**
- * 侧栏最近一次写下去的 HTML。
- *
- * 一帧里侧栏的开销几乎全在"把这些字符串变成 DOM"上（实测 32×32：整段 1.7ms，
- * 其中拼字符串只有 0.05ms）。而大部分 render 的触发和侧栏无关——棋盘上换了选中、
- * 顶栏换了回合、AI 走了一步但金币和战报都没动。内容一模一样还重写一遍，
- * 等于每帧白扔一百多个节点，还把滚动位置和正在输入的搜索框一起弄没。
- *
- * 所以先拼、后比、一样就不写。判"一样"用的是拼出来的整串，不是另做一份摘要：
- * 摘要漏一个字段就会让面板停在旧内容上，那种 bug 比慢难查得多。
- */
-const panelHtmlCache = new WeakMap<HTMLElement, string>();
+interface PanelCard {
+  key: string;
+  html: string;
+}
+
+interface RenderedCard {
+  html: string;
+  node: Element;
+}
+
+const panelCards = new WeakMap<HTMLElement, Map<string, RenderedCard>>();
 
 /** 没有任何长列表被展开时的占位：省掉每个调用点都写 `?? new Set()` */
 const NO_FOLDS: ReadonlySet<string> = new Set();
@@ -374,32 +373,51 @@ function actionOptsOf(input: PanelInput): {
   };
 }
 
-/**
- * 让缓存作废。
- *
- * 侧栏被别人直接写过之后必须调一次（上帝模式的兵种货架就是这么干的）：
- * 缓存里留着"上一次的普通面板"，下一帧内容碰巧一样就会跳过写入，
- * 货架会一直挂在屏幕上，而状态里一切正常——这类 bug 极难复现。
- */
+/** 上帝模式货架等直接接管侧栏时，释放上一次的卡片记录。 */
 export function invalidatePanel(el: HTMLElement): void {
-  panelHtmlCache.delete(el);
+  panelCards.delete(el);
 }
 
 export function renderPanel(el: HTMLElement, input: PanelInput): void {
-  const html = panelHtml(input);
-  // firstChild 一起看：侧栏被清空过（但没走 invalidatePanel）时不能凭缓存跳过
-  if (panelHtmlCache.get(el) === html && el.firstChild) return;
+  const previous = panelCards.get(el);
+  const cards = panelContent(input).filter((card) => card.html);
+  if (previous?.size === cards.length && el.children.length === cards.length &&
+      cards.every((card, i) => {
+        const current = previous.get(card.key);
+        return current?.html === card.html && current.node === el.children.item(i);
+      })) return;
+
   const folds = new Map(
     Array.from(el.querySelectorAll<HTMLDetailsElement>('[data-panel-fold]')).map(
       (fold) => [fold.dataset.panelFold!, fold.open] as const,
     ),
   );
-  panelHtmlCache.set(el, html);
-  el.innerHTML = html;
-  for (const fold of el.querySelectorAll<HTMLDetailsElement>('[data-panel-fold]')) {
-    const open = folds.get(fold.dataset.panelFold!);
-    if (open !== undefined && !fold.hasAttribute('data-force-open')) fold.open = open;
+  const keys = new Set(cards.map((card) => card.key));
+  for (const [key, card] of previous ?? []) {
+    if (!keys.has(key) && card.node.parentElement === el) card.node.remove();
   }
+  const next = new Map<string, RenderedCard>();
+  for (const [i, card] of cards.entries()) {
+    const current = previous?.get(card.key);
+    let node: Element;
+    if (current?.html === card.html && current.node.parentElement === el) {
+      node = current.node;
+    } else {
+      const template = el.ownerDocument.createElement('template');
+      template.innerHTML = card.html;
+      node = template.content.firstElementChild!;
+      for (const fold of node.querySelectorAll<HTMLDetailsElement>('[data-panel-fold]')) {
+        const open = folds.get(fold.dataset.panelFold!);
+        if (open !== undefined && !fold.hasAttribute('data-force-open')) fold.open = open;
+      }
+      if (current?.node.parentElement === el) current.node.replaceWith(node);
+    }
+    const at = el.children.item(i);
+    if (node !== at) el.insertBefore(node, at);
+    next.set(card.key, { html: card.html, node });
+  }
+  while (el.children.length > cards.length) el.lastElementChild?.remove();
+  panelCards.set(el, next);
 }
 
 function panelFold(key: string, title: string, body: string, forceOpen = false, className = '', label = title): string {
@@ -483,7 +501,7 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   }
 }
 
-function panelHtml(input: PanelInput): string {
+function panelContent(input: PanelInput): PanelCard[] {
   const { view, me } = input;
   const s = view.state;
   /**
@@ -630,8 +648,8 @@ function panelHtml(input: PanelInput): string {
     })
     .join('');
 
-  return `
-    <div class="card card-seats">
+  return [
+    { key: 'seats', html: `<div class="card card-seats">
       <div class="battle-turn">
         ${turnBadge}
       </div>
@@ -663,26 +681,21 @@ function panelHtml(input: PanelInput): string {
       <div class="meta-line">${s.fog ? '迷雾开启' : '迷雾关闭'} · 棋盘 ${s.w}×${s.h}</div>
       <div class="meta-line">扩展：${escapeHtml(expansionText)}</div>`, spectator)}
       ${powerLine}
-    </div>
-
-    ${eggBanner}
-
-    ${input.battleCard
+    </div>` },
+    { key: 'egg', html: eggBanner },
+    { key: 'battle-card', html: input.battleCard
       ? `<div class="card">
            <div class="card-title">战报卡</div>
            <button class="btn btn-sm btn-primary" data-act="battle-card">生成战报卡</button>
          </div>`
-      : ''}
-
-    ${renderReport(s, input.report)}
-
-    <div class="card card-detail${
+      : '' },
+    { key: 'report', html: renderReport(s, input.report) },
+    { key: 'detail', html: `<div class="card card-detail${
       input.selectedUnit || input.selectedCityId || input.selectedCampId || input.selectedTile
         ? ' card-detail-live'
         : ''
-    }">${detail}</div>
-
-    ${input.star
+    }">${detail}</div>` },
+    { key: 'star', html: input.star
       ? `<div class="card">
            <div class="card-title">${escapeHtml(input.star.title)}</div>
            ${input.star.lines.map((l) => `<div class="hint">${escapeHtml(l)}</div>`).join('')}
@@ -694,16 +707,14 @@ function panelHtml(input: PanelInput): string {
              .join(' ')}
 
          </div>`
-      : ''}
-
-    <div class="card card-log">
+      : '' },
+    { key: 'log', html: `<div class="card card-log">
       <details class="card-fold" data-fold="log"${input.logOpen ? ' open' : ''}>
         <summary class="card-title fold-head">战报</summary>
         ${logHtml}
       </details>
-    </div>
-
-    <div class="side-footer">
+    </div>` },
+    { key: 'footer', html: `<div class="side-footer">
       <div class="dock-quick-row" aria-label="快捷面板">
         <button type="button" class="dock-pill" data-act="dock-open" data-dock="match" title="查看阵营与对局概况">${uiIcon('flag')}<span>阵营</span></button>
         <button type="button" class="dock-pill" data-act="dock-open" data-dock="log" title="查看战报记录">${uiIcon('log')}<span>战报</span></button>
@@ -780,8 +791,8 @@ function panelHtml(input: PanelInput): string {
               : '自动保存'
         }
       </div>
-    </div>
-  `;
+    </div>` },
+  ];
 }
 
 /**
