@@ -129,7 +129,7 @@ import {
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
 import { loadCustomUnits } from './core/customUnits.ts';
-import { createMatch, DEFAULT_CONFIG, DEFAULT_PLAYER_NAMES, normalizePlayerNames, randomSeed } from './core/setup.ts';
+import { createMatch, DEFAULT_CONFIG, normalizePlayerNames, randomSeed } from './core/setup.ts';
 import type { ResourceCost } from './core/resources.ts';
 import { PLAYER_ORDER, seatsOf } from './core/types.ts';
 import type { Action, BoardId, City, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
@@ -201,14 +201,9 @@ import { openUnitEditor } from './ui/unit-editor.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
   autoRoomTurn,
-  connectRoom,
-  loadSeat,
   normalizeCode,
   originMismatch,
   saveSeat,
-  roomConflict,
-  roomGone,
-  submitRoomAction,
   undoRoomAction,
   RoomRequestGate,
   type RoomInfo,
@@ -216,6 +211,7 @@ import {
   type RoomSnapshot,
 } from './net/room.ts';
 import { createRoomPolling } from './net/room-polling.ts';
+import { createRoomSession } from './net/room-session.ts';
 import { inviteLink as inviteLinkOf } from './net/invite.ts';
 import {
   backupMatch,
@@ -1083,12 +1079,11 @@ let room: RoomSeat | null = null;
 let roomRevision = -1;
 let roomCanUndo = false;
 let roomVisibility: RoomSnapshot['visibleByBoard'];
-let roomWriting: RoomSeat | null = null;
 const roomRequests = new RoomRequestGate();
 const roomPolling = createRoomPolling({
   getRoom: () => room,
   getRoomRevision: () => roomRevision,
-  isRoomWriting: () => roomWriting !== null,
+  isRoomWriting: (): boolean => roomSession.isWriting,
   roomRequests,
   draftInProgress: () => draftInProgress(state),
   watching,
@@ -1104,71 +1099,33 @@ const roomPolling = createRoomPolling({
   toast,
 });
 const { pollRoom, refreshOnlineRoom, scheduleRoomPoll, startRoomPolling } = roomPolling;
-/** 所有房间写入都走这层：让在途旧轮询失效，避免旧响应回滚新回合。 */
-async function withRoomWrite<T>(write: () => Promise<T>): Promise<T> {
-  roomRequests.beginWrite();
-  try {
-    return await write();
-  } finally {
-    roomRequests.endWrite();
-  }
-}
-/** 诊断用：进房以来成功提交过几次（?debug=1 里看） */
-let pushOkCount = 0;
-/** 记住"我现在在哪一局房间里"，刷新页面能自己回到那一局 */
-const ROOM_KEY = 'warchess:room-current';
-
-/** 会话级标记：这一趟会话是不是在这个房间里（关标签页即失效） */
-const IN_ROOM_KEY = 'warchess:in-room';
-
-function rememberRoom(code: string | null): void {
-  try {
-    if (code) {
-      localStorage.setItem(ROOM_KEY, code);
-      // 这一趟会话里是在房间中：刷新可以回房，重新打开不会
-      sessionStorage.setItem(IN_ROOM_KEY, code);
-    } else {
-      localStorage.removeItem(ROOM_KEY);
-      sessionStorage.removeItem(IN_ROOM_KEY);
-    }
-  } catch {
-    // 隐私模式无所谓，顶多刷新之后要重新输一次代码
-  }
-}
-
-/**
- * 刷新页面时回到上一局房间。
- *
- * 关键点：先把存档作用域切到房间槽，**再**去读草稿——
- * 否则读到的会是本机那局，把没提交的走法弄丢。
- */
-function resumeRoom(): boolean {
-  if (new URLSearchParams(location.search).get('home') === '1') return false;
-  try {
-    const code = localStorage.getItem(ROOM_KEY);
-    if (!code) return false;
-    /*
-     * **只有"同一标签页里刷新"才自动回房**（2026-11-19）。
-     *
-     * 原来只看 localStorage，于是关掉浏览器、第二天打开，人还被塞回
-     * 上次那个房间和那张旧图里，看着像"一进联机就锁死在这张图"。
-     * sessionStorage 在关标签页时自动清空，正好表达"这一趟会话"。
-     */
-    if (sessionStorage.getItem(IN_ROOM_KEY) !== code) return false;
-    const seat = loadSeat(code);
-    if (!seat) return false;
-    room = seat;
-    roomRequests.invalidate();
-    setSaveScope(code);
+const roomSession = createRoomSession({
+  getRoom: () => room,
+  getRoomRevision: () => roomRevision,
+  setRoom: (seat) => { room = seat; },
+  resetRoomRevision: () => {
     roomRevision = -1;
     roomCanUndo = false;
-    startRoomPolling();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
+  },
+  clearRoom: () => {
+    room = null;
+    roomRevision = -1;
+    roomCanUndo = false;
+    roomVisibility = undefined;
+  },
+  roomRequests,
+  startRoomPolling,
+  stopRoomPolling: roomPolling.stopRoomPolling,
+  refreshOnlineRoom,
+  applyRoom,
+  adoptOnlineSnapshot,
+  onlineComputerReady,
+  runAiLoop,
+  toast,
+});
+const {
+  detachRoom, enterRoomFromUrl, rememberRoom, resumeRoom, sendOnlineAction, writeOnline,
+} = roomSession;
 /** 视角玩家：联机时永远是自己那一方，而不是"现在轮到谁" */
 function me(s = state): PlayerId {
   // 上帝模式没有"我的一方"：两边都归你摆，所以视角跟着当前行动方走。
@@ -1223,7 +1180,7 @@ function myTurn(): boolean {
   if (!room) return true;
   // 观战位永远"不是我的回合"：这一个判断同时挡住了走子、产兵、提交、认输
   if (room.spectator) return false;
-  return roomRevision >= 0 && !roomWriting && state.current === room.seat;
+  return roomRevision >= 0 && !roomSession.isWriting && state.current === room.seat;
 }
 
 function showBattleStatus(): boolean {
@@ -1555,7 +1512,7 @@ function renderDebugHud(): void {
     `aiControl=${JSON.stringify(state.aiControl)} isAiSide(${state.current})=${isAiSide(state, state.current)}`,
     `aiPaused=${aiPaused} aiToken=${aiToken} aiBusy=${aiBusy()} watching=${watching()}`,
     `room=${room ? `${room.code}/${room.seat}${room.spectator ? '(watcher)' : ''}` : 'null'} peerSeated=${peerSeated}`,
-    `level=${state.config.level?.id ?? '-'} revision=${roomRevision} 已提交=${pushOkCount}`,
+    `level=${state.config.level?.id ?? '-'} revision=${roomRevision} 已提交=${roomSession.pushOkCount}`,
     // 最近两条 AI 调度痕迹：排查"电脑不行动"时截图就能读到（2026-11-19）
     `ai: ${aiTrace.slice(-3).join(' | ') || '(无)'}`,
     `empty=${aiEmptyTurns} 单位=${state.units.length} 城=${state.cities.map((c) => `${c.owner}:${c.hp}`).join(',')}`,
@@ -8433,7 +8390,7 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   roomRevision = snapshot.revision;
   roomCanUndo = snapshot.canUndo;
   roomVisibility = snapshot.visibleByBoard;
-  roomWriting = null;
+  roomSession.resetRoomWriting();
   peerSeated = seat.spectator === true ? true : peersAllSeated(snapshot, seat.seat);
   saveSeat(seat);
   rememberRoom(seat.code);
@@ -8494,23 +8451,9 @@ function leaveRoom(): void {
   toast(wasWatching ? '已退出观战，回到本机对局' : '已退出房间，回到本机对局');
 }
 
-/** 只断开房间、不载入本机对局：换局或导入存档时用 */
-function detachRoom(): void {
-  if (!room) return;
-  roomRequests.invalidate();
-  roomPolling.stopRoomPolling();
-  room = null;
-  roomRevision = -1;
-  roomCanUndo = false;
-  roomVisibility = undefined;
-  roomWriting = null;
-  rememberRoom(null);
-  setSaveScope(null);
-}
-
 
 function onlineComputerReady(): boolean {
-  if (!room || room.spectator || roomWriting || roomRevision < 0 || state.winner) return false;
+  if (!room || room.spectator || roomSession.isWriting || roomRevision < 0 || state.winner) return false;
   if (!draftInProgress(state)) return isAiSide(state, state.current);
   const draft = draftView(state);
   const actor = draft?.phase === 'ban' ? draft.banTurn : draft?.phase === 'pick' ? draft.toAct : null;
@@ -8580,53 +8523,6 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   if (firstSnapshot) renderWithCamera(seat.spectator ? null : loadMatchCamera(state));
   else if (draftInProgress(before) && !draftInProgress(state)) afterDraft();
   else render();
-}
-
-async function writeOnline(
-  submit: (seat: RoomSeat, revision: number) => Promise<RoomSnapshot>,
-  action?: Action,
-): Promise<void> {
-  const seat = room;
-  if (!seat || seat.spectator || roomRevision < 0 || roomWriting) return;
-  roomWriting = seat;
-  let applied = false;
-  try {
-    const snapshot = await withRoomWrite(() => submit(seat, roomRevision));
-    if (room !== seat) return;
-    roomWriting = null;
-    pushOkCount += 1;
-    adoptOnlineSnapshot(snapshot, action);
-    applied = true;
-  } catch (err) {
-    if (room !== seat) return;
-    roomWriting = null;
-    toast(err instanceof Error ? err.message : '这一步未确认，请刷新房间状态');
-    if (roomConflict(err) || roomGone(err)) await refreshOnlineRoom(seat);
-  } finally {
-    if (roomWriting === seat) roomWriting = null;
-  }
-  if (applied && onlineComputerReady()) window.setTimeout(() => void runAiLoop(), 0);
-}
-
-function sendOnlineAction(action: Action): boolean {
-  if (!room || room.spectator || roomRevision < 0 || roomWriting) return false;
-  void writeOnline((seat, revision) => submitRoomAction(seat, revision, action), action);
-  return true;
-}
-
-async function enterRoomFromUrl(code: string): Promise<void> {
-  try {
-    const saved = loadSeat(code);
-    const joined = await connectRoom(code, saved?.spectator === true, saved);
-    if (!joined) {
-      toast(`没有找到房间 ${code}`);
-      return;
-    }
-    applyRoom(joined.seat, joined.snapshot);
-    toast(joined.seat.spectator ? `已进入房间 ${code} 观战` : `已进入房间 ${code}，你执${DEFAULT_PLAYER_NAMES[joined.seat.seat]}`);
-  } catch (err) {
-    toast(err instanceof Error ? err.message : '进入房间失败');
-  }
 }
 
 // ---------- 房间聊天 ----------
