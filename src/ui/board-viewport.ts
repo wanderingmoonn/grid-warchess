@@ -5,6 +5,7 @@ import { angledCenterCellWidth, computePerspectiveMetrics, type AngledCamera } f
 import { angledBoardMarker, BOARD_PAD, fitBoardBox } from './board.ts';
 
 const MAX_CELL_WIDTH = 112;
+const WHEEL_ZOOM_FACTOR = 1.12;
 const STANDARD_ZOOM_STEPS = [1, 1.5, 2, 3, 4, 5];
 
 function zoomStepsFor(limit: number): number[] {
@@ -234,6 +235,10 @@ export function createBoardViewport(deps: {
     }, { once: true });
   }
 
+  function clampZoom(zoom: number): number {
+    return Math.min(maxZoom, Math.max(1, zoom));
+  }
+
   /**
    * 换一档缩放。
    *
@@ -248,7 +253,7 @@ export function createBoardViewport(deps: {
    * 重绘一次、重新量一次，让 DOM 跟着这个数字走。
    */
   function setZoom(next: number): void {
-    const clamped = Math.min(maxZoom, Math.max(1, next));
+    const clamped = clampZoom(next);
     const same = clamped === boardZoom;
     const camera = boardCamera();
     boardZoom = clamped;
@@ -271,6 +276,11 @@ export function createBoardViewport(deps: {
       if (zoomSteps[i]! < boardZoom) return zoomSteps[i]!;
     }
     return boardZoom;
+  }
+
+  function nextWheelZoom(dir: 1 | -1): number {
+    const next = dir === 1 ? boardZoom * WHEEL_ZOOM_FACTOR : boardZoom / WHEEL_ZOOM_FACTOR;
+    return clampZoom(Number(next.toFixed(2)));
   }
 
   function zoomStep(dir: 1 | -1): void {
@@ -393,6 +403,7 @@ export function createBoardViewport(deps: {
     setZoom,
     watchBoardResize,
     nextZoom,
+    nextWheelZoom,
     zoomStep,
   };
 }

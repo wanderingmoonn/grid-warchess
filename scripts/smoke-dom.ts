@@ -4435,7 +4435,7 @@ check('放大只撑大棋盘元素，不改基准尺寸；「适应」能回到 
   assert.ok(!wrap.parentElement?.classList.contains('board-zoomed'), '适应模式恢复全宽布局');
 });
 
-check('滚轮在棋盘上缩放：向上放大、向下缩小，一档一档走', () => {
+check('滚轮在棋盘上以更小的倍率步长放大和缩小', () => {
   /*
    * 2026-11-30：滚轮只绑在 #board-scroll 上。
    * 不绑在 window 上，是因为右侧卡片自己也有滚动区——那条边界靠"绑对元素"就够了。
@@ -4452,11 +4452,11 @@ check('滚轮在棋盘上缩放：向上放大、向下缩小，一档一档走'
   };
 
   assert.equal(wheel(-100), true, '棋盘上的滚轮要拦下来做缩放');
-  assert.equal(Number.parseFloat(board.style.width), 963, '向上滚 → 1.5×');
+  assert.equal(Number.parseFloat(board.style.width), 722, '向上滚 → 1.12×');
   wheel(-100);
-  assert.equal(Number.parseFloat(board.style.width), 1280, '再向上 → 2×');
+  assert.equal(Number.parseFloat(board.style.width), 805, '再向上 → 1.25×');
   wheel(100);
-  assert.equal(Number.parseFloat(board.style.width), 963, '向下滚 → 退回 1.5×');
+  assert.equal(Number.parseFloat(board.style.width), 722, '向下滚 → 退回 1.12×');
   wheel(100);
   assert.equal(Number.parseFloat(board.style.width), 646, '再向下 → 1×');
   wheel(100);
@@ -4484,7 +4484,7 @@ check('触控板的小幅滚动要累积，不能滑一下就跳到最大档', (
   for (let i = 0; i < 6; i++) wheel(-8);
   assert.equal(Number.parseFloat(board.style.width), 646, '48px 还不够一档');
   wheel(-8);
-  assert.equal(Number.parseFloat(board.style.width), 963, '累积过 50 才走一档');
+  assert.equal(Number.parseFloat(board.style.width), 722, '累积过 50 才走一档');
   click('[data-act="zoom-fit"]');
 });
 
@@ -10425,6 +10425,8 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
         viewport.fitBoard();
         for (let i = 0; i < 20 && viewport.nextZoom(1) > viewport.zoom; i++) viewport.zoomStep(1);
         assert.equal(viewport.nextZoom(1), viewport.zoom);
+        assert.equal(viewport.nextWheelZoom(1), viewport.zoom, '滚轮和按钮用同一个上限');
+        assert.ok(viewport.nextWheelZoom(-1) > viewport.zoom / 1.13, '滚轮向下也应只缩小一小档');
         assert.ok(viewport.nextZoom(-1) < viewport.zoom);
         const pixels = parseFloat(board.style.width);
         const scene = angled ? computePerspectiveMetrics(w, h, DEFAULT_ANGLED_CAMERA) : null;
