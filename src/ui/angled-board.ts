@@ -7,7 +7,7 @@ import { hasAngledUnitArt, paintAngledUnit } from './angled-units.ts';
 import { uiMotionAllowed } from './theme.ts';
 
 import {
-  DEFAULT_ANGLED_CAMERA, clampAngledCamera, projectRaw, computePerspectiveMetrics,
+  DEFAULT_ANGLED_CAMERA, BASE_SCALE, clampAngledCamera, projectRaw, computePerspectiveMetrics,
   halfWidth, yawDiff,
 } from './angled-camera.ts';
 import type { AngledCamera, PerspectiveMetrics } from './angled-camera.ts';
@@ -4651,13 +4651,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
     const airborne = isAirborne(state, unit);
     const lift = heightAt(state, unit.x, unit.y) + (airborne ? 10 : 0);
     const [x, groundY] = project(unit.x + center, unit.y + center, lift);
-    const y = groundY + (cam.topDown ? 15.5 : 0);
     const pScale = cam.topDown ? 0.88 : perspAt(unit.x + center, unit.y + center, lift);
     const isMine = me !== undefined && unit.owner === me;
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
     const dim = isMine && spent && !selected && !target;
 
-    if (!cam.topDown && hasAngledUnitArt(unit.type)) {
+    if (hasAngledUnitArt(unit.type)) {
       const hitPoly = paintAngledUnit(ctx, {
         typeId: unit.type,
         owner: unit.owner,
@@ -4672,14 +4671,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
         moved: unit.moved,
         airborne,
         scale: pScale,
+        fitToCell: cam.topDown ? BASE_SCALE : undefined,
         x,
-        y,
+        y: groundY,
         facing: unit.owner === 'B' || unit.owner === 'D' ? -1 : 1,
       });
       if (trackHit) faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly });
       return;
     }
 
+    const y = groundY + (cam.topDown ? 15.5 : 0);
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(pScale, pScale);

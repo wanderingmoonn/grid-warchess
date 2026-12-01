@@ -32,6 +32,8 @@ export interface AngledUnitPaintOpts {
   airborne: boolean;
   /** 透视缩放系数（近大远小） */
   scale: number;
+  /** 正俯视的格子边长，给出时将兵模和血条一起居中到格内。 */
+  fitToCell?: number;
   /** 局部锚点（格心脚底坐标，已由调用方完成透视投影） */
   x: number;
   y: number;
@@ -404,12 +406,21 @@ export function paintAngledUnit(
   ctx: CanvasRenderingContext2D,
   opts: AngledUnitPaintOpts,
 ): AngledUnitHitQuad {
+  const spec = BUILTIN_UNIT_SPECS[opts.typeId];
+  const hitTop = spec?.hitTop ?? 27;
+  const barY = spec?.barY ?? 4.4;
+  const hitBottom = barY + 2.8;
+  if (opts.fitToCell !== undefined) {
+    const width = Math.max(29, ((spec?.ringRx ?? 9.8) + 2.5) * 2);
+    const height = hitTop + hitBottom + 1;
+    const scale = Math.min(opts.scale, (opts.fitToCell - 2) / Math.max(width, height));
+    opts = { ...opts, scale, y: opts.y + (hitTop - hitBottom) * scale / 2 };
+  }
   const custom = customPainters.get(opts.typeId);
   if (custom) return custom(ctx, opts);
 
   const { x, y, scale, owner, dim, selected, target, isMine, spent, moved, hp, maxHp, extraHp, facing } = opts;
   const pal = getAngledUnitTeamPalette(owner, dim);
-  const spec = BUILTIN_UNIT_SPECS[opts.typeId];
 
   ctx.save();
   ctx.translate(x, y);
@@ -457,7 +468,7 @@ export function paintAngledUnit(
   ctx.restore();
 
   // 3. 受击目标红色角标准星
-  const topEdge = -(spec?.hitTop ?? 27) + 0.5;
+  const topEdge = -hitTop + 0.5;
   if (target) {
     ctx.strokeStyle = '#c4322b';
     ctx.lineWidth = 1.5;
@@ -479,7 +490,6 @@ export function paintAngledUnit(
   const barW = 19;
   const barH = 2.6;
   const barX = -barW / 2;
-  const barY = spec?.barY ?? 4.4;
   ctx.fillStyle = 'rgba(28, 25, 20, 0.88)';
   ctx.beginPath();
   ctx.roundRect(barX - 0.8, barY - 0.8, barW + 1.6, barH + 1.6, 1.2);
@@ -510,8 +520,8 @@ export function paintAngledUnit(
   ctx.restore();
 
   const hw = 13 * scale;
-  const hTop = (spec?.hitTop ?? 27) * scale;
-  const hBot = ((spec?.barY ?? 4.4) + 2.8) * scale;
+  const hTop = hitTop * scale;
+  const hBot = hitBottom * scale;
   return [
     [x - hw, y - hTop],
     [x + hw, y - hTop],
