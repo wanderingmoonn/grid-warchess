@@ -3613,13 +3613,70 @@ export const MORTAL_IMMORTAL = 'mortal-immortal';
 /** 复活后生命上限低于这个数就再也回不来了 */
 const TRANSCEND_FLOOR = 200;
 /** 碑文的影响半径 = 该单位视野 × 这个比例（向上取整） */
+/**
+ * 碑文的影响半径 = **受害者自己的**视野 × 这个比例（向上取整）。
+ *
+ * 注意不是"碑的视野"——碑没有视野。用受害者的视野表达的是
+ * "他看得清碑上的字，所以疯了"：看得越远，越容易先读到。
+ */
 const STELE_VISION_RATIO = 0.5;
 /** 读过碑之后几回合死 */
 const STELE_DOOM_TURNS = 3;
 /** 「仙帝凝视」持续几回合 */
 const STELE_BUFF_TURNS = 2;
-/** 能免疫"知识污染"、也有资格去读碑的境界 */
-const STELE_RANK_GATE = 6;
+/**
+ * 抗「知识污染」的四条线（2026-12-01 改：不再看修真境界）。
+ *
+ * ── 为什么换掉「6 级修士」────────────────────────────────────
+ *
+ * 原来判 `custom.rank >= 6`，可是 `rank` 只有**修真单位的成长流程**会写
+ * （`cultivation/progression.ts`）。任何非修士兵种的 `rank` 都是 `undefined`，
+ * `?? 0` 之后永远过不了门 —— 等于"只有修士能抗"，别的扩展出了数值怪也白搭。
+ *
+ * 现在改成看**核心自己的四个基础属性**：血量 / 攻击 / 射程 / 视野。
+ * 四条都达标就免疫。好处是判定和修真解耦：以后哪个包出了个
+ * "血厚、攻高、看得远"的兵，它自然能扛住碑文，不需要改一行代码。
+ *
+ * ── 这四条线是怎么定的 ───────────────────────────────────────
+ *
+ * 取**5 级和 6 级修士之间**（数值来自规则书里 `realm*Base` 算好的结果）：
+ *
+ * | 属性 | 5 级 | 6 级 | 线 |
+ * |---|---|---|---|
+ * | 血量 | 222 | 571 | **400** |
+ * | 攻击 | 34 | 51 | **42** |
+ * | 射程 | 2 | 3 | **2** |
+ * | 视野 | 5 | 6 | **5** |
+ *
+ * **不设护甲线**（作者 2026-12-01 定）：护甲的境界公式是 `rank² + 1.5^rank`，
+ * 6 级就 47、9 级 119，和普通兵种（中位 4）根本不在一个量纲上，
+ * 加进去就只剩 BOSS 能过。
+ *
+ * ── 实际通过的是谁 ───────────────────────────────────────────
+ *
+ * 全兵种 222 个里，四条都达标的只有 **尸骸仙帝和红尘仙**。
+ * 作者明确接受这个结果：
+ *   "人少也没关系，相当于退化成了以前只有 6 级以上修士才能接近的状态，
+ *    只是现在理论上别的扩展包里的数值怪也能靠近了。"
+ */
+const STELE_GATE = { hp: 400, atk: 42, range: 2, vision: 5 } as const;
+
+/**
+ * 这个兵种扛不扛得住碑文（扛得住 = 免疫污染、也有资格主动去读）。
+ *
+ * 注意判的是 **`state.unitTypes[type]` 的定义值**，不是单位当前的 `hp` ——
+ * 一个残血的坦克该免疫还是免疫，伤得重不等于疯了。
+ */
+function isSteleReader(state: GameState, type: string): boolean {
+  const d = state.unitTypes[type];
+  if (!d) return false;
+  return (
+    d.maxHp >= STELE_GATE.hp &&
+    d.atk >= STELE_GATE.atk &&
+    d.range >= STELE_GATE.range &&
+    d.vision >= STELE_GATE.vision
+  );
+}
 /** 「仙帝凝视」 */
 export const IMPERIAL_GAZE = 'imperial-gaze';
 
@@ -3656,7 +3713,8 @@ const TRANSCEND: AbilityDef = {
 const KNOWLEDGE_POLLUTION: AbilityDef = {
   id: 'knowledge-pollution',
   name: '知识污染',
-  summary: `视野一半内的敌人都变成 1 不详 + 2 黑蝗；${STELE_RANK_GATE} 级以上的修士免疫。`,
+  summary: '走近到"**它自己的**视野一半"以内、又扛不住碑文的敌人，会变成 1 不详 + 2 黑蝗。' +
+    '看得越远的人越先读到它——够不着碑的反而不受影响。',
   group: 'attack',
   hooks: {
     onTurnStart: [
@@ -3666,7 +3724,7 @@ const KNOWLEDGE_POLLUTION: AbilityDef = {
           const { state, self, api } = c;
           for (const u of [...state.units]) {
             if (u.hp <= 0 || u.owner === self.owner) continue;
-            if ((Number(u.custom?.rank ?? 0)) >= STELE_RANK_GATE) continue;
+            if (isSteleReader(state, u.type)) continue;
             const sight = state.unitTypes[u.type]?.vision ?? 4;
             const reach = Math.ceil(sight * STELE_VISION_RATIO);
             if (Math.abs(u.x - self.x) + Math.abs(u.y - self.y) > reach) continue;
@@ -3821,6 +3879,42 @@ const SWIFT_AGING: AbilityDef = {
 /* ── 红尘仙的老死与出山 ─────────────────────────────────────────── */
 
 
+/**
+ * 在 `u` 周围找一个能站人的格子，**由近到远**，找不到返回 null。
+ *
+ * 为什么不用 `api.spawnNear`：那个只找紧邻四格。读碑的人身上通常挂着
+ * 一堆自己召唤出来的东西，四格是满的，于是"原地站起红尘仙"就静默失败了。
+ * 往外扩到半径 3，既保住"原地"的语义，又不会被一堆小弟挤掉。
+ */
+function findOpenNear(
+  state: GameState,
+  api: AbilityApi,
+  u: Unit,
+  type: string,
+  maxRadius: number,
+): { x: number; y: number } | null {
+  /*
+   * 用 `api.canStandAt` 而不是自己查 `state.units`：它把地形、占位、
+   * "桥不占位"这些规则都算进去了，自己写一份早晚会和规则对不上。
+   *
+   * 但有一件事它不知道：**`u` 自己还站在那儿**。所以先把 `u` 当成"已经不在"，
+   * 从它脚下的格子开始找——`canStandAt` 会因为 `u` 存在而判 false，
+   * 所以起点从 r=1 开始（脚下那个位置等 `killUnit` 之后自然就空了）。
+   */
+  for (let r = 1; r <= maxRadius; r += 1) {
+    for (let dy = -r; dy <= r; dy += 1) {
+      const span = r - Math.abs(dy);
+      for (let dx = -span; dx <= span; dx += 1) {
+        const x = u.x + dx;
+        const y = u.y + dy;
+        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+        if (api.canStandAt(state, x, y, type)) return { x, y };
+      }
+    }
+  }
+  return null;
+}
+
 /** 读过碑的人：三回合到了就死，尸体会站起一名红尘仙 */
 function tickDoomed(state: GameState, api: AbilityApi): void {
   for (const u of [...state.units]) {
@@ -3828,8 +3922,20 @@ function tickDoomed(state: GameState, api: AbilityApi): void {
     const at = Number(u.custom?.doomAt ?? 0);
     if (!at || at > state.turn) continue;
     const owner = (u.custom?.steleOwner ?? u.owner) as PlayerId;
+    /*
+     * 先把位置定下来，再杀人——顺序反过来会踩一个坑：
+     * 人死了之后它自己召唤的那些东西还在原地，紧邻四格常常是满的，
+     * `spawnNear` 返回 null，红尘仙就这么"丢"了（2026-12-01 实测）。
+     *
+     * 所以自己往外扩圈找空位，**半径 3**。再远就"原地站起"不成立了。
+     */
+    const spot = findOpenNear(state, api, u, MORTAL_IMMORTAL, 3);
     api.killUnit(state, u, undefined, '读碑的人走了');
-    const born = api.spawnNear(state, owner, MORTAL_IMMORTAL, u);
+    let born: Unit | null = null;
+    if (spot) {
+      api.spawn(state, owner, MORTAL_IMMORTAL, spot.x, spot.y);
+      born = state.units.find((o) => o.type === MORTAL_IMMORTAL && o.x === spot.x && o.y === spot.y) ?? null;
+    }
     if (born) born.custom = { ...(born.custom ?? {}), lifespan: MORTAL_LIFESPAN, dtInit: 1, rank: 8 };
     state.log.push({ turn: state.turn, player: owner, text: '他倒下的地方站起来一个人——红尘里又多了一位。' });
   }
@@ -7806,8 +7912,11 @@ export const DARK_TURMOIL: Expansion = {
     '**骨灰罐**：两万血、两千甲的罐子，不会动也不会打。它只有一个作用——「**超脱**」：' +
       '尸骸仙帝倒下时，在罐边以 0 岁、寿元减半、生命上限减半的状态复活。' +
       '每死一次就更薄一层，生命上限跌到 200 以下就再也回不来了。',
-    '**成帝碑**：碑上的字会传染。「**知识污染**」：视野一半以内（`ceil(视野/2)`）的敌人' +
-      '立刻变成 1 个不详 + 2 只黑蝗；6 级以上的修士免疫。',
+    '**成帝碑**：碑上的字会传染。「**知识污染**」：' +
+      '**按受害者自己的视野算**——他站得离碑不到"自己视野的一半"，就读到了；' +
+      '读到就会变成 1 个不详 + 2 只黑蝗。' +
+      '所以**看得越远的人越先中招**，视野短的反而不受影响（够不着）。' +
+      '扛得住的（血量 / 攻击 / 射程 / 视野四项都达到 5 级与 6 级修士之间）免疫。',
     '6 级以上的修士可以**主动**贴着碑「**阅读碑文**」：境界 +1、获得两回合「仙帝凝视」，' +
       '但三回合后必死，尸体会原地站起一名**红尘仙**。所以这是一条用命换时间的路。',
     '**红尘仙**：八级修士的水准，和仙帝一样会老，但**不吃同伴**。' +
@@ -7999,7 +8108,7 @@ export const DARK_TURMOIL: Expansion = {
      * 代价是三回合后必死，而且尸体会站起一名红尘仙。所以它是一条"用命换时间"的路。
      */
     unitActions: ({ state, unit }) => {
-      if (Number(unit.custom?.rank ?? 0) < STELE_RANK_GATE) return [];
+      if (!isSteleReader(state, unit.type)) return [];
       if (unit.custom?.doomAt) return [];
       const stele = state.units.find(
         (u) => u.type === IMPERIAL_STELE && u.hp > 0 && Math.abs(u.x - unit.x) + Math.abs(u.y - unit.y) <= 1,
@@ -8020,7 +8129,7 @@ export const DARK_TURMOIL: Expansion = {
         (u) => u.type === IMPERIAL_STELE && u.hp > 0 && Math.abs(u.x - unit.x) + Math.abs(u.y - unit.y) <= 1,
       );
       if (!stele) return '碑不在旁边了';
-      if (Number(unit.custom?.rank ?? 0) < STELE_RANK_GATE) return '境界不够，读了只会变成那些东西';
+      if (!isSteleReader(state, unit.type)) return '还扛不住碑文，现在去读只会变成那些东西';
       unit.custom = {
         ...(unit.custom ?? {}),
         rank: Number(unit.custom?.rank ?? 0) + 1,

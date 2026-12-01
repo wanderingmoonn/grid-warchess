@@ -1130,6 +1130,42 @@ section('3.13 traits 袋');
   );
 }
 
+/* ── 3.14 知识污染的门槛（2026-12-01 从"6 级修士"换成四条线）───────
+ *
+ * 原来判 `custom.rank >= 6`，但 `rank` 只有修真单位会写，
+ * 非修士永远是 0 —— 等于"只有修士能抗"，别的扩展出了数值怪也白搭。
+ *
+ * 现在看核心的四个基础属性：血量 / 攻击 / 射程 / 视野（**不看护甲**）。
+ * 这组断言钉住三件事：
+ *   · 四条线都对得上；
+ *   · 全游戏只有仙帝和红尘仙过线（作者明确接受）；
+ *   · 判的是**兵种定义**，不是当前血量——残血的坦克该免疫还是免疫。
+ */
+section('3.14 知识污染门槛');
+{
+  const a = arena().s;
+  const GATE = { hp: 400, atk: 42, range: 2, vision: 5 };
+  const defOk = (t: string): boolean => {
+    const d = a.unitTypes[t];
+    if (!d) return false;
+    return d.maxHp >= GATE.hp && d.atk >= GATE.atk && d.range >= GATE.range && d.vision >= GATE.vision;
+  };
+
+  check('尸骸仙帝过线', defOk(EMPEROR), '');
+  check('红尘仙过线', defOk('mortal-immortal'), '');
+  check('影主不过线（220 血 / 40 攻）', !defOk(SHADOW_LORD), '');
+  check('坦克不过线（视野只有 4）', !defOk('tank'), '');
+  check('民兵不过线', !defOk('militia'), '');
+
+  /* 全量：只有 2 个兵种过线 */
+  const pass = Object.keys(a.unitTypes).filter(defOk);
+  check(
+    '全兵种里只有 2 个过线',
+    pass.length === 2,
+    `实际 ${pass.length} 个：${pass.map((t) => a.unitTypes[t]!.name).join('、')}`,
+  );
+}
+
 /* ── 4. 不成系：黑蝗繁殖 / 无形 / 无形凝视 ─────────────────────── */
 section('4 黑蝗与诡异');
 {
@@ -1255,21 +1291,47 @@ section('8 三件');
   const t = beginTurnOf(pol.s, 'B');
   check('贴到碑边的兵变成诡异', !t.units.some((u) => u.id === 'v') && t.units.some((u) => u.type === BONE_UNNAMED));
 
+  /*
+   * 免疫看的是**兵种定义的四条线**（血量/攻击/射程/视野），不是 `custom.rank`。
+   * 所以这里判的是"这个兵种的数值扛不扛得住"，喂的也是真兵种。
+   */
   const immune = arena();
   immune.mk('stele', IMPERIAL_STELE, 'B', 10, 10);
-  immune.mk('monk', 'militia', 'A', 10, 11).custom = { rank: 6 };
-  check('六级修士免疫', beginTurnOf(immune.s, 'B').units.some((u) => u.id === 'monk'));
+  const emperor = immune.mk('emp', EMPEROR, 'A', 10, 11);
+  const afterPollute = beginTurnOf(immune.s, 'B');
+  check(
+    '尸骸仙帝扛得住（四条线都过）',
+    afterPollute.units.some((u) => u.id === emperor.id),
+  );
+
+  /* 反例：数值不够的兵同一位置就会变 */
+  const weak = arena();
+  weak.mk('stele', IMPERIAL_STELE, 'B', 10, 10);
+  const m = weak.mk('m', 'militia', 'A', 10, 11);
+  check(
+    '民兵扛不住（同一位置会变）',
+    !beginTurnOf(weak.s, 'B').units.some((u) => u.id === m.id),
+  );
 
   const read = arena();
   read.mk('stele', IMPERIAL_STELE, 'B', 10, 10);
-  read.mk('r', 'militia', 'A', 10, 11).custom = { rank: 6 };
+  const r0 = read.mk('r', EMPEROR, 'A', 10, 11);
   read.s.current = 'A';
-  const r = applyAction(read.s, { type: 'UNIT_ACTION', unitId: 'r', actionId: 'read-stele' });
-  check('读碑：境界 +1', r.ok && Number(r.state.units.find((u) => u.id === 'r')!.custom?.rank) === 7, r.ok ? '' : r.reason);
+  const r = applyAction(read.s, { type: 'UNIT_ACTION', unitId: r0.id, actionId: 'read-stele' });
+  check('读碑：被打上"三回合后必死"', r.ok && typeof r.state.units.find((u) => u.id === r0.id)!.custom?.doomAt === 'number', r.ok ? '' : r.reason);
   if (r.ok) {
+    /*
+     * 推进到"三回合后"：`doomAt = turn + 3`，而 `beginTurnOf` 是让对手
+     * 结束回合（`turn` 要双方各走一次才 +1）——所以 3 个回合 = 6 次。
+     * 多推两次无妨，判据是"已经死了"。
+     */
     let cur = r.state;
-    for (let i = 0; i < 4; i += 1) cur = beginTurnOf(cur, 'A');
-    check('三回合后死，原地站起红尘仙', !cur.units.some((u) => u.id === 'r') && cur.units.some((u) => u.type === MORTAL_IMMORTAL));
+    for (let i = 0; i < 8; i += 1) cur = beginTurnOf(cur, 'A');
+    check(
+      '三回合后死，原地站起红尘仙',
+      !cur.units.some((u) => u.id === r0.id) && cur.units.some((u) => u.type === MORTAL_IMMORTAL),
+      `场上：${cur.units.map((u) => u.type).join('、')}`,
+    );
   }
 }
 
