@@ -442,6 +442,8 @@ import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 
+const ARMOR_EXPANSIONS = ['pack-contemporary', 'armor-era7'];
+
 export const BASE: MatchConfig = {
   size: 16,
   startEra: 1,
@@ -1791,7 +1793,7 @@ test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
 });
 
 test('攻城使用装甲模块的射程、打建筑倍率、冷却与溅射', () => {
-  const s = fresh({ expansionIds: ['armor-era7'], startEra: 7 });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS, startEra: 7 });
   const city = citiesOf(s, 'B')[0];
   s.fog = false;
   s.current = 'A';
@@ -20642,14 +20644,17 @@ function spawn(s: GameState, type: string, owner: PlayerId, x: number, y: number
   return u;
 }
 
-test('时代 7：只有「装甲时代」能抬到第七级', () => {
-  assert.equal(eraCeilingFor(['armor-era7']), 7, 'unlockEra 就该是 7');
+test('时代 7：「装甲时代」必须以「信息化」为前置', () => {
+  const missing = fresh({ expansionIds: ['armor-era7'], startEra: 7 });
+  assert.equal(missing.config.startEra, BASE_MAX_ERA);
+  assert.equal(missing.unitTypes.armor_anvil, undefined);
+  assert.equal(eraCeilingFor(ARMOR_EXPANSIONS), 7);
   assert.equal(eraCeilingFor(['pack-contemporary']), 6, '只开「信息化」到不了第七级');
   assert.equal(eraCeilingFor([]), 5, '基础规则仍然停在第五级');
 });
 
 test('装甲：供电是派生指标，超预算按装配顺序倒序断电', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   // 素体 20 点，但没有电站：余量是负的
   assert.equal(energyReport(s, 'A').supply, 0, '没电站就没有供电');
@@ -20670,7 +20675,7 @@ test('装甲：供电是派生指标，超预算按装配顺序倒序断电', ()
 });
 
 test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出可读理由', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   s.players.A.gold = 2000;
 
@@ -20711,7 +20716,7 @@ test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出�
 });
 
 test('装甲：装载扣钱、这台本回合就算行动过，同一回合可以接着装', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   const dock = spawn(s, 'armor_dock', 'A', 6, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
@@ -20749,7 +20754,7 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
 });
 
 test('装甲：卸下护盾发生器时，当前额外生命要跟着截断', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   const forge = spawn(s, 'armor_forge', 'A', 5, 5);
   spawn(s, 'armor_dock', 'A', 6, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
@@ -20764,7 +20769,7 @@ test('装甲：卸下护盾发生器时，当前额外生命要跟着截断', ()
 });
 
 test('装甲武器：速射炮一回合开两次，打完就哑', () => {
-  const s0 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   const atk = spawn(s0, 'armor_anvil', 'A', 5, 5);
   spawn(s0, 'armor_coal', 'A', 4, 5); // 没电站模块全断电
@@ -20793,7 +20798,7 @@ test('装甲武器：速射炮一回合开两次，打完就哑', () => {
 });
 
 test('装甲武器：破甲是护甲减半，不是减 N 点', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   const atk = spawn(s, 'armor_anvil', 'A', 5, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
@@ -20809,7 +20814,7 @@ test('装甲武器：破甲是护甲减半，不是减 N 点', () => {
 });
 
 test('装甲：陀螺稳定器把移动后的七折抵掉', () => {
-  const s0 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const a1 = spawn(s0, 'armor_anvil', 'A', 5, 5);
@@ -20835,7 +20840,7 @@ test('装甲：陀螺稳定器把移动后的七折抵掉', () => {
 });
 
 test('装甲：一件武器都没有时只能撞击，且撞不到两格外', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   const bare = spawn(s, 'armor_forge', 'A', 5, 5); // 撞击 16
   const far = spawn(s, 'armor_anvil', 'B', 5, 7);
@@ -20864,7 +20869,7 @@ test('回归：普通兵一次攻击仍然只打一次，走的是老伤害路�
 });
 
 test('装甲：额外生命先承伤，血掉得比伤害少', () => {
-  const s0 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const atk = spawn(s0, 'armor_anvil', 'A', 5, 5);
@@ -20879,7 +20884,7 @@ test('装甲：额外生命先承伤，血掉得比伤害少', () => {
   assert.ok((after.extraHp ?? 0) < 60, '额外生命要掉');
 });
 test('设备：用一次扣一次，且和开火互斥', () => {
-  const s0 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const rig = spawn(s0, 'armor_forge', 'A', 5, 5);
@@ -20896,7 +20901,7 @@ test('设备：用一次扣一次，且和开火互斥', () => {
   assert.ok(!r.ok, '开过火就不能再用设备');
 
   // ③ 反过来：先用设备 → 本回合打不了
-  const s1 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s1 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s1.current = 'A';
   spawn(s1, 'armor_coal', 'A', 4, 5);
   const rig2 = spawn(s1, 'armor_forge', 'A', 5, 5);
@@ -20924,7 +20929,7 @@ test('设备：用一次扣一次，且和开火互斥', () => {
 });
 
 test('设备：断电了就用不了', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   // 没有电站：炉的 24 点需求直接让所有 draw>0 的模块断电
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
@@ -20935,7 +20940,7 @@ test('设备：断电了就用不了', () => {
 });
 
 test('弹射钩索：3 格内瞬移，越距拒绝，落地就当移动过', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const u = spawn(s, 'armor_anvil', 'A', 5, 5);
@@ -20957,7 +20962,7 @@ test('弹射钩索：3 格内瞬移，越距拒绝，落地就当移动过', () 
 });
 
 test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己人不炸', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 7, 7);
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
@@ -20995,7 +21000,7 @@ test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己�
 });
 
 test('烟幕：远程 −30%，贴脸不减，且只保护布设者那一方', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
@@ -21034,7 +21039,7 @@ test('烟幕：远程 −30%，贴脸不减，且只保护布设者那一方', (
 });
 
 test('整备：补满充能与额外生命，按缺口收费，占掉这座坞', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 7, 7);
   const dock = spawn(s, 'armor_dock', 'A', 5, 6);
@@ -21067,20 +21072,21 @@ test('整备：补满充能与额外生命，按缺口收费，占掉这座坞',
 /* ── P7：第 8 代「聚变时代」 ───────────────────────────────────────── */
 
 test('时代 8：只有「聚变时代」能抬到第八级，且它要「装甲时代」当前置', () => {
-  assert.equal(eraCeilingFor([...BASE.expansionIds, 'armor-era7', 'armor-era8']), 8);
+  assert.equal(eraCeilingFor([...ARMOR_EXPANSIONS, 'armor-era8']), 8);
+  assert.equal(eraCeilingFor(['armor-era7', 'armor-era8']), BASE_MAX_ERA);
   assert.equal(
     eraCeilingFor([...BASE.expansionIds, 'armor-era8']),
     BASE_MAX_ERA,
     '不开装甲时代，「聚变时代」不该单独生效',
   );
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   assert.ok(s.unitTypes['armor_tower'], '「塔」应该在兵种表里');
   assert.equal(s.unitTypes['armor_tower']!.footprint, 2, '塔占 2×2');
   assert.equal(s.unitTypes['armor_hunter']!.layer, 'air', '猎手是空中单位');
 });
 
 test('超载协议：自己是供电源，一条模块就换来 40 点额度', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   const before = energyReport(s, 'A');
   tower.modules = ['overload'];
@@ -21090,7 +21096,7 @@ test('超载协议：自己是供电源，一条模块就换来 40 点额度', (
 });
 
 test('反重力悬浮：装上就在空中，断电就落地', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
   assert.equal(isAirborne(s, anvil), false, '素体默认在地面');
@@ -21102,7 +21108,7 @@ test('反重力悬浮：装上就在空中，断电就落地', () => {
 });
 
 test('瞄准阵列：射程 +1，原本差一格打不到的现在打得到', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
@@ -21118,7 +21124,7 @@ test('瞄准阵列：射程 +1，原本差一格打不到的现在打得到', ()
 });
 
 test('近防激光：挨远程打少掉 8 点，贴脸打不减', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   spawn(s, 'armor_coal', 'A', 4, 7);
   const target = spawn(s, 'armor_anvil', 'A', 5, 5);
   target.modules = ['structlayer', 'phasearmor']; // 先把甲垫起来，保证有伤害可削
@@ -21138,7 +21144,7 @@ test('近防激光：挨远程打少掉 8 点，贴脸打不减', () => {
 });
 
 test('装配坞：一座坞一回合能接任意多单（名额只剩整备在用）', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const yard = spawn(s, 'armor_yard', 'A', 6, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
   s.players.A.gold = 5000;
@@ -21155,7 +21161,7 @@ test('装配坞：一座坞一回合能接任意多单（名额只剩整备在�
 });
 
 test('重装母舱：每两回合放一架重装无人机，场上最多 2 架', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const swarm = spawn(s, 'armor_swarm', 'A', 5, 5);
   swarm.modules = ['heavybay'];
   // 钩子挂在 7 代那份上（8 代 requires 7 代，故意不带钩子——见 armor-expansion.ts 五）
@@ -21174,7 +21180,7 @@ test('重装母舱：每两回合放一架重装无人机，场上最多 2 架',
 });
 
 test('轨道引导：标下去，下一回合开始时 3×3 里的一起挨 156', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   s.current = 'A';
   const coal = spawn(s, 'armor_coal', 'A', 9, 9);
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
@@ -21253,7 +21259,7 @@ test('AI：有坞有电的时候，空壳素体会自己走过去装上一件', 
       size: 12,
       startEra: 7,
       aiOpponent: true,
-      expansionIds: [...BASE.expansionIds, 'armor-era7'],
+      expansionIds: ARMOR_EXPANSIONS,
     },
     4242,
   );
@@ -21327,7 +21333,7 @@ test('海军：三艘航母的血量统一 +15%，别的一格没动', () => {
 });
 
 test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   spawn(s, 'armor_fusion', 'A', 4, 4); // 有电，别让"断电"混进来
   tower.modules = ['overload', 'laserarray'];
@@ -21344,7 +21350,7 @@ test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {
 });
 
 test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   s.current = 'B';
   const fusion = spawn(s, 'armor_fusion', 'A', 6, 6);
   fusion.hp = 5; // 一炮就塌
