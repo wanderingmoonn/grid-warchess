@@ -6,7 +6,6 @@
  */
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
-import { abilityById, abilityNames } from './ability-registry.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
 import { adjacentRequirementText, heightOfTerrain, nearSpecText, splashRadiusOf, splashRatioOf } from './rules.ts';
@@ -242,19 +241,18 @@ export function describeUnit(
     );
   }
 
-  // 英雄技能：写成"每回合一次的选择"，和界面上那块菜单对应
-  if (def.skills && def.skills.length > 0) {
-    for (const k of def.skills) {
-      // 两种模型分开说：充能型不是"多久能用一次"，而是"一共攒几次、多久回一发"
-      const cd =
-        (k.charges ?? 0) > 0
-          ? `最多 ${k.charges} 发，每 ${Math.max(1, k.regen ?? 2)} 回合回一发`
-          : (k.cooldown ?? 1) > 1
-            ? `冷却 ${k.cooldown} 回合`
-            : '每回合可用';
-      lines.push(`技能「${k.name}」（${cd}）：${k.summary}`);
-    }
-  }
+  /*
+   * ── 这里**不再复述技能的名字和说明**（2026-12-01 作者反馈）──────────
+   *
+   * 作者原话："两个技能也没用，因为上方就是这2个技能的按钮和说明，
+   * 这里又说了一次。"
+   *
+   * 面板上那块技能按钮本来就带着名字、可用状态和悬浮说明——同一个信息
+   * 在上面已经有一份，这里再铺一遍只会把说明区拉长。
+   *
+   * 冷却/充能这些**按钮上不一定看得全**的信息，由按钮自己的 `title` 负责
+   * （见 `ui/panel.ts` 的 `skillTitle`）。要查完整说明去规则书。
+   */
   if (def.hero) {
     lines.push(
       `英雄：同方场上只能有一个。第一次招募要额外付 ${def.unlockCost ?? 0} 金解锁，解锁后永久开放。`,
@@ -265,16 +263,26 @@ export function describeUnit(
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
+  /*
+   * 溅射**只在"和默认值不一样"时才单独说一句**（2026-12-01 作者反馈）。
+   *
+   * 属性行里已经有「溅射 2」了，这里再写"主目标 2 格内各吃 50% 伤害"
+   * 是把同一个信息说两遍——而且 50% 就是默认值（`CONFIG.splashRatio`），
+   * 等于什么也没多说。
+   *
+   * 两种例外仍然要说：
+   *   · 比例被改过（修士按境界给、`custom.splashRatio` 改过）；
+   *   · 眼下半径是 0（扩展把它关掉了），玩家会奇怪"属性写着溅射 2 怎么没效果"。
+   */
   const baseSplash = def.splash ?? 0;
   const radius = unit ? splashRadiusOf(s, unit) : baseSplash;
+  const ratio = unit ? splashRatioOf(unit) : CONFIG.splashRatio;
   if (baseSplash > 0 || radius > 0) {
-    lines.push(
-      radius > 0
-        ? `溅射：主目标 ${radius} 格内的敌人各吃 ${Math.round(
-            (unit ? splashRatioOf(unit) : CONFIG.splashRatio) * 100,
-          )}% 伤害（不打自己人）`
-        : '溅射：这个单位眼下没有溅射范围（扩展按境界/状态给的半径是 0）',
-    );
+    if (radius <= 0) {
+      lines.push('溅射：这个单位眼下没有溅射范围（扩展按境界/状态给的半径是 0）。');
+    } else if (Math.abs(ratio - CONFIG.splashRatio) > 1e-6) {
+      lines.push(`溅射比例 ${Math.round(ratio * 100)}%（默认 ${Math.round(CONFIG.splashRatio * 100)}%）`);
+    }
   }
   // 载具：说清"装什么、几个、装进去之后怎么存"，全部来自兵种数据的 carry。
   const hold = holdOf(def);
@@ -359,14 +367,22 @@ export function describeUnit(
     );
   }
 
-  const names = abilityNames(def);
-  if (names.length > 0) {
-    lines.push(`特殊能力：${names.join('、')}`);
-    for (const id of def.abilities ?? []) {
-      const a = abilityById(id);
-      if (a) lines.push(`　${a.name} — ${a.summary}`);
-    }
-  }
+  /*
+   * ── 这里**不再列**「特殊能力：飞行、加速衰老、出山…」和每条的说明 ──
+   *
+   * 2026-12-01 作者反馈："两个技能也没用，因为上方就是这2个技能的按钮和说明，
+   * 这里又说了一次。"
+   *
+   * 能力在面板上**已经有三个地方出现了**：
+   *   · 上方的技能按钮（名字 + 悬浮说明）；
+   *   · 属性行里的被动标记（飞行、溅射…）；
+   *   · 扩展自己的 `getUnitPanelLines`（带数值的那几条）。
+   *
+   * 这里再铺一遍名字和通用说明，只是把真正该看的东西（数值）挤下去：
+   * 仙帝一个人就有 15 条，占到半屏。
+   *
+   * 想查某条能力的完整说明，去规则书——那里的文字是唯一的。
+   */
 
   if (def.category === 'economy' || def.category === 'building') {
     // 多资源：同一个单位在不同地形上可以产不同的东西，所以先列"哪块地出什么"
