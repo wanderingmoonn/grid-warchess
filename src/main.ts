@@ -198,6 +198,7 @@ import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
 import type { ReplaySession } from './core/replay-file.ts';
 import { bindReplayShortcuts, replayBarHtml, replayUiOf, syncReplayBar } from './ui/replay-bar.ts';
+import { createReplayPlayback } from './ui/replay-playback.ts';
 import { createV4HudRenderer, renderAiHud } from './ui/ai-hud.ts';
 import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
@@ -790,25 +791,15 @@ let selection: Selection = { kind: 'none' };
  * 见 `dispatch` / `onBoardClick` / `saveMatch` 的暂停。三处，不多不少。
  */
 let replay: ReplaySession | null = null;
-/** 现在停在第几步（0 = 开局） */
-let replayIndex = 0;
-let replayPlaying = false;
-/** 播放倍速：1 / 2 / 4 */
-let replaySpeed = 1;
+const replayPlayback = createReplayPlayback({
+  getReplay: () => replay,
+  setFrame: (frame) => { state = frame; },
+  render,
+  exitReplay,
+});
 let replayName = '';
-/** 播放定时器。用 setTimeout 链而不是 setInterval：每步的重绘时长不一样，定长会越拖越后 */
-let replayTimer: ReturnType<typeof setTimeout> | null = null;
 /** 进复盘之前那一局。退出时必须原样还回去 */
 let liveState: GameState | null = null;
-/** 复盘里每步的重绘最小间隔（毫秒），按倍速折算 */
-const REPLAY_STEP_MS = 260;
-/**
- * 玩家正在拖进度条。
- *
- * 拖动期间**不许写回 slider.value**：手指按住的时候把它改成一个和手指不一样的值，
- * 滑块会当场跳回去。这是浏览器在跟输入打架，不是样式问题。
- */
-let replaySeeking = false;
 
 /**
  * 撤回栈：每一步成功的操作之前，把旧 state 存进来。
@@ -1570,19 +1561,22 @@ function enterReplay(text: string, name: string): boolean {
   aiPaused = true;
   // 热座交接遮罩：拖文件进来的时候它可能正盖在屏幕上（那层也是 window 级拖放能触发的）
   closeHandoff();
-  replayStopTimer();
+  replayPlayback.replayStopTimer();
   replay = built.session;
   replayName = name;
-  replayIndex = 0;
-  replayPlaying = false;
-  replaySpeed = 1;
+  replayPlayback.resetReplayPlayback(true);
   // 存档必须停：main.ts 里二十多个地方会顺手 saveMatch(state)，
   // 不拦的话"看一次别人的复盘"= 把自己没打完那局覆盖掉
   suspendSaves(true);
   state = replay.stateAt(0);
   clearSelection();
   // 外壳先建一次，之后每帧只改数字
-  replayEl.innerHTML = replayBarHtml(replayUiOf({ replay, state, replayName, replayIndex, replayPlaying, replaySpeed }));
+  replayEl.innerHTML = replayBarHtml(replayUiOf({
+    replay, state, replayName,
+    replayIndex: replayPlayback.index,
+    replayPlaying: replayPlayback.playing,
+    replaySpeed: replayPlayback.speed,
+  }));
   replayEl.hidden = false;
   render();
   if (built.session.stopReason) toast(`复盘只能走到第 ${built.session.applied} 步，原因见上方提示`);
@@ -1592,10 +1586,9 @@ function enterReplay(text: string, name: string): boolean {
 /** 退出复盘：把进之前那一局原样还回去 */
 function exitReplay(): void {
   if (!replay) return;
-  replayStopTimer();
+  replayPlayback.replayStopTimer();
   replay = null;
-  replayPlaying = false;
-  replayIndex = 0;
+  replayPlayback.resetReplayPlayback(false);
   replayName = '';
   replayEl.hidden = true;
   replayEl.innerHTML = '';
@@ -1616,108 +1609,6 @@ function exitReplay(): void {
    * 而首页用 `pauseAi` 明确要求"别在没人看的时候自己下"。
    */
   showTitle({ pauseAi: true });
-}
-
-/** 跳到第 index 步（会被夹到 [0, 真的走到的那一步]） */
-function replayGoto(index: number): void {
-  if (!replay) return;
-  const target = Math.max(0, Math.min(replay.applied, Math.round(index)));
-  if (target === replayIndex) return;
-  replayIndex = target;
-  state = replay.stateAt(target);
-  render();
-}
-
-/** 复盘条上的按钮。和 `handleAction` 分开，是因为它不碰对局规则 */
-function handleReplayAction(act: string, el: HTMLElement): void {
-  if (!replay) return;
-  switch (act) {
-    case 'rp-first':
-      replayStopTimer();
-      replayPlaying = false;
-      replayGoto(0);
-      return;
-    case 'rp-prev':
-      replayStepBy(-1);
-      return;
-    case 'rp-next':
-      replayStepBy(1);
-      return;
-    case 'rp-last':
-      replayStopTimer();
-      replayPlaying = false;
-      replayGoto(replay.applied);
-      return;
-    case 'rp-toggle':
-      replayTogglePlay();
-      return;
-    case 'rp-speed': {
-      const n = Number(el.dataset.speed);
-      replaySpeed = n === 2 || n === 4 ? n : 1;
-      // 正在放就按新倍速重排下一帧，别等这一帧睡完
-      if (replayPlaying) {
-        replayStopTimer();
-        replayTimer = setTimeout(replayTick, Math.round(REPLAY_STEP_MS / replaySpeed));
-      }
-      render();
-      return;
-    }
-    case 'rp-exit':
-      exitReplay();
-      return;
-  }
-}
-
-function replayStepBy(delta: number): void {
-  if (!replay) return;
-  replayStopTimer();
-  replayPlaying = false;
-  replayGoto(replayIndex + delta);
-}
-
-function replayStopTimer(): void {
-  if (replayTimer !== null) {
-    clearTimeout(replayTimer);
-    replayTimer = null;
-  }
-}
-
-/**
- * 播放。
- *
- * 用 setTimeout 链而不是 setInterval：每步的重绘耗时不一样（残局兵多就慢），
- * 定长间隔会在慢帧上堆积，最后变成"越放越快、还夹着卡顿"。
- */
-function replayTick(): void {
-  replayTimer = null;
-  if (!replay || !replayPlaying) return;
-  if (replayIndex >= replay.applied) {
-    replayPlaying = false;
-    render();
-    return;
-  }
-  replayIndex += 1;
-  state = replay.stateAt(replayIndex);
-  render();
-  replayTimer = setTimeout(replayTick, Math.max(16, Math.round(REPLAY_STEP_MS / replaySpeed)));
-}
-
-function replayTogglePlay(): void {
-  if (!replay) return;
-  if (replayPlaying) {
-    replayPlaying = false;
-    replayStopTimer();
-    render();
-    return;
-  }
-  // 已经放到尾巴了：再按一次当"从头放"，不然按钮点了没反应
-  if (replayIndex >= replay.applied) {
-    replayIndex = 0;
-    state = replay.stateAt(0);
-  }
-  replayPlaying = true;
-  render();
-  replayTimer = setTimeout(replayTick, Math.round(REPLAY_STEP_MS / replaySpeed));
 }
 
 /** 教程这一步要圈的格子 / 要框的城（转成棋盘渲染认识的两个字段） */
@@ -2060,7 +1951,12 @@ function render(): void {
   // 复盘条：只改数字，不重建节点（重建会把正在拖的滑块抽走）
   if (replay) {
     replayEl.hidden = false;
-    syncReplayBar(replayEl, replayUiOf({ replay, state, replayName, replayIndex, replayPlaying, replaySpeed }), replaySeeking);
+    syncReplayBar(replayEl, replayUiOf({
+      replay, state, replayName,
+      replayIndex: replayPlayback.index,
+      replayPlaying: replayPlayback.playing,
+      replaySpeed: replayPlayback.speed,
+    }), replayPlayback.seeking);
   } else if (!replayEl.hidden) {
     replayEl.hidden = true;
   }
@@ -4815,7 +4711,7 @@ function handleAction(act: string, el: HTMLElement): void {
   // 复盘控件先处理：它在"对局已经结束/不该能操作"的时候仍然要能按，
   // 所以不能跟着下面那堆对局动作一起被挡掉
   if (act.startsWith('rp-')) {
-    handleReplayAction(act, el);
+    replayPlayback.handleReplayAction(act, el);
     return;
   }
   // 星图是只读视图，不走对局那道闸（复盘里也要能开）
@@ -10063,8 +9959,8 @@ const pickReplayFile = bindReplayFileInput({
 
 bindReplayShortcuts({
   getReplay: () => replay,
-  replayStepBy,
-  replayTogglePlay,
+  replayStepBy: replayPlayback.replayStepBy,
+  replayTogglePlay: replayPlayback.replayTogglePlay,
   exitReplay,
 });
 
@@ -10097,27 +9993,7 @@ window.addEventListener('keydown', (e) => {
   handleAction('new-match', document.body);
 });
 
-/*
- * 复盘进度条。
- *
- * `input` 是拖动过程中连续触发的（跟手），`change` 是松手那一下。
- * 拖动期间把 `replaySeeking` 立起来，render 就不再去改 slider.value——
- * 不然每一帧都会把滑块拽回上一格，手感是"拖不动"。
- */
-replayEl.addEventListener('input', (e) => {
-  const el = e.target as HTMLInputElement | null;
-  if (!replay || !el || el.dataset.act !== 'rp-seek') return;
-  replaySeeking = true;
-  replayStopTimer();
-  replayPlaying = false;
-  replayGoto(Number(el.value));
-});
-const endSeek = (): void => {
-  replaySeeking = false;
-};
-replayEl.addEventListener('change', endSeek);
-replayEl.addEventListener('pointerup', endSeek);
-replayEl.addEventListener('pointercancel', endSeek);
+replayPlayback.bindReplaySlider(replayEl);
 
 boardEl.addEventListener('pointerdown', (event) => {
   touchCombatInput = event.pointerType === 'touch' || event.pointerType === 'pen';
