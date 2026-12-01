@@ -39,6 +39,7 @@ import {
   MORTAL_IMMORTAL,
   PUPPET_MASTER,
   SHADE,
+  SHADOW_BEAST,
   SHADOW_LORD,
   SLUMBER,
   SOUL_HOOKER,
@@ -267,6 +268,94 @@ section('3.5 骨系 claim');
       r.claim !== undefined && !r.claim.actions.some((a) => a.type === 'MOVE'),
       JSON.stringify(r.claim ?? 'undefined'),
     );
+  }
+}
+
+/* ── 3.6 影系三个走 claim（2026-12-01 作者定）────────────────────
+ *
+ * 影系是"怪异"：AI 管不了，所以全部改成 claim。
+ * 最要命的一处是影主的"退回暗影深处"原来只有 add 140 分，
+ * 总指挥一个攻城就压过去了 —— 它被拱到前线等于把召唤器送到刀口上。
+ */
+section('3.6 影系 claim');
+{
+  const prof = (id: string) => unitAiProfileOf(id)!;
+
+  /* 蚀影：够得着的落单目标优先打 */
+  {
+    const { s, mk } = arena();
+    const sb = mk('sb', SHADOW_BEAST, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 5, 6);
+    const r = prof('shadow-beast-edge').handler(ctxOf(s, sb));
+    check(
+      '蚀影够得着落单目标 → claim 里第一件事是打',
+      r.claim !== undefined && r.claim.actions[0]?.type === 'ATTACK',
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 暗影：射程内挑血少的补刀 */
+  {
+    const { s, mk } = arena();
+    const sh = mk('sh', SHADE, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 5, 7);
+    const r = prof('shade-spread').handler(ctxOf(s, sh));
+    check(
+      '暗影射程内有敌人 → claim 里第一件事是打',
+      r.claim !== undefined && r.claim.actions[0]?.type === 'ATTACK',
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /*
+   * 暗影散开：**场上一个敌人都没有时也要能散**。
+   *
+   * 这一条是改 claim 时抓出来的老 bug：`nearestFoe` 在没敌人时返回 Infinity，
+   * `score` 变成 -Infinity，而 `-Infinity > -Infinity` 永远是 false →
+   * 一个候选都挑不出来，暗影全挤在一起散不开。
+   */
+  {
+    const { s, mk } = arena();
+    const sh = mk('sh', SHADE, 'B', 5, 5);
+    mk('sh2', SHADE, 'B', 5, 6);
+    const r = prof('shade-spread').handler(ctxOf(s, sh));
+    check(
+      '暗影同类太近、场上没敌人 → 仍然能给出散开的走位',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'MOVE'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 影主：被贴身 → 先退再打，且退完还够得着 */
+  {
+    const { s, mk } = arena();
+    const sl = mk('sl', SHADOW_LORD, 'B', 5, 5);
+    const foe = mk('foe', 'militia', 'A', 5, 7); // 距离 2，在贴身线 3 之内
+    const r = prof('shadow-lord-kite').handler(ctxOf(s, sl));
+    const acts = r.claim?.actions ?? [];
+    const moved = acts.find((a) => a.type === 'MOVE');
+    const attacked = acts.some((a) => a.type === 'ATTACK');
+    check(
+      '影主被贴身 → 先退一格再打（顺序是 MOVE 在前）',
+      !!moved && attacked && acts[0]?.type === 'MOVE',
+      JSON.stringify(acts),
+    );
+    const stillInRange =
+      moved && moved.type === 'MOVE' ? Math.abs(moved.x - foe.x) + Math.abs(moved.y - foe.y) <= 4 : false;
+    check(
+      '影主退的落点仍在射程 4 内（不能退到打不着）',
+      stillInRange,
+      moved ? `退到 ${moved.x},${moved.y}，与敌人距离 ${Math.abs((moved as { x: number }).x - foe.x) + Math.abs((moved as { y: number }).y - foe.y)}` : '没退',
+    );
+  }
+
+  /* 影主：没敌人 → 回暗影深处（接管，不是交给 AI） */
+  {
+    const { s, mk } = arena();
+    const sl = mk('sl', SHADOW_LORD, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 18, 18);
+    const r = prof('shadow-lord-kite').handler(ctxOf(s, sl));
+    check('影主没敌人 → 也走 claim（不是加分插话）', r.claim !== undefined, JSON.stringify(r.claim ?? 'undefined'));
   }
 }
 

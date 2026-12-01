@@ -786,59 +786,85 @@ function threatOf(c: UnitAiCtx, u: Unit): number {
  *
  * 顺序：先看有没有落单的能打到 → 站不到边界就找边界（走不到就跳过去）。
  */
+/**
+ * 蚀影：**优先扑落单的生物**，站在暗影边界上。
+ *
+ * "落单"的定义：两格内没有别的敌人。为什么用这个而不是"血最少"——
+ * 它是从黑影里伸出来的手，抓的是掉队的人；扑进人堆只会被围死。
+ *
+ * 顺序：先看有没有落单的能打到 → 站不到边界就找边界（走不到就跳过去）。
+ *
+ * ── 为什么走 `claim`（2026-12-01 作者定）────────────────────────
+ *
+ * 它是"怪异"，设计上**AI 管不了**。以前靠 `add` 加分（180 / 165 / 120，
+ * 自主分 1.0）——分数虽然高，但终究是"参与排序"：总指挥哪天给个更高分的
+ * 动作，它就跟着走了。`claim` 才是"它说了算"。
+ *
+ * ── 三个动作的优先级（和以前一样，只是换成数组顺序）──────────────
+ *
+ *   ① 够得着的落单目标：直接打；
+ *   ② 够不着但看得见的落单目标：从影子里扑过去（暗影跳跃）；
+ *   ③ 站在暗影边界上（走不到就跳过去）。
+ *
+ * `claim.actions` 是**按顺序试**的：第一条做不到会自动跳下一条，
+ * 所以不必自己写"万一打不到怎么办"。
+ */
 const SHADOW_BEAST_AI: UnitAiProfile = {
   id: 'shadow-beast-edge',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+    const acts: Action[] = [];
     const range = c.def.range ?? 1;
-    const inRange = c.foes.filter((f) => dist(f, c.unit) <= range);
+    const inRange = c.foes.filter((f) => f.hp > 0 && dist(f, unit) <= range);
 
-    // 1）够得着的落单目标，优先级最高
+    /* ① 够得着的落单目标，优先 */
     const lone = inRange
       .filter((f) => escortOf(c, f) === 0)
       .sort((a, b) => a.hp - b.hp)[0];
-    if (lone) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: lone.id }, score: 180 });
+    if (lone) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: lone.id });
 
     /*
-     * 2）够不着但看得见的落单目标：**从影子里扑过去**。
-     *
+     * ② 够不着但看得见的落单目标：**从影子里扑过去**。
      * 这是暗影跳跃存在的意义——它是伏击者，不是追人的猎犬。
-     * 条件：目标落单 + 它旁边有一格在暗影里（从那里出来正好贴脸）。
      */
+    let pounced = false;
     if (canStep(c)) {
       const far = c.foes
-        .filter((f) => dist(f, c.unit) > range && escortOf(c, f) === 0)
+        .filter((f) => f.hp > 0 && dist(f, unit) > range && escortOf(c, f) === 0)
         .sort((a, b) => a.hp - b.hp)[0];
       if (far) {
         const spot = [[1, 0], [-1, 0], [0, 1], [0, -1]]
           .map(([dx, dy]) => ({ x: far.x + dx!, y: far.y + dy! }))
-          .find((p2) => inShadowCell(c.state, p2.x, p2.y, c.unit.board) && c.api.canStandAt(c.state, p2.x, p2.y, c.unit.type));
+          .find((p2) => inShadowCell(c.state, p2.x, p2.y, unit.board) && c.api.canStandAt(c.state, p2.x, p2.y, unit.type));
         if (spot) {
-          add.push({
-            action: { type: 'HERO_SKILL', unitId: c.unit.id, skillId: 'shadow-step', targetX: spot.x, targetY: spot.y },
-            score: 165,
-          });
+          acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: spot.x, targetY: spot.y });
+          pounced = true;
         }
       }
     }
 
-    // 3）守住边界：已经在边界就不动，让全局去决定打谁
-    if (!onShadowEdge(c, c.unit.x, c.unit.y)) {
+    /* ③ 守住边界：不在边界就往边界去（走不到就跳过去） */
+    if (!onShadowEdge(c, unit.x, unit.y)) {
       const walk = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0 && onShadowEdge(c, p.x, p.y));
       const walkBest = walk.sort((a, b) => nearestFoe(c, a) - nearestFoe(c, b))[0];
       if (walkBest) {
-        add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: walkBest.x, y: walkBest.y }, score: 120 });
+        acts.push({ type: 'MOVE', unitId: unit.id, x: walkBest.x, y: walkBest.y });
       } else if (canStep(c)) {
-        // 走不到边界：跳过去（暗影域里离敌人最近的边界格）
         const jump = bestShadowJump(c, (x, y) =>
           onShadowEdge(c, x, y) ? -nearestFoe(c, { x, y }) : -9999,
         );
         if (jump && jump.s > -9999) {
-          add.push({ action: { type: 'HERO_SKILL', unitId: c.unit.id, skillId: 'shadow-step', targetX: jump.x, targetY: jump.y }, score: 130 });
+          acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: jump.x, targetY: jump.y });
         }
       }
     }
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: acts,
+        reason: lone ? '扑落单的' : pounced ? '从影子里扑过去' : '守暗影边界',
+      },
+    };
   },
 };
 
@@ -846,36 +872,62 @@ const SHADOW_BEAST_AI: UnitAiProfile = {
  * 暗影：**优先补刀**，同时跟同类散开。
  *
  * 补刀的定义就是字面意思：射程内挑血最少的打。它一回合 3 段，
- * 常常"第一段砍死、后两段换目标"，所以这里只负责指出"先打谁"，
- * 剩下的交给全局（每一步都会重算）。
+ * 常常"第一段砍死、后两段换目标"，所以这里只负责指出"先打谁"。
+ *
+ * 走 `claim`（2026-12-01 作者定）：它是"怪异"，AI 管不了。
+ * 以前靠 `add` 打分（170 / 120，自主分 1.0），终究是"参与排序"。
+ * 注意 `claim` 里也只给**一个** ATTACK——多段攻击是引擎按 `burst` 结算的，
+ * 不是这里提多次。
  */
 const SHADE_AI: UnitAiProfile = {
   id: 'shade-spread',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+    const acts: Action[] = [];
     const range = c.def.range ?? 2;
-    const inRange = c.foes.filter((f) => dist(f, c.unit) <= range);
-    const prey = [...inRange].sort((a, b) => a.hp - b.hp)[0];
-    if (prey) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: prey.id }, score: 170 });
 
-    // 同类太近就散开（叠着浪费暗影半径，也浪费输出位）
-    const kin = c.allies.filter((a) => a.type === SHADE && a.id !== c.unit.id && a.hp > 0);
-    if (kin.length > 0 && Math.min(...kin.map((k) => dist(k, c.unit))) <= 3) {
+    /* ① 补刀：射程内挑血最少的打 */
+    const prey = c.foes
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
+      .sort((a, b) => a.hp - b.hp)[0];
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
+
+    /* ② 同类太近就散开（叠着浪费暗影半径，也浪费输出位） */
+    const kin = c.allies.filter((a) => a.type === SHADE && a.id !== unit.id && a.hp > 0);
+    if (kin.length > 0 && Math.min(...kin.map((k) => dist(k, unit))) <= 3) {
       const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
       let best: { x: number; y: number } | null = null;
       let bestScore = -Infinity;
       for (const p of tiles) {
-        const away = Math.min(...kin.map((k) => dist(k, p)), Infinity);
-        const near = nearestFoe(c, p);
+        /*
+         * `away` 要从**有限值**算起。
+         *
+         * 原来写的是 `Math.min(...kin.map(...), Infinity)`——同伴明明天天都在，
+         * 这一句本身没错。真正的坑在下面 `nearestFoe`：**场上没有敌人时它返回
+         * `Infinity`**，于是 `near * 0.3` 是 Infinity，`score` 变成 `-Infinity`，
+         * 而 `-Infinity > -Infinity` 永远是 false → `best` 一直是 null。
+         * 症状：一局里没有敌人时，暗影全都挤在一起散不开。
+         *
+         * 给 `near` 封一个顶就解决了：超过 12 格之后"离敌人多远"没有区别，
+         * 没必要为了它放弃"离同伴远"这一项。
+         */
+        const away = Math.min(...kin.map((k) => dist(k, p)));
+        const near = Math.min(nearestFoe(c, p), 12);
         const score = away * 2 - near * 0.3;
         if (score > bestScore) {
           bestScore = score;
           best = p;
         }
       }
-      if (best) add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 120 });
+      if (best) acts.push({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
     }
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: acts,
+        reason: prey ? '补刀' : '散开',
+      },
+    };
   },
 };
 
@@ -959,71 +1011,118 @@ function deepestShadow(state: GameState, from: { x: number; y: number }): { x: n
  *
  * 第 3 条是本轮新加的：以前它只会"不退就交给全局"，全局会把它往前线拱。
  * 影主跑到前线等于把召唤器送到刀口上，压力太大。
+ *
+ * ── 走 `claim`（2026-12-01 作者定）────────────────────────────
+ *
+ * 它是"怪异"，设计上 AI 管不了。以前三条各自 `add` 打分（190 / 150 / 140 / 120），
+ * 最要命的是**"退回暗影深处"只有 140 分**——总指挥一个攻城动作就压过去了，
+ * 影主就被拱到前线送死。`claim` 之后这三条是真优先级，不再比分数。
  */
+/**
+ * 影主的"贴身"阈值：敌人进到这个距离就优先后退。
+ *
+ * 必须 **小于它的射程（4）**，否则"退"永远来不及——一进这个距离就已经能打了，
+ * 逻辑会退回"先打再说"。取 3：留一格缓冲，退完还够得着。
+ */
+const KITE_RANGE = 3;
+
 const SHADOW_LORD_AI: UnitAiProfile = {
   id: 'shadow-lord-kite',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
     const range = c.def.range ?? 4;
-    const inRange = c.foes.filter((f) => dist(f, c.unit) <= range);
+    const inRange = c.foes.filter((f) => f.hp > 0 && dist(f, unit) <= range);
 
-    // 1）打威胁最大的
+    /* 被贴到几格了 */
+    const nearest = nearestFoe(c, unit);
+    const threatened = nearest <= KITE_RANGE;
     const scary = [...inRange].sort((a, b) => threatOf(c, b) - threatOf(c, a) || a.hp - b.hp)[0];
-    if (scary) {
-      add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: scary.id }, score: 190 });
-      return { add };
-    }
 
-    // 2）贴身了就往后退
-    const nearest = nearestFoe(c, c.unit);
-    if (nearest <= 3) {
-      const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
+    /*
+     * ── ① 被贴身：**先退再打**（2026-12-01 作者定）───────────────
+     *
+     * 原来的顺序是"射程内先打 → 贴到 3 格才退"，但射程是 4 ——
+     * 敌人一进 3 格内就必然已在射程内，第①条总是先命中，**退这条永远不触发**，
+     * 是死代码。影主于是从来不真风筝，被贴住就一直站着换血。
+     *
+     * 现在反过来：贴身先退，退完再打。
+     *
+     * **但退的落点必须还在射程内**——否则这一手就只是"退了一下"，
+     * 敌人下回合照样贴上来，白输一回合输出。所以落点筛选用
+     * `dist(p, scary) <= range`，退了还够得着才退。
+     */
+    if (threatened && scary) {
+      const tiles = steps(c, Math.max(1, c.def.move))
+        .filter((p) => p.d > 0)
+        /* 退得远一点，但**不能退到打不着** */
+        .filter((p) => dist(p, scary) <= range);
       let best: { x: number; y: number } | null = null;
       let bestNear = nearest;
       for (const p of tiles) {
-        const near = nearestFoe(c, p);
+        const near = Math.min(nearestFoe(c, p), 99);
         if (near > bestNear) {
           bestNear = near;
           best = p;
         }
       }
-      if (best) {
-        add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 150 });
-      }
-      return { add };
+      return {
+        claim: {
+          actions: best
+            ? [
+                { type: 'MOVE', unitId: unit.id, x: best.x, y: best.y },
+                { type: 'ATTACK', unitId: unit.id, targetId: scary.id },
+              ]
+            : [
+                /* 退不动（或退了就打不着）：那就原地打 */
+                { type: 'ATTACK', unitId: unit.id, targetId: scary.id },
+              ],
+          reason: best ? '被贴身：退一格再打' : '被贴身但退不动，原地打',
+        },
+      };
     }
 
-    // 3）没敌人：回暗影深处
-    const deep = deepestShadow(c.state, c.unit);
-    if (!deep) return {};
-    /*
-     * 站在最深处也**不直接摆烂走人**：同类别贴太近时它还是要挪一格。
-     * "不动"交给下面的打分判（站着的分 vs 挪一步的分），不在这儿一刀切返回。
-     */
+    /* ② 没被贴身，但射程内能打：打"威胁最大"的那个 */
+    if (scary) {
+      return { claim: { actions: [{ type: 'ATTACK', unitId: unit.id, targetId: scary.id }], reason: '打威胁最大的' } };
+    }
+
+    /* ③ 没有敌人：回暗影最深处 */
+    const deep = deepestShadow(c.state, unit);
+    if (!deep) {
+      return { claim: { actions: [], reason: '没有暗影可选，停着' } };
+    }
+
     /*
      * 深处还很远（走路一步到不了）就直接跳进去——"化进影子里"，
      * 比一步步往回爬更像影主。近了才走，免得每回合都在天上闪。
      */
-    const gap = dist(c.unit, deep);
+    const gap = dist(unit, deep);
     if (canStep(c) && gap > Math.max(1, c.def.move) + 2) {
-      add.push({
-        action: { type: 'HERO_SKILL', unitId: c.unit.id, skillId: 'shadow-step', targetX: deep.x, targetY: deep.y },
-        score: 140,
-      });
-      return { add };
+      return {
+        claim: {
+          actions: [{ type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: deep.x, targetY: deep.y }],
+          reason: '化进影子深处',
+        },
+      };
     }
+
     /*
-     * 走位打分 = 离深处多近 − 和同类的挤压。只在"比站着更好"时才挪，
+     * 走位：离深处多近 − 和同类的挤压。只在"比站着更好"时才挪，
      * 所以两个影主会各自找一个又深、彼此又隔开两格的位置，而不是叠在同一个最深点上。
      */
-    const here = -gap - kinCrowd(c, c.unit, SHADOW_LORD);
+    const here = -gap - kinCrowd(c, unit, SHADOW_LORD);
     let best: { x: number; y: number; s: number } | null = null;
     for (const p of steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0)) {
       const s2 = -dist(p, deep) - kinCrowd(c, p, SHADOW_LORD);
       if (s2 > here + 0.5 && (!best || s2 > best.s)) best = { x: p.x, y: p.y, s: s2 };
     }
-    if (best) add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 120 });
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: best ? [{ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y }] : [],
+        reason: best ? '找更深的影子' : '已经在够深的地方',
+      },
+    };
   },
 };
 
