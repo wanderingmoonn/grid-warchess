@@ -3128,7 +3128,11 @@ function searchMovement(s0: GameState, unit: Unit, previous?: Map<number, number
  *
  * 建筑（移动力 0）永远按第二种算。
  */
-export function threatTiles(state: GameState, unit: Unit): Set<number> {
+export function threatTiles(
+  state: GameState,
+  unit: Unit,
+  movement?: ReadonlyMap<number, number>,
+): Set<number> {
   /*
    * 纯几何，按**这个单位所在的那张图**算。
    *
@@ -3172,7 +3176,7 @@ export function threatTiles(state: GameState, unit: Unit): Set<number> {
     return out;
   }
 
-  const reach = reachableTiles(s, unit);
+  const reach = movement ?? reachableTiles(s, unit);
   addAround(unit.x, unit.y);
   for (const i of reach.keys()) {
     const { x, y } = xyOf(s, i);

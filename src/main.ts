@@ -67,6 +67,7 @@ import { UNIT_TYPES } from './core/config.ts';
 import type { LevelDef } from './core/level.ts';
 import { playerView, viewOnBoard } from './core/fog.ts';
 import { projectBoardOverlays } from './ui/board-overlays.ts';
+import { createBoardTactics } from './ui/board-tactics.ts';
 import { clearBoardTargeting, createBoardOperation } from './ui/board-operation.ts';
 import { newHeatCells, visibleHeat } from './core/heat.ts';
 import type { PlayerView } from './core/fog.ts';
@@ -99,7 +100,6 @@ import {
   ordersOf,
   orderSitesOf,
   planBothReady,
-  reachableTiles,
   recruitPriceOf,
   recruitSpawnCells,
   refreshMemory,
@@ -107,9 +107,7 @@ import {
   canSiegeAt,
   terrainWalkable,
   unloadProblem,
-  threatTiles,
   underConstruction,
-  unitYieldAt,
   unitsAt,
   unitsOf,
   upgradeCostOf,
@@ -134,7 +132,6 @@ import {
 import type { Rect, SandboxResult } from './core/sandbox.ts';
 import { loadCustomUnits } from './core/customUnits.ts';
 import { createMatch, DEFAULT_CONFIG, normalizePlayerNames, randomSeed } from './core/setup.ts';
-import type { ResourceCost } from './core/resources.ts';
 import { PLAYER_ORDER, seatsOf } from './core/types.ts';
 import type { Action, BoardId, City, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
@@ -894,6 +891,7 @@ function noteFinalFrame(): void {
   sampleTurn(state, recorder, true);
 }
 
+const boardTactics = createBoardTactics();
 let reach: number[] = [];
 let targets: string[] = [];
 /** 非空时表示技能正在选方向，里面是四周四个格子的坐标 */
@@ -1461,17 +1459,10 @@ function render(): void {
   boardEl.classList.toggle('combat-readable', currentUiLayout(document.documentElement) === 'refined' && !!selected &&
     selected.owner === me() && myTurn() && !watching() && !replay && !godMode() &&
     !state.config.commanderMode && !boardOperation.pendingSkill && !boardOperation.forceMode && !boardOperation.buildPlan && !boardOperation.spawnPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan);
-  // 复盘里选中只用来"看这张卡"：可达格与攻击目标一律不画，否则看起来像能操作
-  const threat =
-    !replay &&
-    selected &&
-    // 不再限定地球：threatTiles 已经按单位所在的图算，返回的也是那张图的格号。
-    // 限定地球会让月面上的兵永远看不到"我这一步能威胁到哪"。
-    selected.owner === state.current &&
-    !selected.acted &&
-    !boardOperation.pendingSkill
-      ? Array.from(threatTiles(state, selected))
-      : [];
+  // 三种战术提示共用当前玩家视图里的寻路结果。
+  const showsThreat = !replay && selected?.owner === state.current && !selected.acted && !boardOperation.pendingSkill;
+  const tactics = boardTactics(view.state, reach.length || showsThreat ? selectedUnit(view.state) : undefined, activeBoardId);
+  const threat = showsThreat ? tactics?.threat() ?? [] : [];
 
   // 战况烈度：**上一次敌方回合**里，对方打过的那些格子（含溅射波及），按次数闪烁。
   //
@@ -1526,7 +1517,7 @@ function render(): void {
     heatFlash: heatFlashView,
     flashSeq: heatFlash?.seq ?? 0,
     movePath: pendingMovePath ?? undefined,
-    incomeHints: computeIncomeHints(selected),
+    incomeHints: reach.length && tactics ? tactics.incomeHints() : undefined,
     impacts,
     hpDrops,
     // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心
@@ -1888,6 +1879,11 @@ function syncTopbarScroll(): void {
   topbarEl.classList.toggle('can-scroll-left', canLeft);
   topbarEl.classList.toggle('can-scroll-right', canRight);
 }
+function selectionReach(): number[] {
+  const { state: visible } = viewNow();
+  return boardTactics(visible, selectedUnit(visible), activeBoardId)?.reach ?? [];
+}
+
 /** 根据当前选中单位重算可达、可攻击、可攻城集合 */
 function refreshSelection(): void {
   /*
@@ -1910,7 +1906,7 @@ function refreshSelection(): void {
     skillThreatTiles = [];
     const unit = selectedUnit(state);
     if (unit && unit.owner === me() && boardIdOf(unit) === activeBoardId && !unit.acted) {
-      reach = canMove(unit) ? Array.from(reachableTiles(viewNow().state, unit).keys()) : [];
+      reach = selectionReach();
     }
     return;
   }
@@ -2033,7 +2029,7 @@ function refreshSelection(): void {
       siege = [];
       return;
     }
-    reach = canMove(unit) ? Array.from(reachableTiles(state, unit).keys()) : [];
+    reach = selectionReach();
     targets = canAttack(unit) ? attackableTargets(state, unit).map((t) => t.id) : [];
     siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
     return;
@@ -2044,7 +2040,7 @@ function refreshSelection(): void {
     siege = [];
     return;
   }
-  reach = canMove(unit) ? Array.from(reachableTiles(viewNow().state, unit).keys()) : [];
+  reach = selectionReach();
   targets = canAttack(unit) ? attackableTargets(state, unit).map((t) => t.id) : [];
   siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
 }
@@ -2072,31 +2068,6 @@ function clearSelection(): void {
   // 招募的扩展包和时代筛选随玩家设置保留。
   selection = { kind: 'none' };
   sideDrawer.closeDesktopDock();
-}
-
-/**
- * 经济单位的移动产出预览。
- *
- * 选中经济单位、且它还有可达格时，把每一格站上去之后的**全部产出**都算出来
- * （农民按地形、牧民按地形、临水 +河运、扩展的 modifyYield 折算也一并算上）。
- *
- * 以前这里先看 `def.income` / `def.incomeByTerrain` 有没有写，没写就直接返回——
- * 只产粮、材、灵石的单位（灵田、粮仓）因此永远没有预览，玩家挪它们时
- * "去哪儿都一样"是错的。现在逐格算 unitYield，算出来是空表才跳过；
- * reach 本身已经带上了"是谁的回合、动没动过"的口径。
- */
-function computeIncomeHints(unit: Unit | undefined): Map<number, ResourceCost> {
-  const hints = new Map<number, ResourceCost>();
-  if (!unit || reach.length === 0) return hints;
-  // `reach` 是**单位所在那张图**的格号，反算坐标必须用那张图的宽度
-  const w = boardOf(state, boardIdOf(unit)).w;
-  for (const i of reach) {
-    const x = i % w;
-    const y = Math.floor(i / w);
-    const yields = unitYieldAt(state, unit, x, y);
-    if (Object.keys(yields).length > 0) hints.set(i, yields);
-  }
-  return hints;
 }
 
 /** 建造者周围哪些空格可以盖东西（桥是唯一能盖在水上的） */
@@ -2857,6 +2828,36 @@ combatPreviewEl.addEventListener('click', (event) => {
   }
 });
 
+const ACTIONS_WITH_FEEDBACK = new Set<Action['type']>(['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD']);
+
+function actionFeedbackView(action?: Action): PlayerView | null {
+  return action && ACTIONS_WITH_FEEDBACK.has(action.type) ? viewNow() : null;
+}
+
+/** 已采纳的新局面统一记录受击、烈度与战报；房间只在确认后走这里。 */
+function recordActionOutcome(
+  before: GameState,
+  step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null },
+): void {
+  if (step?.feedbackBefore) {
+    const after = viewNow();
+    const message = actionFeedback(step.feedbackBefore, after, step.action);
+    if (message) {
+      const cues = step.action.type === 'ATTACK' || step.action.type === 'SIEGE'
+        ? combatResultCues(step.feedbackBefore, after, step.action) : [];
+      showActionFeedback(message, cues);
+    }
+  }
+
+  noteStrikeFlash(before, state);
+  noteHpDrops(before, state);
+  if (step) {
+    noteStep(step.actor, step.action);
+    if (step.action.type === 'END_TURN') noteTurnEnd();
+    noteFinalFrame();
+  }
+}
+
 /**
  * 执行一个动作。
  *
@@ -2864,7 +2865,7 @@ combatPreviewEl.addEventListener('click', (event) => {
  * 点敌人就直接开火（传 `quickAttack = true` 绕过确认），现在一律先出预览、
  * 由「攻击预览 / 确认」那颗按钮收口——误触一下就是送一个兵，不值得省这一步。
  */
-function dispatch(action: Action): boolean {
+function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boolean } = {}): boolean {
   /*
    * 肉鸽撤离阶段：**每个动作入口都要先把胜负按下**（2026-11-19）。
    *
@@ -2933,7 +2934,7 @@ function dispatch(action: Action): boolean {
   if (room) return sendOnlineAction(action);
   const actor = state.current;
   const before = state;
-  const feedbackBefore = ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD'].includes(action.type) ? viewNow() : null;
+  const feedbackBefore = actionFeedbackView(action);
   const result = applyAction(state, action);
   if (!result.ok) {
     pendingMovePath = null;
@@ -2964,23 +2965,9 @@ function dispatch(action: Action): boolean {
   state = result.state;
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
-  if (feedbackBefore) {
-    const feedbackAfter = viewNow();
-    const message = actionFeedback(feedbackBefore, feedbackAfter, action);
-    if (message) {
-      const cues = action.type === 'ATTACK' || action.type === 'SIEGE' ? combatResultCues(feedbackBefore, feedbackAfter, action) : [];
-      showActionFeedback(message, cues);
-    }
-  }
-  // 这一下打到了哪：记账前后差出来的格子，闪一次就散（移动/招募差值为空，自然不闪）
-  noteStrikeFlash(before, state);
-  // 这一回合第一次出手：红格收起来。结束回合不算（那时已经轮不到自己看了）
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
-  noteHpDrops(before, state);
   if (action.type === 'ATTACK' || action.type === 'SIEGE') lastStrikerId = action.unitId;
-  noteStep(actor, action);
-  if (action.type === 'END_TURN') noteTurnEnd();
-  noteFinalFrame();
+  recordActionOutcome(before, { action, actor, feedbackBefore });
   // 肉鸽：每走一步看一眼"敌人是否清空 / 撤离倒计时"
   rogueAfterAction(before, state);
   const ongoingStage = activeRogueStage();
@@ -3024,8 +3011,10 @@ function dispatch(action: Action): boolean {
     return true;
   }
 
-  refreshSelection();
-  render();
+  if (!deferRefresh) {
+    refreshSelection();
+    render();
+  }
   return true;
 }
 
@@ -3323,7 +3312,7 @@ function onBoardClick(e: Event): void {
         targetY: coords.y,
         // 需要输入值的技能（钉头七箭书）：把"点按钮那一刻填的值"带进瞄准后的这一发
         input: boardOperation.pendingSkill?.input,
-      });
+      }, { deferRefresh: true });
 
       // 放完之后还放不放得出去：
       //   · 成功 + 还能连发（multiCast）→ 留在瞄准模式，下一发直接点方向
@@ -3352,7 +3341,7 @@ function onBoardClick(e: Event): void {
     if (self && coords.x === self.x && coords.y === self.y) {
       toast('已取消');
     } else {
-      dispatch({ type: 'USE_DEVICE', unitId, deviceId, x: coords.x, y: coords.y });
+      dispatch({ type: 'USE_DEVICE', unitId, deviceId, x: coords.x, y: coords.y }, { deferRefresh: true });
     }
     refreshSelection();
     render();
@@ -3375,7 +3364,7 @@ function onBoardClick(e: Event): void {
         unitType: plan.type,
         x: at.x,
         y: at.y,
-      });
+      }, { deferRefresh: true });
       if (built) boardOperation.buildPlan = null;
       refreshSelection();
       render();
@@ -3517,7 +3506,8 @@ function onBoardClick(e: Event): void {
     if (coords && spot >= 0 && boardOperation.spawnPlan.cells.includes(spot)) {
       const { cityId, campId, type } = boardOperation.spawnPlan;
       boardOperation.spawnPlan = null;
-      dispatch({ type: 'RECRUIT', cityId, unitId: campId, unitType: type, x: coords.x, y: coords.y });
+      dispatch({ type: 'RECRUIT', cityId, unitId: campId, unitType: type, x: coords.x, y: coords.y }, { deferRefresh: true });
+      refreshSelection();
       render();
       return;
     }
@@ -3702,9 +3692,10 @@ function onBoardClick(e: Event): void {
       unitType: boardOperation.buildPlan.type,
       x: coords.x,
       y: coords.y,
-    });
+    }, { deferRefresh: true });
     if (ok) {
       boardOperation.buildPlan = null;
+      refreshSelection();
       render();
     }
     return;
@@ -3757,8 +3748,10 @@ function onBoardClick(e: Event): void {
       cargo.owner === ferry.owner &&
       distBetweenUnits(state, ferry, cargo) === 1
     ) {
-      dispatch({ type: 'LOAD', unitId: ferry.id, cargoId: cargo.id });
+      dispatch({ type: 'LOAD', unitId: ferry.id, cargoId: cargo.id }, { deferRefresh: true });
       boardOperation.loadPlan = null;
+      refreshSelection();
+      render();
       return;
     }
     if (ferry) {
@@ -3778,13 +3771,17 @@ function onBoardClick(e: Event): void {
         cargoId,
         x: coords.x,
         y: coords.y,
-      });
+      }, { deferRefresh: true });
       boardOperation.unloadPlan = null;
       // 加强渡船：下船之后那个兵还能动（本回合没行动过的话），
       // 顺势把它选中——否则玩家看到的是"人都上岸了，但什么事都做不了"，
       // 得再点一次才知道它其实还亮着。
       const landed = ok ? state.units.find((u) => u.id === cargoId) : undefined;
       if (landed && landed.acted === false) selectUnit(landed);
+      else {
+        refreshSelection();
+        render();
+      }
       return;
     }
     if (ferry) {
@@ -4207,8 +4204,9 @@ function handleAction(act: string, el: HTMLElement): void {
           ? `回收约 ${refund} 金。`
           : '这支部队已经残破，遣散不回收金币。';
       if (!window.confirm(`确认拆除「${def.name}」？${hint}`)) return;
-      if (dispatch({ type: 'DISBAND', unitId })) {
+      if (dispatch({ type: 'DISBAND', unitId }, { deferRefresh: true })) {
         selection = { kind: 'none' };
+        refreshSelection();
         render();
       }
       return;
@@ -4423,6 +4421,7 @@ function handleAction(act: string, el: HTMLElement): void {
        */
       state.seeAllSeen = true;
       persistMatch('immediate', room);
+      if (!boardOperation.pendingSkill) refreshSelection();
       render();
       toast(state.showAll ? '看全图：开（只影响显示）' : '看全图：关');
       return;
@@ -5276,10 +5275,7 @@ async function runAiTurn(
       }
     }
     rogueAfterAction(before, state);
-    noteHpDrops(before, state);
-    noteStrikeFlash(before, state);
-    noteStep(actor, action);
-    noteFinalFrame();
+    recordActionOutcome(before, { action, actor });
     persistMatch(state.winner ? 'immediate' : 'queued');
     if (action.type === 'RECRUIT') budget.recruited += 1;
     if (action.type === 'UPGRADE') budget.upgraded += 1;
@@ -8344,8 +8340,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
 
   const firstSnapshot = roomRevision < 0;
   const before = state;
-  const feedback = action && ['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD'].includes(action.type)
-    ? viewNow() : null;
+  const feedbackBefore = actionFeedbackView(action);
   if (action) recordMovePath(action, snapshot.movePath);
   state = snapshot.state;
   roomRevision = snapshot.revision;
@@ -8368,19 +8363,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
     boardOperation.combatInspectMode = false;
     refreshSelection();
   }
-  if (feedback && action) {
-    const after = viewNow();
-    const message = actionFeedback(feedback, after, action);
-    const cues = action.type === 'ATTACK' || action.type === 'SIEGE' ? combatResultCues(feedback, after, action) : [];
-    if (message) showActionFeedback(message, cues);
-  }
-  noteStrikeFlash(before, state);
-  noteHpDrops(before, state);
-  if (action) {
-    noteStep(seat.seat, action);
-    if (action.type === 'END_TURN') noteTurnEnd();
-    noteFinalFrame();
-  }
+  recordActionOutcome(before, action ? { action, actor: seat.seat, feedbackBefore } : undefined);
   hasRealSave = true;
   persistMatch(firstSnapshot || before.turn !== state.turn || state.winner ? 'immediate' : 'queued', seat);
   if (firstSnapshot) renderWithCamera(seat.spectator ? null : loadMatchCamera(state));

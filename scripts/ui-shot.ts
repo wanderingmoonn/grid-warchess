@@ -342,6 +342,53 @@ if (ARGS.includes('combat')) {
   process.exit(0);
 }
 
+if (ARGS.includes('water-cache')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const { playerView } = await import('../src/core/fog.ts');
+    const rootPath = ROOT_ARG?.slice(5) || '_publish';
+    const file = fs.readdirSync(path.join(rootPath, 'assets')).find((name) => /^angled-board-.*\.js$/.test(name));
+    if (!file) throw new Error('找不到棋盘渲染模块');
+    const scene = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 20261123);
+    scene.fog = false;
+    scene.units = [];
+    scene.cities = [];
+    scene.tiles = scene.tiles.map((tile, i) => {
+      const x = i % scene.w;
+      const y = Math.floor(i / scene.w);
+      return { ...tile, terrain: y === 5 && x > 1 && x < 10 ? 'water' : y < 5 ? 'void' : 'plain' };
+    });
+    const revealed = { ...scene, tiles: scene.tiles.map((tile) => tile.terrain === 'void' ? { ...tile, terrain: 'plain' as const } : tile) };
+    const encodeView = (state) => JSON.stringify(playerView(state, 'A'), (_, value) =>
+      value instanceof Map ? { waterProbeMap: [...value] } : value);
+    const differentPixels = await evaluate(`(async () => {
+      const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(${JSON.stringify(BASE + 'assets/' + file)});
+      document.documentElement.dataset.motion = 'reduced';
+      const revive = (_, value) => value?.waterProbeMap ? new Map(value.waterProbeMap) : value;
+      const before = JSON.parse(${JSON.stringify(encodeView(scene))}, revive);
+      const after = JSON.parse(${JSON.stringify(encodeView(revealed))}, revive);
+      return [DEFAULT_ANGLED_CAMERA, { topDown: true, yaw: 0, tilt: 1 }].map((camera) => {
+        const reused = document.createElement('canvas');
+        const fresh = document.createElement('canvas');
+        const warm = createAngledBoard(reused);
+        warm.draw(before, undefined, camera);
+        warm.draw(after, undefined, camera);
+        createAngledBoard(fresh).draw(after, undefined, camera);
+        const pixels = (c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        const a = pixels(reused);
+        const b = pixels(fresh);
+        return a.length !== b.length || a.some((channel, i) => channel !== b[i]);
+      });
+    })()`);
+    if (differentPixels.some(Boolean)) throw new Error('逐步揭开陆地后水岸与直接载入不一致');
+    console.log('正俯视和斜俯视：逐步揭开与直接载入的水岸像素一致');
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
+  process.exit(0);
+}
+
 if (ARGS.includes('angled')) {
   /*
    * 斜俯视棋盘（2026-11-23）。

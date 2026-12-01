@@ -3,6 +3,7 @@ import { cityTiles, isAirborne } from '../core/rules.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardUi } from './board.ts';
+import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
 import { hasAngledUnitArt, paintAngledUnit } from './angled-units.ts';
 import { uiMotionAllowed } from './theme.ts';
@@ -18,7 +19,6 @@ export type { AngledCamera } from './angled-camera.ts';
 type Point = readonly [number, number];
 interface Cell { x: number; y: number; cityId?: string }
 interface Face { cell: Cell; points: readonly Point[] }
-interface FaceBounds { l: number; r: number; t: number; b: number }
 
 /** 2D 凸包（Monotone Chain）：用于任意 360° 旋转下生成 3D 城体迷雾轮廓与命中热区 */
 function convexHull(pts: readonly Point[]): Point[] {
@@ -240,8 +240,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
           isConn[i] = 1;
           sig += '=';
         } else {
-          if (t && t !== 'void') isLand[i] = 1;
-          sig += '.';
+          const land = t !== undefined && t !== 'void';
+          if (land) isLand[i] = 1;
+          sig += land ? '.' : '-';
         }
       }
     }
@@ -2836,6 +2837,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
   const citySymbols = new Map<string, { at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   const cityBadges = new Map<string, { at: OverlaySite; hit: Face; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => Face }>();
   let faceBoxes: FaceBounds[] = [];
+  let faceIndex: ReturnType<typeof createBoardFaceIndex> | undefined;
   const overlays: Array<{ order: number; paint: DrawOverlay }> = [];
   const extraHits = new Map<number, Array<{ face: Face; box: FaceBounds }>>();
   let rafId = 0;
@@ -3091,14 +3093,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
   function overlay(at: OverlaySite, margin: number, paint: DrawOverlay): void {
     const box = bounds(at.points);
     const l = box.l - margin, r = box.r + margin, t = box.t - margin, b = box.b + margin;
-    const blockers: Face[] = [];
-    for (let i = at.order + 1; i < faces.length; i++) {
-      const f = faceBoxes[i]!;
-      if (f.l < r && f.r > l && f.t < b && f.b > t) blockers.push(faces[i]!);
-    }
+    faceIndex ??= createBoardFaceIndex(faceBoxes, scene.w, scene.h);
+    const blockers = faceIndex.overlappingAfter({ l, r, t, b }, at.order);
     const draw: DrawOverlay = (ctx) => {
       ctx.save();
-      for (const { points } of blockers) {
+      for (const i of blockers) {
+        const { points } = faces[i]!;
         ctx.beginPath();
         ctx.rect(l, t, r - l, b - t);
         ctx.moveTo(...points[0]!);
@@ -3731,6 +3731,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
     }
 
     faceBoxes = faces.map((f) => bounds(f.points));
+    faceIndex = undefined;
     prepareInteractions(ui);
     if (staticCtx) {
       if (canAnimateWater(terrain)) {
@@ -3776,6 +3777,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement) {
       citySymbols.clear();
       cityBadges.clear();
       faceBoxes = [];
+      faceIndex = undefined;
       paintedState = null;
       hoverCell = null;
       faces = [];

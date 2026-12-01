@@ -39,6 +39,7 @@ import {
   cityTiles,
   effectiveStats,
   reachableTiles,
+  threatTiles,
   refreshMemory,
   unitsOf,
   unitYieldAt,
@@ -69,6 +70,8 @@ import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
 import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
 import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
 import { createBoardViewport } from '../src/ui/board-viewport.ts';
+import { createBoardFaceIndex } from '../src/ui/board-face-index.ts';
+import { createBoardTactics } from '../src/ui/board-tactics.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
 import { hasStarRows, starRows } from '../src/ui/star-panel.ts';
@@ -10378,6 +10381,41 @@ check('40×40 与 8×40 这类极端长宽也不变形', () => {
   const ch = (tall.h - BOARD_PAD) / 40;
   assert.ok(Math.abs(cw - ch) <= 1, `8×40 的格宽 ${cw.toFixed(1)} vs ${ch.toFixed(1)}`);
   assert.ok(tall.h <= 700, `不能超高，实际 ${tall.h}`);
+});
+
+check('棋盘空间索引保持遮挡顺序，跨多个桶的面只返回一次', () => {
+  const faces = [
+    { l: -12, r: 35, t: -8, b: 20 },
+    { l: 6, r: 127, t: 12, b: 110 },
+    { l: 66, r: 88, t: 50, b: 75 },
+    { l: 62, r: 66, t: 62, b: 65 },
+    { l: 20, r: 32, t: 80, b: 128 },
+  ];
+  const index = createBoardFaceIndex(faces, 128, 128);
+  assert.deepEqual(index.overlappingAfter({ l: 5, r: 100, t: 5, b: 100 }, 0), [1, 2, 3, 4]);
+  assert.deepEqual(index.overlappingAfter({ l: 64, r: 66, t: 60, b: 70 }, -1), [1, 3]);
+  assert.deepEqual(index.overlappingAfter({ l: -20, r: -1, t: -20, b: 0 }, -1), [0]);
+});
+
+check('战术提示共用玩家视图的寻路结果，换视图后重新计算', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 8831);
+  const firstView = playerView(state, 'A', true).state;
+  const unit = firstView.units.find((piece) => piece.owner === 'A' && piece.type === 'militia')!;
+  const tactics = createBoardTactics();
+  const first = tactics(firstView, unit, EARTH)!;
+  assert.ok(first.reach.length > 0);
+  assert.equal(tactics(firstView, unit, EARTH), first);
+  assert.equal(first.threat(), first.threat());
+  assert.equal(first.incomeHints(), first.incomeHints());
+  assert.deepEqual(first.threat(), Array.from(threatTiles(firstView, unit)));
+
+  const secondView = { ...firstView, units: firstView.units.map((piece) => piece === unit ? { ...piece, moved: true } : piece) };
+  const moved = secondView.units.find((piece) => piece.id === unit.id)!;
+  const second = tactics(secondView, moved, EARTH)!;
+  assert.notEqual(second, first);
+  assert.deepEqual(second.reach, []);
+  assert.deepEqual(second.threat(), Array.from(threatTiles(secondView, moved)));
+  assert.equal(tactics(secondView, moved, 'moon'), null);
 });
 
 check('正俯视正交投影：矩形格宽一致，深度和地势不改变平面坐标', () => {
