@@ -20,6 +20,7 @@ interface Checkpoint extends TerrainBase {
   saveId: string;
   seed: number;
   unitTypes: GameState['unitTypes'];
+  unitTypesJson?: string;
   boards?: Record<BoardId, TerrainBase>;
 }
 
@@ -29,11 +30,14 @@ function sharedTerrain({ w, h, tiles }: TerrainBase): TerrainBase {
   return { w, h, tiles: shareBoardTiles(tiles) };
 }
 
-function tileChanges(base: Tile[], current: Tile[]): TileChange[] | undefined {
+function tileChanges(base: Tile[], current: Tile[], compareContents: boolean): TileChange[] | undefined {
   if (base === current) return undefined;
   const cells: TileChange[] = [];
   for (let i = 0; i < current.length; i++) {
-    if (current[i] !== base[i]) cells.push([i, current[i]!]);
+    const tile = current[i]!;
+    const stored = base[i];
+    if (tile === stored || (compareContents && JSON.stringify(tile) === JSON.stringify(stored))) continue;
+    cells.push([i, tile]);
   }
   return cells.length ? cells : undefined;
 }
@@ -42,8 +46,12 @@ function sameDimensions(a: TerrainBase, b: TerrainBase): boolean {
   return a.w === b.w && a.h === b.h && a.tiles.length === b.tiles.length;
 }
 
-function compatible(base: Checkpoint, key: string, s: GameState): boolean {
-  if (base.key !== key || base.seed !== s.seed || base.unitTypes !== s.unitTypes || !sameDimensions(base, s)) return false;
+function compatible(base: Checkpoint, key: string, s: GameState, compareContents: boolean): boolean {
+  if (base.key !== key || base.seed !== s.seed || !sameDimensions(base, s)) return false;
+  const sameUnits = compareContents
+    ? base.unitTypesJson === JSON.stringify(s.unitTypes)
+    : base.unitTypes === s.unitTypes;
+  if (!sameUnits) return false;
   const boards = Object.entries(s.boards ?? {});
   return boards.length === Object.keys(base.boards ?? {}).length && boards.every(([id, board]) => {
     const original = base.boards?.[id];
@@ -52,16 +60,16 @@ function compatible(base: Checkpoint, key: string, s: GameState): boolean {
 }
 
 /** 主键保留可独立恢复的完整检查点。平时只覆盖同一检查点的动态字段。 */
-export function writeMatchRecord(storage: Storage, key: string, s: GameState): void {
-  if (checkpoint && compatible(checkpoint, key, s)) {
+export function writeMatchRecord(storage: Storage, key: string, s: GameState, { roomSnapshot = false } = {}): void {
+  if (checkpoint && compatible(checkpoint, key, s, roomSnapshot)) {
     const { tiles, unitTypes, boards, ...state } = encodeGameState(s);
     const base = checkpoint;
     const delta: MatchDelta = {
       saveId: base.saveId,
       state,
-      cells: tileChanges(base.tiles, tiles),
+      cells: tileChanges(base.tiles, tiles, roomSnapshot),
       boards: boards && Object.fromEntries(Object.entries(boards).map(([id, { tiles, ...meta }]) =>
-        [id, { ...meta, cells: tileChanges(base.boards![id]!.tiles, tiles) }])),
+        [id, { ...meta, cells: tileChanges(base.boards![id]!.tiles, tiles, roomSnapshot) }])),
     };
     storage.setItem(deltaKey(key), JSON.stringify(delta));
     return;
@@ -71,6 +79,7 @@ export function writeMatchRecord(storage: Storage, key: string, s: GameState): v
   storage.setItem(key, JSON.stringify({ ...encodeGameState(s), saveId }));
   checkpoint = {
     ...sharedTerrain(s), key, saveId, seed: s.seed, unitTypes: s.unitTypes,
+    unitTypesJson: roomSnapshot ? JSON.stringify(s.unitTypes) : undefined,
     boards: s.boards && Object.fromEntries(Object.entries(s.boards).map(([id, board]) => [id, sharedTerrain(board)])),
   };
   storage.removeItem(deltaKey(key));

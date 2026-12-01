@@ -7,7 +7,6 @@
 
 import './style.css';
 import * as tutorial from './ui/tutorial.ts';
-import { openAdminPanel } from './ui/admin-panel.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { createSideDrawer } from './ui/side-drawer.ts';
 import { createTutorialMatch } from './core/tutorial.ts';
@@ -189,7 +188,6 @@ import { godBarHtml, godShelfHtml, godSideCountText } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';
 import { openMapUpload } from './ui/map-upload.ts';
 import { chimeLabel, loadChimeVolume, playChime, saveChimeVolume } from './ui/sound.ts';
-import { openSetupPanel } from './ui/setup-panel.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
 import type { ReplaySession } from './core/replay-file.ts';
@@ -199,7 +197,6 @@ import { createV4HudRenderer, renderAiHud } from './ui/ai-hud.ts';
 import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
 import { manualBooks, openManualChooser } from './ui/books.ts';
-import { openUnitEditor } from './ui/unit-editor.ts';
 import { autoReport, openFeedbackPanel } from './ui/feedback.ts';
 import {
   autoRoomTurn,
@@ -4481,8 +4478,8 @@ function handleAction(act: string, el: HTMLElement): void {
 
     case 'unit-editor': {
       // 顶栏这颗按钮已经挪到首页（2026-11-04）。分支留着：首页的入口
-      // 走的是同一个 openUnitEditor，两处语义必须一致。
-      openUnitEditor(() => render());
+      // 和首页的入口共用加载与打开流程。
+      openUnitEditorFlow();
       return;
     }
 
@@ -5420,9 +5417,14 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
       else toast('联机面板没打开，先用「开始对局」打一局本机的');
     },
     onManual: openManualFlow,
-    onEditor: () => openUnitEditor(() => render()),
+    onEditor: openUnitEditorFlow,
     onImport: importMatchFlow,
     onReplay: pickReplayFile,
+  });
+  window.requestIdleCallback?.(() => {
+    if (host.querySelector('.title-screen') && !pageSignal.aborted && !setupPanel) {
+      void loadSetupPanel().catch(() => { /* 仍由点击入口处理加载失败。 */ });
+    }
   });
 }
 
@@ -5436,7 +5438,46 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
  * 只有点了面板里的"开始对局"才会覆盖当前存档。
  */
 
+type OpenSetupPanel = typeof import('./ui/setup-panel.ts').openSetupPanel;
+let setupPanel: OpenSetupPanel | undefined;
+let openingSetupPanel = false;
+let openingUnitEditor = false;
+
+async function loadSetupPanel(): Promise<OpenSetupPanel> {
+  const { openSetupPanel } = await import('./ui/setup-panel.ts');
+  setupPanel = openSetupPanel;
+  return openSetupPanel;
+}
+
+function openUnitEditorFlow(): void {
+  if (openingUnitEditor) return;
+  openingUnitEditor = true;
+  void import('./ui/unit-editor.ts').then(({ openUnitEditor }) => {
+    if (!pageSignal.aborted) openUnitEditor(render);
+  }).catch(() => {
+    if (!pageSignal.aborted) toast('兵种编辑器加载失败，请重试');
+  }).finally(() => {
+    openingUnitEditor = false;
+  });
+}
+
 function newGameFlow(): void {
+  if (openingSetupPanel) return;
+  if (setupPanel) {
+    startSetupPanel(setupPanel);
+    return;
+  }
+  openingSetupPanel = true;
+  void loadSetupPanel().then((openSetupPanel) => {
+    if (!pageSignal.aborted) startSetupPanel(openSetupPanel);
+  }).catch(() => {
+    if (!pageSignal.aborted) toast('开局面板加载失败，请重试');
+  }).finally(() => {
+    openingSetupPanel = false;
+  });
+}
+
+function startSetupPanel(openSetupPanel: OpenSetupPanel): void {
   void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed()).then((result) => {
     if (!result) return;
     suspendSaves(false);
@@ -9123,10 +9164,15 @@ if (forceHome || (!resuming && invited.length < 4 && !examLevel)) showTitle();
 /*
  * 审核台：`&admin=1` 打开（2026-11-16）。
  *
- * 不做独立入口/独立包：这东西只有审核时用，而且要读的云端凭据和游戏是同一套，
- * 拆出去反而多一类"域名和 publishableKey 对不上"的坑。
+ * 沿用游戏页面的联机配置。仅在 URL 指定时加载审核界面。
  */
-if (new URLSearchParams(location.search).has('admin')) openAdminPanel({ onPlay: playtestLevel });
+if (new URLSearchParams(location.search).has('admin')) {
+  void import('./ui/admin-panel.ts').then(({ openAdminPanel }) => {
+    if (!pageSignal.aborted) openAdminPanel({ onPlay: playtestLevel });
+  }).catch(() => {
+    if (!pageSignal.aborted) toast('审核台加载失败，请重试');
+  });
+}
 
 /* ── 设置弹窗 ────────────────────────────────────────────────────────────
  *

@@ -2430,7 +2430,7 @@ function openSetup(): void {
   click('[data-title="new"]');
 }
 
-check('顶栏「设置」→「回首页」回到门面，再点「开始对局」才打开设置面板', () => {
+await checkAsync('顶栏「设置」→「回首页」回到门面，再点「开始对局」才打开设置面板', async () => {
   // 2026-11-11：顶栏不再直接放「首页」，它随规则书/反馈/导出一起进了设置弹窗
   click('[data-act="settings"]');
   assert.ok(doc.querySelector('.modal-mask'), '顶栏的「设置」要打开弹窗');
@@ -2440,6 +2440,7 @@ check('顶栏「设置」→「回首页」回到门面，再点「开始对局�
   assert.ok(!doc.querySelector('.modal-mask'), '回首页这一步不该顺手弹出设置面板');
 
   click('[data-title="new"]');
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.ok(doc.querySelector('.modal-mask'), '应该弹出设置面板');
   assert.ok(doc.querySelectorAll('.expansion-item').length >= 6, '应该列出全部扩展规则');
   assert.ok(doc.querySelectorAll('[data-size]').length >= 3, '应该能选棋盘大小');
@@ -3425,7 +3426,7 @@ check('打过一局之后回首页，「继续上一局」就亮了', () => {
 
 console.log('\n兵种编辑器');
 
-check('兵种编辑器在首页，顶栏不再有这颗按钮', () => {
+await checkAsync('兵种编辑器在首页，顶栏不再有这颗按钮', async () => {
   assert.equal(doc.querySelector('[data-act="unit-editor"]'), null, '顶栏不该还留着兵种编辑器');
   assert.equal(doc.querySelector('[data-act="import"]'), null, '顶栏也不该留着导入对局');
 
@@ -3435,6 +3436,7 @@ check('兵种编辑器在首页，顶栏不再有这颗按钮', () => {
   assert.ok(doc.querySelector('[data-title="import"]'), '首页应该有导入对局入口');
 
   click('[data-title="editor"]');
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.ok(doc.querySelector('.modal-mask'), '应该打开编辑器');
   assert.ok(doc.querySelectorAll('.editor-row').length >= 10, '应该列出内置兵种');
   assert.ok(doc.querySelector('.title-screen'), '编辑器是模态框，首页该在它下面等着');
@@ -9151,6 +9153,7 @@ await checkAsync('AI：新对局会使上一局仍在加载的 AI 失效', async
 
     tap('[data-act="settings"]');
     tap('[data-act="new-match"]');
+    assert.ok(await until(() => !!w.document.querySelector('[data-act="start"]')), '开局面板应已加载');
     tap('[data-act="start"]');
     const save = () => readMatchRecord(w.localStorage);
     for (let i = 0; i < 40 && save()?.seed === base.seed; i++) await wait(20);
@@ -9205,6 +9208,7 @@ await checkAsync('指挥官模式：上一局的批次退出时不收尾新一�
     holdSteps = false;
     tap('[data-act="settings"]');
     tap('[data-act="new-match"]');
+    assert.ok(await until(() => !!w.document.querySelector('[data-ai="1"]')), '开局面板应已加载');
     tap('[data-ai="1"]');
     tap('[data-role="commander"]');
     tap('[data-first="A"]');
@@ -11723,6 +11727,7 @@ for (const preset of [
       };
       tap('[data-act="settings"]');
       tap('[data-act="new-match"]');
+      assert.ok(await until(() => !!fresh.document.querySelector('.start-advanced')), '开局面板应已加载');
       const advanced = fresh.document.querySelector<HTMLDetailsElement>('.start-advanced')!;
       advanced.open = true;
       tap('[data-role="commander"]');
