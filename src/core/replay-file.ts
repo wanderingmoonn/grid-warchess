@@ -274,12 +274,17 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
 
   const stateAt = (index: number): GameState => {
     const target = Math.max(0, Math.min(applied, Math.round(index)));
-    if (target < cursorIndex) {
-      // 往回跳：从"不超过目标"的最近一个关键帧重新走。往回拖滑块是复盘的高频动作，
-      // 所以这一段必须是"最多走 KEYFRAME_EVERY 步"，而不是从第 0 步重来。
-      const k = Math.min(Math.floor(target / KEYFRAME_EVERY), keys.length - 1);
-      cursorIndex = k * KEYFRAME_EVERY;
-      cursorState = keys[k] ?? initial;
+    if (target === applied) {
+      cursorIndex = applied;
+      cursorState = finalState;
+      return cursorState;
+    }
+
+    const key = Math.floor(target / KEYFRAME_EVERY);
+    const keyIndex = key * KEYFRAME_EVERY;
+    if (cursorIndex > target || cursorIndex < keyIndex) {
+      cursorIndex = keyIndex;
+      cursorState = keys[key]!;
     }
     while (cursorIndex < target) {
       const r = applyAction(cursorState, actions[cursorIndex] as Action);

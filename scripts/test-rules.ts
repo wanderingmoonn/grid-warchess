@@ -364,6 +364,9 @@ import {
   SKILL_EFFECTS,
   STATUS_REGISTRY,
   buildSiteError,
+  buildSiteIndices,
+  unloadProblem,
+  unloadSiteIndices,
   adjacentRequirementOf,
   stepCostBetween,
   stepCostInto,
@@ -425,11 +428,12 @@ import type {
   MatchConfig,
   PlayerId,
   Terrain,
+  Tile,
   Unit,
   UnitTypeDef,
 } from '../src/core/types.ts';
 import { skillsOf } from '../src/core/query.ts';
-import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
+import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
   cultivationRank,
   getAgingYears,
@@ -7658,6 +7662,37 @@ test('选址：邻里要求可以是地形或建筑，占地整圈和脚下都�
   assert.ok(buildSiteError(s, byMill, builder, 6, 5), '既没山也没磨坊应该拒绝');
   place(s, 'A', 'mill', 7, 5);
   assert.equal(buildSiteError(s, byMill, builder, 6, 5), null, '挨着磨坊应该可以');
+});
+
+test('选址高亮：小棋盘上的多格建筑、续桥和卸船与全图核查一致', () => {
+  const s = fresh();
+  const moon = {
+    id: 'moon' as const, kind: 'planet' as const, name: '月球', w: 9, h: 7,
+    tiles: Array.from({ length: 63 }, (): Tile => ({ terrain: 'plain', cityId: null })),
+  };
+  s.boards = { moon };
+  const builder = place(s, 'A', 'laborer', 1, 2);
+  builder.board = 'moon';
+  for (const x of [2, 3, 4]) moon.tiles[2 * moon.w + x] = { terrain: 'shallow', cityId: null, bridge: { source: 'map' } };
+  const bridgeSite = 2 * moon.w + 5;
+  moon.tiles[bridgeSite] = { terrain: 'water', cityId: null };
+  const pad = { ...s.unitTypes.tower!, id: 'test-pad', footprint: 2 as const, buildRange: 3 };
+  s.unitTypes[pad.id] = pad;
+  const enumerate = (accept: (x: number, y: number) => boolean) =>
+    moon.tiles.flatMap((_, i) => accept(i % moon.w, Math.floor(i / moon.w)) ? [i] : []);
+  const board = boardStateOf(s, builder);
+  for (const def of [pad, s.unitTypes.bridge!]) {
+    assert.deepEqual(buildSiteIndices(s, def, builder), enumerate((x, y) => buildSiteError(board, def, builder, x, y) === null));
+  }
+  assert.ok(buildSiteIndices(s, pad, builder).includes(4 * moon.w + 2), '按整块建筑的最近距离选址');
+  assert.ok(buildSiteIndices(s, s.unitTypes.bridge!, builder).includes(bridgeSite), '沿完工桥向外续建');
+  const ferry = place(s, 'A', 'ferry', 7, 3);
+  ferry.board = 'moon';
+  ferry.custom = { ...ferry.custom, footprint: 2 };
+  const cargo = { ...builder, id: 'cargo', type: 'militia' };
+  ferry.cargo = [cargo];
+  assert.deepEqual(unloadSiteIndices(s, ferry), enumerate((x, y) => unloadProblem(s, ferry, cargo, x, y) === null));
+  assert.ok(unloadSiteIndices(s, ferry).includes(5 * moon.w + 8), '多格船的右下边缘也可卸船');
 });
 
 test('军营能像城市一样产兵', () => {
@@ -18467,6 +18502,7 @@ test('钻井平台：是经济建筑，由建筑队在海面上修', () => {
     null,
     `离岸 5 格的深水应该能修（buildRange ${def.buildRange}）`,
   );
+  assert.ok(buildSiteIndices(s, def, builder).includes(8 * s.w + 9), '远距离平台应出现在高亮中');
   putTerrain(s, 15, 8, 'deep');
   assert.ok(buildSiteError(s, def, builder, 15, 8), '太远的地方仍然不算数');
   putTerrain(s, 5, 8, 'mountain');

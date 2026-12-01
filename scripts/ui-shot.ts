@@ -393,6 +393,111 @@ if (ARGS.includes('water-cache')) {
   process.exit(0);
 }
 
+
+if (ARGS.includes('water-layers')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const { playerView } = await import('../src/core/fog.ts');
+    const state = createMatch({ ...DEFAULT_CONFIG, size: 32, expansionIds: ['blackout'] }, 20261123);
+    const unit = state.units.find(unit => unit.owner === 'A')!;
+    const y = Math.max(0, unit.y - 2);
+    const waterTypes = ['shallow', 'water', 'deep'] as const;
+    for (let x = 0; x < state.w; x++) {
+      state.tiles[y * state.w + x] = { terrain: waterTypes[x % waterTypes.length]!, cityId: null };
+    }
+    const bridge = y * state.w + unit.x;
+    state.tiles[bridge] = { terrain: 'water', cityId: null, bridge: { source: 'map' } };
+    const clear = playerView({ ...state, fog: false }, 'A');
+    const fog = playerView({ ...state, fog: true }, 'A');
+    if (!fog.visible.includes(bridge) || fog.visible.length === state.w * state.h) throw new Error('Expected a visible bridge with fog elsewhere');
+    const views = JSON.stringify([clear, fog], (_, value) => value instanceof Map ? { waterViewMap: [...value] } : value);
+
+    const verify = async (url, json) => {
+      const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
+      const views = JSON.parse(json, (_, value) => value?.waterViewMap ? new Map(value.waterViewMap) : value);
+      document.documentElement.dataset.motion = 'full';
+      let clock = 3000;
+      const now = performance.now;
+      Object.defineProperty(performance, 'now', { configurable: true, value: () => clock });
+      const make = (cacheGround) => {
+        const canvas = document.createElement('canvas');
+        return { canvas, board: createAngledBoard(canvas, { cacheGround }) };
+      };
+      const cached = make(true);
+      const direct = make(false);
+      const cameras = [
+        DEFAULT_ANGLED_CAMERA,
+        { ...DEFAULT_ANGLED_CAMERA, yaw: DEFAULT_ANGLED_CAMERA.yaw + 2.1 },
+        { topDown: true, yaw: 0, tilt: 1 },
+      ];
+      const render = ({ canvas, board }, view, camera) => {
+        const proto = CanvasRenderingContext2D.prototype;
+        const beginPath = proto.beginPath;
+        let paths = 0;
+        proto.beginPath = function () {
+          if (this.canvas === canvas) paths++;
+          return beginPath.call(this);
+        };
+        try {
+          board.draw({ ...view }, undefined, camera);
+        } finally {
+          proto.beginPath = beginPath;
+        }
+        return { paths, pixels: canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data };
+      };
+      let largestDifference = 0;
+      const pathCounts = [];
+      try {
+        for (const view of views) {
+          for (const camera of cameras) {
+            let firstFrame;
+            for (const phase of [0, 700]) {
+              clock = 3000 + phase;
+              const a = render(cached, view, camera);
+              const b = render(direct, view, camera);
+              if (a.pixels.length !== b.pixels.length) throw new Error('Water layer dimensions changed');
+              if (phase === 0) firstFrame = a.pixels;
+              if (phase === 700 && view === views[0]) {
+                if (!a.pixels.some((value, i) => value !== firstFrame[i])) throw new Error('Water animation stopped');
+                if (a.paths >= b.paths) throw new Error('The animated frame repainted the water base');
+                pathCounts.push([b.paths, a.paths]);
+              }
+              // Compare the displayed colour on the board's light background.
+              let overTwo = 0;
+              for (let i = 0; i < a.pixels.length; i += 4) {
+                const aAlpha = a.pixels[i + 3] / 255;
+                const bAlpha = b.pixels[i + 3] / 255;
+                let delta = 0;
+                for (let ch = 0; ch < 3; ch++) {
+                  const left = (a.pixels[i + ch] - 240) * aAlpha;
+                  const right = (b.pixels[i + ch] - 240) * bAlpha;
+                  delta = Math.max(delta, Math.abs(left - right));
+                }
+                largestDifference = Math.max(largestDifference, delta);
+                if (delta > 2) overTwo++;
+              }
+              if (largestDifference > 8 || overTwo > a.pixels.length / 20_000) {
+                throw new Error('Water foreground order changed: ' + JSON.stringify({ camera, phase, largestDifference, overTwo }));
+              }
+            }
+          }
+        }
+      } finally {
+        cached.board.suspend();
+        direct.board.suspend();
+        Object.defineProperty(performance, 'now', { configurable: true, value: now });
+      }
+      return { largestDifference, pathCounts };
+    };
+    const result = await evaluate('(' + verify.toString() + ')(' + [boardRendererUrl(), views].map(JSON.stringify).join(',') + ')');
+    console.log('Animated water path counts before/after: ' + JSON.stringify(result));
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
+  process.exit(0);
+}
+
 if (ARGS.includes('home-pause')) {
   try {
     const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');

@@ -215,6 +215,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     northEdge: boolean;
     meta: WaterCellMeta;
   }
+  type WaterCutaway = {
+    cell: AnimatedWaterCell;
+    edge: readonly [x0: number, y0: number, x1: number, y1: number, side: 'east' | 'west' | 'south' | 'north'];
+  };
+  const defaultWaterMeta: WaterCellMeta = {
+    kind: 'lake', flowX: 0.707, flowY: 0.707, distToLand: 1, phaseCoord: 0, shoreMask: 0,
+  };
   let cachedWaterField: WaterField | null = null;
   let activeWaterBodies: WaterBodyInfo[] = [];
 
@@ -2830,6 +2837,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let cachedBottom: Point[] = [];
   let sceneCache: { view: PlayerView; camera: AngledCamera; ui?: BoardUi } | undefined;
   let stillWater = false;
+  let waterGridInStatic = false;
+  let waterBase: {
+    source?: AnimatedWaterCell[];
+    ctx: CanvasRenderingContext2D;
+    edges: { cell: AnimatedWaterCell; cutaways: WaterCutaway[] }[];
+  } | undefined;
   type OverlaySite = { order: number; points: readonly Point[] };
   type Surface = OverlaySite & { x: number; y: number; z: number };
   type DrawOverlay = (ctx: CanvasRenderingContext2D) => void;
@@ -2888,7 +2901,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       !state.fog || visible.has(i) ? 1 : view.terrainHidden && view.rememberedTiles.has(i) ? 2 : 0,
     ].join('/')).join(',');
     return JSON.stringify([
-      state.w, state.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me,
+      state.w, state.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me, waterGridInStatic,
       ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests,
       garrison.map((unit) => [unit, state.unitTypes[unit.type]]),
       ui?.boardView ? [...ui.boardView] : null,
@@ -2965,11 +2978,61 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   }
 
   function canAnimateWater(state: GameState): boolean {
-    if (waterCells.length === 0) return false;
+    return waterCells.length > 0 && waterMotionAllowed(state);
+  }
+
+  function waterMotionAllowed(state: GameState): boolean {
     if (state.w * state.h > 1024) return false;
     const win = canvas.ownerDocument.defaultView;
     if (!win || typeof win.requestAnimationFrame !== 'function') return false;
     return uiMotionAllowed(canvas);
+  }
+
+  function waterCutawaysOf(cell: AnimatedWaterCell): WaterCutaway[] {
+    if (!cell.eastEdge && !cell.westEdge && !cell.southEdge && !cell.northEdge) return [];
+    const { x, y } = cell;
+    const sides = sidesAt(x, y, 1);
+    const faces: WaterCutaway[] = [];
+    if (cell.eastEdge && sides.east) faces.push({ cell, edge: [x + 1, y, x + 1, y + 1, 'east'] });
+    if (cell.westEdge && sides.west) faces.push({ cell, edge: [x, y, x, y + 1, 'west'] });
+    if (cell.southEdge && sides.south) faces.push({ cell, edge: [x, y + 1, x + 1, y + 1, 'south'] });
+    if (cell.northEdge && sides.north) faces.push({ cell, edge: [x, y, x + 1, y, 'north'] });
+    return faces;
+  }
+
+  function paintWaterCutaways(ctx: CanvasRenderingContext2D, cutaways: readonly WaterCutaway[], timeSec: number): void {
+    for (const { cell, edge } of cutaways) {
+      paintWaterCutawayFace(ctx, cell.terrain, ...edge, cell.dark, timeSec);
+    }
+  }
+
+  function prepareWaterBase(state: GameState) {
+    if (waterBase?.source === waterCells) return waterBase;
+    if (!waterBase) {
+      const buffer = canvas.ownerDocument.createElement('canvas').getContext('2d');
+      if (!buffer) return undefined;
+      waterBase = { ctx: buffer, edges: [] };
+    }
+    const { ctx: buffer } = waterBase;
+    if (buffer.canvas.width !== canvas.width) buffer.canvas.width = canvas.width;
+    if (buffer.canvas.height !== canvas.height) buffer.canvas.height = canvas.height;
+    buffer.setTransform(canvas.width / scene.w, 0, 0, canvas.height / scene.h, 0, 0);
+    buffer.clearRect(0, 0, scene.w, scene.h);
+    waterBase.edges = [];
+    for (const cell of waterCells) {
+      const cutaways = waterCutawaysOf(cell);
+      if (cutaways.length) waterBase.edges.push({ cell, cutaways });
+      else paintWaterBaseTile(buffer, cell.x, cell.y, cell.terrain, state, cell.meta);
+    }
+    waterBase.source = waterCells;
+    return waterBase;
+  }
+
+  function clearWaterBase(): void {
+    if (!waterBase) return;
+    const layer = waterBase.ctx.canvas;
+    layer.width = layer.height = 1;
+    waterBase = undefined;
   }
 
   function composeCanvasFrame(timeSec: number, paintOverlays = true): void {
@@ -2984,22 +3047,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       polygon(ctx, cachedBottom.map(([bx, by]) => [bx + 4, by + 9]), '#62564424');
       polygon(ctx, cachedBottom, '#736953');
 
-      // 2a. 外沿水柱剖面 + 水体底色、等深过渡坡、浅滩河床与岸壁落影（适配真 3D 透视 + 360° 旋转）
-      for (const cell of waterCells) {
-        const cellSides = sidesAt(cell.x, cell.y, 1);
-        if (cell.eastEdge && cellSides.east) {
-          paintWaterCutawayFace(ctx, cell.terrain, cell.x + 1, cell.y, cell.x + 1, cell.y + 1, 'east', cell.dark, timeSec);
+      const base = waterGridInStatic && waterCells.length ? prepareWaterBase(paintedState) : undefined;
+      if (base) {
+        // 外沿水柱与它上方的水面一同绘制，保护切面边缘和移动反光的原始顺序。
+        for (const { cell, cutaways } of base.edges) {
+          paintWaterCutaways(ctx, cutaways, timeSec);
+          paintWaterBaseTile(ctx, cell.x, cell.y, cell.terrain, paintedState, cell.meta);
         }
-        if (cell.westEdge && cellSides.west) {
-          paintWaterCutawayFace(ctx, cell.terrain, cell.x, cell.y, cell.x, cell.y + 1, 'west', cell.dark, timeSec);
+        ctx.drawImage(base.ctx.canvas, 0, 0, scene.w, scene.h);
+      } else {
+        for (const cell of waterCells) {
+          paintWaterCutaways(ctx, waterCutawaysOf(cell), timeSec);
+          paintWaterBaseTile(ctx, cell.x, cell.y, cell.terrain, paintedState, cell.meta);
         }
-        if (cell.southEdge && cellSides.south) {
-          paintWaterCutawayFace(ctx, cell.terrain, cell.x, cell.y + 1, cell.x + 1, cell.y + 1, 'south', cell.dark, timeSec);
-        }
-        if (cell.northEdge && cellSides.north) {
-          paintWaterCutawayFace(ctx, cell.terrain, cell.x, cell.y, cell.x + 1, cell.y, 'north', cell.dark, timeSec);
-        }
-        paintWaterBaseTile(ctx, cell.x, cell.y, cell.terrain, paintedState, cell.meta);
       }
 
       // 2b. 整片水体连续世界空间光影与流动动画（河/湖/海各自统一裁切、零碎裂感）
@@ -3008,8 +3068,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
 
       // 2c. 极淡战术格线与柔和等深分界
-      for (const cell of waterCells) {
-        paintWaterGridAndContours(ctx, cell.x, cell.y, cell.terrain, paintedState);
+      if (!waterGridInStatic) {
+        for (const cell of waterCells) {
+          paintWaterGridAndContours(ctx, cell.x, cell.y, cell.terrain, paintedState);
+        }
       }
 
     }
@@ -3382,6 +3444,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         }
       : state;
     paintedState = terrain;
+    waterGridInStatic = useLayerCache && cacheGround && waterMotionAllowed(terrain);
     const marksByCell = new Map<number, Array<{ owner: string }>>();
     for (const m of state.marks ?? []) {
       const mi = m.y * state.w + m.x;
@@ -3480,6 +3543,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     } else {
       const waterField = analyzeWater(terrain, bedAt);
       activeWaterBodies = waterField.bodies;
+      if (useLayerCache) {
+        for (const { x, y } of orderedCells) {
+          const i = y * state.w + x;
+          const cellTerrain = at(terrain, x, y);
+          if (cellTerrain === undefined || !isWaterTerrain(cellTerrain) || blackoutHeights.has(i)) continue;
+          waterCells.push({
+            x, y, terrain: cellTerrain, dark: state.fog && !visible.has(i), meta: waterField.meta[i] ?? defaultWaterMeta,
+            eastEdge: x === state.w - 1, westEdge: x === 0, southEdge: y === state.h - 1, northEdge: y === 0,
+          });
+          // 格线在水波上方、地形与单位下方，先画进静态前景。
+          if (waterGridInStatic) paintWaterGridAndContours(targetCtx, x, y, cellTerrain, terrain);
+        }
+      }
       for (const { x, y } of orderedCells) {
         const index = y * state.w + x;
         const blackoutZ = blackoutHeights.get(index);
@@ -3496,14 +3572,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const cellSides = sidesAt(x, y, 1);
 
         if (isWaterTerrain(cellTerrain)) {
-          const meta = waterField.meta[index] ?? {
-            kind: 'lake' as const,
-            flowX: 0.707,
-            flowY: 0.707,
-            distToLand: 1,
-            phaseCoord: 0,
-            shoreMask: 0,
-          };
           const eastEdge = x === state.w - 1;
           const westEdge = x === 0;
           const southEdge = y === state.h - 1;
@@ -3553,14 +3621,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             });
           }
           if (useLayerCache) {
-            waterCells.push({ x, y, terrain: cellTerrain, dark, eastEdge, westEdge, southEdge, northEdge, meta });
             if (dark) polygon(targetCtx, top, FOG_SHADE);
           } else {
             if (eastEdge && cellSides.east) paintWaterCutawayFace(targetCtx, cellTerrain, x + 1, y, x + 1, y + 1, 'east', dark, nowSec);
             if (westEdge && cellSides.west) paintWaterCutawayFace(targetCtx, cellTerrain, x, y, x, y + 1, 'west', dark, nowSec);
             if (southEdge && cellSides.south) paintWaterCutawayFace(targetCtx, cellTerrain, x, y + 1, x + 1, y + 1, 'south', dark, nowSec);
             if (northEdge && cellSides.north) paintWaterCutawayFace(targetCtx, cellTerrain, x, y, x + 1, y, 'north', dark, nowSec);
-            paintWaterBaseTile(targetCtx, x, y, cellTerrain, terrain, meta);
+            paintWaterBaseTile(targetCtx, x, y, cellTerrain, terrain, waterField.meta[index] ?? defaultWaterMeta);
             paintWaterGridAndContours(targetCtx, x, y, cellTerrain, terrain);
             if (dark) polygon(targetCtx, top, FOG_SHADE);
           }
@@ -3839,6 +3906,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         }
       } else {
         stopAnimation();
+        clearWaterBase();
         composeCanvasFrame(0, false);
         staticCtx.setTransform(1, 0, 0, 1, 0, 0);
         staticCtx.clearRect(0, 0, width, height);
@@ -3860,6 +3928,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       if (paused) {
         stopAnimation();
         clearGroundCache();
+        clearWaterBase();
       } else if (pendingDraw) scheduleCanvasTick();
       else refreshMotion();
     },
@@ -3867,6 +3936,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     suspend(): void {
       stopAnimation();
       clearGroundCache();
+      clearWaterBase();
       latest = undefined;
       pendingDraw = undefined;
       effectView = undefined;

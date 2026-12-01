@@ -76,7 +76,7 @@ import {
   applyAction,
   attackableTargets,
   bridgeAttackAt,
-  buildSiteError,
+  buildSiteIndices,
   canAttack,
   canMove,
   cityAt,
@@ -106,7 +106,7 @@ import {
   siegeTargets,
   canSiegeAt,
   terrainWalkable,
-  unloadProblem,
+  unloadSiteIndices,
   underConstruction,
   unitsAt,
   unitsOf,
@@ -155,7 +155,7 @@ import { actionFeedback, combatCuesHtml, combatForecastHtml, combatResultCues, f
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
-import { boardIdOf, boardOf, boardStateOf, boardState, EARTH, hasBoard, idxOn, tileOn } from './core/board.ts';
+import { boardIdOf, boardOf, boardStateOf, EARTH, hasBoard, idxOn, tileOn } from './core/board.ts';
 import { createMoonBoard } from './core/space/moon.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
@@ -2092,16 +2092,7 @@ function computePlaceable(): number[] {
   // 一条船在等卸货时，不可能另有一个建造单位在选址。
   if (boardOperation.unloadPlan) {
     const ferry = state.units.find((u) => u.id === boardOperation.unloadPlan);
-    if (!ferry) return [];
-    const view = viewNow().state;
-    const board = boardStateOf(view, ferry);
-    const out: number[] = [];
-    for (let y = 0; y < board.h; y++) {
-      for (let x = 0; x < board.w; x++) {
-        if (ferry.cargo?.some((c) => unloadProblem(view, ferry, c, x, y) === null)) out.push(y * board.w + x);
-      }
-    }
-    return out;
+    return ferry ? unloadSiteIndices(viewNow().state, ferry) : [];
   }
 
   if (!boardOperation.buildPlan) return [];
@@ -2110,26 +2101,7 @@ function computePlaceable(): number[] {
   const def = state.unitTypes[boardOperation.buildPlan.type];
   if (!def) return [];
 
-  // 高亮的含义是"点下去一定建得成"，所以不在这里另写一套判据，直接问规则。
-  //
-  // 以前这里是第二份实现：地形、桥要两侧有陆地、军营要临水……每一条单看都对，
-  // 但和 `buildSiteError` 是两套代码，改一处忘一处就冒出"高亮了、点了却被拒"。
-  // 军营那次就是这么坏的：规则里判临水只认 `water`，这里用的 `adjacentToWater`
-  // 认桥面，于是桥头被高亮成可建，点下去才回一句"必须扎在水边"。
-  // 判据只能有一处，界面这一层只负责问。
-  /*
-   * 按**建造者所在的那张图**算：月面上的工程队看的是月球的格子。
-   * `boardState` 对地球直接返回 state 本身，所以这条不影响原路径。
-   */
-  const grid = boardState(state, boardIdOf(builder));
-  const out: number[] = [];
-  for (let y = 0; y < grid.h; y++) {
-    for (let x = 0; x < grid.w; x++) {
-      if (buildSiteError(grid, def, builder, x, y) !== null) continue;
-      out.push(y * grid.w + x);
-    }
-  }
-  return out;
+  return buildSiteIndices(state, def, builder);
 }
 
 /**

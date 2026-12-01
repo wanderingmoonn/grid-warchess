@@ -8976,8 +8976,12 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   // 拖进度条（input 事件就是拖动过程本身）
   const slider = d.querySelector<HTMLInputElement>('[data-act="rp-seek"]')!;
   assert.equal(slider.max, '3', '滑块上限应当是"真的走通的步数"');
+  slider.value = '2';
+  slider.dispatchEvent(new w.Event('input', { bubbles: true }));
   slider.value = '1';
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.match(turnText(), /第 4 回合/, '拖动时应合并尚未绘制的目标帧');
+  await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
   assert.ok(turnText().includes('第 2 回合'), `拖回第 1 步应当是第 2 回合，实际「${turnText()}」`);
 
   // 复盘里点棋盘不能走子（只能选中看属性）
@@ -8991,7 +8995,10 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
   );
 
   // 退出：回到原来那局，而且存档里还是原来那局
+  slider.value = '3';
+  slider.dispatchEvent(new w.Event('input', { bubbles: true }));
   click('[data-act="rp-exit"]');
+  await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
   assert.ok(bar()!.hidden, '退出之后复盘条要收起来');
   assert.ok(turnText().includes('第 1 回合'), `退出要回到本机那局（第 1 回合），实际「${turnText()}」`);
   const saved = JSON.parse(durableMatchText(w)!);
