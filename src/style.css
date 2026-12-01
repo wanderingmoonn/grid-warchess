@@ -4,4 +4,6 @@
 
 @import './styles/features.css';
 
+@import './styles/title.css';
+
 @import './styles/overrides.css';
