@@ -272,7 +272,21 @@ console.log('\n[1.5] claim 字段契约（阶段 1）');
    * 现在黑暗动乱的仙帝已经用上了（`emperor-cycle`），所以改成**白名单**：
    * 只允许已知的那几家写 claim，多冒出谁都要看一眼是不是偷偷接管了。
    */
-  const ALLOWED_CLAIMERS = new Set(['emperor-cycle']);
+  const ALLOWED_CLAIMERS = new Set([
+    'emperor-cycle',
+    /* 骨系（2026-12-01） */
+    'bone-seek-flesh',
+    'corpse-toward-shade',
+    'unnamed-toward-emperor',
+    /* 影系 */
+    'shadow-beast-edge',
+    'shade-spread',
+    'shadow-lord-kite',
+    /* 血系 */
+    'blood-pool-seek',
+    'flesh-away-core',
+    'blood-core-deep',
+  ]);
   const unexpected = claimedIds.filter((id) => !ALLOWED_CLAIMERS.has(id));
   check(
     '只有已知的 profile 写 claim（多出来的要逐个确认）',

@@ -1056,12 +1056,23 @@ const SHADOW_LORD_AI: UnitAiProfile = {
         .filter((p) => p.d > 0)
         /* 退得远一点，但**不能退到打不着** */
         .filter((p) => dist(p, scary) <= range);
+      /*
+       * 挑落点：**宁可离同伴近一点也不行**。
+       *
+       * 作者的设计里影主同类间距不小于 2 格（`kinCrowd` 那条）。
+       * 但原来只有第③条（回暗影深处）算了间距，**第①条（贴身退+打）完全没算**——
+       * 两个影主被同一个敌人贴住时，会往同一侧退，结果挤成一堆。
+       *
+       * 打分 = 离敌人多远 − 挤同伴的罚。`kinCrowd` 在距离 ≥2 时是 0，
+       * 所以"退得远"和"不挤着"两件事都在里面，不用再写一遍优先级。
+       */
       let best: { x: number; y: number } | null = null;
-      let bestNear = nearest;
+      let bestScore = -Infinity;
       for (const p of tiles) {
-        const near = Math.min(nearestFoe(c, p), 99);
-        if (near > bestNear) {
-          bestNear = near;
+        /* 离敌人远一点是好，但别和同伴挤（同类间距 ≥2 格） */
+        const score = Math.min(nearestFoe(c, p), 99) - kinCrowd(c, p, SHADOW_LORD);
+        if (score > bestScore) {
+          bestScore = score;
           best = p;
         }
       }
@@ -1410,24 +1421,32 @@ const isEconomy = (c: UnitAiCtx, u: Unit): boolean => c.state.unitTypes[u.type]?
 const BLOOD_POOL_AI: UnitAiProfile = {
   id: 'blood-pool-seek',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+    const acts: Action[] = [];
     const range = c.def.range ?? 2;
 
-    // 1）够得着的经济单位优先打
+    /*
+     * ① 够得着的先打，**经济单位优先**。
+     *
+     * 它是这一族里唯一主动去断产线的：打经济单位和打战斗单位的分不一样
+     * （175 vs 120），这个差别现在用"挑哪个目标"表达，不再用分数。
+     */
     const eco = c.foes
-      .filter((f) => dist(f, c.unit) <= range && isEconomy(c, f))
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range && isEconomy(c, f))
       .sort((a, b) => a.hp - b.hp)[0];
-    const any = c.foes.filter((f) => dist(f, c.unit) <= range).sort((a, b) => a.hp - b.hp)[0];
+    const any = c.foes
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
+      .sort((a, b) => a.hp - b.hp)[0];
     const prey = eco ?? any;
-    if (prey) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: prey.id }, score: eco ? 175 : 120 });
+    if (prey) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: prey.id });
 
-    // 2）往"血肉 / 经济单位"那边凑
+    /* ② 往"血肉 / 敌方经济单位"那边凑 */
     const kin = c.allies.filter((a) => a.type === FLESH && a.hp > 0);
-    const targets = [...kin, ...c.foes.filter((f) => isEconomy(c, f))];
+    const targets = [...kin, ...c.foes.filter((f) => f.hp > 0 && isEconomy(c, f))];
     if (targets.length > 0) {
       const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
       let best: { x: number; y: number } | null = null;
-      let bestD = Math.min(...targets.map((t) => dist(t, c.unit)));
+      let bestD = Math.min(...targets.map((t) => dist(t, unit)));
       for (const p of tiles) {
         const d = Math.min(...targets.map((t) => dist(t, p)));
         if (d < bestD) {
@@ -1435,9 +1454,15 @@ const BLOOD_POOL_AI: UnitAiProfile = {
           best = p;
         }
       }
-      if (best) add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 110 });
+      if (best) acts.push({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
     }
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: acts,
+        reason: eco ? '咬产线' : prey ? '顺手打' : '往血肉/产线那边凑',
+      },
+    };
   },
 };
 
@@ -1451,40 +1476,52 @@ const BLOOD_POOL_AI: UnitAiProfile = {
 const FLESH_AI: UnitAiProfile = {
   id: 'flesh-away-core',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
+    const acts: Action[] = [];
     const range = c.def.range ?? 1;
 
+    /* ① 啃护甲最薄的（26 攻打在高甲上几乎是 0） */
     const soft = c.foes
-      .filter((f) => dist(f, c.unit) <= range)
+      .filter((f) => f.hp > 0 && dist(f, unit) <= range)
       .sort((a, b) => (c.state.unitTypes[a.type]?.armor ?? 0) - (c.state.unitTypes[b.type]?.armor ?? 0))[0];
-    if (soft) add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: soft.id }, score: 170 });
+    if (soft) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: soft.id });
 
     /*
-     * 散开：离血核远一点，**也离别的血肉远一点**。
+     * ② 散开：离血核远一点，**也离别的血肉远一点**。
      *
      * 2026-11-18 修：原来的写法只挑"离血核最远的那一格"，对每一团血肉都是同一个
      * 全局最优点——于是它们全往同一个角上走，看起来就是"喜欢聚集"。
      * 现在打分同时算"离血核"和"离最近同伴"，两者都远才是好位置。
+     *
+     * 为什么离血核远：血核是这一片的根，血肉挤在根上等于把鸡蛋放在一个篮子里；
+     * 散开之后玩家得同时处理好几摊，清场成本翻倍。
      */
     const core = c.allies.find((a) => a.type === BLOOD_CORE && a.hp > 0);
-    const kin = c.allies.filter((a) => a.type === FLESH && a.id !== c.unit.id && a.hp > 0);
-    const tooClose = (core ? dist(core, c.unit) <= 3 : false) || kin.some((k) => dist(k, c.unit) <= 2);
+    const kin = c.allies.filter((a) => a.type === FLESH && a.id !== unit.id && a.hp > 0);
+    const tooClose = (core ? dist(core, unit) <= 3 : false) || kin.some((k) => dist(k, unit) <= 2);
     if (tooClose) {
       const tiles = steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0);
       let best: { x: number; y: number } | null = null;
       let bestScore = -Infinity;
       for (const p of tiles) {
         const awayCore = core ? dist(core, p) : 0;
-        const awayKin = Math.min(...kin.map((k) => dist(k, p)), 6);
+        /* `kin` 可能为空（只有它一团），那时 `Math.min(...[])` 是 Infinity —— 封顶 6 */
+        const awayKin = kin.length > 0 ? Math.min(...kin.map((k) => dist(k, p)), 6) : 6;
         const score = awayCore + awayKin * 1.2;
         if (score > bestScore) {
           bestScore = score;
           best = p;
         }
       }
-      if (best) add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 120 });
+      if (best) acts.push({ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y });
     }
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: acts,
+        reason: soft ? '啃薄的' : tooClose ? '散开' : '位置合适',
+      },
+    };
   },
 };
 
@@ -1493,32 +1530,85 @@ const FLESH_AI: UnitAiProfile = {
  *
  * 它自己铺的暗影半径 4，躲进去之后玩家的兵要走过来、还要顶着半视野半射程——
  * 和影主是同一条逻辑，只是血核不会跳，只能一步步挪。
+ *
+ * ── 走 `claim`（2026-12-01 作者定）────────────────────────────
+ *
+ * 它是"怪异"，AI 管不了。而且和影主有同一个死代码：射程 3 而贴身线 3，
+ * "被贴身就退"永远轮不到（一进 3 格就已经能打了）。
+ * 现在改成"被贴身先退再打，退的落点仍在射程内"。
  */
 const BLOOD_CORE_AI: UnitAiProfile = {
   id: 'blood-core-deep',
   handler: (c: UnitAiCtx): UnitAiResult => {
-    const add: UnitAiCandidate[] = [];
+    const { unit } = c;
     const range = c.def.range ?? 3;
 
-    const scary = [...c.foes.filter((f) => dist(f, c.unit) <= range)].sort(
-      (a, b) => threatOf(c, b) - threatOf(c, a) || a.hp - b.hp,
-    )[0];
-    if (scary) {
-      add.push({ action: { type: 'ATTACK', unitId: c.unit.id, targetId: scary.id }, score: 190 });
-      return { add };
+    const inRange = c.foes.filter((f) => f.hp > 0 && dist(f, unit) <= range);
+    const nearest = nearestFoe(c, unit);
+
+    /*
+     * 和影主同构：**被贴身先退再打**，退的落点必须还在射程内。
+     *
+     * 原设计是"射程内先打 → 再考虑走位"，而射程 3 —— 和影主一样，
+     * "退"这条永远轮不到（一进贴身线就已经能打）。血核是这一族的根，
+     * 被贴住站着换血等于把根挖出来给玩家砍。
+     *
+     * 落点同样算同类间距（`kinCrowd`）：两个血核不该挤在一个深处。
+     */
+    if (nearest <= KITE_RANGE && inRange.length > 0) {
+      const scary = [...inRange].sort((a, b) => threatOf(c, b) - threatOf(c, a) || a.hp - b.hp)[0]!;
+      const tiles = steps(c, Math.max(1, c.def.move))
+        .filter((p) => p.d > 0)
+        .filter((p) => dist(p, scary) <= range);
+      let retreat: { x: number; y: number } | null = null;
+      let bestScore = -Infinity;
+      for (const p of tiles) {
+        const score = Math.min(nearestFoe(c, p), 99) - kinCrowd(c, p, BLOOD_CORE);
+        if (score > bestScore) {
+          bestScore = score;
+          retreat = p;
+        }
+      }
+      /*
+       * 血核不会跳（没有暗影跳跃），只能一步步挪——所以"退不动"就是真的退不动，
+       * 那时原地打，不硬撑。
+       */
+      return {
+        claim: {
+          actions: retreat
+            ? [
+                { type: 'MOVE', unitId: unit.id, x: retreat.x, y: retreat.y },
+                { type: 'ATTACK', unitId: unit.id, targetId: scary.id },
+              ]
+            : [{ type: 'ATTACK', unitId: unit.id, targetId: scary.id }],
+          reason: retreat ? '被贴身：挪一格再打' : '被贴身但挪不动，原地打',
+        },
+      };
     }
 
-    const deep = deepestShadow(c.state, c.unit);
-    if (!deep) return {};
-    // 和影主同一条逻辑：往深处走，但别和同类挤在一格（站在深处也一样要判）
-    const here = -dist(c.unit, deep) - kinCrowd(c, c.unit, BLOOD_CORE);
+    /* ② 没被贴身，但射程内能打：打威胁最大的 */
+    if (inRange.length > 0) {
+      const scary = [...inRange].sort((a, b) => threatOf(c, b) - threatOf(c, a) || a.hp - b.hp)[0]!;
+      return { claim: { actions: [{ type: 'ATTACK', unitId: unit.id, targetId: scary.id }], reason: '打威胁最大的' } };
+    }
+
+    /* ③ 没有敌人：回暗影最深处（至少 2 格不让给同类） */
+    const deep = deepestShadow(c.state, unit);
+    if (!deep) return { claim: { actions: [], reason: '没有暗影可选，停着' } };
+
+    const here = -dist(unit, deep) - kinCrowd(c, unit, BLOOD_CORE);
     let best: { x: number; y: number; s: number } | null = null;
     for (const p of steps(c, Math.max(1, c.def.move)).filter((p) => p.d > 0)) {
       const s2 = -dist(p, deep) - kinCrowd(c, p, BLOOD_CORE);
       if (s2 > here + 0.5 && (!best || s2 > best.s)) best = { x: p.x, y: p.y, s: s2 };
     }
-    if (best) add.push({ action: { type: 'MOVE', unitId: c.unit.id, x: best.x, y: best.y }, score: 120 });
-    return add.length ? { add } : {};
+
+    return {
+      claim: {
+        actions: best ? [{ type: 'MOVE', unitId: unit.id, x: best.x, y: best.y }] : [],
+        reason: best ? '找更深的暗影' : '已经在够深的地方',
+      },
+    };
   },
 };
 

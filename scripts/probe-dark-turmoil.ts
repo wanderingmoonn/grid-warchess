@@ -25,6 +25,7 @@ import {
   BLACK_COCOON,
   BLACK_LOCUST,
   BLOOD_MEDIC,
+  BLOOD_CORE,
   BLOOD_POOL,
   BONE_CORPSE,
   BONE_SKELETON,
@@ -356,6 +357,98 @@ section('3.6 影系 claim');
     mk('foe', 'militia', 'A', 18, 18);
     const r = prof('shadow-lord-kite').handler(ctxOf(s, sl));
     check('影主没敌人 → 也走 claim（不是加分插话）', r.claim !== undefined, JSON.stringify(r.claim ?? 'undefined'));
+  }
+}
+
+/* ── 3.7 血系三个走 claim（2026-12-01）────────────────────────── */
+section('3.7 血系 claim');
+{
+  const prof = (id: string) => unitAiProfileOf(id)!;
+
+  /* 淤血：射程内先打，经济单位优先 */
+  {
+    const { s, mk } = arena();
+    const bp = mk('bp', BLOOD_POOL, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 5, 6);
+    const r = prof('blood-pool-seek').handler(ctxOf(s, bp));
+    check(
+      '淤血射程内有敌人 → claim 第一件事是打',
+      r.claim !== undefined && r.claim.actions[0]?.type === 'ATTACK',
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 淤血：有血肉在远处就凑过去 */
+  {
+    const { s, mk } = arena();
+    const bp = mk('bp', BLOOD_POOL, 'B', 5, 5);
+    mk('flesh', FLESH, 'B', 9, 5);
+    mk('foe', 'militia', 'A', 18, 18);
+    const r = prof('blood-pool-seek').handler(ctxOf(s, bp));
+    check(
+      '淤血有血肉在远处 → 朝它走',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'MOVE'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 血肉：贴着血核要散开 */
+  {
+    const { s, mk } = arena();
+    const fl = mk('fl', FLESH, 'B', 5, 5);
+    mk('core', BLOOD_CORE, 'B', 5, 6);
+    const r = prof('flesh-away-core').handler(ctxOf(s, fl));
+    check(
+      '血肉贴着血核 → 散开（离血核远一点）',
+      r.claim !== undefined && r.claim.actions.some((a) => a.type === 'MOVE'),
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /*
+   * 血肉：**孤零零一团、没敌人** 时不乱动。
+   *
+   * 这一条钉的是 `Math.min(...[])` 那个坑：`kin` 为空时
+   * `Math.min(...kin.map(...), 6)` 是 6（有兜底），但如果写成
+   * `Math.min(...kin.map(...))` 就会得到 Infinity → 打分全 Infinity → 挑不出落点。
+   * 反过来说，"没有同伴也没有血核"时它本来就不该动，所以空动作是对的。
+   */
+  {
+    const { s, mk } = arena();
+    const fl = mk('fl', FLESH, 'B', 5, 5);
+    const r = prof('flesh-away-core').handler(ctxOf(s, fl));
+    check(
+      '血肉孤零零一团、没敌人 → 接管但不动（位置合适）',
+      r.claim !== undefined && r.claim.actions.length === 0,
+      JSON.stringify(r.claim ?? 'undefined'),
+    );
+  }
+
+  /* 血核：被贴身 → 先挪再打，且挪完仍在射程 3 内 */
+  {
+    const { s, mk } = arena();
+    const bc = mk('bc', BLOOD_CORE, 'B', 5, 5);
+    const foe = mk('foe', 'militia', 'A', 5, 7);
+    const r = prof('blood-core-deep').handler(ctxOf(s, bc));
+    const acts = r.claim?.actions ?? [];
+    const moved = acts.find((a) => a.type === 'MOVE');
+    check(
+      '血核被贴身 → 先挪一格再打（MOVE 在前）',
+      !!moved && acts.some((a) => a.type === 'ATTACK') && acts[0]?.type === 'MOVE',
+      JSON.stringify(acts),
+    );
+    const inRange =
+      moved && moved.type === 'MOVE' ? Math.abs(moved.x - foe.x) + Math.abs(moved.y - foe.y) <= 3 : false;
+    check('血核挪的落点仍在射程 3 内', inRange, moved ? `挪到 ${moved.x},${moved.y}` : '没挪');
+  }
+
+  /* 血核：没敌人 → 也走 claim，往暗影深处去 */
+  {
+    const { s, mk } = arena();
+    const bc = mk('bc', BLOOD_CORE, 'B', 5, 5);
+    mk('foe', 'militia', 'A', 18, 18);
+    const r = prof('blood-core-deep').handler(ctxOf(s, bc));
+    check('血核没敌人 → 也走 claim（不是加分插话）', r.claim !== undefined, JSON.stringify(r.claim ?? 'undefined'));
   }
 }
 
