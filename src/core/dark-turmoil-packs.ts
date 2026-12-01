@@ -38,7 +38,36 @@ import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
 export const EMPEROR = 'corpse-emperor';
 export const SLUMBER = 'slumber-site';
 /** 吞噬的寿元 */
-const DEVOUR_LIFESPAN = 10;
+/**
+ * 吞噬回寿元的**阶梯**（2026-12-01 改，玩家反馈"吃自己人就能永生"）。
+ *
+ * ── 为什么原来会永生 ──────────────────────────────────────────
+ *
+ * 原来每次固定 +10 年，而：
+ *   · 衰老在家只要 1 年/回合；
+ *   · 家里产出 ≈ 2 只兵/回合（衍脉 + 黑暗之源 + 化影）。
+ *
+ * 投入产出比 **10 : 1，而且资源无限** —— 蹲在家里吃小弟永远吃不完。
+ *
+ * ── 为什么不能只把 10 改小 ────────────────────────────────────
+ *
+ * 改成 3 也没用：**3 × 无限 还是无限**。必须让"吃"的边际收益掉下来。
+ *
+ * ── 现在的阶梯 ────────────────────────────────────────────────
+ *
+ *   第 1 次 +10 → 第 2 次 +8 → 第 3 次 +6 → 第 4 次 +4 → 第 5 次起 +2（封底）
+ *
+ * 吃完五只总共 +30 年，之后每只只值 2 年（多活 2 回合），
+ * 填不上每回合 2 只产出的窟窿 —— 它最终还是会饿死。
+ */
+const DEVOUR_LADDER = [10, 8, 6, 4] as const;
+/** 阶梯用完之后的保底收益 */
+const DEVOUR_FLOOR = 2;
+
+/** 第 `times` 次吞噬能回多少年（`times` 从 1 起） */
+function devourGain(times: number): number {
+  return DEVOUR_LADDER[times - 1] ?? DEVOUR_FLOOR;
+}
 /** 出生时的寿元（占位值，调的时候改这里） */
 const LIFESPAN = 200;
 /*
@@ -313,8 +342,15 @@ registerSkillEffect('soul-devour', (c) => {
   const name = c.state.unitTypes[victim.type]?.name ?? victim.type;
   c.api.killUnit(c.state, victim, c.self, `${name}被尸骸仙帝吞下`);
   const before = lifespanOf(c.self) ?? LIFESPAN;
-  c.self.custom = { ...(c.self.custom ?? {}), lifespan: before + DEVOUR_LIFESPAN };
-  c.result.log = `尸骸仙帝吞噬了${name}，寿元 +${DEVOUR_LIFESPAN}`;
+  /* 吃了几次：每吃一次收益往下掉一档（见 `DEVOUR_LADDER`） */
+  const times = Number(c.self.custom?.devoured ?? 0) + 1;
+  const gain = devourGain(times);
+  c.self.custom = {
+    ...(c.self.custom ?? {}),
+    lifespan: before + gain,
+    devoured: times,
+  };
+  c.result.log = `尸骸仙帝吞噬了${name}，寿元 +${gain}`;
 });
 
 /* ══════════════════════════════════════════════════════════════════
@@ -359,6 +395,112 @@ registerSkillAi('soul-devour', (c) => {
  * 四、衰老与老死
  * ══════════════════════════════════════════════════════════════════ */
 
+
+/* ══════════════════════════════════════════════════════════════════
+ * 四·五、「衰败」：召唤物自己烂掉（2026-12-01，玩家反馈）
+ *
+ * ── 为什么需要它 ──────────────────────────────────────────────
+ *
+ * 玩家反馈："尸骸仙帝的召唤物活得比仙帝还久。"
+ *
+ * 这是真的：核心每回合给**所有**单位 `age += 1`，但只有仙帝和红尘仙
+ * 有寿元判定（`swift-aging`）。召唤物没有"寿命"这个概念，只要不被杀
+ * 就一直活着。
+ *
+ * ── 怎么做的 ──────────────────────────────────────────────────
+ *
+ * 按**年龄**扣血：前 n 回合每回合 −1，第 n 回合之后**每回合损失翻倍**。
+ *
+ *   n=4 时：第1~3回 −1，第4回 −1，第5回 −2，第6回 −4，第7回 −8 …
+ *
+ * ── 为什么 n 不能大 ───────────────────────────────────────────
+ *
+ * "翻倍"是**指数**的，反过来也就意味着**前期几乎没有杀伤**。
+ * 算过：n=8 时一个 50 血的暗影要 **13 回合**才死，等于没加；
+ * n=4 时 9 回合，n=3 时 8 回合。差一个 n 差不多差 3 回合命。
+ *
+ * 所以按血量分档给 n（血厚的给长一点的 n，否则一出来就死）：
+ *
+ *   蚀影 40 血 → n=3    暗影/淤血/骸骨 50~60 血 → n=4    血肉 80 血 → n=5
+ *
+ * ── 为什么只给这几个兵 ────────────────────────────────────────
+ *
+ * 只给蚀影 / 暗影 / 淤血 / 血肉 / 骸骨这五个"炮灰"。不给的是：
+ *   · 黑蝗 / 诡异 —— 作者："其实并不多，多了也好处理"
+ *   · 影主 / 血核 / 尸骸 / 不详 —— 进化体，活该活得久
+ *   · 所有仆从 —— 有神智的追随者，不该自己烂掉
+ *   · 仙帝 / 红尘仙 —— 有自己的寿元机制
+ *
+ * ── 顺带的好处 ────────────────────────────────────────────────
+ *
+ * 召唤物会老死 → 玩家打完仙帝之后，那些东西会自己烂掉，
+ * 不用一只只清。收尾体验也变好。
+ */
+
+/**
+ * 造一条「衰败 n」能力。
+ *
+ * 用工厂而不是写五份：五个兵只有 n 不同，逻辑一模一样。
+ * 名字里的 n 会印在规则书上（`valueLabel`），玩家能看到"这东西多久会烂"。
+ */
+function decayAbility(n: number): AbilityDef {
+  return {
+    id: `decay-${n}`,
+    name: `衰败 ${n}`,
+    summary: `回合结束时失去 1 点生命；第 ${n} 回合之后，每回合损失翻倍。`,
+    group: 'defense',
+    valueLabel: () => `衰败 ${n}`,
+    hooks: {
+      /*
+       * 放在 `onTurnEnd` 而不是 `onTurnStart`：这样"召唤出来的那一回合"
+       * 不会立刻掉血（回合开始时它还不存在），玩家看到的是它活满了一个完整的回合。
+       */
+      onTurnEnd: [
+        {
+          stage: 0,
+          apply: (c) => {
+            const { state, self, api } = c;
+            if (self.hp <= 0) return;
+            /*
+             * 年龄用引擎的 `self.age`——核心每回合自动 +1，正好是"活了几个回合"。
+             * 不用自己记 `custom`：多一个计数器就多一处可能忘掉的地方。
+             */
+            const born = Number(self.custom?.decayBorn ?? self.age ?? 0);
+            self.custom = { ...(self.custom ?? {}), decayBorn: born };
+            const lived = (self.age ?? 0) - born;
+            /* 第 n 回合起翻倍：lived < n 时恒为 1，之后 2^(lived-n+1) */
+            const dmg = lived < n ? 1 : 2 ** (lived - n + 1);
+            const before = self.hp;
+            self.hp -= dmg;
+            if (self.hp > 0) return;
+            /*
+             * 掉到 0 以下：**走正常死亡**（`api.killUnit`），
+             * 这样它照样会留下血肉 / 骸骨 / 暗影——衰败死和被打死是同一个出口。
+             */
+            self.hp = before; // 先把血还回去，让 killUnit 记的"死因"看着正常
+            api.killUnit(state, self, undefined, `${state.unitTypes[self.type]?.name ?? '它'}老得站不住了`);
+          },
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * 五个炮灰各自的口径 —— **数值改这里就行**（作者 2026-12-01：
+ * "大不了到时候我自己调这个衰败的 n 参数"）。
+ *
+ * 用字符串字面量而不是上面那几个常量：那几个常量分散在文件的
+ * 影系 / 血系 / 骨系三节里，定义顺序在 `decayAbility` 之后，
+ * 引用会撞上"block-scoped variable used before declaration"。
+ */
+const DECAY_OF: Record<string, number> = {
+  'shadow-beast': 3, // 蚀影 40 血
+  shade: 4, // 暗影 50 血
+  'blood-pool': 4, // 淤血 60 血
+  'bone-skeleton': 4, // 骸骨 50 血
+  flesh: 5, // 血肉 80 血
+};
 
 /* ══════════════════════════════════════════════════════════════════
  * 五、影系（2026-11-18）
@@ -607,7 +749,7 @@ const SHADOW_BEAST_DEF: UnitTypeDef = {
    * 现在影系三兵人人都有侵蚀，但**只有影主能生出暗影**——
    * 之前"暗影生蚀影、蚀影又生暗影"把血系"自己繁殖"的特点抢走了。
    */
-  abilities: ['shadow-erosion', 'shadow-possess', 'dull-wit'],
+  abilities: ['shadow-erosion', 'shadow-possess', 'dull-wit', 'decay-3' ],
   skills: [SHADOW_STEP_SKILL],
 };
 
@@ -643,7 +785,7 @@ const SHADE_DEF: UnitTypeDef = {
   shadowRadius: 2,
   aiAutonomy: 1,
   aiProfile: 'shade-spread',
-  abilities: ['shadow-erosion', 'shadow-possess', 'dull-wit'],
+  abilities: ['shadow-erosion', 'shadow-possess', 'dull-wit', 'decay-4' ],
   skills: [SHADOW_STEP_SKILL],
 };
 
@@ -1354,7 +1496,7 @@ const BLOOD_POOL_DEF: UnitTypeDef = {
   shadowRadius: 1,
   aiAutonomy: 1,
   aiProfile: 'blood-pool-seek',
-  abilities: ['blood-clot', 'blood-infect', 'dull-wit'],
+  abilities: ['blood-clot', 'blood-infect', 'dull-wit', 'decay-4' ],
 };
 
 /** 血肉：一团活着的死肉。慢、近战、血厚甲高，会吸血。 */
@@ -1378,7 +1520,7 @@ const FLESH_DEF: UnitTypeDef = {
   shadowRadius: 1,
   aiAutonomy: 1,
   aiProfile: 'flesh-away-core',
-  abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'shadow-erosion', 'dull-wit'],
+  abilities: ['blood-clot', 'blood-infect', 'blood-siphon', 'shadow-erosion', 'dull-wit', 'decay-5' ],
 };
 
 /** 血核：血肉结晶。慢、中近程、溅射大、会增生。 */
@@ -1887,7 +2029,7 @@ const BONE_SKELETON_DEF: UnitTypeDef = {
   shadowRadius: 1,
   aiAutonomy: 1,
   aiProfile: 'bone-seek-flesh',
-  abilities: ['blood-clot', 'shadow-possess', 'shadow-spawn', 'bone-seek-body', 'dull-wit'],
+  abilities: ['blood-clot', 'shadow-possess', 'shadow-spawn', 'bone-seek-body', 'dull-wit', 'decay-4' ],
 };
 
 /** 尸骸：拼装物。中程、溅射 1、会吞暗影长成不详、死了还掉零件。 */
@@ -7753,6 +7895,12 @@ export const DARK_TURMOIL: Expansion = {
     DULL_WIT,
     LEAVE_FOOD,
     SHADOW_DRIVE,
+    /*
+     * 「衰败」五条：按 `DECAY_OF` 的口径生成。
+     * 用展开而不是手写五遍——数值在 `DECAY_OF` 里改一处，这里自动跟上。
+     * 去重是因为暗影/淤血/骸骨都是 n=4，`Set` 保证只造一条。
+     */
+    ...[...new Set(Object.values(DECAY_OF))].map(decayAbility),
     WRECK_REVIVE,
     WEAKEN_CRY,
     PUPPET_CRAFT,
