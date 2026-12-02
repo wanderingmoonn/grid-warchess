@@ -1,5 +1,3 @@
-import { EARTH } from '../core/board.ts';
-import type { BoardId } from '../core/types.ts';
 import type { MatchCamera } from '../storage/save.ts';
 import { DEFAULT_ANGLED_CAMERA, clampAngledCamera, type AngledCamera } from './angled-camera.ts';
 import {
@@ -15,7 +13,6 @@ export function createBoardRotation(deps: {
   boardScrollEl: HTMLElement;
   angleHudEl: HTMLElement;
   getBoardZoom: () => number;
-  getActiveBoardId: () => BoardId;
   getBoardSize: () => { w: number; h: number };
   boardCamera: () => MatchCamera;
   centerBoardCamera: (center: Pick<MatchCamera, 'x' | 'y'>) => void;
@@ -27,7 +24,7 @@ export function createBoardRotation(deps: {
   render: () => void;
 }) {
   const {
-    boardEl, boardWrapEl, boardScrollEl, angleHudEl, getBoardZoom, getActiveBoardId, getBoardSize,
+    boardEl, boardWrapEl, boardScrollEl, angleHudEl, getBoardZoom, getBoardSize,
     boardCamera, centerBoardCamera, fitBoard, markBoardDirty, godMode, clearCombatPreview, clearActionFeedback, render,
   } = deps;
 
@@ -139,8 +136,20 @@ export function createBoardRotation(deps: {
     }
   }
 
+  /**
+   * 能不能用斜俯视。
+   *
+   * ── 2026-12-02 改 ──────────────────────────────────────────────────
+   *
+   * 原来这里有个 `getActiveBoardId() === EARTH`：**只有地球允许斜俯视**。
+   * 于是切到月球或空间站时，那一整排按钮（正/斜切换、左转、右转、复位）
+   * 全部被 `hidden` 掉——玩家看不到任何切换入口，也没法转视角。
+   *
+   * 去掉之后才和渲染层一致：`angled-board.ts` 已经改成按当前图取格子了，
+   * 月球和空间站现在画得出立体感，按钮自然也该跟着出现。
+   */
   function canUseAngledBoard(): boolean {
-    return typeof window.CanvasRenderingContext2D === 'function' && getActiveBoardId() === EARTH &&
+    return typeof window.CanvasRenderingContext2D === 'function' &&
       !godMode() && !tutorialOn();
   }
 

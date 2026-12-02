@@ -1761,8 +1761,13 @@ const boardRotation = createBoardRotation({
   boardScrollEl,
   angleHudEl,
   getBoardZoom: (): number => boardViewport.zoom,
-  getActiveBoardId: () => activeBoardId,
-  getBoardSize: () => state,
+  /*
+   * **当前这张图**的宽高（2026-12-02）。
+   *
+   * 从前直接传 `state`——那是地球的宽高。切到月球时，旋转视角后
+   * "把某个格子重新居中"的换算会按地球的尺寸算，画面会跳一下。
+   */
+  getBoardSize: () => boardOf(state, activeBoardId),
   boardCamera: () => boardCamera(),
   centerBoardCamera: (center) => centerBoardCamera(center),
   fitBoard: () => fitBoard(),

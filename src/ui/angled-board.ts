@@ -1105,6 +1105,161 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   }
 
   /**
+   * 月壤建模（2026-12-02，第 3 步）。
+   *
+   * 参考平原那套"微缩沙盘 + 稀疏细节"的结构，把草换成石头：
+   *   · 底板是灰白偏冷的三档微差（月面几乎没有植被色，靠明暗差做肌理）；
+   *   · 约 4 成地块带贴地尘斑（像被踩过/被吹积的细尘堆）；
+   *   · 稀疏散布 4 种小石子：单石、双石伴生、碎石堆、被尘埋了半截的石头。
+   *
+   * **为什么石子压得这么低**（2~3px）：和平原草簇同一个理由——
+   * 棋子站在格子上，任何高过 4px 的细节都会挡住血条和可行动小圆点。
+   */
+  function paintRegolithArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+    const h = tileHash(x, y, 23);
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    // 三档极接近的灰白：月面没有植被，只能靠这点明暗差表现起伏
+    const tonePalette = ['#d8d4ca', '#d3cfc4', '#dcd8cf'] as const;
+    const baseTone = tonePalette[(x * 5 + y * 3 + (h & 1)) % 3]!;
+    polygon(ctx, rhombus(x, y, 1, elevation), baseTone, '#5b575122');
+
+    // 高边（西北/东北）提亮一档：模拟低角度阳光擦过月面的亮边
+    if (heightAt(state, x - 1, y) < elevation) {
+      strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#eeeae0', 1.0);
+    }
+    if (heightAt(state, x, y - 1) < elevation) {
+      strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), '#e9e5db', 1.0);
+    }
+
+    // 贴地尘斑：约 40% 的地块有，形状是不规则的扁菱形（风积的观感）
+    if ((h % 10) < 4) {
+      const cu = 0.32 + ((h >>> 4) % 30) * 0.01;
+      const cv = 0.32 + ((h >>> 9) % 30) * 0.01;
+      const r = 0.15 + ((h >>> 14) % 8) * 0.01;
+      polygon(ctx, [
+        pt(cu - r, cv, 0),
+        pt(cu, cv - r * 0.72, 0),
+        pt(cu + r, cv, 0),
+        pt(cu, cv + r * 0.72, 0),
+      ], (h & 4) ? '#cbc7bb' : '#e2ded5');
+    }
+
+    // 石子：大图更稀（>=24 格时 18%），小图 26%
+    const bigMap = grid.w >= 24 || grid.h >= 24;
+    const wave = 0.5 + 0.5 * Math.sin(x * 0.38 + y * 0.31 + Math.cos(x * 0.22 - y * 0.41));
+    const threshold = (bigMap ? 18 : 26) + Math.round(wave * 10);
+    if ((h % 100) >= threshold) return;
+
+    const u = 0.28 + ((h >>> 6) % 40) * 0.01;
+    const v = 0.30 + ((h >>> 11) % 38) * 0.01;
+    const [cx, cy] = pt(u, v, 0);
+    const mode = (h >>> 7) % 4;
+
+    if (mode === 0) {
+      // 单石：一块扁卵石 + 顶部受光面 + 右侧投影
+      polygon(ctx, [[cx - 2.6, cy + 0.9], [cx - 1.4, cy - 1.9], [cx + 1.9, cy - 1.2], [cx + 2.4, cy + 1.0]], '#b9b4a9');
+      polygon(ctx, [[cx - 1.4, cy - 1.9], [cx + 1.9, cy - 1.2], [cx + 0.9, cy - 2.6], [cx - 1.0, cy - 2.7]], '#e4e0d7');
+      polygon(ctx, [[cx + 1.9, cy - 1.2], [cx + 2.4, cy + 1.0], [cx + 4.2, cy + 1.4], [cx + 3.2, cy - 0.6]], '#a29d93');
+    } else if (mode === 1) {
+      // 双石伴生：一大一小，小石在右下方
+      polygon(ctx, [[cx - 3.0, cy + 0.7], [cx - 1.6, cy - 2.2], [cx + 1.4, cy - 1.5], [cx + 1.8, cy + 0.8]], '#bcb7ac');
+      polygon(ctx, [[cx - 1.6, cy - 2.2], [cx + 1.4, cy - 1.5], [cx + 0.4, cy - 2.9], [cx - 1.2, cy - 3.0]], '#e7e3da');
+      polygon(ctx, [[cx + 2.6, cy + 1.1], [cx + 3.6, cy - 0.6], [cx + 5.0, cy + 0.1], [cx + 4.6, cy + 1.5]], '#aaa59b');
+    } else if (mode === 2) {
+      // 碎石堆：三四块小石挤在一起（碎石坡的地面撒落物）
+      const bits: Array<[number, number, number]> = [[-2.4, 0.4, 1.3], [0.6, -0.5, 1.1], [2.6, 0.8, 0.95], [-0.6, 1.4, 0.8]];
+      for (const [bx, by, br] of bits) {
+        polygon(ctx, [
+          [cx + bx - br, cy + by + br * 0.4],
+          [cx + bx - br * 0.4, cy + by - br],
+          [cx + bx + br, cy + by - br * 0.3],
+          [cx + bx + br * 0.5, cy + by + br * 0.6],
+        ], '#b5b0a5');
+        polygon(ctx, [
+          [cx + bx - br * 0.4, cy + by - br],
+          [cx + bx + br, cy + by - br * 0.3],
+          [cx + bx, cy + by - br * 1.2],
+        ], '#ded9d0');
+      }
+    } else {
+      // 半埋的石头：只露一个拱背，靠一圈亮边表示"从尘里拱出来"
+      polygon(ctx, [[cx - 3.2, cy + 1.2], [cx - 2.0, cy - 1.1], [cx + 1.8, cy - 1.5], [cx + 3.0, cy + 1.2]], '#c2bdb2');
+      strokeLine(ctx, [cx - 2.0, cy - 1.1], [cx + 1.8, cy - 1.5], '#efece3', 0.9);
+    }
+  }
+
+  /**
+   * 环形山建模（2026-12-02，第 3 步）。
+   *
+   * 用户定："模仿地球的丘陵或台地来设计，高一点"——高度取了 11（丘陵 8 / 台地 15 之间）。
+   *
+   * 画法参考丘陵的"隆起的土包"，把土换成月岩：
+   *   · 底板灰白，中央一块略暗的凹陷区（陨石坑的底部）；
+   *   · 坑缘画成一圈断开的亮弧（受光的坑沿），这是"环形山"最强的识别特征；
+   *   · 再撒几块碎石在坡上。
+   */
+  function paintCraterArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+    const h = tileHash(x, y, 31);
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const baseTone = ['#b6b1a7', '#b2ada2', '#bab5ab'][(x * 7 + y * 5 + (h & 1)) % 3]!;
+    polygon(ctx, rhombus(x, y, 1, elevation), baseTone, '#4e4a4422');
+
+    /*
+     * 坑底：一块比周围暗的椭圆（用菱形近似，跟着视角走）。
+     * 位置按格子哈希偏移一点，不然整片山会像贴了同一张贴纸。
+     */
+    const du = 0.46 + ((h >>> 5) % 12) * 0.01;
+    const dv = 0.48 + ((h >>> 9) % 12) * 0.01;
+    const rr = 0.20 + ((h >>> 13) % 8) * 0.012;
+    polygon(ctx, [
+      pt(du - rr, dv, 0.4),
+      pt(du, dv - rr * 0.8, 0.4),
+      pt(du + rr, dv, 0.4),
+      pt(du, dv + rr * 0.8, 0.4),
+    ], '#9a958b');
+
+    /*
+     * 坑缘：一圈断开的亮弧。用 6 段短弧拼，中间留缺口——
+     * 连续的圆环看起来像"靶子"，断开的才像石头崩塌出来的边缘。
+     */
+    const rim: Array<[number, number, number, number]> = [
+      [-1, -0.55, -0.55, -1],
+      [0.55, -1, 1, -0.55],
+      [1, 0.55, 0.55, 1],
+      [-0.55, 1, -1, 0.55],
+    ];
+    // 只画朝光的那两段（西北 + 东北），背光那两段用暗色压住
+    const litA: Array<[number, number, number, number]> = [rim[0]!, rim[1]!];
+    const darkA: Array<[number, number, number, number]> = [rim[2]!, rim[3]!];
+    const k = 0.30 + rr;
+    /*
+     * 只在**西北方向不是环形山**时画坑沿亮弧。
+     *
+     * 连着三格都是环形山时，每格都画一圈亮弧会变成"一串同心圆"，
+     * 看着像画了三个小坑挤在一起。跳过之后，连片的山看起来是一整片高地，
+     * 只有边缘才露出坑沿——这才是陨石坑群该有的样子。
+     */
+    const nwIsCrater = at(state, x - 1, y) === 'crater';
+    if (!nwIsCrater) {
+      for (const [au, av, bu, bv] of litA) {
+        strokeLine(ctx, pt(du + au * k, dv + av * k, 0.5), pt(du + bu * k, dv + bv * k, 0.5), '#ded9cf', 1.5);
+      }
+      for (const [au, av, bu, bv] of darkA) {
+        strokeLine(ctx, pt(du + au * k, dv + av * k, 0.5), pt(du + bu * k, dv + bv * k, 0.5), '#8d887e', 1.2);
+      }
+    }
+
+    // 坡上的碎石：约 35% 的格子有
+    if ((h % 100) < 35) {
+      const su = 0.24 + ((h >>> 6) % 50) * 0.01;
+      const sv = 0.24 + ((h >>> 12) % 50) * 0.01;
+      const [sx, sy] = pt(su, sv, 0);
+      polygon(ctx, [[sx - 1.8, sy + 0.6], [sx - 0.9, sy - 1.4], [sx + 1.3, sy - 0.9], [sx + 1.6, sy + 0.7]], '#aaa59a');
+      polygon(ctx, [[sx - 0.9, sy - 1.4], [sx + 1.3, sy - 0.9], [sx + 0.5, sy - 2.0], [sx - 0.6, sy - 2.1]], '#d9d4ca');
+    }
+  }
+
+  /**
    * 平原建模（《陷阵之志》微缩沙盘风格 · 多样化草甸细节）：
    * 干净透气的主色调草甸底板 + 柔和浅草/三叶草斑块 + 6 种不同形态的低矮草甸图案
    * （高低伴生双草簇、微风斜拂长草、野花草簇、趴地苔草丛、青苔卧石伴生草、双叶幼芽）。
@@ -2588,6 +2743,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       paintValleyArt(ctx, x, y, elevation, state);
     } else if (terrain === 'marsh') {
       paintMarshArt(ctx, x, y, elevation, state);
+    } else if (terrain === 'regolith') {
+      paintRegolithArt(ctx, x, y, elevation, state);
+    } else if (terrain === 'crater') {
+      paintCraterArt(ctx, x, y, elevation, state);
     } else if (terrain === 'forest' || terrain === 'mountain') {
       fogDim = dark;
       try {

@@ -270,6 +270,18 @@ const heights = { deep, water, shallow, valley, marsh, bridge, hill, plateau, mo
 **第 1+2 步做完的效果**：月球和空间站现在有起伏、有侧壁，不再是"平的一片"。
 但**顶面还是空白菱形**——第 3、4 步才是让"月球像月球、站像站"。
 
+**还有一处更隐蔽的（2026-12-02 晚，用户实机才发现）**：
+
+`board-rotation.ts` 的 `canUseAngledBoard()` 里写着
+`getActiveBoardId() === EARTH`——**只有地球允许斜俯视**。
+所以切到月球/空间站时，"正/斜切换、左转、右转、复位"那一整排按钮
+**全被 `hidden` 掉**，玩家看不到任何入口。删掉这条判断就好了。
+
+`getBoardSize` 原来也传 `state`（地球宽高），改成 `boardOf(state, activeBoardId)`。
+
+**教训**：光改渲染层不够——"能不能用这个功能"的**开关**也在别的地方。
+这类开关散在 `canUseAngledBoard`、`prefersAngled`、`hidden` 三个地方。
+
 **踩到一个值得记的**：`angled-board.ts` 那 43 处 `earthW/earthH/earthTiles`
 **从来没被护栏拦过**——因为 `scripts/lint-boards.ts` 的禁词表里**根本没有这三个名字**，
 只查 `idx` / `tileAt` / `boardState` 那些。这就是 2.0 漏掉它的真正原因。
