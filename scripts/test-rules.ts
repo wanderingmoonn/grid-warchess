@@ -3468,6 +3468,105 @@ test('奇想平衡：圣剑觉醒的魔攻 / 魔抗会真的进伤害结算', ()
   assert.equal(magicDamageOf(r.state, up, foe), dmg0 + 8, '魔法段的伤害真的变高了');
 });
 
+test('奇想五代新增：独角兽重骑士免疫一级 debuff，不免疫二级 debuff', () => {
+  const s = fresh({ startEra: 5, expansionIds: FANTASY });
+  const def = s.unitTypes['unicorn-knight']!;
+  assert.ok(def, '独角兽重骑士应该在奇想包里');
+  assert.equal(def.era, 5, '独角兽重骑士为时代 5 单位');
+  assert.equal(def.range, 1, '独角兽重骑士为近战单位');
+  assert.ok(def.move >= 5, '独角兽重骑士为高速单位');
+  assert.ok(def.armor >= 12 && (def.magicRes ?? 0) >= 6, '独角兽重骑士为高防单位');
+  assert.ok(def.maxHp >= 130, '独角兽重骑士为高血单位');
+
+  s.units = [];
+  for (let x = 3; x <= 9; x++) putTerrain(s, x, 5, 'plain');
+  const uk = place(s, 'B', 'unicorn-knight', 5, 5);
+  // 用高攻带一级 debuff 的攻击者测试：火元素（燃焰）、水元素（霜缚减速）、蛇人（淬毒）
+  const fire = place(s, 'A', 'fire-elemental', 4, 5);
+  const water = place(s, 'A', 'water-elemental', 6, 5);
+  const serpent = place(s, 'A', 'serpent-man', 5, 4);
+  putTerrain(s, 5, 4, 'plain');
+  // 给攻击者略微补攻确保能打出 >0 伤害以触发 onHit，又不至于把 135 血的独角兽重骑士集火打死
+  serpent.atkBonus = 6;
+  fire.atkBonus = 4;
+  water.atkBonus = 4;
+
+  let cur = s;
+  for (const attacker of [fire, water, serpent]) {
+    const res = applyAction(cur, { type: 'ATTACK', unitId: attacker.id, targetId: uk.id });
+    assert.ok(res.ok, `${attacker.type} 攻击失败: ${res.ok ? '' : res.reason}`);
+    cur = res.state;
+  }
+  const afterT1 = cur.units.find((u) => u.id === uk.id)!;
+  assert.ok(afterT1 && afterT1.hp > 0, '独角兽重骑士应顶住三名一级负面攻击者存活');
+  assert.equal(afterT1.status?.burn ?? 0, 0, '免疫一级 debuff：不吃灼烧');
+  assert.equal(afterT1.status?.slow ?? 0, 0, '免疫一级 debuff：不吃减速');
+  assert.equal(afterT1.status?.poison ?? 0, 0, '免疫一级 debuff：不吃中毒');
+
+  // 踩哥布林陷阱同样免疫其一级减速
+  cur.current = 'B';
+  cur.units = [afterT1];
+  afterT1.moved = false;
+  afterT1.hp = def.maxHp;
+  cur.marks = [
+    {
+      id: 'm-trap',
+      kind: 'gb-mine',
+      owner: 'A',
+      x: 5,
+      y: 6,
+      charges: 1,
+    },
+  ];
+  putTerrain(cur, 5, 6, 'plain');
+  const mvTrap = applyAction(cur, { type: 'MOVE', unitId: uk.id, x: 5, y: 6 });
+  assert.ok(mvTrap.ok, `踩陷阱移动失败: ${mvTrap.ok ? '' : mvTrap.reason}`);
+  const afterTrap = mvTrap.state.units.find((u) => u.id === uk.id)!;
+  assert.equal(afterTrap.status?.slow ?? 0, 0, '踩中哥布林陷阱时仍免疫一级减速');
+
+  // 二级 debuff（咒缚 / 迟缓 / 熔甲）照常生效
+  const curser = place(mvTrap.state, 'A', 'curser', 4, 6);
+  curser.id = 't-curser';
+  putTerrain(mvTrap.state, 4, 6, 'plain');
+  curser.atkBonus = 10;
+  mvTrap.state.current = 'A';
+  const rCurseDeep = applyAction(mvTrap.state, { type: 'ATTACK', unitId: curser.id, targetId: uk.id });
+  assert.ok(rCurseDeep.ok, `诅咒师攻击失败: ${rCurseDeep.ok ? '' : rCurseDeep.reason}`);
+  const afterT2 = rCurseDeep.state.units.find((u) => u.id === uk.id)!;
+  assert.ok((afterT2.status?.['curse-deep'] ?? 0) > 0, '二级 debuff「咒缚」应正常生效');
+  const armBase = def.armor;
+  assert.equal(effectiveStats(rCurseDeep.state, afterT2).armor, armBase - 4, '二级咒缚应正常扣除 4 点护甲');
+
+  // 直接注入一级状态时，结算与面板同样忽略
+  afterT2.moveSpent = 0;
+  afterT2.status = { poison: 3, slow: 2, curse: 3 };
+  assert.equal(effectiveStats(rCurseDeep.state, afterT2).armor, armBase, '一级诅咒不扣独角兽重骑士护甲');
+  assert.equal(effectiveStats(rCurseDeep.state, afterT2).move, def.move, '一级减速不扣独角兽重骑士移速');
+  afterT2.status = { poison: 3, slow: 2, curse: 3, chill: 2 };
+  assert.equal(effectiveStats(rCurseDeep.state, afterT2).move, Math.floor(def.move * 0.5), '一级减速被忽略，仅二级迟缓使移动减半');
+});
+
+test('奇想五代新增：石巨人高血（500+）、移速 2、高防中攻近战', () => {
+  const s = fresh({ startEra: 5, expansionIds: FANTASY });
+  const def = s.unitTypes['stone-giant']!;
+  assert.ok(def, '石巨人应该在奇想包里');
+  assert.equal(def.era, 5, '石巨人为时代 5 单位');
+  assert.equal(def.range, 1, '石巨人为近战单位');
+  assert.equal(def.move, 2, '石巨人移速为 2');
+  assert.ok(def.maxHp >= 500, `石巨人血量应 >= 500，实得 ${def.maxHp}`);
+  assert.ok(def.armor >= 12, `石巨人应为高防，实得 ${def.armor}`);
+  assert.ok(def.atk >= 30 && def.atk <= 42, `石巨人应为同时代中攻，实得 ${def.atk}`);
+
+  s.units = [];
+  for (let x = 4; x <= 7; x++) putTerrain(s, x, 5, 'plain');
+  const sg = place(s, 'A', 'stone-giant', 4, 5);
+  assert.equal(sg.hp, def.maxHp, '出场即满血 500+');
+  const mv2 = applyAction(s, { type: 'MOVE', unitId: sg.id, x: 6, y: 5 });
+  assert.ok(mv2.ok, '石巨人可以走 2 格');
+  const mv3 = applyAction(s, { type: 'MOVE', unitId: sg.id, x: 7, y: 5 });
+  assert.equal(mv3.ok, false, '石巨人移速为 2，不能走 3 格');
+});
+
 test('固定地图：内置图能开成局，地形与数据逐格一致', () => {
   for (const m of BUILTIN_MAPS) {
     const v = validateFixedMap(m);

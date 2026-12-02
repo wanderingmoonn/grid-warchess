@@ -1455,6 +1455,29 @@ check('侧栏：没有回合收入时写「0 金」，不写「免费」（关�
   assert.ok(!txt.includes('0 金'), `有城的局收入不该是 0（实际 ${txt}）`);
 });
 
+check('顶栏资源条：纯金币局隐藏扩展槽，城郭与物料显示粮食/建材，修真显示灵石', () => {
+  const status = doc.createElement('div');
+  status.innerHTML = battleStatusShell();
+
+  const vanilla = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 820);
+  updateBattleStatus(status, vanilla, 'A', false);
+  const extra = status.querySelector<HTMLElement>('[data-ref="battle-extra"]')!;
+  assert.equal(extra.hidden, true, '纯原版金币局不该显示多余资源槽');
+
+  const cw = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['city-works'] }, 821);
+  cw.players.A.res = { food: 140, material: 0 };
+  updateBattleStatus(status, cw, 'A', false);
+  assert.equal(extra.hidden, false, '城郭与物料局必须显示非金币资源槽');
+  assert.equal(status.querySelector('[data-res-id="food"] b')?.textContent, '140', '粮食余额应准确显示');
+  assert.equal(status.querySelector('[data-res-id="material"] b')?.textContent, '0', '建材花到 0 时也应常驻可见');
+
+  const cult = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['cultivation'] }, 822);
+  cult.players.A.res = { 'spirit-stone': 35 };
+  updateBattleStatus(status, cult, 'A', false);
+  assert.equal(extra.hidden, false, '修真局必须显示灵石资源槽');
+  assert.equal(status.querySelector('[data-res-id="spirit-stone"] b')?.textContent, '35', '灵石余额应准确显示');
+});
+
 check('城市详情：中立废墟提示重建', () => {
   /*
    * 2026-11-21 用户报：城被打成废墟之后还能点升级。规则层已加闸门

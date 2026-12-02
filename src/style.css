@@ -461,7 +461,7 @@ body {
   align-items: center;
   gap: 12px;
   min-width: 0;
-  max-width: min(48vw, 480px);
+  max-width: min(62vw, 720px);
   padding: 4px 14px;
   border-inline-start: 1px solid var(--line);
   background: transparent;
@@ -500,26 +500,64 @@ body {
 .battle-status-amounts {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.battle-status-amounts::-webkit-scrollbar {
+  display: none;
+}
+
+.battle-status-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.battle-status-extra[hidden] {
+  display: none;
 }
 
 .battle-status-stat {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex: none;
   min-width: 0;
   color: var(--text-2);
   font-size: var(--fs-sm);
+  white-space: nowrap;
 }
 
 .stat-ico {
   width: 14px;
   height: 14px;
+  flex: none;
+}
+
+.stat-ico-custom {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
 }
 
 .stat-ico-gold {
   color: var(--warn-deep);
+}
+
+.stat-ico-food {
+  color: var(--ok-deep);
+}
+
+.stat-ico-material {
+  color: var(--text-2);
+}
+
+.stat-ico-spirit {
+  color: var(--b);
 }
 
 .stat-ico-income {
@@ -534,7 +572,7 @@ body {
   color: var(--text);
   font-size: var(--fs-body);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .battle-status > .btn {
@@ -4330,11 +4368,20 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
 }
 
 .battle-extra-resources span {
-  padding: 4px 7px;
-  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text-2);
   font-size: var(--fs-sm);
+}
+
+.battle-extra-resources span > b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
 .panel-fold > .fold-head {

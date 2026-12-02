@@ -68,6 +68,7 @@ export const ABILITY_VALUE: Record<string, number> = {
    */
   'stone-skin': 0.15,
   'aoe-immune': 0.08,
+  'debuff-immune-1': 0.08,
   vanish: 0.08,
   stealth: 0.06,
   'af-stealth': 0.08,
@@ -151,6 +152,7 @@ export const ABILITY_TEMPO: Record<string, number> = {
   'regenerate-plus': -0.3,
   regenerate: -0.3,
   'aoe-immune': -0.25,
+  'debuff-immune-1': -0.2,
   'heal-aura': -0.25,
   'aura-armor': -0.3,
   'hex-weak': -0.2,

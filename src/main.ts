@@ -175,7 +175,7 @@ import {
 } from './core/draft.ts';
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { bindChatComposer } from './ui/chat-input.ts';
-import { battleStatusShell, detailCardHtml, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
+import { battleStatusShell, detailCardHtml, extraResourceSummary, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import type { PanelInput, PanelReport } from './ui/panel.ts';
 import { buildMatchReport, reportFileName, reportJson, reportSignature } from './core/report.ts';
 import type { LoggedAction, MatchReport } from './core/report.ts';
@@ -4110,7 +4110,13 @@ function updateDrawer(view: PlayerView): void {
   const readiness = compactUnit && myTurn() ? [reach.length ? '可移动' : '', targets.length || siege.length ? '可攻击' : ''].filter(Boolean) : [];
   const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
     : watching() || replay ? '全知视角 · 点棋盘查看详情'
-    : `${showBattleStatus() ? '' : `${view.state.players[me()].gold} 金 · `}${citiesOf(view.state, me()).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
+    : (() => {
+        const extra = showBattleStatus() ? '' : extraResourceSummary(view.state, me());
+        const resPrefix = showBattleStatus()
+          ? ''
+          : `${view.state.players[me()].gold} 金${extra ? ` · ${extra}` : ''} · `;
+        return `${resPrefix}${citiesOf(view.state, me()).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
+      })();
   drawerEl.dataset.expanded = String(drawerExpanded);
   drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));
   const desktopTitle = drawerEl.querySelector<HTMLElement>('[data-ref="desktop-title"]');

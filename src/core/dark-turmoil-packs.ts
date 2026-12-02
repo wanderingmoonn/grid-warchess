@@ -2307,6 +2307,7 @@ registerStatus({
   id: WEAKNESS,
   name: '虚弱',
   summary: '移动与攻击各降 30%。',
+  debuffTier: 2,
   modifyMove: (_s, _u, _val, move) => Math.max(1, Math.round(move * 0.7)),
   modifyAtk: (_s, _u, _val, atk) => Math.max(0, Math.round(atk * 0.7)),
 });
@@ -3074,6 +3075,7 @@ registerStatus({
   id: IMPERIAL_GAZE,
   name: '仙帝凝视',
   summary: '读过碑文的人：境界 +1，但三回合后必死。',
+  debuffTier: 3,
 });
 
 /**

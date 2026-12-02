@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>奇想美术精审 · 时代 1~3 全 59 单位</title>
+  <style>
+    :root {
+      --bg: #e7dfd0;
+      --surface: rgba(248, 243, 232, 0.96);
+      --ink: #241f19;
+      --muted: #685f52;
+      --border: rgba(74, 62, 46, 0.22);
+      --accent: #9f3d33;
+      --accent-ink: #faf5ea;
+      --shadow: 0 8px 24px rgba(34, 26, 16, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 30%, #f1eadb 0%, #ddd3bf 100%);
+      color: var(--ink);
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+    }
+
+    .app { display: flex; flex-direction: column; width: 100%; height: 100%; }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      padding: 8px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      z-index: 20;
+    }
+
+    .brand { display: flex; align-items: baseline; gap: 8px; margin-right: 4px; }
+    .brand h1 { margin: 0; font-size: 15px; font-weight: 800; }
+    .brand .sub { font-size: 11.5px; color: var(--muted); }
+
+    .ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px;
+      border-radius: 8px;
+      background: rgba(74, 62, 46, 0.07);
+      border: 1px solid rgba(74, 62, 46, 0.12);
+    }
+    .ctrl-label { font-size: 11px; color: var(--muted); padding: 0 4px 0 6px; user-select: none; }
+    .btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+      white-space: nowrap;
+    }
+    .btn:hover { background: rgba(74, 62, 46, 0.10); }
+    .btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+
+    .unit-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 5px;
+      padding: 6px 14px;
+      max-height: 92px;
+      overflow-y: auto;
+      background: rgba(244, 238, 226, 0.92);
+      border-bottom: 1px solid var(--border);
+    }
+    .unit-chip {
+      appearance: none;
+      border: 1px solid rgba(74, 62, 46, 0.18);
+      background: rgba(255, 252, 245, 0.85);
+      color: var(--ink);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+      white-space: nowrap;
+    }
+    .unit-chip:hover { background: rgba(74, 62, 46, 0.10); }
+    .unit-chip[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+    .unit-chip small { opacity: 0.78; font-weight: 500; margin-left: 4px; font-size: 10.5px; }
+
+    .split {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 0.96fr 1.18fr;
+      gap: 12px;
+      padding: 10px 14px 12px;
+    }
+
+    .pane {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: rgba(251, 248, 240, 0.84);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      background: rgba(74, 62, 46, 0.06);
+      border-bottom: 1px solid rgba(74, 62, 46, 0.14);
+      font-size: 12px;
+      font-weight: 700;
+      color: #2f2922;
+    }
+    .pane-sub { font-size: 11px; font-weight: 500; color: var(--muted); }
+
+    .studio-body {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.72) 0%, rgba(226, 222, 212, 0.55) 100%),
+        repeating-linear-gradient(0deg, rgba(60, 72, 82, 0.05) 0 1px, transparent 1px 28px),
+        repeating-linear-gradient(90deg, rgba(60, 72, 82, 0.05) 0 1px, transparent 1px 28px);
+    }
+    #studio-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .studio-notes {
+      padding: 8px 12px;
+      background: rgba(248, 244, 236, 0.94);
+      border-top: 1px solid rgba(74, 62, 46, 0.14);
+      font-size: 11.5px;
+      color: #463e34;
+      line-height: 1.5;
+    }
+    .studio-notes strong { color: #1f1a15; }
+
+    .board-body {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #eee7d7 0%, #dad0bc 100%);
+      user-select: none;
+      touch-action: none;
+      cursor: grab;
+    }
+    .board-body.is-dragging { cursor: grabbing; }
+    .stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      padding: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: center center;
+      will-change: transform;
+    }
+    #review-board {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      filter: drop-shadow(0 12px 24px rgba(34, 26, 16, 0.22));
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <h1 id="page-title">奇想美术精审 · 时代 2 全 20 单位</h1>
+        <span class="sub" id="page-sub">铁器链甲 / 荒兽骑兵 / 秘法召唤 / 兽人酋长英雄</span>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="时代切片">
+        <span class="ctrl-label">时代</span>
+        <button class="btn" data-era="1" aria-pressed="false">时代 1 (7)</button>
+        <button class="btn" data-era="2" aria-pressed="false">时代 2 (20)</button>
+        <button class="btn" data-era="3" aria-pressed="true">时代 3 (32)</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="阵营涂装">
+        <span class="ctrl-label">阵营</span>
+        <button class="btn" data-team="A" aria-pressed="true">红方</button>
+        <button class="btn" data-team="B" aria-pressed="false">蓝方</button>
+        <button class="btn" data-team="C" aria-pressed="false">绿方</button>
+        <button class="btn" data-team="D" aria-pressed="false">金方</button>
+        <button class="btn" data-team="DIM" aria-pressed="false">已行动</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="特写倍率">
+        <span class="ctrl-label">精审</span>
+        <button class="btn" data-studio="5.6" aria-pressed="false">5.6× 全身</button>
+        <button class="btn" data-studio="8.4" aria-pressed="true">8.4× 精审</button>
+        <button class="btn" data-studio="11.2" aria-pressed="false">11.2× 细节</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="实盘倍率">
+        <span class="ctrl-label">实盘</span>
+        <button class="btn" data-zoom="1" aria-pressed="true">1× 实战</button>
+        <button class="btn" data-zoom="1.4" aria-pressed="false">1.4× 中景</button>
+        <button class="btn" data-zoom="1.8" aria-pressed="false">1.8× 近景</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="视角旋转">
+        <span class="ctrl-label">沙盘</span>
+        <button class="btn" data-cam="left">左转 45°</button>
+        <button class="btn" data-cam="right">右转 45°</button>
+        <button class="btn" data-cam="reset">重置视角</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="朝向">
+        <button class="btn" id="flip-facing" aria-pressed="false">左右镜像</button>
+      </div>
+    </header>
+
+    <nav class="unit-strip" id="unit-strip" aria-label="选择精审单位"></nav>
+
+    <main class="split">
+      <section class="pane">
+        <div class="pane-head">
+          <span id="studio-title">高清单兵精审</span>
+          <span class="pane-sub" id="studio-sub">点击上方按钮或右侧沙盘单位即可切换特写</span>
+        </div>
+        <div class="studio-body">
+          <canvas id="studio-canvas"></canvas>
+        </div>
+        <div class="studio-notes" id="studio-notes"></div>
+      </section>
+
+      <section class="pane">
+        <div class="pane-head">
+          <span id="board-title">真实 3D 斜俯视沙盘总览（奇想时代 2 全 20 单位同屏对照）</span>
+          <span class="pane-sub">左/右键拖拽旋转俯仰 · 单击任意棋子联动左侧特写</span>
+        </div>
+        <div class="board-body" id="board-viewport">
+          <div class="stage" id="stage">
+            <canvas id="review-board"></canvas>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/src/prototypes/fantasy-units-review.ts"></script>
+</body>
+</html>

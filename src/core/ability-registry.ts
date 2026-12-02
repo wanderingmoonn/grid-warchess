@@ -145,6 +145,15 @@ export function hasFlag(
   return hooksFor(def, extra).some((h) => h[flag] === true);
 }
 
+/** 此单位可免疫的最高负面状态等级（0 = 不免疫） */
+export function immuneDebuffTierOf(def: UnitTypeDef | undefined, extra?: string[]): number {
+  let max = 0;
+  for (const h of hooksFor(def, extra)) {
+    if (h.immuneDebuffTier && h.immuneDebuffTier > max) max = h.immuneDebuffTier;
+  }
+  return max;
+}
+
 /** 带时机的钩子字段名 */
 export type StagedKey =
   | 'statAttack'

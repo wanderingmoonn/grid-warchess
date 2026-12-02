@@ -16,6 +16,9 @@ import { ERA3_UNIT_SPECS } from './angled-units-era3.ts';
 import { ERA4_UNIT_SPECS } from './angled-units-era4.ts';
 import { ERA5_UNIT_SPECS } from './angled-units-era5.ts';
 import { ERA6_UNIT_SPECS } from './angled-units-era6.ts';
+import { ERA7_UNIT_SPECS } from './angled-units-era7.ts';
+import { FANTASY_UNIT_SPECS } from './angled-units-fantasy.ts';
+import { SDEX_MECHA_FRAME_SPECS } from './angled-units-mecha-frames.ts';
 
 export interface AngledUnitPaintOpts {
   typeId: string;
@@ -37,6 +40,12 @@ export interface AngledUnitPaintOpts {
   y: number;
   /** 朝向：1 = 面向右前，-1 = 面向左前 */
   facing: 1 | -1;
+  /** 时代 7/8 装甲素体当前装配的模块 id 列表 */
+  modules?: readonly string[];
+  /** 供电不足或过载停机时处于断电状态的模块 id 集合 */
+  offlineModules?: ReadonlySet<string>;
+  /** 占格边长（默认 1，「塔」等重型平台为 2） */
+  footprint?: number;
 }
 
 export interface TeamClothPalette {
@@ -106,6 +115,9 @@ const BUILTIN_UNIT_SPECS = {
   ...ERA4_UNIT_SPECS,
   ...ERA5_UNIT_SPECS,
   ...ERA6_UNIT_SPECS,
+  ...ERA7_UNIT_SPECS,
+  ...SDEX_MECHA_FRAME_SPECS,
+  ...FANTASY_UNIT_SPECS,
 };
 const customPainters = new Map<string, AngledUnitPainter>();
 
@@ -394,12 +406,17 @@ export function paintAngledUnit(
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  // 1. 克制的桌面战棋脚底阵营/选中/受击光环（水上单位由自身水纹承载，避免陆地环违和）
+  // 1. 克制的桌面战棋脚底阵营/选中/受击光环（水上单位由自身水纹承载；空中单位将定位环投落至正下方地格）
   if (!spec?.waterUnit) {
     const baseRx = spec?.ringRx ?? 9.8;
     const baseRy = spec?.ringRy ?? 4.2;
+    const ringY = opts.airborne ? 10.2 : 0.6;
+    ctx.save();
+    if (opts.airborne && !selected && !target) {
+      ctx.setLineDash([3.2, 2.2]);
+    }
     ctx.beginPath();
-    ctx.ellipse(0, 0.6, selected || target ? baseRx + 1.6 : baseRx, selected || target ? baseRy + 0.8 : baseRy, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, ringY, selected || target ? baseRx + 1.6 : baseRx, selected || target ? baseRy + 0.8 : baseRy, 0, 0, Math.PI * 2);
     ctx.fillStyle = selected
       ? 'rgba(210, 236, 248, 0.58)'
       : target
@@ -407,8 +424,9 @@ export function paintAngledUnit(
         : pal.ringFill;
     ctx.fill();
     ctx.strokeStyle = selected ? '#1f6c96' : target ? '#c4322b' : pal.ring;
-    ctx.lineWidth = selected || target ? 1.85 : 1.05;
+    ctx.lineWidth = selected || target ? 1.85 : opts.airborne ? 1.0 : 1.05;
     ctx.stroke();
+    ctx.restore();
   }
 
   // 2. 单位主体（民兵保持已定稿 v2 双人征召兵，时代 1/2 其余兵种与建筑走 BUILTIN_UNIT_SPECS）
@@ -437,6 +455,7 @@ export function paintAngledUnit(
 
   // 3. 受击目标红色角标准星
   const topEdge = -(spec?.hitTop ?? 27) + 0.5;
+  const bracketHalfW = Math.max(13.2, (spec?.ringRx ?? 13) + 0.5);
   if (target) {
     ctx.strokeStyle = '#c4322b';
     ctx.lineWidth = 1.5;
@@ -448,14 +467,14 @@ export function paintAngledUnit(
       ctx.lineTo(cx + sx * 4.8, cy);
       ctx.stroke();
     };
-    drawCorner(-13.2, topEdge, 1, 1);
-    drawCorner(13.2, topEdge, -1, 1);
-    drawCorner(-13.2, 3.2, 1, -1);
-    drawCorner(13.2, 3.2, -1, -1);
+    drawCorner(-bracketHalfW, topEdge, 1, 1);
+    drawCorner(bracketHalfW, topEdge, -1, 1);
+    drawCorner(-bracketHalfW, 3.2, 1, -1);
+    drawCorner(bracketHalfW, 3.2, -1, -1);
   }
 
   // 4. 纤细战术血条 + 额外护盾条 + 己方可行动状态点（始终正立）
-  const barW = 19;
+  const barW = (opts.footprint ?? 1) > 1 ? 30 : 19;
   const barH = 2.6;
   const barX = -barW / 2;
   const barY = spec?.barY ?? 4.4;
@@ -488,7 +507,7 @@ export function paintAngledUnit(
 
   ctx.restore();
 
-  const hw = 13 * scale;
+  const hw = Math.max(13, spec?.ringRx ?? 13) * scale;
   const hTop = (spec?.hitTop ?? 27) * scale;
   const hBot = ((spec?.barY ?? 4.4) + 2.8) * scale;
   return [

@@ -1,5 +1,6 @@
 import { bridgeAt } from '../core/bridges.ts';
 import { cityTiles, isAirborne } from '../core/rules.ts';
+import { offlineModules } from '../core/armor.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardUi } from './board.ts';
@@ -4666,6 +4667,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
         x,
         y,
         facing: unit.owner === 'B' || unit.owner === 'D' ? -1 : 1,
+        modules: unit.modules,
+        offlineModules: unit.modules?.length ? offlineModules(state, unit) : undefined,
+        footprint: def.footprint,
       });
       if (trackHit) faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly });
       return;
