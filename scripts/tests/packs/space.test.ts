@@ -1884,8 +1884,12 @@ test('遥感模块 → 制导：每座让所有导弹移动力 +1，没人值守
    */
   cur.unitTypes[MISSILE_CLUSTER_ID] = MISSILE_CLUSTER;
   const missile = place2(cur, 'A', MISSILE_CLUSTER_ID, 10, 10);
+  /*
+   * 不钉具体是几（那是平衡值）：只取"这个兵自己的移动力"当前是多少，
+   * 后面每一步都和它比。
+   */
   const base = movePower(cur, missile);
-  assert.equal(base, 8, '没有遥感时就是兵种自己的 8');
+  assert.ok(base > 0, '前提：导弹自己走得动');
 
   /*
    * 每座遥感吃 10 电：核心舱自带 10，装一座就满了。所以先补一块太阳能，
@@ -1915,7 +1919,7 @@ test('遥感模块 → 制导：每座让所有导弹移动力 +1，没人值守
 
   // 非导弹兵不受影响：这条加成只认「导弹类」
   const other = place2(cur, 'A', 'militia', 11, 11);
-  assert.equal(movePower(cur, other), 2, '民兵的移动力还是 2');
+  assert.equal(movePower(cur, other), movePower(st.state, place2(st.state, 'A', 'militia', 12, 12)), '民兵的移动力不受制导影响');
 });
 
 test('导弹类：活过寿命也自毁（也会炸）', () => {

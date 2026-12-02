@@ -51,29 +51,32 @@ export const MISSILE_HOMING_PER = 1;
 export const MISSILE_HOMING_CAP = 10;
 
 /**
- * 各种导弹的寿命（**自己的回合数，含出生那一回合**）。
+ * 导弹寿命的键名（写在兵种的 `traits` 里）。
  *
- * 为什么放在这里而不是兵种字段上：`UnitTypeDef` 是核心文件，
- * 往里加一个 `missileLife` 等于让核心认识"导弹"这个词——
- * 而核心根本不知道导弹是什么，它只认识攻击、移动、层。
- * 寿命是「导弹类」这条能力自己的参数，就该跟着能力走。
- *
- * 四种导弹寿命不同，所以按兵种 id 查表；表之外的一律按默认值。
+ * 为什么用 `traits` 而不是单开一张表，也不用核心字段：
+ *   · **不能是核心字段**（`missileLife?: number`）——那等于让核心认识"导弹"，
+ *     而核心只认识攻击、移动、层；
+ *   · **也不该是一张 `Record<兵种 id, 数值>`**——寿命是"这个兵"的属性，
+ *     和血量、攻击、射程写在一起最好读；单开一张表意味着改一个兵要跳两个文件，
+ *     而且新加一枚导弹时忘了登记不会报错，只会静默用默认值。
+ *   `traits` 就是核心给扩展准备的那个透传袋子（见 `types.ts` 的说明）。
  */
-const MISSILE_LIFE: Record<string, number> = {
-  [MISSILE_CLUSTER_ID]: 4,
-  [MISSILE_CRUISE_ID]: 6,
-  [MISSILE_BALLISTIC_ID]: 3,
-  [MISSILE_INTERCEPT_ID]: 3,
-};
+export const MISSILE_LIFE_KEY = 'space:missileLife';
 
-/** 表里没写的导弹能活几回合（加新导弹时忘了登记也不会一来就死） */
-const MISSILE_LIFE_DEFAULT = 3;
+/** 没写寿命的导弹能活几回合（加新导弹时忘了填也不会一来就死） */
+export const MISSILE_LIFE_DEFAULT = 3;
 
-/** 这个兵种的导弹寿命（不是导弹类返回 0） */
-export function missileLifeOf(typeId: string, def?: UnitTypeDef): number {
+/**
+ * 这个兵种的导弹寿命。**不是导弹类返回 0**（0 = 不会因为年龄死）。
+ *
+ * `def` 缺省时按"是导弹"处理：调用方手里只有 id 的场合（老存档里兵种表可能还没补齐）
+ * 也拿得到数字，而不会因为查不到定义就把导弹当成永生的。
+ */
+export function missileLifeOf(def?: UnitTypeDef, typeId?: string): number {
   if (def && !def.abilities?.includes('missile')) return 0;
-  return MISSILE_LIFE[typeId] ?? MISSILE_LIFE_DEFAULT;
+  if (!def && !typeId) return 0;
+  const raw = def?.traits?.[MISSILE_LIFE_KEY];
+  return typeof raw === 'number' ? raw : MISSILE_LIFE_DEFAULT;
 }
 
 /** 门控：这些兵要「信息化」在，才进兵种表（见 setup.ts 的 expansionUnitsFor） */
@@ -86,26 +89,19 @@ export const MISSILE_CLUSTER: UnitTypeDef = {
   era: 6,
   category: 'combat',
   cost: 300,
-  /*
-   * 移速 8：和时代 6 的无人机、武装直升机同档（喷气机 12、地面 2~3）。
-   */
-  move: 8,
-  /** 一发 24：单发不高，避免"一发秒掉重甲"，总量靠三发堆 */
+  move: 7,
   atk: 24,
-  /** 甲 2 / 血 40：挨不了一发重型防空，挨得了流弹 */
   armor: 2,
   maxHp: 40,
-  /** 射程 3：必须飞到脸上。这是它和炮最本质的区别 */
   range: 3,
   vision: 5,
-  /** 三发 = 集束 */
   burst: 3,
   splash:2,
   layer: 'air',
   flight: true,
-  // 只有发射井造得出来，城市产线不列它
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
+  traits: { [MISSILE_LIFE_KEY]: 4 },
   abilities: ['missile'],
 };
 
@@ -116,7 +112,7 @@ export const MISSILE_CRUISE: UnitTypeDef = {
   era: 6,
   category: 'combat',
   cost: 360,
-  move: 9,
+  move: 8,
   atk: 90,
   armor: 2,
   maxHp: 40,
@@ -127,6 +123,7 @@ export const MISSILE_CRUISE: UnitTypeDef = {
   flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
+  traits: { [MISSILE_LIFE_KEY]: 6 },
   abilities: ['missile'],
 };
 
@@ -137,7 +134,7 @@ export const MISSILE_BALLISTIC: UnitTypeDef = {
   era: 6,
   category: 'combat',
   cost: 420,
-  move: 11,
+  move: 10,
   atk: 100,
   armor: 3,
   maxHp: 45,
@@ -148,6 +145,7 @@ export const MISSILE_BALLISTIC: UnitTypeDef = {
   bio: false,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
+  traits: { [MISSILE_LIFE_KEY]: 3 },
   abilities: ['missile'],
 };
 
@@ -158,17 +156,18 @@ export const MISSILE_INTERCEPT: UnitTypeDef = {
   era: 6,
   category: 'combat',
   cost: 320,
-  move: 5,
+  move: 4,
   atk: 25,
   armor: 2,
   maxHp: 35,
   range: 10,
-  vision: 8,
-  burst: 2,
+  vision: 4,
+  burst: 3,
   layer: 'air',
   flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
+  traits: { [MISSILE_LIFE_KEY]: 3 },
   abilities: ['missile'],
 };
 
@@ -248,7 +247,7 @@ export function isMissile(def: UnitTypeDef | undefined): boolean {
 export const MISSILE_LINES = [
   '导弹类：一回合里动过手，回合末自毁；打完收场的那一次**不殉爆**。',
   '被击落（不是自己收场）时，对脚下那一格炸一次，不分敌我。',
-  `寿命 ${MISSILE_LIFE[MISSILE_CLUSTER_ID]} 个自己的回合，到点自毁并殉爆。`,
+  `寿命 ${missileLifeOf(MISSILE_CLUSTER)} 个自己的回合，到点自毁并殉爆。`,
   '不跨图：只在本方所在的那张图上飞。',
 ];
 
@@ -346,7 +345,7 @@ export const MISSILE_ABILITY: AbilityDef = {
               c.hurt(c.self, c.self.hp);
               return;
             }
-            const life = missileLifeOf(c.self.type, def);
+            const life = missileLifeOf(def, c.self.type);
             if (life > 0 && age >= life) {
               c.api.pushLog(c.state, c.self.owner, `${def.name} 燃料耗尽，自毁`);
               c.hurt(c.self, c.self.hp);

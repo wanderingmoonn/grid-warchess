@@ -493,7 +493,7 @@ export const SPACE_AGE: Expansion = {
         if (!def?.abilities?.includes(MISSILE_ABILITY.id)) continue;
         const fired = firedTurnOf(u) === firedTurn;
         const age = state.turn - (u.bornTurn ?? state.turn);
-        const life = missileLifeOf(u.type, def);
+        const life = missileLifeOf(def, u.type);
         const expired = life > 0 && age >= life;
         if (!fired && !expired) continue;
         // 先写战报再扣血：后面那一步会把人清掉
