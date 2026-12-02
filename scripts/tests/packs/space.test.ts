@@ -56,8 +56,7 @@ import {
   STATION_THRUSTER_ID,
   STATION_ARMOR_ID,
   STATION_CANNON_ID,
-  STATION_DOCK_ID,
-  STATION_LAUNCH_ID,
+  STATION_HATCH_ID,
   DOCK_CAPACITY,
   LANDING_PAD_ID,
   RUIN_TURNS,
@@ -255,13 +254,13 @@ test('发射井：装一个单位、一炮送上头顶的空间站，每回合 1
    * 后面读到的全是旧局面。
    */
   const boxId = box.id;
-  const tooEarly = run({ type: 'UNIT_ACTION', unitId: boxId, actionId: 'station:unload:0' });
+  const tooEarly = run({ type: 'UNIT_ACTION', unitId: boxId, actionId: 'station:unpack:0:0' });
   assert.equal(tooEarly.ok, false, '刚进舱这一回合卸不下来');
 
   // 过一轮再卸：人就落到甲板上了
   run({ type: 'END_TURN' });
   run({ type: 'END_TURN' });
-  const unload = run({ type: 'UNIT_ACTION', unitId: boxId, actionId: 'station:unload:0' });
+  const unload = run({ type: 'UNIT_ACTION', unitId: boxId, actionId: 'station:unpack:0:0' });
   assert.ok(unload.ok, unload.ok ? '' : unload.reason);
   const landed = cur.units.find((u) => u.id === pax.id);
   assert.ok(landed, '卸完之后人该在场上');
@@ -986,8 +985,8 @@ function build(
     'station-build-comm': STATION_COMM_ID,
     'station-build-cannon': STATION_CANNON_ID,
     'station-build-armor': STATION_ARMOR_ID,
-    'station-build-launch': STATION_LAUNCH_ID,
-    'station-build-dock': STATION_DOCK_ID,
+    'station-build-launch': STATION_HATCH_ID,
+    'station-build-dock': STATION_HATCH_ID,
   };
   const typeId = SKILL_TO_TYPE[skillId] ?? skillId;
   const r = applyAction(st, { type: 'BUILD', unitId: coreId, unitType: typeId, x, y });
@@ -2077,6 +2076,91 @@ test('月球建筑：质量投射的溅射半径 3，只打敌人', () => {
   assert.ok(allyAfter && allyAfter.hp === allyHp, '友军不吃自己的溅射');
 });
 
+console.log('\n太空：舱口（出舱口 + 入舱口合并）');
+
+test('舱口：进出都走同一个口，两个老 id 被迁过来', () => {
+  /*
+   * 2026-12-02 用户定：出舱口和入舱口没必要两个，合并成「舱口」。
+   *
+   * 兵种表里只剩 `station-hatch`，但两个老 id 在**判定**上仍然认
+   * （老存档里可能还有它们）；并且开局会把它们**就地改成新 id**——
+   * 存档存的是兵种 id，不迁移的话老存档读进来会得到"查不到定义的单位"。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.ok(s.unitTypes[STATION_HATCH_ID], '新 id 要在兵种表里');
+  assert.equal(s.unitTypes['station-launch'], undefined, '老 id 不再单独存在');
+  assert.equal(s.unitTypes['station-dock'], undefined, '老 id 不再单独存在');
+
+  // 手搓一个"老存档"：场上有旧 id 的单位，还带着舱里缓存的人
+  const st = openStation();
+  const cur = st.state;
+  const board = st.board;
+  // 直接塞一个旧 id 的单位（`putOnBoard` 会先查兵种表，而旧 id 已经不在表里了）
+  const legacy: Unit = {
+    id: 'legacy-dock', type: 'station-dock', owner: 'A', x: 1, y: 1, hp: 60, kills: 0,
+    moved: false, acted: false, board,
+  };
+  cur.units.push(legacy);
+  legacy.custom = { cargo: [{ unit: { id: 'cached-1', type: 'militia', owner: 'A', x: 0, y: 0, hp: 20, kills: 0, moved: true, acted: true }, arrivedTurn: 0 }] };
+  // 重新跑一次开局钩子（迁移就挂在那里）
+  for (const e of activeExpansions(cur)) e.hooks.onMatchStart?.({ state: cur } as never);
+
+  const migrated = cur.units.find((u) => u.id === legacy.id)!;
+  assert.equal(migrated.type, STATION_HATCH_ID, '旧 id 要就地迁成舱口');
+  assert.equal((migrated.custom?.cargo as unknown[]).length, 1, '舱里缓存的人不能丢');
+});
+
+test('舱口：火箭货舱在舱口里按人卸，一个一个来', () => {
+  /*
+   * 用户 2026-12-02 晚："一次卸完不行，舱口旁边最多 4 格"。
+   * 现在每人在面板上占一个按钮，卸谁、卸到哪，玩家自己定。
+   */
+  const st = openStation();
+  let cur = st.state;
+  const board = st.board;
+  const hatch = putOnBoard(cur, board, 'A', STATION_HATCH_ID, 2, 2);
+  // 旁边铺三格空甲板
+  pave(cur, board, [[2, 1], [3, 2], [2, 3], [1, 2]]);
+
+  // 塞一个装着 3 个人的火箭货舱（比"旁边 4 格"少一个，正好能全卸）
+  const pax = ['a', 'b', 'c'].map((id) => ({
+    id, type: 'militia', owner: 'A' as const, x: 0, y: 0, hp: 20, kills: 0, moved: true, acted: true,
+  }));
+  hatch.custom = {
+    cargo: [{
+      unit: { id: 'pack1', type: 'rocket_silo', owner: 'A', x: 2, y: 2, hp: 1, kills: 0, moved: true, acted: true, board, cargo: pax },
+      arrivedTurn: -1,
+      isPack: true,
+    }],
+  };
+  cur.current = 'A';
+
+  const acts = (state: GameState, u: Unit) =>
+    activeExpansions(state)
+      .flatMap((e) => e.hooks.unitActions?.({ state, unit: u, viewer: 'A' }) ?? []);
+  const opts = acts(cur, hatch);
+  const unloadBtns = opts.filter((o) => o.id.startsWith('station:unpack:'));
+  assert.equal(unloadBtns.length, 3, '三个人就该有三个按钮（一人一个，能选卸谁）');
+
+  // 卸第一个：只下来一个人，另外两个还在货舱里
+  const r1 = applyAction(cur, { type: 'UNIT_ACTION', unitId: hatch.id, actionId: 'station:unpack:0:0' });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  cur = r1.state;
+  assert.equal(cur.units.some((u) => u.id === 'a'), true, 'a 下来了');
+  assert.equal(cur.units.some((u) => u.id === 'b'), false, 'b 还在货舱里');
+  const pack1 = (cur.units.find((u) => u.id === hatch.id)!.custom?.cargo as Array<{ unit: Unit }>)[0]!;
+  assert.equal(pack1.unit.cargo!.length, 2, '货舱里剩两个人');
+
+  // 全部卸完：那条 cargo 消失，容器变空（下一趟火箭能进）
+  for (let i = 0; i < 2; i += 1) {
+    const r = applyAction(cur, { type: 'UNIT_ACTION', unitId: hatch.id, actionId: 'station:unpack:0:0' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    cur = r.state;
+  }
+  const left = (cur.units.find((u) => u.id === hatch.id)!.custom?.cargo as unknown[]) ?? [];
+  assert.equal(left.length, 0, '卸完之后容器就是空的');
+});
+
 console.log('\n太空：导弹');
 
 test('导弹兵种：只有同时开太空时代与信息化才进场', () => {
@@ -2469,11 +2553,11 @@ test('出舱口 / 入舱口：送过去当回合不能卸，下一回合卸在�
 
   pave(cur, a1, [[1, 1], [3, 3], [3, 2]]);
   putOnBoard(cur, a1, 'A', STATION_SOLAR_ID, 1, 1);
-  const port = putOnBoard(cur, a1, 'A', STATION_LAUNCH_ID, 3, 3);
+  const port = putOnBoard(cur, a1, 'A', STATION_HATCH_ID, 3, 3);
   const marine = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 2);
 
   const a2 = addStation(cur, node, 'A', '二号站');
-  const dock = putOnBoard(cur, a2.board, 'A', STATION_DOCK_ID, 2, 2);
+  const dock = putOnBoard(cur, a2.board, 'A', STATION_HATCH_ID, 2, 2);
 
   const offers = launchActions(cur, port);
   const toDock = offers.find((o) => o.id.includes(':dock:'));
@@ -2520,7 +2604,7 @@ test('出舱口：送进敌方破口＝登船；入舱口满了拒收', () => {
 
   pave(cur, a1, [[1, 1], [3, 3], [2, 3]]);
   putOnBoard(cur, a1, 'A', STATION_SOLAR_ID, 1, 1);
-  const port = putOnBoard(cur, a1, 'A', STATION_LAUNCH_ID, 3, 3);
+  const port = putOnBoard(cur, a1, 'A', STATION_HATCH_ID, 3, 3);
   const marine = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 2, 3);
 
   // 敌方站：一格破口
@@ -2549,7 +2633,7 @@ test('出舱口：送进敌方破口＝登船；入舱口满了拒收', () => {
 
   // 入舱口满了拒收
   const s2 = addStation(cur, node, 'A', '二号站');
-  const dock = putOnBoard(cur, s2.board, 'A', STATION_DOCK_ID, 2, 2);
+  const dock = putOnBoard(cur, s2.board, 'A', STATION_HATCH_ID, 2, 2);
   dock.custom = {
     cargo: Array.from({ length: DOCK_CAPACITY }, (_, i) => ({ unit: { ...marine, id: `stuffed-${i}` }, arrivedTurn: 0 })),
   };
@@ -2572,7 +2656,7 @@ test('出舱口：第三个目的地——降落到所在轨道的星球', () =>
   const a1 = st.board;
   pave(cur, a1, [[1, 1], [3, 3], [3, 2]]);
   putOnBoard(cur, a1, 'A', STATION_SOLAR_ID, 1, 1);
-  const port = putOnBoard(cur, a1, 'A', STATION_LAUNCH_ID, 3, 3);
+  const port = putOnBoard(cur, a1, 'A', STATION_HATCH_ID, 3, 3);
   const marine = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 2);
 
   const land = launchActions(cur, port).find((o) => o.id.endsWith(':land'));
@@ -2600,7 +2684,7 @@ test('接驳站：降落改在它旁边；每颗星球每方只能有一座', ()
   const a1 = st.board;
   pave(cur, a1, [[1, 1], [3, 3], [3, 2]]);
   putOnBoard(cur, a1, 'A', STATION_SOLAR_ID, 1, 1);
-  const port = putOnBoard(cur, a1, 'A', STATION_LAUNCH_ID, 3, 3);
+  const port = putOnBoard(cur, a1, 'A', STATION_HATCH_ID, 3, 3);
   const marine = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 2);
 
   // 地球上的接驳站（2×2，摆在 (3,3)）

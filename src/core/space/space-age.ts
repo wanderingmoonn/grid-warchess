@@ -38,10 +38,11 @@ import {
   STATION_CANNON,
   STATION_CANNON_ID,
   STATION_COMM,
-  STATION_DOCK,
-  STATION_DOCK_ID,
-  STATION_LAUNCH,
+  STATION_HATCH,
+  isHatch,
+  STATION_HATCH_ID,
   STATION_LAUNCH_ID,
+  STATION_DOCK_ID,
   STATION_LAB_GRAVITY,
   STATION_LAB_MATERIAL,
   STATION_LIFE,
@@ -129,6 +130,7 @@ import {
   settlementRazed,
 } from './settlement.ts';
 import { PLAYER_ORDER } from '../types.ts';
+import type { GameState } from '../types.ts';
 import { ASTRONAUT } from './astronaut.ts';
 import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
@@ -143,6 +145,24 @@ import { tickTransit, transitCountOf } from './transit.ts';
  * 判据是"时代够、而且本来就带 `builds`"：这样以后新增的六代、七代工程队
  * 自动也会盖，不用回来改这里。
  */
+/**
+ * 老存档里的「出舱口」「入舱口」→ 合并后的「舱口」（2026-12-02）。
+ *
+ * 存档里存的是**兵种 id**，而合并时那两个 id 已经从兵种表里拿掉了。
+ * 不迁移的话，老存档读进来会得到"查不到定义的单位"——名字空白、面板空、
+ * 而且 `utype()` 兜底出来的定义什么都不是。
+ *
+ * 迁移只改 `type`：坐标、血量、`custom.cargo`（舱里缓存的人）全部保留，
+ * 所以读档之后那座站上的人一个都不会丢。
+ */
+function migrateHatches(state: GameState): void {
+  if (!state.unitTypes[STATION_HATCH_ID]) return;
+  for (const u of state.units) {
+    if (u.type !== STATION_LAUNCH_ID && u.type !== STATION_DOCK_ID) continue;
+    u.type = STATION_HATCH_ID;
+  }
+}
+
 function teachBuilders(state: { unitTypes: Record<string, { category: string; era?: number; builds?: string[] }> }): void {
   /*
    * 三款分代井（2026-12-02）也走这一条：**按每座井自己的时代**逐条判，
@@ -202,7 +222,7 @@ export const SPACE_AGE: Expansion = {
       + '<b>高级的反而占地小</b>——高级靠紧凑换运力，重型靠占地换货舱。'
       + '每座井的发射次数、装载量、太空建设折扣都写在它自己的属性里，<b>各算各的</b>。',
     '<b>到站要先卸货</b>：火箭不是把人放到甲板上，而是<b>整舱停进一个容器</b>——'
-      + '核心舱或入舱口。<b>一个容器只收一个火箭货舱</b>，所以能送多少人由'
+      + '核心舱或舱口。<b>一个容器只收一个火箭货舱</b>，所以能送多少人由'
       + '"站上有几个空容器"决定，不是由井装多少决定。'
       + '停在容器里的货舱要在它的面板上点「卸下火箭货舱」，一次全卸；'
       + '甲板放不下就不许卸。没卸掉之前，下一趟火箭飞不进来。',
@@ -308,15 +328,20 @@ export const SPACE_AGE: Expansion = {
     '<b>太空装甲</b>：不吃电，血厚甲硬（生命 180 / 护甲 14）。它的作用很朴素——'
       + '<b>它站在那儿</b>：机械臂选中的格子上只要有东西，就剪那个东西。'
       + '所以把装甲铺在要保住的甲板上，机械臂就只能剪在它身上。它自己那格甲板也不会被剪烂。',
-    '<b>出舱口</b>：把一个<b>相邻</b>的单位打出去，送到同一轨道上：'
-      + '<b>我方空间站的入舱口</b>（有空位时），或<b>敌方空间站的破损舱段</b>（就是登船）。'
-      + '每座出舱口每回合 1 次。送进破口的人当回合不能动；送进入舱口的人要等一回合才能卸下来。'
-      + '舱段（建筑）不能装进舱门——只有人过得去。',
-    '<b>入舱口</b>：接收同轨道我方出舱口送来的人，最多<b>缓存 3 个</b>，'
+    '<b>舱口</b>：<b>一个口，进也走它、出也走它</b>（原来分「出舱口」「入舱口」两个建筑，'
+      + '2026-12-02 合并）。两件事每回合各一次：',
+    '　· <b>送出去</b>：把一个<b>相邻</b>的单位送到同一轨道上——'
+      + '<b>我方空间站的舱口</b>（有空位时），或<b>敌方空间站的破损舱段</b>（就是登船）。'
+      + '送进破口的人当回合不能动；送进我方舱口的人要等一回合才能卸下来。'
+      + '舱段（建筑）过不去，只有人过得去。',
+    '　· <b>收进来</b>：同轨道我方舱口送来的人先存在这里，最多<b>缓存 3 个</b>，'
       + '满了就拒绝进入。缓存的人不在棋盘上——看不见、打不到、也不吃外空环境，'
       + '要让他们干活，得点「卸下」放到隔壁的空甲板上（旁边没空位就下不来）。'
-      + '舱门被打掉时，里面的人也一起没了。',
-    '<b>降落到星球</b>：出舱口的第三个目的地是<b>所在轨道对应的那颗星球</b>——'
+      + '舱口被打掉时，里面的人也一起没了。',
+    '<b>火箭货舱怎么卸</b>：火箭到了站会整舱停进一个容器（核心舱或舱口），'
+      + '卸的时候<b>一个一个来</b>——面板上每个乘客一个按钮，想先放谁、放哪格，你自己定。'
+      + '旁边没空位就先留着，剩下的下次再卸。全卸完了容器才空出来，下一趟火箭才进得来。',
+    '<b>降落到星球</b>：舱口的另一个目的地是<b>所在轨道对应的那颗星球</b>——'
       + '地球轨道上就跳回地球，月球轨道上就跳上月球。默认落在<b>图的正中央</b>'
       + '（城里、水里、被人占着的格子会把它挤到旁边的空地）。降落的人当回合不能动，'
       + '和登船同一口径。',
@@ -366,8 +391,7 @@ export const SPACE_AGE: Expansion = {
     STATION_COMM,
     STATION_CANNON,
     STATION_ARMOR,
-    STATION_LAUNCH,
-    STATION_DOCK,
+      STATION_HATCH,
     LANDING_PAD,
   ],
   hooks: {
@@ -566,6 +590,8 @@ export const SPACE_AGE: Expansion = {
     },
 
     onMatchStart: ({ state }) => {
+      // 老存档里的出舱口 / 入舱口就地改成合并后的「舱口」
+      migrateHatches(state);
       // 会盖房的人先学会盖井（没开太空包的局连这个类型都没有，见上面）
       teachBuilders(state);
       /*
@@ -730,13 +756,17 @@ export const SPACE_AGE: Expansion = {
         return [...out, ...dockActions(state, unit)];
       }
       if (unit.type === STATION_CANNON_ID) return cannonActions(state, unit);
-      if (unit.type === STATION_LAUNCH_ID) return launchActions(state, unit);
+      /*
+       * 舱口：一个口，进出都在这里（2026-12-02 由出舱口 + 入舱口合并）。
+       * 两组按钮一起给——"送出去"和"卸下来"本来就是同一个门的两件事。
+       */
+      if (isHatch(unit.type)) return [...launchActions(state, unit), ...dockActions(state, unit)];
       /*
        * 核心舱和入舱口都是**容器**（火箭到站停在这里），都要有「卸下火箭货舱」。
        * 核心舱自己那两个技能（扩建 / 观测）在 `skills` 里，不冲突——
        * 这里是"单位动作"，和技能是两套按钮。
        */
-      if (unit.type === STATION_DOCK_ID || unit.type === STATION_CORE_ID) {
+      if (unit.type === STATION_CORE_ID) {
         return dockActions(state, unit);
       }
 
@@ -806,6 +836,7 @@ export const SPACE_AGE: Expansion = {
         actionId.startsWith('station:aim:')
         || actionId.startsWith('station:launch:')
         || actionId.startsWith('station:unload:')
+        || actionId.startsWith('station:unpack:')
         || actionId === 'station:salvage'
         || actionId === 'station:scuttle'
       ) {
