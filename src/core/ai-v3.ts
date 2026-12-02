@@ -1,5 +1,6 @@
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
-import { boardIdOf } from './board.ts';
+import { boardIdOf, boardOf, EARTH } from './board.ts';
+import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
 /**
  * ⚠️ **实验 AI（v3，目标状态机）—— 老 AI 的完整副本，2026-11-21 fork。**
  *
@@ -78,8 +79,6 @@ import {
   effectiveRangeAgainst,
   heroBlocked,
   heroSkillsOf,
-  idx,
-  inBounds,
   incomeOf,
   incomeResOf,
   ordersOf,
@@ -96,14 +95,12 @@ import {
   siegeTargets,
   stepCostBetween,
   produceAt,
-  tileAt,
   underConstruction,
-  unitAt,
   unitYield,
   unitsOf,
+  unitAtOn,
   upgradeCostOf,
   utype,
-  xyOf,
   sameTeam,
 } from './rules.ts';
 import {
@@ -605,7 +602,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
     }
     // 连敌人都没看见（迷雾里）：按"到战场中央的距离"算，至少不是无穷远
     if (!Number.isFinite(focusDist)) {
-      const c = { x: Math.floor((s.w - 1) / 2), y: Math.floor((s.h - 1) / 2) };
+      const c = { x: Math.floor((boardOf(s, EARTH).w - 1) / 2), y: Math.floor((boardOf(s, EARTH).h - 1) / 2) };
       for (const u of myCombat) focusDist = Math.min(focusDist, distance(u, c));
     }
   } else {
@@ -832,7 +829,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
   // 留出一个回合给新生产者离开产兵格，避免一次正常采购就反向增援危城。
   const withdrawal = doom ? myCities.find(c => c.id===doom.id) : sacrifice?.city;
   const fallback = myCities.filter(c => c.id!==withdrawal?.id).find(c =>
-    foeCombat.every(u => distToCity(u,c)>effectiveRangeAgainst(s,u,tileAt(s,c.x,c.y))+2));
+    foeCombat.every(u => distToCity(u,c)>effectiveRangeAgainst(s,u,tileAtOn(s, EARTH,c.x,c.y))+2));
   const localPower = (us: Unit[], city: City) => us.filter(u => distToCity(u,city)<=5)
     .reduce((n,u) => n+unitValue(s,u)*u.hp/Math.max(1,def(u).maxHp),0);
   const doomedObject = myCities.find(c => c.id===doom?.id);
@@ -843,7 +840,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
     cities: s.cities.map(c => c.id === withdrawal.id ? { ...c, ruined: true } : c),
     // 已暴露在敌军附近的生产者不计入可保障收入。
     units: s.units.filter(u => u.owner !== me || economicYield(def(u)) === 0 ||
-      foeCombat.every(e => distance(u,e) > effectiveRangeAgainst(s,e,tileAt(s,u.x,u.y))+2)),
+      foeCombat.every(e => distance(u,e) > effectiveRangeAgainst(s,e,tileAtOn(s, EARTH,u.x,u.y))+2)),
   } : s;
   const retainedIncome = incomeResOf(retainedState,me);
   const canFund = (cost: ResourceCost) => Object.entries(cost).every(([id,n]) =>
@@ -918,7 +915,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
 
 /** 经济单位站在 (x,y) 能赚多少 */
 function incomeAt(s: GameState, def: UnitTypeDef, x: number, y: number): number {
-  const tile = s.tiles[y * s.w + x];
+  const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
   if (!tile) return 0;
 
   let income = def.incomeByTerrain?.[tile.terrain] ?? def.income ?? 0;
@@ -926,8 +923,8 @@ function incomeAt(s: GameState, def: UnitTypeDef, x: number, y: number): number 
     const nearWater = DIRS.some(([dx, dy]) => {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(s, nx, ny)) return false;
-      return s.tiles[ny * s.w + nx]?.terrain === 'water';
+      if (!inBoundsOn(s, EARTH, nx, ny)) return false;
+      return boardOf(s, EARTH).tiles[ny * boardOf(s, EARTH).w + nx]?.terrain === 'water';
     });
     if (nearWater) income += CONFIG.riverTradeBonus;
   }
@@ -950,7 +947,7 @@ function inDanger(s: GameState, owner: PlayerId, x: number, y: number): boolean 
     const def = utype(s, e.type);
     if (distance(e, target) <= def.range) return true;
     for (const i of reachableTiles(s, e).keys()) {
-      if (distance(xyOf(s, i), target) <= def.range) return true;
+      if (distance(xyOn(s, EARTH, i), target) <= def.range) return true;
     }
   }
   return false;
@@ -1033,7 +1030,7 @@ function buildSlotPlan(
     const urgency = spawnCount === 0 ? 1 : 0.5;
     let combatInside = false;
     for (const t of cityTiles(c)) {
-      const u = unitAt(view, t.x, t.y);
+      const u = unitAtOn(view, EARTH, t.x, t.y);
       if (!u || u.owner !== me) continue;
       /*
        * 只收**经济/建造**单位：它们读 `yieldPlan`。战斗单位不读
@@ -1060,10 +1057,10 @@ function buildSlotPlan(
         for (const [dx, dy] of DIRS) {
           const x = t.x + dx;
           const y = t.y + dy;
-          if (!inBounds(view, x, y)) continue;
-          const tile = view.tiles[y * view.w + x];
+          if (!inBoundsOn(view, EARTH, x, y)) continue;
+          const tile = boardOf(view, EARTH).tiles[y * boardOf(view, EARTH).w + x];
           if (!tile || tile.terrain === 'city' || !passable(surfaceTerrain(tile))) continue;
-          const u = unitAt(view, x, y);
+          const u = unitAtOn(view, EARTH, x, y);
           if (!u || u.owner !== me) continue;
           const d = utype(view, u.type);
           if (d.category !== 'economy' && d.category !== 'builder') continue;
@@ -1079,8 +1076,8 @@ function buildSlotPlan(
       for (let dx = -2; dx <= 2; dx++) {
         const x = bridgeSite.x + dx;
         const y = bridgeSite.y + dy;
-        if (!inBounds(view, x, y)) continue;
-        bridgeArea.add(y * view.w + x);
+        if (!inBoundsOn(view, EARTH, x, y)) continue;
+        bridgeArea.add(y * boardOf(view, EARTH).w + x);
       }
     }
   }
@@ -1097,10 +1094,10 @@ function buildSlotPlan(
  */
 function roughShare(s: GameState): number {
   let rough = 0;
-  for (const t of s.tiles) {
+  for (const t of boardOf(s, EARTH).tiles) {
     if (t.terrain === 'forest' || t.terrain === 'hill') rough += 1;
   }
-  return s.tiles.length > 0 ? rough / s.tiles.length : 0;
+  return boardOf(s, EARTH).tiles.length > 0 ? rough / boardOf(s, EARTH).tiles.length : 0;
 }
 
 /**
@@ -1121,8 +1118,8 @@ function roughShare(s: GameState): number {
  */
 function waterShare(s: GameState): number {
   let wet = 0;
-  for (const t of s.tiles) if (t.terrain === 'water') wet += 1;
-  return s.tiles.length > 0 ? wet / s.tiles.length : 0;
+  for (const t of boardOf(s, EARTH).tiles) if (t.terrain === 'water') wet += 1;
+  return boardOf(s, EARTH).tiles.length > 0 ? wet / boardOf(s, EARTH).tiles.length : 0;
 }
 
 /** 水域低于这个比例就别造水军了（实测开阔/山岭图都在 2~7%，河图在 15~31%） */
@@ -1181,8 +1178,8 @@ function escapeRoutes(
   for (const [dx, dy] of DIRS) {
     const nx = x + dx;
     const ny = y + dy;
-    if (!inBounds(s, nx, ny)) continue;
-    const tile = s.tiles[ny * s.w + nx];
+    if (!inBoundsOn(s, EARTH, nx, ny)) continue;
+    const tile = boardOf(s, EARTH).tiles[ny * boardOf(s, EARTH).w + nx];
     if (!tile) continue;
     /*
      * 判据不能再写 `passable()`：那是"陆军能不能走"。
@@ -1196,7 +1193,7 @@ function escapeRoutes(
     if (excludeCityId && tile.cityId === excludeCityId) continue;
     // 别的地方可能站着人，但那是暂时的；地形才是永久性的墙。
     // 出城要按"从城里往外走"的真实价算：往高处走还要加爬坡费。
-    const from = surfaceTerrain(s.tiles[y * s.w + x]) ?? null;
+    const from = surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) ?? null;
     const step = waterUnit || walker ? 1 : stepCostBetween(s, from, surfaceTerrain(tile));
     if (step <= move) open += 1;
   }
@@ -1518,13 +1515,13 @@ export function fieldFromSeeds(
   seeds: Array<{ x: number; y: number }>,
   mode: 'land' | 'advance' | 'water' | 'air' = 'land',
 ): number[] {
-  const size = s.w * s.h;
+  const size = boardOf(s, EARTH).w * boardOf(s, EARTH).h;
   const dist: number[] = new Array(size).fill(Infinity);
   const queue: Array<{ i: number; cost: number }> = [];
 
   for (const t of seeds) {
-    if (!inBounds(s, t.x, t.y)) continue;
-    const i = idx(s, t.x, t.y);
+    if (!inBoundsOn(s, EARTH, t.x, t.y)) continue;
+    const i = idxOn(s, EARTH, t.x, t.y);
     dist[i] = 0;
     queue.push({ i, cost: 0 });
   }
@@ -1538,12 +1535,12 @@ export function fieldFromSeeds(
     const cur = queue.splice(pick, 1)[0];
     if (!cur || cur.cost > (dist[cur.i] ?? Infinity)) continue;
 
-    const { x, y } = xyOf(s, cur.i);
+    const { x, y } = xyOn(s, EARTH, cur.i);
     for (const [dx, dy] of DIRS) {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(s, nx, ny)) continue;
-      const tile = s.tiles[ny * s.w + nx];
+      if (!inBoundsOn(s, EARTH, nx, ny)) continue;
+      const tile = boardOf(s, EARTH).tiles[ny * boardOf(s, EARTH).w + nx];
       if (!tile) continue;
 
       if (mode === 'air') {
@@ -1570,7 +1567,7 @@ export function fieldFromSeeds(
       }
 
       // 反向搜索必须使用“邻格走向当前格”的价；平均上下坡费用会低估爬坡。
-      const fromT = surfaceTerrain(s.tiles[cur.i]) ?? 'plain';
+      const fromT = surfaceTerrain(boardOf(s, EARTH).tiles[cur.i]) ?? 'plain';
       const backCost = stepCostBetween(s, surfaceTerrain(tile), fromT);
       const cost =
         cur.cost +
@@ -1580,7 +1577,7 @@ export function fieldFromSeeds(
             ? WADE_COST
             : backCost);
 
-      const ni = ny * s.w + nx;
+      const ni = ny * boardOf(s, EARTH).w + nx;
       if (cost < (dist[ni] ?? Infinity)) {
         dist[ni] = cost;
         queue.push({ i: ni, cost });
@@ -1652,7 +1649,7 @@ function distanceFields(
        * 永远碰不到面（实测两边各守一个角，五百多步没动）。
        * 只给中央，双方才会往同一处靠，也就在那里撞上。
        */
-      const seeds = [{ x: Math.floor((s.w - 1) / 2), y: Math.floor((s.h - 1) / 2) }];
+      const seeds = [{ x: Math.floor((boardOf(s, EARTH).w - 1) / 2), y: Math.floor((boardOf(s, EARTH).h - 1) / 2) }];
       out.set(VIRTUAL_FOE_FIELD, fieldFromSeeds(s, seeds, mode));
     }
   }
@@ -1698,17 +1695,17 @@ function frontLineRef(
  * 不把自己算进去（否则一个兵站在哪儿哪儿就"挤"），所以每次只在 8 邻格上记一笔。
  */
 function crowdField(s: GameState, owner: PlayerId): Uint8Array {
-  const out = new Uint8Array(s.w * s.h);
+  const out = new Uint8Array(boardOf(s, EARTH).w * boardOf(s, EARTH).h);
   for (const u of unitsOf(s, owner)) {
     if (utype(s, u.type).category !== 'combat') continue;
     for (let dy = -1; dy <= 1; dy += 1) {
       const y = u.y + dy;
-      if (y < 0 || y >= s.h) continue;
+      if (y < 0 || y >= boardOf(s, EARTH).h) continue;
       for (let dx = -1; dx <= 1; dx += 1) {
         if (dx === 0 && dy === 0) continue;
         const x = u.x + dx;
-        if (x < 0 || x >= s.w) continue;
-        out[y * s.w + x] += 1;
+        if (x < 0 || x >= boardOf(s, EARTH).w) continue;
+        out[y * boardOf(s, EARTH).w + x] += 1;
       }
     }
   }
@@ -2028,12 +2025,12 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId, onlyCityId?: string)
    * 所以加一道距离上限：**绕一整张图那么远，就等于过不去**。
    * 上限取地图边长——24×24 上 24 步、12×12 上 12 步，随图缩放。
    */
-  const limit = Math.min(s.w, s.h);
+  const limit = Math.min(boardOf(s, EARTH).w, boardOf(s, EARTH).h);
   const dist = new Map<number, number>();
   const queue: number[] = [];
   const seed = (x: number, y: number): void => {
-    if (!inBounds(s, x, y)) return;
-    const i = y * s.w + x;
+    if (!inBoundsOn(s, EARTH, x, y)) return;
+    const i = y * boardOf(s, EARTH).w + x;
     if (dist.has(i)) return;
     dist.set(i, 0);
     queue.push(i);
@@ -2052,17 +2049,17 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId, onlyCityId?: string)
     const k = queue[i]!;
     const d = dist.get(k)!;
     if (d > limit) return false; // 剩下的一定更远，没必要再走
-    const x = k % s.w;
-    const y = Math.floor(k / s.w);
+    const x = k % boardOf(s, EARTH).w;
+    const y = Math.floor(k / boardOf(s, EARTH).w);
     if (foe.some((c) => distToCity({ x, y }, c) <= 1)) return true;
 
     for (const [dx, dy] of DIRS) {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(s, nx, ny)) continue;
-      const j = ny * s.w + nx;
+      if (!inBoundsOn(s, EARTH, nx, ny)) continue;
+      const j = ny * boardOf(s, EARTH).w + nx;
       if (dist.has(j)) continue;
-      const t = s.tiles[j];
+      const t = boardOf(s, EARTH).tiles[j];
       if (!t || !passable(surfaceTerrain(t))) continue;
       // 敌城格不可通行，但"摸到它旁边"上面已经判过了
       if (t.cityId) {
@@ -2089,10 +2086,10 @@ function bestBridgeSite(s: GameState, owner: PlayerId, wade: Map<string, number[
   let best: { x: number; y: number } | null = null;
   let bestScore = -Infinity;
 
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      if (surfaceTerrain(s.tiles[y * s.w + x]) !== 'water') continue;
-      if (unitAt(s, x, y)) continue;
+  for (let y = 0; y < boardOf(s, EARTH).h; y++) {
+    for (let x = 0; x < boardOf(s, EARTH).w; x++) {
+      if (surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) !== 'water') continue;
+      if (unitAtOn(s, EARTH, x, y)) continue;
 
       const gap = bridgeGap(s, x, y, wade);
       if (!gap) continue;
@@ -2110,7 +2107,7 @@ function bestBridgeSite(s: GameState, owner: PlayerId, wade: Map<string, number[
       // chain 只认"顺着同一条直线往外接"：挨着自己桥面还不够，那一座必须正好
       // 挡在近岸和自己的中间。否则一排横着铺也是"相邻"，AI 会把一条路修成
       // 三格宽的广场（实测里真干过：先横着铺三格，再往上铺两格，河心就停住了）。
-      const back = tileAt(s, x - gap.dir[0], y - gap.dir[1]);
+      const back = tileAtOn(s, EARTH, x - gap.dir[0], y - gap.dir[1]);
       const chain = bridgeAt(back) ? 1 : 0;
 
       // 窄优先（少铺几座桥）、离自己人近优先、对岸离敌方城市近优先
@@ -2310,7 +2307,7 @@ function decisiveOf(
   for (const [cid, field] of land) {
     if (!foes.some((c) => c.id === cid)) continue;
     let minCost = Infinity;
-    for (const u of myCombat) minCost = Math.min(minCost, field[u.y * view.w + u.x] ?? Infinity);
+    for (const u of myCombat) minCost = Math.min(minCost, field[u.y * boardOf(view, EARTH).w + u.x] ?? Infinity);
     if (minCost < bestCost) {
       bestCost = minCost;
       cityId = cid;
@@ -2478,8 +2475,8 @@ function crossingPointOf(
     const dist = new Map<number, number>();
     const queue: number[] = [];
     for (const p of seeds) {
-      if (!inBounds(view, p.x, p.y)) continue;
-      const k = p.y * view.w + p.x;
+      if (!inBoundsOn(view, EARTH, p.x, p.y)) continue;
+      const k = p.y * boardOf(view, EARTH).w + p.x;
       if (dist.has(k)) continue;
       dist.set(k, 0);
       queue.push(k);
@@ -2487,15 +2484,15 @@ function crossingPointOf(
     for (let i = 0; i < queue.length; i++) {
       const k = queue[i]!;
       const d = dist.get(k)!;
-      const x = k % view.w;
-      const y = Math.floor(k / view.w);
+      const x = k % boardOf(view, EARTH).w;
+      const y = Math.floor(k / boardOf(view, EARTH).w);
       for (const [dx, dy] of DIRS) {
         const nx = x + dx;
         const ny = y + dy;
-        if (!inBounds(view, nx, ny)) continue;
-        const nk = ny * view.w + nx;
+        if (!inBoundsOn(view, EARTH, nx, ny)) continue;
+        const nk = ny * boardOf(view, EARTH).w + nx;
         if (dist.has(nk)) continue;
-        const tile = view.tiles[nk];
+        const tile = boardOf(view, EARTH).tiles[nk];
         if (!tile || bridgeAt(tile)) continue;
         const wet = tile.terrain === 'water' || tile.terrain === 'deep';
         // 陆地洪泛只走旱地（浅滩按"能涉水"算可走）；对岸洪泛要能穿过水面，
@@ -2527,10 +2524,10 @@ function crossingPointOf(
    */
   let best: { x: number; y: number } | null = null;
   let bestScore = Infinity;
-  for (let y = 0; y < view.h; y++) {
-    for (let x = 0; x < view.w; x++) {
-      const k = y * view.w + x;
-      const tile = view.tiles[k];
+  for (let y = 0; y < boardOf(view, EARTH).h; y++) {
+    for (let x = 0; x < boardOf(view, EARTH).w; x++) {
+      const k = y * boardOf(view, EARTH).w + x;
+      const tile = boardOf(view, EARTH).tiles[k];
       if (!tile || (surfaceTerrain(tile) !== 'water' && surfaceTerrain(tile) !== 'deep')) continue;
       const dFoe = fromFoe.get(k);
       if (dFoe === undefined) continue;
@@ -2538,8 +2535,8 @@ function crossingPointOf(
       for (const [dx, dy] of DIRS) {
         const nx = x + dx;
         const ny = y + dy;
-        if (!inBounds(view, nx, ny)) continue;
-        if (myLand.has(ny * view.w + nx)) {
+        if (!inBoundsOn(view, EARTH, nx, ny)) continue;
+        if (myLand.has(ny * boardOf(view, EARTH).w + nx)) {
           onMyBank = true;
           break;
         }
@@ -2713,12 +2710,12 @@ function buildYieldPlan(
   const dist = new Map<number, number>();
   const prev = new Map<number, number>();
   const queue: number[] = [];
-  for (let y = 0; y < view.h; y++) {
-    for (let x = 0; x < view.w; x++) {
-      const k = y * view.w + x;
-      const t = view.tiles[k];
+  for (let y = 0; y < boardOf(view, EARTH).h; y++) {
+    for (let x = 0; x < boardOf(view, EARTH).w; x++) {
+      const k = y * boardOf(view, EARTH).w + x;
+      const t = boardOf(view, EARTH).tiles[k];
       if (!t || !passable(surfaceTerrain(t)) || t.terrain === 'city') continue;
-      if (unitAt(view, x, y)) continue;
+      if (unitAtOn(view, EARTH, x, y)) continue;
       dist.set(k, 0);
       queue.push(k);
     }
@@ -2728,17 +2725,17 @@ function buildYieldPlan(
     const k = queue[i]!;
     const d = dist.get(k)!;
     if (d >= MAX_DIST) continue;
-    const x = k % view.w;
-    const y = Math.floor(k / view.w);
+    const x = k % boardOf(view, EARTH).w;
+    const y = Math.floor(k / boardOf(view, EARTH).w);
     for (const [dx, dy] of DIRS) {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(view, nx, ny)) continue;
-      const nk = ny * view.w + nx;
+      if (!inBoundsOn(view, EARTH, nx, ny)) continue;
+      const nk = ny * boardOf(view, EARTH).w + nx;
       if (dist.has(nk)) continue;
-      const t = view.tiles[nk];
+      const t = boardOf(view, EARTH).tiles[nk];
       if (!t || !passable(surfaceTerrain(t))) continue;
-      const u = unitAt(view, nx, ny);
+      const u = unitAtOn(view, EARTH, nx, ny);
       if (u && u.owner !== me) continue;
       dist.set(nk, d + 1);
       prev.set(nk, k);
@@ -2764,7 +2761,7 @@ function buildYieldPlan(
    */
   const MAX_PER_TURN = 4;
   outer: for (const cell of targets) {
-    const key = cell.y * view.w + cell.x;
+    const key = cell.y * boardOf(view, EARTH).w + cell.x;
     if (used.has(key)) continue;
     if (!dist.has(key)) continue;
     const path: number[] = [key];
@@ -2784,9 +2781,9 @@ function buildYieldPlan(
       const from = path[i]!;
       const to = path[i + 1]!;
       if (used.has(from) || used.has(to)) break;
-      const u = unitAt(view, from % view.w, Math.floor(from / view.w));
+      const u = unitAtOn(view, EARTH, from % boardOf(view, EARTH).w, Math.floor(from / boardOf(view, EARTH).w));
       if (!u || u.owner !== me) break;
-      out.push({ id: u.id, x: to % view.w, y: Math.floor(to / view.w) });
+      out.push({ id: u.id, x: to % boardOf(view, EARTH).w, y: Math.floor(to / boardOf(view, EARTH).w) });
       mine.push(from, to);
     }
     for (const c of mine) used.add(c);
@@ -3676,7 +3673,7 @@ const CROSSING_PLAN: RankedPlan = {
     }
     // 选定不换：旧渡口还是水面/自己铺的桥面，就接着用
     if (prev) {
-      const tile = c.view.tiles[prev.y * c.view.w + prev.x];
+      const tile = tileAtOn(c.view, EARTH, prev.x, prev.y);
       if (tile && (tile.terrain === 'water' || bridgeAt(tile))) return prev;
     }
     return crossingPointOf(c.view, c.me);
@@ -3782,9 +3779,9 @@ function scoutSpotOf(
       if (ring < 3 || ring > 4) continue;
       const x = city.x + dx;
       const y = city.y + dy;
-      const t = tileAt(view, x, y);
+      const t = tileAtOn(view, EARTH, x, y);
       if (!t || !passable(surfaceTerrain(t))) continue;
-      if (unitAt(view, x, y)) continue;
+      if (unitAtOn(view, EARTH, x, y)) continue;
       if (cityAt(view, x, y)) continue;
       let score = 0;
       if (t.terrain === 'forest' || t.terrain === 'hill') score += 40;
@@ -3959,9 +3956,9 @@ function peekSpotFor(
       if (Math.abs(dx) + Math.abs(dy) !== v) continue;
       const x = city.x + dx;
       const y = city.y + dy;
-      const t = tileAt(view, x, y);
+      const t = tileAtOn(view, EARTH, x, y);
       if (!t || !passable(surfaceTerrain(t))) continue;
-      if (unitAt(view, x, y)) continue;
+      if (unitAtOn(view, EARTH, x, y)) continue;
       if (cityAt(view, x, y)) continue;
       let score = 0;
       if (t.terrain === 'forest' || t.terrain === 'hill') score += 12;
@@ -4030,8 +4027,8 @@ function bridgeGap(
 
   for (const [dx, dy] of DIRS) {
     // 身后得是陆地或已经架好的桥，否则这桥不通向任何地方
-    if (!inBounds(s, x - dx, y - dy)) continue;
-    const back = s.tiles[(y - dy) * s.w + (x - dx)];
+    if (!inBoundsOn(s, EARTH, x - dx, y - dy)) continue;
+    const back = boardOf(s, EARTH).tiles[(y - dy) * boardOf(s, EARTH).w + (x - dx)];
     if (!back || !passable(surfaceTerrain(back))) continue;
 
     let steps = 0;
@@ -4039,8 +4036,8 @@ function bridgeGap(
     let cy = y;
     let far: { x: number; y: number } | null = null;
     for (let k = 0; k < 4; k++) {
-      if (!inBounds(s, cx, cy)) break;
-      const t = s.tiles[cy * s.w + cx];
+      if (!inBoundsOn(s, EARTH, cx, cy)) break;
+      const t = boardOf(s, EARTH).tiles[cy * boardOf(s, EARTH).w + cx];
       if (!t) break;
       if (passable(surfaceTerrain(t))) {
         far = { x: cx, y: cy };
@@ -4056,7 +4053,7 @@ function bridgeGap(
 
     let farDist = Infinity;
     for (const field of wade.values()) {
-      const d = field[far.y * s.w + far.x];
+      const d = field[far.y * boardOf(s, EARTH).w + far.x];
       if (d !== undefined && d < farDist) farDist = d;
     }
     if (!Number.isFinite(farDist)) continue;
@@ -4118,7 +4115,7 @@ function advanceDistance(
   const hasFoeCity = s.cities.some((c) => c.owner !== owner);
   if (!hasFoeCity) {
     const field = fields.get(VIRTUAL_FOE_FIELD);
-    const d = field?.[y * s.w + x];
+    const d = field?.[y * boardOf(s, EARTH).w + x];
     if (d !== undefined && Number.isFinite(d)) return d * 0.32;
     // 连敌人都没有（理论上只剩自己）：退回曼哈顿距离，好歹给个方向
     let near = Infinity;
@@ -4130,7 +4127,7 @@ function advanceDistance(
   for (const c of s.cities) {
     if (c.owner === owner) continue;
     const field = fields.get(c.id);
-    const d = field?.[y * s.w + x];
+    const d = field?.[y * boardOf(s, EARTH).w + x];
     if (d === undefined || !Number.isFinite(d)) continue;
     // 主攻方向权重压得很低：同一个位置，往那座城走"近得多"。
     // 0.32 是量出来的（见上面的注释）：0.5 太松、全军各扑一座城，
@@ -4181,7 +4178,7 @@ export function cityThreatUrgency(s: GameState, enemy: Unit, owner: PlayerId): n
   const cities = citiesOf(s,owner).filter(c => !c.ruined);
   let urgency = 0;
   for (const city of cities) {
-    const range = effectiveRangeAgainst(s,enemy,tileAt(s,city.x,city.y));
+    const range = effectiveRangeAgainst(s,enemy,tileAtOn(s, EARTH,city.x,city.y));
     const d = distToCity(enemy,city);
     if (d>range+2) continue;
     const damage = damageToCity(enemy,city,s);
@@ -4212,7 +4209,7 @@ function nearestEnemyPort(
       for (let dx = -1; dx <= c.size && !hasPort; dx += 1) {
         const inside = dx >= 0 && dx < c.size && dy >= 0 && dy < c.size;
         if (inside) continue;
-        const t = s.tiles[(c.y + dy) * s.w + (c.x + dx)];
+        const t = boardOf(s, EARTH).tiles[(c.y + dy) * boardOf(s, EARTH).w + (c.x + dx)];
         if (t && navigable(t.terrain)) hasPort = true;
       }
     }
@@ -4273,7 +4270,7 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   const def = utype(s, unit.type);
   if (def.category !== 'combat' || def.domain === 'water') return -Infinity;
   if (all.commit) return -Infinity;
-  const tile = tileAt(s, unit.x, unit.y);
+  const tile = tileAtOn(s, EARTH, unit.x, unit.y);
   if (!tile) return -Infinity;
   const guard = tileDefenseValue(def, surfaceTerrain(tile));
   if (guard < 2) return -Infinity;
@@ -4284,7 +4281,7 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   if (!foe.some((e) => distance(e, unit) <= 4)) return -Infinity;
   let open = 0;
   for (const [dx, dy] of DIRS) {
-    const t = tileAt(s, unit.x + dx, unit.y + dy);
+    const t = tileAtOn(s, EARTH, unit.x + dx, unit.y + dy);
     if (t && passable(surfaceTerrain(t))) open += 1;
   }
   const choke = open <= 2 ? 1.7 : open <= 3 ? 1.25 : 0.7;
@@ -4426,7 +4423,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
    * 老写法是全兵种共用一个数，于是"树人站丘陵（6 甲 +3 林地之主 +2 丘陵 = 9 甲）"
    * 和"民兵站丘陵（2+2）"在决策层是同一个分数——AI 自然学不会把树人放进林子里。
    */
-  score += tileDefenseValue(def, surfaceTerrain(tileAt(s, x, y)!)) * 1.5 - 1;
+  score += tileDefenseValue(def, surfaceTerrain(tileAtOn(s, EARTH, x, y)!)) * 1.5 - 1;
 
   /*
    * ── 间隔：别挨着站 ──
@@ -4436,7 +4433,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
    * 挤在一起还会互相挡路：能打到人的格子被自己人占了。
    */
   if (def.category === 'combat' && all.foeSplash > 0) {
-    const crowd = all.crowd[y * s.w + x] ?? 0;
+    const crowd = all.crowd[y * boardOf(s, EARTH).w + x] ?? 0;
     if (crowd > 0) score -= crowd * 3;
   }
   let nextAttack = 0, nowAttack = 0;
@@ -4519,8 +4516,8 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
    * 工程队就永远进不去。已经在里面的不罚——那是"离开"，不是"靠近"。
    */
   if (all.bridgeClear.size > 0 && def.category !== 'builder') {
-    const here = all.bridgeClear.has(unit.y * s.w + unit.x);
-    const there = all.bridgeClear.has(y * s.w + x);
+    const here = all.bridgeClear.has(unit.y * boardOf(s, EARTH).w + unit.x);
+    const there = all.bridgeClear.has(y * boardOf(s, EARTH).w + x);
     if (there && !here) score -= 32;
   }
   for (const city of s.cities) {
@@ -4614,7 +4611,7 @@ function scoreMoveInner(
   traits: AiTraits,
 ): number {
   const def = utype(s, unit.type);
-  const tile = s.tiles[y * s.w + x];
+  const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
   if (!tile) return -999;
   if (aiLevelOf(s) !== 'basic' && def.category !== 'builder' && !s.config.godMode) {
     return tacticalMoveScore(s, unit, x, y, all, traits);
@@ -5117,8 +5114,8 @@ function buildSpots(
       if (dx === 0 && dy === 0) continue;
       const x = unit.x + dx;
       const y = unit.y + dy;
-      if (!inBounds(s, x, y)) continue;
-      const tile = s.tiles[y * s.w + x];
+      if (!inBoundsOn(s, EARTH, x, y)) continue;
+      const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
       if (!tile) continue;
       if (buildSiteError(s, def, unit, x, y)) continue;
       out.push({ x, y, terrain: tile.terrain });
@@ -5372,7 +5369,7 @@ function strikeWalkTurns(view: GameState, me: PlayerId, fields: Map<string, numb
   if (mine.length === 0 || fields.size === 0) return Infinity;
   const per: number[] = [];
   for (const u of mine) {
-    const idx = u.y * view.w + u.x;
+    const idx = u.y * boardOf(view, EARTH).w + u.x;
     let best = Infinity;
     for (const f of fields.values()) {
       const d = f[idx];
@@ -5701,7 +5698,7 @@ function rawBuildScore(
     }
     // 顺着同一条直线往外接的那一格不算"铺够了"：那是在把这条通道做完，
     // 不是在沿河刷桥。上一条硬上限如果不放这一格，三格宽的河永远差最后一块。
-    const back = tileAt(s, spot.x - gap.dir[0], spot.y - gap.dir[1]);
+    const back = tileAtOn(s, EARTH, spot.x - gap.dir[0], spot.y - gap.dir[1]);
     const chain = bridgeAt(back) ? 1 : 0;
     /*
      * 计划里的这条走廊不吃"铺够了"的上限。
@@ -5999,11 +5996,11 @@ function goalApproachCandidate(
       for (let dx = -R; dx <= R; dx += 1) {
         const x = a.x + dx;
         const y = a.y + dy;
-        if (!inBounds(s, x, y)) continue;
-        const key = y * s.w + x;
+        if (!inBoundsOn(s, EARTH, x, y)) continue;
+        const key = y * boardOf(s, EARTH).w + x;
         if (seen.has(key)) continue;
         seen.add(key);
-        const tile = s.tiles[key];
+        const tile = boardOf(s, EARTH).tiles[key];
         if (!tile) continue;
         /*
          * **先问规则层这一格能不能建**。
@@ -6046,8 +6043,8 @@ function goalApproachCandidate(
   let nearestDist = Infinity;
   const target = { x: best.x, y: best.y };
   for (const [k] of reach) {
-    const x = k % s.w;
-    const y = Math.floor(k / s.w);
+    const x = k % boardOf(s, EARTH).w;
+    const y = Math.floor(k / boardOf(s, EARTH).w);
     const d = distance({ x, y }, target);
     if (d < nearestDist) {
       nearestDist = d;
@@ -6109,8 +6106,8 @@ function stepsToCityTiles(view: GameState, city: City): Map<number, number> {
   const dist = new Map<number, number>();
   const queue: number[] = [];
   for (const t of cityTiles(city)) {
-    if (!inBounds(view, t.x, t.y)) continue;
-    const k = t.y * view.w + t.x;
+    if (!inBoundsOn(view, EARTH, t.x, t.y)) continue;
+    const k = t.y * boardOf(view, EARTH).w + t.x;
     if (dist.has(k)) continue;
     dist.set(k, 0);
     queue.push(k);
@@ -6118,15 +6115,15 @@ function stepsToCityTiles(view: GameState, city: City): Map<number, number> {
   for (let i = 0; i < queue.length; i++) {
     const k = queue[i]!;
     const d = dist.get(k)!;
-    const x = k % view.w;
-    const y = Math.floor(k / view.w);
+    const x = k % boardOf(view, EARTH).w;
+    const y = Math.floor(k / boardOf(view, EARTH).w);
     for (const [dx, dy] of DIRS) {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(view, nx, ny)) continue;
-      const nk = ny * view.w + nx;
+      if (!inBoundsOn(view, EARTH, nx, ny)) continue;
+      const nk = ny * boardOf(view, EARTH).w + nx;
       if (dist.has(nk)) continue;
-      const tile = view.tiles[nk];
+      const tile = boardOf(view, EARTH).tiles[nk];
       if (!tile || !passable(surfaceTerrain(tile))) continue;
       dist.set(nk, d + 1);
       queue.push(nk);
@@ -6156,7 +6153,7 @@ function reclaimCandidates(
   if (rebuild && !rejected.has(aiActionKey(rebuild))) return [{ action: rebuild, score: RECLAIM_ENTER_SCORE }];
   const cost = rebuildCost(target, view.config.freeRebuild === true);
   const gold = view.players[me].gold;
-  const targets = new Set(cityTiles(target).map((t) => t.y * view.w + t.x));
+  const targets = new Set(cityTiles(target).map((t) => t.y * boardOf(view, EARTH).w + t.x));
   const out: Candidate[] = [];
   for (const u of unitsOf(view, me)) {
     if (u.moved || u.acted) continue;
@@ -6166,7 +6163,7 @@ function reclaimCandidates(
     let enterKey = -1;
     let stepKey = -1;
     let stepD = Infinity;
-    const hereD = dist.get(u.y * view.w + u.x) ?? Infinity;
+    const hereD = dist.get(u.y * boardOf(view, EARTH).w + u.x) ?? Infinity;
     for (const [k] of reach) {
       if (targets.has(k)) {
         enterKey = k;
@@ -6183,7 +6180,7 @@ function reclaimCandidates(
     const into = enterKey >= 0 && gold >= cost;
     const key = into ? enterKey : stepKey;
     if (key < 0) continue;
-    const action: Action = { type: 'MOVE', unitId: u.id, x: key % view.w, y: Math.floor(key / view.w) };
+    const action: Action = { type: 'MOVE', unitId: u.id, x: key % boardOf(view, EARTH).w, y: Math.floor(key / boardOf(view, EARTH).w) };
     if (rejected.has(aiActionKey(action))) continue;
     out.push({ action, score: into ? RECLAIM_ENTER_SCORE : RECLAIM_APPROACH_SCORE });
   }
@@ -6256,7 +6253,7 @@ function unitCandidates(
      * 它自然能走。不这样判的话会提交非法动作，`aiNextAction` 每次返回同一条，
      * 浪费整回合（实测 56 次失败只成功 4 次）。
      */
-    if (target && !unitAt(s, target.x, target.y)) {
+    if (target && !unitAtOn(s, EARTH, target.x, target.y)) {
       out.push({
         action: { type: 'MOVE', unitId: unit.id, x: target.x, y: target.y },
         score: 75,
@@ -6349,7 +6346,7 @@ function unitCandidates(
     const me = s.current;
     let best: Candidate | null = null;
     for (const i of reachableTiles(s, unit).keys()) {
-      const { x, y } = xyOf(s, i);
+      const { x, y } = xyOn(s, EARTH, i);
       if (rejected.has(aiActionKey({ type:'MOVE',unitId:unit.id,x,y }))) continue;
       // 空地废墟走进去要付重建费。掏不起就换个落点——
       // rules 的 doMove 会拒绝，AI 提出来又是一次整回合中断。
@@ -6477,9 +6474,9 @@ function navalTransferCandidates(s: GameState, unit: Unit, all: Fields): Candida
     for (const [dx, dy] of DIRS) {
       const x = unit.x + dx;
       const y = unit.y + dy;
-      if (!inBounds(s, x, y)) continue;
-      if (unitAt(s, x, y)) continue;
-      const tile = s.tiles[y * s.w + x];
+      if (!inBoundsOn(s, EARTH, x, y)) continue;
+      if (unitAtOn(s, EARTH, x, y)) continue;
+      const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
       if (!tile || !passable(surfaceTerrain(tile))) continue;
       const side = enemySideScore(s, me, x, y);
       if (side <= 0) continue;
@@ -6718,7 +6715,7 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
         for (const [dx, dy] of DIRS) {
           const nx = u.x + dx;
           const ny = u.y + dy;
-          const t = view.tiles[ny * view.w + nx];
+          const t = boardOf(view, EARTH).tiles[ny * boardOf(view, EARTH).w + nx];
           if (!t) continue;
           if (view.units.some((v) => v.x === nx && v.y === ny)) continue;
           if (surfaceTerrain(t) === 'water' || surfaceTerrain(t) === 'mountain') continue;
@@ -6758,7 +6755,7 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
         const open = DIRS.some(([dx, dy]) => {
           const nx = u.x + dx;
           const ny = u.y + dy;
-          const t = view.tiles[ny * view.w + nx];
+          const t = boardOf(view, EARTH).tiles[ny * boardOf(view, EARTH).w + nx];
           if (!t) return false;
           if (view.units.some((v) => v.x === nx && v.y === ny)) return false;
           return surfaceTerrain(t) !== 'water' && surfaceTerrain(t) !== 'mountain';
@@ -7222,7 +7219,7 @@ function isUrgentNow(
       (u) =>
         utype(s, u.type).category !== 'combat' ||
         distToCity(u, myCities[0]!) >
-          effectiveRangeAgainst(s, u, tileAt(s, myCities[0]!.x, myCities[0]!.y)) + 2,
+          effectiveRangeAgainst(s, u, tileAtOn(s, EARTH, myCities[0]!.x, myCities[0]!.y)) + 2,
     );
   return (army < 3 && !developingRear && !mood.abandonedCityId) || threaten;
 }
@@ -7258,7 +7255,7 @@ function buildPlan(
   // 后方受威胁、经济基础不足或局势不再适合发展时，自然恢复常规防守/进攻。
   const developingRear = myCities.length === 1 && mood.weight.boom >= ABANDON_AT &&
     mood.metrics.earners >= 2 && foe.every(u =>
-      utype(s,u.type).category !== 'combat' || distToCity(u,myCities[0]!) > effectiveRangeAgainst(s,u,tileAt(s,myCities[0]!.x,myCities[0]!.y))+2);
+      utype(s,u.type).category !== 'combat' || distToCity(u,myCities[0]!) > effectiveRangeAgainst(s,u,tileAtOn(s, EARTH,myCities[0]!.x,myCities[0]!.y))+2);
   const urgent = isUrgentNow(s, me, my, foe, mood);
   const threatNow = threatLevelOf(s, me, foe, mood);
 
@@ -8060,10 +8057,10 @@ function recruitCandidate(
 
     const out: Array<{ x: number; y: number }> = [];
     for (const cell of cells) {
-      const tile = tileAt(s, cell.x, cell.y);
+      const tile = tileAtOn(s, EARTH, cell.x, cell.y);
       if (!tile) continue;
       if (!terrainWalkableOn(def, tile)) continue;
-      if (unitAt(s, cell.x, cell.y)) continue;
+      if (unitAtOn(s, EARTH, cell.x, cell.y)) continue;
       out.push(cell);
     }
     slotCache.set(def.id, out);
@@ -8712,7 +8709,7 @@ export function flankSplit(
       return d.domain !== 'water' && !airLayer(d);
     })
     .map((u) => {
-      const i = u.y * s.w + u.x;
+      const i = u.y * boardOf(s, EARTH).w + u.x;
       const toFar = farField[i] ?? Infinity;
       const toMain = mainField[i] ?? Infinity;
       return { id: u.id, gap: toMain - toFar, ok: Number.isFinite(toMain) && Number.isFinite(toFar) };
@@ -8810,12 +8807,12 @@ function ghostSpot(s: GameState): { x: number; y: number } {
     if (!isProducer(utype(s, u.type))) continue;
     for (const [dx, dy] of DIRS) blocked.add(`${u.x + dx},${u.y + dy}`);
   }
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const t = tileAt(s, x, y);
+  for (let y = 0; y < boardOf(s, EARTH).h; y++) {
+    for (let x = 0; x < boardOf(s, EARTH).w; x++) {
+      const t = tileAtOn(s, EARTH, x, y);
       if (!t || !passable(surfaceTerrain(t))) continue;
       if (blocked.has(`${x},${y}`)) continue;
-      if (unitAt(s, x, y)) continue;
+      if (unitAtOn(s, EARTH, x, y)) continue;
       return { x, y };
     }
   }
@@ -9989,7 +9986,7 @@ function aiNextActionCoreInner(
     if (a.type !== 'MOVE') return true;
     const u = s.units.find((x) => x.id === a.unitId);
     if (!u) return false;
-    return reachableTiles(s, u).has(a.y * s.w + a.x);
+    return reachableTiles(s, u).has(a.y * boardOf(s, EARTH).w + a.x);
   };
 
   /*
@@ -10188,8 +10185,8 @@ function pressureAdvance(s: GameState): Action | null {
     const now = nearest(u.x, u.y);
     const reach = reachableTiles(s, u);
     for (const i of reach.keys()) {
-      const x = i % s.w;
-      const y = Math.floor(i / s.w);
+      const x = i % boardOf(s, EARTH).w;
+      const y = Math.floor(i / boardOf(s, EARTH).w);
       const d = nearest(x, y);
       if (d >= now) continue;
       const gain = now - d;

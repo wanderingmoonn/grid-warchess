@@ -4,34 +4,6 @@
     "state.h": 1,
     "tileAt(": 2
   },
-  "src/core/ai-tactics.ts": {
-    "state.tiles": 2,
-    "state.w": 1,
-    "state.h": 1,
-    "idx(": 7,
-    "inBounds(": 1,
-    "xyOf(": 1
-  },
-  "src/core/ai-v3.ts": {
-    "state.tiles": 21,
-    "state.w": 39,
-    "state.h": 8,
-    "idx(": 1,
-    "tileAt(": 14,
-    "inBounds(": 19,
-    "xyOf(": 3,
-    "unitAt(": 12
-  },
-  "src/core/ai.ts": {
-    "state.tiles": 21,
-    "state.w": 36,
-    "state.h": 7,
-    "idx(": 1,
-    "tileAt(": 12,
-    "inBounds(": 10,
-    "xyOf(": 3,
-    "unitAt(": 4
-  },
   "src/core/air-packs.ts": {
     "state.w": 1,
     "state.h": 1
