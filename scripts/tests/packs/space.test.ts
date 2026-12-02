@@ -34,12 +34,9 @@ import { MOON_LANE, MOON_LANE_TURNS } from '../../../src/core/space/starmap.ts';
 import {
   CORE_POWER,
   EXPAND_BASE_COST,
-  PRODUCER_DRAW,
-  PRODUCER_INCOME,
   SOLAR_BASE_COST,
   SOLAR_POWER,
   STATION_CORE_ID,
-  STATION_PRODUCER_ID,
   STATION_SOLAR_ID,
   STATION_THRUSTER_ID,
   STATION_ARMOR_ID,
@@ -78,7 +75,6 @@ import {
   createStationBoard,
   isStaffed,
   renameStation,
-  tickProducers,
   tickStationTravel,
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
@@ -1029,7 +1025,12 @@ test('扩建：选一格相邻虚空铺成甲板，不相邻的铺不了', () =>
   assert.equal(far.ok, false, '不能凭空在角落铺');
 });
 
-test('生产舱：造在空甲板上，每回合产金', () => {
+test('生产舱已删除：空甲板上没有「建造生产舱」，站上不再产金币', () => {
+  /*
+   * 2026-12-02 删掉生产舱：地面经济单位 5~6 回合回本，它要 34 回合，
+   * 而且在空间站里"造钱"本身就说不通。这条测试钉住它真的不在了——
+   * 否则以后有人照着旧文档把它加回来，没人会发现。
+   */
   const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
   flatten(s, 'plain');
   s.players.A.gold = 9999;
@@ -1039,24 +1040,19 @@ test('生产舱：造在空甲板上，每回合产金', () => {
   assert.ok(made.ok, made.ok ? '' : made.reason);
   const core = made.state.units.find((u) => u.type === STATION_CORE_ID)!;
 
-  // 先铺一格空甲板，再造生产舱
   const paved = applyAction(made.state, {
     type: 'HERO_SKILL', unitId: core.id, skillId: 'station-expand', targetX: 3, targetY: 2,
   });
   assert.ok(paved.ok, paved.ok ? '' : paved.reason);
+
+  // 旧的技能 id 已经不在了
   const built = applyAction(paved.state, {
     type: 'HERO_SKILL', unitId: core.id, skillId: 'station-build', targetX: 3, targetY: 2,
   });
-  assert.ok(built.ok, built.ok ? '' : built.reason);
+  assert.equal(built.ok, false, '「建造生产舱」这个技能应当已经删掉');
 
-  const maker = built.state.units.find((u) => u.type === STATION_PRODUCER_ID);
-  assert.ok(maker, '生产舱要在场上');
-  assert.equal(boardIdOf(maker!), boardIdOf(core), '在自己的站上');
-
-  // 产出：直接调 tickProducers，免得被城市的收入混进来
-  const before = built.state.players.A.gold;
-  tickProducers(built.state, 'A');
-  assert.equal(built.state.players.A.gold, before + PRODUCER_INCOME, '每座生产舱 +6 金');
+  // 兵种表里也没有 station-producer
+  assert.equal(paved.state.unitTypes['station-producer'], undefined, '生产舱兵种应当已经删掉');
 });
 
 test('空间站上的东西按站结算：虚空不可通行、甲板能站', () => {
@@ -1288,10 +1284,11 @@ test('启航：只改一个字段，站内坐标一格不动', () => {
   );
 });
 
-test('断电：太阳能被打掉，整站停摆——推进器不提速、生产舱不产金', () => {
+test('断电：太阳能被打掉，整站停摆——推进器不提速、维生仓不再豁免', () => {
   /*
    * 过载不是只写在面板上的红字：断电的站上，推进器不再给速度，
-   * 生产舱也不再产金。这一条让"面板上的红条"真的对应后果。
+   * 维生仓也不再罩住周围的人（护甲重新吃外空环境的 ÷5）。
+   * 这一条让"面板上的红条"真的对应后果。
    */
   const st = openStation();
   let cur = st.state;
@@ -1316,22 +1313,27 @@ test('断电：太阳能被打掉，整站停摆——推进器不提速、生�
   assert.equal(stationSpeed(cur, recA), 1, '断电的推进器不提供航速');
 
   /*
-   * 生产舱同理。先修好太阳能把生产舱造出来，再把太阳能打掉——
-   * 顺序反过来的话"造不出来"会掩盖"造出来也不产金"这条。
+   * 维生仓同理。先修好太阳能把维生仓造出来，再把太阳能打掉——
+   * 顺序反过来的话"造不出来"会掩盖"造出来也不工作"这条。
    */
   cur.units.filter((u) => u.type === STATION_SOLAR_ID).forEach((u) => {
     u.hp = 1;
   });
-  const maker = build(cur, st.core.id, 'station-build', 4, 4);
-  assert.ok(maker.ok, maker.ok ? '' : maker.reason);
-  cur = maker.state;
-  cur.units.filter((u) => u.type === STATION_SOLAR_ID).forEach((u) => {
-    u.hp = 0;
-  });
+  // 维生仓要 8 电，这时只剩 7（10 + 12 − 15）：再补一块太阳能才装得下
+  pave(cur, board, [[3, 2]]);
+  const extra = build(cur, st.core.id, 'station-build-solar', 3, 2);
+  assert.ok(extra.ok, extra.ok ? '' : extra.reason);
+  cur = extra.state;
+  const life = build(cur, st.core.id, 'station-build-life', 4, 4);
+  assert.ok(life.ok, life.ok ? '' : life.reason);
+  cur = life.state;
+  const astronaut = putOnBoard(cur, board, 'A', 'militia', 2, 4);
+  assert.ok(!stationPower(cur, board).brownout, '前提：造完维生仓还能撑住电');
+  assert.equal(hazardFor(cur, astronaut), null, '通电的维生仓旁边应当豁免外空环境');
+  // 只打掉**一块**太阳能：两块都打掉的话，10 电照样带得动 8 电的维生仓
+  cur.units.filter((u) => u.type === STATION_SOLAR_ID)[0]!.hp = 0;
   assert.ok(stationPower(cur, board).brownout, '前提：这时候确实断电');
-  const goldBefore = cur.players.A.gold;
-  tickProducers(cur, 'A');
-  assert.equal(cur.players.A.gold, goldBefore, '断电的生产舱不该产金');
+  assert.ok(hazardFor(cur, astronaut), '断电的维生仓不该再罩人');
 });
 
 test('能量条：在面板上能看到供电、已用、余量与航速', () => {
@@ -1767,7 +1769,7 @@ test('材料 / 通讯：每座 +1，软上限 5 与 3', () => {
   assert.equal(visionOf(s, core), baseVision + 3, '视野上限 +3（4 座只给 3）');
 });
 
-test('微重力研究室：收入 +5%/座，软上限 +20%', () => {
+test('微重力研究室：收入 +10%/座，软上限 +40%', () => {
   /*
    * 按比例而不是固定值：收入随城市和地形涨，固定值到后期等于没有。
    */
@@ -1789,11 +1791,13 @@ test('微重力研究室：收入 +5%/座，软上限 +20%', () => {
     }
   };
   addLab(1);
-  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.05), '一座 +5%');
-  addLab(2); // 共 3 座 → +15%
-  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.15), '三座 +15%');
-  addLab(5); // 共 8 座 → 夹在 +20%
-  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.2), '八座也只给 +20%');
+  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.1), '一座 +10%');
+  addLab(2); // 共 3 座 → +30%
+  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.3), '三座 +30%');
+  addLab(1); // 共 4 座 → 顶到 +40%
+  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.4), '四座 +40%');
+  addLab(4); // 共 8 座 → 夹在 +40%
+  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.4), '八座也只给 +40%');
 });
 
 test('遥感模块：从轨道观测地表，点亮目标格与四邻（每回合 1 次）', () => {
@@ -1912,7 +1916,7 @@ function round(cur: GameState): GameState {
   return s;
 }
 
-test('轨道炮舱：跨站盲打——空甲板被打穿，核心舱点不亮', () => {
+test('攻击型机械臂：跨站盲剪——空甲板被剪烂，核心舱点不亮', () => {
   /*
    * 这是这一包唯一的跨图攻击，所以要点都在这条里：
    *   · 目标自动瞄上（同轨道只有一座敌站时不多点一次）；
@@ -1992,7 +1996,7 @@ test('轨道炮舱：跨站盲打——空甲板被打穿，核心舱点不亮',
   assert.equal(tileAtOn(third.state, foe.board, 0, 1)?.terrain, 'wreck');
 });
 
-test('轨道炮舱：打中有东西的格子＝打那个舱段（装甲替甲板挨打）', () => {
+test('攻击型机械臂：剪中有东西的格子＝剪那个舱段（装甲替甲板挨剪）', () => {
   /*
    * "看不出那一格有没有东西"是这条规则的前提，所以打中之后的结算必须和
    * 普通攻击同一套（`computeDamage` + `hurt`）：护甲、环境、守御阵全都照旧。
@@ -2041,7 +2045,7 @@ test('敌方空间站：只看得到外壳与核心舱，看不出里面装了�
   const cur = st.state;
   const node = cur.starmap!.stations[0]!.at;
   const foe = addStation(cur, node, 'B', '红方的空间站 1');
-  putOnBoard(cur, foe.board, 'B', STATION_PRODUCER_ID, 1, 1);
+  putOnBoard(cur, foe.board, 'B', STATION_SOLAR_ID, 1, 1);
   putOnBoard(cur, foe.board, 'B', STATION_ARMOR_ID, 1, 2);
 
   const viewA = playerView(cur, 'A');
@@ -2275,7 +2279,7 @@ test('核心舱被打掉：全站停摆，3 个原主回合后整张图连人一
   let cur = st.state;
   const node = cur.starmap!.stations[0]!.at;
   const foe = addStation(cur, node, 'B', '红方的空间站 1');
-  putOnBoard(cur, foe.board, 'B', STATION_PRODUCER_ID, 1, 1);
+  putOnBoard(cur, foe.board, 'B', STATION_ARMOR_ID, 1, 1);
   putOnBoard(cur, foe.board, 'B', STATION_SOLAR_ID, 1, 2);
   foe.core.hp = 1;
 
@@ -2293,7 +2297,7 @@ test('核心舱被打掉：全站停摆，3 个原主回合后整张图连人一
   assert.equal(stationPower(cur, foe.board).brownout, true, '废墟整站断电');
   assert.equal(cur.boards![foe.board] !== undefined, true, '棋盘还在，还有抢修窗口');
   // 舱段是战利品，不会随核心一起没
-  assert.ok(cur.units.some((u) => u.type === STATION_PRODUCER_ID && boardIdOf(u) === foe.board));
+  assert.ok(cur.units.some((u) => u.type === STATION_ARMOR_ID && boardIdOf(u) === foe.board));
 
   const rec = cur.starmap!.stations.find((x) => x.board === foe.board)!;
   assert.equal(rec.ruin!.left, RUIN_TURNS);

@@ -4,7 +4,7 @@
  * ── 三条设计上的取舍 ────────────────────────────────────
  *
  * 1. **不运输、不施工队**。站上的东西全靠"花资源"直接长出来：
- *    铺一格甲板、造一座生产舱。玩家不用先派工兵，也不用等施工回合。
+ *    铺一格甲板、造一座舱段。玩家不用先派工兵，也不用等施工回合。
  *    太空战争的节奏已经够慢（发射 1 回合、航程 1 回合），再叠一层运输
  *    就只剩等待了。
  *
@@ -44,7 +44,6 @@ import { setRecon } from '../recon.ts';
 import type { UnitActionOption } from '../expansions.ts';
 
 export const STATION_CORE_ID = 'station-core';
-export const STATION_PRODUCER_ID = 'station-producer';
 export const STATION_SOLAR_ID = 'station-solar';
 export const STATION_LIFE_ID = 'station-life-support';
 export const STATION_REMOTE_ID = 'station-remote';
@@ -77,8 +76,6 @@ export const PRICE_CUT = 0.7;
 
 /** 额定价（会乘折扣，也会被 PRICE_CUT 打折） */
 export const EXPAND_BASE_COST = 80;
-/** 一座生产舱的额定价（会乘折扣） */
-export const PRODUCER_BASE_COST = 320;
 /** 一块太阳能舱的额定价（会乘折扣） */
 export const SOLAR_BASE_COST = 240;
 /** 一台推进器舱的额定价（会乘折扣） */
@@ -101,8 +98,9 @@ export const DOCK_BASE_COST = 320;
  * "贴不贴得上"。8 邻域会让人以为斜角也算，而移动不能斜走。
  */
 export const CREW_REACH = 1;
-/** 生产舱每回合产多少金币 */
-export const PRODUCER_INCOME = 6;
+/* 生产舱（每回合 +6 金、204 金造价 = 34 回合回本）2026-12-02 删掉了：
+ * 地面经济单位一般 5~6 回合回本，它在太空里造钱既奇怪又亏模。
+ * 空间站现在不再产金币，它换来的是"地面做不到的事"，不是现金流。 */
 
 /* ── 能量：每座空间站自己的一条账 ──────────────────────────────
  *
@@ -115,12 +113,10 @@ export const PRODUCER_INCOME = 6;
  *
  * 数值取整是有意的：玩家在面板上要能心算"再来一块太阳能够不够"。
  */
-/** 核心舱自带的一点电：让新站至少能带一座生产舱，不至于开局就断电 */
+/** 核心舱自带的一点电：让新站至少能带一座舱段，不至于开局就断电 */
 export const CORE_POWER = 10;
 /** 一块太阳能舱发多少电 */
 export const SOLAR_POWER = 12;
-/** 一座生产舱吃多少电 */
-export const PRODUCER_DRAW = 4;
 /** 一台推进器吃多少电 */
 export const THRUSTER_DRAW = 15;
 /**
@@ -150,11 +146,11 @@ export const LAUNCH_DRAW = 8;
 export const DOCK_DRAW = 6;
 
 /**
- * 轨道炮一发打多少（再照常扣护甲、扣地形掩护、过环境）。
+ * 攻击型机械臂一次剪多疼（再照常扣护甲、扣地形掩护、过环境）。
  *
- * 30 这个数是"两发打不掉一块新装甲板"的量级：装甲舱 180 血、站内护甲被
- * 环境折过之后基本是 2~3，一发约 27~28。于是"守着破口"至少要挨七八发——
- * 防守方有整整两个回合去补人，而不是被一发穿透。
+ * 30 这个数是"两下剪不断一块新装甲板"的量级：装甲舱 180 血、站内护甲被
+ * 环境折过之后基本是 2~3，一下约 27~28。于是"守着破口"至少要挨七八下——
+ * 防守方有整整两个回合去补人，而不是被一下剪穿。
  */
 export const CANNON_ATK = 30;
 /** 入舱口能缓存几个单位（满了拒绝进入） */
@@ -187,9 +183,17 @@ export const LANDING_PAD_ID = 'landing-pad';
  */
 export const LANDING_PAD_COST = Math.round(320 * PRICE_CUT);
 
-/** 微重力研究室：每座 +5%，软上限 +20% */
-export const GRAVITY_PER = 0.05;
-export const GRAVITY_CAP = 0.2;
+/**
+ * 微重力研究室：每座 +10%，软上限 +40%。
+ *
+ * 2026-12-02 从「+5% / 上限 +20%」加倍：生产舱（每回合产金）删掉之后，
+ * 这座舱是空间站**唯一能用金币衡量产出**的东西，5% 在时代 5（单城 82 金
+ * 一回合）只值 4 金，配不上它的造价与电。
+ * 上限从 20% 抬到 40%，保持的还是"4 座顶满"那个形状：
+ * 前两座每座 +10% 都很实在，第五座起再多造就不赚了。
+ */
+export const GRAVITY_PER = 0.1;
+export const GRAVITY_CAP = 0.4;
 /** 材料研究室：每座全方护甲 +1，软上限 +5 */
 export const MATERIAL_PER = 1;
 export const MATERIAL_CAP = 5;
@@ -315,10 +319,9 @@ export interface StationPower {
   cores: number;
   solars: number;
   thrusters: number;
-  producers: number;
   lives: number;
   /**
-   * 供电不足。所有耗能舱段一起停机：推进器不提速、生产舱不产金。
+   * 供电不足。所有耗能舱段一起停机：推进器不提速、维生仓与功能舱不起作用。
    *
    * 为什么是"整站停"而不是"按顺序挑几个停"：玩家在面板上看到的是
    * 一条红条 + 一个负数，最直觉的解释就是"这站电不够，停摆了"。
@@ -342,7 +345,7 @@ export function stationRecordOf(s: GameState, board: string): StarStation | unde
  *
  * 判据只有 `StarStation.ruin` 一个：**别去数"核心舱还在不在"**——
  * 核心舱被自拆、被打掉、被遣散是三条路径，漏一条就出现"没有核心舱却还
- * 在产金"的站。ruin 是显式状态，写一次管到底。
+ * 在给加成"的站。ruin 是显式状态，写一次管到底。
  */
 export function isRuined(s: GameState, board: string): boolean {
   return !!stationRecordOf(s, board)?.ruin;
@@ -359,8 +362,8 @@ export function stationPower(s: GameState, board: string): StationPower {
    * 废墟：整站断电。
    *
    * 为什么不"照常算出来、再让各处自己判"：这座站已经没有核心舱了，
-   * 太阳能板没人接线、生产舱没人维护——**物理上就是没电**。
-   * 在这里返回 brownout 之后，所有"断电就停摆"的既有判据（产能、航速、
+   * 太阳能板没人接线、舱段没人维护——**物理上就是没电**。
+   * 在这里返回 brownout 之后，所有"断电就停摆"的既有判据（航速、
    * 维生仓、功能舱加成）一次全部失效，不用再逐处补 `isRuined`。
    */
   if (isRuined(s, board)) {
@@ -371,7 +374,6 @@ export function stationPower(s: GameState, board: string): StationPower {
       cores: 0,
       solars: 0,
       thrusters: 0,
-      producers: 0,
       lives: 0,
       brownout: true,
     };
@@ -381,7 +383,6 @@ export function stationPower(s: GameState, board: string): StationPower {
   let cores = 0;
   let solars = 0;
   let thrusters = 0;
-  let producers = 0;
   let lives = 0;
   // `?? []`：界面测试会拿一个只带 starmap 的假 state 来算航程，
   // 这里不该因为"没有 units 字段"就炸
@@ -395,10 +396,6 @@ export function stationPower(s: GameState, board: string): StationPower {
       case STATION_SOLAR_ID:
         solars += 1;
         supply += SOLAR_POWER;
-        break;
-      case STATION_PRODUCER_ID:
-        producers += 1;
-        demand += PRODUCER_DRAW;
         break;
       case STATION_THRUSTER_ID:
         thrusters += 1;
@@ -441,7 +438,6 @@ export function stationPower(s: GameState, board: string): StationPower {
     cores,
     solars,
     thrusters,
-    producers,
     lives,
     brownout: demand > supply,
   };
@@ -468,7 +464,7 @@ registerHazardExempt((s, unit, h) => {
   if (h.id !== SPACE_HAZARD.id) return false;
   const board = boardIdOf(unit);
   if (!isStationBoard(s, board)) return false;
-  // 断电 = 生命维持停摆。和"断电的生产舱不产金、推进器不提速"同一条口径
+  // 断电 = 生命维持停摆。和"断电的推进器不提速、功能舱加成失效"同一条口径
   if (stationPower(s, board).brownout) return false;
   return s.units.some(
     (v) =>
@@ -631,7 +627,6 @@ export function stationPowerHtml(s: GameState, u: Unit): string | null {
     p.solars > 0 ? `${p.solars} 块太阳能` : '',
     p.lives > 0 ? `${p.lives} 座维生仓` : '',
     p.thrusters > 0 ? `${p.thrusters} 台推进器` : '',
-    p.producers > 0 ? `${p.producers} 座生产舱` : '',
   ].filter(Boolean);
   const st = stationOf(s, u);
   const speed = st ? stationSpeed(s, st) : 0;
@@ -644,7 +639,7 @@ export function stationPowerHtml(s: GameState, u: Unit): string | null {
     </div>
   </div>
   <div class="hint">${parts.length > 0 ? parts.join(' · ') : '只有核心舱'} · 航速 ${speed}${
-    over ? '（<b>断电：推进器与生产舱停摆</b>）' : ''
+    over ? '（<b>断电：推进器与功能舱停摆</b>）' : ''
   }</div>`;
 }
 
@@ -777,18 +772,6 @@ const STATION_EXPAND: SkillDef = {
   targeting: 'point',
 };
 
-const STATION_BUILD: SkillDef = {
-  id: 'station-build',
-  name: '建造生产舱',
-  summary:
-    `在空的甲板上造一座生产舱，每回合产 ${PRODUCER_INCOME} 金（耗电 ${PRODUCER_DRAW}）。` +
-    '价格按太空建设折扣算。',
-  effect: 'station-build',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
 const STATION_BUILD_SOLAR: SkillDef = {
   id: 'station-build-solar',
   name: '建造太阳能舱',
@@ -863,12 +846,20 @@ const STATION_BUILD_COMM: SkillDef = {
   targeting: 'point',
 };
 
-/* ── 战斗舱段的四个建造技能 ────────────────────────────────────── */
+/* ── 战斗舱段的四个建造技能 ──────────────────────────────────────
+ *
+ * 改名（2026-12-02，玩家反馈）：原来叫「轨道炮舱」，时代 5 是机械化时代、
+ * 时代 6 才是信息化时代，一门轨道炮比现代还先进，出现在火箭时代太跳。
+ * 现在改成**伸出去的机械臂**——去剪、砸对面站的舱段。伤害数值、盲打、
+ * 够不到核心舱这些规则一个字没动，动的是它"凭什么打到"，从"炮"变成"手"。
+ * 兵种 id 仍是 `station-cannon`：存档、回放里存的是 id，不跟着改名字走。
+ */
 
 const STATION_BUILD_CANNON: SkillDef = {
   id: 'station-build-cannon',
-  name: '建造轨道炮舱',
-  summary: `在空的甲板上造一座轨道炮舱（耗电 ${CANNON_DRAW}）：技能「轨道轰击」，对同一轨道的敌方空间站点火。需要航天员相邻才工作。`,
+  name: '建造攻击型机械臂',
+  summary: `在空的甲板上造一台攻击型机械臂（耗电 ${CANNON_DRAW}）：技能「轨道剪」——` +
+    '伸出去剪、砸同一轨道上敌方空间站的一格。需要航天员相邻才工作。',
   effect: 'station-build-cannon',
   cooldown: 0,
   multiCast: true,
@@ -878,8 +869,8 @@ const STATION_BUILD_CANNON: SkillDef = {
 const STATION_BUILD_ARMOR: SkillDef = {
   id: 'station-build-armor',
   name: '建造太空装甲',
-  summary: `在空的甲板上焊一块太空装甲：不吃电，血厚甲硬。敌方轨道轰击会打在它身上，` +
-    '脚下的甲板就不会被打穿。',
+  summary: `在空的甲板上焊一块太空装甲：不吃电，血厚甲硬。敌方机械臂会剪在它身上，` +
+    '脚下的甲板就不会被剪烂。',
   effect: 'station-build-armor',
   cooldown: 0,
   multiCast: true,
@@ -909,21 +900,23 @@ const STATION_BUILD_DOCK: SkillDef = {
 };
 
 /**
- * 轨道轰击：这一包唯一的**跨图攻击**。
+ * 轨道剪（原名「轨道轰击」）：这一包唯一的**跨图攻击**。
  *
  * 为什么不做成"普通攻击"：站与站之间隔着同一轨道上的真空，坐标距离毫无意义，
  * 而普通攻击的射程/视线全靠几何（同图判定见 `doAttack`）。做成技能之后，
- * "打得到"由"同一轨道"决定，选哪一格由玩家点，两件事各自清楚。
+ * "够得着"由"同一轨道"决定，剪哪一格由玩家点，两件事各自清楚。
+ *
+ * 名字为什么改：见上面那段。技能 id 仍是 `station-bombard`（存档里存的是它）。
  */
 const STATION_BOMBARD: SkillDef = {
   id: 'station-bombard',
-  name: '轨道轰击',
+  name: '轨道剪',
   summary:
-    '对同一轨道上的一座敌方空间站打一发：选一格。<b>看不出那一格有没有舱段</b>——' +
-    '空的甲板会被打穿成破损舱段，打中舱段则照常结算伤害。核心舱打不穿。每回合 1 次。',
+    '机械臂伸过去，剪同一轨道上敌方空间站的一格。<b>看不出那一格有没有舱段</b>——' +
+    '空的甲板会被剪烂成破损舱段，剪中舱段则照常结算伤害。核心舱够不着。每回合 1 次。',
   effect: 'station-bombard',
   cooldown: 0,
-  // 和遥感一样：每回合 1 发，跨回合不攒
+  // 和遥感一样：每回合 1 次，跨回合不攒
   charges: 1,
   regen: 1,
   targeting: 'point',
@@ -947,7 +940,6 @@ export const STATION_CORE: UnitTypeDef = {
   summonedOnly: true,
   skills: [
     STATION_EXPAND,
-    STATION_BUILD,
     STATION_BUILD_SOLAR,
     STATION_BUILD_LIFE,
     STATION_BUILD_THRUSTER,
@@ -960,23 +952,6 @@ export const STATION_CORE: UnitTypeDef = {
     STATION_BUILD_LAUNCH,
     STATION_BUILD_DOCK,
   ],
-};
-
-export const STATION_PRODUCER: UnitTypeDef = {
-  id: STATION_PRODUCER_ID,
-  name: '生产舱',
-  short: '产',
-  era: 5,
-  category: 'building',
-  cost: 0,
-  move: 0,
-  atk: 0,
-  armor: 4,
-  maxHp: 60,
-  range: 0,
-  vision: 1,
-  footprint: 1,
-  summonedOnly: true,
 };
 
 export const STATION_SOLAR: UnitTypeDef = {
@@ -1113,17 +1088,19 @@ export const STATION_THRUSTER: UnitTypeDef = {
 };
 
 /**
- * 轨道炮舱：这一包唯一的跨图武器。
+ * 攻击型机械臂：这一包唯一的跨站武器。
  *
- * `atk` 就写炮击值（`CANNON_ATK`）——伤害结算走的是通用的
- * `computeDamage`，它读的就是这个字段。炮本身不参加普通攻击（站与站之间
+ * `atk` 就写一下剪多疼（`CANNON_ATK`）——伤害结算走的是通用的
+ * `computeDamage`，它读的就是这个字段。机械臂本身不参加普通攻击（站与站之间
  * 没有几何，`doAttack` 的同图闸门会先把它挡住），所以这个数值只在
- * 「轨道轰击」里被用到。
+ * 「轨道剪」里被用到。
+ *
+ * 名字：2026-12-02 从「轨道炮舱」改成「攻击型机械臂」，id 仍是 `station-cannon`。
  */
 export const STATION_CANNON: UnitTypeDef = {
   id: STATION_CANNON_ID,
-  name: '轨道炮舱',
-  short: '炮',
+  name: '攻击型机械臂',
+  short: '臂',
   era: 5,
   category: 'building',
   cost: 0,
@@ -1141,8 +1118,8 @@ export const STATION_CANNON: UnitTypeDef = {
 /**
  * 太空装甲：一块焊在甲板上的板子。
  *
- * 它的作用方式很朴素——**它站在那儿**。轨道轰击选中的格子上只要有东西，
- * 就打那个东西；所以把装甲铺在要保住的甲板上，炮就只能打在它身上。
+ * 它的作用方式很朴素——**它站在那儿**。机械臂选中的格子上只要有东西，
+ * 就剪那个东西；所以把装甲铺在要保住的甲板上，机械臂就只能剪在它身上。
  * 不给光环、不给减伤：一层"替甲板挨打的血条"就够了，规则越少越好解释。
  */
 export const STATION_ARMOR: UnitTypeDef = {
@@ -1453,7 +1430,6 @@ function buildModule(
   c.result.log = `建成一座${name}（${cost} 金）`;
 }
 
-registerSkillTargetCells('station-build', ({ state, self }) => emptyDeckCells(state, self));
 registerSkillTargetCells('station-build-solar', ({ state, self }) => emptyDeckCells(state, self));
 registerSkillTargetCells('station-build-life', ({ state, self }) => emptyDeckCells(state, self));
 
@@ -1464,15 +1440,6 @@ registerSkillTargetCells('station-build-thruster', ({ state, self }) => {
   const core = coreOf(state, board);
   if (!core) return [];
   return emptyDeckCells(state, self).filter((p) => inThrusterZone(state, self, p.x, p.y) && p.y < b.h);
-});
-
-registerSkillEffect('station-build', (c) => {
-  buildModule(c, {
-    typeId: STATION_PRODUCER_ID,
-    baseCost: PRODUCER_BASE_COST,
-    draw: PRODUCER_DRAW,
-    what: '生产舱',
-  });
 });
 
 registerSkillEffect('station-build-solar', (c) => {
@@ -1510,7 +1477,7 @@ registerSkillTargetCells('station-build-launch', ({ state, self }) => emptyDeckC
 registerSkillTargetCells('station-build-dock', ({ state, self }) => emptyDeckCells(state, self));
 
 registerSkillEffect('station-build-cannon', (c) => {
-  buildModule(c, { typeId: STATION_CANNON_ID, baseCost: CANNON_BASE_COST, draw: CANNON_DRAW, what: '轨道炮舱' });
+  buildModule(c, { typeId: STATION_CANNON_ID, baseCost: CANNON_BASE_COST, draw: CANNON_DRAW, what: '攻击型机械臂' });
 });
 registerSkillEffect('station-build-armor', (c) => {
   buildModule(c, { typeId: STATION_ARMOR_ID, baseCost: ARMOR_BASE_COST, draw: ARMOR_DRAW, what: '太空装甲' });
@@ -1543,16 +1510,6 @@ registerSkillEffect('station-build-thruster', (c) => {
 
 registerSkillReadyCheck('station-expand', (s, u) => {
   const cost = buildCost(s, u.owner, EXPAND_BASE_COST);
-  if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
-  return true;
-});
-
-registerSkillReadyCheck('station-build', (s, u) => {
-  const p = stationPowerOf(s, u);
-  if (p && p.headroom < PRODUCER_DRAW) {
-    return `电力不足 ${p.headroom}/${PRODUCER_DRAW}`;
-  }
-  const cost = buildCost(s, u.owner, PRODUCER_BASE_COST);
   if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
   return true;
 });
@@ -1659,36 +1616,18 @@ registerSkillReadyCheck('station-build-thruster', (s, u) => {
   return true;
 });
 
-/** 回合开始：每座**通电的**生产舱给自己主人产金币 */
-export function tickProducers(s: GameState, player: PlayerId): void {
-  if (!s.unitTypes[STATION_PRODUCER_ID]) return;
-  let n = 0;
-  for (const u of s.units) {
-    if (u.owner !== player || u.type !== STATION_PRODUCER_ID) continue;
-    const board = boardIdOf(u);
-    if (!isStationBoard(s, board)) continue;
-    // 断电的站整站停摆：这条和推进器不提速是同一个判据（见 stationPower）
-    if (stationPower(s, board).brownout) continue;
-    n += 1;
-  }
-  if (n === 0) return;
-  const gain = n * PRODUCER_INCOME;
-  s.players[player].gold += gain;
-  log(s, player, `${n} 座生产舱产出 ${gain} 金`, false);
-}
-
 /* ===========================================================================
- * 战斗：轨道轰击与登船
+ * 战斗：轨道剪与登船
  *
  * ── 这一段的两个前提 ─────────────────────────────────────────
  *
  * 1. **敌人站里的舱段看不见**。甲板铺到哪是公开的（`playerView` 里空间站
  *    所有格都可见），但装了什么、装在哪，只能靠一格一格打出来
  *    （`hideUnit` 钩子，见 space-war）。所以这里的选点**不做任何"那里有东西"
- *    的判断**——有东西就打东西，没东西就打穿甲板。
+ *    的判断**——有东西就剪舱段，没东西就剪烂甲板。
  *
  * 2. **站与站之间没有几何**。同一轨道上的两座站隔着一段真空，坐标距离
- *    毫无意义，所以轨道轰击不是普通攻击，是技能：能不能打由"同一轨道"决定。
+ *    毫无意义，所以轨道剪不是普通攻击，是技能：够不够得着由"同一轨道"决定。
  * ======================================================================== */
 
 /** 这一格站着谁（站内全是 1×1，按格坐标查就够了；空格 = undefined） */
@@ -1715,10 +1654,10 @@ export function rivalStationsOnOrbit(s: GameState, self: Unit): StarStation[] {
 }
 
 /**
- * 这一炮现在瞄着哪座站。
+ * 这台机械臂现在瞄着哪座站。
  *
  * 自动瞄的条件是"只有一个目标"：玩家没有必要为了唯一的选择多点一次按钮。
- * 两个以上就必须自己选——不然"打错了站"没有任何提示，而一发一回合。
+ * 两个以上就必须自己选——不然"剪错了站"没有任何提示，而一次一回合。
  */
 export function cannonAimBoard(s: GameState, self: Unit): string | null {
   const rivals = rivalStationsOnOrbit(s, self);
@@ -1737,7 +1676,7 @@ export function cannonActions(s: GameState, cannon: Unit): UnitActionOption[] {
     id: `station:aim:${st.board}`,
     group: '目标',
     label: `瞄准「${boardName(s, st.board)}」`,
-    detail: '把轨道炮对准这座站，再用技能「轨道轰击」选一格',
+    detail: '把机械臂对准这座站，再用技能「轨道剪」选一格',
     note: st.board === aim ? '已瞄准' : '未瞄准',
   }));
 }
@@ -1802,10 +1741,10 @@ registerSkillEffect('station-bombard', (c) => {
     c.api.hurt(state, victim, dmg, { source: self });
     const what = state.unitTypes[victim.type]?.name ?? '舱段';
     const down = victim.hp <= 0 ? '，舱段被摧毁' : '';
-    c.result.log = `轨道轰击命中「${name}」的${what}：${dmg} 伤害${down}`;
+    c.result.log = `轨道剪剪中「${name}」的${what}：${dmg} 伤害${down}`;
     // 两边都要有一条：挨打的人不该只看到自己血少了
-    log(state, self.owner, `轨道轰击命中「${name}」的${what}，造成 ${dmg} 伤害${down}`, true);
-    log(state, victim.owner, `「${name}」的${what}被轨道轰击命中，承受 ${dmg} 伤害${down}`, true);
+    log(state, self.owner, `轨道剪剪中「${name}」的${what}，造成 ${dmg} 伤害${down}`, true);
+    log(state, victim.owner, `「${name}」的${what}被机械臂剪中，承受 ${dmg} 伤害${down}`, true);
     return;
   }
 
@@ -1817,9 +1756,9 @@ registerSkillEffect('station-bombard', (c) => {
    * 但站不住舱段；修复要走核心舱的「扩建甲板」。
    */
   setBoardTile(boardOf(state, board), idxOn(state, board, t.x, t.y), { ...tile, terrain: 'wreck' });
-  c.result.log = `轨道轰击打穿了「${name}」${where}的甲板`;
-  log(state, self.owner, `轨道轰击打穿了「${name}」${where}的甲板`, true);
-  log(state, victimOwnerOfBoard(state, board), `「${name}」${where}的甲板被轨道轰击打穿`, true);
+  c.result.log = `轨道剪剪烂了「${name}」${where}的甲板`;
+  log(state, self.owner, `轨道剪剪烂了「${name}」${where}的甲板`, true);
+  log(state, victimOwnerOfBoard(state, board), `「${name}」${where}的甲板被机械臂剪烂`, true);
 });
 
 registerSkillReadyCheck('station-bombard', (s, u) => {
@@ -2017,7 +1956,7 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
       return '那不是一个能打的目标';
     }
     unit.custom = { ...(unit.custom ?? {}), aim: board };
-    log(s, unit.owner, `轨道炮转向「${boardName(s, board)}」`, false);
+    log(s, unit.owner, `机械臂转向「${boardName(s, board)}」`, false);
     return null;
   }
 
@@ -2175,7 +2114,7 @@ export function combatLines(s: GameState, u: Unit): string[] {
       const def = s.unitTypes[STATION_ARMOR_ID];
       return [
         `生命 ${u.hp}/${def?.maxHp ?? 0} · 不吃电`,
-        '它在的时候，轨道轰击只能打在它身上——脚下这格甲板不会被打穿',
+        '它在的时候，机械臂只能剪在它身上——脚下这格甲板不会被剪烂',
         '站被打成破口之后，往往就是靠它顶着，让对面没法接着往下打',
       ];
     }
@@ -2217,7 +2156,7 @@ export function stationLines(s: GameState, u: Unit): string[] {
   const rec = stationOf(s, u);
   const out = [
     `规模 ${b.w}×${b.h} · 建设${pct >= 0 ? `便宜 ${pct}%` : `贵 ${-pct}%`}（${siloWeight(s, u.owner)} 座发射井）`,
-    `舱段 ${p.solars} 太阳能 · ${p.lives} 维生仓 · ${p.thrusters} 推进器 · ${p.producers} 生产舱 · 航速 ${rec ? stationSpeed(s, rec) : 1}`,
+    `舱段 ${p.solars} 太阳能 · ${p.lives} 维生仓 · ${p.thrusters} 推进器 · 航速 ${rec ? stationSpeed(s, rec) : 1}`,
   ];
   // 在航是一个**状态**，不是说明——它得在这儿，因为启航按钮只列目的地
   if (rec?.travel) out.push(`正在驶向${nodeName(s, rec.travel.to)}：还有 ${Math.max(0, rec.travel.left)} 回合`);
