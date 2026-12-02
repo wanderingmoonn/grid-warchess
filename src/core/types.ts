@@ -2627,9 +2627,25 @@ export interface GameState {
   /** 行动序号：每结束一次回合 +1 */
   turn: number;
   current: PlayerId;
+  /**
+   * 地球的宽度。**新代码不要直接读**（2026-12-02 起标为废弃）。
+   *
+   * 多图之后，"宽"这件事属于某一张图，不属于这一局。直接读 `s.w` 写出来的
+   * 代码在地球上永远正确、在月球/空间站上静默出错（不算错、不崩，只是结果不对）。
+   *
+   * 换成：
+   *   · 只处理地球 → `earthW(s)`（query.ts）
+   *   · 知道是哪张图 → `boardOf(s, boardIdOf(x)).w`
+   *   · 在扩展/技能里 → `boardOf(c.state, c.board).w`
+   */
   w: number;
+  /** 地球的高度。同上，用 `earthH(s)` 或 `boardOf(...).h` */
   h: number;
-  /** 对局结算通过 setBoardTile 替换格子，保留前一手与存档的地形。 */
+  /**
+   * 地球的格表。同上，用 `earthTiles(s)` 或 `boardOf(...).tiles`。
+   *
+   * 对局结算通过 `setBoardTile` 替换格子，保留前一手与存档的地形。
+   */
   tiles: Tile[];
   /**
    * 地球**以外**的棋盘（月球、空间站、小行星……），按 id 索引。

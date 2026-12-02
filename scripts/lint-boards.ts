@@ -40,7 +40,7 @@
  * 它们本来就该直接读写格表和索引。
  */
 
-import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -54,6 +54,27 @@ const EXEMPT = new Set([
   'src/core/board.ts',
   'src/core/query.ts',
   'src/core/fixed-maps.ts',
+]);
+
+/**
+ * 允许调用 `boardState` 的地方（2026-12-02 起，其余地方一律红）。
+ *
+ * `boardState(s, id)` 把一份多图 state 投影成"只有那一张图"的替身。
+ * 它本身是对的，**但用错了很贵**：拿投影去写状态，改动会落在投影的副本上
+ * （`shareBoardTiles` 那套的保护也只在某些路径成立）；拿投影去当"这是地球"
+ * 的借口，等于把多图又绕回单图。
+ *
+ * 所以它只留三个出口：
+ *   · `board.ts` —— 它自己的实现
+ *   · `rules.ts` —— 选点/建造这类"按某个单位那张图"的只读计算
+ *   · `main.ts` —— 建造预览（渲染侧的选址高亮）
+ *
+ * 想加第四个出口，先回答"为什么不能直接用 boardOf / idxOn"。
+ */
+const BOARD_STATE_OK = new Set([
+  'src/core/board.ts',
+  'src/core/rules.ts',
+  'src/main.ts',
 ]);
 
 /**
@@ -180,6 +201,21 @@ function countIn(file: string): Record<string, number> {
      * 不是给扩展的替身），界面里的 `view` 是渲染参数。两者都不该被这条误伤。
      * 判据是"标识符叫 c 或 ctx，且以 `.view` 结尾"——`viewBox` 这类名字不会命中。
      */
+    /*
+     * ④ `boardState(...)` 调用检查（2026-12-02）
+     *
+     * 见 `BOARD_STATE_OK` 的注释：它只有三个合法出口，别的地方出现就红。
+     * 不算违规的写法是 `boardOf` / `idxOn` / `xyOn` —— 它们不造替身。
+     */
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'boardState' &&
+      // `file` 是绝对路径，白名单是相对路径：按后缀比，避免写死工作目录
+      ![...BOARD_STATE_OK].some((ok) => file.endsWith(ok))
+    ) {
+      bump('boardState(', node);
+    }
     if (
       file.includes('/src/core/') &&
       !file.includes('/src/core/v4/') &&
@@ -281,9 +317,18 @@ if (process.argv.includes('--shrink') || process.argv.includes('--update')) {
     process.exit(1);
   }
 
-  writeFileSync(BASELINE, JSON.stringify(next, null, 2) + '\n', 'utf8');
   const before = totalOf(base);
   const after = totalOf(next);
+  /*
+   * 零容忍模式下没有账要记：全零就别生成一个空文件回来。
+   * 留一个 `{}` 在那儿只会让人以为"还有个基线"，下次进来先去看它。
+   */
+  if (after === 0) {
+    try { unlinkSync(BASELINE); } catch { /* 本来就没有 */ }
+    console.log('没有债务可记：基线文件已删除，护栏零容忍。');
+    process.exit(0);
+  }
+  writeFileSync(BASELINE, JSON.stringify(next, null, 2) + '\n', 'utf8');
   console.log(
     `基线已收缩：${before} → ${after}（-${before - after}），` +
       `${Object.keys(next).length} 个文件` +
@@ -292,12 +337,21 @@ if (process.argv.includes('--shrink') || process.argv.includes('--update')) {
   process.exit(0);
 }
 
+/*
+ * 基线：**文件不存在就等于"全部为零"**（2026-12-02 起）。
+ *
+ * 以前读不到就报错退出，于是这道护栏离开基线文件就跑不起来。现在债务已经清零，
+ * 基线文件也删了——"零容忍"就是字面意思：任何一处新的地球口径调用都直接红，
+ * 不需要再解释"这是第几次"。
+ *
+ * 万一哪天真的需要一个临时债务窗口（比如某个包正在迁移），再建这个文件、
+ * 写清原因和期限。**默认是不建。**
+ */
 let base: Record<string, Record<string, number>> = {};
 try {
   base = JSON.parse(readFileSync(BASELINE, 'utf8')) as typeof base;
 } catch {
-  console.error(`✗ 读不到基线 ${relative(ROOT, BASELINE)}；先跑一次 \`npm run lint:boards -- --shrink\``);
-  process.exit(1);
+  base = {};
 }
 
 interface Bad {
@@ -322,7 +376,9 @@ for (const [file, hits] of Object.entries(current)) {
         why:
           name === 'ctx.view'
             ? '`c.view` / `ctx.view` 已经删掉了（2026-12-02）：用 `c.board` + `(board, x, y)`'
-            : (CALLS[key] ?? `\`${name}\` 是"默认地球"的写法，按图用它对应的 On 版本`),
+            : name === 'boardState('
+              ? '`boardState` 只许在 board.ts / rules.ts / main.ts 用；别处请用 boardOf / idxOn'
+              : (CALLS[key] ?? `\`${name}\` 是"默认地球"的写法，按图用它对应的 On 版本`),
       });
     }
   }
@@ -336,7 +392,7 @@ if (bad.length > 0) {
   }
   console.error(
     '\n改成按单位/按图的写法（见 scripts/lint-boards.ts 开头）。' +
-      '基线只降不升：把它改好，然后 `npm run lint:boards -- --shrink`。',
+      '\n债务已经清零，所以这里是**零容忍**：没有基线可压，直接改对。',
   );
   process.exit(1);
 }

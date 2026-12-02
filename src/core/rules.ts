@@ -156,8 +156,6 @@ export { cityTiles, seatsOf };
 import { SKILL_EFFECTS, registerSkillEffect, SKILL_READY_CHECKS } from './skill-hooks.ts';
 import type { SkillApi, SkillCtx, SkillHandler } from './skill-hooks.ts';
 import {
-  idx, 
-  inBounds, 
   distance, 
   underConstruction, 
   footprintOf, 
@@ -482,8 +480,8 @@ export const abilityApi: AbilityApi = {
     noteHeatCell(s, x, y);
   },
   isAirborne: (s, u) => isAirborne(s, u),
-  // lint-boards: ok —— AbilityApi 的老签名只有坐标，按地球回答（扩展要按图问用 unitsAtOn）
-  unitsAt: (s, x, y) => unitsAt(s, x, y),
+  // 扩展侧签名是 (s, board, x, y)：按图筛，别把别的图上同坐标的人算进来
+  unitsAt: (s, board, x, y) => unitsAtOn(s, board, x, y),
   movePower: (s, u) => movePower(s, u),
 };
 
@@ -981,18 +979,12 @@ export function occupantAt(
   );
 }
 
-export function tileAt(s: GameState, x: number, y: number): Tile | null {
-  // lint-boards: ok —— 它就是"地球版"那个原语，读地球格表是它的定义
-  if (!inBounds(s, x, y)) return null;
-  // lint-boards: ok —— 同上：这是 tileAt 的实现本身
-  return s.tiles[idx(s, x, y)] ?? null;
-}
-
 /**
  * 某一格的地形，**按图取**。
  *
- * `tileAt` 读的是 `s.tiles`（地球那张），月球单位拿它查会得到"地球上同一坐标"
- * 的地形——月面上站在环形山里，护甲却按地球那块草地算。战斗链上凡是
+ * 不带 `On` 的 `tileAt` 已经删了（2026-12-02）：它读 `s.tiles`（地球那张），
+ * 月球单位拿它查会得到"地球上同一坐标"的地形——月面上站在环形山里，
+ * 护甲却按地球那块草地算。战斗链上凡是
  * "拿目标坐标去查地形"的地方，一律走这个。
  *
  * 地球那条路不绕：`boardOf(s, EARTH)` 直接返回 `s` 自己。

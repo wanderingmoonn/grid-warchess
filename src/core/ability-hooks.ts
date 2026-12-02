@@ -249,7 +249,16 @@ export interface AbilityApi {
    */
   noteHeat(s: GameState, x: number, y: number, board?: BoardId): void;
   isAirborne(s: GameState, u: Unit): boolean;
-  unitsAt(s: GameState, x: number, y: number): Unit[];
+  /**
+   * 这一格上有哪些单位（**只看 `board` 那张图**）。
+   *
+   * 2026-12-02 加了 `board`：原来签名只有 `(s, x, y)`，于是月面上同一个
+   * 坐标站着一个地球单位时，扩展会以为"这格已经有人"——`sky-step`
+   * 就在这上面栽过（上下层的判断被另一个图上的人挡住了）。
+   *
+   * 扩展一律传 `c.board`；手里有单位时传 `boardIdOf(u)`。
+   */
+  unitsAt(s: GameState, board: BoardId, x: number, y: number): Unit[];
   /** 算上扩展规则后的剩余移动力（已扣除 moveSpent） */
   movePower(s: GameState, u: Unit): number;
 }

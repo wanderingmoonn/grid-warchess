@@ -22,7 +22,27 @@ GameState ──► buildWorld ──► decide ──► constrain ──► ac
 
 ---
 
-## 0. 当前状态（新上下文先读这一节，2026-11-26 08:50）
+## 0. 当前状态（新上下文先读这一节，2026-12-02）
+
+### ⚠️ 多图（太空扩展 2.0）已于 2026-12-02 收口
+
+写任何**碰坐标**的代码之前，先看这一条。规则由 `scripts/lint-boards.ts` 把关，
+**零容忍**（债务清零、基线文件已删）：出现一处就直接红，没有"超过历史数字"这种说法。
+
+| 你在写什么 | 用什么 |
+|---|---|
+| 只处理地球（关卡、天气、灵气、导出、存档……） | `earthW(s)` / `earthH(s)` / `earthTiles(s)`（`query.ts`） |
+| 知道是哪张图 | `boardOf(s, boardId)` + `idxOn / xyOn / tileAtOn / inBoundsOn` |
+| 手里有 `Unit` / `City` | 先 `boardIdOf(x)`，**不要假设它在地球** |
+| 能力/技能（`HookCtx` / `SkillCtx`） | `c.board` + `(board, x, y)`；格子用 `api.tileOf(s, u)` |
+| 渲染 | `view.board` + `boardOf(view.state, view.board)` |
+
+**不许直接读 `s.w / s.h / s.tiles`**——`types.ts` 上那三个字段已经标了"新代码不要直接读"。
+
+`boardState(s, id)` 只许三个出口：`board.ts`（它自己）、`rules.ts`（按单位那张图选址）、
+`main.ts`（建造预览）。别处出现护栏会红。
+
+细节见 `docs/PLAN-SPACE-2.0-2026-12-02.md`。
 
 ### ⚠️ 纪律：任何决策和动作都不许游离在三层之外（2026-11-26 定，长期有效）
 

@@ -531,16 +531,48 @@ earthW(s) / earthH(s) / earthTiles(s)
 > 关于 `exams:all --diff` 报的"动了 11 处"：用 `git stash` 对照过，
 > 改前改后输出**字节完全相同**——那是它跟历史快照的既有差异，不是这些批次造成的。
 
-### 第 6 步 · 收口（半天）
+### 第 6 步 · 收口（✅ 2026-12-02 完成）
 
-| # | 做什么 |
-|---|---|
-| 1 | 删掉不带 board 的 `idx` / `xyOf` / `inBounds` / `tileAt` / `unitAt` / `unitsAt` |
-| 2 | 删掉 `scripts/lint-boards.baseline.json`，护栏改成零容忍模式 |
-| 3 | `s.w` / `s.h` / `s.tiles` 从公开类型上 `@deprecated`，只留内部 `EarthGrid` |
-| 4 | `ci` 里 `lint:boards` 变成零容忍 |
-| 5 | **护栏加一条新规则**：核心代码里出现 `boardState` / `singleBoardView` 就红（只许上面那两个出口用） |
-| 6 | 更新 `docs/V4-CODE-MAP.md` 与 `board.ts` 文件头 |
+| # | 做什么 | 结果 |
+|---|---|---|
+| 1 | 删掉不带 board 的 `tileAt` | ✅ 删了（外部 0 引用）；`unitsAt` 改签名并**顺手修了一个真 bug** |
+| 2 | 删基线文件，护栏零容忍 | ✅ 已删，`0 处` |
+| 3 | `s.w` / `s.h` / `s.tiles` 标 `@deprecated` | ✅ 注释写在 `types.ts` 的 `GameState` 上 |
+| 4 | `ci` 零容忍 | ✅ ci 里那条已改注释与名字 |
+| 5 | 护栏加 `boardState` 规则 | ✅ 白名单三个：`board.ts` / `rules.ts` / `main.ts` |
+| 6 | 更新 `V4-CODE-MAP.md` 与 `board.ts` 文件头 | ✅ 两处都加/改了 |
+
+#### ★ 第 1 项查出一个第 3 步漏掉的真 bug
+
+`unitsAt` 原来在 `AbilityApi` 上是 `(s, x, y)`——**只有坐标，不筛图**。
+`sky-step.ts`（御空）用它判断"这一格还有没有别的单位"：
+
+```ts
+c.api.unitsAt(c.state, c.self.x, c.self.y)   // 老写法
+  .filter((u) => u.id !== c.self.id && ...)
+```
+
+月面上的兵站在 (3,3)，地球 (3,3) 上恰好也有人 → 它会以为"同一格已有其他单位"，
+**上不了天**。而且这不报错，只是那个技能在月面上永远失败。
+
+改成 `unitsAt(s, board, x, y)`，`sky-step` 传 `c.board`。第 3 步漏它是因为
+当时的编译错误只盯着 `c.view` 和 `tileAt`/`canStandAt`，`unitsAt` 的签名没动。
+
+#### 关于"删掉不带 board 的 idx / xyOf / inBounds / unitAt"
+
+**没有全删**，理由：
+
+- `idx` / `xyOf` / `inBounds` 是 `idxOn` / `xyOn` / `inBoundsOn` 的**实现基础**，
+  删了要重写一遍（`idxOn` = `y * boardOf(s,id).w + x`，和 `idx` 是同一行公式）。
+- 全代码库**已经没有人**直接调它们了（AST 查过：只剩 `rules.ts` 里 3 处，
+  而且都是原语自己的实现或兼容层）。
+
+所以真正的收口判据不是"函数被删掉"，而是**"没有地方再用它们"**——
+这一条已经达到，护栏零容忍会一直守着。
+
+第 3 项说的"只留内部 `EarthGrid`"也没做：`s.w/h/tiles` 是**存储格式**的一部分
+（存档、回放、`encodeGameState` 都直接读写），拆成独立类型会牵动存档兼容性，
+收益只是编译器帮忙拦一下——而**护栏已经拦住了**，两者重复。注释够了。
 
 ---
 
@@ -602,7 +634,7 @@ P2h 那个 bug（开季节包时空间站核心舱被地球的雷劈死）根因
 | 3 | **扩展接口全改：删 `view`**（60 处调用 + 10 个 api 方法） | ✅ 已完成（实际 78 处编译错误） |
 | 4 | `ai.ts` + `ai-v3.ts` + `ai-tactics.ts` 224 处 | ✅ 已完成，基线 1000 → 776 |
 | 5 | 外围约 776 处（其中渲染层需要先给 `PlayerView` 加 board） | ✅ 已完成，基线 459 → **2** |
-| 6 | 收口、删基线、零容忍、加"禁止核心用单图视图"护栏 | 半天 |
+| 6 | 收口、删基线、零容忍、加"禁止核心用单图视图"护栏 | ✅ 已完成（并修好 `sky-step` 一个真 bug） |
 | | **合计** | **约 10~12 个工作日**（含已完成的 0~2 步） |
 
 > 工期比初稿长的原因：真实债务是 1071 不是 690，主要是 `state.w` / `state.h`
