@@ -19,6 +19,7 @@
  *      地图设计。只有"2×2 框不进棋盘"才拦——那不是风格问题，是数据不成立。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import {
   MAP_MAX_SIZE,
   MAP_MIN_SIZE,
@@ -83,15 +84,15 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   const errors: string[] = [];
 
   if (
-    state.w < MAP_MIN_SIZE ||
-    state.w > MAP_MAX_SIZE ||
-    state.h < MAP_MIN_SIZE ||
-    state.h > MAP_MAX_SIZE
+    earthW(state) < MAP_MIN_SIZE ||
+    earthW(state) > MAP_MAX_SIZE ||
+    earthH(state) < MAP_MIN_SIZE ||
+    earthH(state) > MAP_MAX_SIZE
   ) {
     return {
       ok: false,
       errors: [
-        `这张图是 ${state.w}×${state.h}，能分享的地图只收 ${MAP_MIN_SIZE}~${MAP_MAX_SIZE}`,
+        `这张图是 ${earthW(state)}×${earthH(state)}，能分享的地图只收 ${MAP_MIN_SIZE}~${MAP_MAX_SIZE}`,
       ],
       note: '',
     };
@@ -101,10 +102,10 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   const extras = new Map<string, number>();
   const unknown = new Set<string>();
   const rows: string[] = [];
-  for (let y = 0; y < state.h; y += 1) {
+  for (let y = 0; y < earthH(state); y += 1) {
     let line = '';
-    for (let x = 0; x < state.w; x += 1) {
-      const t = surfaceTerrain(state.tiles[y * state.w + x]) ?? 'plain';
+    for (let x = 0; x < earthW(state); x += 1) {
+      const t = surfaceTerrain(earthTiles(state)[y * earthW(state) + x]) ?? 'plain';
       // 城格在地形层是平原：这一格是不是城由 citiesA/B 记，字符只管地貌
       if (t === 'city') {
         line += '.';

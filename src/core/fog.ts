@@ -18,7 +18,7 @@ import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board
 import { bridgeAt, migrateBridges } from './bridges.ts';
 import { migrateRuins } from './city.ts';
 import { visibleMarks } from './marks.ts';
-import { cityTiles, idx, isHiddenFrom, visibleTilesOn } from './rules.ts';
+import { cityTiles, isHiddenFrom, visibleTilesOn } from './rules.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain } from './types.ts';
 
 export interface PlayerView {
@@ -418,5 +418,5 @@ export function onlyVisibleCells<T extends { x: number; y: number }>(
 /** 视野外的格子亮度，用于渲染时压暗。返回 0-1 */
 export function tileDim(visibleSet: ReadonlySet<number>, s: GameState, x: number, y: number): number {
   if (!s.fog) return 0;
-  return visibleSet.has(idx(s, x, y)) ? 0 : CONFIG.fogDim;
+  return visibleSet.has(idxOn(s, EARTH, x, y)) ? 0 : CONFIG.fogDim;
 }

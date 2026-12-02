@@ -65,7 +65,16 @@ const EXEMPT = new Set([
  *
  * `view.state` 也算：`PlayerView` 的 `state` 就是一份 GameState。
  */
-const STATE_NAMES = new Set(['s', 'state', 'st', 'g']);
+/*
+ * 只认这几个名字。**`g` 不在里面**（2026-12-02 移出）：
+ *
+ * `g` 现在几乎总是 `boardOf(s, board)` 的返回值——那是一张 grid（格子表 + 宽高），
+ * 不是 `GameState`。把它当 state 别名会误报 `tileAtOn` / `inBoundsOn` 自己的实现
+ * （里面写 `g.w` / `g.tiles`，本来就是"取这张图的格子"，完全正确）。
+ *
+ * 早先 `board.ts` 里拿 `g` 当 `GameState` 用过，那批早就改完了，留着只会说谎。
+ */
+const STATE_NAMES = new Set(['s', 'state', 'st']);
 const STATE_FIELDS = new Set(['tiles', 'w', 'h']);
 
 /**

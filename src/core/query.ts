@@ -50,6 +50,31 @@ export function xyOn(s: GameState, board: BoardId, i: number): { x: number; y: n
   return { x: i % w, y: Math.floor(i / w) };
 }
 
+/*
+ * ── 地球的三个快捷读取（2026-12-02 加）─────────────────────────────
+ *
+ * 存在的理由纯粹是**可读性 + 护栏**：
+ *
+ * 代码里 `s.w * s.h`、`for (const t of s.tiles)` 这种写法太多，直接换成
+ * `boardOf(s, EARTH).w * boardOf(s, EARTH).h` 会变成一行里同一个调用重复三遍，
+ * 读起来比原来更糟。
+ *
+ * 所以给三个名字：`earthW(s)` / `earthH(s)` / `earthTiles(s)`。
+ * 短、自解释（**地球的**宽 / 高 / 格子表），而且显式写出了"我要地球"。
+ *
+ * 只处理地球的代码（关卡、天气、灵气、导出……）用它；
+ * 任何"可能不是地球"的地方，仍然用 `boardOf(s, boardIdOf(x))`。
+ */
+export function earthW(s: GameState): number {
+  return boardOf(s, EARTH).w;
+}
+export function earthH(s: GameState): number {
+  return boardOf(s, EARTH).h;
+}
+export function earthTiles(s: GameState): Tile[] {
+  return boardOf(s, EARTH).tiles;
+}
+
 /**
  * 按图取一格（越界返回 null）。
  *

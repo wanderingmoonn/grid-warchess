@@ -36,6 +36,7 @@
  * E4 0.50~0.54、E5 0.38~0.52、E6 0.24~0.37。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
 import { DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
@@ -228,8 +229,8 @@ const LAY_MINES: AbilityDef = {
               if (Math.abs(dx) + Math.abs(dy) > 2) continue;
               const x = c.self.x + dx;
               const y = c.self.y + dy;
-              if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-              const tile = s.tiles[y * s.w + x];
+              if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
+              const tile = earthTiles(s)[y * earthW(s) + x];
               if (!tile || !['water', 'deep', 'shallow', 'bridge'].includes(tile.terrain)) continue;
               // 那一格上已经有东西（自己的雷、别人的雷、或者一条船）就跳过：
               // 雷叠雷没有意义，把雷布到别人的船底下等于白送一次位移

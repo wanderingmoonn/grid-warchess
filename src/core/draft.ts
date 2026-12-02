@@ -31,6 +31,7 @@
  * 对方进房后看到的是已经定下来的名单（界面会写明这一点）。
  */
 
+import { earthTiles } from './query.ts';
 import { isProducer } from './produce.ts';
 import { isEcoBuilding } from './city-works.ts';
 import { isPseudoUnit } from './config.ts';
@@ -1389,7 +1390,7 @@ function draftScoreOf(id: string, ctx: DraftScoreCtx): number | null {
  * AI 在一条小河边也会把两个名额花在船和运输船上——那两条船整局都开不出港口。
  */
 function waterShareOf(state: GameState): number {
-  const tiles = state.tiles;
+  const tiles = earthTiles(state);
   if (!tiles || tiles.length === 0) return 0;
   let n = 0;
   // 口径和 ai.ts 的 waterShare 对齐：只数 deep water，浅滩是能蹚过去的，不算航道

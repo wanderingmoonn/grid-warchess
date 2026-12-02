@@ -14,6 +14,7 @@
  * rules.ts 一行都不用改。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
@@ -1456,7 +1457,7 @@ export const EXPANSIONS: Expansion[] = [
         let healed = 0;
         for (const u of state.units) {
           if (u.owner !== player || u.hp <= 0) continue;
-          const tile = state.tiles[u.y * state.w + u.x];
+          const tile = earthTiles(state)[u.y * earthW(state) + u.x];
           if (!tile?.cityId) continue;
           const city = state.cities.find((c) => c.id === tile.cityId);
           if (!city || city.owner !== player || city.ruined) continue;
@@ -1481,7 +1482,7 @@ export const EXPANSIONS: Expansion[] = [
     summary: '站在森林或丘陵上的单位额外 +2 护甲（吃破甲，也挡得住低时代攻击）。',
     hooks: {
       modifyArmor: ({ state, defender, armor }) => {
-        const tile = state.tiles[defender.y * state.w + defender.x];
+        const tile = earthTiles(state)[defender.y * earthW(state) + defender.x];
         if (tile && (tile.terrain === 'forest' || tile.terrain === 'hill')) {
           return armor + 2;
         }
@@ -1544,7 +1545,7 @@ export const EXPANSIONS: Expansion[] = [
           [0, 1],
           [0, -1],
         ];
-        const w = state.w;
+        const w = earthW(state);
         const spanOf = (type: string): number => (state.unitTypes[type]?.footprint === 2 ? 2 : 1);
 
         /*
@@ -1570,7 +1571,7 @@ export const EXPANSIONS: Expansion[] = [
           for (const [dx, dy] of dirs) {
             const nx = x + dx;
             const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= w || ny >= state.h) continue;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= earthH(state)) continue;
             const nk = ny * w + nx;
             if (!body.has(nk)) ring.add(nk);
           }
@@ -1672,7 +1673,7 @@ export const EXPANSIONS: Expansion[] = [
       '后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。',
     hooks: {
       // 只报比例，具体加多少钱由 setup.ts 在"开局改动之后、第一回合收入之前"结算
-      modifySecondGold: ({ state }) => turnOrderBonusFor(state.w),
+      modifySecondGold: ({ state }) => turnOrderBonusFor(earthW(state)),
     },
   },
   LAST_STAND,

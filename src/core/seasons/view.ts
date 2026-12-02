@@ -18,6 +18,7 @@
  * 扩展是代码不是用户输入，所以这里拼 HTML 不需要转义——但**只有这些常量**
  * 能进来，别把玩家可改的名字往模板里塞。
  */
+import { earthW, earthH } from '../query.ts';
 import type { GameState } from '../types.ts';
 import { CLIMATE_NAME, SEASON_NAME, SEASON_TURNS, seasonOf, type Climate } from './climate.ts';
 import {
@@ -162,8 +163,8 @@ export function windGlyphCells(
   s: GameState,
 ): Array<{ x: number; y: number; text: string }> {
   const out: Array<{ x: number; y: number; text: string }> = [];
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
       if ((x + y) % 2 !== 0) continue; // 隔一格画一个
       if (!isGaleAt(s, x, y)) continue;
       const text = windArrow(windAt(s, x, y)).trim();
@@ -184,8 +185,8 @@ export function climateOverlayCells(
   s: GameState,
 ): Array<{ x: number; y: number; color: string }> {
   const out: Array<{ x: number; y: number; color: string }> = [];
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
       const c = climateAt(s, x, y);
       if (c === 'mild') continue;
       out.push({ x, y, color: CLIMATE_TINT[c] });

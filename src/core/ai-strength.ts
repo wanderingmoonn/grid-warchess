@@ -1,3 +1,5 @@
+import { earthW, earthH, tileAtOn } from './query.ts';
+import { EARTH } from './board.ts';
 import { surfaceTerrain } from "./bridges.ts";
 /**
  * 战力估值（S4，只算不用）。
@@ -38,7 +40,6 @@ import {
   distToCity,
   effectiveRangeAgainst,
   isArmed,
-  tileAt,
   unitsOf,
   utype,
 } from './rules.ts';
@@ -82,7 +83,7 @@ export function strengthRatio(s: GameState, me: PlayerId): number {
  * 真要评估"再等一回合"，用 `siegeOutputAt` 自己传移动后的位置。
  */
 export function siegeOutput(s: GameState, me: PlayerId, city: City): number {
-  const tile = tileAt(s, city.x, city.y);
+  const tile = tileAtOn(s, EARTH, city.x, city.y);
   let total = 0;
   for (const u of unitsOf(s, me)) {
     const def = utype(s, u.type);
@@ -245,19 +246,19 @@ export function econSurvey(s: GameState, me: PlayerId): EconSurvey {
   if (probe) {
     for (const c of own) {
       for (const t of recruitSpawnCells(s, c.id, undefined, probe.id)) {
-        spawn.add(t.y * s.w + t.x);
+        spawn.add(t.y * earthW(s) + t.x);
       }
     }
   }
   let n = 0;
   const dists: number[] = [];
   const terrainCounts: Record<string, number> = {};
-  for (let y = 0; y < s.h; y += 1) {
-    for (let x = 0; x < s.w; x += 1) {
-      const t = tileAt(s, x, y);
+  for (let y = 0; y < earthH(s); y += 1) {
+    for (let x = 0; x < earthW(s); x += 1) {
+      const t = tileAtOn(s, EARTH, x, y);
       if (!t || !passable(surfaceTerrain(t))) continue;
       if (t.terrain === 'city' || cityAt(s, x, y)) continue;
-      if (spawn.has(y * s.w + x)) continue;
+      if (spawn.has(y * earthW(s) + x)) continue;
       const dOwn = Math.min(...own.map((c) => Math.abs(x - c.x) + Math.abs(y - c.y)));
       if (dOwn > ECON_RANGE) continue;
       const dFoe = foe.length

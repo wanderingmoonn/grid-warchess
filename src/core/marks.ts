@@ -33,6 +33,7 @@
  * 做，迟早出现"某一种雷用完不消失"这种只在一个种类上复现的 bug。
  */
 
+import { earthW, earthTiles } from './query.ts';
 import type { GameState, Mark, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
 
 /** kind 实现能用的那几件东西（规则层的函数不能直接 import，会绕成环） */
@@ -185,7 +186,7 @@ function spend(s: GameState, mark: Mark): boolean {
 
 function terrainOk(kind: MarkKindDef, s: GameState, mark: Mark): boolean {
   if (!kind.on) return true;
-  const tile = s.tiles[mark.y * s.w + mark.x];
+  const tile = earthTiles(s)[mark.y * earthW(s) + mark.x];
   if (!tile) return false;
   return kind.on.includes(tile.terrain);
 }
@@ -263,7 +264,7 @@ export function visibleMarks(
 ): Mark[] {
   const out: Mark[] = [];
   for (const m of marksOf(s)) {
-    const i = m.y * s.w + m.x;
+    const i = m.y * earthW(s) + m.x;
     if (m.owner === p) {
       out.push(m);
       continue;

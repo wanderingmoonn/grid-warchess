@@ -1,30 +1,9 @@
 {
-  "src/core/ai-strength.ts": {
-    "state.w": 3,
-    "state.h": 1,
-    "tileAt(": 2
-  },
-  "src/core/air-packs.ts": {
-    "state.w": 1,
-    "state.h": 1
-  },
-  "src/core/armor-expansion.ts": {
-    "state.w": 1,
-    "state.h": 1
-  },
   "src/core/armor.ts": {
     "state.tiles": 2,
     "state.w": 3,
     "state.h": 1,
     "inBounds(": 3
-  },
-  "src/core/battle-card.ts": {
-    "state.w": 2,
-    "state.h": 2
-  },
-  "src/core/city-works.ts": {
-    "state.tiles": 2,
-    "state.w": 2
   },
   "src/core/cultivation/abilities/anomaly.ts": {
     "state.w": 2,
@@ -62,72 +41,15 @@
     "state.w": 23,
     "state.h": 7
   },
-  "src/core/draft.ts": {
-    "state.tiles": 1
-  },
-  "src/core/era-packs.ts": {
-    "state.tiles": 1,
-    "state.w": 2,
-    "state.h": 1
-  },
-  "src/core/expansions.ts": {
-    "state.tiles": 2,
-    "state.w": 4,
-    "state.h": 1
-  },
   "src/core/fantasy-packs.ts": {
     "state.tiles": 1,
     "state.w": 2,
-    "state.h": 1
-  },
-  "src/core/fog.ts": {
-    "idx(": 1
-  },
-  "src/core/heat.ts": {
-    "state.w": 6,
-    "state.h": 3
-  },
-  "src/core/height-terrain.ts": {
-    "state.tiles": 2,
-    "state.w": 2
-  },
-  "src/core/map-export.ts": {
-    "state.tiles": 1,
-    "state.w": 5,
-    "state.h": 4
-  },
-  "src/core/marks.ts": {
-    "state.tiles": 1,
-    "state.w": 2
-  },
-  "src/core/naval-packs.ts": {
-    "state.tiles": 1,
-    "state.w": 2,
-    "state.h": 1
-  },
-  "src/core/report.ts": {
-    "state.tiles": 1,
-    "state.w": 1,
     "state.h": 1
   },
   "src/core/roguelike/loot-spots.ts": {
     "state.tiles": 4,
     "state.w": 19,
     "state.h": 5
-  },
-  "src/core/sandbox.ts": {
-    "state.tiles": 3,
-    "state.w": 7,
-    "state.h": 4
-  },
-  "src/core/seasons/climate.ts": {
-    "state.tiles": 1,
-    "state.w": 2,
-    "state.h": 1
-  },
-  "src/core/seasons/effect.ts": {
-    "state.tiles": 1,
-    "state.w": 1
   },
   "src/core/seasons/field.ts": {
     "state.tiles": 6,
@@ -139,20 +61,8 @@
     "state.tiles": 1,
     "state.w": 5
   },
-  "src/core/seasons/view.ts": {
-    "state.w": 2,
-    "state.h": 2
-  },
-  "src/core/snapshot.ts": {
-    "state.w": 1,
-    "state.h": 1
-  },
   "src/core/space/space-age.ts": {
     "state.w": 1
-  },
-  "src/core/tutorial.ts": {
-    "state.tiles": 3,
-    "idx(": 2
   },
   "src/main.ts": {
     "state.tiles": 2,

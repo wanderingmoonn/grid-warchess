@@ -25,6 +25,7 @@
  * 写进兵种表就变成"每个兵种都要为每类地形各写一份"。
  */
 
+import { earthW, earthTiles } from './query.ts';
 import { buildContour, HEIGHT_MAP_TERRAIN } from './height-mapgen.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, Terrain, Unit } from './types.ts';
@@ -360,7 +361,7 @@ export const HEIGHT_TERRAIN: Expansion = {
       if (base <= 1) return range;
       // 空中单位不吃高差：它不在坡上，也不在谷底
       if (airborne(state, unit)) return range;
-      const here = state.tiles[unit.y * state.w + unit.x]?.terrain;
+      const here = earthTiles(state)[unit.y * earthW(state) + unit.x]?.terrain;
       if (!here) return range;
 
       // 只有高差这一条：站得比目标高 2 层以上 +1，低 2 层以上 −1，其余不动。
@@ -383,7 +384,7 @@ export const HEIGHT_TERRAIN: Expansion = {
       if (!unit) return base;
       // 空中单位的地形视野加成一律不算：飞在沙脊上并不比飞在平原上看得远
       if (airborne(state, unit)) return base;
-      const here = state.tiles[unit.y * state.w + unit.x]?.terrain;
+      const here = earthTiles(state)[unit.y * earthW(state) + unit.x]?.terrain;
       if (!here) return base;
       return Math.max(1, base + (TERRAIN_VISION_MOD[here] ?? 0));
     },

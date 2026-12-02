@@ -22,6 +22,7 @@
  *    它的用法是"去看、去换"，不是"去赢"。
  */
 
+import { earthW, earthH } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
 import { DAMAGE_STAGE } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
@@ -562,7 +563,7 @@ function findAirspace(state: GameState, carrier: Unit, radius: number): { x: num
         if (Math.abs(dx) + Math.abs(dy) !== r) continue;
         const x = carrier.x + dx;
         const y = carrier.y + dy;
-        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+        if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
         // 已经有飞机停在那一格就不行（同层互斥）；地面单位不影响
         const busy = state.units.some(
           (u) => u.x === x && u.y === y && state.unitTypes[u.type]?.layer === 'air',

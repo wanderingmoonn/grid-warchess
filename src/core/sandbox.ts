@@ -13,6 +13,7 @@
  * 一律"克隆再改"：调用方失败时要能整块丢掉，不留半截状态。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } from './bridges.ts';
 import { CONFIG } from './config.ts';
 import { placeCityUnit } from './city.ts';
@@ -35,7 +36,7 @@ export function placeUnit(
 ): SandboxResult {
   const def = s.unitTypes[type];
   if (!def) return { ok: false, reason: '这一局里没有这个兵种' };
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return { ok: false, reason: '点到棋盘外面了' };
+  if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return { ok: false, reason: '点到棋盘外面了' };
 
   // 对方的城里不放兵。
   //
@@ -47,7 +48,7 @@ export function placeUnit(
     return { ok: false, reason: `这是${s.players[city.owner].name}的城，兵摆不进去` };
   }
 
-  const tile = s.tiles[y * s.w + x];
+  const tile = earthTiles(s)[y * earthW(s) + x];
   if (!tile) return { ok: false, reason: '点到棋盘外面了' };
 
   // 建筑走建造那一套地形规则（buildOn），不是走位那一套。
@@ -109,13 +110,13 @@ function nextCityId(s: GameState): string {
  */
 export function sandboxCityProblem(s: GameState, left: number, top: number): string | null {
   const size = citySizeOf(s);
-  if (left < 0 || top < 0 || left + size > s.w || top + size > s.h) {
+  if (left < 0 || top < 0 || left + size > earthW(s) || top + size > earthH(s)) {
     return `城要占 ${size}×${size} 格，这个角放不下`;
   }
 
   for (let dy = 0; dy < size; dy++) {
     for (let dx = 0; dx < size; dx++) {
-      const tile = s.tiles[(top + dy) * s.w + (left + dx)];
+      const tile = earthTiles(s)[(top + dy) * earthW(s) + (left + dx)];
       if (!tile) continue;
       if (tile.cityId) return '这里有城了，城不能叠着盖';
       if (bridgeAt(tile)) return '城不能盖在桥面上';
@@ -173,7 +174,7 @@ export function placeCity(
  * 退回平原：沙盒里没有"废墟"这个概念，留一片不能站人的瓦砾只会碍事。
  */
 export function removeAt(s: GameState, x: number, y: number): SandboxResult {
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return { ok: false, reason: '点到棋盘外面了' };
+  if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return { ok: false, reason: '点到棋盘外面了' };
   const next = clone(s);
 
   const here = next.units.filter((u) => u.x === x && u.y === y);
@@ -469,9 +470,9 @@ export function paintTerrain(
   if (!paintTerrainsFor(s).includes(terrain)) {
     return { ok: false, reason: '这种地形不能直接刷' };
   }
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return { ok: false, reason: '点到棋盘外面了' };
+  if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return { ok: false, reason: '点到棋盘外面了' };
 
-  const tile = s.tiles[y * s.w + x];
+  const tile = earthTiles(s)[y * earthW(s) + x];
   if (!tile) return { ok: false, reason: '点到棋盘外面了' };
   if (tile.cityId) return { ok: false, reason: '城格归城市管，先把这座城擦掉再改地形' };
 

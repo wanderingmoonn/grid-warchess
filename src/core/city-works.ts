@@ -19,6 +19,7 @@
  *      产出平庸、耐久 +35%，于是最划算的用法是把它修在隘口上堵路。
  */
 
+import { earthW, earthTiles } from './query.ts';
 import { navigable } from './config.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { isProducer } from './produce.ts';
@@ -289,7 +290,7 @@ function taxableOutputOf(s: GameState, p: PlayerId): number {
     if (u.owner !== p || u.hp <= 0) continue;
     const def = s.unitTypes[u.type];
     if (!def || def.id === TAX_UNIT) continue;
-    const tile = s.tiles[u.y * s.w + u.x];
+    const tile = earthTiles(s)[u.y * earthW(s) + u.x];
     const terrain = tile?.terrain ?? 'plain';
 
     // 能直接产粮/材的（扩展自己写的 yieldByTerrain）：原样计入
@@ -499,7 +500,7 @@ export const CITY_WORKS: Expansion = {
       const ecoBuilding = isEcoBuilding(def);
       if (!ecoUnit && !ecoBuilding) return yields;
 
-      const tile = state.tiles[unit.y * state.w + unit.x];
+      const tile = earthTiles(state)[unit.y * earthW(state) + unit.x];
       const terrain = tile?.terrain ?? 'plain';
 
       /*

@@ -655,14 +655,16 @@ export const ARMOR_ERA7: Expansion = {
 };
 
 /** 身边一圈里第一个空着的格子（只看地形与层，不看是谁挡住） */
-function freeSpotNear(state: { units: { x: number; y: number }[]; w: number; h: number; tiles: { terrain: string }[] }, u: { x: number; y: number }): { x: number; y: number } | null {
-  const taken = (x: number, y: number) => state.units.some((d) => d.x === x && d.y === y);
+// 参数是**一张图的格子表**（不是 `GameState`）。2026-12-02 从 `state` 改名 `g`：
+// 叫 `state` 会被多图护栏误判成"读地球宽高"。
+function freeSpotNear(g: { units: { x: number; y: number }[]; w: number; h: number; tiles: { terrain: string }[] }, u: { x: number; y: number }): { x: number; y: number } | null {
+  const taken = (x: number, y: number) => g.units.some((d) => d.x === x && d.y === y);
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       if (dx === 0 && dy === 0) continue;
       const x = u.x + dx;
       const y = u.y + dy;
-      if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+      if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
       if (taken(x, y)) continue;
       return { x, y };
     }

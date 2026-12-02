@@ -20,8 +20,10 @@
  * 坐标是写死的：A 城在左下 (2,7)，B 城在右上 (5,3)，玩家兵在 (3,7)，
  * 诱饵农民在 (4,5)。这样"移动一两步就能摸到城"，教程总长控制在 3 分钟。
  */
+import { earthTiles, idxOn } from './query.ts';
+import { EARTH } from './board.ts';
 import { UNIT_TYPES } from './config.ts';
-import { cityTiles, idx } from './rules.ts';
+import { cityTiles } from './rules.ts';
 import { createMatch, DEFAULT_CONFIG } from './setup.ts';
 import type { GameState } from './types.ts';
 
@@ -57,7 +59,7 @@ export function createTutorialMatch(): GameState {
   // ── 城市：只留两座，钉到固定坐标 ──
   for (const c of s.cities) {
     for (const t of cityTiles(c)) {
-      const tile = s.tiles[idx(s, t.x, t.y)];
+      const tile = earthTiles(s)[idxOn(s, EARTH, t.x, t.y)];
       if (!tile) continue;
       tile.cityId = null;
       if (tile.terrain === 'city') tile.terrain = 'plain';
@@ -74,7 +76,7 @@ export function createTutorialMatch(): GameState {
     c.hp = Math.min(c.hp, 18);
     c.maxHp = Math.min(c.maxHp, 18);
     for (const t of cityTiles(c)) {
-      const tile = s.tiles[idx(s, t.x, t.y)];
+      const tile = earthTiles(s)[idxOn(s, EARTH, t.x, t.y)];
       if (!tile) continue;
       tile.cityId = c.id;
       tile.terrain = 'city';
@@ -84,7 +86,7 @@ export function createTutorialMatch(): GameState {
   place(foe!, FOE_CITY);
 
   // ── 地形：只剩草地和两座城 ──
-  for (const t of s.tiles) {
+  for (const t of earthTiles(s)) {
     if (t.terrain !== 'city') t.terrain = 'plain';
   }
 
