@@ -929,6 +929,13 @@ function pave(st: GameState, board: string, cells: Array<[number, number]>): voi
 }
 
 /** 在站上放一座舱段；失败时把原 state 还回来，方便继续断言 */
+/**
+ * 让核心舱造一座舱段（2026-12-02 之后走**普通建造**，不再是技能）。
+ *
+ * 原来传的是 `skillId`（`station-build-solar` 那种）。现在舱段是建筑，
+ * 核心舱是那个不动的工人（`buildRange: -1` 覆盖整站），所以走 `BUILD`。
+ * 为了不动上百处调用点，这里保留旧参数名，只把 `station-build-X` 映射成舱段 id。
+ */
 function build(
   st: GameState,
   coreId: string,
@@ -936,7 +943,25 @@ function build(
   x: number,
   y: number,
 ): { ok: boolean; reason?: string; state: GameState } {
-  const r = applyAction(st, { type: 'HERO_SKILL', unitId: coreId, skillId, targetX: x, targetY: y });
+  /*
+   * 技能 id 和舱段 id 不是同一条规则拼出来的（`station-build-material` → `station-lab-material`），
+   * 所以这里列一张显式映射表——**不要**去猜字符串。
+   */
+  const SKILL_TO_TYPE: Record<string, string> = {
+    'station-build-solar': STATION_SOLAR_ID,
+    'station-build-life': STATION_LIFE_ID,
+    'station-build-thruster': STATION_THRUSTER_ID,
+    'station-build-remote': STATION_REMOTE_ID,
+    'station-build-gravity': STATION_LAB_GRAVITY_ID,
+    'station-build-material': STATION_LAB_MATERIAL_ID,
+    'station-build-comm': STATION_COMM_ID,
+    'station-build-cannon': STATION_CANNON_ID,
+    'station-build-armor': STATION_ARMOR_ID,
+    'station-build-launch': STATION_LAUNCH_ID,
+    'station-build-dock': STATION_DOCK_ID,
+  };
+  const typeId = SKILL_TO_TYPE[skillId] ?? skillId;
+  const r = applyAction(st, { type: 'BUILD', unitId: coreId, unitType: typeId, x, y });
   return { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }), state: r.ok ? r.state : st };
 }
 
@@ -995,30 +1020,27 @@ test('推进器舱：必须装在核心舱的下半区，上半区连高亮都�
   const cur = st.state;
   const board = st.board;
 
-  // 核心舱在 (2,2)：上半区是 y<2，下半区是 y>2
-  pave(cur, board, [[2, 1], [0, 3]]);
+  /*
+   * 核心舱在 (2,2)：上半区是 y<2，下半区是 y>2。
+   * 先补一块太阳能——推进器要 15 电、核心舱只自带 10，
+   * 不补的话先被"电力不足"挡住，验不到位置那一条。
+   */
+  pave(cur, board, [[2, 1], [0, 3], [4, 4]]);
+  const solar = build(cur, st.core.id, 'station-build-solar', 4, 4);
+  assert.ok(solar.ok, solar.ok ? '' : solar.reason);
+  const cur2 = solar.state;
 
-  const cells = SKILL_TARGET_CELLS['station-build-thruster']!({
-    state: cur,
-    view: cur,
-    self: st.core,
-    skill: cur.unitTypes[STATION_CORE_ID]!.skills!.find((k) => k.id === 'station-build-thruster'),
-  });
-  assert.equal(
-    cells.some((c) => c.x === 2 && c.y === 1),
-    false,
-    '上半区不该出现在可点格里',
-  );
-  assert.equal(
-    cells.some((c) => c.x === 0 && c.y === 3),
-    true,
-    '下半区的左缘也算（不是只有正下方）',
-  );
-
-  // 绕过界面直接施放也不行
-  const up = build(cur, st.core.id, 'station-build-thruster', 2, 1);
-  assert.equal(up.ok, false);
+  /*
+   * 2026-12-02：舱段改走建造流程之后没有"可选格高亮"了（那是技能的东西），
+   * 位置约束变成 `buildSiteError` 里的一条拒绝理由——和普通建筑一样，
+   * 点下去才知道不行。这里验的是**判据本身**：上半区拒、下半区左缘放行。
+   */
+  const up = build(cur2, st.core.id, 'station-build-thruster', 2, 1);
+  assert.equal(up.ok, false, '上半区装不了');
   assert.ok(up.reason?.includes('下半区'), `实际：${up.reason}`);
+
+  const left = build(cur2, st.core.id, 'station-build-thruster', 0, 3);
+  assert.ok(left.ok, `下半区左缘该能装：${left.ok ? '' : left.reason}`);
 });
 
 test('推进器 = 飞船：装了才能启航，航速决定航程', () => {

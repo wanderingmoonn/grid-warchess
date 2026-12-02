@@ -6811,11 +6811,27 @@ export function buildSiteError(
   // 2×2 的建筑按**整块地到建造者的最近一格**算，不是按左上角锚点：
   // 锚点算法下，贴着它右下角站也会被拒（"离得太远"），玩家没法从画面推出规则。
   // n = 1 时这个式子和 `distance(builder, {x,y})` 完全一样。
-  const reach = def.buildRange ?? CONFIG.buildRange;
+  /*
+   * 距离看**建造者**的 `buildRange`，不是被建的那个。
+   *
+   * 原来这里读的是 `def.buildRange`（要建的东西），那是"海上钻井平台
+   * 可以离岸远一点"的用法。空间站核心舱是反过来的：**它自己**要能够到
+   * 整站的甲板，所以 `-1` 写在它身上。两处都要认，取两者里更宽的：
+   * 被建的东西自己写了大数（钻井平台）也仍然有效。
+   */
+  const builderReach = utype(s, builder.type).buildRange;
+  const reach = builderReach === -1 ? -1 : Math.max(
+    builderReach ?? CONFIG.buildRange,
+    def.buildRange ?? CONFIG.buildRange,
+  );
   const cx = Math.min(Math.max(builder.x, x), x + n - 1);
   const cy = Math.min(Math.max(builder.y, y), y + n - 1);
   const gap = Math.abs(builder.x - cx) + Math.abs(builder.y - cy);
-  if (gap > reach && !(overWater && bridgeChainOk(builder, x, y, s))) {
+  /*
+   * `-1` = 覆盖整张图（见 `buildRange` 的说明）。这时候距离这一条直接放行，
+   * 但**别的条件一条不少**：地形、占位、相邻、敌城、扩展那几条照旧走。
+   */
+  if (reach >= 0 && gap > reach && !(overWater && bridgeChainOk(builder, x, y, s))) {
     return overWater
       ? `建造者离得太远（最多 ${reach} 格；桥可以沿已有的桥面再往外接两节）`
       : `建造者离得太远（最多 ${reach} 格）`;
@@ -6862,7 +6878,13 @@ function doBuild(
   const builder = unitById(s, unitId);
   if (!builder) return { ok: false, reason: '建造者不存在' };
   if (builder.owner !== s.current) return { ok: false, reason: '这不是你的单位' };
-  if (builder.acted) return { ok: false, reason: '该单位本回合已经行动过' };
+  /*
+   * "已经行动过"这条闸对**不占回合的工人**（`buildsFree`，空间站核心舱）不生效：
+   * 它一回合就是拿来连造好几座的，被自己第一座挡住就没法用了。
+   */
+  if (builder.acted && utype(s, builder.type).buildsFree !== true) {
+    return { ok: false, reason: '该单位本回合已经行动过' };
+  }
   /*
    * 施工按**建造者所在的那张图**结算：月面上的工程队盖的是月面的格子。
    * `st` 是只读投影，真正的变更（扣钱、落单位）仍然写在 `s` 上。
@@ -6985,9 +7007,26 @@ function doBuild(
     if (built) layUnitBridge(s, built);
   }
 
-  // 建造要占掉这个单位的整回合
-  builder.moved = true;
-  builder.acted = true;
+  /*
+   * 建造要占掉这个单位的整回合——除非它是"不占回合的工人"（`buildsFree`）。
+   *
+   * 见 `buildsFree` 的说明：空间站核心舱要用它，因为它 `move: 0`、
+   * 没有别的动作可做，一次建造换掉整个回合只会让造站慢一倍。
+   */
+  if (!builderDef.buildsFree) {
+    builder.moved = true;
+    builder.acted = true;
+  } else {
+    /*
+     * 不占回合的工人也不该被"这一回合已经行动过"挡住。
+     *
+     * 空间站核心舱入轨时带 `acted: true`（新兵当回合不能动），原来还靠
+     * `moved/acted` 限制"一座舱段一次"；现在它一回合能连造好几座，
+     * 那道闸必须放开，否则刚发射上来的那座站什么也造不了。
+     */
+    builder.moved = false;
+    builder.acted = false;
+  }
 
   pushLog(
     s,

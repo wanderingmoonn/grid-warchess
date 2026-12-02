@@ -76,6 +76,7 @@ import {
   ruinActions,
   ruinStation,
   tickStationRuins,
+  stationBuildProblem,
   tickStationTravel,
 } from './station.ts';
 import { earthW } from '../query.ts';
@@ -231,7 +232,9 @@ export const SPACE_AGE: Expansion = {
     '<b>空间站</b>：发射井可以直接发射「核心舱」——<b>不用加注、不用装载</b>，只花资源，'
       + '点火就入轨。核心舱决定站的规模（5×5 / 7×7 / 9×9），到轨道时只有正中间一格甲板，'
       + '其余全是虚空。点核心舱的「扩建甲板」选一格挨着已有甲板的虚空，花资源铺出来；'
-      + '铺好之后可以在上面造各种舱段——太阳能、维生仓、推进器、研究室、战斗舱段。'
+      + '铺好之后，<b>核心舱本身就能盖舱段</b>——选一块空甲板，付钱就长出来'
+      + '（太阳能、维生仓、推进器、研究室、战斗舱段）。'
+      + '<b>它一回合能盖好几座，而且够得到本站任意一块甲板</b>；'
       + '站上的建设<b>不需要工程队、不需要运输</b>，钱到位就长。',
     '<b>太空建设折扣</b>：地球上每多一座发射井，站上建设就更便宜一点——'
       + '但<b>收益递减</b>：没有井时比额定贵 50%，一座井时贵 30%，两座贵 14%，'
@@ -492,7 +495,14 @@ export const SPACE_AGE: Expansion = {
      * 传进来的 `state` 是**建造者那张图**的投影，所以 `units` 就是这颗星球上
      * 的全部单位——直接数就是"这个星球上有几座"。
      */
-    buildProblem: ({ state, player, typeId }) => {
+    buildProblem: ({ state, player, typeId, x, y }) => {
+      /*
+       * 舱段：只能盖在甲板上、推进器只能在下半区、电要够。
+       * 判据在 `station.ts` 的 `stationBuildProblem`（和原来那些技能里的闸是同一套）。
+       * 注意这里拿到的 `state` 是**建造者那张图的投影**，所以它能直接数站上的东西。
+       */
+      const stationProblem = stationBuildProblem(state, player, typeId, x, y);
+      if (stationProblem) return stationProblem;
       /*
        * 月球定居点：每方一座。
        * 判据写在 settlement.ts（`settlementProblem`），这里只负责把它接上——

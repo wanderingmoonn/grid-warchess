@@ -29,11 +29,11 @@ import type {
   Unit,
   UnitTypeDef,
 } from '../types.ts';
-import { boardIdOf, boardOf, boardName, boardStateOf, EARTH, idxOn, setBoardTile } from '../board.ts';
+import { boardIdOf, boardOf, boardName, EARTH, idxOn, setBoardTile } from '../board.ts';
 import { tileAtOn } from '../query.ts';
-import { footprintOf, tilesOfUnit } from '../query.ts';
+import { footprintOf } from '../query.ts';
 import { passable } from '../config.ts';
-import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
+import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells } from '../skill-hooks.ts';
 import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
 import { SILO_ID } from './silo.ts';
@@ -847,144 +847,6 @@ const STATION_EXPAND: SkillDef = {
   targeting: 'point',
 };
 
-const STATION_BUILD_SOLAR: SkillDef = {
-  id: 'station-build-solar',
-  name: '建造太阳能舱',
-  summary: `在空的甲板上造一块太阳能舱，发电 ${SOLAR_POWER}。它自己不用电，所以电力再紧也能造。`,
-  effect: 'station-build-solar',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_LIFE: SkillDef = {
-  id: 'station-build-life',
-  name: '建造维生仓',
-  summary:
-    `在空的甲板上造一座维生仓（耗电 ${LIFE_DRAW}），让周围 ${LIFE_RADIUS} 格内的单位` +
-    '不再吃「恶劣外空环境」：护甲不再 ÷5、移动不再减半。',
-  effect: 'station-build-life',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_THRUSTER: SkillDef = {
-  id: 'station-build-thruster',
-  name: '建造推进器舱',
-  summary:
-    `在核心舱<b>下半区</b>的空甲板上造一台推进器，耗电 ${THRUSTER_DRAW}。` +
-    `每台让本方航道速度 +${THRUSTER_SPEED}（航程 = 距离 ÷ 速度）。`,
-  effect: 'station-build-thruster',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_REMOTE: SkillDef = {
-  id: 'station-build-remote',
-  name: '建造遥感模块',
-  summary:
-    `在空的甲板上造一座遥感模块（耗电 ${REMOTE_DRAW}）：每座让本方<b>所有导弹类的移动力 +1</b>。` +
-    '需要航天员相邻才工作。',
-  effect: 'station-build-remote',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_GRAVITY: SkillDef = {
-  id: 'station-build-gravity',
-  name: '建造微重力研究室',
-  summary: `在空的甲板上造一座微重力研究室（耗电 ${GRAVITY_DRAW}）：每座让本方<b>总金币收入 +${Math.round(GRAVITY_PER * 100)}%</b>，多座叠加、上限 +${Math.round(GRAVITY_CAP * 100)}%。需要航天员相邻才工作。`,
-  effect: 'station-build-gravity',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_MATERIAL: SkillDef = {
-  id: 'station-build-material',
-  name: '建造材料研究室',
-  summary: `在空的甲板上造一座材料研究室（耗电 ${MATERIAL_DRAW}）：每座让本方<b>所有单位护甲 +${MATERIAL_PER}</b>，上限 +${MATERIAL_CAP}。需要航天员相邻才工作。`,
-  effect: 'station-build-material',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_COMM: SkillDef = {
-  id: 'station-build-comm',
-  name: '建造通讯模块',
-  summary: `在空的甲板上造一座通讯模块（耗电 ${COMM_DRAW}）：每座让本方<b>所有单位视野 +${COMM_PER}</b>，上限 +${COMM_CAP}。需要航天员相邻才工作。`,
-  effect: 'station-build-comm',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-/* ── 战斗舱段的四个建造技能 ──────────────────────────────────────
- *
- * 改名（2026-12-02，玩家反馈）：原来叫「轨道炮舱」，时代 5 是机械化时代、
- * 时代 6 才是信息化时代，一门轨道炮比现代还先进，出现在火箭时代太跳。
- * 现在改成**伸出去的机械臂**——去剪、砸对面站的舱段。伤害数值、盲打、
- * 够不到核心舱这些规则一个字没动，动的是它"凭什么打到"，从"炮"变成"手"。
- * 兵种 id 仍是 `station-cannon`：存档、回放里存的是 id，不跟着改名字走。
- */
-
-const STATION_BUILD_CANNON: SkillDef = {
-  id: 'station-build-cannon',
-  name: '建造攻击型机械臂',
-  summary: `在空的甲板上造一台攻击型机械臂（耗电 ${CANNON_DRAW}）：技能「轨道剪」——` +
-    '伸出去剪、砸同一轨道上敌方空间站的一格。需要航天员相邻才工作。',
-  effect: 'station-build-cannon',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_ARMOR: SkillDef = {
-  id: 'station-build-armor',
-  name: '建造太空装甲',
-  summary: `在空的甲板上焊一块太空装甲：不吃电，血厚甲硬。敌方机械臂会剪在它身上，` +
-    '脚下的甲板就不会被剪烂。',
-  effect: 'station-build-armor',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_LAUNCH: SkillDef = {
-  id: 'station-build-launch',
-  name: '建造出舱口',
-  summary: `在空的甲板上造一座出舱口（耗电 ${LAUNCH_DRAW}）：把一个相邻单位发射到` +
-    '同一轨道上我方空间站的入舱口，或敌方空间站的破损舱段。每回合 1 次。',
-  effect: 'station-build-launch',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_DOCK: SkillDef = {
-  id: 'station-build-dock',
-  name: '建造入舱口',
-  summary: `在空的甲板上造一座入舱口（耗电 ${DOCK_DRAW}）：接收同轨道我方出舱口送来的人，` +
-    `最多缓存 ${DOCK_CAPACITY} 个，满了拒绝进入；要人下船得再点「卸下」。`,
-  effect: 'station-build-dock',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-/**
- * 轨道剪（原名「轨道轰击」）：这一包唯一的**跨图攻击**。
- *
- * 为什么不做成"普通攻击"：站与站之间隔着同一轨道上的真空，坐标距离毫无意义，
- * 而普通攻击的射程/视线全靠几何（同图判定见 `doAttack`）。做成技能之后，
- * "够得着"由"同一轨道"决定，剪哪一格由玩家点，两件事各自清楚。
- *
- * 名字为什么改：见上面那段。技能 id 仍是 `station-bombard`（存档里存的是它）。
- */
 const STATION_BOMBARD: SkillDef = {
   id: 'station-bombard',
   name: '轨道剪',
@@ -1015,21 +877,33 @@ export const STATION_CORE: UnitTypeDef = {
   vision: 4,
   footprint: 1,
   summonedOnly: true,
-  skills: [
-    STATION_OBSERVE,
-    STATION_EXPAND,
-    STATION_BUILD_SOLAR,
-    STATION_BUILD_LIFE,
-    STATION_BUILD_THRUSTER,
-    STATION_BUILD_REMOTE,
-    STATION_BUILD_GRAVITY,
-    STATION_BUILD_MATERIAL,
-    STATION_BUILD_COMM,
-    STATION_BUILD_CANNON,
-    STATION_BUILD_ARMOR,
-    STATION_BUILD_LAUNCH,
-    STATION_BUILD_DOCK,
+  /*
+   * 只剩两个技能（2026-12-02 用户定）。
+   *
+   * 以前这里挂着 13 个：2 个选点 + 11 个"建造 XX"。那 11 个不是技能，
+   * 是**建造**——所以核心舱现在是一个"不动的工人"：
+   *   · `buildRange: -1` → 本站任意一块甲板都够得到；
+   *   · `builds` → 它会盖哪些舱段（写在数据里，和工程队同一套）；
+   *   · 舱段自己的 `buildOn: ['deck']` → 只能盖在铺好的甲板上。
+   * 留下的两个是真的"选点"：扩建甲板（能连铺）和轨道观测（要选观测点）。
+   */
+  buildRange: -1,
+  // 一回合能连造好几座：见 `buildsFree` 的说明
+  buildsFree: true,
+  builds: [
+    STATION_SOLAR_ID,
+    STATION_LIFE_ID,
+    STATION_THRUSTER_ID,
+    STATION_REMOTE_ID,
+    STATION_LAB_GRAVITY_ID,
+    STATION_LAB_MATERIAL_ID,
+    STATION_COMM_ID,
+    STATION_CANNON_ID,
+    STATION_ARMOR_ID,
+    STATION_LAUNCH_ID,
+    STATION_DOCK_ID,
   ],
+  skills: [STATION_OBSERVE, STATION_EXPAND],
 };
 
 export const STATION_SOLAR: UnitTypeDef = {
@@ -1038,7 +912,8 @@ export const STATION_SOLAR: UnitTypeDef = {
   short: '阳',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: SOLAR_BASE_COST,
   move: 0,
   atk: 0,
   armor: 4,
@@ -1047,6 +922,13 @@ export const STATION_SOLAR: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /**
@@ -1062,7 +944,8 @@ export const STATION_LIFE: UnitTypeDef = {
   short: '生',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: LIFE_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1071,6 +954,13 @@ export const STATION_LIFE: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /**
@@ -1090,7 +980,8 @@ export const STATION_REMOTE: UnitTypeDef = {
   short: '遥',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: REMOTE_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1099,6 +990,13 @@ export const STATION_REMOTE: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 export const STATION_LAB_GRAVITY: UnitTypeDef = {
@@ -1107,7 +1005,8 @@ export const STATION_LAB_GRAVITY: UnitTypeDef = {
   short: '微',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: GRAVITY_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1116,6 +1015,13 @@ export const STATION_LAB_GRAVITY: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 export const STATION_LAB_MATERIAL: UnitTypeDef = {
@@ -1124,7 +1030,8 @@ export const STATION_LAB_MATERIAL: UnitTypeDef = {
   short: '材',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: MATERIAL_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1133,6 +1040,13 @@ export const STATION_LAB_MATERIAL: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 export const STATION_COMM: UnitTypeDef = {
@@ -1141,7 +1055,8 @@ export const STATION_COMM: UnitTypeDef = {
   short: '讯',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: COMM_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1150,6 +1065,13 @@ export const STATION_COMM: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 export const STATION_THRUSTER: UnitTypeDef = {
@@ -1158,7 +1080,8 @@ export const STATION_THRUSTER: UnitTypeDef = {
   short: '推',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: THRUSTER_BASE_COST,
   move: 0,
   atk: 0,
   armor: 4,
@@ -1167,6 +1090,13 @@ export const STATION_THRUSTER: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /**
@@ -1185,7 +1115,8 @@ export const STATION_CANNON: UnitTypeDef = {
   short: '臂',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: CANNON_BASE_COST,
   move: 0,
   atk: CANNON_ATK,
   armor: 6,
@@ -1193,8 +1124,14 @@ export const STATION_CANNON: UnitTypeDef = {
   range: 0,
   vision: 1,
   footprint: 1,
-  summonedOnly: true,
   skills: [STATION_BOMBARD],
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /**
@@ -1210,7 +1147,8 @@ export const STATION_ARMOR: UnitTypeDef = {
   short: '甲',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: ARMOR_BASE_COST,
   move: 0,
   atk: 0,
   armor: 14,
@@ -1219,6 +1157,13 @@ export const STATION_ARMOR: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /** 出舱口：把相邻的人打出去（送到同轨道的我方入舱口，或敌方破口） */
@@ -1228,7 +1173,8 @@ export const STATION_LAUNCH: UnitTypeDef = {
   short: '出',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: LAUNCH_BASE_COST,
   move: 0,
   atk: 0,
   armor: 4,
@@ -1237,6 +1183,13 @@ export const STATION_LAUNCH: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /** 入舱口：接收送过来的人，缓存到有人来卸为止 */
@@ -1246,7 +1199,8 @@ export const STATION_DOCK: UnitTypeDef = {
   short: '入',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: DOCK_BASE_COST,
   move: 0,
   atk: 0,
   armor: 4,
@@ -1255,6 +1209,13 @@ export const STATION_DOCK: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /**
@@ -1364,16 +1325,6 @@ registerSkillEffect('station-expand', (c) => {
   c.result.log = repair ? `修复一格破损舱段（${cost} 金）` : `铺下一格甲板（${cost} 金）`;
 });
 
-/**
- * 这一格有没有单位站着。
- *
- * 不用 `rules.unitAt`：那会把 station → rules → expansions → space-age → station
- * 绕成一个环。站内都是 1×1 的东西，按占地遍历一下就够了。
- */
-function occupiedAt(s: GameState, self: Unit, x: number, y: number): boolean {
-  const view = boardStateOf(s, self);
-  return view.units.some((u) => tilesOfUnit(view, u).some((t) => t.x === x && t.y === y));
-}
 
 /**
  * 这座功能舱有没有**人在值班**：4 邻域里有本方的航天员。
@@ -1420,20 +1371,6 @@ export function activeModuleCount(s: GameState, owner: PlayerId, typeId: string)
   return n;
 }
 
-/** 站内所有空的甲板（没有单位占着） */
-function emptyDeckCells(s: GameState, self: Unit): Array<{ x: number; y: number }> {
-  const board = boardIdOf(self);
-  const b = boardOf(s, board);
-  const out: Array<{ x: number; y: number }> = [];
-  for (let y = 0; y < b.h; y++) {
-    for (let x = 0; x < b.w; x++) {
-      if (tileAtOn(s, board, x, y)?.terrain !== 'deck') continue;
-      if (occupiedAt(s, self, x, y)) continue;
-      out.push({ x, y });
-    }
-  }
-  return out;
-}
 
 /** 这座站的核心舱（推进器的"下半区"以它为基准） */
 function coreOf(s: GameState, board: string): Unit | undefined {
@@ -1455,140 +1392,67 @@ export function inThrusterZone(s: GameState, self: Unit, x: number, y: number): 
 }
 
 /**
- * 造一座舱段的公共流程：验格 → 验位置 → 验电 → 验钱 → 落成。
+ * 舱段作为"建筑"的施工前检查（2026-12-02）。
  *
- * 三个建造技能只差参数，所以合成一条。最容易写漏的是**耗电检查**：
- * 以前没有能量这回事，造完就生效；现在"电力不够"必须是建造前的一道闸，
- * 而不是造出来之后发现它不转。
+ * 原来是 `buildModule` 那一段：验格 → 验位置 → 验电 → 验钱。现在前三条搬到这里，
+ * **验钱交给建造流程**（`doBuild` 自己会算 `buildCost` 并扣），
+ * 落成也由建造流程负责——舱段不再由技能 `spawn`，而是走普通建造。
+ *
+ * 传进来的 `state` 是**建造者那张图**的投影（见 `buildProblem` 的约定），
+ * 所以 `state.units` 就是这座站上的全部东西，可以直接数。
  */
-function buildModule(
-  c: SkillCtx,
-  opts: { typeId: string; baseCost: number; draw: number; needThrusterZone?: boolean; what: string },
-): void {
-  const { state, self } = c;
-  const t = c.target;
-  if (!t) {
-    c.result.ok = false;
-    c.result.reason = '要选一格空甲板';
-    return;
+export function stationBuildProblem(
+  s: GameState,
+  player: PlayerId,
+  typeId: string,
+  /** 不参与判断：占地固定的 1 格舱段只看"哪一行的下半区"，和列号无关 */
+  _x: number,
+  y: number,
+): string | null {
+  const def = s.unitTypes[typeId];
+  if (!def || def.buildOn?.[0] !== 'deck') return null;
+  /*
+   * 推进器舱：必须在核心舱的下半区。
+   *
+   * 判据走 `inThrusterZone`（和以前那个技能是同一条），先抓住本站的核心舱。
+   * 找不到核心舱 = 这不是一座正常的站，直接拒掉。
+   */
+  if (typeId === STATION_THRUSTER_ID) {
+    const core = s.units.find((u) => u.type === STATION_CORE_ID && u.owner === player && u.hp > 0);
+    if (!core) return '这座站没有核心舱，装不了推进器';
+    if (!(y > core.y)) return '推进器必须装在核心舱的下半区';
   }
-  const board = boardIdOf(self);
-  if (tileAtOn(state, board, t.x, t.y)?.terrain !== 'deck') {
-    c.result.ok = false;
-    c.result.reason = '只能建在甲板上';
-    return;
-  }
-  if (occupiedAt(state, self, t.x, t.y)) {
-    c.result.ok = false;
-    c.result.reason = '那一格已经有东西了';
-    return;
-  }
-  if (opts.needThrusterZone && !inThrusterZone(state, self, t.x, t.y)) {
-    c.result.ok = false;
-    c.result.reason = '推进器必须装在核心舱的下半区';
-    return;
-  }
-  if (opts.draw > 0) {
-    const p = stationPower(state, board);
-    if (p.headroom < opts.draw) {
-      c.result.ok = false;
-      c.result.reason = `电力不足 ${p.headroom}/${opts.draw}`;
-      return;
+  /*
+   * 耗电：**建造前就要够**。
+   *
+   * 写完就生效的舱段如果等造完再查，玩家会看到"造出来却不转"——
+   * 那比造不了更让人迷惑。这条和原来技能里的那道闸是同一个判据。
+   */
+  const draw = MODULE_DRAW[typeId] ?? 0;
+  if (draw > 0) {
+    const core = s.units.find((u) => u.type === STATION_CORE_ID && u.hp > 0);
+    if (core) {
+      const p = stationPower(s, boardIdOf(core));
+      if (p.headroom < draw) return `电力不足（余量 ${p.headroom}，这座舱段要 ${draw}）`;
     }
   }
-  const cost = buildCost(state, self.owner, opts.baseCost);
-  if (state.players[self.owner].gold < cost) {
-    c.result.ok = false;
-    c.result.reason = `金币不够（要 ${cost}）`;
-    return;
-  }
-
-  state.players[self.owner].gold -= cost;
-  c.api.spawn(state, self.owner, opts.typeId, t.x, t.y, board);
-  // 刚造出来这一回合不干活：和"新招的兵当回合不能动"同一条
-  const born = state.units[state.units.length - 1];
-  if (born) born.acted = true;
-  const name = state.unitTypes[opts.typeId]?.name ?? opts.what;
-  c.result.log = `建成一座${name}（${cost} 金）`;
+  return null;
 }
 
-registerSkillTargetCells('station-build-solar', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-life', ({ state, self }) => emptyDeckCells(state, self));
-
-registerSkillTargetCells('station-build-thruster', ({ state, self }) => {
-  // 只给下半区：点不亮的格子，玩家一眼就知道推进器该往哪装
-  const board = boardIdOf(self);
-  const b = boardOf(state, board);
-  const core = coreOf(state, board);
-  if (!core) return [];
-  return emptyDeckCells(state, self).filter((p) => inThrusterZone(state, self, p.x, p.y) && p.y < b.h);
-});
-
-registerSkillEffect('station-build-solar', (c) => {
-  buildModule(c, {
-    typeId: STATION_SOLAR_ID,
-    baseCost: SOLAR_BASE_COST,
-    draw: 0,
-    what: '太阳能舱',
-  });
-});
-
-registerSkillTargetCells('station-build-remote', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-gravity', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-material', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-comm', ({ state, self }) => emptyDeckCells(state, self));
-
-registerSkillEffect('station-build-remote', (c) => {
-  buildModule(c, { typeId: STATION_REMOTE_ID, baseCost: REMOTE_BASE_COST, draw: REMOTE_DRAW, what: '遥感模块' });
-});
-registerSkillEffect('station-build-gravity', (c) => {
-  buildModule(c, { typeId: STATION_LAB_GRAVITY_ID, baseCost: GRAVITY_BASE_COST, draw: GRAVITY_DRAW, what: '微重力研究室' });
-});
-registerSkillEffect('station-build-material', (c) => {
-  buildModule(c, { typeId: STATION_LAB_MATERIAL_ID, baseCost: MATERIAL_BASE_COST, draw: MATERIAL_DRAW, what: '材料研究室' });
-});
-registerSkillEffect('station-build-comm', (c) => {
-  buildModule(c, { typeId: STATION_COMM_ID, baseCost: COMM_BASE_COST, draw: COMM_DRAW, what: '通讯模块' });
-});
-
-/* ── 战斗舱段：四个建造技能 ─────────────────────────────────────── */
-
-registerSkillTargetCells('station-build-cannon', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-armor', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-launch', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-dock', ({ state, self }) => emptyDeckCells(state, self));
-
-registerSkillEffect('station-build-cannon', (c) => {
-  buildModule(c, { typeId: STATION_CANNON_ID, baseCost: CANNON_BASE_COST, draw: CANNON_DRAW, what: '攻击型机械臂' });
-});
-registerSkillEffect('station-build-armor', (c) => {
-  buildModule(c, { typeId: STATION_ARMOR_ID, baseCost: ARMOR_BASE_COST, draw: ARMOR_DRAW, what: '太空装甲' });
-});
-registerSkillEffect('station-build-launch', (c) => {
-  buildModule(c, { typeId: STATION_LAUNCH_ID, baseCost: LAUNCH_BASE_COST, draw: LAUNCH_DRAW, what: '出舱口' });
-});
-registerSkillEffect('station-build-dock', (c) => {
-  buildModule(c, { typeId: STATION_DOCK_ID, baseCost: DOCK_BASE_COST, draw: DOCK_DRAW, what: '入舱口' });
-});
-
-registerSkillEffect('station-build-life', (c) => {
-  buildModule(c, {
-    typeId: STATION_LIFE_ID,
-    baseCost: LIFE_BASE_COST,
-    draw: LIFE_DRAW,
-    what: '维生仓',
-  });
-});
-
-registerSkillEffect('station-build-thruster', (c) => {
-  buildModule(c, {
-    typeId: STATION_THRUSTER_ID,
-    baseCost: THRUSTER_BASE_COST,
-    draw: THRUSTER_DRAW,
-    needThrusterZone: true,
-    what: '推进器舱',
-  });
-});
+/** 每座舱段要几度电（0 = 自己不用电）。和 `buildModule` 当年那张表同源 */
+export const MODULE_DRAW: Readonly<Record<string, number>> = {
+  [STATION_SOLAR_ID]: 0,
+  [STATION_LIFE_ID]: LIFE_DRAW,
+  [STATION_THRUSTER_ID]: THRUSTER_DRAW,
+  [STATION_REMOTE_ID]: REMOTE_DRAW,
+  [STATION_LAB_GRAVITY_ID]: GRAVITY_DRAW,
+  [STATION_LAB_MATERIAL_ID]: MATERIAL_DRAW,
+  [STATION_COMM_ID]: COMM_DRAW,
+  [STATION_CANNON_ID]: CANNON_DRAW,
+  [STATION_ARMOR_ID]: ARMOR_DRAW,
+  [STATION_LAUNCH_ID]: LAUNCH_DRAW,
+  [STATION_DOCK_ID]: DOCK_DRAW,
+};
 
 registerSkillReadyCheck('station-expand', (s, u) => {
   const cost = buildCost(s, u.owner, EXPAND_BASE_COST);
@@ -1596,31 +1460,7 @@ registerSkillReadyCheck('station-expand', (s, u) => {
   return true;
 });
 
-registerSkillReadyCheck('station-build-solar', (s, u) => {
-  const cost = buildCost(s, u.owner, SOLAR_BASE_COST);
-  if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
-  return true;
-});
 
-for (const [id, draw, cost] of [
-  ['station-build-remote', REMOTE_DRAW, REMOTE_BASE_COST],
-  ['station-build-gravity', GRAVITY_DRAW, GRAVITY_BASE_COST],
-  ['station-build-material', MATERIAL_DRAW, MATERIAL_BASE_COST],
-  ['station-build-comm', COMM_DRAW, COMM_BASE_COST],
-  ['station-build-cannon', CANNON_DRAW, CANNON_BASE_COST],
-  // 装甲不耗电（draw 0），但金币门槛照走同一条
-  ['station-build-armor', ARMOR_DRAW, ARMOR_BASE_COST],
-  ['station-build-launch', LAUNCH_DRAW, LAUNCH_BASE_COST],
-  ['station-build-dock', DOCK_DRAW, DOCK_BASE_COST],
-] as Array<[string, number, number]>) {
-  registerSkillReadyCheck(id, (s, u) => {
-    const p = stationPowerOf(s, u);
-    if (p && p.headroom < draw) return `电力不足 ${p.headroom}/${draw}`;
-    const price = buildCost(s, u.owner, cost);
-    if (s.players[u.owner].gold < price) return `金币不足 ${s.players[u.owner].gold}/${price}`;
-    return true;
-  });
-}
 
 /* ── 遥感模块的技能 ───────────────────────────────────────────── */
 
@@ -1702,25 +1542,7 @@ registerReconAlive((s, r) => {
   return node?.board === r.board;
 });
 
-registerSkillReadyCheck('station-build-life', (s, u) => {
-  const p = stationPowerOf(s, u);
-  if (p && p.headroom < LIFE_DRAW) {
-    return `电力不足 ${p.headroom}/${LIFE_DRAW}`;
-  }
-  const cost = buildCost(s, u.owner, LIFE_BASE_COST);
-  if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
-  return true;
-});
 
-registerSkillReadyCheck('station-build-thruster', (s, u) => {
-  const p = stationPowerOf(s, u);
-  if (p && p.headroom < THRUSTER_DRAW) {
-    return `电力不足 ${p.headroom}/${THRUSTER_DRAW}`;
-  }
-  const cost = buildCost(s, u.owner, THRUSTER_BASE_COST);
-  if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
-  return true;
-});
 
 /* ===========================================================================
  * 战斗：轨道剪与登船
