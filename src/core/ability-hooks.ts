@@ -549,6 +549,14 @@ export interface TurnEndCtx {
   self: Unit;
   owner: PlayerId;
   api: AbilityApi;
+  /**
+   * 把单位自己的血扣掉（不吃护甲、不触发受伤钩子）。
+   *
+   * 由规则层注入（`runStaged` 那条路会带上它），和扩展层的 `TurnEndCtx.hurt`
+   * 是同一件事——但**能力比扩展早写两年**，那条 ctx 上没有它，所以补在这里。
+   * 归零之后照旧由 `sweepDead` 清场：能力不自己删单位。
+   */
+  hurt: (u: Unit, amount: number) => void;
 }
 
 export interface KillCtx {

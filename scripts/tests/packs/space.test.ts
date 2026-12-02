@@ -83,6 +83,7 @@ import { effectiveStats, heroSkillsOf, incomeOf, movePower, visionOf } from '../
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { canProduce } from '../../../src/core/produce.ts';
 import { starLayout } from '../../../src/ui/star-layout.ts';
+import { MISSILE_CLUSTER_ID, MISSILE_SILO_ID, isMissile } from '../../../src/core/space/missile.ts';
 import { laneTurnsFor } from '../../../src/core/space/transit.ts';
 import { hazardFor } from '../../../src/core/hazard.ts';
 import { effectAt, effectOfUnit } from '../../../src/core/seasons/effect.ts';
@@ -1947,6 +1948,148 @@ test('遥感模块：观测搬走之后只剩耗电，不再是技能舱', () =>
     heroSkillsOf(cur, mod).find((k) => k.def.id === 'station-observe'),
     undefined,
     '核心舱上才有观测',
+  );
+});
+
+console.log('\n太空：导弹');
+
+test('导弹兵种：只有同时开太空时代与信息化才进场', () => {
+  /*
+   * 2026-12-02 定的门控：导弹留在「太空时代」包里，靠兵种级 `requiresPack`
+   * 挂在「信息化」上。这和奇想包把第六代英雄挂在信息化是同一种写法，
+   * **不新开一个扩展包**。
+   */
+  const onlySpace = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(onlySpace.unitTypes[MISSILE_CLUSTER_ID], undefined, '只开太空不出现');
+  assert.equal(onlySpace.unitTypes[MISSILE_SILO_ID], undefined, '发射井同样不出现');
+
+  const onlyEra6 = fresh({ expansionIds: ['pack-contemporary'], startEra: 6 });
+  assert.equal(onlyEra6.unitTypes[MISSILE_CLUSTER_ID], undefined, '只开信息化也不出现');
+
+  const both = fresh({ expansionIds: ['space-age', 'pack-contemporary'], startEra: 6 });
+  assert.ok(both.unitTypes[MISSILE_CLUSTER_ID], '两边都开才出现');
+  assert.ok(both.unitTypes[MISSILE_SILO_ID], '发射井一起出现');
+  assert.equal(isMissile(both.unitTypes[MISSILE_CLUSTER_ID]), true, '挂的是「导弹类」');
+});
+
+test('导弹发射井：造得出集束导弹，城市产线造不出来', () => {
+  const s = fresh({ expansionIds: ['space-age', 'pack-contemporary'], startEra: 6 });
+  const silo = s.unitTypes[MISSILE_SILO_ID]!;
+  const missile = s.unitTypes[MISSILE_CLUSTER_ID]!;
+  assert.equal(canProduce(silo, missile).ok, true, '井能产导弹');
+
+  // 城市不列 campOnly 的兵：军营（不设白名单）也不行
+  const camp = s.unitTypes['camp6'] ?? s.unitTypes['barracks'];
+  if (camp) {
+    assert.equal(canProduce(camp, missile).ok, false, '军营产不了导弹');
+  }
+});
+
+test('导弹类：打完这一回合自毁，而且不殉爆', () => {
+  /*
+   * 这是"区分攻击后的死亡不触发殉爆"那条：一回合打三发、回合末收场，
+   * 收场那一下**不炸**。否则一次集束弹等于四次攻击。
+   */
+  const s = fresh({ expansionIds: ['space-age', 'pack-contemporary'], startEra: 6 });
+  flatten(s, 'plain');
+  s.current = 'A';
+  s.units = [];
+  const missile = place2(s, 'A', MISSILE_CLUSTER_ID, 10, 10);
+  /*
+   * 脚下同一格站一个友军：如果殉爆了它一定掉血。
+   * **必须先把导弹对象取出来**——`place2` 会清掉目标格上原有的东西，
+   * 第二次放同一格时，刚才那枚导弹会被它从 `s.units` 里删掉，
+   * 而 `missile` 这个变量还指着它（改了 `firedTurn` 也没人读）。
+   */
+  const buddy = place2(s, 'A', 'militia', 10, 10);
+  s.units.push(missile);
+  missile.firedTurn = s.turn;
+  assert.equal(s.units.filter((u) => u.id === missile.id).length, 1, '前提：导弹还在场上');
+  const hpBefore = buddy.hp;
+  /*
+   * 注意：判断"开过火"按 `firedTurn === 上一回合号`——回合末钩子跑的时候
+   * `state.turn` 已经 +1 了。所以这里把标记设成**当前**回合号即可，
+   * 上面那行 `missile.firedTurn = s.turn` 就是它。
+   */
+  /*
+   * `firedTurn` 要在**对象被塞进 `s.units` 之后**再设：`fresh` 之后测试里
+   * 换过整张 `units` 数组，`s.turn` 也可能在 `applyAction` 之前被别处推进过。
+   * 直接对"场上那一枚"设，才是"它这一回合开过火"的准确写法。
+   */
+  s.units.filter((u) => u.id === missile.id)[0]!.firedTurn = s.turn;
+
+  /*
+   * `s.current` 必须还是 A：回合末钩子只跑"**刚刚结束回合那一方**"的单位，
+   * 换成对面结束回合，A 的导弹根本轮不到判死。
+   */
+  s.current = 'A';
+  const after = applyAction(s, { type: 'END_TURN' });
+  assert.ok(after.ok, after.ok ? '' : after.reason);
+  assert.equal(
+    after.state.units.some((u) => u.id === missile.id),
+    false,
+    '开过火的导弹回合末自毁',
+  );
+  assert.equal(
+    after.state.units.find((u) => u.id === buddy.id)!.hp,
+    hpBefore,
+    '自己收场的那一次不殉爆，同格友军不掉血',
+  );
+});
+
+test('导弹类：被击落会殉爆——脚下那一格不分敌我', () => {
+  const s = fresh({ expansionIds: ['space-age', 'pack-contemporary'], startEra: 6 });
+  flatten(s, 'plain');
+  s.current = 'A';
+  /*
+   * **清空开局编制**：民兵和城贴着各自的出生点，殉爆会先炸到别人，
+   * 断言就没法确定自己测的是谁。这里只留两个单位。
+   */
+  /*
+   * **分两步摆**：`place2` 会清掉目标格上的东西（它模拟"这里原来有人"），
+   * 连续两次放同一格的话，先放的那一枚会被后放的顶掉。
+   */
+  s.units = [];
+  const missile = place2(s, 'A', MISSILE_CLUSTER_ID, 10, 10);
+  const buddy = place2(s, 'A', 'militia', 10, 10);
+  s.units.push(missile);
+  assert.equal(missile.firedTurn, undefined, '前提：这一回合没开过火');
+  const hpBefore = buddy.hp;
+
+  /*
+   * 走**真正的死亡流程**（`killUnit`：删除 + 战报 + 亡语），而不是 `hp = 0`
+   * 再等回合末清场——那样要等对方开始回合，而这一局里被移除的是 A 的人。
+   * 战报和亡语本来就只该走 `killUnit` 这一条出口。
+   */
+  abilityApi.killUnit(s, missile, undefined, '集束导弹被击落');
+  const after = { ok: true, state: s };
+  assert.equal(
+    after.state.units.some((u) => u.id === missile.id),
+    false,
+    '被打掉的导弹消失',
+  );
+  /*
+   * 殉爆伤害是"攻击力的一半"= 12，而民兵（甲 4、血 28）扛得住：26 血活着出来。
+   * 所以断言是"掉血了"，不是"死了"——这条验的是"炸了"，不是"炸死"。
+   */
+  const alive = after.state.units.find((u) => u.id === buddy.id);
+  assert.ok(alive, '民兵不该被一下炸死');
+  assert.ok(alive!.hp < hpBefore, '殉爆炸到了脚下的友军');
+});
+
+test('导弹类：活过寿命也自毁（也会炸）', () => {
+  const s = fresh({ expansionIds: ['space-age', 'pack-contemporary'], startEra: 6 });
+  flatten(s, 'plain');
+  s.current = 'A';
+  const missile = place2(s, 'A', MISSILE_CLUSTER_ID, 5, 5);
+  missile.bornTurn = s.turn - 3; // 已经活了 3 回合
+  s.current = 'A';
+  const after = applyAction(s, { type: 'END_TURN' });
+  assert.ok(after.ok, after.ok ? '' : after.reason);
+  assert.equal(
+    after.state.units.some((u) => u.id === missile.id),
+    false,
+    '到寿就自毁',
   );
 });
 

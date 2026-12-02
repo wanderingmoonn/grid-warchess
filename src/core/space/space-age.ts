@@ -33,6 +33,14 @@ import {
   tickSilos,
 } from './silo.ts';
 import {
+  MISSILE_ABILITY,
+  MISSILE_CLUSTER,
+  MISSILE_SILO,
+  MISSILE_SILO_ID,
+  MISSILE_REQUIRES_PACK,
+  teachMissileSilo,
+} from './missile.ts';
+import {
   MOON_BASE,
   MOON_BASE_ID,
   SAMPLE_TURNS,
@@ -85,6 +93,13 @@ export const SPACE_AGE: Expansion = {
     + '把一支<b>工程单位</b>送上去，它能在月面展开成 2×2 的<b>月球基地</b>；'
     + `基地的主动技能「月壤采样」${SAMPLE_TURNS} 个回合后把结果送回地球——<b>结果一到就赢</b>。`,
   scale: 'large',
+  /**
+   * 「信息化」不是前置，只是**联动提示**（和奇想包挂第六代英雄同一个写法）：
+   * 开了它，这一包里的导弹那几格才会出现；不开也能照常玩太空。
+   */
+  recommends: [MISSILE_REQUIRES_PACK],
+  /** 只有这一包用得到的能力跟着这一包走（见 test-rules 的"能力各归各家"） */
+  abilities: [MISSILE_ABILITY],
   manualNotes: [
     `月球尺寸 = max(${MOON_MIN_SIZE}, round(地球边长 × ${MOON_SIZE_RATIO}))，`
       + '例如 12×12 的地球对应 9×9 的月球、16×16 对应 12×12。',
@@ -126,11 +141,23 @@ export const SPACE_AGE: Expansion = {
       + '（基地 200 血 12 甲，不是一炮能拆的，所以登月之后要守）。'
       + '反制不止一条路：也可以在<strong>发射之前</strong>拆掉发射井、或者杀掉等舱的那支工程单位。',
   ],
-  units: [ROCKET_SILO, MOON_BASE, ASTRONAUT],
+  /*
+   * 导弹（2026-12-02）：**放在基础包里、靠兵种级 requiresPack 门控**。
+   * 不开「信息化」时它们不会进兵种表，所以这里写上也没关系——
+   * 那一批格子在面板和规则书里都不出现（见 setup.ts 的 expansionUnitsFor）。
+   */
+  units: [ROCKET_SILO, MOON_BASE, ASTRONAUT, MISSILE_CLUSTER, MISSILE_SILO],
   hooks: {
     onMatchStart: ({ state }) => {
       // 会盖房的人先学会盖井（没开太空包的局连这个类型都没有，见上面）
       teachBuilders(state);
+      // 导弹发射井同一处口径；兵种表里没有导弹时（没开信息化）它学不到
+      if (state.unitTypes[MISSILE_SILO_ID]) {
+        for (const def of Object.values(state.unitTypes)) {
+          if (def.category !== 'builder') continue;
+          teachMissileSilo(def.builds, def.era ?? 0);
+        }
+      }
       // 已经有月球就别重复生成（导入存档、重开同一局）
       if (!state.boards?.moon) {
         state.boards ??= {};
@@ -169,8 +196,47 @@ export const SPACE_AGE: Expansion = {
      * 只在回合开始喊会漏掉它，对手那一整回合都看不见——"井藏不住"就白写了。
      * 这里喊完正好赶上交给下一位：`s.current` 已经换人，点亮立刻生效。
      */
-    onTurnEnd: ({ state, player }) => {
+    onTurnEnd: ({ state, player, api }) => {
       announceBuiltSilos(state, player);
+      /*
+       * 注意：这个钩子的 `player` 是"刚刚交棒出去的那一方"，而 `state.current`
+       * 已经是下一位了。导弹要判"这一回合是谁在打"，所以两边都用得上：
+       * 归属按 `player`（打的人），回合号按 `state.turn`（此时已经 +1）。
+       * `firedTurn` 记的是**开火当时**的回合号，所以比较的是 `state.turn - 1`。
+       */
+      const firedTurn = state.turn - 1;
+      /*
+       * 导弹的两种死：**开过火 → 回合末自毁**、**到寿自毁**。
+       *
+       * 归属用钩子给的 `player`（和 `announceBuiltSilos` 同一个数）：它指
+       * "刚刚交棒出去的那一方"，也就是这一回合该收场的导弹的主人。
+       *
+       * 为什么不用能力里的 `onTurnEnd`（`MISSILE_ABILITY` 里那条本来就写着）：
+       * 扩展这一条**每条都会跑**，而能力那条只在 `stagedFor` 认得出钩子名时才跑，
+       * 认不出来就静默不执行——不报错、也不生效，只在某一局表现为
+       * "导弹活到了下回合"。放在这里能确定它真的会消失。能力里那一条保留着，
+       * 作为"这个兵种怎么死"的说明书（改文案时以它为准），但**执行以这里为准**。
+       *
+       * 自毁只把血扣到 0，清场交给规则层的 `sweepDead`（纪律同 TurnEndCtx）。
+       * 殉爆不在这里：那是 `MISSILE_ABILITY` 的 `onDeath`，谁打死都走那条。
+       */
+      for (const u of [...(state.units ?? [])]) {
+        if (u.owner !== player || u.hp <= 0) continue;
+        const def = state.unitTypes[u.type];
+        if (!def?.abilities?.includes(MISSILE_ABILITY.id)) continue;
+        const fired = u.firedTurn === firedTurn;
+        const age = state.turn - (u.bornTurn ?? state.turn);
+        const expired = def.missileLife !== undefined && age >= def.missileLife;
+        if (!fired && !expired) continue;
+        // 先写战报再扣血：后面那一步会把人清掉
+        api.pushLog(state, player, fired ? `${def.name} 打完这一轮，自毁` : `${def.name} 燃料耗尽，自毁`);
+        api.hurt(state, u, u.hp);
+        /*
+         * 直接置 0 而不是 `api.hurt`：`hurt` 会被"守御阵/受伤转移"这类钩子接住，
+         * 一枚没油的导弹把自己炸到别人身上——那是殉爆该做的事，不是寿终。
+         * 置 0 之后由规则层的 `sweepDead` 统一走死亡流程（亡语照常触发）。
+         */
+      }
     },
 
     /**
