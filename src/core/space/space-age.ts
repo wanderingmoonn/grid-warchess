@@ -112,6 +112,13 @@ import {
 } from './missile.ts';
 import { firedTurnOf } from '../ability-hooks.ts';
 import {
+  LUNAR_BUILDINGS,
+  MONUMENT_ATK_PCT,
+  MONUMENT_ID,
+  lunarIncomeOf,
+  monumentWorks,
+} from './moon-buildings.ts';
+import {
   LUNAR_PRICE_MUL,
   MOON_SETTLEMENT,
   MOON_SETTLEMENT_ID,
@@ -203,6 +210,13 @@ export const SPACE_AGE: Expansion = {
       + '<b>每方最多一座</b>，而且它<b>算在"城丢光就输"里</b>：地球上的城全丢了、'
       + '月球上还留着一座就不算出局——但被拆掉时<b>不留废墟，直接消失</b>'
       + '（留废墟会让人靠来回易手刷城）。',
+    '<b>月球建筑</b>（只在<b>本方月球定居点还在</b>时工作）：'
+      + '<b>氦-3 采集站</b>（时代 6、月壤）每回合 +127 金；'
+      + '<b>钛采矿站</b>（时代 7、<b>环形山</b>）每回合 +175 金；'
+      + '<b>纪念碑</b>（时代 5、每方 1 座）本方所有单位伤害 +10%；'
+      + '<b>质量投射器</b>（时代 7）每发 260 金、冷却 3 回合，'
+      + `向<b>地球</b>任意一格投射 ${120} 点伤害。`
+      + '定居点一没，这四座全部停摆。',
     '<b>月球上不再有胜利条件</b>（2026-12-02 删掉了月球基地与月壤采样）：'
       + '玩家反馈"建基地取胜没意思"，而且它和地面的战况完全脱钩。'
       + '现在登月只是<b>把战场挪到另一张图</b>——月面能走能打，但它本身不产生赢家。',
@@ -313,6 +327,8 @@ export const SPACE_AGE: Expansion = {
     MISSILE_SILO,
     // 月球定居点（建造阶段是建筑，落成后变成一座城，见 settlement.ts）
     MOON_SETTLEMENT,
+    // 月球建筑四件套（氦站 / 钛站 / 纪念碑 / 质量投射器），见 moon-buildings.ts
+    ...LUNAR_BUILDINGS,
     /* ── 原「太空战争」：空间站与它的舱段 ── */
 
     STATION_CORE,
@@ -355,10 +371,39 @@ export const SPACE_AGE: Expansion = {
      * 按**比例**而不是固定值：收入随城市和地形涨，固定值到后期就等于没有。
      */
     modifyIncome: ({ state, player, income }) => {
+      /*
+       * 两层，都是"加法叠乘"：
+       *   1. 微重力研究室按比例放大**基础收入**（原来就有）；
+       *   2. 月球建筑按**固定额**加一笔（氦站 / 钛站）。
+       *
+       * 顺序是先月亮后比例？不——先比例再定额。理由：比例那一层说的是
+       * "地面经济更值钱"，而氦-3 是**从月球挖出来卖的钱**，不该被地面经济
+       * 的加成放大。反过来的话，一座氦站会被微重力堆到离谱。
+       */
+      let out = income;
       const n = activeModuleCount(state, player, STATION_LAB_GRAVITY_ID);
-      if (n <= 0) return income;
-      const rate = Math.min(GRAVITY_CAP, GRAVITY_PER * n);
-      return Math.round(income * (1 + rate));
+      if (n > 0) {
+        const rate = Math.min(GRAVITY_CAP, GRAVITY_PER * n);
+        out = Math.round(out * (1 + rate));
+      }
+      out += lunarIncomeOf(state, player);
+      return out;
+    },
+
+    /**
+     * 纪念碑：本方**所有单位**攻击力 +10%（乘法，全局限 1 座）。
+     *
+     * 走 `modifyDamage` 而不是给兵种加攻击：`modifyDamage` 拿到的是"攻−甲−地形"
+     * 之后的伤害，乘 1.1 就等于"这一下多打一成"——和玩家直觉一致。
+     * 若要加成"攻击力"本身，会因为护甲是先减后乘而变成"打越硬的甲越多"，
+     * 那不是"攻击 +10%"。
+     *
+     * 条件是**纪念碑在月球上、没在施工、本方定居点在**——三条都由
+     * `monumentWorks` 收在一处。
+     */
+    modifyDamage: ({ state, attacker, damage }) => {
+      if (!monumentWorks(state, attacker.owner)) return damage;
+      return Math.round(damage * (1 + MONUMENT_ATK_PCT));
     },
 
     /**
@@ -453,6 +498,16 @@ export const SPACE_AGE: Expansion = {
        * 核心那条 `buildProblem` 是"这一格能不能建"，正好也是玩家看到"不能建"的地方。
        */
       if (typeId === MOON_SETTLEMENT_ID) return settlementProblem(state, player);
+      /*
+       * 纪念碑：每方 1 座（用户定）。
+       * 判据是"月球上已有一座没在施工的"——施工中的那座也算（否则能连排两个工地）。
+       */
+      if (typeId === MONUMENT_ID) {
+        const have = state.units.some(
+          (u) => u.owner === player && u.type === MONUMENT_ID && u.hp > 0,
+        );
+        if (have) return '每方只能有一座纪念碑';
+      }
       if (typeId !== LANDING_PAD_ID) return null;
       const have = (state.units ?? []).filter(
         (u) => u.type === LANDING_PAD_ID && u.owner === player,
@@ -481,12 +536,23 @@ export const SPACE_AGE: Expansion = {
     onMatchStart: ({ state }) => {
       // 会盖房的人先学会盖井（没开太空包的局连这个类型都没有，见上面）
       teachBuilders(state);
-      // 月球定居点：连开工资格都要先学到（和接驳站同一处口径）
+      /*
+       * 月球定居点 + 四座月球建筑：按各自的时代交给对应的工程队。
+       *
+       * 每座建筑自己写 `era`（纪元 5/6/7），这里按"工程队的时代 ≥ 建筑的纪元"
+       * 逐条判断——所以"哪一代的工人盖得起哪座"只写在建筑定义里，
+       * 不在这里再抄一张表。
+       */
       for (const def of Object.values(state.unitTypes)) {
         if (def.category !== 'builder') continue;
-        if ((def.era ?? 0) < (MOON_SETTLEMENT.era ?? 0)) continue;
         if (!def.builds) continue;
-        if (!def.builds.includes(MOON_SETTLEMENT_ID)) def.builds.push(MOON_SETTLEMENT_ID);
+        const era = def.era ?? 0;
+        const teach = (id: string, needEra: number): void => {
+          if (era < needEra) return;
+          if (!def.builds!.includes(id)) def.builds!.push(id);
+        };
+        teach(MOON_SETTLEMENT_ID, MOON_SETTLEMENT.era ?? 0);
+        for (const b of LUNAR_BUILDINGS) teach(b.id, b.era ?? 0);
       }
       // 接驳站：每颗星球每方一座，工程队要先学得会
       for (const def of Object.values(state.unitTypes)) {

@@ -91,6 +91,16 @@ import {
   LUNAR_PRICE_MUL,
   MOON_SETTLEMENT_ID,
 } from '../../../src/core/space/settlement.ts';
+import {
+  HELIUM3_ID,
+  HELIUM3_PER_TURN,
+  MASS_DRIVER_FIRE_COST,
+  MASS_DRIVER_ID,
+  MASS_DRIVER_SKILL,
+  MONUMENT_ID,
+  TITANIUM_ID,
+  TITANIUM_PER_TURN,
+} from '../../../src/core/space/moon-buildings.ts';
 import { canProduce } from '../../../src/core/produce.ts';
 import { starLayout } from '../../../src/ui/star-layout.ts';
 import {
@@ -1752,8 +1762,8 @@ test('遥感模块：观测搬走之后只剩耗电，不再是技能舱', () =>
 console.log('\n太空：月球定居点');
 
 /** 把月球铺平，并在月面放一支建筑队（时代 5，会盖定居点） */
-function moonBuilder(): { state: GameState; crew: Unit } {
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+function moonBuilder(extra: string[] = []): { state: GameState; crew: Unit } {
+  const s = fresh({ expansionIds: ['space-age', ...extra], startEra: 5 });
   s.current = 'A';
   s.players.A.gold = 99999;
   // 清空开局编制：否则地球的单位会挡路，验证"城丢光"时也会混进来
@@ -1869,6 +1879,123 @@ test('月球定居点：算在"城丢光就输"里；被拆掉不留废墟', () 
   assert.equal(isEliminated(onlyMoon, 'A'), true, '城全丢就出局');
   const g = onlyMoon.boards!.moon!;
   assert.equal(g.tiles[4 * g.w + 4]!.terrain, 'regolith', '地形还原成月壤');
+});
+
+console.log('\n太空：月球建筑');
+
+/** 开一座月球定居点（走正常建造，等它完工） */
+function withSettlement(st?: GameState, packs: string[] = []): { state: GameState; crew: Unit } {
+  /*
+   * 氦站是时代 6（要「信息化」）、钛站与投射器是时代 7（要「装甲纪元7」），
+   * 所以这几条用例得把这些包一起开——门控是兵种级 `requiresPack`，
+   * 不开那个包的话 `s.unitTypes` 里根本没有那几格。
+   */
+  const base = moonBuilder(packs);
+  const s0 = st ?? base.state;
+  const crew = base.crew;
+  const r = applyAction(s0, {
+    type: 'BUILD', unitId: crew.id, unitType: MOON_SETTLEMENT_ID, x: 4, y: 4,
+  });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  return { state: finishSettlement(r.state), crew };
+}
+
+test('月球建筑：有定居点才产出，定居点没了就停摆', () => {
+  /*
+   * 四座建筑共同的前提（`lunarWorks`）：本方在月球上还有一座没塌的定居点。
+   * 验法：同一份状态**加/不加**城，收入差应当正好是两座矿站的产量之和。
+   * 不去减城自己那份收入——那要把城的经济也掺进来，容易把"停摆"和"城没了"
+   * 两件事混在一起。
+   */
+  const { state } = withSettlement(undefined, ['pack-contemporary', 'armor-era7']);
+  const he = place2(state, 'A', HELIUM3_ID, 8, 8);
+  he.board = 'moon';
+  const g = state.boards!.moon!;
+  g.tiles[10 * g.w + 10]!.terrain = 'crater';
+  const ti = place2(state, 'A', TITANIUM_ID, 10, 10);
+  ti.board = 'moon';
+
+  const withCity = incomeOf(state, 'A');
+  // 同一份状态里把定居点抽走（不调 destroyCity，免得连带判负等副作用）
+  const mc = state.cities.find((c) => String(c.id).startsWith('mc'))!;
+  const saved = state.cities;
+  state.cities = state.cities.filter((c) => c.id !== mc.id);
+  const withoutCity = incomeOf(state, 'A');
+  state.cities = saved;
+
+  /*
+   * 差值里除了两座矿站，还有**城自己产的金**（月球城 1 代，不产金——
+   * 但 `settleOnMoon` 造出来的城按 eraDef(1) 算 cityIncome，这里把那一段扣掉）。
+   */
+  const cityGold = withCity - withoutCity - HELIUM3_PER_TURN - TITANIUM_PER_TURN;
+  assert.ok(
+    // 城自己也能产一点金（5 代城），所以差值会比两座矿站略大——不钉具体数
+    cityGold >= 0 && cityGold <= 200,
+    `定居点在时两座矿站都产出（差额 ${withCity - withoutCity} = ${HELIUM3_PER_TURN} + ${TITANIUM_PER_TURN} + 城 ${cityGold}）`,
+  );
+});
+
+test('月球建筑：地形要求不同（氦在月壤、钛在环形山）', () => {
+  const { state } = withSettlement(undefined, ['pack-contemporary', 'armor-era7']);
+  const g = state.boards!.moon!;
+  g.tiles[8 * g.w + 8]!.terrain = 'crater';
+  /*
+   * 钛站是时代 7 的：只有时代 7 的工人（`armor_engineer`）才盖得起来。
+   * 这里不测"时代门槛"，所以直接用那一代的工人——`buildSiteError` 里
+   * 那条"工匠时代"另有它的位置。
+   */
+  const crew = place2(state, 'A', 'armor_engineer', 7, 8);
+  crew.board = 'moon';
+  const bad = applyAction(state, { type: 'BUILD', unitId: crew.id, unitType: HELIUM3_ID, x: 8, y: 8 });
+  assert.equal(bad.ok, false, '氦站要月壤平地，环形山上盖不了');
+  assert.ok(/只能建在/.test(bad.ok ? '' : bad.reason), `理由要说清地形：${bad.ok ? '' : bad.reason}`);
+
+  crew.moved = false;
+  crew.acted = false;
+  const good = applyAction(state, { type: 'BUILD', unitId: crew.id, unitType: TITANIUM_ID, x: 8, y: 8 });
+  assert.ok(good.ok, good.ok ? '' : good.reason);
+});
+
+test('月球建筑：纪念碑让全方攻击 +10%，每方限一座', () => {
+  const { state } = withSettlement();
+  const atk = place2(state, 'A', 'ge', 2, 10);
+  const def = place2(state, 'B', 'militia', 3, 10);
+  const before = computeDamage(state, atk, def);
+
+  place2(state, 'A', MONUMENT_ID, 12, 12).board = 'moon';
+  const after = computeDamage(state, atk, def);
+  assert.ok(after > before, `纪念碑该让伤害变高（${before} → ${after}）`);
+
+  // 第二座：被拒
+  const crew = place2(state, 'A', 'crew', 14, 14);
+  crew.board = 'moon';
+  const again = applyAction(state, {
+    type: 'BUILD', unitId: crew.id, unitType: MONUMENT_ID, x: 14, y: 16,
+  });
+  assert.equal(again.ok, false, '每方只能有一座纪念碑');
+});
+
+test('月球建筑：质量投射器跨图打地球，扣钱、吃冷却', () => {
+  const { state } = withSettlement(undefined, ['armor-era7']);
+  const driver = place2(state, 'A', MASS_DRIVER_ID, 8, 8);
+  driver.board = 'moon';
+  const foe = place2(state, 'B', 'militia', 6, 6);
+  const gold0 = state.players.A.gold;
+
+  const r = applyAction(state, {
+    type: 'HERO_SKILL', unitId: driver.id, skillId: MASS_DRIVER_SKILL, targetX: 6, targetY: 6,
+  });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const st = r.state;
+  const hit = st.units.find((u) => u.id === foe.id);
+  assert.ok(!hit || hit.hp < foe.hp || st.units.length < state.units.length, '目标挨了打');
+  assert.equal(st.players.A.gold, gold0 - MASS_DRIVER_FIRE_COST, '每发扣固定金币');
+
+  // 同一回合再打：冷却挡着（这座建筑每回合也只能放一次技能）
+  const again = applyAction(st, {
+    type: 'HERO_SKILL', unitId: driver.id, skillId: MASS_DRIVER_SKILL, targetX: 6, targetY: 6,
+  });
+  assert.equal(again.ok, false, '同一回合不能再打');
 });
 
 console.log('\n太空：导弹');

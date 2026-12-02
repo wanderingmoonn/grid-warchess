@@ -153,8 +153,14 @@ export function settleOnMoon(s: GameState, built: Unit): boolean {
       // 边长跟着"定居点那个建筑"走（2×2）
       size: 2,
       owner,
-      // 起步档：月面上的城可以从 1 代往上升（升级是城市那一套，见 rules）
-      era: 1,
+      /*
+       * 起步档：**时代 5**（用户定）。
+       *
+       * 原来是 1 代，但"青铜时代的月球定居点"读起来很怪——登月本来就是
+       * 火箭时代（5 代）的事。定在 5 代之后，它能从火箭时代往上升到信息化、
+       * 装甲纪元，反攻的那条线才接得上地面的时代。
+       */
+      era: 5,
   });
   s.boards![board] = grid;
   const city: City = {
