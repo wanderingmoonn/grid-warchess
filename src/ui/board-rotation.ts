@@ -18,14 +18,13 @@ export function createBoardRotation(deps: {
   centerBoardCamera: (center: Pick<MatchCamera, 'x' | 'y'>) => void;
   fitBoard: () => void;
   markBoardDirty: () => void;
-  godMode: () => boolean;
   clearCombatPreview: () => void;
   clearActionFeedback: () => void;
   render: () => void;
 }) {
   const {
     boardEl, boardWrapEl, boardScrollEl, angleHudEl, getBoardZoom, getBoardSize,
-    boardCamera, centerBoardCamera, fitBoard, markBoardDirty, godMode, clearCombatPreview, clearActionFeedback, render,
+    boardCamera, centerBoardCamera, fitBoard, markBoardDirty, clearCombatPreview, clearActionFeedback, render,
   } = deps;
 
   const ANGLED_BOARD_KEY = 'warchess:board-angle';
@@ -147,10 +146,17 @@ export function createBoardRotation(deps: {
    *
    * 去掉之后才和渲染层一致：`angled-board.ts` 已经改成按当前图取格子了，
    * 月球和空间站现在画得出立体感，按钮自然也该跟着出现。
+   *
+   * ── 又去掉 `godMode`（2026-12-02 晚，用户）────────────────────────
+   *
+   * 用户："上帝模式没法切视角，只能进战役模式看情况，不够迅速。"
+   *
+   * 上帝模式本来就是"站在外面看这一局"用的，恰恰最需要转视角——
+   * 拦着它没有任何理由。留着 `tutorialOn()`：教学关的步骤是写死的，
+   * 斜俯视会挡住它要指的那一格。
    */
   function canUseAngledBoard(): boolean {
-    return typeof window.CanvasRenderingContext2D === 'function' &&
-      !godMode() && !tutorialOn();
+    return typeof window.CanvasRenderingContext2D === 'function' && !tutorialOn();
   }
 
   function resetBoardAngle(): void {

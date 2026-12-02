@@ -1772,7 +1772,6 @@ const boardRotation = createBoardRotation({
   centerBoardCamera: (center) => centerBoardCamera(center),
   fitBoard: () => fitBoard(),
   markBoardDirty: () => boardViewport.markBoardDirty(),
-  godMode,
   clearCombatPreview,
   clearActionFeedback,
   render,
