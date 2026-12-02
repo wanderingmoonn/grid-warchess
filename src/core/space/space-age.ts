@@ -13,6 +13,7 @@
  * 攻城与装卸仍然只认地球：月球上没有城，也没有带 hold 的东西。
  */
 
+import { earthW } from '../query.ts';
 import type { Expansion, UnitActionOption } from '../expansions.ts';
 import { createMoonBoard, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
 import {
@@ -133,7 +134,7 @@ export const SPACE_AGE: Expansion = {
       // 已经有月球就别重复生成（导入存档、重开同一局）
       if (!state.boards?.moon) {
         state.boards ??= {};
-        state.boards.moon = createMoonBoard(state.w, state.seed);
+        state.boards.moon = createMoonBoard(earthW(state), state.seed);
       }
       /*
        * 星图：月球有了就补一张"地球 ↔ 月球"的图。

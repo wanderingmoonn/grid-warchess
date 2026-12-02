@@ -1,3 +1,5 @@
+import { earthW, earthH, earthTiles, idxOn, inBoundsOn } from '../query.ts';
+import { EARTH } from '../board.ts';
 import { boardIdOf } from '../board.ts';
 import type { ExpansionHooks, UnitActionOption } from '../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
@@ -91,7 +93,7 @@ import { bestAdjacentCultivatorRank } from './abilities/formation-guard.ts';
 import { guardianFor } from './abilities/formation-guardian.ts';
 import { SEAL_AURA_RADIUS, SEAL_MOVE_PCT } from './abilities/formation-seal.ts';
 // query.ts 只 import type，不会和 rules.ts 形成环。
-import { distBetweenUnits, idx, inBounds, underConstruction, coversTile } from '../query.ts';
+import { distBetweenUnits, underConstruction, coversTile } from '../query.ts';
 
 /**
  * 写一条**公开**战报。
@@ -648,8 +650,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
       // 必须显式判边界：直接写 (y+dy)*w+(x+dx) 的话，x 越界会绕到相邻行的
       // 另一头——灵矿站在最左列时，会把**上一行最右格**的山当成自己旁边，
       // 白拿 2 灵石（实测过）。
-      if (!inBounds(state, nx, ny)) continue;
-      const tile = state.tiles[idx(state, nx, ny)];
+      if (!inBoundsOn(state, EARTH, nx, ny)) continue;
+      const tile = earthTiles(state)[idxOn(state, EARTH, nx, ny)];
       if (tile && tile.terrain === 'mountain') {
         mountainCount++;
       }
@@ -1338,16 +1340,16 @@ function unitNameOf(s: GameState, u: Unit): string {
 function freeSpotOnEarth(s: GameState, ox: number, oy: number): { x: number; y: number } {
 	const taken = (x: number, y: number) =>
 		s.units.some((o) => o.hp > 0 && (o.board ?? 'earth') === 'earth' && coversTile(s, o, x, y));
-	if (ox >= 0 && oy >= 0 && ox < s.w && oy < s.h && !taken(ox, oy)) return { x: ox, y: oy };
-	for (let r = 1; r < Math.max(s.w, s.h); r++) {
+	if (ox >= 0 && oy >= 0 && ox < earthW(s) && oy < earthH(s) && !taken(ox, oy)) return { x: ox, y: oy };
+	for (let r = 1; r < Math.max(earthW(s), earthH(s)); r++) {
 		for (let dy = -r; dy <= r; dy++) {
 			for (let dx = -r; dx <= r; dx++) {
 				const x = ox + dx;
 				const y = oy + dy;
-				if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
+				if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
 				if (!taken(x, y)) return { x, y };
 			}
 		}
 	}
-	return { x: Math.max(0, Math.min(s.w - 1, ox)), y: Math.max(0, Math.min(s.h - 1, oy)) };
+	return { x: Math.max(0, Math.min(earthW(s) - 1, ox)), y: Math.max(0, Math.min(earthH(s) - 1, oy)) };
 }

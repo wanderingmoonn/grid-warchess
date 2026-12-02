@@ -42,13 +42,14 @@
  * 不跑 reachableTiles、不调 computeDamage（那是 10µs 级的），
  * 伤害一律用 `atk − armor` 的粗估——精确值网络自己能从 atk/armor/hp 这三个数里学。
  */
+import { earthW, earthH, earthTiles, tileAtOn } from '../core/query.ts';
+import { EARTH } from '../core/board.ts';
 import { canUseType } from '../../src/core/draft.ts';
 import {
   citiesOf,
   distance,
   distToCity,
   incomeResOf,
-  tileAt,
   upgradeCostOf,
   utype,
 } from '../../src/core/rules.ts';
@@ -421,8 +422,8 @@ export function encodeGlobal(
 
   // ── 地理 ──────────────────────────────────────────────────────────────
   let water = 0;
-  for (const t of s.tiles) if (t.terrain === 'water' || t.terrain === 'deep') water += 1;
-  f[27] = s.tiles.length > 0 ? clip(water / s.tiles.length) : 0;
+  for (const t of earthTiles(s)) if (t.terrain === 'water' || t.terrain === 'deep') water += 1;
+  f[27] = earthTiles(s).length > 0 ? clip(water / earthTiles(s).length) : 0;
 
   const home = myCities.length
     ? {
@@ -430,9 +431,9 @@ export function encodeGlobal(
         y: myCities.reduce((n, c) => n + c.y, 0) / myCities.length,
       }
     : me.centroid;
-  const span = Math.max(1, s.w, s.h);
-  f[28] = home ? clip(home.x / Math.max(1, s.w)) : 0.5;
-  f[29] = home ? clip(home.y / Math.max(1, s.h)) : 0.5;
+  const span = Math.max(1, earthW(s), earthH(s));
+  f[28] = home ? clip(home.x / Math.max(1, earthW(s))) : 0.5;
+  f[29] = home ? clip(home.y / Math.max(1, earthH(s))) : 0.5;
   f[30] = home && foe.centroid ? clip(Math.max(
     Math.abs(home.x - foe.centroid.x),
     Math.abs(home.y - foe.centroid.y),
@@ -505,8 +506,8 @@ export function encodeGlobal(
   {
     let withH = 0;
     const hOf = heightLookup(s);
-    for (const t of s.tiles) if (hOf(t.terrain) > 0) withH += 1;
-    f[47] = s.tiles.length > 0 ? clip(withH / s.tiles.length) : 0;
+    for (const t of earthTiles(s)) if (hOf(t.terrain) > 0) withH += 1;
+    f[47] = earthTiles(s).length > 0 ? clip(withH / earthTiles(s).length) : 0;
   }
   f[48] = s.config.expansionIds.includes('turn-order-comp') ? 1 : 0;
   f[49] = 0; // 预留
@@ -527,8 +528,8 @@ export function encodeBoard(s: GameState, seat: PlayerId, out?: Float32Array): F
   const f = out ?? new Float32Array(BOARD_DIM);
   f.fill(0);
   const cell = (x: number, y: number): number => {
-    const cx = Math.min(BOARD_N - 1, Math.floor((x * BOARD_N) / Math.max(1, s.w)));
-    const cy = Math.min(BOARD_N - 1, Math.floor((y * BOARD_N) / Math.max(1, s.h)));
+    const cx = Math.min(BOARD_N - 1, Math.floor((x * BOARD_N) / Math.max(1, earthW(s))));
+    const cy = Math.min(BOARD_N - 1, Math.floor((y * BOARD_N) / Math.max(1, earthH(s))));
     return cy * BOARD_N + cx;
   };
   const plane = BOARD_N * BOARD_N;
@@ -536,9 +537,9 @@ export function encodeBoard(s: GameState, seat: PlayerId, out?: Float32Array): F
   // 地形：每格取平均可通行度；高度：每格取平均高度
   const counts = new Float32Array(plane);
   const hOf = heightLookup(s);
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const t = tileAt(s, x, y);
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
+      const t = tileAtOn(s, EARTH, x, y);
       const c = cell(x, y);
       f[c] += t ? TERRAIN_VALUE[t.terrain] ?? 0.5 : 0;
       if (t) {
@@ -570,7 +571,7 @@ export function encodeBoard(s: GameState, seat: PlayerId, out?: Float32Array): F
     const sign = c.owner ? rel(c.owner, seat) * (c.ruined ? 0.3 : 1) : 0;
     for (let dy = 0; dy < c.size; dy++) {
       for (let dx = 0; dx < c.size; dx++) {
-        const t = tileAt(s, c.x + dx, c.y + dy);
+        const t = tileAtOn(s, EARTH, c.x + dx, c.y + dy);
         if (!t) continue;
         const i = plane * 2 + cell(c.x + dx, c.y + dy);
         f[i] = clip(f[i]! + sign);
@@ -691,7 +692,7 @@ export function actionContext(s: GameState, seat: PlayerId, reuse?: ActionContex
   return {
     seat,
     income: incomeResOf(s, seat).gold ?? 0,
-    span: Math.max(1, s.w, s.h),
+    span: Math.max(1, earthW(s), earthH(s)),
     gold: s.players[seat].gold,
     myCities,
     foeCities,
@@ -757,8 +758,8 @@ function kindOf(a: Action): number {
 
 /** 一个动作的特征：写进 `f` 的 `base` 起 62 格 */
 function encodeOne(s: GameState, ctx: ActionContext, a: Action, f: Float32Array, base: number): void {
-  const w = Math.max(1, s.w);
-  const h = Math.max(1, s.h);
+  const w = Math.max(1, earthW(s));
+  const h = Math.max(1, earthH(s));
   let i = base;
   const put = (v: number) => {
     f[i++] = clip(v);
@@ -829,12 +830,12 @@ function encodeOne(s: GameState, ctx: ActionContext, a: Action, f: Float32Array,
   put(tgt && tDef ? tgt.hp / Math.max(1, tDef.maxHp) : 0);
   put(u && tile ? distance(u, tile) / ctx.span : 0);
   {
-    const t = tile ? tileAt(s, tile.x, tile.y) : null;
+    const t = tile ? tileAtOn(s, EARTH, tile.x, tile.y) : null;
     put(t ? (TERRAIN_VALUE[t.terrain] ?? 0.5) : 0);
   }
   // 落点/目标所在的格子归属
   {
-    const t = tile ? tileAt(s, tile.x, tile.y) : null;
+    const t = tile ? tileAtOn(s, EARTH, tile.x, tile.y) : null;
     const c = t?.cityId ? ctx.cityById.get(t.cityId) : undefined;
     put(c && c.owner !== ctx.seat && !c.ruined ? 1 : 0);
     put(c && c.owner === ctx.seat && !c.ruined ? 1 : 0);

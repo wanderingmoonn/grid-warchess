@@ -15,6 +15,7 @@
  *
  * 只读：它不改任何状态，也不替 AI 做决定。关掉它，行为必须一模一样。
  */
+import { earthW, earthH, earthTiles } from '../core/query.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
 import type { v4Snapshot } from '../core/v4/ai-v4.ts';
 import { utype } from '../core/rules.ts';
@@ -43,13 +44,13 @@ const CELL = 5;
  * "必须空"的格子用橙色描边（它就是这个面板最该被看见的东西——约束在哪）。
  */
 function miniMap(s: GameState, me: PlayerId, keepClear: number[]): string {
-  const W = s.w * CELL;
-  const H = s.h * CELL;
+  const W = earthW(s) * CELL;
+  const H = earthH(s) * CELL;
   const parts: string[] = [];
 
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const t = s.tiles[y * s.w + x]?.terrain ?? 'plain';
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
+      const t = earthTiles(s)[y * earthW(s) + x]?.terrain ?? 'plain';
       const fill =
         t === 'water' || t === 'deep' ? '#1B3A4B'
         : t === 'mountain' ? '#3A3A38'
@@ -69,8 +70,8 @@ function miniMap(s: GameState, me: PlayerId, keepClear: number[]): string {
 
   /* "必须空"的格子：橙色空心方框。`keepClear` 是下标，换回坐标再画 */
   for (const k of keepClear) {
-    const x = k % s.w;
-    const y = Math.floor(k / s.w);
+    const x = k % earthW(s);
+    const y = Math.floor(k / earthW(s));
     parts.push(
       `<rect x="${x * CELL + 0.5}" y="${y * CELL + 0.5}" width="${CELL - 2}" height="${CELL - 2}" fill="none" stroke="#EF9F27" stroke-width="0.9"/>`,
     );

@@ -21,6 +21,7 @@
  * 卡片挂在 body 上，不挂 #app：`render()` 每帧会整块重写 #app 里的东西，
  * 挂进去等于每帧重建一次卡片（动画会闪、按钮会丢焦点）。
  */
+import { earthW, earthH } from '../core/query.ts';
 import { reachableTiles, unitsOf } from '../core/rules.ts';
 import type { Action, GameState } from '../core/types.ts';
 
@@ -93,7 +94,7 @@ function cityRing(s: GameState): Array<{ x: number; y: number }> {
     for (let x = c.x - 1; x <= c.x + c.size; x++) {
       const inside = x >= c.x && x < c.x + c.size && y >= c.y && y < c.y + c.size;
       if (inside) continue;
-      if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
+      if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
       out.push({ x, y });
     }
   }
@@ -113,8 +114,8 @@ function allowedDestinations(s: GameState): Array<{ x: number; y: number }> {
   if (!u || !b) return [];
   const out: Array<{ x: number; y: number }> = [];
   for (const i of reachableTiles(s, u).keys()) {
-    const x = i % s.w;
-    const y = Math.floor(i / s.w);
+    const x = i % earthW(s);
+    const y = Math.floor(i / earthW(s));
     // 相邻（四邻：斜着走一步要花两步，所以斜角不算相邻）
     if (Math.abs(x - b.x) + Math.abs(y - b.y) === 1) out.push({ x, y });
   }
@@ -283,7 +284,7 @@ export function tutorialMarks(state: GameState): {
 } {
   const step = STEPS[stepIndex];
   if (!active || !step) return { tiles: [], cityId: null, ownCityId: null };
-  const tiles = (step.mark?.({ state, selectedId: null, tile: null }) ?? []).map((p) => p.y * state.w + p.x);
+  const tiles = (step.mark?.({ state, selectedId: null, tile: null }) ?? []).map((p) => p.y * earthW(state) + p.x);
   const cityId = step.markCity ? (foeCity(state)?.id ?? null) : null;
   const ownCityId = step.markOwnCity ? (ownCity(state)?.id ?? null) : null;
   return { tiles, cityId, ownCityId };

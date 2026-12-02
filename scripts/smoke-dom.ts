@@ -802,6 +802,7 @@ check('地上的东西：自己的雷画实心，敌方已发现的画空心', (
     host,
     {
       state: st,
+      board: EARTH,
       visible: allSeen,
       visibleByBoard: { earth: allSeen },
       ghosts: [],
@@ -856,6 +857,7 @@ check('深水 ↔ 浅水：朝对方那一侧要标出过渡方向，同档之�
     host,
     {
       state: st,
+      board: EARTH,
       visible: allSeen,
       visibleByBoard: { earth: allSeen },
       ghosts: [],
@@ -929,6 +931,7 @@ check('棋子贴图：默认关，有图也仍然显示汉字', () => {
     host,
     {
       state: st,
+      board: EARTH,
       visible: allSeen,
       visibleByBoard: { earth: allSeen },
       ghosts: [],
@@ -978,6 +981,7 @@ check('棋子贴图：打开后只有清单里的兵种换成图，没图的回�
     host,
     {
       state: st,
+      board: EARTH,
       visible: allSeen,
       visibleByBoard: { earth: allSeen },
       ghosts: [],
@@ -9273,6 +9277,7 @@ check('掉血动画：一笔扣血只演一次，DOM 重排（有人倒下）也
   const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
   const allVisible = {
     state: st,
+    board: EARTH,
     visible: allSeen,
     visibleByBoard: { earth: allSeen },
     ghosts: [] as never[],

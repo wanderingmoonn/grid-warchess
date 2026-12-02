@@ -1,3 +1,4 @@
+import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 /**
  * 侧栏面板。
@@ -678,7 +679,7 @@ function panelContent(input: PanelInput): PanelCard[] {
       ${panelFold('match', '对局与阵营', `<div class="battle-seats">
         ${seatRows}
       </div>
-      <div class="meta-line">${s.fog ? '迷雾开启' : '迷雾关闭'} · 棋盘 ${s.w}×${s.h}</div>
+      <div class="meta-line">${s.fog ? '迷雾开启' : '迷雾关闭'} · 棋盘 ${earthW(s)}×${earthH(s)}</div>
       <div class="meta-line">扩展：${escapeHtml(expansionText)}</div>`, spectator)}
       ${powerLine}
     </div>` },
@@ -1804,7 +1805,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
    */
   if (view.terrainHidden) {
     const vis = new Set(view.visible);
-    const inSight = cityTiles(city).some((t) => vis.has(t.y * s.w + t.x));
+    const inSight = cityTiles(city).some((t) => vis.has(t.y * earthW(s) + t.x));
     if (!inSight) {
       const memo = view.rememberedCities.get(city.id);
       const coord = `${String.fromCharCode(65 + city.x)}${city.y + 1}`;
@@ -1881,7 +1882,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       [0, 1],
       [0, -1],
     ].some(([dx, dy]) => {
-      const nb = s.tiles[(t.y + dy) * s.w + (t.x + dx)];
+      const nb = earthTiles(s)[(t.y + dy) * earthW(s) + (t.x + dx)];
       // 港口认"船停得下的水面"：深水、桥面、浅流都算（和 navigable 同一条判定，
       // 不然会出现"规则里能下水、面板偏说需要临水"的两张皮）
       return !!nb && navigable(nb.terrain) && !s.units.some((u) => u.x === t.x + dx && u.y === t.y + dy);
@@ -2394,7 +2395,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
   for (const [dx, dy] of DIRS_4) {
     const x = camp.x + dx;
     const y = camp.y + dy;
-    const t = s.tiles[y * s.w + x];
+    const t = earthTiles(s)[y * earthW(s) + x];
     if (!t) continue;
     if (s.units.some((u) => u.x === x && u.y === y)) continue;
     if (navigable(t.terrain)) waterSlots.push({ x, y });

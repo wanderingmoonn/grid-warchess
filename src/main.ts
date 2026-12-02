@@ -5,6 +5,7 @@
  * 它不允许直接改 state 的任何字段（切换迷雾除外，那不是规则行为）。
  */
 
+import { earthW, earthH, earthTiles } from './core/query.ts';
 import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { openAdminPanel } from './ui/admin-panel.ts';
@@ -89,7 +90,6 @@ import {
   heroBlocked,
   heroSkillsOf,
   hasQuit,
-  idx,
   incomeOf,
   isAirborne,
   isArmed,
@@ -110,7 +110,7 @@ import {
   threatTiles,
   underConstruction,
   unitYieldAt,
-  unitsAt,
+  unitsAtOn,
   unitsOf,
   upgradeCostOf,
   utype,
@@ -1441,7 +1441,7 @@ let lastBoardCells = 0;
 
 /** 拖动刷地形的轻量重绘：只碰这几格（含四邻），其余层一个节点都不动 */
 function renderPaintedCells(cells: number[]): void {
-  if (!lastBoardUi || lastBoardCells !== state.w * state.h) {
+  if (!lastBoardUi || lastBoardCells !== earthW(state) * earthH(state)) {
     render();
     return;
   }
@@ -1450,12 +1450,12 @@ function renderPaintedCells(cells: number[]): void {
   const ids = new Set<number>();
   for (const i of cells) {
     ids.add(i);
-    const x = i % state.w;
-    const y = (i - x) / state.w;
+    const x = i % earthW(state);
+    const y = (i - x) / earthW(state);
     if (x > 0) ids.add(i - 1);
-    if (x < state.w - 1) ids.add(i + 1);
-    if (y > 0) ids.add(i - state.w);
-    if (y < state.h - 1) ids.add(i + state.w);
+    if (x < earthW(state) - 1) ids.add(i + 1);
+    if (y > 0) ids.add(i - earthW(state));
+    if (y < earthH(state) - 1) ids.add(i + earthW(state));
   }
   renderActiveBoard(boardEl, activeBoardView(view), boardUiFor(lastBoardUi, activeBoardId),
     canUseAngledBoard() && boardRotation.prefersAngled, boardRotation.camera, ids);
@@ -1595,7 +1595,7 @@ function render(): void {
   if (wasAngled !== angled) boardViewport.markBoardDirty();
   // 快路径要复用这一份：拖动刷地形时只有几格变了，没必要把上面那套重算一遍
   lastBoardUi = boardUi;
-  lastBoardCells = state.w * state.h;
+  lastBoardCells = earthW(state) * earthH(state);
 
   /*
    * 笔刷在手时，棋盘自己吃掉触摸手势。
@@ -1885,7 +1885,7 @@ function addMoonBoard(): void {
     switchBoard('moon');
     return;
   }
-  const board = createMoonBoard(state.w, state.seed);
+  const board = createMoonBoard(earthW(state), state.seed);
   state.boards ??= {};
   state.boards.moon = board;
   cachedView = null;
@@ -2025,8 +2025,8 @@ function refreshSelection(): void {
         const aimX = caster.x + dx;
         const aimY = caster.y + dy;
         
-        if (aimX >= 0 && aimY >= 0 && aimX < state.w && aimY < state.h) {
-          aimTiles.push(aimY * state.w + aimX);
+        if (aimX >= 0 && aimY >= 0 && aimX < earthW(state) && aimY < earthH(state)) {
+          aimTiles.push(aimY * earthW(state) + aimX);
 
           // 2. 如果有预览器，就问一下这个方向会打到哪
           if (previewer) {
@@ -2038,7 +2038,7 @@ function refreshSelection(): void {
             });
             for (const cell of cells) {
               // 把自己脚下和起点的 aim 格剔除
-              if (cell !== caster.y * state.w + caster.x && !aimTiles.includes(cell)) {
+              if (cell !== caster.y * earthW(state) + caster.x && !aimTiles.includes(cell)) {
                 threatSet.add(cell);
               }
             }
@@ -2157,7 +2157,7 @@ function computePlaceable(): number[] {
   // 蛋落位也复用这一层橙格：轮到我了、手里还有一枚蛋，就把可选格点亮。
   // 它比"点错了再弹提示"友好得多——玩家一眼就知道能放哪儿。
   if (state.pendingEgg && state.pendingEgg.owner === state.current) {
-    return eggSpots(state).map((p) => p.y * state.w + p.x);
+    return eggSpots(state).map((p) => p.y * earthW(state) + p.x);
   }
 
   // 下船选址复用同一层高亮（橙格 = 点这里）。两件事不会同时进行：
@@ -3140,7 +3140,7 @@ function stackAt(x: number, y: number): Unit[] {
    * 之后的走子指令全按地球坐标下——月球的兵在地球上走，对面还看不见它。
    * 这个幽灵就是这么来的（2026-11-10 实机反馈）。
    */
-  const list = unitsAt(view, x, y).filter((u) => boardIdOf(u) === activeBoardId).slice();
+  const list = unitsAtOn(view, activeBoardId, x, y).slice();
   const rank = (u: Unit) => {
     if (utype(view, u.type).category === 'building') return 2;
     return isAirborne(view, u) ? 0 : 1;
@@ -3166,7 +3166,7 @@ function pickUnitId(coords: { x: number; y: number } | null, preferTarget: boole
     boardOperation.pickState = null;
     return null;
   }
-  const key = coords.y * state.w + coords.x;
+  const key = coords.y * earthW(state) + coords.x;
   const ids = list.map((u) => u.id);
 
   if (preferTarget) {
@@ -3203,7 +3203,7 @@ function moveRefusal(coords: { x: number; y: number }): string {
   }
   const mover = selectedUnit(state);
   if (mover && mover.x === coords.x && mover.y === coords.y) return '它已经站在这了';
-  const tile = state.tiles[idx(state, coords.x, coords.y)];
+  const tile = earthTiles(state)[idxOn(state, EARTH, coords.x, coords.y)];
   const moverDef = mover ? utype(state, mover.type) : null;
   // "水挡不挡它"要按兵种问：飞行/掠水的兵点水面时，以前也会被告一句
   // "水面对陆军不通"——它明明过得去，只是这一格不在移动力范围内。
@@ -3557,7 +3557,7 @@ function onBoardClick(e: Event): void {
   // 排在最前面，因为它是一个"已经上膛"的操作——这时候点棋盘的意思
   // 一定是"从这儿下水"，不该被下面任何一条选择逻辑抢走。
   if (boardOperation.spawnPlan) {
-    const spot = coords ? idx(state, coords.x, coords.y) : -1;
+    const spot = coords ? idxOn(state, EARTH, coords.x, coords.y) : -1;
     if (coords && spot >= 0 && boardOperation.spawnPlan.cells.includes(spot)) {
       const { cityId, campId, type } = boardOperation.spawnPlan;
       boardOperation.spawnPlan = null;
@@ -3576,7 +3576,7 @@ function onBoardClick(e: Event): void {
   // 任何一格都只有两种结局：照做，或者被明确拒绝——选择与指令一律不做。
   const forcedFrom = latched && coords ? forceSource() : null;
   if (latched && coords && forcedFrom) {
-    const cell = idx(state, coords.x, coords.y);
+    const cell = idxOn(state, EARTH, coords.x, coords.y);
     if (latched === 'move') {
       if (reach.includes(cell)) {
         // 模式不清：下一格还按"走上去"解释，连点几下都是同一个意思
@@ -3626,7 +3626,7 @@ function onBoardClick(e: Event): void {
     !boardOperation.loadPlan &&
     !boardOperation.unloadPlan
   ) {
-    const cell = idx(state, coords.x, coords.y);
+    const cell = idxOn(state, EARTH, coords.x, coords.y);
     if (reach.includes(cell)) {
       dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
       return;
@@ -3658,7 +3658,7 @@ function onBoardClick(e: Event): void {
   //
   // 想拆桥：按住 Shift 点（强制攻击），或者走到射程内用强制攻击模式。
   // 其余动词各管各的：正在选址就不抢（那一下是"盖在这儿"），装卸上膛时同理。
-  const walkable = coords ? idx(state, coords.x, coords.y) : -1;
+  const walkable = coords ? idxOn(state, EARTH, coords.x, coords.y) : -1;
   const bridgeWalk =
     myTurn() && !watching() && !state.config.commanderMode &&
     coords && unitId && !wantAttack && !boardOperation.buildPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan &&
@@ -3866,7 +3866,7 @@ function onBoardClick(e: Event): void {
     return;
   }
 
-  const cell = idx(state, coords.x, coords.y);
+  const cell = idxOn(state, EARTH, coords.x, coords.y);
   const city = cityAt(state, coords.x, coords.y);
 
   // 3) 城市格：攻城优先（单位不可能站在敌城格上，所以和移动不冲突）
@@ -4364,7 +4364,7 @@ function handleAction(act: string, el: HTMLElement): void {
       if (def?.domain === 'water') {
         const cells = recruitSpawnCells(state, cityId, campId, type);
         if (cells.length > 1) {
-          boardOperation.spawnPlan = { cityId, campId, type, cells: cells.map((c) => c.y * state.w + c.x) };
+          boardOperation.spawnPlan = { cityId, campId, type, cells: cells.map((c) => c.y * earthW(state) + c.x) };
           toast(`${def.name}：点一格亮起来的水面下水（再点一次别的兵种就取消）`);
           render();
           return;
@@ -4584,7 +4584,7 @@ function handleAction(act: string, el: HTMLElement): void {
           const lv = state.config.level?.name;
           const mine = state.units.filter((u) => u.owner === me()).length;
           const cv = state.cities.filter((c) => c.owner === me()).length;
-          return `第 ${state.turn} 回合 · ${state.w}×${state.h} · ${lv ? `关卡「${lv}」` : '普通对局'} · 我 ${mine} 兵 ${cv} 城`;
+          return `第 ${state.turn} 回合 · ${earthW(state)}×${earthH(state)} · ${lv ? `关卡「${lv}」` : '普通对局'} · 我 ${mine} 兵 ${cv} 城`;
         },
         newGame: () => newGameFlow(),
         prepareRoom: () => {
@@ -4885,10 +4885,10 @@ function handleAction(act: string, el: HTMLElement): void {
       }
       // 选区跟着走一格，才能连着按：挪完还框着同一批人
       godRect = {
-        x0: Math.max(0, Math.min(state.w - 1, godRect.x0 + dx)),
-        y0: Math.max(0, Math.min(state.h - 1, godRect.y0 + dy)),
-        x1: Math.max(0, Math.min(state.w - 1, godRect.x1 + dx)),
-        y1: Math.max(0, Math.min(state.h - 1, godRect.y1 + dy)),
+        x0: Math.max(0, Math.min(earthW(state) - 1, godRect.x0 + dx)),
+        y0: Math.max(0, Math.min(earthH(state) - 1, godRect.y0 + dy)),
+        x1: Math.max(0, Math.min(earthW(state) - 1, godRect.x1 + dx)),
+        y1: Math.max(0, Math.min(earthH(state) - 1, godRect.y1 + dy)),
       };
       godBatchApply(r.state, `整体平移 ${r.moved} 个单位`);
       return;
@@ -5066,7 +5066,7 @@ async function runAiLoop(): Promise<void> {
       const snapTrace = aiTrace.slice(-8).join(' / ');
       autoReport(
         () => state,
-        `空转 turn=${state.turn} cur=${state.current} ai=${aiSideSeat} w=${state.w} h=${state.h} units=${state.units.length} od=${JSON.stringify(state.orderDirectives)} | ${snapTrace}`,
+        `空转 turn=${state.turn} cur=${state.current} ai=${aiSideSeat} w=${earthW(state)} h=${earthH(state)} units=${state.units.length} od=${JSON.stringify(state.orderDirectives)} | ${snapTrace}`,
       );
     }
   } else {
@@ -5462,7 +5462,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
       // 存档在开机时被挂起了，这里才真正装进来（见 bootSave 那段注释）
       const saved = loadMatch();
       if (saved) {
-        if (state.seed !== saved.seed || state.w !== saved.w || state.h !== saved.h || !hasBoard(saved, activeBoardId)) {
+        if (state.seed !== saved.seed || earthW(state) !== saved.w || earthH(state) !== saved.h || !hasBoard(saved, activeBoardId)) {
           resetZoom();
         }
         replaceMatchState(saved);
@@ -7460,11 +7460,11 @@ let godMarquee: { a: { x: number; y: number }; b: { x: number; y: number }; pid:
 
 /** 选区里那几格的索引（给棋盘染色用）；没有选区就是空数组 */
 function godRectIndices(): number[] {
-  const r = godMarquee ? rectOf(godMarquee.a, godMarquee.b, state.w, state.h) : godRect;
+  const r = godMarquee ? rectOf(godMarquee.a, godMarquee.b, earthW(state), earthH(state)) : godRect;
   if (!r) return [];
   const out: number[] = [];
   for (let y = r.y0; y <= r.y1; y += 1) {
-    for (let x = r.x0; x <= r.x1; x += 1) out.push(y * state.w + x);
+    for (let x = r.x0; x <= r.x1; x += 1) out.push(y * earthW(state) + x);
   }
   return out;
 }
@@ -7849,9 +7849,9 @@ function renderGodShelf(): void {
   if (godBrush.kind !== 'city') return [];
   const out: number[] = [];
   const cs = state.config.citySize ?? CITY.size;
-  for (let y = 0; y + cs <= state.h; y++) {
-    for (let x = 0; x + cs <= state.w; x++) {
-      if (sandboxCityProblem(state, x, y) === null) out.push(y * state.w + x);
+  for (let y = 0; y + cs <= earthH(state); y++) {
+    for (let x = 0; x + cs <= earthW(state); x++) {
+      if (sandboxCityProblem(state, x, y) === null) out.push(y * earthW(state) + x);
     }
   }
   return out;
@@ -7934,7 +7934,7 @@ function onGodClick(e: Event): void {
       );
       return;
     }
-    const tile = state.tiles[idx(state, x, y)];
+    const tile = earthTiles(state)[idxOn(state, EARTH, x, y)];
     if (tile) toast(TERRAIN_NAMES[tile.terrain] ?? tile.terrain);
     return;
   }
@@ -7976,7 +7976,7 @@ let godDragTail: { x: number; y: number; at: number } | null = null;
 function godStrokePaint(x: number, y: number, touched?: number[]): void {
   const stroke = godStroke;
   if (!stroke) return;
-  const key = y * state.w + x;
+  const key = y * earthW(state) + x;
   if (stroke.cells.has(key)) return;
   stroke.cells.add(key);
   const r = godPaintAt(state, x, y);
@@ -8103,7 +8103,7 @@ function godStrokeEnd(e: PointerEvent): void {
     if (e.pointerId !== godMarquee.pid) return;
     const m = godMarquee;
     godMarquee = null;
-    const r = rectOf(m.a, m.b, state.w, state.h);
+    const r = rectOf(m.a, m.b, earthW(state), earthH(state));
     const clicked = r.x0 === r.x1 && r.y0 === r.y1;
     /*
      * 没拖开就当作单击：不产选区、清掉旧选区，把这一下让给 `onGodClick`。
@@ -8952,7 +8952,7 @@ boardEl.addEventListener('mouseover', (e) => {
   if (!tile) return;
   const x = Number(tile.dataset.x);
   const y = Number(tile.dataset.y);
-  if (reach.includes(idx(state, x, y))) tile.classList.add('reach-hover');
+  if (reach.includes(idxOn(state, EARTH, x, y))) tile.classList.add('reach-hover');
 });
 
 boardEl.addEventListener('mouseout', (e) => {

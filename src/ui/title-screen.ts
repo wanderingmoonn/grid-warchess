@@ -19,6 +19,7 @@ import { titleMatchPreview, type TitleMatchPreview } from './title-match-preview
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
 import { EARTH } from '../core/board.ts';
 import { playerView, viewOnBoard } from '../core/fog.ts';
+import { earthTiles } from '../core/query.ts';
 import { uiIcon } from './icons.ts';
 import type { GameState, Terrain } from '../core/types.ts';
 
@@ -85,10 +86,11 @@ function buildTitleDioramaState(): GameState {
     w: 'water',
     c: 'city',
   };
+  const tiles = earthTiles(s);
   let i = 0;
   for (const row of rows) {
     for (const ch of row) {
-      if (s.tiles[i]) s.tiles[i]!.terrain = mapChar[ch] ?? 'plain';
+      if (tiles[i]) tiles[i]!.terrain = mapChar[ch] ?? 'plain';
       i += 1;
     }
   }

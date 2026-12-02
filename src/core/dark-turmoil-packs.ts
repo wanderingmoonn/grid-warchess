@@ -26,6 +26,7 @@
  *    寿元是这个 boss 的节奏，不该变成一个玩家能精算的倒计时。
  */
 
+import { earthW, earthH } from './query.ts';
 import type { Expansion } from './expansions.ts';
 import { DAMAGE_STAGE, HIT_STAGE, STRIKE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { AbilityApi } from './ability-hooks.ts';
@@ -684,7 +685,7 @@ function inShadowCell(state: GameState, x: number, y: number, board?: string): b
   if (board && board !== 'earth') return false;
   const cells = state.overlays?.[SHADOW_KEY];
   if (!cells || cells.length === 0) return false;
-  return cells.includes(y * state.w + x);
+  return cells.includes(y * earthW(state) + x);
 }
 
 /**
@@ -885,8 +886,8 @@ function bestShadowJump(
   if (cells.length === 0) return null;
   let best: { x: number; y: number; s: number } | null = null;
   for (const i of cells) {
-    const x = i % c.state.w;
-    const y = Math.floor(i / c.state.w);
+    const x = i % earthW(c.state);
+    const y = Math.floor(i / earthW(c.state));
     if (x === c.unit.x && y === c.unit.y) continue;
     if (!c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, c.unit.type)) continue;
     const s = score(x, y);
@@ -1100,11 +1101,11 @@ function shadowDepth(state: GameState): Map<number, number> {
   // 多源 BFS：从"挨着非暗影（或地图外）的暗影格"出发，逐层往里
   const queue: number[] = [];
   for (const i of cells) {
-    const x = i % state.w;
-    const y = Math.floor(i / state.w);
+    const x = i % earthW(state);
+    const y = Math.floor(i / earthW(state));
     const edge =
-      !set.has((y) * state.w + x + 1) || !set.has(y * state.w + x - 1) ||
-      !set.has((y + 1) * state.w + x) || !set.has((y - 1) * state.w + x);
+      !set.has((y) * earthW(state) + x + 1) || !set.has(y * earthW(state) + x - 1) ||
+      !set.has((y + 1) * earthW(state) + x) || !set.has((y - 1) * earthW(state) + x);
     if (edge) {
       depth.set(i, 1);
       queue.push(i);
@@ -1113,13 +1114,13 @@ function shadowDepth(state: GameState): Map<number, number> {
   for (let qi = 0; qi < queue.length; qi += 1) {
     const i = queue[qi]!;
     const d = depth.get(i)!;
-    const x = i % state.w;
-    const y = Math.floor(i / state.w);
+    const x = i % earthW(state);
+    const y = Math.floor(i / earthW(state));
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const nx = x + dx;
       const ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= state.w || ny >= state.h) continue;
-      const j = ny * state.w + nx;
+      if (nx < 0 || ny < 0 || nx >= earthW(state) || ny >= earthH(state)) continue;
+      const j = ny * earthW(state) + nx;
       if (!set.has(j) || depth.has(j)) continue;
       depth.set(j, d + 1);
       queue.push(j);
@@ -1137,8 +1138,8 @@ function deepestShadow(state: GameState, from: { x: number; y: number }): { x: n
   let bestDist = Infinity;
   for (const [i, d] of depth) {
     if (d < bestD) continue;
-    const x = i % state.w;
-    const y = Math.floor(i / state.w);
+    const x = i % earthW(state);
+    const y = Math.floor(i / earthW(state));
     const dd = dist(from, { x, y });
     if (d > bestD || dd < bestDist) {
       bestD = d;
@@ -2141,7 +2142,7 @@ const LOCUST_BREED: AbilityDef = {
           for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
             const x = self.x + dx;
             const y = self.y + dy;
-            if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+            if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
             if (locustsAround(state, x, y) !== 2) continue;
             // 那一格的周围必须全在暗影里
             let allShadow = true;
@@ -2150,7 +2151,7 @@ const LOCUST_BREED: AbilityDef = {
                 if (ox === 0 && oy === 0) continue;
                 const nx = x + ox;
                 const ny = y + oy;
-                if (nx < 0 || ny < 0 || nx >= state.w || ny >= state.h) continue;
+                if (nx < 0 || ny < 0 || nx >= earthW(state) || ny >= earthH(state)) continue;
                 if (!inShadowCell(state, nx, ny, self.board)) {
                   allShadow = false;
                   break;
@@ -2193,7 +2194,7 @@ const LOCUST_COCOON: AbilityDef = {
           for (const [dx, dy] of around) {
             const x = self.x + dx;
             const y = self.y + dy;
-            if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue; // 地图外不算
+            if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue; // 地图外不算
             const other = state.units.find((o) => o.hp > 0 && o.x === x && o.y === y && o.type === BLACK_LOCUST);
             if (!other) {
               allLocust = false;
@@ -3931,7 +3932,7 @@ function findOpenNear(
       for (let dx = -span; dx <= span; dx += 1) {
         const x = u.x + dx;
         const y = u.y + dy;
-        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+        if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
         if (api.canStandAt(state, boardIdOf(u), x, y, type)) return { x, y };
       }
     }
@@ -8242,8 +8243,8 @@ export const DARK_TURMOIL: Expansion = {
           if (board && board !== 'earth') return [];
           const cells = state.overlays?.[SHADOW_KEY] ?? [];
           return cells.map((i) => ({
-            x: i % state.w,
-            y: Math.floor(i / state.w),
+            x: i % earthW(state),
+            y: Math.floor(i / earthW(state)),
             color: 'rgba(78, 26, 96, 0.38)',
           }));
         },
@@ -8432,9 +8433,9 @@ export function shadowCoverage(
     for (let dx = -span; dx <= span; dx += 1) {
       const x = u.x + dx;
       const y = u.y + dy;
-      if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+      if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
       total += 1;
-      if (set.has(y * state.w + x)) covered += 1;
+      if (set.has(y * earthW(state) + x)) covered += 1;
     }
   }
   return { covered, total };
@@ -8464,8 +8465,8 @@ export function refreshShadow(state: GameState): void {
       for (let dx = -span; dx <= span; dx += 1) {
         const x = u.x + dx;
         const y = u.y + dy;
-        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
-        cells.add(y * state.w + x);
+        if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
+        cells.add(y * earthW(state) + x);
       }
     }
   }

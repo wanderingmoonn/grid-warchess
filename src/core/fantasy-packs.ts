@@ -28,6 +28,7 @@
  *   召唤物占不了编制却也不能当主力、英雄贵在解锁而不是贵在面板。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import { boardIdOf } from './board.ts';
 import './fantasy-skills.ts';
 import { BURN_MAX_LAYERS, applyFantasySkillBuffHit } from './fantasy-hit.ts';
@@ -1093,8 +1094,8 @@ const FANTASY_ABILITIES: AbilityDef[] = [
                 if (dx === 0 && dy === 0) continue;
                 const x = c.self.x + dx;
                 const y = c.self.y + dy;
-                if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-                const tile = s.tiles[y * s.w + x];
+                if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
+                const tile = earthTiles(s)[y * earthW(s) + x];
                 if (!tile || !LAND_MINE.on!.includes(tile.terrain)) continue;
                 if (tile.cityId) continue; // 城里不埋：那是别人的地板
                 if (marksAt(s, x, y).length > 0) continue; // 一格只放一件

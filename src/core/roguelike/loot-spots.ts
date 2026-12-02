@@ -8,6 +8,7 @@
  * 也不放在城边两格内：开局城门口就摆三个箱子，等于白送。
  */
 
+import { earthW, earthH, earthTiles } from '../query.ts';
 import type { Chest, GameState } from '../types.ts';
 
 /** 档位权重：散落 6 / 上锁 3 / 守卫 1 */
@@ -29,21 +30,21 @@ function lcg(seed: number): () => number {
 export function placeChests(state: GameState, count: number, seed: number, nearCities = 2): Chest[] {
   const rnd = lcg(seed ^ 0x51ed270b);
   const blocked = new Set<number>();
-  for (const u of state.units) blocked.add(u.y * state.w + u.x);
+  for (const u of state.units) blocked.add(u.y * earthW(state) + u.x);
   for (const c of state.cities) {
     for (let dy = -nearCities; dy <= nearCities; dy += 1) {
       for (let dx = -nearCities; dx <= nearCities; dx += 1) {
         const x = c.x + dx;
         const y = c.y + dy;
-        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
-        blocked.add(y * state.w + x);
+        if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
+        blocked.add(y * earthW(state) + x);
       }
     }
   }
 
   const spots: number[] = [];
-  for (let i = 0; i < state.tiles.length; i += 1) {
-    const t = state.tiles[i];
+  for (let i = 0; i < earthTiles(state).length; i += 1) {
+    const t = earthTiles(state)[i];
     if (!t || t.terrain !== 'plain') continue;
     if (t.cityId) continue;
     if (blocked.has(i)) continue;
@@ -58,8 +59,8 @@ export function placeChests(state: GameState, count: number, seed: number, nearC
   const out: Chest[] = [];
   for (const idx of spots) {
     if (out.length >= Math.max(0, Math.floor(count))) break;
-    const x = idx % state.w;
-    const y = Math.floor(idx / state.w);
+    const x = idx % earthW(state);
+    const y = Math.floor(idx / earthW(state));
     const tier = TIER_POOL[Math.floor(rnd() * TIER_POOL.length)] ?? 1;
     out.push({ x, y, tier });
   }
@@ -92,9 +93,9 @@ export function placeGuards(
 ): { type: string; x: number; y: number }[] {
   const type = guardTowerFor(era);
   const taken = new Set<number>();
-  for (const u of state.units) taken.add(u.y * state.w + u.x);
-  for (const c of state.chests ?? []) taken.add(c.y * state.w + c.x);
-  for (const c of chests) taken.add(c.y * state.w + c.x);
+  for (const u of state.units) taken.add(u.y * earthW(state) + u.x);
+  for (const c of state.chests ?? []) taken.add(c.y * earthW(state) + c.x);
+  for (const c of chests) taken.add(c.y * earthW(state) + c.x);
 
   const out: { type: string; x: number; y: number }[] = [];
   for (const c of chests) {
@@ -114,10 +115,10 @@ export function placeGuards(
     for (const [dx, dy] of ring) {
       const x = c.x + dx;
       const y = c.y + dy;
-      if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
-      const idx = y * state.w + x;
+      if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
+      const idx = y * earthW(state) + x;
       if (taken.has(idx)) continue;
-      const tile = state.tiles[idx];
+      const tile = earthTiles(state)[idx];
       if (!tile || tile.terrain !== 'plain' || tile.cityId) continue;
       taken.add(idx);
       out.push({ type, x, y });
@@ -140,28 +141,28 @@ export function placeGuards(
 export function placeEvacZones(state: GameState, count = 2, seed = 1): { x: number; y: number }[] {
   const rnd = lcg(seed ^ 0x2f9e1d3b);
   const taken = new Set<number>();
-  for (const u of state.units) taken.add(u.y * state.w + u.x);
-  for (const c of state.chests ?? []) taken.add(c.y * state.w + c.x);
+  for (const u of state.units) taken.add(u.y * earthW(state) + u.x);
+  for (const c of state.chests ?? []) taken.add(c.y * earthW(state) + c.x);
   for (const c of state.cities) {
     for (let dy = -1; dy <= 1; dy += 1) {
       for (let dx = -1; dx <= 1; dx += 1) {
         const x = c.x + dx;
         const y = c.y + dy;
-        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
-        taken.add(y * state.w + x);
+        if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
+        taken.add(y * earthW(state) + x);
       }
     }
   }
 
   const cand: number[] = [];
-  for (let y = 0; y < state.h; y += 1) {
-    for (let x = 0; x < state.w; x += 1) {
-      const idx = y * state.w + x;
+  for (let y = 0; y < earthH(state); y += 1) {
+    for (let x = 0; x < earthW(state); x += 1) {
+      const idx = y * earthW(state) + x;
       if (taken.has(idx)) continue;
-      const tile = state.tiles[idx];
+      const tile = earthTiles(state)[idx];
       if (!tile || tile.terrain !== 'plain' || tile.cityId) continue;
       // 只在离边缘 3 格以内的位置挑
-      const edge = Math.min(x, y, state.w - 1 - x, state.h - 1 - y);
+      const edge = Math.min(x, y, earthW(state) - 1 - x, earthH(state) - 1 - y);
       if (edge > 3) continue;
       cand.push(idx);
     }
@@ -174,8 +175,8 @@ export function placeEvacZones(state: GameState, count = 2, seed = 1): { x: numb
   const out: { x: number; y: number }[] = [];
   for (const idx of cand) {
     if (out.length >= count) break;
-    const x = idx % state.w;
-    const y = Math.floor(idx / state.w);
+    const x = idx % earthW(state);
+    const y = Math.floor(idx / earthW(state));
     if (out.some((z) => Math.max(Math.abs(z.x - x), Math.abs(z.y - y)) < 4)) continue;
     out.push({ x, y });
   }

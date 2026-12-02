@@ -27,11 +27,13 @@
  * 占地 2×2 的单位坐标是"锚点"，平移之后锚点落在别人的格子里，判定非常绕。
  * 一期直接规定：占地 > 1 的单位不传送；它们挡在落点上就整体失败。
  */
+import { distance, earthW, inBoundsOn, unitsOnBoard } from '../../query.ts';
+import { EARTH } from '../../board.ts';
 import type { SkillDef, Unit } from '../../types.ts';
 import { registerSkillEffect, registerSkillPreview } from '../../skill-hooks.ts';
 import { resOf, addRes } from '../../resources.ts';
 import { SPIRIT_STONE } from '../resources.ts';
-import { distance, inBounds, unitsOnBoard } from '../../query.ts';
+
 
 /** 对调的半径（格，曼哈顿距离） */
 export const TELEPORT_RADIUS = 2;
@@ -83,7 +85,7 @@ registerSkillEffect('teleport-swap', (c) => {
     c.result.log = TELEPORT_OVERLOAD_LOG;
   };
 
-  if (!target || !inBounds(s, target.x, target.y)) return overload();
+  if (!target || !inBoundsOn(s, EARTH, target.x, target.y)) return overload();
 
   const vx = target.x - self.x;
   const vy = target.y - self.y;
@@ -105,7 +107,7 @@ registerSkillEffect('teleport-swap', (c) => {
 
   // 校验一：界内 + 地形站得住。此时谁都没挪，所以必须忽略"格子上有人"。
   for (const m of plan) {
-    if (!inBounds(c.state, m.x, m.y)) return overload();
+    if (!inBoundsOn(c.state, c.board, m.x, m.y)) return overload();
     if (!c.api.canStandAt(c.state, c.board, m.x, m.y, m.u.type, { ignoreUnits: true })) return overload();
   }
 
@@ -160,8 +162,8 @@ registerSkillPreview('teleport-swap', (c) => {
         : distance(u, target) <= TELEPORT_RADIUS
           ? { x: u.x - vx, y: u.y - vy }
           : null;
-    if (!to || !inBounds(state, to.x, to.y)) continue;
-    cells.add(to.y * state.w + to.x);
+    if (!to || !inBoundsOn(state, EARTH, to.x, to.y)) continue;
+    cells.add(to.y * earthW(state) + to.x);
   }
   return Array.from(cells);
 });

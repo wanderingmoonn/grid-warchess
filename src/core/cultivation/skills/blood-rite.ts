@@ -22,9 +22,11 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（原因见 sky-step.ts 顶部）。
  */
+import { inBoundsOn } from '../../query.ts';
+import { EARTH } from '../../board.ts';
 import type { GameState, Unit, SkillDef } from '../../types.ts';
 import { registerSkillEffect, registerSkillReadyCheck } from '../../skill-hooks.ts';
-import { distToUnit, inBounds, unitsOnBoard } from '../../query.ts';
+import { distToUnit, unitsOnBoard } from '../../query.ts';
 import { boardIdOf } from '../../board.ts';
 import { addExp, ensureLifespan, getRank } from '../progression.ts';
 
@@ -64,7 +66,7 @@ export function bloodRiteCells(s: GameState, self: Unit, radius: number): Array<
       if (Math.abs(dx) + Math.abs(dy) > radius) continue;
       const x = self.x + dx;
       const y = self.y + dy;
-      if (!inBounds(s, x, y)) continue;
+      if (!inBoundsOn(s, EARTH, x, y)) continue;
       out.push({ x, y });
     }
   }

@@ -10,6 +10,7 @@
  *   （决定"现在该不该急"），底部是流水（回看谁禁了谁）。
  */
 
+import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { draftMsOf, draftPhaseLabel, draftSecondsLeft, draftView } from '../core/draft.ts';
@@ -539,7 +540,7 @@ function lobbyHtml(s: GameState, ctx: DraftScreenCtx): string {
  * 压垮"的教训是同一件事：缩略图只该有颜色。
  */
 function mapPreviewHtml(s: GameState): string {
-  const W = s.w;
+  const W = earthW(s);
   // 城市格单独标出来：地形是 city，但要能看出是谁的城
   const cityOwner = new Map<number, PlayerId>();
   for (const c of s.cities) {
@@ -547,27 +548,27 @@ function mapPreviewHtml(s: GameState): string {
       for (let dx = 0; dx < c.size; dx++) {
         const x = c.x + dx;
         const y = c.y + dy;
-        if (x < 0 || y < 0 || x >= W || y >= s.h) continue;
+        if (x < 0 || y < 0 || x >= W || y >= earthH(s)) continue;
         if (c.owner) cityOwner.set(y * W + x, c.owner);
       }
     }
   }
   const cells: string[] = [];
   let wet = 0;
-  for (let i = 0; i < s.tiles.length; i++) {
-    const terrain = s.tiles[i]?.terrain ?? 'plain';
+  for (let i = 0; i < earthTiles(s).length; i++) {
+    const terrain = earthTiles(s)[i]?.terrain ?? 'plain';
     if (terrain === 'water' || terrain === 'deep') wet += 1;
     const own = cityOwner.get(i);
     cells.push(`<i class="mp t-${terrain}${own ? ` own-${own}` : ''}"></i>`);
   }
-  const share = s.tiles.length > 0 ? Math.round((wet / s.tiles.length) * 100) : 0;
+  const share = earthTiles(s).length > 0 ? Math.round((wet / earthTiles(s).length) * 100) : 0;
   const cities = s.cities.filter((c) => !c.ruined).length;
   return `<section class="draft-map" data-ref="draft-map">
     <div class="draft-map-head">
       <span>本局地图</span>
-      <span class="draft-map-facts">${W}×${s.h} · 水域 ${share}% · 城市 ${cities} 座</span>
+      <span class="draft-map-facts">${W}×${earthH(s)} · 水域 ${share}% · 城市 ${cities} 座</span>
     </div>
-    <div class="draft-map-grid" style="--cols:${W};--rows:${s.h}">${cells.join('')}</div>
+    <div class="draft-map-grid" style="--cols:${W};--rows:${earthH(s)}">${cells.join('')}</div>
     <p class="draft-map-note">双方看到的是同一张图（AI 选卡时也在看它）</p>
   </section>`;
 }

@@ -1,3 +1,4 @@
+import { boardOf, EARTH } from '../core/board.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 /**
  * 棋盘渲染。
@@ -612,9 +613,9 @@ export function renderBoard(
     });
   }
 
-  refreshCellVar(el, s.w, s.h);
-  setVar(el, '--cols', String(s.w));
-  setVar(el, '--rows', String(s.h));
+  refreshCellVar(el, boardOf(s, view.board).w, boardOf(s, view.board).h);
+  setVar(el, '--cols', String(boardOf(s, view.board).w));
+  setVar(el, '--rows', String(boardOf(s, view.board).h));
 
   el.classList.toggle('fog', s.fog);
 
@@ -633,7 +634,7 @@ export function renderBoard(
    *
    * 32×32 上格子只有 ~40px，动画几乎看不出，关掉不亏。
    */
-  el.classList.toggle('big', s.w * s.h >= 1024);
+  el.classList.toggle('big', boardOf(s, view.board).w * boardOf(s, view.board).h >= 1024);
 
   // 浓雾（blackout 扩展）：连地形都不给看。
   // 基础规则的雾只遮单位，地图本身永远可见；这个扩展把"地图"也遮掉——
@@ -652,9 +653,9 @@ export function renderBoard(
    * "看着相同、实际不同"的地方——用户的原话是"丘陵之间莫名其妙多了阴影，
    * 丘陵和别的地形之间几乎没有"。看着一样就该是一条平边，这是硬要求。
    */
-  const dispTerrain: string[] = new Array(s.w * s.h).fill('');
-  for (let i = 0; i < s.w * s.h; i++) {
-    const t = s.tiles[i];
+  const dispTerrain: string[] = new Array(boardOf(s, view.board).w * boardOf(s, view.board).h).fill('');
+  for (let i = 0; i < boardOf(s, view.board).w * boardOf(s, view.board).h; i++) {
+    const t = boardOf(s, view.board).tiles[i];
     if (!t) continue;
     const lit = !blackout || visibleSet.has(i);
     const memo = lit ? undefined : rememberedTiles.get(i);
@@ -675,7 +676,7 @@ export function renderBoard(
   if (ui.targets.length > 0) {
     const targetIds = new Set(ui.targets);
     for (const unit of s.units) {
-      if (targetIds.has(unit.id)) targetPositions.add(unit.y * s.w + unit.x);
+      if (targetIds.has(unit.id)) targetPositions.add(unit.y * boardOf(s, view.board).w + unit.x);
     }
   }
 
@@ -683,15 +684,15 @@ export function renderBoard(
   //
   // 整层只在"格子数或浓雾档变了"时重建一次，之后逐格比 class：
   // 没变的格一行 DOM 都不碰，变了的只改 className。
-  const layerKey = `${s.w}x${s.h}x${blackout ? 'b' : 'n'}`;
+  const layerKey = `${boardOf(s, view.board).w}x${boardOf(s, view.board).h}x${blackout ? 'b' : 'n'}`;
   let layer = tileLayers.get(tilesEl);
-  if (!layer || layer.key !== layerKey || layer.nodes.length !== s.w * s.h) {
+  if (!layer || layer.key !== layerKey || layer.nodes.length !== boardOf(s, view.board).w * boardOf(s, view.board).h) {
     // 重建走一次 innerHTML 而不是 createElement 循环：位置写死在 data-x/data-y 上，
     // 这两项整局不变，所以建完就再也不用管了。
     const shell: string[] = [];
-    for (let i = 0; i < s.w * s.h; i++) {
-      const x = i % s.w;
-      const y = (i - x) / s.w;
+    for (let i = 0; i < boardOf(s, view.board).w * boardOf(s, view.board).h; i++) {
+      const x = i % boardOf(s, view.board).w;
+      const y = (i - x) / boardOf(s, view.board).w;
       /*
        * 纹理错位（--jx / --jy）。
        *
@@ -747,7 +748,7 @@ export function renderBoard(
       return kind === 'mountain' || kind === 'plateau' ? '2' : '0';
     }).join('');
     if (layer.hillMask !== hillMask) {
-      const relief = hillRelief(el.ownerDocument, s.w, s.h, hillMask);
+      const relief = hillRelief(el.ownerDocument, boardOf(s, view.board).w, boardOf(s, view.board).h, hillMask);
       layer.hillMask = hillMask;
       tilesEl.classList.toggle('has-hill-relief', Boolean(relief));
       if (relief) setVar(tilesEl, '--hill-relief', relief);
@@ -755,12 +756,12 @@ export function renderBoard(
     }
   }
 
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const i = y * s.w + x;
+  for (let y = 0; y < boardOf(s, view.board).h; y++) {
+    for (let x = 0; x < boardOf(s, view.board).w; x++) {
+      const i = y * boardOf(s, view.board).w + x;
       // 快路径：只碰这一段里点名的那几格
       if (only && !only.has(i)) continue;
-      const tile = s.tiles[i];
+      const tile = boardOf(s, view.board).tiles[i];
       const node = layer.nodes[i];
       if (!tile || !node) continue;
 
@@ -813,8 +814,8 @@ export function renderBoard(
            * 用 cityId 判，不用地形：城与城紧挨着时，中间那道墙也该在。
            */
           const sameCity = (tx: number, ty: number): string => {
-            if (tx < 0 || ty < 0 || tx >= s.w || ty >= s.h) return '1';
-            return s.tiles[ty * s.w + tx]?.cityId === city.id ? '0' : '1';
+            if (tx < 0 || ty < 0 || tx >= boardOf(s, view.board).w || ty >= boardOf(s, view.board).h) return '1';
+            return boardOf(s, view.board).tiles[ty * boardOf(s, view.board).w + tx]?.cityId === city.id ? '0' : '1';
           };
           const ct = sameCity(x, y - 1);
           const cr = sameCity(x + 1, y);
@@ -858,7 +859,7 @@ export function renderBoard(
        */
       if (cls.includes('t-forest')) {
         const isForest = (tx: number, ty: number): boolean =>
-          tx >= 0 && ty >= 0 && tx < s.w && ty < s.h && dispTerrain[ty * s.w + tx] === 'forest';
+          tx >= 0 && ty >= 0 && tx < boardOf(s, view.board).w && ty < boardOf(s, view.board).h && dispTerrain[ty * boardOf(s, view.board).w + tx] === 'forest';
         const dense = isForest(x, y - 1) && isForest(x, y + 1) && isForest(x - 1, y) && isForest(x + 1, y);
         const v = dense ? '1' : '0';
         if (node.dataset.v !== v) node.dataset.v = v;
@@ -880,8 +881,8 @@ export function renderBoard(
         cls.includes('t-marsh')
       ) {
         const isEdge = (tx: number, ty: number): string => {
-          if (tx < 0 || ty < 0 || tx >= s.w || ty >= s.h) return '1';
-          return dispTerrain[ty * s.w + tx] === dispTerrain[i] ? '0' : '1';
+          if (tx < 0 || ty < 0 || tx >= boardOf(s, view.board).w || ty >= boardOf(s, view.board).h) return '1';
+          return dispTerrain[ty * boardOf(s, view.board).w + tx] === dispTerrain[i] ? '0' : '1';
         };
         const et = isEdge(x, y - 1);
         const er = isEdge(x + 1, y);
@@ -930,8 +931,8 @@ export function renderBoard(
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
           const nx = x + dx;
           const ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
-          if (dispTerrain[ny * s.w + nx] === 'mountain') adjMountain += 1;
+          if (nx < 0 || ny < 0 || nx >= boardOf(s, view.board).w || ny >= boardOf(s, view.board).h) continue;
+          if (dispTerrain[ny * boardOf(s, view.board).w + nx] === 'mountain') adjMountain += 1;
         }
         if (adjMountain < 2) node.dataset.iso = '1';
         else if (node.dataset.iso) delete node.dataset.iso;
@@ -944,8 +945,8 @@ export function renderBoard(
         }
       } else {
         const kindAt = (tx: number, ty: number): string => {
-          if (tx < 0 || ty < 0 || tx >= s.w || ty >= s.h) return '0';
-          const r = rankOf(dispTerrain[ty * s.w + tx]);
+          if (tx < 0 || ty < 0 || tx >= boardOf(s, view.board).w || ty >= boardOf(s, view.board).h) return '0';
+          const r = rankOf(dispTerrain[ty * boardOf(s, view.board).w + tx]);
           if (r <= myRank) return '0';
           return r === 3 ? 'm' : r === 2 ? 'p' : 'h';
         };
@@ -988,8 +989,8 @@ export function renderBoard(
       const waterTone = WATER_TONE[dispTerrain[i] ?? ''];
       if (waterTone) {
         const wetSide = (tx: number, ty: number): string => {
-          if (tx < 0 || ty < 0 || tx >= s.w || ty >= s.h) return '0';
-          const terrain = dispTerrain[ty * s.w + tx];
+          if (tx < 0 || ty < 0 || tx >= boardOf(s, view.board).w || ty >= boardOf(s, view.board).h) return '0';
+          const terrain = dispTerrain[ty * boardOf(s, view.board).w + tx];
           if (!terrain || terrain === 'unknown' || terrain === 'bridge' || terrain === 'void') return '0';
           const adjacentTone = WATER_TONE[terrain];
           return adjacentTone === waterTone ? '0' : (adjacentTone ?? 'l');
@@ -1062,7 +1063,7 @@ export function renderBoard(
   if (marksEl) {
     const cells: string[] = [];
     for (const m of view.state.marks ?? []) {
-      const i = m.y * s.w + m.x;
+      const i = m.y * boardOf(s, view.board).w + m.x;
       if (s.fog && !visibleSet.has(i)) continue;
       const kind = markKindOf(m.kind);
       const mine = ui.me === undefined ? undefined : m.owner === ui.me;
@@ -1094,8 +1095,8 @@ export function renderBoard(
       for (const i of Array.from(ui.boardView.keys()).sort((a, b) => a - b)) {
         const color = ui.boardView.get(i);
         if (!color) continue;
-        const x = i % s.w;
-        const y = (i - x) / s.w;
+        const x = i % boardOf(s, view.board).w;
+        const y = (i - x) / boardOf(s, view.board).w;
         const glyph = ui.boardGlyph?.get(i) ?? '';
         cells.push(
           `<i class="fx-qi${glyph ? ' wind' : ''}" data-x="${x}" data-y="${y}" ` +
@@ -1114,8 +1115,8 @@ export function renderBoard(
         if (!visibleSet.has(i)) continue;
         const n = heatSet.get(i) ?? 0;
         if (n <= 0) continue;
-        const x = i % s.w;
-        const y = (i - x) / s.w;
+        const x = i % boardOf(s, view.board).w;
+        const y = (i - x) / boardOf(s, view.board).w;
         // 只画色块，不写数字：血条已经把"伤得多重"说清楚了，
         // 这里要回答的是"哪儿在打"，多一个数字只是噪声。
         cells.push(
@@ -1141,8 +1142,8 @@ export function renderBoard(
         if (!visibleSet.has(i)) continue;
         const n = flashSet.get(i) ?? 0;
         if (n <= 0) continue;
-        const x = i % s.w;
-        const y = (i - x) / s.w;
+        const x = i % boardOf(s, view.board).w;
+        const y = (i - x) / boardOf(s, view.board).w;
         cells.push(
           `<i class="fx-heat flash d${heatStep(n)}" data-x="${x}" data-y="${y}" ` +
             `data-flash="${seq}" ` +
@@ -1159,7 +1160,7 @@ export function renderBoard(
   const cityInSight = (city: { x: number; y: number; size: number }): boolean => {
     for (let dy = 0; dy < city.size; dy++) {
       for (let dx = 0; dx < city.size; dx++) {
-        if (visibleSet.has((city.y + dy) * s.w + (city.x + dx))) return true;
+        if (visibleSet.has((city.y + dy) * boardOf(s, view.board).w + (city.x + dx))) return true;
       }
     }
     return false;
@@ -1239,8 +1240,8 @@ export function renderBoard(
   // 位移量自己算：`.units` 是 `.board` 内缩 6px 的那块，格子按百分比均分它，
   // 所以一格的像素宽就是 (棋盘宽 − 12) / 列数。整条路上一次布局都不用求。
   const boxW = Math.max(0, el.clientWidth - 12);
-  const cellW = s.w > 0 ? boxW / s.w : 0;
-  const cellH = s.h > 0 ? boxW / s.h : 0;
+  const cellW = boardOf(s, view.board).w > 0 ? boxW / boardOf(s, view.board).w : 0;
+  const cellH = boardOf(s, view.board).h > 0 ? boxW / boardOf(s, view.board).h : 0;
   unitsEl.querySelectorAll<HTMLElement>('.unit').forEach((node) => {
     const id = node.dataset.id;
     if (!id) return;
@@ -1324,11 +1325,18 @@ function nowMs(): number {
 }
 
 function tileRect(s: GameState, x: number, y: number, n = 1): string {
+  /*
+   * 这里的 `s` 是**投影后的单图 state**（调用方给的是 `view.state`），
+   * 宽高就是那张图的宽高。所以 `boardOf(s, EARTH)` 恰好就是它自己——
+   * 用 `EARTH` 不是为了"假设地球"，而是因为这份 state 已经把某张图
+   * 的宽高装在自己身上了（见 `boardState`）。
+   */
+  const g = boardOf(s, EARTH);
   return [
-    `left:${(x / s.w) * 100}%`,
-    `top:${(y / s.h) * 100}%`,
-    `width:${(n * 100) / s.w}%`,
-    `height:${(n * 100) / s.h}%`,
+    `left:${(x / g.w) * 100}%`,
+    `top:${(y / g.h) * 100}%`,
+    `width:${(n * 100) / g.w}%`,
+    `height:${(n * 100) / g.h}%`,
   ].join(';');
 }
 
@@ -1512,7 +1520,7 @@ export function renderActiveBoard(
     }
     const s = view.state;
     board.classList.toggle('fog', s.fog);
-    board.classList.toggle('big', s.w * s.h >= 1024);
+    board.classList.toggle('big', boardOf(s, view.board).w * boardOf(s, view.board).h >= 1024);
     board.classList.toggle('blackout', view.terrainHidden);
     renderer.draw(view, ui, camera);
     return;

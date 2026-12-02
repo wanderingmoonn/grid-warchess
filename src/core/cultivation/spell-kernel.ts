@@ -37,7 +37,7 @@ import type { BoardId, GameState, SkillDef, Unit } from '../types.ts';
 import type { SkillCtx } from '../skill-hooks.ts';
 import { registerSkillPreview, registerSkillReadyCheck } from '../skill-hooks.ts';
 import { coversTile, distBetweenUnits, distToUnit, idxOn, inBoundsOn } from '../query.ts';
-import { boardIdOf } from '../board.ts';
+import { boardIdOf, EARTH } from '../board.ts';
 import { canSpendMana, manaOf, spendMana } from './mana.ts';
 import { daiTargetOf } from './transfer.ts';
 import { tryVoidRefill } from './legacy-status.ts';
@@ -258,7 +258,8 @@ export function rayCells(
   for (let i = 1; i <= reach; i++) {
     const x = from.x + dx * i;
     const y = from.y + dy * i;
-    if (x >= 0 && y >= 0 && x < view.w && y < view.h) cells.push({ x, y });
+    // `view` 是投影后的单图 state，宽高就是那张图的宽高
+    if (inBoundsOn(view, EARTH, x, y)) cells.push({ x, y });
   }
   return cells;
 }
