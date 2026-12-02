@@ -7615,7 +7615,7 @@ function godMode(): boolean {
  * 所以这里看到的就是"真的生效了"的列表。
  */
 function hasSpaceWar(): boolean {
-  return state.config.expansionIds.includes('space-war');
+  return state.config.expansionIds.includes('space-age');
 }
 
 /**

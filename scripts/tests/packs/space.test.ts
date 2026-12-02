@@ -42,7 +42,6 @@ import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
 import { SILO_ID, SILO_FUEL_TURNS, siloLines } from '../../../src/core/space/silo.ts';
-import { MOON_BASE_ID, SAMPLE_TURNS, samplingOf, samplingsOf } from '../../../src/core/space/moon-base.ts';
 import { MOON_LANE, MOON_LANE_TURNS } from '../../../src/core/space/starmap.ts';
 import {
   STATION_CORE_ID,
@@ -305,24 +304,29 @@ test('月球上的兵按月球的格子走（幽灵 bug 的规则侧）', () => 
   assert.equal(boardIdOf(after), 'moon', '还留在月球图上');
 
   /*
-   * 占格也算得对：2×2 的基地在地球宽度的表里是四格，在月球这一份里也是四格。
+   * 占格也算得对：2×2 的建筑在地球宽度的表里是四格，在月球这一份里也是四格。
    * 走进去要被挡住——这条顺带守住"按图投影之后 footprint 仍然生效"。
+   * （原来这里用月球基地当 2×2 的样兵；基地删掉之后换成火箭发射井，
+   * 它本来就是 2×2，而且不依赖登月胜利那套东西。）
    */
   const blockState = moved.state;
+  const mid = 6;
   blockState.units.push({
-    id: 'moon-base-test',
-    type: MOON_BASE_ID,
+    id: 'moon-silo-test',
+    type: SILO_ID,
     owner: 'A',
-    x: 6,
+    x: mid,
     y: 2,
-    hp: 200,
+    hp: 120,
     kills: 0,
     moved: true,
     acted: true,
     board: 'moon',
   });
-  const into = applyAction(blockState, { type: 'MOVE', unitId: u.id, x: 6, y: 2 });
-  assert.equal(into.ok, false, '基地占着的那一格走不进去');
+  const moonB = blockState.boards!.moon!;
+  const into = applyAction(blockState, { type: 'MOVE', unitId: u.id, x: mid + 1, y: 3 });
+  assert.equal(into.ok, false, '2×2 建筑占着的那几格走不进去');
+  assert.ok(moonB.w > 0);
 
   /*
    * 开火那一侧（2026-11-11 起）：月面能打了，但**只能打同一张图上的**。
@@ -344,59 +348,6 @@ test('月球上的兵按月球的格子走（幽灵 bug 的规则侧）', () => 
     hpBefore,
     '地球上的那个人一滴血都不该掉',
   );
-});
-
-test('登月胜利：展开基地、采样 3 回合、结果送回就赢', () => {
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
-  // 月面铺平，保证 2×2 放得下
-  for (const t of s.boards!.moon!.tiles) t.terrain = 'regolith';
-  const crew = place2(s, 'A', 'crew', 2, 2);
-  crew.board = 'moon';
-
-  let cur = s;
-  const run = (a: Parameters<typeof applyAction>[1]) => {
-    const r = applyAction(cur, a);
-    if (r.ok) cur = r.state;
-    return r;
-  };
-  const baseOf = (st: GameState) => st.units.find((u) => u.type === MOON_BASE_ID);
-
-  const dep = run({ type: 'UNIT_ACTION', unitId: crew.id, actionId: 'base:deploy' });
-  assert.ok(dep.ok, `展开失败：${dep.reason}`);
-  const base = baseOf(cur);
-  assert.ok(base, '基地要出现在场上');
-  assert.equal(boardIdOf(base), 'moon', '基地在月球图上');
-  assert.equal(footprintOf(cur, base!), 2, '2×2');
-  // 沿用原 id：不是"工程队阵亡 + 新基地"，而是同一支兵换了兵种
-  const sameId = cur.units.find((u) => u.id === crew.id);
-  assert.ok(sameId, '工程单位并进了基地（id 不变）');
-  assert.equal(sameId!.type, MOON_BASE_ID);
-
-  // 落地当回合不能采样（和"刚上场的单位不能放技能"同一条）
-  const early = run({ type: 'HERO_SKILL', unitId: base!.id, skillId: 'lunar-sampling' });
-  assert.equal(early.ok, false, '落地当回合不该能采样');
-
-  run({ type: 'END_TURN' });
-  run({ type: 'END_TURN' });
-  const cast = run({ type: 'HERO_SKILL', unitId: base!.id, skillId: 'lunar-sampling' });
-  assert.ok(cast.ok, `采样失败：${cast.reason}`);
-  assert.equal(samplingOf(cur)?.left, SAMPLE_TURNS, '倒计时要能读出来（顶栏用它）');
-  // 开采样这条战报是**公开**的：对手必须看得见"他还有几回合就赢"
-  assert.ok(
-    cur.log.some((l) => l.open === true && l.text.includes('月壤采样')),
-    '开采样要有公开战报',
-  );
-
-  // 整局只能做一次
-  const again = run({ type: 'HERO_SKILL', unitId: base!.id, skillId: 'lunar-sampling' });
-  assert.equal(again.ok, false, '采样只能做一次');
-
-  // 三个自己的回合：前面两个回合结束时都还没赢
-  for (let i = 0; i < 4; i++) run({ type: 'END_TURN' });
-  assert.equal(cur.winner ?? null, null, '两个回合之后还不该赢');
-  run({ type: 'END_TURN' });
-  run({ type: 'END_TURN' });
-  assert.equal(cur.winner, 'A', '采样结果送回，本方获胜');
 });
 
 console.log('\n太空时代：月面战斗');
@@ -517,38 +468,6 @@ test('月面战斗：溅射只波及同一张图上的人', () => {
   assert.equal(hp(ghostB.id), ghostB.hp, '同上（和站位无关，是图不对）');
 });
 
-test('月面战斗：基地能被拆——采样作废，登月胜利不再成立', () => {
-  /*
-   * 登月胜利原本是**不可逆**的：基地一立、采样一开始，对面只能干看着。
-   * 月面能打之后第一条要成立的就是"拆掉基地 = 拆掉胜利"，否则反制链是断的。
-   * （`lunarWinner` / `samplingOf` 只认活着的基地，代码早写好了，以前没机会验证。）
-   */
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
-  flattenMoon(s);
-  const base = onMoon(s, 'A', MOON_BASE_ID, 3, 3);
-  base.custom = { ...(base.custom ?? {}), sample: SAMPLE_TURNS }; // 正在采样
-  // 基地是 12 甲，民兵那点攻击打上去是 0——用一支专门够劲的兵来拆，
-  // 这条测的是"拆掉之后胜利作废"，不是攻城数值本身。
-  s.unitTypes['test-cracker'] = {
-    ...s.unitTypes.militia,
-    id: 'test-cracker',
-    name: '拆台队',
-    atk: 60,
-    range: 1,
-  };
-  const raider = onMoon(s, 'B', 'test-cracker', 5, 3); // 贴着基地的右边缘
-  base.hp = 5; // 一炮就能拆，测的是"拆掉之后"，不是攻城数值
-  assert.ok(samplingOf(s), '前提：这时候确实在采样');
-
-  s.current = 'B';
-  refreshMemory(s);
-  const r = applyAction(s, { type: 'ATTACK', unitId: raider.id, targetId: base.id });
-  assert.ok(r.ok, r.ok ? '' : r.reason);
-  assert.equal(r.state.units.some((u) => u.id === base.id), false, '基地该被拆掉');
-  assert.equal(samplingOf(r.state) ?? null, null, '采样要作废（顶栏的「登月 n」跟着消失）');
-  assert.equal(r.state.winner ?? null, null, '拆掉基地就不该再判 A 赢');
-});
-
 test('月面战斗：凭空出现的单位留在月面（spawn 带图）', () => {
   /*
    * 召唤/分裂/孵化全都走 `abilityApi.spawn`。它在别的图上一律要带 `board`，
@@ -645,113 +564,6 @@ test('加注进度是公开战报：对手读得到"还差几回合"', () => {
   assert.ok(toA.ok, toA.reason);
   const line = toA.state.log.find((l) => l.open === true && l.text.includes('加注燃料'));
   assert.ok(line, `加注进度要写公开战报，实际日志：${toA.state.log.slice(-3).map((l) => l.text).join(' / ')}`);
-});
-
-test('月壤采样：基地挨一下就打回原点，顶栏提示消失、可以重新点', () => {
-  /*
-   * 这是"登月之后还要守"的那一条。门槛刻意做得很低（1 点也算），
-   * 因为反制原本在数学上不成立：民兵 13 攻 − 12 甲 = 每回合 1 点，
-   * 而基地 200 血——如果不按"挨打即清零"，一个兵贴上去毫无意义。
-   */
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
-  flattenMoon(s);
-  const base = onMoon(s, 'A', MOON_BASE_ID, 3, 3);
-  base.custom = { ...(base.custom ?? {}), sample: SAMPLE_TURNS };
-  // 一支够劲的兵：民兵打不穿 12 甲（那样测的就不是"打断"而是"打不动"）
-  s.unitTypes['test-knocker'] = {
-    ...s.unitTypes.militia,
-    id: 'test-knocker',
-    name: '拆台队',
-    atk: 40,
-    range: 1,
-  };
-  const raider = onMoon(s, 'B', 'test-knocker', 5, 3);
-  base.hp = 200;
-  s.current = 'B';
-  refreshMemory(s);
-
-  assert.ok(samplingOf(s), '前提：这时候确实在采样');
-  const r = applyAction(s, { type: 'ATTACK', unitId: raider.id, targetId: base.id });
-  assert.ok(r.ok, r.ok ? '' : r.reason);
-  const after = r.state.units.find((u) => u.id === base.id);
-  assert.ok(after, '这一下不该把基地打死（测的是打断，不是拆毁）');
-  assert.equal(samplingOf(r.state) ?? null, null, '采样要被打回原点');
-  assert.equal(after!.custom?.sample ?? 0, 0, '进度清零');
-  assert.equal(after!.custom?.sampled, undefined, '不算完成');
-  assert.ok(
-    r.state.log.some((l) => l.open === true && l.text.includes('采样被打断')),
-    '打断要有公开战报（对手得知道"这一下有用"）',
-  );
-
-  // 可以重新点：回到自己的回合，立刻就能重新开始
-  const mine = { ...r.state, current: 'A' as const };
-  const again = applyAction(mine, { type: 'HERO_SKILL', unitId: base.id, skillId: 'lunar-sampling' });
-  assert.ok(again.ok, `清零之后该能重新采样：${again.reason}`);
-  assert.equal(samplingOf(again.state)?.left, SAMPLE_TURNS, '倒计时从头算');
-});
-
-test('双方同时采样：顶栏给每一方各一条倒计时', () => {
-  /*
-   * 以前 `samplingOf` 只返回找到的**第一个**，顶栏就只有一个「登月 n」。
-   * 两人同时登月时，其中一个人的进度是隐形的——而这条胜利条件本质是
-   * "谁先送回谁赢"，看不见对手的进度等于看不见竞赛的另一半。
-   */
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
-  flattenMoon(s);
-  const mine = onMoon(s, 'A', MOON_BASE_ID, 2, 2);
-  const theirs = onMoon(s, 'B', MOON_BASE_ID, 8, 8);
-  mine.custom = { ...(mine.custom ?? {}), sample: 2 };
-  theirs.custom = { ...(theirs.custom ?? {}), sample: SAMPLE_TURNS };
-
-  const list = samplingsOf(s);
-  assert.equal(list.length, 2, '两座基地都在采样，都要报出来');
-  assert.deepEqual(
-    list.map((x) => [x.owner, x.left]),
-    [['A', 2], ['B', SAMPLE_TURNS]],
-    '各报各的剩余回合（顺序按 s.units，稳定）',
-  );
-  // 单数版仍在：只取第一个，给"只关心有没有人在采"的地方用
-  assert.equal(samplingOf(s)?.owner, 'A');
-
-  const badges = activeExpansions(s).flatMap((e) => e.hooks.topbarBadges?.({ state: s }) ?? []);
-  assert.equal(badges.length, 2, `顶栏要有两条，实际：${JSON.stringify(badges)}`);
-  assert.ok(badges.some((b) => b.id === 'space-lunar-A' && b.text.includes('2')), '我方那条带回合数');
-  assert.ok(badges.some((b) => b.id === 'space-lunar-B' && b.text.includes(String(SAMPLE_TURNS))), '对手那条也在');
-  // 名字要在：两个「登月 2」并排，谁也分不清是谁的
-  assert.ok(badges.every((b) => /红方|蓝方/.test(b.text)), `徽标要带玩家名：${badges.map((b) => b.text).join(' / ')}`);
-
-  // 采完之后不再占用顶栏（人家已经赢了，这条徽标没有意义）
-  theirs.custom = { ...(theirs.custom ?? {}), sampled: true };
-  const after = activeExpansions(s).flatMap((e) => e.hooks.topbarBadges?.({ state: s }) ?? []);
-  assert.equal(after.length, 1, 'done 的那条不再显示');
-});
-
-test('展开基地：四格都要是平地，站在环形山上展不开', () => {
-  /*
-   * 文案一直写着"要一块平地"，但代码只判了 `passable`——环形山（2 步、
-   * 护甲 +2）也能展开，等于文案在骗人。现在按文案来。
-   *
-   * 环形山放在工程单位脚下：`baseAnchorFor` 的四个候选锚点（自己、左、上、左上）
-   * 都包含脚下这一格，所以一处是坑，四种摆法全都放不下——正好把"整块平地"
-   * 这条钉死，而不是碰巧被某个角挡住。
-   */
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
-  flattenMoon(s);
-  const moon = s.boards!.moon!;
-  const pit = (3 * moon.w) + 3;
-  moon.tiles[pit]!.terrain = 'crater';
-  const crew = onMoon(s, 'A', 'crew', 3, 3);
-
-  const bad = applyAction(s, { type: 'UNIT_ACTION', unitId: crew.id, actionId: 'base:deploy' });
-  assert.equal(bad.ok, false, '脚下是环形山，不该能展开');
-  assert.ok(bad.reason.includes('平地'), `理由该说清是地形问题，实际：${bad.reason}`);
-  assert.equal(s.units.filter((u) => u.type === MOON_BASE_ID).length, 0, '失败时不该凭空多出一座基地');
-
-  // 填平就能展开（证明拦的确实只是地形，不是别的）
-  moon.tiles[pit]!.terrain = 'regolith';
-  const good = applyAction(s, { type: 'UNIT_ACTION', unitId: crew.id, actionId: 'base:deploy' });
-  assert.ok(good.ok, `填平之后该能展开：${good.ok ? '' : good.reason}`);
-  assert.ok(good.state.units.some((u) => u.type === MOON_BASE_ID), '基地起来了');
 });
 
 console.log('\n太空战争：航道投送');
@@ -906,29 +718,20 @@ test('视图染色：可见集与格号都按图取', () => {
   assert.ok(moon.w < s.w, `前提：月球比地球窄（${moon.w} < ${s.w}）`);
 });
 
-test('拆包：只开基础包时没有空间站，也没有「发射核心舱」', () => {
+test('拆包：不开太空包时没有月球、没有空间站', () => {
   /*
-   * 两个包的分界线：基础包 = 月球 + 发射井 + 登月；太空战争 = 星图 + 空间站。
-   * 只勾基础包时，井上不该出现"发射核心舱"，兵种表里也不该有核心舱——
-   * 否则"简单登月"的玩家会平白多出一整套他看不懂的建筑。
+   * 2026-12-02 两个包合并之后，这条守的只剩"开不开"这一件事：
+   *   · 不勾太空包 → 没有月球图、兵种表里没有核心舱、井上没有「发射核心舱」；
+   *   · 勾上 → 全都有。
+   * 原来还验过"只勾战争包会被 requires 滤掉"，那条随着 space-war 的消失一起没了。
    */
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
-  flatten(s, 'plain');
-  s.players.A.gold = 9999;
-  const silo = place2(s, 'A', SILO_ID, 5, 5);
-  s.current = 'A';
+  const plain = fresh();
+  assert.equal(plain.boards?.moon, undefined, '没有太空包就没有月球');
+  assert.equal(plain.unitTypes[STATION_CORE_ID], undefined, '也没有核心舱兵种');
 
-  assert.equal(s.unitTypes[STATION_CORE_ID], undefined, '基础包不带核心舱兵种');
-  const r = applyAction(s, { type: 'UNIT_ACTION', unitId: silo.id, actionId: 'silo:core:core-outpost' });
-  assert.equal(r.ok, false, '基础包里没有这个动作');
-
-  // 反过来：勾上战争包就有了（requires 满足）
-  const war = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
-  assert.ok(war.unitTypes[STATION_CORE_ID], '战争包里核心舱要在');
-
-  // 只勾战争包、不勾基础包：`requires` 应该把它整包滤掉
-  const orphan = fresh({ expansionIds: ['space-war'], startEra: 5 });
-  assert.equal(orphan.unitTypes[STATION_CORE_ID], undefined, '缺前置时战争包不该进场');
+  const space = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.ok(space.boards?.moon, '勾上太空包就有月球');
+  assert.ok(space.unitTypes[STATION_CORE_ID], '也有核心舱兵种');
 });
 
 console.log('\n太空战争：空间站');
@@ -938,7 +741,7 @@ test('核心舱：发射后生成一张 5×5 的站，十字甲板 + 自带一�
    * 核心舱发射**不加注、不装载**：地面上点火就入轨，只花资源。
    * 站棋盘是那一刻才生成的——所以这条也在验"投送可以没有棋盘"这个地基。
    */
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
   s.players.A.gold = 9999;
   const silo = place2(s, 'A', SILO_ID, 5, 5);
@@ -984,7 +787,7 @@ test('太空建设折扣：井越多越便宜，但每一座的收益都在变�
    * 钉死之后每次改平衡都要回来改两处。
    * 这里要守住的两件事：① 每多一座井收益递减；② 永远到不了"半价以下"。
    */
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
   s.current = 'A';
 
@@ -1010,7 +813,7 @@ test('太空建设折扣：井越多越便宜，但每一座的收益都在变�
 });
 
 test('扩建：选一格相邻虚空铺成甲板，不相邻的铺不了', () => {
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
   s.players.A.gold = 9999;
   const silo = place2(s, 'A', SILO_ID, 5, 5);
@@ -1054,7 +857,7 @@ test('空间站上的东西按站结算：虚空不可通行、甲板能站', ()
    * 虚空是"这里还没有东西"，不是一种地形——所以它必须挡人。
    * 如果它能走，整个"扩建"就没有意义了。
    */
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
   s.players.A.gold = 9999;
   const silo = place2(s, 'A', SILO_ID, 5, 5);
@@ -1076,7 +879,7 @@ console.log('\n太空战争：舱段与能量');
 
 /** 开一座 5×5 的站（核心舱在正中），返回核心舱与棋盘 id */
 function openStation(opts: { crew?: boolean } = {}): { state: GameState; core: Unit; board: string } {
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
   s.players.A.gold = 99999;
   const silo = place2(s, 'A', SILO_ID, 5, 5);
@@ -1433,7 +1236,7 @@ test('维生仓：覆盖半径内豁免，半径外照样吃环境', () => {
    * 半径而不是全站：站要长大就得多造维生仓，这是"站越大越贵"的曲线。
    * 所以必须验"覆盖到"和"没覆盖到"两边，只验一边等于没验。
    */
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
   s.unitTypes['test-sitter'] = { ...s.unitTypes.militia, id: 'test-sitter', name: '站内兵', armor: 5 };
 
@@ -1533,7 +1336,7 @@ test('站名：同轨道两座站编号不同，并且可以改名', () => {
    * 一个轨道停两座站时，两个「前往」按钮如果完全一样，玩家只能数着点。
    * 编号是默认值，改名是逃生口——两条都要能用。
    */
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
   s.players.A.gold = 99999;
   const silo = place2(s, 'A', SILO_ID, 5, 5);
@@ -1744,7 +1547,7 @@ test('材料 / 通讯：多造几座会让加成封顶', () => {
    * 观测**地球上的**兵：站里单位的护甲会被外空 ÷5 折掉，
    * 用它测上限测到的是环境，不是 `Math.min`。
    */
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
   s.boards!['st-x'] = createStationBoard('st-x', 9, '测试站');
   const b = s.boards!['st-x']!;
@@ -1788,7 +1591,7 @@ test('微重力研究室：按比例加收入，多造会封顶', () => {
    * 只验"按比例"和"会封顶"两件事——每座几成、上限几成都是平衡值，
    * 调整时要改的地方只有代码一处，不该再加一处测试。
    */
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
   s.boards!['st-y'] = createStationBoard('st-y', 9, '测试站');
   const b = s.boards!['st-y']!;

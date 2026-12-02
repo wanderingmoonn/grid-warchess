@@ -3005,11 +3005,17 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
   assert.ok(link, '奇想要标出联动');
   assert.ok(link!.textContent?.includes('信息化'), `联动标签该写出目标，实际：${link!.textContent}`);
 
-  // 前置那一类还是原来的写法（太空战争依赖太空时代）
-  const sw = chipsOf('space-war');
-  assert.ok(
-    sw.some((c) => !c.classList.contains('is-clash') && !c.classList.contains('is-link') && c.textContent?.includes('太空时代')),
-    '前置还是蓝色的那一种',
+  /*
+   * 前置那一类（蓝色）：面板上现在**没有**写 `requires` 的包了——
+   * 「太空战争依赖太空时代」随着 2026-12-02 的合并消失，「现代战争」并进了
+   * 时代军备。所以这里只验"没有前置标签的包不会凭空长出一个"。
+   * 以后真有包写 requires 时，把这一条改回"找一个带蓝色标签的包"。
+   */
+  const noReq = chipsOf('space-age');
+  assert.equal(
+    noReq.some((c) => !c.classList.contains('is-clash') && !c.classList.contains('is-link')),
+    false,
+    '太空包不依赖别人，不该有前置标签',
   );
 });
 
@@ -10420,77 +10426,6 @@ check('「撤回一步」离开「结束回合」那一块，两处点击区域�
   assert.ok(!undo!.closest('.side-actions'), '撤回不许和认输挤同一排');
   // 两颗按钮不在同一个父节点下，就不可能叠在一起
   assert.notEqual(undo!.parentElement?.parentElement, endTurn!.parentElement, '两颗按钮不该共用一个容器');
-});
-
-check('月球基地：卡上有采样技能和倒计时，月面的工程队有「展开」按钮', () => {
-  /*
-   * 登月胜利只有两个交互：月面上「展开月球基地」、基地上「月壤采样」。
-   * 它们分别是单位动作和主动技能——两条不同的渲染路径，都在这条里钉住。
-   */
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 5, expansionIds: ['space-age'] }, 7793);
-  for (const t of st.tiles) if (t.terrain !== 'water' && t.terrain !== 'deep') t.terrain = 'plain';
-  st.units = st.units.filter((u) => u.x !== 4 || u.y !== 4);
-  const base = {
-    id: 'base-test',
-    type: 'moon-base',
-    owner: 'A',
-    x: 4,
-    y: 4,
-    hp: 200,
-    kills: 0,
-    moved: false,
-    acted: false,
-    board: 'moon',
-    custom: { sample: 2 },
-  };
-  st.units.push(base as never);
-
-  const host = doc.createElement('div');
-  doc.body.appendChild(host);
-  try {
-    renderPanel(host, {
-      view: playerView(st, 'A'),
-      me: 'A',
-      selectedUnit: base as never,
-      selectedCityId: null,
-      selectedCampId: null,
-      selectedTile: null,
-    });
-    const text = host.textContent ?? '';
-    assert.ok(text.includes('还剩 2 个回合'), `倒计时要在卡上，实际：${text.slice(0, 120)}`);
-    const btn = host.querySelector('[data-act="hero-skill"][data-skill="lunar-sampling"]');
-    assert.ok(btn, '「月壤采样」按钮不见了');
-
-    // 换成月面上的工程队：该出现「展开月球基地」
-    st.units = st.units.filter((u) => u.id !== 'base-test');
-    const crew = {
-      id: 'crew-moon',
-      type: 'crew',
-      owner: 'A',
-      x: 6,
-      y: 6,
-      hp: 30,
-      kills: 0,
-      moved: false,
-      acted: false,
-      board: 'moon',
-    };
-    st.units.push(crew as never);
-    renderPanel(host, {
-      view: playerView(st, 'A'),
-      me: 'A',
-      selectedUnit: crew as never,
-      selectedCityId: null,
-      selectedCampId: null,
-      selectedTile: null,
-    });
-    assert.ok(
-      host.querySelector('[data-action="base:deploy"]'),
-      '月面工程队该有「展开月球基地」按钮',
-    );
-  } finally {
-    host.remove();
-  }
 });
 
 check('切图：同一块画布换成另一张图的尺寸与格子', () => {
