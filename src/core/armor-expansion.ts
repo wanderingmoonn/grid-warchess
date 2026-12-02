@@ -492,6 +492,7 @@ export const ARMOR_ERA7: Expansion = {
     '三种素体里「隼」会飞——空中层意味着近战得多走一格才够得着，但也拿不到地形护甲。',
   scale: 'large',
   unlockEra: 7,
+  requires: ['pack-contemporary'],
   units: ARMOR_UNITS,
   marks: [ARMOR_MINE, ARMOR_SMOKE, ARMOR_LANCE],
   hooks: {

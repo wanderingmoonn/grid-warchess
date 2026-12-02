@@ -1,4 +1,5 @@
 import { migrateRuins } from './city.ts';
+import { restoreArmorPrerequisite } from './expansions.ts';
 import type { BoardUnit, City, GameState, Unit } from './types.ts';
 
 /** 文件统一记录棋盘上的单位。引擎读入后按行为保留两张列表。 */
@@ -22,6 +23,7 @@ export function decodeGameState(raw: unknown, fallbackRules: 'legacy' | 'neutral
     return null;
   }
   const config = { ...rest.config, facilityRules: rest.config.facilityRules ?? fallbackRules };
+  if (Array.isArray(config.expansionIds)) config.expansionIds = restoreArmorPrerequisite(config.expansionIds);
 
   if (pieces === undefined) {
     if (!Array.isArray(units) || !Array.isArray(cities) || !cities.every(validCity)) return null;

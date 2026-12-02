@@ -60,8 +60,10 @@ export function isSaveScope(roomCode: string | null): boolean {
 /** 切到某个房间的草稿槽；传 null 回到本机对局 */
 export function setSaveScope(roomCode: string | null): void {
   const key = saveScopeKey(roomCode);
-  if (key === scopedKey) return;
+  if (key === scopedKey && !roomCode) return;
   flushMatchSave();
+  // 重新进同一间房也要立新检查点，参战和观战可能拿到不同的视图。
+  if (roomCode) forgetMatchCheckpoint(key);
   scopedKey = key;
 }
 
@@ -139,7 +141,7 @@ export function flushMatchSave(): void {
   if (!save) return;
   const { key, state } = save;
   try {
-    writeMatchRecord(localStorage, key, state);
+    writeMatchRecord(localStorage, key, state, { roomSnapshot: key !== MATCH_KEY });
     const prev = loadMeta();
     const now = Date.now();
     const meta: MatchMeta = {

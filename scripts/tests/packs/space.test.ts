@@ -2013,7 +2013,7 @@ test('月球建筑：纪念碑让全方攻击 +10%，每方限一座', () => {
 });
 
 test('月球建筑：质量投射器跨图打地球——要视野、能砸城、带溅射、扣钱吃冷却', () => {
-  const { state } = withSettlement(undefined, ['armor-era7']);
+  const { state } = withSettlement(undefined, ['pack-contemporary', 'armor-era7']);
   const driver = place2(state, 'A', MASS_DRIVER_ID, 8, 8);
   driver.board = 'moon';
 
@@ -2053,7 +2053,7 @@ test('月球建筑：质量投射器跨图打地球——要视野、能砸城�
 });
 
 test('月球建筑：质量投射的溅射半径 3，只打敌人', () => {
-  const { state } = withSettlement(undefined, ['armor-era7']);
+  const { state } = withSettlement(undefined, ['pack-contemporary', 'armor-era7']);
   const driver = place2(state, 'A', MASS_DRIVER_ID, 8, 8);
   driver.board = 'moon';
   const foeCity = state.cities.find((c) => c.owner === 'B')!;

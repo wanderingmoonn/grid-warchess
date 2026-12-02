@@ -88,6 +88,21 @@ export function earthTiles(s: GameState): Tile[] {
  *
  * `rules.ts` 和 `board.ts` 各自 re-export 了这个名字，老调用点不用改。
  */
+/**
+ * **地球**那一格（旧名字，2026-12-03 恢复）。
+ *
+ * 2.0 多图化时把它删了，因为"默认地球"会悄悄写错图。但有一批**冻结的
+ * AI 基线快照**（`scripts/baselines/ai-*.ts`）用着这个名字，而那些文件
+ * 有一个 sha256 测试要求"逐字节不变"（`test-ai-evaluation.ts`）。
+ * 改快照等于改历史，所以把名字补回来给他们用。
+ *
+ * **新代码一律不要用它**——多图护栏会把它当"默认地球"报红。
+ * 要按图取格子就写 `tileAtOn(s, board, x, y)`。
+ */
+export function tileAt(s: GameState, x: number, y: number): Tile | null {
+  return tileAtOn(s, EARTH, x, y);
+}
+
 export function tileAtOn(s: GameState, board: BoardId, x: number, y: number): Tile | null {
   const g = boardOf(s, board);
   if (x < 0 || y < 0 || x >= g.w || y >= g.h) return null;

@@ -171,6 +171,8 @@ import {
 } from './query.ts';
 // 老调用点从 `rules.ts` 引 `tileAtOn`；实现只有 query.ts 那一份。
 export { tileAtOn, inBoundsOn } from './query.ts';
+/** 旧名字，只给冻结的 AI 基线快照用（见 `query.ts` 里的说明）。新代码别用 */
+export { tileAt } from './query.ts';
 import { 
   auraSourcesOf, 
   auraBonusOf, 
@@ -3219,7 +3221,11 @@ function searchMovement(s0: GameState, unit: Unit, previous?: Map<number, number
  *
  * 建筑（移动力 0）永远按第二种算。
  */
-export function threatTiles(state: GameState, unit: Unit): Set<number> {
+export function threatTiles(
+  state: GameState,
+  unit: Unit,
+  movement?: ReadonlyMap<number, number>,
+): Set<number> {
   /*
    * 纯几何，按**这个单位所在的那张图**算。
    *
@@ -3264,7 +3270,7 @@ export function threatTiles(state: GameState, unit: Unit): Set<number> {
     return out;
   }
 
-  const reach = reachableTiles(s, unit);
+  const reach = movement ?? reachableTiles(s, unit);
   addAround(unit.x, unit.y);
   for (const i of reach.keys()) {
     const { x, y } = xyOn(state, board, i);
@@ -6498,6 +6504,8 @@ function doSiege(
   return { ok: true, state: s };
 }
 
+const BRIDGE_CHAIN_RANGE = CONFIG.buildRange + 2;
+
 /**
  * 桥能不能从建造者这里"接着往前铺"。
  *
@@ -6512,7 +6520,7 @@ export function bridgeChainOk(builder: Unit, x: number, y: number, s: GameState)
   if (dx !== 0 && dy !== 0) return false;
   const steps = Math.abs(dx) + Math.abs(dy);
   // 最多再接两节：再长就不是"过河"，是在水上修路了
-  if (steps > CONFIG.buildRange + 2) return false;
+  if (steps > BRIDGE_CHAIN_RANGE) return false;
   const sx = Math.sign(dx);
   const sy = Math.sign(dy);
   for (let k = 1; k < steps; k++) {
@@ -6595,10 +6603,43 @@ function doLoad(s: GameState, ferryId: string, cargoId: string): ActionResult {
   return { ok: true, state: s };
 }
 
-/** 货舱中这个单位能否在船旁落脚，供高亮和执行共用。 */
+/** 枚举货舱里任一单位可上岸的落点。 */
+/**
+ * 船周围能卸下货的那几格。
+ *
+ * `cargo` 可选（2026-12-02 我们加的"点名卸货"）：不传就按"任一乘客能站"算
+ * （main 原来的口径）；传了就只按那**一个人**算——2×2 的兵和一格的小兵
+ * 能站的地方本来就不一样，高亮必须跟着选中的那个人走。
+ */
+export function unloadSiteIndices(s: GameState, ferry: Unit, cargo?: Unit): number[] {
+  if (!ferry.cargo?.length) return [];
+  const only = cargo ?? null;
+  const board = boardStateOf(s, ferry);
+  const size = footprintOf(board, ferry);
+  const out: number[] = [];
+  for (let y = Math.max(0, ferry.y - 1); y <= Math.min(board.h - 1, ferry.y + size); y++) {
+    for (let x = Math.max(0, ferry.x - 1); x <= Math.min(board.w - 1, ferry.x + size); x++) {
+      const candidates = only ? [only] : ferry.cargo;
+      if (candidates.some((one) => unloadSiteError(board, ferry, one, x, y) === null)) {
+        out.push(idxOn(s, boardIdOf(ferry), x, y));
+      }
+    }
+  }
+  return out;
+}
+
 export function unloadProblem(s: GameState, ferry: Unit, cargo: Unit, x: number, y: number): string | null {
-  const view = boardStateOf(s, ferry);
-  if (!inBoundsOn(s, boardIdOf(ferry), x, y)) return '目标越界';
+  /*
+   * 2026-12-03 合并 main：main 把这段抽成了 `unloadSiteError`（按"船那张图的投影"判）。
+   * 结构用 main 的，**越界判定沿用我们的 `inBoundsOn`**——它显式带上图 id，
+   * 多图护栏认得出来；`inBounds(view, ...)` 是在投影上判，护栏看不见是哪张图。
+   */
+  return unloadSiteError(boardStateOf(s, ferry), ferry, cargo, x, y);
+}
+
+function unloadSiteError(view: GameState, ferry: Unit, cargo: Unit, x: number, y: number): string | null {
+  // `view` 已经是船那张图的投影，所以直接用它的宽高判越界就够了
+  if (!inBoundsOn(view, boardIdOf(ferry), x, y)) return '目标越界';
   if (distToUnit(view, { x, y }, ferry) !== 1) return '只能在船边一格下船';
   const n = footprintOf(view, cargo);
   for (let dy = 0; dy < n; dy++) {
@@ -6687,6 +6728,50 @@ function doUnload(
       : `${cargoDef.name} 在岸边下船`,
   );
   return { ok: true, state: s };
+}
+
+function buildOutOfRange(
+  s: GameState,
+  builder: Unit,
+  x: number,
+  y: number,
+  size: number,
+  reach: number,
+  overWater: boolean,
+): boolean {
+  const cx = Math.min(Math.max(builder.x, x), x + size - 1);
+  const cy = Math.min(Math.max(builder.y, y), y + size - 1);
+  const gap = Math.abs(builder.x - cx) + Math.abs(builder.y - cy);
+  /*
+   * `-1` = 覆盖整张图（空间站核心舱在自己站上建舱段就是这种，见 `buildRange`）。
+   * 这时候距离这一条直接放行，别的条件一条不少。
+   */
+  if (reach < 0) return false;
+  return gap > reach && !(overWater && bridgeChainOk(builder, x, y, s));
+}
+
+/** 先枚举距离内的锚点，再沿用建造动作的选址判定和棋盘顺序。 */
+export function buildSiteIndices(s: GameState, def: UnitTypeDef, builder: Unit): number[] {
+  const boardId = boardIdOf(builder);
+  const board = boardStateOf(s, builder);
+  const size = footprintOf(board, def.id);
+  const reach = def.buildRange ?? CONFIG.buildRange;
+  const overWater = Boolean(def.bridges);
+  const range = Math.max(0, reach, overWater ? BRIDGE_CHAIN_RANGE : 0);
+  const radius = Number.isNaN(range) ? Infinity : range;
+  const minX = Math.max(0, Math.ceil(builder.x - radius - size + 1));
+  const minY = Math.max(0, Math.ceil(builder.y - radius - size + 1));
+  const maxX = Math.min(board.w - 1, Math.floor(builder.x + radius));
+  const maxY = Math.min(board.h - 1, Math.floor(builder.y + radius));
+
+  const out: number[] = [];
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      if (buildOutOfRange(board, builder, x, y, size, reach, overWater)) continue;
+      if (buildSiteError(board, def, builder, x, y) === null) out.push(idxOn(s, boardId, x, y));
+    }
+  }
+  return out;
 }
 
 /**
@@ -6829,14 +6914,7 @@ export function buildSiteError(
     builderReach ?? CONFIG.buildRange,
     def.buildRange ?? CONFIG.buildRange,
   );
-  const cx = Math.min(Math.max(builder.x, x), x + n - 1);
-  const cy = Math.min(Math.max(builder.y, y), y + n - 1);
-  const gap = Math.abs(builder.x - cx) + Math.abs(builder.y - cy);
-  /*
-   * `-1` = 覆盖整张图（见 `buildRange` 的说明）。这时候距离这一条直接放行，
-   * 但**别的条件一条不少**：地形、占位、相邻、敌城、扩展那几条照旧走。
-   */
-  if (reach >= 0 && gap > reach && !(overWater && bridgeChainOk(builder, x, y, s))) {
+  if (buildOutOfRange(s, builder, x, y, n, reach, overWater)) {
     return overWater
       ? `建造者离得太远（最多 ${reach} 格；桥可以沿已有的桥面再往外接两节）`
       : `建造者离得太远（最多 ${reach} 格）`;

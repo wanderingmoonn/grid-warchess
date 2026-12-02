@@ -214,6 +214,11 @@ test('往回拖再往前拖，结果还是同一帧（关键帧跳转不许算�
   assert.ok(built.ok);
   if (!built.ok) return;
   const s = built.session;
+  const keyframe = s.stateAt(24);
+  s.stateAt(0);
+  assert.equal(s.stateAt(24), keyframe, 'forward jump should return the stored keyframe');
+  assert.equal(s.stateAt(s.applied), s.finalState, 'replay should reuse the validated final state');
+  assert.equal(s.stateAt(s.applied + 500), s.finalState, 'clamped jumps should return the final state');
   const later = s.stateAt(28);
   const stamp = later.units.map((u) => `${u.id}@${u.x},${u.y}:${u.hp}`).join('|');
   for (const back of [0, 7, 24, 1]) {

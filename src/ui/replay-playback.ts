@@ -25,8 +25,11 @@ export function createReplayPlayback(deps: {
    * 滑块会当场跳回去。这是浏览器在跟输入打架，不是样式问题。
    */
   let replaySeeking = false;
+  let pendingSeek: number | undefined;
+  let seekFrame: number | undefined;
 
   function resetReplayPlayback(resetSpeed: boolean): void {
+    takePendingSeek();
     replayPlaying = false;
     replayIndex = 0;
     if (resetSpeed) replaySpeed = 1;
@@ -36,12 +39,15 @@ export function createReplayPlayback(deps: {
   function replayGoto(index: number): void {
     const replay = getReplay();
     if (!replay) return;
-    const target = Math.max(0, Math.min(replay.applied, Math.round(index)));
-    if (target !== replayIndex) {
-      replayIndex = target;
-      setFrame(replay.stateAt(target));
-    }
+    setReplayIndex(replay, index);
     render();
+  }
+
+  function setReplayIndex(replay: ReplaySession, index: number): void {
+    const target = Math.max(0, Math.min(replay.applied, Math.round(index)));
+    if (target === replayIndex) return;
+    replayIndex = target;
+    setFrame(replay.stateAt(target));
   }
 
   /** 复盘条上的按钮。和 `handleAction` 分开，是因为它不碰对局规则 */
@@ -51,6 +57,7 @@ export function createReplayPlayback(deps: {
     if (!replay) return;
     switch (act) {
       case 'rp-first':
+        takePendingSeek();
         replayStopTimer();
         replayPlaying = false;
         replayGoto(0);
@@ -62,6 +69,7 @@ export function createReplayPlayback(deps: {
         replayStepBy(1);
         return;
       case 'rp-last':
+        takePendingSeek();
         replayStopTimer();
         replayPlaying = false;
         replayGoto(replay.applied);
@@ -90,7 +98,7 @@ export function createReplayPlayback(deps: {
     if (!getReplay()) return;
     replayStopTimer();
     replayPlaying = false;
-    replayGoto(replayIndex + delta);
+    replayGoto((takePendingSeek() ?? replayIndex) + delta);
   }
 
   function replayStopTimer(): void {
@@ -124,6 +132,8 @@ export function createReplayPlayback(deps: {
   function replayTogglePlay(): void {
     const replay = getReplay();
     if (!replay) return;
+    const seek = takePendingSeek();
+    if (seek !== undefined) setReplayIndex(replay, seek);
     if (replayPlaying) {
       replayPlaying = false;
       replayStopTimer();
@@ -138,6 +148,15 @@ export function createReplayPlayback(deps: {
     replayPlaying = true;
     render();
     replayTimer = setTimeout(replayTick, Math.round(REPLAY_STEP_MS / replaySpeed));
+  }
+
+  function takePendingSeek(): number | undefined {
+    if (seekFrame !== undefined) window.cancelAnimationFrame(seekFrame);
+    seekFrame = undefined;
+    const target = pendingSeek;
+    pendingSeek = undefined;
+    replaySeeking = false;
+    return target;
   }
 
   /** 由 main.ts 在页面初始化时绑定一次。 */
@@ -155,7 +174,13 @@ export function createReplayPlayback(deps: {
       replaySeeking = true;
       replayStopTimer();
       replayPlaying = false;
-      replayGoto(Number(el.value));
+      pendingSeek = Number(el.value);
+      seekFrame ??= window.requestAnimationFrame(() => {
+        seekFrame = undefined;
+        const target = pendingSeek;
+        pendingSeek = undefined;
+        if (!signal?.aborted && target !== undefined) replayGoto(target);
+      });
     }, { signal });
     const endSeek = (): void => {
       replaySeeking = false;
@@ -168,7 +193,7 @@ export function createReplayPlayback(deps: {
   signal?.addEventListener('abort', () => {
     replayStopTimer();
     replayPlaying = false;
-    replaySeeking = false;
+    takePendingSeek();
   }, { once: true });
 
   return {

@@ -222,13 +222,30 @@ async function click(selector: string) {
   await sleep(280);
 }
 
+
+async function clickFlatCell(x: number, y: number, cols: number, rows: number): Promise<void> {
+  const hit = await evaluate(`(() => {
+    const canvas = document.querySelector('#board canvas[data-projection="flat"]');
+    if (!canvas) return false;
+    const rect = canvas.getBoundingClientRect();
+    const clientX = rect.left + (${x} + 0.5) * rect.width / ${cols};
+    const clientY = rect.top + (${y} + 0.5) * rect.height / ${rows};
+    if (!canvas.parentElement.contains(document.elementFromPoint(clientX, clientY))) return false;
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, clientX, clientY, pointerType: ${JSON.stringify(MOBILE ? 'touch' : 'mouse')},
+    }));
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY }));
+    return true;
+  })()`);
+  if (!hit) throw new Error('画布格无法命中 (' + x + ',' + y + ')');
+  await sleep(280);
+}
+
 /* ── 场景 ─────────────────────────────────────────────────────────────── */
 
 const theme =
   (ARGS.includes('modern') ? '&ui=modern' : '') +
-  (ARGS.includes('reduced') ? '&motion=reduced' : '') +
-  (ARGS.includes('art') ? '&art=on' : '') +
-  (ARGS.includes('terrain') ? '&terrain=on' : '');
+  (ARGS.includes('reduced') ? '&motion=reduced' : '');
 const tag =
   (ARGS.includes('modern') ? 'modern' : 'legacy') +
   (MOBILE ? '-m' : '') +
@@ -297,15 +314,12 @@ if (ARGS.includes('combat')) {
     { id: 'forecast-foe', type: 'militia', owner: 'B', x: 5, y: 5, hp: scene.unitTypes.militia.maxHp, moved: false, acted: false, kills: 0 },
   ];
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
-  await goto(BASE + '?loadSave=1' + theme);
+  await goto(BASE + '?loadSave=1&view=flat' + theme);
   const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
   if (titleOpen) await click('[data-title="continue"]');
-  await click('.unit[data-id="forecast-own"]');
+  await clickFlatCell(4, 5, scene.w, scene.h);
   await shot(`11-combat-ready-${tag}`);
-  if (MOBILE) {
-    await evaluate(`document.querySelector('.unit[data-id="forecast-foe"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))`);
-  }
-  await click('.unit[data-id="forecast-foe"]');
+  await clickFlatCell(5, 5, scene.w, scene.h);
   const visible = await evaluate(`document.querySelector('#combat-preview')?.hidden === false`);
   if (!visible) throw new Error('交锋预览没有显示');
   const confirmationLayout = await evaluate(`(() => ({
@@ -325,6 +339,317 @@ if (ARGS.includes('combat')) {
   proc.kill();
   staticServer.close();
   console.log('\n完成：', OUT);
+  process.exit(0);
+}
+
+function boardRendererUrl(): string {
+  const rootPath = ROOT_ARG?.slice(5) || '_publish';
+  const file = fs.readdirSync(path.join(rootPath, 'assets')).find((name) => /^angled-board-.*\.js$/.test(name));
+  if (!file) throw new Error('找不到棋盘渲染模块');
+  return BASE + 'assets/' + file;
+}
+
+if (ARGS.includes('water-cache')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const { playerView } = await import('../src/core/fog.ts');
+    const scene = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 20261123);
+    scene.fog = false;
+    scene.units = [];
+    scene.cities = [];
+    scene.tiles = scene.tiles.map((tile, i) => {
+      const x = i % scene.w;
+      const y = Math.floor(i / scene.w);
+      return { ...tile, terrain: y === 5 && x > 1 && x < 10 ? 'water' : y < 5 ? 'void' : 'plain' };
+    });
+    const revealed = { ...scene, tiles: scene.tiles.map((tile) => tile.terrain === 'void' ? { ...tile, terrain: 'plain' as const } : tile) };
+    const encodeView = (state) => JSON.stringify(playerView(state, 'A'), (_, value) =>
+      value instanceof Map ? { waterProbeMap: [...value] } : value);
+    const differentPixels = await evaluate(`(async () => {
+      const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(${JSON.stringify(boardRendererUrl())});
+      document.documentElement.dataset.motion = 'reduced';
+      const revive = (_, value) => value?.waterProbeMap ? new Map(value.waterProbeMap) : value;
+      const before = JSON.parse(${JSON.stringify(encodeView(scene))}, revive);
+      const after = JSON.parse(${JSON.stringify(encodeView(revealed))}, revive);
+      return [DEFAULT_ANGLED_CAMERA, { topDown: true, yaw: 0, tilt: 1 }].map((camera) => {
+        const reused = document.createElement('canvas');
+        const fresh = document.createElement('canvas');
+        const warm = createAngledBoard(reused);
+        warm.draw(before, undefined, camera);
+        warm.draw(after, undefined, camera);
+        createAngledBoard(fresh).draw(after, undefined, camera);
+        const pixels = (c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        const a = pixels(reused);
+        const b = pixels(fresh);
+        return a.length !== b.length || a.some((channel, i) => channel !== b[i]);
+      });
+    })()`);
+    if (differentPixels.some(Boolean)) throw new Error('逐步揭开陆地后水岸与直接载入不一致');
+    console.log('正俯视和斜俯视：逐步揭开与直接载入的水岸像素一致');
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
+  process.exit(0);
+}
+
+
+if (ARGS.includes('water-layers')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const { playerView } = await import('../src/core/fog.ts');
+    const state = createMatch({ ...DEFAULT_CONFIG, size: 32, expansionIds: ['blackout'] }, 20261123);
+    const unit = state.units.find(unit => unit.owner === 'A')!;
+    const y = Math.max(0, unit.y - 2);
+    const waterTypes = ['shallow', 'water', 'deep'] as const;
+    for (let x = 0; x < state.w; x++) {
+      state.tiles[y * state.w + x] = { terrain: waterTypes[x % waterTypes.length]!, cityId: null };
+    }
+    const bridge = y * state.w + unit.x;
+    state.tiles[bridge] = { terrain: 'water', cityId: null, bridge: { source: 'map' } };
+    const clear = playerView({ ...state, fog: false }, 'A');
+    const fog = playerView({ ...state, fog: true }, 'A');
+    if (!fog.visible.includes(bridge) || fog.visible.length === state.w * state.h) throw new Error('Expected a visible bridge with fog elsewhere');
+    const views = JSON.stringify([clear, fog], (_, value) => value instanceof Map ? { waterViewMap: [...value] } : value);
+
+    const verify = async (url, json) => {
+      const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
+      const views = JSON.parse(json, (_, value) => value?.waterViewMap ? new Map(value.waterViewMap) : value);
+      document.documentElement.dataset.motion = 'full';
+      let clock = 3000;
+      const now = performance.now;
+      Object.defineProperty(performance, 'now', { configurable: true, value: () => clock });
+      const make = (cacheGround) => {
+        const canvas = document.createElement('canvas');
+        return { canvas, board: createAngledBoard(canvas, { cacheGround }) };
+      };
+      const cached = make(true);
+      const direct = make(false);
+      const cameras = [
+        DEFAULT_ANGLED_CAMERA,
+        { ...DEFAULT_ANGLED_CAMERA, yaw: DEFAULT_ANGLED_CAMERA.yaw + 2.1 },
+        { topDown: true, yaw: 0, tilt: 1 },
+      ];
+      const render = ({ canvas, board }, view, camera) => {
+        const proto = CanvasRenderingContext2D.prototype;
+        const beginPath = proto.beginPath;
+        let paths = 0;
+        proto.beginPath = function () {
+          if (this.canvas === canvas) paths++;
+          return beginPath.call(this);
+        };
+        try {
+          board.draw({ ...view }, undefined, camera);
+        } finally {
+          proto.beginPath = beginPath;
+        }
+        return { paths, pixels: canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data };
+      };
+      let largestDifference = 0;
+      const pathCounts = [];
+      try {
+        for (const view of views) {
+          for (const camera of cameras) {
+            let firstFrame;
+            for (const phase of [0, 700]) {
+              clock = 3000 + phase;
+              const a = render(cached, view, camera);
+              const b = render(direct, view, camera);
+              if (a.pixels.length !== b.pixels.length) throw new Error('Water layer dimensions changed');
+              if (phase === 0) firstFrame = a.pixels;
+              if (phase === 700 && view === views[0]) {
+                if (!a.pixels.some((value, i) => value !== firstFrame[i])) throw new Error('Water animation stopped');
+                if (a.paths >= b.paths) throw new Error('The animated frame repainted the water base');
+                pathCounts.push([b.paths, a.paths]);
+              }
+              // Compare the displayed colour on the board's light background.
+              let overTwo = 0;
+              for (let i = 0; i < a.pixels.length; i += 4) {
+                const aAlpha = a.pixels[i + 3] / 255;
+                const bAlpha = b.pixels[i + 3] / 255;
+                let delta = 0;
+                for (let ch = 0; ch < 3; ch++) {
+                  const left = (a.pixels[i + ch] - 240) * aAlpha;
+                  const right = (b.pixels[i + ch] - 240) * bAlpha;
+                  delta = Math.max(delta, Math.abs(left - right));
+                }
+                largestDifference = Math.max(largestDifference, delta);
+                if (delta > 2) overTwo++;
+              }
+              if (largestDifference > 8 || overTwo > a.pixels.length / 20_000) {
+                throw new Error('Water foreground order changed: ' + JSON.stringify({ camera, phase, largestDifference, overTwo }));
+              }
+            }
+          }
+        }
+      } finally {
+        cached.board.suspend();
+        direct.board.suspend();
+        Object.defineProperty(performance, 'now', { configurable: true, value: now });
+      }
+      return { largestDifference, pathCounts };
+    };
+    const result = await evaluate('(' + verify.toString() + ')(' + [boardRendererUrl(), views].map(JSON.stringify).join(',') + ')');
+    console.log('Animated water path counts before/after: ' + JSON.stringify(result));
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
+  process.exit(0);
+}
+
+if (ARGS.includes('home-pause')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const scene = createMatch({ ...DEFAULT_CONFIG, size: 32, expansionIds: [] }, 20261123);
+    scene.fog = false;
+    await evaluate("localStorage.setItem('warchess:match:v1', " + JSON.stringify(JSON.stringify(scene)) + ")");
+    await goto(BASE + '?loadSave=1&ui=modern&motion=full&view=angled');
+    if (await evaluate("!!document.querySelector('.title-screen')")) await click('[data-title="continue"]');
+    const samples = () => evaluate(`(async () => {
+      const stage = document.querySelector('#board canvas');
+      if (!stage) throw new Error('对局画布未加载');
+      let frames = 0;
+      const proto = CanvasRenderingContext2D.prototype;
+      const original = proto.clearRect;
+      proto.clearRect = function(...args) {
+        if (this.canvas === stage) frames++;
+        return original.apply(this, args);
+      };
+      try {
+        await new Promise(resolve => setTimeout(resolve, 480));
+        return { frames, atHome: !!document.querySelector('.title-screen') };
+      } finally {
+        proto.clearRect = original;
+      }
+    })()`);
+    const start = await samples();
+    await click('[data-act="settings"]');
+    await click('[data-act="new-game"]');
+    const home = await samples();
+    await click('[data-title="continue"]');
+    const resumed = await samples();
+    if (start.atHome || start.frames === 0 || !home.atHome || home.frames !== 0 || resumed.atHome || resumed.frames === 0) {
+      throw new Error('首页暂停或续局恢复失败：' + JSON.stringify({ start, home, resumed }));
+    }
+    console.log('对局画布合成次数（对局 / 首页 / 续局）：' + [start.frames, home.frames, resumed.frames].join(' / '));
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
+  process.exit(0);
+}
+
+if (ARGS.includes('ground-cache')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const { playerView } = await import('../src/core/fog.ts');
+    const { applyAction, cityAt, cityTiles, reachableTiles } = await import('../src/core/rules.ts');
+    const scene = createMatch({ ...DEFAULT_CONFIG, size: 32, expansionIds: [] }, 20261123);
+    scene.fog = false;
+    const unit = scene.units.find((u) => u.owner === 'A' && u.type === 'militia' && !cityAt(scene, u.x, u.y))!;
+    const city = scene.cities.find((c) => c.owner === 'A')!;
+    const garrison = { ...unit, id: 'ground-cache-garrison', x: city.x, y: city.y };
+    scene.units.push(garrison);
+    const spot = [...reachableTiles(scene, unit).keys()]
+      .map(i => ({ x: i % scene.w, y: Math.floor(i / scene.w) }))
+      .find(({ x, y }) => !cityAt(scene, x, y))!;
+    const moved = applyAction(scene, { type: 'MOVE', unitId: unit.id, ...spot });
+    if (!moved.ok) throw new Error('移动用例无法建立');
+    const swapped = {
+      ...moved.state,
+      units: moved.state.units.map((u) => u.id === garrison.id ? { ...u, x: u.x + 1 } : u),
+    };
+    const fogged = { ...swapped, fog: true, config: { ...swapped.config, expansionIds: ['blackout'] } };
+    const foggedView = playerView(fogged, 'A');
+    const hiddenCity = foggedView.state.cities.find(c => c.owner === 'B' && cityTiles(c).every(({ x, y }) =>
+      !foggedView.visible.includes(y * fogged.w + x)))!;
+    const rememberedTiles = new Map(foggedView.rememberedTiles);
+    for (const { x, y } of cityTiles(hiddenCity)) {
+      const index = y * fogged.w + x;
+      rememberedTiles.set(index, fogged.tiles[index].terrain);
+    }
+    const memory = { id: hiddenCity.id, owner: hiddenCity.owner, era: hiddenCity.era, ruined: false, seenAt: 0 };
+    const remembered = { ...foggedView, rememberedTiles, rememberedCities: new Map([[memory.id, memory]]) };
+    const corrected = { ...remembered, rememberedCities: new Map([[memory.id, { ...memory, ruined: true }]]) };
+    const views = [playerView(scene, 'A'), playerView(moved.state, 'A'), playerView(swapped, 'A'), foggedView, remembered, corrected];
+    const inputs = JSON.stringify(views, (_, value) => value instanceof Map ? { groundProbeMap: [...value] } : value);
+    const verify = (async (url, json, residentId, cityId) => {
+      const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
+      document.documentElement.dataset.motion = 'reduced';
+      const views = JSON.parse(json, (_, value) => value?.groundProbeMap ? new Map(value.groundProbeMap) : value);
+      const ui = { selectedId: residentId, selectedCityId: cityId, reach: [], targets: [], siegeTargets: [], placeable: [], threat: [] };
+      const make = (cacheGround) => {
+        const canvas = document.createElement('canvas');
+        canvas.getBoundingClientRect = () => new DOMRect(0, 0, canvas.width, canvas.height);
+        return { canvas, renderer: createAngledBoard(canvas, { cacheGround }) };
+      };
+      const pixels = ({ canvas }) => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      const results = [];
+      for (const camera of [DEFAULT_ANGLED_CAMERA, { topDown: true, yaw: 0, tilt: 1 }]) {
+        const kept = make(true);
+        const fresh = make(false);
+        kept.renderer.draw(views[0], ui, camera);
+        fresh.renderer.draw(views[0], ui, camera);
+        for (const [i, view] of views.slice(1).entries()) {
+          const proto = CanvasRenderingContext2D.prototype;
+          const original = proto.beginPath;
+          let paths = 0;
+          proto.beginPath = function () {
+            paths++;
+            return original.call(this);
+          };
+          let keptPaths, freshPaths;
+          try {
+            kept.renderer.draw(view, ui, camera);
+            keptPaths = paths;
+            paths = 0;
+            fresh.renderer.draw(view, ui, camera);
+            freshPaths = paths;
+          } finally {
+            proto.beginPath = original;
+          }
+          if (i === 0 && keptPaths >= freshPaths) throw new Error('普通走子没有复用底图');
+          if (i !== 0 && keptPaths !== freshPaths) throw new Error('Ground raster was not rebuilt after an invalidation');
+          const a = pixels(kept);
+          const b = pixels(fresh);
+          let differentPixels = 0;
+          let maxDifference = 0;
+          for (let j = 0; j < a.length; j += 4) {
+            const difference = Math.max(
+              Math.abs(a[j] - b[j]), Math.abs(a[j + 1] - b[j + 1]),
+              Math.abs(a[j + 2] - b[j + 2]), Math.abs(a[j + 3] - b[j + 3]),
+            );
+            if (difference === 0) continue;
+            differentPixels++;
+            maxDifference = Math.max(maxDifference, difference);
+          }
+          // Canvas compositing can round a few antialiased pixels differently when the terrain is snapshotted.
+          const result = { topDown: Boolean(camera.topDown), i, differentPixels, maxDifference };
+          if (a.length !== b.length || maxDifference > 2 || differentPixels > 64) {
+            throw new Error('Ground raster mismatch: ' + JSON.stringify(result));
+          }
+          results.push(result);
+          for (let j = 0; j < 256; j++) {
+            const x = ((j * 83) % 257) / 257 * kept.canvas.width;
+            const y = ((j * 97) % 251) / 251 * kept.canvas.height;
+            if (JSON.stringify(kept.renderer.pick(x, y)) !== JSON.stringify(fresh.renderer.pick(x, y))) {
+              throw new Error('底图复用改变了点击命中');
+            }
+          }
+        }
+        kept.renderer.suspend();
+        fresh.renderer.suspend();
+      }
+      return results;
+    });
+
+    const results = await evaluate('(' + verify.toString() + ')(' + [boardRendererUrl(), inputs, garrison.id, city.id].map(JSON.stringify).join(',') + ')');
+    console.log('Ground cache (aligned hits and raster samples): ' + JSON.stringify(results));
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
   process.exit(0);
 }
 
@@ -393,7 +718,10 @@ if (ARGS.includes('angled')) {
       tiles: board.querySelectorAll('.tile').length,
       hasCues: !!board.querySelector('.combat-cues'),
       bitmap: canvas ? [canvas.width, canvas.height] : null,
-      angled: !canvas?.hidden && board.classList.contains('has-angled-view'),
+      projection: canvas?.dataset.projection,
+      canvases: board.querySelectorAll('canvas').length,
+      width: canvas?.getBoundingClientRect().width,
+      height: canvas?.getBoundingClientRect().height,
       zoomed: board.classList.contains('zoomed'),
       desktop: innerWidth > 920,
       horizontalPan: scroll.scrollWidth - scroll.clientWidth,
@@ -401,22 +729,28 @@ if (ARGS.includes('angled')) {
     };
   })()`);
   const first = await layers();
-  if (!first.angled || first.tiles !== 0 || !first.hasCues) throw new Error(JSON.stringify(first));
+  if (first.projection !== 'angled' || first.canvases !== 1 || first.tiles !== 0 || !first.hasCues) {
+    throw new Error(JSON.stringify(first));
+  }
+  await evaluate('window.initialBoardCanvas = document.querySelector("#board canvas")');
   await click('[data-act="board-angle"]');
   const flat = await layers();
-  if (flat.angled || flat.tiles !== scene.w * scene.h || flat.bitmap?.some((n) => n > 1)) {
-    throw new Error(`切回正俯视后图层有误：${JSON.stringify(flat)}`);
+  if (flat.projection !== 'flat' || flat.canvases !== 1 || flat.tiles !== 0 ||
+      Math.abs(flat.width / scene.w - flat.height / scene.h) > 0.3 ||
+      !(await evaluate('window.initialBoardCanvas === document.querySelector("#board canvas")'))) {
+    throw new Error('切到正俯视后没有复用同一个正交画布：' + JSON.stringify(flat));
   }
+  await shot('31-top-down-' + (BIG ? '32-' : '') + tag);
   await click('[data-act="board-angle"]');
   await click('[data-act="zoom-in"]');
   const zoomed = await layers();
-  if (!zoomed.angled || !zoomed.zoomed || zoomed.tiles !== 0 || zoomed.bitmap?.some((n) => n <= 1)) {
+  if (zoomed.projection !== 'angled' || !zoomed.zoomed || zoomed.tiles !== 0 || zoomed.bitmap?.some((n) => n <= 1)) {
     throw new Error(`斜俯视放大后图层有误：${JSON.stringify(zoomed)}`);
   }
   if (zoomed.desktop && (zoomed.horizontalPan <= 0 || zoomed.panelOverlap > 1)) {
     throw new Error(`桌面放大后的横移空间或侧栏布局有误：${JSON.stringify(zoomed)}`);
   }
-  console.log(`${scene.w}×${scene.h} 正俯视绘制 ${flat.tiles} 格，斜俯视保留 ${zoomed.tiles} 个隐藏的平面格`);
+  console.log(`${scene.w}×${scene.h} 正俯视和斜俯视共用单一画布`);
   proc.kill();
   staticServer.close();
   console.log('\n完成：', OUT);
@@ -458,7 +792,7 @@ if (ARGS.includes('manual')) {
   process.exit(0);
 }
 
-await goto(BASE + '?home=1' + theme);
+await goto(BASE + '?home=1&view=flat' + theme);
 await shot(`01-title-${tag}`);
 
 if (ARGS.includes('phase3')) {
@@ -563,12 +897,14 @@ await shot(`05-settings-${tag}`);
 await evaluate(`document.querySelector('[data-act="settings-close"]')?.click()`);
 await sleep(250);
 
-// 侧栏：点一个自己的单位，看属性卡（信息密度最高的地方）
-await evaluate(`(() => {
-  const u = document.querySelector('.unit');
-  if (u) u.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-})()`);
-await sleep(700);
+const { MATCH_KEY, readMatchRecord } = await import('../src/storage/match-record.ts');
+const matchKeys = [MATCH_KEY, MATCH_KEY + ':delta'];
+const matchEntries = await evaluate(`Object.fromEntries(${JSON.stringify(matchKeys)}.map((key) => [key, localStorage.getItem(key)]))`);
+const currentMatch = readMatchRecord({ getItem: (key) => matchEntries[key] ?? null });
+if (!currentMatch) throw new Error('对局存档没有初始化');
+const friendlyUnits = currentMatch.units.filter((unit) => unit.owner === currentMatch.current);
+if (!friendlyUnits.length) throw new Error('截图局没有己方棋子');
+await clickFlatCell(friendlyUnits[0].x, friendlyUnits[0].y, currentMatch.w, currentMatch.h);
 await shot(`04-unit-${tag}`);
 
 if (ARGS.includes('phase3') && W <= 920) {
@@ -582,7 +918,8 @@ if (ARGS.includes('phase3') && W <= 920) {
       if (document.querySelector('[data-act="drawer-toggle"]').getAttribute('aria-expanded') !== '${expanded}') return '详情抽屉无障碍状态未更新';
       if (board.top < viewport.top - 1 || board.bottom > viewport.bottom + 1 || board.right > viewport.right + 1) return '棋盘超出可见战场';
       if (drawer.bottom > footer.top + 1) return '详情抽屉与结束回合按钮重叠';
-      if (document.querySelector('#side').clientHeight < 40) return '详情内容区高度不足';
+      if (${expanded} && document.querySelector('#side').clientHeight < 40) return '详情内容区高度不足';
+      if (!${expanded} && document.querySelector('.mobile-drawer-head').clientHeight < 40) return '收起时没有显示详情摘要';
       return '';
     })()`);
     if (issue) throw new Error(issue);
@@ -603,94 +940,18 @@ if (ARGS.includes('phase3') && W <= 920) {
   }
 }
 
-if (ARGS.includes('clickswitch') || ARGS.includes('terrain')) {
-  const probe = await evaluate(`(() => {
-    const el = document.querySelector('.tile.t-forest');
-    if (!el) return { err: '盘上没有森林格' };
-    const cs = getComputedStyle(el);
-    return {
-      flag: document.documentElement.dataset.terrain ?? '(无)',
-      v: el.dataset.v,
-      img: cs.backgroundImage.slice(0, 80),
-      withImg: [...document.querySelectorAll('.tile')]
-        .filter((t) => getComputedStyle(t).backgroundImage !== 'none')
-        .slice(0, 6)
-        .map((t) => t.className + ' @' + t.dataset.x + ',' + t.dataset.y),
-      size: cs.backgroundSize,
-      w: Math.round(el.getBoundingClientRect().width),
-    };
-  })()`);
-  console.log('  [terrain]', JSON.stringify(probe));
-}
-
-if (ARGS.includes('clickswitch')) {
-  // 诊断：走真实点击路径（设置 → 地形材质 → 材质），看 html 上的属性有没有变
-  const before = await evaluate(
-    `(document.documentElement.dataset.terrain ?? '-') + '/' + (document.documentElement.dataset.art ?? '-')`,
-  );
-  await click('[data-act="settings"]');
-  await sleep(300);
-  const btns = await evaluate(`(() => {
-    const b = document.querySelector('[data-act="set-fx"][data-fx="on"]');
-    return b ? b.textContent.trim() : '(找不到按钮)';
-  })()`);
-  await evaluate(`(() => {
-    const b = document.querySelector('[data-act="set-fx"][data-fx="on"]');
-    if (b) b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    return true;
-  })()`);
-  await sleep(500);
-  const after = await evaluate(
-    `(document.documentElement.dataset.terrain ?? '-') + '/' + (document.documentElement.dataset.art ?? '-')`,
-  );
-  console.log('  [switch] 按钮:', btns, ' 点前:', before, ' 点后:', after);
-  await shot(`04c-switch-${tag}`);
-}
-
-if (ARGS.includes('art')) {
-  // 诊断：开关到底有没有生效、清单有没有拉到、盘上有没有 img
-  const info = await evaluate(`(() => ({
-    flag: document.documentElement.dataset.art ?? '(无)',
-    imgs: document.querySelectorAll('img.unit-art').length,
-    inners: document.querySelectorAll('.unit-inner').length,
-    src: document.querySelector('img.unit-art')?.getAttribute('src') ?? null,
-    html: (document.querySelector('.unit-inner')?.outerHTML ?? '').slice(0, 220),
-    box: (() => { const i = document.querySelector('img.unit-art'); if (!i) return null; const r = i.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })(),
-  }))()`);
-  console.log('  [art]', JSON.stringify(info));
-}
-
 if (ARGS.includes('builder')) {
-  /*
-   * 建造面板：整合之后一个建筑队能盖 33 种，靠"分组"才找得到东西。
-   * 点棋盘上的单位直到侧栏出现「可建造」——建造单位是哪一个不固定。
-   */
-  await evaluate(`(() => {
-    const units = [...document.querySelectorAll('.unit')].slice(0, 16);
-    for (const u of units) {
-      u.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      if ((document.querySelector('#side')?.textContent ?? '').includes('可建造')) return true;
-    }
-    return false;
-  })()`);
-  await sleep(600);
+  for (const unit of friendlyUnits) {
+    await clickFlatCell(unit.x, unit.y, currentMatch.w, currentMatch.h);
+    if (await evaluate("(document.querySelector('#side')?.textContent ?? '').includes('可建造')")) break;
+  }
   await shot(`04b-builder-${tag}`);
 }
 
-// 城市卡：侧栏里最长的一张（属性 + 升级 + 整张产兵表），也是窄屏最容易顶出屏幕的。
-// 城是 2×2，有的格子上压着兵（点下去选中的是兵），所以逐格试到面板标题变成「城市」为止；
-// 同一格连点会轮换、反而更不稳，这里每格只点一次。
-await evaluate(`(() => {
-  const title = () => document.querySelector('#side .unit-title')?.textContent ?? '';
-  const n = document.querySelectorAll('.tile.t-city.own-A').length;
-  for (let i = 0; i < n; i += 1) {
-    const t = document.querySelectorAll('.tile.t-city.own-A')[i];
-    if (!t) continue;
-    t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    if (title().includes('城市')) break;
-  }
-})()`);
-await sleep(600);
+const { cityTiles } = await import('../src/core/rules.ts');
+const city = currentMatch.cities.find((entry) => entry.owner === currentMatch.current);
+const cell = city && cityTiles(city).find(({ x, y }) => !currentMatch.units.some((u) => u.x === x && u.y === y));
+if (cell) await clickFlatCell(cell.x, cell.y, currentMatch.w, currentMatch.h);
 await shot(`07-city-${tag}`);
 
 if (ARGS.includes('phase3') && W <= 920 && (W < 640 || H > 560)) {

@@ -1,6 +1,6 @@
 import { playerView } from '../core/fog.ts';
 import { createAngledBoard } from '../ui/angled-board.ts';
-import { renderBoard } from '../ui/board.ts';
+import { TOP_DOWN_CAMERA } from '../ui/angled-camera.ts';
 import { registerMilitiaStylePrototypes } from './militia-styles-art.ts';
 import { boardAngleFixture, type BoardAngleScene } from './board-angle-fixture.ts';
 
@@ -15,18 +15,12 @@ let currentScene: BoardAngleScene =
     ? rawScene
     : 'all';
 
-const flatBoard = document.querySelector<HTMLElement>('#flat-board')!;
+const flatBoard = document.querySelector<HTMLCanvasElement>('#flat-board')!;
+const flat = createAngledBoard(flatBoard);
 const canvas = document.querySelector<HTMLCanvasElement>('#tilted-board')!;
-const angled = createAngledBoard(canvas, new URL('../../', document.baseURI).href);
+const angled = createAngledBoard(canvas);
 
 let currentView = playerView(boardAngleFixture(size, currentScene), 'A', true);
-
-function showFlat(): void {
-  if (flatBoard.offsetWidth === 0) return;
-  renderBoard(flatBoard, currentView, {
-    selectedId: null, selectedCityId: null, reach: [], targets: [], siegeTargets: [], placeable: [], threat: [],
-  });
-}
 
 const preview = document.querySelector<HTMLElement>('.angle-preview')!;
 const angleButtons = [...preview.querySelectorAll<HTMLButtonElement>('[data-angle]')];
@@ -55,7 +49,6 @@ function renderScene(scene: BoardAngleScene): void {
   for (const button of sceneButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.scene === scene));
   }
-  showFlat();
   const ui = scene === 'militia'
     ? {
         selectedId: 'preview-unit-0',
@@ -68,13 +61,13 @@ function renderScene(scene: BoardAngleScene): void {
         me: 'A' as const,
       }
     : undefined;
+  flat?.draw(currentView, ui, TOP_DOWN_CAMERA);
   angled?.draw(currentView, ui);
 }
 
 function showView(view: string): void {
   preview.dataset.view = view;
   for (const button of angleButtons) button.setAttribute('aria-pressed', String(button.dataset.angle === view));
-  showFlat();
 }
 
 for (const button of angleButtons) {
@@ -92,7 +85,6 @@ showView(
     ? viewParam
     : matchMedia('(max-width: 740px)').matches ? 'tilted' : 'compare',
 );
-new ResizeObserver(showFlat).observe(flatBoard);
 
 // 支持原型页也按住鼠标中键旋转/调节斜俯视视角，双击中键复位
 if (angled) {

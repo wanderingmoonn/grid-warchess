@@ -23,7 +23,8 @@
  * 这两种会带上一条 `warning`，并在文件名旁边显示——**不能让玩家以为它是准的**。
  */
 import { applyAction } from './rules.ts';
-import { createMatch } from './setup.ts';
+import { createMatch, expansionUnitsFor } from './setup.ts';
+import { expansionById, restoreArmorPrerequisite } from './expansions.ts';
 import { UNIT_TYPES } from './config.ts';
 import { decodeGameState } from './state-file.ts';
 import type { Action, AiCallTrace, AiPlanTrace, AiSquadLog, GameState, MatchConfig, PlayerId } from './types.ts';
@@ -187,6 +188,21 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
   return { config, exact: false, warns };
 }
 
+/** 种子复盘补齐旧装甲局的前置，按原兵种池排除因此新增的兵种。 */
+function configForReplaySetup(config: MatchConfig): MatchConfig {
+  const ids = restoreArmorPrerequisite(config.expansionIds);
+  if (ids === config.expansionIds) return config;
+  const savedUnits = new Set(config.enabledUnits);
+  const contemporary = new Set(expansionById('pack-contemporary')?.units?.map((unit) => unit.id));
+  const disabledUnits = new Set(config.disabledUnits);
+  for (const unit of Object.values(expansionUnitsFor(ids))) {
+    if (!savedUnits.has(unit.id) && (contemporary.has(unit.id) || unit.requiresPack === 'pack-contemporary')) {
+      disabledUnits.add(unit.id);
+    }
+  }
+  return { ...config, expansionIds: ids, disabledUnits: [...disabledUnits] };
+}
+
 /**
  * 报告 → 会话。
  *
@@ -215,7 +231,7 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
     initial = saved;
   } else {
     try {
-      initial = createMatch(config, report.seed as number);
+      initial = createMatch(configForReplaySetup(config), report.seed as number);
     } catch (err) {
       return { ok: false, reason: `按这份参数开不出局（${(err as Error).message}）。可能是自定义兵种或选卡模式的对局。` };
     }
@@ -274,12 +290,17 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
 
   const stateAt = (index: number): GameState => {
     const target = Math.max(0, Math.min(applied, Math.round(index)));
-    if (target < cursorIndex) {
-      // 往回跳：从"不超过目标"的最近一个关键帧重新走。往回拖滑块是复盘的高频动作，
-      // 所以这一段必须是"最多走 KEYFRAME_EVERY 步"，而不是从第 0 步重来。
-      const k = Math.min(Math.floor(target / KEYFRAME_EVERY), keys.length - 1);
-      cursorIndex = k * KEYFRAME_EVERY;
-      cursorState = keys[k] ?? initial;
+    if (target === applied) {
+      cursorIndex = applied;
+      cursorState = finalState;
+      return cursorState;
+    }
+
+    const key = Math.floor(target / KEYFRAME_EVERY);
+    const keyIndex = key * KEYFRAME_EVERY;
+    if (cursorIndex > target || cursorIndex < keyIndex) {
+      cursorIndex = keyIndex;
+      cursorState = keys[key]!;
     }
     while (cursorIndex < target) {
       const r = applyAction(cursorState, actions[cursorIndex] as Action);

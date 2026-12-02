@@ -39,7 +39,10 @@ import {
   utype,
 } from '../core/rules.ts';
 import { playerView } from '../core/fog.ts';
-import { cellAtPoint, fitBoardBox, refreshCellVar, renderBoard } from '../ui/board.ts';
+import { cellAtPoint, fitBoardBox, renderActiveBoard } from '../ui/board.ts';
+import { computePerspectiveMetrics } from '../ui/angled-camera.ts';
+import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotation.ts';
+import { loadTerrainRelief } from '../ui/terrain-relief.ts';
 import type { BoardUi } from '../ui/board.ts';
 import {
   actionFeedback,
@@ -139,10 +142,12 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
           <div class="force-flag" id="rg-force-flag" hidden></div>
           <section class="combat-preview" id="rg-combat-preview" hidden aria-label="攻击结果预览" aria-live="polite"></section>
           <div class="action-feedback" id="rg-action-feedback" hidden role="status" aria-atomic="true"></div>
+          <div class="angle-hud" id="rg-angle-hud" hidden aria-hidden="true"></div>
           <div class="board-scroll" id="rg-board-scroll">
             <div class="board rg-board" id="rg-board"></div>
           </div>
           <div class="zoom-bar" id="rg-zoom-bar">
+            ${boardAngleControlsHtml()}
             <button class="zoom-btn" data-act="zoom-fit" title="让整张图回到屏幕里">适应</button>
             <button class="zoom-btn" data-act="zoom-out" title="缩小">−</button>
             <button class="zoom-btn" data-act="zoom-in" title="放大">＋</button>
@@ -171,9 +176,34 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   const forceFlagEl = host.querySelector<HTMLElement>('#rg-force-flag');
   const previewEl = host.querySelector<HTMLElement>('#rg-combat-preview');
   const feedbackEl = host.querySelector<HTMLElement>('#rg-action-feedback');
-  if (!rootEl || !topbarEl || !statusEl || !boardEl || !boardWrapEl || !boardScrollEl || !sideEl || !drawerEl || !forceFlagEl || !previewEl || !feedbackEl) {
+  const angleHudEl = host.querySelector<HTMLElement>('#rg-angle-hud');
+  if (!rootEl || !topbarEl || !statusEl || !boardEl || !boardWrapEl || !boardScrollEl || !sideEl || !drawerEl || !forceFlagEl || !previewEl || !feedbackEl || !angleHudEl) {
     throw new Error('战斗界面结构缺失');
   }
+  const angleEvents = new AbortController();
+  const terrainRelief = loadTerrainRelief(window);
+  const boardRotation = createBoardRotation({
+    boardEl, boardWrapEl, boardScrollEl, angleHudEl,
+    getBoardZoom: () => boardZoom,
+    getBoardSize: () => state,
+    boardCamera: () => ({
+      x: (boardScrollEl.scrollLeft + boardScrollEl.clientWidth / 2) / Math.max(1, boardEl.offsetWidth),
+      y: (boardScrollEl.scrollTop + boardScrollEl.clientHeight / 2) / Math.max(1, boardEl.offsetHeight),
+    }),
+    centerBoardCamera: ({ x, y }) => {
+      if (boardZoom <= 1) return;
+      boardScrollEl.scrollLeft = x * boardEl.offsetWidth - boardScrollEl.clientWidth / 2;
+      boardScrollEl.scrollTop = y * boardEl.offsetHeight - boardScrollEl.clientHeight / 2;
+    },
+    fitBoard: applyFit,
+    markBoardDirty: () => { fitDirty = true; },
+    rightButtonOrbit: false,
+    storageSuffix: ':rogue2',
+    clearCombatPreview: () => { pendingCombat = null; },
+    clearActionFeedback: () => { feedbackEl.hidden = true; },
+    render,
+  });
+  boardRotation.bindAngleOrbit(angleEvents.signal);
 
   /* ------------------------------------------------------------------ 顶栏 */
 
@@ -285,7 +315,13 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     const h = earthH(state);
     const availW = Math.max(180, boardWrapEl!.clientWidth - 24);
     const availH = Math.max(180, boardWrapEl!.clientHeight - 24);
-    const fit = fitBoardBox(w, h, availW, availH);
+    const fit = boardEl!.classList.contains('has-board-canvas')
+      ? (() => {
+          const scene = computePerspectiveMetrics(w, h, boardRotation.camera);
+          const scale = Math.min(availW / scene.w, availH / scene.h);
+          return { w: scene.w * scale, h: scene.h * scale };
+        })()
+      : fitBoardBox(w, h, availW, availH);
     const pxW = Math.round(fit.w * boardZoom);
     const pxH = Math.round(fit.h * boardZoom);
     boardEl!.style.width = `${pxW}px`;
@@ -300,7 +336,6 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       boardScrollEl!.style.width = '';
       boardScrollEl!.style.height = '';
     }
-    refreshCellVar(boardEl!, w, h);
     const label = host.querySelector<HTMLElement>('[data-act="zoom-fit"]');
     if (label) label.textContent = boardZoom > 1 ? `${boardZoom}×` : '适应';
   }
@@ -424,7 +459,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
         ui.boardGlyph = new Map(glyphs.map((g) => [g.y * earthW(state) + g.x, g.text]));
       }
     }
-    renderBoard(boardEl!, view, ui);
+    renderActiveBoard(boardEl!, view, ui, boardRotation.camera, () => { fitDirty = true; render(); }, terrainRelief);
+    boardRotation.syncAngleControls();
     applyFit();
 
     updateBattleStatus(statusEl!, state, 'A', !busy && state.current === 'A' && undoStack.length > 0);
@@ -1033,6 +1069,13 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   rootEl!.addEventListener('click', (e) => {
     const target = e.target as HTMLElement | null;
 
+    switch (target?.closest<HTMLElement>('[data-act]')?.dataset.act) {
+      case 'board-angle': boardRotation.toggleBoardAngle(); return;
+      case 'board-angle-left': boardRotation.rotateBoardAngle(-Math.PI / 6); return;
+      case 'board-angle-right': boardRotation.rotateBoardAngle(Math.PI / 6); return;
+      case 'board-angle-reset': boardRotation.resetBoardAngle(); return;
+    }
+
     /* ---- 棋盘缩放 ---- */
     const zoomAct = target?.closest<HTMLElement>('[data-act="zoom-fit"],[data-act="zoom-in"],[data-act="zoom-out"]')?.dataset.act;
     if (zoomAct) {
@@ -1204,7 +1247,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   let dragging = false;
   let dragFrom = { x: 0, y: 0, left: 0, top: 0 };
   boardScrollEl.addEventListener('pointerdown', (e) => {
-    if (boardZoom <= 1) return;
+    if (e.button !== 0 || boardZoom <= 1) return;
     dragging = true;
     dragFrom = { x: e.clientX, y: e.clientY, left: boardScrollEl.scrollLeft, top: boardScrollEl.scrollTop };
     boardScrollEl.classList.add('dragging');
@@ -1253,6 +1296,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
   return () => {
     disposed = true;
+    angleEvents.abort();
     ro?.disconnect();
     host.innerHTML = '';
   };
