@@ -79,6 +79,7 @@ import {
   canAttack,
   canMove,
   cityAt,
+  cityById,
   citiesOf,
   cityTiles,
   cityName,
@@ -103,7 +104,6 @@ import {
   recruitSpawnCells,
   refreshMemory,
   siegeTargets,
-  canSiegeAt,
   terrainWalkable,
   unloadSiteIndices,
   underConstruction,
@@ -150,7 +150,7 @@ import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
-import { actionFeedback, combatCuesHtml, combatForecastHtml, combatResultCues, forecastCombat } from './ui/combat-feedback.ts';
+import { actionFeedback, cityAttackAt, combatCuesHtml, combatForecastHtml, combatResultCues, forecastCombat } from './ui/combat-feedback.ts';
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
@@ -3488,6 +3488,7 @@ function onBoardClick(e: Event): void {
   // 这是"强制移动优先级不足"的正面修法。以前强制是一次性的，第二下点击就
   // 回到普通语义，于是点到别的单位就把手上的兵换掉。现在只要模式还在，
   // 任何一格都只有两种结局：照做，或者被明确拒绝——选择与指令一律不做。
+  const city = coords && (coords.cityId ? cityById(state, coords.cityId) : cityAt(state, coords.x, coords.y));
   const forcedFrom = latched && coords ? forceSource() : null;
   if (latched && coords && forcedFrom) {
     const cell = idx(state, coords.x, coords.y);
@@ -3503,7 +3504,7 @@ function onBoardClick(e: Event): void {
     // 强制攻击：先在这一格里找我打得到的那个——包括压在我身下的那个。
     // 飞行单位停在敌人头顶时，"打它"和"飞到它那格"落在同一格上，
     // 所以这里的顺序是先目标、后走位。
-    const hit = stackAt(coords.x, coords.y).find((u) => targets.includes(u.id));
+    const hit = coords.cityId ? undefined : stackAt(coords.x, coords.y).find((u) => targets.includes(u.id));
     if (hit) {
       dispatch({
         type: 'ATTACK',
@@ -3512,6 +3513,13 @@ function onBoardClick(e: Event): void {
         x: coords.x,
         y: coords.y,
       });
+      return;
+    }
+    const attacker = selectedUnit(state);
+    if (city && attacker && siege.includes(city.id)) {
+      const action = cityAttackAt(state, attacker, city, coords);
+      if (action) dispatch(action);
+      else toast('请选择射程内的城墙');
       return;
     }
     if (fireAtBridge(forcedFrom, coords)) return;
@@ -3788,16 +3796,13 @@ function onBoardClick(e: Event): void {
   }
 
   const cell = idx(state, coords.x, coords.y);
-  const city = cityAt(state, coords.x, coords.y);
 
   // 3) 城市格：攻城优先（单位不可能站在敌城格上，所以和移动不冲突）
   if (city && unitId && siege.includes(city.id)) {
     const attacker = selectedUnit(state);
-    if (attacker && canSiegeAt(state, attacker, city, coords.x, coords.y)) {
-      dispatch({ type: 'ATTACK', unitId, targetId: city.id, x: coords.x, y: coords.y });
-    } else {
-      toast('请选择射程内的城墙');
-    }
+    const action = attacker && cityAttackAt(state, attacker, city, coords);
+    if (action) dispatch(action);
+    else toast('请选择射程内的城墙');
     return;
   }
 
@@ -8838,15 +8843,16 @@ function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coord
   if (!coords) return;
   const known = viewNow();
   const directId = (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
-  const target = known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
-    known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
-      coversTile(known.state, unit, coords.x, coords.y));
+  const target = coords.cityId ? undefined :
+    (known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
+      known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
+        coversTile(known.state, unit, coords.x, coords.y)));
   const attacker = selectedUnit(known.state);
   const city = attacker && known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
-    canSiegeAt(known.state, attacker, entry, coords.x, coords.y));
+    (coords.cityId ? entry.id === coords.cityId : coversTile(known.state, entry, coords.x, coords.y)));
   const action: CombatAction | null = target
     ? { type: 'ATTACK', unitId, targetId: target.id, x: coords.x, y: coords.y }
-    : city ? { type: 'ATTACK', unitId, targetId: city.id, x: coords.x, y: coords.y } : null;
+    : city && attacker ? cityAttackAt(known.state, attacker, city, coords) : null;
   if (action) showCombatPreview(action, false);
   else clearCombatPreview();
 }

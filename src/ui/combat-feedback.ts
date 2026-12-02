@@ -1,12 +1,23 @@
 import type { PlayerView } from '../core/fog.ts';
-import type { Action, BoardUnit, CombatAction, GameState, PlayerId, Unit } from '../core/types.ts';
+import type { Action, BoardUnit, City, CombatAction, GameState, PlayerId, Unit } from '../core/types.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { bridgeCombatTarget } from '../core/bridges.ts';
-import { cityName, simulateCombat, utype } from '../core/rules.ts';
+import { canSiegeAt, cityName, cityTiles, simulateCombat, utype } from '../core/rules.ts';
 
-import { combatTargetOf, footprintOf, isCityUnit } from '../core/query.ts';
+import { combatTargetOf, distToUnit, footprintOf, isCityUnit } from '../core/query.ts';
 
 export type { CombatAction };
+
+/** 城体和铭牌的命中格只是锚点。直接点城格时保留玩家选的爆心。 */
+export function cityAttackAt(
+  s: GameState, attacker: Unit, city: City, hit: { x: number; y: number; cityId?: string },
+): CombatAction | null {
+  const canHit = ({ x, y }: { x: number; y: number }) => canSiegeAt(s, attacker, city, x, y);
+  const cell = canHit(hit) ? hit : hit.cityId === city.id
+    ? cityTiles(city).sort((a, b) => distToUnit(s, a, attacker) - distToUnit(s, b, attacker)).find(canHit)
+    : undefined;
+  return cell ? { type: 'ATTACK', unitId: attacker.id, targetId: city.id, x: cell.x, y: cell.y } : null;
+}
 
 export interface CombatHealth {
   name: string;

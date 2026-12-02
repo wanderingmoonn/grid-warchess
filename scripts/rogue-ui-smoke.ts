@@ -30,6 +30,7 @@ put('HTMLElement', window.HTMLElement);
 put('Element', window.Element);
 put('Node', window.Node);
 put('MouseEvent', window.MouseEvent);
+put('AbortController', window.AbortController);
 put('localStorage', window.localStorage);
 put('requestAnimationFrame', (cb: FrameRequestCallback): number => window.setTimeout(() => cb(Date.now()), 16));
 put('cancelAnimationFrame', (id: number): void => window.clearTimeout(id));
@@ -398,6 +399,51 @@ console.log('\n[6b] 守城战：三席面板与守满轮次目标');
   check((host.querySelector('#rg-topbar [data-ref="goal"]')?.textContent ?? '').includes('守住'), '顶栏写「守住 N 轮」');
   stop();
   host.remove();
+}
+
+console.log('\n[6c] 攻坚战：城体命中、强制攻击与预览');
+{
+  const { startRun, battleFor } = await import('../src/roguelike/run.ts');
+  const { buildBattle } = await import('../src/roguelike/battle.ts');
+  const { mountBattle } = await import('../src/roguelike/battle-screen.ts');
+  const run = startRun(4242, 'frontier');
+  run.layer = 2;
+  const init = {
+    ...battleFor(run, { kind: 'siege', title: '攻坚战', sub: '' }, 617),
+    size: 8, playerArmy: [{ type: 'archer', count: 1 }], enemyTypes: ['militia'],
+    enemyDefense: [], tempUnits: [], neutral: [], bonusAtk: 20,
+  };
+  const city = buildBattle(init).cities.find((entry) => entry.owner === 'B')!;
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const stop = mountBattle(host, init, { onDone: () => {} });
+  try {
+    const pickArcher = () => click(host.querySelector('.rg-armychip.mine'));
+    const wall = () => host.querySelector(`.city-block[data-city-id="${city.id}"]`);
+    const hp = () => Number(wall()?.querySelector('.city-hp')?.textContent?.split('/')[0]);
+    const hpBefore = hp();
+    pickArcher();
+    click(host.querySelector('.tile[data-x="4"][data-y="4"]'));
+    // 射程只够到右下角。命中城体时渲染器交给点击层的是左上角锚点。
+    click(host.querySelector(`.tile[data-x="${city.x}"][data-y="${city.y}"]`));
+    check(hp() === hpBefore, '精确点远端城格不攻城');
+    click(wall());
+    check(hp() < hpBefore, '点城体从近侧城墙结算伤害');
+
+    click(host.querySelector('#rg-battle-status [data-act="undo"]'));
+    check(hp() === hpBefore, '撤回恢复城墙耐久');
+    pickArcher();
+    click(host.querySelector('[data-act="force-attack"]'));
+    click(host.querySelector('[data-act="combat-aim"]'));
+    click(wall());
+    const confirm = host.querySelector('#rg-combat-preview:not([hidden]) [data-combat="confirm"]');
+    check(confirm?.textContent === '确认攻城' && hp() === hpBefore, '强制攻击可预览攻城');
+    click(confirm);
+    check(hp() < hpBefore, '确认后扣除城墙耐久');
+  } finally {
+    stop();
+    host.remove();
+  }
 }
 
 console.log('\n[7] 成长型英雄：角标、属性卡、第 2 层长满');
