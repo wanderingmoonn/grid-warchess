@@ -147,6 +147,7 @@ import { seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
+import { canSeeTileOn, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFor, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -495,8 +496,15 @@ const skillApi: SkillApi = {
   recruitCost,
   recruitResCost,
   sweepDead,
-  // 和 `canSeeTile` 同一份判据（见 `skill-hooks.ts` 那条说明）
-  canSee: (s, side, board, x, y) => canSeeTile(s, side, x, y, board),
+  splashVictims: (s, c) => splashVictims(s, c.attacker, c.rect, {
+    hit: c.hit,
+    excludeIds: c.excludeIds,
+    onBoard: c.onBoard,
+    radius: c.radius,
+  }),
+  // 和攻城/普攻同一个算式（第三条腿：不给伤害计算再开一条路）
+  strikeDamage: (s, attacker, target, splash = false) =>
+    strikeDamage(s, attacker, target, undefined, undefined, splash),
 };
 
 /**
@@ -3737,13 +3745,24 @@ function strikeCellsOf(
   rect: { x: number; y: number; n: number },
   hit?: { x?: number; y?: number },
   weapon?: WeaponProfile,
+  onBoard?: BoardId,
+  radiusOverride?: number,
 ): number[] {
+  /*
+   * `onBoard` 缺省 = 攻击者所在的那张图。
+   *
+   * 跨图打击（质量投射器：站在月球、打地球）必须显式指定，否则格号会按
+   * 月球的宽度算，命中一片"地球上根本不存在的格"。默认值只是为了让
+   * 同图开火那十几处调用点不用改。
+   */
+  const board = onBoard ?? boardIdOf(attacker);
   const center = pickHitCell(attacker, rect, hit);
-  const radius = splashRadiusOf(s, attacker, weapon?.splash ?? (weapon ? 0 : undefined));
+  const radius = radiusOverride
+    ?? splashRadiusOf(s, attacker, weapon?.splash ?? (weapon ? 0 : undefined));
   const line = utype(s, attacker.type).splashLine === true;
   // 覆盖格是"格号"的集合，而格号只在某一张图里成立：地球 20 宽的一个格号，
-  // 在 9 宽的月球上指向完全不同的位置。所以按攻击者那张图的宽高算。
-  return strikeCoverCells(boardOf(s, boardIdOf(attacker)), attacker, center, radius, line);
+  // 在 9 宽的月球上指向完全不同的位置。所以按目标那张图的宽高算。
+  return strikeCoverCells(boardOf(s, board), attacker, center, radius, line);
 }
 
 /**
@@ -3776,11 +3795,20 @@ function splashVictims(
   s: GameState,
   attacker: Unit,
   rect: { x: number; y: number; n: number },
-  opts: { hit?: { x?: number; y?: number }; excludeIds?: readonly string[]; weapon?: WeaponProfile } = {},
+  opts: {
+    hit?: { x?: number; y?: number };
+    excludeIds?: readonly string[];
+    weapon?: WeaponProfile;
+    /** 在哪张图上铺。缺省 = 攻击者所在那张（同图开火的默认行为） */
+    onBoard?: BoardId;
+    /** 覆盖半径；缺省读兵种/武器。跨图的技能要自己给 */
+    radius?: number;
+  } = {},
 ): Array<{ unit: Unit; dmg: number }> {
-  if (splashRadiusOf(s, attacker, opts.weapon?.splash ?? (opts.weapon ? 0 : undefined)) <= 0) return [];
+  const radius = opts.radius ?? splashRadiusOf(s, attacker, opts.weapon?.splash ?? (opts.weapon ? 0 : undefined));
+  if (radius <= 0) return [];
 
-  const covered = new Set(strikeCellsOf(s, attacker, rect, opts.hit, opts.weapon));
+  const covered = new Set(strikeCellsOf(s, attacker, rect, opts.hit, opts.weapon, opts.onBoard, radius));
   if (covered.size === 0) return [];
 
   const skip = new Set(opts.excludeIds ?? []);
@@ -3793,7 +3821,7 @@ function splashVictims(
    * 不判图的话，月面上一炮"溅射"过去的会是地球上某个坐标恰好相同的人——
    * 这是接月面战斗时最容易犯、也最难查的错。
    */
-  const board = boardIdOf(attacker);
+  const board = opts.onBoard ?? boardIdOf(attacker);
   for (const v of s.units) {
     if (sameTeam(s, v.owner, attacker.owner)) continue;
     if (boardIdOf(v) !== board) continue;
@@ -8431,6 +8459,11 @@ export function cityName(city: City): string {
  * 和单格判定（`tileVisibleTo`，攻击合法性用）。两边各写一遍来源，
  * 迟早出现"画出来是亮的、却打不着"或者反过来。来源只此一份。
  */
+/** `query.ts` 的 `canSeeTileOn` 靠这个拿到"谁看得见"（几何那一层只认圆） */
+registerVisionSources((s, p, fn) => {
+  forEachVisionSource(s, p, (board, x, y, r) => fn({ board, x, y, r }));
+});
+
 function forEachVisionSource(
   s: GameState,
   p: PlayerId,
@@ -8465,20 +8498,24 @@ function forEachVisionSource(
  * 这条判据就是"看全图 ≠ 能打全图"。
  */
 export function canSeeTile(s: GameState, side: PlayerId, x: number, y: number, board = EARTH): boolean {
-  if (s.config.godMode === true) return true;
   /*
-   * **城市是公开信息**：城墙就在那儿，归属和耐久从不藏。
-   * 所以城格永远"看得见"——攻城不受视野限制，这一条和面板上的口径一致
-   * （"城市归属和耐久是公开信息"），否则迷雾里连城都拆不了。
+   * 几何部分（视野圈 / 城格 / 点亮 / 侦察）在 `query.ts` 的 `canSeeTileOn`：
+   * 那个文件只做纯查询，扩展可以直接 import 它，不会把整个规则层拖进来。
+   *
+   * 这里只补**扩展那一层**（`extraVision`）——它只有规则层知道，
+   * 因为它要跑钩子。顺序和以前一样：先问几何，问不到再看扩展给了什么。
    */
-  const grid = boardOf(s, board);
-  const tile = tileAtOn(s, board, x, y);
-  if (!tile) return false;
-  if (tile?.cityId) return true;
-  if (board === EARTH && (s.revealed?.length ?? 0) > 0 && s.revealed!.some((r) => r.i === y * grid.w + x && r.until >= s.turn)) {
-    return true;
+  if (canSeeTileOn(s, side, board, x, y)) return true;
+  // 额外视野只有地球的索引，别的图直接跳过
+  if (board !== EARTH) return false;
+  if (s.config.godMode === true) return false;
+  if (tileAtOn(s, board, x, y)?.cityId) return true;
+  const i = idxOn(s, EARTH, x, y);
+  for (const e of activeExpansions(s)) {
+    const extra = e.hooks.extraVision?.({ state: s, player: side });
+    if (extra && extra.includes(i)) return true;
   }
-  return visibleTilesOn(s, side, board).has(y * grid.w + x);
+  return false;
 }
 
 export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): Set<number> {

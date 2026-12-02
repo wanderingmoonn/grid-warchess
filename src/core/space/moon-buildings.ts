@@ -26,7 +26,7 @@ import type { GameState, PlayerId, SkillDef, UnitTypeDef } from '../types.ts';
 import { boardIdOf } from '../board.ts';
 import { earthH, earthW } from '../query.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
-import { CONFIG } from '../config.ts';
+import { canSeeTileOn } from '../query.ts';
 import { MOON_BOARD } from './moon.ts';
 import { MOON_CITY_PREFIX } from './settlement.ts';
 
@@ -160,8 +160,11 @@ export const MASS_DRIVER_COST = 900;
 export const MASS_DRIVER_SKILL = 'moon-mass-drive';
 /** 打一次要付的金币（不付就不许打）。900 的造价之外，每一发都要再肉痛一次 */
 export const MASS_DRIVER_FIRE_COST = 900;
-/** 伤害。高到"点名谁死谁死"，代价是钱和 7 回合冷却 */
-export const MASS_DRIVER_DAMAGE = 320;
+/**
+ * 攻击力。**只在技能结算时被 `strikeDamage` 读**（建筑 `move: 0`，不会平A）。
+ * 320 是"一记重拳"的量级：多数兵挨一下就没。
+ */
+export const MASS_DRIVER_ATK = 320;
 /** 溅射半径（曼哈顿）。爆心周围一圈都吃打折伤害 */
 export const MASS_DRIVER_SPLASH = 3;
 /** 冷却（自己的回合数） */
@@ -171,8 +174,9 @@ export const MASS_DRIVE_SKILL_DEF: SkillDef = {
   id: MASS_DRIVER_SKILL,
   name: '质量投射',
   summary:
-    `向<b>地球</b>任意一格投射一枚载荷：那一格上的敌方单位受 ${MASS_DRIVER_DAMAGE} 点伤害`
-    + `（走普通攻击判定，吃护甲）。每发 ${MASS_DRIVER_FIRE_COST} 金，冷却 ${MASS_DRIVER_COOLDOWN} 回合。`,
+    '向<b>地球</b>任意一格（要有视野）投下一枚载荷：爆心以攻击力 320 结算'
+    + `（和普通攻击同一条算式，吃护甲），半径 ${MASS_DRIVER_SPLASH} 溅射，兵和城都能打。`
+    + `每发 ${MASS_DRIVER_FIRE_COST} 金，冷却 ${MASS_DRIVER_COOLDOWN} 回合。`,
   effect: MASS_DRIVER_SKILL,
   cooldown: MASS_DRIVER_COOLDOWN,
   targeting: 'point',
@@ -189,7 +193,7 @@ export const MASS_DRIVER: UnitTypeDef = {
   cost: MASS_DRIVER_COST,
   buildCost: 90,
   move: 0,
-  atk: 0,
+  atk: MASS_DRIVER_ATK,
   armor: 10,
   maxHp: 140,
   range: 0,
@@ -257,27 +261,28 @@ registerSkillEffect(MASS_DRIVER_SKILL, (c: SkillCtx) => {
   /*
    * **先看视野**（用户定：要有视野才能打）。
    *
-   * 用 `canSeeTile` 而不是自己算距离：能不能"看见"和能不能"打着"是两件事，
-   * 而"看见"这件事已经有一份权威判据（雾、侦察、雷达都算在里面）。
-   * 跨图投射最怕的就是"隔着星球打黑格"——那等于白送一个全图开火权。
+   * `canSeeTileOn` 在 `query.ts` 里，是"看得见"这件事的**唯一判据**：
+   * 自己视野圈、城格公开、点亮一回合、侦察情报四层都在它里面。
+   * 所以"能不能打"和"界面亮不亮"用的是同一份算法。
    */
-  if (!c.api.canSee(s, self.owner, 'earth', t.x, t.y)) {
+  if (!canSeeTileOn(s, self.owner, 'earth', t.x, t.y)) {
     c.result.ok = false;
     c.result.reason = '那一格不在你的视野里';
     return;
   }
 
-  s.players[self.owner].gold -= MASS_DRIVER_FIRE_COST;
-
   /*
    * 爆心那一格：**敌方的兵、或者敌方的城**。
    *
-   * 城要单独判——`s.units` 里没有城（城在 `s.cities`），只查单位的话
+   * 城要单独找——`s.units` 里没有城（城在 `s.cities`），只查单位的话
    * "对着城中心投射"会被判成"那格没东西"。城按 2×2 的矩形算，
-   * 只要爆心落在城的任意一格上就算命中那座城。
+   * 爆心落在任意一格上就算命中那座城。
    */
   const victim = s.units.find(
-    (u) => boardIdOf(u) === 'earth' && u.x === t.x && u.y === t.y && !c.api.sameTeam(s, u.owner, self.owner),
+    (u) =>
+      boardIdOf(u) === 'earth' &&
+      u.x === t.x && u.y === t.y &&
+      !c.api.sameTeam(s, u.owner, self.owner),
   );
   const city = s.cities.find(
     (ci) =>
@@ -292,61 +297,62 @@ registerSkillEffect(MASS_DRIVER_SKILL, (c: SkillCtx) => {
     return;
   }
 
-  /*
-   * 伤害：**走物理通道**（该吃护甲）。
-   *
-   * 不用 `hurtCity` 给城算：城防是几百点、护甲另算，而这一下的定位是
-   * "隔着星球砸一颗铁块下来"，按单位伤害那一套（攻击 − 护甲）才讲得通。
-   * 所以城也吃 `hurtCity` 的直伤，但数值取这一击的伤害值。
-   */
-  const hits: string[] = [];
+  s.players[self.owner].gold -= MASS_DRIVER_FIRE_COST;
+  const parts: string[] = [];
   let killed = 0;
 
+  /*
+   * 伤害**只有一条路**：`api.strikeDamage`（就是攻城/普攻用的 `strikeDamage`）。
+   *
+   * 用户原话："打城市不要直接扣耐久，就走正常的攻击流程，
+   * 不要给伤害计算搞出太多路径。"所以城也吃"攻 − 城甲"那一套，
+   * 不再用 `hurtCity` 直伤、也不再有写死的伤害数。
+   *
+   * 那"320 点"去哪了：**它就是这座建筑的 `atk`**（见 `MASS_DRIVER.atk`）。
+   * 建筑 `move: 0`，所以它永远不能平A谁；`atk` 只在技能里被
+   * `strikeDamage` 当作"这一次打击的攻击力"读出来。这比另开一个
+   * `MASS_DRIVER_DAMAGE` 常数干净——那条就是"多一条伤害路径"。
+   */
   if (victim) {
-    const dealt = c.api.hurtPhysical(s, victim, MASS_DRIVER_DAMAGE, { source: self });
-    hits.push(`${c.api.utype(s, victim.type).name} ${dealt} 点`);
+    const dmg = c.api.strikeDamage(s, self, victim);
+    c.api.hurt(s, victim, dmg, { source: self });
+    parts.push(`${c.api.utype(s, victim.type).name} ${dmg} 点`);
     if (victim.hp <= 0) {
       c.api.killUnit(s, victim, self, `${c.api.utype(s, victim.type).name} 被质量投射击毁`);
       killed += 1;
     }
   }
   if (city) {
-    c.api.hurtCity(s, city, MASS_DRIVER_DAMAGE, self, 'skill');
-    hits.push(`${cellName(city.x, city.y)} 城 ${MASS_DRIVER_DAMAGE} 点`);
+    // 走和攻城完全同一条算式（城甲、地形、扩展修正都在 `strikeDamage` 里）
+    const dmg = c.api.strikeDamage(s, self, city);
+    c.api.hurtCity(s, city, dmg, self, 'siege');
+    parts.push(`${cellName(city.x, city.y)} 城 ${dmg} 点城墙`);
   }
 
   /*
-   * 溅射：爆心半径 3（曼哈顿）内**所有敌方单位**吃打折伤害。
+   * 溅射**复用规则层的 `splashVictims`**（用户原话："也应该统一，
+   * 不要两边自己实现一遍"）。唯一要交代的是**在哪张图上铺**：
+   * 施法者在月球、目标在地球，所以传 `onBoard: 'earth'`，
+   * 半径由这条技能自己给（`radius`）。
    *
-   * 为什么自己写这段而不是复用 `splashVictims`：那个函数按**攻击者所在图**
-   * 算格号（它服务的是同图开火），而这一次施法者在月球、目标在地球——
-   * 直接用会算到月球的格号上，一个都命中不了。所以这里按地球的宽高自己铺。
-   *
-   * 只打敌方：溅射误伤在回合制里只会让人不敢开火，不会让人算得更细。
+   * 它已经替我们处理了三件事：只打敌人、2×2 单位占任一格算中弹、
+   * 免疫溅射的（阵列/圣旗）跳过。这几条以前是我自己那段循环漏掉的。
    */
-  const w = earthW(s);
-  const splashCells = new Set<number>();
-  for (let dy = -MASS_DRIVER_SPLASH; dy <= MASS_DRIVER_SPLASH; dy += 1) {
-    for (let dx = -MASS_DRIVER_SPLASH; dx <= MASS_DRIVER_SPLASH; dx += 1) {
-      if (Math.abs(dx) + Math.abs(dy) > MASS_DRIVER_SPLASH) continue;
-      const x = t.x + dx;
-      const y = t.y + dy;
-      if (x < 0 || y < 0 || x >= w || y >= earthH(s)) continue;
-      splashCells.add(y * w + x);
-    }
-  }
-  const ratio = CONFIG.splashRatio;
-  let splashed = 0;
-  for (const u of [...s.units]) {
-    if (boardIdOf(u) !== 'earth' || u.hp <= 0) continue;
-    if (c.api.sameTeam(s, u.owner, self.owner)) continue;
-    if (u.x === t.x && u.y === t.y) continue; // 爆心那个已经吃过全额
-    if (!splashCells.has(u.y * w + u.x)) continue;
-    const dmg = Math.max(1, Math.floor(MASS_DRIVER_DAMAGE * ratio));
-    c.api.hurtPhysical(s, u, dmg, { source: self });
-    splashed += 1;
-    if (u.hp <= 0) {
-      c.api.killUnit(s, u, self, `${c.api.utype(s, u.type).name} 被质量投射的余波击毁`);
+  const rect = city
+    ? { x: city.x, y: city.y, n: city.size }
+    : { x: t.x, y: t.y, n: 1 };
+  const splashed = c.api.splashVictims(s, {
+    attacker: self,
+    rect,
+    hit: { x: t.x, y: t.y },
+    onBoard: 'earth',
+    radius: MASS_DRIVER_SPLASH,
+    excludeIds: victim ? [victim.id] : [],
+  });
+  for (const v of splashed) {
+    c.api.hurt(s, v.unit, v.dmg, { source: self });
+    if (v.unit.hp <= 0) {
+      c.api.killUnit(s, v.unit, self, `${c.api.utype(s, v.unit.type).name} 被质量投射的余波击毁`);
       killed += 1;
     }
   }
@@ -354,8 +360,8 @@ registerSkillEffect(MASS_DRIVER_SKILL, (c: SkillCtx) => {
   c.api.pushLog(
     s,
     self.owner,
-    `质量投射器向地球 ${cellName(t.x, t.y)} 投下一枚载荷：${hits.join('、')}`
-      + (splashed > 0 ? `，溅射波及 ${splashed} 人` : '')
+    `质量投射器向地球 ${cellName(t.x, t.y)} 投下一枚载荷：${parts.join('、')}`
+      + (splashed.length > 0 ? `，溅射波及 ${splashed.length} 人` : '')
       + (killed > 0 ? `，击毁 ${killed} 个目标` : ''),
     true,
   );
