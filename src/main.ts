@@ -7903,7 +7903,9 @@ function godApply(result: SandboxResult): void {
 function godPaintAt(base: GameState, x: number, y: number): SandboxResult {
   // 空手不落笔（"空手点一下 = 看看这格是什么"，那是 `onGodClick` 的事）
   if (godBrush.kind === 'none') return { ok: false, reason: '先挑一个笔刷' };
-  if (godBrush.kind === 'erase') return removeAt(base, x, y);
+  // 沙盒的所有笔都作用在**当前这张图**上（2026-12-02）：
+  // 以前写死地球，于是在月球上点任何一笔都是"什么都没发生"。
+  if (godBrush.kind === 'erase') return removeAt(base, x, y, activeBoardId);
   if (godBrush.kind === 'city') {
     return placeCity(base, godSide, x, y, godCityEra || base.config.startEra);
   }
@@ -7915,7 +7917,7 @@ function godPaintAt(base: GameState, x: number, y: number): SandboxResult {
    * 坐标 `x/y` 本来就是从当前图取的（`coordsFromEvent`），所以这里只需把图传下去。
    */
   if (godBrush.kind === 'terrain') return paintTerrain(base, x, y, godBrush.terrain, activeBoardId);
-  return placeUnit(base, godSide, godBrush.type, x, y);
+  return placeUnit(base, godSide, godBrush.type, x, y, activeBoardId);
 }
 
 function onGodClick(e: Event): void {

@@ -11829,7 +11829,7 @@ test('不能把兵摆进对面的城', () => {
   assert.ok(r.ok === false && r.reason.includes('城'), '提示要说清是因为"这是对方的城"');
 });
 
-test('刷地形：能改能连着刷，城格和站着人的格改不了', () => {
+test('刷地形：能改能连着刷；城格和站着人的格也能刷（上帝模式不设防）', () => {
   const s = fresh({ godMode: true });
   const spot = emptyPlain(s);
 
@@ -11849,18 +11849,20 @@ test('刷地形：能改能连着刷，城格和站着人的格改不了', () =>
   assert.ok(rock.ok, rock.ok ? '' : rock.reason);
   assert.ok(!passable('mountain'), '高山不可通行');
 
-  // 城格归城市管
+  /*
+   * 2026-12-02 用户："沙盒模式就不要考虑什么规则意义了，越自由越好。"
+   * 明确要求删掉"这一格有人"的判定。所以下面两条以前是"不许"，现在是"许"。
+   */
+  // 城格也能刷
   const city = s.cities[0]!;
   const onCity = paintTerrain(s, city.x, city.y, 'water');
-  assert.equal(onCity.ok, false, '城格不许直接刷地形');
-  assert.ok(onCity.ok === false && onCity.reason.includes('城'), '理由要说清是城格');
+  assert.ok(onCity.ok, onCity.ok ? '' : `城格也该能刷：${onCity.reason}`);
 
-  // 站着东西的格：先擦再刷
+  // 站着单位也能刷（玩家自己承担"人站在水里"的后果）
   const occupied = placeUnit(s, 'A', 'militia', spot.x, spot.y);
   assert.ok(occupied.ok, occupied.ok ? '' : occupied.reason);
   const under = paintTerrain(occupied.state, spot.x, spot.y, 'water');
-  assert.equal(under.ok, false, '脚下有人时不许把地挖成水');
-  assert.ok(under.ok === false && under.reason.includes('擦掉'), '要告诉玩家先擦掉');
+  assert.ok(under.ok, under.ok ? '' : `脚下有人也该能刷：${under.reason}`);
 
   // 已经是这个地形：不报"成功"，省得玩家以为改了点什么
   assert.equal(paintTerrain(s, spot.x, spot.y, 'plain').ok, false);

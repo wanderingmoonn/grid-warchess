@@ -38,7 +38,7 @@ import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, idxOn, EARTH } fr
 import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
-import { paintTerrain, paintTerrainsFor } from '../../../src/core/sandbox.ts';
+import { paintTerrain, paintTerrainsFor, placeUnit, removeAt } from '../../../src/core/sandbox.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
@@ -2345,7 +2345,13 @@ test('上帝模式：月球和环形山进画笔名单，而且刷的是当前�
   const list = paintTerrainsFor(cur);
   assert.ok(list.includes('regolith'), '月壤要能刷');
   assert.ok(list.includes('crater'), '环形山要能刷');
-  assert.ok(!list.includes('deck'), '甲板不该进名单（站位图专用，刷到星球上没有意义）');
+  /*
+   * 空间站那三种也登记了（2026-12-02 用户追加）：
+   * "我现在就需要这个来跳过建设空间站和破坏的过程。"
+   */
+  assert.ok(list.includes('deck'), '甲板要能刷（跳过建站）');
+  assert.ok(list.includes('void'), '虚空要能刷（画出站外的太空）');
+  assert.ok(list.includes('wreck'), '破损舱段要能刷（跳过破坏的过程）');
 
   // ② 刷到月球，不动地球（月球图的 id 就是 boardIds 里地球之后的第一个）
   const moon = boardIds(cur).find((b) => b !== EARTH)!;
@@ -2356,6 +2362,42 @@ test('上帝模式：月球和环形山进画笔名单，而且刷的是当前�
   assert.ok(r.ok, r.ok ? '' : r.reason);
   assert.equal(r.state.tiles[0]!.terrain, earthTile, '地球那一格不能被改');
   assert.equal(r.state.boards![moon]!.tiles[0]!.terrain, 'crater', '月球那一格改成了环形山');
+});
+
+test('上帝模式：在月球上刷甲板、摆兵、再擦掉（全部作用在当前图）', () => {
+  /*
+   * 2026-12-02 用户："甲板、虚空、破损舱段也要登记，我现在就需要这个来
+   * 跳过建设空间站和破坏的过程。沙盒模式就不要考虑什么规则意义了。"
+   *
+   * 这条验整条沙盒链路在月球上走得通：刷地形 → 摆兵 → 擦除，
+   * 而且**地球一格都不能动**。
+   */
+  const st = openStation();
+  const cur = st.state;
+  const moon = boardIds(cur).find((b) => b !== EARTH)!;
+  const earthTerrainBefore = cur.tiles.slice(0, 6).map((t) => t.terrain);
+  const earthUnitsBefore = cur.units.filter((u) => boardIdOf(u) === EARTH).length;
+
+  // ① 刷甲板
+  const painted = paintTerrain(cur, 1, 1, 'deck', moon);
+  assert.ok(painted.ok, painted.ok ? '' : painted.reason);
+  assert.equal(painted.state.boards![moon]!.tiles[1 * painted.state.boards![moon]!.w + 1]!.terrain, 'deck');
+
+  // ② 在刷出来的甲板上摆兵
+  const placed = placeUnit(painted.state, 'A', ASTRONAUT_ID, 1, 1, moon);
+  assert.ok(placed.ok, placed.ok ? '' : placed.reason);
+  const onMoon = placed.state.units.filter((u) => boardIdOf(u) === moon && u.type === ASTRONAUT_ID);
+  assert.equal(onMoon.length, 1, '月球上应该多出一个兵');
+  assert.equal(boardIdOf(onMoon[0]!), moon, '这个兵的 board 必须记成月球');
+
+  // ③ 擦掉它
+  const erased = removeAt(placed.state, 1, 1, moon);
+  assert.ok(erased.ok, erased.ok ? '' : erased.reason);
+  assert.equal(erased.state.units.some((u) => u.id === onMoon[0]!.id), false, '擦掉了');
+
+  // ④ 地球一个都没动
+  assert.deepEqual(erased.state.tiles.slice(0, 6).map((t) => t.terrain), earthTerrainBefore, '地球地形没变');
+  assert.equal(erased.state.units.filter((u) => boardIdOf(u) === EARTH).length, earthUnitsBefore, '地球上的单位没变');
 });
 
 console.log('\n太空：导弹');
