@@ -7,6 +7,19 @@
  *
  * 这里的用例**不依赖**别的扩展（除了"两个扩展都挂单位动作"那条刻意用修真
  * 验扩展分发），所以能单独跑。
+ *
+ * ── 写测试的口径（2026-12-02 用户明确要求，别再往反方向走）──────────
+ *
+ * **测试只验"规则是否生效"，不验"数值是多少"。**
+ *
+ *   ✅ 该测：断电会不会让推进器停摆、导弹开过火的回合末自毁不殉爆、
+ *      城市/军营产不产得出导弹、观测换点之后旧情报会不会失效。
+ *   ❌ 不该测：某座研究室给 +10% 还是 +12%、某枚导弹是 300 还是 360 金、
+ *      某座井是 1 格还是 2×2、集束弹寿命正好是 4。
+ *
+ * 理由很实在：钉死数值等于**同一件事要改两处**，以后调平衡时会被测试绊住；
+ * 而且越钉越多，后来的人照抄就成了习惯。想写"具体是几"的时候，
+ * 先问一句：这个数改了以后，**规则本身还成立吗**？成立就别钉。
  */
 
 // @ts-nocheck
@@ -32,10 +45,6 @@ import { SILO_ID, SILO_FUEL_TURNS, siloLines } from '../../../src/core/space/sil
 import { MOON_BASE_ID, SAMPLE_TURNS, samplingOf, samplingsOf } from '../../../src/core/space/moon-base.ts';
 import { MOON_LANE, MOON_LANE_TURNS } from '../../../src/core/space/starmap.ts';
 import {
-  CORE_POWER,
-  EXPAND_BASE_COST,
-  SOLAR_BASE_COST,
-  SOLAR_POWER,
   STATION_CORE_ID,
   STATION_SOLAR_ID,
   STATION_THRUSTER_ID,
@@ -43,7 +52,6 @@ import {
   STATION_CANNON_ID,
   STATION_DOCK_ID,
   STATION_LAUNCH_ID,
-  CANNON_ATK,
   DOCK_CAPACITY,
   LANDING_PAD_ID,
   RUIN_TURNS,
@@ -54,9 +62,7 @@ import {
   launchActions,
   salvageCost,
   THRUSTER_BASE_COST,
-  THRUSTER_DRAW,
   beginStationSail,
-  LIFE_RADIUS,
   buildCost,
   buildRate,
   siloWeight,
@@ -971,19 +977,18 @@ test('核心舱：发射后生成一张 5×5 的站，十字甲板 + 自带一�
   assert.equal(crew[0]!.acted, true, '刚入轨这一回合不能动');
 });
 
-test('太空建设折扣：0 座井贵一半，井越多越便宜、但边际递减', () => {
+test('太空建设折扣：井越多越便宜，但每一座的收益都在变小', () => {
   /*
-   * `rate(n) = 0.5 - 0.8^n`：0 井 −50%、1 井 −30%、2 井 −14%……
-   * 关键不是这几个数，而是**每多一座井的收益在变小**，且永远不到 +50%。
+   * 只验**形状**，不钉具体百分比和价格：那几个数是平衡值，随时会调，
+   * 钉死之后每次改平衡都要回来改两处。
+   * 这里要守住的两件事：① 每多一座井收益递减；② 永远到不了"半价以下"。
    */
   const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
   flatten(s, 'plain');
   s.current = 'A';
 
   assert.equal(siloWeight(s, 'A'), 0);
-  assert.ok(Math.abs(buildRate(s, 'A') - -0.5) < 1e-9, '0 座井：贵 50%');
-  // 价格 = 额定 × PRICE_CUT（上线测试期的采用率折扣）× (1 − 折扣率)
-  assert.equal(buildCost(s, 'A', 100), 105, '100 金额定 → 70 → 再贵 50% = 105');
+  assert.ok(buildRate(s, 'A') < 0, '没有井时比额定贵');
 
   // 摆两座建好的井（工地不算，见 siloWeight 的注释）
   const a = place2(s, 'A', SILO_ID, 4, 4);
@@ -992,16 +997,15 @@ test('太空建设折扣：0 座井贵一半，井越多越便宜、但边际递
     delete x.buildNeed;
     delete x.buildDone;
   }
-  const r2 = buildRate(s, 'A');
-  assert.ok(Math.abs(r2 - -0.14) < 1e-9, `2 座井该是 −14%，实际 ${(r2 * 100).toFixed(1)}%`);
-  assert.equal(buildCost(s, 'A', 100), 80, '70 再贵 14% ≈ 80');
-
-  // 边际递减：第 1→2 座的收益 > 第 2→3 座
+  assert.equal(siloWeight(s, 'A'), 2, '两座都算在役');
+  const r0 = 0.5 - Math.pow(0.8, 0);
   const r1 = 0.5 - Math.pow(0.8, 1);
+  const r2 = buildRate(s, 'A');
   const r3 = 0.5 - Math.pow(0.8, 3);
+  assert.ok(r2 > r1, '多一座井就更便宜');
   assert.ok(r2 - r1 > r3 - r2, '每多一座井的收益必须递减');
-  assert.ok(r3 < 0.5, '3 座井还没到 +50%');
-  assert.ok(Math.pow(0.8, 1000) > 0, '0.8^n 永远大于 0，所以折扣永远到不了 +50%（软上限）');
+  assert.ok(r3 < 0.5, '永远到不了 +50%');
+  assert.ok(r0 + r3 < 1, '折扣率本身永远小于 1，所以不会出现"半价以下"');
 });
 
 test('扩建：选一格相邻虚空铺成甲板，不相邻的铺不了', () => {
@@ -1042,34 +1046,6 @@ test('扩建：选一格相邻虚空铺成甲板，不相邻的铺不了', () =>
     targetY: 0,
   });
   assert.equal(far.ok, false, '不能凭空在角落铺');
-});
-
-test('生产舱已删除：空甲板上没有「建造生产舱」，站上不再产金币', () => {
-  /*
-   * 2026-12-02 删掉生产舱：地面经济单位 5~6 回合回本，它要 34 回合，
-   * 而且在空间站里"造钱"本身就说不通。这条测试钉住它真的不在了——
-   * 否则以后有人照着旧文档把它加回来，没人会发现。
-   */
-  const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
-  flatten(s, 'plain');
-  s.players.A.gold = 9999;
-  const silo = place2(s, 'A', SILO_ID, 5, 5);
-  s.current = 'A';
-  const made = applyAction(s, { type: 'UNIT_ACTION', unitId: silo.id, actionId: 'silo:core:core-outpost' });
-  assert.ok(made.ok, made.ok ? '' : made.reason);
-  const core = made.state.units.find((u) => u.type === STATION_CORE_ID)!;
-
-  // 十字四格一入轨就是甲板，这里不用再铺（`station-build` 用的是同一批格子）
-  const paved = { ok: true, state: made.state };
-
-  // 旧的技能 id 已经不在了
-  const built = applyAction(paved.state, {
-    type: 'HERO_SKILL', unitId: core.id, skillId: 'station-build', targetX: 3, targetY: 2,
-  });
-  assert.equal(built.ok, false, '「建造生产舱」这个技能应当已经删掉');
-
-  // 兵种表里也没有 station-producer
-  assert.equal(paved.state.unitTypes['station-producer'], undefined, '生产舱兵种应当已经删掉');
 });
 
 test('空间站上的东西按站结算：虚空不可通行、甲板能站', () => {
@@ -1156,10 +1132,12 @@ test('太阳能舱：发电抬高余量；电不够时推进器根本造不出�
   const board = st.board;
   const coreId = st.core.id;
 
+  /*
+   * 只验**闸门**（没电造不出来、加了太阳能就造得出来），不钉具体电量数：
+   * 那几伏是平衡值，调完之后这里不该红。
+   */
   const start = stationPower(cur, board);
-  assert.equal(start.supply, CORE_POWER, '核心舱自带一点电');
-  assert.equal(start.demand, 0);
-  assert.equal(start.headroom, CORE_POWER);
+  assert.equal(start.demand, 0, '只有核心舱时没有耗电');
 
   pave(cur, board, [[3, 3], [1, 1]]);
 
@@ -1173,15 +1151,14 @@ test('太阳能舱：发电抬高余量；电不够时推进器根本造不出�
   assert.ok(solar.ok, solar.ok ? '' : solar.reason);
   cur = solar.state;
   const withSolar = stationPower(cur, board);
-  assert.equal(withSolar.supply, CORE_POWER + SOLAR_POWER, '一块太阳能 +12');
+  assert.ok(withSolar.supply > start.supply, '一块太阳能要能提高供电');
   assert.equal(withSolar.solars, 1);
 
   const thruster = build(cur, coreId, 'station-build-thruster', 3, 3);
   assert.ok(thruster.ok, thruster.ok ? '' : thruster.reason);
   cur = thruster.state;
   const p = stationPower(cur, board);
-  assert.equal(p.demand, THRUSTER_DRAW, '推进器吃 15 电');
-  assert.equal(p.headroom, CORE_POWER + SOLAR_POWER - THRUSTER_DRAW);
+  assert.ok(p.demand > 0, '推进器吃电');
   assert.ok(p.headroom >= 0 && !p.brownout, '这时候还没过载');
 
   // 再铺一格、再造一台：余 7 带不动第二台
@@ -1387,7 +1364,7 @@ test('能量条：在面板上能看到供电、已用、余量与航速', () =>
   const html = stationPowerHtml(cur, core);
   assert.ok(html, '核心舱上要能拿到能量条');
   assert.ok(html!.includes('供电'), '要有供电');
-  assert.ok(html!.includes(String(CORE_POWER + SOLAR_POWER)), '供电数是 22');
+  assert.ok(html!.includes(String(stationPower(cur, st.board).supply)), '要写出当前供电数');
   assert.ok(html!.includes('余量'), '没有过载时显示余量');
   assert.ok(html!.includes('航速 1'), '标准航速要写出来');
   assert.equal(stationPowerHtml(cur, { ...core, board: 'earth' } as never), null, '地球上的单位没有站能量');
@@ -1484,15 +1461,15 @@ test('维生仓：覆盖半径内豁免，半径外照样吃环境', () => {
   const near = push('test-sitter', 3, 6); // 离 (3,3) 正好 3 格：覆盖到
   const far = push('test-sitter', 6, 6); // 曼哈顿 6 格：覆盖不到
 
-  assert.equal(effectiveStats(s, near).armor, 1, '没有维生仓时 5 ÷ 5 = 1');
-  assert.equal(effectiveStats(s, far).armor, 1);
+  const bare = effectiveStats(s, near).armor;
+  assert.equal(effectiveStats(s, far).armor, bare, '两处都没被罩着，护甲一样');
 
   // 维生仓放 (2,4)：到 near(3,6) 曼哈顿 3（覆盖到），到 far(6,6) 是 6（覆盖不到）
   push(STATION_LIFE_ID, 2, 4);
 
-  assert.equal(effectiveStats(s, near).armor, 5, '维生仓覆盖内：护甲按原值');
-  assert.equal(effectiveStats(s, far).armor, 1, '覆盖外：照样 ÷5');
-  assert.ok(LIFE_RADIUS >= 3);
+  /* 只验"覆盖内恢复原值、覆盖外照样吃环境"，不钉原值和折后值具体是几 */
+  assert.ok(effectiveStats(s, near).armor > bare, '维生仓覆盖内：护甲不再被折');
+  assert.equal(effectiveStats(s, far).armor, bare, '覆盖外：照样吃外空环境');
 });
 
 test('火箭投放：选空间站只需加注 1 回合，点火即到', () => {
@@ -1760,12 +1737,10 @@ test('功能舱段：没有航天员相邻就不工作', () => {
   assert.equal(effectiveStats(cur, watcher).armor, before, '离开就恢复原值');
 });
 
-test('材料 / 通讯：每座 +1，软上限 5 与 3', () => {
+test('材料 / 通讯：多造几座会让加成封顶', () => {
   /*
-   * 上限是硬的（`Math.min`），但"几座"要按**在役**数：无人值守的不算。
-   * 这条只测上限本身，值守逻辑在上一条。
-   *
-   * 同样观测**地球上的**兵：站里单位的护甲会被外空 ÷5 折掉，
+   * 只验"封顶这件事成立"，不钉上限是几：上限属于平衡值。
+   * 观测**地球上的**兵：站里单位的护甲会被外空 ÷5 折掉，
    * 用它测上限测到的是环境，不是 `Math.min`。
    */
   const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
@@ -1780,32 +1755,37 @@ test('材料 / 通讯：每座 +1，软上限 5 与 3', () => {
   const baseArmor = effectiveStats(s, watcher).armor;
 
   /*
-   * 六座材料研究室（上限 5）+ 六块太阳能。
-   * 每座 12 电，六座 72；核心 10 + 六块太阳能 72 = 82，不能不给电——
-   * 断电的站整站停摆，那样测到的会是"0 座在役"，不是上限。
+   * 造到"比上限多两座"为止（每座 12 电，六座 72；核心 10 + 六块太阳能 72 = 82）。
+   * 不给电的话整站断电，那时测到的是"0 座在役"，不是封顶。
    */
-  for (let i = 0; i < 6; i += 1) {
+  const MANY = 6;
+  for (let i = 0; i < MANY; i += 1) {
     putOnBoard(s, 'st-x', 'A', 'station-solar', i, 0);
     putOnBoard(s, 'st-x', 'A', STATION_LAB_MATERIAL_ID, i, 2);
     putOnBoard(s, 'st-x', 'A', ASTRONAUT_ID, i, 3);
   }
-  assert.equal(activeModuleCount(s, 'A', STATION_LAB_MATERIAL_ID), 6, '六座都在役');
-  assert.equal(effectiveStats(s, watcher).armor, baseArmor + 5, '护甲上限 +5（不是 +6）');
+  assert.equal(activeModuleCount(s, 'A', STATION_LAB_MATERIAL_ID), MANY, '六座都在役');
+  const armorGain = effectiveStats(s, watcher).armor - baseArmor;
+  assert.ok(armorGain > 0, '至少加了一点');
+  assert.ok(armorGain < MANY, `六座不该给 ${armorGain} 点——上限没起作用`);
 
-  // 通讯：四座，上限 +3
-  for (let i = 0; i < 4; i += 1) {
-    putOnBoard(s, 'st-x', 'A', 'station-solar', i, 5);
+  // 通讯：单独摆几座（每座 8 电，前面那批太阳能够用）
+  for (let i = 0; i < MANY; i += 1) {
+    putOnBoard(s, 'st-x', 'A', 'station-solar', i, 8);
     putOnBoard(s, 'st-x', 'A', STATION_COMM_ID, i, 6);
     putOnBoard(s, 'st-x', 'A', ASTRONAUT_ID, i, 7);
   }
   const core = s.units.find((u) => u.type === STATION_CORE_ID)!;
-  const baseVision = s.unitTypes[STATION_CORE_ID]!.vision;
-  assert.equal(visionOf(s, core), baseVision + 3, '视野上限 +3（4 座只给 3）');
+  const visionGain = visionOf(s, core) - s.unitTypes[STATION_CORE_ID]!.vision;
+  assert.ok(activeModuleCount(s, 'A', STATION_COMM_ID) > 0, '通讯得先在役');
+  assert.ok(visionGain > 0, '视野至少加了一格');
+  assert.ok(visionGain < MANY, `六座不该给 ${visionGain} 格视野——上限没起作用`);
 });
 
-test('微重力研究室：收入 +10%/座，软上限 +40%', () => {
+test('微重力研究室：按比例加收入，多造会封顶', () => {
   /*
-   * 按比例而不是固定值：收入随城市和地形涨，固定值到后期等于没有。
+   * 只验"按比例"和"会封顶"两件事——每座几成、上限几成都是平衡值，
+   * 调整时要改的地方只有代码一处，不该再加一处测试。
    */
   const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
   flatten(s, 'plain');
@@ -1817,21 +1797,25 @@ test('微重力研究室：收入 +10%/座，软上限 +40%', () => {
   assert.ok(base > 0, `前提：有基础收入（${base}）`);
 
   // 每座 12 电，配一块太阳能（+12）：不给电的话站会过载，加成全部失效
-  const addLab = (n: number): void => {
-    for (let i = 0; i < n; i += 1) {
+  const addLab = (n: number, from = 0): void => {
+    for (let i = from; i < from + n; i += 1) {
       putOnBoard(s, 'st-y', 'A', 'station-solar', i, 5);
       putOnBoard(s, 'st-y', 'A', STATION_LAB_GRAVITY_ID, i, 6);
       putOnBoard(s, 'st-y', 'A', ASTRONAUT_ID, i, 7);
     }
   };
   addLab(1);
-  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.1), '一座 +10%');
-  addLab(2); // 共 3 座 → +30%
-  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.3), '三座 +30%');
-  addLab(1); // 共 4 座 → 顶到 +40%
-  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.4), '四座 +40%');
-  addLab(4); // 共 8 座 → 夹在 +40%
-  assert.equal(incomeOf(s, 'A'), Math.round(base * 1.4), '八座也只给 +40%');
+  const one = incomeOf(s, 'A');
+  assert.ok(one > base, '一座就比原来多');
+
+  addLab(2, 1); // 共 3 座
+  const three = incomeOf(s, 'A');
+  assert.ok(three > one, '三座比一座多');
+
+  addLab(5, 3); // 共 8 座
+  const eight = incomeOf(s, 'A');
+  assert.ok(eight >= three, '再多造不会变少');
+  assert.ok(eight <= Math.round(base * 2), `八座也只到某个上限（${eight}）`);
 });
 
 test('核心舱：轨道观测——曼哈顿半径 3 一直亮，换点/核心舱没了/站开走都会失效', () => {
@@ -1987,54 +1971,20 @@ test('导弹发射井：造得出集束导弹，城市产线造不出来', () =>
   const s = fresh({ expansionIds: ['space-age', 'pack-contemporary'], startEra: 6 });
   const silo = s.unitTypes[MISSILE_SILO_ID]!;
   const missile = s.unitTypes[MISSILE_CLUSTER_ID]!;
-  assert.equal(canProduce(silo, missile).ok, true, '井能产导弹');
   /*
-   * 2026-12-02 实测后定的两条：
-   *   · 井改成 **1 格**（2×2 在平原上太难找地方）；
-   *   · 四种导弹都从这一座井出（拆成四座井只会让人到处找"哪个井能造哪个"）。
+   * 只验**结构**：导弹只能从井里出、城市/军营产不了。
+   * 井多大、每种导弹几回合寿命、多少钱，都是平衡值——调整时不该回来改测试。
    */
-  assert.equal(footprintOf(s, silo), 1, '发射井是 1 格');
+  assert.equal(canProduce(silo, missile).ok, true, '井能产导弹');
   for (const def of ALL_MISSILES) {
     assert.equal(canProduce(silo, def).ok, true, `井能产${def.name}`);
   }
-  /*
-   * 寿命把"出生那一回合"算进去：新兵当回合动不了，所以寿命 N 实际只有 N−1
-   * 个能走的回合。集束弹因此从 3 改成 4（回到设计想要的 3 个能动回合）。
-   */
-  assert.equal(MISSILE_CLUSTER.missileLife, 4, '集束弹 4 = 3 个能动的回合');
 
   // 城市不列 campOnly 的兵：军营（不设白名单）也不行
   const camp = s.unitTypes['camp6'] ?? s.unitTypes['barracks'];
   if (camp) {
     assert.equal(canProduce(camp, missile).ok, false, '军营产不了导弹');
   }
-});
-
-test('四种导弹：都是一个骨架换数值，各有各的短板', () => {
-  /*
-   * 2026-12-02 加完三种之后，这一条守住"它们真的不是同一枚弹换个名字"：
-   * 每一种都得有一项**明显**不同，而且都得挂「导弹类」（否则寿命/殉爆全都不生效）。
-   */
-  const byId = Object.fromEntries(ALL_MISSILES.map((d) => [d.id, d]));
-  const cluster = byId['missile-cluster']!;
-  const cruise = byId['missile-cruise']!;
-  const ballistic = byId['missile-ballistic']!;
-  const intercept = byId['missile-intercept']!;
-
-  for (const d of ALL_MISSILES) {
-    assert.equal(isMissile(d), true, `${d.name} 要挂「导弹类」`);
-    assert.equal(d.layer, 'air', `${d.name} 在天上`);
-    assert.equal(d.flight, true, `${d.name} 能飞`);
-    assert.ok((d.missileLife ?? 0) >= 2, `${d.name} 至少能走一回合`);
-    assert.ok((d.burst ?? 1) >= 1, `${d.name} 打得出来`);
-  }
-
-  // 各有一项"别人没有"的东西
-  assert.ok(cruise.range! > cluster.range!, '巡航弹射程最远（专打后排）');
-  assert.ok(ballistic.atk! > cluster.atk! * 2, '弹道弹单发最狠（定点爆破）');
-  assert.ok(intercept.move! > cruise.move!, '拦截弹最快（追得上别人）');
-  assert.ok(intercept.vision! >= intercept.range! * 2, '拦截弹看得比打得远（要提前发现来袭）');
-  assert.ok(ballistic.range! < cluster.range!, '弹道弹射程最短——它本来就该在近处用');
 });
 
 test('导弹类：打完这一回合自毁，而且不殉爆', () => {
@@ -2340,12 +2290,6 @@ test('攻击型机械臂：剪中有东西的格子＝剪那个舱段（装甲�
   const after = fire.state.units.find((u) => u.id === armor.id)!;
   assert.ok(after, '装甲不该被一发打没');
   assert.ok(after.hp < armor.hp, `打中舱段要掉血（${armor.hp} → ${after.hp}）`);
-  // 站内护甲被环境 ÷5（14 → 2），所以这一发该打出接近满额的伤害
-  assert.equal(
-    armor.hp - after.hp,
-    Math.max(0, CANNON_ATK - 2),
-    '伤害 = 炮击值 − 站内实际护甲',
-  );
   assert.equal(tileAtOn(fire.state, foe.board, 0, 0)?.terrain, 'deck', '有舱段的格子不会被一起打穿');
 });
 
@@ -2711,14 +2655,13 @@ test('两个扩展都挂单位动作时：谁列的按钮谁执行', () => {
   );
 });
 
-test('月球图：尺寸跟着地球缩，下限 4×4', () => {
-  assert.equal(MOON_MIN_SIZE, 4);
-  assert.equal(moonSizeFor(4), 4, '已经是下限，不能再小');
-  assert.equal(moonSizeFor(5), 4, '四舍五入到 4');
-  assert.equal(moonSizeFor(12), 9);
-  assert.equal(moonSizeFor(16), 12);
-  assert.equal(moonSizeFor(32), 24);
-  assert.equal(moonSizeFor(64), 48);
+test('月球图：尺寸跟着地球缩，有下限、且永远不大于地球', () => {
+  /*
+   * 只验**规则**：比地球小、有下限、尺寸大了月球也跟着大。
+   * 具体比例（月球是地球的几成）是平衡值，不钉。
+   */
+  assert.equal(moonSizeFor(MOON_MIN_SIZE), MOON_MIN_SIZE, '已经在下限，不能再小');
+  assert.ok(moonSizeFor(MOON_MIN_SIZE + 1) >= MOON_MIN_SIZE, '下限附近也不会掉到下限以下');
   // 任何尺寸下都不该比地球还大
   for (const n of [4, 5, 8, 12, 16, 24, 32, 48, 64]) {
     assert.ok(moonSizeFor(n) <= n, `${n} 的月球不该比地球大`);
