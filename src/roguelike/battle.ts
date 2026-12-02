@@ -14,6 +14,7 @@
  *
  * 我们**不碰规则层任何一行**：`createMatch` / `applyAction` / `ai.ts` 都是现成接口。
  */
+import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { UNIT_TYPES } from '../core/config.ts';
 import { applyAction, maxHpOf } from '../core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
@@ -1139,15 +1140,15 @@ export function spawnWave(s: GameState, types: string[], seed: number, owner: Pl
     }
   }
   const rows: string[][] = [];
-  for (let y = 0; y < s.h; y += 1) {
+  for (let y = 0; y < earthH(s); y += 1) {
     const row: string[] = [];
-    for (let x = 0; x < s.w; x += 1) {
-      const t = s.tiles[y * s.w + x]?.terrain;
+    for (let x = 0; x < earthW(s); x += 1) {
+      const t = earthTiles(s)[y * earthW(s) + x]?.terrain;
       row.push(t === 'water' || t === 'deep' ? '~' : t === 'mountain' ? '^' : '.');
     }
     rows.push(row);
   }
-  const cells = pickCells(s.w, s.h, rows, blocked, { x: Math.floor(s.w / 2), y: 0 }, types.length, seed ^ 0x3c6ef372);
+  const cells = pickCells(earthW(s), earthH(s), rows, blocked, { x: Math.floor(earthW(s) / 2), y: 0 }, types.length, seed ^ 0x3c6ef372);
   const out: Unit[] = [];
   for (let i = 0; i < types.length; i += 1) {
     const cell = cells[i];

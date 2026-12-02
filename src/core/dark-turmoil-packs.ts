@@ -26,12 +26,14 @@
  *    寿元是这个 boss 的节奏，不该变成一个玩家能精算的倒计时。
  */
 
+import { earthW, earthH } from './query.ts';
 import type { Expansion } from './expansions.ts';
 import { DAMAGE_STAGE, HIT_STAGE, STRIKE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import type { AbilityDef } from './abilities.ts';
-import type { Action, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import type { Action, BoardId, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
+import { boardIdOf } from './board.ts';
 import { registerStatus } from './statuses.ts';
 import { sameTeam } from './query.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
@@ -606,7 +608,7 @@ const SHADOW_POSSESS: AbilityDef = {
   hooks: {
     onKill: (c) => {
       if (c.victim.owner === c.self.owner) return;
-      const spot = c.api.canStandAt(c.state, c.victim.x, c.victim.y, SHADOW_BEAST)
+      const spot = c.api.canStandAt(c.state, boardIdOf(c.victim), c.victim.x, c.victim.y, SHADOW_BEAST)
         ? { x: c.victim.x, y: c.victim.y }
         : freeNear(c.state, c.victim, SHADOW_BEAST, c.api);
       if (!spot) return;
@@ -683,7 +685,7 @@ function inShadowCell(state: GameState, x: number, y: number, board?: string): b
   if (board && board !== 'earth') return false;
   const cells = state.overlays?.[SHADOW_KEY];
   if (!cells || cells.length === 0) return false;
-  return cells.includes(y * state.w + x);
+  return cells.includes(y * earthW(state) + x);
 }
 
 /**
@@ -713,7 +715,7 @@ registerSkillEffect('shadow-step', (c) => {
     c.result.reason = '只能跳进暗影领域';
     return;
   }
-  if (!c.api.canStandAt(c.state, t.x, t.y, c.self.type)) {
+  if (!c.api.canStandAt(c.state, boardIdOf(c.self), t.x, t.y, c.self.type)) {
     c.result.ok = false;
     c.result.reason = '那一格站不下';
     return;
@@ -841,7 +843,7 @@ function steps(c: UnitAiCtx, n: number): Array<{ x: number; y: number; d: number
         const y = p.y + dy;
         const key = `${x},${y}`;
         if (seen.has(key)) continue;
-        if (!c.api.canStandAt(c.state, x, y, c.unit.type)) continue;
+        if (!c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, c.unit.type)) continue;
         const node = { x, y, d: p.d + 1 };
         seen.set(key, node);
         next.push(node);
@@ -884,10 +886,10 @@ function bestShadowJump(
   if (cells.length === 0) return null;
   let best: { x: number; y: number; s: number } | null = null;
   for (const i of cells) {
-    const x = i % c.state.w;
-    const y = Math.floor(i / c.state.w);
+    const x = i % earthW(c.state);
+    const y = Math.floor(i / earthW(c.state));
     if (x === c.unit.x && y === c.unit.y) continue;
-    if (!c.api.canStandAt(c.state, x, y, c.unit.type)) continue;
+    if (!c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, c.unit.type)) continue;
     const s = score(x, y);
     if (!best || s > best.s) best = { x, y, s };
   }
@@ -982,7 +984,7 @@ const SHADOW_BEAST_AI: UnitAiProfile = {
       if (far) {
         const spot = [[1, 0], [-1, 0], [0, 1], [0, -1]]
           .map(([dx, dy]) => ({ x: far.x + dx!, y: far.y + dy! }))
-          .find((p2) => inShadowCell(c.state, p2.x, p2.y, unit.board) && c.api.canStandAt(c.state, p2.x, p2.y, unit.type));
+          .find((p2) => inShadowCell(c.state, p2.x, p2.y, unit.board) && c.api.canStandAt(c.state, boardIdOf(unit), p2.x, p2.y, unit.type));
         if (spot) {
           acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'shadow-step', targetX: spot.x, targetY: spot.y });
           pounced = true;
@@ -1099,11 +1101,11 @@ function shadowDepth(state: GameState): Map<number, number> {
   // 多源 BFS：从"挨着非暗影（或地图外）的暗影格"出发，逐层往里
   const queue: number[] = [];
   for (const i of cells) {
-    const x = i % state.w;
-    const y = Math.floor(i / state.w);
+    const x = i % earthW(state);
+    const y = Math.floor(i / earthW(state));
     const edge =
-      !set.has((y) * state.w + x + 1) || !set.has(y * state.w + x - 1) ||
-      !set.has((y + 1) * state.w + x) || !set.has((y - 1) * state.w + x);
+      !set.has((y) * earthW(state) + x + 1) || !set.has(y * earthW(state) + x - 1) ||
+      !set.has((y + 1) * earthW(state) + x) || !set.has((y - 1) * earthW(state) + x);
     if (edge) {
       depth.set(i, 1);
       queue.push(i);
@@ -1112,13 +1114,13 @@ function shadowDepth(state: GameState): Map<number, number> {
   for (let qi = 0; qi < queue.length; qi += 1) {
     const i = queue[qi]!;
     const d = depth.get(i)!;
-    const x = i % state.w;
-    const y = Math.floor(i / state.w);
+    const x = i % earthW(state);
+    const y = Math.floor(i / earthW(state));
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const nx = x + dx;
       const ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= state.w || ny >= state.h) continue;
-      const j = ny * state.w + nx;
+      if (nx < 0 || ny < 0 || nx >= earthW(state) || ny >= earthH(state)) continue;
+      const j = ny * earthW(state) + nx;
       if (!set.has(j) || depth.has(j)) continue;
       depth.set(j, d + 1);
       queue.push(j);
@@ -1136,8 +1138,8 @@ function deepestShadow(state: GameState, from: { x: number; y: number }): { x: n
   let bestDist = Infinity;
   for (const [i, d] of depth) {
     if (d < bestD) continue;
-    const x = i % state.w;
-    const y = Math.floor(i / state.w);
+    const x = i % earthW(state);
+    const y = Math.floor(i / earthW(state));
     const dd = dist(from, { x, y });
     if (d > bestD || dd < bestDist) {
       bestD = d;
@@ -1296,7 +1298,7 @@ function freeNear(state: GameState, u: Unit, type: string, api: AbilityApi): { x
         if (Math.abs(dx) + Math.abs(dy) !== r) continue;
         const x = u.x + dx;
         const y = u.y + dy;
-        if (api.canStandAt(state, x, y, type)) return { x, y };
+        if (api.canStandAt(state, boardIdOf(u), x, y, type)) return { x, y };
       }
     }
   }
@@ -1430,7 +1432,7 @@ const BLOOD_INFECT: AbilityDef = {
   hooks: {
     onKill: (c) => {
       if (c.victim.owner === c.self.owner) return;
-      const spot = c.api.canStandAt(c.state, c.victim.x, c.victim.y, FLESH)
+      const spot = c.api.canStandAt(c.state, boardIdOf(c.victim), c.victim.x, c.victim.y, FLESH)
         ? { x: c.victim.x, y: c.victim.y }
         : freeNear(c.state, c.victim, FLESH, c.api);
       if (!spot) return;
@@ -1816,13 +1818,15 @@ export const BONE_UNNAMED = 'bone-unnamed';
 function spawnAt(
   state: GameState,
   api: AbilityApi,
+  board: BoardId,
   owner: PlayerId,
   type: string,
   x: number,
   y: number,
 ): Unit | null {
-  if (!api.canStandAt(state, x, y, type)) return null;
-  api.spawn(state, owner, type, x, y);
+  if (!api.canStandAt(state, board, x, y, type)) return null;
+  // 出生点必须和"判定能不能站"用同一张图，否则会在月球判出空地、在地球生一个人
+  api.spawn(state, owner, type, x, y, board);
   return state.units.find((u) => u.type === type && u.x === x && u.y === y) ?? null;
 }
 
@@ -1966,7 +1970,7 @@ const BONE_ASSEMBLE: AbilityDef = {
        * 先试原地、失败就落相邻格——玩家看到的仍然是"散了架，骨头在旁边站起来"。
        */
       const bone =
-        spawnAt(c.state, c.api, c.victim.owner, BONE_SKELETON, c.victim.x, c.victim.y) ??
+        spawnAt(c.state, c.api, boardIdOf(c.victim), c.victim.owner, BONE_SKELETON, c.victim.x, c.victim.y) ??
         c.api.spawnNear(c.state, c.victim.owner, BONE_SKELETON, c.victim);
       if (bone) bone.hp = Math.max(1, Math.floor((c.state.unitTypes[BONE_SKELETON]?.maxHp ?? 70) / 2));
       for (let i = 0; i < 2; i += 1) c.api.spawnNear(c.state, c.victim.owner, BLOOD_POOL, c.victim);
@@ -1987,7 +1991,7 @@ const BONE_TRANSMUTE: AbilityDef = {
       if (c.victim.owner === c.self.owner) return;
       // 击杀的瞬间尸体还在那一格，所以先试原地、不行就落旁边
       const bone =
-        spawnAt(c.state, c.api, c.self.owner, BONE_SKELETON, c.victim.x, c.victim.y) ??
+        spawnAt(c.state, c.api, boardIdOf(c.victim), c.self.owner, BONE_SKELETON, c.victim.x, c.victim.y) ??
         c.api.spawnNear(c.state, c.self.owner, BONE_SKELETON, c.victim);
       void bone;
       c.api.spawnNear(c.state, c.self.owner, BLOOD_POOL, c.victim);
@@ -2138,7 +2142,7 @@ const LOCUST_BREED: AbilityDef = {
           for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
             const x = self.x + dx;
             const y = self.y + dy;
-            if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+            if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
             if (locustsAround(state, x, y) !== 2) continue;
             // 那一格的周围必须全在暗影里
             let allShadow = true;
@@ -2147,7 +2151,7 @@ const LOCUST_BREED: AbilityDef = {
                 if (ox === 0 && oy === 0) continue;
                 const nx = x + ox;
                 const ny = y + oy;
-                if (nx < 0 || ny < 0 || nx >= state.w || ny >= state.h) continue;
+                if (nx < 0 || ny < 0 || nx >= earthW(state) || ny >= earthH(state)) continue;
                 if (!inShadowCell(state, nx, ny, self.board)) {
                   allShadow = false;
                   break;
@@ -2157,7 +2161,7 @@ const LOCUST_BREED: AbilityDef = {
             if (!allShadow) continue;
             // 那一格不能有别的（飞行）单位
             if (state.units.some((o) => o.hp > 0 && o.x === x && o.y === y)) continue;
-            if (!api.canStandAt(state, x, y, BLACK_LOCUST)) continue;
+            if (!api.canStandAt(state, boardIdOf(self), x, y, BLACK_LOCUST)) continue;
             api.spawn(state, self.owner, BLACK_LOCUST, x, y);
             state.log.push({ turn: state.turn, player: self.owner, text: '黑暗里又爬出一只黑蝗。' });
             return; // 一回合最多一只
@@ -2190,7 +2194,7 @@ const LOCUST_COCOON: AbilityDef = {
           for (const [dx, dy] of around) {
             const x = self.x + dx;
             const y = self.y + dy;
-            if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue; // 地图外不算
+            if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue; // 地图外不算
             const other = state.units.find((o) => o.hp > 0 && o.x === x && o.y === y && o.type === BLACK_LOCUST);
             if (!other) {
               allLocust = false;
@@ -2561,7 +2565,7 @@ const SHADOW_DRIVE: AbilityDef = {
   hooks: {
     onDeath: (c) => {
       const wreck =
-        spawnAt(c.state, c.api, c.victim.owner, PUPPET_WRECK, c.victim.x, c.victim.y) ??
+        spawnAt(c.state, c.api, boardIdOf(c.victim), c.victim.owner, PUPPET_WRECK, c.victim.x, c.victim.y) ??
         c.api.spawnNear(c.state, c.victim.owner, PUPPET_WRECK, c.victim);
       if (!wreck) return;
       // 记下"它原来是谁"——复活时按这个兵种站起来
@@ -2857,7 +2861,7 @@ function pullSouls(state: GameState, player: PlayerId, api: AbilityApi): void {
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const nx = u.x + dx;
         const ny = u.y + dy;
-        if (!api.canStandAt(state, nx, ny, u.type)) continue;
+        if (!api.canStandAt(state, boardIdOf(u), nx, ny, u.type)) continue;
         const d = Math.abs(nx - deep.x) + Math.abs(ny - deep.y);
         if (d < bestD) {
           bestD = d;
@@ -3928,8 +3932,8 @@ function findOpenNear(
       for (let dx = -span; dx <= span; dx += 1) {
         const x = u.x + dx;
         const y = u.y + dy;
-        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
-        if (api.canStandAt(state, x, y, type)) return { x, y };
+        if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
+        if (api.canStandAt(state, boardIdOf(u), x, y, type)) return { x, y };
       }
     }
   }
@@ -8239,8 +8243,8 @@ export const DARK_TURMOIL: Expansion = {
           if (board && board !== 'earth') return [];
           const cells = state.overlays?.[SHADOW_KEY] ?? [];
           return cells.map((i) => ({
-            x: i % state.w,
-            y: Math.floor(i / state.w),
+            x: i % earthW(state),
+            y: Math.floor(i / earthW(state)),
             color: 'rgba(78, 26, 96, 0.38)',
           }));
         },
@@ -8429,9 +8433,9 @@ export function shadowCoverage(
     for (let dx = -span; dx <= span; dx += 1) {
       const x = u.x + dx;
       const y = u.y + dy;
-      if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+      if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
       total += 1;
-      if (set.has(y * state.w + x)) covered += 1;
+      if (set.has(y * earthW(state) + x)) covered += 1;
     }
   }
   return { covered, total };
@@ -8461,8 +8465,8 @@ export function refreshShadow(state: GameState): void {
       for (let dx = -span; dx <= span; dx += 1) {
         const x = u.x + dx;
         const y = u.y + dy;
-        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
-        cells.add(y * state.w + x);
+        if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
+        cells.add(y * earthW(state) + x);
       }
     }
   }

@@ -18,12 +18,24 @@ import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board
 import { bridgeAt, migrateBridges } from './bridges.ts';
 import { migrateRuins } from './city.ts';
 import { visibleMarks } from './marks.ts';
-import { cityTiles, idx, isHiddenFrom, visibleTilesOn } from './rules.ts';
+import { cityTiles, isHiddenFrom, visibleTilesOn } from './rules.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain } from './types.ts';
 
 export interface PlayerView {
   /** 可以直接喂给界面的状态：敌方单位已经被裁掉 */
   state: GameState;
+  /**
+   * **这份视图是哪一张图的**（2026-12-02 加）。
+   *
+   * `state` 已经换成那张图的宽高与格表了（见 `viewOnBoard`），但"是哪张图"
+   * 这件事本身没有记下来——于是渲染层读到 `view.state.w` 时，
+   * 它其实是"某张图的宽"，而代码写起来像是"地球的宽"。
+   *
+   * 加了这个字段，渲染层就能显式写 `boardOf(view.state, view.board)`
+   * 或 `idxOn(view.state, view.board, x, y)`：编译器看得出这是哪张图，
+   * 多图护栏也认得出来。**渲染层不许再假设自己是地球。**
+   */
+  board: BoardId;
   /**
    * **地球**的可见格索引。
    *
@@ -212,6 +224,8 @@ export function playerView(
     if (own) own.known = own.known.filter((k) => !concealed(k));
     return {
       state: cloned,
+      // playerView 产出的都是地球那一份（别的图走 viewOnBoard 再裁）
+      board: EARTH,
       visible,
       visibleByBoard,
       ghosts: [],
@@ -332,6 +346,8 @@ export function playerView(
 
   return {
     state: cloned,
+    // 同上：这里是地球那一份
+    board: EARTH,
     visible,
     visibleByBoard,
     ghosts,
@@ -365,12 +381,13 @@ export function viewOnBoard(view: PlayerView, id: BoardId): PlayerView {
     cities.length === view.state.cities.length &&
     ghosts.length === view.ghosts.length
   ) {
-    return view;
+    return view.board === EARTH ? view : { ...view, board: EARTH };
   }
 
   const b = boardOf(view.state, id);
   return {
     ...view,
+    board: id,
     state: {
       ...view.state,
       w: b.w,
@@ -418,5 +435,5 @@ export function onlyVisibleCells<T extends { x: number; y: number }>(
 /** 视野外的格子亮度，用于渲染时压暗。返回 0-1 */
 export function tileDim(visibleSet: ReadonlySet<number>, s: GameState, x: number, y: number): number {
   if (!s.fog) return 0;
-  return visibleSet.has(idx(s, x, y)) ? 0 : CONFIG.fogDim;
+  return visibleSet.has(idxOn(s, EARTH, x, y)) ? 0 : CONFIG.fogDim;
 }

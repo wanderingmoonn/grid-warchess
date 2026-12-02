@@ -107,12 +107,14 @@ export function readMatchRecord(storage: Storage, key = MATCH_KEY): GameState | 
   if (!update) return base;
   try {
     const delta = JSON.parse(update) as MatchDelta;
-    const state = delta.state;
-    if (delta.saveId !== saveId || state.seed !== base.seed || state.version !== base.version ||
-        state.w !== base.w || state.h !== base.h) return base;
+    // 名字不叫 `state`：这是**存储格式**（`StoredGameState` 的增量），
+    // 不是 `GameState`。叫 `state` 会让多图护栏以为在读地球宽高。
+    const stored = delta.state;
+    if (delta.saveId !== saveId || stored.seed !== base.seed || stored.version !== base.version ||
+        stored.w !== base.w || stored.h !== base.h) return base;
     const boards = delta.boards && Object.fromEntries(Object.entries(delta.boards).map(([id, { cells, ...board }]) =>
       [id, { ...board, tiles: patchedTiles(base.boards![id]!.tiles, cells) }]));
-    return decodeGameState({ ...state, unitTypes: base.unitTypes, tiles: patchedTiles(base.tiles, delta.cells), boards }) ?? base;
+    return decodeGameState({ ...stored, unitTypes: base.unitTypes, tiles: patchedTiles(base.tiles, delta.cells), boards }) ?? base;
   } catch {
     return base;
   }

@@ -17,7 +17,7 @@
 import type { SkillCtx } from '../../skill-hooks.ts';
 import { registerSkillEffect } from '../../skill-hooks.ts';
 import type { Unit } from '../../types.ts';
-import { coversTile } from '../../query.ts';
+import { coversTile, unitsOnBoard } from '../../query.ts';
 import { getRank } from '../progression.ts';
 import { rootFor } from '../spell-statuses.ts';
 import {
@@ -118,9 +118,9 @@ function pullVictim(c: SkillCtx, victim: Unit, toward: { x: number; y: number },
     const ny = victim.y + dy;
     // 不拖进施法者/落点所在的那一格：两个单位不能叠在一起
     if (nx === toward.x && ny === toward.y) break;
-    if (!c.api.canStandAt(c.view, nx, ny, victim.type, { ignoreUnits: true })) break;
-    const occupied = c.view.units.some(
-      (o) => o !== victim && o.hp > 0 && coversTile(c.view, o, nx, ny),
+    if (!c.api.canStandAt(c.state, c.board, nx, ny, victim.type, { ignoreUnits: true })) break;
+    const occupied = unitsOnBoard(c.state, c.board).some(
+      (o) => o !== victim && o.hp > 0 && coversTile(c.state, o, nx, ny),
     );
     if (occupied) break;
     victim.x = nx;

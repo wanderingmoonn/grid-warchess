@@ -1,4 +1,5 @@
 import { surfaceTerrain } from '../bridges.ts';
+import { boardOf, EARTH } from '../board.ts';
 import { neutralFacilities } from '../city.ts';
 /**
  * **打分层**：给定约束，产出一个引擎认的动作。
@@ -245,7 +246,7 @@ export function actFor(
    */
   const planned = con.steps?.[u.id];
   if (planned && !(planned.x === u.x && planned.y === u.y)) {
-    const key = planned.y * s.w + planned.x;
+    const key = planned.y * boardOf(s, EARTH).w + planned.x;
     for (const [k] of reachableTiles(s, u)) {
       if (k === key) return { type: 'MOVE', unitId: u.id, x: planned.x, y: planned.y };
     }
@@ -292,7 +293,7 @@ export function actFor(
    */
   if (
     v4Env('V4_ENCOUNTER_LOG') &&
-    (con.keepClear.includes(u.y * s.w + u.x) || con.yieldMoves.some((m) => m.unitId === u.id))
+    (con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x) || con.yieldMoves.some((m) => m.unitId === u.id))
   ) {
     const cat = utype(s, u.type).category;
     if (cat === 'combat') {
@@ -322,7 +323,7 @@ export function actFor(
     const sqA = squadOf(con, u);
     if (sqA && (sqA.stance === 'march' || sqA.stance === 'siege')) {
       const onKey =
-        con.keepClear.includes(u.y * s.w + u.x) || con.yieldMoves.some((m) => m.unitId === u.id);
+        con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x) || con.yieldMoves.some((m) => m.unitId === u.id);
       if (onKey) {
         const foe = seenFoes(s, u).sort((a, b) => a.hp - b.hp || (a.id < b.id ? -1 : 1))[0];
         if (foe) {
@@ -373,7 +374,7 @@ export function actFor(
         else {
           tallyEnc('够了没打');
           /* 条件 2：那一步要能走（不踩必须空的格）；条件 3：对面不是压倒性的 */
-          const okSpot = !con.keepClear.includes(spot.y * s.w + spot.x);
+          const okSpot = !con.keepClear.includes(spot.y * boardOf(s, EARTH).w + spot.x);
           if (okSpot && notOverwhelmed(s, world, sqE)) {
             tallyEnc('转身');
             return { type: 'MOVE', unitId: u.id, x: spot.x, y: spot.y };
@@ -447,7 +448,7 @@ export function actFor(
             if (spot) return { type: 'MOVE', unitId: u.id, x: spot.x, y: spot.y };
           }
         }
-      } else if (con.keepClear.includes(u.y * s.w + u.x)) {
+      } else if (con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x)) {
         /*
          * 守军贴着城还不够——**不许站在产兵格上**。
          *
@@ -583,12 +584,12 @@ export function actFor(
    */
   if (sq.stance === 'march' || sq.stance === 'build' || sq.stance === 'siege') {
     const field = world.stepsFrom(to);
-    const cur = field[u.y * s.w + u.x] ?? Infinity;
+    const cur = field[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
     let best: { x: number; y: number } | null = null;
     let bestD = Infinity;
     for (const k of reachableTiles(s, u).keys()) {
-      const x = k % s.w;
-      const y = Math.floor(k / s.w);
+      const x = k % boardOf(s, EARTH).w;
+      const y = Math.floor(k / boardOf(s, EARTH).w);
       if (x === u.x && y === u.y) continue;
       if (takenByOther(s, u, x, y)) continue;
       const d = field[k] ?? Infinity;
@@ -678,8 +679,8 @@ function approachStep(
   let bestD = Infinity;
   let bestK = Infinity;
   for (const [k] of reachableTiles(s, u)) {
-    const x = k % s.w;
-    const y = Math.floor(k / s.w);
+    const x = k % boardOf(s, EARTH).w;
+    const y = Math.floor(k / boardOf(s, EARTH).w);
     if (x === u.x && y === u.y) continue;
     if (takenByOther(s, u, x, y)) continue;
     const moved = { ...u, x, y, moved: true } as Unit;
@@ -738,7 +739,7 @@ function stepToward(
   allowRuin = false,
 ): { x: number; y: number } | null {
   const dist = (x: number, y: number): number =>
-    field ? (field[y * s.w + x] ?? Infinity) : manhattan({ x, y }, to);
+    field ? (field[y * boardOf(s, EARTH).w + x] ?? Infinity) : manhattan({ x, y }, to);
   const distSafe = (x: number, y: number): number => {
     const d = dist(x, y);
     /* 目标不可达（在障碍里/被围死）时用 `manhattan` 兜底，否则比较全是 Infinity、兵会打转 */
@@ -752,8 +753,8 @@ function stepToward(
   let bestB = curB;
   /* 逐个看"这一手能踩到的格"（引擎给的，已扣掉别人占着的格） */
   for (const [key] of reachableTiles(s, u)) {
-    const x = key % s.w;
-    const y = Math.floor(key / s.w);
+    const x = key % boardOf(s, EARTH).w;
+    const y = Math.floor(key / boardOf(s, EARTH).w);
     /*
      * **允许踩 keepClear**（2026-11-24 改）。
      *
@@ -764,7 +765,7 @@ function stepToward(
     if (takenByOther(s, u, x, y)) continue;
     /* **别踩废墟格**（见 `allowRuin` 的注释）——按 `cityId` 判，废墟的地形不再是 `city` */
     if (!allowRuin && !neutralFacilities(s.config)) {
-      const cid = s.tiles[key]?.cityId;
+      const cid = boardOf(s, EARTH).tiles[key]?.cityId;
       if (cid) {
         const c = s.cities.find((x2) => x2.id === cid);
         if (c?.ruined) continue;
@@ -815,15 +816,15 @@ function bestYieldStep(
    */
   const nearKeep = new Set<number>();
   for (const k of con.keepClear) {
-    if (surfaceTerrain(s.tiles[k]) !== 'bridge') continue;
-    const kx = k % s.w;
-    const ky = Math.floor(k / s.w);
+    if (surfaceTerrain(boardOf(s, EARTH).tiles[k]) !== 'bridge') continue;
+    const kx = k % boardOf(s, EARTH).w;
+    const ky = Math.floor(k / boardOf(s, EARTH).w);
     /* 八邻域（含斜角）：斜着站在桥口一样挡人 */
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1], [0, 0]] as const) {
       const x = kx + dx;
       const y = ky + dy;
-      if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-      nearKeep.add(y * s.w + x);
+      if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+      nearKeep.add(y * boardOf(s, EARTH).w + x);
     }
   }
   /*
@@ -906,13 +907,13 @@ function stepAside(
   field?: Float64Array,
 ): { x: number; y: number } | null {
   const d = (x: number, y: number): number =>
-    field ? (field[y * s.w + x] ?? Infinity) : manhattan({ x, y }, to);
+    field ? (field[y * boardOf(s, EARTH).w + x] ?? Infinity) : manhattan({ x, y }, to);
   const cur = d(u.x, u.y);
   let best: { x: number; y: number } | null = null;
   let bestB = manhattan(u, to);
   for (const [key] of reachableTiles(s, u)) {
-    const x = key % s.w;
-    const y = Math.floor(key / s.w);
+    const x = key % boardOf(s, EARTH).w;
+    const y = Math.floor(key / boardOf(s, EARTH).w);
     if (takenByOther(s, u, x, y)) continue;
     if (d(x, y) !== cur) continue; /* 只横移，不后退 */
     const e = manhattan({ x, y }, to);
@@ -965,9 +966,9 @@ function cityPostCell(
        * 读 `con.keepClear` 而不是 `spawnQuota`：城格在"没挨打"时本来就在 `keepClear` 里，
        * 用同一个集合，"这一格这一手能不能站"就只有一处答案。
        */
-      if (con.keepClear.includes(y * s.w + x)) continue;
+      if (con.keepClear.includes(y * boardOf(s, EARTH).w + x)) continue;
       const d = Math.min(...foes.map((f) => Math.abs(f.x - x) + Math.abs(f.y - y)));
-      free.push({ x, y, d, k: y * s.w + x });
+      free.push({ x, y, d, k: y * boardOf(s, EARTH).w + x });
     }
   }
   if (free.length === 0) return null;
@@ -1006,8 +1007,8 @@ function stepOffSpawn(
   let best: { x: number; y: number } | null = null;
   let bestD = 99;
   for (const [key] of reachableTiles(s, u)) {
-    const x = key % s.w;
-    const y = Math.floor(key / s.w);
+    const x = key % boardOf(s, EARTH).w;
+    const y = Math.floor(key / boardOf(s, EARTH).w);
     if (keep.has(key)) continue;
     if (takenByOther(s, u, x, y)) continue;
     /* 城 3 格以内：守军不跑远 */
@@ -1170,7 +1171,7 @@ export function recruitEcon(s: GameState, world: World, con: Constraints): Actio
 
 /** 这个单位是不是住在"必须空"的格子上 */
 export function isBlocker(s: GameState, con: Constraints, u: Unit): boolean {
-  return con.keepClear.includes(u.y * s.w + u.x);
+  return con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x);
 }
 
 /** 一个单位当前的类别（战斗/经济），上层要按这个分队 */

@@ -863,7 +863,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       const EXP_CATS: ReadonlyArray<{ title: string; ids: ReadonlySet<string> }> = [
         {
           title: '时代与兵种包',
-          ids: new Set(['pack-contemporary', 'armor-era7', 'armor-era8', 'era-arms', 'naval', 'air', 'space-age', 'space-war']),
+          ids: new Set(['pack-contemporary', 'armor-era7', 'armor-era8', 'era-arms', 'naval', 'air', 'space-age']),
         },
         {
           title: '地形与环境',

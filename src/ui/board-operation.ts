@@ -7,7 +7,14 @@ export interface BoardOperationState {
   buildPlan: { unitId: string; type: string } | null;
   spawnPlan: { cityId?: string; campId?: string; type: string; cells: number[] } | null;
   loadPlan: string | null;
-  unloadPlan: string | null;
+  /**
+   * 等待选落点的"卸谁"（2026-12-02）。
+   *
+   * 原来只是一个字符串（载具 id），所以点下去只能卸 `cargo[0]`——
+   * 多货舱的船（渡船、航母、空间站舱口）玩家没法选先卸谁。
+   * 现在把"卸哪一个"一起带上：面板上每个乘客一个按钮。
+   */
+  unloadPlan: { unitId: string; cargoId: string } | null;
   /** 预览过的技能落点，避免同一格反复计算。 */
   skillAimKey: string;
   /** 强制模式持续到玩家切换或清空选择。 */

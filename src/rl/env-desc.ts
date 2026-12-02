@@ -26,6 +26,7 @@
  * v2 的观测 = 现有全局块（扩展无关化之后）+ 这块描述 + 粗化棋盘 + 意图 one-hot。
  * 也就是说"环境"是一等输入，不是训练时写死的常量。
  */
+import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { RESOURCES } from '../../src/core/resources.ts';
 import { heightOfTerrain, utype } from '../../src/core/rules.ts';
 import type { GameState } from '../../src/core/types.ts';
@@ -161,15 +162,15 @@ export function describeEnv(s: GameState, out?: Float32Array): Float32Array {
   // 扩展没开时它对所有地形都是 0，这一格自然就是 0，不需要认扩展 id。
   let withH = 0;
   const hOf = heightLookup(s);
-  for (const t of s.tiles) if (hOf(t.terrain) > 0) withH += 1;
-  f[20] = s.tiles.length > 0 ? clip(withH / s.tiles.length) : 0;
+  for (const t of earthTiles(s)) if (hOf(t.terrain) > 0) withH += 1;
+  f[20] = earthTiles(s).length > 0 ? clip(withH / earthTiles(s).length) : 0;
   // [21] 非金币资源种类数：说明"经济不是单资源"。分母 4。
   f[21] = clip((ids.length - 1) / 4);
   // [22] 开了几个扩展。分母 8。
   f[22] = clip(s.config.expansionIds.length / 8);
 
   // ── 棋盘与开局 ────────────────────────────────────────────────────────
-  f[23] = clip(Math.max(s.w, s.h) / 24);
+  f[23] = clip(Math.max(earthW(s), earthH(s)) / 24);
   f[24] = clip((s.config.playerCount ?? 2) / 4);
   f[25] = clip((s.config.startEra ?? 1) / 5);
   return f;

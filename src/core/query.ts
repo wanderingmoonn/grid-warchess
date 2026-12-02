@@ -6,14 +6,29 @@ import type {
   City,
   CombatAction,
   BoardUnit,
+  BoardId,
   PlayerId,
   GameState, 
   UnitTypeDef, 
   SkillDef, 
-  Unit 
+  Unit,
+  Tile,
 } from './types.ts';
+import { boardIdOf, boardOf, EARTH } from './board.ts';
+import { spotlightCellsOn } from './spotlight.ts';
+import { reconCellsOn } from './recon.ts';
 
 // ── 几何 ──
+//
+// 两套并存，**按图的那套以 `On` 结尾**：
+//
+//   idx(s, x, y)        Σ 地球口径（这一格在**地球**上的格号）
+//   idxOn(s, b, x, y)   Σ 这一格在**图 b** 上的格号
+//
+// 为什么留着不带 `On` 的版本：地球上的调用点上千处，一次全改没法验证。
+// 但新代码一律用 `On`——`scripts/lint-boards.ts` 会把裸调用算成债务，
+// 只许降不许升（见 docs/PLAN-SPACE-2.0-2026-12-02.md）。
+
 export function idx(s: GameState, x: number, y: number): number {
   return y * s.w + x;
 }
@@ -24,6 +39,110 @@ export function xyOf(s: GameState, i: number): { x: number; y: number } {
 
 export function inBounds(s: GameState, x: number, y: number): boolean {
   return x >= 0 && y >= 0 && x < s.w && y < s.h;
+}
+
+/** 这一格在**图 `board`** 里的格号。地球传 `EARTH` 就是零开销的老写法。 */
+export function idxOn(s: GameState, board: BoardId, x: number, y: number): number {
+  return y * boardOf(s, board).w + x;
+}
+
+/** 图 `board` 里的格号 → 坐标 */
+export function xyOn(s: GameState, board: BoardId, i: number): { x: number; y: number } {
+  const w = boardOf(s, board).w;
+  return { x: i % w, y: Math.floor(i / w) };
+}
+
+/*
+ * ── 地球的三个快捷读取（2026-12-02 加）─────────────────────────────
+ *
+ * 存在的理由纯粹是**可读性 + 护栏**：
+ *
+ * 代码里 `s.w * s.h`、`for (const t of s.tiles)` 这种写法太多，直接换成
+ * `boardOf(s, EARTH).w * boardOf(s, EARTH).h` 会变成一行里同一个调用重复三遍，
+ * 读起来比原来更糟。
+ *
+ * 所以给三个名字：`earthW(s)` / `earthH(s)` / `earthTiles(s)`。
+ * 短、自解释（**地球的**宽 / 高 / 格子表），而且显式写出了"我要地球"。
+ *
+ * 只处理地球的代码（关卡、天气、灵气、导出……）用它；
+ * 任何"可能不是地球"的地方，仍然用 `boardOf(s, boardIdOf(x))`。
+ */
+export function earthW(s: GameState): number {
+  return boardOf(s, EARTH).w;
+}
+export function earthH(s: GameState): number {
+  return boardOf(s, EARTH).h;
+}
+export function earthTiles(s: GameState): Tile[] {
+  return boardOf(s, EARTH).tiles;
+}
+
+/**
+ * 按图取一格（越界返回 null）。
+ *
+ * **这是唯一的一份实现**。2026-12-02 之前它有两份：`rules.ts` 的 `tileAtOn`
+ * 和 `board.ts` 的 `tileOn`，边界检查各写一遍（`tileOn` 那份是为了绕开
+ * rules → 扩展 → space 的循环依赖才另抄的）。两份同样的代码迟早会分叉，
+ * 所以现在统一在这里——`query.ts` 只依赖 `types.ts` 和 `board.ts`，
+ * 谁都引得起，不会再有人需要"再抄一份"。
+ *
+ * `rules.ts` 和 `board.ts` 各自 re-export 了这个名字，老调用点不用改。
+ */
+/**
+ * **地球**那一格（旧名字，2026-12-03 恢复）。
+ *
+ * 2.0 多图化时把它删了，因为"默认地球"会悄悄写错图。但有一批**冻结的
+ * AI 基线快照**（`scripts/baselines/ai-*.ts`）用着这个名字，而那些文件
+ * 有一个 sha256 测试要求"逐字节不变"（`test-ai-evaluation.ts`）。
+ * 改快照等于改历史，所以把名字补回来给他们用。
+ *
+ * **新代码一律不要用它**——多图护栏会把它当"默认地球"报红。
+ * 要按图取格子就写 `tileAtOn(s, board, x, y)`。
+ */
+export function tileAt(s: GameState, x: number, y: number): Tile | null {
+  return tileAtOn(s, EARTH, x, y);
+}
+
+export function tileAtOn(s: GameState, board: BoardId, x: number, y: number): Tile | null {
+  const g = boardOf(s, board);
+  if (x < 0 || y < 0 || x >= g.w || y >= g.h) return null;
+  return g.tiles[y * g.w + x] ?? null;
+}
+
+/**
+ * 这一格在不在**图 `board`** 的范围内。
+ *
+ * 和 `inBounds` 的区别只有一张图：`inBounds` 拿地球的宽高判，
+ * 7×7 的空间站上 `(5, 5)` 会被判"越界"，而 `(9, 3)` 会被判"在界内"
+ * ——两处都是静默的错，编译器不会说话。
+ */
+export function inBoundsOn(s: GameState, board: BoardId, x: number, y: number): boolean {
+  const g = boardOf(s, board);
+  return x >= 0 && y >= 0 && x < g.w && y < g.h;
+}
+
+/**
+ * **这张图上的全部单位**（含建筑、含空中层）。
+ *
+ * 替代"先拿一份单图视图、再读它的 `.units`"那种写法：
+ *
+ *   // 以前：先算一份替身，再读替身的字段
+ *   const view = boardStateOf(s, u);
+ *   view.units.some(...)
+ *
+ *   // 现在：直接问"这张图上的人"
+ *   unitsOnBoard(s, boardIdOf(u)).some(...)
+ *
+ * `s.units` 是**全图混装**的（空间站的 (3,3) 和地球的 (3,3) 在数组里挨着），
+ * 所以任何"这格有没有人""这张图上有几个"的判定都必须先过这一层，
+ * 否则会拿到别的图上同坐标的人。
+ *
+ * 注意 `rules.unitsAt` **不带 On 的老版本是不筛图的**——它在地球上一直
+ * 碰巧正确，正是这条注释要提醒的事。
+ */
+export function unitsOnBoard(s: GameState, board: BoardId): Unit[] {
+  const all = s.units ?? [];
+  return board === EARTH ? all.filter((u) => boardIdOf(u) === EARTH) : all.filter((u) => u.board === board);
 }
 
 /** 曼哈顿距离。移动和攻击统一用它，避免"能斜着打但斜着走不过去"的怪事。 */
@@ -156,4 +275,89 @@ export function sameTeam(s: GameState, a: PlayerId | null, b: PlayerId | null): 
 export function combatTargetOf(s: GameState, action: CombatAction): BoardUnit | undefined {
   if (action.type === 'SIEGE') return s.cities.find((city) => city.id === action.cityId);
   return s.units.find((unit) => unit.id === action.targetId) ?? s.cities.find((city) => city.id === action.targetId);
+}
+
+/* ── 视野：纯查询 ────────────────────────────────────────────────
+ *
+ * 为什么进来的是"视野来源"而不是规则函数：`visionOf` 会跑扩展钩子
+ * （`modifyVision`、状态、驻军），那些是**规则**，query 不认识也不该认识。
+ * 所以这一层只做几何：给我一组 (图, 圆心, 半径)，我回答"这一格在不在圈里"。
+ * 规则层把 `forEachVisionSource` 注入进来，两边共用同一份判定。
+ */
+
+/** 一个视野来源：哪张图上、圆心、半径（欧氏，和 `visibleTilesOn` 同一套） */
+export interface VisionSource {
+  board: BoardId;
+  x: number;
+  y: number;
+  r: number;
+}
+
+/** 规则层注入：把某一方此刻的视野来源喂给 `fn`（含扩展修正后的视野） */
+let visionSourceWalker: ((s: GameState, p: PlayerId, fn: (v: VisionSource) => void) => void) | null = null;
+
+export function registerVisionSources(
+  fn: (s: GameState, p: PlayerId, cb: (v: VisionSource) => void) => void,
+): void {
+  visionSourceWalker = fn;
+}
+
+/**
+ * 这一格在不在"某一方自己的视野"里（不含点亮、侦察、额外视野那三层）。
+ *
+ * 只看圆形视野：单位与城市各给一个圆。这一条被 `canSeeTile` 和
+ * `visibleTilesOn` 共用，所以"画得亮的格"和"打得到的格"不会再各算一套。
+ */
+export function inNaturalVision(s: GameState, p: PlayerId, board: BoardId, x: number, y: number): boolean {
+  if (!visionSourceWalker) return false;
+  let lit = false;
+  visionSourceWalker(s, p, (v) => {
+    if (lit || v.board !== board) return;
+    const dx = x - v.x;
+    const dy = y - v.y;
+    if (dx * dx + dy * dy <= v.r * v.r) lit = true;
+  });
+  return lit;
+}
+
+/**
+ * 这一方**真正看得见**这一格吗。
+ *
+ * 和 `playerView` 的裁剪同源，但**不看 `state.fog` / `showAll`**：
+ * 那两个是"玩家想不想看全图"，不是"能不能打到"。关掉迷雾之后双方都看得见
+ * 整张地图，但打一个没人看见的目标依然不该成立——"看全图 ≠ 能打全图"。
+ *
+ * 四层，从便宜到贵：
+ *   1. 自己的视野圈（走注入的 `inNaturalVision`）；
+ *   2. 城的格子**永远看得见**（城墙是公开信息，否则雾里连城都拆不了）；
+ *   3. 「点亮一回合」（`spotlight.ts`，核心机制，任何图都认）；
+ *   4. 侦察情报（`recon.ts`，遥感模块看到的那几格）。
+ *
+ * 额外视野（扩展钩子 `extraVision`）只在规则层有，所以本函数不认识它——
+ * 规则层那个包装（`rules.canSeeTile`）先问这里、再补那一层。
+ */
+export function canSeeTileOn(
+  s: GameState,
+  side: PlayerId,
+  board: BoardId,
+  x: number,
+  y: number,
+): boolean {
+  if (s.config.godMode === true) return true;
+  const grid = boardOf(s, board);
+  const tile = tileAtOn(s, board, x, y);
+  if (!tile) return false;
+  if (tile.cityId) return true;
+  if (
+    board === EARTH
+    && (s.revealed?.length ?? 0) > 0
+    && s.revealed!.some((r) => r.i === y * grid.w + x && r.until >= s.turn)
+  ) {
+    return true;
+  }
+  if (inNaturalVision(s, side, board, x, y)) return true;
+  const cell = y * grid.w + x;
+  if (spotlightCellsOn(s, side, board).includes(cell)) return true;
+  if (reconCellsOn(s, side, board).includes(cell)) return true;
+  return false;
 }

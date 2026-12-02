@@ -24,7 +24,7 @@
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai-meta.ts';
 import { nextClaimedAction, primeUnitClaims } from '../unit-ai-turn.ts';
 import { playerView } from '../fog.ts';
-import { EARTH } from '../board.ts';
+import { boardOf, EARTH } from '../board.ts';
 import { buildWorld, unitWorth, type World } from './world.ts';
 import { decide } from './decide.ts';
 import { constrain } from './constrain.ts';
@@ -900,7 +900,7 @@ export function aiNextActionV4(
     /* 本回合已经动过的跳过：新兵出生就在产兵格上，且它的行动已经用掉了。
      * 不跳过的话，这里会一直给它派"让开"，然后被引擎反复拒（实测每回合空烧十几次） */
     if (u.moved || u.acted) continue;
-    if (!con.keepClear.includes(u.y * s.w + u.x)) continue;
+    if (!con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x)) continue;
     /*
      * **有临时调令的挡路兵排在最后走**（2026-11-25，9.18 的收尾）。
      *
@@ -1202,7 +1202,7 @@ function bottleneckOf(
   const size = city.size ?? 2;
   const center = { x: city.x + Math.floor(size / 2), y: city.y + Math.floor(size / 2) };
   const field = world.stepsFrom(center);
-  const at = (u: { x: number; y: number }): number => field[u.y * s.w + u.x] ?? Infinity;
+  const at = (u: { x: number; y: number }): number => field[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
   const lead = [...units].sort((a, c) => at(a) - at(c))[0]!;
   let cur = { x: lead.x, y: lead.y };
   let best = { x: cur.x, y: cur.y, w: Infinity };
@@ -1217,7 +1217,7 @@ function bottleneckOf(
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const nx = cur.x + dx;
       const ny = cur.y + dy;
-      if (field[ny * s.w + nx] === d - 1) {
+      if (field[ny * boardOf(s, EARTH).w + nx] === d - 1) {
         next = { x: nx, y: ny };
         break;
       }

@@ -1,3 +1,4 @@
+import { boardOf } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { PlayerId } from '../core/types.ts';
 import type { ResourceCost } from '../core/resources.ts';
@@ -224,7 +225,9 @@ export function renderActiveBoard(
     if (renderer) {
       const s = view.state;
       board.classList.toggle('fog', s.fog);
-      board.classList.toggle('big', s.w * s.h >= 1024);
+      // 这里 `s` 是 `view.state`（已经是当前那张图）；写 `boardOf` 让护栏也看得懂
+      const grid = boardOf(s, view.board);
+      board.classList.toggle('big', grid.w * grid.h >= 1024);
       board.classList.toggle('blackout', view.terrainHidden);
       renderer.draw(view, ui, camera, terrainRelief ?? null);
       return;

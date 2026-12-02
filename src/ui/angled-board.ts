@@ -1,3 +1,5 @@
+import { boardOf } from '../core/board.ts';
+import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
 import { cityTiles, isAirborne } from '../core/rules.ts';
@@ -77,6 +79,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let cam: AngledCamera = { ...DEFAULT_ANGLED_CAMERA };
   let metrics: PerspectiveMetrics = computePerspectiveMetrics(1, 1, cam);
   let scene = { w: metrics.w, h: metrics.h };
+  /**
+   * **这一帧画的是哪张图**（2026-12-02 加）。
+   *
+   * 从前这里写死 `earthW(state)` / `earthH(state)` / `earthTiles(state)`——
+   * 2.0 在界面层漏掉的最后一处"默认地球"。多图化之后 `view.state` 的
+   * `w` / `h` / `tiles` **已经换成当前那张图**了，但用 `earthXxx()` 读回来的是地球的：
+   * 切到月球时宽高错、格子表错、坐标全错位。
+   *
+   * 改成在 `draw()` 开头按 `view.board` 取一次，下面所有读取都走 `grid`。
+   */
+  let grid: BoardGrid = { w: 0, h: 0, tiles: [] };
   let paintedState: GameState | null = null;
   let latest: { view: PlayerView; ui?: BoardUi } | undefined;
   let paused = false;
@@ -170,6 +183,26 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const heights: Partial<Record<Terrain, number>> = {
     deep: WATER_SURFACE, water: WATER_SURFACE, shallow: WATER_SURFACE,
     valley: -3, marsh: -2.2, bridge: 2, hill: 8, plateau: 15, mountain: 25,
+    /*
+     * ── 月球 / 空间站（2026-12-02 加）──────────────────────────────
+     *
+     * 这几种地形**颜色表里本来就有**，但高度表里没有，于是 `heightAt()`
+     * 一律返回 0 —— 和平原一样高。斜俯视看月球就是"一片平的灰白格子"，
+     * 没有起伏也没有侧壁。补上这一条，月面和站立刻"站起来"。
+     *
+     * 数值取法（用户定："环形山模仿丘陵或台地，高一点"）：
+     *   · 月壤  0      —— 月球的"平原"，基准面
+     *   · 环形山 **11**  —— 比丘陵(8)高一档、比台地(15)低一档；它是**坑缘的坡**，
+     *                     地形说明写的就是"挡一点、走得慢"
+     *   · 甲板  2      —— 空间站浮在虚空之上，比虚空高一截才有"平台"的感觉
+     *   · 虚空  **-13** = `boardFloor`：直接掉到底，站就成了"孤岛"
+     *   · 破损  1      —— 比甲板低一点，像被打穿的凹陷
+     */
+    regolith: 0,
+    crater: 6,
+    deck: 2,
+    void: -4,
+    wreck: 0,
   };
   const colors: Partial<Record<Terrain, string>> = {
     plain: '#dce4c7', forest: '#a8bd86', hill: '#d6c08f', mountain: '#8694a3',
@@ -240,9 +273,26 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 并为每格预计算平滑流向矢量（河流拉普拉斯势场梯度、湖泊中心径向、海域向岸涌浪法向）。
    */
   function analyzeWater(state: GameState, bedAt: (i: number) => Terrain | undefined): WaterField {
-    const w = state.w;
-    const h = state.h;
+    const w = grid.w;
+    const h = grid.h;
     const total = w * h;
+
+    /*
+     * **短路：这张图上一滴水都没有，就别算了**（2026-12-02）。
+     *
+     * `analyzeWater` 是整份渲染里最重的一段：它把全图扫一遍找连通水域、
+     * 再给每格算流向矢量、标河/湖/海。地球上有水，值这个价；
+     * **月球和空间站一滴水都没有**，却每帧照跑一遍——纯粹白烧。
+     *
+     * 判据只看"有没有水地形"，扫一遍地形是 O(n) 且极便宜（比起后面的
+     * BFS 和梯度计算）。扫不到就直接返回空表，下面所有水体绘制自动跳过。
+     */
+    let anyWater = false;
+    for (let i = 0; i < total; i += 1) {
+      if (isWaterTerrain(grid.tiles[i]?.terrain)) { anyWater = true; break; }
+    }
+    if (!anyWater) return { key: `${w}x${h}:dry`, meta: new Array(total).fill(null), bodies: [] };
+
     let sig = `${w}x${h}:`;
     const isWater = new Uint8Array(total);
     const isConn = new Uint8Array(total);
@@ -884,8 +934,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return [project(x, y, lift), project(x + width, y, lift), project(x + width, y + width, lift), project(x, y + width, lift)];
   }
 
-  function at(state: GameState, x: number, y: number): Terrain | undefined {
-    if (x >= 0 && x < state.w && y >= 0 && y < state.h) return state.tiles[y * state.w + x]?.terrain;
+  function at(_state: GameState, x: number, y: number): Terrain | undefined {
+    if (x >= 0 && x < grid.w && y >= 0 && y < grid.h) return grid.tiles[y * grid.w + x]?.terrain;
   }
 
   function heightAt(state: GameState, x: number, y: number): number {
@@ -1377,6 +1427,372 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   }
 
   /**
+   * 月壤建模（2026-12-02，第 3 步）。
+   *
+   * 参考平原那套"微缩沙盘 + 稀疏细节"的结构，把草换成石头：
+   *   · 底板是灰白偏冷的三档微差（月面几乎没有植被色，靠明暗差做肌理）；
+   *   · 约 4 成地块带贴地尘斑（像被踩过/被吹积的细尘堆）；
+   *   · 稀疏散布 4 种小石子：单石、双石伴生、碎石堆、被尘埋了半截的石头。
+   *
+   * **为什么石子压得这么低**（2~3px）：和平原草簇同一个理由——
+   * 棋子站在格子上，任何高过 4px 的细节都会挡住血条和可行动小圆点。
+   */
+  function paintRegolithArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, _surface?: unknown): void {
+    const h = tileHash(x, y, 23);
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    // 三档极接近的灰白：月面没有植被，只能靠这点明暗差表现起伏
+    const tonePalette = ['#d8d4ca', '#d3cfc4', '#dcd8cf'] as const;
+    const baseTone = tonePalette[(x * 5 + y * 3 + (h & 1)) % 3]!;
+    polygon(ctx, rhombus(x, y, 1, elevation), baseTone, '#5b575122');
+
+    // 高边（西北/东北）提亮一档：模拟低角度阳光擦过月面的亮边
+    if (heightAt(state, x - 1, y) < elevation) {
+      strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#eeeae0', 1.0);
+    }
+    if (heightAt(state, x, y - 1) < elevation) {
+      strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), '#e9e5db', 1.0);
+    }
+
+    // 贴地尘斑：约 40% 的地块有，形状是不规则的扁菱形（风积的观感）
+    if ((h % 10) < 4) {
+      const cu = 0.32 + ((h >>> 4) % 30) * 0.01;
+      const cv = 0.32 + ((h >>> 9) % 30) * 0.01;
+      const r = 0.15 + ((h >>> 14) % 8) * 0.01;
+      polygon(ctx, [
+        pt(cu - r, cv, 0),
+        pt(cu, cv - r * 0.72, 0),
+        pt(cu + r, cv, 0),
+        pt(cu, cv + r * 0.72, 0),
+      ], (h & 4) ? '#cbc7bb' : '#e2ded5');
+    }
+
+    // 石子：大图更稀（>=24 格时 18%），小图 26%
+    const bigMap = grid.w >= 24 || grid.h >= 24;
+    const wave = 0.5 + 0.5 * Math.sin(x * 0.38 + y * 0.31 + Math.cos(x * 0.22 - y * 0.41));
+    const threshold = (bigMap ? 18 : 26) + Math.round(wave * 10);
+    if ((h % 100) >= threshold) return;
+
+    const u = 0.28 + ((h >>> 6) % 40) * 0.01;
+    const v = 0.30 + ((h >>> 11) % 38) * 0.01;
+    const [cx, cy] = pt(u, v, 0);
+    const mode = (h >>> 7) % 4;
+
+    if (mode === 0) {
+      // 单石：一块扁卵石 + 顶部受光面 + 右侧投影
+      polygon(ctx, [[cx - 2.6, cy + 0.9], [cx - 1.4, cy - 1.9], [cx + 1.9, cy - 1.2], [cx + 2.4, cy + 1.0]], '#b9b4a9');
+      polygon(ctx, [[cx - 1.4, cy - 1.9], [cx + 1.9, cy - 1.2], [cx + 0.9, cy - 2.6], [cx - 1.0, cy - 2.7]], '#e4e0d7');
+      polygon(ctx, [[cx + 1.9, cy - 1.2], [cx + 2.4, cy + 1.0], [cx + 4.2, cy + 1.4], [cx + 3.2, cy - 0.6]], '#a29d93');
+    } else if (mode === 1) {
+      // 双石伴生：一大一小，小石在右下方
+      polygon(ctx, [[cx - 3.0, cy + 0.7], [cx - 1.6, cy - 2.2], [cx + 1.4, cy - 1.5], [cx + 1.8, cy + 0.8]], '#bcb7ac');
+      polygon(ctx, [[cx - 1.6, cy - 2.2], [cx + 1.4, cy - 1.5], [cx + 0.4, cy - 2.9], [cx - 1.2, cy - 3.0]], '#e7e3da');
+      polygon(ctx, [[cx + 2.6, cy + 1.1], [cx + 3.6, cy - 0.6], [cx + 5.0, cy + 0.1], [cx + 4.6, cy + 1.5]], '#aaa59b');
+    } else if (mode === 2) {
+      // 碎石堆：三四块小石挤在一起（碎石坡的地面撒落物）
+      const bits: Array<[number, number, number]> = [[-2.4, 0.4, 1.3], [0.6, -0.5, 1.1], [2.6, 0.8, 0.95], [-0.6, 1.4, 0.8]];
+      for (const [bx, by, br] of bits) {
+        polygon(ctx, [
+          [cx + bx - br, cy + by + br * 0.4],
+          [cx + bx - br * 0.4, cy + by - br],
+          [cx + bx + br, cy + by - br * 0.3],
+          [cx + bx + br * 0.5, cy + by + br * 0.6],
+        ], '#b5b0a5');
+        polygon(ctx, [
+          [cx + bx - br * 0.4, cy + by - br],
+          [cx + bx + br, cy + by - br * 0.3],
+          [cx + bx, cy + by - br * 1.2],
+        ], '#ded9d0');
+      }
+    } else {
+      // 半埋的石头：只露一个拱背，靠一圈亮边表示"从尘里拱出来"
+      polygon(ctx, [[cx - 3.2, cy + 1.2], [cx - 2.0, cy - 1.1], [cx + 1.8, cy - 1.5], [cx + 3.0, cy + 1.2]], '#c2bdb2');
+      strokeLine(ctx, [cx - 2.0, cy - 1.1], [cx + 1.8, cy - 1.5], '#efece3', 0.9);
+    }
+  }
+
+  /**
+   * 环形山建模（2026-12-02，第 5 步重写）。
+   *
+   * 用户："直接抄地球丘陵的形状，包括上面的凸起，但颜色保持现在的颜色。"
+   *
+   * 用户定："模仿地球的丘陵或台地来设计，高一点"——高度取了 11（丘陵 8 / 台地 15 之间）。
+   *
+   * 画法参考丘陵的"隆起的土包"，把土换成月岩：
+   *   · 底板灰白，中央一块略暗的凹陷区（陨石坑的底部）；
+   *   · 坑缘画成一圈断开的亮弧（受光的坑沿），这是"环形山"最强的识别特征；
+   *   · 再撒几块碎石在坡上。
+   */
+  function paintCraterArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, _surface?: unknown): void {
+    const h = tileHash(x, y, 31);
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+
+    // 1. 连贯的台面底色（和丘陵同一个"跨格柔和过渡 + 淡雅格线"）
+    const wave = Math.sin(x * 0.7 + y * 0.5) + Math.cos(x * 0.4 - y * 0.6);
+    const baseFill = wave > 0.55 ? '#bab5ab' : wave < -0.55 ? '#b2ada2' : '#b6b1a7';
+    polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#4e4a441c');
+
+    // 2. 外缘迎光亮脊线（只在西北/东北临低地时提亮 1px）
+    if (heightAt(state, x - 1, y) < elevation) {
+      strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#ded9cf', 1.25);
+    }
+    if (heightAt(state, x, y - 1) < elevation) {
+      strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), '#d8d3c9', 1.15);
+    }
+
+    // 城市地基保持平整（和丘陵同一条）
+    if (state.cities.some((c) => x >= c.x && x < c.x + c.size && y >= c.y && y < c.y + c.size)) {
+      return;
+    }
+
+    /*
+     * 3. 内腹：**完全照搬丘陵的 7 种模式**，只换色。
+     *
+     * 用户："直接抄地球丘陵的形状，包括上面的凸起，但颜色保持现在的颜色。"
+     * 所以坐标一个字没改——以后调丘陵的手感，环形山会跟着一起变。
+     */
+    const mode = h % 7;
+    if (mode === 0 || mode === 1) {
+      // 舒展的低反差缓坡山脊（月岩版）
+      const shiftU = mode === 0 ? -0.03 : 0.04;
+      const shiftV = mode === 0 ? 0.02 : -0.03;
+      const w = pt(0.14 + shiftU, 0.58 + shiftV, 0);
+      const nw = pt(0.28 + shiftU, 0.24 + shiftV, 0);
+      const n = pt(0.64 + shiftU, 0.16 + shiftV, 0);
+      const e = pt(0.86 + shiftU, 0.44 + shiftV, 0);
+      const s2 = pt(0.52 + shiftU, 0.82 + shiftV, 0);
+      const c1 = pt(0.38 + shiftU, 0.50 + shiftV, 2.4);
+      const c2 = pt(0.58 + shiftU, 0.36 + shiftV, 2.6);
+      polygon(ctx, [w, nw, c2, c1], '#c8c3b9');
+      polygon(ctx, [nw, n, c2], '#c1bcb2');
+      polygon(ctx, [w, c1, s2], '#a8a39a');
+      polygon(ctx, [c1, c2, e, s2], '#9b968d');
+      polygon(ctx, [n, e, c2], '#948f86');
+      strokeLine(ctx, c1, c2, '#e3dfd5', 0.9);
+
+      // 坡脚一堆碎石（原来是灌木）
+      if (mode === 1) {
+        const [bx, by] = pt(0.68, 0.64, 0.4);
+        drawHighlandShrub(ctx, bx, by, 0.84, h >>> 4, 'rock');
+      }
+    } else if (mode === 2 || mode === 3) {
+      // 碎石堆（或双堆错落）
+      const su = 0.34 + ((h >>> 4) % 30) * 0.01;
+      const sv = 0.36 + ((h >>> 9) % 28) * 0.01;
+      const [bx, by] = pt(su, sv, 0);
+      drawHighlandShrub(ctx, bx, by, mode === 2 ? 0.98 : 0.90, h >>> 3, 'rock');
+      if (mode === 3 && (h & 8)) {
+        // 碎石旁一小块岩屑（原来是砂岩 / 旱草芽）
+        const rx = bx - 5.2;
+        const ry = by + 1.8;
+        polygon(ctx, [[rx - 2.2, ry + 0.4], [rx - 0.6, ry - 1.4], [rx + 0.6, ry + 0.7]], '#cfcac0');
+        polygon(ctx, [[rx - 0.6, ry - 1.4], [rx + 2.0, ry - 0.1], [rx + 0.6, ry + 0.7]], '#8f8a81');
+      }
+    } else if (mode === 4) {
+      // 稀疏碎屑与小砂石（原来是旱草簇）
+      const [gx, gy] = pt(0.34 + (h % 29) * 0.01, 0.38 + ((h >>> 5) % 27) * 0.01, 0);
+      polygon(ctx, [[gx - 2.5, gy + 0.5], [gx - 1.2, gy - 2.8], [gx + 0.1, gy + 0.6]], '#b6b1a7');
+      polygon(ctx, [[gx - 0.1, gy + 0.6], [gx + 1.5, gy - 2.4], [gx + 2.3, gy + 0.5]], '#948f86');
+    }
+  }
+
+  /**
+   * 破损舱段建模（2026-12-02，第 5 步）。
+   *
+   * 它在玩法上很特殊：**这是敌人唯一能登船的入口**。
+   * 所以画面上不能只是"一块破铜烂铁"，必须让人一眼看出"这儿能进"。
+   *
+   * 三层：
+   *   1. **残骸底**：暗褐色的焦痕，比甲板深、比虚空浅（高度 1，夹在两者之间）；
+   *   2. **撕开的钢板**：甲板那种分块感还在，但被撕成几块歪斜的碎片，
+   *      边缘朝上/朝外翘——"被炸开的"和"被拆开的"区别就在这个翘起的方向；
+   *   3. **破口高亮**：一道斜的亮缝 + 边缘几个亮点。这是"入口"的视觉提示，
+   *      也是它和普通废墟最大的区别。
+   */
+  function paintWreckArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, _state: GameState, _surface?: unknown): void {
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const dark = fogDim;
+    const hh = tileHash(x, y, 61);
+
+    // 1. 残骸底：焦褐，带一点不规则的暗斑
+    polygon(ctx, rhombus(x, y, 1, elevation), '#4b413a', '#241d19aa');
+    if ((hh % 10) < 6) {
+      const cu = 0.3 + ((hh >>> 5) % 40) * 0.01;
+      const cv = 0.3 + ((hh >>> 10) % 40) * 0.01;
+      const r = 0.18;
+      polygon(ctx, [pt(cu - r, cv), pt(cu, cv - r * 0.7), pt(cu + r, cv), pt(cu, cv + r * 0.7)], '#3a312b');
+    }
+
+    /*
+     * 2. 撕开的钢板：3 块歪斜的碎片（位置带随机偏移）。
+     *   每块都是"上面亮、下面暗"的小四边形，翘起感靠这个明暗差。
+     */
+    const shards: Array<[number, number, number, number]> = [
+      [0.18, 0.30, 0.22, 0.16],
+      [0.52, 0.22, 0.20, 0.14],
+      [0.26, 0.62, 0.24, 0.15],
+    ];
+    for (let i = 0; i < shards.length; i += 1) {
+      const [su, sv, sw, sh] = shards[i]!;
+      const jx = ((hh >>> (i * 5)) % 7) * 0.01;
+      const jy = ((hh >>> (i * 5 + 3)) % 7) * 0.01;
+      const u0 = su + jx;
+      const v0 = sv + jy;
+      // 顶面（受光）
+      polygon(ctx, [
+        pt(u0, v0 + sh, 0.5),
+        pt(u0 + sw, v0, 0.5),
+        pt(u0 + sw * 0.82, v0 + sh * 0.72, 0.5),
+        pt(u0 + sw * 0.18, v0 + sh * 1.1, 0.5),
+      ], dark ? '#5a5049' : '#7d7268');
+      // 翘起的下沿（暗）
+      polygon(ctx, [
+        pt(u0 + sw * 0.18, v0 + sh * 1.1, 0.5),
+        pt(u0 + sw * 0.82, v0 + sh * 0.72, 0.5),
+        pt(u0 + sw * 0.78, v0 + sh * 0.88, 0.2),
+        pt(u0 + sw * 0.22, v0 + sh * 1.26, 0.2),
+      ], '#2e2823');
+    }
+
+    /*
+     * 3. 破口高亮：一道斜亮缝。
+     *
+     * 这道缝就是"能从这里进来"的视觉提示——玩家看不到它，
+     * 就不会想到往这儿送人。所以它必须比周围**明显亮**。
+     */
+    if (!dark) {
+      strokeLine(ctx, pt(0.14, 0.76, 0.6), pt(0.74, 0.26, 0.6), '#e8b84a', 1.6);
+      strokeLine(ctx, pt(0.16, 0.74, 0.4), pt(0.72, 0.28, 0.4), '#8a6a20', 3.2);
+      // 缝边几个火星似的亮点
+      for (const [u, v] of [[0.24, 0.68], [0.42, 0.52], [0.62, 0.36]] as const) {
+        const [sx, sy] = pt(u, v, 0.6);
+        ctx.beginPath();
+        ctx.arc(sx, sy, 0.7, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffd98a';
+        ctx.fill();
+      }
+    }
+  }
+
+  /**
+   * 空间站甲板建模（2026-12-02，第 4 步）。
+   *
+   * 参考桥面那套"人工结构"的画法：菱形底板 + 规整线条。但桥是木头，
+   * 这里要的是**金属**，所以换三个特征：
+   *
+   *   1. **分块拼接**：每格切出十字接缝，板与板之间留细线——
+   *      "甲板是一块块焊起来的"最直接的表达；
+   *   2. **铆钉**：四块板各一个亮点。密集的小圆点是金属工业感的关键，
+   *      木头和石头永远不会有；
+   *   3. **边缘警示条**：挨着虚空的那一边画黄黑斜条。这条作用最大——
+   *      让玩家一眼看出"这里是站的边界，再走就掉下去了"。
+   *      站内部甲板之间不画（那是通道，不是悬崖）。
+   *
+   * 高度只有 2（用户调过），所以不做任何凸起，纯平面质感。
+   */
+  function paintDeckArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState, _surface?: unknown): void {
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const dark = fogDim; // 迷雾压暗由 polygon / strokeLine 自己处理，这里只用来跳过高光
+    const hh = tileHash(x, y, 41);
+
+    // 底板：偏冷的钢板灰，三档极接近的色调里挑一个（避免整片像一块铁板）
+    const plate = ['#7c8592', '#79828f', '#7f8895'][(x * 3 + y * 7 + (hh & 1)) % 3]!;
+    polygon(ctx, rhombus(x, y, 1, elevation), plate, '#3d4450aa');
+
+    // 十字接缝（格子内部，不画边界——边界由上面的 stroke 负责）
+    const seam = dark ? '#5a626e' : '#666e7b';
+    strokeLine(ctx, pt(0.5, 0.06), pt(0.5, 0.94), seam, 0.7);
+    strokeLine(ctx, pt(0.06, 0.5), pt(0.94, 0.5), seam, 0.7);
+
+    // 高光：左上那两段缝提亮，做"灯从上方打下来"的错觉
+    if (!dark) {
+      strokeLine(ctx, pt(0.5, 0.06), pt(0.5, 0.5), '#98a2b0', 0.6);
+      strokeLine(ctx, pt(0.06, 0.5), pt(0.5, 0.5), '#98a2b0', 0.6);
+    }
+
+    // 铆钉：每块小板一个
+    if (!dark) {
+      for (const [u, v] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const) {
+        const [rx, ry] = pt(u, v);
+        ctx.beginPath();
+        ctx.arc(rx, ry, 0.85, 0, Math.PI * 2);
+        ctx.fillStyle = '#5b636f';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(rx - 0.2, ry - 0.25, 0.42, 0, Math.PI * 2);
+        ctx.fillStyle = '#a9b3c0';
+        ctx.fill();
+      }
+    }
+
+    /*
+     * 边缘警示条：哪一边挨着虚空，就在那一边画黄黑斜条。
+     * 只用 4 个方向（n / w / s / e），每个方向单独判。
+     */
+    const isVoid = (nx: number, ny: number): boolean => {
+      const t = at(state, x + nx, y + ny);
+      return t === 'void' || t === undefined;
+    };
+    const sides: Array<['n' | 'w' | 's' | 'e', number, number, number, number, number, number]> = [
+      ['n', 0, 0, 1, 0, 0, -1],
+      ['w', 0, 0, 0, 1, -1, 0],
+      ['s', 0, 1, 1, 1, 0, 1],
+      ['e', 1, 0, 1, 1, 1, 0],
+    ];
+    for (const [side, au, av, bu, bv, nx, ny] of sides) {
+      if (!isVoid(nx, ny)) continue;
+      const t = 0.10; // 警示条宽度（占一格的比例）
+      const insetU = side === 'w' ? t : side === 'e' ? -t : 0;
+      const insetV = side === 'n' ? t : side === 's' ? -t : 0;
+      polygon(
+        ctx,
+        [pt(au, av), pt(bu, bv), pt(bu + insetU, bv + insetV), pt(au + insetU, av + insetV)],
+        dark ? '#3a3630' : '#2f2c26',
+      );
+      // 3 段黄块，中间留黑，形成斜条
+      const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
+      for (let k = 0; k < 3; k += 1) {
+        const k0 = (k + 0.15) / 3;
+        const k1 = (k + 0.55) / 3;
+        const a0 = [lerp(au, bu, k0), lerp(av, bv, k0)] as const;
+        const a1 = [lerp(au, bu, k1), lerp(av, bv, k1)] as const;
+        polygon(
+          ctx,
+          [pt(a0[0], a0[1]), pt(a1[0], a1[1]), pt(a1[0] + insetU, a1[1] + insetV), pt(a0[0] + insetU, a0[1] + insetV)],
+          dark ? '#6b5b28' : '#c9a520',
+        );
+      }
+    }
+  }
+
+  /**
+   * 虚空建模（2026-12-02，第 4 步）。
+   *
+   * 什么都不画是**错的**：那格完全透明的话，站看起来像"纸片贴在黑背景上"，
+   * 没有"浮着"的感觉。
+   *
+   * 给一层极暗的底 + 稀疏星点：
+   *   · 底色比页面背景更黑一点，形成"站下面还有一层空间"的深度；
+   *   · 星点很淡很稀（每格约 15% 有），多了会变成星空壁纸，抢注意力。
+   *
+   * 高度现在是 -4（用户调过），甲板是 2 —— 那 6 的落差就是"站的厚度"。
+   */
+  function paintVoidArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number): void {
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    polygon(ctx, rhombus(x, y, 1, elevation), '#0b0e12', '#161b21aa');
+
+    const hh = tileHash(x, y, 53);
+    if ((hh % 100) < 15) {
+      const u = 0.15 + ((hh >>> 6) % 70) * 0.01;
+      const v = 0.15 + ((hh >>> 12) % 70) * 0.01;
+      const [sx, sy] = pt(u, v);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 0.55, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(190, 205, 225, 0.55)';
+      ctx.fill();
+    }
+  }
+
+  /**
    * 平原建模（《陷阵之志》微缩沙盘风格 · 多样化草甸细节）：
    * 干净透气的主色调草甸底板 + 柔和浅草/三叶草斑块 + 6 种不同形态的低矮草甸图案
    * （高低伴生双草簇、微风斜拂长草、野花草簇、趴地苔草丛、青苔卧石伴生草、双叶幼芽）。
@@ -1390,7 +1806,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const tonePalette = ['#dce4c7', '#d9e2c3', '#dfe7cb'] as const;
     const baseTone = tonePalette[(x * 3 + y * 5 + (h & 1)) % 3]!;
     paintTerrainTop(ctx, x, y, elevation, baseTone, '#34422a22', surface);
-    const seams = boardSeams[y * state.w + x];
+    const seams = boardSeams[y * grid.w + x];
     if (seams) {
       if (!surface) paintSeamBand(ctx, x, y, elevation, seams, 'slope', 0.20, '#b99a584f');
       paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.16, '#91a6683d', false, surface);
@@ -1430,7 +1846,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
 
     // 疏朗分散的 6 种草甸图案：小图约 28%，大图（≥24 格）约 20%，留出充足透气草地留白
-    const bigMap = state.w >= 24 || state.h >= 24;
+    const bigMap = grid.w >= 24 || grid.h >= 24;
     const meadowWave = 0.5 + 0.5 * Math.sin(x * 0.45 + y * 0.35 + Math.cos(x * 0.28 - y * 0.48));
     const threshold = (bigMap ? 14 : 22) + Math.round(meadowWave * 12);
     if ((h % 100) >= threshold) return;
@@ -1533,10 +1949,39 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 采用与暖金丘陵协调的灰黄旱地灌木三色阶块面，包含落地暖影、主灌木冠与伴生副灌木球，
    * 高度介于平原小草与森林乔木之间（约 5~6.5px），一眼可辨是丘陵矮灌木而非森林松树。
    */
-  function drawHighlandShrub(ctx: CanvasRenderingContext2D, cx: number, cy: number, scale = 1, variant = 0): void {
+  /**
+   * 高地灌木（五面体块面）。
+   *
+   * `tone` 是**配色档**（2026-12-02 加）：
+   *   · 缺省 `'grass'` —— 地球的暖黄土色灌木；
+   *   · `'rock'` —— 月面上的**碎石堆**：形状一模一样，只把颜色换成月岩灰。
+   *
+   * 为什么参数化而不是另写一份：环形山要"抄丘陵的形状"（用户定），
+   * 复制一遍代码以后两边就分叉了——改一处会忘另一处。
+   */
+  function drawHighlandShrub(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale = 1,
+    variant = 0,
+    tone: 'grass' | 'rock' = 'grass',
+  ): void {
     const s = scale;
-    // 1. 贴地暖褐投影
-    ctx.fillStyle = '#7a5f3644';
+    const rock = tone === 'rock';
+    const C = {
+      shadow: rock ? '#4a463e44' : '#7a5f3644',
+      back1: rock ? '#a8a49a' : '#a8a378',
+      back2: rock ? '#75716a' : '#757153',
+      trunk: rock ? '#5c584f' : '#6e5a3e',
+      lit: rock ? '#c4c0b6' : '#b5ae80',
+      mid: rock ? '#9b978d' : '#98936a',
+      top: rock ? '#b0aca2' : '#a39e72',
+      dark: rock ? '#6d6961' : '#6d6a4d',
+      edge: rock ? '#d8d4ca99' : '#cac49b99',
+    };
+    // 1. 贴地投影
+    ctx.fillStyle = C.shadow;
     ctx.beginPath();
     ctx.ellipse(cx + 1.0 * s, cy + 0.8 * s, 5.2 * s, 2.3 * s, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -1550,13 +1995,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       [sx - 1.7 * s, sy - 2.6 * s],
       [sx + 0.2 * s, sy - 3.3 * s],
       [sx + 0.3 * s, sy + 0.9 * s],
-    ], '#a8a378');
+    ], C.back1);
     polygon(ctx, [
       [sx + 0.2 * s, sy - 3.3 * s],
       [sx + 2.1 * s, sy - 2.3 * s],
       [sx + 2.8 * s, sy + 0.4 * s],
       [sx + 0.3 * s, sy + 0.9 * s],
-    ], '#757153');
+    ], C.back2);
 
     // 3. 主灌木冠（五面体块面：西北亮冠 + 顶面灰黄过渡 + 西南中调面 + 东南暗部 + 根部小枝干）
     polygon(ctx, [
@@ -1564,28 +2009,28 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       [cx - 0.4 * s, cy - 0.8 * s],
       [cx + 0.6 * s, cy - 0.8 * s],
       [cx + 0.7 * s, cy + 1.1 * s],
-    ], '#6e5a3e');
+    ], C.trunk);
     // 迎光左上冠面
     polygon(ctx, [
       [cx - 3.8 * s, cy + 0.3 * s],
       [cx - 2.7 * s, cy - 3.5 * s],
       [cx - 0.2 * s, cy - 4.9 * s],
       [cx - 0.4 * s, cy - 1.2 * s],
-    ], '#b5ae80');
+    ], C.lit);
     // 正前左中调受光面
     polygon(ctx, [
       [cx - 3.8 * s, cy + 0.3 * s],
       [cx - 0.4 * s, cy - 1.2 * s],
       [cx + 0.2 * s, cy + 1.0 * s],
       [cx - 2.1 * s, cy + 0.9 * s],
-    ], '#98936a');
+    ], C.mid);
     // 顶部与右前过渡冠面
     polygon(ctx, [
       [cx - 0.2 * s, cy - 4.9 * s],
       [cx + 2.2 * s, cy - 3.8 * s],
       [cx + 1.1 * s, cy - 1.0 * s],
       [cx - 0.4 * s, cy - 1.2 * s],
-    ], '#a39e72');
+    ], C.top);
     // 东南背光暗面
     polygon(ctx, [
       [cx + 2.2 * s, cy - 3.8 * s],
@@ -1593,10 +2038,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       [cx + 2.1 * s, cy + 0.9 * s],
       [cx + 0.2 * s, cy + 1.0 * s],
       [cx + 1.1 * s, cy - 1.0 * s],
-    ], '#6d6a4d');
+    ], C.dark);
 
     // 冠顶微亮折棱
-    strokeLine(ctx, [cx - 2.7 * s, cy - 3.5 * s], [cx - 0.2 * s, cy - 4.9 * s], '#cac49b99', 0.75);
+    strokeLine(ctx, [cx - 2.7 * s, cy - 3.5 * s], [cx - 0.2 * s, cy - 4.9 * s], C.edge, 0.75);
   }
 
   function paintHillContours(
@@ -2160,7 +2605,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     // 1. 森林苔原底色（比平原更深沉浓郁的林地绿）
     const floorTones = ['#a8bd86', '#a4ba82', '#acc18a'] as const;
     paintTerrainTop(ctx, x, y, elevation, floorTones[(x + y * 2) % 3]!, '#2b3b2028', surface);
-    const seams = boardSeams[y * state.w + x];
+    const seams = boardSeams[y * grid.w + x];
     if (seams) paintSeamBand(ctx, x, y, elevation, seams, 'woods', 0.22, '#dae2ad68', false, surface);
 
     // 2. 林下苔藓暗斑（将树群底部凝聚成一片林地）
@@ -2499,7 +2944,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.closePath();
     ctx.clip();
 
-    const seams = boardSeams[y * state.w + x];
+    const seams = boardSeams[y * grid.w + x];
     if (terrain === 'shallow' && seams) {
       paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.20, '#58694a43', true);
       paintSeamBand(ctx, x, y, elevation, seams, 'bank', 0.09, '#a7af763a', true);
@@ -2900,11 +3345,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const terrain = at(state, x, y) ?? 'plain';
     const elevation = heightAt(state, x, y);
     const sides = sidesAt(x, y, 1);
-    const seams = terrain === 'hill' ? boardSeams[y * state.w + x] : undefined;
+    const seams = terrain === 'hill' ? boardSeams[y * grid.w + x] : undefined;
     const slopeOn = (side: EdgeSide) => seams?.edges.some(edge => edge.side === side && edge.shared.kind === 'slope');
     const neighborElevation = (nx: number, ny: number): number => {
-      if (nx < 0 || nx >= state.w || ny < 0 || ny >= state.h) return boardFloor;
-      const bz = blackoutHeights.get(ny * state.w + nx);
+      if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) return boardFloor;
+      const bz = blackoutHeights.get(ny * grid.w + nx);
       return bz !== undefined ? bz : heightAt(state, nx, ny);
     };
     for (const { side, dx, dy, opposite } of terrainSides) {
@@ -2912,7 +3357,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const nx = x + dx, ny = y + dy;
       const lower = neighborElevation(nx, ny);
       const neighbor = at(state, nx, ny);
-      const lowerLevels = neighbor ? elevationField?.[ny * state.w + nx] : undefined;
+      const lowerLevels = neighbor ? elevationField?.[ny * grid.w + nx] : undefined;
       if (paintElevationSide(ctx, x, y, terrain, neighbor, side, opposite, elevation, lower, surface?.levels, lowerLevels, dark)) continue;
       if (elevation <= lower || paintHillSkirt(ctx, x, y, lower, side, mesh, dark)) continue;
       const [a, , b] = ELEVATION_EDGES[side];
@@ -2932,6 +3377,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       paintValleyArt(ctx, x, y, elevation, state, surface);
     } else if (terrain === 'marsh') {
       paintMarshArt(ctx, x, y, elevation, state, surface);
+    } else if (terrain === 'regolith') {
+      paintRegolithArt(ctx, x, y, elevation, state, surface);
+    } else if (terrain === 'crater') {
+      paintCraterArt(ctx, x, y, elevation, state, surface);
+    } else if (terrain === 'deck') {
+      paintDeckArt(ctx, x, y, elevation, state, surface);
+    } else if (terrain === 'void') {
+      paintVoidArt(ctx, x, y, elevation);
+    } else if (terrain === 'wreck') {
+      paintWreckArt(ctx, x, y, elevation, state, surface);
     } else if (terrain === 'forest' || terrain === 'mountain') {
       fogDim = dark;
       try {
@@ -3252,7 +3707,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       !state.fog || visible.has(i) ? 1 : view.terrainHidden && view.rememberedTiles.has(i) ? 2 : 0,
     ].join('/')).join(',');
     return JSON.stringify([
-      state.w, state.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me, waterGridInStatic,
+      grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me, waterGridInStatic,
       ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests,
       garrison.map((unit) => [unit, state.unitTypes[unit.type]]),
       ui?.boardView ? [...ui.boardView] : null,
@@ -3332,8 +3787,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return waterCells.length > 0 && waterMotionAllowed(state);
   }
 
-  function waterMotionAllowed(state: GameState): boolean {
-    if (state.w * state.h > 1024) return false;
+  function waterMotionAllowed(_state: GameState): boolean {
+    // 用 `grid`（当前这张图），不是 `state.w`（地球的宽高）——见文件里 `grid` 的说明
+    if (grid.w * grid.h > 1024) return false;
     const win = canvas.ownerDocument.defaultView;
     if (!win || typeof win.requestAnimationFrame !== 'function') return false;
     return uiMotionAllowed(canvas);
@@ -3482,8 +3938,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   ): readonly Point[] {
     const sides = sidesAt(x, y, 1);
     const neighborBase = (nx: number, ny: number): number => {
-      if (nx < 0 || nx >= state.w || ny < 0 || ny >= state.h) return boardFloor;
-      const bz = blackoutHeights.get(ny * state.w + nx);
+      if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) return boardFloor;
+      const bz = blackoutHeights.get(ny * grid.w + nx);
       return bz !== undefined ? bz : heightAt(state, nx, ny);
     };
     ctx.save();
@@ -3712,7 +4168,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     citySymbols = new Map();
     cityBadges.clear();
     const state = view.state;
-    syncCameraVectors(state.w, state.h);
+    grid = boardOf(state, view.board);
+    syncCameraVectors(grid.w, grid.h);
     const resolution = Math.min(2, Math.sqrt(8_000_000 / (scene.w * scene.h)));
     const width = Math.ceil(scene.w * resolution);
     const height = Math.ceil(scene.h * resolution);
@@ -3738,9 +4195,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (view.terrainHidden) {
       const dirs: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
       const front1 = new Set<number>();
-      for (let y = 0; y < state.h; y++) {
-        for (let x = 0; x < state.w; x++) {
-          const idxCell = y * state.w + x;
+      for (let y = 0; y < grid.h; y++) {
+        for (let x = 0; x < grid.w; x++) {
+          const idxCell = y * grid.w + x;
           if (visible.has(idxCell) || view.rememberedTiles.has(idxCell)) continue;
           let nearExplored = false;
           let frontOfVisible = false;
@@ -3748,8 +4205,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           for (const [dx, dy] of dirs) {
             const nx = x + dx;
             const ny = y + dy;
-            if (nx < 0 || nx >= state.w || ny < 0 || ny >= state.h) continue;
-            const ni = ny * state.w + nx;
+            if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) continue;
+            const ni = ny * grid.w + nx;
             if (visible.has(ni) || view.rememberedTiles.has(ni)) {
               nearExplored = true;
               if (visible.has(ni) && myFwd > camForward(nx + 0.5, ny + 0.5) + 0.35) {
@@ -3773,14 +4230,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       // 二级前沿缓降：紧贴一级前景雾格更靠镜头的未知格压至 z=27，避免突然拔起 z=46 裁切单位底部
       for (const idxCell of blackoutHeights.keys()) {
         if (front1.has(idxCell)) continue;
-        const x = idxCell % state.w;
-        const y = Math.floor(idxCell / state.w);
+        const x = idxCell % grid.w;
+        const y = Math.floor(idxCell / grid.w);
         const myFwd = camForward(x + 0.5, y + 0.5);
         for (const [dx, dy] of dirs) {
           const nx = x + dx;
           const ny = y + dy;
-          if (nx < 0 || nx >= state.w || ny < 0 || ny >= state.h) continue;
-          const ni = ny * state.w + nx;
+          if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) continue;
+          const ni = ny * grid.w + nx;
           if (front1.has(ni) && myFwd > camForward(nx + 0.5, ny + 0.5) + 0.35) {
             blackoutHeights.set(idxCell, BLACKOUT_FRONT2_Z);
             blackoutAlphas.set(idxCell, 0.84);
@@ -3792,11 +4249,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     const bedAt = (i: number) => view.terrainHidden && !visible.has(i)
       ? view.rememberedTiles.get(i) ?? 'void'
-      : state.tiles[i]?.terrain;
-    const terrain = view.terrainHidden || state.tiles.some(bridgeAt)
+      : grid.tiles[i]?.terrain;
+    const terrain = view.terrainHidden || grid.tiles.some(bridgeAt)
       ? {
           ...state,
-          tiles: state.tiles.map((tile, i) => {
+          tiles: grid.tiles.map((tile, i) => {
             const bed = bedAt(i) ?? 'void';
             const surface = bed !== 'void' && (!view.terrainHidden || visible.has(i)) && bridgeAt(tile) ? 'bridge' : bed;
             return surface === tile.terrain ? tile : { ...tile, terrain: surface };
@@ -3807,7 +4264,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     waterGridInStatic = useLayerCache && cacheGround && waterMotionAllowed(terrain);
     const marksByCell = new Map<number, Array<{ owner: string }>>();
     for (const m of state.marks ?? []) {
-      const mi = m.y * state.w + m.x;
+      const mi = m.y * grid.w + m.x;
       if (state.fog && !visible.has(mi)) continue;
       const arr = marksByCell.get(mi);
       if (arr) arr.push(m);
@@ -3815,7 +4272,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     const cities = new Map<number, City>();
     for (const city of state.cities) {
-      const known = !view.terrainHidden || cityTiles(city).some(({ x, y }) => visible.has(y * state.w + x));
+      const known = !view.terrainHidden || cityTiles(city).some(({ x, y }) => visible.has(y * grid.w + x));
       const memory = known ? undefined : view.rememberedCities.get(city.id);
       if (!known && !memory) continue;
       const rendered = memory ? { ...city, owner: memory.owner, era: memory.era, ruined: memory.ruined, statsKnown: false as const } : city;
@@ -3828,12 +4285,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           anchor = ct;
         }
       }
-      cities.set(anchor.y * state.w + anchor.x, rendered);
+      cities.set(anchor.y * grid.w + anchor.x, rendered);
     }
     const units = new Map<number, Unit[]>();
     for (const unit of state.units) {
       if (!state.unitTypes[unit.type]) continue;
-      const key = unit.y * state.w + unit.x;
+      const key = unit.y * grid.w + unit.x;
       const group = units.get(key);
       if (group) group.push(unit);
       else units.set(key, [unit]);
@@ -3847,17 +4304,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const tilesOfCity = cityTiles(city);
       let emptyCell: Cell = { x: city.x, y: city.y };
       for (const t of tilesOfCity) {
-        const ti = t.y * state.w + t.x;
+        const ti = t.y * grid.w + t.x;
         cityCellIds.set(ti, city.id);
-        if (!units.has(ti) && emptyCell.x === city.x && emptyCell.y === city.y && units.has(city.y * state.w + city.x)) {
+        if (!units.has(ti) && emptyCell.x === city.x && emptyCell.y === city.y && units.has(city.y * grid.w + city.x)) {
           emptyCell = { x: t.x, y: t.y };
         }
       }
       cityHitCells.set(city.id, { ...emptyCell, cityId: city.id });
     }
 
-    cachedBottom = [project(0, 0, boardFloor), project(state.w, 0, boardFloor),
-      project(state.w, state.h, boardFloor), project(0, state.h, boardFloor)];
+    cachedBottom = [project(0, 0, boardFloor), project(grid.w, 0, boardFloor),
+      project(grid.w, grid.h, boardFloor), project(0, grid.h, boardFloor)];
     if (!useLayerCache) {
       polygon(targetCtx, cachedBottom.map(([bx, by]) => [bx + 4, by + 9]), '#62564424');
       polygon(targetCtx, cachedBottom, '#736953');
@@ -3865,8 +4322,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     // 全 360° 真 3D 透视画家算法排序（按到相机真实欧氏距离从远到近绘制，保证平行边左右侧壁零穿插）
     const orderedCells: Array<{ x: number; y: number; distSq: number }> = [];
-    for (let y = 0; y < state.h; y++) {
-      for (let x = 0; x < state.w; x++) {
+    for (let y = 0; y < grid.h; y++) {
+      for (let x = 0; x < grid.w; x++) {
         orderedCells.push({ x, y, distSq: camDistSq(x + 0.5, y + 0.5) });
       }
     }
@@ -3887,7 +4344,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * 延后之后仍然是画家算法（按脚点距离从远到近），单位之间该遮挡的还遮挡；
      * 城内驻军留在原地，它们是"在城墙之后"，不能被这一层带出来。
      */
-    const garrisons = state.units.filter((unit) => cityCellIds.has(unit.y * state.w + unit.x));
+    const garrisons = state.units.filter((unit) => cityCellIds.has(unit.y * grid.w + unit.x));
     const signature = cacheGround && staticCtx
       ? groundSignature(view, terrain, visible, bedAt, garrisons, ui) : undefined;
     const cached = signature !== undefined && groundCache?.key === signature ? groundCache : undefined;
@@ -3921,19 +4378,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       activeWaterBodies = waterField.bodies;
       if (useLayerCache) {
         for (const { x, y } of orderedCells) {
-          const i = y * state.w + x;
+          const i = y * grid.w + x;
           const cellTerrain = at(terrain, x, y);
           if (cellTerrain === undefined || !isWaterTerrain(cellTerrain) || blackoutHeights.has(i)) continue;
           waterCells.push({
             x, y, terrain: cellTerrain, dark: state.fog && !visible.has(i), meta: waterField.meta[i] ?? defaultWaterMeta,
-            eastEdge: x === state.w - 1, westEdge: x === 0, southEdge: y === state.h - 1, northEdge: y === 0,
+            eastEdge: x === grid.w - 1, westEdge: x === 0, southEdge: y === grid.h - 1, northEdge: y === 0,
           });
           // 格线在水波上方、地形与单位下方，先画进静态前景。
           if (waterGridInStatic) paintWaterGridAndContours(targetCtx, x, y, cellTerrain, terrain);
         }
       }
       for (const { x, y } of orderedCells) {
-        const index = y * state.w + x;
+        const index = y * grid.w + x;
         const blackoutZ = blackoutHeights.get(index);
         if (blackoutZ !== undefined) {
           const top = paintBlackoutMonolith(targetCtx, x, y, blackoutZ, blackoutAlphas.get(index) ?? 0.98, terrain);
@@ -3954,9 +4411,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const cellSides = sidesAt(x, y, 1);
 
         if (isWaterTerrain(cellTerrain)) {
-          const eastEdge = x === state.w - 1;
+          const eastEdge = x === grid.w - 1;
           const westEdge = x === 0;
-          const southEdge = y === state.h - 1;
+          const southEdge = y === grid.h - 1;
           const northEdge = y === 0;
           if (eastEdge && cellSides.east) {
             faces.push({
@@ -4021,8 +4478,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (blackoutHeights.size > 0) {
           const backX = cellSides.east ? x - 1 : cellSides.west ? x + 1 : -1;
           const backY = cellSides.south ? y - 1 : cellSides.north ? y + 1 : -1;
-          const b1 = backX >= 0 && backX < state.w ? blackoutHeights.get(y * state.w + backX) : undefined;
-          const b2 = backY >= 0 && backY < state.h ? blackoutHeights.get(backY * state.w + x) : undefined;
+          const b1 = backX >= 0 && backX < grid.w ? blackoutHeights.get(y * grid.w + backX) : undefined;
+          const b2 = backY >= 0 && backY < grid.h ? blackoutHeights.get(backY * grid.w + x) : undefined;
           if ((b1 !== undefined && b1 > elevation + 8) || (b2 !== undefined && b2 > elevation + 8)) {
             polygon(targetCtx, top, 'rgba(14, 22, 32, 0.16)');
           }
@@ -4146,14 +4603,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           citySymbols.set(city.id, { at, paint: (ctx, selected, target) =>
             paintCity(ctx, city, target, selected, dark, hitCell, false) });
           for (const ct of cityTiles(city)) {
-            cityWalkSurfaces.set(ct.y * state.w + ct.x, {
+            cityWalkSurfaces.set(ct.y * grid.w + ct.x, {
               order: at.order, points: rhombus(ct.x, ct.y, 1, 0.35), x: ct.x, y: ct.y, z: 0.35,
             });
           }
           // 城内驻军统一在 3D 城体之后按从远到近绘制，既不被城墙挡住，也能准确点选每个驻军
           const garrisonUnits: Unit[] = [];
           for (const ct of cityTiles(city)) {
-            const g = units.get(ct.y * state.w + ct.x);
+            const g = units.get(ct.y * grid.w + ct.x);
             if (g) garrisonUnits.push(...g);
           }
           garrisonUnits.sort(
@@ -4182,7 +4639,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     const pendingUnits: Array<{ unit: Unit; key: number }> = [];
     for (const { x, y, distSq } of orderedCells) {
-      const index = y * state.w + x;
+      const index = y * grid.w + x;
       if (blackoutHeights.has(index) || cityCellIds.has(index)) continue;
       const group = units.get(index);
       if (!group) continue;
@@ -4214,16 +4671,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     for (const city of cities.values()) {
       if (city.ruined || city.era < 1 || city.era > 8) continue;
       const cTiles = cityTiles(city);
-      const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * state.w + x)) : cTiles;
+      const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * grid.w + x)) : cTiles;
       if (visTiles.length === 0) continue;
       const team = city.owner ? teams[city.owner] : '#6e6a60';
       const citySides = sidesAt(city.x, city.y, city.size);
       let badgeU = citySides.east ? city.x + city.size * 0.94 : citySides.west ? city.x + city.size * 0.06 : city.x + city.size * 0.5;
       let badgeV = citySides.south ? city.y + city.size * 0.94 : citySides.north ? city.y + city.size * 0.06 : city.y + city.size * 0.5;
       // 若城市仅部分露在浓雾边缘、默认铭牌落点位于未知浓雾下，改挂到离镜头最近的可见城格，避免铭牌悬空浮在暗幕高墙上
-      const checkBx = Math.max(0, Math.min(state.w - 1, Math.floor(badgeU)));
-      const checkBy = Math.max(0, Math.min(state.h - 1, Math.floor(badgeV)));
-      if (state.fog && !visible.has(checkBy * state.w + checkBx)) {
+      const checkBx = Math.max(0, Math.min(grid.w - 1, Math.floor(badgeU)));
+      const checkBy = Math.max(0, Math.min(grid.h - 1, Math.floor(badgeV)));
+      if (state.fog && !visible.has(checkBy * grid.w + checkBx)) {
         let bestTile = visTiles[0]!;
         let bestDist = Infinity;
         for (const vt of visTiles) {

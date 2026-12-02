@@ -17,6 +17,7 @@
  * `kind: 'snapshot'`），就原地站在报 bug 的那一格上，不用自己拼局面。
  */
 
+import { earthW, earthH } from './query.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { seatsOf, type GameState, type MatchConfig, type PlayerId } from './types.ts';
 import type { MatchTimeline } from './timeline.ts';
@@ -88,7 +89,7 @@ export function snapshotHeadline(s: GameState): string {
   const names = seats.map((p) => s.players[p]?.name ?? p).join(' vs ');
   const who = seats.length > 2 ? `${seats.length} 家` : names;
   const now = s.players[s.current]?.name ?? s.current;
-  return `第 ${s.turn} 回合 · ${s.w}×${s.h} · ${who} · 当前 ${now}`;
+  return `第 ${s.turn} 回合 · ${earthW(s)}×${earthH(s)} · ${who} · 当前 ${now}`;
 }
 
 /**

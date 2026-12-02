@@ -1,3 +1,4 @@
+import { earthW, earthH } from '../core/query.ts';
 import { migrateBridges } from '../core/bridges.ts';
 /**
  * 存档层（本机）。
@@ -96,7 +97,7 @@ export function loadMatchCamera(state: GameState): MatchCamera | null {
     const raw = localStorage.getItem(`${scopedKey}:camera`);
     if (!raw) return null;
     const saved = JSON.parse(raw) as MatchCamera & Pick<GameState, 'seed' | 'w' | 'h'>;
-    if (!saved || saved.seed !== state.seed || saved.w !== state.w || saved.h !== state.h) return null;
+    if (!saved || saved.seed !== state.seed || saved.w !== earthW(state) || saved.h !== earthH(state)) return null;
     const { board, zoom, x, y } = saved;
     if (typeof board !== 'string' || !Number.isFinite(zoom) ||
         !Number.isFinite(x) || x < 0 || x > 1 || !Number.isFinite(y) || y < 0 || y > 1) return null;

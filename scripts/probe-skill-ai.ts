@@ -14,6 +14,7 @@
  * 用法：npm run probe:skill-ai
  */
 
+import { boardIdOf } from '../src/core/board.ts';
 import { abilityApi, applyAction } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { SKILL_AI_HINTS } from '../src/core/skill-hooks.ts';
@@ -138,7 +139,7 @@ console.log('\n[3] 射程内没有敌人');
       cheb(king, spot) === 1,
       `距离 ${cheb(king, spot)}`,
     );
-    check('落点能站下卵（规则层的同一套判断）', abilityApi.canStandAt(s, spot.x, spot.y, EGG));
+    check('落点能站下卵（规则层的同一套判断）', abilityApi.canStandAt(s, boardIdOf(king), spot.x, spot.y, EGG));
     check('分数是正的', obj.score > 0, String(obj.score));
 
     /* 真的放一次：这是最硬的一条——AI 提的点必须点得下去 */

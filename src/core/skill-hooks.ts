@@ -1,5 +1,5 @@
 // src/core/skill-hooks.ts
-import type { BoardId, Element, GameState, PlayerId, Unit, UnitTypeDef, SkillDef } from './types.ts';
+import type { BoardId, BoardUnit, Element, GameState, PlayerId, Unit, UnitTypeDef, SkillDef } from './types.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import type { ResourceCost } from './resources.ts';
 
@@ -17,16 +17,43 @@ export interface SkillApi extends AbilityApi {
   recruitCost(s: GameState, owner: PlayerId, def: UnitTypeDef): number;
   recruitResCost(s: GameState, owner: PlayerId, def: UnitTypeDef): ResourceCost;
   sweepDead(s: GameState): void;
+  /**
+   * **溅射结算**：给一个爆心矩形，返回所有该挨溅射的敌人和各自伤害。
+   *
+   * 为什么由规则层给：溅射的几何（覆盖哪几格、2×2 单位算不算中弹）和
+   * 伤害折算（护甲、免疫、阵列）是**一套**东西，扩展自己再写一遍迟早
+   * 出现"红格盖住了他、血没掉"。跨图打击传 `onBoard`，别自己铺格子。
+   */
+  splashVictims(s: GameState, c: {
+    attacker: Unit;
+    rect: { x: number; y: number; n: number };
+    hit: { x: number; y: number };
+    /** 在哪张图上铺；缺省 = 攻击者所在那张 */
+    onBoard?: BoardId;
+    /** 覆盖半径；缺省读兵种的 `splash` */
+    radius?: number;
+    excludeIds?: string[];
+  }): Array<{ unit: Unit; dmg: number }>;
+  /**
+   * **一次打击的伤害**（攻 − 护甲 − 地形那一套，含扩展修正）。
+   *
+   * 打兵、打城都走它——"不要给伤害计算搞出太多路径"（2026-12-02 用户原话）。
+   * `target` 传城的时候，护甲取城自己的，和攻城完全同一条算式。
+   */
+  strikeDamage(s: GameState, attacker: Unit, target: BoardUnit, splash?: boolean): number;
 }
 
 export interface SkillCtx {
   state: GameState;
   /**
-   * **施法者所在那张图**的只读视角。查格子一律用它，别用 `state`：
-   * `state.tiles` 永远是地球的，在月面上选点会选到"地球上同一坐标"。
+   * 施法者在哪张图（2026-12-02：原来是 `view: GameState`，已删）。
+   *
+   * 查格子一律 `api.tileAt(c.board, x, y)`；
+   * `api.tileAt(c.state, ...)` 在地球上恰好对，在月面上选点会选到"地球上同一坐标"，
+   * 而且不报错——所以那一套写法连同 `state` 一起从"查格子"这个用途里拿掉了。
    * 改状态（生成、扣血、写战报）仍然用 `state`。
    */
-  view: GameState;
+  board: BoardId;
   self: Unit;
   skill: any; // 这里建议换成 import type { SkillDef } from './types.ts' 如果 types.ts 定义了的话
   /** 提供给技能引擎工具（比如算伤害、算溅射） */
@@ -134,12 +161,8 @@ export function registerSkillAi(effect: string, hint: SkillAiHint): void {
 
 export interface SkillPreviewCtx {
   state: GameState;
-  /**
-   * **施法者所在那张图**的只读视角。查格子一律用它，别用 `state`：
-   * `state.tiles` 永远是地球的，在月面上选点会选到"地球上同一坐标"。
-   * 改状态（生成、扣血、写战报）仍然用 `state`。
-   */
-  view: GameState;
+  /** 施法者在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `SkillCtx.board`） */
+  board: BoardId;
   self: Unit;
   /** 玩家瞄准的落点或方向格 */
   target: { x: number; y: number };
@@ -169,12 +192,8 @@ export function registerSkillPreview(id: string, previewer: SkillPreviewer): voi
  */
 export type SkillTargetCells = (c: {
   state: GameState;
-  /**
-   * **施法者所在那张图**的只读视角。查格子一律用它，别用 `state`：
-   * `state.tiles` 永远是地球的，在月面上选点会选到"地球上同一坐标"。
-   * 改状态（生成、扣血、写战报）仍然用 `state`。
-   */
-  view: GameState;
+  /** 施法者在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `SkillCtx.board`） */
+  board: BoardId;
   self: Unit;
   skill: any;
 }, api: Pick<AbilityApi, 'canStandAt'>) =>

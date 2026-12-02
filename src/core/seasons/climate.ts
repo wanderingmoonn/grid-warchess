@@ -24,6 +24,7 @@
  * rules → expansions → field → climate → field 会绕成一圈。
  */
 
+import { earthW, earthH, earthTiles } from '../query.ts';
 import type { GameState, Terrain } from '../types.ts';
 
 /* ------------------------------------------------------------------ */
@@ -78,8 +79,8 @@ export const COAST_NAME: Record<Coast, string> = {
 };
 
 function terrainAt(s: GameState, x: number, y: number): Terrain | null {
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return null;
-  const t = s.tiles[y * s.w + x];
+  if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return null;
+  const t = earthTiles(s)[y * earthW(s) + x];
   return t ? t.terrain : null;
 }
 

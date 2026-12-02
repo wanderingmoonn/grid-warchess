@@ -17,6 +17,7 @@
  * 输出：  results/balance-era1.json（每个时代一个文件，便于三个进程并行跑）
  */
 
+import { EARTH } from '../src/core/board.ts';
 import { DEFAULT_SIZE_FOR_ERA } from '../src/ui/setup-panel.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiNextAction } from '../src/core/ai.ts';
 import {
@@ -28,7 +29,7 @@ import {
   idx,
   inBounds,
   recruitCost,
-  tileAt,
+  tileAtOn,
   unitAt,
   unitsOf,
   utype,
@@ -370,7 +371,7 @@ function boardOf(s: GameState): { terrain: string[]; units: string[] } {
     let trow = '';
     let urow = '';
     for (let x = 0; x < s.w; x++) {
-      const t = tileAt(s, x, y);
+      const t = tileAtOn(s, EARTH, x, y);
       trow += t ? (TERRAIN_CH[t.terrain] ?? '?') : '?';
       const u = unitAt(s, x, y);
       urow += u ? (utype(s, u.type).short || '?') : '.';
@@ -411,7 +412,7 @@ function canEverReach(s: GameState, p: PlayerId, foes: City[]): boolean | null {
         const nx = cur.x + dx;
         const ny = cur.y + dy;
         if (!inBounds(s, nx, ny)) continue;
-        const t = tileAt(s, nx, ny);
+        const t = tileAtOn(s, EARTH, nx, ny);
         if (!t) continue;
         // 陆军进不了水（桥面算路）；水军只能待在航道和桥下
         if (waterUnit) {

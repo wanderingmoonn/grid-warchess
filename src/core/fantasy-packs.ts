@@ -28,6 +28,7 @@
  *   召唤物占不了编制却也不能当主力、英雄贵在解锁而不是贵在面板。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import { boardIdOf } from './board.ts';
 import './fantasy-skills.ts';
 import { BURN_MAX_LAYERS, applyFantasySkillBuffHit } from './fantasy-hit.ts';
@@ -41,6 +42,7 @@ import {
   TURN_START,
   auraTargets,
 } from './ability-hooks.ts';
+import type { AbilityApi } from './ability-hooks.ts';
 import type { AbilityDef } from './abilities.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, marksAt } from './marks.ts';
@@ -687,7 +689,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             const nx = c.target.x + dx;
             const ny = c.target.y + dy;
             // 按目标所在那张图判：月球上被击退，不该去查地球那一格站不站得住
-            if (!c.api.canStandAt(c.view, nx, ny, c.target.type)) return;
+            if (!c.api.canStandAt(c.state, boardIdOf(c.target), nx, ny, c.target.type)) return;
             c.target.x = nx;
             c.target.y = ny;
             c.result.pushed = true;
@@ -723,7 +725,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
               if (dx === 0 && dy === 0) break;
               const nx = c.target.x + dx;
               const ny = c.target.y + dy;
-              const tile = c.api.tileAt(c.view, nx, ny);
+              const tile = c.api.tileAt(c.state, boardIdOf(c.target), nx, ny);
               if (!tile) break;
               const water = tile.terrain === 'water' || tile.terrain === 'deep';
               if (water) {
@@ -742,7 +744,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
                 break;
               }
               // 陆地：这一格要能站（没被占、地形可站），否则拉不动
-              if (!c.api.canStandAt(c.view, nx, ny, c.target.type)) break;
+              if (!c.api.canStandAt(c.state, boardIdOf(c.target), nx, ny, c.target.type)) break;
               c.target.x = nx;
               c.target.y = ny;
               pulled += 1;
@@ -1092,8 +1094,8 @@ const FANTASY_ABILITIES: AbilityDef[] = [
                 if (dx === 0 && dy === 0) continue;
                 const x = c.self.x + dx;
                 const y = c.self.y + dy;
-                if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-                const tile = s.tiles[y * s.w + x];
+                if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
+                const tile = earthTiles(s)[y * earthW(s) + x];
                 if (!tile || !LAND_MINE.on!.includes(tile.terrain)) continue;
                 if (tile.cityId) continue; // 城里不埋：那是别人的地板
                 if (marksAt(s, x, y).length > 0) continue; // 一格只放一件
@@ -3243,7 +3245,7 @@ registerSkillEffect('forest-tide', (c) => {
     for (let dx = -radius; dx <= radius; dx += 1) {
       const x = c.self.x + dx;
       const y = c.self.y + dy;
-      const tile = c.api.tileAt(c.view, x, y);
+      const tile = c.api.tileAt(c.state, boardIdOf(c.self), x, y);
       if (!tile) continue;
       if (c.api.distance(c.self, { x, y }) > radius) continue;
       // 水域不动：水不会变成森林。城格与桥面也不动——那两个是"这里有一座城/
@@ -3252,7 +3254,7 @@ registerSkillEffect('forest-tide', (c) => {
       cells.push({ x, y });
     }
   }
-  const changed = c.api.patchTerrain(c.view, cells, 'forest', turns);
+  const changed = c.api.patchTerrain(c.state, boardIdOf(c.self), cells, 'forest', turns);
 
   let buffed = 0;
   for (const u of c.state.units) {
@@ -3364,7 +3366,7 @@ registerSkillEffect('vanish', (c) => {
  * 同距离时取扫描顺序靠前的那个（dy 外层、dx 内层），保证同一局面每次都选同一格。
  */
 function nearestEggSpot(
-  c: { state: GameState; unit: { x: number; y: number }; api: { canStandAt: (s: GameState, x: number, y: number, type: string) => boolean } },
+  c: { state: GameState; unit: Unit; api: Pick<AbilityApi, 'canStandAt'> },
   reach: number,
 ): { x: number; y: number } | null {
   let best: { x: number; y: number } | null = null;
@@ -3383,7 +3385,7 @@ function nearestEggSpot(
       if (cheb === 0) continue;
       const x = c.unit.x + dx;
       const y = c.unit.y + dy;
-      if (!c.api.canStandAt(c.state, x, y, 'dragon-egg')) continue;
+      if (!c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, 'dragon-egg')) continue;
       if (cheb < bestD) {
         bestD = cheb;
         best = { x, y };

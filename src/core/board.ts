@@ -7,11 +7,13 @@
  * 所有坐标换算都写成 `y * s.w + x`。太空扩展要同时有地球、月球、
  * 以及若干座由玩家自己长大的空间站，这个假设必须拆掉。
  *
- * 拆法不是把 369 处 `s.w` 一次全改掉（那是一次无法验证的大爆炸），
- * 而是先把"图"变成一个有名字的东西：
- *   · 地球固定叫 `earth`，它的格**仍然**放在 `s.w / s.h / s.tiles` 里；
+ * 拆法是分批做的（2026-12-02 全部做完，共 1071 处）：先把"图"变成一个有名字的东西，
+ * 再一类一类把读 `s.w / s.h / s.tiles` 的地方换过去。
+ *   · 地球固定叫 `earth`，它的格**仍然**放在 `s.w / s.h / s.tiles` 里
+ *     （因为克隆会让别名分叉，见下）；
  *   · 别的图放在 `s.boards[id]`，由扩展在运行时创建（月球、空间站……）；
- *   · 任何"可能不是地球"的坐标计算，都改走本文件的 `boardOf / idxOn / xyOn`。
+ *   · 任何坐标计算都走 `boardOf / idxOn / xyOn`（吃 board 参数）；
+ *     只处理地球的代码用 `earthW / earthH / earthTiles`（query.ts）。
  *
  * 为什么地球不放进 `boards`：`structuredClone` 会把两份指向同一个数组的
  * 引用克隆成两份独立的副本。`playerView` 每次渲染都要克隆一次 state，
@@ -19,12 +21,21 @@
  * 所以地球保持原样，`boardOf(s, 'earth')` 直接返回 `s` 自己（它天然满足
  * `{ w, h, tiles }`），零拷贝、零别名。
  *
- * ── 迁移契约 ────────────────────────────────────────────
+ * ── 迁移契约（2026-12-02 起，`scripts/lint-boards.ts` 零容忍）─────
  *
- *   · 只处理地球的代码，可以继续用 `s.w / s.tiles`，不需要改；
- *   · 任何拿到 `Unit`、`City`、`Action` 的代码，先问 `boardIdOf(x)`，
- *     再用 `boardOf(s, id)` 取图——**不要假设它在地球**；
+ *   · **不要直接读 `s.w / s.h / s.tiles`**。这三样已经被护栏盯着，
+ *     出现即红（`GameState` 上对应的字段注释也标了"新代码不要直接读"）。
+ *   · 只处理地球 → `earthW(s)` / `earthH(s)` / `earthTiles(s)`。
+ *     名字里就写着"我要地球"，不是靠"碰巧"。
+ *   · 知道是哪张图 → `boardOf(s, boardId)` + `idxOn / xyOn / tileAtOn`。
+ *   · 手里有 `Unit` / `City` → 先 `boardIdOf(x)`，**不要假设它在地球**。
+ *   · 扩展里 → `c.board` + `(board, x, y)`（见 ability-hooks 的接口注释）。
  *   · 默认值只有这里一处（`boardIdOf`），别在业务代码里写 `?? 'earth'`。
+ *
+ * `boardState(s, id)` 会把 state 投影成"只有那一张图"的替身。它是对的，
+ * 但**只许三个出口用**：本文件、`rules.ts`（按单位那张图算选址）、
+ * `main.ts`（建造预览）。别处请用 `boardOf` —— 投影造出来的副本
+ * 一旦被拿去写状态，改动会落在副本上。
  */
 
 import type { BoardId, BoardKind, GameState, Tile } from './types.ts';
@@ -109,19 +120,13 @@ export function xyOn(s: GameState, id: BoardId, i: number): { x: number; y: numb
   return { x: i % w, y: Math.floor(i / w) };
 }
 
-/**
- * 按图取一格（越界返回 null）。
+/*
+ * 取一格的函数（原 `tileOn`）2026-12-02 搬去了 `query.ts` 的 `tileAtOn`。
  *
- * 和 `rules.tileAtOn` 是同一件事，但放在这里是为了**避开循环依赖**：
- * `space/transit.ts` 需要它，而 rules 那条链会绕回扩展（rules → mark-registry
- * → expansions → space-age → silo → transit）。`board.ts` 只依赖 types，
- * 谁都能安全地引它。
+ * 当年在这里另抄一份，是为了绕开 `rules → 扩展 → space → transit` 的循环依赖。
+ * 现在 `query.ts` 只依赖 `types.ts` 和本文件，谁都引得起，两份实现合并成一份。
+ * 老调用点用的是 `tileAtOn`（`rules.ts` 也 re-export 这个名字）。
  */
-export function tileOn(s: GameState, id: BoardId, x: number, y: number): Tile | null {
-  const b = boardOf(s, id);
-  if (x < 0 || y < 0 || x >= b.w || y >= b.h) return null;
-  return b.tiles[y * b.w + x] ?? null;
-}
 
 /**
  * 把一份 state 投影成"只在某一张图上"的视角，给**只读**的几何/规则计算用。

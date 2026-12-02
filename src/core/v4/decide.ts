@@ -18,7 +18,8 @@ import type { BandTask, Decision, TakeoverStage, UpgradeCandidate, V4Memory } fr
 import { unitWorth, upgradedCity } from './world.ts';
 import { cityTiles, effectiveStats, previewAttack, utype } from '../rules.ts';
 import { passable } from '../config.ts';
-import { EARTH, tileOn } from '../board.ts';
+import { EARTH } from '../board.ts';
+import { tileAtOn } from '../query.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
 import type { GameState } from '../types.ts';
 import { v4Env, v4Say } from './env.ts';
@@ -1037,7 +1038,7 @@ export function decide(s: GameState, world: World, mem?: V4Memory): Decision {
      */
     let bank = { ...stand };
     for (let i = 0; i < 6; i += 1) {
-      const t = surfaceTerrain(tileOn(s, EARTH, bank.x, bank.y));
+      const t = surfaceTerrain(tileAtOn(s, EARTH, bank.x, bank.y));
       if (!t || !passable(t)) break;
       if (t !== 'bridge') break;
       bank = { x: bank.x - dir[0], y: bank.y - dir[1] };
@@ -1048,7 +1049,7 @@ export function decide(s: GameState, world: World, mem?: V4Memory): Decision {
      */
     for (let i = 0; i < 2; i += 1) {
       const nb = { x: bank.x - dir[0], y: bank.y - dir[1] };
-      const t = surfaceTerrain(tileOn(s, EARTH, nb.x, nb.y));
+      const t = surfaceTerrain(tileAtOn(s, EARTH, nb.x, nb.y));
       if (!t || !passable(t) || t === 'bridge' || t === 'city') break;
       bank = nb;
     }

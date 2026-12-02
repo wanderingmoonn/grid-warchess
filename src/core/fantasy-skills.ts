@@ -3,7 +3,8 @@ import type { AbilityApi } from './ability-hooks.ts';
 import { boardIdOf } from './board.ts';
 import { canPay, costLabel, missingLabel, payRes } from './resources.ts';
 import { registerSkillEffect, registerSkillTargetCells } from './skill-hooks.ts';
-import type { FallenRecord, GameState, Unit, UnitTypeDef } from './types.ts';
+import type { BoardId, FallenRecord, GameState, Unit, UnitTypeDef } from './types.ts';
+import { unitsOnBoard } from './query.ts';
 
 /**
  * 招魂（暗夜死灵法师）：付这个兵的生产价格，把本回合倒下的一名友军拉回来。
@@ -53,8 +54,7 @@ registerSkillEffect('raise-dead', (c) => {
   }
   // 两格以内（2026-10-31 从"相邻一格"放宽）：混战里贴身的四格基本是满的。
   // 落点按**施法者所在的那张图**找：月球上招魂，不该站起来一个地球单位。
-  const view = c.view;
-  const spot = c.api.freeSpotWithin(view, c.self, pick.type, 2);
+  const spot = c.api.freeSpotWithin(c.state, c.self, pick.type, 2);
   if (!spot) {
     c.result.ok = false;
     c.result.reason = '两格内没有能站起来的空地';
@@ -141,22 +141,24 @@ registerSkillEffect('ascend', (c) => {
 function eggDropCells(
   canStandAt: AbilityApi['canStandAt'],
   s: GameState,
+  board: BoardId,
   self: Unit,
   reach: number,
   blast?: number,
   eggType = 'dragon-egg',
 ): Array<{ x: number; y: number }> {
+  // 按图筛：月面上放的卵不该去砸"地球同坐标"的人
   const foes =
     blast === undefined
       ? []
-      : s.units.filter((u) => u.owner !== self.owner && u.hp > 0);
+      : unitsOnBoard(s, board).filter((u) => u.owner !== self.owner && u.hp > 0);
   const out: Array<{ x: number; y: number }> = [];
   for (let dy = -reach; dy <= reach; dy += 1) {
     for (let dx = -reach; dx <= reach; dx += 1) {
       if (Math.abs(dx) + Math.abs(dy) > reach) continue;
       const x = self.x + dx;
       const y = self.y + dy;
-      if (!canStandAt(s, x, y, eggType)) continue;
+      if (!canStandAt(s, board, x, y, eggType)) continue;
       if (blast !== undefined) {
         const hits = foes.some((f) => Math.abs(f.x - x) + Math.abs(f.y - y) <= blast);
         if (!hits) continue;
@@ -170,9 +172,9 @@ function eggDropCells(
 // 界面：把"能落蛋"的格子高亮出来（选点类技能的统一入口）。
 // 2026-11-10 起不再筛"砸得到人"——点空地也能放蛋，高亮就得跟着放宽，
 // 否则玩家会遇到"这一格能用却没亮"的反向挫败。
-registerSkillTargetCells('dragon-egg', ({ view, self, skill }, api) =>
+registerSkillTargetCells('dragon-egg', ({ state: s, board, self, skill }, api) =>
   // 落点按**施法者那张图**算：月面上放蛋，能点的格子是月球那一片
-  eggDropCells(api.canStandAt, view, self, skill.radius ?? 11, undefined, 'dragon-egg'),
+  eggDropCells(api.canStandAt, s, board, self, skill.radius ?? 11, undefined, 'dragon-egg'),
 );
 
 /**
@@ -200,8 +202,8 @@ registerSkillEffect('dragon-egg', (c) => {
     return;
   }
   // 落点、遮挡、能砸到谁，全都按**施法者那张图**看：月球上放的卵不该去砸地球的人
-  const view = c.view;
-  const foes = view.units.filter((u) => u.owner !== c.self.owner && u.hp > 0);
+  const board = c.board;
+  const foes = unitsOnBoard(c.state, board).filter((u) => u.owner !== c.self.owner && u.hp > 0);
 
   /*
    * 玩家能点的格子 = 射程内放得下蛋的格子，**不要求周围有敌人**（2026-11-10）。
@@ -211,7 +213,7 @@ registerSkillEffect('dragon-egg', (c) => {
    * 不是只能当陨石——所以合法性只看"落得下"，伤害交给下面那一段自己算：
    * 一个都没砸到就写"这一下没砸到人"。
    */
-  const spots = eggDropCells(c.api.canStandAt, view, c.self, reach, undefined, eggType);
+  const spots = eggDropCells(c.api.canStandAt, c.state, c.board, c.self, reach, undefined, eggType);
   if (spots.length === 0) {
     c.result.ok = false;
     c.result.reason = `陨卵只能落在 ${reach} 格内的空地上`;
@@ -238,7 +240,7 @@ registerSkillEffect('dragon-egg', (c) => {
      * 才算"值得放"，而且老录像要能逐字重放（当年就是在"砸得到人"的格子里挑的）。
      * 玩家手动点空地的自由不影响这条。
      */
-    const legal = eggDropCells(c.api.canStandAt, view, c.self, reach, blast, eggType);
+    const legal = eggDropCells(c.api.canStandAt, c.state, c.board, c.self, reach, blast, eggType);
     let bestScore = -1;
     for (const p of legal) {
       let score = 0;
@@ -291,7 +293,7 @@ registerSkillEffect('mitosis', (c) => {
   }
   const spots: Array<{ x: number; y: number }> = [];
   for (const [dx, dy] of DIRS) {
-    if (c.api.canStandAt(c.state, c.self.x + dx, c.self.y + dy, kid)) {
+    if (c.api.canStandAt(c.state, c.board, c.self.x + dx, c.self.y + dy, kid)) {
       spots.push({ x: c.self.x + dx, y: c.self.y + dy });
     }
   }

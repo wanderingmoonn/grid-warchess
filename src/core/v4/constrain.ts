@@ -10,7 +10,8 @@ import { surfaceTerrain } from '../bridges.ts';
  *
  * 所以 v4 先把这个工具做对：**必须做的事不参与打分**。
  */
-import { EARTH, boardIdOf, boardOf, tileOn } from '../board.ts';
+import { EARTH, boardIdOf, boardOf } from '../board.ts';
+import { tileAtOn } from '../query.ts';
 import { passable } from '../config.ts';
 import { attackableTargets, cityCaptureProblem, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildActionFor, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
 import { occupantAt, utype } from '../rules.ts';
@@ -68,8 +69,8 @@ function planTactics(s: GameState, ids: string[], canMove: boolean): SquadTactic
     const spots: Unit[] = [u];
     if (canMove) {
       for (const [k] of reachableTiles(s, u)) {
-        if (k === u.y * s.w + u.x) continue;
-        spots.push({ ...u, x: k % s.w, y: Math.floor(k / s.w), moved: true } as Unit);
+        if (k === u.y * boardOf(s, EARTH).w + u.x) continue;
+        spots.push({ ...u, x: k % boardOf(s, EARTH).w, y: Math.floor(k / boardOf(s, EARTH).w), moved: true } as Unit);
       }
     }
     /* 同一个敌人，这个兵最多能打出多少（多格取最大，不累加） */
@@ -181,7 +182,7 @@ function assemblePoint(s: GameState, world: World, cityId: string): { x: number;
     { x: city.x, y: city.y + dy * 3 },
   ];
   for (const p of cand) {
-    if (p.x < 0 || p.y < 0 || p.x >= s.w || p.y >= s.h) continue;
+    if (p.x < 0 || p.y < 0 || p.x >= boardOf(s, EARTH).w || p.y >= boardOf(s, EARTH).h) continue;
     if (s.units.some((u) => u.x === p.x && u.y === p.y)) continue;
     return p;
   }
@@ -257,7 +258,7 @@ function applySpawnQuota(
   for (const info of world.cities) {
     /* ① 没挨打 → 城格本来就在表里（产兵口是全清的），不用补 */
     if (info.foeEta > 1) continue;
-    const cells = cityTiles(info.city).map((t) => t.y * s.w + t.x);
+    const cells = cityTiles(info.city).map((t) => t.y * boardOf(s, EARTH).w + t.x);
     /*
      * **名额 = 1 格，不是"这一手买得起几个"**（2026-11-27 实测定的）。
      *
@@ -273,7 +274,7 @@ function applySpawnQuota(
 
     /* 挑 want 格：空 → 非战斗 → 战斗；同类按格号 */
     const rankOf = (k: number): number => {
-      const u = occupantAt(s, k % s.w, Math.floor(k / s.w));
+      const u = occupantAt(s, k % boardOf(s, EARTH).w, Math.floor(k / boardOf(s, EARTH).w));
       if (!u || u.owner !== world.me) return u ? 3 : 0;
       return utype(s, u.type).category === 'combat' ? 2 : 1;
     };
@@ -286,7 +287,7 @@ function applySpawnQuota(
     for (const k of pick) {
       keepClear.push(k);
       keepSet.add(k);
-      const u = occupantAt(s, k % s.w, Math.floor(k / s.w));
+      const u = occupantAt(s, k % boardOf(s, EARTH).w, Math.floor(k / boardOf(s, EARTH).w));
       if (u && u.owner === world.me) freed.push(k);
     }
     out.push({ cityId: info.city.id, want, cells: pick, evict: freed });
@@ -327,7 +328,7 @@ function spanChain(
   /** 走到这一格就停（默认一直走到最近的空格） */
   goal?: { x: number; y: number },
 ): number[] {
-  const w = s.w;
+  const w = boardOf(s, EARTH).w;
   const xy = (k: number) => ({ x: k % w, y: Math.floor(k / w) });
   const start = xy(cell);
   type Node = { k: number; prev: Node | null };
@@ -356,7 +357,7 @@ function spanChain(
     for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const x = start.x + ox;
       const y = start.y + oy;
-      if (x < 0 || y < 0 || x >= w || y >= s.h) continue;
+      if (x < 0 || y < 0 || x >= w || y >= boardOf(s, EARTH).h) continue;
       const occ = occupantAt(s, x, y);
       if (!occ || occ.owner !== world.me) continue;
       seedFrom(root, occ);
@@ -465,7 +466,7 @@ function planYield(
   const cityCells = new Set<number>();
   for (const c of world.myCities) {
     const n = c.size ?? 2;
-    for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) cityCells.add((c.y + dy) * s.w + (c.x + dx));
+    for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) cityCells.add((c.y + dy) * boardOf(s, EARTH).w + (c.x + dx));
   }
   const targets = keepClear.filter(
     (k) => (need.spawn && cityCells.has(k)) || (need.exit && !cityCells.has(k)),
@@ -486,19 +487,19 @@ function planYield(
       for (let i = chain.length - 2; i >= 0; i--) {
         const to = chain[i + 1]!;
         const from = chain[i]!;
-        const occ = occupantAt(s, from % s.w, Math.floor(from / s.w));
+        const occ = occupantAt(s, from % boardOf(s, EARTH).w, Math.floor(from / boardOf(s, EARTH).w));
         const u = occ && occ.owner === world.me ? occ : undefined;
         if (!u || usedU0.has(u.id) || usedC0.has(to)) continue;
         usedU0.add(u.id);
         usedC0.add(to);
-        out0.push({ unitId: u.id, x: to % s.w, y: Math.floor(to / s.w) });
+        out0.push({ unitId: u.id, x: to % boardOf(s, EARTH).w, y: Math.floor(to / boardOf(s, EARTH).w) });
       }
     }
     return out0;
   }
 
   if (targets.length === 0) return [];
-  const N = s.w * s.h;
+  const N = boardOf(s, EARTH).w * boardOf(s, EARTH).h;
 
   /*
    * ② 播种：**所有能站的空格**都是种子（距离 0）。
@@ -509,9 +510,9 @@ function planYield(
    */
   const seeds: number[] = [];
   for (let k = 0; k < N; k++) {
-    const t = s.tiles[k];
+    const t = boardOf(s, EARTH).tiles[k];
     if (!t || t.terrain === 'city') continue;
-    if (s.units.some((u) => u.y * s.w + u.x === k)) continue;
+    if (s.units.some((u) => u.y * boardOf(s, EARTH).w + u.x === k)) continue;
     if (!passable(surfaceTerrain(t))) continue;
     seeds.push(k);
   }
@@ -560,7 +561,7 @@ function planYield(
      * **桥不算占位者**：桥和兵可以同格（引擎 `blockedAnchor` 对桥返回 false），
      * 把桥当成"要挪开的人"会白派一条永远被拒的 MOVE（W4，2026-11-26）。
      */
-    const occupant = occupantAt(s, cell % s.w, Math.floor(cell / s.w));
+    const occupant = occupantAt(s, cell % boardOf(s, EARTH).w, Math.floor(cell / boardOf(s, EARTH).w));
     const blocker = occupant && occupant.owner === world.me ? occupant : undefined;
     if (!blocker || usedUnits.has(blocker.id) || passing.has(blocker.id)) continue;
 
@@ -611,12 +612,12 @@ function planYield(
     for (let i = chain.length - 1; i >= 0; i--) {
       const to = chain[i]!;
       const from = i === 0 ? cell : chain[i - 1]!;
-      const nu = occupantAt(s, from % s.w, Math.floor(from / s.w));
+      const nu = occupantAt(s, from % boardOf(s, EARTH).w, Math.floor(from / boardOf(s, EARTH).w));
       const u = nu && nu.owner === world.me ? nu : undefined;
       if (!u || usedUnits.has(u.id) || usedCells.has(to)) continue;
       usedUnits.add(u.id);
       usedCells.add(to);
-      out.push({ unitId: u.id, x: to % s.w, y: Math.floor(to / s.w) });
+      out.push({ unitId: u.id, x: to % boardOf(s, EARTH).w, y: Math.floor(to / boardOf(s, EARTH).w) });
     }
   }
   return out;
@@ -672,7 +673,7 @@ function planTransit(
    */
   const spawnCells = new Set<number>();
   for (const c of world.myCities) {
-    for (const t of cityTiles(c)) spawnCells.add(t.y * s.w + t.x);
+    for (const t of cityTiles(c)) spawnCells.add(t.y * boardOf(s, EARTH).w + t.x);
   }
 
   /* 目的地：接管废墟时就是废墟格；否则跟"正在往外走的队"走 */
@@ -697,7 +698,7 @@ function planTransit(
   if (dests.length === 0) return out;
 
   for (const u of blockers) {
-    if (!spawnCells.has(u.y * s.w + u.x)) continue; /* 窄道/城圈交给搬迁链（见上） */
+    if (!spawnCells.has(u.y * boardOf(s, EARTH).w + u.x)) continue; /* 窄道/城圈交给搬迁链（见上） */
     /*
      * 多城分兵时挑**离自己最近**的那支（`marchTurns`，不是直线距离）。
      * 这不是新口径：`planMains` 的"剩下的人补到最近的那座城"用的就是这一条
@@ -895,14 +896,14 @@ function planColumns(
    * 于是"离目标更近"的比较全失效，兵会绕着障碍打转（S-011 实测：全队漂到西北角）。
    */
   const snap = (p: { x: number; y: number }): { x: number; y: number } => {
-    if (passable(surfaceTerrain(s.tiles[p.y * s.w + p.x]) ?? 'wall')) return p;
+    if (passable(surfaceTerrain(boardOf(s, EARTH).tiles[p.y * boardOf(s, EARTH).w + p.x]) ?? 'wall')) return p;
     for (let r = 1; r <= 2; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           const x = p.x + dx;
           const y = p.y + dy;
-          if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-          if (passable(surfaceTerrain(s.tiles[y * s.w + x]) ?? 'wall')) return { x, y };
+          if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+          if (passable(surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) ?? 'wall')) return { x, y };
         }
       }
     }
@@ -988,7 +989,7 @@ function planEconPosts(
    * ① 已经站人的格先算被占：**脚下的格就是他的岗**。
    *    不先占的话，两个同产出的人会互相"看见对方的格更肥"（其实同分），来回换。
    */
-  for (const u of econ) claimed.add(u.y * s.w + u.x);
+  for (const u of econ) claimed.add(u.y * boardOf(s, EARTH).w + u.x);
 
   /*
    * ② **按出生顺序配岗：先出生的去远的，后出生的拿近的。**
@@ -1068,11 +1069,11 @@ function planEconPosts(
     /* 候选岗：同城同兵种，取"离城最近"的前 N+2 个（留两个余量给配对挑） */
     const cands = usable
       .filter((p) => p.type === type && p.cityId === cityId)
-      .sort((a, b) => a.turns - b.turns || (a.y * s.w + a.x) - (b.y * s.w + b.x))
+      .sort((a, b) => a.turns - b.turns || (a.y * boardOf(s, EARTH).w + a.x) - (b.y * boardOf(s, EARTH).w + b.x))
       .slice(0, units.length);
     if (cands.length === 0) {
       for (const u of units) {
-        if (!keepSet.has(u.y * s.w + u.x)) posts[u.id] = { x: u.x, y: u.y };
+        if (!keepSet.has(u.y * boardOf(s, EARTH).w + u.x)) posts[u.id] = { x: u.x, y: u.y };
       }
       continue;
     }
@@ -1081,7 +1082,7 @@ function planEconPosts(
     const fields = cands.map((p) => world.stepsFrom({ x: p.x, y: p.y }));
     const pairs: Array<{ u: Unit; i: number; d: number }> = [];
     for (const u of units) {
-      const here = u.y * s.w + u.x;
+      const here = u.y * boardOf(s, EARTH).w + u.x;
       for (let i = 0; i < cands.length; i++) {
         const d = fields[i]![here] ?? Infinity;
         if (Number.isFinite(d)) pairs.push({ u, i, d });
@@ -1098,12 +1099,12 @@ function planEconPosts(
       takenPost.add(pr.i);
       const p = cands[pr.i]!;
       posts[pr.u.id] = { x: p.x, y: p.y };
-      claimed.add(p.y * s.w + p.x);
+      claimed.add(p.y * boardOf(s, EARTH).w + p.x);
     }
     /* 一个岗都到不了的：原地不动（交给后面的"换空岗"兜底） */
     for (const u of units) {
       if (assigned.has(u.id) || posts[u.id]) continue;
-      if (!keepSet.has(u.y * s.w + u.x)) posts[u.id] = { x: u.x, y: u.y };
+      if (!keepSet.has(u.y * boardOf(s, EARTH).w + u.x)) posts[u.id] = { x: u.x, y: u.y };
     }
 
     /*
@@ -1137,8 +1138,8 @@ function planEconPosts(
      * ════════════════════════════════════════════════════════════════
      */
     const holeCells = cands
-      .filter((p) => !s.units.some((v) => v.y * s.w + v.x === p.y * s.w + p.x))
-      .map((p) => p.y * s.w + p.x);
+      .filter((p) => !s.units.some((v) => v.y * boardOf(s, EARTH).w + v.x === p.y * boardOf(s, EARTH).w + p.x))
+      .map((p) => p.y * boardOf(s, EARTH).w + p.x);
     if (holeCells.length > 0) {
       /* 唯一的场：多源（所有洞）、穿过人群、带前驱 */
       const flow = world.field(holeCells, { through: 'units', prev: true });
@@ -1155,14 +1156,14 @@ function planEconPosts(
        */
       const chains: Array<{ u: Unit; from: number; cells: number[] }> = [];
       for (const u of queued) {
-        const from0 = u.y * s.w + u.x;
+        const from0 = u.y * boardOf(s, EARTH).w + u.x;
         /* 这一手走得动吗？走得动就自己走，不建链 */
         const own = world.stepsFrom(posts[u.id]!);
         const here = own[from0] ?? Infinity;
         let canWalk = false;
         for (const [k] of reachableTiles(s, u)) {
-          const x = k % s.w;
-          const y = (k - x) / s.w;
+          const x = k % boardOf(s, EARTH).w;
+          const y = (k - x) / boardOf(s, EARTH).w;
           if (s.units.some((v) => v.id !== u.id && v.x === x && v.y === y)) continue;
           if ((own[k] ?? Infinity) < here) {
             canWalk = true;
@@ -1180,7 +1181,7 @@ function planEconPosts(
           if (p < 0) break;
           cells.push(p);
           k = p;
-          if (!s.units.some((v) => v.y * s.w + v.x === k)) {
+          if (!s.units.some((v) => v.y * boardOf(s, EARTH).w + v.x === k)) {
             sink = true;
             break;
           }
@@ -1210,7 +1211,7 @@ function planEconPosts(
             break;
           }
           const isSink = idx === ch.cells.length - 1;
-          const occ = s.units.find((v) => v.y * s.w + v.x === cell);
+          const occ = s.units.find((v) => v.y * boardOf(s, EARTH).w + v.x === cell);
           if (isSink) {
             if (occ) {
               ok = false;
@@ -1237,15 +1238,15 @@ function planEconPosts(
         /* 执行：从洞那一端往人这一端递补 */
         for (let idx = ch.cells.length - 1; idx >= 1; idx--) {
           const to = ch.cells[idx]!;
-          const mover = s.units.find((v) => v.y * s.w + v.x === ch.cells[idx - 1]!);
+          const mover = s.units.find((v) => v.y * boardOf(s, EARTH).w + v.x === ch.cells[idx - 1]!);
           if (!mover || mover.owner !== world.me) continue;
-          posts[mover.id] = { x: to % s.w, y: Math.floor(to / s.w) };
+          posts[mover.id] = { x: to % boardOf(s, EARTH).w, y: Math.floor(to / boardOf(s, EARTH).w) };
           movedUnits.add(mover.id);
         }
         /* 最后是这个兵自己走进链头 */
         posts[ch.u.id] = {
-          x: ch.cells[0]! % s.w,
-          y: Math.floor(ch.cells[0]! / s.w),
+          x: ch.cells[0]! % boardOf(s, EARTH).w,
+          y: Math.floor(ch.cells[0]! / boardOf(s, EARTH).w),
         };
         movedUnits.add(ch.u.id);
         for (const cell of ch.cells) usedCells.add(cell);
@@ -1265,9 +1266,9 @@ function planEconPosts(
   const gold = s.players[world.me]?.gold ?? 0;
   let next: { type: string; x: number; y: number } | undefined;
   for (const p of usable) {
-    const k = p.y * s.w + p.x;
+    const k = p.y * boardOf(s, EARTH).w + p.x;
     if (claimed.has(k)) continue;
-    if (s.units.some((v) => v.y * s.w + v.x === k)) continue;
+    if (s.units.some((v) => v.y * boardOf(s, EARTH).w + v.x === k)) continue;
     if (p.gold > gold) continue; /* 买不起就跳过，换下一个岗 */
     if (!next) {
       next = { type: p.type, x: p.x, y: p.y };
@@ -1291,7 +1292,7 @@ function planEconPosts(
     .map((u) => {
       const p = posts[u.id];
       if (!p) return { id: u.id, d: Infinity };
-      const d = p.x === u.x && p.y === u.y ? 0 : (world.stepsFrom(p)[u.y * s.w + u.x] ?? Infinity);
+      const d = p.x === u.x && p.y === u.y ? 0 : (world.stepsFrom(p)[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity);
       return { id: u.id, d };
     })
     .sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1))
@@ -1316,7 +1317,7 @@ function interceptAt(
     (a, b) => world.marchTurns(a, city) - world.marchTurns(b, city) || (a.id < b.id ? -1 : 1),
   )[0];
   if (!foe) return undefined;
-  const cityCells = new Set(cityTiles(city).map((p) => p.y * s.w + p.x));
+  const cityCells = new Set(cityTiles(city).map((p) => p.y * boardOf(s, EARTH).w + p.x));
   const cands = [
     { x: foe.x + 1, y: foe.y },
     { x: foe.x - 1, y: foe.y },
@@ -1326,10 +1327,10 @@ function interceptAt(
     (p) =>
       p.x >= 0 &&
       p.y >= 0 &&
-      p.x < s.w &&
-      p.y < s.h &&
-      !cityCells.has(p.y * s.w + p.x) &&
-      passable(surfaceTerrain(s.tiles[p.y * s.w + p.x]) ?? 'water') &&
+      p.x < boardOf(s, EARTH).w &&
+      p.y < boardOf(s, EARTH).h &&
+      !cityCells.has(p.y * boardOf(s, EARTH).w + p.x) &&
+      passable(surfaceTerrain(boardOf(s, EARTH).tiles[p.y * boardOf(s, EARTH).w + p.x]) ?? 'water') &&
       !s.units.some((u) => u.x === p.x && u.y === p.y),
   );
   if (cands.length === 0) return undefined;
@@ -1558,7 +1559,7 @@ function planMarch(
     /* 这一队所在的图（多图下别拿地球的格表去查月球的兵） */
     const tiles = boardOf(s, boardIdOf(units[0]!)).tiles;
     const toBase = world.stepsFrom(base);
-    const axisOf = (u: Unit): number => toBase[u.y * s.w + u.x] ?? Infinity;
+    const axisOf = (u: Unit): number => toBase[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
     const pending = units.filter((u) => axisOf(u) > 0);
     if (pending.length === 0) continue;
 
@@ -1583,7 +1584,7 @@ function planMarch(
      * 只看终点附近的宽度测不到——城门口是开阔的，窄的是半路上的桥。
      */
     let narrow = world.corridorWidth({ x: front.x, y: front.y }, base) <= 2;
-    for (let k = front.y * s.w + front.x, guard = 0; !narrow && guard < 40; guard += 1) {
+    for (let k = front.y * boardOf(s, EARTH).w + front.x, guard = 0; !narrow && guard < 40; guard += 1) {
       if (surfaceTerrain(tiles[k]) === 'bridge') {
         narrow = true;
         break;
@@ -1591,13 +1592,13 @@ function planMarch(
       if ((toBase[k] ?? 0) <= 0) break;
       let next = k;
       let bestD = toBase[k] ?? Infinity;
-      const x0 = k % s.w;
-      const y0 = (k - x0) / s.w;
+      const x0 = k % boardOf(s, EARTH).w;
+      const y0 = (k - x0) / boardOf(s, EARTH).w;
       for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const nx = x0 + ox;
         const ny = y0 + oy;
-        if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
-        const nk = ny * s.w + nx;
+        if (nx < 0 || ny < 0 || nx >= boardOf(s, EARTH).w || ny >= boardOf(s, EARTH).h) continue;
+        const nk = ny * boardOf(s, EARTH).w + nx;
         const d = toBase[nk] ?? Infinity;
         if (d < bestD) {
           bestD = d;
@@ -1630,17 +1631,17 @@ function planMarch(
      */
     const engaged = units.some((u) => {
       const t = threatTiles(s, u);
-      return world.foeCombat.some((f) => t.has(f.y * s.w + f.x));
+      return world.foeCombat.some((f) => t.has(f.y * boardOf(s, EARTH).w + f.x));
     });
     if (engaged) {
       /* 接敌：各自找最靠近敌人的位置，不排阵型 */
       const usedF = new Set<number>();
       for (const u of [...pending].sort((a, b) => axisOf(a) - axisOf(b) || (a.id < b.id ? -1 : 1))) {
-        const here = toBase[u.y * s.w + u.x] ?? Infinity;
+        const here = toBase[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
         let best: number | null = null;
         let bestD = here;
         for (const [k] of reachableTiles(s, u)) {
-          if (s.units.some((v) => v.id !== u.id && v.y * s.w + v.x === k)) continue;
+          if (s.units.some((v) => v.id !== u.id && v.y * boardOf(s, EARTH).w + v.x === k)) continue;
           if (usedF.has(k)) continue;
           const d = toBase[k] ?? Infinity;
           if (d < bestD) {
@@ -1649,7 +1650,7 @@ function planMarch(
           }
         }
         if (best === null) continue;
-        out[u.id] = { x: best % s.w, y: Math.floor(best / s.w) };
+        out[u.id] = { x: best % boardOf(s, EARTH).w, y: Math.floor(best / boardOf(s, EARTH).w) };
         usedF.add(best);
         order.push(u.id);
       }
@@ -1715,13 +1716,13 @@ function planMarch(
             if (Math.abs(ox) + Math.abs(oy) !== r) continue;
             const x = aim.x + ox;
             const y = aim.y + oy;
-            if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-            const k = y * s.w + x;
+            if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+            const k = y * boardOf(s, EARTH).w + x;
             if (used.has(k)) continue;
             const t = tiles[k];
             if (!t || !passable(surfaceTerrain(t)) || t.terrain === 'city') continue;
             /* 敌人占着的格不能当阵位（那是要打的地方，不是要站的地方） */
-            if (s.units.some((v) => v.owner !== world.me && v.y * s.w + v.x === k)) continue;
+            if (s.units.some((v) => v.owner !== world.me && v.y * boardOf(s, EARTH).w + v.x === k)) continue;
             slots.push(k);
             if (slots.length >= n) break;
           }
@@ -1747,12 +1748,12 @@ function planMarch(
         const u = rowSorted[idx]!;
         const slot = slotSorted[idx]!;
         used.add(slot);
-        const field = world.stepsFrom({ x: slot % s.w, y: Math.floor(slot / s.w) });
-        const here = field[u.y * s.w + u.x] ?? Infinity;
+        const field = world.stepsFrom({ x: slot % boardOf(s, EARTH).w, y: Math.floor(slot / boardOf(s, EARTH).w) });
+        const here = field[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
         let best: number | null = null;
         let bestD = here;
         for (const [k] of reachableTiles(s, u)) {
-          if (s.units.some((v) => v.id !== u.id && v.y * s.w + v.x === k)) continue;
+          if (s.units.some((v) => v.id !== u.id && v.y * boardOf(s, EARTH).w + v.x === k)) continue;
           if (taken.has(k)) continue;
           const d = field[k] ?? Infinity;
           if (d < bestD) {
@@ -1761,7 +1762,7 @@ function planMarch(
           }
         }
         if (best === null) continue;
-        out[u.id] = { x: best % s.w, y: Math.floor(best / s.w) };
+        out[u.id] = { x: best % boardOf(s, EARTH).w, y: Math.floor(best / boardOf(s, EARTH).w) };
         taken.add(best);
         order.push(u.id);
       }
@@ -1842,8 +1843,8 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
       ] as const) {
         const x = cx + ox;
         const y = cy + oy;
-        if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-        const k = y * s.w + x;
+        if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+        const k = y * boardOf(s, EARTH).w + x;
         if (!keepSet.has(k)) {
           keepClear.push(k);
           keepSet.add(k);
@@ -1920,7 +1921,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * 允许它站在桥上继续走；其余（守家的、让位的、散兵）照旧驱离。
    * 只对**桥面**放宽，城格（产兵口）不动——堵产兵口是真的不出兵。
    */
-  const onBridge = (u: Unit): boolean => surfaceTerrain(tileOn(s, boardIdOf(u), u.x, u.y)) === 'bridge';
+  const onBridge = (u: Unit): boolean => surfaceTerrain(tileAtOn(s, boardIdOf(u), u.x, u.y)) === 'bridge';
   /*
    * **桥面和桥头都算"在过桥"**（W4-4d-3，2026-11-26）。
    *
@@ -1931,7 +1932,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
   const nearBridge = (u: Unit): boolean => {
     const b = boardIdOf(u);
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      if (surfaceTerrain(tileOn(s, b, u.x + dx, u.y + dy)) === 'bridge') return true;
+      if (surfaceTerrain(tileAtOn(s, b, u.x + dx, u.y + dy)) === 'bridge') return true;
     }
     return false;
   };
@@ -1944,7 +1945,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * 把工兵也算进"挡路的人"，搬迁计划会把它们挪到旁边去。
    */
   const blockers = [...world.myCombat, ...world.myBuilders].filter(
-    (u) => keepSet.has(u.y * s.w + u.x) && !passing(u),
+    (u) => keepSet.has(u.y * boardOf(s, EARTH).w + u.x) && !passing(u),
   );
   /*
    * **桥面上的人一律有任务**（W4-4d-3，2026-11-26）。
@@ -2052,8 +2053,8 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         for (let dx = -1; dx <= n; dx += 1) {
           const x = city.x + dx;
           const y = city.y + dy;
-          if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-          const tile = s.tiles[y * s.w + x];
+          if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+          const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
           if (!tile || !passable(surfaceTerrain(tile))) continue;
           /*
            * **"城格"要按 `cityId` 判，不能按地形判**（2026-11-27 踩的）：
@@ -2062,7 +2063,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
            */
           if (tile.cityId !== null) continue;
           const d = Math.abs(x - center.x) + Math.abs(y - center.y);
-          const k = y * s.w + x;
+          const k = y * boardOf(s, EARTH).w + x;
           if (d < bestD || (d === bestD && k < bestK)) {
             bestD = d;
             bestK = k;
@@ -2089,7 +2090,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
       const field = world.stepsFrom(center);
       const pick = rest.filter((u) => !cityCaptureProblem(s, u, city)).sort(
         (a, b) =>
-          (field[a.y * s.w + a.x] ?? Infinity) - (field[b.y * s.w + b.x] ?? Infinity) ||
+          (field[a.y * boardOf(s, EARTH).w + a.x] ?? Infinity) - (field[b.y * boardOf(s, EARTH).w + b.x] ?? Infinity) ||
           (a.id < b.id ? -1 : 1),
       )[0];
       captureId = rebuildActionFor(s, city)?.unitId ?? pick?.id;
@@ -2653,7 +2654,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         const dy = foe ? Math.sign(foe.y - cy) : 0;
         const far = { x: cx + dx * 2, y: cy + dy * 2 };
         const near = { x: cx + dx, y: cy + dy };
-        const okFar = passable(surfaceTerrain(tileOn(s, EARTH, far.x, far.y)) ?? 'water');
+        const okFar = passable(surfaceTerrain(tileAtOn(s, EARTH, far.x, far.y)) ?? 'water');
         const at = foe && okFar ? far : foe ? near : undefined;
         squads.push({
           id: 'guard',
@@ -3011,21 +3012,21 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
     const stand = decision.bridge.stand;
     const chain: number[] = [];
     if (builder) {
-      chain.push(stand.y * s.w + stand.x);
+      chain.push(stand.y * boardOf(s, EARTH).w + stand.x);
       const field0 = world.stepsFrom(stand);
       /* 从桥头出发，找"离桥头最近的自己人"当第一个要挪的人 */
       let first: Unit | undefined;
       let bestD = Infinity;
       for (const u of s.units) {
         if (u.owner !== world.me) continue;
-        const d = field0[u.y * s.w + u.x] ?? Infinity;
+        const d = field0[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
         if (d < bestD && !(u.x === stand.x && u.y === stand.y)) {
           bestD = d;
           first = u;
         }
       }
       if (first) {
-        const tail = spanChain(s, world, first.y * s.w + first.x, builder);
+        const tail = spanChain(s, world, first.y * boardOf(s, EARTH).w + first.x, builder);
         if (tail.length > 0) chain.push(...tail);
       }
       /*
@@ -3045,13 +3046,13 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
       const head = first ?? builder;
       if (head) {
         const seenK = new Set<number>(chain);
-        let front = head.y * s.w + head.x;
+        let front = head.y * boardOf(s, EARTH).w + head.x;
         for (let step = 0; step < 2; step += 1) {
           let prevU: Unit | undefined;
           let bestD2 = Infinity;
           for (const u of s.units) {
             if (u.owner !== world.me) continue;
-            const k = u.y * s.w + u.x;
+            const k = u.y * boardOf(s, EARTH).w + u.x;
             if (seenK.has(k)) continue;
             /* 这个兵能不能一步站到链头 */
             if (!reachableTiles(s, u).has(front)) continue;
@@ -3062,7 +3063,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
             }
           }
           if (!prevU) break;
-          const k = prevU.y * s.w + prevU.x;
+          const k = prevU.y * boardOf(s, EARTH).w + prevU.x;
           seenK.add(k);
           chain.unshift(k);
           front = k;
@@ -3092,7 +3093,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
           ? `left=${horizon.left}（看到第 ${s.turn + horizon.left} 手，编队 ${horizon.n}人）`
           : `left=${horizon.left}（看到第 ${s.turn + horizon.left} 手，地图 ${horizon.steps}步/${horizon.move}速）`;
     console.error(
-      `[horizon] ${s.w}x${s.h} 城距=${Number.isFinite(md) ? md : '-'}(曼)/${Number.isFinite(ms) ? ms : '-'}(步) ${t} 决定=${decision.kind}`,
+      `[horizon] ${boardOf(s, EARTH).w}x${boardOf(s, EARTH).h} 城距=${Number.isFinite(md) ? md : '-'}(曼)/${Number.isFinite(ms) ? ms : '-'}(步) ${t} 决定=${decision.kind}`,
     );
   }
   /*
@@ -3374,6 +3375,6 @@ export function taskOf(con: Constraints, unit: Unit): Squad | undefined {
 export function blockers(s: GameState, con: Constraints, world: World): Unit[] {
   const keep = new Set(con.keepClear);
   return s.units.filter(
-    (u) => u.owner === world.me && keep.has(u.y * s.w + u.x) && utype(s, u.type).category !== undefined,
+    (u) => u.owner === world.me && keep.has(u.y * boardOf(s, EARTH).w + u.x) && utype(s, u.type).category !== undefined,
   );
 }

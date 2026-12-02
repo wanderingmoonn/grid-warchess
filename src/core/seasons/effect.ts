@@ -32,6 +32,7 @@
  * 改成每单位固定几金：廉价单位交起来心疼，高级单位几乎无感。
  * 这正是"高时代经济更能扛天气"该有的样子。
  */
+import { earthW, earthTiles } from '../query.ts';
 import {
   distToLandOf,
   isWaterTerrain,
@@ -208,7 +209,7 @@ export function weatherEffect(d: WeatherDrivers): ClimateEffect {
 
 /** 这一格的五个驱动（面板、判效、调参都用它） */
 export function driversAt(s: GameState, x: number, y: number): WeatherDrivers {
-  const tile = s.tiles[y * s.w + x];
+  const tile = earthTiles(s)[y * earthW(s) + x];
   const water = isWaterTerrain(tile?.terrain);
   const sat = satEffAt(s, x, y);
   const wet = wetAt(s, x, y);

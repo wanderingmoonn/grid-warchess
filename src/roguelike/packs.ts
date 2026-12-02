@@ -217,11 +217,7 @@ export const PACK_PLANS: Record<string, PackPlan> = {
   },
   'space-age': {
     kind: 'system',
-    reason: '需要月球图与发射井；肉鸽是地面战场',
-  },
-  'space-war': {
-    kind: 'system',
-    reason: '需要星图/空间站；依赖太空时代',
+    reason: '需要月球图与星图；肉鸽是地面战场',
   },
   'city-works': {
     kind: 'system',

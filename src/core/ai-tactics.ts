@@ -1,6 +1,8 @@
 /** Tactical estimates use the same movement and damage rules as the game. */
 import { activeExpansions } from './expansions.ts';
-import { canStrike, computeDamage, distance, effectiveRange, effectiveRangeAgainst, idx, inBounds, reachableTiles, underConstruction, utype, xyOf } from './rules.ts';
+import { canStrike, computeDamage, distance, effectiveRange, effectiveRangeAgainst, reachableTiles, underConstruction, utype } from './rules.ts';
+import { boardOf, EARTH } from './board.ts';
+import { idxOn, inBoundsOn, xyOn } from './query.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 
 export function economicYield(def: UnitTypeDef): number {
@@ -53,9 +55,9 @@ interface FiringOrigins { stationary?: Unit; nearest?: Unit; stacked?: Unit; mar
 
 /** Each enemy contributes once per square. Mountains, rivers, flight and range apply. */
 export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
-  const grid: Array<Map<string, FiringOrigins>> = Array.from({ length: s.w * s.h }, () => new Map());
+  const grid: Array<Map<string, FiringOrigins>> = Array.from({ length: boardOf(s, EARTH).w * boardOf(s, EARTH).h }, () => new Map());
   const targetedRange = activeExpansions(s).some(e => e.hooks.modifyRangeAgainst);
-  const terrainTiles = [...new Map(s.tiles.map(t => [t.terrain,t])).values()];
+  const terrainTiles = [...new Map(boardOf(s, EARTH).tiles.map(t => [t.terrain,t])).values()];
   /** 能开火的敌人：`soon()` 要用同一批人，别在两处各筛一遍 */
   const shooters: Unit[] = [];
   for (const enemy of s.units) {
@@ -64,19 +66,19 @@ export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
     if ((def.atk + (def.magicAtk ?? 0)) <= 0) continue;
     shooters.push(enemy);
     const refreshed = { ...enemy, moved: false, acted: false };
-    const positions = [idx(s, enemy.x, enemy.y), ...reachableTiles(s, refreshed).keys()];
+    const positions = [idxOn(s, EARTH, enemy.x, enemy.y), ...reachableTiles(s, refreshed).keys()];
     for (const position of positions) {
-      const at = xyOf(s, position);
-      const projected = { ...refreshed, ...at, moved: position !== idx(s, enemy.x, enemy.y) };
+      const at = xyOn(s, EARTH, position);
+      const projected = { ...refreshed, ...at, moved: position !== idxOn(s, EARTH, enemy.x, enemy.y) };
       const ranges = targetedRange ? new Map(terrainTiles.map(t => [t.terrain,effectiveRangeAgainst(s,projected,t)])) : null;
       const range = ranges ? Math.max(...ranges.values()) : effectiveRange(s, projected);
       for (let dy = -range; dy <= range; dy++) {
         for (let dx = -(range-Math.abs(dy)); dx <= range-Math.abs(dy); dx++) {
           const x = at.x+dx, y = at.y+dy;
-          if (!inBounds(s,x,y)) continue;
-          const targetRange = ranges?.get(s.tiles[idx(s,x,y)]!.terrain) ?? range;
+          if (!inBoundsOn(s, EARTH,x,y)) continue;
+          const targetRange = ranges?.get(boardOf(s, EARTH).tiles[idxOn(s, EARTH,x,y)]!.terrain) ?? range;
           if (Math.abs(dx)+Math.abs(dy)>targetRange) continue;
-          const cell = grid[idx(s,x,y)]!;
+          const cell = grid[idxOn(s, EARTH,x,y)]!;
           const origins = cell.get(enemy.id) ?? {};
           // Ground/air range differs: retain both stationary and closest moving fire.
           // An overlapping origin is legal across layers but illegal within one layer.
@@ -99,7 +101,7 @@ export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
     const found = cache.get(key);
     if (found) return found;
     const hits: number[] = [];
-    for (const [enemyId,origins] of grid[idx(s,unit.x,unit.y)] ?? []) {
+    for (const [enemyId,origins] of grid[idxOn(s, EARTH,unit.x,unit.y)] ?? []) {
       if (enemyId === excludedEnemy) continue;
       let hit=0;
       for (const attacker of [origins.stationary,origins.nearest,origins.stacked]) {
@@ -149,8 +151,8 @@ export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
      * 一个建筑最多出现一次，不用按位置去重。
      */
     entryToll(unit, x, y) {
-      const here = grid[idx(s, unit.x, unit.y)];
-      const there = grid[idx(s, x, y)];
+      const here = grid[idxOn(s, EARTH, unit.x, unit.y)];
+      const there = grid[idxOn(s, EARTH, x, y)];
       if (!there || there.size === 0) return 0;
       let dmg = 0;
       for (const [enemyId, origins] of there) {

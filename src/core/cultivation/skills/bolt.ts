@@ -34,7 +34,7 @@
 import type { SkillCtx } from '../../skill-hooks.ts';
 import type { Unit } from '../../types.ts';
 import { registerSkillEffect } from '../../skill-hooks.ts';
-import { coversTile, distBetweenUnits } from '../../query.ts';
+import { coversTile, distBetweenUnits, unitsOnBoard } from '../../query.ts';
 import { boardIdOf } from '../../board.ts';
 import { getRank } from '../progression.ts';
 import { trueDamageOf } from '../stats.ts';
@@ -209,12 +209,12 @@ registerPreview(BOLT_ROWS);
  */
 function lineVictims(c: SkillCtx, range: number): Unit[] {
   const self = c.self;
-  const cells = rayCells(c.view, self, c.target!, range);
-  return c.view.units.filter(
+  const cells = rayCells(c.state, self, c.target!, range);
+  return unitsOnBoard(c.state, c.board).filter(
     (u) =>
       u.hp > 0 &&
       u.owner !== self.owner &&
-      cells.some((cell) => coversTile(c.view, u, cell.x, cell.y)),
+      cells.some((cell) => coversTile(c.state, u, cell.x, cell.y)),
   );
 }
 
@@ -224,7 +224,7 @@ function lineVictims(c: SkillCtx, range: number): Unit[] {
  * 两个刻意的地方：
  *   1. **不是"找最近的一个"**。一层里半径内的所有人同时挨打，雷是散开去的，
  *      不是挑一个接着跳——后者在人群里只会打到一个，和"五雷正法"的意象不符。
- *   2. **穿迷雾**：用的是 `c.state.units` 而不是 `c.view.units`。
+ *   2. **穿迷雾**：用的是 `c.state.units` 而不是 `c.state.units`。
  *      雷一旦炸开就往四周窜，看不见的地方也会被连到，这是这门法术的卖点。
  *      但仍然**不跨图**：月面上的雷不会连到地球同坐标的人。
  */

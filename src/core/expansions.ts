@@ -14,6 +14,7 @@
  * rules.ts 一行都不用改。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
@@ -40,7 +41,6 @@ import { FANTASY } from './fantasy-packs.ts';
 import { CITY_WORKS } from './city-works.ts';
 import { SEASONS } from './seasons/index.ts';
 import { SPACE_AGE } from './space/space-age.ts';
-import { SPACE_WAR } from './space/space-war.ts';
 import { HEIGHT_TERRAIN } from './height-terrain.ts';
 import { BLACKOUT } from './blackout.ts';
 import { LAST_STAND } from './last-stand.ts';
@@ -604,6 +604,23 @@ export interface ExpansionHooks {
   modifyUpgradeCost?: (c: UpgradeCostCtx) => number | null;
   /** 有副作用：单位被消灭之后 */
   onUnitKilled?: (c: KillCtx) => void;
+  /**
+   * 有副作用：**施工完成的那一刻**（工地变成正式建筑）。
+   *
+   * 两条路都要喊：回合开始到账完工（`advanceConstruction`）和
+   * 工兵当场补最后一把力（`doBuild`）。只喊一边的话，"补完最后一下"建出来的
+   * 东西永远不会触发钩子，而这正是老玩家最常用的盖法。
+   *
+   * 第一个用户是月球定居点：它完工的那一刻要从"建筑"变成"一座城"。
+   */
+  onUnitBuilt?: (c: { state: GameState; unit: Unit }) => void;
+  /**
+   * 有副作用：**一座城被打成废墟**的那一刻（守军还没被挤出去）。
+   *
+   * 建筑被拆没有城市那条流程，所以想"城塌了就怎样"的扩展只能挂这里。
+   * 第一个用户是月球定居点：它被打塌时**不留废墟**——直接从场上消失。
+   */
+  onCityRazed?: (c: { state: GameState; city: City; prevOwner: PlayerId | null }) => void;
   /** 有副作用：某方回合开始时 */
   onTurnStart?: (c: TurnStartCtx) => void;
   /** 有副作用：某方回合结束时（可以扣血、扣钱、写战报） */
@@ -787,7 +804,7 @@ export interface ExpansionHooks {
    * 和 `redactUnit` 分工不同：那个是"看得见这个人，抹掉他兜里的东西"，
    * 这个是"连人影都不给"。空间站的舱段是第一个用户——敌方空间站的**外形**
    * 是公开的（甲板铺到哪了大家都看得见），但舱段装的是什么、装在哪，
-   * 只能靠轨道轰击一格一格试出来。
+   * 只能靠轨道剪一格一格试出来。
    *
    * 三条约定和 `redactUnit` 一样（只对非自己的单位调用、观战不裁）。
    * 额外一条：**记忆也要过这道闸**。否则"曾经看过"会在 `memory.known` 里
@@ -1456,7 +1473,7 @@ export const EXPANSIONS: Expansion[] = [
         let healed = 0;
         for (const u of state.units) {
           if (u.owner !== player || u.hp <= 0) continue;
-          const tile = state.tiles[u.y * state.w + u.x];
+          const tile = earthTiles(state)[u.y * earthW(state) + u.x];
           if (!tile?.cityId) continue;
           const city = state.cities.find((c) => c.id === tile.cityId);
           if (!city || city.owner !== player || city.ruined) continue;
@@ -1481,7 +1498,7 @@ export const EXPANSIONS: Expansion[] = [
     summary: '站在森林或丘陵上的单位额外 +2 护甲（吃破甲，也挡得住低时代攻击）。',
     hooks: {
       modifyArmor: ({ state, defender, armor }) => {
-        const tile = state.tiles[defender.y * state.w + defender.x];
+        const tile = earthTiles(state)[defender.y * earthW(state) + defender.x];
         if (tile && (tile.terrain === 'forest' || tile.terrain === 'hill')) {
           return armor + 2;
         }
@@ -1544,7 +1561,7 @@ export const EXPANSIONS: Expansion[] = [
           [0, 1],
           [0, -1],
         ];
-        const w = state.w;
+        const w = earthW(state);
         const spanOf = (type: string): number => (state.unitTypes[type]?.footprint === 2 ? 2 : 1);
 
         /*
@@ -1570,7 +1587,7 @@ export const EXPANSIONS: Expansion[] = [
           for (const [dx, dy] of dirs) {
             const nx = x + dx;
             const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= w || ny >= state.h) continue;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= earthH(state)) continue;
             const nk = ny * w + nx;
             if (!body.has(nk)) ring.add(nk);
           }
@@ -1672,7 +1689,7 @@ export const EXPANSIONS: Expansion[] = [
       '后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。',
     hooks: {
       // 只报比例，具体加多少钱由 setup.ts 在"开局改动之后、第一回合收入之前"结算
-      modifySecondGold: ({ state }) => turnOrderBonusFor(state.w),
+      modifySecondGold: ({ state }) => turnOrderBonusFor(earthW(state)),
     },
   },
   LAST_STAND,
@@ -1688,9 +1705,8 @@ export const EXPANSIONS: Expansion[] = [
   // 太空时代：目前只做"开局生成月球图"，为后面的火箭/登月打底。
   // 排在季节之后、修真之前，只是读起来顺——它只挂 onMatchStart，没有判定顺序问题。
   SPACE_AGE,
-  // 「太空战争」：星图 + 空间站，**依赖太空时代**（requires）。
-  // 紧跟在基础包后面：它挂的是空间站那摊事，和修真/军备没有顺序关系。
-  SPACE_WAR,
+  // 2026-12-02：「太空战争」整个并进「太空时代」——没有月球就没有轨道站，
+  // 拆两个包只会让玩家开场多勾一个框。空间站那批兵种和钩子现在都在 SPACE_AGE 里。
   CULTIVATION_PACK,
   // 「信息化」：第六时代的底座——解锁这一级科技 + 9 个最基本的兵。
   // 它是「时代军备」「海军」「空军」里那批第六代兵种的兵种级前置（requiresPack）。
@@ -1753,6 +1769,9 @@ const MERGED_INTO: Readonly<Record<string, string>> = {
   // 空军 + 现代空军 → 空军
   'air-corps': 'air',
   'air-modern': 'air',
+  // 2026-12-02：「太空战争」整个并进「太空时代」。
+  // 老存档里存的是 space-war，不迁移的话那一局的兵种表会少掉整个空间站。
+  'space-war': 'space-age',
 };
 
 /**

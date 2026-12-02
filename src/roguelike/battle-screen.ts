@@ -21,6 +21,7 @@
  *   2. **守城战的波次**在敌方回合结束时往 `state.units` 追加（不碰规则层）；
  *   3. **场外交涉**（中立单位）—— 战役里没有这种东西，单独补一张小卡。
  */
+import { earthW, earthH } from '../core/query.ts';
 import { aiEngines } from '../core/ai-loader.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../core/ai-meta.ts';
 import type { AiBudget } from '../core/ai-meta.ts';
@@ -33,7 +34,7 @@ import {
   maxHpOf,
   reachableTiles,
   siegeTargets,
-  unitsAt,
+  unitsAtOn,
   unitsOf,
   utype,
 } from '../core/rules.ts';
@@ -310,8 +311,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   function applyFit(): void {
     if (!fitDirty) return;
     fitDirty = false;
-    const w = state.w;
-    const h = state.h;
+    const w = earthW(state);
+    const h = earthH(state);
     const availW = Math.max(180, boardWrapEl!.clientWidth - 24);
     const availH = Math.max(180, boardWrapEl!.clientHeight - 24);
     const fit = boardEl!.classList.contains('has-board-canvas')
@@ -376,7 +377,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       if (utype(state, u.type).category === 'building') return 2;
       return isAirborne(state, u) ? 0 : 1;
     };
-    return unitsAt(state, x, y)
+    return unitsAtOn(state, EARTH, x, y)
       .filter((u) => u.hp > 0)
       .sort((a, b) => rank(a) - rank(b));
   }
@@ -387,7 +388,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       pick = null;
       return undefined;
     }
-    const key = y * state.w + x;
+    const key = y * earthW(state) + x;
     const ids = list.map((u) => u.id);
     if (preferTarget) {
       const hit = list.find((u) => targets.includes(u.id));
@@ -449,13 +450,13 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     if (wanted?.cells) {
       const cells = wanted.cells({ state, viewer: 'A', board: EARTH });
       if (cells.length > 0) {
-        ui.boardView = new Map(cells.map((c) => [c.y * state.w + c.x, c.color]));
+        ui.boardView = new Map(cells.map((c) => [c.y * earthW(state) + c.x, c.color]));
       }
     }
     if (wanted?.glyph) {
       const glyphs = wanted.glyph({ state, viewer: 'A', board: EARTH });
       if (glyphs.length > 0) {
-        ui.boardGlyph = new Map(glyphs.map((g) => [g.y * state.w + g.x, g.text]));
+        ui.boardGlyph = new Map(glyphs.map((g) => [g.y * earthW(state) + g.x, g.text]));
       }
     }
     renderActiveBoard(boardEl!, view, ui, boardRotation.camera, () => { fitDirty = true; render(); }, terrainRelief);
@@ -750,7 +751,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
               .map(([dx, dy]) => {
                 const x = unit.x + (dx as number);
                 const y = unit.y + (dy as number);
-                return x >= 0 && y >= 0 && x < state.w && y < state.h ? y * state.w + x : -1;
+                return x >= 0 && y >= 0 && x < earthW(state) && y < earthH(state) ? y * earthW(state) + x : -1;
               })
               .filter((i) => i >= 0)
           : [];
@@ -923,7 +924,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       const { unitId, skillId, targeting } = pendingSkill;
       const caster = state.units.find((u) => u.id === unitId);
       const onSelf = !!caster && caster.x === x && caster.y === y;
-      const cell = y * state.w + x;
+      const cell = y * earthW(state) + x;
       const picked = targeting === 'point' ? !onSelf : skillAim.includes(cell);
       pendingSkill = null;
       skillAim = [];
@@ -939,7 +940,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     const mouse = e instanceof MouseEvent ? e : null;
     const wantMove = forceMode === 'move' || mouse?.altKey === true;
     const wantAttack = forceMode === 'attack' || mouse?.shiftKey === true;
-    const cell = y * state.w + x;
+    const cell = y * earthW(state) + x;
     const unit = selected();
 
     if (wantMove) {

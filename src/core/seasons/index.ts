@@ -10,6 +10,7 @@
  * 所以每条钩子都先问"这个单位站在哪儿"，再查那张表。
  */
 
+import { earthW, earthTiles } from '../query.ts';
 import { boardIdOf, EARTH } from '../board.ts';
 import type { Expansion, RangeCtx, TurnEndCtx, VisionCtx } from '../expansions.ts';
 import { activeExpansions } from '../expansions.ts';
@@ -152,13 +153,13 @@ export const SEASONS: Expansion = {
     airStepCost: ({ state, fromIdx, toIdx, cost }) => {
       // 没有来处（部署、AI 只评估落点）：没有方向，也就谈不上逆风
       if (fromIdx < 0 || toIdx < 0) return undefined;
-      const tx = toIdx % state.w;
-      const ty = Math.floor(toIdx / state.w);
+      const tx = toIdx % earthW(state);
+      const ty = Math.floor(toIdx / earthW(state));
       const eff = effectAt(state, tx, ty);
       if (!eff.airUpwindCostAdd) return undefined;
       const w = windAt(state, tx, ty);
-      const fx = fromIdx % state.w;
-      const fy = Math.floor(fromIdx / state.w);
+      const fx = fromIdx % earthW(state);
+      const fy = Math.floor(fromIdx / earthW(state));
       const dot = (tx - fx) * w.x + (ty - fy) * w.y;
       if (dot >= 0) return undefined; // 顺风或侧风：不加价
       return cost + eff.airUpwindCostAdd;
@@ -208,7 +209,7 @@ export const SEASONS: Expansion = {
       const eff = effectOfUnit(state, defender);
       if (!eff.armorPenalty) return armor;
       if (eff.armorPenaltyOnlyField) {
-        const tile = state.tiles[defender.y * state.w + defender.x];
+        const tile = earthTiles(state)[defender.y * earthW(state) + defender.x];
         if (tile?.cityId) return armor;
       }
       return armor - eff.armorPenalty;

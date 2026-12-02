@@ -337,9 +337,11 @@ import {
   magicAtkOf,
   magicResOf,
   idx,
+  inBounds,
   incomeOf,
   incomeResOf,
   movePower,
+  patchTerrain,
   orderSitesOf,
   orderDirectiveOf,
   ordersOf,
@@ -373,11 +375,13 @@ import {
   strikeDistance,
   threatTiles,
   unitAt,
+  unitAtOn,
   underConstruction,
   unitIncome,
   unitIncomeAt,
   unitYieldAt,
   unitsAt,
+  unitsAtOn,
   unitsOf,
   upgradeCostOf,
   unitYield,
@@ -432,7 +436,7 @@ import type {
   Unit,
   UnitTypeDef,
 } from '../src/core/types.ts';
-import { skillsOf } from '../src/core/query.ts';
+import { skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
 import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
   cultivationRank,
@@ -11862,7 +11866,7 @@ test('不能把兵摆进对面的城', () => {
   assert.ok(r.ok === false && r.reason.includes('城'), '提示要说清是因为"这是对方的城"');
 });
 
-test('刷地形：能改能连着刷，城格和站着人的格改不了', () => {
+test('刷地形：能改能连着刷；城格和站着人的格也能刷（上帝模式不设防）', () => {
   const s = fresh({ godMode: true });
   const spot = emptyPlain(s);
 
@@ -11882,18 +11886,20 @@ test('刷地形：能改能连着刷，城格和站着人的格改不了', () =>
   assert.ok(rock.ok, rock.ok ? '' : rock.reason);
   assert.ok(!passable('mountain'), '高山不可通行');
 
-  // 城格归城市管
+  /*
+   * 2026-12-02 用户："沙盒模式就不要考虑什么规则意义了，越自由越好。"
+   * 明确要求删掉"这一格有人"的判定。所以下面两条以前是"不许"，现在是"许"。
+   */
+  // 城格也能刷
   const city = s.cities[0]!;
   const onCity = paintTerrain(s, city.x, city.y, 'water');
-  assert.equal(onCity.ok, false, '城格不许直接刷地形');
-  assert.ok(onCity.ok === false && onCity.reason.includes('城'), '理由要说清是城格');
+  assert.ok(onCity.ok, onCity.ok ? '' : `城格也该能刷：${onCity.reason}`);
 
-  // 站着东西的格：先擦再刷
+  // 站着单位也能刷（玩家自己承担"人站在水里"的后果）
   const occupied = placeUnit(s, 'A', 'militia', spot.x, spot.y);
   assert.ok(occupied.ok, occupied.ok ? '' : occupied.reason);
   const under = paintTerrain(occupied.state, spot.x, spot.y, 'water');
-  assert.equal(under.ok, false, '脚下有人时不许把地挖成水');
-  assert.ok(under.ok === false && under.reason.includes('擦掉'), '要告诉玩家先擦掉');
+  assert.ok(under.ok, under.ok ? '' : `脚下有人也该能刷：${under.reason}`);
 
   // 已经是这个地形：不报"成功"，省得玩家以为改了点什么
   assert.equal(paintTerrain(s, spot.x, spot.y, 'plain').ok, false);
@@ -21511,6 +21517,135 @@ test('棋盘是一等公民：默认地球，取图不走别名', () => {
 
   // 没登记的图退回地球：旧存档/扩展写错 id 时不至于崩
   assert.ok(boardOf(s, 'nowhere').tiles === s.tiles, '找不到的图退回地球');
+});
+
+test('按图原语：inBoundsOn / unitAtOn / unitsAtOn 只看自己那张图', () => {
+  /*
+   * 2026-12-02 补的三个原语（`docs/PLAN-SPACE-2.0-2026-12-02.md` 第 1 步）。
+   *
+   * 为什么必须单独钉：这三个函数的存在意义就是"**不**看地球"。
+   * 一旦有人把它们改成转调不带 On 的版本（图省事、或者重构时手滑），
+   * 编译器不吭声、界面也不报错，只有空间站上手感变得莫名其妙。
+   * 所以这里用"地球上故意摆一个同坐标的人"来验——它是唯一能区分的场景。
+   */
+  const s = fresh();
+  const W = 6;
+  const tiles = Array.from({ length: W * W }, () => ({ terrain: 'plain' as Terrain, cityId: null }));
+  s.boards = { 'test-b': { id: 'test-b', kind: 'planet', name: '试验图', w: W, h: W, tiles } };
+
+  // 地球 (2,2) 摆一个兵；第二张图 (2,2) 也摆一个。坐标相同、图不同。
+  const onEarth = place2(s, 'B', 'militia', 2, 2);
+  s.units.push({
+    id: 'in-b',
+    type: 'militia',
+    owner: 'A',
+    x: 2,
+    y: 2,
+    hp: 100,
+    kills: 0,
+    moved: false,
+    acted: false,
+    board: 'test-b',
+  });
+
+  /* ── inBoundsOn ── */
+  // 8×8 的地球上 (6,1) 在界内；6 宽的小图上它已经出界
+  assert.equal(inBounds(s, 6, 1), true, '地球 8 宽：(6,1) 在界内');
+  assert.equal(inBoundsOn(s, 'test-b', 6, 1), false, '6 宽的小图：(6,1) 出界');
+  assert.equal(inBoundsOn(s, 'test-b', 5, 5), true, '小图右下角在界内');
+  assert.equal(inBoundsOn(s, 'test-b', -1, 0), false, '负数出界');
+  assert.equal(inBoundsOn(s, EARTH, 3, 3), true, '地球走同一条路，行为不变');
+
+  /* ── unitAtOn ── */
+  const onB = unitAtOn(s, 'test-b', 2, 2);
+  assert.equal(onB?.id, 'in-b', '问第二张图，拿到的是第二张图上那个人');
+  assert.equal(unitAt(s, 2, 2)?.id, onEarth.id, '不带 On 的老版本仍然看地球（行为零变化）');
+
+  // 第二张图没有人的格子，必须回答"没人"——哪怕地球那格站着人
+  assert.equal(unitAtOn(s, 'test-b', 3, 3), undefined, '小图空格不该借到地球的人');
+  assert.ok(unitAt(s, 3, 3) === undefined, '（地球上那个坐标确实也没人，作对照）');
+
+  /* ── unitsAtOn ── */
+  // 同一格再叠一个：地球一个 + 第二张图一个，各问各的
+  s.units.push({
+    id: 'in-b-bld',
+    type: 'camp',
+    owner: 'A',
+    x: 2,
+    y: 2,
+    hp: 50,
+    kills: 0,
+    moved: false,
+    acted: false,
+    board: 'test-b',
+  });
+  const allB = unitsAtOn(s, 'test-b', 2, 2);
+  assert.equal(allB.length, 2, '第二张图那一格有两个（兵 + 营地）');
+  assert.ok(allB.every((u) => boardIdOf(u) === 'test-b'), '一个地球的都不许混进来');
+
+  /*
+   * 注意 `unitsAt`（不带 On）的老语义是**全图混装、不筛图**——这是它和
+   * `unitsAtOn` 唯一的差别，也是它在地球上一直"碰巧正确"的原因
+   * （地球上只有地球的单位）。所以这里不断言"地球那格干净"，
+   * 只断言两件事：两个函数各自收自己那份计数正确，且 `unitsAtOn` 不外泄。
+   */
+  const allEarth = unitsAt(s, 2, 2);
+  assert.ok(
+    allEarth.length > allB.length,
+    '老 unitsAt 会把两张图的人一起收进来（它不筛图，这是既有语义）',
+  );
+});
+
+test('patchTerrain 按图改地形：月球上放林海不动地球，到期还原回月球原地形', () => {
+  /*
+   * 2026-12-02 修的真 bug。
+   *
+   * 旧实现读 `s.tiles` / `s.w`，而扩展传进来的是 `c.view`（可能是月球投影）。
+   * 于是在月球上放「林海」：月球毫无变化，**地球那一格却长了树**，
+   * 五回合后再被还原成"月球那格的地形"。
+   *
+   * 这条测试用"地球和月球在同一坐标放不同的地形"来验——
+   * 只有真的按图区分，才能两边都对。
+   */
+  const s = fresh();
+  const W = 5;
+  s.boards = {
+    'test-m': {
+      id: 'test-m',
+      kind: 'planet',
+      name: '试验月面',
+      w: W,
+      h: W,
+      tiles: Array.from({ length: W * W }, () => ({ terrain: 'regolith' as Terrain, cityId: null })),
+    },
+  };
+  // 地球 (1,1) 摆成平原，和月面的月壤区分开
+  const earthIdx = idxOn(s, EARTH, 1, 1);
+  s.tiles[earthIdx] = { ...s.tiles[earthIdx]!, terrain: 'plain' };
+
+  const earthBefore = s.tiles[earthIdx]!.terrain;
+
+  const changed = patchTerrain(s, 'test-m', [{ x: 1, y: 1 }], 'forest', 3);
+  assert.equal(changed, 1, '月面那一格改成功');
+  assert.equal(tileAtOn(s, 'test-m', 1, 1)?.terrain, 'forest', '月面变成森林');
+  assert.equal(s.tiles[earthIdx]!.terrain, earthBefore, '**地球那一格一个字节都不许动**');
+
+  /*
+   * 还原那一段要验证的是"记录里记住了哪张图"——因为到期时只有这条记录可用。
+   * 没有 board 的话它会按地球格号去改，把地球那一格写成月壤（正是旧 bug 的尾巴）。
+   */
+  const rec = (s.terrainPatches ?? []).find((p) => p.x === 1 && p.y === 1);
+  assert.ok(rec, '记了一笔待还原的临时地形');
+  assert.equal(rec!.board, 'test-m', '记录里写明是哪张图（否则还原会写错地方）');
+
+  // 地球那条路不写 board：老存档语义不变
+  // 先把 (2,2) 钉成平原，确保"改成森林"一定算一次改动
+  const e22 = idxOn(s, EARTH, 2, 2);
+  s.tiles[e22] = { ...s.tiles[e22]!, terrain: 'plain' };
+  patchTerrain(s, EARTH, [{ x: 2, y: 2 }], 'forest', 3);
+  const earthRec = (s.terrainPatches ?? []).find((p) => p.x === 2 && p.y === 2);
+  assert.ok(earthRec, '地球那笔也记了');
+  assert.equal(earthRec!.board, undefined, '地球不写 board（老存档读出来就是这个形状）');
 });
 
 console.log('\n多图：不是月球的特例');

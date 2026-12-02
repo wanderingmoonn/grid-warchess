@@ -1,4 +1,5 @@
 import { surfaceTerrain } from '../core/bridges.ts';
+import { boardOf } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { unitStatBits } from '../core/info.ts';
 import { canAttack, canMove, cityTiles, footprintOf, isArmed, movePower } from '../core/rules.ts';
@@ -18,7 +19,15 @@ const boards = new WeakMap<HTMLElement, Layers>();
 /** Canvas 不可用时的可交互网格，提供地形颜色、文字和选中状态。 */
 export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: BoardUi): void {
   const { state, terrainHidden, rememberedTiles, rememberedCities } = view;
-  const { w, h } = state;
+  /*
+   * **当前这张图**的格子表（2026-12-03 合并 main 时补）。
+   *
+   * `view.state` 本身已经是那张图了（`viewOnBoard` 换过宽高和格表），
+   * 但护栏只认显式的 `boardOf`——直接写 `state.tiles` 会被当成"默认地球"。
+   * 显式取一次，既让护栏看得懂，也让这段代码的意图不再靠"知道 viewOnBoard 干了什么"。
+   */
+  const grid = boardOf(state, view.board);
+  const { w, h } = grid;
   board.classList.toggle('fog', state.fog);
   board.classList.toggle('big', w * h >= 1024);
   board.classList.toggle('blackout', terrainHidden);
@@ -137,7 +146,7 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
     const out = state.fog && !visible.has(i);
     const memory = terrainHidden && out ? rememberedTiles.get(i) : undefined;
     const unknown = terrainHidden && out && memory === undefined;
-    const tile = state.tiles[i];
+    const tile = grid.tiles[i];
     const kind = unknown ? undefined : memory ?? (tile ? surfaceTerrain(tile) : 'plain');
     const owner = !unknown ? cityOwners.get(i) : undefined;
     node.className = [
