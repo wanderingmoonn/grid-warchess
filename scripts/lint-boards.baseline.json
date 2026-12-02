@@ -154,29 +154,6 @@
     "state.tiles": 3,
     "idx(": 2
   },
-  "src/core/v4/ai-v4.ts": {
-    "state.w": 3
-  },
-  "src/core/v4/constrain.ts": {
-    "state.tiles": 5,
-    "state.w": 91,
-    "state.h": 10
-  },
-  "src/core/v4/needs.ts": {
-    "state.tiles": 3,
-    "state.w": 7,
-    "state.h": 2
-  },
-  "src/core/v4/tactics.ts": {
-    "state.tiles": 2,
-    "state.w": 25,
-    "state.h": 1
-  },
-  "src/core/v4/world.ts": {
-    "state.tiles": 6,
-    "state.w": 52,
-    "state.h": 15
-  },
   "src/main.ts": {
     "state.tiles": 2,
     "state.w": 25,

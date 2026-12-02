@@ -1,4 +1,5 @@
 import { surfaceTerrain } from '../bridges.ts';
+import { boardOf, EARTH } from '../board.ts';
 /**
  * **需求表**（批 1，2026-11-27）：让位要回答的那张表。
  *
@@ -137,10 +138,10 @@ export function geometricNeeds(
         if (inside && info.foeEta <= 1) continue;
         const x = city.x + dx;
         const y = city.y + dy;
-        if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-        const t = surfaceTerrain(s.tiles[y * s.w + x]);
+        if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+        const t = surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]);
         if (!t || !passable(t)) continue;
-        (inside ? inner : ring).push(y * s.w + x);
+        (inside ? inner : ring).push(y * boardOf(s, EARTH).w + x);
       }
     }
 
@@ -171,19 +172,19 @@ export function geometricNeeds(
   /*
    * **桥头**：邻格有 ≥2 片水的桥面格 = 过河的唯一通道，停在那儿就是把全军的门堵死（S-005）。
    *
-   * 注意这里**不查边界**（`(y+dy)*s.w+(x+dx)` 在地图边上会绕到邻行）。这是旧代码的原样，
+   * 注意这里**不查边界**（`(y+dy)*boardOf(s, EARTH).w+(x+dx)` 在地图边上会绕到邻行）。这是旧代码的原样，
    * 批 1 不改行为；要修是另一件事（会改判据，得单独立题）。
    */
   const bridges: number[] = [];
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      if (surfaceTerrain(s.tiles[y * s.w + x]) !== 'bridge') continue;
+  for (let y = 0; y < boardOf(s, EARTH).h; y++) {
+    for (let x = 0; x < boardOf(s, EARTH).w; x++) {
+      if (surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) !== 'bridge') continue;
       let water = 0;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        const t = surfaceTerrain(s.tiles[(y + dy) * s.w + (x + dx)]);
+        const t = surfaceTerrain(boardOf(s, EARTH).tiles[(y + dy) * boardOf(s, EARTH).w + (x + dx)]);
         if (t === 'water' || t === 'deep') water += 1;
       }
-      if (water >= 2) bridges.push(y * s.w + x);
+      if (water >= 2) bridges.push(y * boardOf(s, EARTH).w + x);
     }
   }
   if (bridges.length > 0) {
