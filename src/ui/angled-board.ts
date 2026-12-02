@@ -1,4 +1,5 @@
-import { earthW, earthH, earthTiles } from '../core/query.ts';
+import { boardOf } from '../core/board.ts';
+import type { BoardGrid } from '../core/board.ts';
 import { bridgeAt } from '../core/bridges.ts';
 import { cityTiles, isAirborne } from '../core/rules.ts';
 import type { PlayerView } from '../core/fog.ts';
@@ -67,6 +68,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   let vy = halfHeight;
   let metrics: PerspectiveMetrics = computePerspectiveMetrics(1, 1, cam);
   let scene = { w: metrics.w, h: metrics.h };
+  /**
+   * **这一帧画的是哪张图**（2026-12-02 加）。
+   *
+   * 从前这里写死 `earthW(state)` / `earthH(state)` / `earthTiles(state)`——
+   * 2.0 在界面层漏掉的最后一处"默认地球"。多图化之后 `view.state` 的
+   * `w` / `h` / `tiles` **已经换成当前那张图**了，但用 `earthXxx()` 读回来的是地球的：
+   * 切到月球时宽高错、格子表错、坐标全错位。
+   *
+   * 改成在 `draw()` 开头按 `view.board` 取一次，下面所有读取都走 `grid`。
+   */
+  let grid: BoardGrid = { w: 0, h: 0, tiles: [] };
   let paintedState: GameState | null = null;
   let latest: { view: PlayerView; ui?: BoardUi } | undefined;
   let hoverCell: Cell | null = null;
@@ -161,6 +173,26 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   const heights: Partial<Record<Terrain, number>> = {
     deep: WATER_SURFACE, water: WATER_SURFACE, shallow: WATER_SURFACE,
     valley: -3, marsh: -2.2, bridge: 2, hill: 8, plateau: 15, mountain: 25,
+    /*
+     * ── 月球 / 空间站（2026-12-02 加）──────────────────────────────
+     *
+     * 这几种地形**颜色表里本来就有**，但高度表里没有，于是 `heightAt()`
+     * 一律返回 0 —— 和平原一样高。斜俯视看月球就是"一片平的灰白格子"，
+     * 没有起伏也没有侧壁。补上这一条，月面和站立刻"站起来"。
+     *
+     * 数值取法（用户定："环形山模仿丘陵或台地，高一点"）：
+     *   · 月壤  0      —— 月球的"平原"，基准面
+     *   · 环形山 **11**  —— 比丘陵(8)高一档、比台地(15)低一档；它是**坑缘的坡**，
+     *                     地形说明写的就是"挡一点、走得慢"
+     *   · 甲板  2      —— 空间站浮在虚空之上，比虚空高一截才有"平台"的感觉
+     *   · 虚空  **-13** = `boardFloor`：直接掉到底，站就成了"孤岛"
+     *   · 破损  1      —— 比甲板低一点，像被打穿的凹陷
+     */
+    regolith: 0,
+    crater: 11,
+    deck: 2,
+    void: boardFloor,
+    wreck: 1,
   };
   const colors: Partial<Record<Terrain, string>> = {
     plain: '#dce4c7', forest: '#a8bd86', hill: '#d6c08f', mountain: '#8694a3',
@@ -224,8 +256,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
    * 并为每格预计算平滑流向矢量（河流拉普拉斯势场梯度、湖泊中心径向、海域向岸涌浪法向）。
    */
   function analyzeWater(state: GameState, bedAt: (i: number) => Terrain | undefined): WaterField {
-    const w = earthW(state);
-    const h = earthH(state);
+    const w = grid.w;
+    const h = grid.h;
     const total = w * h;
     let sig = `${w}x${h}:`;
     const isWater = new Uint8Array(total);
@@ -867,8 +899,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     return [project(x, y, lift), project(x + width, y, lift), project(x + width, y + width, lift), project(x, y + width, lift)];
   }
 
-  function at(state: GameState, x: number, y: number): Terrain | undefined {
-    if (x >= 0 && x < earthW(state) && y >= 0 && y < earthH(state)) return earthTiles(state)[y * earthW(state) + x]?.terrain;
+  function at(_state: GameState, x: number, y: number): Terrain | undefined {
+    if (x >= 0 && x < grid.w && y >= 0 && y < grid.h) return grid.tiles[y * grid.w + x]?.terrain;
   }
 
   function heightAt(state: GameState, x: number, y: number): number {
@@ -1118,7 +1150,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     }
 
     // 疏朗分散的 6 种草甸图案：小图约 28%，大图（≥24 格）约 20%，留出充足透气草地留白
-    const bigMap = earthW(state) >= 24 || earthH(state) >= 24;
+    const bigMap = grid.w >= 24 || grid.h >= 24;
     const meadowWave = 0.5 + 0.5 * Math.sin(x * 0.45 + y * 0.35 + Math.cos(x * 0.28 - y * 0.48));
     const threshold = (bigMap ? 14 : 22) + Math.round(meadowWave * 12);
     if ((h % 100) >= threshold) return;
@@ -2513,8 +2545,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     const elevation = heightAt(state, x, y);
     const sides = sidesAt(x, y, 1);
     const neighborElevation = (nx: number, ny: number): number => {
-      if (nx < 0 || nx >= earthW(state) || ny < 0 || ny >= earthH(state)) return boardFloor;
-      const bz = blackoutHeights.get(ny * earthW(state) + nx);
+      if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) return boardFloor;
+      const bz = blackoutHeights.get(ny * grid.w + nx);
       return bz !== undefined ? bz : heightAt(state, nx, ny);
     };
     if (sides.east) {
@@ -4812,9 +4844,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     rafId = 0;
   }
 
-  function canAnimateWater(state: GameState): boolean {
+  function canAnimateWater(_state: GameState): boolean {
     if (waterCells.length === 0) return false;
-    if (earthW(state) * earthH(state) > 1024) return false;
+    if (grid.w * grid.h > 1024) return false;
     const win = canvas.ownerDocument.defaultView;
     if (!win || typeof win.requestAnimationFrame !== 'function') return false;
     return uiMotionAllowed(canvas);
@@ -4891,8 +4923,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   ): readonly Point[] {
     const sides = sidesAt(x, y, 1);
     const neighborBase = (nx: number, ny: number): number => {
-      if (nx < 0 || nx >= earthW(state) || ny < 0 || ny >= earthH(state)) return boardFloor;
-      const bz = blackoutHeights.get(ny * earthW(state) + nx);
+      if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) return boardFloor;
+      const bz = blackoutHeights.get(ny * grid.w + nx);
       return bz !== undefined ? bz : heightAt(state, nx, ny);
     };
     ctx.save();
@@ -5087,7 +5119,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     citySymbols.clear();
     cityBadges.clear();
     const state = view.state;
-    syncCameraVectors(earthW(state), earthH(state));
+    grid = boardOf(state, view.board);
+    syncCameraVectors(grid.w, grid.h);
     const resolution = Math.min(2, Math.sqrt(8_000_000 / (scene.w * scene.h)));
     const width = Math.ceil(scene.w * resolution);
     const height = Math.ceil(scene.h * resolution);
@@ -5113,9 +5146,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     if (view.terrainHidden) {
       const dirs: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
       const front1 = new Set<number>();
-      for (let y = 0; y < earthH(state); y++) {
-        for (let x = 0; x < earthW(state); x++) {
-          const idxCell = y * earthW(state) + x;
+      for (let y = 0; y < grid.h; y++) {
+        for (let x = 0; x < grid.w; x++) {
+          const idxCell = y * grid.w + x;
           if (visible.has(idxCell) || view.rememberedTiles.has(idxCell)) continue;
           let nearExplored = false;
           let frontOfVisible = false;
@@ -5123,8 +5156,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
           for (const [dx, dy] of dirs) {
             const nx = x + dx;
             const ny = y + dy;
-            if (nx < 0 || nx >= earthW(state) || ny < 0 || ny >= earthH(state)) continue;
-            const ni = ny * earthW(state) + nx;
+            if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) continue;
+            const ni = ny * grid.w + nx;
             if (visible.has(ni) || view.rememberedTiles.has(ni)) {
               nearExplored = true;
               if (visible.has(ni) && myFwd > camForward(nx + 0.5, ny + 0.5) + 0.35) {
@@ -5148,14 +5181,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       // 二级前沿缓降：紧贴一级前景雾格更靠镜头的未知格压至 z=27，避免突然拔起 z=46 裁切单位底部
       for (const idxCell of blackoutHeights.keys()) {
         if (front1.has(idxCell)) continue;
-        const x = idxCell % earthW(state);
-        const y = Math.floor(idxCell / earthW(state));
+        const x = idxCell % grid.w;
+        const y = Math.floor(idxCell / grid.w);
         const myFwd = camForward(x + 0.5, y + 0.5);
         for (const [dx, dy] of dirs) {
           const nx = x + dx;
           const ny = y + dy;
-          if (nx < 0 || nx >= earthW(state) || ny < 0 || ny >= earthH(state)) continue;
-          const ni = ny * earthW(state) + nx;
+          if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) continue;
+          const ni = ny * grid.w + nx;
           if (front1.has(ni) && myFwd > camForward(nx + 0.5, ny + 0.5) + 0.35) {
             blackoutHeights.set(idxCell, BLACKOUT_FRONT2_Z);
             blackoutAlphas.set(idxCell, 0.84);
@@ -5167,11 +5200,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
 
     const bedAt = (i: number) => view.terrainHidden && !visible.has(i)
       ? view.rememberedTiles.get(i) ?? 'void'
-      : earthTiles(state)[i]?.terrain;
-    const terrain = view.terrainHidden || earthTiles(state).some(bridgeAt)
+      : grid.tiles[i]?.terrain;
+    const terrain = view.terrainHidden || grid.tiles.some(bridgeAt)
       ? {
           ...state,
-          tiles: earthTiles(state).map((tile, i) => {
+          tiles: grid.tiles.map((tile, i) => {
             const bed = bedAt(i) ?? 'void';
             const surface = bed !== 'void' && bridgeAt(tile) ? 'bridge' : bed;
             return surface === tile.terrain ? tile : { ...tile, terrain: surface };
@@ -5184,7 +5217,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
 
     const marksByCell = new Map<number, Array<{ owner: string }>>();
     for (const m of state.marks ?? []) {
-      const mi = m.y * earthW(state) + m.x;
+      const mi = m.y * grid.w + m.x;
       if (state.fog && !visible.has(mi)) continue;
       const arr = marksByCell.get(mi);
       if (arr) arr.push(m);
@@ -5192,7 +5225,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     }
     const cities = new Map<number, City>();
     for (const city of state.cities) {
-      const known = !view.terrainHidden || cityTiles(city).some(({ x, y }) => visible.has(y * earthW(state) + x));
+      const known = !view.terrainHidden || cityTiles(city).some(({ x, y }) => visible.has(y * grid.w + x));
       const memory = known ? undefined : view.rememberedCities.get(city.id);
       if (!known && !memory) continue;
       const rendered = memory ? { ...city, owner: memory.owner, era: memory.era, ruined: memory.ruined, statsKnown: false as const } : city;
@@ -5205,12 +5238,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
           anchor = ct;
         }
       }
-      cities.set(anchor.y * earthW(state) + anchor.x, rendered);
+      cities.set(anchor.y * grid.w + anchor.x, rendered);
     }
     const units = new Map<number, Unit[]>();
     for (const unit of state.units) {
       if (!state.unitTypes[unit.type]) continue;
-      const key = unit.y * earthW(state) + unit.x;
+      const key = unit.y * grid.w + unit.x;
       const group = units.get(key);
       if (group) group.push(unit);
       else units.set(key, [unit]);
@@ -5224,17 +5257,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       const tilesOfCity = cityTiles(city);
       let emptyCell: Cell = { x: city.x, y: city.y };
       for (const t of tilesOfCity) {
-        const ti = t.y * earthW(state) + t.x;
+        const ti = t.y * grid.w + t.x;
         cityCellIds.set(ti, city.id);
-        if (!units.has(ti) && emptyCell.x === city.x && emptyCell.y === city.y && units.has(city.y * earthW(state) + city.x)) {
+        if (!units.has(ti) && emptyCell.x === city.x && emptyCell.y === city.y && units.has(city.y * grid.w + city.x)) {
           emptyCell = { x: t.x, y: t.y };
         }
       }
       cityHitCells.set(city.id, { ...emptyCell, cityId: city.id });
     }
 
-    cachedBottom = [project(0, 0, boardFloor), project(earthW(state), 0, boardFloor),
-      project(earthW(state), earthH(state), boardFloor), project(0, earthH(state), boardFloor)];
+    cachedBottom = [project(0, 0, boardFloor), project(grid.w, 0, boardFloor),
+      project(grid.w, grid.h, boardFloor), project(0, grid.h, boardFloor)];
     if (!useLayerCache) {
       polygon(targetCtx, cachedBottom.map(([bx, by]) => [bx + 4, by + 9]), '#62564424');
       polygon(targetCtx, cachedBottom, '#736953');
@@ -5242,8 +5275,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
 
     // 全 360° 真 3D 透视画家算法排序（按到相机真实欧氏距离从远到近绘制，保证平行边左右侧壁零穿插）
     const orderedCells: Array<{ x: number; y: number; distSq: number }> = [];
-    for (let y = 0; y < earthH(state); y++) {
-      for (let x = 0; x < earthW(state); x++) {
+    for (let y = 0; y < grid.h; y++) {
+      for (let x = 0; x < grid.w; x++) {
         orderedCells.push({ x, y, distSq: camDistSq(x + 0.5, y + 0.5) });
       }
     }
@@ -5266,7 +5299,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
      */
     const pendingUnits: Array<{ unit: Unit; key: number }> = [];
     for (const { x, y } of orderedCells) {
-      const index = y * earthW(state) + x;
+      const index = y * grid.w + x;
       const blackoutZ = blackoutHeights.get(index);
       if (blackoutZ !== undefined) {
         const top = paintBlackoutMonolith(targetCtx, x, y, blackoutZ, blackoutAlphas.get(index) ?? 0.98, terrain);
@@ -5289,9 +5322,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
           phaseCoord: 0,
           shoreMask: 0,
         };
-        const eastEdge = x === earthW(state) - 1;
+        const eastEdge = x === grid.w - 1;
         const westEdge = x === 0;
-        const southEdge = y === earthH(state) - 1;
+        const southEdge = y === grid.h - 1;
         const northEdge = y === 0;
         if (eastEdge && cellSides.east) {
           faces.push({
@@ -5357,8 +5390,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       if (blackoutHeights.size > 0) {
         const backX = cellSides.east ? x - 1 : cellSides.west ? x + 1 : -1;
         const backY = cellSides.south ? y - 1 : cellSides.north ? y + 1 : -1;
-        const b1 = backX >= 0 && backX < earthW(state) ? blackoutHeights.get(y * earthW(state) + backX) : undefined;
-        const b2 = backY >= 0 && backY < earthH(state) ? blackoutHeights.get(backY * earthW(state) + x) : undefined;
+        const b1 = backX >= 0 && backX < grid.w ? blackoutHeights.get(y * grid.w + backX) : undefined;
+        const b2 = backY >= 0 && backY < grid.h ? blackoutHeights.get(backY * grid.w + x) : undefined;
         if ((b1 !== undefined && b1 > elevation + 8) || (b2 !== undefined && b2 > elevation + 8)) {
           polygon(targetCtx, top, 'rgba(14, 22, 32, 0.16)');
         }
@@ -5478,14 +5511,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
         citySymbols.set(city.id, { at, paint: (ctx, selected, target) =>
           paintCity(ctx, city, texture, target, selected, dark, hitCell, false) });
         for (const ct of cityTiles(city)) {
-          cityWalkSurfaces.set(ct.y * earthW(state) + ct.x, {
+          cityWalkSurfaces.set(ct.y * grid.w + ct.x, {
             order: at.order, points: rhombus(ct.x, ct.y, 1, 0.35), x: ct.x, y: ct.y, z: 0.35,
           });
         }
         // 城内驻军统一在 3D 城体之后按从远到近绘制，既不被城墙挡住，也能准确点选每个驻军
         const garrisonUnits: Unit[] = [];
         for (const ct of cityTiles(city)) {
-          const g = units.get(ct.y * earthW(state) + ct.x);
+          const g = units.get(ct.y * grid.w + ct.x);
           if (g) garrisonUnits.push(...g);
         }
         garrisonUnits.sort(
@@ -5518,16 +5551,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     for (const city of cities.values()) {
       if (city.ruined || city.era < 1 || city.era > 8) continue;
       const cTiles = cityTiles(city);
-      const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * earthW(state) + x)) : cTiles;
+      const visTiles = state.fog ? cTiles.filter(({ x, y }) => visible.has(y * grid.w + x)) : cTiles;
       if (visTiles.length === 0) continue;
       const team = city.owner ? teams[city.owner] : '#6e6a60';
       const citySides = sidesAt(city.x, city.y, city.size);
       let badgeU = citySides.east ? city.x + city.size * 0.94 : citySides.west ? city.x + city.size * 0.06 : city.x + city.size * 0.5;
       let badgeV = citySides.south ? city.y + city.size * 0.94 : citySides.north ? city.y + city.size * 0.06 : city.y + city.size * 0.5;
       // 若城市仅部分露在浓雾边缘、默认铭牌落点位于未知浓雾下，改挂到离镜头最近的可见城格，避免铭牌悬空浮在暗幕高墙上
-      const checkBx = Math.max(0, Math.min(earthW(state) - 1, Math.floor(badgeU)));
-      const checkBy = Math.max(0, Math.min(earthH(state) - 1, Math.floor(badgeV)));
-      if (state.fog && !visible.has(checkBy * earthW(state) + checkBx)) {
+      const checkBx = Math.max(0, Math.min(grid.w - 1, Math.floor(badgeU)));
+      const checkBy = Math.max(0, Math.min(grid.h - 1, Math.floor(badgeV)));
+      if (state.fog && !visible.has(checkBy * grid.w + checkBx)) {
         let bestTile = visTiles[0]!;
         let bestDist = Infinity;
         for (const vt of visTiles) {
