@@ -80,7 +80,7 @@ import {
   shotsLeftThisTurn,
   type WeaponProfile,
 } from './armor.ts';
-import { canHold, holdOf, holdRoom } from './carry.ts';
+import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf } from './naval-carrier.ts';
 import {
   noteHeatAt, 
@@ -6571,9 +6571,14 @@ function doLoad(s: GameState, ferryId: string, cargoId: string): ActionResult {
    */
   if (distBetweenUnits(s, ferry, cargo) !== 1) return { ok: false, reason: '要贴着船才能上船' };
 
+  /*
+   * 容量按**两层**算（2026-12-02）：`hold.max` 是一个货箱装几个，
+   * 货箱数量看 `carry.pods`（缺省 1）。既有载具只写了 `hold.max`，
+   * 所以总容量 = 原来的数 × 1，一个不差。
+   */
   const load = ferry.cargo ?? [];
-  if (holdRoom(ferryDef, ferry) <= 0) {
-    return { ok: false, reason: `这条船装满了（${hold.max}）` };
+  if (load.length >= holdCapacityOf(ferryDef)) {
+    return { ok: false, reason: `这条船装满了（${holdCapacityOf(ferryDef)}）` };
   }
 
   // 上船：从棋盘上摘下来，整个对象存进货舱。

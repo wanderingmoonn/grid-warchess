@@ -1996,31 +1996,36 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
     });
   }
 
-  for (const cargo of cargos) {
-    const name = s.unitTypes[cargo.type]?.name ?? '单位';
-    for (const w of wrecks) {
-      out.push({
-        id: `station:launch:${cargo.id}:wreck:${w.board}:${w.x}:${w.y}`,
-        group: `舱口 · ${name}`,
-        label: `送 ${name} →「${boardName(s, w.board)}」${cellName(w.x, w.y)}`,
-        detail: '从破口直接登船（落点有敌人就打不了）',
-        note: '登船',
-      });
-    }
-    if (planet && landSpot) {
-      const pad = (s.units ?? []).some(
-        (u) => u.type === LANDING_PAD_ID && u.owner === port.owner && u.hp > 0 && boardIdOf(u) === planet,
-      );
-      out.push({
-        id: `station:launch:${cargo.id}:land`,
-        group: `舱口 · ${name}`,
-        label: `送 ${name} → 降落「${boardName(s, planet)}」`,
-        detail: pad
-          ? `落在接驳站旁边的空地上（${cellName(landSpot.x, landSpot.y)}）`
-          : `落在图中央（${cellName(landSpot.x, landSpot.y)}）；盖一座接驳站可以改落点`,
-        note: '降落',
-      });
-    }
+  /*
+   * **破口和降落也是"整仓"**（2026-12-02）。
+   *
+   * 原来是 `for (const cargo of cargos)` 里每个乘客各列一个"降落"按钮——
+   * 一仓 3 人就有 3 个一模一样的按钮。现在按目的地列：
+   *   · 每处破口一个（能落几个由格子决定，见 `deliverPod`）
+   *   · 降落一个（一仓人散开）
+   */
+  for (const w of wrecks) {
+    out.push({
+      id: `station:launch:${podPlan.ids.join('+')}:wreck:${w.board}:${w.x}:${w.y}`,
+      group: '舱口',
+      label: `装一仓（${podPlan.label}）→ 破口 ${cellName(w.x, w.y)}`,
+      detail: '从破口直接登船（破口只容得下 1 个人，其余留下来）',
+      note: '登船',
+    });
+  }
+  if (planet && landSpot) {
+    const pad = (s.units ?? []).some(
+      (u) => u.type === LANDING_PAD_ID && u.owner === port.owner && u.hp > 0 && boardIdOf(u) === planet,
+    );
+    out.push({
+      id: `station:launch:${podPlan.ids.join('+')}:land`,
+      group: '舱口',
+      label: `装一仓（${podPlan.label}）→ 降落「${boardName(s, planet)}」`,
+      detail: pad
+        ? `一仓人散开落在接驳站旁边（${cellName(landSpot.x, landSpot.y)}）`
+        : `一仓人散开落在图中央附近（${cellName(landSpot.x, landSpot.y)}）；盖一座接驳站可以改落点`,
+      note: '降落',
+    });
   }
   return out;
 }
@@ -2208,36 +2213,19 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
   if (kind === 'dock') {
     const dock = (s.units ?? []).find((u) => u.id === rest[2]);
     if (!dock || !isHatch(dock.type)) return '那个舱口不见了';
-    if (dock.owner !== unit.owner) return '不能往别人的入舱口里送人';
+    if (dock.owner !== unit.owner) return '不能往别人的舱口里送人';
     const orbit = stationsOnOrbit(s, unit).find((st) => st.board === boardIdOf(dock));
-    if (!orbit) return '那个入舱口不在同一轨道上';
-    const cargo = dockCargo(dock);
-    /*
-     * 一个容器只收**一个货舱**（2026-12-02 统一口径）。
-     * 不管这一仓是 1 个人还是 3 个人，占的都是一格"容器位"——
-     * 所以判据从"还剩几个名额"变成"这里空不空"。
-     */
-    if (cargo.length > 0) return '那个舱口里已经有一仓货了，等它卸完再送';
+    if (!orbit) return '那个舱口不在同一轨道上';
+    if (dockCargo(dock).length > 0) return '那个舱口里已经有一仓货了，等它卸完再送';
 
-    // 整仓从棋盘上摘下来，装进对面的舱口
-    const ids = new Set(podPax.map((u) => u.id));
-    s.units = s.units.filter((u) => !ids.has(u.id));
-    const pod = makePod(
-      unit.owner,
-      podPax,
-      boardIdOf(dock),
-      dock.x,
-      dock.y,
-      { fromType: unit.type },
-    );
-    pod.arrivedTurn = s.turn;
-    cargo.push(pod);
-    dock.custom = { ...(dock.custom ?? {}), cargo };
+    // 整仓塞进对面的收容位（公共路径）
+    const placed = deliverPod(s, podPax, { kind: 'container', dock });
+    if (placed.length === 0) return '那边收不下这一仓货';
     unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
     log(
       s,
       unit.owner,
-      `一仓 ${podPax.length} 人从舱口发射，进入「${boardName(s, boardIdOf(dock))}」`,
+      `一仓 ${placed.length} 人从舱口发射，进入「${boardName(s, boardIdOf(dock))}」`,
       false,
     );
     return null;
@@ -2249,21 +2237,23 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
     if (!planet) return '这个轨道上没有可以降落的星球';
     const cell = landingCell(s, planet, unit.owner);
     if (!cell) return '那颗星球上没有能落脚的地方';
-
-    s.units = s.units.filter((u) => u.id !== body.id);
-    body.board = planet === EARTH ? undefined : planet;
-    body.x = cell.x;
-    body.y = cell.y;
-    body.moved = true;
-    body.acted = true;
-    s.units.push(body);
+    /*
+     * 降落：**一仓人散开到落点周围**（公共路径）。
+     * 以前这里只处理第一个人，其余人还留在甲板上——那是真 bug。
+     */
+    const placed = deliverPod(s, podPax, { kind: 'surface', board: planet, from: cell });
+    if (placed.length === 0) return '那片地方站不下人';
     unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
+    const names = placed.map((u) => s.unitTypes[u.type]?.name ?? u.type).join('、');
     log(
       s,
       unit.owner,
-      `${s.unitTypes[body.type]?.name ?? '单位'} 从出舱口跳下，降落在「${boardName(s, planet)}」${cellName(cell.x, cell.y)}`,
+      `${names} 从舱口跳下，降落在「${boardName(s, planet)}」`,
       true,
     );
+    if (placed.length < podPax.length) {
+      log(s, unit.owner, `另外 ${podPax.length - placed.length} 人没地方站，还留在舱口旁边`, true);
+    }
     return null;
   }
 
@@ -2276,21 +2266,24 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
     if (tileAtOn(s, board, x, y)?.terrain !== 'wreck') return '那已经不是一个破口了';
     if (unitOnCell(s, board, x, y)) return '破口那儿已经有人了';
 
-    s.units = s.units.filter((u) => u.id !== body.id);
-    body.board = board;
-    body.x = x;
-    body.y = y;
-    body.moved = true;
-    body.acted = true;
-    s.units.push(body);
+    /*
+     * 破口是**一格**：`deliverPod` 里"每人各站一格"自然只放得下一个人，
+     * 剩下的留在舱口旁边。这是几何结论，不为破口另开规则。
+     */
+    const placed = deliverPod(s, podPax, { kind: 'wreck', board, from: { x, y } });
+    if (placed.length === 0) return '破口那儿站不下人';
     unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
+    const first = placed[0]!;
     log(
       s,
       unit.owner,
-      `${s.unitTypes[body.type]?.name ?? '单位'} 从破口登上「${boardName(s, board)}」${cellName(x, y)}`,
+      `${s.unitTypes[first.type]?.name ?? '单位'} 从破口登上「${boardName(s, board)}」${cellName(first.x, first.y)}`,
       true,
     );
-    log(s, orbit.owner, `有敌人从 ${cellName(x, y)} 的破口登上了「${boardName(s, board)}」`, true);
+    log(s, orbit.owner, `有敌人从 ${cellName(first.x, first.y)} 的破口登上了「${boardName(s, board)}」`, true);
+    if (placed.length < podPax.length) {
+      log(s, unit.owner, `破口只容得下 1 个人，另外 ${podPax.length - placed.length} 人还留在舱口旁边`, true);
+    }
     return null;
   }
 
@@ -2632,6 +2625,150 @@ export function scuttleStation(s: GameState, unit: Unit): string | null {
  * 从中心往外找而不是"中心不行就失败"：正中央常常压着城或山，
  * 那种情况下还回一句"落不下去"，等于让这个目的地随机不可用。
  */
+/**
+ * 从某个落点**往外散开**的一串格子（2026-12-02）。
+ *
+ * 为什么需要它：`landingCell` 只回答"落哪儿合适"，返回**一格**。
+ * 而"送下去一仓 3 个人"需要 3 格。以前三条目的地各写一遍"摘人 → 写坐标"，
+ * 于是降落/破口那两条只处理了第一个人（真 bug）。
+ *
+ * 这里按 4 邻域 BFS 一圈圈往外找，返回**最多 n 个**能站人的格子：
+ *
+ *   · 地形可通行、不是空地（`void`）、不是废墟、不是城格；
+ *   · 该格上没人（按 `coveredOn` 判，桥那种不占位的也算"有人"）。
+ *
+ * 顺序是"离落点由近到远"，所以第一个人永远落在最理想的那一格。
+ */
+export function spilloverCells(
+  s: GameState,
+  board: string,
+  from: { x: number; y: number },
+  n: number,
+): Array<{ x: number; y: number }> {
+  const b = boardOf(s, board);
+  /*
+   * `wreck`（破损舱段）**要放行**：破口登船的唯一落点就是那种格子。
+   * 以前这里把 `wreck` 和 `void` 一起排除，于是"破口就在 (0,0)"时
+   * 起点那一格被跳过，人落到了隔壁 (1,0)——看着像"登错地方"。
+   */
+  const ok = (x: number, y: number): boolean => {
+    if (x < 0 || y < 0 || x >= b.w || y >= b.h) return false;
+    const tile = tileAtOn(s, board, x, y);
+    if (!tile) return false;
+    const t = tile.terrain;
+    if (t === 'city' || tile.cityId) return false;
+    if (!passable(t) || t === 'void') return false;
+    return !coveredOn(s, board, x, y);
+  };
+
+  const out: Array<{ x: number; y: number }> = [];
+  const seen = new Set<number>();
+  const push = (x: number, y: number): void => {
+    if (out.length >= n) return;
+    const i = y * b.w + x;
+    if (seen.has(i)) return;
+    seen.add(i);
+    if (ok(x, y)) out.push({ x, y });
+  };
+
+  /*
+   * 从落点自己开始，按**欧氏距离由近到远**取格子。
+   *
+   * 为什么不是逐圈扫曼哈顿环：那样在 `r=2` 时，"前两格"会先给到
+   * (from.x±2, from.y) 而不是更近的斜角，人散开的形状会歪。
+   * 这里直接把所有候选按 (dx²+dy², dy, dx) 排序，取前 n 个——
+   * 第一格永远是落点自己，其余从小到大一圈圈推开。
+   */
+  const cand: Array<{ x: number; y: number; d: number; dy: number; dx: number }> = [];
+  for (let dy = -b.h; dy <= b.h; dy += 1) {
+    for (let dx = -b.w; dx <= b.w; dx += 1) {
+      const x = from.x + dx;
+      const y = from.y + dy;
+      if (x < 0 || y < 0 || x >= b.w || y >= b.h) continue;
+      if (!ok(x, y)) continue;
+      cand.push({ x, y, d: dx * dx + dy * dy, dy, dx });
+    }
+  }
+  cand.sort((p, q) => p.d - q.d || p.dy - q.dy || p.dx - q.dx);
+  for (const c of cand) {
+    push(c.x, c.y);
+    if (out.length >= n) break;
+  }
+  return out.slice(0, n);
+}
+
+/**
+ * **把一仓人送到某处**——所有"送出去"的唯一出口（2026-12-02）。
+ *
+ * 三个目的地原本各写一遍"摘人 → 写坐标 → 推回 `s.units`"，于是降落和破口
+ * 那两条只处理了 `podPax[0]`，其余人被静默留在原地。抽成一个函数之后，
+ * 这种漏法从结构上不可能再出现。
+ *
+ * 三种目标：
+ *   · `container`：整仓塞进一个收容位（核心舱 / 舱口）——不落地
+ *   · `surface`  ：铺到某张图上（`from` 是理想落点，放不下的往外散）
+ *   · `wreck`    ：和 `surface` 同一条路，只是落点是唯一的破口格
+ *
+ * 返回被放下的单位；放不下的留在原处（调用方据此决定"这一仓走了几个"）。
+ */
+export function deliverPod(
+  s: GameState,
+  podPax: Unit[],
+  target:
+    | { kind: 'container'; dock: Unit }
+    | { kind: 'surface' | 'wreck'; board: string; from: { x: number; y: number } },
+): Unit[] {
+  if (podPax.length === 0) return [];
+
+  if (target.kind === 'container') {
+    const cargo = dockCargo(target.dock);
+    // 一个收容位只收一个货箱
+    if (cargo.length > 0) return [];
+    const ids = new Set(podPax.map((u) => u.id));
+    s.units = s.units.filter((u) => !ids.has(u.id));
+    const pod = makePod(podPax[0]!.owner, podPax, boardIdOf(target.dock), target.dock.x, target.dock.y, {
+      fromType: target.dock.type,
+    });
+    /*
+     * 进舱那一回合**不能卸**（给防守方一个能反应的窗口）。
+     * `makePod` 默认 `-1`（"早就到了"），这里必须覆盖成"这一回合刚到"。
+     */
+    pod.arrivedTurn = s.turn;
+    cargo.push(pod);
+    target.dock.custom = { ...(target.dock.custom ?? {}), cargo };
+    return podPax;
+  }
+
+  /*
+   * 落地：**每个人各站一格**，放不下的留在原地。
+   *
+   * 破口只有一格，所以 `spilloverCells(..., 1)` 自然只放得下一个人——
+   * 这是"一格站一个"的几何结论，不需要为破口单开一条规则。
+   */
+  const spots = spilloverCells(s, target.board, target.from, podPax.length);
+  const placed: Unit[] = [];
+  const ids = new Set<string>();
+  podPax.forEach((pax, i) => {
+    const spot = spots[i];
+    if (!spot) return;
+    ids.add(pax.id);
+    const landed: Unit = {
+      ...pax,
+      board: target.board === EARTH ? undefined : target.board,
+      x: spot.x,
+      y: spot.y,
+      moved: true,
+      acted: true,
+    };
+    placed.push(landed);
+  });
+  if (placed.length === 0) return [];
+  const movedIds = new Set(placed.map((u) => u.id));
+  s.units = s.units.filter((u) => !movedIds.has(u.id));
+  s.units.push(...placed);
+  return placed;
+}
+
 export function landingCell(s: GameState, board: string, owner: PlayerId): { x: number; y: number } | null {
   const b = boardOf(s, board);
   const free = (x: number, y: number): boolean => {

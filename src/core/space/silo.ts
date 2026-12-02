@@ -57,7 +57,13 @@ export function launchesOf(def: UnitTypeDef | undefined): number {
   return typeof raw === 'number' && raw > 0 ? Math.round(raw) : 1;
 }
 
-/** 这座井货舱装几个 */
+/**
+ * 这座井的一个货箱能装几个单位（2026-12-02 语义已改）。
+ *
+ * 注意 `carry.hold.max` 现在的含义就是"一个货箱装几个"，
+ * 所以这里读 `traits` 只是历史包袱（井的属性都写在 `traits` 里好找），
+ * 两边数值必须一致——下面 `siloHoldOf` 只做兜底。
+ */
 export function holdOf(def: UnitTypeDef | undefined): number {
   const raw = def?.traits?.[SILO_HOLD_KEY];
   if (typeof raw === 'number' && raw > 0) return Math.round(raw);
@@ -89,7 +95,8 @@ export const ROCKET_SILO: UnitTypeDef = {
    * `carry` 是因为**装载/卸载那套动作读的是它**（`core/carry.ts`）。
    * 两者必须一致——`holdOf` 是唯一的口径，兵种表里别各写一个数。
    */
-  carry: { hold: { max: 1 } },
+  // `hold.max` = 一个货箱装几个；`pods` = 这座井能装几个货箱（井永远 1：一趟一仓）
+  carry: { hold: { max: 1 }, pods: 1 },
   traits: {
     [SILO_LAUNCHES_KEY]: 1,
     [SILO_HOLD_KEY]: 1,
@@ -132,7 +139,8 @@ export const SILO_LIGHT: UnitTypeDef = {
   footprint: 1,
   buildOn: ['plain'],
   requiresPack: 'pack-contemporary',
-  carry: { hold: { max: 1 } },
+  // `hold.max` = 一个货箱装几个；`pods` = 这座井能装几个货箱（井永远 1：一趟一仓）
+  carry: { hold: { max: 1 }, pods: 1 },
   traits: {
     [SILO_LAUNCHES_KEY]: 1,
     [SILO_HOLD_KEY]: 1,
@@ -164,7 +172,7 @@ export const SILO_HEAVY: UnitTypeDef = {
   footprint: 2,
   buildOn: ['plain'],
   requiresPack: 'pack-contemporary',
-  carry: { hold: { max: 5 } },
+  carry: { hold: { max: 5 }, pods: 1 },
   traits: {
     [SILO_LAUNCHES_KEY]: 1,
     [SILO_HOLD_KEY]: 5,
@@ -196,7 +204,7 @@ export const SILO_ADVANCED: UnitTypeDef = {
   footprint: 1,
   buildOn: ['plain'],
   requiresPack: 'armor-era7',
-  carry: { hold: { max: 6 } },
+  carry: { hold: { max: 6 }, pods: 1 },
   traits: {
     [SILO_LAUNCHES_KEY]: 3,
     [SILO_HOLD_KEY]: 6,

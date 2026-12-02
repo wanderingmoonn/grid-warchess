@@ -2684,25 +2684,65 @@ test('出舱口：送进敌方破口＝登船；入舱口满了拒收', () => {
   assert.ok(go.state.log.some((l) => l.player === 'B' && l.text.includes('登')), '被打的那方要有战报');
 
   // 破口已经被占了：登船按钮不该再出现
-  assert.equal(
-    launchActions(go.state, go.state.units.find((u) => u.id === port.id)!).some((o) => o.id.includes(':wreck:')),
-    false,
-    '破口站了人就不能再往那儿登',
-  );
+  const wreckBtns = launchActions(go.state, go.state.units.find((u) => u.id === port.id)!)
+    .filter((o) => o.id.includes(':wreck:'));
+  assert.equal(wreckBtns.length, 0, `破口站了人就不能再往那儿登，实际 ${JSON.stringify(wreckBtns.map((o) => o.id))}`);
 
-  // 入舱口满了拒收
+  /*
+   * 舱口里已经有**一仓货**了：拒绝再收（2026-12-02：一个收容位只收一个货箱）。
+   * 注意判断"有货"看的是 `cargo` 数组长度，不是里面几个人。
+   */
   const s2 = addStation(cur, node, 'A', '二号站');
   const dock = putOnBoard(cur, s2.board, 'A', STATION_HATCH_ID, 2, 2);
   dock.custom = {
-    cargo: Array.from({ length: DOCK_CAPACITY }, (_, i) => ({ unit: { ...marine, id: `stuffed-${i}` }, arrivedTurn: 0 })),
+    cargo: [{ unit: { ...marine, id: 'stuffed', cargo: [{ ...marine }] }, arrivedTurn: 0 }],
   };
   const refused = applyAction(cur, {
     type: 'UNIT_ACTION',
     unitId: port.id,
     actionId: `station:launch:${marine.id}:dock:${dock.id}`,
   });
-  assert.equal(refused.ok, false, '满了就该拒绝进入');
+  assert.equal(refused.ok, false, `满了就该拒绝进入（实际 ok=${refused.ok}）`);
   assert.ok(refused.reason?.includes('已经有一仓'), `理由要说清是满了：${refused.reason}`);
+});
+
+test('降落：一仓人一个不少地散开落地（不再只送第一个）', () => {
+  /*
+   * 2026-12-02 的真 bug：降落和破口两条分支只处理了 `podPax[0]`，
+   * 其余人被静默留在原棋盘上——玩家看到"我送了一仓人下去，怎么只下来一个"。
+   *
+   * 抽成 `deliverPod` 之后三条目的地共用一段代码，这条守的就是"一个不少"。
+   */
+  const st = openStation();
+  let cur = st.state;
+  const a1 = st.board;
+  const node = cur.starmap!.stations[0]!.at;
+
+  // 舱口旁边铺三格，站三个人
+  cur.units = cur.units.filter((u) => u.id === st.core.id || u.type !== 'militia');
+  const cells: Array<[number, number]> = [[1, 1], [3, 3], [3, 2], [3, 4], [4, 3]];
+  pave(cur, a1, cells);
+  putOnBoard(cur, a1, 'A', STATION_SOLAR_ID, 1, 1);
+  const port = putOnBoard(cur, a1, 'A', STATION_HATCH_ID, 3, 3);
+  const p1 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 2);
+  const p2 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 4);
+  const p3 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 4, 3);
+
+  const toLand = launchActions(cur, port).find((o) => o.id.endsWith(':land'));
+  assert.ok(toLand, '该有一个"降落"按钮');
+  assert.ok(toLand!.label.includes('3'), `按钮要写清这一仓几个人：${toLand!.label}`);
+
+  const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: port.id, actionId: toLand!.id });
+  assert.ok(go.ok, go.ok ? '' : go.reason);
+
+  // 三个人都要在场上、都在目标图上、各占一格
+  const got = [p1, p2, p3].map((p) => go.state.units.find((u) => u.id === p.id));
+  for (const [i, u] of got.entries()) {
+    assert.ok(u, `第 ${i + 1} 个人必须落地（不能只送第一个）`);
+    assert.equal(u!.board ?? 'earth', 'earth', '落在地球上（地球没有 board 字段）');
+  }
+  const spots = new Set(got.map((u) => `${u!.x},${u!.y}`));
+  assert.equal(spots.size, 3, '三个人各占一格，不能叠在一起');
 });
 
 test('出舱口：第三个目的地——降落到所在轨道的星球', () => {
