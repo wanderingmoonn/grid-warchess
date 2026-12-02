@@ -604,6 +604,23 @@ export interface ExpansionHooks {
   modifyUpgradeCost?: (c: UpgradeCostCtx) => number | null;
   /** 有副作用：单位被消灭之后 */
   onUnitKilled?: (c: KillCtx) => void;
+  /**
+   * 有副作用：**施工完成的那一刻**（工地变成正式建筑）。
+   *
+   * 两条路都要喊：回合开始到账完工（`advanceConstruction`）和
+   * 工兵当场补最后一把力（`doBuild`）。只喊一边的话，"补完最后一下"建出来的
+   * 东西永远不会触发钩子，而这正是老玩家最常用的盖法。
+   *
+   * 第一个用户是月球定居点：它完工的那一刻要从"建筑"变成"一座城"。
+   */
+  onUnitBuilt?: (c: { state: GameState; unit: Unit }) => void;
+  /**
+   * 有副作用：**一座城被打成废墟**的那一刻（守军还没被挤出去）。
+   *
+   * 建筑被拆没有城市那条流程，所以想"城塌了就怎样"的扩展只能挂这里。
+   * 第一个用户是月球定居点：它被打塌时**不留废墟**——直接从场上消失。
+   */
+  onCityRazed?: (c: { state: GameState; city: City; prevOwner: PlayerId | null }) => void;
   /** 有副作用：某方回合开始时 */
   onTurnStart?: (c: TurnStartCtx) => void;
   /** 有副作用：某方回合结束时（可以扣血、扣钱、写战报） */

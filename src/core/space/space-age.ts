@@ -80,7 +80,8 @@ import {
 } from './station.ts';
 import { earthW } from '../query.ts';
 import type { Expansion, UnitActionOption } from '../expansions.ts';
-import { createMoonBoard, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
+import { MOON_BOARD, createMoonBoard, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
+import { boardIdOf } from '../board.ts';
 import {
   ROCKET_SILO,
   SILO_FUEL_TO_STATION,
@@ -110,6 +111,15 @@ import {
   teachMissileSilo,
 } from './missile.ts';
 import { firedTurnOf } from '../ability-hooks.ts';
+import {
+  LUNAR_PRICE_MUL,
+  MOON_SETTLEMENT,
+  MOON_SETTLEMENT_ID,
+  isSettlement,
+  settleOnMoon,
+  settlementProblem,
+  settlementRazed,
+} from './settlement.ts';
 import { PLAYER_ORDER } from '../types.ts';
 import { ASTRONAUT } from './astronaut.ts';
 import { createStarmap, lanesFrom, MOON_LANE_TURNS, nodeName, nodeOf, peekStarmap, starmapOf } from './starmap.ts';
@@ -187,6 +197,12 @@ export const SPACE_AGE: Expansion = {
       + '加注期间每回合都会重新点亮（烟柱一直冒）。<b>不加注的旧井不亮</b>——'
       + '所以"建好先放着"是一种真实的欺骗。',
     '落地在<b>离月球中心最近的一块空地</b>，当回合不能再动。发射井与月球都不会被消耗。',
+    '<b>月球定居点</b>：工程队在月面用<b>正常建造流程</b>盖（2×2、月壤平地、时代 5 起），'
+      + '完工之后它就是<b>一座真正的城</b>——能产兵、能升级，但<b>不产金</b>。'
+      + '<b>月面上采购的兵贵一倍</b>（按图算，地球不受影响）。'
+      + '<b>每方最多一座</b>，而且它<b>算在"城丢光就输"里</b>：地球上的城全丢了、'
+      + '月球上还留着一座就不算出局——但被拆掉时<b>不留废墟，直接消失</b>'
+      + '（留废墟会让人靠来回易手刷城）。',
     '<b>月球上不再有胜利条件</b>（2026-12-02 删掉了月球基地与月壤采样）：'
       + '玩家反馈"建基地取胜没意思"，而且它和地面的战况完全脱钩。'
       + '现在登月只是<b>把战场挪到另一张图</b>——月面能走能打，但它本身不产生赢家。',
@@ -295,6 +311,8 @@ export const SPACE_AGE: Expansion = {
     ASTRONAUT,
     ...ALL_MISSILES,
     MISSILE_SILO,
+    // 月球定居点（建造阶段是建筑，落成后变成一座城，见 settlement.ts）
+    MOON_SETTLEMENT,
     /* ── 原「太空战争」：空间站与它的舱段 ── */
 
     STATION_CORE,
@@ -357,6 +375,23 @@ export const SPACE_AGE: Expansion = {
      * `activeModuleCount`（有人值守 + 站没断电 + 不在废墟里才算），
      * 所以断电那几座遥感不提供加成，这一点和微重力研究室完全一致。
      */
+    /**
+     * 月球上造兵，**价格按图统一翻倍**（用户 2026-12-02 定）。
+     *
+     * 判据只看"产兵点在哪张图"，不看兵种、不看是不是月球定居点自己——
+     * 月球上任何一座城（以后的月球城也算）出来的人都翻倍。
+     * 这样加兵种、改数值都不用回来动这里。
+     *
+     * 倍率常量在 `settlement.ts`（`LUNAR_PRICE_MUL`）：它属于"月球"这件事，
+     * 规则层只是照着乘。
+     */
+    modifyCost: ({ unitType, source }) => {
+      if (!source) return unitType.cost;
+      const where = source.kind === 'city' ? source.city : source.camp;
+      if (boardIdOf(where) !== MOON_BOARD) return unitType.cost;
+      return Math.round(unitType.cost * LUNAR_PRICE_MUL);
+    },
+
     modifyMove: ({ state, unit, move }) => {
       if (!isMissile(state.unitTypes[unit.type])) return move;
       const n = Math.min(MISSILE_HOMING_CAP, activeModuleCount(state, unit.owner, STATION_REMOTE_ID));
@@ -371,6 +406,31 @@ export const SPACE_AGE: Expansion = {
      * 被拆（自己点按钮走的是另一条），钩子是唯一一处"任何死法都会经过"的地方。
      * 自拆时核心是我方主动删的，不经过这里——那边自己写 ruin。
      */
+    /**
+     * 月球定居点完工 → 变成一座真正的城。
+     *
+     * 为什么放在"完工"而不是"放下工地"那一刻：施工期间它得占 2×2、
+     * 能被拆、能显示进度——那些是建筑规则。完工之后才切到城市规则
+     * （产兵、升级、算不算输）。两种身份各自用现成机制，不发明中间态。
+     */
+    onUnitBuilt: ({ state, unit }) => {
+      settleOnMoon(state, unit);
+    },
+
+    /**
+     * 月球定居点被摧毁 → **不留废墟，直接消失**（用户 2026-12-02 定）。
+     *
+     * 留废墟会开出一条刷城的路：甲造、乙打掉、乙重建、甲再打掉……
+     * 一方能靠来回易手刷出无数座城。建筑被拆是就地消失，定居点按建筑算。
+     *
+     * 走 `onCityRazed`：城"变成废墟"的那一刻。这里把它直接从 `s.cities` 里拿掉、
+     * 把四格地形还原成月壤——`isEliminated` 只数 `s.cities`，所以"城丢光"会立刻成立。
+     */
+    onCityRazed: ({ state, city }) => {
+      if (!isSettlement(city)) return;
+      settlementRazed(state, city.id);
+    },
+
     onUnitKilled: ({ state, victim, killerOwner }) => {
       if (victim.type !== STATION_CORE_ID) return;
       const board = victim.board;
@@ -387,6 +447,12 @@ export const SPACE_AGE: Expansion = {
      * 的全部单位——直接数就是"这个星球上有几座"。
      */
     buildProblem: ({ state, player, typeId }) => {
+      /*
+       * 月球定居点：每方一座。
+       * 判据写在 settlement.ts（`settlementProblem`），这里只负责把它接上——
+       * 核心那条 `buildProblem` 是"这一格能不能建"，正好也是玩家看到"不能建"的地方。
+       */
+      if (typeId === MOON_SETTLEMENT_ID) return settlementProblem(state, player);
       if (typeId !== LANDING_PAD_ID) return null;
       const have = (state.units ?? []).filter(
         (u) => u.type === LANDING_PAD_ID && u.owner === player,
@@ -415,6 +481,13 @@ export const SPACE_AGE: Expansion = {
     onMatchStart: ({ state }) => {
       // 会盖房的人先学会盖井（没开太空包的局连这个类型都没有，见上面）
       teachBuilders(state);
+      // 月球定居点：连开工资格都要先学到（和接驳站同一处口径）
+      for (const def of Object.values(state.unitTypes)) {
+        if (def.category !== 'builder') continue;
+        if ((def.era ?? 0) < (MOON_SETTLEMENT.era ?? 0)) continue;
+        if (!def.builds) continue;
+        if (!def.builds.includes(MOON_SETTLEMENT_ID)) def.builds.push(MOON_SETTLEMENT_ID);
+      }
       // 接驳站：每颗星球每方一座，工程队要先学得会
       for (const def of Object.values(state.unitTypes)) {
         if (def.category !== 'builder') continue;

@@ -4704,6 +4704,7 @@ function reactionSweep(before: GameState, after: GameState): void {
  */
 function finishBuild(s: GameState, u: Unit): void {
   layUnitBridge(s, u);
+  for (const e of activeExpansions(s)) e.hooks.onUnitBuilt?.({ state: s, unit: u });
 }
 
 /**
@@ -6270,6 +6271,13 @@ export function destroyCity(
       h.onCityRazed?.({ state: s, unit: byUnit, city, prevOwner });
     }
   }
+  /*
+   * 扩展也要知道"这座城塌了"：月球定居点靠它做到**不留废墟**。
+   *
+   * 放在守军被挤出去之前——城这一刻还占着那 2×2，扩展要把地形还原、
+   * 把人从 `s.cities` 里拿掉，都得趁现在；再往后守军已经散到周围了。
+   */
+  for (const e of activeExpansions(s)) e.hooks.onCityRazed?.({ state: s, city, prevOwner });
 
   const board = boardIdOf(city);
   const view = boardState(s, board);
@@ -6895,6 +6903,7 @@ function doBuild(
       delete site.buildNeed;
       delete site.buildRate;
       layUnitBridge(s, site);
+      for (const e of activeExpansions(s)) e.hooks.onUnitBuilt?.({ state: s, unit: site });
       pushLog(s, s.current, `${builderDef.name} 接手 ${def.name} 的工地，当场完工`);
     } else {
       pushLog(

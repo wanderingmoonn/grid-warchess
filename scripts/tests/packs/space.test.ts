@@ -84,9 +84,13 @@ import {
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
 import { SILO_FUEL_TO_STATION, chooseDest, currentDest, siloStateOf } from '../../../src/core/space/silo.ts';
-import { effectiveStats, heroSkillsOf, incomeOf, movePower, visionOf } from '../../../src/core/rules.ts';
+import { destroyCity, effectiveStats, heroSkillsOf, incomeOf, isEliminated, movePower, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
+import {
+  LUNAR_PRICE_MUL,
+  MOON_SETTLEMENT_ID,
+} from '../../../src/core/space/settlement.ts';
 import { canProduce } from '../../../src/core/produce.ts';
 import { starLayout } from '../../../src/ui/star-layout.ts';
 import {
@@ -1743,6 +1747,128 @@ test('遥感模块：观测搬走之后只剩耗电，不再是技能舱', () =>
     undefined,
     '核心舱上才有观测',
   );
+});
+
+console.log('\n太空：月球定居点');
+
+/** 把月球铺平，并在月面放一支建筑队（时代 5，会盖定居点） */
+function moonBuilder(): { state: GameState; crew: Unit } {
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  s.current = 'A';
+  s.players.A.gold = 99999;
+  // 清空开局编制：否则地球的单位会挡路，验证"城丢光"时也会混进来
+  s.units = [];
+  const moon = s.boards!.moon!;
+  for (const t of moon.tiles) t.terrain = 'regolith';
+  const crew = place2(s, 'A', 'crew', 3, 3);
+  crew.board = 'moon';
+  return { state: s, crew };
+}
+
+/** 把施工推到完工（来回过回合，最多 N 轮） */
+function finishSettlement(st: GameState): GameState {
+  let s = st;
+  for (let i = 0; i < 8; i += 1) {
+    if (!s.units.some((u) => u.type === MOON_SETTLEMENT_ID)) break;
+    const a = applyAction(s, { type: 'END_TURN' });
+    if (a.ok) s = a.state;
+    const b = applyAction(s, { type: 'END_TURN' });
+    if (b.ok) s = b.state;
+  }
+  return s;
+}
+
+test('月球定居点：工程队在月面用正常建造流程盖，完工后变成一座城', () => {
+  /*
+   * 2026-12-02：不再用"展开"那套（那是删掉的月球基地），
+   * 而是走**普通建造**——`doBuild` 本来就按建造者所在图结算。
+   * 完工那一刻从"建筑"变成"s.cities 里的一座城"，产兵/升级/算输赢全走城市那一套。
+   */
+  const { state, crew } = moonBuilder();
+  assert.ok(
+    state.unitTypes[crew.type]!.builds?.includes(MOON_SETTLEMENT_ID),
+    '时代 5 的建筑队要会盖定居点',
+  );
+
+  const r = applyAction(state, {
+    type: 'BUILD', unitId: crew.id, unitType: MOON_SETTLEMENT_ID, x: 4, y: 4,
+  });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.ok(
+    r.state.units.some((u) => u.type === MOON_SETTLEMENT_ID),
+    '先是一座工地（建筑），不是立刻变城',
+  );
+
+  const done = finishSettlement(r.state);
+  const city = done.cities.find((c) => String(c.id).startsWith('mc'));
+  assert.ok(city, '完工之后应当出现一座月球城');
+  assert.equal(city!.board, 'moon', '这座城在月球上');
+  assert.equal(done.units.some((u) => u.type === MOON_SETTLEMENT_ID), false, '建筑件本身不见了');
+  // 地形也跟着变了：那 2×2 是"城"，否则玩家看到的是一座看不见的城
+  const g = done.boards!.moon!;
+  for (const [x, y] of [[4, 4], [5, 4], [4, 5], [5, 5]] as const) {
+    assert.equal(g.tiles[y * g.w + x]!.terrain, 'city', `(${x},${y}) 应当是城格`);
+  }
+});
+
+test('月球定居点：每方只能有一座', () => {
+  const { state, crew } = moonBuilder();
+  const r = applyAction(state, {
+    type: 'BUILD', unitId: crew.id, unitType: MOON_SETTLEMENT_ID, x: 4, y: 4,
+  });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const done = finishSettlement(r.state);
+  assert.ok(done.cities.some((c) => String(c.id).startsWith('mc')));
+
+  // 再盖一座：应当被拒（判据在 settlementProblem，走扩展的 buildProblem）
+  const crew2 = place2(done, 'A', 'crew', 10, 9);
+  crew2.board = 'moon';
+  const again = applyAction(done, {
+    type: 'BUILD', unitId: crew2.id, unitType: MOON_SETTLEMENT_ID, x: 10, y: 10,
+  });
+  assert.equal(again.ok, false, '第二座不该盖得出来');
+  assert.ok(/只能有一座/.test(again.ok ? '' : again.reason), `理由要说清：${again.ok ? '' : again.reason}`);
+});
+
+test('月球定居点：月球上采购贵一倍，地球不受影响', () => {
+  const { state, crew } = moonBuilder();
+  const r = applyAction(state, {
+    type: 'BUILD', unitId: crew.id, unitType: MOON_SETTLEMENT_ID, x: 4, y: 4,
+  });
+  const done = finishSettlement(r.state);
+  const mc = done.cities.find((c) => String(c.id).startsWith('mc'))!;
+  const earth = done.cities.find((c) => c.owner === 'A' && !String(c.id).startsWith('mc'))!;
+  const def = done.unitTypes['militia']!;
+
+  const onEarth = recruitPriceOf(done, 'A', def, { kind: 'city', city: earth }).gold;
+  const onMoon = recruitPriceOf(done, 'A', def, { kind: 'city', city: mc }).gold;
+  assert.equal(onMoon, onEarth * LUNAR_PRICE_MUL, '月球上按图翻倍');
+});
+
+test('月球定居点：算在"城丢光就输"里；被拆掉不留废墟', () => {
+  /*
+   * 这条是"败走月球"的全部：地球城全丢、月球上还有一座，就不算出局；
+   * 那座也被拆掉，立刻出局。而且**不留废墟**——留废墟会让"来回易手"
+   * 变成一条刷城的漏洞。
+   */
+  const { state, crew } = moonBuilder();
+  const r = applyAction(state, {
+    type: 'BUILD', unitId: crew.id, unitType: MOON_SETTLEMENT_ID, x: 4, y: 4,
+  });
+  const done = finishSettlement(r.state);
+  const mc = done.cities.find((c) => String(c.id).startsWith('mc'))!;
+
+  // 只剩月球这一座：还活着
+  const onlyMoon = structuredClone(done);
+  onlyMoon.cities = onlyMoon.cities.filter((c) => c.id === mc.id);
+  assert.equal(isEliminated(onlyMoon, 'A'), false, '只剩月球城不算输');
+
+  // 拆掉它：出局、场上没有废墟、地形退回月壤
+  destroyCity(onlyMoon, onlyMoon.cities[0]!);
+  assert.equal(onlyMoon.cities.length, 0, '定居点不留废墟');
+  assert.equal(isEliminated(onlyMoon, 'A'), true, '城全丢就出局');
+  const g = onlyMoon.boards!.moon!;
+  assert.equal(g.tiles[4 * g.w + 4]!.terrain, 'regolith', '地形还原成月壤');
 });
 
 console.log('\n太空：导弹');
