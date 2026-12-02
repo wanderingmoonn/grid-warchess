@@ -192,7 +192,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     crater: 6,
     deck: 2,
     void: -4,
-    wreck: 1,
+    wreck: 0,
   };
   const colors: Partial<Record<Terrain, string>> = {
     plain: '#dce4c7', forest: '#a8bd86', hill: '#d6c08f', mountain: '#8694a3',
