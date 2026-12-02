@@ -40,7 +40,7 @@ import { SILO_ID } from './silo.ts';
 import { SPACE_HAZARD } from './space-hazard.ts';
 import { ASTRONAUT_ID } from './astronaut.ts';
 import { registerHazardExempt } from '../hazard.ts';
-import { setRecon } from '../recon.ts';
+import { registerReconAlive, setRecon } from '../recon.ts';
 import type { UnitActionOption } from '../expansions.ts';
 
 export const STATION_CORE_ID = 'station-core';
@@ -172,6 +172,30 @@ export const RUIN_TURNS = 3;
 export const SALVAGE_BASE_COST = 200;
 export const SALVAGE_PER_SIZE = 60;
 
+/**
+ * 核心舱周围自带的甲板：**十字四格**。
+ *
+ * 2026-12-02 起，新站展开时核心舱上下左右四格直接就是甲板。
+ * 理由不是"更便宜"，是**缩短第一次操作**：以前一个新站只有一个格子，
+ * 想造第一座舱段得先点两次「扩建甲板」；现在一入轨就能直接开工。
+ *
+ * 为什么是十字而不是 3×3：3×3 等于把 5×5 的站一口气送出近一半地皮，
+ * "扩建"这件事就没有意义了；十字刚好够放下第一座舱段和一个人。
+ */
+export const CORE_DECK_OFFSETS: Array<[number, number]> = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/**
+ * 核心舱周围自带的一名航天员。
+ *
+ * 同样是为了缩短流程：功能舱段要求"相邻一名航天员才工作"，
+ * 以前新站展开后第一件事是造火箭把她送上去，等于要先空跑两三回合。
+ * 现在核心舱自带一名——**这也就是发射火箭时本来就该派的那一个人**。
+ */
+export const CORE_CREW_BOARD = 'astro';
+
+/** 核心舱「轨道观测」的点亮半径（曼哈顿距离） */
+export const OBSERVE_RADIUS = 3;
+
 /** 接驳站：太空部队降落的落点由它决定 */
 export const LANDING_PAD_ID = 'landing-pad';
 /**
@@ -283,19 +307,33 @@ export function buildCost(s: GameState, player: PlayerId, base: number): number 
 // ── 棋盘 ─────────────────────────────────────────────────────────────
 
 /**
- * 造一张空间站棋盘：正中间一格甲板，其余全是虚空。
+ * 造一张空间站棋盘：正中间是甲板，其余是虚空。
  *
- * 核心舱本身站在那一格甲板上，所以"中心"既是地板也是它的位置——
- * 不用为它单开一个地形。
+ * `coreDeck` 为真时，核心舱上下左右四格也一起铺成甲板（见 `CORE_DECK_OFFSETS`）。
+ * 默认给真——玩家真正造出来的站都是这一档；`createStationBoard(id, n, name)` 这种
+ * 三参数的老写法保持"只有中心一格"，界面测试和手搓图还靠它。
  */
-export function createStationBoard(id: string, size: number, name: string): Board {
+export function createStationBoard(
+  id: string,
+  size: number,
+  name: string,
+  coreDeck = true,
+): Board {
   const n = Math.max(3, Math.round(size));
   const mid = (n - 1) / 2;
+  const deck = new Set<number>();
+  const offsets = coreDeck ? CORE_DECK_OFFSETS : [[0, 0]];
+  for (const [dx, dy] of offsets) {
+    const x = mid + dx;
+    const y = mid + dy;
+    if (x < 0 || y < 0 || x >= n || y >= n) continue;
+    deck.add(y * n + x);
+  }
   const tiles = [];
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       tiles.push({
-        terrain: x === mid && y === mid ? ('deck' as const) : ('void' as const),
+        terrain: deck.has(y * n + x) ? ('deck' as const) : ('void' as const),
         cityId: null,
       });
     }
@@ -697,6 +735,32 @@ export function deployStationAt(
     custom: { coreId: core.id },
   });
 
+  /*
+   * 站上自带一名航天员（见 `CORE_CREW_BOARD`）。
+   *
+   * 位置是有讲究的：核心舱正下方 (mid, mid+1)。那一格现在已经是甲板，
+   * 而且**不和核心舱重合**——重合的话"站在哪一格"会和核心舱打架；
+   * 放在正下方而不是左右，是因为推进器规定要装在核心舱下半区，
+   * 把人留在上半区，下半区的四格就都还空着。
+   *
+   * 老存档没有这个人：那时候玩家本来就得自己派上去一个，不用补。
+   */
+  if (s.unitTypes[ASTRONAUT_ID]) {
+    s.units.push({
+      id: `u${s.nextUnitSeq++}`,
+      type: ASTRONAUT_ID,
+      owner,
+      x: mid,
+      y: mid + 1,
+      hp: s.unitTypes[ASTRONAUT_ID]?.maxHp ?? 24,
+      kills: 0,
+      // 同上：刚入轨这一回合就是他"刚下飞船"，不能动
+      moved: true,
+      acted: true,
+      board: boardId,
+    });
+  }
+
   log(
     s,
     owner,
@@ -747,12 +811,23 @@ export function launchCore(s: GameState, silo: Unit, coreId: string): string | n
 
 // ── 单位 ─────────────────────────────────────────────────────────────
 
+/**
+ * 轨道观测（2026-12-02 从遥感模块搬到核心舱）。
+ *
+ * 变化有三处，都是用户当天定的：
+ *   · **谁放**：核心舱自己（不再需要一座 380 金的遥感模块，也不再要求
+ *     "旁边有没有人"——这个能力是核心舱的，不是仪器的）。
+ *   · **多大**：从"目标格 + 四邻共 5 格"变成**曼哈顿半径 3 的整片**（25 格，
+ *     出界的不算）。5 格连一个城都盖不住，看不出"我在轨道上盯着这片地"。
+ *   · **多久**：从"拍一张照片永久有效"变成**一直亮着**，直到核心舱被打掉、
+ *     换一个观测点、或者这座站开去了别的星球（见下面的 `registerReconAlive`）。
+ */
 const STATION_OBSERVE: SkillDef = {
   id: 'station-observe',
-  name: '星球表面观测',
+  name: '轨道观测',
   summary:
-    '对脚下这颗星球的表面做一次观测：选一格，点亮它和上下左右共 5 格。' +
-    '情报永久有效（同一座模块再观测会替换上一次）。每回合 1 次。',
+    `从轨道上盯着脚下这颗星球的一点：曼哈顿 ${OBSERVE_RADIUS} 格内一直亮着，` +
+    '直到核心舱被打掉、换一个观测点，或者这座站开去了别的星球。每回合可以换一次。',
   effect: 'station-observe',
   cooldown: 0,
   // 1 发、每回合回 1：正好是"每回合最多一次"，而且跨回合不会攒
@@ -939,6 +1014,7 @@ export const STATION_CORE: UnitTypeDef = {
   footprint: 1,
   summonedOnly: true,
   skills: [
+    STATION_OBSERVE,
     STATION_EXPAND,
     STATION_BUILD_SOLAR,
     STATION_BUILD_LIFE,
@@ -996,10 +1072,15 @@ export const STATION_LIFE: UnitTypeDef = {
 };
 
 /**
- * 遥感模块：从轨道上拍一张地表照片。
+ * 遥感模块。
  *
- * 它自己不能建在地表（站只在轨道上），技能选点会切到**脚下那颗星球**的棋盘。
- * 这张情报是永久的：卫星拍下来的就是那几格。
+ * 2026-12-02：「轨道观测」搬进了核心舱（观测是站本身的能力，不该先花 380 金
+ * 买一台仪器才有）。这座舱的**新用途还没定**——用户当天定的方向是
+ * "让导弹打得更准更快"，而导弹系统本身还没设计（见 `docs/SPACE-2.1-HANDOVER.md`
+ * 待办 1 的后续步骤）。在那之前它是一座**只会吃电的值班舱**：
+ * 保留兵种、保留造价，不提供任何加成。
+ *
+ * 留着而不是直接删，是因为它已经有存档和回放里的引用，而且下一步就要接新效果。
  */
 export const STATION_REMOTE: UnitTypeDef = {
   id: STATION_REMOTE_ID,
@@ -1016,7 +1097,6 @@ export const STATION_REMOTE: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
-  skills: [STATION_OBSERVE],
 };
 
 export const STATION_LAB_GRAVITY: UnitTypeDef = {
@@ -1564,7 +1644,6 @@ registerSkillEffect('station-observe', (c) => {
     c.result.ok = false;
     c.result.reason = reason;
   };
-  if (!isStaffed(c.state, self)) return fail('没有航天员在旁边，仪器没人看');
   const rec = stationOf(c.state, self);
   const node = rec ? nodeById(c.state, rec.at) : undefined;
   const board = node?.board;
@@ -1575,26 +1654,51 @@ registerSkillEffect('station-observe', (c) => {
   if (t.x < 0 || t.y < 0 || t.x >= b.w || t.y >= b.h) return fail('那一格在这张图外面');
 
   /*
-   * 目标格 + 上下左右，共 5 格（出界的不算）。
-   * 用"四邻"而不是 3×3：和移动、扩建、值守同一套邻接口径，
-   * 玩家看到的就是"这一格和它四面"。
+   * 曼哈顿半径内的整片（不是方块）：和移动、扩建、维生仓覆盖半径
+   * 同一套距离口径——玩家量"隔几格"一直用的是这个数（|dx|+|dy|）。
    */
   const cells: number[] = [];
-  const push = (x: number, y: number): void => {
-    if (x < 0 || y < 0 || x >= b.w || y >= b.h) return;
-    cells.push(y * b.w + x);
-  };
-  push(t.x, t.y);
-  push(t.x - 1, t.y);
-  push(t.x + 1, t.y);
-  push(t.x, t.y - 1);
-  push(t.x, t.y + 1);
+  for (let dy = -OBSERVE_RADIUS; dy <= OBSERVE_RADIUS; dy++) {
+    for (let dx = -OBSERVE_RADIUS; dx <= OBSERVE_RADIUS; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) > OBSERVE_RADIUS) continue;
+      const x = t.x + dx;
+      const y = t.y + dy;
+      if (x < 0 || y < 0 || x >= b.w || y >= b.h) continue;
+      cells.push(y * b.w + x);
+    }
+  }
 
+  /*
+   * 选点也记进 `custom`：`setRecon` 只记"哪几格"，而"核心舱是不是还在盯着
+   * 这一点"要靠核心舱自己去查——被打掉、被移动、站换轨道时都要能一眼判断。
+   */
+  self.custom = { ...(self.custom ?? {}), observe: { board, x: t.x, y: t.y } };
   setRecon(c.state, self.owner, board, self.id, cells);
-  c.result.log = `遥感观测：${nodeName(c.state, rec!.at)} ${cellName(t.x, t.y)} 及四邻已标亮`;
+  c.result.log =
+    `轨道观测：${nodeName(c.state, rec!.at)} ${cellName(t.x, t.y)} 周围 ${cells.length} 格已标亮`;
 });
 
-registerSkillReadyCheck('station-observe', (s, u) => (isStaffed(s, u) ? true : '无航天员'));
+/*
+ * 这条观测什么时候失效（见 `registerReconAlive`）。
+ *
+ * 三个条件，正好是玩家在界面上能理解的三个：
+ *   · 核心舱没了（被打掉 / 自拆）——没有观测的人；
+ *   · 换了选点——`custom.observe` 已经不是老的那一点；
+ *   · 站开走了——它现在挂在别的星球轨道上，脚下不再是那张图。
+ *
+ * 为什么不用"到期回合"那套：它不是限时情报，是"一台一直开着的仪器"。
+ * 用回合数表达，玩家会以为时间到了还要再点一次。
+ */
+registerReconAlive((s, r) => {
+  const core = (s.units ?? []).find((u) => u.id === r.by);
+  if (!core || core.hp <= 0 || core.type !== STATION_CORE_ID) return false;
+  const seen = core.custom?.observe as { board?: string; x?: number; y?: number } | undefined;
+  if (!seen || seen.board !== r.board) return false;
+  const rec = starmapOf(s)?.stations.find((st) => st.board === boardIdOf(core));
+  if (!rec) return false;
+  const node = nodeById(s, rec.at);
+  return node?.board === r.board;
+});
 
 registerSkillReadyCheck('station-build-life', (s, u) => {
   const p = stationPowerOf(s, u);

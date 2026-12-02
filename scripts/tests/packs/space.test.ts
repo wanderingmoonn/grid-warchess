@@ -919,7 +919,7 @@ test('拆包：只开基础包时没有空间站，也没有「发射核心舱�
 
 console.log('\n太空战争：空间站');
 
-test('核心舱：发射后生成一张 5×5 的站，中心甲板、其余虚空', () => {
+test('核心舱：发射后生成一张 5×5 的站，十字甲板 + 自带一名航天员', () => {
   /*
    * 核心舱发射**不加注、不装载**：地面上点火就入轨，只花资源。
    * 站棋盘是那一刻才生成的——所以这条也在验"投送可以没有棋盘"这个地基。
@@ -941,18 +941,27 @@ test('核心舱：发射后生成一张 5×5 的站，中心甲板、其余虚�
   assert.equal(b.h, 5);
 
   const mid = 2;
-  assert.equal(b.tiles[mid * 5 + mid]!.terrain, 'deck', '正中间是甲板');
-  assert.equal(
-    b.tiles.filter((t) => t.terrain === 'void').length,
-    24,
-    '其余全是虚空',
-  );
+  const at = (x: number, y: number): string => b.tiles[y * 5 + x]!.terrain;
+  /*
+   * 2026-12-02：新站自带十字四格甲板（`CORE_DECK_OFFSETS`）。
+   * 目的不是"白送地皮"，是**省掉开局那两次扩建点击**——一入轨就能造第一座舱段。
+   */
+  for (const [x, y] of [[2, 2], [3, 2], [1, 2], [2, 3], [2, 1]] as const) {
+    assert.equal(at(x, y), 'deck', `(${x},${y}) 应该是甲板`);
+  }
+  assert.equal(b.tiles.filter((t) => t.terrain === 'void').length, 20, '其余 20 格是虚空');
 
   const core = r.state.units.find((u) => u.type === STATION_CORE_ID);
   assert.ok(core, '核心舱要在场上');
   assert.equal(boardIdOf(core!), rec!.board);
   assert.deepEqual([core!.x, core!.y], [mid, mid], '站在正中间');
   assert.equal(core!.acted, true, '刚入轨这一回合不能走动/攻击');
+
+  // 自带的那名航天员：站在核心舱正下方，同在甲板上，当回合也不能动
+  const crew = r.state.units.filter((u) => u.type === ASTRONAUT_ID && boardIdOf(u) === rec!.board);
+  assert.equal(crew.length, 1, '新站自带且只带一名航天员');
+  assert.deepEqual([crew[0]!.x, crew[0]!.y], [mid, mid + 1], '站在核心舱正下方');
+  assert.equal(crew[0]!.acted, true, '刚入轨这一回合不能动');
 });
 
 test('太空建设折扣：0 座井贵一半，井越多越便宜、但边际递减', () => {
@@ -1001,17 +1010,20 @@ test('扩建：选一格相邻虚空铺成甲板，不相邻的铺不了', () =>
   const core = made.state.units.find((u) => u.type === STATION_CORE_ID)!;
   const goldBefore = made.state.players.A.gold;
 
-  // 挨着中心的那一格：可以铺
+  /*
+   * 挨着已铺甲板的那一格：可以铺。
+   * 目标 (3,3)——十字四格里没有它，但它斜贴着 (2,3)/(3,2) 两块甲板。
+   */
   const ok = applyAction(made.state, {
     type: 'HERO_SKILL',
     unitId: core.id,
     skillId: 'station-expand',
     targetX: 3,
-    targetY: 2,
+    targetY: 3,
   });
   assert.ok(ok.ok, ok.ok ? '' : ok.reason);
   const board = ok.state.boards![rec.board]!;
-  assert.equal(board.tiles[2 * board.w + 3]!.terrain, 'deck', '那一格变成甲板');
+  assert.equal(board.tiles[3 * board.w + 3]!.terrain, 'deck', '那一格变成甲板');
   assert.ok(ok.state.players.A.gold < goldBefore, '要扣钱');
 
   // 角落的虚空不挨着任何甲板：铺不了
@@ -1040,10 +1052,8 @@ test('生产舱已删除：空甲板上没有「建造生产舱」，站上不�
   assert.ok(made.ok, made.ok ? '' : made.reason);
   const core = made.state.units.find((u) => u.type === STATION_CORE_ID)!;
 
-  const paved = applyAction(made.state, {
-    type: 'HERO_SKILL', unitId: core.id, skillId: 'station-expand', targetX: 3, targetY: 2,
-  });
-  assert.ok(paved.ok, paved.ok ? '' : paved.reason);
+  // 十字四格一入轨就是甲板，这里不用再铺（`station-build` 用的是同一批格子）
+  const paved = { ok: true, state: made.state };
 
   // 旧的技能 id 已经不在了
   const built = applyAction(paved.state, {
@@ -1081,7 +1091,7 @@ test('空间站上的东西按站结算：虚空不可通行、甲板能站', ()
 console.log('\n太空战争：舱段与能量');
 
 /** 开一座 5×5 的站（核心舱在正中），返回核心舱与棋盘 id */
-function openStation(): { state: GameState; core: Unit; board: string } {
+function openStation(opts: { crew?: boolean } = {}): { state: GameState; core: Unit; board: string } {
   const s = fresh({ expansionIds: ['space-age', 'space-war'], startEra: 5 });
   flatten(s, 'plain');
   s.players.A.gold = 99999;
@@ -1089,9 +1099,26 @@ function openStation(): { state: GameState; core: Unit; board: string } {
   s.current = 'A';
   const r = applyAction(s, { type: 'UNIT_ACTION', unitId: silo.id, actionId: 'silo:core:core-outpost' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
+  /*
+   * 真实现场是"站上自带一名航天员"；但绝大多数用例验的是舱段本身
+   * （造价、电量、扩建、攻防），多一个人会白占一格、混淆"为什么造不出来"。
+   * 所以默认收起来，要验"值守"的用例自己传 `{ crew: true }` 或另放一个人。
+   */
+  if (!opts.crew) removeCrew(r.state);
   const rec = r.state.starmap!.stations[0]!;
   const core = r.state.units.find((u) => u.type === STATION_CORE_ID)!;
   return { state: r.state, core, board: rec.board };
+}
+
+/**
+ * 拆掉站上自带的航天员（2026-12-02 起每座新站默认带一个）。
+ *
+ * 这一批用例验的是"没人值班会怎样""这个人怎么上下船"，
+ * 默认带着的那个会挡路，也不属于它们要测的东西——所以先收起来。
+ */
+function removeCrew(st: GameState): void {
+  const stationBoards = new Set(Object.values(st.boards ?? {}).filter((b) => b.kind === 'station').map((b) => b.id));
+  st.units = st.units.filter((u) => u.type !== ASTRONAUT_ID || !stationBoards.has(boardIdOf(u)));
 }
 
 /** 直接铺几格甲板（"已经铺好"是前置条件，不是这几条用例要验的东西） */
@@ -1800,10 +1827,12 @@ test('微重力研究室：收入 +10%/座，软上限 +40%', () => {
   assert.equal(incomeOf(s, 'A'), Math.round(base * 1.4), '八座也只给 +40%');
 });
 
-test('遥感模块：从轨道观测地表，点亮目标格与四邻（每回合 1 次）', () => {
+test('核心舱：轨道观测——曼哈顿半径 3 一直亮，换点/核心舱没了/站开走都会失效', () => {
   /*
-   * 这是"跨图选点"的第一个用户：站停在地球轨道，技能要选的是**地球表面**。
-   * 规则层只负责把 5 格记进情报；界面负责先切图（见 main 的 hero-skill）。
+   * 2026-12-02 从遥感模块搬到核心舱，同时改了三条：不再需要航天员、
+   * 范围从 5 格变成曼哈顿半径 3、时间从"照片永久"变成"一直开着的仪器"。
+   *
+   * 跨图选点这条地基没变：站停在地球轨道，技能要选的是**地球表面**。
    */
   const st = openStation();
   let cur = st.state;
@@ -1813,26 +1842,13 @@ test('遥感模块：从轨道观测地表，点亮目标格与四邻（每回�
    */
   cur.units = cur.units.filter((u) => boardIdOf(u) !== EARTH || u.type === SILO_ID);
   const board = st.board;
-  pave(cur, board, [[3, 3], [3, 4]]);
+  const core = cur.units.find((u) => u.id === st.core.id)!;
 
-  /*
-   * 直接用 `putOnBoard` 摆，不走建造：建造出来的模块 `bornTurn === 当前回合`，
-   * 技能会被"刚上场不能放"挡住（那是通用规则，不是这条要测的东西）。
-   */
-  const mod = putOnBoard(cur, board, 'A', STATION_REMOTE_ID, 3, 3);
-
-  // 没人值班：技能不可用
+  // 核心舱自带技能，不需要再放一座遥感模块、也不需要旁边站人
   assert.equal(
-    heroSkillsOf(cur, mod).find((k) => k.def.id === 'station-observe')?.ready,
-    false,
-    '没有航天员时技能不ready',
-  );
-
-  putOnBoard(cur, board, 'A', ASTRONAUT_ID, 3, 4);
-  assert.equal(
-    heroSkillsOf(cur, mod).find((k) => k.def.id === 'station-observe')?.ready,
+    heroSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')?.ready,
     true,
-    '有人值班就 ready',
+    '核心舱自己就能观测，不需要值守',
   );
 
   /*
@@ -1842,22 +1858,22 @@ test('遥感模块：从轨道观测地表，点亮目标格与四邻（每回�
    */
   const cellsDecl = SKILL_TARGET_CELLS['station-observe']!({
     state: cur,
-    view: cur,
-    self: mod,
-    skill: heroSkillsOf(cur, mod).find((k) => k.def.id === 'station-observe')!.def,
+    board,
+    self: core,
+    skill: heroSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')!.def,
   });
-  assert.equal(Array.isArray(cellsDecl), false, '遥感要声明目标图，不能只给格子');
+  assert.equal(Array.isArray(cellsDecl), false, '观测要声明目标图，不能只给格子');
   assert.equal((cellsDecl as { board?: string }).board, EARTH, '目标图是脚下的地球');
 
-  // 目标：地球中部一格（视野外，但四邻都在界内——贴边会少几格）
-  const tx = 10;
-  const ty = 10;
+  // 目标：地球中部一格（离边缘远一点，半径 3 不会被边界截掉）
+  const tx = 12;
+  const ty = 12;
   const cell = idx(cur, tx, ty);
   assert.equal(visibleTilesOn(cur, 'A', EARTH).has(cell), false, '前提：这一格现在看不见');
 
   const cast = applyAction(cur, {
     type: 'HERO_SKILL',
-    unitId: mod.id,
+    unitId: core.id,
     skillId: 'station-observe',
     targetX: tx,
     targetY: ty,
@@ -1865,20 +1881,73 @@ test('遥感模块：从轨道观测地表，点亮目标格与四邻（每回�
   assert.ok(cast.ok, cast.ok ? '' : cast.reason);
   cur = cast.state;
 
-  const recon = reconCellsOn(cur, 'A', EARTH);
-  assert.equal(recon.length, 5, '目标格 + 上下左右共 5 格');
-  assert.ok(recon.includes(cell), '目标格在内');
-  assert.ok(visibleTilesOn(cur, 'A', EARTH).has(cell), '观测之后这一格进了本方可见集');
+  // 曼哈顿半径 3 = 1 + 4 + 8 + 12 = 25 格
+  let seen = 0;
+  for (let y = ty - 3; y <= ty + 3; y += 1) {
+    for (let x = tx - 3; x <= tx + 3; x += 1) {
+      if (Math.abs(x - tx) + Math.abs(y - ty) > 3) continue;
+      assert.equal(reconCellsOn(cur, 'A', EARTH).includes(idx(cur, x, y)), true, `(${x},${y}) 应当被点亮`);
+      assert.equal(visibleTilesOn(cur, 'A', EARTH).has(idx(cur, x, y)), true, `(${x},${y}) 应当能看见`);
+      seen += 1;
+    }
+  }
+  assert.equal(seen, 25, '曼哈顿半径 3 是 25 格');
+  // 半径 4 的那一格不在里面：确认不是"方块"而是"菱形"
+  assert.equal(reconCellsOn(cur, 'A', EARTH).includes(idx(cur, tx + 4, ty)), false, '半径 3 之外不亮');
 
-  // 每回合 1 次：再用一次应该被挡住
+  // 每回合 1 次：同一回合再换一个点应该被挡住
   const again = applyAction(cur, {
     type: 'HERO_SKILL',
-    unitId: mod.id,
+    unitId: cur.units.find((u) => u.id === core.id)!.id,
     skillId: 'station-observe',
-    targetX: 11,
-    targetY: 11,
+    targetX: tx + 2,
+    targetY: ty + 2,
   });
   assert.equal(again.ok, false, '同一回合不能观测两次');
+
+  /*
+   * 一直亮着：过一整轮之后，这一片还在（旧版本这里就该还在，
+   * 但那时靠的是"永久记录"，现在是靠"核心舱还活着"这条判据）。
+   */
+  const nextTurn = round(cur);
+  assert.ok(reconCellsOn(nextTurn, 'A', EARTH).includes(cell), '过了回合也还亮着');
+
+  // 换选点：旧的整片消失，只剩新的那一片
+  const moved = applyAction(
+    { ...nextTurn, current: 'A' },
+    { type: 'HERO_SKILL', unitId: core.id, skillId: 'station-observe', targetX: 5, targetY: 5 },
+  );
+  assert.ok(moved.ok, moved.ok ? '' : moved.reason);
+  assert.equal(reconCellsOn(moved.state, 'A', EARTH).includes(cell), false, '换了选点，旧的那片不再亮');
+  assert.equal(reconCellsOn(moved.state, 'A', EARTH).includes(idx(moved.state, 5, 5)), true, '新的那片亮着');
+
+  // 核心舱被打掉：情报跟着消失（不靠任何"清理回合"）
+  const dead = structuredClone(moved.state);
+  const dcore = dead.units.find((u) => u.id === core.id)!;
+  dcore.hp = 0;
+  assert.equal(reconCellsOn(dead, 'A', EARTH).includes(idx(dead, 5, 5)), false, '核心舱没了，情报失效');
+
+  // 站开去了别的星球：脚下不再是地球，观测自然也失效
+  const gone = structuredClone(moved.state);
+  gone.starmap!.stations.find((x) => x.board === board)!.at = 'moon';
+  assert.equal(reconCellsOn(gone, 'A', EARTH).includes(idx(gone, 5, 5)), false, '站开走了，情报失效');
+});
+
+test('遥感模块：观测搬走之后只剩耗电，不再是技能舱', () => {
+  /*
+   * 它下一步要接"加速导弹"，但导弹系统还没设计。这期间它必须**什么都不做**——
+   * 如果它还留着「星球表面观测」，就变成"两处都能观测"，口径会分叉。
+   */
+  const st = openStation();
+  const cur = st.state;
+  pave(cur, st.board, [[3, 3]]);
+  const mod = putOnBoard(cur, st.board, 'A', STATION_REMOTE_ID, 3, 3);
+  assert.equal((mod.skills ?? []).length, 0, '遥感模块不再挂技能');
+  assert.equal(
+    heroSkillsOf(cur, mod).find((k) => k.def.id === 'station-observe'),
+    undefined,
+    '核心舱上才有观测',
+  );
 });
 
 console.log('\n太空战争：战斗舱段');
