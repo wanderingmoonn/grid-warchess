@@ -1770,6 +1770,13 @@ export function normalizeExpansionIds(ids: readonly string[]): string[] {
   return out;
 }
 
+/** 旧对局允许单独开启装甲时代，读取时补上新前置。 */
+export function restoreArmorPrerequisite(ids: string[]): string[] {
+  const armor = ids.indexOf('armor-era7');
+  if (armor < 0 || ids.includes('pack-contemporary')) return ids;
+  return [...ids.slice(0, armor), 'pack-contemporary', ...ids.slice(armor)];
+}
+
 /** 这个 id 是不是旧写法（给"要不要回存存档"这类判断用） */
 export function isLegacyExpansionId(id: string): boolean {
   return MERGED_INTO[id] !== undefined;

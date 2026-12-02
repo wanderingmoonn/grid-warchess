@@ -12,7 +12,7 @@
  *
  * 用法：
  *   node --experimental-strip-types scripts/ai-duel.ts --era 1 --games 40 --seed 900
- *   node --experimental-strip-types scripts/ai-duel.ts --era 7 --exp armor-era7 --size 28 --games 20
+ *   node --experimental-strip-types scripts/ai-duel.ts --era 7 --exp pack-contemporary,armor-era7 --size 28 --games 20
  *   node --experimental-strip-types scripts/ai-duel.ts --era 2 --games 40 --no-swap
  *   node --experimental-strip-types scripts/ai-duel.ts --era 3 --games 40 --old ./baselines/ai-6c3c992.ts
  *   node --experimental-strip-types scripts/ai-duel.ts --era 7 --size 24 --symmetry mirror --games 20

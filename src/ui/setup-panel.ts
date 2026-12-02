@@ -134,6 +134,16 @@ function extraPacksOf(cfg: MatchConfig): string[] {
   );
 }
 
+function expandPrerequisites(ids: readonly string[], forbidden: readonly string[] = []): string[] {
+  const selected = new Set(ids);
+  for (const id of selected) {
+    for (const need of expansionById(id)?.requires ?? []) {
+      if (!forbidden.includes(need)) selected.add(need);
+    }
+  }
+  return [...selected];
+}
+
 export function openSetupPanel(initial: MatchConfig, seed: number): Promise<SetupResult | null> {
   return new Promise((resolve) => {
     const config: MatchConfig = {
@@ -167,7 +177,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       // 关卡也跟着上一局走。**这一行漏了，选关卡就会在"开一次面板"之后静默消失**——
       // 这个对象是逐个字段抄的，和 createMatch 里那份是同一个坑。
       level: initial.level,
-      expansionIds: [...initial.expansionIds],
+      expansionIds: expandPrerequisites(initial.expansionIds, initial.level?.expansions?.forbid),
       enabledUnits: [...initial.enabledUnits],
       // 关掉的兵种是"上一局的选择"的一部分：不抄过来的话，每次开新局
       // 兵种池都会回到"扩展兵全开"的默认状态，那个开关等于一次性的。
@@ -246,10 +256,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
      */
     const startWithLevel = (level: LevelDef): void => {
       Object.assign(config, applyLevelToConfig(config, level));
-      const ids = new Set(config.expansionIds);
-      for (const id of Array.from(ids)) {
-        for (const need of expansionById(id)?.requires ?? []) ids.add(need);
-      }
+      const ids = new Set(expandPrerequisites(config.expansionIds, config.level?.expansions?.forbid));
       const ordered = EXPANSIONS.filter((e) => ids.has(e.id)).map((e) => e.id);
       close({ config: { ...config, expansionIds: ordered }, seed: currentSeed });
     };
@@ -2329,10 +2336,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         // 钩子是有叠加效果的，顺序漂移会让"同一局"算出不同结果。
         // 前置补齐再排序。勾选时已经补过一次，这里再补一次是因为
         // 配置也可能从别处进来（存档、分享的链接），不能假设它自洽。
-        const ids = new Set(config.expansionIds);
-        for (const id of Array.from(ids)) {
-          for (const need of expansionById(id)?.requires ?? []) ids.add(need);
-        }
+        const ids = new Set(expandPrerequisites(config.expansionIds, config.level?.expansions?.forbid));
         const ordered = EXPANSIONS.filter((e) => ids.has(e.id)).map((e) => e.id);
         close({ config: { ...config, expansionIds: ordered }, seed: currentSeed });
       }
@@ -2518,19 +2522,30 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
           paint();
           return;
         }
+        const added = expandPrerequisites([id]).filter((pack) => !config.expansionIds.includes(pack));
+        const forbidden = added.find((pack) => config.level?.expansions?.forbid?.includes(pack));
+        if (forbidden) {
+          expNote = '这一关禁用了前置扩展「' + (expansionById(forbidden)?.name ?? forbidden) + '」。';
+          paint();
+          return;
+        }
         expNote = '';
-        if (!config.expansionIds.includes(id)) config.expansionIds.push(id);
-        // 自动补上前置：勾了「骑士团」却没勾「法则」，这包兵根本不会进场。
-        for (const need of expansionById(id)?.requires ?? []) {
-          if (config.expansionIds.includes(need)) continue;
-          config.expansionIds.push(need);
-          const box = mask.querySelector<HTMLInputElement>(`[data-exp="${need}"]`);
+        config.expansionIds.push(...added);
+        for (const need of added) {
+          const box = mask.querySelector<HTMLInputElement>('[data-exp="' + need + '"]');
           if (box) {
             box.checked = true;
             box.closest('.expansion-item')?.classList.add('on');
           }
         }
       } else {
+        const dependent = config.expansionIds.find((pack) => expansionById(pack)?.requires?.includes(id));
+        if (dependent) {
+          expNote = '请先取消依赖这个前置扩展的「' + (expansionById(dependent)?.name ?? dependent) + '」。';
+          paint();
+          return;
+        }
+        expNote = '';
         config.expansionIds = config.expansionIds.filter((x) => x !== id);
         // 这一包的兵从名单里消失了，那些"关掉"的记录也就没了意义——
         // 留着的话，下次再把这一包勾回来，玩家会发现几条船还是关着的，

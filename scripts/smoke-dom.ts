@@ -1231,7 +1231,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
    *   · 电力块给出产能、已用、余量，以及"几座电站"
    */
   const host = doc.createElement('div');
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 7, expansionIds: ['armor-era7'] }, 707);
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 7, expansionIds: ['pack-contemporary', 'armor-era7'] }, 707);
 
   // 找两块空地：一台素体 + 一座电站
   const free = st.tiles
@@ -1349,7 +1349,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
    * 一座电站都没有的时候，电量信息一个字都不该出现——
    * "产能 0 / 过载 20"只会让人以为哪里坏了。
    */
-  const bare = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 7, expansionIds: ['armor-era7'] }, 708);
+  const bare = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 7, expansionIds: ['pack-contemporary', 'armor-era7'] }, 708);
   bare.units.push({
     id: 'frame2', type: 'armor_anvil', owner: 'A',
     x: free[0]!.x, y: free[0]!.y, hp: 175, kills: 0, moved: false, acted: false,
@@ -3188,6 +3188,26 @@ check('起始时代只摆到这一局的上限：勾上「信息化」才多出�
   const armsAgain = doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]');
   armsAgain!.checked = false;
   armsAgain!.dispatchEvent(new window.Event('change', { bubbles: true }));
+});
+
+check('开局：装甲时代勾上信息化，聚变时代补齐整条前置链', () => {
+  const box = (id: string) => doc.querySelector<HTMLInputElement>('[data-exp="' + id + '"]')!;
+  const toggle = (id: string, checked: boolean) => {
+    box(id).checked = checked;
+    box(id).dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  assert.match(box('armor-era7').closest('.expansion-item')!.textContent ?? '', /依赖：信息化/);
+  toggle('armor-era7', true);
+  assert.equal(box('pack-contemporary').checked, true);
+  toggle('pack-contemporary', false);
+  assert.equal(box('pack-contemporary').checked, true);
+  toggle('armor-era7', false);
+  toggle('pack-contemporary', false);
+  toggle('armor-era8', true);
+  assert.ok(box('armor-era7').checked && box('pack-contemporary').checked);
+  toggle('armor-era8', false);
+  toggle('armor-era7', false);
+  toggle('pack-contemporary', false);
 });
 
 check('点兵种不重绘弹层，不会把列表弹回顶部', () => {
