@@ -397,10 +397,11 @@ function canBeHealedOn(s: GameState, u: Unit): boolean {
  */
 export const abilityApi: AbilityApi = {
   utype,
-  tileAt,
+  // 扩展侧签名是 (s, board, x, y)：查格子必须先说哪张图
+  tileAt: (s, board, x, y) => tileAtOn(s, board, x, y),
   distance,
   strikeDistance,
-  canStandAt,
+  canStandAt: (s, board, x, y, type, opts) => canStandAt(s, x, y, type, opts, board),
   freeNeighbor,
   // 所有"凭空出现"的单位都从这条路走（召唤 / 分裂 / 孵化 / 裂殖 / 聚合）。
   // 在这里统一打标记，比让五个调用点各自记得打要可靠。
@@ -412,7 +413,6 @@ export const abilityApi: AbilityApi = {
     u.summoned = true;
     s.units.push(u);
   },
-  viewOf: (s, u) => boardStateOf(s, u),
   tileOf: (s, u) => tileUnder(s, u),
   /**
    * 找空地 + 生成，一步做完。
@@ -2435,10 +2435,10 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 放在威吓之后、哀兵必胜之前：原来就在这个位置，而乘法必须吃满前面的加减。
   const atkCtx: HookCtx = {
     state: s,
-    // 只读视角：`self` 会被 runBound 逐个改绑，所以必须用 getter——
+    // 图：`self` 会被 runBound 逐个改绑，所以必须用 getter——
     // 写成固定字段的话，第二条能力拿到的是第一个主人的那张图。
-    get view() {
-      return boardStateOf(this.state, this.self);
+    get board() {
+      return boardIdOf(this.self);
     },
     self: u,
     // 面板没有对手：算攻击时它当自己是出手的一方，算护甲时当自己挨打。
@@ -2502,10 +2502,10 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 也在驻军、诅咒之前——那两项排在它之后，面板上的算式才和结算顺序一致。
   const armorCtx: HookCtx = {
     state: s,
-    // 只读视角：`self` 会被 runBound 逐个改绑，所以必须用 getter——
+    // 图：`self` 会被 runBound 逐个改绑，所以必须用 getter——
     // 写成固定字段的话，第二条能力拿到的是第一个主人的那张图。
-    get view() {
-      return boardStateOf(this.state, this.self);
+    get board() {
+      return boardIdOf(this.self);
     },
     self: u,
     side: 'defender',
@@ -3452,10 +3452,10 @@ export function computeDamage(
 
   const ctx: HookCtx = {
     state: s,
-    // 只读视角：`self` 会被 runBound 逐个改绑，所以必须用 getter——
+    // 图：`self` 会被 runBound 逐个改绑，所以必须用 getter——
     // 写成固定字段的话，第二条能力拿到的是第一个主人的那张图。
-    get view() {
-      return boardStateOf(this.state, this.self);
+    get board() {
+      return boardIdOf(this.self);
     },
     self: defender,
     foe: attacker,
@@ -4025,7 +4025,7 @@ function fireKilled(s: GameState, victim: Unit, killer: Unit | undefined): void 
   const dctx: DeathCtx = {
     state: s,
     // 死在月面上的，亡语也该在月面上结算（见 ability-hooks 里 view 的契约）
-    view: boardStateOf(s, victim),
+    board: boardIdOf(victim),
     victim,
     killer,
     api: abilityApi,
@@ -6108,7 +6108,7 @@ function doAttack(
   const sctx: StrikeCtx = {
     state: s,
     // 出手方与目标一定同图（doAttack 的门槛），取出手方那张
-    view: boardStateOf(s, attacker),
+    board: boardIdOf(attacker),
     self: attacker,
     target: defender,
     damage: dmg,
@@ -6185,7 +6185,7 @@ function doAttack(
     if (attacker.hp > 0 && s.units.some((u) => u.id === attacker.id)) {
       const kctx: KillCtx = {
         state: s,
-        view: boardStateOf(s, attacker),
+        board: boardIdOf(attacker),
         self: attacker,
         victim: defender,
         api: abilityApi,
@@ -7822,7 +7822,7 @@ function doHeroSkill(
   const c: SkillCtx = {
     state: s, 
     // 技能里的选点、范围、地形一律按施法者那张图（见 skill-hooks 的 view 契约）
-    view: boardStateOf(s, u),
+    board: boardIdOf(u),
     self: u, 
     skill, 
     api: skillApi,
@@ -8231,7 +8231,7 @@ function runTurnStart(s: GameState, u: Unit, p: PlayerId, from: number, to: numb
   if (hooks.length === 0) return;
   runStaged(
     hooks,
-    { state: s, view: boardStateOf(s, u), self: u, owner: p, rested, healable: canBeHealedOn(s, u), api: abilityApi },
+    { state: s, board: boardIdOf(u), self: u, owner: p, rested, healable: canBeHealedOn(s, u), api: abilityApi },
     { from, to },
   );
 }
@@ -8323,7 +8323,7 @@ function doEndTurn(s: GameState): ActionResult {
     if (u.owner !== prevPlayer || u.hp <= 0) continue;
     const hooks = stagedOfUnit<TurnEndCtx>(s, u, 'onTurnEnd');
     if (hooks.length === 0) continue;
-    runStaged(hooks, { state: s, view: boardStateOf(s, u), self: u, owner: prevPlayer, api: abilityApi });
+    runStaged(hooks, { state: s, board: boardIdOf(u), self: u, owner: prevPlayer, api: abilityApi });
   }
   if (activeExpansions(s).some((e) => e.hooks.onTurnEnd)) sweepDead(s);
 

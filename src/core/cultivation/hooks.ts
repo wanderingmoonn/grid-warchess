@@ -1,3 +1,4 @@
+import { boardIdOf } from '../board.ts';
 import type { ExpansionHooks, UnitActionOption } from '../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { isCultivatorUnit, isCultivatorDef, isSwordCultivatorType, isBloodCultivatorType, UNIT_IDS } from './identity.ts';
@@ -1064,7 +1065,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				const taken = state.units.some(
 					(o) => o.id !== u.id && o.hp > 0 && coversTile(state, o, step.x, step.y),
 				);
-				if (!taken && api.canStandAt(state, step.x, step.y, u.type, { ignoreUnits: true })) {
+				if (!taken && api.canStandAt(state, boardIdOf(u), step.x, step.y, u.type, { ignoreUnits: true })) {
 					u.x = step.x;
 					u.y = step.y;
 					api.pushLog(state, player, `缩地成寸：${unitNameOf(state, u)} 一步踏到 (${step.x},${step.y})`);

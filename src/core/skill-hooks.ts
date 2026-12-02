@@ -22,11 +22,14 @@ export interface SkillApi extends AbilityApi {
 export interface SkillCtx {
   state: GameState;
   /**
-   * **施法者所在那张图**的只读视角。查格子一律用它，别用 `state`：
-   * `state.tiles` 永远是地球的，在月面上选点会选到"地球上同一坐标"。
+   * 施法者在哪张图（2026-12-02：原来是 `view: GameState`，已删）。
+   *
+   * 查格子一律 `api.tileAt(c.board, x, y)`；
+   * `api.tileAt(c.state, ...)` 在地球上恰好对，在月面上选点会选到"地球上同一坐标"，
+   * 而且不报错——所以那一套写法连同 `state` 一起从"查格子"这个用途里拿掉了。
    * 改状态（生成、扣血、写战报）仍然用 `state`。
    */
-  view: GameState;
+  board: BoardId;
   self: Unit;
   skill: any; // 这里建议换成 import type { SkillDef } from './types.ts' 如果 types.ts 定义了的话
   /** 提供给技能引擎工具（比如算伤害、算溅射） */
@@ -134,12 +137,8 @@ export function registerSkillAi(effect: string, hint: SkillAiHint): void {
 
 export interface SkillPreviewCtx {
   state: GameState;
-  /**
-   * **施法者所在那张图**的只读视角。查格子一律用它，别用 `state`：
-   * `state.tiles` 永远是地球的，在月面上选点会选到"地球上同一坐标"。
-   * 改状态（生成、扣血、写战报）仍然用 `state`。
-   */
-  view: GameState;
+  /** 施法者在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `SkillCtx.board`） */
+  board: BoardId;
   self: Unit;
   /** 玩家瞄准的落点或方向格 */
   target: { x: number; y: number };
@@ -169,12 +168,8 @@ export function registerSkillPreview(id: string, previewer: SkillPreviewer): voi
  */
 export type SkillTargetCells = (c: {
   state: GameState;
-  /**
-   * **施法者所在那张图**的只读视角。查格子一律用它，别用 `state`：
-   * `state.tiles` 永远是地球的，在月面上选点会选到"地球上同一坐标"。
-   * 改状态（生成、扣血、写战报）仍然用 `state`。
-   */
-  view: GameState;
+  /** 施法者在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `SkillCtx.board`） */
+  board: BoardId;
   self: Unit;
   skill: any;
 }, api: Pick<AbilityApi, 'canStandAt'>) =>

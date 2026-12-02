@@ -45,14 +45,35 @@ export interface StatItem {
  *
  * 由 rules.ts 注入，而不是让扩展文件去 `import { canStandAt } from './rules.ts'`——
  * rules 引扩展、扩展引 rules，就成了运行时循环依赖。
+ *
+ * ── 2026-12-02：吃坐标的方法多了一个 `board` ──────────────────────────
+ *
+ * 以前签名是 `tileAt(s: GameState, x, y)`——只有 `s`，于是"哪张图"这件事
+ * 要么默认地球（月球上静默错），要么靠调用方塞一个 `c.view`（那张图的替身）。
+ * 两种写法并存，就一定有人选错那个，而且**地球上永远看不出错**。
+ *
+ * 现在 `board` 是**必填**的第二个参数：
+ *
+ *   · 手里有单位 `u` → `api.tileAt(s, boardIdOf(u), x, y)`
+ *   · 在能力/技能里 → `api.tileAt(c.state, c.board, x, y)`
+ *
+ * `boardIdOf` 从 `core/board.ts` 引，单位自己知道自己在哪张图，
+ * 所以这个写法**自己能证明对**，不依赖"是不是碰巧指到了那张图"。
+ *
+ * 为什么 `s` 还留着：这张接口是**单个对象**（`abilityApi`），方法里拿不到
+ * "当前是哪一局"。多传一个 `board` 就够清楚了，为此引入可变全局反而更糟。
+ *
+ * 吃 `Unit` 的那些方法（`tileOf` / `spawnNear` / `isAirborne` …）不用改：
+ * 单位自带 board，它们本来就对。
  */
 export interface AbilityApi {
   utype(s: GameState, id: string): UnitTypeDef;
-  tileAt(s: GameState, x: number, y: number): { terrain: Terrain } | null;
+  /** 某一格的格信息。`board` 必填——见上面接口注释。 */
+  tileAt(s: GameState, board: BoardId, x: number, y: number): { terrain: Terrain } | null;
   distance(a: { x: number; y: number }, b: { x: number; y: number }): number;
   strikeDistance(s: GameState, a: Unit, b: Unit): number;
   /**
-   * 这一格能不能站。
+   * 这一格能不能站（在 `board` 那张图上）。
    *
    * `ignoreUnits: true` 只判地形与层，不管这一格有没有人——
    * 传送这类"一群人同时换位置"的效果必须在**所有人都还没挪过去**的时候校验，
@@ -60,6 +81,7 @@ export interface AbilityApi {
    */
   canStandAt(
     s: GameState,
+    board: BoardId,
     x: number,
     y: number,
     type: string,
@@ -67,15 +89,10 @@ export interface AbilityApi {
   ): boolean;
   freeNeighbor(s: GameState, u: Unit, type: string): { x: number; y: number } | null;
   /**
-   * `u` 所在那张图的只读视角。手边没有 ctx（比如就绪检查回调）时用它：
-   * `const view = api.viewOf(s, u)`，之后 `api.tileAt(view, x, y)` 就是对的。
-   */
-  viewOf(s: GameState, u: Unit): GameState;
-  /**
    * `u` 脚下那一格的地形（**按它所在的那张图**取）。
    *
-   * 比 `tileAt(s, u.x, u.y)` 多知道一件事：u 在哪张图。地球之外的图上，
-   * 后者拿到的是"地球上同一坐标"的地形，而且不会报错。
+   * 吃 `Unit` 而不是 `(board, x, y)`：这两种写法里，前者的 board 是
+   * 单位自己带的，扩展开不可能传错。
    */
   tileOf(s: GameState, u: Unit): { terrain: Terrain } | null;
   /**
@@ -258,18 +275,23 @@ export type Side = 'attacker' | 'defender';
 export interface HookCtx {
   state: GameState;
   /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
+   * 能力的主人在哪张图。
    *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
+   * ── 2026-12-02：原来是 `view: GameState`（那张图的替身），已删 ────────
    *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
+   * 删它的理由不是"不好用"，是**它和 `state` 长得一模一样**：都有 `.tiles` /
+   * `.w` / `.units`，没有任何东西能拦住"顺手用 state 查格子"。而
+   * `api.tileAt(c.state, x, y)` 在地球上永远是对的，只在月球/空间站上错，
+   * 不报错、不崩，只是结果不对——这类错查起来最贵。
    *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
+   * 现在只有一种写法：
+   *
+   *   api.tileAt(c.board, x, y)
+   *   api.canStandAt(c.board, x, y, type)
+   *
+   * `c.board` 就在手边，不需要再"想起要去拿 view"。
    */
-  view: GameState;
+  board: BoardId;
   /** 能力的主人 */
   self: Unit;
   /** 对面那个；没有对手的场合（面板数值）为 undefined */
@@ -475,19 +497,8 @@ export interface SplashHitCtx {
 
 export interface DeathCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   /** 倒下的那个 */
   victim: Unit;
   killer: Unit | undefined;
@@ -524,8 +535,8 @@ export interface DamagedCtx {
  */
 export interface TurnEndCtx {
   state: GameState;
-  /** 自己那张图的只读视角 */
-  view: GameState;
+  /** 自己那张图（2026-12-02：原来是 `view: GameState`，已删） */
+  board: BoardId;
   self: Unit;
   owner: PlayerId;
   api: AbilityApi;
@@ -533,19 +544,8 @@ export interface TurnEndCtx {
 
 export interface KillCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   /** 击杀者（攻方） */
   self: Unit;
   victim: Unit;
@@ -555,19 +555,8 @@ export interface KillCtx {
 
 export interface StrikeCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   self: Unit;
   target: Unit;
   /** 这一下真打出来的伤害 */
@@ -612,19 +601,8 @@ export interface MagicCtx {
 
 export interface TurnStartCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   self: Unit;
   /** 自己的那一方 */
   owner: PlayerId;

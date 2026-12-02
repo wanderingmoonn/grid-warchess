@@ -108,7 +108,7 @@ registerSkillEffect('dream', (c) => {
   const radius = MING_TIAN_DA_MENG_RADIUS;
 
   const caught = s.units.filter(
-    (u) => u.hp > 0 && (u.board ?? 'earth') === (self.board ?? 'earth') && distToUnit(c.view, self, u) <= radius,
+    (u) => u.hp > 0 && (u.board ?? 'earth') === (self.board ?? 'earth') && distToUnit(c.state, self, u) <= radius,
   );
   if (caught.length <= 1) {
     c.result.ok = false;

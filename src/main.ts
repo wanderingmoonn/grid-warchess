@@ -2002,14 +2002,14 @@ function refreshSelection(): void {
            * 遥感模块这类跨图技能会明确指定"脚下那颗星球表面"。
            * 格号不通用（地球 20 宽的 i=45 和月球 9 宽的 i=45 不是一个位置）。
            */
-          const res = cellsOf({ state, view: boardStateOf(state, caster), self: caster, skill: skillDef }, abilityApi);
+          const res = cellsOf({ state, board: boardIdOf(caster), self: caster, skill: skillDef }, abilityApi);
           const cells = Array.isArray(res) ? res : res.cells;
           const board = Array.isArray(res) ? boardIdOf(caster) : (res.board ?? boardIdOf(caster));
           for (const p of cells) aimTiles.push(idxOn(state, board, p.x, p.y));
         } else if (previewer && caster) {
           skillThreatTiles = previewer({
             state,
-            view: boardStateOf(state, caster),
+            board: boardIdOf(caster),
             self: caster,
             target: { x: caster.x, y: caster.y },
           });
@@ -2032,7 +2032,7 @@ function refreshSelection(): void {
           if (previewer) {
             const cells = previewer({
               state,
-              view: boardStateOf(state, caster),
+              board: boardIdOf(caster),
               self: caster,
               target: { x: aimX, y: aimY },
             });
@@ -4302,7 +4302,7 @@ function handleAction(act: string, el: HTMLElement): void {
          */
         if (targeting === 'point' && unit) {
           const fn = SKILL_TARGET_CELLS[skillDef.effect];
-          const res = fn?.({ state, view: boardStateOf(state, unit), self: unit, skill: skillDef }, abilityApi);
+          const res = fn?.({ state, board: boardIdOf(unit), self: unit, skill: skillDef }, abilityApi);
           const want = res && !Array.isArray(res) ? res.board : undefined;
           if (want && want !== activeBoardId && hasBoard(state, want)) switchBoard(want);
         }
@@ -8922,7 +8922,7 @@ boardEl.addEventListener('mousemove', (event) => {
         boardOperation.skillAimKey = key;
         skillThreatTiles = previewer({
           state,
-          view: boardStateOf(state, caster),
+          board: boardIdOf(caster),
           self: caster,
           target: { x: coords.x, y: coords.y },
         });
@@ -8983,7 +8983,7 @@ boardEl.addEventListener('mouseover', (e) => {
   const previewer = SKILL_PREVIEWERS[pending.skillId];
   if (!caster || !previewer) return;
   boardOperation.skillAimKey = key;
-  skillThreatTiles = previewer({ state, view: boardStateOf(state, caster), self: caster, target: { x, y } });
+  skillThreatTiles = previewer({ state, board: boardIdOf(caster), self: caster, target: { x, y } });
   render();
 });
 
@@ -9001,7 +9001,7 @@ boardEl.addEventListener('mouseout', (e) => {
     caster && previewer
       ? previewer({
           state,
-          view: boardStateOf(state, caster),
+          board: boardIdOf(caster),
           self: caster,
           target: { x: caster.x, y: caster.y },
         })

@@ -83,7 +83,7 @@ const CALLS: Record<string, string> = {
 };
 
 /** 给 --shrink 用���稳定顺序 */
-const ORDER = ['state.tiles', 'state.w', 'state.h', 'idx(', 'tileAt(', 'inBounds(', 'xyOf(', 'unitAt(', 'unitsAt('];
+const ORDER = ['ctx.view', 'state.tiles', 'state.w', 'state.h', 'idx(', 'tileAt(', 'inBounds(', 'xyOf(', 'unitAt(', 'unitsAt('];
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -156,6 +156,33 @@ function countIn(file: string): Record<string, number> {
       // 只认裸函数名，排除 obj.idx(...) 这类方法调用
       if (ts.isIdentifier(callee)) name = callee.text;
       if (name !== null && Object.hasOwn(CALLS, name)) bump(`${name}(`, node);
+    }
+    /*
+     * ③ `.view` 复活检查（2026-12-02，第 3 步删掉之后加的一道闸）
+     *
+     * `HookCtx.view` / `SkillCtx.view` 曾经是"那张图的只读替身"。它和 `state`
+     * 长得一模一样，于是"顺手用 state 查格子"永远拦不住——地球上永远对，
+     * 别的图上静默错。2026-12-02 把它整个删了，改成 `c.board` + `(board, x, y)`。
+     *
+     * 这条**不需要基线**（现在一处都没有）：出现即红。想再加回去的话，
+     * 得先回答"为什么不直接用 c.board"，而不是顺手加个字段。
+     *
+     * 只查**扩展目录**：AI 的 `c.view` 是另一回事（那是 `AiGoalCtx` 的雾图快照，
+     * 不是给扩展的替身），界面里的 `view` 是渲染参数。两者都不该被这条误伤。
+     * 判据是"标识符叫 c 或 ctx，且以 `.view` 结尾"——`viewBox` 这类名字不会命中。
+     */
+    if (
+      file.includes('/src/core/') &&
+      !file.includes('/src/core/v4/') &&
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === 'view' &&
+      ts.isIdentifier(node.expression) &&
+      (node.expression.text === 'c' || node.expression.text === 'ctx')
+    ) {
+      // AI 那几个文件里 `c` 是 AiGoalCtx（雾图快照），不是扩展上下文
+      if (!/\/(ai|ai-v3|ai-plan|ai-strong|ai-tactics|unit-ai)\.ts$/.test(file)) {
+        bump('ctx.view', node);
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -283,7 +310,10 @@ for (const [file, hits] of Object.entries(current)) {
         name,
         was,
         now,
-        why: CALLS[key] ?? `\`${name}\` 是"默认地球"的写法，按图用它对应的 On 版本`,
+        why:
+          name === 'ctx.view'
+            ? '`c.view` / `ctx.view` 已经删掉了（2026-12-02）：用 `c.board` + `(board, x, y)`'
+            : (CALLS[key] ?? `\`${name}\` 是"默认地球"的写法，按图用它对应的 On 版本`),
       });
     }
   }

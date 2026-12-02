@@ -11,7 +11,7 @@
  */
 import { registerSkillEffect } from '../../skill-hooks.ts';
 import type { Unit } from '../../types.ts';
-import { coversTile } from '../../query.ts';
+import { coversTile, unitsOnBoard } from '../../query.ts';
 import { getRank } from '../progression.ts';
 import { SILENCE_STATUS, VOID_STATUS } from '../legacy-status.ts';
 import { UNIT_IDS } from '../identity.ts';
@@ -115,8 +115,8 @@ function pushAway(c: Parameters<typeof strike>[0], victim: Unit, steps: number):
     if (dx === 0 && dy === 0) break;
     const nx = victim.x + dx;
     const ny = victim.y + dy;
-    if (!c.api.canStandAt(c.view, nx, ny, victim.type, { ignoreUnits: true })) break;
-    const taken = c.view.units.some((o) => o.id !== victim.id && o.hp > 0 && coversTile(c.view, o, nx, ny));
+    if (!c.api.canStandAt(c.state, c.board, nx, ny, victim.type, { ignoreUnits: true })) break;
+    const taken = unitsOnBoard(c.state, c.board).some((o) => o.id !== victim.id && o.hp > 0 && coversTile(c.state, o, nx, ny));
     if (taken) break;
     victim.x = nx;
     victim.y = ny;
@@ -152,7 +152,7 @@ registerSkillEffect('legacy', (c) => {
     c.result.reason = '选一个目标';
     return;
   }
-  const victim = c.view.units.find((u) => u.hp > 0 && coversTile(c.view, u, t.x, t.y));
+  const victim = unitsOnBoard(c.state, c.board).find((u) => u.hp > 0 && coversTile(c.state, u, t.x, t.y));
   if (!victim) {
     c.result.ok = false;
     c.result.reason = '那一格没有单位';

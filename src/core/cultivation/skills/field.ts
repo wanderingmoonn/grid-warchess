@@ -187,7 +187,7 @@ registerPreview(FIELD_ROWS);
  */
 export function placeField(
   s: Parameters<typeof addMark>[0],
-  view: Parameters<typeof blastCoords>[0],
+  board: Parameters<typeof blastCoords>[1],
   opts: {
     owner: Mark['owner'];
     kind: string;
@@ -200,7 +200,7 @@ export function placeField(
   },
 ): number {
   let placed = 0;
-  for (const { x, y } of blastCoords(view, opts.center, opts.radius)) {
+  for (const { x, y } of blastCoords(s, board, opts.center, opts.radius)) {
     const dup = marksAt(s, x, y).some((m) => m.kind === opts.kind && m.owner === opts.owner);
     if (dup) continue;
     addMark(s, {
@@ -256,7 +256,7 @@ registerSkillEffect('field', (c: SkillCtx) => {
   //    因为它的失效判据是"施法者移动或阵亡"。
   let placed = 0;
   if (p.kind) {
-    placed = placeField(s, c.view, {
+    placed = placeField(s, c.board, {
       owner: self.owner,
       kind: p.kind,
       center,
@@ -276,7 +276,7 @@ registerSkillEffect('field', (c: SkillCtx) => {
     const amount = p.heal.base + p.heal.perRank * Math.max(0, rank);
     for (const u of s.units) {
       if (u.hp <= 0 || u.owner !== self.owner) continue;
-      if (distToUnit(c.view, center, u) > radius) continue;
+      if (distToUnit(c.state, center, u) > radius) continue;
       const before = u.hp;
       u.hp = Math.min(c.api.maxHpOf(s, u), u.hp + amount);
       healedTotal += u.hp - before;

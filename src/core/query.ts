@@ -14,7 +14,7 @@ import type {
   Unit,
   Tile,
 } from './types.ts';
-import { boardOf } from './board.ts';
+import { boardIdOf, boardOf, EARTH } from './board.ts';
 
 // ── 几何 ──
 //
@@ -77,6 +77,30 @@ export function tileAtOn(s: GameState, board: BoardId, x: number, y: number): Ti
 export function inBoundsOn(s: GameState, board: BoardId, x: number, y: number): boolean {
   const g = boardOf(s, board);
   return x >= 0 && y >= 0 && x < g.w && y < g.h;
+}
+
+/**
+ * **这张图上的全部单位**（含建筑、含空中层）。
+ *
+ * 替代"先拿一份单图视图、再读它的 `.units`"那种写法：
+ *
+ *   // 以前：先算一份替身，再读替身的字段
+ *   const view = boardStateOf(s, u);
+ *   view.units.some(...)
+ *
+ *   // 现在：直接问"这张图上的人"
+ *   unitsOnBoard(s, boardIdOf(u)).some(...)
+ *
+ * `s.units` 是**全图混装**的（空间站的 (3,3) 和地球的 (3,3) 在数组里挨着），
+ * 所以任何"这格有没有人""这张图上有几个"的判定都必须先过这一层，
+ * 否则会拿到别的图上同坐标的人。
+ *
+ * 注意 `rules.unitsAt` **不带 On 的老版本是不筛图的**——它在地球上一直
+ * 碰巧正确，正是这条注释要提醒的事。
+ */
+export function unitsOnBoard(s: GameState, board: BoardId): Unit[] {
+  const all = s.units ?? [];
+  return board === EARTH ? all.filter((u) => boardIdOf(u) === EARTH) : all.filter((u) => u.board === board);
 }
 
 /** 曼哈顿距离。移动和攻击统一用它，避免"能斜着打但斜着走不过去"的怪事。 */

@@ -25,7 +25,7 @@
  */
 import { registerSkillEffect } from '../../skill-hooks.ts';
 import type { GameState, TimeGapRecord, Unit } from '../../types.ts';
-import { coversTile } from '../../query.ts';
+import { coversTile, unitsOnBoard } from '../../query.ts';
 import {
   defineSpellSkill,
   paySpellCost,
@@ -82,7 +82,7 @@ registerSkillEffect('timegap', (c) => {
     c.result.reason = '选一个自己人';
     return;
   }
-  const victim = c.view.units.find((u) => u.hp > 0 && coversTile(c.view, u, t.x, t.y));
+  const victim = unitsOnBoard(c.state, c.board).find((u) => u.hp > 0 && coversTile(c.state, u, t.x, t.y));
   if (!victim) {
     c.result.ok = false;
     c.result.reason = '那一格没有单位';

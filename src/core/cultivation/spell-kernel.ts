@@ -33,10 +33,11 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（理由见 skills/sky-step.ts 顶部）。
  */
-import type { GameState, SkillDef, Unit } from '../types.ts';
+import type { BoardId, GameState, SkillDef, Unit } from '../types.ts';
 import type { SkillCtx } from '../skill-hooks.ts';
 import { registerSkillPreview, registerSkillReadyCheck } from '../skill-hooks.ts';
-import { coversTile, distBetweenUnits, distToUnit } from '../query.ts';
+import { coversTile, distBetweenUnits, distToUnit, idxOn, inBoundsOn } from '../query.ts';
+import { boardIdOf } from '../board.ts';
 import { canSpendMana, manaOf, spendMana } from './mana.ts';
 import { daiTargetOf } from './transfer.ts';
 import { tryVoidRefill } from './legacy-status.ts';
@@ -160,20 +161,25 @@ export function registerPreview(rows: readonly SpellRow[]): void {
   for (const row of rows) {
     if (row.preview === 'ring') {
       // 以自己为中心的圈永远"够得着"，不需要再判射程
-      registerSkillPreview(row.id, (c) => ringCells(c.view, c.self, row.range));
+      registerSkillPreview(row.id, (c) => ringCells(c.state, c.board, c.self, row.range));
     } else {
       const radius = row.radius ?? 0;
       registerSkillPreview(row.id, (c) => {
         // 够不着的落点不要亮：亮出一片打不到的范围，比什么都不亮更误导
         if (manhattan(c.self, c.target) > row.range) return [];
-        return blastCells(c.view, c.target, radius);
+        return blastCells(c.state, c.board, c.target, radius);
       });
     }
   }
 }
 
 /** 以 `at` 为中心的一圈（菱形，不含中心），越界的格子直接丢掉 */
-export function ringCells(view: GameState, at: { x: number; y: number }, range: number): number[] {
+export function ringCells(
+  s: GameState,
+  board: BoardId,
+  at: { x: number; y: number },
+  range: number,
+): number[] {
   const cells: number[] = [];
   for (let dy = -range; dy <= range; dy++) {
     for (let dx = -range; dx <= range; dx++) {
@@ -181,8 +187,8 @@ export function ringCells(view: GameState, at: { x: number; y: number }, range: 
       if (dx === 0 && dy === 0) continue;
       const x = at.x + dx;
       const y = at.y + dy;
-      if (x < 0 || y < 0 || x >= view.w || y >= view.h) continue;
-      cells.push(y * view.w + x);
+      if (!inBoundsOn(s, board, x, y)) continue;
+      cells.push(idxOn(s, board, x, y));
     }
   }
   return cells;
@@ -195,7 +201,8 @@ export function ringCells(view: GameState, at: { x: number; y: number }, range: 
  * 画方框会把四个斜角点亮却打不到——玩家照它数人头会多算两个人。
  */
 export function blastCoords(
-  view: GameState,
+  s: GameState,
+  board: BoardId,
   at: { x: number; y: number },
   radius: number,
 ): Array<{ x: number; y: number }> {
@@ -205,7 +212,7 @@ export function blastCoords(
       if (Math.abs(dx) + Math.abs(dy) > radius) continue;
       const x = at.x + dx;
       const y = at.y + dy;
-      if (x < 0 || y < 0 || x >= view.w || y >= view.h) continue;
+      if (!inBoundsOn(s, board, x, y)) continue;
       cells.push({ x, y });
     }
   }
@@ -214,11 +221,12 @@ export function blastCoords(
 
 /** 同上，但返回格子索引（瞄准高亮要这个格式） */
 export function blastCells(
-  view: GameState,
+  s: GameState,
+  board: BoardId,
   at: { x: number; y: number },
   radius: number,
 ): number[] {
-  return blastCoords(view, at, radius).map((p) => p.y * view.w + p.x);
+  return blastCoords(s, board, at, radius).map((p) => idxOn(s, board, p.x, p.y));
 }
 
 /**
@@ -352,7 +360,7 @@ export type CastResult =
  * （花 80 点放一发打空气，是最让人想摔鼠标的事）。
  */
 export function resolveCast(c: SkillCtx, spec: CastSpec): CastResult {
-  const { state: s, view, self, target } = c;
+  const { state: s, board, self, target } = c;
   if (!target) return { ok: false, reason: spec.noTargetReason(c) };
 
   const from = spec.rangeFrom ?? (spec.mode === 'single' ? 'victim' : 'point');
@@ -364,7 +372,10 @@ export function resolveCast(c: SkillCtx, spec: CastSpec): CastResult {
     }
     // 用 coversTile 而不是"锚点坐标相等"：2×2 的单位占四格，
     // 点在它的右下角也该算命中（query.ts 里那是同一份几何）。
-    const victim = view.units.find((u) => u.hp > 0 && coversTile(view, u, target.x, target.y));
+    // 按图筛：别的图上同坐标的人不算。`unitsAt` 是全图混装的（见 rules.ts 的说明）
+    const victim = s.units.find(
+      (u) => u.hp > 0 && boardIdOf(u) === board && coversTile(s, u, target.x, target.y),
+    );
     if (!victim) {
       return { ok: false, reason: (spec.noUnitReason ?? spec.noTargetReason)(c) };
     }
@@ -374,7 +385,7 @@ export function resolveCast(c: SkillCtx, spec: CastSpec): CastResult {
         reason: spec.allyReason ? spec.allyReason(c, victim) : '不能对自己人放法术',
       };
     }
-    if (from === 'victim' && distBetweenUnits(view, self, victim) > spec.range) {
+    if (from === 'victim' && distBetweenUnits(s, self, victim) > spec.range) {
       return { ok: false, reason: spec.tooFarReason(c) };
     }
     if (!paySpellCost(c, spec.cost)) {
