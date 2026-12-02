@@ -189,9 +189,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
      *   · 破损  1      —— 比甲板低一点，像被打穿的凹陷
      */
     regolith: 0,
-    crater: 11,
+    crater: 6,
     deck: 2,
-    void: boardFloor,
+    void: -4,
     wreck: 1,
   };
   const colors: Partial<Record<Terrain, string>> = {
@@ -259,6 +259,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
     const w = grid.w;
     const h = grid.h;
     const total = w * h;
+
+    /*
+     * **短路：这张图上一滴水都没有，就别算了**（2026-12-02）。
+     *
+     * `analyzeWater` 是整份渲染里最重的一段：它把全图扫一遍找连通水域、
+     * 再给每格算流向矢量、标河/湖/海。地球上有水，值这个价；
+     * **月球和空间站一滴水都没有**，却每帧照跑一遍——纯粹白烧。
+     *
+     * 判据只看"有没有水地形"，扫一遍地形是 O(n) 且极便宜（比起后面的
+     * BFS 和梯度计算）。扫不到就直接返回空表，下面所有水体绘制自动跳过。
+     */
+    let anyWater = false;
+    for (let i = 0; i < total; i += 1) {
+      if (isWaterTerrain(grid.tiles[i]?.terrain)) { anyWater = true; break; }
+    }
+    if (!anyWater) return { key: `${w}x${h}:dry`, meta: new Array(total).fill(null), bodies: [] };
+
     let sig = `${w}x${h}:`;
     const isWater = new Uint8Array(total);
     const isConn = new Uint8Array(total);
@@ -1189,7 +1206,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   }
 
   /**
-   * 环形山建模（2026-12-02，第 3 步）。
+   * 环形山建模（2026-12-02，第 5 步重写）。
+   *
+   * 用户："直接抄地球丘陵的形状，包括上面的凸起，但颜色保持现在的颜色。"
    *
    * 用户定："模仿地球的丘陵或台地来设计，高一点"——高度取了 11（丘陵 8 / 台地 15 之间）。
    *
@@ -1201,61 +1220,270 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
   function paintCraterArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
     const h = tileHash(x, y, 31);
     const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
-    const baseTone = ['#b6b1a7', '#b2ada2', '#bab5ab'][(x * 7 + y * 5 + (h & 1)) % 3]!;
-    polygon(ctx, rhombus(x, y, 1, elevation), baseTone, '#4e4a4422');
+
+    // 1. 连贯的台面底色（和丘陵同一个"跨格柔和过渡 + 淡雅格线"）
+    const wave = Math.sin(x * 0.7 + y * 0.5) + Math.cos(x * 0.4 - y * 0.6);
+    const baseFill = wave > 0.55 ? '#bab5ab' : wave < -0.55 ? '#b2ada2' : '#b6b1a7';
+    polygon(ctx, rhombus(x, y, 1, elevation), baseFill, '#4e4a441c');
+
+    // 2. 外缘迎光亮脊线（只在西北/东北临低地时提亮 1px）
+    if (heightAt(state, x - 1, y) < elevation) {
+      strokeLine(ctx, pt(0, 1, 0), pt(0, 0, 0), '#ded9cf', 1.25);
+    }
+    if (heightAt(state, x, y - 1) < elevation) {
+      strokeLine(ctx, pt(0, 0, 0), pt(1, 0, 0), '#d8d3c9', 1.15);
+    }
+
+    // 城市地基保持平整（和丘陵同一条）
+    if (state.cities.some((c) => x >= c.x && x < c.x + c.size && y >= c.y && y < c.y + c.size)) {
+      return;
+    }
 
     /*
-     * 坑底：一块比周围暗的椭圆（用菱形近似，跟着视角走）。
-     * 位置按格子哈希偏移一点，不然整片山会像贴了同一张贴纸。
-     */
-    const du = 0.46 + ((h >>> 5) % 12) * 0.01;
-    const dv = 0.48 + ((h >>> 9) % 12) * 0.01;
-    const rr = 0.20 + ((h >>> 13) % 8) * 0.012;
-    polygon(ctx, [
-      pt(du - rr, dv, 0.4),
-      pt(du, dv - rr * 0.8, 0.4),
-      pt(du + rr, dv, 0.4),
-      pt(du, dv + rr * 0.8, 0.4),
-    ], '#9a958b');
-
-    /*
-     * 坑缘：一圈断开的亮弧。用 6 段短弧拼，中间留缺口——
-     * 连续的圆环看起来像"靶子"，断开的才像石头崩塌出来的边缘。
-     */
-    const rim: Array<[number, number, number, number]> = [
-      [-1, -0.55, -0.55, -1],
-      [0.55, -1, 1, -0.55],
-      [1, 0.55, 0.55, 1],
-      [-0.55, 1, -1, 0.55],
-    ];
-    // 只画朝光的那两段（西北 + 东北），背光那两段用暗色压住
-    const litA: Array<[number, number, number, number]> = [rim[0]!, rim[1]!];
-    const darkA: Array<[number, number, number, number]> = [rim[2]!, rim[3]!];
-    const k = 0.30 + rr;
-    /*
-     * 只在**西北方向不是环形山**时画坑沿亮弧。
+     * 3. 内腹：**完全照搬丘陵的 7 种模式**，只换色。
      *
-     * 连着三格都是环形山时，每格都画一圈亮弧会变成"一串同心圆"，
-     * 看着像画了三个小坑挤在一起。跳过之后，连片的山看起来是一整片高地，
-     * 只有边缘才露出坑沿——这才是陨石坑群该有的样子。
+     * 用户："直接抄地球丘陵的形状，包括上面的凸起，但颜色保持现在的颜色。"
+     * 所以坐标一个字没改——以后调丘陵的手感，环形山会跟着一起变。
      */
-    const nwIsCrater = at(state, x - 1, y) === 'crater';
-    if (!nwIsCrater) {
-      for (const [au, av, bu, bv] of litA) {
-        strokeLine(ctx, pt(du + au * k, dv + av * k, 0.5), pt(du + bu * k, dv + bv * k, 0.5), '#ded9cf', 1.5);
+    const mode = h % 7;
+    if (mode === 0 || mode === 1) {
+      // 舒展的低反差缓坡山脊（月岩版）
+      const shiftU = mode === 0 ? -0.03 : 0.04;
+      const shiftV = mode === 0 ? 0.02 : -0.03;
+      const w = pt(0.14 + shiftU, 0.58 + shiftV, 0);
+      const nw = pt(0.28 + shiftU, 0.24 + shiftV, 0);
+      const n = pt(0.64 + shiftU, 0.16 + shiftV, 0);
+      const e = pt(0.86 + shiftU, 0.44 + shiftV, 0);
+      const s2 = pt(0.52 + shiftU, 0.82 + shiftV, 0);
+      const c1 = pt(0.38 + shiftU, 0.50 + shiftV, 2.4);
+      const c2 = pt(0.58 + shiftU, 0.36 + shiftV, 2.6);
+      polygon(ctx, [w, nw, c2, c1], '#c8c3b9');
+      polygon(ctx, [nw, n, c2], '#c1bcb2');
+      polygon(ctx, [w, c1, s2], '#a8a39a');
+      polygon(ctx, [c1, c2, e, s2], '#9b968d');
+      polygon(ctx, [n, e, c2], '#948f86');
+      strokeLine(ctx, c1, c2, '#e3dfd5', 0.9);
+
+      // 坡脚一堆碎石（原来是灌木）
+      if (mode === 1) {
+        const [bx, by] = pt(0.68, 0.64, 0.4);
+        drawHighlandShrub(ctx, bx, by, 0.84, h >>> 4, 'rock');
       }
-      for (const [au, av, bu, bv] of darkA) {
-        strokeLine(ctx, pt(du + au * k, dv + av * k, 0.5), pt(du + bu * k, dv + bv * k, 0.5), '#8d887e', 1.2);
+    } else if (mode === 2 || mode === 3) {
+      // 碎石堆（或双堆错落）
+      const su = 0.34 + ((h >>> 4) % 30) * 0.01;
+      const sv = 0.36 + ((h >>> 9) % 28) * 0.01;
+      const [bx, by] = pt(su, sv, 0);
+      drawHighlandShrub(ctx, bx, by, mode === 2 ? 0.98 : 0.90, h >>> 3, 'rock');
+      if (mode === 3 && (h & 8)) {
+        // 碎石旁一小块岩屑（原来是砂岩 / 旱草芽）
+        const rx = bx - 5.2;
+        const ry = by + 1.8;
+        polygon(ctx, [[rx - 2.2, ry + 0.4], [rx - 0.6, ry - 1.4], [rx + 0.6, ry + 0.7]], '#cfcac0');
+        polygon(ctx, [[rx - 0.6, ry - 1.4], [rx + 2.0, ry - 0.1], [rx + 0.6, ry + 0.7]], '#8f8a81');
+      }
+    } else if (mode === 4) {
+      // 稀疏碎屑与小砂石（原来是旱草簇）
+      const [gx, gy] = pt(0.34 + (h % 29) * 0.01, 0.38 + ((h >>> 5) % 27) * 0.01, 0);
+      polygon(ctx, [[gx - 2.5, gy + 0.5], [gx - 1.2, gy - 2.8], [gx + 0.1, gy + 0.6]], '#b6b1a7');
+      polygon(ctx, [[gx - 0.1, gy + 0.6], [gx + 1.5, gy - 2.4], [gx + 2.3, gy + 0.5]], '#948f86');
+    }
+  }
+
+  /**
+   * 破损舱段建模（2026-12-02，第 5 步）。
+   *
+   * 它在玩法上很特殊：**这是敌人唯一能登船的入口**。
+   * 所以画面上不能只是"一块破铜烂铁"，必须让人一眼看出"这儿能进"。
+   *
+   * 三层：
+   *   1. **残骸底**：暗褐色的焦痕，比甲板深、比虚空浅（高度 1，夹在两者之间）；
+   *   2. **撕开的钢板**：甲板那种分块感还在，但被撕成几块歪斜的碎片，
+   *      边缘朝上/朝外翘——"被炸开的"和"被拆开的"区别就在这个翘起的方向；
+   *   3. **破口高亮**：一道斜的亮缝 + 边缘几个亮点。这是"入口"的视觉提示，
+   *      也是它和普通废墟最大的区别。
+   */
+  function paintWreckArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, _state: GameState): void {
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const dark = fogDim;
+    const hh = tileHash(x, y, 61);
+
+    // 1. 残骸底：焦褐，带一点不规则的暗斑
+    polygon(ctx, rhombus(x, y, 1, elevation), '#4b413a', '#241d19aa');
+    if ((hh % 10) < 6) {
+      const cu = 0.3 + ((hh >>> 5) % 40) * 0.01;
+      const cv = 0.3 + ((hh >>> 10) % 40) * 0.01;
+      const r = 0.18;
+      polygon(ctx, [pt(cu - r, cv), pt(cu, cv - r * 0.7), pt(cu + r, cv), pt(cu, cv + r * 0.7)], '#3a312b');
+    }
+
+    /*
+     * 2. 撕开的钢板：3 块歪斜的碎片（位置带随机偏移）。
+     *   每块都是"上面亮、下面暗"的小四边形，翘起感靠这个明暗差。
+     */
+    const shards: Array<[number, number, number, number]> = [
+      [0.18, 0.30, 0.22, 0.16],
+      [0.52, 0.22, 0.20, 0.14],
+      [0.26, 0.62, 0.24, 0.15],
+    ];
+    for (let i = 0; i < shards.length; i += 1) {
+      const [su, sv, sw, sh] = shards[i]!;
+      const jx = ((hh >>> (i * 5)) % 7) * 0.01;
+      const jy = ((hh >>> (i * 5 + 3)) % 7) * 0.01;
+      const u0 = su + jx;
+      const v0 = sv + jy;
+      // 顶面（受光）
+      polygon(ctx, [
+        pt(u0, v0 + sh, 0.5),
+        pt(u0 + sw, v0, 0.5),
+        pt(u0 + sw * 0.82, v0 + sh * 0.72, 0.5),
+        pt(u0 + sw * 0.18, v0 + sh * 1.1, 0.5),
+      ], dark ? '#5a5049' : '#7d7268');
+      // 翘起的下沿（暗）
+      polygon(ctx, [
+        pt(u0 + sw * 0.18, v0 + sh * 1.1, 0.5),
+        pt(u0 + sw * 0.82, v0 + sh * 0.72, 0.5),
+        pt(u0 + sw * 0.78, v0 + sh * 0.88, 0.2),
+        pt(u0 + sw * 0.22, v0 + sh * 1.26, 0.2),
+      ], '#2e2823');
+    }
+
+    /*
+     * 3. 破口高亮：一道斜亮缝。
+     *
+     * 这道缝就是"能从这里进来"的视觉提示——玩家看不到它，
+     * 就不会想到往这儿送人。所以它必须比周围**明显亮**。
+     */
+    if (!dark) {
+      strokeLine(ctx, pt(0.14, 0.76, 0.6), pt(0.74, 0.26, 0.6), '#e8b84a', 1.6);
+      strokeLine(ctx, pt(0.16, 0.74, 0.4), pt(0.72, 0.28, 0.4), '#8a6a20', 3.2);
+      // 缝边几个火星似的亮点
+      for (const [u, v] of [[0.24, 0.68], [0.42, 0.52], [0.62, 0.36]] as const) {
+        const [sx, sy] = pt(u, v, 0.6);
+        ctx.beginPath();
+        ctx.arc(sx, sy, 0.7, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffd98a';
+        ctx.fill();
+      }
+    }
+  }
+
+  /**
+   * 空间站甲板建模（2026-12-02，第 4 步）。
+   *
+   * 参考桥面那套"人工结构"的画法：菱形底板 + 规整线条。但桥是木头，
+   * 这里要的是**金属**，所以换三个特征：
+   *
+   *   1. **分块拼接**：每格切出十字接缝，板与板之间留细线——
+   *      "甲板是一块块焊起来的"最直接的表达；
+   *   2. **铆钉**：四块板各一个亮点。密集的小圆点是金属工业感的关键，
+   *      木头和石头永远不会有；
+   *   3. **边缘警示条**：挨着虚空的那一边画黄黑斜条。这条作用最大——
+   *      让玩家一眼看出"这里是站的边界，再走就掉下去了"。
+   *      站内部甲板之间不画（那是通道，不是悬崖）。
+   *
+   * 高度只有 2（用户调过），所以不做任何凸起，纯平面质感。
+   */
+  function paintDeckArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    const dark = fogDim; // 迷雾压暗由 polygon / strokeLine 自己处理，这里只用来跳过高光
+    const hh = tileHash(x, y, 41);
+
+    // 底板：偏冷的钢板灰，三档极接近的色调里挑一个（避免整片像一块铁板）
+    const plate = ['#7c8592', '#79828f', '#7f8895'][(x * 3 + y * 7 + (hh & 1)) % 3]!;
+    polygon(ctx, rhombus(x, y, 1, elevation), plate, '#3d4450aa');
+
+    // 十字接缝（格子内部，不画边界——边界由上面的 stroke 负责）
+    const seam = dark ? '#5a626e' : '#666e7b';
+    strokeLine(ctx, pt(0.5, 0.06), pt(0.5, 0.94), seam, 0.7);
+    strokeLine(ctx, pt(0.06, 0.5), pt(0.94, 0.5), seam, 0.7);
+
+    // 高光：左上那两段缝提亮，做"灯从上方打下来"的错觉
+    if (!dark) {
+      strokeLine(ctx, pt(0.5, 0.06), pt(0.5, 0.5), '#98a2b0', 0.6);
+      strokeLine(ctx, pt(0.06, 0.5), pt(0.5, 0.5), '#98a2b0', 0.6);
+    }
+
+    // 铆钉：每块小板一个
+    if (!dark) {
+      for (const [u, v] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const) {
+        const [rx, ry] = pt(u, v);
+        ctx.beginPath();
+        ctx.arc(rx, ry, 0.85, 0, Math.PI * 2);
+        ctx.fillStyle = '#5b636f';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(rx - 0.2, ry - 0.25, 0.42, 0, Math.PI * 2);
+        ctx.fillStyle = '#a9b3c0';
+        ctx.fill();
       }
     }
 
-    // 坡上的碎石：约 35% 的格子有
-    if ((h % 100) < 35) {
-      const su = 0.24 + ((h >>> 6) % 50) * 0.01;
-      const sv = 0.24 + ((h >>> 12) % 50) * 0.01;
-      const [sx, sy] = pt(su, sv, 0);
-      polygon(ctx, [[sx - 1.8, sy + 0.6], [sx - 0.9, sy - 1.4], [sx + 1.3, sy - 0.9], [sx + 1.6, sy + 0.7]], '#aaa59a');
-      polygon(ctx, [[sx - 0.9, sy - 1.4], [sx + 1.3, sy - 0.9], [sx + 0.5, sy - 2.0], [sx - 0.6, sy - 2.1]], '#d9d4ca');
+    /*
+     * 边缘警示条：哪一边挨着虚空，就在那一边画黄黑斜条。
+     * 只用 4 个方向（n / w / s / e），每个方向单独判。
+     */
+    const isVoid = (nx: number, ny: number): boolean => {
+      const t = at(state, x + nx, y + ny);
+      return t === 'void' || t === undefined;
+    };
+    const sides: Array<['n' | 'w' | 's' | 'e', number, number, number, number, number, number]> = [
+      ['n', 0, 0, 1, 0, 0, -1],
+      ['w', 0, 0, 0, 1, -1, 0],
+      ['s', 0, 1, 1, 1, 0, 1],
+      ['e', 1, 0, 1, 1, 1, 0],
+    ];
+    for (const [side, au, av, bu, bv, nx, ny] of sides) {
+      if (!isVoid(nx, ny)) continue;
+      const t = 0.10; // 警示条宽度（占一格的比例）
+      const insetU = side === 'w' ? t : side === 'e' ? -t : 0;
+      const insetV = side === 'n' ? t : side === 's' ? -t : 0;
+      polygon(
+        ctx,
+        [pt(au, av), pt(bu, bv), pt(bu + insetU, bv + insetV), pt(au + insetU, av + insetV)],
+        dark ? '#3a3630' : '#2f2c26',
+      );
+      // 3 段黄块，中间留黑，形成斜条
+      const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
+      for (let k = 0; k < 3; k += 1) {
+        const k0 = (k + 0.15) / 3;
+        const k1 = (k + 0.55) / 3;
+        const a0 = [lerp(au, bu, k0), lerp(av, bv, k0)] as const;
+        const a1 = [lerp(au, bu, k1), lerp(av, bv, k1)] as const;
+        polygon(
+          ctx,
+          [pt(a0[0], a0[1]), pt(a1[0], a1[1]), pt(a1[0] + insetU, a1[1] + insetV), pt(a0[0] + insetU, a0[1] + insetV)],
+          dark ? '#6b5b28' : '#c9a520',
+        );
+      }
+    }
+  }
+
+  /**
+   * 虚空建模（2026-12-02，第 4 步）。
+   *
+   * 什么都不画是**错的**：那格完全透明的话，站看起来像"纸片贴在黑背景上"，
+   * 没有"浮着"的感觉。
+   *
+   * 给一层极暗的底 + 稀疏星点：
+   *   · 底色比页面背景更黑一点，形成"站下面还有一层空间"的深度；
+   *   · 星点很淡很稀（每格约 15% 有），多了会变成星空壁纸，抢注意力。
+   *
+   * 高度现在是 -4（用户调过），甲板是 2 —— 那 6 的落差就是"站的厚度"。
+   */
+  function paintVoidArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number): void {
+    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
+    polygon(ctx, rhombus(x, y, 1, elevation), '#0b0e12', '#161b21aa');
+
+    const hh = tileHash(x, y, 53);
+    if ((hh % 100) < 15) {
+      const u = 0.15 + ((hh >>> 6) % 70) * 0.01;
+      const v = 0.15 + ((hh >>> 12) % 70) * 0.01;
+      const [sx, sy] = pt(u, v);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 0.55, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(190, 205, 225, 0.55)';
+      ctx.fill();
     }
   }
 
@@ -1408,10 +1636,39 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
    * 采用与暖金丘陵协调的灰黄旱地灌木三色阶块面，包含落地暖影、主灌木冠与伴生副灌木球，
    * 高度介于平原小草与森林乔木之间（约 5~6.5px），一眼可辨是丘陵矮灌木而非森林松树。
    */
-  function drawHighlandShrub(ctx: CanvasRenderingContext2D, cx: number, cy: number, scale = 1, variant = 0): void {
+  /**
+   * 高地灌木（五面体块面）。
+   *
+   * `tone` 是**配色档**（2026-12-02 加）：
+   *   · 缺省 `'grass'` —— 地球的暖黄土色灌木；
+   *   · `'rock'` —— 月面上的**碎石堆**：形状一模一样，只把颜色换成月岩灰。
+   *
+   * 为什么参数化而不是另写一份：环形山要"抄丘陵的形状"（用户定），
+   * 复制一遍代码以后两边就分叉了——改一处会忘另一处。
+   */
+  function drawHighlandShrub(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale = 1,
+    variant = 0,
+    tone: 'grass' | 'rock' = 'grass',
+  ): void {
     const s = scale;
-    // 1. 贴地暖褐投影
-    ctx.fillStyle = '#7a5f3644';
+    const rock = tone === 'rock';
+    const C = {
+      shadow: rock ? '#4a463e44' : '#7a5f3644',
+      back1: rock ? '#a8a49a' : '#a8a378',
+      back2: rock ? '#75716a' : '#757153',
+      trunk: rock ? '#5c584f' : '#6e5a3e',
+      lit: rock ? '#c4c0b6' : '#b5ae80',
+      mid: rock ? '#9b978d' : '#98936a',
+      top: rock ? '#b0aca2' : '#a39e72',
+      dark: rock ? '#6d6961' : '#6d6a4d',
+      edge: rock ? '#d8d4ca99' : '#cac49b99',
+    };
+    // 1. 贴地投影
+    ctx.fillStyle = C.shadow;
     ctx.beginPath();
     ctx.ellipse(cx + 1.0 * s, cy + 0.8 * s, 5.2 * s, 2.3 * s, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -1425,13 +1682,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       [sx - 1.7 * s, sy - 2.6 * s],
       [sx + 0.2 * s, sy - 3.3 * s],
       [sx + 0.3 * s, sy + 0.9 * s],
-    ], '#a8a378');
+    ], C.back1);
     polygon(ctx, [
       [sx + 0.2 * s, sy - 3.3 * s],
       [sx + 2.1 * s, sy - 2.3 * s],
       [sx + 2.8 * s, sy + 0.4 * s],
       [sx + 0.3 * s, sy + 0.9 * s],
-    ], '#757153');
+    ], C.back2);
 
     // 3. 主灌木冠（五面体块面：西北亮冠 + 顶面灰黄过渡 + 西南中调面 + 东南暗部 + 根部小枝干）
     polygon(ctx, [
@@ -1439,28 +1696,28 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       [cx - 0.4 * s, cy - 0.8 * s],
       [cx + 0.6 * s, cy - 0.8 * s],
       [cx + 0.7 * s, cy + 1.1 * s],
-    ], '#6e5a3e');
+    ], C.trunk);
     // 迎光左上冠面
     polygon(ctx, [
       [cx - 3.8 * s, cy + 0.3 * s],
       [cx - 2.7 * s, cy - 3.5 * s],
       [cx - 0.2 * s, cy - 4.9 * s],
       [cx - 0.4 * s, cy - 1.2 * s],
-    ], '#b5ae80');
+    ], C.lit);
     // 正前左中调受光面
     polygon(ctx, [
       [cx - 3.8 * s, cy + 0.3 * s],
       [cx - 0.4 * s, cy - 1.2 * s],
       [cx + 0.2 * s, cy + 1.0 * s],
       [cx - 2.1 * s, cy + 0.9 * s],
-    ], '#98936a');
+    ], C.mid);
     // 顶部与右前过渡冠面
     polygon(ctx, [
       [cx - 0.2 * s, cy - 4.9 * s],
       [cx + 2.2 * s, cy - 3.8 * s],
       [cx + 1.1 * s, cy - 1.0 * s],
       [cx - 0.4 * s, cy - 1.2 * s],
-    ], '#a39e72');
+    ], C.top);
     // 东南背光暗面
     polygon(ctx, [
       [cx + 2.2 * s, cy - 3.8 * s],
@@ -1468,10 +1725,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       [cx + 2.1 * s, cy + 0.9 * s],
       [cx + 0.2 * s, cy + 1.0 * s],
       [cx + 1.1 * s, cy - 1.0 * s],
-    ], '#6d6a4d');
+    ], C.dark);
 
     // 冠顶微亮折棱
-    strokeLine(ctx, [cx - 2.7 * s, cy - 3.5 * s], [cx - 0.2 * s, cy - 4.9 * s], '#cac49b99', 0.75);
+    strokeLine(ctx, [cx - 2.7 * s, cy - 3.5 * s], [cx - 0.2 * s, cy - 4.9 * s], C.edge, 0.75);
   }
 
   /**
@@ -2747,6 +3004,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, assetBase: string) 
       paintRegolithArt(ctx, x, y, elevation, state);
     } else if (terrain === 'crater') {
       paintCraterArt(ctx, x, y, elevation, state);
+    } else if (terrain === 'deck') {
+      paintDeckArt(ctx, x, y, elevation, state);
+    } else if (terrain === 'void') {
+      paintVoidArt(ctx, x, y, elevation);
+    } else if (terrain === 'wreck') {
+      paintWreckArt(ctx, x, y, elevation, state);
     } else if (terrain === 'forest' || terrain === 'mountain') {
       fogDim = dark;
       try {

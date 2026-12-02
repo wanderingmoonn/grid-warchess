@@ -14,13 +14,14 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } from './bridges.ts';
 import { CONFIG } from './config.ts';
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
 import { canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
-import type { GameState, PlayerId, Terrain, Unit } from './types.ts';
+import type { BoardId, GameState, PlayerId, Terrain, Unit } from './types.ts';
 
 export type SandboxResult = { ok: true; state: GameState } | { ok: false; reason: string };
 
@@ -466,17 +467,26 @@ export function paintTerrain(
   x: number,
   y: number,
   terrain: Terrain,
+  /** 刷**哪张图**（2026-12-02 加；缺省地球）。上帝模式在月球上刷时传当前图 */
+  board: BoardId = EARTH,
 ): SandboxResult {
   if (!paintTerrainsFor(s).includes(terrain)) {
     return { ok: false, reason: '这种地形不能直接刷' };
   }
-  if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return { ok: false, reason: '点到棋盘外面了' };
+  const grid = boardOf(s, board);
+  if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) return { ok: false, reason: '点到棋盘外面了' };
 
-  const tile = earthTiles(s)[y * earthW(s) + x];
+  const tile = grid.tiles[y * grid.w + x];
   if (!tile) return { ok: false, reason: '点到棋盘外面了' };
   if (tile.cityId) return { ok: false, reason: '城格归城市管，先把这座城擦掉再改地形' };
 
-  const blocker = s.units.find((u) => coversTile(s, u, x, y));
+  /*
+   * 挡路的单位要**在这张图上**（2026-12-02）。
+   *
+   * `coversTile` 只比坐标不比图——不筛的话，地球 (2,3) 站着一个兵，
+   * 月球 (2,3) 就被误判成"这一格有人"，月球上刷不了地形。
+   */
+  const blocker = s.units.find((u) => boardIdOf(u) === board && coversTile(s, u, x, y));
   if (blocker) {
     const def = s.unitTypes[blocker.type];
     return { ok: false, reason: `${def?.name ?? '单位'}站在这一格上，先擦掉再改地形` };
@@ -487,7 +497,8 @@ export function paintTerrain(
   }
 
   const next = clone(s);
-  const t = next.tiles[y * next.w + x];
+  const nextGrid = boardOf(next, board);
+  const t = nextGrid.tiles[y * nextGrid.w + x];
   if (t) {
     t.terrain = terrain;
     if (terrain === 'deep') delete t.bridge;

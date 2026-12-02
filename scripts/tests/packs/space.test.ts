@@ -38,6 +38,7 @@ import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, idxOn, EARTH } fr
 import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
+import { paintTerrain, paintTerrainsFor } from '../../../src/core/sandbox.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
@@ -2327,6 +2328,34 @@ test('核心舱也能发射货箱（能和舱口一样送人走）', () => {
   const pods = dockCargo(dockNow);
   assert.equal(pods.length, 1, '对面的舱口收到了一个货箱');
   assert.equal(pods[0]!.unit.cargo?.[0]?.id, marine.id, '箱子里就是那个人');
+});
+
+test('上帝模式：月球和环形山进画笔名单，而且刷的是当前那张图', () => {
+  /*
+   * 2026-12-02 用户："上帝模式的刷地形只能刷部分地形，月球和空间站都没有。"
+   *
+   * 两件事：
+   *   ① 画笔名单要跟着扩展走（太空包登记 `terrains`）；
+   *   ② 刷的是**当前那张图**——以前写死地球，在月球上点会改掉地球的格子。
+   */
+  const st = openStation();
+  const cur = st.state;
+
+  // ① 名单
+  const list = paintTerrainsFor(cur);
+  assert.ok(list.includes('regolith'), '月壤要能刷');
+  assert.ok(list.includes('crater'), '环形山要能刷');
+  assert.ok(!list.includes('deck'), '甲板不该进名单（站位图专用，刷到星球上没有意义）');
+
+  // ② 刷到月球，不动地球（月球图的 id 就是 boardIds 里地球之后的第一个）
+  const moon = boardIds(cur).find((b) => b !== EARTH)!;
+  assert.ok(moon, '这一局应该有月球图');
+  const earthTile = cur.tiles[0]!.terrain;
+  // 月球整张都是月壤，所以刷成环形山才能看出变化
+  const r = paintTerrain(cur, 0, 0, 'crater', moon);
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(r.state.tiles[0]!.terrain, earthTile, '地球那一格不能被改');
+  assert.equal(r.state.boards![moon]!.tiles[0]!.terrain, 'crater', '月球那一格改成了环形山');
 });
 
 console.log('\n太空：导弹');

@@ -7907,8 +7907,14 @@ function godPaintAt(base: GameState, x: number, y: number): SandboxResult {
   if (godBrush.kind === 'city') {
     return placeCity(base, godSide, x, y, godCityEra || base.config.startEra);
   }
-  // 改地形不看"摆给谁"：地形不属于任何一方
-  if (godBrush.kind === 'terrain') return paintTerrain(base, x, y, godBrush.terrain);
+  /*
+   * 改地形不看"摆给谁"：地形不属于任何一方。
+   *
+   * 2026-12-02：**要刷当前这张图**。以前写死地球，在月球上点一下会
+   * 改掉地球同一坐标的格子——玩家看不见任何变化，还会以为"月球刷不了地形"。
+   * 坐标 `x/y` 本来就是从当前图取的（`coordsFromEvent`），所以这里只需把图传下去。
+   */
+  if (godBrush.kind === 'terrain') return paintTerrain(base, x, y, godBrush.terrain, activeBoardId);
   return placeUnit(base, godSide, godBrush.type, x, y);
 }
 

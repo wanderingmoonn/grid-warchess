@@ -206,6 +206,17 @@ export const SPACE_AGE: Expansion = {
   recommends: [MISSILE_REQUIRES_PACK],
   /** 只有这一包用得到的能力跟着这一包走（见 test-rules 的"能力各归各家"） */
   abilities: [MISSILE_ABILITY],
+  /**
+   * 这一包引入的地形（2026-12-02，用户："上帝模式的刷地形只有部分，月球和空间站没有"）。
+   *
+   * 上帝模式的画笔名单是"本体六种 + 已启用扩展登记的"（见 `sandbox.ts` 的
+   * `paintTerrainsFor`）。太空包原来**没登记**，所以刷不出月壤和环形山。
+   *
+   * 空间站那三种（`deck` / `void` / `wreck`）不列进来：它们是**站位图专用的**，
+   * 刷到地球或月球上没有任何规则意义（虚空上走不了人、甲板孤零零一块）。
+   * 真想改站的形状，那是站自己的建造/拆除该管的事。
+   */
+  terrains: ['regolith', 'crater'],
   manualNotes: [
     `月球尺寸 = max(${MOON_MIN_SIZE}, round(地球边长 × ${MOON_SIZE_RATIO}))，`
       + '例如 12×12 的地球对应 9×9 的月球、16×16 对应 12×12。',
