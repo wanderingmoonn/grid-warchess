@@ -29,13 +29,9 @@ import type { AbilityDef } from '../abilities.ts';
 import { firedTurnOf } from '../ability-hooks.ts';
 import { boardIdOf } from '../board.ts';
 
-/** 集束导弹：一回合打三发，打完这一回合末自毁 */
 export const MISSILE_CLUSTER_ID = 'missile-cluster';
-/** 巡航导弹：射程 7，专打后排 */
 export const MISSILE_CRUISE_ID = 'missile-cruise';
-/** 弹道导弹：射程 2、伤害极高，定点爆破 */
 export const MISSILE_BALLISTIC_ID = 'missile-ballistic';
-/** 拦截弹：射速快、专扑对面的导弹 */
 export const MISSILE_INTERCEPT_ID = 'missile-intercept';
 
 /**
@@ -51,32 +47,29 @@ export const MISSILE_HOMING_PER = 1;
 export const MISSILE_HOMING_CAP = 10;
 
 /**
- * 导弹寿命的键名（写在兵种的 `traits` 里）。
+ * 各种导弹的寿命（**自己的回合数，含出生那一回合**）。
  *
- * 为什么用 `traits` 而不是单开一张表，也不用核心字段：
- *   · **不能是核心字段**（`missileLife?: number`）——那等于让核心认识"导弹"，
- *     而核心只认识攻击、移动、层；
- *   · **也不该是一张 `Record<兵种 id, 数值>`**——寿命是"这个兵"的属性，
- *     和血量、攻击、射程写在一起最好读；单开一张表意味着改一个兵要跳两个文件，
- *     而且新加一枚导弹时忘了登记不会报错，只会静默用默认值。
- *   `traits` 就是核心给扩展准备的那个透传袋子（见 `types.ts` 的说明）。
- */
-export const MISSILE_LIFE_KEY = 'space:missileLife';
-
-/** 没写寿命的导弹能活几回合（加新导弹时忘了填也不会一来就死） */
-export const MISSILE_LIFE_DEFAULT = 3;
-
-/**
- * 这个兵种的导弹寿命。**不是导弹类返回 0**（0 = 不会因为年龄死）。
+ * 为什么放在这里而不是兵种字段上：`UnitTypeDef` 是核心文件，
+ * 往里加一个 `missileLife` 等于让核心认识"导弹"这个词——
+ * 而核心根本不知道导弹是什么，它只认识攻击、移动、层。
+ * 寿命是「导弹类」这条能力自己的参数，就该跟着能力走。
  *
- * `def` 缺省时按"是导弹"处理：调用方手里只有 id 的场合（老存档里兵种表可能还没补齐）
- * 也拿得到数字，而不会因为查不到定义就把导弹当成永生的。
+ * 四种导弹寿命不同，所以按兵种 id 查表；表之外的一律按默认值。
  */
-export function missileLifeOf(def?: UnitTypeDef, typeId?: string): number {
+const MISSILE_LIFE: Record<string, number> = {
+  [MISSILE_CLUSTER_ID]: 4,
+  [MISSILE_CRUISE_ID]: 6,
+  [MISSILE_BALLISTIC_ID]: 3,
+  [MISSILE_INTERCEPT_ID]: 3,
+};
+
+/** 表里没写的导弹能活几回合（加新导弹时忘了登记也不会一来就死） */
+const MISSILE_LIFE_DEFAULT = 3;
+
+/** 这个兵种的导弹寿命（不是导弹类返回 0） */
+export function missileLifeOf(typeId: string, def?: UnitTypeDef): number {
   if (def && !def.abilities?.includes('missile')) return 0;
-  if (!def && !typeId) return 0;
-  const raw = def?.traits?.[MISSILE_LIFE_KEY];
-  return typeof raw === 'number' ? raw : MISSILE_LIFE_DEFAULT;
+  return MISSILE_LIFE[typeId] ?? MISSILE_LIFE_DEFAULT;
 }
 
 /** 门控：这些兵要「信息化」在，才进兵种表（见 setup.ts 的 expansionUnitsFor） */
@@ -101,7 +94,6 @@ export const MISSILE_CLUSTER: UnitTypeDef = {
   flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  traits: { [MISSILE_LIFE_KEY]: 4 },
   abilities: ['missile'],
 };
 
@@ -123,7 +115,6 @@ export const MISSILE_CRUISE: UnitTypeDef = {
   flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  traits: { [MISSILE_LIFE_KEY]: 6 },
   abilities: ['missile'],
 };
 
@@ -145,7 +136,6 @@ export const MISSILE_BALLISTIC: UnitTypeDef = {
   bio: false,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  traits: { [MISSILE_LIFE_KEY]: 3 },
   abilities: ['missile'],
 };
 
@@ -167,7 +157,6 @@ export const MISSILE_INTERCEPT: UnitTypeDef = {
   flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  traits: { [MISSILE_LIFE_KEY]: 3 },
   abilities: ['missile'],
 };
 
@@ -247,7 +236,7 @@ export function isMissile(def: UnitTypeDef | undefined): boolean {
 export const MISSILE_LINES = [
   '导弹类：一回合里动过手，回合末自毁；打完收场的那一次**不殉爆**。',
   '被击落（不是自己收场）时，对脚下那一格炸一次，不分敌我。',
-  `寿命 ${missileLifeOf(MISSILE_CLUSTER)} 个自己的回合，到点自毁并殉爆。`,
+  `寿命 ${MISSILE_LIFE[MISSILE_CLUSTER_ID]} 个自己的回合，到点自毁并殉爆。`,
   '不跨图：只在本方所在的那张图上飞。',
 ];
 
@@ -345,7 +334,7 @@ export const MISSILE_ABILITY: AbilityDef = {
               c.hurt(c.self, c.self.hp);
               return;
             }
-            const life = missileLifeOf(def, c.self.type);
+            const life = missileLifeOf(c.self.type, def);
             if (life > 0 && age >= life) {
               c.api.pushLog(c.state, c.self.owner, `${def.name} 燃料耗尽，自毁`);
               c.hurt(c.self, c.self.hp);

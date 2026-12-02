@@ -1975,27 +1975,70 @@ test('月球建筑：纪念碑让全方攻击 +10%，每方限一座', () => {
   assert.equal(again.ok, false, '每方只能有一座纪念碑');
 });
 
-test('月球建筑：质量投射器跨图打地球，扣钱、吃冷却', () => {
+test('月球建筑：质量投射器跨图打地球——要视野、能砸城、带溅射、扣钱吃冷却', () => {
   const { state } = withSettlement(undefined, ['armor-era7']);
   const driver = place2(state, 'A', MASS_DRIVER_ID, 8, 8);
   driver.board = 'moon';
-  const foe = place2(state, 'B', 'militia', 6, 6);
+
+  /*
+   * 目标选**敌城**：城格永远"看得见"（`canSeeTile` 里城是公开信息），
+   * 所以不用先给地球开视野就能验"打得到"。视野那条另写一句断言。
+   */
+  const foeCity = state.cities.find((c) => c.owner === 'B')!;
   const gold0 = state.players.A.gold;
+  const wall0 = foeCity.hp;
 
   const r = applyAction(state, {
-    type: 'HERO_SKILL', unitId: driver.id, skillId: MASS_DRIVER_SKILL, targetX: 6, targetY: 6,
+    type: 'HERO_SKILL', unitId: driver.id, skillId: MASS_DRIVER_SKILL,
+    targetX: foeCity.x, targetY: foeCity.y,
   });
   assert.ok(r.ok, r.ok ? '' : r.reason);
   const st = r.state;
-  const hit = st.units.find((u) => u.id === foe.id);
-  assert.ok(!hit || hit.hp < foe.hp || st.units.length < state.units.length, '目标挨了打');
+  assert.ok(
+    st.cities.find((c) => c.id === foeCity.id)!.hp < wall0,
+    '城墙要吃这一发（城可以打）',
+  );
   assert.equal(st.players.A.gold, gold0 - MASS_DRIVER_FIRE_COST, '每发扣固定金币');
 
-  // 同一回合再打：冷却挡着（这座建筑每回合也只能放一次技能）
+  // 同一回合再来一次：冷却挡着
   const again = applyAction(st, {
-    type: 'HERO_SKILL', unitId: driver.id, skillId: MASS_DRIVER_SKILL, targetX: 6, targetY: 6,
+    type: 'HERO_SKILL', unitId: driver.id, skillId: MASS_DRIVER_SKILL,
+    targetX: foeCity.x, targetY: foeCity.y,
   });
   assert.equal(again.ok, false, '同一回合不能再打');
+
+  // 视野：对着一个空无一物的黑格打，要被"看不清"拦下来
+  const dark = applyAction(st, {
+    type: 'HERO_SKILL', unitId: driver.id, skillId: MASS_DRIVER_SKILL,
+    targetX: state.w - 1, targetY: 1,
+  });
+  assert.equal(dark.ok, false, '看不见的地方打不了');
+});
+
+test('月球建筑：质量投射的溅射半径 3，只打敌人', () => {
+  const { state } = withSettlement(undefined, ['armor-era7']);
+  const driver = place2(state, 'A', MASS_DRIVER_ID, 8, 8);
+  driver.board = 'moon';
+  const foeCity = state.cities.find((c) => c.owner === 'B')!;
+  // 爆心旁边放一个敌兵、再远一点放一个（半径 3 之外）和一支友军
+  const near = place2(state, 'B', 'militia', foeCity.x + 1, foeCity.y + foeCity.size);
+  const far = place2(state, 'B', 'militia', foeCity.x + 6, foeCity.y + 6);
+  const ally = place2(state, 'A', 'militia', foeCity.x - 1, foeCity.y);
+  const nearHp = near.hp, farHp = far.hp, allyHp = ally.hp;
+
+  const r = applyAction(state, {
+    type: 'HERO_SKILL', unitId: driver.id, skillId: MASS_DRIVER_SKILL,
+    targetX: foeCity.x, targetY: foeCity.y,
+  });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const st = r.state;
+  const after = (id: string) => st.units.find((u) => u.id === id);
+  const nearAfter = after(near.id);
+  assert.ok(nearAfter === undefined || nearAfter.hp < nearHp, '半径内的敌人挨溅射');
+  const farAfter = after(far.id);
+  assert.ok(farAfter && farAfter.hp === farHp, '半径外的敌人不受影响');
+  const allyAfter = after(ally.id);
+  assert.ok(allyAfter && allyAfter.hp === allyHp, '友军不吃自己的溅射');
 });
 
 console.log('\n太空：导弹');

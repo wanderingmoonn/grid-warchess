@@ -495,6 +495,8 @@ const skillApi: SkillApi = {
   recruitCost,
   recruitResCost,
   sweepDead,
+  // 和 `canSeeTile` 同一份判据（见 `skill-hooks.ts` 那条说明）
+  canSee: (s, side, board, x, y) => canSeeTile(s, side, x, y, board),
 };
 
 /**

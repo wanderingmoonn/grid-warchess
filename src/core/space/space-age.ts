@@ -214,8 +214,9 @@ export const SPACE_AGE: Expansion = {
       + '<b>氦-3 采集站</b>（时代 6、月壤）每回合 +127 金；'
       + '<b>钛采矿站</b>（时代 7、<b>环形山</b>）每回合 +175 金；'
       + '<b>纪念碑</b>（时代 5、每方 1 座）本方所有单位伤害 +10%；'
-      + '<b>质量投射器</b>（时代 7）每发 260 金、冷却 3 回合，'
-      + `向<b>地球</b>任意一格投射 ${120} 点伤害。`
+      + '<b>质量投射器</b>（时代 7）：向<b>地球</b>任意一格（<b>要有视野</b>）投下一枚载荷，'
+      + '爆心 320 点伤害、半径 3 溅射，<b>兵和城都能打</b>；'
+      + `每发 900 金、冷却 7 回合。`
       + '定居点一没，这四座全部停摆。',
     '<b>月球上不再有胜利条件</b>（2026-12-02 删掉了月球基地与月壤采样）：'
       + '玩家反馈"建基地取胜没意思"，而且它和地面的战况完全脱钩。'
@@ -537,22 +538,22 @@ export const SPACE_AGE: Expansion = {
       // 会盖房的人先学会盖井（没开太空包的局连这个类型都没有，见上面）
       teachBuilders(state);
       /*
-       * 月球定居点 + 四座月球建筑：按各自的时代交给对应的工程队。
+       * 月球定居点 + 四座月球建筑：**直接加进同时代那几个工人的建造列表**。
        *
-       * 每座建筑自己写 `era`（纪元 5/6/7），这里按"工程队的时代 ≥ 建筑的纪元"
-       * 逐条判断——所以"哪一代的工人盖得起哪座"只写在建筑定义里，
-       * 不在这里再抄一张表。
+       * 2026-12-02 用户定：不做"学习"那套——每个时代本来就有自己的建筑工人
+       * （5 代建筑队 / 6 代工兵 / 7 代工程机组），把这几件东西加进对应那一代
+       * 的 `builds` 就行。所以这里按"工人的时代 ≥ 建筑的时代"一条判，
+       * 不做跨代继承、也不做"老工人学会新东西"。
        */
       for (const def of Object.values(state.unitTypes)) {
         if (def.category !== 'builder') continue;
         if (!def.builds) continue;
-        const era = def.era ?? 0;
-        const teach = (id: string, needEra: number): void => {
-          if (era < needEra) return;
-          if (!def.builds!.includes(id)) def.builds!.push(id);
-        };
-        teach(MOON_SETTLEMENT_ID, MOON_SETTLEMENT.era ?? 0);
-        for (const b of LUNAR_BUILDINGS) teach(b.id, b.era ?? 0);
+        if ((def.era ?? 0) < (MOON_SETTLEMENT.era ?? 0)) continue;
+        if (!def.builds.includes(MOON_SETTLEMENT_ID)) def.builds.push(MOON_SETTLEMENT_ID);
+        for (const b of LUNAR_BUILDINGS) {
+          if ((def.era ?? 0) < (b.era ?? 0)) continue;
+          if (!def.builds.includes(b.id)) def.builds.push(b.id);
+        }
       }
       // 接驳站：每颗星球每方一座，工程队要先学得会
       for (const def of Object.values(state.unitTypes)) {
@@ -632,7 +633,7 @@ export const SPACE_AGE: Expansion = {
         if (!def?.abilities?.includes(MISSILE_ABILITY.id)) continue;
         const fired = firedTurnOf(u) === firedTurn;
         const age = state.turn - (u.bornTurn ?? state.turn);
-        const life = missileLifeOf(def, u.type);
+        const life = missileLifeOf(u.type, def);
         const expired = life > 0 && age >= life;
         if (!fired && !expired) continue;
         // 先写战报再扣血：后面那一步会把人清掉

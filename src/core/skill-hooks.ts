@@ -17,6 +17,14 @@ export interface SkillApi extends AbilityApi {
   recruitCost(s: GameState, owner: PlayerId, def: UnitTypeDef): number;
   recruitResCost(s: GameState, owner: PlayerId, def: UnitTypeDef): ResourceCost;
   sweepDead(s: GameState): void;
+  /**
+   * 这一方**真正看得见**这一格吗（雾、侦察、雷达都算；关掉迷雾不算看全图）。
+   *
+   * 为什么由规则层注入、不让扩展自己算：视野是"看得见"和"打得到"共用的
+   * 那一份判据，扩展重算一遍迟早和开火判定对不上——而那种偏差的表现是
+   * "技能高亮成能放，点下去回一句打不了"。
+   */
+  canSee(s: GameState, side: PlayerId, board: BoardId, x: number, y: number): boolean;
 }
 
 export interface SkillCtx {

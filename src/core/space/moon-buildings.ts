@@ -26,6 +26,7 @@ import type { GameState, PlayerId, SkillDef, UnitTypeDef } from '../types.ts';
 import { boardIdOf } from '../board.ts';
 import { earthH, earthW } from '../query.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
+import { CONFIG } from '../config.ts';
 import { MOON_BOARD } from './moon.ts';
 import { MOON_CITY_PREFIX } from './settlement.ts';
 
@@ -157,12 +158,14 @@ export const MONUMENT: UnitTypeDef = {
 export const MASS_DRIVER_ID = 'moon_mass_driver';
 export const MASS_DRIVER_COST = 900;
 export const MASS_DRIVER_SKILL = 'moon-mass-drive';
-/** 打一次要付的金币（不付就不许打） */
-export const MASS_DRIVER_FIRE_COST = 260;
-/** 伤害 */
-export const MASS_DRIVER_DAMAGE = 120;
+/** 打一次要付的金币（不付就不许打）。900 的造价之外，每一发都要再肉痛一次 */
+export const MASS_DRIVER_FIRE_COST = 900;
+/** 伤害。高到"点名谁死谁死"，代价是钱和 7 回合冷却 */
+export const MASS_DRIVER_DAMAGE = 320;
+/** 溅射半径（曼哈顿）。爆心周围一圈都吃打折伤害 */
+export const MASS_DRIVER_SPLASH = 3;
 /** 冷却（自己的回合数） */
-export const MASS_DRIVER_COOLDOWN = 3;
+export const MASS_DRIVER_COOLDOWN = 7;
 
 export const MASS_DRIVE_SKILL_DEF: SkillDef = {
   id: MASS_DRIVER_SKILL,
@@ -173,6 +176,8 @@ export const MASS_DRIVE_SKILL_DEF: SkillDef = {
   effect: MASS_DRIVER_SKILL,
   cooldown: MASS_DRIVER_COOLDOWN,
   targeting: 'point',
+  /** 溅射半径：写在这里，规则书和按钮文案才读得到 */
+  radius: MASS_DRIVER_SPLASH,
 };
 
 export const MASS_DRIVER: UnitTypeDef = {
@@ -250,29 +255,108 @@ registerSkillEffect(MASS_DRIVER_SKILL, (c: SkillCtx) => {
     return;
   }
   /*
-   * 目标判定：只打**敌方单位**。
+   * **先看视野**（用户定：要有视野才能打）。
    *
-   * 为什么不打城：跨图投射一颗载荷去砸 2×2 的城墙，伤害和"砸一个兵"根本不是
-   * 一个量级，而城墙耐久是几百点——按单位伤害算打不动，按城防算又会变成
-   * "隔着星球拆你家"。这一版只做最清楚的用法：点掉地球上某支敌军。
-   * 攻城留给地面部队。
+   * 用 `canSeeTile` 而不是自己算距离：能不能"看见"和能不能"打着"是两件事，
+   * 而"看见"这件事已经有一份权威判据（雾、侦察、雷达都算在里面）。
+   * 跨图投射最怕的就是"隔着星球打黑格"——那等于白送一个全图开火权。
    */
-  const victim = s.units.find(
-    (u) => u.x === t.x && u.y === t.y && boardIdOf(u) === 'earth' && u.owner !== self.owner,
-  );
-  if (!victim) {
+  if (!c.api.canSee(s, self.owner, 'earth', t.x, t.y)) {
     c.result.ok = false;
-    c.result.reason = '那一格上没有敌方单位';
+    c.result.reason = '那一格不在你的视野里';
     return;
   }
 
   s.players[self.owner].gold -= MASS_DRIVER_FIRE_COST;
-  // 走物理伤害通道：该吃护甲、会触发受伤钩子（和"落石"同一档）
-  const dealt = c.api.hurtPhysical(s, victim, MASS_DRIVER_DAMAGE, { source: self });
+
+  /*
+   * 爆心那一格：**敌方的兵、或者敌方的城**。
+   *
+   * 城要单独判——`s.units` 里没有城（城在 `s.cities`），只查单位的话
+   * "对着城中心投射"会被判成"那格没东西"。城按 2×2 的矩形算，
+   * 只要爆心落在城的任意一格上就算命中那座城。
+   */
+  const victim = s.units.find(
+    (u) => boardIdOf(u) === 'earth' && u.x === t.x && u.y === t.y && !c.api.sameTeam(s, u.owner, self.owner),
+  );
+  const city = s.cities.find(
+    (ci) =>
+      ci.owner &&
+      !c.api.sameTeam(s, ci.owner, self.owner) &&
+      t.x >= ci.x && t.x < ci.x + ci.size &&
+      t.y >= ci.y && t.y < ci.y + ci.size,
+  );
+  if (!victim && !city) {
+    c.result.ok = false;
+    c.result.reason = '那一格上没有敌方单位或城市';
+    return;
+  }
+
+  /*
+   * 伤害：**走物理通道**（该吃护甲）。
+   *
+   * 不用 `hurtCity` 给城算：城防是几百点、护甲另算，而这一下的定位是
+   * "隔着星球砸一颗铁块下来"，按单位伤害那一套（攻击 − 护甲）才讲得通。
+   * 所以城也吃 `hurtCity` 的直伤，但数值取这一击的伤害值。
+   */
+  const hits: string[] = [];
+  let killed = 0;
+
+  if (victim) {
+    const dealt = c.api.hurtPhysical(s, victim, MASS_DRIVER_DAMAGE, { source: self });
+    hits.push(`${c.api.utype(s, victim.type).name} ${dealt} 点`);
+    if (victim.hp <= 0) {
+      c.api.killUnit(s, victim, self, `${c.api.utype(s, victim.type).name} 被质量投射击毁`);
+      killed += 1;
+    }
+  }
+  if (city) {
+    c.api.hurtCity(s, city, MASS_DRIVER_DAMAGE, self, 'skill');
+    hits.push(`${cellName(city.x, city.y)} 城 ${MASS_DRIVER_DAMAGE} 点`);
+  }
+
+  /*
+   * 溅射：爆心半径 3（曼哈顿）内**所有敌方单位**吃打折伤害。
+   *
+   * 为什么自己写这段而不是复用 `splashVictims`：那个函数按**攻击者所在图**
+   * 算格号（它服务的是同图开火），而这一次施法者在月球、目标在地球——
+   * 直接用会算到月球的格号上，一个都命中不了。所以这里按地球的宽高自己铺。
+   *
+   * 只打敌方：溅射误伤在回合制里只会让人不敢开火，不会让人算得更细。
+   */
+  const w = earthW(s);
+  const splashCells = new Set<number>();
+  for (let dy = -MASS_DRIVER_SPLASH; dy <= MASS_DRIVER_SPLASH; dy += 1) {
+    for (let dx = -MASS_DRIVER_SPLASH; dx <= MASS_DRIVER_SPLASH; dx += 1) {
+      if (Math.abs(dx) + Math.abs(dy) > MASS_DRIVER_SPLASH) continue;
+      const x = t.x + dx;
+      const y = t.y + dy;
+      if (x < 0 || y < 0 || x >= w || y >= earthH(s)) continue;
+      splashCells.add(y * w + x);
+    }
+  }
+  const ratio = CONFIG.splashRatio;
+  let splashed = 0;
+  for (const u of [...s.units]) {
+    if (boardIdOf(u) !== 'earth' || u.hp <= 0) continue;
+    if (c.api.sameTeam(s, u.owner, self.owner)) continue;
+    if (u.x === t.x && u.y === t.y) continue; // 爆心那个已经吃过全额
+    if (!splashCells.has(u.y * w + u.x)) continue;
+    const dmg = Math.max(1, Math.floor(MASS_DRIVER_DAMAGE * ratio));
+    c.api.hurtPhysical(s, u, dmg, { source: self });
+    splashed += 1;
+    if (u.hp <= 0) {
+      c.api.killUnit(s, u, self, `${c.api.utype(s, u.type).name} 被质量投射的余波击毁`);
+      killed += 1;
+    }
+  }
+
   c.api.pushLog(
     s,
     self.owner,
-    `质量投射器把一枚载荷投向地球 ${cellName(t.x, t.y)}，${c.api.utype(s, victim.type).name} 受 ${dealt} 点伤害`,
+    `质量投射器向地球 ${cellName(t.x, t.y)} 投下一枚载荷：${hits.join('、')}`
+      + (splashed > 0 ? `，溅射波及 ${splashed} 人` : '')
+      + (killed > 0 ? `，击毁 ${killed} 个目标` : ''),
     true,
   );
   c.result.ok = true;
