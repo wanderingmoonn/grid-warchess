@@ -2163,14 +2163,20 @@ function computePlaceable(): number[] {
   // 下船选址复用同一层高亮（橙格 = 点这里）。两件事不会同时进行：
   // 一条船在等卸货时，不可能另有一个建造单位在选址。
   if (boardOperation.unloadPlan) {
-    const ferry = state.units.find((u) => u.id === boardOperation.unloadPlan);
+    const ferry = state.units.find((u) => u.id === boardOperation.unloadPlan?.unitId);
     if (!ferry) return [];
+    /*
+     * 高亮按**选中的那一个人**算（2026-12-02）：不同单位占地不同，
+     * 2×2 的兵和一格的小兵能站的地方本来就不一样。
+     */
+    const one = ferry.cargo?.find((c) => c.id === boardOperation.unloadPlan?.cargoId);
+    if (!one) return [];
     const view = viewNow().state;
     const board = boardStateOf(view, ferry);
     const out: number[] = [];
     for (let y = 0; y < board.h; y++) {
       for (let x = 0; x < board.w; x++) {
-        if (ferry.cargo?.some((c) => unloadProblem(view, ferry, c, x, y) === null)) out.push(y * board.w + x);
+        if (unloadProblem(view, ferry, one, x, y) === null) out.push(y * board.w + x);
       }
     }
     return out;
@@ -3813,9 +3819,10 @@ function onBoardClick(e: Event): void {
   }
 
   if (boardOperation.unloadPlan) {
-    const ferry = state.units.find((u) => u.id === boardOperation.unloadPlan);
-    if (ferry?.cargo?.length && coords && distToUnit(state, coords, ferry) === 1) {
-      const cargoId = ferry.cargo[0]!.id;
+    const plan = boardOperation.unloadPlan;
+    const ferry = state.units.find((u) => u.id === plan.unitId);
+    const cargoId = plan.cargoId;
+    if (ferry?.cargo?.some((c) => c.id === cargoId) && coords && distToUnit(state, coords, ferry) === 1) {
       const ok = dispatch({
         type: 'UNLOAD',
         unitId: ferry.id,
@@ -4412,9 +4419,20 @@ function handleAction(act: string, el: HTMLElement): void {
       if (!unitId) return;
       const ferry = selectedUnit(state);
       if (!ferry?.cargo || ferry.cargo.length === 0) return;
-      boardOperation.unloadPlan = boardOperation.unloadPlan ? null : ferry.id;
+      /*
+       * 2026-12-02：**先选人、再选格子**。
+       *
+       * 原来是"点卸载 → 点格子 → 卸 cargo[0]"，多货舱的船（渡船、航母）
+       * 玩家无法决定先卸谁。现在每个乘客一个按钮，按钮上带着 `data-cargo`，
+       * 这里把"要卸的那个"记进去，落点那一步按它去算高亮和合法性。
+       */
+      const cargoId = el.dataset.cargo;
+      if (!cargoId) return;
+      const same = boardOperation.unloadPlan?.unitId === ferry.id
+        && boardOperation.unloadPlan?.cargoId === cargoId;
+      boardOperation.unloadPlan = same ? null : { unitId: ferry.id, cargoId };
       boardOperation.loadPlan = null;
-      if (boardOperation.unloadPlan) toast('点船边一格空地，让他们下船');
+      if (boardOperation.unloadPlan) toast('点船边一格空地，把它放下');
       render();
       return;
     }

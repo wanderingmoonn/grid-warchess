@@ -1474,11 +1474,18 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
            ${
              cargo.length === 0
                ? ''
-               : `<button class="recruit-btn" data-act="unload" ${!mine || selectedUnit.acted ? 'disabled' : ''}>
+               : // **一个乘客一个按钮**（2026-12-02）：点哪个就卸哪个。
+                 // 原来是"点卸载、点格子、卸 cargo[0]"——多货舱的船无法选人。
+                 cargo
+                   .map(
+                     (u) =>
+                       `<button class="recruit-btn" data-act="unload" data-cargo="${u.id}" ${!mine || selectedUnit.acted ? 'disabled' : ''}>
                     <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">卸</span>
-                    <span class="meta"><b>卸载</b><span>放到船边一格空地，下船后本回合不能再动</span></span>
+                    <span class="meta"><b>卸载 ${utype(s, u.type).name}</b><span>点它，再点船边一格空地</span></span>
                     <span class="price">—</span>
-                  </button>`
+                  </button>`,
+                   )
+                   .join('')
            }
          </div>`;
 

@@ -19,6 +19,7 @@
 
 import type {
   Board,
+  BoardId,
   GameState,
   PlayerId,
   SkillDef,
@@ -220,7 +221,13 @@ export const DOCK_DRAW = 6;
  * 防守方有整整两个回合去补人，而不是被一下剪穿。
  */
 export const CANNON_ATK = 30;
-/** 入舱口能缓存几个单位（满了拒绝进入） */
+/**
+ * **一个货舱最多装几个人**（2026-12-02 改口径）。
+ *
+ * 原来叫"入舱口能缓存几个单位"——那是"散兵一个个进"的时代。
+ * 现在统一成"一个容器只收一个货舱"，所以这个数变成了**货舱的容量**：
+ * 舱口送人一次最多装 3 个，装不满也是一舱。
+ */
 export const DOCK_CAPACITY = 3;
 
 /**
@@ -1795,18 +1802,73 @@ function victimOwnerOfBoard(s: GameState, board: string): PlayerId {
  * 存在 `custom.cargo` 里而不是新开一个全局表：缓存跟着那座舱门走，
  * 舱门被打掉（单位消失）时里面的人也一起没了，不需要另一条清理路径。
  */
+/**
+ * 容器里**一条货**。
+ *
+ * 2026-12-02 统一口径（用户定）：**一切都当"一个装了 N 个人的货舱"看**。
+ *
+ *   · 火箭送上来：一舱人 = 一个货舱（`isPack: true`，`unit.cargo` 里是那几个人）
+ *   · 舱口送过去：3 个人时装一个货舱里过去，收的一方也是收**这个货舱**
+ *   · 一个人单独进去：就是这个货舱里只装了 1 个人
+ *
+ * 所以下面所有地方（面板、卸载、容量、战报）都只认"货舱"，
+ * 不需要再分"这是散兵还是包"。`isPack` 只用来区分**来源**（火箭 vs 舱口），
+ * 影响文案，不影响任何判定。
+ */
 export interface DockCargo {
+  /** 货舱"本身"：`cargo` 字段里装着这一舱的单位 */
   unit: Unit;
   /** 进舱那一回合：**当回合不能卸**，得在里面待一轮 */
   arrivedTurn: number;
   /**
-   * 这一条是**一整个火箭货舱**（2026-12-02）。
+   * 来源是**火箭**（`isPack: true`）还是**舱口投送**（不写）。
    *
-   * 普通入舱是"一个人一条"；火箭送上来的是"一舱人"，整包塞进容器，
-   * 卸的时候再一个个放出来（`unit.cargo` 里就是那几个人）。
-   * 用户定：先按"一整个包"实现——一个容器只收一个火箭货舱。
+   * 只影响文案（"火箭货舱" vs "舱口送来的"），**不影响判定**——
+   * 两种货舱的卸法、容量、能不能收，全都一样。
    */
   isPack?: boolean;
+  /** 这个货舱最多装几个（缺省 = 现在装的这几个，不再加） */
+  cap?: number;
+}
+
+/**
+ * 把一组人打成一个"货舱"。
+ *
+ * 为什么要包一层：货舱是**行动的单位**——它整体被送进另一个容器、
+ * 整体出现在面板上、整体被拒绝("满了")。散着存的话，每一次"收了几个"
+ * 都要各自维护，而"一个容器只收一个货舱"这条就表达不出来。
+ */
+export function makePod(
+  owner: PlayerId,
+  pax: Unit[],
+  board: BoardId,
+  x: number,
+  y: number,
+  opts: { isPack?: boolean; fromType?: string } = {},
+): DockCargo {
+  return {
+    unit: {
+      id: `pod-${owner}-${x}-${y}-${pax[0]?.id ?? 'e'}-${pax.length}`,
+      type: opts.fromType ?? STATION_HATCH_ID,
+      owner,
+      x,
+      y,
+      hp: 1,
+      kills: 0,
+      moved: true,
+      acted: true,
+      board,
+      cargo: pax.map((u) => ({ ...u })),
+    },
+    arrivedTurn: -1,
+    ...(opts.isPack ? { isPack: true } : {}),
+    cap: pax.length,
+  };
+}
+
+/** 这个容器现在是不是空的（可以收一个货舱）。和 `silo.ts` 的 `containerEmpty` 同一条判据 */
+export function emptyContainer(u: Unit): boolean {
+  return dockCargo(u).length === 0;
 }
 
 export function dockCargo(port: Unit): DockCargo[] {
@@ -1862,6 +1924,24 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
   );
   if (cargos.length === 0) return out;
 
+  /*
+   * **这一仓装谁**（2026-12-02 用户定：送出去的是"一个装了 N 人的容器"）。
+   *
+   * 规则很简单：舱口旁边所有能走的单位**一起走**，装进一个货舱。
+   * 给上限是因为"整站的人挤一舱飞过去"太离谱，而且对面也没法拦——
+   * `DOCK_CAPACITY`（3）就是"一舱最多几个人"。
+   */
+  const podPax = cargos.slice(0, DOCK_CAPACITY);
+  const podPlan = {
+    pax: podPax,
+    ids: podPax.map((u) => u.id),
+    get label(): string {
+      return podPax.length === 1
+        ? s.unitTypes[podPax[0]!.type]?.name ?? '单位'
+        : `${podPax.length} 个单位`;
+    },
+  };
+
   // 我方入舱口：**满了也列出来**，只是点不动——"为什么我的入舱口不在列表里"
   // 是比"它写着满了"更差的一种体验
   const docks: Array<{ board: string; dock: Unit; space: number }> = [];
@@ -1871,7 +1951,7 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
       (u) => isHatch(u.type) && u.hp > 0 && boardIdOf(u) === st.board,
     );
     if (!dock) continue;
-    docks.push({ board: st.board, dock, space: DOCK_CAPACITY - dockCargo(dock).length });
+    docks.push({ board: st.board, dock, space: emptyContainer(dock) ? 1 : 0 });
   }
 
   // 敌方站上的破口（能直接登船的地方）
@@ -1899,22 +1979,29 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
   const planet = rec ? nodeById(s, rec.at)?.board : undefined;
   const landSpot = planet ? landingCell(s, planet, port.owner) : null;
 
+  /*
+   * **投送到别的站：每座目标舱口一个按钮**，送的是"这一仓人"。
+   *
+   * 2026-12-02 之前是"每个乘客 × 每个目标"各一个按钮，一舱 3 个人就铺出 3 个
+   * 一模一样的按钮。现在一仓人是一件事，所以按钮数 = 目标舱口数。
+   */
+  for (const d of docks) {
+    out.push({
+      id: `station:launch:${podPlan.ids.join('+')}:dock:${d.dock.id}`,
+      group: '舱口',
+      label: `装一仓（${podPlan.label}）→「${boardName(s, d.board)}」`,
+      detail: `这 ${podPax.length} 人合成一个货舱整仓过去；进去之后要等一回合才能一个个卸`,
+      note: d.space > 0 ? '同轨道' : '那边已经有一仓货了',
+      disabled: d.space <= 0,
+    });
+  }
+
   for (const cargo of cargos) {
     const name = s.unitTypes[cargo.type]?.name ?? '单位';
-    for (const d of docks) {
-      out.push({
-        id: `station:launch:${cargo.id}:dock:${d.dock.id}`,
-        group: `出舱口 · ${name}`,
-        label: `送 ${name} →「${boardName(s, d.board)}」入舱口`,
-        detail: `进去之后要等一回合才能卸下（还能再进 ${Math.max(0, d.space)} 个）`,
-        note: d.space > 0 ? '同轨道' : `满了 ${DOCK_CAPACITY}/${DOCK_CAPACITY}`,
-        disabled: d.space <= 0,
-      });
-    }
     for (const w of wrecks) {
       out.push({
         id: `station:launch:${cargo.id}:wreck:${w.board}:${w.x}:${w.y}`,
-        group: `出舱口 · ${name}`,
+        group: `舱口 · ${name}`,
         label: `送 ${name} →「${boardName(s, w.board)}」${cellName(w.x, w.y)}`,
         detail: '从破口直接登船（落点有敌人就打不了）',
         note: '登船',
@@ -1926,7 +2013,7 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
       );
       out.push({
         id: `station:launch:${cargo.id}:land`,
-        group: `出舱口 · ${name}`,
+        group: `舱口 · ${name}`,
         label: `送 ${name} → 降落「${boardName(s, planet)}」`,
         detail: pad
           ? `落在接驳站旁边的空地上（${cellName(landSpot.x, landSpot.y)}）`
@@ -1963,25 +2050,28 @@ export function dockActions(s: GameState, port: Unit): UnitActionOption[] {
      * 落点判据走本体的 `unloadProblem`（越界 / 贴一格 / 能不能站），
      * 不再自己数"旁边有几格空位"——那是另一种二次实现。
      */
-    if (item.isPack) {
-      const pax = item.unit.cargo ?? [];
-      if (pax.length === 0) continue;
-      for (let k = 0; k < pax.length; k += 1) {
-        const one = pax[k]!;
-        const name = s.unitTypes[one.type]?.name ?? one.type;
-        const spot = freeDeckBeside(s, port);
-        out.push({
-          id: `station:unpack:${i}:${k}`,
-          group: `${group}·火箭货舱`,
-          label: `卸下 ${name}`,
-          detail: stuck
-            ? '刚进舱，还在固定（下一回合才能出来）'
-            : `放到舱口旁边一格空甲板上（还剩 ${pax.length - k} 人没卸）`,
-          note: stuck ? '等一回合' : spot ? cellName(spot.x, spot.y) : '旁边没空位',
-          disabled: stuck || !spot,
-        });
-      }
-      continue;
+    /*
+     * **任何货舱都一样**（2026-12-02 统一口径）：
+     * 一舱人，每人一个按钮，点谁卸谁。不再区分"火箭货舱"和"舱口送来的"——
+     * 两种东西现在的存法、卸法、容量全都相同，`isPack` 只影响这一行的说法。
+     */
+    const pax = item.unit.cargo ?? [];
+    if (pax.length === 0) continue;
+    const from = item.isPack ? '火箭货舱' : '舱口送来';
+    for (let k = 0; k < pax.length; k += 1) {
+      const one = pax[k]!;
+      const name = s.unitTypes[one.type]?.name ?? one.type;
+      const spot = freeDeckBeside(s, port);
+      out.push({
+        id: `station:unpack:${i}:${k}`,
+        group: `${group}·${from}`,
+        label: `卸下 ${name}`,
+        detail: stuck
+          ? '刚进舱，还在固定（下一回合才能出来）'
+          : `放到舱口旁边一格空甲板上（这一仓还剩 ${pax.length} 人）`,
+        note: stuck ? '等一回合' : spot ? cellName(spot.x, spot.y) : '旁边没空位',
+        disabled: stuck || !spot,
+      });
     }
 
     const name = s.unitTypes[item.unit.type]?.name ?? '单位';
@@ -2029,16 +2119,15 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
    */
   if (actionId.startsWith('station:unload:') || actionId.startsWith('station:unpack:')) {
     if (!CONTAINER_IDS.includes(unit.type)) return '这支部队不是容器';
-    const isPack = actionId.startsWith('station:unpack:');
-    const parts = actionId.slice(isPack ? 'station:unpack:'.length : 'station:unload:'.length).split(':');
+    const isUnpack = actionId.startsWith('station:unpack:');
+    const parts = actionId.slice(isUnpack ? 'station:unpack:'.length : 'station:unload:'.length).split(':');
     const idx = Number(parts[0]);
     const cargo = dockCargo(unit);
     const item = cargo[idx];
     if (!item) return '舱里没有这个人';
     if (item.arrivedTurn >= s.turn) return '刚进舱，这一回合还在固定';
 
-    if (isPack) {
-      if (!item.isPack) return '这一条不是火箭货舱';
+    {
       const k = Number(parts[1]);
       const pax = item.unit.cargo ?? [];
       const one = pax[k];
@@ -2071,27 +2160,17 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
       log(
         s,
         unit.owner,
-        `${name} 从火箭货舱下到甲板（${cellName(spot.x, spot.y)}）${rest.length > 0 ? `，货舱里还剩 ${rest.length} 人` : '，货舱空了'}`,
+        `${name} 从货舱下到甲板（${cellName(spot.x, spot.y)}）${rest.length > 0 ? `，货舱里还剩 ${rest.length} 人` : '，货舱空了'}`,
         false,
       );
       return null;
     }
 
-    const spot = freeDeckBeside(s, unit);
-    if (!spot) return '旁边没有空的甲板，卸不下来';
-
-    const board = boardIdOf(unit);
-    const body = item.unit;
-    body.board = board;
-    body.x = spot.x;
-    body.y = spot.y;
-    // 在舱里待了一轮，落地就是满状态（不然"下船即残废"）
-    body.moved = false;
-    body.acted = false;
-    s.units.push(body);
-    cargo.splice(idx, 1);
-    unit.custom = { ...(unit.custom ?? {}), cargo };
-    log(s, unit.owner, `${s.unitTypes[body.type]?.name ?? '单位'} 从入舱口卸下（${cellName(spot.x, spot.y)}）`, false);
+    /*
+     * 走到这里说明有一条既不是 `unpack`、里面又没装人的记录——
+     * 那是 2026-12-02 之前存的"散装"老数据。新数据一律是货舱（`unit.cargo`），
+     * 所以这里什么都不做，交给玩家重新装一次就好。
+     */
     return null;
   }
 
@@ -2102,14 +2181,29 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
   if (stationPower(s, boardIdOf(unit)).brownout) return '这座站断电了，舱门打不开';
 
   const rest = actionId.slice('station:launch:'.length).split(':');
-  const cargoId = rest[0] ?? '';
+  /*
+   * 第一段可能是**一舱人**（`id1+id2+id3`）——2026-12-02 起"送出去"送的是
+   * 一个装了 N 个人的容器，而不是一个一个送。
+   */
+  const podIds = (rest[0] ?? '').split('+').filter(Boolean);
+  const cargoId = podIds[0] ?? '';
   const kind = rest[1] ?? '';
   const body = (s.units ?? []).find((u) => u.id === cargoId);
   if (!body) return '这个人已经不在了';
   if (body.owner !== unit.owner) return '不能把别人的兵发射出去';
   if (!launchable(s, body)) return '舱段没法自己走进舱门';
   if (boardIdOf(body) !== boardIdOf(unit)) return '这个人不在这座站上';
-  if (Math.abs(body.x - unit.x) + Math.abs(body.y - unit.y) !== 1) return '要贴着一个单位才能装它';
+  // 一舱人都要贴着舱口——有一个走不到就不许发（免得"半舱人飞了"）
+  const podPax: Unit[] = [];
+  for (const id of podIds) {
+    const one = (s.units ?? []).find((u) => u.id === id);
+    if (!one) return '有一个人已经不在了';
+    if (one.owner !== unit.owner) return '不能把别人的兵发射出去';
+    if (!launchable(s, one)) return '舱段没法自己走进舱门';
+    if (boardIdOf(one) !== boardIdOf(unit)) return '有人不在这座站上';
+    if (Math.abs(one.x - unit.x) + Math.abs(one.y - unit.y) !== 1) return '要贴着舱口才能把这一仓送出去';
+    podPax.push(one);
+  }
 
   if (kind === 'dock') {
     const dock = (s.units ?? []).find((u) => u.id === rest[2]);
@@ -2118,19 +2212,32 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
     const orbit = stationsOnOrbit(s, unit).find((st) => st.board === boardIdOf(dock));
     if (!orbit) return '那个入舱口不在同一轨道上';
     const cargo = dockCargo(dock);
-    if (cargo.length >= DOCK_CAPACITY) return `那个入舱口满了（${DOCK_CAPACITY}/${DOCK_CAPACITY}）`;
+    /*
+     * 一个容器只收**一个货舱**（2026-12-02 统一口径）。
+     * 不管这一仓是 1 个人还是 3 个人，占的都是一格"容器位"——
+     * 所以判据从"还剩几个名额"变成"这里空不空"。
+     */
+    if (cargo.length > 0) return '那个舱口里已经有一仓货了，等它卸完再送';
 
-    // 从棋盘上摘下来，装进舱里
-    s.units = s.units.filter((u) => u.id !== body.id);
-    body.moved = true;
-    body.acted = true;
-    cargo.push({ unit: body, arrivedTurn: s.turn });
+    // 整仓从棋盘上摘下来，装进对面的舱口
+    const ids = new Set(podPax.map((u) => u.id));
+    s.units = s.units.filter((u) => !ids.has(u.id));
+    const pod = makePod(
+      unit.owner,
+      podPax,
+      boardIdOf(dock),
+      dock.x,
+      dock.y,
+      { fromType: unit.type },
+    );
+    pod.arrivedTurn = s.turn;
+    cargo.push(pod);
     dock.custom = { ...(dock.custom ?? {}), cargo };
     unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
     log(
       s,
       unit.owner,
-      `${s.unitTypes[body.type]?.name ?? '单位'} 从出舱口发射，进入「${boardName(s, boardIdOf(dock))}」的入舱口`,
+      `一仓 ${podPax.length} 人从舱口发射，进入「${boardName(s, boardIdOf(dock))}」`,
       false,
     );
     return null;

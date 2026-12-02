@@ -2161,6 +2161,61 @@ test('舱口：火箭货舱在舱口里按人卸，一个一个来', () => {
   assert.equal(left.length, 0, '卸完之后容器就是空的');
 });
 
+test('舱口：三个人合成一个货舱送过去，再一个个卸下来', () => {
+  /*
+   * 2026-12-02 用户定：舱口"送出去"送的是**一个装了 N 人的容器**，
+   * 对面收进来的也是这个容器——和火箭送货用的是同一种存法。
+   *
+   * 这条守三件事：① 三个人装一个货舱，不是三条；② 对面只收一个货舱（满了拒第二个）；
+   * ③ 卸的时候一人一个按钮，能选卸谁。
+   */
+  const st = openStation();
+  let cur = st.state;
+  const a1 = st.board;
+  const node = cur.starmap!.stations[0]!.at;
+
+  // 舱口旁边铺三格，站三个人
+  pave(cur, a1, [[1, 1], [3, 3], [3, 2], [3, 4], [4, 3]]);
+  cur.units = cur.units.filter((u) => u.id === st.core.id || u.type !== 'militia');
+  const port = putOnBoard(cur, a1, 'A', STATION_HATCH_ID, 3, 3);
+  const p1 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 2);
+  const p2 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 4);
+  const p3 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 4, 3);
+
+  const a2 = addStation(cur, node, 'A', '二号站');
+  const dock = putOnBoard(cur, a2.board, 'A', STATION_HATCH_ID, 2, 2);
+  // 二号站的甲板铺开，等下好放人
+  const b2 = cur.boards![a2.board]!;
+  for (const t of b2.tiles) if (t.terrain === 'void') t.terrain = 'deck';
+
+  const offer = launchActions(cur, port).find((o) => o.id.includes(':dock:'));
+  assert.ok(offer, '该有一个投送按钮');
+  assert.ok(offer!.label.includes('3'), `按钮要写清这一仓几个人：${offer!.label}`);
+
+  const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: port.id, actionId: offer!.id });
+  assert.ok(go.ok, go.ok ? '' : go.reason);
+  cur = go.state;
+
+  // 三个人都不在棋盘上了，对面舱口里是**一个**货舱
+  for (const p of [p1, p2, p3]) {
+    assert.equal(cur.units.some((u) => u.id === p.id), false, '送上去了就不在棋盘上');
+  }
+  const dockNow = cur.units.find((u) => u.id === dock.id)!;
+  const pods = dockCargo(dockNow);
+  assert.equal(pods.length, 1, '一个容器只收一个货舱');
+  assert.equal(pods[0]!.unit.cargo!.length, 3, '这个货舱里装着三个人');
+
+  // 下一回合：一人一个按钮
+  const b = applyAction(cur, { type: 'END_TURN' });
+  const back = applyAction(b.ok ? b.state : cur, { type: 'END_TURN' });
+  cur = back.ok ? back.state : cur;
+  const dockNow2 = cur.units.find((u) => u.id === dock.id)!;
+  const btns = activeExpansions(cur)
+    .flatMap((e) => e.hooks.unitActions?.({ state: cur, unit: dockNow2, viewer: 'A' }) ?? [])
+    .filter((o) => o.id.startsWith('station:unpack:'));
+  assert.equal(btns.length, 3, '三个人三个按钮，能选卸谁');
+});
+
 console.log('\n太空：导弹');
 
 test('导弹兵种：只有同时开太空时代与信息化才进场', () => {
@@ -2570,20 +2625,24 @@ test('出舱口 / 入舱口：送过去当回合不能卸，下一回合卸在�
   const portNow = cur.units.find((u) => u.id === port.id)!;
   const dockNow = cur.units.find((u) => u.id === dock.id)!;
   assert.equal(cur.units.some((u) => u.id === marine.id), false, '上船之后棋盘上就没有他了');
-  assert.equal(dockCargo(dockNow).length, 1, '入舱口里有一个人');
-  assert.equal(dockCargo(dockNow)[0]!.unit.id, marine.id);
+  assert.equal(dockCargo(dockNow).length, 1, '舱口里有一个货舱');
+  /*
+   * 2026-12-02 起送的是**一个装了人的货舱**，不是散装一个人：
+   * 货舱本身在 `cargo[0].unit`，人在 `cargo[0].unit.cargo[0]`。
+   */
+  assert.equal(dockCargo(dockNow)[0]!.unit.cargo?.[0]?.id, marine.id, '货舱里装的是他');
 
   // 本回合已经发射过一次
   const twice = applyAction(cur, { type: 'UNIT_ACTION', unitId: portNow.id, actionId: toDock!.id });
   assert.equal(twice.ok, false, '一座出舱口每回合只发一次');
 
   // 当回合不能卸
-  const early = applyAction(cur, { type: 'UNIT_ACTION', unitId: dock.id, actionId: 'station:unload:0' });
+  const early = applyAction(cur, { type: 'UNIT_ACTION', unitId: dock.id, actionId: 'station:unpack:0:0' });
   assert.equal(early.ok, false, '刚进舱，还在固定');
 
   // 下一回合：卸在隔壁
   cur = round(cur);
-  const unload = applyAction(cur, { type: 'UNIT_ACTION', unitId: dock.id, actionId: 'station:unload:0' });
+  const unload = applyAction(cur, { type: 'UNIT_ACTION', unitId: dock.id, actionId: 'station:unpack:0:0' });
   assert.ok(unload.ok, unload.ok ? '' : unload.reason);
   const landed = unload.state.units.find((u) => u.id === marine.id)!;
   assert.ok(landed, '卸下来就该回到棋盘上');
@@ -2643,7 +2702,7 @@ test('出舱口：送进敌方破口＝登船；入舱口满了拒收', () => {
     actionId: `station:launch:${marine.id}:dock:${dock.id}`,
   });
   assert.equal(refused.ok, false, '满了就该拒绝进入');
-  assert.ok(refused.reason?.includes('满'), `理由要说清是满了：${refused.reason}`);
+  assert.ok(refused.reason?.includes('已经有一仓'), `理由要说清是满了：${refused.reason}`);
 });
 
 test('出舱口：第三个目的地——降落到所在轨道的星球', () => {
