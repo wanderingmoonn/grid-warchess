@@ -33,8 +33,8 @@ import {
   tickSilos,
 } from './silo.ts';
 import {
+  ALL_MISSILES,
   MISSILE_ABILITY,
-  MISSILE_CLUSTER,
   MISSILE_SILO,
   MISSILE_SILO_ID,
   MISSILE_REQUIRES_PACK,
@@ -146,7 +146,7 @@ export const SPACE_AGE: Expansion = {
    * 不开「信息化」时它们不会进兵种表，所以这里写上也没关系——
    * 那一批格子在面板和规则书里都不出现（见 setup.ts 的 expansionUnitsFor）。
    */
-  units: [ROCKET_SILO, MOON_BASE, ASTRONAUT, MISSILE_CLUSTER, MISSILE_SILO],
+  units: [ROCKET_SILO, MOON_BASE, ASTRONAUT, ...ALL_MISSILES, MISSILE_SILO],
   hooks: {
     onMatchStart: ({ state }) => {
       // 会盖房的人先学会盖井（没开太空包的局连这个类型都没有，见上面）

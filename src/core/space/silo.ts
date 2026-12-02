@@ -346,7 +346,7 @@ export function announceBuiltSilos(s: GameState, player: PlayerId): void {
     log(
       s,
       player,
-      `${s.unitTypes[u.type]?.name ?? '发射井'}立起来了——这么大的东西，隔着半个战场也看得见`,
+      `${s.unitTypes[u.type]?.name ?? '发射井'}立起来了。`,
       true,
     );
   }

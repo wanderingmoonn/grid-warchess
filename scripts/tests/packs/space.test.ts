@@ -83,7 +83,13 @@ import { effectiveStats, heroSkillsOf, incomeOf, movePower, visionOf } from '../
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { canProduce } from '../../../src/core/produce.ts';
 import { starLayout } from '../../../src/ui/star-layout.ts';
-import { MISSILE_CLUSTER, MISSILE_CLUSTER_ID, MISSILE_SILO_ID, isMissile } from '../../../src/core/space/missile.ts';
+import {
+  ALL_MISSILES,
+  MISSILE_CLUSTER,
+  MISSILE_CLUSTER_ID,
+  MISSILE_SILO_ID,
+  isMissile,
+} from '../../../src/core/space/missile.ts';
 import { laneTurnsFor } from '../../../src/core/space/transit.ts';
 import { hazardFor } from '../../../src/core/hazard.ts';
 import { effectAt, effectOfUnit } from '../../../src/core/seasons/effect.ts';
@@ -1969,7 +1975,12 @@ test('导弹兵种：只有同时开太空时代与信息化才进场', () => {
   const both = fresh({ expansionIds: ['space-age', 'pack-contemporary'], startEra: 6 });
   assert.ok(both.unitTypes[MISSILE_CLUSTER_ID], '两边都开才出现');
   assert.ok(both.unitTypes[MISSILE_SILO_ID], '发射井一起出现');
-  assert.equal(isMissile(both.unitTypes[MISSILE_CLUSTER_ID]), true, '挂的是「导弹类」');
+  // 四种导弹逐个验：门控是写在每个兵种上的，漏一个就会"三种能造、一种造不出来"
+  for (const def of ALL_MISSILES) {
+    assert.ok(both.unitTypes[def.id], `${def.name} 应当进场`);
+    assert.equal(isMissile(both.unitTypes[def.id]), true, `${def.name} 挂的应当是「导弹类」`);
+    assert.equal(onlySpace.unitTypes[def.id], undefined, `只开太空时不该有${def.name}`);
+  }
 });
 
 test('导弹发射井：造得出集束导弹，城市产线造不出来', () => {
@@ -1977,12 +1988,53 @@ test('导弹发射井：造得出集束导弹，城市产线造不出来', () =>
   const silo = s.unitTypes[MISSILE_SILO_ID]!;
   const missile = s.unitTypes[MISSILE_CLUSTER_ID]!;
   assert.equal(canProduce(silo, missile).ok, true, '井能产导弹');
+  /*
+   * 2026-12-02 实测后定的两条：
+   *   · 井改成 **1 格**（2×2 在平原上太难找地方）；
+   *   · 四种导弹都从这一座井出（拆成四座井只会让人到处找"哪个井能造哪个"）。
+   */
+  assert.equal(footprintOf(s, silo), 1, '发射井是 1 格');
+  for (const def of ALL_MISSILES) {
+    assert.equal(canProduce(silo, def).ok, true, `井能产${def.name}`);
+  }
+  /*
+   * 寿命把"出生那一回合"算进去：新兵当回合动不了，所以寿命 N 实际只有 N−1
+   * 个能走的回合。集束弹因此从 3 改成 4（回到设计想要的 3 个能动回合）。
+   */
+  assert.equal(MISSILE_CLUSTER.missileLife, 4, '集束弹 4 = 3 个能动的回合');
 
   // 城市不列 campOnly 的兵：军营（不设白名单）也不行
   const camp = s.unitTypes['camp6'] ?? s.unitTypes['barracks'];
   if (camp) {
     assert.equal(canProduce(camp, missile).ok, false, '军营产不了导弹');
   }
+});
+
+test('四种导弹：都是一个骨架换数值，各有各的短板', () => {
+  /*
+   * 2026-12-02 加完三种之后，这一条守住"它们真的不是同一枚弹换个名字"：
+   * 每一种都得有一项**明显**不同，而且都得挂「导弹类」（否则寿命/殉爆全都不生效）。
+   */
+  const byId = Object.fromEntries(ALL_MISSILES.map((d) => [d.id, d]));
+  const cluster = byId['missile-cluster']!;
+  const cruise = byId['missile-cruise']!;
+  const ballistic = byId['missile-ballistic']!;
+  const intercept = byId['missile-intercept']!;
+
+  for (const d of ALL_MISSILES) {
+    assert.equal(isMissile(d), true, `${d.name} 要挂「导弹类」`);
+    assert.equal(d.layer, 'air', `${d.name} 在天上`);
+    assert.equal(d.flight, true, `${d.name} 能飞`);
+    assert.ok((d.missileLife ?? 0) >= 2, `${d.name} 至少能走一回合`);
+    assert.ok((d.burst ?? 1) >= 1, `${d.name} 打得出来`);
+  }
+
+  // 各有一项"别人没有"的东西
+  assert.ok(cruise.range! > cluster.range!, '巡航弹射程最远（专打后排）');
+  assert.ok(ballistic.atk! > cluster.atk! * 2, '弹道弹单发最狠（定点爆破）');
+  assert.ok(intercept.move! > cruise.move!, '拦截弹最快（追得上别人）');
+  assert.ok(intercept.vision! >= intercept.range! * 2, '拦截弹看得比打得远（要提前发现来袭）');
+  assert.ok(ballistic.range! < cluster.range!, '弹道弹射程最短——它本来就该在近处用');
 });
 
 test('导弹类：打完这一回合自毁，而且不殉爆', () => {
