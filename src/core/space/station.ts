@@ -94,6 +94,8 @@ export function isHatch(id: string): boolean {
  * 反过来 import 会咬成环。而"哪些建筑能收货"本来就是站自己的知识。
  */
 export const CONTAINER_IDS: readonly string[] = [
+  // 货箱自己也是个容器（能装一仓货、能卸）
+  'cargo-pod',
   STATION_CORE_ID,
   // 舱口（含两个老名字：存档里可能还是 station-launch / station-dock）
   STATION_HATCH_ID,
@@ -229,6 +231,16 @@ export const CANNON_ATK = 30;
  * 舱口送人一次最多装 3 个，装不满也是一舱。
  */
 export const DOCK_CAPACITY = 3;
+
+/**
+ * 落在空地上的货箱的血量与护甲（2026-12-02）。
+ *
+ * 用户："不同的发送货箱的单位发送出来的货箱的生命值和护甲不一样"。
+ * 目前的发货方只有空间站舱口，所以这两个数是舱口货箱的。
+ * 以后有别的发货方（比如被打下来的运兵船），在 `makePodUnit` 里按来源挑。
+ */
+export const POD_HP = 60;
+export const POD_ARMOR = 4;
 
 /**
  * 废墟能撑几个"原主的回合"。
@@ -1315,6 +1327,47 @@ export const STATION_HATCH: UnitTypeDef = {
  *
  * 每颗星球每方一座（`buildProblem` 兜这道闸），2×2：它是场地，不是箱子。
  */
+/**
+ * **落在空地上的货箱**（2026-12-02 第二步）。
+ *
+ * 用户："货箱就当作一种建筑来处理，建筑怎么处理货箱就这么处理。"
+ *
+ * 所以它就是一个普通的 `category: 'building'`：
+ *   · 占一格、挡路（建筑本来就挡路）；
+ *   · 能被攻击，血没了就消失——**里面的人一起没**（和船被打沉一个口径）；
+ *   · 不进迷雾以外的视野逻辑、不进 AI 采购名单（`summonedOnly`）；
+ *   · 玩家点它 → 面板上出现「卸下 X」按钮（走 `dockActions`）。
+ *
+ * 它不是"建造"出来的，是舱口送出来的，所以 `cost: 0` + `summonedOnly`。
+ * 血量 / 护甲跟着**发货方**走：见 `makePodUnit`。
+ */
+export const CARGO_POD_ID = 'cargo-pod';
+
+export const CARGO_POD: UnitTypeDef = {
+  id: CARGO_POD_ID,
+  name: '货箱',
+  short: '箱',
+  era: 5,
+  category: 'building',
+  // 不是造出来的：只能由舱口送来
+  cost: 0,
+  move: 0,
+  atk: 0,
+  armor: POD_ARMOR,
+  maxHp: POD_HP,
+  range: 0,
+  vision: 0,
+  footprint: 1,
+  summonedOnly: true,
+  // 建筑默认挡路；货箱也一样（"建筑怎么处理货箱就这么处理"）
+  obstacle: true,
+  /**
+   * 它自己就是一个"容器"（能装一仓货）——所以卸载按钮、`DockCargo` 那套
+   * 一行都不用重写，`dockActions` 直接能用。
+   */
+  carry: { hold: { max: DOCK_CAPACITY } },
+};
+
 export const LANDING_PAD: UnitTypeDef = {
   id: LANDING_PAD_ID,
   name: '接驳站',
@@ -1866,6 +1919,45 @@ export function makePod(
   };
 }
 
+/**
+ * 把一仓人做成**棋盘上的货箱建筑**（2026-12-02）。
+ *
+ * 它和 `makePod()` 的区别：`makePod` 产出的是"塞在容器 `custom.cargo` 里的记录"，
+ * 这个是**场上一个真单位**（`s.units` 里的一条）。
+ *
+ * 血量 / 护甲按**发货方**取（用户："不同的发送货箱的单位……不一样"）。
+ * 现在只有空间站舱口发货，所以都取 `POD_HP / POD_ARMOR`；
+ * 以后要分化就在这里加一张"来源 → 数值"的表。
+ */
+function makePodUnit(
+  s: GameState,
+  owner: PlayerId,
+  pax: Unit[],
+  board: string,
+  x: number,
+  y: number,
+): Unit {
+  const def = s.unitTypes[CARGO_POD_ID];
+  const box: Unit = {
+    id: `pod-${board}-${x}-${y}-${s.turn}-${pax[0]?.id ?? 'e'}`,
+    type: CARGO_POD_ID,
+    owner,
+    x,
+    y,
+    hp: def?.maxHp ?? POD_HP,
+    kills: 0,
+    moved: true,
+    acted: true,
+    ...(board === EARTH ? {} : { board }),
+  };
+  /*
+   * 里面装的人按"一条 `DockCargo`"存——和核心舱 / 舱口**完全一样**的格式，
+   * 所以 `dockActions` / `station:unpack:i:k` 不用改就能卸它。
+   */
+  box.custom = { cargo: [makePod(owner, pax, board, x, y, { fromType: CARGO_POD_ID })] };
+  return box;
+}
+
 /** 这个容器现在是不是空的（可以收一个货舱）。和 `silo.ts` 的 `containerEmpty` 同一条判据 */
 export function emptyContainer(u: Unit): boolean {
   return dockCargo(u).length === 0;
@@ -1997,6 +2089,28 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
   }
 
   /*
+   * **丢货箱到空地**（2026-12-02 第二步）。
+   *
+   * 目的地：同一轨道上**我方其它站**的空甲板——货箱落在那里就是一个建筑，
+   * 谁都能去点它、卸它。这是"先把人送到前哨，再慢慢搬进去"的用法。
+   *
+   * 为什么只列我方站：丢到敌方站的甲板等于送货上门（那边直接卸了就归他们）。
+   */
+  const dropZones: Array<{ board: string; x: number; y: number }> = [];
+  for (const st of stationsOnOrbit(s, port)) {
+    if (st.owner !== port.owner || st.board === board) continue;
+    if (st.ruin) continue;
+    const b = boardOf(s, st.board);
+    for (let y = 0; y < b.h; y += 1) {
+      for (let x = 0; x < b.w; x += 1) {
+        if (tileAtOn(s, st.board, x, y)?.terrain !== 'deck') continue;
+        if (coveredOn(s, st.board, x, y)) continue;
+        dropZones.push({ board: st.board, x, y });
+      }
+    }
+  }
+
+  /*
    * **破口和降落也是"整仓"**（2026-12-02）。
    *
    * 原来是 `for (const cargo of cargos)` 里每个乘客各列一个"降落"按钮——
@@ -2013,6 +2127,23 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
       note: '登船',
     });
   }
+  /*
+   * 丢货箱：**每一格空甲板一个按钮**。
+   *
+   * 会有点多（一座 9×9 的空站能铺出几十个），所以只列前几格——
+   * 玩家要的是"丢到那边"，落到哪一格并不重要。想精确的话以后再改成选点模式。
+   */
+  const DROP_LIMIT = 6;
+  for (const z of dropZones.slice(0, DROP_LIMIT)) {
+    out.push({
+      id: `station:launch:${podPlan.ids.join('+')}:drop:${z.board}:${z.x}:${z.y}`,
+      group: '舱口',
+      label: `装一仓（${podPlan.label}）→ 丢到「${boardName(s, z.board)}」${cellName(z.x, z.y)}`,
+      detail: '落成一个<b>货箱</b>：占一格、有血有甲，点它能卸人。卸完自己消失',
+      note: '落箱子',
+    });
+  }
+
   if (planet && landSpot) {
     const pad = (s.units ?? []).some(
       (u) => u.type === LANDING_PAD_ID && u.owner === port.owner && u.hp > 0 && boardIdOf(u) === planet,
@@ -2162,6 +2293,16 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
         cargo[idx] = { ...item, unit: { ...item.unit, cargo: rest } };
       }
       unit.custom = { ...(unit.custom ?? {}), cargo };
+      /*
+       * **货箱卸空了就自己消失**（2026-12-02）。
+       *
+       * 只有落在空地上的那种货箱要走这条：它是"一次性的包装"，
+       * 里面的人拿完了它还杵在那儿，就成了一个挡路的空箱子。
+       * 站上的核心舱 / 舱口当然不能删——它们一直是收容位。
+       */
+      if (cargo.length === 0 && unit.type === CARGO_POD_ID) {
+        s.units = s.units.filter((u) => u.id !== unit.id);
+      }
       log(
         s,
         unit.owner,
@@ -2254,6 +2395,32 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
     if (placed.length < podPax.length) {
       log(s, unit.owner, `另外 ${podPax.length - placed.length} 人没地方站，还留在舱口旁边`, true);
     }
+    return null;
+  }
+
+  if (kind === 'drop') {
+    const board = rest[2] ?? '';
+    const x = Number(rest[3]);
+    const y = Number(rest[4]);
+    const orbit = stationsOnOrbit(s, unit).find((st) => st.board === board);
+    if (!orbit || orbit.owner !== unit.owner) return '那不是我方的空间站';
+    if (tileAtOn(s, board, x, y)?.terrain !== 'deck') return '要丢在空甲板上';
+    if (coveredOn(s, board, x, y)) return '那格已经有人了';
+
+    /*
+     * 整仓落成一个**货箱建筑**（2026-12-02 第二步）。
+     * 落地之后它就是一个普通单位：挡路、能被打、被打掉里面的人一起没。
+     */
+    const placed = deliverPod(s, podPax, { kind: 'ground', board, x, y, owner: unit.owner });
+    if (placed.length === 0) return '那儿放不下货箱';
+    unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
+    const box = placed[0]!;
+    log(
+      s,
+      unit.owner,
+      `一仓 ${podPax.length} 人装进货箱，落到「${boardName(s, board)}」${cellName(box.x, box.y)}`,
+      true,
+    );
     return null;
   }
 
@@ -2716,9 +2883,31 @@ export function deliverPod(
   podPax: Unit[],
   target:
     | { kind: 'container'; dock: Unit }
-    | { kind: 'surface' | 'wreck'; board: string; from: { x: number; y: number } },
+    | { kind: 'surface' | 'wreck'; board: string; from: { x: number; y: number } }
+    /** 落到空地上 = 变成一个**货箱建筑**（2026-12-02 第二步） */
+    | { kind: 'ground'; board: string; x: number; y: number; owner: PlayerId },
 ): Unit[] {
   if (podPax.length === 0) return [];
+
+  /*
+   * 落到空地：**整仓变成一个货箱建筑**（不是把人摊开）。
+   *
+   * 用户定："货箱就当作一种建筑来处理"。所以这里只生成**一个** `cargo-pod`
+   * 单位，里面装着这一仓人；要拿人出来，玩家点这个货箱、点「卸下 X」。
+   *
+   * 这样"货箱"在棋盘上是一个正常单位：占格、挡路、能被打、被打掉连人一起没——
+   * 全是建筑本来就有的行为，不需要为它写第二条规则。
+   */
+  if (target.kind === 'ground') {
+    const tile = tileAtOn(s, target.board, target.x, target.y);
+    if (!tile) return [];
+    if (coveredOn(s, target.board, target.x, target.y)) return [];
+    const ids = new Set(podPax.map((u) => u.id));
+    s.units = s.units.filter((u) => !ids.has(u.id));
+    const box = makePodUnit(s, target.owner, podPax, target.board, target.x, target.y);
+    s.units.push(box);
+    return [box];
+  }
 
   if (target.kind === 'container') {
     const cargo = dockCargo(target.dock);

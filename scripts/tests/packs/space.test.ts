@@ -57,6 +57,7 @@ import {
   STATION_ARMOR_ID,
   STATION_CANNON_ID,
   STATION_HATCH_ID,
+  CARGO_POD_ID,
   DOCK_CAPACITY,
   LANDING_PAD_ID,
   RUIN_TURNS,
@@ -2214,6 +2215,106 @@ test('舱口：三个人合成一个货舱送过去，再一个个卸下来', ()
     .flatMap((e) => e.hooks.unitActions?.({ state: cur, unit: dockNow2, viewer: 'A' }) ?? [])
     .filter((o) => o.id.startsWith('station:unpack:'));
   assert.equal(btns.length, 3, '三个人三个按钮，能选卸谁');
+});
+
+test('货箱：丢到空甲板上变成一个建筑，点它能卸人，卸完自己消失', () => {
+  /*
+   * 2026-12-02 第二步。用户："货箱就当作一种建筑来处理。"
+   *
+   * 这条守四件事：
+   *   ① 整仓人变成一个 `cargo-pod` 单位（不是摊开三个人）；
+   *   ② 它是建筑：占格、有血有甲；
+   *   ③ 点它能一个个卸（复用 `station:unpack`）；
+   *   ④ 卸完**自己消失**（不留空箱子）。
+   */
+  const st = openStation();
+  let cur = st.state;
+  const a1 = st.board;
+  const node = cur.starmap!.stations[0]!.at;
+
+  cur.units = cur.units.filter((u) => u.id === st.core.id || u.type !== 'militia');
+  pave(cur, a1, [[1, 1], [3, 3], [3, 2], [3, 4], [4, 3]]);
+  putOnBoard(cur, a1, 'A', STATION_SOLAR_ID, 1, 1);
+  const port = putOnBoard(cur, a1, 'A', STATION_HATCH_ID, 3, 3);
+  const p1 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 2);
+  const p2 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 4);
+  const p3 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 4, 3);
+
+  // 同轨道另一座我方站（丢货目标）
+  const a2 = addStation(cur, node, 'A', '前哨站');
+  const b2 = cur.boards![a2.board]!;
+  for (const t of b2.tiles) if (t.terrain === 'void') t.terrain = 'deck';
+
+  /*
+   * **挑中间那一格**丢：`freeDeckBeside` 只看 4 邻域，
+   * 丢在角落 (0,0) 就只有 2 个邻格，装不下 3 个人的货箱。
+   * 按"坐标和离中心最近"挑一个，模拟玩家会做的选择。
+   */
+  const bc = { x: Math.floor((b2.w - 1) / 2), y: Math.floor((b2.h - 1) / 2) };
+  const drops = launchActions(cur, port).filter((o) => o.id.includes(':drop:'));
+  assert.ok(drops.length > 0, '该有"丢到空甲板"的按钮');
+  const dist = (id: string): number => {
+    const [x, y] = id.split(':').slice(-2).map(Number);
+    return Math.abs(x! - bc.x) + Math.abs(y! - bc.y);
+  };
+  const drop = drops.sort((a, b) => dist(a.id) - dist(b.id))[0]!;
+
+  const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: port.id, actionId: drop!.id });
+  assert.ok(go.ok, go.ok ? '' : go.reason);
+
+  // ① 三个人变成一个货箱单位
+  for (const p of [p1, p2, p3]) {
+    assert.equal(go.state.units.some((u) => u.id === p.id), false, '人都进箱子了，不在场上');
+  }
+  // 先接管新状态，后面所有操作都在它上面做
+  cur = go.state;
+  const boxes = cur.units.filter((u) => u.type === CARGO_POD_ID);
+  assert.equal(boxes.length, 1, '一仓人 = 一个货箱');
+  const box = boxes[0]!;
+
+  /*
+   * 卸人要有地方站：把货箱四周铺成甲板（不然"旁边没空位"）。
+   * 这本身也验证了"货箱卸货走的是和舱口一样的落点判定"。
+   */
+  const liveBoard = cur.boards![a2.board]!;
+  /*
+   * 3 个人要 3 格落脚处。货箱在角落 (0,0) 时 4 邻域只有 2 格，所以这里
+   * 把**外圈一圈**都铺开（含斜角），保证三个人都放得下。
+   */
+  const around: Array<[number, number]> = [
+    [box.x, box.y - 1], [box.x + 1, box.y - 1], [box.x + 1, box.y],
+    [box.x + 1, box.y + 1], [box.x, box.y + 1], [box.x - 1, box.y + 1],
+    [box.x - 1, box.y], [box.x - 1, box.y - 1],
+  ].filter(([x, y]) => x >= 0 && y >= 0 && x < liveBoard.w && y < liveBoard.h) as Array<[number, number]>;
+  /*
+   * 直接在 `cur` 上铺：`pave()` 读的是传入 state 的 `boards`，
+   * 而 `cur` 已经是 applyAction 之后的新克隆——铺到旧对象上等于没铺。
+   */
+  for (const [x, y] of around) liveBoard.tiles[y * liveBoard.w + x]!.terrain = 'deck';
+
+  // ② 是建筑：有血有甲、占地一格、挡路
+  const def = go.state.unitTypes[CARGO_POD_ID]!;
+  assert.equal(def.category, 'building', '按建筑处理');
+  assert.ok(def.maxHp > 0 && def.armor > 0, '有血有甲');
+  assert.ok(box.hp > 0, '落地就有血');
+  assert.equal(def.obstacle, true, '占格挡路（建筑本来就挡路）');
+
+  // ③ 点它能卸人：一人一个按钮
+  const btns = activeExpansions(cur)
+    .flatMap((e) => e.hooks.unitActions?.({ state: cur, unit: box, viewer: 'A' }) ?? [])
+    .filter((o) => o.id.startsWith('station:unpack:'));
+  assert.equal(btns.length, 3, '三个人三个按钮');
+
+  // ④ 卸完自己消失
+  for (let i = 0; i < 3; i += 1) {
+    const r = applyAction(cur, { type: 'UNIT_ACTION', unitId: box.id, actionId: 'station:unpack:0:0' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    cur = r.state;
+  }
+  for (const p of [p1, p2, p3]) {
+    assert.ok(cur.units.some((u) => u.id === p.id), '三个人都下来了');
+  }
+  assert.equal(cur.units.some((u) => u.id === box.id), false, '卸完货箱自己消失');
 });
 
 console.log('\n太空：导弹');

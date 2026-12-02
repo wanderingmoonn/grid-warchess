@@ -30,6 +30,8 @@ import {
   MATERIAL_CAP,
   MATERIAL_PER,
   LANDING_PAD,
+  CARGO_POD,
+  CARGO_POD_ID,
   LANDING_PAD_ID,
   OBSERVE_RADIUS,
   RUIN_TURNS,
@@ -338,6 +340,10 @@ export const SPACE_AGE: Expansion = {
       + '<b>一个容器只收一个货舱</b>——想再送一仓，得先把这一仓卸空。'
       + '货舱里的人不在棋盘上：看不见、打不到、也不吃外空环境。'
       + '舱口被打掉时，货舱里的人一起没了。',
+    '<b>货箱</b>：舱口还能把整仓人<b>丢到别处的空甲板上</b>，落地之后变成一个「货箱」——'
+      + '它就是一个建筑：占一格、挡路、有血有甲，被人打掉里面的人跟着没。'
+      + '点它能一个个把人放出来，<b>人放完了箱子自己消失</b>。'
+      + '所以"先运到前哨，再慢慢搬进去"是可行的，但那批人在路上是能被截的。',
     '<b>货舱怎么卸</b>：不管这一仓是火箭送上来的、还是舱口送过来的，卸法完全一样——'
       + '<b>一个一个来</b>，面板上每个乘客一个按钮，想先放谁、放哪格，你自己定。'
       + '旁边没空位就先留着，剩下的下次再卸。全卸完了容器才空出来，下一趟货才进得来。',
@@ -393,6 +399,7 @@ export const SPACE_AGE: Expansion = {
     STATION_ARMOR,
       STATION_HATCH,
     LANDING_PAD,
+    CARGO_POD,
   ],
   hooks: {
     /* ── 原「太空战争」的钩子（2026-12-02 合并进来，内容一字未改）── */
@@ -766,6 +773,13 @@ export const SPACE_AGE: Expansion = {
        * 核心舱自己那两个技能（扩建 / 观测）在 `skills` 里，不冲突——
        * 这里是"单位动作"，和技能是两套按钮。
        */
+      /*
+       * 货箱（2026-12-02）：落在空地上的那一坨。它只有一个动作——卸人。
+       * 复用 `dockActions`（里面就是"一舱人、一人一个按钮"那套）。
+       */
+      if (unit.type === CARGO_POD_ID) {
+        return dockActions(state, unit);
+      }
       if (unit.type === STATION_CORE_ID) {
         return dockActions(state, unit);
       }
