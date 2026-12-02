@@ -87,6 +87,7 @@ import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
 import { SILO_FUEL_TO_STATION, chooseDest, currentDest, siloStateOf } from '../../../src/core/space/silo.ts';
 import { effectiveStats, heroSkillsOf, incomeOf, movePower, visionOf } from '../../../src/core/rules.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
+import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
 import { canProduce } from '../../../src/core/produce.ts';
 import { starLayout } from '../../../src/ui/star-layout.ts';
 import {
@@ -1999,31 +2000,17 @@ test('导弹类：打完这一回合自毁，而且不殉爆', () => {
   const missile = place2(s, 'A', MISSILE_CLUSTER_ID, 10, 10);
   /*
    * 脚下同一格站一个友军：如果殉爆了它一定掉血。
-   * **必须先把导弹对象取出来**——`place2` 会清掉目标格上原有的东西，
-   * 第二次放同一格时，刚才那枚导弹会被它从 `s.units` 里删掉，
-   * 而 `missile` 这个变量还指着它（改了 `firedTurn` 也没人读）。
+   * **`place2` 会清掉目标格上原有的东西**，所以第二次放同一格时，
+   * 刚才那枚导弹会被它从 `s.units` 里删掉，得手动放回去。
    */
   const buddy = place2(s, 'A', 'militia', 10, 10);
   s.units.push(missile);
-  missile.firedTurn = s.turn;
+  // 标记"这一回合开过火"写在 `custom` 里（核心不认"导弹"这个词，见 markFiredTurn）
+  markFiredTurn(s.units.filter((u) => u.id === missile.id)[0]!, s.turn);
   assert.equal(s.units.filter((u) => u.id === missile.id).length, 1, '前提：导弹还在场上');
   const hpBefore = buddy.hp;
-  /*
-   * 注意：判断"开过火"按 `firedTurn === 上一回合号`——回合末钩子跑的时候
-   * `state.turn` 已经 +1 了。所以这里把标记设成**当前**回合号即可，
-   * 上面那行 `missile.firedTurn = s.turn` 就是它。
-   */
-  /*
-   * `firedTurn` 要在**对象被塞进 `s.units` 之后**再设：`fresh` 之后测试里
-   * 换过整张 `units` 数组，`s.turn` 也可能在 `applyAction` 之前被别处推进过。
-   * 直接对"场上那一枚"设，才是"它这一回合开过火"的准确写法。
-   */
-  s.units.filter((u) => u.id === missile.id)[0]!.firedTurn = s.turn;
 
-  /*
-   * `s.current` 必须还是 A：回合末钩子只跑"**刚刚结束回合那一方**"的单位，
-   * 换成对面结束回合，A 的导弹根本轮不到判死。
-   */
+  // 回合末钩子只跑"刚刚结束回合那一方"的单位，所以必须还是 A 在结束
   s.current = 'A';
   const after = applyAction(s, { type: 'END_TURN' });
   assert.ok(after.ok, after.ok ? '' : after.reason);

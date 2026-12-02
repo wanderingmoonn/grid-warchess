@@ -559,6 +559,40 @@ export interface TurnEndCtx {
   hurt: (u: Unit, amount: number) => void;
 }
 
+/**
+ * 「这一回合开过火」的标记：写在单位的 `custom` 口袋里，不占 `Unit` 字段。
+ *
+ * 谁需要它：太空包的「导弹类」——它要区分"我自己打完收的场"（不殉爆）
+ * 和"别人把我打下来的"（要炸），判据就是这一个回合号。
+ *
+ * 为什么放在这个文件、又为什么要核心来记：**"这一回合开过火"是引擎的事实**，
+ * 任何扩展都可能想问；而核心写它的时候不能认识"导弹"这个词。
+ * 所以核心只负责"记一个号"（`markFiredTurn`）和"换回合时抹掉"
+ * （`clearFiredTurn`），至于这个号怎么解释，由扩展自己判。
+ *
+ * 键名带 `firedTurn`：`custom` 是所有扩展共用的一个口袋，名字撞了会互相覆盖。
+ */
+export const FIRED_TURN_KEY = 'firedTurn';
+
+/** 记下"这一回合开过火"（由规则层在攻击结算里调） */
+export function markFiredTurn(u: Unit, turn: number): void {
+  u.custom = { ...(u.custom ?? {}), [FIRED_TURN_KEY]: turn };
+}
+
+/** 读"最后一次开火是哪回合"（没开过火返回 undefined） */
+export function firedTurnOf(u: Unit): number | undefined {
+  const v = u.custom?.[FIRED_TURN_KEY];
+  return typeof v === 'number' ? v : undefined;
+}
+
+/** 换回合时抹掉（由规则层的 `resetUnitsFor` 调） */
+export function clearFiredTurn(u: Unit): void {
+  if (!u.custom || !(FIRED_TURN_KEY in u.custom)) return;
+  const rest = { ...u.custom };
+  delete rest[FIRED_TURN_KEY];
+  u.custom = rest;
+}
+
 export interface KillCtx {
   state: GameState;
   /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */

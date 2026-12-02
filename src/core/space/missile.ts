@@ -26,6 +26,7 @@
 
 import type { UnitTypeDef } from '../types.ts';
 import type { AbilityDef } from '../abilities.ts';
+import { firedTurnOf } from '../ability-hooks.ts';
 import { boardIdOf } from '../board.ts';
 
 /** 集束导弹：一回合打三发，打完这一回合末自毁 */
@@ -49,6 +50,32 @@ export const MISSILE_HOMING_PER = 1;
 /** 制导加成上限（按"座"算）。现在是软上限，写成常量只为了让它可以被一键调小 */
 export const MISSILE_HOMING_CAP = 10;
 
+/**
+ * 各种导弹的寿命（**自己的回合数，含出生那一回合**）。
+ *
+ * 为什么放在这里而不是兵种字段上：`UnitTypeDef` 是核心文件，
+ * 往里加一个 `missileLife` 等于让核心认识"导弹"这个词——
+ * 而核心根本不知道导弹是什么，它只认识攻击、移动、层。
+ * 寿命是「导弹类」这条能力自己的参数，就该跟着能力走。
+ *
+ * 四种导弹寿命不同，所以按兵种 id 查表；表之外的一律按默认值。
+ */
+const MISSILE_LIFE: Record<string, number> = {
+  [MISSILE_CLUSTER_ID]: 4,
+  [MISSILE_CRUISE_ID]: 6,
+  [MISSILE_BALLISTIC_ID]: 3,
+  [MISSILE_INTERCEPT_ID]: 3,
+};
+
+/** 表里没写的导弹能活几回合（加新导弹时忘了登记也不会一来就死） */
+const MISSILE_LIFE_DEFAULT = 3;
+
+/** 这个兵种的导弹寿命（不是导弹类返回 0） */
+export function missileLifeOf(typeId: string, def?: UnitTypeDef): number {
+  if (def && !def.abilities?.includes('missile')) return 0;
+  return MISSILE_LIFE[typeId] ?? MISSILE_LIFE_DEFAULT;
+}
+
 /** 门控：这些兵要「信息化」在，才进兵种表（见 setup.ts 的 expansionUnitsFor） */
 export const MISSILE_REQUIRES_PACK = 'pack-contemporary';
 
@@ -58,12 +85,9 @@ export const MISSILE_CLUSTER: UnitTypeDef = {
   short: '集',
   era: 6,
   category: 'combat',
-  // 不写 `domain`：缺省是陆地——地面兵打不到它，能打它的只有对空单位，
-  // 这正是"导弹要留防空在家"的那件事。
   cost: 300,
   /*
    * 移速 8：和时代 6 的无人机、武装直升机同档（喷气机 12、地面 2~3）。
-   * 它的价值有一半在这一条上——炮要两回合挪到位，它一回合就到位。
    */
   move: 8,
   /** 一发 24：单发不高，避免"一发秒掉重甲"，总量靠三发堆 */
@@ -73,37 +97,18 @@ export const MISSILE_CLUSTER: UnitTypeDef = {
   maxHp: 40,
   /** 射程 3：必须飞到脸上。这是它和炮最本质的区别 */
   range: 3,
-  /** 视野 5：比射程大，保证"看得见才飞得过去" */
   vision: 5,
   /** 三发 = 集束 */
   burst: 3,
-  /**
-   * 寿命 **4** 个自己的回合（2026-12-02 实测后从 3 改到 4）。
-   *
-   * 减掉的那一回合是**出生回合**：新造的兵当回合不能动（`moved/acted` 都是真），
-   * 所以"寿命 3"实际只买到 2 个能走的回合——射程 3 的导弹只够飞 6 格就没了，
-   * 半径太小。+1 之后回到"3 个能动的回合"，也就是设计时想要的 3。
-   */
-  missileLife: 4,
+  splash:2,
   layer: 'air',
   flight: true,
-  bio: false,
   // 只有发射井造得出来，城市产线不列它
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
   abilities: ['missile'],
 };
 
-/**
- * 巡航导弹（2026-12-02 加）：**越过后方**的那一枚。
- *
- * 和集束弹的分工不是数值，是**它出现在哪**：
- * 集束弹射程 3、要求贴脸；巡航弹射程 7，站在自己半场就能打对面后排。
- * 代价是打不动硬目标——一发只有 30，三发打完也就 90，撞上重甲基本白飞。
- *
- * 它是"专打后排"的：弓手、攻城器、城市。所以它比集束弹贵 60 金。
- * 寿命同样是"出生那一回合不算"，写成 5 = 4 个能动的回合。
- */
 export const MISSILE_CRUISE: UnitTypeDef = {
   id: MISSILE_CRUISE_ID,
   name: '巡航导弹',
@@ -111,39 +116,20 @@ export const MISSILE_CRUISE: UnitTypeDef = {
   era: 6,
   category: 'combat',
   cost: 360,
-  /** 移速 9：比集束弹快一点——它要跑得更远才够得着后排 */
   move: 9,
-  /** 一发 30 × 3 = 90：总量比集束弹高，但单发仍然打不穿重甲 */
-  atk: 30,
+  atk: 90,
   armor: 2,
   maxHp: 40,
-  /** 射程 7：这是它存在的全部理由 */
   range: 7,
-  /** 视野 7 = 射程：飞出去之后没人给它指路，得自己看见 */
   vision: 7,
-  burst: 3,
-  /** 5 = 4 个能动的回合（出生那一回合不能动，减掉它） */
-  missileLife: 5,
+  splash:1,
   layer: 'air',
   flight: true,
-  bio: false,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
   abilities: ['missile'],
 };
 
-/**
- * 弹道导弹（2026-12-02 加）：**几乎不飞的一记重拳**。
- *
- * 它故意做成一枚"慢、短、狠"的弹：移速只有 4，射程 2，
- * 但一发 70、两发就是 140——一击能把一座城或一台重甲打残。
- *
- * 怎么用：造在离目标 2~3 格的地方，飞近之后打一发。
- * 换句话说它不是"远程打击"，是**定点爆破**；想当远程用就买巡航弹。
- *
- * 寿命 3 = 2 个能动的回合：它本来就该在很近的地方造，不需要长寿命。
- * 反过来这也是一种平衡——远距离投送重炮这条路被堵死了。
- */
 export const MISSILE_BALLISTIC: UnitTypeDef = {
   id: MISSILE_BALLISTIC_ID,
   name: '弹道导弹',
@@ -151,14 +137,12 @@ export const MISSILE_BALLISTIC: UnitTypeDef = {
   era: 6,
   category: 'combat',
   cost: 420,
-  move: 4,
-  atk: 70,
+  move: 11,
+  atk: 100,
   armor: 3,
   maxHp: 45,
   range: 2,
   vision: 5,
-  burst: 2,
-  missileLife: 3,
   layer: 'air',
   flight: true,
   bio: false,
@@ -167,18 +151,6 @@ export const MISSILE_BALLISTIC: UnitTypeDef = {
   abilities: ['missile'],
 };
 
-/**
- * 拦截弹（2026-12-02 加）：**唯一一枚用来防御的弹**。
- *
- * 它和另外三种不是一类东西：前三种是"我打你"，这一枚是"你别打我"。
- * 它的射程 4、移速 11，专门扑向对面飞过来的导弹——
- * 导弹是空中单位，而它也是，所以两者能互相咬。
- *
- * 不给它"只能打导弹"的硬限制：那要新增一套"目标类型"判定，
- * 而这条限制在实战里几乎不用守——它打地面只有 25 伤害，
- * 花 320 金买一枚只打一次的 25 伤是明显亏的，玩家自然不会这么用。
- * 硬规则只在**必须**的时候加。
- */
 export const MISSILE_INTERCEPT: UnitTypeDef = {
   id: MISSILE_INTERCEPT_ID,
   name: '拦截弹',
@@ -186,21 +158,15 @@ export const MISSILE_INTERCEPT: UnitTypeDef = {
   era: 6,
   category: 'combat',
   cost: 320,
-  /** 移速 11：比任何一种进攻导弹都快，它要追得上 */
-  move: 11,
-  /** 两发 25：对空够用，对地明显亏 */
+  move: 5,
   atk: 25,
   armor: 2,
   maxHp: 35,
-  range: 4,
-  /** 视野 8：比射程大得多，要提前看见来袭 */
+  range: 10,
   vision: 8,
   burst: 2,
-  /** 3 = 2 个能动的回合：它是应急的，不该挂在天上巡逻 */
-  missileLife: 3,
   layer: 'air',
   flight: true,
-  bio: false,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
   abilities: ['missile'],
@@ -282,7 +248,7 @@ export function isMissile(def: UnitTypeDef | undefined): boolean {
 export const MISSILE_LINES = [
   '导弹类：一回合里动过手，回合末自毁；打完收场的那一次**不殉爆**。',
   '被击落（不是自己收场）时，对脚下那一格炸一次，不分敌我。',
-  `寿命 ${MISSILE_CLUSTER.missileLife} 个自己的回合，到点自毁并殉爆。`,
+  `寿命 ${MISSILE_LIFE[MISSILE_CLUSTER_ID]} 个自己的回合，到点自毁并殉爆。`,
   '不跨图：只在本方所在的那张图上飞。',
 ];
 
@@ -320,7 +286,7 @@ export const MISSILE_ABILITY: AbilityDef = {
     id: 'missile',
     name: '导弹类',
     summary:
-      '一回合里动过手，回合末自毁；或者活过它的寿命（兵种另写）也自毁。' +
+      '一回合里动过手，回合末自毁；或者活过它的寿命也自毁。' +
       '自毁时对脚下那一格造成攻击力一半的伤害，不分敌我。' +
       '**但开过火那一回合自毁的不炸**——那是它收场，不是被击落。',
     group: 'attack',
@@ -334,8 +300,9 @@ export const MISSILE_ABILITY: AbilityDef = {
          * 结果"自己收场"那一下被当成"被击落"，照样炸了——测试里同格友军掉了血，
          * 才把这个差一回合抓出来。
          */
+        const fired = firedTurnOf(c.victim);
         const fireTurn = c.state.turn - 1;
-        if (c.victim.firedTurn === fireTurn || c.victim.firedTurn === c.state.turn) return;
+        if (fired !== undefined && (fired === fireTurn || fired === c.state.turn)) return;
         const def = c.api.utype(c.state, c.victim.type);
         const blast = Math.max(1, Math.round(def.atk / 2));
         let hit = 0;
@@ -374,12 +341,13 @@ export const MISSILE_ABILITY: AbilityDef = {
             const def = c.api.utype(c.state, c.self.type);
             const age = c.state.turn - (c.self.bornTurn ?? c.state.turn);
             if (c.self.hp <= 0) return;
-            if (c.self.firedTurn === c.state.turn) {
+            if (firedTurnOf(c.self) === c.state.turn) {
               c.api.pushLog(c.state, c.self.owner, `${def.name} 打完这一轮，自毁`);
               c.hurt(c.self, c.self.hp);
               return;
             }
-            if (age >= (def.missileLife ?? 0) && def.missileLife !== undefined) {
+            const life = missileLifeOf(c.self.type, def);
+            if (life > 0 && age >= life) {
               c.api.pushLog(c.state, c.self.owner, `${def.name} 燃料耗尽，自毁`);
               c.hurt(c.self, c.self.hp);
             }

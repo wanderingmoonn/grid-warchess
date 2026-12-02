@@ -28,6 +28,7 @@ import {
   runStaged,
 } from './ability-hooks.ts';
 import type { TurnEndCtx } from './ability-hooks.ts';
+import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 import type {
   AbilityHooks,
   AbilityApi,
@@ -4746,8 +4747,10 @@ function resetUnitsFor(s: GameState, p: PlayerId): void {
       u.acted = false;
       delete u.attacksLeft;
       delete u.moveSpent;
-      // "这回合开过火"只在这一回合里有效（导弹类靠它判断该不该殉爆）
-      delete u.firedTurn;
+      // "这回合开过火"只在这一回合里有效。它是**扩展要用的标记**，
+      // 所以放在 `custom`（核心给的通用口袋）里，不往 `Unit` 上加字段——
+      // 核心只负责"记一个数、换回合抹掉"，怎么解释由扩展自己判。
+      clearFiredTurn(u);
     }
   }
 }
@@ -5916,9 +5919,8 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
       if (shotsLeftThisTurn(s, attacker, s.turn) > 0) attacker.attacksLeft = 1;
     }
     attacker.moved = true;
-    // 记下"这一回合开过火"：导弹类在死亡时靠它区分"自己收的场"（不殉爆）
-    // 和"被击落"（要炸）。只对挂那条能力的兵有用，其余兵种只是多一个数字。
-    attacker.firedTurn = s.turn;
+    // 记下"这一回合开过火"（存在 `custom` 里，扩展按需读；见 `markFiredTurn`）
+    markFiredTurn(attacker, s.turn);
     if (attacker.attacksLeft <= 0) attacker.acted = true;
   }
   if (attacker.heroBuff?.hidden) {

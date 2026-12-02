@@ -38,8 +38,10 @@ import {
   MISSILE_SILO,
   MISSILE_SILO_ID,
   MISSILE_REQUIRES_PACK,
+  missileLifeOf,
   teachMissileSilo,
 } from './missile.ts';
+import { firedTurnOf } from '../ability-hooks.ts';
 import {
   MOON_BASE,
   MOON_BASE_ID,
@@ -224,9 +226,10 @@ export const SPACE_AGE: Expansion = {
         if (u.owner !== player || u.hp <= 0) continue;
         const def = state.unitTypes[u.type];
         if (!def?.abilities?.includes(MISSILE_ABILITY.id)) continue;
-        const fired = u.firedTurn === firedTurn;
+        const fired = firedTurnOf(u) === firedTurn;
         const age = state.turn - (u.bornTurn ?? state.turn);
-        const expired = def.missileLife !== undefined && age >= def.missileLife;
+        const life = missileLifeOf(u.type, def);
+        const expired = life > 0 && age >= life;
         if (!fired && !expired) continue;
         // 先写战报再扣血：后面那一步会把人清掉
         api.pushLog(state, player, fired ? `${def.name} 打完这一轮，自毁` : `${def.name} 燃料耗尽，自毁`);
