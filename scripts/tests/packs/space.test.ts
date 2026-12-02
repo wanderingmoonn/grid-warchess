@@ -2217,87 +2217,67 @@ test('舱口：三个人合成一个货舱送过去，再一个个卸下来', ()
   assert.equal(btns.length, 3, '三个人三个按钮，能选卸谁');
 });
 
-test('货箱：丢到空甲板上变成一个建筑，点它能卸人，卸完自己消失', () => {
+test('货箱：空投到没接驳站的星球表面 → 一个建筑，点它能卸人，卸完自己消失', () => {
   /*
-   * 2026-12-02 第二步。用户："货箱就当作一种建筑来处理。"
+   * 2026-12-02 第二步 + 当天晚些的收口。
    *
-   * 这条守四件事：
+   * 用户定：能接收「空地」货箱的只有**敌方破口**和**没有我方接驳站的星球表面**。
+   * 所以"丢到我方站的空甲板"那个按钮删了；这里验的是"空投到星球表面"。
+   *
+   * 守四件事：
    *   ① 整仓人变成一个 `cargo-pod` 单位（不是摊开三个人）；
-   *   ② 它是建筑：占格、有血有甲；
+   *   ② 它是建筑：占格、有血有甲、挡路；
    *   ③ 点它能一个个卸（复用 `station:unpack`）；
-   *   ④ 卸完**自己消失**（不留空箱子）。
+   *   ④ 卸完**自己消失**。
    */
   const st = openStation();
   let cur = st.state;
   const a1 = st.board;
-  const node = cur.starmap!.stations[0]!.at;
-
-  cur.units = cur.units.filter((u) => u.id === st.core.id || u.type !== 'militia');
   pave(cur, a1, [[1, 1], [3, 3], [3, 2], [3, 4], [4, 3]]);
   putOnBoard(cur, a1, 'A', STATION_SOLAR_ID, 1, 1);
   const port = putOnBoard(cur, a1, 'A', STATION_HATCH_ID, 3, 3);
   const p1 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 2);
   const p2 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 3, 4);
   const p3 = putOnBoard(cur, a1, 'A', ASTRONAUT_ID, 4, 3);
+  // 故意把地球中央铺成山：验证"不看地形"（地球是默认棋盘，不在 `boards` 里）
+  const earth = boardOf(cur, EARTH);
+  const cx = Math.floor((earth.w - 1) / 2);
+  const cy = Math.floor((earth.h - 1) / 2);
+  earth.tiles[cy * earth.w + cx]!.terrain = 'mountain';
 
-  // 同轨道另一座我方站（丢货目标）
-  const a2 = addStation(cur, node, 'A', '前哨站');
-  const b2 = cur.boards![a2.board]!;
-  for (const t of b2.tiles) if (t.terrain === 'void') t.terrain = 'deck';
+  const land = launchActions(cur, port).find((o) => o.id.endsWith(':land'));
+  assert.ok(land, '该有"空投"的按钮');
+  assert.ok(land!.label.includes('3'), `按钮要写清这一仓几个人：${land!.label}`);
 
-  /*
-   * **挑中间那一格**丢：`freeDeckBeside` 只看 4 邻域，
-   * 丢在角落 (0,0) 就只有 2 个邻格，装不下 3 个人的货箱。
-   * 按"坐标和离中心最近"挑一个，模拟玩家会做的选择。
-   */
-  const bc = { x: Math.floor((b2.w - 1) / 2), y: Math.floor((b2.h - 1) / 2) };
-  const drops = launchActions(cur, port).filter((o) => o.id.includes(':drop:'));
-  assert.ok(drops.length > 0, '该有"丢到空甲板"的按钮');
-  const dist = (id: string): number => {
-    const [x, y] = id.split(':').slice(-2).map(Number);
-    return Math.abs(x! - bc.x) + Math.abs(y! - bc.y);
-  };
-  const drop = drops.sort((a, b) => dist(a.id) - dist(b.id))[0]!;
-
-  const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: port.id, actionId: drop!.id });
+  const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: port.id, actionId: land!.id });
   assert.ok(go.ok, go.ok ? '' : go.reason);
 
   // ① 三个人变成一个货箱单位
-  for (const p of [p1, p2, p3]) {
-    assert.equal(go.state.units.some((u) => u.id === p.id), false, '人都进箱子了，不在场上');
-  }
-  // 先接管新状态，后面所有操作都在它上面做
   cur = go.state;
+  for (const p of [p1, p2, p3]) {
+    assert.equal(cur.units.some((u) => u.id === p.id), false, '人都进箱子了，不在场上');
+  }
   const boxes = cur.units.filter((u) => u.type === CARGO_POD_ID);
   assert.equal(boxes.length, 1, '一仓人 = 一个货箱');
   const box = boxes[0]!;
 
-  /*
-   * 卸人要有地方站：把货箱四周铺成甲板（不然"旁边没空位"）。
-   * 这本身也验证了"货箱卸货走的是和舱口一样的落点判定"。
-   */
-  const liveBoard = cur.boards![a2.board]!;
-  /*
-   * 3 个人要 3 格落脚处。货箱在角落 (0,0) 时 4 邻域只有 2 格，所以这里
-   * 把**外圈一圈**都铺开（含斜角），保证三个人都放得下。
-   */
-  const around: Array<[number, number]> = [
-    [box.x, box.y - 1], [box.x + 1, box.y - 1], [box.x + 1, box.y],
-    [box.x + 1, box.y + 1], [box.x, box.y + 1], [box.x - 1, box.y + 1],
-    [box.x - 1, box.y], [box.x - 1, box.y - 1],
-  ].filter(([x, y]) => x >= 0 && y >= 0 && x < liveBoard.w && y < liveBoard.h) as Array<[number, number]>;
-  /*
-   * 直接在 `cur` 上铺：`pave()` 读的是传入 state 的 `boards`，
-   * 而 `cur` 已经是 applyAction 之后的新克隆——铺到旧对象上等于没铺。
-   */
-  for (const [x, y] of around) liveBoard.tiles[y * liveBoard.w + x]!.terrain = 'deck';
-
-  // ② 是建筑：有血有甲、占地一格、挡路
-  const def = go.state.unitTypes[CARGO_POD_ID]!;
+  // ② 是建筑：有血有甲、占地一格、挡路；而且**落在山上也没事**
+  const def = cur.unitTypes[CARGO_POD_ID]!;
   assert.equal(def.category, 'building', '按建筑处理');
   assert.ok(def.maxHp > 0 && def.armor > 0, '有血有甲');
   assert.ok(box.hp > 0, '落地就有血');
   assert.equal(def.obstacle, true, '占格挡路（建筑本来就挡路）');
+  assert.equal(box.x, cx, '落在正中横坐标');
+  assert.equal(box.y, cy, '落在正中纵坐标（山也不管）');
+
+  // 卸人要有地方站：把货箱四周铺成普通地形
+  const live = boardOf(cur, EARTH);
+  const around: Array<[number, number]> = [
+    [box.x, box.y - 1], [box.x + 1, box.y - 1], [box.x + 1, box.y],
+    [box.x + 1, box.y + 1], [box.x, box.y + 1], [box.x - 1, box.y + 1],
+    [box.x - 1, box.y], [box.x - 1, box.y - 1],
+  ].filter(([x, y]) => x >= 0 && y >= 0 && x < live.w && y < live.h) as Array<[number, number]>;
+  for (const [x, y] of around) live.tiles[y * live.w + x]!.terrain = 'plain';
 
   // ③ 点它能卸人：一人一个按钮
   const btns = activeExpansions(cur)
@@ -2315,6 +2295,38 @@ test('货箱：丢到空甲板上变成一个建筑，点它能卸人，卸完�
     assert.ok(cur.units.some((u) => u.id === p.id), '三个人都下来了');
   }
   assert.equal(cur.units.some((u) => u.id === box.id), false, '卸完货箱自己消失');
+});
+
+test('核心舱也能发射货箱（能和舱口一样送人走）', () => {
+  /*
+   * 2026-12-02 用户定：能"发射"货箱到别的 board 的收容位的单位有三个——
+   * **火箭发射井、核心舱、舱口**。核心舱原来只有扩建/观测/卸货/启航/拆除，
+   * 没有发射动作；这条守它现在有了。
+   */
+  const st = openStation();
+  let cur = st.state;
+  const board = st.board;
+  const node = cur.starmap!.stations[0]!.at;
+
+  // 核心舱旁边站一个人（贴着）
+  pave(cur, board, [[st.core.x, st.core.y - 1], [st.core.x + 1, st.core.y]]);
+  const marine = putOnBoard(cur, board, 'A', ASTRONAUT_ID, st.core.x, st.core.y - 1);
+
+  // 同轨道另一座我方站，带一个空舱口
+  const a2 = addStation(cur, node, 'A', '二号站');
+  const dock = putOnBoard(cur, a2.board, 'A', STATION_HATCH_ID, 2, 2);
+
+  const acts = activeExpansions(cur)
+    .flatMap((e) => e.hooks.unitActions?.({ state: cur, unit: st.core, viewer: 'A' }) ?? []);
+  const toDock = acts.find((o) => o.id.includes(':dock:'));
+  assert.ok(toDock, `核心舱要能发射，实际按钮：${acts.map((o) => o.id).join(' / ')}`);
+
+  const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: st.core.id, actionId: toDock!.id });
+  assert.ok(go.ok, go.ok ? '' : go.reason);
+  const dockNow = go.state.units.find((u) => u.id === dock.id)!;
+  const pods = dockCargo(dockNow);
+  assert.equal(pods.length, 1, '对面的舱口收到了一个货箱');
+  assert.equal(pods[0]!.unit.cargo?.[0]?.id, marine.id, '箱子里就是那个人');
 });
 
 console.log('\n太空：导弹');
@@ -2807,19 +2819,17 @@ test('出舱口：送进敌方破口＝登船；入舱口满了拒收', () => {
   assert.ok(refused.reason?.includes('已经有一仓'), `理由要说清是满了：${refused.reason}`);
 });
 
-test('降落：一仓人一个不少地散开落地（不再只送第一个）', () => {
+test('降落：整仓落成一个货箱，三个人都在里面（不再只送第一个）', () => {
   /*
    * 2026-12-02 的真 bug：降落和破口两条分支只处理了 `podPax[0]`，
    * 其余人被静默留在原棋盘上——玩家看到"我送了一仓人下去，怎么只下来一个"。
    *
-   * 抽成 `deliverPod` 之后三条目的地共用一段代码，这条守的就是"一个不少"。
+   * 当天晚些口径又变了：没接驳站时整仓落成**一个货箱**（不是散开）。
+   * 所以这条现在守的是"三个人一个不少地装进箱子"。
    */
   const st = openStation();
   let cur = st.state;
   const a1 = st.board;
-  const node = cur.starmap!.stations[0]!.at;
-
-  // 舱口旁边铺三格，站三个人
   cur.units = cur.units.filter((u) => u.id === st.core.id || u.type !== 'militia');
   const cells: Array<[number, number]> = [[1, 1], [3, 3], [3, 2], [3, 4], [4, 3]];
   pave(cur, a1, cells);
@@ -2836,14 +2846,12 @@ test('降落：一仓人一个不少地散开落地（不再只送第一个）',
   const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: port.id, actionId: toLand!.id });
   assert.ok(go.ok, go.ok ? '' : go.reason);
 
-  // 三个人都要在场上、都在目标图上、各占一格
-  const got = [p1, p2, p3].map((p) => go.state.units.find((u) => u.id === p.id));
-  for (const [i, u] of got.entries()) {
-    assert.ok(u, `第 ${i + 1} 个人必须落地（不能只送第一个）`);
-    assert.equal(u!.board ?? 'earth', 'earth', '落在地球上（地球没有 board 字段）');
-  }
-  const spots = new Set(got.map((u) => `${u!.x},${u!.y}`));
-  assert.equal(spots.size, 3, '三个人各占一格，不能叠在一起');
+  // 三个人一个不少：都在同一个箱子里
+  const box = go.state.units.find((u) => u.type === CARGO_POD_ID);
+  assert.ok(box, '整仓落成一个货箱');
+  const inside = (box!.custom?.cargo as Array<{ unit: { cargo?: Unit[] } }>)[0]!.unit.cargo ?? [];
+  const ids = inside.map((u) => u.id).sort();
+  assert.deepEqual(ids, [p1.id, p2.id, p3.id].sort(), '三个人都在箱子里，一个不少');
 });
 
 test('出舱口：第三个目的地——降落到所在轨道的星球', () => {
@@ -2864,18 +2872,20 @@ test('出舱口：第三个目的地——降落到所在轨道的星球', () =>
   const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: port.id, actionId: land!.id });
   assert.ok(go.ok, go.ok ? '' : go.reason);
 
-  const landed = go.state.units.find((u) => u.id === marine.id)!;
-  assert.equal(boardIdOf(landed), EARTH, '落在地球上');
+  /*
+   * 2026-12-02 改口径：这颗星球上**没有我方接驳站**，所以整仓落成**一个货箱**、
+   * 砸在图正中（不看地形，只看别砸到人）。
+   */
   const b = boardOf(go.state, EARTH);
   const cx = Math.floor((b.w - 1) / 2);
   const cy = Math.floor((b.h - 1) / 2);
-  assert.ok(
-    Math.abs(landed.x - cx) + Math.abs(landed.y - cy) <= 6,
-    `落点该挨着图中央，实际 ${landed.x},${landed.y}（中心 ${cx},${cy}）`,
-  );
-  // 降落的单位当回合不能动（和登船同一个口径）
-  assert.equal(landed.moved, true);
-  assert.equal(landed.acted, true);
+  const box = go.state.units.find((u) => u.type === CARGO_POD_ID)!;
+  assert.ok(box, '空投应该落成一个货箱');
+  assert.equal(box.x, cx);
+  assert.equal(box.y, cy);
+  assert.equal(boardIdOf(box), EARTH, '落在地球上');
+  // 人还在箱子里，不在场上
+  assert.equal(go.state.units.some((u) => u.id === marine.id), false, '人装在货箱里');
 });
 
 test('接驳站：降落改在它旁边；每颗星球每方只能有一座', () => {
@@ -2895,14 +2905,15 @@ test('接驳站：降落改在它旁边；每颗星球每方只能有一座', ()
   const land = launchActions(cur, port).find((o) => o.id.endsWith(':land'));
   const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: port.id, actionId: land!.id });
   assert.ok(go.ok, go.ok ? '' : go.reason);
-  const landed = go.state.units.find((u) => u.id === marine.id)!;
   /*
-   * 落在接驳站**外沿那一圈**：2×2 的站占 (3,3)-(4,4)，所以落点到这块地的
-   * 曼哈顿距离是 1（贴边）。不要求具体是哪一格——空位是局面决定的。
+   * 2026-12-02 改口径：**有接驳站就不散在星球上，整仓进接驳站的收容位**。
+   * 所以人还在箱子里（接驳站的 `custom.cargo`），要点「卸下」才落地。
    */
-  const dx = Math.max(0, Math.max(3 - landed.x, landed.x - 4));
-  const dy = Math.max(0, Math.max(3 - landed.y, landed.y - 4));
-  assert.ok(dx + dy <= 1, `该贴着接驳站，实际落在 ${landed.x},${landed.y}（距离 ${dx + dy}）`);
+  const padNow = go.state.units.find((u) => u.id === pad.id)!;
+  const pods = dockCargo(padNow);
+  assert.equal(pods.length, 1, '接驳站里有一仓货');
+  assert.equal(pods[0]!.unit.cargo?.[0]?.id, marine.id, '货里就是那个人');
+  assert.equal(go.state.units.some((u) => u.id === marine.id), false, '人还在箱子里，没散开');
 
   /*
    * 每颗星球每方一座：走真正的 BUILD，验的是规则层那道闸，不是钩子自己。

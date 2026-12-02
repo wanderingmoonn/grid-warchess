@@ -340,7 +340,13 @@ export const SPACE_AGE: Expansion = {
       + '<b>一个容器只收一个货舱</b>——想再送一仓，得先把这一仓卸空。'
       + '货舱里的人不在棋盘上：看不见、打不到、也不吃外空环境。'
       + '舱口被打掉时，货舱里的人一起没了。',
-    '<b>货箱</b>：舱口还能把整仓人<b>丢到别处的空甲板上</b>，落地之后变成一个「货箱」——'
+    '<b>谁能发射</b>：<b>核心舱</b>和<b>舱口</b>都能把身边的人送走（整仓）。'
+      + '能接收的收容位是<b>核心舱、舱口、接驳站</b>；能收「空地」货箱的只有'
+      + '<b>敌方空间站的破损舱段</b>和<b>没有我方接驳站的星球表面</b>。',
+    '<b>空投星球</b>：<b>有我方接驳站</b> → 整仓进接驳站的收容位，点它一个一个卸；'
+      + '<b>没有接驳站</b> → 整仓落成一个货箱，<b>砸在图正中、不看地形</b>'
+      + '（只要别砸到人），谁都能去点它。',
+    '<b>货箱</b>：空投之后落地的是一个「货箱」——'
       + '它就是一个建筑：占一格、挡路、有血有甲，被人打掉里面的人跟着没。'
       + '点它能一个个把人放出来，<b>人放完了箱子自己消失</b>。'
       + '所以"先运到前哨，再慢慢搬进去"是可行的，但那批人在路上是能被截的。',
@@ -756,11 +762,12 @@ export const SPACE_AGE: Expansion = {
           });
         }
         /*
-         * 核心舱**也是容器**（火箭到站停在这里）：启航/拆除那几个按钮之外，
-         * 还要多出「卸下火箭货舱」。所以这里把 `dockActions` 并进来，
-         * 而不是 return `out` —— 否则那条分支永远走不到。
+         * 核心舱**也是容器**（火箭到站停在这里），而且它**也能发射**（2026-12-02）：
+         *   · `dockActions`：卸货（一人一个按钮）
+         *   · `launchActions`：把身边的人送走（别的站的收容位 / 破口 / 星球）
+         * 不并进来就会 return `out`，那两条分支永远走不到。
          */
-        return [...out, ...dockActions(state, unit)];
+        return [...out, ...launchActions(state, unit), ...dockActions(state, unit)];
       }
       if (unit.type === STATION_CANNON_ID) return cannonActions(state, unit);
       /*
@@ -777,7 +784,7 @@ export const SPACE_AGE: Expansion = {
        * 货箱（2026-12-02）：落在空地上的那一坨。它只有一个动作——卸人。
        * 复用 `dockActions`（里面就是"一舱人、一人一个按钮"那套）。
        */
-      if (unit.type === CARGO_POD_ID) {
+      if (unit.type === CARGO_POD_ID || unit.type === LANDING_PAD_ID) {
         return dockActions(state, unit);
       }
       if (unit.type === STATION_CORE_ID) {

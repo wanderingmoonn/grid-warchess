@@ -96,6 +96,8 @@ export function isHatch(id: string): boolean {
 export const CONTAINER_IDS: readonly string[] = [
   // 货箱自己也是个容器（能装一仓货、能卸）
   'cargo-pod',
+  // 接驳站：星球上的收货点（2026-12-02）
+  'landing-pad',
   STATION_CORE_ID,
   // 舱口（含两个老名字：存档里可能还是 station-launch / station-dock）
   STATION_HATCH_ID,
@@ -1389,6 +1391,14 @@ export const LANDING_PAD: UnitTypeDef = {
    * 修一座接驳站，这件事没有意义。
    */
   buildOn: ['plain', 'forest', 'hill', 'plateau', 'valley', 'marsh', 'dune', 'regolith', 'crater', 'city'],
+  /*
+   * 接驳站也是**收容位**（2026-12-02 用户定）。
+   *
+   * 有它的时候，空投的货箱不进空地、而是**整仓落进它的收容位**，
+   * 玩家点它一个一个卸。这样"接驳站"才真的在接东西，
+   * 而不只是"把落点挪到它旁边"。
+   */
+  carry: { hold: { max: DOCK_CAPACITY } },
 };
 
 // ── 技能：扩建 / 建造 ────────────────────────────────────────────────
@@ -1977,10 +1987,23 @@ function launchable(s: GameState, u: Unit): boolean {
 /** 入舱口旁边能放下一个人的空甲板（4 邻域，按"上右下左"找第一格） */
 function freeDeckBeside(s: GameState, port: Unit): { x: number; y: number } | null {
   const board = boardIdOf(port);
+  /*
+   * 能放人的邻格：
+   *   · 站上（`deck` 甲板）→ 一定要是甲板，虚空站不了人；
+   *   · 星球上（货箱空投落在那种地方）→ 按**地形能不能站**判，不是找甲板。
+   *
+   * 2026-12-02 之前这里只认 `deck`：货箱落到星球之后，旁边全是平原，
+   * 一个都判成"不能放"，于是"人卸不下来"。这是货箱能落地之后才暴露的。
+   */
   for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
     const x = port.x + dx;
     const y = port.y + dy;
-    if (tileAtOn(s, board, x, y)?.terrain !== 'deck') continue;
+    const tile = tileAtOn(s, board, x, y);
+    if (!tile) continue;
+    if (tile.terrain !== 'deck') {
+      // 不是甲板：那就在星球上，按"能站"判（城格可以进，那是走进去）
+      if (!passable(tile.terrain) || tile.terrain === 'void') continue;
+    }
     if (unitOnCell(s, board, x, y)) continue;
     return { x, y };
   }
@@ -1997,7 +2020,11 @@ function freeDeckBeside(s: GameState, port: Unit): { x: number; y: number } | nu
  * 每回合 1 次：一个舱门一口气把半支队伍甩过去，等于给了"传送"。
  */
 export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
-  if (!isHatch(port.type)) return [];
+  /*
+   * 能"发射货箱"的只有**舱口和核心舱**（2026-12-02 用户定）。
+   * 核心舱是站上的主控，舱口是专门的舱门——两者都能把身边的人送走。
+   */
+  if (!isHatch(port.type) && port.type !== STATION_CORE_ID) return [];
   const out: UnitActionOption[] = [];
   if (port.custom?.launchedTurn === s.turn) return out;
   if (!stationOf(s, port)) return out;
@@ -2089,28 +2116,6 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
   }
 
   /*
-   * **丢货箱到空地**（2026-12-02 第二步）。
-   *
-   * 目的地：同一轨道上**我方其它站**的空甲板——货箱落在那里就是一个建筑，
-   * 谁都能去点它、卸它。这是"先把人送到前哨，再慢慢搬进去"的用法。
-   *
-   * 为什么只列我方站：丢到敌方站的甲板等于送货上门（那边直接卸了就归他们）。
-   */
-  const dropZones: Array<{ board: string; x: number; y: number }> = [];
-  for (const st of stationsOnOrbit(s, port)) {
-    if (st.owner !== port.owner || st.board === board) continue;
-    if (st.ruin) continue;
-    const b = boardOf(s, st.board);
-    for (let y = 0; y < b.h; y += 1) {
-      for (let x = 0; x < b.w; x += 1) {
-        if (tileAtOn(s, st.board, x, y)?.terrain !== 'deck') continue;
-        if (coveredOn(s, st.board, x, y)) continue;
-        dropZones.push({ board: st.board, x, y });
-      }
-    }
-  }
-
-  /*
    * **破口和降落也是"整仓"**（2026-12-02）。
    *
    * 原来是 `for (const cargo of cargos)` 里每个乘客各列一个"降落"按钮——
@@ -2127,23 +2132,6 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
       note: '登船',
     });
   }
-  /*
-   * 丢货箱：**每一格空甲板一个按钮**。
-   *
-   * 会有点多（一座 9×9 的空站能铺出几十个），所以只列前几格——
-   * 玩家要的是"丢到那边"，落到哪一格并不重要。想精确的话以后再改成选点模式。
-   */
-  const DROP_LIMIT = 6;
-  for (const z of dropZones.slice(0, DROP_LIMIT)) {
-    out.push({
-      id: `station:launch:${podPlan.ids.join('+')}:drop:${z.board}:${z.x}:${z.y}`,
-      group: '舱口',
-      label: `装一仓（${podPlan.label}）→ 丢到「${boardName(s, z.board)}」${cellName(z.x, z.y)}`,
-      detail: '落成一个<b>货箱</b>：占一格、有血有甲，点它能卸人。卸完自己消失',
-      note: '落箱子',
-    });
-  }
-
   if (planet && landSpot) {
     const pad = (s.units ?? []).some(
       (u) => u.type === LANDING_PAD_ID && u.owner === port.owner && u.hp > 0 && boardIdOf(u) === planet,
@@ -2322,7 +2310,8 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
 
   if (!actionId.startsWith('station:launch:')) return null;
 
-  if (!isHatch(unit.type)) return '这支部队不是舱口';
+  // 能发射的只有舱口和核心舱（和 `launchActions` 同一条口径）
+  if (!isHatch(unit.type) && unit.type !== STATION_CORE_ID) return '这支部队不能发射';
   if (unit.custom?.launchedTurn === s.turn) return '这个出舱口本回合已经发射过了';
   if (stationPower(s, boardIdOf(unit)).brownout) return '这座站断电了，舱门打不开';
 
@@ -2376,49 +2365,47 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
     const rec = stationOf(s, unit);
     const planet = rec ? nodeById(s, rec.at)?.board : undefined;
     if (!planet) return '这个轨道上没有可以降落的星球';
-    const cell = landingCell(s, planet, unit.owner);
-    if (!cell) return '那颗星球上没有能落脚的地方';
+
     /*
-     * 降落：**一仓人散开到落点周围**（公共路径）。
-     * 以前这里只处理第一个人，其余人还留在甲板上——那是真 bug。
+     * **有我方接驳站 → 整仓进它的收容位**（2026-12-02 用户定）。
+     *
+     * 以前是"落在接驳站旁边的空地、人直接散开站着"；现在接驳站是个容器，
+     * 货先存在里面，玩家点它一个一个卸。这样"接驳站"才真的在**接**东西。
      */
-    const placed = deliverPod(s, podPax, { kind: 'surface', board: planet, from: cell });
-    if (placed.length === 0) return '那片地方站不下人';
-    unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
-    const names = placed.map((u) => s.unitTypes[u.type]?.name ?? u.type).join('、');
-    log(
-      s,
-      unit.owner,
-      `${names} 从舱口跳下，降落在「${boardName(s, planet)}」`,
-      true,
+    const pad = (s.units ?? []).find(
+      (u) => u.type === LANDING_PAD_ID && u.owner === unit.owner && u.hp > 0 && boardIdOf(u) === planet,
     );
-    if (placed.length < podPax.length) {
-      log(s, unit.owner, `另外 ${podPax.length - placed.length} 人没地方站，还留在舱口旁边`, true);
+    if (pad) {
+      if (dockCargo(pad).length > 0) return '这颗星球上的接驳站里已经有一仓货了';
+      const placed = deliverPod(s, podPax, { kind: 'container', dock: pad });
+      if (placed.length === 0) return '接驳站收不下这一仓货';
+      unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
+      log(
+        s,
+        unit.owner,
+        `一仓 ${placed.length} 人空投进「${boardName(s, planet)}」的接驳站，等卸货`,
+        true,
+      );
+      return null;
     }
-    return null;
-  }
-
-  if (kind === 'drop') {
-    const board = rest[2] ?? '';
-    const x = Number(rest[3]);
-    const y = Number(rest[4]);
-    const orbit = stationsOnOrbit(s, unit).find((st) => st.board === board);
-    if (!orbit || orbit.owner !== unit.owner) return '那不是我方的空间站';
-    if (tileAtOn(s, board, x, y)?.terrain !== 'deck') return '要丢在空甲板上';
-    if (coveredOn(s, board, x, y)) return '那格已经有人了';
 
     /*
-     * 整仓落成一个**货箱建筑**（2026-12-02 第二步）。
-     * 落地之后它就是一个普通单位：挡路、能被打、被打掉里面的人一起没。
+     * **没有接驳站 → 落成货箱，砸在正中**（不看地形，只看别砸到人）。
+     *
+     * 用户："以前那个设计是因为没有『货箱』这个概念，现在不需要管了，
+     * 只需要管不砸到别的单位就行。"——所以这里不再按人散开，
+     * 整仓变成一个 `cargo-pod`，落在图上，谁都能去点它。
      */
-    const placed = deliverPod(s, podPax, { kind: 'ground', board, x, y, owner: unit.owner });
-    if (placed.length === 0) return '那儿放不下货箱';
+    const cell = landingCell(s, planet, unit.owner);
+    if (!cell) return '那颗星球上一个空位都没有';
+    const placed = deliverPod(s, podPax, { kind: 'ground', board: planet, x: cell.x, y: cell.y, owner: unit.owner });
+    if (placed.length === 0) return '那颗星球上放不下货箱';
     unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
     const box = placed[0]!;
     log(
       s,
       unit.owner,
-      `一仓 ${podPax.length} 人装进货箱，落到「${boardName(s, board)}」${cellName(box.x, box.y)}`,
+      `一仓 ${podPax.length} 人空投成货箱，落在「${boardName(s, planet)}」${cellName(box.x, box.y)}`,
       true,
     );
     return null;
@@ -2958,53 +2945,56 @@ export function deliverPod(
   return placed;
 }
 
+/**
+ * 货箱空投的落点（2026-12-02 口径）。
+ *
+ * ── 规则（用户定）──────────────────────────────────────────────────
+ *
+ *   · 这颗星球上有**我方接驳站** → 不落空地，整仓进接驳站的收容位
+ *     （调用方自己判，这个函数不管）
+ *   · 没有 → **直接落地图正中，不看地形**
+ *
+ * "不看地形"是用户明确要求的：
+ * "以前那个设计是因为没有『货箱』这个概念，现在不需要管了，
+ * 只需要管不砸到别的单位就行。"
+ *
+ * 所以这里只排除一种情况：**那一格上已经有单位**（货箱不能砸在人身上）。
+ * 城、山、水、虚空都可以——货箱是个包装箱，它不是"人走进去"。
+ *
+ * ── 为什么还返回 null ────────────────────────────────────────────────
+ *
+ * 正中被占的时候，规格上没说怎么办。这里给一个**保守**的处理：
+ * 从中心往外找第一格**没人**的格子（仍然不看地形）。
+ * 这样"中央被人站着"不会导致完全降不了——那对玩家是莫名其妙的失败。
+ */
 export function landingCell(s: GameState, board: string, owner: PlayerId): { x: number; y: number } | null {
   const b = boardOf(s, board);
-  const free = (x: number, y: number): boolean => {
-    if (x < 0 || y < 0 || x >= b.w || y >= b.h) return false;
-    const tile = tileAtOn(s, board, x, y);
-    if (!tile) return false;
-    const t = tile.terrain;
-    // 城格不算落点：空降进城等于绕过城墙，而"入城"在这套规则里是走进去的事
-    if (t === 'city' || tile.cityId) return false;
-    if (!passable(t) || t === 'void' || t === 'wreck') return false;
-    return !coveredOn(s, board, x, y);
-  };
+  const cx = Math.floor((b.w - 1) / 2);
+  const cy = Math.floor((b.h - 1) / 2);
 
+  /*
+   * 有接驳站：落点就是接驳站自己（整仓进它的收容位）。
+   * 返回接驳站的锚点，调用方据此走"投进容器"那条路。
+   */
   const pad = (s.units ?? []).find(
     (u) => u.type === LANDING_PAD_ID && u.owner === owner && u.hp > 0 && boardIdOf(u) === board,
   );
-  if (pad) {
-    // 接驳站是 2×2：从它外沿那一圈开始，一圈一圈往外找
-    const n = footprintOf(s, pad);
-    const ringOf = (x: number, y: number, ring: number): boolean =>
-      x === pad.x - ring ||
-      x === pad.x + n - 1 + ring ||
-      y === pad.y - ring ||
-      y === pad.y + n - 1 + ring;
-    for (let ring = 1; ring <= Math.max(b.w, b.h); ring += 1) {
-      for (let y = pad.y - ring; y <= pad.y + n - 1 + ring; y += 1) {
-        for (let x = pad.x - ring; x <= pad.x + n - 1 + ring; x += 1) {
-          if (!ringOf(x, y, ring)) continue;
-          if (free(x, y)) return { x, y };
-        }
-      }
-    }
-    return null;
-  }
+  if (pad) return { x: pad.x, y: pad.y };
 
-  const cx = Math.floor((b.w - 1) / 2);
-  const cy = Math.floor((b.h - 1) / 2);
-  for (let ring = 0; ring < Math.max(b.w, b.h); ring += 1) {
-    for (let y = cy - ring; y <= cy + ring; y += 1) {
-      for (let x = cx - ring; x <= cx + ring; x += 1) {
-        // 只走"这一圈"的格，否则越近的格子会被反复检查
-        if (Math.abs(x - cx) + Math.abs(y - cy) !== ring) continue;
-        if (free(x, y)) return { x, y };
-      }
+  // 没接驳站：正中，不看地形，只看"有没有人"
+  if (!coveredOn(s, board, cx, cy)) return { x: cx, y: cy };
+
+  // 正中被占：由近到远找第一格没人的（仍然不看地形）
+  const cand: Array<{ x: number; y: number; d: number }> = [];
+  for (let y = 0; y < b.h; y += 1) {
+    for (let x = 0; x < b.w; x += 1) {
+      if (coveredOn(s, board, x, y)) continue;
+      cand.push({ x, y, d: (x - cx) ** 2 + (y - cy) ** 2 });
     }
   }
-  return null;
+  cand.sort((p, q) => p.d - q.d || p.y - q.y || p.x - q.x);
+  const spot = cand[0];
+  return spot ? { x: spot.x, y: spot.y } : null;
 }
 
 /** 这一格是不是被某个单位（按占地）压着 */
