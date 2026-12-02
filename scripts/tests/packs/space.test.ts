@@ -83,7 +83,7 @@ import { effectiveStats, heroSkillsOf, incomeOf, movePower, visionOf } from '../
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { canProduce } from '../../../src/core/produce.ts';
 import { starLayout } from '../../../src/ui/star-layout.ts';
-import { MISSILE_CLUSTER_ID, MISSILE_SILO_ID, isMissile } from '../../../src/core/space/missile.ts';
+import { MISSILE_CLUSTER, MISSILE_CLUSTER_ID, MISSILE_SILO_ID, isMissile } from '../../../src/core/space/missile.ts';
 import { laneTurnsFor } from '../../../src/core/space/transit.ts';
 import { hazardFor } from '../../../src/core/hazard.ts';
 import { effectAt, effectOfUnit } from '../../../src/core/seasons/effect.ts';
@@ -2075,6 +2075,55 @@ test('导弹类：被击落会殉爆——脚下那一格不分敌我', () => {
   const alive = after.state.units.find((u) => u.id === buddy.id);
   assert.ok(alive, '民兵不该被一下炸死');
   assert.ok(alive!.hp < hpBefore, '殉爆炸到了脚下的友军');
+});
+
+test('遥感模块 → 制导：每座让所有导弹移动力 +1，没人值守不算', () => {
+  /*
+   * A4（2026-12-02）：遥感模块从"观测"改成"制导"。
+   * 判据和微重力研究室完全一致——走 `activeModuleCount`
+   * （有人值守 + 站没断电 + 不在废墟才计数）。
+   */
+  const st = openStation();
+  let cur = st.state;
+  const board = st.board;
+  /*
+   * 这一局是"只开太空时代"开的站，兵种表里没有导弹（导弹要信息化才进场）。
+   * 手动补一个进来，只为测"移动力怎么被改"——门控本身在另一条用例里。
+   */
+  cur.unitTypes[MISSILE_CLUSTER_ID] = MISSILE_CLUSTER;
+  const missile = place2(cur, 'A', MISSILE_CLUSTER_ID, 10, 10);
+  const base = movePower(cur, missile);
+  assert.equal(base, 8, '没有遥感时就是兵种自己的 8');
+
+  /*
+   * 每座遥感吃 10 电：核心舱自带 10，装一座就满了。所以先补一块太阳能，
+   * 否则第二座会被"电力不足"挡下来（那是电量规则，不是这条要测的东西）。
+   */
+  pave(cur, board, [[1, 1], [1, 2], [1, 3], [3, 3]]);
+  const solar = build(cur, st.core.id, 'station-build-solar', 3, 3);
+  assert.ok(solar.ok, solar.ok ? '' : solar.reason);
+  cur = solar.state;
+  cur.unitTypes[MISSILE_CLUSTER_ID] = MISSILE_CLUSTER;
+
+  const built = build(cur, st.core.id, 'station-build-remote', 1, 1);
+  assert.ok(built.ok, built.ok ? '' : built.reason);
+  cur = built.state;
+  cur.unitTypes[MISSILE_CLUSTER_ID] = MISSILE_CLUSTER;
+  assert.equal(movePower(cur, missile), base, '没人值守不算——功能舱段的老规矩');
+
+  putOnBoard(cur, board, 'A', ASTRONAUT_ID, 1, 2);
+  assert.equal(movePower(cur, missile), base + 1, '一座遥感 +1');
+
+  // 再造一座：加成按座数线性（证明不是"有就 +1"）
+  const third = build(cur, st.core.id, 'station-build-remote', 1, 3);
+  assert.ok(third.ok, third.ok ? '' : third.reason);
+  cur = third.state;
+  cur.unitTypes[MISSILE_CLUSTER_ID] = MISSILE_CLUSTER;
+  assert.equal(movePower(cur, missile), base + 2, '两座遥感 +2');
+
+  // 非导弹兵不受影响：这条加成只认「导弹类」
+  const other = place2(cur, 'A', 'militia', 11, 11);
+  assert.equal(movePower(cur, other), 2, '民兵的移动力还是 2');
 });
 
 test('导弹类：活过寿命也自毁（也会炸）', () => {

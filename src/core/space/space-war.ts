@@ -22,6 +22,7 @@
 
 import type { Expansion, UnitActionOption } from '../expansions.ts';
 import { SILO_ID } from './silo.ts';
+import { MISSILE_HOMING_CAP, MISSILE_HOMING_PER, isMissile } from './missile.ts';
 import { nodeName, starmapOf } from './starmap.ts';
 import {
   COMM_CAP,
@@ -35,6 +36,7 @@ import {
   LANDING_PAD_ID,
   OBSERVE_RADIUS,
   RUIN_TURNS,
+  STATION_REMOTE_ID,
   STATION_ARMOR,
   STATION_CANNON,
   STATION_CANNON_ID,
@@ -219,6 +221,27 @@ export const SPACE_WAR: Expansion = {
       if (n <= 0) return income;
       const rate = Math.min(GRAVITY_CAP, GRAVITY_PER * n);
       return Math.round(income * (1 + rate));
+    },
+
+    /**
+     * 遥感模块 → **制导**：每座让本方所有导弹类的移动力 +1（2026-12-02，A4）。
+     *
+     * 为什么是"移动力"而不是"射程"或"瞄准"：导弹的射程只有 3、
+     * 寿命只有 3 回合，真正卡它的是**能不能在寿命用完之前飞到目标**。
+     * 加快移动力直接解这个结，而且不需要另外一套"锁定"状态。
+     *
+     * 判定对象用 `isMissile`（查「导弹类」能力），不猜 id 前缀——
+     * 以后加巡航弹、弹道弹都自动吃到这条加成。
+     *
+     * 和别的 `modifyMove` 一个口径：纯函数、只读 state；座数走
+     * `activeModuleCount`（有人值守 + 站没断电 + 不在废墟里才算），
+     * 所以断电那几座遥感不提供加成，这一点和微重力研究室完全一致。
+     */
+    modifyMove: ({ state, unit, move }) => {
+      if (!isMissile(state.unitTypes[unit.type])) return move;
+      const n = Math.min(MISSILE_HOMING_CAP, activeModuleCount(state, unit.owner, STATION_REMOTE_ID));
+      if (n <= 0) return move;
+      return move + n * MISSILE_HOMING_PER;
     },
 
     onTurnStart: ({ state, player }) => {

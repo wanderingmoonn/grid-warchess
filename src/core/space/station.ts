@@ -884,7 +884,9 @@ const STATION_BUILD_THRUSTER: SkillDef = {
 const STATION_BUILD_REMOTE: SkillDef = {
   id: 'station-build-remote',
   name: '建造遥感模块',
-  summary: `在空的甲板上造一座遥感模块（耗电 ${REMOTE_DRAW}）。它有「星球表面观测」技能：从轨道上点亮地表一小片。需要航天员相邻才工作。`,
+  summary:
+    `在空的甲板上造一座遥感模块（耗电 ${REMOTE_DRAW}）：每座让本方<b>所有导弹类的移动力 +1</b>。` +
+    '需要航天员相邻才工作。',
   effect: 'station-build-remote',
   cooldown: 0,
   multiCast: true,
@@ -1072,15 +1074,15 @@ export const STATION_LIFE: UnitTypeDef = {
 };
 
 /**
- * 遥感模块。
+ * 遥感模块：**导弹制导**（2026-12-02 改，A4）。
  *
- * 2026-12-02：「轨道观测」搬进了核心舱（观测是站本身的能力，不该先花 380 金
- * 买一台仪器才有）。这座舱的**新用途还没定**——用户当天定的方向是
- * "让导弹打得更准更快"，而导弹系统本身还没设计（见 `docs/SPACE-2.1-HANDOVER.md`
- * 待办 1 的后续步骤）。在那之前它是一座**只会吃电的值班舱**：
- * 保留兵种、保留造价，不提供任何加成。
+ * 「轨道观测」搬到核心舱之后，这座舱空了一段时间；现在接上的是"制导"：
+ * 每座让本方所有导弹类的移动力 +1（见 `space-war.ts` 的 `modifyMove`）。
+ * 不加成射程、不加成伤害——导弹真正卡的是"寿命用完之前飞不飞得到"，
+ * 而移动力正好解这一条。
  *
- * 留着而不是直接删，是因为它已经有存档和回放里的引用，而且下一步就要接新效果。
+ * 它自身没有技能：加成是全方被动的，和微重力研究室 / 材料研究室 / 通讯模块
+ * 同一档（但要航天员相邻才工作，那一条在 `activeModuleCount` 里）。
  */
 export const STATION_REMOTE: UnitTypeDef = {
   id: STATION_REMOTE_ID,

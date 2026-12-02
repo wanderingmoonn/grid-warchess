@@ -31,6 +31,18 @@ import { boardIdOf } from '../board.ts';
 /** 集束导弹：一回合打三发，打完这一回合末自毁 */
 export const MISSILE_CLUSTER_ID = 'missile-cluster';
 
+/**
+ * 遥感模块的制导加成：每座让**所有导弹类**的移动力 +1（2026-12-02，A4）。
+ *
+ * 上限为什么不设：这东西的成本已经把上限压住了——它要一座站、一格舱位、
+ * 8 电、一个航天员，而一枚集束导弹才活 3 回合。"造十座遥感"不是刷分，
+ * 是拿十座舱的电去换十枚导弹多走 3 格。真要封顶，`MISSILE_HOMING_CAP`
+ * 改成一个数字就行（下面求和处已经在用 `Math.min`）。
+ */
+export const MISSILE_HOMING_PER = 1;
+/** 制导加成上限（按"座"算）。现在是软上限，写成常量只为了让它可以被一键调小 */
+export const MISSILE_HOMING_CAP = 10;
+
 /** 门控：这些兵要「信息化」在，才进兵种表（见 setup.ts 的 expansionUnitsFor） */
 export const MISSILE_REQUIRES_PACK = 'pack-contemporary';
 
