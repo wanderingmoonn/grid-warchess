@@ -41,7 +41,7 @@ import { activeExpansions } from '../../../src/core/expansions.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
-import { SILO_ID, SILO_FUEL_TURNS, siloLines } from '../../../src/core/space/silo.ts';
+import { SILO_ID, launchesOf, siloLines } from '../../../src/core/space/silo.ts';
 import { MOON_LANE, MOON_LANE_TURNS } from '../../../src/core/space/starmap.ts';
 import {
   STATION_CORE_ID,
@@ -83,7 +83,6 @@ import {
   tickStationTravel,
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
-import { SILO_FUEL_TO_STATION, chooseDest, currentDest, siloStateOf } from '../../../src/core/space/silo.ts';
 import { destroyCity, effectiveStats, heroSkillsOf, incomeOf, isEliminated, movePower, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
@@ -110,7 +109,7 @@ import {
   MISSILE_SILO_ID,
   isMissile,
 } from '../../../src/core/space/missile.ts';
-import { laneTurnsFor } from '../../../src/core/space/transit.ts';
+import { enterLane, laneTurnsFor } from '../../../src/core/space/transit.ts';
 import { hazardFor } from '../../../src/core/hazard.ts';
 import { effectAt, effectOfUnit } from '../../../src/core/seasons/effect.ts';
 import { SKILL_TARGET_CELLS } from '../../../src/core/skill-hooks.ts';
@@ -147,11 +146,11 @@ test('太空时代：开局就有一张月球图，尺寸跟着地球', () => {
 
 console.log('\n太空时代：火箭发射井');
 
-test('发射井：装一个单位、加注 3 回合、送上月球', () => {
+test('发射井：装一个单位、一炮送上头顶的空间站，每回合 1 次', () => {
   /*
-   * 这是第 6 步的全部：一个 2×2 的建筑、一个货舱、一个 3 回合的计时器，
-   * 以及"换一张图"的那一下。规则层不需要认识"火箭"——装载走的是
-   * 现成的 hold，发射走的是 UNIT_ACTION。
+   * 2026-12-02 改：加注整套删了，直飞月球那条也删了。
+   * 现在井只做一件事——把自己人送上**本站点轨道上的自己的站**。
+   * 这条守三件事：装载复用货舱、发射一炮到站、每回合只能发一次。
    */
   const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
@@ -181,11 +180,10 @@ test('发射井：装一个单位、加注 3 回合、送上月球', () => {
   let silo = siloOf(cur);
   assert.ok(silo, '井要出现在场上');
   assert.equal(footprintOf(cur, silo!), 2, '2×2');
-  // 工地进度不是这条用例要验的（那是建造系统的账），直接当它盖完了
   delete silo!.buildNeed;
   delete silo!.buildDone;
 
-  // 刚落成的建筑这一回合不能装卸（和"新招的兵当回合不能动"同一条），先过一轮
+  // 刚落成的建筑这一回合不能装卸，先过一轮
   run({ type: 'END_TURN' });
   run({ type: 'END_TURN' });
   silo = siloOf(cur);
@@ -197,74 +195,43 @@ test('发射井：装一个单位、加注 3 回合、送上月球', () => {
   assert.equal(cur.units.some((u) => u.id === pax.id), false, '登舱之后棋盘上就没有它了');
   assert.equal((silo!.cargo ?? []).length, 1, '货舱里有一个人');
 
+  // 没有站：飞不了
+  const noStation = run({ type: 'UNIT_ACTION', unitId: silo!.id, actionId: 'silo:launch' });
+  assert.equal(noStation.ok, false, '头顶没有自己的站就不该能飞');
+  assert.ok(
+    !noStation.ok && noStation.reason.includes('空间站'),
+    `理由要说清缺站：${!noStation.ok ? noStation.reason : ''}`,
+  );
+
   /*
-   * 装了谁是**底牌**：燃料进度对面看得见（3 回合窗口就是靠它成立的），
-   * 但"里面坐着一个剑修"只有自己知道——和丹药同一个口径。
+   * 发一座核心舱上去：这是"发射井运站"的另一项业务，**不占发射次数**。
+   * 发完之后本站点轨道上就有自己的站了。
    */
   assert.ok(
-    siloLines(cur, silo!, 'A').some((l) => l.includes('民兵')),
-    '自己要看得见装的是谁',
+    run({ type: 'UNIT_ACTION', unitId: silo!.id, actionId: 'silo:core:core-outpost' }).ok,
+    '该能把核心舱送上去',
   );
-  const foeLines = siloLines(cur, silo!, 'B');
-  assert.ok(foeLines.some((l) => l.includes('燃料')), '燃料进度对手也该看得见');
-  assert.equal(
-    foeLines.some((l) => l.includes('民兵')),
-    false,
-    '对手不该从面板上读出装的是谁',
-  );
-
-  // 没加注就点火：拦住
-  const early = run({ type: 'UNIT_ACTION', unitId: silo!.id, actionId: 'silo:launch' });
-  assert.equal(early.ok, false, '没燃料不该能飞');
-
-  assert.ok(run({ type: 'UNIT_ACTION', unitId: silo!.id, actionId: 'silo:fuel' }).ok, '该能开始加注');
-  // 一来一回算一回合：A 的回合开始才 +1
-  run({ type: 'END_TURN' });
-  run({ type: 'END_TURN' });
-  assert.equal(siloOf(cur)!.custom?.fuel, 1, '一回合加一格');
-  run({ type: 'END_TURN' });
-  run({ type: 'END_TURN' });
-  run({ type: 'END_TURN' });
-  run({ type: 'END_TURN' });
   silo = siloOf(cur);
-  assert.equal(silo!.custom?.fuel, SILO_FUEL_TURNS, '三回合加满');
+  assert.equal(cur.starmap!.stations.length, 1, '有一座站在轨道上');
 
+  // 现在能飞了：一炮到站，不经过航道
   const go = run({ type: 'UNIT_ACTION', unitId: silo!.id, actionId: 'silo:launch' });
-  assert.ok(go.ok, `发射失败：${go.reason}`);
-  assert.equal(siloOf(cur)!.custom?.fuel, 0, '燃料清零');
+  assert.ok(go.ok, `发射失败：${go.ok ? '' : go.reason}`);
   assert.equal((siloOf(cur)!.cargo ?? []).length, 0, '货舱空了');
-
-  /*
-   * 发射之后**人不在棋盘上**，在航道上飞——这是这一版最大的行为变化。
-   * 以前是"点火即到达"，现在是"点火 + 飞 1 回合"，中间那一段就是
-   * 对手唯一能看见、能等的一段路（顶栏会报"火箭 1"）。
-   */
-  assert.equal(cur.units.some((u) => u.id === pax.id), false, '在途单位不在任何棋盘上');
-  assert.equal((cur.transit ?? []).length, 1, '有一枚火箭在天上');
-  assert.equal(cur.transit![0]!.to, 'moon', '飞向月球');
-  // 火箭弹道**固定**：1 回合到，推进器不影响它（那是空间站航行的事）
-  assert.equal(
-    cur.transit![0]!.left,
-    MOON_LANE_TURNS,
-    `火箭该飞 ${MOON_LANE_TURNS} 回合`,
-  );
-
-  // 过完整的一轮回到 A：回合开始的 tickTransit 把它落地
-  run({ type: 'END_TURN' });
-  run({ type: 'END_TURN' });
-  assert.equal((cur.transit ?? []).length, 0, '落地之后天上就没有它了');
+  assert.equal((cur.transit ?? []).length, 0, '同节点投送不走航道');
 
   const landed = cur.units.find((u) => u.id === pax.id);
   assert.ok(landed, '人该在场上（同一支兵，不是新造的）');
-  assert.equal(boardIdOf(landed), 'moon', '它现在在月球图上');
-  const moon = cur.boards!.moon!;
-  assert.ok(
-    landed!.x >= 0 && landed!.x < moon.w && landed!.y >= 0 && landed!.y < moon.h,
-    '落点要在月图范围内',
-  );
-  assert.equal(landed!.acted, true, '落地当回合不能再动');
-  // 发射井自己还在，想再飞一趟就重新加注
+  assert.equal(boardIdOf(landed), cur.starmap!.stations[0]!.board, '它现在在站里');
   assert.ok(siloOf(cur), '发射井不会被消耗');
+
+  // 每回合 1 次：这一回合再发一次要被拦
+  const again = run({ type: 'UNIT_ACTION', unitId: siloOf(cur)!.id, actionId: 'silo:launch' });
+  assert.equal(again.ok, false, '一回合只发一次');
+  assert.ok(
+    !again.ok && again.reason.includes('发射过'),
+    `理由要说清次数：${!again.ok ? again.reason : ''}`,
+  );
 });
 
 test('视图裁到某一张图：地球上不画月球上的东西', () => {
@@ -504,7 +471,7 @@ test('月面战斗：凭空出现的单位留在月面（spawn 带图）', () =>
 
 console.log('\n太空时代：点亮与打断');
 
-test('发射井：建成点亮一整个敌方回合，加注期间每回合重新点亮', () => {
+test('发射井：建成点亮一整个敌方回合，之后熄灯', () => {
   /*
    * 「点亮一回合」是核心机制（`spotlight.ts`），修真异象和这里共用一套：
    * 你标记 → 敌方的那个回合看得见 → 那个回合结束时熄。
@@ -543,41 +510,12 @@ test('发射井：建成点亮一整个敌方回合，加注期间每回合重�
 
   /*
    * 熄灯：B 结束回合之后，A 的井不该还亮着（否则等于永久暴露）。
-   * 注意这一回合 A 没有加注，所以不会被重新点亮。
+   * 2026-12-02 起井没有"加注"这个持续状态了，所以建好亮一次就够了。
    */
   const toA = applyAction(toB.state, { type: 'END_TURN' });
   assert.ok(toA.ok, toA.reason);
   assert.equal(toA.state.current, 'A');
   assert.equal(seenByB(toA.state), false, '敌方回合结束后必须熄灯');
-
-  // 加注：开始加注之后，每回合重新点亮
-  const s2 = toA.state;
-  const silo2 = s2.units.find((u) => u.type === SILO_ID)!;
-  const fuelled = applyAction(s2, { type: 'UNIT_ACTION', unitId: silo2.id, actionId: 'silo:fuel' });
-  assert.ok(fuelled.ok, fuelled.reason);
-  const toB2 = applyAction(fuelled.state, { type: 'END_TURN' });
-  assert.ok(toB2.ok, toB2.reason);
-  assert.ok(
-    visibleTilesOn(toB2.state, 'B', EARTH).has(idx(toB2.state, silo2.x, silo2.y)),
-    '加注期间要每回合重新点亮（烟柱一直冒）',
-  );
-});
-
-test('加注进度是公开战报：对手读得到"还差几回合"', () => {
-  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
-  flatten(s, 'plain');
-  const silo = place2(s, 'A', SILO_ID, 6, 6);
-  s.current = 'A';
-  const started = applyAction(s, { type: 'UNIT_ACTION', unitId: silo.id, actionId: 'silo:fuel' });
-  assert.ok(started.ok, started.reason);
-
-  // 推进一回合：加注到 1/3，并且这条必须是公开的（open = true）
-  const toB = applyAction(started.state, { type: 'END_TURN' });
-  assert.ok(toB.ok, toB.reason);
-  const toA = applyAction(toB.state, { type: 'END_TURN' });
-  assert.ok(toA.ok, toA.reason);
-  const line = toA.state.log.find((l) => l.open === true && l.text.includes('加注燃料'));
-  assert.ok(line, `加注进度要写公开战报，实际日志：${toA.state.log.slice(-3).map((l) => l.text).join(' / ')}`);
 });
 
 console.log('\n太空战争：航道投送');
@@ -605,13 +543,13 @@ test('航道投送：目的地不是月球也能送到（手搓第二个节点�
   // 只留这一条：发射井没有"月球优先"这种说法，它拿到的第一条就是路
   s.starmap!.lanes = [{ id: 'earth-tb', a: 'earth', b: 'tb', turns: 2 }];
 
-  const silo = place2(s, 'A', SILO_ID, 5, 5);
+  /*
+   * 2026-12-02 起发射井**只飞"自己头顶的站"**，不再往任意节点送货。
+   * 这一段验的是**航道投送本身**（`transit.ts`），所以直接调 `enterLane`，
+   * 不经过发射井——投送链依然不认识月球，这一点没变。
+   */
   const pax = place2(s, 'A', 'militia', 7, 6);
-  // 装好货、加满油（装载与加注本身在别的用例里验）
   s.units = s.units.filter((u) => u.id !== pax.id);
-  silo.cargo = [{ ...pax }];
-  silo.custom = { fuel: SILO_FUEL_TURNS, fueling: false };
-  s.current = 'A';
 
   let cur = s;
   const run = (a: Parameters<typeof applyAction>[1]) => {
@@ -620,9 +558,8 @@ test('航道投送：目的地不是月球也能送到（手搓第二个节点�
     return r;
   };
 
-  const go = run({ type: 'UNIT_ACTION', unitId: silo.id, actionId: 'silo:launch' });
-  assert.ok(go.ok, `发射失败：${go.reason}`);
-  assert.equal((cur.transit ?? []).length, 1, '上路了');
+  const t = enterLane(cur, { owner: 'A', laneId: 'earth-tb', to: 'tb', cargo: [{ ...pax }] });
+  assert.ok(t, '该能进航道');
   assert.equal(cur.transit![0]!.to, 'tb', '飞向手搓的那个节点，不是月球');
   assert.equal(cur.transit![0]!.left, 2, '航程 2 回合');
 
@@ -652,21 +589,17 @@ test('在途单位：不在任何棋盘上，谁也打不到', () => {
    */
   const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
   flatten(s, 'plain');
-  const silo = place2(s, 'A', SILO_ID, 5, 5);
   const pax = place2(s, 'A', 'militia', 7, 6);
   s.units = s.units.filter((u) => u.id !== pax.id);
-  silo.cargo = [{ ...pax }];
-  silo.custom = { fuel: SILO_FUEL_TURNS, fueling: false };
-  s.current = 'A';
-
-  const go = applyAction(s, { type: 'UNIT_ACTION', unitId: silo.id, actionId: 'silo:launch' });
-  assert.ok(go.ok, go.ok ? '' : go.reason);
-  assert.equal(go.state.units.some((u) => u.id === pax.id), false, '在途单位不在棋盘上');
-  assert.equal((go.state.transit ?? []).length, 1, '但它在天上');
+  // 直接进航道（发射井现在只飞自己头顶的站，见上一条的说明）
+  const t = enterLane(s, { owner: 'A', laneId: 'earth-moon', to: 'moon', cargo: [{ ...pax }] });
+  assert.ok(t, '该能进航道');
+  assert.equal(s.units.some((u) => u.id === pax.id), false, '在途单位不在棋盘上');
+  assert.equal((s.transit ?? []).length, 1, '但它在天上');
   // 地球与月球上都找不到它——不存在"同时出现在两张图"这回事
-  for (const b of boardIds(go.state)) {
+  for (const b of boardIds(s)) {
     assert.equal(
-      go.state.units.some((u) => u.id === pax.id && boardIdOf(u) === b),
+      s.units.some((u) => u.id === pax.id && boardIdOf(u) === b),
       false,
       `${b} 上不该有它`,
     );
@@ -1312,22 +1245,20 @@ test('维生仓：覆盖半径内豁免，半径外照样吃环境', () => {
   assert.equal(effectiveStats(s, far).armor, bare, '覆盖外：照样吃外空环境');
 });
 
-test('火箭投放：选空间站只需加注 1 回合，点火即到', () => {
+test('火箭投放：装满货、点一下就进站（没有加注这一步）', () => {
   /*
    * 站在地球轨道，和发射井在同一个节点——所以是"垂直上升"，不走航道。
-   * 以前只能投月球，这一条是"火箭能上站"的验收。
+   * 2026-12-02：加注和"选目的地"都删了，发射井只飞自己头顶的站。
    */
   const st = openStation();
   let cur = st.state;
   cur.players.A.gold = 99999;
   flatten(cur, 'plain');
 
-  // 井在 (5,5)；站已经在地球轨道（openStation 建的）
   const silo = cur.units.find((u) => u.type === SILO_ID)!;
-  const paxType = ASTRONAUT_ID;
   const pax: Unit = {
     id: 'pax1',
-    type: paxType,
+    type: ASTRONAUT_ID,
     owner: 'A',
     x: silo.x + 1,
     y: silo.y + 1,
@@ -1342,22 +1273,6 @@ test('火箭投放：选空间站只需加注 1 回合，点火即到', () => {
   cur.current = 'A';
 
   const rec = cur.starmap!.stations[0]!;
-  const chose = chooseDest(cur, silo, { node: rec.at, board: rec.board, fuel: SILO_FUEL_TO_STATION });
-  assert.equal(chose, null, `选目的地失败：${chose}`);
-  assert.equal(currentDest(cur, silo)?.fuel, SILO_FUEL_TO_STATION, '去站只要 1 回合');
-  assert.equal(siloStateOf(silo).fuel, 0, '选目的地会清空燃料');
-
-  const fueled = applyAction(cur, { type: 'UNIT_ACTION', unitId: silo.id, actionId: 'silo:fuel' });
-  assert.ok(fueled.ok, fueled.ok ? '' : fueled.reason);
-  cur = fueled.state;
-  // 过一次自己的回合：加注到 1/1
-  const b = applyAction(cur, { type: 'END_TURN' });
-  const back = applyAction(b.ok ? b.state : cur, { type: 'END_TURN' });
-  cur = back.ok ? back.state : cur;
-
-  const siloNow = cur.units.find((u) => u.id === silo.id)!;
-  assert.equal(siloStateOf(siloNow).fuel, SILO_FUEL_TO_STATION, '1 回合就加满了');
-
   const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: silo.id, actionId: 'silo:launch' });
   assert.ok(go.ok, go.ok ? '' : go.reason);
   const landed = go.state.units.find((u) => u.id === 'pax1');

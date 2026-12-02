@@ -4,7 +4,7 @@
  * 它现在做三件事：
  *   1. **开局生成月球图**（`moon.ts`）；
  *   2. **火箭发射井**（`silo.ts`）：时代 5 的建筑，2×2，装一个地面单位，
- *      加注 3 回合之后把它送上月面着陆点；
+ *      点一下就送进**自己头顶的空间站**（每回合能发几次是井的属性）；
  *   3. **月面战斗**（2026-11-11 接上）：开火、射程、地形掩护、溅射全部按图结算。
  *
  * ── 2026-12-02 删掉了「月球基地 / 月壤采样 / 登月胜利」───────
@@ -85,18 +85,14 @@ import { MOON_BOARD, createMoonBoard, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './m
 import { boardIdOf } from '../board.ts';
 import {
   ROCKET_SILO,
-  SILO_FUEL_TO_STATION,
-  SILO_FUEL_TURNS,
-  boardName,
-  chooseDest,
-  currentDest,
-  siloStateOf,
   SILO_ID,
   announceBuiltSilos,
+  holdOf,
   launchProblem,
   launchIntoLane,
+  launchesLeft,
+  ownStationHere,
   siloLines,
-  startFueling,
   tickSilos,
 } from './silo.ts';
 import {
@@ -130,7 +126,7 @@ import {
 } from './settlement.ts';
 import { PLAYER_ORDER } from '../types.ts';
 import { ASTRONAUT } from './astronaut.ts';
-import { createStarmap, lanesFrom, MOON_LANE_TURNS, nodeName, nodeOf, peekStarmap, starmapOf } from './starmap.ts';
+import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
 
 /**
@@ -162,8 +158,8 @@ export const SPACE_AGE: Expansion = {
     + '地形只有月壤与环形山，没有城市。'
     + '左下角的地图列表可以在两张图之间切换，每张图各记各的相机。'
     + '<b>时代 5 可以修「火箭发射井」</b>（2×2、建在平原）：装一个地面单位，'
-    + `加注 ${SILO_FUEL_TURNS} 回合后点火，进入<b>地月航道</b>，${MOON_LANE_TURNS} 回合落到月面。`
-    + '（火箭弹道是固定的，和其他东西无关。）'
+    + '点一下就送进<b>你头顶的空间站</b>——每回合能发几次是井自己的属性。'
+    + '<b>没有加注这一步了</b>，也不能直飞月球：要去月球得先有一座自己的站，再靠它的推进器启航。'
     + '月面能走、能打，地形掩护与射程都按<b>月球那一份</b>算——但<b>没有胜利条件</b>，'
     + '太空的价值体现在地面上（发射井、空间站、导弹），而不是在月亮上另开一局。'
     + '<b>星图与空间站</b>：地球和月球是星图上的两个节点，中间连着航道；'
@@ -184,13 +180,12 @@ export const SPACE_AGE: Expansion = {
     '月球上不放城市——城市的产兵、升级与"城打光就输"的判定只作用于地球。',
     '<b>火箭发射井</b>：时代 5、2×2、只能建在平原，420 金。它有一个货舱，'
       + '贴着它点「装载」把一个地面单位接进来（船、飞机、建筑上不去）。',
-    '<b>先选目的地，再加注</b>：井的面板里先点一个「目的地」——'
-      + `落到月球表面要加注 ${SILO_FUEL_TURNS} 回合，投送到自己的空间站只要 1 回合`
-      + '（火箭从地面直上头顶轨道，不用走航道）。<b>改目的地会清空燃料</b>，'
-      + '否则可以先按空间站加注、再改成月球白赚两回合。',
-    `加注是<b>计时器</b>：点一下「加注燃料」开始，之后每回合 +1，满了才能点火。`
-      + '发射后燃料清零，要再飞一趟就重新加注。'
-      + '<b>进度是公开的</b>：每回合发一条战报（加注 1/3、2/3…），对手读得到你还有几回合就飞。',
+    '<b>发射只有一个目的地</b>：你头顶（同一个星图节点）的空间站。'
+      + '没有站就飞不了——火箭不是地月班车，它只是"地面到轨道"的那一段。'
+      + '<b>去月球要先建站</b>：站装上推进器之后能沿航道启航，那才是登月的路。',
+    '<b>每回合发射次数</b>：这是井自己的属性（写在 `traits` 的 `space:launchesPerTurn`，'
+      + '基础的火箭发射井是 1 次 / 回合）。用完这一回合就点不动，下回合恢复。',
+    '<b>装载数量</b>：同样是井的属性（`traits` 的 `space:hold`）；装载/卸载的动作本身复用本体那套货舱。',
     '<b>恶劣外空环境</b>：月球上<b>所有单位</b>都背着这条——护甲 ÷5（无保底，0 就是 0）、'
       + '移动力减半（保底 1）。它不是地形（和站在哪一格无关），是"进了这张图就生效"。'
       + '结果是很脆：4 甲的小兵在月面上等于没有甲，12 甲的月球基地只剩 2 甲。',
@@ -201,10 +196,9 @@ export const SPACE_AGE: Expansion = {
       + '（火箭弹道固定，不受任何加成影响）——顶栏会出现「红方 火箭 1」，双方都看得见。'
       + '在途的单位不在任何棋盘上，<b>打不到</b>：航道只计时，不是战场。'
       + '落地之后当回合不能动。',
-    '<b>井藏不住</b>：发射井一建成就会在敌方视野里点亮一整个敌方回合；'
-      + '加注期间每回合都会重新点亮（烟柱一直冒）。<b>不加注的旧井不亮</b>——'
-      + '所以"建好先放着"是一种真实的欺骗。',
-    '落地在<b>离月球中心最近的一块空地</b>，当回合不能再动。发射井与月球都不会被消耗。',
+    '<b>井藏不住</b>：发射井一建成就会在敌方视野里点亮一整个敌方回合。'
+      + '建好之后不再持续暴露——对手只能看见"那里有一座井"。',
+    '落地在空间站上<b>离中心最近的一块空甲板</b>，当回合不能再动。发射井本身不会被消耗。',
     '<b>月球定居点</b>：工程队在月面用<b>正常建造流程</b>盖（2×2、月壤平地、时代 5 起），'
       + '完工之后它就是<b>一座真正的城</b>——能产兵、能升级，但<b>不产金</b>。'
       + '<b>月面上采购的兵贵一倍</b>（按图算，地球不受影响）。'
@@ -712,12 +706,10 @@ export const SPACE_AGE: Expansion = {
       if ((unit.buildNeed ?? 0) > (unit.buildDone ?? 0)) return [];
 
       const out: UnitActionOption[] = [];
-      const st = siloStateOf(unit);
-      const dest = currentDest(state, unit);
 
       /*
-       * 发射核心舱：**不看燃料**——核心舱不需要加注。
-       * 原来是「太空战争」包里给发射井加的同一组按钮，合并进这里。
+       * 发射核心舱：**不看次数**——核心舱不算"发射一趟人"。
+       * 它是把站送上去，和运兵是两件生意，共用一个发射台而已。
        */
       for (const core of CORE_DEFS) {
         const coreCost = buildCost(state, unit.owner, core.cost);
@@ -726,82 +718,38 @@ export const SPACE_AGE: Expansion = {
           group: '空间站',
           label: core.name,
           detail: core.blurb,
-          note: `${coreCost} 金 · 免加注`,
+          note: `${coreCost} 金`,
           disabled: state.players[unit.owner].gold < coreCost,
         });
       }
-      const cap = dest?.fuel ?? SILO_FUEL_TURNS;
-      const cargo = unit.cargo ?? [];
 
       /*
-       * 先选目的地，再谈燃料：加注几回合**跟目的地走**（月球 3、空间站 1）。
-       * 以前只有月球一条路，这一步可以省；现在多了一种目的地，就得先说清楚。
+       * 发射：目的地**只有一种**（自己的空间站），所以不再有"选目的地"这一步。
+       * 加注也删了（2026-12-02 用户定），只受"每回合几次"限制。
        */
-      const here = nodeOf(state, unit);
-      if (here) {
-        // ① 落到节点表面（月球）：加注 3 回合
-        for (const { to } of lanesFrom(state, here.id)) {
-          const on = !dest?.board && dest?.node === to;
-          out.push({
-            id: `silo:dest:node:${to}`,
-            group: '目的地',
-            label: `→ ${nodeName(state, to)}表面`,
-            detail: `落到${nodeName(state, to)}的地面（加注 ${SILO_FUEL_TURNS} 回合）`,
-            note: on ? '已选中' : `${SILO_FUEL_TURNS} 回合`,
-            disabled: on,
-          });
-        }
-        /*
-         * ② 投送进自己的空间站：加注 1 回合。
-         *
-         * 两种都列：
-         *   · 站停在**本站点**（地球轨道）→ 火箭垂直上升，不用走航道；
-         *   · 站停在**航道另一头**（航行到月球轨道的站）→ 还得飞一段航道。
-         * 只列自己的站：别人的站不开门。
-         */
-        for (const rec of peekStarmap(state)?.stations ?? []) {
-          if (rec.owner !== unit.owner) continue;
-          const sameNode = rec.at === here.id;
-          const reachable = sameNode || lanesFrom(state, here.id).some((x) => x.to === rec.at);
-          if (!reachable) continue;
-          const on = dest?.board === rec.board;
-          const name = state.boards?.[rec.board]?.name ?? rec.board;
-          out.push({
-            id: `silo:dest:st:${rec.board}`,
-            group: '目的地',
-            label: `→ ${name}`,
-            detail: sameNode
-              ? '火箭垂直上升到自己的轨道站（加注 1 回合，点火即到）'
-              : `飞到${nodeName(state, rec.at)}轨道上的站（加注 1 回合 + 航道）`,
-            note: on ? '已选中' : `${SILO_FUEL_TO_STATION} 回合`,
-            disabled: on,
-          });
-        }
-      }
-
-      out.push({
-        id: 'silo:fuel',
-        group: '发射井',
-        label: '加注燃料',
-        detail: dest
-          ? `去${boardName(state, dest)}：每回合 +1，满 ${cap} 回合才能点火`
-          : '先在上面选一个目的地',
-        note: `${Math.min(cap, st.fuel)} / ${cap}`,
-        disabled: !dest || st.fuel >= cap || st.fueling,
-      });
-
+      const cargo = unit.cargo ?? [];
       const problem = launchProblem(state, unit);
+      const here = nodeOf(state, unit);
+      const board = here ? ownStationHere(state, here.id, unit.owner) : undefined;
+      const left = launchesLeft(state, unit);
       out.push({
         id: 'silo:launch',
         group: '发射井',
         label: '发射',
-        detail: cargo.length > 0
-          ? `把货舱里的「${state.unitTypes[cargo[0]!.type]?.name ?? cargo[0]!.type}」送进航道`
-          : '货舱是空的：先点「装载」接一个地面单位进来',
-        note: problem ?? '条件齐了',
+        detail: board
+          ? `把货舱里的东西送进「${state.boards?.[board]?.name ?? board}」（航程 0，点火即到）`
+          : '头顶没有自己的空间站——这一井暂时飞不了',
+        note: problem ?? `本回合还剩 ${left} 次`,
         disabled: !!problem,
       });
-
+      out.push({
+        id: 'silo:hold',
+        group: '发射井',
+        label: '货舱',
+        detail: `一共 ${holdOf(state.unitTypes[unit.type])} 格：贴着井点「装载」把地面单位接上来`,
+        note: `${cargo.length} / ${holdOf(state.unitTypes[unit.type])}`,
+        disabled: true,
+      });
       return out;
     },
 
@@ -825,25 +773,10 @@ export const SPACE_AGE: Expansion = {
         return combatUnitAction(state, unit, actionId);
       }
 
-      if (unit.type !== SILO_ID) return '这里没有发射井';
-      if (actionId === 'silo:fuel') return startFueling(state, unit);
-      if (actionId === 'silo:launch') return launchIntoLane(state, unit);
-      if (actionId.startsWith('silo:dest:node:')) {
-        return chooseDest(state, unit, {
-          node: actionId.slice('silo:dest:node:'.length),
-          fuel: SILO_FUEL_TURNS,
-        });
-      }
-      if (actionId.startsWith('silo:dest:st:')) {
-        const board = actionId.slice('silo:dest:st:'.length);
-        const rec = (peekStarmap(state)?.stations ?? []).find((r) => r.board === board);
-        if (!rec) return '找不到这座空间站';
-        return chooseDest(state, unit, { node: rec.at, board, fuel: SILO_FUEL_TO_STATION });
-      }
+      if (unit.type === SILO_ID && actionId === 'silo:launch') return launchIntoLane(state, unit);
       return `认不出这个操作：${actionId}`;
     },
 
-    // viewer 要传：给对手看的那份要裁掉"装的是谁"（见 siloLines）
     getUnitPanelLines: ({ state, unit, viewer }) => {
       if (unit.type === STATION_CORE_ID) return stationLines(state, unit);
       // 战斗舱段各有各的账（瞄着谁、舱里几个人、本回合还能不能发射）

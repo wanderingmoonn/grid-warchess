@@ -10499,9 +10499,13 @@ check('火箭发射井：属性卡写着燃料与货舱，加注/发射按钮都
       selectedTile: null,
     });
     const text = host.textContent ?? '';
-    assert.ok(text.includes('燃料 0 / 3'), `燃料进度要写在卡上，实际：${text.slice(0, 120)}`);
+    // 2026-12-02：加注删了，卡片上改成报"本回合还能发几次"
+    assert.ok(
+      text.includes('本回合还能发射 1 次'),
+      `发射次数要写在卡上，实际：${text.slice(0, 120)}`,
+    );
     assert.ok(text.includes('货舱：空'), '货舱状态要写在卡上');
-    assert.ok(host.querySelector('[data-action="silo:fuel"]'), '加注按钮不见了');
+    assert.ok(!host.querySelector('[data-action="silo:fuel"]'), '加注按钮应该已经没了');
     assert.ok(host.querySelector('[data-action="silo:launch"]'), '发射按钮不见了');
     // 没燃料、没货：发射必须是禁用的，而不是点了才说不行
     assert.equal(
