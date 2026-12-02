@@ -146,7 +146,7 @@ import {
 import { bindBoardScrollControls } from './ui/board-scroll-controls.ts';
 import { renderBoardList } from './ui/board-list.ts';
 import { bindReplayFileInput } from './ui/replay-file-input.ts';
-import { createBoardRotation } from './ui/board-rotation.ts';
+import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation.ts';
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
@@ -302,11 +302,7 @@ appEl.innerHTML = `
           </div>
         </div>
         <div class="zoom-bar" id="zoom-bar">
-          <button class="zoom-btn angle-view-toggle" data-act="board-angle" aria-pressed="false" title="切换正俯视 / 斜俯视（斜俯视下按住右键或中键可 360° 拖转视角）" hidden><span class="zoom-ico" data-ref="angle-ico">${uiIcon('flat')}</span><span data-label>正俯视</span></button>
-          <button class="zoom-btn zoom-btn-icon angle-rot-btn" data-act="board-angle-left" title="逆时针旋转 30°" aria-label="逆时针旋转 30°" hidden>↺</button>
-          <button class="zoom-btn zoom-btn-icon angle-rot-btn" data-act="board-angle-right" title="顺时针旋转 30°" aria-label="顺时针旋转 30°" hidden>↻</button>
-          <button class="zoom-btn angle-reset-btn" data-act="board-angle-reset" title="恢复斜俯视默认视角（也可双击鼠标中键）" hidden>${uiIcon('reset')}<span data-label>复位</span></button>
-          <span class="zoom-sep" aria-hidden="true"></span>
+          ${boardAngleControlsHtml()}
           <button class="zoom-btn" data-act="zoom-fit" data-ref="zoom-fit" title="让整张图回到屏幕里">${uiIcon('fit')}<span data-label>适应</span></button>
           <button class="zoom-btn zoom-btn-icon" data-act="zoom-out" title="缩小" aria-label="缩小">${uiIcon('minus')}</button>
           <button class="zoom-btn zoom-btn-icon" data-act="zoom-in" title="放大" aria-label="放大">${uiIcon('plus')}</button>
@@ -1709,13 +1705,12 @@ const boardRotation = createBoardRotation({
   boardScrollEl,
   angleHudEl,
   getBoardZoom: (): number => boardViewport.zoom,
-  getActiveBoardId: () => activeBoardId,
   getBoardSize: () => state,
   boardCamera: () => boardCamera(),
   centerBoardCamera: (center) => centerBoardCamera(center),
   fitBoard: () => fitBoard(),
   markBoardDirty: () => boardViewport.markBoardDirty(),
-  godMode,
+  allowProjection: () => activeBoardId === EARTH && !tutorial.tutorialOn(),
   clearCombatPreview,
   clearActionFeedback,
   render,
@@ -7968,7 +7963,7 @@ function godStrokePaint(x: number, y: number): void {
 function godStrokeBegin(e: PointerEvent): boolean {
   if (state.config.godMode !== true || replay) return false;
   if (godRunning || godPassing) return false;
-  if (e.pointerType === 'mouse' && e.button !== 0) return false;
+  if (e.button !== 0) return false;
   const at = cellAtPoint(boardEl, e.clientX, e.clientY);
   if (!at) return false;
 
