@@ -29,8 +29,15 @@
 import type { GameState, PlayerId, Unit, UnitTypeDef } from '../types.ts';
 import { underConstruction } from '../query.ts';
 import { markSpotlight } from '../spotlight.ts';
+import { boardIdOf } from '../board.ts';
 import { nodeOf } from './starmap.ts';
-import { cellName, landCargoOn, landingSpotOn } from './transit.ts';
+import { cellName } from './transit.ts';
+import { landingSpotOn } from './transit.ts';
+import type { DockCargo } from './station.ts';
+import { CONTAINER_IDS, isSiloType, stationDiscountOf } from './station.ts';
+import { SILO_TYPE_IDS } from './station.ts';
+
+export { isSiloType, stationDiscountOf };
 
 /** 建筑 id。写进存档，改它等于让老存档里的发射井变成一块石头 */
 export const SILO_ID = 'rocket_silo';
@@ -55,12 +62,6 @@ export function holdOf(def: UnitTypeDef | undefined): number {
   const raw = def?.traits?.[SILO_HOLD_KEY];
   if (typeof raw === 'number' && raw > 0) return Math.round(raw);
   return def?.carry?.hold?.max ?? 1;
-}
-
-/** 这座井给太空建设打几折（0 = 不打折） */
-export function stationDiscountOf(def: UnitTypeDef | undefined): number {
-  const raw = def?.traits?.[SILO_DISCOUNT_KEY];
-  return typeof raw === 'number' && raw > 0 ? raw : 0;
 }
 
 export const ROCKET_SILO: UnitTypeDef = {
@@ -92,10 +93,166 @@ export const ROCKET_SILO: UnitTypeDef = {
   traits: {
     [SILO_LAUNCHES_KEY]: 1,
     [SILO_HOLD_KEY]: 1,
-    // 时代 5 这座基础井：不参与太空建设折扣（折扣本来就是它自己提供的，见 `station.ts`）
-    [SILO_DISCOUNT_KEY]: 0,
+    /*
+     * 20%：和老的 `buildRate = 0.5 − 0.8^n` 完全等价（每座井贡献 20%，
+     * 叠加时乘 0.8 递减）。所以"每座井贡献百分比"这一改，
+     * **对只有基础井的既有对局影响为零**。
+     */
+    [SILO_DISCOUNT_KEY]: 20,
   },
 };
+
+/* ── 三款分代井（2026-12-02）──────────────────────────────────────── */
+
+export const SILO_LIGHT_ID = 'rocket_silo_light';
+export const SILO_HEAVY_ID = 'rocket_silo_heavy';
+export const SILO_ADV_ID = 'rocket_silo_advanced';
+
+/**
+ * 小型火箭发射井（时代 6、1×1、发 1 次、装 1 个）。
+ *
+ * 用户定："高级的反而占地小"——这不是笔误，高级 = 紧凑。
+ * 所以 1×1 的两款（小型 / 高级）靠**紧凑**换运力，2×2 的重型靠**占地**换货舱。
+ * 造价按"5 代那座 420 金、2×2"折算：1×1 大致是 2/3 的地皮 + 一代的技术溢价。
+ */
+export const SILO_LIGHT: UnitTypeDef = {
+  id: SILO_LIGHT_ID,
+  name: '小型火箭发射井',
+  short: '小',
+  era: 6,
+  category: 'building',
+  cost: 340,
+  buildCost: 60,
+  move: 0,
+  atk: 0,
+  armor: 8,
+  maxHp: 90,
+  range: 0,
+  vision: 3,
+  footprint: 1,
+  buildOn: ['plain'],
+  requiresPack: 'pack-contemporary',
+  carry: { hold: { max: 1 } },
+  traits: {
+    [SILO_LAUNCHES_KEY]: 1,
+    [SILO_HOLD_KEY]: 1,
+    // 1×1 的小井：便宜好造，对太空建设的贡献只有基础井的一半
+    [SILO_DISCOUNT_KEY]: 10,
+  },
+};
+
+/**
+ * 重型火箭发射井（时代 6、2×2、发 1 次、**装 5 个**）。
+ *
+ * 它换的是"一次运一支小队"，不是"运得更勤"。所以发射次数仍是 1，
+ * 货舱和造价一起放大。
+ */
+export const SILO_HEAVY: UnitTypeDef = {
+  id: SILO_HEAVY_ID,
+  name: '重型火箭发射井',
+  short: '重',
+  era: 6,
+  category: 'building',
+  cost: 760,
+  buildCost: 110,
+  move: 0,
+  atk: 0,
+  armor: 14,
+  maxHp: 180,
+  range: 0,
+  vision: 4,
+  footprint: 2,
+  buildOn: ['plain'],
+  requiresPack: 'pack-contemporary',
+  carry: { hold: { max: 5 } },
+  traits: {
+    [SILO_LAUNCHES_KEY]: 1,
+    [SILO_HOLD_KEY]: 5,
+    [SILO_DISCOUNT_KEY]: 25,
+  },
+};
+
+/**
+ * 高级火箭发射井（时代 7、1×1、**发 3 次**、装 6 个）。
+ *
+ * 一回合最多 18 个人上轨道——但这**不等于 18 个人能落地**：
+ * 到站要先塞进"容器"（核心舱 / 入舱口），而一个容器只收**一个火箭货舱**。
+ * 所以真正的运力上限是"站上有几个空容器"，井只决定"一回合能送几趟"。
+ */
+export const SILO_ADVANCED: UnitTypeDef = {
+  id: SILO_ADV_ID,
+  name: '高级火箭发射井',
+  short: '高',
+  era: 7,
+  category: 'building',
+  cost: 1150,
+  buildCost: 150,
+  move: 0,
+  atk: 0,
+  armor: 12,
+  maxHp: 130,
+  range: 0,
+  vision: 4,
+  footprint: 1,
+  buildOn: ['plain'],
+  requiresPack: 'armor-era7',
+  carry: { hold: { max: 6 } },
+  traits: {
+    [SILO_LAUNCHES_KEY]: 3,
+    [SILO_HOLD_KEY]: 6,
+    [SILO_DISCOUNT_KEY]: 30,
+  },
+};
+
+/** 所有"发射井"类建筑（凡是能把货送上轨道的都算） */
+export const ALL_SILO_IDS: readonly string[] = [
+  SILO_ID,
+  SILO_LIGHT_ID,
+  SILO_HEAVY_ID,
+  SILO_ADV_ID,
+];
+
+/**
+ * 四款井的兵种定义（兵种表里展开，工程队学习时也要用）。
+ *
+ * ⚠️ `ALL_SILO_IDS`（本文件，真值）和 `station.ts` 的 `SILO_TYPE_IDS`（折扣用的副本）
+ * 必须一致。方向不能反：`silo.ts` 依赖 `station.ts`，反过来会咬成环。
+ * 这里在加载时断言一次——两边少写一个 id，启动就红，不会静默算错折扣。
+ */
+if (ALL_SILO_IDS.join(',') !== SILO_TYPE_IDS.join(',')) {
+  throw new Error(`发射井名单不一致：silo=${ALL_SILO_IDS.join(',')} station=${SILO_TYPE_IDS.join(',')}`);
+}
+export const ALL_SILOS: readonly UnitTypeDef[] = [
+  ROCKET_SILO,
+  SILO_LIGHT,
+  SILO_HEAVY,
+  SILO_ADVANCED,
+];
+
+/* ── 到站：容器（核心舱 / 入舱口）────────────────────────────── */
+
+/** 座站上所有的容器（按从上到下、从左到右；顺序稳定，玩家看得出"先卸哪个"） */
+export function containersOn(s: GameState, board: string, owner: PlayerId): Unit[] {
+  return s.units
+    .filter((u) => u.owner === owner && boardIdOf(u) === board && CONTAINER_IDS.includes(u.type) && u.hp > 0)
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+/**
+ * 一个容器现在是不是"空的"。
+ *
+ * 判据（用户定）：**它的货舱是空的**。这里的货舱是 `custom.cargo`（入舱口那套
+ * `dockCargo` 存法），火箭货舱也往这里塞——**一个容器只收一个火箭货舱**。
+ */
+export function containerEmpty(u: Unit): boolean {
+  const raw = u.custom?.cargo;
+  return !Array.isArray(raw) || raw.length === 0;
+}
+
+/** 座站上有没有能接货的容器 */
+export function emptyContainerOn(s: GameState, board: string, owner: PlayerId): Unit | undefined {
+  return containersOn(s, board, owner).find(containerEmpty);
+}
 
 /* ── 每回合发射次数 ─────────────────────────────────────────────── */
 
@@ -118,11 +275,17 @@ function noteLaunch(s: GameState, silo: Unit): void {
 }
 
 function isSilo(s: GameState, u: Unit): boolean {
-  return u.type === SILO_ID && !!s.unitTypes[SILO_ID];
+  // 四款井都算（2026-12-02 起分代）
+  return isSiloType(u.type) && !!s.unitTypes[u.type];
 }
 
 function log(s: GameState, p: PlayerId, text: string, open = false): void {
   s.log.push({ turn: s.turn, player: p, text, open });
+}
+
+/** 容器的显示名（战报里说"停在核心舱里"比说坐标好懂） */
+function containerName(s: GameState, u: Unit): string {
+  return s.unitTypes[u.type]?.name ?? u.type;
 }
 
 /** 本站点轨道上，这一方自己的空间站（同轨道允许有多个，取第一座） */
@@ -159,7 +322,14 @@ export function launchProblem(s: GameState, silo: Unit): string | null {
    */
   const board = ownStationHere(s, here.id, silo.owner);
   if (!board) return '头顶没有自己的空间站：先发一座核心舱上去';
-  if (!landingSpotOn(s, board)) return '站里没有空位了';
+  /*
+   * 到站不是"直接放到甲板上"，而是整舱塞进一个**容器**（核心舱或入舱口）。
+   * 一个容器只收一个火箭货舱，所以真正的上限是"站上有几个空容器"——
+   * 这条在发射前就要拦住，否则玩家点完才发现火箭没地方停。
+   */
+  if (!emptyContainerOn(s, board, silo.owner)) {
+    return '站上没有空的容器（核心舱或入舱口）：先在站上腾一个出来';
+  }
   return null;
 }
 
@@ -178,15 +348,47 @@ export function launchIntoLane(s: GameState, silo: Unit): string | null {
   const board = ownStationHere(s, here.id, silo.owner)!;
   const cargo = silo.cargo ?? [];
   const name = s.boards?.[board]?.name ?? board;
-  const landed = landCargoOn(s, silo.owner, board, cargo, name);
-  if (landed.length === 0) return '站里没有空位了';
+  const box = emptyContainerOn(s, board, silo.owner)!;
+
+  /*
+   * **整舱进容器**（用户定：先按"一整个包"实现）。
+   *
+   * 存法复用入舱口那套 `custom.cargo`（一个 `DockCargo` 一个条目），
+   * 但这次**一个条目就是一整个火箭货舱**：`unit.count` 记包里有几个人。
+   * 这样「卸载」还是本体现成的那个动作，只是"卸下一个人"变成"卸下这一舱"。
+   *
+   * 为什么不是把 6 个人拆成 6 条塞进容器：那等于回到"每人占一格"，
+   * 和"一个容器只收一个火箭货舱"直接矛盾（用户原话）。
+   */
+  const pack: DockCargo = {
+    unit: {
+      // 货舱本身不是场上的单位，id 只是给界面一个抓手
+      id: `pack-${silo.id}-${s.turn}`,
+      type: silo.type,
+      owner: silo.owner,
+      x: box.x,
+      y: box.y,
+      hp: 1,
+      kills: 0,
+      moved: true,
+      acted: true,
+      board,
+      // 包里的人：原样存着（id / 境界 / 装备都在）
+      cargo: cargo.map((u) => ({ ...u })),
+    },
+    arrivedTurn: s.turn,
+    /** 这一条是一整个火箭货舱（卸的时候逐个放出来） */
+    isPack: true,
+  };
+  box.custom = { ...(box.custom ?? {}), cargo: [pack] };
 
   silo.cargo = [];
   noteLaunch(s, silo);
+  const names = cargo.map((u) => s.unitTypes[u.type]?.name ?? u.type).join('、');
   log(
     s,
     silo.owner,
-    `${landed.map((u) => s.unitTypes[u.type]?.name ?? u.type).join('、')} 乘火箭进入${name}`,
+    `火箭把一舱人（${names}）送上${name}，停在${containerName(s, box)}里等着卸货`,
     true,
   );
   return null;

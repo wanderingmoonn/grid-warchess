@@ -36,7 +36,6 @@ import { passable } from '../config.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells } from '../skill-hooks.ts';
 import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
-import { SILO_ID } from './silo.ts';
 import { SPACE_HAZARD } from './space-hazard.ts';
 import { ASTRONAUT_ID } from './astronaut.ts';
 import { registerHazardExempt } from '../hazard.ts';
@@ -60,6 +59,38 @@ export const STATION_CANNON_ID = 'station-cannon';
 export const STATION_ARMOR_ID = 'station-armor';
 export const STATION_LAUNCH_ID = 'station-launch';
 export const STATION_DOCK_ID = 'station-dock';
+
+/**
+ * 能收"一个火箭货舱"的容器（2026-12-02）：**核心舱和入舱口**。
+ *
+ * 定义在这里而不是 `silo.ts`：`station.ts` 是底座（`silo.ts` 要 import 它），
+ * 反过来 import 会咬成环。而"哪些建筑能收货"本来就是站自己的知识。
+ */
+export const CONTAINER_IDS: readonly string[] = [STATION_CORE_ID, STATION_DOCK_ID];
+
+/**
+ * 发射井类的兵种 id（`silo.ts` 里定义，这里只放一份**名单**）。
+ *
+ * 为什么名单在 `station.ts`：折扣计算要用它，而折扣在 `station.ts` 里，
+ * `silo.ts` 又 import `station.ts`——反过来 import 会咬成环。
+ * 两边的一致性由 `silo.ts` 自己断言（见那边的 `ALL_SILO_IDS` 注释）。
+ */
+export const SILO_TYPE_IDS: readonly string[] = [
+  'rocket_silo',
+  'rocket_silo_light',
+  'rocket_silo_heavy',
+  'rocket_silo_advanced',
+];
+
+export function isSiloType(id: string): boolean {
+  return SILO_TYPE_IDS.includes(id);
+}
+
+/** 这座井给太空建设打几折（0 = 不打折）。键名和 `silo.ts` 的 `SILO_DISCOUNT_KEY` 一致 */
+export function stationDiscountOf(def: UnitTypeDef | undefined): number {
+  const raw = def?.traits?.['space:stationDiscount'];
+  return typeof raw === 'number' && raw > 0 ? raw : 0;
+}
 
 /**
  * 上线测试期的**采用率折扣**：太空建设的额定价整体打七折。
@@ -261,42 +292,76 @@ export function coreDef(id: string): CoreDef | undefined {
 // ── 太空建设折扣 ─────────────────────────────────────────────────────
 
 /**
- * 火箭井的**等效数量**。
+ * 每座井按自己的贡献打折，**叠加时边际递减**（用户 2026-12-02 定）。
  *
- * 现在只有一种发射井，所以就是"建好的井有几座"。
- * 以后分型号时，这里改成"按型号加权求和"——重型井算 1.5 座、轻型算 0.5 座，
- * 下面那条曲线一个字都不用改。
+ * ── 为什么是"每座井贡献一个百分比" ──────────────────────────────────
  *
- * 为什么要判 `underConstruction`：一座还没盖完的井不该开始打折，
- * 否则"先拍三座地基"就成了刷折扣的手法。
+ * 原来是 `0.5 − 0.8^n`（n = 井的数量），所有井一视同仁、只数数量。
+ * 现在有了分代井，得让"重型井比小型井更值钱"能表达出来，于是把那条式子
+ * 展开成"每座井贡献多少"：
+ *
+ *   第 1 座贡献 20%、第 2 座 16%、第 3 座 12.8%……（每多一座乘 0.8）
+ *
+ * **数值和原来完全等价**——基础井（`space:stationDiscount = 20`）排在前面的
+ * 结果就是 0.5 − 0.8^n 那一串。所以这一改对既有对局的影响是零。
+ *
+ * ── 三条口径（用户定）────────────────────────────────────────────────
+ *
+ *   1. 每座井的贡献取它自己的 `space:stationDiscount`（百分比）；
+ *   2. 递减系数 0.8，按**贡献从大到小**排序（玩家不用算计"先盖哪座"）；
+ *   3. "没有井就贵 50%"那个常数保留。
  */
-export function siloWeight(s: GameState, player: PlayerId): number {
-  if (!s.unitTypes[SILO_ID]) return 0;
-  return s.units.filter(
-    (u) => u.owner === player && u.type === SILO_ID && (u.buildNeed ?? 0) <= (u.buildDone ?? 0),
-  ).length;
+export const DISCOUNT_ON_CONST = 0.5;
+export const DISCOUNT_DECAY = 0.8;
+
+/** 这一方所有**盖好了的**井各自贡献多少（已排序：从大到小） */
+export function siloDiscounts(s: GameState, player: PlayerId): number[] {
+  const out: number[] = [];
+  for (const u of s.units) {
+    if (u.owner !== player || !isSiloType(u.type)) continue;
+    // 还没盖完的井不该开始打折，否则"先拍三座地基"就成了刷折扣
+    if ((u.buildNeed ?? 0) > (u.buildDone ?? 0)) continue;
+    const pct = stationDiscountOf(s.unitTypes[u.type]);
+    if (pct > 0) out.push(pct / 100);
+  }
+  return out.sort((x, y) => y - x);
 }
 
 /**
  * 折扣率：正数 = 减免，负数 = 加价。
  *
- * `rate(n) = 0.5 − 0.8^n`
+ * ```
+ * rate = 0.5 − (1 − Σ 贡献_i × 0.8^(i−1))        i 从 1 开始，按贡献降序
+ * ```
  *
- *   0 座井 → −50%（贵一半）
- *   1 座   → −30%
- *   2 座   → −14%
- *   3 座   → −1.2%（差不多平价）
- *   4 座   → +9%
- *   6 座   → +24%
- *   10 座  → +39%
- *   20 座  → +48.8%
- *
- * 为什么不是线性：线性要么需要封顶（到顶之后"再盖一座井"完全没意义），
- * 要么会算出 100% 以上的免单。这条曲线**永远不到 +50%**，所以每多一座井
- * 都还有一点点回报，只是越来越小——正是想要的激励形状。
+ * 只有一种井时退化成老的 `0.5 − 0.8^n`（每座都贡献 20%），所以
+ * 既有对局的数值一分不变。
  */
 export function buildRate(s: GameState, player: PlayerId): number {
-  return 0.5 - Math.pow(0.8, siloWeight(s, player));
+  const list = siloDiscounts(s, player);
+  /*
+   * **逐项相加，不是连乘**。
+   *
+   * 老公式 `0.5 − 0.8^n` 展开之后是"第 k 座井带来 0.2 × 0.8^(k−1)"，
+   * 也就是**从 0.5 这个基准上累加**（0.5 − 0.8^n = −0.5 + Σ…）。
+   * 连乘算出来是另一条曲线（两座 −17.2% vs 老的 −14%），对不上"影响为零"。
+   *
+   * 所以：`rate = 0.5 − 1 + Σ 贡献_k`，贡献按"从大到小"排、每座再乘 0.8^(k−1)。
+   * 只有基础井（都是 20%）时，退化成 Σ 0.2×0.8^(k−1) = 1 − 0.8^n，
+   * 正好是老公式。
+   */
+  let sum = 0;
+  list.forEach((pct, i) => {
+    if (pct <= 0) return;
+    sum += pct * Math.pow(DISCOUNT_DECAY, i);
+  });
+  // 上限：永远不能把价格打到 0（`DISCOUNT_ON_CONST - 1 = -0.5` 是"最多半价"）
+  return Math.min(1, DISCOUNT_ON_CONST - 1 + sum);
+}
+
+/** "等效井数"：给规则书和面板用的近似数字（老的 `siloWeight` 的替代） */
+export function siloWeight(s: GameState, player: PlayerId): number {
+  return siloDiscounts(s, player).length;
 }
 
 /** 按折扣算出来的实际价格（至少 1 金，免得算成免费） */
@@ -1725,6 +1790,14 @@ export interface DockCargo {
   unit: Unit;
   /** 进舱那一回合：**当回合不能卸**，得在里面待一轮 */
   arrivedTurn: number;
+  /**
+   * 这一条是**一整个火箭货舱**（2026-12-02）。
+   *
+   * 普通入舱是"一个人一条"；火箭送上来的是"一舱人"，整包塞进容器，
+   * 卸的时候再一个个放出来（`unit.cargo` 里就是那几个人）。
+   * 用户定：先按"一整个包"实现——一个容器只收一个火箭货舱。
+   */
+  isPack?: boolean;
 }
 
 export function dockCargo(port: Unit): DockCargo[] {
@@ -1855,24 +1928,68 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
   return out;
 }
 
-/** 入舱口的按钮：舱里有几个能卸的人就有几个按钮 */
+/**
+ * 容器（入舱口 / 核心舱）的按钮：舱里有几条就有几个按钮。
+ *
+ * 2026-12-02 核心舱也成了容器（火箭到站就停在这里），所以这个函数
+ * 不再是"入舱口专用"。**火箭货舱**（`isPack`）单独一条：一次卸一整舱人。
+ */
 export function dockActions(s: GameState, port: Unit): UnitActionOption[] {
   const out: UnitActionOption[] = [];
   if (isRuined(s, boardIdOf(port))) return out;
   const cargo = dockCargo(port);
+  const group = s.unitTypes[port.type]?.name ?? '舱门';
   for (let i = 0; i < cargo.length; i += 1) {
     const item = cargo[i]!;
-    const name = s.unitTypes[item.unit.type]?.name ?? '单位';
     const stuck = item.arrivedTurn >= s.turn;
     const spot = freeDeckBeside(s, port);
+    if (item.isPack) {
+      /*
+       * 一整个火箭货舱：**一次全卸**（用户定：先按"一个包"实现）。
+       *
+       * 甲板放不下就不许卸——半卸会留下一个"半个货舱"，谁也算不清里面还剩谁。
+       * 所以先数一遍"包里几个人、旁边几格空"，不够就整条按钮灰掉并写明差几格。
+       */
+      const pax = item.unit.cargo ?? [];
+      const free = freeDeckCellsBeside(s, port);
+      const short = pax.length - free.length;
+      out.push({
+        id: `station:unload:${i}`,
+        group,
+        label: `卸下火箭货舱（${pax.length} 人）`,
+        detail: stuck
+          ? '刚进舱，还在固定（下一回合才能出来）'
+          : short > 0
+            ? `旁边只有 ${free.length} 格空位，还差 ${short} 格`
+            : pax.map((u) => s.unitTypes[u.type]?.name ?? u.type).join('、'),
+        note: stuck ? '等一回合' : short > 0 ? '没地方站' : '一次全卸',
+        disabled: stuck || short > 0,
+      });
+      continue;
+    }
+    const name = s.unitTypes[item.unit.type]?.name ?? '单位';
     out.push({
       id: `station:unload:${i}`,
-      group: '入舱口',
+      group,
       label: `卸下 ${name}`,
       detail: stuck ? '刚进舱，还在固定（下一回合才能出来）' : '放到隔壁的空甲板上，下来就能动',
       note: stuck ? '等一回合' : spot ? cellName(spot.x, spot.y) : '旁边没空位',
       disabled: stuck || !spot,
     });
+  }
+  return out;
+}
+
+/** 这个容器旁边所有能站人的空甲板（4 邻域，顺序稳定） */
+function freeDeckCellsBeside(s: GameState, port: Unit): Array<{ x: number; y: number }> {
+  const board = boardIdOf(port);
+  const out: Array<{ x: number; y: number }> = [];
+  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as Array<[number, number]>) {
+    const x = port.x + dx;
+    const y = port.y + dy;
+    if (tileAtOn(s, board, x, y)?.terrain !== 'deck') continue;
+    if (unitOnCell(s, board, x, y)) continue;
+    out.push({ x, y });
   }
   return out;
 }
@@ -1898,12 +2015,45 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
   }
 
   if (actionId.startsWith('station:unload:')) {
-    if (unit.type !== STATION_DOCK_ID) return '这支部队不是入舱口';
+    // 核心舱和入舱口都能卸（2026-12-02 核心舱也成了容器）
+    if (!CONTAINER_IDS.includes(unit.type)) return '这支部队不是容器';
     const idx = Number(actionId.slice('station:unload:'.length));
     const cargo = dockCargo(unit);
     const item = cargo[idx];
     if (!item) return '舱里没有这个人';
     if (item.arrivedTurn >= s.turn) return '刚进舱，这一回合还在固定';
+
+    /*
+     * 火箭货舱：**一次全卸**。放不下就整条拒绝，不留"半个货舱"。
+     * 落地的人当回合能动（货舱在地球上就已经"装好了"，到站只是一段上升）。
+     */
+    if (item.isPack) {
+      const pax = item.unit.cargo ?? [];
+      const free = freeDeckCellsBeside(s, unit);
+      if (free.length < pax.length) {
+        return `旁边只有 ${free.length} 格空甲板，装不下这 ${pax.length} 个人`;
+      }
+      const board = boardIdOf(unit);
+      const names: string[] = [];
+      pax.forEach((u, k) => {
+        const spot = free[k]!;
+        s.units.push({
+          ...u,
+          board,
+          x: spot.x,
+          y: spot.y,
+          // 落地就能动：这一舱人在发射前就已经整装待发
+          moved: false,
+          acted: false,
+        });
+        names.push(s.unitTypes[u.type]?.name ?? u.type);
+      });
+      cargo.splice(idx, 1);
+      unit.custom = { ...(unit.custom ?? {}), cargo };
+      log(s, unit.owner, `火箭货舱打开，${names.join('、')} 下到甲板`, true);
+      return null;
+    }
+
     const spot = freeDeckBeside(s, unit);
     if (!spot) return '旁边没有空的甲板，卸不下来';
 

@@ -84,8 +84,12 @@ import type { Expansion, UnitActionOption } from '../expansions.ts';
 import { MOON_BOARD, createMoonBoard, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
 import { boardIdOf } from '../board.ts';
 import {
+  ALL_SILOS,
   ROCKET_SILO,
-  SILO_ID,
+  SILO_ADVANCED,
+  SILO_HEAVY,
+  SILO_LIGHT,
+  isSiloType,
   announceBuiltSilos,
   holdOf,
   launchProblem,
@@ -140,11 +144,18 @@ import { tickTransit, transitCountOf } from './transit.ts';
  * 自动也会盖，不用回来改这里。
  */
 function teachBuilders(state: { unitTypes: Record<string, { category: string; era?: number; builds?: string[] }> }): void {
+  /*
+   * 三款分代井（2026-12-02）也走这一条：**按每座井自己的时代**逐条判，
+   * 而不是只认 5 代那座基础井。这样六代工兵自动会盖小型/重型，
+   * 七代自动会盖高级，不用回来加特例。
+   */
   for (const def of Object.values(state.unitTypes)) {
     if (def.category !== 'builder') continue;
-    if ((def.era ?? 0) < ROCKET_SILO.era) continue;
     if (!def.builds) continue;
-    if (!def.builds.includes(SILO_ID)) def.builds.push(SILO_ID);
+    for (const silo of ALL_SILOS) {
+      if ((def.era ?? 0) < (silo.era ?? 0)) continue;
+      if (!def.builds.includes(silo.id)) def.builds.push(silo.id);
+    }
   }
 }
 
@@ -183,6 +194,18 @@ export const SPACE_AGE: Expansion = {
     '<b>发射只有一个目的地</b>：你头顶（同一个星图节点）的空间站。'
       + '没有站就飞不了——火箭不是地月班车，它只是"地面到轨道"的那一段。'
       + '<b>去月球要先建站</b>：站装上推进器之后能沿航道启航，那才是登月的路。',
+    '<b>四种发射井</b>：'
+      + '时代 5「火箭发射井」（2×2、发 1 次、装 1）；'
+      + '时代 6「小型火箭发射井」（<b>1×1</b>、发 1 次、装 1）与'
+      + '「重型火箭发射井」（2×2、发 1 次、<b>装 5</b>）；'
+      + '时代 7<b>「高级火箭发射井」（1×1、发 3 次、装 6）</b>。'
+      + '<b>高级的反而占地小</b>——高级靠紧凑换运力，重型靠占地换货舱。'
+      + '每座井的发射次数、装载量、太空建设折扣都写在它自己的属性里，<b>各算各的</b>。',
+    '<b>到站要先卸货</b>：火箭不是把人放到甲板上，而是<b>整舱停进一个容器</b>——'
+      + '核心舱或入舱口。<b>一个容器只收一个火箭货舱</b>，所以能送多少人由'
+      + '"站上有几个空容器"决定，不是由井装多少决定。'
+      + '停在容器里的货舱要在它的面板上点「卸下火箭货舱」，一次全卸；'
+      + '甲板放不下就不许卸。没卸掉之前，下一趟火箭飞不进来。',
     '<b>每回合发射次数</b>：这是井自己的属性（写在 `traits` 的 `space:launchesPerTurn`，'
       + '基础的火箭发射井是 1 次 / 回合）。用完这一回合就点不动，下回合恢复。',
     '<b>装载数量</b>：同样是井的属性（`traits` 的 `space:hold`）；装载/卸载的动作本身复用本体那套货舱。',
@@ -231,8 +254,9 @@ export const SPACE_AGE: Expansion = {
       + '<b>它一回合能盖好几座，而且够得到本站任意一块甲板</b>；'
       + '站上的建设<b>不需要工程队、不需要运输</b>，钱到位就长。',
     '<b>太空建设折扣</b>：地球上每多一座发射井，站上建设就更便宜一点——'
-      + '但<b>收益递减</b>：没有井时比额定贵 50%，一座井时贵 30%，两座贵 14%，'
-      + '三座基本平价，之后才开始便宜，永远到不了半价。'
+      + '每座井贡献自己那份（基础井 20%、小型 10%、重型 25%、高级 30%），'
+      + '叠加时按贡献从大到小、每多一座乘 0.8 递减。'
+      + '没有井时比额定贵 50%；三座基础井基本平价，之后才开始便宜，永远到不了半价。'
       + '所以"多盖井"和"多建站"是同一条投资曲线上的两段。',
     '<b>舱段与能量</b>：空间站有一条<b>自己的能量账</b>（不是地球上的电网）：'
       + `核心舱自带 ${CORE_POWER} 电，每块「太阳能舱」+${SOLAR_POWER}，`
@@ -320,6 +344,9 @@ export const SPACE_AGE: Expansion = {
    */
   units: [
     ROCKET_SILO,
+    SILO_LIGHT,
+    SILO_HEAVY,
+    SILO_ADVANCED,
     ASTRONAUT,
     ...ALL_MISSILES,
     MISSILE_SILO,
@@ -695,13 +722,25 @@ export const SPACE_AGE: Expansion = {
             confirm: '拆除之后这座站会立刻变成废墟，N 个回合后彻底消失（连同上面的人）。确定？',
           });
         }
-        return out;
+        /*
+         * 核心舱**也是容器**（火箭到站停在这里）：启航/拆除那几个按钮之外，
+         * 还要多出「卸下火箭货舱」。所以这里把 `dockActions` 并进来，
+         * 而不是 return `out` —— 否则那条分支永远走不到。
+         */
+        return [...out, ...dockActions(state, unit)];
       }
       if (unit.type === STATION_CANNON_ID) return cannonActions(state, unit);
       if (unit.type === STATION_LAUNCH_ID) return launchActions(state, unit);
-      if (unit.type === STATION_DOCK_ID) return dockActions(state, unit);
+      /*
+       * 核心舱和入舱口都是**容器**（火箭到站停在这里），都要有「卸下火箭货舱」。
+       * 核心舱自己那两个技能（扩建 / 观测）在 `skills` 里，不冲突——
+       * 这里是"单位动作"，和技能是两套按钮。
+       */
+      if (unit.type === STATION_DOCK_ID || unit.type === STATION_CORE_ID) {
+        return dockActions(state, unit);
+      }
 
-      if (unit.type !== SILO_ID) return [];
+      if (!isSiloType(unit.type)) return [];
       // 还没盖完（有几座建筑是"工地"状态）：按钮一律不给
       if ((unit.buildNeed ?? 0) > (unit.buildDone ?? 0)) return [];
 
@@ -773,7 +812,7 @@ export const SPACE_AGE: Expansion = {
         return combatUnitAction(state, unit, actionId);
       }
 
-      if (unit.type === SILO_ID && actionId === 'silo:launch') return launchIntoLane(state, unit);
+      if (isSiloType(unit.type) && actionId === 'silo:launch') return launchIntoLane(state, unit);
       return `认不出这个操作：${actionId}`;
     },
 

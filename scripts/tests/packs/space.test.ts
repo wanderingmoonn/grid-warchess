@@ -41,7 +41,14 @@ import { activeExpansions } from '../../../src/core/expansions.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
-import { SILO_ID, launchesOf, siloLines } from '../../../src/core/space/silo.ts';
+import {
+  SILO_ADV_ID,
+  SILO_HEAVY_ID,
+  SILO_ID,
+  SILO_LIGHT_ID,
+  launchesOf,
+  siloLines,
+} from '../../../src/core/space/silo.ts';
 import { MOON_LANE, MOON_LANE_TURNS } from '../../../src/core/space/starmap.ts';
 import {
   STATION_CORE_ID,
@@ -220,18 +227,48 @@ test('发射井：装一个单位、一炮送上头顶的空间站，每回合 1
   assert.equal((siloOf(cur)!.cargo ?? []).length, 0, '货舱空了');
   assert.equal((cur.transit ?? []).length, 0, '同节点投送不走航道');
 
-  const landed = cur.units.find((u) => u.id === pax.id);
-  assert.ok(landed, '人该在场上（同一支兵，不是新造的）');
-  assert.equal(boardIdOf(landed), cur.starmap!.stations[0]!.board, '它现在在站里');
-  assert.ok(siloOf(cur), '发射井不会被消耗');
-
-  // 每回合 1 次：这一回合再发一次要被拦
+  /*
+   * 每回合 1 次：**趁这一回合还没过**再发一次，要被拦。
+   * （过了回合 `s.turn` 就变了，次数按新回合重新算 —— 那时报的会是"货舱空"。）
+   */
   const again = run({ type: 'UNIT_ACTION', unitId: siloOf(cur)!.id, actionId: 'silo:launch' });
   assert.equal(again.ok, false, '一回合只发一次');
   assert.ok(
     !again.ok && again.reason.includes('发射过'),
     `理由要说清次数：${!again.ok ? again.reason : ''}`,
   );
+
+  /*
+   * 到站**不再直接落地**（2026-12-02）：整舱塞进一个容器（核心舱 / 入舱口），
+   * 要点「卸载」才把人放出来。所以这里人还不在 `s.units` 里。
+   */
+  assert.equal(cur.units.some((u) => u.id === pax.id), false, '人还没下舱（在容器里）');
+  const box = cur.units.find((u) => u.type === 'station-core')!;
+  const pack = (box.custom?.cargo as Array<{ isPack?: boolean; unit: Unit }> | undefined) ?? [];
+  assert.equal(pack.length, 1, '容器里停着一整个火箭货舱');
+  assert.equal(pack[0]!.isPack, true, '它是一个"包"');
+  assert.equal(pack[0]!.unit.cargo?.[0]?.id, pax.id, '包里就是刚才那个人');
+
+  /*
+   * 注意：下面全部走 `run`（它会把 `cur` 更新成新状态）。
+   * 直接调 `applyAction` 而不接返回值的话，`cur` 还停在发射那一刻——
+   * 后面读到的全是旧局面。
+   */
+  const boxId = box.id;
+  const tooEarly = run({ type: 'UNIT_ACTION', unitId: boxId, actionId: 'station:unload:0' });
+  assert.equal(tooEarly.ok, false, '刚进舱这一回合卸不下来');
+
+  // 过一轮再卸：人就落到甲板上了
+  run({ type: 'END_TURN' });
+  run({ type: 'END_TURN' });
+  const unload = run({ type: 'UNIT_ACTION', unitId: boxId, actionId: 'station:unload:0' });
+  assert.ok(unload.ok, unload.ok ? '' : unload.reason);
+  const landed = cur.units.find((u) => u.id === pax.id);
+  assert.ok(landed, '卸完之后人该在场上');
+  assert.equal(boardIdOf(landed!), cur.starmap!.stations[0]!.board, '它在站里');
+  assert.ok(siloOf(cur), '发射井不会被消耗');
+
+
 });
 
 test('视图裁到某一张图：地球上不画月球上的东西', () => {
@@ -749,14 +786,73 @@ test('太空建设折扣：井越多越便宜，但每一座的收益都在变�
     delete x.buildDone;
   }
   assert.equal(siloWeight(s, 'A'), 2, '两座都算在役');
-  const r0 = 0.5 - Math.pow(0.8, 0);
-  const r1 = 0.5 - Math.pow(0.8, 1);
+  /*
+   * 2026-12-02 改法：每座井贡献自己的百分比、叠加递减 0.8。
+   * 基础井的百分比是 20%，所以**只有基础井时和老公式 `0.5 − 0.8^n` 完全等价**——
+   * 这条正好守住"这一改对既有对局影响为零"。
+   */
+  const r1 = buildRate(s, 'A');
   const r2 = buildRate(s, 'A');
-  const r3 = 0.5 - Math.pow(0.8, 3);
-  assert.ok(r2 > r1, '多一座井就更便宜');
-  assert.ok(r2 - r1 > r3 - r2, '每多一座井的收益必须递减');
-  assert.ok(r3 < 0.5, '永远到不了 +50%');
-  assert.ok(r0 + r3 < 1, '折扣率本身永远小于 1，所以不会出现"半价以下"');
+  assert.equal(r2.toFixed(6), (0.5 - Math.pow(0.8, 2)).toFixed(6), '两座基础井 = 老公式');
+  assert.ok(r1 > -0.5, '两座井比没井时好得多');
+
+  // 收益递减：第三座带来的增幅小于第二座带来的增幅
+  const one = (() => {
+    const t = structuredClone(s);
+    t.units = t.units.filter((u) => u.id !== b2.id);
+    return buildRate(t, 'A');
+  })();
+  const three = (() => {
+    const t = structuredClone(s);
+    const c = place2(t, 'A', SILO_ID, 12, 12);
+    delete c.buildNeed;
+    delete c.buildDone;
+    return buildRate(t, 'A');
+  })();
+  assert.ok(three > r2 && r2 > one, '井越多越便宜');
+  assert.ok(r2 - one > three - r2, '每多一座井的收益必须递减');
+  assert.ok(three < 0.5, '永远到不了 +50%');
+});
+
+test('太空建设折扣：高级井的贡献比小型井大（按贡献从大到小递减）', () => {
+  /*
+   * 用户定：每座井给自己那个百分比，叠加时按**贡献从大到小**排、乘 0.8 递减。
+   * 所以"一座高级井（30%）+ 一座小型井（10%）"和"反过来摆"结果必须一样，
+   * 而且比"两座小型井"便宜。
+   */
+  const s = fresh({ expansionIds: ['space-age', 'pack-contemporary', 'armor-era7'], startEra: 7 });
+  flatten(s, 'plain');
+  s.current = 'A';
+
+  const add = (typeId: string, x: number, y: number): void => {
+    const u = place2(s, 'A', typeId, x, y);
+    delete u.buildNeed;
+    delete u.buildDone;
+  };
+
+  add(SILO_ADV_ID, 4, 4);
+  const oneAdv = buildRate(s, 'A');
+  add(SILO_LIGHT_ID, 8, 8);
+  const advPlusLight = buildRate(s, 'A');
+
+  // 顺序无关：把两座的坐标换一下，结果必须一样
+  const swapped = structuredClone(s);
+  const adv = swapped.units.find((u) => u.type === SILO_ADV_ID)!;
+  const light = swapped.units.find((u) => u.type === SILO_LIGHT_ID)!;
+  [adv.x, light.x] = [light.x, adv.x];
+  assert.equal(buildRate(swapped, 'A').toFixed(6), advPlusLight.toFixed(6), '和摆放顺序无关');
+
+  // 高级井 30% 比基础的 20% 更有价值
+  const base = structuredClone(s);
+  base.units = base.units.filter((u) => u.type !== SILO_ADV_ID);
+  const onlyLight = buildRate(base, 'A');
+  assert.ok(oneAdv > onlyLight, '一座高级井比一座小型井便宜');
+
+  // 两座小型井 vs 高级 + 小型：后者更强（30 + 10×0.8 明显大于 10 + 10×0.8）
+  const twoLight = structuredClone(s);
+  twoLight.units = twoLight.units.filter((u) => u.type !== SILO_ADV_ID);
+  place2(twoLight, 'A', SILO_LIGHT_ID, 12, 12);
+  assert.ok(advPlusLight > buildRate(twoLight, 'A'), '高级井 + 小型井 > 两座小型井');
 });
 
 test('扩建：选一格相邻虚空铺成甲板，不相邻的铺不了', () => {
@@ -1275,11 +1371,14 @@ test('火箭投放：装满货、点一下就进站（没有加注这一步）',
   const rec = cur.starmap!.stations[0]!;
   const go = applyAction(cur, { type: 'UNIT_ACTION', unitId: silo.id, actionId: 'silo:launch' });
   assert.ok(go.ok, go.ok ? '' : go.reason);
-  const landed = go.state.units.find((u) => u.id === 'pax1');
-  assert.ok(landed, '人应该在站里');
-  assert.equal(boardIdOf(landed!), rec.board, '落在站棋盘上');
   assert.equal((go.state.transit ?? []).length, 0, '同节点不走航道，天上不该有火箭');
-  assert.equal(landed!.acted, true, '落地当回合不能动');
+  // 2026-12-02：到站先进容器，要卸载才落地
+  assert.equal(go.state.units.some((u) => u.id === 'pax1'), false, '先装在容器里');
+  const core = go.state.units.find((u) => u.type === 'station-core')!;
+  const pack = (core.custom?.cargo as Array<{ isPack?: boolean; unit: Unit }> | undefined) ?? [];
+  assert.equal(pack[0]?.isPack, true, '一整个火箭货舱停在核心舱里');
+  assert.equal(pack[0]?.unit.cargo?.[0]?.id, 'pax1', '包里就是那个航天员');
+  assert.equal(boardIdOf(core), rec.board, '核心舱在这座站上');
 });
 
 test('站名：同轨道两座站编号不同，并且可以改名', () => {
