@@ -14744,6 +14744,87 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
 });
 
+test('图级 custom 沙盒：扩展自己的字段存得住、核心不读它', () => {
+  /*
+   * 2026-12-03 第二批步 1。
+   *
+   * 三条要钉住：
+   *   ① 存读一趟之后 `custom` 一格不差（这是它存在的唯一理由）；
+   *   ② 缺省是 `undefined`，不等于空对象——扩展靠"有没有这个键"判断
+   *      "这个包在不在/这条规则生效没"，`{}` 和 `undefined` 混起来会出错；
+   *   ③ **核心代码里没有一处读 `custom` 的键**（扫源码，见下面）。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  const moon = s.boards!.moon!;
+  assert.equal(moon.custom, undefined, '缺省是 undefined，不是 {}');
+
+  // ① 存读一趟
+  const withCustom = {
+    ...s,
+    boards: {
+      ...s.boards,
+      moon: {
+        ...moon,
+        custom: {
+          'cultivation:shadowDamage': 6,
+          'dark-turmoil:corruption': { level: 2, spread: 0.5 },
+          'test:nested': [1, 2, { deep: true }],
+        },
+      },
+    },
+  };
+  const back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(withCustom))));
+  assert.ok(back, '存档读得回来');
+  assert.deepEqual(
+    back!.boards!.moon!.custom,
+    {
+      'cultivation:shadowDamage': 6,
+      'dark-turmoil:corruption': { level: 2, spread: 0.5 },
+      'test:nested': [1, 2, { deep: true }],
+    },
+    'custom 原样带回来（含嵌套对象和数组）',
+  );
+
+  // ② 没有 custom 的图读回来还是 undefined
+  assert.equal(back!.boards!.earth, undefined, '地球本来就不在 boards 里');
+  const noCustom = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(fresh({ expansionIds: ['space-age'] })))));
+  assert.equal(noCustom!.boards!.moon!.custom, undefined, '没写 custom 的图读回来还是 undefined');
+
+  /*
+   * ③ 核心不读 custom：扫核心目录的源码，除了类型定义和注释，
+   *    `custom` 只该出现在"透传"的地方（展开对象时它自然跟着走）。
+   *    真出现 `xxx.custom[...]` / `xxx.custom.某个键` 就是有人在读它。
+   */
+  const coreFiles: string[] = [];
+  (function walk(dir: string): void {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.ts')) coreFiles.push(p);
+    }
+  })('src/core');
+
+  /*
+   * 只认"图上的 custom"：`b.custom` / `board.custom` / `moon.custom` 这类。
+   * **`u.custom` / `unit.custom` 是另一回事**——那是单位实例的沙盒，
+   * 修真包本来就在读写它（修为、境界），不在本步的管辖范围内。
+   */
+  const offenders: string[] = [];
+  for (const f of coreFiles) {
+    if (f.includes('/cultivation/')) continue; // 修真包读写 Unit.custom 是既成事实
+    const src = readFileSync(f, 'utf8');
+    for (const [i, line] of src.split('\n').entries()) {
+      const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
+      // 图侧常见的变量名：b / board / mb / sb / 或者直接 boards[x].custom
+      const readingBoardCustom =
+        /\b(b|board|mb|sb|spec|planet)\s*\.\s*custom\s*[\[.]/.test(code) ||
+        /boards?\s*(\[[^\]]*\]|\.[A-Za-z_$]+)\s*\.\s*custom\s*[\[.]/.test(code);
+      if (readingBoardCustom) offenders.push(`${f}:${i + 1}  ${line.trim().slice(0, 70)}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `核心不该读图上的 custom：\n${offenders.join('\n')}`);
+});
+
 test('扩展能声明自己的星球：加了就出现，不加就一格都没有', () => {
   /*
    * 2026-12-03 步 8 的验收：**造一个最小的测试扩展**，让它声明一颗星球，
