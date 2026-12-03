@@ -16,6 +16,7 @@ import { deckCarryOf, describeAllow, holdOf } from './carry.ts';
 import { isProducer, produceEveryTurns, produceOf } from './produce.ts';
 import { resourceShort } from './resources.ts';
 import { ELEMENT_NAME } from './types.ts';
+import { TERRAIN_DEFS, type TerrainDef } from './terrain-defs.ts';
 import type { Element, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
 
 export interface TerrainInfo {
@@ -28,122 +29,75 @@ export interface TerrainInfo {
   note: string;
 }
 
-export const TERRAIN_INFO: Record<Terrain, TerrainInfo> = {
-  shadow: {
-    name: '阴影乱流',
-    cost: '2 移动力',
-    defense: '无加成',
-    note: '世界阴面唯一的地貌：站上去每回合被撕掉一段血。',
-  },
-  plain: {
-    name: '平原',
-    cost: '1 移动力',
-    defense: '无加成',
-    note: '地形开阔，没有掩护。',
-  },
-  forest: {
-    name: '森林',
-    cost: '2 移动力',
-    defense: '护甲 +2',
-    note: '树木丛生。',
-  },
-  hill: {
-    name: '丘陵',
-    cost: '2 移动力',
-    defense: '护甲 +3',
-    note: '崎岖不平，难以通行。',
-  },
-  regolith: {
-    name: '月壤',
-    cost: '1 移动力',
-    defense: '无加成',
-    note: '月球表面最常见的地形，开阔、没有掩护。',
-  },
-  crater: {
-    name: '环形山',
-    cost: '2 移动力',
-    defense: '护甲 +2',
-    note: '坑缘的碎石坡，能挡一点，但要爬上去。',
-  },
-  void: {
-    name: '虚空',
-    cost: '不可通行',
-    defense: '—',
-    note: '空间站里还没铺出来的地方。花资源把它铺成甲板，站才长得大。',
-  },
-  deck: {
-    name: '甲板',
-    cost: '1 移动力',
-    defense: '无掩护',
-    note: '空间站铺好的地板。舱段和人都站在这里。',
-  },
-  wreck: {
-    name: '破损舱段',
-    cost: '2 移动力',
-    defense: '无掩护',
-    note: '被机械臂剪烂的甲板。还能走人、还能从旁边接着铺，但站不住建筑；修复要走「扩建甲板」。',
-  },
-  water: {
-    name: '水域',
-    cost: '不可通行',
-    defense: '无加成',
-    note: `相邻的经济单位或经济建筑会额外产出 ${CONFIG.riverTradeBonus} 金。`,
-  },
-  deep: {
-    name: '深水',
-    cost: '船 1 移动力 / 陆军不可通行',
-    defense: '无加成',
-    note: '外海，难以架桥。',
-  },
-  bridge: {
-    name: '桥',
-    cost: '1 移动力',
-    defense: '无加成',
-    note: '架在水面上的建筑，供友军通行。',
-  },
-  mountain: {
-    name: '高山',
-    cost: '不可通行',
-    defense: '—',
-    note: '连成脉的天险，任何单位都翻不过去，只能绕。',
-  },
-  city: {
-    name: '城市',
-    cost: '1 移动力',
-    defense: '护甲 +3',
-    note: '可产兵、可升级时代。耐久打空才会易主，攻陷时城内守军一起损失。',
-  },
-  plateau: {
-    name: '台地',
-    cost: '2 移动力（爬坡另计）',
-    defense: '护甲 +3',
-    note: '高处的平原。',
-  },
-  valley: {
-    name: '谷地',
-    cost: '1 移动力',
-    defense: '护甲 +2',
-    note: '更低的平原。',
-  },
-  marsh: {
-    name: '沼泽',
-    cost: '2 移动力（走出去 +1）',
-    defense: '无加成',
-    note: '与平原同高，但烂泥拖脚：进去 2 点，**从沼泽里走出去还要再多 1 点**——进来容易出去难。芦苇高过人头，视野 -1，也没有任何掩护。',
-  },
-  dune: {
-    name: '沙丘',
-    cost: '2 移动力',
-    defense: '护甲 +1',
-    note: '比平原高 1 层。沙脊上射程 +1、视野 +1（看得远、也看得清），但几乎没有掩护——沙地上站谁谁明显。',
-  },
-  shallow: {
-    name: '浅流',
-    cost: '2 移动力（陆军可涉水）',
-    defense: '护甲 -1',
-    note: '水深刚过脚踝的漫水滩。',
-  },
-};
+/**
+ * 地形说明（悬停 / 规则书用）。
+ *
+ * 2026-12-03：名字和"一句话说明"来自 `core/terrain-defs.ts`（每种地形一条记录），
+ * 这里只负责把数字翻成人话——消耗和防御的措辞要看具体数值，
+ * 而且水域那条还要带上"河边经济"的额外说明，纯数据表里放不下。
+ */
+export const TERRAIN_INFO: Record<Terrain, TerrainInfo> = (() => {
+  const out = {} as Record<Terrain, TerrainInfo>;
+  for (const d of Object.values(TERRAIN_DEFS)) out[d.id] = terrainInfoOf(d);
+  return out;
+})();
+
+function costText(d: { cost: number }): string {
+  return d.cost >= 99 ? '不可通行' : `${d.cost} 移动力`;
+}
+
+function defenseText(d: { def: number }): string {
+  if (d.def === 0) return '无加成';
+  return `护甲 ${d.def > 0 ? '+' : ''}${d.def}`;
+}
+
+/**
+ * "这格站不上去"的地形，防御栏写破折号而不是"无加成"。
+ *
+ * 判据是消耗 99（不可通行）——防御加成对它们是**没有意义**的，
+ * 而"无加成"会让人以为"站在上面不加防御"，两者不是一回事。
+ */
+function defenseOrDash(d: TerrainDef): string {
+  return d.cost >= 99 ? '—' : defenseText(d);
+}
+
+function terrainInfoOf(d: TerrainDef): TerrainInfo {
+  /*
+   * 少数几种的措辞要看具体规则，不是"消耗 + 防御"两句话能说完的。
+   * 这些特例都留在这里，数据表（`terrain-defs.ts`）只放"这种地形是什么"。
+   */
+  switch (d.id) {
+    case 'deep':
+      return { name: d.name, cost: '船 1 移动力 / 陆军不可通行', defense: '无加成', note: d.note };
+    case 'mountain':
+    case 'void':
+      return { name: d.name, cost: '不可通行', defense: '—', note: d.note };
+    case 'water':
+      return {
+        name: d.name,
+        cost: '不可通行',
+        defense: '无加成',
+        note: `相邻的经济单位或经济建筑会额外产出 ${CONFIG.riverTradeBonus} 金。`,
+      };
+    case 'marsh':
+      return {
+        name: d.name,
+        cost: '2 移动力（走出去 +1）',
+        defense: '无加成',
+        note: d.note,
+      };
+    case 'shallow':
+      return { name: d.name, cost: '2 移动力（陆军可涉水）', defense: defenseText(d), note: d.note };
+    case 'plateau':
+      return { name: d.name, cost: '2 移动力（爬坡另计）', defense: defenseText(d), note: d.note };
+    case 'deck':
+    case 'wreck':
+      /* 空间站的两种地面：没遮没挡，措辞是"无掩护"而不是"无加成" */
+      return { name: d.name, cost: costText(d), defense: '无掩护', note: d.note };
+    default:
+      return { name: d.name, cost: costText(d), defense: defenseOrDash(d), note: d.note };
+  }
+}
 
 /**
  * 一个单位的特殊之处，翻成人话。

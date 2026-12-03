@@ -29,38 +29,18 @@ import {
 } from './fixed-maps.ts';
 import { surfaceTerrain } from './bridges.ts';
 import { terrainCharOf } from './mapgen.ts';
-import type { ExtraSeat, GameState } from './types.ts';
+import type { ExtraSeat, GameState, Terrain } from './types.ts';
+import { TERRAIN_DEFS } from './terrain-defs.ts';
 
 /**
- * "扩展地形"：地图生成器只有在开对应扩展时才会画出来的那几种。
+ * "非本体地形"：不归核心、但规则层照样支持的那几种。
  *
- * 收进地图**没有问题**（规则层无条件支持），但要提醒作者一句：
- * 别人的对局里不会自然生成它们，看到这张图时会有点意外。
+ * 收进地图**没有问题**（规则层无条件支持），但要提醒作者一句：别人的对局里
+ * 不一定能自然生成它们。名单不再手抄——问 `terrain-defs.ts` 里的归属，
+ * 2026-12-03 之前这里是第二份表，跟地形定义迟早对不上。
  */
-const EXPANSION_TERRAINS: ReadonlySet<string> = new Set([
-  'plateau',
-  'valley',
-  'marsh',
-  'dune',
-  'shallow',
-  'deep',
-  'shadow',
-]);
-
-const TERRAIN_NAME: Record<string, string> = {
-  plain: '平原',
-  forest: '森林',
-  hill: '丘陵',
-  water: '水域',
-  mountain: '高山',
-  bridge: '桥',
-  plateau: '台地',
-  valley: '谷地',
-  marsh: '沼泽',
-  dune: '沙丘',
-  shallow: '浅流',
-  deep: '深水',
-};
+const isForeignTerrain = (t: string): boolean =>
+  TERRAIN_DEFS[t as Terrain] !== undefined && TERRAIN_DEFS[t as Terrain]!.owner !== 'core';
 
 export interface MapExportResult {
   ok: boolean;
@@ -112,7 +92,7 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
         continue;
       }
       line += terrainCharOf(t);
-      if (EXPANSION_TERRAINS.has(t)) extras.set(t, (extras.get(t) ?? 0) + 1);
+      if (isForeignTerrain(t)) extras.set(t, (extras.get(t) ?? 0) + 1);
       // 老存档里可能还留着已删除的地形（lava / volcano），导出会按平原算：
       // 不报错，但要说一句，别让作者以为图坏了
       if (t !== 'plain' && terrainCharOf(t) === '.') unknown.add(t);
@@ -142,7 +122,7 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   if (extras.size > 0) {
     parts.push(
       `用了扩展地形：${[...extras.entries()]
-        .map(([t, n]) => `${TERRAIN_NAME[t] ?? t} ${n} 格`)
+        .map(([t, n]) => `${TERRAIN_DEFS[t as Terrain]?.name ?? t} ${n} 格`)
         .join('、')}（没开对应扩展的对局里它们照样是这些地形，只是不会自然生成）`,
     );
   }

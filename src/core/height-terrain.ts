@@ -33,6 +33,7 @@
  */
 
 import type { Terrain } from './types.ts';
+import { terrainDefView } from './terrain-defs.ts';
 import { buildContour, HEIGHT_MAP_TERRAIN } from './height-mapgen.ts';
 export { HEIGHT_MAP_TERRAIN };
 
@@ -65,32 +66,7 @@ function airborne(s: { unitTypes: Record<string, { layer?: string; flight?: bool
  * 浅流、水域、深水都是 0：水面和陆地基准面齐平，真正的落差来自岸线而不是水深
  * （水文上的深浅由"能不能过、大舰会不会搁浅"表达，那是另一条规则）。
  */
-export const TERRAIN_HEIGHT: Record<Terrain, number> = {
-  water: 0,
-  // 阴影乱流是平的一片（阴面没有任何起伏）
-  shadow: 0,
-  deep: 0,
-  shallow: 0,
-  valley: -1,
-  marsh: -1,
-  plain: 0,
-  forest: 0,
-  city: 0,
-  bridge: 0,
-  hill: 1,
-  dune: 1,
-  // 月球：月壤就是基准面，环形山的坑缘比它高一档
-  regolith: 0,
-  crater: 1,
-  plateau: 2,
-  // 天险：任何单位都上不去，用无穷大表示"不参与算账"
-  mountain: Number.POSITIVE_INFINITY,
-  // 空间站：没有高度概念
-  void: 0,
-  deck: 0,
-  wreck: 0,
-};
-
+export const TERRAIN_HEIGHT: Record<Terrain, number> = terrainDefView('height');
 /**
  * 视野 = 高度层数（森林额外 −1，树冠把天遮了一半）。
  *
@@ -98,36 +74,7 @@ export const TERRAIN_HEIGHT: Record<Terrain, number> = {
  * （差 2 层以上 ±1），丘陵/台地/沙丘以前那点"制高点 +1"现在由高度自然表达，
  * 再单独挂一份静态修正就是同一件事算两次。视野留着，因为森林挡视线是高度算不出来的。
  */
-export const TERRAIN_VISION_MOD: Record<Terrain, number> = {
-  // 水面上没有遮挡，也没有制高点
-  water: 0,
-  // 阴面没有遮挡
-  shadow: 0,
-  deep: 0,
-  shallow: 0,
-  // 洼地：被两侧坡挡住
-  valley: -1,
-  marsh: -1,
-  // 基准面。森林是唯一"高度 0 但挡视线"的：树冠
-  plain: 0,
-  forest: -1,
-  city: 0,
-  bridge: 0,
-  // 高处看得远
-  hill: 1,
-  dune: 1,
-  // 月壤平坦、环形山坑缘不算制高点（站在坑里和坑外差不多）
-  regolith: 0,
-  crater: 0,
-  plateau: 2,
-  // 站不上去，写 0 只是为了让表完整
-  mountain: 0,
-  // 空间站：站内一马平川，视野不额外加减
-  void: 0,
-  deck: 0,
-  wreck: 0,
-};
-
+export const TERRAIN_VISION_MOD: Record<Terrain, number> = terrainDefView('vision');
 /**
  * 每往上一层多花多少移动力。
  *

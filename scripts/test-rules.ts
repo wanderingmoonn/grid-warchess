@@ -445,6 +445,7 @@ import {
 } from '../src/core/cultivation-packs.ts';
 
 import { test, stats } from './tests/support.ts';
+import { TERRAIN_DEFS } from '../src/core/terrain-defs.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
@@ -14650,6 +14651,59 @@ test('地貌选项：等高线五种常驻，不再跟着任何扩展开关走',
   );
 });
 
+test('地形定义：每种地形一条记录，没有"填不出来只能填 0"的字段', () => {
+  /*
+   * 2026-12-03 步 2：地形从"九张手写全量表"收成"一条记录"。
+   *
+   * 这条守的是**记录的完整性**——加一种地形就得填满它，而不是像以前那样
+   * 在九张表里各补一行、或者干脆写个 0 占位（"月壤 0，填 0 只是为了表完整"）。
+   */
+  const all = Object.keys(TERRAIN_DEFS) as Terrain[];
+  assert.ok(all.length >= 19, `地形定义只有 ${all.length} 条，至少该有 19 条`);
+
+  for (const t of all) {
+    const d = TERRAIN_DEFS[t];
+    assert.equal(d.id, t, `${t} 的记录 id 对不上`);
+    assert.ok(d.name && d.name.length > 0, `${t} 没有中文名`);
+    assert.ok(d.note && d.note.length > 4, `${t} 没有像样的说明`);
+    assert.ok(d.char.length === 1, `${t} 的地图字符不是单个字符（${d.char}）`);
+    // 防御、高度、视野可以是 0（那是真实取值），但**必须是数字**，不能缺字段
+    for (const k of ['cost', 'def', 'height', 'vision'] as const) {
+      assert.equal(typeof d[k], 'number', `${t} 的 ${k} 不是数字`);
+      assert.ok(!Number.isNaN(d[k]), `${t} 的 ${k} 是 NaN`);
+    }
+    assert.ok(d.boards.length > 0, `${t} 没说能出现在哪类图上`);
+  }
+
+  // 角色分工：核心 12 种（7 本体 + 5 从地形高差并进来的），其余归各自的包
+  const core = all.filter((t) => TERRAIN_DEFS[t].owner === 'core');
+  assert.equal(core.length, 12, `核心地形应该是 12 种，实际 ${core.length}`);
+  for (const t of ['regolith', 'crater', 'deck', 'wreck', 'void']) {
+    assert.equal(TERRAIN_DEFS[t].owner, 'space', `${t} 该归太空包`);
+  }
+  assert.equal(TERRAIN_DEFS.deep.owner, 'naval');
+  assert.equal(TERRAIN_DEFS.shadow.owner, 'cultivation');
+
+  // 地图字符不能撞车：`terrainFromChar` 是按字符反查的，撞了就等于后者失效
+  const seen = new Map<string, Terrain>();
+  for (const t of all) {
+    const ch = TERRAIN_DEFS[t].char;
+    // city 和 plain 共用 `.` 是**有意的**：格子是不是城由 cityId 决定
+    if (t === 'city' || t === 'plain') continue;
+    const prev = seen.get(ch);
+    assert.equal(prev, undefined, `${t} 和 ${prev} 用了同一个地图字符「${ch}」`);
+    seen.set(ch, t);
+  }
+
+  // 老的三张表仍然是同一份数据派生出来的：改一处，三处一起变
+  for (const t of all) {
+    assert.equal(CONFIG.terrainCost[t], TERRAIN_DEFS[t].cost, `${t} 通行消耗两张表对不上`);
+    assert.equal(CONFIG.terrainDef[t], TERRAIN_DEFS[t].def, `${t} 防御两张表对不上`);
+    assert.equal(CONFIG.terrainName[t], TERRAIN_DEFS[t].name, `${t} 名字两张表对不上`);
+    assert.equal(heightOfTerrain(fresh(), t), TERRAIN_DEFS[t].height, `${t} 高度两张表对不上`);
+  }
+});
+
 test('地形高差已并进本体：没有任何开关能关掉它', () => {
   /*
    * 2026-12-03 用户定：**整个包删掉**。原来是"默认开着、显式关掉就没有"，
@@ -20504,8 +20558,18 @@ test('导出地图：扩展地形原样保留，只提醒一句用了哪些', ()
   assert.equal(m.rows[4]![8], 'v', '谷地不折');
   assert.equal(m.rows[4]![9], 'D', '深水不折');
 
-  // 提醒要有，但不改数据：说清用了哪几种、各几格
-  assert.ok(r.note.includes('沼泽'), `要提到沼泽：${r.note}`);
+  /*
+   * 提醒要有，但不改数据：说清用了哪几种、各几格。
+   *
+   * 2026-12-03 改了"哪些算外来地形"：地形高差并进本体之后，
+   * 沼泽/浅流/台地/沙丘/谷地都是**本体地形**了，导出时不再提醒
+   * （提醒的话玩家会以为"这张图需要开某个扩展才能玩"）。
+   * 现在只有深水（海战）、月壤（太空）这类还归扩展。
+   */
+  assert.ok(r.note.includes('深水'), `要提到深水：${r.note}`);
+  for (const core of ['沼泽', '浅流', '台地', '沙丘', '谷地']) {
+    assert.ok(!r.note.includes(core), `${core} 是本体地形，不该出现在"扩展地形"提醒里：${r.note}`);
+  }
   assert.ok(r.note.includes('1 格'), `要给出格数：${r.note}`);
 
   // 城位：只认 A/B，按归属分两堆

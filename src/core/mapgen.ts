@@ -17,6 +17,7 @@
 
 import { passable } from './config.ts';
 import { EXPANSIONS, expansionById } from './expansions.ts';
+import { coreTerrainView } from './terrain-defs.ts';
 // 等高线地貌、地形配方、补山脚：2026-12-03 从「地形高差」扩展并进本体
 import {
   HEIGHT_MAP_TERRAIN,
@@ -251,33 +252,19 @@ export interface MapLayout {
   fordless: boolean;
 }
 
-const CHAR: Record<Terrain, string> = {
-  shadow: 's',
-  plain: '.',
-  forest: 'f',
-  hill: 'h',
-  water: '~',
-  mountain: '^',
-  bridge: '=', // 生成器不画桥，这里只是为了类型完整
-  city: '.',
-  // 新地形各用一个不冲突的字符：行字符串按字符还原成地块，所以不能复用
-  plateau: 'P',
-  valley: 'v',
-  marsh: 'w',
-  dune: 'd',
-  // 月球地形：生成器不画，只有月球图用；留字符是为了调试转储
-  regolith: 'r',
-  crater: 'c',
-  shallow: 's', // 浅滩：陆军能踩过去的"水"
-  // 生成器自己**不画**深水：它是「海战」扩展在 afterTerrain 里把
-  // 离岸 2 格以上的 water 改写的。这里留字符只是为了类型完整 + 调试转储够用。
-  deep: 'D',
-  // 空间站专用：生成器不画，留字符只为类型完整与调试转储
-  void: '#',
-  deck: '_',
-  wreck: '%',
-};
-
+/**
+ * 地形 → 地图文本字符（2026-12-03：不再是手写的全量表）。
+ *
+ * 数字和字符现在都在 `core/terrain-defs.ts` 的一条记录里；
+ * 这张表是从那里派生的，`terrainFromChar` / `terrainCharOf` / `TERRAIN_CHARS`
+ * 全都还认它，行为逐字不变。
+ *
+ * 三条特殊之处（原来是注释，现在写在这里免得丢）：
+ *   · `city` 和 `plain` 共用 `.`——格子是不是城由 cityId 决定，字符只管地貌；
+ *   · `bridge` 生成器不画，留字符只为类型完整；
+ *   · `void` / `deck` / `wreck` 只有空间站图会用，留字符为了调试转储。
+ */
+const CHAR: Record<Terrain, string> = coreTerrainView('char');
 /**
  * 字符 → 地形。**只有这一份**。
  *
