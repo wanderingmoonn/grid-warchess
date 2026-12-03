@@ -12,6 +12,8 @@ import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { createSideDrawer } from './ui/side-drawer.ts';
 import { createTutorialMatch } from './core/tutorial.ts';
 import { createCrossingTutorialMatch } from './core/tutorial-crossing.ts';
+import { createSupplyTutorialMatch } from './core/tutorial-supply.ts';
+import { openTutorialPicker, parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
 
 import { holdOf } from './core/carry.ts';
 import { bridgeCombatTarget } from './core/bridges.ts';
@@ -1271,7 +1273,7 @@ function panelInput(known?: PlayerView): PanelInput {
      * 上帝模式、双 AI 观战**给**：前者是自家最常用的模式，
      * 后者打完一局正好发群里。
      */
-    battleCard: state.winner !== null && replay === null && !tutorial.crossingTutorialOn(),
+    battleCard: state.winner !== null && replay === null && (tutorial.tutorialLesson() ?? 1) === 1,
   };
 }
 
@@ -1625,6 +1627,7 @@ function render(): void {
     !state.winner && !state.config.commanderMode && !aiBusy() && !hasQuit(state, statusPlayer) &&
     (seatsOf(state).length <= 2 || !isEliminated(state, statusPlayer));
   updateBattleStatus(battleStatusEl, state, statusPlayer, canUndo);
+  const lesson = tutorial.tutorialLesson();
   const topbarChanged = updateTopbar(topbarEl, {
     fog: state.fog,
     blackout: hidesTerrainInFog(state.config.expansionIds),
@@ -1644,7 +1647,7 @@ function render(): void {
     tutorial: tutorial.tutorialOn(),
     commander: state.config.commanderMode === true,
     commanderRunning: commanderRun !== null,
-    goalLine: tutorial.crossingTutorialOn() ? '击退敌军 · 保住弓手' : levelGoalLine(state),
+    goalLine: lesson === 2 ? '击退敌军 · 保住弓手' : lesson === 3 ? '击退敌军 · 守住补给城' : levelGoalLine(state),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
@@ -1732,7 +1735,7 @@ const boardRotation = createBoardRotation({
    * 我们这边（2026-12-02）已经把那道限制拆了：月球和空间站也能切、能转。
    * 所以这里只留教学关的判断（教学步骤是写死的，俯视会挡住要指的那格）。
    */
-  allowProjection: () => !tutorial.tutorialOn() || tutorial.crossingTutorialOn(),
+  allowProjection: () => tutorial.tutorialLesson() !== 1,
   clearCombatPreview,
   clearActionFeedback,
   render,
@@ -5458,7 +5461,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     version: BUILD_VERSION,
     onNew: newGameFlow,
     onRogue: openRoguelike,
-    onTutorial: startTutorial,
+    onTutorial: showTutorialPicker,
     onContinue: () => {
       // 存档在开机时被挂起了，这里才真正装进来（见 bootSave 那段注释）
       const saved = loadMatch();
@@ -6712,10 +6715,20 @@ function playtestLevel(level: LevelDef): void {
  * 都会调 saveMatch，不挂起的话玩家正在打的那局会被一张教学棋盘顶掉，
  * 而且没有任何提示——退出教程时再把存档读回来，他原来那局还在原地。
  */
-function startTutorial(lesson: 1 | 2 = 1): void {
+function showTutorialPicker(): void {
+  openTutorialPicker(document.body, startTutorial);
+}
+
+const TUTORIAL_MATCHES = {
+  1: createTutorialMatch,
+  2: createCrossingTutorialMatch,
+  3: createSupplyTutorialMatch,
+};
+
+function startTutorial(lesson: TutorialLesson): void {
   suspendSaves(true);
   closeTitle?.();
-  replaceMatchState(lesson === 2 ? createCrossingTutorialMatch() : createTutorialMatch());
+  replaceMatchState(TUTORIAL_MATCHES[lesson]());
   detachRoom();
   resetZoom();
   clearSelection();
@@ -6734,7 +6747,7 @@ function startTutorial(lesson: 1 | 2 = 1): void {
       render();
     },
     exit: exitTutorial,
-    openCrossing: () => startTutorial(2),
+    startLesson: startTutorial,
     refresh: render,
   }, document.body, lesson);
   tutorial.tutorialSnapshot(state);
@@ -6747,7 +6760,7 @@ function startTutorial(lesson: 1 | 2 = 1): void {
  * 从**存档**读，不从内存读——内存里现在是那张教学棋盘。读不到（第一次玩就点教程）
  * 就现造一局默认的，和打开页面时的行为一致。
  */
-function exitTutorial(): void {
+function exitTutorial(selectLesson = false): void {
   markTutorialSeen();
   tutorial.tutorialExit();
   suspendSaves(false);
@@ -6757,6 +6770,7 @@ function exitTutorial(): void {
   undoLogMarks = [];
   render();
   showTitle();
+  if (selectLesson) showTutorialPicker();
   kickAiIfNeeded();
 }
 
@@ -9247,8 +9261,9 @@ const forceHome = new URLSearchParams(location.search).get('home') === '1';
  * 再盖一张首页上去等于没生效（2026-11-23 用户报的第一版就是这样）。
  * `?home=1` 仍然压过它——想回门面随时能回。
  */
-if (!forceHome && invited.length < 4 && !examLevel && new URLSearchParams(location.search).get('tutorial') === '2') {
-  startTutorial(2);
+const bootLesson = parseTutorialLesson(new URLSearchParams(location.search).get('tutorial'));
+if (!forceHome && invited.length < 4 && !examLevel && bootLesson) {
+  startTutorial(bootLesson);
 } else if (forceHome || (!resuming && invited.length < 4 && !examLevel)) showTitle();
 
 /*

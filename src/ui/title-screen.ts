@@ -35,7 +35,7 @@ export interface TitleOptions {
   onNew: () => void;
   /** 肉鸽模式（切片）：一路打三关，打完回结算 */
   onRogue: () => void;
-  /** 新手教程：一条三分钟的固定局面，教选兵/移动/攻击/结束回合/攻城 */
+  /** 打开新手教程选关。 */
   onTutorial: () => void;
   /**
    * 第一次来（没打过一局、也没看过教程）。
@@ -266,7 +266,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         opts.onNew();
         break;
       case 'tutorial':
-        close();
         opts.onTutorial();
         break;
       case 'continue':

@@ -19,16 +19,18 @@
  * 挂进去等于每帧重建一次卡片（动画会闪、按钮会丢焦点）。
  */
 import { earthW, earthH } from '../core/query.ts';
-import { reachableTiles, unitsOf } from '../core/rules.ts';
+import { incomeOf, reachableTiles, unitsOf } from '../core/rules.ts';
 import { CROSSING_BRIDGE, CROSSING_HILL, nextCrossingEnemyAction } from '../core/tutorial-crossing.ts';
+import { SUPPLY_FIELD, nextSupplyEnemyAction } from '../core/tutorial-supply.ts';
 import type { Action, GameState } from '../core/types.ts';
+import { parseTutorialLesson, TUTORIAL_LESSONS, type TutorialLesson } from './tutorial-lessons.ts';
 
 export interface TutorialHooks {
   /** 走 main 自己的应用路径（存档、渲染、联机同步都由它管） */
   apply: (a: Action) => void;
   /** 退出教程：main 负责把玩家原来那局还回去 */
-  exit: () => void;
-  openCrossing?: () => void;
+  exit: (selectLesson?: boolean) => void;
+  startLesson?: (lesson: TutorialLesson) => void;
   refresh?: () => void;
 }
 
@@ -245,10 +247,10 @@ const CROSSING_STEPS: Step[] = [
   {
     key: 'crossing',
     title: '守住渡口',
-    body: () => crossingHint
+    body: () => hintVisible
       ? '民兵守桥，弓手上丘陵。从丘陵射向对岸谷地时，射程从 3 格变成 4 格。'
       : '击退两名民兵，保住弓手。敌人会从桥上压过来，想想两支兵各站哪。',
-    mark: () => crossingHint ? [CROSSING_BRIDGE, CROSSING_HILL] : [],
+    mark: () => hintVisible ? [CROSSING_BRIDGE, CROSSING_HILL] : [],
     done: ({ state }) => state.winner !== null,
   },
   {
@@ -260,8 +262,35 @@ const CROSSING_STEPS: Step[] = [
   },
 ];
 
+const SUPPLY_STEPS: Step[] = [
+  {
+    key: 'supply',
+    title: '守住补给',
+    body: ({ state }) => {
+      if (state.turn === 1) return hintVisible
+        ? '让农民走到亮着的平原，每回合多收 7 金。新回合开始时到账。'
+        : '敌兵正在接近。先看看顶栏的金币和每回合收入，再决定怎么守住城。';
+      if (hintVisible) return (ownCity(state)?.era ?? 1) > 1
+        ? '民兵可以撤进城内。铁器时代可以招募长枪兵，让它来接战。'
+        : '先补兵可立刻添一份战力。也可以攒够 220 金升级，下一回合再补铁器兵。';
+      return `回合收入已到账。按当前站位，下回合预计 +${incomeOf(state, ME)} 金。用这笔钱守城，击退两名敌兵。`;
+    },
+    mark: ({ state }) => hintVisible && state.turn === 1 ? [SUPPLY_FIELD] : [],
+    done: ({ state }) => state.winner !== null,
+  },
+  {
+    key: 'done',
+    title: '守住了补给',
+    body: ({ state }) => state.winner === ME
+      ? '你守住了城。把敌军到达的时间和金币到账的时间放在一起算，就知道该先补兵还是先攒钱。'
+      : '城墙被打空了。重试时可以先补兵，或先把农民移到平原，再积攒升级的钱。',
+  },
+];
+
+const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: SUPPLY_STEPS };
 let steps = BASICS_STEPS;
-let crossingHint = false;
+let lesson: TutorialLesson = 1;
+let hintVisible = false;
 let active = false;
 let stepIndex = 0;
 let snap: Snap = {
@@ -285,18 +314,19 @@ export function tutorialOn(): boolean {
   return active;
 }
 
-export function crossingTutorialOn(): boolean {
-  return active && steps === CROSSING_STEPS;
+export function tutorialLesson(): TutorialLesson | null {
+  return active ? lesson : null;
 }
 
-export function tutorialStart(h: TutorialHooks, host?: HTMLElement, lesson: 1 | 2 = 1): void {
+export function tutorialStart(h: TutorialHooks, host?: HTMLElement, id: TutorialLesson = 1): void {
   tutorialExit();
   hostDoc = host?.ownerDocument ?? (typeof document === 'undefined' ? null : document);
   hooks = h;
-  steps = lesson === 2 ? CROSSING_STEPS : BASICS_STEPS;
+  lesson = id;
+  steps = LESSON_STEPS[id];
   active = true;
   stepIndex = 0;
-  crossingHint = false;
+  hintVisible = false;
 }
 
 export function tutorialSnapshot(state: GameState, tile: { x: number; y: number } | null = null): void {
@@ -367,16 +397,16 @@ export function tutorialTick(
 ): boolean {
   if (!active || !hooks || !hostDoc) return false;
 
-  // 第一关让对面直接过回合。第二关逐步走子，让玩家看清敌兵从哪来。
+  // 第一关让对面直接过回合。实战关逐步走子，让玩家看清敌兵从哪来。
   if (state.current !== ME && !state.winner) {
-    const crossing = crossingTutorialOn();
+    const nextAction = lesson === 2 ? nextCrossingEnemyAction : lesson === 3 ? nextSupplyEnemyAction : null;
     if (enemyTimer === undefined) {
       enemyTimer = setTimeout(() => {
         enemyTimer = undefined;
-        if (active && hooks) hooks.apply(crossing ? nextCrossingEnemyAction(state) : { type: 'END_TURN' });
-      }, crossing ? 450 : 300);
+        if (active && hooks) hooks.apply(nextAction ? nextAction(state) : { type: 'END_TURN' });
+      }, nextAction ? 450 : 300);
     }
-    paint(state, selectedId, tile, crossing ? '敌军正在推进。' : '对面在走它的回合……（这一局它不会打你）');
+    paint(state, selectedId, tile, nextAction ? '敌军正在推进。' : '对面在走它的回合……（这一局它不会打你）');
     return false;
   }
 
@@ -419,8 +449,9 @@ function paint(
       <p class="tut-body"></p>
       <div class="tut-foot">
         <button class="btn btn-primary" data-tut="next" type="button">继续</button>
-        <button class="btn btn-primary" data-tut="crossing" type="button" hidden></button>
+        <button class="btn btn-primary" data-tut="lesson" type="button" hidden></button>
         <button class="btn" data-tut="hint" type="button" hidden aria-pressed="false">提示</button>
+        <button class="btn" data-tut="lessons" type="button" hidden>选关</button>
         <button class="btn" data-tut="done" type="button" hidden>回到首页</button>
       </div>
     `;
@@ -440,9 +471,13 @@ function paint(
         else paint(state, selectedId, tile);
         return;
       }
-      if (act === 'crossing') hooks?.openCrossing?.();
+      if (act === 'lesson') {
+        const targetLesson = parseTutorialLesson(btn.dataset.lesson);
+        if (targetLesson) hooks?.startLesson?.(targetLesson);
+      }
+      if (act === 'lessons') hooks?.exit(true);
       if (act === 'hint') {
-        crossingHint = !crossingHint;
+        hintVisible = !hintVisible;
         hooks?.refresh?.();
       }
       if (act === 'done') hooks?.exit();
@@ -463,21 +498,25 @@ function paint(
   const selEl = step.markSel ? doc.querySelector<HTMLElement>(step.markSel) : null;
   if (selEl) { selEl.classList.add('tut-ring'); marked.push(selEl); }
 
-  const crossing = crossingTutorialOn();
-  const failed = crossing && state.winner === 'B';
-  card.querySelector('.tut-step')!.textContent = crossing ? '新手教程 · 第 2 关' : `第 ${stepIndex + 1} / ${steps.length} 步`;
-  card.querySelector('.tut-title')!.textContent = failed ? '弓手阵亡' : step.title;
+  const failed = state.winner === 'B';
+  card.querySelector('.tut-step')!.textContent = lesson === 1
+    ? `第 ${stepIndex + 1} / ${steps.length} 步` : `新手教程 · 第 ${lesson} 关`;
+  card.querySelector('.tut-title')!.textContent = failed && lesson !== 1
+    ? (lesson === 2 ? '弓手阵亡' : '补给城失守') : step.title;
   card.querySelector('.tut-body')!.textContent = override ?? step.body({ state, selectedId, tile });
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;
   const done = card.querySelector<HTMLButtonElement>('[data-tut="done"]')!;
   const isLast = step.key === 'done';
-  const crossingButton = card.querySelector<HTMLButtonElement>('[data-tut="crossing"]')!;
-  crossingButton.hidden = !isLast || !hooks?.openCrossing;
-  crossingButton.textContent = crossing ? (failed ? '重试本关' : '再玩一次') : '下一关 · 守住渡口';
+  const nextLesson = failed ? undefined : parseTutorialLesson(String(lesson + 1));
+  const lessonButton = card.querySelector<HTMLButtonElement>('[data-tut="lesson"]')!;
+  lessonButton.hidden = !isLast || !hooks?.startLesson;
+  lessonButton.dataset.lesson = String(nextLesson ?? lesson);
+  lessonButton.textContent = nextLesson ? `下一关 · ${TUTORIAL_LESSONS[nextLesson].name}` : failed ? '重试本关' : '再玩一次';
+  card.querySelector<HTMLButtonElement>('[data-tut="lessons"]')!.hidden = !isLast || !hooks?.startLesson;
   const hint = card.querySelector<HTMLButtonElement>('[data-tut="hint"]')!;
-  hint.hidden = !crossing || isLast || state.current !== ME;
-  hint.setAttribute('aria-pressed', String(crossingHint));
-  hint.textContent = crossingHint ? '收起提示' : '提示';
+  hint.hidden = lesson === 1 || isLast || state.current !== ME;
+  hint.setAttribute('aria-pressed', String(hintVisible));
+  hint.textContent = hintVisible ? '收起提示' : '提示';
   next.hidden = Boolean(step.done) || isLast;
   done.hidden = !isLast;
 }
