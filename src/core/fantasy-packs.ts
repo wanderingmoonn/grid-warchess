@@ -1598,8 +1598,8 @@ const KNIGHTS: Expansion = {
     // （中毒、灼烧、减速、诅咒），专门撕开挂满软控与消耗状态的法术防线；但二级负面（咒缚、
     // 迟缓、熔甲）依然能压住它。
     // 数值对照同代：坦克 400 金（56攻/10甲/88血/3速/射3）、重坦 480 金（60攻/14甲/100血/3速/射3）、
-    // 骷髅飞龙 430 金（42攻/8甲/92血/5速空）。它让出射程与飞行，换来 135 血、12 甲 6 魔抗、
-    // 5 速近战冲锋（44+5）与一级负面免疫，定价 460 金。
+    // 骷髅飞龙 430 金（42攻/8甲/92血/5速空）。它让出射程与飞行，换来 135 血、15 甲 10 魔抗、
+    // 6 速近战冲锋（44+5）与一级负面免疫，定价 460 金。
     {
       id: 'unicorn-knight',
       name: '独角兽重骑士',
@@ -1607,13 +1607,13 @@ const KNIGHTS: Expansion = {
       era: 5,
       category: 'combat',
       cost: 460,
-      move: 5,
+      move: 6,
       atk: 44,
-      armor: 12,
+      armor: 15,
       maxHp: 135,
       range: 1,
-      vision: 5,
-      magicRes: 6,
+      vision: 6,
+      magicRes: 10,
       element: 'light',
       abilities: ['charge', 'debuff-immune-1'],
     },
@@ -2813,11 +2813,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     short: '使',
     era: 5,
     category: 'combat',
-    cost: 550,
+    cost: 600,
     move: 5,
     atk: 42,
     armor: 10,
-    maxHp: 121,
+    maxHp: 151,
     range: 1,
     vision: 7,
     magicAtk: 12,

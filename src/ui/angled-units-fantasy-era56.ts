@@ -6,13 +6,13 @@
  * 释放时代 5–6 终极史诗视觉表现力：
  *
  * 时代 5（7）：
- *   1. unicorn-knight    独角兽重骑士（460金 · 135血/12甲/6魔抗/5速 · 冲锋/圣洁免疫）
+ *   1. unicorn-knight    独角兽重骑士（460金 · 135血/15甲/10魔抗/6速 · 冲锋/圣洁免疫）
  *   2. stone-giant       石巨人（520金 · 520血/13甲/4魔抗/2速 · 活体山岳）
  *   3. bone-dragon       骷髅飞龙（430金 · 空 · 攻城大师）
  *   4. demon             恶魔（400金 · 空/火魔 · 亡语爆炸/召唤小恶魔）
  *   5. elf-queen         精灵女王（560金 · 时代 5 英雄 · 射程 6 / 林海）
  *   6. archmage          至尊法师（640金 · 时代 5 英雄 · 36魔攻/溅射2/转属性）
- *   7. angel             天使（550金 · 时代 5 英雄 · 空 · 治疗光环/降临）
+ *   7. angel             天使（600金 · 151血 · 时代 5 英雄 · 空 · 治疗光环/降临）
  *
  * 时代 6（4）：
  *   8. sword-saint       圣剑勇者（620金 · 时代 6 英雄 · 直线溅射/圣剑觉醒）
@@ -41,7 +41,7 @@ function drawFaceNeck(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, hx: numb
 }
 
 /* =========================================================================
-   1. 独角兽重骑士（unicorn-knight · E5 · 460 金 · 135血/12甲/6魔抗/5速 · 圣洁免疫）
+   1. 独角兽重骑士（unicorn-knight · E5 · 460 金 · 135血/15甲/10魔抗/6速 · 圣洁免疫）
    圣白四足鎏金独角兽战马（螺旋圣金独角 + 淡青圣洁微晕）+ 银翼白金全甲重骑 + 水晶圣骑枪与圣盾
    ========================================================================= */
 function paintUnicornKnight(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -577,7 +577,7 @@ function paintArchmage(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
 }
 
 /* =========================================================================
-   7. 天使（angel · E5 英雄 · 550 金 · 空 · 治疗光环 / 降临）
+   7. 天使（angel · E5 英雄 · 600 金 · 151 血 · 空 · 治疗光环 / 降临）
    圣洁炽天使英雄：宏大左右对称多层纯白金边羽翼 + 黄金神圣光环 + 白金圣甲 + 炽焰圣剑与日轮盾
    ========================================================================= */
 function drawAngelWing(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, side: -1 | 1): void {
