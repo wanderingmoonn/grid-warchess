@@ -40,6 +40,7 @@ import {
   citiesOf,
   cityTiles,
   effectiveStats,
+  incomeOf,
   reachableTiles,
   threatTiles,
   refreshMemory,
@@ -69,7 +70,7 @@ import {
 } from '../src/ui/tutorial.ts';
 import { createBasicsTutorialMatch } from '../src/core/tutorial-basics.ts';
 import { CROSSING_BRIDGE, CROSSING_HILL, createCrossingTutorialMatch, nextCrossingEnemyAction } from '../src/core/tutorial-crossing.ts';
-import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply.ts';
+import { createSupplyTutorialMatch, nextSupplyEnemyAction, SUPPLY_FIELD } from '../src/core/tutorial-supply.ts';
 import { createCounterTutorialMatch, nextCounterEnemyAction } from '../src/core/tutorial-counter.ts';
 import { distBetweenUnits } from '../src/core/query.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
@@ -9784,83 +9785,48 @@ check('教程选关：取消回首页，第二关和第三关都可单独进入'
   }
 });
 
-check('补给教学：两个弓手都能开火，放着不管会丢城', () => {
-  /*
-   * 2026-12-03 换了阵容：原来是一个民兵 + 一个农民，教学点是"收入到账"；
-   * 现在是长枪兵 + 两个弓手 + 农民，教学点变成"近战顶住、远程换位输出"。
-   *
-   * 所以断言也跟着换：
-   *   · 阵容对不对（1 枪 2 弓 1 农）；
-   *   · 摆着不动会输（不然这一关没有压力）；
-   *   · 认真打能赢，而且两个弓手都开过火（拉扯的证据）。
-   * 不再钉死"金币 165 / 收入 57"这类数字——那是旧阵容的余额，改一次兵种就要改一遍。
-   */
-  const comp = unitsOf(createSupplyTutorialMatch(), 'A').map((u) => u.type).sort();
-  assert.deepEqual(comp, ['archer', 'archer', 'farmer', 'militia'], '阵容：民兵 + 两弓 + 农民');
-
-  const playOnce = (fight: boolean) => {
+check('补给教学：平原收入到账，先补兵和先升铁器都能守城', () => {
+  for (const plan of ['recruit', 'upgrade', 'idle']) {
     let s = createSupplyTutorialMatch();
+    const [militia, farmer] = unitsOf(s, 'A');
+    const city = s.cities[0]!;
     const act = (action: Parameters<typeof applyAction>[1]) => {
       const result = applyAction(s, action);
       assert.ok(result.ok, JSON.stringify(action));
       s = result.state;
     };
-    const fired = new Set<string>();
-    for (let round = 1; round <= 10 && !s.winner; round++) {
-      if (fight) {
-        /*
-         * "认真打"= 会拉开距离的弓手，不是站着对射的弓手。
-         * 原来的写法只会在敌人已经进入射程时开火，于是回退成民兵阵容之后必输——
-         * 这恰好说明这一关确实要求"走位"，不是"站着点"。
-         */
-        const archers = unitsOf(s, 'A').filter((u) => u.type === 'archer');
-        for (const archer of archers) {
-          const live = s.units.find((u) => u.id === archer.id);
-          if (!live || live.acted || attackableTargets(s, live).length) continue;
-          const foe = s.units.find((u) => u.owner !== 'A');
-          if (!foe || live.moved) continue;
-          let best: { x: number; y: number } | undefined;
-          let bestScore = Number.POSITIVE_INFINITY;
-          for (const cell of reachableTiles(s, live).keys()) {
-            const x = cell % s.w;
-            const y = Math.floor(cell / s.w);
-            const d = Math.abs(foe.x - x) + Math.abs(foe.y - y);
-            if (d <= 3 && d < bestScore) {
-              bestScore = d;
-              best = { x, y };
-            }
-          }
-          if (best) act({ type: 'MOVE', unitId: live.id, ...best });
-        }
-        for (const archer of archers) {
-          const live = s.units.find((u) => u.id === archer.id);
-          if (!live || live.acted) continue;
-          const target = attackableTargets(s, live)[0];
-          if (target) {
-            act({ type: 'ATTACK', unitId: live.id, targetId: target.id });
-            fired.add(live.id);
-          }
-        }
-        // 民兵只做一件事：贴上来就打（它挡不住两轮，但也不能干站着）
-        for (const blocker of unitsOf(s, 'A').filter((u) => u.type === 'militia')) {
-          const live = s.units.find((u) => u.id === blocker.id);
-          if (!live || live.acted) continue;
-          const target = attackableTargets(s, live)[0];
-          if (target) act({ type: 'ATTACK', unitId: live.id, targetId: target.id });
+    const recruit = (unitType: string) => act({ type: 'RECRUIT', unitType, cityId: city.id });
+
+    for (let round = 1; round <= 6 && !s.winner; round++) {
+      if (round === 1 && plan !== 'idle') {
+        assert.equal(incomeOf(s, 'A'), 50);
+        act({ type: 'MOVE', unitId: farmer!.id, ...SUPPLY_FIELD });
+        assert.equal(incomeOf(s, 'A'), 57);
+        assert.equal(s.players.A.gold, 165);
+        if (plan === 'recruit') recruit('archer');
+      }
+      if (round === 2 && plan === 'upgrade') {
+        assert.equal(s.players.A.gold, 222);
+        act({ type: 'UPGRADE', cityId: city.id });
+        act({ type: 'MOVE', unitId: militia!.id, x: city.x, y: city.y });
+      }
+      if (round === 3 && plan === 'recruit') recruit('militia');
+      if (round === 3 && plan === 'upgrade') {
+        assert.equal(s.players.A.gold, 64);
+        recruit('spearman');
+      }
+      if (plan !== 'idle') {
+        for (const id of unitsOf(s, 'A').filter((u) => u.type !== 'farmer').map((u) => u.id)) {
+          const unit = s.units.find((u) => u.id === id);
+          const target = unit && attackableTargets(s, unit).sort((a, b) => a.hp - b.hp)[0];
+          if (target) act({ type: 'ATTACK', unitId: id, targetId: target.id });
         }
       }
       if (!s.winner) act({ type: 'END_TURN' });
-      for (let i = 0; i < 10 && s.current === 'B' && !s.winner; i++) act(nextSupplyEnemyAction(s));
+      for (let i = 0; i < 8 && s.current === 'B' && !s.winner; i++) act(nextSupplyEnemyAction(s));
     }
-    return { winner: s.winner, fired };
-  };
-
-  const idle = playOnce(false);
-  assert.equal(idle.winner, 'B', '站着不管要丢掉补给城');
-
-  const fight = playOnce(true);
-  assert.equal(fight.winner, 'A', '认真打要能守住');
-  assert.equal(fight.fired.size, 2, '两个弓手都要开过火（拉扯的证据）');
+    assert.equal(s.winner, plan === 'idle' ? 'B' : 'A', plan);
+  }
 });
 
 check('教学第四关：敌人是骠骑兵（高伤近战），近战硬拼会吃反击', () => {
@@ -9871,7 +9837,7 @@ check('教学第四关：敌人是骠骑兵（高伤近战），近战硬拼会�
    * 两条都钉住，不然以后调平衡把反击关掉了，这一关就只剩一句空话。
    */
   let s = createCounterTutorialMatch();
-  assert.deepEqual(unitsOf(s, 'A').map((u) => u.type).sort(), ['crossbow', 'militia', 'militia']);
+  assert.deepEqual(unitsOf(s, 'A').map((u) => u.type).sort(), ['archer', 'crossbow', 'militia', 'militia']);
   assert.deepEqual(unitsOf(s, 'B').map((u) => u.type), ['hussar']);
 
   // 先让骑士走到民兵身边（它自己会压上来）

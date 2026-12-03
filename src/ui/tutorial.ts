@@ -275,12 +275,12 @@ const SUPPLY_STEPS: Step[] = [
     title: '守住补给',
     body: ({ state }) => {
       if (state.turn === 1) return hintVisible
-        ? '让农民站到亮着的平原上——站对了收入会多一截，新回合开始时到账。'
-        : '三个敌人正在压过来，其中一个跑得比你的弓手快。先把阵型摆好：谁顶、谁射。';
-      if (hintVisible) return '一个民兵挡不住两轮，但够把敌人拖住一步；两个弓手分列两侧，别站成一排。'
-        + '弓手被贴上就往后撤一格再射——射程 3 的兵退一步还够得着，敌人却要多走一步。';
-      return `回合收入已到账（下回合预计 +${incomeOf(state, ME)} 金）。用这笔钱补人还是升级，自己定；`
-        + '但阵型别散——弓手站一起会被一次包掉。';
+        ? '让农民走到亮着的平原，每回合多收 7 金。新回合开始时到账。'
+        : '敌兵正在接近。先看看顶栏的金币和每回合收入，再决定怎么守住城。';
+      if (hintVisible) return (ownCity(state)?.era ?? 1) > 1
+        ? '民兵可以撤进城内。铁器时代可以招募长枪兵，让它来接战。'
+        : '先补兵可立刻添一份战力。也可以攒够 220 金升级，下一回合再补铁器兵。';
+      return `回合收入已到账。按当前站位，下回合预计 +${incomeOf(state, ME)} 金。用这笔钱守城，击退两名敌兵。`;
     },
     mark: ({ state }) => hintVisible && state.turn === 1 ? [SUPPLY_FIELD] : [],
     done: ({ state }) => state.winner !== null,
@@ -289,8 +289,8 @@ const SUPPLY_STEPS: Step[] = [
     key: 'done',
     title: '守住了补给',
     body: ({ state }) => state.winner === ME
-      ? '你守住了城。民兵挡一步、弓手在射程边上交替开火——这一关要练的就是这个。' + checkpointNote(state)
-      : '城被打空了。重试时让民兵横在敌人来路上，两个弓手不要站成一排。',
+      ? '你守住了城。把敌军到达的时间和金币到账的时间放在一起算，就知道该先补兵还是先攒钱。'
+      : '城墙被打空了。重试时可以先补兵，或先把农民移到平原，再积攒升级的钱。',
   },
 ];
 
@@ -298,26 +298,26 @@ const SUPPLY_STEPS: Step[] = [
  * 第四关：别硬拼。
  *
  * 这一关不再分步——它就是个"看一眼、想一下、自己试"的小局面。
- * 判定只有一条：骑士倒下。其余交给结算页的 checkpoint 说。
+ * 判定只有一条：骠骑兵倒下。其余交给结算页的 checkpoint 说。
  */
 const COUNTER_STEPS: Step[] = [
   {
     key: 'counter',
     title: '别硬拼',
     body: () => hintVisible
-      ? '骑士每挨一下都会还手一半伤害：民兵打它 9 点，自己吃 7 点，四轮之后先倒下的是民兵。'
-        + '弩兵站在射程 3 外面打，它够不着。'
-      : `对面那个骑士正朝你压过来（它在 ${COUNTER_GUARD.x}, ${COUNTER_GUARD.y}）。`
+      ? '骠骑兵每挨一下都还手一半伤害：民兵打它 9 点，自己吃 11 点，三刀之后先倒下的是民兵。'
+        + '两个远程兵轮流后退、轮流开火——它追谁，另一个就打它。'
+      : `对面那个骠骑兵正朝你压过来（它在 ${COUNTER_GUARD.x}, ${COUNTER_GUARD.y}）。`
         + '先别急着让民兵上——先想清楚这一下打下去，谁亏。',
     mark: () => hintVisible ? [COUNTER_GUARD] : [],
     done: ({ state }) => state.winner !== null,
   },
   {
     key: 'done',
-    title: '打退了骑士',
+    title: '打退了骠骑兵',
     body: ({ state }) => state.winner === ME
-      ? '骑士倒下了。你刚才做的事，就是"交换比"：让够不着你的兵去输出。' + checkpointNote(state)
-      : '你的兵全倒下了。硬拼换不过它：民兵打它 9 点、自己吃 7 点，四轮之后先倒的是民兵。',
+      ? '骠骑兵倒下了。你刚才做的事，就是"交换比"：让够不着你的兵去输出。' + checkpointNote(state)
+      : '你的兵全倒下了。硬拼换不过它：民兵打它 9 点、自己吃 11 点，三刀之后先倒的是民兵。',
   },
 ];
 
@@ -338,34 +338,20 @@ const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
       miss: '你的弓手一次都没从丘陵上开火——"站高一点射得更远"就是这一关的全部。',
     },
   ],
-  3: [
-    {
-      key: 'an-archer-alive',
-      met: (s) => s.units.some((u) => u.owner === ME && u.type === 'archer'),
-      miss: '弓手全倒了。它们是这一关唯一的输出，民兵只是替它们争取一格位置的。',
-    },
-    {
-      key: 'both-archers-fired',
-      met: () => new Set(
-        actionLog.filter((a) => a.kind === 'ATTACK' && a.actorType === 'archer').map((a) => a.actorId),
-      ).size >= 2,
-      miss: '两个弓手没有都开过火。拉扯的意思是交替后撤、交替输出，不是让一个从头射到尾。',
-    },
-  ],
+  // 第三关保持原样：它教的是"收入到账后怎么花"，赢下来就等于学会了
+  3: [],
   4: [
     {
-      key: 'melee-never-into-knight',
-      met: () => !actionLog.some((a) => a.kind === 'ATTACK' && a.targetType === 'hussar' && a.actorType !== 'crossbow'),
+      key: 'melee-never-into-hussar',
+      met: () => !actionLog.some((a) => a.kind === 'ATTACK' && a.targetType === 'hussar' && a.actorType !== 'crossbow' && a.actorType !== 'archer'),
       miss: '你让近战单位去打骠骑兵了：它每挨一下都还手一半伤害，那一刀是亏的。',
     },
     {
-      key: 'crossbow-unharmed',
-      met: (s) => {
-        const bow = s.units.find((u) => u.owner === ME && u.type === 'crossbow');
-        if (!bow) return false;
-        return bow.hp >= (s.unitTypes['crossbow']?.maxHp ?? Number.POSITIVE_INFINITY);
-      },
-      miss: '弩兵挨打了。它该站在骠骑兵够不着的地方——射程 3 打射程 1，这一关的全部差距就在这里。',
+      key: 'both-ranged-fired',
+      met: () => new Set(
+        actionLog.filter((a) => a.kind === 'ATTACK' && (a.actorType === 'archer' || a.actorType === 'crossbow')).map((a) => a.actorId),
+      ).size >= 2,
+      miss: '两个远程兵没有都开过火。拉扯的意思是：它追谁，另一个就打它。',
     },
   ],
 };

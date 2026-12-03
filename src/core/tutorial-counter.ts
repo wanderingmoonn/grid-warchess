@@ -30,7 +30,10 @@ export const COUNTER_GUARD = { x: 3, y: 1 };
  * 数值对照（都用现成兵种，不另造关卡专属单位）：
  *   · 骠骑兵 26 攻 / 38 血 / 4 甲 / 移动 4 / 射程 1；
  *   · 民兵 13 攻：打它 9 点、被反 11 点，三刀之后先倒的是民兵；
- *   · 弩兵 19 攻 / 射程 3：一发 15 点，三发解决，**站在射程外不会触发反击**。
+ *   · 弩兵 19 攻 / 射程 3：一发 15 点；弓手 11 攻 / 射程 3：一发 7 点。
+ *     **两个远程兵**是这一关的形状：它移动 4 追得上任何一个（弓手移动 2、弩兵移动 2），
+ *     所以"站得远"不够，得**交替退**——它追弩兵时弓手在打，追弓手时弩兵在打。
+ *     只给一个远程兵的话，它贴上来就只能干挨打，这一关会变成"必输"。
  */
 const counter: LevelDef = {
   id: 'level:tutorial-counter',
@@ -63,6 +66,7 @@ const counter: LevelDef = {
       { type: 'militia', x: 2, y: 5 },
       { type: 'militia', x: 4, y: 5 },
       { type: 'crossbow', x: 3, y: 6 },
+      { type: 'archer', x: 5, y: 6 },
     ],
     B: [{ type: 'hussar', x: COUNTER_GUARD.x, y: COUNTER_GUARD.y }],
   },
