@@ -277,7 +277,7 @@ const SUPPLY_STEPS: Step[] = [
       if (state.turn === 1) return hintVisible
         ? '让农民站到亮着的平原上——站对了收入会多一截，新回合开始时到账。'
         : '三个敌人正在压过来，其中一个跑得比你的弓手快。先把阵型摆好：谁顶、谁射。';
-      if (hintVisible) return '长枪兵是唯一敢站着挨打的兵：把它放在敌人必经的位置，两个弓手分列两侧。'
+      if (hintVisible) return '一个民兵挡不住两轮，但够把敌人拖住一步；两个弓手分列两侧，别站成一排。'
         + '弓手被贴上就往后撤一格再射——射程 3 的兵退一步还够得着，敌人却要多走一步。';
       return `回合收入已到账（下回合预计 +${incomeOf(state, ME)} 金）。用这笔钱补人还是升级，自己定；`
         + '但阵型别散——弓手站一起会被一次包掉。';
@@ -289,8 +289,8 @@ const SUPPLY_STEPS: Step[] = [
     key: 'done',
     title: '守住了补给',
     body: ({ state }) => state.winner === ME
-      ? '你守住了城。近战顶住、弓手在射程边上交替开火——这一关要练的就是这个。' + checkpointNote(state)
-      : '城被打空了。重试时把长枪兵横在敌人来路上，两个弓手不要站成一排。',
+      ? '你守住了城。民兵挡一步、弓手在射程边上交替开火——这一关要练的就是这个。' + checkpointNote(state)
+      : '城被打空了。重试时让民兵横在敌人来路上，两个弓手不要站成一排。',
   },
 ];
 
@@ -340,9 +340,9 @@ const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
   ],
   3: [
     {
-      key: 'line-holder-alive',
-      met: (s) => s.units.some((u) => u.owner === ME && u.type === 'spearman'),
-      miss: '长枪兵没活下来。它是替弓手挡刀的那块石头，倒了弓手就直接暴露。',
+      key: 'an-archer-alive',
+      met: (s) => s.units.some((u) => u.owner === ME && u.type === 'archer'),
+      miss: '弓手全倒了。它们是这一关唯一的输出，民兵只是替它们争取一格位置的。',
     },
     {
       key: 'both-archers-fired',

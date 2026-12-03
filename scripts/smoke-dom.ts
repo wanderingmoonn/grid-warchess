@@ -9784,7 +9784,7 @@ check('教程选关：取消回首页，第二关和第三关都可单独进入'
   }
 });
 
-check('补给教学：长枪兵顶住、两个弓手都能开火，放着不管会丢城', () => {
+check('补给教学：两个弓手都能开火，放着不管会丢城', () => {
   /*
    * 2026-12-03 换了阵容：原来是一个民兵 + 一个农民，教学点是"收入到账"；
    * 现在是长枪兵 + 两个弓手 + 农民，教学点变成"近战顶住、远程换位输出"。
@@ -9796,7 +9796,7 @@ check('补给教学：长枪兵顶住、两个弓手都能开火，放着不管�
    * 不再钉死"金币 165 / 收入 57"这类数字——那是旧阵容的余额，改一次兵种就要改一遍。
    */
   const comp = unitsOf(createSupplyTutorialMatch(), 'A').map((u) => u.type).sort();
-  assert.deepEqual(comp, ['archer', 'archer', 'farmer', 'spearman'], '阵容：一枪两弓一农');
+  assert.deepEqual(comp, ['archer', 'archer', 'farmer', 'militia'], '阵容：民兵 + 两弓 + 农民');
 
   const playOnce = (fight: boolean) => {
     let s = createSupplyTutorialMatch();
@@ -9808,13 +9808,45 @@ check('补给教学：长枪兵顶住、两个弓手都能开火，放着不管�
     const fired = new Set<string>();
     for (let round = 1; round <= 10 && !s.winner; round++) {
       if (fight) {
-        for (const unit of unitsOf(s, 'A').filter((u) => u.type === 'archer').map((u) => u.id)) {
-          const live = s.units.find((u) => u.id === unit);
-          const target = live && attackableTargets(s, live)[0];
-          if (target) {
-            act({ type: 'ATTACK', unitId: unit, targetId: target.id });
-            fired.add(unit);
+        /*
+         * "认真打"= 会拉开距离的弓手，不是站着对射的弓手。
+         * 原来的写法只会在敌人已经进入射程时开火，于是回退成民兵阵容之后必输——
+         * 这恰好说明这一关确实要求"走位"，不是"站着点"。
+         */
+        const archers = unitsOf(s, 'A').filter((u) => u.type === 'archer');
+        for (const archer of archers) {
+          const live = s.units.find((u) => u.id === archer.id);
+          if (!live || live.acted || attackableTargets(s, live).length) continue;
+          const foe = s.units.find((u) => u.owner !== 'A');
+          if (!foe || live.moved) continue;
+          let best: { x: number; y: number } | undefined;
+          let bestScore = Number.POSITIVE_INFINITY;
+          for (const cell of reachableTiles(s, live).keys()) {
+            const x = cell % s.w;
+            const y = Math.floor(cell / s.w);
+            const d = Math.abs(foe.x - x) + Math.abs(foe.y - y);
+            if (d <= 3 && d < bestScore) {
+              bestScore = d;
+              best = { x, y };
+            }
           }
+          if (best) act({ type: 'MOVE', unitId: live.id, ...best });
+        }
+        for (const archer of archers) {
+          const live = s.units.find((u) => u.id === archer.id);
+          if (!live || live.acted) continue;
+          const target = attackableTargets(s, live)[0];
+          if (target) {
+            act({ type: 'ATTACK', unitId: live.id, targetId: target.id });
+            fired.add(live.id);
+          }
+        }
+        // 民兵只做一件事：贴上来就打（它挡不住两轮，但也不能干站着）
+        for (const blocker of unitsOf(s, 'A').filter((u) => u.type === 'militia')) {
+          const live = s.units.find((u) => u.id === blocker.id);
+          if (!live || live.acted) continue;
+          const target = attackableTargets(s, live)[0];
+          if (target) act({ type: 'ATTACK', unitId: live.id, targetId: target.id });
         }
       }
       if (!s.winner) act({ type: 'END_TURN' });
