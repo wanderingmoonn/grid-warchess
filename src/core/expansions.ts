@@ -19,6 +19,7 @@ import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
+import type { TerrainDef } from './terrain-defs.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -1240,6 +1241,19 @@ export interface Expansion {
    * 所以老存档、老对局不会被新地形污染。
    */
   terrains?: readonly Terrain[];
+  /**
+   * 这个扩展带来的地形的**完整定义**（2026-12-03 步 7）。
+   *
+   * `terrains` 原来只写一个名字，定义（通行、防御、高度、视野、字符、说明）
+   * 却躺在核心的 `terrain-defs.ts` 里——"扩展引入的地形"和"核心认识的地形"
+   * 是同一件事，那正是扩展污染核心。现在定义跟着扩展走：
+   *   · 勾了它，`terrainTableFor()` 把这几条并进这一局的地形表；
+   *   · 没勾，核心连这几个名字都不认识（读存档时按虚空兜底 + 警告）。
+   *
+   * 两个字段并存：`terrains` 仍然是"名字清单"（画笔、地图生成器读它），
+   * `terrainDefs` 是"定义"。只写名字不写定义会被测试拦下来。
+   */
+  terrainDefs?: readonly TerrainDef[];
   mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。

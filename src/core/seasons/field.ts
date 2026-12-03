@@ -102,8 +102,13 @@ export interface ClimateTuning {
    * 水比热大，沿海年温差小（冬暖夏凉）；内陆是大陆性气候。
    */
   coastAmp: Record<Coast, number>;
-  /** 地形的气象属性 */
-  terrain: Record<Terrain, TerrainClimate>;
+  /**
+   * 地形的气象属性。
+   *
+   * 2026-12-03 步 7：从 `Record<Terrain, …>` 放宽成部分表——月球/空间站那几种
+   * 跟着太空包走，核心的气候表不替它们占位。查不到就按平原（见 `profileOf`）。
+   */
+  terrain: Partial<Record<Terrain, TerrainClimate>>;
   /** 海陆的**湿度加成**：靠海更潮 */
   coastWet: Record<Coast, number>;
   /** 季节的湿度偏移：春天化雪、秋高气爽 */
@@ -231,6 +236,7 @@ export const TUNING: ClimateTuning = {
   coastAmp: { coastal: 60, nearshore: 85, inland: 115, shore: 105, shallow: 95, deep: 85 },
   terrain: {
     shadow: { temp: 0, wet: 0, evap: 0, heat: 0 },
+    void: { temp: 0, wet: 0, evap: 0, heat: 0 },
     plain: { temp: 0, wet: 62, evap: 2.6, heat: 480 },
     forest: { temp: -25, wet: 78, evap: 3.4, heat: 420 },
     hill: { temp: -30, wet: 72, evap: 3.0, heat: 450 },
@@ -239,14 +245,13 @@ export const TUNING: ClimateTuning = {
     valley: { temp: -10, wet: 70, evap: 2.8, heat: 470 },
     marsh: { temp: -20, wet: 96, evap: 4.6, heat: 430 },
     dune: { temp: 40, wet: 32, evap: 0.6, heat: 550 },
-    // 月球地形：气候场目前只跑地球，这里给个干燥值只为表完整
-    regolith: { temp: 0, wet: 10, evap: 0.1, heat: 520 },
-    crater: { temp: -10, wet: 8, evap: 0.1, heat: 520 },
-    // 空间站：站内是封闭环境，气候场根本不跑；给值只为表完整
-    void: { temp: 0, wet: 0, evap: 0, heat: 0 },
-    deck: { temp: 0, wet: 0, evap: 0, heat: 0 },
-    // 破损舱段：漏气了，比甲板还干；气候场同样不跑
-    wreck: { temp: 0, wet: 0, evap: 0, heat: 0 },
+    /*
+     * 2026-12-03 步 7：月球/空间站那几种地形**不在这里**了。
+     *
+     * 气候场只在地球上跑，那几种给这里的值是纯粹的占位（注释原来就写着
+     * "给值只为表完整"）。它们现在跟着太空包走；而且 `profileOf` 本来就有
+     * "不认识就按平原"的兜底，所以地球上收到一格月壤也不会把天气搞崩。
+     */
     city: { temp: 0, wet: 55, evap: 2.0, heat: 480 },
     bridge: { temp: 0, wet: 105, evap: 8.5, heat: 200 },
     water: { temp: 0, wet: 105, evap: 8.5, heat: 100 },
@@ -345,7 +350,7 @@ function clampWet(v: number): number {
 
 /** 地形归到哪一类。未知地形按平原算，别让新地形把天气搞崩 */
 function profileOf(t: Terrain | undefined): TerrainClimate {
-  return TUNING.terrain[t ?? 'plain'] ?? TUNING.terrain.plain;
+  return TUNING.terrain[t ?? 'plain'] ?? TUNING.terrain.plain!;
 }
 
 /** 饱和线本身（判类和脚本共用） */

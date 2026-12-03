@@ -90,12 +90,21 @@ function terrainInfoOf(d: TerrainDef): TerrainInfo {
       return { name: d.name, cost: '2 移动力（陆军可涉水）', defense: defenseText(d), note: d.note };
     case 'plateau':
       return { name: d.name, cost: '2 移动力（爬坡另计）', defense: defenseText(d), note: d.note };
-    case 'deck':
-    case 'wreck':
-      /* 空间站的两种地面：没遮没挡，措辞是"无掩护"而不是"无加成" */
-      return { name: d.name, cost: costText(d), defense: '无掩护', note: d.note };
     default:
-      return { name: d.name, cost: costText(d), defense: defenseOrDash(d), note: d.note };
+      /*
+       * 空间站内部的地面（`surface: false`，甲板和破损舱段）：
+       * 没遮没挡，措辞用"无掩护"而不是"无加成"——它们连"地面"都不是，
+       * 说"无加成"会让人以为像平原那样只是没掩护。
+       *
+       * 用 `surface` 判、而不是点名 `deck`/`wreck`：2026-12-03 步 7 之后
+       * 核心不认识那两种地形的名字（定义在太空包里）。
+       */
+      return {
+        name: d.name,
+        cost: costText(d),
+        defense: d.surface ? defenseOrDash(d) : '无掩护',
+        note: d.note,
+      };
   }
 }
 

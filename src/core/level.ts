@@ -374,8 +374,8 @@ export const LEVEL_TERRAINS: readonly LevelTerrain[] = [
   'valley',
   'marsh',
   'dune',
-  'regolith',
-  'crater',
+  // 2026-12-03 步 7：月壤/环形山搬进太空包，不属于"关卡能改的本体地形"。
+  // 关卡要改月球地面的话，得让关卡也带上太空包——那是以后的事。
 ];
 
 /**

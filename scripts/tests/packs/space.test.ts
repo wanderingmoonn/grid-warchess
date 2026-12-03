@@ -24,6 +24,7 @@
 
 // @ts-nocheck
 import { pathToFileURL } from 'node:url';
+import { terrainCostOf } from '../../../src/core/terrain-defs.ts';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import {
   abilityApi,
@@ -917,8 +918,8 @@ test('空间站上的东西按站结算：虚空不可通行、甲板能站', ()
   assert.equal(b.tiles[mid * b.w + mid]!.terrain, 'deck');
   assert.equal(b.tiles[0]!.terrain, 'void');
   // 虚空没有地形消耗（99 = 不可通行），甲板是 1
-  assert.ok(CONFIG.terrainCost.void >= 99, '虚空不可通行');
-  assert.equal(CONFIG.terrainCost.deck, 1, '甲板正常走');
+  assert.ok(terrainCostOf('void') >= 99, '虚空不可通行');
+  assert.equal(terrainCostOf('deck'), 1, '甲板正常走');
 });
 
 console.log('\n太空战争：舱段与能量');

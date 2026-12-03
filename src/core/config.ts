@@ -17,7 +17,6 @@
  */
 
 import type { Terrain, UnitCategory, UnitTypeDef } from './types.ts';
-import { coreTerrainView } from './terrain-defs.ts';
 
 /**
  * 算作「水」的四种地形。
@@ -110,24 +109,20 @@ export const CONFIG = {
   splashRatio: 0.5,
 
   /*
-   * ── 地形三张表（2026-12-03：不再是手写的全量表）───────────────────
+   * ── 地形三张表：已删除（2026-12-03 步 7）──────────────────────────
    *
-   * 数字现在只有一个出处：`core/terrain-defs.ts` 的 `TerrainDef`（一条记录 = 一种地形）。
-   * 下面三张是从那里**派生**出来的视图，保留原来的用法（`CONFIG.terrainCost[t]`），
-   * 所以读这些表的代码一行都不用改，行为也逐字不变。
+   * 这里原来有三张派生视图：`terrainCost` / `terrainDef` / `terrainName`。
+   * 步 2 把它们从"手写全量表"改成了"从地形定义派生"，步 4 把读取点全换成
+   * `terrainCostOf()` 这类函数，步 7 把太空地形搬进太空包之后它们必须删掉：
    *
-   * 为什么还留着这三张表而不是让调用方直接问地形：
-   *   步 2 只做"把九张表收成一条记录"，读取点改造是步 4 的事。
-   *   这两步分开，是为了让"记录是什么"和"谁在读它"各自可回退。
+   *   **它们是模块加载那一刻就算好的快照。** 扩展注册自己地形定义发生在
+   *   之后（`space-age.ts` 顶层），派生视图因此永远看不到月壤和甲板——
+   *   实测 `CONFIG.terrainCost.deck` 是 `undefined`。
+   *
+   * 现在想知道地形的事，一律问 `core/terrain-defs.ts` 的函数：
+   *   `terrainCostOf` / `terrainDefOf` / `terrainNameOf` /
+   *   `terrainHeightOf` / `terrainVisionOf`。
    */
-  /** 地形防御加成，算进守方护甲 */
-  terrainDef: coreTerrainView('def') as Record<Terrain, number>,
-
-  /** 进入一格的移动力消耗，99 表示不可通行 */
-  terrainCost: coreTerrainView('cost') as Record<Terrain, number>,
-
-  /** 地形中文名，给 UI 用 */
-  terrainName: coreTerrainView('name') as Record<Terrain, string>,
 };
 
 /**

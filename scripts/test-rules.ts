@@ -1335,7 +1335,7 @@ test('地形加成算进守方护甲', () => {
   const onPlain = computeDamage(s, a, b);
   s.tiles[idx(s, b.x, b.y)].terrain = 'hill';
   const onHill = computeDamage(s, a, b);
-  assert.equal(onPlain - onHill, CONFIG.terrainDef.hill);
+  assert.equal(onPlain - onHill, terrainDefOf('hill'));
 });
 
 test('伤害永不低于 1', () => {
@@ -5354,7 +5354,7 @@ test('堑壕战：森林和丘陵额外 +2 护甲', () => {
   s.tiles[idx(s, b.x, b.y)].terrain = 'forest';
   const inForest = computeDamage(s, a, b);
   // 森林本身地形护甲 2，再叠加堑壕的 2
-  assert.equal(onPlain - inForest, CONFIG.terrainDef.forest + 2);
+  assert.equal(onPlain - inForest, terrainDefOf('forest') + 2);
 });
 
 test('堑壕战加的是护甲，不是"少挨 2 点"', () => {
@@ -8955,7 +8955,7 @@ test('地形加成是数据：树人站在森林/丘陵上多 3 甲', () => {
   const onPlain = effectiveStats(s, t).armor;
   assert.equal(
     onHill - onPlain,
-    (CONFIG.terrainDef.hill ?? 0) + 3,
+    (terrainDefOf('hill') ?? 0) + 3,
     '丘陵掩体 + 林地之主 3 甲（掩体值是配置，别在测试里写死）',
   );
 });
@@ -12355,7 +12355,7 @@ test('effectiveStats：堑壕战让林地多 2 甲，并用扩展名标注来源
   const u = place2(s, 'A', 'militia', spot.x, spot.y);
   const def = utype(s, 'militia');
   const eff = effectiveStats(s, u);
-  assert.equal(eff.armor, def.armor + CONFIG.terrainDef.forest + 2);
+  assert.equal(eff.armor, def.armor + terrainDefOf('forest') + 2);
   assert.ok(eff.armorItems.some((it) => it.label === '堑壕战' && it.delta === 2));
 });
 
@@ -13680,7 +13680,7 @@ test('大风：空军逆风每格 +1，顺风与非大风都不加价', () => {
   s.tiles[here]!.custom = { temp: 160, wet: 30, windX: 0, windY: 40 };
   assert.equal(
     stepCostInto(s, foot, idx(s, 5, 6), here),
-    CONFIG.terrainCost.plain,
+    terrainCostOf('plain'),
     '陆军的步耗一格都没变',
   );
 });
@@ -13996,12 +13996,12 @@ test('高度是本体规则：没有开关能关掉它', () => {
 
   // 步耗带上爬坡：从谷地(-1) 走到台地(+2) 要额外加 2 层
   assert.ok(
-    stepCostBetween(any, 'valley', 'plateau') > CONFIG.terrainCost.plateau,
+    stepCostBetween(any, 'valley', 'plateau') > terrainCostOf('plateau'),
     '往上走必须多花钱',
   );
   assert.equal(
     stepCostBetween(any, 'plateau', 'valley'),
-    CONFIG.terrainCost.valley,
+    terrainCostOf('valley'),
     '下坡不加价',
   );
 
@@ -14155,12 +14155,12 @@ test('爬坡：往高处走每层 +1、封顶 2 层，下坡不加价，且一�
   // 下坡不加价，也不减价
   putTerrain(s, 5, 5, 'plateau');
   putTerrain(s, 5, 4, 'valley');
-  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), CONFIG.terrainCost.valley);
+  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), terrainCostOf('valley'));
 
   // 同层不加价
   putTerrain(s, 5, 5, 'plain');
   putTerrain(s, 5, 4, 'forest');
-  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), CONFIG.terrainCost.forest);
+  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), terrainCostOf('forest'));
 
   // 飞行/水军不看地面起伏
   putTerrain(s, 5, 5, 'valley');
@@ -14205,8 +14205,8 @@ test('浅流：陆军涉得过去，水军也能贴着它滑', () => {
   assert.equal(navigable('bridge'), true);
   assert.equal(navigable('shallow'), true, '水军也要能过浅滩，这就是给它留的近路');
   assert.equal(navigable('plain'), false, '船不该能开上平原');
-  assert.equal(CONFIG.terrainCost.shallow, 2, '踩水走一格该顶两格');
-  assert.equal(CONFIG.terrainDef.shallow, -1, '站在水里没处躲，防御该是负的');
+  assert.equal(terrainCostOf('shallow'), 2, '踩水走一格该顶两格');
+  assert.equal(terrainDefOf('shallow'), -1, '站在水里没处躲，防御该是负的');
 
   const s = fresh({ expansionIds: [] });
   putTerrain(s, 6, 6, 'shallow');
@@ -14222,7 +14222,7 @@ test('浅流：陆军涉得过去，水军也能贴着它滑', () => {
   assert.ok(u);
   assert.equal(stepCostInto(st2, u!, idx(st2, 6, 7), idx(st2, 6, 6)), 2);
   // 从浅流走回平原：两者同层（都是基准面），没有爬坡，只算平地的价
-  assert.equal(stepCostInto(st2, u!, idx(st2, 6, 6), idx(st2, 6, 7)), CONFIG.terrainCost.plain);
+  assert.equal(stepCostInto(st2, u!, idx(st2, 6, 6), idx(st2, 6, 7)), terrainCostOf('plain'));
 });
 
 test('等高线：哪张地貌上，高山底下都得有台地托着', () => {
@@ -14703,7 +14703,7 @@ test('每张图只生成自己的地形：地球 1000 局随机图，一格太�
 test('地形读取：核心不再"查那张全量表"，一律问地形', () => {
   /*
    * 2026-12-03 步 4：核心读地形的方式从"手里攥一张全量表去查"
-   * （`CONFIG.terrainCost[地形]`）改成"问地形"（`terrainCostOf(地形)`）。
+   * （`terrainCostOf(地形)`）改成"问地形"（`terrainCostOf(地形)`）。
    *
    * 为什么值得守：表是全的，所以核心必须认识每一种地形——包括月壤、甲板，
    * 那是"扩展污染核心"的形状。改成问之后，核心只拿到一个字符串。
@@ -14738,45 +14738,116 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
 });
 
-test('地形兜底：存档里认不出来的地形变成虚空，不是静默变平原', () => {
+test('太空地形真的搬进了太空包：核心目录里一个名字都不剩', () => {
   /*
-   * 2026-12-03 步 3（用户定）：查不到归属就按**虚空**兜底 + 记一条警告。
+   * 2026-12-03 步 7 的验收原文："核心目录里搜不到月壤、环形山、甲板、破损舱段"。
+   *
+   * 判据落在**源码文本**上，因为这件事的本质就是"核心不再认识它们"——
+   * 不扫源码的话，某天有人为了修一个界面文案又把名字写回核心，没人会发现。
+   */
+  const dir = 'src/core';
+  const coreFiles = (function walk(d: string): string[] {
+    const out: string[] = [];
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = `${d}/${e.name}`;
+      if (e.isDirectory()) {
+        if (e.name === 'space') continue; // 搬到这里了，本来就该有
+        out.push(...walk(p));
+      } else if (e.name.endsWith('.ts') && e.name !== 'terrain-defs.ts') {
+        out.push(p);
+      }
+    }
+    return out;
+  })(dir);
+
+  const hits: string[] = [];
+  for (const f of coreFiles) {
+    const src = readFileSync(f, 'utf8');
+    src.split('\n').forEach((line, i) => {
+      if (!/regolith|crater|'deck'|'wreck'/.test(line)) return;
+      /*
+       * 只认"代码或注释里点到了这个名字"。`terrain-defs.ts` 自己也不许有
+       * （它的注释里解释了为什么搬走），所以那个文件整个跳过。
+       *
+       * 例外只允许一处：types.ts 里那段说明"这四条搬走了"的注释，
+       * 它是这条规则的注脚，不是用途。
+       */
+      if (line.includes('从这里删掉了')) return;
+      hits.push(`${f}:${i + 1}  ${line.trim().slice(0, 80)}`);
+    });
+  }
+  assert.deepEqual(hits, [], `核心目录里还提到太空地形：\n${hits.join('\n')}`);
+
+  // 反过来：太空包的 terrains 清单和 terrainDefs 必须一一对应
+  const space = EXPANSIONS.find((e) => e.id === 'space-age');
+  assert.ok(space, '太空包应该在注册表里');
+  const names = new Set(space!.terrains ?? []);
+  const defs = new Set((space!.terrainDefs ?? []).map((d) => d.id));
+  for (const n of names) {
+    // void 归核心（兜底值），不在太空包的定义里，这是有意的
+    if (n === 'void') continue;
+    assert.ok(defs.has(n), `太空包声明了 ${n}，却没给它定义`);
+  }
+  for (const d of defs) {
+    assert.ok(names.has(d), `太空包给了 ${d} 的定义，却没写进 terrains 清单`);
+  }
+});
+
+test('地形兜底：认不出来的地形变虚空，而"没开那个包"也算认不出来', () => {
+  /*
+   * 2026-12-03 步 3 + 步 7（用户定）：查不到归属就按**虚空**兜底 + 记一条警告���
    *
    * 为什么不是平原：平原看起来完全正常，坏数据会静默混过去；虚空在地表图上
    * 不可通行、打不着、画出来是黑的，一眼就能看出"这里有东西没认出来"。
+   *
+   * 步 7 之后这条判据更宽：**月壤只属于太空包**，所以一局没开太空包时
+   * 读到一格月壤，也算"这一局不认识它" → 虚空。
    */
-  const s = fresh();
-  s.tiles[idx(s, 5, 5)]!.terrain = 'not-a-terrain' as never;
-  s.tiles[idx(s, 6, 5)]!.terrain = 'regolith'; // 现在是认识的（太空包一直在），保留
+  const loadWith = (terrain: Terrain, expansionIds: string[]) => {
+    const s = fresh({ expansionIds });
+    s.tiles[idx(s, 5, 5)]!.terrain = terrain;
+    const warns: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+    let back;
+    try {
+      back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(s))));
+    } finally {
+      console.warn = origWarn;
+    }
+    assert.ok(back, '存档应该读得回来');
+    return { tile: back!.tiles[idx(back!, 5, 5)]!.terrain, warns };
+  };
 
-  const warns: string[] = [];
-  const origWarn = console.warn;
-  console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
-  let back;
-  try {
-    back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(s))));
-  } finally {
-    console.warn = origWarn;
+  // ① 名字彻底不存在
+  {
+    const { tile, warns } = loadWith('not-a-terrain' as Terrain, []);
+    assert.equal(tile, 'void', '不认识的地形按虚空处理');
+    assert.ok(warns.some((w) => w.includes('not-a-terrain')), `要有警告提到那个地形名：${warns.join(' | ')}`);
   }
-  assert.ok(back, '存档应该读得回来');
-  assert.equal(back!.tiles[idx(back!, 5, 5)]!.terrain, 'void', '不认识的地形按虚空处理');
-  assert.equal(back!.tiles[idx(back!, 6, 5)]!.terrain, 'regolith', '认识的地形原样保留');
-  assert.ok(
-    warns.some((w) => w.includes('not-a-terrain')),
-    `要有警告提到那个地形名：${warns.join(' | ')}`,
-  );
-  assert.ok(warns.some((w) => w.includes('虚空')), '警告里要说清按什么处理');
+  // ② 地形是真的、但这一局没开带它的包
+  {
+    const { tile, warns } = loadWith('regolith', []);
+    assert.equal(tile, 'void', '没开太空包，月壤认不出来 → 虚空');
+    assert.ok(
+      warns.some((w) => w.includes('月壤') && w.includes('太空')),
+      `要说清它属于太空包：${warns.join(' | ')}`,
+    );
+  }
+  // ③ 开了太空包就认得它
+  {
+    const { tile } = loadWith('regolith', ['space-age']);
+    assert.equal(tile, 'regolith', '开了太空包，月壤原样保留');
+  }
 
-  // 每一格的"不可通行 / 打不着"是虚空的既有语义，这里只确认兜底结果不是平原
-  assert.equal(CONFIG.terrainCost.void, 99, '虚空不可通行');
-
-  // 顺带守一条：解析函数自己也得认表里的每一种地形，不能把好的也判成坏
+  // ④ 解析函数自己得认这一局表里的每一种地形
   const all = Object.keys(TERRAIN_DEFS) as Terrain[];
   const bad: string[] = [];
   for (const t of all) {
     if (resolveTerrainId(t, TERRAIN_DEFS, (m) => bad.push(m)) !== t) bad.push(`把 ${t} 判成了虚空`);
   }
   assert.deepEqual(bad, [], `表里有的地形都该原样通过：${bad.join('；')}`);
+  assert.equal(terrainCostOf('void'), 99, '虚空不可通行');
 });
 
 test('地形定义：每种地形一条记录，没有"填不出来只能填 0"的字段', () => {
@@ -14832,9 +14903,9 @@ test('地形定义：每种地形一条记录，没有"填不出来只能填 0"�
 
   // 老的三张表仍然是同一份数据派生出来的：改一处，三处一起变
   for (const t of all) {
-    assert.equal(CONFIG.terrainCost[t], TERRAIN_DEFS[t].cost, `${t} 通行消耗两张表对不上`);
-    assert.equal(CONFIG.terrainDef[t], TERRAIN_DEFS[t].def, `${t} 防御两张表对不上`);
-    assert.equal(CONFIG.terrainName[t], TERRAIN_DEFS[t].name, `${t} 名字两张表对不上`);
+    assert.equal(terrainCostOf(t), TERRAIN_DEFS[t].cost, `${t} 通行消耗两张表对不上`);
+    assert.equal(terrainDefOf(t), TERRAIN_DEFS[t].def, `${t} 防御两张表对不上`);
+    assert.equal(terrainNameOf(t), TERRAIN_DEFS[t].name, `${t} 名字两张表对不上`);
     assert.equal(heightOfTerrain(fresh(), t), TERRAIN_DEFS[t].height, `${t} 高度两张表对不上`);
   }
 });

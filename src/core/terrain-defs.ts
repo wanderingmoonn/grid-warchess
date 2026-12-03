@@ -306,66 +306,53 @@ export const FOREIGN_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'cultivation',
     surface: true,
   },
-  {
-    id: 'regolith',
-    name: '月壤',
-    cost: 1,
-    def: 0,
-    height: 0,
-    vision: 0,
-    char: 'r',
-    note: '月球表面最常见的地形，开阔、没有掩护。',
-    boards: ['moon'],
-    owner: 'space',
-    surface: true,
-  },
-  {
-    id: 'crater',
-    name: '环形山',
-    cost: 2,
-    def: 2,
-    height: 1,
-    vision: 0,
-    char: 'c',
-    note: '坑缘的碎石坡，能挡一点，但要爬上去。',
-    boards: ['moon'],
-    owner: 'space',
-    surface: true,
-  },
-  {
-    id: 'deck',
-    name: '甲板',
-    cost: 1,
-    def: 0,
-    height: 0,
-    vision: 0,
-    char: '_',
-    note: '空间站铺好的地板。舱段和人都站在这里。',
-    boards: ['station'],
-    owner: 'space',
-    surface: false,
-  },
-  {
-    id: 'wreck',
-    name: '破损舱段',
-    cost: 2,
-    def: 0,
-    height: 0,
-    vision: 0,
-    char: '%',
-    note: '被机械臂剪烂的甲板。还能走人、还能从旁边接着铺，但站不住建筑；修复要走「扩建甲板」。',
-    boards: ['station'],
-    owner: 'space',
-    surface: false,
-  },
 ];
 
 /** 全部地形的定义，按 id 索引 */
-export const TERRAIN_DEFS: Readonly<Record<Terrain, TerrainDef>> = (() => {
+/**
+ * 扩展贡献的地形定义登记处。
+ *
+ * 为什么需要这样一个"登记处"：扩展模块（`space/space-age.ts`）和核心的
+ * `expansions.ts` 互相引用会成环。所以由扩展模块在**加载时**把自己那几条
+ * 定义登记进来（见 `registerTerrainDefs`）。
+ *
+ * `TERRAIN_DEFS` 于是有两个身份：
+ *   · **有扩展加载过**（正式打包的入口）→ 包含扩展地形，工具/界面可以按全表工作；
+ *   · **只有核心加载**（纯规则测试、跑批脚本）→ 只有核心地形。
+ * 这正是"核心不替扩展定义地形"要的样子：谁加载谁贡献。
+ */
+const EXTENSION_TERRAIN_DEFS = new Map<string, TerrainDef>();
+
+/** 扩展在模块加载时调用：把自家地形定义交给核心 */
+export function registerTerrainDefs(defs: readonly TerrainDef[]): void {
+  let changed = false;
+  for (const d of defs) {
+    if (EXTENSION_TERRAIN_DEFS.get(d.id) !== d) {
+      EXTENSION_TERRAIN_DEFS.set(d.id, d);
+      changed = true;
+    }
+  }
+  if (changed) rebuildTerrainDefs();
+}
+
+function buildTerrainDefs(): Readonly<Record<Terrain, TerrainDef>> {
   const out = {} as Record<Terrain, TerrainDef>;
   for (const d of [...CORE_TERRAIN_DEFS, ...FOREIGN_TERRAIN_DEFS]) out[d.id] = d;
+  for (const d of EXTENSION_TERRAIN_DEFS.values()) out[d.id] = d;
   return out;
-})();
+}
+
+/**
+ * 全部已知定义，按地形名索引。
+ *
+ * **核心地形永远在里面**；扩展地形只在这个扩展的模块被加载过时才有。
+ * 注意它是 `let`：扩展登记之后整张表会被重建一次（见 `registerTerrainDefs`）。
+ */
+export let TERRAIN_DEFS: Readonly<Record<Terrain, TerrainDef>> = buildTerrainDefs();
+
+function rebuildTerrainDefs(): void {
+  TERRAIN_DEFS = buildTerrainDefs();
+}
 
 /**
  * 查一种地形的**整条记录**。查不到说明调用方拿到了一个不存在的地形名，按平原兜底。
@@ -430,8 +417,22 @@ export type TerrainTable = Readonly<Record<string, TerrainDef>>;
  * 结构先立起来的理由：**加星球的时候，这一点必须已经成立**——火星的地形
  * 只该在火星图上有，不该因为读者开了什么包而变化。
  */
-export function terrainTableFor(_expansionIds: readonly string[] = []): TerrainTable {
-  return TERRAIN_DEFS;
+export function terrainTableFor(expansionIds: readonly string[] = []): TerrainTable {
+  const out: Record<string, TerrainDef> = {};
+  for (const d of [...CORE_TERRAIN_DEFS, ...FOREIGN_TERRAIN_DEFS]) out[d.id] = d;
+  /*
+   * 扩展带来的：问注册表，不是问"谁 import 过"。
+   *
+   * 这里刻意**不 import expansions.ts**（会成环）：调用方把 `expansionIds`
+   * 交进来，扩展的定义已经通过 `registerTerrainDefs` 登记在这个文件里了。
+   * 谁的 id 在 `expansionIds` 里、并且登记过定义，就并进来。
+   */
+  for (const id of expansionIds) {
+    for (const d of EXTENSION_TERRAIN_DEFS.values()) {
+      if (d.owner === 'space' && id.startsWith('space')) out[d.id] = d;
+    }
+  }
+  return out;
 }
 
 /**
