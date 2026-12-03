@@ -449,7 +449,8 @@ import {
 import { test, stats } from './tests/support.ts';
 import { attrsOf } from '../src/core/board.ts';
 import { createStationBoard } from '../src/core/space/station.ts';
-import { hazardArmorOf, hazardMoveOf, hazardOn } from '../src/core/hazard.ts';
+import { combineHazards, hazardArmorOf, hazardListOf, hazardMoveOf, hazardOn } from '../src/core/hazard.ts';
+import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 
@@ -14741,6 +14742,58 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
 });
 
+test('环境拆成两条之后，月球/空间站表现不变（逐个数值对拍）', () => {
+  /*
+   * 2026-12-03 星球属性化 步 2 的**唯一验收**：拆开之后玩家看不出区别。
+   *
+   * 做法：拿"旧的一条"和"新拆出来的两条"分别过一遍算账函数，
+   * 对每一组输入逐个比。数字不一样就是回归。
+   */
+  const oldOne = SPACE_HAZARD;
+  const split = combineHazards(SPACE_HAZARDS)!;
+  assert.ok(split, '两条合起来应该能得到一条');
+
+  assert.equal(split.armorDiv, oldOne.armorDiv, '护甲除数一致');
+  assert.equal(split.moveMul, oldOne.moveMul, '移动系数一致');
+  assert.equal(split.moveMin, oldOne.moveMin, '移动保底一致');
+
+  // 逐个输入对拍：护甲 0~20、移动 1~8
+  for (let armor = 0; armor <= 20; armor += 1) {
+    assert.equal(
+      hazardArmorOf(armor, split),
+      hazardArmorOf(armor, oldOne),
+      `护甲 ${armor} 算出来不一样`,
+    );
+  }
+  for (let move = 1; move <= 8; move += 1) {
+    assert.equal(hazardMoveOf(move, split), hazardMoveOf(move, oldOne), `移动 ${move} 算出来不一样`);
+  }
+
+  // 两张图确实都换成了两条
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(hazardListOf(s, 'moon').length, 2, '月球挂两条');
+  assert.equal(hazardListOf(fresh({ expansionIds: [] }), EARTH).length, 0, '地球没有环境');
+
+  // 多条合并的规矩：同类取最强，**不叠乘**
+  const twice = combineHazards([
+    { id: 'a', name: '甲', moveMul: 0.5, moveMin: 1 },
+    { id: 'b', name: '乙', moveMul: 0.5, moveMin: 1 },
+  ])!;
+  assert.equal(twice.moveMul, 0.5, '两条减半合起来还是 ×0.5，不是 ×0.25');
+  const harder = combineHazards([
+    { id: 'a', name: '甲', armorDiv: 5 },
+    { id: 'b', name: '乙', armorDiv: 3 },
+  ])!;
+  assert.equal(harder.armorDiv, 5, '两条除甲取最狠的那个');
+
+  // 老存档：board 上只有 `hazard`（单数）也照样读得到
+  const legacy = { ...s, boards: { ...(s.boards ?? {}) } };
+  legacy.boards!.moon = { ...legacy.boards!.moon!, hazards: undefined, hazard: SPACE_HAZARD };
+  const legacyList = hazardListOf(legacy, 'moon');
+  assert.equal(legacyList.length, 1, '老存档那一条能读出来');
+  assert.equal(hazardArmorOf(10, hazardOn(legacy, 'moon')), 2, '老存档效果不变');
+});
+
 test('board 属性：地球/月球/空间站的重力和气压读得到，且不参与规则', () => {
   /*
    * 2026-12-03 星球属性化 步 1。
@@ -14774,12 +14827,20 @@ test('board 属性：地球/月球/空间站的重力和气压读得到，且不
     '没有字段就按地球算',
   );
 
-  // ② 行为不变：月球上还是那一条环境，效果数值和改之前一样
+  /*
+   * ② 行为不变：月球现在是两条（步 2 拆开的），但**合起来的效果和原来那一条一样**。
+   *    这一组数字就是"表现不变"的证明。
+   */
+  const list = hazardListOf(space, 'moon');
+  assert.equal(list.length, 2, '月球现在是两条环境');
   const hz = hazardOn(space, 'moon');
   assert.ok(hz, '月球照样有环境');
-  assert.equal(hz!.id, 'space-vacuum', '还是那一条「恶劣外空环境」');
-  assert.equal(hazardArmorOf(10, hz), 2, '护甲 ÷5 不变');
-  assert.equal(hazardMoveOf(4, hz), 2, '移动 ×0.5 不变');
+  assert.equal(hz!.armorDiv, 5, '护甲 ÷5 不变');
+  assert.equal(hz!.moveMul, 0.5, '移动 ×0.5 不变');
+  assert.equal(hz!.moveMin, 1, '移动保底 1 不变');
+  assert.equal(hazardArmorOf(10, hz), 2, '护甲 10 → 2');
+  assert.equal(hazardMoveOf(4, hz), 2, '移动 4 → 2');
+  assert.equal(hazardArmorOf(4, hz), 0, '护甲 4 → 0（无保底，这一条原来就这样）');
 });
 
 test('太空地形真的搬进了太空包：核心目录里一个名字都不剩', () => {

@@ -37,7 +37,7 @@ import { passable } from '../config.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells } from '../skill-hooks.ts';
 import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, stationSurfaceBoard, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
-import { SPACE_HAZARD } from './space-hazard.ts';
+import { SPACE_HAZARD, SPACE_HAZARDS } from './space-hazard.ts';
 import { ASTRONAUT_ID } from './astronaut.ts';
 import { registerHazardExempt } from '../hazard.ts';
 import { registerReconAlive, setRecon } from '../recon.ts';
@@ -470,7 +470,7 @@ export function createStationBoard(
     w: n,
     h: n,
     tiles,
-    hazard: SPACE_HAZARD,
+    hazards: SPACE_HAZARDS,
     /*
      * 站内条件（2026-12-03 步 1）：失重 + 真空。
      *
@@ -641,7 +641,14 @@ export function stationPowerOf(s: GameState, u: Unit): StationPower | null {
  * 本来就该比普通舱段结实一点，也顺带成为攻打一座站时"先拆哪个"的答案。
  */
 registerHazardExempt((s, unit, h) => {
-  if (h.id !== SPACE_HAZARD.id) return false;
+  /*
+   * 2026-12-03 步 2：环境拆成两条之后，id 变成了 `space-vacuum:grav` /
+   * `space-vacuum:air`。判据放宽成"旧 id 或旧 id 加后缀"，这样：
+   *   · 老存档里那条 `space-vacuum` 照样能免；
+   *   · 新的两条也能免。
+   * 步 4 改成"按效果类型挂"之后，这一段会重写。
+   */
+  if (h.id !== SPACE_HAZARD.id && !h.id.startsWith(`${SPACE_HAZARD.id}:`)) return false;
   const board = boardIdOf(unit);
   if (!isStationBoard(s, board)) return false;
   // 断电 = 生命维持停摆。和"断电的推进器不提速、功能舱加成失效"同一条口径

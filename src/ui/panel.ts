@@ -29,7 +29,7 @@ import {
 } from '../core/build-list.ts';
 import { holdOf } from '../core/carry.ts';
 import { attrsOf, boardIdOf, boardOf, EARTH } from '../core/board.ts';
-import { hazardLines, hazardOn } from '../core/hazard.ts';
+import { hazardLinesOf, hazardListOf } from '../core/hazard.ts';
 import type { BoardId } from '../core/types.ts';
 import { carrierBlock } from './carrier-block.ts';
 import { foldLimit, foldRows } from './list-fold.ts';
@@ -1332,7 +1332,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
        * 放在地形卡最上面一条，是因为它比"这格是月壤"重要得多——
        * 玩家点开一格，第一件该知道的事是"这里不能待"。
        */
-      const hazards = hazardLines(hazardOn(s, board));
+      const hazards = hazardLinesOf(hazardListOf(s, board));
       /*
        * 这张图的**物理条件**（重力、气压），2026-12-03 步 1。
        *
@@ -1387,9 +1387,9 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           }
           ${
             hazards.length > 0
-              ? `<div class="info-row stat-wide"><span class="stat-lbl">环境</span><b style="color:var(--b)">${escapeHtml(
-                  hazards.join(' · '),
-                )}</b></div>`
+              ? `<div class="info-row stat-wide"><span class="stat-lbl">环境</span><b style="color:var(--b)">${hazards
+                  .map((l) => escapeHtml(l))
+                  .join('<br>')}</b></div>`
               : ''
           }
         </div>

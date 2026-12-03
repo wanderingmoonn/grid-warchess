@@ -1286,7 +1286,14 @@ test('航天员：不吃恶劣外空环境', () => {
   const astro = onMoon(s, 'A', ASTRONAUT_ID, 3, 3);
   assert.ok(astro, '航天员兵种要存在（基础包就带）');
 
-  assert.equal(hazardFor(s, astro), null, '航天员免疫外空环境');
+  /*
+   * 2026-12-03 步 2：外空环境拆成两条（低重力 / 气压不足）。
+   * 航天员**两条都免**（这是这一步的目标：表现和拆之前一模一样）。
+   * 步 4 会改成"只免气压不足、照吃低重力"，那时这两行会变。
+   */
+  const h = hazardFor(s, astro);
+  assert.equal(h?.armorDiv, undefined, '航天员免「气压不足」：护甲不折');
+  assert.equal(h?.moveMul, undefined, '航天员免「低重力」：移动不折');
   assert.equal(effectiveStats(s, astro).armor, s.unitTypes[ASTRONAUT_ID]!.armor, '护甲不折');
   assert.equal(movePower(s, astro), s.unitTypes[ASTRONAUT_ID]!.move, '移动不折');
 

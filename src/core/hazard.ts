@@ -15,16 +15,88 @@
  * 3. **豁免要能动态算**。空间站的维生仓是"造好就生效、被打掉就失效"，
  *    如果把结果写回 `board.hazard`，任何一条销毁路径漏了都会留下永久免疫。
  *    所以这里只提供"读的时候问一句"的钩子，**不缓存**。
+ *
+ * ── 多条环境（2026-12-03 步 2）────────────────────────────
+ *
+ * 以前一张图**只有一条**环境（`space-vacuum`："恶劣外空环境" = 护甲 ÷5 + 移动 ×0.5）。
+ * 现在允许**多条**，每条只负责一件事：
+ *
+ *   低重力    移动 ×0.5
+ *   气压不足  护甲 ÷5
+ *
+ * 两张图各自报上来的条数由 `board.hazards` 决定；旧字段 `board.hazard`
+ * （单数）仍然认，自动变成"一条"。
+ *
+ * **多条之间不叠乘**：同一种影响（都在减移动）只取最强的那一条。
+ * 这条规矩写在 `combineHazards` 里，别在调用方各写一遍。
  */
 
 import type { BoardId, GameState, HazardSpec, Unit } from './types.ts';
 import { boardIdOf, EARTH } from './board.ts';
 
-/** 这张图本身有没有环境（不考虑谁豁免） */
+/**
+ * 这张图上的**每一条**环境（不考虑谁豁免）。
+ *
+ * 地球永远返回空数组：它连 `boards` 都不在里面（见 board.ts 开头）。
+ *
+ * 老字段 `hazard`（单数）和新的 `hazards`（复数）都认，两者都有就并起来——
+ * 读老存档时不用写迁移代码。
+ */
+export function hazardListOf(s: GameState, board: BoardId): HazardSpec[] {
+  if (board === EARTH) return [];
+  const b = s.boards?.[board];
+  if (!b) return [];
+  const out: HazardSpec[] = [];
+  if (b.hazard) out.push(b.hazard);
+  if (b.hazards) out.push(...b.hazards);
+  return out;
+}
+
+/**
+ * 把多条环境**合并成一条**（同一种影响只取最强的那条）。
+ *
+ * 为什么要有它：`hazardArmorOf` / `hazardMoveOf` 这两个算账函数是"一条进、一条出"，
+ * 而三处调用点（面板、结算、寻路）都要"多条合并之后的结果"。
+ * 与其在每个调用点各合并一遍（那就是三份口径），不如在这里合并一次。
+ *
+ * 合并规则：
+ *   · `armorDiv` 取**最大**（除得最狠的那个）；
+ *   · `moveMul` 取**最小**（乘得最狠的那个）；保底 `moveMin` 跟它走；
+ *   · 名字拼起来（"低重力 + 气压不足"），面板显示用。
+ *
+ * **不是乘法叠加**：那样两条减半会变成 ×0.25。用户 2026-12-03 定的规矩，
+ * 写在 `docs/PLAN-BOARD-ATTRS.md` 的「硬规矩」第 1 条。
+ */
+export function combineHazards(list: readonly HazardSpec[]): HazardSpec | null {
+  if (list.length === 0) return null;
+  if (list.length === 1) return list[0]!;
+  let armorDiv: number | undefined;
+  let moveMul: number | undefined;
+  let moveMin: number | undefined;
+  for (const h of list) {
+    if (h.armorDiv && h.armorDiv > 1 && (!armorDiv || h.armorDiv > armorDiv)) armorDiv = h.armorDiv;
+    if (h.moveMul && h.moveMul < 1 && (!moveMul || h.moveMul < moveMul)) {
+      moveMul = h.moveMul;
+      moveMin = h.moveMin;
+    }
+  }
+  return {
+    id: list.map((h) => h.id).join('+'),
+    name: list.map((h) => h.name).join(' + '),
+    ...(armorDiv ? { armorDiv } : {}),
+    ...(moveMul ? { moveMul } : {}),
+    ...(moveMin ? { moveMin } : {}),
+  };
+}
+
+/**
+ * 这张图"总体上"的环境（多条合并后的一条）。
+ *
+ * 给**面板**和"这条图大概什么情况"的展示用。
+ * 算账（护甲/移动）也走它——见 `hazardFor`。
+ */
 export function hazardOn(s: GameState, board: BoardId): HazardSpec | null {
-  // 地球不参与：它连 `boards` 都不在里面（见 board.ts 开头）
-  if (board === EARTH) return null;
-  return s.boards?.[board]?.hazard ?? null;
+  return combineHazards(hazardListOf(s, board));
 }
 
 /**
@@ -61,6 +133,19 @@ export function registerHazardExempt(fn: HazardExempt): void {
 const SPACE_VACUUM_ID = 'space-vacuum';
 const SPACESUIT_ABILITY = 'spacesuit';
 
+/**
+ * 这个 id 是不是"外空那一条"。
+ *
+ * 2026-12-03 步 2：外空拆成两条之后，id 变成 `space-vacuum:grav` /
+ * `space-vacuum:air`。所以判据是"等于旧 id **或**以旧 id 加冒号开头"。
+ * 老存档里那条不带后缀的 `space-vacuum` 也算。
+ *
+ * 步 4 把豁免改成"按效果类型挂"之后，这一段会被替掉。
+ */
+function isSpaceVacuum(id: string): boolean {
+  return id === SPACE_VACUUM_ID || id.startsWith(`${SPACE_VACUUM_ID}:`);
+}
+
 /** 这个单位身上有没有某条能力（含后天挂上的） */
 function hasAbility(s: GameState, unit: Unit, id: string): boolean {
   const def = s.unitTypes[unit.type];
@@ -69,12 +154,31 @@ function hasAbility(s: GameState, unit: Unit, id: string): boolean {
   return Boolean(unit.tempAbilities?.some((t) => t.until > s.turn && t.ids.includes(id)));
 }
 
+/**
+ * 这个单位现在实际承受的环境（null = 没有，或者它把所有条都豁免了）。
+ *
+ * 2026-12-03 步 2：从"一条"改成"多条各自判豁免、剩下的再合并"。
+ *
+ * **为什么每条各自判豁免，而不是先合并再判**：
+ * 宇航服只免「气压不足」，不免「低重力」。如果先合并成一条再判，
+ * 宇航服要么全免（连低重力也免了）、要么全不免（连真空也不免了），
+ * 两种都不对。所以顺序是：一条一条过筛 → 剩下的合并。
+ *
+ * 步 2 里两条效果的 id 还是从旧 id 派生的（`space-vacuum` 拆成
+ * `space-vacuum:grav` 和 `space-vacuum:air`），所以**行为与改之前完全一样**
+ * （旧 id 一个都没变，`h.id === SPACE_VACUUM_ID` 那条还成立）。
+ * 步 3 会把 id 换成正经的"低重力 / 气压不足"，那时这条判断要跟着改。
+ */
 export function hazardFor(s: GameState, unit: Unit): HazardSpec | null {
-  const h = hazardOn(s, boardIdOf(unit));
-  if (!h) return null;
-  if (h.id === SPACE_VACUUM_ID && hasAbility(s, unit, SPACESUIT_ABILITY)) return null;
-  for (const fn of exempts) if (fn(s, unit, h)) return null;
-  return h;
+  const list = hazardListOf(s, boardIdOf(unit));
+  if (list.length === 0) return null;
+  const left: HazardSpec[] = [];
+  for (const h of list) {
+    if (isSpaceVacuum(h.id) && hasAbility(s, unit, SPACESUIT_ABILITY)) continue;
+    if (exempts.some((fn) => fn(s, unit, h))) continue;
+    left.push(h);
+  }
+  return combineHazards(left);
 }
 
 /**
@@ -94,13 +198,32 @@ export function hazardMoveOf(move: number, h: HazardSpec | null): number {
   return Math.max(h.moveMin ?? 1, Math.floor(move * h.moveMul));
 }
 
-/** 面板上那一行（没有环境就返回空数组） */
-export function hazardLines(h: HazardSpec | null): string[] {
-  if (!h) return [];
+/** 单条环境怎么念（"低重力：移动 ×0.5（保底 1）"） */
+function oneHazardLine(h: HazardSpec): string {
   const bits: string[] = [];
   if (h.armorDiv && h.armorDiv > 1) bits.push(`护甲 ÷${h.armorDiv}（无保底）`);
   if (h.moveMul && h.moveMul < 1) {
     bits.push(`移动 ×${h.moveMul}${h.moveMin ? `（保底 ${h.moveMin}）` : ''}`);
   }
-  return [`${h.name}：${bits.join(' · ')}`];
+  return bits.length > 0 ? `${h.name}：${bits.join(' · ')}` : h.name;
+}
+
+/**
+ * 面板上要显示的几行（没有环境就返回空数组）。
+ *
+ * 2026-12-03 步 2：一条环境拆成两条之后，**每条各占一行**。
+ * 原来合并成一句会念成"低重力 + 气压不足：护甲 ÷5 · 移动 ×0.5"，
+ * 玩家看不出哪个原因导致哪个结果。
+ *
+ * 传进来的可以是"合并过的"（`hazardOn`）也可以是单条——合并过的那个
+ * 名字里带 `+`，这里按原样念一行，老调用点不用改。
+ */
+export function hazardLines(h: HazardSpec | null): string[] {
+  if (!h) return [];
+  return [oneHazardLine(h)];
+}
+
+/** 多条环境各占一行（步 2 起，面板优先用这个） */
+export function hazardLinesOf(list: readonly HazardSpec[]): string[] {
+  return list.map(oneHazardLine);
 }

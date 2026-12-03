@@ -2432,8 +2432,23 @@ export interface BoardAttrs {
 export interface Board {
   id: BoardId;
   kind: BoardKind;
-  /** 这张图的环境（缺省 = 没有） */
+  /**
+   * 这张图的环境（**旧写法：只有一条**）。
+   *
+   * 2026-12-03 步 2 之后优先用下面的 `hazards`（多条）。这个字段仍然认——
+   * 老存档里全是它，而且"只有一条环境"的图（手绘地图）写这一个更省事。
+   * 两者都写了就会**并起来**（见 `hazard.ts` 的 `hazardListOf`）。
+   */
   hazard?: HazardSpec;
+  /**
+   * 这张图的**每一条**环境（2026-12-03 步 2）。
+   *
+   * 一条只负责一件事：低重力管移动、气压不足管护甲。拆开之后
+   * "气压够但缺氧"这类星球才表达得出来。
+   *
+   * 多条之间**不叠乘**：同一种影响只取最强的那条（见 `combineHazards`）。
+   */
+  hazards?: HazardSpec[];
   /**
    * 这张图的物理属性（缺省 = 按地球算，见 `attrsOf`）。
    *
