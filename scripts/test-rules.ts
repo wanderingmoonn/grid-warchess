@@ -447,6 +447,9 @@ import {
 } from '../src/core/cultivation-packs.ts';
 
 import { test, stats } from './tests/support.ts';
+import { attrsOf } from '../src/core/board.ts';
+import { createStationBoard } from '../src/core/space/station.ts';
+import { hazardArmorOf, hazardMoveOf, hazardOn } from '../src/core/hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 
@@ -14736,6 +14739,47 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
   assert.equal(terrainCostOf('no-such-terrain'), 99);
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('board 属性：地球/月球/空间站的重力和气压读得到，且不参与规则', () => {
+  /*
+   * 2026-12-03 星球属性化 步 1。
+   *
+   * 这一步只做一件事：把"这张图是什么样"记下来。
+   * 所以有两条要钉住：
+   *   ① 三个地方读得到正确的数；
+   *   ② **行为一点没变**——环境效果还是读 hazard，不是从属性算的。
+   */
+  const earth = fresh({ expansionIds: [] });
+  assert.deepEqual(attrsOf(earth, EARTH), { gravity: 100, pressure: 100 }, '地球 = 基准 100/100');
+
+  const space = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.deepEqual(attrsOf(space, 'moon'), { gravity: 23, pressure: 1 }, '月球 23 / 1');
+  const moon = space.boards?.moon;
+  assert.ok(moon, '开了太空包该有月球图');
+
+  // 空间站要真的建一座出来才读得到
+  const st = createStationBoard('test-station', 7, '测试站');
+  assert.deepEqual(
+    attrsOf({ ...space, boards: { ...(space.boards ?? {}), 'test-station': st } }, 'test-station'),
+    { gravity: 0, pressure: 0 },
+    '站内失重 + 真空',
+  );
+
+  // 老存档 / 手绘地图没有这个字段 → 按地球算（不是报错、也不是 0）
+  const plainBoard = { ...st, id: 'no-attrs', attrs: undefined };
+  assert.deepEqual(
+    attrsOf({ ...space, boards: { ...(space.boards ?? {}), 'no-attrs': plainBoard } }, 'no-attrs'),
+    { gravity: 100, pressure: 100 },
+    '没有字段就按地球算',
+  );
+
+  // ② 行为不变：月球上还是那一条环境，效果数值和改之前一样
+  const hz = hazardOn(space, 'moon');
+  assert.ok(hz, '月球照样有环境');
+  assert.equal(hz!.id, 'space-vacuum', '还是那一条「恶劣外空环境」');
+  assert.equal(hazardArmorOf(10, hz), 2, '护甲 ÷5 不变');
+  assert.equal(hazardMoveOf(4, hz), 2, '移动 ×0.5 不变');
 });
 
 test('太空地形真的搬进了太空包：核心目录里一个名字都不剩', () => {

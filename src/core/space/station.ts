@@ -463,7 +463,25 @@ export function createStationBoard(
       });
     }
   }
-  return { id, kind: 'station', name, w: n, h: n, tiles, hazard: SPACE_HAZARD };
+  return {
+    id,
+    kind: 'station',
+    name,
+    w: n,
+    h: n,
+    tiles,
+    hazard: SPACE_HAZARD,
+    /*
+     * 站内条件（2026-12-03 步 1）：失重 + 真空。
+     *
+     * 重力用 0 而不是"很小"：站内就是飘着的。用户 2026-12-03 说
+     * "0 或者 1，反正比地球小很多"，0 更能表达"失重"。
+     *
+     * 注意**和「微重力研究室」不冲突**：那个舱是"研究微重力"的地方（加金币），
+     * 不是说站里有重力。
+     */
+    attrs: { gravity: 0, pressure: 0 },
+  };
 }
 
 /** 这座站是不是空间站（按图判断，别拿 id 前缀猜） */

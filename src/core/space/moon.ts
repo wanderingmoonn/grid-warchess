@@ -153,5 +153,15 @@ export function createMoonBoard(earthSize: number, seed: number): Board {
     tiles,
     // 没有大气、没有重力：进入这张图的单位统一背「恶劣外空环境」
     hazard: SPACE_HAZARD,
+    /*
+     * 月球的实际条件（2026-12-03 步 1）。
+     *
+     * 这两个数现在**只用来显示**，规则还是读上面那条 hazard。
+     * 步 3 会把 hazard 改成从这两个数推出来——到那时，改这里就等于改效果。
+     *
+     * 重力 23：地球 = 100 作基准，月球表面约 16.5%，23 是用户给的数，取整好记。
+     * 气压 1：近乎真空（地球海平面 = 100）。
+     */
+    attrs: { gravity: 23, pressure: 1 },
   };
 }

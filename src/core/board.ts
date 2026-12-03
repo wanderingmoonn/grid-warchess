@@ -38,7 +38,7 @@
  * 一旦被拿去写状态，改动会落在副本上。
  */
 
-import type { BoardId, BoardKind, GameState, Tile } from './types.ts';
+import type { BoardAttrs, BoardId, BoardKind, GameState, Tile } from './types.ts';
 
 /** 地球的 id。所有缺省值都指向它。 */
 export const EARTH: BoardId = 'earth';
@@ -89,6 +89,26 @@ export function boardIds(s: GameState): BoardId[] {
 export function boardName(s: GameState, id: BoardId): string {
   if (id === EARTH) return '地球';
   return s.boards?.[id]?.name ?? id;
+}
+
+/**
+ * 这张图的物理属性（重力、气压）。
+ *
+ * 缺省 = **地球那种地方**（重力 100、气压 100）。理由：
+ *   · 地球本身不在 `s.boards` 里（见文件头），没有地方挂；
+ *   · 老存档、手绘地图、关卡图也都没有这个字段，而它们本来就都是地表。
+ *
+ * 所以"查不到"不是异常，是"按地球算"。这一点和地形那边**不一样**：
+ * 地形名查不到要按虚空兜底（那是坏数据），属性查不到只是"没填，就是地球"。
+ *
+ * 2026-12-03 步 1：这两个数现在只用来**显示**，不参与任何规则。
+ * 步 3 才会改成"环境效果从它们推出来"。
+ */
+export const EARTH_ATTRS: BoardAttrs = { gravity: 100, pressure: 100 };
+
+export function attrsOf(s: GameState, id: BoardId = EARTH): BoardAttrs {
+  if (id === EARTH) return EARTH_ATTRS;
+  return s.boards?.[id]?.attrs ?? EARTH_ATTRS;
 }
 
 /** 图是什么类型：地图列表的图标、"要不要跑气候"都看它 */
