@@ -186,6 +186,16 @@ function addMoonBoard(): void {
 
 ---
 
-## 六、这次排查没改任何代码
+## 六、后续（2026-12-04 补记）
 
-本文只是摸底。要动的地方等设计新星球时一起定。
+这篇摸底之后，用户确认了 **"两种造图模式并存"**，并按 `docs/PLAN-BOARD-2.md` 做了 5 步：
+
+- 声明式（`Expansion.planets`）= 开局固定几张；
+- 工厂式（直接往 `s.boards[id]` 塞）= 运行时按需造、能造多张。
+
+做完之后全仓库**只剩两处真的造图**（各对应一种模式）：
+`planets.ts` 的 `ensureBoardBuilt`、`station.ts` 的 `deployStationAt`。
+
+上帝模式那个「＋ 月球」后门也已经改成走 `ensureBoardBuilt`。
+
+另外第 3 步做了**真懒创建**：图不再开局就造，用到才建（`docs/AUDIT-BOARD-LAZY-2026-12-04.md`）。
