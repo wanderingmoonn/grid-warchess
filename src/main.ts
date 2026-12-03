@@ -156,9 +156,8 @@ import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
-import { ensureBoardBuilt } from './core/space/planets.ts';
+import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
-import { createMoonBoard } from './core/space/moon.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
 import { starLayout } from './ui/star-layout.ts';
@@ -1851,20 +1850,26 @@ function switchBoard(id: BoardId): void {
 }
 
 /**
- * 上帝模式里的「＋ 月球」：按当前的玩法生成真正的月球图。
+ * 上帝模式里的「＋ 月球」：把月球图**按声明建出来**，然后切过去。
  *
- * 正式入口在「太空时代」扩展里（第 5 步接），这里只是提前留一个能看效果的按钮：
- * 尺寸按 `moonSizeFor(state.w)` 跟着地球缩，地形是月壤 + 环形山。
+ * 2026-12-04 步 5：以前这里直接调 `createMoonBoard(earthW(state), state.seed)`
+ * 手写造图，**绕开了声明机制**——改 `MOON_PLANET`（换尺寸比例、换属性）时
+ * 这个按钮不会跟着改，而且很难发现。
+ *
+ * 现在统一走 `ensureBoardBuilt`：和"切图""投送到达"是同一个入口。
+ * 图怎么造、多大、什么属性，全由声明决定。
  */
 function addMoonBoard(): void {
   if (!godMode() || replay) return;
-  if (state.boards?.moon) {
-    switchBoard('moon');
-    return;
+  /*
+   * 星图可能还没建（这局没开太空包时，声明也不存在 → 建不出来）。
+   * 先补星图，它才有地方挂月球节点。
+   */
+  ensureStarmap(state);
+  if (!ensureBoardBuilt(state, 'moon')) {
+    // 建不出来（没开带月球的包）就什么都别做，列表里也不会有那个按钮
+    if (!state.boards?.moon) return;
   }
-  const board = createMoonBoard(earthW(state), state.seed);
-  state.boards ??= {};
-  state.boards.moon = board;
   cachedView = null;
   // 迷雾记忆按图刷新一次，切过去不会满屏"未探明"
   refreshMemory(state);

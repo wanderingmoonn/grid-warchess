@@ -869,6 +869,20 @@ export function deployStationAt(
   while (taken.has(`${base} ${n}`)) n += 1;
   const name = `${base} ${n}`;
 
+  /*
+   * ── 这里是「工厂式」造图（2026-12-04 步 4）──────────────────
+   *
+   * 和月球那种「声明式」不同：
+   *   · 月球是**开局固定一张**，写在 `Expansion.planets` 里，核心照着造；
+   *   · 站是**玩家花 420 金造出来的**，一局能造好几座，id 现编（`station-3`），
+   *     而且对局进行中随时可能多一张。
+   *
+   * 所以它**不走声明**——用户的判断是"两种并存"（2026-12-03 定）。
+   * 判据一句话："固定有几个" → 声明式；"玩家能造第 N 个" → 工厂式。
+   *
+   * 什么时候该考虑改成声明式：如果哪天站变成"开局就有几座、数量固定"，
+   * 那它就该走 `Expansion.planets` 了。现在不是。
+   */
   s.boards ??= {};
   s.boards[boardId] = createStationBoard(boardId, core.size, name);
   map.stations.push({ board: boardId, at: node.id, owner, core: core.id });

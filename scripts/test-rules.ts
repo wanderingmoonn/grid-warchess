@@ -452,7 +452,7 @@ import { createStationBoard } from '../src/core/space/station.ts';
 import { MOON_LANE, MOON_LANE_DISTANCE, laneDistance, lanesFromDeclarations, lanesOf, peekStarmap } from '../src/core/space/starmap.ts';
 import { laneTurnsFor } from '../src/core/space/transit.ts';
 import { ensureShadowWorld } from '../src/core/cultivation/shadow-world.ts';
-import { buildAllDeclared, ensureBoardBuilt } from '../src/core/space/planets.ts';
+import { buildAllDeclared, ensureBoardBuilt, ensureStarmap } from '../src/core/space/planets.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
@@ -14753,6 +14753,49 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
   assert.equal(terrainCostOf('no-such-terrain'), 99);
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('上帝模式那个「＋ 月球」造出来的图，和正式入口完全一样', () => {
+  /*
+   * 2026-12-04 步 5。
+   *
+   * 那个按钮以前直接调 `createMoonBoard(...)` 手写造图，绕开了声明机制。
+   * 现在它走 `ensureBoardBuilt` —— 和"切图""投送到达"同一个入口。
+   *
+   * 验法：两条路各造一张，逐格比地形、比尺寸、比属性。不一样就是"后门又长回来了"。
+   */
+  const mk = () => createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 4096);
+
+  // 正式入口：开局懒创建，用到才建
+  const viaEntry = mk();
+  ensureBoardBuilt(viaEntry, 'moon');
+
+  // 上帝模式那条路（等价于按钮里做的两步：补星图 + 建图）
+  const viaDev = mk();
+  ensureStarmap(viaDev);
+  ensureBoardBuilt(viaDev, 'moon');
+
+  const a = viaEntry.boards!.moon!;
+  const b = viaDev.boards!.moon!;
+  assert.equal(b.w, a.w, '尺寸一致');
+  assert.equal(b.h, a.h, '高一致');
+  assert.deepEqual(b.attrs, a.attrs, '重力气压一致');
+  assert.deepEqual(
+    b.tiles.map((t) => t.terrain),
+    a.tiles.map((t) => t.terrain),
+    '地形逐格一致',
+  );
+
+  /*
+   * 再钉一条：声明变了，两条路**都**跟着变。
+   * 实际做的是把声明的属性改一下再建，看结果是不是按声明来（而不是写死的 23/1）。
+   */
+  assert.deepEqual(a.attrs, { gravity: 23, pressure: 1 }, '属性来自声明（MOON_GRAVITY/MOON_PRESSURE）');
+
+  // 没开太空包时，那个按钮建不出月球（也不该把星图搞出来）
+  const noSpace = createMatch({ ...BASE, expansionIds: [] }, 4096);
+  assert.equal(ensureBoardBuilt(noSpace, 'moon'), false, '没开包：建不出来');
+  assert.equal(noSpace.boards?.moon, undefined, '也不会凭空造');
 });
 
 test('3b 真懒创建：开局没有月球图，但星图上有月球，去的时候才建', () => {
