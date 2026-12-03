@@ -4859,7 +4859,37 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const face = faces[i]!;
         if (contains(face, faceBoxes[i]!, x, y)) return face.cell;
       }
-      return null;
+      /*
+       * 兜底：**没压在任何一面上时，取最近的那一面**（2026-12-03）。
+       *
+       * 为什么需要：斜视图下相邻两格的四边形之间会留下极窄的缝，
+       * 点在缝上、格子的上边沿、或者面向远端收起的那一小条时，
+       * 上面那圈 `contains` 全都判 false，`pick` 就返回 null。
+       * 表现是**"时灵时不灵"**——同一个格子点中间能中、点上沿就没反应，
+       * 玩家完全没法从画面上理解为什么。
+       *
+       * 只有一格宽的限制：最近的面的中心离点击点超过一格对角长度就还是
+       * 返回 null（点在天上、点在图外时不该硬塞一个格子给人）。
+       */
+      let best: Cell | null = null;
+      let bestD = Infinity;
+      for (let i = 0; i < faces.length; i++) {
+        const box = faceBoxes[i];
+        if (!box) continue;
+        const cx = (box.l + box.r) / 2;
+        const cy = (box.t + box.b) / 2;
+        const d = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+        if (d < bestD) {
+          bestD = d;
+          best = faces[i]!.cell;
+        }
+      }
+      if (!best || !Number.isFinite(bestD)) return null;
+      // 允许的半径：一格的平均边长（按 scene 与网格数估），留一点余量
+      const cw = grid.w > 0 ? scene.w / grid.w : scene.w;
+      const ch = grid.h > 0 ? scene.h / grid.h : scene.h;
+      const limit = cw * cw + ch * ch;
+      return bestD <= limit ? best : null;
     },
     marker(x: number, y: number, span = 1, lift = 0): Point {
       const fx = Math.floor(x);

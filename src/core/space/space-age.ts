@@ -132,8 +132,10 @@ import {
   settlementRazed,
 } from './settlement.ts';
 import { PLAYER_ORDER } from '../types.ts';
-import type { GameState } from '../types.ts';
-import { ASTRONAUT } from './astronaut.ts';
+import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
+import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
+import { returnActions, setReturnStation, RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
+import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, ORBITAL_GUARD, ORBITAL_GUARD_ID, ORBITAL_TROOPER, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
 import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
 
@@ -181,6 +183,18 @@ function teachBuilders(state: { unitTypes: Record<string, { category: string; er
   }
 }
 
+/**
+ * 给一个兵种补挂技能。
+ *
+ * 为什么需要这个：技能定义（`orbital-drop.ts`）要 import `rules.ts`，
+ * 而兵种表（`astronaut.ts`）被 `space-age.ts` import，`space-age.ts` 又被
+ * `expansions.ts` import——兵种表直接 import 技能会绕成环。
+ * 在扩展组装这一步补，就落在环外面了。
+ */
+function withSkills(def: UnitTypeDef, skills: SkillDef[]): UnitTypeDef {
+  return { ...def, skills: [...(def.skills ?? []), ...skills] };
+}
+
 export const SPACE_AGE: Expansion = {
   id: 'space-age',
   name: '太空时代',
@@ -190,7 +204,7 @@ export const SPACE_AGE: Expansion = {
     + `${Math.round(MOON_SIZE_RATIO * 100)}%，最小 ${MOON_MIN_SIZE}×${MOON_MIN_SIZE}；`
     + '地形只有月壤与环形山，没有城市。'
     + '左下角的地图列表可以在两张图之间切换，每张图各记各的相机。'
-    + '<b>时代 5 可以修「火箭发射井」</b>（2×2、建在平原）：装一个地面单位，'
+    + '<b>时代 5 可以修「火箭发射井」</b>（2×2、陆地即可）：装一个地面单位，'
     + '点一下就送进<b>你头顶的空间站</b>——每回合能发几次是井自己的属性。'
     + '<b>没有加注这一步了</b>，也不能直飞月球：要去月球得先有一座自己的站，再靠它的推进器启航。'
     + '月面能走、能打，地形掩护与射程都按<b>月球那一份</b>算——但<b>没有胜利条件</b>，'
@@ -205,7 +219,7 @@ export const SPACE_AGE: Expansion = {
    */
   recommends: [MISSILE_REQUIRES_PACK],
   /** 只有这一包用得到的能力跟着这一包走（见 test-rules 的"能力各归各家"） */
-  abilities: [MISSILE_ABILITY],
+  abilities: [MISSILE_ABILITY, SPACESUIT_ABILITY, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, VOID_WALK_ABILITY],
   /**
    * 这一包引入的地形（2026-12-02，用户："上帝模式的刷地形只有部分，月球和空间站没有"）。
    *
@@ -225,8 +239,7 @@ export const SPACE_AGE: Expansion = {
       + '例如 12×12 的地球对应 9×9 的月球、16×16 对应 12×12。',
     '月壤：1 点移动力、无掩护；环形山：2 点移动力、护甲 +2。',
     '月球上不放城市——城市的产兵、升级与"城打光就输"的判定只作用于地球。',
-    '<b>火箭发射井</b>：时代 5、2×2、只能建在平原，420 金。它有一个货舱，'
-      + '贴着它点「装载」把一个地面单位接进来（船、飞机、建筑上不去）。',
+    '<b>火箭发射井</b>：时代 5、2×2、420 金。它有一个货舱，贴着它点「装载」把一个地面单位接进来。',
     '<b>发射只有一个目的地</b>：你头顶（同一个星图节点）的空间站。'
       + '没有站就飞不了——火箭不是地月班车，它只是"地面到轨道"的那一段。'
       + '<b>去月球要先建站</b>：站装上推进器之后能沿航道启航，那才是登月的路。',
@@ -394,11 +407,16 @@ export const SPACE_AGE: Expansion = {
    * 「只想要月球、不想要星图」这种局面。
    */
   units: [
+    /* 空降技能在这里补上（兵种表那边不能 import 技能定义，见 astronaut.ts 的说明） */
     ROCKET_SILO,
     SILO_LIGHT,
     SILO_HEAVY,
     SILO_ADVANCED,
     ASTRONAUT,
+    SPACE_ENGINEER,
+    SPACE_TROOPER,
+    withSkills(ORBITAL_TROOPER, [ORBITAL_DROP_SKILL]),
+    withSkills(ORBITAL_GUARD, [ORBITAL_DROP_SKILL, RETURN_TO_ORBIT_SKILL]),
     ...ALL_MISSILES,
     MISSILE_SILO,
     // 月球定居点（建造阶段是建筑，落成后变成一座城，见 settlement.ts）
@@ -743,6 +761,15 @@ export const SPACE_AGE: Expansion = {
       if (salvage.length > 0) return salvage;
 
       /*
+       * 有多座站时，"返航"要能选回哪一座（2026-12-03 用户报的）。
+       * 只有一座时 `returnActions` 返回空数组，面板上不出现多余按钮。
+       */
+      if (unit.type === ORBITAL_GUARD_ID) {
+        const picks = returnActions(state, unit);
+        if (picks.length > 0) return picks;
+      }
+
+      /*
        * 非发射井：核心舱启航 / 拆除、机械臂转向、舱门收放。
        * 这几条原来是「太空战争」包里的同一条 `unitActions`，合并后并到这里。
        */
@@ -876,6 +903,12 @@ export const SPACE_AGE: Expansion = {
         || actionId === 'station:scuttle'
       ) {
         return combatUnitAction(state, unit, actionId);
+      }
+
+      // 返航目标：面板上一个站一个按钮（见 `returnActions`）
+      if (actionId.startsWith('return:station:')) {
+        if (!setReturnStation(state, unit, actionId)) return '那不是你的一座空间站';
+        return null;
       }
 
       if (isSiloType(unit.type) && actionId === 'silo:launch') return launchIntoLane(state, unit);

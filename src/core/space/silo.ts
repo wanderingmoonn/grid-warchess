@@ -86,8 +86,17 @@ export const ROCKET_SILO: UnitTypeDef = {
   vision: 4,
   // 2×2：发射井是个场地，不是一个箱子。四格一起挡路、一起挨打。
   footprint: 2,
-  // 只能建在平原：要一块平地当发射场，也顺手把"河道里竖一枚火箭"挡掉
-  buildOn: ['plain'],
+  /*
+   * **不限地形**（2026-12-03 改）。
+   *
+   * 原来写的是 `buildOn: ['plain']`，于是**月面上一个井都建不起来**——
+   * 月球的地形只有月壤和环形山，没有平原（用户当天报的就是这个）。
+   *
+   * 不写 `buildOn` 时规则层走的是另一条：`!passable(terrain)` 就拒绝，
+   * 也就是"水面和高山不能建造"——既让月面能建，又顺手保住了
+   * "河道里竖一枚火箭"这条限制，不用另写例外。
+   * 见 `rules.ts` 建造校验里 `if (def.buildOn) ... else if (!passable(...))`。
+   */
   /**
    * 货舱：默认 1 个。
    *
@@ -137,7 +146,6 @@ export const SILO_LIGHT: UnitTypeDef = {
   range: 0,
   vision: 3,
   footprint: 1,
-  buildOn: ['plain'],
   requiresPack: 'pack-contemporary',
   // `hold.max` = 一个货箱装几个；`pods` = 这座井能装几个货箱（井永远 1：一趟一仓）
   carry: { hold: { max: 1 }, pods: 1 },
@@ -170,7 +178,6 @@ export const SILO_HEAVY: UnitTypeDef = {
   range: 0,
   vision: 4,
   footprint: 2,
-  buildOn: ['plain'],
   requiresPack: 'pack-contemporary',
   carry: { hold: { max: 5 }, pods: 1 },
   traits: {
@@ -202,7 +209,6 @@ export const SILO_ADVANCED: UnitTypeDef = {
   range: 0,
   vision: 4,
   footprint: 1,
-  buildOn: ['plain'],
   requiresPack: 'armor-era7',
   carry: { hold: { max: 6 }, pods: 1 },
   traits: {

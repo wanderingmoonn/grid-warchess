@@ -153,6 +153,8 @@ import type {
 } from './types.ts';
 import { seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
+import { installOrbitalDrop } from './space/orbital-drop.ts';
+import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
@@ -1065,6 +1067,31 @@ export function stepCostBetween(
  * （部署、凭空出现、只评估落点），这时只算地形价——没有坡可爬。
  * 水军和飞行不走这条：水军航道一格一步，飞行从空中过不看地面起伏。
  */
+/**
+ * "这个地形我按 1 步走"的能力名。
+ *
+ * 表里没有的地形 = 没有任何能力能让人走进去（深水、高山仍是谁都过不去）。
+ * 加新条目时要同时确认 `config.ts` 的 `terrainCost` 里那条是 99，
+ * 否则这行永远不会被走到。
+ */
+const TERRAIN_STEP_ONE: Partial<Record<Terrain, string>> = {
+  void: 'void-walk',
+};
+
+/**
+ * 这个单位身上有没有某条能力（含后天挂上的）。
+ *
+ * 和 `hazard.ts` 里那个同名工具是一个思路：**能力名判据只写一处**，
+ * 免得"面板说有天，走起来没有"。
+ */
+function hasAbilityId(s: GameState, unit: Unit, id: string): boolean {
+  const def = s.unitTypes[unit.type];
+  if (def?.abilities?.includes(id)) return true;
+  if (unit.extraAbilities?.includes(id)) return true;
+  return Boolean(unit.tempAbilities?.some((t) => t.until > s.turn && t.ids.includes(id)));
+}
+
+
 export function stepCostInto(
   s: GameState,
   unit: Unit,
@@ -1093,7 +1120,22 @@ export function stepCostInto(
   }
   const surface = surfaceTerrain(to);
   const base = CONFIG.terrainCost[surface] ?? 99;
-  if (base >= 99) return 99;
+  if (base >= 99) {
+    /*
+     * **本来不可通行的地形**（虚空、深水对陆军、高山），除非兵种带了一条
+     * "这类地形我按 1 步走"的能力。
+     *
+     * 为什么能力放在这道闸**之前**判、而不是走 `modifyStepCost`：
+     * 那个钩子在 `base >= 99` 之后才轮到，拿到手已经是 99 了——
+     * 改价的能力永远救不了"根本不许进"的地形。所以这里单独开一个口子。
+     *
+     * 现在的用法只有「太空步」（`void-walk`，见 `space/astronaut.ts`）：
+     * 虚空对它是 1 步。深水和高山没有对应的能力，行为一个字没变。
+     */
+    const stepOne = TERRAIN_STEP_ONE[surface];
+    if (stepOne && hasAbilityId(s, unit, stepOne)) return 1;
+    return 99;
+  }
   // lint-boards: ok —— 同 toIdx：格号已经属于某一张图
   const from = fromIdx >= 0 ? (s.tiles[fromIdx] ?? null) : null;
   let cost = base;
@@ -2274,6 +2316,12 @@ export function movePower(s: GameState, unit: Unit): number {
   for (const [key, val] of Object.entries(unit.status ?? {})) {
     if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, unit, key)) continue;
     const def = STATUS_REGISTRY[key];
+    /*
+     * 封住移动的状态（回轨充能）：直接归零并**跳过**下面的"保底 1"。
+     * 保底那一条是给减速类状态准备的——它不该被人用来彻底封死一个单位，
+     * 但也意味着 `modifyMove: () => 0` 是封不住的。见 `StatusDef.locksMove`。
+     */
+    if (def?.locksMove) return 0;
     if (def?.modifyMove) move = def.modifyMove(s, unit, val, move);
   }
 
@@ -5729,7 +5777,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
       case 'DISBAND':
         return doDisband(next, action.unitId);
       case 'HERO_SKILL':
-        return doHeroSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input);
+        return doHeroSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input, action.targetBoard as BoardId | undefined);
       case 'UNIT_ACTION':
         return doUnitAction(next, action.unitId, action.actionId);
       case 'PLACE_EGG':
@@ -7974,6 +8022,7 @@ function doHeroSkill(
   targetX?: number,
   targetY?: number,
   input?: string,
+  targetBoard?: BoardId,
 ): ActionResult {
   const u = s.units.find((x) => x.id === unitId);
   if (!u) return { ok: false, reason: '这里已经没有这个单位了' };
@@ -8034,8 +8083,10 @@ function doHeroSkill(
 
   const c: SkillCtx = {
     state: s, 
-    // 技能里的选点、范围、地形一律按施法者那张图（见 skill-hooks 的 view 契约）
+    // 施法者在哪张图（查"施法者脚下一格"用它）
     board: boardIdOf(u),
+    // 选点落在哪张图：跨图技能才和 `board` 不同（见 `SkillCtx.targetBoard`）
+    targetBoard,
     self: u, 
     skill, 
     api: skillApi,
@@ -9072,3 +9123,23 @@ function pickUpAt(s: GameState, unit: Unit): void {
   }
   s.drops = left;
 }
+
+/*
+ * 给太空包的几个技能注入规则层的查询。
+ *
+ * ── 为什么要在**这里**装 ──────────────────────────────────
+ *
+ * `space/orbital-drop.ts` 需要 `visibleTilesOn`（视野）。直接从那个文件
+ * `import { visibleTilesOn } from '../rules.ts'` 会形成
+ * `rules → expansions → space-age → orbital-drop → rules` 的**静态环**，
+ * 于是 `mark-registry.ts` 在环里读到 `EXPANSIONS` 时报
+ * `Cannot access 'EXPANSIONS' before initialization`（2026-12-03 踩过，
+ * 当时规则书直接生成不出来）。
+ *
+ * 本文件处在环的末端：模块顶层跑完时一切都已就绪。在这里把函数**传进去**，
+ * 那个文件就只需要拿到一个变量，不再 import 本文件。
+ *
+ * 函数声明会提升，所以放在文件末尾也拿得到 `visibleTilesOn`。
+ */
+installOrbitalDrop({ visibleTilesOn });
+installReturnToOrbit();

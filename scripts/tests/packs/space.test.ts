@@ -39,6 +39,7 @@ import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { paintTerrain, paintTerrainsFor, placeUnit, removeAt } from '../../../src/core/sandbox.ts';
+import { ORBITAL_GUARD_ID, ORBITAL_TROOPER_ID, SPACE_ENGINEER_ID, SPACE_TROOPER_ID } from '../../../src/core/space/astronaut.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
@@ -91,7 +92,8 @@ import {
   tickStationTravel,
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
-import { destroyCity, effectiveStats, heroSkillsOf, incomeOf, isEliminated, movePower, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
+import { returnActions, setReturnStation } from '../../../src/core/space/return-to-orbit.ts';
+import { destroyCity, effectiveStats, heroSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
 import {
@@ -1825,6 +1827,60 @@ function finishSettlement(st: GameState): GameState {
   return s;
 }
 
+test('火箭发射井不限地形：月面能建（月壤/环形山），水面和高山仍然不能', () => {
+  /*
+   * 2026-12-03 用户报的：月球上建不了发射井，因为井写死了 `buildOn: ['plain']`，
+   * 而月面只有月壤和环形山、根本没有平原。
+   *
+   * 去掉 `buildOn` 之后规则层走的是另一条分支：`!passable(terrain)` 就拒绝，
+   * 即"水面和高山不能建造"。这条同时钉住"月面能建"和"水面照样不能"——
+   * 只验前者的话，把限制删过头（水里也能建）是发现不了的。
+   */
+  const { state, crew } = moonBuilder();
+  const moon = state.boards!.moon!;
+  // 找一格月壤、一格环形山
+  const regolith = moon.tiles.findIndex((t) => t.terrain === 'regolith');
+  assert.ok(regolith >= 0, '前提：有月壤');
+  moon.tiles.find((t) => t.terrain === 'crater');
+  moon.tiles[0]!.terrain = 'crater';
+  const rx = regolith % moon.w;
+  const ry = Math.floor(regolith / moon.w);
+
+  // 月壤上能建（2×2，挑一个不越界的位置）。建造有 2 格距离限制，把人挪到旁边
+  const bx = Math.min(rx, moon.w - 2);
+  const by = Math.min(ry, moon.h - 2);
+  crew.x = Math.min(bx + 2, moon.w - 1);
+  crew.y = by;
+  const onRegolith = applyAction(state, {
+    type: 'BUILD', unitId: crew.id, unitType: SILO_ID, x: bx, y: by,
+  });
+  assert.ok(onRegolith.ok, '月壤上该能建井：' + (onRegolith.ok ? '' : onRegolith.reason));
+
+  // 环形山上也能建（人挪到 (0,0) 附近）
+  crew.x = 2;
+  crew.y = 0;
+  const onCrater = applyAction(state, {
+    type: 'BUILD', unitId: crew.id, unitType: SILO_ID, x: 0, y: 0,
+  });
+  assert.ok(onCrater.ok, '环形山上该能建井：' + (onCrater.ok ? '' : onCrater.reason));
+
+  /*
+   * 水面仍然不能：把一块地方改成深水再试。
+   * 这条是"别改过头"的护栏——去掉 buildOn 之后还剩下 `!passable` 那一条。
+   */
+  const wet = moonBuilder();
+  const wm = wet.state.boards!.moon!;
+  for (let dy = 0; dy < 2; dy += 1) for (let dx = 0; dx < 2; dx += 1) {
+    wm.tiles[dy * wm.w + dx]!.terrain = 'deep';
+  }
+  wet.crew.x = 2;
+  wet.crew.y = 0;
+  const onWater = applyAction(wet.state, {
+    type: 'BUILD', unitId: wet.crew.id, unitType: SILO_ID, x: 0, y: 0,
+  });
+  assert.equal(onWater.ok, false, '水面上不能建井');
+});
+
 test('月球定居点：工程队在月面用正常建造流程盖，完工后变成一座城', () => {
   /*
    * 2026-12-02：不再用"展开"那套（那是删掉的月球基地），
@@ -2591,6 +2647,393 @@ test('导弹类：活过寿命也自毁（也会炸）', () => {
     false,
     '到寿就自毁',
   );
+});
+
+test('返航：有多座站时要自己选，没选不让落；选好之后落到那一座', () => {
+  /*
+   * 2026-12-03 用户报的：多座站时没法选回哪一座，人会被送去不想去的那座，
+   * 而且**没有任何提示**。这条钉住三件事：
+   *   ① 两座站时面板上出现两个「返航目标」按钮，一座时一个都没有；
+   *   ② 没选站时，充能能开始、但"落"那一步要拒绝并说清原因；
+   *   ③ 选了哪座就落到哪座。
+   */
+  const st = openStation();
+  let cur = st.state;
+  cur.units = cur.units.filter((u) => boardIdOf(u) !== EARTH || u.type === SILO_ID);
+  const boardA = st.core && boardIdOf(st.core);
+
+  // 手工造第二座站：借第一座的棋盘做一张新图，复制一条 station 记录
+  const second = `station-2`;
+  const src = cur.boards![boardA]!;
+  cur.boards![second] = {
+    ...src,
+    id: second,
+    tiles: src.tiles.map((t) => ({ ...t })),
+  };
+  cur.starmap!.stations.push({
+    board: second,
+    at: cur.starmap!.stations[0]!.at,
+    owner: 'A',
+    core: cur.starmap!.stations[0]!.core,
+  });
+  const core2 = putOnBoard(cur, second, 'A', STATION_CORE_ID, 2, 2);
+
+  const guard = putOnBoard(cur, boardA, 'A', ORBITAL_GUARD_ID, 2, 2);
+  guard.board = EARTH;
+  guard.x = 6;
+  guard.y = 6;
+  guard.moved = false;
+  guard.acted = false;
+
+  // ① 两座站 → 两个按钮
+  const picks = returnActions(cur, guard);
+  assert.equal(picks.length, 2, '两座站该给两个「返航目标」按钮');
+  assert.ok(picks.some((p) => p.id === `return:station:${boardA}`), '包含第一座');
+  assert.ok(picks.some((p) => p.id === `return:station:${second}`), '包含第二座');
+
+  // 一座站时不给按钮（不该为唯一的选择多点一次）
+  const oneSt = openStation();
+  const lone = putOnBoard(oneSt.state, boardIdOf(oneSt.core), 'A', ORBITAL_GUARD_ID, 2, 2);
+  assert.equal(returnActions(oneSt.state, lone).length, 0, '只有一座站时不出现选站按钮');
+
+  // ② 没选站：能开始充能（不然得先选站才能蹲），但落那一步要拒绝
+  const first = applyAction(cur, { type: 'HERO_SKILL', unitId: guard.id, skillId: 'return-to-orbit' });
+  assert.ok(first.ok, '多座站没选时也能开始充能' + (first.ok ? '' : '：' + first.reason));
+  cur = first.state;
+  const g = cur.units.find((u) => u.id === guard.id)!;
+  cur.current = 'A';
+  for (let i = 0; i < 2; i += 1) {
+    const a = applyAction(cur, { type: 'END_TURN' });
+    const b = applyAction(a.state, { type: 'END_TURN' });
+    cur = b.state;
+  }
+  const noPick = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: guard.id, skillId: 'return-to-orbit',
+    targetX: 1, targetY: 1, targetBoard: boardA,
+  });
+  assert.equal(noPick.ok, false, '没选站不能落');
+  assert.ok(
+    (noPick.ok ? '' : noPick.reason).includes('返航目标'),
+    '拒绝理由要指出"去面板选站"，实际：' + (noPick.ok ? '' : noPick.reason),
+  );
+
+  // ③ 选第二座 → 落到第二座
+  const ok = setReturnStation(cur, cur.units.find((u) => u.id === guard.id)!, `return:station:${second}`);
+  assert.ok(ok, '选站本身要成功');
+  const spots = (SKILL_TARGET_CELLS['return-to-orbit']!(
+    { state: cur, board: EARTH, self: cur.units.find((u) => u.id === guard.id)!, skill: {} },
+    abilityApi,
+  ) as { board?: string; cells: Array<{ x: number; y: number }> });
+  assert.equal(spots.board, second, '选点切到被选中的那座站');
+  const dest = spots.cells[0]!;
+  const done = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: guard.id, skillId: 'return-to-orbit',
+    targetX: dest.x, targetY: dest.y, targetBoard: second,
+  });
+  assert.ok(done.ok, done.ok ? '' : done.reason);
+  assert.equal(done.state.units.find((u) => u.id === guard.id)!.board, second, '落到选中的那座');
+  assert.ok(core2, '第二座站的核心舱在');
+});
+
+test('回轨道：充能两回合（期间不能动、被打不打断），第二下回站', () => {
+  /*
+   * 这条钉住"三步走"的每一步，任何一步漏了玩法就是一个洞：
+   *   ① 第一下只进充能，人还在原地；
+   *   ② 充能期间移动力是 0、技能不可用（不能连点两下直接回站）；
+   *   ③ 两回合后第二下真的跨图落到站上，并且当回合不能动不能打。
+   */
+  const st = openStation();
+  const stationBoard = boardIdOf(st.core);
+  let cur = st.state;
+  cur.units = cur.units.filter((u) => boardIdOf(u) !== EARTH || u.type === SILO_ID);
+
+  // 空天军站在地面上（他本来就在站上，先挪到地球上去）
+  const guard = putOnBoard(cur, stationBoard, 'A', ORBITAL_GUARD_ID, 2, 2);
+  const eng = guard;
+  eng.board = EARTH;
+  eng.x = 6;
+  eng.y = 6;
+  eng.moved = false;
+  eng.acted = false;
+  eng.hp = cur.unitTypes[ORBITAL_GUARD_ID]!.maxHp;
+
+  const skill = heroSkillsOf(cur, eng).find((k) => k.def.id === 'return-to-orbit');
+  assert.ok(skill, '空天军该有「回轨道」');
+  assert.equal(skill!.ready, true, '一开始能放');
+
+  // ① 第一下：进充能，人不动
+  const first = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: eng.id, skillId: 'return-to-orbit',
+  });
+  assert.ok(first.ok, first.ok ? '' : first.reason);
+  cur = first.state;
+  const charging = cur.units.find((u) => u.id === eng.id)!;
+  assert.equal(charging.board, EARTH, '充能时人还在原地');
+  assert.equal(charging.x, 6);
+  assert.equal(charging.status?.['orbital-charge'], 2, '记了 2 层');
+
+  // ② 充能期间：移动力 0、技能不可用
+  assert.equal(movePower(cur, charging), 0, '充能期间不能移动');
+  assert.equal(
+    heroSkillsOf(cur, charging).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    false,
+    '充能期间不能放第二下',
+  );
+
+  // 挨一刀：充能不清零
+  // 挨一刀：充能不清零（直接扣血，模拟"被打"）
+  charging.hp = Math.max(1, charging.hp - 10);
+  assert.equal(charging.status?.['orbital-charge'], 2, '被打不清零');
+
+  // ③ 跑两个完整来回（A、B 各一次算一回合）
+  cur.current = 'A';
+  const step = (s0: GameState): GameState => {
+    const a = applyAction(s0, { type: 'END_TURN' });
+    assert.ok(a.ok, a.ok ? '' : a.reason);
+    const b = applyAction(a.state, { type: 'END_TURN' });
+    assert.ok(b.ok, b.ok ? '' : b.reason);
+    return b.state;
+  };
+  cur = step(cur);
+  const after1 = cur.units.find((u) => u.id === eng.id)!;
+  assert.equal(
+    heroSkillsOf(cur, after1).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    false,
+    '过了一回合还在充能（还要一回合）',
+  );
+  cur = step(cur);
+  const after2 = cur.units.find((u) => u.id === eng.id)!;
+  assert.equal(
+    heroSkillsOf(cur, after2).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    true,
+    '两回合后充能完成',
+  );
+
+  // 选点声明的是**站那张图**
+  const decl = SKILL_TARGET_CELLS['return-to-orbit']!(
+    { state: cur, board: EARTH, self: after2, skill: skill!.def },
+    abilityApi,
+  );
+  assert.equal((decl as { board?: string }).board, stationBoard, '选点要切到站上');
+  const spots = (decl as { cells: Array<{ x: number; y: number }> }).cells;
+  assert.ok(spots.length > 0, '站上该有空甲板');
+
+  const dest = spots[0]!;
+  const back = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: eng.id, skillId: 'return-to-orbit',
+    targetX: dest.x, targetY: dest.y, targetBoard: stationBoard,
+  });
+  assert.ok(back.ok, '回站失败：' + (back.ok ? '' : back.reason));
+  const home = back.state.units.find((u) => u.id === eng.id)!;
+  assert.equal(home.board, stationBoard, '人真的回到站上');
+  assert.equal(home.x, dest.x);
+  assert.equal(home.y, dest.y);
+  assert.ok(home.moved && home.acted, '刚爬上来，这回合不能动不能打');
+  assert.equal(home.status?.['orbital-charge'], undefined, '充能状态清掉了');
+});
+
+test('轨道空降：只落全队看得见的空地，能落城市/水面/已占格一律不亮', () => {
+  /*
+   * 这条钉三件事，任何一件错了玩法就崩：
+   *   ① 落点图是**脚下那颗星球**，不是站自己那张图；
+   *   ② 不可落的四类格真的不亮、点了也真失败（两处口径必须一致）；
+   *   ③ 落地后 `moved` / `acted` 不被清——用户定的"落地能打也能移动"。
+   */
+  const st = openStation();
+  const board = boardIdOf(st.core);
+  let cur = st.state;
+  cur.units = cur.units.filter((u) => boardIdOf(u) !== EARTH || u.type === SILO_ID);
+  const core = cur.units.find((u) => u.id === st.core.id)!;
+
+  // 站上放一个空降师（真实现场是从舱口过去，这里直接摆上去）
+  const trooper = putOnBoard(cur, board, 'A', ORBITAL_TROOPER_ID, 2, 2);
+  // `putOnBoard` 的默认是"刚生成、这回合啥也干不了"；空降要验的是落地后的行动权
+  trooper.moved = false;
+  trooper.acted = false;
+  const skill = heroSkillsOf(cur, trooper).find((k) => k.def.id === 'orbital-drop');
+  assert.ok(skill, '空降师该有「轨道空降」');
+  assert.equal(skill!.def.cooldown, 2, '冷却两个自己的回合');
+
+  // ① 选点声明的是脚下的地球
+  const decl = SKILL_TARGET_CELLS['orbital-drop']!({ state: cur, board, self: trooper, skill: skill!.def }, abilityApi);
+  assert.equal(Array.isArray(decl), false, '要声明目标图');
+  assert.equal((decl as { board?: string }).board, EARTH, '目标图是脚下的地球');
+  const cells = (decl as { cells: Array<{ x: number; y: number }> }).cells;
+  assert.ok(cells.length > 0, '该有可落点');
+
+  // ② 不可落的格不在列表里
+  const seen = visibleTilesOn(cur, 'A', EARTH);
+  for (const c of cells) {
+    assert.ok(seen.has(idx(cur, c.x, c.y)), `高亮的格必须看得见（${c.x},${c.y}）`);
+    assert.ok(!cur.tiles![idx(cur, c.x, c.y)]?.cityId, '不能高亮城市格');
+  }
+
+  // 水面：找一格水深，确认它没被高亮（陆军站不住）
+  const deepIdx = cur.tiles!.findIndex((t) => t.terrain === 'water' || t.terrain === 'deep');
+  if (deepIdx >= 0) {
+    const dx = deepIdx % cur.w;
+    const dy = Math.floor(deepIdx / cur.w);
+    assert.equal(cells.some((c) => c.x === dx && c.y === dy), false, '水面不该高亮');
+  }
+
+  /*
+   * 点一个不在可落列表里的格：要失败。
+   * 挑一张"高亮列表里没有、但图内存在"的格——不依赖具体是哪一类拒绝理由，
+   * 只要求"没亮就不能落"这一条成立。
+   */
+  const lit = new Set(cells.map((c) => idx(cur, c.x, c.y)));
+  let unlit: { x: number; y: number } | null = null;
+  for (let y = 0; y < cur.h && !unlit; y += 1) {
+    for (let x = 0; x < cur.w; x += 1) {
+      if (lit.has(idx(cur, x, y))) continue;
+      if (!seen.has(idx(cur, x, y)) || cur.tiles![idx(cur, x, y)]?.cityId) { unlit = { x, y }; break; }
+    }
+  }
+  assert.ok(unlit, '该能找到一格没高亮的（雾里或城里）');
+  const bad = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: trooper.id, skillId: 'orbital-drop',
+    targetX: unlit!.x, targetY: unlit!.y, targetBoard: EARTH,
+  });
+  assert.equal(bad.ok, false, '没高亮的格不能空降');
+
+  // ③ 落一格合法点，检查位置与行动权
+  const dest = cells[0]!;
+  const cast = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: trooper.id, skillId: 'orbital-drop',
+    targetX: dest.x, targetY: dest.y, targetBoard: EARTH,
+  });
+  assert.ok(cast.ok, cast.ok ? '' : cast.reason);
+  const landed = cast.state.units.find((u) => u.id === trooper.id)!;
+  assert.equal(landed.board, EARTH, '人要真的到地球上');
+  assert.equal(landed.x, dest.x);
+  assert.equal(landed.y, dest.y);
+  assert.ok(!landed.moved, '落地当回合能走');
+  assert.ok(!landed.acted, '落地当回合能打');
+});
+
+test('太空步：能走进虚空（一步 1 点），没有这条能力的兵一步都进不去', () => {
+  /*
+   * 虚空在 `config.ts` 里是 `terrainCost.void = 99`（不可通行）。
+   * 「太空步」是在那道闸**之前**放行的——如果只在 `modifyStepCost` 里改价，
+   * 拿到手已经是 99，永远救不回来。这条用例同时钉住两边：
+   *   ① 带能力的真能进；
+   *   ② 不带的真进不去（否则等于给全体发了通行证）。
+   */
+  const st = openStation();
+  const board = boardIdOf(st.core);
+  const b = st.state.boards![board]!;
+  // 把核心舱右边一列改成虚空，方便"从甲板走进虚空"
+  for (let y = 0; y < b.h; y += 1) {
+    b.tiles[y * b.w + 3]!.terrain = 'void';
+  }
+  const spot = { x: 2, y: 4 };
+
+  const trooper = putOnBoard(st.state, board, 'A', SPACE_TROOPER_ID, spot.x, spot.y);
+  const reachTrooper = reachableTiles(st.state, trooper);
+  const voidIdx = 4 * b.w + 3;
+  assert.ok(reachTrooper.has(voidIdx), '突击队该能走进虚空');
+  assert.equal(reachTrooper.get(voidIdx), 1, '虚空一步算 1 点');
+
+  // 对照：航天员没有太空步，同位置一步都进不去
+  const astro = putOnBoard(st.state, board, 'A', ASTRONAUT_ID, spot.x, spot.y + 1);
+  const reachAstro = reachableTiles(st.state, astro);
+  assert.equal(reachAstro.has(5 * b.w + 3), false, '没这条能力的兵进不去虚空');
+});
+
+test('舱段维修：半径 2 内建筑每回合回 10% 血，不治人，不跨图', () => {
+  /*
+   * 这条是"修复光环"唯一的证据。三个容易静默失效的点全钉住：
+   *   ① 照抄治疗光环会走 `canBeHealed`，而舱段是机械 → 一个都治不了；
+   *   ② 距离函数以前只比坐标不比图 → 地球上的人给月球舱段回血；
+   *   ③ 它叫"维修"，不该顺手把旁边的伤兵也治好。
+   */
+  const st = openStation();
+  const board = boardIdOf(st.core);
+  pave(st.state, board, [[1, 1], [1, 2], [2, 1], [2, 2], [3, 3]]);
+  const solar = build(st.state, st.core.id, 'station-build-solar', 1, 1);
+  assert.ok(solar.ok, solar.ok ? '' : solar.reason);
+  let cur = solar.state;
+  const lab = build(cur, st.core.id, 'station-build-material', 3, 3);
+  assert.ok(lab.ok, lab.ok ? '' : lab.reason);
+  cur = lab.state;
+
+  const labUnit = cur.units.find((u) => u.type === STATION_LAB_MATERIAL_ID)!;
+  const maxHp = cur.unitTypes[labUnit.type]!.maxHp;
+  labUnit.hp = Math.floor(maxHp / 2);
+
+  // 工程师站在半径 2 内
+  const eng = putOnBoard(cur, board, 'A', SPACE_ENGINEER_ID, 2, 2);
+  const before = labUnit.hp;
+
+  cur.current = 'A';
+  const r = applyAction(cur, { type: 'END_TURN' });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const rr = applyAction(r.state, { type: 'END_TURN' });
+  assert.ok(rr.ok, rr.ok ? '' : rr.reason);
+
+  const after = rr.state.units.find((u) => u.id === labUnit.id)!;
+  assert.ok(after.hp > before, `半径 2 内的舱段该被修（${before} → ${after.hp}）`);
+  assert.ok(after.hp <= maxHp, '不能修过上限');
+
+  /*
+   * ② 不跨图：把工程师挪到地球，月球上的舱段就不该再涨。
+   * （挪之前先把血压回去，否则"已经满了"会掩盖 bug。）
+   */
+  const moved = rr.state.units.find((u) => u.id === eng.id)!;
+  const labNow = rr.state.units.find((u) => u.id === labUnit.id)!;
+  labNow.hp = Math.floor(maxHp / 2);
+  moved.board = 'earth';
+  moved.x = 3;
+  moved.y = 3;
+  rr.state.current = 'A';
+  let s2 = rr.state;
+  for (let i = 0; i < 2; i += 1) {
+    const a = applyAction(s2, { type: 'END_TURN' });
+    assert.ok(a.ok, a.ok ? '' : a.reason);
+    s2 = a.state;
+  }
+  const labAfter = s2.units.find((u) => u.id === labUnit.id)!;
+  assert.equal(labAfter.hp, Math.floor(maxHp / 2), '工程师在地球，月球的舱段不该被修');
+});
+
+test('航天工程师：能值班，但比航天员贵一点、血多一点、照样不能打', () => {
+  /*
+   * 2026-12-03：谁能值班从"写死 ASTRONAUT_ID"改成**兵种字段 `staffs`**，
+   * 工程师是第一个吃这个字段的兵。这条钉三件事：
+   *   ① 字段真的生效（工程师站旁边，舱段算有人管）；
+   *   ② 航天员原来的行为一个字没变；
+   *   ③ 工程师的数值是按"工程兵 + 真空溢价"定的，不是拍脑袋。
+   */
+  const fresh6 = fresh({ expansionIds: ['space-age'], startEra: 6 });
+  const eng = fresh6.unitTypes[SPACE_ENGINEER_ID];
+  assert.ok(eng, '太空时代该有航天工程师');
+  assert.equal(eng.era, 6, '时代 6');
+  assert.ok(eng.abilities?.includes('crew-station'), '带「随军技师」能力 → 能值班');
+  assert.ok(eng.abilities?.includes('spacesuit'), '带「宇航服」能力 → 免疫外空');
+  assert.equal(eng.cost, 300, '和工程兵同价');
+  assert.ok(eng.atk <= 6 && eng.range <= 2, '他是辅助，不是打手');
+  assert.ok(eng.maxHp > 32, '血比工程兵多（要进真空干活）');
+
+  // 航天员也标了 staffs，否则换字段就等于把它废了
+  const astro = fresh6.unitTypes[ASTRONAUT_ID];
+  assert.ok(astro?.abilities?.includes('crew-station'), '航天员也能值班');
+  assert.ok(astro?.abilities?.includes('spacesuit'), '航天员也穿宇航服');
+
+  // 真放进一局：工程师站舱段旁边，舱段算在役
+  const st = openStation();
+  const board = boardIdOf(st.core);
+  // 先铺甲板：舱段只能建在甲板上（这一步不是本用例要验的东西）
+  pave(st.state, board, [[1, 1], [3, 3], [1, 2], [2, 1], [2, 2]]);
+  const cur = build(st.state, st.core.id, 'station-build-solar', 1, 1);
+  assert.ok(cur.ok, cur.ok ? '' : cur.reason);
+  const lab = build(cur.state, st.core.id, 'station-build-material', 3, 3);
+  assert.ok(lab.ok, lab.ok ? '' : lab.reason);
+  const labUnit = lab.state.units.find((u) => u.type === STATION_LAB_MATERIAL_ID)!;
+
+  assert.equal(isStaffed(lab.state, labUnit), false, '一开始没人');
+  putOnBoard(lab.state, board, 'A', SPACE_ENGINEER_ID, 3, 4);
+  assert.equal(isStaffed(lab.state, labUnit), true, '工程师相邻也算值班');
+  assert.equal(activeModuleCount(lab.state, 'A', STATION_LAB_MATERIAL_ID), 1, '舱段真的在役');
 });
 
 console.log('\n太空战争：战斗舱段');

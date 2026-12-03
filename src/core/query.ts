@@ -243,8 +243,16 @@ export function distToUnit(s: GameState, from: { x: number; y: number }, u: Boar
   return Math.abs(from.x - cx) + Math.abs(from.y - cy);
 }
 
-/** 两个单位之间的距离：两个矩形的最近距离（锚点对小单位等价于曼哈顿距离） */
+/**
+ * 两个单位之间的距离：两个矩形的最近距离（锚点对小单位等价于曼哈顿距离）。
+ *
+ * **不同图的单位距离无穷远**（2026-12-03）。原来只比坐标不比图，于是
+ * 地球 (3,4) 的兵和月球 (3,4) 的舱段会被算成"挨着"——光环、治疗、
+ * "相邻友军"这类判定全都会跨图误伤。返回 `Infinity` 而不是某个大数：
+ * 任何 `<= radius` 的自然比较都会放掉它，不用在每个调用点记得"再判一下图"。
+ */
 export function distBetweenUnits(s: GameState, a: BoardUnit, b: BoardUnit): number {
+  if (boardIdOf(a) !== boardIdOf(b)) return Infinity;
   const na = footprintOf(s, a);
   const nb = footprintOf(s, b);
   const ax2 = a.x + na - 1;

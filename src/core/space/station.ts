@@ -35,7 +35,7 @@ import { tileAtOn } from '../query.ts';
 import { footprintOf } from '../query.ts';
 import { passable } from '../config.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells } from '../skill-hooks.ts';
-import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, starmapOf } from './starmap.ts';
+import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, stationSurfaceBoard, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
 import { SPACE_HAZARD } from './space-hazard.ts';
 import { ASTRONAUT_ID } from './astronaut.ts';
@@ -168,6 +168,9 @@ export const DOCK_BASE_COST = 320;
  * "贴不贴得上"。8 邻域会让人以为斜角也算，而移动不能斜走。
  */
 export const CREW_REACH = 1;
+
+/** 「随军技师」能力：带它的人才能给舱段值班（见 `abilities.ts`） */
+const CREW_ABILITY = 'crew-station';
 /* 生产舱（每回合 +6 金、204 金造价 = 34 回合回本）2026-12-02 删掉了：
  * 地面经济单位一般 5~6 回合回本，它在太空里造钱既奇怪又亏模。
  * 空间站现在不再产金币，它换来的是"地面做不到的事"，不是现金流。 */
@@ -638,6 +641,9 @@ registerHazardExempt((s, unit, h) => {
 /* ===========================================================================
  * 航行：装了推进器，空间站就是飞船
  * ======================================================================== */
+
+/** 站脚下那颗星球（实现在 `starmap.ts`，避开循环依赖，见那里的说明） */
+export { stationSurfaceBoard };
 
 /** 这支兵所在的站记录（不在站上返回 undefined） */
 export function stationOf(s: GameState, u: Unit): StarStation | undefined {
@@ -1491,7 +1497,9 @@ export function isStaffed(s: GameState, u: Unit): boolean {
   return (s.units ?? []).some(
     (v) =>
       v.owner === u.owner &&
-      v.type === ASTRONAUT_ID &&
+      // 谁能值班看**能力**（`crew-station` 随军技师），不看类型——
+      // 见 `abilities.ts` 里那条能力的说明
+      s.unitTypes[v.type]?.abilities?.includes(CREW_ABILITY) === true &&
       v.hp > 0 &&
       boardIdOf(v) === board &&
       Math.abs(v.x - u.x) + Math.abs(v.y - u.y) <= CREW_REACH,
@@ -1625,9 +1633,8 @@ registerSkillReadyCheck('station-expand', (s, u) => {
  * 界面拿到 `board` 会先切图，玩家点哪就用哪——合法性由 effect 判。
  */
 registerSkillTargetCells('station-observe', ({ state, self }) => {
-  const rec = stationOf(state, self);
-  const node = rec ? nodeById(state, rec.at) : undefined;
-  const board = node?.board;
+  // "脚下那颗星球"只有一份答案（见 `stationSurfaceBoard`）
+  const board = stationSurfaceBoard(state, self);
   if (!board) return { cells: [] };
   return { board, cells: [] };
 });
@@ -1639,11 +1646,17 @@ registerSkillEffect('station-observe', (c) => {
     c.result.ok = false;
     c.result.reason = reason;
   };
-  const rec = stationOf(c.state, self);
-  const node = rec ? nodeById(c.state, rec.at) : undefined;
-  const board = node?.board;
+  /*
+   * 落点在哪张图：**界面点的那张**（`targetBoard`），缺省退回"脚下那颗星球"。
+   *
+   * 为什么两个来源：`targetBoard` 是 2026-12-03 才有的——回放/存档里没有它，
+   * 得靠 `stationSurfaceBoard` 兜底；而新派发的动作两个都一致。
+   * 有了 `targetBoard` 之后，这条技能不再需要"自己猜一遍脚下是哪颗星球"。
+   */
+  const board = c.targetBoard ?? stationSurfaceBoard(c.state, self);
   if (!board) return fail('这座站不在任何星球的轨道上');
   if (!t) return fail('要选一格');
+  const rec = stationOf(c.state, self);
 
   const b = boardOf(c.state, board);
   if (t.x < 0 || t.y < 0 || t.x >= b.w || t.y >= b.h) return fail('那一格在这张图外面');

@@ -47,9 +47,32 @@ export function registerHazardExempt(fn: HazardExempt): void {
 }
 
 /** 这个单位现在实际承受的环境（null = 没有，或者它豁免了） */
+/**
+ * 「宇航服」能力：带上就免疫**外空**环境。
+ *
+ * 为什么放在这里而不让太空包去 `registerHazardExempt`：
+ * 那样每加一个航天兵种就得改一次注册，而"穿宇航服的人免疫外空"是一条
+ * **跟兵种无关**的规则。现在它读能力名，新兵种只要在 `abilities` 里写
+ * `'spacesuit'` 就自动生效。
+ *
+ * 只看外空（`SPACE_HAZARD`）而不是"所有环境"：以后的辐射、毒雾不该被
+ * 一件宇航服一起免掉。
+ */
+const SPACE_VACUUM_ID = 'space-vacuum';
+const SPACESUIT_ABILITY = 'spacesuit';
+
+/** 这个单位身上有没有某条能力（含后天挂上的） */
+function hasAbility(s: GameState, unit: Unit, id: string): boolean {
+  const def = s.unitTypes[unit.type];
+  if (def?.abilities?.includes(id)) return true;
+  if (unit.extraAbilities?.includes(id)) return true;
+  return Boolean(unit.tempAbilities?.some((t) => t.until > s.turn && t.ids.includes(id)));
+}
+
 export function hazardFor(s: GameState, unit: Unit): HazardSpec | null {
   const h = hazardOn(s, boardIdOf(unit));
   if (!h) return null;
+  if (h.id === SPACE_VACUUM_ID && hasAbility(s, unit, SPACESUIT_ABILITY)) return null;
   for (const fn of exempts) if (fn(s, unit, h)) return null;
   return h;
 }

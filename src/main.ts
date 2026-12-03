@@ -3306,6 +3306,12 @@ function onBoardClick(e: Event): void {
         skillId,
         targetX: coords.x,
         targetY: coords.y,
+        /*
+         * 点在哪张图。跨图技能（轨道观测/炮击、轨道空降）的落点不在施法者那张图上，
+         * 只带坐标的话规则层只能猜——而格号不通用（地球 20 宽的 i=45 和
+         * 空间站 5 宽的 i=45 不是一个位置）。这里直接报当前看着的那张。
+         */
+        targetBoard: activeBoardId,
         // 需要输入值的技能（钉头七箭书）：把"点按钮那一刻填的值"带进瞄准后的这一发
         input: boardOperation.pendingSkill?.input,
       }, { deferRefresh: true });
@@ -3316,6 +3322,18 @@ function onBoardClick(e: Event): void {
       //   · 失败（dispatch 已经 toast 了原因）→ 也退出，别让玩家困在一个必然失败的模式里
       if (!(ok && canRepeatSkill(unitId, skillId))) {
         boardOperation.pendingSkill = null;
+        /*
+         * 跨图技能放完了要把画面**切回施法者那张图**（2026-12-03）。
+         *
+         * 否则玩家站在空间站点地球放遥感，放完人还停在地球上——他下一步
+         * 想做的是"继续操作那座站"，却要先自己找回去。轨道空降会更明显：
+         * 两个单位天天用，每次空降完都停在地面。
+         *
+         * **连发时不切**（上面的 `canRepeatSkill` 分支）：还在瞄准模式里，
+         * 切走等于每发都要重新找图。
+         */
+        const back = caster ? boardIdOf(caster) : undefined;
+        if (back && back !== activeBoardId && hasBoard(state, back)) switchBoard(back);
       }
     } else {
       // 方向型点到 4 格之外、或全图选点点到自己脚下：取消施法
@@ -4900,11 +4918,18 @@ function handleAction(act: string, el: HTMLElement): void {
     case 'god-pick': {
       const type = el.dataset.unit ?? '';
       if (!type) return;
-      // 再点一次同一个兵种＝放下笔刷。否则想"查看一下"还得先跑去点工具栏
-      godBrush =
-        godBrush.kind === 'unit' && godBrush.type === type
-          ? { kind: 'none' }
-          : { kind: 'unit', type };
+      /*
+       * 点同一颗 chip **不再取消**笔刷（2026-12-03 改）。
+       *
+       * 原来是"再点一次＝放下笔刷"，看起来很省事，实际是这次"在月球/站上
+       * 放不了兵"的直接原因：玩家切了图、回来再点一次同一种兵，
+       * 笔刷被悄悄收成"空手"，于是点棋盘变成"看地形信息"——
+       * 屏幕上没有任何东西说明"你的笔刷没了"。
+       *
+       * 放下笔刷有专门的按钮（工具栏的「查看/操控」），不需要在这里兼职。
+       */
+      godBrush = { kind: 'unit', type };
+      godShelfSig = '';   // 强制重排货架，让选中态立刻可见
       render();
       return;
     }
@@ -7945,7 +7970,8 @@ function onGodClick(e: Event): void {
   // 空手：这一格上是什么。沙盒里没有属性卡这回事，
   // 想知道血量就点一下，一句话说清就够了。
   if (godBrush.kind === 'none') {
-    const u = state.units.find((v) => v.x === x && v.y === y);
+    // 按图找：地球 (3,3) 和月球 (3,3) 是两个地方，只比坐标会查看错人
+    const u = state.units.find((v) => boardIdOf(v) === activeBoardId && v.x === x && v.y === y);
     if (u) {
       const def = utype(state, u.type);
       toast(`${state.players[u.owner].name} · ${def.name} ${u.hp}/${def.maxHp} 血`);
