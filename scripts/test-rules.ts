@@ -452,6 +452,7 @@ import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
+import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 
 const ARMOR_EXPANSIONS = ['pack-contemporary', 'armor-era7'];
@@ -22230,6 +22231,7 @@ test('AI 内核：实验 AI v3 能活进 config，网络内核仍只认两席局
 // 太空扩展的用例在 `tests/packs/space.test.ts`：改那一包时单独跑
 // `npm run test:space` 就行，这里调一次保证全量两边不漂。
 runSpace();
+runAngledSmoke();
   runRoguelike();
 
 console.log('\n搜打撤：装备与 3 格');

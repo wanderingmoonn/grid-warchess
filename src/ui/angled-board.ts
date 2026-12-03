@@ -1296,13 +1296,29 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     /*
      * 2026-12-03 步 6：土层剖面从"一条 if-else 链"改成查表。
-     * 没登记剖面的地形走 `paintFaceSection` 里最后那条兜底（普通土坡）——
-     * 所以以后给新地形加画法时，**不写剖面也不会崩**。
+     *
+     * `paintCliffFace` 定义在 `FACE_SECTION` **之前**，而表是 `const`——
+     * 直接写 `FACE_SECTION[terrain]` 会在 TDZ 里报
+     * "Cannot access 'FACE_SECTION' before initialization"。
+     * 所以走 `faceSectionTable()`：它是个函数声明（会被提升），
+     * 真正读表推迟到**绘制的那一刻**，那时表早就初始化完了。
      */
-    // FACE_SECTION 定义在下面（函数声明会被提升，const 表不会），所以这里用可选查找
-    (faceSectionOf(terrain))({
-      ctx, terrain, x0, y0, x1, y1, topZ, botZ, side, neighbor,
+    faceSectionTable()[terrain]?.({
+      ctx, terrain, x0, y0, x1, y1, topZ, botZ, side, neighbor, softenFoot,
     });
+
+    // 重描外框确保折线干脆（原来在链子后面，搬家时跟丢了这一段）
+    ctx.beginPath();
+    ctx.moveTo(...points[0]!);
+    for (const point of points.slice(1)) ctx.lineTo(...point);
+    ctx.closePath();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+
+    if (dark) polygon(ctx, points, FOG_SHADE);
+    return points;
+  }
 
   /**
    * 侧面剖面的画法（2026-12-03 步 6：从 `paintCliffFace` 的 if-else 链搬出来）。
@@ -1317,6 +1333,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     topZ: number; botZ: number;
     side: 'east' | 'west' | 'south' | 'north';
     neighbor: Terrain | undefined;
+    /** 陡坡的"脚"要不要软化（由斜率决定） */
+    softenFoot?: boolean;
   }
 
   /**
@@ -1336,14 +1354,25 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     bridge: paintFaceSection,
   };
 
-  /** 取这张图的剖面画法；没登记就用默认土坡（函数声明提升，可以在这里引用） */
-  function faceSectionOf(t: Terrain): (c: FaceSectionCtx) => void {
-    return FACE_SECTION[t] ?? paintFaceSection;
+  /**
+   * 取剖面画法表。
+   *
+   * 为什么要包一层函数、而不是直接引用 `FACE_SECTION`：这个函数会在
+   * `FACE_SECTION` 初始化**之前**被定义（函数声明提升），但**调用**发生在
+   * 真正画一格的时候——那时 `const` 已经初始化完了。
+   * 直接写 `FACE_SECTION[terrain]` 会落在 TDZ 里抛
+   * "Cannot access 'FACE_SECTION' before initialization"。
+   */
+  function faceSectionTable(): Partial<Record<Terrain, (c: FaceSectionCtx) => void>> {
+    return FACE_SECTION;
   }
 
   function paintFaceSection(c: FaceSectionCtx): void {
     const { ctx, terrain, x0, y0, x1, y1, topZ, botZ, side, neighbor } = c;
     const drop = topZ - botZ;
+    // 这两个原来在 paintCliffFace 里算好、直接闭包取用；搬成独立函数后要显式传进上下文
+    const coolSide = side === 'east' || side === 'west';
+    const { softenFoot = false } = c;
 
     if (terrain === 'plain' || terrain === 'forest') {
         // 草甸/林地剖面：上层草皮覆顶 + 下层沃土
@@ -1480,18 +1509,6 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
   }
 
-    // 重描外框确保折线干脆
-    ctx.beginPath();
-    ctx.moveTo(...points[0]!);
-    for (const point of points.slice(1)) ctx.lineTo(...point);
-    ctx.closePath();
-    ctx.strokeStyle = edge;
-    ctx.lineWidth = 0.85;
-    ctx.stroke();
-
-    if (dark) polygon(ctx, points, FOG_SHADE);
-    return points;
-  }
 
   /**
    * 月壤建模（2026-12-02，第 3 步）。
