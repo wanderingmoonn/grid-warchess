@@ -18,7 +18,7 @@ import {
   normalizeExpansionIds,
 } from './expansions.ts';
 import { createDraft } from './draft.ts';
-import { ensureDeclaredPlanets } from './space/planets.ts';
+import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
@@ -1071,7 +1071,7 @@ export function createMatch(
    * 放在扩展钩子**之前**：扩展的 `onMatchStart` 可能想改刚造出来的图
    * （比如在月球上放点东西），那时图得已经在了。
    */
-  ensureDeclaredPlanets(state);
+  initDeclaredBoards(state);
 
   // 开局类扩展（改变初始金币、城市耐久等）
   for (const e of activeExpansions(state)) {

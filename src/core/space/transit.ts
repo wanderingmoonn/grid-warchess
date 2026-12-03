@@ -32,6 +32,7 @@ import { tileAtOn } from '../query.ts';
 import { tilesOfUnit } from '../query.ts';
 import { passable } from '../config.ts';
 import { laneDistance, lanesOf, starmapOf, nodeName } from './starmap.ts';
+import { ensureBoardBuilt } from './planets.ts';
 
 /** 面板上的一格坐标写法（A1） */
 export function cellName(x: number, y: number): string {
@@ -93,6 +94,16 @@ function freeSpotOn(s: GameState, board: BoardId, x: number, y: number): boolean
  * 被占的格让开，于是第二艘会自己往外挪一圈；环形山也能落（它只是贵一步）。
  */
 export function landingSpotOn(s: GameState, board: BoardId): { x: number; y: number } | null {
+  /*
+   * 2026-12-04 步 3b：**到达前先把图建出来**。
+   *
+   * 懒创建之后，火箭/空间站到港时那张图可能还不存在（玩家第一次过去）。
+   * 不建的话 `boardOf` 会退回地球——落点就按地球的尺寸算了，
+   * 单位会被塞到越界或者根本不对的位置。
+   *
+   * 这是"显式建"的入口之一：**有人真的要拿这张图的格子了**。
+   */
+  ensureBoardBuilt(s, board);
   const b = boardOf(s, board);
   const cx = (b.w - 1) / 2;
   const cy = (b.h - 1) / 2;

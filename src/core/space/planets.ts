@@ -72,17 +72,41 @@ registerDeclaredBoardIds(declaredPlanetIds);
  * 以前这一步写在太空包的 `onMatchStart` 里，所以"只声明了星球、没写那个钩子"
  * 的扩展会造出图但星图上没有节点——测试当场发现（测试星球就属于这种）。
  */
-export function ensureDeclaredPlanets(s: GameState): string[] {
+/** 按声明把星图建出来（**只建星图，不建图**——2026-12-04 步 3b） */
+export function ensureStarmap(s: GameState): void {
   const specs = declaredPlanets(s);
-  const made: string[] = [];
-  for (const spec of specs) {
+  if (specs.length > 0) s.starmap ??= createStarmap({ boards: specs });
+}
+
+/**
+ * **只建星图，不建地图**（2026-12-04 步 3b：真懒创建）。
+ *
+ * 以前这个函数叫 `ensureDeclaredPlanets`，会把声明里的每张图都造出来。
+ * 现在改成什么都不建——星图节点来自**声明**（它本来就不需要真图），
+ * 图等"真的要用"再建（`ensureBoardBuilt`）。
+ *
+ * 保留这个函数名是为了让 `setup.ts` 的调用点读起来还是"开局初始化"，
+ * 但它现在只做星图那一半。
+ *
+ * 什么时候建图：切图、跨图投送到达、空间站生成、上帝模式造图……
+ * 一句话：**有人要拿这张图的格子了**。
+ */
+/**
+ * 把所有声明里的图**立刻全造出来**。
+ *
+ * 业务代码**不该**用它（懒创建才是目标）。它存在是为了测试：
+ * 一堆用例验的是"图造好之后的行为"，需要月球一开局就在。
+ */
+export function buildAllDeclared(s: GameState): void {
+  for (const spec of declaredPlanets(s)) {
     if (s.boards?.[spec.id]) continue;
     s.boards ??= {};
     s.boards[spec.id] = makePlanetBoard(spec, s);
-    made.push(spec.id);
   }
-  if (specs.length > 0) s.starmap ??= createStarmap({ boards: specs });
-  return made;
+}
+
+export function initDeclaredBoards(s: GameState): void {
+  ensureStarmap(s);
 }
 
 /**

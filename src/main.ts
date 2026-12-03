@@ -1766,6 +1766,8 @@ const boardViewport = createBoardViewport({
   getActiveBoardId: () => activeBoardId,
   getAngledCamera: () => boardRotation.camera,
   setActiveBoardId: (id) => { activeBoardId = id; },
+  // 2026-12-04 步 3b：读档恢复相机时，目标图可能是懒创建的（还没建）
+  ensureBoard: (id) => { ensureBoardBuilt(state, id); },
   resetBoardView: () => {
     activeBoardId = EARTH;
     boardList.open = false;

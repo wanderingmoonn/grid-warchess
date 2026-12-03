@@ -10560,7 +10560,7 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
   const viewport = createBoardViewport({
     appEl: host, boardEl: board, boardLayoutEl: layout, boardWrapEl: boardWrap, boardScrollEl: scroll,
     topbarEl: node(), commanderEl: node(), getState: () => state, getActiveBoardId: () => EARTH,
-    getAngledCamera: () => DEFAULT_ANGLED_CAMERA, setActiveBoardId: () => {},
+    getAngledCamera: () => DEFAULT_ANGLED_CAMERA, setActiveBoardId: () => {}, ensureBoard: () => {},
     resetBoardView: () => {}, syncTopbarScroll: () => {}, spectating: () => false, me: () => 'A',
     render: () => viewport.fitBoard(),
   });

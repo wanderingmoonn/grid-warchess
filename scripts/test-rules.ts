@@ -452,7 +452,7 @@ import { createStationBoard } from '../src/core/space/station.ts';
 import { MOON_LANE, MOON_LANE_DISTANCE, laneDistance, lanesFromDeclarations, lanesOf, peekStarmap } from '../src/core/space/starmap.ts';
 import { laneTurnsFor } from '../src/core/space/transit.ts';
 import { ensureShadowWorld } from '../src/core/cultivation/shadow-world.ts';
-import { ensureBoardBuilt } from '../src/core/space/planets.ts';
+import { buildAllDeclared, ensureBoardBuilt } from '../src/core/space/planets.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
@@ -590,6 +590,15 @@ function openingIncome(s: GameState): number {
 
 export function fresh(extra?: Partial<MatchConfig>, seed = 12345): GameState {
   const s = createMatch({ ...BASE, ...extra }, seed);
+  /*
+   * 2026-12-04 步 3b：开局**不再**自动建图（真懒创建），但这一堆用例验的是
+   * "图造好之后的行为"（月面战斗、视野、地形掩护……），它们默认月球就在。
+   * 所以在**测试的**造局钩子里显式建一遍——业务代码保持懒，测试拿现成的。
+   *
+   * 这不是在绕过懒创建：专门验懒创建的用例（搜 `3b` / `ensureBoardBuilt`）
+   * 用自己的路径，不走这条。
+   */
+  buildAllDeclared(s);
   clearDecor(s);
   pinCities(s);
   refreshMemory(s);
@@ -14744,6 +14753,54 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
   assert.equal(terrainCostOf('no-such-terrain'), 99);
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('3b 真懒创建：开局没有月球图，但星图上有月球，去的时候才建', () => {
+  /*
+   * 2026-12-04 步 3b 的验收（用户要的效果）。
+   *
+   * 这一条**故意不走测试的 `fresh`**——那个帮手会主动把图建好（给别的用例用）。
+   * 这里直接用 `createMatch`，看真实开局是什么样。
+   */
+  const s = createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 2024);
+
+  // ① 开局没有月球图，但星图上已经能看到它
+  assert.equal(s.boards?.moon, undefined, '开局不造月球图（真懒创建）');
+  const nodes = peekStarmap(s)?.nodes ?? [];
+  assert.deepEqual(nodes.map((n) => n.name), ['地球', '月球'], '星图上照样有月球节点');
+  assert.equal(lanesOf(s).length, 1, '地月航道也在（它只看声明）');
+  assert.deepEqual(boardIds(s), [EARTH], '已建的图只有地球');
+  assert.deepEqual(declaredBoardIds(s), [EARTH, 'moon'], '声明上有月球');
+
+  // ② "去月球"——图被建出来，尺寸/属性/地形都对
+  assert.equal(ensureBoardBuilt(s, 'moon'), true, '第一次去：真的建了');
+  const moon = s.boards!.moon!;
+  assert.equal(moon.w, Math.max(4, Math.round(s.w * 0.75)), '尺寸 = 地球 × 0.75');
+  assert.deepEqual(moon.attrs, { gravity: 23, pressure: 1 }, '重力气压按声明');
+  assert.ok(moon.tiles.every((t) => t.terrain === 'regolith' || t.terrain === 'crater'), '地形是月壤/环形山');
+  assert.equal(ensureBoardBuilt(s, 'moon'), false, '第二次去：不再重造');
+
+  // ③ 建出来的图和"开局就建"的图一模一样（同样的种子 → 同样的地形）
+  const eager = createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 2024);
+  buildAllDeclared(eager);
+  assert.equal(moon.tiles.length, eager.boards!.moon!.tiles.length, '格子数一致');
+  assert.deepEqual(
+    moon.tiles.map((t) => t.terrain),
+    eager.boards!.moon!.tiles.map((t) => t.terrain),
+    '地形逐个一致（懒创建不该改变地图内容）',
+  );
+
+  /*
+   * ④ 存档：**没建的图不进存档**（这就是懒创建省下来的体积），建了的照常进。
+   *    读档之后还是懒的——没建的图仍然不在，声明还在（扩展带来的）。
+   */
+  const none = createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 2024);
+  assert.equal(encodeGameState(none).boards?.moon, undefined, '没建 → 不进存档');
+
+  assert.ok(encodeGameState(s).boards?.moon, '建了 → 照常进存档');
+  const reloaded = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(s))));
+  assert.ok(reloaded?.boards?.moon, '读档之后月球图还在（不是每次重建）');
+  assert.deepEqual(reloaded!.boards!.moon!.attrs, { gravity: 23, pressure: 1 }, '属性也在');
 });
 
 test('图懒创建的前置：boardIds 只列已建，declaredBoardIds 列声明；缺图会警告', () => {
