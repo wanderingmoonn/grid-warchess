@@ -1,5 +1,5 @@
 /**
- * 回轨道 —— 8 代「轨道空天军」从地面钻回自己那座空间站。
+ * 返航 —— 8 代「轨道空天军」从地面钻回自己的空间站。
  *
  * ── 和「轨道空降」是反方向的一对 ────────────────────────
  *
@@ -32,24 +32,26 @@ import { tileAtOn } from '../query.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
 import { registerStatus } from '../statuses.ts';
+import { boardName } from '../board.ts';
 import { peekStarmap } from './starmap.ts';
+import type { UnitActionOption } from '../expansions.ts';
 
 export const RETURN_TO_ORBIT_EFFECT = 'return-to-orbit';
 
 /**
- * 这个人**自己那座站**（回轨道要回的那一座）。
+ * 这个人**能回哪些站**（返航的候选）。
  *
  * 为什么不复用 `stationOf`：那个函数是按"单位现在在哪张图"找站的——
- * 而回轨道的人**正站在地面上**，他那张图根本没有站。
- * 这里要的是"他属于哪座站"，所以按 `owner` 找。
+ * 而返航的人**正站在地面上**，他那张图根本没有站。
+ * 这里要的是"他属于哪些站"，所以按 `owner` 找。
  *
- * 只找**活着**的站（有核心舱、没变废墟）：站没了就该回不去，
+ * 只算**活着**的站（有核心舱、没变废墟）：站没了就该回不去，
  * 而不是把人塞进一个不存在的地方。
  */
-export function homeStationOf(s: GameState, u: Unit) {
+export function homeStationsOf(s: GameState, u: Unit) {
   const map = peekStarmap(s);
-  if (!map) return undefined;
-  const live = map.stations.filter((st) => {
+  if (!map) return [];
+  return map.stations.filter((st) => {
     if (st.owner !== u.owner) return false;
     if (st.ruin && (st.ruin.left ?? 0) > 0) return false;
     const core = (s.units ?? []).find(
@@ -57,9 +59,57 @@ export function homeStationOf(s: GameState, u: Unit) {
     );
     return Boolean(core);
   });
-  // 有多座站时取**站内坐标最近的那座**不行（跨图没距离）——取第一座，
-  // 顺序是星图里的登记顺序，玩家自己看得到那个列表
-  return live[0];
+}
+
+/**
+ * 返航**回到哪座站**。
+ *
+ * 规则和「轨道剪」的炮口转向是同一套（`station.ts` 的 `cannonAimBoard`）：
+ *
+ *   · 只有一座 → 自动选它，不让玩家为唯一的选择多点一次；
+ *   · 两座以上 → **必须自己选**，面板上一个站一个按钮（`returnActions`）；
+ *     没选的话返回 undefined，技能点不了，提示语会说清"要先选站"。
+ *
+ * 为什么不默认取第一座：2026-12-03 用户报的就是这个——多座站时
+ * 他没法选，人被送去了不想去的那一座，而且**没有任何提示**。
+ */
+export function returnStationOf(s: GameState, u: Unit) {
+  const live = homeStationsOf(s, u);
+  const pick = u.custom?.returnStation;
+  if (typeof pick === 'string') {
+    const hit = live.find((st) => st.board === pick);
+    if (hit) return hit;
+  }
+  return live.length === 1 ? live[0] : undefined;
+}
+
+/**
+ * 面板上的「返航目标」按钮：每座自己的站一个。
+ *
+ * 只有一座时不显示（返回空数组）——和炮口转向那条一致：
+ * 唯一的选择不该变成一次点击。
+ */
+export function returnActions(s: GameState, u: Unit): UnitActionOption[] {
+  const live = homeStationsOf(s, u);
+  if (live.length <= 1) return [];
+  const pick = returnStationOf(s, u);
+  return live.map((st) => ({
+    id: `return:station:${st.board}`,
+    group: '返航目标',
+    label: `返回「${boardName(s, st.board)}」`,
+    detail: '选好再用技能「返航」，落地的那一格要紧跟着点。',
+    note: st.board === pick?.board ? '已选' : '未选',
+  }));
+}
+
+/** 处理面板上点了哪座站（`return:station:<board>`） */
+export function setReturnStation(s: GameState, u: Unit, actionId: string): boolean {
+  const head = 'return:station:';
+  if (!actionId.startsWith(head)) return false;
+  const board = actionId.slice(head.length);
+  if (!homeStationsOf(s, u).some((st) => st.board === board)) return false;
+  u.custom = { ...(u.custom ?? {}), returnStation: board };
+  return true;
 }
 
 /** 充能状态 id，引擎里也用它（见 `station.ts` / `rules.ts` 的移动力扣减） */
@@ -78,7 +128,7 @@ function targetCells(
   c: { state: GameState; board: BoardId; self: Unit; skill: unknown },
   api: Pick<AbilityApi, 'canStandAt'>,
 ): { board?: BoardId; cells: Array<{ x: number; y: number }> } {
-  const st = homeStationOf(c.state, c.self);
+  const st = returnStationOf(c.state, c.self);
   if (!st) return { cells: [] };
   const board = st.board;
   const b = boardOf(c.state, board);
@@ -107,8 +157,14 @@ function effect(c: SkillCtx): void {
     c.result.reason = reason;
   };
 
-  const st = homeStationOf(c.state, self);
-  if (!st) return fail('你没有自己的空间站（或者那座站已经成了废墟）');
+  /*
+   * "有没有站"和"回哪一座"分开判：
+   *   · 一座都没有 → 连充能都不该开始（白蹲两回合）；
+   *   · 有多座但没选 → **可以开始充能**，等真的要落的时候再要求选。
+   *     不然玩家得先选站才能蹲，而面板上的「返航目标」按钮本来就在那儿摆着。
+   */
+  const candidates = homeStationsOf(c.state, self);
+  if (candidates.length === 0) return fail('你没有自己的空间站（或者那些站都成了废墟）');
 
   /*
    * 第一下：开始充能。
@@ -135,11 +191,13 @@ function effect(c: SkillCtx): void {
     return;
   }
 
-  // 第二下：真的回站
+  // 第二下：真的回站。这一步才需要"回哪一座"已经定下来
+  const st = returnStationOf(c.state, self);
+  if (!st) return fail('你有好几座站，先在面板上选「返航目标」');
   const t = c.target;
   if (!t) return fail('要选站上的一格');
   const board = c.targetBoard ?? st.board;
-  if (board !== st.board) return fail('要选自己那座站上的格子');
+  if (board !== st.board) return fail(`现在选的是「${boardName(c.state, st.board)}」，要点那座站上的格子`);
 
   const tile = tileAtOn(c.state, board, t.x, t.y);
   if (!tile) return fail('那一格在站外面');
@@ -214,17 +272,17 @@ export function installReturnToOrbit(): void {
 }
 
 /**
- * 回轨道技能定义。
+ * 返航技能定义。
  *
  * **没有 `cooldown`**：这里的节奏由充能状态管，不是冷却。
  * 两个都写会让"什么时候能用"有两个源头，迟早打架。
  */
 export const RETURN_TO_ORBIT_SKILL: SkillDef = {
   id: RETURN_TO_ORBIT_EFFECT,
-  name: '回轨道',
+  name: '返航',
   summary:
-    `原地充能 ${CHARGE_TURNS} 个回合（期间不能移动），之后从地面回到自己那座空间站的一格甲板。` +
-    '充能期间被打**不会**打断。',
+    `原地充能 ${CHARGE_TURNS} 个回合（期间不能移动），之后从地面回到自己空间站的一格甲板。` +
+    '充能期间被打**不会**打断。有好几座站时，先在面板上选「返航目标」。',
   effect: RETURN_TO_ORBIT_EFFECT,
   targeting: 'point',
 };

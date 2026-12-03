@@ -134,8 +134,8 @@ import {
 import { PLAYER_ORDER } from '../types.ts';
 import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
 import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
-import { RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
-import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, ORBITAL_GUARD, ORBITAL_TROOPER, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
+import { returnActions, setReturnStation, RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
+import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, ORBITAL_GUARD, ORBITAL_GUARD_ID, ORBITAL_TROOPER, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
 import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
 
@@ -762,6 +762,15 @@ export const SPACE_AGE: Expansion = {
       if (salvage.length > 0) return salvage;
 
       /*
+       * 有多座站时，"返航"要能选回哪一座（2026-12-03 用户报的）。
+       * 只有一座时 `returnActions` 返回空数组，面板上不出现多余按钮。
+       */
+      if (unit.type === ORBITAL_GUARD_ID) {
+        const picks = returnActions(state, unit);
+        if (picks.length > 0) return picks;
+      }
+
+      /*
        * 非发射井：核心舱启航 / 拆除、机械臂转向、舱门收放。
        * 这几条原来是「太空战争」包里的同一条 `unitActions`，合并后并到这里。
        */
@@ -895,6 +904,12 @@ export const SPACE_AGE: Expansion = {
         || actionId === 'station:scuttle'
       ) {
         return combatUnitAction(state, unit, actionId);
+      }
+
+      // 返航目标：面板上一个站一个按钮（见 `returnActions`）
+      if (actionId.startsWith('return:station:')) {
+        if (!setReturnStation(state, unit, actionId)) return '那不是你的一座空间站';
+        return null;
       }
 
       if (isSiloType(unit.type) && actionId === 'silo:launch') return launchIntoLane(state, unit);

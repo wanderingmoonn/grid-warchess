@@ -92,6 +92,7 @@ import {
   tickStationTravel,
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
+import { returnActions, setReturnStation } from '../../../src/core/space/return-to-orbit.ts';
 import { destroyCity, effectiveStats, heroSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
@@ -2592,6 +2593,92 @@ test('导弹类：活过寿命也自毁（也会炸）', () => {
     false,
     '到寿就自毁',
   );
+});
+
+test('返航：有多座站时要自己选，没选不让落；选好之后落到那一座', () => {
+  /*
+   * 2026-12-03 用户报的：多座站时没法选回哪一座，人会被送去不想去的那座，
+   * 而且**没有任何提示**。这条钉住三件事：
+   *   ① 两座站时面板上出现两个「返航目标」按钮，一座时一个都没有；
+   *   ② 没选站时，充能能开始、但"落"那一步要拒绝并说清原因；
+   *   ③ 选了哪座就落到哪座。
+   */
+  const st = openStation();
+  let cur = st.state;
+  cur.units = cur.units.filter((u) => boardIdOf(u) !== EARTH || u.type === SILO_ID);
+  const boardA = st.core && boardIdOf(st.core);
+
+  // 手工造第二座站：借第一座的棋盘做一张新图，复制一条 station 记录
+  const second = `station-2`;
+  const src = cur.boards![boardA]!;
+  cur.boards![second] = {
+    ...src,
+    id: second,
+    tiles: src.tiles.map((t) => ({ ...t })),
+  };
+  cur.starmap!.stations.push({
+    board: second,
+    at: cur.starmap!.stations[0]!.at,
+    owner: 'A',
+    core: cur.starmap!.stations[0]!.core,
+  });
+  const core2 = putOnBoard(cur, second, 'A', STATION_CORE_ID, 2, 2);
+
+  const guard = putOnBoard(cur, boardA, 'A', ORBITAL_GUARD_ID, 2, 2);
+  guard.board = EARTH;
+  guard.x = 6;
+  guard.y = 6;
+  guard.moved = false;
+  guard.acted = false;
+
+  // ① 两座站 → 两个按钮
+  const picks = returnActions(cur, guard);
+  assert.equal(picks.length, 2, '两座站该给两个「返航目标」按钮');
+  assert.ok(picks.some((p) => p.id === `return:station:${boardA}`), '包含第一座');
+  assert.ok(picks.some((p) => p.id === `return:station:${second}`), '包含第二座');
+
+  // 一座站时不给按钮（不该为唯一的选择多点一次）
+  const oneSt = openStation();
+  const lone = putOnBoard(oneSt.state, boardIdOf(oneSt.core), 'A', ORBITAL_GUARD_ID, 2, 2);
+  assert.equal(returnActions(oneSt.state, lone).length, 0, '只有一座站时不出现选站按钮');
+
+  // ② 没选站：能开始充能（不然得先选站才能蹲），但落那一步要拒绝
+  const first = applyAction(cur, { type: 'HERO_SKILL', unitId: guard.id, skillId: 'return-to-orbit' });
+  assert.ok(first.ok, '多座站没选时也能开始充能' + (first.ok ? '' : '：' + first.reason));
+  cur = first.state;
+  const g = cur.units.find((u) => u.id === guard.id)!;
+  cur.current = 'A';
+  for (let i = 0; i < 2; i += 1) {
+    const a = applyAction(cur, { type: 'END_TURN' });
+    const b = applyAction(a.state, { type: 'END_TURN' });
+    cur = b.state;
+  }
+  const noPick = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: guard.id, skillId: 'return-to-orbit',
+    targetX: 1, targetY: 1, targetBoard: boardA,
+  });
+  assert.equal(noPick.ok, false, '没选站不能落');
+  assert.ok(
+    (noPick.ok ? '' : noPick.reason).includes('返航目标'),
+    '拒绝理由要指出"去面板选站"，实际：' + (noPick.ok ? '' : noPick.reason),
+  );
+
+  // ③ 选第二座 → 落到第二座
+  const ok = setReturnStation(cur, cur.units.find((u) => u.id === guard.id)!, `return:station:${second}`);
+  assert.ok(ok, '选站本身要成功');
+  const spots = (SKILL_TARGET_CELLS['return-to-orbit']!(
+    { state: cur, board: EARTH, self: cur.units.find((u) => u.id === guard.id)!, skill: {} },
+    abilityApi,
+  ) as { board?: string; cells: Array<{ x: number; y: number }> });
+  assert.equal(spots.board, second, '选点切到被选中的那座站');
+  const dest = spots.cells[0]!;
+  const done = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: guard.id, skillId: 'return-to-orbit',
+    targetX: dest.x, targetY: dest.y, targetBoard: second,
+  });
+  assert.ok(done.ok, done.ok ? '' : done.reason);
+  assert.equal(done.state.units.find((u) => u.id === guard.id)!.board, second, '落到选中的那座');
+  assert.ok(core2, '第二座站的核心舱在');
 });
 
 test('回轨道：充能两回合（期间不能动、被打不打断），第二下回站', () => {

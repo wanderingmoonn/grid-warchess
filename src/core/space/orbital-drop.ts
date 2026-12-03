@@ -158,8 +158,7 @@ export const ORBITAL_DROP_SKILL: SkillDef = {
   id: ORBITAL_DROP_EFFECT,
   name: '轨道空降',
   summary:
-    '从空间站直接落到下方星球的一格：<b>只能落在全队看得见、站得住、没有人的空地</b>，' +
-    '不能落城市。落地后当回合就能打、能走。用完之后要等两个自己的回合。',
+    '从空间站直接落到下方星球的一格。',
   effect: ORBITAL_DROP_EFFECT,
   cooldown: 2,
   targeting: 'point',

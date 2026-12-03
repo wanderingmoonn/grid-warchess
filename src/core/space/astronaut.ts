@@ -212,7 +212,7 @@ export const ORBITAL_TROOPER: UnitTypeDef = {
  *
  * 他独占两条别人没有的能力：
  *   · `void-walk`  走虚空（只有他和太空突击队有）
- *   · `orbital-return` 回轨道（只有他）
+ *   · `orbital-return` 返航（只有他）
  * 加上宇航服、轨道空降，一共四个技能/能力叠在一个人身上。
  */
 export const ORBITAL_GUARD: UnitTypeDef = {
