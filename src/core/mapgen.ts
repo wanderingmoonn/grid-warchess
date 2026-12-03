@@ -17,7 +17,7 @@
 
 import { passable } from './config.ts';
 import { EXPANSIONS, expansionById } from './expansions.ts';
-import { coreTerrainView } from './terrain-defs.ts';
+import { clampTerrainsForBoard, coreTerrainView } from './terrain-defs.ts';
 // 等高线地貌、地形配方、补山脚：2026-12-03 从「地形高差」扩展并进本体
 import {
   HEIGHT_MAP_TERRAIN,
@@ -2388,6 +2388,17 @@ function consolidateMountains(
   for (const id of opts.expansions ?? []) {
     expansionById(id)?.afterTerrain?.(c.g, c.w, c.h, keepAroundCity);
   }
+  /*
+   * 2026-12-03 步 5：**地球只长地球的地形**。
+   *
+   * 生成器一直"约定"不画月壤，但约定是脆的：以后给火星抄月球生成器时
+   * 漏改一句，地球上就会冒出一格月壤，而它在地球上根本解释不通
+   * （高度、气候都没定义）。这里统一过一道筛子——不管地形从哪来。
+   *
+   * 放在扩展的 afterTerrain 之后、补山脚之前：先把不该有的清掉，
+   * 免得补山脚去"托"一座地球上不存在的山。
+   */
+  clampTerrainsForBoard(c.g, ['earth']);
   /* 2026-12-03：地形高差的"补山脚"并进本体 —— 每张图长完都补一遍。
    * 它排在扩展的 afterTerrain 之后，和当年它在注册表里的位置一致。 */
   softenPeaks(c.g, c.w, c.h, keepAroundCity);

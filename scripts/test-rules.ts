@@ -93,6 +93,7 @@ import {
   turnOrderBonusFor,
 } from '../src/core/expansions.ts';
 import { CITY_MIN_GAP, MAP_STYLES, generateLayout, generateMultiLayout, mapStylesFor, terrainFromChar, twoCityMinSize } from '../src/core/mapgen.ts';
+import { createMoonBoard } from '../src/core/space/moon.ts';
 import { BUILTIN_MAPS, MAP_MAX_SIZE, TERRAIN_CHARS, mapToText, parseMapFile, validateFixedMap } from '../src/core/fixed-maps.ts';
 import { mapFromFileText } from '../src/core/map-source.ts';
 import { fullUnitCatalog, unitDigest } from './lib/unit-digest.ts';
@@ -446,7 +447,7 @@ import {
 } from '../src/core/cultivation-packs.ts';
 
 import { test, stats } from './tests/support.ts';
-import { TERRAIN_DEFS, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
+import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
@@ -14651,6 +14652,51 @@ test('地貌选项：等高线五种常驻，不再跟着任何扩展开关走',
     mapStylesFor(['height-terrain']).map((o) => o.id),
     '传不传那个旧 id 都不影响地貌清单（旧 id 现在会被静默丢掉）',
   );
+});
+
+test('每张图只生成自己的地形：地球 1000 局随机图，一格太空地形都没有', () => {
+  /*
+   * 2026-12-03 步 5 的验收原文：地球 1000 局随机图，月壤/环形山/甲板/破损舱段
+   * 各 0 格。（虚空 2026-12-03 归了核心，它在地表上仍不该出现——这里一起验。）
+   */
+  const spaceOnly: Terrain[] = ['regolith', 'crater', 'deck', 'wreck'];
+  const neverOnEarth: Terrain[] = [...spaceOnly, 'void'];
+  const hits = new Map<string, number>();
+  let tiles = 0;
+  for (let seed = 1; seed <= 1000; seed += 1) {
+    const L = generateLayout(16, seed, ['militia'], { style: 'random' });
+    for (const row of L.rows) {
+      for (const ch of row) {
+        const t = terrainFromChar(ch);
+        tiles += 1;
+        if (neverOnEarth.includes(t)) hits.set(t, (hits.get(t) ?? 0) + 1);
+      }
+    }
+  }
+  assert.ok(tiles > 100000, `只检查了 ${tiles} 格，样本太小`);
+  assert.deepEqual(
+    [...hits.entries()],
+    [],
+    `地球上出现了不属于它的地形：${[...hits].map(([t, n]) => `${t} ${n} 格`).join('、')}`,
+  );
+
+  // 反过来：月球图上不该出现"地球才有的"地形（森林、丘陵这些）
+  const moon = createMoonBoard(16, 4242);
+  const earthOnly = ['forest', 'hill', 'marsh', 'dune', 'plateau', 'valley'];
+  for (const t of moon.tiles) {
+    assert.ok(
+      !earthOnly.includes(t.terrain),
+      `月球图上出现了地球地形 ${t.terrain}`,
+    );
+  }
+
+  // 筛子本身：喂一张混了太空地形的图，只该留下合法的
+  const grid: Terrain[] = ['plain', 'regolith', 'forest', 'deck', 'void'];
+  const dropped: string[] = [];
+  const n = clampTerrainsForBoard(grid, ['earth'], (t) => dropped.push(t));
+  assert.equal(n, 3, '三格不属于地球');
+  assert.deepEqual(grid, ['plain', 'plain', 'forest', 'plain', 'plain']);
+  assert.deepEqual(dropped, ['regolith', 'deck', 'void']);
 });
 
 test('地形读取：核心不再"查那张全量表"，一律问地形', () => {

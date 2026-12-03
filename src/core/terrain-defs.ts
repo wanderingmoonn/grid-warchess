@@ -506,3 +506,66 @@ export function terrainVisionOf(t: Terrain | string | null | undefined): number 
   if (t == null) return 0;
   return (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[t]?.vision ?? 0;
 }
+
+/* ===========================================================================
+ * 每张图只生成自己的地形（2026-12-03 步 5）
+ *
+ * 以前"地球能不能长月壤"靠**约定**：生成器不画，就当作不会出现。
+ * 但那是脆的——生成器多写一行、或者以后给火星抄月球生成器时漏改一句，
+ * 地球上就会冒出一格月壤，而它在地球上根本没法解释（高度、气候都没定义）。
+ *
+ * 现在把约定变成数据：`TerrainDef.boards` 写着"这种地形能出现在哪类图上"，
+ * 生成器出图之后**统一过一遍筛子**（`clampTerrainsForBoard`）：
+ * 不属于这张图的，一律降成这张图的"填充地形"（地球是平原）。
+ *
+ * 为什么是"出图之后过筛"而不是"生成时就不画"：
+ *   前者是一个**唯一出口**，不管地形来自撒点、地貌生成器还是手绘，
+ *   都走同一条检查；后者要在每个生成分支里各写一次，漏一个就漏一个。
+ * ======================================================================== */
+
+/** 一张图（或它的类型）允许出现哪些地形 */
+export function terrainIdsForBoard(boards: readonly BoardTag[]): Set<Terrain> {
+  const out = new Set<Terrain>();
+  for (const d of Object.values(TERRAIN_DEFS)) {
+    if (d.boards.some((b) => boards.includes(b))) out.add(d.id);
+  }
+  return out;
+}
+
+/**
+ * 这一类图上"不属于它"的地形该变成什么 —— 一律**平原**。
+ *
+ * 为什么不填虚空：地表图是一张连续的地面，掉一格变成虚空的话，那一格
+ * 既走不过去也建不了东西，玩家会以为地图坏了。虚空留给"读档时认不出地形"
+ * 那种真异常（步 3），两件事分开。
+ */
+function fillTerrainFor(_boards: readonly BoardTag[]): Terrain {
+  return 'plain';
+}
+
+/**
+ * 把一张图的地形筛一遍：不属于这张图的降成填充地形。
+ *
+ * 返回"改了几格"，调用方可以拿它报警（生成侧出现非 0 就是有地方写错了）。
+ *
+ * @param grid  地形数组（会被**原地改**）
+ * @param boards 这张图允许的地形类别
+ * @param onDrop 每降一格调一次（地形名 + 格号），用来打警告/写测试
+ */
+export function clampTerrainsForBoard(
+  grid: Terrain[],
+  boards: readonly BoardTag[],
+  onDrop?: (t: Terrain, index: number, fill: Terrain) => void,
+): number {
+  const allowed = terrainIdsForBoard(boards);
+  const fill = fillTerrainFor(boards);
+  let changed = 0;
+  for (let i = 0; i < grid.length; i += 1) {
+    const t = grid[i]!;
+    if (allowed.has(t)) continue;
+    grid[i] = fill;
+    changed += 1;
+    onDrop?.(t, i, fill);
+  }
+  return changed;
+}
