@@ -1015,280 +1015,161 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
    * 所以才有"要掉下来"的感觉。现在接触点贴着棱、轴线贴着另一条棱，它就"长在"方舱上了。
    *
    * ══════════════════════════════════════════════════════════════════
-   * 五个参数分别是什么（2026-12-03 用户："我不知道那 5 个参数分别代表什么，
-   * 所以都是试探调整"——这里写清楚，以后直接对着改，不用返工）
+   * 五个参数分别是什么（**屏幕像素单位**）
    * ══════════════════════════════════════════════════════════════════
    *
    * 坐标系：原点在**这一格的中心、脚底**。x 往右为正、y 往**下**为正。
-   * 「左侧面」指的是方舱朝**左前（西南）**的那一面，就是屏幕左下那一块。
+   * 「左侧面」= 方舱朝**左前（西南）**的那一面，屏幕左下那一块。
    *
    * ┌────┬──────────┬────────────────────────────────────────────────┐
    * │ 序 │ 参数     │ 是什么                                          │
    * ├────┼──────────┼────────────────────────────────────────────────┤
-   * │ 1  │ `da`     │ **左右分开多少**。左侧面上两喷管的横距。          │
+   * │ 1  │ `da`     │ **左右分开多少**。两个喷口的横距。               │
    * │    │          │ 自动关于面心对称：一个 -da、一个 +da。            │
-   * │    │          │ 0 = 重合；0.3 已经拉得很开。**推荐 0.15 ~ 0.30**。│
+   * │    │          │ 0 = 重合在正中间。**推荐 0.15 ~ 0.30**。          │
    * ├────┼──────────┼────────────────────────────────────────────────┤
-   * │ 2  │ `db`     │ **上下错开多少**。一个偏上、一个偏下。            │
-   * │    │          │ 0 = 同一高度。**推荐 0 ~ 0.20**。                 │
+   * │ 2  │ `db`     │ **上下错开多少**。一上一下相差的量。             │
+   * │    │          │ 一个 -db、一个 +db。0 = 同一高度。               │
+   * │    │          │ **推荐 0 ~ 0.20**。                              │
    * ├────┼──────────┼────────────────────────────────────────────────┤
-   * │ 3  │ `out`    │ **喷管多长**，单位是"格"（1 = 一格边长）。        │
-   * │    │          │ 左侧面在 x=1 处，伸出去 0.6 已经很明显。         │
-   * │    │          │ **推荐 0.55 ~ 0.75**；超过 0.8 会顶出格子。      │
+   * │ 3  │ `out`    │ **喷管多长**，从接触点算到口沿（像素）。         │
+   * │    │          │ 方舱半宽 11.6，从这儿往外伸。                    │
+   * │    │          │ **推荐 9 ~ 11.5**；超过约 12 会顶出格子左边。    │
    * ├────┼──────────┼────────────────────────────────────────────────┤
-   * │ 4  │ `rN`     │ **根部半径**（接触点那端），单位是"半格"。        │
-   * │    │          │ 0.1 ≈ 一格的十分之一。**推荐 0.08 ~ 0.13**。      │
+   * │ 4  │ `rN`     │ **根部粗细**（接触点那端的半径，像素）。         │
+   * │    │          │ **推荐 1.6 ~ 2.4**。                             │
    * ├────┼──────────┼────────────────────────────────────────────────┤
-   * │ 5  │ `rM`     │ **口部半径**，必须比 rN 大。**推荐 0.20 ~ 0.28**。│
+   * │ 5  │ `rM`     │ **口部粗细**（最外端开口半径，像素）。           │
+   * │    │          │ 必须比 rN 大，差值越大越"喇叭"。                 │
+   * │    │          │ **推荐 4.0 ~ 5.2**。                             │
    * └────┴──────────┴────────────────────────────────────────────────┘
    *
-   * 单位说明：`out` / `rN` / `rM` 现在都是**三维空间里的格数**
-   * （因为喷管已经到了三维坐标里算，不再是屏幕像素）。
-   * 换算参考：`out` 0.62 大致等于屏幕上的 13 像素。
+   * 想更粗壮：rN 和 rM 一起加，保持 **rM ≈ rN × 2.4**。
+   * 想更突出：加大 rM，同时把 out 稍微收一点（不然伸太远）。
    *
-   * **近大远小是自动的**：两枚喷管在三维里尺寸相同，
-   * 但沿 +Y 伸出去之后，离镜头远的那枚投影出来会自然小一圈。
-   * **不需要**再手工给它们不同的 rM。
+   * ⚠️ 2026-12-03 试过"改用三维投影"来彻底解决底面不平的问题，
+   * 结论是**在斜视角里从三维直接投影到二维反而更难看**（口沿被压成一条线）。
+   * 已退回这一版，**参数由用户自己手动调**。不要再自作主张改成三维。
    * ══════════════════════════════════════════════════════════════════
    */
   const nozzle = (da: number, db: number, out: number, rN: number, rM: number) => {
     /*
-     * ══ 第七次返工（2026-12-03，用户指出根本问题）══
+     * ── 接触点：在左侧面上，以**面的重心**为中心对称取两点 ──
      *
-     * 用户："推进器 2 个喷口的底面不在同一平面上，同时也不平行于左侧面，
-     * 导致就算把轴线和连线都搞好了甚至对称也搞了，也一直感觉有问题。
-     * 感觉想要达成这个效果或许 2 个喷口还不能一个大小，得有一点点的近大远小。"
+     * 2026-12-03 第六次返工（用户："两个喷口在左侧面上有些靠一边，而不是在左侧面上
+     * 对称排布，左侧面上有一块空白，给人一喷就会不稳的感觉"）。
      *
-     * 这段话把前六版的问题一次说穿了。前六版一直在**屏幕二维坐标**里凑：
-     * 取接触点、定轴线、画椭圆口沿——每个零件单看都对，
-     * 但它们拼起来不是一个立体的东西，因为**喷口底面根本没有被当成一个平面**。
+     * 上一版的错：接触点从**顶棱**上取（`u=0.22 / 0.74`），
+     * 然后再往下压固定距离。结果两个点都贴着上沿、整体偏左上，
+     * 面的右下角留出一大块空白——推力都集中在一边，当然显得不稳。
      *
-     * 现在改成**真三维**：给喷管一个真实的三维位置和三维朝向，
-     * 再把每个点投影到屏幕。这样三件事自动就对了，不用再一项项凑：
-     *   1. 底面是同一个三维平面上的圆 → 投影出来自然"两个口沿在同一个面上"；
-     *   2. 轴向沿 -X（左侧面的法线方向）→ 严格垂直于左侧面；
-     *   3. 离镜头近的那一枚投影出来更大 → **近大远小自动出现**，
-     *      两枚不再需要手工给不同尺寸。
+     * 正确做法：把左侧面看成一块**由两个方向张开的平行四边形**，
+     * 用面的**双参数坐标**取点，以重心 (0.5, 0.5) 为中心对称分布：
      *
-     * 三维基向量（从 `paintHullBox` 的菱形反推，等轴测 2:1）：
-     *   X 方向走过 1 单位（一个格边）→ 屏幕 (+A, +B)
-     *   Y 方向走过 1 单位           → 屏幕 (-A, +B)
-     *   Z 方向向下 1 单位（机身全高）→ 屏幕 (0, +H)
+     *   左侧面四角：w(-A,-H) / s(0,B-H) / sb(0,B) / wb(-A,0)
+     *   h = s - w  = (A, B)      ← 沿"顶面与左侧面的棱"方向（用户定的对齐方向）
+     *   v = wb - w = (0, H)      ← 竖直向下
+     *   面上任意点 = w + a*h + b*v      (a, b ∈ [0, 1])
      *
-     * 代入方舱顶面四角验证（x,y ∈ [0,1]，z=0 是顶面）：
-     *   n(0,0) → (0, -13)      e(1,0) → (11.6, -7.6)
-     *   s(1,1) → (0, -2.2)     w(0,1) → (-11.6, -7.6)
-     * 与 `paintHullBox` 完全一致，所以这套坐标是可信的。
-     *
-     * 左侧面是 **y = 1 那一张面**（w 到 s 到 sb 到 wb），它的外法线是 **+Y**。
-     * 所以喷管沿 **+Y** 伸出去，天然垂直于左侧面、底面天然是同一个平面。
+     * 两个喷管取 (0.5-da, 0.5-db) 和 (0.5+da, 0.5+db)，
+     * 关于重心严格对称——面就不会有一边空着了。
      */
-    const P3 = (x: number, y: number, z: number): [number, number] => [
-      A * (x - y),
-      B * (x + y) - (B + H) + H * z,
-    ];
+    const wPt: [number, number] = [-A, -H];
+    const hVec: [number, number] = [A, B];
+    const vVec: [number, number] = [0, H];
+    const a = 0.5 + da;
+    const b = 0.5 + db;
+    const sx = wPt[0] + hVec[0] * a + vVec[0] * b;
+    const sy = wPt[1] + hVec[1] * a + vVec[1] * b;
 
     /*
-     * 接触点（三维）：在 y = 1 这张左侧面上，用 x / z 定位。
-     *   x ∈ [0,1] 沿"顶面与左侧面的棱"方向（用户第五次说的那条棱）
-     *   z ∈ [0,1] 竖直向下（0 = 顶面，1 = 地面）
-     * 两个喷管仍以面心 (0.5, 0.5) 对称。
+     * ── 轴线方向：平行于顶面与右侧面的棱 s→e = (A, -B) ──
+     * 但喷管要往**方舱外面**伸，所以取反方向 (-A, B) 归一化。
+     * 这个方向是"左下"，同时和那条棱平行——正是用户要的"贴在面上"。
      */
-    const cx3 = 0.5 + da;
-    const cz3 = 0.5 + db;
-    const p0 = P3(cx3, 1, cz3);
+    const rr = Math.hypot(A, B);
+    const ux = -A / rr;
+    const uy = B / rr;
+
+    const nx = -uy; // 法线（垂直于轴线）
+    const ny = ux;
 
     /*
-     * 轴向：三维 (0, 1, 0.3) 归一化 —— 沿 **+Y**（左侧面外法线，严格垂直）
-     * 再带一点向下，让喷口略朝下，读作"尾部推力"而不是水平横放。
-     */
-    const dl = Math.hypot(1, 0.30);
-    const dy3 = 1 / dl;
-    const dz3 = 0.30 / dl;
-
-    // 垂直于轴向的两个三维单位向量，用来长出圆形截面
-    //   e1：沿 x（在面上横向）
-    //   e2：垂直于轴向与 e1（约朝上偏外）
-    const e1x = 1;
-    const e1y = 0;
-    const e1z = 0;
-    const e2x = 0;
-    const e2y = -dz3;
-    const e2z = dy3;
-
-    /**
-     * 在轴向距离 t 处、绕轴转 theta、半径 r 的三维点 → 屏幕。
-     *
-     * **近大远小**：`t` 越大 → y 越大 → 三维坐标里 y 越大，
-     * 在投影里横向越靠左、越"远"。同时按 t 加一点透视放大，
-     * 让近的那枚略大一点——这就是用户说的"得有一点点的近大远小"。
-     */
-    const ringPt = (t: number, theta: number, r: number): [number, number] => {
-      const cs = Math.cos(theta) * r;
-      const sn = Math.sin(theta) * r;
-      const x = cx3 + e1x * cs + e2x * sn;
-      const y = 1 + dy3 * t + e1y * cs + e2y * sn;
-      const z = cz3 + dz3 * t + e1z * cs + e2z * sn;
-      return P3(x, y, z);
-    };
-
-    /*
-     * 钟形轮廓：半径沿轴向按 t^1.9 增长。
-     * 沿轴向采样 12 段，每段取左右两侧的边缘点（theta = 0 与 PI），
-     * 再按三段明暗切带——和之前一样，但每一点都是三维投出来的。
+     * 钟形轮廓：从起点到口沿，半径按 t^1.9 增长。
+     * 中心线沿轴向走，两端各取 ±r 得到左右边界，再切成三条明暗带。
      */
     const steps = 12;
-    const N = 16; // 一圈的采样数
-    const prof = (t: number) => rN + (rM - rN) * Math.pow(t, 1.9);
-
-    // 先铺外轮廓（深色打底）
-    const outline: Array<[number, number]> = [];
+    const left: Array<[number, number]> = [];
+    const right: Array<[number, number]> = [];
     for (let i = 0; i <= steps; i++) {
-      const t = (i / steps) * out;
-      const r = prof(i / steps);
-      outline.push(ringPt(t, Math.PI * 0.5, r));
+      const k = i / steps;
+      const r = rN + (rM - rN) * Math.pow(k, 1.9);
+      const cx = sx + ux * out * k;
+      const cy = sy + uy * out * k;
+      left.push([cx + nx * r, cy + ny * r]);
+      right.push([cx - nx * r, cy - ny * r]);
     }
-    for (let i = steps; i >= 0; i--) {
-      const t = (i / steps) * out;
-      const r = prof(i / steps);
-      outline.push(ringPt(t, Math.PI * 1.5, r));
-    }
-    poly(ctx, outline, m.gunDark, m.edge, 0.7);
 
-    /*
-     * 三条明暗带：把圆周切成 3 段（受光 / 中调 / 背光）。
-     * 每段是一条"沿轴向铺开的面片"：先沿一侧的弧走上去，再从另一侧走回来。
-     */
-    const bandFaces: Array<[number, number, string]> = [
-      [-Math.PI * 0.5, Math.PI * 0.12, m.hullLit], // 上侧受光（最亮，用舱段白而不是钢白）
-      [Math.PI * 0.12, Math.PI * 0.58, m.steelMid], // 中调
-      [Math.PI * 0.58, Math.PI * 1.5, m.gunMid], // 下侧背光
-    ];
-    const arcSteps = 5;
-    for (const [a0, a1, col] of bandFaces) {
+    const bandPts = (k0: number, k1: number): Array<[number, number]> => {
       const pts: Array<[number, number]> = [];
       for (let i = 0; i <= steps; i++) {
-        const t = (i / steps) * out;
-        const r = prof(i / steps);
-        pts.push(ringPt(t, a0, r));
-      }
-      for (let k = 1; k <= arcSteps; k++) {
-        const th = a0 + (a1 - a0) * (k / arcSteps);
-        pts.push(ringPt(out, th, rM));
+        const dx = left[i]![0] + (right[i]![0] - left[i]![0]) * k0;
+        const dy = left[i]![1] + (right[i]![1] - left[i]![1]) * k0;
+        pts.push([dx, dy]);
       }
       for (let i = steps; i >= 0; i--) {
-        const t = (i / steps) * out;
-        const r = prof(i / steps);
-        pts.push(ringPt(t, a1, r));
+        const dx = left[i]![0] + (right[i]![0] - left[i]![0]) * k1;
+        const dy = left[i]![1] + (right[i]![1] - left[i]![1]) * k1;
+        pts.push([dx, dy]);
       }
-      for (let k = arcSteps - 1; k >= 1; k--) {
-        const th = a0 + (a1 - a0) * (k / arcSteps);
-        pts.push(ringPt(0, th, rN));
-      }
-      poly(ctx, pts, col);
-    }
+      return pts;
+    };
 
-    /*
-     * 高光条：真实金属圆筒上一定有一条窄而亮的高光。
-     * 这条是"体积感"的最后一块拼图——三段明暗给出大形，
-     * 一条高光让人相信它是**反光的圆筒**而不是一块涂了三色的板。
-     */
-    {
-      const hw0 = Math.PI * 0.30;
-      const hw1 = Math.PI * 0.42;
-      const hp: Array<[number, number]> = [];
-      for (let i = 0; i <= steps; i++) {
-        const t = (i / steps) * out;
-        hp.push(ringPt(t, -hw0, prof(i / steps) * 0.97));
-      }
-      for (let i = steps; i >= 0; i--) {
-        const t = (i / steps) * out;
-        hp.push(ringPt(t, -hw1, prof(i / steps) * 0.97));
-      }
-      poly(ctx, hp, m.hullTop);
-    }
+    // 外轮廓铺深色打底，保证边缘干净
+    poly(ctx, [...left, ...[...right].reverse()], m.gunDark, m.edge, 0.7);
+    // 三段明暗做出回转体的体积
+    poly(ctx, bandPts(0.0, 0.34), m.steelLit);
+    poly(ctx, bandPts(0.34, 0.68), m.steelMid);
+    poly(ctx, bandPts(0.68, 1.0), m.gunMid);
 
-    /*
-     * 口沿：直接在三维里画一个圆，再投影成多边形。
-     * 这一句就是"底面在同一个平面、且垂直于轴向"的保证——
-     * 因为圆本来就在垂直于轴的那个平面上。
-     */
-    const mouth: Array<[number, number]> = [];
-    for (let k = 0; k < N; k++) {
-      mouth.push(ringPt(out, (k / N) * Math.PI * 2, rM));
-    }
-    poly(ctx, mouth, m.gunDark, m.edge, 0.7);
+    // 起点处一圈法兰（说明"这里是接在机座上的"，不是凭空长出来）
+    const fw = rN * 1.5;
+    seg(ctx, sx + nx * fw, sy + ny * fw, sx - nx * fw, sy - ny * fw, m.panelDark, 1.6);
 
-    /*
-     * ── 口内的深度（2026-12-03 第八次返工）──
-     *
-     * 用户："体积感有点不行，喷口顶部和底面都几乎一条线了。"
-     *
-     * 根因不在角度，而在**内壁只缩了 0.04（几乎贴着口沿）**：
-     * 口沿看起来就是一块薄片，没有"往里凹进去"的深度，
-     * 于是整个口被读成一条线。
-     *
-     * 现在按真实钟形喷管的做法分三圈往内退：
-     *   1. 口沿外圈（深钢）
-     *   2. 退进 `depth` 的内壁（暗，能看到筒壁的厚度）
-     *   3. 再退进 `depth × 2` 的深处（更暗，后面才是推力光）
-     * 三层之间必须有明显的**明暗差**，体积才出得来。
-     */
-    /*
-     * 第三层：最深处（全暗，射流的"隧道"尽头）
-     *
-     * 进深为什么给到 0.42：这是算出来的，不是猜的。
-     * 轴向是 (0, 0.958, 0.287)，投影到屏幕纵向只有 `0.287 × H ≈ 2.2` 像素/格。
-     * 进深 0.13 格 → 屏幕上只有 **0.28 像素**，等于看不见，口沿就成了一条线。
-     * 给到 0.42 格 → 约 0.9 像素，加上三层明暗差，才读得出"凹进去"。
-     */
-    const depth = 0.42; // 内壁往里退的深度（格）
+    // 口沿中心
+    const mx = sx + ux * out;
+    const my = sy + uy * out;
+    // 口沿：椭圆的长轴垂直于轴向，所以 rotation = 轴向角 - 90°
+    const rot = Math.atan2(uy, ux) - Math.PI / 2;
 
-    // 第一层：口沿内侧的一圈壁（比 rM 略小，颜色亮一档 = 金属口唇）
-    const lip: Array<[number, number]> = [];
-    for (let k = 0; k < N; k++) lip.push(ringPt(out - 0.012, (k / N) * Math.PI * 2, rM * 0.93));
-    poly(ctx, lip, m.steelMid);
+    // 口沿外缘（深色厚边）
+    ctx.beginPath();
+    ctx.ellipse(mx, my, rM, rM * 0.46, rot, 0, Math.PI * 2);
+    ctx.fillStyle = m.gunDark;
+    ctx.fill();
+    ctx.strokeStyle = m.edge;
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+    // 口内（暗）
+    ctx.beginPath();
+    ctx.ellipse(mx, my, rM * 0.82, rM * 0.36, rot, 0, Math.PI * 2);
+    ctx.fillStyle = m.panelDark;
+    ctx.fill();
+    // 内壁受光的那一小半（亮弧，在上侧）
+    ctx.beginPath();
+    ctx.ellipse(mx, my, rM * 0.82, rM * 0.36, rot, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fillStyle = m.steelMid;
+    ctx.fill();
+    // 口内透出的推力光（三层，都在口沿里面，不往外喷）
+    ctx.beginPath();
+    ctx.ellipse(mx, my, rM * 0.52, rM * 0.22, rot, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 196, 110, 0.70)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(mx, my, rM * 0.26, rM * 0.11, rot, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 252, 240, 0.92)';
+    ctx.fill();
 
-    // 第二层：退进去的中壁（暗）
-    const midWall: Array<[number, number]> = [];
-    for (let k = 0; k < N; k++) midWall.push(ringPt(out - depth * 0.5, (k / N) * Math.PI * 2, rM * 0.8));
-    poly(ctx, midWall, m.panelDark);
-
-    // 第三层：最深处（全暗，射流的"隧道"尽头）
-    const deep: Array<[number, number]> = [];
-    for (let k = 0; k < N; k++) deep.push(ringPt(out - depth, (k / N) * Math.PI * 2, rM * 0.62));
-    poly(ctx, deep, m.voidDark);
-
-    /*
-     * 内壁上缘的受光弧，画在最深处到中壁之间——
-     * 因为光从西北上方来，只有"上侧"的内壁被照到。
-     * 这一条弧是**深度感的关键**：没有它，往里退多少都还是平的。
-     */
-    const litArc: Array<[number, number]> = [];
-    for (let k = 0; k <= 10; k++) {
-      const th = Math.PI * 0.08 + (k / 10) * Math.PI * 0.84;
-      litArc.push(ringPt(out - depth * 0.2, th, rM * 0.86));
-    }
-    for (let k = 10; k >= 0; k--) {
-      const th = Math.PI * 0.08 + (k / 10) * Math.PI * 0.84;
-      litArc.push(ringPt(out - depth * 0.85, th, rM * 0.66));
-    }
-    poly(ctx, litArc, m.steelLit);
-
-    // 口内透出推力光（两圈，都在最深处，说明"里面在烧"）
-    for (const [rf, col] of [[0.42, 'rgba(255, 196, 110, 0.72)'], [0.20, 'rgba(255, 252, 240, 0.94)']] as const) {
-      const g: Array<[number, number]> = [];
-      for (let k = 0; k < N; k++) g.push(ringPt(out - depth * 1.02, (k / N) * Math.PI * 2, rM * rf));
-      poly(ctx, g, col);
-    }
-
-    // 根部法兰（贴在左侧面上，说明"接在这里"）
-    const f0 = ringPt(0, 0, rN * 1.5);
-    const f1 = ringPt(0, Math.PI, rN * 1.5);
-    seg(ctx, f0[0], f0[1], f1[0], f1[1], m.panelDark, 1.6);
-
-    // 接触点本身（可选中圈的一部分，标记"长在这里"）
-    void p0;
   };
 
   /*
@@ -1299,8 +1180,8 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
    *
    * 轴线平行于顶面东棱（s→e），所以它们整整齐齐地贴着左侧面伸出去。
    */
-  nozzle(-0.25, -0.01, 0.62, 0.085, 0.27);
-  nozzle(0.25, 0.01, 0.68, 0.09, 0.28);
+  nozzle(-0.25, -0.01, 10.0, 1.9, 4.6);
+  nozzle(0.25, 0.01, 11.0, 2, 5);
 
   // 顶部燃料管 + 阀门（机座顶上）
   seg(ctx, 0, -H - B, 0, -H - B - 4.0, m.steelMid, 1.8);

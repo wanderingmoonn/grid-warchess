@@ -47,8 +47,44 @@ export interface Cell {
 }
 
 export const ANGLE_TEST_IDS: Cell[] = [
-  { label: '推进器舱 1×1（真实大小）', opts: makeOpts('station-thruster', 'A'), scale: REAL, footprint: 1 },
-  { label: '推进器舱 放大 2.4×', opts: makeOpts('station-thruster', 'A'), scale: REAL * 2.4, footprint: 1 },
-  { label: '推进器舱 放大 3.4×（看底面）', opts: makeOpts('station-thruster', 'A'), scale: REAL * 3.4, footprint: 1 },
-  { label: '参考 舱口（同款方舱）', opts: makeOpts('station-hatch', 'A'), scale: REAL, footprint: 1 },
+  /* ── 五座井 ── */
+  { label: '火箭发射井 2×2', opts: { ...makeOpts('rocket_silo', 'A'), footprint: 2 }, scale: REAL, footprint: 2 },
+  { label: '小型火箭井', opts: makeOpts('rocket_silo_light', 'A'), scale: REAL, footprint: 1 },
+  { label: '重型火箭井 2×2', opts: { ...makeOpts('rocket_silo_heavy', 'A'), footprint: 2 }, scale: REAL, footprint: 2 },
+  { label: '高级火箭井', opts: makeOpts('rocket_silo_advanced', 'A'), scale: REAL, footprint: 1 },
+  { label: '导弹发射井', opts: makeOpts('missile_silo', 'A'), scale: REAL, footprint: 1 },
+  /* ── 空间站舱格 ── */
+  { label: '太阳能舱', opts: makeOpts('station-solar', 'A'), scale: REAL, footprint: 1 },
+  { label: '维生仓', opts: makeOpts('station-life-support', 'A'), scale: REAL, footprint: 1 },
+  { label: '推进器舱', opts: makeOpts('station-thruster', 'A'), scale: REAL, footprint: 1 },
+  { label: '遥感模块', opts: makeOpts('station-remote', 'A'), scale: REAL, footprint: 1 },
+  { label: '微重力研究室', opts: makeOpts('station-lab-gravity', 'A'), scale: REAL, footprint: 1 },
+  { label: '材料研究室', opts: makeOpts('station-lab-material', 'A'), scale: REAL, footprint: 1 },
+  { label: '通讯模块', opts: makeOpts('station-comm', 'A'), scale: REAL, footprint: 1 },
+  { label: '核心舱', opts: makeOpts('station-core', 'A'), scale: REAL, footprint: 1 },
+  { label: '攻击型机械臂', opts: makeOpts('station-cannon', 'A'), scale: REAL, footprint: 1 },
+  { label: '舱口', opts: makeOpts('station-hatch', 'A'), scale: REAL, footprint: 1 },
+  { label: '太空装甲', opts: makeOpts('station-armor', 'A'), scale: REAL, footprint: 1 },
+  /* ── 五个宇航兵 ── */
+  { label: '航天员', opts: makeOpts('astronaut', 'A'), scale: REAL, footprint: 1 },
+  { label: '航天工程师', opts: makeOpts('space_engineer', 'A'), scale: REAL, footprint: 1 },
+  { label: '太空突击队', opts: makeOpts('space_trooper', 'A'), scale: REAL, footprint: 1 },
+  { label: '轨道空降师', opts: makeOpts('orbital_trooper', 'A'), scale: REAL, footprint: 1 },
+  { label: '轨道空天军', opts: makeOpts('orbital_guard', 'A'), scale: REAL, footprint: 1 },
+  /* ── 月球七件 ── */
+  { label: '月球定居点 2×2', opts: { ...makeOpts('moon_settlement', 'A'), footprint: 2 }, scale: REAL, footprint: 2 },
+  { label: '氦-3 采集站', opts: makeOpts('moon_helium3', 'A'), scale: REAL, footprint: 1 },
+  { label: '钛采矿站', opts: makeOpts('moon_titanium', 'A'), scale: REAL, footprint: 1 },
+  { label: '纪念碑', opts: makeOpts('moon_monument', 'A'), scale: REAL, footprint: 1 },
+  { label: '质量投射器', opts: makeOpts('moon_mass_driver', 'A'), scale: REAL, footprint: 1 },
+  { label: '接驳站 2×2', opts: { ...makeOpts('landing-pad', 'A'), footprint: 2 }, scale: REAL, footprint: 2 },
+  { label: '货箱', opts: makeOpts('cargo-pod', 'A'), scale: REAL, footprint: 1 },
+  /* ── 四种导弹 ── */
+  { label: '集束导弹', opts: makeOpts('missile-cluster', 'A'), scale: REAL, footprint: 1 },
+  { label: '巡航导弹', opts: makeOpts('missile-cruise', 'A'), scale: REAL, footprint: 1 },
+  { label: '弹道导弹', opts: makeOpts('missile-ballistic', 'A'), scale: REAL, footprint: 1 },
+  { label: '拦截弹', opts: makeOpts('missile-intercept', 'A'), scale: REAL, footprint: 1 },
+  /* ── 推进器舱三档放大（方便调参数）── */
+  { label: '推进器 放大 2.4×', opts: makeOpts('station-thruster', 'A'), scale: REAL * 2.4, footprint: 1 },
+  { label: '推进器 放大 3.4×', opts: makeOpts('station-thruster', 'A'), scale: REAL * 3.4, footprint: 1 },
 ];
