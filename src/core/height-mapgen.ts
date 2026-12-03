@@ -641,8 +641,16 @@ function separateValleysFromWater(c: TerrainGrid, keepAroundCity?: ReadonlySet<n
       // 地形高差用台地接住高山的第一圈山脚。
       const atMountainFoot = DIRS.some(([dx, dy]) => c.at(x + dx, y + dy) === 'mountain');
       c.put(x, y, atMountainFoot ? 'plateau' : 'plain');
+      /*
+       * 2026-12-03：套内只挪"一格"，而且只挪到**紧邻的空地**。
+       *
+       * 原来这里用的是 `NEIGHBORS_8`（八邻），会挑到对角那一格——而 `put` 对
+       * 对角格是**斜着塞**进去的（见 `put` 里对角要成对写），连带把八邻里另外
+       * 两格也改成谷地。一份谷地进来、三份谷地出去，实测一张图上多出十来个点。
+       * 更严重的是那几格可能本来是林子：整张 32×32 的森林占比从 14% 掉到 7%。
+       */
       if (!keepAroundCity) continue;
-      const inland = NEIGHBORS_8.find(([dx, dy]) => {
+      const inland = DIRS.find(([dx, dy]) => {
         const nx = x + dx;
         const ny = y + dy;
         return c.at(nx, ny) === 'plain' && !keepAroundCity.has(ny * c.w + nx) && !touchesWater(c, nx, ny);

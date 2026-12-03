@@ -29,6 +29,9 @@ import {
 } from './ability-hooks.ts';
 import type { TurnEndCtx } from './ability-hooks.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
+// 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
+import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
+import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
 import type {
   AbilityHooks,
   AbilityApi,
@@ -275,7 +278,7 @@ export function adjacentRequirementText(
   const adj = adjacentRequirementOf(def);
   if (!adj) return null;
   const names = [
-    ...(adj.terrain ?? []).map((t) => CONFIG.terrainName[t]),
+    ...(adj.terrain ?? []).map((t) => terrainNameOf(t)),
     ...(adj.unit ?? []).map(nameOf),
   ];
   return `必须紧邻${names.join('或')}`;
@@ -1023,18 +1026,13 @@ function tileUnder(s: GameState, u: { board?: BoardId; x: number; y: number }): 
 
 // ── 地形高度：射程与机动的共同尺度 ────────────────────────────────────
 //
-// 高度**不是本体规则**，是「地形高差」扩展带来的。本体只提供两个钩子口：
-//   · stepCostInto —— 走进一格的真实步耗（扩展在这里加爬坡费）
-//   · effectiveRangeAgainst —— 对某个具体目标的射程（扩展在这里加高差修正）
-// 没开那个扩展时两个口子都原样放行，步耗与射程与从前一模一样。
+// 2026-12-03 起高度是**本体规则**（原来是「地形高差」扩展的钩子）。
+// 表在 `height-terrain.ts`，爬坡/俯射/地形视野的算法也在那里，这里只负责把它接到
+// 具体的一步移动和一次射击上。
 
-/** 某类地形在这一局里的高度：扩展没开就是 0（谁都一样高） */
-export function heightOfTerrain(s: GameState, terrain: Terrain): number {
-  for (const e of activeExpansions(s)) {
-    const h = e.hooks.terrainHeight?.(terrain);
-    if (typeof h === 'number') return h;
-  }
-  return 0;
+/** 某类地形的高度（相对平原的层数） */
+export function heightOfTerrain(_s: GameState, terrain: Terrain): number {
+  return terrainHeightOf(terrain);
 }
 
 /**
@@ -1049,9 +1047,11 @@ export function stepCostBetween(
   from: Terrain | null,
   to: Terrain,
 ): number {
-  const base = CONFIG.terrainCost[to] ?? 99;
+  const base = terrainCostOf(to);
   if (base >= 99) return 99;
-  let cost = base;
+  /* 先算本体那层（爬坡、丘陵退费），再让扩展在它上面加价。
+   * 顺序和当年「地形高差」还是个包的时候完全一样：它在注册表里排在其他包前面。 */
+  let cost = stepCostAdjust(s, null, from, to, base);
   for (const e of activeExpansions(s)) {
     if (!e.hooks.modifyStepCost) continue;
     const over = e.hooks.modifyStepCost({ state: s, unit: null, from, to, cost });
@@ -1119,7 +1119,7 @@ export function stepCostInto(
     return cost;
   }
   const surface = surfaceTerrain(to);
-  const base = CONFIG.terrainCost[surface] ?? 99;
+  const base = terrainCostOf(surface);
   if (base >= 99) {
     /*
      * **本来不可通行的地形**（虚空、深水对陆军、高山），除非兵种带了一条
@@ -1138,7 +1138,8 @@ export function stepCostInto(
   }
   // lint-boards: ok —— 同 toIdx：格号已经属于某一张图
   const from = fromIdx >= 0 ? (s.tiles[fromIdx] ?? null) : null;
-  let cost = base;
+  // 本体那层先算：丘陵退费 + 爬坡（含"一格最多吃掉全部移动力"的钳位）
+  let cost = stepCostAdjust(s, unit, surfaceTerrain(from) ?? null, surface, base);
   for (const e of activeExpansions(s)) {
     if (!e.hooks.modifyStepCost) continue;
     const over = e.hooks.modifyStepCost({
@@ -1163,6 +1164,15 @@ export function effectiveRangeAgainst(
 ): number {
   let range = effectiveRange(s, attacker);
   const targetTerrain = surfaceTerrain(targetTile) ?? null;
+  /* 本体那条（高差俯射）先加，扩展的瞄准修正叠在它上面——
+   * 顺序与当年「地形高差」还是个包时相同。
+   *
+   * 空中单位**整条跳过**：它不在坡上，也不在谷底。当年那个包在钩子里自己判了一次，
+   * 现在轮到调用方判——漏了这一句就是"飞机也在吃俯射加成"，实测射程 4 变 3。 */
+  if (!isAirborne(s, attacker)) {
+    const here = surfaceTerrain(tileUnder(s, attacker)) ?? null;
+    range = rangeHeightAdjust(here, targetTerrain, range, s.unitTypes[attacker.type]?.range ?? 1);
+  }
   for (const e of activeExpansions(s)) {
     if (!e.hooks.modifyRangeAgainst) continue;
     range = e.hooks.modifyRangeAgainst({ state: s, unit: attacker, targetTerrain, range });
@@ -1565,7 +1575,7 @@ function adjacentSatisfied(
  */
 export function nearSpecText(spec: NearSpec, nameOf: (id: string) => string): string {
   const parts = [
-    ...(spec.terrain ?? []).map((t) => CONFIG.terrainName[t]),
+    ...(spec.terrain ?? []).map((t) => terrainNameOf(t)),
     ...(spec.unit ?? []).map(nameOf),
   ];
   const need = spec.count ?? 1;
@@ -2427,6 +2437,18 @@ function visionOfNow(s: GameState, unit: Unit): number {
     if (e.hooks.modifyVision) r = e.hooks.modifyVision({ state: s, player: unit.owner, unit, base: r });
   }
   /*
+   * 地形给的视野修正（2026-12-03 并进本体，原来在「地形高差」的钩子里）。
+   *
+   * 排在扩展钩子之后，与当年它作为包排在注册表中间时一致；空中单位不吃。
+   * 注意它**不能**抬高"本来就不看"的东西（兵种表 vision 0 = 桥）：
+   * 当年钩子的输入 `base` 已经是 0，它内部那句 `Math.max(1, …)` 会把它抬成 1，
+   * 但紧接着下面那道"本体里视野就是 0 就一格都不给"会再压回 0。
+   * 这里保持同样的先后顺序，所以判据挪到了修正之后。
+   */
+  let here: Terrain | null = null;
+  if (!isAirborne(s, unit)) here = surfaceTerrain(tileUnder(s, unit)) ?? null;
+  if (here) r = visionHeightAdjust(here, r);
+  /*
    * 本体里视野就是 0 的东西（桥）**一格都不给**。
    *
    * 下面那句 `Math.max(1, …)` 是给"被减益压到 0 的兵"留的下限，但它顺手把
@@ -2598,10 +2620,10 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 地形护甲：**空中层不吃这一条**。飞机不在林子里、不在山脊上，
   // 脚下是什么对它没有任何意义——给它 +2 掩体等于让"贴着树林飞"变成一种战术，
   // 而空中层存在的理由恰恰是"从上面过去，地面的事与它无关"。
-  const terrainDef = tile && !isAirborne(s, u) ? CONFIG.terrainDef[surfaceTerrain(tile)] : 0;
+  const terrainDef = tile && !isAirborne(s, u) ? terrainDefOf(surfaceTerrain(tile)) : 0;
   if (terrainDef !== 0) {
     armor += terrainDef;
-    armorItems.push({ label: `地形 · ${CONFIG.terrainName[surfaceTerrain(tile!)]}`, delta: terrainDef });
+    armorItems.push({ label: `地形 · ${terrainNameOf(surfaceTerrain(tile!) ?? 'plain')}`, delta: terrainDef });
   }
   // 面板上的护甲修正（林地之主）：和地形加成同一种东西，所以紧跟在它后面，
   // 也在驻军、诅咒之前——那两项排在它之后，面板上的算式才和结算顺序一致。
@@ -3538,7 +3560,7 @@ export function computeDamage(
   // 地形掩护按**挨打的那个人所在的那张图**取：月球单位站在环形山里，
   // 该拿环形山的 +2 甲，而不是地球上同一坐标那块地的掩护。
   const tile = city ? null : tileUnder(s, defender);
-  const terrainBonus = tile && !isAirborne(s, defender) ? CONFIG.terrainDef[surfaceTerrain(tile)] : 0;
+  const terrainBonus = tile && !isAirborne(s, defender) ? terrainDefOf(surfaceTerrain(tile)) : 0;
   const fixed = !!city || neutralFacility;
   const defenderAura = fixed ? { atk: 0, armor: 0, move: 0 } : auraBonusOf(s, defender);
 
@@ -5596,7 +5618,7 @@ function applyTerrainEvent(s: GameState, act: Extract<import('./level.ts').Level
   }
   if (washedOut.size > 0) s.units = s.units.filter((u) => !washedOut.has(u.id));
   if (changed.size === 0) return;
-  if (cells.size > 0) say(`地形变了：${cells.size} 格成为${CONFIG.terrainName[act.to] ?? act.to}`);
+  if (cells.size > 0) say(`地形变了：${cells.size} 格成为${terrainNameOf(act.to)}`);
   settleTerrainOccupants(s, EARTH, changed, (_u, text) => say(text));
   if (cells.size === 0) return;
 
@@ -6937,7 +6959,7 @@ export function buildSiteError(
       // 地形要求写在数据里（buildOn）：军营要平地/丘陵，桥要水面
       if (def.buildOn) {
         if (!def.buildOn.includes(tile.terrain)) {
-          const names = def.buildOn.map((t) => CONFIG.terrainName[t]).join('、');
+          const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
           return `${def.name} 只能建在${names}上`;
         }
       } else if (!passable(tile.terrain)) {

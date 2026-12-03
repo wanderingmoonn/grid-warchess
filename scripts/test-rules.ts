@@ -16,6 +16,7 @@ import { bridgeAt as bridgeFacilityAt, layUnitBridge, removeUnitBridge, surfaceT
 
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
@@ -92,6 +93,7 @@ import {
   turnOrderBonusFor,
 } from '../src/core/expansions.ts';
 import { CITY_MIN_GAP, MAP_STYLES, generateLayout, generateMultiLayout, mapStylesFor, terrainFromChar, twoCityMinSize } from '../src/core/mapgen.ts';
+import { createMoonBoard } from '../src/core/space/moon.ts';
 import { BUILTIN_MAPS, MAP_MAX_SIZE, TERRAIN_CHARS, mapToText, parseMapFile, validateFixedMap } from '../src/core/fixed-maps.ts';
 import { mapFromFileText } from '../src/core/map-source.ts';
 import { fullUnitCatalog, unitDigest } from './lib/unit-digest.ts';
@@ -445,9 +447,12 @@ import {
 } from '../src/core/cultivation-packs.ts';
 
 import { test, stats } from './tests/support.ts';
+import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
+import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
+import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 
 const ARMOR_EXPANSIONS = ['pack-contemporary', 'armor-era7'];
@@ -466,6 +471,21 @@ export function clearDecor(s: GameState): void {
   for (const t of s.tiles) {
     if (t.terrain === 'forest' || t.terrain === 'hill') t.terrain = 'plain';
   }
+}
+
+/**
+ * 把全图地形抹成平原 —— 给"只测规则、不测地图"的用例用。
+ *
+ * 为什么比 `clearDecor` 更狠：2026-12-03 地形高差并进本体后，**任何一张图**
+ * 都可能有沼泽/谷地（视野 −1）和台地/沙丘（视野 +1）。以前这些只在勾了那个
+ * 扩展时出现，所以 `clearDecor` 只抹森林和丘陵就够了；现在只抹两种，
+ * 其余三种照样会把"视野 2"变成 1 或 3，让一堆与地形无关的用例莫名其妙地红。
+ */
+export function flattenTerrain(s: GameState): void {
+  for (const t of s.tiles) {
+    if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  }
+  refreshMemory(s);
 }
 
 /**
@@ -699,7 +719,7 @@ test('镜像模式下地图严格点对称', () => {
   // 开「地形高差」也一样：扩展的收尾回调会改地形，而它跑在镜像之后，
   // 所以 mapgen 在收尾之后又补了一次镜像——不补的话补山脚会把对称改成"大体对称"。
   for (const size of [12, 16, 20]) {
-    const s = fresh({ size, mapSymmetry: 'mirror', expansionIds: ['height-terrain'] }, 999);
+    const s = fresh({ size, mapSymmetry: 'mirror', expansionIds: [] }, 999);
     let plateau = 0;
     for (let y = 0; y < s.h; y++) {
       for (let x = 0; x < s.w; x++) {
@@ -779,7 +799,14 @@ test('大地图地形要够丰富：多片水、成片林、有山', () => {
   const N = 4;
 
   for (let k = 1; k <= N; k++) {
-    const layout = generateLayout(32, k * 631 + 17);
+    /*
+     * 2026-12-03：地形高差并进本体后，"随机"会抽到等高线地貌（峡谷/高原…），
+     * 那些地貌本来林子就少（实测森林 5~9%，而本体地貌是 10~16%）。
+     * 这条测的是**本体地貌的配方**够不够丰富，所以固定用本体四种。
+     */
+    const layout = generateLayout(32, k * 631 + 17, ['militia'], {
+      style: (['ridge', 'open', 'river-h', 'river-v'] as const)[k - 1],
+    });
     const w = layout.w;
     const h = layout.h;
     const g = layout.rows.join('').split('').map((c) => CH[c] ?? 'plain');
@@ -1308,7 +1335,7 @@ test('地形加成算进守方护甲', () => {
   const onPlain = computeDamage(s, a, b);
   s.tiles[idx(s, b.x, b.y)].terrain = 'hill';
   const onHill = computeDamage(s, a, b);
-  assert.equal(onPlain - onHill, CONFIG.terrainDef.hill);
+  assert.equal(onPlain - onHill, terrainDefOf('hill'));
 });
 
 test('伤害永不低于 1', () => {
@@ -5327,7 +5354,7 @@ test('堑壕战：森林和丘陵额外 +2 护甲', () => {
   s.tiles[idx(s, b.x, b.y)].terrain = 'forest';
   const inForest = computeDamage(s, a, b);
   // 森林本身地形护甲 2，再叠加堑壕的 2
-  assert.equal(onPlain - inForest, CONFIG.terrainDef.forest + 2);
+  assert.equal(onPlain - inForest, terrainDefOf('forest') + 2);
 });
 
 test('堑壕战加的是护甲，不是"少挨 2 点"', () => {
@@ -5667,6 +5694,12 @@ test('血战：第 50 回合前一切照旧', () => {
   s.turn = BLOOD_TURN - 1;
   const { city } = garrisoned(s);
   const mg = place(s, 'A', 'mg', 5, 8);
+  /*
+   * 2026-12-03：地形高差并进本体后，随机图里有沼泽/谷地（视野 −1）。
+   * 这条用例测的是**血战开关**，不是地形，所以先把脚下抹平。
+   */
+  const stood = s.tiles[idx(s, findUnit(s, 'A', 'militia').x, findUnit(s, 'A', 'militia').y)];
+  if (stood) stood.terrain = 'plain';
 
   assert.ok(cityRegenOf(s, city) > 0, '血战之前城市照常回血');
   assert.equal(upgradeCostOf(s, city), UNIT_TYPES.militia.era === 1 ? ERAS[1].upgradeCost : 0);
@@ -5687,6 +5720,9 @@ test('血战：第 50 回合起，回血、涨价、机动、视野削减全部�
     LEGACY_UPGRADE_COST[1],
     '升级费退回涨价前的价',
   );
+  const u = findUnit(s, 'A', 'militia');
+  const stood = s.tiles[idx(s, u.x, u.y)];
+  if (stood) stood.terrain = 'plain'; // 同上：这条不测地形
   assert.equal(movePower(s, findUnit(s, 'A', 'militia')), UNIT_TYPES.militia.move + 1);
   assert.equal(visionOf(s, findUnit(s, 'A', 'militia')), UNIT_TYPES.militia.vision + 1);
   // 2026-11-03：机枪队移 1 → 2 之后，本体已经没有"移 1 的战斗单位"了，
@@ -7070,14 +7106,19 @@ test('船只能从临水城市下水', () => {
       const x = t.x + dx;
       const y = t.y + dy;
       if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-      if (s.tiles[idx(s, x, y)].terrain === 'water') {
+      /*
+       * 2026-12-03：地形高差并进本体后，水边会出现**浅流**（shallow）——
+       * 它也算"临水"（`WATER_TERRAINS` 里有它）。原来这里只填 water，
+       * 城边留着一格浅流，船照样造得出来。
+       */
+      if (WATER_TERRAINS.includes(s.tiles[idx(s, x, y)].terrain)) {
         s.tiles[idx(s, x, y)] = { terrain: 'plain', cityId: null };
       }
     }
   }
 
   const noPort = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'boat' });
-  assert.equal(noPort.ok, false, '不临水就不该能造船');
+  assert.equal(noPort.ok, false, `不临水就不该能造船（城 ${city.x},${city.y} 尺寸 ${city.w ?? '?'}）`);
 
   // 挖一格水再试
   const t0 = cityTiles(city)[0];
@@ -8914,7 +8955,7 @@ test('地形加成是数据：树人站在森林/丘陵上多 3 甲', () => {
   const onPlain = effectiveStats(s, t).armor;
   assert.equal(
     onHill - onPlain,
-    (CONFIG.terrainDef.hill ?? 0) + 3,
+    (terrainDefOf('hill') ?? 0) + 3,
     '丘陵掩体 + 林地之主 3 甲（掩体值是配置，别在测试里写死）',
   );
 });
@@ -9848,12 +9889,12 @@ test('新对局默认开着血战，也可以手动关掉', () => {
   // 否则"测出来的平衡"和"玩家实际开的默认规则"就是两回事。
   assert.deepEqual(
     DEFAULT_CONFIG.expansionIds,
-    ['bloodbath', 'turn-order-comp', 'height-terrain'],
-    '血战、先后手补偿、地形高差（2026-11-24 并入本体）应该是默认扩展',
+    ['bloodbath', 'turn-order-comp'],
+    '血战、先后手补偿是默认扩展（地形高差 2026-12-03 已并进本体，不再是扩展）',
   );
 
   const on = createMatch({ ...DEFAULT_CONFIG }, 31);
-  assert.deepEqual(on.config.expansionIds, ['bloodbath', 'turn-order-comp', 'height-terrain'], '开局状态要带上这三个规则');
+  assert.deepEqual(on.config.expansionIds, ['bloodbath', 'turn-order-comp'], '开局状态要带上这两个规则');
 
   const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
   assert.equal(off.config.expansionIds.length, 0, '取消勾选之后一个扩展都不该开');
@@ -9893,7 +9934,7 @@ test('先后手补偿：12×12 补 20%、16×16 补 5%，跟着棋盘尺寸走',
   const p = startGoldFor(1);
 
   const small = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 41);
-  const smallOff = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['bloodbath', 'height-terrain'] }, 41);
+  const smallOff = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['bloodbath'] }, 41);
   assert.equal(
     small.players.B.gold - smallOff.players.B.gold,
     Math.round(p * 0.2),
@@ -9901,7 +9942,7 @@ test('先后手补偿：12×12 补 20%、16×16 补 5%，跟着棋盘尺寸走',
   );
 
   const big = createMatch({ ...DEFAULT_CONFIG, size: 16 }, 41);
-  const bigOff = createMatch({ ...DEFAULT_CONFIG, size: 16, expansionIds: ['bloodbath', 'height-terrain'] }, 41);
+  const bigOff = createMatch({ ...DEFAULT_CONFIG, size: 16, expansionIds: ['bloodbath'] }, 41);
   assert.equal(
     big.players.B.gold - bigOff.players.B.gold,
     Math.round(p * 0.05),
@@ -9964,7 +10005,7 @@ test('先后手：两人局可选红/蓝先手，随机按种子抽且抽完落�
 
 test('先后手：补偿和开局收入都跟着先手方走，不看席位名', () => {
   const p = startGoldFor(1);
-  const off = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['bloodbath', 'height-terrain'], firstSide: 'B' }, 41);
+  const off = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['bloodbath'], firstSide: 'B' }, 41);
   const on = createMatch({ ...DEFAULT_CONFIG, size: 12, firstSide: 'B' }, 41);
 
   // 先手是 B 时，拿补偿的应该变成 A
@@ -12314,7 +12355,7 @@ test('effectiveStats：堑壕战让林地多 2 甲，并用扩展名标注来源
   const u = place2(s, 'A', 'militia', spot.x, spot.y);
   const def = utype(s, 'militia');
   const eff = effectiveStats(s, u);
-  assert.equal(eff.armor, def.armor + CONFIG.terrainDef.forest + 2);
+  assert.equal(eff.armor, def.armor + terrainDefOf('forest') + 2);
   assert.ok(eff.armorItems.some((it) => it.label === '堑壕战' && it.delta === 2));
 });
 
@@ -13639,7 +13680,7 @@ test('大风：空军逆风每格 +1，顺风与非大风都不加价', () => {
   s.tiles[here]!.custom = { temp: 160, wet: 30, windX: 0, windY: 40 };
   assert.equal(
     stepCostInto(s, foot, idx(s, 5, 6), here),
-    CONFIG.terrainCost.plain,
+    terrainCostOf('plain'),
     '陆军的步耗一格都没变',
   );
 });
@@ -13943,36 +13984,42 @@ function unitOn(s: GameState, owner: PlayerId, type: string, x: number, y: numbe
 
 const NEW_TERRAINS: readonly Terrain[] = ['plateau', 'valley', 'marsh', 'dune', 'shallow', 'lava', 'volcano'];
 
-test('关掉扩展时没有高度：步耗与射程跟本体一模一样', () => {
-  const off = fresh();
-  const on = fresh({ expansionIds: ['height-terrain'] });
+test('高度是本体规则：没有开关能关掉它', () => {
+  /*
+   * 2026-12-03：「地形高差」整个包删掉，高度、爬坡、俯射成了本体规则。
+   * 原来这条叫"关掉扩展时没有高度"——现在没有任何开关能让高度消失。
+   */
+  const any = fresh();
+  assert.equal(heightOfTerrain(any, 'plain'), 0, '平原是基准面');
+  assert.equal(heightOfTerrain(any, 'plateau'), 2);
+  assert.equal(heightOfTerrain(any, 'valley'), -1);
 
-  // 高度：关掉就谁都一样高
-  for (const t of NEW_TERRAINS) {
-    assert.equal(heightOfTerrain(off, t), 0, `关掉扩展时 ${t} 还有高度`);
-  }
-  assert.equal(heightOfTerrain(on, 'plain'), 0, '平原是基准面');
-  assert.equal(heightOfTerrain(on, 'plateau'), 2);
-  assert.equal(heightOfTerrain(on, 'valley'), -1);
+  // 步耗带上爬坡：从谷地(-1) 走到台地(+2) 要额外加 2 层
+  assert.ok(
+    stepCostBetween(any, 'valley', 'plateau') > terrainCostOf('plateau'),
+    '往上走必须多花钱',
+  );
+  assert.equal(
+    stepCostBetween(any, 'plateau', 'valley'),
+    terrainCostOf('valley'),
+    '下坡不加价',
+  );
 
-  // 步耗：关掉只有地形价，没有爬坡
-  assert.equal(stepCostBetween(off, 'valley', 'plateau'), CONFIG.terrainCost.plateau);
-  assert.equal(stepCostBetween(off, 'plateau', 'hill'), CONFIG.terrainCost.hill);
-
-  // 射程：同一支弓兵、同一个目标，关掉扩展时一点都不变
-  const s0 = unitOn(off, 'A', 'archer', 5, 5);
-  putTerrain(s0, 8, 5, 'valley');
+  // 射程：站在谷地打台地，比平地打平地近
+  const s0 = unitOn(any, 'A', 'archer', 5, 5);
+  putTerrain(s0, 5, 5, 'valley');
+  putTerrain(s0, 8, 5, 'plateau');
   const u0 = s0.units.find((u) => u.type === 'archer');
   assert.ok(u0);
-  assert.equal(
-    effectiveRangeAgainst(s0, u0!, s0.tiles[idx(s0, 8, 5)] ?? null),
-    effectiveRange(s0, u0!),
-    '关掉扩展时射程不该被地形改',
+  assert.ok(
+    effectiveRangeAgainst(s0, u0!, s0.tiles[idx(s0, 8, 5)] ?? null) <
+      effectiveRange(s0, u0!),
+    '仰攻必须吃亏',
   );
 });
 
 test('高度阶梯：只有差 2 层以上才改射程，差 1 层不动', () => {
-  const s = fresh({ expansionIds: ['height-terrain'] });
+  const s = fresh({ expansionIds: [] });
   putTerrain(s, 5, 5, 'plateau'); // 4 层
   putTerrain(s, 8, 5, 'valley'); // 1 层
   putTerrain(s, 2, 5, 'plain'); // 2 层
@@ -14024,7 +14071,7 @@ test('高度阶梯：只有差 2 层以上才改射程，差 1 层不动', () =>
 test('近战兵不会被高地变成远程', () => {
   // 射程 1 的兵站上台地，如果也跟着 +2 就能隔三格砍人——
   // 那不是"看得远"，是把所有近战变成弓兵。
-  const s = fresh({ expansionIds: ['height-terrain'] });
+  const s = fresh({ expansionIds: [] });
   putTerrain(s, 5, 5, 'plateau');
   putTerrain(s, 8, 5, 'valley');
   const st = unitOn(s, 'A', 'militia', 5, 5);
@@ -14036,32 +14083,42 @@ test('近战兵不会被高地变成远程', () => {
 test('高机动性：移动/射程/视野 ×1.5，近战射程不动，桥不再给视野', () => {
   const off = fresh();
   const on = fresh({ expansionIds: ['high-mobility'] });
+  /*
+   * 2026-12-03：地形高差并进本体后，随机图里有沼泽/谷地（视野 −1）。
+   * 这条测的是高机动性的倍率，不是地形，所以把**全图**抹成平原基准面
+   * （只抹 (5,5) 不够：placeUnit 会挑一块空地放人，不一定是 (5,5)）。
+   * 刷完地形要手动刷缓存，否则视野读到的是刷地之前的数。
+   */
+  flattenTerrain(off);
+  flattenTerrain(on);
   const u = (st: GameState, type: string): Unit => {
     const unit = placeUnit(st, 'A', type, 5, 5);
     assert.ok(unit.ok, unit.ok ? '' : unit.reason);
     return unit.state.units.find((x) => x.type === type)!;
   };
 
+
+
   // 移动：2 → 3（向上取整，缩放不该让谁变慢）
-  assert.equal(movePower(off, u(off, 'militia')), 2);
-  assert.equal(movePower(on, u(on, 'militia')), 3);
+  assert.equal(movePower(off, u(off, 'militia')), 2, 'A移动');
+  assert.equal(movePower(on, u(on, 'militia')), 3, 'B移动');
   // 视野：2 → 3
-  assert.equal(visionOf(off, u(off, 'militia')), 2);
-  assert.equal(visionOf(on, u(on, 'militia')), 3);
+  assert.equal(visionOf(off, u(off, 'militia')), 2, 'C视野本体');
+  assert.equal(visionOf(on, u(on, 'militia')), 3, 'D视野高机动');
   // 远程射程：3 → 4（向下取整）
-  assert.equal(effectiveRange(off, u(off, 'archer')), 3);
-  assert.equal(effectiveRange(on, u(on, 'archer')), 4);
+  assert.equal(effectiveRange(off, u(off, 'archer')), 3, 'E射程本体');
+  assert.equal(effectiveRange(on, u(on, 'archer')), 4, 'F射程高机动');
   // 近战射程保持 1：×1.5 之后变 2 会把所有近战变远程，那是抹掉兵种分类
-  assert.equal(effectiveRange(on, u(on, 'militia')), 1);
+  assert.equal(effectiveRange(on, u(on, 'militia')), 1, 'G近战射程');
   // 建筑不动：墙还是 0
-  assert.equal(movePower(on, u(on, 'tower')), 0);
+  assert.equal(movePower(on, u(on, 'tower')), 0, 'H建筑移动');
 
   // 桥不再自带视野：本体三座桥的数据表都是 0，而且**真的**一格不看——
   // visionOf 那个 Math.max(1, …) 下限不能把它抬回 1（扩展的 modifyVision 也带同样的下限）
   for (const id of ['bridge', 'bridge2', 'bridge3']) {
     assert.equal(UNIT_TYPES[id]!.vision, 0, `${id} 的数据表不该再有视野`);
   }
-  for (const ids of [[], ['height-terrain'], ['high-mobility'], ['seasons']]) {
+  for (const ids of [[], ['high-mobility'], ['seasons']]) {
     const st = fresh({ expansionIds: ids, facilityRules: 'legacy' });
     // 桥只能架在水上：先铺一格水，再放桥
     putTerrain(st, 5, 5, 'water');
@@ -14073,7 +14130,7 @@ test('高机动性：移动/射程/视野 ×1.5，近战射程不动，桥不再
 });
 
 test('爬坡：往高处走每层 +1、封顶 2 层，下坡不加价，且一格最多吃掉全部移动力', () => {
-  const on = fresh({ expansionIds: ['height-terrain'] });
+  const on = fresh({ expansionIds: [] });
   putTerrain(on, 4, 4, 'plain');
   const s = unitOn(on, 'A', 'militia', 4, 4);
   const u = s.units.find((x) => x.type === 'militia');
@@ -14098,12 +14155,12 @@ test('爬坡：往高处走每层 +1、封顶 2 层，下坡不加价，且一�
   // 下坡不加价，也不减价
   putTerrain(s, 5, 5, 'plateau');
   putTerrain(s, 5, 4, 'valley');
-  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), CONFIG.terrainCost.valley);
+  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), terrainCostOf('valley'));
 
   // 同层不加价
   putTerrain(s, 5, 5, 'plain');
   putTerrain(s, 5, 4, 'forest');
-  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), CONFIG.terrainCost.forest);
+  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), terrainCostOf('forest'));
 
   // 飞行/水军不看地面起伏
   putTerrain(s, 5, 5, 'valley');
@@ -14121,17 +14178,13 @@ test('丘陵在地形高差下不再另收地形费：只按爬坡算', () => {
    * 2026-11-09 把那 1 点退回去（`HILL_TERRAIN_CREDIT`），丘陵只按高度差收钱。
    * **森林不动**：它贵在"难走"，不高。
    */
-  const on = fresh({ expansionIds: ['height-terrain'] });
+  // 2026-12-03 起没有"开/不开"两套口径了：这些数字就是本体的唯一答案
+  const on = fresh({ expansionIds: [] });
   assert.equal(stepCostBetween(on, 'plain', 'hill'), 2, '平原→丘陵：地形 1 + 爬坡 1');
   assert.equal(stepCostBetween(on, 'hill', 'hill'), 1, '丘陵→丘陵：同层，只算地形 1');
   assert.equal(stepCostBetween(on, 'hill', 'plain'), 1, '下坡不收费');
   assert.equal(stepCostBetween(on, 'plain', 'forest'), 2, '森林照旧（难走，不是难爬）');
   assert.equal(stepCostBetween(on, 'hill', 'plateau'), 3, '台地照旧：地形 2 + 爬坡 1');
-
-  // 不开扩展：本体口径一格不改
-  const off = fresh({ expansionIds: [] });
-  assert.equal(stepCostBetween(off, 'plain', 'hill'), CONFIG.terrainCost.hill);
-  assert.equal(stepCostBetween(off, 'hill', 'hill'), CONFIG.terrainCost.hill);
 
   // 带单位时仍然"一格最多吃掉全部移动力"：民兵 2 点刚好上得去，但这一回合就到头
   putTerrain(on, 4, 4, 'plain');
@@ -14152,10 +14205,10 @@ test('浅流：陆军涉得过去，水军也能贴着它滑', () => {
   assert.equal(navigable('bridge'), true);
   assert.equal(navigable('shallow'), true, '水军也要能过浅滩，这就是给它留的近路');
   assert.equal(navigable('plain'), false, '船不该能开上平原');
-  assert.equal(CONFIG.terrainCost.shallow, 2, '踩水走一格该顶两格');
-  assert.equal(CONFIG.terrainDef.shallow, -1, '站在水里没处躲，防御该是负的');
+  assert.equal(terrainCostOf('shallow'), 2, '踩水走一格该顶两格');
+  assert.equal(terrainDefOf('shallow'), -1, '站在水里没处躲，防御该是负的');
 
-  const s = fresh({ expansionIds: ['height-terrain'] });
+  const s = fresh({ expansionIds: [] });
   putTerrain(s, 6, 6, 'shallow');
   putTerrain(s, 6, 7, 'plain');
   const st = { ...s, units: [] };
@@ -14169,7 +14222,7 @@ test('浅流：陆军涉得过去，水军也能贴着它滑', () => {
   assert.ok(u);
   assert.equal(stepCostInto(st2, u!, idx(st2, 6, 7), idx(st2, 6, 6)), 2);
   // 从浅流走回平原：两者同层（都是基准面），没有爬坡，只算平地的价
-  assert.equal(stepCostInto(st2, u!, idx(st2, 6, 6), idx(st2, 6, 7)), CONFIG.terrainCost.plain);
+  assert.equal(stepCostInto(st2, u!, idx(st2, 6, 6), idx(st2, 6, 7)), terrainCostOf('plain'));
 });
 
 test('等高线：哪张地貌上，高山底下都得有台地托着', () => {
@@ -14180,10 +14233,10 @@ test('等高线：哪张地貌上，高山底下都得有台地托着', () => {
   //     写进 keep 名单，那一圈本来就该保持平整。
   // 旧版用的判据是"四邻里没有台地/高山就降成台地"，它只会削孤峰：
   // 一条 20 格的山脊每格都有山邻居，整条边照样贴着平原。
-  const styles = ['open', 'ridge', 'river-h', 'river-v', 'highland', 'canyon', 'volcanic'] as const;
+  const styles = ['open', 'ridge', 'river-h', 'river-v', 'highland', 'canyon'] as const;
   for (const style of styles) {
     for (const seed of [31, 77, 1234, 5]) {
-      const s = createMatch({ ...BASE, size: 24, expansionIds: ['height-terrain'], mapStyle: style }, seed);
+      const s = createMatch({ ...BASE, size: 24, expansionIds: [], mapStyle: style }, seed);
       const H = (x: number, y: number) => heightOfTerrain(s, s.tiles[y * s.w + x]!.terrain);
       const nearCity = (x: number, y: number) =>
         s.cities.some((c) => Math.abs(x - c.x) + Math.abs(y - c.y) <= 3);
@@ -14224,82 +14277,83 @@ test('等高线：哪张地貌上，高山底下都得有台地托着', () => {
     }
   }
 
-  // 关掉扩展就一格台地也不许有：原版地图必须一模一样
+  /*
+   * 2026-12-03：地形高差并进本体，补山脚**无条件生效** ——
+   * 原来这里断言"关掉扩展就一格台地都没有"，现在正好反过来。
+   * 山脚补上之后，每张有山的地图上都必须有台地。
+   */
   for (const style of ['open', 'ridge'] as const) {
     const s = createMatch({ ...BASE, size: 24, expansionIds: [], mapStyle: style }, 31);
-    assert.equal(s.tiles.filter((t) => t.terrain === 'plateau').length, 0);
+    const mountains = s.tiles.filter((t) => t.terrain === 'mountain').length;
+    if (mountains > 0) {
+      assert.ok(
+        s.tiles.some((t) => t.terrain === 'plateau'),
+        `${style}：有山却没有台地，山脚没补上`,
+      );
+    }
   }
 });
 
-test('开了「地形高差」，本体那四种地貌也得跟着变样', () => {
-  // 用户反馈："开了扩展，有些图跟没开时几乎一样"。
-  // 根因是随机袋里本体四种地貌占 6/14，抽到它们时那条分支一格都不读扩展——
-  // 旧版只把"孤零零一格的山"降成台地，统计上根本看不出差别（同种子同地貌时
-  // 甚至逐格相同）。补山脚之后，山体从 3~5 格涨到 5~9 格，高地面积必须明显变大。
+test('补山脚是本体行为：每张图的山体都从"柱子"长成"三圈"', () => {
+  /*
+   * 用户 2026-11 反馈："开了扩展，有些图跟没开时几乎一样"——根因是当年补山脚
+   * 只在一个包的收尾里跑。2026-12-03 并进本体之后，**每张图**都该长出"三圈"山体：
+   *   平原(0) → 丘陵(1) → 台地(2) → 高山(∞)，每步只差一层。
+   * 所以判据从"开了扩展比不开多多少"变成"山底下有没有一圈台地接着"。
+   */
   const H = (t: string): number =>
-    t === 'hill'
-      ? 3
-      : t === 'plateau'
-        ? 4
-        : t === 'mountain' || t === 'volcano'
-          ? 5
-          : t === 'dune'
-            ? 3
-            : 0;
+    t === 'hill' ? 3 : t === 'plateau' ? 4 : t === 'mountain' ? 5 : t === 'dune' ? 3 : 0;
   const share = (s: { tiles: Array<{ terrain: string }> }): number =>
     s.tiles.filter((t) => H(t.terrain) >= 3).length / s.tiles.length;
 
   let sum = 0;
   let cases = 0;
-  let up = 0;
   for (const style of ['open', 'ridge', 'river-h', 'river-v'] as const) {
     for (const seed of [31, 77, 1234, 5]) {
-      const off = createMatch({ ...BASE, size: 24, mapStyle: style }, seed);
-      const on = createMatch({ ...BASE, size: 24, mapStyle: style, expansionIds: ['height-terrain'] }, seed);
-      const gain = share(on) - share(off);
-      // 十二张里允许一张"高地反而少了"：扩展里有一条"任何一张图都得走得通"的兜底，
-      // 它会把挡路的山削成丘陵（见 height-mapgen 的 shoalBridge）。河与山脊撞在一起时，
-      // 削掉的十格山能盖过补上的山脚台地，净增量就是负的——那是机制本身要的，
-      // 不是"扩展没生效"。真正的回归长什么样：十二张全都 ≈0，平均也上不去。
-      if (gain > 0.01) up += 1;
-      sum += gain;
+      const s = createMatch({ ...BASE, size: 24, mapStyle: style }, seed);
+      const mountains = s.tiles.filter((t) => t.terrain === 'mountain').length;
+      const plateau = s.tiles.filter((t) => t.terrain === 'plateau').length;
+      // 有山就该有台地托着（山脚的活证据，见 height-terrain 的 softenPeaks）
+      if (mountains > 0) {
+        assert.ok(plateau > 0, `${style}/${seed}：有 ${mountains} 格高山，却一格台地都没有`);
+      }
+      sum += share(s);
       cases += 1;
     }
   }
-  assert.ok(up >= cases - 1, `${cases} 张图里只有 ${up} 张的高地变多了——扩展基本没生效`);
   const avg = sum / cases;
-  assert.ok(avg > 0.04, `平均只多出 ${(avg * 100).toFixed(1)} 个点的高地（应 > 4）`);
+  assert.ok(avg > 0.02, `平均高地只占 ${(avg * 100).toFixed(1)}%，山体太单薄`);
 });
 
-test('随机地貌：开了扩展，抽到的多半是扩展自带的那几种', () => {
-  // 扩展自带的地貌进两次、本体各一次：勾了扩展就是想看那套地势，
-  // 不能一半对局都落回"和没开扩展时一模一样"的本体地图。
+test('随机地貌：等高线地貌是本体地貌，任何一局都抽得到', () => {
+  /*
+   * 2026-12-03：「地形高差」并进本体，那五种等高线地貌（高原/峡谷/沼泽/群岛/大川）
+   * 不再是"开了某个包才出现"。随机袋里它们各进两次、本体地貌各一次——
+   * 这是 pickRandomStyle 的规则：非本体地貌（不在地貌常量表里）被加权。
+   */
   const baseIds = new Set(MAP_STYLES.map((o) => o.id));
-  const extIds = new Set(
-    mapStylesFor(['height-terrain'])
+  const contourIds = new Set(
+    mapStylesFor([])
       .map((o) => o.id)
       .filter((id) => !baseIds.has(id)),
   );
-  assert.equal(extIds.size, 5, '「地形高差」现在带五种地貌');
+  assert.equal(contourIds.size, 5, '等高线地貌有五种');
 
-  let ext = 0;
-  let n = 0;
+  let contour = 0;
+  const seen = new Set<string>();
   for (let seed = 1; seed <= 40; seed += 1) {
-    const L = generateLayout(20, seed, ['militia'], { style: 'random', expansions: ['height-terrain'] });
-    n += 1;
-    if (extIds.has(L.style)) ext += 1;
-  }
-  assert.ok(ext / n >= 0.6, `四十张随机图里只有 ${ext} 张抽到扩展地貌`);
-
-  // 反过来：没开扩展时，一张都不该抽到
-  for (let seed = 1; seed <= 20; seed += 1) {
     const L = generateLayout(20, seed, ['militia'], { style: 'random' });
-    assert.ok(!extIds.has(L.style), `没开扩展却抽到了 ${L.style}`);
+    if (contourIds.has(L.style)) contour += 1;
+    seen.add(L.style);
+  }
+  assert.ok(contour / 40 >= 0.6, `四十张随机图里只有 ${contour} 张抽到等高线地貌`);
+  for (const id of contourIds) {
+    assert.ok(seen.has(id), `${id} 一次都没被抽到`);
   }
 });
 
 test('随机地图的谷地八邻没有水域，开阔图仍可长出内陆谷地', () => {
-  const expansions = ['height-terrain', 'naval'];
+  const expansions = ['naval'];
   const open = generateLayout(24, 31, ['militia'], { style: 'open', symmetry: 'mirror', expansions });
   assert.ok(open.rows.join('').includes('v'), '普通地貌仍能生成谷地');
   const maps = [
@@ -14331,7 +14385,7 @@ test('手绘地图、关卡和上帝模式可保留贴水的谷地', () => {
     rows: ['........', '..v~....', '........', '........', '........', '........', '........', '........'],
     citiesA: [{ x: 0, y: 4 }], citiesB: [{ x: 6, y: 4 }],
   };
-  const config = { ...BASE, size: 8, expansionIds: ['height-terrain'] };
+  const config = { ...BASE, size: 8, expansionIds: [] };
   const fixed = createMatch({ ...config, fixedMap: map, godMode: true }, 31);
   const level = createMatch({
     ...config, level: { id: 'user:valley-shore-level', name: '河岸谷地', version: 1, map },
@@ -14357,7 +14411,7 @@ test('过河的口子是浅滩，不是一段平原', () => {
       const L = generateLayout(24, seed, ['militia'], {
         style,
         symmetry: 'fair',
-        expansions: ['height-terrain'],
+        expansions: [],
       });
       const deep = L.rows.join('').split('').filter((ch) => ch === '~').length;
       const shoal = L.rows.join('').split('').filter((ch) => ch === 's').length;
@@ -14380,7 +14434,7 @@ test('横贯全图的水域：海和浅滩都真的出现，陆军能走到对�
     let shallow = 0;
     const seeds = [31, 77, 1234, 5];
     for (const seed of seeds) {
-      const s = createMatch({ ...BASE, size: 24, expansionIds: ['height-terrain'], mapStyle: style }, seed);
+      const s = createMatch({ ...BASE, size: 24, expansionIds: [], mapStyle: style }, seed);
       const at = (x: number, y: number) => s.tiles[y * s.w + x]!.terrain;
       water += s.tiles.filter((t) => t.terrain === 'water').length;
       shallow += s.tiles.filter((t) => t.terrain === 'shallow').length;
@@ -14547,7 +14601,7 @@ test('群岛的高山不再是"每张图必有"：配额压低 + 真够高才长
   for (const size of [12, 16, 20, 24]) {
     for (let k = 1; k <= 10; k += 1) {
       const s = createMatch(
-        { ...BASE, size, expansionIds: ['height-terrain'], mapStyle: 'isles' },
+        { ...BASE, size, expansionIds: [], mapStyle: 'isles' },
         k * 97 + size,
       );
       let n = 0;
@@ -14584,63 +14638,333 @@ test('群岛的高山不再是"每张图必有"：配额压低 + 真够高才长
   assert.ok(shallowShare > 0.05 && shallowShare < 0.11, `浅滩占 ${(shallowShare * 100).toFixed(1)}%`);
 });
 
-test('地貌选项跟着扩展开关增减', () => {
-  const base = mapStylesFor([]).map((o) => o.id);
-  assert.equal(base.includes('highland'), false, '没开扩展不该有高原');
-  const withExt = mapStylesFor(['height-terrain']).map((o) => o.id);
-  assert.equal(withExt.length, base.length + 5);
-  for (const id of ['highland', 'canyon', 'marsh', 'isles', 'river']) {
-    assert.ok(withExt.includes(id as never), `开了扩展也没有 ${id}`);
-  }
-  // 随机袋也只在开了扩展时才抽得到 —— 关扩展 40 张图不可能抽出高原
-  const seen = new Set<string>();
-  for (let seed = 1; seed <= 40; seed++) {
-    seen.add(generateLayout(16, seed * 13 + 5).style);
-  }
-  assert.equal(seen.has('highland'), false, '关扩展的随机地貌里抽到了高原');
-});
-
-test('地形高差已并入本体：默认就开，显式关掉时一格新地形都不落', () => {
+test('地貌选项：等高线五种常驻，不再跟着任何扩展开关走', () => {
   /*
-   * 2026-11-24 用户定：这套东西不再当"可选扩展"卖，直接并进本体。
-   *
-   * 两半都要守：
-   *   1. 默认对局（DEFAULT_CONFIG）就带着它 —— 台地/谷地/沼泽/沙丘会随机出现；
-   *   2. 显式传 `expansionIds: []` 时仍然逐格与从前相同 —— 沙盒、老存档和
-   *      那些"只测规则不测地图"的用例靠这条保持确定性。
+   * 2026-12-03：地形高差并进本体之后，"地貌选项跟着扩展开关增减"这件事
+   * 对等高线地貌不再成立——它们永远是本体地貌。别的扩展（以后真有的那种）
+   * 仍然走 `mapStyles`，这条用例只管"等高线有没有常驻"。
    */
-  assert.ok(expansionById('height-terrain'), '扩展还在注册表里');
-  assert.ok(
-    DEFAULT_CONFIG.expansionIds.includes('height-terrain'),
-    '默认配置要带上地形高差',
-  );
-
-  const heightTerrains = new Set(
-    (expansionById('height-terrain')?.terrains ?? []).filter((t) => t !== 'shallow'),
-  );
-  assert.ok(heightTerrains.size > 0, '这条用例依赖扩展自己声明的地形表');
-
-  const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 4242);
-  const leaked = off.tiles.filter((t) => heightTerrains.has(t.terrain));
-  assert.equal(leaked.length, 0, `显式关掉扩展却生成了 ${leaked.length} 格高差地形`);
-
-  // 默认开着：多试几个种子，至少要有能抽到新地形的（单张图不一定四种都有）
-  let seen = 0;
-  for (const seed of [4242, 7, 31, 99, 1234]) {
-    const s = createMatch({ ...DEFAULT_CONFIG }, seed);
-    if (s.tiles.some((t) => heightTerrains.has(t.terrain))) seen += 1;
+  const base = mapStylesFor([]).map((o) => o.id);
+  for (const id of ['highland', 'canyon', 'marsh', 'isles', 'river']) {
+    assert.ok(base.includes(id as never), `本体地貌里没有 ${id}`);
   }
-  assert.ok(seen >= 3, `默认 5 个种子里只有 ${seen} 张图抽到新地形，随机没接上`);
+  assert.deepEqual(
+    mapStylesFor([]).map((o) => o.id),
+    mapStylesFor(['height-terrain']).map((o) => o.id),
+    '传不传那个旧 id 都不影响地貌清单（旧 id 现在会被静默丢掉）',
+  );
 });
 
-test('上帝模式的画笔跟着扩展开关走', () => {
-  const off = { ...fresh(), units: [] };
-  const denied = paintTerrain(off, 5, 5, 'plateau');
-  assert.equal(denied.ok, false, '没开扩展也能刷台地？');
+test('每张图只生成自己的地形：地球 1000 局随机图，一格太空地形都没有', () => {
+  /*
+   * 2026-12-03 步 5 的验收原文：地球 1000 局随机图，月壤/环形山/甲板/破损舱段
+   * 各 0 格。（虚空 2026-12-03 归了核心，它在地表上仍不该出现——这里一起验。）
+   */
+  const spaceOnly: Terrain[] = ['regolith', 'crater', 'deck', 'wreck'];
+  const neverOnEarth: Terrain[] = [...spaceOnly, 'void'];
+  const hits = new Map<string, number>();
+  let tiles = 0;
+  for (let seed = 1; seed <= 1000; seed += 1) {
+    const L = generateLayout(16, seed, ['militia'], { style: 'random' });
+    for (const row of L.rows) {
+      for (const ch of row) {
+        const t = terrainFromChar(ch);
+        tiles += 1;
+        if (neverOnEarth.includes(t)) hits.set(t, (hits.get(t) ?? 0) + 1);
+      }
+    }
+  }
+  assert.ok(tiles > 100000, `只检查了 ${tiles} 格，样本太小`);
+  assert.deepEqual(
+    [...hits.entries()],
+    [],
+    `地球上出现了不属于它的地形：${[...hits].map(([t, n]) => `${t} ${n} 格`).join('、')}`,
+  );
 
-  const on = { ...fresh({ expansionIds: ['height-terrain'] }), units: [] };
-  // 开了「地形高差」之后图上本来就有台地，5,5 可能正好是一块——
-  // 那就成了"这一格已经是台地了"，测不到画笔。先找一格平原。
+  // 反过来：月球图上不该出现"地球才有的"地形（森林、丘陵这些）
+  const moon = createMoonBoard(16, 4242);
+  const earthOnly = ['forest', 'hill', 'marsh', 'dune', 'plateau', 'valley'];
+  for (const t of moon.tiles) {
+    assert.ok(
+      !earthOnly.includes(t.terrain),
+      `月球图上出现了地球地形 ${t.terrain}`,
+    );
+  }
+
+  // 筛子本身：喂一张混了太空地形的图，只该留下合法的
+  const grid: Terrain[] = ['plain', 'regolith', 'forest', 'deck', 'void'];
+  const dropped: string[] = [];
+  const n = clampTerrainsForBoard(grid, ['earth'], (t) => dropped.push(t));
+  assert.equal(n, 3, '三格不属于地球');
+  assert.deepEqual(grid, ['plain', 'plain', 'forest', 'plain', 'plain']);
+  assert.deepEqual(dropped, ['regolith', 'deck', 'void']);
+});
+
+test('地形读取：核心不再"查那张全量表"，一律问地形', () => {
+  /*
+   * 2026-12-03 步 4：核心读地形的方式从"手里攥一张全量表去查"
+   * （`terrainCostOf(地形)`）改成"问地形"（`terrainCostOf(地形)`）。
+   *
+   * 为什么值得守：表是全的，所以核心必须认识每一种地形——包括月壤、甲板，
+   * 那是"扩展污染核心"的形状。改成问之后，核心只拿到一个字符串。
+   * 这条用例扫源码，防止以后有人顺手又写回查表。
+   */
+  const files = execSync("git ls-files 'src/**/*.ts'", { cwd: process.cwd(), encoding: 'utf8' })
+    .split('\n')
+    .filter((f) => f && !f.includes('/v4/') && !f.includes('terrain-defs.ts') && !f.includes('config.ts'));
+  const bad: string[] = [];
+  for (const f of files) {
+    const src = readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/CONFIG\.(terrainCost|terrainDef|terrainName)\b(?! *[:=])/g)) {
+      const line = src.slice(0, m.index).split('\n').length;
+      // 注释里提到它不算（`config.ts` 自己的注释就是这么写的）
+      const lineText = src.split('\n')[line - 1] ?? '';
+      if (lineText.trimStart().startsWith('*') || lineText.trimStart().startsWith('//')) continue;
+      bad.push(`${f}:${line}`);
+    }
+  }
+  assert.deepEqual(bad, [], `这些地方还在查全量表：${bad.join('、')}`);
+
+  // 三个入口本身要跟定义表一致
+  for (const t of Object.keys(TERRAIN_DEFS) as Terrain[]) {
+    assert.equal(terrainCostOf(t), TERRAIN_DEFS[t].cost, `${t} 的通行消耗对不上`);
+    assert.equal(terrainDefOf(t), TERRAIN_DEFS[t].def, `${t} 的防御对不上`);
+    assert.equal(terrainNameOf(t), TERRAIN_DEFS[t].name, `${t} 的名字对不上`);
+    assert.equal(terrainHeightOf(t), TERRAIN_DEFS[t].height, `${t} 的高度对不上`);
+  }
+  // 认不出来的名字：名字原样返回（别吞成"平原"），数字给"走不进去"
+  assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
+  assert.equal(terrainCostOf('no-such-terrain'), 99);
+  assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('太空地形真的搬进了太空包：核心目录里一个名字都不剩', () => {
+  /*
+   * 2026-12-03 步 7 的验收原文："核心目录里搜不到月壤、环形山、甲板、破损舱段"。
+   *
+   * 判据落在**源码文本**上，因为这件事的本质就是"核心不再认识它们"——
+   * 不扫源码的话，某天有人为了修一个界面文案又把名字写回核心，没人会发现。
+   */
+  const dir = 'src/core';
+  const coreFiles = (function walk(d: string): string[] {
+    const out: string[] = [];
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = `${d}/${e.name}`;
+      if (e.isDirectory()) {
+        if (e.name === 'space') continue; // 搬到这里了，本来就该有
+        out.push(...walk(p));
+      } else if (e.name.endsWith('.ts') && e.name !== 'terrain-defs.ts') {
+        out.push(p);
+      }
+    }
+    return out;
+  })(dir);
+
+  const hits: string[] = [];
+  for (const f of coreFiles) {
+    const src = readFileSync(f, 'utf8');
+    src.split('\n').forEach((line, i) => {
+      if (!/regolith|crater|'deck'|'wreck'/.test(line)) return;
+      /*
+       * 只认"代码或注释里点到了这个名字"。`terrain-defs.ts` 自己也不许有
+       * （它的注释里解释了为什么搬走），所以那个文件整个跳过。
+       *
+       * 例外只允许一处：types.ts 里那段说明"这四条搬走了"的注释，
+       * 它是这条规则的注脚，不是用途。
+       */
+      if (line.includes('从这里删掉了')) return;
+      hits.push(`${f}:${i + 1}  ${line.trim().slice(0, 80)}`);
+    });
+  }
+  assert.deepEqual(hits, [], `核心目录里还提到太空地形：\n${hits.join('\n')}`);
+
+  // 反过来：太空包的 terrains 清单和 terrainDefs 必须一一对应
+  const space = EXPANSIONS.find((e) => e.id === 'space-age');
+  assert.ok(space, '太空包应该在注册表里');
+  const names = new Set(space!.terrains ?? []);
+  const defs = new Set((space!.terrainDefs ?? []).map((d) => d.id));
+  for (const n of names) {
+    // void 归核心（兜底值），不在太空包的定义里，这是有意的
+    if (n === 'void') continue;
+    assert.ok(defs.has(n), `太空包声明了 ${n}，却没给它定义`);
+  }
+  for (const d of defs) {
+    assert.ok(names.has(d), `太空包给了 ${d} 的定义，却没写进 terrains 清单`);
+  }
+});
+
+test('地形兜底：认不出来的地形变虚空，而"没开那个包"也算认不出来', () => {
+  /*
+   * 2026-12-03 步 3 + 步 7（用户定）：查不到归属就按**虚空**兜底 + 记一条警告���
+   *
+   * 为什么不是平原：平原看起来完全正常，坏数据会静默混过去；虚空在地表图上
+   * 不可通行、打不着、画出来是黑的，一眼就能看出"这里有东西没认出来"。
+   *
+   * 步 7 之后这条判据更宽：**月壤只属于太空包**，所以一局没开太空包时
+   * 读到一格月壤，也算"这一局不认识它" → 虚空。
+   */
+  const loadWith = (terrain: Terrain, expansionIds: string[]) => {
+    const s = fresh({ expansionIds });
+    s.tiles[idx(s, 5, 5)]!.terrain = terrain;
+    const warns: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+    let back;
+    try {
+      back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(s))));
+    } finally {
+      console.warn = origWarn;
+    }
+    assert.ok(back, '存档应该读得回来');
+    return { tile: back!.tiles[idx(back!, 5, 5)]!.terrain, warns };
+  };
+
+  // ① 名字彻底不存在
+  {
+    const { tile, warns } = loadWith('not-a-terrain' as Terrain, []);
+    assert.equal(tile, 'void', '不认识的地形按虚空处理');
+    assert.ok(warns.some((w) => w.includes('not-a-terrain')), `要有警告提到那个地形名：${warns.join(' | ')}`);
+  }
+  // ② 地形是真的、但这一局没开带它的包
+  {
+    const { tile, warns } = loadWith('regolith', []);
+    assert.equal(tile, 'void', '没开太空包，月壤认不出来 → 虚空');
+    assert.ok(
+      warns.some((w) => w.includes('月壤') && w.includes('太空')),
+      `要说清它属于太空包：${warns.join(' | ')}`,
+    );
+  }
+  // ③ 开了太空包就认得它
+  {
+    const { tile } = loadWith('regolith', ['space-age']);
+    assert.equal(tile, 'regolith', '开了太空包，月壤原样保留');
+  }
+
+  // ④ 解析函数自己得认这一局表里的每一种地形
+  const all = Object.keys(TERRAIN_DEFS) as Terrain[];
+  const bad: string[] = [];
+  for (const t of all) {
+    if (resolveTerrainId(t, TERRAIN_DEFS, (m) => bad.push(m)) !== t) bad.push(`把 ${t} 判成了虚空`);
+  }
+  assert.deepEqual(bad, [], `表里有的地形都该原样通过：${bad.join('；')}`);
+  assert.equal(terrainCostOf('void'), 99, '虚空不可通行');
+});
+
+test('地形定义：每种地形一条记录，没有"填不出来只能填 0"的字段', () => {
+  /*
+   * 2026-12-03 步 2：地形从"九张手写全量表"收成"一条记录"。
+   *
+   * 这条守的是**记录的完整性**——加一种地形就得填满它，而不是像以前那样
+   * 在九张表里各补一行、或者干脆写个 0 占位（"月壤 0，填 0 只是为了表完整"）。
+   */
+  const all = Object.keys(TERRAIN_DEFS) as Terrain[];
+  assert.ok(all.length >= 19, `地形定义只有 ${all.length} 条，至少该有 19 条`);
+
+  for (const t of all) {
+    const d = TERRAIN_DEFS[t];
+    assert.equal(d.id, t, `${t} 的记录 id 对不上`);
+    assert.ok(d.name && d.name.length > 0, `${t} 没有中文名`);
+    assert.ok(d.note && d.note.length > 4, `${t} 没有像样的说明`);
+    assert.ok(d.char.length === 1, `${t} 的地图字符不是单个字符（${d.char}）`);
+    // 防御、高度、视野可以是 0（那是真实取值），但**必须是数字**，不能缺字段
+    for (const k of ['cost', 'def', 'height', 'vision'] as const) {
+      assert.equal(typeof d[k], 'number', `${t} 的 ${k} 不是数字`);
+      assert.ok(!Number.isNaN(d[k]), `${t} 的 ${k} 是 NaN`);
+    }
+    assert.ok(d.boards.length > 0, `${t} 没说能出现在哪类图上`);
+  }
+
+  /*
+   * 角色分工：核心 13 种（7 本体 + 5 从地形高差并进来的 + 虚空），其余归各自的包。
+   *
+   * 虚空归核心是用户 2026-12-03 定的：它表示"这里什么都没有"，地表图上出现它
+   * 一定有问题——这种"一眼看不对"的性质，正是"查不到归属时的兜底值"需要的
+   * （换成平原，坏数据会静默混过去）。
+   */
+  const core = all.filter((t) => TERRAIN_DEFS[t].owner === 'core');
+  assert.equal(core.length, 13, `核心地形应该是 13 种，实际 ${core.length}`);
+  assert.equal(TERRAIN_DEFS.void.owner, 'core', '虚空归核心（兜底值）');
+  for (const t of ['regolith', 'crater', 'deck', 'wreck']) {
+    assert.equal(TERRAIN_DEFS[t].owner, 'space', `${t} 该归太空包`);
+  }
+  assert.equal(TERRAIN_DEFS.deep.owner, 'naval');
+  assert.equal(TERRAIN_DEFS.shadow.owner, 'cultivation');
+
+  // 地图字符不能撞车：`terrainFromChar` 是按字符反查的，撞了就等于后者失效
+  const seen = new Map<string, Terrain>();
+  for (const t of all) {
+    const ch = TERRAIN_DEFS[t].char;
+    // city 和 plain 共用 `.` 是**有意的**：格子是不是城由 cityId 决定
+    if (t === 'city' || t === 'plain') continue;
+    const prev = seen.get(ch);
+    assert.equal(prev, undefined, `${t} 和 ${prev} 用了同一个地图字符「${ch}」`);
+    seen.set(ch, t);
+  }
+
+  // 老的三张表仍然是同一份数据派生出来的：改一处，三处一起变
+  for (const t of all) {
+    assert.equal(terrainCostOf(t), TERRAIN_DEFS[t].cost, `${t} 通行消耗两张表对不上`);
+    assert.equal(terrainDefOf(t), TERRAIN_DEFS[t].def, `${t} 防御两张表对不上`);
+    assert.equal(terrainNameOf(t), TERRAIN_DEFS[t].name, `${t} 名字两张表对不上`);
+    assert.equal(heightOfTerrain(fresh(), t), TERRAIN_DEFS[t].height, `${t} 高度两张表对不上`);
+  }
+});
+
+test('地形高差已并进本体：没有任何开关能关掉它', () => {
+  /*
+   * 2026-12-03 用户定：**整个包删掉**。原来是"默认开着、显式关掉就没有"，
+   * 现在反过来——那个 id 已经不在注册表里，读到就丢，地形高差永远生效。
+   */
+  assert.equal(expansionById('height-terrain'), undefined, '扩展不该再在注册表里');
+  assert.equal(
+    DEFAULT_CONFIG.expansionIds.includes('height-terrain'),
+    false,
+    '默认配置里不该再有它',
+  );
+
+  const heightTerrains = new Set(['plateau', 'valley', 'marsh', 'dune']);
+  const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 4242);
+  assert.equal(off.config.expansionIds.length, 0, '旧 id 要被归一化丢掉，而不是留在配置里');
+  assert.ok(
+    off.tiles.some((t) => heightTerrains.has(t.terrain)),
+    '关掉所有扩展，高差地形也照常出现在地图上',
+  );
+
+  // 老存档里还写着这个 id：读进来要能跑，且不报"未知扩展"
+  const legacy = createMatch(
+    { ...DEFAULT_CONFIG, expansionIds: ['bloodbath', 'height-terrain'] },
+    7,
+  );
+  assert.deepEqual(
+    legacy.config.expansionIds,
+    ['bloodbath'],
+    '老数据里的 height-terrain 读进来要静默丢掉',
+  );
+  assert.ok(
+    legacy.tiles.some((t) => heightTerrains.has(t.terrain)),
+    '老存档照样有高差地形',
+  );
+});
+
+test('上帝模式的画笔：本体地形永远刷得出来，扩展地形跟着扩展开关走', () => {
+  /*
+   * 2026-12-03：地形高差那 5 种成了本体地形，所以**不勾任何扩展也应该能刷台地**。
+   * 扩展地形（月壤之类）仍然要开对应的包——画笔跟规则同一份名单。
+   */
+  const always = { ...fresh({ expansionIds: [] }), units: [] };
+  const at0 = always.tiles.findIndex((t) => t.terrain === 'plain' && !t.cityId);
+  assert.ok(at0 >= 0, '总得有一格平原');
+  const ok0 = paintTerrain(always, at0 % always.w, Math.floor(at0 / always.w), 'plateau');
+  assert.ok(ok0.ok, `本体地形刷不出来：${ok0.ok ? '' : ok0.reason}`);
+  assert.equal(
+    paintTerrain({ ...fresh({ expansionIds: [] }), units: [] }, 5, 5, 'regolith').ok,
+    false,
+    '月壤是太空包的地形，没开太空包不该能刷',
+  );
+
+  const on = { ...fresh({ expansionIds: [] }), units: [] };
+  // 图上本来就有台地，随便点一格可能正好是一块——那就成了"这已经是台地了"。
+  // 先找一格平原。
   const at = on.tiles.findIndex((t) => t.terrain === 'plain' && !t.cityId);
   assert.ok(at >= 0, '总得有一格平原');
   const px = at % on.w;
@@ -14666,7 +14990,7 @@ test('看得见才打得到：弓手站在林子里，就砸不到视野外的�
    * 友军/自己的城看见了，也算看见（那是"有人报点"，不是"隔着雾开炮"）。
    */
   const s = createMatch(
-    { ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: ['height-terrain'] },
+    { ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: [] },
     5150,
   );
   s.fog = true;
@@ -14710,7 +15034,7 @@ test('看得见才打得到：弓手站在林子里，就砸不到视野外的�
 test('看得见才打得到：目标单位在视野外就打不了', () => {
   // 地形视野修正是「地形高差」包里挂的钩子：不开这个包，森林不减视野
   const s = createMatch(
-    { ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: ['height-terrain'] },
+    { ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: [] },
     5151,
   );
   s.fog = true;
@@ -17305,7 +17629,7 @@ test('制空：战斗机打空中目标，比打同血同甲的地面目标更�
 });
 
 test('空中单位不吃地形：掩体、高差射程、地形视野全都不算', () => {
-  const s = fresh({ expansionIds: ['air-corps', 'height-terrain'] });
+  const s = fresh({ expansionIds: ['air-corps'] });
   s.units = [];
   // 森林有掩体（+2 甲），台地/谷地差 3 层（射程该 +1 / −1），沙丘 +1 视野
   putTerrain(s, 5, 5, 'forest');
@@ -19350,25 +19674,20 @@ test('多人图：指定地貌说了算，而且横河/纵河不是同一张图'
   }
 
   /*
-   * 扩展地貌：**开了扩展才出现**，口径和双人一样。
-   * 没开扩展却点名要高原 → 退回随机（池子里没有它，画不出一张合规的图）；
-   * 开了扩展 → 真按高原生成。两者都不能崩、都不能画出一张空板。
+   * 等高线地貌：2026-12-03 并进本体之后**永远可选**（不再是"开了扩展才有"）。
+   * 所以"点名要高原"在任何一局里都该照办，而不是退回随机。
    */
-  const noExt = generateMultiLayout(16, 777, ['militia'], { players: 3, style: 'highland' as never });
-  assert.notEqual(noExt.style, 'highland', '没开扩展时不该冒出一张高原图');
-  assert.ok(
-    ['river-h', 'river-v', 'ridge', 'open'].includes(noExt.style),
-    `退回的应该是本体四种之一，实际 ${noExt.style}`,
-  );
+  const contour = generateMultiLayout(16, 777, ['militia'], { players: 3, style: 'highland' as never });
+  assert.equal(contour.style, 'highland', '高原是本体地貌，点名就该画高原');
 
   for (const players of [3, 4] as const) {
     for (const style of ['highland', 'canyon', 'marsh', 'isles', 'river']) {
       const L = generateMultiLayout(16, 777, ['militia'], {
         players,
         style: style as never,
-        expansions: ['height-terrain'],
+        expansions: [],
       });
-      assert.equal(L.style, style, `${players} 人局开了扩展就该真按 ${style} 生成`);
+      assert.equal(L.style, style, `${players} 人局点名 ${style} 就该真按它生成`);
       const chars = L.rows.join('').split('');
       const plain = chars.filter((ch) => ch === '.').length;
       assert.ok(
@@ -20445,8 +20764,18 @@ test('导出地图：扩展地形原样保留，只提醒一句用了哪些', ()
   assert.equal(m.rows[4]![8], 'v', '谷地不折');
   assert.equal(m.rows[4]![9], 'D', '深水不折');
 
-  // 提醒要有，但不改数据：说清用了哪几种、各几格
-  assert.ok(r.note.includes('沼泽'), `要提到沼泽：${r.note}`);
+  /*
+   * 提醒要有，但不改数据：说清用了哪几种、各几格。
+   *
+   * 2026-12-03 改了"哪些算外来地形"：地形高差并进本体之后，
+   * 沼泽/浅流/台地/沙丘/谷地都是**本体地形**了，导出时不再提醒
+   * （提醒的话玩家会以为"这张图需要开某个扩展才能玩"）。
+   * 现在只有深水（海战）、月壤（太空）这类还归扩展。
+   */
+  assert.ok(r.note.includes('深水'), `要提到深水：${r.note}`);
+  for (const core of ['沼泽', '浅流', '台地', '沙丘', '谷地']) {
+    assert.ok(!r.note.includes(core), `${core} 是本体地形，不该出现在"扩展地形"提醒里：${r.note}`);
+  }
   assert.ok(r.note.includes('1 格'), `要给出格数：${r.note}`);
 
   // 城位：只认 A/B，按归属分两堆
@@ -21973,6 +22302,7 @@ test('AI 内核：实验 AI v3 能活进 config，网络内核仍只认两席局
 // 太空扩展的用例在 `tests/packs/space.test.ts`：改那一包时单独跑
 // `npm run test:space` 就行，这里调一次保证全量两边不漂。
 runSpace();
+runAngledSmoke();
   runRoguelike();
 
 console.log('\n搜打撤：装备与 3 格');

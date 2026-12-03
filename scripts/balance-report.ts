@@ -18,6 +18,7 @@
  */
 
 import { EARTH } from '../src/core/board.ts';
+import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { DEFAULT_SIZE_FOR_ERA } from '../src/ui/setup-panel.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiNextAction } from '../src/core/ai.ts';
 import {
@@ -417,7 +418,7 @@ function canEverReach(s: GameState, p: PlayerId, foes: City[]): boolean | null {
         // 陆军进不了水（桥面算路）；水军只能待在航道和桥下
         if (waterUnit) {
           if (t.terrain !== 'water') continue;
-        } else if (CONFIG.terrainCost[t.terrain] >= 99) continue;
+        } else if (terrainCostOf(t.terrain) >= 99) continue;
         const ni = idx(s, nx, ny);
         if (seen.has(ni)) continue;
         seen.add(ni);
@@ -430,7 +431,7 @@ function canEverReach(s: GameState, p: PlayerId, foes: City[]): boolean | null {
 
 /** 一条直线（整列/整行）上，两端都接陆地的连续水面最短要几格 —— 也就是最少要连铺几座桥 */
 function minBridgeSpan(s: GameState): number {
-  const pass = (t: Terrain): boolean => CONFIG.terrainCost[t] < 99;
+  const pass = (t: Terrain): boolean => terrainCostOf(t) < 99;
   let best = 0;
   const consider = (n: number) => {
     if (n > 0 && (best === 0 || n < best)) best = n;

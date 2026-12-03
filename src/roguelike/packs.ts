@@ -223,10 +223,10 @@ export const PACK_PLANS: Record<string, PackPlan> = {
     kind: 'system',
     reason: '城市经济、施工与多资源；肉鸽前三层玩家没有城',
   },
-  'height-terrain': {
-    kind: 'system',
-    reason: '需要等高线地图；肉鸽地图是平原创成，没有高度',
-  },
+  /*
+   * 2026-12-03：「地形高差」并进本体，这个 id 已不存在。
+   * 条目留着是给老存档用的——里面写着这个 id 的肉鸽档读进来会走这一步判断。
+   */
   'action-points': {
     kind: 'system',
     reason: '行动点会重写移动/攻击的回合结构，战斗屏与 AI 预算未适配',

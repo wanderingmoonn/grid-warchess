@@ -291,7 +291,7 @@ test('Proactive withdrawal needs a nearby superior enemy and a productive rear',
 });
 
 test('High-ground fire is included beyond base range; low-ground fire is excluded',()=>{
-  const s=arena(); s.config.expansionIds.push('height-terrain');
+  const s=arena(); 
   // 高差只剩"一条"之后（plateau +2 / valley −1 → dh 3 ≥ 波段 2）加成是 +1，
   // 不再是"制高点 +1 再叠高差 +1"的 +2。所以取距离 4：弓兵射程 3 → 4 打得着，
   // 取 5 就只有旧的 +2 打得着，那是在测一条已经不存在的规则。
@@ -308,7 +308,7 @@ test('High-ground fire is included beyond base range; low-ground fire is exclude
 });
 
 test('Siege selection and execution agree on height-dependent range',()=>{
-  const s=arena(); s.config.expansionIds.push('height-terrain');
+  const s=arena(); 
   // city2 占 (12..13, 1..2)，台地上一格是高差 +2（≥ 波段 2）→ 射程 3 变 4
   const attacker=unit(s,'A','archer',8,1,{range:3,atk:20});
   s.tiles[idx(s,8,1)]!.terrain='plateau';
@@ -325,7 +325,7 @@ test('Siege selection and execution agree on height-dependent range',()=>{
 });
 
 test('AI approach distances preserve uphill and downhill direction',()=>{
-  const s=arena(); s.config.expansionIds.push('height-terrain');
+  const s=arena(); 
   for(const tile of s.tiles) tile.terrain='mountain';
   s.tiles[idx(s,3,5)]!.terrain='valley';
   s.tiles[idx(s,4,5)]!.terrain='plain';
@@ -336,7 +336,7 @@ test('AI approach distances preserve uphill and downhill direction',()=>{
 });
 
 for(const highDefender of [false,true]) test(`Counterattack preview matches execution with ${highDefender?'high':'low'} defender`,()=>{
-  const s=arena(); s.config.expansionIds.push('height-terrain');
+  const s=arena(); 
   const attacker=unit(s,'A','archer',5,6,{range:5,atk:10,maxHp:100});
   const defender=unit(s,'B','archer',8,6,{range:3,atk:20,maxHp:100});
   s.tiles[idx(s,5,6)]!.terrain=highDefender?'valley':'plateau';

@@ -84,6 +84,7 @@ import {
 } from './station.ts';
 import { earthW } from '../query.ts';
 import type { Expansion, UnitActionOption } from '../expansions.ts';
+import { registerTerrainDefs } from '../terrain-defs.ts';
 import { MOON_BOARD, createMoonBoard, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
 import { boardIdOf } from '../board.ts';
 import {
@@ -233,6 +234,69 @@ export const SPACE_AGE: Expansion = {
    * 也就是说：想试"一座站被炸开一个口子之后怎么打"，不用真去建站、再真去把它打坏，
    * 直接刷出甲板、刷出破损舱段就行。
    */
+  /*
+   * 地形的**定义**跟着这个包走（2026-12-03 步 7）。
+   *
+   * 以前这四种的数值写在核心的 `terrain-defs.ts` 里，核心被迫认识月壤和甲板。
+   * 现在它们只存在于这里：没勾太空包的对局，这一局的地形表里根本没有这几个名字，
+   * 读老存档碰到它们会按「虚空」兜底 + 打警告（见 terrain-defs 的 resolveTerrainId）。
+   *
+   * 虚空不在这里——它是**核心**地形（"查不到归属"的兜底值，用户 2026-12-03 定）。
+   */
+  terrainDefs: [
+    {
+      id: 'regolith',
+      name: '月壤',
+      cost: 1,
+      def: 0,
+      height: 0,
+      vision: 0,
+      char: 'r',
+      note: '月球表面最常见的地形，开阔、没有掩护。',
+      boards: ['moon'],
+      owner: 'space',
+      surface: true,
+    },
+    {
+      id: 'crater',
+      name: '环形山',
+      cost: 2,
+      def: 2,
+      height: 1,
+      vision: 0,
+      char: 'c',
+      note: '坑缘的碎石坡，能挡一点，但要爬上去。',
+      boards: ['moon'],
+      owner: 'space',
+      surface: true,
+    },
+    {
+      id: 'deck',
+      name: '甲板',
+      cost: 1,
+      def: 0,
+      height: 0,
+      vision: 0,
+      char: '_',
+      note: '空间站铺好的地板。舱段和人都站在这里。',
+      boards: ['station'],
+      owner: 'space',
+      surface: false,
+    },
+    {
+      id: 'wreck',
+      name: '破损舱段',
+      cost: 2,
+      def: 0,
+      height: 0,
+      vision: 0,
+      char: '%',
+      note: '被机械臂剪烂的甲板。还能走人、还能从旁边接着铺，但站不住建筑；修复要走「扩建甲板」。',
+      boards: ['station'],
+      owner: 'space',
+      surface: false,
+    },
+  ],
   terrains: ['regolith', 'crater', 'deck', 'void', 'wreck'],
   manualNotes: [
     `月球尺寸 = max(${MOON_MIN_SIZE}, round(地球边长 × ${MOON_SIZE_RATIO}))，`
@@ -974,3 +1038,16 @@ export const SPACE_AGE: Expansion = {
     },
   },
 };
+
+/*
+ * 2026-12-03 步 7：把这个包的地形定义交给核心。
+ *
+ * 放在模块顶层**立即执行**，而不是等"开包时再登记"：这样只要这个模块被加载过，
+ * 全表（`TERRAIN_DEFS`）里就有这四种，工具、规则书、界面都能按全表工作；
+ * 而**真正影响对局的**是 `terrainTableFor(expansionIds)`——它只把
+ * "这一局真开了太空包"的那几条并进去。
+ *
+ * `void` 不在这里：它是核心地形（"查不到归属"的兜底值）。
+ */
+registerTerrainDefs(SPACE_AGE.terrainDefs ?? []);
+

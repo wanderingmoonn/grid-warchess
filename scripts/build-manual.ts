@@ -11,6 +11,7 @@
  */
 
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { terrainNameOf } from '../src/core/terrain-defs.ts';
 import { join } from 'node:path';
 
 import { ABILITY_GROUP_NAME } from '../src/core/abilities.ts';
@@ -718,7 +719,7 @@ function traitsOf(u: UnitTypeDef): string {
 function terrainName(id: string): string {
   // 手册自己那张表只有"能建在上面"的地形，`shallow`（浅滩）这类不在里面——
   // 于是寒水镜的产地会印出英文 id。兜底问一次核心的地形名表。
-  return TERRAIN_TABLE.find((t) => t.id === id)?.name ?? CONFIG.terrainName[id as Terrain] ?? id;
+  return TERRAIN_TABLE.find((t) => t.id === id)?.name ?? terrainNameOf(id as Terrain) ?? id;
 }
 
 /**

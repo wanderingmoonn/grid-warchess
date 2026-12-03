@@ -17,6 +17,13 @@
 
 import { passable } from './config.ts';
 import { EXPANSIONS, expansionById } from './expansions.ts';
+import { clampTerrainsForBoard, coreTerrainView } from './terrain-defs.ts';
+// 等高线地貌、地形配方、补山脚：2026-12-03 从「地形高差」扩展并进本体
+import {
+  HEIGHT_MAP_TERRAIN,
+  MAP_STYLES_CONTOUR,
+  softenPeaks,
+} from './height-terrain.ts';
 import type { MapStyle, MatchConfig, Terrain } from './types.ts';
 
 // 地貌风格的联合类型只有一个来源（types.ts），这里只是转出去，
@@ -96,6 +103,14 @@ const BASE_STYLE_IDS: Array<Exclude<MapStyle, 'random'>> = MAP_STYLES.map((o) =>
 );
 
 /**
+ * 等高线地貌的 id（2026-12-03 从「地形高差」并进本体）。
+ *
+ * 双人图的随机袋给它们加倍（它们更"有地势"），多人图**不进随机袋**——
+ * 那几套生成器是按"两家 + 点对称"写的，四家图上不保证对称。
+ */
+const CONTOUR_STYLE_IDS: ReadonlySet<string> = new Set(MAP_STYLES_CONTOUR.map((o) => o.id));
+
+/**
  * "随机"到底随机到什么：从地貌池里按权重抽一种。
  *
  * **双人和三人四人共用这一份**——这本该是一开始就做成的事。
@@ -148,13 +163,17 @@ export function resolveMapStyle(
 }
 
 /**
- * 这一局能选的地貌：本体五种 + 已启用扩展自带的地貌。
+ * 这一局能选的地貌：本体地貌 + 已启用扩展自带的地貌。
  *
- * 地貌是跟着扩展走的，不是引擎常量：勾了「地形高差」才有高原/峡谷/火山群/沼泽，
- * 没勾就看不见（也不该在随机袋里被抽到）。
+ * 2026-12-03：「地形高差」的六种等高线地貌（高原/峡谷/沼泽/群岛/大川）并进本体，
+ * 现在是**常驻**的——它们不再是"开了某个包才出现"的选项。
+ * 别的扩展（以后可能有的）仍然按 `mapStyles` 各自带、各自开关。
  */
 export function mapStylesFor(expansionIds: readonly string[] = []): MapStyleOption[] {
-  const out: MapStyleOption[] = [...MAP_STYLES];
+  const out: MapStyleOption[] = [
+    ...MAP_STYLES,
+    ...MAP_STYLES_CONTOUR.map((st) => ({ ...st, id: st.id as MapStyle })),
+  ];
   for (const id of expansionIds) {
     for (const st of expansionById(id)?.mapStyles ?? []) {
       if (out.some((o) => o.id === st.id)) continue;
@@ -233,33 +252,19 @@ export interface MapLayout {
   fordless: boolean;
 }
 
-const CHAR: Record<Terrain, string> = {
-  shadow: 's',
-  plain: '.',
-  forest: 'f',
-  hill: 'h',
-  water: '~',
-  mountain: '^',
-  bridge: '=', // 生成器不画桥，这里只是为了类型完整
-  city: '.',
-  // 新地形各用一个不冲突的字符：行字符串按字符还原成地块，所以不能复用
-  plateau: 'P',
-  valley: 'v',
-  marsh: 'w',
-  dune: 'd',
-  // 月球地形：生成器不画，只有月球图用；留字符是为了调试转储
-  regolith: 'r',
-  crater: 'c',
-  shallow: 's', // 浅滩：陆军能踩过去的"水"
-  // 生成器自己**不画**深水：它是「海战」扩展在 afterTerrain 里把
-  // 离岸 2 格以上的 water 改写的。这里留字符只是为了类型完整 + 调试转储够用。
-  deep: 'D',
-  // 空间站专用：生成器不画，留字符只为类型完整与调试转储
-  void: '#',
-  deck: '_',
-  wreck: '%',
-};
-
+/**
+ * 地形 → 地图文本字符（2026-12-03：不再是手写的全量表）。
+ *
+ * 数字和字符现在都在 `core/terrain-defs.ts` 的一条记录里；
+ * 这张表是从那里派生的，`terrainFromChar` / `terrainCharOf` / `TERRAIN_CHARS`
+ * 全都还认它，行为逐字不变。
+ *
+ * 三条特殊之处（原来是注释，现在写在这里免得丢）：
+ *   · `city` 和 `plain` 共用 `.`——格子是不是城由 cityId 决定，字符只管地貌；
+ *   · `bridge` 生成器不画，留字符只为类型完整；
+ *   · `void` / `deck` / `wreck` 只有空间站图会用，留字符为了调试转储。
+ */
+const CHAR: Record<Terrain, string> = coreTerrainView('char');
 /**
  * 字符 → 地形。**只有这一份**。
  *
@@ -950,6 +955,12 @@ function finalizeGeneratedTerrain(c: Ctx, keepAroundCity?: ReadonlySet<number>):
   const grid = terrainGrid(c);
   // 按生成出来的地形清理，避免依赖某种地形来自哪个已选扩展。
   for (const expansion of EXPANSIONS) expansion.mapTerrain?.finalize?.(grid, keepAroundCity);
+  /*
+   * 2026-12-03：地形高差的地形配方本来挂在一个扩展的 `mapTerrain` 上，
+   * 并进本体后直接在这里跑。它原来也是"按生成出来的地形"干活
+   * （把谷地和贴水洼地分开），不需要知道是谁的地貌。
+   */
+  HEIGHT_MAP_TERRAIN.finalize?.(grid, keepAroundCity);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2075,11 +2086,19 @@ export function generateLayout(
   } else {
     // 本体五种地貌的配方。扩展地貌走上面那条路，不会进到这里。
     const selectedIds = opts.expansions ?? [];
+    /*
+     * 本体地貌的"撒点配方"。
+     *
+     * 台地和沙丘原来在「地形高差」扩展的 `mapTerrain.blobs` 里，靠"勾了那个包"
+     * 才撒 2% / 1.5%；2026-12-03 并进本体，变成**永远撒**。
+     */
     const additions = EXPANSIONS.filter((e) => e.mapTerrain && selectedIds.includes(e.id));
     const ratio: Array<{ t: Terrain; r: number }> = [
       { t: 'forest', r: style === 'open' ? 0.06 : 0.11 },
       { t: 'hill', r: style === 'ridge' ? 0.13 : style === 'open' ? 0.05 : 0.08 },
       { t: 'mountain', r: style === 'open' ? 0 : 0.03 },
+      { t: 'plateau', r: 0.02 },
+      { t: 'dune', r: 0.015 },
       ...additions.flatMap((e) => e.mapTerrain?.blobs ?? []),
     ];
     for (const { t, r } of ratio) {
@@ -2104,6 +2123,8 @@ export function generateLayout(
     }
     const grid = terrainGrid(c);
     for (const expansion of additions) expansion.mapTerrain?.afterEnrichment?.(grid, rngTerrain, blocked);
+    /* 2026-12-03：高差扩展的"撒湿地"并进本体，排在扩展之后（当年它就是这么排的）。 */
+    HEIGHT_MAP_TERRAIN.afterEnrichment?.(grid, rngTerrain, blocked);
   }
 
 /**
@@ -2206,11 +2227,18 @@ function consolidateMountains(
    * （实测 open/31 从 11 格台地变成 0，等高线与"高地变多"两条用例直接红）。
    * 扩展地貌本来就只有 1 个碎片/8 局，不需要这道清理。
    */
-  // 有没有扩展要在地形生成之后接手（`afterTerrain`，高差扩展就走这条）——
+  // 有没有扩展要在地形生成之后接手（`afterTerrain`）——
   // 那种地图的形状该由扩展自己负责，别在这儿削它的峰。
   const ownedByExpansion = (opts.expansions ?? []).some(
     (id) => !!expansionById(id)?.afterTerrain,
   );
+  /*
+   * 2026-12-03：「地形高差」并进本体，它当年在这道闸上留的那份"别削峰"豁免
+   * 也跟着变成**永远生效**。理由原样成立：
+   *   高差是"先按高度铺高原、再给山补山脚台地"，峰体小是它的正常形态；
+   *   一刀切掉 1~2 格的峰，山脚那圈台地就没有依托，整张图会连一格台地都不剩
+   *   （实测 open/31 从 11 格台地变成 0）。
+   */
   if (!build && !ownedByExpansion) consolidateMountains(c, rngTerrain, {
     minSize: ridgeStyle ? 2 : 3,
     // 只删碎片、不加厚：加厚会把"删掉的那些"又长回来，总数反而翻倍
@@ -2360,6 +2388,24 @@ function consolidateMountains(
   for (const id of opts.expansions ?? []) {
     expansionById(id)?.afterTerrain?.(c.g, c.w, c.h, keepAroundCity);
   }
+  /*
+   * 2026-12-03 步 5：**地球只长地球的地形**。
+   *
+   * 生成器一直"约定"不画月壤，但约定是脆的：以后给火星抄月球生成器时
+   * 漏改一句，地球上就会冒出一格月壤，而它在地球上根本解释不通
+   * （高度、气候都没定义）。这里统一过一道筛子——不管地形从哪来。
+   *
+   * 放在扩展的 afterTerrain 之后、补山脚之前：先把不该有的清掉，
+   * 免得补山脚去"托"一座地球上不存在的山。
+   */
+  clampTerrainsForBoard(c.g, ['earth']);
+  /* 2026-12-03：地形高差的"补山脚"并进本体 —— 每张图长完都补一遍。
+   * 它排在扩展的 afterTerrain 之后，和当年它在注册表里的位置一致。 */
+  softenPeaks(c.g, c.w, c.h, keepAroundCity);
+  /* 补山脚**不是**"对称进、对称出"：它按 4 邻 BFS 从山心往外算距离，
+   * 而 BFS 的方向顺序（右左下上）本身不对称——镜像图上两边可能得到不同的
+   * 结果（实测 16×16 有 107 格对不上）。所以补完立刻再镜像一次。 */
+  symmetrize();
   // 收尾会改地形，而镜像是在这之前做完的。现在这道收尾是"对称进、对称出"
   // （只看地形、不看 rng），所以这一步其实是空转；留着是因为它很便宜，
   // 而下一个写 afterTerrain 的人未必守这条——一处不对称，整张镜像图就废了。
@@ -2485,14 +2531,31 @@ export function generateMultiLayout(
    * （只原样写进返回值的 label 里）——也就是说多人图根本没有地貌这回事，
    * 顶栏写着"横河"，画出来的还是那套随机团块。
    *
-   * 池子 = 本体四种 + 本局扩展带来的地貌，和双人**完全同一份**
-   * （`mapStylesFor(opts.expansions)`）。扩展那几套生成器是给"两家 + 点对称"写的，
-   * 多家图的套法见下面 `extBuild` 那段——借一份虚拟的 A/B 分区让它跑起来。
+   * 池子 = 本体地貌（2026-12-03 起含六种等高线地貌）+ 本局扩展带来的地貌，
+   * 和双人**完全同一份**（`mapStylesFor(opts.expansions)`）。
    */
   const styles = mapStylesFor(opts.expansions ?? [])
     .map((o) => o.id)
     .filter((id): id is Exclude<MapStyle, 'random'> => id !== 'random');
-  const style = resolveMapStyle(opts.style, styles, makeRng(seed * 2654435761 + size * 7919 + 11));
+  const picked = resolveMapStyle(opts.style, styles, makeRng(seed * 2654435761 + size * 7919 + 11));
+  /*
+   * 2026-12-03：等高线地貌**不进多人图的随机袋**。
+   *
+   * 那几套生成器是给"两家 + 点对称"写的（靠 A/B 两区交替），套到三家四家图上
+   * 只剩下面 `zoneOf2` 那份"虚拟 A/B 分区"，画出来**不保证逐格对称**
+   * （实测四人 16×16 seed 4242 用沼泽地貌有 107 格对不上）。
+   * 多人局要的是"四家吃一样的图"，宁可少一种地貌，也不能给一家多一座山。
+   *
+   * 玩家**显式点名**要它时照旧画（`resolveMapStyle` 会保留），只是随机不再抽到。
+   */
+  const style =
+    CONTOUR_STYLE_IDS.has(picked) && opts.style !== picked
+      ? resolveMapStyle(
+          'random',
+          styles.filter((id) => !CONTOUR_STYLE_IDS.has(id)),
+          makeRng(seed * 2654435761 + size * 7919 + 11),
+        )
+      : picked;
   const rng = makeRng(seed ^ (n * 7919));
   const c: Ctx = { w, h, g: new Array(w * h).fill('plain'), citySize };
   /**

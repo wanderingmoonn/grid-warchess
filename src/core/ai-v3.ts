@@ -1,4 +1,5 @@
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
+import { terrainDefOf } from './terrain-defs.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
 /**
@@ -4238,7 +4239,7 @@ function blockadeCount(s: GameState, at: { x: number; y: number }, owner: Player
 /**
  * 这块地**对这个兵**值多少护甲。
  *
- * 和以前那句 `CONFIG.terrainDef[terrain] * k` 的区别是主语：
+ * 和以前那句 `封地防御 × k` 的区别是主语：
  * 老写法问的是"丘陵值多少"，新写法问的是"树人站丘陵值多少"。
  * 后者 = 地形本身的掩体 + 这个兵种自己的地形加成（林地之主 +3）。
  *
@@ -4247,7 +4248,7 @@ function blockadeCount(s: GameState, at: { x: number; y: number }, owner: Player
  */
 function tileDefenseValue(def: UnitTypeDef, terrain: Terrain): number {
   if (airLayer(def)) return 0;
-  return (CONFIG.terrainDef[terrain] ?? 0) + (terrainArmorOf(def).get(terrain) ?? 0);
+  return terrainDefOf(terrain) + (terrainArmorOf(def).get(terrain) ?? 0);
 }
 
 /**

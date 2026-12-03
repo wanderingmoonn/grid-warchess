@@ -407,7 +407,7 @@ export function boardAngleFixture(size: 16 | 32, scene: BoardAngleScene = 'all')
     fixedMap: map,
     size: mapW,
     startEra: 2,
-    expansionIds: scene === 'elevation' ? ['height-terrain'] : [],
+    expansionIds: [],
   }, 20261123, {});
   match.fog = false;
   if (scene === 'elevation' || scene === 'militiaStyles') {

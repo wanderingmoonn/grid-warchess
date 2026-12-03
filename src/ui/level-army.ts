@@ -15,7 +15,8 @@
  * 但会先被 lint 警告一句（那是故意的设计，不是错误）。
  */
 
-import { CONFIG, ERAS, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { ERAS, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { terrainNameOf } from '../core/terrain-defs.ts';
 import { unitStatLine } from '../core/info.ts';
 import { loadCustomUnits } from '../core/customUnits.ts';
 import { standState } from '../core/level-lint.ts';
@@ -92,7 +93,7 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
     if (x < 0 || y < 0 || x >= w || y >= h) return '超出棋盘';
     const t = terrainFromChar(rows[y]?.[x] ?? '.');
     const state = standState(catalog[type], t);
-    if (state === 'bad') return `${CONFIG.terrainName[t]}上站不住`;
+    if (state === 'bad') return `${terrainNameOf(t)}上站不住`;
     const city = cityAt(x, y);
     if (city && city.seat !== editing) return `那是${SEAT_NAME[city.seat] ?? city.seat}的城`;
     const other = unitOnCell(x, y);

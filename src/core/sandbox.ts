@@ -14,9 +14,10 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import { terrainNameOf } from './terrain-defs.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } from './bridges.ts';
-import { CONFIG } from './config.ts';
+
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
 import { canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
@@ -63,7 +64,7 @@ export function placeUnit(
   if (def.buildOn) {
     if (bridgeAt(tile)) return { ok: false, reason: '这里已经有桥面了' };
     if (!def.buildOn.includes(tile.terrain)) {
-      const names = def.buildOn.map((t) => CONFIG.terrainName[t]).join('、');
+      const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
       return { ok: false, reason: `${def.name} 只能建在${names}上` };
     }
     if (s.units.some((u) => boardIdOf(u) === board && u.x === x && u.y === y)) {
@@ -437,6 +438,7 @@ export function clearUnits(s: GameState, owner: PlayerId): SandboxResult {
  * 想改那儿的地形，先拿橡皮把城擦掉（擦完那几格会退回平原）。
  *
  * 扩展新引入的地形**不在这里**：它们跟着扩展开关走，见 paintTerrainsFor。
+ * （地形高差那 5 种 2026-12-03 并进本体，已经算本体地形了。）
  */
 export const PAINT_TERRAINS: readonly Terrain[] = [
   'plain',
@@ -445,14 +447,20 @@ export const PAINT_TERRAINS: readonly Terrain[] = [
   'water',
   'mountain',
   'bridge',
+  // 2026-12-03：「地形高差」并进本体，这 5 种从"扩展地形"升级成本体地形
+  'plateau',
+  'valley',
+  'marsh',
+  'dune',
+  'shallow',
 ];
 
 /**
- * 这一局上帝模式能刷的地形：本体六种 + 已启用扩展新引入的地形。
+ * 这一局上帝模式能刷的地形：本体清单 + 已启用扩展新引入的地形。
  *
- * 为什么要问扩展而不是直接列全：没开「地形高差」的局里刷一块台地，
- * 得到的是一格"规则不认识、也不知道多高"的地形——玩家摆出来的是个空壳。
- * 画笔该跟规则同一份名单。
+ * 为什么要问扩展而不是直接列全：没开「太空时代」的局里刷一块月壤，
+ * 得到的是一格"规则不认识"的地形——玩家摆出来的是个空壳。画笔该跟规则同一份名单。
+ * （用户 2026-12-03：**能刷的都刷得出来，越自由越好**；地图生成侧的限制是另一回事。）
  */
 export function paintTerrainsFor(s: GameState): readonly Terrain[] {
   const out: Terrain[] = [...PAINT_TERRAINS];
@@ -510,7 +518,7 @@ export function paintTerrain(
    * （玩家连点同一种会觉得"点了没反应"）。
    */
   if (tile.terrain === terrain) {
-    return { ok: false, reason: `这一格已经是${CONFIG.terrainName[terrain]}了` };
+    return { ok: false, reason: `这一格已经是${terrainNameOf(terrain)}了` };
   }
 
   const next = clone(s);

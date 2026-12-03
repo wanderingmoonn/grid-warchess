@@ -182,7 +182,7 @@ function buildBoardState(): GameState {
       fixedMap: map,
       size: mapW,
       startEra: cityEra,
-      expansionIds: currentEra === 5 ? ['height-terrain', 'pack-contemporary', 'fantasy'] : ['height-terrain', 'fantasy'],
+      expansionIds: currentEra === 5 ? ['pack-contemporary', 'fantasy'] : ['fantasy'],
     },
     20261202,
     {},

@@ -83,12 +83,13 @@ export const DEFAULT_CONFIG: MatchConfig = {
   // 补完之后落到 60.0% / 50.9%。这是目前唯一一个真正把先手优势压下来的规则
   // （+5%/+20% 起始金、削首回合收入那几条都试过，只有它稳）。
   /*
-   * 2026-11-24：地形高差并进本体 —— 新对局默认就带它。
+   * 2026-11-24：地形高差并进本体。
    *
-   * 不放进 `enabledExpansionIds` 里硬塞（那样会连带改掉血战/奇想/海军的
-   * 判定），只在默认配置里写一份；老存档由 save 的迁移补上。
+   * 2026-12-03 彻底删掉了那个包（`height-terrain` 现在只是老存档里的一个别名，
+   * 读到就丢），所以这里**不再列它**——高度、爬坡、俯射、六种等高线地貌
+   * 全部无条件生效。
    */
-  expansionIds: ['bloodbath', 'turn-order-comp', 'height-terrain'],
+  expansionIds: ['bloodbath', 'turn-order-comp'],
   enabledUnits: Object.keys(UNIT_TYPES),
 };
 

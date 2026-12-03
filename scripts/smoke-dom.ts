@@ -15,6 +15,7 @@
  */
 
 import { build } from 'esbuild';
+import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { JSDOM } from 'jsdom';
 import assert from 'node:assert/strict';
 import { readAppCss } from './lib/read-app-css.ts';
@@ -49,7 +50,7 @@ import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/
 import { settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
-import { CONFIG } from '../src/core/config.ts';
+
 import { openTitle } from '../src/ui/title-screen.ts';
 import { MATCH_KEY, readMatchRecord } from '../src/storage/match-record.ts';
 import {
@@ -519,8 +520,8 @@ check('虚空与甲板：地形表齐了，选点型技能不依赖高亮', () =
    */
   assert.equal(TERRAIN_INFO.void.name, '虚空');
   assert.equal(TERRAIN_INFO.deck.name, '甲板');
-  assert.ok(CONFIG.terrainCost.void >= 99, '虚空不可通行');
-  assert.equal(CONFIG.terrainCost.deck, 1, '甲板正常走');
+  assert.ok(terrainCostOf('void') >= 99, '虚空不可通行');
+  assert.equal(terrainCostOf('deck'), 1, '甲板正常走');
 
   assert.equal(
     skillTargetPicked({ targeting: 'point', onSelf: false, aimTiles: [], cell: 7 }),

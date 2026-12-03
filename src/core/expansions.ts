@@ -19,6 +19,7 @@ import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
+import type { TerrainDef } from './terrain-defs.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -41,7 +42,11 @@ import { FANTASY } from './fantasy-packs.ts';
 import { CITY_WORKS } from './city-works.ts';
 import { SEASONS } from './seasons/index.ts';
 import { SPACE_AGE } from './space/space-age.ts';
-import { HEIGHT_TERRAIN } from './height-terrain.ts';
+/*
+ * 「地形高差」2026-12-03 并进本体，**不再是扩展包**：
+ * 高度表、爬坡、俯射、地形视野都在 `height-terrain.ts`，由 rules.ts 直接读；
+ * 六种等高线地貌也进了本体地图生成器。这里不再 import 任何东西。
+ */
 import { BLACKOUT } from './blackout.ts';
 import { LAST_STAND } from './last-stand.ts';
 export { LAST_STAND_BONUS } from './last-stand.ts';
@@ -1236,6 +1241,19 @@ export interface Expansion {
    * 所以老存档、老对局不会被新地形污染。
    */
   terrains?: readonly Terrain[];
+  /**
+   * 这个扩展带来的地形的**完整定义**（2026-12-03 步 7）。
+   *
+   * `terrains` 原来只写一个名字，定义（通行、防御、高度、视野、字符、说明）
+   * 却躺在核心的 `terrain-defs.ts` 里——"扩展引入的地形"和"核心认识的地形"
+   * 是同一件事，那正是扩展污染核心。现在定义跟着扩展走：
+   *   · 勾了它，`terrainTableFor()` 把这几条并进这一局的地形表；
+   *   · 没勾，核心连这几个名字都不认识（读存档时按虚空兜底 + 警告）。
+   *
+   * 两个字段并存：`terrains` 仍然是"名字清单"（画笔、地图生成器读它），
+   * `terrainDefs` 是"定义"。只写名字不写定义会被测试拦下来。
+   */
+  terrainDefs?: readonly TerrainDef[];
   mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。
@@ -1693,9 +1711,14 @@ export const EXPANSIONS: Expansion[] = [
     },
   },
   LAST_STAND,
-  // 地形高差：给地形加"高度"，并让高差影响射程与机动。
-  // 放在兵种包之前，因为它只动地形规则，不动兵种表。
-  HEIGHT_TERRAIN,
+  /*
+   * 「地形高差」不在这一列里了（2026-12-03 并进本体）。
+   *
+   * 以前它排在这里、靠 `hooks` 把高度和爬坡挂上来；现在这些是本体规则，
+   * rules.ts 直接读 `height-terrain.ts` 的表，不需要任何包把它"装"上去。
+   * 老存档 / 老分享链接里的 `height-terrain` 由 setup 的归一化静默丢掉，
+   * 不会再被当成"未知扩展"报错，也不会再把地形关掉。
+   */
   // 「时代军备」：五个时代各一组兵 + 第六代的 15 个专精兵，一个包
   // （2026-11-04 由 pack-antiquity…pack-modern 五包 + pack-contemporary-war 合并）。
   // 第六代那批靠兵种级 requiresPack 门控，不开「信息化」不进场。
@@ -1772,6 +1795,14 @@ const MERGED_INTO: Readonly<Record<string, string>> = {
   // 2026-12-02：「太空战争」整个并进「太空时代」。
   // 老存档里存的是 space-war，不迁移的话那一局的兵种表会少掉整个空间站。
   'space-war': 'space-age',
+  /*
+   * 2026-12-03：「地形高差」并进本体，**没有去处**（不是并进别的包，是并进引擎）。
+   * 老存档、老分享链接、老回放里这个 id 要**静默丢掉**：
+   * 留着它会让 `activeExpansions` 找不到对应的包，而那些对局本来也不该因为它
+   * 消失而失去地形高差——那套规则现在已经无条件生效了。
+   * 注意值的空串是"删掉"，见 `normalizeExpansionIds`。
+   */
+  'height-terrain': '',
 };
 
 /**
@@ -1784,6 +1815,7 @@ export function normalizeExpansionIds(ids: readonly string[]): string[] {
   const out: string[] = [];
   for (const id of ids) {
     const next = MERGED_INTO[id] ?? id;
+    if (!next) continue; // 并进引擎、没有去处（如 height-terrain）：静默丢掉
     if (!out.includes(next)) out.push(next);
   }
   return out;

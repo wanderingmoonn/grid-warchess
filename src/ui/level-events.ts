@@ -15,7 +15,8 @@
  *   2. **区域和落点在地图上点**，不让人手写 x0/y0/x1/y1。
  */
 
-import { CONFIG, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { terrainNameOf } from '../core/terrain-defs.ts';
 import { standState } from '../core/level-lint.ts';
 import {
   LEVEL_TERRAINS,
@@ -594,7 +595,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         把 <button class="btn btn-sm" data-pick-do-zone="${key}">${esc(zoneText(act.zone))}</button>
         改成
         <select class="level-mini-select" data-terr-to="${key}">${LEVEL_TERRAINS.map(
-          (t) => `<option value="${t}" ${act.to === t ? 'selected' : ''}>${esc(CONFIG.terrainName[t] ?? t)}</option>`,
+          (t) => `<option value="${t}" ${act.to === t ? 'selected' : ''}>${esc(terrainNameOf(t))}</option>`,
         ).join('')}</select>
         <span class="field-hint">（城和桥改不了；改成<b>深水</b>会把桥冲垮）</span>
       </span>`;
@@ -680,7 +681,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           }
         }
         chips.push(`改地形 ${cells} 格`);
-        details.push(`改成${CONFIG.terrainName[act.to] ?? act.to}`);
+        details.push(`改成${terrainNameOf(act.to)}`);
       }
     }
     return { chips, detail: details.join(' · ') };
@@ -916,7 +917,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
               // 站不住会"就近找位"（引擎的规定），所以只提醒，不当成不能存
               const st = standState(catalog[u.type], terrainAt(grid, u.x, u.y));
               if (st === 'bad') {
-                out.push(`${at}：(${u.x},${u.y}) 是${CONFIG.terrainName[terrainAt(grid, u.x, u.y)]}，这个兵种站不住，会被挤到旁边`);
+                out.push(`${at}：(${u.x},${u.y}) 是${terrainNameOf(terrainAt(grid, u.x, u.y))}，这个兵种站不住，会被挤到旁边`);
               }
             }
           }

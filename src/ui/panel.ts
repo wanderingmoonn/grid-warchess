@@ -1,4 +1,5 @@
 import { earthW, earthH, earthTiles } from '../core/query.ts';
+import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
 /**
  * 侧栏面板。
@@ -1499,12 +1500,12 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                const tag =
                  (b.bridges
                    // 桥的落点从数据里读（水域 / 沼泽），别在界面上另写一句"水上"
-                   ? `架在${(b.buildOn ?? ['water']).map((t) => CONFIG.terrainName[t]).join('/')}上 · 双向通行`
+                   ? `架在${(b.buildOn ?? ['water']).map((t) => terrainNameOf(t)).join('/')}上 · 双向通行`
                    : isProducer(b)
                      ? `能产兵${produceEveryTurns(b) > 1 ? `（${produceEveryTurns(b)} 回合一批）` : ''} · ${(
                          b.buildOn ?? []
                        )
-                         .map((t) => CONFIG.terrainName[t])
+                         .map((t) => terrainNameOf(t))
                          .join('/')}`
                      : b.autoAttack
                        ? `反应射击 ${b.range} 格`
@@ -2057,7 +2058,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     if (def.incomeByTerrain) {
       const best = Object.entries(def.incomeByTerrain).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0];
       if (best) {
-        extra = ` · ${CONFIG.terrainName[best[0] as keyof typeof CONFIG.terrainName]} +${best[1]}`;
+        extra = ` · ${terrainNameOf(best[0] as string)} +${best[1]}`;
       }
     } else if (def.income) {
       extra = ` · +${def.income} 金`;
@@ -3038,7 +3039,10 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   return true;
 }
 
-export const TERRAIN_NAMES = CONFIG.terrainName;
+/** 地形中文名表（给需要整张表的界面用）：仍然从 `terrain-defs.ts` 派生 */
+export const TERRAIN_NAMES: Record<string, string> = Object.fromEntries(
+  Object.values(TERRAIN_DEFS).map((d) => [d.id, d.name]),
+);
 
 
 /**
