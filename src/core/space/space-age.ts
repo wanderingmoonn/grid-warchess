@@ -132,8 +132,9 @@ import {
   settlementRazed,
 } from './settlement.ts';
 import { PLAYER_ORDER } from '../types.ts';
-import type { GameState } from '../types.ts';
-import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
+import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
+import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
+import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, ORBITAL_TROOPER, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
 import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
 
@@ -179,6 +180,18 @@ function teachBuilders(state: { unitTypes: Record<string, { category: string; er
       if (!def.builds.includes(silo.id)) def.builds.push(silo.id);
     }
   }
+}
+
+/**
+ * 给一个兵种补挂技能。
+ *
+ * 为什么需要这个：技能定义（`orbital-drop.ts`）要 import `rules.ts`，
+ * 而兵种表（`astronaut.ts`）被 `space-age.ts` import，`space-age.ts` 又被
+ * `expansions.ts` import——兵种表直接 import 技能会绕成环。
+ * 在扩展组装这一步补，就落在环外面了。
+ */
+function withSkills(def: UnitTypeDef, skills: SkillDef[]): UnitTypeDef {
+  return { ...def, skills: [...(def.skills ?? []), ...skills] };
 }
 
 export const SPACE_AGE: Expansion = {
@@ -394,6 +407,7 @@ export const SPACE_AGE: Expansion = {
    * 「只想要月球、不想要星图」这种局面。
    */
   units: [
+    /* 空降技能在这里补上（兵种表那边不能 import 技能定义，见 astronaut.ts 的说明） */
     ROCKET_SILO,
     SILO_LIGHT,
     SILO_HEAVY,
@@ -401,6 +415,7 @@ export const SPACE_AGE: Expansion = {
     ASTRONAUT,
     SPACE_ENGINEER,
     SPACE_TROOPER,
+    withSkills(ORBITAL_TROOPER, [ORBITAL_DROP_SKILL]),
     ...ALL_MISSILES,
     MISSILE_SILO,
     // 月球定居点（建造阶段是建筑，落成后变成一座城，见 settlement.ts）

@@ -39,7 +39,7 @@ import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { paintTerrain, paintTerrainsFor, placeUnit, removeAt } from '../../../src/core/sandbox.ts';
-import { SPACE_ENGINEER_ID, SPACE_TROOPER_ID } from '../../../src/core/space/astronaut.ts';
+import { ORBITAL_TROOPER_ID, SPACE_ENGINEER_ID, SPACE_TROOPER_ID } from '../../../src/core/space/astronaut.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
@@ -2592,6 +2592,85 @@ test('导弹类：活过寿命也自毁（也会炸）', () => {
     false,
     '到寿就自毁',
   );
+});
+
+test('轨道空降：只落全队看得见的空地，能落城市/水面/已占格一律不亮', () => {
+  /*
+   * 这条钉三件事，任何一件错了玩法就崩：
+   *   ① 落点图是**脚下那颗星球**，不是站自己那张图；
+   *   ② 不可落的四类格真的不亮、点了也真失败（两处口径必须一致）；
+   *   ③ 落地后 `moved` / `acted` 不被清——用户定的"落地能打也能移动"。
+   */
+  const st = openStation();
+  const board = boardIdOf(st.core);
+  let cur = st.state;
+  cur.units = cur.units.filter((u) => boardIdOf(u) !== EARTH || u.type === SILO_ID);
+  const core = cur.units.find((u) => u.id === st.core.id)!;
+
+  // 站上放一个空降师（真实现场是从舱口过去，这里直接摆上去）
+  const trooper = putOnBoard(cur, board, 'A', ORBITAL_TROOPER_ID, 2, 2);
+  // `putOnBoard` 的默认是"刚生成、这回合啥也干不了"；空降要验的是落地后的行动权
+  trooper.moved = false;
+  trooper.acted = false;
+  const skill = heroSkillsOf(cur, trooper).find((k) => k.def.id === 'orbital-drop');
+  assert.ok(skill, '空降师该有「轨道空降」');
+  assert.equal(skill!.def.cooldown, 2, '冷却两个自己的回合');
+
+  // ① 选点声明的是脚下的地球
+  const decl = SKILL_TARGET_CELLS['orbital-drop']!({ state: cur, board, self: trooper, skill: skill!.def }, abilityApi);
+  assert.equal(Array.isArray(decl), false, '要声明目标图');
+  assert.equal((decl as { board?: string }).board, EARTH, '目标图是脚下的地球');
+  const cells = (decl as { cells: Array<{ x: number; y: number }> }).cells;
+  assert.ok(cells.length > 0, '该有可落点');
+
+  // ② 不可落的格不在列表里
+  const seen = visibleTilesOn(cur, 'A', EARTH);
+  for (const c of cells) {
+    assert.ok(seen.has(idx(cur, c.x, c.y)), `高亮的格必须看得见（${c.x},${c.y}）`);
+    assert.ok(!cur.tiles![idx(cur, c.x, c.y)]?.cityId, '不能高亮城市格');
+  }
+
+  // 水面：找一格水深，确认它没被高亮（陆军站不住）
+  const deepIdx = cur.tiles!.findIndex((t) => t.terrain === 'water' || t.terrain === 'deep');
+  if (deepIdx >= 0) {
+    const dx = deepIdx % cur.w;
+    const dy = Math.floor(deepIdx / cur.w);
+    assert.equal(cells.some((c) => c.x === dx && c.y === dy), false, '水面不该高亮');
+  }
+
+  /*
+   * 点一个不在可落列表里的格：要失败。
+   * 挑一张"高亮列表里没有、但图内存在"的格——不依赖具体是哪一类拒绝理由，
+   * 只要求"没亮就不能落"这一条成立。
+   */
+  const lit = new Set(cells.map((c) => idx(cur, c.x, c.y)));
+  let unlit: { x: number; y: number } | null = null;
+  for (let y = 0; y < cur.h && !unlit; y += 1) {
+    for (let x = 0; x < cur.w; x += 1) {
+      if (lit.has(idx(cur, x, y))) continue;
+      if (!seen.has(idx(cur, x, y)) || cur.tiles![idx(cur, x, y)]?.cityId) { unlit = { x, y }; break; }
+    }
+  }
+  assert.ok(unlit, '该能找到一格没高亮的（雾里或城里）');
+  const bad = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: trooper.id, skillId: 'orbital-drop',
+    targetX: unlit!.x, targetY: unlit!.y, targetBoard: EARTH,
+  });
+  assert.equal(bad.ok, false, '没高亮的格不能空降');
+
+  // ③ 落一格合法点，检查位置与行动权
+  const dest = cells[0]!;
+  const cast = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: trooper.id, skillId: 'orbital-drop',
+    targetX: dest.x, targetY: dest.y, targetBoard: EARTH,
+  });
+  assert.ok(cast.ok, cast.ok ? '' : cast.reason);
+  const landed = cast.state.units.find((u) => u.id === trooper.id)!;
+  assert.equal(landed.board, EARTH, '人要真的到地球上');
+  assert.equal(landed.x, dest.x);
+  assert.equal(landed.y, dest.y);
+  assert.ok(!landed.moved, '落地当回合能走');
+  assert.ok(!landed.acted, '落地当回合能打');
 });
 
 test('太空步：能走进虚空（一步 1 点），没有这条能力的兵一步都进不去', () => {

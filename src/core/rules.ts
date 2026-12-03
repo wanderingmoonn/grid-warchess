@@ -145,6 +145,7 @@ import type {
 } from './types.ts';
 import { seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
+import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
@@ -9061,3 +9062,22 @@ function pickUpAt(s: GameState, unit: Unit): void {
   }
   s.drops = left;
 }
+
+/*
+ * 给太空包的几个技能注入规则层的查询。
+ *
+ * ── 为什么要在**这里**装 ──────────────────────────────────
+ *
+ * `space/orbital-drop.ts` 需要 `visibleTilesOn`（视野）。直接从那个文件
+ * `import { visibleTilesOn } from '../rules.ts'` 会形成
+ * `rules → expansions → space-age → orbital-drop → rules` 的**静态环**，
+ * 于是 `mark-registry.ts` 在环里读到 `EXPANSIONS` 时报
+ * `Cannot access 'EXPANSIONS' before initialization`（2026-12-03 踩过，
+ * 当时规则书直接生成不出来）。
+ *
+ * 本文件处在环的末端：模块顶层跑完时一切都已就绪。在这里把函数**传进去**，
+ * 那个文件就只需要拿到一个变量，不再 import 本文件。
+ *
+ * 函数声明会提升，所以放在文件末尾也拿得到 `visibleTilesOn`。
+ */
+installOrbitalDrop({ visibleTilesOn });

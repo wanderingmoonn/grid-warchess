@@ -35,7 +35,7 @@ import { tileAtOn } from '../query.ts';
 import { footprintOf } from '../query.ts';
 import { passable } from '../config.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells } from '../skill-hooks.ts';
-import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, starmapOf } from './starmap.ts';
+import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, stationSurfaceBoard, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
 import { SPACE_HAZARD } from './space-hazard.ts';
 import { ASTRONAUT_ID } from './astronaut.ts';
@@ -642,30 +642,13 @@ registerHazardExempt((s, unit, h) => {
  * 航行：装了推进器，空间站就是飞船
  * ======================================================================== */
 
+/** 站脚下那颗星球（实现在 `starmap.ts`，避开循环依赖，见那里的说明） */
+export { stationSurfaceBoard };
+
 /** 这支兵所在的站记录（不在站上返回 undefined） */
 export function stationOf(s: GameState, u: Unit): StarStation | undefined {
   const board = boardIdOf(u);
   return starmapOf(s)?.stations.find((st) => st.board === board);
-}
-
-/**
- * 这座站**下方那颗星球**的棋盘 id（站不在任何星球轨道上 → null）。
- *
- * 这是"跨图选点"最常用的那句查询：遥感观测、轨道炮击、轨道空降、回轨道
- * 都是"站在轨道上，要选脚下那颗星球的格子"。
- *
- * 以前这段在 `station-observe` 里手写过一遍（`stationOf` → `nodeById` → `.board`），
- * 每加一个跨图技能就要再抄一遍；抄漏了 `nodeById` 就会退回"施法者那张图"，
- * 表现是**选点落在空间站自己那 5×5 上，而不是星球表面**——不报错，就是点不着。
- * 所以抽成这一个函数，让"落点在哪张图"只有一份答案。
- *
- * 注意星图上**没有独立的"轨道节点"**：建站时 `map.stations.push({ at: node.id })`，
- * 那个 node 就是星球节点（`kind: 'planet'` / `'moon'`）。
- */
-export function stationSurfaceBoard(s: GameState, u: Unit): BoardId | null {
-  const rec = stationOf(s, u);
-  if (!rec) return null;
-  return nodeById(s, rec.at)?.board ?? null;
 }
 
 /**

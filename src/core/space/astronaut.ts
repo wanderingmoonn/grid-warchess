@@ -22,6 +22,7 @@ import type { AbilityDef } from '../abilities.ts';
 export const ASTRONAUT_ID = 'astronaut';
 export const SPACE_ENGINEER_ID = 'space_engineer';
 export const SPACE_TROOPER_ID = 'space_trooper';
+export const ORBITAL_TROOPER_ID = 'orbital_trooper';
 
 /**
  * 「宇航服」能力：免疫恶劣外空环境。
@@ -154,6 +155,50 @@ export const SPACE_TROOPER: UnitTypeDef = {
    * 宇航服是必须的：他干的就是"钻进外空打一架"。
    */
   abilities: [SPACESUIT_ABILITY.id, VOID_WALK_ABILITY.id],
+};
+
+/**
+ * 轨道空降师：能把自己从空间站空投到下方星球的一格。
+ *
+ * ── 数值怎么来的 ─────────────────────────────────────────
+ *
+ * 对标 7 代**装甲满配**（「砧」主战型：314 攻 / 30 甲 / 228 血 / 射程 8 / 移动 6）。
+ * 给的是 **50 攻 × 3 次 = 150 总输出**（对方的 48%）。
+ *
+ * **为什么是 3 次而不是 1 次 150**：设定上他用高斯步枪，连发点射。
+ * 总输出不变，但伤害公式是"攻击 − 护甲"、护甲每打一次扣一次——所以
+ * **打高甲目标会明显贬值**（打满配「砧」只剩 60，打「塔」是 0）。
+ * 这是刻意的克制关系，用户 2026-12-03 明确认可："打不动满配装甲就是设计上的克制。"
+ *
+ * 其余三项都压着：**移动 4**（靠空降到场，不靠走）、**射程 6**（比 5 代火箭炮低 1）、
+ * **视野 5**。
+ */
+export const ORBITAL_TROOPER: UnitTypeDef = {
+  id: ORBITAL_TROOPER_ID,
+  name: '轨道空降师',
+  short: '空降',
+  era: 7,
+  category: 'combat',
+  cost: 480,
+  move: 4,
+  atk: 50,
+  burst: 3,
+  armor: 14,
+  maxHp: 140,
+  range: 6,
+  vision: 5,
+  /*
+   * 能空降的人当然穿宇航服。
+   * 不带「随军技师」——他不是技师；不带「太空步」——走虚空那是 8 代空天军的活。
+   */
+  abilities: [SPACESUIT_ABILITY.id],
+  /*
+   * 技能**不在这里挂**（`skills` 空着）。空降技能定义在 `orbital-drop.ts`，
+   * 那个文件要 import `rules.ts` / `station.ts`；从兵种表 import 它，会形成
+   * `astronaut → orbital-drop → station → expansions → space-age → astronaut`
+   * 的循环（2026-12-03 踩过，报 `Cannot access 'EXPANSIONS' before initialization`）。
+   * 所以技能在 `space-age.ts` 组装兵种表时补上，见那里的 `withSkills`。
+   */
 };
 
 export const ASTRONAUT: UnitTypeDef = {
