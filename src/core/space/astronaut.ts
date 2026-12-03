@@ -21,6 +21,7 @@ import type { AbilityDef } from '../abilities.ts';
 
 export const ASTRONAUT_ID = 'astronaut';
 export const SPACE_ENGINEER_ID = 'space_engineer';
+export const SPACE_TROOPER_ID = 'space_trooper';
 
 /**
  * 「宇航服」能力：免疫恶劣外空环境。
@@ -105,6 +106,55 @@ export const HULL_REPAIR_ABILITY: AbilityDef = {
 
 /** 维修半径（格） */
 const REPAIR_RADIUS = 2;
+
+/**
+ * 「太空步」能力：能走进**虚空**，一步算一点。
+ *
+ * 虚空本来是"不可通行"（`config.ts` 的 `terrainCost.void = 99`），
+ * 这条能力让那道闸对它放行。**效果在 `rules.ts` 的 `stepCostInto` 里读**：
+ * 那里的 `TERRAIN_STEP_ONE` 表把 `void` 映射到 `'void-walk'`。
+ *
+ * 为什么不做成 `modifyStepCost` 扩展钩子：那个钩子排在 `base >= 99`
+ * 之后，拿到手永远是 99，改价救不了"根本不许进"的地形。
+ *
+ * 注意它只管**走得进**，不管别的：虚空上有没有掩体是地形表的事（`void: 0`）。
+ */
+export const VOID_WALK_ABILITY: AbilityDef = {
+  id: 'void-walk',
+  name: '太空步',
+  summary: '能走进虚空格，每格消耗 1 点移动力。虚空没有掩体（防御加成 0）。',
+  group: 'move',
+};
+
+/**
+ * 太空突击队：能走进**虚空**的突击兵。
+ *
+ * 数值位置（见设计文档 `三·五` 的逐项对比）：
+ *   · 攻击 34 = 信息化包「察打无人机」的水平，不是「特种部队」（56）的水平
+ *   · 射程 3、视野 5 —— 他是**贴身穿插**的兵，不是远程
+ *   · 血 52、护甲 6 —— 撑得住一次遭遇，但进不了正面战场
+ *
+ * 强项就一条：**别人过不去的虚空，他能过去**。所以其他三项都压着。
+ */
+export const SPACE_TROOPER: UnitTypeDef = {
+  id: SPACE_TROOPER_ID,
+  name: '太空突击队',
+  short: '突',
+  era: 6,
+  category: 'combat',
+  cost: 380,
+  move: 4,
+  atk: 34,
+  armor: 6,
+  maxHp: 52,
+  range: 3,
+  vision: 5,
+  /*
+   * 突击队不值班（他不是技师），也不修舱段——带这两条等于白送辅助能力。
+   * 宇航服是必须的：他干的就是"钻进外空打一架"。
+   */
+  abilities: [SPACESUIT_ABILITY.id, VOID_WALK_ABILITY.id],
+};
 
 export const ASTRONAUT: UnitTypeDef = {
   id: ASTRONAUT_ID,

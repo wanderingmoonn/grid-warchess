@@ -39,7 +39,7 @@ import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { paintTerrain, paintTerrainsFor, placeUnit, removeAt } from '../../../src/core/sandbox.ts';
-import { SPACE_ENGINEER_ID } from '../../../src/core/space/astronaut.ts';
+import { SPACE_ENGINEER_ID, SPACE_TROOPER_ID } from '../../../src/core/space/astronaut.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
@@ -92,7 +92,7 @@ import {
   tickStationTravel,
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
-import { destroyCity, effectiveStats, heroSkillsOf, incomeOf, isEliminated, movePower, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
+import { destroyCity, effectiveStats, heroSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
 import {
@@ -2592,6 +2592,35 @@ test('导弹类：活过寿命也自毁（也会炸）', () => {
     false,
     '到寿就自毁',
   );
+});
+
+test('太空步：能走进虚空（一步 1 点），没有这条能力的兵一步都进不去', () => {
+  /*
+   * 虚空在 `config.ts` 里是 `terrainCost.void = 99`（不可通行）。
+   * 「太空步」是在那道闸**之前**放行的——如果只在 `modifyStepCost` 里改价，
+   * 拿到手已经是 99，永远救不回来。这条用例同时钉住两边：
+   *   ① 带能力的真能进；
+   *   ② 不带的真进不去（否则等于给全体发了通行证）。
+   */
+  const st = openStation();
+  const board = boardIdOf(st.core);
+  const b = st.state.boards![board]!;
+  // 把核心舱右边一列改成虚空，方便"从甲板走进虚空"
+  for (let y = 0; y < b.h; y += 1) {
+    b.tiles[y * b.w + 3]!.terrain = 'void';
+  }
+  const spot = { x: 2, y: 4 };
+
+  const trooper = putOnBoard(st.state, board, 'A', SPACE_TROOPER_ID, spot.x, spot.y);
+  const reachTrooper = reachableTiles(st.state, trooper);
+  const voidIdx = 4 * b.w + 3;
+  assert.ok(reachTrooper.has(voidIdx), '突击队该能走进虚空');
+  assert.equal(reachTrooper.get(voidIdx), 1, '虚空一步算 1 点');
+
+  // 对照：航天员没有太空步，同位置一步都进不去
+  const astro = putOnBoard(st.state, board, 'A', ASTRONAUT_ID, spot.x, spot.y + 1);
+  const reachAstro = reachableTiles(st.state, astro);
+  assert.equal(reachAstro.has(5 * b.w + 3), false, '没这条能力的兵进不去虚空');
 });
 
 test('舱段维修：半径 2 内建筑每回合回 10% 血，不治人，不跨图', () => {

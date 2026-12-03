@@ -133,7 +133,7 @@ import {
 } from './settlement.ts';
 import { PLAYER_ORDER } from '../types.ts';
 import type { GameState } from '../types.ts';
-import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, SPACE_ENGINEER, SPACESUIT_ABILITY } from './astronaut.ts';
+import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
 import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
 
@@ -205,7 +205,7 @@ export const SPACE_AGE: Expansion = {
    */
   recommends: [MISSILE_REQUIRES_PACK],
   /** 只有这一包用得到的能力跟着这一包走（见 test-rules 的"能力各归各家"） */
-  abilities: [MISSILE_ABILITY, SPACESUIT_ABILITY, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY],
+  abilities: [MISSILE_ABILITY, SPACESUIT_ABILITY, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, VOID_WALK_ABILITY],
   /**
    * 这一包引入的地形（2026-12-02，用户："上帝模式的刷地形只有部分，月球和空间站没有"）。
    *
@@ -400,6 +400,7 @@ export const SPACE_AGE: Expansion = {
     SILO_ADVANCED,
     ASTRONAUT,
     SPACE_ENGINEER,
+    SPACE_TROOPER,
     ...ALL_MISSILES,
     MISSILE_SILO,
     // 月球定居点（建造阶段是建筑，落成后变成一座城，见 settlement.ts）

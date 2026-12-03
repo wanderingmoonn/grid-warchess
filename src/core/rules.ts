@@ -1057,6 +1057,31 @@ export function stepCostBetween(
  * （部署、凭空出现、只评估落点），这时只算地形价——没有坡可爬。
  * 水军和飞行不走这条：水军航道一格一步，飞行从空中过不看地面起伏。
  */
+/**
+ * "这个地形我按 1 步走"的能力名。
+ *
+ * 表里没有的地形 = 没有任何能力能让人走进去（深水、高山仍是谁都过不去）。
+ * 加新条目时要同时确认 `config.ts` 的 `terrainCost` 里那条是 99，
+ * 否则这行永远不会被走到。
+ */
+const TERRAIN_STEP_ONE: Partial<Record<Terrain, string>> = {
+  void: 'void-walk',
+};
+
+/**
+ * 这个单位身上有没有某条能力（含后天挂上的）。
+ *
+ * 和 `hazard.ts` 里那个同名工具是一个思路：**能力名判据只写一处**，
+ * 免得"面板说有天，走起来没有"。
+ */
+function hasAbilityId(s: GameState, unit: Unit, id: string): boolean {
+  const def = s.unitTypes[unit.type];
+  if (def?.abilities?.includes(id)) return true;
+  if (unit.extraAbilities?.includes(id)) return true;
+  return Boolean(unit.tempAbilities?.some((t) => t.until > s.turn && t.ids.includes(id)));
+}
+
+
 export function stepCostInto(
   s: GameState,
   unit: Unit,
@@ -1085,7 +1110,22 @@ export function stepCostInto(
   }
   const surface = surfaceTerrain(to);
   const base = CONFIG.terrainCost[surface] ?? 99;
-  if (base >= 99) return 99;
+  if (base >= 99) {
+    /*
+     * **本来不可通行的地形**（虚空、深水对陆军、高山），除非兵种带了一条
+     * "这类地形我按 1 步走"的能力。
+     *
+     * 为什么能力放在这道闸**之前**判、而不是走 `modifyStepCost`：
+     * 那个钩子在 `base >= 99` 之后才轮到，拿到手已经是 99 了——
+     * 改价的能力永远救不了"根本不许进"的地形。所以这里单独开一个口子。
+     *
+     * 现在的用法只有「太空步」（`void-walk`，见 `space/astronaut.ts`）：
+     * 虚空对它是 1 步。深水和高山没有对应的能力，行为一个字没变。
+     */
+    const stepOne = TERRAIN_STEP_ONE[surface];
+    if (stepOne && hasAbilityId(s, unit, stepOne)) return 1;
+    return 99;
+  }
   // lint-boards: ok —— 同 toIdx：格号已经属于某一张图
   const from = fromIdx >= 0 ? (s.tiles[fromIdx] ?? null) : null;
   let cost = base;
