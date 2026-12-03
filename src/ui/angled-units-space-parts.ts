@@ -1160,9 +1160,9 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
      * 每段是一条"沿轴向铺开的面片"：先沿一侧的弧走上去，再从另一侧走回来。
      */
     const bandFaces: Array<[number, number, string]> = [
-      [-Math.PI * 0.5, Math.PI * 0.16, m.steelLit], // 上侧受光
-      [Math.PI * 0.16, Math.PI * 0.62, m.steelMid], // 中调
-      [Math.PI * 0.62, Math.PI * 1.5, m.gunMid], // 下侧背光
+      [-Math.PI * 0.5, Math.PI * 0.12, m.hullLit], // 上侧受光（最亮，用舱段白而不是钢白）
+      [Math.PI * 0.12, Math.PI * 0.58, m.steelMid], // 中调
+      [Math.PI * 0.58, Math.PI * 1.5, m.gunMid], // 下侧背光
     ];
     const arcSteps = 5;
     for (const [a0, a1, col] of bandFaces) {
@@ -1189,6 +1189,26 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
     }
 
     /*
+     * 高光条：真实金属圆筒上一定有一条窄而亮的高光。
+     * 这条是"体积感"的最后一块拼图——三段明暗给出大形，
+     * 一条高光让人相信它是**反光的圆筒**而不是一块涂了三色的板。
+     */
+    {
+      const hw0 = Math.PI * 0.30;
+      const hw1 = Math.PI * 0.42;
+      const hp: Array<[number, number]> = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = (i / steps) * out;
+        hp.push(ringPt(t, -hw0, prof(i / steps) * 0.97));
+      }
+      for (let i = steps; i >= 0; i--) {
+        const t = (i / steps) * out;
+        hp.push(ringPt(t, -hw1, prof(i / steps) * 0.97));
+      }
+      poly(ctx, hp, m.hullTop);
+    }
+
+    /*
      * 口沿：直接在三维里画一个圆，再投影成多边形。
      * 这一句就是"底面在同一个平面、且垂直于轴向"的保证——
      * 因为圆本来就在垂直于轴的那个平面上。
@@ -1199,29 +1219,66 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
     }
     poly(ctx, mouth, m.gunDark, m.edge, 0.7);
 
-    // 口内：内壁（比口沿小一圈）
-    const inner: Array<[number, number]> = [];
-    for (let k = 0; k < N; k++) {
-      inner.push(ringPt(out - 0.04, (k / N) * Math.PI * 2, rM * 0.82));
-    }
-    poly(ctx, inner, m.panelDark);
+    /*
+     * ── 口内的深度（2026-12-03 第八次返工）──
+     *
+     * 用户："体积感有点不行，喷口顶部和底面都几乎一条线了。"
+     *
+     * 根因不在角度，而在**内壁只缩了 0.04（几乎贴着口沿）**：
+     * 口沿看起来就是一块薄片，没有"往里凹进去"的深度，
+     * 于是整个口被读成一条线。
+     *
+     * 现在按真实钟形喷管的做法分三圈往内退：
+     *   1. 口沿外圈（深钢）
+     *   2. 退进 `depth` 的内壁（暗，能看到筒壁的厚度）
+     *   3. 再退进 `depth × 2` 的深处（更暗，后面才是推力光）
+     * 三层之间必须有明显的**明暗差**，体积才出得来。
+     */
+    /*
+     * 第三层：最深处（全暗，射流的"隧道"尽头）
+     *
+     * 进深为什么给到 0.42：这是算出来的，不是猜的。
+     * 轴向是 (0, 0.958, 0.287)，投影到屏幕纵向只有 `0.287 × H ≈ 2.2` 像素/格。
+     * 进深 0.13 格 → 屏幕上只有 **0.28 像素**，等于看不见，口沿就成了一条线。
+     * 给到 0.42 格 → 约 0.9 像素，加上三层明暗差，才读得出"凹进去"。
+     */
+    const depth = 0.42; // 内壁往里退的深度（格）
 
-    // 内壁上缘的受光弧（只画上半圈）
+    // 第一层：口沿内侧的一圈壁（比 rM 略小，颜色亮一档 = 金属口唇）
+    const lip: Array<[number, number]> = [];
+    for (let k = 0; k < N; k++) lip.push(ringPt(out - 0.012, (k / N) * Math.PI * 2, rM * 0.93));
+    poly(ctx, lip, m.steelMid);
+
+    // 第二层：退进去的中壁（暗）
+    const midWall: Array<[number, number]> = [];
+    for (let k = 0; k < N; k++) midWall.push(ringPt(out - depth * 0.5, (k / N) * Math.PI * 2, rM * 0.8));
+    poly(ctx, midWall, m.panelDark);
+
+    // 第三层：最深处（全暗，射流的"隧道"尽头）
+    const deep: Array<[number, number]> = [];
+    for (let k = 0; k < N; k++) deep.push(ringPt(out - depth, (k / N) * Math.PI * 2, rM * 0.62));
+    poly(ctx, deep, m.voidDark);
+
+    /*
+     * 内壁上缘的受光弧，画在最深处到中壁之间——
+     * 因为光从西北上方来，只有"上侧"的内壁被照到。
+     * 这一条弧是**深度感的关键**：没有它，往里退多少都还是平的。
+     */
     const litArc: Array<[number, number]> = [];
-    for (let k = 0; k <= 8; k++) {
-      const th = Math.PI * 0.15 + (k / 8) * Math.PI * 0.7;
-      litArc.push(ringPt(out - 0.04, th, rM * 0.82));
+    for (let k = 0; k <= 10; k++) {
+      const th = Math.PI * 0.08 + (k / 10) * Math.PI * 0.84;
+      litArc.push(ringPt(out - depth * 0.2, th, rM * 0.86));
     }
-    for (let k = 8; k >= 0; k--) {
-      const th = Math.PI * 0.15 + (k / 8) * Math.PI * 0.7;
-      litArc.push(ringPt(out - 0.04, th, rM * 0.62));
+    for (let k = 10; k >= 0; k--) {
+      const th = Math.PI * 0.08 + (k / 10) * Math.PI * 0.84;
+      litArc.push(ringPt(out - depth * 0.85, th, rM * 0.66));
     }
-    poly(ctx, litArc, m.steelMid);
+    poly(ctx, litArc, m.steelLit);
 
-    // 口内透出推力光（两圈，都在口里）
-    for (const [rf, col] of [[0.5, 'rgba(255, 196, 110, 0.70)'], [0.24, 'rgba(255, 252, 240, 0.92)']] as const) {
+    // 口内透出推力光（两圈，都在最深处，说明"里面在烧"）
+    for (const [rf, col] of [[0.42, 'rgba(255, 196, 110, 0.72)'], [0.20, 'rgba(255, 252, 240, 0.94)']] as const) {
       const g: Array<[number, number]> = [];
-      for (let k = 0; k < N; k++) g.push(ringPt(out - 0.05, (k / N) * Math.PI * 2, rM * rf));
+      for (let k = 0; k < N; k++) g.push(ringPt(out - depth * 1.02, (k / N) * Math.PI * 2, rM * rf));
       poly(ctx, g, col);
     }
 
@@ -1242,8 +1299,8 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
    *
    * 轴线平行于顶面东棱（s→e），所以它们整整齐齐地贴着左侧面伸出去。
    */
-  nozzle(-0.25, -0.01, 0.62, 0.10, 0.24);
-  nozzle(0.25, 0.01, 0.68, 0.105, 0.25);
+  nozzle(-0.25, -0.01, 0.62, 0.085, 0.27);
+  nozzle(0.25, 0.01, 0.68, 0.09, 0.28);
 
   // 顶部燃料管 + 阀门（机座顶上）
   seg(ctx, 0, -H - B, 0, -H - B - 4.0, m.steelMid, 1.8);
