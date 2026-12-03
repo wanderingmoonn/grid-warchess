@@ -449,6 +449,8 @@ import {
 import { test, stats } from './tests/support.ts';
 import { attrsOf } from '../src/core/board.ts';
 import { createStationBoard } from '../src/core/space/station.ts';
+import { MOON_LANE_DISTANCE, laneDistance } from '../src/core/space/starmap.ts';
+import { laneTurnsFor } from '../src/core/space/transit.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
@@ -14740,6 +14742,34 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
   assert.equal(terrainCostOf('no-such-terrain'), 99);
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('航道上只剩一个数：distance；老存档里的 turns 不会让站瞬移', () => {
+  /*
+   * 2026-12-03 步 5（用户定）：`turns`（火箭几回合）删掉，因为**没有直飞了**——
+   * 火箭只飞"地面 → 自己头顶那座站"，同一个节点，不需要航程。
+   *
+   * 两条要钉住：
+   *   ① 新局的航道上只有一个数；
+   *   ② 老存档里只有 `turns` 没有 `distance` 时，距离按地月那条兜底，
+   *      **不能算成 0 回合**（那会让站瞬移）。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  const lanes = s.starmap?.lanes ?? [];
+  assert.equal(lanes.length, 1, '开局一条航道');
+  const lane = lanes[0]!;
+  assert.equal(lane.distance, MOON_LANE_DISTANCE, '航道上存的是距离');
+  assert.equal((lane as { turns?: number }).turns, undefined, '不再写 turns');
+
+  // 老存档：只有 turns
+  const oldLane = { id: 'old', a: 'earth', b: 'moon', turns: 1 } as never;
+  assert.equal(laneDistance(oldLane), MOON_LANE_DISTANCE, '老存档只有 turns → 按地月距离兜底');
+  assert.ok(laneDistance(oldLane) > 0, '绝不能是 0（那样站会瞬移）');
+
+  // 距离算回合：距离 6 ÷ 航速 1 = 6 回合
+  assert.equal(laneTurnsFor(lane), MOON_LANE_DISTANCE, '航程 = 距离（航速按 1 算）');
+  // 有距离就听距离
+  assert.equal(laneDistance({ id: 'x', a: 'earth', b: 'moon', distance: 9 } as never), 9);
 });
 
 test('环境从属性推出来：月球/空间站推出来的效果，和手工配的那条逐值相同', () => {

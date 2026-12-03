@@ -166,11 +166,16 @@ export function renderBoardList(boardListEl: HTMLElement, list: BoardListState, 
   const star = starRows(state);
   // 航道属于星图（战争包）；"在途"是发射的一部分，基础包也该看得见
   if (!spaceWar) star.lanes = [];
+  /*
+   * 2026-12-03 步 5：航道上那个数从"火箭几回合"改成"距离"。
+   * 火箭不再跨星球飞（只飞到自己头顶的站），所以"几回合"这句话没有意义了；
+   * 距离是"站自己开过去要多久"的唯一依据，显示它更诚实。
+   */
   const laneRows = star.lanes
     .map(
       (l) =>
         `<div class="bl-lane">${escapeBoardText(l.a)} ⇄ ${escapeBoardText(l.b)}` +
-        `<span class="bl-lane-t">${l.turns} 回合</span></div>`,
+        `<span class="bl-lane-t">距离 ${l.turns}</span></div>`,
     )
     .join('');
   const tripRows = star.trips

@@ -28,9 +28,6 @@ export const EARTH_NODE: StarNodeId = EARTH;
 /** 月球的节点 id */
 export const MOON_NODE: StarNodeId = MOON_BOARD;
 
-/** 地月航道上**火箭**要飞几个回合。推进器不影响它——火箭弹道是固定的 */
-export const MOON_LANE_TURNS = 1;
-
 /**
  * 地月航道的**太空距离**：空间站自己开过去时按 `距离 ÷ 速度` 算。
  *
@@ -61,16 +58,10 @@ export function createStarmap(opts: { moon?: boolean } = {}): Starmap {
       id: MOON_LANE,
       a: EARTH_NODE,
       b: MOON_NODE,
-      turns: MOON_LANE_TURNS,
       distance: MOON_LANE_DISTANCE,
     });
   }
   return { nodes, lanes, stations: [], seq: 0 };
-}
-
-/** 火箭的航程（回合）。老存档只有 `turns`，正好也是这个意思 */
-export function laneCruise(l: StarLane): number {
-  return Math.max(1, l.turns ?? 1);
 }
 
 /**
@@ -80,7 +71,15 @@ export function laneCruise(l: StarLane): number {
  * 让升级上来的存档也能航行，而不是算成 0 回合瞬移。
  */
 export function laneDistance(l: StarLane): number {
-  return Math.max(1, l.distance ?? laneCruise(l) * 6);
+  /*
+   * 2026-12-03 步 5：老存档兜底的写法从 `distance ?? turns * 6` 改成常量
+   * `MOON_LANE_DISTANCE`。
+   *
+   * `turns` 字段已经从类型里删了，但不排除某个更老的存档里只有它——
+   * 那时按"地月那条"的距离算，至少不会变成 0 回合瞬移。
+   * 现在只有一条航道，所以这个兜底不会算错。
+   */
+  return Math.max(1, l.distance ?? MOON_LANE_DISTANCE);
 }
 
 /**

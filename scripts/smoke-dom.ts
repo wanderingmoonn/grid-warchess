@@ -407,7 +407,7 @@ check('星图面板的取数：相连与在途（纯函数，不需要 DOM）', 
         { id: 'earth', kind: 'planet', board: 'earth', name: '地球' },
         { id: 'moon', kind: 'moon', board: 'moon', name: '月球' },
       ],
-      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', turns: 1 }],
+      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', distance: 6 }],
       stations: [],
       seq: 0,
     },
@@ -415,7 +415,11 @@ check('星图面板的取数：相连与在途（纯函数，不需要 DOM）', 
   } as never;
 
   const r = starRows(st);
-  assert.deepEqual(r.lanes, [{ a: '地球', b: '月球', turns: 1 }], '航道要写名字，不是 id');
+  /*
+   * 2026-12-03 步 5：航道上的那个数从"火箭几回合"变成"太空距离"。
+   * 字段名还叫 `turns`（界面上叫"距离"），改名字会牵动三处界面，不值当。
+   */
+  assert.deepEqual(r.lanes, [{ a: '地球', b: '月球', turns: 6 }], '航道要写名字，不是 id，数字是距离');
   assert.deepEqual(r.trips, [{ owner: 'B', who: '蓝方', to: '月球', left: 1 }], '在途要带玩家名');
 
   // 没有星图也没有在途：整块不占位（单图局就是这个状态）
@@ -487,7 +491,7 @@ check('星图渲染：每条航线都带一根可点的命中条', () => {
         { id: 'earth', kind: 'planet', board: 'earth', name: '地球' },
         { id: 'moon', kind: 'moon', board: 'moon', name: '月球' },
       ],
-      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', turns: 1 }],
+      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', distance: 6 }],
       stations: [],
       seq: 0,
     },

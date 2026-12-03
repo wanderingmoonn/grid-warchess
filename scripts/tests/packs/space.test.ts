@@ -52,7 +52,7 @@ import {
   launchesOf,
   siloLines,
 } from '../../../src/core/space/silo.ts';
-import { MOON_LANE, MOON_LANE_TURNS } from '../../../src/core/space/starmap.ts';
+import { MOON_LANE, MOON_LANE_DISTANCE } from '../../../src/core/space/starmap.ts';
 import {
   STATION_CORE_ID,
   STATION_SOLAR_ID,
@@ -581,8 +581,12 @@ test('航道投送：目的地不是月球也能送到（手搓第二个节点�
     tiles: Array.from({ length: W * W }, () => ({ terrain: 'plain' as Terrain, cityId: null })),
   };
   s.starmap!.nodes.push({ id: 'tb', kind: 'planet', board: 'test-b', name: '试验场' });
-  // 只留这一条：发射井没有"月球优先"这种说法，它拿到的第一条就是路
-  s.starmap!.lanes = [{ id: 'earth-tb', a: 'earth', b: 'tb', turns: 2 }];
+  /*
+   * 只留这一条：发射井没有"月球优先"这种说法，它拿到的第一条就是路。
+   * 2026-12-03 步 5：航道上只有 `distance` 了（`turns` 删了）。
+   * 距离 2、航速 1 的火箭 → 2 回合到，和原来写 `turns: 2` 是同一个意思。
+   */
+  s.starmap!.lanes = [{ id: 'earth-tb', a: 'earth', b: 'tb', distance: 2 }];
 
   /*
    * 2026-12-02 起发射井**只飞"自己头顶的站"**，不再往任意节点送货。
@@ -1088,8 +1092,12 @@ test('推进器 = 飞船：装了才能启航，航速决定航程', () => {
   const board = st.board;
   const lane = cur.starmap!.lanes.find((l) => l.id === MOON_LANE)!;
 
-  // 还没推进器：火箭航程不受影响，站也不能启航
-  assert.equal(laneTurnsFor(lane), MOON_LANE_TURNS, '火箭永远是 1 回合');
+  /*
+   * 2026-12-03 步 5：火箭不再走航道（`turns` 删了），所以 `laneTurnsFor`
+   * 现在回答的是"这条航道有多远"，也就是太空距离。
+   */
+  assert.equal(laneTurnsFor(lane), MOON_LANE_DISTANCE, '航道距离 = 地月那条的 6');
+  assert.equal(lane.distance, MOON_LANE_DISTANCE, '航道上只存距离一个数');
   const rec0 = stationOf(cur, cur.units.find((u) => u.type === STATION_CORE_ID)!)!;
   assert.equal(stationSpeed(cur, rec0), 1, '没有推进器：航速 1');
   assert.ok(stationSailProblem(cur, rec0)?.includes('推进器'), '没有推进器不能启航');

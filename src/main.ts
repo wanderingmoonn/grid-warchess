@@ -1160,13 +1160,14 @@ function starPanelInfo(): StarPanelInfo | null {
   // 航行中的站也算"路上有东西"——以前这条只数火箭，于是站开着的时候航线卡写着"路上没有东西"
   const sailing = (peekStarmap(state)?.stations ?? []).filter((st) => st.travel?.lane === lane.id);
   /*
-   * 这里只写**火箭**的航程：弹道固定，和谁发、有没有推进器都无关。
-   * 空间站自己开过去是另一回事（距离 ÷ 航速），回合数在站的卡片和下面
-   * 那几行"正在驶向"里，不混在一起写。
+   * 2026-12-03 步 5：这里原来写"火箭航程 N 回合"。
+   * **火箭不再跨星球飞了**（只飞到自己头顶那座站），所以那句话已经没有意义。
+   * 现在写这条航道的**距离**——它是空间站自己开过去要几回合的唯一依据
+   * （回合数 = 距离 ÷ 那座站的航速，具体数字在站的卡片上）。
    */
   const lines = [
     `${lane.a.name} ⇄ ${lane.b.name}`,
-    `火箭航程 ${lane.turns} 回合（点火之后开始算）`,
+    `航道距离 ${lane.turns}（站自己开过去：距离 ÷ 航速）`,
   ];
   if (onWay.length === 0 && sailing.length === 0) {
     lines.push('路上没有东西');

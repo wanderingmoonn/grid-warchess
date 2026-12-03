@@ -31,7 +31,7 @@ import { boardIdOf, boardOf } from '../board.ts';
 import { tileAtOn } from '../query.ts';
 import { tilesOfUnit } from '../query.ts';
 import { passable } from '../config.ts';
-import { laneCruise, starmapOf, nodeName } from './starmap.ts';
+import { laneDistance, starmapOf, nodeName } from './starmap.ts';
 
 /** 面板上的一格坐标写法（A1） */
 export function cellName(x: number, y: number): string {
@@ -39,17 +39,17 @@ export function cellName(x: number, y: number): string {
 }
 
 /**
- * 火箭的航程（回合）。
+ * 走这条航道要几回合 —— **空间站自己开过去**的回合数，按"距离 ÷ 航速"算。
  *
- * **火箭的速度是固定的**——一次性投送，弹道写死，谁发、有没有推进器都是这么多回合。
- * "距离 ÷ 速度"那条公式属于**空间站自己航行**（站是飞船，推力越大开得越快），
- * 在 `space/station.ts` 的 `stationSailTurns` 里，不在这里。
+ * 2026-12-03 步 5：这个函数以前返回"火箭的固定航程"，现在火箭根本不走航道
+ * （只飞"地面 → 自己头顶那座站"），所以它改成回答站的问题。
  *
- * 这两个数曾经被混成一个：那时用推进器给火箭提速，代价是地月航程必须拉到 3 回合
- * 才看得出效果，发射流程被拖长。分开之后各自归位。
+ * 注意这里用一个**中性的航速 1**（= 就是距离本身）：
+ * 具体某座站开过去要几回合，得问 `station.ts` 的 `stationSailTurns`，
+ * 它知道那座站装了几台推进器。星图上"这条航道有多远"用这个数就够了。
  */
 export function laneTurnsFor(lane: StarLane): number {
-  return laneCruise(lane);
+  return laneDistance(lane);
 }
 
 function log(s: GameState, p: PlayerId, text: string, open = false): void {
