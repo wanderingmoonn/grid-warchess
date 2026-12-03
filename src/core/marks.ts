@@ -59,7 +59,10 @@ export interface MarkApi {
     amount: number,
     text?: string | ((dealt: number) => string),
     opts?: { pierce?: boolean },
-  ): number;}
+  ): number;
+  /** 给踩中留痕的单位贴一条持续状态（会经过负面状态免疫校验；免疫或已有更长时长返回 false） */
+  putStatus(unit: Unit, key: string, turns: number): boolean;
+}
 
 export interface MarkCtx {
   state: GameState;

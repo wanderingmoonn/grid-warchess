@@ -19,7 +19,7 @@ import {
   navigable,
   passable,
 } from '../core/config.ts';
-import { canPay, costLabel, resourceShort } from '../core/resources.ts';
+import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
 import {
   buildListOf,
   groupBuilds,
@@ -115,7 +115,7 @@ import {
 import { upgradeTargetOf } from '../core/era-routes.ts';
 import { seatsOf } from '../core/types.ts';
 import { skillsOf } from '../core/query.ts';
-import type { City, GameState, PlayerId, ProduceSource, Unit, UnitTypeDef } from '../core/types.ts';
+import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
 
 /**
@@ -455,10 +455,75 @@ function incomeNoteOf(s: GameState, income: string): string {
     : '没有城就没有回合产出（底薪已取消）：金币只能从战果拿';
 }
 
+const EXTRA_RESOURCE_ORDER: readonly ResourceId[] = ['food', 'material', 'spirit-stone'];
+const battleExtraSigs = new WeakMap<HTMLElement, string>();
+
+/**
+ * 找出本局对 `me` 真正生效的非金币资源列表（固定顺序：粮食 → 建材 → 灵石 → 其余自定义资源）。
+ *
+ * - 纯原版只玩金币时返回空数组，不给顶栏和侧栏添多余空徽章；
+ * - 启用了「城郭与物料」时固定显示粮食/建材，启用了「修真」等自带资源的扩展时固定显示其声明资源——
+ *   即使当下恰好花到 0 也保持常驻可见，不让玩家误以为计数器消失；
+ * - 若关卡/编辑器额外塞了其它资源余额或回合产出，也自动一并列出。
+ */
+export function activeExtraResourceIds(s: GameState, me: PlayerId): ResourceId[] {
+  const found = new Set<ResourceId>();
+  const exps = s.config.expansionIds;
+  if (exps.includes('city-works')) {
+    found.add('food');
+    found.add('material');
+  }
+  for (const expId of exps) {
+    for (const def of expansionById(expId)?.resources ?? []) {
+      if (def.id !== 'gold') found.add(def.id);
+    }
+  }
+  const player = s.players[me];
+  for (const [id, n] of Object.entries(player?.res ?? {})) {
+    if (id !== 'gold' && (n ?? 0) > 0) found.add(id);
+  }
+  const income = incomeResOf(s, me);
+  for (const [id, n] of Object.entries(income)) {
+    if (id !== 'gold' && (n ?? 0) > 0) found.add(id);
+  }
+  if (found.size === 0) return [];
+  const ordered: ResourceId[] = [];
+  for (const id of EXTRA_RESOURCE_ORDER) {
+    if (found.delete(id)) ordered.push(id);
+  }
+  for (const id of found) ordered.push(id);
+  return ordered;
+}
+
+/** 供顶栏隐藏态（窄屏折叠抽屉标题）拼出「140 粮 · 90 材」简明读数 */
+export function extraResourceSummary(s: GameState, me: PlayerId): string {
+  const ids = activeExtraResourceIds(s, me);
+  if (ids.length === 0) return '';
+  const player = s.players[me];
+  return ids.map((id) => `${resOf(player, id)} ${resourceShort(id)}`).join(' · ');
+}
+
+function resourceIconHtml(id: ResourceId): string {
+  if (id === 'food') return uiIcon('food', 'stat-ico stat-ico-food');
+  if (id === 'material') return uiIcon('material', 'stat-ico stat-ico-material');
+  if (id === 'spirit-stone') return uiIcon('spirit', 'stat-ico stat-ico-spirit');
+  const col = resourceById(id)?.color;
+  const style = col ? ` style="color:${escapeHtml(col)}"` : '';
+  return `<span class="stat-ico-custom"${style}>${uiIcon('resource', 'stat-ico')}</span>`;
+}
+
+function resourceTooltip(id: ResourceId, amount: number, perTurn: number): string {
+  const def = resourceById(id);
+  const name = def?.name ?? id;
+  const rate = perTurn > 0 ? `，每回合 +${perTurn}` : '';
+  return `${name}：当前 ${amount}${rate}${def?.summary ? `。${def.summary}` : ''}`;
+}
+
 export function battleStatusShell(): string {
   return `<button type="button" class="ready-pill" data-act="focus-ready" data-ref="battle-ready" title="点击定位下一个可行动单位" hidden>${uiIcon('ready')}<span data-ref="battle-ready-text"></span></button>
   <div class="battle-status-amounts" role="group" aria-label="本方资源">
     <div class="battle-status-stat">${uiIcon('gold', 'stat-ico stat-ico-gold')}<span>金币</span><b data-ref="battle-gold"></b></div>
+    <div class="battle-status-extra" data-ref="battle-extra" hidden></div>
     <div class="battle-status-stat" data-ref="battle-income-stat">${uiIcon('income', 'stat-ico stat-ico-income')}<span>每回合</span><b data-ref="battle-income"></b></div>
   </div>
   <button type="button" class="btn btn-sm btn-ghost-hud" data-ref="battle-undo" aria-label="撤回一步" title="撤回一步，仅本回合" disabled>${uiIcon('undo')}<span>撤回</span></button>`;
@@ -469,12 +534,21 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   const undo = root.querySelector<HTMLButtonElement>('[data-ref="battle-undo"]')!;
   const readyBtn = root.querySelector<HTMLButtonElement>('[data-ref="battle-ready"]');
   const readyText = root.querySelector<HTMLElement>('[data-ref="battle-ready-text"]');
+  const extraEl = root.querySelector<HTMLElement>('[data-ref="battle-extra"]');
   if (me === null) {
     delete undo.dataset.act;
     undo.disabled = true;
     if (readyBtn) readyBtn.hidden = true;
+    if (extraEl) {
+      extraEl.hidden = true;
+      if (battleExtraSigs.get(extraEl) !== '') {
+        battleExtraSigs.set(extraEl, '');
+        extraEl.innerHTML = '';
+      }
+    }
     return;
   }
+  const incomeMap = incomeResOf(s, me);
   const income = incomeTextOf(s, me);
   const goldEl = root.querySelector<HTMLElement>('[data-ref="battle-gold"]')!;
   const incomeEl = root.querySelector<HTMLElement>('[data-ref="battle-income"]')!;
@@ -485,6 +559,22 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   if (goldEl.textContent !== gold) goldEl.textContent = gold;
   if (incomeEl.textContent !== displayedIncome) incomeEl.textContent = displayedIncome;
   if (incomeStat.title !== note) incomeStat.title = note;
+  if (extraEl) {
+    const extraIds = activeExtraResourceIds(s, me);
+    const sig = extraIds.map((id) => `${id}:${resOf(s.players[me], id)}:${incomeMap[id] ?? 0}`).join('|');
+    extraEl.hidden = extraIds.length === 0;
+    if (battleExtraSigs.get(extraEl) !== sig) {
+      battleExtraSigs.set(extraEl, sig);
+      extraEl.innerHTML = extraIds
+        .map((id) => {
+          const amount = resOf(s.players[me], id);
+          const perTurn = incomeMap[id] ?? 0;
+          const tip = resourceTooltip(id, amount, perTurn);
+          return `<div class="battle-status-stat battle-status-res" data-res-id="${escapeHtml(id)}" title="${escapeHtml(tip)}">${resourceIconHtml(id)}<span>${escapeHtml(resourceName(id))}</span><b>${amount}</b></div>`;
+        })
+        .join('');
+    }
+  }
   if (undo.dataset.act !== 'undo') undo.dataset.act = 'undo';
   if (undo.disabled === canUndo) undo.disabled = !canUndo;
   if (readyBtn && readyText) {
@@ -516,19 +606,15 @@ function panelContent(input: PanelInput): PanelCard[] {
   const blackout = hidesTerrainInFog(s.config.expansionIds);
   const hideEnemyGold = (p: PlayerId) => blackout && p !== me && input.spectator !== true;
 
-  // HUD 里的资源行：金币永远显示，其余资源只在"真的存在"时出现。
-  // 原版只玩金币，多出来的空徽章只会让面板看起来像坏了。
+  // HUD 里的资源行：金币永远显示，其余资源在局内启用或有余额时出现（浓雾蔽野下对敌方一并保密）。
   const resLine = (p: PlayerId) => {
     const ps = s.players[p];
-    const parts = [
-      hideEnemyGold(p)
-        ? '<span title="「浓雾蔽野」下打探不到对面的钱袋">金币 ?</span>'
-        : `金币 ${ps.gold}`,
-    ];
-    for (const [id, n] of Object.entries(ps.res ?? {})) {
-      if (!n || n <= 0) continue;
-      if (id === 'gold') continue;
-      parts.push(`${resourceShort(id)} ${n}`);
+    if (hideEnemyGold(p)) {
+      return '<span title="「浓雾蔽野」下打探不到对面的钱袋与资源">金币 ?</span>';
+    }
+    const parts = [`金币 ${ps.gold}`];
+    for (const id of activeExtraResourceIds(s, p)) {
+      parts.push(`${resourceShort(id)} ${resOf(ps, id)}`);
     }
     return parts.join(' · ');
   };
@@ -659,9 +745,17 @@ function panelContent(input: PanelInput): PanelCard[] {
         <div${noIncomeNote ? ` title="${noIncomeNote}"` : ''}><span>每回合收入</span><b>${escapeHtml(sideIncome)}</b></div>
         <div><span>控制城市</span><b>${citiesOf(s, me).length}<small> 座</small></b></div>
       </div>` : ''}
-      ${!spectator ? `<div class="battle-extra-resources">${Object.entries(s.players[me].res ?? {})
-        .filter(([resource, amount]) => resource !== 'gold' && (amount ?? 0) > 0)
-        .map(([resource, amount]) => `<span>${escapeHtml(costLabel({ [resource]: amount }))}</span>`).join('')}</div>` : ''}
+      ${!spectator ? (() => {
+        const extraIds = activeExtraResourceIds(s, me);
+        const incMap = extraIds.length > 0 ? incomeResOf(s, me) : {};
+        return `<div class="battle-extra-resources">${extraIds
+          .map((id) => {
+            const amount = resOf(s.players[me], id);
+            const tip = resourceTooltip(id, amount, incMap[id] ?? 0);
+            return `<span data-res-id="${escapeHtml(id)}" title="${escapeHtml(tip)}">${resourceIconHtml(id)}${escapeHtml(resourceName(id))} <b>${amount}</b></span>`;
+          })
+          .join('')}</div>`;
+      })() : ''}
       ${
         /*
          * 经典布局的撤回仍在信息卡里，和结束行动分开。

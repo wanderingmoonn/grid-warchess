@@ -82,6 +82,7 @@ registerStatus({
   id: 'poison',
   name: '中毒',
   summary: '每回合掉 6% 生命上限',
+  debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
     const dmg = Math.ceil(c.maxHpOf(c.unit) * 0.06);
@@ -95,6 +96,7 @@ registerStatus({
   name: '灼烧',
   stackLimit: BURN_MAX_LAYERS,
   summary: `每层每回合掉 ${BURN_PER_LAYER} 点生命（怕火翻倍）`,
+  debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
     const mul = Math.max(1, def.weak?.fire ?? 1);
@@ -853,6 +855,15 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     hooks: { immuneSplash: true },
   },
   {
+    id: 'debuff-immune-1',
+    aiValue: { bonus: 0.08, tempoTilt: -0.2 },
+    name: '圣洁免疫',
+    summary:
+      '免疫一级负面状态（中毒、灼烧、减速、诅咒）；咒缚、迟缓、熔甲等二级及以上负面状态照常生效。',
+    group: 'defense',
+    hooks: { immuneDebuffTier: 1 },
+  },
+  {
     id: 'steal-gold',
     name: '窃掠',
     summary: '攻城时额外偷走"伤害 × 2"的金币（不超过对方金库）。砸墙还能顺手捞一笔。',
@@ -1230,7 +1241,7 @@ const KNIGHTS: Expansion = {
   scale: 'large',
   name: '奇想·骑士团',
   summary:
-    '人类的十七个兵种：剑士、精英骑兵、皇家骑兵、国王、游侠、牧师、法师、刺客、狂战士、圣骑士、超级重骑、皇家守卫、符文守卫、盗贼，以及并入本团的狮鹫骑士、龙骑兵、炼金术士。有魔法、有治疗、有隐身，也有最硬的一块肉；骑兵走"精英升皇家"这条线，国王负责把前者变成后者。',
+    '人类的十八个兵种：剑士、精英骑兵、皇家骑兵、国王、游侠、牧师、法师、刺客、狂战士、圣骑士、超级重骑、皇家守卫、符文守卫、盗贼、独角兽重骑士，以及并入本团的狮鹫骑士、龙骑兵、炼金术士。有魔法、有治疗、有隐身，也有最硬的一块肉；骑兵走"精英升皇家"这条线，国王负责把前者变成后者。',
   requires: ['fantasy-core'],
   hooks: {},
   units: [
@@ -1582,6 +1593,30 @@ const KNIGHTS: Expansion = {
       ammo: 6,
       abilities: ['burn-hit'],
     },
+    // ── 5 级：圣骑尖刀 ────────────────────────────────────────────────────
+    // 独角兽重骑士：骑士团 5 代王牌陆地重骑——高血、高双防、5 速冲锋，且免疫所有一级 debuff
+    // （中毒、灼烧、减速、诅咒），专门撕开挂满软控与消耗状态的法术防线；但二级负面（咒缚、
+    // 迟缓、熔甲）依然能压住它。
+    // 数值对照同代：坦克 400 金（56攻/10甲/88血/3速/射3）、重坦 480 金（60攻/14甲/100血/3速/射3）、
+    // 骷髅飞龙 430 金（42攻/8甲/92血/5速空）。它让出射程与飞行，换来 135 血、12 甲 6 魔抗、
+    // 5 速近战冲锋（44+5）与一级负面免疫，定价 460 金。
+    {
+      id: 'unicorn-knight',
+      name: '独角兽重骑士',
+      short: '独',
+      era: 5,
+      category: 'combat',
+      cost: 460,
+      move: 5,
+      atk: 44,
+      armor: 12,
+      maxHp: 135,
+      range: 1,
+      vision: 5,
+      magicRes: 6,
+      element: 'light',
+      abilities: ['charge', 'debuff-immune-1'],
+    },
   ],
 };
 
@@ -1611,8 +1646,7 @@ const LAND_MINE: MarkKindDef = {
     if (!c.unit) return;
     const def = c.api.utype(c.unit.type);
     c.api.hurtPhysical(c.unit, 10, (dealt) => `${def.name} 踩响哥布林陷阱，损失 ${dealt} 点生命`);
-    const st = (c.unit.status ??= {});
-    st.slow = Math.max(st.slow ?? 0, 1);
+    c.api.putStatus(c.unit, 'slow', 1);
     c.api.log(c.mark.owner, `哥布林陷阱命中 ${def.name}`);
   },
 };
@@ -1622,7 +1656,7 @@ const BEASTS: Expansion = {
   scale: 'large',
   name: '奇想·荒兽',
   summary:
-    '二十四个野性单位：兽人狼骑士、蜘蛛骑士、蛇人、蝙蝠、树人、食人魔、双头巨人、半人马、牛头人、巨魔、狼人、史莱姆、哥布林陷阱师、石像鬼、鹰身女妖、骷髅飞龙，以及哥布林投矛手、兽人萨满、哥布林皮划艇、海妖、矮人攻城车、哥布林战营（会自己产小兵）与它产出的哥布林小兵、兽人步兵。便宜的快、贵的硬，怕火的特别多。',
+    '二十五个野性单位：兽人狼骑士、蜘蛛骑士、蛇人、蝙蝠、树人、食人魔、双头巨人、半人马、牛头人、巨魔、狼人、史莱姆、哥布林陷阱师、石像鬼、鹰身女妖、骷髅飞龙、石巨人，以及哥布林投矛手、兽人萨满、哥布林皮划艇、海妖、矮人攻城车、哥布林战营（会自己产小兵）与它产出的哥布林小兵、兽人步兵。便宜的快、贵的硬，怕火的特别多。',
   requires: ['fantasy-core'],
   hooks: {},
   units: [
@@ -1920,7 +1954,7 @@ const BEASTS: Expansion = {
       burst: 2,
       abilities: ['siege-master'],
     },
-    // ── 5 级：飞行的攻坚 ──────────────────────────────────────────────────
+    // ── 5 级：飞行的攻坚 & 移动山岳 ───────────────────────────────────────
     {
       id: 'bone-dragon',
       name: '骷髅飞龙',
@@ -1937,6 +1971,24 @@ const BEASTS: Expansion = {
       flight: true,
       layer: 'air',
       abilities: ['siege-master'],
+    },
+    // 石巨人：荒兽 5 代超重型陆地肉盾——520 血、13 甲 4 魔抗、2 速、36 中攻近战。
+    // 它不靠爆发秒人，也不靠机动绕后，靠的是一座"走得慢但几乎推不倒的活体山岩"死死卡住关键通道：
+    // 同代坦克（56攻）或重坦（60攻）都要打十余轮才能掀翻它，但 2 速手短的代价让对手可以选择绕开或远程风筝。
+    {
+      id: 'stone-giant',
+      name: '石巨人',
+      short: '岩',
+      era: 5,
+      category: 'combat',
+      cost: 520,
+      move: 2,
+      atk: 36,
+      armor: 13,
+      maxHp: 520,
+      range: 1,
+      vision: 3,
+      magicRes: 4,
     },
     /*
      * ── 2026-11-22 新增八只（用户定）──────────────────────────

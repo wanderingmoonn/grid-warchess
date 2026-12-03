@@ -3,6 +3,7 @@ import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
 import { cityTiles, isAirborne } from '../core/rules.ts';
+import { offlineModules } from '../core/armor.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardUi } from './board.ts';
@@ -3539,6 +3540,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         x,
         y: groundY,
         facing: unit.owner === 'B' || unit.owner === 'D' ? -1 : 1,
+        modules: unit.modules,
+        offlineModules: unit.modules?.length ? offlineModules(state, unit) : undefined,
+        footprint: def.footprint,
       });
       if (trackHit) faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly });
       return;

@@ -2,6 +2,7 @@ import type { PlayerView } from '../core/fog.ts';
 import { citiesOf, cityName, utype } from '../core/rules.ts';
 import type { City, GameState, PlayerId, Unit } from '../core/types.ts';
 import { logEventSays } from './log-fold.ts';
+import { extraResourceSummary } from './panel.ts';
 
 /** 每页建立一次，折叠监听跟随侧栏节点。 */
 export function createSideDrawer(deps: {
@@ -181,7 +182,13 @@ export function createSideDrawer(deps: {
     const readiness = compactUnit && myTurn() ? [moveAvailable ? '可移动' : '', attackAvailable ? '可攻击' : ''].filter(Boolean) : [];
     const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
       : watching() || replaying ? '全知视角 · 点棋盘查看详情'
-      : `${showBattleStatus() ? '' : `${view.state.players[me()].gold} 金 · `}${citiesOf(view.state, me()).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
+      : (() => {
+          const extra = showBattleStatus() ? '' : extraResourceSummary(view.state, me());
+          const resPrefix = showBattleStatus()
+            ? ''
+            : `${view.state.players[me()].gold} 金${extra ? ` · ${extra}` : ''} · `;
+          return `${resPrefix}${citiesOf(view.state, me()).length} 座城市 · ${myTurn() ? '轮到你行动' : '等待对方'}`;
+        })();
     drawerEl.dataset.expanded = String(drawerExpanded);
     drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));
     const desktopTitle = drawerEl.querySelector<HTMLElement>('[data-ref="desktop-title"]');
