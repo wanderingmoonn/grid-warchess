@@ -1016,16 +1016,35 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
    *
    * @param u 接触点沿 w→s 棱的比例：0 = 靠 w（西北端），1 = 靠 s（正南端）
    */
-  const nozzle = (u: number, out: number, rN: number, rM: number) => {
-    // ── 接触点：沿顶面西棱 w→s 内插，再沿左侧面往下压半个机身厚 ──
+  const nozzle = (da: number, db: number, out: number, rN: number, rM: number) => {
+    /*
+     * ── 接触点：在左侧面上，以**面的重心**为中心对称取两点 ──
+     *
+     * 2026-12-03 第六次返工（用户："两个喷口在左侧面上有些靠一边，而不是在左侧面上
+     * 对称排布，左侧面上有一块空白，给人一喷就会不稳的感觉"）。
+     *
+     * 上一版的错：接触点从**顶棱**上取（`u=0.22 / 0.74`），
+     * 然后再往下压固定距离。结果两个点都贴着上沿、整体偏左上，
+     * 面的右下角留出一大块空白——推力都集中在一边，当然显得不稳。
+     *
+     * 正确做法：把左侧面看成一块**由两个方向张开的平行四边形**，
+     * 用面的**双参数坐标**取点，以重心 (0.5, 0.5) 为中心对称分布：
+     *
+     *   左侧面四角：w(-A,-H) / s(0,B-H) / sb(0,B) / wb(-A,0)
+     *   h = s - w  = (A, B)      ← 沿"顶面与左侧面的棱"方向（用户定的对齐方向）
+     *   v = wb - w = (0, H)      ← 竖直向下
+     *   面上任意点 = w + a*h + b*v      (a, b ∈ [0, 1])
+     *
+     * 两个喷管取 (0.5-da, 0.5-db) 和 (0.5+da, 0.5+db)，
+     * 关于重心严格对称——面就不会有一边空着了。
+     */
     const wPt: [number, number] = [-A, -H];
-    const sPt: [number, number] = [0, B - H];
-    const edgeX = wPt[0] + (sPt[0] - wPt[0]) * u;
-    const edgeY = wPt[1] + (sPt[1] - wPt[1]) * u;
-    // 左侧面是从顶棱往下载的那一面：往下压一点，让法兰贴在面上而不是浮在棱上
-    const sideDrop = 2.4;
-    const sx = edgeX - sideDrop * 0.55;
-    const sy = edgeY + sideDrop;
+    const hVec: [number, number] = [A, B];
+    const vVec: [number, number] = [0, H];
+    const a = 0.5 + da;
+    const b = 0.5 + db;
+    const sx = wPt[0] + hVec[0] * a + vVec[0] * b;
+    const sy = wPt[1] + hVec[1] * a + vVec[1] * b;
 
     /*
      * ── 轴线方向：平行于顶面与右侧面的棱 s→e = (A, -B) ──
@@ -1118,11 +1137,15 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
   };
 
   /*
-   * 两枚喷管：接触点沿顶面西棱（w→s）排开，一上一下。
+   * 两枚喷管：以左侧面重心为中心**严格对称**排布（见 nozzle 里关于双参数坐标的说明）。
+   *
+   *   da/db 是对称偏移：一个往上偏、一个往下偏，两点中点正好落在面的重心上。
+   *   两枚尺寸完全相同 —— 不对称的尺寸会破坏稳的感觉，而这台机器要看起来稳。
+   *
    * 轴线平行于顶面东棱（s→e），所以它们整整齐齐地贴着左侧面伸出去。
    */
-  nozzle(0.22, 10.0, 1.8, 4.4);
-  nozzle(0.74, 10.0, 2.0, 4.9);
+  nozzle(-0.20, -0.16, 10.0, 1.9, 4.6);
+  nozzle(0.20, 0.16, 10.0, 1.9, 4.6);
 
   // 顶部燃料管 + 阀门（机座顶上）
   seg(ctx, 0, -H - B, 0, -H - B - 4.0, m.steelMid, 1.8);
