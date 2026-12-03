@@ -7,7 +7,7 @@ import { getAngledUnitTeamPalette } from '../ui/angled-units.ts';
 import { FANTASY_UNIT_SPECS } from '../ui/angled-units-fantasy.ts';
 
 type TeamMode = PlayerId | 'DIM';
-type EraView = 1 | 2 | 3;
+type EraView = 1 | 2 | 3 | 4 | 5;
 
 interface ReviewMeta {
   id: string;
@@ -88,6 +88,35 @@ const REVIEW_UNITS: readonly ReviewMeta[] = [
   { id: 'slime-giant', name: '大史莱姆', tag: 'E3 · 130金 · 召唤', era: 3, notes: '<strong>高速巨型史莱姆（移5）：</strong>带动态跃动凝胶顶刺与菱形阵营大晶核，稳居普通史莱姆与牢大之间。' },
   { id: 'slime-boss', name: '史莱姆牢大', tag: 'E3 · 520金 · 英雄', era: 3, notes: '<strong>时代 3 史诗英雄（血222）：</strong>巨无霸满溢胶质魔王 + 头顶黄金大王冠 + 腹内半消化铁剑与璀璨多面阵营大王核！' },
   { id: 'night-necromancer', name: '暗夜死灵法师', tag: 'E3 · 320金 · 英雄', era: 3, notes: '<strong>时代 3 暗系英雄（元素护壁）：</strong>悬浮紫黑阵法 + 新月角黑曜王冠 + 宽幅王者披风 + 冥光死神巨镰与环绕魂火球。' },
+
+  // ── 时代 4（14 单位：13 新增 + 龙骑兵） ──
+  { id: 'royal-king', name: '国王', tag: 'E4 · 330金', era: 4, notes: '<strong>王命号令（10甲/120血）：</strong>貂绒白边王者披风 + 黄金大皇冠 + 高举王权金剑与王冠金盾。' },
+  { id: 'royal-guard', name: '皇家守卫', tag: 'E4 · 255金', era: 4, notes: '<strong>阵列护城（10甲/免溅射）：</strong>高羽封闭鎏金大盔 + 皇家银金战戟 + 落地金边巨型塔盾。' },
+  { id: 'dragoon-rider', name: '龙骑兵', tag: 'E4 · 265金 · 空', era: 4, airborne: true, notes: '<strong>王牌空骑（冲锋/溅射）：</strong>四足双对称微折翼黑曜战龙 + 翼盔龙骑枪重甲骑士。' },
+  { id: 'alchemist', name: '炼金术士', tag: 'E4 · 240金', era: 4, notes: '<strong>炼金火攻（火魔23/溅射）：</strong>黄铜双镜护目兜帽 + 发光药液铜罐背包 + 高抛烈焰烧瓶与翠绿药剂。' },
+  { id: 'werewolf', name: '狼人', tag: 'E4 · 235金', era: 4, notes: '<strong>狂暴嗜血兽人：</strong>魁梧银灰直立巨狼人 + 蓬松背鬃红眸獠牙 + 断铁镣铐双利爪。' },
+  { id: 'two-head-giant', name: '双头巨人', tag: 'E4 · 300金', era: 4, notes: '<strong>两段连击攻城巨怪：</strong>并立凶悍双头（独角铁盔 + 双角咆哮）+ 巨木钉棒与重铁流星锤。' },
+  { id: 'siren', name: '海妖', tag: 'E4 · 200金 · 水军', era: 4, notes: '<strong>拖入深海（射程3/水军）：</strong>破浪珠光碧鳞人鱼尾 + 海紫长发珊瑚冠 + 唤潮螺旋涡环。' },
+  { id: 'elementalist', name: '元素召唤师', tag: 'E4 · 280金', era: 4, notes: '<strong>四大元素召唤师：</strong>深靛鎏金礼仪法袍 + 周身环绕火水土风四枚元素晶球 + 四叉元素圣杖。' },
+  { id: 'vampire', name: '吸血鬼', tag: 'E4 · 235金 · 空', era: 4, airborne: true, notes: '<strong>暗夜贵族空兵（吸血）：</strong>左右严格对称黑红蝠翼 + 高立绯红礼服大披风 + 血色细剑与悬浮血珠。' },
+  { id: 'clockwork-golem', name: '机关傀儡', tag: 'E4 · 245金', era: 4, notes: '<strong>蒸汽铁壁（9甲/机械/盾墙）：</strong>铆钉黄铜锻铁巨躯 + 胸口发光齿轮炉心 + 双蒸汽烟囱与重锤铁盾。' },
+  { id: 'hydra', name: '九头蛇', tag: 'E4 · 360金', era: 4, notes: '<strong>强再生攻城巨兽（115血）：</strong>四足碧鳞巨躯 + 阵营铁刺鞍带 + 对称扇形昂起五条蛇龙颈与凶悍五首。' },
+  { id: 'phoenix', name: '不死鸟', tag: 'E4 · 480金 · 空 · 英雄', era: 4, airborne: true, notes: '<strong>时代 4 浴火英雄（重生/烈焰俯冲）：</strong>宏大左右对称火焰金羽双翼 + 三条炽焰长尾羽 + 黄金凤冠。' },
+  { id: 'assassin-master', name: '刺客大师', tag: 'E4 · 430金 · 英雄', era: 4, notes: '<strong>时代 4 暗影英雄（收割/隐匿）：</strong>黑银鎏金叠层大衣 + 双尾飞扬长围巾 + 银面兜帽与寒光双月牙影刃。' },
+  { id: 'holy-knight-lord', name: '神圣骑士长', tag: 'E4 · 470金 · 英雄', era: 4, notes: '<strong>时代 4 圣旗英雄（14甲/170血）：</strong>圣翼白金巨甲 + 烈日光环 + 教堂金十字塔盾 + 高耸「圣旗」大王旗。' },
+
+  // ── 时代 5~6（11 顶级单位：时代 5 × 7 + 时代 6 × 4） ──
+  { id: 'unicorn-knight', name: '独角兽重骑士', tag: 'E5 · 460金 · 免疫一级负面', era: 5, notes: '<strong>时代 5 新增圣骑（135血/12甲/6魔抗/5速）：</strong>纯白四足独角兽战马与螺旋圣金独角 + 银翼白金重骑与圣晶长骑枪。' },
+  { id: 'stone-giant', name: '石巨人', tag: 'E5 · 520金 · 520血', era: 5, notes: '<strong>时代 5 新增活体山岳（520血/13甲/2速）：</strong>叠层山峰巨岩肩铠 + 青蓝地脉符文裂隙 + 苍苔岩冠与崩山巨岩拳。' },
+  { id: 'bone-dragon', name: '骷髅飞龙', tag: 'E5 · 430金 · 空', era: 5, airborne: true, notes: '<strong>时代 5 亡灵空攻（攻城大师）：</strong>四足白骨龙躯 + 幽绿冥火胸肋笼 + 对称残破幽幕双骨翼。' },
+  { id: 'demon', name: '恶魔', tag: 'E5 · 400金 · 空', era: 5, airborne: true, notes: '<strong>时代 5 深渊魔神（自爆/召唤小恶魔）：</strong>左右对称熔岩黑曜大蝠翼 + 弯曲羊角 + 熔火锯齿大剑与狱火球。' },
+  { id: 'elf-queen', name: '精灵女王', tag: 'E5 · 560金 · 英雄', era: 5, notes: '<strong>时代 5 英雄（射程6/林海）：</strong>翠绿星光法阵 + 鎏金鹿角星冠 + 飘逸女皇长袍与星光精灵大弓。' },
+  { id: 'archmage', name: '至尊法师', tag: 'E5 · 640金 · 英雄', era: 5, notes: '<strong>时代 5 英雄（魔攻36/溅射2/转属性）：</strong>双层奥术法阵悬浮 + 四大属性环绕棱镜 + 星辰太阳圣杖。' },
+  { id: 'angel', name: '天使', tag: 'E5 · 550金 · 空 · 英雄', era: 5, airborne: true, notes: '<strong>时代 5 英雄（治疗光环/降临）：</strong>宏伟左右对称纯白炽天使羽翼 + 悬空金环 + 炽焰圣剑与黄金日轮盾。' },
+  { id: 'sword-saint', name: '圣剑勇者', tag: 'E6 · 620金 · 英雄', era: 5, notes: '<strong>时代 6 英雄（直线溅射/圣剑觉醒）：</strong>镜银白金觉醒皇甲 + 双翼勇者大披风 + 耀眼辉光圣剑（Excalibur）。' },
+  { id: 'evil-dragon-king', name: '邪龙王', tag: 'E6 · 700金 · 空 · 英雄', era: 5, airborne: true, notes: '<strong>时代 6 终极英雄（暗魔30/190血/陨卵）：</strong>四足黑曜金冠灭世皇龙 + 深渊紫核胸甲 + 宏伟对称黑曜紫焰巨翼。' },
+  { id: 'dragon-egg', name: '魔龙卵', tag: 'E6 · 60金 · 召唤', era: 5, notes: '<strong>时代 6 陨卵（25甲/12魔抗/140血）：</strong>陨落焦坑黑曜鳞甲巨卵 + 脉动紫红孵化裂纹与阵营封印环。' },
+  { id: 'magic-dragon', name: '魔龙', tag: 'E6 · 300金 · 空 · 召唤', era: 5, airborne: true, notes: '<strong>时代 6 孵化魔龙（34攻/22魔/150血）：</strong>四足紫靛魔鳞修长龙躯 + 青蓝腹鳞 + 对称紫晶膜拱翼。' },
 ];
 
 const CHAR_TO_TERRAIN: Record<string, Terrain> = {
@@ -99,15 +128,15 @@ const CHAR_TO_TERRAIN: Record<string, Terrain> = {
   s: 'shallow',
 };
 
-let currentEra: EraView = 3;
-let activeUnitId = 'griffin-rider';
+let currentEra: EraView = 5;
+let activeUnitId = 'unicorn-knight';
 let teamMode: TeamMode = 'A';
 let studioZoom = 8.4;
 let boardZoom = 1;
 let flipFacing = false;
 let panX = 0;
 let panY = 0;
-let selectedUnitId: string | null = 'e3-griffin-rider';
+let selectedUnitId: string | null = 'e5-unicorn-knight';
 
 function cellCharEra1(x: number, y: number): string {
   if (y >= 9 && x >= 4 && x <= 7) return y === 9 ? 's' : '~';
@@ -131,19 +160,20 @@ function cellCharEra3(x: number, y: number): string {
 }
 
 function buildBoardState(): GameState {
-  const mapW = currentEra === 3 ? 18 : currentEra === 2 ? 16 : 12;
+  const mapW = currentEra === 3 ? 18 : currentEra === 2 || currentEra === 4 ? 16 : currentEra === 5 ? 16 : 12;
   const mapH = mapW;
-  const cellFn = currentEra === 3 ? cellCharEra3 : currentEra === 2 ? cellCharEra2 : cellCharEra1;
+  const cellFn = currentEra === 3 ? cellCharEra3 : currentEra === 1 ? cellCharEra1 : cellCharEra2;
+  const cityEra = currentEra === 5 ? 6 : currentEra;
 
   const map: FixedMap = {
     id: `prototype-fantasy-era${currentEra}-review`,
-    name: `奇想时代 ${currentEra} 实机总览`,
+    name: currentEra === 5 ? '奇想时代 5~6 实机总览' : `奇想时代 ${currentEra} 实机总览`,
     w: mapW,
     h: mapH,
     rows: Array.from({ length: mapH }, (_, y) =>
       Array.from({ length: mapW }, (_, x) => cellFn(x, y)).join('')),
-    citiesA: [currentEra === 3 ? { x: 1, y: 15 } : currentEra === 2 ? { x: 1, y: 13 } : { x: 1, y: 9 }],
-    citiesB: [currentEra === 3 ? { x: 15, y: 15 } : currentEra === 2 ? { x: 13, y: 13 } : { x: 9, y: 9 }],
+    citiesA: [currentEra === 3 ? { x: 1, y: 15 } : currentEra === 1 ? { x: 1, y: 9 } : { x: 1, y: 13 }],
+    citiesB: [currentEra === 3 ? { x: 15, y: 15 } : currentEra === 1 ? { x: 9, y: 9 } : { x: 13, y: 13 }],
   };
 
   const match = createMatch(
@@ -151,8 +181,8 @@ function buildBoardState(): GameState {
       ...DEFAULT_CONFIG,
       fixedMap: map,
       size: mapW,
-      startEra: currentEra,
-      expansionIds: ['height-terrain', 'fantasy'],
+      startEra: cityEra,
+      expansionIds: currentEra === 5 ? ['height-terrain', 'pack-contemporary', 'fantasy'] : ['height-terrain', 'fantasy'],
     },
     20261202,
     {},
@@ -166,7 +196,7 @@ function buildBoardState(): GameState {
     }
   }
   match.cities.forEach((city) => {
-    city.era = currentEra;
+    city.era = cityEra;
   });
 
   const primaryOwner: PlayerId = teamMode === 'DIM' ? 'A' : teamMode;
@@ -174,7 +204,43 @@ function buildBoardState(): GameState {
   const dimFlag = teamMode === 'DIM';
 
   const placements: ReadonlyArray<{ id: string; type: string; x: number; y: number; side: 'primary' | 'secondary' }> =
-    currentEra === 3
+    currentEra === 5
+      ? [
+          // 时代 5（7）
+          { id: 'e5-unicorn-knight', type: 'unicorn-knight', x: 3, y: 3, side: 'primary' },
+          { id: 'e5-stone-giant', type: 'stone-giant', x: 6, y: 3, side: 'primary' },
+          { id: 'e5-elf-queen', type: 'elf-queen', x: 9, y: 3, side: 'primary' },
+          { id: 'e5-archmage', type: 'archmage', x: 12, y: 3, side: 'primary' },
+          { id: 'e5-angel', type: 'angel', x: 4, y: 6, side: 'primary' },
+          { id: 'e5-bone-dragon', type: 'bone-dragon', x: 8, y: 6, side: 'secondary' },
+          { id: 'e5-demon', type: 'demon', x: 12, y: 6, side: 'secondary' },
+          // 时代 6（4）
+          { id: 'e6-sword-saint', type: 'sword-saint', x: 3, y: 9, side: 'primary' },
+          { id: 'e6-evil-dragon-king', type: 'evil-dragon-king', x: 7, y: 9, side: 'secondary' },
+          { id: 'e6-dragon-egg', type: 'dragon-egg', x: 10, y: 9, side: 'secondary' },
+          { id: 'e6-magic-dragon', type: 'magic-dragon', x: 13, y: 9, side: 'secondary' },
+        ]
+      : currentEra === 4
+        ? [
+            // 排 1（骑士团 E4 + 圣旗英雄）
+            { id: 'e4-royal-king', type: 'royal-king', x: 2, y: 2, side: 'primary' },
+            { id: 'e4-royal-guard', type: 'royal-guard', x: 5, y: 2, side: 'primary' },
+            { id: 'e4-alchemist', type: 'alchemist', x: 8, y: 2, side: 'primary' },
+            { id: 'e4-dragoon-rider', type: 'dragoon-rider', x: 11, y: 2, side: 'primary' },
+            { id: 'e4-holy-knight-lord', type: 'holy-knight-lord', x: 14, y: 2, side: 'primary' },
+            // 排 2（荒兽/秘法 E4）
+            { id: 'e4-werewolf', type: 'werewolf', x: 2, y: 6, side: 'secondary' },
+            { id: 'e4-two-head-giant', type: 'two-head-giant', x: 5, y: 6, side: 'secondary' },
+            { id: 'e4-hydra', type: 'hydra', x: 8, y: 6, side: 'secondary' },
+            { id: 'e4-clockwork-golem', type: 'clockwork-golem', x: 11, y: 6, side: 'primary' },
+            { id: 'e4-elementalist', type: 'elementalist', x: 14, y: 6, side: 'primary' },
+            // 排 3（空兵/英雄/水军海妖）
+            { id: 'e4-vampire', type: 'vampire', x: 3, y: 9, side: 'secondary' },
+            { id: 'e4-phoenix', type: 'phoenix', x: 7, y: 9, side: 'primary' },
+            { id: 'e4-assassin-master', type: 'assassin-master', x: 11, y: 9, side: 'primary' },
+            { id: 'e4-siren', type: 'siren', x: 7, y: 12, side: 'secondary' },
+          ]
+        : currentEra === 3
       ? [
           // 排 1（骑士团精锐 8）
           { id: 'e3-royal-cavalry', type: 'royal-cavalry', x: 2, y: 2, side: 'primary' },
@@ -309,7 +375,15 @@ function rebuildUnitStrip(): void {
     });
   });
 
-  if (currentEra === 3) {
+  if (currentEra === 5) {
+    pageTitleEl.textContent = '奇想美术精审 · 时代 5~6 全 11 顶级单位';
+    pageSubEl.textContent = '独角兽重骑士 · 石巨人 · 骷髅飞龙 · 恶魔 · 精灵女王 · 至尊法师 · 天使 · 圣剑勇者 · 邪龙王';
+    boardTitleEl.textContent = '真实 3D 斜俯视沙盘总览（奇想时代 5~6 全 11 单位同屏检阅）';
+  } else if (currentEra === 4) {
+    pageTitleEl.textContent = '奇想美术精审 · 时代 4 全 14 单位';
+    pageSubEl.textContent = '国王 · 皇家守卫 · 龙骑兵 · 炼金术士 · 狼人 · 双头巨人 · 海妖 · 吸血鬼 · 机关傀儡 · 九头蛇 · 不死鸟 · 刺客大师 · 神圣骑士长';
+    boardTitleEl.textContent = '真实 3D 斜俯视沙盘总览（奇想时代 4 全 14 单位同屏检阅）';
+  } else if (currentEra === 3) {
     pageTitleEl.textContent = '奇想美术精审 · 时代 3 全 32 单位';
     pageSubEl.textContent = '骑士团精锐 / 荒兽巨怪 / 秘法四大元素 / 矮人王 · 史莱姆牢大 · 暗夜死灵法师';
     boardTitleEl.textContent = '真实 3D 斜俯视沙盘总览（奇想时代 3 全 32 单位同屏检阅）';
@@ -446,11 +520,29 @@ function renderAll(): void {
 document.querySelectorAll<HTMLButtonElement>('[data-era]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const num = Number(btn.dataset.era);
-    const nextEra = (num === 1 ? 1 : num === 2 ? 2 : 3) as EraView;
+    const nextEra = (num === 1 ? 1 : num === 2 ? 2 : num === 3 ? 3 : num === 4 ? 4 : 5) as EraView;
     if (nextEra === currentEra) return;
     currentEra = nextEra;
-    activeUnitId = currentEra === 3 ? 'griffin-rider' : currentEra === 2 ? 'ranger' : 'serpent-man';
-    selectedUnitId = currentEra === 3 ? 'e3-griffin-rider' : currentEra === 2 ? 'e2-ranger' : 'e1-serpent-man';
+    activeUnitId =
+      currentEra === 5
+        ? 'unicorn-knight'
+        : currentEra === 4
+          ? 'holy-knight-lord'
+          : currentEra === 3
+            ? 'griffin-rider'
+            : currentEra === 2
+              ? 'ranger'
+              : 'serpent-man';
+    selectedUnitId =
+      currentEra === 5
+        ? 'e5-unicorn-knight'
+        : currentEra === 4
+          ? 'e4-holy-knight-lord'
+          : currentEra === 3
+            ? 'e3-griffin-rider'
+            : currentEra === 2
+              ? 'e2-ranger'
+              : 'e1-serpent-man';
     rebuildUnitStrip();
     renderAll();
   });

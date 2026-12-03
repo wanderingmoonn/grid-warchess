@@ -15,6 +15,8 @@ import { FANTASY_ERA2A_UNIT_SPECS } from './angled-units-fantasy-era2a.ts';
 import { FANTASY_ERA2B_UNIT_SPECS } from './angled-units-fantasy-era2b.ts';
 import { FANTASY_ERA3A_UNIT_SPECS } from './angled-units-fantasy-era3a.ts';
 import { FANTASY_ERA3B_UNIT_SPECS } from './angled-units-fantasy-era3b.ts';
+import { FANTASY_ERA4_UNIT_SPECS } from './angled-units-fantasy-era4.ts';
+import { FANTASY_ERA56_UNIT_SPECS } from './angled-units-fantasy-era56.ts';
 
 interface FantasyMat {
   edge: string;
@@ -989,6 +991,8 @@ export const FANTASY_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
   ...FANTASY_ERA2B_UNIT_SPECS,
   ...FANTASY_ERA3A_UNIT_SPECS,
   ...FANTASY_ERA3B_UNIT_SPECS,
+  ...FANTASY_ERA4_UNIT_SPECS,
+  ...FANTASY_ERA56_UNIT_SPECS,
   'dragoon-rider': {
     paint: paintDragoonRider,
     ringRx: 12.6,
