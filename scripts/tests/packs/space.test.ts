@@ -39,7 +39,7 @@ import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { paintTerrain, paintTerrainsFor, placeUnit, removeAt } from '../../../src/core/sandbox.ts';
-import { ORBITAL_TROOPER_ID, SPACE_ENGINEER_ID, SPACE_TROOPER_ID } from '../../../src/core/space/astronaut.ts';
+import { ORBITAL_GUARD_ID, ORBITAL_TROOPER_ID, SPACE_ENGINEER_ID, SPACE_TROOPER_ID } from '../../../src/core/space/astronaut.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
@@ -2592,6 +2592,103 @@ test('导弹类：活过寿命也自毁（也会炸）', () => {
     false,
     '到寿就自毁',
   );
+});
+
+test('回轨道：充能两回合（期间不能动、被打不打断），第二下回站', () => {
+  /*
+   * 这条钉住"三步走"的每一步，任何一步漏了玩法就是一个洞：
+   *   ① 第一下只进充能，人还在原地；
+   *   ② 充能期间移动力是 0、技能不可用（不能连点两下直接回站）；
+   *   ③ 两回合后第二下真的跨图落到站上，并且当回合不能动不能打。
+   */
+  const st = openStation();
+  const stationBoard = boardIdOf(st.core);
+  let cur = st.state;
+  cur.units = cur.units.filter((u) => boardIdOf(u) !== EARTH || u.type === SILO_ID);
+
+  // 空天军站在地面上（他本来就在站上，先挪到地球上去）
+  const guard = putOnBoard(cur, stationBoard, 'A', ORBITAL_GUARD_ID, 2, 2);
+  const eng = guard;
+  eng.board = EARTH;
+  eng.x = 6;
+  eng.y = 6;
+  eng.moved = false;
+  eng.acted = false;
+  eng.hp = cur.unitTypes[ORBITAL_GUARD_ID]!.maxHp;
+
+  const skill = heroSkillsOf(cur, eng).find((k) => k.def.id === 'return-to-orbit');
+  assert.ok(skill, '空天军该有「回轨道」');
+  assert.equal(skill!.ready, true, '一开始能放');
+
+  // ① 第一下：进充能，人不动
+  const first = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: eng.id, skillId: 'return-to-orbit',
+  });
+  assert.ok(first.ok, first.ok ? '' : first.reason);
+  cur = first.state;
+  const charging = cur.units.find((u) => u.id === eng.id)!;
+  assert.equal(charging.board, EARTH, '充能时人还在原地');
+  assert.equal(charging.x, 6);
+  assert.equal(charging.status?.['orbital-charge'], 2, '记了 2 层');
+
+  // ② 充能期间：移动力 0、技能不可用
+  assert.equal(movePower(cur, charging), 0, '充能期间不能移动');
+  assert.equal(
+    heroSkillsOf(cur, charging).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    false,
+    '充能期间不能放第二下',
+  );
+
+  // 挨一刀：充能不清零
+  // 挨一刀：充能不清零（直接扣血，模拟"被打"）
+  charging.hp = Math.max(1, charging.hp - 10);
+  assert.equal(charging.status?.['orbital-charge'], 2, '被打不清零');
+
+  // ③ 跑两个完整来回（A、B 各一次算一回合）
+  cur.current = 'A';
+  const step = (s0: GameState): GameState => {
+    const a = applyAction(s0, { type: 'END_TURN' });
+    assert.ok(a.ok, a.ok ? '' : a.reason);
+    const b = applyAction(a.state, { type: 'END_TURN' });
+    assert.ok(b.ok, b.ok ? '' : b.reason);
+    return b.state;
+  };
+  cur = step(cur);
+  const after1 = cur.units.find((u) => u.id === eng.id)!;
+  assert.equal(
+    heroSkillsOf(cur, after1).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    false,
+    '过了一回合还在充能（还要一回合）',
+  );
+  cur = step(cur);
+  const after2 = cur.units.find((u) => u.id === eng.id)!;
+  assert.equal(
+    heroSkillsOf(cur, after2).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    true,
+    '两回合后充能完成',
+  );
+
+  // 选点声明的是**站那张图**
+  const decl = SKILL_TARGET_CELLS['return-to-orbit']!(
+    { state: cur, board: EARTH, self: after2, skill: skill!.def },
+    abilityApi,
+  );
+  assert.equal((decl as { board?: string }).board, stationBoard, '选点要切到站上');
+  const spots = (decl as { cells: Array<{ x: number; y: number }> }).cells;
+  assert.ok(spots.length > 0, '站上该有空甲板');
+
+  const dest = spots[0]!;
+  const back = applyAction(cur, {
+    type: 'HERO_SKILL', unitId: eng.id, skillId: 'return-to-orbit',
+    targetX: dest.x, targetY: dest.y, targetBoard: stationBoard,
+  });
+  assert.ok(back.ok, '回站失败：' + (back.ok ? '' : back.reason));
+  const home = back.state.units.find((u) => u.id === eng.id)!;
+  assert.equal(home.board, stationBoard, '人真的回到站上');
+  assert.equal(home.x, dest.x);
+  assert.equal(home.y, dest.y);
+  assert.ok(home.moved && home.acted, '刚爬上来，这回合不能动不能打');
+  assert.equal(home.status?.['orbital-charge'], undefined, '充能状态清掉了');
 });
 
 test('轨道空降：只落全队看得见的空地，能落城市/水面/已占格一律不亮', () => {

@@ -146,6 +146,7 @@ import type {
 import { seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { installOrbitalDrop } from './space/orbital-drop.ts';
+import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
@@ -2265,6 +2266,12 @@ export function movePower(s: GameState, unit: Unit): number {
   for (const [key, val] of Object.entries(unit.status ?? {})) {
     if (typeof val !== 'number' || val <= 0) continue;
     const def = STATUS_REGISTRY[key];
+    /*
+     * 封住移动的状态（回轨充能）：直接归零并**跳过**下面的"保底 1"。
+     * 保底那一条是给减速类状态准备的——它不该被人用来彻底封死一个单位，
+     * 但也意味着 `modifyMove: () => 0` 是封不住的。见 `StatusDef.locksMove`。
+     */
+    if (def?.locksMove) return 0;
     if (def?.modifyMove) move = def.modifyMove(s, unit, val, move);
   }
 
@@ -9081,3 +9088,4 @@ function pickUpAt(s: GameState, unit: Unit): void {
  * 函数声明会提升，所以放在文件末尾也拿得到 `visibleTilesOn`。
  */
 installOrbitalDrop({ visibleTilesOn });
+installReturnToOrbit();

@@ -134,7 +134,8 @@ import {
 import { PLAYER_ORDER } from '../types.ts';
 import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
 import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
-import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, ORBITAL_TROOPER, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
+import { RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
+import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, ORBITAL_GUARD, ORBITAL_TROOPER, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
 import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
 
@@ -416,6 +417,7 @@ export const SPACE_AGE: Expansion = {
     SPACE_ENGINEER,
     SPACE_TROOPER,
     withSkills(ORBITAL_TROOPER, [ORBITAL_DROP_SKILL]),
+    withSkills(ORBITAL_GUARD, [ORBITAL_DROP_SKILL, RETURN_TO_ORBIT_SKILL]),
     ...ALL_MISSILES,
     MISSILE_SILO,
     // 月球定居点（建造阶段是建筑，落成后变成一座城，见 settlement.ts）

@@ -71,6 +71,17 @@ export interface StatusDef {
   /** 修正移动力 */
   modifyMove?: (s: GameState, u: Unit, val: number, move: number) => number;
 
+  /**
+   * **完全封住移动**（2026-12-03，回轨充能用）。
+   *
+   * 和 `modifyMove: () => 0` 的区别：那个会被 `movePower` 的"保底 1"抬回去
+   * （保底是给减速类状态准备的，不能让减速把人封死）。
+   * 这里要的是**真的动不了**，所以单独开一个语义明确的开关。
+   *
+   * 读的地方只有 `movePower` 一处——和 `moveSpent` 归零走同一个出口。
+   */
+  locksMove?: boolean;
+
   /** 修正护甲 */
   modifyArmor?: (s: GameState, u: Unit, val: number, armor: number) => number;
 

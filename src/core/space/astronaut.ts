@@ -23,6 +23,7 @@ export const ASTRONAUT_ID = 'astronaut';
 export const SPACE_ENGINEER_ID = 'space_engineer';
 export const SPACE_TROOPER_ID = 'space_trooper';
 export const ORBITAL_TROOPER_ID = 'orbital_trooper';
+export const ORBITAL_GUARD_ID = 'orbital_guard';
 
 /**
  * 「宇航服」能力：免疫恶劣外空环境。
@@ -198,6 +199,44 @@ export const ORBITAL_TROOPER: UnitTypeDef = {
    * `astronaut → orbital-drop → station → expansions → space-age → astronaut`
    * 的循环（2026-12-03 踩过，报 `Cannot access 'EXPANSIONS' before initialization`）。
    * 所以技能在 `space-age.ts` 组装兵种表时补上，见那里的 `withSkills`。
+   */
+};
+
+/**
+ * 轨道空天军：8 代，四件事都能做的那一个。
+ *
+ * 数值对标 8 代**装甲满配**（「塔」炮击型：744 攻 / 55 甲 / 520 血）；
+ * 给的是 **140 攻 × 3 次 = 420 总输出**（对方的 56%）。
+ * 每击 140 够高，扣掉「塔」的 55 甲还剩 85 —— 三发共 255，
+ * 打不动但打得疼，这就是用户认可的克制关系。
+ *
+ * 他独占两条别人没有的能力：
+ *   · `void-walk`  走虚空（只有他和太空突击队有）
+ *   · `orbital-return` 回轨道（只有他）
+ * 加上宇航服、轨道空降，一共四个技能/能力叠在一个人身上。
+ */
+export const ORBITAL_GUARD: UnitTypeDef = {
+  id: ORBITAL_GUARD_ID,
+  name: '轨道空天军',
+  short: '空天',
+  era: 8,
+  category: 'combat',
+  cost: 760,
+  move: 4,
+  atk: 140,
+  burst: 3,
+  armor: 24,
+  maxHp: 340,
+  range: 6,
+  vision: 6,
+  /*
+   * 宇航服（免疫外空）+ 太空步（走虚空）。
+   * 不带「随军技师」——他是战斗单位，不是技师。
+   */
+  abilities: [SPACESUIT_ABILITY.id, VOID_WALK_ABILITY.id],
+  /*
+   * 技能在 `space-age.ts` 组装时补上（见那个文件的 `withSkills`），
+   * 这里不能 import 技能定义——会绕成循环依赖。
    */
 };
 
