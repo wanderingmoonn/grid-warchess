@@ -286,6 +286,7 @@ export function coordsFromEvent(e: Event): { x: number; y: number; cityId?: stri
     const x = Number(node.dataset.x);
     const y = Number(node.dataset.y);
     if (Number.isNaN(x) || Number.isNaN(y)) return null;
+    if (node.dataset.cityId) return { x, y, cityId: node.dataset.cityId };
     return { x, y };
   }
 

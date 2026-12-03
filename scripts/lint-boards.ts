@@ -164,6 +164,8 @@ function isStateExpr(node: ts.Expression): boolean {
  * **按语法树数**，所以注释、字符串、局部变量都不会误报或漏报。
  */
 function countIn(file: string): Record<string, number> {
+  // Windows 下 sep 是反斜杠，而白名单与 include 判断写的是 '/'：先归一化再比
+  const norm = file.split(sep).join('/');
   const text = readFileSync(file, 'utf8');
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const hits: Record<string, number> = {};
@@ -212,20 +214,20 @@ function countIn(file: string): Record<string, number> {
       ts.isIdentifier(node.expression) &&
       node.expression.text === 'boardState' &&
       // `file` 是绝对路径，白名单是相对路径：按后缀比，避免写死工作目录
-      ![...BOARD_STATE_OK].some((ok) => file.endsWith(ok))
+      ![...BOARD_STATE_OK].some((ok) => norm.endsWith(ok))
     ) {
       bump('boardState(', node);
     }
     if (
-      file.includes('/src/core/') &&
-      !file.includes('/src/core/v4/') &&
+      norm.includes('/src/core/') &&
+      !norm.includes('/src/core/v4/') &&
       ts.isPropertyAccessExpression(node) &&
       node.name.text === 'view' &&
       ts.isIdentifier(node.expression) &&
       (node.expression.text === 'c' || node.expression.text === 'ctx')
     ) {
       // AI 那几个文件里 `c` 是 AiGoalCtx（雾图快照），不是扩展上下文
-      if (!/\/(ai|ai-v3|ai-plan|ai-strong|ai-tactics|unit-ai)\.ts$/.test(file)) {
+      if (!/\/(ai|ai-v3|ai-plan|ai-strong|ai-tactics|unit-ai)\.ts$/.test(norm)) {
         bump('ctx.view', node);
       }
     }

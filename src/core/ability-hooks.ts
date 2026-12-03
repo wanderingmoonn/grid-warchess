@@ -933,6 +933,11 @@ export interface AbilityHooks {
   detect?: (c: DetectCtx) => number;
   /** 免疫溅射 */
   immuneSplash?: boolean;
+  /**
+   * 免疫不超过此等级的负面状态（1 = 免疫一级 debuff：中毒 / 灼烧 / 减速 / 诅咒；
+   * 咒缚 / 迟缓 / 熔甲等二级及以上负面状态照常生效）。
+   */
+  immuneDebuffTier?: number;
   /** false = 不能被治疗（机械） */
   healable?: boolean;
   /** 不引发反击（先手） */

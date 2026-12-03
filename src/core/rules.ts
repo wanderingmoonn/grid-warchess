@@ -45,7 +45,15 @@ import type {
   StrikeCtx,
   TurnStartCtx,
 } from './ability-hooks.ts';
-import { applyBaseStatModifiers, canBeHealed, hasAbilityIn, hasFlag, hooksFor, stagedFor } from './ability-registry.ts';
+import {
+  applyBaseStatModifiers,
+  canBeHealed,
+  hasAbilityIn,
+  hasFlag,
+  hooksFor,
+  immuneDebuffTierOf,
+  stagedFor,
+} from './ability-registry.ts';
 import type { StagedKey } from './ability-registry.ts';
 import {
   CITY,
@@ -1800,6 +1808,7 @@ export function attackPowerNow(s: GameState, attacker: Unit): number {
   const atkPct = allyAtkPctOf(s, attacker);
   if (atkPct) atkNow = Math.round(atkNow * (1 + atkPct.value));
   for (const [key, val] of orderedStatuses(attacker.status)) {
+    if (isImmuneToStatus(s, attacker, key)) continue;
     const sdef = STATUS_REGISTRY[key];
     if (sdef?.modifyAtk) atkNow = sdef.modifyAtk(s, attacker, val, atkNow);
   }
@@ -1848,11 +1857,42 @@ export { STATUS_REGISTRY, registerStatus };
  * 关掉奇想之后核心不该还留着一份"没人会贴的状态"。注册表本身在
  * `statuses.ts`——那一层扩展也能 import，且不会把 rules 拖进环里。
  */
+/** 此单位是否免疫指定状态（按状态的 debuffTier 与单位的 immuneDebuffTier 比对） */
+export function isImmuneToStatus(s: GameState, target: Unit, key: string): boolean {
+  const tier = STATUS_REGISTRY[key]?.debuffTier;
+  if (tier == null || tier <= 0) return false;
+  return immuneDebuffTierOf(utype(s, target.type), target.extraAbilities) >= tier;
+}
+
+/** 带免疫校验的贴状态入口：一级 debuff 免疫单位不会被贴上中毒/灼烧/减速/诅咒 */
+function putStatusOn(s: GameState, target: Unit, key: string, turns: number): boolean {
+  if (!Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, key)) {
+    throw new Error(`未注册的状态「${key}」：先用 registerStatus() 注册，再调用 putStatus()`);
+  }
+  if (isImmuneToStatus(s, target, key)) return false;
+  const st = (target.status ??= {});
+  if ((st[key] ?? 0) >= turns) return false;
+  st[key] = turns;
+  return true;
+}
+
+/** 带免疫校验的叠灼烧入口 */
+function addBurnLayerOn(s: GameState, target: Unit): number {
+  if (isImmuneToStatus(s, target, 'burn')) return 0;
+  const st = (target.status ??= {});
+  const limit = STATUS_REGISTRY.burn?.stackLimit ?? 3;
+  const now = st.burn ?? 0;
+  if (now >= limit) return 0;
+  st.burn = now + 1;
+  return st.burn;
+}
+
 const CORE_STATUS_DEFS: Record<string, StatusDef> = {
   slow: {
     id: 'slow',
     name: '减速',
     summary: '移动力 −1',
+    debuffTier: 1,
     // 原逻辑：只要 slow > 0，就扣 1 点移动
     modifyMove: (_s, _u, val, move) => (val > 0 ? move - 1 : move),
   },
@@ -1869,6 +1909,7 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
     id: 'chill',
     name: '迟缓',
     summary: '移动力减半（至少留 1 格）',
+    debuffTier: 2,
     modifyMove: (_s, _u, val, move) => (val > 0 ? Math.max(1, Math.floor(move * 0.5)) : move),
   },
   /*
@@ -1882,12 +1923,14 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
     id: 'sunder',
     name: '熔甲',
     summary: '护甲减半',
+    debuffTier: 2,
     modifyArmor: (_s, _u, val, armor) => (val > 0 ? Math.floor(armor / 2) : armor),
   },
   curse: {
     id: 'curse',
     name: '诅咒',
     summary: '护甲 −2',
+    debuffTier: 1,
     /*
      * 只要 curse > 0 就扣 2 点护甲（不看剩余回合——它是"诅咒还在"的二值判断）。
      *
@@ -1908,6 +1951,7 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
     id: 'curse-deep',
     name: '咒缚',
     summary: '护甲 −4',
+    debuffTier: 2,
     modifyArmor: (_s, _u, val, armor) => (val > 0 ? armor - 4 : armor),
   },
 };
@@ -1950,7 +1994,13 @@ function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: numbe
   // 即使一条状态都没贴上，也要把 status 建出来：老实现在这里 `??= {}`，
   // 一旦哪天不建了，"空对象"和"没有字段"的区别会从存档和战报里漏出来。
   const status = (target.status ??= {});
-  const hitCtx: HitCtx = { state: s, self: attacker, target, damage: dmg, api: abilityApi, touched };
+  // 为 onHit 钩子与扩展技能增益绑定带状态免疫校验的 putStatus / addBurnLayer
+  const hitApi: AbilityApi = {
+    ...abilityApi,
+    putStatus: (t, key, turns) => putStatusOn(s, t, key, turns),
+    addBurnLayer: (t) => addBurnLayerOn(s, t),
+  };
+  const hitCtx: HitCtx = { state: s, self: attacker, target, damage: dmg, api: hitApi, touched };
   const hitHooks = stagedOfUnit<HitCtx>(s, attacker, 'onHit');
 
   // 先跑"命中即贴"那批（淬毒/燃焰/霜缚/咒缚）
@@ -2264,7 +2314,7 @@ export function movePower(s: GameState, unit: Unit): number {
 
   // 状态修正移动力
   for (const [key, val] of Object.entries(unit.status ?? {})) {
-    if (typeof val !== 'number' || val <= 0) continue;
+    if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, unit, key)) continue;
     const def = STATUS_REGISTRY[key];
     /*
      * 封住移动的状态（回轨充能）：直接归零并**跳过**下面的"保底 1"。
@@ -2329,6 +2379,7 @@ function applyStatusVision(
   if (!u.status) return base;
   let r = base;
   for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
     const def = STATUS_REGISTRY[key];
     if (!def?.modifyVision) continue;
     const before = r;
@@ -2459,6 +2510,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 老兵不死：击杀数只在扩展开启时增长，kills > 0 就说明加成真实存在
   // 状态修正攻击力面板：与 computeDamage 同一段逻辑，位置也在光环之后
   for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
     const sdef = STATUS_REGISTRY[key];
     if (!sdef?.modifyAtk) continue;
     const before = atk;
@@ -2581,7 +2633,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   }
   // 状态修正护甲（面板）
   for (const [key, val] of Object.entries(u.status ?? {})) {
-    if (typeof val !== 'number' || val <= 0) continue;
+    if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, u, key)) continue;
     const def = STATUS_REGISTRY[key];
     if (def?.modifyArmor) {
       const before = armor;
@@ -2658,7 +2710,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
       moveItems.push({ label: '技能', delta: heroMove });
     }
     for (const [key, val] of Object.entries(u.status ?? {})) {
-      if (typeof val !== 'number' || val <= 0) continue;
+      if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, u, key)) continue;
       const sdef = STATUS_REGISTRY[key];
       if (sdef?.modifyMove) {
         const before = moveNow;
@@ -3551,7 +3603,7 @@ export function computeDamage(
 
   // 状态修正护甲
   for (const [key, val] of Object.entries(defender.status ?? {})) {
-      if (typeof val !== 'number' || val <= 0) continue;
+      if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, defender, key)) continue;
       const def = STATUS_REGISTRY[key];
       if (def?.modifyArmor) ctx.armor = def.modifyArmor(s, defender, val, ctx.armor);
     }
@@ -5813,6 +5865,7 @@ function markApi(s: GameState): MarkApi {
     },
     hurtPhysical: (unit, amount, text, opts) =>
       hurtPhysical(s, unit, amount, { logText: text, pierce: opts?.pierce }),
+    putStatus: (unit, key, turns) => putStatusOn(s, unit, key, turns),
   };
 }
 
@@ -6113,11 +6166,11 @@ function doAttack(
   // 所以反击判定、命中状态、击退都还作用在他身上（只有伤害被转走）。
   if (!neutralBridge) hurtUnit(s, defender, dmg, { source: attacker });
 
-  // 武器自带的状态（8 代的电磁脉冲炮 / 缓速弹）：打中了活人才能贴上。
+  // 武器自带的状态（8 代的电磁脉冲炮 / 缓速弹）：打中了活人才能贴上（经过免疫校验）。
   // 这里把"层数"当"回合数"用——状态表本来就是按剩余回合记的，
   // 多一层和久一回合在这套引擎里是同一件事（见 STATUS_REGISTRY 的 slow）。
   if (!neutralBridge && wpn?.status && defender.hp > 0) {
-    abilityApi.putStatus(defender, wpn.status.id, wpn.status.stacks);
+    putStatusOn(s, defender, wpn.status.id, wpn.status.stacks);
   }
 
     // 战况烈度：一次攻击覆盖到的所有格，纯几何
@@ -8272,6 +8325,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
 
     // 1. 按固定顺序遍历身上的状态，查表执行效果
     for (const [key, val] of orderedStatuses(u.status)) {
+      if (isImmuneToStatus(s, u, key)) continue;
       const def = STATUS_REGISTRY[key];
       if (def?.onTurnStart) {
         /*

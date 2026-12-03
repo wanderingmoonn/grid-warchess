@@ -710,11 +710,20 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
 }
 
 .battle-extra-resources span {
-  padding: 4px 7px;
-  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text-2);
   font-size: var(--fs-sm);
+}
+
+.battle-extra-resources span > b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
 .panel-fold > .fold-head {
