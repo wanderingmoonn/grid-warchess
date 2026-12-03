@@ -449,7 +449,7 @@ import {
 import { test, stats } from './tests/support.ts';
 import { attrsOf } from '../src/core/board.ts';
 import { createStationBoard } from '../src/core/space/station.ts';
-import { MOON_LANE_DISTANCE, laneDistance } from '../src/core/space/starmap.ts';
+import { MOON_LANE, MOON_LANE_DISTANCE, laneDistance, lanesFromDeclarations, lanesOf } from '../src/core/space/starmap.ts';
 import { laneTurnsFor } from '../src/core/space/transit.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
@@ -14742,6 +14742,155 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
   assert.equal(terrainCostOf('no-such-terrain'), 99);
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('航线由星球自己声明：重复取最小、同距取先加载、老存档不丢', () => {
+  /*
+   * 2026-12-03 步 6（用户定的三条规矩）：
+   *   ① 单向声明：只在一边写就够；
+   *   ② 出现重复取**距离最小**的那条，其余丢掉；
+   *   ③ 距离相同按**加载顺序**取第一条。
+   *
+   * 为什么必须去重：留着两条"地球-火星"，星图会画两条重叠的线，
+   * `laneBetween` 返回哪条不确定，站的航程会随机变。
+   */
+  const node = (board: string) => ({ id: board, kind: 'planet' as const, board, name: board });
+
+  // ① 只有一边写：地球说"我连火星 8"
+  {
+    const lanes = lanesFromDeclarations(
+      [{ board: EARTH, lanes: [{ to: 'mars', distance: 8 }] }],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(lanes.length, 1, '一边写就够');
+    assert.equal(lanes[0]!.id, 'earth-mars');
+    assert.equal(lanes[0]!.distance, 8);
+  }
+
+  // ② 两边都写、距离不同 → 取小的
+  {
+    const lanes = lanesFromDeclarations(
+      [
+        { board: EARTH, lanes: [{ to: 'mars', distance: 12 }] },
+        { board: 'mars', lanes: [{ to: EARTH, distance: 5 }] },
+      ],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(lanes.length, 1, '重复的只留一条');
+    assert.equal(lanes[0]!.distance, 5, '取距离最小');
+  }
+
+  // ③ 距离相同 → 按加载顺序取第一条（这里验"先来的赢"，不看 id 写法）
+  {
+    const lanes = lanesFromDeclarations(
+      [
+        { board: EARTH, lanes: [{ to: 'mars', distance: 7 }] },
+        { board: 'mars', lanes: [{ to: EARTH, distance: 7 }] },
+      ],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(lanes.length, 1);
+    assert.equal(lanes[0]!.id, 'earth-mars', '先加载的那条赢（地球先声明）');
+
+    const swapped = lanesFromDeclarations(
+      [
+        { board: 'mars', lanes: [{ to: EARTH, distance: 7 }] },
+        { board: EARTH, lanes: [{ to: 'mars', distance: 7 }] },
+      ],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(swapped[0]!.id, 'mars-earth', '顺序反过来，赢的就反过来');
+  }
+
+  // ④ 另一头不在这局里 → 这条航线不存在（没开带火星的包）
+  {
+    const lanes = lanesFromDeclarations(
+      [{ board: EARTH, lanes: [{ to: 'mars', distance: 8 }] }],
+      [node('earth')],
+    );
+    assert.deepEqual(lanes, [], '另一头不在这局，航线不存在');
+  }
+
+  // ⑤ 自己连自己 / 距离不是正数 → 丢掉
+  {
+    const lanes = lanesFromDeclarations(
+      [
+        {
+          board: EARTH,
+          lanes: [
+            { to: EARTH, distance: 3 },
+            { to: 'mars', distance: 0 },
+            { to: 'moon', distance: -1 },
+          ],
+        },
+      ],
+      [node('earth'), node('mars'), node('moon')],
+    );
+    assert.deepEqual(lanes, [], '自环和非正距离都丢掉');
+  }
+
+  // ⑥ 这一局真的用上了：地月那条仍然在，id 和老写法一样（存档认它）
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    const lanes = lanesOf(s);
+    assert.equal(lanes.length, 1, '地月一条');
+    assert.equal(lanes[0]!.id, MOON_LANE, 'id 还是 earth-moon（存档里认这个字符串）');
+    assert.equal(lanes[0]!.distance, MOON_LANE_DISTANCE);
+  }
+
+  /*
+   * ⑦ 老存档：两种情形分开验。
+   *
+   *   a. 声明里有的那条（地月）：**声明优先**（用户 2026-12-03 定），
+   *      老存档里那个 11 丢掉，按代码里的 6 —— 这样以后调平衡只改一处。
+   *   b. 声明里没有的（某个老版本加过、后来代码删了）：**不能丢**，
+   *      否则老局读进来那条航道凭空消失，站就开不过去了。
+   */
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    const legacy = {
+      ...s,
+      boards: { ...(s.boards ?? {}) },
+      starmap: {
+        ...s.starmap!,
+        lanes: [
+          { id: MOON_LANE, a: EARTH, b: 'moon', distance: 11 },
+          { id: 'earth-oldplace', a: EARTH, b: 'moon', distance: 3 },
+        ],
+      },
+    };
+    const lanes = lanesOf(legacy);
+    assert.equal(lanes.length, 1, '同一对星只有一条（老表那条没被重复保留）');
+    assert.equal(lanes[0]!.distance, MOON_LANE_DISTANCE, '声明优先：用代码里的 6，不用存档里的 11');
+
+    /*
+     * b. 声明里没有的航道不许丢：造一张"老版本里存在、现在代码不声明"的图。
+     *
+     * 这类图在新局里根本不会出现，只有老存档才有——所以这里的做法是
+     * 往 boards 里塞一张，再让老表里有一条通到它的航道。
+     */
+    const orphan: Board = {
+      id: 'oldplace',
+      kind: 'planet',
+      name: '旧地方',
+      w: 4,
+      h: 4,
+      tiles: [],
+    };
+    const legacy2 = {
+      ...legacy,
+      boards: { ...(legacy.boards ?? {}), oldplace: orphan },
+      starmap: {
+        ...legacy.starmap!,
+        nodes: [...legacy.starmap!.nodes, { id: 'oldplace', kind: 'planet' as const, board: 'oldplace', name: '旧地方' }],
+        lanes: [{ id: 'earth-oldplace', a: EARTH, b: 'oldplace', distance: 3 }],
+      },
+    };
+    const lanes2 = lanesOf(legacy2);
+    const old = lanes2.find((l) => l.id === 'earth-oldplace');
+    assert.ok(old, '声明里没有、老表里有的航道不许丢');
+    assert.equal(old!.distance, 3, '原样保留');
+  }
 });
 
 test('航道上只剩一个数：distance；老存档里的 turns 不会让站瞬移', () => {

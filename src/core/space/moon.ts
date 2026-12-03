@@ -30,6 +30,27 @@ import type { Board, Terrain, Tile } from '../types.ts';
  */
 export const MOON_BOARD = 'moon';
 
+/**
+ * 地月之间的**太空距离**（2026-12-03 步 6 从 `starmap.ts` 挪到这里）。
+ *
+ * 为什么挪：月球要声明"我和地球连着，距离 X"，就得知道这个数；
+ * 而 `starmap.ts` 本来就 import 月球（要 `MOON_BOARD`），再让月球
+ * 反过来 import 它就是循环依赖。距离属于"月球这一侧的事实"，放这里更对。
+ *
+ * `starmap.ts` 会 re-export 它，老的 `import { MOON_LANE_DISTANCE } from starmap`
+ * 照旧能用。
+ */
+export const MOON_LANE_DISTANCE = 6;
+
+/**
+ * 月球自己声明的航线（2026-12-03 步 6）：和地球连着，距离 6。
+ *
+ * 地球那边也声明了同一条（`starmap.ts` 的 `EARTH_LANES`）。**两边都写没关系**：
+ * 合并时按"重复取距离最小、相同取先加载"裁决，结果只有一条。
+ * 分两处写是为了让"月球这个包"自个儿说清它和谁连着。
+ */
+export const MOON_LANES = [{ to: 'earth' as const, distance: MOON_LANE_DISTANCE }];
+
 /** 月球最小边长。再小就放不下着陆区（第 5 步会用到中间那几格） */
 export const MOON_MIN_SIZE = 4;
 

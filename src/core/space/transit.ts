@@ -31,7 +31,7 @@ import { boardIdOf, boardOf } from '../board.ts';
 import { tileAtOn } from '../query.ts';
 import { tilesOfUnit } from '../query.ts';
 import { passable } from '../config.ts';
-import { laneDistance, starmapOf, nodeName } from './starmap.ts';
+import { laneDistance, lanesOf, starmapOf, nodeName } from './starmap.ts';
 
 /** 面板上的一格坐标写法（A1） */
 export function cellName(x: number, y: number): string {
@@ -130,7 +130,7 @@ export function enterLane(
   },
 ): Transit | null {
   const map = starmapOf(s);
-  const lane = map?.lanes.find((l) => l.id === opts.laneId);
+  const lane = map ? lanesOf(s).find((l) => l.id === opts.laneId) : undefined;
   if (!map || !lane) return null;
   // 方向由"去哪"决定：一条航道两个方向都走
   const from = lane.a === opts.to ? lane.b : lane.a;

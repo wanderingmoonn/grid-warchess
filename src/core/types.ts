@@ -2429,6 +2429,23 @@ export interface BoardAttrs {
   pressure: number;
 }
 
+/**
+ * 一条**由这张图自己声明**的航线（2026-12-03 步 6）。
+ *
+ * 为什么要它：以前航道存在"一局的星图数据"里，加一颗星球就得回核心的
+ * `createStarmap` 里手工加节点、加航道。现在星球自己说"我和谁连着"。
+ *
+ * **单向声明**：每条航线只在**一侧**写（地球写"我连火星"，火星就不用再写
+ * "我连地球"）。两边都写了也不会出两份——见 `starmap.ts` 的 `lanesOf`：
+ * 出现重复取距离最小，距离相同取先加载的那条。
+ */
+export interface BoardLane {
+  /** 连到哪个图（写 board id，别写节点 id——节点是算出来的） */
+  to: BoardId;
+  /** 太空距离：站自己开过去要几回合 = ceil(距离 ÷ 航速) */
+  distance: number;
+}
+
 export interface Board {
   id: BoardId;
   kind: BoardKind;
@@ -2449,6 +2466,13 @@ export interface Board {
    * 多条之间**不叠乘**：同一种影响只取最强的那条（见 `combineHazards`）。
    */
   hazards?: HazardSpec[];
+  /**
+   * 这张图**连出去**的航线（2026-12-03 步 6）。
+   *
+   * 单向声明：只写自己出发的那几条。另一头不用重复写。
+   * 缺省 = 没有航线（地球、手绘地图、关卡图都是）。
+   */
+  lanes?: BoardLane[];
   /**
    * 这张图的物理属性（缺省 = 按地球算，见 `attrsOf`）。
    *
