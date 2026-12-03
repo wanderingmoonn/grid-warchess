@@ -236,6 +236,20 @@
 **"没登记就退化成色块"是刻意的**：以后给火星加地形，先不写画法也能跑起来，
 玩家看到的是一块颜色，而不是一个崩掉的棋盘。
 
+**⚠️ 实机崩溃与修补（2026-12-03 19:10，`6b39c8c6`）**
+
+上一步搬 if-else 链时，`paintCliffFace` 的**闭合括号和末尾"重描外框+罩雾"两段丢了**，
+于是后面整张 `FACE_SECTION` 表被括进函数体，一画斜面就报
+`Cannot access 'FACE_SECTION' before initialization`。
+
+**为什么测试全绿还漏了**：jsdom 没有 `CanvasRenderingContext2D`，
+`createAngledBoard` 直接 return null，冒烟测试只验到"降级不炸"，
+**一行绘制代码都没跑过**。
+
+已补：`scripts/tests/ui/angled-smoke.ts` —— 造一个极简 2D 上下文替身，
+用一局故意有高差的地图真跑 `draw()`。挂进 `test-rules.ts`，
+并验证过它在修复前的代码上会红。
+
 **还剩 6 种地形没有表条目**（水面、城市、沙丘、浅流、深水、阴影乱流）。
 它们本来就不走这条链子：水面是一整片水体算法（`paintWaterGridAndContours`）、
 城是独立图层、沙丘/浅流/深水在那个水体与边坡逻辑里。这次没动它们。
