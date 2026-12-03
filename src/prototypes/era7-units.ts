@@ -186,7 +186,7 @@ function buildEra7State(): GameState {
       fixedMap: map,
       size: MAP_W,
       startEra: 7,
-      expansionIds: ['height-terrain', 'armor-era7'],
+      expansionIds: ['armor-era7'],
     },
     20261127,
     {},

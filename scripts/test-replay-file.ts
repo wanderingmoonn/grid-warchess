@@ -169,7 +169,7 @@ test('旧城表和新棋子快照都能按原城址 ID 回放攻城', () => {
 test('按种子回放时保留录制时的谷地和水域布局', () => {
   const config = {
     ...DEFAULT_CONFIG, size: 24, mapStyle: 'open' as const, mapSymmetry: 'mirror' as const,
-    expansionIds: ['height-terrain'],
+    expansionIds: [],
   };
   const old = createMatch({ ...config, mapGenerationVersion: 1 }, 31);
   const current = createMatch(config, 31);

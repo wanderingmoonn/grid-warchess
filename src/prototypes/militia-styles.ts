@@ -92,7 +92,7 @@ function buildComparisonState(teamMode: TeamMode, focus: FocusMode): GameState {
       fixedMap: map,
       size: MAP_W,
       startEra: 1,
-      expansionIds: ['height-terrain'],
+      expansionIds: [],
     },
     20261125,
     {},

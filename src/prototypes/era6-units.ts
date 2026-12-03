@@ -88,7 +88,7 @@ function buildEra6State(teamMode: TeamMode): GameState {
       fixedMap: map,
       size: MAP_W,
       startEra: 6,
-      expansionIds: ['height-terrain', 'pack-contemporary'],
+      expansionIds: ['pack-contemporary'],
     },
     20261126,
     {},

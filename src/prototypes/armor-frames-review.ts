@@ -48,7 +48,7 @@ function buildBoardState(): GameState {
       fixedMap: map,
       size: MAP_W,
       startEra: 8,
-      expansionIds: ['height-terrain', 'armor-era7', 'armor-era8'],
+      expansionIds: ['armor-era7', 'armor-era8'],
     },
     20261127,
     {},

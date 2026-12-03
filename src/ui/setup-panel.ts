@@ -901,11 +901,11 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         </label>`;
       };
       /*
-       * 2026-11-24：地形高差并进本体，不再作为可勾选项出现。
-       * 它仍然是注册表里的一个 pack（地形表/钩子/等高线地貌挂上面），
-       * 但玩家不该再看到这颗开关 —— 默认就是开着的。
+       * 2026-11-24：地形高差并进本体。
+       * 2026-12-03：包已整个删除，`availableExpansions()` 里本来就没有它了，
+       * 这里不再需要过滤（留着会让人以为它还是个包）。
        */
-      const allExps = availableExpansions().filter((e) => e.id !== 'height-terrain');
+      const allExps = availableExpansions();
       const groupedIds = new Set<string>();
       const expGroupBlocks = EXP_CATS.map((cat) => {
         const list = allExps.filter((e) => cat.ids.has(e.id));
@@ -1882,7 +1882,10 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       if (preset === 'learn' || preset === 'standard' || preset === 'hotseat' || preset === 'elevation') {
         const recordDetail = config.recordDetail;
         for (const key of Object.keys(config)) Reflect.deleteProperty(config, key);
-        const presetExps = preset === 'elevation' ? ['height-terrain'] : [...DEFAULT_CONFIG.expansionIds];
+        // `elevation` 这个预设原本的意义就是"只开地形高差、别的都关"。
+        // 2026-12-03 高差并进本体之后，那个含义变成"只留默认包"——地形高差
+        // 已经无条件生效，不需要任何 id 去开它。
+        const presetExps = [...DEFAULT_CONFIG.expansionIds];
         Object.assign(config, DEFAULT_CONFIG, {
           enabledUnits: [...DEFAULT_CONFIG.enabledUnits],
           expansionIds: presetExps,

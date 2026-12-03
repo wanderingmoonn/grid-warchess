@@ -45,11 +45,11 @@ const profiles: Record<string, Partial<MatchConfig>> = {
   heroes: { size: 16, startEra: 3, expansionIds: [...DEFAULT_CONFIG.expansionIds, 'fantasy-core', 'fantasy-heroes', 'fantasy-knights'] },
   cityworks: { size: 16, startEra: 2, expansionIds: [...DEFAULT_CONFIG.expansionIds, 'city-works'] },
   seasons: { size: 16, startEra: 2, expansionIds: [...DEFAULT_CONFIG.expansionIds, 'seasons'] },
-  highland: { size: 20, startEra: 3, mapStyle: 'highland', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain'] },
-  canyon: { size: 20, startEra: 3, mapStyle: 'canyon', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain'] },
-  volcanic: { size: 20, startEra: 4, mapStyle: 'volcanic', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain'] },
-  marsh: { size: 16, startEra: 2, mapStyle: 'marsh', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain'] },
-  combined: { size: 20, startEra: 3, mapStyle: 'highland', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain','seasons','city-works','fantasy-core','fantasy-heroes','fantasy-knights'] },
+  highland: { size: 20, startEra: 3, mapStyle: 'highland', expansionIds: [...DEFAULT_CONFIG.expansionIds] },
+  canyon: { size: 20, startEra: 3, mapStyle: 'canyon', expansionIds: [...DEFAULT_CONFIG.expansionIds] },
+  marsh2: { size: 20, startEra: 4, mapStyle: 'marsh', expansionIds: [...DEFAULT_CONFIG.expansionIds] },
+  marsh: { size: 16, startEra: 2, mapStyle: 'marsh', expansionIds: [...DEFAULT_CONFIG.expansionIds] },
+  combined: { size: 20, startEra: 3, mapStyle: 'highland', expansionIds: [...DEFAULT_CONFIG.expansionIds, 'seasons','city-works','fantasy-core','fantasy-heroes','fantasy-knights'] },
 };
 interface Task { profile: string; seed: number; cap: number; self: boolean; level: AiLevel; baseline: BaselineId }
 

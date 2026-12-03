@@ -1,5 +1,4 @@
 /** Tactical estimates use the same movement and damage rules as the game. */
-import { activeExpansions } from './expansions.ts';
 import { canStrike, computeDamage, distance, effectiveRange, effectiveRangeAgainst, reachableTiles, underConstruction, utype } from './rules.ts';
 import { boardOf, EARTH } from './board.ts';
 import { idxOn, inBoundsOn, xyOn } from './query.ts';
@@ -56,7 +55,15 @@ interface FiringOrigins { stationary?: Unit; nearest?: Unit; stacked?: Unit; mar
 /** Each enemy contributes once per square. Mountains, rivers, flight and range apply. */
 export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
   const grid: Array<Map<string, FiringOrigins>> = Array.from({ length: boardOf(s, EARTH).w * boardOf(s, EARTH).h }, () => new Map());
-  const targetedRange = activeExpansions(s).some(e => e.hooks.modifyRangeAgainst);
+  /*
+   * 射程要不要按"目标站在什么地形上"分开算。
+   *
+   * 2026-12-03：高差俯射从扩展钩子并进本体之后，这里**永远是 true**——
+   * 以前它问的是"有没有扩展挂了 modifyRangeAgainst 钩子"，现在本体自己就有一条：
+   * 站台地打谷地 +1、反过来 −1。不问这一句，AI 的威胁图就会按"目标脚下随便什么
+   * 地形都一样远"来算，高地上的弓兵被算成打不到。
+   */
+  const targetedRange = true;
   const terrainTiles = [...new Map(boardOf(s, EARTH).tiles.map(t => [t.terrain,t])).values()];
   /** 能开火的敌人：`soon()` 要用同一批人，别在两处各筛一遍 */
   const shooters: Unit[] = [];

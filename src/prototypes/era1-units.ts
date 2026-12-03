@@ -96,7 +96,7 @@ function buildEra1State(teamMode: TeamMode): GameState {
       fixedMap: map,
       size: MAP_W,
       startEra: 1,
-      expansionIds: ['height-terrain'],
+      expansionIds: [],
     },
     20261125,
     {},
