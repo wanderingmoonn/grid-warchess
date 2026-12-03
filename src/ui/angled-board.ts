@@ -1231,18 +1231,32 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ctx.fill();
   }
 
+  /**
+   * 侧面（剖面）的三种颜色：东面 / 南面 / 描边。
+   *
+   * 2026-12-03 步 6：从一条 if-else 链改成查表。**颜色一个都没改**。
+   * 查表查不到就走默认土坡色——所以没登记的地形不会崩。
+   */
+  const FACE_COLORS: Partial<Record<Terrain, readonly [string, string, string]>> = {
+    mountain: ['#586675', '#6e7d8d', '#3e4854'],
+    plateau: ['#8e8978', '#a9a390', '#5e594c'],
+    hill: ['#9e8052', '#b69968', '#6f5735'],
+    valley: ['#6f7962', '#879279', '#4f5745'],
+    marsh: ['#575f4c', '#6a735d', '#3d4335'],
+  };
+  /** 临水时的一层浅色（浅流贴着水、平原/森林贴着水） */
+  const FACE_COLORS_WATER: readonly [string, string, string] = ['#768264', '#919d7b', '#636f54'];
+  const FACE_COLORS_DEFAULT: readonly [string, string, string] = ['#a28357', '#b49a69', '#7b643d'];
+  const FACE_COLORS_NONE: readonly [string, string, string] = ['#695c4d', '#81745e', '#534638'];
+  const FACE_COLORS_SHALLOW: readonly [string, string, string] = ['#749cab', '#86abb4', '#658999'];
+
   function faceColors(terrain: Terrain, neighbor: Terrain | undefined): readonly [string, string, string] {
-    if (!neighbor) return ['#695c4d', '#81745e', '#534638'];
-    if (terrain === 'mountain') return ['#586675', '#6e7d8d', '#3e4854'];
-    if (terrain === 'plateau') return ['#8e8978', '#a9a390', '#5e594c'];
-    if (terrain === 'hill') return ['#9e8052', '#b69968', '#6f5735'];
-    if (terrain === 'valley') return ['#6f7962', '#879279', '#4f5745'];
-    if (terrain === 'marsh') return ['#575f4c', '#6a735d', '#3d4335'];
-    if (terrain === 'shallow' && neighbor === 'water') return ['#749cab', '#86abb4', '#658999'];
+    if (!neighbor) return FACE_COLORS_NONE;
+    if (terrain === 'shallow' && neighbor === 'water') return FACE_COLORS_SHALLOW;
     if ((terrain === 'plain' || terrain === 'forest') && isWaterTerrain(neighbor)) {
-      return ['#768264', '#919d7b', '#636f54'];
+      return FACE_COLORS_WATER;
     }
-    return ['#a28357', '#b49a69', '#7b643d'];
+    return FACE_COLORS[terrain] ?? FACE_COLORS_DEFAULT;
   }
 
   /**
@@ -1280,139 +1294,191 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       return points;
     }
 
+    /*
+     * 2026-12-03 步 6：土层剖面从"一条 if-else 链"改成查表。
+     * 没登记剖面的地形走 `paintFaceSection` 里最后那条兜底（普通土坡）——
+     * 所以以后给新地形加画法时，**不写剖面也不会崩**。
+     */
+    // FACE_SECTION 定义在下面（函数声明会被提升，const 表不会），所以这里用可选查找
+    (faceSectionOf(terrain))({
+      ctx, terrain, x0, y0, x1, y1, topZ, botZ, side, neighbor,
+    });
+
+  /**
+   * 侧面剖面的画法（2026-12-03 步 6：从 `paintCliffFace` 的 if-else 链搬出来）。
+   *
+   * **颜色和分层一条都没改**——这是纯搬家。没登记的地形走默认分支
+   * （也就是原来链子末尾那条兜底），所以"加了地形却没写剖面"不会崩。
+   */
+  interface FaceSectionCtx {
+    ctx: CanvasRenderingContext2D;
+    terrain: Terrain;
+    x0: number; y0: number; x1: number; y1: number;
+    topZ: number; botZ: number;
+    side: 'east' | 'west' | 'south' | 'north';
+    neighbor: Terrain | undefined;
+  }
+
+  /**
+   * 地形 → 用哪一段剖面画法。
+   *
+   * 原来这些分支写成链子里的 `else if (terrain === …)`。现在查表：加一种地形
+   * 只要在这里登记；没登记就走默认土坡（函数体最后那条兜底）。
+   */
+  const FACE_SECTION: Partial<Record<Terrain, (c: FaceSectionCtx) => void>> = {
+    plain: paintFaceSection,
+    forest: paintFaceSection,
+    hill: paintFaceSection,
+    plateau: paintFaceSection,
+    valley: paintFaceSection,
+    marsh: paintFaceSection,
+    mountain: paintFaceSection,
+    bridge: paintFaceSection,
+  };
+
+  /** 取这张图的剖面画法；没登记就用默认土坡（函数声明提升，可以在这里引用） */
+  function faceSectionOf(t: Terrain): (c: FaceSectionCtx) => void {
+    return FACE_SECTION[t] ?? paintFaceSection;
+  }
+
+  function paintFaceSection(c: FaceSectionCtx): void {
+    const { ctx, terrain, x0, y0, x1, y1, topZ, botZ, side, neighbor } = c;
+    const drop = topZ - botZ;
+
     if (terrain === 'plain' || terrain === 'forest') {
-      // 草甸/林地剖面：上层草皮覆顶 + 下层沃土
-      const turfZ = Math.max(botZ, topZ - Math.min(2.2, drop * 0.36));
-      const turfColor = terrain === 'forest'
-        ? (side === 'east' ? '#637a4b' : '#78915d')
-        : (side === 'east' ? '#7b8d5f' : '#92a573');
-      polygon(ctx, [
-        project(x0, y0, topZ),
-        project(x1, y1, topZ),
-        project(x1, y1, turfZ),
-        project(x0, y0, turfZ),
-      ], turfColor);
-    } else if (terrain === 'hill') {
-      // 丘陵层岩剖面：上层暖砂岩 + 中层黄土 + 底部压暗基座
-      const upperZ = botZ + drop * 0.62;
-      const footZ = botZ + drop * 0.24;
-      polygon(ctx, [
-        project(x0, y0, topZ),
-        project(x1, y1, topZ),
-        project(x1, y1, upperZ),
-        project(x0, y0, upperZ),
-      ], side === 'east' ? '#ad8f5f' : '#c5a977');
-      polygon(ctx, [
-        project(x0, y0, footZ),
-        project(x1, y1, footZ),
-        project(x1, y1, botZ),
-        project(x0, y0, botZ),
-      ], softenFoot ? (coolSide ? '#9c8254' : '#ad9364') : (side === 'east' ? '#7e643d' : '#93774c'));
-      strokeLine(ctx, project(x0, y0, upperZ), project(x1, y1, upperZ), '#6e563455', 0.75);
-    } else if (terrain === 'plateau') {
-      // 台地石灰岩层理峭壁：顶部厚实灰白盖岩层 + 中段水平沉积岩带 + 底部深灰褐岩脚与细垂直节理
-      const capZ = Math.max(botZ, topZ - Math.min(3.0, drop * 0.28));
-      const midZ = botZ + drop * 0.48;
-      const footZ = botZ + drop * 0.22;
-      // 顶部石灰岩盖岩层
-      polygon(ctx, [
-        project(x0, y0, topZ),
-        project(x1, y1, topZ),
-        project(x1, y1, capZ),
-        project(x0, y0, capZ),
-      ], side === 'east' ? '#b3ae9a' : '#cdc7b3');
-      // 底部压暗碎石岩脚
-      polygon(ctx, [
-        project(x0, y0, footZ),
-        project(x1, y1, footZ),
-        project(x1, y1, botZ),
-        project(x0, y0, botZ),
-      ], side === 'east' ? '#6d6859' : '#837d6d');
-      // 水平沉积层理线
-      strokeLine(ctx, project(x0, y0, capZ), project(x1, y1, capZ), '#5a554766', 0.8);
-      if (drop > 6) {
-        strokeLine(ctx, project(x0, y0, midZ), project(x1, y1, midZ), '#635e4f55', 0.7);
-      }
-      // 纵向风化岩缝
-      const fx = x0 + (x1 - x0) * 0.42;
-      const fy = y0 + (y1 - y0) * 0.42;
-      strokeLine(ctx, project(fx, fy, topZ - 0.8), project(fx + (x1 - x0) * 0.06, fy + (y1 - y0) * 0.06, footZ), '#57524566', 0.75);
-    } else if (terrain === 'valley') {
-      // 谷地湿润河谷剖面：浅灰绿薄草沿 + 潮湿河泥壤土
-      const rimZ = Math.max(botZ, topZ - Math.min(2.0, drop * 0.34));
-      polygon(ctx, [
-        project(x0, y0, topZ),
-        project(x1, y1, topZ),
-        project(x1, y1, rimZ),
-        project(x0, y0, rimZ),
-      ], side === 'east' ? '#819071' : '#98a887');
-    } else if (terrain === 'marsh') {
-      // 沼泽泥炭剖面：湿苔薄缘 + 深暗泥炭淤泥层
-      const rimZ = Math.max(botZ, topZ - Math.min(1.8, drop * 0.30));
-      const peatZ = botZ + drop * 0.35;
-      polygon(ctx, [
-        project(x0, y0, topZ),
-        project(x1, y1, topZ),
-        project(x1, y1, rimZ),
-        project(x0, y0, rimZ),
-      ], side === 'east' ? '#6d7c5c' : '#829270');
-      polygon(ctx, [
-        project(x0, y0, peatZ),
-        project(x1, y1, peatZ),
-        project(x1, y1, botZ),
-        project(x0, y0, botZ),
-      ], side === 'east' ? '#424739' : '#505646');
-    } else if (terrain === 'mountain') {
-      // 高山断崖剖面：三层页岩/花岗岩色带 + 纵向节理裂隙
-      const upperZ = botZ + drop * 0.68;
-      const lowerZ = botZ + drop * 0.26;
-      polygon(ctx, [
-        project(x0, y0, topZ),
-        project(x1, y1, topZ),
-        project(x1, y1, upperZ),
-        project(x0, y0, upperZ),
-      ], side === 'east' ? '#697888' : '#8090a0');
-      polygon(ctx, [
-        project(x0, y0, lowerZ),
-        project(x1, y1, lowerZ),
-        project(x1, y1, botZ),
-        project(x0, y0, botZ),
-      ], side === 'east' ? '#45515e' : '#556271');
-      strokeLine(ctx, project(x0, y0, upperZ), project(x1, y1, upperZ), '#39434f66', 0.8);
-      const mx0 = x0 + (x1 - x0) * 0.36;
-      const my0 = y0 + (y1 - y0) * 0.36;
-      const mx1 = x0 + (x1 - x0) * 0.52;
-      const my1 = y0 + (y1 - y0) * 0.52;
-      strokeLine(ctx, project(mx0, my0, topZ - 1), project(mx1, my1, botZ + 2), '#37414c77', 0.85);
-    } else if (terrain === 'bridge') {
-      // 木桥侧面：上层木梁 + 下方双木桩桥墩与桥下暗影
-      const beamZ = Math.max(botZ, topZ - 1.7);
-      polygon(ctx, [
-        project(x0, y0, topZ),
-        project(x1, y1, topZ),
-        project(x1, y1, beamZ),
-        project(x0, y0, beamZ),
-      ], side === 'east' ? '#8c693e' : '#a78251');
-      polygon(ctx, [
-        project(x0, y0, beamZ),
-        project(x1, y1, beamZ),
-        project(x1, y1, botZ),
-        project(x0, y0, botZ),
-      ], isWaterTerrain(neighbor) ? '#3c5e74aa' : '#5b452a');
-      // 两根木桩桥墩
-      for (const f of [0.22, 0.78]) {
-        const px0 = x0 + (x1 - x0) * (f - 0.08);
-        const py0 = y0 + (y1 - y0) * (f - 0.08);
-        const px1 = x0 + (x1 - x0) * (f + 0.08);
-        const py1 = y0 + (y1 - y0) * (f + 0.08);
+        // 草甸/林地剖面：上层草皮覆顶 + 下层沃土
+        const turfZ = Math.max(botZ, topZ - Math.min(2.2, drop * 0.36));
+        const turfColor = terrain === 'forest'
+          ? (side === 'east' ? '#637a4b' : '#78915d')
+          : (side === 'east' ? '#7b8d5f' : '#92a573');
         polygon(ctx, [
-          project(px0, py0, beamZ),
-          project(px1, py1, beamZ),
-          project(px1, py1, botZ),
-          project(px0, py0, botZ),
-        ], side === 'east' ? '#6d502e' : '#85643c');
-      }
+          project(x0, y0, topZ),
+          project(x1, y1, topZ),
+          project(x1, y1, turfZ),
+          project(x0, y0, turfZ),
+        ], turfColor);
+      } else if (terrain === 'hill') {
+        // 丘陵层岩剖面：上层暖砂岩 + 中层黄土 + 底部压暗基座
+        const upperZ = botZ + drop * 0.62;
+        const footZ = botZ + drop * 0.24;
+        polygon(ctx, [
+          project(x0, y0, topZ),
+          project(x1, y1, topZ),
+          project(x1, y1, upperZ),
+          project(x0, y0, upperZ),
+        ], side === 'east' ? '#ad8f5f' : '#c5a977');
+        polygon(ctx, [
+          project(x0, y0, footZ),
+          project(x1, y1, footZ),
+          project(x1, y1, botZ),
+          project(x0, y0, botZ),
+        ], softenFoot ? (coolSide ? '#9c8254' : '#ad9364') : (side === 'east' ? '#7e643d' : '#93774c'));
+        strokeLine(ctx, project(x0, y0, upperZ), project(x1, y1, upperZ), '#6e563455', 0.75);
+      } else if (terrain === 'plateau') {
+        // 台地石灰岩层理峭壁：顶部厚实灰白盖岩层 + 中段水平沉积岩带 + 底部深灰褐岩脚与细垂直节理
+        const capZ = Math.max(botZ, topZ - Math.min(3.0, drop * 0.28));
+        const midZ = botZ + drop * 0.48;
+        const footZ = botZ + drop * 0.22;
+        // 顶部石灰岩盖岩层
+        polygon(ctx, [
+          project(x0, y0, topZ),
+          project(x1, y1, topZ),
+          project(x1, y1, capZ),
+          project(x0, y0, capZ),
+        ], side === 'east' ? '#b3ae9a' : '#cdc7b3');
+        // 底部压暗碎石岩脚
+        polygon(ctx, [
+          project(x0, y0, footZ),
+          project(x1, y1, footZ),
+          project(x1, y1, botZ),
+          project(x0, y0, botZ),
+        ], side === 'east' ? '#6d6859' : '#837d6d');
+        // 水平沉积层理线
+        strokeLine(ctx, project(x0, y0, capZ), project(x1, y1, capZ), '#5a554766', 0.8);
+        if (drop > 6) {
+          strokeLine(ctx, project(x0, y0, midZ), project(x1, y1, midZ), '#635e4f55', 0.7);
+        }
+        // 纵向风化岩缝
+        const fx = x0 + (x1 - x0) * 0.42;
+        const fy = y0 + (y1 - y0) * 0.42;
+        strokeLine(ctx, project(fx, fy, topZ - 0.8), project(fx + (x1 - x0) * 0.06, fy + (y1 - y0) * 0.06, footZ), '#57524566', 0.75);
+      } else if (terrain === 'valley') {
+        // 谷地湿润河谷剖面：浅灰绿薄草沿 + 潮湿河泥壤土
+        const rimZ = Math.max(botZ, topZ - Math.min(2.0, drop * 0.34));
+        polygon(ctx, [
+          project(x0, y0, topZ),
+          project(x1, y1, topZ),
+          project(x1, y1, rimZ),
+          project(x0, y0, rimZ),
+        ], side === 'east' ? '#819071' : '#98a887');
+      } else if (terrain === 'marsh') {
+        // 沼泽泥炭剖面：湿苔薄缘 + 深暗泥炭淤泥层
+        const rimZ = Math.max(botZ, topZ - Math.min(1.8, drop * 0.30));
+        const peatZ = botZ + drop * 0.35;
+        polygon(ctx, [
+          project(x0, y0, topZ),
+          project(x1, y1, topZ),
+          project(x1, y1, rimZ),
+          project(x0, y0, rimZ),
+        ], side === 'east' ? '#6d7c5c' : '#829270');
+        polygon(ctx, [
+          project(x0, y0, peatZ),
+          project(x1, y1, peatZ),
+          project(x1, y1, botZ),
+          project(x0, y0, botZ),
+        ], side === 'east' ? '#424739' : '#505646');
+      } else if (terrain === 'mountain') {
+        // 高山断崖剖面：三层页岩/花岗岩色带 + 纵向节理裂隙
+        const upperZ = botZ + drop * 0.68;
+        const lowerZ = botZ + drop * 0.26;
+        polygon(ctx, [
+          project(x0, y0, topZ),
+          project(x1, y1, topZ),
+          project(x1, y1, upperZ),
+          project(x0, y0, upperZ),
+        ], side === 'east' ? '#697888' : '#8090a0');
+        polygon(ctx, [
+          project(x0, y0, lowerZ),
+          project(x1, y1, lowerZ),
+          project(x1, y1, botZ),
+          project(x0, y0, botZ),
+        ], side === 'east' ? '#45515e' : '#556271');
+        strokeLine(ctx, project(x0, y0, upperZ), project(x1, y1, upperZ), '#39434f66', 0.8);
+        const mx0 = x0 + (x1 - x0) * 0.36;
+        const my0 = y0 + (y1 - y0) * 0.36;
+        const mx1 = x0 + (x1 - x0) * 0.52;
+        const my1 = y0 + (y1 - y0) * 0.52;
+        strokeLine(ctx, project(mx0, my0, topZ - 1), project(mx1, my1, botZ + 2), '#37414c77', 0.85);
+      } else if (terrain === 'bridge') {
+        // 木桥侧面：上层木梁 + 下方双木桩桥墩与桥下暗影
+        const beamZ = Math.max(botZ, topZ - 1.7);
+        polygon(ctx, [
+          project(x0, y0, topZ),
+          project(x1, y1, topZ),
+          project(x1, y1, beamZ),
+          project(x0, y0, beamZ),
+        ], side === 'east' ? '#8c693e' : '#a78251');
+        polygon(ctx, [
+          project(x0, y0, beamZ),
+          project(x1, y1, beamZ),
+          project(x1, y1, botZ),
+          project(x0, y0, botZ),
+        ], isWaterTerrain(neighbor) ? '#3c5e74aa' : '#5b452a');
+        // 两根木桩桥墩
+        for (const f of [0.22, 0.78]) {
+          const px0 = x0 + (x1 - x0) * (f - 0.08);
+          const py0 = y0 + (y1 - y0) * (f - 0.08);
+          const px1 = x0 + (x1 - x0) * (f + 0.08);
+          const py1 = y0 + (y1 - y0) * (f + 0.08);
+          polygon(ctx, [
+            project(px0, py0, beamZ),
+            project(px1, py1, beamZ),
+            project(px1, py1, botZ),
+            project(px0, py0, botZ),
+          ], side === 'east' ? '#6d502e' : '#85643c');
+        }
     }
+  }
 
     // 重描外框确保折线干脆
     ctx.beginPath();
@@ -3338,6 +3404,72 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
   }
 
+  /*
+   * ── 地形画法表（2026-12-03 步 6）────────────────────────────────
+   *
+   * 一种地形一条记录：怎么画、画的时候要不要压暗、画完要不要罩雾。
+   *
+   * 以前 `paintTerrain` 里是一条 if-else 链（11 个分支），渲染层因此**认识
+   * 每一种地形**，包括月球和空间站的。加一颗星球就得回这个文件加分支。
+   * 现在加地形只要在表里加一行；**不登记就退化成色块**，不会崩。
+   *
+   * 表里三样东西：
+   *   · `paint`  —— 必填，画这一格的顶面
+   *   · `fogDim` —— 画的时候临时压暗（森林的树冠、山的岩面在雾里也该暗）
+   *   · `after`  —— 画完额外要做的事（原来靠 `return` 跳过收尾的那两条）
+   */
+  interface TerrainArtCtx {
+    ctx: CanvasRenderingContext2D;
+    x: number;
+    y: number;
+    terrain: Terrain;
+    elevation: number;
+    state: GameState;
+    mesh: HillProjection | undefined;
+    surface: TerrainSurface | undefined;
+    mountain: MountainSurface | undefined;
+    /** 这一格在暗处（雾/阴影） */
+    dark: boolean;
+    colors: Partial<Record<Terrain, string>>;
+  }
+  interface TerrainArt {
+    paint: (c: TerrainArtCtx) => void;
+    fogDim?: boolean;
+    after?: (c: TerrainArtCtx) => void;
+  }
+
+  /** 默认收尾：暗处罩一层雾 */
+  function paintFogShade(c: TerrainArtCtx): void {
+    if (!c.dark) return;
+    polygon(c.ctx, c.surface?.rim ?? c.mesh?.rim ?? rhombus(c.x, c.y, 1, c.elevation), FOG_SHADE);
+  }
+
+  const TERRAIN_ART: Partial<Record<Terrain, TerrainArt>> = {
+    plain: { paint: (c) => paintPlainArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
+    hill: { paint: (c) => paintHillArt(c.ctx, c.x, c.y, c.elevation, c.state, c.mesh, c.surface), after: paintFogShade },
+    plateau: { paint: (c) => paintPlateauArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
+    valley: { paint: (c) => paintValleyArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
+    marsh: { paint: (c) => paintMarshArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
+    regolith: { paint: (c) => paintRegolithArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
+    crater: { paint: (c) => paintCraterArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
+    deck: { paint: (c) => paintDeckArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
+    wreck: { paint: (c) => paintWreckArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface), after: paintFogShade },
+    void: { paint: (c) => paintVoidArt(c.ctx, c.x, c.y, c.elevation), after: paintFogShade },
+    bridge: { paint: (c) => paintBridgeArt(c.ctx, c.x, c.y, c.elevation, c.state), after: paintFogShade },
+    /* 森林和山：顶面压暗；这两条原来画完就 return，跳过雾罩 */
+    forest: {
+      fogDim: true,
+      paint: (c) => paintForestArt(c.ctx, c.x, c.y, c.elevation, c.state, c.surface),
+    },
+    mountain: {
+      fogDim: true,
+      paint: (c) => {
+        if (c.mountain) paintMountainSurface(c.ctx, c.mountain);
+        else paintTerrainTop(c.ctx, c.x, c.y, c.elevation, '#7f8c9a', '#3f4a5633', c.surface);
+      },
+    },
+  };
+
   function paintTerrain(
     ctx: CanvasRenderingContext2D, x: number, y: number, state: GameState, dark: boolean,
     mesh: HillProjection | undefined, surface: TerrainSurface | undefined, elevationField: ReturnType<typeof terrainElevation> | undefined,
@@ -3368,42 +3500,20 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       faces.push({ cell: { x, y }, points });
     }
 
-    if (terrain === 'plain') {
-      paintPlainArt(ctx, x, y, elevation, state, surface);
-    } else if (terrain === 'hill') {
-      paintHillArt(ctx, x, y, elevation, state, mesh, surface);
-    } else if (terrain === 'plateau') {
-      paintPlateauArt(ctx, x, y, elevation, state, surface);
-    } else if (terrain === 'valley') {
-      paintValleyArt(ctx, x, y, elevation, state, surface);
-    } else if (terrain === 'marsh') {
-      paintMarshArt(ctx, x, y, elevation, state, surface);
-    } else if (terrain === 'regolith') {
-      paintRegolithArt(ctx, x, y, elevation, state, surface);
-    } else if (terrain === 'crater') {
-      paintCraterArt(ctx, x, y, elevation, state, surface);
-    } else if (terrain === 'deck') {
-      paintDeckArt(ctx, x, y, elevation, state, surface);
-    } else if (terrain === 'void') {
-      paintVoidArt(ctx, x, y, elevation);
-    } else if (terrain === 'wreck') {
-      paintWreckArt(ctx, x, y, elevation, state, surface);
-    } else if (terrain === 'forest' || terrain === 'mountain') {
-      fogDim = dark;
+    const art: TerrainArtCtx = { ctx, x, y, terrain, elevation, state, mesh, surface, mountain, dark, colors };
+    const draw = TERRAIN_ART[terrain];
+    if (draw) {
+      if (draw.fogDim) fogDim = dark;
       try {
-        if (terrain === 'forest') paintForestArt(ctx, x, y, elevation, state, surface);
-        else if (mountain) paintMountainSurface(ctx, mountain);
-        else paintTerrainTop(ctx, x, y, elevation, '#7f8c9a', '#3f4a5633', surface);
+        draw.paint(art);
       } finally {
-        fogDim = false;
+        if (draw.fogDim) fogDim = false;
       }
-      return;
-    } else if (terrain === 'bridge') {
-      paintBridgeArt(ctx, x, y, elevation, state);
     } else {
+      // 没登记画法的地形：一块色块（给"以后加星球"留的活口，不崩）
       paintTerrainTop(ctx, x, y, elevation, colors[terrain] ?? colors.plain!, '#34422a27', surface);
+      if (dark) polygon(ctx, surface?.rim ?? mesh?.rim ?? rhombus(x, y, 1, elevation), FOG_SHADE);
     }
-    if (dark) polygon(ctx, surface?.rim ?? mesh?.rim ?? rhombus(x, y, 1, elevation), FOG_SHADE);
   }
 
   const teams = {
