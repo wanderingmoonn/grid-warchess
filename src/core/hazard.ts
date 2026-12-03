@@ -31,8 +31,8 @@
  * 这条规矩写在 `combineHazards` 里，别在调用方各写一遍。
  */
 
-import type { BoardId, GameState, HazardSpec, Unit } from './types.ts';
-import { boardIdOf, EARTH } from './board.ts';
+import type { BoardAttrs, BoardId, GameState, HazardSpec, Unit } from './types.ts';
+import { attrsOf, boardIdOf, EARTH } from './board.ts';
 
 /**
  * 这张图上的**每一条**环境（不考虑谁豁免）。
@@ -120,7 +120,7 @@ export function registerHazardExempt(fn: HazardExempt): void {
 
 /** 这个单位现在实际承受的环境（null = 没有，或者它豁免了） */
 /**
- * 「宇航服」能力：带上就免疫**外空**环境。
+ * 「宇航服」能力：带上就免疫**外空造成的护甲折损**（真空/气压不足）。
  *
  * 为什么放在这里而不让太空包去 `registerHazardExempt`：
  * 那样每加一个航天兵种就得改一次注册，而"穿宇航服的人免疫外空"是一条
@@ -130,20 +130,35 @@ export function registerHazardExempt(fn: HazardExempt): void {
  * 只看外空（`SPACE_HAZARD`）而不是"所有环境"：以后的辐射、毒雾不该被
  * 一件宇航服一起免掉。
  */
-const SPACE_VACUUM_ID = 'space-vacuum';
 const SPACESUIT_ABILITY = 'spacesuit';
 
 /**
- * 这个 id 是不是"外空那一条"。
+ * 一条环境的**类别**：它管的是哪件事。
  *
- * 2026-12-03 步 2：外空拆成两条之后，id 变成 `space-vacuum:grav` /
- * `space-vacuum:air`。所以判据是"等于旧 id **或**以旧 id 加冒号开头"。
- * 老存档里那条不带后缀的 `space-vacuum` 也算。
+ * 2026-12-03 步 4：以前豁免靠"id 等于某个字符串"判，那是脆的——
+ * 步 2 一拆 id，宇航服就突然不免了（真的踩过）。现在改成看**效果本身**：
  *
- * 步 4 把豁免改成"按效果类型挂"之后，这一段会被替掉。
+ *   · `armor`  —— 它在折护甲（气压不足、真空）
+ *   · `move`   —— 它在减移动（低重力）
+ *
+ * 一件宇航服能挡住"外面没有空气"，所以免 `armor`；
+ * 它挡不住"重力小"，所以不免 `move`。这个判据和 id 叫什么无关，
+ * 以后加"辐射"（自己一个新的类别）也不会被宇航服顺手免掉。
+ *
+ * 一条环境同时管两件事时（老存档里那条 `space-vacuum`）返回两个类别。
  */
-function isSpaceVacuum(id: string): boolean {
-  return id === SPACE_VACUUM_ID || id.startsWith(`${SPACE_VACUUM_ID}:`);
+export type HazardKind = 'armor' | 'move';
+
+export function hazardKinds(h: HazardSpec): HazardKind[] {
+  const out: HazardKind[] = [];
+  if (h.armorDiv && h.armorDiv > 1) out.push('armor');
+  if (h.moveMul && h.moveMul < 1) out.push('move');
+  return out;
+}
+
+/** 这条环境是不是"管护甲"的（气压不足、真空） */
+export function isArmorHazard(h: HazardSpec): boolean {
+  return hazardKinds(h).includes('armor');
 }
 
 /** 这个单位身上有没有某条能力（含后天挂上的） */
@@ -166,7 +181,6 @@ function hasAbility(s: GameState, unit: Unit, id: string): boolean {
  *
  * 步 2 里两条效果的 id 还是从旧 id 派生的（`space-vacuum` 拆成
  * `space-vacuum:grav` 和 `space-vacuum:air`），所以**行为与改之前完全一样**
- * （旧 id 一个都没变，`h.id === SPACE_VACUUM_ID` 那条还成立）。
  * 步 3 会把 id 换成正经的"低重力 / 气压不足"，那时这条判断要跟着改。
  */
 export function hazardFor(s: GameState, unit: Unit): HazardSpec | null {
@@ -174,7 +188,83 @@ export function hazardFor(s: GameState, unit: Unit): HazardSpec | null {
   if (list.length === 0) return null;
   const left: HazardSpec[] = [];
   for (const h of list) {
-    if (isSpaceVacuum(h.id) && hasAbility(s, unit, SPACESUIT_ABILITY)) continue;
+    if (isArmorHazard(h) && hasAbility(s, unit, SPACESUIT_ABILITY)) continue;
+    if (exempts.some((fn) => fn(s, unit, h))) continue;
+    left.push(h);
+  }
+  return combineHazards(left);
+}
+
+/* ===========================================================================
+ * 从图的属性推出环境效果（2026-12-03 步 3）
+ *
+ * 以前一张图的环境是**手工配**的（"我给月球挂两条"）。现在改成**推**：
+ * 看图的重力、气压是多少，自动得出结论。
+ *
+ * 阈值只有一个出处（下面两个常数），改这里就等于改所有星球。
+ * ======================================================================== */
+
+/** 重力低于这个值就算"低重力"。地球 100、月球 23、空间站 0 分居三档 */
+export const LOW_GRAVITY_BELOW = 30;
+
+/** 气压低于这个值就算"气压不足"。地球 100、月球 1、空间站 0 分居三档 */
+export const LOW_PRESSURE_BELOW = 20;
+
+/**
+ * 效果系数（**和拆之前逐字相同**）。
+ *
+ * 不放进 `BoardAttrs` 是因为它们是"规则",不是"这张图是什么样"：
+ * 所有低重力星球都该是同一套减益，不该每颗星球各写一份。
+ * 真想给某颗星球特殊待遇，那属于"加一条新环境"，不是改这个数。
+ */
+const LOW_GRAVITY_MULT = 0.5;
+const LOW_GRAVITY_MIN = 1;
+const LOW_PRESSURE_DIV = 5;
+
+/**
+ * 一张图的属性 → 它该有的环境（可能是空数组）。
+ *
+ * 纯函数：只吃 `BoardAttrs`，不碰 state。所以：
+ *   · 面板要显示"这张图有什么环境"可以直接算；
+ *   · 测试可以拿任意一组数值验证推出什么，不用造一局。
+ */
+export function hazardsFromAttrs(attrs: BoardAttrs): HazardSpec[] {
+  const out: HazardSpec[] = [];
+  if (attrs.gravity < LOW_GRAVITY_BELOW) {
+    out.push({
+      id: 'low-gravity',
+      name: '低重力',
+      moveMul: LOW_GRAVITY_MULT,
+      moveMin: LOW_GRAVITY_MIN,
+    });
+  }
+  if (attrs.pressure < LOW_PRESSURE_BELOW) {
+    out.push({
+      id: 'low-pressure',
+      name: '气压不足',
+      armorDiv: LOW_PRESSURE_DIV,
+    });
+  }
+  return out;
+}
+
+/**
+ * 这个单位**该吃**的环境：从图属性推出来，再逐条过豁免。
+ *
+ * 这是步 3 之后算账走的路（`hazardFor` 已经不是唯一入口了——
+ * 它现在只回答"图上挂了什么"，回答不了"从属性推应该是什么"）。
+ *
+ * 为什么不复用 `hazardFor`：那个读的是 `board.hazards`（挂上去的），
+ * 而步 3 要的是"从数值推"。等步 3 收尾把挂上去的那份删掉之后，
+ * 两个函数会合并——现在留着两个，是为了让这一步能单独验证。
+ */
+export function hazardFromAttrs(s: GameState, unit: Unit): HazardSpec | null {
+  const attrs = attrsOf(s, boardIdOf(unit));
+  const list = hazardsFromAttrs(attrs);
+  if (list.length === 0) return null;
+  const left: HazardSpec[] = [];
+  for (const h of list) {
+    if (isArmorHazard(h) && hasAbility(s, unit, SPACESUIT_ABILITY)) continue;
     if (exempts.some((fn) => fn(s, unit, h))) continue;
     left.push(h);
   }

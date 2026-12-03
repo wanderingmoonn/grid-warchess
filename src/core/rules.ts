@@ -162,7 +162,7 @@ import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrate
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
-import { hazardArmorOf, hazardFor, hazardMoveOf } from './hazard.ts';
+import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
 import { memoByState, memoTable } from './memo.ts';
 import { combatTargetOf, isActiveCity, isCityUnit, sameTeam, skillsOf } from './query.ts';
@@ -2361,7 +2361,7 @@ export function movePower(s: GameState, unit: Unit): number {
     }
   }
   // 地图环境先作用于整张图，兵种天赋再修正单位的最终移动力。
-  move = hazardMoveOf(move, hazardFor(s, unit));
+  move = hazardMoveOf(move, hazardFromAttrs(s, unit));
   move = applyBaseStatModifiers(def, unit, 'finalMove', move);
   // 钩子返回 0 = 这一回合动不了（封冻的海军）。
   move -= unit.moveSpent ?? 0; 
@@ -2714,7 +2714,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
    * 面板必须和 `computeDamage` 同一位置，否则会出现"面板 2 甲、实际按 2 甲算"
    * 之外的第三种数——那种偏差最难查。
    */
-  const hz = hazardFor(s, u);
+  const hz = hazardFromAttrs(s, u);
   if (hz) {
     const before = armor;
     armor = hazardArmorOf(armor, hz);
@@ -3658,7 +3658,7 @@ export function computeDamage(
 
   // 地图环境：护甲整除数（和 effectiveStats 同一个位置：所有加成之后、破甲之前）
   if (!city) {
-    const hz = hazardFor(s, defender);
+    const hz = hazardFromAttrs(s, defender);
     if (hz) ctx.armor = hazardArmorOf(ctx.armor, hz);
   }
 

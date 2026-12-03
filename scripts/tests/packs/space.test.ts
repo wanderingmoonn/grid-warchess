@@ -121,7 +121,7 @@ import {
   isMissile,
 } from '../../../src/core/space/missile.ts';
 import { enterLane, laneTurnsFor } from '../../../src/core/space/transit.ts';
-import { hazardFor } from '../../../src/core/hazard.ts';
+import { hazardFromAttrs } from '../../../src/core/hazard.ts';
 import { effectAt, effectOfUnit } from '../../../src/core/seasons/effect.ts';
 import { SKILL_TARGET_CELLS } from '../../../src/core/skill-hooks.ts';
 import type { Board, GameState, Terrain, Unit } from '../../../src/core/types.ts';
@@ -1213,11 +1213,16 @@ test('断电：太阳能被打掉，整站停摆——推进器不提速、维�
   cur = life.state;
   const astronaut = putOnBoard(cur, board, 'A', 'militia', 2, 4);
   assert.ok(!stationPower(cur, board).brownout, '前提：造完维生仓还能撑住电');
-  assert.equal(hazardFor(cur, astronaut), null, '通电的维生仓旁边应当豁免外空环境');
+  /*
+   * 2026-12-03 步 3：环境从属性推出来，所以断言要看**护甲这一条**。
+   * 维生仓只免「气压不足」（管护甲），不免「低重力」——站内本来就失重。
+   */
+  const on = hazardFromAttrs(cur, astronaut);
+  assert.equal(on?.armorDiv, undefined, '通电的维生仓旁边：护甲不折');
   // 只打掉**一块**太阳能：两块都打掉的话，10 电照样带得动 8 电的维生仓
   cur.units.filter((u) => u.type === STATION_SOLAR_ID)[0]!.hp = 0;
   assert.ok(stationPower(cur, board).brownout, '前提：这时候确实断电');
-  assert.ok(hazardFor(cur, astronaut), '断电的维生仓不该再罩人');
+  assert.equal(hazardFromAttrs(cur, astronaut)?.armorDiv, 5, '断电的维生仓不再罩人：护甲又被折');
 });
 
 test('能量条：在面板上能看到供电、已用、余量与航速', () => {
@@ -1271,8 +1276,8 @@ test('恶劣外空环境：月面上护甲 ÷5（无保底）、移动减半（�
     assert.equal(movePower(s, onMoonUnit), 1, '月面上减半 → 1（保底 1）');
 
     // 环境是"这张图"的，不是"这个兵"的
-    assert.ok(hazardFor(s, onMoonUnit), '月球单位受环境影响');
-    assert.equal(hazardFor(s, onEarth), null, '地球单位不受影响');
+    assert.ok(hazardFromAttrs(s, onMoonUnit), '月球单位受环境影响');
+    assert.equal(hazardFromAttrs(s, onEarth), null, '地球单位不受影响');
   }
 });
 
@@ -1287,15 +1292,23 @@ test('航天员：不吃恶劣外空环境', () => {
   assert.ok(astro, '航天员兵种要存在（基础包就带）');
 
   /*
-   * 2026-12-03 步 2：外空环境拆成两条（低重力 / 气压不足）。
-   * 航天员**两条都免**（这是这一步的目标：表现和拆之前一模一样）。
-   * 步 4 会改成"只免气压不足、照吃低重力"，那时这两行会变。
+   * 2026-12-03 步 3/4：环境从属性推出来，豁免按**效果类别**挂。
+   *
+   * 航天员的宇航服解决的是"外面没有空气"，所以：
+   *   · 免「气压不足」——护甲一点都不折；
+   *   · **不免「低重力」**——宇航服再先进也改不了重力，照样飘着走。
+   *
+   * 这和步 2 之前的表现**不一样**（那时一条环境打包了两种效果，穿了就全免）。
+   * 这是用户 2026-12-03 选的方案（"按环境类型豁免"）带来的必然结果。
    */
-  const h = hazardFor(s, astro);
+  const h = hazardFromAttrs(s, astro);
   assert.equal(h?.armorDiv, undefined, '航天员免「气压不足」：护甲不折');
-  assert.equal(h?.moveMul, undefined, '航天员免「低重力」：移动不折');
+  assert.equal(h?.moveMul, 0.5, '低重力照吃：宇航服改不了重力');
   assert.equal(effectiveStats(s, astro).armor, s.unitTypes[ASTRONAUT_ID]!.armor, '护甲不折');
-  assert.equal(movePower(s, astro), s.unitTypes[ASTRONAUT_ID]!.move, '移动不折');
+  assert.ok(
+    movePower(s, astro) < s.unitTypes[ASTRONAUT_ID]!.move,
+    '移动被低重力减半（这正是"低重力躲不掉"的表达）',
+  );
 
   /*
    * 能产出来才有意义：军营（`barracks`）的白名单是空的 = 不设限，

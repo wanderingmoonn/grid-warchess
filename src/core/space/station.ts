@@ -37,9 +37,8 @@ import { passable } from '../config.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells } from '../skill-hooks.ts';
 import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, stationSurfaceBoard, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
-import { SPACE_HAZARD, SPACE_HAZARDS } from './space-hazard.ts';
 import { ASTRONAUT_ID } from './astronaut.ts';
-import { registerHazardExempt } from '../hazard.ts';
+import { isArmorHazard, registerHazardExempt } from '../hazard.ts';
 import { registerReconAlive, setRecon } from '../recon.ts';
 import type { UnitActionOption } from '../expansions.ts';
 
@@ -470,7 +469,7 @@ export function createStationBoard(
     w: n,
     h: n,
     tiles,
-    hazards: SPACE_HAZARDS,
+    // 环境同样不在这里挂（2026-12-03 步 3）：站内重力 0 / 气压 0 → 自动推两条
     /*
      * 站内条件（2026-12-03 步 1）：失重 + 真空。
      *
@@ -642,13 +641,16 @@ export function stationPowerOf(s: GameState, u: Unit): StationPower | null {
  */
 registerHazardExempt((s, unit, h) => {
   /*
-   * 2026-12-03 步 2：环境拆成两条之后，id 变成了 `space-vacuum:grav` /
-   * `space-vacuum:air`。判据放宽成"旧 id 或旧 id 加后缀"，这样：
-   *   · 老存档里那条 `space-vacuum` 照样能免；
-   *   · 新的两条也能免。
-   * 步 4 改成"按效果类型挂"之后，这一段会重写。
+   * 2026-12-03 步 4：判据从"id 是某个字符串"改成"这条在不在折护甲"。
+   *
+   * 为什么必须改：环境现在是从图属性**推**出来的（id 变成 `low-pressure`），
+   * 而旧判据认的是 `space-vacuum`。不改成看效果的话，维生仓会突然罩不住人。
+   * 实际上步 3 切算账路径时，两个用例当场红了——就是这个原因。
+   *
+   * 维生仓挡的是"没有可呼吸的空气"，所以只免**管护甲**的那一条（气压不足）。
+   * 它挡不住"重力小"——站内本来就失重，那不是维生仓管的事。
    */
-  if (h.id !== SPACE_HAZARD.id && !h.id.startsWith(`${SPACE_HAZARD.id}:`)) return false;
+  if (!isArmorHazard(h)) return false;
   const board = boardIdOf(unit);
   if (!isStationBoard(s, board)) return false;
   // 断电 = 生命维持停摆。和"断电的推进器不提速、功能舱加成失效"同一条口径

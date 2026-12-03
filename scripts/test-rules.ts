@@ -449,7 +449,7 @@ import {
 import { test, stats } from './tests/support.ts';
 import { attrsOf } from '../src/core/board.ts';
 import { createStationBoard } from '../src/core/space/station.ts';
-import { combineHazards, hazardArmorOf, hazardListOf, hazardMoveOf, hazardOn } from '../src/core/hazard.ts';
+import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
@@ -14742,6 +14742,65 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
 });
 
+test('环境从属性推出来：月球/空间站推出来的效果，和手工配的那条逐值相同', () => {
+  /*
+   * 2026-12-03 步 3 的验收：换成"看数值自动推"之后，**算出来的结果必须和
+   * 原来手工配的那一条一模一样**。
+   *
+   * 比法：拿旧的一条（`SPACE_HAZARD`）和"从属性推出来再合并"的，逐个输入对拍。
+   */
+  const byAttrs = combineHazards(hazardsFromAttrs({ gravity: 23, pressure: 1 }))!;
+  const oldOne = SPACE_HAZARD;
+  assert.equal(byAttrs.armorDiv, oldOne.armorDiv, '月球：护甲除数一致');
+  assert.equal(byAttrs.moveMul, oldOne.moveMul, '月球：移动系数一致');
+  assert.equal(byAttrs.moveMin, oldOne.moveMin, '月球：移动保底一致');
+  for (let armor = 0; armor <= 20; armor += 1) {
+    assert.equal(hazardArmorOf(armor, byAttrs), hazardArmorOf(armor, oldOne), `月球护甲 ${armor}`);
+  }
+  for (let move = 1; move <= 8; move += 1) {
+    assert.equal(hazardMoveOf(move, byAttrs), hazardMoveOf(move, oldOne), `月球移动 ${move}`);
+  }
+
+  // 三个地方推出来的条数/内容
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 100, pressure: 100 }).map((h) => h.id),
+    [],
+    '地球什么都不推',
+  );
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 23, pressure: 1 }).map((h) => h.id),
+    ['low-gravity', 'low-pressure'],
+    '月球推两条',
+  );
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 0, pressure: 0 }).map((h) => h.id),
+    ['low-gravity', 'low-pressure'],
+    '空间站推两条',
+  );
+  // 阈值边界：刚好等于阈值不算（不然"30"这种星球会莫名吃减益）
+  assert.deepEqual(hazardsFromAttrs({ gravity: LOW_GRAVITY_BELOW, pressure: LOW_PRESSURE_BELOW }), [], '等于阈值不触发');
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: LOW_GRAVITY_BELOW - 1, pressure: 100 }).map((h) => h.id),
+    ['low-gravity'],
+    '只有重力低：只推一条',
+  );
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 100, pressure: LOW_PRESSURE_BELOW - 1 }).map((h) => h.id),
+    ['low-pressure'],
+    '只有气压低：只推一条（火星那种）',
+  );
+
+  /*
+   * 关键：月球/空间站上**不再挂** `hazards`（步 3 删了），效果全靠数值推。
+   * 但老存档里挂着的那份仍然读得出来——那是给读档用的，不参与算账。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(hazardListOf(s, 'moon').length, 0, '月球图上不再挂环境：全靠属性推');
+  const legacyBoard = { ...s.boards!.moon!, hazard: SPACE_HAZARD };
+  const legacy = { ...s, boards: { ...(s.boards ?? {}), moon: legacyBoard } };
+  assert.equal(hazardListOf(legacy, 'moon').length, 1, '老存档挂的那条仍然读得出来');
+});
+
 test('环境拆成两条之后，月球/空间站表现不变（逐个数值对拍）', () => {
   /*
    * 2026-12-03 星球属性化 步 2 的**唯一验收**：拆开之后玩家看不出区别。
@@ -14769,10 +14828,10 @@ test('环境拆成两条之后，月球/空间站表现不变（逐个数值对�
     assert.equal(hazardMoveOf(move, split), hazardMoveOf(move, oldOne), `移动 ${move} 算出来不一样`);
   }
 
-  // 两张图确实都换成了两条
+  // 两张图都推得出两条（2026-12-03 步 3：不再手工挂，看数值）
   const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
-  assert.equal(hazardListOf(s, 'moon').length, 2, '月球挂两条');
-  assert.equal(hazardListOf(fresh({ expansionIds: [] }), EARTH).length, 0, '地球没有环境');
+  assert.equal(hazardsFromAttrs(attrsOf(s, 'moon')).length, 2, '月球推两条');
+  assert.equal(hazardsFromAttrs(attrsOf(fresh({ expansionIds: [] }), EARTH)).length, 0, '地球没有环境');
 
   // 多条合并的规矩：同类取最强，**不叠乘**
   const twice = combineHazards([
@@ -14828,12 +14887,15 @@ test('board 属性：地球/月球/空间站的重力和气压读得到，且不
   );
 
   /*
-   * ② 行为不变：月球现在是两条（步 2 拆开的），但**合起来的效果和原来那一条一样**。
+   * ② 行为不变：月球从属性推出两条，但**合起来的效果和原来那一条一样**。
    *    这一组数字就是"表现不变"的证明。
+   *
+   *    2026-12-03 步 3 之后，图上不再挂 `hazards`（那份删了），
+   *    所以这里看的是"从数值推出来"的结果，不是 `hazardOn`（那个读挂上去的）。
    */
-  const list = hazardListOf(space, 'moon');
-  assert.equal(list.length, 2, '月球现在是两条环境');
-  const hz = hazardOn(space, 'moon');
+  const list = hazardsFromAttrs(attrsOf(space, 'moon'));
+  assert.equal(list.length, 2, '月球推得出两条环境');
+  const hz = combineHazards(list);
   assert.ok(hz, '月球照样有环境');
   assert.equal(hz!.armorDiv, 5, '护甲 ÷5 不变');
   assert.equal(hz!.moveMul, 0.5, '移动 ×0.5 不变');

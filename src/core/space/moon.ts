@@ -20,7 +20,6 @@
  */
 
 import type { Board, Terrain, Tile } from '../types.ts';
-import { SPACE_HAZARDS } from './space-hazard.ts';
 
 /**
  * 月球图的 id。
@@ -152,13 +151,9 @@ export function createMoonBoard(earthSize: number, seed: number): Board {
     h: n,
     tiles,
     /*
-     * 没有大气、没有重力：进入这张图的单位统一背两条环境
-     * （低重力 → 移动减半；气压不足 → 护甲 ÷5）。
-     *
-     * 2026-12-03 步 2 之前这里是一条「恶劣外空环境」，拆成两条之后
-     * **效果完全一样**（有测试钉住）。
+     * 环境**不再在这里挂**（2026-12-03 步 3）：从下面的 `attrs` 推出来。
+     * 重力 23 < 30 → 低重力；气压 1 < 20 → 气压不足。改数值就等于改效果。
      */
-    hazards: SPACE_HAZARDS,
     /*
      * 月球的实际条件（2026-12-03 步 1）。
      *
