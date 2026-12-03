@@ -17,6 +17,7 @@ import { ERA4_UNIT_SPECS } from './angled-units-era4.ts';
 import { ERA5_UNIT_SPECS } from './angled-units-era5.ts';
 import { ERA6_UNIT_SPECS } from './angled-units-era6.ts';
 import { ERA7_UNIT_SPECS } from './angled-units-era7.ts';
+import { SPACE_UNIT_SPECS } from './angled-units-space.ts';
 import { FANTASY_UNIT_SPECS } from './angled-units-fantasy.ts';
 import { SDEX_MECHA_FRAME_SPECS } from './angled-units-mecha-frames.ts';
 
@@ -139,6 +140,7 @@ const BUILTIN_UNIT_SPECS = {
   ...ERA5_UNIT_SPECS,
   ...ERA6_UNIT_SPECS,
   ...ERA7_UNIT_SPECS,
+  ...SPACE_UNIT_SPECS,
   ...SDEX_MECHA_FRAME_SPECS,
   ...FANTASY_UNIT_SPECS,
 };

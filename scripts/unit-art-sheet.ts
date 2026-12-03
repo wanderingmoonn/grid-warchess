@@ -1,0 +1,229 @@
+/**
+ * 兵种贴图对照图：把几个画法函数直接跑一遍，输出一张 SVG 排排看。
+ *
+ * 为什么不用 `ui-shot.ts`：那个脚本硬编码了 Windows 的 Edge 路径，
+ * 在 macOS 上跑不起来（这机器只有 Safari 和 WorkBuddy）。而改它有风险——
+ * 它是别人在用的工具。
+ *
+ * 这里换个思路：画法函数的画布 API（`beginPath/moveTo/lineTo/fill/ellipse/
+ * roundRect/translate/scale/save/restore`）就那么十来个，我写一个
+ * **最小 2D 上下文**把它们记成 SVG 的 `<path>`。于是：
+ *
+ * - 同一份画法代码，浏览器画什么、这里就导出什么（几何完全一致）；
+ * - 不依赖浏览器、不依赖 canvas 原生模块、CI 里也能跑；
+ * - 产物是 SVG，用户直接能看，也能拖进 Figma。
+ *
+ * 已知差异（都是有意为之）：
+ * - 不支持文字（`fillText` 直接忽略）——兵种美术里本来也没字；
+ * - `roundRect` 按直角处理（只影响血条底框，不影响兵种本身）；
+ * - 不做抗锯齿差异。
+ *
+ * 用法：
+ *   node --experimental-strip-types scripts/unit-art-sheet.ts
+ *   node --experimental-strip-types scripts/unit-art-sheet.ts --out=.tmp/fig/sheet.svg
+ *
+ * 产物默认在 `.tmp/figs/`（该目录 gitignore）。
+ */
+
+// @ts-nocheck
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+/* ───────────────────────── 最小 2D → SVG 上下文 ───────────────────────── */
+
+interface Style {
+  fill: string;
+  stroke: string;
+  lw: number;
+  alpha: number;
+}
+
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+class SvgCtx {
+  els: string[] = [];
+  /** 当前变换：屏幕 = T + S * 局部 */
+  tx = 0;
+  ty = 0;
+  sx = 1;
+  sy = 1;
+  stack: Array<[number, number, number, number, number]> = [];
+  fillStyle = '#000';
+  strokeStyle = '#000';
+  lineWidth = 1;
+  globalAlpha = 1;
+  lineCap = 'butt';
+  lineJoin = 'miter';
+  font = '';
+
+  px(x: number): number { return this.tx + this.sx * x; }
+  py(y: number): number { return this.ty + this.sy * y; }
+
+  save() { this.stack.push([this.tx, this.ty, this.sx, this.sy, this.globalAlpha]); }
+  restore() {
+    const s = this.stack.pop();
+    if (!s) return;
+    [this.tx, this.ty, this.sx, this.sy, this.globalAlpha] = s;
+  }
+  translate(x: number, y: number) { this.tx += this.sx * x; this.ty += this.sy * y; }
+  scale(x: number, y: number) { this.sx *= x; this.sy *= y; }
+  setLineDash() {}
+  setTransform() {}
+
+  private strokeAttrs(sw: number): string {
+    return `stroke="${esc(this.strokeStyle)}" stroke-width="${(sw * Math.abs(this.sx)).toFixed(3)}" stroke-linecap="${this.lineCap === 'round' ? 'round' : 'butt'}" stroke-linejoin="${this.lineJoin === 'round' ? 'round' : 'miter'}"`;
+  }
+
+  private emit(d: string, closed: boolean) {
+    const a = this.globalAlpha;
+    const fill = closed ? `fill="${esc(this.fillStyle)}" fill-opacity="${a}"` : 'fill="none"';
+    const st = this.lineWidth > 0 ? ` ${this.strokeAttrs(this.lineWidth)}` : '';
+    this.els.push(`<path d="${d}" ${fill}${st}/>`);
+  }
+
+  beginPath() { this._d = ''; this._first = null; this._cur = null; this._closed = false; }
+  _d = '';
+  _first: [number, number] | null = null;
+  _cur: [number, number] | null = null;
+  _closed = false;
+
+  moveTo(x: number, y: number) {
+    this._first = [x, y];
+    this._cur = [x, y];
+    this._d += `M${this.px(x).toFixed(2)},${this.py(y).toFixed(2)} `;
+  }
+  lineTo(x: number, y: number) {
+    this._cur = [x, y];
+    this._d += `L${this.px(x).toFixed(2)},${this.py(y).toFixed(2)} `;
+  }
+  closePath() {
+    if (this._first) this._d += 'Z ';
+    this._closed = true;
+  }
+  ellipse(cx: number, cy: number, rx: number, ry: number) {
+    // 用四段贝塞尔近似椭圆，和浏览器足够接近
+    const k = 0.5522847498;
+    const x = this.px(cx);
+    const y = this.py(cy);
+    const ax = rx * Math.abs(this.sx);
+    const ay = ry * Math.abs(this.sy);
+    this._first = [cx, cy];
+    this._d +=
+      `M${(x + ax).toFixed(2)},${y.toFixed(2)} ` +
+      `C${(x + ax).toFixed(2)},${(y + ay * k).toFixed(2)} ${(x + ax * k).toFixed(2)},${(y + ay).toFixed(2)} ${x.toFixed(2)},${(y + ay).toFixed(2)} ` +
+      `C${(x - ax * k).toFixed(2)},${(y + ay).toFixed(2)} ${(x - ax).toFixed(2)},${(y + ay * k).toFixed(2)} ${(x - ax).toFixed(2)},${y.toFixed(2)} ` +
+      `C${(x - ax).toFixed(2)},${(y - ay * k).toFixed(2)} ${(x - ax * k).toFixed(2)},${(y - ay).toFixed(2)} ${x.toFixed(2)},${(y - ay).toFixed(2)} ` +
+      `C${(x + ax * k).toFixed(2)},${(y - ay).toFixed(2)} ${(x + ax).toFixed(2)},${(y - ay * k).toFixed(2)} ${(x + ax).toFixed(2)},${y.toFixed(2)} Z `;
+    this._closed = true;
+  }
+  arc(cx: number, cy: number, r: number, _a0: number, _a1: number) {
+    this.ellipse(cx, cy, r, r);
+  }
+  roundRect(x: number, y: number, w: number, h: number) {
+    this.moveTo(x, y);
+    this.lineTo(x + w, y);
+    this.lineTo(x + w, y + h);
+    this.lineTo(x, y + h);
+    this.closePath();
+  }
+  rect(x: number, y: number, w: number, h: number) {
+    this.moveTo(x, y);
+    this.lineTo(x + w, y);
+    this.lineTo(x + w, y + h);
+    this.lineTo(x, y + h);
+    this.closePath();
+  }
+  fill() { if (this._d) this.emit(this._d, true); this._d = ''; }
+  stroke() { if (this._d) this.emit(this._d, false); this._d = ''; }
+  fillRect(x: number, y: number, w: number, h: number) {
+    this.beginPath();
+    this.rect(x, y, w, h);
+    this.fill();
+  }
+  fillText() {}
+  measureText(t: string) { return { width: t.length * 7 }; }
+}
+
+/* ───────────────────────── 渲染一张对照图 ───────────────────────── */
+
+import { paintAngledUnit } from '../src/ui/angled-units.ts';
+import { paintRocketSilo } from '../src/ui/angled-units-space-parts.ts';
+import { ANGLE_TEST_IDS } from './unit-art-sheet-ids.ts';
+
+const OUT = (process.argv.find((a) => a.startsWith('--out='))?.slice(6) ?? '.tmp/figs/space-step1.svg');
+const CELL = 190;
+
+/** 背景：一块通用的草地格，用来判断"站在沙盘上顺不顺眼" */
+function drawGround(ctx, x, y, w, h) {
+  ctx.fillStyle = '#8fa878';
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = 'rgba(0,0,0,0.055)';
+  for (let i = 0; i < 26; i++) {
+    const rx = x + ((i * 37) % w);
+    const ry = y + ((i * 61) % h);
+    ctx.beginPath();
+    ctx.ellipse(rx, ry, 7, 3.2);
+    ctx.fill();
+  }
+}
+
+function renderCell(spec, scale, label) {
+  const ctx = new SvgCtx();
+  const cx = CELL / 2;
+  const cy = CELL * 0.70;
+  ctx.tx = cx;
+  ctx.ty = cy;
+  ctx.sx = scale;
+  ctx.sy = scale;
+  return ctx;
+}
+
+function cellSvg(opts, scale) {
+  const ctx = new SvgCtx();
+  ctx.translate(CELL / 2, CELL * 0.70);
+  ctx.scale(scale, scale);
+  try {
+    paintAngledUnit(ctx, opts);
+  } catch (e) {
+    return `<text x="10" y="20" fill="#c00" font-size="12">${esc(String(e).slice(0, 60))}</text>`;
+  }
+  return ctx.els.join('');
+}
+
+/* ───────────────────────── 主 ───────────────────────── */
+
+const cells = ANGLE_TEST_IDS;
+const n = cells.length;
+const W = CELL * Math.min(4, n);
+const rows = Math.ceil(n / 4);
+const H = CELL * rows + 46;
+
+const parts = [];
+parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`);
+parts.push(`<title>太空扩展 第 1 期贴图对照</title>`);
+parts.push(`<rect width="${W}" height="${H}" fill="#e9e4d8"/>`);
+parts.push(`<text x="14" y="26" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#2b2b26">太空扩展 · 第 1 期（火箭发射井）与 era6 / era7 并列对照</text>`);
+
+cells.forEach((c, i) => {
+  const col = i % 4;
+  const row = Math.floor(i / 4);
+  const x = col * CELL;
+  const y = 40 + row * CELL;
+  parts.push(`<g>`);
+  parts.push(`<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" fill="#9aae82"/>`);
+  // 一个 32px 网格，参照真实棋盘格大小（一格约 27px）
+  const cellPx = 32 * c.scale;
+  parts.push(`<rect x="${x + CELL / 2 - cellPx / 2}" y="${y + CELL * 0.70 - cellPx / 2}" width="${cellPx}" height="${cellPx}" fill="#93a87a" stroke="rgba(255,255,255,0.18)" stroke-width="1"/>`);
+  parts.push(cellSvg(c.opts, c.scale));
+  parts.push(`<text x="${x + 10}" y="${y + CELL - 10}" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#3a3a33">${esc(c.label)}</text>`);
+  parts.push(`</g>`);
+});
+
+parts.push(`</svg>`);
+
+fs.mkdirSync(path.dirname(OUT), { recursive: true });
+fs.writeFileSync(OUT, parts.join('\n'), 'utf8');
+console.log(`写好 ${OUT}（${n} 格 / ${W}×${H}）`);

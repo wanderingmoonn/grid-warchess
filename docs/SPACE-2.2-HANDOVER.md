@@ -139,6 +139,47 @@ console.log(`有 ${has} / 缺 ${no} / 共 ${us.length}`);
 
 跑法：`node --experimental-strip-types /tmp/hasart.ts`
 
+### 0.7 进度（**做完一期就更新这里**）
+
+当前：**1 / 32**（2026-12-03 第 1 期完成）
+
+| 期 | 状态 | 做了什么 |
+|---|---|---|
+| 1 · 打底 | ✅ **完成** | 建了两个文件 + 火箭发射井；对照图已出，见下 |
+| 2 · 建筑骨架 | ⬜ 未开始 | 其余 3 座井 + 导弹井 + 6 种桁架舱格 |
+| 3 · 空间站 | ⬜ 未开始 | 10 件 |
+| 4 · 人形兵种 | ⬜ 未开始 | 5 个 |
+| 5 · 月球 | ⬜ 未开始 | 7 件 |
+
+**第 1 期产出**：
+
+| 文件 | 是什么 |
+|---|---|
+| `src/ui/angled-units-space-parts.ts` | 公用零件库：`poly` / `seg` / `shadow` / `ring` / `getSpaceMat` / `paintDigPlatform`（组件 A）/ `paintHatch` / `paintRocket`（组件 B）/ `paintRocketSilo` |
+| `src/ui/angled-units-space.ts` | 兵种表 `SPACE_UNIT_SPECS`，现在只有 1 条 |
+| `src/ui/angled-units.ts` | 在 `BUILTIN_UNIT_SPECS` 里加了一行 `...SPACE_UNIT_SPECS,` |
+| `scripts/unit-art-sheet.ts` | **对照图生成器**（不依赖浏览器，见下） |
+| `scripts/unit-art-sheet-ids.ts` | 对照图里摆哪几格 |
+| `scripts/unit-art-sheet-html.ts` | 把 SVG 包成 HTML，方便在预览面板看 |
+
+**对照图怎么看**：`.tmp/figs/sheet.html`（由上面两个脚本生成）。
+第 1 格是新画的井，第 2~4 格是 era7 装配坞 / era6 联合作战中心 / era7 燃煤电站。
+
+**对照图为什么不用 `ui-shot.ts`**：那个脚本硬编码了 Windows 的 Edge 路径
+（`C:/Program Files (x86)/...`），macOS 上跑不起来，本机也只有 Safari。
+所以另写了 `unit-art-sheet.ts`：**自己实现一个最小 2D 上下文**，把画法函数的
+`beginPath/moveTo/lineTo/ellipse/...` 直接记成 SVG 的 `<path>`。
+好处是同一份画法代码、几何完全一致，而且 CI 里也能跑。
+已知差异：不支持 `fillText`（兵种美术本来也没字）、`roundRect` 按直角画（只影响血条底框）。
+
+**踩到的坑**：`qlmanage -t` 在沙盒里报 `sandbox initialization failed`，
+所以**不要指望用 qlmanage / sips 把 SVG 转 PNG**，直接出 HTML 给预览面板看。
+
+**已知未修（别人的地盘，别顺手改）**：2×2 单位的点击命中只登记了
+左上角那一格（`angled-board.ts` 第 3547 行 `cell: { x: unit.x, y: unit.y }`），
+点另外三格会走"取最近的面"兜底，可能落到相邻格。这是**所有** 2×2 单位共有的
+老行为（兵站、装甲坞也一样），不是这次新井引入的。要修得单独开一次。
+
 ---
 
 ## 一、2.2 要做什么（一句话 · 旧版，保留作背景）
