@@ -997,32 +997,47 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
    * 轴向朝**左下**（离开方舱、指向画面外侧下方）——这才是"尾部推力"的方向。
    */
   /**
-   * 画一枚喷管，**起点挂在机座的左侧面上**。
+   * 画一枚喷管。起点落在**左侧面**上，轴线平行于**顶面与右侧面的棱**。
    *
-   * @param t 在左侧面上的位置：0 = 靠左上（顶面西南角），1 = 靠右下（地面南角）
-   * @param out 向外伸出的长度
-   * @param rN 颈部半径
-   * @param rM 口部半径
+   * ── 2026-12-03 第五次返工（用户给出的几何条件）──
+   *
+   * 用户："这两个喷口看上去要从方舱掉下来了。我认为两个喷口与方舱接触点圆心的连线
+   * 应该**平行于顶面与左侧面之间的那个棱**，每个喷口的轴线应该**平行于
+   * 顶面与右侧面之间的那个棱的朝向**。"
+   *
+   * 换成坐标（方舱顶面四角 n(0,-B-H) / e(A,-H) / s(0,B-H) / w(-A,-H)）：
+   *
+   *   顶面与左侧面的棱 = w → s = (A, B)       → 两个接触点的连线沿这个方向
+   *   顶面与右侧面的棱 = s → e = (A, -B)      → 喷管轴线平行这个方向
+   *
+   * 上一版错在哪：接触点沿"左侧面的中线"排（竖向），轴线朝左下 130°。
+   * 这两条线跟方舱的任何一个棱都不平行，喷管看起来是**斜插在面上**的，
+   * 所以才有"要掉下来"的感觉。现在接触点贴着棱、轴线贴着另一条棱，它就"长在"方舱上了。
+   *
+   * @param u 接触点沿 w→s 棱的比例：0 = 靠 w（西北端），1 = 靠 s（正南端）
    */
-  const nozzle = (t: number, out: number, rN: number, rM: number) => {
-    /*
-     * 左侧面（`paintHullBox` 里的 w→s→sb→wb）是一条斜着垂下来的四边形。
-     * 取它的**中线**当起点线：上端 = (w + s)/2，下端 = (wb + sb)/2。
-     *   w  = (-A, -H)     s  = (0, B-H)
-     *   wb = (-A, 0)      sb = (0, B)
-     */
-    const topX = (-A + 0) / 2;
-    const topY = (-H + (B - H)) / 2;
-    const botX = (-A + 0) / 2;
-    const botY = (0 + B) / 2;
-    // 沿中线内插出起点
-    const sx = topX + (botX - topX) * t;
-    const sy = topY + (botY - topY) * t;
+  const nozzle = (u: number, out: number, rN: number, rM: number) => {
+    // ── 接触点：沿顶面西棱 w→s 内插，再沿左侧面往下压半个机身厚 ──
+    const wPt: [number, number] = [-A, -H];
+    const sPt: [number, number] = [0, B - H];
+    const edgeX = wPt[0] + (sPt[0] - wPt[0]) * u;
+    const edgeY = wPt[1] + (sPt[1] - wPt[1]) * u;
+    // 左侧面是从顶棱往下载的那一面：往下压一点，让法兰贴在面上而不是浮在棱上
+    const sideDrop = 2.4;
+    const sx = edgeX - sideDrop * 0.55;
+    const sy = edgeY + sideDrop;
 
-    // 口朝**左下**：x 减小、y 增大（离开方舱、往画面外下方）
-    const ang = Math.PI * 0.72; // ≈130°，左下偏下
-    const ux = Math.cos(ang);
-    const uy = Math.sin(ang);
+    /*
+     * ── 轴线方向：平行于顶面与右侧面的棱 s→e = (A, -B) ──
+     * 但喷管要往**方舱外面**伸，所以取反方向 (-A, B) 归一化。
+     * 这个方向是"左下"，同时和那条棱平行——正是用户要的"贴在面上"。
+     */
+    const rr = Math.hypot(A, B);
+    const ux = -A / rr;
+    const uy = B / rr;
+
+    const nx = -uy; // 法线（垂直于轴线）
+    const ny = ux;
 
     /*
      * 钟形轮廓：从起点到口沿，半径按 t^1.9 增长。
@@ -1031,8 +1046,6 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
     const steps = 12;
     const left: Array<[number, number]> = [];
     const right: Array<[number, number]> = [];
-    const nx = -uy; // 法线（垂直于轴向）
-    const ny = ux;
     for (let i = 0; i <= steps; i++) {
       const k = i / steps;
       const r = rN + (rM - rN) * Math.pow(k, 1.9);
@@ -1072,7 +1085,7 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
     const mx = sx + ux * out;
     const my = sy + uy * out;
     // 口沿：椭圆的长轴垂直于轴向，所以 rotation = 轴向角 - 90°
-    const rot = ang - Math.PI / 2;
+    const rot = Math.atan2(uy, ux) - Math.PI / 2;
 
     // 口沿外缘（深色厚边）
     ctx.beginPath();
@@ -1104,9 +1117,12 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
 
   };
 
-  // 两枚喷管：挂在左侧面的上段与下段，都朝左下外侧伸出去
-  nozzle(0.3, 14.0, 1.9, 4.8);
-  nozzle(0.72, 12.2, 2.2, 5.4);
+  /*
+   * 两枚喷管：接触点沿顶面西棱（w→s）排开，一上一下。
+   * 轴线平行于顶面东棱（s→e），所以它们整整齐齐地贴着左侧面伸出去。
+   */
+  nozzle(0.22, 10.0, 1.8, 4.4);
+  nozzle(0.74, 10.0, 2.0, 4.9);
 
   // 顶部燃料管 + 阀门（机座顶上）
   seg(ctx, 0, -H - B, 0, -H - B - 4.0, m.steelMid, 1.8);
