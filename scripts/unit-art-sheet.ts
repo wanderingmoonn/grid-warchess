@@ -181,9 +181,16 @@ function renderCell(spec, scale, label) {
   return ctx;
 }
 
-function cellSvg(opts, scale) {
+/**
+ * 画一格，并**把这格在整张图里的偏移加进去**。
+ *
+ * 2026-12-03 踩过：这里原来只按格内位置平移（`CELL/2`），忘了加 `originX/originY`，
+ * 结果 16 格全画在同一个点上、全叠在一起。用户连着两轮说"图看不清，只能去实机看"，
+ * 我前两次都误判成 CSS 压缩问题——**其实是这里少了两个参数**。
+ */
+function cellSvg(opts, scale, originX, originY) {
   const ctx = new SvgCtx();
-  ctx.translate(CELL / 2, CELL * 0.70);
+  ctx.translate(originX + CELL / 2, originY + CELL * 0.70);
   ctx.scale(scale, scale);
   try {
     paintAngledUnit(ctx, opts);
@@ -241,7 +248,7 @@ cells.forEach((c, i) => {
       `<line x1="${cx}" y1="${cy - span / 2}" x2="${cx}" y2="${cy + span / 2}" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>`,
     );
   }
-  parts.push(cellSvg(c.opts, c.scale));
+  parts.push(cellSvg(c.opts, c.scale, x, y));
   // 标签底板，压在地面色上也要能读
   parts.push(`<rect x="${x + 6}" y="${y + CELL - 26}" width="${CELL - 12}" height="20" rx="4" fill="rgba(20,22,20,0.62)"/>`);
   parts.push(

@@ -89,7 +89,7 @@ export const SPACE_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
    * 两侧电池板伸到 ±19.8，但那是"竖着的薄片"，不吃格子；
    * 选中圈仍按一格给（11），不然会圈到隔壁模块上。
    */
-  'station-solar': { paint: paintStationSolar, ringRx: 13.0, ringRy: 5.4, barY: 5.0, hitTop: 18 },
+  'station-solar': { paint: paintStationSolar, ringRx: 13.4, ringRy: 5.2, barY: 4.6, hitTop: 20 },
 
   /* 维生仓 · 360 金 · 圆罐，顶到 -18（含风扇） */
   'station-life-support': { paint: paintStationLife, ringRx: 11.4, ringRy: 5.6, barY: 5.6, hitTop: 24 },
@@ -98,13 +98,13 @@ export const SPACE_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
   'station-thruster': { paint: paintStationThruster, ringRx: 11.8, ringRy: 6.2, barY: 6.8, hitTop: 20 },
 
   /* 遥感模块 · 380 金 · 大碟偏向东南，横向给宽一点 */
-  'station-remote': { paint: paintStationRemote, ringRx: 12.2, ringRy: 5.6, barY: 5.8, hitTop: 18 },
+  'station-remote': { paint: paintStationRemote, ringRx: 12.4, ringRy: 5.4, barY: 5.4, hitTop: 20 },
 
   /* 微重力研究室 · 450 金 · 顶面离心机 */
-  'station-lab-gravity': { paint: paintStationLabGravity, ringRx: 12.2, ringRy: 5.6, barY: 5.8, hitTop: 20 },
+  'station-lab-gravity': { paint: paintStationLabGravity, ringRx: 12.4, ringRy: 5.6, barY: 5.6, hitTop: 22 },
 
   /* 材料研究室 · 450 金 · 顶面试片 + 熔炉口 */
-  'station-lab-material': { paint: paintStationLabMaterial, ringRx: 12.2, ringRy: 5.6, barY: 5.8, hitTop: 20 },
+  'station-lab-material': { paint: paintStationLabMaterial, ringRx: 12.4, ringRy: 5.6, barY: 5.6, hitTop: 22 },
 
   /* 通讯模块 · 340 金 · 高桅杆到 -18.4，`hitTop` 给到 30 */
   'station-comm': { paint: paintStationComm, ringRx: 12.0, ringRy: 5.6, barY: 5.6, hitTop: 26 },
@@ -117,7 +117,7 @@ export const SPACE_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
    * **整座站的主体**，所以画得比普通舱格大一圈、高一截（lift 15 对 10）。
    * 顶端对接口 + 侧面一整条青色观察带，在一堆均匀白箱子里最扎眼。
    */
-  'station-core': { paint: paintStationCore, ringRx: 12.6, ringRy: 6.4, barY: 6.6, hitTop: 30 },
+  'station-core': { paint: paintStationCore, ringRx: 13.4, ringRy: 6.0, barY: 5.8, hitTop: 22 },
 
   /*
    * 攻击型机械臂 · 620 金 · 30 伤害 / 回合
