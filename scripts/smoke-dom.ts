@@ -9831,7 +9831,7 @@ check('补给教学：长枪兵顶住、两个弓手都能开火，放着不管�
   assert.equal(fight.fired.size, 2, '两个弓手都要开过火（拉扯的证据）');
 });
 
-check('教学第四关：阵容是两民兵一弩兵，近战硬拼会吃反击', () => {
+check('教学第四关：敌人是骠骑兵（高伤近战），近战硬拼会吃反击', () => {
   /*
    * 这一关的数值承诺（见 `tutorial-counter.ts`）：
    *   · 民兵打骑士会吃回一半伤害 —— 所以"先手"不代表"占便宜"；
@@ -9840,10 +9840,10 @@ check('教学第四关：阵容是两民兵一弩兵，近战硬拼会吃反击'
    */
   let s = createCounterTutorialMatch();
   assert.deepEqual(unitsOf(s, 'A').map((u) => u.type).sort(), ['crossbow', 'militia', 'militia']);
-  assert.deepEqual(unitsOf(s, 'B').map((u) => u.type), ['knight']);
+  assert.deepEqual(unitsOf(s, 'B').map((u) => u.type), ['hussar']);
 
   // 先让骑士走到民兵身边（它自己会压上来）
-  let knight = s.units.find((u) => u.type === 'knight')!;
+  let knight = s.units.find((u) => u.type === 'hussar')!;
   for (let round = 0; round < 4 && distBetweenUnits(s, knight, s.units.find((u) => u.type === 'militia')!) > 1; round++) {
     // 先交回合给对面，再让它按自己的脚本走一步（直接调敌方脚本会撞"不是它的回合"）
     const end = applyAction(s, { type: 'END_TURN' });
@@ -9854,19 +9854,21 @@ check('教学第四关：阵容是两民兵一弩兵，近战硬拼会吃反击'
       assert.ok(r.ok, '敌方脚本给出的动作要合法');
       s = r.state;
     }
-    knight = s.units.find((u) => u.type === 'knight')!;
+    knight = s.units.find((u) => u.type === 'hussar')!;
   }
 
-  const militia = unitsOf(s, 'A').find((u) => u.type === 'militia' && distBetweenUnits(s, knight, u) === 1)!;
-  assert.ok(militia, '骑士要能贴上一个民兵');
+  const adjacent = unitsOf(s, 'A').filter((u) => u.type === 'militia' && distBetweenUnits(s, knight, u) === 1);
+  assert.ok(adjacent.length, '骠骑兵要能贴上一个民兵');
+  const militia = adjacent.sort((a, b) => b.hp - a.hp)[0]!;
   const before = { militia: militia.hp, knight: knight.hp };
   const hit = applyAction(s, { type: 'ATTACK', unitId: militia.id, targetId: knight.id });
   assert.ok(hit.ok, '近战攻击应当是合法动作');
   const after = hit.state;
-  const militiaAfter = after.units.find((u) => u.id === militia.id)!;
   const knightAfter = after.units.find((u) => u.id === knight.id)!;
-  assert.ok(knightAfter.hp < before.knight, '骑士要掉血');
-  assert.ok(militiaAfter.hp < before.militia, '民兵要吃到反击伤害');
+  const militiaAfter = after.units.find((u) => u.id === militia.id);
+  assert.ok(knightAfter.hp < before.knight, '骠骑兵要掉血');
+  // 反击 13 点，2 甲吃掉 2 点：残血的民兵会直接被反死——"亏"就是这个意思
+  assert.ok(!militiaAfter || militiaAfter.hp < before.militia, '民兵要吃到反击伤害（甚至可能被反死）');
 
   // 弩兵远程打：自己不掉血
   let ranged = createCounterTutorialMatch();
@@ -9885,7 +9887,7 @@ check('教学第四关：阵容是两民兵一弩兵，近战硬拼会吃反击'
   }
   const bowNow = ranged.units.find((u) => u.id === bow.id)!;
   const bowTarget = attackableTargets(ranged, bowNow)[0];
-  assert.ok(bowTarget, '弩兵最终要够得着骑士');
+  assert.ok(bowTarget, '弩兵最终要够得着骠骑兵');
   const bowHp = bowNow.hp;
   const shot = applyAction(ranged, { type: 'ATTACK', unitId: bowNow.id, targetId: bowTarget.id });
   assert.ok(shot.ok);

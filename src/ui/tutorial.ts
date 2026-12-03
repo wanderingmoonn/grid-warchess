@@ -355,8 +355,8 @@ const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
   4: [
     {
       key: 'melee-never-into-knight',
-      met: () => !actionLog.some((a) => a.kind === 'ATTACK' && a.targetType === 'knight' && a.actorType !== 'crossbow'),
-      miss: '你让近战单位去打骑士了：它每挨一下都还手一半伤害，那一刀是亏的。',
+      met: () => !actionLog.some((a) => a.kind === 'ATTACK' && a.targetType === 'hussar' && a.actorType !== 'crossbow'),
+      miss: '你让近战单位去打骠骑兵了：它每挨一下都还手一半伤害，那一刀是亏的。',
     },
     {
       key: 'crossbow-unharmed',
@@ -365,7 +365,7 @@ const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
         if (!bow) return false;
         return bow.hp >= (s.unitTypes['crossbow']?.maxHp ?? Number.POSITIVE_INFINITY);
       },
-      miss: '弩兵挨打了。它该站在骑士够不着的地方——射程 3 打射程 1，这一关的全部差距就在这里。',
+      miss: '弩兵挨打了。它该站在骠骑兵够不着的地方——射程 3 打射程 1，这一关的全部差距就在这里。',
     },
   ],
 };
