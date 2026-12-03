@@ -827,46 +827,75 @@ export function paintMissileSilo(ctx: CanvasRenderingContext2D, pal: { mid: stri
 /**
  * 太阳能舱（`station-solar` · 240 金 · +12 电）。
  *
- * ── 2026-12-03 第 3 期返工（用户："可以直接画成太阳能板，不需要中间的方舱"）──
+ * ── 2026-12-03 返工两次，最后一次是用户定的形状 ──
  *
- * 上一版是"方箱子 + 两侧各一片板"，箱子占了画面中心一大块，
- * 反而把"我在发电"这个最该被认出来的特征挤到边上了。
+ * 第一版：方箱子 + 两侧各一片小板 → 箱子抢视线，"在发电"看不出来。
+ * 第二版：细桅杆 + 两片板 → 立起来的，用户觉得不对。
+ * **最终版（用户原话："就改成铺地上的一整块大电池板吧"）**：
+ * 整格就是**一块平铺在甲板上的大电池板**，不立起来、不做方舱。
  *
- * 现在改成**整格就是一组太阳能板**：
- * - 中间只留一根**细的转轴桅杆**（不是箱子），从甲板上立起来；
- * - 两片大片电池板左右对称展开，占满整格宽度；
- * - 板上画栅格 + 亮青受光边，一眼就是太阳能。
- *
- * 为什么不干脆连桅杆也不要：完全浮空的两片板会让人看不出它"站在甲板上"。
- * 一根细桅杆既交代了位置，又不抢板子的视线。
+ * 画法要点：
+ * - 板子铺成菱形（跟着甲板的等轴测走），占满一格；
+ * - 板面上切 4×3 的电池片格子，格线用淡青——一格格的小方块就是太阳能板的通用形状语言；
+ * - 板子四周留一圈**深色边框**（真实太阳能板的铝框），把它从甲板色里托出来；
+ * - 只加一样东西：板边一只小接线盒 + 一根短电缆，说明"电从这里送出去"。
  */
 export function paintStationSolar(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
   const m = getSpaceMat(opts.dim);
 
-  shadow(ctx, 1.0, 2.2, 11.0, 4.2);
+  // 铺在甲板上的薄板：菱形，占满一格（半宽 16.4、半深 9.4 —— 一格是 38×19 的菱形）
+  const a = 16.4;
+  const b = 9.4;
+  // 板子有一点点厚度（很薄，2 像素），不然像贴在甲板上的一张纸
+  const th = 2.4;
 
-  // 底座：一小块贴地的方形基座（交代"这一格有东西"，但不做成立体箱）
-  poly(ctx, [[0, -5.0], [7.4, -1.6], [0, 1.8], [-7.4, -1.6]], m.hullMid, m.edge, 0.6);
-  poly(ctx, [[0, -5.0], [3.6, -3.3], [0, -1.6], [-3.6, -3.3]], m.hullLit);
+  // 侧面厚度（薄薄一条，只给东南两边——受光在西边，看不到西侧壁）
+  poly(ctx, [[-a, 0], [0, b], [0, b + th], [-a, th]], m.panelMid, m.edge, 0.6);
+  poly(ctx, [[a, 0], [0, b], [0, b + th], [a, th]], m.panelDark, m.edge, 0.6);
 
-  // 转轴桅杆（细，从基座中心往上）
-  const hubY = -13.2;
-  seg(ctx, 0, -3.4, 0, hubY, m.steelMid, 1.6);
-  seg(ctx, 0, -3.4, 0, hubY, m.steelLit, 0.5);
+  // 深色铝边框（比板面大一圈，把板托出来）
+  poly(ctx, [[0, -b], [a, 0], [0, b], [-a, 0]], m.steelMid, m.edge, 0.7);
+  // 板面（真实太阳能板的深蓝近黑）
+  const ia = a - 1.6;
+  const ib = b - 1.5;
+  poly(ctx, [[0, -ib], [ia, 0], [0, ib], [-ia, 0]], m.panelDark, m.edge, 0.5);
 
-  // 两片电池板，左右对称、各占半格宽
-  paintSolarWing(ctx, m, { x: 0, y: hubY, dir: 'right', len: 17.0, width: 9.4, cells: 4, mast: false });
-  paintSolarWing(ctx, m, { x: 0, y: hubY, dir: 'left', len: 17.0, width: 9.4, cells: 4, mast: false });
+  // 电池片格线：沿两个斜向各切三刀，切出 4×3 的小片
+  // 方向一：从西北边到东南边（三条平行线）
+  for (let i = 1; i <= 3; i++) {
+    const t = i / 4;
+    // 左上边（-ia,0 → 0,-ib）上的点 → 右下边（0,ib → ia,0）上的点
+    const x0 = -ia + ia * t;
+    const y0 = -ib * t;
+    const x1 = ia * t;
+    const y1 = ib - ib * t;
+    seg(ctx, x0, y0, x1, y1, m.panelMid, 0.55);
+  }
+  // 方向二：从东北边到西南边（两条平行线，做出 3 列）
+  for (let i = 1; i <= 2; i++) {
+    const t = i / 3;
+    const x0 = ia * (1 - t);
+    const y0 = -ib * (1 - t);
+    const x1 = -ia * (1 - t);
+    const y1 = ib * (1 - t);
+    seg(ctx, x0, y0, x1, y1, m.panelMid, 0.55);
+  }
 
-  // 中心的转轴头（连接两片板的铰链盘）
-  ring(ctx, 0, hubY, 2.4, 1.4, m.steelMid, m.edge, 0.5);
-  ring(ctx, 0, hubY - 0.3, 1.2, 0.7, m.amberMid);
+  // 受光的西北半边提亮（每片电池片上一条短高光，做出玻璃反光）
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 3; c++) {
+      const cx = -ia * 0.5 + ia * 0.34 * c + ia * 0.12;
+      const cy = -ib * 0.5 + ib * 0.3 * r + ib * 0.2;
+      seg(ctx, cx, cy, cx + 2.4, cy + 1.2, m.cyanGlow, 0.7);
+    }
+  }
 
-  // 朝向太阳的青光小标记（在桅杆中段的追踪器上）
-  ring(ctx, 0, -8.2, 1.4, 0.7, m.cyanGlow, m.edge, 0.4);
+  // 接线盒（板子东南角一只小方盒）+ 电缆
+  poly(ctx, [[ia * 0.66, ib * 0.22], [ia * 0.86, ib * 0.12], [ia * 0.86, ib * 0.02], [ia * 0.66, ib * 0.12]], m.steelMid, m.edge, 0.45);
+  seg(ctx, ia * 0.76, ib * 0.07, ia * 1.02, ib * 0.22, m.gunDark, 1.2);
 
-  // 阵营色标（基座一侧一小条）
-  poly(ctx, [[-6.6, -2.2], [-3.4, -3.8], [-3.4, -5.0], [-6.6, -3.4]], pal.mid);
+  // 阵营色标：西南边一小段铝框刷成阵营色
+  seg(ctx, -a * 0.92, b * 0.06, -a * 0.5, b * 0.42, pal.mid, 2.4);
 }
 
 /**
@@ -917,91 +946,159 @@ export function paintStationLife(ctx: CanvasRenderingContext2D, pal: { mid: stri
  *
  * 全站唯一"能看出方向"的模块——规则要求它必须造在核心舱**下半区**，
  * 所以画面上喷口一定要朝**下（东南）**，让人一眼知道"这个是往那边推的"。
- * 结构：方箱 + 底部两个喇叭喷口 + 顶部燃料管。
+ *
+ * ── 2026-12-03 返工（用户："推进器喷口不够突出，现在看着还是方壳子是主体"）──
+ *
+ * 上一版的问题：方壳占满一格、喷口缩在底下两个小喇叭口，
+ * 视线自然落在方壳上，读成"一个箱子"。
+ *
+ * 现在把主次反过来：
+ * 1. **方壳缩到上半格**（lift 只到 7.6，半深缩到 5.4），它退成"机座"；
+ * 2. **两个喷口放大**（半径 5.4，喇叭口张到 7.2），并且**往下伸到格外**，
+ *    占掉整格的下半部分——下面那一半画面全是喷口；
+ * 3. **加尾焰**（三层同心：外橘红、中橙黄、内亮白），
+ *    虽然模型是静止的，但一点短焰能立刻读出"这是喷口不是箱子"；
+ * 4. 喷口之间加一根横梁，把两台连成一组，看起来像"主推力组"。
  */
 export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
   const m = getSpaceMat(opts.dim);
-  paintHullBox(ctx, m, { lift: 10.4, roof: 'dark', halfW: 12.6, halfD: 7.2 });
 
-  // 阵营色带（推进器舱也得能一眼分敌我）
-  poly(ctx, [[-9.6, -6.6], [-9.6, -8.0], [0, -4.6], [0, -3.2]], pal.mid);
+  // 机座（缩小，只占上半格，退成配角）
+  paintHullBox(ctx, m, { lift: 7.6, roof: 'dark', halfW: 11.6, halfD: 5.4, ribs: false });
 
-  // 底部两个喇叭喷口（朝东南，说明推力方向）
-  for (const [nx, ny, sc] of [[-4.4, 0.6, 1], [4.4, 0.6, 1]] as const) {
-    const cx = nx * sc;
-    const cy = ny * sc;
-    poly(ctx, [[cx - 3.0, cy - 1.4], [cx + 3.0, cy - 1.4], [cx + 4.2, cy + 2.2], [cx - 4.2, cy + 2.2]], m.gunDark, m.edge, 0.55);
-    ring(ctx, cx, cy + 2.2, 4.2, 1.7, m.gunMid, m.edge, 0.45);
-    // 喷口内壁的暖色（静止状态：只有一点点）
-    ring(ctx, cx, cy + 2.2, 2.6, 1.0, 'rgba(255, 186, 96, 0.30)');
-  }
+  // 阵营色带（机座上一条）
+  poly(ctx, [[-11.6, -6.2], [-11.6, -7.6], [0, -4.4], [0, -3.0]], pal.mid);
 
-  // 顶部燃料管与阀门
-  seg(ctx, 0, -9.4, 0, -12.6, m.steelMid, 1.6);
-  ring(ctx, 0, -12.8, 2.0, 1.0, m.amberMid, m.edge, 0.4);
-  // 侧面一条黄环（警示"这里会点火"）
-  poly(ctx, [[-9.6, -4.0], [-9.6, -5.4], [0, -2.0], [0, -0.6]], m.amberMid);
+  /* ── 主推力组：两个大喷口，往下伸 ── */
+  const nozzle = (cx: number) => {
+    const neckY = -7.6; // 喷口颈部（接机座底部）
+    const bellY = 6.8; // 喇叭口平面（伸出格子下沿）
+    const rNeck = 2.6;
+    const rBell = 7.2;
+
+    // 颈部（细的一段，先画，被喇叭压住）
+    poly(ctx, [[cx - rNeck, neckY], [cx + rNeck, neckY], [cx + rNeck, neckY + 3.0], [cx - rNeck, neckY + 3.0]], m.steelMid, m.edge, 0.55);
+
+    // 喇叭口主体：上窄下宽，用左右两半做受光/背光
+    poly(
+      ctx,
+      [[cx - rNeck, neckY + 3.0], [cx, neckY + 3.0], [cx, bellY], [cx - rBell, bellY]],
+      m.steelLit,
+      m.edge,
+      0.65,
+    );
+    poly(
+      ctx,
+      [[cx + rNeck, neckY + 3.0], [cx, neckY + 3.0], [cx, bellY], [cx + rBell, bellY]],
+      m.gunMid,
+      m.edge,
+      0.65,
+    );
+    // 喇叭口外缘一圈（加厚口）
+    ring(ctx, cx, bellY, rBell, rBell * 0.38, m.gunDark, m.edge, 0.6);
+    // 口内：三层尾焰（外橘红 → 中橙黄 → 内亮白），很短，表示"正在推力"
+    ring(ctx, cx, bellY, rBell * 0.82, rBell * 0.31, 'rgba(235, 107, 43, 0.55)');
+    ring(ctx, cx, bellY, rBell * 0.58, rBell * 0.22, 'rgba(255, 210, 98, 0.80)');
+    ring(ctx, cx, bellY, rBell * 0.30, rBell * 0.115, 'rgba(255, 252, 240, 0.92)');
+    // 口沿上的加强筋（六根，指向中心）
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      seg(
+        ctx,
+        cx + Math.cos(ang) * rBell * 0.86,
+        bellY + Math.sin(ang) * rBell * 0.33,
+        cx + Math.cos(ang) * rBell * 0.98,
+        bellY + Math.sin(ang) * rBell * 0.375,
+        m.steelMid,
+        0.8,
+      );
+    }
+  };
+
+  nozzle(-6.0);
+  nozzle(6.0);
+
+  // 两喷口之间的连接横梁（把它们连成"一组主推力"）
+  poly(ctx, [[-6.0, -0.4], [6.0, -0.4], [6.0, 1.0], [-6.0, 1.0]], m.gunMid, m.edge, 0.5);
+
+  // 顶部燃料管 + 阀门（机座顶上）
+  seg(ctx, 0, -7.6 - 5.4, 0, -16.2, m.steelMid, 1.8);
+  ring(ctx, 0, -16.4, 2.2, 1.1, m.amberMid, m.edge, 0.45);
 }
 
 /**
  * 遥感模块（`station-remote` · 380 金 · 规则说它暂时不提供加成）。
  *
- * ── 2026-12-03 第 3 期返工（用户："遥感模块和通讯模块很难区分"）──
+ * ── 2026-12-03 返工两次 ──
  *
- * 上一版和通讯模块**撞车**了：两个都是"方箱 + 桅杆 + 一只碟"，
- * 只有碟的角度不同，缩到一格大小时完全分不出来。
+ * 第一版和通讯模块**撞车**：都是"方箱 + 桅杆 + 一只碟"，只有角度不同，缩到一格分不出来。
+ * 第二版改成"朝下看"（横躺筒 + 往下打光锥）→ 用户："**往下看还是比较难做，
+ * 现在看着像看旁边**"。斜视图里"朝下"本来就没有视觉参照物，确实读不出来。
  *
- * 现在把两者的**语义分开**，靠"朝哪看"区分：
- * - **通讯**（`station-comm`）= **往外发**：立在箱顶的高桅杆 + 朝上的小碟 + 信号弧。
- * - **遥感**（本函数）= **往下看**：箱体上方一具**平铺的大相机筒**，
- *   朝下的镜头正对着脚下的星球；再配一条从镜头往下打的光锥（画成半透明梯形）。
+ * **最终版（用户定的）**：**一具斜向上抬起的相机筒**。
+ * 斜向上在斜视角里最清楚——筒口朝天、筒身明显往上翘，
+ * 和"通讯那个直立的细桅杆 + 小碟"从**粗细、角度、长度**三方面都不一样。
  *
- * 关键改动：**遥感不再有桅杆和立起来的碟**。它的识别符号是"横躺的镜头"，
- * 一看就是"在往下拍"，和"往上发信号"的通讯不会混。
+ * 结构：方箱基座 → 一只可俯仰的支架 → 一根**粗而长**的相机筒，朝左上斜上抬约 40° →
+ * 筒口一圈亮边 + 青色镜片，筒身两道加强环，尾部散热鳍。
  */
 export function paintStationRemote(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
   const m = getSpaceMat(opts.dim);
-  paintHullBox(ctx, m, { lift: 8.2, roof: 'white', halfW: 13.0, halfD: 7.4 });
+  paintHullBox(ctx, m, { lift: 7.6, roof: 'white', halfW: 13.0, halfD: 7.4 });
+
+  // 可俯仰的支架（从箱顶伸出一段，相机筒架在它顶端）
+  const pivX = 1.0;
+  const pivY = -12.2;
+  seg(ctx, pivX - 1.6, -7.6, pivX, pivY, m.steelMid, 2.2);
+  seg(ctx, pivX + 1.6, -7.6, pivX, pivY, m.steelMid, 2.2);
+  // 俯仰关节
+  ring(ctx, pivX, pivY, 2.8, 1.6, m.steelMid, m.edge, 0.55);
+  ring(ctx, pivX, pivY - 0.3, 1.4, 0.8, m.amberMid);
 
   /*
-   * 主结构：一具**横躺的圆筒相机**，架在箱顶两根短支架上。
-   * 筒轴指向右下（东南），镜头口在右下端——那是"朝着脚下星球"的方向。
+   * 相机筒：从关节往**左上方**伸出，明显上抬。
+   * 用一根粗线 + 一条高光表现圆柱，口径比筒身大一圈做出镜筒的喇叭口。
    */
-  const c0: [number, number] = [-6.4, -13.0]; // 筒尾
-  const c1: [number, number] = [7.6, -9.0]; // 筒口
-  const r = 3.4; // 筒半径
+  const ang = -Math.PI * 0.60; // 约 108°，指向左上偏上
+  const ux = Math.cos(ang);
+  const uy = Math.sin(ang);
+  const R = 3.6;
+  const tailX = pivX;
+  const tailY = pivY;
+  const headX = pivX + ux * 10.6;
+  const headY = pivY + uy * 10.6;
 
-  // 两根支架（从箱顶撑起相机）
-  seg(ctx, -5.0, -8.2, -5.0, -12.2, m.steelMid, 1.2);
-  seg(ctx, 4.4, -8.2, 4.4, -11.0, m.steelMid, 1.2);
+  // 筒身
+  seg(ctx, tailX, tailY, headX, headY, m.gunMid, R * 2);
+  // 上缘高光（受光在西/北，所以上侧亮）
+  seg(ctx, tailX + R * 0.5 * uy, tailY - R * 0.5 * ux, headX + R * 0.5 * uy, headY - R * 0.5 * ux, m.steelLit, 1.8);
+  // 下缘暗线
+  seg(ctx, tailX - R * 0.7 * uy, tailY + R * 0.7 * ux, headX - R * 0.7 * uy, headY + R * 0.7 * ux, m.panelDark, 1.2);
 
-  // 筒身：一条粗线 + 上下两条高光，做出圆柱
-  seg(ctx, c0[0], c0[1], c1[0], c1[1], m.gunMid, r * 2);
-  seg(ctx, c0[0], c0[1] - r * 0.5, c1[0], c1[1] - r * 0.5, m.steelLit, 1.5);
-  // 筒身上的加强环（两道，机械感）
-  for (const t of [0.32, 0.66]) {
-    const px = c0[0] + (c1[0] - c0[0]) * t;
-    const py = c0[1] + (c1[1] - c0[1]) * t;
-    seg(ctx, px, py - r, px, py + r, m.panelDark, 1.4);
+  // 筒身两道加强环（沿筒轴等距）
+  for (const t of [0.3, 0.62]) {
+    const px = tailX + (headX - tailX) * t;
+    const py = tailY + (headY - tailY) * t;
+    seg(ctx, px + R * 0.95 * uy, py - R * 0.95 * ux, px - R * 0.95 * uy, py + R * 0.95 * ux, m.panelDark, 1.5);
   }
 
-  // 镜头口：筒口那一端画一圈亮边 + 中间青色镜片
-  ring(ctx, c1[0], c1[1], r * 0.9, r * 0.7, m.steelLit, m.edge, 0.6);
-  ring(ctx, c1[0], c1[1], r * 0.55, r * 0.42, m.cyanGlow, m.edge, 0.4);
-
-  /*
-   * 往下打的光锥：一条半透明的梯形，从镜头朝东南铺到箱体外沿。
-   * 这是"遥感"和"通讯"最不一样的一笔——通讯往上撒弧线，遥感往下投篮。
-   */
+  // 筒口：一圈亮边 + 中间青色镜片（画成椭圆，朝向筒轴）
+  ring(ctx, headX, headY, R * 1.16, R * 1.0, m.steelLit, m.edge, 0.65);
+  ring(ctx, headX, headY, R * 0.72, R * 0.6, m.cyanGlow, m.panelDark, 0.45);
+  // 遮光罩：筒口上沿一小片翘起的挡板（镜头语言，也帮"斜向上"读出来）
   poly(
     ctx,
-    [[c1[0], c1[1] - 1.6], [c1[0], c1[1] + 1.6], [c1[0] + 9.0, c1[1] + 8.4], [c1[0] + 6.2, c1[1] + 6.4]],
-    'rgba(108, 229, 252, 0.18)',
+    [[headX - R * 1.1, headY - R * 0.7], [headX + R * 1.1, headY + R * 0.1], [headX - R * 0.6, headY + R * 0.9], [headX - R * 1.4, headY - R * 0.1]],
+    m.gunDark,
+    m.edge,
+    0.5,
   );
 
-  // 尾部散热鳍（三片小矩形，说明相机在散热）
+  // 尾部散热鳍（三片，朝右下）
   for (let i = 0; i < 3; i++) {
-    seg(ctx, c0[0] - 1.2, c0[1] - 2.4 + i * 2.4, c0[0] - 3.4, c0[1] - 3.4 + i * 2.4, m.steelMid, 1.0);
+    const fx = tailX - ux * (2.0 + i * 1.6);
+    const fy = tailY - uy * (2.0 + i * 1.6);
+    seg(ctx, fx, fy - 2.2, fx - uy * 3.2, fy + ux * 3.2, m.steelMid, 1.0);
   }
 
   // 阵营色标（箱体侧面一条）
@@ -1140,127 +1237,110 @@ export function paintStationComm(ctx: CanvasRenderingContext2D, pal: { mid: stri
 /**
  * 空间站核心舱（`station-core` · 造价 0 · 只能由发射井送上轨道 · 1×1）。
  *
- * **它是整座站的主体**：既是"不动的工人"（能盖本站任意一块甲板），
- * 也是废墟接管时重生的那个东西。所以画法上必须有"中心感"。
+ * **整座站的主体**：它是不动的工人（能盖本站任意一块甲板），也是废墟接管时重生的那个。
  *
- * ── 2026-12-03 第 3 期返工（用户："核心舱看不出来是什么东西，玩家看了会懵"）──
+ * ── 2026-12-03 返工两次 ──
  *
- * 上一版画成了"一个更大的方箱子 + 顶端一圈环"——问题是方箱子这个形状
- * **在站上到处都是**（舱格全是方箱），大一点也还是"一个箱子"，
- * 玩家认不出"这是整座站的本体"。
+ * 第一版："更大的方箱子 + 顶上一圈环" → 用户："**看不出来是什么东西，玩家看了会懵**"。
+ * 第二版：改成"横躺的大圆筒 + 两端法兰" → 用户："**更加看不出来了**"。
+ *   反思：站上其它 15 个模块全是"立在甲板上的方壳子"，
+ *   突然来一根横躺的筒，在一堆竖着的方壳里反而是最不协调的那个。
  *
- * 现在换成**真实空间站核心舱的样子**：一根横躺的**大圆筒**，
- * 两端各有一圈对接口法兰，筒身开一排方形舷窗，
- * 筒顶再立一根短桅杆挂信标。这是"核心舱"在所有人脑子里的既有形象，
- * 不用解释就知道它是什么。
+ * **最终版（用户定的思路）**："方壳子还是可以留着……整体上和舱口的设计一样
+ * （因为它们有重复的功能），然后再加一些机械臂元素表示能建造，加一个小相机筒表示能看。"
  *
- * 和旁边舱格的区分靠三点（都不靠"画大一点"）：
- * 1. **形状不同**：别人是方箱，它是圆筒——轮廓就不一样；
- * 2. **横躺**：别人的设备都往上长，它是平的、横向铺开，占满一格宽；
- * 3. **两端法兰**：舱段要接到它身上，这个"接口"是它的身份标志。
+ * 所以这一版就是**舱口 + 三件事**：
+ * 1. **和舱口同一套躯体**：立体方壳 + 顶上一个隆起的贯通圆筒对接口
+ *    （两者确实都有"接送人和货"的功能，长得像是对的）；
+ * 2. **两条小机械臂**（能建造 → 它就是那个"不动的工人"）；
+ * 3. **一只小相机筒**（能"看" → 轨道观测技能）。
+ *
+ * 和舱口的区分靠：**舱口只有那个筒；核心舱是"筒 + 两侧各伸一条臂 + 一只镜头"**，
+ * 零件数明显更多、更"忙"——这正是"本体 vs 单一功能模块"的差别。
  */
 export function paintStationCore(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
   const m = getSpaceMat(opts.dim);
 
-  shadow(ctx, 1.0, 3.0, 15.0, 5.2);
+  // 躯体：和舱口同款方壳（比普通舱格略大一圈，因为它要"镇场"）
+  paintHullBox(ctx, m, { lift: 9.4, roof: 'white', halfW: 13.4, halfD: 7.6 });
+
+  /* ── 1. 顶端贯通圆筒对接口（和舱口同一套画法）── */
+  const hx = 0.8;
+  const hy = -10.8;
+  poly(ctx, [[hx - 5.6, hy], [hx + 5.6, hy], [hx + 5.6, hy - 4.4], [hx - 5.6, hy - 4.4]], m.hullMid, m.edge, 0.55);
+  ring(ctx, hx, hy, 5.6, 2.8, m.hullShade, m.edge, 0.55);
+  ring(ctx, hx, hy - 4.4, 5.6, 2.8, m.hullLit, m.edge, 0.6);
+  // 筒口：一半黑（通里面）、一半内壁受光
+  ctx.beginPath();
+  ctx.ellipse(hx, hy - 4.4, 3.9, 1.95, 0, Math.PI, Math.PI * 2);
+  ctx.fillStyle = m.panelDark;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(hx, hy - 4.4, 3.9, 1.95, 0, 0, Math.PI);
+  ctx.fillStyle = m.hullMid;
+  ctx.fill();
+  // 口边的黄黑警示圈
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2;
+    seg(ctx, hx + Math.cos(ang) * 4.7, hy - 4.4 + Math.sin(ang) * 2.4, hx + Math.cos(ang) * 5.4, hy - 4.4 + Math.sin(ang) * 2.75, m.amberMid, 1.0);
+  }
 
   /*
-   * 主筒：横躺的圆柱，轴线从左上（西北）走到右下（东南）。
-   * 用"三色竖带 + 两个端面椭圆"画出圆柱体积：
-   *   顶面受光最亮 / 中间调 / 下缘背光最暗。
+   * ── 2. 两条小机械臂（"能建造"）──
+   * 一条往东南伸、一条往西南伸，各两节带关节，末端是小夹具。
+   * 现在全站只有 `station-cannon` 有机械臂，核心舱这两条画得**小一号、更细**，
+   * 表示"干活的手"而不是"攻击的剪"，不会和它混。
    */
-  const R = 6.4; // 筒半径
-  const ax0: [number, number] = [-13.4, -8.6]; // 西北端
-  const ax1: [number, number] = [13.4, -5.0]; // 东南端
-  const dx = ax1[0] - ax0[0];
-  const dy = ax1[1] - ax0[1];
-  const len = Math.hypot(dx, dy);
-  const ux = dx / len;
-  const uy = dy / len;
-  const nx = -uy; // 法线（指向右上）
-  const ny = ux;
-
-  // 筒身：沿轴铺一条粗带（先暗底、再中调、再受光）
-  const bandPts = (off: number, hw: number) => {
-    const ox = nx * off;
-    const oy = ny * off;
-    return [
-      [ax0[0] + ox + nx * hw, ax0[1] + oy + ny * hw],
-      [ax1[0] + ox + nx * hw, ax1[1] + oy + ny * hw],
-      [ax1[0] + ox - nx * hw, ax1[1] + oy - ny * hw],
-      [ax0[0] + ox - nx * hw, ax0[1] + oy - ny * hw],
-    ] as Array<[number, number]>;
+  const arm = (
+    sx: number, sy: number,
+    j1x: number, j1y: number,
+    j2x: number, j2y: number,
+    side: 1 | -1,
+  ) => {
+    // 第一节
+    seg(ctx, sx, sy, j1x, j1y, m.steelMid, 2.6);
+    seg(ctx, sx, sy - 0.5, j1x, j1y - 0.5, m.steelLit, 0.9);
+    // 关节
+    ring(ctx, j1x, j1y, 1.9, 1.1, m.steelMid, m.edge, 0.5);
+    ring(ctx, j1x, j1y - 0.25, 0.95, 0.55, m.amberMid);
+    // 第二节
+    seg(ctx, j1x, j1y, j2x, j2y, m.steelMid, 2.1);
+    seg(ctx, j1x, j1y - 0.4, j2x, j2y - 0.4, m.steelLit, 0.7);
+    // 末端小夹具（两片小钳口，张开的）
+    poly(ctx, [[j2x, j2y], [j2x + 3.4 * side, j2y - 2.0], [j2x + 4.0 * side, j2y - 0.8], [j2x + 0.8 * side, j2y + 1.2]], m.gunMid, m.edge, 0.5);
+    poly(ctx, [[j2x + 0.4 * side, j2y + 0.9], [j2x + 3.8 * side, j2y + 2.6], [j2x + 3.0 * side, j2y + 3.6], [j2x - 0.5 * side, j2y + 2.0]], m.gunDark, m.edge, 0.5);
   };
-
-  poly(ctx, bandPts(0, R), m.hullMid, m.edge, 0.7);
-  poly(ctx, bandPts(R * 0.34, R * 0.64), m.hullTop);
-  poly(ctx, bandPts(-R * 0.42, R * 0.56), m.hullShade);
-
-  // 筒身加强环（三道，把长筒分段）
-  for (const t of [0.28, 0.56, 0.84]) {
-    const px = ax0[0] + dx * t;
-    const py = ax0[1] + dy * t;
-    seg(ctx, px + nx * R, py + ny * R, px - nx * R, py - ny * R, m.panelDark, 1.3);
-  }
-
-  // 舷窗：沿筒身中线一排小方窗（青蓝色，代表里面有人的那部分）
-  for (let i = 0; i < 5; i++) {
-    const t = 0.16 + i * 0.17;
-    const px = ax0[0] + dx * t;
-    const py = ax0[1] + dy * t;
-    poly(
-      ctx,
-      [
-        [px + nx * R * 0.78 - 1.5, py + ny * R * 0.78 - 1.5],
-        [px + nx * R * 0.78 + 1.5, py + ny * R * 0.78 - 1.5],
-        [px + nx * R * 0.78 + 1.5, py + ny * R * 0.78 + 1.5],
-        [px + nx * R * 0.78 - 1.5, py + ny * R * 0.78 + 1.5],
-      ],
-      m.cyanGlow,
-      m.panelDark,
-      0.35,
-    );
-  }
+  // 右臂（往东南，短而收，别伸出格子）
+  arm(10.6, -7.2, 14.6, -9.6, 17.4, -8.0, 1);
+  // 左臂（往西南，对称但更短）
+  arm(-10.6, -7.2, -14.2, -9.4, -16.0, -7.2, -1);
 
   /*
-   * 两端的对接口法兰：椭圆 + 中间偏暗的口 + 一圈卡爪。
-   * 这是"核心舱"最强的身份符号——舱段就是往这些口上接的。
+   * ── 3. 一只小相机筒（"能看" → 轨道观测）──
+   * 架在方壳东南侧，斜朝上、筒口对着前方。比遥感模块那只**明显小一号**：
+   * 核心舱的相机只是"顺带有个眼睛"，遥感才是"专职的大镜头"。
    */
-  for (const [axs, dirSign] of [[ax0, -1], [ax1, 1]] as const) {
-    const cx = axs[0];
-    const cy = axs[1];
-    // 端面椭圆（沿筒法线压扁）
-    ring(ctx, cx, cy, R * 0.42, R * 0.98, m.hullLit, m.edge, 0.65);
-    ring(ctx, cx, cy, R * 0.26, R * 0.62, m.panelDark, m.edge, 0.5);
-    // 法兰上的卡爪（四个方向）
-    for (const [kx, ky] of [[0, -1], [0, 1], [1, 0], [-1, 0]] as const) {
-      seg(
-        ctx,
-        cx + kx * R * 0.34,
-        cy + ky * R * 0.8,
-        cx + kx * R * 0.46 + dirSign * 1.6,
-        cy + ky * R * 1.04,
-        m.amberMid,
-        1.2,
-      );
-    }
-  }
+  const pivX = 8.6;
+  const pivY = -6.4;
+  seg(ctx, pivX, -0.4, pivX, pivY, m.steelMid, 1.6);
+  ring(ctx, pivX, pivY, 2.0, 1.1, m.steelMid, m.edge, 0.5);
+  const cAng = -Math.PI * 0.66;
+  const cux = Math.cos(cAng);
+  const cuy = Math.sin(cAng);
+  const cLen = 6.4;
+  const cR = 1.9;
+  const cex = pivX + cux * cLen;
+  const cey = pivY + cuy * cLen;
+  seg(ctx, pivX, pivY, cex, cey, m.gunMid, cR * 2);
+  seg(ctx, pivX + cR * 0.5 * cuy, pivY - cR * 0.5 * cux, cex + cR * 0.5 * cuy, cey - cR * 0.5 * cux, m.steelLit, 1.0);
+  ring(ctx, cex, cey, cR * 1.2, cR * 1.0, m.steelLit, m.edge, 0.55);
+  ring(ctx, cex, cey, cR * 0.68, cR * 0.55, m.cyanGlow);
 
-  // 筒顶短桅杆 + 指挥信标
-  const mastX = 0;
-  const mastY = -8.6 + R * 0.9;
-  seg(ctx, mastX, mastY, mastX, mastY - 6.0, m.steelMid, 1.1);
-  ring(ctx, mastX, mastY - 6.4, 1.3, 0.7, m.cyanGlow, m.edge, 0.4);
+  // 方壳正面一条青色观察带（"里面的总控室"，也让整块不至于太素）
+  poly(ctx, [[-13.4, -3.6], [-13.4, -5.2], [0, -1.6], [0, 0]], m.cyanGlow);
 
-  // 阵营色带（筒身中段一圈，最宽也就这么一条，不要更多）
-  const bp = 0.46;
-  seg(
-    ctx,
-    ax0[0] + dx * bp + nx * R * 0.9, ax0[1] + dy * bp + ny * R * 0.9,
-    ax0[0] + dx * bp - nx * R * 0.9, ax0[1] + dy * bp - ny * R * 0.9,
-    pal.mid,
-    3.4,
-  );
+  // 阵营色标
+  poly(ctx, [[-13.4, -6.4], [-13.4, -7.8], [-4.0, -3.4], [-4.0, -2.0]], pal.mid);
 }
 
 /**
