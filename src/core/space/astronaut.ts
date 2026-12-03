@@ -13,11 +13,98 @@
  */
 
 import type { UnitTypeDef } from '../types.ts';
-import { registerHazardExempt } from '../hazard.ts';
-import { SPACE_HAZARD } from './space-hazard.ts';
+import { TURN_START } from '../ability-hooks.ts';
+import { boardIdOf } from '../board.ts';
+import { distBetweenUnits } from '../query.ts';
+
+import type { AbilityDef } from '../abilities.ts';
 
 export const ASTRONAUT_ID = 'astronaut';
 export const SPACE_ENGINEER_ID = 'space_engineer';
+
+/**
+ * 「宇航服」能力：免疫恶劣外空环境。
+ *
+ * 为什么放在这里而不是 `abilities.ts`：只有太空包用得到它。
+ * `test-rules` 里那条"能力各归各家"就是守这件事的。
+ *
+ * **效果在哪里读**：`hazard.ts` 的 `hazardFor` —— 它看的是能力名，
+ * 不是兵种 id。所以以后新加一个航天兵种，只要在 `abilities` 里写上
+ * `'spacesuit'` 就自动免疫，**不用改任何判定**。
+ */
+export const SPACESUIT_ABILITY: AbilityDef = {
+  id: 'spacesuit',
+  name: '宇航服',
+  summary: '免疫「恶劣外空环境」：在月球与空间站上，护甲不被除以 5、移动也不减半。',
+  group: 'support',
+};
+
+/**
+ * 「随军技师」能力：站在空间站舱段旁边（上下左右一格），那座舱才算有人管。
+ *
+ * **效果在哪里读**：`station.ts` 的 `isStaffed`。
+ * 无人值守的舱段完全不工作（不产金、不加甲、不放技能）——不是效率降低，
+ * 是彻底停摆。所以对空间站来说，这个能力就是"电力的另一半"。
+ */
+export const CREW_STATION_ABILITY: AbilityDef = {
+  id: 'crew-station',
+  name: '随军技师',
+  summary: '站在空间站舱段旁边（上下左右一格内），那座舱就算有人在管，才会产金、加甲、放技能。',
+  group: 'support',
+};
+
+/**
+ * 「舱段维修」能力：半径 2 内的**建筑**每回合自动回血。
+ *
+ * ── 三个刻意的取舍 ──────────────────────────────────────────────
+ *
+ * 1. **不治单位，只治建筑。** 它叫"维修"，治的是舱段和甲板。
+ *    连人一起治的话，一个工程师就成了治疗光环，和他"辅助"的定位不符。
+ *
+ * 2. **不看 `canBeHealed`。** 那套默认排除"机械单位"，而舱段正是机械——
+ *    照抄治疗光环的写法，会出现"一个都治不了"这种最难查的空转。
+ *    这里自己判：`hp > 0 && hp < maxHp` 就够了。
+ *
+ * 3. **只在本图内找目标。** 半径按图算（`distance` 在不同图返回无穷），
+ *    否则地球上的工程师会给月球的舱段回血。
+ */
+export const HULL_REPAIR_ABILITY: AbilityDef = {
+  id: 'hull-repair',
+  name: '舱段维修',
+  summary: '每回合开始时，半径 2 内的友方建筑各恢复 10% 生命上限。只修建筑，不治人。',
+  group: 'support',
+  hooks: {
+    onTurnStart: [
+      {
+        stage: TURN_START.aura,
+        apply: (c) => {
+          const self = c.self;
+          const board = boardIdOf(self);
+          let healed = 0;
+          for (const t of c.state.units) {
+            if (t.owner !== self.owner || t.id === self.id) continue;
+            if (boardIdOf(t) !== board) continue;
+            const def = c.state.unitTypes[t.type];
+            // 只修建筑（舱段都是 `category: 'building'`）
+            if (def?.category !== 'building') continue;
+            if (t.hp <= 0 || t.hp >= def.maxHp) continue;
+            // `distBetweenUnits` 在不同图之间返回无穷，所以不用再判一次图
+            if (distBetweenUnits(c.state, self, t) > REPAIR_RADIUS) continue;
+            t.hp = Math.min(def.maxHp, t.hp + Math.max(1, Math.ceil(def.maxHp * 0.1)));
+            healed += 1;
+          }
+          if (healed > 0) {
+            const name = c.state.unitTypes[self.type]?.name ?? '维修';
+            c.api.pushLog(c.state, c.owner, `${name} 修好了 ${healed} 座建筑`);
+          }
+        },
+      },
+    ],
+  },
+};
+
+/** 维修半径（格） */
+const REPAIR_RADIUS = 2;
 
 export const ASTRONAUT: UnitTypeDef = {
   id: ASTRONAUT_ID,
@@ -36,8 +123,14 @@ export const ASTRONAUT: UnitTypeDef = {
    * 不写 `campOnly`：军营的白名单是空的（=不设限），所以它会自动出现在
    * 兵营的产品线上，和民兵、建筑队一个路子，不用另外挂产兵点。
    */
-  /* 能值班：站在舱段旁边，那座舱才工作（判定见 `station.ts` 的 `isStaffed`） */
-  staffs: true,
+  /*
+   * 两条"身份"能力，不是数值：
+   *   · 宇航服：免疫恶劣外空环境（判在 `hazard.ts` 的 `hazardFor`）
+   *   · 随军技师：站舱段旁边，那座舱才工作（判在 `station.ts` 的 `isStaffed`）
+   *
+   * 写成能力而不是兵种字段，规则书会自动印出来，新兵种贴名字就能复用。
+   */
+  abilities: [SPACESUIT_ABILITY.id, CREW_STATION_ABILITY.id],
 };
 
 /**
@@ -64,15 +157,17 @@ export const SPACE_ENGINEER: UnitTypeDef = {
   maxHp: 36,
   range: 2,
   vision: 3,
-  /* 能值班：和航天员一样（判定见 `station.ts` 的 `isStaffed`） */
-  staffs: true,
+  /*
+   * 和航天员一样的"身份"（宇航服 + 随军技师），外加**舱段维修**：
+   * 半径 2 内建筑每回合回 10% 血。这是他比航天员贵的那部分价值。
+   */
+  abilities: [SPACESUIT_ABILITY.id, CREW_STATION_ABILITY.id, HULL_REPAIR_ABILITY.id],
 };
 
 /*
- * 豁免：只对「恶劣外空环境」这条生效——以后别的环境（辐射、毒雾）不该被宇航服一起免掉。
+ * 豁免不在这里注册。
  *
- * 这一类兵（航天员、工程师，以后还有突击队/空降师/空天军）都该免疫，
- * 所以按名单判，而不是按"是不是航天员"。
+ * 2026-12-03 起"免疫外空"由**能力** `spacesuit` 驱动（判在 `hazard.ts`），
+ * 所以这里只负责把能力贴到兵种身上。以前是按 id 名单注册，加一个航天兵种
+ * 就得改一次名单——现在不用了。
  */
-const HAZARD_IMMUNE = new Set([ASTRONAUT_ID, SPACE_ENGINEER_ID]);
-registerHazardExempt((_s, unit, h) => h.id === SPACE_HAZARD.id && HAZARD_IMMUNE.has(unit.type));

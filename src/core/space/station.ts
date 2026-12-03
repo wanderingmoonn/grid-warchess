@@ -168,6 +168,9 @@ export const DOCK_BASE_COST = 320;
  * "贴不贴得上"。8 邻域会让人以为斜角也算，而移动不能斜走。
  */
 export const CREW_REACH = 1;
+
+/** 「随军技师」能力：带它的人才能给舱段值班（见 `abilities.ts`） */
+const CREW_ABILITY = 'crew-station';
 /* 生产舱（每回合 +6 金、204 金造价 = 34 回合回本）2026-12-02 删掉了：
  * 地面经济单位一般 5~6 回合回本，它在太空里造钱既奇怪又亏模。
  * 空间站现在不再产金币，它换来的是"地面做不到的事"，不是现金流。 */
@@ -1491,9 +1494,9 @@ export function isStaffed(s: GameState, u: Unit): boolean {
   return (s.units ?? []).some(
     (v) =>
       v.owner === u.owner &&
-      // 谁能值班是**兵种字段**（`staffs`），不是写死的一个 id——
-      // 见 `types.ts` 里 `staffs` 的说明
-      s.unitTypes[v.type]?.staffs === true &&
+      // 谁能值班看**能力**（`crew-station` 随军技师），不看类型——
+      // 见 `abilities.ts` 里那条能力的说明
+      s.unitTypes[v.type]?.abilities?.includes(CREW_ABILITY) === true &&
       v.hp > 0 &&
       boardIdOf(v) === board &&
       Math.abs(v.x - u.x) + Math.abs(v.y - u.y) <= CREW_REACH,

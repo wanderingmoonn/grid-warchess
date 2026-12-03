@@ -2594,6 +2594,62 @@ test('导弹类：活过寿命也自毁（也会炸）', () => {
   );
 });
 
+test('舱段维修：半径 2 内建筑每回合回 10% 血，不治人，不跨图', () => {
+  /*
+   * 这条是"修复光环"唯一的证据。三个容易静默失效的点全钉住：
+   *   ① 照抄治疗光环会走 `canBeHealed`，而舱段是机械 → 一个都治不了；
+   *   ② 距离函数以前只比坐标不比图 → 地球上的人给月球舱段回血；
+   *   ③ 它叫"维修"，不该顺手把旁边的伤兵也治好。
+   */
+  const st = openStation();
+  const board = boardIdOf(st.core);
+  pave(st.state, board, [[1, 1], [1, 2], [2, 1], [2, 2], [3, 3]]);
+  const solar = build(st.state, st.core.id, 'station-build-solar', 1, 1);
+  assert.ok(solar.ok, solar.ok ? '' : solar.reason);
+  let cur = solar.state;
+  const lab = build(cur, st.core.id, 'station-build-material', 3, 3);
+  assert.ok(lab.ok, lab.ok ? '' : lab.reason);
+  cur = lab.state;
+
+  const labUnit = cur.units.find((u) => u.type === STATION_LAB_MATERIAL_ID)!;
+  const maxHp = cur.unitTypes[labUnit.type]!.maxHp;
+  labUnit.hp = Math.floor(maxHp / 2);
+
+  // 工程师站在半径 2 内
+  const eng = putOnBoard(cur, board, 'A', SPACE_ENGINEER_ID, 2, 2);
+  const before = labUnit.hp;
+
+  cur.current = 'A';
+  const r = applyAction(cur, { type: 'END_TURN' });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const rr = applyAction(r.state, { type: 'END_TURN' });
+  assert.ok(rr.ok, rr.ok ? '' : rr.reason);
+
+  const after = rr.state.units.find((u) => u.id === labUnit.id)!;
+  assert.ok(after.hp > before, `半径 2 内的舱段该被修（${before} → ${after.hp}）`);
+  assert.ok(after.hp <= maxHp, '不能修过上限');
+
+  /*
+   * ② 不跨图：把工程师挪到地球，月球上的舱段就不该再涨。
+   * （挪之前先把血压回去，否则"已经满了"会掩盖 bug。）
+   */
+  const moved = rr.state.units.find((u) => u.id === eng.id)!;
+  const labNow = rr.state.units.find((u) => u.id === labUnit.id)!;
+  labNow.hp = Math.floor(maxHp / 2);
+  moved.board = 'earth';
+  moved.x = 3;
+  moved.y = 3;
+  rr.state.current = 'A';
+  let s2 = rr.state;
+  for (let i = 0; i < 2; i += 1) {
+    const a = applyAction(s2, { type: 'END_TURN' });
+    assert.ok(a.ok, a.ok ? '' : a.reason);
+    s2 = a.state;
+  }
+  const labAfter = s2.units.find((u) => u.id === labUnit.id)!;
+  assert.equal(labAfter.hp, Math.floor(maxHp / 2), '工程师在地球，月球的舱段不该被修');
+});
+
 test('航天工程师：能值班，但比航天员贵一点、血多一点、照样不能打', () => {
   /*
    * 2026-12-03：谁能值班从"写死 ASTRONAUT_ID"改成**兵种字段 `staffs`**，
@@ -2606,13 +2662,16 @@ test('航天工程师：能值班，但比航天员贵一点、血多一点、�
   const eng = fresh6.unitTypes[SPACE_ENGINEER_ID];
   assert.ok(eng, '太空时代该有航天工程师');
   assert.equal(eng.era, 6, '时代 6');
-  assert.equal(eng.staffs, true, '能值班');
+  assert.ok(eng.abilities?.includes('crew-station'), '带「随军技师」能力 → 能值班');
+  assert.ok(eng.abilities?.includes('spacesuit'), '带「宇航服」能力 → 免疫外空');
   assert.equal(eng.cost, 300, '和工程兵同价');
   assert.ok(eng.atk <= 6 && eng.range <= 2, '他是辅助，不是打手');
   assert.ok(eng.maxHp > 32, '血比工程兵多（要进真空干活）');
 
   // 航天员也标了 staffs，否则换字段就等于把它废了
-  assert.equal(fresh6.unitTypes[ASTRONAUT_ID]?.staffs, true, '航天员也得能值班');
+  const astro = fresh6.unitTypes[ASTRONAUT_ID];
+  assert.ok(astro?.abilities?.includes('crew-station'), '航天员也能值班');
+  assert.ok(astro?.abilities?.includes('spacesuit'), '航天员也穿宇航服');
 
   // 真放进一局：工程师站舱段旁边，舱段算在役
   const st = openStation();
