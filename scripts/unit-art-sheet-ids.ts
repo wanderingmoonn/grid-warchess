@@ -47,16 +47,29 @@ export interface Cell {
 }
 
 export const ANGLE_TEST_IDS: Cell[] = [
-  /* ── 第 4 期：五个宇航兵，一格大小（真实比例）── */
-  { label: '航天员 220金 血24', opts: makeOpts('astronaut', 'A'), scale: REAL, footprint: 1 },
-  { label: '航天工程师 300金 血36', opts: makeOpts('space_engineer', 'A'), scale: REAL, footprint: 1 },
-  { label: '太空突击队 380金 血52', opts: makeOpts('space_trooper', 'A'), scale: REAL, footprint: 1 },
-  { label: '轨道空降师 480金 血140', opts: makeOpts('orbital_trooper', 'A'), scale: REAL, footprint: 1 },
-  { label: '轨道空天军 760金 血340', opts: makeOpts('orbital_guard', 'A'), scale: REAL, footprint: 1 },
-  /* ── 放大 2 倍：看细节和级别的递进 ── */
-  { label: '放大：航天员', opts: makeOpts('astronaut', 'A'), scale: REAL * 2.0, footprint: 1 },
-  { label: '放大：工程师', opts: makeOpts('space_engineer', 'A'), scale: REAL * 2.0, footprint: 1 },
-  { label: '放大：突击队', opts: makeOpts('space_trooper', 'A'), scale: REAL * 2.0, footprint: 1 },
-  { label: '放大：空降师', opts: makeOpts('orbital_trooper', 'A'), scale: REAL * 1.85, footprint: 1 },
-  { label: '放大：空天军', opts: makeOpts('orbital_guard', 'A'), scale: REAL * 1.6, footprint: 1 },
+  /* ── 第 5 期：月球七件 ── */
+  { label: '月球定居点 2×2', opts: { ...makeOpts('moon_settlement', 'A'), footprint: 2 }, scale: REAL, footprint: 2 },
+  { label: '氦-3 采集站', opts: makeOpts('moon_helium3', 'A'), scale: REAL, footprint: 1 },
+  { label: '钛采矿站', opts: makeOpts('moon_titanium', 'A'), scale: REAL, footprint: 1 },
+  { label: '纪念碑', opts: makeOpts('moon_monument', 'A'), scale: REAL, footprint: 1 },
+  { label: '质量投射器', opts: makeOpts('moon_mass_driver', 'A'), scale: REAL, footprint: 1 },
+  { label: '接驳站 2×2', opts: { ...makeOpts('landing-pad', 'A'), footprint: 2 }, scale: REAL, footprint: 2 },
+  { label: '货箱', opts: makeOpts('cargo-pod', 'A'), scale: REAL, footprint: 1 },
+  /* ── 第 5 期：四种导弹 ── */
+  { label: '集束导弹 射3', opts: makeOpts('missile-cluster', 'A'), scale: REAL, footprint: 1 },
+  { label: '巡航导弹 射7', opts: makeOpts('missile-cruise', 'A'), scale: REAL, footprint: 1 },
+  { label: '弹道导弹 射2', opts: makeOpts('missile-ballistic', 'A'), scale: REAL, footprint: 1 },
+  { label: '拦截弹 射10', opts: makeOpts('missile-intercept', 'A'), scale: REAL, footprint: 1 },
+  /* ── 放大看细节 ── */
+  { label: '放大 定居点', opts: { ...makeOpts('moon_settlement', 'A'), footprint: 2 }, scale: REAL * 1.4, footprint: 2 },
+  { label: '放大 氦-3', opts: makeOpts('moon_helium3', 'A'), scale: REAL * 2.0, footprint: 1 },
+  { label: '放大 钛矿', opts: makeOpts('moon_titanium', 'A'), scale: REAL * 2.0, footprint: 1 },
+  { label: '放大 纪念碑', opts: makeOpts('moon_monument', 'A'), scale: REAL * 1.8, footprint: 1 },
+  { label: '放大 质量投射器', opts: makeOpts('moon_mass_driver', 'A'), scale: REAL * 1.7, footprint: 1 },
+  { label: '放大 接驳站', opts: { ...makeOpts('landing-pad', 'A'), footprint: 2 }, scale: REAL * 1.4, footprint: 2 },
+  { label: '放大 货箱', opts: makeOpts('cargo-pod', 'A'), scale: REAL * 2.0, footprint: 1 },
+  { label: '放大 集束', opts: makeOpts('missile-cluster', 'A'), scale: REAL * 2.0, footprint: 1 },
+  { label: '放大 巡航', opts: makeOpts('missile-cruise', 'A'), scale: REAL * 1.9, footprint: 1 },
+  { label: '放大 弹道', opts: makeOpts('missile-ballistic', 'A'), scale: REAL * 1.8, footprint: 1 },
+  { label: '放大 拦截', opts: makeOpts('missile-intercept', 'A'), scale: REAL * 1.9, footprint: 1 },
 ];

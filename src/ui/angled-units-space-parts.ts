@@ -1903,3 +1903,557 @@ export function paintOrbitalGuard(ctx: CanvasRenderingContext2D, pal: { mid: str
   const m = getSpaceMat(opts.dim);
   paintSuit(ctx, pal, m, opts.dim, { h: 1.32, helm: 'visor', pack: 'big', plates: true, weapon: 'launcher', goldTrim: true });
 }
+
+/* =========================================================================
+   十三、第 5 期：月球七件 + 四种导弹
+   ========================================================================= */
+
+/**
+ * 月面建筑的地基：一层**月壤色**的浅台基。
+ *
+ * 为什么月球的建筑要单独一个地基：
+ * 它们**只能盖在月壤上**（`buildOn` 或规则限制），而月壤本身是浅灰褐色
+ * （`paintRegolithArt`）。如果直接画白色或军绿的建筑，会和地面的浅灰糊在一起。
+ * 所以先铺一层比月壤深一点的台基，把建筑托出来——这是"月球系列"的统一语言。
+ *
+ * @param footprint 占地边长（1 或 2），决定台基大小
+ */
+function paintLunarPad(ctx: CanvasRenderingContext2D, m: SpaceMat, footprint: 1 | 2): void {
+  const k = footprint / 2 + 0.5;
+  const a = 14.6 * k;
+  const b = 7.4 * k;
+  const th = 2.0 * k;
+
+  shadow(ctx, 1.2 * k, 2.6 * k, 15.4 * k, 4.6 * k);
+  // 台基侧面
+  poly(ctx, [[-a, 0], [0, b], [0, b + th], [-a, th]], m.regolithShade, m.edge, 0.6);
+  poly(ctx, [[a, 0], [0, b], [0, b + th], [a, th]], m.regolithShade, m.edge, 0.6);
+  // 台基顶面（比月壤亮一档，把建筑从地面上分离出来）
+  poly(ctx, [[0, -b], [a, 0], [0, b], [-a, 0]], m.regolithLit, m.edge, 0.65);
+  // 顶面里圈（再亮一档，做出"平台"的层次）
+  poly(ctx, [[0, -b * 0.78], [a * 0.78, 0], [0, b * 0.78], [-a * 0.78, 0]], m.regolithMid);
+}
+
+/**
+ * 月球定居点（`moon_settlement` · 380 金 · **2×2** · 血 160 · 甲 12）。
+ *
+ * 规则说它"落成之后就是**一座真正的城**——能产兵、能升级，但不产金"。
+ * 所以画法上要有"城的雏形"：几个圆柱舱段围成一圈，中间一个连接枢纽，
+ * 再罩一层半圆的穹顶骨架——这是所有人对"月球基地"的既有印象。
+ *
+ * 为什么不做成房子：月球上没有空气，房子和穹顶是两回事。
+ * 圆筒舱 + 穹顶才能读出"这里是要维持气压的"。
+ */
+export function paintMoonSettlement(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintLunarPad(ctx, m, 2);
+
+  // 中央连接枢纽
+  ring(ctx, 0, -4.4, 7.0, 3.4, m.hullMid, m.edge, 0.6);
+  ring(ctx, 0, -6.4, 7.0, 3.4, m.hullLit, m.edge, 0.6);
+  ring(ctx, 0, -6.4, 4.0, 1.9, m.hullMid);
+
+  // 四个圆柱舱段，围成一圈（先画远端两个，近端两个后画）
+  const pods: Array<readonly [number, number, number]> = [
+    [-11.0, -12.0, 1], // 西北
+    [11.0, -12.4, 0.95], // 东北
+    [-9.6, -1.0, 0.9], // 西南
+    [10.2, -1.8, 0.92], // 东南
+  ];
+  for (const [px, py, sc] of pods) {
+    const rr = 4.6 * sc;
+    const hh = 8.6 * sc;
+    // 筒身
+    poly(ctx, [[px - rr, py], [px, py + rr * 0.5], [px, py + rr * 0.5 - hh], [px - rr, py - hh]], m.hullMid, m.edge, 0.6);
+    poly(ctx, [[px + rr, py], [px, py + rr * 0.5], [px, py + rr * 0.5 - hh], [px + rr, py - hh]], m.hullShade, m.edge, 0.6);
+    // 顶盖
+    ring(ctx, px, py + rr * 0.5 - hh, rr, rr * 0.5, m.hullLit, m.edge, 0.55);
+    // 筒身上的舷窗（一点青光，说明里面有人）
+    ring(ctx, px - rr * 0.4, py - hh * 0.45, 1.3, 0.9, m.cyanGlow);
+  }
+
+  // 连接通道（枢纽到各舱段的管子）
+  for (const [px, py] of pods) {
+    seg(ctx, 0, -5.4, px, py - 3.0, m.hullMid, 2.0);
+  }
+
+  // 穹顶骨架：中央上方一圈半圆拱（只画骨架，不画实心，免得挡住舱段）
+  ctx.beginPath();
+  ctx.ellipse(0, -6.4, 8.4, 7.2, 0, Math.PI * 1.02, Math.PI * 1.98);
+  ctx.strokeStyle = m.steelMid;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  // 拱上的三道肋
+  for (const t of [0.3, 0.5, 0.7]) {
+    const ang = Math.PI * (1.02 + t * 0.96);
+    seg(ctx, 0, -6.4, Math.cos(ang) * 8.4, -6.4 + Math.sin(ang) * 7.2, m.steelMid, 0.9);
+  }
+
+  // 顶部信标 + 阵营旗
+  seg(ctx, 0, -13.6, 0, -17.4, m.steelMid, 1.1);
+  ring(ctx, 0, -17.8, 1.2, 0.7, m.cyanGlow);
+  poly(ctx, [[0.4, -17.4], [5.0, -16.2], [4.4, -14.8], [0.4, -15.8]], pal.mid, m.edge, 0.45);
+
+  // 台基上的阵营色带
+  poly(ctx, [[-14.0, 1.4], [-9.0, 3.9], [-8.0, 2.8], [-13.0, 0.3]], pal.shade);
+}
+
+/**
+ * 氦-3 采集站（`moon_helium3` · 380 金 · 1×1 · 血 90 · 每回合 +127 金）。
+ *
+ * 氦-3 是从**月壤里烤出来**的，所以画法核心是"开采 + 处理"：
+ * 一台斜插进地里的**采样钻**（管子从台基插向月壤）、
+ * 一只**储罐**、和一段**加热炉管**。
+ *
+ * 认别关键：**那根斜插的管子**。别的月球建筑都立在地上，只有它是"往地里插"的。
+ */
+export function paintMoonHelium3(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintLunarPad(ctx, m, 1);
+
+  // 斜插进地里的采样管（从台基东南角斜向左上）
+  seg(ctx, 9.0, 3.4, -2.0, -8.0, m.gunMid, 2.6);
+  seg(ctx, 9.0, 3.4, -2.0, -8.0, m.steelLit, 0.9);
+  // 管口的采样头（在台基外沿，正在"插下去"）
+  ring(ctx, 9.4, 3.8, 1.6, 0.9, m.amberMid, m.edge, 0.45);
+
+  // 储罐：一只立着的圆柱（氦-3 装在这里）
+  const tx = -4.4;
+  poly(ctx, [[tx - 4.2, -2.0], [tx, -0.2], [tx, -12.0], [tx - 4.2, -13.8]], m.hullMid, m.edge, 0.6);
+  poly(ctx, [[tx + 4.2, -2.0], [tx, -0.2], [tx, -12.0], [tx + 4.2, -13.8]], m.hullShade, m.edge, 0.6);
+  ring(ctx, tx, -12.0, 4.2, 2.0, m.hullLit, m.edge, 0.55);
+  // 罐身两道黄环 + 液位窗
+  for (const yy of [-5.4, -9.0]) {
+    poly(ctx, [[tx - 4.2, yy], [tx, yy + 2.0], [tx, yy + 1.0], [tx - 4.2, yy - 1.0]], m.amberMid);
+  }
+  ring(ctx, tx, -7.2, 1.2, 0.8, m.cyanGlow);
+
+  // 加热炉管（从采样管接到储罐）
+  seg(ctx, 3.0, -4.0, tx + 3.0, -6.0, m.steelMid, 1.6);
+
+  // 阵营色带
+  poly(ctx, [[-13.6, 1.2], [-9.4, 3.2], [-8.6, 2.2], [-12.8, 0.2]], pal.mid);
+}
+
+/**
+ * 钛采矿站（`moon_titanium` · 520 金 · 1×1 · **只能建在环形山** · 每回合 +175 金）。
+ *
+ * 规则把它钉在**环形山**上（钛在陨石坑里），所以画面上要读得出"我在挖坑"：
+ * 台基一角画一块**凹陷的坑口**（深色椭圆 + 一圈碎岩），
+ * 一台**挖掘机斗**正伸进坑里，旁边堆着矿石。
+ *
+ * 和氦-3 的区分：氦-3 是"插管 + 储罐"（提炼），钛矿是"挖坑 + 矿斗"（采掘）。
+ */
+export function paintMoonTitanium(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintLunarPad(ctx, m, 1);
+
+  // 坑口（深色椭圆，一圈碎岩）—— 这是"环形山"的暗示
+  ring(ctx, -6.6, 2.2, 6.2, 2.9, m.regolithShade, m.edge, 0.6);
+  ring(ctx, -6.6, 2.6, 4.8, 2.1, m.voidDark);
+  // 坑边碎岩
+  for (const [rx, ry] of [[-11.0, 0.4], [-2.6, 0.0], [-10.4, 4.2], [-2.0, 4.4]] as const) {
+    ring(ctx, rx, ry, 1.2, 0.6, m.regolithLit, m.edge, 0.35);
+  }
+
+  // 挖掘臂：从右侧机身斜伸到坑里，末端一只矿斗
+  const baseX = 6.4;
+  const baseY = -6.0;
+  seg(ctx, baseX, baseY, 0.4, 1.4, m.steelMid, 3.0);
+  seg(ctx, baseX, baseY - 0.7, 0.4, 0.7, m.steelLit, 1.2);
+  // 矿斗（张开的斗，对着坑）
+  poly(ctx, [[0.4, 1.4], [-3.6, 3.4], [-4.6, 1.2], [-0.6, -0.4]], m.gunMid, m.edge, 0.6);
+  // 斗里的矿石（暖褐色块，表示挖到了钛）
+  poly(ctx, [[-2.6, 2.2], [-1.4, 2.8], [-2.0, 1.6]], m.amberShade);
+
+  // 机身：一台方形选矿舱 + 传输带
+  poly(ctx, [[2.0, -4.0], [2.0, -12.4], [11.2, -7.6], [11.2, 0.8]], m.hullMid, m.edge, 0.6);
+  poly(ctx, [[2.0, -12.4], [6.0, -14.4], [11.2, -12.0], [11.2, -7.6]], m.hullLit, m.edge, 0.55);
+  // 传输带（斜纹）
+  for (let i = 0; i < 4; i++) {
+    const t = i / 4;
+    seg(ctx, 3.0 + t * 7.0, -3.4 + t * 3.0, 3.8 + t * 7.0, -5.0 + t * 3.0, m.panelDark, 0.7);
+  }
+  // 矿堆（机身旁边）
+  poly(ctx, [[7.6, 1.4], [11.8, 1.0], [11.4, -0.6], [8.2, -0.2]], m.amberShade, m.edge, 0.45);
+
+  // 阵营色带
+  poly(ctx, [[-13.6, 1.2], [-9.4, 3.2], [-8.6, 2.2], [-12.8, 0.2]], pal.mid);
+}
+
+/**
+ * 纪念碑（`moon_monument` · 400 金 · 1×1 · 每方 1 座 · **本方所有单位伤害 +10%**）。
+ *
+ * 它是"全军增益"，所以画法上唯一的要求是**肃穆、像纪念物**：
+ * 一根**高而窄的方尖碑** + 一块刻了名字的基座 + 顶上一点青光。
+ *
+ * 注意**不要画得太花**：它没有机械结构，就是一块石头。
+ * 在一堆机器里，那个"什么都不动的高东西"自然就跳出来了。
+ */
+export function paintMoonMonument(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintLunarPad(ctx, m, 1);
+
+  // 双层基座
+  poly(ctx, [[0, -4.6], [10.2, 0.6], [0, 5.8], [-10.2, 0.6]], m.regolithMid, m.edge, 0.6);
+  poly(ctx, [[0, -6.6], [7.4, -2.8], [0, 1.0], [-7.4, -2.8]], m.regolithLit, m.edge, 0.6);
+
+  // 方尖碑：一根向上收窄的高柱
+  poly(ctx, [[-2.6, -2.4], [2.6, -2.4], [1.5, -26.0], [-0.4, -26.6]], m.hullLit, m.edge, 0.7);
+  // 受光面（西北）
+  poly(ctx, [[-2.6, -2.4], [-0.2, -2.4], [0.2, -26.4], [-0.4, -26.6]], m.hullTop);
+  // 背光面（东南）
+  poly(ctx, [[1.6, -2.4], [2.6, -2.4], [1.5, -26.0], [0.6, -26.2]], m.hullShade);
+
+  // 碑面上的刻字（三道短横线，不写字，只表示"有铭文"）
+  for (let i = 0; i < 3; i++) {
+    const yy = -8.0 - i * 3.0;
+    seg(ctx, -1.0, yy, 1.0, yy, m.panelDark, 0.9);
+  }
+
+  // 碑顶的青光（"这地方在给全军加成"的唯一信号）
+  ring(ctx, 0.4, -26.8, 1.5, 0.8, m.cyanGlow, m.edge, 0.4);
+
+  // 基座上的阵营色带 + 一圈黄线
+  poly(ctx, [[-10.0, 0.8], [-6.0, 2.8], [-5.4, 2.0], [-9.4, 0.0]], pal.mid);
+  seg(ctx, -8.6, 1.2, 8.6, 1.2, m.amberMid, 0.8);
+}
+
+/**
+ * 质量投射器（`moon_mass_driver` · 900 金 · 1×1 · 攻 320 · 打地球）。
+ *
+ * 全家最贵的建筑之一，也是**唯一一座"打向另一张图"的武器**：
+ * 规则说它向地球任意一格投下一枚载荷，爆心按 320 结算、半径 3 溅射。
+ *
+ * 所以画法必须一眼看出"这是个巨型炮"，而且是**斜指天空**的：
+ * 一根又长又粗的**电磁加速导轨**（两条平行轨 + 中间的电枢），
+ * 用桁架撑成大约 45° 仰角，指向天顶。
+ * 导轨上画几道亮青的电弧，说明"这是电磁加速，不是火药"。
+ */
+export function paintMoonMassDriver(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintLunarPad(ctx, m, 1);
+
+  // 回转基座（这台炮能调整方位）
+  poly(ctx, [[0, -4.0], [9.4, 0.8], [0, 5.6], [-9.4, 0.8]], m.gunMid, m.edge, 0.65);
+  ring(ctx, 0, -4.0, 6.2, 3.2, m.steelMid, m.edge, 0.6);
+  ring(ctx, 0, -5.2, 4.4, 2.3, m.steelLit);
+
+  /*
+   * 加速导轨：从基座斜指**左上**（画面里"朝天"的方向）。
+   * 两条平行轨 + 中间的电枢（一条更亮的细线）。
+   */
+  const x0 = 0;
+  const y0 = -6.4;
+  const x1 = -8.2;
+  const y1 = -27.0;
+  const rx = 2.3; // 半轨距
+
+  // 桁架支撑（两侧各两根斜撑，让炮身站得住）
+  seg(ctx, -6.4, -0.6, -2.0, -12.0, m.steelMid, 1.4);
+  seg(ctx, 5.4, -0.2, -0.6, -12.6, m.steelMid, 1.4);
+  seg(ctx, -2.6, -14.0, -5.4, -20.0, m.steelMid, 1.1);
+
+  // 两条导轨（各是一根粗线 + 一条高光）
+  for (const off of [-rx, rx]) {
+    const ox = off * 0.82;
+    const oy = off * 0.57;
+    seg(ctx, x0 + ox, y0 + oy, x1 + ox, y1 + oy, m.edge, 3.6);
+    seg(ctx, x0 + ox, y0 + oy, x1 + ox, y1 + oy, m.steelMid, 2.4);
+    seg(ctx, x0 + ox - 0.4, y0 + oy - 0.4, x1 + ox - 0.4, y1 + oy - 0.4, m.steelLit, 0.7);
+  }
+  // 导轨之间的电枢（亮青，一段一段 = 正在加速的载荷）
+  for (let i = 0; i < 5; i++) {
+    const t = 0.28 + i * 0.15;
+    const ax = x0 + (x1 - x0) * t;
+    const ay = y0 + (y1 - y0) * t;
+    seg(ctx, ax - rx * 0.82, ay - rx * 0.57, ax + rx * 0.82, ay + rx * 0.57, i % 2 === 0 ? m.cyanGlow : m.steelLit, 1.1);
+  }
+  // 炮口（出口端张开，一圈亮环）
+  ring(ctx, x1, y1, 3.6, 2.0, m.gunDark, m.edge, 0.6);
+  ring(ctx, x1, y1, 2.2, 1.2, m.cyanGlow);
+
+  // 供电柜（导轨底部一台，青色散热格）
+  poly(ctx, [[4.2, 0.2], [4.2, -5.6], [9.0, -3.2], [9.0, 2.6]], m.gunDark, m.edge, 0.55);
+  for (let i = 0; i < 3; i++) {
+    seg(ctx, 5.0, -0.4 + i * 1.6, 8.2, 1.2 + i * 1.6, m.cyanGlow, 0.9);
+  }
+
+  // 阵营色带
+  poly(ctx, [[-13.6, 1.4], [-9.4, 3.4], [-8.6, 2.4], [-12.8, 0.4]], pal.mid);
+}
+
+/**
+ * 接驳站（`landing-pad` · 224 金 · **2×2** · 血 100 · 只改降落点）。
+ *
+ * 规则："不发电、不产金，唯一的作用是**改降落点**——
+ * 你这边的部队降落到这颗星球时，落在接驳站旁边那一圈空地上。"
+ *
+ * 所以画法就是一个**停机坪**：大片平整的台面 + 中央的 H 标线 +
+ * 四角的导航灯 + 一台小吊臂（帮忙搬货）。**不要画成建筑**——它是块地。
+ */
+export function paintLandingPad(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintLunarPad(ctx, m, 2);
+
+  // 停机坪的方形标线（四条边）
+  const a = 22.0;
+  const b = 11.2;
+  ctx.strokeStyle = 'rgba(240, 244, 246, 0.72)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(0, -b);
+  ctx.lineTo(a, 0);
+  ctx.lineTo(0, b);
+  ctx.lineTo(-a, 0);
+  ctx.closePath();
+  ctx.stroke();
+
+  // 中央 H 标线（两条竖线 + 一横）
+  seg(ctx, -4.0, -2.4, -4.0, 1.2, 'rgba(240, 244, 246, 0.9)', 2.2);
+  seg(ctx, 4.2, -2.6, 4.2, 1.0, 'rgba(240, 244, 246, 0.9)', 2.2);
+  seg(ctx, -4.0, -0.7, 4.2, -0.8, 'rgba(240, 244, 246, 0.9)', 2.0);
+
+  // 四角导航灯（黄，一闪一闪的那种，但这里是静态的暖黄点）
+  for (const [px, py] of [[0, -b + 1.2], [a - 1.6, 0], [0, b - 1.2], [-a + 1.6, 0]] as const) {
+    ring(ctx, px, py, 1.5, 0.8, m.amberLit, m.edge, 0.4);
+  }
+
+  // 东南角一台小吊臂（搬货用）
+  seg(ctx, 16.0, 3.0, 16.0, -8.0, m.steelMid, 1.8);
+  seg(ctx, 16.0, -7.8, 10.4, -10.4, m.steelMid, 1.3);
+  seg(ctx, 10.6, -10.4, 10.6, -6.6, m.steelLit, 0.8);
+  poly(ctx, [[9.6, -6.6], [11.6, -6.6], [11.2, -5.4], [10.0, -5.4]], m.amberMid, m.edge, 0.4);
+
+  // 阵营色带（在坪面上）
+  poly(ctx, [[-19.0, 2.2], [-13.0, 5.2], [-11.6, 3.8], [-17.6, 0.8]], pal.mid);
+}
+
+/**
+ * 货箱（`cargo-pod` · 造价 0 · 1×1 · 血 60）。
+ *
+ * 规则："空投之后落地的是一个货箱——它就是一个建筑：占一格、挡路、有血有甲。
+ * **人放完了箱子自己消失**。"
+ *
+ * 所以画法就是一个**箱子**，而且必须看起来"能装人"：
+ * 一个方正的运输箱 + 顶上的投放伞挂钩 + 侧面一个能打开的舱门缝。
+ * 加一条黄黑警示带，表明"这是临时落下来的东西"。
+ */
+export function paintCargoPod(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+
+  // 货箱是个立体的方箱（比舱段矮、比装甲窄，一眼是"临时物件"）
+  const a = 11.4;
+  const b = 6.4;
+  const h = 7.2;
+
+  shadow(ctx, 1.0, 2.2, a * 1.1, b * 0.9);
+
+  const n: [number, number] = [0, -b - h];
+  const e: [number, number] = [a, -h];
+  const s: [number, number] = [0, b - h];
+  const w: [number, number] = [-a, -h];
+  const eb: [number, number] = [a, 0];
+  const sb: [number, number] = [0, b];
+  const wb: [number, number] = [-a, 0];
+
+  // 左右侧面（军绿运输箱那种颜色，比舱段更"土"）
+  poly(ctx, [w, s, sb, wb], m.grnMid, m.edge, 0.6);
+  poly(ctx, [e, s, sb, eb], m.grnShade, m.edge, 0.6);
+  // 顶面
+  poly(ctx, [n, e, s, w], m.grnLit, m.edge, 0.65);
+  poly(ctx, [n, [0, -b * 0.3 - h], [-a * 0.55, -h + b * 0.12], w], m.grnTop);
+
+  // 侧面：舱门缝（一条竖线 + 一个把手，说明"能开人"）
+  seg(ctx, -a * 0.52, -h + b * 0.5, -a * 0.52, 0, m.panelDark, 0.9);
+  seg(ctx, -a * 0.48, -h + b * 0.62, -a * 0.36, -h + b * 0.72, m.steelLit, 1.2);
+
+  // 黄黑警示斜带（横过侧面，临时物件的语言）
+  for (let i = 0; i < 3; i++) {
+    seg(ctx, -a * 0.86 + i * 3.4, -h * 0.3 + b * 0.5, -a * 0.66 + i * 3.4, -h * 0.3 + b * 0.5 - 3.0, m.amberMid, 1.6);
+  }
+
+  // 顶部投放挂钩（空投伞具的残留）
+  ring(ctx, 0, -b - h, 2.0, 1.0, m.steelMid, m.edge, 0.5);
+  seg(ctx, 0, -b - h, 0, -b - h - 4.2, m.steelLit, 1.0);
+  ring(ctx, 0, -b - h - 4.6, 1.6, 0.9, m.steelMid, m.edge, 0.45);
+
+  // 阵营色带
+  poly(ctx, [[-a * 0.9, -h + b * 0.2], [-a * 0.4, -h + b * 0.5], [-a * 0.4, -h + b * 0.5 + 2.0], [-a * 0.9, -h + b * 0.2 + 2.0]], pal.mid);
+}
+
+/* =========================================================================
+   十四、四种导弹（组件 B：弹体主干换参数）
+   ========================================================================= */
+
+/**
+ * 导弹的通用外形。
+ *
+ * 四种导弹（`missile.ts`）的区别是**射程和打法**，画面上对应三件事：
+ *
+ * | 导弹 | 射程 | 外观 |
+ * |---|---|---|
+ * | 集束导弹 | 3 | 短粗弹体 + **侧挂一束小弹**（子母弹） |
+ * | 巡航导弹 | 7 | 细长弹体 + **一对长平翼** + 进气口（像飞机） |
+ * | 弹道导弹 | 2 | **最粗的蘑菇头锥** + 尾翼 + 助推段（像火箭） |
+ * | 拦截弹 | 10 | **最细最长** + 尖头锥 + **一圈小侧推**（追得准） |
+ */
+export interface MissileOpts {
+  /** 弹体长 */
+  len: number;
+  /** 弹体半径 */
+  r: number;
+  /** 头锥：尖 / 钝 / 蘑菇 */
+  nose: 'sharp' | 'blunt' | 'mushroom';
+  /** 尾翼数量（0 = 无尾翼） */
+  fins: 0 | 3 | 4;
+  /** 外形：无翼（火箭）/ 一对平翼（巡航） */
+  wings: 'none' | 'plane';
+  /** 侧挂助推 / 子母弹小束 */
+  strap: 'none' | 'boosters' | 'cluster';
+  /** 弹体主色 */
+  body: string;
+}
+
+export function paintMissile(
+  ctx: CanvasRenderingContext2D,
+  m: SpaceMat,
+  pal: { mid: string; lit: string; shade: string },
+  o: MissileOpts,
+): void {
+  const { len, r } = o;
+  // 弹体斜指右上（飞行方向），尾部燃一点点尾焰
+  const ang = -Math.PI * 0.28;
+  const ux = Math.cos(ang);
+  const uy = Math.sin(ang);
+  const nx = -uy;
+  const ny = ux;
+
+  // 头部中心（沿轴线末端）
+  const hx = ux * len * 0.5;
+  const hy = uy * len * 0.5;
+
+  shadow(ctx, 0.6, 2.2, 10.0, 3.6);
+
+  // 尾焰（三层，很短 —— 静止待发/飞行中）
+  ring(ctx, -hx * 1.12, -hy * 1.12, r * 1.5, r * 0.9, 'rgba(235, 107, 43, 0.45)');
+  ring(ctx, -hx * 1.08, -hy * 1.08, r * 1.0, r * 0.6, 'rgba(255, 210, 98, 0.72)');
+
+  // 弹体（三段明暗做圆柱）
+  const segPts = (off: number, hw: number): Array<[number, number]> => {
+    const bx = -ux * len * 0.42 + nx * off;
+    const by = -uy * len * 0.42 + ny * off;
+    const fx = ux * len * 0.34 + nx * off;
+    const fy = uy * len * 0.34 + ny * off;
+    return [
+      [bx + nx * hw, by + ny * hw],
+      [fx + nx * hw, fy + ny * hw],
+      [fx - nx * hw, fy - ny * hw],
+      [bx - nx * hw, by - ny * hw],
+    ];
+  };
+  poly(ctx, segPts(0, r), m.gunDark, m.edge, 0.6);
+  poly(ctx, segPts(r * 0.34, r * 0.62), o.body);
+  poly(ctx, segPts(-r * 0.42, r * 0.55), m.gunMid);
+
+  // 头锥
+  const noseBaseX = ux * len * 0.34;
+  const noseBaseY = uy * len * 0.34;
+  if (o.nose === 'sharp') {
+    poly(ctx, [
+      [noseBaseX + nx * r, noseBaseY + ny * r],
+      [hx + ux * r * 2.4, hy + uy * r * 2.4],
+      [noseBaseX - nx * r, noseBaseY - ny * r],
+    ], m.steelLit, m.edge, 0.55);
+  } else if (o.nose === 'blunt') {
+    poly(ctx, [
+      [noseBaseX + nx * r, noseBaseY + ny * r],
+      [hx + ux * r * 1.0 + nx * r * 0.6, hy + uy * r * 1.0 + ny * r * 0.6],
+      [hx + ux * r * 1.0 - nx * r * 0.6, hy + uy * r * 1.0 - ny * r * 0.6],
+      [noseBaseX - nx * r, noseBaseY - ny * r],
+    ], m.steelLit, m.edge, 0.55);
+  } else {
+    // 蘑菇头：明显比弹体宽一圈
+    poly(ctx, [
+      [noseBaseX + nx * r, noseBaseY + ny * r],
+      [noseBaseX + ux * r * 0.8 + nx * r * 1.5, noseBaseY + uy * r * 0.8 + ny * r * 1.5],
+      [hx + ux * r * 2.0, hy + uy * r * 2.0],
+      [noseBaseX + ux * r * 0.8 - nx * r * 1.5, noseBaseY + uy * r * 0.8 - ny * r * 1.5],
+      [noseBaseX - nx * r, noseBaseY - ny * r],
+    ], m.steelLit, m.edge, 0.6);
+  }
+
+  // 尾翼
+  if (o.fins > 0) {
+    const fx = -ux * len * 0.4;
+    const fy = -uy * len * 0.4;
+    for (let i = 0; i < o.fins; i++) {
+      const a2 = ang + Math.PI * (0.5 + (i / o.fins) * 1.0);
+      const w2 = Math.cos(a2) * r * 2.0;
+      const h2 = Math.sin(a2) * r * 1.2;
+      poly(ctx, [
+        [fx, fy],
+        [fx - ux * r * 2.2 + w2, fy - uy * r * 2.2 + h2],
+        [fx - ux * r * 1.4, fy - uy * r * 1.4],
+      ], m.gunMid, m.edge, 0.45);
+    }
+  }
+
+  // 平翼（巡航导弹的一对长翼）
+  if (o.wings === 'plane') {
+    for (const side of [1, -1] as const) {
+      poly(ctx, [
+        [ux * len * 0.06, uy * len * 0.06],
+        [ux * len * 0.02 + nx * r * 1.2 * side + ux * r * 6.0 * side * 0.1, uy * len * 0.02 + ny * r * 1.2 * side + uy * r * 6.0 * side * 0.1],
+        [-ux * len * 0.12 + nx * r * 6.4 * side, -uy * len * 0.12 + ny * r * 6.4 * side],
+        [-ux * len * 0.12, -uy * len * 0.12],
+      ], m.gunMid, m.edge, 0.5);
+    }
+  }
+
+  // 侧挂
+  if (o.strap === 'boosters') {
+    for (const side of [1, -1] as const) {
+      const bx = -ux * len * 0.1 + nx * r * 1.7 * side;
+      const by = -uy * len * 0.1 + ny * r * 1.7 * side;
+      seg(ctx, bx - ux * len * 0.12, by - uy * len * 0.12, bx + ux * len * 0.12, by + uy * len * 0.12, m.steelMid, r * 1.1);
+      ring(ctx, bx - ux * len * 0.14, by - uy * len * 0.14, r * 0.6, r * 0.4, m.amberMid);
+    }
+  } else if (o.strap === 'cluster') {
+    // 一束小弹插在弹体侧面（集束弹的标志）
+    for (let i = 0; i < 3; i++) {
+      const bx = -ux * len * 0.08 + nx * r * 1.7;
+      const by = -uy * len * 0.08 + ny * r * 1.7 + i * r * 0.7;
+      seg(ctx, bx - ux * r * 1.2, by - uy * r * 1.2, bx + ux * r * 2.0, by + uy * r * 2.0, m.steelLit, r * 0.5);
+    }
+  }
+
+  // 阵营色带（弹体上一小条）
+  const bandX = -ux * len * 0.2;
+  const bandY = -uy * len * 0.2;
+  seg(ctx, bandX + nx * r, bandY + ny * r, bandX - nx * r, bandY - ny * r, pal.mid, 2.0);
+}
+
+/** 集束导弹（300 金 · 攻 24 · 射程 3）—— 短粗 + 侧挂一束小弹 */
+export function paintMissileCluster(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintMissile(ctx, m, pal, { len: 22, r: 3.4, nose: 'blunt', fins: 4, wings: 'none', strap: 'cluster', body: m.steelMid });
+}
+
+/** 巡航导弹（360 金 · 攻 90 · 射程 7）—— 细长 + 一对长平翼 */
+export function paintMissileCruise(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintMissile(ctx, m, pal as never, { len: 27, r: 2.6, nose: 'sharp', fins: 3, wings: 'plane', strap: 'none', body: m.steelLit });
+}
+
+/** 弹道导弹（420 金 · 攻 100 · 射程 2）—— 最粗的蘑菇头锥 + 尾翼 + 助推 */
+export function paintMissileBallistic(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintMissile(ctx, m, pal as never, { len: 25, r: 4.2, nose: 'mushroom', fins: 4, wings: 'none', strap: 'boosters', body: m.steelMid });
+}
+
+/** 拦截弹（320 金 · 攻 25 · 射程 10）—— 最细最长 + 尖头锥 */
+export function paintMissileIntercept(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintMissile(ctx, m, pal as never, { len: 29, r: 2.2, nose: 'sharp', fins: 3, wings: 'none', strap: 'none', body: m.hullLit });
+}

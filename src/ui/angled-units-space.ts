@@ -30,7 +30,18 @@ import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import {
   paintAstronaut,
+  paintCargoPod,
+  paintLandingPad,
+  paintMissileBallistic,
+  paintMissileCluster,
+  paintMissileCruise,
+  paintMissileIntercept,
   paintMissileSilo,
+  paintMoonHelium3,
+  paintMoonMassDriver,
+  paintMoonMonument,
+  paintMoonSettlement,
+  paintMoonTitanium,
   paintOrbitalGuard,
   paintOrbitalTrooper,
   paintRocketSilo,
@@ -163,4 +174,41 @@ export const SPACE_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
 
   /* 轨道空天军 · 760 金 · 血 340 / 甲 24 / 攻 140 · 双筒目镜 + 肩发 + 金边，身高 1.32 */
   orbital_guard: { paint: paintOrbitalGuard, ringRx: 12.4, ringRy: 5.0, barY: 5.2, hitTop: 40 },
+
+  /* ── 第 5 期：月球七件 ─────────────────────────────────────────── */
+
+  /* 月球定居点 · 380 金 · 2×2 · 血 160 —— 一圈圆筒舱 + 穹顶骨架（落成后就是一座城） */
+  moon_settlement: { paint: paintMoonSettlement, ringRx: 26, ringRy: 9.8, barY: 10.8, hitTop: 24 },
+
+  /* 氦-3 采集站 · 380 金 · 每回合 +127 金 —— 斜插进地里的采样管 + 储罐 */
+  moon_helium3: { paint: paintMoonHelium3, ringRx: 12.8, ringRy: 6.0, barY: 5.8, hitTop: 18 },
+
+  /* 钛采矿站 · 520 金 · 只能建在环形山 —— 挖坑 + 矿斗（和氦站靠"插 vs 挖"区分） */
+  moon_titanium: { paint: paintMoonTitanium, ringRx: 12.8, ringRy: 6.2, barY: 6.0, hitTop: 18 },
+
+  /* 纪念碑 · 400 金 · 每方 1 座 · 全军伤害 +10% —— 高方尖碑，全场最高 */
+  moon_monument: { paint: paintMoonMonument, ringRx: 11.6, ringRy: 5.6, barY: 5.8, hitTop: 32 },
+
+  /* 质量投射器 · 900 金 · 攻 320 打地球 —— 电磁加速导轨斜指天空 */
+  moon_mass_driver: { paint: paintMoonMassDriver, ringRx: 12.6, ringRy: 6.4, barY: 6.2, hitTop: 34 },
+
+  /* 接驳站 · 224 金 · 2×2 —— 一块停机坪（H 标线 + 导航灯），不是建筑 */
+  'landing-pad': { paint: paintLandingPad, ringRx: 23.0, ringRy: 8.8, barY: 9.6, hitTop: 16 },
+
+  /* 货箱 · 造价 0 · 空投落地的运输箱 —— 绿箱 + 投放挂钩 + 黄黑警示带 */
+  'cargo-pod': { paint: paintCargoPod, ringRx: 11.6, ringRy: 5.6, barY: 5.8, hitTop: 24 },
+
+  /* ── 第 5 期：四种导弹（组件 B 换参数）────────────────────────── */
+
+  /* 集束导弹 · 300 金 · 攻 24 · 射程 3 —— 短粗 + 侧挂一束小弹 */
+  'missile-cluster': { paint: paintMissileCluster, ringRx: 10.0, ringRy: 4.6, barY: 4.8, hitTop: 20 },
+
+  /* 巡航导弹 · 360 金 · 攻 90 · 射程 7 —— 细长 + 一对长平翼（像飞机） */
+  'missile-cruise': { paint: paintMissileCruise, ringRx: 11.0, ringRy: 4.8, barY: 5.0, hitTop: 20 },
+
+  /* 弹道导弹 · 420 金 · 攻 100 · 射程 2 —— 最粗的蘑菇头锥 + 助推 */
+  'missile-ballistic': { paint: paintMissileBallistic, ringRx: 10.6, ringRy: 5.0, barY: 5.2, hitTop: 22 },
+
+  /* 拦截弹 · 320 金 · 攻 25 · 射程 10 —— 最细最长 + 尖头锥 */
+  'missile-intercept': { paint: paintMissileIntercept, ringRx: 10.6, ringRy: 4.6, barY: 4.8, hitTop: 20 },
 };
