@@ -1827,6 +1827,60 @@ function finishSettlement(st: GameState): GameState {
   return s;
 }
 
+test('火箭发射井不限地形：月面能建（月壤/环形山），水面和高山仍然不能', () => {
+  /*
+   * 2026-12-03 用户报的：月球上建不了发射井，因为井写死了 `buildOn: ['plain']`，
+   * 而月面只有月壤和环形山、根本没有平原。
+   *
+   * 去掉 `buildOn` 之后规则层走的是另一条分支：`!passable(terrain)` 就拒绝，
+   * 即"水面和高山不能建造"。这条同时钉住"月面能建"和"水面照样不能"——
+   * 只验前者的话，把限制删过头（水里也能建）是发现不了的。
+   */
+  const { state, crew } = moonBuilder();
+  const moon = state.boards!.moon!;
+  // 找一格月壤、一格环形山
+  const regolith = moon.tiles.findIndex((t) => t.terrain === 'regolith');
+  assert.ok(regolith >= 0, '前提：有月壤');
+  moon.tiles.find((t) => t.terrain === 'crater');
+  moon.tiles[0]!.terrain = 'crater';
+  const rx = regolith % moon.w;
+  const ry = Math.floor(regolith / moon.w);
+
+  // 月壤上能建（2×2，挑一个不越界的位置）。建造有 2 格距离限制，把人挪到旁边
+  const bx = Math.min(rx, moon.w - 2);
+  const by = Math.min(ry, moon.h - 2);
+  crew.x = Math.min(bx + 2, moon.w - 1);
+  crew.y = by;
+  const onRegolith = applyAction(state, {
+    type: 'BUILD', unitId: crew.id, unitType: SILO_ID, x: bx, y: by,
+  });
+  assert.ok(onRegolith.ok, '月壤上该能建井：' + (onRegolith.ok ? '' : onRegolith.reason));
+
+  // 环形山上也能建（人挪到 (0,0) 附近）
+  crew.x = 2;
+  crew.y = 0;
+  const onCrater = applyAction(state, {
+    type: 'BUILD', unitId: crew.id, unitType: SILO_ID, x: 0, y: 0,
+  });
+  assert.ok(onCrater.ok, '环形山上该能建井：' + (onCrater.ok ? '' : onCrater.reason));
+
+  /*
+   * 水面仍然不能：把一块地方改成深水再试。
+   * 这条是"别改过头"的护栏——去掉 buildOn 之后还剩下 `!passable` 那一条。
+   */
+  const wet = moonBuilder();
+  const wm = wet.state.boards!.moon!;
+  for (let dy = 0; dy < 2; dy += 1) for (let dx = 0; dx < 2; dx += 1) {
+    wm.tiles[dy * wm.w + dx]!.terrain = 'deep';
+  }
+  wet.crew.x = 2;
+  wet.crew.y = 0;
+  const onWater = applyAction(wet.state, {
+    type: 'BUILD', unitId: wet.crew.id, unitType: SILO_ID, x: 0, y: 0,
+  });
+  assert.equal(onWater.ok, false, '水面上不能建井');
+});
+
 test('月球定居点：工程队在月面用正常建造流程盖，完工后变成一座城', () => {
   /*
    * 2026-12-02：不再用"展开"那套（那是删掉的月球基地），
