@@ -111,10 +111,42 @@ export function attrsOf(s: GameState, id: BoardId = EARTH): BoardAttrs {
   return s.boards?.[id]?.attrs ?? EARTH_ATTRS;
 }
 
-/** 图是什么类型：地图列表的图标、"要不要跑气候"都看它 */
+/**
+ * 「图的类型」的**清单**（2026-12-03 步 7）。
+ *
+ * 加一种新类型（比如"小行星带"）就往这里加一条，别处不用改。
+ * 但填的值**必须是这里的一员**——见下面的 `isBoardKind()`。
+ *
+ * 哪些地方按它分支（加类型时值得看一眼）：
+ *   · `station.ts` 的 `isStationBoard()` —— "这格是不是站内"，站内一堆规则的总开关；
+ *   · `fog.ts` —— 站内不做视野遮蔽；
+ *   · `board-list.ts` —— 地图列表上那个字（站 / 轨 / 星）。
+ */
+export const BOARD_KINDS = ['planet', 'station', 'orbit', 'shadow'] as const;
+
+/** 这个字符串是不是一份"合法的图类型" */
+export function isBoardKind(v: unknown): v is BoardKind {
+  return typeof v === 'string' && (BOARD_KINDS as readonly string[]).includes(v);
+}
+
+/**
+ * 图是什么类型：地图列表的图标、"要不要跑气候"都看它。
+ *
+ * 存进来的值不认识时**按星球处理**，并且只在开发期打警告：
+ * 这个字段是"显示 + 分支"，不是"数据完整性"的关键，不该让读档失败。
+ * （真正的把关在写入侧：`Board.kind` 的类型只接受清单里的值。）
+ */
 export function boardKindOf(s: GameState, id: BoardId): BoardKind {
   if (id === EARTH) return 'planet';
-  return s.boards?.[id]?.kind ?? 'planet';
+  const k = s.boards?.[id]?.kind;
+  if (k === undefined) return 'planet';
+  if (!isBoardKind(k)) {
+    if (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') {
+      console.warn(`[board] 图「${id}」的类型「${String(k)}」不在清单里，按星球处理`);
+    }
+    return 'planet';
+  }
+  return k;
 }
 
 /** 这一格里有没有真正的棋盘（用来提前发现"扩展写了不存在的 id"） */

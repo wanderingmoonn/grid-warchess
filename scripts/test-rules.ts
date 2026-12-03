@@ -439,7 +439,7 @@ import type {
   UnitTypeDef,
 } from '../src/core/types.ts';
 import { skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
-import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
+import { BOARD_KINDS, boardIdOf, boardIds, boardKindOf, isBoardKind, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
   cultivationRank,
   getAgingYears,
@@ -14742,6 +14742,53 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
   assert.equal(terrainCostOf('no-such-terrain'), 99);
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('图的类型只能是清单里的值：写错按星球处理并警告，不会崩', () => {
+  /*
+   * 2026-12-03 步 7（用户定："kind 只能填清单里的值"）。
+   *
+   * 两层保护：
+   *   ① **编译期**：`Board.kind` 的类型只接受清单里的字面量——
+   *      写 `'Statoin'` 这种错字 tsc 直接报错（由类型本身保证，这里验不了）；
+   *   ② **运行期**：读到一个不认识的值时按"星球"处理 + 开发期警告，
+   *      不让一个坏字段把整局读档干掉。
+   *
+   * 这里验第 ② 层，外加"清单本身"和"现有四种都能认出自己"。
+   */
+  assert.deepEqual(
+    [...BOARD_KINDS].sort(),
+    ['orbit', 'planet', 'shadow', 'station'],
+    '清单就是这四种（加新类型往这里加一条）',
+  );
+  for (const k of BOARD_KINDS) {
+    assert.equal(isBoardKind(k), true, `${k} 应该是合法类型`);
+  }
+  for (const bad of ['planetx', '', 'PLANET', 42, null, undefined]) {
+    assert.equal(isBoardKind(bad), false, `${String(bad)} 不该通过`);
+  }
+
+  // 现有四种各自认得出来
+  const space = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(boardKindOf(space, EARTH), 'planet', '地球 = 星球');
+  assert.equal(boardKindOf(space, 'moon'), 'planet', '月球 = 星球（它不是"卫星"那种类型）');
+  const st = createStationBoard('k-station', 5, '站');
+  const withStation = { ...space, boards: { ...(space.boards ?? {}), 'k-station': st } };
+  assert.equal(boardKindOf(withStation, 'k-station'), 'station', '空间站 = station');
+
+  // 不认识的值：按星球处理 + 打警告（不是崩、也不是静默）
+  const weird = { ...withStation, boards: { ...withStation.boards, odd: { ...st, id: 'odd', kind: 'statoin' as never } } };
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+  let kind: string;
+  try {
+    kind = boardKindOf(weird, 'odd');
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(kind, 'planet', '认不出来的类型按星球处理');
+  assert.ok(warns.some((w) => w.includes('statoin')), `要警告提到那个值：${warns.join(' | ')}`);
 });
 
 test('航线由星球自己声明：重复取最小、同距取先加载、老存档不丢', () => {
