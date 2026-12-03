@@ -36,9 +36,11 @@ import { drainDamageLedger, startDamageLedger } from '../src/core/rules.ts';
 import { buildMatchReport } from '../src/core/report.ts';
 import {
   applyAction,
+  attackableTargets,
   citiesOf,
   cityTiles,
   effectiveStats,
+  incomeOf,
   reachableTiles,
   threatTiles,
   refreshMemory,
@@ -65,6 +67,8 @@ import {
   tutorialTick,
 } from '../src/ui/tutorial.ts';
 import { createTutorialMatch } from '../src/core/tutorial.ts';
+import { CROSSING_BRIDGE, CROSSING_HILL, createCrossingTutorialMatch, nextCrossingEnemyAction } from '../src/core/tutorial-crossing.ts';
+import { createSupplyTutorialMatch, nextSupplyEnemyAction, SUPPLY_FIELD } from '../src/core/tutorial-supply.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
@@ -9520,7 +9524,7 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
   c2();
 });
 
-check('新手教程：从首页点进去，棋盘换成 12×12 教学局，卡片跟着出现', () => {
+check('新手教程：从首页选第一关，棋盘和教学卡一起出现', () => {
   /*
    * 这条测的是**接线**：入口在首屏、点了会换局、换出来的确实是教学局。
    * 上面那条只测卡片自己，测不到"main.ts 有没有把教程接上"——
@@ -9540,8 +9544,10 @@ check('新手教程：从首页点进去，棋盘换成 12×12 教学局，卡�
   const entry = d.querySelector<HTMLElement>('[data-title="tutorial"]');
   assert.ok(entry, '首页要有「新手教程」入口');
   entry!.click();
+  assert.equal(d.querySelectorAll('[data-tutorial-lesson]').length, 3);
+  d.querySelector<HTMLElement>('[data-tutorial-lesson="1"]')!.click();
 
-  assert.ok(d.querySelector('.tut-card'), '点了教程之后教练卡片要出现');
+  assert.ok(d.querySelector('.tut-card'), '选关之后教练卡片要出现');
   assert.ok((d.body.textContent ?? '').includes('赢的条件'), '第一句要讲清胜利条件是破城');
   assert.equal(d.querySelectorAll('#board .tile').length, 144, '教学局应该是 12×12（144 格）');
   assert.ok(!d.querySelector('.title-screen'), '进教程要撤掉首页');
@@ -9703,6 +9709,119 @@ check('新手教程：攻城、入驻并重建后获胜', () => {
   assert.equal(s.winner, null);
   act({ type: 'REBUILD', unitId: mine().id, cityId: foeCity().id }, '重建');
   assert.equal(s.winner, 'A');
+});
+
+check('渡口教学：选做提示指向桥和丘陵，离开后恢复常规存档', () => {
+  const saved = createTutorialMatch();
+  const fresh = bootWith(saved, '?tutorial=2');
+  try {
+    const d = fresh.document;
+    const click = (selector: string) => d.querySelector<HTMLElement>(selector)!.click();
+    assert.equal(d.querySelector('.tut-title')?.textContent, '守住渡口');
+    assert.equal(d.querySelectorAll('#board .tile').length, 64);
+    assert.equal(d.querySelectorAll('#board .unit.owner-A').length, 2);
+    assert.equal(d.querySelectorAll('#board .unit.owner-B').length, 2);
+    assert.equal(d.querySelectorAll('#board .tile.tut-ring').length, 0);
+    click('[data-tut="hint"]');
+    assert.equal(d.querySelectorAll('#board .tile.tut-ring').length, 2);
+    assert.match(d.querySelector('.tut-body')?.textContent ?? '', /4 格/);
+    click('[data-tut="skip"]');
+    assert.ok(d.querySelector('.title-screen'));
+    assert.equal(d.querySelector('.tut-card'), null);
+    assert.equal(d.querySelectorAll('#board .tile').length, 144);
+  } finally {
+    fresh.close();
+  }
+});
+
+check('渡口教学：丘陵能打到谷地后卫，桥上的民兵替弓手接敌', () => {
+  const play = (guard: boolean) => {
+    let s = createCrossingTutorialMatch();
+    const [militia, archer] = unitsOf(s, 'A');
+    const rear = unitsOf(s, 'B').find((u) => u.y === 1)!;
+    const bow = () => s.units.find((u) => u.id === archer!.id)!;
+    const act = (action: Parameters<typeof applyAction>[1]) => {
+      const result = applyAction(s, action);
+      assert.ok(result.ok, JSON.stringify(action));
+      s = result.state;
+    };
+    assert.ok(!attackableTargets(s, bow()).some((u) => u.id === rear.id));
+    if (guard) act({ type: 'MOVE', unitId: militia!.id, ...CROSSING_BRIDGE });
+    act({ type: 'MOVE', unitId: bow().id, ...CROSSING_HILL });
+    assert.ok(attackableTargets(s, bow()).some((u) => u.id === rear.id));
+    const hp = bow().hp;
+    act({ type: 'END_TURN' });
+    for (let i = 0; i < 5 && s.current === 'B'; i++) act(nextCrossingEnemyAction(s));
+    assert.equal(s.current, 'A');
+    assert.equal(bow().hp < hp, !guard);
+  };
+  play(true);
+  play(false);
+});
+
+check('教程选关：取消回首页，第二关和第三关都可单独进入', () => {
+  const fresh = bootWith(undefined, '?home=1');
+  try {
+    const d = fresh.document;
+    const click = (selector: string) => d.querySelector<HTMLElement>(selector)!.click();
+    click('[data-title="tutorial"]');
+    d.activeElement!.dispatchEvent(new fresh.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(d.querySelector('.tutorial-picker'), null);
+    assert.ok(d.querySelector('.title-screen'));
+    for (const [id, title] of [[2, '守住渡口'], [3, '守住补给']]) {
+      click('[data-title="tutorial"]');
+      click(`[data-tutorial-lesson="${id}"]`);
+      assert.equal(d.querySelector('.tut-title')?.textContent, title);
+      assert.equal(d.querySelector('.tutorial-picker'), null);
+      click('[data-tut="skip"]');
+    }
+  } finally {
+    fresh.close();
+  }
+});
+
+check('补给教学：平原收入到账，先补兵和先升铁器都能守城', () => {
+  for (const plan of ['recruit', 'upgrade', 'idle']) {
+    let s = createSupplyTutorialMatch();
+    const [militia, farmer] = unitsOf(s, 'A');
+    const city = s.cities[0]!;
+    const act = (action: Parameters<typeof applyAction>[1]) => {
+      const result = applyAction(s, action);
+      assert.ok(result.ok, JSON.stringify(action));
+      s = result.state;
+    };
+    const recruit = (unitType: string) => act({ type: 'RECRUIT', unitType, cityId: city.id });
+
+    for (let round = 1; round <= 6 && !s.winner; round++) {
+      if (round === 1 && plan !== 'idle') {
+        assert.equal(incomeOf(s, 'A'), 50);
+        act({ type: 'MOVE', unitId: farmer!.id, ...SUPPLY_FIELD });
+        assert.equal(incomeOf(s, 'A'), 57);
+        assert.equal(s.players.A.gold, 165);
+        if (plan === 'recruit') recruit('archer');
+      }
+      if (round === 2 && plan === 'upgrade') {
+        assert.equal(s.players.A.gold, 222);
+        act({ type: 'UPGRADE', cityId: city.id });
+        act({ type: 'MOVE', unitId: militia!.id, x: city.x, y: city.y });
+      }
+      if (round === 3 && plan === 'recruit') recruit('militia');
+      if (round === 3 && plan === 'upgrade') {
+        assert.equal(s.players.A.gold, 64);
+        recruit('spearman');
+      }
+      if (plan !== 'idle') {
+        for (const id of unitsOf(s, 'A').filter((u) => u.type !== 'farmer').map((u) => u.id)) {
+          const unit = s.units.find((u) => u.id === id);
+          const target = unit && attackableTargets(s, unit).sort((a, b) => a.hp - b.hp)[0];
+          if (target) act({ type: 'ATTACK', unitId: id, targetId: target.id });
+        }
+      }
+      if (!s.winner) act({ type: 'END_TURN' });
+      for (let i = 0; i < 8 && s.current === 'B' && !s.winner; i++) act(nextSupplyEnemyAction(s));
+    }
+    assert.equal(s.winner, plan === 'idle' ? 'B' : 'A', plan);
+  }
 });
 
 check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来', () => {
