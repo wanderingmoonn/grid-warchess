@@ -34,7 +34,11 @@ import {
   paintSiloAdvanced,
   paintSiloHeavy,
   paintSiloLight,
+  paintStationArmor,
+  paintStationCannon,
   paintStationComm,
+  paintStationCore,
+  paintStationHatch,
   paintStationLabGravity,
   paintStationLabMaterial,
   paintStationLife,
@@ -104,4 +108,34 @@ export const SPACE_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
 
   /* 通讯模块 · 340 金 · 高桅杆到 -18.4，`hitTop` 给到 30 */
   'station-comm': { paint: paintStationComm, ringRx: 12.0, ringRy: 5.6, barY: 5.6, hitTop: 26 },
+
+  /* ── 第 3 期：空间站剩余 4 件 ───────────────────────────────────── */
+
+  /*
+   * 空间站核心舱 · 造价 0 · 只能由发射井送上去 · 1×1
+   *
+   * **整座站的主体**，所以画得比普通舱格大一圈、高一截（lift 15 对 10）。
+   * 顶端对接口 + 侧面一整条青色观察带，在一堆均匀白箱子里最扎眼。
+   */
+  'station-core': { paint: paintStationCore, ringRx: 12.6, ringRy: 6.4, barY: 6.6, hitTop: 30 },
+
+  /*
+   * 攻击型机械臂 · 620 金 · 30 伤害 / 回合
+   * 名字 2026-12-02 从「轨道炮舱」改成机械臂，画法跟着改名走：
+   * 折叠臂 + 液压剪，不画炮管。臂往东南伸到 +22，横向要留够。
+   */
+  'station-cannon': { paint: paintStationCannon, ringRx: 12.6, ringRy: 6.0, barY: 5.6, hitTop: 26 },
+
+  /*
+   * 舱口 · 350 金 · 进也走它、出也走它（2026-12-02 两个口合并）
+   * 顶上一个贯通圆筒 + 两条方向相反的导轨，别画成单向门。
+   */
+  'station-hatch': { paint: paintStationHatch, ringRx: 12.4, ringRy: 5.8, barY: 5.4, hitTop: 22 },
+
+  /*
+   * 太空装甲 · 300 金 · 生命 180 / 护甲 14 / 不发电
+   * 全家最矮（lift 5.4）——"矮而厚"就是它的视觉定义。
+   * 顶上还有一条黄警示带，`hitTop` 只给 16 就够。
+   */
+  'station-armor': { paint: paintStationArmor, ringRx: 12.8, ringRy: 6.2, barY: 6.0, hitTop: 16 },
 };

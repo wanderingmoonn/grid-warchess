@@ -79,4 +79,8 @@ export const ANGLE_TEST_IDS: Cell[] = [
   { label: '★ 微重力研究室（1×1 · 450金）', opts: makeOpts('station-lab-gravity', 'A'), scale: REAL, footprint: 1 },
   { label: '★ 材料研究室（1×1 · 450金）', opts: makeOpts('station-lab-material', 'A'), scale: REAL, footprint: 1 },
   { label: '★ 通讯模块（1×1 · 340金）', opts: makeOpts('station-comm', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 核心舱（1×1 · 站的主体）', opts: makeOpts('station-core', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 攻击型机械臂（1×1 · 620金）', opts: makeOpts('station-cannon', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 舱口（1×1 · 350金）', opts: makeOpts('station-hatch', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 太空装甲（1×1 · 300金）', opts: makeOpts('station-armor', 'A'), scale: REAL, footprint: 1 },
 ];

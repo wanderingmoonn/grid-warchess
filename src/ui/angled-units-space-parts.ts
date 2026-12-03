@@ -1027,3 +1027,223 @@ export function paintStationComm(ctx: CanvasRenderingContext2D, pal: { mid: stri
   // 横杆（双极天线）
   seg(ctx, mx - 3.4, -13.0, mx + 3.4, -13.0, m.steelMid, 1.0);
 }
+
+/* =========================================================================
+   十、第 3 期：核心舱 + 三件特殊设备
+   ========================================================================= */
+
+/**
+ * 空间站核心舱（`station-core` · 造价 0 · 只能由发射井送上轨道 · 1×1）。
+ *
+ * **它是整座站的主体**：既是"不动的工人"（能盖本站任意一块甲板），
+ * 也是废墟接管时重生的那个东西。所以画法上要有"中心感"，
+ * 不能和旁边那些白箱子长得一样——不然玩家分不出哪块是本体。
+ *
+ * 做法（三件齐上，都只靠形状和明度，不加特效）：
+ * 1. **比普通舱格高一大截**（lift 14 对 10），是全场最高的方形模块；
+ * 2. **顶端有一圈对接口环**——真实空间站核心舱的标志性特征，
+ *    也是"这里是中心、舱段往这里接"的视觉暗示；
+ * 3. **正面一整条青色观察带** + 头顶一只指挥信标，白色外壳上开一块深色，
+ *    在一堆均匀的白箱子里最扎眼。
+ */
+export function paintStationCore(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+
+  // 底座比普通舱格大一圈（半宽 14.4 对 13.4），强调"这块是本体"
+  const a = 14.4;
+  const b = 8.2;
+  const h = 15.0;
+
+  shadow(ctx, 1.2, 2.6, a * 1.2, b * 0.9);
+
+  const n: [number, number] = [0, -b - h];
+  const e: [number, number] = [a, -h];
+  const s: [number, number] = [0, b - h];
+  const w: [number, number] = [-a, -h];
+  const eb: [number, number] = [a, 0];
+  const sb: [number, number] = [0, b];
+  const wb: [number, number] = [-a, 0];
+
+  // 左右侧面（受光 / 背光）
+  poly(ctx, [w, s, sb, wb], m.hullMid, m.edge, 0.62);
+  poly(ctx, [e, s, sb, eb], m.hullShade, m.edge, 0.62);
+
+  // 侧面：一整条青色观察带（核心舱最扎眼的特征，横贯整圈）
+  const bandY = -h * 0.62;
+  poly(ctx, [[-a, bandY + b], [-a, bandY + b + 3.2], [0, bandY + 3.2], [0, bandY]], m.cyanGlow);
+  poly(ctx, [[a, bandY + b], [a, bandY + b + 3.2], [0, bandY + 3.2], [0, bandY]], m.cyanGlow);
+  // 观察带的窗棂（几条竖缝，把长条切成窗户）
+  for (let i = 1; i < 5; i++) {
+    const t = i / 5;
+    seg(ctx, -a * t, bandY + b * t, -a * t, bandY + b * t + 3.2, m.hullShade, 0.7);
+    seg(ctx, a * t, bandY + b * t, a * t, bandY + b * t + 3.2, m.hullShade, 0.7);
+  }
+  // 侧面加强环（两条，结构感）
+  for (const yy of [-h * 0.24, -h * 0.84]) {
+    poly(ctx, [[-a, yy + b * 0.96], [-a, yy + b * 0.96 + 1.6], [0, yy + b * 0.96 + 1.6], [0, yy + 0.04]], m.hullShade);
+    poly(ctx, [[a, yy + b * 0.96], [a, yy + b * 0.96 + 1.6], [0, yy + b * 0.96 + 1.6], [0, yy + 0.04]], m.panelDark);
+  }
+
+  // 阵营色带（在观察带下面，一小块，不要抢）
+  poly(ctx, [[-a * 0.9, -h * 0.18 + b * 0.72], [-a * 0.4, -h * 0.18 + b * 0.34], [-a * 0.4, -h * 0.18 + b * 0.34 + 2.6], [-a * 0.9, -h * 0.18 + b * 0.72 + 2.6]], pal.mid);
+
+  // 顶面
+  poly(ctx, [n, e, s, w], m.hullLit, m.edge, 0.66);
+  poly(ctx, [n, [0, -b * 0.28 - h], [-a * 0.56, -h + b * 0.12], w], m.hullTop);
+
+  // 顶端对接口：一圈环形法兰 + 中间的黑口
+  ring(ctx, 0, -h, a * 0.42, b * 0.4, m.hullMid, m.edge, 0.6);
+  ring(ctx, 0, -h - 1.4, a * 0.3, b * 0.28, m.panelDark, m.edge, 0.5);
+  // 法兰上的四个卡爪
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
+    seg(ctx, dx * a * 0.36, -h - 1.4 + dy * b * 0.34, dx * a * 0.5, -h - 1.4 + dy * b * 0.48, m.amberMid, 1.3);
+  }
+
+  // 顶端指挥信标（细桅 + 青光顶珠）
+  seg(ctx, -a * 0.62, -h - b * 0.3, -a * 0.62, -h - b * 0.3 - 5.4, m.steelMid, 1.0);
+  ring(ctx, -a * 0.62, -h - b * 0.3 - 5.8, 1.1, 0.6, m.cyanGlow);
+}
+
+/**
+ * 攻击型机械臂（`station-cannon` · 620 金 · 30 伤害 / 回合）。
+ *
+ * 名字 2026-12-02 从「轨道炮舱」改成了「攻击型机械臂」，
+ * **画法必须跟着改名字走**：不能画成一根炮管，要画成**能伸出去抓/剪的折叠臂**。
+ * 否则玩家看到一根炮会觉得"说好的机械臂呢"。
+ *
+ * 结构：方箱基座 + 两节可折叠臂（带关节圆盘）+ 末端一副液压剪（开口朝外）。
+ * 臂朝**东南**伸出去——那是"同一轨道上邻站"的方向感，也符合它向外攻击的定位。
+ */
+export function paintStationCannon(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintHullBox(ctx, m, { lift: 8.6, roof: 'dark', halfW: 12.4, halfD: 7.0, ribs: false });
+
+  // 基座上的回转台（这只机械臂能转方向）
+  ring(ctx, 0, -8.6, 5.2, 2.6, m.steelMid, m.edge, 0.55);
+  ring(ctx, 0, -9.2, 3.4, 1.7, m.steelLit);
+
+  // 第一节臂：从回转台往东南伸
+  const j0: [number, number] = [0, -9.6];
+  const j1: [number, number] = [9.6, -4.4];
+  seg(ctx, j0[0], j0[1], j1[0], j1[1], m.steelMid, 4.2);
+  seg(ctx, j0[0], j0[1] - 0.8, j1[0], j1[1] - 0.8, m.steelLit, 1.6);
+  // 第一节上的液压缸（让"能用力"看得出来）
+  seg(ctx, 2.2, -8.2, 6.6, -5.8, m.gunMid, 1.6);
+
+  // 关节
+  ring(ctx, j1[0], j1[1], 2.6, 1.5, m.steelMid, m.edge, 0.5);
+  ring(ctx, j1[0], j1[1] - 0.4, 1.4, 0.8, m.amberMid);
+
+  // 第二节臂：从关节再往上拐一点
+  const j2: [number, number] = [15.2, -12.4];
+  seg(ctx, j1[0], j1[1], j2[0], j2[1], m.steelMid, 3.6);
+  seg(ctx, j1[0], j1[1] - 0.7, j2[0], j2[1] - 0.7, m.steelLit, 1.3);
+
+  // 末端液压剪：两片颚，开口朝右上（外）
+  poly(ctx, [[j2[0], j2[1]], [j2[0] + 6.0, j2[1] - 3.4], [j2[0] + 7.0, j2[1] - 1.6], [j2[0] + 1.4, j2[1] + 1.6]], m.gunMid, m.edge, 0.55);
+  poly(ctx, [[j2[0] + 0.6, j2[1] + 1.2], [j2[0] + 6.6, j2[1] + 4.2], [j2[0] + 5.4, j2[1] + 5.6], [j2[0] - 0.8, j2[1] + 2.8]], m.gunDark, m.edge, 0.55);
+  // 剪刃的高光（只在一侧，体现金属刃口）
+  seg(ctx, j2[0] + 1.6, j2[1] - 0.8, j2[0] + 5.4, j2[1] - 2.6, m.steelLit, 0.7);
+
+  // 阵营色标
+  poly(ctx, [[-12.4, -4.0], [-12.4, -5.4], [0, -2.0], [0, -0.6]], pal.mid);
+}
+
+/**
+ * 舱口（`station-hatch` · 350 金 · 一个口进出都用它 · 每回合各一次）。
+ *
+ * 2026-12-02 把「出舱口」和「入舱口」合并成了一个建筑，所以画法上
+ * **千万不要画成一扇单向的门**——它要同时表达"能出"和"能进"。
+ *
+ * 做法：方箱顶上开一个**圆筒状的对接口**（上下贯通的感觉），
+ * 筒口一半是暗的（通里面）、一半有亮边（朝外面），
+ * 再加两条小导轨分别指向内和外——一条给人走出去，一条给人走进来。
+ */
+export function paintStationHatch(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintHullBox(ctx, m, { lift: 8.0, roof: 'white', halfW: 12.4, halfD: 7.0 });
+
+  // 舱口主体是个隆起的短圆筒（比顶面高一截，看得出"这里能通人"）
+  const hx = 1.0;
+  const hy = -9.4;
+  poly(ctx, [[hx - 5.2, hy], [hx + 5.2, hy], [hx + 5.2, hy - 4.0], [hx - 5.2, hy - 4.0]], m.hullMid, m.edge, 0.55);
+  ring(ctx, hx, hy, 5.2, 2.6, m.hullShade, m.edge, 0.55);
+  ring(ctx, hx, hy - 4.0, 5.2, 2.6, m.hullLit, m.edge, 0.6);
+  // 筒口：一半黑（通里面）、一半是内壁受光
+  ctx.beginPath();
+  ctx.ellipse(hx, hy - 4.0, 3.6, 1.8, 0, Math.PI, Math.PI * 2);
+  ctx.fillStyle = m.panelDark;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(hx, hy - 4.0, 3.6, 1.8, 0, 0, Math.PI);
+  ctx.fillStyle = m.hullMid;
+  ctx.fill();
+
+  // 两条导轨：一条朝外（右前）、一条朝内（左后）——出和进
+  seg(ctx, hx + 5.4, hy - 1.2, hx + 10.8, hy + 2.0, m.amberMid, 1.8);
+  seg(ctx, hx - 5.4, hy - 1.2, hx - 9.6, hy - 4.2, m.cyanGlow, 1.8);
+
+  // 筒边的黄黑警示圈（开口处的标准语言）
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2;
+    seg(ctx, hx + Math.cos(ang) * 4.4, hy - 4.0 + Math.sin(ang) * 2.2, hx + Math.cos(ang) * 5.0, hy - 4.0 + Math.sin(ang) * 2.5, m.amberMid, 1.0);
+  }
+
+  // 阵营色标
+  poly(ctx, [[-12.4, -4.2], [-12.4, -5.6], [0, -2.2], [0, -0.8]], pal.mid);
+}
+
+/**
+ * 太空装甲（`station-armor` · 300 金 · 生命 180 / 护甲 14 · 不发电）。
+ *
+ * 规则原话："它的作用很朴素——**它站在那儿**"。所以画法就该是个**墩子**：
+ * 又矮又宽又厚的装甲块，看起来谁都不想剪它。
+ *
+ * 刻意做成**全家最矮的模块**（lift 只有 5.2，普通舱格 10），
+ * 而且顶部是一整块厚重的复合装甲板——"矮而厚"就是它的视觉定义。
+ * 表面画几道装甲分块缝 + 一条黄警示带，说明"这是个挡板，不是设备"。
+ */
+export function paintStationArmor(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+
+  const a = 13.6;
+  const b = 7.6;
+  const h = 5.4;
+
+  shadow(ctx, 1.0, 2.2, a * 1.16, b * 0.9);
+
+  const n: [number, number] = [0, -b - h];
+  const e: [number, number] = [a, -h];
+  const s: [number, number] = [0, b - h];
+  const w: [number, number] = [-a, -h];
+  const eb: [number, number] = [a, 0];
+  const sb: [number, number] = [0, b];
+  const wb: [number, number] = [-a, 0];
+
+  // 两个侧面：用深色钢板，明显比舱段"重"
+  poly(ctx, [w, s, sb, wb], m.gunMid, m.edge, 0.62);
+  poly(ctx, [e, s, sb, eb], m.gunDark, m.edge, 0.62);
+  // 侧面装甲块缝（横向三条，像叠起来的板）
+  for (const t of [0.28, 0.56, 0.84]) {
+    seg(ctx, -a, -h * t + b, 0, -h * t + b, m.voidDark, 0.6);
+    seg(ctx, a, -h * t + b, 0, -h * t + b, m.voidDark, 0.6);
+  }
+
+  // 顶面：一整块厚装甲板
+  poly(ctx, [n, e, s, w], m.steelMid, m.edge, 0.7);
+  poly(ctx, [n, [0, -b * 0.3 - h], [-a * 0.56, -h + b * 0.14], w], m.steelLit);
+
+  // 顶面的装甲分块（四块，靠缝拆开）
+  seg(ctx, n[0], n[1], s[0], s[1], m.gunMid, 0.7);
+  seg(ctx, w[0], w[1], e[0], e[1], m.gunMid, 0.7);
+  // 四角的螺栓
+  for (const p of [n, e, s, w]) {
+    ring(ctx, p[0] * 0.62, p[1] * 0.62, 1.2, 0.6, m.gunDark, m.edge, 0.4);
+  }
+
+  // 黄警示带（横贯顶面，说明"这是挡人的"）
+  poly(ctx, [[-a * 0.86, -h - b * 0.1], [a * 0.86, -h - b * 0.1], [a * 0.86, -h - b * 0.1 + 1.8], [-a * 0.86, -h - b * 0.1 + 1.8]], m.amberMid);
+
+  // 阵营色标（一小块，别抢）
+  poly(ctx, [[-a * 0.8, -h + b * 0.3], [-a * 0.5, -h + b * 0.14], [-a * 0.5, -h + b * 0.14 + 1.6], [-a * 0.8, -h + b * 0.3 + 1.6]], pal.mid);
+}
