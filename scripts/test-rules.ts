@@ -439,7 +439,8 @@ import type {
   UnitTypeDef,
 } from '../src/core/types.ts';
 import { skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
-import { BOARD_KINDS, boardIdOf, boardIds, boardKindOf, isBoardKind, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
+import type { Board, Expansion } from '../src/core/types.ts';
+import { BOARD_KINDS, attrsOf, boardIdOf, boardIds, boardKindOf, isBoardKind, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
   cultivationRank,
   getAgingYears,
@@ -447,9 +448,8 @@ import {
 } from '../src/core/cultivation-packs.ts';
 
 import { test, stats } from './tests/support.ts';
-import { attrsOf } from '../src/core/board.ts';
 import { createStationBoard } from '../src/core/space/station.ts';
-import { MOON_LANE, MOON_LANE_DISTANCE, laneDistance, lanesFromDeclarations, lanesOf } from '../src/core/space/starmap.ts';
+import { MOON_LANE, MOON_LANE_DISTANCE, laneDistance, lanesFromDeclarations, lanesOf, peekStarmap } from '../src/core/space/starmap.ts';
 import { laneTurnsFor } from '../src/core/space/transit.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
@@ -14742,6 +14742,118 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
   assert.equal(terrainCostOf('no-such-terrain'), 99);
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('扩展能声明自己的星球：加了就出现，不加就一格都没有', () => {
+  /*
+   * 2026-12-03 步 8 的验收：**造一个最小的测试扩展**，让它声明一颗星球，
+   * 然后看它会不会自己出现在星图上。
+   *
+   * 这是"加星球不用改核心"的最终证明：下面的测试星球，核心代码里一个字都没有，
+   * 只在测试里临时注册一个扩展。
+   */
+  const makeCastle = (size: number): Board => ({
+    id: 'castle',
+    kind: 'planet',
+    name: '城堡星',
+    w: size,
+    h: size,
+    tiles: Array.from({ length: size * size }, () => ({ terrain: 'plain' as Terrain, cityId: null })),
+  });
+
+  const testExp = {
+    id: 'test-planet-exp',
+    name: '测试星球包',
+    summary: '只存在于测试里的最小扩展。',
+    hooks: {},
+    planets: [
+      {
+        id: 'castle',
+        name: '城堡星',
+        kind: 'planet' as const,
+        sizeRatio: 0.5,
+        minSize: 4,
+        create: makeCastle,
+        attrs: { gravity: 60, pressure: 40 },
+        lanes: [{ to: EARTH, distance: 9 }],
+      },
+    ],
+  } as Expansion;
+
+  const withExp = () => {
+    EXPANSIONS.push(testExp);
+    try {
+      return fresh({ expansionIds: [testExp.id] });
+    } finally {
+      // 造好就摘掉：后面的用例不该受它影响
+      const i = EXPANSIONS.indexOf(testExp);
+      if (i >= 0) EXPANSIONS.splice(i, 1);
+    }
+  };
+
+  // ① 声明了就有：图、节点、属性、航线全齐
+  {
+    const s = withExp();
+    assert.ok(s.boards?.castle, '声明的那张图被造出来了');
+    assert.equal(s.boards!.castle!.name, '城堡星', '名字按声明');
+    /*
+     * 尺寸由 `create()` 自己算（这里测试星球写的是"照着传进来的值建"），
+     * 核心只负责把**地球边长**递进去，不替它乘比例——
+     * 那件事是各星球自己的事（核心替它算就会算两遍，这一步真踩过）。
+     */
+    assert.equal(s.boards!.castle!.w, s.w, 'create() 收到的是地球边长');
+    assert.deepEqual(attrsOf(s, 'castle'), { gravity: 60, pressure: 40 }, '属性按声明');
+    const node = peekStarmap(s)?.nodes.find((n) => n.board === 'castle');
+    assert.ok(node, '星图上多了这个节点');
+    assert.equal(node!.name, '城堡星');
+    const lane = lanesOf(s).find((l) => l.a === EARTH || l.b === EARTH);
+    assert.ok(lane, '它和地球之间的航线在');
+    assert.equal(lane!.distance, 9, '距离按声明');
+  }
+
+  // ② 没声明就一格都没有（不加载那个扩展）
+  {
+    const s = fresh({ expansionIds: ['space-age'] });
+    assert.equal(s.boards?.castle, undefined, '没加载那个扩展：图不存在');
+    assert.equal(peekStarmap(s)?.nodes.some((n) => n.board === 'castle'), false, '星图上也没有节点');
+    assert.equal(boardKindOf(s, 'castle'), 'planet', '查一个不存在的图按星球处理，不崩');
+  }
+
+  // ③ 声明里没有航线 → 星图上只有节点、没有连线
+  {
+    const lonely = {
+      ...testExp,
+      planets: [{ ...testExp.planets![0]!, lanes: undefined }],
+    } as Expansion;
+    EXPANSIONS.push(lonely);
+    try {
+      const s = fresh({ expansionIds: [lonely.id] });
+      assert.ok(peekStarmap(s)?.nodes.some((n) => n.board === 'castle'), '节点仍然出现');
+      assert.equal(lanesOf(s).some((l) => l.a === 'castle' || l.b === 'castle'), false, '没有航线');
+    } finally {
+      const i = EXPANSIONS.indexOf(lonely);
+      if (i >= 0) EXPANSIONS.splice(i, 1);
+    }
+  }
+
+  // ④ 两个扩展声明同一个 id → 先加载的赢（和航线同一条口径）
+  {
+    const second = {
+      ...testExp,
+      id: 'test-planet-exp-2',
+      planets: [{ ...testExp.planets![0]!, name: '后来者' }],
+    } as Expansion;
+    EXPANSIONS.push(testExp, second);
+    try {
+      const s = fresh({ expansionIds: [testExp.id, second.id] });
+      assert.equal(s.boards?.castle?.name, '城堡星', '先加载的那个赢');
+    } finally {
+      for (const e of [second, testExp]) {
+        const i = EXPANSIONS.indexOf(e);
+        if (i >= 0) EXPANSIONS.splice(i, 1);
+      }
+    }
+  }
 });
 
 test('图的类型只能是清单里的值：写错按星球处理并警告，不会崩', () => {

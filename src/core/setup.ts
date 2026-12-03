@@ -18,6 +18,7 @@ import {
   normalizeExpansionIds,
 } from './expansions.ts';
 import { createDraft } from './draft.ts';
+import { ensureDeclaredPlanets } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
@@ -1056,6 +1057,21 @@ export function createMatch(
       text: '这一局的河没有渡口，过河只能架桥',
     });
   }
+
+  /*
+   * 开局造星球（2026-12-03 步 8）：**由核心统一做，不交给扩展自己**。
+   *
+   * 以前是太空包在 `onMatchStart` 里手写"造月球"。那样有两个问题：
+   *   ① 扩展必须记得写这个钩子，忘了就不会造图；
+   *   ② 核心"造图"和扩展"改初始值"混在一个调用链里，顺序敏感。
+   *
+   * 现在核心只认 `Expansion.planets` 这份声明，谁的声明谁被造——扩展
+   * 不需要任何钩子，只要声明就行。
+   *
+   * 放在扩展钩子**之前**：扩展的 `onMatchStart` 可能想改刚造出来的图
+   * （比如在月球上放点东西），那时图得已经在了。
+   */
+  ensureDeclaredPlanets(state);
 
   // 开局类扩展（改变初始金币、城市耐久等）
   for (const e of activeExpansions(state)) {

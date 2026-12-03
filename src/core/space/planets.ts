@@ -1,0 +1,94 @@
+/**
+ * 「照扩展的声明造星球」（2026-12-03 步 8）。
+ *
+ * ── 以前是什么样 ─────────────────────────────────────
+ *
+ * 加一张图只能在核心的初始化代码里手写一句：
+ *
+ *     state.boards.moon = createMoonBoard(earthW(state), state.seed);
+ *
+ * 谁带来的、叫什么、和谁连着，全散在几处。加第二颗星球要再抄一遍，
+ * 还要记得去 `createStarmap` 里加节点、加航道。
+ *
+ * ── 现在 ────────────────────────────────────────────
+ *
+ * 扩展在自己的定义里写一条 `planets: [PlanetSpec]`，
+ * 这里统一照着造。核心不认识"月球"这个词，也不认识以后的"火星"。
+ *
+ * ── 一条硬规矩：**先看这份存档里有没有** ────────────────
+ *
+ * 已经有那张图就不重造（导入存档、重开同一局都会走到这里）。
+ * 重造会把玩家铺过的甲板、挖过的地形全抹掉。
+ */
+
+import type { Board, GameState, PlanetSpec } from '../types.ts';
+import { earthW } from '../query.ts';
+import { activeExpansions } from '../expansions.ts';
+import { createStarmap } from './starmap.ts';
+
+/**
+ * 这一局启用的扩展里，所有声明的星球（按扩展加载顺序）。
+ *
+ * 顺手去重：两个扩展声明了同一个 id 时，**先加载的赢**——
+ * 和航线（步 6）是同一条口径。
+ */
+export function declaredPlanets(s: GameState): PlanetSpec[] {
+  const out: PlanetSpec[] = [];
+  const seen = new Set<string>();
+  for (const e of activeExpansions(s)) {
+    for (const p of e.planets ?? []) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+/**
+ * 按声明把还没造出来的图造出来；返回这次真的造了哪几张。
+ *
+ * 顺带把星图建好（2026-12-03 步 8）：**声明里有星球，就该有星图**。
+ * 以前这一步写在太空包的 `onMatchStart` 里，所以"只声明了星球、没写那个钩子"
+ * 的扩展会造出图但星图上没有节点——测试当场发现（测试星球就属于这种）。
+ */
+export function ensureDeclaredPlanets(s: GameState): string[] {
+  const specs = declaredPlanets(s);
+  const made: string[] = [];
+  for (const spec of specs) {
+    if (s.boards?.[spec.id]) continue;
+    s.boards ??= {};
+    s.boards[spec.id] = makePlanetBoard(spec, s);
+    made.push(spec.id);
+  }
+  if (specs.length > 0) s.starmap ??= createStarmap({ boards: specs });
+  return made;
+}
+
+/**
+ * 照一条声明造一张图。
+ *
+ * **`create` 收的是"地球边长"，不是"这张图的边长"** —— 尺寸怎么由地球
+ * 换算成自己那张图，是各星球自己的事（月球是 ×0.75 再夹最小值）。
+ * 这里只负责把地球边长和种子递进去。
+ *
+ * 为什么不在核心统一算：`sizeRatio`/`minSize` 是**声明出来给人看的**
+ * （界面、文档、校验能用），真正的换算在 `create` 里。核心替它算一遍
+ * 就等于有两处会算错（这一步真踩过：外面乘了一遍、里面又乘一遍，
+ * 12×12 的地球算出 9×9 的月球）。
+ */
+export function makePlanetBoard(spec: PlanetSpec, s: GameState): Board {
+  const board = spec.create(earthW(s), s.seed);
+  /*
+   * 声明里的属性/航线覆盖造图函数给的那份 —— 声明是"对外承诺"，
+   * 造图函数只管格子长什么样。两个都写时以声明为准，免得两处不一致。
+   */
+  return {
+    ...board,
+    id: spec.id,
+    name: spec.name,
+    kind: spec.kind,
+    ...(spec.attrs ? { attrs: spec.attrs } : {}),
+    ...(spec.lanes ? { lanes: spec.lanes } : {}),
+  };
+}

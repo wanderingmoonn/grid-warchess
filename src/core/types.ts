@@ -2466,6 +2466,33 @@ export interface BoardLane {
   distance: number;
 }
 
+/**
+ * 一个扩展"带来的星球"的声明（2026-12-03 步 8）。
+ *
+ * 以前扩展要加一张图，只能手写代码往 `s.boards[id]` 里塞一个对象——
+ * 没有登记处，核心也不知道"这张图是谁带来的"。
+ * 现在扩展在 `planets` 里写一条，开局时核心照着造。
+ *
+ * 和地形的 `Expansion.terrainDefs` 是同一个形状：
+ * **加东西 = 在归属处写一条记录**，核心不用改。
+ */
+export interface PlanetSpec {
+  /** 图的编号（存档里认它，定了别改） */
+  id: BoardId;
+  /** 地图列表上显示的名字 */
+  name: string;
+  kind: BoardKind;
+  /** 尺寸：按地球边长的比例算，再夹到 [minSize, ∞) */
+  sizeRatio: number;
+  minSize: number;
+  /** 造这张图（给的是地球边长和种子，和 `createMoonBoard` 同签名） */
+  create: (earthSize: number, seed: number) => Board;
+  /** 这张图自己声明的航线（单向，见 `Board.lanes`） */
+  lanes?: BoardLane[];
+  /** 物理属性（重力/气压） */
+  attrs?: BoardAttrs;
+}
+
 export interface Board {
   id: BoardId;
   kind: BoardKind;

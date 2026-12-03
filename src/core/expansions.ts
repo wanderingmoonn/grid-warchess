@@ -20,6 +20,7 @@ import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
 import type { TerrainDef } from './terrain-defs.ts';
+import type { PlanetSpec } from './types.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -1254,6 +1255,18 @@ export interface Expansion {
    * `terrainDefs` 是"定义"。只写名字不写定义会被测试拦下来。
    */
   terrainDefs?: readonly TerrainDef[];
+  /**
+   * 这个扩展带来的**星球**（2026-12-03 步 8）。
+   *
+   * 写一条 = 开局时多一张图、星图上多一个节点、地图列表里多一行。
+   * 以前这些都得在核心的初始化代码里手写 `s.boards.moon = createMoonBoard(…)`。
+   *
+   * 规矩（和地形那套一样）：
+   *   · **没加载这个扩展，这些图一格都不出现**；
+   *   · 图的名字、地形、属性、航线都跟着扩展走，核心不认识它们；
+   *   · 保存进存档的是造好的图本身（`s.boards[id]`），所以读档不依赖扩展还在不在。
+   */
+  planets?: readonly PlanetSpec[];
   mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。

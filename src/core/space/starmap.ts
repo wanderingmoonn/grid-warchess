@@ -57,7 +57,9 @@ export const EARTH_LANES: readonly BoardLane[] = [
  * 只有"有棋盘的节点"进 `nodes`：没开太空包的对局根本没有月球，
  * 也就没有星图（`starmap` 保持 undefined）——那种局里发射井也不存在。
  */
-export function createStarmap(opts: { moon?: boolean; boards?: { id: BoardId; name?: string; lanes?: readonly BoardLane[] }[] } = {}): Starmap {
+export function createStarmap(
+  opts: { moon?: boolean; boards?: readonly { id: BoardId; name: string; lanes?: readonly BoardLane[] }[] } = {},
+): Starmap {
   const nodes: StarNode[] = [{ id: EARTH_NODE, kind: 'planet', board: EARTH, name: '地球' }];
   /* 地球也能自己声明航线（它是玩家主动开的扩展带来的，不是硬编码） */
   const declared: Array<{ board: BoardId; lanes: readonly BoardLane[] }> = [
@@ -71,9 +73,14 @@ export function createStarmap(opts: { moon?: boolean; boards?: { id: BoardId; na
    * 2026-12-03 步 6：航道不再在这里一条条 push，而是**问每张图自己**。
    * 谁声明了就合并谁，重复的按规则去重（见 `lanesFromDeclarations`）。
    */
+  /*
+   * 2026-12-03 步 8：传进来的是**星球声明**（`PlanetSpec`），不只是带航线的。
+   * 节点也从这里出——以前是 `if (opts.moon)` 手写一句 `nodes.push`。
+   */
   for (const b of opts.boards ?? []) {
-    if (!b.lanes || b.lanes.length === 0) continue;
-    declared.push({ board: b.id, lanes: b.lanes });
+    if (b.id === EARTH) continue;
+    nodes.push({ id: b.id, kind: 'planet', board: b.id, name: b.name });
+    if (b.lanes && b.lanes.length > 0) declared.push({ board: b.id, lanes: b.lanes });
   }
   return { nodes, lanes: lanesFromDeclarations(declared, nodes), stations: [], seq: 0 };
 }

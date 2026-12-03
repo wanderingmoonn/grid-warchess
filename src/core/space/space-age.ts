@@ -82,10 +82,9 @@ import {
   stationBuildProblem,
   tickStationTravel,
 } from './station.ts';
-import { earthW } from '../query.ts';
 import type { Expansion, UnitActionOption } from '../expansions.ts';
 import { registerTerrainDefs } from '../terrain-defs.ts';
-import { MOON_BOARD, createMoonBoard, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
+import { MOON_BOARD, MOON_PLANET, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
 import { boardIdOf } from '../board.ts';
 import {
   ALL_SILOS,
@@ -137,7 +136,7 @@ import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
 import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
 import { returnActions, setReturnStation, RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
 import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, ORBITAL_GUARD, ORBITAL_GUARD_ID, ORBITAL_TROOPER, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
-import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
+import { nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
 
 /**
@@ -297,6 +296,13 @@ export const SPACE_AGE: Expansion = {
       surface: false,
     },
   ],
+  /*
+   * 这个扩展带来的星球（2026-12-03 步 8）。
+   *
+   * 一条声明 = 一张图 + 星图上那个节点 + 它的属性 + 它连出去的航线。
+   * 加第二颗星球就往这个数组里再放一条，**核心一行不用改**。
+   */
+  planets: [MOON_PLANET],
   terrains: ['regolith', 'crater', 'deck', 'void', 'wreck'],
   manualNotes: [
     `月球尺寸 = max(${MOON_MIN_SIZE}, round(地球边长 × ${MOON_SIZE_RATIO}))，`
@@ -736,18 +742,16 @@ export const SPACE_AGE: Expansion = {
           teachMissileSilo(def.builds, def.era ?? 0);
         }
       }
-      // 已经有月球就别重复生成（导入存档、重开同一局）
-      if (!state.boards?.moon) {
-        state.boards ??= {};
-        state.boards.moon = createMoonBoard(earthW(state), state.seed);
-      }
       /*
-       * 星图：月球有了就补一张"地球 ↔ 月球"的图。
+       * 造星球 / 建星图**不在这里做**（2026-12-03 步 8）。
        *
-       * 老存档（11-12 之前）没有这个字段，`starmapOf` 会在第一次用到时
-       * 按现有棋盘补一张——这里先建好，读档之后面板、发射井立刻能用。
+       * 核心在 `setup.ts` 里统一调 `ensureDeclaredPlanets(state)`：
+       * 照着 `SPACE_AGE.planets` 这份声明造图、建星图。
+       * 扩展不需要写任何钩子，只要声明。
+       *
+       * 这里只剩"读档之后立刻把星图补出来"这一句（老存档没有这个字段时，
+       * `starmapOf` 会按现有棋盘补一张）。
        */
-      state.starmap ??= createStarmap({ moon: !!state.boards.moon });
       starmapOf(state);
     },
 

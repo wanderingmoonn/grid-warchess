@@ -42,6 +42,10 @@ export const MOON_BOARD = 'moon';
  */
 export const MOON_LANE_DISTANCE = 6;
 
+/** 月球的物理条件（2026-12-03 步 1）：重力 23、气压 1（地球 = 100 作基准） */
+export const MOON_GRAVITY = 23;
+export const MOON_PRESSURE = 1;
+
 /**
  * 月球自己声明的航线（2026-12-03 步 6）：和地球连着，距离 6。
  *
@@ -50,6 +54,7 @@ export const MOON_LANE_DISTANCE = 6;
  * 分两处写是为了让"月球这个包"自个儿说清它和谁连着。
  */
 export const MOON_LANES = [{ to: 'earth' as const, distance: MOON_LANE_DISTANCE }];
+
 
 /** 月球最小边长。再小就放不下着陆区（第 5 步会用到中间那几格） */
 export const MOON_MIN_SIZE = 4;
@@ -91,6 +96,11 @@ function rngOf(seed: number): () => number {
  * 但小图上会收敛到 1——4×4 上撒两个半径 2 的坑就没有落脚的地方了。
  */
 export function createMoonBoard(earthSize: number, seed: number): Board {
+  /*
+   * 2026-12-03 步 8：这里收的一直是**地球**边长，内部再按比例算月球尺寸。
+   * 和 `PlanetSpec.create(earthSize, seed)` 的签名正好一致，所以直接把
+   * `createMoonBoard` 填进声明里就行。
+   */
   const n = moonSizeFor(earthSize);
   const tiles: Tile[] = Array.from({ length: n * n }, () => ({
     terrain: 'regolith' as Terrain,
@@ -184,6 +194,26 @@ export function createMoonBoard(earthSize: number, seed: number): Board {
      * 重力 23：地球 = 100 作基准，月球表面约 16.5%，23 是用户给的数，取整好记。
      * 气压 1：近乎真空（地球海平面 = 100）。
      */
-    attrs: { gravity: 23, pressure: 1 },
+    attrs: { gravity: MOON_GRAVITY, pressure: MOON_PRESSURE },
   };
 }
+
+/**
+ * 月球这颗星球的**完整声明**（2026-12-03 步 8）。
+ *
+ * 以前核心的开局代码里手写着 `state.boards.moon = createMoonBoard(...)`。
+ * 现在它只是这份声明的一条消费结果——核心不认识"月球"这个词。
+ *
+ * 加第二颗星球就是再写一份这样的声明，别处不用改。
+ */
+export const MOON_PLANET = {
+  id: MOON_BOARD,
+  name: '月球',
+  kind: 'planet' as const,
+  sizeRatio: MOON_SIZE_RATIO,
+  minSize: MOON_MIN_SIZE,
+  create: createMoonBoard,
+  lanes: MOON_LANES,
+  attrs: { gravity: MOON_GRAVITY, pressure: MOON_PRESSURE },
+};
+
