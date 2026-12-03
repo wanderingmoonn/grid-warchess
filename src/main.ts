@@ -4913,11 +4913,18 @@ function handleAction(act: string, el: HTMLElement): void {
     case 'god-pick': {
       const type = el.dataset.unit ?? '';
       if (!type) return;
-      // 再点一次同一个兵种＝放下笔刷。否则想"查看一下"还得先跑去点工具栏
-      godBrush =
-        godBrush.kind === 'unit' && godBrush.type === type
-          ? { kind: 'none' }
-          : { kind: 'unit', type };
+      /*
+       * 点同一颗 chip **不再取消**笔刷（2026-12-03 改）。
+       *
+       * 原来是"再点一次＝放下笔刷"，看起来很省事，实际是这次"在月球/站上
+       * 放不了兵"的直接原因：玩家切了图、回来再点一次同一种兵，
+       * 笔刷被悄悄收成"空手"，于是点棋盘变成"看地形信息"——
+       * 屏幕上没有任何东西说明"你的笔刷没了"。
+       *
+       * 放下笔刷有专门的按钮（工具栏的「查看/操控」），不需要在这里兼职。
+       */
+      godBrush = { kind: 'unit', type };
+      godShelfSig = '';   // 强制重排货架，让选中态立刻可见
       render();
       return;
     }
@@ -7958,7 +7965,8 @@ function onGodClick(e: Event): void {
   // 空手：这一格上是什么。沙盒里没有属性卡这回事，
   // 想知道血量就点一下，一句话说清就够了。
   if (godBrush.kind === 'none') {
-    const u = state.units.find((v) => v.x === x && v.y === y);
+    // 按图找：地球 (3,3) 和月球 (3,3) 是两个地方，只比坐标会查看错人
+    const u = state.units.find((v) => boardIdOf(v) === activeBoardId && v.x === x && v.y === y);
     if (u) {
       const def = utype(state, u.type);
       toast(`${state.players[u.owner].name} · ${def.name} ${u.hp}/${def.maxHp} 血`);
