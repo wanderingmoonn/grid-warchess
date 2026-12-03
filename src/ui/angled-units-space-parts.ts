@@ -969,61 +969,132 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
   // 阵营色带（机座上一条）
   poly(ctx, [[-11.6, -6.2], [-11.6, -7.6], [0, -4.4], [0, -3.0]], pal.mid);
 
-  /* ── 主推力组：两个大喷口，往下伸 ── */
-  const nozzle = (cx: number) => {
-    const neckY = -7.6; // 喷口颈部（接机座底部）
-    const bellY = 6.8; // 喇叭口平面（伸出格子下沿）
-    const rNeck = 2.6;
-    const rBell = 7.2;
+  /*
+   * ── 主推力组：两个钟形喷管，炮口朝**左下后方** ──
+   *
+   * 2026-12-03 第三次返工（用户："喷口画得缺乏立体感，现在看上去是在朝着下面推进"）。
+   *
+   * 前两版错在同一个地方：把喷口画成了**正对着观众的平面喇叭口**
+   * （一个上窄下宽的梯形 + 底部一个椭圆）。平面梯形没有回转体该有的明暗层次，
+   * 而"口朝正下方 + 尾焰画在底部"这个组合，读出来的就是
+   * **"这台机器正往下喷，准备往下降"**——和"站在站上、推力指向后方"完全相反。
+   *
+   * 现在按真实火箭喷管（钟形喷管，bell nozzle）重画，关键是三件事：
+   *
+   * 1. **口朝向变了**：口开在**左下**（朝西南偏下），不是正下方。
+   *    这样它读作"尾部朝外、准备点火"，而不是"脚底往下喷"。
+   * 2. **用三段弧线拼出回转体**：喷管内壁是一条**钟形曲线**
+   *    （上段收窄、中段外扩、口沿最快），左右两侧各画一条，
+   *    中间填一条**从亮到暗的带**——这是圆柱/圆锥在斜视角里的标准画法，
+   *    靠明暗渐变出体积，不靠描边。
+   * 3. **口沿是斜切的椭圆**（不是水平椭圆）：跟着口朝的方向倾斜，
+   *    这个倾斜角本身就是"立体"的信号。
+   */
+  const nozzle = (cx: number, dir: 1 | -1) => {
+    // 口的方向：斜朝左下（dir=1）或右下（dir=-1），两台对称外撇
+    const flare = 0.55; // 外撇程度
+    const neckX = cx;
+    const neckY = -6.2; // 颈部（接机座）
+    const mouthX = cx + dir * 5.0 * flare; // 口沿中心的横偏
+    const mouthY = 7.4; // 口沿中心的高度
 
-    // 颈部（细的一段，先画，被喇叭压住）
-    poly(ctx, [[cx - rNeck, neckY], [cx + rNeck, neckY], [cx + rNeck, neckY + 3.0], [cx - rNeck, neckY + 3.0]], m.steelMid, m.edge, 0.55);
+    const rNeck = 2.1;
+    const rMouth = 6.2;
 
-    // 喇叭口主体：上窄下宽，用左右两半做受光/背光
-    poly(
-      ctx,
-      [[cx - rNeck, neckY + 3.0], [cx, neckY + 3.0], [cx, bellY], [cx - rBell, bellY]],
-      m.steelLit,
-      m.edge,
-      0.65,
-    );
-    poly(
-      ctx,
-      [[cx + rNeck, neckY + 3.0], [cx, neckY + 3.0], [cx, bellY], [cx + rBell, bellY]],
-      m.gunMid,
-      m.edge,
-      0.65,
-    );
-    // 喇叭口外缘一圈（加厚口）
-    ring(ctx, cx, bellY, rBell, rBell * 0.38, m.gunDark, m.edge, 0.6);
-    // 口内：三层尾焰（外橘红 → 中橙黄 → 内亮白），很短，表示"正在推力"
-    ring(ctx, cx, bellY, rBell * 0.82, rBell * 0.31, 'rgba(235, 107, 43, 0.55)');
-    ring(ctx, cx, bellY, rBell * 0.58, rBell * 0.22, 'rgba(255, 210, 98, 0.80)');
-    ring(ctx, cx, bellY, rBell * 0.30, rBell * 0.115, 'rgba(255, 252, 240, 0.92)');
-    // 口沿上的加强筋（六根，指向中心）
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2;
-      seg(
-        ctx,
-        cx + Math.cos(ang) * rBell * 0.86,
-        bellY + Math.sin(ang) * rBell * 0.33,
-        cx + Math.cos(ang) * rBell * 0.98,
-        bellY + Math.sin(ang) * rBell * 0.375,
-        m.steelMid,
-        0.8,
-      );
+    /*
+     * 钟形轮廓：从颈部到口沿，先"收腰"再"张开"。
+     * 参数 t: 0 = 颈部, 1 = 口沿。
+     * 横向半径按钟形曲线增长：r(t) = rNeck + (rMouth - rNeck) * t^1.9
+     * （指数 > 1 → 上段几乎不收张、下段急速张开，就是钟形喷管的样子）
+     */
+    const steps = 12;
+    const left: Array<[number, number]> = [];
+    const right: Array<[number, number]> = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const r = rNeck + (rMouth - rNeck) * Math.pow(t, 1.9);
+      const y = neckY + (mouthY - neckY) * t;
+      const x = neckX + (mouthX - neckX) * (t * t); // 中心线逐渐外撇
+      left.push([x - r, y]);
+      right.push([x + r, y]);
     }
+
+    /*
+     * 三个明暗带：左（受光最亮）→ 中（中调）→ 右（背光最暗）。
+     * 每带都是"左边界的点 + 右边界的点"连成的多边形，
+     * 用内插的中间线把圆筒分成三份 —— 这是回转体的标准打法。
+     */
+    const bandPts = (k0: number, k1: number): Array<[number, number]> => {
+      const pts: Array<[number, number]> = [];
+      for (let i = 0; i <= steps; i++) {
+        const dx = left[i]![0] + (right[i]![0] - left[i]![0]) * k0;
+        pts.push([dx, left[i]![1]]);
+      }
+      for (let i = steps; i >= 0; i--) {
+        const dx = left[i]![0] + (right[i]![0] - left[i]![0]) * k1;
+        pts.push([dx, left[i]![1]]);
+      }
+      return pts;
+    };
+
+    // 整体外轮廓先铺一层深色（保证边缘干净）
+    const outline: Array<[number, number]> = [...left, ...[...right].reverse()];
+    poly(ctx, outline, m.gunDark, m.edge, 0.7);
+    // 三段明暗：受光 / 中调 / 背光
+    poly(ctx, bandPts(0.0, 0.34), m.steelLit);
+    poly(ctx, bandPts(0.34, 0.68), m.steelMid);
+    poly(ctx, bandPts(0.68, 1.0), m.gunMid);
+
+    // 颈部一圈加固环
+    seg(ctx, neckX - rNeck, neckY, neckX + rNeck, neckY, m.panelDark, 1.4);
+
+    /*
+     * 口沿：斜切的椭圆（跟着口朝向倾斜）。
+     * 倾斜量 = 口的横向偏移，这样口看起来是"朝左下张开的"而不是正对观众。
+     */
+    const tilt = dir * 0.42;
+    const mouthCx = mouthX;
+    const mouthCy = mouthY;
+    // 口沿外缘（深色厚边）
+    ctx.beginPath();
+    ctx.ellipse(mouthCx, mouthCy, rMouth, rMouth * 0.42, tilt, 0, Math.PI * 2);
+    ctx.fillStyle = m.gunDark;
+    ctx.fill();
+    ctx.strokeStyle = m.edge;
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+    // 口内：一圈内壁（受光面在上、暗面在下）
+    ctx.beginPath();
+    ctx.ellipse(mouthCx, mouthCy - 0.6, rMouth * 0.86, rMouth * 0.34, tilt, 0, Math.PI * 2);
+    ctx.fillStyle = m.panelDark;
+    ctx.fill();
+    // 内壁受光的那一小半（亮弧）
+    ctx.beginPath();
+    ctx.ellipse(mouthCx, mouthCy - 0.6, rMouth * 0.86, rMouth * 0.34, tilt, Math.PI * 0.95, Math.PI * 1.95);
+    ctx.fillStyle = m.steelMid;
+    ctx.fill();
+    // 喷口内的推力光：一小团暖色（不是"往下倒火"，是口里透着光）
+    ctx.beginPath();
+    ctx.ellipse(mouthCx, mouthCy - 0.4, rMouth * 0.56, rMouth * 0.22, tilt, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 196, 110, 0.72)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(mouthCx, mouthCy - 0.4, rMouth * 0.28, rMouth * 0.11, tilt, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 252, 240, 0.92)';
+    ctx.fill();
   };
 
-  nozzle(-6.0);
-  nozzle(6.0);
+  // 左喷管朝左下、右喷管朝右下 —— 两台外撇，读作"尾部喷口"
+  nozzle(-5.4, -1);
+  nozzle(5.4, 1);
 
-  // 两喷口之间的连接横梁（把它们连成"一组主推力"）
-  poly(ctx, [[-6.0, -0.4], [6.0, -0.4], [6.0, 1.0], [-6.0, 1.0]], m.gunMid, m.edge, 0.5);
+  // 两喷管之间的机座连接件（说明它们挂在同一台发动机上）
+  poly(ctx, [[-5.4, -6.2], [5.4, -6.2], [5.4, -3.4], [-5.4, -3.4]], m.steelMid, m.edge, 0.6);
+  poly(ctx, [[-5.4, -6.2], [5.4, -6.2], [5.4, -5.2], [-5.4, -5.2]], m.steelLit);
 
   // 顶部燃料管 + 阀门（机座顶上）
-  seg(ctx, 0, -7.6 - 5.4, 0, -16.2, m.steelMid, 1.8);
-  ring(ctx, 0, -16.4, 2.2, 1.1, m.amberMid, m.edge, 0.45);
+  seg(ctx, 0, -13.0, 0, -16.6, m.steelMid, 1.8);
+  ring(ctx, 0, -16.8, 2.2, 1.1, m.amberMid, m.edge, 0.45);
 }
 
 /**

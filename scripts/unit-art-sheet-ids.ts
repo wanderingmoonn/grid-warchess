@@ -75,6 +75,8 @@ export const ANGLE_TEST_IDS: Cell[] = [
   { label: '★ 太阳能舱（1×1 · 240金）', opts: makeOpts('station-solar', 'A'), scale: REAL, footprint: 1 },
   { label: '★ 维生仓（1×1 · 360金）', opts: makeOpts('station-life-support', 'A'), scale: REAL, footprint: 1 },
   { label: '★ 推进器舱（1×1 · 420金）', opts: makeOpts('station-thruster', 'A'), scale: REAL, footprint: 1 },
+  /* 放大的推进器舱：专门用来看喷管的立体感（2.2 倍） */
+  { label: '推进器舱放大 2.2×（看喷管体积）', opts: makeOpts('station-thruster', 'A'), scale: REAL * 2.2, footprint: 1 },
   { label: '★ 遥感模块（1×1 · 380金）', opts: makeOpts('station-remote', 'A'), scale: REAL, footprint: 1 },
   { label: '★ 微重力研究室（1×1 · 450金）', opts: makeOpts('station-lab-gravity', 'A'), scale: REAL, footprint: 1 },
   { label: '★ 材料研究室（1×1 · 450金）', opts: makeOpts('station-lab-material', 'A'), scale: REAL, footprint: 1 },

@@ -103,20 +103,49 @@ class SvgCtx {
     if (this._first) this._d += 'Z ';
     this._closed = true;
   }
-  ellipse(cx: number, cy: number, rx: number, ry: number) {
-    // 用四段贝塞尔近似椭圆，和浏览器足够接近
+  /**
+   * 椭圆。第 5 个参数 `rot` 是**旋转角**（画布的 `ctx.ellipse` 就有它）。
+   *
+   * 2026-12-03 补上：推进器喷口的口沿是**斜切椭圆**，
+   * 靠这个倾斜角才读得出"口朝左下方"的立体感。
+   * 之前这里忽略了 rot，斜切会被画成正椭圆，立体感全丢。
+   */
+  ellipse(cx: number, cy: number, rx: number, ry: number, rot = 0) {
     const k = 0.5522847498;
-    const x = this.px(cx);
-    const y = this.py(cy);
     const ax = rx * Math.abs(this.sx);
     const ay = ry * Math.abs(this.sy);
+    const cs = Math.cos(rot);
+    const sn = Math.sin(rot);
+    // 椭圆的四个极值点，按 rot 旋转后再平移到中心
+    const pt = (ux: number, uy: number): [number, number] => [
+      this.px(cx) + ux * ax * cs - uy * ay * sn,
+      this.py(cy) + ux * ax * sn + uy * ay * cs,
+    ];
+    const p0 = pt(1, 0);
+    const p1 = pt(0, 1);
+    const p2 = pt(-1, 0);
+    const p3 = pt(0, -1);
+    // 控制点沿切线方向
+    const c = (p: [number, number], ux: number, uy: number, s: number): [number, number] => [
+      p[0] + (ux * ax * cs - uy * ay * sn) * s * k,
+      p[1] + (ux * ax * sn + uy * ay * cs) * s * k,
+    ];
+    const c01a = c(p0, 0, 1, 1);
+    const c01b = c(p1, 1, 0, -1);
+    const c12a = c(p1, -1, 0, -1);
+    const c12b = c(p2, 0, 1, -1);
+    const c23a = c(p2, 0, -1, -1);
+    const c23b = c(p3, -1, 0, 1);
+    const c30a = c(p3, 1, 0, 1);
+    const c30b = c(p0, 0, -1, 1);
+    const f = (n: number) => n.toFixed(2);
     this._first = [cx, cy];
     this._d +=
-      `M${(x + ax).toFixed(2)},${y.toFixed(2)} ` +
-      `C${(x + ax).toFixed(2)},${(y + ay * k).toFixed(2)} ${(x + ax * k).toFixed(2)},${(y + ay).toFixed(2)} ${x.toFixed(2)},${(y + ay).toFixed(2)} ` +
-      `C${(x - ax * k).toFixed(2)},${(y + ay).toFixed(2)} ${(x - ax).toFixed(2)},${(y + ay * k).toFixed(2)} ${(x - ax).toFixed(2)},${y.toFixed(2)} ` +
-      `C${(x - ax).toFixed(2)},${(y - ay * k).toFixed(2)} ${(x - ax * k).toFixed(2)},${(y - ay).toFixed(2)} ${x.toFixed(2)},${(y - ay).toFixed(2)} ` +
-      `C${(x + ax * k).toFixed(2)},${(y - ay).toFixed(2)} ${(x + ax).toFixed(2)},${(y - ay * k).toFixed(2)} ${(x + ax).toFixed(2)},${y.toFixed(2)} Z `;
+      `M${f(p0[0])},${f(p0[1])} ` +
+      `C${f(c01a[0])},${f(c01a[1])} ${f(c01b[0])},${f(c01b[1])} ${f(p1[0])},${f(p1[1])} ` +
+      `C${f(c12a[0])},${f(c12a[1])} ${f(c12b[0])},${f(c12b[1])} ${f(p2[0])},${f(p2[1])} ` +
+      `C${f(c23a[0])},${f(c23a[1])} ${f(c23b[0])},${f(c23b[1])} ${f(p3[0])},${f(p3[1])} ` +
+      `C${f(c30a[0])},${f(c30a[1])} ${f(c30b[0])},${f(c30b[1])} ${f(p0[0])},${f(p0[1])} Z `;
     this._closed = true;
   }
   arc(cx: number, cy: number, r: number, _a0: number, _a1: number) {
