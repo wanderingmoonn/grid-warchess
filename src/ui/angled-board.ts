@@ -290,7 +290,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      */
     let anyWater = false;
     for (let i = 0; i < total; i += 1) {
-      if (isWaterTerrain(grid.tiles[i]?.terrain)) { anyWater = true; break; }
+      if (isWaterTerrain(state.tiles[i]?.terrain)) { anyWater = true; break; }
     }
     if (!anyWater) return { key: `${w}x${h}:dry`, meta: new Array(total).fill(null), bodies: [] };
 
@@ -935,8 +935,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return [project(x, y, lift), project(x + width, y, lift), project(x + width, y + width, lift), project(x, y + width, lift)];
   }
 
-  function at(_state: GameState, x: number, y: number): Terrain | undefined {
-    if (x >= 0 && x < grid.w && y >= 0 && y < grid.h) return grid.tiles[y * grid.w + x]?.terrain;
+  function at(state: GameState, x: number, y: number): Terrain | undefined {
+    if (x >= 0 && x < grid.w && y >= 0 && y < grid.h) return state.tiles[y * grid.w + x]?.terrain;
   }
 
   function heightAt(state: GameState, x: number, y: number): number {
@@ -4263,7 +4263,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             return surface === tile.terrain ? tile : { ...tile, terrain: surface };
           }),
         }
-      : state;
+      : state.tiles === grid.tiles ? state : { ...state, tiles: grid.tiles };
     paintedState = terrain;
     waterGridInStatic = useLayerCache && cacheGround && waterMotionAllowed(terrain);
     const marksByCell = new Map<number, Array<{ owner: string }>>();

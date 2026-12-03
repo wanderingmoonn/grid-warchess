@@ -13,16 +13,14 @@
  *   只要他换个顺序，教程就会卡住并显示"请点结束回合"，而他其实早就做完了。
  *   绑状态就不会——我们只关心"那个农民掉血了没有""城破了没有"。
  *
- * 为什么 B 席由教程代按结束回合：
- *   教程局里 B 不接 AI（见 core/tutorial.ts 文件头）。不代按的话，玩家结束回合后
- *   界面会停在"对方回合"，而对面永远不会动——新手会以为游戏卡了。所以只要看到
- *   `current === 'B'`，就延迟一帧替他按下结束回合，并配一句话解释"对面也在动"。
+ * 对手由教程驱动。第一关自动交回回合，第二关按固定目标走子。
  *
  * 卡片挂在 body 上，不挂 #app：`render()` 每帧会整块重写 #app 里的东西，
  * 挂进去等于每帧重建一次卡片（动画会闪、按钮会丢焦点）。
  */
 import { earthW, earthH } from '../core/query.ts';
 import { reachableTiles, unitsOf } from '../core/rules.ts';
+import { CROSSING_BRIDGE, CROSSING_HILL, nextCrossingEnemyAction } from '../core/tutorial-crossing.ts';
 import type { Action, GameState } from '../core/types.ts';
 
 export interface TutorialHooks {
@@ -30,6 +28,8 @@ export interface TutorialHooks {
   apply: (a: Action) => void;
   /** 退出教程：main 负责把玩家原来那局还回去 */
   exit: () => void;
+  openCrossing?: () => void;
+  refresh?: () => void;
 }
 
 interface Ctx {
@@ -125,7 +125,7 @@ function allowedDestinations(s: GameState): Array<{ x: number; y: number }> {
 /** 这一步允不允许落在这个格子上（只在「走过去」那一步设限） */
 export function tutorialAllowsMove(state: GameState, x: number, y: number): boolean {
   if (!active) return true;
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   if (!step || step.key !== 'move') return true;
   return allowedDestinations(state).some((p) => p.x === x && p.y === y);
 }
@@ -148,7 +148,7 @@ function snapOf(s: GameState, tile: { x: number; y: number } | null = null): Sna
   };
 }
 
-const STEPS: Step[] = [
+const BASICS_STEPS: Step[] = [
   {
     key: 'goal',
     title: '赢的条件只有一个',
@@ -237,10 +237,31 @@ const STEPS: Step[] = [
   {
     key: 'done',
     title: '赢了',
-    body: () => '这就是一局棋的骨架：选兵 → 移动 → 攻击 → 结束回合 → 升级城市 → 造兵 → 攻城接管。\n\n这一局没教扩展包、迷雾、多人模式和指挥官模式——那些等你打赢一局标准的再来。\n下面点「回到首页」，去开一局真的。',
+    body: () => '你接管了敌城。下一关练两支兵怎么配合。',
   },
 ];
 
+const CROSSING_STEPS: Step[] = [
+  {
+    key: 'crossing',
+    title: '守住渡口',
+    body: () => crossingHint
+      ? '民兵守桥，弓手上丘陵。从丘陵射向对岸谷地时，射程从 3 格变成 4 格。'
+      : '击退两名民兵，保住弓手。敌人会从桥上压过来，想想两支兵各站哪。',
+    mark: () => crossingHint ? [CROSSING_BRIDGE, CROSSING_HILL] : [],
+    done: ({ state }) => state.winner !== null,
+  },
+  {
+    key: 'done',
+    title: '守住了渡口',
+    body: ({ state }) => state.winner === ME
+      ? '你击退了两名敌兵，弓手也保住了。占住过河的路，远程兵就有空间出手。'
+      : '弓手阵亡了。重试时先守住桥口，再找弓手够得到敌人的位置。',
+  },
+];
+
+let steps = BASICS_STEPS;
+let crossingHint = false;
 let active = false;
 let stepIndex = 0;
 let snap: Snap = {
@@ -258,18 +279,24 @@ let card: HTMLElement | null = null;
  */
 let hostDoc: Document | null = null;
 let marked: HTMLElement[] = [];
-let endingTurn = false;
+let enemyTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function tutorialOn(): boolean {
   return active;
 }
 
-export function tutorialStart(h: TutorialHooks, host?: HTMLElement): void {
+export function crossingTutorialOn(): boolean {
+  return active && steps === CROSSING_STEPS;
+}
+
+export function tutorialStart(h: TutorialHooks, host?: HTMLElement, lesson: 1 | 2 = 1): void {
+  tutorialExit();
   hostDoc = host?.ownerDocument ?? (typeof document === 'undefined' ? null : document);
   hooks = h;
+  steps = lesson === 2 ? CROSSING_STEPS : BASICS_STEPS;
   active = true;
   stepIndex = 0;
-  endingTurn = false;
+  crossingHint = false;
 }
 
 export function tutorialSnapshot(state: GameState, tile: { x: number; y: number } | null = null): void {
@@ -282,7 +309,7 @@ export function tutorialMarks(state: GameState): {
   cityId: string | null;
   ownCityId: string | null;
 } {
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   if (!active || !step) return { tiles: [], cityId: null, ownCityId: null };
   const tiles = (step.mark?.({ state, selectedId: null, tile: null }) ?? []).map((p) => p.y * earthW(state) + p.x);
   const cityId = step.markCity ? (foeCity(state)?.id ?? null) : null;
@@ -299,7 +326,7 @@ export function tutorialMarks(state: GameState): {
  */
 export function tutorialBlocking(): boolean {
   if (!active) return false;
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   return Boolean(step) && !step.done;
 }
 
@@ -309,17 +336,19 @@ export function tutorialBlocking(): boolean {
  * 布景代码里，反而看不出每一步在验什么。
  */
 export function tutorialGoto(key: string): void {
-  const i = STEPS.findIndex((x) => x.key === key);
+  const i = steps.findIndex((x) => x.key === key);
   if (i >= 0) stepIndex = i;
 }
 
 /** 当前步骤（给用例断言用） */
 export function tutorialStep(): string {
-  return STEPS[stepIndex]?.key ?? 'off';
+  return steps[stepIndex]?.key ?? 'off';
 }
 
 export function tutorialExit(): void {
   active = false;
+  clearTimeout(enemyTimer);
+  enemyTimer = undefined;
   hooks = null;
   for (const el of marked) el.classList.remove('tut-ring');
   marked = [];
@@ -338,25 +367,25 @@ export function tutorialTick(
 ): boolean {
   if (!active || !hooks || !hostDoc) return false;
 
-  // B 席：教程代按结束回合。延迟一帧，避免在 render 里再触发一次 render 的递归。
+  // 第一关让对面直接过回合。第二关逐步走子，让玩家看清敌兵从哪来。
   if (state.current !== ME && !state.winner) {
-    if (!endingTurn) {
-      endingTurn = true;
-      setTimeout(() => {
-        endingTurn = false;
-        if (active && hooks) hooks.apply({ type: 'END_TURN' } as Action);
-      }, 300);
+    const crossing = crossingTutorialOn();
+    if (enemyTimer === undefined) {
+      enemyTimer = setTimeout(() => {
+        enemyTimer = undefined;
+        if (active && hooks) hooks.apply(crossing ? nextCrossingEnemyAction(state) : { type: 'END_TURN' });
+      }, crossing ? 450 : 300);
     }
-    paint(state, selectedId, tile, '对面在走它的回合……（这一局它不会打你）');
+    paint(state, selectedId, tile, crossing ? '敌军正在推进。' : '对面在走它的回合……（这一局它不会打你）');
     return false;
   }
 
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   if (!step) return false;
   if (step.done && step.done({ state, selectedId, tile }, snap)) {
     stepIndex += 1;
     snap = snapOf(state, tile);
-    if (stepIndex >= STEPS.length) {
+    if (stepIndex >= steps.length) {
       tutorialExit();
       return false;
     }
@@ -375,7 +404,7 @@ function paint(
   override?: string,
 ): void {
   const doc = hostDoc;
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   if (!doc || !step) return;
 
   if (!card) {
@@ -390,6 +419,8 @@ function paint(
       <p class="tut-body"></p>
       <div class="tut-foot">
         <button class="btn btn-primary" data-tut="next" type="button">继续</button>
+        <button class="btn btn-primary" data-tut="crossing" type="button" hidden></button>
+        <button class="btn" data-tut="hint" type="button" hidden aria-pressed="false">提示</button>
         <button class="btn" data-tut="done" type="button" hidden>回到首页</button>
       </div>
     `;
@@ -405,9 +436,14 @@ function paint(
         // 只有讲解步（没有 done）才允许手动继续；有 done 的步必须真做到
         stepIndex += 1;
         snap = snapOf(state, tile);
-        if (stepIndex >= STEPS.length) hooks?.exit();
+        if (stepIndex >= steps.length) hooks?.exit();
         else paint(state, selectedId, tile);
         return;
+      }
+      if (act === 'crossing') hooks?.openCrossing?.();
+      if (act === 'hint') {
+        crossingHint = !crossingHint;
+        hooks?.refresh?.();
       }
       if (act === 'done') hooks?.exit();
     });
@@ -427,12 +463,21 @@ function paint(
   const selEl = step.markSel ? doc.querySelector<HTMLElement>(step.markSel) : null;
   if (selEl) { selEl.classList.add('tut-ring'); marked.push(selEl); }
 
-  card.querySelector('.tut-step')!.textContent = `第 ${stepIndex + 1} / ${STEPS.length} 步`;
-  card.querySelector('.tut-title')!.textContent = step.title;
+  const crossing = crossingTutorialOn();
+  const failed = crossing && state.winner === 'B';
+  card.querySelector('.tut-step')!.textContent = crossing ? '新手教程 · 第 2 关' : `第 ${stepIndex + 1} / ${steps.length} 步`;
+  card.querySelector('.tut-title')!.textContent = failed ? '弓手阵亡' : step.title;
   card.querySelector('.tut-body')!.textContent = override ?? step.body({ state, selectedId, tile });
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;
   const done = card.querySelector<HTMLButtonElement>('[data-tut="done"]')!;
   const isLast = step.key === 'done';
+  const crossingButton = card.querySelector<HTMLButtonElement>('[data-tut="crossing"]')!;
+  crossingButton.hidden = !isLast || !hooks?.openCrossing;
+  crossingButton.textContent = crossing ? (failed ? '重试本关' : '再玩一次') : '下一关 · 守住渡口';
+  const hint = card.querySelector<HTMLButtonElement>('[data-tut="hint"]')!;
+  hint.hidden = !crossing || isLast || state.current !== ME;
+  hint.setAttribute('aria-pressed', String(crossingHint));
+  hint.textContent = crossingHint ? '收起提示' : '提示';
   next.hidden = Boolean(step.done) || isLast;
   done.hidden = !isLast;
 }

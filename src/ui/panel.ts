@@ -2853,6 +2853,8 @@ export interface TopbarState {
   replay?: boolean;
   /** 上帝模式：全图无雾，两边都归玩家摆，所以"轮到谁"不是重点 */
   god?: boolean;
+  /** 教程的对手由关卡接管。 */
+  tutorial?: boolean;
   /** 指挥官模式：顶栏那颗"交给 AI"要换成"交给参谋部"（同一个动作的另一条入口） */
   commander?: boolean;
   /** 参谋部正在批量执行 */
@@ -2931,6 +2933,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.spectator ? 1 : 0,
     s.replay ? 1 : 0,
     s.god ? 1 : 0,
+    s.tutorial ? 1 : 0,
     s.fog ? 1 : 0,
     s.blackout ? 1 : 0,
     // 目标那一行里的"还剩几次"每回合都会变，进签名才会跟着重绘
@@ -2996,7 +2999,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   if (ai) {
     // 沙盒里"托管某一方"这个开关没有意义：两边本来就归 AI 打，
     // 而顶栏这个按钮会把它变成"回合自动往前跑"，摆兵就摆不安稳了。
-    ai.hidden = s.god === true || s.replay === true;
+    ai.hidden = s.god === true || s.replay === true || s.tutorial === true;
     // 指挥官模式：这一方本来就在 AI 手里，"交给 AI / 收回操作权"没有第二种解释。
     // 这里的按钮改成同一件事的另一个入口——执行一批再交还，和参谋部那颗同源，
     // 顺手点错不会把对面也托管掉。
@@ -3032,7 +3035,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
    * 「规则书」「反馈」「首页」留着：它们不碰这一局。
    */
   const online = ref('online');
-  if (online) online.hidden = s.replay === true;
+  if (online) online.hidden = s.replay === true || s.tutorial === true;
   const exp = ref('export');
   if (exp) exp.hidden = s.replay === true;
   return true;

@@ -35,6 +35,7 @@ import { drainDamageLedger, startDamageLedger } from '../src/core/rules.ts';
 import { buildMatchReport } from '../src/core/report.ts';
 import {
   applyAction,
+  attackableTargets,
   citiesOf,
   cityTiles,
   effectiveStats,
@@ -64,6 +65,7 @@ import {
   tutorialTick,
 } from '../src/ui/tutorial.ts';
 import { createTutorialMatch } from '../src/core/tutorial.ts';
+import { CROSSING_BRIDGE, CROSSING_HILL, createCrossingTutorialMatch, nextCrossingEnemyAction } from '../src/core/tutorial-crossing.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
@@ -9702,6 +9704,54 @@ check('新手教程：攻城、入驻并重建后获胜', () => {
   assert.equal(s.winner, null);
   act({ type: 'REBUILD', unitId: mine().id, cityId: foeCity().id }, '重建');
   assert.equal(s.winner, 'A');
+});
+
+check('渡口教学：选做提示指向桥和丘陵，离开后恢复常规存档', () => {
+  const saved = createTutorialMatch();
+  const fresh = bootWith(saved, '?tutorial=2');
+  try {
+    const d = fresh.document;
+    const click = (selector: string) => d.querySelector<HTMLElement>(selector)!.click();
+    assert.equal(d.querySelector('.tut-title')?.textContent, '守住渡口');
+    assert.equal(d.querySelectorAll('#board .tile').length, 64);
+    assert.equal(d.querySelectorAll('#board .unit.owner-A').length, 2);
+    assert.equal(d.querySelectorAll('#board .unit.owner-B').length, 2);
+    assert.equal(d.querySelectorAll('#board .tile.tut-ring').length, 0);
+    click('[data-tut="hint"]');
+    assert.equal(d.querySelectorAll('#board .tile.tut-ring').length, 2);
+    assert.match(d.querySelector('.tut-body')?.textContent ?? '', /4 格/);
+    click('[data-tut="skip"]');
+    assert.ok(d.querySelector('.title-screen'));
+    assert.equal(d.querySelector('.tut-card'), null);
+    assert.equal(d.querySelectorAll('#board .tile').length, 144);
+  } finally {
+    fresh.close();
+  }
+});
+
+check('渡口教学：丘陵能打到谷地后卫，桥上的民兵替弓手接敌', () => {
+  const play = (guard: boolean) => {
+    let s = createCrossingTutorialMatch();
+    const [militia, archer] = unitsOf(s, 'A');
+    const rear = unitsOf(s, 'B').find((u) => u.y === 1)!;
+    const bow = () => s.units.find((u) => u.id === archer!.id)!;
+    const act = (action: Parameters<typeof applyAction>[1]) => {
+      const result = applyAction(s, action);
+      assert.ok(result.ok, JSON.stringify(action));
+      s = result.state;
+    };
+    assert.ok(!attackableTargets(s, bow()).some((u) => u.id === rear.id));
+    if (guard) act({ type: 'MOVE', unitId: militia!.id, ...CROSSING_BRIDGE });
+    act({ type: 'MOVE', unitId: bow().id, ...CROSSING_HILL });
+    assert.ok(attackableTargets(s, bow()).some((u) => u.id === rear.id));
+    const hp = bow().hp;
+    act({ type: 'END_TURN' });
+    for (let i = 0; i < 5 && s.current === 'B'; i++) act(nextCrossingEnemyAction(s));
+    assert.equal(s.current, 'A');
+    assert.equal(bow().hp < hp, !guard);
+  };
+  play(true);
+  play(false);
 });
 
 check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来', () => {

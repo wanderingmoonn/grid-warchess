@@ -11,6 +11,7 @@ import * as tutorial from './ui/tutorial.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { createSideDrawer } from './ui/side-drawer.ts';
 import { createTutorialMatch } from './core/tutorial.ts';
+import { createCrossingTutorialMatch } from './core/tutorial-crossing.ts';
 
 import { holdOf } from './core/carry.ts';
 import { bridgeCombatTarget } from './core/bridges.ts';
@@ -1030,6 +1031,7 @@ const {
 } = roomSession;
 /** 视角玩家：联机时永远是自己那一方，而不是"现在轮到谁" */
 function me(s = state): PlayerId {
+  if (s === state && tutorial.tutorialOn()) return 'A';
   // 上帝模式没有"我的一方"：两边都归你摆，所以视角跟着当前行动方走。
   // 这一步很重要——面板和点击判定里的 `mine` 都要有个主人，
   // 固定成 A 会让"轮到蓝方时点蓝方的兵"变成点别人家的东西。
@@ -1079,6 +1081,7 @@ function myTurn(): boolean {
    * 点下去被闸门挡住，这正是"棋局和界面各说各话"的来源。
    */
   if (replay) return false;
+  if (tutorial.tutorialOn()) return state.current === 'A';
   if (!room) return true;
   // 观战位永远"不是我的回合"：这一个判断同时挡住了走子、产兵、提交、认输
   if (room.spectator) return false;
@@ -1268,7 +1271,7 @@ function panelInput(known?: PlayerView): PanelInput {
      * 上帝模式、双 AI 观战**给**：前者是自家最常用的模式，
      * 后者打完一局正好发群里。
      */
-    battleCard: state.winner !== null && replay === null,
+    battleCard: state.winner !== null && replay === null && !tutorial.crossingTutorialOn(),
   };
 }
 
@@ -1634,13 +1637,14 @@ function render(): void {
     paused: aiPaused,
     speedName: AI_SPEED_NAME[aiSpeed] ?? '快',
     roomCode: room?.code ?? null,
-    waitingForPeer: replay === null && !myTurn() && !state.winner,
+    waitingForPeer: room !== null && replay === null && !myTurn() && !state.winner,
     spectator: watching(),
     replay: replay !== null,
     god: state.config.godMode === true,
+    tutorial: tutorial.tutorialOn(),
     commander: state.config.commanderMode === true,
     commanderRunning: commanderRun !== null,
-    goalLine: levelGoalLine(state),
+    goalLine: tutorial.crossingTutorialOn() ? '击退敌军 · 保住弓手' : levelGoalLine(state),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
@@ -1728,7 +1732,7 @@ const boardRotation = createBoardRotation({
    * 我们这边（2026-12-02）已经把那道限制拆了：月球和空间站也能切、能转。
    * 所以这里只留教学关的判断（教学步骤是写死的，俯视会挡住要指的那格）。
    */
-  allowProjection: () => !tutorial.tutorialOn(),
+  allowProjection: () => !tutorial.tutorialOn() || tutorial.crossingTutorialOn(),
   clearCombatPreview,
   clearActionFeedback,
   render,
@@ -6708,29 +6712,33 @@ function playtestLevel(level: LevelDef): void {
  * 都会调 saveMatch，不挂起的话玩家正在打的那局会被一张教学棋盘顶掉，
  * 而且没有任何提示——退出教程时再把存档读回来，他原来那局还在原地。
  */
-function startTutorial(): void {
+function startTutorial(lesson: 1 | 2 = 1): void {
   suspendSaves(true);
-  replaceMatchState(createTutorialMatch());
+  closeTitle?.();
+  replaceMatchState(lesson === 2 ? createCrossingTutorialMatch() : createTutorialMatch());
   detachRoom();
   resetZoom();
   clearSelection();
+  undoStack = [];
+  undoLogMarks = [];
+  dropHeatFlash();
+  clearActionFeedback();
   aiPaused = true;
-  tutorialStartHooks();
-  tutorial.tutorialSnapshot(state, selection.kind === 'tile' ? selection : null);
-  render();
-  toast('新手教程：跟着卡片走就行，随时可以跳过');
-}
-
-function tutorialStartHooks(): void {
   tutorial.tutorialStart({
     apply: (a) => {
       const r = applyAction(state, a);
       if (!r.ok) return;
+      recordMovePath(a, r.movePath);
+      noteHpDrops(state, r.state);
       state = r.state;
       render();
     },
     exit: exitTutorial,
-  }, document.body);
+    openCrossing: () => startTutorial(2),
+    refresh: render,
+  }, document.body, lesson);
+  tutorial.tutorialSnapshot(state);
+  render();
 }
 
 /**
@@ -6745,6 +6753,8 @@ function exitTutorial(): void {
   suspendSaves(false);
   replaceMatchState(loadMatch() ?? createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
   clearSelection();
+  undoStack = [];
+  undoLogMarks = [];
   render();
   showTitle();
   kickAiIfNeeded();
@@ -9237,7 +9247,9 @@ const forceHome = new URLSearchParams(location.search).get('home') === '1';
  * 再盖一张首页上去等于没生效（2026-11-23 用户报的第一版就是这样）。
  * `?home=1` 仍然压过它——想回门面随时能回。
  */
-if (forceHome || (!resuming && invited.length < 4 && !examLevel)) showTitle();
+if (!forceHome && invited.length < 4 && !examLevel && new URLSearchParams(location.search).get('tutorial') === '2') {
+  startTutorial(2);
+} else if (forceHome || (!resuming && invited.length < 4 && !examLevel)) showTitle();
 
 /*
  * 审核台：`&admin=1` 打开（2026-11-16）。
