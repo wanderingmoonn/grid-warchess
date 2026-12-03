@@ -133,7 +133,7 @@ import {
 } from './settlement.ts';
 import { PLAYER_ORDER } from '../types.ts';
 import type { GameState } from '../types.ts';
-import { ASTRONAUT } from './astronaut.ts';
+import { ASTRONAUT, SPACE_ENGINEER } from './astronaut.ts';
 import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
 
@@ -399,6 +399,7 @@ export const SPACE_AGE: Expansion = {
     SILO_HEAVY,
     SILO_ADVANCED,
     ASTRONAUT,
+    SPACE_ENGINEER,
     ...ALL_MISSILES,
     MISSILE_SILO,
     // 月球定居点（建造阶段是建筑，落成后变成一座城，见 settlement.ts）

@@ -39,6 +39,7 @@ import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { paintTerrain, paintTerrainsFor, placeUnit, removeAt } from '../../../src/core/sandbox.ts';
+import { SPACE_ENGINEER_ID } from '../../../src/core/space/astronaut.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
 import { createMoonBoard, MOON_MIN_SIZE, moonSizeFor } from '../../../src/core/space/moon.ts';
@@ -2591,6 +2592,43 @@ test('导弹类：活过寿命也自毁（也会炸）', () => {
     false,
     '到寿就自毁',
   );
+});
+
+test('航天工程师：能值班，但比航天员贵一点、血多一点、照样不能打', () => {
+  /*
+   * 2026-12-03：谁能值班从"写死 ASTRONAUT_ID"改成**兵种字段 `staffs`**，
+   * 工程师是第一个吃这个字段的兵。这条钉三件事：
+   *   ① 字段真的生效（工程师站旁边，舱段算有人管）；
+   *   ② 航天员原来的行为一个字没变；
+   *   ③ 工程师的数值是按"工程兵 + 真空溢价"定的，不是拍脑袋。
+   */
+  const fresh6 = fresh({ expansionIds: ['space-age'], startEra: 6 });
+  const eng = fresh6.unitTypes[SPACE_ENGINEER_ID];
+  assert.ok(eng, '太空时代该有航天工程师');
+  assert.equal(eng.era, 6, '时代 6');
+  assert.equal(eng.staffs, true, '能值班');
+  assert.equal(eng.cost, 300, '和工程兵同价');
+  assert.ok(eng.atk <= 6 && eng.range <= 2, '他是辅助，不是打手');
+  assert.ok(eng.maxHp > 32, '血比工程兵多（要进真空干活）');
+
+  // 航天员也标了 staffs，否则换字段就等于把它废了
+  assert.equal(fresh6.unitTypes[ASTRONAUT_ID]?.staffs, true, '航天员也得能值班');
+
+  // 真放进一局：工程师站舱段旁边，舱段算在役
+  const st = openStation();
+  const board = boardIdOf(st.core);
+  // 先铺甲板：舱段只能建在甲板上（这一步不是本用例要验的东西）
+  pave(st.state, board, [[1, 1], [3, 3], [1, 2], [2, 1], [2, 2]]);
+  const cur = build(st.state, st.core.id, 'station-build-solar', 1, 1);
+  assert.ok(cur.ok, cur.ok ? '' : cur.reason);
+  const lab = build(cur.state, st.core.id, 'station-build-material', 3, 3);
+  assert.ok(lab.ok, lab.ok ? '' : lab.reason);
+  const labUnit = lab.state.units.find((u) => u.type === STATION_LAB_MATERIAL_ID)!;
+
+  assert.equal(isStaffed(lab.state, labUnit), false, '一开始没人');
+  putOnBoard(lab.state, board, 'A', SPACE_ENGINEER_ID, 3, 4);
+  assert.equal(isStaffed(lab.state, labUnit), true, '工程师相邻也算值班');
+  assert.equal(activeModuleCount(lab.state, 'A', STATION_LAB_MATERIAL_ID), 1, '舱段真的在役');
 });
 
 console.log('\n太空战争：战斗舱段');

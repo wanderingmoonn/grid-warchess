@@ -1491,7 +1491,9 @@ export function isStaffed(s: GameState, u: Unit): boolean {
   return (s.units ?? []).some(
     (v) =>
       v.owner === u.owner &&
-      v.type === ASTRONAUT_ID &&
+      // 谁能值班是**兵种字段**（`staffs`），不是写死的一个 id——
+      // 见 `types.ts` 里 `staffs` 的说明
+      s.unitTypes[v.type]?.staffs === true &&
       v.hp > 0 &&
       boardIdOf(v) === board &&
       Math.abs(v.x - u.x) + Math.abs(v.y - u.y) <= CREW_REACH,
