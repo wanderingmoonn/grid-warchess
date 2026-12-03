@@ -47,42 +47,16 @@ export interface Cell {
 }
 
 export const ANGLE_TEST_IDS: Cell[] = [
-  {
-    label: '★ 火箭发射井（2×2 · 420金）',
-    opts: { ...makeOpts('rocket_silo', 'A'), footprint: 2 },
-    scale: REAL,
-    footprint: 2,
-  },
-  {
-    label: '★ 小型火箭井（1×1 · 340金）',
-    opts: makeOpts('rocket_silo_light', 'A'),
-    scale: REAL,
-    footprint: 1,
-  },
-  {
-    label: '★ 重型火箭井（2×2 · 760金）',
-    opts: { ...makeOpts('rocket_silo_heavy', 'A'), footprint: 2 },
-    scale: REAL,
-    footprint: 2,
-  },
-  {
-    label: '★ 高级火箭井（1×1 · 1150金）',
-    opts: makeOpts('rocket_silo_advanced', 'A'),
-    scale: REAL,
-    footprint: 1,
-  },
-  { label: '★ 导弹发射井（1×1 · 380金）', opts: makeOpts('missile_silo', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 太阳能舱（1×1 · 240金）', opts: makeOpts('station-solar', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 维生仓（1×1 · 360金）', opts: makeOpts('station-life-support', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 推进器舱（1×1 · 420金）', opts: makeOpts('station-thruster', 'A'), scale: REAL, footprint: 1 },
-  /* 放大的推进器舱：专门用来看喷管的立体感（2.2 倍） */
-  { label: '推进器舱放大 2.2×（看喷管体积）', opts: makeOpts('station-thruster', 'A'), scale: REAL * 2.2, footprint: 1 },
-  { label: '★ 遥感模块（1×1 · 380金）', opts: makeOpts('station-remote', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 微重力研究室（1×1 · 450金）', opts: makeOpts('station-lab-gravity', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 材料研究室（1×1 · 450金）', opts: makeOpts('station-lab-material', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 通讯模块（1×1 · 340金）', opts: makeOpts('station-comm', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 核心舱（1×1 · 站的主体）', opts: makeOpts('station-core', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 攻击型机械臂（1×1 · 620金）', opts: makeOpts('station-cannon', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 舱口（1×1 · 350金）', opts: makeOpts('station-hatch', 'A'), scale: REAL, footprint: 1 },
-  { label: '★ 太空装甲（1×1 · 300金）', opts: makeOpts('station-armor', 'A'), scale: REAL, footprint: 1 },
+  /* ── 第 4 期：五个宇航兵，一格大小（真实比例）── */
+  { label: '航天员 220金 血24', opts: makeOpts('astronaut', 'A'), scale: REAL, footprint: 1 },
+  { label: '航天工程师 300金 血36', opts: makeOpts('space_engineer', 'A'), scale: REAL, footprint: 1 },
+  { label: '太空突击队 380金 血52', opts: makeOpts('space_trooper', 'A'), scale: REAL, footprint: 1 },
+  { label: '轨道空降师 480金 血140', opts: makeOpts('orbital_trooper', 'A'), scale: REAL, footprint: 1 },
+  { label: '轨道空天军 760金 血340', opts: makeOpts('orbital_guard', 'A'), scale: REAL, footprint: 1 },
+  /* ── 放大 2 倍：看细节和级别的递进 ── */
+  { label: '放大：航天员', opts: makeOpts('astronaut', 'A'), scale: REAL * 2.0, footprint: 1 },
+  { label: '放大：工程师', opts: makeOpts('space_engineer', 'A'), scale: REAL * 2.0, footprint: 1 },
+  { label: '放大：突击队', opts: makeOpts('space_trooper', 'A'), scale: REAL * 2.0, footprint: 1 },
+  { label: '放大：空降师', opts: makeOpts('orbital_trooper', 'A'), scale: REAL * 1.85, footprint: 1 },
+  { label: '放大：空天军', opts: makeOpts('orbital_guard', 'A'), scale: REAL * 1.6, footprint: 1 },
 ];

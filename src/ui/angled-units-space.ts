@@ -29,11 +29,16 @@
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
 import {
+  paintAstronaut,
   paintMissileSilo,
+  paintOrbitalGuard,
+  paintOrbitalTrooper,
   paintRocketSilo,
   paintSiloAdvanced,
   paintSiloHeavy,
   paintSiloLight,
+  paintSpaceEngineer,
+  paintSpaceTrooper,
   paintStationArmor,
   paintStationCannon,
   paintStationComm,
@@ -138,4 +143,24 @@ export const SPACE_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
    * 顶上还有一条黄警示带，`hitTop` 只给 16 就够。
    */
   'station-armor': { paint: paintStationArmor, ringRx: 12.8, ringRy: 6.2, barY: 6.0, hitTop: 16 },
+
+  /* ── 第 4 期：五个宇航兵（人形，组件 H 换参数）────────────────── */
+
+  /*
+   * 航天员 · 220 金 · 血 24 / 甲 2 / 攻 3 · 时代 5
+   * 最朴素的一个：圆头盔 + 小背包 + 空手。高约 22（和 era6 步兵同档）。
+   */
+  astronaut: { paint: paintAstronaut, ringRx: 9.8, ringRy: 4.4, barY: 4.6, hitTop: 26 },
+
+  /* 航天工程师 · 300 金 · 血 36 / 甲 4 / 攻 6 · 手持电钻 + 工具腰带 */
+  space_engineer: { paint: paintSpaceEngineer, ringRx: 10.4, ringRy: 4.4, barY: 4.6, hitTop: 26 },
+
+  /* 太空突击队 · 380 金 · 血 52 / 甲 6 / 攻 34 · 加护甲板 + 步枪，身高 1.1 */
+  space_trooper: { paint: paintSpaceTrooper, ringRx: 10.8, ringRy: 4.6, barY: 4.8, hitTop: 28 },
+
+  /* 轨道空降师 · 480 金 · 血 140 / 甲 14 / 攻 50 · 短翼盔 + 大背包 + 长枪，身高 1.18 */
+  orbital_trooper: { paint: paintOrbitalTrooper, ringRx: 12.0, ringRy: 4.8, barY: 5.0, hitTop: 32 },
+
+  /* 轨道空天军 · 760 金 · 血 340 / 甲 24 / 攻 140 · 双筒目镜 + 肩发 + 金边，身高 1.32 */
+  orbital_guard: { paint: paintOrbitalGuard, ringRx: 12.4, ringRy: 5.0, barY: 5.2, hitTop: 40 },
 };

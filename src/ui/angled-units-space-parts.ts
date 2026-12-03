@@ -1014,7 +1014,45 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
    * 这两条线跟方舱的任何一个棱都不平行，喷管看起来是**斜插在面上**的，
    * 所以才有"要掉下来"的感觉。现在接触点贴着棱、轴线贴着另一条棱，它就"长在"方舱上了。
    *
-   * @param u 接触点沿 w→s 棱的比例：0 = 靠 w（西北端），1 = 靠 s（正南端）
+   * ══════════════════════════════════════════════════════════════════
+   * 五个参数分别是什么（2026-12-03 用户："我不知道那 5 个参数分别代表什么，
+   * 所以都是试探调整"——这里写清楚，以后直接对着改，不用返工）
+   * ══════════════════════════════════════════════════════════════════
+   *
+   * 坐标系：原点在**这一格的中心、脚底**。x 往右为正、y 往**下**为正。
+   * 「左侧面」指的是方舱朝**左前（西南）**的那一面，就是屏幕左下那一块。
+   *
+   * ┌────┬──────────┬────────────────────────────────────────────────┐
+   * │ 序 │ 参数     │ 是什么                                          │
+   * ├────┼──────────┼────────────────────────────────────────────────┤
+   * │ 1  │ `da`     │ **左右分开多少**。左侧面上两个喷管的横距。       │
+   * │    │          │ 两个喷管自动关于面的重心对称：一个 -da、一个 +da。│
+   * │    │          │ 0 = 重合在正中间；0.3 = 拉得很开；0.45 以上会顶到 │
+   * │    │          │ 面的两个角外面去。**推荐 0.15 ~ 0.35**。         │
+   * ├────┼──────────┼────────────────────────────────────────────────┤
+   * │ 2  │ `db`     │ **上下错开多少**。两个喷管一上一下相差的量。     │
+   * │    │          │ 一个 -db、一个 +db。0 = 完全同一高度（并排）；   │
+   * │    │          │ 正数越大，一个越靠上、一个越靠下。               │
+   * │    │          │ **推荐 0 ~ 0.25**。注意别让大的那个出格。        │
+   * ├────┼──────────┼────────────────────────────────────────────────┤
+   * │ 3  │ `out`    │ **喷管多长**（从接触点算到口沿，局部单位）。     │
+   * │    │          │ 一格是 38，方舱半宽 11.6。从 11.6 往外伸，       │
+   * │    │          │ 总长度超过 **约 12** 就会超出格子左边。          │
+   * │    │          │ **推荐 9 ~ 11.5**。                              │
+   * ├────┼──────────┼────────────────────────────────────────────────┤
+   * │ 4  │ `rN`     │ **根部粗细**（接触点那一端的半径）。             │
+   * │    │          │ 越大越像"从机器上长出来的粗脖子"。**推荐 1.6 ~ 2.4**。│
+   * ├────┼──────────┼────────────────────────────────────────────────┤
+   * │ 5  │ `rM`     │ **口部粗细**（最外端开口的半径）。               │
+   * │    │          │ 必须比 rN 大，差值越大越"喇叭"。                 │
+   * │    │          │ 太大会伸出格子。**推荐 4.0 ~ 5.2**。             │
+   * └────┴──────────┴────────────────────────────────────────────────┘
+   *
+   * 两个都想要"更粗壮的发动机"：rN 和 rM 一起加，保持 rM ≈ rN × 2.4。
+   * 想让它"更突出"：加大 rM，同时把 out 稍微收一点（不然伸太远）。
+   * 两枚喷管**可以写得不一样**（比如一枚粗一枚细），但那样看着会歪，
+   * 除非有明确理由，建议两行参数保持一致。
+   * ══════════════════════════════════════════════════════════════════
    */
   const nozzle = (da: number, db: number, out: number, rN: number, rM: number) => {
     /*
@@ -1144,8 +1182,8 @@ export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: 
    *
    * 轴线平行于顶面东棱（s→e），所以它们整整齐齐地贴着左侧面伸出去。
    */
-  nozzle(-0.20, -0.16, 10.0, 1.9, 4.6);
-  nozzle(0.20, 0.16, 10.0, 1.9, 4.6);
+  nozzle(-0.25, -0.01, 10.0, 1.9, 4.6);
+  nozzle(0.25, 0.01, 11.0, 2, 5);
 
   // 顶部燃料管 + 阀门（机座顶上）
   seg(ctx, 0, -H - B, 0, -H - B - 4.0, m.steelMid, 1.8);
@@ -1611,4 +1649,257 @@ export function paintStationArmor(ctx: CanvasRenderingContext2D, pal: { mid: str
 
   // 阵营色标（一小块，别抢）
   poly(ctx, [[-a * 0.8, -h + b * 0.3], [-a * 0.5, -h + b * 0.14], [-a * 0.5, -h + b * 0.14 + 1.6], [-a * 0.8, -h + b * 0.3 + 1.6]], pal.mid);
+}
+
+/* =========================================================================
+   十一、组件 H · 单兵宇航服（5 个人形兵种共用一套骨架）
+   ========================================================================= */
+
+/**
+ * 宇航服外形参数。五个人靠这六项拉开差距，**骨架完全一样**。
+ *
+ * 尺寸参考：era6 的现代步兵高约 22，总高 21 像素左右。
+ * 这里 `h` 是"总高倍率"，1.0 就对应 era6 那种量级。
+ */
+export interface SuitOpts {
+  /** 整体身高倍率（1.0 ≈ era6 步兵那种大小）。轨道空天军给 1.32 */
+  h: number;
+  /** 头盔样式：圆罩 / 带短翼的大盔 / 双筒目镜 */
+  helm: 'dome' | 'winged' | 'visor';
+  /** 背包：小（生命维持）/ 大（含推进器）/ 无 */
+  pack: 'small' | 'big' | 'none';
+  /** 是否套外护甲板（在宇航服外面加一层硬板） */
+  plates: boolean;
+  /** 武器：无 / 工具钻 / 步枪 / 长枪 / 肩部发射器 */
+  weapon: 'none' | 'drill' | 'rifle' | 'longrifle' | 'launcher';
+  /** 是否加金色描边（最高级兵种） */
+  goldTrim: boolean;
+}
+
+/** 宇航服的白 —— 比舱段更白，因为要站在各种背景上都跳出来 */
+function suitMat(dim: boolean) {
+  return {
+    lit: dim ? '#cdd1d2' : '#f2f6f7',
+    mid: dim ? '#b4b9bb' : '#d9e2e5',
+    shade: dim ? '#8a8f91' : '#a8b4ba',
+    visor: dim ? '#7fa3ad' : '#5fd2e8',
+    visorDark: dim ? '#4e6a73' : '#2b7f95',
+  };
+}
+
+/**
+ * 画一名穿宇航服的士兵。原点在**双脚落地中心**。
+ *
+ * 为什么要参数化：五个人是"同一支部队的五个级别"，
+ * 骨架一样才像一支部队；差别全在配件和体量上。
+ * 这跟 era6 的 `drawModernTrooper(…, kneel)` 是同一个思路。
+ */
+export function paintSuit(
+  ctx: CanvasRenderingContext2D,
+  pal: { mid: string; lit: string; shade: string },
+  m: SpaceMat,
+  dim: boolean,
+  o: SuitOpts,
+): void {
+  const s = suitMat(dim);
+  const k = o.h; // 身高倍率
+  const edge = m.edge;
+
+  ctx.save();
+  ctx.scale(k, k);
+
+  // ── 落地影（西北受光 → 影子在东南）──
+  shadow(ctx, 1.2, 0.5, 4.0, 1.7);
+
+  // ── 腿：两条粗厚的宇航服腿（白色，膝盖处有一道环）──
+  poly(ctx, [[-2.3, -8.4], [-0.5, -8.4], [-1.0, -0.4], [-2.9, -0.4]], s.shade, edge, 0.5);
+  poly(ctx, [[0.3, -8.4], [2.1, -8.4], [2.3, -0.4], [0.6, -0.4]], s.mid, edge, 0.5);
+  // 靴子（深色厚重）
+  poly(ctx, [[-3.2, -0.6], [-0.7, -0.6], [-0.6, 0.7], [-3.4, 0.7]], m.gunDark, edge, 0.45);
+  poly(ctx, [[0.4, -0.6], [2.6, -0.6], [2.8, 0.7], [0.4, 0.7]], m.gunMid, edge, 0.45);
+  // 膝盖加强环
+  seg(ctx, -2.4, -4.2, -0.8, -4.2, s.lit, 0.7);
+  seg(ctx, 0.5, -4.2, 2.1, -4.2, s.lit, 0.7);
+
+  // ── 躯干：宇航服上身（宽厚，白色）──
+  poly(ctx, [[-3.2, -15.2], [3.0, -15.0], [3.2, -8.2], [-3.2, -8.4]], s.mid, edge, 0.6);
+  // 受光面（左上）
+  poly(ctx, [[-3.0, -15.0], [-0.2, -14.9], [-0.2, -8.5], [-3.0, -8.6]], s.lit);
+  // 背光面（右下）
+  poly(ctx, [[1.4, -14.8], [3.0, -14.8], [3.1, -8.3], [1.4, -8.4]], s.shade);
+
+  // ── 胸前生命维持控制盒（宇航服最标志性的东西）──
+  poly(ctx, [[-1.9, -13.4], [1.5, -13.3], [1.5, -10.4], [-1.9, -10.5]], m.hullShade, edge, 0.5);
+  // 两个指示灯
+  ring(ctx, -1.0, -12.4, 0.55, 0.5, m.cyanGlow);
+  ring(ctx, 0.2, -12.3, 0.55, 0.5, m.amberMid);
+  // 控制盒下沿一道槽
+  seg(ctx, -1.7, -11.0, 1.3, -10.95, m.panelDark, 0.7);
+
+  // ── 阵营识别：右肩一条色带 + 左臂袖标（面积小，照 era6 的量级）──
+  poly(ctx, [[-3.2, -14.6], [-0.4, -14.5], [-0.4, -13.2], [-3.2, -13.3]], pal.mid);
+  poly(ctx, [[-2.9, -14.5], [-1.2, -14.45], [-1.2, -13.35], [-2.9, -13.4]], pal.lit);
+
+  // ── 外护甲板（突击队以上才有）──
+  if (o.plates) {
+    // 胸甲：一块梯形硬板盖在躯干前
+    poly(ctx, [[-2.6, -14.4], [2.4, -14.2], [2.6, -9.6], [-2.6, -9.8]], m.grnMid, edge, 0.55);
+    poly(ctx, [[-2.4, -14.2], [-0.2, -14.1], [-0.2, -9.7], [-2.4, -9.8]], m.grnLit);
+    // 肩甲：两片向外翘的板
+    poly(ctx, [[-4.4, -14.8], [-2.6, -15.4], [-2.4, -13.6], [-4.0, -13.2]], m.grnMid, edge, 0.5);
+    poly(ctx, [[4.0, -14.6], [2.4, -15.2], [2.6, -13.4], [3.9, -13.0]], m.grnShade, edge, 0.5);
+    // 护甲上的阵营小条
+    poly(ctx, [[-2.2, -11.6], [1.0, -11.5], [1.0, -10.6], [-2.2, -10.7]], pal.mid);
+  }
+
+  // ── 背包 ──
+  if (o.pack === 'small') {
+    poly(ctx, [[-4.0, -14.6], [-3.0, -14.6], [-3.0, -9.4], [-4.0, -9.4]], m.hullShade, edge, 0.45);
+    seg(ctx, -3.6, -13.6, -3.6, -10.2, m.steelMid, 0.6);
+  } else if (o.pack === 'big') {
+    // 大背包：含两条管路，暗示有推进/维生
+    poly(ctx, [[-5.4, -15.4], [-3.0, -15.4], [-3.0, -8.6], [-5.4, -8.6]], m.hullShade, edge, 0.55);
+    poly(ctx, [[-5.2, -15.2], [-4.2, -15.2], [-4.2, -8.8], [-5.2, -8.8]], m.hullMid);
+    // 顶部两只小喷口（轨道空降师的姿态喷口）
+    ring(ctx, -4.6, -15.8, 1.0, 0.5, m.steelMid, edge, 0.4);
+    seg(ctx, -3.2, -13.0, -2.4, -11.0, m.steelMid, 0.8);
+    seg(ctx, -3.2, -11.6, -2.4, -10.2, m.steelMid, 0.8);
+  }
+
+  // ── 手臂与武器 ──
+  // 后臂（持握那只，先画）
+  poly(ctx, [[1.4, -14.6], [2.7, -14.4], [3.0, -9.8], [1.8, -10.0]], s.shade, edge, 0.5);
+
+  // 前臂 + 武器按类型
+  if (o.weapon === 'none') {
+    // 无武器：双手垂下（航天员的样子）
+    poly(ctx, [[-3.0, -14.4], [-2.0, -14.4], [-2.4, -9.8], [-3.4, -9.9]], s.lit, edge, 0.5);
+    poly(ctx, [[1.6, -14.4], [2.6, -14.3], [2.8, -9.9], [1.8, -10.0]], s.mid, edge, 0.5);
+  } else if (o.weapon === 'drill' || o.weapon === 'rifle' || o.weapon === 'longrifle' || o.weapon === 'launcher') {
+    // 前臂横抱
+    poly(ctx, [[-2.6, -14.2], [-1.4, -14.2], [0.6, -11.6], [-0.6, -11.2]], s.lit, edge, 0.5);
+  }
+
+  if (o.weapon === 'drill') {
+    // 电钻 + 工具腰带（工程师）
+    seg(ctx, 0.4, -11.4, 6.2, -9.4, m.gunDark, 1.5);
+    ring(ctx, 6.6, -9.2, 1.4, 1.0, m.steelLit, edge, 0.45);
+    seg(ctx, 6.6, -9.2, 8.6, -8.5, m.amberMid, 1.0);
+    // 腰带上的两只工具
+    poly(ctx, [[-2.8, -9.2], [-1.6, -9.2], [-1.6, -7.8], [-2.8, -7.8]], m.gunMid);
+    poly(ctx, [[0.6, -9.1], [1.4, -9.1], [1.4, -8.0], [0.6, -8.0]], m.steelMid);
+  } else if (o.weapon === 'rifle' || o.weapon === 'longrifle') {
+    const L = o.weapon === 'longrifle' ? 12.4 : 9.2;
+    // 步枪：一条深色长条 + 弹匣 + 瞄准镜
+    seg(ctx, -1.0, -11.2, L, -12.6, edge, 2.4);
+    seg(ctx, -1.0, -11.2, L, -12.6, m.gunDark, 1.4);
+    seg(ctx, 2.0, -11.6, 2.6, -9.4, m.gunDark, 1.2);
+    seg(ctx, 1.2, -12.4, 3.4, -12.7, m.steelMid, 0.8);
+    // 长枪加一个青色瞄具
+    if (o.weapon === 'longrifle') ring(ctx, 4.4, -12.9, 0.9, 0.5, m.cyanGlow);
+  } else if (o.weapon === 'launcher') {
+    // 肩部发射器：扛在肩上的一根粗筒
+    seg(ctx, -1.6, -16.0, 7.4, -17.2, edge, 3.0);
+    seg(ctx, -1.6, -16.0, 7.4, -17.2, m.steelMid, 1.8);
+    ring(ctx, 7.8, -17.3, 1.6, 1.0, m.gunDark, edge, 0.45);
+    ring(ctx, 7.8, -17.3, 0.8, 0.5, m.cyanGlow);
+    // 副手托举
+    seg(ctx, 0.4, -13.8, 1.2, -15.8, s.lit, 1.4);
+  }
+
+  // ── 头盔 ──
+  const hy = -19.2;
+  // 颈部
+  poly(ctx, [[-1.1, -15.2], [1.1, -15.2], [1.1, -16.4], [-1.1, -16.4]], s.shade, edge, 0.45);
+
+  if (o.helm === 'dome') {
+    // 大圆罩：整个人从头盔里透出来，最"航天"的那一种
+    ring(ctx, 0.2, hy, 2.9, 2.6, s.lit, edge, 0.6);
+    // 面罩（下半部，深青）
+    ctx.beginPath();
+    ctx.ellipse(0.2, hy + 0.5, 2.3, 2.0, 0, 0, Math.PI);
+    ctx.fillStyle = s.visorDark;
+    ctx.fill();
+    // 面罩上的反光
+    seg(ctx, -1.0, hy + 0.2, 0.8, hy - 0.4, s.visor, 0.9);
+    // 头顶高光
+    ring(ctx, -0.6, hy - 1.1, 1.3, 0.8, s.lit);
+  } else if (o.helm === 'winged') {
+    // 带短翼的大盔（轨道空降师：空降兵的感觉）
+    poly(ctx, [[-2.4, hy - 1.6], [0.2, hy - 3.4], [2.6, hy - 1.6], [2.4, hy + 1.8], [-2.2, hy + 1.8]], s.lit, edge, 0.6);
+    // 两片短翼（向两侧后掠）
+    poly(ctx, [[-2.4, hy - 1.4], [-4.8, hy - 2.6], [-4.2, hy + 0.2], [-2.3, hy + 0.4]], m.grnMid, edge, 0.5);
+    poly(ctx, [[2.6, hy - 1.4], [4.8, hy - 2.4], [4.4, hy + 0.3], [2.5, hy + 0.4]], m.grnShade, edge, 0.5);
+    // 面罩
+    poly(ctx, [[-1.9, hy - 0.4], [2.1, hy - 0.6], [2.0, hy + 1.6], [-1.8, hy + 1.6]], s.visorDark, edge, 0.45);
+    seg(ctx, -1.2, hy + 0.1, 0.9, hy - 0.2, s.visor, 0.9);
+  } else {
+    // visor：双筒目镜（轨道空天军，最"机械"的一种）
+    poly(ctx, [[-2.6, hy - 1.8], [0.2, hy - 3.4], [2.8, hy - 1.8], [2.6, hy + 1.8], [-2.4, hy + 1.8]], o.goldTrim ? m.amberShade : s.lit, edge, 0.6);
+    // 两只目镜筒
+    ring(ctx, -1.0, hy - 0.2, 1.3, 0.9, m.gunDark, edge, 0.4);
+    ring(ctx, 1.3, hy - 0.3, 1.3, 0.9, m.gunDark, edge, 0.4);
+    ring(ctx, -1.0, hy - 0.2, 0.7, 0.45, m.cyanGlow);
+    ring(ctx, 1.3, hy - 0.3, 0.7, 0.45, m.cyanGlow);
+    // 头顶一根短天线
+    seg(ctx, 1.8, hy - 2.6, 2.6, hy - 5.0, m.steelMid, 0.7);
+  }
+
+  // 金色描边（最高级兵种，只描肩线，不做整身）
+  if (o.goldTrim) {
+    seg(ctx, -3.2, -14.8, 3.0, -14.6, m.amberLit, 1.1);
+    seg(ctx, -2.6, -14.4, -2.6, -9.8, m.amberMid, 0.8);
+  }
+
+  ctx.restore();
+}
+
+/* =========================================================================
+   十二、五个宇航兵（组件 H 换六项参数）
+   ========================================================================= */
+
+/**
+ * 五个人的参数对照（金额 / 血量 / 护甲 / 攻击 都写在每段注释里，方便对照）。
+ *
+ * | 兵种 | 金 | 血 | 甲 | 攻 | 高 | 盔 | 背包 | 护甲板 | 武器 | 金边 |
+ * |---|---|---|---|---|---|---|---|---|---|---|
+ * | 航天员 | 220 | 24 | 2 | 3 | 1.00 | 圆罩 | 小 | 无 | 无 | 无 |
+ * | 航天工程师 | 300 | 36 | 4 | 6 | 1.00 | 圆罩 | 小 | 无 | 电钻 | 无 |
+ * | 太空突击队 | 380 | 52 | 6 | 34 | 1.10 | 圆罩 | 小 | **有** | 步枪 | 无 |
+ * | 轨道空降师 | 480 | 140 | 14 | 50 | 1.18 | **短翼** | **大** | 有 | 长枪 | 无 |
+ * | 轨道空天军 | 760 | 340 | 24 | 140 | **1.32** | **双筒目镜** | 大 | 有 | **肩发** | **有** |
+ *
+ * 设计原则：**递进要能一眼看出来**。所以每一项都往上加一件东西，
+ * 而且加到"最高级"的时候连描边颜色都变了（金色），
+ * 让 760 金那台在整个屏幕上都是最扎眼的那个人。
+ */
+
+/** 航天员（220 金 · 血 24 · 甲 2 · 攻 3 · 射程 1）—— 最朴素的探索者 */
+export function paintAstronaut(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintSuit(ctx, pal, m, opts.dim, { h: 1.0, helm: 'dome', pack: 'small', plates: false, weapon: 'none', goldTrim: false });
+}
+
+/** 航天工程师（300 金 · 血 36 · 甲 4 · 攻 6 · 射程 2）—— 拿电钻，能修舱段 */
+export function paintSpaceEngineer(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintSuit(ctx, pal, m, opts.dim, { h: 1.0, helm: 'dome', pack: 'small', plates: false, weapon: 'drill', goldTrim: false });
+}
+
+/** 太空突击队（380 金 · 血 52 · 甲 6 · 攻 34 · 射程 3）—— 加护甲板 + 步枪，能走虚空 */
+export function paintSpaceTrooper(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintSuit(ctx, pal, m, opts.dim, { h: 1.1, helm: 'dome', pack: 'small', plates: true, weapon: 'rifle', goldTrim: false });
+}
+
+/** 轨道空降师（480 金 · 血 140 · 甲 14 · 攻 50 · 射程 6）—— 短翼盔 + 大背包 + 长枪 */
+export function paintOrbitalTrooper(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintSuit(ctx, pal, m, opts.dim, { h: 1.18, helm: 'winged', pack: 'big', plates: true, weapon: 'longrifle', goldTrim: false });
+}
+
+/** 轨道空天军（760 金 · 血 340 · 甲 24 · 攻 140 · 射程 6）—— 双筒目镜 + 肩部发射器 + 金边 */
+export function paintOrbitalGuard(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintSuit(ctx, pal, m, opts.dim, { h: 1.32, helm: 'visor', pack: 'big', plates: true, weapon: 'launcher', goldTrim: true });
 }
