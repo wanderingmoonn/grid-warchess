@@ -1,3 +1,4 @@
+import { EARTH, xyOn } from './board.ts';
 import type { LevelDef } from './level.ts';
 import { attackableTargets, reachableTiles } from './rules.ts';
 import { createMatch, DEFAULT_CONFIG } from './setup.ts';
@@ -62,8 +63,7 @@ export function nextCrossingEnemyAction(state: GameState): Action {
     let bestDistance = distance(enemy.x, enemy.y);
     let best: { x: number; y: number } | undefined;
     for (const cell of reachableTiles(state, enemy).keys()) {
-      const x = cell % state.w;
-      const y = Math.floor(cell / state.w);
+      const { x, y } = xyOn(state, EARTH, cell);
       const remaining = distance(x, y);
       if (remaining >= bestDistance) continue;
       bestDistance = remaining;

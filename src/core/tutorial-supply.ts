@@ -1,3 +1,4 @@
+import { EARTH, xyOn } from './board.ts';
 import type { LevelDef } from './level.ts';
 import { distToUnit } from './query.ts';
 import { attackableTargets, reachableTiles, siegeTargets } from './rules.ts';
@@ -65,7 +66,7 @@ export function nextSupplyEnemyAction(state: GameState): Action {
     let nearest = distToUnit(state, enemy, city);
     let destination: { x: number; y: number } | undefined;
     for (const index of reachableTiles(state, enemy).keys()) {
-      const point = { x: index % state.w, y: Math.floor(index / state.w) };
+      const point = xyOn(state, EARTH, index);
       const distance = distToUnit(state, point, city);
       if (distance >= nearest) continue;
       nearest = distance;

@@ -273,9 +273,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * 水体拓扑分析：将连通水面自动识别为「河 (river) / 湖 (lake) / 海 (sea)」，
    * 并为每格预计算平滑流向矢量（河流拉普拉斯势场梯度、湖泊中心径向、海域向岸涌浪法向）。
    */
-  function analyzeWater(state: GameState, bedAt: (i: number) => Terrain | undefined): WaterField {
-    const w = grid.w;
-    const h = grid.h;
+  function analyzeWater(surfaceGrid: BoardGrid, bedAt: (i: number) => Terrain | undefined): WaterField {
+    const { w, h } = surfaceGrid;
     const total = w * h;
 
     /*
@@ -290,7 +289,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      */
     let anyWater = false;
     for (let i = 0; i < total; i += 1) {
-      if (isWaterTerrain(state.tiles[i]?.terrain)) { anyWater = true; break; }
+      if (isWaterTerrain(surfaceGrid.tiles[i]?.terrain)) { anyWater = true; break; }
     }
     if (!anyWater) return { key: `${w}x${h}:dry`, meta: new Array(total).fill(null), bodies: [] };
 
@@ -301,7 +300,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
-        const t = at(state, x, y);
+        const t = at(surfaceGrid, x, y);
         if (isWaterTerrain(t)) {
           isWater[i] = 1;
           isConn[i] = 1;
@@ -393,7 +392,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         }
         if (isWater[cur]) {
           waterCount++;
-          if (at(state, cx, cy) === 'deep') deepCount++;
+          if (at(surfaceGrid, cx, cy) === 'deep') deepCount++;
           const d = distLand[cur]!;
           if (d > maxDist) maxDist = d;
           sumDist += d;
@@ -608,7 +607,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             shoreMask,
           };
           meta[idx] = cellMeta;
-          bodyCells.push({ x: cx, y: cy, terrain: at(state, cx, cy) ?? 'water', meta: cellMeta });
+          bodyCells.push({ x: cx, y: cy, terrain: at(surfaceGrid, cx, cy) ?? 'water', meta: cellMeta });
         }
 
         // 沿河道拉普拉斯流场追踪跨格连续流线（RK2 中点积分 + 最小间距排布）
@@ -718,7 +717,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           if (!isWater[idx]) continue;
           const cx = idx % w;
           const cy = (idx - cx) / w;
-          const t = at(state, cx, cy);
+          const t = at(surfaceGrid, cx, cy);
           const weight = distLand[idx]! * (t === 'deep' ? 2.6 : t === 'water' ? 1.4 : 0.6);
           centerX += (cx + 0.5) * weight;
           centerY += (cy + 0.5) * weight;
@@ -752,7 +751,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             shoreMask,
           };
           meta[idx] = cellMeta;
-          bodyCells.push({ x: cx, y: cy, terrain: at(state, cx, cy) ?? 'water', meta: cellMeta });
+          bodyCells.push({ x: cx, y: cy, terrain: at(surfaceGrid, cx, cy) ?? 'water', meta: cellMeta });
         }
         bodies.push({
           kind: 'lake',
@@ -836,7 +835,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
             shoreMask,
           };
           meta[idx] = cellMeta;
-          bodyCells.push({ x: cx, y: cy, terrain: at(state, cx, cy) ?? 'water', meta: cellMeta });
+          bodyCells.push({ x: cx, y: cy, terrain: at(surfaceGrid, cx, cy) ?? 'water', meta: cellMeta });
         }
         const sLen = Math.hypot(sumSx, sumSy);
         const swellX = sLen > 0.01 ? sumSx / sLen : baseSwellX;
@@ -935,8 +934,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return [project(x, y, lift), project(x + width, y, lift), project(x + width, y + width, lift), project(x, y + width, lift)];
   }
 
-  function at(state: GameState, x: number, y: number): Terrain | undefined {
-    if (x >= 0 && x < grid.w && y >= 0 && y < grid.h) return state.tiles[y * grid.w + x]?.terrain;
+  function at(surfaceGrid: BoardGrid, x: number, y: number): Terrain | undefined {
+    if (x >= 0 && x < surfaceGrid.w && y >= 0 && y < surfaceGrid.h) {
+      return surfaceGrid.tiles[y * surfaceGrid.w + x]?.terrain;
+    }
   }
 
   function heightAt(state: GameState, x: number, y: number): number {
@@ -4381,16 +4382,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const bedAt = (i: number) => view.terrainHidden && !visible.has(i)
       ? view.rememberedTiles.get(i) ?? 'void'
       : grid.tiles[i]?.terrain;
-    const terrain = view.terrainHidden || grid.tiles.some(bridgeAt)
-      ? {
-          ...state,
-          tiles: grid.tiles.map((tile, i) => {
-            const bed = bedAt(i) ?? 'void';
-            const surface = bed !== 'void' && (!view.terrainHidden || visible.has(i)) && bridgeAt(tile) ? 'bridge' : bed;
-            return surface === tile.terrain ? tile : { ...tile, terrain: surface };
-          }),
-        }
-      : state.tiles === grid.tiles ? state : { ...state, tiles: grid.tiles };
+    const tiles = view.terrainHidden || grid.tiles.some(bridgeAt)
+      ? grid.tiles.map((tile, i) => {
+          const bed = bedAt(i) ?? 'void';
+          const surface = bed !== 'void' && (!view.terrainHidden || visible.has(i)) && bridgeAt(tile) ? 'bridge' : bed;
+          return surface === tile.terrain ? tile : { ...tile, terrain: surface };
+        })
+      : grid.tiles;
+    const terrain = grid === state && tiles === grid.tiles ? state : { ...state, w: grid.w, h: grid.h, tiles };
     paintedState = terrain;
     waterGridInStatic = useLayerCache && cacheGround && waterMotionAllowed(terrain);
     const marksByCell = new Map<number, Array<{ owner: string }>>();
