@@ -1,4 +1,4 @@
-import { boardIdOf, boardIds, boardKindOf, boardName, EARTH } from '../core/board.ts';
+import { boardIdOf, boardKindOf, boardName, declaredBoardIds, EARTH } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { peekStarmap } from '../core/space/starmap.ts';
 import type { BoardId, GameState, PlayerId } from '../core/types.ts';
@@ -84,7 +84,16 @@ export function renderBoardList(boardListEl: HTMLElement, list: BoardListState, 
    * 站排在最后：只有地球和月球的局，这个列表长得还和以前一样，
    * 多出来的那一截在下面。
    */
-  const ids = boardIds(state);
+  /*
+   * 2026-12-04 步 3：列**声明**上的图，不只是已建的。
+   *
+   * 懒创建之后，月球可能在玩家第一次去之前还没建——但他在星图上已经看到月球了。
+   * 如果列表只列已建的，他会发现"星图上有、列表里没有"，还得绕一圈才能过去。
+   * 所以列表按声明列；切过去的那一步才真的建图（见 `switchBoard`）。
+   *
+   * 站的判定仍然只看已建的图：站都是运行时造的，声明里没有它们。
+   */
+  const ids = declaredBoardIds(state);
   const isStation = (id: BoardId) => state.boards?.[id]?.kind === 'station';
   const planetIds = ids.filter((id) => !isStation(id));
   const stationIds = ids.filter(isStation);

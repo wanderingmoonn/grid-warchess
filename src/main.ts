@@ -156,6 +156,7 @@ import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
+import { ensureBoardBuilt } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
 import { createMoonBoard } from './core/space/moon.ts';
 import { peekStarmap } from './core/space/starmap.ts';
@@ -1807,6 +1808,17 @@ function syncBoardList(view: PlayerView): void {
  * 自己的 `board`，切图不影响它们。
  */
 function switchBoard(id: BoardId): void {
+  /*
+   * 2026-12-04 步 3：切过去之前**先把图建出来**。
+   *
+   * 懒创建之后，地图列表里可能列着一张还没建的图（按声明列的）。
+   * 不建就切过去的话，`boardOf` 会退回地球——玩家看到"标题写着月球、
+   * 画的是地球"，比崩溃还难查。所以这里是"显式建"的入口之一。
+   *
+   * 别的方式（在 `boardOf` 里读一下就建）不行：那会让存档、回放、
+   * AI 搜索这些"读状态"的地方产生副作用。
+   */
+  ensureBoardBuilt(state, id);
   if (id === activeBoardId || !hasBoard(state, id)) return;
   clearCombatPreview();
   clearActionFeedback();

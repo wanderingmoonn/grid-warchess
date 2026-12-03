@@ -25,6 +25,7 @@ import type { Board, GameState, PlanetSpec } from '../types.ts';
 import { earthW } from '../query.ts';
 import { activeExpansions } from '../expansions.ts';
 import { createStarmap } from './starmap.ts';
+import { EARTH, registerDeclaredBoardIds } from '../board.ts';
 
 /**
  * 这一局启用的扩展里，所有声明的星球（按扩展加载顺序）。
@@ -44,6 +45,25 @@ export function declaredPlanets(s: GameState): PlanetSpec[] {
   }
   return out;
 }
+
+/**
+ * 这一局声明上有哪些图的 id（**不造图**，只报清单）。
+ *
+ * 给 `core/board.ts` 的 `boardOf` / `declaredBoardIds` 用：
+ * 它们要判断"这个 id 是不是有声明但还没建"。
+ *
+ * 注意：`board.ts` 是核心最底层（几乎谁都 import 它），所以这个函数
+ * 只能读扩展表，不能反向 import 会绕回 board 的模块。
+ */
+export function declaredPlanetIds(s: GameState): string[] {
+  return declaredPlanets(s).map((p) => p.id);
+}
+
+/*
+ * 登记给核心：`board.ts` 要用它判断"有声明但没建"（见那里的 `boardOf`）。
+ * 为什么是登记而不是核心直接 import 这里：会成环（board → planets → starmap → board）。
+ */
+registerDeclaredBoardIds(declaredPlanetIds);
 
 /**
  * 按声明把还没造出来的图造出来；返回这次真的造了哪几张。
@@ -77,6 +97,24 @@ export function ensureDeclaredPlanets(s: GameState): string[] {
  * 就等于有两处会算错（这一步真踩过：外面乘了一遍、里面又乘一遍，
  * 12×12 的地球算出 9×9 的月球）。
  */
+/**
+ * 「谁要用谁先建」的唯一入口（2026-12-04 步 3）。
+ *
+ * 调用时机只有明显的几处：切图、跨图投送到达、空间站生成、上帝模式造图。
+ * **不要**在 `boardOf` 这种"读一下"的地方调它——读状态的函数有副作用
+ * 是极难查的 bug（存档、回放、AI 搜索都会走到那里）。
+ *
+ * 返回 true = 这次真的建了。
+ */
+export function ensureBoardBuilt(s: GameState, id: string): boolean {
+  if (id === EARTH || s.boards?.[id]) return false;
+  const spec = declaredPlanets(s).find((p) => p.id === id);
+  if (!spec) return false;
+  s.boards ??= {};
+  s.boards[id] = makePlanetBoard(spec, s);
+  return true;
+}
+
 export function makePlanetBoard(spec: PlanetSpec, s: GameState): Board {
   const board = spec.create(earthW(s), s.seed);
   /*

@@ -440,7 +440,7 @@ import type {
 } from '../src/core/types.ts';
 import { skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
 import type { Board, Expansion } from '../src/core/types.ts';
-import { BOARD_KINDS, attrsOf, boardIdOf, boardIds, boardKindOf, isBoardKind, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
+import { BOARD_KINDS, attrsOf, boardIdOf, boardIds, boardKindOf, declaredBoardIds, isBoardKind, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
   cultivationRank,
   getAgingYears,
@@ -452,6 +452,7 @@ import { createStationBoard } from '../src/core/space/station.ts';
 import { MOON_LANE, MOON_LANE_DISTANCE, laneDistance, lanesFromDeclarations, lanesOf, peekStarmap } from '../src/core/space/starmap.ts';
 import { laneTurnsFor } from '../src/core/space/transit.ts';
 import { ensureShadowWorld } from '../src/core/cultivation/shadow-world.ts';
+import { ensureBoardBuilt } from '../src/core/space/planets.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
@@ -14743,6 +14744,60 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
   assert.equal(terrainCostOf('no-such-terrain'), 99);
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('图懒创建的前置：boardIds 只列已建，declaredBoardIds 列声明；缺图会警告', () => {
+  /*
+   * 2026-12-04 步 3a（结构部分，**不改行为**）。
+   *
+   * 三件事：
+   *   ① `boardIds` 还是"已建的图"（视野、规则全图扫描用它）；
+   *   ② `declaredBoardIds` 是"声明上的图"（地图列表用它）；
+   *   ③ 有人拿到"有声明但没建"的图时，`boardOf` **打一次警告**然后退回地球
+   *      ——这是防"标题写月球、画的是地球"的护栏。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+
+  // 正常局面：两张图都建好了，两个清单一致
+  assert.deepEqual(boardIds(s), [EARTH, 'moon'], 'boardIds 列出已建的图');
+  assert.deepEqual(declaredBoardIds(s), [EARTH, 'moon'], '声明清单也是这两张');
+
+  // 模拟"声明有、图还没建"：把月球图临时摘掉
+  const noMoon = { ...s, boards: {} };
+  assert.deepEqual(boardIds(noMoon), [EARTH], 'boardIds 只列已建的');
+  assert.deepEqual(declaredBoardIds(noMoon), [EARTH, 'moon'], '声明清单仍然有月球');
+
+  // ① 没建的时候读 -> 退回地球 + 警告
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+  let got: { w: number; h: number };
+  try {
+    got = boardOf(noMoon, 'moon');
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(got.w, noMoon.w, '退回地球的格子表');
+  assert.ok(warns.some((w) => w.includes('moon') && w.includes('还没建')), `要警告：${warns.join(' | ')}`);
+
+  // 警告只喊一次（同一局同一个 id），否则每帧刷屏
+  const warns2: string[] = [];
+  console.warn = (...a: unknown[]) => { warns2.push(a.join(' ')); };
+  try {
+    boardOf(noMoon, 'moon');
+    boardOf(noMoon, 'moon');
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(warns2.length, 0, '同一条只喊一次，第二次不再刷');
+
+  // ② 显式建：造出来之后就不警告了
+  const lazy = { ...s, boards: {} };
+  assert.equal(ensureBoardBuilt(lazy, 'moon'), true, '这次真的建了');
+  assert.ok(lazy.boards?.moon, '月球图建出来了');
+  assert.equal(ensureBoardBuilt(lazy, 'moon'), false, '已经有的不重复建');
+  assert.equal(lazy.boards!.moon!.w, s.boards!.moon!.w, '造出来的和开局造的一样大');
+  assert.deepEqual(attrsOf(lazy, 'moon'), { gravity: 23, pressure: 1 }, '属性也一致');
 });
 
 test('上不上星图是个字段：缺省不上，写了才上', () => {
