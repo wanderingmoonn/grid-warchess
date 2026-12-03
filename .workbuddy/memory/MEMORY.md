@@ -30,7 +30,22 @@
 
 **虚空是兜底值**（用户定）：读档时地形名认不出来 → 虚空 + 警告。**不要改成平原**。
 
-### ★★ 星球架构第二批（5 步）—— 现在排第一，**还没开工**
+### ★★ 星球架构第二批（5 步）—— **已完成**
+
+追进度看 `docs/PLAN-BOARD-2.md`，依据 `docs/DESIGN-BOARD-2-2026-12-03.md`，
+懒创建摸底 `docs/AUDIT-BOARD-LAZY-2026-12-04.md`。
+
+做完的：`Board.custom` 沙盒 / `onStarmap`（缺省 false）/ **真懒创建** / 两种模式边界 / 扫掉上帝模式后门。
+
+**加星球前要知道的三件事**：
+- 全仓库只剩两处真的造图：`planets.ts` 的 `ensureBoardBuilt`（声明式）、
+  `station.ts` 的 `deployStationAt`（工厂式）；
+- 新增"进入某张图"的入口必须调 `ensureBoardBuilt`，否则会退化成地球
+  （开发期有警告兜着）；
+- 往 `board.ts` 加 import 要小心环：board → planets → starmap → board 会炸，
+  所以"声明清单"走登记制 `registerDeclaredBoardIds`。
+
+### ★ 星球属性化（8 步）—— **已完成**
 
 摸底（`docs/AUDIT-BOARD-CREATION-2026-12-03.md`）发现：现在有 **4 种图、4 种造法**，
 只有月球走新声明。用户 2026-12-03 定先补三处再加星球。
@@ -46,8 +61,6 @@
 - **`Board.custom` 沙盒**，键带命名空间（照抄 `Unit.custom` / 兵种 `traits` 那套），
   核心不读它；
 - **图懒创建**：声明与图分离，星图只看声明。
-
-### ★ 星球属性化（8 步）—— **已完成**
 
 2026-12-03 20:00 用户提的：把 board 变成和地形一样的东西（带属性、能通过扩展加），
 环境效果从属性推出来。**追进度只看 `docs/PLAN-BOARD-ATTRS.md`**，
