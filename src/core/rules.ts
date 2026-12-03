@@ -5717,7 +5717,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
       case 'DISBAND':
         return doDisband(next, action.unitId);
       case 'HERO_SKILL':
-        return doHeroSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input);
+        return doHeroSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input, action.targetBoard as BoardId | undefined);
       case 'UNIT_ACTION':
         return doUnitAction(next, action.unitId, action.actionId);
       case 'PLACE_EGG':
@@ -7961,6 +7961,7 @@ function doHeroSkill(
   targetX?: number,
   targetY?: number,
   input?: string,
+  targetBoard?: BoardId,
 ): ActionResult {
   const u = s.units.find((x) => x.id === unitId);
   if (!u) return { ok: false, reason: '这里已经没有这个单位了' };
@@ -8021,8 +8022,10 @@ function doHeroSkill(
 
   const c: SkillCtx = {
     state: s, 
-    // 技能里的选点、范围、地形一律按施法者那张图（见 skill-hooks 的 view 契约）
+    // 施法者在哪张图（查"施法者脚下一格"用它）
     board: boardIdOf(u),
+    // 选点落在哪张图：跨图技能才和 `board` 不同（见 `SkillCtx.targetBoard`）
+    targetBoard,
     self: u, 
     skill, 
     api: skillApi,

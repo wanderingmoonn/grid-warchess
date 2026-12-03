@@ -649,6 +649,26 @@ export function stationOf(s: GameState, u: Unit): StarStation | undefined {
 }
 
 /**
+ * 这座站**下方那颗星球**的棋盘 id（站不在任何星球轨道上 → null）。
+ *
+ * 这是"跨图选点"最常用的那句查询：遥感观测、轨道炮击、轨道空降、回轨道
+ * 都是"站在轨道上，要选脚下那颗星球的格子"。
+ *
+ * 以前这段在 `station-observe` 里手写过一遍（`stationOf` → `nodeById` → `.board`），
+ * 每加一个跨图技能就要再抄一遍；抄漏了 `nodeById` 就会退回"施法者那张图"，
+ * 表现是**选点落在空间站自己那 5×5 上，而不是星球表面**——不报错，就是点不着。
+ * 所以抽成这一个函数，让"落点在哪张图"只有一份答案。
+ *
+ * 注意星图上**没有独立的"轨道节点"**：建站时 `map.stations.push({ at: node.id })`，
+ * 那个 node 就是星球节点（`kind: 'planet'` / `'moon'`）。
+ */
+export function stationSurfaceBoard(s: GameState, u: Unit): BoardId | null {
+  const rec = stationOf(s, u);
+  if (!rec) return null;
+  return nodeById(s, rec.at)?.board ?? null;
+}
+
+/**
  * 这座站在役的推进器数。
  *
  * 断电的站算 0——"装了但没通电"不该推得动一座站。玩家在面板上能看见过载，
@@ -1630,9 +1650,8 @@ registerSkillReadyCheck('station-expand', (s, u) => {
  * 界面拿到 `board` 会先切图，玩家点哪就用哪——合法性由 effect 判。
  */
 registerSkillTargetCells('station-observe', ({ state, self }) => {
-  const rec = stationOf(state, self);
-  const node = rec ? nodeById(state, rec.at) : undefined;
-  const board = node?.board;
+  // "脚下那颗星球"只有一份答案（见 `stationSurfaceBoard`）
+  const board = stationSurfaceBoard(state, self);
   if (!board) return { cells: [] };
   return { board, cells: [] };
 });
@@ -1644,11 +1663,17 @@ registerSkillEffect('station-observe', (c) => {
     c.result.ok = false;
     c.result.reason = reason;
   };
-  const rec = stationOf(c.state, self);
-  const node = rec ? nodeById(c.state, rec.at) : undefined;
-  const board = node?.board;
+  /*
+   * 落点在哪张图：**界面点的那张**（`targetBoard`），缺省退回"脚下那颗星球"。
+   *
+   * 为什么两个来源：`targetBoard` 是 2026-12-03 才有的——回放/存档里没有它，
+   * 得靠 `stationSurfaceBoard` 兜底；而新派发的动作两个都一致。
+   * 有了 `targetBoard` 之后，这条技能不再需要"自己猜一遍脚下是哪颗星球"。
+   */
+  const board = c.targetBoard ?? stationSurfaceBoard(c.state, self);
   if (!board) return fail('这座站不在任何星球的轨道上');
   if (!t) return fail('要选一格');
+  const rec = stationOf(c.state, self);
 
   const b = boardOf(c.state, board);
   if (t.x < 0 || t.y < 0 || t.x >= b.w || t.y >= b.h) return fail('那一格在这张图外面');
