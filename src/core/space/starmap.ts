@@ -58,7 +58,10 @@ export const EARTH_LANES: readonly BoardLane[] = [
  * 也就没有星图（`starmap` 保持 undefined）——那种局里发射井也不存在。
  */
 export function createStarmap(
-  opts: { moon?: boolean; boards?: readonly { id: BoardId; name: string; lanes?: readonly BoardLane[] }[] } = {},
+  opts: {
+    moon?: boolean;
+    boards?: readonly { id: BoardId; name: string; lanes?: readonly BoardLane[]; onStarmap?: boolean }[];
+  } = {},
 ): Starmap {
   const nodes: StarNode[] = [{ id: EARTH_NODE, kind: 'planet', board: EARTH, name: '地球' }];
   /* 地球也能自己声明航线（它是玩家主动开的扩展带来的，不是硬编码） */
@@ -79,6 +82,11 @@ export function createStarmap(
    */
   for (const b of opts.boards ?? []) {
     if (b.id === EARTH) continue;
+    /*
+     * 2026-12-03 第二批步 2：只有声明了 `onStarmap` 的才进星图。
+     * 缺省 false——见 `Board.onStarmap` 的注释。
+     */
+    if (!b.onStarmap) continue;
     nodes.push({ id: b.id, kind: 'planet', board: b.id, name: b.name });
     if (b.lanes && b.lanes.length > 0) declared.push({ board: b.id, lanes: b.lanes });
   }
@@ -161,6 +169,8 @@ export function lanesOf(s: GameState): StarLane[] {
   ];
   for (const [id, b] of Object.entries(s.boards ?? {})) {
     if (!b) continue;
+    // 不在星图上的图，航线也无处可去（步 2）
+    if (!b.onStarmap) continue;
     if (b.lanes && b.lanes.length > 0) declared.push({ board: id, lanes: b.lanes });
   }
   if (s.boards?.[MOON_BOARD]) {

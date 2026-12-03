@@ -214,6 +214,11 @@ export const MOON_PLANET = {
   minSize: MOON_MIN_SIZE,
   create: createMoonBoard,
   lanes: MOON_LANES,
+  /*
+   * 2026-12-03 第二批步 2：**必须显式写 true**，因为缺省是"不上星图"。
+   * 漏写的话月球会从星图上消失（这个字段就是靠这条默认值防止"漏写的图偷偷出现"）。
+   */
+  onStarmap: true,
   attrs: { gravity: MOON_GRAVITY, pressure: MOON_PRESSURE },
 };
 

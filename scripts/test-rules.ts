@@ -451,6 +451,7 @@ import { test, stats } from './tests/support.ts';
 import { createStationBoard } from '../src/core/space/station.ts';
 import { MOON_LANE, MOON_LANE_DISTANCE, laneDistance, lanesFromDeclarations, lanesOf, peekStarmap } from '../src/core/space/starmap.ts';
 import { laneTurnsFor } from '../src/core/space/transit.ts';
+import { ensureShadowWorld } from '../src/core/cultivation/shadow-world.ts';
 import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
@@ -14744,6 +14745,68 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
 });
 
+test('上不上星图是个字段：缺省不上，写了才上', () => {
+  /*
+   * 2026-12-03 第二批步 2（用户定："缺省不上星图"）。
+   *
+   * 为什么默认是"不出现"而不是"出现"：
+   *   · 星图是太空时代包的东西，别的包的图本来就不该上去；
+   *   · 现在阴面不在星图上**是碰巧**（星图代码压根没写它），不是它声明过。
+   *     默认"不出现"才能防"忘写一张不该出现的图"。
+   */
+  // ① 月球写了 onStarmap: true，星图上的东西一点没变
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    assert.equal(s.boards!.moon!.onStarmap, true, '月球声明里写了 true');
+    const nodes = peekStarmap(s)!.nodes;
+    assert.ok(nodes.some((n) => n.board === 'moon'), '月球仍然在星图上');
+    assert.equal(lanesOf(s).length, 1, '航线也没少');
+  }
+
+  // ② 一张不写 onStarmap 的图：不进星图、它的航线也不出现
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    const hidden = {
+      id: 'hidden',
+      kind: 'planet' as const,
+      name: '隐藏星',
+      w: 4,
+      h: 4,
+      tiles: Array.from({ length: 16 }, () => ({ terrain: 'plain' as Terrain, cityId: null })),
+      // 故意不写 onStarmap，但写了航线：两头都要挡
+      lanes: [{ to: EARTH, distance: 4 }],
+    };
+    const withHidden = { ...s, boards: { ...(s.boards ?? {}), hidden } };
+    assert.equal(
+      peekStarmap(withHidden)!.nodes.some((n) => n.board === 'hidden'),
+      false,
+      '没写 onStarmap 就不进星图',
+    );
+    assert.equal(
+      lanesOf(withHidden).some((l) => l.a === 'hidden' || l.b === 'hidden'),
+      false,
+      '不在星图上，它的航线也不出现',
+    );
+    // 但它仍然是一张真的图（地图列表照样能切换过去）
+    assert.ok(boardIds(withHidden).includes('hidden'), '图本身还在，只是不上星图');
+  }
+
+  // ③ 阴面：本来就不在星图上，加了字段之后仍然不在（行为不变）
+  {
+    const s = fresh({ expansionIds: ['cultivation'] });
+    const shadow = { ...s, boards: { ...(s.boards ?? {}) } };
+    // 用修真包自己的入口建出阴面
+    ensureShadowWorld(shadow);
+    assert.ok(shadow.boards!['shadow-world'], '阴面建出来了');
+    assert.equal(shadow.boards!['shadow-world']!.onStarmap, undefined, '阴面没声明 onStarmap');
+    assert.equal(
+      peekStarmap(shadow)?.nodes.some((n) => n.board === 'shadow-world') ?? false,
+      false,
+      '阴面仍然不在星图上（和加字段之前一样）',
+    );
+  }
+});
+
 test('图级 custom 沙盒：扩展自己的字段存得住、核心不读它', () => {
   /*
    * 2026-12-03 第二批步 1。
@@ -14857,6 +14920,7 @@ test('扩展能声明自己的星球：加了就出现，不加就一格都没�
         create: makeCastle,
         attrs: { gravity: 60, pressure: 40 },
         lanes: [{ to: EARTH, distance: 9 }],
+        onStarmap: true,
       },
     ],
   } as Expansion;

@@ -90,5 +90,7 @@ export function makePlanetBoard(spec: PlanetSpec, s: GameState): Board {
     kind: spec.kind,
     ...(spec.attrs ? { attrs: spec.attrs } : {}),
     ...(spec.lanes ? { lanes: spec.lanes } : {}),
+    /* 步 2：声明里没写就是"不上星图"，这里不传 = 沿用造图函数给的（一般也没有） */
+    ...(spec.onStarmap ? { onStarmap: true } : {}),
   };
 }

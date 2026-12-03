@@ -2489,6 +2489,8 @@ export interface PlanetSpec {
   create: (earthSize: number, seed: number) => Board;
   /** 这张图自己声明的航线（单向，见 `Board.lanes`） */
   lanes?: BoardLane[];
+  /** 要不要出现在星图上（缺省 false，见 `Board.onStarmap`） */
+  onStarmap?: boolean;
   /** 物理属性（重力/气压） */
   attrs?: BoardAttrs;
 }
@@ -2529,6 +2531,23 @@ export interface Board {
   attrs?: BoardAttrs;
   /** 地图列表上显示的名字（"月球"、"前哨站"）；缺省用 id */
   name?: string;
+  /**
+   * 这张图**要不要出现在星图上**（2026-12-03 第二批步 2）。
+   *
+   * **缺省 false**：不声明就不上星图。用户 2026-12-03 定。
+   *
+   * 为什么默认是"不出现"而不是"出现"：
+   *   · 星图是**太空时代包**的东西，别的包（修真、黑暗动乱）的图本来就不该上去；
+   *   · 阴面现在就**不在**星图上——但那是"碰巧"（星图代码压根没写它），
+   *     不是它声明过。引入这个字段之后，默认必须是"不出现"，
+   *     否则以后每加一张"不该出现"的图，忘了写 `false` 就漏出来。
+   *
+   * 月球写 `true`（`MOON_PLANET` 里），所以现在星图上的东西一点没变。
+   *
+   * 注意它**只管星图**，不管左下角的地图列表——那个列的是"这一局有哪些图"，
+   * 所有图都在里面（包括阴面）。两件事分开。
+   */
+  onStarmap?: boolean;
   w: number;
   h: number;
   tiles: Tile[];
