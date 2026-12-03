@@ -1,5 +1,16 @@
 /**
  * 对照图里要摆哪几格。单独放一个文件，改"拿谁跟谁比"时只动这里。
+ *
+ * ── 尺寸口径（2026-12-03 第 1 期返工后定下）──
+ *
+ * 对照图**必须按真实棋盘的相对比例画**，否则看不出"我这台比它大还是小"。
+ *
+ * 真实棋盘：一格 ≈ 19×√2 ≈ 26.9 像素（`angled-camera.ts` 的 `BASE_SCALE`）。
+ * 所以 `scale = REAL` 时，局部坐标的 38 单位正好是一格。
+ *
+ * 2×2 的单位**不会**在渲染层放大，它只是以两格中心为锚点、按自己的坐标画。
+ * 所以对照图里 2×2 的参考格就画两格宽，模型自然显出"占满两格"。
+ * `footprint` 字段只用来画脚下那圈参考格，不参与缩放。
  */
 
 import type { AngledUnitPaintOpts } from '../src/ui/angled-units.ts';
@@ -24,18 +35,35 @@ function makeOpts(typeId: string, owner: 'A' | 'B' = 'A'): AngledUnitPaintOpts {
   };
 }
 
+/** 一格 26.9 像素（真实棋盘）；局部坐标 38 单位 = 一格 */
+export const REAL = 26.9 / 38;
+
 export interface Cell {
   label: string;
   opts: AngledUnitPaintOpts;
   scale: number;
+  /** 脚下参考格的边长（以"格"为单位）：1 或 2 */
+  footprint: number;
 }
 
-/** 真实棋盘：一格约 19×√2 ≈ 26.9 像素（`angled-camera.ts` 的 BASE_SCALE） */
-const REAL = 26.9 / 38;
-
 export const ANGLE_TEST_IDS: Cell[] = [
-  { label: '★ 新：火箭发射井（2×2，A 方）', opts: { ...makeOpts('rocket_silo', 'A'), footprint: 2 }, scale: REAL * 1.6 },
-  { label: '参考：装配坞 armor_dock（era7）', opts: makeOpts('armor_dock', 'A'), scale: REAL },
-  { label: '参考：现代联合作战中心 ct_industrial（era6）', opts: makeOpts('ct_industrial', 'A'), scale: REAL },
-  { label: '参考：燃煤电站 armor_coal（era7）', opts: makeOpts('armor_coal', 'A'), scale: REAL },
+  {
+    label: '★ 新：火箭发射井（2×2 · A 方）',
+    opts: { ...makeOpts('rocket_silo', 'A'), footprint: 2 },
+    scale: REAL,
+    footprint: 2,
+  },
+  {
+    label: '对比：装配坞 armor_dock（1×1 · era7）',
+    opts: makeOpts('armor_dock', 'A'),
+    scale: REAL,
+    footprint: 1,
+  },
+  { label: '对比：民兵 ct_infantry（1×1 · era6）', opts: makeOpts('ct_infantry', 'A'), scale: REAL, footprint: 1 },
+  {
+    label: '对比：联合作战中心 ct_industrial（1×1 · era6）',
+    opts: makeOpts('ct_industrial', 'A'),
+    scale: REAL,
+    footprint: 1,
+  },
 ];

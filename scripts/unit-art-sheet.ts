@@ -205,18 +205,32 @@ const parts = [];
 parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`);
 parts.push(`<title>太空扩展 第 1 期贴图对照</title>`);
 parts.push(`<rect width="${W}" height="${H}" fill="#e9e4d8"/>`);
-parts.push(`<text x="14" y="26" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#2b2b26">太空扩展 · 第 1 期（火箭发射井）与 era6 / era7 并列对照</text>`);
+parts.push(`<text x="14" y="26" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#2b2b26">太空扩展 · 第 1 期（火箭发射井 · 2×2）与 era6 / era7 按真实棋盘比例并列（虚线 = 一格 26.9px）</text>`);
 
 cells.forEach((c, i) => {
   const col = i % 4;
   const row = Math.floor(i / 4);
   const x = col * CELL;
   const y = 40 + row * CELL;
+  const cx = x + CELL / 2;
+  const cy = y + CELL * 0.70;
   parts.push(`<g>`);
   parts.push(`<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" fill="#9aae82"/>`);
-  // 一个 32px 网格，参照真实棋盘格大小（一格约 27px）
-  const cellPx = 32 * c.scale;
-  parts.push(`<rect x="${x + CELL / 2 - cellPx / 2}" y="${y + CELL * 0.70 - cellPx / 2}" width="${cellPx}" height="${cellPx}" fill="#93a87a" stroke="rgba(255,255,255,0.18)" stroke-width="1"/>`);
+
+  // 脚下参考格：按真实棋盘尺寸画，1×1 一格、2×2 四格。
+  // 这是这张图唯一的"尺子"——模型大不大，和它比才有意义。
+  const unit = 26.9; // 一格 26.9 像素
+  const span = c.footprint * unit;
+  parts.push(
+    `<rect x="${cx - span / 2}" y="${cy - span / 2}" width="${span}" height="${span}" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1" stroke-dasharray="3 2"/>`,
+  );
+  if (c.footprint === 2) {
+    // 2×2 的内部格线
+    parts.push(
+      `<line x1="${cx - span / 2}" y1="${cy}" x2="${cx + span / 2}" y2="${cy}" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>`,
+      `<line x1="${cx}" y1="${cy - span / 2}" x2="${cx}" y2="${cy + span / 2}" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>`,
+    );
+  }
   parts.push(cellSvg(c.opts, c.scale));
   parts.push(`<text x="${x + 10}" y="${y + CELL - 10}" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#3a3a33">${esc(c.label)}</text>`);
   parts.push(`</g>`);
