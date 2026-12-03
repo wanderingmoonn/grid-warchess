@@ -12,6 +12,32 @@
 发布前先看 `git branch --show-current`：这个仓库长期有多个会话并行，**工作区很可能不在 main 上**。
 在别人的分支上构建 = 把别人的半成品一起发出去（2026-11 真发生过一次）。
 
+## 一·五、工作区与身份（合并别人的东西之前先看）
+
+这台机器上不止一个 clone。**合并前先确认对方的工作区在哪**，别只看 origin——
+有人会在自己的副本里合完分支、**只留在本地 main，不推远端**。
+
+| 谁 | 工作区 | 说明 |
+|---|---|---|
+| 用户与 codex | `G:\workbuddyspace\2026-11-25-19-09-11\grid-warchess` | 主仓库 |
+| codex | `G:\codex\home\worktrees\warchess-refactor\grid-warchess` | 主仓库的托管 worktree（同一个 .git，不同分支）|
+| Google Antigravity | **`G:\wbspace\2026-10-23-21-22-52\warchess`** | 独立 clone，路径藏在一个按日期命名的工作区里，按名字搜"grid-warchess"搜不到 |
+
+Antigravity 的习惯是：在自己的 clone 里 `git merge` 完就停，**不推远端**。
+所以"远端没有新东西"不等于"没有新东西"。取它的成果：
+
+```bash
+git remote add antigravity "G:/wbspace/2026-10-23-21-22-52/warchess"
+git fetch antigravity
+git log --oneline origin/main..antigravity/main     # 先看它多出什么
+git merge --ff-only antigravity/main                # 它通常就接在 origin/main 之上，能快进
+git remote remove antigravity                       # 用完删掉：本地路径随时可能消失
+```
+
+**作者字段分不清是谁干的**：codex 提交时用的是本机 git 身份（`月球`），跟用户自己的提交一模一样。
+只有 liuks 那条线（`liuks-branch`、`Space-Age`、`The-Age-of-Cultivation`）是另一个身份 `"Liuks1011"`。
+判断"这是谁的分支"要看**工作区**，不要看 author。
+
 ## 二、验证闸门
 
 | 改了什么 | 跑什么 |
