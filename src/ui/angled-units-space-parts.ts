@@ -130,6 +130,21 @@ export interface SpaceMat {
   regolithLit: string;
   regolithMid: string;
   regolithShade: string;
+  /**
+   * 舱段白瓷外壳（空间站模块用）。
+   *
+   * 为什么要单独一组：**甲板本身就是冷钢灰** `#7c8592`（`paintDeckArt`）。
+   * 舱段要是也用钢灰，放在甲板上会糊成一片、看不出"上面有个东西"。
+   * 所以空间站模块一律走**比甲板更亮更干净的瓷白**，靠明度拉开层次，
+   * 而不是靠加粗描边。这也是真实航天器隔热层的样子。
+   */
+  hullTop: string;
+  hullLit: string;
+  hullMid: string;
+  hullShade: string;
+  /** 舱段上的深色散热片 / 电池板背板 */
+  panelDark: string;
+  panelMid: string;
 }
 
 export function getSpaceMat(dim: boolean): SpaceMat {
@@ -154,6 +169,13 @@ export function getSpaceMat(dim: boolean): SpaceMat {
     regolithLit: dim ? '#b9b4a8' : '#d6cfc0',
     regolithMid: dim ? '#9a958a' : '#b6afa0',
     regolithShade: dim ? '#716d65' : '#8b8578',
+    // 舱段瓷白：比甲板钢灰（#7c8592）亮两档，靠明度分层而不是靠描边
+    hullTop: dim ? '#c9cdcf' : '#eaeff1',
+    hullLit: dim ? '#b8bdc0' : '#d6dee2',
+    hullMid: dim ? '#9aa0a4' : '#b4bfc5',
+    hullShade: dim ? '#787d81' : '#8e9aa1',
+    panelDark: dim ? '#2b3440' : '#1f2a35',
+    panelMid: dim ? '#404c5a' : '#3a4a58',
   };
 }
 
@@ -520,4 +542,488 @@ export function paintRocketSilo(ctx: CanvasRenderingContext2D, pal: { mid: strin
   // 场地标线：一条从井口通到东南角的白线（运输车道）
   seg(ctx, 5.0, 3.8, 24.0, 12.0, 'rgba(240, 244, 246, 0.50)', 2.2);
   seg(ctx, 5.0, 5.0, 23.0, 13.0, 'rgba(240, 244, 246, 0.26)', 1.3);
+}
+
+/* =========================================================================
+   六、组件 C · 舱格骨架（空间站模块的公共底座，6+ 个复用）
+   ========================================================================= */
+
+/**
+ * 画一个立在甲板上的舱段方箱。返回顶面中心（局部坐标），
+ * 方便调用方往上堆天线、太阳能板、喷口这些零件。
+ *
+ * 为什么是"立体的方箱"而不是"平铺的场地"：
+ * 空间站模块的规则是**一格一块甲板**（1×1），四周是虚空。
+ * 如果画成摊平的台面，会和平铺的甲板糊成一片、看不出"上面有个东西"。
+ * 所以统一用等轴测方箱：顶面菱形 + 左侧面 + 右侧面。
+ *
+ * 高度（`lift`）按模块分三档，从上往下看也能靠"多高"区分：
+ * 低 6.5（贴甲板的扁箱子）/ 中 9.0（标准舱段）/ 高 12.0（大机器）。
+ */
+export interface HullBoxOpts {
+  /** 半宽（横向），默认 11.4 —— 一格的 60%，留出边缝 */
+  halfW?: number;
+  /** 半深（纵向），默认 6.6 */
+  halfD?: number;
+  /** 高度（顶面抬起的像素数） */
+  lift: number;
+  /** 顶面：白色外壳 / 深色散热板 / 带分格线的板底座 */
+  roof?: 'white' | 'dark' | 'grid';
+  /** 侧面要不要画一圈水平加强筋 */
+  ribs?: boolean;
+  /** 是否画底部接触阴影 */
+  shadowOn?: boolean;
+}
+
+export function paintHullBox(
+  ctx: CanvasRenderingContext2D,
+  m: SpaceMat,
+  o: HullBoxOpts,
+): readonly [number, number] {
+  // 默认尺寸按 1×1 的格宽（38）配：半宽 13.4、半深 7.6 —— 占一格的 70%，
+  // 和 era6/era7 的 1×1 建筑（宽 29、占 76%）同一档。
+  // 上一版给 11.4，模型只有 22.8 宽（占 60%），站里的舱段看着像小零件。
+  const a = o.halfW ?? 13.4;
+  const b = o.halfD ?? 7.6;
+  const h = o.lift;
+  // 顶面四个角（菱形）：北、东、南、西
+  const n: [number, number] = [0, -b - h];
+  const e: [number, number] = [a, -h];
+  const s: [number, number] = [0, b - h];
+  const w: [number, number] = [-a, -h];
+  // 地面四个角
+  const eb: [number, number] = [a, 0];
+  const sb: [number, number] = [0, b];
+  const wb: [number, number] = [-a, 0];
+
+  if (o.shadowOn !== false) shadow(ctx, 1.0, 2.2, a * 1.16, b * 0.86);
+
+  // 左侧面（西→南，受光较少）
+  poly(ctx, [w, s, sb, wb], m.hullMid, m.edge, 0.6);
+  // 右侧面（东→南，背光更暗）
+  poly(ctx, [e, s, sb, eb], m.hullShade, m.edge, 0.6);
+
+  // 侧面加强筋
+  if (o.ribs !== false) {
+    for (const t of [0.34, 0.7]) {
+      seg(ctx, w[0] * (1 - t), w[1] * (1 - t) + t * wb[1], s[0] * (1 - t) + t * sb[0], s[1] * (1 - t) + t * sb[1], m.hullShade, 0.5);
+      seg(ctx, e[0] * (1 - t) + t * eb[0], e[1] * (1 - t), s[0] * (1 - t) + t * sb[0], s[1] * (1 - t) + t * sb[1], m.panelDark, 0.5);
+    }
+  }
+
+  // 顶面：受光面，最亮
+  const roofFill = o.roof === 'dark' ? m.panelMid : o.roof === 'grid' ? m.hullMid : m.hullLit;
+  poly(ctx, [n, e, s, w], roofFill, m.edge, 0.66);
+  // 顶面高光（西北角一块）
+  poly(ctx, [n, [0, -b * 0.3 - h], [-a * 0.55, -h + b * 0.1], w], m.hullTop);
+
+  if (o.roof === 'grid') {
+    for (const t of [0.33, 0.66]) {
+      seg(
+        ctx,
+        n[0] + (w[0] - n[0]) * t, n[1] + (w[1] - n[1]) * t,
+        s[0] + (e[0] - s[0]) * t, s[1] + (e[1] - s[1]) * t,
+        m.panelMid, 0.45,
+      );
+    }
+  }
+
+  return [0, -h];
+}
+
+/* =========================================================================
+   七、组件 D · 太阳能板 / 散热鳍（太阳能舱 + 各处小天线）
+   ========================================================================= */
+
+export interface SolarWingOpts {
+  /** 从哪个点伸出（局部坐标） */
+  x: number;
+  y: number;
+  /** 朝哪个方向 */
+  dir: 'right' | 'left' | 'up';
+  /** 板长 */
+  len: number;
+  /** 板宽 */
+  width: number;
+  /** 分几格 */
+  cells: number;
+  /** 是否画支架 */
+  mast?: boolean;
+}
+
+/**
+ * 一块太阳能板（或散热鳍）。
+ *
+ * 太空的辨识点几乎全在这些"片"上：一组深蓝近黑的电池片 + 亮青色栅线。
+ * 画成平行四边形、跟着等轴测走（向东南压扁），**不要画成正立的矩形**——
+ * 立正的板会像一张贴纸贴在格子上。
+ */
+export function paintSolarWing(ctx: CanvasRenderingContext2D, m: SpaceMat, o: SolarWingOpts): void {
+  const { x, y, dir, len, width, cells } = o;
+  // 方向向量（等轴测：右下、左下、正上）
+  const dv: Record<SolarWingOpts['dir'], readonly [number, number]> = {
+    right: [0.86, 0.5],
+    left: [-0.86, 0.5],
+    up: [0, -1],
+  };
+  const [dx, dy] = dv[dir];
+  const px = -dy;
+  const py = dx;
+
+  if (o.mast !== false) seg(ctx, x, y, x + dx * len * 0.18, y + dy * len * 0.18, m.steelMid, 1.2);
+
+  const x0 = x + dx * len * 0.12;
+  const y0 = y + dy * len * 0.12;
+  const x1 = x + dx * len;
+  const y1 = y + dy * len;
+  const hw = width / 2;
+
+  // 板身（深色电池片）
+  poly(
+    ctx,
+    [
+      [x0 + px * hw, y0 + py * hw],
+      [x1 + px * hw, y1 + py * hw],
+      [x1 - px * hw, y1 - py * hw],
+      [x0 - px * hw, y0 - py * hw],
+    ],
+    m.panelDark,
+    m.edge,
+    0.55,
+  );
+
+  // 栅格线：沿板长方向切 cells 格
+  for (let i = 1; i < cells; i++) {
+    const t = i / cells;
+    const cx = x0 + (x1 - x0) * t;
+    const cy = y0 + (y1 - y0) * t;
+    seg(ctx, cx + px * hw, cy + py * hw, cx - px * hw, cy - py * hw, m.panelMid, 0.45);
+  }
+  // 亮青栅线（受光那条边）
+  seg(ctx, x0 + px * hw * 0.62, y0 + py * hw * 0.62, x1 + px * hw * 0.62, y1 + py * hw * 0.62, m.cyanGlow, 0.55);
+}
+
+/* =========================================================================
+   八、其余三座火箭井 + 导弹井（组件 A / B 换参数）
+   ========================================================================= */
+
+/**
+ * 小型火箭发射井（`rocket_silo_light` · 340 金 · **1×1** · 时代 6 · 发 1 装 1）。
+ *
+ * 定位是"紧凑版"：占地一格，场地压成小圆基坑，火箭用最矮一档。
+ * 它和高级井（同为 1×1）的区分在**箭的大小 + 有没有桁架/设备**——
+ * 一眼看得出哪个更贵。
+ */
+export function paintSiloLight(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintDigPlatform(ctx, pal, m, {
+    footprint: 1,
+    shape: 'round',
+    surface: 'concrete',
+    hatch: [0, -0.6],
+    hatchStyle: 'rocket',
+    gantry: false,
+    hazardStripes: false,
+  });
+  paintRocket(ctx, m, pal, { tier: 'light', x: 0.4, y: -1.6, boosters: 0, scale: 0.72 });
+  // 贴边一间小控制箱
+  poly(ctx, [[-11.6, -2.2], [-7.4, -4.2], [-7.4, -7.4], [-11.6, -5.4]], m.grnLit, m.edge, 0.55);
+  poly(ctx, [[-10.8, -3.4], [-8.2, -4.6], [-8.2, -5.6], [-10.8, -4.4]], m.cyanGlow);
+}
+
+/**
+ * 重型火箭发射井（`rocket_silo_heavy` · 760 金 · **2×2** · 时代 6 · 发 1 · 装 5）。
+ *
+ * 全家最"重"的一座：两格、军绿装甲板场地、四周立维护桁架、
+ * 箭最高最粗、两侧挂四枚助推、前置两只燃料罐。
+ * 它和基础井（也 2×2）的区分全靠**桁架 + 助推 + 装甲板**。
+ */
+export function paintSiloHeavy(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintDigPlatform(ctx, pal, m, {
+    footprint: 2,
+    shape: 'square',
+    surface: 'armor',
+    hatch: [0, -1.4],
+    hatchStyle: 'rocket',
+    gantry: true,
+    hazardStripes: false,
+  });
+  paintRocket(ctx, m, pal, { tier: 'heavy', x: 0, y: -3.0, boosters: 4 });
+  // 前置两只躺着的燃料罐（暗示"装 5 个人"的运力）
+  for (const tx of [-15.0, 13.0] as const) {
+    ring(ctx, tx, 5.6, 4.6, 2.4, m.steelMid, m.edge, 0.5);
+    ring(ctx, tx, 4.0, 4.6, 2.4, m.steelLit, m.edge, 0.5);
+    poly(ctx, [[tx - 4.6, 4.0], [tx + 4.6, 4.0], [tx + 4.6, 5.6], [tx - 4.6, 5.6]], m.steelMid, m.edge, 0.5);
+    seg(ctx, tx - 1.4, 4.2, tx + 1.4, 4.2, m.amberMid, 1.4);
+  }
+  // 前沿黄条纹（重型设备场地，警告意味最强）
+  for (let i = 0; i < 4; i++) {
+    const t = (i - 1.5) * 5.2;
+    seg(ctx, -26 + Math.abs(t) * 0.2 + t * 0.3, 8.2, -21 + Math.abs(t) * 0.2 + t * 0.3, 12.0, m.amberMid, 1.8);
+  }
+}
+
+/**
+ * 高级火箭发射井（`rocket_silo_advanced` · 1150 金 · **1×1** · 时代 7 · 发 3 · 装 6）。
+ *
+ * 规则特意写"**高级的反而占地小**——高级靠紧凑换运力"（`silo.ts` 注释）。
+ * 所以画面上必须体现"挤"：一格之内塞满——装甲板场地 + 最高的箭 + 四角全是设备。
+ * **拥挤感本身就是"高级"的语言**，不要给它留白。
+ */
+export function paintSiloAdvanced(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintDigPlatform(ctx, pal, m, {
+    footprint: 1,
+    shape: 'square',
+    surface: 'armor',
+    hatch: [0, -0.8],
+    hatchStyle: 'rocket',
+    // 一格立柱子会顶出去，靠零件补"满满当当"的观感
+    gantry: false,
+    hazardStripes: false,
+  });
+  paintRocket(ctx, m, pal, { tier: 'adv', x: 0, y: -1.4, boosters: 2, scale: 0.86 });
+  // 四角设备
+  ring(ctx, -9.4, 1.2, 1.7, 0.9, m.amberMid, m.edge, 0.4);
+  ring(ctx, 9.0, 0.4, 1.7, 0.9, m.amberMid, m.edge, 0.4);
+  // 右侧数据塔（细杆 + 青顶灯）
+  seg(ctx, 9.6, -1.0, 9.6, -11.0, m.steelMid, 1.1);
+  ring(ctx, 9.6, -11.4, 0.9, 0.5, m.cyanGlow);
+  // 左侧控制屏
+  poly(ctx, [[-11.4, -2.6], [-7.8, -4.4], [-7.8, -6.4], [-11.4, -4.6]], m.cyanGlow, m.edge, 0.4);
+}
+
+/**
+ * 导弹发射井（`missile_silo` · 380 金 · 1×1 · 时代 6）。
+ *
+ * 和火箭井共用同一块场地（组件 A），但井口是**冷发射**样式：
+ * 洞里全黑、四角撑出冷弹发撑杆。这是"看到就知道是导弹、不是火箭"的唯一线索，
+ * 所以那四根撑杆画粗一点、加黄顶。
+ */
+export function paintMissileSilo(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintDigPlatform(ctx, pal, m, {
+    footprint: 1,
+    shape: 'square',
+    surface: 'concrete',
+    hatch: [0, -0.8],
+    hatchStyle: 'cold',
+    hatchScale: 1.15,
+    gantry: false,
+    hazardStripes: true,
+  });
+  // 井边待发的一枚短导弹
+  paintRocket(ctx, m, pal, { tier: 'light', x: 7.2, y: -2.2, boosters: 0, scale: 0.62 });
+  // 侧面发射控制箱
+  poly(ctx, [[-11.8, 0.2], [-8.4, -1.4], [-8.4, -3.6], [-11.8, -2.0]], m.grnLit, m.edge, 0.5);
+  poly(ctx, [[-11.2, -0.8], [-9.0, -1.8], [-9.0, -2.6], [-11.2, -1.6]], m.cyanGlow);
+}
+
+/* =========================================================================
+   九、六个"桁架舱格"模组（组件 C 换参数 + 各挂一件东西）
+   ========================================================================= */
+
+/**
+ * 太阳能舱（`station-solar` · 240 金 · +12 电）。
+ *
+ * 规则上它是"能源"，所以画面上最重要的事是**看起来能发电**：
+ * 低矮的扁箱子 + 两侧各伸出一大片深色电池板（组件 D）。
+ * 板子伸到格外也没关系——它是"竖"的，不吃格子宽度。
+ */
+export function paintStationSolar(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintHullBox(ctx, m, { lift: 7.0, roof: 'grid', halfW: 12.0, halfD: 7.0 });
+  // 两侧电池板（一左一右，对称；右侧背光略暗由板色本身决定）
+  paintSolarWing(ctx, m, { x: 7.2, y: -6.2, dir: 'right', len: 12.6, width: 7.4, cells: 3 });
+  paintSolarWing(ctx, m, { x: -7.2, y: -6.2, dir: 'left', len: 12.6, width: 7.4, cells: 3 });
+  // 朝向太阳的青光小标记（借"光电"表达"在充电"）
+  ring(ctx, 0, -12.2, 1.5, 0.7, m.cyanGlow);
+  // 阵营色条
+  poly(ctx, [[-6.8, -6.6], [-2.6, -8.6], [-2.6, -9.6], [-6.8, -7.6]], pal.mid);
+}
+
+/**
+ * 维生仓（`station-life-support` · 360 金 · 半径 3 内免疫外空环境）。
+ *
+ * 它是"密封仓"，所以画成**竖立的圆柱罐**（不是方箱）：
+ * 圆罐在方舱群里一眼就能挑出来，这也符合它"最耐打"的定位。
+ * 罐身两道黄环 + 顶部一只氧气循环风扇。
+ */
+export function paintStationLife(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  shadow(ctx, 1.0, 2.2, 12.4, 5.0);
+
+  const rx = 13.0;
+  const ry = 6.6;
+  const h = 15.0;
+
+  // 罐身：左右两半（受光/背光）
+  poly(ctx, [[-rx, 0], [0, ry], [0, ry - h], [-rx, -h]], m.hullMid, m.edge, 0.62);
+  poly(ctx, [[rx, 0], [0, ry], [0, ry - h], [rx, -h]], m.hullShade, m.edge, 0.62);
+  // 底口与顶口
+  ring(ctx, 0, 0, rx, ry, m.hullShade, m.edge, 0.55);
+  ring(ctx, 0, -h, rx, ry, m.hullLit, m.edge, 0.6);
+  // 顶面受光高光
+  ring(ctx, 0, -h, rx * 0.7, ry * 0.66, m.hullTop);
+
+  // 两道警示黄环（"密封/压力容器"的语言）
+  for (const t of [0.32, 0.62]) {
+    const yy = -h * t;
+    poly(ctx, [[-rx, yy], [0, yy + ry], [0, yy + ry - 2.0], [-rx, yy - 2.0]], m.amberMid);
+    poly(ctx, [[rx, yy], [0, yy + ry], [0, yy + ry - 2.0], [rx, yy - 2.0]], m.amberShade);
+  }
+  // 阵营色带（罐身中部一条）
+  poly(ctx, [[-rx, -h * 0.46], [0, -h * 0.46 + ry], [0, -h * 0.46 + ry - 1.8], [-rx, -h * 0.46 - 1.8]], pal.mid);
+
+  // 顶部氧气循环风扇（三片叶 + 青光）
+  ring(ctx, 0, -h - 2.4, 2.6, 1.3, m.steelMid, m.edge, 0.45);
+  for (let i = 0; i < 3; i++) {
+    const ang = (i / 3) * Math.PI * 2 + 0.4;
+    seg(ctx, 0, -h - 2.4, Math.cos(ang) * 2.2, -h - 2.4 + Math.sin(ang) * 1.1, m.cyanGlow, 0.8);
+  }
+  // 一根通到甲板的生命保障管
+  seg(ctx, 4.8, -3.0, 8.4, -1.0, m.steelMid, 1.1);
+}
+
+/**
+ * 推进器舱（`station-thruster` · 420 金 · 航速 +1 / 台）。
+ *
+ * 全站唯一"能看出方向"的模块——规则要求它必须造在核心舱**下半区**，
+ * 所以画面上喷口一定要朝**下（东南）**，让人一眼知道"这个是往那边推的"。
+ * 结构：方箱 + 底部两个喇叭喷口 + 顶部燃料管。
+ */
+export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintHullBox(ctx, m, { lift: 10.4, roof: 'dark', halfW: 12.6, halfD: 7.2 });
+
+  // 阵营色带（推进器舱也得能一眼分敌我）
+  poly(ctx, [[-9.6, -6.6], [-9.6, -8.0], [0, -4.6], [0, -3.2]], pal.mid);
+
+  // 底部两个喇叭喷口（朝东南，说明推力方向）
+  for (const [nx, ny, sc] of [[-4.4, 0.6, 1], [4.4, 0.6, 1]] as const) {
+    const cx = nx * sc;
+    const cy = ny * sc;
+    poly(ctx, [[cx - 3.0, cy - 1.4], [cx + 3.0, cy - 1.4], [cx + 4.2, cy + 2.2], [cx - 4.2, cy + 2.2]], m.gunDark, m.edge, 0.55);
+    ring(ctx, cx, cy + 2.2, 4.2, 1.7, m.gunMid, m.edge, 0.45);
+    // 喷口内壁的暖色（静止状态：只有一点点）
+    ring(ctx, cx, cy + 2.2, 2.6, 1.0, 'rgba(255, 186, 96, 0.30)');
+  }
+
+  // 顶部燃料管与阀门
+  seg(ctx, 0, -9.4, 0, -12.6, m.steelMid, 1.6);
+  ring(ctx, 0, -12.8, 2.0, 1.0, m.amberMid, m.edge, 0.4);
+  // 侧面一条黄环（警示"这里会点火"）
+  poly(ctx, [[-9.6, -4.0], [-9.6, -5.4], [0, -2.0], [0, -0.6]], m.amberMid);
+}
+
+/**
+ * 遥感模块（`station-remote` · 380 金 · 规则说它暂时不提供加成）。
+ *
+ * 虽然规则上没用，但**画面上必须有**——不然玩家会以为这里空着一格。
+ * 画成"朝下的大碟"：一根桅杆 + 一只斜向星球的抛物面天线，
+ * 一眼看出这个模块在"看下面"。
+ */
+export function paintStationRemote(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintHullBox(ctx, m, { lift: 8.2, roof: 'white', halfW: 13.0, halfD: 7.4 });
+
+  // 桅杆
+  seg(ctx, 0, -7.4, 0, -13.4, m.steelMid, 1.4);
+  // 朝东南（下方）的大碟：画成压扁的椭圆 + 内圈
+  ring(ctx, 3.4, -11.4, 6.6, 3.0, m.hullLit, m.edge, 0.6);
+  ring(ctx, 3.4, -11.4, 4.6, 2.0, m.hullMid);
+  ring(ctx, 3.4, -11.4, 2.0, 0.9, m.cyanGlow);
+  // 碟背后的支撑臂
+  seg(ctx, 0, -13.4, 0.6, -11.6, m.steelMid, 1.0);
+  // 阵营色小旗
+  poly(ctx, [[-1.0, -13.6], [2.6, -14.8], [2.6, -13.4], [-1.0, -12.4]], pal.mid, m.edge, 0.4);
+}
+
+/**
+ * 功耗/研究类模块的公共外形：标准方箱 + 顶面一块斜开的面板。
+ *
+ * 微重力研究室、材料研究室、通讯模块都长这样，区别只在**面板上画什么**。
+ * 这样处理是有意的：它们规则上都是"贴一名航天员才工作"的功能舱，
+ * 外形统一反而好认——"看到这种白箱子就知道要派人"。
+ */
+function paintLabBase(ctx: CanvasRenderingContext2D, m: SpaceMat, pal: { mid: string; lit: string; shade: string }): void {
+  paintHullBox(ctx, m, { lift: 10.0, roof: 'white', halfW: 13.0, halfD: 7.4 });
+  // 侧面一条任务色带（阵营）
+  poly(ctx, [[-10.4, -3.2], [-10.4, -4.6], [0, -1.4], [0, 0]], pal.mid);
+  // 顶面设备口（一只小圆盖，暗示"上面接了东西"）
+  ring(ctx, -3.0, -10.6, 2.4, 1.2, m.hullMid, m.edge, 0.45);
+}
+
+/**
+ * 微重力研究室（`station-lab-gravity` · 450 金 · 每座金币 +10%，上限 +40%）。
+ *
+ * 强化"微重力"这件事：顶面一只**旋臂离心机**（三根辐条 + 外环），
+ * 这是微重力研究最典型的认知符号，比画一个"实验室"对话框更直观。
+ */
+export function paintStationLabGravity(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintLabBase(ctx, m, pal);
+
+  const cx = 2.4;
+  const cy = -11.2;
+  // 离心机外环
+  ring(ctx, cx, cy, 5.4, 2.6, 'rgba(0,0,0,0)', m.steelMid, 0.8);
+  // 三根辐条
+  for (let i = 0; i < 3; i++) {
+    const ang = (i / 3) * Math.PI * 2;
+    seg(ctx, cx, cy, cx + Math.cos(ang) * 5.0, cy + Math.sin(ang) * 2.4, m.steelLit, 0.85);
+  }
+  ring(ctx, cx, cy, 1.5, 0.75, m.cyanGlow);
+  // 转轴
+  seg(ctx, cx, cy, cx, cy + 3.2, m.steelMid, 1.2);
+}
+
+/**
+ * 材料研究室（`station-lab-material` · 450 金 · 每座护甲 +1，上限 +5）。
+ *
+ * 强化"材料/装甲"：顶面画**两块叠起来的试片**（一厚一薄，带斜边），
+ * 加一小台熔炼炉（暖色小圆口）。和微重力的"转盘"一眼分开。
+ */
+export function paintStationLabMaterial(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintLabBase(ctx, m, pal);
+
+  // 两块试片（上薄下厚，斜着叠）
+  poly(ctx, [[-1.4, -13.2], [7.2, -9.0], [9.6, -10.2], [1.0, -14.4]], m.steelLit, m.edge, 0.5);
+  poly(ctx, [[-2.2, -10.6], [6.4, -6.4], [9.0, -7.6], [0.4, -11.8]], m.gunMid, m.edge, 0.5);
+  // 熔炼炉口（暖色，唯一一处非青色的光——表示"在加热"）
+  ring(ctx, 6.6, -9.4, 1.9, 0.9, 'rgba(255, 176, 88, 0.55)', m.edge, 0.4);
+}
+
+/**
+ * 通讯模块（`station-comm` · 340 金 · 每座视野 +1，上限 +3）。
+ *
+ * 强化"通讯"：一根高桅杆 + 三圈逐渐变小的信号弧（画成弧线段，别画成实心圆），
+ * 再加一只朝上的小碟。信号弧是这里最要紧的元素——它一眼表达"往外发信号"。
+ */
+export function paintStationComm(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
+  const m = getSpaceMat(opts.dim);
+  paintHullBox(ctx, m, { lift: 9.2, roof: 'white', halfW: 12.4, halfD: 7.0 });
+  poly(ctx, [[-9.4, -3.0], [-9.4, -4.4], [0, -1.2], [0, 0.2]], pal.mid);
+
+  // 主桅杆
+  const mx = -1.0;
+  seg(ctx, mx, -8.2, mx, -16.4, m.steelMid, 1.5);
+  seg(ctx, mx, -8.2, mx, -16.4, m.steelLit, 0.5);
+  // 顶部小碟
+  ring(ctx, mx + 1.6, -16.0, 3.0, 1.4, m.hullLit, m.edge, 0.5);
+  ring(ctx, mx + 1.6, -16.0, 1.6, 0.7, m.cyanGlow);
+
+  // 三圈信号弧（自顶部向左上扩散）
+  for (let i = 0; i < 3; i++) {
+    const r = 3.4 + i * 2.6;
+    ctx.beginPath();
+    ctx.ellipse(mx + 1.0, -17.0, r, r * 0.5, 0, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.strokeStyle = m.cyanGlow;
+    ctx.lineWidth = 0.7 - i * 0.12;
+    ctx.stroke();
+  }
+  // 横杆（双极天线）
+  seg(ctx, mx - 3.4, -13.0, mx + 3.4, -13.0, m.steelMid, 1.0);
 }

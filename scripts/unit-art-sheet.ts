@@ -197,42 +197,56 @@ function cellSvg(opts, scale) {
 
 const cells = ANGLE_TEST_IDS;
 const n = cells.length;
-const W = CELL * Math.min(4, n);
-const rows = Math.ceil(n / 4);
+/** 每行摆几格：4 个时代/组各一行，看着更像"一览表"而不是一堆堆 */
+const COLS = 4;
+const W = CELL * COLS;
+const rows = Math.ceil(n / COLS);
 const H = CELL * rows + 46;
 
 const parts = [];
 parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`);
-parts.push(`<title>太空扩展 第 1 期贴图对照</title>`);
+parts.push(`<title>太空扩展 第 2 期贴图对照</title>`);
 parts.push(`<rect width="${W}" height="${H}" fill="#e9e4d8"/>`);
-parts.push(`<text x="14" y="26" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#2b2b26">太空扩展 · 第 1 期（火箭发射井 · 2×2）与 era6 / era7 按真实棋盘比例并列（虚线 = 一格 26.9px）</text>`);
+parts.push(`<text x="14" y="26" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#2b2b26">太空扩展 · 第 2 期：五座井 + 六种舱格 · 按真实棋盘比例（虚线 = 一格 26.9px）</text>`);
 
 cells.forEach((c, i) => {
-  const col = i % 4;
-  const row = Math.floor(i / 4);
+  const col = i % COLS;
+  const row = Math.floor(i / COLS);
   const x = col * CELL;
   const y = 40 + row * CELL;
   const cx = x + CELL / 2;
   const cy = y + CELL * 0.70;
   parts.push(`<g>`);
-  parts.push(`<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" fill="#9aae82"/>`);
+  // 甲板色（空间站模块站在冷钢灰甲板上，不能拿草地当背景，否则会误判亮度）
+  const isStation = c.opts.typeId.startsWith('station-');
+  parts.push(`<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" fill="${isStation ? '#7c8592' : '#9aae82'}"/>`);
+  if (isStation) {
+    // 甲板缝，让背景可辨认
+    parts.push(
+      `<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + CELL}" stroke="#666e7b" stroke-width="1"/>`,
+      `<line x1="${x}" y1="${cy}" x2="${x + CELL}" y2="${cy}" stroke="#666e7b" stroke-width="1"/>`,
+    );
+  }
 
   // 脚下参考格：按真实棋盘尺寸画，1×1 一格、2×2 四格。
   // 这是这张图唯一的"尺子"——模型大不大，和它比才有意义。
-  const unit = 26.9; // 一格 26.9 像素
+  const unit = 26.9;
   const span = c.footprint * unit;
   parts.push(
     `<rect x="${cx - span / 2}" y="${cy - span / 2}" width="${span}" height="${span}" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1" stroke-dasharray="3 2"/>`,
   );
   if (c.footprint === 2) {
-    // 2×2 的内部格线
     parts.push(
       `<line x1="${cx - span / 2}" y1="${cy}" x2="${cx + span / 2}" y2="${cy}" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>`,
       `<line x1="${cx}" y1="${cy - span / 2}" x2="${cx}" y2="${cy + span / 2}" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>`,
     );
   }
   parts.push(cellSvg(c.opts, c.scale));
-  parts.push(`<text x="${x + 10}" y="${y + CELL - 10}" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#3a3a33">${esc(c.label)}</text>`);
+  // 标签底板，压在地面色上也要能读
+  parts.push(`<rect x="${x + 6}" y="${y + CELL - 26}" width="${CELL - 12}" height="20" rx="4" fill="rgba(20,22,20,0.62)"/>`);
+  parts.push(
+    `<text x="${x + CELL / 2}" y="${y + CELL - 12}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#f4f1e9">${esc(c.label)}</text>`,
+  );
   parts.push(`</g>`);
 });
 

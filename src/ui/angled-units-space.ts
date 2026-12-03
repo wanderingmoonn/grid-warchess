@@ -6,44 +6,102 @@
  * 西北受光、东南背光，0.62~0.72px 克制描边，纯色块、无渐变、无发光、无动画。
  *
  * 分五期做（计划见 `docs/SPACE-2.2-HANDOVER.md` 第零节）：
- * - 第 1 期：火箭发射井（试水，验收通过与 era7/era6 并列对照）
- * - 第 2 期：其余 3 座井 + 导弹井 + 6 种桁架舱格
- * - 第 3 期：空间站 10 件
+ * - 第 1 期：火箭发射井（试水）—— ✅ 完成
+ * - 第 2 期：其余 3 座井 + 导弹井 + 6 种桁架舱格 —— ✅ 完成
+ * - 第 3 期：空间站剩余 4 件（核心舱 / 机械臂 / 舱口 / 太空装甲）
  * - 第 4 期：5 个人形宇航兵
  * - 第 5 期：月球 7 件
  *
  * 公用零件在 `angled-units-space-parts.ts`（`poly` / `seg` / `shadow` / `ring` /
- * `getSpaceMat` / `paintDigPlatform` / `paintRocket`）。
+ * `getSpaceMat` / `paintDigPlatform` / `paintHatch` / `paintRocket` /
+ * `paintHullBox` / `paintSolarWing`）。
  * **那个文件不能 import 兵种定义**，原因见它的文件头。
+ *
+ * ── 三条尺寸口径（第 1 期返工后定下，别再踩）──
+ *
+ * 1. **渲染层不会因为 `footprint: 2` 就放大模型**。它只是把锚点挪到两格中心，
+ *    画多大由画法自己定。1×1 按半宽 13 画、2×2 按半宽 32 画。
+ * 2. **`ringRx` 不要跟着模型给满**。选中圈是菱形，给满会伸到相邻格上。
+ *    经验值：`ringRx ≈ 模型半宽 × 0.82`。
+ * 3. **`hitTop` 要盖住最高的零件**（天线、桅杆都算），否则点不动。
  */
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
-import { paintRocketSilo } from './angled-units-space-parts.ts';
+import {
+  paintMissileSilo,
+  paintRocketSilo,
+  paintSiloAdvanced,
+  paintSiloHeavy,
+  paintSiloLight,
+  paintStationComm,
+  paintStationLabGravity,
+  paintStationLabMaterial,
+  paintStationLife,
+  paintStationRemote,
+  paintStationSolar,
+  paintStationThruster,
+} from './angled-units-space-parts.ts';
+
+export type SpacePal = TeamClothPalette;
+export type SpacePaint = (ctx: CanvasRenderingContext2D, pal: SpacePal, opts: AngledUnitPaintOpts) => void;
 
 export const SPACE_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
+  /* ── 第 1~2 期：五座井 ───────────────────────────────────────────── */
+
   /*
    * 火箭发射井 · 420 金 · 2×2 · 时代 5 · 视野 4
    *
-   * ── 三条尺寸的来由（2026-12-03 第 1 期返工，用户实机说"太小了"）──
-   *
-   * 踩过的坑：上一版按 1×1 的尺度画（台面半宽 13），指望渲染层把 2×2 放大，
-   * 但渲染层**不放大**——它只是以两格中心为锚点画，`ringRx` 只影响选中圈，
-   * 不影响模型本身。结果模型宽 35.2，占两格斜宽的 46%，而 era6/era7 的
-   * 1×1 建筑都占 76%，所以井看着和民兵差不多大。
-   *
-   * 现在的口径：模型按两格画满（台面半宽 32、半高 16、火箭顶到 -37）。
-   * 实测模型宽 64 局部单位 = 45px，占两格斜宽（53.8px）的 **84%**，
-   * 和 era6/era7 的 1×1 建筑（占 76%）在同一档。
-   *   - `ringRx` 26 / `ringRy` 9.2：脚下一圈**扁椭圆**，盖住两格的横宽又不溢出。
-   *     别跟着模型给到 32——选中圈是菱形的，32 会伸到相邻格上去。
-   *   - `barY` 10.4：血条压在台面前沿下方一点，不挡火箭。
-   *   - `hitTop` 42：火箭头在 -37，留 5 的余量；这条也决定 2×2 的点击四边形高度。
+   * 实测模型宽 64 局部单位 = 45px，占两格斜宽（53.8px）的 84%，
+   * 和 era6/era7 的 1×1 建筑（占 76%）同档。
    */
   rocket_silo: { paint: paintRocketSilo, ringRx: 26, ringRy: 9.2, barY: 10.4, hitTop: 42 },
+
+  /*
+   * 小型火箭发射井 · 340 金 · 1×1 · 时代 6
+   * 小圆基坑 + 最矮的箭。
+   */
+  rocket_silo_light: { paint: paintSiloLight, ringRx: 13.0, ringRy: 5.6, barY: 6.0, hitTop: 26 },
+
+  /*
+   * 重型火箭发射井 · 760 金 · 2×2 · 时代 6 · 装 5
+   * 最高的一座（箭顶 -43 + 桁架到 -21），`hitTop` 要给到 46。
+   */
+  rocket_silo_heavy: { paint: paintSiloHeavy, ringRx: 26, ringRy: 9.4, barY: 10.8, hitTop: 52 },
+
+  /*
+   * 高级火箭发射井 · 1150 金 · 1×1 · 时代 7 · 发 3 装 6
+   * 一格塞满：箭顶到 -41，右侧还有数据塔。
+   */
+  rocket_silo_advanced: { paint: paintSiloAdvanced, ringRx: 13.0, ringRy: 5.6, barY: 6.0, hitTop: 50 },
+
+  /* 导弹发射井 · 380 金 · 1×1 · 时代 6 —— 冷发射井口 + 黄条纹，和火箭井区分 */
+  missile_silo: { paint: paintMissileSilo, ringRx: 13.4, ringRy: 5.8, barY: 6.2, hitTop: 24 },
+
+  /* ── 第 2 期：六种桁架舱格（都 1×1，长在甲板上）──────────────────── */
+
+  /*
+   * 太阳能舱 · 240 金 · +12 电
+   * 两侧电池板伸到 ±19.8，但那是"竖着的薄片"，不吃格子；
+   * 选中圈仍按一格给（11），不然会圈到隔壁模块上。
+   */
+  'station-solar': { paint: paintStationSolar, ringRx: 13.0, ringRy: 5.4, barY: 5.0, hitTop: 18 },
+
+  /* 维生仓 · 360 金 · 圆罐，顶到 -18（含风扇） */
+  'station-life-support': { paint: paintStationLife, ringRx: 11.4, ringRy: 5.6, barY: 5.6, hitTop: 24 },
+
+  /* 推进器舱 · 420 金 · 喷口朝东南，底部多占一点纵向 */
+  'station-thruster': { paint: paintStationThruster, ringRx: 11.8, ringRy: 6.2, barY: 6.8, hitTop: 20 },
+
+  /* 遥感模块 · 380 金 · 大碟偏向东南，横向给宽一点 */
+  'station-remote': { paint: paintStationRemote, ringRx: 12.2, ringRy: 5.6, barY: 5.8, hitTop: 18 },
+
+  /* 微重力研究室 · 450 金 · 顶面离心机 */
+  'station-lab-gravity': { paint: paintStationLabGravity, ringRx: 12.2, ringRy: 5.6, barY: 5.8, hitTop: 20 },
+
+  /* 材料研究室 · 450 金 · 顶面试片 + 熔炉口 */
+  'station-lab-material': { paint: paintStationLabMaterial, ringRx: 12.2, ringRy: 5.6, barY: 5.8, hitTop: 20 },
+
+  /* 通讯模块 · 340 金 · 高桅杆到 -18.4，`hitTop` 给到 30 */
+  'station-comm': { paint: paintStationComm, ringRx: 12.0, ringRy: 5.6, barY: 5.6, hitTop: 26 },
 };
-
-/** 供本文件内画法函数使用的队伍色别名（避免每处都写三遍） */
-export type SpacePal = TeamClothPalette & { readonly _?: never };
-
-export type SpacePaint = (ctx: CanvasRenderingContext2D, pal: SpacePal, opts: AngledUnitPaintOpts) => void;

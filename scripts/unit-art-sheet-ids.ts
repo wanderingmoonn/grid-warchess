@@ -48,22 +48,35 @@ export interface Cell {
 
 export const ANGLE_TEST_IDS: Cell[] = [
   {
-    label: '★ 新：火箭发射井（2×2 · A 方）',
+    label: '★ 火箭发射井（2×2 · 420金）',
     opts: { ...makeOpts('rocket_silo', 'A'), footprint: 2 },
     scale: REAL,
     footprint: 2,
   },
   {
-    label: '对比：装配坞 armor_dock（1×1 · era7）',
-    opts: makeOpts('armor_dock', 'A'),
+    label: '★ 小型火箭井（1×1 · 340金）',
+    opts: makeOpts('rocket_silo_light', 'A'),
     scale: REAL,
     footprint: 1,
   },
-  { label: '对比：民兵 ct_infantry（1×1 · era6）', opts: makeOpts('ct_infantry', 'A'), scale: REAL, footprint: 1 },
   {
-    label: '对比：联合作战中心 ct_industrial（1×1 · era6）',
-    opts: makeOpts('ct_industrial', 'A'),
+    label: '★ 重型火箭井（2×2 · 760金）',
+    opts: { ...makeOpts('rocket_silo_heavy', 'A'), footprint: 2 },
+    scale: REAL,
+    footprint: 2,
+  },
+  {
+    label: '★ 高级火箭井（1×1 · 1150金）',
+    opts: makeOpts('rocket_silo_advanced', 'A'),
     scale: REAL,
     footprint: 1,
   },
+  { label: '★ 导弹发射井（1×1 · 380金）', opts: makeOpts('missile_silo', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 太阳能舱（1×1 · 240金）', opts: makeOpts('station-solar', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 维生仓（1×1 · 360金）', opts: makeOpts('station-life-support', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 推进器舱（1×1 · 420金）', opts: makeOpts('station-thruster', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 遥感模块（1×1 · 380金）', opts: makeOpts('station-remote', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 微重力研究室（1×1 · 450金）', opts: makeOpts('station-lab-gravity', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 材料研究室（1×1 · 450金）', opts: makeOpts('station-lab-material', 'A'), scale: REAL, footprint: 1 },
+  { label: '★ 通讯模块（1×1 · 340金）', opts: makeOpts('station-comm', 'A'), scale: REAL, footprint: 1 },
 ];
