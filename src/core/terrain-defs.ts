@@ -241,6 +241,27 @@ export const CORE_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'core',
     surface: true,
   },
+  {
+    id: 'void',
+    name: '虚空',
+    cost: 99,
+    def: 0,
+    height: 0,
+    vision: 0,
+    char: '#',
+    /*
+     * 虚空归**核心**（用户 2026-12-03 定），理由和它的语义有关：
+     *   它代表的不是"一块地"，而是"这里什么都没有"。地表图上出现一格虚空，
+     *   一定是哪里错了——这种"一眼就能看出不对"的性质，正是兜底值需要的。
+     *
+     * 它同时是**查不到归属时的兜底地形**（见 `resolveTerrainId`）：
+     * 以前缺失的地形按平原处理，而平原看起来完全正常，坏数据会静默混过去。
+     */
+    note: '还没铺出来的空间：不可通行、不可建造。空间站里是待铺的舱位。',
+    boards: ['station'],
+    owner: 'core',
+    surface: false,
+  },
 ];
 
 /**
@@ -337,19 +358,6 @@ export const FOREIGN_TERRAIN_DEFS: readonly TerrainDef[] = [
     owner: 'space',
     surface: false,
   },
-  {
-    id: 'void',
-    name: '虚空',
-    cost: 99,
-    def: 0,
-    height: 0,
-    vision: 0,
-    char: '#',
-    note: '空间站里还没铺出来的地方。花资源把它铺成甲板，站才长得大。',
-    boards: ['station'],
-    owner: 'space',
-    surface: false,
-  },
 ];
 
 /** 全部地形的定义，按 id 索引 */
@@ -389,4 +397,60 @@ export function terrainDefView<K extends 'height' | 'vision'>(
   key: K,
 ): Record<Terrain, TerrainDef[K]> {
   return coreTerrainView(key) as Record<Terrain, TerrainDef[K]>;
+}
+
+/* ===========================================================================
+ * 运行期：这一局的地形表 + 按图解析
+ *
+ * 2026-12-03 步 3。两件事：
+ *
+ *   1. **开局按来源拼一张表**（核心 + 开了的扩展带的，照兵种那套 `expansionUnitsFor`）；
+ *   2. **读存档 / 回放 / 地图里的地形名时有兜底**：查不到归属不能静默变成平原。
+ *
+ * 为什么第 2 件事要紧：地形名是**存进存档的字符串**。以后把月壤搬进太空包、
+ * 玩家再关掉太空包读老档，那一格就查不到主人了。以前这种格子会当平原——
+ * 平原看起来完全正常，坏数据就静默混过去了。现在改成**虚空 + 记一条警告**：
+ * 虚空在地表图上跑不动、打不着，一眼就能看出"这里有东西没认出来"。
+ * ======================================================================== */
+
+/** 这一局的地形表：地形 id → 定义 */
+export type TerrainTable = Readonly<Record<string, TerrainDef>>;
+
+/**
+ * 拼出这一局的地形表。
+ *
+ * 现在**基础包就是全部**（19 种都在 `TERRAIN_DEFS` 里）——这一批还没搬包，
+ * 所以"来源"这一层暂时是空的。等步 7 把月壤搬进太空包，这里就会变成
+ * "核心 13 种 + 开了太空包才有月壤"，调用点不用改。
+ *
+ * 结构先立起来的理由：**加星球的时候，这一点必须已经成立**——火星的地形
+ * 只该在火星图上有，不该因为读者开了什么包而变化。
+ */
+export function terrainTableFor(_expansionIds: readonly string[] = []): TerrainTable {
+  return TERRAIN_DEFS;
+}
+
+/**
+ * 把一个地形名解析成这一局认识的地形。
+ *
+ * 三种情况：
+ *   · 表里有 → 原样返回；
+ *   · 表里没有、但**历史上存在过**（比如搬进太空包之后关了包）→ `void` + 警告；
+ *   · 从来就没有过这个名字 → 也是 `void` + 警告。
+ *
+ * 两种情况打的话不一样，因为它们要人做的事不一样：前者是"这一局没开那个包"，
+ * 后者是"这份存档/这张图写错了"。警告里带地形名，面板和跑批都能看见。
+ */
+export function resolveTerrainId(
+  id: string,
+  table: TerrainTable = TERRAIN_DEFS,
+  onWarn?: (msg: string) => void,
+): Terrain {
+  if (table[id]) return id as Terrain;
+  const known = (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[id];
+  const msg = known
+    ? `地形「${known.name}」属于 ${known.owner === 'space' ? '太空' : known.owner === 'naval' ? '海战' : '修真'}，这一局没带它——按「虚空」处理（不可通行）`
+    : `不认识的地形名「${id}」——按「虚空」处理（不可通行）`;
+  onWarn?.(msg);
+  return 'void';
 }

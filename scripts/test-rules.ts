@@ -445,7 +445,8 @@ import {
 } from '../src/core/cultivation-packs.ts';
 
 import { test, stats } from './tests/support.ts';
-import { TERRAIN_DEFS } from '../src/core/terrain-defs.ts';
+import { TERRAIN_DEFS, resolveTerrainId } from '../src/core/terrain-defs.ts';
+import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
@@ -14651,6 +14652,47 @@ test('地貌选项：等高线五种常驻，不再跟着任何扩展开关走',
   );
 });
 
+test('地形兜底：存档里认不出来的地形变成虚空，不是静默变平原', () => {
+  /*
+   * 2026-12-03 步 3（用户定）：查不到归属就按**虚空**兜底 + 记一条警告。
+   *
+   * 为什么不是平原：平原看起来完全正常，坏数据会静默混过去；虚空在地表图上
+   * 不可通行、打不着、画出来是黑的，一眼就能看出"这里有东西没认出来"。
+   */
+  const s = fresh();
+  s.tiles[idx(s, 5, 5)]!.terrain = 'not-a-terrain' as never;
+  s.tiles[idx(s, 6, 5)]!.terrain = 'regolith'; // 现在是认识的（太空包一直在），保留
+
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+  let back;
+  try {
+    back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(s))));
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.ok(back, '存档应该读得回来');
+  assert.equal(back!.tiles[idx(back!, 5, 5)]!.terrain, 'void', '不认识的地形按虚空处理');
+  assert.equal(back!.tiles[idx(back!, 6, 5)]!.terrain, 'regolith', '认识的地形原样保留');
+  assert.ok(
+    warns.some((w) => w.includes('not-a-terrain')),
+    `要有警告提到那个地形名：${warns.join(' | ')}`,
+  );
+  assert.ok(warns.some((w) => w.includes('虚空')), '警告里要说清按什么处理');
+
+  // 每一格的"不可通行 / 打不着"是虚空的既有语义，这里只确认兜底结果不是平原
+  assert.equal(CONFIG.terrainCost.void, 99, '虚空不可通行');
+
+  // 顺带守一条：解析函数自己也得认表里的每一种地形，不能把好的也判成坏
+  const all = Object.keys(TERRAIN_DEFS) as Terrain[];
+  const bad: string[] = [];
+  for (const t of all) {
+    if (resolveTerrainId(t, TERRAIN_DEFS, (m) => bad.push(m)) !== t) bad.push(`把 ${t} 判成了虚空`);
+  }
+  assert.deepEqual(bad, [], `表里有的地形都该原样通过：${bad.join('；')}`);
+});
+
 test('地形定义：每种地形一条记录，没有"填不出来只能填 0"的字段', () => {
   /*
    * 2026-12-03 步 2：地形从"九张手写全量表"收成"一条记录"。
@@ -14675,10 +14717,17 @@ test('地形定义：每种地形一条记录，没有"填不出来只能填 0"�
     assert.ok(d.boards.length > 0, `${t} 没说能出现在哪类图上`);
   }
 
-  // 角色分工：核心 12 种（7 本体 + 5 从地形高差并进来的），其余归各自的包
+  /*
+   * 角色分工：核心 13 种（7 本体 + 5 从地形高差并进来的 + 虚空），其余归各自的包。
+   *
+   * 虚空归核心是用户 2026-12-03 定的：它表示"这里什么都没有"，地表图上出现它
+   * 一定有问题——这种"一眼看不对"的性质，正是"查不到归属时的兜底值"需要的
+   * （换成平原，坏数据会静默混过去）。
+   */
   const core = all.filter((t) => TERRAIN_DEFS[t].owner === 'core');
-  assert.equal(core.length, 12, `核心地形应该是 12 种，实际 ${core.length}`);
-  for (const t of ['regolith', 'crater', 'deck', 'wreck', 'void']) {
+  assert.equal(core.length, 13, `核心地形应该是 13 种，实际 ${core.length}`);
+  assert.equal(TERRAIN_DEFS.void.owner, 'core', '虚空归核心（兜底值）');
+  for (const t of ['regolith', 'crater', 'deck', 'wreck']) {
     assert.equal(TERRAIN_DEFS[t].owner, 'space', `${t} 该归太空包`);
   }
   assert.equal(TERRAIN_DEFS.deep.owner, 'naval');
