@@ -29,6 +29,8 @@ import { EARTH } from '../core/board.ts';
 import { activeExpansions } from '../core/expansions.ts';
 import {
   attackableTargets,
+  cityAt,
+  cityById,
   heroSkillsOf,
   isAirborne,
   maxHpOf,
@@ -39,13 +41,14 @@ import {
   utype,
 } from '../core/rules.ts';
 import { playerView } from '../core/fog.ts';
-import { cellAtPoint, fitBoardBox, renderActiveBoard } from '../ui/board.ts';
+import { cellAtPoint, coordsFromEvent, fitBoardBox, renderActiveBoard } from '../ui/board.ts';
 import { computePerspectiveMetrics } from '../ui/angled-camera.ts';
 import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotation.ts';
 import { loadTerrainRelief } from '../ui/terrain-relief.ts';
 import type { BoardUi } from '../ui/board.ts';
 import {
   actionFeedback,
+  cityAttackAt,
   combatForecastHtml,
   forecastCombat,
 } from '../ui/combat-feedback.ts';
@@ -907,7 +910,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
   boardEl!.addEventListener('click', (e) => {
     if (busy || finished || state.current !== 'A') return;
-    const coords = cellAtPoint(boardEl!, (e as MouseEvent).clientX, (e as MouseEvent).clientY);
+    const coords = coordsFromEvent(e);
     if (!coords) return;
     const { x, y } = coords;
 
@@ -955,22 +958,30 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       flash('这一格不在可达范围里');
       return;
     }
+    const city = coords.cityId ? cityById(state, coords.cityId) : cityAt(state, x, y);
+    const siegeCity = city && unit && sieges.includes(city.id) ? city : undefined;
+    const siegeAction = siegeCity && unit ? cityAttackAt(state, unit, siegeCity, coords) : null;
     if (wantAttack) {
       if (!unit) {
         flash('先选中一个兵，再点强制攻击');
         return;
       }
-      const hit = stackAt(x, y).find((u) => targets.includes(u.id));
+      const hit = coords.cityId ? undefined : stackAt(x, y).find((u) => targets.includes(u.id));
       if (hit) {
         tryCombat({ type: 'ATTACK', unitId: unit.id, targetId: hit.id, x, y });
+        return;
+      }
+      if (siegeCity) {
+        if (siegeAction) tryCombat(siegeAction);
+        else flash('请选择射程内的城墙');
         return;
       }
       flash(unit.acted ? '它这一回合已经打过了' : '这一格没有能打的目标');
       return;
     }
 
-    const clicked = pickUnitAt(x, y, false);
-    const city = state.cities.find((c) => x >= c.x && x < c.x + c.size && y >= c.y && y < c.y + c.size);
+    if (coords.cityId) pick = null;
+    const clicked = coords.cityId ? undefined : pickUnitAt(x, y, false);
 
     // 先判"我方单位"：点自己的兵永远是选中，不会误触发攻击
     if (clicked && clicked.owner === 'A') {
@@ -989,8 +1000,9 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
         tryCombat({ type: 'ATTACK', unitId: unit.id, targetId: clicked.id, x, y });
         return;
       }
-      if (city && sieges.includes(city.id)) {
-        tryCombat({ type: 'SIEGE', unitId: unit.id, cityId: city.id, x, y });
+      if (siegeCity) {
+        if (siegeAction) tryCombat(siegeAction);
+        else flash('请选择射程内的城墙');
         return;
       }
       if (reach.includes(cell) && !clicked) {

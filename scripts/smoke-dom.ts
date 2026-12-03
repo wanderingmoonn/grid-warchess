@@ -11950,6 +11950,39 @@ check('攻城预览：城墙攻破与生命结果吻合，提示仍需入驻接�
   assert.match(actionFeedback(before, playerView(actual.state, 'A'), action) ?? '', /派兵接管/);
 });
 
+check('主棋盘点中城体：近侧城墙在射程内时可直接或强制攻城', () => {
+  const st = combatFixture();
+  const city = st.cities.find((entry) => entry.owner === 'B')!;
+  const attacker = st.units[0]!;
+  attacker.x = city.x + city.size - 1;
+  attacker.y = city.y + city.size;
+  st.units = [attacker];
+  assert.ok(attacker.y < st.h && city.size > 1, '测试布阵需要能站在多格城的下方');
+
+  for (const force of [false, true]) {
+    const fresh = bootWith(st);
+    try {
+      const tap = (selector: string) => {
+        const element = fresh.document.querySelector<HTMLElement>(selector);
+        assert.ok(element, selector);
+        element.click();
+      };
+      const hp = () => {
+        const saved = JSON.parse(durableMatchText(fresh)!) as GameState;
+        return saved.cities.find((entry) => entry.id === city.id)!.hp;
+      };
+      tap(`.unit[data-id="${attacker.id}"]`);
+      if (force) tap('[data-act="force-attack"]');
+      tap(`.tile[data-x="${city.x}"][data-y="${city.y}"]`);
+      assert.equal(hp(), city.hp, '点超出射程的城格不扣血');
+      tap(`.city-block[data-city-id="${city.id}"]`);
+      assert.ok(hp() < city.hp, '点击城市主体应从射程内的城格结算');
+    } finally {
+      fresh.close();
+    }
+  }
+});
+
 check('触屏攻击：首次点击仅预览，确认后才结算并显示结果', () => {
   const st = combatFixture();
   const fresh = bootWith(st);
