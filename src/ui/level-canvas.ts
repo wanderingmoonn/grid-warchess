@@ -15,7 +15,8 @@
  *     自己配一套颜色，迟早会出现"画布上是沼泽、进局变沙漠"。
  */
 
-import { CONFIG } from '../core/config.ts';
+
+import { terrainNameOf } from '../core/terrain-defs.ts';
 import { MAP_MAX_SIZE, TERRAIN_CHARS, validateFixedMap } from '../core/fixed-maps.ts';
 import { LEVEL_TERRAINS, type LevelDef } from '../core/level.ts';
 import { terrainFromChar } from '../core/mapgen.ts';
@@ -187,7 +188,7 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
         }
         const t = terrainFromChar(grid[y + dy]?.[x + dx] ?? '.');
         if (t === 'water' || t === 'deep' || t === 'mountain') {
-          return `城的范围里有一格是${CONFIG.terrainName[t]}，城不能压在上面`;
+          return `城的范围里有一格是${terrainNameOf(t)}，城不能压在上面`;
         }
       }
     }
@@ -297,7 +298,7 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
           ch,
         )}">
             <span class="level-swatch tile t-${t}"></span>
-            <span>${esc(CONFIG.terrainName[t] ?? t)}<i class="level-brush-char">${esc(ch)}</i></span>
+            <span>${esc(terrainNameOf(t))}<i class="level-brush-char">${esc(ch)}</i></span>
           </button>`;
       })
       .join('');
@@ -416,7 +417,7 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
     if (brushBtn) {
       brush = { kind: 'terrain', ch: brushBtn.dataset.ch ?? '.' };
       renderBrushes();
-      footEl.textContent = `现在是「${CONFIG.terrainName[terrainFromChar((brush as { ch: string }).ch)]}」笔刷。`;
+      footEl.textContent = `现在是「${terrainNameOf(terrainFromChar((brush as { ch: string }).ch))}」笔刷。`;
       return;
     }
     const seatBtn = t.closest<HTMLElement>('[data-seat]');

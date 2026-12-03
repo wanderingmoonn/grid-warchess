@@ -37,9 +37,9 @@
  * 需要的东西全在 query / progression / mana / identity 里。
  */
 import { earthW, earthH, earthTiles, idxOn } from '../query.ts';
+import { terrainNameOf } from '../terrain-defs.ts';
 import { EARTH } from '../board.ts';
 import type { GameState, Terrain, Tile, Unit } from '../types.ts';
-import { CONFIG } from '../config.ts';
 import { setBoardTile } from '../board.ts';
 import { underConstruction } from '../query.ts';
 import { getRank } from './progression.ts';
@@ -186,7 +186,7 @@ export function qiSourceLabel(s: GameState, x: number, y: number): string {
   const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}`;
   const terrainSrc = QI_TERRAIN_SOURCE[tile.terrain] ?? 0;
   if (terrainSrc) {
-    const name = CONFIG.terrainName[tile.terrain] ?? tile.terrain;
+    const name = terrainNameOf(tile.terrain);
     parts.push(`${name} ${signed(terrainSrc)}`);
   }
   for (const u of s.units) {

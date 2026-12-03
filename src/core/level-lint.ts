@@ -10,7 +10,8 @@
  * **能确定才报错**——虚报一个错，作者会去改一个本来就对的地方，比不报更糟。
  */
 
-import { CONFIG, UNIT_TYPES, navigable, passable } from './config.ts';
+import { UNIT_TYPES, navigable, passable } from './config.ts';
+import { terrainNameOf } from './terrain-defs.ts';
 import { EXPANSIONS } from './expansions.ts';
 import { loadCustomUnits } from './customUnits.ts';
 import { terrainFromChar } from './mapgen.ts';
@@ -75,7 +76,7 @@ export function standState(def: UnitTypeDef | undefined, t: Terrain): 'ok' | 'wa
 
 function terrainName(t: Terrain): string {
   // 用全局那一份，别在这儿再抄一张表——抄出来的表迟早和渲染/导出对不上
-  return CONFIG.terrainName[t] ?? t;
+  return terrainNameOf(t);
 }
 
 

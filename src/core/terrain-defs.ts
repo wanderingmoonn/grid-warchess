@@ -367,8 +367,12 @@ export const TERRAIN_DEFS: Readonly<Record<Terrain, TerrainDef>> = (() => {
   return out;
 })();
 
-/** 查一种地形的定义。查不到说明调用方拿到了一个不存在的地形名，按平原兜底 */
-export function terrainDefOf(t: Terrain): TerrainDef {
+/**
+ * 查一种地形的**整条记录**。查不到说明调用方拿到了一个不存在的地形名，按平原兜底。
+ *
+ * 注意和下面的 `terrainDefOf`（防御加成）不是一个东西：那个返回一个数。
+ */
+export function terrainRecordOf(t: Terrain): TerrainDef {
   return TERRAIN_DEFS[t] ?? TERRAIN_DEFS.plain;
 }
 
@@ -453,4 +457,52 @@ export function resolveTerrainId(
     : `不认识的地形名「${id}」——按「虚空」处理（不可通行）`;
   onWarn?.(msg);
   return 'void';
+}
+
+/* ===========================================================================
+ * "问地形"的三个入口（2026-12-03 步 4）
+ *
+ * 以前调用方写 `CONFIG.terrainCost[地形]` / `CONFIG.terrainName[地形]`——
+ * 那是"手里攥着一张全量表去查"。表是全的，所以核心必须认识每一种地形
+ * （包括月壤、甲板），那是扩展污染核心的形状。
+ *
+ * 改成三个函数之后，调用方问的是"这种地形叫什么、走一格几点"，
+ * **核心不需要认识任何具体地形**：它只在运行期拿一个字符串来问。
+ *
+ * 名义上仍然是查 `TERRAIN_DEFS`——这一批还没搬包（步 7 才搬），
+ * 所以函数内部还是那张全表。区别在于**调用方不再需要那张表**：
+ * 步 7 之后表会按来源分化，函数的签名一个字都不用改。
+ * ======================================================================== */
+
+/** 地形的中文名。查不到就原样返回那个字符串（别把坏名字吞成"平原"） */
+export function terrainNameOf(t: Terrain | string): string {
+  return (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[t]?.name ?? String(t);
+}
+
+/**
+ * 走进去消耗几点移动力；99 = 不可通行。
+ *
+ * `null` / `undefined` 表示"没有这一格"（棋盘外、空格表）：同样返回 99。
+ */
+export function terrainCostOf(t: Terrain | string | null | undefined): number {
+  if (t == null) return 99;
+  return (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[t]?.cost ?? 99;
+}
+
+/** 地形给守方的防御加成（算进护甲），可以是负数 */
+export function terrainDefOf(t: Terrain | string | null | undefined): number {
+  if (t == null) return 0;
+  return (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[t]?.def ?? 0;
+}
+
+/** 地形的高度（相对平原的层数）；认不出来的按 0（和平原一样高） */
+export function terrainHeightOf(t: Terrain | string | null | undefined): number {
+  if (t == null) return 0;
+  return (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[t]?.height ?? 0;
+}
+
+/** 地形给脚下单位自己的视野修正 */
+export function terrainVisionOf(t: Terrain | string | null | undefined): number {
+  if (t == null) return 0;
+  return (TERRAIN_DEFS as Readonly<Record<string, TerrainDef>>)[t]?.vision ?? 0;
 }

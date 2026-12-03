@@ -15,7 +15,8 @@
  * 不用每一步都重排 60 个按钮。
  */
 
-import { CONFIG, ERAS } from '../core/config.ts';
+import { ERAS } from '../core/config.ts';
+import { terrainNameOf } from '../core/terrain-defs.ts';
 import { eraCeilingOf } from '../core/expansions.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { unitStatLine } from '../core/info.ts';
@@ -202,7 +203,7 @@ export function godBarHtml(ui: GodUi): string {
     chip(
       ui.brush.kind === 'terrain' && ui.brush.terrain === t,
       'god-terrain',
-      CONFIG.terrainName[t],
+      terrainNameOf(t),
       `data-terrain="${t}"`,
     ),
   ).join('');
@@ -339,7 +340,7 @@ function brushHint(ui: GodUi, s: GameState): string {
     case 'erase':
       return '笔刷：橡皮 —— 点单位擦单位，点空城擦城；按住拖过去能连着擦';
     case 'terrain':
-      return `笔刷：${CONFIG.terrainName[ui.brush.terrain]} —— 点一格改地形，或按住拖过去整片刷（城格和站着东西的格改不了）`;
+      return `笔刷：${terrainNameOf(ui.brush.terrain)} —— 点一格改地形，或按住拖过去整片刷（城格和站着东西的格改不了）`;
     default:
       return '笔刷：查看 —— 点一格看看那儿有什么';
   }

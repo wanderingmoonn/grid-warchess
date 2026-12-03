@@ -16,6 +16,7 @@ import { bridgeAt as bridgeFacilityAt, layUnitBridge, removeUnitBridge, surfaceT
 
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
@@ -445,7 +446,7 @@ import {
 } from '../src/core/cultivation-packs.ts';
 
 import { test, stats } from './tests/support.ts';
-import { TERRAIN_DEFS, resolveTerrainId } from '../src/core/terrain-defs.ts';
+import { TERRAIN_DEFS, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
@@ -14650,6 +14651,44 @@ test('地貌选项：等高线五种常驻，不再跟着任何扩展开关走',
     mapStylesFor(['height-terrain']).map((o) => o.id),
     '传不传那个旧 id 都不影响地貌清单（旧 id 现在会被静默丢掉）',
   );
+});
+
+test('地形读取：核心不再"查那张全量表"，一律问地形', () => {
+  /*
+   * 2026-12-03 步 4：核心读地形的方式从"手里攥一张全量表去查"
+   * （`CONFIG.terrainCost[地形]`）改成"问地形"（`terrainCostOf(地形)`）。
+   *
+   * 为什么值得守：表是全的，所以核心必须认识每一种地形——包括月壤、甲板，
+   * 那是"扩展污染核心"的形状。改成问之后，核心只拿到一个字符串。
+   * 这条用例扫源码，防止以后有人顺手又写回查表。
+   */
+  const files = execSync("git ls-files 'src/**/*.ts'", { cwd: process.cwd(), encoding: 'utf8' })
+    .split('\n')
+    .filter((f) => f && !f.includes('/v4/') && !f.includes('terrain-defs.ts') && !f.includes('config.ts'));
+  const bad: string[] = [];
+  for (const f of files) {
+    const src = readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/CONFIG\.(terrainCost|terrainDef|terrainName)\b(?! *[:=])/g)) {
+      const line = src.slice(0, m.index).split('\n').length;
+      // 注释里提到它不算（`config.ts` 自己的注释就是这么写的）
+      const lineText = src.split('\n')[line - 1] ?? '';
+      if (lineText.trimStart().startsWith('*') || lineText.trimStart().startsWith('//')) continue;
+      bad.push(`${f}:${line}`);
+    }
+  }
+  assert.deepEqual(bad, [], `这些地方还在查全量表：${bad.join('、')}`);
+
+  // 三个入口本身要跟定义表一致
+  for (const t of Object.keys(TERRAIN_DEFS) as Terrain[]) {
+    assert.equal(terrainCostOf(t), TERRAIN_DEFS[t].cost, `${t} 的通行消耗对不上`);
+    assert.equal(terrainDefOf(t), TERRAIN_DEFS[t].def, `${t} 的防御对不上`);
+    assert.equal(terrainNameOf(t), TERRAIN_DEFS[t].name, `${t} 的名字对不上`);
+    assert.equal(terrainHeightOf(t), TERRAIN_DEFS[t].height, `${t} 的高度对不上`);
+  }
+  // 认不出来的名字：名字原样返回（别吞成"平原"），数字给"走不进去"
+  assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
+  assert.equal(terrainCostOf('no-such-terrain'), 99);
+  assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
 });
 
 test('地形兜底：存档里认不出来的地形变成虚空，不是静默变平原', () => {

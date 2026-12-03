@@ -14,9 +14,10 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import { terrainNameOf } from './terrain-defs.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } from './bridges.ts';
-import { CONFIG } from './config.ts';
+
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
 import { canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
@@ -63,7 +64,7 @@ export function placeUnit(
   if (def.buildOn) {
     if (bridgeAt(tile)) return { ok: false, reason: '这里已经有桥面了' };
     if (!def.buildOn.includes(tile.terrain)) {
-      const names = def.buildOn.map((t) => CONFIG.terrainName[t]).join('、');
+      const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
       return { ok: false, reason: `${def.name} 只能建在${names}上` };
     }
     if (s.units.some((u) => boardIdOf(u) === board && u.x === x && u.y === y)) {
@@ -517,7 +518,7 @@ export function paintTerrain(
    * （玩家连点同一种会觉得"点了没反应"）。
    */
   if (tile.terrain === terrain) {
-    return { ok: false, reason: `这一格已经是${CONFIG.terrainName[terrain]}了` };
+    return { ok: false, reason: `这一格已经是${terrainNameOf(terrain)}了` };
   }
 
   const next = clone(s);

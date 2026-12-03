@@ -30,7 +30,8 @@ import {
 import type { TurnEndCtx } from './ability-hooks.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
-import { TERRAIN_HEIGHT, rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
+import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
+import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
 import type {
   AbilityHooks,
   AbilityApi,
@@ -277,7 +278,7 @@ export function adjacentRequirementText(
   const adj = adjacentRequirementOf(def);
   if (!adj) return null;
   const names = [
-    ...(adj.terrain ?? []).map((t) => CONFIG.terrainName[t]),
+    ...(adj.terrain ?? []).map((t) => terrainNameOf(t)),
     ...(adj.unit ?? []).map(nameOf),
   ];
   return `必须紧邻${names.join('或')}`;
@@ -1031,7 +1032,7 @@ function tileUnder(s: GameState, u: { board?: BoardId; x: number; y: number }): 
 
 /** 某类地形的高度（相对平原的层数） */
 export function heightOfTerrain(_s: GameState, terrain: Terrain): number {
-  return TERRAIN_HEIGHT[terrain] ?? 0;
+  return terrainHeightOf(terrain);
 }
 
 /**
@@ -1046,7 +1047,7 @@ export function stepCostBetween(
   from: Terrain | null,
   to: Terrain,
 ): number {
-  const base = CONFIG.terrainCost[to] ?? 99;
+  const base = terrainCostOf(to);
   if (base >= 99) return 99;
   /* 先算本体那层（爬坡、丘陵退费），再让扩展在它上面加价。
    * 顺序和当年「地形高差」还是个包的时候完全一样：它在注册表里排在其他包前面。 */
@@ -1118,7 +1119,7 @@ export function stepCostInto(
     return cost;
   }
   const surface = surfaceTerrain(to);
-  const base = CONFIG.terrainCost[surface] ?? 99;
+  const base = terrainCostOf(surface);
   if (base >= 99) {
     /*
      * **本来不可通行的地形**（虚空、深水对陆军、高山），除非兵种带了一条
@@ -1574,7 +1575,7 @@ function adjacentSatisfied(
  */
 export function nearSpecText(spec: NearSpec, nameOf: (id: string) => string): string {
   const parts = [
-    ...(spec.terrain ?? []).map((t) => CONFIG.terrainName[t]),
+    ...(spec.terrain ?? []).map((t) => terrainNameOf(t)),
     ...(spec.unit ?? []).map(nameOf),
   ];
   const need = spec.count ?? 1;
@@ -2619,10 +2620,10 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 地形护甲：**空中层不吃这一条**。飞机不在林子里、不在山脊上，
   // 脚下是什么对它没有任何意义——给它 +2 掩体等于让"贴着树林飞"变成一种战术，
   // 而空中层存在的理由恰恰是"从上面过去，地面的事与它无关"。
-  const terrainDef = tile && !isAirborne(s, u) ? CONFIG.terrainDef[surfaceTerrain(tile)] : 0;
+  const terrainDef = tile && !isAirborne(s, u) ? terrainDefOf(surfaceTerrain(tile)) : 0;
   if (terrainDef !== 0) {
     armor += terrainDef;
-    armorItems.push({ label: `地形 · ${CONFIG.terrainName[surfaceTerrain(tile!)]}`, delta: terrainDef });
+    armorItems.push({ label: `地形 · ${terrainNameOf(surfaceTerrain(tile!) ?? 'plain')}`, delta: terrainDef });
   }
   // 面板上的护甲修正（林地之主）：和地形加成同一种东西，所以紧跟在它后面，
   // 也在驻军、诅咒之前——那两项排在它之后，面板上的算式才和结算顺序一致。
@@ -3559,7 +3560,7 @@ export function computeDamage(
   // 地形掩护按**挨打的那个人所在的那张图**取：月球单位站在环形山里，
   // 该拿环形山的 +2 甲，而不是地球上同一坐标那块地的掩护。
   const tile = city ? null : tileUnder(s, defender);
-  const terrainBonus = tile && !isAirborne(s, defender) ? CONFIG.terrainDef[surfaceTerrain(tile)] : 0;
+  const terrainBonus = tile && !isAirborne(s, defender) ? terrainDefOf(surfaceTerrain(tile)) : 0;
   const fixed = !!city || neutralFacility;
   const defenderAura = fixed ? { atk: 0, armor: 0, move: 0 } : auraBonusOf(s, defender);
 
@@ -5617,7 +5618,7 @@ function applyTerrainEvent(s: GameState, act: Extract<import('./level.ts').Level
   }
   if (washedOut.size > 0) s.units = s.units.filter((u) => !washedOut.has(u.id));
   if (changed.size === 0) return;
-  if (cells.size > 0) say(`地形变了：${cells.size} 格成为${CONFIG.terrainName[act.to] ?? act.to}`);
+  if (cells.size > 0) say(`地形变了：${cells.size} 格成为${terrainNameOf(act.to)}`);
   settleTerrainOccupants(s, EARTH, changed, (_u, text) => say(text));
   if (cells.size === 0) return;
 
@@ -6958,7 +6959,7 @@ export function buildSiteError(
       // 地形要求写在数据里（buildOn）：军营要平地/丘陵，桥要水面
       if (def.buildOn) {
         if (!def.buildOn.includes(tile.terrain)) {
-          const names = def.buildOn.map((t) => CONFIG.terrainName[t]).join('、');
+          const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
           return `${def.name} 只能建在${names}上`;
         }
       } else if (!passable(tile.terrain)) {

@@ -6,6 +6,7 @@
  */
 
 import { earthW, earthH, earthTiles } from './core/query.ts';
+import { terrainNameOf } from './core/terrain-defs.ts';
 import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
@@ -4836,7 +4837,7 @@ function handleAction(act: string, el: HTMLElement): void {
       }
       godBatchApply(
         r.state,
-        `刷上${CONFIG.terrainName[t]} ${r.painted} 格${r.skipped > 0 ? `（跳过 ${r.skipped} 格：城 / 有兵 / 已经是这个地形）` : ''}`,
+        `刷上${terrainNameOf(t)} ${r.painted} 格${r.skipped > 0 ? `（跳过 ${r.skipped} 格：城 / 有兵 / 已经是这个地形）` : ''}`,
       );
       return;
     }

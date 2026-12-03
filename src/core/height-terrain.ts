@@ -33,7 +33,7 @@
  */
 
 import type { Terrain } from './types.ts';
-import { terrainDefView } from './terrain-defs.ts';
+import { terrainDefView, terrainHeightOf, terrainVisionOf } from './terrain-defs.ts';
 import { buildContour, HEIGHT_MAP_TERRAIN } from './height-mapgen.ts';
 export { HEIGHT_MAP_TERRAIN };
 
@@ -243,7 +243,7 @@ export function softenPeaks(g: Terrain[], w: number, h: number, keep?: ReadonlyS
     if (keep?.has(i) && d !== 1) continue;
     const t = g[i] as Terrain;
     if (t !== 'plain' && t !== 'forest' && t !== 'hill') continue;
-    const height = TERRAIN_HEIGHT[t] ?? 0;
+    const height = terrainHeightOf(t);
     if (d === 1 && height < 4) g[i] = 'plateau';
     else if (d === 2 && height < 3) g[i] = 'hill';
   }
@@ -280,7 +280,7 @@ export function stepCostAdjust(
   const base = to === 'hill' ? Math.max(1, cost - HILL_TERRAIN_CREDIT) : cost;
   if (!from) return base;
 
-  const dh = (TERRAIN_HEIGHT[to] ?? 0) - (TERRAIN_HEIGHT[from] ?? 0);
+  const dh = terrainHeightOf(to) - terrainHeightOf(from);
   if (!(dh > 0)) return base;
 
   const out = base + Math.min(CLIMB_CAP, dh) * CLIMB_COST;
@@ -309,7 +309,7 @@ export function rangeHeightAdjust(
 ): number {
   if (baseRange <= 1) return range;
   if (!here || !targetTerrain) return range;
-  const dh = (TERRAIN_HEIGHT[here] ?? 0) - (TERRAIN_HEIGHT[targetTerrain] ?? 0);
+  const dh = terrainHeightOf(here) - terrainHeightOf(targetTerrain);
   if (!Number.isFinite(dh)) return range;
   if (dh >= RANGE_HEIGHT_BAND) return range + 1;
   if (dh <= -RANGE_HEIGHT_BAND) return Math.max(1, range - 1);
@@ -324,7 +324,7 @@ export function rangeHeightAdjust(
  */
 export function visionHeightAdjust(here: Terrain | null, base: number): number {
   if (!here) return base;
-  return Math.max(1, base + (TERRAIN_VISION_MOD[here] ?? 0));
+  return Math.max(1, base + terrainVisionOf(here));
 }
 
 /** 这个单位是不是在**空中层**（判据与 `rules.airLayer` 同源） */
