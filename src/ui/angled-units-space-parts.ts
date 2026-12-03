@@ -963,138 +963,154 @@ export function paintStationLife(ctx: CanvasRenderingContext2D, pal: { mid: stri
 export function paintStationThruster(ctx: CanvasRenderingContext2D, pal: { mid: string; lit: string; shade: string }, opts: AngledUnitPaintOpts): void {
   const m = getSpaceMat(opts.dim);
 
+  // 机座的一半尺寸（与下面 paintHullBox 的调用保持一致，喷管要对齐它的左侧面）
+  const A = 11.6;
+  const B = 5.4;
+  const H = 7.6;
+
   // 机座（缩小，只占上半格，退成配角）
-  paintHullBox(ctx, m, { lift: 7.6, roof: 'dark', halfW: 11.6, halfD: 5.4, ribs: false });
+  paintHullBox(ctx, m, { lift: H, roof: 'dark', halfW: A, halfD: B, ribs: false });
 
   // 阵营色带（机座上一条）
-  poly(ctx, [[-11.6, -6.2], [-11.6, -7.6], [0, -4.4], [0, -3.0]], pal.mid);
+  poly(ctx, [[-A, -6.2], [-A, -7.6], [0, -4.4], [0, -3.0]], pal.mid);
 
   /*
-   * ── 主推力组：两个钟形喷管，炮口朝**左下后方** ──
+   * ── 主推力组：两个钟形喷管，**从机座的左侧面伸出去、朝外侧** ──
    *
-   * 2026-12-03 第三次返工（用户："喷口画得缺乏立体感，现在看上去是在朝着下面推进"）。
+   * 2026-12-03 第四次返工（用户："这个推进器的 2 个喷口的起点之前是方舱的 2 个侧面，
+   * 后来放大的时候又跑到了顶面。我们改一下，2 个喷口都从方舱的左侧面连接朝向外侧"）。
    *
-   * 前两版错在同一个地方：把喷口画成了**正对着观众的平面喇叭口**
-   * （一个上窄下宽的梯形 + 底部一个椭圆）。平面梯形没有回转体该有的明暗层次，
-   * 而"口朝正下方 + 尾焰画在底部"这个组合，读出来的就是
-   * **"这台机器正往下喷，准备往下降"**——和"站在站上、推力指向后方"完全相反。
+   * 前三次都错在**起点挂错了地方**：
+   *   · 第一版接在方舱底部（正下方）→ 读作"往下喷"；
+   *   · 第三次接在顶面（`neckY = -6.2`，那已经在甲板以上）→ 更不对，像从盖子上长出来的。
    *
-   * 现在按真实火箭喷管（钟形喷管，bell nozzle）重画，关键是三件事：
+   * 现在按用户定的**接在左侧面（西侧那条面）**：
    *
-   * 1. **口朝向变了**：口开在**左下**（朝西南偏下），不是正下方。
-   *    这样它读作"尾部朝外、准备点火"，而不是"脚底往下喷"。
-   * 2. **用三段弧线拼出回转体**：喷管内壁是一条**钟形曲线**
-   *    （上段收窄、中段外扩、口沿最快），左右两侧各画一条，
-   *    中间填一条**从亮到暗的带**——这是圆柱/圆锥在斜视角里的标准画法，
-   *    靠明暗渐变出体积，不靠描边。
-   * 3. **口沿是斜切的椭圆**（不是水平椭圆）：跟着口朝的方向倾斜，
-   *    这个倾斜角本身就是"立体"的信号。
+   *   左侧面的四个角（`paintHullBox` 里）：
+   *       w  = (-A, -H)     ← 左上（顶面西南角）
+   *       s  = ( 0,  B - H) ← 右上（顶面南角）
+   *       sb = ( 0,  B)     ← 右下（地面南角）
+   *       wb = (-A,  0)     ← 左下（地面西南角）
+   *
+   * 也就是说这条面是一条**从左上到右下斜着下来的四边形**。
+   * 两个喷管就分别挂在它上沿的两个位置上（上口、下口），
+   * 轴向朝**左下**（离开方舱、指向画面外侧下方）——这才是"尾部推力"的方向。
    */
-  const nozzle = (cx: number, dir: 1 | -1) => {
-    // 口的方向：斜朝左下（dir=1）或右下（dir=-1），两台对称外撇
-    const flare = 0.55; // 外撇程度
-    const neckX = cx;
-    const neckY = -6.2; // 颈部（接机座）
-    const mouthX = cx + dir * 5.0 * flare; // 口沿中心的横偏
-    const mouthY = 7.4; // 口沿中心的高度
+  /**
+   * 画一枚喷管，**起点挂在机座的左侧面上**。
+   *
+   * @param t 在左侧面上的位置：0 = 靠左上（顶面西南角），1 = 靠右下（地面南角）
+   * @param out 向外伸出的长度
+   * @param rN 颈部半径
+   * @param rM 口部半径
+   */
+  const nozzle = (t: number, out: number, rN: number, rM: number) => {
+    /*
+     * 左侧面（`paintHullBox` 里的 w→s→sb→wb）是一条斜着垂下来的四边形。
+     * 取它的**中线**当起点线：上端 = (w + s)/2，下端 = (wb + sb)/2。
+     *   w  = (-A, -H)     s  = (0, B-H)
+     *   wb = (-A, 0)      sb = (0, B)
+     */
+    const topX = (-A + 0) / 2;
+    const topY = (-H + (B - H)) / 2;
+    const botX = (-A + 0) / 2;
+    const botY = (0 + B) / 2;
+    // 沿中线内插出起点
+    const sx = topX + (botX - topX) * t;
+    const sy = topY + (botY - topY) * t;
 
-    const rNeck = 2.1;
-    const rMouth = 6.2;
+    // 口朝**左下**：x 减小、y 增大（离开方舱、往画面外下方）
+    const ang = Math.PI * 0.72; // ≈130°，左下偏下
+    const ux = Math.cos(ang);
+    const uy = Math.sin(ang);
 
     /*
-     * 钟形轮廓：从颈部到口沿，先"收腰"再"张开"。
-     * 参数 t: 0 = 颈部, 1 = 口沿。
-     * 横向半径按钟形曲线增长：r(t) = rNeck + (rMouth - rNeck) * t^1.9
-     * （指数 > 1 → 上段几乎不收张、下段急速张开，就是钟形喷管的样子）
+     * 钟形轮廓：从起点到口沿，半径按 t^1.9 增长。
+     * 中心线沿轴向走，两端各取 ±r 得到左右边界，再切成三条明暗带。
      */
     const steps = 12;
     const left: Array<[number, number]> = [];
     const right: Array<[number, number]> = [];
+    const nx = -uy; // 法线（垂直于轴向）
+    const ny = ux;
     for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const r = rNeck + (rMouth - rNeck) * Math.pow(t, 1.9);
-      const y = neckY + (mouthY - neckY) * t;
-      const x = neckX + (mouthX - neckX) * (t * t); // 中心线逐渐外撇
-      left.push([x - r, y]);
-      right.push([x + r, y]);
+      const k = i / steps;
+      const r = rN + (rM - rN) * Math.pow(k, 1.9);
+      const cx = sx + ux * out * k;
+      const cy = sy + uy * out * k;
+      left.push([cx + nx * r, cy + ny * r]);
+      right.push([cx - nx * r, cy - ny * r]);
     }
 
-    /*
-     * 三个明暗带：左（受光最亮）→ 中（中调）→ 右（背光最暗）。
-     * 每带都是"左边界的点 + 右边界的点"连成的多边形，
-     * 用内插的中间线把圆筒分成三份 —— 这是回转体的标准打法。
-     */
     const bandPts = (k0: number, k1: number): Array<[number, number]> => {
       const pts: Array<[number, number]> = [];
       for (let i = 0; i <= steps; i++) {
         const dx = left[i]![0] + (right[i]![0] - left[i]![0]) * k0;
-        pts.push([dx, left[i]![1]]);
+        const dy = left[i]![1] + (right[i]![1] - left[i]![1]) * k0;
+        pts.push([dx, dy]);
       }
       for (let i = steps; i >= 0; i--) {
         const dx = left[i]![0] + (right[i]![0] - left[i]![0]) * k1;
-        pts.push([dx, left[i]![1]]);
+        const dy = left[i]![1] + (right[i]![1] - left[i]![1]) * k1;
+        pts.push([dx, dy]);
       }
       return pts;
     };
 
-    // 整体外轮廓先铺一层深色（保证边缘干净）
-    const outline: Array<[number, number]> = [...left, ...[...right].reverse()];
-    poly(ctx, outline, m.gunDark, m.edge, 0.7);
-    // 三段明暗：受光 / 中调 / 背光
+    // 外轮廓铺深色打底，保证边缘干净
+    poly(ctx, [...left, ...[...right].reverse()], m.gunDark, m.edge, 0.7);
+    // 三段明暗做出回转体的体积
     poly(ctx, bandPts(0.0, 0.34), m.steelLit);
     poly(ctx, bandPts(0.34, 0.68), m.steelMid);
     poly(ctx, bandPts(0.68, 1.0), m.gunMid);
 
-    // 颈部一圈加固环
-    seg(ctx, neckX - rNeck, neckY, neckX + rNeck, neckY, m.panelDark, 1.4);
+    // 起点处一圈法兰（说明"这里是接在机座上的"，不是凭空长出来）
+    const fw = rN * 1.5;
+    seg(ctx, sx + nx * fw, sy + ny * fw, sx - nx * fw, sy - ny * fw, m.panelDark, 1.6);
 
-    /*
-     * 口沿：斜切的椭圆（跟着口朝向倾斜）。
-     * 倾斜量 = 口的横向偏移，这样口看起来是"朝左下张开的"而不是正对观众。
-     */
-    const tilt = dir * 0.42;
-    const mouthCx = mouthX;
-    const mouthCy = mouthY;
+    // 口沿中心
+    const mx = sx + ux * out;
+    const my = sy + uy * out;
+    // 口沿：椭圆的长轴垂直于轴向，所以 rotation = 轴向角 - 90°
+    const rot = ang - Math.PI / 2;
+
     // 口沿外缘（深色厚边）
     ctx.beginPath();
-    ctx.ellipse(mouthCx, mouthCy, rMouth, rMouth * 0.42, tilt, 0, Math.PI * 2);
+    ctx.ellipse(mx, my, rM, rM * 0.46, rot, 0, Math.PI * 2);
     ctx.fillStyle = m.gunDark;
     ctx.fill();
     ctx.strokeStyle = m.edge;
     ctx.lineWidth = 0.7;
     ctx.stroke();
-    // 口内：一圈内壁（受光面在上、暗面在下）
+    // 口内（暗）
     ctx.beginPath();
-    ctx.ellipse(mouthCx, mouthCy - 0.6, rMouth * 0.86, rMouth * 0.34, tilt, 0, Math.PI * 2);
+    ctx.ellipse(mx, my, rM * 0.82, rM * 0.36, rot, 0, Math.PI * 2);
     ctx.fillStyle = m.panelDark;
     ctx.fill();
-    // 内壁受光的那一小半（亮弧）
+    // 内壁受光的那一小半（亮弧，在上侧）
     ctx.beginPath();
-    ctx.ellipse(mouthCx, mouthCy - 0.6, rMouth * 0.86, rMouth * 0.34, tilt, Math.PI * 0.95, Math.PI * 1.95);
+    ctx.ellipse(mx, my, rM * 0.82, rM * 0.36, rot, Math.PI * 1.05, Math.PI * 1.95);
     ctx.fillStyle = m.steelMid;
     ctx.fill();
-    // 喷口内的推力光：一小团暖色（不是"往下倒火"，是口里透着光）
+    // 口内透出的推力光（三层，都在口沿里面，不往外喷）
     ctx.beginPath();
-    ctx.ellipse(mouthCx, mouthCy - 0.4, rMouth * 0.56, rMouth * 0.22, tilt, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 196, 110, 0.72)';
+    ctx.ellipse(mx, my, rM * 0.52, rM * 0.22, rot, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 196, 110, 0.70)';
     ctx.fill();
     ctx.beginPath();
-    ctx.ellipse(mouthCx, mouthCy - 0.4, rMouth * 0.28, rMouth * 0.11, tilt, 0, Math.PI * 2);
+    ctx.ellipse(mx, my, rM * 0.26, rM * 0.11, rot, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255, 252, 240, 0.92)';
     ctx.fill();
+
   };
 
-  // 左喷管朝左下、右喷管朝右下 —— 两台外撇，读作"尾部喷口"
-  nozzle(-5.4, -1);
-  nozzle(5.4, 1);
-
-  // 两喷管之间的机座连接件（说明它们挂在同一台发动机上）
-  poly(ctx, [[-5.4, -6.2], [5.4, -6.2], [5.4, -3.4], [-5.4, -3.4]], m.steelMid, m.edge, 0.6);
-  poly(ctx, [[-5.4, -6.2], [5.4, -6.2], [5.4, -5.2], [-5.4, -5.2]], m.steelLit);
+  // 两枚喷管：挂在左侧面的上段与下段，都朝左下外侧伸出去
+  nozzle(0.3, 14.0, 1.9, 4.8);
+  nozzle(0.72, 12.2, 2.2, 5.4);
 
   // 顶部燃料管 + 阀门（机座顶上）
-  seg(ctx, 0, -13.0, 0, -16.6, m.steelMid, 1.8);
-  ring(ctx, 0, -16.8, 2.2, 1.1, m.amberMid, m.edge, 0.45);
+  seg(ctx, 0, -H - B, 0, -H - B - 4.0, m.steelMid, 1.8);
+  ring(ctx, 0, -H - B - 4.2, 2.2, 1.1, m.amberMid, m.edge, 0.45);
 }
 
 /**
