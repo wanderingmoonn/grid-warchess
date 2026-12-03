@@ -1,10 +1,11 @@
-const LESSON_IDS = [1, 2, 3] as const;
+const LESSON_IDS = [1, 2, 3, 4] as const;
 export type TutorialLesson = typeof LESSON_IDS[number];
 
 export const TUTORIAL_LESSONS = {
   1: { name: '攻下第一座城', summary: '选兵、移动、攻击，最后接管敌城。' },
   2: { name: '守住渡口', summary: '用民兵挡住桥头，给弓手留出射击位置。' },
-  3: { name: '守住补给', summary: '看收入到账，再决定补兵还是升级。' },
+  3: { name: '守住补给', summary: '长枪兵顶住，两个弓手在射程边上拉扯。' },
+  4: { name: '别硬拼', summary: '骑士会还手，用弩兵在射程外拆掉它。' },
 } satisfies Record<TutorialLesson, { name: string; summary: string }>;
 
 export function parseTutorialLesson(value: string | null | undefined): TutorialLesson | undefined {

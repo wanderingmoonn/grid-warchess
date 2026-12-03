@@ -40,7 +40,6 @@ import {
   citiesOf,
   cityTiles,
   effectiveStats,
-  incomeOf,
   reachableTiles,
   threatTiles,
   refreshMemory,
@@ -63,12 +62,16 @@ import {
   tutorialOn,
   tutorialSnapshot,
   tutorialStart,
+  tutorialActionLog,
+  tutorialNote,
   tutorialStep,
   tutorialTick,
 } from '../src/ui/tutorial.ts';
-import { createTutorialMatch } from '../src/core/tutorial.ts';
+import { createBasicsTutorialMatch } from '../src/core/tutorial-basics.ts';
 import { CROSSING_BRIDGE, CROSSING_HILL, createCrossingTutorialMatch, nextCrossingEnemyAction } from '../src/core/tutorial-crossing.ts';
-import { createSupplyTutorialMatch, nextSupplyEnemyAction, SUPPLY_FIELD } from '../src/core/tutorial-supply.ts';
+import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply.ts';
+import { createCounterTutorialMatch, nextCounterEnemyAction } from '../src/core/tutorial-counter.ts';
+import { distBetweenUnits } from '../src/core/query.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
@@ -9544,7 +9547,7 @@ check('新手教程：从首页选第一关，棋盘和教学卡一起出现', (
   const entry = d.querySelector<HTMLElement>('[data-title="tutorial"]');
   assert.ok(entry, '首页要有「新手教程」入口');
   entry!.click();
-  assert.equal(d.querySelectorAll('[data-tutorial-lesson]').length, 3);
+  assert.equal(d.querySelectorAll('[data-tutorial-lesson]').length, 4);
   d.querySelector<HTMLElement>('[data-tutorial-lesson="1"]')!.click();
 
   assert.ok(d.querySelector('.tut-card'), '选关之后教练卡片要出现');
@@ -9570,12 +9573,13 @@ check('新手教程：第三步只放行「走完能贴着对手」的格子', (
    */
   const host = doc.createElement('div');
   doc.body.appendChild(host);
-  const state = createTutorialMatch();
+  const state = createBasicsTutorialMatch();
   tutorialStart({ apply: () => {}, exit: () => tutorialExit() }, host);
   tutorialSnapshot(state);
   tutorialTick(state, null);
   doc.querySelector<HTMLElement>('[data-tut="next"]')!.click(); // 讲解步 → 选中
-  tutorialTick(state, 'tut-mine');                              // 选中 → 走过去
+  const mineId = state.units.find((u) => u.owner === 'A')!.id;
+  tutorialTick(state, mineId);                                   // 选中 → 走过去
   assert.equal(tutorialStep(), 'move');
 
   assert.equal(tutorialAllowsMove(state, 4, 6), true, '走到农民旁边要放行');
@@ -9593,7 +9597,7 @@ check('新手教程：看地形 / 升级城市 / 造兵 都按「真的做到了
    */
   const host = doc.createElement('div');
   doc.body.appendChild(host);
-  let s = createTutorialMatch();
+  let s = createBasicsTutorialMatch();
   tutorialStart({ apply: () => {}, exit: () => tutorialExit() }, host);
   tutorialSnapshot(s);
   const tick = (sel: string | null = null, tile: { x: number; y: number } | null = null): string => {
@@ -9642,7 +9646,7 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
   const host = doc.createElement('div');
   doc.body.appendChild(host);
   let exited = 0;
-  const state = createTutorialMatch();
+  const state = createBasicsTutorialMatch();
   tutorialStart({ apply: () => {}, exit: () => { exited += 1; tutorialExit(); } }, host);
   tutorialSnapshot(state);
   tutorialTick(state, null);
@@ -9665,7 +9669,7 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
   assert.equal(tutorialStep(), 'select', '没选中兵不该前进');
 
   // 选中之后自动进到「走过去」
-  tutorialTick(state, 'tut-mine');
+  tutorialTick(state, state.units.find((u) => u.owner === 'A')!.id);
   assert.equal(tutorialStep(), 'move', '选中之后应该自动进到「走过去」');
 
   // 跳过：卡片撤掉、控制权交回
@@ -9681,7 +9685,7 @@ check('新手教程：攻城、入驻并重建后获胜', () => {
    * 这条同时是场景的回归测试：城市耐久、坐标、废墟接管这几样任何一项改坏，
    * 新手就会卡在最后一步——那是比红用例更糟的事故（红了没人看得见）。
    */
-  let s = createTutorialMatch();
+  let s = createBasicsTutorialMatch();
   const act = (a: Parameters<typeof applyAction>[1], tag: string): void => {
     const r = applyAction(s, a);
     assert.ok(r.ok, `${tag} 应该合法：${r.ok ? '' : (r as { reason: string }).reason}`);
@@ -9712,7 +9716,7 @@ check('新手教程：攻城、入驻并重建后获胜', () => {
 });
 
 check('渡口教学：选做提示指向桥和丘陵，离开后恢复常规存档', () => {
-  const saved = createTutorialMatch();
+  const saved = createBasicsTutorialMatch();
   const fresh = bootWith(saved, '?tutorial=2');
   try {
     const d = fresh.document;
@@ -9780,48 +9784,137 @@ check('教程选关：取消回首页，第二关和第三关都可单独进入'
   }
 });
 
-check('补给教学：平原收入到账，先补兵和先升铁器都能守城', () => {
-  for (const plan of ['recruit', 'upgrade', 'idle']) {
+check('补给教学：长枪兵顶住、两个弓手都能开火，放着不管会丢城', () => {
+  /*
+   * 2026-12-03 换了阵容：原来是一个民兵 + 一个农民，教学点是"收入到账"；
+   * 现在是长枪兵 + 两个弓手 + 农民，教学点变成"近战顶住、远程换位输出"。
+   *
+   * 所以断言也跟着换：
+   *   · 阵容对不对（1 枪 2 弓 1 农）；
+   *   · 摆着不动会输（不然这一关没有压力）；
+   *   · 认真打能赢，而且两个弓手都开过火（拉扯的证据）。
+   * 不再钉死"金币 165 / 收入 57"这类数字——那是旧阵容的余额，改一次兵种就要改一遍。
+   */
+  const comp = unitsOf(createSupplyTutorialMatch(), 'A').map((u) => u.type).sort();
+  assert.deepEqual(comp, ['archer', 'archer', 'farmer', 'spearman'], '阵容：一枪两弓一农');
+
+  const playOnce = (fight: boolean) => {
     let s = createSupplyTutorialMatch();
-    const [militia, farmer] = unitsOf(s, 'A');
-    const city = s.cities[0]!;
     const act = (action: Parameters<typeof applyAction>[1]) => {
       const result = applyAction(s, action);
       assert.ok(result.ok, JSON.stringify(action));
       s = result.state;
     };
-    const recruit = (unitType: string) => act({ type: 'RECRUIT', unitType, cityId: city.id });
-
-    for (let round = 1; round <= 6 && !s.winner; round++) {
-      if (round === 1 && plan !== 'idle') {
-        assert.equal(incomeOf(s, 'A'), 50);
-        act({ type: 'MOVE', unitId: farmer!.id, ...SUPPLY_FIELD });
-        assert.equal(incomeOf(s, 'A'), 57);
-        assert.equal(s.players.A.gold, 165);
-        if (plan === 'recruit') recruit('archer');
-      }
-      if (round === 2 && plan === 'upgrade') {
-        assert.equal(s.players.A.gold, 222);
-        act({ type: 'UPGRADE', cityId: city.id });
-        act({ type: 'MOVE', unitId: militia!.id, x: city.x, y: city.y });
-      }
-      if (round === 3 && plan === 'recruit') recruit('militia');
-      if (round === 3 && plan === 'upgrade') {
-        assert.equal(s.players.A.gold, 64);
-        recruit('spearman');
-      }
-      if (plan !== 'idle') {
-        for (const id of unitsOf(s, 'A').filter((u) => u.type !== 'farmer').map((u) => u.id)) {
-          const unit = s.units.find((u) => u.id === id);
-          const target = unit && attackableTargets(s, unit).sort((a, b) => a.hp - b.hp)[0];
-          if (target) act({ type: 'ATTACK', unitId: id, targetId: target.id });
+    const fired = new Set<string>();
+    for (let round = 1; round <= 10 && !s.winner; round++) {
+      if (fight) {
+        for (const unit of unitsOf(s, 'A').filter((u) => u.type === 'archer').map((u) => u.id)) {
+          const live = s.units.find((u) => u.id === unit);
+          const target = live && attackableTargets(s, live)[0];
+          if (target) {
+            act({ type: 'ATTACK', unitId: unit, targetId: target.id });
+            fired.add(unit);
+          }
         }
       }
       if (!s.winner) act({ type: 'END_TURN' });
-      for (let i = 0; i < 8 && s.current === 'B' && !s.winner; i++) act(nextSupplyEnemyAction(s));
+      for (let i = 0; i < 10 && s.current === 'B' && !s.winner; i++) act(nextSupplyEnemyAction(s));
     }
-    assert.equal(s.winner, plan === 'idle' ? 'B' : 'A', plan);
+    return { winner: s.winner, fired };
+  };
+
+  const idle = playOnce(false);
+  assert.equal(idle.winner, 'B', '站着不管要丢掉补给城');
+
+  const fight = playOnce(true);
+  assert.equal(fight.winner, 'A', '认真打要能守住');
+  assert.equal(fight.fired.size, 2, '两个弓手都要开过火（拉扯的证据）');
+});
+
+check('教学第四关：阵容是两民兵一弩兵，近战硬拼会吃反击', () => {
+  /*
+   * 这一关的数值承诺（见 `tutorial-counter.ts`）：
+   *   · 民兵打骑士会吃回一半伤害 —— 所以"先手"不代表"占便宜"；
+   *   · 弩兵在射程 3 外面打不会吃反击。
+   * 两条都钉住，不然以后调平衡把反击关掉了，这一关就只剩一句空话。
+   */
+  let s = createCounterTutorialMatch();
+  assert.deepEqual(unitsOf(s, 'A').map((u) => u.type).sort(), ['crossbow', 'militia', 'militia']);
+  assert.deepEqual(unitsOf(s, 'B').map((u) => u.type), ['knight']);
+
+  // 先让骑士走到民兵身边（它自己会压上来）
+  let knight = s.units.find((u) => u.type === 'knight')!;
+  for (let round = 0; round < 4 && distBetweenUnits(s, knight, s.units.find((u) => u.type === 'militia')!) > 1; round++) {
+    // 先交回合给对面，再让它按自己的脚本走一步（直接调敌方脚本会撞"不是它的回合"）
+    const end = applyAction(s, { type: 'END_TURN' });
+    assert.ok(end.ok);
+    s = end.state;
+    for (let i = 0; i < 10 && s.current === 'B' && !s.winner; i++) {
+      const r = applyAction(s, nextCounterEnemyAction(s));
+      assert.ok(r.ok, '敌方脚本给出的动作要合法');
+      s = r.state;
+    }
+    knight = s.units.find((u) => u.type === 'knight')!;
   }
+
+  const militia = unitsOf(s, 'A').find((u) => u.type === 'militia' && distBetweenUnits(s, knight, u) === 1)!;
+  assert.ok(militia, '骑士要能贴上一个民兵');
+  const before = { militia: militia.hp, knight: knight.hp };
+  const hit = applyAction(s, { type: 'ATTACK', unitId: militia.id, targetId: knight.id });
+  assert.ok(hit.ok, '近战攻击应当是合法动作');
+  const after = hit.state;
+  const militiaAfter = after.units.find((u) => u.id === militia.id)!;
+  const knightAfter = after.units.find((u) => u.id === knight.id)!;
+  assert.ok(knightAfter.hp < before.knight, '骑士要掉血');
+  assert.ok(militiaAfter.hp < before.militia, '民兵要吃到反击伤害');
+
+  // 弩兵远程打：自己不掉血
+  let ranged = createCounterTutorialMatch();
+  const bow = unitsOf(ranged, 'A').find((u) => u.type === 'crossbow')!;
+  for (let i = 0; i < 6; i++) {
+    const target = attackableTargets(ranged, bow)[0];
+    if (target) break;
+    const r = applyAction(ranged, { type: 'END_TURN' });
+    assert.ok(r.ok);
+    ranged = r.state;
+    for (let k = 0; k < 10 && ranged.current === 'B' && !ranged.winner; k++) {
+      const m = applyAction(ranged, nextCounterEnemyAction(ranged));
+      assert.ok(m.ok);
+      ranged = m.state;
+    }
+  }
+  const bowNow = ranged.units.find((u) => u.id === bow.id)!;
+  const bowTarget = attackableTargets(ranged, bowNow)[0];
+  assert.ok(bowTarget, '弩兵最终要够得着骑士');
+  const bowHp = bowNow.hp;
+  const shot = applyAction(ranged, { type: 'ATTACK', unitId: bowNow.id, targetId: bowTarget.id });
+  assert.ok(shot.ok);
+  assert.equal(shot.state.units.find((u) => u.id === bow.id)!.hp, bowHp, '射程外开火不该吃反击');
+});
+
+check('教学 checkpoint：记下"从丘陵开火"这件事', () => {
+  /*
+   * 第二关的 checkpoint 靠动作日志判断（终局状态看不出弓手站哪儿射的）。
+   * 这里直接验记录本身：同一次攻击，站在丘陵上记 true，站在平地记 false。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createCrossingTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit() }, host, 2);
+  tutorialSnapshot(s);
+
+  const archer = s.units.find((u) => u.owner === 'A' && u.type === 'archer')!;
+  // 把弓手挪到丘陵上（第二关的丘陵在 4,4）
+  const onHill = { ...s, units: s.units.map((u) => (u.id === archer.id ? { ...u, x: CROSSING_HILL.x, y: CROSSING_HILL.y } : u)) };
+  tutorialNote({ type: 'ATTACK', unitId: archer.id, targetId: 'whatever' }, onHill);
+  const flat = { ...s, units: s.units.map((u) => (u.id === archer.id ? { ...u, x: 0, y: 0 } : u)) };
+  tutorialNote({ type: 'ATTACK', unitId: archer.id, targetId: 'whatever' }, flat);
+
+  const log = tutorialActionLog();
+  assert.equal(log.length, 2, '两次攻击都要记下来');
+  assert.equal(log[0]!.actorOnHill, true, '丘陵上开火要记 true');
+  assert.equal(log[1]!.actorOnHill, false, '平地上开火要记 false');
+  tutorialExit();
 });
 
 check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来', () => {
@@ -9835,7 +9928,7 @@ check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来'
    * 只有「老兵不死」扩展在写，于是普通对局里恒为 0，卡面永远是"没有击杀"。
    * 现在人头由 rules 的 creditKill 统一记，这条用例正好把它钉住。
    */
-  let s = createTutorialMatch();
+  let s = createBasicsTutorialMatch();
   const act = (a: Parameters<typeof applyAction>[1]): void => {
     const r = applyAction(s, a);
     assert.ok(r.ok, `动作应该合法：${(r as { reason?: string }).reason ?? ''}`);
@@ -9942,7 +10035,7 @@ check('战报卡：卡片能打开、能关掉，画不出图时退回纯文字'
    */
   const host = doc.createElement('div');
   doc.body.appendChild(host);
-  const s = createTutorialMatch();
+  const s = createBasicsTutorialMatch();
   const card = buildBattleCard(s, 'A', 'test');
   const close = openBattleCard(card, host);
   const mask = host.querySelector('.bc-mask');
@@ -10029,7 +10122,7 @@ check('战报卡：卡面每一笔都画在卡片里，没顶出边', () => {
   const canvas = { width: 0, height: 0, getContext: () => fakeCtx };
   const fakeDoc = { createElement: () => canvas } as unknown as Document;
 
-  const st = createTutorialMatch();
+  const st = createBasicsTutorialMatch();
   const W0 = drawBattleCard(buildBattleCard(st, 'A', '9.9.9'), fakeDoc);
   assert.ok(W0, '有 2D 上下文就要能画出画布');
   assert.ok(draws.length >= 8, `卡面该有十来个字块，实际画了 ${draws.length}`);

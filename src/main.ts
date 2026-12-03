@@ -11,9 +11,10 @@ import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { createSideDrawer } from './ui/side-drawer.ts';
-import { createTutorialMatch } from './core/tutorial.ts';
+import { createBasicsTutorialMatch } from './core/tutorial-basics.ts';
 import { createCrossingTutorialMatch } from './core/tutorial-crossing.ts';
 import { createSupplyTutorialMatch } from './core/tutorial-supply.ts';
+import { createCounterTutorialMatch } from './core/tutorial-counter.ts';
 import { openTutorialPicker, parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
 
 import { holdOf } from './core/carry.ts';
@@ -6721,9 +6722,10 @@ function showTutorialPicker(): void {
 }
 
 const TUTORIAL_MATCHES = {
-  1: createTutorialMatch,
+  1: createBasicsTutorialMatch,
   2: createCrossingTutorialMatch,
   3: createSupplyTutorialMatch,
+  4: createCounterTutorialMatch,
 };
 
 function startTutorial(lesson: TutorialLesson): void {
@@ -6740,6 +6742,8 @@ function startTutorial(lesson: TutorialLesson): void {
   aiPaused = true;
   tutorial.tutorialStart({
     apply: (a) => {
+      // 记一笔"玩家做了什么"（checkpoint 要用它判断有没有真的练到那个动作）
+      tutorial.tutorialNote(a, state);
       const r = applyAction(state, a);
       if (!r.ok) return;
       recordMovePath(a, r.movePath);

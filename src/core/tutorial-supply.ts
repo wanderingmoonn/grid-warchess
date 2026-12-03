@@ -1,15 +1,31 @@
-import { EARTH, xyOn } from './board.ts';
 import type { LevelDef } from './level.ts';
-import { distToUnit } from './query.ts';
-import { attackableTargets, reachableTiles, siegeTargets } from './rules.ts';
 import { createMatch, DEFAULT_CONFIG } from './setup.ts';
+import { canSiege, firstAttackable, tutorialEnemyAction } from './tutorial-ai.ts';
 import type { Action, GameState } from './types.ts';
 
-export const SUPPLY_FIELD = { x: 5, y: 6 };
+/**
+ * 农民站的那块平原。第三关的"补给"就是这块地：
+ * 每回合的收入差额从这里来，提示也指这里。
+ */
+export const SUPPLY_FIELD = { x: 6, y: 7 };
 
+/**
+ * 第三关：守住补给。
+ *
+ * 阵容是照"近战顶住、弓手拉扯"配的（2026-12-03 改）：
+ *   · 玩家有**一个高伤近战**（长枪兵：15 攻 / 35 血 / 3 甲 / 射程 2）——
+ *     它是唯一敢站着不动挨打的兵，也是挡在城门口的那块石头；
+ *   · 玩家有**两个弓手**（11 攻 / 射程 3）。两个才谈得上"拉扯"：
+ *     一个被打退，另一个还能输出；一个弓手只是"在远处挨个点掉"；
+ *   · 敌人里放了一个**斥候**（移动 4）。它比弓手快，正是它逼着弓手必须换位置——
+ *     没有它，"远程拉扯"就只是文案，站着射完也能赢。
+ *
+ * 经济仍然留在这一关（农民 + 平原收入），但不作为主教学点：
+ * 收入是背景，选择才是内容。
+ */
 const supply: LevelDef = {
   id: 'level:tutorial-supply',
-  version: 1,
+  version: 2,
   name: '守住补给',
   map: {
     id: 'levelmap:tutorial-supply',
@@ -31,12 +47,18 @@ const supply: LevelDef = {
     citiesB: [],
   },
   seats: { count: 2, cityless: ['B'] },
-  setup: { startEra: 1, firstSide: 'A', gold: { A: 165, B: 0 }, fog: false },
+  setup: { startEra: 2, firstSide: 'A', gold: { A: 200, B: 0 }, fog: false },
   deploy: {
-    A: [{ type: 'militia', x: 3, y: 4 }, { type: 'farmer', x: 4, y: 6 }],
+    A: [
+      { type: 'spearman', x: 3, y: 4 },
+      { type: 'archer', x: 2, y: 4 },
+      { type: 'archer', x: 5, y: 5 },
+      { type: 'farmer', x: SUPPLY_FIELD.x, y: SUPPLY_FIELD.y },
+    ],
     B: [
       { type: 'militia', x: 3, y: 0 },
       { type: 'militia', x: 4, y: 0 },
+      { type: 'scout', x: 6, y: 1 },
     ],
   },
   events: [{
@@ -52,27 +74,18 @@ export function createSupplyTutorialMatch(): GameState {
   }, 20261203);
 }
 
-/** 敌军朝城推进，有守军就先交战。每一步仍走普通对局的结算。 */
+/** 敌军：够得着就打，够得着城就拆，否则朝城推进。 */
 export function nextSupplyEnemyAction(state: GameState): Action {
-  const city = state.cities.find((entry) => entry.owner === 'A' && !entry.ruined);
-  if (!city) return { type: 'END_TURN' };
-  for (const enemy of state.units) {
-    if (enemy.owner !== 'B' || enemy.acted) continue;
-    const target = attackableTargets(state, enemy)[0];
-    if (target) return { type: 'ATTACK', unitId: enemy.id, targetId: target.id };
-    if (siegeTargets(state, enemy).includes(city)) return { type: 'SIEGE', unitId: enemy.id, cityId: city.id };
-    if (enemy.moved) continue;
-
-    let nearest = distToUnit(state, enemy, city);
-    let destination: { x: number; y: number } | undefined;
-    for (const index of reachableTiles(state, enemy).keys()) {
-      const point = xyOn(state, EARTH, index);
-      const distance = distToUnit(state, point, city);
-      if (distance >= nearest) continue;
-      nearest = distance;
-      destination = point;
-    }
-    if (destination) return { type: 'MOVE', unitId: enemy.id, ...destination };
-  }
-  return { type: 'END_TURN' };
+  return tutorialEnemyAction(state, {
+    target: (s, enemy) => firstAttackable(s, enemy),
+    siege: (s, enemy) => {
+      const city = s.cities.find((entry) => entry.owner === 'A' && !entry.ruined);
+      if (!city) return undefined;
+      return canSiege(s, enemy, city) ? city : undefined;
+    },
+    goal: (s) => {
+      const city = s.cities.find((entry) => entry.owner === 'A' && !entry.ruined);
+      return city ? { x: city.x, y: city.y } : null;
+    },
+  });
 }

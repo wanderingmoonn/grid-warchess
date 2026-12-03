@@ -1,7 +1,6 @@
-import { EARTH, xyOn } from './board.ts';
 import type { LevelDef } from './level.ts';
-import { attackableTargets, reachableTiles } from './rules.ts';
 import { createMatch, DEFAULT_CONFIG } from './setup.ts';
+import { preferType, tutorialEnemyAction } from './tutorial-ai.ts';
 import type { Action, GameState } from './types.ts';
 
 export const CROSSING_BRIDGE = { x: 3, y: 3 };
@@ -47,29 +46,21 @@ export function createCrossingTutorialMatch(): GameState {
   return state;
 }
 
-/** 按部署顺序行动。前兵过桥，后兵跟进，能打到弓手时优先攻击。 */
+/**
+ * 敌军：先咬弓手，够不着就压向桥南的落脚点。
+ *
+ * 推进规则本身在 `tutorial-ai.ts`（打得到人先打人，其次走位）；
+ * 这一关没有可拆的城，所以不给 `siege`。
+ */
 export function nextCrossingEnemyAction(state: GameState): Action {
-  const archer = state.units.find((u) => u.owner === 'A' && u.type === 'archer');
-  for (const enemy of state.units) {
-    if (enemy.owner !== 'B' || enemy.acted) continue;
-    const targets = attackableTargets(state, enemy);
-    const target = targets.find((u) => u.id === archer?.id) ?? targets[0];
-    if (target) return { type: 'ATTACK', unitId: enemy.id, targetId: target.id };
-    if (enemy.moved) continue;
-
-    const landing = { x: CROSSING_BRIDGE.x, y: CROSSING_BRIDGE.y + 1 };
-    const goal = enemy.y < CROSSING_BRIDGE.y ? landing : archer ?? landing;
-    const distance = (x: number, y: number) => Math.abs(x - goal.x) + Math.abs(y - goal.y);
-    let bestDistance = distance(enemy.x, enemy.y);
-    let best: { x: number; y: number } | undefined;
-    for (const cell of reachableTiles(state, enemy).keys()) {
-      const { x, y } = xyOn(state, EARTH, cell);
-      const remaining = distance(x, y);
-      if (remaining >= bestDistance) continue;
-      bestDistance = remaining;
-      best = { x, y };
-    }
-    if (best) return { type: 'MOVE', unitId: enemy.id, ...best };
-  }
-  return { type: 'END_TURN' };
+  return tutorialEnemyAction(state, {
+    target: (s, enemy) => preferType(s, enemy, 'archer'),
+    goal: (s, enemy) => {
+      const landing = { x: CROSSING_BRIDGE.x, y: CROSSING_BRIDGE.y + 1 };
+      // 还没过河：先抢桥南的落脚点；过了河就直扑弓手
+      if (enemy.y < CROSSING_BRIDGE.y) return landing;
+      const target = s.units.find((u) => u.owner === 'A' && u.type === 'archer');
+      return target ? { x: target.x, y: target.y } : landing;
+    },
+  });
 }

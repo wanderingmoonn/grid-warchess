@@ -22,6 +22,7 @@ import { earthW, earthH } from '../core/query.ts';
 import { incomeOf, reachableTiles, unitsOf } from '../core/rules.ts';
 import { CROSSING_BRIDGE, CROSSING_HILL, nextCrossingEnemyAction } from '../core/tutorial-crossing.ts';
 import { SUPPLY_FIELD, nextSupplyEnemyAction } from '../core/tutorial-supply.ts';
+import { COUNTER_GUARD, nextCounterEnemyAction } from '../core/tutorial-counter.ts';
 import type { Action, GameState } from '../core/types.ts';
 import { parseTutorialLesson, TUTORIAL_LESSONS, type TutorialLesson } from './tutorial-lessons.ts';
 
@@ -80,9 +81,12 @@ interface Step {
 }
 
 const ME = 'A';
-const MY_ID = 'tut-mine';
+/** 第一关玩家手里的兵种。原来靠写死的单位 id（`tut-mine`）认人，
+ *  但第一关改成 `LevelDef` 之后 id 由建局器生成（`u0`…），所以改成按"我的兵种"取。 */
+const MY_TYPE = 'militia';
 
-const myUnit = (s: GameState) => s.units.find((u) => u.id === MY_ID) ?? null;
+const myUnit = (s: GameState) =>
+  s.units.find((u) => u.owner === ME && u.type === MY_TYPE) ?? s.units.find((u) => u.owner === ME) ?? null;
 const bait = (s: GameState) => s.units.find((u) => u.owner === 'B') ?? null;
 const foeCity = (s: GameState) => s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') ?? null;
 const ownCity = (s: GameState) => s.cities.find((c) => c.owner === ME) ?? null;
@@ -165,7 +169,10 @@ const BASICS_STEPS: Step[] = [
       const u = myUnit(c.state);
       return u ? [{ x: u.x, y: u.y }] : [];
     },
-    done: (c) => c.selectedId === MY_ID,
+    done: (c) => {
+      const u = myUnit(c.state);
+      return Boolean(u) && c.selectedId === u!.id;
+    },
   },
   {
     key: 'move',
@@ -257,7 +264,7 @@ const CROSSING_STEPS: Step[] = [
     key: 'done',
     title: '守住了渡口',
     body: ({ state }) => state.winner === ME
-      ? '你击退了两名敌兵，弓手也保住了。占住过河的路，远程兵就有空间出手。'
+      ? '你击退了两名敌兵，弓手也保住了。占住过河的路，远程兵就有空间出手。' + checkpointNote(state)
       : '弓手阵亡了。重试时先守住桥口，再找弓手够得到敌人的位置。',
   },
 ];
@@ -268,12 +275,12 @@ const SUPPLY_STEPS: Step[] = [
     title: '守住补给',
     body: ({ state }) => {
       if (state.turn === 1) return hintVisible
-        ? '让农民走到亮着的平原，每回合多收 7 金。新回合开始时到账。'
-        : '敌兵正在接近。先看看顶栏的金币和每回合收入，再决定怎么守住城。';
-      if (hintVisible) return (ownCity(state)?.era ?? 1) > 1
-        ? '民兵可以撤进城内。铁器时代可以招募长枪兵，让它来接战。'
-        : '先补兵可立刻添一份战力。也可以攒够 220 金升级，下一回合再补铁器兵。';
-      return `回合收入已到账。按当前站位，下回合预计 +${incomeOf(state, ME)} 金。用这笔钱守城，击退两名敌兵。`;
+        ? '让农民站到亮着的平原上——站对了收入会多一截，新回合开始时到账。'
+        : '三个敌人正在压过来，其中一个跑得比你的弓手快。先把阵型摆好：谁顶、谁射。';
+      if (hintVisible) return '长枪兵是唯一敢站着挨打的兵：把它放在敌人必经的位置，两个弓手分列两侧。'
+        + '弓手被贴上就往后撤一格再射——射程 3 的兵退一步还够得着，敌人却要多走一步。';
+      return `回合收入已到账（下回合预计 +${incomeOf(state, ME)} 金）。用这笔钱补人还是升级，自己定；`
+        + '但阵型别散——弓手站一起会被一次包掉。';
     },
     mark: ({ state }) => hintVisible && state.turn === 1 ? [SUPPLY_FIELD] : [],
     done: ({ state }) => state.winner !== null,
@@ -282,12 +289,96 @@ const SUPPLY_STEPS: Step[] = [
     key: 'done',
     title: '守住了补给',
     body: ({ state }) => state.winner === ME
-      ? '你守住了城。把敌军到达的时间和金币到账的时间放在一起算，就知道该先补兵还是先攒钱。'
-      : '城墙被打空了。重试时可以先补兵，或先把农民移到平原，再积攒升级的钱。',
+      ? '你守住了城。近战顶住、弓手在射程边上交替开火——这一关要练的就是这个。' + checkpointNote(state)
+      : '城被打空了。重试时把长枪兵横在敌人来路上，两个弓手不要站成一排。',
   },
 ];
 
-const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: SUPPLY_STEPS };
+/**
+ * 第四关：别硬拼。
+ *
+ * 这一关不再分步——它就是个"看一眼、想一下、自己试"的小局面。
+ * 判定只有一条：骑士倒下。其余交给结算页的 checkpoint 说。
+ */
+const COUNTER_STEPS: Step[] = [
+  {
+    key: 'counter',
+    title: '别硬拼',
+    body: () => hintVisible
+      ? '骑士每挨一下都会还手一半伤害：民兵打它 9 点，自己吃 7 点，四轮之后先倒下的是民兵。'
+        + '弩兵站在射程 3 外面打，它够不着。'
+      : `对面那个骑士正朝你压过来（它在 ${COUNTER_GUARD.x}, ${COUNTER_GUARD.y}）。`
+        + '先别急着让民兵上——先想清楚这一下打下去，谁亏。',
+    mark: () => hintVisible ? [COUNTER_GUARD] : [],
+    done: ({ state }) => state.winner !== null,
+  },
+  {
+    key: 'done',
+    title: '打退了骑士',
+    body: ({ state }) => state.winner === ME
+      ? '骑士倒下了。你刚才做的事，就是"交换比"：让够不着你的兵去输出。' + checkpointNote(state)
+      : '你的兵全倒下了。硬拼换不过它：民兵打它 9 点、自己吃 7 点，四轮之后先倒的是民兵。',
+  },
+];
+
+/** 每一关"学会了没有"的判据。空数组＝这一关只看胜负 */
+interface LessonCheck {
+  key: string;
+  met: (state: GameState) => boolean;
+  /** 没做到时，结算页上说的那句话。要具体到"你哪一步没做" */
+  miss: string;
+}
+
+const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
+  1: [],
+  2: [
+    {
+      key: 'archer-from-hill',
+      met: () => actionLog.some((a) => a.kind === 'ATTACK' && a.actorType === 'archer' && a.actorOnHill),
+      miss: '你的弓手一次都没从丘陵上开火——"站高一点射得更远"就是这一关的全部。',
+    },
+  ],
+  3: [
+    {
+      key: 'line-holder-alive',
+      met: (s) => s.units.some((u) => u.owner === ME && u.type === 'spearman'),
+      miss: '长枪兵没活下来。它是替弓手挡刀的那块石头，倒了弓手就直接暴露。',
+    },
+    {
+      key: 'both-archers-fired',
+      met: () => new Set(
+        actionLog.filter((a) => a.kind === 'ATTACK' && a.actorType === 'archer').map((a) => a.actorId),
+      ).size >= 2,
+      miss: '两个弓手没有都开过火。拉扯的意思是交替后撤、交替输出，不是让一个从头射到尾。',
+    },
+  ],
+  4: [
+    {
+      key: 'melee-never-into-knight',
+      met: () => !actionLog.some((a) => a.kind === 'ATTACK' && a.targetType === 'knight' && a.actorType !== 'crossbow'),
+      miss: '你让近战单位去打骑士了：它每挨一下都还手一半伤害，那一刀是亏的。',
+    },
+    {
+      key: 'crossbow-unharmed',
+      met: (s) => {
+        const bow = s.units.find((u) => u.owner === ME && u.type === 'crossbow');
+        if (!bow) return false;
+        return bow.hp >= (s.unitTypes['crossbow']?.maxHp ?? Number.POSITIVE_INFINITY);
+      },
+      miss: '弩兵挨打了。它该站在骑士够不着的地方——射程 3 打射程 1，这一关的全部差距就在这里。',
+    },
+  ],
+};
+
+/** 赢了但没做到时，追加在结算文案后面的那段话 */
+function checkpointNote(state: GameState): string {
+  if (state.winner !== ME) return '';
+  const missed = (LESSON_CHECKS[lesson] ?? []).filter((c) => !c.met(state));
+  if (!missed.length) return '';
+  return '\n\n不过这一局有个地方没练到：\n· ' + missed.map((c) => c.miss).join('\n· ');
+}
+
+const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: SUPPLY_STEPS, 4: COUNTER_STEPS };
 let steps = BASICS_STEPS;
 let lesson: TutorialLesson = 1;
 let hintVisible = false;
@@ -310,6 +401,47 @@ let hostDoc: Document | null = null;
 let marked: HTMLElement[] = [];
 let enemyTimer: ReturnType<typeof setTimeout> | undefined;
 
+/**
+ * 玩家做过的动作，只留判定要用的几个事实。
+ *
+ * 为什么需要它：checkpoint 要回答的是"他**是不是这样做**才赢的"——比如第二关
+ * "弓手有没有从丘陵上开过火"。光看终局状态看不出来：弓手活着、敌人死了，
+ * 但他完全可能全程站在平地射完。所以要记动作，不是记结果。
+ */
+export interface TutorialActionNote {
+  kind: Action['type'];
+  actorId: string;
+  actorType: string;
+  /** 出手那一刻这个兵站在丘陵上（射程加成只在这里生效） */
+  actorOnHill: boolean;
+  targetType?: string;
+}
+let actionLog: TutorialActionNote[] = [];
+
+/** main 在应用每个动作**之前**调一次（要用应用前的局面判断地形） */
+export function tutorialNote(action: Action, before: GameState): void {
+  if (!active) return;
+  const actorId = 'unitId' in action ? (action.unitId as string | undefined) : undefined;
+  if (!actorId) return;
+  const actor = before.units.find((u) => u.id === actorId);
+  if (!actor) return;
+  const targetId = 'targetId' in action ? (action.targetId as string | undefined) : undefined;
+  const target = targetId ? before.units.find((u) => u.id === targetId) : undefined;
+  const tile = before.tiles[actor.y * earthW(before) + actor.x];
+  actionLog.push({
+    kind: action.type,
+    actorId,
+    actorType: actor.type,
+    actorOnHill: tile?.terrain === 'hill',
+    targetType: target?.type,
+  });
+}
+
+/** 只给用例用：看这一次教学里玩家做过哪些动作 */
+export function tutorialActionLog(): readonly TutorialActionNote[] {
+  return actionLog;
+}
+
 export function tutorialOn(): boolean {
   return active;
 }
@@ -327,6 +459,7 @@ export function tutorialStart(h: TutorialHooks, host?: HTMLElement, id: Tutorial
   active = true;
   stepIndex = 0;
   hintVisible = false;
+  actionLog = [];
 }
 
 export function tutorialSnapshot(state: GameState, tile: { x: number; y: number } | null = null): void {
@@ -386,6 +519,20 @@ export function tutorialExit(): void {
   card = null;
 }
 
+/** 每一关的敌方行动：没有登记的就是"对面只会按结束回合"（第一关） */
+const ENEMY_ACTIONS: Partial<Record<TutorialLesson, (s: GameState) => Action>> = {
+  2: nextCrossingEnemyAction,
+  3: nextSupplyEnemyAction,
+  4: nextCounterEnemyAction,
+};
+
+/** 输了的时候卡片标题：说清楚"没守住的是什么"，不要只说"失败" */
+const FAIL_TITLES: Partial<Record<TutorialLesson, string>> = {
+  2: '弓手阵亡',
+  3: '补给城失守',
+  4: '全军覆没',
+};
+
 /**
  * 每次渲染后调一次。返回 true 表示"教程替玩家做了一个动作"，
  * 调用方（main）据此决定要不要再排一次渲染。
@@ -399,7 +546,7 @@ export function tutorialTick(
 
   // 第一关让对面直接过回合。实战关逐步走子，让玩家看清敌兵从哪来。
   if (state.current !== ME && !state.winner) {
-    const nextAction = lesson === 2 ? nextCrossingEnemyAction : lesson === 3 ? nextSupplyEnemyAction : null;
+    const nextAction = ENEMY_ACTIONS[lesson] ?? null;
     if (enemyTimer === undefined) {
       enemyTimer = setTimeout(() => {
         enemyTimer = undefined;
@@ -502,7 +649,7 @@ function paint(
   card.querySelector('.tut-step')!.textContent = lesson === 1
     ? `第 ${stepIndex + 1} / ${steps.length} 步` : `新手教程 · 第 ${lesson} 关`;
   card.querySelector('.tut-title')!.textContent = failed && lesson !== 1
-    ? (lesson === 2 ? '弓手阵亡' : '补给城失守') : step.title;
+    ? FAIL_TITLES[lesson] ?? '失败了' : step.title;
   card.querySelector('.tut-body')!.textContent = override ?? step.body({ state, selectedId, tile });
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;
   const done = card.querySelector<HTMLButtonElement>('[data-tut="done"]')!;
