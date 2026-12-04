@@ -282,6 +282,23 @@ export interface StatusDef {
    */
   blocksDebuffs?: boolean;
 
+  /**
+   * 身上有这条状态时，单位**处于隐匿**（不会被敌方看见）。
+   *
+   * 2026-12-04 删 `heroBuff`（T1）时新接。刺客的「隐匿」技能就是它：
+   * 主动藏起来，藏到自己的下个回合开始。
+   *
+   * ── 为什么它比原来的 `heroBuff.hidden` 好 ──────────────────────
+   *
+   * · 面板能显示「隐匿 1 回合」——原来玩家只能看到一个小角标，
+   *   而那个角标只看"有没有这类能力"，不说"是技能藏的还是地形藏的"；
+   * · 和其他隐匿来源统一：能力的 `hidden` 钩子 + 状态，就这两种；
+   * · 将来想让"净化"清掉隐匿，改 `polarity` 就行，不用改判断。
+   *
+   * ⚠️ 它只表示"藏着"，不表示"对所有敌人都藏着"。
+   *    贴脸就能看见的规则由 `isHiddenFrom` 照常处理。
+   */
+  grantsHidden?: boolean;
 
   /** 修正视野 */
   modifyVision?: (s: GameState, u: Unit, val: number, vision: number) => number;
@@ -459,4 +476,45 @@ export function blocksDebuffsOf(u: Unit): boolean {
     if (STATUS_REGISTRY[key]?.blocksDebuffs) return true;
   }
   return false;
+}
+
+/**
+ * 这个单位身上有没有状态在让它**隐匿**（刺客主动藏起来）。
+ *
+ * 和能力的 `hidesInFog` 钩子是两条来源：能力是兵种自带的（潜行、潜航），
+ * 状态是临时的（技能给的）。`isHiddenFrom` 两条都要问。
+ */
+export function statusGrantsHidden(u: Unit): boolean {
+  if (!u.status) return false;
+  for (const [key, val] of Object.entries(u.status)) {
+    if (typeof val !== 'number' || val <= 0) continue;
+    if (STATUS_REGISTRY[key]?.grantsHidden) return true;
+  }
+  return false;
+}
+
+/**
+ * 摘掉所有"在给隐匿"的状态（出手、挨打时用）。
+ *
+ * 为什么整条摘掉而不是把回合数减 1：隐匿是"藏没藏住"的二元状态，
+ * 一旦现形就该立刻消失，不该再挂 1 回合（那样面板会写"隐匿 1 回合"
+ * 而玩家明明已经露了）。
+ *
+ * 返回摘了几条（战报用）。
+ */
+export function clearStatusesGrantingHidden(u: Unit): number {
+  if (!u.status) return 0;
+  let cleared = 0;
+  for (const key of Object.keys(u.status)) {
+    if (!STATUS_REGISTRY[key]?.grantsHidden) continue;
+    if (((u.status[key] ?? 0) as number) <= 0) continue;
+    delete u.status[key];
+    if (u.statusData) {
+      const rest = { ...u.statusData };
+      delete rest[key];
+      u.statusData = rest;
+    }
+    cleared += 1;
+  }
+  return cleared;
 }

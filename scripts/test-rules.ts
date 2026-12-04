@@ -1830,14 +1830,15 @@ test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
   delete gun.buildDone;
   s.unitTypes.tower = { ...s.unitTypes.tower, ammo: 1, magicAtk: 20 };
   gun.ammoLeft = 1;
-  gun.heroBuff = { hidden: true };
+  // 2026-12-04 删 heroBuff：隐匿改成状态 `hero-vanish`
+  gun.status = { ...(gun.status ?? {}), 'hero-vanish': 1 };
   startDamageLedger();
   const fired = applyAction(s, order);
   const ledger = drainDamageLedger();
   assert.ok(fired.ok, fired.ok ? '' : fired.reason);
   const after = fired.state.units.find((u) => u.id === gun.id);
   assert.equal(after.ammoLeft, 0);
-  assert.equal(after.heroBuff?.hidden, undefined);
+  assert.equal(after.status?.['hero-vanish'], undefined, '开火现形，隐匿状态被摘掉');
   const lost = city.hp - cityById(fired.state, city.id).hp;
   assert.ok(lost > 0);
   assert.ok(fired.state.log.some((l) => l.player === 'B' && l.text.includes('城墙损失')));
@@ -4681,7 +4682,7 @@ test('投斧：默认只能近身，开了技能才够得着三格', () => {
    *
    * 2026-12-04 第 7 步：投斧的射程/倍率从 `heroBuff` 搬进了状态
    * `hero-throw-axe`，所以这里要清 `status` 而不是 `heroBuff`。
-   * （`heroBuff.freeShot` 还在，但它不影响伤害。）
+   * （`freeShotNextAttack` 还在，但它不影响伤害。）
    */
   delete k2.status?.['hero-throw-axe'];
   delete k2.statusData?.['hero-throw-axe'];
@@ -4791,7 +4792,7 @@ test('投斧：这一下不占本回合的攻击，扔完还能再劈一刀', ()
   const k = shot.state.units.find((u) => u.id === king.id)!;
   assert.equal(k.acted, false, '投斧不算本回合的攻击');
   assert.equal(k.moved, false, '也不占移动');
-  assert.equal(k.heroBuff, undefined, '斧子扔出去了，加成收回');
+  assert.equal(k.freeShotNextAttack, undefined, '斧子扔出去了，免次数的那一下用掉了');
   assert.equal(effectiveRange(shot.state, k), 1, '射程回到近战');
 
   // 同一回合还能再打一次贴身目标，这一下才算数
@@ -12451,6 +12452,15 @@ test('隐匿：藏好之后看不见，贴身能发现，出手即现形', () =>
   const hidden = r.state.units.find((u) => u.id === ass.id)!;
   assert.equal(isHiddenFrom(r.state, hidden, 'B'), true, '藏好之后看不见');
 
+  /*
+   * 2026-12-04 删 `heroBuff` 时补的一条：**回合数必须正好是 1**。
+   *
+   * 状态在自己的回合开始减 1，写 1 等于"藏过对面这一整轮"。
+   * 差一回合是这套系统里最容易出错的地方（麻痹第一版就踩过），
+   * 所以这里把"现在挂的是 1"钉住——改了常量这条就会红。
+   */
+  assert.equal(hidden.status?.['hero-vanish'], 1, '隐匿挂 1 回合（藏到自己的下个回合开始）');
+
   // 贴身就能发现：隐匿不是无敌
   const enemy = r.state.units.find((u) => u.id === foe.id)!;
   enemy.x = 6;
@@ -12460,7 +12470,7 @@ test('隐匿：藏好之后看不见，贴身能发现，出手即现形', () =>
   const atk = applyAction(r.state, { type: 'ATTACK', unitId: hidden.id, targetId: enemy.id });
   assert.ok(atk.ok, atk.ok ? '' : atk.reason);
   const shown = atk.state.units.find((u) => u.id === ass.id)!;
-  assert.notEqual(shown.heroBuff?.hidden, true, '动手之后隐匿失效');
+  assert.notEqual(shown.status?.['hero-vanish'], 1, '动手之后隐匿失效');
 });
 
 test('裂殖：牢大裂成四只大史莱姆，生命按当前值分摊', () => {
@@ -17872,7 +17882,7 @@ test('反潜：扫雷舰两格内就能看见潜艇，普通船两格看不见�
   // 反潜只探潜艇：同一距离上藏起来的刺客不该被声纳照出来
   const sneak = build('nv_minesweeper');
   const assassin = place(sneak.s, 'B', 'militia', 7, 6);
-  assassin.heroBuff = { hidden: true };
+  assassin.status = { ...(assassin.status ?? {}), 'hero-vanish': 1 };
   assert.equal(
     playerView(sneak.s, 'A', false).state.units.some((u) => u.id === assassin.id),
     false,
@@ -19903,7 +19913,7 @@ test('战报：挨打的一方也能看到自己为什么掉血', () => {
    * 这里测的是战报匿名，不是射程，所以把它挪到视野够得着的距离。
    */
   const assassin = place(s2, 'A', 'artillery', 4, 2);
-  assassin.heroBuff = { hidden: true };
+  assassin.status = { ...(assassin.status ?? {}), 'hero-vanish': 1 };
   const prey = place(s2, 'B', 'militia', 7, 2);
   s2.current = 'A';
   const r2 = applyAction(s2, { type: 'ATTACK', unitId: assassin.id, targetId: prey.id });

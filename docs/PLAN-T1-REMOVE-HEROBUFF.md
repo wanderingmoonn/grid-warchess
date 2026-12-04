@@ -201,8 +201,9 @@ u.custom = { ...u.custom, freeShot: true };
 
 ---
 
-## 八、要用户拍板的两个问题
+## 八、用户拍板（2026-12-04）
 
-1. **`freeShot` 走 A / B / C 哪个？**（我推荐 C）
-2. **隐匿算增益（`buff`）还是中立（`neutral`）？**（我推荐 `buff`，
-   但那样净化不会清它——如果希望"净化也能扒掉隐匿"，得说一声）
+1. **`freeShot` 走选项 C** —— 改名 `Unit.freeShotNextAttack`。
+2. **隐匿算增益（`polarity: 'buff'`）** —— 净化/降临不会清它（符合第 10 步语义）。
+
+开工。

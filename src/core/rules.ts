@@ -1879,7 +1879,15 @@ export function applyElementMul(
   return out;
 }
 
-import { STATUS_REGISTRY, addStatusLayer, registerStatus, consumedByFreeShot, blocksDebuffsOf } from './statuses.ts';
+import {
+  STATUS_REGISTRY,
+  addStatusLayer,
+  registerStatus,
+  consumedByFreeShot,
+  blocksDebuffsOf,
+  statusGrantsHidden,
+  clearStatusesGrantingHidden,
+} from './statuses.ts';
 import type { StatusDef } from './statuses.ts';
 
 /*
@@ -3150,9 +3158,13 @@ export function blockedFor(
 export function isHiddenFrom(s: GameState, unit: Unit, viewer: PlayerId): boolean {
   if (!s.fog) return false;
   if (unit.owner === viewer) return false;
-  // 技能带来的隐匿（刺客大师）：不挑地形、也不看"动没动过"——
-  // 它是主动藏起来的，藏到自己的下个回合开始（见 turnStartSkills 清 heroBuff）。
-  const skillHidden = unit.heroBuff?.hidden === true;
+  /*
+   * 技能带来的隐匿（刺客大师）：不挑地形、也不看"动没动过"——
+   * 它是主动藏起来的，藏到自己的下个回合开始。
+   *
+   * 2026-12-04 删 `heroBuff`：改成问"身上有没有状态在给隐匿"。
+   */
+  const skillHidden = statusGrantsHidden(unit);
   // 能力带来的隐匿：各自说自己的成立条件（潜行要看地形，隐匿要看这回合动没动）。
   // 一条兵种挂了几条隐匿就都问一遍，任一成立就算藏住了。
   let byAbility = false;
@@ -3181,7 +3193,7 @@ export function isHiddenFrom(s: GameState, unit: Unit, viewer: PlayerId): boolea
  * 见 `isHiddenFrom`。界面要显示角标，两件事都得问，所以分开两个函数。
  */
 export function hidesInFog(s: GameState, unit: Unit): boolean {
-  if (unit.heroBuff?.hidden === true) return true;
+  if (statusGrantsHidden(unit)) return true;
   return hooksOfUnit(s, unit).some((h) => !!h.hidden);
 }
 
@@ -6175,10 +6187,8 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
   if (typeof def.ammo === 'number') {
     attacker.ammoLeft = Math.max(0, (attacker.ammoLeft ?? def.ammo) - 1);
   }
-  if (attacker.heroBuff?.freeShot) {
-    const rest = { ...attacker.heroBuff };
-    delete rest.freeShot;
-    attacker.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
+  if (attacker.freeShotNextAttack) {
+    attacker.freeShotNextAttack = undefined;
     /*
      * 2026-12-04 第 7 步：射程/倍率已经搬进状态，这里改成把**那条状态**摘掉。
      *
@@ -6208,10 +6218,12 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
     markFiredTurn(attacker, s.turn);
     if (attacker.attacksLeft <= 0) attacker.acted = true;
   }
-  if (attacker.heroBuff?.hidden) {
-    const rest = { ...attacker.heroBuff };
-    delete rest.hidden;
-    attacker.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
+  /*
+   * 出手破隐。2026-12-04 删 `heroBuff`：改成摘掉那条隐匿状态。
+   * 核心仍然不认识"隐匿"——它只问"谁声明自己给了隐匿"。
+   */
+  if (statusGrantsHidden(attacker)) {
+    clearStatusesGrantingHidden(attacker);
     pushLog(s, attacker.owner, `${name} 动手，隐匿失效`);
   }
 }
@@ -6453,10 +6465,8 @@ function doAttack(
   finishStrike(s, attacker, wpn ?? undefined, wpnId);
 
   // 挨了实伤一样暴露：刀落在身上，隐身衣挡不住
-  if (dmg > 0 && defender.heroBuff?.hidden) {
-    const rest = { ...defender.heroBuff };
-    delete rest.hidden;
-    defender.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
+  if (dmg > 0 && statusGrantsHidden(defender)) {
+    clearStatusesGrantingHidden(defender);
   }
 
   if (defender.hp <= 0) {
@@ -8541,10 +8551,13 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
   // 0.5）新回合：清掉上回合的临时状态，技能冷却 −1，充能型技能攒一发
   for (const u of s.units) {
     if (u.owner !== p) continue;
-    delete u.heroBuff;
-    // 技能增益（圣旗）比 heroBuff 活得久：它要保护的是**对面**那一个回合。
-    // 写在 heroBuff 清理的同一处，是因为两者都是"到自己的回合开始就过期"，
-    // 分成两处写早晚会有一天只改了一处。
+    /*
+     * 2026-12-04：`heroBuff` 已删除，这里清掉它剩下的那个字段。
+     *
+     * `freeShotNextAttack` 是"下一次开火不占次数"的记账。到自己的回合开始
+     * 还没用掉，说明这一回合根本没开火——那就作废（不然会攒到下一回合）。
+     */
+    u.freeShotNextAttack = undefined;
 
     // 孵化（魔龙卵）：按**自己的回合**数，和充能技能一把尺子。
     // 换型保留血量比例：一颗被打掉半血的卵不该孵出一条满血的龙。

@@ -3268,18 +3268,18 @@ const HEROES: Expansion = {
 /** 投斧：这一回合把自己改成"射程 3、六成伤、附带一次免费射击" */
 registerSkillEffect('throw-axe', (c) => {
   /*
-   * 2026-12-04 第 7 步：射程/倍率搬进状态 `hero-throw-axe`。
+   * 射程/倍率进状态 `hero-throw-axe`（2026-12-04 第 7 步）。
    *
-   * **`freeShot` 留在 heroBuff**：它不是"我还剩几回合的加成"，而是
-   * "这一下不占攻击次数"的一次性标记。按用户 2026-12-04 的定，
-   * 这类标记留给 T1 单独清（见进度文档待办）。
+   * "这一下不占攻击次数"进 `freeShotNextAttack`（2026-12-04 删 heroBuff 时定的）。
+   * 它不是"还剩几回合的加成"，而是"下一次开火怎么记账"——
+   * 状态表表达不了这种东西，所以单独一个字段，名字直接写清是一次性的。
    */
   c.self.status = { ...(c.self.status ?? {}), [HERO_THROW_AXE]: 1 };
   c.self.statusData = {
     ...(c.self.statusData ?? {}),
     [HERO_THROW_AXE]: { range: 3, rangeMul: 0.6 },
   };
-  c.self.heroBuff = { ...c.self.heroBuff, freeShot: true };
+  c.self.freeShotNextAttack = true;
 });
 
 /** 再生：按技能强度回一段血；满血时拒掉（不然按钮白按） */
@@ -3433,12 +3433,13 @@ registerSkillEffect('descend', (c) => {
 
 /** 隐匿（刺客）：藏起来；已经藏好了就拒掉（不然按钮白按） */
 registerSkillEffect('vanish', (c) => {
-  if (c.self.heroBuff?.hidden === true) {
+  // 2026-12-04 删 heroBuff：改成挂状态 `hero-vanish`
+  if ((c.self.status?.[HERO_VANISH] ?? 0) > 0) {
     c.result.ok = false;
     c.result.reason = '已经藏好了';
     return;
   }
-  c.self.heroBuff = { ...c.self.heroBuff, hidden: true };
+  c.self.status = { ...(c.self.status ?? {}), [HERO_VANISH]: 1 };
 });
 
 /* ==========================================================================
@@ -3679,7 +3680,13 @@ function buffArmorPctGainLocal(armor: number, pct: number): number {
  * 玩家才知道自己这回合还带着什么。
  * ======================================================================== */
 
-function heroBuffDataOf(u: Unit, id: string): Record<string, number> | undefined {
+/**
+ * 读某个技能状态的附属数值（`statusData[状态id]`）。
+ *
+ * 2026-12-04 前叫 `heroBuffDataOf`——那时这些值还在 `Unit.heroBuff` 里。
+ * 搬走之后名字不改就会误导下一个人去 `heroBuff` 里找。
+ */
+function skillStateDataOf(u: Unit, id: string): Record<string, number> | undefined {
   return u.statusData?.[id] as Record<string, number> | undefined;
 }
 
@@ -3704,7 +3711,7 @@ registerStatus({
     const pct = Math.round((d.rangeMul ?? 1) * 100);
     return `射程 ${d.range}，隔 2 格以上只有 ${pct}% 伤害`;
   },
-  modifyRange: (_s, u, _v, range) => heroBuffDataOf(u, HERO_THROW_AXE)?.range ?? range,
+  modifyRange: (_s, u, _v, range) => skillStateDataOf(u, HERO_THROW_AXE)?.range ?? range,
   /*
    * 隔着一格以上只有六成伤害。
    *
@@ -3712,7 +3719,7 @@ registerStatus({
    * 核心只提供"能不能改伤害"这个钩子，不知道六成是什么意思。
    */
   modifyDamage: (_s, u, _v, damage, distance) => {
-    const mul = heroBuffDataOf(u, HERO_THROW_AXE)?.rangeMul;
+    const mul = skillStateDataOf(u, HERO_THROW_AXE)?.rangeMul;
     return mul !== undefined && distance >= 2 ? Math.round(damage * mul) : damage;
   },
   /*
@@ -3742,7 +3749,7 @@ registerStatus({
     if (d.burnLayers) parts.push(`攻击附带 ${d.burnLayers} 层灼烧`);
     return parts.join('、') || '移动力提高，攻击附带灼烧';
   },
-  modifyMove: (_s, u, _v, move) => move + (heroBuffDataOf(u, HERO_DIVE)?.moveBonus ?? 0),
+  modifyMove: (_s, u, _v, move) => move + (skillStateDataOf(u, HERO_DIVE)?.moveBonus ?? 0),
 });
 
 /** 属性循环：这一击附上一个属性 */
@@ -3766,6 +3773,31 @@ registerStatus({
   /* 没有数值钩子：属性名是字符串，由 `fantasy-hit.ts` 读 `statusData` 判断 */
 });
 
+/**
+ * 隐匿（刺客）：藏起来，藏到自己的下个回合开始。
+ *
+ * 2026-12-04 从 `Unit.heroBuff.hidden` 搬过来（删 heroBuff 的收官一步）。
+ * 用户定：**算增益**（`polarity: 'buff'`）——它是自己想要的，
+ * 所以净化/降临不会清它（净化只清负面，见第 10 步）。
+ *
+ * 回合数写 1 就够了：状态在自己的回合开始减 1，写 1 正好等于
+ * "藏过对面这一整轮"。差一回合是这套系统里最容易出错的地方
+ * （麻痹第一版踩过），所以有专门的用例钉住它。
+ */
+export const HERO_VANISH = 'hero-vanish';
+
+registerStatus({
+  id: HERO_VANISH,
+  name: '隐匿',
+  summary: '藏起来了，敌方看不见；出手或挨打会立刻现形',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 752,
+  grantsHidden: true,
+  detail: () => '敌方看不见；贴到相邻格、出手或挨打会立刻现形',
+});
+
 export const FANTASY: Expansion = {
   id: 'fantasy',
   /*
@@ -3780,7 +3812,7 @@ export const FANTASY: Expansion = {
    */
   statuses: claimStatuses('fantasy', [
     'poison', 'burn', 'curse', 'curse-deep', 'banner', 'ward-pill',
-    HERO_THROW_AXE, HERO_DIVE, HERO_ELEMENT,
+    HERO_THROW_AXE, HERO_DIVE, HERO_ELEMENT, HERO_VANISH,
   ]),
   // 王命能反复把精英骑兵晋升为皇家骑兵，配套牌比普通单卡多 45 分。
   draftSynergies: [{ units: ['elite-cavalry', 'royal-king'], score: 45 }],
