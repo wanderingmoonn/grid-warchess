@@ -1,5 +1,6 @@
 /** Tactical estimates use the same movement and damage rules as the game. */
 import { canStrike, computeDamage, distance, effectiveRange, effectiveRangeAgainst, reachableTiles, underConstruction, utype } from './rules.ts';
+import { magicAtkOfDef } from './magic-fields.ts';
 import { boardOf, EARTH } from './board.ts';
 import { idxOn, inBoundsOn, xyOn } from './query.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
@@ -70,7 +71,7 @@ export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
   for (const enemy of s.units) {
     if (enemy.owner === owner || underConstruction(enemy)) continue;
     const def = utype(s, enemy.type);
-    if ((def.atk + (def.magicAtk ?? 0)) <= 0) continue;
+    if (def.atk + magicAtkOfDef(def) <= 0) continue;
     shooters.push(enemy);
     const refreshed = { ...enemy, moved: false, acted: false };
     const positions = [idxOn(s, EARTH, enemy.x, enemy.y), ...reachableTiles(s, refreshed).keys()];

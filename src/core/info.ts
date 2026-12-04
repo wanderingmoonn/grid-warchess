@@ -18,6 +18,7 @@ import { resourceShort } from './resources.ts';
 import { ELEMENT_NAME } from './types.ts';
 import { TERRAIN_DEFS, type TerrainDef } from './terrain-defs.ts';
 import type { Element, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
+import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
 
 export interface TerrainInfo {
   name: string;
@@ -134,7 +135,8 @@ export function unitStatBits(def: UnitTypeDef): string[] {
   bits.push(`射 ${def.range}`, `视野 ${def.vision ?? 0}`);
   if (def.splash) bits.push(`溅射 ${def.splash}`);
   if (def.burst && def.burst > 1) bits.push(`连击 ${def.burst}`);
-  if (def.magicAtk) bits.push(`魔攻 ${def.magicAtk}`);
+  const mAtk0 = magicAtkOfDef(def);
+  if (mAtk0) bits.push(`魔攻 ${mAtk0}`);
   return bits;
 }
 
@@ -190,27 +192,36 @@ export function describeUnit(
       '飞行：能掠过水面（也能停在水上），森林和丘陵按 1 步算，和地面单位互不占格；地上打天上距离 +1。河防对它不成立。');
   }
   // ── 奇想兵种包的机制 ──────────────────────────────────────────────────
-  if (def.magicAtk) {
+  const mAtk = magicAtkOfDef(def);
+  const mRes = magicResOfDef(def);
+  const el = elementOfDef(def);
+  if (mAtk) {
     lines.push(
-      `魔法攻击 ${def.magicAtk}：这是**第二段伤害**，不吃护甲、不吃地形、也不吃破甲，只被目标的魔法抗性平减。打重甲特别划算。`,
+      `魔法攻击 ${mAtk}：这是**第二段伤害**，不吃护甲、不吃地形、也不吃破甲，只被目标的魔法抗性平减。打重甲特别划算。`,
     );
   }
-  if (def.magicRes) lines.push(`魔法抗性 ${def.magicRes}：直接减掉对方魔法段，对物理伤害无效。`);
-  if (def.element) {
+  if (mRes) lines.push(`魔法抗性 ${mRes}：直接减掉对方魔法段，对物理伤害无效。`);
+  if (el) {
     lines.push(
-      `攻击属性：${ELEMENT_NAME[def.element]}。属性本身不加伤害，但怕它的兵会多吃——看下面的弱点表。`,
+      `攻击属性：${ELEMENT_NAME[el]}。属性本身不加伤害，但怕它的兵会多吃——看下面的弱点表。`,
     );
   }
-  const weakEntries = Object.entries(def.weak ?? {}) as Array<[Element, number]>;
+  const weakEntries = Object.entries(weakOfDef(def)) as Array<[Element, number]>;
   if (weakEntries.length > 0) {
     lines.push(
       `弱点：${weakEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 ×${v}`).join('、')}`,
     );
   }
-  const resistEntries = Object.entries(def.resist ?? {}) as Array<[Element, number]>;
+  /*
+   * 抗性是**倍率**（0.7 = 打七折），不是"少挨几点"。
+   * 2026-12-05 修：原来这里印的是 `−${v}`，玩家看到"抗水 −0.7"，
+   * 读起来像"少挨 0.7 点"——和实际差了十万八千里。
+   * 改成 `×${v}`，和弱点那一行的写法对齐。
+   */
+  const resistEntries = Object.entries(resistOfDef(def)) as Array<[Element, number]>;
   if (resistEntries.length > 0) {
     lines.push(
-      `抗性：${resistEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 −${v}`).join('、')}`,
+      `抗性：${resistEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 ×${v}`).join('、')}`,
     );
   }
   if (def.ammo) lines.push(`弹药 ${def.ammo} 发：打完魔法段归零、射程掉到 1，只能贴身砍。`);

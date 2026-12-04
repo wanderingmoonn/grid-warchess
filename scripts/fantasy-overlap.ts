@@ -38,6 +38,7 @@ import {
   oldEfficiency,
   packMap,
 } from './lib/fantasy-observed.ts';
+import { magicAtkOfDef, magicResOfDef } from '../src/core/magic-fields.ts';
 
 const OUT = 'docs/FANTASY-OVERLAP.md';
 
@@ -311,8 +312,8 @@ for (const g of GROUPS) {
     const d = r.d;
     const unlock = d.unlockCost ? ` +解锁${d.unlockCost}` : '';
     push(
-      `| ${d.name} | ${r.pack} | ${d.era} | ${d.cost}${unlock} | ${d.atk}/${d.magicAtk ?? 0} | ${d.maxHp} | ` +
-        `${d.armor}/${d.magicRes ?? 0} | ${d.move}/${d.range}/${d.vision} | ${d.burst ?? 1} | ${abText(d)} | ` +
+      `| ${d.name} | ${r.pack} | ${d.era} | ${d.cost}${unlock} | ${d.atk}/${magicAtkOfDef(d)} | ${d.maxHp} | ` +
+        `${d.armor}/${magicResOfDef(d)} | ${d.move}/${d.range}/${d.vision} | ${d.burst ?? 1} | ${abText(d)} | ` +
         `${r.power.toFixed(0)} | ${r.eff.toFixed(2)} | ${r.oldEff.toFixed(2)} | ${r.b3}/${r.b6}（${per(r.built)}） | ` +
         `${r.built > 0 ? r.ratio.toFixed(2) : '—'} | ${verdict(r, groupMax)} |`,
     );

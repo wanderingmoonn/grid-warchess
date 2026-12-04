@@ -27,6 +27,7 @@
  */
 
 import { earthW, earthH } from './query.ts';
+import { magicAtkOfDef } from './magic-fields.ts';
 import type { Expansion } from './expansions.ts';
 import { DAMAGE_STAGE, HIT_STAGE, STRIKE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { AbilityApi } from './ability-hooks.ts';
@@ -924,7 +925,7 @@ function escortOf(c: UnitAiCtx, target: Unit): number {
 /** 威胁大小：能打出多少伤害（物攻 + 法攻），血越少越"好欺负"只是附加项 */
 function threatOf(c: UnitAiCtx, u: Unit): number {
   const d = c.state.unitTypes[u.type];
-  return (d?.atk ?? 0) + (d?.magicAtk ?? 0);
+  return (d?.atk ?? 0) + (d ? magicAtkOfDef(d) : 0);
 }
 
 /**
