@@ -135,6 +135,7 @@ import { PLAYER_ORDER } from '../types.ts';
 import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
 import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
 import { returnActions, setReturnStation, RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
+import { claimStatuses } from '../statuses.ts';
 import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, ORBITAL_GUARD, ORBITAL_GUARD_ID, ORBITAL_TROOPER, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
 import { nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
@@ -197,6 +198,8 @@ function withSkills(def: UnitTypeDef, skills: SkillDef[]): UnitTypeDef {
 
 export const SPACE_AGE: Expansion = {
   id: 'space-age',
+  /* 这个包的状态清单（2026-12-04 状态并表 第 2 步）：定义在 return-to-orbit.ts，这里只声明归属 */
+  statuses: claimStatuses('space-age', ['orbital-charge']),
   name: '太空时代',
   blurb: '月球、发射井、星图与空间站：把战争推到轨道上，再反哺地面。',
   summary:

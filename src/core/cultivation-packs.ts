@@ -10,6 +10,7 @@
  */
 
 import type { Expansion } from './expansions.ts';
+import { claimStatuses } from './statuses.ts';
 
 import { 
   SPIRIT_CULTIVATOR, 
@@ -65,6 +66,20 @@ import { CULTIVATION_AI_GOALS } from './cultivation/ai-goals.ts';
 
 export const CULTIVATION_PACK: Expansion = {
   id: 'cultivation',
+  /*
+   * 这个包的状态清单（2026-12-04 状态并表 第 2 步）。
+   *
+   * 修真包的状态散在 9 个文件里（`spell-statuses.ts` / `legacy-status.ts` /
+   * `transfer.ts` / `skills/*.ts`），都是加载时的副作用注册。
+   * 这里把 id 列全，`claimStatuses` 会核对"声明的必须真的注册过"——
+   * 哪天删了一个状态没删这行，启动就报错，而不是规则书里悄悄少一条。
+   */
+  statuses: claimStatuses('cultivation', [
+    'spell-stun', 'spell-root', 'spell-buff', 'chill', 'sunder',
+    'spell-silence', 'spell-void', 'spell-dai',
+    'spell-white', 'spell-equality', 'spell-seal',
+    'spell-dream', 'spell-beetle', 'spell-shield',
+  ]),
   name: '修真',
   blurb: '会修炼、能长境界的修士。',
   summary: '带来了会修炼成长的各种修士。',

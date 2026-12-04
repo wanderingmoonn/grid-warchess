@@ -47,7 +47,7 @@ import type { AbilityDef } from './abilities.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, marksAt } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
-import { registerStatus } from './statuses.ts';
+import { registerStatus, claimStatuses } from './statuses.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
 import type { GameState, Unit, UnitTypeDef } from './types.ts';
 
@@ -3501,34 +3501,6 @@ registerSkillAi('dragon-egg', (c) => {
  * 下面这五个对象现在只是**内容切片**，不再各自注册成扩展：
  * 法则包贡献能力表与那条开局战报，其余四个只贡献 units。
  */
-export const FANTASY: Expansion = {
-  id: 'fantasy',
-  // 王命能反复把精英骑兵晋升为皇家骑兵，配套牌比普通单卡多 45 分。
-  draftSynergies: [{ units: ['elite-cavalry', 'royal-king'], score: 45 }],
-  onSkillBuffHit: applyFantasySkillBuffHit,
-  scale: 'large',
-  name: '奇想',
-  blurb: '魔法、荒兽与英雄，一整套奇幻军备。',
-  // 圣剑勇者与邪龙王是第六代英雄（兵种级 requiresPack），要「信息化」才招得到
-  recommends: ['pack-contemporary'],
-  summary:
-    '一整套奇想军备：法则（魔法攻击/魔抗、属性克制、负面状态、空中层）+ 人类的骑士团 + ' +
-    '荒兽 + 秘法 + 十二个全场唯一的英雄。开这一个包就有全部 72 个兵种，不再分五个勾。' +
-    '英雄第一次招募要额外付解锁费，解锁后永久开放；圣剑勇者与邪龙王需要同时开「信息化」。',
-  // 只有法则包有钩子（开局写一条战报，让玩家确认法则生效）。
-  // 合并之后它就是整包的钩子——四组兵种本来就没有钩子。
-  hooks: CORE.hooks,
-  abilities: CORE.abilities,
-  // 留痕种类也必须一起并进来：哥布林陷阱（gb-mine）原来挂在荒兽包上。
-  // 漏了它不会报错，只会"陷阱师埋了雷、敌人踩上去什么也不发生"——
-  // 因为 mark-registry 是从各扩展的 marks 里合并的，没登记就等于这个 kind 不存在。
-  marks: BEASTS.marks,
-  units: [...(KNIGHTS.units ?? []), ...(BEASTS.units ?? []), ...(ARCANE.units ?? []), ...(HEROES.units ?? [])],
-};
-
-/** 英雄 id 列表，给"英雄包只装英雄"这条测试用 */
-export const FANTASY_HERO_IDS: readonly string[] = HERO_IDS;
-
 // ── 从核心搬来的两条 ────────────────────────────────
 //
 // 2026-12-04 从 `rules.ts` 的 `CORE_STATUS_DEFS` 搬过来。搬的理由：
@@ -3575,3 +3547,42 @@ registerStatus({
   debuffTier: 2,
   modifyArmor: (_s, _u, val, armor) => (val > 0 ? armor - 4 : armor),
 });
+
+export const FANTASY: Expansion = {
+  id: 'fantasy',
+  /*
+   * 这个包的状态清单（2026-12-04 状态并表 第 2 步）。
+   *
+   * 定义还在上面原处（各状态夹在自己那段说明旁边），这里只声明**归属**：
+   * 这四条属于奇想包。注册依然是"加载时发生"，`claimStatuses` 顺手补 `from`。
+   *
+   * 为什么要这么绕：状态定义散在文件各处、中间还夹着别的常量，
+   * 硬搬进一个数组会让 diff 巨大且看不出改了什么。
+   * 声明式的好处照样有——规则书、面板可以直接遍历这张清单按包分组。
+   */
+  statuses: claimStatuses('fantasy', ['poison', 'burn', 'curse', 'curse-deep']),
+  // 王命能反复把精英骑兵晋升为皇家骑兵，配套牌比普通单卡多 45 分。
+  draftSynergies: [{ units: ['elite-cavalry', 'royal-king'], score: 45 }],
+  onSkillBuffHit: applyFantasySkillBuffHit,
+  scale: 'large',
+  name: '奇想',
+  blurb: '魔法、荒兽与英雄，一整套奇幻军备。',
+  // 圣剑勇者与邪龙王是第六代英雄（兵种级 requiresPack），要「信息化」才招得到
+  recommends: ['pack-contemporary'],
+  summary:
+    '一整套奇想军备：法则（魔法攻击/魔抗、属性克制、负面状态、空中层）+ 人类的骑士团 + ' +
+    '荒兽 + 秘法 + 十二个全场唯一的英雄。开这一个包就有全部 72 个兵种，不再分五个勾。' +
+    '英雄第一次招募要额外付解锁费，解锁后永久开放；圣剑勇者与邪龙王需要同时开「信息化」。',
+  // 只有法则包有钩子（开局写一条战报，让玩家确认法则生效）。
+  // 合并之后它就是整包的钩子——四组兵种本来就没有钩子。
+  hooks: CORE.hooks,
+  abilities: CORE.abilities,
+  // 留痕种类也必须一起并进来：哥布林陷阱（gb-mine）原来挂在荒兽包上。
+  // 漏了它不会报错，只会"陷阱师埋了雷、敌人踩上去什么也不发生"——
+  // 因为 mark-registry 是从各扩展的 marks 里合并的，没登记就等于这个 kind 不存在。
+  marks: BEASTS.marks,
+  units: [...(KNIGHTS.units ?? []), ...(BEASTS.units ?? []), ...(ARCANE.units ?? []), ...(HEROES.units ?? [])],
+};
+
+/** 英雄 id 列表，给"英雄包只装英雄"这条测试用 */
+export const FANTASY_HERO_IDS: readonly string[] = HERO_IDS;

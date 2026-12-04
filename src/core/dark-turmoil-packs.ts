@@ -34,7 +34,7 @@ import type { AbilityDef } from './abilities.ts';
 import type { Action, BoardId, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
 import { boardIdOf } from './board.ts';
-import { registerStatus } from './statuses.ts';
+import { registerStatus, claimStatuses } from './statuses.ts';
 import { sameTeam } from './query.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
 
@@ -7922,6 +7922,8 @@ const TURMOIL_DIAGRAM = '<img class="call-tree" alt="黑暗动乱的召唤关系
 
 export const DARK_TURMOIL: Expansion = {
   id: 'dark-turmoil',
+  /* 这个包的状态清单（2026-12-04 状态并表 第 2 步）：定义在上面原处，这里只声明归属 */
+  statuses: claimStatuses('dark-turmoil', ['weakness', 'formless-gaze', 'imperial-gaze']),
   name: '黑暗动乱',
   // 规则书归册：进「修真」那本合册，不塞进"小型扩展合订本"
   // （它一个兵种表 + 一个暗影领域 + 吞噬/召唤/衰老，塞合订本里会被淹掉）

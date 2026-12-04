@@ -196,16 +196,66 @@ export interface StatusDef {
 export const STATUS_REGISTRY: Record<string, StatusDef> = {};
 
 /**
- * 注册一个状态。模加载时调用（和技能/能力同一套副作用约定）。
+ * 注册一个状态。
  *
  * 重复注册会当场抛错，而不是覆盖：两个包都想注册「中毒」时，
  * 静默覆盖会让先注册的那个包的行为凭空气消失，查起来比崩一次难得多。
+ *
+ * ⚠️ 2026-12-04 起新代码**不要直接调它**。状态应该作为 `Expansion.statuses`
+ * 声明出来，由 `registerStatuses()` 统一收进来——那样"这条状态属于谁"
+ * 是写在数据里的，而不是靠"谁先 import 谁"。
+ * 这个函数留着是因为 `registerStatuses` 内部要用它。
  */
 export function registerStatus(def: StatusDef): void {
   if (Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, def.id)) {
     throw new Error(`状态「${def.id}」已经注册过了`);
   }
   STATUS_REGISTRY[def.id] = def;
+}
+
+/**
+ * 批量注册一批状态，并**自动补上 `from`**（如果它自己没写）。
+ *
+ * `from` 是"这条状态属于哪个扩展包"，用途有两个：
+ *   1. 规则书 / 面板按来源分组；
+ *   2. 读旧存档时状态 id 查不到，靠它提示"这条是哪来的"。
+ *
+ * 为什么要在这里补而不是让每个包手写：手写迟早会漏一个，
+ * 而"漏了"的表现是规则书里那条状态没有归属，很难注意到。
+ * 【2026-12-04 状态并表 第 2 步】
+ */
+export function registerStatuses(defs: readonly StatusDef[], from: string): void {
+  for (const d of defs) {
+    registerStatus(d.from ? d : { ...d, from });
+  }
+}
+
+/**
+ * 把一批**已经注册好**的状态挂到某个包名下。
+ *
+ * 为什么需要这个：状态定义散在各文件里（有的还夹在别的常量中间），
+ * 把它们搬进一个数组会让 diff 巨大且容易出错。
+ * 所以做法是「定义还在原处、注册还在加载时发生」，
+ * 只是在包对象上**声明一次归属**：`statuses: claimStatuses('fantasy', [...ids])`。
+ *
+ * 它做两件事：给注册表里这些 id 补上 `from`（没写的话），
+ * 并返回这些定义本身——这样 `Expansion.statuses` 就是一份真实可查的清单，
+ * 规则书和面板可以直接遍历。
+ *
+ * 找不到某个 id 会当场抛错：说明那个包声称自己有这条状态，
+ * 实际却没注册（漏 import 了？），静默留着会让规则书里少一条。
+ */
+export function claimStatuses(from: string, ids: readonly string[]): StatusDef[] {
+  const out: StatusDef[] = [];
+  for (const id of ids) {
+    const def = STATUS_REGISTRY[id];
+    if (!def) {
+      throw new Error(`「${from}」声明了状态「${id}」，但它没有注册过`);
+    }
+    if (!def.from) def.from = from;
+    out.push(def);
+  }
+  return out;
 }
 
 export function addStatusLayer(status: NonNullable<Unit['status']>, id: string): number | undefined {
