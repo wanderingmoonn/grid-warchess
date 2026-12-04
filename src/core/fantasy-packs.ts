@@ -3528,3 +3528,50 @@ export const FANTASY: Expansion = {
 
 /** 英雄 id 列表，给"英雄包只装英雄"这条测试用 */
 export const FANTASY_HERO_IDS: readonly string[] = HERO_IDS;
+
+// ── 从核心搬来的两条 ────────────────────────────────
+//
+// 2026-12-04 从 `rules.ts` 的 `CORE_STATUS_DEFS` 搬过来。搬的理由：
+// **核心没有任何单位会施加它们**，实际上只有奇想包在用
+// （诅咒来自「属性精研」的暗属性命中，咒缚来自「咒缚」能力）。
+//
+// 注意：核心的 `rules.ts` 里 `curse` 的 `modifyArmor` 有一句"有咒缚时让位"，
+// 引用的是字符串 `'curse-deep'`。两条一起搬过来，这段逻辑不受影响。
+
+registerStatus({
+  id: 'curse',
+  name: '诅咒',
+  summary: '护甲 −2',
+  polarity: 'debuff',
+  tier: 1,
+  from: 'fantasy',
+  order: 500,
+  debuffTier: 1,
+  /*
+   * 只要 curse > 0 就扣 2 点护甲（不看剩余回合——它是"诅咒还在"的二值判断）。
+   *
+   * 身上同时有「咒缚」时这里让位：两个减甲状态叠着算会变成 −6，
+   * 而咒缚本来就是"更强的诅咒"，不是"再叠一层"。取强不取叠，
+   * 玩家也不会因为被同一套技能打两下就突然多掉 4 点甲。
+   */
+  modifyArmor: (_s, u, val, armor) =>
+    val > 0 && !(u.status?.['curse-deep'] ? u.status['curse-deep'] > 0 : false) ? armor - 2 : armor,
+});
+
+/*
+ * 咒缚：2026-11-02 从"护甲 −2"上调为"护甲 −4"，单独成一个状态。
+ *
+ * 为什么不直接把 curse 改成 −4：curse 还被暗属性命中用着，
+ * 改它等于给所有暗属性攻击白送一倍。这里只让「咒缚」这条能力变强。
+ */
+registerStatus({
+  id: 'curse-deep',
+  name: '咒缚',
+  summary: '护甲 −4',
+  polarity: 'debuff',
+  tier: 2,
+  from: 'fantasy',
+  order: 620,
+  debuffTier: 2,
+  modifyArmor: (_s, _u, val, armor) => (val > 0 ? armor - 4 : armor),
+});

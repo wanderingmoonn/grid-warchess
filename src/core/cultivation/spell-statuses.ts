@@ -212,3 +212,50 @@ export function timedStatusFor(
   if (spellBuffsOf(u).ignoresDebuff) return;
   put(u, key, turns + 1);
 }
+
+// ── 从核心搬来的两条 ────────────────────────────────
+//
+// 2026-12-04 从 `rules.ts` 的 `CORE_STATUS_DEFS` 搬过来。搬的理由：
+// **核心没有任何单位会施加它们**，实际上只有修真包的法宝在用。
+// 留在核心里等于"关掉修真之后，这两条状态还挂在那儿却没人贴得上"。
+//
+// 唯一还在核心用的是 `slow`（8 代装甲的电磁脉冲炮/缓速弹），它留在核心。
+
+/**
+ * 迟缓：移动力**减半**，不是定身。
+ *
+ * 和 slow 并存：一个是"按比例砍"，一个是"减一格"。两个都挂上时先减 1
+ * 再减半还是反过来，结果会差 1 点，所以顺序靠 `order` 钉死
+ * （slow 300 → chill 400）。
+ *
+ * 保底 1 是设计意图：1 移的单位被减速后仍能走一格，不然它就变成
+ * "站着不能动"，那和定身没区别，而这条 debuff 想表达的是"追不上"。
+ */
+registerStatus({
+  id: 'chill',
+  name: '迟缓',
+  summary: '移动力减半（至少留 1 格）',
+  polarity: 'debuff',
+  tier: 2,
+  from: 'cultivation',
+  order: 400,
+  modifyMove: (_s, _u, val, move) => (val > 0 ? Math.max(1, Math.floor(move * 0.5)) : move),
+});
+
+/**
+ * 熔甲：护甲**减半**。
+ *
+ * 取的是"当前护甲"（含光环、地形、已有加成），不是兵种白值——
+ * 玩家的直觉是"打上去甲少了一半"，而不是"基础甲少了一半"。
+ * 和「诅咒」（固定 −2）不同，那个对高甲单位几乎无效。
+ */
+registerStatus({
+  id: 'sunder',
+  name: '熔甲',
+  summary: '护甲减半',
+  polarity: 'debuff',
+  tier: 2,
+  from: 'cultivation',
+  order: 600,
+  modifyArmor: (_s, _u, val, armor) => (val > 0 ? Math.floor(armor / 2) : armor),
+});
