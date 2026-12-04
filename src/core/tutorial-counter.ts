@@ -39,7 +39,7 @@ const counter: LevelDef = {
   id: 'level:tutorial-counter',
   version: 1,
   name: '别硬拼',
-  brief: '骠骑兵会还手。用弩兵在射程外拆它，近战只负责挡路。',
+  brief: '骠骑兵会还手。两个远程兵交替退、交替打，近战只负责挡路。',
   map: {
     id: 'levelmap:tutorial-counter',
     name: '别硬拼',
