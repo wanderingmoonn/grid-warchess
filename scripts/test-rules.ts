@@ -4007,6 +4007,48 @@ test('飞行：能和地面单位站在同一格，也能从同一格互相打',
   assert.ok(canStrike(s, ground, lifted), '脚下的人也能还手');
 });
 
+test('扩展钩子 extraTrueDamage：在伤害最后加一段，且每下只调一次', () => {
+  /*
+   * 2026-12-04 新增这个钩子，为的是让「某个兵天生带的额外伤害」不必做成能力
+   * （做成能力会让规则书印两遍、自定义兵种多看到一个能力）。
+   *
+   * 这条用例钉住三件事：
+   *   ① 它真的被调用（不是个死钩子）
+   *   ② 每一下伤害**只调一次**（调两次就是翻倍）
+   *   ③ 它加的段在**反击折减之前**（所以照旧吃折减——这是刻意的）
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+  const a = place2(s, 'A', 'militia', 10, 10);
+  const b = place2(s, 'B', 'militia', 12, 10);
+
+  const base = computeDamage(s, a, b);
+
+  const target = activeExpansions(s)[0] as unknown as {
+    hooks: { extraTrueDamage?: (c: { damage: number }) => number };
+  };
+  const saved = target.hooks.extraTrueDamage;
+  let calls = 0;
+  target.hooks.extraTrueDamage = (c) => {
+    calls += 1;
+    return c.damage + 7;
+  };
+
+  const hit = computeDamage(s, a, b);
+  // 反击：+7 之后还要乘 0.5，所以是 round((base + 7) * 0.5)，不是 base + 7
+  const counter = computeDamage(s, a, b, true);
+
+  if (saved === undefined) delete target.hooks.extraTrueDamage;
+  else target.hooks.extraTrueDamage = saved;
+
+  assert.equal(calls, 2, '两下伤害应当调两次（每下正好一次，不能翻倍）');
+  assert.equal(hit, base + 7, '普通一击应当正好多 7');
+  /*
+   * 折减在钩子之后：这是刻意的。搬走魔法段时它照旧吃反击折减，
+   * 数字才和搬之前对得上。
+   */
+  assert.equal(counter, Math.max(0, Math.round((base + 7) * CONFIG.counterAttackRatio)), '钩子加的段要吃反击折减');
+});
+
 test('魔法攻击不吃护甲，只被魔法抗性挡', () => {
   const s = fresh({ expansionIds: FANTASY });
   s.tiles[idx(s, 5, 5)].terrain = 'plain';

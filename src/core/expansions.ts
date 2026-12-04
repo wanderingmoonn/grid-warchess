@@ -135,6 +135,45 @@ export interface SiegeDamageCtx {
   damage: number;
 }
 
+/**
+ * 「最后再追加一段伤害」的上下文。
+ *
+ * ── 为什么需要这个钩子（2026-12-04）──────────────────────────────
+ *
+ * 伤害管线最后有一个「真实伤害」阶段，但那个阶段**只认能力钩子**
+ * （`AbilityDef.hooks.damage`）。于是像修真真元、黑暗动乱暗蚀这种
+ * 「某个兵天生带的、非技能性质的」额外伤害，只能被迫做成一条能力——
+ * 结果是**规则书里数值印一列、能力又印一条，自定义兵种时还多看到一个能力**。
+ *
+ * 这个钩子给它们一条不走能力的路：扩展直接判断「这一下要不要加」，
+ * 兵种的 `abilities` 里干干净净。
+ *
+ * ── 位置 ────────────────────────────────────────────────────
+ *
+ * 在 `DAMAGE_STAGE.trueDamage` 那批能力钩子**之后**、反击/过桥折减**之前**。
+ * 也就是说：**它加的那一段会吃反击折减和过桥折减**，和原来的魔法段一样。
+ *
+ * ── 和 `modifyDamage` 的区别 ────────────────────────────────
+ *
+ * `modifyDamage` 跑在**减护甲之前**（拿到的数是没扣甲的），
+ * 想表达「目标实际掉血 ×0.7」还得自己算护甲——2026-11-13 那次就是卡在这。
+ * 这个钩子跑在最后，拿到的是**已经扣完甲、加完各种加成**的整段伤害。
+ */
+export interface TrueDamageAddCtx {
+  state: GameState;
+  /** 出手方 */
+  attacker: Unit;
+  /** 挨打方（攻城时是城市的壳，见 `cityHookView`） */
+  defender: Unit;
+  /** 当前的整段伤害（已经扣完护甲） */
+  damage: number;
+  isCounter: boolean;
+  /** 两者之间的攻击距离（含空中 +1） */
+  distance: number;
+  /** 这一下是溅射余波还是主命中 */
+  splash: boolean;
+}
+
 export interface MoveCtx {
   state: GameState;
   unit: Unit;
@@ -399,6 +438,18 @@ export interface ExpansionHooks {
   modifyDamage?: (c: DamageCtx) => number;
   /** 纯函数：修正攻城伤害（野战那套钩子不参与攻城） */
   modifySiegeDamage?: (c: SiegeDamageCtx) => number;
+
+  /**
+   * 纯函数：**在伤害最后再追加一段**（返回新的整段伤害）。
+   *
+   * 给「某个兵天生带的额外伤害」用，**不用做成能力**——见 `TrueDamageAddCtx`
+   * 的注释，那里写了为什么需要它、跑在哪一步。
+   *
+   * 调用方保证：**只有野战会调**（攻城那条路不算额外伤害）。
+   * 第一个判断通常是「这个兵有没有这个属性，没有就原样返回」，
+   * 所以大部分兵只花一次函数调用。
+   */
+  extraTrueDamage?: (c: TrueDamageAddCtx) => number;
   /** 纯函数：修正护甲（会在破甲之前生效） */
   modifyArmor?: (c: ArmorCtx) => number;
 

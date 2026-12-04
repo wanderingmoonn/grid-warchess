@@ -3908,6 +3908,35 @@ export function computeDamage(
   // 真实伤害阶段
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.trueDamage });
 
+  /*
+   * 扩展追加（2026-12-04 新增，`ExpansionHooks.extraTrueDamage`）。
+   *
+   * 给"某个兵天生带的额外伤害"用（奇想的魔法段、以后真元也可以搬过来）。
+   * 走这里而不是能力，是为了让**兵种的 `abilities` 里不多一条东西**——
+   * 否则规则书会"数值印一列、能力又印一条"，自定义兵种时还多看到一个能力。
+   *
+   * 位置：真实伤害能力钩子之后、反击/过桥折减之前。
+   * 所以它加的这段**照旧吃那两个折减**，和原来的魔法段一样——这是刻意的：
+   * 搬到哪都不该偷偷变强。
+   *
+   * 攻城（`city` 有值）不调：那条路本来就不算魔法段。
+   */
+  if (!city) {
+    for (const e of activeExpansions(s)) {
+      if (e.hooks.extraTrueDamage) {
+        ctx.damage = e.hooks.extraTrueDamage({
+          state: s,
+          attacker,
+          defender,
+          damage: ctx.damage,
+          isCounter,
+          distance: ctx.distance,
+          splash,
+        });
+      }
+    }
+  }
+
   if (!city && isCounter) {
     ctx.damage = Math.max(0, Math.round(ctx.damage * CONFIG.counterAttackRatio));
   }
