@@ -21,7 +21,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { placeField } from './field.ts';
 import {
   defineSpellSkill,
@@ -161,80 +161,83 @@ export interface TintMark {
 }
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('convert', (c) => {
-  const p = spellCustom<ConvertParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const range = Number(p.spellRange);
-  const radius = Number(p.spellRadius ?? 0);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'convert',
+  run: (c) => {
+    const p = spellCustom<ConvertParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const range = Number(p.spellRange);
+    const radius = Number(p.spellRadius ?? 0);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  // 地面类：直接铺场，不挑人（谁站上去谁挨）
-  if (p.mode === 'ghostRealm' || p.mode === 'tint') {
-    const t = c.target;
-    if (!t) {
-      c.result.ok = false;
-      c.result.reason = '选一个落点';
+    // 地面类：直接铺场，不挑人（谁站上去谁挨）
+    if (p.mode === 'ghostRealm' || p.mode === 'tint') {
+      const t = c.target;
+      if (!t) {
+        c.result.ok = false;
+        c.result.reason = '选一个落点';
+        return;
+      }
+      if (Math.abs(self.x - t.x) + Math.abs(self.y - t.y) > range) {
+        c.result.ok = false;
+        c.result.reason = `太远了（${skillName}射程 ${range} 格）`;
+        return;
+      }
+      if (!paySpellCost(c, cost)) {
+        c.result.ok = false;
+        c.result.reason = `灵力不足（需要 ${cost} 点）`;
+        return;
+      }
+      const placed = placeField(s, c.board, {
+        owner: self.owner,
+        kind: p.markKind ?? 'spell-tint',
+        center: t,
+        radius,
+        dmg: 0,
+      });
+      c.api.noteHeat(s, t.x, t.y);
+      c.result.log = `${name}施放${skillName}：${placed} 格化为${p.mode === 'ghostRealm' ? '鬼蜮' : '染区'}（耗 ${cost} 灵力）`;
       return;
     }
-    if (Math.abs(self.x - t.x) + Math.abs(self.y - t.y) > range) {
-      c.result.ok = false;
-      c.result.reason = `太远了（${skillName}射程 ${range} 格）`;
-      return;
-    }
-    if (!paySpellCost(c, cost)) {
-      c.result.ok = false;
-      c.result.reason = `灵力不足（需要 ${cost} 点）`;
-      return;
-    }
-    const placed = placeField(s, c.board, {
-      owner: self.owner,
-      kind: p.markKind ?? 'spell-tint',
-      center: t,
-      radius,
-      dmg: 0,
+
+    // 单体类：必须点到一个敌方单位
+    const cast = resolveCast(c, {
+      cost,
+      range,
+      mode: 'single',
+      rangeFrom: 'victim',
+      noTargetReason: () => '选一个目标',
+      noUnitReason: () => '那一格没有单位',
+      allyReason: (ctx, victim) => `不能对自己人用${skillName}（${ctx.api.utype(ctx.state, victim.type).name}）`,
+      tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
     });
-    c.api.noteHeat(s, t.x, t.y);
-    c.result.log = `${name}施放${skillName}：${placed} 格化为${p.mode === 'ghostRealm' ? '鬼蜮' : '染区'}（耗 ${cost} 灵力）`;
-    return;
-  }
+    if (!cast.ok) {
+      c.result.ok = false;
+      c.result.reason = cast.reason;
+      return;
+    }
 
-  // 单体类：必须点到一个敌方单位
-  const cast = resolveCast(c, {
-    cost,
-    range,
-    mode: 'single',
-    rangeFrom: 'victim',
-    noTargetReason: () => '选一个目标',
-    noUnitReason: () => '那一格没有单位',
-    allyReason: (ctx, victim) => `不能对自己人用${skillName}（${ctx.api.utype(ctx.state, victim.type).name}）`,
-    tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
-  });
-  if (!cast.ok) {
-    c.result.ok = false;
-    c.result.reason = cast.reason;
-    return;
-  }
+    const victim = cast.victims[0]!;
+    const custom = { ...(victim.custom ?? {}) };
+    if (p.mode === 'delayed') {
+      custom['convertIn'] = { turns: Number(p.turns ?? 1), to: self.owner } satisfies ConvertIn;
+    } else if (p.mode === 'onHurt') {
+      custom['convertOnHurt'] = { to: self.owner } satisfies ConvertOnHurt;
+    } else {
+      custom['erode'] = { pct: Number(p.pct ?? 0.2), to: self.owner } satisfies Erode;
+    }
+    victim.custom = custom;
 
-  const victim = cast.victims[0]!;
-  const custom = { ...(victim.custom ?? {}) };
-  if (p.mode === 'delayed') {
-    custom['convertIn'] = { turns: Number(p.turns ?? 1), to: self.owner } satisfies ConvertIn;
-  } else if (p.mode === 'onHurt') {
-    custom['convertOnHurt'] = { to: self.owner } satisfies ConvertOnHurt;
-  } else {
-    custom['erode'] = { pct: Number(p.pct ?? 0.2), to: self.owner } satisfies Erode;
-  }
-  victim.custom = custom;
-
-  const vName = c.api.utype(s, victim.type).name;
-  const when =
-    p.mode === 'delayed'
-      ? `${p.turns} 个回合后倒戈`
-      : p.mode === 'onHurt'
-        ? '下次受伤时倒戈'
-        : '每回合被侵蚀，倒下时倒戈';
-  c.result.log = `${name}施放${skillName}：${vName} 中了术，${when}（耗 ${cost} 灵力）`;
+    const vName = c.api.utype(s, victim.type).name;
+    const when =
+      p.mode === 'delayed'
+        ? `${p.turns} 个回合后倒戈`
+        : p.mode === 'onHurt'
+          ? '下次受伤时倒戈'
+          : '每回合被侵蚀，倒下时倒戈';
+    c.result.log = `${name}施放${skillName}：${vName} 中了术，${when}（耗 ${cost} 灵力）`;
+  },
 });

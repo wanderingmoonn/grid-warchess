@@ -23924,6 +23924,37 @@ test('旧存档修改器：老字段过一遍完整的读档（JSON → 局面�
   assert.equal(round!.version, CURRENT_VERSION, '读进来就是当前版本');
 });
 
+test('技能声明：每一处旧写法都已搬进声明，没有漏项的', () => {
+  /*
+   * **这条是 C-3 的守门员，起因是一次真事故。**
+   *
+   * 批量改修真包时，`spirit-tower-shot.ts` 的技能 id 是 `tower-charge`
+   * 而结算代码叫 `spirit-tower-shot`，脚本按 id 找就绪检查时**漏掉了它**——
+   * 结果"0 灵石时按钮该变灰"静默失效，是 `散灵台` 那条用例把它抓住的。
+   *
+   * 所以补这条：**修真包里不该再有 `registerSkillXxx(` 的调用**。
+   * 有，就说明有人（或脚本）改了一半——旧写法仍然能用，所以不会报错，
+   * 只会让"某个附挂挂在旧表上、某个挂在新表上"，查的时候两边不一致。
+   */
+  const dir = 'src/core/cultivation/skills';
+  const offenders: string[] = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.ts')) continue;
+    const p = `${dir}/${name}`;
+    const src = readFileSync(p, 'utf8');
+    for (const [i, line] of src.split('\n').entries()) {
+      if (/^\s*(registerSkillEffect|registerSkillReadyCheck|registerSkillPreview|registerSkillAi|registerSkillTargetCells)\(/.test(line)) {
+        offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 70)}`);
+      }
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `修真包还有技能在用旧写法，改一半最危险（旧写法仍能用，所以不报错）：\n${offenders.join('\n')}`,
+  );
+});
+
 test('技能声明：一条技能在一个地方登记，按 id 查得到全部附挂', () => {
   /*
    * 2026-12-04 技能合表的验收。

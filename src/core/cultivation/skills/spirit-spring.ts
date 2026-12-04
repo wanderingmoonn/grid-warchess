@@ -23,7 +23,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（原因见 sky-step.ts 顶部）。
  */
 import type { GameState, Unit, SkillDef } from '../../types.ts';
-import { registerSkillEffect, registerSkillReadyCheck } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { resOf, addRes } from '../../resources.ts';
 import { distBetweenUnits, underConstruction } from '../../query.ts';
 import { SPIRIT_STONE } from '../resources.ts';
@@ -101,68 +101,70 @@ export const SPRING_SURGE_SKILL: SkillDef = {
 // ── 实现 ──────────────────────────────────────────
 // 就绪检查按 **skill.id** 查（rules.ts 的 SKILL_READY_CHECKS[k.id]），
 // 写成 effect 名会静默失效：没灵石、旁边没人时按钮照样亮，点下去才报错。
-registerSkillReadyCheck('spring-surge', (s, u, api) => {
-  const p = s.players[u.owner];
-  if (resOf(p, SPIRIT_STONE) < SPRING_MIN_COST) {
-    return `灵石不足（泉涌至少要 ${SPRING_MIN_COST} 块）`;
-  }
-  // api 缺省时只判灵石：宁可让按钮亮着由效果层拒绝，也不要因为算不出上限而误灰
-  if (!api) return true;
-  const targets = springTargets(
-    s,
-    u,
-    (t) => api.maxHpOf(s, t),
-    (t) => api.canBeHealed(s, t),
-  );
-  return targets.length > 0 ? true : '四邻没有需要救治的友军';
-});
+registerSkill({
+  id: 'spring-surge',
+  run: (c) => {
+    const s = c.state;
+    const self = c.self;
+    const p = s.players[self.owner];
+    const maxOf = (u: Unit) => c.api.maxHpOf(s, u);
 
-registerSkillEffect('spring-surge', (c) => {
-  const s = c.state;
-  const self = c.self;
-  const p = s.players[self.owner];
-  const maxOf = (u: Unit) => c.api.maxHpOf(s, u);
+    const targets = springTargets(s, self, maxOf, (u) => c.api.canBeHealed(s, u));
+    if (targets.length === 0) {
+      c.result.ok = false;
+      c.result.reason = '四邻没有需要救治的友军';
+      return;
+    }
 
-  const targets = springTargets(s, self, maxOf, (u) => c.api.canBeHealed(s, u));
-  if (targets.length === 0) {
-    c.result.ok = false;
-    c.result.reason = '四邻没有需要救治的友军';
-    return;
-  }
+    const stones = resOf(p, SPIRIT_STONE);
+    if (stones < SPRING_MIN_COST) {
+      c.result.ok = false;
+      c.result.reason = `灵石不足（泉涌至少要 ${SPRING_MIN_COST} 块）`;
+      return;
+    }
 
-  const stones = resOf(p, SPIRIT_STONE);
-  if (stones < SPRING_MIN_COST) {
-    c.result.ok = false;
-    c.result.reason = `灵石不足（泉涌至少要 ${SPRING_MIN_COST} 块）`;
-    return;
-  }
+    // 先算"满额方案"要多少灵石：按**实际**能回的血，不是按 10% 的名义值。
+    // 只剩 2 点血的单位名义上该回 10 点，实际只回 2 点，就按 2 点收钱。
+    const plans = targets.map((u) => {
+      const max = maxOf(u);
+      return { u, want: Math.min(springHealAmount(max), max - u.hp) };
+    });
+    const totalWant = plans.reduce((n, x) => n + x.want, 0);
+    const fullCost = springStoneCost(totalWant);
 
-  // 先算"满额方案"要多少灵石：按**实际**能回的血，不是按 10% 的名义值。
-  // 只剩 2 点血的单位名义上该回 10 点，实际只回 2 点，就按 2 点收钱。
-  const plans = targets.map((u) => {
-    const max = maxOf(u);
-    return { u, want: Math.min(springHealAmount(max), max - u.hp) };
-  });
-  const totalWant = plans.reduce((n, x) => n + x.want, 0);
-  const fullCost = springStoneCost(totalWant);
+    // 灵石不够：整条降级成"每人 1 点"，照收最低价。不按比例折算是设计——
+    // 见文件头，"穷"和"富"必须是两个清楚的状态。
+    const floor = stones < fullCost;
+    const cost = floor ? SPRING_MIN_COST : fullCost;
+    addRes(p, SPIRIT_STONE, -cost);
 
-  // 灵石不够：整条降级成"每人 1 点"，照收最低价。不按比例折算是设计——
-  // 见文件头，"穷"和"富"必须是两个清楚的状态。
-  const floor = stones < fullCost;
-  const cost = floor ? SPRING_MIN_COST : fullCost;
-  addRes(p, SPIRIT_STONE, -cost);
+    let healed = 0;
+    for (const { u, want } of plans) {
+      if (want <= 0) continue;
+      // want 已经按"离满血还差多少"夹过，直接加不会溢出上限
+      const amount = floor ? Math.min(SPRING_FLOOR_HEAL, want) : want;
+      u.hp += amount;
+      healed += amount;
+    }
 
-  let healed = 0;
-  for (const { u, want } of plans) {
-    if (want <= 0) continue;
-    // want 已经按"离满血还差多少"夹过，直接加不会溢出上限
-    const amount = floor ? Math.min(SPRING_FLOOR_HEAL, want) : want;
-    u.hp += amount;
-    healed += amount;
-  }
-
-  const def = c.api.utype(s, self.type);
-  c.result.log = floor
-    ? `${def.name}灵石不足，泉水只渗出一点：${plans.length} 个单位各恢复 ${SPRING_FLOOR_HEAL} 点生命（耗 ${cost} 块灵石）`
-    : `${def.name}泉涌：${plans.length} 个单位共恢复 ${healed} 点生命（耗 ${cost} 块灵石）`;
+    const def = c.api.utype(s, self.type);
+    c.result.log = floor
+      ? `${def.name}灵石不足，泉水只渗出一点：${plans.length} 个单位各恢复 ${SPRING_FLOOR_HEAL} 点生命（耗 ${cost} 块灵石）`
+      : `${def.name}泉涌：${plans.length} 个单位共恢复 ${healed} 点生命（耗 ${cost} 块灵石）`;
+  },
+  ready: (s, u, api) => {
+    const p = s.players[u.owner];
+    if (resOf(p, SPIRIT_STONE) < SPRING_MIN_COST) {
+      return `灵石不足（泉涌至少要 ${SPRING_MIN_COST} 块）`;
+    }
+    // api 缺省时只判灵石：宁可让按钮亮着由效果层拒绝，也不要因为算不出上限而误灰
+    if (!api) return true;
+    const targets = springTargets(
+      s,
+      u,
+      (t) => api.maxHpOf(s, t),
+      (t) => api.canBeHealed(s, t),
+    );
+    return targets.length > 0 ? true : '四邻没有需要救治的友军';
+  },
 });

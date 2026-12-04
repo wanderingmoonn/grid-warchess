@@ -33,7 +33,7 @@
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
 import type { Unit } from '../../types.ts';
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { coversTile, distBetweenUnits, unitsOnBoard } from '../../query.ts';
 import { boardIdOf } from '../../board.ts';
 import { getRank } from '../progression.ts';
@@ -248,114 +248,117 @@ function chainVictims(c: SkillCtx, first: Unit, jumps: number, radius: number): 
   return [...hit];
 }
 
-registerSkillEffect('bolt', (c) => {
-  const p = spellCustom<BoltParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const range = Number(p.spellRange);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'bolt',
+  run: (c) => {
+    const p = spellCustom<BoltParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const range = Number(p.spellRange);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  const tooFar = () => `太远了（${skillName}射程 ${range} 格）`;
+    const tooFar = () => `太远了（${skillName}射程 ${range} 格）`;
 
-  /*
-   * 直线是**唯一**不走 `resolveCast` 的分支：它不要求落点上站着人
-   * （枪打出去是一条线，不是"选中一个人"），也不看点击距离——
-   * 只认方向，长度由射程决定（和剑气纵横完全一致）。
-   */
-  if (p.line) {
-    const t = c.target;
-    if (!t) {
-      c.result.ok = false;
-      c.result.reason = '选一个方向';
+    /*
+     * 直线是**唯一**不走 `resolveCast` 的分支：它不要求落点上站着人
+     * （枪打出去是一条线，不是"选中一个人"），也不看点击距离——
+     * 只认方向，长度由射程决定（和剑气纵横完全一致）。
+     */
+    if (p.line) {
+      const t = c.target;
+      if (!t) {
+        c.result.ok = false;
+        c.result.reason = '选一个方向';
+        return;
+      }
+      const victims = lineVictims(c, range);
+      if (victims.length === 0) {
+        c.result.ok = false;
+        c.result.reason = '这条线上没有敌人';
+        return;
+      }
+      if (!paySpellCost(c, cost)) {
+        c.result.ok = false;
+        c.result.reason = `灵力不足（需要 ${cost} 点）`;
+        return;
+      }
+      const dmg = boltDamage(p, self, getRank(self));
+      const { total, killed } = strikeAll(
+        c,
+        victims,
+        dmg,
+        {
+          hurt: (v) => `${name}的${skillName}贯穿${c.api.utype(s, v.type).name}，造成 ${dmg} 点伤害`,
+          kill: (v) => `${c.api.utype(s, v.type).name}被${skillName}钉在地上`,
+        },
+        { physical: p.physical },
+      );
+      c.result.log =
+        `${name}施放${skillName}，贯穿 ${victims.length} 名敌人，共造成 ${total} 点伤害` +
+        (killed > 0 ? `，${killed} 名当场殒命` : '') +
+        `（耗 ${cost} 灵力）`;
+      // 战况烈度：这一枪打到过哪儿，对面下一回合看得见
+      c.api.noteHeat(s, t.x, t.y, boardIdOf(self));
       return;
     }
-    const victims = lineVictims(c, range);
-    if (victims.length === 0) {
+
+    const cast = resolveCast(c, {
+      cost,
+      range,
+      mode: 'single',
+      rangeFrom: 'victim',
+      noTargetReason: () => '选一个目标',
+      noUnitReason: () => '那一格没有单位（法术打不了城池）',
+      allyReason: (ctx, victim) =>
+        `不能对自己的${ctx.api.utype(ctx.state, victim.type).name}放${skillName}`,
+      tooFarReason: tooFar,
+    });
+    if (!cast.ok) {
       c.result.ok = false;
-      c.result.reason = '这条线上没有敌人';
+      c.result.reason = cast.reason;
       return;
     }
-    if (!paySpellCost(c, cost)) {
-      c.result.ok = false;
-      c.result.reason = `灵力不足（需要 ${cost} 点）`;
-      return;
-    }
+
+    const first = cast.victims[0]!;
+    const victims = p.chain ? chainVictims(c, first, p.chain, p.chainRadius ?? 2) : [first];
     const dmg = boltDamage(p, self, getRank(self));
+
+    // 麻痹挂在命中之前也行，但挂在伤害之后更符合"先挨打、再失灵"的读感；
+    // 且伤害不致死时它才是这发法术真正的价值。
     const { total, killed } = strikeAll(
       c,
       victims,
       dmg,
       {
-        hurt: (v) => `${name}的${skillName}贯穿${c.api.utype(s, v.type).name}，造成 ${dmg} 点伤害`,
-        kill: (v) => `${c.api.utype(s, v.type).name}被${skillName}钉在地上`,
+        hurt: (v) => `${name}以${skillName}击中${c.api.utype(s, v.type).name}，造成 ${dmg} 点伤害`,
+        kill: (v) => `${c.api.utype(s, v.type).name}被${skillName}击穿`,
       },
       { physical: p.physical },
     );
-    c.result.log =
-      `${name}施放${skillName}，贯穿 ${victims.length} 名敌人，共造成 ${total} 点伤害` +
-      (killed > 0 ? `，${killed} 名当场殒命` : '') +
-      `（耗 ${cost} 灵力）`;
-    // 战况烈度：这一枪打到过哪儿，对面下一回合看得见
-    c.api.noteHeat(s, t.x, t.y, boardIdOf(self));
-    return;
-  }
-
-  const cast = resolveCast(c, {
-    cost,
-    range,
-    mode: 'single',
-    rangeFrom: 'victim',
-    noTargetReason: () => '选一个目标',
-    noUnitReason: () => '那一格没有单位（法术打不了城池）',
-    allyReason: (ctx, victim) =>
-      `不能对自己的${ctx.api.utype(ctx.state, victim.type).name}放${skillName}`,
-    tooFarReason: tooFar,
-  });
-  if (!cast.ok) {
-    c.result.ok = false;
-    c.result.reason = cast.reason;
-    return;
-  }
-
-  const first = cast.victims[0]!;
-  const victims = p.chain ? chainVictims(c, first, p.chain, p.chainRadius ?? 2) : [first];
-  const dmg = boltDamage(p, self, getRank(self));
-
-  // 麻痹挂在命中之前也行，但挂在伤害之后更符合"先挨打、再失灵"的读感；
-  // 且伤害不致死时它才是这发法术真正的价值。
-  const { total, killed } = strikeAll(
-    c,
-    victims,
-    dmg,
-    {
-      hurt: (v) => `${name}以${skillName}击中${c.api.utype(s, v.type).name}，造成 ${dmg} 点伤害`,
-      kill: (v) => `${c.api.utype(s, v.type).name}被${skillName}击穿`,
-    },
-    { physical: p.physical },
-  );
-  // 只给活着的挂状态：给刚打死的尸体挂麻痹毫无意义，而且会让战报解释不通
-  if (p.stun) {
-    for (const v of victims) {
-      if (v.hp > 0) stunFor((x, k, n) => c.api.putStatus(c.state, x, k, n), v, p.stun);
+    // 只给活着的挂状态：给刚打死的尸体挂麻痹毫无意义，而且会让战报解释不通
+    if (p.stun) {
+      for (const v of victims) {
+        if (v.hp > 0) stunFor((x, k, n) => c.api.putStatus(c.state, x, k, n), v, p.stun);
+      }
     }
-  }
 
-  const armorNote = p.physical ? '（按护甲结算）' : '（无视护甲）';
-  const vName = c.api.utype(s, first.type).name;
-  // 战况烈度：雷落到过哪儿，对面下一回合看得见（和掌心雷改造前一致）
-  c.api.noteHeat(s, first.x, first.y, boardIdOf(self));
-  if (victims.length > 1) {
-    c.result.log =
-      `${name}施放${skillName}，雷光连锁 ${victims.length} 名敌人，共造成 ${total} 点伤害` +
-      (killed > 0 ? `，${killed} 名当场殒命` : '') +
-      `（耗 ${cost} 灵力）`;
-    return;
-  }
-  if (killed > 0) {
-    c.result.log = `${name}${skillName}一击，${vName}当场殒命（耗 ${cost} 灵力）`;
-    return;
-  }
-  c.result.log = `${name}施放${skillName}，${vName} 受到 ${dmg} 点伤害${armorNote}`;
+    const armorNote = p.physical ? '（按护甲结算）' : '（无视护甲）';
+    const vName = c.api.utype(s, first.type).name;
+    // 战况烈度：雷落到过哪儿，对面下一回合看得见（和掌心雷改造前一致）
+    c.api.noteHeat(s, first.x, first.y, boardIdOf(self));
+    if (victims.length > 1) {
+      c.result.log =
+        `${name}施放${skillName}，雷光连锁 ${victims.length} 名敌人，共造成 ${total} 点伤害` +
+        (killed > 0 ? `，${killed} 名当场殒命` : '') +
+        `（耗 ${cost} 灵力）`;
+      return;
+    }
+    if (killed > 0) {
+      c.result.log = `${name}${skillName}一击，${vName}当场殒命（耗 ${cost} 灵力）`;
+      return;
+    }
+    c.result.log = `${name}施放${skillName}，${vName} 受到 ${dmg} 点伤害${armorNote}`;
+  },
 });

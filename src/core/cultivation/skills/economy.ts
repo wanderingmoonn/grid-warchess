@@ -15,7 +15,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { addExp } from '../progression.ts';
 import { drainQiAt, qiAt } from '../qi-field.ts';
 import {
@@ -96,56 +96,59 @@ registerManaReady(ECONOMY_ROWS);
 registerPreview(ECONOMY_ROWS);
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('economy', (c: SkillCtx) => {
-  const p = spellCustom<EconomyParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'economy',
+  run: (c: SkillCtx) => {
+    const p = spellCustom<EconomyParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  /*
-   * 先确认"换得到东西"，再扣灵力。
-   *
-   * 顺序反过来就是"点了一下、灵力没了、什么都没换到"——这种最容易被当成 bug 报上来。
-   */
-  if (p.mode === 'qi') {
-    if (qiAt(s, self.x, self.y) <= 0) {
+    /*
+     * 先确认"换得到东西"，再扣灵力。
+     *
+     * 顺序反过来就是"点了一下、灵力没了、什么都没换到"——这种最容易被当成 bug 报上来。
+     */
+    if (p.mode === 'qi') {
+      if (qiAt(s, self.x, self.y) <= 0) {
+        c.result.ok = false;
+        c.result.reason = '脚下的灵气已经抽不出东西了';
+        return;
+      }
+    } else if ((self.moveSpent ?? 0) <= 0) {
       c.result.ok = false;
-      c.result.reason = '脚下的灵气已经抽不出东西了';
+      c.result.reason = '这一回合还没走过路';
       return;
     }
-  } else if ((self.moveSpent ?? 0) <= 0) {
-    c.result.ok = false;
-    c.result.reason = '这一回合还没走过路';
-    return;
-  }
 
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
+    if (!paySpellCost(c, cost)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${cost} 点）`;
+      return;
+    }
 
-  const cap = p.capExp ?? Infinity;
-  let gained = 0;
-  let detail = '';
+    const cap = p.capExp ?? Infinity;
+    let gained = 0;
+    let detail = '';
 
-  if (p.mode === 'qi') {
-    const taken = drainQiAt(s, self.x, self.y, p.drainRatio ?? 0.5);
-    gained = Math.min(cap, Math.floor(taken * (p.expPerQi ?? 1)));
-    detail = `抽走 ${taken} 点灵气`;
-  } else {
-    /*
-     * 行万里：把**本回合已走的格数**换成修为，然后把 `moveSpent` 清零。
-     * 不清零就能反复点同一段路，等于"原地踏步刷修为"——那是漏洞不是设计。
-     */
-    const walked = self.moveSpent ?? 0;
-    gained = Math.min(cap, walked * (p.expPerMove ?? 1));
-    detail = `走过了 ${walked} 格`;
-    self.moveSpent = 0;
-  }
+    if (p.mode === 'qi') {
+      const taken = drainQiAt(s, self.x, self.y, p.drainRatio ?? 0.5);
+      gained = Math.min(cap, Math.floor(taken * (p.expPerQi ?? 1)));
+      detail = `抽走 ${taken} 点灵气`;
+    } else {
+      /*
+       * 行万里：把**本回合已走的格数**换成修为，然后把 `moveSpent` 清零。
+       * 不清零就能反复点同一段路，等于"原地踏步刷修为"——那是漏洞不是设计。
+       */
+      const walked = self.moveSpent ?? 0;
+      gained = Math.min(cap, walked * (p.expPerMove ?? 1));
+      detail = `走过了 ${walked} 格`;
+      self.moveSpent = 0;
+    }
 
-  addExp(self, s, gained);
-  c.result.log = `${name}施放${skillName}：${detail}，修为 +${gained}（耗 ${cost} 灵力）`;
+    addExp(self, s, gained);
+    c.result.log = `${name}施放${skillName}：${detail}，修为 +${gained}（耗 ${cost} 灵力）`;
+  },
 });

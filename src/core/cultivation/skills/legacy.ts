@@ -9,7 +9,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import type { Unit } from '../../types.ts';
 import { coversTile, unitsOnBoard } from '../../query.ts';
 import { getRank } from '../progression.ts';
@@ -125,88 +125,91 @@ function pushAway(c: Parameters<typeof strike>[0], victim: Unit, steps: number):
   return moved;
 }
 
-registerSkillEffect('legacy', (c) => {
-  const p = spellCustom<LegacyParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'legacy',
+  run: (c) => {
+    const p = spellCustom<LegacyParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  // ① 虚无生道：挂状态，真正的回灵力在 `paySpellCost` 里
-  if (p.mode === 'void') {
+    // ① 虚无生道：挂状态，真正的回灵力在 `paySpellCost` 里
+    if (p.mode === 'void') {
+      if (!paySpellCost(c, cost)) {
+        c.result.ok = false;
+        c.result.reason = `灵力不足（需要 ${cost} 点）`;
+        return;
+      }
+      self.status = { ...(self.status ?? {}), [VOID_STATUS]: Number(p.rounds ?? 3) };
+      c.result.log = `${name}施放${skillName}：灵力见底时会自己续上，持续 ${p.rounds} 回合`;
+      return;
+    }
+
+    // ② 以气御剑：射程从剑算起
+    const t = c.target;
+    if (!t) {
+      c.result.ok = false;
+      c.result.reason = '选一个目标';
+      return;
+    }
+    const victim = unitsOnBoard(c.state, c.board).find((u) => u.hp > 0 && coversTile(c.state, u, t.x, t.y));
+    if (!victim) {
+      c.result.ok = false;
+      c.result.reason = '那一格没有单位';
+      return;
+    }
+    if (victim.owner === self.owner) {
+      c.result.ok = false;
+      c.result.reason = '不能打自己人';
+      return;
+    }
+
+    const sword = p.mode === 'sword'
+      ? s.units.find((u) => u.type === UNIT_IDS.ARTIFACT_WOOD && u.owner === self.owner && u.hp > 0)
+      : undefined;
+    if (p.mode === 'sword' && !sword) {
+      c.result.ok = false;
+      c.result.reason = '青木剑不在场，御不动';
+      return;
+    }
+
+    const originX = sword ? sword.x : self.x;
+    const originY = sword ? sword.y : self.y;
+    const dist = Math.abs(originX - victim.x) + Math.abs(originY - victim.y);
+    if (dist > Number(p.spellRange)) {
+      c.result.ok = false;
+      c.result.reason = `剑够不着（${dist} 格，${skillName}只有 ${p.spellRange} 格）`;
+      return;
+    }
+
     if (!paySpellCost(c, cost)) {
       c.result.ok = false;
       c.result.reason = `灵力不足（需要 ${cost} 点）`;
       return;
     }
-    self.status = { ...(self.status ?? {}), [VOID_STATUS]: Number(p.rounds ?? 3) };
-    c.result.log = `${name}施放${skillName}：灵力见底时会自己续上，持续 ${p.rounds} 回合`;
-    return;
-  }
 
-  // ② 以气御剑：射程从剑算起
-  const t = c.target;
-  if (!t) {
-    c.result.ok = false;
-    c.result.reason = '选一个目标';
-    return;
-  }
-  const victim = unitsOnBoard(c.state, c.board).find((u) => u.hp > 0 && coversTile(c.state, u, t.x, t.y));
-  if (!victim) {
-    c.result.ok = false;
-    c.result.reason = '那一格没有单位';
-    return;
-  }
-  if (victim.owner === self.owner) {
-    c.result.ok = false;
-    c.result.reason = '不能打自己人';
-    return;
-  }
+    const dmg = Number(p.base ?? 0) + Number(p.perRank ?? 0) * getRank(self);
+    const r = strike(c, victim, dmg, {
+      hurt: (x) => `${c.api.utype(s, x.type).name}被${skillName}击中，受到 ${dmg} 点伤害`,
+      kill: (x) => `${c.api.utype(s, x.type).name}被${skillName}斩落`,
+    });
 
-  const sword = p.mode === 'sword'
-    ? s.units.find((u) => u.type === UNIT_IDS.ARTIFACT_WOOD && u.owner === self.owner && u.hp > 0)
-    : undefined;
-  if (p.mode === 'sword' && !sword) {
-    c.result.ok = false;
-    c.result.reason = '青木剑不在场，御不动';
-    return;
-  }
-
-  const originX = sword ? sword.x : self.x;
-  const originY = sword ? sword.y : self.y;
-  const dist = Math.abs(originX - victim.x) + Math.abs(originY - victim.y);
-  if (dist > Number(p.spellRange)) {
-    c.result.ok = false;
-    c.result.reason = `剑够不着（${dist} 格，${skillName}只有 ${p.spellRange} 格）`;
-    return;
-  }
-
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
-
-  const dmg = Number(p.base ?? 0) + Number(p.perRank ?? 0) * getRank(self);
-  const r = strike(c, victim, dmg, {
-    hurt: (x) => `${c.api.utype(s, x.type).name}被${skillName}击中，受到 ${dmg} 点伤害`,
-    kill: (x) => `${c.api.utype(s, x.type).name}被${skillName}斩落`,
-  });
-
-  // ③ 不周山断的附赠：击退 + 沉默
-  let pushed = 0;
-  if (p.mode === 'mountain') {
-    if (!r.killed && Number(p.knockback ?? 0) > 0) pushed = pushAway(c, victim, Number(p.knockback));
-    if (!r.killed && Number(p.silence ?? 0) > 0) {
-      victim.status = { ...(victim.status ?? {}), [SILENCE_STATUS]: Number(p.silence) };
+    // ③ 不周山断的附赠：击退 + 沉默
+    let pushed = 0;
+    if (p.mode === 'mountain') {
+      if (!r.killed && Number(p.knockback ?? 0) > 0) pushed = pushAway(c, victim, Number(p.knockback));
+      if (!r.killed && Number(p.silence ?? 0) > 0) {
+        victim.status = { ...(victim.status ?? {}), [SILENCE_STATUS]: Number(p.silence) };
+      }
     }
-  }
 
-  const bits = [`造成 ${r.dealt} 点伤害`];
-  if (pushed > 0) bits.push(`击退 ${pushed} 格`);
-  if (p.mode === 'mountain' && !r.killed) bits.push(`沉默 ${p.silence} 回合`);
-  if (sword) bits.push('自飞剑发出');
-  c.result.log = `${name}施放${skillName}：${c.api.utype(s, victim.type).name} ${bits.join('，')}（耗 ${cost} 灵力）`;
+    const bits = [`造成 ${r.dealt} 点伤害`];
+    if (pushed > 0) bits.push(`击退 ${pushed} 格`);
+    if (p.mode === 'mountain' && !r.killed) bits.push(`沉默 ${p.silence} 回合`);
+    if (sword) bits.push('自飞剑发出');
+    c.result.log = `${name}施放${skillName}：${c.api.utype(s, victim.type).name} ${bits.join('，')}（耗 ${cost} 灵力）`;
+  },
 });
 

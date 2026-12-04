@@ -31,7 +31,7 @@
  */
 import { registerStatus, putStatusFromExtension } from '../../statuses.ts';
 import type { GameState, Unit } from '../../types.ts';
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { getRank } from '../progression.ts';
 import {
   defineSpellSkill,
@@ -169,25 +169,28 @@ registerManaReady(SHIELD_ROWS);
 registerPreview(SHIELD_ROWS);
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('shield', (c) => {
-  const p = spellCustom<ShieldParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'shield',
+  run: (c) => {
+    const p = spellCustom<ShieldParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
+    if (!paySpellCost(c, cost)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${cost} 点）`;
+      return;
+    }
 
-  const rank = getRank(self);
-  const hp = p.hp + p.hpPerRank * rank;
-  const armor = p.armor + p.armorPerRank * rank;
-  putShield(s, self, { hp, maxHp: hp, armor }, Number(p.rounds ?? 1));
+    const rank = getRank(self);
+    const hp = p.hp + p.hpPerRank * rank;
+    const armor = p.armor + p.armorPerRank * rank;
+    putShield(s, self, { hp, maxHp: hp, armor }, Number(p.rounds ?? 1));
 
-  c.result.log =
-    `${name}施放${skillName}：护盾 ${hp} 点血 / ${armor} 点甲，持续 ${p.rounds} 回合（耗 ${cost} 灵力）`;
+    c.result.log =
+      `${name}施放${skillName}：护盾 ${hp} 点血 / ${armor} 点甲，持续 ${p.rounds} 回合（耗 ${cost} 灵力）`;
+  },
 });

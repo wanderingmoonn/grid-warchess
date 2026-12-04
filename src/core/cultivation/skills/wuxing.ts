@@ -31,7 +31,7 @@
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
 import type { Unit } from '../../types.ts';
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import {
   defineSpellSkill,
   paySpellCost,
@@ -193,26 +193,29 @@ registerCostWaiver((c) => {
 });
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('wuxing', (c: SkillCtx) => {
-  const p = spellCustom<WuXingParams>(c);
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(c.state, self.type).name;
+registerSkill({
+  id: 'wuxing',
+  run: (c: SkillCtx) => {
+    const p = spellCustom<WuXingParams>(c);
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(c.state, self.type).name;
 
-  // 注意：**先扣费，再记账**。这一发本身不在免耗范围内（它没有五行），
-  // 但它会把旧的信用置换掉——这正是"重新起手"的意思。
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
+    // 注意：**先扣费，再记账**。这一发本身不在免耗范围内（它没有五行），
+    // 但它会把旧的信用置换掉——这正是"重新起手"的意思。
+    if (!paySpellCost(c, cost)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${cost} 点）`;
+      return;
+    }
 
-  const s = stateOf(self);
-  self.custom = {
-    ...(self.custom ?? {}),
-    wuxing: { ...s, credit: { left: p.left, relation: p.relation } },
-  };
+    const s = stateOf(self);
+    self.custom = {
+      ...(self.custom ?? {}),
+      wuxing: { ...s, credit: { left: p.left, relation: p.relation } },
+    };
 
-  c.result.log = `${name}施放${skillName}：接下来 ${p.left} 次${RELATION_TEXT[p.relation]}的五行法术免耗（耗 ${cost} 灵力）`;
+    c.result.log = `${name}施放${skillName}：接下来 ${p.left} 次${RELATION_TEXT[p.relation]}的五行法术免耗（耗 ${cost} 灵力）`;
+  },
 });

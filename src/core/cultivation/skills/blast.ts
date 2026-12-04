@@ -36,7 +36,7 @@
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
 import type { Unit } from '../../types.ts';
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { coversTile, unitsOnBoard, idxOn, tileAtOn } from '../../query.ts';
 import { boardOf, setBoardTile } from '../../board.ts';
 import { getRank } from '../progression.ts';
@@ -440,92 +440,95 @@ function flattenArea(c: SkillCtx, point: { x: number; y: number }, radius: numbe
 }
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('blast', (c) => {
-  const p = spellCustom<BlastParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const range = Number(p.spellRange);
-  const radius = Number(p.spellRadius ?? 0);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'blast',
+  run: (c) => {
+    const p = spellCustom<BlastParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const range = Number(p.spellRange);
+    const radius = Number(p.spellRadius ?? 0);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  const cast = resolveCast(c, {
-    cost,
-    range,
-    mode: 'area',
-    radius,
-    noTargetReason: () => '选一个落点',
-    emptyReason: () => '那里没有敌人',
-    tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
-  });
-  if (!cast.ok) {
-    c.result.ok = false;
-    c.result.reason = cast.reason;
-    return;
-  }
-
-  const dmg = blastDamage(p, self, getRank(self));
-  const { total, killed } = strikeAll(
-    c,
-    cast.victims,
-    dmg,
-    {
-      hurt: (v) =>
-        `${name}的${skillName}扫过，${c.api.utype(s, v.type).name} 受到 ${dmg} 点伤害`,
-      kill: (v) => `${c.api.utype(s, v.type).name}在${skillName}中化为飞灰`,
-    },
-    { physical: p.physical },
-  );
-
-  // 状态只挂给活人：给尸体挂定身解释不通，也会让战报读起来莫名其妙
-  const notes: string[] = [];
-  for (const v of cast.victims) {
-    if (v.hp <= 0) continue;
-    /*
-     * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 1 步）：`putStatus` 加了 `s`，
-     * 这里用一个绑好的函数把它收成一个三参数的口子，再交给 `stunFor` / `rootFor` /
-     * `timedStatusFor`——那三个只负责"回合数 +1"，不该知道 `state`。
-     */
-    const put = (u: Unit, k: string, n: number) => c.api.putStatus(c.state, u, k, n);
-    if (p.stun) stunFor(put, v, p.stun);
-    if (p.root) rootFor(put, v, p.root);
-    if (p.sunder) timedStatusFor(put, v, 'sunder', p.sunder);
-    // 先击退再击落：落点按最终位置算，撞到的人才是真的被压到的那个
-    if (p.knockback) knockback(c, v, cast.point, p.knockback);
-    if (p.downAir) knockDown(c, v, notes);
-  }
-
-  const flattened = p.flatten ? flattenArea(c, cast.point, radius) : false;
-
-  // 余场：焱烧过的地方会继续着火（复用族 3 的放场逻辑，不另写一套）
-  let leftField = 0;
-  if (p.leaveField) {
-    leftField = placeField(s, c.board, {
-      owner: self.owner,
-      kind: p.leaveField.kind,
-      center: cast.point,
+    const cast = resolveCast(c, {
+      cost,
+      range,
+      mode: 'area',
       radius,
-      dmg: Math.max(1, Math.round(dmg * p.leaveField.ratio)),
-      charges: p.leaveField.rounds,
-      physical: p.physical,
+      noTargetReason: () => '选一个落点',
+      emptyReason: () => '那里没有敌人',
+      tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
     });
-  }
+    if (!cast.ok) {
+      c.result.ok = false;
+      c.result.reason = cast.reason;
+      return;
+    }
 
-  // 生命汲取按**实际造成的伤害**算：打在护甲上被削掉的部分不该变成奶
-  let healed = 0;
-  if (p.lifesteal && total > 0) {
-    const before = self.hp;
-    self.hp = Math.min(c.api.maxHpOf(s, self), self.hp + Math.round(total * p.lifesteal));
-    healed = self.hp - before;
-  }
-  c.api.noteHeat(s, cast.point.x, cast.point.y);
+    const dmg = blastDamage(p, self, getRank(self));
+    const { total, killed } = strikeAll(
+      c,
+      cast.victims,
+      dmg,
+      {
+        hurt: (v) =>
+          `${name}的${skillName}扫过，${c.api.utype(s, v.type).name} 受到 ${dmg} 点伤害`,
+        kill: (v) => `${c.api.utype(s, v.type).name}在${skillName}中化为飞灰`,
+      },
+      { physical: p.physical },
+    );
 
-  const bits: string[] = [`命中 ${cast.victims.length} 名敌人，共造成 ${total} 点伤害`];
-  if (killed > 0) bits.push(`${killed} 名当场殒命`);
-  if (healed > 0) bits.push(`回复 ${healed} 点生命`);
-  if (flattened) bits.push('地形化为平原');
-  if (leftField > 0) bits.push(`留下 ${leftField} 格余烬`);
-  if (notes.length > 0) bits.push(...notes);
-  c.result.log = `${name}施放${skillName}，${bits.join('，')}（耗 ${cost} 灵力）`;
+    // 状态只挂给活人：给尸体挂定身解释不通，也会让战报读起来莫名其妙
+    const notes: string[] = [];
+    for (const v of cast.victims) {
+      if (v.hp <= 0) continue;
+      /*
+       * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 1 步）：`putStatus` 加了 `s`，
+       * 这里用一个绑好的函数把它收成一个三参数的口子，再交给 `stunFor` / `rootFor` /
+       * `timedStatusFor`——那三个只负责"回合数 +1"，不该知道 `state`。
+       */
+      const put = (u: Unit, k: string, n: number) => c.api.putStatus(c.state, u, k, n);
+      if (p.stun) stunFor(put, v, p.stun);
+      if (p.root) rootFor(put, v, p.root);
+      if (p.sunder) timedStatusFor(put, v, 'sunder', p.sunder);
+      // 先击退再击落：落点按最终位置算，撞到的人才是真的被压到的那个
+      if (p.knockback) knockback(c, v, cast.point, p.knockback);
+      if (p.downAir) knockDown(c, v, notes);
+    }
+
+    const flattened = p.flatten ? flattenArea(c, cast.point, radius) : false;
+
+    // 余场：焱烧过的地方会继续着火（复用族 3 的放场逻辑，不另写一套）
+    let leftField = 0;
+    if (p.leaveField) {
+      leftField = placeField(s, c.board, {
+        owner: self.owner,
+        kind: p.leaveField.kind,
+        center: cast.point,
+        radius,
+        dmg: Math.max(1, Math.round(dmg * p.leaveField.ratio)),
+        charges: p.leaveField.rounds,
+        physical: p.physical,
+      });
+    }
+
+    // 生命汲取按**实际造成的伤害**算：打在护甲上被削掉的部分不该变成奶
+    let healed = 0;
+    if (p.lifesteal && total > 0) {
+      const before = self.hp;
+      self.hp = Math.min(c.api.maxHpOf(s, self), self.hp + Math.round(total * p.lifesteal));
+      healed = self.hp - before;
+    }
+    c.api.noteHeat(s, cast.point.x, cast.point.y);
+
+    const bits: string[] = [`命中 ${cast.victims.length} 名敌人，共造成 ${total} 点伤害`];
+    if (killed > 0) bits.push(`${killed} 名当场殒命`);
+    if (healed > 0) bits.push(`回复 ${healed} 点生命`);
+    if (flattened) bits.push('地形化为平原');
+    if (leftField > 0) bits.push(`留下 ${leftField} 格余烬`);
+    if (notes.length > 0) bits.push(...notes);
+    c.result.log = `${name}施放${skillName}，${bits.join('，')}（耗 ${cost} 灵力）`;
+  },
 });

@@ -20,7 +20,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import type { Mark } from '../../types.ts';
 import { addMark, marksAt } from '../../marks.ts';
 import { distToUnit } from '../../query.ts';
@@ -218,92 +218,95 @@ export function placeField(
 }
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('field', (c: SkillCtx) => {
-  const p = spellCustom<FieldParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const range = Number(p.spellRange);
-  const radius = Number(p.spellRadius ?? 0);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'field',
+  run: (c: SkillCtx) => {
+    const p = spellCustom<FieldParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const range = Number(p.spellRange);
+    const radius = Number(p.spellRadius ?? 0);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  // 以自己为中心的法术不需要选点；其余必须点一个落点
-  const center = p.atSelf ? { x: self.x, y: self.y } : c.target;
-  if (!center) {
-    c.result.ok = false;
-    c.result.reason = '选一个落点';
-    return;
-  }
-  if (!p.atSelf) {
-    const dist = Math.abs(self.x - center.x) + Math.abs(self.y - center.y);
-    if (dist > range) {
+    // 以自己为中心的法术不需要选点；其余必须点一个落点
+    const center = p.atSelf ? { x: self.x, y: self.y } : c.target;
+    if (!center) {
       c.result.ok = false;
-      c.result.reason = `太远了（${skillName}射程 ${range} 格）`;
+      c.result.reason = '选一个落点';
       return;
     }
-  }
-
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
-
-  const rank = getRank(self);
-
-  // ① 主场（火海 / 刀山 / 敕令）。敕令要记住"谁放的、当时站在哪"，
-  //    因为它的失效判据是"施法者移动或阵亡"。
-  let placed = 0;
-  if (p.kind) {
-    placed = placeField(s, c.board, {
-      owner: self.owner,
-      kind: p.kind,
-      center,
-      radius,
-      dmg: fieldDamage(p, rank),
-      // 刀山踩一次就散（charges 1）；火海按轮数活，由 mark 的 onTurnStart 扣；
-      // 敕令不靠次数失效（人走即散，见 spell-edict 的注释），给一个大额度即可。
-      charges: p.kind === 'spell-blade' ? 1 : p.kind === 'spell-edict' ? 99 : (p.rounds ?? 3),
-      physical: p.physical,
-      custom: p.kind === 'spell-edict' ? { caster: self.id, cx: self.x, cy: self.y } : undefined,
-    });
-  }
-
-  // ② 治疗友军（春风化雨）。含施法者自己：它本来就在圈里。
-  let healedTotal = 0;
-  if (p.heal) {
-    const amount = p.heal.base + p.heal.perRank * Math.max(0, rank);
-    for (const u of s.units) {
-      if (u.hp <= 0 || u.owner !== self.owner) continue;
-      if (distToUnit(c.state, center, u) > radius) continue;
-      const before = u.hp;
-      u.hp = Math.min(c.api.maxHpOf(s, u), u.hp + amount);
-      healedTotal += u.hp - before;
+    if (!p.atSelf) {
+      const dist = Math.abs(self.x - center.x) + Math.abs(self.y - center.y);
+      if (dist > range) {
+        c.result.ok = false;
+        c.result.reason = `太远了（${skillName}射程 ${range} 格）`;
+        return;
+      }
     }
-  }
 
-  // ③ 灵雨：只在中心留一汪（铺满整片会让灵气一步到顶，失去"临时"的意思）
-  let qiPlaced = 0;
-  if (p.qiSpring) {
-    addMark(s, {
-      kind: 'spell-qi-spring',
-      owner: self.owner,
-      x: center.x,
-      y: center.y,
-      charges: p.qiSpring.rounds,
-      data: { qi: p.qiSpring.amount },
-    });
-    qiPlaced = p.qiSpring.amount;
-  }
+    if (!paySpellCost(c, cost)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${cost} 点）`;
+      return;
+    }
 
-  c.api.noteHeat(s, center.x, center.y);
-  const bits: string[] = [];
-  if (placed > 0) bits.push(`${placed} 格化为场`);
-  if (healedTotal > 0) bits.push(`治疗 ${healedTotal} 点`);
-  if (qiPlaced > 0) bits.push(`留下一汪灵雨（每轮 +${qiPlaced} 灵气）`);
-  c.result.log =
-    bits.length > 0
-      ? `${name}施放${skillName}，${bits.join('，')}（耗 ${cost} 灵力）`
-      : `${name}施放${skillName}，但那一片已经全是同样的场，没有叠加`;
+    const rank = getRank(self);
+
+    // ① 主场（火海 / 刀山 / 敕令）。敕令要记住"谁放的、当时站在哪"，
+    //    因为它的失效判据是"施法者移动或阵亡"。
+    let placed = 0;
+    if (p.kind) {
+      placed = placeField(s, c.board, {
+        owner: self.owner,
+        kind: p.kind,
+        center,
+        radius,
+        dmg: fieldDamage(p, rank),
+        // 刀山踩一次就散（charges 1）；火海按轮数活，由 mark 的 onTurnStart 扣；
+        // 敕令不靠次数失效（人走即散，见 spell-edict 的注释），给一个大额度即可。
+        charges: p.kind === 'spell-blade' ? 1 : p.kind === 'spell-edict' ? 99 : (p.rounds ?? 3),
+        physical: p.physical,
+        custom: p.kind === 'spell-edict' ? { caster: self.id, cx: self.x, cy: self.y } : undefined,
+      });
+    }
+
+    // ② 治疗友军（春风化雨）。含施法者自己：它本来就在圈里。
+    let healedTotal = 0;
+    if (p.heal) {
+      const amount = p.heal.base + p.heal.perRank * Math.max(0, rank);
+      for (const u of s.units) {
+        if (u.hp <= 0 || u.owner !== self.owner) continue;
+        if (distToUnit(c.state, center, u) > radius) continue;
+        const before = u.hp;
+        u.hp = Math.min(c.api.maxHpOf(s, u), u.hp + amount);
+        healedTotal += u.hp - before;
+      }
+    }
+
+    // ③ 灵雨：只在中心留一汪（铺满整片会让灵气一步到顶，失去"临时"的意思）
+    let qiPlaced = 0;
+    if (p.qiSpring) {
+      addMark(s, {
+        kind: 'spell-qi-spring',
+        owner: self.owner,
+        x: center.x,
+        y: center.y,
+        charges: p.qiSpring.rounds,
+        data: { qi: p.qiSpring.amount },
+      });
+      qiPlaced = p.qiSpring.amount;
+    }
+
+    c.api.noteHeat(s, center.x, center.y);
+    const bits: string[] = [];
+    if (placed > 0) bits.push(`${placed} 格化为场`);
+    if (healedTotal > 0) bits.push(`治疗 ${healedTotal} 点`);
+    if (qiPlaced > 0) bits.push(`留下一汪灵雨（每轮 +${qiPlaced} 灵气）`);
+    c.result.log =
+      bits.length > 0
+        ? `${name}施放${skillName}，${bits.join('，')}（耗 ${cost} 灵力）`
+        : `${name}施放${skillName}，但那一片已经全是同样的场，没有叠加`;
+  },
 });

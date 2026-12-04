@@ -13,7 +13,7 @@
  */
 import type { GameState, Unit, SkillDef } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
-import { registerSkillEffect, registerSkillReadyCheck } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { isCultivatorUnit } from '../identity.ts';
 import { getRank } from '../progression.ts';
 
@@ -41,26 +41,29 @@ function canSkyStep(s: GameState, u: Unit, api: AbilityApi): string | null {
 
 // 就绪检查按 **skill.id** 查（见 rules.ts 的 SKILL_READY_CHECKS[k.id]），
 // 不是按 effect 名——两者同名时无所谓，不同名时写错就静默失效。
-registerSkillReadyCheck('sky-step', (s, u, api) => canSkyStep(s, u, api!) ?? true);
 
-registerSkillEffect('sky-step', (c) => {
-  const why = canSkyStep(c.state, c.self, c.api);
-  if (why) { c.result.ok = false; c.result.reason = why; return; }
+registerSkill({
+  id: 'sky-step',
+  run: (c) => {
+    const why = canSkyStep(c.state, c.self, c.api);
+    if (why) { c.result.ok = false; c.result.reason = why; return; }
 
-  const targetAir = !c.api.isAirborne(c.state, c.self);
-  const blockers = c.api
-    .unitsAt(c.state, c.board, c.self.x, c.self.y)
-    .filter((u) => u.id !== c.self.id && c.api.isAirborne(c.state, u) === targetAir);
-  if (blockers.length > 0) {
-    c.result.ok = false;
-    c.result.reason = targetAir ? '同一格已有其他空中单位' : '同一格已有其他地面单位';
-    return;
-  }
+    const targetAir = !c.api.isAirborne(c.state, c.self);
+    const blockers = c.api
+      .unitsAt(c.state, c.board, c.self.x, c.self.y)
+      .filter((u) => u.id !== c.self.id && c.api.isAirborne(c.state, u) === targetAir);
+    if (blockers.length > 0) {
+      c.result.ok = false;
+      c.result.reason = targetAir ? '同一格已有其他空中单位' : '同一格已有其他地面单位';
+      return;
+    }
 
-  if (targetAir) c.self.layer = 'air';
-  else delete c.self.layer;
+    if (targetAir) c.self.layer = 'air';
+    else delete c.self.layer;
 
-  c.self.moveSpent = (c.self.moveSpent ?? 0) + SKY_STEP_MOVE_COST;
-  c.self.custom = { ...(c.self.custom ?? {}), skyStepTurn: c.state.turn };
-  c.result.log = `${c.api.utype(c.state, c.self.type).name} ${targetAir ? '升空' : '落地'}`;
+    c.self.moveSpent = (c.self.moveSpent ?? 0) + SKY_STEP_MOVE_COST;
+    c.self.custom = { ...(c.self.custom ?? {}), skyStepTurn: c.state.turn };
+    c.result.log = `${c.api.utype(c.state, c.self.type).name} ${targetAir ? '升空' : '落地'}`;
+  },
+  ready: (s, u, api) => canSkyStep(s, u, api!) ?? true,
 });

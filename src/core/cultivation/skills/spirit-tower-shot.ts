@@ -12,7 +12,7 @@
  * 这里的两个常量就是给 `units.ts` 反向取用的。
  */
 import type { SkillDef } from '../../types.ts';
-import { registerSkillEffect, registerSkillReadyCheck } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { resOf, addRes } from '../../resources.ts';
 import { SPIRIT_STONE } from '../resources.ts';
 
@@ -33,18 +33,19 @@ export const TOWER_CHARGE_SKILL: SkillDef = {
 };
 
 // ── 实现 ──────────────────────────────────────────
-// 就绪检查按 **skill.id** 查（rules.ts 的 SKILL_READY_CHECKS[k.id]），
-// 所以这里必须是 'tower-charge'，不是 effect 名。写成后者会静默失效：
-// 0 灵石时按钮照样是亮的，点下去才报错。
-registerSkillReadyCheck('tower-charge', (s, u) => {
-  const p = s.players[u.owner];
-  if (resOf(p, SPIRIT_STONE) < TOWER_CHARGE_COST) {
-    return `灵石不足（需要 ${TOWER_CHARGE_COST} 灵石）`;
-  }
-  return true;
-});
-
-registerSkillEffect('spirit-tower-shot', (c) => {
+/*
+ * ⚠️ 这个文件是"**技能 id 和结算代码不同名**"的样板：
+ *   技能 id 是 `tower-charge`（存档、冷却、就绪检查都认它）
+ *   结算代码是 `spirit-tower-shot`（这段代码可以被多条技能共用）
+ *
+ * 2026-12-04 合表之前，这里要写两行不同 key 的注册，注释还得提醒
+ * "必须是 skill.id，不是 effect 名，写成后者会静默失效"。
+ * 现在一句话就表达完了：`id` 是身份，`impl` 是用哪段代码。
+ */
+registerSkill({
+  id: 'tower-charge',
+  impl: 'spirit-tower-shot',
+  run: (c) => {
   const p = c.state.players[c.self.owner];
   if (resOf(p, SPIRIT_STONE) < TOWER_CHARGE_COST) {
     c.result.ok = false;
@@ -60,4 +61,17 @@ registerSkillEffect('spirit-tower-shot', (c) => {
 
   const name = c.api.utype(c.state, c.self.type).name;
   c.result.log = `${name} 消耗 ${TOWER_CHARGE_COST} 灵石，灵气激荡，本回合获得 ${TOWER_BURST_CHARGES} 次攻击次数`;
+  },
+  /*
+  /*
+   * 就绪检查：灵石不够时按钮提前变灰，而不是点下去才报错。
+   * 以前靠注释提醒"key 必须是 skill.id"，现在它长在同一条声明里，不会再写错。
+   */
+  ready: (s, u) => {
+    const p = s.players[u.owner];
+    if (resOf(p, SPIRIT_STONE) < TOWER_CHARGE_COST) {
+      return `灵石不足（需要 ${TOWER_CHARGE_COST} 灵石）`;
+    }
+    return true;
+  },
 });

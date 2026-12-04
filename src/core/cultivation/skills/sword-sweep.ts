@@ -4,7 +4,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（原因见 sky-step.ts 顶部）。
  */
 import type { GameState, Unit, SkillDef } from '../../types.ts';
-import { registerSkillEffect, registerSkillReadyCheck, registerSkillPreview } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { getExp, getRank, addExp } from '../progression.ts';
 import { boardIdOf } from '../../board.ts';
 import { coversTile, unitsOnBoard } from '../../query.ts';
@@ -43,11 +43,6 @@ export const SWORD_SWEEP_SKILL: SkillDef = {
 };
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillReadyCheck('sword-sweep', (s, u) => {
-  const left = u.attacksLeft ?? (s.unitTypes[u.type].burst ?? 1);
-  return left > 0;
-});
-
 /**
  * 算出剑气打向 (targetX, targetY) 时，覆盖的所有格子坐标。
  *
@@ -64,106 +59,113 @@ function getSwordSweepCells(
   return rayCells(s, self, { x: targetX, y: targetY }, sweepReachForRank(getRank(self)));
 }
 
-registerSkillEffect('sword-sweep', (c) => {
-  // 1. 扣除攻击次数
-  if (c.self.attacksLeft === undefined) {
-    c.self.attacksLeft = c.api.attacksPerTurn(c.state, c.self);
-  }
-  if (c.self.attacksLeft <= 0) {
-    c.result.ok = false;
-    c.result.reason = '本回合的攻击次数已经用光了，无法再挥剑';
-    return;
-  }
-  c.self.attacksLeft -= 1;
-  if (c.self.attacksLeft <= 0) {
-    c.self.acted = true;
-  }
-  // 照抄普攻的收尾：出手即定身（设计如此，不是遗漏）
-  c.self.moved = true;
+registerSkill({
+  id: 'sword-sweep',
+  run: (c) => {
+    // 1. 扣除攻击次数
+    if (c.self.attacksLeft === undefined) {
+      c.self.attacksLeft = c.api.attacksPerTurn(c.state, c.self);
+    }
+    if (c.self.attacksLeft <= 0) {
+      c.result.ok = false;
+      c.result.reason = '本回合的攻击次数已经用光了，无法再挥剑';
+      return;
+    }
+    c.self.attacksLeft -= 1;
+    if (c.self.attacksLeft <= 0) {
+      c.self.acted = true;
+    }
+    // 照抄普攻的收尾：出手即定身（设计如此，不是遗漏）
+    c.self.moved = true;
 
-  // 2. 算路径
-  const tx = c.target?.x ?? c.self.x + 1;
-  const ty = c.target?.y ?? c.self.y;
-  // 路径按施法者那张图算：月球上的剑气不该扫到地球同坐标的人
-  const hitCells = getSwordSweepCells(c.state, c.self, tx, ty);
+    // 2. 算路径
+    const tx = c.target?.x ?? c.self.x + 1;
+    const ty = c.target?.y ?? c.self.y;
+    // 路径按施法者那张图算：月球上的剑气不该扫到地球同坐标的人
+    const hitCells = getSwordSweepCells(c.state, c.self, tx, ty);
 
-  // 战况烈度：剑气扫过的每一格都记，含空格——这才是"范围"的完整口径。
-  // noteHeatCell 默认记到"当前行动方的对手"账上，正好是"对方阵地上的弹坑"。
-  for (const cell of hitCells) {
-    c.api.noteHeat(c.state, cell.x, cell.y, boardIdOf(c.self));
-  }
+    // 战况烈度：剑气扫过的每一格都记，含空格——这才是"范围"的完整口径。
+    // noteHeatCell 默认记到"当前行动方的对手"账上，正好是"对方阵地上的弹坑"。
+    for (const cell of hitCells) {
+      c.api.noteHeat(c.state, cell.x, cell.y, boardIdOf(c.self));
+    }
 
-  const board = boardIdOf(c.self);
-  const covered = (target: Parameters<typeof coversTile>[1]): boolean =>
-    boardIdOf(target) === board && target.owner !== null && !c.api.sameTeam(c.state, target.owner, c.self.owner) &&
-    hitCells.some(({ x, y }) => coversTile(c.state, target, x, y));
-  const victims = unitsOnBoard(c.state, c.board).filter((u) => u.hp > 0 && covered(u));
-  const cityVictims = c.state.cities.filter((city) => !city.ruined && covered(city));
+    const board = boardIdOf(c.self);
+    const covered = (target: Parameters<typeof coversTile>[1]): boolean =>
+      boardIdOf(target) === board && target.owner !== null && !c.api.sameTeam(c.state, target.owner, c.self.owner) &&
+      hitCells.some(({ x, y }) => coversTile(c.state, target, x, y));
+    const victims = unitsOnBoard(c.state, c.board).filter((u) => u.hp > 0 && covered(u));
+    const cityVictims = c.state.cities.filter((city) => !city.ruined && covered(city));
 
-  // 4. 记起始修为：用来在战报里报本次总增长（命中基础 + onUnitKilled 给的斩杀经验）
-  const expBefore = getExp(c.self);
+    // 4. 记起始修为：用来在战报里报本次总增长（命中基础 + onUnitKilled 给的斩杀经验）
+    const expBefore = getExp(c.self);
 
-  // 5. 伤害结算
-  let expGain = SWEEP_EXP_CAST;
-  let logExtra = '';
-  let deadCount = 0;
+    // 5. 伤害结算
+    let expGain = SWEEP_EXP_CAST;
+    let logExtra = '';
+    let deadCount = 0;
 
-  if (victims.length > 0 || cityVictims.length > 0) {
-    expGain += (victims.length + cityVictims.length) * SWEEP_EXP_PER_HIT;
-    let totalDmg = 0;
+    if (victims.length > 0 || cityVictims.length > 0) {
+      expGain += (victims.length + cityVictims.length) * SWEEP_EXP_PER_HIT;
+      let totalDmg = 0;
 
-    // 剑修技能模式：境界加成从普攻 ×0.8 切到 ×1.2
-    c.self.custom ??= {};
-    c.self.custom.swordSweepActive = true;
-    try {
+      // 剑修技能模式：境界加成从普攻 ×0.8 切到 ×1.2
+      c.self.custom ??= {};
+      c.self.custom.swordSweepActive = true;
+      try {
+        for (const v of victims) {
+          const dmg = c.api.computeDamage(c.state, c.self, v);
+          // 走唯一出口：剑气也是直接伤害，守御阵该能替友军接下这一道。
+          // 城池不在此列——它是 City，不是 Unit，转移钩子只认单位。
+          c.api.hurt(c.state, v, dmg, { source: c.self });
+          totalDmg += dmg;
+        }
+        for (const city of cityVictims) {
+          const damage = c.api.computeDamage(c.state, c.self, city);
+          totalDmg += c.api.hurtCity(c.state, city, damage, c.self);
+        }
+      } finally {
+        delete c.self.custom.swordSweepActive;
+      }
+
+      // 命中基础经验（可能触发突破）
+      addExp(c.self, c.state, expGain);
+
+      // 逐人走完整死亡流程：onDeath、onUnitKilled 会依次触发。
+      // 剑修的斩杀经验（20/人）由 onUnitKilled 给，这里不重复加。
       for (const v of victims) {
-        const dmg = c.api.computeDamage(c.state, c.self, v);
-        // 走唯一出口：剑气也是直接伤害，守御阵该能替友军接下这一道。
-        // 城池不在此列——它是 City，不是 Unit，转移钩子只认单位。
-        c.api.hurt(c.state, v, dmg, { source: c.self });
-        totalDmg += dmg;
+        if (v.hp > 0) continue;
+        c.api.killUnit(c.state, v, c.self, `${c.api.utype(c.state, v.type).name} 被剑气斩杀`);
+        deadCount++;
       }
-      for (const city of cityVictims) {
-        const damage = c.api.computeDamage(c.state, c.self, city);
-        totalDmg += c.api.hurtCity(c.state, city, damage, c.self);
-      }
-    } finally {
-      delete c.self.custom.swordSweepActive;
+
+      // 组装战报
+      const hitTexts: string[] = [];
+      if (victims.length > 0) hitTexts.push(`${victims.length} 人`);
+      if (cityVictims.length > 0) hitTexts.push(`${cityVictims.length} 城`);
+
+      const parts: string[] = [];
+      if (hitTexts.length > 0) parts.push(`命中 ${hitTexts.join('、')}`);
+      if (deadCount > 0) parts.push(`斩杀 ${deadCount} 人`);
+      parts.push(totalDmg > 0 ? `造成 ${totalDmg} 伤害` : `未造成伤害`);
+      logExtra = `，${parts.join('，')}`;
+    } else {
+      // 落空也给一点基础修为（原有设计：练剑一轮）
+      addExp(c.self, c.state, expGain);
+      logExtra = `，剑气落空`;
     }
 
-    // 命中基础经验（可能触发突破）
-    addExp(c.self, c.state, expGain);
-
-    // 逐人走完整死亡流程：onDeath、onUnitKilled 会依次触发。
-    // 剑修的斩杀经验（20/人）由 onUnitKilled 给，这里不重复加。
-    for (const v of victims) {
-      if (v.hp > 0) continue;
-      c.api.killUnit(c.state, v, c.self, `${c.api.utype(c.state, v.type).name} 被剑气斩杀`);
-      deadCount++;
-    }
-
-    // 组装战报
-    const hitTexts: string[] = [];
-    if (victims.length > 0) hitTexts.push(`${victims.length} 人`);
-    if (cityVictims.length > 0) hitTexts.push(`${cityVictims.length} 城`);
-
-    const parts: string[] = [];
-    if (hitTexts.length > 0) parts.push(`命中 ${hitTexts.join('、')}`);
-    if (deadCount > 0) parts.push(`斩杀 ${deadCount} 人`);
-    parts.push(totalDmg > 0 ? `造成 ${totalDmg} 伤害` : `未造成伤害`);
-    logExtra = `，${parts.join('，')}`;
-  } else {
-    // 落空也给一点基础修为（原有设计：练剑一轮）
-    addExp(c.self, c.state, expGain);
-    logExtra = `，剑气落空`;
-  }
-
-  // 6. 战报：修为报本次总增长（命中基础 + onUnitKilled 给的斩杀经验）
-  const totalExp = getExp(c.self) - expBefore;
-  c.result.log = `剑气纵横${logExtra}，修为 +${totalExp}`;
+    // 6. 战报：修为报本次总增长（命中基础 + onUnitKilled 给的斩杀经验）
+    const totalExp = getExp(c.self) - expBefore;
+    c.result.log = `剑气纵横${logExtra}，修为 +${totalExp}`;
+  },
+  ready: (s, u) => {
+    const left = u.attacksLeft ?? (s.unitTypes[u.type].burst ?? 1);
+    return left > 0;
+  },
+  preview: (c) => {
+    const cells = getSwordSweepCells(c.state, c.self, c.target.x, c.target.y);
+    return cells.map(cell => cell.y * c.state.w + cell.x);
+  },
 });
 
-registerSkillPreview('sword-sweep', (c) => {
-  const cells = getSwordSweepCells(c.state, c.self, c.target.x, c.target.y);
-  return cells.map(cell => cell.y * c.state.w + cell.x);
-});
