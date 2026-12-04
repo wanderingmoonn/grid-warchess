@@ -3761,7 +3761,7 @@ export function run() {
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(3)); // 4 期
     teachSpell(mage, spellOf('yi-yuan-fu-shi')!);
-    rootFor(mage, 2);
+    rootFor(abilityApi.putStatus, mage, 2);
     assert.ok(isRooted(mage), '先挂个定身');
 
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'yi-yuan-fu-shi' });
@@ -3778,10 +3778,29 @@ export function run() {
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'zhu-xie-bi-yi' });
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const caster = byId(r.state, mage.id);
-    stunFor(caster, 2);
-    rootFor(caster, 2);
+    /*
+     * 2026-12-04 第 11 步：`stunFor` / `rootFor` 改成走 `putStatus`
+     * （以前它们自己直写 `u.status[...]`，绕过了免疫判断）。
+     * 这条用例现在验的是**真路径**：如果 putStatus 不挡负面，
+     * 下面两条断言就会红。
+     */
+    stunFor(abilityApi.putStatus, caster, 2);
+    rootFor(abilityApi.putStatus, caster, 2);
     assert.ok(!isStunned(caster), '麻痹挂不上');
     assert.ok(!isRooted(caster), '定身挂不上');
+
+    /*
+     * 2026-12-04 第 11 步新验的：**中毒、灼烧这类核心状态也该被挡**。
+     *
+     * 以前诸邪辟易只在 `stunFor` / `rootFor` / `timedStatusFor` 三处判断，
+     * 而中毒走的是核心的 `putStatusOn`——说明上写着"免疫减益"，
+     * 实际一条核心负面都挡不住。
+     */
+    for (const key of ['poison', 'burn', 'curse', 'slow']) {
+      assert.equal(abilityApi.putStatus(caster, key, 3), false, `负面「${key}」该被诸邪辟易挡住`);
+    }
+    // 增益不该被挡：挡了会变成"开了诸邪辟易就吃不了药"
+    assert.equal(abilityApi.putStatus(caster, 'spell-ti-shu', 2), true, '增益「体术」照常贴得上');
   });
 
   test('破碎虚空：射程拉满、攻击次数翻倍', () => {

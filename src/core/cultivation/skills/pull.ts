@@ -176,7 +176,7 @@ registerSkillEffect('pull', (c: SkillCtx) => {
   for (const v of cast.victims) {
     const steps = pullVictim(c, v, toward, p.steps);
     dragged += steps;
-    if (p.root) rootFor(v, p.root);
+    if (p.root) rootFor(c.api.putStatus, v, p.root);
     if (dmg > 0) {
       const r = strike(
         c,

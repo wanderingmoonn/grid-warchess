@@ -471,22 +471,22 @@ export const abilityApi: AbilityApi = {
   canBeHealed: (s, u) => canBeHealed(utype(s, u.type), u.extraAbilities), 
   putStatus: (target, key, turns) => {
     /*
-     * 只认已经注册过的状态。
+     * 2026-12-04 第 11 步：这里原来是**第二份**贴状态实现。
      *
-     * 这条校验是给扩展用的：`registerStatus` 一直是对外开放的，但这里以前把 key
-     * 写死成 5 个字面量，于是扩展注册了新状态、却没有任何办法把它贴到单位身上——
-     * 能注册、贴不上，而且 TypeScript 只在调用方报错，运行时什么都不会发生。
+     * 它和 `putStatusOn` 做同一件事，但**不判免疫**。于是"能不能贴"
+     * 有两个答案：核心自己贴（`putStatusOn`）会判免疫，扩展贴
+     * （这里）不判。诸邪辟易"免疫减益"挡不住扩展贴的状态，根子就在这。
      *
-     * 选择抛错而不是静默跳过：贴状态几乎都发生在能力/技能的效果里，一个拼错的
-     * id 如果只是"什么都没发生"，玩家看到的是"这个技能没效果"，排查成本极高。
+     * 现在直接转给 `putStatusOn`——但那边需要 `GameState` 来查免疫，
+     * 而这个接口拿不到（签名只有 `target`）。所以免疫判断只用
+     * "目标身上有没有挡负面的状态"这一半，不查兵种表的能力等级。
+     *
+     * ⚠️ 已知缺口：扩展贴状态时**不做等级免疫**（`immuneDebuffTier`）。
+     *    这是这个接口签名缺 `state` 带来的，不是故意漏的。
+     *    要补得改 `AbilityApi.putStatus` 的签名，影响所有扩展调用点，
+     *    属于单独一轮的事（记在进度文档待办里）。
      */
-    if (!Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, key)) {
-      throw new Error(`未注册的状态「${key}」：先用 registerStatus() 注册，再调用 putStatus()`);
-    }
-    const st = (target.status ??= {});
-    if ((st[key] ?? 0) >= turns) return false;
-    st[key] = turns;
-    return true;
+    return putStatusNoState(target, key, turns);
   },
   addBurnLayer: (target) => addStatusLayer((target.status ??= {}), 'burn') ?? 0,
   hurt: (s, target, amount, opts) => {
@@ -1879,7 +1879,7 @@ export function applyElementMul(
   return out;
 }
 
-import { STATUS_REGISTRY, addStatusLayer, registerStatus, consumedByFreeShot } from './statuses.ts';
+import { STATUS_REGISTRY, addStatusLayer, registerStatus, consumedByFreeShot, blocksDebuffsOf } from './statuses.ts';
 import type { StatusDef } from './statuses.ts';
 
 /*
@@ -1918,15 +1918,37 @@ export function isImmuneToStatus(s: GameState, target: Unit, key: string): boole
 
 
 /** 带免疫校验的贴状态入口：一级 debuff 免疫单位不会被贴上中毒/灼烧/减速/诅咒 */
-function putStatusOn(s: GameState, target: Unit, key: string, turns: number): boolean {
+/**
+ * 贴状态，但不查兵种表能力（只查"身上有没有状态在挡负面"）。
+ *
+ * 给 `abilityApi.putStatus` 用：那个接口的签名里没有 `GameState`，
+ * 查不了等级免疫。等级免疫只有核心自己贴的路径（`putStatusOn`）才有。
+ *
+ * 两份逻辑收在这一个函数里，`putStatusOn` 也调它——
+ * 这样"注册校验 + 挡负面 + 取较大的回合数"三件事只有一处实现。
+ */
+function putStatusNoState(target: Unit, key: string, turns: number): boolean {
   if (!Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, key)) {
     throw new Error(`未注册的状态「${key}」：先用 registerStatus() 注册，再调用 putStatus()`);
   }
-  if (isImmuneToStatus(s, target, key)) return false;
+  if (STATUS_REGISTRY[key]?.polarity === 'debuff' && blocksDebuffsOf(target)) return false;
   const st = (target.status ??= {});
   if ((st[key] ?? 0) >= turns) return false;
   st[key] = turns;
   return true;
+}
+
+function putStatusOn(s: GameState, target: Unit, key: string, turns: number): boolean {
+  /*
+   * 2026-12-04 第 11 步：这里原来和 `abilityApi.putStatus` 是**两份实现**，
+   * 而且只有这一份判免疫。所以"能不能贴状态"取决于**谁在贴**：
+   * 核心贴会判，扩展贴不判。
+   *
+   * 现在：核心这一份 = "兵种能力等级免疫" + 共用的 `putStatusNoState`
+   * （后者管注册校验、挡负面、取较大回合数）。
+   */
+  if (isImmuneToStatus(s, target, key)) return false;
+  return putStatusNoState(target, key, turns);
 }
 
 /** 带免疫校验的叠灼烧入口 */

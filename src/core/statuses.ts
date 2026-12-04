@@ -264,6 +264,24 @@ export interface StatusDef {
    */
   consumedByFreeShot?: boolean;
 
+  /**
+   * 身上有这条状态时，**新的负面状态贴不上来**。
+   *
+   * 2026-12-04 状态并表 第 11 步。修真包的「诸邪辟易」就是它
+   * （"一段时间内免疫减益"）。
+   *
+   * ── 为什么做成一个字段，而不是让核心问"有没有诸邪辟易" ──────────
+   *
+   * 以前这件事写在修真包三个函数里（`stunFor` / `rootFor` / `timedStatusFor`），
+   * 各自 `if (ignoresDebuffOf(u)) return;`。结果它只挡得住**走那三个函数**的状态：
+   * 麻痹、定身、熔甲。中毒、灼烧、减速、诅咒走的是核心的 `putStatusOn`，
+   * 一条都挡不住——而说明上写的是"免疫减益"。
+   *
+   * 现在三个判断全部删掉，只留核心入口这一处。加任何新负面状态都自动被挡，
+   * 不用再去每个施加入口补一句。
+   */
+  blocksDebuffs?: boolean;
+
 
   /** 修正视野 */
   modifyVision?: (s: GameState, u: Unit, val: number, vision: number) => number;
@@ -426,4 +444,19 @@ export function purgeDebuffs(u: Unit, maxTier: number): number {
     cleared += 1;
   }
   return cleared;
+}
+
+/**
+ * 这个单位身上有没有状态在"挡掉新的负面"（诸邪辟易）。
+ *
+ * 只回答"有没有人在挡"，不回答"挡哪些"——目前是负面一律挡。
+ * 真要分等级再说，别提前 generalization。
+ */
+export function blocksDebuffsOf(u: Unit): boolean {
+  if (!u.status) return false;
+  for (const [key, val] of Object.entries(u.status)) {
+    if (typeof val !== 'number' || val <= 0) continue;
+    if (STATUS_REGISTRY[key]?.blocksDebuffs) return true;
+  }
+  return false;
 }

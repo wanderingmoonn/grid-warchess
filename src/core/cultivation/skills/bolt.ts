@@ -338,7 +338,7 @@ registerSkillEffect('bolt', (c) => {
   // 只给活着的挂状态：给刚打死的尸体挂麻痹毫无意义，而且会让战报解释不通
   if (p.stun) {
     for (const v of victims) {
-      if (v.hp > 0) stunFor(v, p.stun);
+      if (v.hp > 0) stunFor(c.api.putStatus, v, p.stun);
     }
   }
 

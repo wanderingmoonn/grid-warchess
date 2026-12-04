@@ -54,12 +54,19 @@ registerStatus({
  * 取 max 而不是覆盖：两发雷打在同一个单位上不该变成"麻痹 1 回合"
  * （那是"后一发把前一发顶掉了"），该按更长的那个算。
  */
-export function stunFor(u: Unit, turns: number): void {
-  if (turns <= 0) return;
-  // 诸邪辟易：免疫减益期间，麻痹/定身/熔甲一律挂不上去
-  if (ignoresDebuffOf(u)) return;
-  u.status ??= {};
-  u.status[STUN_STATUS] = Math.max(u.status[STUN_STATUS] ?? 0, turns + 1);
+export function stunFor(
+  put: (u: Unit, key: string, turns: number) => boolean,
+  u: Unit,
+  turns: number,
+): void {
+  /*
+   * 2026-12-04 第 11 步：改成走 `c.api.putStatus`，不再自己写 `u.status[...]`。
+   *
+   * 以前它绕过核心入口直写，于是"免疫减益"（诸邪辟易）得在这里再判一遍，
+   * 而中毒、灼烧走的是核心那边——同一个问题两个答案。
+   * 现在统一走 `putStatus`，挡不挡由核心一处决定。
+   */
+  timedStatusFor(put, u, STUN_STATUS, turns);
 }
 
 /** 这个单位现在是不是被麻痹着（`canCommand` 用它） */
@@ -99,11 +106,13 @@ registerStatus({
  * 和 `stunFor` 一样要 `+ 1`：状态在回合切换时先 tick 再减 1，
  * 存 1 会在对方接手回合的瞬间失效。理由见 `stunFor` 上面那段。
  */
-export function rootFor(u: Unit, turns: number): void {
-  if (turns <= 0) return;
-  if (ignoresDebuffOf(u)) return;
-  u.status ??= {};
-  u.status[ROOT_STATUS] = Math.max(u.status[ROOT_STATUS] ?? 0, turns + 1);
+export function rootFor(
+  put: (u: Unit, key: string, turns: number) => boolean,
+  u: Unit,
+  turns: number,
+): void {
+  // 同上：统一走 `putStatus`
+  timedStatusFor(put, u, ROOT_STATUS, turns);
 }
 
 /** 这个单位现在是不是被定身 */
@@ -136,7 +145,6 @@ export function timedStatusFor(
   turns: number,
 ): void {
   if (turns <= 0) return;
-  if (ignoresDebuffOf(u)) return;
   put(u, key, turns + 1);
 }
 
@@ -320,12 +328,21 @@ export const ZHU_XIE_STATUS = 'spell-zhu-xie';
 registerStatus({
   id: ZHU_XIE_STATUS,
   name: '诸邪辟易',
-  summary: '免疫减益状态',
+  summary: '免疫减益状态（身上有它的时候，新的负面状态贴不上来）',
   polarity: 'buff',
   tier: 2,
   from: 'cultivation',
   order: 745,
-  /* 没有通用钩子能表达"免疫减益"，由修真包的 `ignoresDebuffOf()` 读状态判断 */
+  /*
+   * 2026-12-04 第 11 步：从"修真包三个函数各自判断"改成核心的一个字段。
+   *
+   * 以前它只在 `stunFor` / `rootFor` / `timedStatusFor` 三处生效——
+   * 也就是只挡得住**法术给的**麻痹、定身、熔甲。中毒、灼烧、减速、诅咒
+   * 走核心的 `putStatusOn`，一条都挡不住，而说明上写着"免疫减益"。
+   *
+   * 现在 `putStatusOn` 会问"身上有没有状态声明挡负面"，全自动。
+   */
+  blocksDebuffs: true,
 });
 
 // ── 万族之劫：攻击力按麾下兵种种类数加成 ────────────
@@ -412,12 +429,10 @@ export function spellStateOf(u: Unit, id: string): Record<string, number> | unde
   return spellStateData(u, id);
 }
 
-/**
- * 这个单位身上有没有任何一条**法术状态在免减益**（诸邪辟易）。
+/*
+ * `ignoresDebuffOf()` 已删（2026-12-04 第 11 步）。
  *
- * 以前判断的是 `spellBuffsOf(u).ignoresDebuff`——那是"借一条状态装一个布尔值"。
- * 现在诸邪辟易是独立状态，直接看它在不在。
+ * 它原来是修真包自己判断"诸邪辟易还在不在"。现在这件事由核心的
+ * `StatusDef.blocksDebuffs` + `putStatusOn` 一处完成——
+ * 修真包不需要、也不该再自己判断一遍。
  */
-export function ignoresDebuffOf(u: Unit): boolean {
-  return hasSpellState(u, ZHU_XIE_STATUS);
-}

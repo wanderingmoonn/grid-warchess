@@ -111,7 +111,7 @@ export const ZHU_XIE_BI_YI_ROUNDS = 3;
 const ZHU_XIE_BI_YI: SpellRow = {
   id: 'zhu-xie-bi-yi',
   name: '诸邪辟易',
-  summary: `接下来 ${ZHU_XIE_BI_YI_ROUNDS} 回合**免疫减益**（麻痹、定身、熔甲一律挂不上）；耗 ${ZHU_XIE_BI_YI_COST} 灵力。`,
+  summary: `接下来 ${ZHU_XIE_BI_YI_ROUNDS} 回合**免疫减益**（中毒、灼烧、减速、诅咒、麻痹、定身、熔甲……所有负面状态一律挂不上；增益不受影响）；耗 ${ZHU_XIE_BI_YI_COST} 灵力。`,
   effect: 'rewrite',
   cost: ZHU_XIE_BI_YI_COST,
   range: 0,
