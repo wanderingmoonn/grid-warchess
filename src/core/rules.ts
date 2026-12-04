@@ -1708,6 +1708,17 @@ export function effectiveRange(s: GameState, u: Unit): number {
   if (typeof def.ammo === 'number' && outOfAmmo(s, u)) return 1;
   // 投斧：这一回合把射程拉长到技能给的值（矮人王 1 → 3）
   let range = u.heroBuff?.range ?? def.range;
+  // 状态改射程（2026-12-04 状态并表 第 3 步；族 6 的灵目术用它 +1）
+  //
+  // 放在扩展之前：和面板 `effectiveStats()` 的顺序保持一致，
+  // 否则会出现"面板写 4 格、实际只够 3 格"。两边顺序不一致是这个仓库
+  // 反复踩过的坑（护甲百分比那条注释讲过同一个问题）。
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    if (val <= 0) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifyRange) range = sdef.modifyRange(s, u, val, range);
+  }
   // 扩展可以再改（浓雾封顶、暴雨缩短）。放在技能之后，
   // 因为"天气"是场上条件，该对任何来源的射程一视同仁。
   for (const e of activeExpansions(s)) {
@@ -2204,7 +2215,20 @@ export function attacksPerTurn(s: GameState, u: Unit): number {
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyAttacks) attacks = e.hooks.modifyAttacks({ state: s, unit: u, attacks });
   }
-  return attacks;
+  /*
+   * 状态改攻击次数（2026-12-04 状态并表 第 3 步）。
+   *
+   * **放在扩展之后**，和射程相反。理由：攻击次数是"这一回合还能出手几次"
+   * 的最终值，而状态是挂在单位身上的实时效果（天魔解体 +1 次），
+   * 它该在扩展算完之后再加。射程那边反过来，是因为射程有个"上限"
+   * 需要天气最后压一遍，顺序错了会多打一格。
+   */
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (val <= 0 || isImmuneToStatus(s, u, key)) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifyAttacks) attacks = sdef.modifyAttacks(s, u, val, attacks);
+  }
+  return Math.max(0, attacks);
 }
 
 /** 这回合还剩几次攻击（没开始打时就是满的）。 */
@@ -2766,6 +2790,15 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     if (u.heroBuff?.range !== undefined && u.heroBuff.range !== rangeBase) {
       rangeItems.push({ label: '技能', delta: u.heroBuff.range - rangeBase });
       rangeNow = u.heroBuff.range;
+    }
+    // 状态改射程：顺序与 `effectiveRange()` 一致（状态 → 扩展）
+    for (const [key, val] of orderedStatuses(u.status)) {
+      if (val <= 0 || isImmuneToStatus(s, u, key)) continue;
+      const sdef = STATUS_REGISTRY[key];
+      if (!sdef?.modifyRange) continue;
+      const before = rangeNow;
+      rangeNow = sdef.modifyRange(s, u, val, rangeNow);
+      if (rangeNow !== before) rangeItems.push({ label: sdef.name, delta: rangeNow - before });
     }
     for (const e of activeExpansions(s)) {
       if (e.hooks.modifyRange) {

@@ -188,6 +188,31 @@ export interface StatusDef {
   /** 修正攻击力（可以留给未来的面板和使用，目前先挂着） */
   modifyAtk?: (s: GameState, u: Unit, val: number, atk: number) => number;
 
+  /**
+   * 修正射程。
+   *
+   * 2026-12-04 状态并表 第 3 步新接。以前这个能力只有 `heroBuff.range`
+   * 有（投斧把 1 拉成 3），状态做不到——所以"法术加成射程"只能绕道
+   * `custom.spellBuff`。接上之后状态能直接说"我的射程 +1"。
+   *
+   * 调用点在 `effectiveRange()`（结算）和 `effectiveStats()`（面板），
+   * 两处都必须在扩展钩子**之前**：场地条件（浓雾、暴雨）该对任何来源
+   * 的射程一视同仁，包括状态给的。
+   */
+  modifyRange?: (s: GameState, u: Unit, val: number, range: number) => number;
+
+  /**
+   * 修正攻击次数。
+   *
+   * 2026-12-04 状态并表 第 3 步新接。扩展那边早就有 `modifyAttacks` 钩子了
+   * （修真包的天魔解体用它 +1 次），但状态这一层没有，所以同样只能绕道。
+   *
+   * 调用点在 `attacksPerTurn()`：**扩展钩子之后**。理由和射程相反——
+   * 攻击次数是"这一回合还能出手几次"的最终值，状态的加成就该算在最后。
+   */
+  modifyAttacks?: (s: GameState, u: Unit, val: number, attacks: number) => number;
+
+
   /** 修正视野 */
   modifyVision?: (s: GameState, u: Unit, val: number, vision: number) => number;
 }
