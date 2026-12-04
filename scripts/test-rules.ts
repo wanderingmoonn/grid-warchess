@@ -4092,19 +4092,35 @@ test('自身损耗（土墙、临时召唤物）也要写进战报', () => {
   assert.equal(line!.open, true, '棋面上看得见的事不需要藏');
 });
 
-test('净化只清一层，大净化清全部', () => {
+test('净化清一级负面、大净化清全部负面，都不碰增益', () => {
+  /*
+   * 2026-12-04 状态并表 第 10 步：语义改了。
+   *
+   * 以前：小净化只清**一条**（硬编码 4 条里的第一条），大净化 `status = {}` 清一切。
+   * 现在：小净化清所有 `tier<=1` 的负面，大净化清所有负面（含二级），
+   *       两者都**不碰增益**。
+   */
   const s = fresh({ expansionIds: FANTASY });
   for (const [x, y] of [[5, 5], [5, 6], [6, 5]]) s.tiles[idx(s, x, y)].terrain = 'plain';
   place2(s, 'A', 'priest', 5, 5);
   const ward = place2(s, 'A', 'swordsman', 5, 6);
-  ward.status = { poison: 2, slow: 3 };
+  // 一级负面 2 条 + 二级负面 1 条 + 增益 1 条
+  ward.status = { poison: 2, slow: 3, sunder: 2, banner: 2 };
+  ward.statusData = { banner: { armor: 3, magicRes: 4 } };
   const r1 = applyAction(s, { type: 'END_TURN' });
   assert.ok(r1.ok);
   const r2 = applyAction(r1.state, { type: 'END_TURN' });
   assert.ok(r2.ok);
   const after = r2.state.units.find((u) => u.id === ward.id)!;
-  assert.equal(after.status?.poison, undefined, '净化按中毒→点燃→减速→诅咒的顺序先清中毒');
-  assert.equal(after.status?.slow, 2, '一次只清一层（先被中毒扣过一回合）');
+  assert.equal(after.status?.poison, undefined, '一级中毒要清掉');
+  assert.equal(after.status?.slow, undefined, '一级减速也要清掉（不是只清一条）');
+  /*
+   * 二级熔甲还在（值从 2 掉到 1 是**回合结算自然到期**，不是净化清的）。
+   * 一级中毒/减速是**直接没了**（不是掉到 1）——两者的区别正是这条要验的。
+   */
+  assert.ok((after.status?.sunder ?? 0) > 0, '二级熔甲小净化清不掉（只是自然减了 1）');
+  assert.ok((after.status?.banner ?? 0) > 0, '**增益绝不能被净化清掉**');
+  assert.ok(after.statusData?.banner, '增益的数据也还在');
 
   // 大净化：半径 2 一次清空。
   // 现在没有兵永久带这条能力（天使改成主动技能了），所以这里临时挂上去，

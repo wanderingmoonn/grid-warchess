@@ -47,7 +47,7 @@ import type { AbilityDef } from './abilities.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, marksAt } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
-import { registerStatus, claimStatuses } from './statuses.ts';
+import { registerStatus, claimStatuses, purgeDebuffs } from './statuses.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
 import type { GameState, Unit, UnitTypeDef } from './types.ts';
 
@@ -999,7 +999,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'purge',
     aiValue: { bonus: 0.05 },
     name: '净化',
-    summary: '回合开始时，自己和相邻友军各移除**一层**负面状态（中毒→点燃→减速→诅咒的顺序）。',
+    summary: '回合开始时，自己和相邻友军清掉身上所有**一级**负面状态（中毒、灼烧、减速、诅咒、沉默）；二级及以上照旧。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1009,14 +1009,12 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             const def = c.api.utype(c.state, c.self.type);
             let cleansed = 0;
             for (const t of auraTargets(c, 1)) {
-              if (!t.status) continue;
-              for (const k of ['poison', 'burn', 'slow', 'curse'] as const) {
-                if ((t.status[k] ?? 0) > 0) {
-                  delete t.status[k];
-                  cleansed += 1;
-                  break;
-                }
-              }
+              /*
+               * 2026-12-04 第 10 步：原来是硬编码 4 条（中毒/点燃/减速/诅咒），
+               * 后来加的状态一条都不在表里。现在按 polarity + tier 判，
+               * 清"所有一级负面"。
+               */
+              if (purgeDebuffs(t, 1) > 0) cleansed += 1;
             }
             if (cleansed > 0) c.api.pushLog(c.state, c.owner, `${def.name} 净化了 ${cleansed} 个单位的负面状态`);
           },
@@ -1027,7 +1025,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'purge-greater',
     name: '大净化',
-    summary: '回合开始时，半径 2 内友军的负面状态**全部**清空（小净化只解一层，它全解）。',
+    summary: '回合开始时，半径 2 内友军的负面状态**全部**清空（小净化只清一级，它连二级一起清）；增益不受影响。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1037,9 +1035,13 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             const def = c.api.utype(c.state, c.self.type);
             let cleansed = 0;
             for (const t of auraTargets(c, 2)) {
-              if (!t.status || Object.keys(t.status).length === 0) continue;
-              t.status = {};
-              cleansed += 1;
+              /*
+               * 2026-12-04 第 10 步：原来是 `t.status = {}`——清一切。
+               * 术法加持、护体灵光、圣旗全被一起抹掉，连回轨充能
+               * 那个玩家自己的尚方宝剑都没了。
+               * 现在只清负面（全部等级），增益和中立留着。
+               */
+              if (purgeDebuffs(t, Infinity) > 0) cleansed += 1;
             }
             if (cleansed > 0) c.api.pushLog(c.state, c.owner, `${def.name} 净化了 ${cleansed} 个单位的负面状态`);
           },
@@ -3420,10 +3422,8 @@ registerSkillEffect('descend', (c) => {
       t.hp = Math.min(max, t.hp + Math.max(1, Math.round(max * power)));
       healed += 1;
     }
-    if (t.status && Object.keys(t.status).length > 0) {
-      t.status = {};
-      cleansed += 1;
-    }
+    // 2026-12-04 第 10 步：原来清一切（`t.status = {}`），现在只清负面
+    if (purgeDebuffs(t, Infinity) > 0) cleansed += 1;
   }
   if (healed === 0 && cleansed === 0) {
     c.result.ok = false;

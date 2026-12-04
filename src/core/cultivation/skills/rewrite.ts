@@ -431,7 +431,14 @@ registerSkillEffect('rewrite', (c) => {
 
   if (p.mode === 'purge') {
     const before = Object.keys(self.status ?? {}).length;
+    /*
+     * 化遁术**故意清一切**，和净化不同（2026-12-04 第 10 步确认）：
+     * 它的文案就是"身上的状态与加成尽数化去"，连增益一起化掉是设计。
+     * 净化只清负面，它不清——两者不是同一件事。
+     */
     self.status = {};
+    // 数据也跟着清：状态没了数据留着不会出错，但会一直堆在存档里
+    self.statusData = {};
     const custom = { ...(self.custom ?? {}) };
     for (const k of PURGE_KEYS) delete custom[k];
     self.custom = custom;

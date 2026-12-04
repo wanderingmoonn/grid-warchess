@@ -1916,6 +1916,7 @@ export function isImmuneToStatus(s: GameState, target: Unit, key: string): boole
   return immuneDebuffTierOf(utype(s, target.type), target.extraAbilities) >= tier;
 }
 
+
 /** 带免疫校验的贴状态入口：一级 debuff 免疫单位不会被贴上中毒/灼烧/减速/诅咒 */
 function putStatusOn(s: GameState, target: Unit, key: string, turns: number): boolean {
   if (!Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, key)) {

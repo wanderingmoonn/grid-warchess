@@ -366,3 +366,64 @@ export function addStatusLayer(status: NonNullable<Unit['status']>, id: string):
 export function consumedByFreeShot(ids: readonly string[]): readonly string[] {
   return ids.filter((id) => STATUS_REGISTRY[id]?.consumedByFreeShot);
 }
+
+/* ==========================================================================
+ * 净化（2026-12-04 状态并表 第 10 步）
+ *
+ * ── 以前是什么样 ──────────────────────────────────────────────
+ *
+ *   · 小净化：硬编码清 `['poison','burn','slow','curse']` 四条；
+ *   · 大净化 / 救治：`unit.status = {}` —— **整个对象清空**。
+ *
+ * 前者的毛病：那四条是状态系统刚建立时的清单，后来加的咒缚、迟缓、熔甲、
+ * 麻痹、沉默……一条都不在内。玩家看着"净化"两个字按下去，中毒没了、熔甲还在。
+ *
+ * 后者的毛病：它不清"负面"，它清一切。术法加持、护体灵光、圣旗这些
+ * **自己想要的东西**一起没了。
+ *
+ * ── 现在 ────────────────────────────────────────────────────
+ *
+ * 只看 `polarity === 'debuff'`。`neutral`（仙帝凝视、张冠李戴）不清——
+ * 它们不是负面，"净化把仙帝凝视清掉"是另一条规则。
+ *
+ * 为什么放在 `statuses.ts` 而不是 `rules.ts`：扩展（奇想包、修真包）要调它，
+ * 而扩展不能 import `rules.ts`（会成环）。这里只用到注册表，不需要引擎。
+ * ======================================================================== */
+
+/** 这条状态是不是"负面"（净化只该清它）。查不到定义一律当不是 —— 宁可不删。 */
+export function isDebuffStatus(id: string): boolean {
+  return STATUS_REGISTRY[id]?.polarity === 'debuff';
+}
+
+/**
+ * 清掉身上的负面状态，返回清掉了**几条**。
+ *
+ * `maxTier`：只清等级不超过它的。小净化传 1，大净化传 `Infinity`。
+ *
+ * 按 `order` 顺序清（小的先走），和结算顺序一致——这样"先清中毒还是先清熔甲"
+ * 不会因为对象里字段的写入顺序而变。
+ *
+ * 清了状态顺手把 `statusData` 里对应的那份也删掉：留着不会出错
+ * （读之前一律先查 status），但会一直堆在存档里。
+ */
+export function purgeDebuffs(u: Unit, maxTier: number): number {
+  if (!u.status) return 0;
+  const ids = Object.keys(u.status)
+    .filter((k) => ((u.status?.[k] ?? 0) as number) > 0)
+    .sort((a, b) => (STATUS_REGISTRY[a]?.order ?? Number.MAX_SAFE_INTEGER) - (STATUS_REGISTRY[b]?.order ?? Number.MAX_SAFE_INTEGER));
+  let cleared = 0;
+  for (const key of ids) {
+    const def = STATUS_REGISTRY[key];
+    if (def?.polarity !== 'debuff') continue;
+    const tier = def.tier ?? 999;
+    if (tier > maxTier) continue;
+    delete u.status[key];
+    if (u.statusData) {
+      const rest = { ...u.statusData };
+      delete rest[key];
+      u.statusData = rest;
+    }
+    cleared += 1;
+  }
+  return cleared;
+}
