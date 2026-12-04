@@ -412,6 +412,8 @@ import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.t
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { levelById } from '../src/core/level.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
+// 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
+import { isImmuneToStatus } from '../src/core/rules.ts';
 import { BUILD_VERSION } from '../src/core/build-info.ts';
 import {
   SNAPSHOT_VERSION,
@@ -16746,6 +16748,75 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
   } finally {
     delete STATUS_REGISTRY['test-farsight'];
   }
+});
+
+test('贴状态只有一道门：扩展走 abilityApi 也要判等级免疫、判「挡负面」', () => {
+  /*
+   * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 2 步）：这条守的是"有没有第二个答案"。
+   *
+   * 并表第 11 步之后，核心自己贴（`putStatusOn`）会判兵种的能力等级免疫，
+   * 扩展走 `abilityApi.putStatus` 不判——因为那个接口的签名里没有 `GameState`，
+   * 查不到兵种表。于是同一句"给他上中毒"，取决于**谁在贴**：
+   *
+   *   · 核心的淬毒技能贴 → 圣洁免疫的单位挡得住；
+   *   · 修真包的法术、法宝贴 → 挡不住。
+   *
+   * 第 1 步把 `state` 补进了签名，两边都过 `putStatusOn`。这条用例就是为了
+   * 让"哪天有人又给扩展开一条捷径"当场变红。
+   *
+   * 断言用**具体真假值**而不是"变少了"：模糊断言抓不住双重计算，
+   * 也抓不住"两个入口各判一半"。这一批重构里踩过不止一次。
+   */
+  const s = fresh({ expansionIds: FANTASY });
+  clearArea(s, 4, 4, 7, 7);
+  // 独角兽重骑士：圣洁免疫（`debuff-immune-1` → `immuneDebuffTier: 1`）
+  const unicorn = place2(s, 'A', 'unicorn-knight', 5, 5);
+  // 对照组：别的兵种没有这条能力，同一句必须贴得上
+  const plain = place2(s, 'A', 'militia', 6, 5);
+  assert.equal(isImmuneToStatus(s, unicorn, 'poison'), true, '前提：独角兽确实免疫一级负面');
+  assert.equal(isImmuneToStatus(s, plain, 'poison'), false, '前提：民兵不免疫');
+
+  // ① 一级负面：走扩展入口，免疫的单位挡得住
+  assert.equal(
+    abilityApi.putStatus(s, unicorn, 'poison', 3),
+    false,
+    '免疫一级负面的单位，扩展也不该贴得上中毒',
+  );
+  assert.equal(unicorn.status?.poison, undefined, '返回 false 就必须什么都没写');
+
+  // ② 对照组：同一句对不免疫的单位照常生效
+  assert.equal(abilityApi.putStatus(s, plain, 'poison', 3), true, '不免疫的单位照常中毒');
+  assert.equal(plain.status?.poison, 3, '回合数按传进去的写');
+
+  // ③ 二级负面不受一级免疫影响——别把"免疫一级"写成"免疫一切"
+  assert.equal(abilityApi.putStatus(s, unicorn, 'sunder', 3), true, '熔甲是二级，圣洁免疫挡不住');
+  assert.equal(unicorn.status?.sunder, 3);
+
+  // ④ 增益不受影响："免疫负面"不是"免疫状态"
+  assert.equal(abilityApi.putStatus(s, unicorn, 'banner', 2), true, '圣旗是增益，该贴得上');
+
+  // ⑤ 身上有「诸邪辟易」时，扩展贴负面同样被挡（这一段第 11 步就有了，
+  //    这里钉住的是"补了 state 之后没把它弄丢"）
+  const shielded = place2(s, 'A', 'militia', 7, 5);
+  shielded.status = { 'spell-zhu-xie': 3 };
+  for (const key of ['poison', 'slow', 'curse', 'burn']) {
+    assert.equal(
+      abilityApi.putStatus(s, shielded, key, 3),
+      false,
+      `诸邪辟易在场，扩展也不该贴得上「${key}」`,
+    );
+  }
+
+  // ⑥ 少传 state 的老写法必须**当场抛错**，不能变成"贴了个叫 2 的状态"
+  //    能力接口是结构类型，加前置必填参数时 tsc 拦不住旧调用，只能运行时认。
+  //    认不出来就会静默错位——那是最难查的一类。
+  const legacy = place2(s, 'A', 'militia', 4, 5);
+  assert.throws(
+    () => (abilityApi.putStatus as unknown as (t: Unit, k: string, n: number) => boolean)(legacy, 'slow', 2),
+    /调用方式不对/,
+    '少传 state 的旧写法要报错，不能静默贴错东西',
+  );
+  assert.equal(legacy.status?.slow, undefined, '报错的那一下什么都没写进去');
 });
 
 runCultivation();

@@ -47,7 +47,7 @@ putShield(s, u, sh, rounds)                   ← 同上
 | 步 | 要做什么 | 如何验收 | 状态 |
 |---|---|---|---|
 | 1 | `AbilityApi.putStatus` 加 `s`；`abilityApi.putStatus` 转给 `putStatusOn`。改 14 个调用点 + `timedStatusFor` 传参链 | `npx tsc --noEmit` 绿；`test:rules` 1117 项不变 | 完成 |
-| 2 | 加回归用例：扩展贴负面时，等级免疫要挡住 | 新用例先红（改前）后绿（改后），其余 1117 不变 | 未完成 |
+| 2 | 加回归用例：扩展贴负面时，等级免疫要挡住 | 新用例先红（改前）后绿（改后），其余 1117 不变 | 完成 |
 | 3 | `applySpellState` 加 `s` 参数，改走 `putStatusOn`。改 5 个调用点 | tsc 绿；`test:rules` 全绿；抽一门法术确认贴得上 | 未完成 |
 | 4 | `putShield` 加 `s` 参数，改走 `putStatusOn`。改 2 个调用点 | tsc 绿；`test:rules` 全绿；护盾血吸满再碎一遍无异常 | 未完成 |
 | 5 | 删 `StatusDef.debuffTier` 字段与 7 处数据行 | tsc 绿（有漏读会报错）；`test:rules` 全绿 | 未完成 |
@@ -128,6 +128,19 @@ stunFor((u, k, n) => c.api.putStatus(s, u, k, n), v, p.stun)
   以前贴得上，现在贴不上。这就是修 bug，不是回归。
 
 ### 第 2 步：补回归用例
+
+**（2026-12-04 已完成。用例名：`贴状态只有一道门：扩展走 abilityApi 也要判等级免疫、判「挡负面」`，
+在 `scripts/test-rules.ts` 的 `runCultivation()` 之前。验了六件事：一级负面被挡（免疫单位）、
+对照组照常中毒、二级负面不受一级免疫、增益不受影响、诸邪辟易挡负面、
+少传 `state` 的老写法当场抛错。基线 1117 → **1118**。**
+
+**做的时候发现第 1 步有个真错误**：`abilityApi.putStatus` 的实现当初只写了三个形参
+（`(target, key, turns)`），第 4 个 `turns` 根本没占位。于是**所有走扩展入口的贴状态，
+回合数都是 `undefined`**——毒贴上去了、但不掉血也不消失。测试当时没红，是因为
+原有用例只断言"贴上/没贴上"，没断言"贴了几回合"。
+**教训：加参数时形参必须逐个写出来，不能只改类型。**
+现在改成 4 个形参 + 逐个类型校验（认出少传 `s` 就抛错），已回退重跑确认健康。
+）
 
 **放在** `scripts/test-rules.ts` 现有两个状态用例附近（`test-farsight` 那条后面）。
 

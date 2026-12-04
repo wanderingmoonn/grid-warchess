@@ -469,40 +469,35 @@ export const abilityApi: AbilityApi = {
   hashPick,
   hasAbility: (s, u, id) => hasAbilityOn(s, u, id),
   canBeHealed: (s, u) => canBeHealed(utype(s, u.type), u.extraAbilities), 
+  /*
+   * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 1 步）：签名补上了 `s`，
+   * 于是扩展贴状态也能判兵种的能力等级免疫——以前这里只有"挡负面"那一半。
+   *
+   * ⚠️ **参数个数必须照着签名写**（`(s, target, key, turns)`），不许省成 3 个装进
+   * `arguments` 里再猜。原因：`AbilityApi` 是**结构类型**，给它加一个前置必填参数
+   * 时，旧的 3 参调用**不会被 tsc 拦住**——`(me, 'test-farsight', 2)` 会被当成
+   * `(s = 单位, target = 'test-farsight', key = 2, turns = undefined)`，
+   * 运行时全部错位、状态名变成「2」，而且不报错。实测就是这条淹掉了 3 个用例。
+   *
+   * 所以这里把 4 个形参老老实实写出来，**并逐个校验类型**：`s` 得是对象、
+   * `target` 得是对象、`key` 得是字符串。少传 `s` 时这四个值会整体左移一格，
+   * 校验当场就能发现。**不要写成三个参数 + `arguments` 去猜**——那是把
+   * 类型系统关掉了之后再手写一遍。
+   */
   putStatus: (s, target, key, turns) => {
     /*
-     * 2026-12-04 第 11 步：这里原来是**第二份**贴状态实现。
+     * ── 形参校验（不是兜底，永久留着）──────────────────────────
      *
-     * 它和 `putStatusOn` 做同一件事，但**不判免疫**。于是"能不能贴"
-     * 有两个答案：核心自己贴（`putStatusOn`）会判免疫，扩展贴
-     * （这里）不判。诸邪辟易"免疫减益"挡不住扩展贴的状态，根子就在这。
-     *
-     * ── 现在（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 1 步）────────────
-     *
-     * 签名补上了 `s`，所以这里可以直接转 `putStatusOn`：
-     * 注册校验、挡负面、等级免疫三件事都在那一处。
-     * 以前那段"已知缺口：扩展贴状态不做等级免疫"的说明到此作废——
-     * **别再走 `putStatusNoState`**，那是给还没拿到 `s` 的老路径留的。
-     *
-     * `s ?? undefined` 这层兜底是**过渡期专用**，别当成新写法照抄：
-     * 类型上 `s` 是必填的，但运行时还有一批老地方（旧的调用签名、
-     * 以及从外部直接调 `abilityApi` 的脚本）会少传一个参数，
-     * 那样 `(s=undefined, target=状态名, key=回合数)` 全部错位。
-     * 错位后`target` 不是单位对象、查不到免疫，等级免疫仍然生效不了——
-     * **等于什么都没修**。所以在这里显式接住并退回
-     * `putStatusNoState`（第 11 步的行为），同时抛一条警告，
-     * 让还在用旧签名的调用点一眼看得出来。
-     * 等 `grep` 确认全仓库没有旧签名之后，删掉这个分支。
+     * 少传 `s` 的调用不会被 tsc 拦住（见上面那段），所以只能在运行时认。
+     * 认出之后**抛错**，不静默退回老路径：错位之后连"没生效"都看不出来，
+     * 用户的口径是「静默失效比报错难查」。
      */
-    if (s == null) {
-      const rest = [target, key, turns] as unknown[];
-      const t = rest[0] as Unit;
-      const k = rest[1] as string;
-      const n = rest[2] as number;
-      console.warn(
-        `abilityApi.putStatus 少传了 state，退回到不判等级免疫的老路径：状态「${String(k)}」`,
+    if (s == null || typeof target !== 'object' || target === null || typeof key !== 'string') {
+      throw new Error(
+        `abilityApi.putStatus 调用方式不对：签名是 (state, target, key, turns)，`
+        + `实际收到 s=${String(s)}, target=${String(target)}, key=${String(key)}。`
+        + `旧的三参写法 (target, key, turns) 会被当成 (s, target, key) 而全部错位。`,
       );
-      return putStatusNoState(t, k, n);
     }
     return putStatusOn(s, target, key, turns);
   },
