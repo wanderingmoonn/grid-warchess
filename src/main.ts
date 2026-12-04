@@ -160,8 +160,8 @@ import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
+import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
-import { createMoonBoard } from './core/space/moon.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
 import { starLayout } from './ui/star-layout.ts';
@@ -1166,13 +1166,14 @@ function starPanelInfo(): StarPanelInfo | null {
   // 航行中的站也算"路上有东西"——以前这条只数火箭，于是站开着的时候航线卡写着"路上没有东西"
   const sailing = (peekStarmap(state)?.stations ?? []).filter((st) => st.travel?.lane === lane.id);
   /*
-   * 这里只写**火箭**的航程：弹道固定，和谁发、有没有推进器都无关。
-   * 空间站自己开过去是另一回事（距离 ÷ 航速），回合数在站的卡片和下面
-   * 那几行"正在驶向"里，不混在一起写。
+   * 2026-12-03 步 5：这里原来写"火箭航程 N 回合"。
+   * **火箭不再跨星球飞了**（只飞到自己头顶那座站），所以那句话已经没有意义。
+   * 现在写这条航道的**距离**——它是空间站自己开过去要几回合的唯一依据
+   * （回合数 = 距离 ÷ 那座站的航速，具体数字在站的卡片上）。
    */
   const lines = [
     `${lane.a.name} ⇄ ${lane.b.name}`,
-    `火箭航程 ${lane.turns} 回合（点火之后开始算）`,
+    `航道距离 ${lane.turns}（站自己开过去：距离 ÷ 航速）`,
   ];
   if (onWay.length === 0 && sailing.length === 0) {
     lines.push('路上没有东西');
@@ -1772,6 +1773,8 @@ const boardViewport = createBoardViewport({
   getActiveBoardId: () => activeBoardId,
   getAngledCamera: () => boardRotation.camera,
   setActiveBoardId: (id) => { activeBoardId = id; },
+  // 2026-12-04 步 3b：读档恢复相机时，目标图可能是懒创建的（还没建）
+  ensureBoard: (id) => { ensureBoardBuilt(state, id); },
   resetBoardView: () => {
     activeBoardId = EARTH;
     boardList.open = false;
@@ -1814,6 +1817,17 @@ function syncBoardList(view: PlayerView): void {
  * 自己的 `board`，切图不影响它们。
  */
 function switchBoard(id: BoardId): void {
+  /*
+   * 2026-12-04 步 3：切过去之前**先把图建出来**。
+   *
+   * 懒创建之后，地图列表里可能列着一张还没建的图（按声明列的）。
+   * 不建就切过去的话，`boardOf` 会退回地球——玩家看到"标题写着月球、
+   * 画的是地球"，比崩溃还难查。所以这里是"显式建"的入口之一。
+   *
+   * 别的方式（在 `boardOf` 里读一下就建）不行：那会让存档、回放、
+   * AI 搜索这些"读状态"的地方产生副作用。
+   */
+  ensureBoardBuilt(state, id);
   if (id === activeBoardId || !hasBoard(state, id)) return;
   clearCombatPreview();
   clearActionFeedback();
@@ -1844,20 +1858,26 @@ function switchBoard(id: BoardId): void {
 }
 
 /**
- * 上帝模式里的「＋ 月球」：按当前的玩法生成真正的月球图。
+ * 上帝模式里的「＋ 月球」：把月球图**按声明建出来**，然后切过去。
  *
- * 正式入口在「太空时代」扩展里（第 5 步接），这里只是提前留一个能看效果的按钮：
- * 尺寸按 `moonSizeFor(state.w)` 跟着地球缩，地形是月壤 + 环形山。
+ * 2026-12-04 步 5：以前这里直接调 `createMoonBoard(earthW(state), state.seed)`
+ * 手写造图，**绕开了声明机制**——改 `MOON_PLANET`（换尺寸比例、换属性）时
+ * 这个按钮不会跟着改，而且很难发现。
+ *
+ * 现在统一走 `ensureBoardBuilt`：和"切图""投送到达"是同一个入口。
+ * 图怎么造、多大、什么属性，全由声明决定。
  */
 function addMoonBoard(): void {
   if (!godMode() || replay) return;
-  if (state.boards?.moon) {
-    switchBoard('moon');
-    return;
+  /*
+   * 星图可能还没建（这局没开太空包时，声明也不存在 → 建不出来）。
+   * 先补星图，它才有地方挂月球节点。
+   */
+  ensureStarmap(state);
+  if (!ensureBoardBuilt(state, 'moon')) {
+    // 建不出来（没开带月球的包）就什么都别做，列表里也不会有那个按钮
+    if (!state.boards?.moon) return;
   }
-  const board = createMoonBoard(earthW(state), state.seed);
-  state.boards ??= {};
-  state.boards.moon = board;
   cachedView = null;
   // 迷雾记忆按图刷新一次，切过去不会满屏"未探明"
   refreshMemory(state);

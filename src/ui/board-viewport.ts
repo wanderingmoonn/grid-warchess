@@ -28,6 +28,14 @@ export function createBoardViewport(deps: {
   getActiveBoardId: () => BoardId;
   getAngledCamera: () => AngledCamera;
   setActiveBoardId: (id: BoardId) => void;
+  /**
+   * 把某张图建出来（2026-12-04 步 3b）。
+   *
+   * 读档恢复相机时会直接 `setActiveBoardId(camera.board)`——那张图可能还没建
+   * （懒创建）。不先建的话，渲染会拿到地球的格子表，玩家看到"标题是月球、
+   * 画的是地球"。
+   */
+  ensureBoard: (id: BoardId) => void;
   resetBoardView: () => void;
   syncTopbarScroll: () => void;
   spectating: () => boolean;
@@ -36,7 +44,7 @@ export function createBoardViewport(deps: {
 }) {
   const {
     appEl, boardEl, boardLayoutEl, boardWrapEl, boardScrollEl, topbarEl, commanderEl,
-    getState, getActiveBoardId, getAngledCamera, setActiveBoardId, resetBoardView,
+    getState, getActiveBoardId, getAngledCamera, setActiveBoardId, ensureBoard, resetBoardView,
     syncTopbarScroll, spectating, me, render,
   } = deps;
 
@@ -329,6 +337,7 @@ export function createBoardViewport(deps: {
   }
 
   function renderWithCamera(camera: MatchCamera | null): void {
+    if (camera && Number.isFinite(camera.zoom) && camera.zoom >= 1) ensureBoard(camera.board);
     if (camera && (!hasBoard(getState(), camera.board) || !Number.isFinite(camera.zoom) || camera.zoom < 1)) camera = null;
     if (camera) {
       setActiveBoardId(camera.board);

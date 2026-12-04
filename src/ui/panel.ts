@@ -28,8 +28,8 @@ import {
   type BuildList,
 } from '../core/build-list.ts';
 import { holdOf } from '../core/carry.ts';
-import { boardIdOf, boardOf, EARTH } from '../core/board.ts';
-import { hazardLines, hazardOn } from '../core/hazard.ts';
+import { attrsOf, boardIdOf, boardOf, EARTH } from '../core/board.ts';
+import { hazardLinesOf, hazardListOf } from '../core/hazard.ts';
 import type { BoardId } from '../core/types.ts';
 import { carrierBlock } from './carrier-block.ts';
 import { foldLimit, foldRows } from './list-fold.ts';
@@ -1332,7 +1332,23 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
        * 放在地形卡最上面一条，是因为它比"这格是月壤"重要得多——
        * 玩家点开一格，第一件该知道的事是"这里不能待"。
        */
-      const hazards = hazardLines(hazardOn(s, board));
+      const hazards = hazardLinesOf(hazardListOf(s, board));
+      /*
+       * 这张图的**物理条件**（重力、气压），2026-12-03 步 1。
+       *
+       * 和下面那行「环境」分开写：
+       *   · 条件 = 客观事实（重力 23、气压 1）；
+       *   · 环境 = 所以你吃什么亏（护甲 ÷5、移动 ×0.5）。
+       * 现在两者是**各自配置**的（环境还是手工挂的），所以必须分开显示，
+       * 不然玩家会以为"气压 1"就是"护甲 ÷5"的来源——那是步 3 之后才成立的。
+       *
+       * 地球缺省 100/100，和其它表一样：没有这个字段就是地表。
+       */
+      const attrs = attrsOf(s, board);
+      const attrsLine =
+        attrs.gravity === 100 && attrs.pressure === 100
+          ? ''
+          : `重力 ${attrs.gravity}% · 气压 ${attrs.pressure}%`;
       // 扩展写在格子上的东西（灵气浓度之类）：核心不认识，只把盒子递过去——
       // 和单位卡上的 getUnitPanelLines 一个口径。雾外不递（见上面的注释）。
       const extLines: string[] = [];
@@ -1365,10 +1381,15 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}防御加成</span><b>${info.defense}</b></div>
           ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久</b></div>` : ''}
           ${
+            attrsLine
+              ? `<div class="info-row stat-wide"><span class="stat-lbl">条件</span><b>${escapeHtml(attrsLine)}</b></div>`
+              : ''
+          }
+          ${
             hazards.length > 0
-              ? `<div class="info-row stat-wide"><span class="stat-lbl">环境</span><b style="color:var(--b)">${escapeHtml(
-                  hazards.join(' · '),
-                )}</b></div>`
+              ? `<div class="info-row stat-wide"><span class="stat-lbl">环境</span><b style="color:var(--b)">${hazards
+                  .map((l) => escapeHtml(l))
+                  .join('<br>')}</b></div>`
               : ''
           }
         </div>

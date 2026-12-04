@@ -5,6 +5,7 @@ import { CITY, CONFIG, UNIT_TYPES, eraDef, isPseudoUnit, passable } from '../../
 import assert from 'node:assert/strict';
 import { cityTiles, idx, refreshMemory } from '../../src/core/rules.ts';
 import { createMatch } from '../../src/core/setup.ts';
+import { buildAllDeclared } from '../../src/core/space/planets.ts';
 import type { MatchConfig, GameState, PlayerId, Unit } from '../../src/core/types.ts';
 
 export const stats = { passed: 0, failed: 0 };
@@ -104,6 +105,15 @@ export function pinCities(s: GameState): void {
 
 export function fresh(extra?: Partial<MatchConfig>, seed = 12345): GameState {
   const s = createMatch({ ...BASE, ...extra }, seed);
+  /*
+   * 2026-12-04 步 3b：开局**不再**自动建图（真懒创建），但这一堆用例验的是
+   * "图造好之后的行为"（月面战斗、视野、地形掩护……），它们默认月球就在。
+   * 所以在**测试的**造局钩子里显式建一遍——业务代码保持懒，测试拿现成的。
+   *
+   * 这不是在绕过懒创建：专门验懒创建的用例（搜 `3b` / `ensureBoardBuilt`）
+   * 用自己的路径，不走这条。
+   */
+  buildAllDeclared(s);
   clearDecor(s);
   pinCities(s);
   refreshMemory(s);
