@@ -1,287 +1,212 @@
-# 方案 B 修正版：魔法走 `traits` 沙盒（学黑暗动乱的暗影半径）
+# 方案修正 2：属性留在 `traits`，规则书要学会读沙盒（2026-12-04 23:30）
 
-> 用户 2026-12-04 23:24 指出：
-> 「我说学习黑暗动乱扩展包的做法是因为我记得黑暗动乱扩展包里面把一个扩展包内
-> 兵种属性"暗影半径"放进了 traits 扩展沙盒里面，这里也可以学习把魔法攻击、
-> 魔法抗性什么的放进来。」
+> 用户 2026-12-04 23:30 指出两件我搞混/漏掉的事：
 >
-> **核实完毕：用户记的完全准确，而且这个模板比我上一条建议（用 `custom`）更对。**
-> 本文只写方案，不动代码。
+> 1. 「我说的不是暗蚀，虽然暗蚀也是这样的，但是确实应该有个暗影半径属性，
+>    那个应该没有变成能力后变成真实伤害」
+> 2. 「如果魔法也学习暗蚀那样变成能力的话，规则书也会出问题，
+>    现在规则书生成是能看到魔法攻击和抗性这 2 列的（因为奇想污染了规则书），
+>    这部分也应该保持不变，我想的是让规则书跟上，能读 traits 扩展沙盒。」
+>
+> **两处都说对了。** 我上一条把"暗蚀（能力）"和"暗影半径（属性）"混成了一个东西。
 
 ---
 
-## 一、先认错：我上一条建议指的是 `custom`，`traits` 才是对的
+## 一、先分清：暗影半径和暗蚀是两个东西
 
-我上一条说"用 `UnitTypeDef.custom`"。核实之后发现 **`traits` 才是那个专门为此开的沙盒**，
-而且它的注释里**已经写着判据**：
+核实 `dark-turmoil-packs.ts`：
 
-> 判断标准一句话：**一个字段如果只有某一个扩展会填，它就不该在核心类型里开成具名字段**
-> ——但"数据长什么样"归兵种，"数据怎么用"归扩展。
+```ts
+traits: { 'dark-turmoil:erosion': 80, 'dark-turmoil:shadow': 8 }
+//                         ↑ 暗蚀              ↑ 暗影半径
+```
 
-`magicAtk` / `magicRes` / `element` / `weak` / `resist` ——**这 5 个字段只有奇想包会填**，
-正中这条判据。
-
-### `traits` 和 `custom` 的分工（`types.ts` 里写得很清楚）
-
-| 袋子 | 装什么 | 例子 |
+| | 暗蚀 `erosion` | **暗影半径 `shadow`** |
 |---|---|---|
-| **`UnitTypeDef.traits`** | **兵种**的属性（和血量/攻击放一起） | `'dark-turmoil:erosion': 80` |
-| `Unit.custom` | **单个单位实例**的状态（这只中毒了没有） | `devoured: 3`、`lifespan: 120` |
-| `Tile.custom` | 格子上的状态 | 灵气浓度 |
+| 是什么 | **伤害数值** | **属性** |
+| 怎么生效 | 变成能力（`shadow-erosion`），挂 `trueDamage` 加一段伤害 | **不变成能力**，纯数据 |
+| 谁读它 | 那个能力 | 暗影领域的铺格逻辑（"同类太近就散开"那段） |
+| 在规则书上 | 印在能力后面（`valueLabel`） | 印在**兵种属性**那一栏 |
 
-**所以兵种属性必须进 `traits`，不能进 `Unit.custom`。** 我上一条说错了。
+**这是两种不同的东西，模板也不同：**
 
----
+- **能力型**（暗蚀）：数值 → `traits`，生效 → `AbilityDef`
+- **属性型**（暗影半径）：数值 → `traits`，生效 → **扩展自己读，不进伤害管线**
 
-## 二、黑暗动乱那套模板，完整长这样（4 步）
-
-以「暗影半径 / 暗蚀」为例（`dark-turmoil-packs.ts`）：
-
-**① 数值写在兵种的 `traits` 上，键带命名空间**
-
-```ts
-{ id: 'shade', traits: { 'dark-turmoil:erosion': 80, 'dark-turmoil:shadow': 8 } }
-```
-
-**② 一个读取函数，没有就是 0**
-
-```ts
-function erosionOf(u: Unit, state: GameState): number {
-  return Number(state.unitTypes[u.type]?.traits?.['dark-turmoil:erosion'] ?? 0);
-}
-```
-
-**关键**：`?? 0` 在**扩展自己这边**，不在核心。
-大部分兵没有这个 trait，就不用逐个写 `0`。
-
-**③ 一个能力把它接到伤害管线**
-
-```ts
-const EROSION_ABILITY: AbilityDef = {
-  id: 'shadow-erosion',
-  valueLabel: (def) => `${Number(def.traits?.['dark-turmoil:erosion'] ?? 0)} 点`,
-  hooks: { damage: [{ stage: DAMAGE_STAGE.trueDamage, apply: (c) => { c.damage += erosionOf(...) } }] },
-};
-```
-
-**④ 那个能力手写进兵的 `abilities`**
-
-```ts
-{ id: 'shade', abilities: ['shadow-erosion', ...], traits: { 'dark-turmoil:erosion': 80 } }
-```
-
-### 2.1 ★ 这个模板解开了一个结
-
-我之前纠结"22 个兵怎么挂能力"，觉得"自动补能力"很假。
-**黑暗动乱的做法是：不自动补，就手写。** 而且这样做是对的——
-
-- **`traits` 管"这个兵有多少"**（数据）
-- **`abilities` 管"这个兵会不会用"**（行为）
-
-两件事分开之后，**`abilities` 里那个条目是诚实的**：这个兵确实"有暗蚀这个本事"。
-面板写"暗蚀 80 点"（靠 `valueLabel`），规则书也这么写——**不是骗人的**。
-
-我原来以为的"污染"其实不存在，因为**能力是行为、属性是数据**，
-黑暗动乱把它们分得很干净。
+**魔法是属性型，应该学暗影半径，不是暗蚀。** 我上一条写错了。
 
 ---
 
-## 三、修正后的方案：魔法学这个模板
+## 二、★ 规则书现在怎么印魔法（这就是被污染的地方）
 
-### 3.1 数据形状
+`scripts/build-manual.ts` 里有 **三处硬编码**读魔法字段：
 
-```ts
-// 兵种定义（奇想包）
-{
-  id: 'mage',
-  atk: 0, armor: 2, maxHp: 40,          // 核心认识的
-  traits: {
-    'fantasy-core:magicAtk': 12,        // ← 魔法攻击
-    'fantasy-core:magicRes': 4,         // ← 魔法抗性
-    'fantasy-core:element': 'arcane',   // ← 伤害属性
-    'fantasy-core:weak':   { fire: 1.5 },   // ← 怕火
-    'fantasy-core:resist': { arcane: 0.7 },  // ← 抗奥术
-  },
-  abilities: ['fantasy-core:magic', ...],
-}
-```
-
-**为什么用扁平键 `'fantasy-core:magicAtk'` 而不是嵌套 `'fantasy-core:magic': { atk }`**：
-
-- `traits` 的类型是 `Record<string, unknown>`，**扁平键**和现有写法一致
-  （`'dark-turmoil:erosion'`、`'cultivation:qiMax'` 都是扁平）
-- 嵌套的话，`traits['x:magic']` 返回 `unknown`，用起来更绕
-- 但**五个键要写五遍命名空间**，有点啰嗦
-
-→ **两个都行，我倾向扁平**（和现有约定一致）。这一条请用户拍板。
-
-### 3.2 读取函数（扩展侧）
+### ① `mergedTable`（约 2703 行）—— 表头按 `kind === 'fantasy'` 切换
 
 ```ts
-// fantasy-magic.ts
-function magicAtkOfUnit(s: GameState, u: Unit): number {
-  const base = Number(s.unitTypes[u.type]?.traits?.['fantasy-core:magicAtk'] ?? 0);
-  return base + (u.magicAtkBonus ?? 0);
-}
+const magic = kind === 'fantasy';
+const cols = magic
+  ? ['名称','图标','来源','时代','造价','攻','魔攻','甲','魔抗','血','移','射','视','属性','特性']
+  : ['名称','图标','来源','时代','造价','攻','甲','血','移','射','视','特性'];
 ```
 
-### 3.3 能力（扩展侧）
+**问题**：`kind` 是**写死在调用处的**。构建脚本"知道"有一类叫 `fantasy` 的册要加魔法列。
+
+### ② `elementCell`（826 行）—— 读 `u.element` / `u.weak` / `u.resist`
 
 ```ts
-const FANTASY_MAGIC: AbilityDef = {
-  id: 'fantasy-core:magic',
-  name: '魔法',
-  valueLabel: (def) => `魔攻 ${...} / 魔抗 ${...}`,   // ← 面板和规则书自动印
-  hooks: { damage: [{ stage: DAMAGE_STAGE.trueDamage, apply: ... }] },
-};
+const atkEl = elementLabel(u);
+for (const [k, v] of Object.entries(u.weak ?? {})) ...
+for (const [k, v] of Object.entries(u.resist ?? {})) ...
 ```
 
-**注意 `valueLabel`**：这是黑暗动乱模板里最省事的一环——
-**面板和规则书会自动印出"魔攻 12 / 魔抗 4"，不需要我新加什么 `statRows` 钩子。**
+### ③ `fantasyTraits`（854 行）—— 读 `u.magicAtk` / `u.magicRes`
 
-> 这比我方案里原来说的"新增 `statRows` 让扩展往面板塞行"简单得多。
-> **`valueLabel` 已经存在，我不用发明新机制。**
+```ts
+if (u.magicAtk) parts.push(ref('magic', `魔攻 ${u.magicAtk}`));
+if (u.magicRes) parts.push(ref('mres', `魔抗 ${u.magicRes}`));
+```
 
-### 3.4 那 22 个兵怎么办
-
-**手写 `abilities: ['fantasy-core:magic', ...]`**，和黑暗动乱一样。
-
-- 22 处手改，一次性
-- 好处：诚实（这个兵确实会法术）
-- 代价：以后奇想包加新法师，要记得也写进 `abilities`
-
-**要不要自动补**？我倾向**不自动**：
-自动补会让"加了 `traits` 却忘了加 `abilities`"这种错变成无声无息，
-而且装配时 `.map()` 一遍 134 个兵，读代码的人看不到"谁有魔法"。
+**这三处就是"奇想污染了规则书"的确切位置。**
 
 ---
 
-## 三点五、★ 原方案漏掉的一大片：`info.ts` 里的元素文案
+## 三、改法：列由「扩展声明」，构建脚本只负责渲染
 
-查 `Element` 的依赖时发现的（`core/info.ts` 约 195~216 行），**原方案完全没算这一块**：
-
-```ts
-if (def.magicAtk) lines.push(`魔法攻击 ${def.magicAtk}：这是**第二段伤害**，不吃护甲……`);
-if (def.magicRes) lines.push(`魔法抗性 ${def.magicRes}：直接减掉对方魔法段……`);
-if (def.element)  lines.push(`攻击属性：${ELEMENT_NAME[def.element]}……`);
-if (weakEntries.length)   lines.push(`弱点：${...} ×${v}`);
-if (resistEntries.length) lines.push(`抗性：${...} −${v}`);
-if (def.ammo)     lines.push(`弹药 ${def.ammo} 发：打完魔法段归零、射程掉到 1，只能贴身砍。`);
-```
-
-这是**给玩家看的规则说明**。加上 `panel.ts`（当前属性、`ELEMENT_EFFECT`）
-和 `draft-panel.ts`（选卡时显示属性），**一共三处界面要跟着改**。
-
-### 3.5.1 好消息：`valueLabel` 能替掉其中一部分
-
-能力上的 `valueLabel: (def) => ...` 会**自动印到面板和规则书**（黑暗动乱的暗蚀就是这么印的）。
-所以：
-
-| 原来在哪印 | 搬完之后 |
-|---|---|
-| `info.ts` 的"魔法攻击 12：这是第二段伤害……" | 能力 `fantasy-core:magic` 的 `valueLabel` + `summary` |
-| `panel.ts` 的"魔法攻击 / 魔抗"那行 | 同上（`valueLabel`） |
-| `draft-panel.ts` 显示属性 | 需要单独处理（选卡面板读的是兵种表） |
-
-**但 `info.ts` 那段"不吃护甲、不吃地形"的解释性文字，`valueLabel` 装不下**
-（`valueLabel` 是短标签）。可能要挪进能力的 `summary`（那句话会印在规则书上）。
-
-### 3.5.2 顺手发现一条写错的文案
+### 3.1 判据从"哪一册"改成"扩展声明了什么列"
 
 ```ts
-`抗性：${k}属性伤害 −${v}`   // ← 写成"减法"
+// 现在：硬编码
+const magic = kind === 'fantasy';
+
+// 之后：由扩展声明驱动
+const extraCols = packs.flatMap((p) => p.manualColumns ?? []);
 ```
 
-但抗性实际是**倍率**（0.7 表示打七折），`applyElementMul` 的注释明写着
-"抗性必须写 0.7，写成 4 是受四倍伤害"。**这条文案在骗玩家。**
+扩展自己声明：
 
-不是这次要修的东西（它和搬家无关），但记在这里，免得又忘。
+```ts
+// 奇想包的 Expansion 定义里
+manualColumns: [
+  { key: 'fantasy-core:magicAtk', label: '魔攻', after: 'atk',   fallback: '—' },
+  { key: 'fantasy-core:magicRes', label: '魔抗', after: 'armor', fallback: 0 },
+  { key: 'fantasy-core:element',  label: '属性', after: 'vision', kind: 'element' },
+],
+```
 
----
+**好处**：
+- **构建脚本完全不认识"魔法"**——它只知道"有些扩展要加列，加在哪、叫什么、怎么取值"
+- 加新扩展自动生效（太空想加"弹药"、修真想加"境界"，同一个机制）
+- 奇想包不在了，这三列自动消失
 
-## 四、核心要改什么（比原方案少）
+### 3.2 为什么不能"构建脚本读 traits 自动成列"
 
-| 原方案（能力+硬字段） | 修正后（traits） |
-|---|---|
-| 删 5 个硬字段 | 删 5 个硬字段（**一样**） |
-| 新增 `statRows` 钩子供面板用 | **不需要**——`valueLabel` 已经有了 |
-| 新增 `extraTrueDamage` 钩子 | **不需要**——能力已经能挂 `trueDamage` |
-| 22 个兵自动补能力 | 22 个兵手写 `abilities`（**和黑暗动乱一致**） |
+那样构建脚本得知道 `'fantasy-core:magicAtk'` 这个键 —— **只是把污染从字段名换成了字符串键。**
 
-**核心只剩一件事要改**：删 `types.ts` 里那 5 个字段 + `Element` 枚举的去留。
+而且列名（`magicAtk` → "魔攻"）翻不出来，最后还是要扩展给映射。
+**既然都要扩展给，不如直接声明整列。**
 
-### 4.1 但有个真问题：`Element` 枚举还在核心里
+### 3.3 面板显示：可能根本不用改
 
-`export type Element = 'fire' | 'water' | ...`（`types.ts:121`）。
-它出现在：
-- `UnitTypeDef.element`（要删）
-- `Unit.element`（运行时覆盖，至尊法师用）
-- `applyElementMul` 的参数（B-2 要搬到扩展）
+`panel.ts` 现在印"魔法攻击 / 魔抗"那一行，条件是 `magicAtkOf(...) > 0`。
 
-**删掉 5 个字段之后，`Element` 还有谁用？** 这个要查清。
-如果只剩扩展用，那 `Element` 也该搬走——但它是 `types.ts` 的导出的，
-搬走要确认没有别的地方依赖。
+如果按第一件事（数据搬 `traits`）做完，这行要改成读 `traits`——
+**那就是面板也认识魔法了，同样是污染。**
 
-**已查清**（2026-12-04 23:30）：
+**但有个更省的办法**：第二件事（结算搬走）里，魔法必然会变成一个**能力**
+（不然进不了伤害管线）。那个能力配一个 `valueLabel`，**面板就会自动印出来**。
 
-| 谁 import 了那个 `Element` | 用在哪 |
-|---|---|
-| `src/core/info.ts` | 元素文案（见 3.5） |
-| `src/core/skill-hooks.ts` | 只出现在类型签名里（`applyElementMul` 的参数） |
-| `src/core/fantasy-magic.ts` | 我刚写的（搬走之后它归奇想包） |
-
-**注意**：`src/ui/` 里那一堆 `Element` 是 **DOM 的 `Element`**，同名但完全无关
-（`querySelector<T extends Element>`）。**查依赖时别被它们骗了。**
-
-所以结论：**`Element` 和 `ELEMENT_NAME` 跟着走**，改动面就是 `info.ts` + `skill-hooks.ts`
-两处类型签名 + `fantasy-magic.ts`。`types.ts` 里删掉它们。
+→ 所以：**面板这一块可能完全不用动**，等能力上线之后自然就有了。
+→ **要验**：面板现在那一行是硬写的，改完之后能不能直接删掉、靠 `valueLabel` 承接。
 
 ---
 
-## 五、和原方案的差异汇总（要改的地方）
+## 四、★ 这一轮其实是两件事，建议分开做
 
-| 项 | 原方案 | 修正后 |
-|---|---|---|
-| 数据存哪 | 硬字段 `magicAtk` 等 | **`traits['fantasy-core:magicAtk']`** |
-| 让数值生效 | 自动补能力 / 新钩子 | **手写 `abilities`**（学黑暗动乱） |
-| 面板显示 | 新增 `statRows` 钩子 | **用现成的 `valueLabel`** |
-| 新增扩展钩子 | 4 个 | **0 个** |
-| 核心要改 | 删字段 + 加钩子 | **只删字段** |
-
-**修正后这一轮小了非常多。** 而且不用发明任何新机制——全是照抄黑暗动乱。
-
----
-
-## 六、还剩两个要用户定的
-
-### 6.1 键名：扁平还是嵌套
-
-| 方案 | 写法 | 优点 | 缺点 |
+| 事 | 学谁 | 内容 | 风险 |
 |---|---|---|---|
-| **扁平**（我倾向） | `traits: { 'fantasy-core:magicAtk': 12, 'fantasy-core:magicRes': 4, 'fantasy-core:element': 'arcane' }` | 和 `'dark-turmoil:erosion'` 一致 | 五个键写五遍前缀 |
-| 嵌套 | `traits: { 'fantasy-core:magic': { atk: 12, res: 4, element: 'arcane' } }` | 一眼看出是一件事 | 和现有写法不一致；取出来是 `unknown`，要多写类型断言 |
+| **① 数值搬家** | **暗影半径** | 硬字段 → `traits`；规则书改成声明驱动；存档 v11 | **低**（不碰伤害） |
+| **② 结算搬家** | **暗蚀** | 核心三处 → 扩展能力（`trueDamage`） | 中（有 ±1） |
 
-### 6.2 那 22 个兵的 `abilities` 手写，还是有别的办法
+**为什么分开**：如果规则书/存档出了问题，能立刻知道是数据搬家引起的，
+不是结算搬家引起的。混在一起出错就查不清。
 
-我倾向手写（见 3.4）。
+**① 做完之后**，法师伤害数值一位不变（因为结算还在核心，只是读的地方从硬字段换成 traits）。
+**这一点正好用 B-0 的尺子验：差异必须是 0。**
 
 ---
 
-## 七、迁移（存档 v10→v11）
+## 五、还剩下的具体问题
 
-`unitTypes` 进存档，所以老存档要搬：
+### 5.1 `kind` 参数——**已查清，只有两处用途**
+
+`grep` 全文件，`kind` 只影响两个地方：
+
+| 行 | 用途 |
+|---|---|
+| 2701 | `const magic = kind === 'fantasy'` → 决定表头有没有魔攻/魔抗/属性列 |
+| 2738 | `magic ? fantasyTraits(u) : traitsOf(u)` → 特性栏用哪个函数 |
+
+唯一传入点在 `3924`：`mergedTable(packs, g.kind)`。
+
+**所以 `kind` 可以整个删掉**，两处都改成声明驱动：
+
+- 表头：由 `manualColumns` 决定
+- 特性栏：`fantasyTraits` 里多出来的"魔攻/魔抗"两条，改成由扩展声明驱动；
+  剩下的部分（能力、自带技能）本来就是通用的 `traitsOf`
+
+### 5.2 列的位置怎么声明
+
+现在的顺序：
 
 ```
-兵种.magicAtk        → traits['fantasy-core:magicAtk']
-兵种.magicRes        → traits['fantasy-core:magicRes']
-兵种.element         → traits['fantasy-core:element']
-兵种.weak / resist   → traits['fantasy-core:weak'] / [':resist']
-单位.magicAtkBonus   → traits 不变（这是实例状态，应进 Unit.custom）
-单位.magicResBonus   → 同上
-单位.element         → Unit.custom['fantasy-core:element']
+名称 | 图标 | 来源 | 时代 | 造价 | 攻 | 魔攻 | 甲 | 魔抗 | 血 | 移 | 射 | 视 | 属性 | 特性
 ```
 
-**第 5~7 行要注意**：单位身上的加成是**实例状态**，按 `types.ts` 的约定该进 `Unit.custom`，
-不是 `traits`。**这是搬的时候最容易搞混的一处。**
+魔攻插在"攻/甲"之间，魔抗插在"甲/血"之间，属性在"视"之后。
 
-用例必须用**非默认值**（7 / 9）。
+所以声明里要能说"插在谁后面"：`after: 'atk' | 'armor' | 'vision'`。
+
+**这是这一步最需要设计的部分**，不难，但要想清楚（比如两个扩展都想插在 `atk` 后面，
+谁先谁后？按扩展注册顺序，得写清楚）。
+
+### 5.3 `elementCell` 那一套（属性 + 弱点 + 抗性）怎么声明
+
+它不只是"一个键"，是**三个键拼一句话**（`怕火×1.5 · 抗奥术 0.7`）。
+
+所以 `manualColumns` 的 `kind` 可能要多几种：
+- `number`（直接印数值）
+- `element`（调 `elementCell` 那种拼法）
+
+**或者**：允许扩展提供 `render: (def) => string`（一个渲染函数）。
+
+**已查清：构建脚本能调扩展函数。** `build-manual.ts:602` 已经在调 `a.valueLabel?.(u)`
+（能力自己算那张"这个兵身上是多少点"的标签）。所以放 `render` 没有技术障碍。
+
+→ **推荐允许 `render`**：`elementCell` 那种"三键拼一句话"的拼法，
+用数据描述会很别扭，一个函数最直接。
+
+---
+
+## 六、三版方案对比（记清楚我前面错了什么）
+
+| 项 | 第一版 | 第二版 | **第三版（现在）** |
+|---|---|---|---|
+| 数据存哪 | 硬字段 | `Unit.custom` ❌ | **`traits['fantasy-core:magicAtk']`** |
+| 为什么错 | 没搬家 | `custom` 是**单位实例**的袋子，不是兵种属性 | — |
+| 让数值生效 | 自动补能力 | 新钩子 | **像暗影半径：扩展自己读** |
+| 规则书 | 没考虑 | 没考虑 | **扩展声明列，构建脚本纯渲染** |
+| 面板 | 新增 `statRows` | 同一版 | **可能不用改**（`valueLabel` 承接） |
+
+---
+
+## 七、要你先定的
+
+| # | 问题 | 我的建议 |
+|---|---|---|
+| 1 | 数据放 `traits`（确认） | ✅ 已经是这样了 |
+| 2 | 规则书**由扩展声明列**，还是构建脚本读 traits 自动成列 | **扩展声明**（后者只是把污染换成字符串键） |
+| 3 | 这一轮**拆成两步**（先数值搬家、再结算搬家） | **拆**，出问题好定位 |
+| 4 | `manualColumns` 里能不能放渲染函数 | **先查构建脚本能不能调扩展函数**，能就用，不能就只放数据 |
+
+第 4 条我下一轮先查，然后给最终定稿。
