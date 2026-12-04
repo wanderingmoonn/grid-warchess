@@ -50,7 +50,7 @@ putShield(s, u, sh, rounds)                   ← 同上
 | 2 | 加回归用例：扩展贴负面时，等级免疫要挡住 | 新用例先红（改前）后绿（改后），其余 1117 不变 | 完成 |
 | 3 | `applySpellState` 加 `s` 参数，改走 `putStatusOn`。改 5 个调用点 | tsc 绿；`test:rules` 全绿；抽一门法术确认贴得上 | 完成 |
 | 4 | `putShield` 加 `s` 参数，改走 `putStatusOn`。改 2 个调用点 | tsc 绿；`test:rules` 全绿；护盾血吸满再碎一遍无异常 | 完成 |
-| 5 | 删 `StatusDef.debuffTier` 字段与 7 处数据行 | tsc 绿（有漏读会报错）；`test:rules` 全绿 | 未完成 |
+| 5 | 删 `StatusDef.debuffTier` 字段与 7 处数据行 | tsc 绿（有漏读会报错）；`test:rules` 全绿 | 完成 |
 | 6 | 状态自然到期时顺手删 `statusData` 里那一份 | `test:rules` 全绿；新用例：挂 1 回合的带数据状态，过两回合后 `statusData` 里没有残渣 | 未完成 |
 | 7 | 清 `PURGE_KEYS` 里已搬走的老键；改两处过时注释 | `test:rules` 全绿；`grep 'spellBuff' src/core/cultivation/skills/buff.ts` 只剩历史说明 | 未完成 |
 | 8 | 人实机验证（见下）| 玩家亲口确认 | 未完成 |

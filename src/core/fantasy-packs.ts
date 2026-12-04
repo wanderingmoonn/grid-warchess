@@ -86,7 +86,6 @@ registerStatus({
   tier: 1,
   from: 'fantasy',
   order: 100,
-  debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
     const dmg = Math.ceil(c.maxHpOf(c.unit) * 0.06);
@@ -113,7 +112,6 @@ registerStatus({
    * 用户 2026-12-04 定：保持现状，显示递减的层数。
    */
   label: (val) => `灼烧 ${val} 层`,
-  debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
     const mul = Math.max(1, def.weak?.fire ?? 1);
@@ -3549,7 +3547,6 @@ registerStatus({
   tier: 1,
   from: 'fantasy',
   order: 500,
-  debuffTier: 1,
   /*
    * 只要 curse > 0 就扣 2 点护甲（不看剩余回合——它是"诅咒还在"的二值判断）。
    *
@@ -3575,7 +3572,6 @@ registerStatus({
   tier: 2,
   from: 'fantasy',
   order: 620,
-  debuffTier: 2,
   modifyArmor: (_s, _u, val, armor) => (val > 0 ? armor - 4 : armor),
 });
 

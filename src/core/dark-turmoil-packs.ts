@@ -2661,7 +2661,6 @@ registerStatus({
   from: 'dark-turmoil',
   /* 同时改移动和攻击，排在减速（300）之后，免得和减速叠的时候顺序不定 */
   order: 350,
-  debuffTier: 2,
   modifyMove: (_s, _u, _val, move) => Math.max(1, Math.round(move * 0.7)),
   modifyAtk: (_s, _u, _val, atk) => Math.max(0, Math.round(atk * 0.7)),
 });
@@ -3736,7 +3735,6 @@ registerStatus({
   tier: 3,
   from: 'dark-turmoil',
   order: 900,
-  debuffTier: 3,
 });
 
 /**

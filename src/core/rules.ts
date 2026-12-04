@@ -1939,15 +1939,19 @@ export function isImmuneToStatus(s: GameState, target: Unit, key: string): boole
 }
 
 
-/** 带免疫校验的贴状态入口：一级 debuff 免疫单位不会被贴上中毒/灼烧/减速/诅咒 */
 /**
- * 贴状态，但不查兵种表能力（只查"身上有没有状态在挡负面"）。
+ * 贴状态的**唯一实现**：注册校验 + 挡负面（诸邪辟易）+ 取较大的回合数。
  *
- * 给 `abilityApi.putStatus` 用：那个接口的签名里没有 `GameState`，
- * 查不了等级免疫。等级免疫只有核心自己贴的路径（`putStatusOn`）才有。
+ * 三件事只写在这一处，`putStatusOn` 也调它。**不判兵种等级免疫**——
+ * 那件事需要 `GameState`，所以在 `putStatusOn` 那一层加。
  *
- * 两份逻辑收在这一个函数里，`putStatusOn` 也调它——
- * 这样"注册校验 + 挡负面 + 取较大的回合数"三件事只有一处实现。
+ * ── 2026-12-04（T3 第 1、3、4 步之后）谁在调它 ────────────────────
+ *
+ * 只有 `putStatusOn` 一个调用点。以前 `abilityApi.putStatus` 也直接调它
+ * （因为接口签名里没有 `state`，判不了等级免疫），现在签名补上了 `s`，
+ * 那个入口已经改走 `putStatusOn`。
+ *
+ * **新代码不要直接调它**：少判一道等级免疫，就等于开了第二个答案。
  */
 function putStatusNoState(target: Unit, key: string, turns: number): boolean {
   if (!Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, key)) {
@@ -2010,7 +2014,6 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
     tier: 1,
     from: 'core',
     order: 300,
-    debuffTier: 1,
     // 原逻辑：只要 slow > 0，就扣 1 点移动
     modifyMove: (_s, _u, val, move) => (val > 0 ? move - 1 : move),
   },
