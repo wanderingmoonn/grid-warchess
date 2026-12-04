@@ -392,8 +392,9 @@ export const SPELLS: readonly SpellDef[] = [
   // ── 族 6 · 自身增益（2026-11-14）──────────────────────
   //
   // 四条都不需要选点（`targeting: 'none'`）：加在自己身上。
-  // 数值挂在 `Unit.custom.spellBuff`，状态 `spell-buff` 只数回合——
-  // 因为 `StatusDef.modifyAtk` 引擎还没接上，写进状态里会"面板有、伤害没有"。
+  // 2026-12-04 起每门法术挂自己那条状态（`spell-ling-mu` / `spell-ti-shu` / ...），
+  // 视野/射程/移动/次数/溅射这些加减法由 `StatusDef` 的通用钩子直接算；
+  // 倍率类（体术 ×3）仍由修真包的 damage 钩子读 `statusData`。
   { skill: LING_MU_SHU_SKILL, cost: LING_MU_SHU_COST, minRank: LING_MU_SHU_MIN_RANK },
   { skill: TI_SHU_SKILL, cost: TI_SHU_COST, minRank: TI_SHU_MIN_RANK },
   { skill: TIAN_MO_JIE_TI_SKILL, cost: TIAN_MO_JIE_TI_COST, minRank: TIAN_MO_JIE_TI_MIN_RANK },

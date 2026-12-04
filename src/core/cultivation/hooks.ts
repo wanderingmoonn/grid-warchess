@@ -14,7 +14,6 @@ import {
 import { regenMana } from './mana.ts';
 import {
   isStunned,
-  spellBuffsOf,
   spellStateOf,
   TI_SHU_STATUS,
   YU_FENG_STATUS,
@@ -26,7 +25,6 @@ import {
 import { marksOf, marksAt } from '../marks.ts';
 import { shieldOf, breakShield, SHIELD_STATUS } from './skills/shield.ts';
 import { reviveMarkOf } from './skills/revive.ts';
-import { applySpellBuffs } from './spell-statuses.ts';
 import { TI_JIE_LING_SHEN_BIND_RADIUS, HUN_DENG_RATIO } from './skills/summon.ts';
 import { DAO_HUA_MO_RAN_LAYERS } from './skills/convert.ts';
 import { knifeMarkOf } from './skills/record.ts';
@@ -480,16 +478,13 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
     const tiShu = spellStateOf(attacker, TI_SHU_STATUS);
     if (tiShu?.atkMul) out = Math.floor(out * tiShu.atkMul);
     if (spellStateOf(attacker, YU_FENG_STATUS)) out += attacker.moveSpent ?? 0;
-    const buff = spellBuffsOf(attacker);
-    if (buff.atkMul) out = Math.floor(out * buff.atkMul);
-    if (buff.wind) out += attacker.moveSpent ?? 0;
     /*
      * 万族之劫：麾下有几种兵，就多几分攻击。
      *
      * 数的是**兵种种类**而不是个数：按个数给会让"爆兵"变成唯一解，
      * 而这条法术的意象是"万族来朝"——凑齐各族比堆同一族更契合。
      */
-    if (spellStateOf(attacker, WAN_ZU_STATUS) || buff.legion) {
+    if (spellStateOf(attacker, WAN_ZU_STATUS)) {
       const kinds = new Set<string>();
       for (const u of state.units) {
         if (u.owner === attacker.owner && u.hp > 0) kinds.add(u.type);
@@ -580,8 +575,14 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 
 	modifyRange: ({ state, unit, range }) => {
 		if (!isCultivatorUnit(state, unit)) return range;
-		// 灵目术的 +N 格（走 buff，不走兵种表）
-		return range + RangeModifier(unit) + (spellBuffsOf(unit).range ?? 0);
+		/*
+		 * 灵目术 / 破碎虚空的射程加成**不在这里**：它们是状态
+		 * `spell-ling-mu` / `spell-po-sui`，由 `StatusDef.modifyRange` 算，
+		 * 引擎会在扩展钩子**之前**调一次。这里只管境界带的 `RangeModifier`。
+		 *
+		 * 两边都写就会算两次——2026-12-04 第 6 步踩过（体术 ×3 被乘两次）。
+		 */
+		return range + RangeModifier(unit);
 	},
 	// ── 额外视野：异象点亮的那一格 ──────────────────
 	// 这是**纯函数**，会被寻路、威胁圈、记忆刷新反复调用，所以
@@ -620,7 +621,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	// 视野修正
 	modifyVision: ({ state, unit, base }) => {
 		if (!unit || !isCultivatorUnit(state, unit)) return base;
-		return Math.max(1, base + VisionModifier(unit) + (spellBuffsOf(unit).vision ?? 0));
+		// 灵目术的视野加成走 `StatusDef.modifyVision`（状态自己做），这里只管境界
+		return Math.max(1, base + VisionModifier(unit));
 	},
 	// 攻击次数
 	modifyAttacks: ({ state, unit, attacks }) => {
@@ -628,10 +630,13 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
       return (unit.custom?.burstCharges as number) ?? 0;
     }
 		if (isCultivatorUnit(state, unit)) {
-		  const buff = spellBuffsOf(unit);
-		  let out = attacks + attTimesModifier(unit) + (buff.attacks ?? 0);
-		  // 破碎虚空：这一回合的攻击次数翻倍（先加后乘，"多打一次"也会被翻）
-		  if (spellStateOf(unit, PO_SUI_STATUS) || buff.attacksMul) out = Math.floor(out * 2);
+		  /*
+		   * 天魔解体的「攻击次数 +1」**不在这里**，由 `StatusDef.modifyAttacks`
+		   * 算（引擎在扩展钩子之后调）。这里只剩破碎虚空的 ×2：
+		   * 倍率不是加减法，`StatusDef.modifyAttacks` 只做加减，所以留在这。
+		   */
+		  let out = attacks + attTimesModifier(unit);
+		  if (spellStateOf(unit, PO_SUI_STATUS)) out = Math.floor(out * 2);
 		  return out;
     }
     return attacks;
@@ -639,7 +644,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	// 溅射半径
 	modifySplash: ({ state, attacker, splash }) => {
 		if (!isCultivatorUnit(state, attacker)) return splash;
-		return splash + SplashModifier(attacker) + (spellBuffsOf(attacker).splash ?? 0);
+		// 天魔解体的溅射加成走 `StatusDef.modifySplash`（状态自己做），这里只管境界
+		return splash + SplashModifier(attacker);
 	},
 	// 移动修正
 	modifyMove: ({ state, unit, move, visionOf }) => {
@@ -661,8 +667,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 * 那是另一种法术（封印）的语义。
 		 */
 		if (giantStuckOf(unit)) return 0;
-		// 天魔解体的移动力加成也走 buff（「大幅提升移动速度」）
-		return move + moveModifier(unit) + (spellBuffsOf(unit).move ?? 0);
+		// 天魔解体 / 天外飞仙的移动加成走 `StatusDef.modifyMove`（状态自己做）
+		return move + moveModifier(unit);
 	},
   modifyYield: ({ state, unit, yields }) => {
     if (unit.type !== UNIT_IDS.SPIRIT_MINE) return yields;
@@ -1027,7 +1033,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				u.custom = { ...(u.custom ?? {}), rankOverride: best };
 				const vision = Math.max(
 					1,
-					(state.unitTypes[u.type]?.vision ?? 0) + VisionModifier(u) + (spellBuffsOf(u).vision ?? 0),
+					(state.unitTypes[u.type]?.vision ?? 0) + VisionModifier(u),
 				);
 				let maxEnemy = 0;
 				for (const e of state.units) {
@@ -1105,7 +1111,6 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				delete rest['feiXianCharge'];
 				u.custom = rest;
 				applySpellState(u, TIAN_WAI_STATUS, 1, { move: 99 });
-				applySpellBuffs(u, 1, { move: 99 });
 				api.pushLog(state, player, `天外飞仙：${unitNameOf(state, u)} 这一回合可一步千里`);
 			}
 

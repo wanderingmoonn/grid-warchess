@@ -75,7 +75,7 @@ export const CULTIVATION_PACK: Expansion = {
    * 哪天删了一个状态没删这行，启动就报错，而不是规则书里悄悄少一条。
    */
   statuses: claimStatuses('cultivation', [
-    'spell-stun', 'spell-root', 'spell-buff', 'chill', 'sunder',
+    'spell-stun', 'spell-root', 'chill', 'sunder',
     'spell-silence', 'spell-void', 'spell-dai',
     'spell-white', 'spell-equality', 'spell-seal',
     'spell-dream', 'spell-beetle', 'spell-shield',
