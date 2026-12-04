@@ -135,7 +135,8 @@ import {
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
 import { loadCustomUnits } from './core/customUnits.ts';
-import { createMatch, DEFAULT_CONFIG, normalizePlayerNames, randomSeed } from './core/setup.ts';
+import { createMatch, DEFAULT_CONFIG, randomSeed } from './core/setup.ts';
+import { CURRENT_VERSION, adoptRemoteState } from './core/save-migrate.ts';
 import { PLAYER_ORDER, seatsOf } from './core/types.ts';
 import type { Action, BoardId, City, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
@@ -8439,8 +8440,14 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   setSaveScope(seat.code);
   dropHeatFlash();
   replaceMatchState(snapshot.state);
-  // 云端房间可能是老版本建的，"我方/敌方"这种旧默认名顺手换掉
-  normalizePlayerNames(state);
+  /*
+   * 云端房间可能是老版本建的，"我方/敌方"这种旧默认名要换掉。
+   *
+   * **2026-12-04**：这句原来是手写的 `normalizePlayerNames(state)`，
+   * 是"老存档兼容"被抄到第二处的地方。现在统一走 `adoptRemoteState`
+   * （转给 `core/save-migrate.ts` 的整条链），和本地读档同一个答案。
+   */
+  adoptRemoteState(state);
   // 房间里的这一局记不记，看它自己的配置；换了局就得重开一个记录器
   resetRecorder();
   /*
@@ -9207,15 +9214,32 @@ function dropStaleSelfControl(): void {
 
 let resuming = false;
 try {
+  /*
+   * 存档读不开时（版本太老/格式认不出），`loadMatch` 会留一份备份并派发这个事件。
+   * **必须有人接**：只写日志的话玩家什么也看不到，只会觉得"我的局消失了"。
+   * 挂在这里而不是 `save.ts` 里直接 toast，是因为存档层不该依赖界面。
+   */
+  if (typeof window !== 'undefined') {
+    window.addEventListener('warchess:save-unreadable', (e) => {
+      const detail = (e as CustomEvent<{ kept: boolean; msg: string }>).detail;
+      toast(detail?.msg ?? '上一局存档读不开了，已经留了备份。');
+    });
+  }
   // 先看看上次是不是在某个房间里：是的话要先把存档作用域切过去，再读草稿
   resuming = resumeRoom();
 
-  // 旧版本存档结构已经变了，直接丢掉重新开局
-  if (state.version !== 4) {
-    clearMatch();
-    detachRoom();
-    replaceMatchState(createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
-    resuming = false;
+  /*
+   * 存档版本对不上就不再"丢掉重开"了（2026-12-04，旧存档修改器）。
+   *
+   * 以前这里是 `if (state.version !== 4) { clearMatch(); 重开一局 }`——
+   * 等于**每发一次版，玩家那一局就没了**。现在版本升级由
+   * `core/save-migrate.ts` 的迁移链负责，读档那一刻已经升到最新的了；
+   * 走不到"版本不对"的，只有"太老/认不出"，那时 `loadMatch` 会返回 null，
+   * 下面自然就是新开一局——那种情况才该重开，而且不是因为我们改了版。
+   */
+  if (state.version !== CURRENT_VERSION) {
+    // 真走到了这里说明有别的入口塞进来一份没迁移过的局面：报出来，别静默
+    console.warn(`[存档] 局面版本 ${state.version} 不是当前版本 ${CURRENT_VERSION}，可能有入口绕过了读档收口`);
   }
 
   const patched = resuming ? 0 : repairLoadedState();

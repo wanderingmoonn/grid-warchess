@@ -110,7 +110,18 @@ export function readMatchRecord(storage: Storage, key = MATCH_KEY): GameState | 
     // 名字不叫 `state`：这是**存储格式**（`StoredGameState` 的增量），
     // 不是 `GameState`。叫 `state` 会让多图护栏以为在读地球宽高。
     const stored = delta.state;
-    if (delta.saveId !== saveId || stored.seed !== base.seed || stored.version !== base.version ||
+    /*
+     * 版本的比较在 2026-12-04 拿掉了。
+     *
+     * 原来写的是 `stored.version !== base.version` —— 但 `base` 已经被
+     * `decodeGameState` 的迁移链升到 `CURRENT_VERSION`，而增量是**旧版本写的**、
+     * 里面那个 `version` 还停在旧数。两者一比必然不等，于是**每一次读档都会
+     * 悄悄丢掉增量、退回上一份完整存档**——玩家表现为"进度倒退了几步"。
+     *
+     * 版本一致性本来就不该用这个字段判：`saveId` 已经保证"这份增量是给这一局的"，
+     * `seed/w/h` 保证"是同一张图"。版本交给迁移链去处理。
+     */
+    if (delta.saveId !== saveId || stored.seed !== base.seed ||
         stored.w !== base.w || stored.h !== base.h) return base;
     const boards = delta.boards && Object.fromEntries(Object.entries(delta.boards).map(([id, { cells, ...board }]) =>
       [id, { ...board, tiles: patchedTiles(base.boards![id]!.tiles, cells) }]));

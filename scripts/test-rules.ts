@@ -463,6 +463,7 @@ import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, h
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
+import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, migrateToLatest } from '../src/core/save-migrate.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
@@ -23719,6 +23720,135 @@ test('整备：卖掉某格装备换钱，空格卖不动', () => {
   assert.equal(run.roster[0]!.gear![0], null, '格子清空');
   assert.equal(sellGearAt(run, 0, 0), null, '空格卖不动');
   assert.equal(sellGearAt(run, 9, 0), null, '没有这个兵');
+});
+
+test('旧存档修改器：版本链能一级级升上来，断了会明说', () => {
+  /*
+   * 这条守的不是数值，是"迁移链本身"（`src/core/save-migrate.ts`）。
+   *
+   * 为什么值得单独一条：
+   *   · 以前 `version !== 4` 就丢档，所以没人真的验证过"升版本"这条路；
+   *   · 链条断一级（有人加了 `from: 6` 忘了 `from: 5`）时，
+   *     `migrateToLatest` 会说"从第 5 版升上来那段没写"，而不是半升不升地返回。
+   *     半升不升是**最坏的结果**：存档看着能读，数据已经错位。
+   */
+  const seeded = createMatch(DEFAULT_CONFIG, 424242, {});
+  // 造一份"当前版"的局面，手工降版本号模拟老档
+  const asV4 = { ...seeded, version: 4 };
+  const up = migrateToLatest(asV4 as typeof seeded);
+  assert.ok(up, 'v4 应当能升上来');
+  assert.equal(up!.state.version, CURRENT_VERSION, '升完之后是当前版本');
+  assert.ok(up!.report.steps.length > 0, '每升一级都要留一条记录');
+  assert.deepEqual(up!.report.problems, [], '正常的 v4 不该有修不好的地方');
+
+  // 已经是当前版的：原样返回，不重复跑迁移
+  const same = migrateToLatest({ ...seeded, version: CURRENT_VERSION } as typeof seeded);
+  assert.ok(same);
+  assert.deepEqual(same!.report.steps, [], '当前版不该再跑迁移');
+
+  // 太老的（v1）：明确拒绝，别猜
+  assert.equal(migrateToLatest({ ...seeded, version: 1 } as typeof seeded), null, '低于最低可读版本要拒绝');
+
+  // 链条断开：临时挖掉一级，必须报出来而不是静默
+  const saved = MIGRATIONS.slice();
+  (MIGRATIONS as unknown as Array<unknown>).length = 0;
+  try {
+    const broken = migrateToLatest(asV4 as typeof seeded);
+    assert.ok(broken, '链条断了也不该返回 null（那是"版本太老"的语义）');
+    assert.ok(broken!.report.problems.length > 0, '链条断了必须 problems 里说清');
+  } finally {
+    (MIGRATIONS as unknown as Array<unknown>).push(...saved);
+  }
+});
+
+test('旧存档修改器：已保证有值的字段，核心代码里不许再写兜底', () => {
+  /*
+   * **这条是"别再自己搞兼容"的闸门。**
+   *
+   * `MIGRATED_FIELDS` 里列的字段，读档那一刻已经被迁移器补齐了，
+   * 所以 `src/core/` 里不该再出现 `xxx.字段 ?? 默认值`。
+   * 再写一遍的意思就是"我不相信迁移器"——那两套答案迟早打架。
+   *
+   * 现在这张表是空的（第一版迁移器只搬位置、没搬语义），所以这条用例
+   * 目前恒绿。等清 `@deprecated` 那一步（档 1）往里加字段，它就真的开始拦人了。
+   * **故意做成空表也能跑**：以后加字段不用同时改测试。
+   */
+  if (MIGRATED_FIELDS.length === 0) return;
+
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!e.name.endsWith('.ts')) continue;
+      // 迁移器自己当然要读这些字段
+      if (p.endsWith('save-migrate.ts') || p.endsWith('types.ts')) continue;
+      const src = readFileSync(p, 'utf8');
+      for (const [i, line] of src.split('\n').entries()) {
+        const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
+        for (const field of MIGRATED_FIELDS) {
+          /*
+           * 三种"在核心读一个迁移器已保证的字段"的写法，都算越界：
+           *   · `x.field ?? 默认值`   —— 兜底
+           *   · `x.field === undefined` —— 手动判空
+           *   · `if (x.field)` / `? x.field` —— 拿它当开关
+           * 第三种最容易漏：`requiresWater` 在核心就写作 `if (def.requiresWater)`，
+           * 它本身就是"老档可能没有 → 用假值当默认"。只查 `??` 会放过它，
+           * 所以这里连"读这个字段"一起算——迁移器补过之后，核心就不该读它了。
+           */
+          const pat = new RegExp(`\\.${field}\\b`);
+          if (pat.test(code)) offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 80)}`);
+        }
+      }
+    }
+  };
+  walk('src/core');
+  assert.deepEqual(
+    offenders,
+    [],
+    `这些字段迁移器已经保证有值，别再写 ?? 兜底。要么删掉，要么去 save-migrate.ts 加一条迁移：\n${offenders.join('\n')}`,
+  );
+});
+
+test('旧存档修改器：太老的存档读不开时，留备份而不是静默消失', () => {
+  /*
+   * 用户 2026-12-04 定的规矩：**修不好也不许静默丢。**
+   *
+   * 以前 `version !== 4` 那行是 `clearMatch()` 直接重开——玩家的局没了，
+   * 一点痕迹都没有，作者也没法查。现在 `loadMatch` 读到 null 时先
+   * `backupMatch()` 落到 `*.broken.<n>`，再返回 null。
+   *
+   * 判据要能数：`broken` 键**必须出现**，而且内容就是原来那份。
+   */
+  const entries = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); },
+    removeItem: (key: string) => { entries.delete(key); },
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  try {
+    const main = 'warchess:match:v1';
+    const good = createMatch(DEFAULT_CONFIG, 777);
+    const stored = { saveId: 's-old', ...encodeGameState(good) };
+    // 把版本改成老到读不出来的那种
+    const doomed = JSON.stringify({ ...stored, version: 1 });
+    entries.set(main, doomed);
+
+    assert.equal(loadMatch(), null, '太老的存档应当读不开');
+    assert.ok(entries.has(main + '.broken'), '读不开时必须在 .broken 留一份');
+    assert.equal(entries.get(main + '.broken'), doomed, '备份必须就是原来那份，一个字节都不许改');
+    assert.equal(entries.get(main), doomed, '原槽也不能被顺手删掉');
+
+    // 从来没存过档的情况：不该凭空造一个 broken
+    entries.clear();
+    assert.equal(loadMatch(), null);
+    assert.ok(!entries.has(main + '.broken'), '没有存档时不该造备份');
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
 });
 
 test('自动存档合并连续动作，按房间和复盘边界保存最新局面', () => {

@@ -1,18 +1,18 @@
 import { earthW, earthH } from '../core/query.ts';
-import { migrateBridges } from '../core/bridges.ts';
 /**
  * 存档层（本机）。
  *
  * 连续动作合并写入，结束回合和离开页面时立即保存。
  * 联机槽保存服务端已经下发的席位视图，和本机对局分开。
+ *
+ * ⚠️ **这一层不许再写任何"老存档兼容"。** 读档时的归一、迁移全部在
+ * `core/save-migrate.ts`（经 `decodeGameState` 统一跑）。以前这里手写过一串
+ * `normalizePlayerNames / normalizeUnitTypes / normalizeExpansionIds /
+ * pruneLegacyDraftPool / pruneUnknownUnits`，而 `applyRoom` 和
+ * `replay-file` 又各抄了一遍——改一处漏两处，就是这么来的。
  */
 
-import { normalizeUnitTypes } from '../core/customUnits.ts';
-// 扩展 id 会被合并/改名（2026-11-04 十六个包并成四个），老存档读进来必须先迁移，
-// 否则 config 里留着旧 id，运行期按新 id 查不到包——表现就是"读档后扩展全失效"
-import { normalizeExpansionIds } from '../core/expansions.ts';
-import { normalizePlayerNames } from '../core/setup.ts';
-import { pruneLegacyDraftPool } from '../core/draft.ts';
+import { pruneUnknownUnitEntries } from '../core/save-migrate.ts';
 import { levelById } from '../core/level.ts';
 import { decodeGameState, encodeGameState } from '../core/state-file.ts';
 import type { BoardId, GameState, PlayerId } from '../core/types.ts';
@@ -159,40 +159,74 @@ export function flushMatchSave(): void {
 /**
  * 摘掉"这一版已经不存在的兵种"。
  *
- * 兵种会被删：2026-11-09 的 `med_crossbow`（弩手）就因为和本体弩兵重复被拿掉了。
- * 而 `utype()` 对不认识的 id 是**直接抛错**的（`本局没有兵种: xx`），
- * 存档里只要站着一个，这一局就再也读不开——不是少一个兵，是整局打不开。
- *
- * 只摘单位本身：
- *   · 货舱里的也跟着摘（船上的弩手同样会让 `utype` 炸）；
- *   · 选卡名单里残留的 id 不用管——`canUseType` 先查 `unitTypes`，查不到就当没有；
- *   · 战报是历史文本，改它反而是篡改记录。
- *
- * 返回摘掉几个，方便测试断言。
+ * **2026-12-04 搬进 `core/save-migrate.ts`**（它本来就是迁移，不该长在界面层）。
+ * 这里留一个转调，是因为测试和界面还有几处在用它。
+ * 新代码请直接用 `save-migrate.ts` 里那个。
  */
 export function pruneUnknownUnits(s: GameState): number {
-  if (!Array.isArray(s.units)) return 0;
-  const known = (id: string): boolean => !!s.unitTypes?.[id];
-  let dropped = 0;
-  s.units = s.units.filter((u) => {
-    if (known(u.type)) return true;
-    dropped += 1;
+  return pruneUnknownUnitEntries(s);
+}
+
+/**
+ * 这一槽里是不是真的躺着一份存档（区别于"从没存过"）。
+ *
+ * 用途只有一个：`loadMatch` 读不出来时，判断"该不该备份 + 报错"。
+ * 读不出可能是两种：① 真没有存档；② 有一份但版本太老/格式认不出。
+ * 前者什么都不用做，后者必须留证据。
+ */
+function rawMatchExists(): boolean {
+  try {
+    return localStorage.getItem(scopedKey) !== null;
+  } catch {
     return false;
-  });
-  for (const u of s.units) {
-    if (!u.cargo || u.cargo.length === 0) continue;
-    const before = u.cargo.length;
-    u.cargo = u.cargo.filter((c) => known(c.type));
-    dropped += before - u.cargo.length;
   }
-  return dropped;
+}
+
+/**
+ * 存档读不开：备份原档 + 说一句人话。
+ *
+ * 为什么要有这一步（2026-12-04，旧存档修改器）：
+ *   以前 `version !== 4` 那行是**直接 `clearMatch()` 重开**——玩家的局没了，
+ *   而且没有任何痕迹能查。现在的原则是"**修不好也不许静默丢**"：
+ *   先落到 `*.broken.<n>`，再让人知道发生了什么。
+ *
+ * 备份用的是已有的 `backupMatch`（会自增编号、连增量一起存），
+ * 不另写一套。
+ */
+export function reportUnreadableMatch(): void {
+  const kept = backupMatch(scopedKey);
+  const msg =
+    '你上一局的存档是更早的格式，这一版读不开了。已经帮你留了一份备份，' +
+    '不会再被覆盖。这一局会新开。';
+  console.warn(`[存档] ${msg}${kept ? '（备份已保存）' : '（备份没保存成功，可能是浏览器不允许本地存储）'}`);
+  // 界面层能听到就弹一下；听不到（测试环境）也不报错
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('warchess:save-unreadable', { detail: { kept, msg } }));
+    } catch {
+      /* 老浏览器不支持 CustomEvent 构造：日志已经有了，够了 */
+    }
+  }
 }
 
 export function loadMatch(): GameState | null {
   flushMatchSave();
   try {
     const parsed = readMatchRecord(localStorage, scopedKey);
-    if (!parsed) return null;
+    if (!parsed) {
+      /*
+       * 读不出来 = 版本太老 / 认不出（`decodeGameState` 返回了 null）。
+       *
+       * **不要静默当"没有存档"。** 2026-12-04 起：先把原档留一份
+       * `warchess:match:v1.broken.<n>`，再返回 null 让上层开新局。
+       * 这样玩家看到"这局读不开了"，作者能拿备份查；以前是存档凭空消失。
+       *
+       * 只在**真的有一份原始数据**时才备份——`readMatchRecord` 返回 null 也
+       * 可能本来就是空（没存过档），那种情况备份没意义。
+       */
+      if (rawMatchExists()) reportUnreadableMatch();
+      return null;
+    }
     /*
      * 关卡改过之后：**照样续档，只提醒一句**。
      *
@@ -221,27 +255,14 @@ export function loadMatch(): GameState | null {
       }
     }
     // 老存档里双方还叫"我方/敌方"：读出来顺手换成红蓝，不用玩家重开一局
-    normalizePlayerNames(parsed);
-    // 老存档里内嵌的兵种表用的是"整数抗性"，按倍率语义重新折算一次。
-    // 只改内存里的这一份，下次落盘自然就是新格式——存档不必为了格式单独迁移。
-    if (parsed.unitTypes) normalizeUnitTypes(parsed.unitTypes);
-    // 旧扩展 id 迁移（只改内存这份，下次落盘自然写成新格式）
-    if (parsed.config?.expansionIds) {
-      parsed.config.expansionIds = normalizeExpansionIds(parsed.config.expansionIds);
-    }
-    // 选卡池是**存下来的**，不会因为规则改了而重抽：11-07 把经济建筑移出卡池
-    // 之后，之前存的、打到一半的对局还顶着含磨坊的旧池子。这里就地摘掉
-    // （凑不够签位就不动，见 pruneLegacyDraftPool）。同样只改内存这份。
-    pruneLegacyDraftPool(parsed);
-    // 兵种表会被删（2026-11-09 删了弩手）：存档里残留的旧兵种必须在这里摘掉，
-    // 否则 `utype()` 一抛错，这局就是"读不开"而不是"少个兵"。
-    pruneUnknownUnits(parsed);
-    return migrateBridges(parsed);
+    // （2026-12-04 起，这一串连同兵种表、扩展 id、选卡池、摘兵种
+    //   **全部搬进 `core/save-migrate.ts` 的 `finishDecode`**，并且已经在
+    //   `decodeGameState` 里统一跑过了。这里不再手写，否则又是第二份。）
+    return parsed;
   } catch {
     return null;
   }
 }
-
 export function loadMeta(): MatchMeta | null {
   try {
     const raw = localStorage.getItem(KEY_META);
@@ -319,10 +340,8 @@ export function importMatch(text: string): GameState | null {
   try {
     const parsed = JSON.parse(text) as { kind?: string; state?: unknown };
     if (parsed.kind !== 'warchess-match' && parsed.kind !== 'snapshot') return null;
-    const state = decodeGameState(parsed.state);
-    if (!state) return null;
-    normalizePlayerNames(state);
-    return migrateBridges(state);
+    // 迁移已经在 `decodeGameState` 里统一跑过（见 core/save-migrate.ts），不再手写
+    return decodeGameState(parsed.state);
   } catch {
     return null;
   }

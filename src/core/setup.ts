@@ -23,6 +23,7 @@ import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, t
 import { validateFixedMap } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
+import { CURRENT_VERSION } from './save-migrate.ts';
 import { PLAYER_ORDER } from './types.ts';
 import type { City, ExtraSeat, GameState, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
@@ -749,7 +750,7 @@ export function createMatch(
   }
 
   const state: GameState = {
-    version: 4,
+    version: CURRENT_VERSION,
     seed,
     config: {
       facilityRules: config.facilityRules ?? 'neutral',

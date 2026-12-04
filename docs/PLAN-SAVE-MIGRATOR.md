@@ -171,15 +171,25 @@ const s = migrateToLatest(rest);              // 从 rest.version 逐级升到 C
 
 | 步 | 做什么 | 验收 | 状态 |
 |---|---|---|---|
-| 1 | 定 `CURRENT_VERSION` / `MIN_READABLE`，版本号逻辑改成"逐级升级"；迁移链骨架空跑 | tsc 绿；`test:rules` 1117 项不变；拿一份真老档读进来行为一字不差 | 未完成 |
-| 2 | 四个入口收到 `decodeGameState`：删掉 `applyRoom` 和 `replay-file` 里手写的那两句 | 全绿；联机进房玩一局 | 未完成 |
-| 3 | 7 个迁移函数搬进 `core/save-migrate.ts`，按版本排队；原位置留 re-export 一行 | 全绿 | 未完成 |
-| 4 | 加"修不好就备份 + 人话报错" | 拿一份人为破坏的档，确认弹出提示且 `broken` 备份存在 | 未完成 |
+| 1 | 定 `CURRENT_VERSION=5` / `MIN_READABLE_VERSION=4`，版本号改成"逐级升级"；迁移链骨架 | tsc 绿；`test:rules` 项数不变（1122）；行为一字不差 | 完成 |
+| 2 | 入口收口：删掉 `applyRoom` / `importMatch` / `loadMatch` 里手写的三串迁移 | 全绿；**联机进房待实机验** | 完成·待实机 |
+| 3 | 迁移函数搬进 `core/save-migrate.ts`（`finishDecode`），按版本排队 | 全绿 | 完成 |
+| 4 | 修不好就备份 + 人话报错（`reportUnreadableMatch` + 界面 toast） | 新用例：`*.broken` 必须出现且内容一致 | 完成 |
 | 5 | **档 1**：清 4 个 `@deprecated` 字段 | `grep '@deprecated' src/core/types.ts` 为 0；全绿；实机放一次圣旗 | 未完成 |
-| 6 | 加静态检查"已迁移字段不许再写兜底"（先只覆盖这 4 个字段） | 故意加一句兜底，测试必须红 | 未完成 |
-| 7 | `docs/SAVE-COMPAT.md` + `AGENTS.md` 一节 + `MEMORY.md` 指针 | 文档齐 | 未完成 |
-| 8 | 人实机验证 | 玩家确认 | 未完成 |
+| 6 | 静态检查"已迁移字段不许再写兜底" | 用例已加；把 `requiresWater` 塞进表实测能拦红 | 完成（表暂空） |
+| 7 | `docs/SAVE-COMPAT.md` + `AGENTS.md` 五·五节 + `MEMORY.md` 指针 | 文档齐 | 完成 |
+| 8 | 人实机验证（读一份真老档） | 玩家确认 | 未完成 |
 | 之后 | **档 2**：C 类 13 处"补值型"，每批 3~4 处 | 每批全绿 | 未完成 |
+
+### 第 2 步顺带修掉的一个真 bug
+
+`storage/match-record.ts` 的增量校验原来有一句 `stored.version !== base.version`。
+`base` 是**已经被迁移链升到当前版**的局面，而增量是**旧版本写的**、里面 `version`
+还停在旧数——两边必然不等，于是**每次读档都会悄悄丢掉增量、退回上一份完整存档**，
+玩家表现是"进度倒退几步"。v4 时代两边恰好都是 4 所以没暴露，一升版本就会翻出来。
+
+修法：版本一致性不再用这个字段判（`saveId` 保证同一局、`seed/w/h` 保证同一张图），
+版本交给迁移链。
 
 **技能重构**：本轮不做，写进待办。等修改器落地后，它的 `effect` 改写和 5 个专用字段
 直接往这张表里加一行——**那就是你想要的"以后不用再保护老存档"**。

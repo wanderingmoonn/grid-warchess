@@ -1,5 +1,6 @@
 import { migrateRuins } from './city.ts';
 import { restoreArmorPrerequisite } from './expansions.ts';
+import { CURRENT_VERSION, finishDecode, migrateToLatest } from './save-migrate.ts';
 import { resolveTerrainId, terrainTableFor } from './terrain-defs.ts';
 import type { Board, BoardUnit, City, GameState, Tile, Unit } from './types.ts';
 
@@ -15,16 +16,47 @@ export function encodeGameState(state: GameState): StoredGameState {
   return { ...rest, pieces: [...units, ...cities.map(tagCity)] };
 }
 
-/** 读取旧版的 units/cities 或新版的 pieces，保留格子、驻军和回放引用的 ID。 */
+/**
+ * 读取旧版的 units/cities 或新版的 pieces，保留格子、驻军和回放引用的 ID。
+ *
+ * **这是全仓唯一的读档收口。** 四个入口（本机存档 `match-record`、
+ * 回放 `replay-file`、地图关卡 `map-source`、导入文本 `save.importMatch`）
+ * 全部经过它，所以"老存档兼容"只允许写在这里和 `save-migrate.ts`——
+ * 别在入口处再手写一句 `normalizeXxx`，那正是以前变乱的根源。
+ *
+ * 版本处理：`version` 不再是"必须等于 4 否则丢档"（那等于发一次版老档全废），
+ * 而是交给 `migrateToLatest` 逐级升到 `CURRENT_VERSION`。
+ */
 export function decodeGameState(raw: unknown, fallbackRules: 'legacy' | 'neutral' = 'neutral'): GameState | null {
   if (!raw || typeof raw !== 'object') return null;
   const { units, cities, pieces, ...rest } = raw as Partial<GameState> & { pieces?: unknown };
-  if (rest.version !== 4 || typeof rest.w !== 'number' || typeof rest.h !== 'number' ||
+  if (typeof rest.w !== 'number' || typeof rest.h !== 'number' ||
       !Array.isArray(rest.tiles) || !rest.players || !rest.memory || !rest.config || !rest.unitTypes) {
     return null;
   }
-  const config = { ...rest.config, facilityRules: rest.config.facilityRules ?? fallbackRules };
+  /*
+   * 版本：认不出 / 太老 → 拒绝（返回 null，调用方走"报错 + 备份原档"）。
+   * **不在这里静默丢掉**：那会让玩家看到"存档没了"而查不出原因。
+   */
+  if (typeof rest.version !== 'number') return null;
+  const migrated = migrateToLatest(rest as GameState);
+  if (!migrated) return null;
+  if (migrated.report.problems.length > 0) {
+    for (const p of migrated.report.problems) console.warn(`[存档] ${p}`);
+  }
+  /*
+   * 迁移可能改了别的字段（`version` 一定改，以后 v5→v6 还会改形状），
+   * 所以**用迁移后的对象**接着往下修，不能还用原始那份。
+   * 单位/城还没拆出来（它们这时还在 `pieces` / `units` 里），迁移只碰
+   * 顶层字段，所以直接把拆出来的三个键按原样盖回去即可。
+   */
+  const after = migrated.state as unknown as Partial<GameState> & { pieces?: unknown };
+  const { units: _u, cities: _c, pieces: _p, ...migratedRest } = after;
+  Object.assign(rest, migratedRest, { version: CURRENT_VERSION });
+
+  const config = { ...rest.config!, facilityRules: rest.config!.facilityRules ?? fallbackRules };
   if (Array.isArray(config.expansionIds)) config.expansionIds = restoreArmorPrerequisite(config.expansionIds);
+
   /*
    * 地形名兜底（2026-12-03 步 3）。
    *
@@ -61,7 +93,7 @@ export function decodeGameState(raw: unknown, fallbackRules: 'legacy' | 'neutral
 
   if (pieces === undefined) {
     if (!Array.isArray(units) || !Array.isArray(cities) || !cities.every(validCity)) return null;
-    return migrateRuins({ ...rest, config, units, cities: cities.map((city) => ({ ...tagCity(city) })) } as GameState);
+    return migrateRuins(finishDecode({ ...rest, config, units, cities: cities.map((city) => ({ ...tagCity(city) })) } as GameState));
   }
 
   if (!Array.isArray(pieces) || units !== undefined || cities !== undefined) return null;
@@ -73,7 +105,7 @@ export function decodeGameState(raw: unknown, fallbackRules: 'legacy' | 'neutral
     else if (piece.kind === undefined && typeof piece.type === 'string') actors.push(piece);
     else return null;
   }
-  return migrateRuins({ ...rest, config, units: actors, cities: facilities } as GameState);
+  return migrateRuins(finishDecode({ ...rest, config, units: actors, cities: facilities } as GameState));
 }
 
 function validCity(city: City): boolean {
