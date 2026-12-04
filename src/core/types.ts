@@ -745,6 +745,16 @@ export interface UnitTypeDef {
    * 数值刻意压得低（同代物理攻击的 1/3 ~ 1/2）：它不吃护甲，
    * 一个 20 点魔攻的法师打在 10 甲的重骑身上，比 40 点物攻的步枪兵还疼。
    */
+  /**
+   * @deprecated 2026-12-04 起**改用 `traits['fantasy-core:magicAtk']`**。
+   *
+   * 这个字段只有奇想包会填，按 `traits` 的规矩就不该是核心的具名字段。
+   * 读的地方一律走 `src/core/magic-fields.ts` 的 `magicAtkOfDef(def)`
+   * （它 traits 优先、这里兜底）。
+   *
+   * **留着的唯一原因**：老存档（v10 及以前）里的兵种表只有这个字段，
+   * 迁移到 v11 之后才会删。等迁移上线并稳定一段时间就删掉。
+   */
   magicAtk?: number;
   /**
    * 魔法抗性：直接平减魔法段。默认 0。
@@ -752,12 +762,16 @@ export interface UnitTypeDef {
    * 不参与物理伤害，也不是护甲——所以"破甲"对它没作用。
    * 数值同样压得低（0~6），高魔抗兵种一局里只该有几个。
    */
+  /** @deprecated 改用 `traits['fantasy-core:magicRes']`，读法见 `magicResOfDef` */
   magicRes?: number;
   /** 攻击属性。缺省表示纯物理，属性倍率表不参与结算。 */
+  /** @deprecated 改用 `traits['fantasy-core:element']`，读法见 `elementOfDef` */
   element?: Element;
-  /** 属性弱点：受到该属性伤害时**倍乘**（巨魔怕火就是 fire: 2）。 */
+  /** @deprecated 改用 `traits['fantasy-core:weak']`，读法见 `weakOfDef` */
   weak?: Partial<Record<Element, number>>;
   /**
+   * @deprecated 改用 `traits['fantasy-core:resist']`，读法见 `resistOfDef`
+   *
    * 属性抗性：受到该属性伤害时**倍乘**（水元素抗水三成就是 water: 0.7）。
    *
    * 取值必须落在 0~1：这是**倍率**不是点数。写成 4 的后果不是"少挨 4 点"，

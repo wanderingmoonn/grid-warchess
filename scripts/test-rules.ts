@@ -1470,7 +1470,7 @@ test('攻城和野战走同一套公式：魔法段、威吓都算到城墙头�
   assert.equal(Math.max(0, def.atk - city.armor), 0);
   assert.equal(
     damageToCity(mage, city, s),
-    def.magicAtk,
+    magicAtkOfDef(def),
     '魔法段要原样打到城墙上（城没有魔抗），不然法师攻城等于没带兵',
   );
 
@@ -3105,15 +3105,15 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
         u.layer === 'air' ||
         (u.splash ?? 0) > 0 ||
         (u.burst ?? 1) > 1 ||
-        (u.magicAtk ?? 0) > 0 ||
-        (u.magicRes ?? 0) > 0 ||
-        !!u.element ||
+        magicAtkOfDef(u) > 0 ||
+        magicResOfDef(u) > 0 ||
+        !!elementOfDef(u) ||
         !!u.summon ||
         !!u.ammo ||
         !!u.hero ||
         !!u.decays ||
         !!u.splitInto ||
-        (u.weak && Object.keys(u.weak).length > 0);
+        (Object.keys(weakOfDef(u)).length > 0);
       assert.ok(mech, `${u.name} 只是一组数值，没有带任何机制`);
     }
   }
@@ -3421,7 +3421,7 @@ test('圣剑勇者与邪龙王：只在同时开了「信息化」时收录', ()
   const dragon = withModern.unitTypes['evil-dragon-king'];
   assert.ok(saint && dragon, '开了现代，两位都该在');
   assert.equal(saint!.era, 6, '圣剑勇者是信息化时代');
-  assert.equal(saint!.element, 'light', '光属性');
+  assert.equal(elementOfDef(saint!), 'light', '光属性');
   assert.equal(saint!.move, 4, '移速 4');
   // 2026-11-09：信息化时代（6）的战斗单位射程集体 +1，他也在其中（2 → 3）
   assert.equal(saint!.range, 3, '射程 3');
@@ -3431,12 +3431,12 @@ test('圣剑勇者与邪龙王：只在同时开了「信息化」时收录', ()
   assert.equal(dragon!.era, 6, '邪龙王也是信息化时代');
   assert.equal(dragon!.move, 2, '低移速');
   assert.ok(dragon!.maxHp >= 180, '高血量');
-  assert.ok((dragon!.magicRes ?? 0) >= 10, '高魔抗');
+  assert.ok(magicResOfDef(dragon!) >= 10, '高魔抗');
   // 属性：风火水土减半，光翻倍
   for (const el of ['fire', 'water', 'earth', 'wind'] as const) {
-    assert.equal(dragon!.resist?.[el], 0.5, `${el} 应该减半`);
+    assert.equal(resistOfDef(dragon!)[el], 0.5, `${el} 应该减半`);
   }
-  assert.equal(dragon!.weak?.light, 2, '光属性应该翻倍');
+  assert.equal(weakOfDef(dragon!).light, 2, '光属性应该翻倍');
 
   // 卵与龙在同一个包里（技能产物），且都进不了产线
   assert.equal(withModern.unitTypes['dragon-egg']!.summonedOnly, true);
@@ -3486,7 +3486,7 @@ test('奇想平衡：魔龙卵变硬、邪龙王视野 11 且飞行、陨卵半�
 
   const egg = s.unitTypes['dragon-egg']!;
   assert.equal(egg.armor, 25, '魔龙卵护甲 25');
-  assert.equal(egg.magicRes, 12, '魔龙卵魔抗 12');
+  assert.equal(magicResOfDef(egg), 12, '魔龙卵魔抗 12');
   assert.equal(egg.maxHp, 140, '魔龙卵生命 140');
 
   const dragon = s.unitTypes['evil-dragon-king']!;
@@ -3539,7 +3539,7 @@ test('奇想五代新增：独角兽重骑士免疫一级 debuff，不免疫二�
   assert.equal(def.era, 5, '独角兽重骑士为时代 5 单位');
   assert.equal(def.range, 1, '独角兽重骑士为近战单位');
   assert.ok(def.move >= 5, '独角兽重骑士为高速单位');
-  assert.ok(def.armor >= 12 && (def.magicRes ?? 0) >= 6, '独角兽重骑士为高防单位');
+  assert.ok(def.armor >= 12 && magicResOfDef(def) >= 6, '独角兽重骑士为高防单位');
   assert.ok(def.maxHp >= 130, '独角兽重骑士为高血单位');
 
   s.units = [];
@@ -4193,8 +4193,12 @@ test('属性弱点：巨魔怕火，同一个火属性攻击打它翻倍', () =>
   const fire = place2(s, 'A', 'fire-elemental', 5, 5);
   const troll = place2(s, 'B', 'troll', 5, 4);
   const doubled = computeDamage(s, fire, troll);
-  delete s.unitTypes.troll!.weak;
+  // 搬进 traits 之后，删的是 traits 里那个键（不是硬字段）
+  const trollTraits = s.unitTypes.troll!.traits as Record<string, unknown>;
+  const savedWeak = trollTraits['fantasy-core:weak'];
+  delete trollTraits['fantasy-core:weak'];
   const plain = computeDamage(s, fire, troll);
+  trollTraits['fantasy-core:weak'] = savedWeak;
   assert.equal(doubled, plain * 2, '怕火的兵挨火属性应该正好翻倍');
   assert.ok(plain > 0);
 });
@@ -4970,7 +4974,7 @@ test('属性精研：火点燃、水霜缚、自然回血、暗魔攻 ×1.5', ()
   const foe = place2(s, 'B', 'swordsman', 5, 7);
   s.current = 'A';
 
-  assert.equal(s.unitTypes.archmage!.magicRes, 14, '至尊法师法抗 14');
+  assert.equal(magicResOfDef(s.unitTypes.archmage!), 14, '至尊法师法抗 14');
 
   // 火（默认属性）：命中叠一层点燃——只叠一层，别和"转属性"那支重复
   foe.hp = 500;
@@ -5022,7 +5026,7 @@ test('转属性：自己切，切到的属性附带对应状态', () => {
   s.current = 'A';
   // 单位身上没写 element 时，属性来自兵种表（elementOf 的回退规则）
   assert.equal(mage.element, undefined, '单位本身没写死属性');
-  assert.equal(s.unitTypes.archmage!.element, 'fire', '兵种表里是火');
+  assert.equal(elementOfDef(s.unitTypes.archmage!), 'fire', '兵种表里是火');
 
   const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'shift' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
@@ -12742,9 +12746,9 @@ test('至尊法师加强：攻 0 / 护甲 10 / 射程 6 / 视野 9 / 魔攻 36�
   // 一处口径：物理归零、伤害全在魔法段（36 点只被魔抗挡），
   // 甲/魔抗/射程/视野各 +4/+4/+1/+1，价 +50、解锁 +50。
   assert.equal(def.atk, 0, '攻击 10 → 0（伤害全走魔法段）');
-  assert.equal(def.magicAtk, 36, '魔攻 26 → 36');
+  assert.equal(magicAtkOfDef(def), 36, '魔攻 26 → 36');
   assert.equal(def.armor, 10, '护甲 6 → 10');
-  assert.equal(def.magicRes, 14, '魔抗 10 → 14');
+  assert.equal(magicResOfDef(def), 14, '魔抗 10 → 14');
   assert.equal(def.range, 6, '射程 5 → 6');
   assert.equal(def.vision, 9, '视野 8 → 9');
   assert.equal(def.cost, 640, '价格 590 → 640');
@@ -16449,12 +16453,23 @@ test('属性抗性按倍率作用，且数据必须落在 0~1', () => {
 
   const def = s.unitTypes['water-elemental'];
   assert.ok(def);
-  const mul = def.resist?.water;
+  const mul = resistOfDef(def).water;
   assert.equal(typeof mul, 'number', '水元素应当抗水');
   assert.ok(mul! > 0 && mul! < 1, `抗性必须是 0~1 的倍率，实际是 ${mul}`);
 
   // 复制一个"除了没有水抗之外完全一样"的守方，用来比差值
-  s.unitTypes['water-elemental-plain'] = { ...def, id: 'water-elemental-plain', resist: undefined };
+  /*
+   * 对照组：把抗性拿掉。
+   * 搬进 traits 之后，抗性在 `traits['fantasy-core:resist']` 上，
+   * 所以要复制一份 traits 再删那个键——直接 `resist: undefined` 已经没用了。
+   */
+  const plainTraits = { ...(def.traits ?? {}) } as Record<string, unknown>;
+  delete plainTraits['fantasy-core:resist'];
+  s.unitTypes['water-elemental-plain'] = {
+    ...def,
+    id: 'water-elemental-plain',
+    traits: plainTraits,
+  };
   const mk = (id: string, owner: 'A' | 'B', x: number, y: number) => {
     const t = s.unitTypes[id];
     assert.ok(t);
@@ -16492,7 +16507,7 @@ test('属性抗性按倍率作用，且数据必须落在 0~1', () => {
 
   // 全表体检：任何一条 resist 只要 ≥1，就等于"越抗越疼"
   for (const t of Object.values(s.unitTypes)) {
-    for (const [el, v] of Object.entries(t.resist ?? {})) {
+    for (const [el, v] of Object.entries(resistOfDef(t))) {
       assert.ok(
         typeof v === 'number' && v > 0 && v < 1,
         `${t.id} 的 resist.${el} = ${String(v)}，必须是 0~1 的倍率（写成 4 会变成四倍伤害）`,
@@ -16523,7 +16538,7 @@ test('旧的自定义兵种：整数抗性要折成倍率', () => {
   } as unknown as Parameters<typeof normalizeUnitResist>[0];
   const fixed = normalizeUnitResist(legacy);
   assert.ok(fixed, '有整数抗性就该被修正');
-  assert.ok((fixed!.resist?.water ?? 1) < 1, '水抗要折成倍率');
+  assert.ok((resistOfDef(fixed!).water ?? 1) < 1, '水抗要折成倍率');
   assert.equal(fixed!.resist?.fire, 0.8, '已经合法的不要动');
 
   assert.equal(normalizeUnitResist(fixed!), null, '修过的定义不该再次被改');
@@ -21166,7 +21181,7 @@ test('数值调整（2026-11-07）：炼金术士升 4 代加价、龙骑兵升 
   assert.equal(alc.vision, 5, '视野 4 → 5');
   assert.equal(alc.armor, 3, '护甲 2 → 3');
   assert.equal(alc.maxHp, 40, '生命 30 → 40');
-  assert.equal(alc.magicAtk, 23, '魔法攻击 15 → 23');
+  assert.equal(magicAtkOfDef(alc), 23, '魔法攻击 15 → 23');
   // 弹药是它的硬上限，加数值不能顺手把它拆了
   assert.equal(alc.ammo, 6, '还是六发');
   assert.deepEqual(alc.abilities, ['burn-hit'], '灼击不变');

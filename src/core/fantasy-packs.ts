@@ -43,6 +43,7 @@ import {
   auraTargets,
 } from './ability-hooks.ts';
 import type { AbilityApi } from './ability-hooks.ts';
+import { elementOfDef } from './magic-fields.ts';
 import type { AbilityDef } from './abilities.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, marksAt } from './marks.ts';
@@ -161,7 +162,9 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 2,
     summonedOnly: true,
-    weak: { fire: 2 },
+    traits: {
+      'fantasy-core:weak': { fire: 2 }
+    },
   },
   {
     id: 'imp',
@@ -286,7 +289,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             const self = c.api.utype(c.state, c.self.type);
             const own = c.self.element ?? self.element;
             const foe = c.foe ? c.api.utype(c.state, c.foe.type) : undefined;
-            const incoming = c.foe?.element ?? foe?.element;
+            const incoming = c.foe?.element ?? (foe ? elementOfDef(foe) : undefined);
             if (!incoming || !own || incoming !== own) return;
             c.damage = Math.round(c.damage * 0.5);
           },
@@ -1208,7 +1211,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           stage: HIT_STAGE.element,
           apply: (c) => {
             const def = c.api.utype(c.state, c.self.type);
-            const own = c.self.element ?? def.element;
+            const own = c.self.element ?? elementOfDef(def);
             if (own === 'fire') {
               const n = c.api.addBurnLayer(c.target);
               if (n > 0) c.touched.push(n === 1 ? '点燃' : `点燃 ${n} 层`);
@@ -1228,7 +1231,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
       ],
       magicMul: (c) => {
         const def = c.api.utype(c.state, c.self.type);
-        const own = c.self.element ?? def.element;
+        const own = c.self.element ?? elementOfDef(def);
         return own === 'dark' ? Math.round(c.magic * 1.5) : c.magic;
       },
     },
@@ -1386,9 +1389,11 @@ const KNIGHTS: Expansion = {
       maxHp: 30,
       range: 2,
       vision: 4,
-      magicAtk: 6,
-      magicRes: 3,
-      element: 'light',
+      traits: {
+        'fantasy-core:magicAtk': 6,
+        'fantasy-core:magicRes': 3,
+        'fantasy-core:element': 'light'
+      },
       abilities: ['heal-aura', 'purge'],
     },
     // 盗贼：攻城顺手捞钱。它存在的意义是让"打不动城墙"也有一点回报。
@@ -1442,8 +1447,10 @@ const KNIGHTS: Expansion = {
       maxHp: 24,
       range: 3,
       vision: 4,
-      magicAtk: 18,
-      element: 'arcane',
+      traits: {
+        'fantasy-core:magicAtk': 18,
+        'fantasy-core:element': 'arcane'
+      },
       splash: 1,
     },
     // 刺客：隐匿 + 26 攻。它的强不在换血，在"先手选一个软的打掉"。
@@ -1504,9 +1511,11 @@ const KNIGHTS: Expansion = {
       maxHp: 58,
       range: 1,
       vision: 3,
-      magicAtk: 5,
-      magicRes: 4,
-      element: 'light',
+      traits: {
+        'fantasy-core:magicAtk': 5,
+        'fantasy-core:magicRes': 4,
+        'fantasy-core:element': 'light'
+      },
       abilities: ['aura-armor', 'heal-aura'],
     },
     // 符文守卫：不打架，修城。城被打到 5 点耐久的时候，它一人顶一次防守。
@@ -1523,7 +1532,9 @@ const KNIGHTS: Expansion = {
       maxHp: 50,
       range: 1,
       vision: 3,
-      magicRes: 5,
+      traits: {
+        'fantasy-core:magicRes': 5
+      },
       abilities: ['repair', 'shield-wall'],
     },
     // ── 4 级 ──────────────────────────────────────────────────────────────
@@ -1619,8 +1630,10 @@ const KNIGHTS: Expansion = {
       maxHp: 40,
       range: 4,
       vision: 5,
-      magicAtk: 23,
-      element: 'fire',
+      traits: {
+        'fantasy-core:magicAtk': 23,
+        'fantasy-core:element': 'fire'
+      },
       splash: 1,
       ammo: 6,
       abilities: ['burn-hit'],
@@ -1645,8 +1658,10 @@ const KNIGHTS: Expansion = {
       maxHp: 135,
       range: 1,
       vision: 6,
-      magicRes: 10,
-      element: 'light',
+      traits: {
+        'fantasy-core:magicRes': 10,
+        'fantasy-core:element': 'light'
+      },
       abilities: ['charge', 'debuff-immune-1'],
     },
   ],
@@ -1825,7 +1840,9 @@ const BEASTS: Expansion = {
       vision: 2,
       abilities: ['split'],
       splitInto: 'slimelet',
-      weak: { fire: 2 },
+      traits: {
+        'fantasy-core:weak': { fire: 2 }
+      },
     },
     // 哥布林陷阱师：不靠数值，靠"你敢不敢贴上来"。
     {
@@ -1862,7 +1879,9 @@ const BEASTS: Expansion = {
       range: 1,
       vision: 3,
       abilities: ['regenerate', 'woodland', 'siege-master'],
-      weak: { fire: 1.5 },
+      traits: {
+        'fantasy-core:weak': { fire: 1.5 }
+      },
     },
     {
       id: 'ogre',
@@ -1913,7 +1932,9 @@ const BEASTS: Expansion = {
       range: 1,
       vision: 3,
       abilities: ['regenerate', 'stone-skin'],
-      weak: { fire: 2 },
+      traits: {
+        'fantasy-core:weak': { fire: 2 }
+      },
     },
     // 石像鬼：半血从"会飞的石头"变成"会飞的疯子"。
     {
@@ -1930,7 +1951,9 @@ const BEASTS: Expansion = {
       maxHp: 40,
       range: 1,
       vision: 5,
-      magicRes: 3,
+      traits: {
+        'fantasy-core:magicRes': 3
+      },
       flight: true,
       layer: 'air',
       abilities: ['berserk'],
@@ -2020,7 +2043,9 @@ const BEASTS: Expansion = {
       maxHp: 520,
       range: 1,
       vision: 3,
-      magicRes: 4,
+      traits: {
+        'fantasy-core:magicRes': 4
+      },
     },
     /*
      * ── 2026-11-22 新增八只（用户定）──────────────────────────
@@ -2199,7 +2224,9 @@ const ARCANE: Expansion = {
       // 它一回合只能走一格，所以"没挪窝就减伤"对它来说几乎是常驻的——
       // 这不是白送：想吃到它就得放弃推进，一座会走路的掩体换不来一座城。
       abilities: ['shield-wall'],
-      weak: { fire: 2 },
+      traits: {
+        'fantasy-core:weak': { fire: 2 }
+      },
     },
     // ── 2 级 ──────────────────────────────────────────────────────────────
     // 吟游诗人：两个光环。它自己不打，但它让三条线同时变快、变狠。
@@ -2232,8 +2259,10 @@ const ARCANE: Expansion = {
       maxHp: 30,
       range: 3,
       vision: 4,
-      magicAtk: 15,
-      element: 'nature',
+      traits: {
+        'fantasy-core:magicAtk': 15,
+        'fantasy-core:element': 'nature'
+      },
       abilities: ['woodland', 'forest-walk'],
     },
     // 死灵法师：每 2 回合一个骷髅，最多 4 个。它转变的是"时间"，不是伤害。
@@ -2250,8 +2279,10 @@ const ARCANE: Expansion = {
       maxHp: 28,
       range: 3,
       vision: 4,
-      magicAtk: 12,
-      element: 'dark',
+      traits: {
+        'fantasy-core:magicAtk': 12,
+        'fantasy-core:element': 'dark'
+      },
       abilities: ['summoner'],
       summon: { type: 'skeleton', every: 2, max: 4 },
     },
@@ -2268,8 +2299,10 @@ const ARCANE: Expansion = {
       maxHp: 32,
       range: 3,
       vision: 4,
-      magicAtk: 10,
-      element: 'nature',
+      traits: {
+        'fantasy-core:magicAtk': 10,
+        'fantasy-core:element': 'nature'
+      },
       splash: 1,
       abilities: ['heal-aura'],
     },
@@ -2312,8 +2345,10 @@ const ARCANE: Expansion = {
       maxHp: 25,
       range: 3,
       vision: 5,
-      magicAtk: 9,
-      element: 'dark',
+      traits: {
+        'fantasy-core:magicAtk': 9,
+        'fantasy-core:element': 'dark'
+      },
       splash: 1,
       // 「咒缚」换成「虚咒」（3 格内敌军攻击力 −25%）：原来那套"打中才贴护甲 −4"
       // 要靠她站到射程里才有用，而她是全场最脆的法师——换成常驻光环之后，
@@ -2349,8 +2384,10 @@ const ARCANE: Expansion = {
       maxHp: 28,
       range: 3,
       vision: 4,
-      magicAtk: 12,
-      element: 'dark',
+      traits: {
+        'fantasy-core:magicAtk': 12,
+        'fantasy-core:element': 'dark'
+      },
       abilities: ['curse-hit', 'fear'],
     },
     // 幻术师：召唤"幻象"——攻击力是真的，血是假的。诱它来打你。
@@ -2367,7 +2404,9 @@ const ARCANE: Expansion = {
       maxHp: 26,
       range: 3,
       vision: 5,
-      magicAtk: 10,
+      traits: {
+        'fantasy-core:magicAtk': 10
+      },
       abilities: ['summoner'],
       summon: { type: 'phantom', every: 3, max: 2 },
     },
@@ -2384,10 +2423,12 @@ const ARCANE: Expansion = {
       maxHp: 48,
       range: 1,
       vision: 4,
-      magicAtk: 8,
-      element: 'fire',
+      traits: {
+        'fantasy-core:magicAtk': 8,
+        'fantasy-core:element': 'fire',
+        'fantasy-core:weak': { water: 2 }
+      },
       abilities: ['burn-hit'],
-      weak: { water: 2 },
     },
     {
       id: 'water-elemental',
@@ -2402,12 +2443,14 @@ const ARCANE: Expansion = {
       maxHp: 52,
       range: 1,
       vision: 4,
-      magicAtk: 6,
-      element: 'water',
+      traits: {
+        'fantasy-core:magicAtk': 6,
+        'fantasy-core:element': 'water',
+        'fantasy-core:weak': { fire: 1.5 },
+        'fantasy-core:resist': { water: 0.7 }
+      },
       abilities: ['slow-hit'],
-      weak: { fire: 1.5 },
       // 抗性按倍率算：这里是"水伤打七折"，不是"少挨 4 点"
-      resist: { water: 0.7 },
     },
     // 土元素：10 甲 + 每回合立一道墙。它的作用是"把路堵住"，不是"打死谁"。
     {
@@ -2423,7 +2466,9 @@ const ARCANE: Expansion = {
       maxHp: 66,
       range: 1,
       vision: 2,
-      magicRes: 4,
+      traits: {
+        'fantasy-core:magicRes': 4
+      },
       abilities: ['build-wall'],
       builds: ['earth-wall'],
     },
@@ -2458,9 +2503,11 @@ const ARCANE: Expansion = {
       maxHp: 30,
       range: 1,
       vision: 4,
-      magicRes: 5,
+      traits: {
+        'fantasy-core:magicRes': 5,
+        'fantasy-core:weak': { light: 2 }
+      },
       abilities: ['phase'],
-      weak: { light: 2 },
     },
     // 地狱犬：7 视野 + 撕咬。它专杀撤退的残兵，正面顶不住。
     {
@@ -2512,7 +2559,9 @@ const ARCANE: Expansion = {
       maxHp: 34,
       range: 3,
       vision: 5,
-      magicAtk: 14,
+      traits: {
+        'fantasy-core:magicAtk': 14
+      },
       abilities: ['summoner'],
       // 随机召唤：种子决定，回放对得上
       summon: {
@@ -2537,7 +2586,9 @@ const ARCANE: Expansion = {
       flight: true,
       layer: 'air',
       abilities: ['lifesteal'],
-      weak: { fire: 2, light: 2 },
+      traits: {
+        'fantasy-core:weak': { fire: 2, light: 2 }
+      },
     },
     // 机关傀儡：不会好起来的兵。能一直打，但不能一直撑。
     {
@@ -2570,8 +2621,10 @@ const ARCANE: Expansion = {
       maxHp: 78,
       range: 2,
       vision: 6,
-      magicAtk: 10,
-      element: 'fire',
+      traits: {
+        'fantasy-core:magicAtk': 10,
+        'fantasy-core:element': 'fire'
+      },
       flight: true,
       layer: 'air',
       abilities: ['kamikaze', 'summoner'],
@@ -2753,7 +2806,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 4,
     abilities: ['regenerate-plus', 'siege-master'],
-    weak: { fire: 2 },
+    traits: {
+      'fantasy-core:weak': { fire: 2 }
+    },
   },
   // 不死鸟：每局从灰烬里站起来一次。它不硬，但它死不完。
   {
@@ -2769,8 +2824,10 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 89,
     range: 2,
     vision: 7,
-    magicAtk: 10,
-    element: 'fire',
+    traits: {
+      'fantasy-core:magicAtk': 10,
+      'fantasy-core:element': 'fire'
+    },
     hero: true,
     unlockCost: 220,
     flight: true,
@@ -2810,11 +2867,13 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 72,
     range: 6,
     vision: 9,
-    magicAtk: 36,
+    traits: {
+      'fantasy-core:magicAtk': 36,
+      'fantasy-core:magicRes': 14,
+      'fantasy-core:element': 'fire'
+    },
     // 法抗 14 让它不至于被对面一发法师打回原形：至尊法师该是"法师里的法师"，
     // 对轰的时候不能比对面脆。
-    magicRes: 14,
-    element: 'fire',
     splash: 2,
     hero: true,
     unlockCost: 350,
@@ -2852,9 +2911,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 151,
     range: 1,
     vision: 7,
-    magicAtk: 12,
-    magicRes: 6,
-    element: 'light',
+    traits: {
+      'fantasy-core:magicAtk': 12,
+      'fantasy-core:magicRes': 6,
+      'fantasy-core:element': 'light'
+    },
     hero: true,
     unlockCost: 250,
     flight: true,
@@ -2936,7 +2997,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     vision: 4,
     hero: true,
     unlockCost: 200,
-    weak: { fire: 1.5 },
+    traits: {
+      'fantasy-core:weak': { fire: 1.5 }
+    },
     // 和「分裂」能力共用这一个字段：牢大没有 split 能力，所以阵亡时不会自动裂；
     // 「裂殖」技能读它来决定裂成什么（见 rules 的 castSkill）。
     splitInto: 'slime-giant',
@@ -2974,7 +3037,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 3,
     summonedOnly: true,
-    weak: { fire: 1.5 },
+    traits: {
+      'fantasy-core:weak': { fire: 1.5 }
+    },
     mergeInto: 'slime-boss',
     skills: [
       {
@@ -3012,9 +3077,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 76,
     range: 3,
     vision: 4,
-    magicAtk: 14,
-    magicRes: 3,
-    element: 'dark',
+    traits: {
+      'fantasy-core:magicAtk': 14,
+      'fantasy-core:magicRes': 3,
+      'fantasy-core:element': 'dark'
+    },
     hero: true,
     unlockCost: 160,
     abilities: ['element-ward'],
@@ -3055,8 +3122,10 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 170,
     range: 1,
     vision: 4,
-    magicRes: 5,
-    element: 'light',
+    traits: {
+      'fantasy-core:magicRes': 5,
+      'fantasy-core:element': 'light'
+    },
     hero: true,
     unlockCost: 220,
     abilities: ['shield-wall'],
@@ -3105,9 +3174,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 140,
     range: 3,
     vision: 7,
-    magicAtk: 12,
-    magicRes: 6,
-    element: 'light',
+    traits: {
+      'fantasy-core:magicAtk': 12,
+      'fantasy-core:magicRes': 6,
+      'fantasy-core:element': 'light'
+    },
     splash: 1,
     splashLine: true,
     hero: true,
@@ -3153,9 +3224,13 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 两者对齐，玩家看到"能砸到的地方"和"能看见的地方"是同一片。
     // 2026-11-10：两边一起从 9 提到 11（用户点单），对齐关系保持不变。
     vision: 11,
-    magicAtk: 30,
-    magicRes: 12,
-    element: 'dark',
+    traits: {
+      'fantasy-core:magicAtk': 30,
+      'fantasy-core:magicRes': 12,
+      'fantasy-core:element': 'dark',
+      'fantasy-core:weak': { light: 2 },
+      'fantasy-core:resist': { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 }
+    },
     // 飞行：它飞在王座之上，不和地面单位抢格子（见 layer 的说明）。
     // 代价是地形护甲对它不再生效——这是空中层本来就有的交易。
     flight: true,
@@ -3165,8 +3240,6 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 解锁门槛跟着挪一档，免得它成为"最便宜的大杀器"。
     unlockCost: 350,
     requiresPack: 'pack-contemporary',
-    weak: { light: 2 },
-    resist: { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 },
     skills: [
       {
         id: 'dragon-egg',
@@ -3208,8 +3281,10 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 140,
     range: 0,
     vision: 2,
-    magicRes: 12,
-    element: 'dark',
+    traits: {
+      'fantasy-core:magicRes': 12,
+      'fantasy-core:element': 'dark'
+    },
     summonedOnly: true,
     hatch: { into: 'magic-dragon', turns: 2 },
   },
@@ -3229,14 +3304,16 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 150,
     range: 3,
     vision: 7,
-    magicAtk: 22,
-    magicRes: 8,
-    element: 'dark',
+    traits: {
+      'fantasy-core:magicAtk': 22,
+      'fantasy-core:magicRes': 8,
+      'fantasy-core:element': 'dark',
+      'fantasy-core:weak': { light: 2 },
+      'fantasy-core:resist': { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 }
+    },
     flight: true,
     layer: 'air',
     summonedOnly: true,
-    weak: { light: 2 },
-    resist: { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 },
   },
 ];
 

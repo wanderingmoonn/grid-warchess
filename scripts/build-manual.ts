@@ -23,6 +23,7 @@ import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf } from '../src/core/expansions.ts';
+import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
 // 修真那一册的正文要从这些地方取数字，一个都不许在文案里手打。
 import {
   AGING_DEATH_AGE,
@@ -818,7 +819,8 @@ function elementLabel(u: UnitTypeDef): string {
   if (u.cycle && u.cycle.length > 0) {
     return `轮换（${u.cycle.map((e) => ELEMENT_NAME[e]).join(' → ')}）`;
   }
-  if (u.element) return ELEMENT_NAME[u.element];
+  const el = elementOfDef(u);
+  if (el) return ELEMENT_NAME[el];
   return '—';
 }
 
@@ -830,13 +832,13 @@ function elementCell(u: UnitTypeDef): string {
     noteTerm(u.cycle && u.cycle.length > 0 ? 'cycle' : 'elem');
     parts.push(atkEl);
   }
-  for (const [k, v] of Object.entries(u.weak ?? {})) {
+  for (const [k, v] of Object.entries(weakOfDef(u))) {
     if ((v ?? 0) > 1) {
       noteTerm('weak');
       parts.push(`怕${ELEMENT_NAME[k as Element]}×${v}`);
     }
   }
-  for (const [k, v] of Object.entries(u.resist ?? {})) {
+  for (const [k, v] of Object.entries(resistOfDef(u))) {
     if ((v ?? 0) > 0) {
       noteTerm('resist');
       parts.push(`抗${ELEMENT_NAME[k as Element]} ${v}`);
@@ -855,8 +857,10 @@ function fantasyTraits(u: UnitTypeDef): string {
   const parts: string[] = [];
   const base = traitsOf(u);
   if (base !== '—') parts.push(base);
-  if (u.magicAtk) parts.push(ref('magic', `魔攻 ${u.magicAtk}`));
-  if (u.magicRes) parts.push(ref('mres', `魔抗 ${u.magicRes}`));
+  const mAtk = magicAtkOfDef(u);
+  const mRes = magicResOfDef(u);
+  if (mAtk) parts.push(ref('magic', `魔攻 ${mAtk}`));
+  if (mRes) parts.push(ref('mres', `魔抗 ${mRes}`));
   if (u.summon) {
     const what = u.summon.type
       ? (FANTASY_NAMES.get(u.summon.type) ?? u.summon.type)
@@ -2724,9 +2728,10 @@ function mergedTable(
         `<td class="num">${u.atk}${u.burst ? `×${u.burst}` : ''}</td>`,
       ];
       if (magic) {
-        cells.push(`<td class="num">${u.magicAtk ?? '—'}</td>`);
+        const mAtk = magicAtkOfDef(u);
+        cells.push(`<td class="num">${mAtk || '—'}</td>`);
         cells.push(`<td class="num">${u.armor}</td>`);
-        cells.push(`<td class="num">${u.magicRes ?? 0}</td>`);
+        cells.push(`<td class="num">${magicResOfDef(u)}</td>`);
       } else {
         cells.push(`<td class="num">${u.armor}</td>`);
       }

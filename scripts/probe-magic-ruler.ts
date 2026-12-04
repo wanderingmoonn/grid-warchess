@@ -44,6 +44,7 @@ import './../src/core/rules.ts';
 import { computeDamage, damageToCity, occupantAt } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { unitPower } from '../src/core/unit-value.ts';
+import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
 import { idx } from '../src/core/query.ts';
 import type { GameState, Unit, UnitTypeDef } from '../src/core/types.ts';
 
@@ -119,8 +120,8 @@ function buildCases(s: GameState): Case[] {
   cases.push({ name: '纯物理：民兵打山地上的民兵', run: () => duel('militia', 'militia', { terrain: 'hill' }) });
 
   // ② 魔法：把所有"有魔攻的兵"逐个打一个有魔抗的靶子
-  const magicUnits = Object.values(s.unitTypes).filter((d) => (d.magicAtk ?? 0) > 0);
-  const magicTarget = Object.values(s.unitTypes).find((d) => (d.magicRes ?? 0) > 0);
+  const magicUnits = Object.values(s.unitTypes).filter((d) => magicAtkOfDef(d) > 0);
+  const magicTarget = Object.values(s.unitTypes).find((d) => magicResOfDef(d) > 0);
   if (magicTarget) {
     for (const m of magicUnits.slice(0, 12)) {
       cases.push({
@@ -138,15 +139,15 @@ function buildCases(s: GameState): Case[] {
   }
 
   // ③ 元素：有元素的兵，打"怕它"的和"抗它"的
-  const elemental = Object.values(s.unitTypes).filter((d) => d.element);
+  const elemental = Object.values(s.unitTypes).filter((d) => elementOfDef(d));
   for (const e of elemental.slice(0, 8)) {
     // 找这个元素的弱点/抗性靶子
     for (const target of Object.values(s.unitTypes)) {
-      const weak = target.weak?.[e.element!];
-      const resist = target.resist?.[e.element!];
+      const weak = weakOfDef(target)[elementOfDef(e)!];
+      const resist = resistOfDef(target)[elementOfDef(e)!];
       if (weak || resist) {
         cases.push({
-          name: `元素：${e.id}(${e.element}) 打 ${target.id}${weak ? '(弱点)' : '(抗性)'}`,
+          name: `元素：${e.id}(${elementOfDef(e)}) 打 ${target.id}${weak ? '(弱点)' : '(抗性)'}`,
           run: () => duel(e.id, target.id),
         });
       }
@@ -155,10 +156,10 @@ function buildCases(s: GameState): Case[] {
 
   // ④ 护壁：同属性互打（×0.5）
   for (const e of elemental.slice(0, 6)) {
-    const same = elemental.find((x) => x.element === e.element && x.id !== e.id);
+    const same = elemental.find((x) => elementOfDef(x) === elementOfDef(e) && x.id !== e.id);
     if (same) {
       cases.push({
-        name: `护壁：${e.id}(${e.element}) 打同属性的 ${same.id}`,
+        name: `护壁：${e.id}(${elementOfDef(e)}) 打同属性的 ${same.id}`,
         run: () => duel(e.id, same.id),
       });
     }
@@ -171,14 +172,14 @@ function buildCases(s: GameState): Case[] {
    * 如果搬的时候把元素倍率做成"只乘魔法段"，这些场景会**立刻掉下来**——
    * 而那正是最危险的一种搬法（看起来实现了，其实只覆盖了一半）。
    */
-  const physOnlyElemental = elemental.filter((d) => (d.magicAtk ?? 0) === 0);
+  const physOnlyElemental = elemental.filter((d) => magicAtkOfDef(d) === 0);
   for (const e of physOnlyElemental.slice(0, 6)) {
     for (const target of Object.values(s.unitTypes)) {
-      const weak = target.weak?.[e.element!];
-      const resist = target.resist?.[e.element!];
+      const weak = weakOfDef(target)[elementOfDef(e)!];
+      const resist = resistOfDef(target)[elementOfDef(e)!];
       if (weak || resist) {
         cases.push({
-          name: `元素只乘物理：${e.id}(${e.element}, 零魔攻) 打 ${target.id}${weak ? '(弱点)' : '(抗性)'}`,
+          name: `元素只乘物理：${e.id}(${elementOfDef(e)}, 零魔攻) 打 ${target.id}${weak ? '(弱点)' : '(抗性)'}`,
           run: () => duel(e.id, target.id),
         });
       }
