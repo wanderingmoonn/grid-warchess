@@ -42,7 +42,7 @@
 现在的链：
 
 ```
-v4 ──[M5]──> v5 ──[M6]──> v6（CURRENT_VERSION）
+v4 ──[M5]──> v5 ──[M6]──> v6 ──[M7]──> v7 ──[M8]──> v8（CURRENT_VERSION）
 ```
 
 - `MIN_READABLE_VERSION = 4`：比它老的直接拒绝。定在 4 而不是 1，是因为 v4 之前
@@ -101,7 +101,9 @@ v4 ──[M5]──> v5 ──[M6]──> v6（CURRENT_VERSION）
 | 版本 | 做了什么 | 删掉了核心哪处兜底 | 验收 |
 |---|---|---|---|
 | v4→v5（2026-12-04） | **只把散在四个入口的归一搬进一条链**，形状未变。同时把 `normalizePlayerNames` / `normalizeUnitTypes` / `normalizeExpansionIds` / `pruneLegacyDraftPool` / `pruneUnknownUnits` 收到 `finishDecode` | 无（纯搬家，行为逐位不变） | `test:rules` 1122 全绿，改前改后项数一致 |
-| v5→v6（2026-12-04） | **档 1**：清掉 4 个老字段，翻成新写法后删除。翻译逻辑在 `unit-type-legacy.ts` | ① `rules.ts` 的 `if (def.requiresWater)` 整段删掉；② `carry.ts` 的 `transport + capacity` 分支删掉；③ `produce.ts` 的 `if (def.barracks)` 删掉；④ `customUnits.ts` 读自定义兵种库时也过一遍 | `test:rules` 1124 全绿；`@deprecated` 归零 |
+| v5→v6（2026-12-04） | **档 1**：清掉 4 个老字段，翻成新写法后删除。翻译逻辑在 `unit-type-legacy.ts` | ① `rules.ts` 的 `if (def.requiresWater)` 整段删掉；② `carry.ts` 的 `transport + capacity` 分支删掉；③ `produce.ts` 的 `if (def.barracks)` 删掉；④ `customUnits.ts` 读自定义兵种库时也过一遍 | `test:rules` 全绿；`@deprecated` 归零 |
+| v6→v7（2026-12-04） | **档 2 第一批**：航道补 `distance`、关卡事件补 `counts` | ① `space/starmap.ts` 的 `laneDistance` 不再兜底，`StarLane.distance` 改成**必填**；② `rules.ts` 里"按 fired 补 counts"的运行时兜底删掉 | 全绿；`distance` 进 `MIGRATED_FIELDS` |
+| v7→v8（2026-12-04） | **档 2 第二批**：AI 的两份旧记忆 `aiIntent` + `aiCommit` 并进 `aiFocus` | `ai.ts` / `ai-v3.ts` 的 `focusOf` 不再回落、`setFocus` 不再清旧字段；三处直接读 `s.aiCommit?.[me]` 的地方改走 `focusOf` | 全绿；两个旧字段从类型里删掉 |
 
 ---
 

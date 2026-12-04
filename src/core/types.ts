@@ -2620,9 +2620,12 @@ export interface StarLane {
    * 那座空间站"，同一个星图节点，不需要航程。
    * 用户原话："现在和未来都没有直飞了。"
    *
-   * 老存档里还留着 `turns`（读进来会被忽略），所以这个字段标可选。
+   * 2026-12-04 起**必填**：老存档里缺这个数的情况，由迁移器在读档那一刻
+   * 补成 `MOON_LANE_DISTANCE`（见 `save-migrate.ts` 的 `fillLaneDistance`）。
+   * 以前它是可选的、读的时候兜底，那种写法会让"缺值"一路漂到规则层。
+   * 老存档里残留的 `turns` 读进来会被忽略（类型里已经没有它了）。
    */
-  distance?: number;
+  distance: number;
 }
 
 /** 一座空间站：一张棋盘 + 它现在停在哪个节点上 + 是谁的 */
@@ -2914,21 +2917,12 @@ export interface GameState {
    * 目标就从"攒英雄"变成 null，攒到一半的钱当场散回产线——人不会这样，
    * 人会说"我这一路就是要攒英雄"。这条记忆补的就是这中间缺的那一格。
    *
-   * 只由 AI 自己读写，玩家和规则层都不看它：它不改变任何合法动作，
-   * 只改变"这一回合要不要停手攒钱"。旧存档没有这个字段，读出来是 undefined，
-   * 语义正好等于"没有正在攒的目标"，不影响继续玩。
-   */
-  aiIntent?: Partial<Record<PlayerId, AiIntent>>;
-  /**
-   * 产业链目标的承诺（见 `AiCommit`）。旧存档没有这个字段，读出来是 undefined，
-   * 语义正好等于"没有在追任何产业链"。
-   */
-  aiCommit?: Partial<Record<PlayerId, AiCommit>>;
+
   /**
    * AI 的跨回合记忆（2026-11-20 起两份记忆合并到这里）。
    *
-   * `aiIntent` / `aiCommit` 是旧字段，只为老存档保留：读的时候如果 `aiFocus`
-   * 没有，就回落到它们；写一律写 `aiFocus`。等老存档自然淘汰了可以删。
+   * 2026-12-04：老字段 `aiIntent` / `aiCommit` **已经从类型里删掉**，
+   * 读档时由迁移器并进来（`save-migrate.ts` 的 `mergeAiFocus`）。
    */
   aiFocus?: Partial<Record<PlayerId, AiFocus>>;
   /**

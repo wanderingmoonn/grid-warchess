@@ -5266,11 +5266,14 @@ export function runLevelEvents(prev: GameState, cur: GameState): void {
   const fired = new Set(cur.levelState?.fired ?? []);
   if (events.every((e) => e.repeat !== true && fired.has(e.id))) return;
   /*
-   * 触发次数。老存档没有 `counts`：按 `fired` 兜底成 1——"发生过"至少算一次，
-   * 不能因为加了字段就让老存档里的事件变成"没发生过"。
+   * 触发次数。
+   *
+   * 2026-12-04：老存档缺 `counts` 的情况由迁移器补（`save-migrate.ts` 的
+   * `fillLevelEventCounts`——按 `fired` 补成 1）。这里只做本回合的增量，
+   * 不再为"老存档可能没有"兜底：那种兜底会在每一步都被重复执行一次，
+   * 而它只在读档那一刻才该发生。
    */
   const counts: Record<string, number> = { ...(cur.levelState?.counts ?? {}) };
-  for (const id of fired) if (counts[id] === undefined) counts[id] = 1;
 
   /*
    * 差量用 id 建表来算，不写 `filter + some`。

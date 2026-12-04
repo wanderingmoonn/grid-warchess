@@ -5178,15 +5178,16 @@ function goalCtxOf(
  * `aiFocus` 里——它们本来就是同一个问题的两半，分开存的时候两处各搬一次
  * （雾图副本 → 真状态），漏一处就是"攒到一半忘了"。
  *
- * 老存档里只有 `aiIntent` / `aiCommit`：读的时候回落，写的时候只写 `aiFocus`。
+ * 老存档里只有 `aiIntent` / `aiCommit`：2026-12-04 起由迁移器并进 `aiFocus`，
+ * 这里不再回落（见下面 `focusOf`）。
  */
 function focusOf(s: GameState, me: PlayerId): AiFocus {
-  const f = s.aiFocus?.[me];
-  if (f) return f;
-  return {
-    save: s.aiIntent?.[me] ?? null,
-    chain: s.aiCommit?.[me] ?? null,
-  };
+  /*
+   * 2026-12-04：老存档的 `aiIntent` / `aiCommit` 由迁移器并进 `aiFocus`
+   * （`save-migrate.ts` 的 `mergeAiFocus`），读档那一刻就并完了。
+   * 这里不再回落——**两套记忆并存正是"攒到一半忘了"的来源**。
+   */
+  return s.aiFocus?.[me] ?? {};
 }
 
 function setFocus(s: GameState, me: PlayerId, f: AiFocus | null): void {
@@ -5194,20 +5195,11 @@ function setFocus(s: GameState, me: PlayerId, f: AiFocus | null): void {
    * 不比较"有没有变就跳过写"：`cost` / `since` / `seen` 每回合都会刷新，
    * 漏写它们会让 `INTENT_TURNS` 的新鲜度判断走偏（实测指纹会变）。
    * 一次对象分配换"行为和搬迁前逐字一致"，值。
+   *
+   * 2026-12-04：以前这里还要顺手清掉 `aiIntent` / `aiCommit` 两个旧字段；
+   * 现在那两个字段读档时就被迁移器清掉了，这里不用再管。
    */
-  const bag = { ...(s.aiFocus ?? {}), [me]: f ?? {} };
-  s.aiFocus = bag;
-  // 旧字段随之清掉，免得"新的写了、旧的还在"两套记忆打架
-  if (s.aiIntent?.[me]) {
-    const b = { ...s.aiIntent };
-    delete b[me];
-    s.aiIntent = b;
-  }
-  if (s.aiCommit?.[me]) {
-    const b = { ...s.aiCommit };
-    delete b[me];
-    s.aiCommit = b;
-  }
+  s.aiFocus = { ...(s.aiFocus ?? {}), [me]: f ?? {} };
 }
 
 /**
@@ -7513,7 +7505,7 @@ function buildPlan(
      * "攒英雄"和"攒宗门"能直接比大小，不需要再写一段"谁优先"的 if。
      * 分怎么来由扩展给（`saveScore`），核心不替它定价。
      */
-    const commit = s.aiCommit?.[me] ?? null;
+    const commit = focusOf(s, me).chain ?? null;
     if (commit) {
       const live = goalStepsInPlay(goalCtxOf(s, me, eraNowOf(s), urgent, threatNow, commit));
       const cur = live.find(
@@ -7993,7 +7985,7 @@ function recruitCandidate(
    * 产业链目标的读数：整次采购算一遍，别跟着每个兵种重算
    * （`goalStepsInPlay` 会问每个目标的价值，海军那条还要查水域）。
    */
-  const goalCtx = goalCtxOf(s, me, eraNowOf(s), plan.urgent, plan.threat, s.aiCommit?.[me] ?? null);
+  const goalCtx = goalCtxOf(s, me, eraNowOf(s), plan.urgent, plan.threat, focusOf(s, me).chain ?? null);
   /*
    * 这个产兵点的"规则层身份"。
    *

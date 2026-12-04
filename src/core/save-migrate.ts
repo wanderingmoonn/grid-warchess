@@ -61,7 +61,8 @@ import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
 import { normalizeExpansionIds } from './expansions.ts';
 import { normalizePlayerNames } from './setup.ts';
-import type { GameState } from './types.ts';
+import type { AiFocus, GameState, PlayerId } from './types.ts';
+import { MOON_LANE_DISTANCE } from './space/moon.ts';
 import { LEGACY_UNIT_FIELDS, rewriteLegacyUnitMap } from './unit-type-legacy.ts';
 
 /**
@@ -70,7 +71,7 @@ import { LEGACY_UNIT_FIELDS, rewriteLegacyUnitMap } from './unit-type-legacy.ts'
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 6;
+export const CURRENT_VERSION = 8;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -113,7 +114,108 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 6,
+    what: '航道补齐 distance；关卡事件补 counts',
+    run: (s) => {
+      fillLaneDistance(s);
+      fillLevelEventCounts(s);
+      return s;
+    },
+  },
+  {
+    from: 7,
+    what: 'AI 跨回合记忆：aiIntent + aiCommit 并进 aiFocus',
+    run: (s) => {
+      mergeAiFocus(s);
+      return s;
+    },
+  },
 ];
+
+/**
+ * 把老存档的两份 AI 记忆（`aiIntent` 攒钱目标 / `aiCommit` 产业链承诺）
+ * 合并进 `aiFocus`，然后把那两个旧字段删掉。
+ *
+ * 为什么必须合并：它们本来就是同一个问题的两半，分开存的时候
+ * "雾图副本 → 真状态"要各搬一次，漏一处就是**攒到一半忘了**。
+ * 以前是靠读的时候回落 + 写的时候清旧字段来过渡，但那只在"AI 真的写过一次"
+ * 之后才干净；读进来没动过的席位，两套记忆会一直并存。
+ *
+ * `aiFocus` 已经有了就以它为准（说明是新存档，旧字段只是残留），只删不并。
+ */
+export function mergeAiFocus(s: GameState): boolean {
+  /* 旧字段已从类型里删掉，只能按原始字典读（能在类型上读到就说明还有人在用） */
+  const raw = s as unknown as Record<string, unknown>;
+  const intent = raw.aiIntent as Partial<Record<PlayerId, AiFocus['save']>> | undefined;
+  const commit = raw.aiCommit as Partial<Record<PlayerId, AiFocus['chain']>> | undefined;
+  if (!intent && !commit) return false;
+
+  const seats = new Set<string>([
+    ...Object.keys(intent ?? {}),
+    ...Object.keys(commit ?? {}),
+  ]);
+  const focus: NonNullable<GameState['aiFocus']> = { ...(s.aiFocus ?? {}) };
+  for (const p of seats) {
+    const seat = p as PlayerId;
+    const existing = focus[seat];
+    // 新写法优先：已经有 `aiFocus` 的席位说明新代码写过，旧字段只删不并
+    if (existing && Object.keys(existing).length > 0) continue;
+    focus[seat] = { save: intent?.[seat] ?? null, chain: commit?.[seat] ?? null };
+  }
+  s.aiFocus = focus;
+  delete raw.aiIntent;
+  delete raw.aiCommit;
+  return true;
+}
+
+/**
+ * 航道缺 `distance` 的补上。
+ *
+ * 为什么要有这一步：`turns` 字段在 2026-12-03 步 5 被删掉了，而更老的存档里
+ * **只有 `turns`、没有 `distance`**。不补的话，老存档里那条航道算不出距离，
+ * 空间站开过去会变成"0 回合瞬移"——不报错，就是瞬移。
+ *
+ * 补的值是 `MOON_LANE_DISTANCE`（现在只有地月一条航道，按那条算不会错）。
+ * 补完 `laneDistance` 就可以直接读 `l.distance`，不必再兜底。
+ */
+export function fillLaneDistance(s: GameState): boolean {
+  const lanes = s.starmap?.lanes;
+  if (!Array.isArray(lanes)) return false;
+  let touched = false;
+  for (const l of lanes) {
+    if (typeof l.distance === 'number' && Number.isFinite(l.distance) && l.distance > 0) continue;
+    l.distance = MOON_LANE_DISTANCE;
+    touched = true;
+  }
+  return touched;
+}
+
+/**
+ * 关卡事件：老存档只有 `fired`（"触发过"）没有 `counts`（"触发到第几次"）。
+ *
+ * 按 `fired` 补成 1——"发生过"至少算一次。语义上这是**唯一说得通的取值**：
+ * 只知道某事件触发过，那它最少触发了一次。补不了更高的数，也不该补 0
+ * （补 0 等于"从没发生过"，事件会重新触发一遍，那是另一个 bug）。
+ *
+ * 注意 `counts` 是**运行时会继续长**的字段（每触发一次 +1），所以这里只负责
+ * "让老存档读进来时不缺这个键"，之后由规则层自己维护。
+ */
+export function fillLevelEventCounts(s: GameState): boolean {
+  const fired = s.levelState?.fired;
+  if (!Array.isArray(fired) || fired.length === 0) return false;
+  const counts: Record<string, number> = { ...(s.levelState?.counts ?? {}) };
+  let touched = false;
+  for (const id of fired) {
+    if (counts[id] === undefined) {
+      counts[id] = 1;
+      touched = true;
+    }
+  }
+  if (!touched) return false;
+  s.levelState = { ...s.levelState, fired: [...fired], counts };
+  return true;
+}
 
 /**
  * **迁移器已经翻译掉、并且删掉了的老字段**。
@@ -127,7 +229,12 @@ export const MIGRATIONS: readonly Migration[] = [
  * 这类上下文就分不清同名不同物（航母的甲板容量也叫 `capacity`），
  * 所以用例的判据要求同时出现兵种定义的变量名。
  */
-export const MIGRATED_FIELDS: readonly string[] = [...LEGACY_UNIT_FIELDS];
+export const MIGRATED_FIELDS: readonly string[] = [
+  ...LEGACY_UNIT_FIELDS,
+  'distance',
+  'aiIntent',
+  'aiCommit',
+];
 
 /** 迁移过程的需要告诉玩家/开发者的事。读档时收集，最后一次性打出来。 */
 export interface MigrateReport {

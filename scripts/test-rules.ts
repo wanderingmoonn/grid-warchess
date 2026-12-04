@@ -463,7 +463,7 @@ import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, h
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
-import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, migrateToLatest } from '../src/core/save-migrate.ts';
+import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest } from '../src/core/save-migrate.ts';
 import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
@@ -15431,10 +15431,16 @@ test('航道上只剩一个数：distance；老存档里的 turns 不会让站�
   assert.equal(lane.distance, MOON_LANE_DISTANCE, '航道上存的是距离');
   assert.equal((lane as { turns?: number }).turns, undefined, '不再写 turns');
 
-  // 老存档：只有 turns
-  const oldLane = { id: 'old', a: 'earth', b: 'moon', turns: 1 } as never;
-  assert.equal(laneDistance(oldLane), MOON_LANE_DISTANCE, '老存档只有 turns → 按地月距离兜底');
-  assert.ok(laneDistance(oldLane) > 0, '绝不能是 0（那样站会瞬移）');
+  /*
+   * 老存档：只有 turns。2026-12-04 档 2 起 `laneDistance` **不再兜底**，
+   * 补值改由迁移器做（`save-migrate.ts` 的 `fillLaneDistance`）。
+   * 所以这里改成验证"补完之后是多少"。
+   */
+  const oldLane = { id: 'old', a: 'earth', b: 'moon', turns: 1 } as unknown as { distance?: number };
+  const box = { starmap: { nodes: [], lanes: [oldLane], stations: [], seq: 0 } } as unknown as GameState;
+  fillLaneDistance(box);
+  assert.equal(oldLane.distance, MOON_LANE_DISTANCE, '老存档补成地月距离');
+  assert.ok(laneDistance(oldLane as never) > 0, '绝不能是 0（那样站会瞬移）');
 
   // 距离算回合：距离 6 ÷ 航速 1 = 6 回合
   assert.equal(laneTurnsFor(lane), MOON_LANE_DISTANCE, '航程 = 距离（航速按 1 算）');
@@ -23739,6 +23745,42 @@ test('整备：卖掉某格装备换钱，空格卖不动', () => {
   assert.equal(run.roster[0]!.gear![0], null, '格子清空');
   assert.equal(sellGearAt(run, 0, 0), null, '空格卖不动');
   assert.equal(sellGearAt(run, 9, 0), null, '没有这个兵');
+});
+
+test('旧存档修改器：两份 AI 记忆并进 aiFocus，旧的删掉', () => {
+  /*
+   * 老存档里 AI 的跨回合记忆是两份：`aiIntent`（攒钱目标）和 `aiCommit`
+   * （产业链承诺）。读档时合并进 `aiFocus`，然后两个旧字段删掉。
+   *
+   * 判据三条：
+   *   ① 没有 `aiFocus` 的席位 → 从两份旧记忆拼一个；
+   *   ② **已经有 `aiFocus` 的席位 → 以新的为准**，旧字段只删不并；
+   *   ③ 迁完之后旧字段真的不在对象上了（不是设成 undefined）。
+   */
+  const seed = createMatch(DEFAULT_CONFIG, 112233, {}) as unknown as Record<string, unknown>;
+  const intent = { A: { what: 'hero', who: 'A', since: 3 } };
+  const commit = { B: { goalId: 'g1', stepId: 's1' } };
+  const before = { ...seed, aiIntent: intent, aiCommit: commit } as unknown as GameState;
+
+  mergeAiFocus(before);
+  const raw = before as unknown as Record<string, unknown>;
+  assert.equal('aiIntent' in raw, false, 'aiIntent 必须真的不在对象上');
+  assert.equal('aiCommit' in raw, false, 'aiCommit 必须真的不在对象上');
+  assert.deepEqual(before.aiFocus?.A?.save, intent.A, 'A 的攒钱目标并进来了');
+  assert.equal(before.aiFocus?.A?.chain, null, 'A 没有产业链承诺 → null');
+  assert.deepEqual(before.aiFocus?.B?.chain, commit.B, 'B 的承诺并进来了');
+
+  // 新写法优先：aiFocus 里已经有的席位，旧字段不覆盖
+  const box2 = {
+    ...seed,
+    aiFocus: { A: { save: null, chain: null, plan: { id: 'plan-x' } } },
+    aiIntent: { A: { what: 'hero' } },
+  } as unknown as GameState;
+  mergeAiFocus(box2);
+  assert.equal(box2.aiFocus?.A?.plan?.id, 'plan-x', '新写法优先，旧记忆不许盖掉它');
+
+  // 幂等：没有旧字段时什么都不做
+  assert.equal(mergeAiFocus(createMatch(DEFAULT_CONFIG, 445566, {})), false, '没有旧字段时返回 false');
 });
 
 test('旧存档修改器：链条最后一级必须正好接到当前版本', () => {

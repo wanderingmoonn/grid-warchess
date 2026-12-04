@@ -179,7 +179,7 @@ const s = migrateToLatest(rest);              // 从 rest.version 逐级升到 C
 | 6 | 静态检查"已迁移字段不许再读" | 塞一句 `if (def.capacity)` 实测拦红 | 完成（表里已有 4 个字段） |
 | 7 | `docs/SAVE-COMPAT.md` + `AGENTS.md` 五·五节 + `MEMORY.md` 指针 | 文档齐 | 完成 |
 | 8 | 人实机验证（读一份真老档 + 联机进房） | 玩家确认 | 未完成 |
-| 之后 | **档 2**：C 类 13 处"补值型"，每批 3~4 处 | 每批全绿 | 未完成 |
+| 之后 | **档 2**：C 类"补值型"逐个迁移 | 每批全绿 | **完成**（4 处已迁；其余 9 处逐条查过后判定「不该迁」，理由见下） |
 
 ### 第 2 步顺带修掉的一个真 bug
 
@@ -247,3 +247,49 @@ const s = migrateToLatest(rest);              // 从 rest.version 逐级升到 C
 `customUnits.ts` 的 `loadCustomUnits` 是**第二个存档**（`warchess:units`），
 不走 `decodeGameState`。如果不单独过一遍迁移器，玩家自己捏的军营
 读进来就会变回普通建筑。已接上，并且只在真改过时才写回。
+
+
+---
+
+## 档 2 实际做了什么（2026-12-04，v6→v7→v8）
+
+### 做了的 4 处
+
+| # | 字段 | 迁移器怎么补 | 核心删掉了什么 | 判断 |
+|---|---|---|---|---|
+| 1 | `StarLane.distance` | `fillLaneDistance`：缺值补 `MOON_LANE_DISTANCE` | `laneDistance` 里 `l.distance ?? 常量` 整段 | ✅ 干净，字段已改**必填** |
+| 2 | `levelState.counts` | `fillLevelEventCounts`：按 `fired` 补成 1 | `rules.ts` 里每步都跑的"按 fired 补" | ✅ 干净 |
+| 3 | 肉鸽 `RunState.cityEra` | `parseRun` 里已有，纳入账本 | 无（本来就是唯一入口） | ✅ 干净 |
+| 4 | `aiIntent` + `aiCommit` | `mergeAiFocus`：两份并进 `aiFocus`，旧的删掉 | `focusOf` 的回落、`setFocus` 的清旧字段、**三处绕过 `focusOf` 直读 `s.aiCommit` 的地方** | ✅ 干净，字段已从类型删掉 |
+
+第 4 条的附带收获：有三个地方绕过 `focusOf` 直接读 `s.aiCommit?.[me]`——
+这正是"两套记忆会打架"的来路，顺手统一了。
+
+### 没做的 9 处 —— **不是"以后补"，是"查过之后判定不该做"**
+
+原本估"补值型约 13 处"，逐条查完发现真正该迁的只有 4 处。
+剩下 9 处每一处都写清了不做的理由，**以后看到别以为漏了**：
+
+分两类，都不是"以后有空再做"，而是**不该做**或**做不了**：
+
+| 处 | 为什么不做 |
+|---|---|
+| `config.aiSeats` | **`undefined` 有真实语义**：界面把三家局切回两家时会显式设成 `undefined`，意思是"回落到 `aiOpponent`/`aiAlly`"。迁移器一填，"老档"和"全真人"就分不开了 |
+| `DraftState.banTurn` | 选卡过程中 `undefined` 是**正常状态**（这一轮禁完了），不是老档证据。混进来会出错 |
+| `Unit.buildLeft` | **不是老字段，是另一套模型**：`buildLeft` 按"回合数"，新写法 `buildNeed/buildDone` 按"工点数"。翻译要用工兵能力反推，而且它还在运行时递减 |
+| `starmapOf` 补整张星图 | 这不是"补一个值"，是**造数据**。塞进迁移器会把造图逻辑藏起来 |
+| 星图航道"声明里没有的补进来" | **设计决策**（声明优先还是存档优先），注释里写明了"调平衡只改代码一处" |
+| `seasons/field.ts` 的风 | 触发条件是"**地图刚生成**"，不是"老存档"。两个原因共用一段代码，拆不开 |
+| `height-terrain` 双轨判断 | 得先确定哪条是唯一真源，那是设计决定 |
+| `roguelike/items.ts` 装备补满 3 格 | 同时服务"界面传短数组"，**不能只当迁移** |
+| `starmap` 航道 `turns→distance` 的更老档 | 见上：字段已必填，缺值由 `fillLaneDistance` 统一补，不需要单独一条 |
+
+### 一条经验：先问"这个 `undefined` 是不是也有别的意思"
+
+档 2 第一批我原本挑了 `aiSeats` 和 `banTurn`，都是**看起来很典型**的"老档没这个字段"。
+查下去才发现两处的 `undefined` 都有**当前正在使用**的语义（一个表示"按两家局回落"、
+一个表示"这一轮禁完了"）。迁移器一填，语义就被抹掉了，而且**不会报错**。
+
+所以这轮加了条判断法：
+> **先看这个字段的 `undefined` 在今天的代码里有没有被"当作一个状态"用。**
+> 有 → 它不是老档遗留，别迁。没有 → 才是"补一个值"就能解决的。

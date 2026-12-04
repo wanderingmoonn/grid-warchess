@@ -222,14 +222,12 @@ function laneIdOf(a: BoardId, b: BoardId): string {
  */
 export function laneDistance(l: StarLane): number {
   /*
-   * 2026-12-03 步 5：老存档兜底的写法从 `distance ?? turns * 6` 改成常量
-   * `MOON_LANE_DISTANCE`。
-   *
-   * `turns` 字段已经从类型里删了，但不排除某个更老的存档里只有它——
-   * 那时按"地月那条"的距离算，至少不会变成 0 回合瞬移。
-   * 现在只有一条航道，所以这个兜底不会算错。
+   * 2026-12-04：老存档缺 `distance` 的情况由迁移器补（`save-migrate.ts` 的
+   * `fillLaneDistance`，读档那一刻就补成 `MOON_LANE_DISTANCE`）。
+   * 这里不再兜底——**留着 `?? 常量` 等于同一个问题有两个答案**，
+   * 而且那个常量会跟着"以后有几条航道"变得可疑。
    */
-  return Math.max(1, l.distance ?? MOON_LANE_DISTANCE);
+  return Math.max(1, l.distance);
 }
 
 /**
