@@ -34,7 +34,16 @@ import {
 } from '../spell-kernel.ts';
 
 export const DREAM_STATUS = 'spell-dream';
-registerStatus({ id: DREAM_STATUS, name: '冥天大梦', summary: '被困在梦里，走不出边界' });
+registerStatus({
+  id: DREAM_STATUS,
+  name: '冥天大梦',
+  summary: '被困在梦里，走不出边界',
+  /* 纯负面：走不出去。但和"定身"不重复——它会限制在一整片区域内 */
+  polarity: 'debuff',
+  tier: 2,
+  from: 'cultivation',
+  order: 260,
+});
 
 /** 入梦那一刻的快照。够用就好：多存的字段都是以后会忘的债 */
 export interface DreamSnap {

@@ -243,6 +243,14 @@ registerStatus({
   id: CHARGING_STATUS,
   name: '回轨充能',
   summary: '正在给回轨道的推进器充能：这期间不能移动。被打不会打断。',
+  /*
+   * 混合体：不能移动是代价，充能完成能回轨道是收益 → neutral。
+   * 如果归 debuff，玩家会问"为什么我净化不掉自己的充能"。
+   */
+  polarity: 'neutral',
+  tier: 1,
+  from: 'space-age',
+  order: 240,
   locksMove: true,
 });
 

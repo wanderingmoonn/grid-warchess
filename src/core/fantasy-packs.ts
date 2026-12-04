@@ -82,6 +82,10 @@ registerStatus({
   id: 'poison',
   name: '中毒',
   summary: '每回合掉 6% 生命上限',
+  polarity: 'debuff',
+  tier: 1,
+  from: 'fantasy',
+  order: 100,
   debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
@@ -96,6 +100,19 @@ registerStatus({
   name: '灼烧',
   stackLimit: BURN_MAX_LAYERS,
   summary: `每层每回合掉 ${BURN_PER_LAYER} 点生命（怕火翻倍）`,
+  polarity: 'debuff',
+  tier: 1,
+  from: 'fantasy',
+  order: 200,
+  /*
+   * 灼烧的值是**层数**，不是剩余回合（其余状态都是回合）。
+   * 面板必须写成「灼烧 3 层」，写成「3 回合」玩家会以为伤害要乘三。
+   *
+   * 层数每回合 −1（引擎统一处理，不走这里）。所以「3 层」的真实含义是
+   * "这回合烧 3×4 点，下回合烧 2×4 点"——数字递减，伤害跟着递减。
+   * 用户 2026-12-04 定：保持现状，显示递减的层数。
+   */
+  label: (val) => `灼烧 ${val} 层`,
   debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);

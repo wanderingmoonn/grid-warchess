@@ -11,7 +11,7 @@
 | 步 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
 |---|---|---|---|
 | 0 | 扩 `StatusDef` 字段（`polarity`/`tier`/`from`/`order`/`label`/`onRepeat`），给 `Expansion` 加 `statuses`；**不接任何逻辑** | `tsc` 绿、`test:rules` + `test:ui` 全绿且项数不变 | 完成 |
-| 1 | 17 条状态补 `polarity`/`tier`/`order`/`label`/`from`，仍放原位置 | 面板显示与现在一致；`test:rules` 项数不变 | 未完成 |
+| 1 | 18 条状态补 `polarity`/`tier`/`order`/`label`/`from`，仍放原位置 | 面板显示与现在一致；`test:rules` 项数不变 | 完成 |
 | 2 | 注册合并逻辑照 `mark-registry.ts`（全量注册 + 记 `from`），扩展开关只影响"哪些兵种出现" | 关掉猛想包开一局，自定义兵勾「淬毒」仍能中毒 | 未完成 |
 | 3 | 接通 `modifyAtk`/`modifyRange`/`modifyAttacks`（现在引擎没接） | 面板数字与实伤一致（打一局对账） | 未完成 |
 | 4 | 排序显式化：面板与结算共用一套按 `order` 排序，替换"按键序遍历" | 结果与现在逐行一致（**这一步只许不变**） | 未完成 |
@@ -91,3 +91,64 @@
 **为什么是"只声明不接线"**：这样第 1 步以后每步改动都能归因——
 哪一步动了行为，git log 一看就知道。如果第 0 步顺手把某条接线了，
 后面出问题时分不清是"搬家"还是"接线"造成的。
+
+### 第 1 步（2026-12-04，完成）
+
+**做了什么**：18 条状态（实际数比预想多 1 条，`spell-buff` 之前漏数）全部补上
+`polarity` / `tier` / `from` / `order`，灼烧额外补 `label`。
+
+**填表结果**（按 order 排）：
+
+| order | id | 名称 | polarity | tier | from |
+|---|---|---|---|---|---|
+| 50 | spell-stun | 麻痹 | debuff | 2 | cultivation |
+| 60 | spell-silence | 沉默 | debuff | 1 | cultivation |
+| 70 | spell-seal | 绝地天通 | debuff | 2 | cultivation |
+| 100 | poison | 中毒 | debuff | 1 | fantasy |
+| 200 | burn | 灼烧（label：`灼烧 N 层`）| debuff | 1 | fantasy |
+| 250 | spell-root | 定身 | debuff | 2 | cultivation |
+| 260 | spell-dream | 冥天大梦 | debuff | 2 | cultivation |
+| 350 | weakness | 虚弱 | debuff | 2 | dark-turmoil |
+| 300 | slow | 减速 | debuff | 1 | core |
+| 400 | chill | 迟缓 | debuff | 2 | core |
+| 500 | curse | 诅咒 | debuff | 1 | core |
+| 600 | sunder | 熔甲 | debuff | 2 | core |
+| 620 | curse-deep | 咒缚 | debuff | 2 | core |
+| 700 | spell-buff | 术法加持 | buff | 1 | cultivation |
+| 710 | spell-void | 虚无生道 | buff | 1 | cultivation |
+| 720 | spell-equality | 平等图腾 | buff | 2 | cultivation |
+| 730 | spell-beetle | 苍蜣登阶 | buff | 1 | cultivation |
+| 740 | spell-shield | 护体灵光 | buff | 1 | cultivation |
+| 240 | orbital-charge | 回轨充能 | neutral | 1 | space-age |
+| 750 | spell-white | 天下皆白 | neutral | 2 | cultivation |
+| 760 | spell-dai | 张冠李戴 | neutral | 1 | cultivation |
+| 800 | formless-gaze | 无形凝视 | neutral | 1 | dark-turmoil |
+| 900 | imperial-gaze | 仙帝凝视 | neutral | 3 | dark-turmoil |
+
+（共 23 行 = 18 条状态，其中核心 5 条 + 奇想 2 + 黑暗动乱 3 + 修仙 12 + 太空 1。）
+
+**`order` 的取值依据**：
+
+- 30~90：封行动/封法术类（麻痹 50、沉默 60、绝地天通 70）；
+- 100~260：每回合掉血/移位类（中毒 100、灼烧 200、定身 250、冥天大梦 260）；
+- 300~620：改属性类，**沿用原 `STATUS_ORDER` 的顺序**（减速 300 → 迟缓 400 →
+  诅咒 500 → 熔甲 600 → 咒缚 620），虚弱 350 插在减速和迟缓之间（它同时改移动和攻击）；
+- 700~900：增益与中性（不影响他人，排后面无所谓）。
+
+**`tier` 的依据**：沿用原 `debuffTier` 的值（减速/诅咒/中毒 1，迟缓/熔甲/咒缚/虚弱 2）；
+新增的三条按"有多重"定：麻痹 2（整回合不动）、沉默 1（只是不能施法）、
+绝地天通 2（封锁敌方生产）、冥天大梦 2（困在区域内）。
+
+**这步的验证**
+
+| 项 | 结果 |
+|---|---|
+| `npx tsc --noEmit` | 0 错 |
+| `npm run test:rules` | 1116 项 0 失败（与基线一致） |
+| `npm run test:ui` | 391 项 0 失败（与基线一致） |
+| 面板显示 | **不变**（`label` 还没接进面板，第 9 步才接） |
+
+**顺手更正了一条过时注释**：`spell-statuses.ts` 原写着"`StatusDef` 的 `modifyAtk`
+引擎根本没接"——实测**早就接了**（结算 `rules.ts:1823`、面板 `rules.ts:2539`），
+黑暗动乱的「虚弱」一直在用它。已在注释里说明，第 3 步的范围相应缩小
+（只剩 `modifyRange` / `modifyAttacks` 要新接）。

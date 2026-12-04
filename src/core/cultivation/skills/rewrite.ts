@@ -316,9 +316,39 @@ export const EQUALITY_STATUS = 'spell-equality';
 /** 绝地天通：挂给施法者，敌方产兵时据此挡下修士 */
 export const SEAL_STATUS = 'spell-seal';
 
-registerStatus({ id: WHITE_STATUS, name: '天下皆白', summary: '在术中的世界里，除施法者外人人打得都更疼' });
-registerStatus({ id: EQUALITY_STATUS, name: '平等图腾', summary: '境界取视野内敌方最高，会自我强化' });
-registerStatus({ id: SEAL_STATUS, name: '绝地天通', summary: '敌方无法再生产修士' });
+/*
+ * 这三条的性质都得一条条看，不能按"法术大多是 debuff"一把抓。
+ */
+registerStatus({
+  id: WHITE_STATUS,
+  name: '天下皆白',
+  summary: '在术中的世界里，除施法者外人人打得都更疼',
+  /* 混合体：对别人是 debuff，对施法者是 buff → neutral */
+  polarity: 'neutral',
+  tier: 2,
+  from: 'cultivation',
+  order: 750,
+});
+registerStatus({
+  id: EQUALITY_STATUS,
+  name: '平等图腾',
+  summary: '境界取视野内敌方最高，会自我强化',
+  /* 纯增益：拿敌人的最高境界抬高自己 */
+  polarity: 'buff',
+  tier: 2,
+  from: 'cultivation',
+  order: 720,
+});
+registerStatus({
+  id: SEAL_STATUS,
+  name: '绝地天通',
+  summary: '敌方无法再生产修士',
+  /* 对敌方是 debuff（封生产），对自己无影响。归 debuff */
+  polarity: 'debuff',
+  tier: 2,
+  from: 'cultivation',
+  order: 70,
+});
 
 // ── 实现 ──────────────────────────────────────────
 registerSkillEffect('rewrite', (c) => {

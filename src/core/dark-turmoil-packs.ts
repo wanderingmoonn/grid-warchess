@@ -2354,6 +2354,15 @@ registerStatus({
   id: FORMLESS_GAZE,
   name: '无形凝视',
   summary: '刚被"无形"之物打过，这一回合看得见它、也打得中它。',
+  /*
+   * `neutral`：它**帮的是受害者**（挨打之后反而看得见那个隐形的东西）。
+   * 归哪一类都不对：说是 debuff 没有减益效果，说是 buff 又是被打了才有。
+   * 用户 2026-12-04 定：混合体/归不进一律 `neutral`。
+   */
+  polarity: 'neutral',
+  tier: 1,
+  from: 'dark-turmoil',
+  order: 800,
 });
 
 /* ── 三个兵 ─────────────────────────────────────────────────────── */
@@ -2647,6 +2656,11 @@ registerStatus({
   id: WEAKNESS,
   name: '虚弱',
   summary: '移动与攻击各降 30%。',
+  polarity: 'debuff',
+  tier: 2,
+  from: 'dark-turmoil',
+  /* 同时改移动和攻击，排在减速（300）之后，免得和减速叠的时候顺序不定 */
+  order: 350,
   debuffTier: 2,
   modifyMove: (_s, _u, _val, move) => Math.max(1, Math.round(move * 0.7)),
   modifyAtk: (_s, _u, _val, atk) => Math.max(0, Math.round(atk * 0.7)),
@@ -3710,6 +3724,18 @@ registerStatus({
   id: IMPERIAL_GAZE,
   name: '仙帝凝视',
   summary: '读过碑文的人：境界 +1，但三回合后必死。',
+  /*
+   * **这是最典型的"混合体"**：境界 +1 是增益，三回合后必死是代价。
+   * 用户 2026-12-04 定混合体一律 `neutral`。
+   *
+   * 后果（要写进规则书）：「免疫三级负面」**挡不住它**——
+   * `neutral` 不参与等级免疫比较。这不是漏判，是它本来就"好坏各一半"，
+   * 用免疫挡掉等于把"拿命换境界"变成了"白拿境界"。
+   */
+  polarity: 'neutral',
+  tier: 3,
+  from: 'dark-turmoil',
+  order: 900,
   debuffTier: 3,
 });
 

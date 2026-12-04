@@ -46,6 +46,14 @@ registerStatus({
   id: SHIELD_STATUS,
   name: '护体灵光',
   summary: '身上有一层护盾，先替自己挨打',
+  /*
+   * 纯增益（护盾）。**第 6 步会和 `Unit.custom.shield` 一起搬进状态表**，
+   * 届时面板能显示"盾还剩多少"。
+   */
+  polarity: 'buff',
+  tier: 1,
+  from: 'cultivation',
+  order: 740,
 });
 
 /** 护盾的数值。`hp` 会随着吸收而减少 */

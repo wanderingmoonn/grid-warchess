@@ -25,6 +25,15 @@ registerStatus({
   id: STUN_STATUS,
   name: '麻痹',
   summary: '无法行动',
+  /*
+   * **补了 `tier: 2`**（原来没填，导致"免疫一级负面"对这个一级效果无效的错觉）。
+   * 麻痹整回合什么都不能做，比"减速一格"重得多，按二级算。
+   */
+  polarity: 'debuff',
+  tier: 2,
+  from: 'cultivation',
+  /* 封印行动，排最前：别的状态算不算都无所谓，它整回合不动 */
+  order: 50,
 });
 
 /**
@@ -76,6 +85,11 @@ registerStatus({
   id: ROOT_STATUS,
   name: '定身',
   summary: '无法移动',
+  polarity: 'debuff',
+  tier: 2,
+  from: 'cultivation',
+  /* 和减速（300）/迟缓（400）同一类，但它直接归零，排在它们更前 */
+  order: 250,
   modifyMove: (_s, _u, val, move) => (val > 0 ? 0 : move),
 });
 
@@ -116,6 +130,14 @@ registerStatus({
   id: BUFF_STATUS,
   name: '术法加持',
   summary: '身上挂着一门临时法术加成',
+  /*
+   * 纯计时器，自身不带任何效果——真正的数值在 `Unit.custom.spellBuff`。
+   * **第 6 步会把它和 spellBuff 一起搬进状态表**，届时这条会消失。
+   */
+  polarity: 'buff',
+  tier: 1,
+  from: 'cultivation',
+  order: 700,
 });
 
 /** 族 6 的加成数值。全是增量，除了 `atkMul` 是倍率 */
