@@ -197,7 +197,7 @@ import {
 import { godBarHtml, godShelfHtml, godSideCountText } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';
 import { openMapUpload } from './ui/map-upload.ts';
-import { chimeLabel, loadChimeVolume, playChime, saveChimeVolume } from './ui/sound.ts';
+import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
 import type { ReplaySession } from './core/replay-file.ts';
@@ -241,10 +241,10 @@ import {
 import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
 import { SKILL_PREVIEWERS, SKILL_TARGET_CELLS } from './core/skill-hooks.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
-import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT, uiMotionAllowed } from './ui/theme.ts';
+import { applyUiTheme, currentUiMotionPreference, installUiConsole, UI_MOTION_EVENT } from './ui/theme.ts';
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
-import { settingsHtml } from './ui/settings.ts';
+import { openSettingsDialog } from './ui/settings.ts';
 import { loadTerrainRelief, saveTerrainRelief } from './ui/terrain-relief.ts';
 import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
@@ -8931,7 +8931,7 @@ window.addEventListener('keydown', (e) => {
   if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable)) return;
   const openMask = document.querySelector('.modal-mask');
   if (openMask) {
-    if (openMask !== settingsMask) return;
+    if (openMask !== settingsDialog?.mask) return;
     closeSettings();
   }
   e.preventDefault();
@@ -9298,163 +9298,39 @@ if (new URLSearchParams(location.search).has('admin')) {
  * 为什么自己建节点而不进 render()：面板每帧重建，而弹窗是**短暂**的、带输入
  * 焦点（滑块）——扔进渲染循环会被反复冲掉，拖动滑块的手感直接废掉。
  */
-let settingsMask: HTMLElement | null = null;
-
-/**
- * 就地刷新一组 chip 的选中态。
- *
- * 画面选项点完立刻生效：整块重画会让焦点掉到 body、
- * 手机上还会把滚动位置弹回顶部——为了两颗按钮的状态去重建整个面板不值当。
- */
-function paintChoice(mask: HTMLElement, act: string, key: 'theme' | 'motion' | 'relief', value: string): void {
-  for (const btn of mask.querySelectorAll<HTMLElement>(`[data-act="${act}"]`)) {
-    const on = btn.dataset[key] === value;
-    btn.classList.toggle('active', on);
-    btn.setAttribute('aria-pressed', String(on));
-  }
-}
+let settingsDialog: ReturnType<typeof openSettingsDialog> | null = null;
 
 function closeSettings(): void {
-  settingsMask?.remove();
-  settingsMask = null;
+  settingsDialog?.close();
+  settingsDialog = null;
 }
 
 function openSettings(): void {
   closeSettings();
-  const mask = document.createElement('div');
-  mask.className = 'modal-mask';
-  settingsMask = mask;
-
-  const paint = (enter = false): void => {
-    // 整块 innerHTML 换掉会把滚动位置和键盘焦点清零。设置页通常不需要滚，
-    // 但手机上「动态效果」那一排在下面——点一下跳回顶部就成了"点错了"。
-    const prevBody = mask.querySelector<HTMLElement>('.modal-body');
-    const prevScrollTop = prevBody?.scrollTop ?? 0;
-    const prevFocusEl = document.activeElement;
-    const prevFocusIndex =
-      prevFocusEl instanceof HTMLElement && mask.contains(prevFocusEl)
-        ? Array.from(mask.querySelectorAll<HTMLElement>('[data-act]')).indexOf(prevFocusEl)
-        : -1;
-
-    mask.innerHTML = settingsHtml({
-      theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
-      angledBoard: boardRotation.prefersAngled,
-      canAngle: boardRotation.canUseAngledBoard(),
-      terrainRelief,
-      motionPreference: currentUiMotionPreference(),
-      chime: chimeVolume,
-      chimeText: chimeLabel(chimeVolume),
-      replay: replay !== null,
-      exam: examLevel !== null || examActionsWanted(),
-      showAll: state.showAll === true,
-      // 窄屏顶栏放不下「联机」「迷雾」，这两项只在手机上搬进设置。
-      // matchMedia 在 jsdom 里没有实现，取不到就退回 innerWidth（测试跑在 1024）。
-      compact:
-        typeof window.matchMedia === 'function'
-          ? window.matchMedia('(max-width: 640px)').matches
-          : window.innerWidth <= 640,
-      fog: state.fog !== false,
-      blackout: hidesTerrainInFog(state.config.expansionIds),
-      roomCode: room?.code ?? null,
-    });
-
-    /*
-     * 入场动画只在**真正打开**的那一次播。
-     *
-     * 设置页每次改选项都整块重画：新插入的 .modal 会重新走一遍 ui-pop-in，
-     * 看着就是"点一个按钮，设置页自己刷新重开了一次"。重绘出来的节点一律标 no-enter，
-     * 打开时那次 paint(true) 才留着动画；动效选「减少」时打开也不播。
-     */
-    if (!enter || !uiMotionAllowed(mask)) {
-      mask.querySelector('.modal')?.classList.add('no-enter');
-    }
-
-    const nextBody = mask.querySelector<HTMLElement>('.modal-body');
-    if (nextBody) nextBody.scrollTop = prevScrollTop;
-    if (prevFocusIndex >= 0) {
-      mask.querySelectorAll<HTMLElement>('[data-act]')[prevFocusIndex]?.focus({ preventScroll: true });
-    }
-  };
-  paint(true);
-  document.body.append(mask);
-
-  mask.addEventListener('click', (e) => {
-    const t = e.target as HTMLElement;
-    // 点遮罩空白处 = 关闭（和规则书那些弹窗一个手势）
-    if (t === mask) {
-      closeSettings();
-      return;
-    }
-    const el = t.closest<HTMLElement>('[data-act]');
-    const act = el?.dataset.act;
-    if (!act) return;
-
-    if (act === 'settings-close') {
-      closeSettings();
-      return;
-    }
-    if (act === 'set-theme') {
-      const mode = el!.dataset.theme === 'modern' ? 'modern' : 'legacy';
-      setUiMode(mode);
-      paintChoice(mask, 'set-theme', 'theme', mode);
-      return;
-    }
-    if (act === 'set-board-angle') {
-      const next = el!.dataset.angle === 'angled';
-      boardRotation.setAngledBoardPreference(next);
-      paint();
-      return;
-    }
-    if (act === 'set-terrain-relief') {
-      const preference = el?.dataset.relief;
-      if (preference === 'terrace' || preference === 'slope') {
-        if (terrainRelief !== preference) {
-          terrainRelief = preference;
-          saveTerrainRelief(window, preference);
-          render();
-        }
-        paintChoice(mask, 'set-terrain-relief', 'relief', preference);
-      }
-      return;
-    }
-    if (act === 'set-motion') {
-      const preference = el?.dataset.motion;
-      if (preference === 'system' || preference === 'full' || preference === 'reduced') {
-        setUiMotion(preference);
-        // 就地刷新：从「减少」切回「正常」时不重播入场动画，下次打开再播。
-        paintChoice(mask, 'set-motion', 'motion', preference);
-      }
-      return;
-    }
-
-    if (act === 'chime-test') {
-      playChime(chimeVolume);
-      return;
-    }
-
-    /*
-     * 其余动作（导出 / 回首页 / 规则书 / 反馈 / 联机）走**主分发**，不在这里重写一遍。
-     * 造一个带同样 data-act 的替身点一下：多一条实现就多一条会跑偏的地方。
-     */
-    closeSettings();
-    const proxy = document.createElement('button');
-    proxy.dataset.act = act;
-    appEl.append(proxy);
-    proxy.click();
-    proxy.remove();
-  });
-
-  // 滑块：拖动时只改音量与那一行文字，不整块重画（重画会丢焦点、断手感）
-  mask.addEventListener('input', (e) => {
-    const t = e.target as HTMLInputElement;
-    if (t.dataset.act !== 'chime-range') return;
-    chimeVolume = Math.min(1, Math.max(0, Number(t.value) / 100));
-    saveChimeVolume(chimeVolume);
-    const value = mask.querySelector('.set-value');
-    if (value) value.textContent = chimeLabel(chimeVolume);
+  settingsDialog = openSettingsDialog(document.body, {
+    theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
+    angledBoard: boardRotation.prefersAngled,
+    canAngle: boardRotation.canUseAngledBoard(),
+    terrainRelief,
+    motionPreference: currentUiMotionPreference(),
+    chime: chimeVolume,
+    chimeText: chimeLabel(chimeVolume),
+    replay: replay !== null,
+    exam: examLevel !== null || examActionsWanted(),
+    showAll: state.showAll === true,
+    compact: window.matchMedia?.('(max-width: 640px)').matches ?? window.innerWidth <= 640,
+    fog: state.fog !== false,
+    blackout: hidesTerrainInFog(state.config.expansionIds),
+    roomCode: room?.code ?? null,
+  }, {
+    setAngle: boardRotation.setAngledBoardPreference,
+    setRelief: (preference) => {
+      if (terrainRelief === preference) return;
+      terrainRelief = preference;
+      saveTerrainRelief(window, preference);
+      render();
+    },
+    setVolume: (volume) => { chimeVolume = volume; },
+    onAction: (action) => handleAction(action, document.body),
   });
 }
-
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && settingsMask) closeSettings();
-});

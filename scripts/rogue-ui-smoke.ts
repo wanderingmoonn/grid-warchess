@@ -134,6 +134,26 @@ console.log('\n[3] 进战斗：界面元素齐全，认输能回到结算');
 
   check(root.querySelectorAll('#rg-board .tile').length > 0, '棋盘格子已渲染');
   check(root.querySelectorAll('#rg-board .unit').length > 0, '棋子已渲染');
+  const battle = root.querySelector('.rg-battle-app');
+  click(root.querySelector('[data-act="settings"]'));
+  const settings = root.querySelector('[role="dialog"][aria-label="设置"]');
+  check(!!settings && !settings.querySelector('[data-act="new-match"], [data-act="export"]'), '肉鸽战斗内打开共用设置');
+  click(settings?.querySelector('[data-motion="reduced"]') ?? null);
+  check(
+    doc.documentElement.dataset.motion === 'reduced' && settings === root.querySelector('[role="dialog"][aria-label="设置"]'),
+    '设置动效后弹窗就地更新',
+  );
+  click(settings?.querySelector('[data-motion="system"]') ?? null);
+  const volume = settings?.querySelector<HTMLInputElement>('[data-act="chime-range"]');
+  if (volume) {
+    volume.value = '30';
+    volume.dispatchEvent(new window.Event('input', { bubbles: true }));
+  }
+  check(window.localStorage.getItem('warchess:chime:v1') === '0.3', '肉鸽设置记住回合提示音量');
+  settings?.querySelector('[data-act="settings-close"]')?.dispatchEvent(
+    new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+  );
+  check(!root.querySelector('.modal-mask') && battle === root.querySelector('.rg-battle-app'), 'Escape 关闭设置并回到原战斗');
   click(root.querySelector('[data-act="surrender"]'));
   await wait(30);
   check(!!root.querySelector('.rg-over'), '认输后直接进结算');
@@ -528,6 +548,88 @@ console.log('\n[6d] 不可撤回技能清空已保存的行动');
     stop?.();
     host.remove();
   }
+}
+
+console.log('\n[6e] 守城战堵门和 AI 回合故障恢复');
+{
+  const { startRun, battleFor } = await import('../src/roguelike/run.ts');
+  const { mountBattle } = await import('../src/roguelike/battle-screen.ts');
+  const { aiEngines } = await import('../src/core/ai-loader.ts');
+  const { CULTIVATION_HOOKS } = await import('../src/core/cultivation/hooks.ts');
+  const { boardOf, EARTH, setBoardTile } = await import('../src/core/board.ts');
+  const { reachableTiles } = await import('../src/core/rules.ts');
+  const loadAi = aiEngines.v1;
+  const engine = await loadAi();
+  const onStart = CULTIVATION_HOOKS.onMatchStart;
+  const onEnd = CULTIVATION_HOOKS.onTurnEnd;
+  const init = {
+    ...battleFor(startRun(4242, 'frontier'), { kind: 'special', title: '守城战', sub: '' }, 88),
+    expansions: ['cultivation'],
+    enemyTypes: ['militia'],
+  };
+  const observed = { blocked: false };
+  CULTIVATION_HOOKS.onMatchStart = (ctx) => {
+    onStart?.(ctx);
+    const foe = ctx.state.units.find((unit) => unit.owner === 'C')!;
+    const grid = boardOf(ctx.state, EARTH);
+    foe.x = Math.floor(grid.w / 2);
+    foe.y = 0;
+    for (const [x, y] of [[foe.x - 1, 0], [foe.x + 1, 0], [foe.x, 1]]) {
+      const i = y * grid.w + x;
+      setBoardTile(grid, i, { ...grid.tiles[i]!, terrain: 'mountain' });
+    }
+    observed.blocked = reachableTiles(ctx.state, foe).size === 0;
+  };
+
+  for (const mode of ['围堵', '决策抛错', '换席暂时失败', '换席连续失败']) {
+    let failuresLeft = mode === '换席暂时失败' ? 1 : mode === '换席连续失败' ? 2 : 0;
+    let decisionErrors = 0;
+    CULTIVATION_HOOKS.onTurnEnd = (ctx) => {
+      if (ctx.player === 'B' && failuresLeft > 0) {
+        failuresLeft -= 1;
+        throw new Error('测试：友军回合末失败');
+      }
+      onEnd?.(ctx);
+    };
+    aiEngines.v1 = async () => ({
+      ...engine,
+      aiNextAction(state, ...args) {
+        if (state.current === 'B' && mode === '决策抛错') {
+          decisionErrors += 1;
+          throw new Error('测试：友军无法计算下一步');
+        }
+        return engine.aiNextAction(state, ...args);
+      },
+    });
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const stop = mountBattle(host, init, { onDone: () => {} });
+    try {
+      const retry = host.querySelector<HTMLButtonElement>('[data-act="retry-ai"]')!;
+      const playerTurn = () => host.querySelector('[data-ref="who"]')?.textContent === '轮到你' &&
+        host.querySelector<HTMLButtonElement>('[data-act="end-turn"]')?.disabled === false;
+      const waitUntil = async (done: () => boolean): Promise<void> => {
+        for (let i = 0; i < 150 && !done(); i += 1) await wait(20);
+      };
+      click(host.querySelector('[data-act="speed"]'));
+      click(host.querySelector('[data-act="end-turn"]'));
+      await waitUntil(() => playerTurn() || !retry.hidden);
+      if (mode === '围堵') check(observed.blocked, '攻方单位没有可移动格');
+      if (mode === '决策抛错') check(decisionErrors === 1, '实际触发友军决策异常');
+      if (mode === '换席连续失败') {
+        check(!retry.hidden && retry.title.includes('友军回合末失败'), '两次失败后保留局面并显示重试入口');
+        click(retry);
+        await waitUntil(playerTurn);
+      }
+      check(playerTurn() && retry.hidden && failuresLeft === 0, `${mode}后正常交回玩家行动权`);
+    } finally {
+      stop();
+      host.remove();
+      aiEngines.v1 = loadAi;
+      CULTIVATION_HOOKS.onTurnEnd = onEnd;
+    }
+  }
+  CULTIVATION_HOOKS.onMatchStart = onStart;
 }
 
 console.log('\n[7] 成长型英雄：角标、属性卡、第 2 层长满');

@@ -23,7 +23,7 @@
  */
 import { earthW, earthH } from '../core/query.ts';
 import { aiEngines } from '../core/ai-loader.ts';
-import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../core/ai-meta.ts';
+import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey, aiProgressFingerprint, aiStallGuard } from '../core/ai-meta.ts';
 import type { AiBudget } from '../core/ai-meta.ts';
 import { EARTH } from '../core/board.ts';
 import { activeExpansions } from '../core/expansions.ts';
@@ -42,10 +42,16 @@ import {
   utype,
 } from '../core/rules.ts';
 import { playerView } from '../core/fog.ts';
-import { cellAtPoint, coordsFromEvent, fitBoardBox, paintCombatCues, renderActiveBoard } from '../ui/board.ts';
+import { cellAtPoint, coordsFromEvent, fitBoardBox, paintCombatCues, refreshAngledBoardMotion, renderActiveBoard } from '../ui/board.ts';
 import { computePerspectiveMetrics } from '../ui/angled-camera.ts';
 import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotation.ts';
-import { loadTerrainRelief } from '../ui/terrain-relief.ts';
+import { loadTerrainRelief, saveTerrainRelief } from '../ui/terrain-relief.ts';
+import { openSettingsDialog } from '../ui/settings.ts';
+import { chimeLabel, loadChimeVolume, playChime } from '../ui/sound.ts';
+import { currentUiMotionPreference, UI_MOTION_EVENT } from '../ui/theme.ts';
+import { manualBooks, openManualChooser } from '../ui/books.ts';
+import { openFeedbackPanel } from '../ui/feedback.ts';
+import { uiIcon } from '../ui/icons.ts';
 import type { BoardUi } from '../ui/board.ts';
 import {
   actionFeedback,
@@ -108,6 +114,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   let targets: string[] = [];
   let sieges: string[] = [];
   let busy = false;
+  let aiError: string | null = null;
   let finished = false;
   let disposed = false;
   let paused = false;
@@ -195,7 +202,9 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     throw new Error('战斗界面结构缺失');
   }
   const angleEvents = new AbortController();
-  const terrainRelief = loadTerrainRelief(window);
+  let terrainRelief = loadTerrainRelief(window);
+  let chimeVolume = loadChimeVolume();
+  let settingsDialog: ReturnType<typeof openSettingsDialog> | undefined;
   const boardRotation = createBoardRotation({
     boardEl, boardWrapEl, boardScrollEl, angleHudEl,
     getBoardZoom: () => boardZoom,
@@ -218,6 +227,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     render,
   });
   boardRotation.bindAngleOrbit(angleEvents.signal);
+  window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl), { signal: angleEvents.signal });
 
   /* ------------------------------------------------------------------ 顶栏 */
 
@@ -234,7 +244,9 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     <div class="topbar-spacer"></div>
     <div class="topbar-actions">
       <button class="btn btn-sm" data-act="pause" data-ref="pause">暂停 AI</button>
+      <button class="btn btn-sm" data-act="retry-ai" data-ref="retry-ai" hidden>重试 AI</button>
       <button class="btn btn-sm" data-act="speed" data-ref="speed">速度 正常</button>
+      <button type="button" class="btn btn-sm btn-ghost-hud" data-act="settings" aria-label="设置" title="主题、视角、声音与规则书">${uiIcon('settings')}<span data-label>设置</span></button>
     </div>`;
   statusEl.innerHTML = battleStatusShell();
 
@@ -289,7 +301,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     if (dot) dot.className = `side-dot ${state.current === 'A' ? 'a' : 'b'}`;
     const who = ref('who');
     if (who) {
-      who.textContent = state.current === 'A' ? '轮到你' : `${state.players[state.current]?.name ?? '对方'}行动`;
+      who.textContent = aiError ? 'AI 回合中断'
+        : state.current === 'A' ? '轮到你' : `${state.players[state.current]?.name ?? '对方'}行动`;
     }
     const goal = ref('goal');
     if (goal) {
@@ -299,8 +312,13 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     }
     const pause = ref('pause');
     if (pause) {
-      pause.hidden = finished || busy === false && state.current === 'A';
+      pause.hidden = finished || aiError !== null || busy === false && state.current === 'A';
       pause.textContent = paused ? '继续 AI' : '暂停 AI';
+    }
+    const retry = ref('retry-ai');
+    if (retry) {
+      retry.hidden = !aiError || busy || finished;
+      retry.title = aiError ?? '';
     }
     const speed = ref('speed');
     if (speed) speed.textContent = `速度 ${AI_SPEEDS[speedIdx]?.label ?? '正常'}`;
@@ -318,6 +336,38 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     }
     if (init.kind === 'elite') return `摧毁据点 · 回合上限 ${init.roundLimit}`;
     return `击溃敌军 · 回合上限 ${init.roundLimit}`;
+  }
+
+  function openBattleSettings(): void {
+    settingsDialog?.close();
+    settingsDialog = openSettingsDialog(host, {
+      theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
+      angledBoard: boardRotation.prefersAngled,
+      canAngle: boardRotation.canUseAngledBoard(),
+      terrainRelief,
+      motionPreference: currentUiMotionPreference(),
+      chime: chimeVolume,
+      chimeText: chimeLabel(chimeVolume),
+      rogueBattle: true,
+    }, {
+      setAngle: boardRotation.setAngledBoardPreference,
+      setRelief: (relief) => {
+        if (terrainRelief === relief) return;
+        terrainRelief = relief;
+        saveTerrainRelief(window, relief);
+        render();
+      },
+      setVolume: (volume) => { chimeVolume = volume; },
+      onAction: (action) => {
+        if (action === 'manual') {
+          const books = manualBooks(state.config.expansionIds);
+          if (books.length === 1) window.open(`./${books[0]!.file}`, '_blank', 'noopener');
+          else openManualChooser(books, host);
+        } else if (action === 'feedback') {
+          openFeedbackPanel({ current: () => state, timeline: () => null }, host);
+        }
+      },
+    });
   }
 
   /* ------------------------------------------------------------------ 棋盘尺寸 */
@@ -862,76 +912,112 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   }
 
   async function runAi(): Promise<void> {
-    if (busy || finished) return;
+    if (busy || finished || disposed) return;
     busy = true;
+    aiError = null;
     undoStack.length = 0;
-    render();
-    const engine = await aiEngines.v1().catch(() => null);
-    if (!engine || disposed) {
+    try {
+      updateTopbarChrome();
+      const engine = await aiEngines.v1();
+      const budget: AiBudget = {
+        ...DEFAULT_BUDGET,
+        maxRecruit: Math.max(0, init.enemyRecruit - enemyRecruited),
+        maxUpgrade: 0,
+      };
+      while (!disposed && !finished && state.current !== 'A' && !outcomeOf(state, init)) {
+        await waitWhilePaused();
+        if (disposed || finished) break;
+        const seat = state.current;
+        const rejected = new Set<string>();
+        const stall = aiStallGuard();
+        try {
+          for (let i = 0; i < AI_MAX_STEPS; i += 1) {
+            await waitWhilePaused();
+            if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
+            const action = engine.aiNextAction(state, budget, rejected);
+            if (!action || action.type === 'END_TURN') break;
+            const key = aiActionKey(action);
+            const result = applyAction(state, action);
+            if (!result.ok) {
+              if (rejected.has(key)) break;
+              rejected.add(key);
+              continue;
+            }
+            rejected.clear();
+            if (action.type === 'RECRUIT') {
+              budget.recruited += 1;
+              enemyRecruited += 1;
+            }
+            if (action.type === 'UPGRADE') budget.upgraded += 1;
+            presentAction(action, result);
+            if (stall.note(key, aiProgressFingerprint(state))) break;
+            await sleep(AI_SPEEDS[speedIdx]?.ms ?? 45);
+          }
+        } catch (error) {
+          // 出不了下一步时仍按规则结束这一席。已结算的动作无需重放。
+          console.warn('[肉鸽 2.0] AI 行动中断', { seat, turn: state.turn, error });
+        }
+        if (!disposed && !finished && state.current === seat && !outcomeOf(state, init)) {
+          finishAiTurn();
+        }
+      }
+    } catch (error) {
+      aiError = error instanceof Error ? error.message : String(error);
+      console.error('[肉鸽 2.0] 无法交回行动权', { seat: state.current, turn: state.turn, error });
+    } finally {
       busy = false;
       if (!disposed) {
-        render();
-        flash('AI 加载失败，请刷新后重试');
+        try {
+          if (state.current === 'A') arrivalWaves();
+          checkEnd();
+          render();
+          if (state.current === 'A' && !finished) playChime(chimeVolume);
+        } catch (error) {
+          updateTopbarChrome();
+          console.error('[肉鸽 2.0] AI 回合后重绘失败', error);
+        }
+        if (aiError) flash(`AI 回合中断：${aiError}。可点击「重试 AI」。`);
+      }
+    }
+  }
+
+  function finishAiTurn(): void {
+    const action = { type: 'END_TURN' } as const;
+    let failure: unknown;
+    // 只重试尚未提交的结束回合，避免重复发放收入或施加回合钩子。
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let result: ActionResult;
+      try {
+        result = applyAction(state, action);
+        if (!result.ok) throw new Error(result.reason);
+        if ((result.state.turn <= state.turn || result.state.current === state.current) && !outcomeOf(result.state, init)) {
+          throw new Error('结束回合后局面未推进');
+        }
+      } catch (error) {
+        failure = error;
+        continue;
+      }
+      try {
+        presentAction(action, result);
+      } catch (error) {
+        console.warn('[肉鸽 2.0] 结束回合已结算，重绘失败', error);
       }
       return;
     }
-    const budget: AiBudget = {
-      ...DEFAULT_BUDGET,
-      maxRecruit: Math.max(0, init.enemyRecruit - enemyRecruited),
-      maxUpgrade: 0,
-    };
-    while (!disposed && !finished && state.current !== 'A' && !outcomeOf(state, init)) {
-      await waitWhilePaused();
-      if (disposed || finished) break;
-      const seat = state.current;
-      const rejected = new Set<string>();
-      for (let i = 0; i < AI_MAX_STEPS; i += 1) {
-        if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
-        await waitWhilePaused();
-        const action = engine.aiNextAction(state, budget, rejected);
-        if (!action) break;
-        const r = applyAction(state, action);
-        if (!r.ok) {
-          rejected.add(aiActionKey(action));
-          continue;
-        }
-        rejected.clear();
-        if (action.type === 'RECRUIT') {
-          budget.recruited += 1;
-          enemyRecruited += 1;
-        }
-        if (action.type === 'UPGRADE') budget.upgraded += 1;
-        presentAction(action, r);
-        await sleep(AI_SPEEDS[speedIdx]?.ms ?? 45);
-      }
-      if (!disposed && !finished && state.current === seat && !outcomeOf(state, init)) {
-        const action = { type: 'END_TURN' } as const;
-        const end = applyAction(state, action);
-        if (!end.ok) break;
-        presentAction(action, end);
-      }
-    }
-    busy = false;
-    arrivalWaves();
-    render();
-    checkEnd();
+    throw failure;
   }
 
   /* ---------------------------------------------------------------- 波次 */
 
   function arrivalWaves(): void {
     if (finished || disposed) return;
-    let came = false;
     while (waveIdx < init.waves.length) {
       const wave = init.waves[waveIdx] as BattleInit['waves'][number];
       if (wave.atRound > roundsNow()) break;
       waveIdx += 1;
       const units = spawnWave(state, wave.types, init.seed ^ (waveIdx * 7919), foeSeat);
-      if (units.length === 0) continue;
-      came = true;
-      flash(`第 ${waveIdx + 1} 波到了：${units.length} 个兵`);
+      if (units.length > 0) flash(`第 ${waveIdx + 1} 波到了：${units.length} 个兵`);
     }
-    if (came) render();
   }
 
   /* ---------------------------------------------------------------- 点击 */
@@ -1187,8 +1273,28 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
     /* ---- 面板动作 ---- */
     const actName = target?.closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (actName === 'settings') {
+      openBattleSettings();
+      return;
+    }
     if (actName === 'end-turn') {
-      if (act({ type: 'END_TURN' })) void runAi();
+      try {
+        act({ type: 'END_TURN' });
+      } catch (error) {
+        console.error('[肉鸽 2.0] 玩家结束回合失败', error);
+        if (state.current === 'A') flash('结束回合失败，请重试。');
+      } finally {
+        // 规则已换席时，即使这一帧画失败，AI 仍需接管。
+        if (state.current !== 'A') void runAi();
+        else checkEnd();
+      }
+      return;
+    }
+    if (actName === 'retry-ai') {
+      if (aiError && state.current !== 'A') {
+        paused = false;
+        void runAi();
+      }
       return;
     }
     if (actName === 'undo') {
@@ -1337,6 +1443,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
   return () => {
     disposed = true;
+    settingsDialog?.close();
     clearActionFeedback();
     angleEvents.abort();
     ro?.disconnect();
