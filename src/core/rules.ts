@@ -1898,7 +1898,20 @@ export { STATUS_REGISTRY, registerStatus };
  */
 /** 此单位是否免疫指定状态（按状态的 debuffTier 与单位的 immuneDebuffTier 比对） */
 export function isImmuneToStatus(s: GameState, target: Unit, key: string): boolean {
-  const tier = STATUS_REGISTRY[key]?.debuffTier;
+  const def = STATUS_REGISTRY[key];
+  /*
+   * 2026-12-04 状态并表 第 9 步：改读 `tier` + 判 `polarity`，不再读 `debuffTier`。
+   *
+   * 为什么要改：`debuffTier` 是并表前的旧字段，迁移时只给 5 条状态填了
+   * （中毒/灼烧/诅咒/减速/咒缚/虚弱/仙帝凝视），而 `tier` 35 条全填了。
+   * 免疫读旧字段，结果「沉默」——明明是一级负面——免疫挡不住。
+   *
+   * 判 `polarity` 是**让语义正确**：只有负面才该被"免疫负面"挡。
+   * 中立（仙帝凝视）没有等级、不算负面；增益更不该被"免疫负面"挡掉，
+   * 否则圣洁免疫的单位连自己的治疗丹都吃不上。
+   */
+  if (def?.polarity !== 'debuff') return false;
+  const tier = def.tier;
   if (tier == null || tier <= 0) return false;
   return immuneDebuffTierOf(utype(s, target.type), target.extraAbilities) >= tier;
 }
