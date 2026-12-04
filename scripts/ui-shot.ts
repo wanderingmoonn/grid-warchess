@@ -5,14 +5,24 @@
  * 先看见的**——jsdom 能验"属性写对了"，但验不了"看得见"。改组件形状和布局之前
  * 先得有一双眼睛，否则就是在盲改。
  *
- * 不装 playwright/puppeteer：Windows 自带 Edge，用 `--remote-debugging-port` 起一个
+ * 不装 playwright/puppeteer：用本机已经装好的 Chromium 系浏览器（Edge / Chrome /
+ * Chromium / Brave，Windows / macOS / Linux 都行），`--remote-debugging-port` 起一个
  * 无头实例，再用 Node 22 自带的全局 WebSocket 说 CDP。零依赖。
+ *
+ * 找不到浏览器时会给出明确的提示（Safari 和 Firefox 不支持 CDP，不能用）；
+ * 装在冷门位置的话用 `UI_SHOT_BROWSER=/你的/路径` 指定。
  *
  * 用法：
  *   node --experimental-strip-types scripts/ui-shot.ts              # 桌面（1440×900）
  *   node --experimental-strip-types scripts/ui-shot.ts modern       # 桌面 + 新版主题
  *   node --experimental-strip-types scripts/ui-shot.ts mobile       # 手机（390×844 @2x）
  *   node --experimental-strip-types scripts/ui-shot.ts modern mobile
+ *   node --experimental-strip-types scripts/ui-shot.ts angled       # 斜俯视棋盘
+ *   node --experimental-strip-types scripts/ui-shot.ts angled fog root=dist   # 看当前源码 + 迷雾
+ *
+ * **`root=dist`**：默认拍 `_publish/`（发布产物，平时是旧的）。要看当前源码的
+ * 效果，先 `npm run build` 再带上它，否则拍出来的是上一次部署的版本。
+ * **`out=目录`**：换输出目录（默认 `.tmp/shots/`），做前后对照时很有用。
  *
  * 产物在 `.tmp/shots/`。不出现在 npm test 里：它依赖本机浏览器和端口，
  * 不适合当 CI 闸门。
@@ -25,7 +35,66 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+/*
+ * 用哪个浏览器。
+ *
+ * 这套截图靠的是 Chrome DevTools Protocol（CDP，一个"让程序远程指挥浏览器"的
+ * 协议）。**只有 Chromium 系浏览器支持它**——Safari、Firefox 都不行。所以候选
+ * 清单里只放 Chromium 系的。
+ *
+ * 原来这里写死成 Windows 的 Edge 路径，于是在 Mac / Linux 上一启动就报"路径不存在"，
+ * 而且报错完全看不出是"没装浏览器"还是"路径写错了"。现在：
+ *   1. 先看环境变量 `UI_SHOT_BROWSER`（要指定冷门安装位置时用）；
+ *   2. 再按平台依次试常见位置；
+ *   3. 一个都没有，就报一句人话提示，而不是抛一个莫名其妙的 spawn 错误。
+ */
+function findBrowser(): string {
+  if (process.env.UI_SHOT_BROWSER) {
+    if (fs.existsSync(process.env.UI_SHOT_BROWSER)) return process.env.UI_SHOT_BROWSER;
+    throw new Error(`UI_SHOT_BROWSER 指向的文件不存在：${process.env.UI_SHOT_BROWSER}`);
+  }
+
+  const candidates: string[] =
+    process.platform === 'win32'
+      ? [
+        'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+        'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+        'C:/Program Files/Google/Chrome/Application/chrome.exe',
+        'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+      ]
+      : process.platform === 'darwin'
+        ? [
+          '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+          '/Applications/Chromium.app/Contents/MacOS/Chromium',
+          '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+          // 用户自己装在 ~/Applications 的情况
+          `${process.env.HOME}/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge`,
+          `${process.env.HOME}/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`,
+        ]
+        : [
+          // Linux
+          '/usr/bin/microsoft-edge',
+          '/usr/bin/google-chrome',
+          '/usr/bin/google-chrome-stable',
+          '/usr/bin/chromium',
+          '/usr/bin/chromium-browser',
+          '/snap/bin/chromium',
+        ];
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+
+  throw new Error(
+    '找不到可以用来截图的浏览器。\n'
+    + '这个脚本需要 Chromium 系的浏览器（Edge / Chrome / Chromium / Brave），Safari 和 Firefox 不行。\n'
+    + `已经试过这些位置：\n  ${candidates.join('\n  ')}\n`
+    + '装一个 Edge 或 Chrome 就行；装在别处的话，用 UI_SHOT_BROWSER=/你的/路径 指定。',
+  );
+}
+
+const BROWSER = findBrowser();
 const PORT = 19000 + process.pid % 10000;
 
 /*
@@ -82,6 +151,13 @@ function startStatic(root: string): Promise<http.Server> {
   return new Promise((resolve) => server.listen(PORT_HTTP, '127.0.0.1', () => resolve(server)));
 }
 
+/*
+ * ⚠️ 默认截的是 `_publish/`——那是**发布产物**，什么时候部署什么时候重建，
+ * 平时它是旧的。2026-12-04 就栽过：`_publish` 里是 11-26 的构建，
+ * 拿它截出来的图根本看不出今天改的东西，还以为是新代码有问题。
+ *
+ * **要看当前源码的效果，先 `npm run build`，再加 `root=dist`。**
+ */
 const staticServer = await startStatic(ROOT_ARG?.slice(5) || '_publish');
 const BASE = `http://127.0.0.1:${PORT_HTTP}/`;
 const OUT = OUT_ARG?.slice(4) || '.tmp/shots';
@@ -132,7 +208,7 @@ class Client {
   }
 }
 
-const proc = spawn(EDGE, [
+const proc = spawn(BROWSER, [
   '--headless=new',
   `--remote-debugging-port=${PORT}`,
   `--user-data-dir=${process.cwd()}/.tmp/ui-shot-${process.pid}`,
@@ -141,13 +217,41 @@ const proc = spawn(EDGE, [
   '--no-default-browser-check',
   '--hide-scrollbars',
   '--disable-gpu',
+  /*
+   * 下面几个是"别自己上网"相关的（2026-12-04 在 macOS 上补的）。
+   *
+   * 现象：不加的时候浏览器能起来、CDP 也能连上，但会看到
+   * `Network service crashed or was terminated, restarting service` 一直刷，
+   * 同时 EdgeUpdater 在后台反复 POST 到 edge.microsoft.com。
+   * 截图只需要一个本地静态页，这些网络功能一个都用不上，关掉最稳。
+   */
+  '--disable-background-networking',
+  '--disable-component-update',
+  '--disable-sync',
+  '--disable-default-apps',
+  '--metrics-recording-only',
+  '--no-pings',
+  /*
+   * `--no-sandbox`：只在非 Windows 上加。
+   *
+   * 2026-12-04 在 macOS 上查到的真凶：浏览器进程能起、CDP 连得上、
+   * 建标签页也成功，但**发给标签页的命令（Page.enable）永远没有回音**。
+   * stderr 里一直是 `sandbox initialization failed: Operation not permitted`
+   * 和 `GPU process exited unexpectedly: exit_code=6`——渲染进程自己的沙箱
+   * 起不来，于是那个标签页根本没有进程在跑。
+   *
+   * 加上 `--no-sandbox` 之后一切正常（实测 `Runtime.evaluate('1+1')` 返回 2）。
+   * 这里截的是本地静态页，不加载任何外来内容，关掉浏览器沙箱没有实际风险。
+   * **Windows 上不加**：那边原样一直跑得好好的，不动它。
+   */
+  ...(process.platform === 'win32' ? [] : ['--no-sandbox', '--disable-dev-shm-usage']),
   `--window-size=${W},${H}`,
   'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
 proc.stderr?.on('data', (b: Buffer) => {
   const t = String(b);
-  if (/DevTools|error/i.test(t)) process.stderr.write('[edge] ' + t.trim().slice(0, 160) + '\n');
+  if (/DevTools|error/i.test(t)) process.stderr.write('[browser] ' + t.trim().slice(0, 160) + '\n');
 });
 
 const browserUrl = await cdp();
@@ -223,21 +327,99 @@ async function click(selector: string) {
 }
 
 
+/**
+ * 点棋盘上的某一格 (x, y)。
+ *
+ * ── 2026-12-04 修掉的三个坑 ────────────────────────────────────────
+ *
+ * 原来这里写的是 `#board canvas[data-projection="flat"]`。这个属性
+ * **全项目都不存在**（搜 `data-projection` 零命中），所以选择器永远返回 null，
+ * 函数永远返回 false——也就是说这个函数**从来没真正工作过**。以前没人发现，
+ * 是因为它默认只在 Windows 上跑，而 Windows 上碰到的是别的错，没走到这一步。
+ *
+ * 第二个坑：就算选择器对了，**启用了画布渲染之后棋盘上已经没有格子 DOM 了**
+ * （实测 `.board [data-x]` 数量为 0，只剩一块 `.angled-board`），所以也不能
+ * 靠"点格子节点"。
+ *
+ * 第三个坑：斜俯视下"按比例算坐标"是不准的——格子是斜的四边形，画面上下
+ * 两行的宽窄都不一样，按矩形比例算出来的点会落到邻近格甚至图外。
+ *
+ * 现在改成：用源码里现成的 `cellAtPoint()` 当**判据**。它内部会自动分辨
+ * "斜画布走 pick()、平铺走 DOM 格"，是游戏自己认可的换算。做法是先按比例
+ * 猜个点，再用 `cellAtPoint` 验证它落的是不是目标格；不中就在该格附近
+ * 的几个位置再试。点中的那个点同时用来发事件——判据和发事件是同一个点，
+ * 不会再出现"以为点中了其实没有"。
+ */
 async function clickFlatCell(x: number, y: number, cols: number, rows: number): Promise<void> {
-  const hit = await evaluate(`(() => {
-    const canvas = document.querySelector('#board canvas[data-projection="flat"]');
-    if (!canvas) return false;
-    const rect = canvas.getBoundingClientRect();
-    const clientX = rect.left + (${x} + 0.5) * rect.width / ${cols};
-    const clientY = rect.top + (${y} + 0.5) * rect.height / ${rows};
-    if (!canvas.parentElement.contains(document.elementFromPoint(clientX, clientY))) return false;
-    canvas.dispatchEvent(new PointerEvent('pointerdown', {
-      bubbles: true, clientX, clientY, pointerType: ${JSON.stringify(MOBILE ? 'touch' : 'mouse')},
+  await clickCellAt(x, y, cols, rows);
+}
+
+async function clickCellAt(x: number, y: number, cols: number, rows: number): Promise<void> {
+  const result = await evaluate(`(() => {
+    const board = document.querySelector('.board');
+    if (!board) return { ok: false, why: '找不到 .board' };
+    const want = { x: ${x}, y: ${y} };
+
+    /*
+     * 首选：问页面自己要坐标（带 debug=point 时 main.ts 会挂上 __boardPoint）。
+     * 斜视图下这是唯一准的办法——那里没有格子 DOM，比例算法会偏一到两格。
+     */
+    const pt = window.__boardPoint;
+    let chosen = null;
+    if (pt) {
+      const p = pt.of(want.x, want.y);
+      if (p) {
+        /* 用 at() 反过来验一遍：算出来的点必须真的落回这一格 */
+        const back = pt.at(p.clientX, p.clientY);
+        if (back && back.x === want.x && back.y === want.y) chosen = p;
+      }
+    }
+
+    /*
+     * 退路：没有调试出口时按比例算（平铺模式够用；斜视图可能会偏，
+     * 所以只当兜底，并且会报出来让人知道）。
+     */
+    let usedFallback = false;
+    if (!chosen) {
+      const canvas = board.querySelector('.angled-board');
+      const tiles = board.querySelector('.tiles');
+      const box = (canvas ?? tiles ?? board).getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) return { ok: false, why: '棋盘尺寸是 0' };
+      const offsets = [[0.5, 0.5], [0.35, 0.5], [0.65, 0.5], [0.5, 0.35], [0.5, 0.65]];
+      for (const [u, v] of offsets) {
+        const c = {
+          clientX: box.left + (want.x + u) * box.width / ${cols},
+          clientY: box.top + (want.y + v) * box.height / ${rows},
+        };
+        if (pt) {
+          const back = pt.at(c.clientX, c.clientY);
+          if (back && back.x === want.x && back.y === want.y) { chosen = c; break; }
+        } else {
+          const el = document.elementFromPoint(c.clientX, c.clientY);
+          if (el && board.contains(el)) { chosen = c; usedFallback = true; break; }
+        }
+      }
+    }
+
+    if (!chosen) return { ok: false, why: '找不到能命中这一格的点', hasPointApi: !!pt };
+
+    const target = board.querySelector('.angled-board') ?? board;
+    target.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, clientX: chosen.clientX, clientY: chosen.clientY,
+      pointerType: ${JSON.stringify(MOBILE ? 'touch' : 'mouse')},
     }));
-    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY }));
-    return true;
+    target.dispatchEvent(new MouseEvent('click', {
+      bubbles: true, clientX: chosen.clientX, clientY: chosen.clientY,
+    }));
+    return { ok: true, usedFallback };
   })()`);
-  if (!hit) throw new Error('画布格无法命中 (' + x + ',' + y + ')');
+  if (!result?.ok) {
+    throw new Error('画布格无法命中 (' + x + ',' + y + ')：' + (result?.why ?? '未知')
+      + '（__boardPoint 存在=' + result?.hasPointApi + '）');
+  }
+  if (result.usedFallback) {
+    console.log(`  ⚠️ 点 (${x},${y}) 用的是比例算法（没有 __boardPoint），斜视图下可能不准`);
+  }
   await sleep(280);
 }
 
@@ -314,7 +496,7 @@ if (ARGS.includes('combat')) {
     { id: 'forecast-foe', type: 'militia', owner: 'B', x: 5, y: 5, hp: scene.unitTypes.militia.maxHp, moved: false, acted: false, kills: 0 },
   ];
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
-  await goto(BASE + '?loadSave=1&view=flat' + theme);
+  await goto(BASE + '?loadSave=1&view=flat&debug=point' + theme);
   const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
   if (titleOpen) await click('[data-title="continue"]');
   await clickFlatCell(4, 5, scene.w, scene.h);
@@ -792,7 +974,7 @@ if (ARGS.includes('manual')) {
   process.exit(0);
 }
 
-await goto(BASE + '?home=1&view=flat' + theme);
+await goto(BASE + '?home=1&view=flat&debug=point' + theme);
 await shot(`01-title-${tag}`);
 
 if (ARGS.includes('phase3')) {

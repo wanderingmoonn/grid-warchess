@@ -415,7 +415,7 @@ check('星图面板的取数：相连与在途（纯函数，不需要 DOM）', 
         { id: 'earth', kind: 'planet', board: 'earth', name: '地球' },
         { id: 'moon', kind: 'moon', board: 'moon', name: '月球' },
       ],
-      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', turns: 1 }],
+      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', distance: 6 }],
       stations: [],
       seq: 0,
     },
@@ -423,7 +423,11 @@ check('星图面板的取数：相连与在途（纯函数，不需要 DOM）', 
   } as never;
 
   const r = starRows(st);
-  assert.deepEqual(r.lanes, [{ a: '地球', b: '月球', turns: 1 }], '航道要写名字，不是 id');
+  /*
+   * 2026-12-03 步 5：航道上的那个数从"火箭几回合"变成"太空距离"。
+   * 字段名还叫 `turns`（界面上叫"距离"），改名字会牵动三处界面，不值当。
+   */
+  assert.deepEqual(r.lanes, [{ a: '地球', b: '月球', turns: 6 }], '航道要写名字，不是 id，数字是距离');
   assert.deepEqual(r.trips, [{ owner: 'B', who: '蓝方', to: '月球', left: 1 }], '在途要带玩家名');
 
   // 没有星图也没有在途：整块不占位（单图局就是这个状态）
@@ -495,7 +499,7 @@ check('星图渲染：每条航线都带一根可点的命中条', () => {
         { id: 'earth', kind: 'planet', board: 'earth', name: '地球' },
         { id: 'moon', kind: 'moon', board: 'moon', name: '月球' },
       ],
-      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', turns: 1 }],
+      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', distance: 6 }],
       stations: [],
       seq: 0,
     },
@@ -6638,7 +6642,13 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
 
   const hero = saved().units.find((u) => u.id === 'h1')!;
   assert.equal(hero.skillCd?.['throw-axe'], 1, '按下去技能要真的进冷却');
-  assert.ok(hero.heroBuff?.rangeMul === 0.6, '投斧的效果也得落到这个兵身上');
+  // 2026-12-04 第 7 步：射程/倍率从 `heroBuff` 搬进了状态 `hero-throw-axe`
+  const heroSt = hero as unknown as {
+    status?: Record<string, number | undefined>;
+    statusData?: Record<string, Record<string, number> | undefined>;
+  };
+  assert.equal(heroSt.status?.['hero-throw-axe'], 1, '投斧的效果也得落到这个兵身上');
+  assert.equal(heroSt.statusData?.['hero-throw-axe']?.rangeMul, 0.6, '倍率记在状态数据里');
 
   // 开完之后按钮该灰掉并说明还要等几回合——不然玩家会以为没点中
   const after = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
@@ -10768,7 +10778,7 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
   const viewport = createBoardViewport({
     appEl: host, boardEl: board, boardLayoutEl: layout, boardWrapEl: boardWrap, boardScrollEl: scroll,
     topbarEl: node(), commanderEl: node(), getState: () => state, getActiveBoardId: () => EARTH,
-    getAngledCamera: () => DEFAULT_ANGLED_CAMERA, setActiveBoardId: () => {},
+    getAngledCamera: () => DEFAULT_ANGLED_CAMERA, setActiveBoardId: () => {}, ensureBoard: () => {},
     resetBoardView: () => {}, syncTopbarScroll: () => {}, spectating: () => false, me: () => 'A',
     render: () => viewport.fitBoard(),
   });

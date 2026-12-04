@@ -78,7 +78,9 @@ export const SPIRIT_ASCENSION: AbilityDef = {
       victim.moved = true;
       victim.acted = true;
       victim.status = {};
-      delete victim.heroBuff;
+      victim.statusData = {};
+      // 2026-12-04：`heroBuff` 已删除；它剩的那个字段也一起作废（转生等于重来）
+      victim.freeShotNextAttack = undefined;
       delete victim.countersLeft;
       victim.extraSkills = soulMaster ? savedExtraSkills : soulBound;
       victim.extraAbilities = otherAbilities;

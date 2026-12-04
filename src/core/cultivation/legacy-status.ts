@@ -14,8 +14,26 @@ export const SILENCE_STATUS = 'spell-silence';
 /** 虚无生道：灵力见底时自己续上 */
 export const VOID_STATUS = 'spell-void';
 
-registerStatus({ id: SILENCE_STATUS, name: '沉默', summary: '嘴被封住：能走能打，念不出法术' });
-registerStatus({ id: VOID_STATUS, name: '虚无生道', summary: '灵力见底时会自己续上' });
+registerStatus({
+  id: SILENCE_STATUS,
+  name: '沉默',
+  summary: '嘴被封住：能走能打，念不出法术',
+  polarity: 'debuff',
+  /* 一级：不如麻痹（整回合不动）重，和中毒/减速同档 */
+  tier: 1,
+  from: 'cultivation',
+  order: 60,
+});
+registerStatus({
+  id: VOID_STATUS,
+  name: '虚无生道',
+  summary: '灵力见底时会自己续上',
+  /* 纯增益：灵力见底自动补满 */
+  polarity: 'buff',
+  tier: 1,
+  from: 'cultivation',
+  order: 710,
+});
 
 /**
  * 灵力见底时"续一口气"：每回合最多一次。

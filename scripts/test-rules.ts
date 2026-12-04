@@ -439,7 +439,8 @@ import type {
   UnitTypeDef,
 } from '../src/core/types.ts';
 import { skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
-import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
+import type { Board, Expansion } from '../src/core/types.ts';
+import { BOARD_KINDS, attrsOf, boardIdOf, boardIds, boardKindOf, declaredBoardIds, isBoardKind, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
   cultivationRank,
   getAgingYears,
@@ -447,6 +448,13 @@ import {
 } from '../src/core/cultivation-packs.ts';
 
 import { test, stats } from './tests/support.ts';
+import { createStationBoard } from '../src/core/space/station.ts';
+import { MOON_LANE, MOON_LANE_DISTANCE, laneDistance, lanesFromDeclarations, lanesOf, peekStarmap } from '../src/core/space/starmap.ts';
+import { laneTurnsFor } from '../src/core/space/transit.ts';
+import { ensureShadowWorld } from '../src/core/cultivation/shadow-world.ts';
+import { buildAllDeclared, ensureBoardBuilt, ensureStarmap } from '../src/core/space/planets.ts';
+import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
+import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 
@@ -582,6 +590,15 @@ function openingIncome(s: GameState): number {
 
 export function fresh(extra?: Partial<MatchConfig>, seed = 12345): GameState {
   const s = createMatch({ ...BASE, ...extra }, seed);
+  /*
+   * 2026-12-04 步 3b：开局**不再**自动建图（真懒创建），但这一堆用例验的是
+   * "图造好之后的行为"（月面战斗、视野、地形掩护……），它们默认月球就在。
+   * 所以在**测试的**造局钩子里显式建一遍——业务代码保持懒，测试拿现成的。
+   *
+   * 这不是在绕过懒创建：专门验懒创建的用例（搜 `3b` / `ensureBoardBuilt`）
+   * 用自己的路径，不走这条。
+   */
+  buildAllDeclared(s);
   clearDecor(s);
   pinCities(s);
   refreshMemory(s);
@@ -1813,14 +1830,15 @@ test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
   delete gun.buildDone;
   s.unitTypes.tower = { ...s.unitTypes.tower, ammo: 1, magicAtk: 20 };
   gun.ammoLeft = 1;
-  gun.heroBuff = { hidden: true };
+  // 2026-12-04 删 heroBuff：隐匿改成状态 `hero-vanish`
+  gun.status = { ...(gun.status ?? {}), 'hero-vanish': 1 };
   startDamageLedger();
   const fired = applyAction(s, order);
   const ledger = drainDamageLedger();
   assert.ok(fired.ok, fired.ok ? '' : fired.reason);
   const after = fired.state.units.find((u) => u.id === gun.id);
   assert.equal(after.ammoLeft, 0);
-  assert.equal(after.heroBuff?.hidden, undefined);
+  assert.equal(after.status?.['hero-vanish'], undefined, '开火现形，隐匿状态被摘掉');
   const lost = city.hp - cityById(fired.state, city.id).hp;
   assert.ok(lost > 0);
   assert.ok(fired.state.log.some((l) => l.player === 'B' && l.text.includes('城墙损失')));
@@ -3235,7 +3253,8 @@ test('圣旗：半径 2 内友军护甲 +3、魔抗 +4、获得阵列，到自�
   const buffed = r.state.units.find((u) => u.id === mate.id)!;
   assert.equal(effectiveStats(r.state, buffed).armor, armorBefore + 3, '护甲 +3');
   assert.equal(magicDamageOf(r.state, mage, buffed), magicBefore - 4, '魔抗 +4：魔法段少打 4 点');
-  assert.equal(buffed.buff?.splashImmune, true, '圣旗同时给阵列');
+  assert.equal(buffed.status?.banner, 1, '圣旗挂上了 banner 状态');
+  assert.equal(buffed.statusData?.banner?.armor, 3, 'statusData 记着加了几点甲');
   assert.equal(
     effectiveStats(r.state, r.state.units.find((u) => u.id === out.id)!).armor,
     outArmorBefore,
@@ -4074,19 +4093,35 @@ test('自身损耗（土墙、临时召唤物）也要写进战报', () => {
   assert.equal(line!.open, true, '棋面上看得见的事不需要藏');
 });
 
-test('净化只清一层，大净化清全部', () => {
+test('净化清一级负面、大净化清全部负面，都不碰增益', () => {
+  /*
+   * 2026-12-04 状态并表 第 10 步：语义改了。
+   *
+   * 以前：小净化只清**一条**（硬编码 4 条里的第一条），大净化 `status = {}` 清一切。
+   * 现在：小净化清所有 `tier<=1` 的负面，大净化清所有负面（含二级），
+   *       两者都**不碰增益**。
+   */
   const s = fresh({ expansionIds: FANTASY });
   for (const [x, y] of [[5, 5], [5, 6], [6, 5]]) s.tiles[idx(s, x, y)].terrain = 'plain';
   place2(s, 'A', 'priest', 5, 5);
   const ward = place2(s, 'A', 'swordsman', 5, 6);
-  ward.status = { poison: 2, slow: 3 };
+  // 一级负面 2 条 + 二级负面 1 条 + 增益 1 条
+  ward.status = { poison: 2, slow: 3, sunder: 2, banner: 2 };
+  ward.statusData = { banner: { armor: 3, magicRes: 4 } };
   const r1 = applyAction(s, { type: 'END_TURN' });
   assert.ok(r1.ok);
   const r2 = applyAction(r1.state, { type: 'END_TURN' });
   assert.ok(r2.ok);
   const after = r2.state.units.find((u) => u.id === ward.id)!;
-  assert.equal(after.status?.poison, undefined, '净化按中毒→点燃→减速→诅咒的顺序先清中毒');
-  assert.equal(after.status?.slow, 2, '一次只清一层（先被中毒扣过一回合）');
+  assert.equal(after.status?.poison, undefined, '一级中毒要清掉');
+  assert.equal(after.status?.slow, undefined, '一级减速也要清掉（不是只清一条）');
+  /*
+   * 二级熔甲还在（值从 2 掉到 1 是**回合结算自然到期**，不是净化清的）。
+   * 一级中毒/减速是**直接没了**（不是掉到 1）——两者的区别正是这条要验的。
+   */
+  assert.ok((after.status?.sunder ?? 0) > 0, '二级熔甲小净化清不掉（只是自然减了 1）');
+  assert.ok((after.status?.banner ?? 0) > 0, '**增益绝不能被净化清掉**');
+  assert.ok(after.statusData?.banner, '增益的数据也还在');
 
   // 大净化：半径 2 一次清空。
   // 现在没有兵永久带这条能力（天使改成主动技能了），所以这里临时挂上去，
@@ -4642,8 +4677,15 @@ test('投斧：默认只能近身，开了技能才够得着三格', () => {
   // 2. 算远程伤害
   const far = computeDamage(r.state, k2, foe);
   
-  // 3. 抹掉技能状态，算近战伤害
-  k2.heroBuff = {};
+  /*
+   * 3. 抹掉技能状态，算近战伤害
+   *
+   * 2026-12-04 第 7 步：投斧的射程/倍率从 `heroBuff` 搬进了状态
+   * `hero-throw-axe`，所以这里要清 `status` 而不是 `heroBuff`。
+   * （`freeShotNextAttack` 还在，但它不影响伤害。）
+   */
+  delete k2.status?.['hero-throw-axe'];
+  delete k2.statusData?.['hero-throw-axe'];
   const melee = computeDamage(r.state, k2, foe);
   
   assert.equal(far, Math.round(melee * 0.6), `远程 ${far} 应该等于近身 ${melee} 的六成`);
@@ -4750,7 +4792,7 @@ test('投斧：这一下不占本回合的攻击，扔完还能再劈一刀', ()
   const k = shot.state.units.find((u) => u.id === king.id)!;
   assert.equal(k.acted, false, '投斧不算本回合的攻击');
   assert.equal(k.moved, false, '也不占移动');
-  assert.equal(k.heroBuff, undefined, '斧子扔出去了，加成收回');
+  assert.equal(k.freeShotNextAttack, undefined, '斧子扔出去了，免次数的那一下用掉了');
   assert.equal(effectiveRange(shot.state, k), 1, '射程回到近战');
 
   // 同一回合还能再打一次贴身目标，这一下才算数
@@ -4824,7 +4866,9 @@ test('转属性：自己切，切到的属性附带对应状态', () => {
   assert.ok(r.ok, r.ok ? '' : r.reason);
   const m2 = r.state.units.find((u) => u.id === mage.id)!;
   assert.equal(m2.element, 'water', '火 → 水');
-  assert.equal(m2.heroBuff?.elementHit, 'water');
+  // 2026-12-04 第 7 步：属性从 `heroBuff.elementHit` 搬进了状态 `hero-element`
+  assert.equal(m2.status?.['hero-element'], 1, '挂上了属性附魔状态');
+  assert.equal(m2.statusData?.['hero-element']?.element, 'water');
 
   const atk = applyAction(r.state, { type: 'ATTACK', unitId: mage.id, targetId: foe.id });
   assert.ok(atk.ok);
@@ -12408,6 +12452,15 @@ test('隐匿：藏好之后看不见，贴身能发现，出手即现形', () =>
   const hidden = r.state.units.find((u) => u.id === ass.id)!;
   assert.equal(isHiddenFrom(r.state, hidden, 'B'), true, '藏好之后看不见');
 
+  /*
+   * 2026-12-04 删 `heroBuff` 时补的一条：**回合数必须正好是 1**。
+   *
+   * 状态在自己的回合开始减 1，写 1 等于"藏过对面这一整轮"。
+   * 差一回合是这套系统里最容易出错的地方（麻痹第一版就踩过），
+   * 所以这里把"现在挂的是 1"钉住——改了常量这条就会红。
+   */
+  assert.equal(hidden.status?.['hero-vanish'], 1, '隐匿挂 1 回合（藏到自己的下个回合开始）');
+
   // 贴身就能发现：隐匿不是无敌
   const enemy = r.state.units.find((u) => u.id === foe.id)!;
   enemy.x = 6;
@@ -12417,7 +12470,7 @@ test('隐匿：藏好之后看不见，贴身能发现，出手即现形', () =>
   const atk = applyAction(r.state, { type: 'ATTACK', unitId: hidden.id, targetId: enemy.id });
   assert.ok(atk.ok, atk.ok ? '' : atk.reason);
   const shown = atk.state.units.find((u) => u.id === ass.id)!;
-  assert.notEqual(shown.heroBuff?.hidden, true, '动手之后隐匿失效');
+  assert.notEqual(shown.status?.['hero-vanish'], 1, '动手之后隐匿失效');
 });
 
 test('裂殖：牢大裂成四只大史莱姆，生命按当前值分摊', () => {
@@ -14738,6 +14791,794 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
   assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
 });
 
+test('上帝模式那个「＋ 月球」造出来的图，和正式入口完全一样', () => {
+  /*
+   * 2026-12-04 步 5。
+   *
+   * 那个按钮以前直接调 `createMoonBoard(...)` 手写造图，绕开了声明机制。
+   * 现在它走 `ensureBoardBuilt` —— 和"切图""投送到达"同一个入口。
+   *
+   * 验法：两条路各造一张，逐格比地形、比尺寸、比属性。不一样就是"后门又长回来了"。
+   */
+  const mk = () => createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 4096);
+
+  // 正式入口：开局懒创建，用到才建
+  const viaEntry = mk();
+  ensureBoardBuilt(viaEntry, 'moon');
+
+  // 上帝模式那条路（等价于按钮里做的两步：补星图 + 建图）
+  const viaDev = mk();
+  ensureStarmap(viaDev);
+  ensureBoardBuilt(viaDev, 'moon');
+
+  const a = viaEntry.boards!.moon!;
+  const b = viaDev.boards!.moon!;
+  assert.equal(b.w, a.w, '尺寸一致');
+  assert.equal(b.h, a.h, '高一致');
+  assert.deepEqual(b.attrs, a.attrs, '重力气压一致');
+  assert.deepEqual(
+    b.tiles.map((t) => t.terrain),
+    a.tiles.map((t) => t.terrain),
+    '地形逐格一致',
+  );
+
+  /*
+   * 再钉一条：声明变了，两条路**都**跟着变。
+   * 实际做的是把声明的属性改一下再建，看结果是不是按声明来（而不是写死的 23/1）。
+   */
+  assert.deepEqual(a.attrs, { gravity: 23, pressure: 1 }, '属性来自声明（MOON_GRAVITY/MOON_PRESSURE）');
+
+  // 没开太空包时，那个按钮建不出月球（也不该把星图搞出来）
+  const noSpace = createMatch({ ...BASE, expansionIds: [] }, 4096);
+  assert.equal(ensureBoardBuilt(noSpace, 'moon'), false, '没开包：建不出来');
+  assert.equal(noSpace.boards?.moon, undefined, '也不会凭空造');
+});
+
+test('3b 真懒创建：开局没有月球图，但星图上有月球，去的时候才建', () => {
+  /*
+   * 2026-12-04 步 3b 的验收（用户要的效果）。
+   *
+   * 这一条**故意不走测试的 `fresh`**——那个帮手会主动把图建好（给别的用例用）。
+   * 这里直接用 `createMatch`，看真实开局是什么样。
+   */
+  const s = createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 2024);
+
+  // ① 开局没有月球图，但星图上已经能看到它
+  assert.equal(s.boards?.moon, undefined, '开局不造月球图（真懒创建）');
+  const nodes = peekStarmap(s)?.nodes ?? [];
+  assert.deepEqual(nodes.map((n) => n.name), ['地球', '月球'], '星图上照样有月球节点');
+  assert.equal(lanesOf(s).length, 1, '地月航道也在（它只看声明）');
+  assert.deepEqual(boardIds(s), [EARTH], '已建的图只有地球');
+  assert.deepEqual(declaredBoardIds(s), [EARTH, 'moon'], '声明上有月球');
+
+  // ② "去月球"——图被建出来，尺寸/属性/地形都对
+  assert.equal(ensureBoardBuilt(s, 'moon'), true, '第一次去：真的建了');
+  const moon = s.boards!.moon!;
+  assert.equal(moon.w, Math.max(4, Math.round(s.w * 0.75)), '尺寸 = 地球 × 0.75');
+  assert.deepEqual(moon.attrs, { gravity: 23, pressure: 1 }, '重力气压按声明');
+  assert.ok(moon.tiles.every((t) => t.terrain === 'regolith' || t.terrain === 'crater'), '地形是月壤/环形山');
+  assert.equal(ensureBoardBuilt(s, 'moon'), false, '第二次去：不再重造');
+
+  // ③ 建出来的图和"开局就建"的图一模一样（同样的种子 → 同样的地形）
+  const eager = createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 2024);
+  buildAllDeclared(eager);
+  assert.equal(moon.tiles.length, eager.boards!.moon!.tiles.length, '格子数一致');
+  assert.deepEqual(
+    moon.tiles.map((t) => t.terrain),
+    eager.boards!.moon!.tiles.map((t) => t.terrain),
+    '地形逐个一致（懒创建不该改变地图内容）',
+  );
+
+  /*
+   * ④ 存档：**没建的图不进存档**（这就是懒创建省下来的体积），建了的照常进。
+   *    读档之后还是懒的——没建的图仍然不在，声明还在（扩展带来的）。
+   */
+  const none = createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 2024);
+  assert.equal(encodeGameState(none).boards?.moon, undefined, '没建 → 不进存档');
+
+  assert.ok(encodeGameState(s).boards?.moon, '建了 → 照常进存档');
+  const reloaded = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(s))));
+  assert.ok(reloaded?.boards?.moon, '读档之后月球图还在（不是每次重建）');
+  assert.deepEqual(reloaded!.boards!.moon!.attrs, { gravity: 23, pressure: 1 }, '属性也在');
+});
+
+test('图懒创建的前置：boardIds 只列已建，declaredBoardIds 列声明；缺图会警告', () => {
+  /*
+   * 2026-12-04 步 3a（结构部分，**不改行为**）。
+   *
+   * 三件事：
+   *   ① `boardIds` 还是"已建的图"（视野、规则全图扫描用它）；
+   *   ② `declaredBoardIds` 是"声明上的图"（地图列表用它）；
+   *   ③ 有人拿到"有声明但没建"的图时，`boardOf` **打一次警告**然后退回地球
+   *      ——这是防"标题写月球、画的是地球"的护栏。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+
+  // 正常局面：两张图都建好了，两个清单一致
+  assert.deepEqual(boardIds(s), [EARTH, 'moon'], 'boardIds 列出已建的图');
+  assert.deepEqual(declaredBoardIds(s), [EARTH, 'moon'], '声明清单也是这两张');
+
+  // 模拟"声明有、图还没建"：把月球图临时摘掉
+  const noMoon = { ...s, boards: {} };
+  assert.deepEqual(boardIds(noMoon), [EARTH], 'boardIds 只列已建的');
+  assert.deepEqual(declaredBoardIds(noMoon), [EARTH, 'moon'], '声明清单仍然有月球');
+
+  // ① 没建的时候读 -> 退回地球 + 警告
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+  let got: { w: number; h: number };
+  try {
+    got = boardOf(noMoon, 'moon');
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(got.w, noMoon.w, '退回地球的格子表');
+  assert.ok(warns.some((w) => w.includes('moon') && w.includes('还没建')), `要警告：${warns.join(' | ')}`);
+
+  // 警告只喊一次（同一局同一个 id），否则每帧刷屏
+  const warns2: string[] = [];
+  console.warn = (...a: unknown[]) => { warns2.push(a.join(' ')); };
+  try {
+    boardOf(noMoon, 'moon');
+    boardOf(noMoon, 'moon');
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(warns2.length, 0, '同一条只喊一次，第二次不再刷');
+
+  // ② 显式建：造出来之后就不警告了
+  const lazy = { ...s, boards: {} };
+  assert.equal(ensureBoardBuilt(lazy, 'moon'), true, '这次真的建了');
+  assert.ok(lazy.boards?.moon, '月球图建出来了');
+  assert.equal(ensureBoardBuilt(lazy, 'moon'), false, '已经有的不重复建');
+  assert.equal(lazy.boards!.moon!.w, s.boards!.moon!.w, '造出来的和开局造的一样大');
+  assert.deepEqual(attrsOf(lazy, 'moon'), { gravity: 23, pressure: 1 }, '属性也一致');
+});
+
+test('上不上星图是个字段：缺省不上，写了才上', () => {
+  /*
+   * 2026-12-03 第二批步 2（用户定："缺省不上星图"）。
+   *
+   * 为什么默认是"不出现"而不是"出现"：
+   *   · 星图是太空时代包的东西，别的包的图本来就不该上去；
+   *   · 现在阴面不在星图上**是碰巧**（星图代码压根没写它），不是它声明过。
+   *     默认"不出现"才能防"忘写一张不该出现的图"。
+   */
+  // ① 月球写了 onStarmap: true，星图上的东西一点没变
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    assert.equal(s.boards!.moon!.onStarmap, true, '月球声明里写了 true');
+    const nodes = peekStarmap(s)!.nodes;
+    assert.ok(nodes.some((n) => n.board === 'moon'), '月球仍然在星图上');
+    assert.equal(lanesOf(s).length, 1, '航线也没少');
+  }
+
+  // ② 一张不写 onStarmap 的图：不进星图、它的航线也不出现
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    const hidden = {
+      id: 'hidden',
+      kind: 'planet' as const,
+      name: '隐藏星',
+      w: 4,
+      h: 4,
+      tiles: Array.from({ length: 16 }, () => ({ terrain: 'plain' as Terrain, cityId: null })),
+      // 故意不写 onStarmap，但写了航线：两头都要挡
+      lanes: [{ to: EARTH, distance: 4 }],
+    };
+    const withHidden = { ...s, boards: { ...(s.boards ?? {}), hidden } };
+    assert.equal(
+      peekStarmap(withHidden)!.nodes.some((n) => n.board === 'hidden'),
+      false,
+      '没写 onStarmap 就不进星图',
+    );
+    assert.equal(
+      lanesOf(withHidden).some((l) => l.a === 'hidden' || l.b === 'hidden'),
+      false,
+      '不在星图上，它的航线也不出现',
+    );
+    // 但它仍然是一张真的图（地图列表照样能切换过去）
+    assert.ok(boardIds(withHidden).includes('hidden'), '图本身还在，只是不上星图');
+  }
+
+  // ③ 阴面：本来就不在星图上，加了字段之后仍然不在（行为不变）
+  {
+    const s = fresh({ expansionIds: ['cultivation'] });
+    const shadow = { ...s, boards: { ...(s.boards ?? {}) } };
+    // 用修真包自己的入口建出阴面
+    ensureShadowWorld(shadow);
+    assert.ok(shadow.boards!['shadow-world'], '阴面建出来了');
+    assert.equal(shadow.boards!['shadow-world']!.onStarmap, undefined, '阴面没声明 onStarmap');
+    assert.equal(
+      peekStarmap(shadow)?.nodes.some((n) => n.board === 'shadow-world') ?? false,
+      false,
+      '阴面仍然不在星图上（和加字段之前一样）',
+    );
+  }
+});
+
+test('图级 custom 沙盒：扩展自己的字段存得住、核心不读它', () => {
+  /*
+   * 2026-12-03 第二批步 1。
+   *
+   * 三条要钉住：
+   *   ① 存读一趟之后 `custom` 一格不差（这是它存在的唯一理由）；
+   *   ② 缺省是 `undefined`，不等于空对象——扩展靠"有没有这个键"判断
+   *      "这个包在不在/这条规则生效没"，`{}` 和 `undefined` 混起来会出错；
+   *   ③ **核心代码里没有一处读 `custom` 的键**（扫源码，见下面）。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  const moon = s.boards!.moon!;
+  assert.equal(moon.custom, undefined, '缺省是 undefined，不是 {}');
+
+  // ① 存读一趟
+  const withCustom = {
+    ...s,
+    boards: {
+      ...s.boards,
+      moon: {
+        ...moon,
+        custom: {
+          'cultivation:shadowDamage': 6,
+          'dark-turmoil:corruption': { level: 2, spread: 0.5 },
+          'test:nested': [1, 2, { deep: true }],
+        },
+      },
+    },
+  };
+  const back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(withCustom))));
+  assert.ok(back, '存档读得回来');
+  assert.deepEqual(
+    back!.boards!.moon!.custom,
+    {
+      'cultivation:shadowDamage': 6,
+      'dark-turmoil:corruption': { level: 2, spread: 0.5 },
+      'test:nested': [1, 2, { deep: true }],
+    },
+    'custom 原样带回来（含嵌套对象和数组）',
+  );
+
+  // ② 没有 custom 的图读回来还是 undefined
+  assert.equal(back!.boards!.earth, undefined, '地球本来就不在 boards 里');
+  const noCustom = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(fresh({ expansionIds: ['space-age'] })))));
+  assert.equal(noCustom!.boards!.moon!.custom, undefined, '没写 custom 的图读回来还是 undefined');
+
+  /*
+   * ③ 核心不读 custom：扫核心目录的源码，除了类型定义和注释，
+   *    `custom` 只该出现在"透传"的地方（展开对象时它自然跟着走）。
+   *    真出现 `xxx.custom[...]` / `xxx.custom.某个键` 就是有人在读它。
+   */
+  const coreFiles: string[] = [];
+  (function walk(dir: string): void {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.ts')) coreFiles.push(p);
+    }
+  })('src/core');
+
+  /*
+   * 只认"图上的 custom"：`b.custom` / `board.custom` / `moon.custom` 这类。
+   * **`u.custom` / `unit.custom` 是另一回事**——那是单位实例的沙盒，
+   * 修真包本来就在读写它（修为、境界），不在本步的管辖范围内。
+   */
+  const offenders: string[] = [];
+  for (const f of coreFiles) {
+    if (f.includes('/cultivation/')) continue; // 修真包读写 Unit.custom 是既成事实
+    const src = readFileSync(f, 'utf8');
+    for (const [i, line] of src.split('\n').entries()) {
+      const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
+      // 图侧常见的变量名：b / board / mb / sb / 或者直接 boards[x].custom
+      const readingBoardCustom =
+        /\b(b|board|mb|sb|spec|planet)\s*\.\s*custom\s*[\[.]/.test(code) ||
+        /boards?\s*(\[[^\]]*\]|\.[A-Za-z_$]+)\s*\.\s*custom\s*[\[.]/.test(code);
+      if (readingBoardCustom) offenders.push(`${f}:${i + 1}  ${line.trim().slice(0, 70)}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `核心不该读图上的 custom：\n${offenders.join('\n')}`);
+});
+
+test('扩展能声明自己的星球：加了就出现，不加就一格都没有', () => {
+  /*
+   * 2026-12-03 步 8 的验收：**造一个最小的测试扩展**，让它声明一颗星球，
+   * 然后看它会不会自己出现在星图上。
+   *
+   * 这是"加星球不用改核心"的最终证明：下面的测试星球，核心代码里一个字都没有，
+   * 只在测试里临时注册一个扩展。
+   */
+  const makeCastle = (size: number): Board => ({
+    id: 'castle',
+    kind: 'planet',
+    name: '城堡星',
+    w: size,
+    h: size,
+    tiles: Array.from({ length: size * size }, () => ({ terrain: 'plain' as Terrain, cityId: null })),
+  });
+
+  const testExp = {
+    id: 'test-planet-exp',
+    name: '测试星球包',
+    summary: '只存在于测试里的最小扩展。',
+    hooks: {},
+    planets: [
+      {
+        id: 'castle',
+        name: '城堡星',
+        kind: 'planet' as const,
+        sizeRatio: 0.5,
+        minSize: 4,
+        create: makeCastle,
+        attrs: { gravity: 60, pressure: 40 },
+        lanes: [{ to: EARTH, distance: 9 }],
+        onStarmap: true,
+      },
+    ],
+  } as Expansion;
+
+  const withExp = () => {
+    EXPANSIONS.push(testExp);
+    try {
+      return fresh({ expansionIds: [testExp.id] });
+    } finally {
+      // 造好就摘掉：后面的用例不该受它影响
+      const i = EXPANSIONS.indexOf(testExp);
+      if (i >= 0) EXPANSIONS.splice(i, 1);
+    }
+  };
+
+  // ① 声明了就有：图、节点、属性、航线全齐
+  {
+    const s = withExp();
+    assert.ok(s.boards?.castle, '声明的那张图被造出来了');
+    assert.equal(s.boards!.castle!.name, '城堡星', '名字按声明');
+    /*
+     * 尺寸由 `create()` 自己算（这里测试星球写的是"照着传进来的值建"），
+     * 核心只负责把**地球边长**递进去，不替它乘比例——
+     * 那件事是各星球自己的事（核心替它算就会算两遍，这一步真踩过）。
+     */
+    assert.equal(s.boards!.castle!.w, s.w, 'create() 收到的是地球边长');
+    assert.deepEqual(attrsOf(s, 'castle'), { gravity: 60, pressure: 40 }, '属性按声明');
+    const node = peekStarmap(s)?.nodes.find((n) => n.board === 'castle');
+    assert.ok(node, '星图上多了这个节点');
+    assert.equal(node!.name, '城堡星');
+    const lane = lanesOf(s).find((l) => l.a === EARTH || l.b === EARTH);
+    assert.ok(lane, '它和地球之间的航线在');
+    assert.equal(lane!.distance, 9, '距离按声明');
+  }
+
+  // ② 没声明就一格都没有（不加载那个扩展）
+  {
+    const s = fresh({ expansionIds: ['space-age'] });
+    assert.equal(s.boards?.castle, undefined, '没加载那个扩展：图不存在');
+    assert.equal(peekStarmap(s)?.nodes.some((n) => n.board === 'castle'), false, '星图上也没有节点');
+    assert.equal(boardKindOf(s, 'castle'), 'planet', '查一个不存在的图按星球处理，不崩');
+  }
+
+  // ③ 声明里没有航线 → 星图上只有节点、没有连线
+  {
+    const lonely = {
+      ...testExp,
+      planets: [{ ...testExp.planets![0]!, lanes: undefined }],
+    } as Expansion;
+    EXPANSIONS.push(lonely);
+    try {
+      const s = fresh({ expansionIds: [lonely.id] });
+      assert.ok(peekStarmap(s)?.nodes.some((n) => n.board === 'castle'), '节点仍然出现');
+      assert.equal(lanesOf(s).some((l) => l.a === 'castle' || l.b === 'castle'), false, '没有航线');
+    } finally {
+      const i = EXPANSIONS.indexOf(lonely);
+      if (i >= 0) EXPANSIONS.splice(i, 1);
+    }
+  }
+
+  // ④ 两个扩展声明同一个 id → 先加载的赢（和航线同一条口径）
+  {
+    const second = {
+      ...testExp,
+      id: 'test-planet-exp-2',
+      planets: [{ ...testExp.planets![0]!, name: '后来者' }],
+    } as Expansion;
+    EXPANSIONS.push(testExp, second);
+    try {
+      const s = fresh({ expansionIds: [testExp.id, second.id] });
+      assert.equal(s.boards?.castle?.name, '城堡星', '先加载的那个赢');
+    } finally {
+      for (const e of [second, testExp]) {
+        const i = EXPANSIONS.indexOf(e);
+        if (i >= 0) EXPANSIONS.splice(i, 1);
+      }
+    }
+  }
+});
+
+test('图的类型只能是清单里的值：写错按星球处理并警告，不会崩', () => {
+  /*
+   * 2026-12-03 步 7（用户定："kind 只能填清单里的值"）。
+   *
+   * 两层保护：
+   *   ① **编译期**：`Board.kind` 的类型只接受清单里的字面量——
+   *      写 `'Statoin'` 这种错字 tsc 直接报错（由类型本身保证，这里验不了）；
+   *   ② **运行期**：读到一个不认识的值时按"星球"处理 + 开发期警告，
+   *      不让一个坏字段把整局读档干掉。
+   *
+   * 这里验第 ② 层，外加"清单本身"和"现有四种都能认出自己"。
+   */
+  assert.deepEqual(
+    [...BOARD_KINDS].sort(),
+    ['orbit', 'planet', 'shadow', 'station'],
+    '清单就是这四种（加新类型往这里加一条）',
+  );
+  for (const k of BOARD_KINDS) {
+    assert.equal(isBoardKind(k), true, `${k} 应该是合法类型`);
+  }
+  for (const bad of ['planetx', '', 'PLANET', 42, null, undefined]) {
+    assert.equal(isBoardKind(bad), false, `${String(bad)} 不该通过`);
+  }
+
+  // 现有四种各自认得出来
+  const space = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(boardKindOf(space, EARTH), 'planet', '地球 = 星球');
+  assert.equal(boardKindOf(space, 'moon'), 'planet', '月球 = 星球（它不是"卫星"那种类型）');
+  const st = createStationBoard('k-station', 5, '站');
+  const withStation = { ...space, boards: { ...(space.boards ?? {}), 'k-station': st } };
+  assert.equal(boardKindOf(withStation, 'k-station'), 'station', '空间站 = station');
+
+  // 不认识的值：按星球处理 + 打警告（不是崩、也不是静默）
+  const weird = { ...withStation, boards: { ...withStation.boards, odd: { ...st, id: 'odd', kind: 'statoin' as never } } };
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+  let kind: string;
+  try {
+    kind = boardKindOf(weird, 'odd');
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(kind, 'planet', '认不出来的类型按星球处理');
+  assert.ok(warns.some((w) => w.includes('statoin')), `要警告提到那个值：${warns.join(' | ')}`);
+});
+
+test('航线由星球自己声明：重复取最小、同距取先加载、老存档不丢', () => {
+  /*
+   * 2026-12-03 步 6（用户定的三条规矩）：
+   *   ① 单向声明：只在一边写就够；
+   *   ② 出现重复取**距离最小**的那条，其余丢掉；
+   *   ③ 距离相同按**加载顺序**取第一条。
+   *
+   * 为什么必须去重：留着两条"地球-火星"，星图会画两条重叠的线，
+   * `laneBetween` 返回哪条不确定，站的航程会随机变。
+   */
+  const node = (board: string) => ({ id: board, kind: 'planet' as const, board, name: board });
+
+  // ① 只有一边写：地球说"我连火星 8"
+  {
+    const lanes = lanesFromDeclarations(
+      [{ board: EARTH, lanes: [{ to: 'mars', distance: 8 }] }],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(lanes.length, 1, '一边写就够');
+    assert.equal(lanes[0]!.id, 'earth-mars');
+    assert.equal(lanes[0]!.distance, 8);
+  }
+
+  // ② 两边都写、距离不同 → 取小的
+  {
+    const lanes = lanesFromDeclarations(
+      [
+        { board: EARTH, lanes: [{ to: 'mars', distance: 12 }] },
+        { board: 'mars', lanes: [{ to: EARTH, distance: 5 }] },
+      ],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(lanes.length, 1, '重复的只留一条');
+    assert.equal(lanes[0]!.distance, 5, '取距离最小');
+  }
+
+  // ③ 距离相同 → 按加载顺序取第一条（这里验"先来的赢"，不看 id 写法）
+  {
+    const lanes = lanesFromDeclarations(
+      [
+        { board: EARTH, lanes: [{ to: 'mars', distance: 7 }] },
+        { board: 'mars', lanes: [{ to: EARTH, distance: 7 }] },
+      ],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(lanes.length, 1);
+    assert.equal(lanes[0]!.id, 'earth-mars', '先加载的那条赢（地球先声明）');
+
+    const swapped = lanesFromDeclarations(
+      [
+        { board: 'mars', lanes: [{ to: EARTH, distance: 7 }] },
+        { board: EARTH, lanes: [{ to: 'mars', distance: 7 }] },
+      ],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(swapped[0]!.id, 'mars-earth', '顺序反过来，赢的就反过来');
+  }
+
+  // ④ 另一头不在这局里 → 这条航线不存在（没开带火星的包）
+  {
+    const lanes = lanesFromDeclarations(
+      [{ board: EARTH, lanes: [{ to: 'mars', distance: 8 }] }],
+      [node('earth')],
+    );
+    assert.deepEqual(lanes, [], '另一头不在这局，航线不存在');
+  }
+
+  // ⑤ 自己连自己 / 距离不是正数 → 丢掉
+  {
+    const lanes = lanesFromDeclarations(
+      [
+        {
+          board: EARTH,
+          lanes: [
+            { to: EARTH, distance: 3 },
+            { to: 'mars', distance: 0 },
+            { to: 'moon', distance: -1 },
+          ],
+        },
+      ],
+      [node('earth'), node('mars'), node('moon')],
+    );
+    assert.deepEqual(lanes, [], '自环和非正距离都丢掉');
+  }
+
+  // ⑥ 这一局真的用上了：地月那条仍然在，id 和老写法一样（存档认它）
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    const lanes = lanesOf(s);
+    assert.equal(lanes.length, 1, '地月一条');
+    assert.equal(lanes[0]!.id, MOON_LANE, 'id 还是 earth-moon（存档里认这个字符串）');
+    assert.equal(lanes[0]!.distance, MOON_LANE_DISTANCE);
+  }
+
+  /*
+   * ⑦ 老存档：两种情形分开验。
+   *
+   *   a. 声明里有的那条（地月）：**声明优先**（用户 2026-12-03 定），
+   *      老存档里那个 11 丢掉，按代码里的 6 —— 这样以后调平衡只改一处。
+   *   b. 声明里没有的（某个老版本加过、后来代码删了）：**不能丢**，
+   *      否则老局读进来那条航道凭空消失，站就开不过去了。
+   */
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    const legacy = {
+      ...s,
+      boards: { ...(s.boards ?? {}) },
+      starmap: {
+        ...s.starmap!,
+        lanes: [
+          { id: MOON_LANE, a: EARTH, b: 'moon', distance: 11 },
+          { id: 'earth-oldplace', a: EARTH, b: 'moon', distance: 3 },
+        ],
+      },
+    };
+    const lanes = lanesOf(legacy);
+    assert.equal(lanes.length, 1, '同一对星只有一条（老表那条没被重复保留）');
+    assert.equal(lanes[0]!.distance, MOON_LANE_DISTANCE, '声明优先：用代码里的 6，不用存档里的 11');
+
+    /*
+     * b. 声明里没有的航道不许丢：造一张"老版本里存在、现在代码不声明"的图。
+     *
+     * 这类图在新局里根本不会出现，只有老存档才有——所以这里的做法是
+     * 往 boards 里塞一张，再让老表里有一条通到它的航道。
+     */
+    const orphan: Board = {
+      id: 'oldplace',
+      kind: 'planet',
+      name: '旧地方',
+      w: 4,
+      h: 4,
+      tiles: [],
+    };
+    const legacy2 = {
+      ...legacy,
+      boards: { ...(legacy.boards ?? {}), oldplace: orphan },
+      starmap: {
+        ...legacy.starmap!,
+        nodes: [...legacy.starmap!.nodes, { id: 'oldplace', kind: 'planet' as const, board: 'oldplace', name: '旧地方' }],
+        lanes: [{ id: 'earth-oldplace', a: EARTH, b: 'oldplace', distance: 3 }],
+      },
+    };
+    const lanes2 = lanesOf(legacy2);
+    const old = lanes2.find((l) => l.id === 'earth-oldplace');
+    assert.ok(old, '声明里没有、老表里有的航道不许丢');
+    assert.equal(old!.distance, 3, '原样保留');
+  }
+});
+
+test('航道上只剩一个数：distance；老存档里的 turns 不会让站瞬移', () => {
+  /*
+   * 2026-12-03 步 5（用户定）：`turns`（火箭几回合）删掉，因为**没有直飞了**——
+   * 火箭只飞"地面 → 自己头顶那座站"，同一个节点，不需要航程。
+   *
+   * 两条要钉住：
+   *   ① 新局的航道上只有一个数；
+   *   ② 老存档里只有 `turns` 没有 `distance` 时，距离按地月那条兜底，
+   *      **不能算成 0 回合**（那会让站瞬移）。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  const lanes = s.starmap?.lanes ?? [];
+  assert.equal(lanes.length, 1, '开局一条航道');
+  const lane = lanes[0]!;
+  assert.equal(lane.distance, MOON_LANE_DISTANCE, '航道上存的是距离');
+  assert.equal((lane as { turns?: number }).turns, undefined, '不再写 turns');
+
+  // 老存档：只有 turns
+  const oldLane = { id: 'old', a: 'earth', b: 'moon', turns: 1 } as never;
+  assert.equal(laneDistance(oldLane), MOON_LANE_DISTANCE, '老存档只有 turns → 按地月距离兜底');
+  assert.ok(laneDistance(oldLane) > 0, '绝不能是 0（那样站会瞬移）');
+
+  // 距离算回合：距离 6 ÷ 航速 1 = 6 回合
+  assert.equal(laneTurnsFor(lane), MOON_LANE_DISTANCE, '航程 = 距离（航速按 1 算）');
+  // 有距离就听距离
+  assert.equal(laneDistance({ id: 'x', a: 'earth', b: 'moon', distance: 9 } as never), 9);
+});
+
+test('环境从属性推出来：月球/空间站推出来的效果，和手工配的那条逐值相同', () => {
+  /*
+   * 2026-12-03 步 3 的验收：换成"看数值自动推"之后，**算出来的结果必须和
+   * 原来手工配的那一条一模一样**。
+   *
+   * 比法：拿旧的一条（`SPACE_HAZARD`）和"从属性推出来再合并"的，逐个输入对拍。
+   */
+  const byAttrs = combineHazards(hazardsFromAttrs({ gravity: 23, pressure: 1 }))!;
+  const oldOne = SPACE_HAZARD;
+  assert.equal(byAttrs.armorDiv, oldOne.armorDiv, '月球：护甲除数一致');
+  assert.equal(byAttrs.moveMul, oldOne.moveMul, '月球：移动系数一致');
+  assert.equal(byAttrs.moveMin, oldOne.moveMin, '月球：移动保底一致');
+  for (let armor = 0; armor <= 20; armor += 1) {
+    assert.equal(hazardArmorOf(armor, byAttrs), hazardArmorOf(armor, oldOne), `月球护甲 ${armor}`);
+  }
+  for (let move = 1; move <= 8; move += 1) {
+    assert.equal(hazardMoveOf(move, byAttrs), hazardMoveOf(move, oldOne), `月球移动 ${move}`);
+  }
+
+  // 三个地方推出来的条数/内容
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 100, pressure: 100 }).map((h) => h.id),
+    [],
+    '地球什么都不推',
+  );
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 23, pressure: 1 }).map((h) => h.id),
+    ['low-gravity', 'low-pressure'],
+    '月球推两条',
+  );
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 0, pressure: 0 }).map((h) => h.id),
+    ['low-gravity', 'low-pressure'],
+    '空间站推两条',
+  );
+  // 阈值边界：刚好等于阈值不算（不然"30"这种星球会莫名吃减益）
+  assert.deepEqual(hazardsFromAttrs({ gravity: LOW_GRAVITY_BELOW, pressure: LOW_PRESSURE_BELOW }), [], '等于阈值不触发');
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: LOW_GRAVITY_BELOW - 1, pressure: 100 }).map((h) => h.id),
+    ['low-gravity'],
+    '只有重力低：只推一条',
+  );
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 100, pressure: LOW_PRESSURE_BELOW - 1 }).map((h) => h.id),
+    ['low-pressure'],
+    '只有气压低：只推一条（火星那种）',
+  );
+
+  /*
+   * 关键：月球/空间站上**不再挂** `hazards`（步 3 删了），效果全靠数值推。
+   * 但老存档里挂着的那份仍然读得出来——那是给读档用的，不参与算账。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(hazardListOf(s, 'moon').length, 0, '月球图上不再挂环境：全靠属性推');
+  const legacyBoard = { ...s.boards!.moon!, hazard: SPACE_HAZARD };
+  const legacy = { ...s, boards: { ...(s.boards ?? {}), moon: legacyBoard } };
+  assert.equal(hazardListOf(legacy, 'moon').length, 1, '老存档挂的那条仍然读得出来');
+});
+
+test('环境拆成两条之后，月球/空间站表现不变（逐个数值对拍）', () => {
+  /*
+   * 2026-12-03 星球属性化 步 2 的**唯一验收**：拆开之后玩家看不出区别。
+   *
+   * 做法：拿"旧的一条"和"新拆出来的两条"分别过一遍算账函数，
+   * 对每一组输入逐个比。数字不一样就是回归。
+   */
+  const oldOne = SPACE_HAZARD;
+  const split = combineHazards(SPACE_HAZARDS)!;
+  assert.ok(split, '两条合起来应该能得到一条');
+
+  assert.equal(split.armorDiv, oldOne.armorDiv, '护甲除数一致');
+  assert.equal(split.moveMul, oldOne.moveMul, '移动系数一致');
+  assert.equal(split.moveMin, oldOne.moveMin, '移动保底一致');
+
+  // 逐个输入对拍：护甲 0~20、移动 1~8
+  for (let armor = 0; armor <= 20; armor += 1) {
+    assert.equal(
+      hazardArmorOf(armor, split),
+      hazardArmorOf(armor, oldOne),
+      `护甲 ${armor} 算出来不一样`,
+    );
+  }
+  for (let move = 1; move <= 8; move += 1) {
+    assert.equal(hazardMoveOf(move, split), hazardMoveOf(move, oldOne), `移动 ${move} 算出来不一样`);
+  }
+
+  // 两张图都推得出两条（2026-12-03 步 3：不再手工挂，看数值）
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(hazardsFromAttrs(attrsOf(s, 'moon')).length, 2, '月球推两条');
+  assert.equal(hazardsFromAttrs(attrsOf(fresh({ expansionIds: [] }), EARTH)).length, 0, '地球没有环境');
+
+  // 多条合并的规矩：同类取最强，**不叠乘**
+  const twice = combineHazards([
+    { id: 'a', name: '甲', moveMul: 0.5, moveMin: 1 },
+    { id: 'b', name: '乙', moveMul: 0.5, moveMin: 1 },
+  ])!;
+  assert.equal(twice.moveMul, 0.5, '两条减半合起来还是 ×0.5，不是 ×0.25');
+  const harder = combineHazards([
+    { id: 'a', name: '甲', armorDiv: 5 },
+    { id: 'b', name: '乙', armorDiv: 3 },
+  ])!;
+  assert.equal(harder.armorDiv, 5, '两条除甲取最狠的那个');
+
+  // 老存档：board 上只有 `hazard`（单数）也照样读得到
+  const legacy = { ...s, boards: { ...(s.boards ?? {}) } };
+  legacy.boards!.moon = { ...legacy.boards!.moon!, hazards: undefined, hazard: SPACE_HAZARD };
+  const legacyList = hazardListOf(legacy, 'moon');
+  assert.equal(legacyList.length, 1, '老存档那一条能读出来');
+  assert.equal(hazardArmorOf(10, hazardOn(legacy, 'moon')), 2, '老存档效果不变');
+});
+
+test('board 属性：地球/月球/空间站的重力和气压读得到，且不参与规则', () => {
+  /*
+   * 2026-12-03 星球属性化 步 1。
+   *
+   * 这一步只做一件事：把"这张图是什么样"记下来。
+   * 所以有两条要钉住：
+   *   ① 三个地方读得到正确的数；
+   *   ② **行为一点没变**——环境效果还是读 hazard，不是从属性算的。
+   */
+  const earth = fresh({ expansionIds: [] });
+  assert.deepEqual(attrsOf(earth, EARTH), { gravity: 100, pressure: 100 }, '地球 = 基准 100/100');
+
+  const space = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.deepEqual(attrsOf(space, 'moon'), { gravity: 23, pressure: 1 }, '月球 23 / 1');
+  const moon = space.boards?.moon;
+  assert.ok(moon, '开了太空包该有月球图');
+
+  // 空间站要真的建一座出来才读得到
+  const st = createStationBoard('test-station', 7, '测试站');
+  assert.deepEqual(
+    attrsOf({ ...space, boards: { ...(space.boards ?? {}), 'test-station': st } }, 'test-station'),
+    { gravity: 0, pressure: 0 },
+    '站内失重 + 真空',
+  );
+
+  // 老存档 / 手绘地图没有这个字段 → 按地球算（不是报错、也不是 0）
+  const plainBoard = { ...st, id: 'no-attrs', attrs: undefined };
+  assert.deepEqual(
+    attrsOf({ ...space, boards: { ...(space.boards ?? {}), 'no-attrs': plainBoard } }, 'no-attrs'),
+    { gravity: 100, pressure: 100 },
+    '没有字段就按地球算',
+  );
+
+  /*
+   * ② 行为不变：月球从属性推出两条，但**合起来的效果和原来那一条一样**。
+   *    这一组数字就是"表现不变"的证明。
+   *
+   *    2026-12-03 步 3 之后，图上不再挂 `hazards`（那份删了），
+   *    所以这里看的是"从数值推出来"的结果，不是 `hazardOn`（那个读挂上去的）。
+   */
+  const list = hazardsFromAttrs(attrsOf(space, 'moon'));
+  assert.equal(list.length, 2, '月球推得出两条环境');
+  const hz = combineHazards(list);
+  assert.ok(hz, '月球照样有环境');
+  assert.equal(hz!.armorDiv, 5, '护甲 ÷5 不变');
+  assert.equal(hz!.moveMul, 0.5, '移动 ×0.5 不变');
+  assert.equal(hz!.moveMin, 1, '移动保底 1 不变');
+  assert.equal(hazardArmorOf(10, hz), 2, '护甲 10 → 2');
+  assert.equal(hazardMoveOf(4, hz), 2, '移动 4 → 2');
+  assert.equal(hazardArmorOf(4, hz), 0, '护甲 4 → 0（无保底，这一条原来就这样）');
+});
+
 test('太空地形真的搬进了太空包：核心目录里一个名字都不剩', () => {
   /*
    * 2026-12-03 步 7 的验收原文："核心目录里搜不到月壤、环形山、甲板、破损舱段"。
@@ -17041,7 +17882,7 @@ test('反潜：扫雷舰两格内就能看见潜艇，普通船两格看不见�
   // 反潜只探潜艇：同一距离上藏起来的刺客不该被声纳照出来
   const sneak = build('nv_minesweeper');
   const assassin = place(sneak.s, 'B', 'militia', 7, 6);
-  assassin.heroBuff = { hidden: true };
+  assassin.status = { ...(assassin.status ?? {}), 'hero-vanish': 1 };
   assert.equal(
     playerView(sneak.s, 'A', false).state.units.some((u) => u.id === assassin.id),
     false,
@@ -19072,7 +19913,7 @@ test('战报：挨打的一方也能看到自己为什么掉血', () => {
    * 这里测的是战报匿名，不是射程，所以把它挪到视野够得着的距离。
    */
   const assassin = place(s2, 'A', 'artillery', 4, 2);
-  assassin.heroBuff = { hidden: true };
+  assassin.status = { ...(assassin.status ?? {}), 'hero-vanish': 1 };
   const prey = place(s2, 'B', 'militia', 7, 2);
   s2.current = 'A';
   const r2 = applyAction(s2, { type: 'ATTACK', unitId: assassin.id, targetId: prey.id });

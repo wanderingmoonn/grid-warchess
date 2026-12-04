@@ -15,10 +15,12 @@ import { surfaceTerrain } from '../bridges.ts';
 import type { World } from './world.ts';
 import type { City } from '../types.ts';
 import type { BandTask, Decision, TakeoverStage, UpgradeCandidate, V4Memory } from './types.ts';
+import { econPaybackTurns, pickEraTarget, type EraTarget } from './era-target.ts';
+import { incomeNow } from './project.ts';
 import { unitWorth, upgradedCity } from './world.ts';
 import { cityTiles, effectiveStats, previewAttack, utype } from '../rules.ts';
 import { passable } from '../config.ts';
-import { EARTH } from '../board.ts';
+import { boardOf, EARTH } from '../board.ts';
 import { tileAtOn } from '../query.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
 import type { GameState } from '../types.ts';
@@ -75,6 +77,165 @@ function bandGap(s: GameState, mem: V4Memory | undefined): number {
     }, 0);
 }
 
+/**
+ * **威胁档（带时间回差的锁存）**（阶段 6 §27，2026-11-29 18:10）。
+ *
+ * ── 三档怎么定义 ─────────────────────────────────────────
+ *
+ *   档位    | 判据（`eta` = 最近的敌人几手能摸到我的城）        | 效果
+ *   --------|--------------------------------------------------|-----
+ *   impact  | `eta ≤ 2`                                         | 不许攒，且这一手转守
+ *   near    | `eta ≤ left × 0.5`                                | 不许攒
+ *   far     | 其余                                              | 可以攒
+ *
+ * ── 为什么要锁存（用"连续 2 手"当回差）───────────────────
+ *
+ * `min(foeEta)` 是尖峰信号：一个敌兵走一步掉两格、被打死跳回十几。
+ * 实测 919 的 T15/T17/T19 是 **6 / 4 / 12**，而阈值是 10——一手越过一手不越过，
+ * 攒钱被切成 3 段（附录二十七）。
+ *
+ * `foeEta` 没有可比刻度（"6 和 4 差多少"取决于你还剩几手），所以回差不用数值差、用**时间**：
+ *
+ *   · **升档立刻生效**（危险信号宁可早报）；
+ *   · **降档要连续 2 手**（"敌人走远了"经常只是它走了一步，等一手再确认）。
+ *
+ * 这和 `pickWithHysteresis` 是同一个思想：**同一个信号，噪声跨不过去，真变化跨得过去。**
+ */
+/**
+ * **预测伤害：几手之后，我的城会挨多少刀、撑不撑得住**
+ * （用户 2026-11-29 18:17 定的口径，替代此前的 `min(foeEta)` 与"到达敌兵数"）。
+ *
+ * ── 为什么换 ──────────────────────────────────────────────
+ *
+ * · `min(foeEta)` 是**尖峰信号**：敌人走一步掉两格、被打死跳回十几（919 实测 4/6/12 反复跳），
+ *   加多少回差都会被切碎（附录二十八）。
+ * · "到达的敌兵数"仍是**数量**，回答不了"顶不顶得住"——5 个民兵和 5 个坦克是一个计数。
+ *
+ * 用户原话：**应该估算 xx 回合后我方城市受到的伤害**。
+ *
+ * ── 用什么算 ──────────────────────────────────────────────
+ *
+ * `world.cityStand(city).incoming` —— **每一轮砸在城上的伤害，下标 0 = 第 1 轮**。
+ * 这是全项目唯一一份"守不守得住"的算术（`CityStand`），已经包含：
+ * 谁带枪、走几手到、每次砸多少、打不动的被剔除。这里**只做加法，不重新建模**。
+ *
+ * ### 三档（量纲全是"血"，没有新系数）
+ *
+ *   档位   | 判据                                  | 效果
+ *   -------|---------------------------------------|-----
+ *   impact | 未来半窗口的伤害 ≥ 城血（这几手内会塌）| 不许攒，转守
+ *   near   | 剩下的血 ≤ 城血的一半                  | 不许攒
+ *   far    | 剩下的血 > 城血的一半                  | 可以攒
+ *
+ * **为什么这个量不抖**：血是**单调下降**的。敌人走一步，总伤害基本不变（只是提前一两轮），
+ * 档位不会像 Eta 那样翻倍；敌人真被打死，`incoming` 才掉——那**本身就是真变化**。
+ * 所以**不需要回差锁存**，每手直接算就行。
+ */
+export interface ThreatView {
+  /** 未来半个窗口内砸在城上的总伤害 */
+  dmgSoon: number;
+  /** 城血 − dmgSoon（可以是负数） */
+  dmgLeft: number;
+  /** 城现在有多少血 */
+  cityHp: number;
+  tier: 'far' | 'near' | 'impact';
+}
+
+export function threatViewOf(world: World, left: number): ThreatView {
+  /*
+   * ⚠️ **窗口不能用 `developTurns`**（阶段 7 §5，2026-11-30 00:55）。
+   *
+   * 试过传 `developTurns()`（城守得住 → 48 手），结果 `48 × 0.5 = 24 手`，
+   * 这么长的窗口里**任何一点骚扰都会累加成"城必塌"**——实测 `E-2-01` 从 T5 起就报
+   * `impact（预测挨 73 / 城血 63）`，把 `invest` 全天关掉。
+   *
+   * 威胁要看的是"**接下来这几手会不会被打破**"，那个尺度是**敌人走过来要几手**，
+   * 不是"我还能发展几手"。所以这里用它自己的尺度：**最近的敌人几手能到**。
+   * 来不了（`Infinity`）→ 用一个小窗口（4 手）看现有火力。
+   */
+  const eta = world.cities.length > 0 ? Math.min(...world.cities.map((c) => c.foeEta)) : Infinity;
+  const horizon = Number.isFinite(eta) ? Math.max(2, Math.ceil(eta)) : 4;
+  const half = Math.max(1, Math.min(Math.floor(left * 0.5), horizon));
+  let worst: ThreatView | undefined;
+  const rank = (t: ThreatView['tier']): number => (t === 'far' ? 0 : t === 'near' ? 1 : 2);
+  for (const city of world.myCities) {
+    const st = world.cityStand(city);
+    let dmgSoon = 0;
+    for (let r = 0; r < half && r < st.incoming.length; r++) dmgSoon += st.incoming[r] ?? 0;
+    const hp = Math.max(1, city.hp);
+    const dmgLeft = hp - dmgSoon;
+    const tier: ThreatView['tier'] = dmgSoon >= hp ? 'impact' : dmgLeft <= hp * 0.5 ? 'near' : 'far';
+    const v: ThreatView = { dmgSoon, dmgLeft, cityHp: hp, tier };
+    /* 取**最危险**的那座城（档位高的优先，同档取剩血少的） */
+    if (!worst || rank(tier) > rank(worst.tier) || (rank(tier) === rank(worst.tier) && dmgLeft < worst.dmgLeft)) {
+      worst = v;
+    }
+  }
+  return worst ?? { dmgSoon: 0, dmgLeft: 1, cityHp: 1, tier: 'far' };
+}
+
+/**
+ * **升到某一代要多少金**（累计）。
+ *
+ * 直接读那座城的阶梯（`world.eraLadder`），**不另外维护一张价目表**——
+ * 扩展包改价时这里自动跟着走。
+ * 那一代不存在（还没开那个包 / 已封顶）→ `undefined`。
+ */
+function ladderCostOf(world: World, city: City, era: number): number | undefined {
+  const step = world.eraLadder(city).find((x) => x.era === era);
+  return step ? step.acc : undefined;
+}
+
+/**
+ * **双阈值锁存**：在"每手重算"和"锁死不动"之间取一个带滞后的中间态
+ * （用户 2026-11-29 17:50 定的形状）。
+ *
+ * ── 为什么不能只用一个阈值 ────────────────────────────────
+ *
+ * 单阈值两边都不对：
+ *   · **锁死** → 局面变了也不改，攒一半才发现攒不完；
+ *   · **每手重算** → 在相邻两代之间抖，**抖的代价是钱**：
+ *     实测 919 的 T15 攒到 820、只差 300 就升 4 代，T17 却切去造兵把 645 花光
+ *     （阶段 6 附录二十六 §26.4）。
+ *
+ * ── 锁存器怎么工作 ─────────────────────────────────────
+ *
+ * 打分用**每金能换多少战力**（比值，刻度无关）：
+ *
+ *   score(k) = 这一代的总战力 ÷ 这一代要花的升级费
+ *
+ * 现役目标是记忆里 `eraPlan` 立的那个。三种动作：
+ *
+ *   · 有候选 `score ≥ 现役 score × (1 + UP)`     → **换上去**（升阈值高，防抖）
+ *   · 现役 `score ≤ 最好候选 score × (1 − DOWN)` → **放掉**（降阈值低，防死锁）
+ *   · 中间这一带                                 → **保持不动**，继续按现役攒
+ *
+ * `UP = DOWN = 0.25` 的来历：相邻两代的总战力在临界点上只差约 0.4%（§24.4 实测 23.9 vs 23.5），
+ * 25% 的回差远大于这个噪声，**噪声跨不过去；真变化（差一倍以上）跨得过去**。
+ * 两个数相等不是巧合——回差是"同一个尺子上的宽度"，不对称反而会让某一侧更容易抖。
+ */
+const ERA_HYSTERESIS = 0.25;
+
+function pickWithHysteresis(
+  targets: EraTarget[],
+  mem: V4Memory | undefined,
+): EraTarget | undefined {
+  if (targets.length === 0) return undefined;
+  const score = (t: EraTarget): number => t.worth / Math.max(1, t.cost);
+  const rank = [...targets].sort((a, b) => score(b) - score(a));
+  const top = rank[0];
+  const prev = mem?.eraPlan;
+  const incumbent = prev
+    ? targets.find((t) => t.cityId === prev.cityId && t.era === prev.targetEra)
+    : undefined;
+  /* 没有现役目标（或现役已经被筛掉了：城没了 / 升到了）→ 直接用最好的 */
+  if (!incumbent || !top || top.cityId === incumbent.cityId && top.era === incumbent.era) return top;
+  const up = ERA_HYSTERESIS;
+  if (score(top) >= score(incumbent) * (1 + up)) return top; /* 明显更好：换 */
+  if (score(incumbent) <= score(top) * (1 - up)) return top; /* 现役明显更差：放 */
+  return incumbent; /* 中间带：不动 */
+}
+
 function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory): Decision {
   /*
    * **"看不见敌人"要把能开火的建筑算进去**（2026-11-26，P-2-01 逼出来的）。
@@ -93,6 +254,62 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
     });
   const gold = s.players[world.me]?.gold ?? 0;
   const keep = d.untilTurn;
+
+  /*
+   * ══════════════════════════════════════════════════════════════════════
+   * **守城时，如果有打空的城还差钱重建 → 这一手不采购**
+   * （阶段 8 问题 b，2026-12-01）
+   *
+   * 上面 `decide` 的 1.25 段已经把决定做成 `defend`（守军、走位一律不变），
+   * 这一段的**全部职责**是把钱封住：`save` + `cap = 金 − 重建费`。
+   *
+   * 为什么必须在这里而不是在上游判断"该不该守"：
+   * 守城这件事本身**不花钱**（人在动、不造兵），花钱的只有采购。
+   * 所以"守"和"攒钱"**不冲突**——冲突的只是"守的时候顺手造兵"。
+   * 拆开之后两边都对：城照样守，重建费也攒得住。
+   *
+   * 判据和 1.25 段是同一份（`world.ruins` + `ruinCost` + 付不起），不另算一遍。
+   * ══════════════════════════════════════════════════════════════════════
+   */
+  if (d.kind === 'defend' && world.ruins.length > 0) {
+    /*
+     * **付得起的时候也要留**（2026-12-01，实测踩的第二脚）。
+     *
+     * 第一版写的是"钱够了就不攒（那时应该是 `takeover` 了）"。`R-1-01` 实测不成立：
+     * T5 金 640 ≥ 203，于是这一手不封钱 → `army` 模式又买了一个火枪 →
+     * T7 只剩 460 → 再买 → 占城时刚好够，**但整个过程的钱一直在往兵上砸**。
+     *
+     * 真正该做的是：**只要还有一座打空的城没接，这一手就不采购**。
+     * "钱够了要不要去接"是 `takeover` 的判断，不是这一段的判断——
+     * 这一段只回答"花钱"这一件事。
+     */
+    let need = 0;
+    for (const ruin of world.ruins) {
+      /*
+       * ⚠️ **不看 `ruinThreats`**（2026-12-01 实测踩的）。
+       *
+       * `R-1-01` 里 c2 打空时，城下还剩 2 个戟兵（`u10/u11`）——`ruinThreats` 有值，
+       * 于是这里跳过、不算攒钱；可那两个守军**前线正在打**，不需要老家这边花钱。
+       *
+       * 正确的判断只有一件：**这笔重建费迟早要花**。
+       * "废墟上有没有敌人"是 `takeover` 的 `clear` 段管的（前线去打），不是"要不要攒钱"管的。
+       */
+      const cost = world.ruinCost(ruin);
+      if (need === 0 || cost < need) need = cost;
+    }
+    if (need > 0) {
+      const cap = Math.max(0, gold - need);
+      return {
+        ...d,
+        spend: {
+          mode: 'save',
+          cap,
+          untilTurn: keep,
+          why: `守 ${d.cityId ?? ''} 的同时留 ${need} 金重建打空的城：这一手最多花 ${cap}（现有 ${gold}）`,
+        },
+      };
+    }
+  }
 
   /* ① 攒钱：接管废墟、还在 save 或 enter 段（clear 段要打仗，照花） */
   if (d.kind === 'takeover' && d.stage !== 'clear') {
@@ -161,6 +378,166 @@ function withSpend(s: GameState, world: World, d: BareDecision, mem?: V4Memory):
         why: `编队还缺 ${bandGap(s, mem)} 个人，先补兵（不先铺经济）`,
       },
     };
+  }
+
+  /*
+   * **①.5 为升级攒钱**（阶段 6 §22 / 3a''，2026-11-29 16:20）。
+   *
+   * ── 分工（这里踩过一次，写清楚）──────────────────────────
+   *
+   * 决定层能算的：**有没有值得攒的目标**（`pickEraTarget` 选代）、**攒不攒得回来**（钱 ÷ 收入）。
+   * 决定层**算不了**的：**经济名额是不是铺满了**——那是计划层 `planEconPosts` 的结果
+   * （`econPlan.next` 为空才算满）。第一版我在决定层用 `world.econSpots()` 判，
+   * 那是**整张图的候选格**（412 格），永远不为空 → 条件永远不成立（实测 16:30）。
+   *
+   * 所以这里只输出**意愿**：`mode: 'invest'` + 目标代与还差多少。
+   * 计划层拿到之后**再判**"这一刻经济岗还空着没有"：
+   * 有 → 降级成 `econThenArmy`（先铺经济）；没有 → 真的攒钱。
+   * 这是"价格与可行性属于计划层"那条纪律的同一件事。
+   */
+  if (d.kind !== 'defend') {
+    /*
+     * **用"还能安稳发展几手"，不是"走到敌城几手"**（阶段 7 §5，2026-11-30 00:40）。
+     *
+     * 原来读 `world.developLeft().left`——那是"我的兵走到敌城要几手"，
+     * 在没敌人的发展局里也被算成 9 手，于是"攒钱 / 升级"全被判成来不及（附录四十三）。
+     * 见 `world.developTurns()` 的注释。
+     */
+    const left = world.developTurns();
+    const income = incomeNow(s, world);
+    /*
+     * **威胁闸**（阶段 6 §25，2026-11-29 17:40）：敌人来来得及，就不攒钱。
+     *
+     * 只判 `kind !== 'defend'` 是不够的——`S-009` 里 9 个敌兵在 **5 格外**压过来时，
+     * `kind` 还是 `expand`/`press`，v4 照样去攒钱，一手兵都不造（`recruited = 0`）。
+     *
+     * 判据：**敌人最快几手能摸到我这城**（`world.cities[].foeEta`，现成的）≤ `left × 0.5`
+     * → 这一期不许攒（落回原来的分支，该造就造）。
+     *
+     * 0.5 是"还有一半以上时间要打"的意思，和 `EARLY_LEAD = 3`（"提前几手召回"）
+     * 同一个道理，不是新系数。**它是比值（手数 ÷ 手数），扩展包不影响。**
+     */
+    /* 威胁：**预测城伤**（见 `threatViewOf`） */
+    const threat = threatViewOf(world, left);
+    /*
+     * ══════════════════════════════════════════════════════════════
+     * **`invest` 的双阈值锁存**（阶段 7 §A.5，2026-11-30 08:50）
+     *
+     * ── 病：`spend.mode` 每手重算 → 一有风吹草动就切走 ──────
+     *
+     * 实测（919，附录 A.3）：
+     *
+     *     T7  spend=invest   为升到第 3 代攒钱：还差 186 金
+     *     T10 spend=army     ← 切走，攒的钱花掉
+     *     T11 spend=invest   重新开始攒（从 0）
+     *     T14 spend=econThenArmy ← 又切走
+     *
+     * 钱永远攒到 20~50 就被花光，到不了 360。**这和"目标代抖"是同一个病**
+     * （附录二十七），只是这次抖的是**花钱模式**。
+     *
+     * ── 双阈值：宽的那个管正常，窄的那个管生死 ──────────────
+     *
+     * **继续攒**（不许切走）需要同时满足：
+     *   · 没有城 `defensible !== 'hold'`       ← 守得住（用户的定义：骚扰不算结束）
+     *   · `threat.tier !== 'impact'`           ← 这几手城不会塌
+     *   · 承诺期没到（`turn <= untilTurn`）
+     *   · 目标代还没达到
+     *
+     * **放弃**：上面任一条不成立。
+     *
+     * **`near` 这一档故意不放弃**——这就是回差。
+     * 骚扰级别（near）**不该打断攒钱**，只有 `impact`（会塌）才打断。
+     * 这正是用户 2026-11-30 00:01 那句"**判断来的只是骚扰，就造多少兵对策，
+     * 剩下的钱继续基建**"落到代码上的样子。
+     *
+     * ── 为什么要两个判据（`defensible` 和 `threat`）──────
+     *
+     * 它们回答的问题不一样，**都是现成的、都不引入新系数**：
+     *   · `defensible(...).state`：**现有守军 + 产能能不能顶住**（长期）；
+     *   · `threat.tier == 'impact'`：**未来半窗口会不会被打塌**（近期）。
+     * 只要一个说"撑不住"，就放弃。
+     */
+    const live = mem?.investPlan ?? null;
+    /*
+     * 承诺绑在第一座还活着的城上。**不按"最近的城"挑**——
+     * 城位置是事实，每手重挑会让承诺来回换城（和 `econHome` 那个坑同构）。
+     */
+    const liveCity = live ? world.myCities.find((c) => !c.ruined) : undefined;
+    const cityEra = liveCity ? (liveCity.era ?? 1) : 99;
+    const holdAll = world.myCities.every((c) => !c.ruined && world.defensible(c).state === 'hold');
+    /*
+     * **放弃 ≠ 清空**（2026-11-30 09:00，这一条是实测逼出来的）。
+     *
+     * 第一版：任一条件不成立就 `invested = null`，于是 `investPlanMemo` 把记忆清成了 `null`，
+     * **下一手要从零重新立承诺**（`since` 重置、承诺期重算）。
+     * 实测 `E-2-01`：T2 放弃 → T3 承诺=无 → T6 又立一个 → T7 又没了，一直在原地打转。
+     *
+     * 现在：**只在承诺期到了、或目标达成了才作废**；
+     * 中途被"守不住 / impact"打断时，承诺**留着**（`since` / `untilTurn` 不动），
+     * 威胁一过去就自动接着攒——那正是用户说的"顶住骚扰，剩下的钱继续基建"。
+     *
+     * 作废条件（真该重来的）：
+     *   · `s.turn > live.untilTurn`（承诺期到）
+     *   · `cityEra >= live.targetEra`（已经升到了）
+     *   · 没有活城了
+     *
+     * 暂停条件（这一手不许攒，但承诺还在）：
+     *   · 有城 `state !== 'hold'`
+     *   · `threat.tier === 'impact'`
+     */
+    const expired = !live || !liveCity || s.turn > live.untilTurn || cityEra >= live.targetEra;
+    const canSpend = holdAll && threat.tier !== 'impact';
+    const invested = !expired && canSpend ? live : null;
+
+    if (invested) {
+      /*
+       * **沿用承诺**：不再重算"哪一代最优"，直接按上一次立的目标攒。
+       * 这正是 `eraPlan` 的做法（附录二十七），只是这次锁的是"花钱模式"。
+       */
+      const need = Math.max(0, (ladderCostOf(world, liveCity!, invested.targetEra) ?? 0) - gold);
+      const turnsNeeded = need / Math.max(1, income);
+      return {
+        ...d,
+        spend: {
+          mode: 'invest',
+          targetEra: invested.targetEra,
+          cap: ladderCostOf(world, liveCity!, invested.targetEra) ?? gold,
+          untilTurn: invested.untilTurn,
+          saveTurns: turnsNeeded,
+          payback: econPaybackTurns(world),
+          why: `沿用第 ${invested.since} 手立的承诺：为升到第 ${invested.targetEra} 代攒钱（还差 ${Math.round(need)} 金，约 ${Math.ceil(turnsNeeded)} 手，管到第 ${invested.untilTurn} 手）`,
+        },
+      };
+    }
+
+    if (left > 0 && income > 0 && threat.tier === 'far') {
+      const targets = world.myCities
+        .filter((c) => !c.ruined)
+        .map((c) => pickEraTarget(s, world, c, left, gold, income))
+        .filter((t) => t.era > (world.myCities.find((c) => c.id === t.cityId)?.era ?? 1));
+      const best = pickWithHysteresis(targets, mem);
+      if (best) {
+        const need = Math.max(0, best.cost - gold);
+        const turnsNeeded = need / income;
+        if (need > 0 && turnsNeeded <= left) {
+          return {
+            ...d,
+            spend: {
+              mode: 'invest',
+              /* 这一期锁在哪个目标代上（记忆层靠它判断"是不是同一个承诺"） */
+              targetEra: best.era,
+              /* 攒到多少个金币为止：目标代的累计费用 */
+              cap: best.cost,
+              untilTurn: keep,
+              /* 两个手数交给计划层比大小（见 `SpendPlan.saveTurns/payback`） */
+              saveTurns: turnsNeeded,
+              payback: econPaybackTurns(world),
+              why: `为升到第 ${best.era} 代攒钱：还差 ${Math.round(need)} 金，每手 ${Math.round(income)}，约 ${Math.ceil(turnsNeeded)} 手（窗口 ${left} 手）`,
+            },
+          };
+        }
+      }
+    }
   }
 
   /* ② 在发展、或者根本看不见敌人 → 先补经济 */
@@ -468,10 +845,19 @@ function econCandidates(
     };
   }
 
-  const h = world.developLeft();
-  if (!h) return undefined;
-  const left = Math.floor(h.left);
-  if (left <= 0) return undefined;
+  /*
+   * **升级看的是"还能安稳发展几手"，不是"走到敌城几手"**（阶段 7 §5）。
+   *
+   * 这一处是 `left = 9` 造成"v4 永远不升级"的直接现场（附录四十二、四十三）：
+   * 发展局里没敌人，`developLeft` 却按路程报出 9 手，于是"9 手里升级不划算"。
+   */
+  const left = world.developTurns();
+  const dbgLeft = v4Env('V4_UPGRADE_LOG') === '1';
+  if (dbgLeft) v4Say(`[up] 发展手数 left=${left}（城守得住→上限 ${Math.max(10, boardOf(s, EARTH).w * 2)}）\n`);
+  if (left <= 0) {
+    if (dbgLeft) v4Say(`[up] 跳过原因：窗口太短（left=${left}）\n`);
+    return undefined;
+  }
 
   let best: UpgradeCandidate | undefined;
   for (const city of world.myCities) {
@@ -511,26 +897,72 @@ function econCandidates(
      * 三笔加起来和"这笔钱拿去造兵能换的战力"比，**大的才升**。没有新系数：
      * 金币↔战力的换算用的就是这城现在"一金买多少战力"（`now.worth / now.gold`）。
      */
-    const perPower = now.worth / Math.max(1, now.gold);
+    /*
+     * ── **单位换成"几个兵"**（阶段 6 §20，2026-11-29 15:10）────────────
+     *
+     * 原来：`perPower = 这城最好的兵的身价 ÷ 它的单价`，拿它把金币折成战力。
+     * 新身价的刻度比以前小一两个数量级（1 代兵 0.01~0.17），于是
+     * `220 金 × 0.005 = 1 战力`——**升级费被折成 1 点**，永远比不过"造 6 个兵"。
+     * 实测：919 前 8 手一代都没升（附录十九）。
+     *
+     * 现在**两边都用同一个分母**，单位是"**几个同代兵**"：
+     *
+     *   军事项 = (这几手能造的兵数) × (新一代每格 ÷ 现一代每格 − 1)   ← 单位：兵
+     *   经济项 = 多产的金 ÷ 现单价                                    ← 单位：兵
+     *   存活项 = 多撑的轮数 × 每轮收入 ÷ 现单价                        ← 单位：兵
+     *   费用项 = 升级费 ÷ 现单价                                      ← 单位：兵
+     *
+     * **全部是"兵数"，刻度自动消失。** 加扩展包只要 `now.worth` / `now.gold` 跟着走，
+     * 判据一个字都不用改（这正是用户 15:05 要的"扩展性"）。
+     */
+    const unitWorth = Math.max(1e-9, now.worth);
+    const unitGold = Math.max(1, now.gold);
     /*
      * `left` 不是"考题窗口"，是**这一仗大概还要几手**：从最近的城走到对面城要几步（地形算的）。
      * 实战里也有这个数（双方的城就在图上），所以它可以用；但**不能把它当期限**——
      * 它的用途只有一个：把"每手多出来的收益"摊成总量。用户 2026-11-27 提醒过这点。
      */
-    const nHorizon = Math.min(cap * left, Math.floor(gold / Math.max(1, now.gold)));
-    const gainArmy = nHorizon * (up1.worth - now.worth);
-    const gainEcon = (up1.income - now.income) * left;
+    /*
+     * **这几手能造几个兵 = 产兵格 × 手数**，不该被"手上现有的钱"卡死
+     * （阶段 7 §5，2026-11-30 00:45）。
+     *
+     * 原来写的是 `Math.min(cap * left, Math.floor(gold / unitGold))`，
+     * 第二项 = "手上这些钱能买几个兵"。实测后果（`E-2-01`，金 200 / 兵单价 35）：
+     *
+     *     nHorizon = min(4 × 48, 200 ÷ 35) = min(192, **5**) = 5
+     *
+     * 于是"升级后这几手能造 192 个更强的兵"被压成"只有 5 个"，
+     * 收益 3.51 兵 ≤ 费用 4.39 兵 → **永远不升级**。
+     *
+     * 这正是用户 2026-11-30 00:03 指出的漏项："**钱会滚雪球**"——
+     * 同一局 T1 收入 36、T18 收入 257（7 倍）。这几手不是用手上 200 金过完的，
+     * 是一边赚一边花的。
+     *
+     * 所以第二项改成"**这几手能赚到的钱** ÷ 兵单价"：`(gold + income × left) / unitGold`。
+     * 仍然是个保守估计（假设一分不花全留着），但它至少把"赚的钱"算进去了。
+     */
+    const nHorizon = Math.min(cap * left, Math.floor((gold + now.income * left) / unitGold));
+    /* 每个兵换成新一代之后值原来的几倍（比值，刻度无关） */
+    const ratio = up1.worth / unitWorth;
+    const gainArmy = nHorizon * Math.max(0, ratio - 1);
+    const gainEcon = ((up1.income - now.income) * left) / unitGold;
     /* 立刻那笔：城挨打才有意义 */
     const upCity = upgradedCity(s, city);
     const roundsNow = world.defensible(city).rounds;
     const roundsUp = upCity ? world.defensible(upCity).rounds : roundsNow;
     const extraRounds =
       Number.isFinite(roundsNow) && Number.isFinite(roundsUp) ? Math.max(0, roundsUp - roundsNow) : 0;
-    const gainHold = extraRounds * up1.income;
-    const gain = (gainArmy + (gainEcon + gainHold) * perPower) | 0;
-    /* 换算方向别反：`perPower` 是"一金买多少战力"，所以"这笔钱值多少战力" = 费用 × perPower */
-    const costInPower = Math.round(up1.cost * perPower);
-    if (!(gain > costInPower)) continue;
+    const gainHold = (extraRounds * up1.income) / unitGold;
+    const gain = gainArmy + gainEcon + gainHold;
+    /** 升级费折成"几个兵" */
+    const costInTroops = up1.cost / unitGold;
+    if (!(gain > costInTroops)) {
+      if (dbgLeft)
+        process.stderr.write(
+          `[up] 跳过原因：收益不够（${city.id} 升${up1.era}代 收益 ${gain.toFixed(2)} 兵 ≤ 费用 ${costInTroops.toFixed(2)} 兵）\n`,
+        );
+      continue;
+    }
 
     let curTotal = Math.min(cap * left, Math.floor(gold / now.gold)) * now.worth;
     for (const step of ladder.slice(1)) {
@@ -546,11 +978,78 @@ function econCandidates(
         cost: ladder[1]!.cost,
         label: `第${step.era}代`,
         rounds: { now: 0, after: 0 },
-        why: `升到第${step.era}代：军事 +${Math.round(gainArmy)}（每格 ${Math.round(now.worth)}→${Math.round(up1.worth)}）、经济 +${Math.round(gainEcon)} 金×${left} 手、多撑 ${extraRounds} 轮 → 合计 ${gain} 战力 vs 升级费折 ${costInPower}（金 ${gold}）`,
+        why: `升到第${step.era}代：多造 ${gainArmy.toFixed(1)} 个（上一代兵换新一代 ×${ratio.toFixed(2)}）、经济多 ${gainEcon.toFixed(1)} 个、多撑 ${extraRounds} 轮 → 合计 ${gain.toFixed(1)} 个兵 vs 升级费 ${costInTroops.toFixed(1)} 个兵（金 ${gold}）`,
       };
     }
   }
   return best ? { kind: 'econ', candidates: [best] } : undefined;
+}
+
+/**
+ * **这一手手上的敌人离我多近 → 该按"几手后打"来算战果**
+ * （阶段 8 第 2 件，2026-11-30 22:25）。
+ *
+ * 用户 20:25 第 3 条："先造到打得平"；第 2 条："升级和造兵在同一回合被钱牵制"。
+ * 但"造几个"取决于**还剩几手**：
+ *
+ *   · 敌人下一手就到 → 1 手（只有现在手上的兵 + 这一手造出来的算数）；
+ *   · 敌人 2 手后到     → 2 手；
+ *   · 再远 / 走不到     → 不超过 3 手（再往后钱和局面都变了，算不准也不该算）。
+ *
+ * 直接读 `world.cities[].foeEta`（服务层算好的"敌人最快几手摸到城"），**不新造量**。
+ */
+function battleTurnsOf(world: World): number {
+  const etas = world.cities.map((c) => c.foeEta).filter((t) => Number.isFinite(t));
+  if (etas.length === 0) return 3;
+  return Math.max(1, Math.min(3, Math.min(...etas)));
+}
+
+/** 升到某一代的累计花费（找不到就是 0） */
+function eraStepCost(world: World, era: number): number {
+  const city = world.myCities.find((c) => !c.ruined);
+  if (!city) return 0;
+  return world.eraLadder(city).find((x) => x.era === era)?.acc ?? 0;
+}
+
+/**
+ * **有敌情时，"升到几代 + 买什么兵"交给 `world.battlePlan()`**
+ * （阶段 8 第 2 件，2026-11-30 22:25）。
+ *
+ * 返回 `undefined` = 这条路不接管（没有敌情，或者局面算不出）。返回对象 = 接管。
+ */
+function battleUpgradeOf(
+  s: GameState,
+  world: World,
+  d: Decision,
+): { era: number; left: number; foesLeft: number; rounds: number; buys: string[] } | undefined {
+  const foes = world.foeCombat.map((u) => u.type);
+  if (foes.length === 0) return undefined;
+  const gold = s.players[world.me]?.gold ?? 0;
+  const turns = battleTurnsOf(world);
+  const plan = world.battlePlan({ turns, gold, foes, income: incomeNow(s, world) });
+  const best = plan.best;
+  if (!best) return undefined;
+  /*
+   * **打不过（剩 0 个）→ 不升级，钱全给兵。**
+   *
+   * 理由：打不过是"兵不够"，不是"代不够"。升级要吃掉几百金 + 一手，
+   * 而 `battlePlan` 已经把"升级吃掉的钱"算进战果里了——剩 0 就说明升级不划算。
+   * 用户 15:44 的说法：`S-012` 考察的是"把钱换成正确的兵"，此时**造经济兵都是亏的**。
+   */
+  if (best.left <= 0) {
+    return { era: best.era, left: 0, foesLeft: best.foesLeft, rounds: best.rounds, buys: best.buys };
+  }
+  /*
+   * ⚠️ **只在"真的需要"时接管**：现在的决定不是 `defend` 且没有敌人贴脸时，
+   * 走原来的发展期判断——否则 `E-2-01`（24×24、20 手窗口、远处一个伐木工）
+   * 会被这个函数接管，把发展期当成打仗，产出会掉。
+   *
+   * 判据用 `world.raid()` 的同一批数：敌人逼到城边 / 已经在咬经济兵。
+   */
+  const raid = world.raid();
+  const nearCity = world.cities.some((c) => c.foeEta <= turns + 1);
+  if (d.kind !== 'defend' && !raid && !nearCity) return undefined;
+  return { era: best.era, left: best.left, foesLeft: best.foesLeft, rounds: best.rounds, buys: best.buys };
 }
 
 /** 这一期要不要升代（D4a）：先问"救不救得了"，再问"钱是不是多到花不完" */
@@ -562,14 +1061,88 @@ function upgradeOf(s: GameState, world: World, mem: V4Memory | undefined, d: Dec
     return undefined;
   }
   const gold = s.players[world.me]?.gold ?? 0;
+  /*
+   * ⚠️ **顺序改了**（阶段 8 第 2 件，2026-11-30 23:00）：
+   *
+   * 原来 `rescue`（"城撑不过 2 轮就升一级"）**抢在**所有判断之前。
+   * 实测 `S-012` 因此第一手就 `UPGRADE` 到 4 代：城确实撑不过两轮（3 个装甲车撕 2×2 的城），
+   * 但那笔钱拿去升代，**这一手就没有兵了**——而"多撑一轮"根本救不了这局。
+   *
+   * 用户 16:00 的口径是"**升级和造兵是同一笔钱，应该是个最大值问题**"。
+   * 所以现在：**先让 `battlePlan` 算一遍**（它已经把"升级吃掉的钱"折进战果了），
+   * 只有当它认为"升完代的战况更好"时才升级；它说打不过（`left = 0`）就**不升**。
+   *
+   * `rescue` 保留给"**battlePlan 管不着的局面**"（没有敌兵、但城在挨打时的应急）。
+   */
   const rescue = rescueCandidates(s, world, gold);
-  if (rescue.length > 0) {
-    if (dbg) v4Say(`[up] T=${s.turn} rescue 抢占（${rescue.length} 个候选）\n`);
-    return { kind: 'rescue', candidates: rescue };
-  }
   const econ = econCandidates(s, world, mem, gold);
   if (dbg) v4Say(`[up] T=${s.turn} gold=${gold} econ=${econ ? '有' : '无'} live=${mem?.eraPlan ? `${mem.eraPlan.cityId}->${mem.eraPlan.targetEra}@T${mem.eraPlan.since}` : '-'}\n`);
-  return econ;
+  /*
+   * ══════════════════════════════════════════════════════════════════════
+   * **战斗计划优先：有敌情时，"升到几代"由打完剩几个决定**
+   * （阶段 8 第 2 件，2026-11-30 22:20；用户 16:00 + 20:25 第 1/2/3 条）
+   *
+   * ── 病 ──────────────────────────────────────────────────────
+   *
+   * 上面那两条（`econCandidates` → `雷`、`pickEraTarget`）算"升到第几代"用的是
+   * `总战力 = 兵数 × 每格身价`——**身价不能相加**，而且它不看眼前这群敌人。
+   * 实测 `S-012`：850 金、3 个装甲车压过来，v4 的 T1 是
+   * `UPGRADE(4 代) + rifleman + farmer + farmer`，**850 花光**，之后买不起兵。
+   *
+   * ── 改法 ────────────────────────────────────────────────────
+   *
+   * `world.battlePlan()` 已经把"每一代 × 贪心买兵 × 打完剩几个"算好了，
+   * 这里只做一件事：**如果它的结论比"按旧法子升级"更值得，就用它**。
+   *
+   * 判据是"打完剩几个"，不是"身价多少"：
+   *   · `best.left > 0`（打得赢）：按它说的代去升，清单交给采购；
+   *   · 最好也赢不了（`left == 0`）：**不升级**，钱全给兵（打不过是兵不够，不是代不够）。
+   *
+   * ⚠️ 只在"有敌情"（`world.foeCombat` 非空）时生效。没有敌人时返回空数组，
+   * 这条路自动让开，发展期一个字的判断都不变（用户 20:25 第 4 条）。
+   * ══════════════════════════════════════════════════════════════════════
+   */
+  const battle = battleUpgradeOf(s, world, d);
+  /** 清单要交给采购：挂在 `spend` 上，**同一手就生效**（用户第 2 条：升级和造兵同一回合互相牵制） */
+  const battleBuys = battle?.buys.length ? battle.buys : null;
+  if (battle) {
+    if (dbg)
+      v4Say(
+        `[up] T=${s.turn} 战斗计划接管：升到第 ${battle.era} 代，打完剩 ${battle.left.toFixed(1)} 个（敌剩 ${battle.foesLeft.toFixed(1)}，${battle.rounds} 轮）[${battle.buys.join(',')}]\n`,
+      );
+    const liveCity = world.myCities.find((c) => !c.ruined);
+    return {
+      kind: 'econ',
+      battleBuys,
+      /*
+       * **清单挂在 `upgrade` 外面够不着**，所以这里用 `kind: 'econ'` 的空候选 + 上面的 `spend.battleBuys`。
+       * 需要升级时给一条候选；不需要升级时给空数组（计划层自然跳过）。
+       */
+      candidates:
+        liveCity && battle.era > (liveCity.era ?? 1)
+          ? [
+              {
+                cityId: liveCity.id,
+                targetEra: battle.era,
+                cost: eraStepCost(world, battle.era),
+                label: `第${battle.era}代`,
+                rounds: { now: 0, after: 0 },
+                why: `打完还剩 ${battle.left.toFixed(1)} 个（敌剩 ${battle.foesLeft.toFixed(1)}，${battle.rounds} 轮）——战果说第 ${battle.era} 代最好`,
+              },
+            ]
+          : [],
+    };
+  }
+  /*
+   * 走到这里 = `battlePlan` 管不着（没敌情 / 不贴脸）。**按原来的优先级**：
+   * 先应急救城（`rescue`），再发展期攒钱升代（`econ`）。
+   * 清单置空——这条路是"没有敌情"的世界，采购应该走原来那套排序（用户 20:25 第 4 条）。
+   */
+  if (rescue.length > 0) {
+    if (dbg) v4Say(`[up] T=${s.turn} rescue 接管（${rescue.length} 个候选）\n`);
+    return { kind: 'rescue', candidates: rescue, battleBuys: null };
+  }
+  return econ ? { ...econ, battleBuys: null } : undefined;
 }
 
 /**

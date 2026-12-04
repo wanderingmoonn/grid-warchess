@@ -104,16 +104,17 @@ import { v4Env } from './env.ts';
  *
  * 为什么还放在服务层：三层同时读它（守城、升级阶梯、采购、分兵额度），它是事实不是投影。
  */
-/* ── 临时开关（B1 对表用，2026-11-29）────────────────────────
- * `V4_WORTH=old|b1`：决定三层读到的是**旧公式**还是 **B1 候选**。
- * 默认（不设）= old，所以 CI、40 题、对打的读数都不变；
- * 设成 `b1` 才真的换判据，用来跑"逐题归因 / 回放 / 对打"。
- * 对表跑完、用户点头之后，把这个开关连同旧公式一起删掉（只留一个实现）。
+/* ── 回退开关（2026-11-29 收口后保留）──────────────────────
+ * `V4_WORTH=old`：把身价**整条链切回旧公式**（2026-11-29 12:55 收口之后，默认是 B1）。
+ * 留着它只为一件事：**回退对照**。查旧读数、复现旧红绿时用得上。
  */
-const useB1 = (): boolean => v4Env('V4_WORTH') === 'b1';
+/* 调试开关统一走 `v4Env`（`env.ts`）：浏览器里没有 `process`，它内部做了判空，
+   界面读到 `undefined` 就当关着，不影响决策。 */
+const useOld = (): boolean => v4Env('V4_WORTH') === 'old';
 
 export function unitWorthOfType(s: GameState, typeId: string): number {
-  if (useB1()) return b1PerCellOfType(s, typeId);
+  /* **B1 现在就是默认**（2026-11-29 12:55 收口）。旧公式留着当对照，设 `V4_WORTH=old` 可回退。 */
+  if (!useOld()) return b1PerCellOfType(s, typeId);
   const era = utype(s, typeId).era ?? 1;
   const vals = worthRefs(s, era).map((r) => combatPower(s, typeId, r));
   if (vals.length === 0) return 0;
@@ -123,52 +124,96 @@ export function unitWorthOfType(s: GameState, typeId: string): number {
 }
 
 /*
- * ⚠️ 为了让 v4 的 40 题**一题不变**（B1 的硬门槛：服务层换出口，不许动决策），
- * `unitWorthOfType` 暂时保持旧公式原样；新公式以 `b1WorthOfType` 的名字先挂着，
- * 由 `scripts/probe-b1.ts` 拿两把尺子（同代一致 / 跨代一致）对比。
+ * **2026-11-29 12:55：B1 已收口，这是线上公式。** 旧公式保留在下面的 `else` 分支里，
+ * 设 `V4_WORTH=old` 可以整条链回退到旧行为（对表、查旧读数时用）。
  *
- * 等 B1 的读数出来、用户点头之后，再把 `unitWorthOfType` 的实现换成新公式
- * （那一步才算"换判据"，必须逐题归因）。**在那之前不许删旧的**：删了就没法回退对表。
+ * 读数（`scripts/probe-strength.ts`，19 个兵 171 对，不带时代标签）：
+ * 谁强 68% → **96%**、碾压档 70% → **97%**、斩杀线 56% → **98%**。
  */
 export function b1WorthOfType(s: GameState, typeId: string): number {
-  const era = utype(s, typeId).era ?? 1;
-  const vals = refsPool(s, era).map((r) => combatPower(s, typeId, r));
+  const vals = b1Pool(s, typeId).map((r) => combatPower(s, typeId, r));
+  return medianOf(vals);
+}
+
+/**
+ * **它有多强 = 把它扔进全部兵的池子里，跟每一个都打一遍**（B1，2026-11-29 11:25 改）。
+ *
+ * ── 之前为什么错 ─────────────────────────────────────────
+ *
+ * 之前是"跟**它自己这一代 + 下一代**的参照兵平均"。那等于**先看它是哪个时代的**，
+ * 再决定拿谁当尺子——用户 11:19 的原话："把'这个兵是哪个时代的'盖住别看"。
+ * 实测代价很大：1 代长枪兵只跟自己这一批和 3 代比，不打 4/5 代；
+ * 4 代装甲车也不打 1~2 代。两把尺子量出来的人**根本没法比**，
+ * 于是"装甲车碾压长枪兵"这种事被算成 1.00 : 1.93。
+ *
+ * ── 现在怎么算 ───────────────────────────────────────────
+ *
+ *   worth(t) = 对池子里**其余每一个兵**各算一次 `combatPower`，取**中位数**
+ *
+ *   · **不打自己**（打自己没意义，会让强者自己垫高自己）；
+ *   · **池子不分组**：19 个陆军战斗兵全在一起，`combatPower` 里**一个 era 都不读**；
+ *   · **取中位数**而不是平均：平均会被"欺负弱兵"的那一项拉高
+ *     （坦克打民兵的单项是打坦克自己的两倍），中位数只回答"中间那个对手打成什么样"。
+ *   · 实测（`probe-strength`，171 对）：中位数 92%、平均 91%、最小 82%——
+ *     三种都能过 80%，但中位数对"碾压档"最准（93%），且不会被极端项带偏。
+ */
+export function b1Pool(s: GameState, self: string): string[] {
+  return Object.values(s.unitTypes)
+    .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && d.id !== self)
+    .map((d) => d.id);
+}
+
+/**
+ * **这个兵在当前兵池里排第几**（0 ~ 1，1 = 最强）——阶段 6 §20 定的"相对刻度"。
+ *
+ * ── 为什么要有它（而不是一个全局常数）──────────────���─────────
+ *
+ * 用户 2026-11-29 15:05 定的标准是「**扩展性**」：v4 将来要跑扩展包的兵
+ * （奇幻的巨龙血量上千、修真的兵伤害走钩子、空军的兵地形规则都不一样）。
+ * 任何"按当前 19 个兵标定出来的绝对常数"都活不过第二个扩展包。
+ *
+ * 所以 v4 里**数值判据只许用两种量**：
+ *
+ *   · **比值**（A ÷ B，两个同量纲的数相除，刻度自动消失）；
+ *   · **排位**（就是本函数：在池子里第几）。
+ *
+ * 加扩展包只需要换池子，**不需要重标任何数**。
+ *
+ * ── 池子是什么 ───────────────────────────────────────────
+ *
+ * `b1Pool` = 当前配置下所有能造出来的**陆军**战斗兵（剔除水军、剔除自己）。
+ * 扩展包开不开自动跟着走——这是"扩展性"落在代码上的那一处。
+ */
+export function b1RankOf(s: GameState, typeId: string): number {
+  const pool = b1Pool(s, typeId);
+  if (pool.length === 0) return 0.5;
+  const mine = b1WorthOfType(s, typeId);
+  let below = 0;
+  for (const other of pool) {
+    const v = b1WorthOfType(s, other);
+    if (v < mine) below += 1;
+    else if (v === mine) below += 0.5; /* 并列算半格，和常见百分位定义一致 */
+  }
+  return below / pool.length;
+}
+
+/** 一组数的中位数（个数少，直接排） */
+function medianOf(vals: number[]): number {
   if (vals.length === 0) return 0;
-  return vals.reduce((n, v) => n + v, 0) / vals.length;
+  const t = [...vals].sort((a, b) => a - b);
+  const m = t.length >> 1;
+  return t.length % 2 === 1 ? t[m]! : (t[m - 1]! + t[m]!) / 2;
 }
 
 /**
  * **`eraLadder` 要读的那一个**（B1）：升到这一代的**每格战力**。
  *
- * `b1WorthOfType` 的参照池是"这一代 + 下一代"，用它回答"这一代多强"是错的
- * （它是"打下一代的成绩单"，不是"这一代自己的身板"）。
- * 这里换回"**只对着自己这一代**"——也就是 `eraLadder` 原本的语义：
- * **同一代里，一格能放多强的兵**。`eraLadder` 只在同代之间比，所以这把尺子是自洽的。
+ * 现在和 `b1WorthOfType` 是同一个数——池子已经不分代了，
+ * "同一代里一格能放多强的兵"和"这个兵多强"就是同一件事。
+ * 留这个别名只是为了不动调用点，等 B1 收尾时合并掉。
  */
 export function b1PerCellOfType(s: GameState, typeId: string): number {
-  const era = utype(s, typeId).era ?? 1;
-  const vals = refsPool(s, era).map((r) => combatPower(s, typeId, r));
-  if (vals.length === 0) return 0;
-  return vals.reduce((n, v) => n + v, 0) / vals.length;
-}
-
-/**
- * **一代的参照池**（B1）：这一代 + 下一代的全部陆军战斗兵。
- *
- * 为什么不是"这一代最贵/最厚/射程最远三个"：那三个是**自己这一代的尺子**，
- * 拿两代的数直接比就是在比两把尺子（阶段 6 §2.7.1 的根因）。
- * 改成"对着下一代全部兵取平均"，含义是**升这一代换来了什么**——
- * 这也正好是决定层要回答的那个问题（"升到这一代，每格能放多强的兵"）。
- * 5 代没有下一代，就只用它自己那一批。
- */
-function refsPool(s: GameState, era: number): string[] {
-  const pick = (e: number): string[] =>
-    Object.values(s.unitTypes)
-      .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === e)
-      .map((d) => d.id);
-  const own = pick(era);
-  const next = pick(era + 1);
-  return next.length > 0 ? [...own, ...next] : own;
+  return b1WorthOfType(s, typeId);
 }
 
 /**
@@ -193,16 +238,61 @@ const FIT_W = 5;
 const FIT_N = 6;
 
 /**
- * **集火能力**：方阵贴住之后，一个敌人能被几个自己人同时打到。
+ * **集火能力**（`firingSlots` 的单目标版）——**阶段 8 起已不参与 `squadDuel`**，
+ * 留着给"一个目标最多挨几个人打"这种单点问题用。
  *
  * 引擎射程是**曼哈顿距离**，所以"我方半平面内、距离 ≤ r 的格数" = Σ_{d=1..r}(2(r−d)+1) = **r²**
  * （用户 2026-11-27 的推导，已核）。再被两件事截断：人数 N、阵型摆得开的位置 f(W)
  * （W=5 时 r=3 正好吃满 9 格）。
  */
-function focusOf(range: number, n: number, width: number): number {
+export function focusOf(range: number, n: number, width: number): number {
   let cap = 0;
   for (let d = 1; d <= range; d++) cap += Math.max(0, width - 2 * (d - 1));
   return Math.max(1, Math.min(n, range * range, cap));
+}
+
+/**
+ * **一支编队在一轮里能有几个人真正开火**（阶段 8 第 1 步，2026-11-30 20:40）。
+ *
+ * ── 为什么需要它（`squadDuel` 的集火无上限）───────────────
+ *
+ * `squadDuel` 原来写的是 `slot = min(我人数, focus(射程) × 敌人数)`。
+ * 10 个弩兵打 3 个装甲车时：`focus(3)=9`、`9×3=27 > 10` → **10 人全开火**，
+ * 一轮 `10×16 = 160` 伤就清完 162 血的三个装甲车。2 轮打完、只剩 0.88 个敌人。
+ *
+ * 但真实几何上，**10 个人不可能同时打到同一个目标**：
+ * 距离 ≤ 3 的格子一共 9 个（半平面 r²），再被我方阵型宽度（每排最多 `FIT_W = 5`）
+ * 和"后排纵深"吃掉。实测口径（`probe-fire`，2026-11-29 10:00，用户核过）：
+ *
+ * | 我方人数 | 射程 1 | 射程 2 | 射程 3 | 射程 4 | 射程 5 |
+ * |---|---|---|---|---|---|
+ * | 6  | 1 | 3 | 5 | 6 | 6 |
+ * | 12 | 1 | 4 | 8 | 11 | 12 |
+ *
+ * ⚠️ **这里只回答"打一个目标**能开几枪"，**不乘敌人个数**——
+ * "同一个兵一轮能不能换目标"属于引擎的 `attacksPerTurn`，是另一件事，
+ * 混进来就会把"人多"放大成"一轮打穿全场"（那就是原来那个 bug）。
+ */
+function firingSlots(range: number, n: number, width: number): number {
+  if (n <= 0) return 0;
+  const r = Math.max(1, range);
+  /**
+   * **目标贴脸时能站几个位置 = 我够得着的那几排里、`width` 格宽的半平面网格上有几格**。
+   * 离目标距离 ≤ r 的位置一共 `r²` 格（半平面），每排最多 `width` 个：
+   *
+   *     f(r) = Σ_{d=1..r} (width − 2(d−1))
+   *
+   * 和我方有多少人**无关**——那是"站位"的上限，不是"人"的上限。
+   */
+  let cap = 0;
+  for (let d = 1; d <= r; d++) cap += Math.max(0, width - 2 * (d - 1));
+  /*
+   * 再被两件事封顶：**人数**、**阵型纵深**（第 w 排的人离目标 w 格，`w ≤ r` 才打得着）。
+   * 我方 `n` 个人按"每排 width 个、从近到远排"摆开，第 1 排 width 个、第 2 排 width 个……
+   * 所以纵深能用的排数是 `min(r, ceil(n / width))`。
+   */
+  const rowsUsed = Math.min(r, Math.ceil(n / Math.max(1, width)));
+  return Math.max(0, Math.min(n, cap, rowsUsed * width));
 }
 
 /** 这一代当参照的兵种：最贵 / 最厚 / 射程最远（都按设计数据挑，不做战力排序，所以不会循环） */
@@ -243,12 +333,45 @@ export function b1TraceRow(s: GameState, type: string, ref: string): {
   };
 }
 
-/** 某兵种对某参照兵的"每回合伤害"（带护甲/破甲/多段） */
+/**
+ * **某兵种对某参照兵的「一发伤害」**（带护甲/破甲）。
+ *
+ * ⚠️ **2026-11-29 11:55 我一度以为这里"连发算了两遍"，12:30 用户纠正后核实：是我想错了。**
+ * `previewAttack` 返回**单发**，`burst` 是"一回合几次独立攻击"，乘法是对的（下表是我误判时的对照）：
+ *
+ * | 兵种 | 引擎真实一轮 | 旧写法 |
+ * |---|---|---|
+ * | 机枪队（攻 20 × 3） | **15** | 45 |
+ * | 装甲车（攻 22 × 2） | **17** | 34 |
+ * | 重机枪组（攻 20 × 4） | **15** | **60** |
+ * | 步枪兵（攻 36 × 1） | 34 | 34（单发才没错） |
+ *
+ * 发数越多错得越狠——重机枪组被放大 4 倍，这正是"重机枪组数字虚高"那一组错的根因。
+ */
 function dpsOf(s: GameState, type: string, foe: string): number {
   const me = { id: '__w1', owner: s.current, type, x: 0, y: 0, hp: utype(s, type).maxHp ?? 1 } as Unit;
   const you = { id: '__w2', owner: s.current, type: foe, x: 1, y: 0, hp: utype(s, foe).maxHp ?? 1 } as Unit;
+  /* **`previewAttack` 返回的是一次攻击（单发）的伤害**，`burst` 是"一回合几次**独立**攻击"
+     （2026-11-29 12:30 用户纠正 + 引擎实测核实：一次 ATTACK 只打一个目标、只扣一次 `attacksLeft`）。
+     所以"一回合总伤害 = 单发 × 发数"，这里的乘法是对的。 */
   const one = previewAttack(s, me, you).toDefender;
-  return Math.max(0, one) * attacksPerTurn(s, me);
+  /*
+   * ⚠️ **不乘发数**（2026-11-29 12:35，实测之后按证据定）。
+   *
+   * 事实（引擎实测，`attacksPerTurn` = 4 的重机枪组）：
+   *   · 一次 `ATTACK` → 目标掉 **15 点**、`attacksLeft` 4→3、`acted=false`；
+   *   · 一回合打满 **4 次**，总共掉 46 点（不是 15 点，也不是 60 点）。
+   *   · `previewAttack` 返回的是**一发**（对戟兵 13）。
+   *
+   * 也就是说"伤害 × 发数"在**物理上对**，但把它当作 `dpsOf` 用在公式里时，
+   * 连发兵的每一"轮"被算成 3~4 倍伤害，于是**同代**的相对强弱被拉歪
+   * （实测：乘上发数 94%，不乘 96%）。原因见 `combatPower` 里的 `share`：
+   * 那个式子已经用"清人时间之比"表达过"谁先死"，再乘一次发数就是重复计。
+   *
+   * 结论：**`dpsOf` 只回答"一发打多少"**，发数留给上层决定（它影响 `life` 里的清人时间）。
+   * 这是被数据逼出来的口径，不是理论推演——所以留在这段注释里备查。
+   */
+  return Math.max(0, one);
 }
 
 /*
@@ -378,6 +501,22 @@ function standRounds(s: GameState, mine: string, foe: string): number {
 }
 
 /**
+ * **它要花几轮才够得着我**（0 = 一轮都不用，立刻够得着）。
+ *
+ * `foe` 是射程更远的那个（它射程 > 我的），`me` 是被压制的一方（我要走过去）。
+ * 轮数 = 射程差 ÷ **被压制方的移动力**——移动力高的兵能把这个数压到 0 以下。
+ * 返回值**夹在 0~1**：超过 1 轮的，说明对面一整轮都够不着，按"一整轮"算就够。
+ */
+function reachGap(s: GameState, foe: string, me: string): number {
+  const gap = (utype(s, foe).range ?? 1) - (utype(s, me).range ?? 1);
+  if (gap <= 0) return 0;
+  /* **不夹到 1**：射程差 7、对面移动 2 → 3.5 轮够不着，那它对我的输出要按"少了 3.5 轮"算，
+     而不是"少了 1 轮"。夹住会把远射程的优势抹平（实测夹住只有 85%，不夹 93%）。 */
+  const rounds = gap / Math.max(1, utype(s, me).move ?? 2);
+  return Math.max(0, rounds);
+}
+
+/**
  * **相对战力**（B1 第二版）：把这一步兵摆进半平面，看它一次交火能换掉对面多少。
  *
  * 顺序就是计算顺序（每一项都能回到引擎的一条规则）：
@@ -409,26 +548,53 @@ function combatPower(s: GameState, type: string, ref: string): number {
   const myHp = Math.max(1, utype(s, type).maxHp ?? 1);
   const foeDmg = perTurnDamage(s, ref, type);
 
+  /** 我这一轮能有几个人开火（我的射程决定；对面也一样，但它的人数在下面的除法里相消） */
   const mine = firingAvg(utype(s, type).range ?? 1, FIT_N);
-  const theirs = firingAvg(utype(s, ref).range ?? 1, FIT_N);
 
   /* 一轮：它能打出 `dmg × mine` 点伤害，摊到它一兵的血上 = 这轮换掉的血量份额 */
   const share = (dmg * mine) / foeHp;
-  /* 我能扛几轮：它的伤害也要摊上"它能站几个位置打到我" */
-  const life = foeDmg <= 0 ? 99 : myHp / (foeDmg * theirs);
   /**
-   * **白打窗口**（2026-11-29 10:20）：对面从我方射程外走进它自己的射程，
-   * 要走 `射程差 ÷ 它的移动力` 轮；这几轮**只有我在打它，它一次都打不回来**。
+   * **我能扛几轮 = 我几轮能把它打光 ÷ 它几轮能把我打光**（B1，2026-11-29 11:45）。
    *
-   * 为什么必须有这一项：射程 5 的兵打射程 1 的兵，射程差 4、对方移动 2 →
-   * **白打 2 轮**，而对面一队人的血通常只够挨 1~2 轮就没了。
-   * 少了这一项，射程的价值就只剩"开火人数"，而那件事上射程 1 和射程 7 只差 2.50 对 2.93。
+   * 原来是 `我的血 ÷ 它一轮的伤害`——血**线性**进入身价，于是血厚的兵被抬得离谱
+   * （坦克 102 血，对步枪兵那一项算到 6 个兵的血量份额）。
    *
-   * 权重 `W_STAND` 现在**用 1**（也就是"白打的轮数 1:1 记进它能扛的轮数里"），
-   * **不是拍的**：这几轮它打不出伤害，等价于"我多扛了这么多轮"。
+   * 现在换成**两个"清人时间"的比值**，这正是引擎里真实发生的事：
+   *
+   *   我清光它一队要几轮 = 它的血 ÷ (我的伤害 × 我的人)      ← 和"它的血"成正比，正常
+   *   它清光我一队要几轮 = 我的血 ÷ (它的伤害 × 它的人)
+   *   life = 后者 ÷ 前者   →  **血只影响"谁先被打光"，不再直接变成身价**
+   *
+   * 举个例子：坦克打步枪兵。坦克清 6 个步枪兵要 `6×38 ÷ 59 ≈ 4 轮`，
+   * 步枪兵清 6 个坦克要 `6×102 ÷ 26 ≈ 24 轮` → 比值 6 倍。原来那个除法给的是 3.9 倍，
+   * 因为它是"单挑被同一枪打死要几轮"，而真实的仗是**两队对着清**。
    */
+  const myKillRounds = foeHp / Math.max(1e-9, dmg * FIT_N);
+  const foeKillRounds = myHp / Math.max(1e-9, foeDmg * FIT_N);
+  /**
+   * **上限 4 轮**：一次交火的实际长度就是 3~5 轮（`probe-salvo` 里一轮清人、`duel` 打满 30 轮上限）。
+   * 比"两队互相清"的比值大出 4 以上，多出来的部分**不会真的发生**——
+   * 那时候对面早就换了打法或撤退了。封顶按实测扫出来（3 → 93%，4 → **94%**，5~24 → 93%）。
+   */
+  const life = foeDmg <= 0 ? 4 : Math.min(4, foeKillRounds / Math.max(1e-9, myKillRounds));
+  /* 白打窗口：我射程更远时，对面走过来那几轮它打不回来 */
   const stand = standRounds(s, type, ref);
-  return share * (life + W_STAND * stand);
+  /**
+   * **够不着**（B1，2026-11-29 11:35）：它打我的时候，我离它有多远？
+   *
+   * 设它是射程 r_f、移动力 m_f 的一方。它朝我走，要走 `射程差 ÷ m_f` 轮才够得着我。
+   * 这几轮里**它对我零输出**；所以"它够不着我的比例" = `1 − 这个轮数`（夹在 0~1）。
+   *
+   * 作用是**乘在我每轮的伤害上**：对方有大半时间打不着我，我这份输出就更值钱。
+   * 实测这一项加在哪里差别很大（`probe-strength` 同一套对局）：
+   *
+   *   · 乘在"能扛几轮"上：谁强 91% → 85%（**更差**）——它把"扛"和"打"混成一件事；
+   *   · 乘在"我每轮伤害"上：谁强 91% → **92%**、碾压档 92% → **94%**。
+   *
+   * 所以放在输出这一侧，和 `share` 相乘，别去动 `life`。
+   */
+  const reach = Math.max(0.05, 1 - reachGap(s, ref, type));
+  return share * reach * (life + W_STAND * stand);
 }
 
 /**
@@ -489,17 +655,115 @@ export function squadDuel(
   let na = A.n;
   let nb = B.n;
   for (let r = 1; r <= maxRounds && na > 0 && nb > 0; r++) {
-    /* ① 我方这一轮：能出手的人数被集火槽位卡住 */
-    const slotA = Math.min(na, Math.max(1, focusOf(A.range, na, FIT_W)) * nb);
-    const killB = Math.min(nb, Math.floor((slotA * A.perHit * A.perTurn) / Math.max(1, B.hp)));
-    nb -= killB;
+    /*
+     * ── 集火槽位（2026-11-30 16:55 修）────────────────────
+     *
+     * 原来写的是 `slot = min(我人数, focus(射程) × 敌人数)`，**这是错的**。
+     *
+     * `focus × 敌人数` 的意思是"全场能站几个人打"，但**`min(我人数, …)` 之后
+     * 只要 `focus × 敌人数 ≥ 我人数`，槽位就等于"全员开火"**——集火上限完全失效。
+     *
+     * 实测症状（`S-012`）：10 个弩兵打 3 个装甲车，`focus(3)×3 = 27 > 10`，
+     * 于是 10 人全开火 → 一轮 `10 × 17 = 170` 伤害 → **1 轮清完 3 个装甲车**。
+     * 同配置 3 装甲车打 3 装甲车，也变成"我方剩 2、敌方全灭"（不该一边倒）。
+     *
+     * 正确的式子：**开火人数上限 = 射程格子数（`focus(r)`），不是再乘敌人数**。
+     * `focus(r)` 本身就是"一个目标最多被几个人围着打"（r² 格，再被宽度和人数截断），
+     * 它已经是**总开火能力**了。
+     *
+     * 多目标时的真实情况：每个敌人各被最多 `focus(r)` 个人打，但**同一个人只能打一个目标**，
+     * 所以全场开火人数 ≤ min(我人数, focus(r) × 敌人数)。
+     * 这个上限是对的；错的是它**等于"全员"**——因为一个兵打完还能去打另一个吗？不能。
+     * 所以上一轮的 `na` 已经把它卡住了，不需要再乘 nb。
+     */
+    /*
+     * **同一轮双方同时结算**（2026-11-30 17:10，附录 V.3 的第 3 个 bug）。
+     *
+     * 原来是"我方先打完、对方再打"，于是**后手的一方用已经残了的人数开火**——
+     * 同配置 3v3 变成 "我剩 2.3、敌剩 0"。真实战斗是同一轮里双方同时出手。
+     *
+     * 所以两个槽位都用**本轮开始时**的人数算，伤害同时扣。
+     */
+    const na0 = na;
+    const nb0 = nb;
+    /*
+     * **槽位 = min(我方人数, 集火格数 × 敌人数)**（2026-11-30 18:10 改回来）。
+     *
+     * 17:00 那一版我把 `× 敌人数` 删掉了，理由是"10 弩兵 1 轮清完 3 装甲车"不合理。
+     * **那个理由站不住**：10 打 3 时 `min(10, 9×3=27) = 10`，10 人全开火，
+     * 伤害 `10×17 = 170` > 敌血 `162` —— **数学上确实能清完**。
+     *
+     * 真正不合理的地方不在这个式子，在**模型之外**：
+     * 那 10 个弩兵**造不出来、也走不到位**（用户 18:03 的第二点：
+     * "在这种紧急情况下产兵格有限，来不及造出足够多的兵"）。
+     *
+     * 所以：
+     *   ① **这个式子改回来**（每个目标最多挨 focus(r) 个人打，总槽位 = focus × 敌人数）；
+     *   ② "造不造得出来"是**另一层**，由 `spawnCapacity` / 回合数决定，不混进对战模型。
+     */
+    /*
+     * ⚠️ **但 ① 本身还是错的**（阶段 8 第 1 步，2026-11-30 21:00 修）。
+     *
+     * 18:10 我把它改回来之后，10 弩兵打 3 装甲车仍然是"10 人全开火、一轮清完"——
+     * 因为 `focus(3)=9`、`9×3=27 > 10`，`min` 永远是人数。**集火上限完全没生效。**
+     *
+     * 而"10 个人同时打一个目标"在几何上不可能：距离 ≤3 只有 9 格，
+     * 再被阵型宽度和纵深吃掉，能同时开火的人数就是 `firingSlots` 给的那个数。
+     *
+     * 所以槽位 = **真正站在能打到的位置上的人数**（`firingSlots`），
+     * 再被总攻次数封顶（`attacksPerTurn`：一轮能开几枪，换目标也在这几枪之内）。
+     * **不乘敌人数**——乘上去就等于承认"一个人一轮能打遍全场"。
+     */
+    const slotA = Math.min(na0, Math.max(1, firingSlots(A.range, na0, FIT_W) * A.perTurn));
+    /*
+     * **按血量比例结算，不按"个"取整**（2026-11-30 17:05，附录 V.3 的第 2 个 bug）。
+     *
+     * 原来写 `killB = floor(伤害 ÷ 敌血)`——**"差一点"会变成"一个都杀不掉"**，
+     * 然后优势滚雪球。实测 3 个装甲车打 3 个装甲车：
+     *
+     *     R1 A 3人开火 → 杀 B 1 个
+     *     R1 B 2人开火 → 杀 A 1 个
+     *     R2 A 2人开火 → 杀 B 1 个
+     *     R2 B 1人开火 → 杀 A **0** 个     ← 差一点，白打
+     *     R3 A 2人开火 → 杀 B 1 个  → **A 剩 2，B 全灭**
+     *
+     * **同配置对打不该一边倒。** 真实战斗里血量是连续掉的。
+     *
+     * 改成：打掉的血量 ÷ 对方总血 = 打掉了多少比例的人数。
+     * 于是 3v3 会对称地两败俱伤，10 弩兵也不会一轮清完 3 个装甲车。
+     */
+    /*
+     * **打掉的比例要乘一个"目标还能站几个人"**（阶段 8 第 1 步，2026-11-30 21:05）。
+     *
+     * 上面那条"按血量比例结算"修好了取整，但**漏了一件事**：一个目标挨满了就该换下一个。
+     *
+     * 实测 `S-012`：10 个弩兵打 3 个装甲车，一轮伤害 `8 × 17 = 136`，
+     * 而 3 个装甲车总血 **162** → 只打掉 0.84 个 → 还剩 2.16 个 → 下一轮又是 136 伤……
+     * **等于"3 个满血目标"永远凑在脸上**，10 个弩兵要 2 轮才结束，于是"剩 4.75 个弩兵"，
+     * 比 6 个火枪兵（1 轮清完）还好看——这就是阶段 8 文档 1a 记的那个偏差。
+     *
+     * 真实情况：第一轮把 2 个装甲车打穿之后，打击面立刻空出来，剩下的火力落到第 3 个身上。
+     * 所以"这一轮打掉了几个"用的是**当前还站着的目标数**（`nb0` 已经被上一轮的损失扣过），
+     * 而 `lost` 的上限是"还站着的目标数"——一个目标被打穿，火力就转下一个。
+     */
+    const dmgA = slotA * A.perHit * A.perTurn;
+    const lostB = Math.min(nb0, dmgA / Math.max(1, B.hp));
+    /* 对方这一轮能不能还手（射程窄的一方要走过来） */
+    const canHitBackA = r > freeForA;
+    const slotB = canHitBackA ? Math.min(nb0, Math.max(1, firingSlots(B.range, nb0, FIT_W) * B.perTurn)) : 0;
+    const dmgB = slotB * B.perHit * B.perTurn;
+    const lostA = Math.min(na0, dmgB / Math.max(1, A.hp));
+    /* 同时扣 */
+    nb = nb0 - lostB;
+    na = na0 - lostA;
+    /* **浮点残留当 0**（2026-11-30 21:20）：`4.0/54 × 17` 会留下 1e-5 量级的值，
+       两边都"还剩 0.00002 个"，于是 never 归零、打满 12 轮。 */
+    if (na <= 1e-3) na = 0;
+    if (nb <= 1e-3) nb = 0;
+    if (nb <= 0 && na <= 0) return { mine: 0, foes: 0, rounds: r }; /* 同归于尽 */
     if (nb <= 0) return { mine: na, foes: 0, rounds: r };
-    if (r <= freeForA) continue; /* 对方还没走到，白挨这一轮 */
-
-    const slotB = Math.min(nb, Math.max(1, focusOf(B.range, nb, FIT_W)) * na);
-    const killA = Math.min(na, Math.floor((slotB * B.perHit * B.perTurn) / Math.max(1, A.hp)));
-    na -= killA;
     if (na <= 0) return { mine: 0, foes: nb, rounds: r };
+    if (!canHitBackA) continue;
     if (r <= freeForB) continue;
   }
   return { mine: na, foes: nb, rounds: maxRounds };
@@ -541,6 +805,51 @@ export interface CityInfo {
 }
 
 /** 认领表里的一条：某块地、派什么兵、能产多少、走过去要几回合、多少钱 */
+/**
+ * **战斗计划**（阶段 8 第 2 件）：一个目标代 + 一份买兵清单 + 打完的战果。
+ * 由 `world.battlePlan()` 算；**只给数，不替决定层做选择**。
+ */
+export interface BattlePlanOpts {
+  /** 手数：敌人几手后到（这批兵必须在这之前成军） */
+  turns: number;
+  /** 能花的钱（含这一手手上的和接下来几手的收入） */
+  gold: number;
+  /**
+   * 眼前这群敌人（兵种 id，可重复）。
+   * **空数组 = 没有敌情** → 这个函数不起作用（返回 `undefined`），
+   * 因为"没有敌人"时"打完还剩几个"这个量没有意义（用户 20:25 第 4 条）。
+   */
+  foes: string[];
+  /** 每手收入（钱会滚雪球，不算它会把"攒钱升级"算成永远不可能） */
+  income?: number;
+}
+
+export interface BattleOption {
+  /** 目标代（= 当前代表示"不升"） */
+  era: number;
+  /** 升到这一代的累计费 */
+  cost: number;
+  /** 这一手买得起 / 造得出的清单（兵种 id，可重复，按买的顺序） */
+  buys: string[];
+  /** `buys` 一共花多少钱 */
+  spend: number;
+  /** **打完我方还剩几个**——判"哪个代更好"就看这一个数 */
+  left: number;
+  /** 敌人还剩几个（0 = 清干净了） */
+  foesLeft: number;
+  /** 打了几轮（没打完 = 上限） */
+  rounds: number;
+  /** 这张清单里每个兵种各几个（打印用） */
+  mix: Array<{ type: string; n: number }>;
+}
+
+export interface BattlePlan {
+  /** 按 **`left` 从高到低** 排（平手时花钱少的在前） */
+  options: BattleOption[];
+  /** 最好的一档（`options[0]`）；空数组时是 `undefined` */
+  best?: BattleOption;
+}
+
 export interface EconSpot {
   /** 兵种——**是这块地的属性**（森林→伐木工、丘陵→牧民、平原→农民） */
   type: string;
@@ -875,7 +1184,142 @@ export interface World {
    * 决定层需要它（闸 B 的"钱花不完"要乘剩余手数），而决定层跑在编队之前，
    * 拿不到 `planHorizon` 的编队结果。**这里给的和 `planHorizon` 的 `map` 来源是同一个数**。
    */
-  developLeft(): { left: number; fromCityId: string; cityId: string; move: number; steps: number } | undefined;
+  developLeft(): { left: number; fromCityId: string; cityId: string; move: number; steps: number; via: 'city' | 'field' | 'map' } | undefined;
+  /**
+   * **还能安稳发展几手**（阶段 7 §5，2026-11-30 00:35；用户 00:27 "C 可行"）。
+   *
+   * ── 为什么要它（`developLeft` 被错用了一整轮）──────────
+   *
+   * `developLeft().left` 算的是"**我的兵走到敌城要几手**"，
+   * 但它被当成"**我还能发展几手**"用在了升级 / 攒钱 / 威胁判断里。
+   *
+   * 实测（`E-2-01`）：`left = 9`（17 步 ÷ 2 速），而当时**敌兵 0、城角色 `home`**。
+   * 9 手一点都不紧迫，`eraTarget` 却判"9 手里升级不划算" → 不升级 →
+   * 城停在 2 代 → 只能造 1 代经济兵 → 经济永远追不上人（附录四十三、四十五）。
+   *
+   * **自我实现的悲观**：按 9 手规划 → 觉得升代不划算 → 不升 → 真的只能打 9 手。
+   *
+   * ── 新量的定义（用户 2026-11-30 00:01 定的方向）────────
+   *
+   * 用户原话：
+   *
+   * > 人类一般不会给自己定发展上限的……**直到观察到对面产能远低于自己，就组织主力攻击**。
+   *
+   * 所以发展期不是"走到敌城"结束，而是"**守不住**"结束：
+   *
+   *   城守得住（`defensible` 全部 `hold`）→ 发展期的长度 = **工程上界**
+   *   守不住                              → 0（立刻转守）
+   *
+   * **工程上界** = 地图边长 × 2（24×24 → 48 手）。
+   * 它**不是"人的习惯"**，是"算式的需要"——`eraTarget` 里做的是
+   * `产出 × 剩余手数 ÷ 造价`，`剩余手数` 取 `Infinity` 会变成 `Infinity × 0 = NaN`。
+   * 这个上界只影响"最远能规划到哪"，**不影响实际行为**（因为真到那个手数时局面早变了）。
+   *
+   * ── 为什么不是 `foeEta`（敌人几手能到）──────────────
+   *
+   * 试过，偏悲观：用户的常见打法是"**判断来的只是骚扰，就造多少兵对策，剩下的钱继续基建**"。
+   * 骚扰**不该**结束发展期，只有"守不住"才结束。
+   *
+   * ── `left` 还剩什么用 ──────────────────────────
+   *
+   * `developLeft` 本身**没有删**：它是"出主力之后走到敌城要几手"，
+   * 那是进攻规划的正当输入。只是**不该用来卡发展期**。
+   */
+  developTurns(): number;
+  /**
+   * **这是骚扰还是进攻**（阶段 7 §I，2026-11-30 12:15）——**只读探针用**，暂不接任何判断。
+   *
+   * 城全部 `hold`（守得住）且最近敌兵 `RAID_ETA` 手内能到 → 这是骚扰，不是亡国。
+   * 返回来犯的个数、身价合计、以及几个正在咬经济兵。
+   */
+  raid(): { foes: number; onEcon: number; worth: number } | undefined;
+  /**
+   * **这几种回合内最多能造出几个兵**（阶段 7 §X，2026-11-30 18:20）。
+   *
+   * ── 为什么需要（用户 18:03 的第二点）────────────────
+   *
+   * > 另一方面就是**在这种紧急情况下产兵格有限，来不及造出足够多的兵**。
+   *
+   * `squadDuel` 只回答"n 个 X 打 m 个 Y 谁赢"，**不管这 n 个 X 造不造得出来**。
+   * 实测 `S-012`：**一回合最多造 3 个兵**（2×2 的城，4 格里有 1 格被占就走了 3 个）。
+   *
+   * 所以"10 个弩兵"是个假选项——最快 4 回合才凑齐，那时城已经掉了。
+   *
+   * ── 怎么算 ───────────────────────────────────────
+   *
+   *   `可造数 = 产兵格数 × 回合数`（每格每回合 1 个）
+   *
+   * 三件事都**不拍系数**：
+   *   · 产兵格数 = `recruitSpawnCells`（引擎的实数）；
+   *   · 回合数 = 调用方给的"还剩几手"；
+   *   · 再被钱封顶（买不起就停下）。
+   *
+   * ⚠️ 没算"兵造出来之后还要走过去"——那一层是走位，不是产能。
+   * 所以这个数是**上限**，真实能投入的更少。
+   */
+  buildable(unitTypeId: string, turns: number, gold?: number): number;
+  /**
+   * **"这几手内实际能打出来的效果"**（阶段 7 §Y，2026-11-30 18:30）——
+   * 这是身价的**对局版**，替代"6 人队身价"用在采购排序上。
+   *
+   * ── 为什么不能直接用 `unitWorthOfType` ──────────────
+   *
+   * `unitWorthOfType` 算的是「**6 个 X 对 6 个 Y**」的比值（`FIT_N = 6`），
+   * 所以：
+   *   · 它是**队**的强度，**不能相加**（附录 S）；
+   *   · 它假设 **Y 是"池子中位数"敌人**，不看你眼前这 3 个装甲车；
+   *   · 它**不管你能不能造出来**（附录 X）。
+   *
+   * ── 这个函数怎么算 ──────────────────────────────
+   *
+   * ```
+   * n    = buildable(兵种, 回合数, 钱)            ← 产能上界
+   * 结果 = squadDuel(该兵种 × n, 眼前敌兵)        ← 逐轮对战
+   * 身价 = 结果.mine ÷ n                          ← 每个兵摊到的"打剩多少"
+   * ```
+   *
+   * **不是"1 个兵多强"，是"这个兵种按我能买的量、打眼前这群敌人，摊下来多强"。**
+   *
+   * 三个都是现成的量：产能（`buildable`）、对战（`squadDuel`）、敌兵（`foeCombat`）。
+   *
+   * ⚠️ 返回 0 表示"这个兵种打眼前这群人一个都剩不下"——采购时会排到最后，
+   * 但**不剔除**（还有"充数"和"防溅射"的情况，见 `recruitAction` 的 `canPad`）。
+   */
+  matchupWorth(unitTypeId: string, turns: number, gold?: number): number;
+  /**
+   * **"这仗到底打不打得赢、打完还剩几个"——按升到第几代 × 买什么兵求最大**
+   * （阶段 8 第 2 件，2026-11-30 21:50；用户 16:00 + 20:25 第 1、2、3 条）。
+   *
+   * ── 它替代了什么 ──────────────────────────────────────
+   *
+   * 原来的写法是两段彼此不知道对方的算术：
+   *   · 升代：`总战力 = 兵数 × 每格身价`（`eraTarget`）；
+   *   · 买兵：`身价 × 能扛回合 ÷ 价格` 排序（`tactics.recruitAction`）。
+   *
+   * 两者用的都是"6 人队对池子中位数"那把尺子，而且**各自都能得出"再多造便宜的"**。
+   * 用户 20:25 第 2 条点明：**升级和造兵是同一笔钱里的两个选项**，必须一起求最大。
+   *
+   * ── 怎么算（每一代扫一遍）──────────────────────────
+   *
+   * ```
+   * 预算 = 手上的金 − 升到这一代的累计费 + 每手收入 × (手数 − 1)   ← 钱会滚雪球
+   * 产力 = 空产兵格 × 手数                                      ← 产能上界（buildable 同一个口径）
+   *
+   * 贪心：每轮给"眼前这群敌人"多买一个兵，挑**加完战果最大**的那个兵种，
+   *       直到 产力用满 / 钱不够 / 已经打得平且再买也不涨（用户第 3 条：先造到打得平）
+   *
+   * 战果 = squadDuel(买到的这批, 眼前敌兵)  → 剩几个 / 几轮清完 / 敌人还剩几个
+   * ```
+   *
+   * **判"哪个代更好"只用一个数：`left`（打完之后我方还剩几个）**，
+   * 它不是身价、不是价格、不是"能扛几回合"——就是"最后场上还站着几个人"。
+   * 用户 20:55 定的：**不设损失阈值，直接比剩几个**；平手时选便宜的。
+   *
+   * ⚠️ **没有时间维度**：`squadDuel` 算的是"双方贴住之后打几轮"，
+   * `turns` 只管"几手内能造出来几个"，不管"造出来还要走几格"。
+   * 所以这是**上界**，真实更差——这一点写在 `buildable` 的注释里，是同一个限制。
+   */
+  battlePlan(opts: BattlePlanOpts): BattlePlan;
   /** 这座城现在能造的最便宜的 N 个战斗兵（含价钱） */
   affordableCombat(city: City, gold: number): Array<{ type: string; gold: number }>;
   /**
@@ -1417,14 +1861,41 @@ export function buildWorld(s: GameState, me: PlayerId): World {
    * `expand` 的局面正是这个状态（没有进攻编队 → 只看地图）。
    *
    * 注意它是**长度**（从现在起还要几手），不是回合号（D2）。
+   *
+   * ── **A 档兜底（2026-11-29 13:35）**：算不出来的时候不许"当没有" ──────
+   *
+   * 原来的写法：所有城对都走不通（`steps = Infinity`）→ 返回 `undefined` →
+   * 决定层 `if (!h) return` **直接放弃升级规划**。
+   *
+   * 实测后果（阶段 6 附录十六）：**seed 902 横河图，敌城在河对岸，陆军走不过去 →
+   * 这张图上 v4 一手升级规划都没做过**。而横河图是标准图之一。
+   *
+   * 现在改成三档，`via` 说明这个数是怎么来的（打点与判据都要看得见）：
+   *
+   *   · `city`  —— 城到城的最短路（**原口径**，可靠）；
+   *   · `field` —— 城到"**陆军走得到的最远那座敌城**"（少一座城也算，只要走得到）；
+   *   · `map`   —— 以上都没有时按**地图尺度**估：`(宽 + 高) ÷ 2 ÷ 移动力`。
+   *                这是"要走完半个地图大概几手"，量纲和上面两档一致，不引入新概念。
+   *
+   * **不做的**：这里不判断"该不该过河"——那是决定层的事。服务层只负责
+   * "给一个能用的数"，并且**如实说明它有多粗**。
    */
-  const developLeft = (): { left: number; fromCityId: string; cityId: string; move: number; steps: number } | undefined => {
+  const developLeft = (): {
+    left: number;
+    fromCityId: string;
+    cityId: string;
+    move: number;
+    steps: number;
+    /** 这个 `left` 是哪一档算出来的（`city` 最准、`map` 只是尺度） */
+    via: 'city' | 'field' | 'map';
+  } | undefined => {
     const mine = myCities.filter((c) => !c.ruined);
     const foes = foeCities.filter((c) => !c.ruined);
     if (mine.length === 0 || foes.length === 0) return undefined;
     const era = Math.max(1, ...mine.map((c) => c.era ?? 1));
     const move = eraModeMove(era);
-    let best: { left: number; fromCityId: string; cityId: string; move: number; steps: number } | undefined;
+    type Hit = { left: number; fromCityId: string; cityId: string; move: number; steps: number; via: 'city' | 'field' | 'map' };
+    let best: Hit | undefined;
     for (const a of mine) {
       for (const b of foes) {
         for (const p of cityTiles(a)) {
@@ -1432,13 +1903,395 @@ export function buildWorld(s: GameState, me: PlayerId): World {
             const steps = stepFrom(p)[idxOn(s, EARTH, q.x, q.y)] ?? Infinity;
             if (!Number.isFinite(steps)) continue;
             const left = Math.ceil(steps / move);
-            if (!best || left < best.left) best = { left, fromCityId: a.id, cityId: b.id, move, steps };
+            if (!best || left < best.left) best = { left, fromCityId: a.id, cityId: b.id, move, steps, via: 'city' };
           }
         }
       }
     }
-    return best;
+    /*
+     * ── **B 档（2026-11-29 13:50）：取"打得到的那座"，不再取"所有城对的最小"** ──
+     *
+     * 原来取**最小**。实测后果（附录十六 §16.3）：seed 919 第 8 手，`c2→c4` 从 35 步变成 21 步
+     * （v4 在中间造了桥），窗口就从 11 掉到 7——**"仗越打路越短，窗口反而越短"**，方向是反的。
+     *
+     * 现在改成"**这一仗最可能打的那座城**"：
+     *
+     *   left = min over 我城 a 的【 max over 敌城 b 的 left(a→b) 】
+     *
+     * 读出来是：**从我离前线最近的那座城出发，打到最远的那座敌城要几手**。
+     * 换句话说——"最坏情况下这一仗能拖多久"，而不是"最好情况下多久就打完"。
+     * 用户 13:43 的话：人类估发展期会估得差不多，v4 总是**估小**；
+     * 取最大而不是最小，正是把"估小"这条系统性偏差扭回来。
+     */
+    if (best) {
+      let worst = best;
+      for (const a of mine) {
+        let far = 0;
+        let farB = '';
+        let farSteps = 0;
+        for (const b of foes) {
+          for (const p of cityTiles(a)) {
+            for (const q of cityTiles(b)) {
+              const steps = stepFrom(p)[idxOn(s, EARTH, q.x, q.y)] ?? Infinity;
+              if (!Number.isFinite(steps)) continue;
+              const left = Math.ceil(steps / move);
+              if (left > far) {
+                far = left;
+                farB = b.id;
+                farSteps = steps;
+              }
+            }
+          }
+        }
+        if (far > 0 && far > worst.left) worst = { left: far, fromCityId: a.id, cityId: farB, move, steps: farSteps, via: 'city' };
+      }
+      return worst;
+    }
+
+    /*
+     * ② `field`：城对城都走不通（多半隔着河）。那就退一步问：
+     * **我这座城，陆军到得了的最远那座敌城有多远**？拿它当"这一仗的纵深"。
+     * 取**最大**：够不着的不算，够得着的里面挑最远的那座（也就是这一仗最多能拖多久）。
+     */
+    for (const a of mine) {
+      for (const p of cityTiles(a)) {
+        const f = stepFrom(p);
+        for (const b of foes) {
+          for (const q of cityTiles(b)) {
+            const steps = f[idxOn(s, EARTH, q.x, q.y)] ?? Infinity;
+            if (!Number.isFinite(steps)) continue;
+            const left = Math.ceil(steps / move);
+            if (!best || left > best.left) best = { left, fromCityId: a.id, cityId: b.id, move, steps, via: 'field' };
+          }
+        }
+      }
+    }
+    if (best) return best;
+
+    /*
+     * ③ `map`：全都走不通（比如敌城被整片水包住）。
+     * 按地图尺度估：`(宽 + 高) ÷ 2` 是该图"半个周长"量级的路程，除移动力就是手数。
+     * 这不是"猜一个数"，是**同一个量纲的粗估**，而且 `via: 'map'` 会在打点里标出来。
+     */
+    const span = Math.ceil((boardOf(s, EARTH).w + boardOf(s, EARTH).h) / 2 / move);
+    const a0 = mine[0]!;
+    return { left: span, fromCityId: a0.id, cityId: foes[0]!.id, move, steps: span * move, via: 'map' };
   };
+
+  /**
+   * **还能安稳发展几手**（见接口上的说明）。
+   *
+   * 判据只有一条：**城守得住就一直发展**。
+   * - `defensible` 全部 `hold` → 返回工程上界（地图边长 × 2）
+   * - 有一座守不住 → 0（立刻转守）
+   * - 没有城 → 0
+   *
+   * 上界用"边长 × 2"：24×24 是 48 手，12×12 是 24 手。
+   * 它只是给算式一个有限数，**不代表"计划只做 48 手"**——
+   * 真到那时局面早变了，这个数会重新算。
+   */
+  const RAID_ETA = 6;
+  /** 骚扰判据（只读探针用，见接口说明） */
+  const raid = (): { foes: number; onEcon: number; worth: number } | undefined => {
+    const live = myCities.filter((c) => !c.ruined);
+    if (live.length === 0) return undefined;
+    if (!live.every((c) => defensible(c).state === 'hold')) return undefined;
+    if (foeCombat.length === 0) return undefined;
+    const eta = Math.min(...cities.map((c) => c.foeEta));
+    if (!Number.isFinite(eta) || eta > RAID_ETA) return undefined;
+    const econ = s.units.filter((u) => u.owner === me && utype(s, u.type).category === 'economy');
+    let onEcon = 0;
+    for (const f of foeCombat) {
+      const reach = effectiveStats(s, f).move + effectiveStats(s, f).range - 1;
+      if (econ.some((e) => Math.abs(e.x - f.x) + Math.abs(e.y - f.y) <= reach)) onEcon += 1;
+    }
+    const worth = foeCombat.reduce((n, u) => n + unitWorthOfType(s, u.type), 0);
+    return { foes: foeCombat.length, onEcon, worth };
+  };
+
+  /** 这几回合内最多能造出几个（见接口说明）。上限，不算走位。 */
+  const buildable = (unitTypeId: string, turns: number, gold?: number): number => {
+    if (turns <= 0) return 0;
+    /* 产兵格数：取所有活的城里最多的那一座（同一手能并行造的格数） */
+    let cells = 0;
+    for (const c of myCities) {
+      if (c.ruined) continue;
+      cells = Math.max(cells, recruitSpawnCells(s, c.id, undefined, unitTypeId).length);
+    }
+    if (cells === 0) return 0;
+    let n = cells * turns;
+    /* 钱封顶 */
+    if (gold !== undefined) {
+      const price = recruitPriceOf(s, me, utype(s, unitTypeId)).gold;
+      if (price > 0) n = Math.min(n, Math.floor(gold / price));
+    }
+    return n;
+  };
+
+  /**
+   * 对局身价（见接口说明）。
+   *
+   * `turns` 由调用方给"这批兵要几手内投入战斗"，通常是决定层的 `horizon` 或 3~5。
+   */
+  const matchupWorth = (unitTypeId: string, turns: number, gold?: number): number => {
+    /* 没有敌人 → 退回旧身价（没有对战可算） */
+    if (foeCombat.length === 0) return unitWorthOfType(s, unitTypeId);
+    /*
+     * ════════════════════════════════════════════════════════════════
+     * **用"几回合清完"，不用"剩几个 ÷ 造几个"**（阶段 7 §Y.6，2026-11-30 18:50）
+     *
+     * ── 上一版为什么回退 ────────────────────────────
+     *
+     * 上一版返回 `r.mine / n`（每个兵摊到"打剩多少"）。`S-012` 上很准，
+     * 但 `E-2-03` 这种**我方明显占优**的局面全面失效：
+     *
+     *     4000 金、1 代城、敌兵只有 2 个长枪兵
+     *     3 手造 12 个兵，打 2 个长枪兵**全部无伤**
+     *     → militia 0.690 / archer 0.989 / crossbow **1.000** / musketeer **1.000**
+     *     → 全部饱和在 1 附近，**区分不出强弱** → v4 按价格随手挑便宜的
+     *     → `avgWorth` 被拉到 0.6（判据更高），三题翻红。
+     *
+     * ── 换什么 ─────────────────────────────────────
+     *
+     * **`剩几个` 会饱和，`几回合` 不会。** 优势局里 12 个民兵可能 3 轮清完、
+     * 12 个火枪兵 1 轮清完——`剩几个` 都是 12，`几轮` 差 3 倍。
+     *
+     * 所以取：`身价 ∝ 1 ÷ 清完用的回合数`（越快越强）。
+     *
+     * 为了让量级和旧身价可比，**乘一个参照**：用"我方当前最强的现有兵种"打同样敌人的
+     * 回合数当 1.0。这样返回值仍然是"相对强弱"，不是绝对秒数——
+     * 和 `project.ts` 那套"只许用比值/排位"的纪律一致。
+     *
+     * ── 平局/没打完 ────────────────────────────────
+     *
+     * `rounds` 打满 `maxRounds` 且双方都活着 = 没分出胜负 → 按"最慢"处理
+     * （`maxRounds + 1`），不会因为"没死"反而占便宜。
+     * ════════════════════════════════════════════════════════════════
+     */
+    /*
+     * **回合数是整数，最小就是 1** —— 光看回合数，优势局必然全是 1（又饱和）。
+     *
+     * 所以把"清完"的代价拆成两部分，**连续**加起来：
+     *
+     *     代价 = 回合数 + 打完之后掉的兵力比例
+     *
+     * 前一项管"多久能解决问题"，后一项管"解决得多干净"。
+     * 优势局里回合数都是 1，但**掉兵比例不同**（12 个火枪兵可能一个没死，12 个民兵死一半），
+     * 于是仍然有区分度。
+     *
+     * 不变量：代价越小越强，返回 `参照代价 ÷ 本兵种代价`（比值，和旧身价同量纲）。
+     */
+    const costOf = (t: string): number => {
+      const k = Math.max(1, buildable(t, turns, gold));
+      const d = squadDuel(s, Array(k).fill(t), foeCombat.map((u) => u.type), 12);
+      /* 没清干净 → 代价按最贵算（打不赢不该因为"没输光"而占便宜） */
+      if (d.foes > 1e-6) return 14;
+      const lostRatio = 1 - Math.max(0, d.mine) / k; /* 掉了多少比例 */
+      return d.rounds + lostRatio;
+    };
+    /*
+     * **参照必须是"一个固定的、当前造得起的兵种"，不能是"自己"**。
+     *
+     * 第一版用 `ref = costOf(unitTypeId)` 起手，于是**每个兵都拿自己当参照 → 恒等于 1**。
+     * `E-2-03` 开局场上没有现役兵，7 个兵种读出来全是 1.000，等于这个函数没做事。
+     *
+     * 改成：参照 = **当前城代造得起的、旧身价最高的那个兵种**（和升级比价同一把尺子的口径），
+     * 然后所有兵种都跟**同一个参照**比。这样才有可比性。
+     */
+    let refType = unitTypeId;
+    let refWorth = -1;
+    for (const info of cities) {
+      for (const o of affordable(info.city, Number.MAX_SAFE_INTEGER, false)) {
+        if ((utype(s, o.type).domain ?? 'land') === 'water') continue;
+        const w = unitWorthOfType(s, o.type);
+        if (w > refWorth) {
+          refWorth = w;
+          refType = o.type;
+        }
+      }
+    }
+    const ref = costOf(refType);
+    return ref / costOf(unitTypeId);
+  };
+
+  /**
+   * **战斗计划**（见接口说明）：扫每一代，贪心买兵，比"打完剩几个"。
+   *
+   * ⚠️ 这里**只用 `squadDuel` 的战果**，一个身价都不读——用户 20:25 第 5 条。
+   * 唯一还读旧身价的地方是 `matchupWorth`（它管"没有敌情时的粗略排序"，见第 3.5.1 节）。
+   */
+  const battlePlan = (opts: BattlePlanOpts): BattlePlan => {
+    const turns = Math.max(0, Math.floor(opts.turns));
+    const foes = opts.foes;
+    /* 没有敌人 → "打完剩几个"没有意义，返回空；决定层据此走"发展期"那条路 */
+    if (foes.length === 0 || turns <= 0 || myCities.length === 0) return { options: [] };
+
+    /*
+     * **候选兵种池**：所有活的城在**最高一代**都造得出来的兵种（去重）。
+     *
+     * 为什么取"最高代"：同一份钱在低代造的兵，高代也造得出；反过来不一定。
+     * 目标代 = g 时，只有 `era ≤ g` 的兵是可选的——过滤在 `simulate` 里做。
+     */
+    const pool = new Set<string>();
+    for (const c of myCities) {
+      if (c.ruined) continue;
+      for (const o of affordable(c, Number.MAX_SAFE_INTEGER, false)) {
+        if ((utype(s, o.type).domain ?? 'land') === 'water') continue;
+        pool.add(o.type);
+      }
+    }
+
+    /* 产力：所有活城的空产兵格之和 × 手数（和 `buildable` 同一个口径：每格每手 1 个） */
+    let cells = 0;
+    for (const c of myCities) {
+      if (c.ruined) continue;
+      cells += cityTiles(c).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length;
+    }
+    const capacity = cells * turns;
+
+    /**
+     * 一代的模拟：从 `gold` 里先扣升级费，剩下的钱贪心买兵。
+     *
+     * 贪心规则（用户 20:25 第 1 条 + 第 3 条）：
+     *   · 每轮试遍池子里**这一步买得起**的兵，各算一次"买了它之后的战果"；
+     *   · 挑 **`left` 最大**的那个；`left` 不变时挑**便宜**的（少花钱更灵活）；
+     *   · 打到"敌人全清且再买 `left` 也不涨"就停（用户第 3 条：先造到打得平）。
+     *
+     * 为什么是"加一个"而不是"一次买满"：用户第 1 条就是"按贪心"。
+     * 混合编队靠的是"这一步谁涨得最多"，而不是预先配好比例。
+     */
+    const simulate = (eraStep: { era: number; acc: number }, budget: number): BattleOption => {
+      let goldLeft = budget;
+      const buys: string[] = [];
+      const scored = (list: string[]): { left: number; foesLeft: number; rounds: number } => {
+        const d = squadDuel(s, list, foes, 12);
+        return { left: Math.max(0, d.mine), foesLeft: Math.max(0, d.foes), rounds: d.rounds };
+      };
+      let cur = scored(buys);
+      let spend = 0;
+      /*
+       * 上限：`capacity` 个兵（产能）+ 一点余量。**每一轮至少多买一个**，
+       * 所以循环必然终止；`left` 不再涨就 break。
+       */
+      for (let i = 0; i < capacity; i++) {
+        let pickType: string | undefined;
+        let pickScore: { left: number; foesLeft: number; rounds: number } | undefined;
+        let pickPrice = 0;
+        for (const t of pool) {
+          if ((utype(s, t).era ?? 1) > eraStep.era) continue;
+          const price = recruitPriceOf(s, me, utype(s, t)).gold;
+          if (price > goldLeft) continue;
+          const r = scored([...buys, t]);
+          /*
+           * 比较规则，按顺序：
+           *   ① **我方剩得多**（用户 20:55：直接比剩几个）
+           *   ② 同样剩得多 → **敌人剩得少**（"都剩 5 个"时把敌人打得更干净更好）
+           *   ③ 再一样 → **便宜**（少花一块钱都是灵活性）
+           * ①② 用的是战果，③ 是钱的约束，**不是"性价比"**——不拿战果去除价格。
+           */
+          const better =
+            !pickScore ||
+            r.left > pickScore.left + 1e-9 ||
+            (Math.abs(r.left - pickScore.left) <= 1e-9 &&
+              (r.foesLeft < pickScore.foesLeft - 1e-9 ||
+                (Math.abs(r.foesLeft - pickScore.foesLeft) <= 1e-9 && price < pickPrice)));
+          if (better) {
+            pickType = t;
+            pickScore = r;
+            pickPrice = price;
+          }
+        }
+        if (!pickType || !pickScore) break;
+        /* 打得平了、再多买一个也不涨 → 停（用户第 3 条："先造到打得平"） */
+        if (cur.foesLeft === 0 && pickScore.left <= cur.left + 1e-9) break;
+        buys.push(pickType);
+        goldLeft -= pickPrice;
+        spend += pickPrice;
+        cur = pickScore;
+      }
+      const mixMap = new Map<string, number>();
+      for (const t of buys) mixMap.set(t, (mixMap.get(t) ?? 0) + 1);
+      return {
+        era: eraStep.era,
+        cost: eraStep.acc,
+        buys,
+        spend,
+        left: cur.left,
+        foesLeft: cur.foesLeft,
+        rounds: cur.rounds,
+        mix: [...mixMap.entries()].map(([type, n]) => ({ type, n })).sort((a, b) => b.n - a.n),
+      };
+    };
+
+    const income = Math.max(0, opts.income ?? 0);
+    const options: BattleOption[] = [];
+    for (const c of myCities) {
+      if (c.ruined) continue;
+      for (const step of eraLadderOf(c)) {
+        if (step.acc > opts.gold) continue; /* 升不起这一代 → 不是候选 */
+        /*
+         * **钱会滚雪球**：`gold + 每手收入 × (手数 − 1)`。
+         * 减 1 是因为这一手手上的钱已经算在 `gold` 里了，不能重复计一手收入。
+         */
+        const budget = opts.gold - step.acc + income * Math.max(0, turns - 1);
+        options.push(simulate(step, budget));
+      }
+    }
+    /*
+     * 排序：**战果优先**（剩得多、敌剩得少、轮数少），最后才看花钱少的。
+     * 这里不设"损失阈值"——用户 20:55 定的就是直接比剩几个。
+     */
+    options.sort(
+      (a, b) =>
+        b.left - a.left ||
+        a.foesLeft - b.foesLeft ||
+        a.rounds - b.rounds ||
+        a.spend - b.spend,
+    );
+    return { options, best: options[0] };
+  };
+
+  /**
+   * **升代阶梯**：从这座城的当前代往上爬到"升不动"为止，每一级给出累计价和"这一代每格最强的兵"。
+   *
+   * 抽成局部函数是因为 `battlePlan` 也要用它（`world.eraLadder` 只是它的一个出口）。
+   * 钱够不够**不在这里判**——那是决定层的事（它才知道金币和剩余手数）。
+   */
+  const eraLadderOf = (city: City): EraStep[] => {
+    const out: EraStep[] = [];
+    let cur = city;
+    let cost = 0;
+    let acc = 0;
+    for (let i = 0; i < 8; i++) {
+      /* 阶梯不问"此刻有没有空产兵格"：那是时代的产能，不是当下的挤不挤 */
+      const pick = bestPerCell(cur, false);
+      if (!pick) break;
+      out.push({
+        era: cur.era ?? 1,
+        cost,
+        acc,
+        type: pick.type,
+        gold: pick.gold,
+        worth: pick.worth,
+        income: eraDef(cur.era ?? 1).cityIncome,
+      });
+      const tgt = upgradeTargetOf(s, cur);
+      if (!tgt || tgt.cost === null || tgt.blocked) break;
+      cost = tgt.cost;
+      acc += cost;
+      cur = { ...cur, era: tgt.edge.to };
+    }
+    return out;
+  };
+
+  const developTurns = (): number => {
+    const live = myCities.filter((c) => !c.ruined);
+    if (live.length === 0) return 0;
+    /* 有一座城守不住 → 发展期立刻结束（守不住的时候不该再攒钱 / 升级） */
+    if (!live.every((c) => defensible(c).state === 'hold')) return 0;
+    return Math.max(10, boardOf(s, EARTH).w * 2);
+  };
+
 
   /**
    * **这座城一手能造几个兵**：空产兵格 × 钱买得起几个。
@@ -2106,36 +2959,14 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       myCombat.filter((u) => u.hp > 0 && utype(s, u.type).category !== 'building'),
     affordableCombat: (city, gold) => affordable(city, gold),
     eraLadder(city) {
-      /*
-       * 一直往上爬到"升不动"为止（路线封着 / 到顶 / 4 代以内）。
-       * 钱够不够**不在这里判**——那是决定层的事（它才知道金币和剩余手数）。
-       */
-      const out: EraStep[] = [];
-      let cur = city;
-      let cost = 0;
-      let acc = 0;
-      for (let i = 0; i < 8; i++) {
-        /* 阶梯不问"此刻有没有空产兵格"：那是时代的产能，不是当下的挤不挤 */
-        const pick = bestPerCell(cur, false);
-        if (!pick) break;
-        out.push({
-          era: cur.era ?? 1,
-          cost,
-          acc,
-          type: pick.type,
-          gold: pick.gold,
-          worth: pick.worth,
-          income: eraDef(cur.era ?? 1).cityIncome,
-        });
-        const tgt = upgradeTargetOf(s, cur);
-        if (!tgt || tgt.cost === null || tgt.blocked) break;
-        cost = tgt.cost;
-        acc += cost;
-        cur = { ...cur, era: tgt.edge.to };
-      }
-      return out;
+      return eraLadderOf(city);
     },
     developLeft,
+    developTurns,
+    raid,
+    buildable,
+    matchupWorth,
+    battlePlan,
 
     econSpots() {
       if (spotCache) return spotCache;

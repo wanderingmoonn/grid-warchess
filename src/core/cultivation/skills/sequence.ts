@@ -42,7 +42,16 @@ export interface SequenceParams extends Record<string, unknown> {
 
 // ── 状态 ──────────────────────────────────────────
 export const BEETLE_STATUS = 'spell-beetle';
-registerStatus({ id: BEETLE_STATUS, name: '苍蜣登阶', summary: '每 5 回合检定一次，过关长修为' });
+registerStatus({
+  id: BEETLE_STATUS,
+  name: '苍蜣登阶',
+  summary: '每 5 回合检定一次，过关长修为',
+  /* 纯增益：过关长修为 */
+  polarity: 'buff',
+  tier: 1,
+  from: 'cultivation',
+  order: 730,
+});
 
 /** 缩地成寸记下的落点 */
 export interface StepMark {

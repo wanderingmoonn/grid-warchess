@@ -109,17 +109,17 @@ export const WARD_PILL: PillDef = {
   cost: { gold: 25, stone: 8 },
   apply: (_s, u) => {
     /*
-     * 直接覆盖 `buff` 而不是叠加：药力只有一份，新药压旧药。
+     * 2026-12-04 状态并表 第 5 步：从 `u.buff` 改成写状态。
      *
-     * 这条不是省事——`buff` 本来就只有一组槽（护甲/魔抗/免溅射），
-     * 叠两种药会变成"护甲吃 A 药的、魔抗吃 B 药的"，玩家永远算不清。
-     * 覆盖的语义清楚：**同时只能有一种药力在身上**。
+     * 服用新药覆盖旧药效：**同时只能有一种药力在身上**（这是原本的语义，
+     * 没变）。现在覆盖的是"自己这一条状态"的回合数和百分比，
+     * 不会再像以前那样把圣旗整条顶掉——`Unit.buff` 那个单槽已经不存在了。
+     *
+     * 数值放 `statusData['ward-pill']`：百分比由常量决定，
+     * 但记在数据里能让"面板显示的药效"和"实际算的"永远是同一份。
      */
-    u.buff = {
-      armorPct: WARD_PILL_ARMOR_PCT,
-      turns: WARD_PILL_TURNS,
-      label: WARD_PILL.name,
-    };
+    u.status = { ...(u.status ?? {}), 'ward-pill': WARD_PILL_TURNS };
+    u.statusData = { ...(u.statusData ?? {}), 'ward-pill': { armorPct: WARD_PILL_ARMOR_PCT } };
     return `护甲 +${Math.round(WARD_PILL_ARMOR_PCT * 100)}%，${WARD_PILL_TURNS} 回合内有效`;
   },
 };

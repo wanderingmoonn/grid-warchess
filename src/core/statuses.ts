@@ -58,7 +58,109 @@ export interface StatusDef {
   id: string;
   name: string;
   summary: string;
-  /** 累加状态的上限，按回合计时的状态不需要声明。 */
+
+  // ══════════════════════════════════════════════════════════════════
+  // 以下字段是 2026-12-04「状态系统并表」第 0 步加进来的**结构**。
+  //
+  // ⚠️ 第 0 步只声明字段，**没有任何一处逻辑读它们**。
+  //   行为与加字段之前完全一致。真正的接线在后面几步：
+  //   · 第 1 步：17 条状态逐条填上；
+  //   · 第 2 步：按来源合并注册；
+  //   · 第 4 步：`order` 接进排序（面板与结算共用）；
+  //   · 第 5~7 步：把 `buff` / `heroBuff` / `custom.spellBuff` 搬进来。
+  //
+  //   **别在别的步里偷偷读这些字段**——那会让"哪一步改了行为"查不清。
+  // ══════════════════════════════════════════════════════════════════
+
+  /**
+   * 方向：负面 / 正面 / 中性。
+   *
+   * 为什么不用一个数字表达（老的 `debuffTier` 就是那样）：
+   * 一个数只能表达"多强"，表达不了"对谁好"。而实际上有一批状态
+   * **同时有好坏两面**（仙帝凝视：境界 +1，三回合后必死），
+   * 还有一个数根本归不进去的（张冠李戴：替身替我挨打）。
+   *
+   * 用户 2026-12-04 定：**混合体一律算 `neutral`**。
+   * 后果：`neutral` 不参与等级免疫（"免疫三级负面"挡不住仙帝凝视）。
+   * 这是有意的，要写进规则书。
+   */
+  polarity?: 'debuff' | 'buff' | 'neutral';
+
+  /**
+   * 强度。**只在同一 `polarity` 内比较。**
+   *
+   *   · debuff：1 = 基础（中毒/灼烧/减速/诅咒），2 = 强效（咒缚/迟缓/熔甲/虚弱），
+   *     3 = 绝杀类（仙帝凝视本来就是 neutral，这里只留位置）；
+   *   · buff / neutral：目前没有免疫机制读它，填 1 即可。
+   *
+   * 和老的 `debuffTier` 的关系：那个字段**暂时保留**，第 1 步把值搬过来之后
+   * 再看能不能删。现在两个都在，读的时候只该读 `tier`。
+   */
+  tier?: number;
+
+  /**
+   * 这条状态来自哪个扩展包（核心写 `'core'`）。
+   *
+   * 用途有两个：
+   *   1. 规则书 / 面板按来源分组；
+   *   2. **读旧存档时**，状态 id 查不到注册表，靠它给出"这条是哪来的"提示。
+   *
+   * 为什么要有它：注册是**全量**的（不看这一局勾了哪些扩展），
+   * 和 `abilities` / `marks` 同一个理由——自定义兵种勾了「淬毒」，
+   * 在没开奇想包的局里也要生效。既然全量注册，就需要一个字段记住"它是谁的"。
+   */
+  from?: string;
+
+  /**
+   * 结算先后，**小的先算**。数字风格照抄 `ability-hooks.ts` 的 `DAMAGE_STAGE`
+   * （100/200/300…，中间留空槽给以后插）。
+   *
+   * 为什么需要：现在面板（`rules.ts:2656`）和结算（`rules.ts:3629`）改护甲时
+   * 都是**遍历对象键序**——两条状态同时改护甲，最终结果取决于谁先被写进对象。
+   * 那是一个隐藏的不确定性。第 4 步把它换成显式排序。
+   *
+   * 现在 `rules.ts` 的 `STATUS_ORDER` 那 7 条字符串顺序，到时候原样搬成数字。
+   */
+  order?: number;
+
+  /**
+   * 面板上显示的那行字。**不写就显示「名称 N 回合」。**
+   *
+   * 为什么必须是函数：灼烧的值是**层数**，玩家必须看到「灼烧 3 层」，
+   * 而不是「灼烧 3 回合」。固定字符串做不到这件事。
+   * 以前这段判断硬写在 `ui/panel.ts` 里（"burn 是层数，其余是回合"），
+   * 并表后挪回状态自己身上。
+   */
+  label?: (val: number) => string;
+
+  /**
+   * 悬停时的详细说明：**这条状态到底改了单位什么**。
+   *
+   * 2026-12-04 第 8 步补。没有它，面板只能显示「圣旗 2 回合」，
+   * 悬停看到的是 `summary` 那句静态文案（"护甲、魔抗提升"），
+   * 玩家永远不知道这次加的是 3 点还是 5 点——而圣旗的加值由技能参数决定，
+   * 每次可能都不一样。
+   *
+   * 参数 `data` 是这条状态在**这个单位**身上携带的数据（`statusData[状态id]`），
+   * 可能是 undefined（比如读了一份只存了回合数的旧存档）。实现必须容忍它。
+   *
+   * 返回 undefined 表示"没有更详细的可说"，面板会退回 `summary`。
+   */
+  detail?: (val: number, data: unknown) => string | undefined;
+
+  /**
+   * 同一个状态再贴一次时怎么合并。参数是"现在的值"和"这次要贴的值"。
+   *
+   * 不写＝**取大的那个**（老的 `putStatusOn` 就是这么做的：已有 >= 新的就忽略）。
+   * 灼烧在这里自己 +1 层（有上限），因为它的值是层数不是回合数。
+   *
+   * 层数逻辑**不进 `StatusDef` 开专用字段**（用户 2026-12-04 定）：
+   * 全仓库只有 `burn` 一条用层数，为它开 `stackLimit` 不划算，
+   * 让它自己在这个回调里维护。
+   */
+  onRepeat?: (cur: number, incoming: number) => number;
+
+  /** 累加状态的上限，按回合计时的状态不需要声明。@deprecated 见 `onRepeat` */
   stackLimit?: number;
 
   /**
@@ -66,6 +168,11 @@ export interface StatusDef {
    *   · 1 = 一级基础负面状态（中毒 / 灼烧 / 减速 / 诅咒），可被「免疫一级负面」类能力豁免；
    *   · 2 = 二级强效负面状态（咒缚 / 迟缓 / 熔甲 / 虚弱）；
    *   · 3 = 三级绝杀/天劫类负面状态（仙帝凝视等）。
+   *
+   * @deprecated 2026-12-04 起改用 `polarity` + `tier`。
+   *   这个字段暂时留着是因为**还有 5 处在读它**（`rules.ts` 的 `isImmuneToStatus`、
+   *   各包的定义）。第 1 步把值搬到 `tier` 之后，读的地方统一改成 `tier`，
+   *   再删这一行。**现在别在新代码里用它。**
    */
   debuffTier?: number;
 
@@ -96,18 +203,139 @@ export interface StatusDef {
   /** 修正攻击力（可以留给未来的面板和使用，目前先挂着） */
   modifyAtk?: (s: GameState, u: Unit, val: number, atk: number) => number;
 
+  /**
+   * 修正射程。
+   *
+   * 2026-12-04 状态并表 第 3 步新接。以前这个能力只有 `heroBuff.range`
+   * 有（投斧把 1 拉成 3），状态做不到——所以"法术加成射程"只能绕道
+   * `custom.spellBuff`。接上之后状态能直接说"我的射程 +1"。
+   *
+   * 调用点在 `effectiveRange()`（结算）和 `effectiveStats()`（面板），
+   * 两处都必须在扩展钩子**之前**：场地条件（浓雾、暴雨）该对任何来源
+   * 的射程一视同仁，包括状态给的。
+   */
+  modifyRange?: (s: GameState, u: Unit, val: number, range: number) => number;
+
+  /**
+   * 修正攻击次数。
+   *
+   * 2026-12-04 状态并表 第 3 步新接。扩展那边早就有 `modifyAttacks` 钩子了
+   * （修真包的天魔解体用它 +1 次），但状态这一层没有，所以同样只能绕道。
+   *
+   * 调用点在 `attacksPerTurn()`：**扩展钩子之后**。理由和射程相反——
+   * 攻击次数是"这一回合还能出手几次"的最终值，状态的加成就该算在最后。
+   */
+  modifyAttacks?: (s: GameState, u: Unit, val: number, attacks: number) => number;
+
+  /**
+   * 修正溅射半径。
+   *
+   * 2026-12-04 状态并表 第 6 步补。修真包的「天魔解体大法」要 +1 溅射半径，
+   * 而状态这一层没有这个钩子，所以它只能绕道 `statusData`。
+   *
+   * 调用点：`effectiveStats()`（面板）和溅射结算。和 `modifyRange` 一样，
+   * 面板与结算必须同一位置，否则会出现"面板写 2 格、实际炸 1 格"。
+   *
+   * 返回 0 表示没有溅射（和扩展钩子 `modifySplash` 同一个约定）。
+   */
+  modifySplash?: (s: GameState, u: Unit, val: number, splash: number) => number;
+
+  /**
+   * 修正**打出去/挨到的伤害**（不是攻击力）。
+   *
+   * 2026-12-04 状态并表 第 7 步补。投斧的"隔远只有六成"就是这个：
+   * 它改的是伤害，不是攻击力——写进攻击力会让面板和实战对不上
+   * （面板显示攻击力，实战按伤害打折）。
+   *
+   * 调用点在 `computeDamage()` 的 `DAMAGE_STAGE.rangeMul` 那一段，
+   * 和扩展钩子 `modifyDamage` 同一个阶段。
+   *
+   * ⚠️ 核心不认"这是什么法术"。这个钩子只是"能不能改伤害"，谁用都行。
+   */
+  modifyDamage?: (s: GameState, u: Unit, val: number, damage: number, distance: number) => number;
+
+  /**
+   * 这条状态会被"免费射击"消耗掉（投斧扔出去之后射程加成该没了）。
+   *
+   * 2026-12-04 第 7 步。以前这件事写在 `finishStrike` 里，硬删
+   * `heroBuff.range` / `heroBuff.rangeMul` 两个具体字段——核心于是
+   * 认识"射程加成"是什么形状。搬进状态之后，改成"状态自己声明
+   * 它会被免费射击吃掉"，核心只做通用的摘除。
+   */
+  consumedByFreeShot?: boolean;
+
+  /**
+   * 身上有这条状态时，**新的负面状态贴不上来**。
+   *
+   * 2026-12-04 状态并表 第 11 步。修真包的「诸邪辟易」就是它
+   * （"一段时间内免疫减益"）。
+   *
+   * ── 为什么做成一个字段，而不是让核心问"有没有诸邪辟易" ──────────
+   *
+   * 以前这件事写在修真包三个函数里（`stunFor` / `rootFor` / `timedStatusFor`），
+   * 各自 `if (ignoresDebuffOf(u)) return;`。结果它只挡得住**走那三个函数**的状态：
+   * 麻痹、定身、熔甲。中毒、灼烧、减速、诅咒走的是核心的 `putStatusOn`，
+   * 一条都挡不住——而说明上写的是"免疫减益"。
+   *
+   * 现在三个判断全部删掉，只留核心入口这一处。加任何新负面状态都自动被挡，
+   * 不用再去每个施加入口补一句。
+   */
+  blocksDebuffs?: boolean;
+
+  /**
+   * 身上有这条状态时，单位**处于隐匿**（不会被敌方看见）。
+   *
+   * 2026-12-04 删 `heroBuff`（T1）时新接。刺客的「隐匿」技能就是它：
+   * 主动藏起来，藏到自己的下个回合开始。
+   *
+   * ── 为什么它比原来的 `heroBuff.hidden` 好 ──────────────────────
+   *
+   * · 面板能显示「隐匿 1 回合」——原来玩家只能看到一个小角标，
+   *   而那个角标只看"有没有这类能力"，不说"是技能藏的还是地形藏的"；
+   * · 和其他隐匿来源统一：能力的 `hidden` 钩子 + 状态，就这两种；
+   * · 将来想让"净化"清掉隐匿，改 `polarity` 就行，不用改判断。
+   *
+   * ⚠️ 它只表示"藏着"，不表示"对所有敌人都藏着"。
+   *    贴脸就能看见的规则由 `isHiddenFrom` 照常处理。
+   */
+  grantsHidden?: boolean;
+
   /** 修正视野 */
   modifyVision?: (s: GameState, u: Unit, val: number, vision: number) => number;
+
+  /**
+   * 这个状态给单位**临时加上的能力标记**（`immuneSplash` / `noCounter` 等）。
+   *
+   * ── 为什么是"标记列表"而不是一个个具名字段（2026-12-04 修正）────────
+   *
+   * 第 5 步第一版给 `immuneSplash` 单开了一个布尔字段。用户指出：
+   * "免疫溅射的东西好像也不多……有没有更好的处理方法"。
+   *
+   * 对——`rules.ts` 早就有一张统一的标记表（`hasFlagOn`：`passThrough` /
+   * `crossesWater` / `airLayer` / `immuneSplash` / `noCounter`）。
+   * 给每个标记都在这里开一个字段，以后想临时给 `noCounter` 又得加一个。
+   * 所以这里只开**一个数组字段**，状态说自己加了哪些标记。
+   *
+   * 读的地方仍然只有 `hasFlagOn` 一处：它先问兵种表和能力，
+   * 再问身上有没有状态在贡献这个标记。
+   */
+  grantsFlags?: ReadonlyArray<'immuneSplash' | 'noCounter' | 'passThrough' | 'crossesWater' | 'airLayer'>;
+
 }
 
 /** 全部已注册状态。键就是 `unit.status` 里的那个键 */
 export const STATUS_REGISTRY: Record<string, StatusDef> = {};
 
 /**
- * 注册一个状态。模加载时调用（和技能/能力同一套副作用约定）。
+ * 注册一个状态。
  *
  * 重复注册会当场抛错，而不是覆盖：两个包都想注册「中毒」时，
  * 静默覆盖会让先注册的那个包的行为凭空气消失，查起来比崩一次难得多。
+ *
+ * ⚠️ 2026-12-04 起新代码**不要直接调它**。状态应该作为 `Expansion.statuses`
+ * 声明出来，由 `registerStatuses()` 统一收进来——那样"这条状态属于谁"
+ * 是写在数据里的，而不是靠"谁先 import 谁"。
+ * 这个函数留着是因为 `registerStatuses` 内部要用它。
  */
 export function registerStatus(def: StatusDef): void {
   if (Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, def.id)) {
@@ -116,10 +344,177 @@ export function registerStatus(def: StatusDef): void {
   STATUS_REGISTRY[def.id] = def;
 }
 
+/**
+ * 批量注册一批状态，并**自动补上 `from`**（如果它自己没写）。
+ *
+ * `from` 是"这条状态属于哪个扩展包"，用途有两个：
+ *   1. 规则书 / 面板按来源分组；
+ *   2. 读旧存档时状态 id 查不到，靠它提示"这条是哪来的"。
+ *
+ * 为什么要在这里补而不是让每个包手写：手写迟早会漏一个，
+ * 而"漏了"的表现是规则书里那条状态没有归属，很难注意到。
+ * 【2026-12-04 状态并表 第 2 步】
+ */
+export function registerStatuses(defs: readonly StatusDef[], from: string): void {
+  for (const d of defs) {
+    registerStatus(d.from ? d : { ...d, from });
+  }
+}
+
+/**
+ * 把一批**已经注册好**的状态挂到某个包名下。
+ *
+ * 为什么需要这个：状态定义散在各文件里（有的还夹在别的常量中间），
+ * 把它们搬进一个数组会让 diff 巨大且容易出错。
+ * 所以做法是「定义还在原处、注册还在加载时发生」，
+ * 只是在包对象上**声明一次归属**：`statuses: claimStatuses('fantasy', [...ids])`。
+ *
+ * 它做两件事：给注册表里这些 id 补上 `from`（没写的话），
+ * 并返回这些定义本身——这样 `Expansion.statuses` 就是一份真实可查的清单，
+ * 规则书和面板可以直接遍历。
+ *
+ * 找不到某个 id 会当场抛错：说明那个包声称自己有这条状态，
+ * 实际却没注册（漏 import 了？），静默留着会让规则书里少一条。
+ */
+export function claimStatuses(from: string, ids: readonly string[]): StatusDef[] {
+  const out: StatusDef[] = [];
+  for (const id of ids) {
+    const def = STATUS_REGISTRY[id];
+    if (!def) {
+      throw new Error(`「${from}」声明了状态「${id}」，但它没有注册过`);
+    }
+    if (!def.from) def.from = from;
+    out.push(def);
+  }
+  return out;
+}
+
 export function addStatusLayer(status: NonNullable<Unit['status']>, id: string): number | undefined {
   const limit = STATUS_REGISTRY[id]?.stackLimit;
   const current = status[id] ?? 0;
   if (limit === undefined || current >= limit) return undefined;
   status[id] = current + 1;
   return status[id];
+}
+
+/** 身上有哪些状态声明了"会被免费射击消耗掉"（给 `finishStrike` 用） */
+export function consumedByFreeShot(ids: readonly string[]): readonly string[] {
+  return ids.filter((id) => STATUS_REGISTRY[id]?.consumedByFreeShot);
+}
+
+/* ==========================================================================
+ * 净化（2026-12-04 状态并表 第 10 步）
+ *
+ * ── 以前是什么样 ──────────────────────────────────────────────
+ *
+ *   · 小净化：硬编码清 `['poison','burn','slow','curse']` 四条；
+ *   · 大净化 / 救治：`unit.status = {}` —— **整个对象清空**。
+ *
+ * 前者的毛病：那四条是状态系统刚建立时的清单，后来加的咒缚、迟缓、熔甲、
+ * 麻痹、沉默……一条都不在内。玩家看着"净化"两个字按下去，中毒没了、熔甲还在。
+ *
+ * 后者的毛病：它不清"负面"，它清一切。术法加持、护体灵光、圣旗这些
+ * **自己想要的东西**一起没了。
+ *
+ * ── 现在 ────────────────────────────────────────────────────
+ *
+ * 只看 `polarity === 'debuff'`。`neutral`（仙帝凝视、张冠李戴）不清——
+ * 它们不是负面，"净化把仙帝凝视清掉"是另一条规则。
+ *
+ * 为什么放在 `statuses.ts` 而不是 `rules.ts`：扩展（奇想包、修真包）要调它，
+ * 而扩展不能 import `rules.ts`（会成环）。这里只用到注册表，不需要引擎。
+ * ======================================================================== */
+
+/** 这条状态是不是"负面"（净化只该清它）。查不到定义一律当不是 —— 宁可不删。 */
+export function isDebuffStatus(id: string): boolean {
+  return STATUS_REGISTRY[id]?.polarity === 'debuff';
+}
+
+/**
+ * 清掉身上的负面状态，返回清掉了**几条**。
+ *
+ * `maxTier`：只清等级不超过它的。小净化传 1，大净化传 `Infinity`。
+ *
+ * 按 `order` 顺序清（小的先走），和结算顺序一致——这样"先清中毒还是先清熔甲"
+ * 不会因为对象里字段的写入顺序而变。
+ *
+ * 清了状态顺手把 `statusData` 里对应的那份也删掉：留着不会出错
+ * （读之前一律先查 status），但会一直堆在存档里。
+ */
+export function purgeDebuffs(u: Unit, maxTier: number): number {
+  if (!u.status) return 0;
+  const ids = Object.keys(u.status)
+    .filter((k) => ((u.status?.[k] ?? 0) as number) > 0)
+    .sort((a, b) => (STATUS_REGISTRY[a]?.order ?? Number.MAX_SAFE_INTEGER) - (STATUS_REGISTRY[b]?.order ?? Number.MAX_SAFE_INTEGER));
+  let cleared = 0;
+  for (const key of ids) {
+    const def = STATUS_REGISTRY[key];
+    if (def?.polarity !== 'debuff') continue;
+    const tier = def.tier ?? 999;
+    if (tier > maxTier) continue;
+    delete u.status[key];
+    if (u.statusData) {
+      const rest = { ...u.statusData };
+      delete rest[key];
+      u.statusData = rest;
+    }
+    cleared += 1;
+  }
+  return cleared;
+}
+
+/**
+ * 这个单位身上有没有状态在"挡掉新的负面"（诸邪辟易）。
+ *
+ * 只回答"有没有人在挡"，不回答"挡哪些"——目前是负面一律挡。
+ * 真要分等级再说，别提前 generalization。
+ */
+export function blocksDebuffsOf(u: Unit): boolean {
+  if (!u.status) return false;
+  for (const [key, val] of Object.entries(u.status)) {
+    if (typeof val !== 'number' || val <= 0) continue;
+    if (STATUS_REGISTRY[key]?.blocksDebuffs) return true;
+  }
+  return false;
+}
+
+/**
+ * 这个单位身上有没有状态在让它**隐匿**（刺客主动藏起来）。
+ *
+ * 和能力的 `hidesInFog` 钩子是两条来源：能力是兵种自带的（潜行、潜航），
+ * 状态是临时的（技能给的）。`isHiddenFrom` 两条都要问。
+ */
+export function statusGrantsHidden(u: Unit): boolean {
+  if (!u.status) return false;
+  for (const [key, val] of Object.entries(u.status)) {
+    if (typeof val !== 'number' || val <= 0) continue;
+    if (STATUS_REGISTRY[key]?.grantsHidden) return true;
+  }
+  return false;
+}
+
+/**
+ * 摘掉所有"在给隐匿"的状态（出手、挨打时用）。
+ *
+ * 为什么整条摘掉而不是把回合数减 1：隐匿是"藏没藏住"的二元状态，
+ * 一旦现形就该立刻消失，不该再挂 1 回合（那样面板会写"隐匿 1 回合"
+ * 而玩家明明已经露了）。
+ *
+ * 返回摘了几条（战报用）。
+ */
+export function clearStatusesGrantingHidden(u: Unit): number {
+  if (!u.status) return 0;
+  let cleared = 0;
+  for (const key of Object.keys(u.status)) {
+    if (!STATUS_REGISTRY[key]?.grantsHidden) continue;
+    if (((u.status[key] ?? 0) as number) <= 0) continue;
+    delete u.status[key];
+    if (u.statusData) {
+      const rest = { ...u.statusData };
+      delete rest[key];
+      u.statusData = rest;
+    }
+    cleared += 1;
+  }
+  return cleared;
 }

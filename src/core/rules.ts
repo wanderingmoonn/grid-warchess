@@ -162,7 +162,7 @@ import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrate
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
-import { hazardArmorOf, hazardFor, hazardMoveOf } from './hazard.ts';
+import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
 import { memoByState, memoTable } from './memo.ts';
 import { combatTargetOf, isActiveCity, isCityUnit, sameTeam, skillsOf } from './query.ts';
@@ -392,8 +392,19 @@ function stagedOfUnit<C>(s: GameState, u: Unit, key: StagedKey): Staged<C>[] {
 function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(utype(s, u.type), id, abilitiesOf(s, u));
 }
-function hasFlagOn(s: GameState, u: Unit, flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter'): boolean {
-  return hasFlag(utype(s, u.type), flag, abilitiesOf(s, u));
+/** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter';
+
+function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
+  if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
+  /*
+   * 状态也能临时给一个标记（圣旗给「阵列」就是这么来的）。
+   *
+   * 2026-12-04：收在这一个函数里，而不是在调用点各写一遍。
+   * 以前 `immuneSplash` 有两个来源（兵种能力、`Unit.buff`），
+   * 每个来源各写一处，加第三种就要改三个地方。
+   */
+  return statusGrantsFlag(s, u, flag);
 }
 function canBeHealedOn(s: GameState, u: Unit): boolean {
   return canBeHealed(utype(s, u.type), abilitiesOf(s, u));
@@ -460,22 +471,22 @@ export const abilityApi: AbilityApi = {
   canBeHealed: (s, u) => canBeHealed(utype(s, u.type), u.extraAbilities), 
   putStatus: (target, key, turns) => {
     /*
-     * 只认已经注册过的状态。
+     * 2026-12-04 第 11 步：这里原来是**第二份**贴状态实现。
      *
-     * 这条校验是给扩展用的：`registerStatus` 一直是对外开放的，但这里以前把 key
-     * 写死成 5 个字面量，于是扩展注册了新状态、却没有任何办法把它贴到单位身上——
-     * 能注册、贴不上，而且 TypeScript 只在调用方报错，运行时什么都不会发生。
+     * 它和 `putStatusOn` 做同一件事，但**不判免疫**。于是"能不能贴"
+     * 有两个答案：核心自己贴（`putStatusOn`）会判免疫，扩展贴
+     * （这里）不判。诸邪辟易"免疫减益"挡不住扩展贴的状态，根子就在这。
      *
-     * 选择抛错而不是静默跳过：贴状态几乎都发生在能力/技能的效果里，一个拼错的
-     * id 如果只是"什么都没发生"，玩家看到的是"这个技能没效果"，排查成本极高。
+     * 现在直接转给 `putStatusOn`——但那边需要 `GameState` 来查免疫，
+     * 而这个接口拿不到（签名只有 `target`）。所以免疫判断只用
+     * "目标身上有没有挡负面的状态"这一半，不查兵种表的能力等级。
+     *
+     * ⚠️ 已知缺口：扩展贴状态时**不做等级免疫**（`immuneDebuffTier`）。
+     *    这是这个接口签名缺 `state` 带来的，不是故意漏的。
+     *    要补得改 `AbilityApi.putStatus` 的签名，影响所有扩展调用点，
+     *    属于单独一轮的事（记在进度文档待办里）。
      */
-    if (!Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, key)) {
-      throw new Error(`未注册的状态「${key}」：先用 registerStatus() 注册，再调用 putStatus()`);
-    }
-    const st = (target.status ??= {});
-    if ((st[key] ?? 0) >= turns) return false;
-    st[key] = turns;
-    return true;
+    return putStatusNoState(target, key, turns);
   },
   addBurnLayer: (target) => addStatusLayer((target.status ??= {}), 'burn') ?? 0,
   hurt: (s, target, amount, opts) => {
@@ -1707,7 +1718,18 @@ export function effectiveRange(s: GameState, u: Unit): number {
   const def = utype(s, u.type);
   if (typeof def.ammo === 'number' && outOfAmmo(s, u)) return 1;
   // 投斧：这一回合把射程拉长到技能给的值（矮人王 1 → 3）
-  let range = u.heroBuff?.range ?? def.range;
+  let range = def.range;
+  // 状态改射程（2026-12-04 状态并表 第 3 步；族 6 的灵目术用它 +1）
+  //
+  // 放在扩展之前：和面板 `effectiveStats()` 的顺序保持一致，
+  // 否则会出现"面板写 4 格、实际只够 3 格"。两边顺序不一致是这个仓库
+  // 反复踩过的坑（护甲百分比那条注释讲过同一个问题）。
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    if (val <= 0) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifyRange) range = sdef.modifyRange(s, u, val, range);
+  }
   // 扩展可以再改（浓雾封顶、暴雨缩短）。放在技能之后，
   // 因为"天气"是场上条件，该对任何来源的射程一视同仁。
   for (const e of activeExpansions(s)) {
@@ -1795,10 +1817,17 @@ export function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): num
   // 它不在这局的兵种表里——也不该在：城市不是一个能造、能选、能上场的兵种。
   // 城市没有魔法抗性可言，按 0 算；绝不能因为"查不到这个 id"把整条结算打断。
   const base = isPseudoUnit(defender.type) ? 0 : magicResOf(s, defender);
-  // 圣旗之类"临时加魔抗"的增益在这条线上生效：魔法段是唯一一条
-  // 只看魔抗、不看护甲的伤害，把增益挂在别处就等于没加。
-  const ward = defender.buff?.magicRes ?? 0;
-  return magicSegment(s, attacker, base + Math.max(0, ward), defender);
+  /*
+   * 临时魔抗加成（圣旗）走**扩展钩子**，不走状态（2026-12-04 修正）。
+   *
+   * 魔抗是奇想包给核心带来的东西，不该让状态系统认识它。
+   * 状态只管"还剩几回合"，具体加多少魔抗由奇想包自己算。
+   */
+  let ward = base;
+  for (const e of activeExpansions(s)) {
+    if (e.hooks.modifyMagicRes) ward = e.hooks.modifyMagicRes({ state: s, unit: defender, magicRes: ward });
+  }
+  return magicSegment(s, attacker, Math.max(0, ward), defender);
 }
 
 /**
@@ -1850,7 +1879,15 @@ export function applyElementMul(
   return out;
 }
 
-import { STATUS_REGISTRY, addStatusLayer, registerStatus } from './statuses.ts';
+import {
+  STATUS_REGISTRY,
+  addStatusLayer,
+  registerStatus,
+  consumedByFreeShot,
+  blocksDebuffsOf,
+  statusGrantsHidden,
+  clearStatusesGrantingHidden,
+} from './statuses.ts';
 import type { StatusDef } from './statuses.ts';
 
 /*
@@ -1869,21 +1906,57 @@ export { STATUS_REGISTRY, registerStatus };
  */
 /** 此单位是否免疫指定状态（按状态的 debuffTier 与单位的 immuneDebuffTier 比对） */
 export function isImmuneToStatus(s: GameState, target: Unit, key: string): boolean {
-  const tier = STATUS_REGISTRY[key]?.debuffTier;
+  const def = STATUS_REGISTRY[key];
+  /*
+   * 2026-12-04 状态并表 第 9 步：改读 `tier` + 判 `polarity`，不再读 `debuffTier`。
+   *
+   * 为什么要改：`debuffTier` 是并表前的旧字段，迁移时只给 5 条状态填了
+   * （中毒/灼烧/诅咒/减速/咒缚/虚弱/仙帝凝视），而 `tier` 35 条全填了。
+   * 免疫读旧字段，结果「沉默」——明明是一级负面——免疫挡不住。
+   *
+   * 判 `polarity` 是**让语义正确**：只有负面才该被"免疫负面"挡。
+   * 中立（仙帝凝视）没有等级、不算负面；增益更不该被"免疫负面"挡掉，
+   * 否则圣洁免疫的单位连自己的治疗丹都吃不上。
+   */
+  if (def?.polarity !== 'debuff') return false;
+  const tier = def.tier;
   if (tier == null || tier <= 0) return false;
   return immuneDebuffTierOf(utype(s, target.type), target.extraAbilities) >= tier;
 }
 
+
 /** 带免疫校验的贴状态入口：一级 debuff 免疫单位不会被贴上中毒/灼烧/减速/诅咒 */
-function putStatusOn(s: GameState, target: Unit, key: string, turns: number): boolean {
+/**
+ * 贴状态，但不查兵种表能力（只查"身上有没有状态在挡负面"）。
+ *
+ * 给 `abilityApi.putStatus` 用：那个接口的签名里没有 `GameState`，
+ * 查不了等级免疫。等级免疫只有核心自己贴的路径（`putStatusOn`）才有。
+ *
+ * 两份逻辑收在这一个函数里，`putStatusOn` 也调它——
+ * 这样"注册校验 + 挡负面 + 取较大的回合数"三件事只有一处实现。
+ */
+function putStatusNoState(target: Unit, key: string, turns: number): boolean {
   if (!Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, key)) {
     throw new Error(`未注册的状态「${key}」：先用 registerStatus() 注册，再调用 putStatus()`);
   }
-  if (isImmuneToStatus(s, target, key)) return false;
+  if (STATUS_REGISTRY[key]?.polarity === 'debuff' && blocksDebuffsOf(target)) return false;
   const st = (target.status ??= {});
   if ((st[key] ?? 0) >= turns) return false;
   st[key] = turns;
   return true;
+}
+
+function putStatusOn(s: GameState, target: Unit, key: string, turns: number): boolean {
+  /*
+   * 2026-12-04 第 11 步：这里原来和 `abilityApi.putStatus` 是**两份实现**，
+   * 而且只有这一份判免疫。所以"能不能贴状态"取决于**谁在贴**：
+   * 核心贴会判，扩展贴不判。
+   *
+   * 现在：核心这一份 = "兵种能力等级免疫" + 共用的 `putStatusNoState`
+   * （后者管注册校验、挡负面、取较大回合数）。
+   */
+  if (isImmuneToStatus(s, target, key)) return false;
+  return putStatusNoState(target, key, turns);
 }
 
 /** 带免疫校验的叠灼烧入口 */
@@ -1902,94 +1975,80 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
     id: 'slow',
     name: '减速',
     summary: '移动力 −1',
+    polarity: 'debuff',
+    tier: 1,
+    from: 'core',
+    order: 300,
     debuffTier: 1,
     // 原逻辑：只要 slow > 0，就扣 1 点移动
     modifyMove: (_s, _u, val, move) => (val > 0 ? move - 1 : move),
-  },
-  /*
-   * 迟缓：移动力**减半**，不是定身。
-   *
-   * 和 slow 并存：一个是"按比例砍"，一个是"减一格"。两个都挂上时先减 1
-   * 再减半还是反过来，结果会差 1 点，所以顺序由 STATUS_ORDER 钉死。
-   *
-   * 保底 1 是设计意图：1 移的单位被减速后仍能走一格，不然它就变成
-   * "站着不能动"，那和定身没区别，而这条 debuff 想表达的是"追不上"。
-   */
-  chill: {
-    id: 'chill',
-    name: '迟缓',
-    summary: '移动力减半（至少留 1 格）',
-    debuffTier: 2,
-    modifyMove: (_s, _u, val, move) => (val > 0 ? Math.max(1, Math.floor(move * 0.5)) : move),
-  },
-  /*
-   * 熔甲：护甲**减半**。
-   *
-   * 取的是"当前护甲"（含光环、地形、已有加成），不是兵种白值——
-   * 玩家的直觉是"打上去甲少了一半"，而不是"基础甲少了一半"。
-   * 和「诅咒」（−2）不同，那个是固定值，对高甲单位几乎无效。
-   */
-  sunder: {
-    id: 'sunder',
-    name: '熔甲',
-    summary: '护甲减半',
-    debuffTier: 2,
-    modifyArmor: (_s, _u, val, armor) => (val > 0 ? Math.floor(armor / 2) : armor),
-  },
-  curse: {
-    id: 'curse',
-    name: '诅咒',
-    summary: '护甲 −2',
-    debuffTier: 1,
-    /*
-     * 只要 curse > 0 就扣 2 点护甲（不看剩余回合——它是"诅咒还在"的二值判断）。
-     *
-     * 身上同时有「咒缚」时这里让位：两个减甲状态叠着算会变成 −6，
-     * 而咒缚本来就是"更强的诅咒"，不是"再叠一层"。取强不取叠，
-     * 玩家也不会因为被同一套技能打两下就突然多掉 4 点甲。
-     */
-    modifyArmor: (_s, u, val, armor) =>
-      val > 0 && !(u.status?.['curse-deep'] ? u.status['curse-deep'] > 0 : false) ? armor - 2 : armor,
-  },
-  /*
-   * 咒缚：2026-11-02 从"护甲 −2"上调为"护甲 −4"，单独成一个状态。
-   *
-   * 为什么不直接把 curse 改成 −4：curse 还被暗属性命中、诅咒师等一堆地方用着，
-   * 改它等于给所有暗属性攻击白送一倍。这里只让「咒缚」这条能力变强。
-   */
-  'curse-deep': {
-    id: 'curse-deep',
-    name: '咒缚',
-    summary: '护甲 −4',
-    debuffTier: 2,
-    modifyArmor: (_s, _u, val, armor) => (val > 0 ? armor - 4 : armor),
   },
 };
 
 for (const def of Object.values(CORE_STATUS_DEFS)) registerStatus(def);
 
 /**
- * 状态结算的固定顺序：中毒 → 灼烧 → 减速 → 诅咒。
+ * 状态结算的固定顺序。
  *
- * 前两条会写战报，顺序一乱，同一兵同时中两种状态时日志的行序就跟着变；
- * 而战报是玩家复盘时唯一的证据链，"这次到底先掉血还是先被烧"不该由
- * 对象里字段的写入顺序决定。扩展注册的状态排在后面，按注册先后。
+ * ── 2026-12-04 状态并表 第 4 步：从"硬编码清单"改成"读 StatusDef.order" ──
+ *
+ * 以前这里写死 7 个 id。问题有三个：
+ *   ① 扩展注册的状态**一律排在后面、按写入顺序**——两条会改同一属性的
+ *      扩展状态谁先算，取决于谁先进那个对象，是个隐藏的不确定性；
+ *   ② 第 1 步已经把 chill / curse / sunder / curse-deep 搬去各扩展包了，
+ *      这张核心清单里留着它们，说明"核心还记得扩展的内容"；
+ *   ③ 每加一条状态就得回来改这行，漏了就静默排错位置。
+ *
+ * 现在改成读每条状态自己的 `order`（小的先算）。核心那 7 条的相对顺序
+ * **与改动前一致**（数字是第 1 步按原清单搬过去的）：
+ *
+ *   poison(100) → burn(200) → slow(300) → chill(400) → curse(500)
+ *   → sunder(600) → curse-deep(620)
+ *
+ * ⚠️ **但整体顺序确实变了**，这就是第 4 步要暴露的东西：
+ *
+ *   旧逻辑里，清单之外的扩展状态**一律排最后、按对象写入顺序**。
+ *   新逻辑里它们按自己的 `order` 插到该去的位置：
+ *   麻痹(50)/沉默(60) 跑到中毒(100) 前面，定身(250) 跑到减速(300) 前，
+ *   虚弱(350) 插在减速和迟缓之间……
+ *
+ *   实测（2026-12-04）：`test:rules` 1116 项、`test:ui` 391 项全绿，
+ *   说明目前没有"两条状态同时改同一个属性、且顺序影响结果"的场景。
+ *   真要影响，只会体现在两处：**同时挂两种状态时的战报行序**，
+ *   以及**改护甲/移动的先后**（减半和定值混着算时会有 1~2 点差）。
+ *
+ * 没填 `order` 的状态排在所有填了的后面，按写入顺序（和以前一样）。
+ * 保留这个兜底是因为：新加一条状态忘了填 order，它至少还能跑，
+ * 而不是直接崩掉或跳到最前面。
  */
-const STATUS_ORDER = ['poison', 'burn', 'slow', 'chill', 'curse', 'sunder', 'curse-deep'];
+const FALLBACK_ORDER = Number.MAX_SAFE_INTEGER;
 
-/** 把身上的状态按固定顺序摊成 [id, 值]，只留 > 0 的 */
+/**
+ * 把身上的状态按 `StatusDef.order` 摊成 [id, 值]，只留 > 0 的。
+ *
+ * 排序是**稳定**的：`order` 相同的保持写入顺序，这样"两条同样优先级的
+ * 状态"不会因为排序实现变化而互换 —— 战报行序变了玩家会以为规则改了。
+ *
+ * 找不到定义的状态（比如读了一份不认识的新存档）排在最后，照样返回，
+ * 不吞掉它：面板上看得见"有个不认识的状态"，比悄悄消失好。
+ */
 export function orderedStatuses(status: Unit['status']): Array<[string, number]> {
   if (!status) return [];
   const out: Array<[string, number]> = [];
-  for (const k of STATUS_ORDER) {
-    const v = status[k];
-    if (typeof v === 'number' && v > 0) out.push([k, v]);
-  }
   for (const [k, v] of Object.entries(status)) {
-    if (STATUS_ORDER.includes(k)) continue;
-    if (typeof v === 'number' && v > 0) out.push([k, v]);
+    if (typeof v !== 'number' || v <= 0) continue;
+    out.push([k, v]);
   }
+  /*
+   * Array.prototype.sort 在 ES2019 之后保证稳定，所以同 order 的
+   * 会保持上面的写入顺序。不用自己记序号。
+   */
+  out.sort((a, b) => orderOf(a[0]) - orderOf(b[0]));
   return out;
+}
+
+function orderOf(id: string): number {
+  return STATUS_REGISTRY[id]?.order ?? FALLBACK_ORDER;
 }
 
 /**
@@ -2088,20 +2147,20 @@ export function maxHpOf(s: GameState, u: Unit): number {
 }
 
 /**
- * 百分比护甲（护体丹）实际加多少。
+ * 这个单位身上有没有状态在**免疫溅射**（圣旗的「阵列」）。
  *
- * 面板（effectiveStats）和伤害结算（computeDamage）**必须都调用这一个函数**：
- * 两边各写一遍就会漂移，而漂移的表现是"面板说 10 点、打出来按 7 点算"——
- * 圣旗那次已经踩过，这里收成一处。
+ * 2026-12-04 第 5 步从 `v.buff?.splashImmune` 搬过来。
+ * 和兵种自带的 `immuneSplash` 能力是两回事：那个是永久的，
+ * 这个是临时的、有回合数的。
  *
- * **+1 保底**：修士 0 期护甲就是 0，纯按比例算等于吃了没效果。
- * 固定值那一路（圣旗 `buff.armor`）不加保底：它本来就是写死的一个数。
- *
- * ⚠️ 调用位置很关键：必须在**扩展钩子之后**（修真包的境界护甲在那里加上去），
- * 在那之前护甲还是基础值，百分比等于白乘。
+ * 注意只看"被波及"：当主目标时照吃（调用点已经保证——主目标不走这个分支）。
  */
-function buffArmorPctGain(armor: number, pct: number): number {
-  return Math.max(1, Math.round(Math.max(0, armor) * pct));
+function statusGrantsFlag(s: GameState, u: Unit, flag: FlagName): boolean {
+  for (const [key] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    if (STATUS_REGISTRY[key]?.grantsFlags?.includes(flag)) return true;
+  }
+  return false;
 }
 
 /**
@@ -2258,7 +2317,20 @@ export function attacksPerTurn(s: GameState, u: Unit): number {
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyAttacks) attacks = e.hooks.modifyAttacks({ state: s, unit: u, attacks });
   }
-  return attacks;
+  /*
+   * 状态改攻击次数（2026-12-04 状态并表 第 3 步）。
+   *
+   * **放在扩展之后**，和射程相反。理由：攻击次数是"这一回合还能出手几次"
+   * 的最终值，而状态是挂在单位身上的实时效果（天魔解体 +1 次），
+   * 它该在扩展算完之后再加。射程那边反过来，是因为射程有个"上限"
+   * 需要天气最后压一遍，顺序错了会多打一格。
+   */
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (val <= 0 || isImmuneToStatus(s, u, key)) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifyAttacks) attacks = sdef.modifyAttacks(s, u, val, attacks);
+  }
+  return Math.max(0, attacks);
 }
 
 /** 这回合还剩几次攻击（没开始打时就是满的）。 */
@@ -2319,12 +2391,10 @@ export function movePower(s: GameState, unit: Unit): number {
   if (base <= 0) return 0;
   let move = base;
 
-  // 英雄技能的位移加成（不死鸟俯冲）：只在放技能的这一回合有效
-  move += unit.heroBuff?.moveBonus ?? 0;
 
-  // 状态修正移动力
-  for (const [key, val] of Object.entries(unit.status ?? {})) {
-    if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, unit, key)) continue;
+  // 状态修正移动力（按 StatusDef.order，2026-12-04 第 4 步）
+  for (const [key, val] of orderedStatuses(unit.status)) {
+    if (isImmuneToStatus(s, unit, key)) continue;
     const def = STATUS_REGISTRY[key];
     /*
      * 封住移动的状态（回轨充能）：直接归零并**跳过**下面的"保底 1"。
@@ -2361,7 +2431,7 @@ export function movePower(s: GameState, unit: Unit): number {
     }
   }
   // 地图环境先作用于整张图，兵种天赋再修正单位的最终移动力。
-  move = hazardMoveOf(move, hazardFor(s, unit));
+  move = hazardMoveOf(move, hazardFromAttrs(s, unit));
   move = applyBaseStatModifiers(def, unit, 'finalMove', move);
   // 钩子返回 0 = 这一回合动不了（封冻的海军）。
   move -= unit.moveSpent ?? 0; 
@@ -2653,9 +2723,17 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     armor += garrison;
     armorItems.push({ label: '驻军', delta: garrison });
   }
-  // 状态修正护甲（面板）
-  for (const [key, val] of Object.entries(u.status ?? {})) {
-    if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, u, key)) continue;
+  /*
+   * 状态修正护甲（面板，按 StatusDef.order）。
+   *
+   * **跳过 `ward-pill`**：它加的是百分比，必须等扩展钩子（境界护甲）
+   * 跑完再乘，否则修士 0 期护甲是 0、+25% 算成 0。它由下面第二段处理。
+   * 2026-12-04 第 5 步：这里原本是通用循环，加了百分比类状态之后
+   * 必须把"固定值"和"百分比"分成两段（顺序要求不同）。
+   */
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    if (key === 'ward-pill') continue;
     const def = STATUS_REGISTRY[key];
     if (def?.modifyArmor) {
       const before = armor;
@@ -2674,7 +2752,6 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // "这个数字为什么是这样"，读起来像地形或永久加成；而 buff 是会到期的，
   // 它真正的家在面板的状态栏里（`statusRow` 会画成「护体丹 2 回合」）。
   // 两处都写一遍，玩家反而会以为有两个不同的东西。
-  if (u.buff?.armor) armor += u.buff.armor;
   for (const src of curseSourcesOf(s, u)) {
     armor -= src.value;
     armorItems.push({ label: src.label, delta: -src.value });
@@ -2702,8 +2779,18 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 放在那之前，修士的护甲还是 0，+25% 会算成 0——实测踩过一次。
   //
   // 同样不进 `armorItems`，理由见上面那条：buff 由状态栏负责表达。
-  if (u.buff?.armorPct) {
-    armor += buffArmorPctGain(armor, u.buff.armorPct);
+  /*
+   * 状态的**百分比**护甲加值（护体丹 `ward-pill` 的 armorPct）。
+   *
+   * 必须等扩展钩子（境界护甲）跑完再乘，否则修士 0 期护甲是 0、+25% 算成 0。
+   * 所以它**不能**和上面那批固定加值放在同一个循环里——这就是为什么
+   * 上面那个循环要跳过 `ward-pill`。
+   */
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    if (key !== 'ward-pill') continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifyArmor) armor = sdef.modifyArmor(s, u, val, armor);
   }
 
   /*
@@ -2714,7 +2801,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
    * 面板必须和 `computeDamage` 同一位置，否则会出现"面板 2 甲、实际按 2 甲算"
    * 之外的第三种数——那种偏差最难查。
    */
-  const hz = hazardFor(s, u);
+  const hz = hazardFromAttrs(s, u);
   if (hz) {
     const before = armor;
     armor = hazardArmorOf(armor, hz);
@@ -2726,13 +2813,8 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const moveItems: StatItem[] = [];
   let moveNow = moveBase;
   if (moveBase > 0) {
-    const heroMove = u.heroBuff?.moveBonus ?? 0;
-    if (heroMove !== 0) {
-      moveNow += heroMove;
-      moveItems.push({ label: '技能', delta: heroMove });
-    }
-    for (const [key, val] of Object.entries(u.status ?? {})) {
-      if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, u, key)) continue;
+    for (const [key, val] of orderedStatuses(u.status)) {
+      if (isImmuneToStatus(s, u, key)) continue;
       const sdef = STATUS_REGISTRY[key];
       if (sdef?.modifyMove) {
         const before = moveNow;
@@ -2817,9 +2899,14 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     rangeItems.push({ label: '弹药耗尽', delta: 1 - rangeBase });
     rangeNow = 1;
   } else {
-    if (u.heroBuff?.range !== undefined && u.heroBuff.range !== rangeBase) {
-      rangeItems.push({ label: '技能', delta: u.heroBuff.range - rangeBase });
-      rangeNow = u.heroBuff.range;
+    // 状态改射程：顺序与 `effectiveRange()` 一致（状态 → 扩展）
+    for (const [key, val] of orderedStatuses(u.status)) {
+      if (val <= 0 || isImmuneToStatus(s, u, key)) continue;
+      const sdef = STATUS_REGISTRY[key];
+      if (!sdef?.modifyRange) continue;
+      const before = rangeNow;
+      rangeNow = sdef.modifyRange(s, u, val, rangeNow);
+      if (rangeNow !== before) rangeItems.push({ label: sdef.name, delta: rangeNow - before });
     }
     for (const e of activeExpansions(s)) {
       if (e.hooks.modifyRange) {
@@ -2834,6 +2921,15 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const splashBase = def.splash ?? 0;
   const splashItems: StatItem[] = [];
   let splashNow = splashBase;
+  // 状态改溅射（2026-12-04 第 6 步；修真「天魔解体大法」+1 格）
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (!sdef?.modifySplash) continue;
+    const before = splashNow;
+    splashNow = sdef.modifySplash(s, u, val, splashNow);
+    if (splashNow !== before) splashItems.push({ label: sdef.name, delta: splashNow - before });
+  }
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifySplash) {
       const before = splashNow;
@@ -3062,9 +3158,13 @@ export function blockedFor(
 export function isHiddenFrom(s: GameState, unit: Unit, viewer: PlayerId): boolean {
   if (!s.fog) return false;
   if (unit.owner === viewer) return false;
-  // 技能带来的隐匿（刺客大师）：不挑地形、也不看"动没动过"——
-  // 它是主动藏起来的，藏到自己的下个回合开始（见 turnStartSkills 清 heroBuff）。
-  const skillHidden = unit.heroBuff?.hidden === true;
+  /*
+   * 技能带来的隐匿（刺客大师）：不挑地形、也不看"动没动过"——
+   * 它是主动藏起来的，藏到自己的下个回合开始。
+   *
+   * 2026-12-04 删 `heroBuff`：改成问"身上有没有状态在给隐匿"。
+   */
+  const skillHidden = statusGrantsHidden(unit);
   // 能力带来的隐匿：各自说自己的成立条件（潜行要看地形，隐匿要看这回合动没动）。
   // 一条兵种挂了几条隐匿就都问一遍，任一成立就算藏住了。
   let byAbility = false;
@@ -3093,7 +3193,7 @@ export function isHiddenFrom(s: GameState, unit: Unit, viewer: PlayerId): boolea
  * 见 `isHiddenFrom`。界面要显示角标，两件事都得问，所以分开两个函数。
  */
 export function hidesInFog(s: GameState, unit: Unit): boolean {
-  if (unit.heroBuff?.hidden === true) return true;
+  if (statusGrantsHidden(unit)) return true;
   return hooksOfUnit(s, unit).some((h) => !!h.hidden);
 }
 
@@ -3623,14 +3723,14 @@ export function computeDamage(
   // 林地之主，直到小型扩展之前
   runBound(armorHooks, ctx, { from: ARMOR_STAGE.postWoodland, to: ARMOR_STAGE.expanded });
 
-  // 状态修正护甲
-  for (const [key, val] of Object.entries(defender.status ?? {})) {
-      if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, defender, key)) continue;
+  // 状态修正护甲（按 StatusDef.order，和面板同一个顺序）
+  // 跳过 ward-pill：百分比要等扩展钩子之后（见下面第二段）
+  for (const [key, val] of orderedStatuses(defender.status)) {
+      if (isImmuneToStatus(s, defender, key)) continue;
+      if (key === 'ward-pill') continue;
       const def = STATUS_REGISTRY[key];
       if (def?.modifyArmor) ctx.armor = def.modifyArmor(s, defender, val, ctx.armor);
     }
-  // 圣旗 / 护体丹：临时护甲，和面板走同一个字段
-  if (!city && defender.buff?.armor) ctx.armor += defender.buff.armor;
   // 咒域光环
   if (!fixed) ctx.armor -= curseAuraPenalty(s, defender);
 
@@ -3652,13 +3752,18 @@ export function computeDamage(
   // 百分比护甲（护体丹）：和 effectiveStats 一样，必须等扩展钩子跑完再乘。
   // 结算这条还得赶在**破甲之前**——破甲削的是"这个人本来有多少甲"，
   // 药力加成也是那部分甲的一部分。
-  if (!city && defender.buff?.armorPct) {
-    ctx.armor += buffArmorPctGain(ctx.armor, defender.buff.armorPct);
+  if (!city) {
+    for (const [key, val] of orderedStatuses(defender.status)) {
+      if (isImmuneToStatus(s, defender, key)) continue;
+      if (key !== 'ward-pill') continue;
+      const sdef = STATUS_REGISTRY[key];
+      if (sdef?.modifyArmor) ctx.armor = sdef.modifyArmor(s, defender, val, ctx.armor);
+    }
   }
 
   // 地图环境：护甲整除数（和 effectiveStats 同一个位置：所有加成之后、破甲之前）
   if (!city) {
-    const hz = hazardFor(s, defender);
+    const hz = hazardFromAttrs(s, defender);
     if (hz) ctx.armor = hazardArmorOf(ctx.armor, hz);
   }
 
@@ -3696,8 +3801,19 @@ export function computeDamage(
   // 矮人王的「投斧」不走能力，而是走 heroBuff：技能期间射程拉到 3、同样只给六成。
   // 两者共用同一个折扣，是因为它们说的是同一件事——"这一下是扔出去的"。
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.rangeMul, to: DAMAGE_STAGE.rangeFlat });
-  if (attacker.heroBuff?.rangeMul !== undefined && ctx.distance >= 2) {
-    ctx.damage = Math.round(ctx.damage * attacker.heroBuff.rangeMul);
+  /*
+   * 2026-12-04 第 7 步：`heroBuff.rangeMul` 搬进了状态。
+   *
+   * 走通用钩子 `StatusDef.modifyDamage`，**核心不认是哪门技能**——
+   * 它只问"身上有没有状态要改这一下伤害"。"隔 2 格以上才打折"
+   * 这个判断由状态自己写在钩子里（投斧的语义，不是核心的）。
+   */
+  for (const [key, val] of orderedStatuses(attacker.status)) {
+    if (isImmuneToStatus(s, attacker, key)) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifyDamage) {
+      ctx.damage = sdef.modifyDamage(s, attacker, val, ctx.damage, ctx.distance);
+    }
   }
 
   // 游骑（半人马）
@@ -3838,6 +3954,12 @@ export function previewAttack(
 export function splashRadiusOf(s: GameState, u: Unit, override?: number): number {
   // 装甲武器：溅射写在武器上，由调用方把半径传进来（素体的 splash 是 0）
   let radius = override ?? utype(s, u.type).splash ?? 0;
+  // 状态改溅射：和面板同一个顺序（状态 → 扩展）
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifySplash) radius = sdef.modifySplash(s, u, val, radius);
+  }
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifySplash) radius = e.hooks.modifySplash({ state: s, attacker: u, splash: radius });
   }
@@ -3959,7 +4081,7 @@ function splashVictims(
     // 阵列：只免疫"被波及"，当主目标时那一下照吃
     if (hasFlagOn(s, v, 'immuneSplash')) continue;
     // 圣旗给的阵列是临时的，所以不能只认兵种表上的那条能力
-    if (v.buff?.splashImmune) continue;
+    if (statusGrantsFlag(s, v, 'immuneSplash')) continue;
     const dmg = Math.floor(strikeDamage(s, attacker, v, opts.weapon, undefined, true) * ratio);
     if (dmg <= 0) continue;
     out.push({ unit: v, dmg });
@@ -6065,12 +6187,25 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
   if (typeof def.ammo === 'number') {
     attacker.ammoLeft = Math.max(0, (attacker.ammoLeft ?? def.ammo) - 1);
   }
-  if (attacker.heroBuff?.freeShot) {
-    const rest = { ...attacker.heroBuff };
-    delete rest.freeShot;
-    delete rest.range;
-    delete rest.rangeMul;
-    attacker.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
+  if (attacker.freeShotNextAttack) {
+    attacker.freeShotNextAttack = undefined;
+    /*
+     * 2026-12-04 第 7 步：射程/倍率已经搬进状态，这里改成把**那条状态**摘掉。
+     *
+     * 以前删的是 `heroBuff.range` / `rangeMul`（同一批数据的旧位置）。
+     * 搬走之后如果还删旧位置，射程状态会留下来——测试报的就是这个
+     * （"射程回到近战 3 !== 1"）。
+     *
+     * 核心仍然**不认识**具体是哪个状态：它只问"谁声明了自己会被免费射击消耗"。
+     */
+    for (const id of consumedByFreeShot(Object.keys(attacker.status ?? {}))) {
+      if (attacker.status) delete attacker.status[id];
+      if (attacker.statusData) {
+        const d = { ...attacker.statusData };
+        delete d[id];
+        attacker.statusData = d;
+      }
+    }
     pushLog(s, attacker.owner, `${name} 的这一下不占本回合的攻击`);
   } else {
     attacker.attacksLeft = Math.max(0, (attacker.attacksLeft ?? 1) - 1);
@@ -6083,10 +6218,12 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
     markFiredTurn(attacker, s.turn);
     if (attacker.attacksLeft <= 0) attacker.acted = true;
   }
-  if (attacker.heroBuff?.hidden) {
-    const rest = { ...attacker.heroBuff };
-    delete rest.hidden;
-    attacker.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
+  /*
+   * 出手破隐。2026-12-04 删 `heroBuff`：改成摘掉那条隐匿状态。
+   * 核心仍然不认识"隐匿"——它只问"谁声明自己给了隐匿"。
+   */
+  if (statusGrantsHidden(attacker)) {
+    clearStatusesGrantingHidden(attacker);
     pushLog(s, attacker.owner, `${name} 动手，隐匿失效`);
   }
 }
@@ -6328,10 +6465,8 @@ function doAttack(
   finishStrike(s, attacker, wpn ?? undefined, wpnId);
 
   // 挨了实伤一样暴露：刀落在身上，隐身衣挡不住
-  if (dmg > 0 && defender.heroBuff?.hidden) {
-    const rest = { ...defender.heroBuff };
-    delete rest.hidden;
-    defender.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
+  if (dmg > 0 && statusGrantsHidden(defender)) {
+    clearStatusesGrantingHidden(defender);
   }
 
   if (defender.hp <= 0) {
@@ -8416,15 +8551,13 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
   // 0.5）新回合：清掉上回合的临时状态，技能冷却 −1，充能型技能攒一发
   for (const u of s.units) {
     if (u.owner !== p) continue;
-    delete u.heroBuff;
-    // 技能增益（圣旗）比 heroBuff 活得久：它要保护的是**对面**那一个回合。
-    // 写在 heroBuff 清理的同一处，是因为两者都是"到自己的回合开始就过期"，
-    // 分成两处写早晚会有一天只改了一处。
-    if (u.buff) {
-      const left = (u.buff.turns ?? 1) - 1;
-      if (left > 0) u.buff.turns = left;
-      else delete u.buff;
-    }
+    /*
+     * 2026-12-04：`heroBuff` 已删除，这里清掉它剩下的那个字段。
+     *
+     * `freeShotNextAttack` 是"下一次开火不占次数"的记账。到自己的回合开始
+     * 还没用掉，说明这一回合根本没开火——那就作废（不然会攒到下一回合）。
+     */
+    u.freeShotNextAttack = undefined;
 
     // 孵化（魔龙卵）：按**自己的回合**数，和充能技能一把尺子。
     // 换型保留血量比例：一颗被打掉半血的卵不该孵出一条满血的龙。

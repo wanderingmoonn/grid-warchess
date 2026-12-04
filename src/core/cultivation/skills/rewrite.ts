@@ -26,8 +26,13 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import { registerSkillEffect } from '../../skill-hooks.ts';
-import { applySpellBuffs, type SpellBuffs } from '../spell-statuses.ts';
 import { registerStatus } from '../../statuses.ts';
+import {
+  applySpellState,
+  ZHU_XIE_STATUS,
+  WAN_ZU_STATUS,
+  PO_SUI_STATUS,
+} from '../spell-statuses.ts';
 import { distToUnit, coversTile } from '../../query.ts';
 import type { GameState, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
@@ -106,7 +111,7 @@ export const ZHU_XIE_BI_YI_ROUNDS = 3;
 const ZHU_XIE_BI_YI: SpellRow = {
   id: 'zhu-xie-bi-yi',
   name: '诸邪辟易',
-  summary: `接下来 ${ZHU_XIE_BI_YI_ROUNDS} 回合**免疫减益**（麻痹、定身、熔甲一律挂不上）；耗 ${ZHU_XIE_BI_YI_COST} 灵力。`,
+  summary: `接下来 ${ZHU_XIE_BI_YI_ROUNDS} 回合**免疫减益**（中毒、灼烧、减速、诅咒、麻痹、定身、熔甲……所有负面状态一律挂不上；增益不受影响）；耗 ${ZHU_XIE_BI_YI_COST} 灵力。`,
   effect: 'rewrite',
   cost: ZHU_XIE_BI_YI_COST,
   range: 0,
@@ -316,9 +321,50 @@ export const EQUALITY_STATUS = 'spell-equality';
 /** 绝地天通：挂给施法者，敌方产兵时据此挡下修士 */
 export const SEAL_STATUS = 'spell-seal';
 
-registerStatus({ id: WHITE_STATUS, name: '天下皆白', summary: '在术中的世界里，除施法者外人人打得都更疼' });
-registerStatus({ id: EQUALITY_STATUS, name: '平等图腾', summary: '境界取视野内敌方最高，会自我强化' });
-registerStatus({ id: SEAL_STATUS, name: '绝地天通', summary: '敌方无法再生产修士' });
+/*
+ * 这三条的性质都得一条条看，不能按"法术大多是 debuff"一把抓。
+ */
+registerStatus({
+  id: WHITE_STATUS,
+  name: '天下皆白',
+  summary: '在术中的世界里，除施法者外人人打得都更疼',
+  /* 混合体：对别人是 debuff，对施法者是 buff → neutral */
+  polarity: 'neutral',
+  tier: 2,
+  from: 'cultivation',
+  order: 750,
+});
+registerStatus({
+  id: EQUALITY_STATUS,
+  name: '平等图腾',
+  summary: '境界取视野内敌方最高，会自我强化',
+  /* 纯增益：拿敌人的最高境界抬高自己 */
+  polarity: 'buff',
+  tier: 2,
+  from: 'cultivation',
+  order: 720,
+});
+registerStatus({
+  id: SEAL_STATUS,
+  name: '绝地天通',
+  summary: '敌方无法再生产修士',
+  /*
+   * **归 `buff`，不是 debuff**（用户 2026-12-04 定）。
+   *
+   * 这条挂在**施法者自己身上**，效果是"对敌方全体生效"。
+   * 判断归属看的是"它挂在谁身上、对那个人是好是坏"——
+   * 对施法者来说这是一件好事（封死对方补充），所以是增益。
+   *
+   * 归成 debuff 会出两个问题：
+   *   ① 净化会把自己的增益清掉（净化只清 debuff）；
+   *   ② 玩家会困惑"我给自己加的东西，为什么算负面"。
+   */
+  polarity: 'buff',
+  tier: 2,
+  from: 'cultivation',
+  /* 封印的是对方的招募，不影响本回合手感，放在增益那一段 */
+  order: 725,
+});
 
 // ── 实现 ──────────────────────────────────────────
 registerSkillEffect('rewrite', (c) => {
@@ -385,7 +431,14 @@ registerSkillEffect('rewrite', (c) => {
 
   if (p.mode === 'purge') {
     const before = Object.keys(self.status ?? {}).length;
+    /*
+     * 化遁术**故意清一切**，和净化不同（2026-12-04 第 10 步确认）：
+     * 它的文案就是"身上的状态与加成尽数化去"，连增益一起化掉是设计。
+     * 净化只清负面，它不清——两者不是同一件事。
+     */
     self.status = {};
+    // 数据也跟着清：状态没了数据留着不会出错，但会一直堆在存档里
+    self.statusData = {};
     const custom = { ...(self.custom ?? {}) };
     for (const k of PURGE_KEYS) delete custom[k];
     self.custom = custom;
@@ -398,13 +451,28 @@ registerSkillEffect('rewrite', (c) => {
    * 数值直接从技能 id 推，而不是再传一份参数：这三条各自的含义写在
    * 数据行的 summary 里，实现和文案指同一个地方，改一处就够。
    */
-  const buffs: SpellBuffs =
-    id === 'zhu-xie-bi-yi'
-      ? { ignoresDebuff: true }
-      : id === 'wan-zu-zhi-jie'
-        ? { legion: true }
-        : { range: 99, attacksMul: 2 };
-  applySpellBuffs(self, Number(p.rounds ?? 1), buffs);
+  /*
+   * 2026-12-04 第 6 步：改成"每门法术挂自己那条状态"。
+   *
+   * 以前这三条共用一个 `spell-buff` 槽，面板上全是「术法加持」。
+   * 现在各挂各的，状态名就是法术名。
+   */
+  const rounds = Number(p.rounds ?? 1);
+  if (id === 'zhu-xie-bi-yi') {
+    applySpellState(self, ZHU_XIE_STATUS, rounds);
+  } else if (id === 'wan-zu-zhi-jie') {
+    applySpellState(self, WAN_ZU_STATUS, rounds);
+  } else {
+    // 破碎虚空：射程拉满（99）+ 攻击次数 ×2
+    applySpellState(self, PO_SUI_STATUS, rounds, { range: 99 });
+  }
+  /*
+   * **不再**同时写老的单槽 `spell-buff`。
+   *
+   * 第一版写了（想着"旧存档还能读到"），结果体术的 ×3 被算了两次：
+   * 新状态里的 `atkMul` 算一次、老槽里的又算一次。
+   * 加成只能有一个来源——这里就是新状态。
+   */
 
   const what =
     id === 'zhu-xie-bi-yi' ? '免疫减益' : id === 'wan-zu-zhi-jie' ? '攻击力按兵种种类加成' : '射程拉满、攻击次数 ×2';

@@ -25,7 +25,7 @@
 import type { SkillCtx } from '../../skill-hooks.ts';
 import { registerSkillEffect } from '../../skill-hooks.ts';
 
-import { applySpellBuffs, type SpellBuffs } from '../spell-statuses.ts';
+import { applySpellState, SPELL_STATE_BY_SPELL } from '../spell-statuses.ts';
 import {
   defineSpellSkill,
   registerManaReady,
@@ -36,7 +36,25 @@ import {
 } from '../spell-kernel.ts';
 
 // ── 族的参数 ──────────────────────────────────────
-export interface BuffParams extends SpellBuffs, Record<string, unknown> {
+/**
+ * 族 6 加成用到的字段。
+ *
+ * 2026-12-04 之前从 `spell-statuses.ts` 借（那个 `SpellBuffs` 是给老的
+ * 单槽 `spell-buff` 用的）。单槽删掉之后这组字段只属于这一族，就近定义。
+ */
+export interface BuffFields {
+  /** 攻击伤害倍率（体术 ×3） */
+  atkMul?: number;
+  move?: number;
+  vision?: number;
+  range?: number;
+  attacks?: number;
+  splash?: number;
+  /** 伤害额外加上本回合移动格数（御风术） */
+  wind?: boolean;
+}
+
+export interface BuffParams extends BuffFields, Record<string, unknown> {
   /** 持续几个自己的回合 */
   rounds: number;
   /** 施放代价：按生命上限的这个比例掉血（天魔解体） */
@@ -177,7 +195,7 @@ registerSkillEffect('buff', (c: SkillCtx) => {
   }
 
   // 只把"数"传进去，`rounds` / `hpPct` 是这一族的参数，不属于加成本身
-  const buffs: SpellBuffs = {
+  const buffs: BuffFields = {
     atkMul: p.atkMul,
     move: p.move,
     vision: p.vision,
@@ -186,7 +204,42 @@ registerSkillEffect('buff', (c: SkillCtx) => {
     splash: p.splash,
     wind: p.wind,
   };
-  applySpellBuffs(self, Number(p.rounds ?? 1), buffs);
+  /*
+   * 2026-12-04 第 6 步：改成"每门法术挂自己那条状态"。
+   *
+   * 以前只有一条 `spell-buff`，面板上全是「术法加持」——
+   * 玩家看不出这是体术还是灵目术。现在按法术 id 挂对应状态，
+   * 状态名就是法术名，面板直接显示「体术 2 回合」。
+   *
+   * 数值仍放 `statusData`：倍率（×3）和依赖场况的加成本来就表达不了，
+   * 由 `CULTIVATION_HOOKS` 里的 damage / modifyAttacks 去读。
+   * **核心不知道这些法术叫什么**，它只认 `StatusDef` 的通用钩子。
+   */
+  const rounds = Number(p.rounds ?? 1);
+  const spellId = (c.skill as { id?: string } | undefined)?.id ?? '';
+  const stateId = SPELL_STATE_BY_SPELL[spellId];
+  /*
+   * 没登记就**当场抛错**，不做兜底。
+   *
+   * 2026-12-04 用户定：「老的 spell-buff 直接删掉清理干净，不然以后的开发者
+   * 过来或许会沿着这个兜底重新把以前的乱象搞出来，而静默失效是能排查出来的问题。」
+   *
+   * 兜底的坏处不是"多一段代码"，而是它给了后来人一条"不用登记也能跑"的路——
+   * 那条路走通了，就会出现第二套加成来源，然后有人给它加字段、加特例……
+   * 而报错只是一次启动失败，五秒钟就能改好。
+   */
+  if (!stateId) {
+    throw new Error(`法术「${spellId}」没有登记状态：在 SPELL_STATE_BY_SPELL 里加一行`);
+  }
+  applySpellState(self, stateId, rounds, {
+    ...(buffs.atkMul !== undefined ? { atkMul: buffs.atkMul } : {}),
+    ...(buffs.vision !== undefined ? { vision: buffs.vision } : {}),
+    ...(buffs.range !== undefined ? { range: buffs.range } : {}),
+    ...(buffs.move !== undefined ? { move: buffs.move } : {}),
+    ...(buffs.attacks !== undefined ? { attacks: buffs.attacks } : {}),
+    ...(buffs.splash !== undefined ? { splash: buffs.splash } : {}),
+    ...(buffs.wind ? { wind: 1 } : {}),
+  });
 
   const parts: string[] = [];
   if (buffs.atkMul) parts.push(`攻击 ×${buffs.atkMul}`);

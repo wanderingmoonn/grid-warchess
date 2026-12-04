@@ -28,8 +28,8 @@ import {
   type BuildList,
 } from '../core/build-list.ts';
 import { holdOf } from '../core/carry.ts';
-import { boardIdOf, boardOf, EARTH } from '../core/board.ts';
-import { hazardLines, hazardOn } from '../core/hazard.ts';
+import { attrsOf, boardIdOf, boardOf, EARTH } from '../core/board.ts';
+import { hazardLinesOf, hazardListOf } from '../core/hazard.ts';
 import type { BoardId } from '../core/types.ts';
 import { carrierBlock } from './carrier-block.ts';
 import { foldLimit, foldRows } from './list-fold.ts';
@@ -1332,7 +1332,23 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
        * 放在地形卡最上面一条，是因为它比"这格是月壤"重要得多——
        * 玩家点开一格，第一件该知道的事是"这里不能待"。
        */
-      const hazards = hazardLines(hazardOn(s, board));
+      const hazards = hazardLinesOf(hazardListOf(s, board));
+      /*
+       * 这张图的**物理条件**（重力、气压），2026-12-03 步 1。
+       *
+       * 和下面那行「环境」分开写：
+       *   · 条件 = 客观事实（重力 23、气压 1）；
+       *   · 环境 = 所以你吃什么亏（护甲 ÷5、移动 ×0.5）。
+       * 现在两者是**各自配置**的（环境还是手工挂的），所以必须分开显示，
+       * 不然玩家会以为"气压 1"就是"护甲 ÷5"的来源——那是步 3 之后才成立的。
+       *
+       * 地球缺省 100/100，和其它表一样：没有这个字段就是地表。
+       */
+      const attrs = attrsOf(s, board);
+      const attrsLine =
+        attrs.gravity === 100 && attrs.pressure === 100
+          ? ''
+          : `重力 ${attrs.gravity}% · 气压 ${attrs.pressure}%`;
       // 扩展写在格子上的东西（灵气浓度之类）：核心不认识，只把盒子递过去——
       // 和单位卡上的 getUnitPanelLines 一个口径。雾外不递（见上面的注释）。
       const extLines: string[] = [];
@@ -1365,10 +1381,15 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}防御加成</span><b>${info.defense}</b></div>
           ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久</b></div>` : ''}
           ${
+            attrsLine
+              ? `<div class="info-row stat-wide"><span class="stat-lbl">条件</span><b>${escapeHtml(attrsLine)}</b></div>`
+              : ''
+          }
+          ${
             hazards.length > 0
-              ? `<div class="info-row stat-wide"><span class="stat-lbl">环境</span><b style="color:var(--b)">${escapeHtml(
-                  hazards.join(' · '),
-                )}</b></div>`
+              ? `<div class="info-row stat-wide"><span class="stat-lbl">环境</span><b style="color:var(--b)">${hazards
+                  .map((l) => escapeHtml(l))
+                  .join('<br>')}</b></div>`
               : ''
           }
         </div>
@@ -2722,40 +2743,32 @@ function renderLog(input: PanelInput): string {
  * 一个整数，只能按 key 区分。写错单位比不写更糟：一个"中毒 3 层"会让人
  * 以为伤害要乘三。
  */
-/** 一条增益徽章的说明：它到底加了什么（悬停时看） */
-function buffSummary(buff: NonNullable<Unit['buff']>): string {
-  const parts: string[] = [];
-  if (buff.armor) parts.push(`护甲 +${buff.armor}`);
-  if (buff.armorPct) parts.push(`护甲 +${Math.round(buff.armorPct * 100)}%`);
-  if (buff.magicRes) parts.push(`魔抗 +${buff.magicRes}`);
-  if (buff.splashImmune) parts.push('免疫溅射');
-  return parts.length > 0 ? parts.join('，') : '临时增益';
-}
-
 function statusRow(u: Unit): string {
   const chips: string[] = [];
   for (const [key, val] of orderedStatuses(u.status)) {
     const def = STATUS_REGISTRY[key];
     const name = def?.name ?? key;
-    const unit = key === 'burn' ? '层' : '回合';
-    chips.push(`<span class="status-chip st-${key}" title="${escapeHtml(def?.summary ?? name)}">
-        <b>${escapeHtml(name)}</b><i>${val} ${unit}</i>
-      </span>`);
-  }
-
-  /*
-   * 药力 / 技能增益（`u.buff`）也挂在这一排。
-   *
-   * 它和中毒、减速是同一类东西：**有明确的剩余回合数**，到点自己消失。
-   * 以前它只出现在属性下面的修正项里（"甲 +12 护体丹"），那地方读起来
-   * 像地形或永久加成——玩家既不知道它会到期，也看不到还剩几回合。
-   *
-   * 排在减益后面：减益先看（决定这回合该怎么打），增益是"我还剩什么本钱"。
-   */
-  if (u.buff) {
-    const turns = Math.max(1, u.buff.turns ?? 1);
-    chips.push(`<span class="status-chip st-buff" title="${escapeHtml(buffSummary(u.buff))}">
-        <b>${escapeHtml(u.buff.label ?? '增益')}</b><i>${turns} 回合</i>
+    /*
+     * 显示文字由状态自己决定（`StatusDef.label`）。
+     *
+     * 以前这里硬编码"burn 是层数、其余是回合"，那是状态系统只有几条状态时
+     * 的临时办法：每加一条特殊单位就得回来改这里。现在每条状态自己说怎么显示。
+     *
+     * 没写 `label` 的走兜底「名称 N 回合」——绝大多数状态就是回合数。
+     */
+    const text = def?.label ? def.label(val) : `${name} ${val} 回合`;
+    /*
+     * 悬停说明：优先用状态自己算的 `detail`（能读到"这次加了几点"），
+     * 没有就退回 `summary` 那句静态文案。
+     *
+     * 2026-12-04 第 8 步。以前只有 `summary`：「圣旗 2 回合」+
+     * "护甲、魔抗提升"——玩家不知道这次是 3 点还是 5 点，
+     * 而圣旗的加值由技能参数决定，每次可能不一样。
+     */
+    const data = u.statusData?.[key];
+    const detail = def?.detail?.(val, data) ?? def?.summary ?? name;
+    chips.push(`<span class="status-chip st-${key}" title="${escapeHtml(detail)}">
+        <b>${escapeHtml(def?.label ? text : name)}</b>${def?.label ? '' : `<i>${val} 回合</i>`}
       </span>`);
   }
 

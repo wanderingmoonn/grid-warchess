@@ -188,7 +188,7 @@ registerSkillEffect('record', (c) => {
         kill: (x) => `${c.api.utype(s, x.type).name}被一声断喝震落`,
       });
       dealt += r.dealt;
-      if (p.root) rootFor(u, p.root);
+      if (p.root) rootFor(c.api.putStatus, u, p.root);
     }
     c.result.log = `${name}施放${skillName}：唤「${want}」，${hits.length} 人落马（共 ${dealt} 点伤害，耗 ${cost} 灵力）`;
     return;
@@ -228,7 +228,7 @@ registerSkillEffect('record', (c) => {
       hurt: (x) => `${c.api.utype(s, x.type).name}被七箭钉住，受到 ${out} 点伤害`,
       kill: (x) => `${c.api.utype(s, x.type).name}被七箭钉散`,
     });
-    if (hit && p.root) rootFor(victim, p.root);
+    if (hit && p.root) rootFor(c.api.putStatus, victim, p.root);
     c.result.log =
       `${name}施放${skillName}：报「${guess} 岁」——` +
       (hit ? `正中！${c.api.utype(s, victim.type).name} 受到 ${r.dealt} 点伤害并被钉住` : `猜错了，只擦到 ${r.dealt} 点`);

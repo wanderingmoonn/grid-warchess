@@ -20,9 +20,12 @@
  *
  * ── 为什么用状态来管时长 ────────────────────────────────────────
  *
- * 盾的数值放 `Unit.custom.shield`，但**是否生效**看状态 `spell-shield`：
+ * 盾的数值放 `Unit.statusData['spell-shield']`，**是否生效**看状态 `spell-shield`：
  * 状态到期，钩子就读不到盾，等于自动消散。这样不用在回合切换、死亡、驱散
  * 三四处各写一遍清理。
+ *
+ * 2026-12-04：数值原来放 `Unit.custom.shield`，现在放 `statusData`——
+ * **键就是状态 id**，数据和回合数在同一个地方，不再"状态数回合、custom 存值"。
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
@@ -46,6 +49,14 @@ registerStatus({
   id: SHIELD_STATUS,
   name: '护体灵光',
   summary: '身上有一层护盾，先替自己挨打',
+  /*
+   * 纯增益（护盾）。**2026-12-04 第 6 步已和数值一起搬进状态表**——
+   * 盾值放 `Unit.statusData['spell-shield']`，面板能看到「护体灵光 N 回合」。
+   */
+  polarity: 'buff',
+  tier: 1,
+  from: 'cultivation',
+  order: 740,
 });
 
 /** 护盾的数值。`hp` 会随着吸收而减少 */
@@ -55,10 +66,15 @@ export interface Shield {
   armor: number;
 }
 
-/** 此刻生效的护盾（状态没挂上就是没有——到期自动失效，不需要清理代码） */
+/**
+ * 此刻生效的护盾（状态没挂上就是没有——到期自动失效，不需要清理代码）。
+ *
+ * 2026-12-04 状态并表 第 6 步：数据源从 `custom.shield` 换成 `statusData`。
+ * 函数签名不变，调用点（hooks.ts 两处）一行都没动。
+ */
 export function shieldOf(u: Unit): Shield | undefined {
   if (((u.status?.[SHIELD_STATUS] ?? 0) as number) <= 0) return undefined;
-  const sh = u.custom?.['shield'] as Shield | undefined;
+  const sh = u.statusData?.[SHIELD_STATUS] as Shield | undefined;
   return sh && sh.hp > 0 ? sh : undefined;
 }
 
@@ -66,16 +82,16 @@ export function shieldOf(u: Unit): Shield | undefined {
 export function putShield(u: Unit, sh: Shield, rounds: number): void {
   u.status ??= {};
   u.status[SHIELD_STATUS] = Math.max(u.status[SHIELD_STATUS] ?? 0, rounds);
-  u.custom = { ...(u.custom ?? {}), shield: sh };
+  u.statusData = { ...(u.statusData ?? {}), [SHIELD_STATUS]: sh };
 }
 
 /** 盾碎了：连状态一起摘掉，钩子立刻读不到它 */
 export function breakShield(u: Unit): void {
   if (u.status) u.status[SHIELD_STATUS] = 0;
-  if (u.custom) {
-    const rest = { ...u.custom };
-    delete rest['shield'];
-    u.custom = rest;
+  if (u.statusData) {
+    const rest = { ...u.statusData };
+    delete rest[SHIELD_STATUS];
+    u.statusData = rest;
   }
 }
 

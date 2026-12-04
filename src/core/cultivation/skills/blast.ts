@@ -482,8 +482,8 @@ registerSkillEffect('blast', (c) => {
   const notes: string[] = [];
   for (const v of cast.victims) {
     if (v.hp <= 0) continue;
-    if (p.stun) stunFor(v, p.stun);
-    if (p.root) rootFor(v, p.root);
+    if (p.stun) stunFor(c.api.putStatus, v, p.stun);
+    if (p.root) rootFor(c.api.putStatus, v, p.root);
     if (p.sunder) timedStatusFor((u, k, n) => c.api.putStatus(u, k, n), v, 'sunder', p.sunder);
     // 先击退再击落：落点按最终位置算，撞到的人才是真的被压到的那个
     if (p.knockback) knockback(c, v, cast.point, p.knockback);

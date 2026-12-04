@@ -14,7 +14,7 @@ import { EARTH, boardIdOf, boardOf } from '../board.ts';
 import { tileAtOn } from '../query.ts';
 import { passable } from '../config.ts';
 import { attackableTargets, cityCaptureProblem, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildActionFor, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
-import { occupantAt, utype } from '../rules.ts';
+import { occupantAt, recruitPriceOf, unitYieldAt, utype } from '../rules.ts';
 import { eraDef } from '../config.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
 import { stanceOf } from './types.ts';
@@ -1066,11 +1066,49 @@ function planEconPosts(
      * 出生序没有删掉，只降级成**同代价时的并列判据**（`seniority`）。
      * ════════════════════════════════════════════════════════════════
      */
-    /* 候选岗：同城同兵种，取"离城最近"的前 N+2 个（留两个余量给配对挑） */
+    /*
+     * ════════════════════════════════════════════════════════════════
+     * **候选岗：按"回本最快"挑，不只按"离城最近"**（阶段 6 §37，2026-11-29 22:40）
+     *
+     * 旧写法只留"离城最近的 N 个"——实测后果（`E-2-01`）：
+     * 远处 (6,8)~(10,8) 有一排 **产 15** 的森林岗，而近处是产 7~8 的平原/丘陵；
+     * 候选池只收最近的 N 个 → **产 15 的岗根本没进过池子** → 兵全散在产 4~7 的地方。
+     *
+     * ── 用户三条纠正（原话）────────────────────────────
+     *
+     * > "回本最快"注意加上到岗时间，通常情况下或许取最近的岗位就行。
+     * > 剔掉有些过分了，让那些岗位排序靠后一些就行了，
+     * > 因为有些地形会被迫在"前方"安排经济产区，因为有时候没有后方。
+     *
+     * 所以：
+     *   ① 排序键 = **回本手数 + 到岗手数**（`gold ÷ yield + turns`）——两项都是"手"，
+     *      这就是 `econPaybackTurns` 的同一个式子，不引入第二个口径；
+     *   ② **危险岗不剔除，只降权**：按敌人 ETA 加一段惩罚（见 `risk`）。
+     *      剔除会出事——"有些地形会被迫在前方安排经济区，因为有时候没有后方"；
+     *   ③ 池子放宽到 N+2 个，让"远但高产"的岗有机会进池。
+     * ════════════════════════════════════════════════════════════════
+     */
+    const DANGER_WEIGHT = 3;
     const cands = usable
       .filter((p) => p.type === type && p.cityId === cityId)
-      .sort((a, b) => a.turns - b.turns || (a.y * boardOf(s, EARTH).w + a.x) - (b.y * boardOf(s, EARTH).w + b.x))
-      .slice(0, units.length);
+      .map((p) => {
+        /*
+         * **危险降权**（不是剔除）：敌人几手能摸到这一格 → 每早一手，排序键虚增 `DANGER_WEIGHT`。
+         *
+         * 为什么不剔：用户明确说"有些地形会被迫在'前方'安排经济产区，因为有时候没有后方"。
+         * 剔掉等于"没有后方就不许发展"，那是错的。降权 = "能选后方就选后方，没得选仍然会去"。
+         *
+         * 系数 3 的来历：一局 40~100 手、经济兵回本 6.5 手，
+         * 3 手风险 ≈ 半个回本周期——大到足以把"贴着敌城的高产岗"排到后面，
+         * 又没大到"永远不去"。**它是这里唯一的拍板系数，单独写出来，方便以后重定。**
+         */
+        const eta = world.foeEta({ x: p.x, y: p.y });
+        const risk = Number.isFinite(eta) ? Math.max(0, 20 - eta) * DANGER_WEIGHT : 0;
+        return { spot: p, cost: p.gold / Math.max(1, p.yield) + p.turns + risk };
+      })
+      .sort((a, b) => a.cost - b.cost || (a.spot.y * boardOf(s, EARTH).w + a.spot.x) - (b.spot.y * boardOf(s, EARTH).w + b.spot.x))
+      .slice(0, units.length + 2)
+      .map((x) => x.spot);
     if (cands.length === 0) {
       for (const u of units) {
         if (!keepSet.has(u.y * boardOf(s, EARTH).w + u.x)) posts[u.id] = { x: u.x, y: u.y };
@@ -1210,6 +1248,25 @@ function planEconPosts(
             ok = false;
             break;
           }
+          /*
+           * **链上不许有"必须空"的格子**（2026-11-30 14:40，城格死锁的真因）。
+           *
+           * 这一段是"建链搬运"：把中间每个人的岗位改写成"链上下一步"（`posts[mover.id] = to`）。
+           * 如果链从城格里穿过去，那个人的岗位就被改成**城格**，
+           * 而城格是 `keepClear`——`stepToward` 不许往那儿走 → 他的 `actFor` 返回 null →
+           * **他永远不动，也不会让开**。
+           *
+           * 实测（`E-2-01` T19）：u64 的岗位是 (17,2)，正是城格；
+           * 它站在 (17,1) 也走不出去，四个兵在 2×2 的城格里谁也不动，
+           * 4 个产兵格全被占 → 金 982 造不出兵 → `armyWorth` 只剩 1。
+           *
+           * 从洞那一端算链时只看了"有没有人"，没看"这格许不许停"。
+           * 这里补上：链上出现 keepClear 格，**整条放弃**（和撞格同样的处理）。
+           */
+          if (keepSet.has(cell)) {
+            ok = false;
+            break;
+          }
           const isSink = idx === ch.cells.length - 1;
           const occ = s.units.find((v) => v.y * boardOf(s, EARTH).w + v.x === cell);
           if (isSink) {
@@ -1263,21 +1320,148 @@ function planEconPosts(
    * 两格森林一次都没用上，总产反而低。
    * 钱的问题交给"买不起就跳过"，不掺进排序。
    */
+  /*
+   * ════════════════════════════════════════════════════════════════
+   * **③ 下一个造谁：两段式（回本时间 → 容差内比产量）**
+   * （阶段 7 §L，2026-11-30 13:40；用户 13:18 定的口径，13:34 "先按这个测一下"）
+   *
+   * ── 用户的口径（原话）────────────────────────────
+   *
+   * > 人在决定要用哪种经济兵的时候会考虑几种属性：一个是**包含走到岗位耗时的回本时间**，
+   * > 一个是**产量**。**回本时间差异不大的时候，一般会选择产量大的**，
+   * > 因为回本时间里面的小数点没什么用。
+   *
+   * ── 为什么前四次都失败 ───────────────────────────
+   *
+   * 前四次都在找**一个尺子**（每金 / 每格 / 手数），全部失败：
+   *
+   *   · 每金（产 ÷ 价）：**没算走到岗的时间**、**没有容差** → 永远选最便宜的；
+   *   · 每格（产）：**不管价** → 永远选最贵的，会破产（实测经济兵只剩 3 个）；
+   *   · 手数（产 × 手 − 价）：`left` 恒约 20 时退化成"每格"。
+   *
+   * 人的做法**不是折中，是另一个结构**：
+   *
+   *     第一段：算回本手数 = 造价 ÷ 产量 + 走到岗几手
+   *     第二段：在回本"差不多"的里面，**挑产量最大的**
+   *
+   * "差不多"承认了一个事实：**回本差 0.5 手没有意义**（一局 100 手，那是噪声）。
+   *
+   * ── 数据验证（附录 L.3）─────────────────────────
+   *
+   *   谷地：种植园主 产24 价120 回本 **7.00** ＝ 农民 产9 价45 回本 **7.00**
+   *         → 回本一样，产量 2.7 倍 → **选种植园主**（人就是这么做的）
+   *   平原：农业公司 回本 7.42 vs 农民 8.43，产量 48 vs 7 → **选农业公司**
+   *   森林：伐木工 回本 7.83 vs 种植园主 12.00 → 超出容差 → **只能选伐木工**
+   *
+   * ── 唯一要拍的系数：容差 ─────────────────────────
+   *
+   * `PAYBACK_TOLERANCE = 0.15`：**回本差不到 15% 就当一样**。
+   * 一局 100 手、经济兵回本 7 手左右 → 15% ≈ 1 手。
+   * 这就是用户那句"回本时间里面的小数点没什么用"的量化。
+   * 它是**比值**（手数 ÷ 手数），扩展包不影响。
+   *
+   * ── 危险降权 ───────────────────────────────────
+   *
+   * 沿用之前的口径（`DANGER_W`）：贴敌城的岗把"到岗手数"往上加，
+   * **只影响排序，不剔除**（用户 22:40："有些地形会被迫在前方安排经济区，因为有时候没有后方"）。
+   * ════════════════════════════════════════════════════════════════
+   */
   const gold = s.players[world.me]?.gold ?? 0;
-  let next: { type: string; x: number; y: number } | undefined;
+  const PAYBACK_TOLERANCE = 0.15;
+  const DANGER_W = 3;
+  /*
+   * 候选 = 每个空岗 × 每个造得起的经济兵。
+   * **同一个格子能派不同代的兵**（谷地上，种植园主和农民产出分别是 24 和 9），
+   * 这正是旧写法看不到的（它一格只认一个"天然"兵种）。
+   */
+  type Pick = { type: string; x: number; y: number; yield: number; payback: number };
+  const picks: Pick[] = [];
+  /*
+   * **两段式只在"不紧急"的时候用**（2026-11-30 13:55）。
+   *
+   * 实测 `S-012`（守城题）：两段式会挑**更贵**的经济兵（回本更快，但一把要 120 金），
+   * 于是同一笔钱能造的经济兵变少、挤掉防守兵——那局我方兵从 3 个掉到 1 个（T3~T7）。
+   *
+   * 判据：**城守得住才按两段式挑贵的**；守不住（`defensible !== 'hold'`）时
+   * 退回老口径（每格产出最高的那个，也就是按当前代最便宜的那类），
+   * 让钱尽量留在兵上。
+   *
+   * "回本快所以值得买贵的"这个逻辑在**能安心发展**的时候成立；
+   * 城要塌的时候，钱花在兵上比花在更贵的农民上更值。
+   */
+  const calm = world.myCities.every((c) => !c.ruined && world.defensible(c).state === 'hold');
+  /* 这座城最高能造到第几代（引擎硬规则：只能造 ≤ 城代的兵） */
+  const cityEra = world.myCities.reduce((n, c) => Math.max(n, c.era ?? 1), 1);
+  /*
+   * ⚠️ **`usable` 每格只有一个兵种**（`econSpots()` 用"产出最高"给每格定了属性），
+   * 所以只在 `usable` 上取候选，**高层兵永远进不了池子**——
+   * 谷地上它登记的是"农民岗（产 9）"，而种植园主在同一格产 24，却不在候选里。
+   *
+   * 这里**不动 `econSpots()`**（它被 5 处共用，改结构会连带一片），
+   * 只在本函数内按"格子的坐标"重新展开：每格试一遍所有造得起的兵。
+   * 坐标取自 `usable`（那些格已经过"期限内产得出、不能站人、不是桥口"的筛选）。
+   */
   for (const p of usable) {
     const k = p.y * boardOf(s, EARTH).w + p.x;
     if (claimed.has(k)) continue;
     if (s.units.some((v) => v.y * boardOf(s, EARTH).w + v.x === k)) continue;
-    if (p.gold > gold) continue; /* 买不起就跳过，换下一个岗 */
-    if (!next) {
-      next = { type: p.type, x: p.x, y: p.y };
-      continue;
+    const eta = world.foeEta({ x: p.x, y: p.y });
+    const risk = Number.isFinite(eta) ? Math.max(0, 20 - eta) * DANGER_W : 0;
+    /* 到岗手数（含危险折算）：先扣掉它，再看回本 */
+    const walk = p.turns + risk;
+    for (const def of Object.values(s.unitTypes)) {
+      if (def.category !== 'economy') continue;
+      /*
+       * **城代不够的一律不进候选**（2026-11-30 13:45，`S-015` 实测逼出来的）。
+       *
+       * 第一版只判"买得起"，没判"造得出"。而 4 代农业公司回本只要 5.42 手
+       * （比 2 代伐木工的 7.83 更短），于是 2 代的城一直选中它 →
+       * 引擎每次都拒 → **10 手一个经济兵都没造出来，产出 0**。
+       *
+       * 城代是引擎的硬规则（只能造 ≤ 城代的兵），所以这里必须按它剪枝，
+       * 不能指望"拒了会自动换下一个"（`next` 只返回一个候选，拒了就是空手）。
+       */
+      if ((def.era ?? 1) > cityEra) continue;
+      const g = unitYieldAt(s, { type: def.id } as never, p.x, p.y).gold ?? 0;
+      if (g <= 0) continue;
+      const price = recruitPriceOf(s, world.me, def).gold;
+      if (price > gold) continue; /* 买不起就跳过 */
+      picks.push({ type: def.id, x: p.x, y: p.y, yield: g, payback: price / g + walk });
     }
-    const cur = spots.find((q) => q.x === next!.x && q.y === next!.y)!;
-    if (p.yield > cur.yield || (p.yield === cur.yield && p.turns < cur.turns)) {
-      next = { type: p.type, x: p.x, y: p.y };
+  }
+  let next: { type: string; x: number; y: number } | undefined;
+  if (!calm) {
+    /* 紧急：退回老口径（未认领格里产出最高的那个，产出相同取近的） */
+    for (const p of usable) {
+      const k = p.y * boardOf(s, EARTH).w + p.x;
+      if (claimed.has(k)) continue;
+      if (s.units.some((v) => v.y * boardOf(s, EARTH).w + v.x === k)) continue;
+      if (p.gold > gold) continue;
+      if (!next) {
+        next = { type: p.type, x: p.x, y: p.y };
+        continue;
+      }
+      const cur = spots.find((q) => q.x === next!.x && q.y === next!.y)!;
+      if (p.yield > cur.yield || (p.yield === cur.yield && p.turns < cur.turns)) {
+        next = { type: p.type, x: p.x, y: p.y };
+      }
     }
+  } else if (picks.length > 0) {
+    /* 第一段：最短回本 */
+    const minPay = Math.min(...picks.map((q) => q.payback));
+    /* 第二段：容差内按产量降序（产量相同取回本短的，再相同取格号小的，保证可复现） */
+    const lim = minPay * (1 + PAYBACK_TOLERANCE);
+    const cand = picks
+      .filter((q) => q.payback <= lim)
+      .sort(
+        (a, b) =>
+          b.yield - a.yield ||
+          a.payback - b.payback ||
+          a.y * boardOf(s, EARTH).w + a.x - (b.y * boardOf(s, EARTH).w + b.x) ||
+          (a.type < b.type ? -1 : a.type > b.type ? 1 : 0),
+      );
+    const w0 = cand[0]!;
+    next = { type: w0.type, x: w0.x, y: w0.y };
   }
 
   /*
@@ -2013,9 +2197,23 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
   const bridgePlan =
     !!city && (decision.kind === 'bridge' || decision.kind === 'press');
   const reserveGold = bridgePlan && city && world.needsBridge(city) ? bridgePrice : 0;
-  const spendCap =
+  /*
+   * **`save` 就是"这一手不采购"**（阶段 8 问题 b，2026-12-01）。
+   *
+   * `R-1-01` 实测：T5 起 `spend.mode` 已经是 `save`、`cap = 金 − 重建费 = 437`，
+   * 但 `recruitAction` 把 `cap` 当成"**最多**能花 437"，于是照样买了 1 个农民 +
+   * 下一手又买了 3 个火枪——**钱全花在采购上，重建费没了**。
+   *
+   * "留 203 金给重建费"这句话的语义是**一分都不花**（钱留在账上，下一手还在），
+   * 不是"最多花 437"。所以 `save` 一律封到 0。
+   * `cap` 仍然算出来，保留它作为"重建费预算"的记录（面板和理由都用得着）。
+   *
+   * ⚠️ 这条**只改"已经在 save 的钱"**：`save` 的语义本来就是"这一期不花"，
+   * 之前之所以没做到，是 `cap` 被下游当成了额度。修的是这一处不一致。
+   */
+  let spendCap: number | undefined =
     decision.spend.mode === 'save'
-      ? decision.spend.cap
+      ? 0
       : reserveGold > 0
         ? Math.max(0, (s.players[world.me]?.gold ?? 0) - reserveGold)
         : undefined;
@@ -2922,6 +3120,34 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
 
   const econPlan = planEconPosts(s, world, mem);
   /*
+   * **invest（为升级攒钱）：这一刻要不要真的攒，由计划层判**（阶段 6 §22 / 3a''，2026-11-29 16:35）。
+   *
+   * 决定层只说"我想攒到第 N 代"，它**看不见经济岗有没有铺满**（那是这里的 `econPlan.next`）。
+   * 所以：
+   *   · 还有经济岗 → **降级**成"先铺经济"的语义（`spendCap` 保持 undefined = 照常花）；
+   *   · 已经铺满   → 真的攒，这一期一分钱不花（`spendCap = 0`）。
+   *
+   * 用户 2026-11-29 15:28 的原话正是这个意思：
+   * "单纯攒钱不造经济单位等升级，一定会拖慢发展"。
+   *
+   * 为什么放在这里而不是 `spendCap` 最初那一处：那时 `econPlan` 还没算出来。
+   * 第一版的实现顺序错了一次（`econPlan` 在 700 行之后），tsc 当场拦下——分工没错，位置错了。
+   */
+  if (decision.spend.mode === 'invest' && !econPlan.next && spendCap === undefined) spendCap = 0;
+  /*
+   * **攒钱期间还有空的经济岗 → 先补经济兵**（阶段 6 §28，2026-11-29 18:50）。
+   *
+   * 用户 2026-11-29 15:28 的原话："**单纯攒钱不造经济单位等升级，一定会拖慢发展**"。
+   *
+   * 实测（`E-2-01`）：`invest` 期间场上**只剩 3 个经济兵，空岗 186 个**，一手都没补，
+   * 于是攒了 16 手钱、经济没长大、开打之后被逐个打光（`econYield = 0`）。
+   *
+   * 决定层判不了这个：它看不见 `econPlan.next`（那是计划层的账）。
+   * 所以在这里兜底——**攒钱模式也有一个"经济优先级"**：
+   * 只要还有空岗，这一手照造经济兵（不花战斗兵的钱，攒钱的大头不受影响）。
+   */
+
+  /*
    * 这一手"有没有人真要用关键格"——决定要不要赶人（见 `planYield` 顶部）。
    *
    * · 产兵口：这城现在买得起至少一个兵（战斗或经济），说明接下来可能要造。
@@ -3106,6 +3332,10 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
     const seenType = new Set<string>();
     for (const c of world.myCities) {
       for (const o of world.affordableCombat(c, Number.MAX_SAFE_INTEGER)) {
+        /* 水军一律不计（2026-11-30 13:00，用户："先禁止造任何船"）。
+         * 这是"估算战力"的地方，船算进来会把"造一堆开不上岸的船"评估成很强的样子
+         * （`bestPerCell` 的注释里记过同样的坑）。采购那边已经在 `recruitAction` 关掉了。 */
+        if (utype(s, o.type).domain === 'water') continue;
         if (seenType.has(o.type)) continue;
         seenType.add(o.type);
         picks.push({ type: o.type, gold: o.gold, worth: unitWorthOfType(s, o.type) });
@@ -3346,6 +3576,11 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
     horizon,
     upgrade: upgradePlan.upgrade,
     upgradeBlocked: upgradePlan.blocked,
+    /*
+     * **战斗兵清单**（阶段 8 第 2 件）：决定层算好了，这里原样交给采购。
+     * 不在这一层重算，也不再排序——排序回去就变回"挑性价比"（附录 Y/Z/AA 三次失败）。
+     */
+    battleBuys: decision.upgrade?.battleBuys ?? undefined,
     lane,
     bands: outBands,
     buildBand: outBuildBand,

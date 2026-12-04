@@ -1036,6 +1036,8 @@ export function recruitAction(
   world: World,
   need?: NonNullable<Constraints['need']>,
   cap?: number,
+  /** 决定层给的兵种清单（有敌情时才有；见 `Constraints.battleBuys`） */
+  battleBuys?: string[],
 ): Action | null {
   const gold = Math.min(s.players[world.me]?.gold ?? 0, cap ?? Infinity);
   for (const info of world.cities) {
@@ -1049,7 +1051,26 @@ export function recruitAction(
      *
      * 唯一要保的是"留一格空位"，那条不在这里——由 `cityPostCell` 保证守军不把城格站满。
      */
-    const opts = world.affordableCombat(info.city, gold);
+    /*
+     * **禁止造任何水军**（2026-11-30 13:00，用户要求："先禁止造任何船，之后再搞船"）。
+     *
+     * 为什么：`affordableCombat` **不区分水陆**——只要城边有一点水，它就返回楼船/炮艇，
+     * 而 v4 照单全收。回放里能看到"造一堆开不上岸的船"。
+     *
+     * 这个坑在别处已经踩过并修过一处（`world.bestPerCell` 的注释）：
+     *
+     * > `affordableCombat` 会返回楼船/炮艇（城边有点水就能造），它们 worth 高（楼船 108）
+     * > 但只能在水上走。第一版因此把"2 代 + 24 个楼船"算成 2592 战力，
+     * > 比"3 代 + 34 个戟兵"（2550）还高，于是 E-2-03 里 v4 升了两代就停手、
+     * > 去造一堆开不上岸的船。
+     *
+     * 但那只修了"升级比价"那一处，**采购这一路没有**。现在在**唯一的采购入口**上关掉，
+     * 一处就覆盖全部（`recruitAction` 是所有战斗兵采购的唯一出口）。
+     *
+     * ⚠️ 这是**临时禁令**，不是设计。真正的做法是"有水路要走才造水军"
+     * （涉水作战、跨河运兵、海图），那属于阶段 6 的"船"那一项，还没开始。
+     */
+    const opts = world.affordableCombat(info.city, gold).filter((o) => utype(s, o.type).domain !== 'water');
     /*
      * **闸 1：打得穿吗**（2026-11-25，P2-2a）。
      *
@@ -1127,21 +1148,122 @@ export function recruitAction(
      * 两条各算一遍强弱，同一手采购里出现两种"更强"，谁对说不清。
      * 现在只有一个数：**相对战力**（`unitWorthOfType`），分母由瓶颈决定（格子紧不除、钱紧除单价）。
      */
+    /*
+     * ════════════════════════════════════════════════════════════════
+     * **排序里加"能扛几回合"**（阶段 7 §T，2026-11-30 16:35）
+     *
+     * ── 为什么身价一个人不够 ────────────────────────
+     *
+     * 身价算的是「**6 个 X 对 6 个 Y**」的战绩（`FIT_N = 6`，见 world.ts:232），
+     * 它**不是"一个兵多强"**，所以"加总"没有意义（附录 S）。
+     * 更要紧的是：**它没有"我在这个局面下能不能活下来"这一项**。
+     *
+     * `S-012` 实测（用户 16:25 提醒"装甲车攻击次数是 2"）：
+     *
+     *     装甲车: 攻 22 × burst 2 = **44 净伤/回合**，护甲 5
+     *
+     *     | 兵      | 护甲 | 它一回合打掉 | **它几回合杀我** |
+     *     |---------|------|--------------|------------------|
+     *     | 火枪兵  | 3    | 38           | **1**            |
+     *     | 戟兵    | 5    | 34           | **2**  ← 唯一能扛两回合 |
+     *     | 臼炮    | 2    | 40           | **1**            |
+     *     | 弩兵    | 1    | 42           | **1**            |
+     *
+     * **除了戟兵，全是一回合死。** 而身价里 `musketeer` 3.52 > `halberdier` 0.39——
+     * 身价说火枪兵强 9 倍，实战说火枪兵**活不过一个回合**。
+     *
+     * ── 加什么：`ceil(我血 ÷ 他净伤)` = **我能挨几个回合** ──
+     *
+     * 净伤 = `(敌攻 − 我护甲) × 敌 burst`（引擎的公式，见 `rules.ts` 的 armor 那处）。
+     *
+     * 它**乘在身价上**（不是替代身价）：
+     *
+     *     score = 身价 × 能扛回合数 ÷ 分母
+     *
+     * 乘法而不是换掉的理由：身价管"打得疼不疼"，这个管"活不活得下来"，
+     * **两个都要**。换掉的话又变成"只挑血厚的"（v3 的那种病）。
+     * 乘上去之后，火枪兵 3.52×1 = 3.52 对 戟兵 0.39×2 = 0.78——
+     * **身价优势还在，但不会被"活不过一回合"骗过去**（要活不下去时前一项会归零）。
+     *
+     * ⚠️ 这是**排序**，不是**配比**：它能让 v4 在有威胁时挑扛得住的，
+     * 但还不能自动配出"2 个肉盾 + 4 个输出"。
+     * ════════════════════════════════════════════════════════════════
+     */
+    /** 敌方主要威胁的「每回合净伤」和「攻击次数」——用来算"我挨几个回合" */
+    const foeHitters = world.foeCombat.map((u) => {
+      const d = utype(s, u.type);
+      return { atk: d.atk ?? 0, burst: d.burst ?? 1 };
+    });
+    /** 这个兵种在最强威胁面前能挨几个回合（没有威胁 → 不惩罚，给 1） */
+    const surviveRounds = (typeId: string): number => {
+      const me = utype(s, typeId);
+      const armor = me.armor ?? 0;
+      const hp = me.maxHp ?? 1;
+      let worst = 0;
+      for (const f of foeHitters) {
+        const perRound = Math.max(0, f.atk - armor) * f.burst;
+        if (perRound <= 0) continue;
+        worst = Math.max(worst, Math.ceil(hp / perRound));
+      }
+      return worst > 0 ? worst : 1;
+    };
     const pickScore = (o: { type: string; gold: number }): number => {
       const worth = unitWorthOfType(s, o.type);
       const divisor = need?.bottleneck === 'cell' ? 1 : Math.max(1, o.gold);
-      return worth / divisor;
+      return (worth * surviveRounds(o.type)) / divisor;
     };
     const byScore = (a: { type: string; gold: number }, b: { type: string; gold: number }): number =>
       pickScore(b) - pickScore(a) || a.gold - b.gold || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0);
+    /*
+     * ══════════════════════════════════════════════════════════════════════
+     * **清单优先：有敌情时照决定层给的清单造**（阶段 8 第 2 件，2026-11-30 22:40）
+     *
+     * ── 为什么不再排序 ──────────────────────────────────────────
+     *
+     * 上面那套 `byScore` 是「身价 × 能扛回合 ÷ 价格」。身价那个数算的是
+     * "6 个 X 打 6 个池子中位数"，**不看眼前这群敌人、也不能相加**；
+     * 而除以价格会让它永远偏向便宜的兵——阶段 7 试过三版对局身价排序，全部净负。
+     *
+     * 现在决定层已经用 `world.battlePlan()` 把"每一代 × 贪心买兵 × 打完剩几个"
+     * 算完了，**清单就是结论**：照第一个"还造得起"的兵造一个就行。
+     *
+     * 造不起清单里的这个 → 往后找下一个（清单里通常是同一个兵重复 4~6 次）→
+     * 一个都造不起 → 落回原来的排序（攒钱 / 后续补兵还得有个兜底）。
+     *
+     * ⚠️ 只在 `con.battleBuys` 有值时生效。发展期那个字段是空的，**行为一字不变**。
+     * ══════════════════════════════════════════════════════════════════════
+     */
+    const list = battleBuys;
+    const pickFromList = (opts2: Array<{ type: string; gold: number }>): Array<{ type: string; gold: number }> => {
+      if (!list || list.length === 0) return [];
+      /*
+       * 清单里通常有重复（"火枪 ×5"）：**同一个兵种只留一条候选**——
+       * 采购是"这一次造哪个"，重复项没有任何信息，只会让循环多看几遍。
+       */
+      const seen = new Set<string>();
+      const out: Array<{ type: string; gold: number }> = [];
+      for (const want of list) {
+        if (seen.has(want)) continue;
+        seen.add(want);
+        const hit = opts2.find((o) => o.type === want);
+        if (!hit) continue;
+        const okGate = !need || (need.usable.includes(want) && need.survivable.includes(want));
+        if (!okGate) continue;
+        out.push(hit);
+      }
+      return out;
+    };
+    const fromList = pickFromList(ok.length > 0 ? ok : opts);
     const pick =
-      ok.length > 0
-        ? [...ok].sort(byScore)
-        : need
-          ? allowedToPad
-            ? [...opts].sort(byScore)
-            : []
-          : [...opts].sort(byScore);
+      fromList.length > 0
+        ? fromList
+        : ok.length > 0
+          ? [...ok].sort(byScore)
+          : need
+            ? allowedToPad
+              ? [...opts].sort(byScore)
+              : []
+            : [...opts].sort(byScore);
     for (const opt of pick) {
       const a: Action = { type: 'RECRUIT', cityId: info.city.id, unitType: opt.type };
       const r = applyAction(s, a);

@@ -20,6 +20,7 @@ import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
 import type { TerrainDef } from './terrain-defs.ts';
+import type { PlanetSpec } from './types.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -31,6 +32,8 @@ import type { AbilityDef } from './abilities.ts';
 // 留痕种类（水雷/地雷……）的接口。同样只 import type：实现在 core/marks.ts，
 // 那边只依赖 types.ts，不会绕回来。
 import type { MarkKindDef } from './marks.ts';
+// 单位状态的接口。同样只 import type：实现在 core/statuses.ts，注册由第 2 步接。
+import type { StatusDef } from './statuses.ts';
 // 光环的声明式数据。同样只 import type：auras.ts 才是合并实现，
 // 而且它反过来要用 activeExpansions，写反了就是一个环。
 import type { AbilityApi, AuraSpec, HitCtx } from './ability-hooks.ts';
@@ -664,6 +667,20 @@ export interface ExpansionHooks {
   modifySplash?: (c: SplashCtx) => number;
 
   /**
+   * 纯函数：修正**魔法抗性**。
+   *
+   * 为什么是扩展钩子而不是 `StatusDef` 的字段（2026-12-04 修正）：
+   * 用户指出「魔攻和魔抗是奇想包才有的东西，也是设计时对核心的污染」。
+   * 核对属实——`config.ts` 里带 `magicAtk` 的单位**一个都没有**，
+   * 魔法那 17 行全是为奇想包加的。
+   *
+   * 所以状态系统**不再**碰魔抗：圣旗的「魔抗 +4」由奇想包用这个钩子实现，
+   * 状态只负责"还剩几回合"。将来把魔法整段搬进奇想包时，
+   * 这个钩子跟着一起走，核心不用再动。
+   */
+  modifyMagicRes?: (c: { state: GameState; unit: Unit; magicRes: number }) => number;
+
+  /**
    * 纯函数：扩展给兵种面板提供自定义的信息行。
    * 返回一个字符串数组，UI 会原样渲染在面板上。
    * 核心引擎不会读取这里的逻辑，只负责把它们画出来。
@@ -1137,6 +1154,24 @@ export interface Expansion {
    */
   marks?: MarkKindDef[];
   /**
+   * 这个扩展带来的**单位状态**（中毒、灼烧、麻痹……）。
+   *
+   * 和 `abilities` / `marks` 同一个模式，但有两点不一样：
+   *
+   * 1. **注册是全量的，不看这一局勾了哪些扩展。**
+   *    理由和兵种能力一致：自定义兵种编辑器里勾了「淬毒」，
+   *    在没开奇想包的局里也该照样生效。真按扩展过滤会变成
+   *    "玩家自己配的兵，换一局就哑了"，而且静默失败。
+   *    每条状态用 `StatusDef.from` 记住自己属于谁。
+   *
+   * 2. **没填 `from` 时由注册器自动补成这个扩展的 `id`**，
+   *    所以一般不用手写。
+   *
+   * ⚠️ 2026-12-04 第 0 步只加了字段，**注册还没切过来**：
+   *    现在各包仍在自己文件里调 `registerStatus(...)`。第 2 步才改成声明式。
+   */
+  statuses?: StatusDef[];
+  /**
    * 这个扩展额外带来的兵种。
    * 不勾选这个扩展，这些兵种就不会出现在本局的兵种表里。
    */
@@ -1254,6 +1289,31 @@ export interface Expansion {
    * `terrainDefs` 是"定义"。只写名字不写定义会被测试拦下来。
    */
   terrainDefs?: readonly TerrainDef[];
+  /**
+   * 这个扩展带来的**星球** —— 只适合「**声明式**」（2026-12-03 步 8 / 步 4 定位）。
+   *
+   * ── 两种造图模式，别混（用户 2026-12-03 定：并存）──────────
+   *
+   * | 模式 | 适合什么 | 在这儿吗 |
+   * |---|---|---|
+   * | **声明式** | 开局固定几张：月球、以后的火星 | ✅ 用 `planets` |
+   * | **工厂式** | 运行时按需造、能造多张、编号现编：空间站、以后的殖民站 | ❌ 自己造 |
+   *
+   * 判据一句话：**"固定有几个" → 声明式；"玩家能造第 N 个" → 工厂式。**
+   *
+   * 工厂式怎么造：直接往 `s.boards[id]` 里塞（照 `space/station.ts` 的
+   * `deployStationAt`），id 自己编（`station-3` 这种）。
+   * 别塞进这里——声明是"开局就有"的东西，玩家造的东西不该在开局列表里。
+   *
+   * 写一条 = 开局时多一张图、星图上多一个节点、地图列表里多一行。
+   * 以前这些都得在核心的初始化代码里手写 `s.boards.moon = createMoonBoard(…)`。
+   *
+   * 规矩（和地形那套一样）：
+   *   · **没加载这个扩展，这些图一格都不出现**；
+   *   · 图的名字、地形、属性、航线都跟着扩展走，核心不认识它们；
+   *   · 保存进存档的是造好的图本身（`s.boards[id]`），所以读档不依赖扩展还在不在。
+   */
+  planets?: readonly PlanetSpec[];
   mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。

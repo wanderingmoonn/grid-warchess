@@ -82,10 +82,9 @@ import {
   stationBuildProblem,
   tickStationTravel,
 } from './station.ts';
-import { earthW } from '../query.ts';
 import type { Expansion, UnitActionOption } from '../expansions.ts';
 import { registerTerrainDefs } from '../terrain-defs.ts';
-import { MOON_BOARD, createMoonBoard, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
+import { MOON_BOARD, MOON_PLANET, MOON_MIN_SIZE, MOON_SIZE_RATIO } from './moon.ts';
 import { boardIdOf } from '../board.ts';
 import {
   ALL_SILOS,
@@ -136,8 +135,9 @@ import { PLAYER_ORDER } from '../types.ts';
 import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
 import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
 import { returnActions, setReturnStation, RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
+import { claimStatuses } from '../statuses.ts';
 import { ASTRONAUT, CREW_STATION_ABILITY, HULL_REPAIR_ABILITY, ORBITAL_GUARD, ORBITAL_GUARD_ID, ORBITAL_TROOPER, SPACE_ENGINEER, SPACE_TROOPER, SPACESUIT_ABILITY, VOID_WALK_ABILITY } from './astronaut.ts';
-import { createStarmap, nodeName, nodeOf, starmapOf } from './starmap.ts';
+import { nodeName, nodeOf, starmapOf } from './starmap.ts';
 import { tickTransit, transitCountOf } from './transit.ts';
 
 /**
@@ -198,6 +198,8 @@ function withSkills(def: UnitTypeDef, skills: SkillDef[]): UnitTypeDef {
 
 export const SPACE_AGE: Expansion = {
   id: 'space-age',
+  /* 这个包的状态清单（2026-12-04 状态并表 第 2 步）：定义在 return-to-orbit.ts，这里只声明归属 */
+  statuses: claimStatuses('space-age', ['orbital-charge']),
   name: '太空时代',
   blurb: '月球、发射井、星图与空间站：把战争推到轨道上，再反哺地面。',
   summary:
@@ -297,6 +299,13 @@ export const SPACE_AGE: Expansion = {
       surface: false,
     },
   ],
+  /*
+   * 这个扩展带来的星球（2026-12-03 步 8）。
+   *
+   * 一条声明 = 一张图 + 星图上那个节点 + 它的属性 + 它连出去的航线。
+   * 加第二颗星球就往这个数组里再放一条，**核心一行不用改**。
+   */
+  planets: [MOON_PLANET],
   terrains: ['regolith', 'crater', 'deck', 'void', 'wreck'],
   manualNotes: [
     `月球尺寸 = max(${MOON_MIN_SIZE}, round(地球边长 × ${MOON_SIZE_RATIO}))，`
@@ -401,7 +410,8 @@ export const SPACE_AGE: Expansion = {
       + '沿航道开到别的星球轨道，站内坐标一格不动，变的只是它挂在哪颗星球上。'
       + '航程 = 航道距离 ÷ 航速（向上取整、至少 1 回合），地月距离 6，'
       + '所以 1 台推进器 3 回合、2 台 2 回合、3 台 2 回合、5 台 1 回合。'
-      + '<b>推进器不影响火箭</b>：直飞月球的火箭弹道固定，1 回合到。',
+      + '<b>火箭不跨星球飞</b>：它只负责"地面 → 自己头顶那座站"，一次到位；'
+      + '要从一颗星球去另一颗，只能靠装了推进器的站沿航道开。',
     '<b>星图</b>：左上角面板里点「查看星图」。星图把每颗星球画成一格，'
       + '连线就是航道；点星球能看到轨道上停着哪些站、有没有东西正在飞来，'
       + '还能直接「前往」那张图或那座站。点连线能看到航程与路上的东西。'
@@ -735,18 +745,16 @@ export const SPACE_AGE: Expansion = {
           teachMissileSilo(def.builds, def.era ?? 0);
         }
       }
-      // 已经有月球就别重复生成（导入存档、重开同一局）
-      if (!state.boards?.moon) {
-        state.boards ??= {};
-        state.boards.moon = createMoonBoard(earthW(state), state.seed);
-      }
       /*
-       * 星图：月球有了就补一张"地球 ↔ 月球"的图。
+       * 造星球 / 建星图**不在这里做**（2026-12-03 步 8）。
        *
-       * 老存档（11-12 之前）没有这个字段，`starmapOf` 会在第一次用到时
-       * 按现有棋盘补一张——这里先建好，读档之后面板、发射井立刻能用。
+       * 核心在 `setup.ts` 里统一调 `ensureDeclaredPlanets(state)`：
+       * 照着 `SPACE_AGE.planets` 这份声明造图、建星图。
+       * 扩展不需要写任何钩子，只要声明。
+       *
+       * 这里只剩"读档之后立刻把星图补出来"这一句（老存档没有这个字段时，
+       * `starmapOf` 会按现有棋盘补一张）。
        */
-      state.starmap ??= createStarmap({ moon: !!state.boards.moon });
       starmapOf(state);
     },
 

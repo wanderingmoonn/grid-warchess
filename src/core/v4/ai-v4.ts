@@ -25,7 +25,7 @@ import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai-meta.ts';
 import { nextClaimedAction, primeUnitClaims } from '../unit-ai-turn.ts';
 import { playerView } from '../fog.ts';
 import { boardOf, EARTH } from '../board.ts';
-import { buildWorld, unitWorth, type World } from './world.ts';
+import { buildWorld, unitWorth, unitWorthOfType, type World } from './world.ts';
 import { decide } from './decide.ts';
 import { constrain } from './constrain.ts';
 import { actFor, plannedRebuild, recruitAction, recruitEcon, takeEnc } from './tactics.ts';
@@ -192,6 +192,14 @@ function planTurn(s: GameState, me: PlayerId): TurnPlan & { memory: V4Memory } {
     econSince: econSinceMemo(s, me, mem),
     econHome: econHomeMemo(s, me, mem, world),
     eraPlan: eraPlanMemo(s, decision, mem, s.turn),
+    /*
+     * **`invest` 的承诺**（阶段 7 §A.5）：锁住"这一期在为哪一代攒钱"，
+     * 让它跨手保持——`spend.mode` 每手重算的话，`army` 一出现就把攒的钱花光
+     * （919 实测：攒到 20~50 就被打断，永远到不了 360）。
+     *
+     * 和 `eraPlan` 是同一个形状：**记事实（哪一代、第几手立的、管到第几手），不记理由。**
+     */
+    investPlan: investPlanMemo(s, decision, mem, s.turn),
     /*
      * **预警点的承诺**（阶段 5 §2.2b）：只有真的派出去人才记。
      * 记了就是一个决定期不动——`T_def` 会跳（实测 1↔9 手），不锁住的话哨兵会来回走。
@@ -814,6 +822,89 @@ function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): v
  * 包括"目标已经达成"（那时 `upgrade` 是 undefined，承诺必须留着，否则下一手又重新规划，
  * 又会挑一个更贵的代，就是原来的漂移）。
  */
+/**
+ * **这座城守得住吗**——`army` 模式下"补不补经济"的分水岭（阶段 6 §35，2026-11-29 21:50）。
+ *
+ * 用 `world.defensible` 的三档判据（"现有守军 + 城自己的产能，挡不挡得住"），
+ * **不另外造一套**：那已经是全项目唯一一份"守不守得住"的算术。
+ *
+ * 没有城（极端局面）也算守得住——那时没有可丢的东西。
+ */
+function holdable(s: GameState, world: World): boolean {
+  void s;
+  const cities = world.myCities;
+  if (cities.length === 0) return true;
+  return cities.every((c) => world.defensible(c).state === 'hold');
+}
+
+/**
+ * **`invest` 的承诺**：这一期在为哪一代攒钱（阶段 7 §A.5，2026-11-30 08:55）。
+ *
+ * ── 三个分支 ──────────────────────────────────────────
+ *
+ * ① `spend.mode !== 'invest'` → 承诺可以作废（这一手没在攒了，理由在 `withSpend` 里判过）
+ * ② `invest` 且与现有承诺同一代 → 沿用（不动 `since` / `untilTurn`）
+ * ③ `invest` 但是新一代 → **立新承诺**（`since = 现在`，`until = 现在 + 承诺期`）
+ *
+ * ── 承诺期多长 ─────────────────────────────────────────
+ *
+ * 用 `saveTurns × 1.5`（"预计攒几手"再留一半余量）。
+ * 不用固定 6 手的原因：要升到第 5 代时 `saveTurns` 可能是 15 手，
+ * 固定 6 手会让承诺在攒到一半时自己到期（又回到"每手重算"的病）。
+ *
+ * 上下夹一下：至少 3 手（太短等于没锁），最多 `developTurns()`（不超出发展期）。
+ */
+function investPlanMemo(
+  s: GameState,
+  decision: Decision,
+  mem: V4Memory,
+  turn: number,
+): V4Memory['investPlan'] {
+  const prev = mem.investPlan ?? null;
+  const sp = decision.spend;
+  /*
+   * **`invest` 之外不立刻清承诺**（2026-11-30 09:00）。
+   *
+   * 第一版这里写的是 `return null`，于是"只要这一手没在攒钱，承诺就没了"——
+   * 一个骚扰、一次补兵、一次架桥，都把攒到一半的目标清掉，下一手从零开始。
+   * 实测 `E-2-01`：承诺 T1 立、T3 无、T6 立、T7 无……一直在打转。
+   *
+   * 现在：**只有两种事让它作废**——
+   *   · 承诺期到了（`turn > untilTurn`）
+   *   · 那座城已经升到目标代了（或没了）
+   * 其余情况（守城 / 补兵 / 骚扰 / 攒钱）**都保留**。
+   * 决定层每一手会重新判"这一手能不能攒"，记忆层不再替它做决定。
+   */
+  if (!prev) return sp.mode === 'invest' ? freshPlan(s, sp, turn) : null;
+  const city = s.cities.find((c) => c.owner === 'A' && !c.ruined);
+  const reached = !city || (city.era ?? 1) >= prev.targetEra;
+  if (turn > prev.untilTurn || reached) return sp.mode === 'invest' ? freshPlan(s, sp, turn) : null;
+  if (sp.mode !== 'invest') return prev;
+  /*
+   * 目标代从 `cap` 反查不出来（那是钱），所以从 `why` 里读不行——
+   * 决定层把目标代写进了 `eraPlan` 那一侧会被覆盖，这里用 `cap` 对应到的阶梯代反推：
+   * 最稳的做法是让 `withSpend` 直接带上 `targetEra`。见 `SpendPlan.targetEra`。
+   */
+  if (prev && prev.targetEra === sp.targetEra) return prev;
+  return freshPlan(s, sp, turn);
+}
+
+/** 立一个新承诺（`since` = 现在，`until` = 现在 + 承诺期） */
+function freshPlan(s: GameState, sp: Decision['spend'], turn: number): V4Memory['investPlan'] {
+  const targetEra = sp.targetEra;
+  if (targetEra === undefined) return null;
+  /*
+   * 承诺期 = `saveTurns × 1.5`（"预计攒几手"再留一半余量），夹在 `[3, 边长×2]`。
+   *
+   * 不用固定 6 手：要升到第 5 代时 `saveTurns` 可能是 15 手，固定 6 手会让承诺
+   * 攒到一半就自己到期（又回到"每手重算"的病）。
+   */
+  const save = sp.saveTurns ?? 3;
+  const horizon = Math.max(1, Math.floor(boardOf(s, EARTH).w * 2));
+  const span = Math.min(horizon, Math.max(3, Math.ceil(save * 1.5)));
+  return { targetEra, since: turn, untilTurn: turn + span };
+}
+
 function eraPlanMemo(
   s: GameState,
   decision: Decision,
@@ -1003,15 +1094,180 @@ export function aiNextActionV4(
      * 结论：**编制是"最少要几个"，不是"最多造几个"**——采购该按缺口补员、按产兵格刹车，
      * 不该拿编制去封顶。"缺员时优先造兵"那条在决定层的 `withSpend` 里做。
      */
-    const army = recruitAction(s, world, con.need, con.spendCap);
+    /*
+     * ══════════════════════════════════════════════════════════════
+     * **骚扰期兵数封顶**（阶段 7 §I，2026-11-30 12:20）
+     *
+     * ── 前三次失败的真因（终于查到了）──────────────────
+     *
+     * 探针实测（`E-2-01`，见附录 I.5 方案 A）：
+     *
+     *     T10 【封顶】兵6需3 spend=army econNext=lumberjack 金215→3 造[crossbow,tower_ship] ❌没造经济
+     *     T11 【封顶】兵8需3 spend=army econNext=lumberjack 金180→16 造[crossbow,crossbow]  ❌没造经济
+     *
+     * **`econNext` 是 lumberjack（有空岗），但一手经济兵都没造。**
+     *
+     * 原因：这一分支写的是 `army ?? recruitEcon(...)`，
+     * 而 **`recruitAction` 不看缺口、买得起就返回一个兵**——`army` 永远不为空，
+     * `recruitEcon` **永远轮不到**。
+     *
+     * 所以前三次"封顶"改的都是**一个根本不参与决策的数**：
+     * 我把 `army` 换成 `null` 只在第 2、3 版做了一半（那时还没加这里的判断），
+     * 而第 1 版改的是 `bandGap`，压根没进这个分支。
+     *
+     * ── 现在真的把它接上 ────────────────────────────
+     *
+     * 骚扰期、且兵数够（`myCombat >= 来犯身价 ÷ 我方身价`）→ **`army = null`**，
+     * 于是表达式落到 `recruitEcon`，钱真的变成经济兵。
+     *
+     * 判据用**身价**不是个数（个数版净负 2，见附录 H）：
+     * `E-2-01` 里敌方 1~2 代兵合计身价 1.7~2.6，我方 3 代火枪兵一个 1.05 → 需 2~3 个。
+     * ══════════════════════════════════════════════════════════════
+     */
+    const raid = holdable(s, world) ? world.raid() : undefined;
+    let raidCapped = false;
+    if (raid) {
+      const myEra = world.myCities.reduce((n, c) => Math.max(n, c.era ?? 1), 1);
+      let bestWorth = 0;
+      for (const info of world.cities) {
+        for (const o of world.affordableCombat(info.city, s.players[me]?.gold ?? 0)) {
+          if ((utype(s, o.type).era ?? 1) > myEra) continue;
+          bestWorth = Math.max(bestWorth, unitWorthOfType(s, o.type));
+        }
+      }
+      const need = Math.max(1, Math.ceil(raid.worth / Math.max(1e-9, bestWorth)));
+      /*
+       * **只在"敌兵真的在咬经济兵"时才封顶**（2026-11-30 12:25，第 4 版）。
+       *
+       * 前三版都只看"有敌兵靠近"就封顶，`S-012` 因此丢城：
+       * 它一开始判 `hold`（守得住），封顶让兵不够，**后来城就丢了**——
+       * 这是自我实现的失败（`neverLostCity → 0/1`）。
+       *
+       * `onEcon > 0` 才是"这是骚扰"的**铁证**：敌人正在杀我的经济兵，
+       * 派几个兵把它赶走 / 打死就够，剩下的钱继续基建。
+       * 敌人只是靠近、还没咬经济兵 → **不封顶**，那是"可能要打过来"，得老实造兵。
+       *
+       * 这也回到用户 2026-11-30 00:01 原话的边界：
+       * "**判断来的只是骚扰**"——骚扰的特征是**它在打经济**，不是"它离得近"。
+       */
+      /*
+       * **封顶再加一条：战力必须够看**（2026-11-30 14:00）。
+       *
+       * 实测 `E-2-01`：只按"兵数够"封顶时，部队战力掉到 **1**（门槛 3）——
+       * 因为"够用"是按**身价**算的，而身价不看我方兵被打了多少、也不看敌方是不是在逼近城。
+       *
+       * 现在要求 **我方战力 ≥ 来犯战力**（`foeWorth` 就是 `raid().worth`，同一个数）。
+       * 这不是新口径：它和"按身价算出需要几个"是**同一个不等式的两边**，
+       * 只是从"个数够"改成"战力够"——个数够不代表打得过（残血的老兵身价还是原值）。
+       */
+      const myWorth = world.myCombat.reduce((n, u) => n + unitWorthOfType(s, u.type), 0);
+      raidCapped =
+        raid.onEcon > 0 && world.myCombat.length >= need && myWorth >= raid.worth;
+    }
+    const army = raidCapped ? null : recruitAction(s, world, con.need, con.spendCap, con.battleBuys);
     const rec =
       sp.mode === 'save'
         ? null
-        : sp.mode === 'econOnly'
+        : sp.mode === 'invest'
+          ? /*
+             * invest（为升级攒钱）：**这一笔攒钱要花的回合数 > 经济兵回本手数**，才造经济兵
+             * （用户 2026-11-29 18:34 定的口径）。
+             *
+             * 原话："**大于回本时间的攒钱活动通常可以用造经济兵加速**"。
+             *
+             * 为什么要分：造经济兵和攒升级费**抢同一份金币**。
+             *   · 攒钱只要几手（下一代的 220 金）→ 造经济兵会把钱花光、反而推迟升级；
+             *   · 攒钱要十几手（下 2 代以上）→ 这几手里经济兵早回本了（实测 6~6.5 手），
+             *     不造就等于**白扔 6 手的收入**。
+             *
+             * 判据就是两个手数比大小，整数/小数都行，**没有刻度问题**。
+             * 回本手数从 `sp.payback` 来（决定层算的：造价÷产出 + 走到岗上几手）。
+             */
+            /*
+             * **`saveTurns > payback` 才造经济兵**（用户 2026-11-29 18:34）。
+             *
+             * 两个数都是"手"：`saveTurns` = 照现在收入还要攒几手；`payback` = 经济兵几手回本
+             * （造价÷产出 + 走到岗上几手，取最近的那个岗）。
+             *
+             * 用户原话："**大于回本时间的攒钱活动通常可以用造经济兵加速**"。
+             * 反过来——攒钱只要两三手就够，造经济兵会把钱花光、推迟升级，就不造。
+             */
+            /*
+             * **`invest` 期间一律补经济兵**（阶段 6 §35，2026-11-29 21:55 定稿）。
+             *
+             * 这里原来有一条 `saveTurns > payback` 的精细化判据（用户 18:34 提的），
+             * 逻辑本身是对的——**但它有一个没写出来的前提：不造经济兵省下的钱真的会留到升级**。
+             *
+             * 实测把这个前提推翻了（附录三十五）：
+             *   T4 金 261 / T7 金 533，`econNext` 一直有空岗，却因为"攒钱只要 2~3 手、
+             *   比回本 6.5 手短"，一手经济兵都不造；
+             *   然后 T8 一切到 `army`，这 533 金**被战斗兵花光**，经济兵再也没补上。
+             *
+             * 所以判据的假设不成立 → **不许它决定"造不造"**。
+             * 用户的打法（177 产出 vs v4 的 32）也说明：v4 现在缺的是"造经济兵这个动作本身"，
+             * 不是"造不造的精细取舍"。**先让它做到人已经在做的事，再谈优化。**
+             */
+            /*
+             * ════════════════════════════════════════════════════════════
+             * **`invest` 期间遇到骚扰：先兵后经济**
+             * （阶段 7 §P，2026-11-30 15:30；用户 15:24 "我决策时会先考虑造兵，剩下的钱造经济单位"）
+             *
+             * ── 病 ──────────────────────────────────────────
+             *
+             * 这里原来直接 `recruitEcon(...)`，**一次 `army` 都不调**。
+             * 实测 `E-2-01`：
+             *
+             *     T6  spend=invest  敌2个在咬经济  →  造 herder, herder（全是经济兵）
+             *     T8  spend=invest  无骚扰         →  造 herder×3
+             *     T10 spend=invest  无骚扰         →  造 herder×3
+             *     T12 spend=army                   →  造 crossbow 后才补经济
+             *
+             * **收到骚扰的那几手，v4 在攒钱 → 手上一分钱都不给兵。**
+             * 用户的顺序正好相反：先造兵，剩下的钱再造经济单位。
+             *
+             * ── 改法：骚扰期（`raid` 有值）先兵 ──────────────
+             *
+             * 判据用的是**同一个 `raid()`**（城守得住 + 敌兵逼到边上），没有新量：
+             *
+             *   · 有骚扰 → `army ?? recruitEcon`（先兵，兵够了/造不起才经济）
+             *   · 没骚扰 → 照旧 `recruitEcon`（攒钱期间不该造兵去送死）
+             *
+             * **不改变"攒钱"这个决定本身**——`invest` 仍然是 `invest`，
+             * 只是这一手先花一笔在兵上。兵力缺口由 `army` 自己按缺口补（`con.need.gap`）。
+             * ════════════════════════════════════════════════════════════
+             */
+            holdable(s, world) && world.raid()
+              ? (army ?? recruitEcon(s, world, con))
+              : recruitEcon(s, world, con)
+          : sp.mode === 'econOnly'
           ? recruitEcon(s, world, con)
           : sp.mode === 'econThenArmy'
             ? recruitEcon(s, world, con) ?? army
-            : army;
+            : /*
+               * **`army` 模式：守得住就顺手补经济**（阶段 6 §35，2026-11-29 21:50）。
+               *
+               * 用户的判断（原话）：
+               *
+               * > 我感觉是 v4 看到一些威胁就立刻不发展经济了。人操作的过程中如果判断来的只是骚扰，
+               * > 就会是**来多少兵造多少兵对策，剩下的钱继续基建**。
+               * > 现在 v4 估计不太会这种**同时进行 2 种动作**。
+               *
+               * 实测（附录三十五）：v4 从 T8 起一直是 `army`，经济兵 6→5→3→2→1→**0**，
+               * 而 `econNext` 一直有值（有空岗）。**它被打死一个就少一个，从不补。**
+               * 同期用户 16→25 个，产出 159→416。
+               *
+               * ── 判据：守得住就补 ────────────────────────────
+               *
+               * "守得住"用现成的 `world.defensible(city).state`，**不另外造一套**：
+               *   · `hold` → 城不会被打破 → **这是骚扰，不是亡国** → 按需要造兵，剩下的继续基建；
+               *   · 其他档 → 真守不住 → 钱全砸兵（保持原样，不拿经济冒险）。
+               *
+               * 顺序上**先兵后经济**：守住是前提（兵补不齐，经济铺了也会被打掉）。
+               * `army` 每手只返回一个动作，主循环会重复调用——兵够了自然轮到经济兵。
+               */
+              holdable(s, world)
+              ? army ?? recruitEcon(s, world, con)
+              : army;
     if (usable(rec)) {
       view.recruits += 1;
       /* 只记战斗兵：经济兵不占编队的编制 */

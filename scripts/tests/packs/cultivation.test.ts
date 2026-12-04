@@ -46,6 +46,7 @@ import {
 } from '../../../src/core/cultivation/skills/blood-rite.ts';
 import { getCultivationPanelLines } from '../../../src/core/cultivation/panel.ts';
 import { detailCardHtml } from '../../../src/ui/panel.ts';
+import { registerStatus, STATUS_REGISTRY } from '../../../src/core/statuses.ts';
 import {
   QI_BUILDING_SOURCE,
   QI_MAX,
@@ -3760,7 +3761,7 @@ export function run() {
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(3)); // 4 期
     teachSpell(mage, spellOf('yi-yuan-fu-shi')!);
-    rootFor(mage, 2);
+    rootFor(abilityApi.putStatus, mage, 2);
     assert.ok(isRooted(mage), '先挂个定身');
 
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'yi-yuan-fu-shi' });
@@ -3777,10 +3778,29 @@ export function run() {
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'zhu-xie-bi-yi' });
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const caster = byId(r.state, mage.id);
-    stunFor(caster, 2);
-    rootFor(caster, 2);
+    /*
+     * 2026-12-04 第 11 步：`stunFor` / `rootFor` 改成走 `putStatus`
+     * （以前它们自己直写 `u.status[...]`，绕过了免疫判断）。
+     * 这条用例现在验的是**真路径**：如果 putStatus 不挡负面，
+     * 下面两条断言就会红。
+     */
+    stunFor(abilityApi.putStatus, caster, 2);
+    rootFor(abilityApi.putStatus, caster, 2);
     assert.ok(!isStunned(caster), '麻痹挂不上');
     assert.ok(!isRooted(caster), '定身挂不上');
+
+    /*
+     * 2026-12-04 第 11 步新验的：**中毒、灼烧这类核心状态也该被挡**。
+     *
+     * 以前诸邪辟易只在 `stunFor` / `rootFor` / `timedStatusFor` 三处判断，
+     * 而中毒走的是核心的 `putStatusOn`——说明上写着"免疫减益"，
+     * 实际一条核心负面都挡不住。
+     */
+    for (const key of ['poison', 'burn', 'curse', 'slow']) {
+      assert.equal(abilityApi.putStatus(caster, key, 3), false, `负面「${key}」该被诸邪辟易挡住`);
+    }
+    // 增益不该被挡：挡了会变成"开了诸邪辟易就吃不了药"
+    assert.equal(abilityApi.putStatus(caster, 'spell-ti-shu', 2), true, '增益「体术」照常贴得上');
   });
 
   test('破碎虚空：射程拉满、攻击次数翻倍', () => {
@@ -5076,8 +5096,8 @@ export function run() {
     const r = doAct(s, qi.id, `use:${WARD_PILL.id}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === qi.id)!;
-    assert.equal(after.buff?.armorPct, 0.25, '要给 buff.armorPct');
-    assert.equal(after.buff?.turns, 2);
+    assert.equal(after.statusData?.['ward-pill']?.armorPct, 0.25, '要给 ward-pill 状态');
+    assert.equal(after.status?.['ward-pill'], 2, '回合数记在 status 里');
     const armorAfter = effectiveStats(r.state, after).armor;
     assert.ok(armorAfter > armorBefore, `护甲该变高：${armorBefore} → ${armorAfter}`);
     assert.equal(
@@ -5091,7 +5111,7 @@ export function run() {
     const r2 = doAct(r.state, qi.id, `use:${WARD_PILL.id}`);
     assert.ok(r2.ok, r2.ok ? '' : r2.reason);
     assert.equal(
-      r2.state.units.find((u) => u.id === qi.id)!.buff?.armorPct,
+      r2.state.units.find((u) => u.id === qi.id)!.statusData?.['ward-pill']?.armorPct,
       0.25,
       '药力只有一份，新药压旧药',
     );
@@ -5101,7 +5121,8 @@ export function run() {
     const { s, qi } = alchemyScene();
     addPill(qi, HEAL_PILL.id);
     addPill(qi, WARD_PILL.id);
-    qi.buff = { armorPct: 0.25, turns: 2, label: '护体丹' };
+    qi.status = { ...(qi.status ?? {}), 'ward-pill': 2 };
+    qi.statusData = { ...(qi.statusData ?? {}), 'ward-pill': { armorPct: 0.25 } };
 
     // 自己：看得见
     const mine = playerView(s, 'A').state.units.find((u) => u.id === qi.id)!;
@@ -5111,7 +5132,7 @@ export function run() {
     const foe = playerView(s, 'B').state.units.find((u) => u.id === qi.id);
     assert.ok(foe, '无雾模式下对手看得见这个单位');
     assert.deepEqual(foe!.custom?.pills, undefined, '对手数不出几颗');
-    assert.equal(foe!.buff?.armorPct, 0.25, '吃药的痕迹藏不住');
+    assert.equal(foe!.status?.['ward-pill'], 2, '吃药的痕迹藏不住');
 
     // 观战：不裁（复盘要看全）
     const replay = playerView(s, 'B', true).state.units.find((u) => u.id === qi.id)!;
@@ -5190,7 +5211,12 @@ export function run() {
       },
       true,
     );
-    const chip = /<span class="status-chip st-buff"[^>]*>\s*<b>([^<]+)<\/b><i>([^<]+)<\/i>/.exec(html);
+    /*
+     * 2026-12-04 状态并表 第 5 步：护体丹从 `Unit.buff` 搬成了状态 `ward-pill`，
+     * 所以徽章的 class 从 `st-buff` 变成 `st-ward-pill`——**这正是这步要验的东西**：
+     * 它现在和其他状态走同一条渲染路径。
+     */
+    const chip = /<span class="status-chip st-ward-pill"[^>]*>\s*<b>([^<]+)<\/b><i>([^<]+)<\/i>/.exec(html);
     assert.ok(chip, '药力要画成状态徽章（和中点/减速同一排）');
     assert.equal(chip![1], WARD_PILL.name, '徽章写丹药名');
     assert.ok(
@@ -5514,3 +5540,48 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
   if (stats.failed > 0) process.exit(1);
 }
+
+test('状态悬停说明能读到"这次加了几点"，不是只有静态文案', () => {
+  /*
+   * 2026-12-04 状态并表 第 8 步。
+   *
+   * 面板原来只显示「圣旗 2 回合」+ 静态 summary「护甲、魔抗提升」，
+   * 玩家永远不知道这次加的是 3 点还是 5 点——而圣旗的加值由技能参数决定。
+   *
+   * 现在状态可以给 `detail(val, data)`，面板拿它当悬停说明。
+   * 这条钉住两件事：① 有 data 时用 detail；② data 缺失（旧存档只有回合数）
+   * 时退回 summary，**不能崩**。
+   */
+  registerStatus({
+    id: 'test-detail',
+    name: '用例·明细',
+    summary: '静态文案（用例专用）',
+    polarity: 'buff',
+    tier: 1,
+    from: 'test',
+    order: 9999,
+    detail: (_val, data) => {
+      const d = data as { amount?: number } | undefined;
+      return d?.amount === undefined ? undefined : `加了 ${d.amount} 点`;
+    },
+  });
+  try {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    const u = place2(s, 'A', 'qi-cultivator', 5, 5);
+    const ctx = () => ({
+      view: playerView(s, 'A'), me: 'A' as const, selectedUnit: u,
+      selectedCityId: null, selectedCampId: null, selectedTile: null,
+    });
+
+    // ① 有数据：用 detail
+    u.status = { 'test-detail': 2 };
+    u.statusData = { 'test-detail': { amount: 7 } };
+    assert.ok(detailCardHtml(ctx(), true).includes('加了 7 点'), '悬停要说出具体数值');
+
+    // ② 旧存档只有回合数：退回 summary，不能崩
+    u.statusData = {};
+    assert.ok(detailCardHtml(ctx(), true).includes('静态文案'), '没有数据时退回 summary');
+  } finally {
+    delete STATUS_REGISTRY['test-detail'];
+  }
+});

@@ -1,205 +1,169 @@
 /**
- * 战力估值探针（S4）。
+ * **谁强谁弱——不带时代标签的尺子**（阶段 6 B1，2026-11-29；只读）。
  *
- * 只验机制，不跑对局：
- *   1. 单位战力按血量打折；
- *   2. 部队战力求和、建筑与工人不算；
- *   3. 战力比在构造局面下等于预期；
- *   4. 攻城输出只算够得着的，破城回合数 Infinity / 有限 两种都对；
- *   5. 同兵种翻倍，战力翻倍（线性）；
- *   6. 精锐（高代兵）比同数量低级兵强 —— 这是"数人头"和"算战力"的区别。
+ *   node --experimental-strip-types scripts/probe-strength.ts [--n 6] [--all]
  *
- * 用法：`npm run probe:strength`
+ * 用户 2026-11-29 11:19 定的口径：
+ *
+ * > 把"这个兵是哪个时代"盖住别看……就比能否判断出进斩杀线，能否判断出谁强。
+ *
+ * 所以这个探针**把所有能对打的兵放在一个池子里**（1~5 代全部陆军战斗兵，19 个），
+ * 互相打一遍，然后只问三件事：
+ *
+ *   ① **谁强**：19×18/2 = 171 对，"公式说谁更强"对不对得上引擎里的净胜人数（正反各打一次）
+ *   ② **斩杀线**：6 打 6 打一轮，"A 方一轮清掉对面几个"（`probe-salvo` 同一套结算）
+ *      → 公式能不能判断"这一对里谁是**能一轮清人**的那一方"
+ *   ③ **分组**：把 171 对按实测净胜的绝对值分档（0~2 / 3~5 / 6+），
+ *      分档看一致率——**碾压档必须几乎全对**，含糊档允许错。
+ *
+ * 读数不看"同代/跨代"两个字，只看这三组数。
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
-import { placeUnit } from '../src/core/sandbox.ts';
-import { distToCity } from '../src/core/rules.ts';
-import type { City, GameState, PlayerId, Unit } from '../src/core/types.ts';
-import {
-  armyStrength,
-  powerPerTurn,
-  productionCapacity,
-  productionSites,
-  projectedStrength,
-  offenseScore,
-  siegeOutput,
-  strengthRatio,
-  turnsToRaze,
-  unitStrength,
-} from '../src/core/ai-strength.ts';
+import { applyAction, utype } from '../src/core/rules.ts';
+import { b1WorthOfType, unitWorthOfType } from '../src/core/v4/world.ts';
+import { duel, flushDuelCache } from './lib/duel-cache.ts';
+import type { GameState, PlayerId, Unit } from '../src/core/types.ts';
 
-let pass = 0;
-let fail = 0;
-const ok = (cond: boolean, label: string): void => {
-  if (cond) {
-    pass += 1;
-    console.log(`  ok   ${label}`);
-  } else {
-    fail += 1;
-    console.log(`  FAIL ${label}`);
-  }
+const argOf = (name: string, dflt: string): string => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 && process.argv[i + 1] ? (process.argv[i + 1] as string) : dflt;
 };
+const N = Number(argOf('n', '6'));
+const SHOW_ALL = process.argv.includes('--all');
 
-/** 造一个空场：清掉所有单位，只留两座城，方便手工摆兵 */
-function emptyArena(seed = 11): GameState {
-  let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 3, aiLevel: 'tactic' }, seed);
-  s = { ...s, units: [] };
-  return s;
-}
+const s: GameState = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 1 }, 900);
+const name = (t: string): string => s.unitTypes[t]?.name ?? t;
 
-/**
- * 在空地上摆一个兵：从左下往右上找第一块"能站且没人"的地。
- *
- * 不写死坐标——12×12 的图上 (8,8) 可能是水，写死会让用例随地图生成红掉。
- * 这批用例只关心"战力怎么算"，不关心摆在哪。
- */
-function spawn(s: GameState, owner: PlayerId, type: string): GameState {
-  for (let y = s.h - 1; y >= 0; y--) {
-    for (let x = 0; x < s.w; x++) {
-      if (s.units.some((u) => u.x === x && u.y === y)) continue;
-      if (s.cities.some((c) => x >= c.x && x < c.x + 2 && y >= c.y && y < c.y + 2)) continue;
-      const r = placeUnit(s, owner, type, x, y);
-      if (r.ok) return r.state;
+/** 全部陆军战斗兵，按 id 排——**这就是全部标签**，代码里再没有别的分组 */
+const POOL = Object.values(s.unitTypes)
+  .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water')
+  .map((d) => d.id)
+  .sort();
+
+/* ── ② 斩杀线：A 打一轮，B 掉几个 ────────────────────────── */
+function salvo(typeA: string, typeB: string, n: number): number {
+  let st: GameState = createMatch({ ...DEFAULT_CONFIG, size: 14, startEra: 1, mapStyle: 'open' }, 7);
+  st = { ...st, units: st.units.filter((u) => st.unitTypes[u.type]?.category === 'building') };
+  for (const [owner, type] of [['A', typeA], ['B', typeB]] as Array<[PlayerId, string]>) {
+    for (let i = 0; i < n; i++) {
+      st.units.push({
+        id: `${owner}-${i}`,
+        owner,
+        type,
+        x: owner === 'A' ? 4 : 6,
+        y: 3 + i,
+        hp: utype(st, type).maxHp!,
+        moved: false,
+        acted: false,
+      } as never);
     }
   }
-  throw new Error(`没有空地摆 ${type}`);
-}
-
-console.log('1 单位战力：残血按比例打折');
-{
-  const s0 = emptyArena();
-  const type = Object.values(s0.unitTypes).find((d) => d.category === 'combat' && d.cost <= 80)!.id;
-  let s = spawn(s0, 'A', type);
-  const full = unitsOf(s).find((u) => u.owner === 'A')!;
-  const p1 = unitStrength(s, full);
-  ok(p1 > 0, `一个 ${type} 的战力 > 0（${p1.toFixed(2)}）`);
-  const hurt: Unit = { ...full, hp: Math.max(1, Math.floor(full.hp / 2)) };
-  const p2 = unitStrength(s, hurt);
-  ok(p2 < p1 && p2 > 0, '半血单位战力低于满血（仍 > 0）');
-  const dead: Unit = { ...full, hp: 0 };
-  ok(unitStrength(s, dead) === 0, '0 血战力为 0');
-}
-
-console.log('2 部队战力：工人/建筑不算，翻倍线性');
-{
-  let s = emptyArena();
-  const combat = Object.values(s.unitTypes).find((d) => d.category === 'combat' && d.cost <= 80)!.id;
-  const econ = Object.values(s.unitTypes).find((d) => d.category === 'economy')!.id;
-  s = spawn(s, 'A', combat);
-  const one = armyStrength(s, 'A');
-  s = spawn(s, 'A', combat);
-  const two = armyStrength(s, 'A');
-  ok(Math.abs(two - one * 2) < 1e-6, `两个同兵种战力是一个的两倍（${one.toFixed(2)} → ${two.toFixed(2)}）`);
-  const before = armyStrength(s, 'A');
-  s = spawn(s, 'A', econ);
-  ok(Math.abs(armyStrength(s, 'A') - before) < 1e-9, '经济单位不计入部队战力');
-}
-
-console.log('3 战力比：构造 2 打 1');
-{
-  let s = emptyArena();
-  const combat = Object.values(s.unitTypes).find((d) => d.category === 'combat' && d.cost <= 80)!.id;
-  s = spawn(s, 'A', combat);
-  s = spawn(s, 'A', combat);
-  s = spawn(s, 'B', combat);
-  const r = strengthRatio(s, 'A');
-  ok(Math.abs(r - 2) < 1e-6, `2 打 1 的比值是 2（实际 ${r.toFixed(3)}）`);
-  ok(Math.abs(strengthRatio(s, 'B') - 0.5) < 1e-6, '反过来是 0.5');
-}
-
-console.log('4 "高代兵比低级兵强"：数人头看不出来，战力能');
-{
-  let s = emptyArena();
-  // 找两个同代不同级的兵，尽量拉开价值
-  const combat = Object.values(s.unitTypes)
-    .filter((d) => d.category === 'combat' && d.cost > 0)
-    .sort((a, b) => b.cost - a.cost);
-  const strong = combat[0]!;
-  const weak = combat[combat.length - 1]!;
-  s = spawn(s, 'A', strong.id);
-  s = spawn(s, 'B', weak.id);
-  const ps = unitStrength(s, unitsOf(s).find((u) => u.owner === 'A')!);
-  const pw = unitStrength(s, unitsOf(s).find((u) => u.owner === 'B')!);
-  ok(ps > pw, `贵的兵战力更高（${strong.id} ${ps.toFixed(1)} > ${weak.id} ${pw.toFixed(1)}）`);
-}
-
-/** 贴着某座城摆兵（城四周的空地） */
-function spawnNextToCity(s: GameState, type: string, city: City): GameState {
-  // 要的是**贴着城**那一格，不是"第一块能摆的地"
-  let best: GameState | null = null;
-  let bestD = Infinity;
-  for (let dy = -3; dy <= 4; dy++) {
-    for (let dx = -3; dx <= 4; dx++) {
-      const r = placeUnit(s, 'A', type, city.x + dx, city.y + dy);
-      if (!r.ok) continue;
-      const u = r.state.units.find((x) => x.owner === 'A')!;
-      const d = distToCity(u, city);
-      if (d < bestD) {
-        bestD = d;
-        best = r.state;
-      }
+  st = { ...st, current: 'A' as PlayerId };
+  const alive = (o: PlayerId): Unit[] =>
+    st.units.filter((u) => u.owner === o && st.unitTypes[u.type]?.category === 'combat');
+  const before = alive('B').length;
+  for (let step = 0; step < n * 2; step++) {
+    const me = alive('A').find((u) => !u.acted);
+    if (!me) break;
+    const foes = alive('B');
+    if (foes.length === 0) break;
+    const target = [...foes].sort((a, b) => b.hp - a.hp)[0]!;
+    const r = applyAction(st, { type: 'ATTACK', unitId: me.id, targetId: target.id });
+    if (r.ok) st = r.state;
+    else {
+      const idx = st.units.findIndex((x) => x.id === me.id);
+      if (idx >= 0) st.units[idx] = { ...st.units[idx]!, acted: true, moved: true } as never;
     }
   }
-  if (!best) throw new Error('城边没有空地');
-  return best;
+  return before - alive('B').length;
 }
 
-console.log('5 攻城输出：够得着才算');
-{
-  let s = emptyArena();
-  const combat = Object.values(s.unitTypes).find(
-    (d) => d.category === 'combat' && d.cost <= 80 && (d.range ?? 1) >= 1,
-  )!.id;
-  const city = s.cities.find((c) => c.owner === 'B')!;
-  // 贴到城边
-  s = spawnNextToCity(s, combat, city);
-  const near = siegeOutput(s, 'A', city);
-  ok(near > 0, `贴城的单位有输出（${near}）`);
-  const turns = turnsToRaze(s, 'A', city);
-  ok(Number.isFinite(turns) && turns >= 1, `破城回合数有限（${turns}）`);
-  // 挪到地图另一头
-  // 挪到离城最远的那一格（不写死坐标：城可能就开在角落上）
-  let farSpot = { x: 1, y: 1 };
-  let farD = -1;
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const d = distToCity({ x, y }, city);
-      if (d > farD) {
-        farD = d;
-        farSpot = { x, y };
-      }
-    }
+/* ── ① 谁强：171 对全部打一遍 ──────────────────────────── */
+interface Pair {
+  a: string;
+  b: string;
+  /** 正反两次的净胜差之和（a 为正 = a 强） */
+  net: number;
+  /** a 打一轮能清几个 / b 打一轮能清几个 */
+  salvoA: number;
+  salvoB: number;
+}
+const pairs: Pair[] = [];
+/* ⚠️ **先跑完全部对局和全部斩杀线，再算任何模型**（2026-11-29 11:50）。
+   `duel()` 和 `salvo()` 都会拿到并**修改**同一批 `GameState` 对象，
+   边算边跑会让"先算谁"影响结果——之前 `probe-b1` 就是这么骗出来的不可复现读数。 */
+const rawDuels: Array<{ i: number; j: number; a: string; b: string; net: number; salvoA: number; salvoB: number }> = [];
+for (let i = 0; i < POOL.length; i++) {
+  for (let j = i + 1; j < POOL.length; j++) {
+    const a = POOL[i]!;
+    const b = POOL[j]!;
+    const r1 = duel(a, b, N);
+    const r2 = duel(b, a, N);
+    rawDuels.push({
+      i,
+      j,
+      a,
+      b,
+      net: r1.aLeft - r1.bLeft + (r2.bLeft - r2.aLeft),
+      salvoA: salvo(a, b, N),
+      salvoB: salvo(b, a, N),
+    });
   }
-  const far = { ...s, units: s.units.map((u) => (u.owner === 'A' ? { ...u, x: farSpot.x, y: farSpot.y } : u)) };
-  ok(siegeOutput(far, 'A', city) === 0, '离得远就没有输出');
-  ok(turnsToRaze(far, 'A', city) === Number.POSITIVE_INFINITY, '没输出时破城回合数是 Infinity');
-  ok(offenseScore(far, 'A', city) === 0, '砸不动时 offenseScore 归零');
+}
+for (const x of rawDuels) pairs.push({ a: x.a, b: x.b, net: x.net, salvoA: x.salvoA, salvoB: x.salvoB });
+
+/* ── 打分 ────────────────────────────────────────────────── */
+const models: Array<{ key: string; label: string; of: (s: GameState, t: string) => number }> = [
+  { key: 'old', label: '线上（旧公式）', of: unitWorthOfType },
+  { key: 'b1', label: 'B1（现在这版）', of: b1WorthOfType },
+];
+
+const rows: string[] = [];
+for (const m of models) {
+  const decided = pairs.filter((x) => x.net !== 0);
+  const okAll = decided.filter((x) => Math.sign(m.of(s, x.a) - m.of(s, x.b)) === Math.sign(x.net)).length;
+  const bands: Array<[string, number, number]> = [
+    ['碾压（净胜 6+）', 6, 999],
+    ['明显（净胜 3~5）', 3, 5],
+    ['胶着（净胜 1~2）', 1, 2],
+  ];
+  const bandStr = bands
+    .map(([label, lo, hi]) => {
+      const g = decided.filter((x) => Math.abs(x.net) >= lo && Math.abs(x.net) <= hi);
+      if (g.length === 0) return `${label} —`;
+      const ok = g.filter((x) => Math.sign(m.of(s, x.a) - m.of(s, x.b)) === Math.sign(x.net)).length;
+      return `${label} ${ok}/${g.length}=${((ok / g.length) * 100).toFixed(0)}%`;
+    })
+    .join(' | ');
+  /* 斩杀线：A 能清 B、B 清不了 A 的那些对，公式必须说 A 更强 */
+  const clears = pairs.filter((x) => x.salvoA > 0 && x.salvoB === 0);
+  const okClear = clears.filter((x) => m.of(s, x.a) > m.of(s, x.b)).length;
+  const bothClear = pairs.filter((x) => x.salvoA > 0 && x.salvoB > 0);
+  const okBoth = bothClear.filter((x) => Math.sign(m.of(s, x.a) - m.of(s, x.b)) === Math.sign(x.net)).length;
+  rows.push(
+    `\n## ${m.label}\n` +
+      `- 谁强（全部 ${decided.length} 对）：**${okAll}/${decided.length} = ${((okAll / decided.length) * 100).toFixed(0)}%**\n` +
+      `- 分档：${bandStr}\n` +
+      `- 斩杀线：一边能清、另一边清不了的有 **${clears.length}** 对，公式判断对 **${okClear}** 对` +
+      `（${clears.length ? ((okClear / clears.length) * 100).toFixed(0) : '—'}%）\n` +
+      `- 两边都能清的有 ${bothClear.length} 对，判断对 ${okBoth} 对`,
+  );
 }
 
-console.log('6 空场：没有单位时战力为 0、比值不炸');
-{
-  const s = emptyArena();
-  ok(armyStrength(s, 'A') === 0, '没有单位时部队战力为 0');
-  ok(projectedStrength(s, 'A', 0) === armyStrength(s, 'A'), '投影 0 回合 = 当前战力');
-  ok(Number.isFinite(strengthRatio(s, 'A')), '分母为 0 时比值仍是有限数');
-}
+console.log(`# 谁强谁弱（不带时代标签，${POOL.length} 个兵 · ${pairs.length} 对 · 每边 ${N} 个）`);
+console.log(rows.join('\n'));
 
-console.log('7 产能：格子数、每回合产出、投影');
-{
-  const s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 3, aiLevel: 'tactic' }, 11);
-  const sites = productionSites(s, 'A');
-  ok(sites.length >= 1, `有 ${sites.length} 个产兵点（城算一个）`);
-  const cap = productionCapacity(s, 'A');
-  ok(cap > 0, `每回合可出兵格子数 > 0（${cap}）`);
-  ok(powerPerTurn(s, 'A') >= 0, `每回合产能 ${powerPerTurn(s, 'A').toFixed(1)} 战力`);
-  const p0 = projectedStrength(s, 'A', 0);
-  const p10 = projectedStrength(s, 'A', 10);
-  ok(p10 > p0, '投影 10 回合比 0 回合强（产能计入）');
+/* ── 明细（--all 才打）────────────────────────────────── */
+if (SHOW_ALL) {
+  console.log('\n## 明细：实测净胜 vs 斩杀线\n');
+  console.log('| A | B | 净胜 | A 清 B | B 清 A | 旧身价 A:B | B1 身价 A:B |');
+  console.log('|---|---|---|---|---|---|---|');
+  for (const x of [...pairs].sort((p, q) => q.net - p.net)) {
+    console.log(
+      `| ${name(x.a)} | ${name(x.b)} | ${x.net} | ${x.salvoA} | ${x.salvoB} | ` +
+        `${unitWorthOfType(s, x.a).toFixed(2)}:${unitWorthOfType(s, x.b).toFixed(2)} | ` +
+        `${b1WorthOfType(s, x.a).toFixed(2)}:${b1WorthOfType(s, x.b).toFixed(2)} |`,
+    );
+  }
 }
-
-console.log(`\n通过 ${pass} 项，失败 ${fail} 项`);
-if (fail > 0) process.exit(1);
-
-function unitsOf(s: GameState): Unit[] {
-  return s.units;
-}
+flushDuelCache();

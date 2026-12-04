@@ -37,9 +37,8 @@ import { passable } from '../config.ts';
 import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells } from '../skill-hooks.ts';
 import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, stationSurfaceBoard, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
-import { SPACE_HAZARD } from './space-hazard.ts';
 import { ASTRONAUT_ID } from './astronaut.ts';
-import { registerHazardExempt } from '../hazard.ts';
+import { isArmorHazard, registerHazardExempt } from '../hazard.ts';
 import { registerReconAlive, setRecon } from '../recon.ts';
 import type { UnitActionOption } from '../expansions.ts';
 
@@ -463,7 +462,25 @@ export function createStationBoard(
       });
     }
   }
-  return { id, kind: 'station', name, w: n, h: n, tiles, hazard: SPACE_HAZARD };
+  return {
+    id,
+    kind: 'station',
+    name,
+    w: n,
+    h: n,
+    tiles,
+    // 环境同样不在这里挂（2026-12-03 步 3）：站内重力 0 / 气压 0 → 自动推两条
+    /*
+     * 站内条件（2026-12-03 步 1）：失重 + 真空。
+     *
+     * 重力用 0 而不是"很小"：站内就是飘着的。用户 2026-12-03 说
+     * "0 或者 1，反正比地球小很多"，0 更能表达"失重"。
+     *
+     * 注意**和「微重力研究室」不冲突**：那个舱是"研究微重力"的地方（加金币），
+     * 不是说站里有重力。
+     */
+    attrs: { gravity: 0, pressure: 0 },
+  };
 }
 
 /** 这座站是不是空间站（按图判断，别拿 id 前缀猜） */
@@ -623,7 +640,17 @@ export function stationPowerOf(s: GameState, u: Unit): StationPower | null {
  * 本来就该比普通舱段结实一点，也顺带成为攻打一座站时"先拆哪个"的答案。
  */
 registerHazardExempt((s, unit, h) => {
-  if (h.id !== SPACE_HAZARD.id) return false;
+  /*
+   * 2026-12-03 步 4：判据从"id 是某个字符串"改成"这条在不在折护甲"。
+   *
+   * 为什么必须改：环境现在是从图属性**推**出来的（id 变成 `low-pressure`），
+   * 而旧判据认的是 `space-vacuum`。不改成看效果的话，维生仓会突然罩不住人。
+   * 实际上步 3 切算账路径时，两个用例当场红了——就是这个原因。
+   *
+   * 维生仓挡的是"没有可呼吸的空气"，所以只免**管护甲**的那一条（气压不足）。
+   * 它挡不住"重力小"——站内本来就失重，那不是维生仓管的事。
+   */
+  if (!isArmorHazard(h)) return false;
   const board = boardIdOf(unit);
   if (!isStationBoard(s, board)) return false;
   // 断电 = 生命维持停摆。和"断电的推进器不提速、功能舱加成失效"同一条口径
@@ -842,6 +869,20 @@ export function deployStationAt(
   while (taken.has(`${base} ${n}`)) n += 1;
   const name = `${base} ${n}`;
 
+  /*
+   * ── 这里是「工厂式」造图（2026-12-04 步 4）──────────────────
+   *
+   * 和月球那种「声明式」不同：
+   *   · 月球是**开局固定一张**，写在 `Expansion.planets` 里，核心照着造；
+   *   · 站是**玩家花 420 金造出来的**，一局能造好几座，id 现编（`station-3`），
+   *     而且对局进行中随时可能多一张。
+   *
+   * 所以它**不走声明**——用户的判断是"两种并存"（2026-12-03 定）。
+   * 判据一句话："固定有几个" → 声明式；"玩家能造第 N 个" → 工厂式。
+   *
+   * 什么时候该考虑改成声明式：如果哪天站变成"开局就有几座、数量固定"，
+   * 那它就该走 `Expansion.planets` 了。现在不是。
+   */
   s.boards ??= {};
   s.boards[boardId] = createStationBoard(boardId, core.size, name);
   map.stations.push({ board: boardId, at: node.id, owner, core: core.id });

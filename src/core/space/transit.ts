@@ -31,7 +31,8 @@ import { boardIdOf, boardOf } from '../board.ts';
 import { tileAtOn } from '../query.ts';
 import { tilesOfUnit } from '../query.ts';
 import { passable } from '../config.ts';
-import { laneCruise, starmapOf, nodeName } from './starmap.ts';
+import { laneDistance, lanesOf, starmapOf, nodeName } from './starmap.ts';
+import { ensureBoardBuilt } from './planets.ts';
 
 /** 面板上的一格坐标写法（A1） */
 export function cellName(x: number, y: number): string {
@@ -39,17 +40,17 @@ export function cellName(x: number, y: number): string {
 }
 
 /**
- * 火箭的航程（回合）。
+ * 走这条航道要几回合 —— **空间站自己开过去**的回合数，按"距离 ÷ 航速"算。
  *
- * **火箭的速度是固定的**——一次性投送，弹道写死，谁发、有没有推进器都是这么多回合。
- * "距离 ÷ 速度"那条公式属于**空间站自己航行**（站是飞船，推力越大开得越快），
- * 在 `space/station.ts` 的 `stationSailTurns` 里，不在这里。
+ * 2026-12-03 步 5：这个函数以前返回"火箭的固定航程"，现在火箭根本不走航道
+ * （只飞"地面 → 自己头顶那座站"），所以它改成回答站的问题。
  *
- * 这两个数曾经被混成一个：那时用推进器给火箭提速，代价是地月航程必须拉到 3 回合
- * 才看得出效果，发射流程被拖长。分开之后各自归位。
+ * 注意这里用一个**中性的航速 1**（= 就是距离本身）：
+ * 具体某座站开过去要几回合，得问 `station.ts` 的 `stationSailTurns`，
+ * 它知道那座站装了几台推进器。星图上"这条航道有多远"用这个数就够了。
  */
 export function laneTurnsFor(lane: StarLane): number {
-  return laneCruise(lane);
+  return laneDistance(lane);
 }
 
 function log(s: GameState, p: PlayerId, text: string, open = false): void {
@@ -93,6 +94,16 @@ function freeSpotOn(s: GameState, board: BoardId, x: number, y: number): boolean
  * 被占的格让开，于是第二艘会自己往外挪一圈；环形山也能落（它只是贵一步）。
  */
 export function landingSpotOn(s: GameState, board: BoardId): { x: number; y: number } | null {
+  /*
+   * 2026-12-04 步 3b：**到达前先把图建出来**。
+   *
+   * 懒创建之后，火箭/空间站到港时那张图可能还不存在（玩家第一次过去）。
+   * 不建的话 `boardOf` 会退回地球——落点就按地球的尺寸算了，
+   * 单位会被塞到越界或者根本不对的位置。
+   *
+   * 这是"显式建"的入口之一：**有人真的要拿这张图的格子了**。
+   */
+  ensureBoardBuilt(s, board);
   const b = boardOf(s, board);
   const cx = (b.w - 1) / 2;
   const cy = (b.h - 1) / 2;
@@ -130,7 +141,7 @@ export function enterLane(
   },
 ): Transit | null {
   const map = starmapOf(s);
-  const lane = map?.lanes.find((l) => l.id === opts.laneId);
+  const lane = map ? lanesOf(s).find((l) => l.id === opts.laneId) : undefined;
   if (!map || !lane) return null;
   // 方向由"去哪"决定：一条航道两个方向都走
   const from = lane.a === opts.to ? lane.b : lane.a;

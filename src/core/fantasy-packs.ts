@@ -47,7 +47,7 @@ import type { AbilityDef } from './abilities.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, marksAt } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
-import { registerStatus } from './statuses.ts';
+import { registerStatus, claimStatuses, purgeDebuffs } from './statuses.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
 import type { GameState, Unit, UnitTypeDef } from './types.ts';
 
@@ -82,6 +82,10 @@ registerStatus({
   id: 'poison',
   name: '中毒',
   summary: '每回合掉 6% 生命上限',
+  polarity: 'debuff',
+  tier: 1,
+  from: 'fantasy',
+  order: 100,
   debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
@@ -96,6 +100,19 @@ registerStatus({
   name: '灼烧',
   stackLimit: BURN_MAX_LAYERS,
   summary: `每层每回合掉 ${BURN_PER_LAYER} 点生命（怕火翻倍）`,
+  polarity: 'debuff',
+  tier: 1,
+  from: 'fantasy',
+  order: 200,
+  /*
+   * 灼烧的值是**层数**，不是剩余回合（其余状态都是回合）。
+   * 面板必须写成「灼烧 3 层」，写成「3 回合」玩家会以为伤害要乘三。
+   *
+   * 层数每回合 −1（引擎统一处理，不走这里）。所以「3 层」的真实含义是
+   * "这回合烧 3×4 点，下回合烧 2×4 点"——数字递减，伤害跟着递减。
+   * 用户 2026-12-04 定：保持现状，显示递减的层数。
+   */
+  label: (val) => `灼烧 ${val} 层`,
   debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
@@ -859,7 +876,10 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     aiValue: { bonus: 0.08, tempoTilt: -0.2 },
     name: '圣洁免疫',
     summary:
-      '免疫一级负面状态（中毒、灼烧、减速、诅咒）；咒缚、迟缓、熔甲等二级及以上负面状态照常生效。',
+      '免疫<b>一级负面状态</b>（中毒、灼烧、减速、诅咒、沉默）；'
+      + '咒缚、迟缓、熔甲、麻痹等二级及以上负面状态照常生效。'
+      + '<br>**只挡「负面」。**增益（术法加持、护体丹）和中立状态（仙帝凝视、张冠李戴）挡不住——'
+      + '它们不是负面，谈不上"免疫"。中立状态没有等级，所以任何「免疫负面」都挡不住它。',
     group: 'defense',
     hooks: { immuneDebuffTier: 1 },
   },
@@ -979,7 +999,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'purge',
     aiValue: { bonus: 0.05 },
     name: '净化',
-    summary: '回合开始时，自己和相邻友军各移除**一层**负面状态（中毒→点燃→减速→诅咒的顺序）。',
+    summary: '回合开始时，自己和相邻友军清掉身上所有**一级**负面状态（中毒、灼烧、减速、诅咒、沉默）；二级及以上照旧。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -989,14 +1009,12 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             const def = c.api.utype(c.state, c.self.type);
             let cleansed = 0;
             for (const t of auraTargets(c, 1)) {
-              if (!t.status) continue;
-              for (const k of ['poison', 'burn', 'slow', 'curse'] as const) {
-                if ((t.status[k] ?? 0) > 0) {
-                  delete t.status[k];
-                  cleansed += 1;
-                  break;
-                }
-              }
+              /*
+               * 2026-12-04 第 10 步：原来是硬编码 4 条（中毒/点燃/减速/诅咒），
+               * 后来加的状态一条都不在表里。现在按 polarity + tier 判，
+               * 清"所有一级负面"。
+               */
+              if (purgeDebuffs(t, 1) > 0) cleansed += 1;
             }
             if (cleansed > 0) c.api.pushLog(c.state, c.owner, `${def.name} 净化了 ${cleansed} 个单位的负面状态`);
           },
@@ -1007,7 +1025,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'purge-greater',
     name: '大净化',
-    summary: '回合开始时，半径 2 内友军的负面状态**全部**清空（小净化只解一层，它全解）。',
+    summary: '回合开始时，半径 2 内友军的负面状态**全部**清空（小净化只清一级，它连二级一起清）；增益不受影响。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1017,9 +1035,13 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             const def = c.api.utype(c.state, c.self.type);
             let cleansed = 0;
             for (const t of auraTargets(c, 2)) {
-              if (!t.status || Object.keys(t.status).length === 0) continue;
-              t.status = {};
-              cleansed += 1;
+              /*
+               * 2026-12-04 第 10 步：原来是 `t.status = {}`——清一切。
+               * 术法加持、护体灵光、圣旗全被一起抹掉，连回轨充能
+               * 那个玩家自己的尚方宝剑都没了。
+               * 现在只清负面（全部等级），增益和中立留着。
+               */
+              if (purgeDebuffs(t, Infinity) > 0) cleansed += 1;
             }
             if (cleansed > 0) c.api.pushLog(c.state, c.owner, `${def.name} 净化了 ${cleansed} 个单位的负面状态`);
           },
@@ -1224,6 +1246,18 @@ const CORE: Expansion = {
   summary:
     '奇想兵种的前置基础包：开启「魔法攻击 / 魔法抗性」「属性伤害与弱点」「中毒·点燃·减速·诅咒」四类负面状态，以及「空中层」——飞行单位可以和地面单位站在同一格。',
   hooks: {
+    /*
+     * 临时魔抗加成（圣旗「魔抗 +4」）。
+     *
+     * 2026-12-04：魔抗这套东西是奇想包带进来的，不该让状态系统认识它。
+     * 状态只负责"还剩几回合"，加多少魔抗由这里自己算。
+     * 将来把魔法整段搬进奇想包时，这个钩子一起走。
+     */
+    modifyMagicRes: ({ unit, magicRes }) => {
+      const d = unit.statusData?.['banner'] as { magicRes?: number } | undefined;
+      if (!unit.status?.['banner'] || unit.status['banner'] <= 0) return magicRes;
+      return magicRes + (d?.magicRes ?? 0);
+    },
     onMatchStart: ({ state }) => {
       // 法则包自己不需要改任何数值，它只是"允许这些字段生效"。
       // 留一条开局战报，是为了让玩家在战报里能确认自己确实开了它。
@@ -3233,7 +3267,19 @@ const HEROES: Expansion = {
 
 /** 投斧：这一回合把自己改成"射程 3、六成伤、附带一次免费射击" */
 registerSkillEffect('throw-axe', (c) => {
-  c.self.heroBuff = { ...c.self.heroBuff, range: 3, rangeMul: 0.6, freeShot: true };
+  /*
+   * 射程/倍率进状态 `hero-throw-axe`（2026-12-04 第 7 步）。
+   *
+   * "这一下不占攻击次数"进 `freeShotNextAttack`（2026-12-04 删 heroBuff 时定的）。
+   * 它不是"还剩几回合的加成"，而是"下一次开火怎么记账"——
+   * 状态表表达不了这种东西，所以单独一个字段，名字直接写清是一次性的。
+   */
+  c.self.status = { ...(c.self.status ?? {}), [HERO_THROW_AXE]: 1 };
+  c.self.statusData = {
+    ...(c.self.statusData ?? {}),
+    [HERO_THROW_AXE]: { range: 3, rangeMul: 0.6 },
+  };
+  c.self.freeShotNextAttack = true;
 });
 
 /** 再生：按技能强度回一段血；满血时拒掉（不然按钮白按） */
@@ -3331,10 +3377,11 @@ registerSkillEffect('forest-tide', (c) => {
 /** 烈焰俯冲：本回合移动力加成 + 攻击带灼烧层数 */
 registerSkillEffect('dive', (c) => {
   const power = c.skill.power ?? 0;
-  c.self.heroBuff = {
-    ...c.self.heroBuff,
-    moveBonus: power,
-    burnLayers: Math.max(1, Math.round(power)),
+  // 2026-12-04 第 7 步：改成状态 `hero-dive`（移动加成由 StatusDef 钩子算）
+  c.self.status = { ...(c.self.status ?? {}), [HERO_DIVE]: 1 };
+  c.self.statusData = {
+    ...(c.self.statusData ?? {}),
+    [HERO_DIVE]: { moveBonus: power, burnLayers: Math.max(1, Math.round(power)) },
   };
 });
 
@@ -3350,7 +3397,9 @@ registerSkillEffect('cycle', (c) => {
   const i = cyc.indexOf(cur);
   const next = cyc[(i + 1) % cyc.length]!;
   c.self.element = next;
-  c.self.heroBuff = { ...c.self.heroBuff, elementHit: next };
+  // 2026-12-04 第 7 步：改成状态 `hero-element`（属性名存在 statusData 里）
+  c.self.status = { ...(c.self.status ?? {}), [HERO_ELEMENT]: 1 };
+  c.self.statusData = { ...(c.self.statusData ?? {}), [HERO_ELEMENT]: { element: next } };
 });
 
 /**
@@ -3373,10 +3422,8 @@ registerSkillEffect('descend', (c) => {
       t.hp = Math.min(max, t.hp + Math.max(1, Math.round(max * power)));
       healed += 1;
     }
-    if (t.status && Object.keys(t.status).length > 0) {
-      t.status = {};
-      cleansed += 1;
-    }
+    // 2026-12-04 第 10 步：原来清一切（`t.status = {}`），现在只清负面
+    if (purgeDebuffs(t, Infinity) > 0) cleansed += 1;
   }
   if (healed === 0 && cleansed === 0) {
     c.result.ok = false;
@@ -3386,12 +3433,13 @@ registerSkillEffect('descend', (c) => {
 
 /** 隐匿（刺客）：藏起来；已经藏好了就拒掉（不然按钮白按） */
 registerSkillEffect('vanish', (c) => {
-  if (c.self.heroBuff?.hidden === true) {
+  // 2026-12-04 删 heroBuff：改成挂状态 `hero-vanish`
+  if ((c.self.status?.[HERO_VANISH] ?? 0) > 0) {
     c.result.ok = false;
     c.result.reason = '已经藏好了';
     return;
   }
-  c.self.heroBuff = { ...c.self.heroBuff, hidden: true };
+  c.self.status = { ...(c.self.status ?? {}), [HERO_VANISH]: 1 };
 });
 
 /* ==========================================================================
@@ -3484,8 +3532,288 @@ registerSkillAi('dragon-egg', (c) => {
  * 下面这五个对象现在只是**内容切片**，不再各自注册成扩展：
  * 法则包贡献能力表与那条开局战报，其余四个只贡献 units。
  */
+// ── 从核心搬来的两条 ────────────────────────────────
+//
+// 2026-12-04 从 `rules.ts` 的 `CORE_STATUS_DEFS` 搬过来。搬的理由：
+// **核心没有任何单位会施加它们**，实际上只有奇想包在用
+// （诅咒来自「属性精研」的暗属性命中，咒缚来自「咒缚」能力）。
+//
+// 注意：核心的 `rules.ts` 里 `curse` 的 `modifyArmor` 有一句"有咒缚时让位"，
+// 引用的是字符串 `'curse-deep'`。两条一起搬过来，这段逻辑不受影响。
+
+registerStatus({
+  id: 'curse',
+  name: '诅咒',
+  summary: '护甲 −2',
+  polarity: 'debuff',
+  tier: 1,
+  from: 'fantasy',
+  order: 500,
+  debuffTier: 1,
+  /*
+   * 只要 curse > 0 就扣 2 点护甲（不看剩余回合——它是"诅咒还在"的二值判断）。
+   *
+   * 身上同时有「咒缚」时这里让位：两个减甲状态叠着算会变成 −6，
+   * 而咒缚本来就是"更强的诅咒"，不是"再叠一层"。取强不取叠，
+   * 玩家也不会因为被同一套技能打两下就突然多掉 4 点甲。
+   */
+  modifyArmor: (_s, u, val, armor) =>
+    val > 0 && !(u.status?.['curse-deep'] ? u.status['curse-deep'] > 0 : false) ? armor - 2 : armor,
+});
+
+/*
+ * 咒缚：2026-11-02 从"护甲 −2"上调为"护甲 −4"，单独成一个状态。
+ *
+ * 为什么不直接把 curse 改成 −4：curse 还被暗属性命中用着，
+ * 改它等于给所有暗属性攻击白送一倍。这里只让「咒缚」这条能力变强。
+ */
+registerStatus({
+  id: 'curse-deep',
+  name: '咒缚',
+  summary: '护甲 −4',
+  polarity: 'debuff',
+  tier: 2,
+  from: 'fantasy',
+  order: 620,
+  debuffTier: 2,
+  modifyArmor: (_s, _u, val, armor) => (val > 0 ? armor - 4 : armor),
+});
+
+/* ==========================================================================
+ * 从 `Unit.buff` 搬过来的两条（2026-12-04 状态并表 第 5 步）
+ *
+ * 以前 `Unit.buff` 是一个"只能挂一条"的槽：圣旗写进去、护体丹也写进去，
+ * 后写的覆盖前面的。搬到状态表之后它们各是各的状态，互不覆盖。
+ *
+ * 数值放在 `Unit.statusData[状态id]` 里（见 types.ts 那段说明）：
+ * 圣旗的加值由技能参数决定（不一定是 3 点），必须把当时的数值记下来。
+ * ======================================================================== */
+
+/** 圣旗：护甲 +N、魔抗 +M、免疫溅射。N/M 由技能参数决定，存在 statusData 里 */
+registerStatus({
+  id: 'banner',
+  name: '圣旗',
+  summary: '护甲、魔抗提升，且免疫溅射（当主目标时照吃）',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  /* 护甲加成和护体丹同一段；它同时改魔抗，排在护体丹之后无妨 */
+  order: 730,
+  /*
+   * 数值从 `statusData.banner` 读。读不到（比如存档里只有 status 没有 data）
+   * 就当加成是 0——宁可少加，也不要按一个猜的数字算。
+   *
+   * `magicRes` 走的是 `modifyMagicRes`，不是 `modifyArmor`：
+   * 魔法段只看魔抗，挂在护甲那一段等于没加。
+   */
+  /*
+   * 只改护甲。**魔抗不在这里**（2026-12-04 修正）：
+   * 魔抗是奇想包给核心带来的东西，不该让状态系统认识它。
+   * 圣旗的「魔抗 +4」由 `FANTASY.hooks.modifyMagicRes` 实现（见下面）。
+   */
+  /* 悬停能看到具体加了几点（加值由技能参数决定，每条都不一样） */
+  detail: (_val, data) => {
+    const d = data as BannerData | undefined;
+    if (!d) return '护甲、魔抗提升，且免疫溅射';
+    return `护甲 +${d.armor}、魔抗 +${d.magicRes}、免疫溅射`;
+  },
+  modifyArmor: (_s, u, _val, armor) => armor + bannerDataOf(u).armor,
+  /* 免疫溅射：走"状态贡献标记"这条路，不给 StatusDef 单开字段 */
+  grantsFlags: ['immuneSplash'],
+});
+
+export interface BannerData {
+  armor: number;
+  magicRes: number;
+}
+
+function bannerDataOf(u: Unit): BannerData {
+  const d = u.statusData?.['banner'] as BannerData | undefined;
+  return { armor: d?.armor ?? 0, magicRes: d?.magicRes ?? 0 };
+}
+
+/** 护体丹：护甲 +N%（按比例加，低境界高境界都吃得出效果） */
+registerStatus({
+  id: 'ward-pill',
+  name: '护体丹',
+  summary: '护甲按比例提升',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 720,
+  /*
+   * 百分比加成必须**在固定加值之后**算，否则修士 0 期护甲是 0，
+   * "+25%" 会变成 "+0"。`order` 比 `banner`(730) 小，正好先算。
+   *
+   * 取整用 `Math.round`，和原来 `buffArmorPctGain` 一致——
+   * 面板和结算读同一个函数，才不会出现"面板写 149、打出来按 142 算"。
+   */
+  detail: (_val, data) => {
+    const pct = (data as { armorPct?: number } | undefined)?.armorPct;
+    return pct === undefined ? '护甲按比例提升' : `护甲 +${Math.round(pct * 100)}%`;
+  },
+  modifyArmor: (_s, u, _val, armor) => {
+    const pct = (u.statusData?.['ward-pill'] as { armorPct?: number } | undefined)?.armorPct ?? 0;
+    return armor + buffArmorPctGainLocal(armor, pct);
+  },
+});
+
+/** 和 rules.ts 的 `buffArmorPctGain` 同一个式子（那边是私有的，这里复制一份算式） */
+function buffArmorPctGainLocal(armor: number, pct: number): number {
+  return Math.max(1, Math.round(Math.max(0, armor) * pct));
+}
+
+/* ==========================================================================
+ * 从 `Unit.heroBuff` 搬过来的三条（2026-12-04 状态并表 第 7 步）
+ *
+ * 只搬"有回合含义"的那几个字段：
+ *   range / rangeMul（投斧）→ `hero-throw-axe`
+ *   moveBonus / burnLayers（俯冲）→ `hero-dive`
+ *   elementHit（属性循环）→ `hero-element`
+ *
+ * **`freeShot` / `hidden` 不搬**：它们不是"我还剩几回合"的加成，而是
+ * "这一下攻击算不算数"的一次性标记。用户 2026-12-04 明确：
+ * 「不要继续用 buff 来造成误导，我们重构完处理」——它们留给 T1 单独清。
+ *
+ * 为什么这几条要搬：它们挂在 `heroBuff` 上、由"回合开始统一清空"来到期，
+ * 而这正是状态系统本来就擅长的。搬过来之后面板能显示「投斧 1 回合」，
+ * 玩家才知道自己这回合还带着什么。
+ * ======================================================================== */
+
+/**
+ * 读某个技能状态的附属数值（`statusData[状态id]`）。
+ *
+ * 2026-12-04 前叫 `heroBuffDataOf`——那时这些值还在 `Unit.heroBuff` 里。
+ * 搬走之后名字不改就会误导下一个人去 `heroBuff` 里找。
+ */
+function skillStateDataOf(u: Unit, id: string): Record<string, number> | undefined {
+  return u.statusData?.[id] as Record<string, number> | undefined;
+}
+
+/** 投斧：射程拉到 3，隔一格以上只有六成伤害 */
+export const HERO_THROW_AXE = 'hero-throw-axe';
+
+registerStatus({
+  id: HERO_THROW_AXE,
+  name: '投斧',
+  summary: '射程拉长，但隔远只有六成伤害',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 749,
+  /*
+   * 射程走**覆盖**而不是相加：投斧是"这一下改成射程 3"，
+   * 不是"在原来的射程上加 3"。所以这里直接返回记录值。
+   */
+  detail: (_val, data) => {
+    const d = data as { range?: number; rangeMul?: number } | undefined;
+    if (!d?.range) return '射程拉长，隔远伤害降低';
+    const pct = Math.round((d.rangeMul ?? 1) * 100);
+    return `射程 ${d.range}，隔 2 格以上只有 ${pct}% 伤害`;
+  },
+  modifyRange: (_s, u, _v, range) => skillStateDataOf(u, HERO_THROW_AXE)?.range ?? range,
+  /*
+   * 隔着一格以上只有六成伤害。
+   *
+   * "隔 2 格才打折"是**投斧自己的规则**，所以判断写在这里——
+   * 核心只提供"能不能改伤害"这个钩子，不知道六成是什么意思。
+   */
+  modifyDamage: (_s, u, _v, damage, distance) => {
+    const mul = skillStateDataOf(u, HERO_THROW_AXE)?.rangeMul;
+    return mul !== undefined && distance >= 2 ? Math.round(damage * mul) : damage;
+  },
+  /*
+   * 扔出去就没了：这一斧是"免费的那一下"，打完射程回到 1。
+   * 以前这件事写在核心 `finishStrike` 里（硬删 `heroBuff.range`），
+   * 现在由状态自己声明，核心只做通用摘除。
+   */
+  consumedByFreeShot: true,
+});
+
+/** 烈焰俯冲：本回合移动力提高，攻击带灼烧层数 */
+export const HERO_DIVE = 'hero-dive';
+
+registerStatus({
+  id: HERO_DIVE,
+  name: '烈焰俯冲',
+  summary: '移动力提高，攻击附带灼烧',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 750,
+  detail: (_val, data) => {
+    const d = data as { moveBonus?: number; burnLayers?: number } | undefined;
+    if (!d) return '移动力提高，攻击附带灼烧';
+    const parts: string[] = [];
+    if (d.moveBonus) parts.push(`移动 +${d.moveBonus}`);
+    if (d.burnLayers) parts.push(`攻击附带 ${d.burnLayers} 层灼烧`);
+    return parts.join('、') || '移动力提高，攻击附带灼烧';
+  },
+  modifyMove: (_s, u, _v, move) => move + (skillStateDataOf(u, HERO_DIVE)?.moveBonus ?? 0),
+});
+
+/** 属性循环：这一击附上一个属性 */
+export const HERO_ELEMENT = 'hero-element';
+
+registerStatus({
+  id: HERO_ELEMENT,
+  name: '属性附魔',
+  summary: '这一击附带所选属性',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 751,
+  detail: (_val, data) => {
+    const el = (data as { element?: string } | undefined)?.element;
+    const names: Record<string, string> = {
+      fire: '火', water: '水', nature: '自然', dark: '暗',
+    };
+    return el ? `这一击附带「${names[el] ?? el}」属性` : '这一击附带所选属性';
+  },
+  /* 没有数值钩子：属性名是字符串，由 `fantasy-hit.ts` 读 `statusData` 判断 */
+});
+
+/**
+ * 隐匿（刺客）：藏起来，藏到自己的下个回合开始。
+ *
+ * 2026-12-04 从 `Unit.heroBuff.hidden` 搬过来（删 heroBuff 的收官一步）。
+ * 用户定：**算增益**（`polarity: 'buff'`）——它是自己想要的，
+ * 所以净化/降临不会清它（净化只清负面，见第 10 步）。
+ *
+ * 回合数写 1 就够了：状态在自己的回合开始减 1，写 1 正好等于
+ * "藏过对面这一整轮"。差一回合是这套系统里最容易出错的地方
+ * （麻痹第一版踩过），所以有专门的用例钉住它。
+ */
+export const HERO_VANISH = 'hero-vanish';
+
+registerStatus({
+  id: HERO_VANISH,
+  name: '隐匿',
+  summary: '藏起来了，敌方看不见；出手或挨打会立刻现形',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 752,
+  grantsHidden: true,
+  detail: () => '敌方看不见；贴到相邻格、出手或挨打会立刻现形',
+});
+
 export const FANTASY: Expansion = {
   id: 'fantasy',
+  /*
+   * 这个包的状态清单（2026-12-04 状态并表 第 2 步）。
+   *
+   * 定义还在上面原处（各状态夹在自己那段说明旁边），这里只声明**归属**：
+   * 这四条属于奇想包。注册依然是"加载时发生"，`claimStatuses` 顺手补 `from`。
+   *
+   * 为什么要这么绕：状态定义散在文件各处、中间还夹着别的常量，
+   * 硬搬进一个数组会让 diff 巨大且看不出改了什么。
+   * 声明式的好处照样有——规则书、面板可以直接遍历这张清单按包分组。
+   */
+  statuses: claimStatuses('fantasy', [
+    'poison', 'burn', 'curse', 'curse-deep', 'banner', 'ward-pill',
+    HERO_THROW_AXE, HERO_DIVE, HERO_ELEMENT, HERO_VANISH,
+  ]),
   // 王命能反复把精英骑兵晋升为皇家骑兵，配套牌比普通单卡多 45 分。
   draftSynergies: [{ units: ['elite-cavalry', 'royal-king'], score: 45 }],
   onSkillBuffHit: applyFantasySkillBuffHit,

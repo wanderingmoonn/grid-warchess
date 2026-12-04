@@ -85,14 +85,18 @@ registerSkillEffect('holy-banner', (c) => {
   for (const t of c.state.units) {
     if (t.owner !== c.self.owner || t.hp <= 0) continue;
     if (c.api.distance(t, c.self) > radius) continue;
-    t.buff = {
-      armor: armorUp,
-      magicRes: magicUp,
-      splashImmune: true,
-      // 撑到自己的下个回合开始：要保护的是**对面**那一个回合
-      turns: 1,
-      label: '圣旗',
-    };
+    /*
+     * 2026-12-04 状态并表 第 5 步：从 `u.buff` 改成写状态。
+     *
+     * 值放 `statusData.banner`——加值由技能参数决定（不一定是 3 点），
+     * 光靠状态里那个"还剩几回合"记不住。
+     *
+     * `turns: 1` 的语义保持不变：撑到自己的下个回合开始，
+     * 要保护的是**对面**那一个回合。状态的回合数是"自己的回合数"，
+     * 写 1 正好等于"这一回合 + 对面那一回合"。
+     */
+    t.status = { ...(t.status ?? {}), banner: Math.max(t.status?.banner ?? 0, 1) };
+    t.statusData = { ...(t.statusData ?? {}), banner: { armor: armorUp, magicRes: magicUp } };
     n += 1;
   }
   if (n === 0) {

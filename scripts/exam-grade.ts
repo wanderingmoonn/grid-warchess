@@ -29,6 +29,7 @@ import { resolve } from 'node:path';
 import { applyAction, unitYieldAt, utype } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
+import { squadDuel, unitWorthOfType } from '../src/core/v4/world.ts';
 
 const argOf = (name: string, fallback = ''): string => {
   const i = process.argv.indexOf(`--${name}`);
@@ -89,6 +90,18 @@ type Criterion = {
    * 量"敢不敢冲"的题用它；量"站不站得住"的题不要用。
    */
   ever?: boolean;
+  /**
+   * **`battleResult` 用：对面那队是谁**（兵种 id，可重复）。
+   *
+   * 写成一队敌兵而不是"场上的敌人"，是因为判据必须在**题目里固定住**：
+   * 读场上敌人 = 跟着 AI 走后的结果变（题目会自己动），那就不是回归题了。
+   */
+  foes?: string[];
+  /**
+   * `unitDomain` 用：统计哪一类（`land` / `water` / `air`）。
+   * 2026-11-30 加，现在只用来表达"不许有船"。
+   */
+  domain?: string;
   /** 为什么有这一条（写给人看，判分时会一起打印） */
   note?: string;
 };
@@ -173,10 +186,18 @@ type Stat = {
   cityMinHp: Record<string, number>;
   count: Record<string, number>;
   /** 我方单位的位置与分类：`unitsNear` 要按当期的记录算，不能用终局 */
-  mine: Array<{ x: number; y: number; category: string }>;
+  mine: Array<{ x: number; y: number; category: string; type: string; domain: string }>;
   alive: number;
   /** 我方可累计造兵数（从开局到现在） */
   recruited: number;
+  /**
+   * **这一手的真实局面**（阶段 8 第 3 步，2026-11-30）：`battleResult` 判据要用它。
+   *
+   * 兵种已经记在 `mine[].type` 里，但算对战还需要"护甲 / burst / 攻"这些设计数据，
+   * 那是按兵种 id 去 `unitTypes` 查的——直接带上局面最省事。
+   * 它只是判分脚本的中间量，不进存档、不进回放。
+   */
+  source?: GameState;
   /**
    * **我方"对着看不见的目标开火"被引擎拒掉的次数**（累计，2026-11-27 加）。
    *
@@ -237,7 +258,7 @@ function capture(s: GameState): void {
     count[`type:${u.type}`] = (count[`type:${u.type}`] ?? 0) + 1;
     if (u.owner === ME) {
       count['me:total'] = (count['me:total'] ?? 0) + 1;
-      mine.push({ x: u.x, y: u.y, category: d.category });
+      mine.push({ x: u.x, y: u.y, category: d.category, type: u.type, domain: d.domain ?? 'land' });
     } else {
       count['foe:total'] = (count['foe:total'] ?? 0) + 1;
     }
@@ -250,15 +271,26 @@ function capture(s: GameState): void {
     count,
     mine,
     recruited: meRecruits,
+    source: s,
     blindAttacks,
     econYield: s.units
       .filter((u) => u.owner === ME && utype(s, u.type).category === 'economy')
       .reduce((n, u) => n + (unitYieldAt(s, u, u.x, u.y).gold ?? 0), 0),
+    /*
+     * **`armyWorth` 用 v4 的身价口径**（阶段 6 §20.4，2026-11-29 19:30 修正）。
+     *
+     * 原来这里写的是 `atk + maxHp + 射程×4`——那正是 `world.ts` 注释里写明"**已经废掉**"的旧公式
+     * （1 代民兵/戈兵/弓手三个同分）。也就是说 `E-2-03` / `E-2-05` 这些题
+     * **从头到尾都在拿一把废尺子判分**，它们的红绿和 v4 实际用的身价没有关系。
+     *
+     * 现在改成 `unitWorthOfType`（B1：对池内所有对手取中位数），
+     * 并按血量比例折算（残血的一半身价算一半）。
+     */
     armyWorth: s.units
       .filter((u) => u.owner === ME && utype(s, u.type).category === 'combat')
       .reduce((n, u) => {
         const d = utype(s, u.type);
-        return n + ((d.atk ?? 0) + (d.maxHp ?? 0) + (d.range ?? 1) * 4) * (u.hp / Math.max(1, d.maxHp ?? 1));
+        return n + unitWorthOfType(s, u.type) * (u.hp / Math.max(1, d.maxHp ?? 1));
       }, 0),
     alive: s.units.length,
     meCities: s.cities.filter((c) => c.owner === ME && !c.ruined).length,
@@ -544,6 +576,60 @@ function evalOne(c: Criterion, st: Stat | undefined, fin: GameState): { ok: bool
       const lowOk = c.min === undefined || st.foeCities >= c.min;
       const highOk = c.max === undefined || st.foeCities <= c.max;
       return { ok: lowOk && highOk, got: `敌城 ${st.foeCities}` };
+    }
+    /**
+     * **战果判据**（阶段 8 第 3 步，2026-11-30 22:30）——用户 20:25 第 5 条"以战果为准"。
+     *
+     * 把`st`那一手我方还活着的战斗兵，和题目里写死的那队敌兵，丢进 `squadDuel` 打一场，
+     * 看"剩下几个"。**判的不是身价、不是价格、也不是"打仗有没有发生"**——
+     * 就是"这批兵碰上这队敌人，最后还站着几个"。
+     *
+     *   要求：`left >= min`（默认 0 = 只要赢）且 敌人全清。
+     *
+     * ⚠️ 敌人的兵种血量用**题目开局时的定义**（`s0.unitTypes`），不读走完之后的数——
+     * 判据必须能被复现：同一份 `criteria.json` + 同一份 `snap.json` 只该有一个答案。
+     *
+     * ⚠️ 这是**上界**：`squadDuel` 算的是"双方贴住之后打几轮"，不含"走过去"。
+     * 所以它适合回答"这批兵的成色够不够"，不适合回答"能不能按时赶到"。
+     */
+    case 'battleResult': {
+      const foes = c.foes ?? [];
+      if (foes.length === 0) return { ok: null, got: 'battleResult 少了 foes（要打的是一队什么兵）' };
+      const types: string[] = [];
+      for (const m of st.mine) if (m.category === 'combat') types.push(m.type);
+      if (types.length === 0) return { ok: false, got: '这一手我方一个战斗兵都没有' };
+      const d = squadDuel(st.source ?? s, types, foes, 12);
+      const need = c.min ?? 0;
+      const ok = d.foes <= 1e-6 && d.mine >= need;
+      const mix = Object.entries(
+        types.reduce<Record<string, number>>((o, t) => ({ ...o, [t]: (o[t] ?? 0) + 1 }), {}),
+      )
+        .map(([t, n]) => `${t}×${n}`)
+        .join(' ');
+      return {
+        ok,
+        got: `用 ${types.length} 个兵（${mix}）打 ${foes.length} 个 → 剩 ${d.mine.toFixed(2)} 个，敌剩 ${d.foes.toFixed(
+          2,
+        )}（${d.rounds} 轮）`,
+      };
+    }
+    /**
+     * **我方场上有没有某类兵**（阶段 8 第 3 步，2026-11-30）。
+     *
+     * 现在只用来表达一条：**不许有船**（`domain: 'water'`）。
+     * 为什么它算"战果判据"而不是"限制打法"：船在这道题里是**废牌**——
+     * 它占了产兵格和金币，却开不上岸、碰不到守城的那队兵。
+     * 判"不许有船"等于判"这 4000 金没有换成一堆用不上的东西"。
+     *
+     * `min` / `max` 都可以给；`max: 0` = 一个都不许有。
+     */
+    case 'unitDomain': {
+      const want = c.domain;
+      if (!want) return { ok: null, got: 'unitDomain 少了 domain' };
+      const n = st.mine.filter((m) => m.category === 'combat' && m.domain === want).length;
+      const lowOk = c.min === undefined || n >= c.min;
+      const highOk = c.max === undefined || n <= c.max;
+      return { ok: lowOk && highOk, got: `${want} 类战斗兵 ${n} 个` };
     }
     default:
       return { ok: null, got: `不认识的判据 ${c.kind}` };
