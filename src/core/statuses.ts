@@ -215,6 +215,28 @@ export interface StatusDef {
 
   /** 修正视野 */
   modifyVision?: (s: GameState, u: Unit, val: number, vision: number) => number;
+
+  /**
+   * 修正**魔法抗性**。
+   *
+   * 2026-12-04 状态并表 第 5 步新接（圣旗的「魔抗 +4」要搬进状态表）。
+   * 魔法段是唯一一条"只看魔抗、不看护甲"的伤害，所以它需要独立的钩子：
+   * 挂在 `modifyArmor` 里是无效的——那一段根本不参与魔法伤害。
+   *
+   * 调用点：`magicDamageOf()`。注意它只对**魔法段**生效，
+   * 对物理伤害一点作用都没有（这是设计，不是漏了）。
+   */
+  modifyMagicRes?: (s: GameState, u: Unit, val: number, magicRes: number) => number;
+
+  /**
+   * 免疫溅射（只免疫"被波及"，当主目标时照吃）。
+   *
+   * 2026-12-04 状态并表 第 5 步新接（圣旗的「阵列」要搬进状态表）。
+   * 和 `immuneSplash` 能力是两回事：那个是兵种自带的永久特性，
+   * 这个是临时的、有回合数的。
+   */
+  immuneSplash?: boolean;
+
 }
 
 /** 全部已注册状态。键就是 `unit.status` 里的那个键 */

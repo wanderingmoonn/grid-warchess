@@ -5076,8 +5076,8 @@ export function run() {
     const r = doAct(s, qi.id, `use:${WARD_PILL.id}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === qi.id)!;
-    assert.equal(after.buff?.armorPct, 0.25, '要给 buff.armorPct');
-    assert.equal(after.buff?.turns, 2);
+    assert.equal(after.statusData?.['ward-pill']?.armorPct, 0.25, '要给 ward-pill 状态');
+    assert.equal(after.status?.['ward-pill'], 2, '回合数记在 status 里');
     const armorAfter = effectiveStats(r.state, after).armor;
     assert.ok(armorAfter > armorBefore, `护甲该变高：${armorBefore} → ${armorAfter}`);
     assert.equal(
@@ -5091,7 +5091,7 @@ export function run() {
     const r2 = doAct(r.state, qi.id, `use:${WARD_PILL.id}`);
     assert.ok(r2.ok, r2.ok ? '' : r2.reason);
     assert.equal(
-      r2.state.units.find((u) => u.id === qi.id)!.buff?.armorPct,
+      r2.state.units.find((u) => u.id === qi.id)!.statusData?.['ward-pill']?.armorPct,
       0.25,
       '药力只有一份，新药压旧药',
     );
@@ -5101,7 +5101,8 @@ export function run() {
     const { s, qi } = alchemyScene();
     addPill(qi, HEAL_PILL.id);
     addPill(qi, WARD_PILL.id);
-    qi.buff = { armorPct: 0.25, turns: 2, label: '护体丹' };
+    qi.status = { ...(qi.status ?? {}), 'ward-pill': 2 };
+    qi.statusData = { ...(qi.statusData ?? {}), 'ward-pill': { armorPct: 0.25 } };
 
     // 自己：看得见
     const mine = playerView(s, 'A').state.units.find((u) => u.id === qi.id)!;
@@ -5111,7 +5112,7 @@ export function run() {
     const foe = playerView(s, 'B').state.units.find((u) => u.id === qi.id);
     assert.ok(foe, '无雾模式下对手看得见这个单位');
     assert.deepEqual(foe!.custom?.pills, undefined, '对手数不出几颗');
-    assert.equal(foe!.buff?.armorPct, 0.25, '吃药的痕迹藏不住');
+    assert.equal(foe!.status?.['ward-pill'], 2, '吃药的痕迹藏不住');
 
     // 观战：不裁（复盘要看全）
     const replay = playerView(s, 'B', true).state.units.find((u) => u.id === qi.id)!;
@@ -5190,7 +5191,12 @@ export function run() {
       },
       true,
     );
-    const chip = /<span class="status-chip st-buff"[^>]*>\s*<b>([^<]+)<\/b><i>([^<]+)<\/i>/.exec(html);
+    /*
+     * 2026-12-04 状态并表 第 5 步：护体丹从 `Unit.buff` 搬成了状态 `ward-pill`，
+     * 所以徽章的 class 从 `st-buff` 变成 `st-ward-pill`——**这正是这步要验的东西**：
+     * 它现在和其他状态走同一条渲染路径。
+     */
+    const chip = /<span class="status-chip st-ward-pill"[^>]*>\s*<b>([^<]+)<\/b><i>([^<]+)<\/i>/.exec(html);
     assert.ok(chip, '药力要画成状态徽章（和中点/减速同一排）');
     assert.equal(chip![1], WARD_PILL.name, '徽章写丹药名');
     assert.ok(

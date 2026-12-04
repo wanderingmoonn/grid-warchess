@@ -3252,7 +3252,8 @@ test('圣旗：半径 2 内友军护甲 +3、魔抗 +4、获得阵列，到自�
   const buffed = r.state.units.find((u) => u.id === mate.id)!;
   assert.equal(effectiveStats(r.state, buffed).armor, armorBefore + 3, '护甲 +3');
   assert.equal(magicDamageOf(r.state, mage, buffed), magicBefore - 4, '魔抗 +4：魔法段少打 4 点');
-  assert.equal(buffed.buff?.splashImmune, true, '圣旗同时给阵列');
+  assert.equal(buffed.status?.banner, 1, '圣旗挂上了 banner 状态');
+  assert.equal(buffed.statusData?.banner?.armor, 3, 'statusData 记着加了几点甲');
   assert.equal(
     effectiveStats(r.state, r.state.units.find((u) => u.id === out.id)!).armor,
     outArmorBefore,

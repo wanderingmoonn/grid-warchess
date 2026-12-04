@@ -3548,6 +3548,75 @@ registerStatus({
   modifyArmor: (_s, _u, val, armor) => (val > 0 ? armor - 4 : armor),
 });
 
+/* ==========================================================================
+ * 从 `Unit.buff` 搬过来的两条（2026-12-04 状态并表 第 5 步）
+ *
+ * 以前 `Unit.buff` 是一个"只能挂一条"的槽：圣旗写进去、护体丹也写进去，
+ * 后写的覆盖前面的。搬到状态表之后它们各是各的状态，互不覆盖。
+ *
+ * 数值放在 `Unit.statusData[状态id]` 里（见 types.ts 那段说明）：
+ * 圣旗的加值由技能参数决定（不一定是 3 点），必须把当时的数值记下来。
+ * ======================================================================== */
+
+/** 圣旗：护甲 +N、魔抗 +M、免疫溅射。N/M 由技能参数决定，存在 statusData 里 */
+registerStatus({
+  id: 'banner',
+  name: '圣旗',
+  summary: '护甲、魔抗提升，且免疫溅射（当主目标时照吃）',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  /* 护甲加成和护体丹同一段；它同时改魔抗，排在护体丹之后无妨 */
+  order: 730,
+  /*
+   * 数值从 `statusData.banner` 读。读不到（比如存档里只有 status 没有 data）
+   * 就当加成是 0——宁可少加，也不要按一个猜的数字算。
+   *
+   * `magicRes` 走的是 `modifyMagicRes`，不是 `modifyArmor`：
+   * 魔法段只看魔抗，挂在护甲那一段等于没加。
+   */
+  modifyArmor: (_s, u, _val, armor) => armor + bannerDataOf(u).armor,
+  modifyMagicRes: (_s, u, _val, mr) => mr + bannerDataOf(u).magicRes,
+  immuneSplash: true,
+});
+
+export interface BannerData {
+  armor: number;
+  magicRes: number;
+}
+
+function bannerDataOf(u: Unit): BannerData {
+  const d = u.statusData?.['banner'] as BannerData | undefined;
+  return { armor: d?.armor ?? 0, magicRes: d?.magicRes ?? 0 };
+}
+
+/** 护体丹：护甲 +N%（按比例加，低境界高境界都吃得出效果） */
+registerStatus({
+  id: 'ward-pill',
+  name: '护体丹',
+  summary: '护甲按比例提升',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 720,
+  /*
+   * 百分比加成必须**在固定加值之后**算，否则修士 0 期护甲是 0，
+   * "+25%" 会变成 "+0"。`order` 比 `banner`(730) 小，正好先算。
+   *
+   * 取整用 `Math.round`，和原来 `buffArmorPctGain` 一致——
+   * 面板和结算读同一个函数，才不会出现"面板写 149、打出来按 142 算"。
+   */
+  modifyArmor: (_s, u, _val, armor) => {
+    const pct = (u.statusData?.['ward-pill'] as { armorPct?: number } | undefined)?.armorPct ?? 0;
+    return armor + buffArmorPctGainLocal(armor, pct);
+  },
+});
+
+/** 和 rules.ts 的 `buffArmorPctGain` 同一个式子（那边是私有的，这里复制一份算式） */
+function buffArmorPctGainLocal(armor: number, pct: number): number {
+  return Math.max(1, Math.round(Math.max(0, armor) * pct));
+}
+
 export const FANTASY: Expansion = {
   id: 'fantasy',
   /*
@@ -3560,7 +3629,7 @@ export const FANTASY: Expansion = {
    * 硬搬进一个数组会让 diff 巨大且看不出改了什么。
    * 声明式的好处照样有——规则书、面板可以直接遍历这张清单按包分组。
    */
-  statuses: claimStatuses('fantasy', ['poison', 'burn', 'curse', 'curse-deep']),
+  statuses: claimStatuses('fantasy', ['poison', 'burn', 'curse', 'curse-deep', 'banner', 'ward-pill']),
   // 王命能反复把精英骑兵晋升为皇家骑兵，配套牌比普通单卡多 45 分。
   draftSynergies: [{ units: ['elite-cavalry', 'royal-king'], score: 45 }],
   onSkillBuffHit: applyFantasySkillBuffHit,

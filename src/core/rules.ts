@@ -1808,7 +1808,12 @@ export function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): num
   const base = isPseudoUnit(defender.type) ? 0 : magicResOf(s, defender);
   // 圣旗之类"临时加魔抗"的增益在这条线上生效：魔法段是唯一一条
   // 只看魔抗、不看护甲的伤害，把增益挂在别处就等于没加。
-  const ward = defender.buff?.magicRes ?? 0;
+  let ward = 0;
+  for (const [key, val] of orderedStatuses(defender.status)) {
+    if (isImmuneToStatus(s, defender, key)) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifyMagicRes) ward = sdef.modifyMagicRes(s, defender, val, ward);
+  }
   return magicSegment(s, attacker, base + Math.max(0, ward), defender);
 }
 
@@ -2085,20 +2090,20 @@ export function maxHpOf(s: GameState, u: Unit): number {
 }
 
 /**
- * 百分比护甲（护体丹）实际加多少。
+ * 这个单位身上有没有状态在**免疫溅射**（圣旗的「阵列」）。
  *
- * 面板（effectiveStats）和伤害结算（computeDamage）**必须都调用这一个函数**：
- * 两边各写一遍就会漂移，而漂移的表现是"面板说 10 点、打出来按 7 点算"——
- * 圣旗那次已经踩过，这里收成一处。
+ * 2026-12-04 第 5 步从 `v.buff?.splashImmune` 搬过来。
+ * 和兵种自带的 `immuneSplash` 能力是两回事：那个是永久的，
+ * 这个是临时的、有回合数的。
  *
- * **+1 保底**：修士 0 期护甲就是 0，纯按比例算等于吃了没效果。
- * 固定值那一路（圣旗 `buff.armor`）不加保底：它本来就是写死的一个数。
- *
- * ⚠️ 调用位置很关键：必须在**扩展钩子之后**（修真包的境界护甲在那里加上去），
- * 在那之前护甲还是基础值，百分比等于白乘。
+ * 注意只看"被波及"：当主目标时照吃（调用点已经保证——主目标不走这个分支）。
  */
-function buffArmorPctGain(armor: number, pct: number): number {
-  return Math.max(1, Math.round(Math.max(0, armor) * pct));
+function statusGivesSplashImmunity(s: GameState, u: Unit): boolean {
+  for (const [key] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    if (STATUS_REGISTRY[key]?.immuneSplash) return true;
+  }
+  return false;
 }
 
 /**
@@ -2663,9 +2668,17 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     armor += garrison;
     armorItems.push({ label: '驻军', delta: garrison });
   }
-  // 状态修正护甲（面板，按 StatusDef.order）
+  /*
+   * 状态修正护甲（面板，按 StatusDef.order）。
+   *
+   * **跳过 `ward-pill`**：它加的是百分比，必须等扩展钩子（境界护甲）
+   * 跑完再乘，否则修士 0 期护甲是 0、+25% 算成 0。它由下面第二段处理。
+   * 2026-12-04 第 5 步：这里原本是通用循环，加了百分比类状态之后
+   * 必须把"固定值"和"百分比"分成两段（顺序要求不同）。
+   */
   for (const [key, val] of orderedStatuses(u.status)) {
     if (isImmuneToStatus(s, u, key)) continue;
+    if (key === 'ward-pill') continue;
     const def = STATUS_REGISTRY[key];
     if (def?.modifyArmor) {
       const before = armor;
@@ -2684,7 +2697,6 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // "这个数字为什么是这样"，读起来像地形或永久加成；而 buff 是会到期的，
   // 它真正的家在面板的状态栏里（`statusRow` 会画成「护体丹 2 回合」）。
   // 两处都写一遍，玩家反而会以为有两个不同的东西。
-  if (u.buff?.armor) armor += u.buff.armor;
   for (const src of curseSourcesOf(s, u)) {
     armor -= src.value;
     armorItems.push({ label: src.label, delta: -src.value });
@@ -2712,8 +2724,18 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 放在那之前，修士的护甲还是 0，+25% 会算成 0——实测踩过一次。
   //
   // 同样不进 `armorItems`，理由见上面那条：buff 由状态栏负责表达。
-  if (u.buff?.armorPct) {
-    armor += buffArmorPctGain(armor, u.buff.armorPct);
+  /*
+   * 状态的**百分比**护甲加值（护体丹 `ward-pill` 的 armorPct）。
+   *
+   * 必须等扩展钩子（境界护甲）跑完再乘，否则修士 0 期护甲是 0、+25% 算成 0。
+   * 所以它**不能**和上面那批固定加值放在同一个循环里——这就是为什么
+   * 上面那个循环要跳过 `ward-pill`。
+   */
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    if (key !== 'ward-pill') continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifyArmor) armor = sdef.modifyArmor(s, u, val, armor);
   }
 
   /*
@@ -3643,13 +3665,13 @@ export function computeDamage(
   runBound(armorHooks, ctx, { from: ARMOR_STAGE.postWoodland, to: ARMOR_STAGE.expanded });
 
   // 状态修正护甲（按 StatusDef.order，和面板同一个顺序）
+  // 跳过 ward-pill：百分比要等扩展钩子之后（见下面第二段）
   for (const [key, val] of orderedStatuses(defender.status)) {
       if (isImmuneToStatus(s, defender, key)) continue;
+      if (key === 'ward-pill') continue;
       const def = STATUS_REGISTRY[key];
       if (def?.modifyArmor) ctx.armor = def.modifyArmor(s, defender, val, ctx.armor);
     }
-  // 圣旗 / 护体丹：临时护甲，和面板走同一个字段
-  if (!city && defender.buff?.armor) ctx.armor += defender.buff.armor;
   // 咒域光环
   if (!fixed) ctx.armor -= curseAuraPenalty(s, defender);
 
@@ -3671,8 +3693,13 @@ export function computeDamage(
   // 百分比护甲（护体丹）：和 effectiveStats 一样，必须等扩展钩子跑完再乘。
   // 结算这条还得赶在**破甲之前**——破甲削的是"这个人本来有多少甲"，
   // 药力加成也是那部分甲的一部分。
-  if (!city && defender.buff?.armorPct) {
-    ctx.armor += buffArmorPctGain(ctx.armor, defender.buff.armorPct);
+  if (!city) {
+    for (const [key, val] of orderedStatuses(defender.status)) {
+      if (isImmuneToStatus(s, defender, key)) continue;
+      if (key !== 'ward-pill') continue;
+      const sdef = STATUS_REGISTRY[key];
+      if (sdef?.modifyArmor) ctx.armor = sdef.modifyArmor(s, defender, val, ctx.armor);
+    }
   }
 
   // 地图环境：护甲整除数（和 effectiveStats 同一个位置：所有加成之后、破甲之前）
@@ -3978,7 +4005,7 @@ function splashVictims(
     // 阵列：只免疫"被波及"，当主目标时那一下照吃
     if (hasFlagOn(s, v, 'immuneSplash')) continue;
     // 圣旗给的阵列是临时的，所以不能只认兵种表上的那条能力
-    if (v.buff?.splashImmune) continue;
+    if (statusGivesSplashImmunity(s, v)) continue;
     const dmg = Math.floor(strikeDamage(s, attacker, v, opts.weapon, undefined, true) * ratio);
     if (dmg <= 0) continue;
     out.push({ unit: v, dmg });
@@ -8439,11 +8466,6 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
     // 技能增益（圣旗）比 heroBuff 活得久：它要保护的是**对面**那一个回合。
     // 写在 heroBuff 清理的同一处，是因为两者都是"到自己的回合开始就过期"，
     // 分成两处写早晚会有一天只改了一处。
-    if (u.buff) {
-      const left = (u.buff.turns ?? 1) - 1;
-      if (left > 0) u.buff.turns = left;
-      else delete u.buff;
-    }
 
     // 孵化（魔龙卵）：按**自己的回合**数，和充能技能一把尺子。
     // 换型保留血量比例：一颗被打掉半血的卵不该孵出一条满血的龙。
