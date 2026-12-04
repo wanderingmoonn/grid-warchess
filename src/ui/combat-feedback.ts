@@ -1,5 +1,5 @@
 import type { PlayerView } from '../core/fog.ts';
-import type { Action, BoardUnit, City, CombatAction, GameState, PlayerId, Unit } from '../core/types.ts';
+import type { Action, ActionResult, BoardUnit, City, CombatAction, GameState, PlayerId, Unit } from '../core/types.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { bridgeCombatTarget } from '../core/bridges.ts';
 import { canSiegeAt, cityName, cityTiles, simulateCombat, utype } from '../core/rules.ts';
@@ -7,6 +7,51 @@ import { canSiegeAt, cityName, cityTiles, simulateCombat, utype } from '../core/
 import { combatTargetOf, distToUnit, footprintOf, isCityUnit } from '../core/query.ts';
 
 export type { CombatAction };
+
+export function isCombatAction(action: Action): action is CombatAction {
+  return action.type === 'ATTACK' || action.type === 'SIEGE';
+}
+
+export function actionMovePath(action: Action, path: Extract<ActionResult, { ok: true }>['movePath']) {
+  return action.type === 'MOVE' && path ? new Map([[action.unitId, path]]) : undefined;
+}
+
+/** 新兵、阵亡单位和换型单位的血量比例无法直接比较。 */
+export function collectHpDrops(before: GameState, after: GameState, drops = new Map<string, number>()) {
+  const previous = new Map<string, Unit>();
+  for (const unit of before.units) previous.set(unit.id, unit);
+  for (const unit of after.units) {
+    const old = previous.get(unit.id);
+    if (!old || old.type !== unit.type) continue;
+    const oldMax = before.unitTypes[old.type]?.maxHp ?? 0;
+    const newMax = after.unitTypes[unit.type]?.maxHp ?? 0;
+    if (oldMax <= 0 || newMax <= 0) continue;
+    const ratio = old.hp / oldMax;
+    if (unit.hp / newMax < ratio - 0.001) drops.set(unit.id, ratio);
+  }
+  return drops;
+}
+
+export function unitImpacts(state: GameState, hpDrops: ReadonlyMap<string, number>, strikerId?: string | null) {
+  const impacts = new Map<string, number>();
+  for (const id of hpDrops.keys()) impacts.set(id, 1);
+  if (strikerId && state.units.some((unit) => unit.id === strikerId)) impacts.set(strikerId, 0.55);
+  return impacts;
+}
+
+export function isCombatTouchPointer({ pointerType }: PointerEvent): boolean {
+  return pointerType === 'touch' || pointerType === 'pen';
+}
+
+export function shouldConfirmCombat(action: Action, touchInput: boolean, inspectMode: boolean): action is CombatAction {
+  return (touchInput || inspectMode) && isCombatAction(action);
+}
+
+const ACTIONS_WITH_FEEDBACK = new Set<Action['type']>(['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD']);
+
+export function hasActionFeedback(action: Action): boolean {
+  return ACTIONS_WITH_FEEDBACK.has(action.type);
+}
 
 /** 城体和铭牌的命中格只是锚点。直接点城格时保留玩家选的爆心。 */
 export function cityAttackAt(

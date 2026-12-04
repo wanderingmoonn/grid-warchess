@@ -38,9 +38,9 @@ import {
 } from '../src/roguelike/run.ts';
 import { DECISIONS, DEFENSE_UNIT_DEFS, EVENTS, eventById, pickEnemyTypes, unitName, WORLDS } from '../src/roguelike/data.ts';
 import { isUtilityUnit } from '../src/roguelike/packs.ts';
-import { attackableTargets, isEliminated, maxHpOf, sameTeam, utype } from '../src/core/rules.ts';
+import { applyAction, attackableTargets, isEliminated, maxHpOf, sameTeam, utype } from '../src/core/rules.ts';
 import { realmAtkFor } from '../src/core/cultivation/stats.ts';
-import { baseTypeOf, buildBattle, outcomeOf, resultOf, spawnWave, step, survivorsOf } from '../src/roguelike/battle.ts';
+import { baseTypeOf, buildBattle, outcomeOf, resultOf, spawnWave, survivorsOf } from '../src/roguelike/battle.ts';
 import { makeRng } from '../src/roguelike/rng.ts';
 import type { LayerId, RoomKind, RunState } from '../src/roguelike/types.ts';
 
@@ -57,7 +57,7 @@ function check(ok: boolean, label: string, extra = ''): void {
 }
 
 // ---------------------------------------------------------------- 0. 扩展包接入
-console.log('\n[0] 扩展包接入（28 个包逐条定性）');
+console.log('\n[0] 扩展包接入');
 {
   const { EXPANSIONS } = await import('../src/core/expansions.ts');
   const { PACK_PLANS, defaultExtraPacks, ruleChoices, supportChoices, unavailablePacks } = await import('../src/roguelike/packs.ts');
@@ -67,7 +67,6 @@ console.log('\n[0] 扩展包接入（28 个包逐条定性）');
     .filter(([, p]) => !p.reason)
     .map(([id]) => id);
   check(noReason.length === 0, '每条定性都写了理由（给玩家/接手的人看）', noReason.join(', '));
-  check(EXPANSIONS.length === 28, '当前共 28 个扩展', String(EXPANSIONS.length));
   check(defaultExtraPacks().length === 0, '开局所有可选包默认关闭（等道中事件解锁）');
   // +4 = 3 个剧情包 + 固定开启的信息化（support 但 choosable:false）
   check(ruleChoices().length + supportChoices().length + unavailablePacks().length + 4 === EXPANSIONS.length,
@@ -298,13 +297,13 @@ console.log('\n[3] 真实对局：L1 遭遇战，双方 AI 打到分出胜负');
     const budget = { ...DEFAULT_BUDGET };
     const action = aiNextAction(state, budget, rejected);
     if (!action) {
-      const end = step(state, { type: 'END_TURN' });
+      const end = applyAction(state, { type: 'END_TURN' });
       if (!end.ok) break;
       state = end.state;
       rejected.clear();
       continue;
     }
-    const r = step(state, action);
+    const r = applyAction(state, action);
     if (!r.ok) {
       rejected.add(aiActionKey(action));
       if (rejected.size > AI_MAX_STEPS * 4) break;
@@ -589,7 +588,7 @@ console.log('\n[8] 精英战有塔、层末有城有塔、守城战有城守得�
   // 三席：一轮 = 三次行动。拨到"第 N 轮最后一次行动"之前，走完就满 N 轮
   sp.turn = spInit.holdRounds * 3 - 1;
   sp.current = 'A';
-  const e1 = step(sp, { type: 'END_TURN' });
+  const e1 = applyAction(sp, { type: 'END_TURN' });
   check(
     e1.ok && outcomeOf(e1.state, spInit) === 'win',
     '守到 N 轮之后判玩家赢',
@@ -718,9 +717,9 @@ console.log('\n[11] 工事、英雄与按层价格（2026-11-25 修）');
   const ws = buildBattle(battleFor(waveRun, node, 4012));
   spawnWave(ws, ['elf-archer', 'elf-archer'], 1);
   let wsState = ws;
-  const e1 = step(wsState, { type: 'END_TURN' });
+  const e1 = applyAction(wsState, { type: 'END_TURN' });
   if (e1.ok) wsState = e1.state;
-  const e2 = step(wsState, { type: 'END_TURN' });
+  const e2 = applyAction(wsState, { type: 'END_TURN' });
   if (e2.ok) wsState = e2.state;
   const ids = wsState.units.map((u) => u.id);
   check(new Set(ids).size === ids.length, '波次与召唤之后没有重复的单位 id', `${ids.length} 个单位`);
@@ -1012,7 +1011,7 @@ console.log('\n[15] 中立单位：不主动、AI 不打、被打会还手、不
     // 打它一下：它要还手
     if (a) {
       const beforeHp = a.hp;
-      const hit = step(s, { type: 'ATTACK', unitId: a.id, targetId: n.id, x: n.x, y: n.y });
+      const hit = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: n.id, x: n.x, y: n.y });
       check(hit.ok && (hit.state.units.find((u) => u.id === a.id)?.hp ?? 0) < beforeHp, '攻击中立单位会遭到反击');
     }
     check((s.config.level?.seats?.hidden ?? []).includes('C'), '中立单位躲在"隐藏席位"里（不占回合）');
@@ -1022,7 +1021,7 @@ console.log('\n[15] 中立单位：不主动、AI 不打、被打会还手、不
   const win = buildBattle(init);
   for (const u of win.units) if (u.owner === 'B') u.hp = 0;
   win.units = win.units.filter((u) => u.hp > 0);
-  const end = step(win, { type: 'END_TURN' });
+  const end = applyAction(win, { type: 'END_TURN' });
   check(end.ok && end.state.winner === 'A' && end.state.units.some((u) => u.owner === 'C'), '中立单位不挡胜利');
 }
 

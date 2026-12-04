@@ -463,6 +463,8 @@ export interface NearSpec {
 
 export interface UnitTypeDef {
   id: string;
+  /** 复用另一兵种的棋盘模型，战斗数值仍以本兵种为准。 */
+  artId?: string;
   name: string;
   /** 棋盘上显示的单字图标 */
   short: string;

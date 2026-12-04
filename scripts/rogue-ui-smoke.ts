@@ -406,6 +406,7 @@ console.log('\n[6c] 攻坚战：城体命中、强制攻击与预览');
   const { startRun, battleFor } = await import('../src/roguelike/run.ts');
   const { buildBattle } = await import('../src/roguelike/battle.ts');
   const { mountBattle } = await import('../src/roguelike/battle-screen.ts');
+  const { hasAngledUnitArt } = await import('../src/ui/angled-units.ts');
   const run = startRun(4242, 'frontier');
   run.layer = 2;
   const init = {
@@ -413,7 +414,11 @@ console.log('\n[6c] 攻坚战：城体命中、强制攻击与预览');
     size: 8, playerArmy: [{ type: 'archer', count: 1 }], enemyTypes: ['militia'],
     enemyDefense: [], tempUnits: [], neutral: [], bonusAtk: 20,
   };
-  const city = buildBattle(init).cities.find((entry) => entry.owner === 'B')!;
+  const battle = buildBattle(init);
+  const city = battle.cities.find((entry) => entry.owner === 'B')!;
+  const archer = battle.units.find((unit) => unit.owner === 'A' && unit.type.startsWith('rg:archer@'))!;
+  const archerArt = battle.unitTypes[archer.type]?.artId;
+  check(archerArt === 'archer' && hasAngledUnitArt(archerArt), '加成弓手继承原兵模');
   const host = doc.createElement('div');
   doc.body.appendChild(host);
   const stop = mountBattle(host, init, { onDone: () => {} });
@@ -421,27 +426,106 @@ console.log('\n[6c] 攻坚战：城体命中、强制攻击与预览');
     const pickArcher = () => click(host.querySelector('.rg-armychip.mine'));
     const wall = () => host.querySelector(`.city-block[data-city-id="${city.id}"]`);
     const hp = () => Number(wall()?.querySelector('.city-hp')?.textContent?.split('/')[0]);
+    const mark = () => host.querySelector(`.unit[data-id="${archer.id}"] .unit-action-mark`)?.textContent;
+    const undo = () => click(host.querySelector('#rg-battle-status [data-act="undo"]'));
+    const confirm = () => host.querySelector('#rg-combat-preview:not([hidden]) [data-combat="confirm"]');
+    const pointAtWall = (type: 'mouse' | 'touch' | 'pen') => {
+      const target = wall();
+      const down = new window.MouseEvent('pointerdown', { bubbles: true, button: 0 });
+      Object.defineProperty(down, 'pointerType', { value: type });
+      target?.dispatchEvent(down);
+      click(target);
+    };
     const hpBefore = hp();
     pickArcher();
     click(host.querySelector('.tile[data-x="4"][data-y="4"]'));
+    check(mark() === '攻', '走完还可攻击时显示攻标');
     // 射程只够到右下角。命中城体时渲染器交给点击层的是左上角锚点。
     click(host.querySelector(`.tile[data-x="${city.x}"][data-y="${city.y}"]`));
     check(hp() === hpBefore, '精确点远端城格不攻城');
-    click(wall());
+    pointAtWall('mouse');
     check(hp() < hpBefore, '点城体从近侧城墙结算伤害');
+    check(mark() === '✓', '耗尽行动后显示完成标记');
+    check(!!host.querySelector('.combat-cues[data-phase="result"] .combat-cue'), '攻城后使用共用伤害提示');
 
-    click(host.querySelector('#rg-battle-status [data-act="undo"]'));
+    undo();
     check(hp() === hpBefore, '撤回恢复城墙耐久');
+    check(mark() === '攻' && !host.querySelector('.combat-cues[data-phase="result"]'), '撤回恢复行动标记并清除结果提示');
+    pickArcher();
+    pointAtWall('touch');
+    check(!!confirm() && hp() === hpBefore, '触屏攻城先确认');
+    click(host.querySelector('[data-combat="cancel"]'));
+    check(!confirm() && hp() === hpBefore, '取消预览不消耗行动');
+    pointAtWall('pen');
+    check(!!confirm() && hp() === hpBefore, '触控笔攻城先确认');
+    click(confirm());
+    check(hp() < hpBefore && !confirm(), '确认一次后扣血并清除预览');
+
+    undo();
     pickArcher();
     click(host.querySelector('[data-act="force-attack"]'));
     click(host.querySelector('[data-act="combat-aim"]'));
-    click(wall());
-    const confirm = host.querySelector('#rg-combat-preview:not([hidden]) [data-combat="confirm"]');
-    check(confirm?.textContent === '确认攻城' && hp() === hpBefore, '强制攻击可预览攻城');
-    click(confirm);
+    pointAtWall('mouse');
+    check(confirm()?.textContent === '确认攻城' && hp() === hpBefore, '强制攻击可预览攻城');
+    click(confirm());
     check(hp() < hpBefore, '确认后扣除城墙耐久');
   } finally {
     stop();
+    host.remove();
+  }
+}
+
+console.log('\n[6d] 不可撤回技能清空已保存的行动');
+{
+  const { startRun, battleFor } = await import('../src/roguelike/run.ts');
+  const { buildBattle } = await import('../src/roguelike/battle.ts');
+  const { mountBattle } = await import('../src/roguelike/battle-screen.ts');
+  const { CULTIVATION_HOOKS } = await import('../src/core/cultivation/hooks.ts');
+  const { addRes } = await import('../src/core/resources.ts');
+  const { reachableTiles } = await import('../src/core/rules.ts');
+  const run = startRun(4242, 'frontier');
+  run.layer = 2;
+  run.world = 'cultivation';
+  const init = {
+    ...battleFor(run, { kind: 'battle', title: '遭遇战', sub: '' }, 999),
+    era: 6,
+    playerArmy: [{ type: 'archer', count: 1 }],
+    playerDefense: [{ type: 'cultivation-teleport-formation', count: 1 }],
+    enemyTypes: ['militia'], neutral: [], tempUnits: [],
+  };
+  const battle = buildBattle(init);
+  const archer = battle.units.find((unit) => unit.owner === 'A' && unit.type.startsWith('rg:archer@'))!;
+  const formation = battle.units.find((unit) => unit.owner === 'A' && unit.type === 'cultivation-teleport-formation')!;
+  const destination = [...reachableTiles(battle, archer).keys()].find((key) => key !== archer.y * battle.w + archer.x)!;
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const onStart = CULTIVATION_HOOKS.onMatchStart;
+  // 只在开局测试夹具中发灵石，技能和撤回走真实入口。
+  CULTIVATION_HOOKS.onMatchStart = (ctx) => {
+    onStart?.(ctx);
+    addRes(ctx.state.players.A, 'spirit-stone', 20);
+  };
+  let stop: (() => void) | undefined;
+  try {
+    stop = mountBattle(host, init, { onDone: () => {} });
+  } finally {
+    CULTIVATION_HOOKS.onMatchStart = onStart;
+  }
+  try {
+    const tile = (x: number, y: number) => host.querySelector(`.tile[data-x="${x}"][data-y="${y}"]`);
+    const undo = host.querySelector<HTMLButtonElement>('[data-ref="battle-undo"]')!;
+    const stones = () => host.querySelector('#rg-battle-status [data-res-id="spirit-stone"] b')?.textContent;
+    click(host.querySelector(`[data-pick-unit="${archer.id}"]`));
+    click(tile(destination % battle.w, Math.floor(destination / battle.w)));
+    check(!undo.disabled && stones() === '20', '施法前普通移动可以撤回');
+    click(host.querySelector(`.unit[data-id="${formation.id}"]`));
+    click(host.querySelector('[data-skill="teleport-swap"]'));
+    click(tile(formation.x, 0));
+    check(stones() === '10' && undo.disabled, '传送阵扣款并清空之前的撤回记录');
+    host.querySelector('.rg-battle-app')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    check(stones() === '10', '快捷键也无法撤回传送费用');
+  } finally {
+    stop?.();
     host.remove();
   }
 }

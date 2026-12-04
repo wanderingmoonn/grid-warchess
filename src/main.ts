@@ -143,6 +143,7 @@ import {
   angledBoardMarker,
   cellAtPoint,
   coordsFromEvent,
+  paintCombatCues,
   refreshAngledBoardMotion,
   setBoardCanvasPaused,
   renderActiveBoard,
@@ -155,7 +156,10 @@ import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
-import { actionFeedback, cityAttackAt, combatCuesHtml, combatForecastHtml, combatResultCues, forecastCombat } from './ui/combat-feedback.ts';
+import {
+  actionFeedback, actionMovePath, cityAttackAt, collectHpDrops, combatForecastHtml, combatResultCues,
+  forecastCombat, hasActionFeedback, isCombatAction, isCombatTouchPointer, shouldConfirmCombat, unitImpacts,
+} from './ui/combat-feedback.ts';
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
@@ -788,38 +792,13 @@ let actionFilter = '';
  * 表现为"打了一个兵，旁边几个老伤号一起演了一遍掉血"。
  *
  * 所以改成**动作前后对账**：`dispatch` / AI 每落地一个动作，就在
- * `noteHpDrops` 里把"这一下真少了血的单位"记进 `pendingDrops`，
+ * 把"这一下真少了血的单位"记进 `pendingDrops`，
  * 绘制时取走并清空。一次动作只可能标记它真正伤到的那几个。
  *
  * 出手那一侧算不出来（它自己没掉血），所以由 dispatch 记一笔，绘制时消费一次。
  */
 const pendingDrops = new Map<string, number>();
 let lastStrikerId: string | null = null;
-
-/**
- * 对账：`after` 里哪些单位比 `before` 少血，以及少之前占最大生命的比例。
- *
- * 三条保守约定：
- *   · 换型的（晋升/孵卵/聚合）不算掉血——maxHp 变了，比例不可比；
- *   · 只见于一边的（新兵出生、阵亡）不算，它们没有"之前"；
- *   · 比例差小于 0.1% 的忽略，避免浮点噪声把满血单位也标记成受击。
- */
-function noteHpDrops(before: GameState, after: GameState): void {
-  const prev = new Map<string, { type: string; ratio: number }>();
-  for (const u of before.units) {
-    const def = before.unitTypes[u.type];
-    if (!def || def.maxHp <= 0) continue;
-    prev.set(u.id, { type: u.type, ratio: u.hp / def.maxHp });
-  }
-  for (const u of after.units) {
-    const was = prev.get(u.id);
-    if (!was || was.type !== u.type) continue;
-    const def = after.unitTypes[u.type];
-    if (!def || def.maxHp <= 0) continue;
-    const now = u.hp / def.maxHp;
-    if (now < was.ratio - 0.001) pendingDrops.set(u.id, was.ratio);
-  }
-}
 
 const {
   saveReportOptIn, reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
@@ -971,7 +950,7 @@ let pendingMovePath: Map<string, Array<{ x: number; y: number }>> | null = null;
 
 /** 记一条"这个单位这一步是从哪走到哪"，供动画用 */
 function recordMovePath(action: Action, path: Array<{ x: number; y: number }> | undefined): void {
-  pendingMovePath = action.type === 'MOVE' && path ? new Map([[action.unitId, path]]) : null;
+  pendingMovePath = actionMovePath(action, path) ?? null;
 }
 
 /** 现在这一方是 AI 在走、且没被暂停 */
@@ -1532,13 +1511,8 @@ function render(): void {
   // 这一帧要抖谁、谁的血条要演残留：**只认上一个动作里真掉血的单位**
   const hpDrops = new Map(pendingDrops);
   pendingDrops.clear();
-  const impacts = new Map<string, number>();
-  for (const id of hpDrops.keys()) impacts.set(id, 1);
-  if (lastStrikerId) {
-    // 出手方可能已经死了（反击打死自己）：那就只抖挨打的那一侧
-    if (state.units.some((u) => u.id === lastStrikerId)) impacts.set(lastStrikerId, 0.55);
-    lastStrikerId = null;
-  }
+  const impacts = unitImpacts(state, hpDrops, lastStrikerId);
+  lastStrikerId = null;
 
   const boardUi: BoardUi = {
     selectedId: selectedUnitId(),
@@ -2795,7 +2769,7 @@ function clearCombatPreview(): void {
   boardOperation.combatAim = null;
   combatPreviewEl.hidden = true;
   delete appEl.dataset.combatConfirm;
-  if (boardEl.querySelector('.combat-cues[data-phase="preview"]')) paintCombatCues([]);
+  if (boardEl.querySelector('.combat-cues[data-phase="preview"]')) paintCombatCues(boardEl, []);
   if (actionFeedbackEl.textContent) actionFeedbackEl.hidden = false;
 }
 
@@ -2805,31 +2779,14 @@ function clearActionFeedback(): void {
   actionFeedbackEl.hidden = true;
   actionFeedbackEl.textContent = '';
   delete actionFeedbackEl.dataset.inline;
-  if (boardEl.querySelector('.combat-cues[data-phase="result"]')) paintCombatCues([]);
-}
-
-function paintCombatCues(cues: readonly CombatCue[], phase?: 'preview' | 'result'): void {
-  const layer = boardEl.querySelector<HTMLElement>('.combat-cues');
-  if (!layer) return;
-  layer.innerHTML = combatCuesHtml(cues);
-  if (boardEl.classList.contains('has-board-canvas')) {
-    for (const [index, node] of layer.querySelectorAll<HTMLElement>('.combat-cue').entries()) {
-      const cue = cues[index]!;
-      const marker = angledBoardMarker(boardEl, cue.x, cue.y, cue.size, cue.below ? -2 : 31);
-      if (!marker) continue;
-      node.style.left = `${marker[0] * 100}%`;
-      node.style.top = `${marker[1] * 100}%`;
-    }
-  }
-  if (phase) layer.dataset.phase = phase;
-  else delete layer.dataset.phase;
+  if (boardEl.querySelector('.combat-cues[data-phase="result"]')) paintCombatCues(boardEl, []);
 }
 
 function showActionFeedback(message: string, cues: readonly CombatCue[] = []): void {
   clearActionFeedback();
   if (cues.length && currentUiLayout(document.documentElement) === 'refined') {
     actionFeedbackEl.dataset.inline = 'true';
-    paintCombatCues(cues, 'result');
+    paintCombatCues(boardEl, cues, 'result');
   }
   actionFeedbackEl.textContent = message;
   actionFeedbackEl.hidden = false;
@@ -2851,7 +2808,7 @@ function showCombatPreview(action: CombatAction, pinned: boolean): boolean {
   const compact = currentUiLayout(document.documentElement) === 'refined';
   if (compact) {
     drawerEl.appendChild(combatPreviewEl);
-    paintCombatCues(boardOperation.combatAim.forecast.cues, 'preview');
+    paintCombatCues(boardEl, boardOperation.combatAim.forecast.cues, 'preview');
   } else if (combatPreviewEl.parentElement !== boardWrapEl) {
     boardWrapEl.appendChild(combatPreviewEl);
   }
@@ -2885,10 +2842,8 @@ combatPreviewEl.addEventListener('click', (event) => {
   }
 });
 
-const ACTIONS_WITH_FEEDBACK = new Set<Action['type']>(['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD']);
-
 function actionFeedbackView(action?: Action): PlayerView | null {
-  return action && ACTIONS_WITH_FEEDBACK.has(action.type) ? viewNow() : null;
+  return action && hasActionFeedback(action) ? viewNow() : null;
 }
 
 /** 已采纳的新局面统一记录受击、烈度与战报；房间只在确认后走这里。 */
@@ -2900,14 +2855,14 @@ function recordActionOutcome(
     const after = viewNow();
     const message = actionFeedback(step.feedbackBefore, after, step.action);
     if (message) {
-      const cues = step.action.type === 'ATTACK' || step.action.type === 'SIEGE'
+      const cues = isCombatAction(step.action)
         ? combatResultCues(step.feedbackBefore, after, step.action) : [];
       showActionFeedback(message, cues);
     }
   }
 
   noteStrikeFlash(before, state);
-  noteHpDrops(before, state);
+  collectHpDrops(before, state, pendingDrops);
   if (step) {
     noteStep(step.actor, step.action);
     if (step.action.type === 'END_TURN') noteTurnEnd();
@@ -2979,8 +2934,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     return false;
   }
 
-  if ((action.type === 'ATTACK' || action.type === 'SIEGE') && !confirmingCombat &&
-    (touchCombatInput || boardOperation.combatInspectMode) && !godMode()) {
+  if (!confirmingCombat && !godMode() && shouldConfirmCombat(action, touchCombatInput, boardOperation.combatInspectMode)) {
     const attacker = action.type === 'ATTACK' ? state.units.find((u) => u.id === action.unitId) : undefined;
     if (!attacker || !bridgeCombatTarget(state, attacker, action)) {
       if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
@@ -3023,7 +2977,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
-  if (action.type === 'ATTACK' || action.type === 'SIEGE') lastStrikerId = action.unitId;
+  if (isCombatAction(action)) lastStrikerId = action.unitId;
   recordActionOutcome(before, { action, actor, feedbackBefore });
   // 肉鸽：每走一步看一眼"敌人是否清空 / 撤离倒计时"
   rogueAfterAction(before, state);
@@ -6799,7 +6753,7 @@ function startTutorial(lesson: TutorialLesson): void {
       const r = applyAction(state, a);
       if (!r.ok) return;
       recordMovePath(a, r.movePath);
-      noteHpDrops(state, r.state);
+      collectHpDrops(state, r.state, pendingDrops);
       state = r.state;
       render();
     },
@@ -8987,7 +8941,7 @@ window.addEventListener('keydown', (e) => {
 replayPlayback.bindReplaySlider(replayEl);
 
 boardEl.addEventListener('pointerdown', (event) => {
-  touchCombatInput = event.pointerType === 'touch' || event.pointerType === 'pen';
+  touchCombatInput = isCombatTouchPointer(event);
 });
 
 function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coordsFromEvent>): void {

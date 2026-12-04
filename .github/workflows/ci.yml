@@ -50,6 +50,9 @@ jobs:
       - name: DOM 冒烟测试
         run: npm run test:ui
 
+      - name: 肉鸽 2.0 玩法与界面冒烟测试
+        run: npm run test:rogue
+
       # 规则书是从 config.ts / abilities.ts / expansions.ts 生成的，而且不止一本：
       # 核心册 + 小型扩展合订本 + 每个大型扩展一册。改了数值却忘了重新生成，
       # 线上和文档就会对不上，所以这里把所有分册一起卡。

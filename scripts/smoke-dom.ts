@@ -350,6 +350,7 @@ check('月面选中单位时，可攻击目标不能整组清空', () => {
    * 这条守的就是"选中的单位在哪张图上，那张图的高亮就照用"。
    */
   const ui = {
+    me: 'A',
     selectedId: 'm1',
     reach: [1, 2, 3],
     targets: ['e1'],
@@ -745,6 +746,7 @@ check('浓雾扩展：视野外的地形和敌城都不渲染', () => {
     // 那样根本测不出"城市被雾遮住"这件事
     const s2 = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds }, 777);
     renderBoard(host, playerView(s2, 'A'), {
+      me: 'A',
       selectedId: null,
       reach: [],
       targets: [],
@@ -784,6 +786,7 @@ check('大地图（>1024 格）才进轻量渲染：64×64 带 big，12×12 不�
     doc.body.appendChild(host);
     const s2 = createMatch({ ...DEFAULT_CONFIG, size }, 20261104);
     renderBoard(host, playerView(s2, 'A'), {
+      me: 'A',
       selectedId: null,
       reach: [],
       targets: [],
@@ -948,6 +951,7 @@ check('浓雾扩展：走过的地形和城会留在记忆里', () => {
 
   try {
     renderBoard(host, playerView(st, 'A'), {
+      me: 'A',
       selectedId: null,
       reach: [],
       targets: [],
@@ -984,6 +988,7 @@ console.log('\n增量重绘');
  * 这类问题在手动点几下时几乎看不出来，所以必须在这里钉住。
  */
 const emptyUi = {
+  me: 'A' as const,
   selectedId: null,
   reach: [] as number[],
   targets: [] as string[],
@@ -1794,6 +1799,7 @@ check('经济单位选中后，可达格上印出每格产出数字', () => {
   const host = doc.createElement('div');
   host.className = 'board';
   renderBoard(host, playerView(st, 'A'), {
+    me: 'A',
     selectedId: farmer.id,
     reach,
     targets: [],
@@ -5960,6 +5966,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 606);
   const marked = [0, 1, 12, 13];
   renderBoard(host, playerView(st, 'A'), {
+    me: 'A',
     selectedId: null,
     reach: [],
     targets: [],
@@ -8970,6 +8977,7 @@ check('点地图：落点不在格子上，也要能算出是哪一格', () => {
   doc.body.appendChild(host);
   const s2 = createMatch({ ...DEFAULT_CONFIG, size: 16 }, 606);
   renderBoard(host, playerView(s2, 'A'), {
+    me: 'A',
     selectedId: null, reach: [], targets: [], siegeTargets: [],
     selectedCityId: null, placeable: [], threat: [],
   });
