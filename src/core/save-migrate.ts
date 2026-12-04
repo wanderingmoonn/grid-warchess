@@ -30,12 +30,12 @@
  *
  * 现在的链条：
  *
- *   v4 ──[M5]──> v5
- *   v5    = 当前（`CURRENT_VERSION`）
+ *   v4 ──[M5]──> v5 ──[M6]──> v6
+ *   v6    = 当前（`CURRENT_VERSION`）
  *
- * v4→v5 做了什么（第一版迁移器，2026-12-04）：
- *   只把**原来散在四个入口里的迁移搬进一条链**，行为逐位不变。
- *   真正的形状变化从 v6 开始。
+ * v4→v5（2026-12-04 第一版）：只把**原来散在四个入口里的迁移搬进一条链**，
+ *   行为逐位不变。
+ * v5→v6（2026-12-04 档 1）：清掉 4 个老字段，翻成新写法后删掉。
  *
  * ══════════════════════════════════════════════════════════════════════
  *  以前散在各处的那几件事，现在都在这
@@ -62,6 +62,7 @@ import { pruneLegacyDraftPool } from './draft.ts';
 import { normalizeExpansionIds } from './expansions.ts';
 import { normalizePlayerNames } from './setup.ts';
 import type { GameState } from './types.ts';
+import { LEGACY_UNIT_FIELDS, rewriteLegacyUnitMap } from './unit-type-legacy.ts';
 
 /**
  * 当前存档形状的版本号。**只在形状变了时 +1**（见文件头）。
@@ -69,7 +70,7 @@ import type { GameState } from './types.ts';
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 5;
+export const CURRENT_VERSION = 6;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -104,19 +105,29 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 5,
+    what: '清掉 4 个旧字段：barracks / transport+capacity / requiresWater',
+    run: (s) => {
+      rewriteLegacyUnitMap(s.unitTypes);
+      return s;
+    },
+  },
 ];
 
 /**
- * **迁移器已保证有值的字段**。
+ * **迁移器已经翻译掉、并且删掉了的老字段**。
  *
- * 列在这里的字段，迁移器读档时一定会补上，所以 `src/core/` 里
- * **不许再写 `xxx ?? 默认值`**（`test:rules` 有一条用例 grep 它们）。
+ * 列在这里的字段，读档那一刻已经被翻成新写法（见 `unit-type-legacy.ts`），
+ * 原字段不再存在。所以 `src/core/` 里**不许再读它们**
+ * （`test:rules` 有一条用例盯着：同一行里出现"兵种定义"和这些字段名，就红）。
  *
- * 现在还是空的：第一版迁移器只搬位置、不搬语义（见文件头 v4→v5）。
- * 清 `@deprecated` 那一步（档 1）做完之后，这里会出现
- * `requiresWater` / `capacity` / `transport` / `produce`。
+ * 注意这里和"保证有值"是**相反**的意思：不是"保证有值，所以可以不判空"，
+ * 而是"**保证已经没有了，所以不许再读**"。当年那个名字没有 `unitTypes[` / `def`
+ * 这类上下文就分不清同名不同物（航母的甲板容量也叫 `capacity`），
+ * 所以用例的判据要求同时出现兵种定义的变量名。
  */
-export const MIGRATED_FIELDS: readonly string[] = [];
+export const MIGRATED_FIELDS: readonly string[] = [...LEGACY_UNIT_FIELDS];
 
 /** 迁移过程的需要告诉玩家/开发者的事。读档时收集，最后一次性打出来。 */
 export interface MigrateReport {

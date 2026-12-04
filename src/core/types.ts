@@ -624,13 +624,6 @@ export interface UnitTypeDef {
    */
   produce?: ProduceSpec;
   /**
-   * @deprecated 老存档兼容用，等价于 `produce: {}`（全部走默认值）。
-   *
-   * 新代码一律用 `isProducer(def)` / `produceOf(def)` 判断，它们会把这个
-   * 旧写法翻译过来。**新增产兵建筑请写 `produce`**，写了就以 `produce` 为准。
-   */
-  barracks?: boolean;
-  /**
    * 建造点数：这座建筑要投进去多少"工"才立得起来。
    *
    * 不写在回合上，是因为"回合"没法体现工兵差异：同样一座箭塔，奴隶要三回合、
@@ -737,16 +730,6 @@ export interface UnitTypeDef {
    */
   carry?: CarrySpec;
   /**
-   * @deprecated 老存档兼容用，等价于 `carry.hold.max`。
-   *
-   * 新代码一律读 `carryOf(def)`（它会把这个旧写法翻译过来），
-   * 这里保留声明只是为了让一年前的存档/房间快照读进来不至于"船突然不能载人"。
-   * **新增载具不要写这两个字段**，写了 `carry` 就以 `carry` 为准。
-   */
-  transport?: boolean;
-  /** @deprecated 老存档兼容用，等价于 `carry.hold.max`。见上。 */
-  capacity?: number;
-  /**
    * 选址的「邻里」要求：占地的每一格**连同它自己的四邻**一起看，
    * 出现其中之一就算满足（所以建在山头上的炉子也算"挨着山"）。
    *
@@ -759,16 +742,6 @@ export interface UnitTypeDef {
    * 判据只在 rules.buildSiteError 一处，界面高亮和 AI 选址都读它，不要各写一份。
    */
   adjacent?: NearSpec;
-
-  /**
-   * 必须紧邻水域才能建（军营靠水补给）。
-   *
-   * @deprecated 用 `adjacent: { terrain: [...] }` 表达。这里只为旧存档里的
-   * 自定义兵种保留——读的时候由 adjacentRequirementOf 翻译成等价的邻里要求，
-   * 新数据不要再写这个字段。它当年存在，是因为 buildOn 只能描述"脚下这块地"，
-   * 而"旁边有没有水"是邻居的事，才单独开了个布尔。
-   */
-  requiresWater?: boolean;
 
   // ── 奇想兵种包的机制字段 ────────────────────────────────────────────────
   //

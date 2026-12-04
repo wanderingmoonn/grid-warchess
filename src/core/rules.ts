@@ -247,22 +247,21 @@ export function adjacentToWater(
 }
 
 /**
- * 把"邻里要求"的两种写法归一。
+ * 把"邻里要求"归一成一个 `NearSpec`。
  *
- * 新写法 `adjacent` 优先；旧存档里的 `requiresWater: true` 翻译成"紧邻水域"。
- * 两者都写时以 adjacent 为准——取并集的话，"我只想临山"会莫名其妙也要求临水。
+ * 2026-12-04：老字段 `requiresWater` 的翻译搬去了 `save-migrate.ts`
+ * （读档那一刻已经改成 `adjacent: { terrain: WATER_TERRAINS }`）。
+ * 这里只剩 `adjacent` 一条路——以前是"两条路谁优先"，那正是同一件事
+ * 有两个答案的来源。
  */
 export function adjacentRequirementOf(
   def: UnitTypeDef,
 ): NearSpec | null {
-  if (def.adjacent) {
-    const terrain = def.adjacent.terrain ?? [];
-    const unit = def.adjacent.unit ?? [];
-    if (terrain.length === 0 && unit.length === 0) return null;
-    return { terrain, unit, count: def.adjacent.count };
-  }
-  if (def.requiresWater) return { terrain: WATER_TERRAINS, unit: [] };
-  return null;
+  if (!def.adjacent) return null;
+  const terrain = def.adjacent.terrain ?? [];
+  const unit = def.adjacent.unit ?? [];
+  if (terrain.length === 0 && unit.length === 0) return null;
+  return { terrain, unit, count: def.adjacent.count };
 }
 
 /**

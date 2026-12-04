@@ -44,16 +44,17 @@ export const DEFAULT_HOLD_ALLOW: CarryAllow = {
   categories: ['combat', 'economy', 'builder'],
 };
 
-/** 读载具特性；老存档的 `transport + capacity` 在这里翻译成 hold。没有载具能力返回 null */
+/**
+ * 读载具特性。没有载具能力返回 null。
+ *
+ * 2026-12-04：老写法 `transport: true` + `capacity: N` 的翻译搬去了
+ * `save-migrate.ts`（读档那一刻已经改成 `carry: { hold: { max: N } }`）。
+ * 这里不再认老字段——留着两条路，等于同一个问题有两个答案。
+ */
 export function carryOf(def: UnitTypeDef | undefined | null): CarrySpec | null {
   if (!def) return null;
   const spec = def.carry;
   if (spec && (spec.hold || spec.deck)) return spec;
-  // 老写法：transport: true + capacity: N
-  if (def.transport) {
-    const max = def.capacity ?? 0;
-    if (max > 0) return { hold: { max } };
-  }
   return null;
 }
 

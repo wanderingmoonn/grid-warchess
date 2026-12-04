@@ -42,7 +42,7 @@
 现在的链：
 
 ```
-v4 ──[M5]──> v5（CURRENT_VERSION）
+v4 ──[M5]──> v5 ──[M6]──> v6（CURRENT_VERSION）
 ```
 
 - `MIN_READABLE_VERSION = 4`：比它老的直接拒绝。定在 4 而不是 1，是因为 v4 之前
@@ -101,7 +101,7 @@ v4 ──[M5]──> v5（CURRENT_VERSION）
 | 版本 | 做了什么 | 删掉了核心哪处兜底 | 验收 |
 |---|---|---|---|
 | v4→v5（2026-12-04） | **只把散在四个入口的归一搬进一条链**，形状未变。同时把 `normalizePlayerNames` / `normalizeUnitTypes` / `normalizeExpansionIds` / `pruneLegacyDraftPool` / `pruneUnknownUnits` 收到 `finishDecode` | 无（纯搬家，行为逐位不变） | `test:rules` 1122 全绿，改前改后项数一致 |
-| （待做）档 1 | 清 `@deprecated` 的 `produce` / `requiresWater` / `capacity` / `transport` | `rules.ts:264` 的 `if (def.requiresWater)`、`carry.ts:53~54` | 待定 |
+| v5→v6（2026-12-04） | **档 1**：清掉 4 个老字段，翻成新写法后删除。翻译逻辑在 `unit-type-legacy.ts` | ① `rules.ts` 的 `if (def.requiresWater)` 整段删掉；② `carry.ts` 的 `transport + capacity` 分支删掉；③ `produce.ts` 的 `if (def.barracks)` 删掉；④ `customUnits.ts` 读自定义兵种库时也过一遍 | `test:rules` 1124 全绿；`@deprecated` 归零 |
 
 ---
 
@@ -113,7 +113,7 @@ v4 ──[M5]──> v5（CURRENT_VERSION）
 - **`replay-file.ts` 的 `configForReplaySetup`** 不在统一链里，是故意的：它修的是
   **重建开局用的 `MatchConfig`**（报告里没有状态，只有 config + seed + 动作），
   拿不到状态收口那一层的迁移。那一处已加注释说明。
-- **200 处"字段可选"注释**没有逐条改成必填。原因见 `docs/PLAN-SAVE-MIGRATOR.md`
+- **其余"字段可选"注释**没有逐条改成必填（档 1 已经清掉了 4 个老字段，剩下的属于档 2/档 3）。原因见 `docs/PLAN-SAVE-MIGRATOR.md`
   第三节：把字段改成必填会逼出满地 `s.xxx!`，比 `??` 更糟。
   现在的做法是"字段保持可选，但核心不许再读它"。
 - **4 处"设计型"兜底**（航道补进来 / 季节的风 / 地形高差双轨）没有迁——
@@ -136,5 +136,7 @@ npm run test:ui           # 界面
 | `旧存档修改器：版本链能一级级升上来，断了会明说` | 链条完整性；太老的拒绝 |
 | `旧存档修改器：已保证有值的字段，核心代码里不许再写兜底` | 第 ① ③ 条规矩，**这条最有用** |
 | `旧存档修改器：太老的存档读不开时，留备份而不是静默消失` | "不许静默丢" |
+| `旧存档修改器：链条最后一级必须正好接到当前版本` | **加了迁移忘了升版本号**（真犯过） |
+| `旧存档修改器：老字段过一遍完整的读档（JSON → 局面）就没了` | 端到端：不是只测函数，是测真存档字符串 |
 
 **别忘了**：测试绿 ≠ 真能读老档。拿一份真老档实机读一遍，才算完。

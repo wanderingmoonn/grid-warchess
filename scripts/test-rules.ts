@@ -464,6 +464,7 @@ import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, migrateToLatest } from '../src/core/save-migrate.ts';
+import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
@@ -8737,9 +8738,12 @@ test('产兵能力：白名单、生产间隔、造价倍率都写在兵种数�
   // 前进基地是整条营线上唯一做了产能差异的一档
   assert.equal(produceCostScale(UNIT_TYPES.camp5), 0.9, '前进基地产兵九折');
 
-  // 老写法照样认：barracks: true 等价于 produce: {}
-  const legacy = { ...UNIT_TYPES.tower!, barracks: true } as UnitTypeDef;
-  assert.equal(isProducer(legacy), true, '老字段被翻译成产兵能力');
+  // 老写法由迁移器翻成 produce: {}（2026-12-04 起核心本身不再认 barracks）
+  const legacy = { ...UNIT_TYPES.tower!, barracks: true } as unknown as UnitTypeDef;
+  const legacyMap: Record<string, UnitTypeDef> = { legacy };
+  rewriteLegacyUnitMap(legacyMap);
+  assert.equal(isProducer(legacyMap.legacy!), true, '老字段被翻译成产兵能力');
+  assert.deepEqual(legacyMap.legacy!.produce, {}, '翻译成空对象 = 全默认产能');
   assert.equal(isProducer(UNIT_TYPES.tower), false, '箭塔不是产兵点');
   assert.deepEqual(canProduce(UNIT_TYPES.camp, UNIT_TYPES.militia!), { ok: true }, '没白名单就不设限');
 });
@@ -8795,14 +8799,29 @@ test('产兵能力：生产间隔靠"上次产出回合"算冷却', () => {
   assert.equal(produceCooldownLeft(s, camp, def), 0, '满三回合就能再造');
 });
 
-test('载具特性：老存档的 transport + capacity 仍然读得出来', () => {
+test('载具特性：老存档的 transport + capacity 由迁移器翻成 carry', () => {
   const ferry = UNIT_TYPES.ferry!;
+  /*
+   * 2026-12-04 档 1 之后，`transport` / `capacity` 两个字段**已经从类型里删掉了**，
+   * `carryOf` 也不再认它们。所以这条用例的判据从"carryOf 会翻译"变成
+   * "**迁移器会翻译**"——这正是这次要证明的事。
+   */
   // 2026-11 之前的写法：没有 carry，只有 transport + capacity
-  const legacy = { ...ferry, carry: undefined, transport: true, capacity: 3 } as UnitTypeDef;
-  assert.equal(holdOf(legacy)?.max, 3, '旧字段被翻译成三个舱位');
-  assert.equal(carryOf(legacy)?.hold?.allow, undefined, '旧字段没有准入限制，走默认值');
+  const legacy = { ...ferry, carry: undefined, transport: true, capacity: 3 } as unknown as UnitTypeDef;
+  const legacyMap: Record<string, UnitTypeDef> = { legacy };
+  rewriteLegacyUnitMap(legacyMap);
+  const fixed = legacyMap.legacy!;
+  assert.equal(holdOf(fixed)?.max, 3, '旧字段被翻译成三个舱位');
+  assert.equal(carryOf(fixed)?.hold?.allow, undefined, '旧字段没有准入限制，走默认值');
+  assert.equal((fixed as unknown as Record<string, unknown>).transport, undefined, '老字段必须被删掉');
+  assert.equal((fixed as unknown as Record<string, unknown>).capacity, undefined, '老字段必须被删掉');
+
   // 新写法优先：两个都写时以 carry 为准
-  assert.equal(carryOf(ferry)?.hold?.max, 2, '有 carry 就不回头看 capacity');
+  const both = { ...ferry, transport: true, capacity: 9 } as unknown as UnitTypeDef;
+  const bothMap: Record<string, UnitTypeDef> = { both };
+  rewriteLegacyUnitMap(bothMap);
+  assert.equal(holdOf(bothMap.both!)?.max, 2, '有 carry 就以 carry 为准，不回头看 capacity');
+
   // 什么都没有 = 不是载具
   assert.equal(carryOf(UNIT_TYPES.militia!), null);
 });
@@ -23722,6 +23741,91 @@ test('整备：卖掉某格装备换钱，空格卖不动', () => {
   assert.equal(sellGearAt(run, 9, 0), null, '没有这个兵');
 });
 
+test('旧存档修改器：链条最后一级必须正好接到当前版本', () => {
+  /*
+   * **这条抓的是我最容易犯的错：加了迁移、忘了升 `CURRENT_VERSION`。**
+   *
+   * 2026-12-04 真发生过一次：写好了 `from: 5` 那一级，常量却还停在 5，
+   * 于是 v4 的存档只跑到 v5 就停，新那一级**静默不执行**。
+   * 不会报错、不会红，只有"迁移看起来写了但没用"。
+   *
+   * 判据很直接：链条最高一级的 `from + 1` 必须就是 `CURRENT_VERSION`。
+   */
+  const last = MIGRATIONS[MIGRATIONS.length - 1];
+  assert.ok(last, '迁移链不能是空的');
+  assert.equal(
+    last!.from + 1,
+    CURRENT_VERSION,
+    `最后一级迁移是 v${last!.from}→v${last!.from! + 1}，但 CURRENT_VERSION 是 ${CURRENT_VERSION}：` +
+      '要么把常量改成 ' + (last!.from + 1) + '，要么那一级根本没被用到',
+  );
+  // 每一级都要"首尾相接"，中间不许有洞
+  for (let i = 1; i < MIGRATIONS.length; i++) {
+    assert.equal(
+      MIGRATIONS[i]!.from,
+      MIGRATIONS[i - 1]!.from + 1,
+      `迁移链在第 ${i} 级断开了：前一级到 v${MIGRATIONS[i - 1]!.from + 1}，这一级从 v${MIGRATIONS[i]!.from} 起`,
+    );
+  }
+});
+
+test('旧存档修改器：老字段过一遍完整的读档（JSON → 局面）就没了', () => {
+  /*
+   * 上面那条只测迁移链本身。这条测**整条路**：一份真的 JSON 存档字符串，
+   * 经过 `decodeGameState` 之后，四个老字段应当已经被翻译成新写法并删掉。
+   *
+   * 为什么非要走 JSON：`decodeGameState` 里除了迁移链，还有地形名修正、
+   * `pieces` 拆人城、扩展 id 归一。只在内存里调 `rewriteLegacyUnitMap`
+   * 证明不了"读进来的那份数据"是干净的——而这才是玩家实际遇到的东西。
+   */
+  const seeded = createMatch(DEFAULT_CONFIG, 20261204, {});
+  // 造三个"老写法"的兵种：军营 / 运输船 / 靠水建筑
+  const base = seeded.unitTypes.tower!;
+  const types = {
+    ...seeded.unitTypes,
+    legacy_barracks: { ...base, id: 'legacy_barracks', name: '老兵营', barracks: true } as unknown as UnitTypeDef,
+    legacy_ferry: {
+      ...seeded.unitTypes.ferry!,
+      id: 'legacy_ferry',
+      name: '老渡船',
+      carry: undefined,
+      transport: true,
+      capacity: 3,
+    } as unknown as UnitTypeDef,
+    legacy_water: {
+      ...base,
+      id: 'legacy_water',
+      name: '老水寨',
+      adjacent: undefined,
+      requiresWater: true,
+    } as unknown as UnitTypeDef,
+  };
+  const legacy = { ...seeded, version: 4, unitTypes: types };
+
+  // 走真正的存储格式：encode 再 decode，等价于"存一次、读一次"
+  const round = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(legacy as GameState))));
+  assert.ok(round, '这份存档应当读得开');
+  const got = round!.unitTypes;
+
+  const barracks = got.legacy_barracks!;
+  assert.deepEqual(barracks.produce, {}, 'barracks → produce: {}');
+  assert.equal((barracks as unknown as Record<string, unknown>).barracks, undefined, '老字段被删掉');
+
+  const ferry = got.legacy_ferry!;
+  assert.equal(holdOf(ferry)?.max, 3, 'transport+capacity → carry.hold.max 3');
+  for (const k of ['transport', 'capacity']) {
+    assert.equal((ferry as unknown as Record<string, unknown>)[k], undefined, `${k} 被删掉`);
+  }
+
+  const water = got.legacy_water!;
+  const need = adjacentRequirementOf(water);
+  assert.deepEqual(need?.terrain, WATER_TERRAINS, 'requiresWater → adjacent.terrain 全套水域');
+  assert.equal((water as unknown as Record<string, unknown>).requiresWater, undefined, '老字段被删掉');
+
+  // 回合号、版本号都要是"最新"，不然界面上那行"版本不对"的警告会误报
+  assert.equal(round!.version, CURRENT_VERSION, '读进来就是当前版本');
+});
+
 test('旧存档修改器：版本链能一级级升上来，断了会明说', () => {
   /*
    * 这条守的不是数值，是"迁移链本身"（`src/core/save-migrate.ts`）。
@@ -23761,20 +23865,24 @@ test('旧存档修改器：版本链能一级级升上来，断了会明说', ()
   }
 });
 
-test('旧存档修改器：已保证有值的字段，核心代码里不许再写兜底', () => {
+test('旧存档修改器：已保证有值的字段，核心代码里不许再读', () => {
   /*
    * **这条是"别再自己搞兼容"的闸门。**
    *
-   * `MIGRATED_FIELDS` 里列的字段，读档那一刻已经被迁移器补齐了，
-   * 所以 `src/core/` 里不该再出现 `xxx.字段 ?? 默认值`。
-   * 再写一遍的意思就是"我不相信迁移器"——那两套答案迟早打架。
+   * `MIGRATED_FIELDS` 里列的字段，读档那一刻已经被迁移器翻译成新写法并删掉了，
+   * 所以 `src/core/` 里不该再有代码读它们。再读一次的意思就是"我不相信迁移器"，
+   * 那两套答案迟早打架。
    *
-   * 现在这张表是空的（第一版迁移器只搬位置、没搬语义），所以这条用例
-   * 目前恒绿。等清 `@deprecated` 那一步（档 1）往里加字段，它就真的开始拦人了。
-   * **故意做成空表也能跑**：以后加字段不用同时改测试。
+   * ⚠️ **判据要限定"兵种定义上的字段"，不能只按名字 grep。**
+   * 第一版就是只按名字找 `.capacity`，结果把航母的甲板容量（`spec.capacity`）、
+   * 城市的兵额（`econSurvey(...).capacity`）全抓了——同名不同物，全是误报。
+   * 所以这里要求：**同一条语句里必须同时出现兵种定义的变量名**
+   * （`def` / `utype(` / `unitTypes[` / `unitType`），才算"在读兵种的老字段"。
    */
   if (MIGRATED_FIELDS.length === 0) return;
 
+  /** 兵种定义在代码里的常见叫法 */
+  const LOOKS_LIKE_DEF = /\bdef\b|\butype\s*\(|\bunitTypes\s*\[|\bunitType\b/;
   const offenders: string[] = [];
   const walk = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -23787,17 +23895,10 @@ test('旧存档修改器：已保证有值的字段，核心代码里不许再�
       for (const [i, line] of src.split('\n').entries()) {
         const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
         for (const field of MIGRATED_FIELDS) {
-          /*
-           * 三种"在核心读一个迁移器已保证的字段"的写法，都算越界：
-           *   · `x.field ?? 默认值`   —— 兜底
-           *   · `x.field === undefined` —— 手动判空
-           *   · `if (x.field)` / `? x.field` —— 拿它当开关
-           * 第三种最容易漏：`requiresWater` 在核心就写作 `if (def.requiresWater)`，
-           * 它本身就是"老档可能没有 → 用假值当默认"。只查 `??` 会放过它，
-           * 所以这里连"读这个字段"一起算——迁移器补过之后，核心就不该读它了。
-           */
-          const pat = new RegExp(`\\.${field}\\b`);
-          if (pat.test(code)) offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 80)}`);
+          if (!new RegExp(`\\.${field}\\b`).test(code)) continue;
+          if (!LOOKS_LIKE_DEF.test(code)) continue;
+          offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 80)}`);
+          break;
         }
       }
     }
@@ -23806,7 +23907,7 @@ test('旧存档修改器：已保证有值的字段，核心代码里不许再�
   assert.deepEqual(
     offenders,
     [],
-    `这些字段迁移器已经保证有值，别再写 ?? 兜底。要么删掉，要么去 save-migrate.ts 加一条迁移：\n${offenders.join('\n')}`,
+    `这些字段迁移器已经翻译并删掉了，核心不该再读。要么删掉，要么去 save-migrate.ts 加一条迁移：\n${offenders.join('\n')}`,
   );
 });
 

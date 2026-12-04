@@ -175,10 +175,10 @@ const s = migrateToLatest(rest);              // 从 rest.version 逐级升到 C
 | 2 | 入口收口：删掉 `applyRoom` / `importMatch` / `loadMatch` 里手写的三串迁移 | 全绿；**联机进房待实机验** | 完成·待实机 |
 | 3 | 迁移函数搬进 `core/save-migrate.ts`（`finishDecode`），按版本排队 | 全绿 | 完成 |
 | 4 | 修不好就备份 + 人话报错（`reportUnreadableMatch` + 界面 toast） | 新用例：`*.broken` 必须出现且内容一致 | 完成 |
-| 5 | **档 1**：清 4 个 `@deprecated` 字段 | `grep '@deprecated' src/core/types.ts` 为 0；全绿；实机放一次圣旗 | 未完成 |
-| 6 | 静态检查"已迁移字段不许再写兜底" | 用例已加；把 `requiresWater` 塞进表实测能拦红 | 完成（表暂空） |
+| 5 | **档 1**：清 4 个 `@deprecated` 字段 | `grep '@deprecated' src/core/types.ts` 为 0；全绿 | 完成（v6，`test:rules` 1124） |
+| 6 | 静态检查"已迁移字段不许再读" | 塞一句 `if (def.capacity)` 实测拦红 | 完成（表里已有 4 个字段） |
 | 7 | `docs/SAVE-COMPAT.md` + `AGENTS.md` 五·五节 + `MEMORY.md` 指针 | 文档齐 | 完成 |
-| 8 | 人实机验证（读一份真老档） | 玩家确认 | 未完成 |
+| 8 | 人实机验证（读一份真老档 + 联机进房） | 玩家确认 | 未完成 |
 | 之后 | **档 2**：C 类 13 处"补值型"，每批 3~4 处 | 每批全绿 | 未完成 |
 
 ### 第 2 步顺带修掉的一个真 bug
@@ -205,3 +205,45 @@ const s = migrateToLatest(rest);              // 从 rest.version 逐级升到 C
    （我建议内部另起，不然所有现存存档都要重写一遍 version 字段。）
 3. **那份"迁移器保证有值的字段清单"放哪？** 跟迁移器放一个文件，还是单独一份
    （单独一份的好处是测试读它更方便，坏处是多一个文件要同步）。
+
+
+---
+
+## 档 1 实际做了什么（2026-12-04，v5→v6）
+
+**四个老字段的真名**（我一开始记错了一个，纠正记在这里）：
+
+| 老字段 | 新写法 | 当年谁在用 |
+|---|---|---|
+| `barracks: true` | `produce: {}` | 所有兵营 |
+| `transport: true` + `capacity: N` | `carry: { hold: { max: N } }` | 渡船 |
+| `requiresWater: true` | `adjacent: { terrain: WATER_TERRAINS }` | 军营、自定义兵种 |
+
+（最初方案里写的 `produce` 其实是**新**字段，老的叫 `barracks`。）
+
+### 关键一步：翻译逻辑拆成了独立文件
+
+`src/core/unit-type-legacy.ts`，**只依赖 `types.ts`**。
+
+原因是它有两个主人：读档（`save-migrate.ts`）和自定义兵种库（`customUnits.ts`）。
+而 `save-migrate.ts` 已经 import 了 `customUnits.ts`（为了 `normalizeUnitTypes`），
+反过来再 import 就成环——**Node 的 ESM 环是运行时才炸，编译期看不出来**。
+拆出这个"谁都不依赖"的中间层，环就破了。
+
+### 踩到的两个坑（都变成了护栏）
+
+1. **加了迁移、忘了升 `CURRENT_VERSION`。**
+   写好 `from: 5` 那一级、常量还停在 5，于是 v4 的存档只跑到 v5 就停，
+   新那一级**静默不执行**——不报错、不红，只有"迁移写了但没用"。
+   现在有用例盯着：链条最高一级的 `from + 1` 必须等于 `CURRENT_VERSION`。
+
+2. **护栏按字段名 grep，误报一地。**
+   第一版找 `\.capacity\b`，把航母的甲板容量（`spec.capacity`）、
+   城市的兵额（`econSurvey(...).capacity`）全抓了。同名不同物。
+   现在要求同一条语句里**同时出现兵种定义的变量名**（`def` / `utype(` / `unitTypes[`）。
+
+### 自定义兵种库也要迁
+
+`customUnits.ts` 的 `loadCustomUnits` 是**第二个存档**（`warchess:units`），
+不走 `decodeGameState`。如果不单独过一遍迁移器，玩家自己捏的军营
+读进来就会变回普通建筑。已接上，并且只在真改过时才写回。

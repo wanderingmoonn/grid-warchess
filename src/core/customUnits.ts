@@ -7,6 +7,7 @@
  */
 
 import type { UnitTypeDef } from './types.ts';
+import { rewriteLegacyUnitMap } from './unit-type-legacy.ts';
 
 const KEY = 'warchess:custom-units:v1';
 export const CUSTOM_PREFIX = 'c_';
@@ -76,7 +77,14 @@ export function loadCustomUnits(): Record<string, UnitTypeDef> {
       }
     }
     // 顺手把老格式的抗性折成倍率：改过就写回，之后每次读都是干净的
-    if (normalizeUnitTypes(out)) saveCustomUnits(out);
+    let dirty = normalizeUnitTypes(out);
+    /*
+     * 自定义兵种库是**第二个存档**（`warchess:units`），它不走 `decodeGameState`，
+     * 所以四个老字段（`barracks` / `transport` / `capacity` / `requiresWater`）
+     * 得在这里单独过一遍迁移器——否则玩家"自己捏的军营"一读进来就变回普通建筑。
+     */
+    if (rewriteLegacyUnitMap(out)) dirty = true;
+    if (dirty) saveCustomUnits(out);
     return out;
   } catch {
     return {};

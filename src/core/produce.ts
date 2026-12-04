@@ -30,12 +30,16 @@ import type { ResourceCost } from './resources.ts';
 /** 缺省值：当回合成型、原价、不占编制 */
 export const PRODUCE_DEFAULTS = { everyTurns: 1, costScale: 1, pop: 0 } as const;
 
-/** 读产兵能力；`barracks: true` 翻译成"全默认值的产兵能力"。不是产兵点返回 null */
+/**
+ * 读产兵能力。不是产兵点返回 null。
+ *
+ * 2026-12-04：老写法 `barracks: true` 的翻译搬去了 `save-migrate.ts`
+ * （读档那一刻已经改成 `produce: {}`）。这里不再认老字段——
+ * 留着两条路，等于同一个问题有两个答案。
+ */
 export function produceOf(def: UnitTypeDef | undefined | null): ProduceSpec | null {
   if (!def) return null;
-  if (def.produce) return def.produce;
-  if (def.barracks) return {};
-  return null;
+  return def.produce ?? null;
 }
 
 /** 这座建筑是不是产兵点 */
