@@ -29,7 +29,7 @@
 | 命令 | 结果 |
 |---|---|
 | `npx tsc --noEmit` | 0 错 |
-| `npm run test:rules` | **1117 项 0 失败** |
+| `npm run test:rules` | **1117 项 0 失败**（做完 T3 后是 **1119**，见第四节）|
 | `npm run test:ui` | **391 项 0 失败** |
 | `grep -rn heroBuff src/` | **0 行代码**（只剩注释里的历史说明）|
 
@@ -148,18 +148,27 @@ putStatusNoState(target, key, turns)     ← 唯一实现：注册校验 + 挡�
 
 文档里有五步拆法和风险标注。
 
-### T3 `AbilityApi.putStatus` 签名缺 `state`（已知缺口）
+### T3 贴状态只有一道门 —— **已完成（2026-12-04）**
 
-**现状**：`abilityApi.putStatus(target, key, turns)` 没有 `GameState`，
-所以查不了兵种能力等级免疫（`immuneDebuffTier`）。
+**追进度只看 `docs/PLAN-T3-PUTSTATUS-STATE.md`（8 步全 ✅）。**
 
-**后果**：**扩展贴状态时不判等级免疫**，只有核心自己贴才判。
+原来三个入口各判一半：核心贴判等级免疫，扩展走 `c.api` 只判"挡负面"，
+修真包自己写 `u.status[...]` 两样都不判。现在全部收拢到 `putStatusOn` 一道门：
 
-这在第 11 步之前更糟（那时连"挡负面"都不判），第 11 步把"挡负面"补上了，
-等级免疫补不了。
+```
+putStatusNoState(target, key, turns)          ← 唯一实现：注册校验 + 挡负面 + 取大
+        ↑
+putStatusOn(s, target, key, turns)            ← 加等级免疫
+        ↑
+abilityApi.putStatus(s, target, key, turns)   ← 能力钩子里用
+putStatusFromExtension(s, target, key, turns) ← 普通工具函数用（注入点在 statuses.ts）
+```
 
-**要修得动 `AbilityApi.putStatus` 的签名**，影响所有扩展调用点。
-属于单独一轮。
+顺手做完的：删 `StatusDef.debuffTier`；状态自然到期时也删 `statusData`
+（清成一处 `dropStatusData`）；清掉 5 段会把人带错路的过时注释。
+
+**测试基线更新：`test:rules` 1117 → 1119**（新增两条用例）。
+
 
 ### 其它（用户没排优先级）
 
@@ -196,16 +205,19 @@ putStatusNoState(target, key, turns)     ← 唯一实现：注册校验 + 挡�
 
 ---
 
-## 七、需要用户实机验的（还没验）
+## 七、需要用户实机验的
 
-第 10、11 步**改了玩家能看到的行为**：
+**已验（2026-12-04，用户自己测过，结论"还行"）**：
+
+第 10、11 步 + T3 改了玩家能看到的行为：
 
 1. **净化变强**——能清咒缚、迟缓、熔甲、麻痹、沉默（以前硬编码表里没有）
 2. **大净化不再清增益**——术法加持、护体灵光、圣旗保得住
-3. **诸邪辟易变强**——能挡中毒、灼烧（以前一条核心负面都挡不住）
+3. **诸邪辟易变强**——能挡中毒、灼烧，**也能挡法术贴的定身/麻痹**（T3）
 4. **面板多了「隐匿 1 回合」「投斧 1 回合」「烈焰俯冲 1 回合」**（以前完全看不见）
+5. **短盾不再顶掉长盾**（T3 第 4 步：护盾取回合数更长的那层）
 
-如果某处平衡依赖旧行为（可能性低，但存在），需要回头调。
+如果以后发现某处平衡依赖旧行为，需要回头调。
 
 ---
 
@@ -219,7 +231,7 @@ putStatusNoState(target, key, turns)     ← 唯一实现：注册校验 + 挡�
 
 ```bash
 npx tsc --noEmit                 # 类型
-npm run test:rules               # 规则（1117 项）
+npm run test:rules               # 规则（1119 项）
 npm run test:ui                  # 界面（391 项）
 npm run manual                   # 规则书（产物在 public/）
 ```
