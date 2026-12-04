@@ -336,6 +336,38 @@ appEl.innerHTML = `
 
 const boardEl = pick<HTMLElement>(appEl, '#board');
 window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl));
+
+/*
+ * 截图工具的坐标出口（2026-12-04）。
+ *
+ * ── 为什么要开这个口子 ──────────────────────────────────────────────
+ *
+ * `scripts/ui-shot.ts` 需要"点某一格"，但斜俯视下棋盘上**没有格子 DOM**
+ * （全画在一块 canvas 上），按矩形比例算出来的屏幕点会落在旁边的格子上。
+ * 以前脚本里那个 `canvas[data-projection="flat"]` 选择器更是写错了——
+ * 那个属性全项目都不存在，函数从来没工作过。
+ *
+ * 与其让截图脚本去复现一遍投影数学（相机一动就歪），不如让游戏自己
+ * 回答"这一格在屏幕上的哪儿"。这里只挂两个纯查询函数，**不改任何状态**。
+ *
+ * 只挂 `?debug=point` 时才生效，玩家正常玩碰不到。
+ */
+if (new URLSearchParams(location.search).get('debug') === 'point') {
+  (window as unknown as Record<string, unknown>).__boardPoint = {
+    /** 格子 → 屏幕坐标（像素）。斜俯视走 marker，平铺按 .tiles 比例算。 */
+    of: (x: number, y: number): { clientX: number; clientY: number } | null => {
+      const box = boardEl.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) return null;
+      const m = angledBoardMarker(boardEl, x, y);
+      if (!m) return null;
+      return { clientX: box.left + m[0] * box.width, clientY: box.top + m[1] * box.height };
+    },
+    /** 屏幕坐标 → 落在哪一格。直接问游戏自己。 */
+    at: (clientX: number, clientY: number): { x: number; y: number } | null =>
+      cellAtPoint(boardEl, clientX, clientY),
+  };
+}
+
 const boardLayoutEl = pick<HTMLElement>(appEl, '.main');
 const combatPreviewEl = pick<HTMLElement>(appEl, '#combat-preview');
 const actionFeedbackEl = pick<HTMLElement>(appEl, '#action-feedback');

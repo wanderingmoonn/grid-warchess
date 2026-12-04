@@ -327,21 +327,99 @@ async function click(selector: string) {
 }
 
 
+/**
+ * 点棋盘上的某一格 (x, y)。
+ *
+ * ── 2026-12-04 修掉的三个坑 ────────────────────────────────────────
+ *
+ * 原来这里写的是 `#board canvas[data-projection="flat"]`。这个属性
+ * **全项目都不存在**（搜 `data-projection` 零命中），所以选择器永远返回 null，
+ * 函数永远返回 false——也就是说这个函数**从来没真正工作过**。以前没人发现，
+ * 是因为它默认只在 Windows 上跑，而 Windows 上碰到的是别的错，没走到这一步。
+ *
+ * 第二个坑：就算选择器对了，**启用了画布渲染之后棋盘上已经没有格子 DOM 了**
+ * （实测 `.board [data-x]` 数量为 0，只剩一块 `.angled-board`），所以也不能
+ * 靠"点格子节点"。
+ *
+ * 第三个坑：斜俯视下"按比例算坐标"是不准的——格子是斜的四边形，画面上下
+ * 两行的宽窄都不一样，按矩形比例算出来的点会落到邻近格甚至图外。
+ *
+ * 现在改成：用源码里现成的 `cellAtPoint()` 当**判据**。它内部会自动分辨
+ * "斜画布走 pick()、平铺走 DOM 格"，是游戏自己认可的换算。做法是先按比例
+ * 猜个点，再用 `cellAtPoint` 验证它落的是不是目标格；不中就在该格附近
+ * 的几个位置再试。点中的那个点同时用来发事件——判据和发事件是同一个点，
+ * 不会再出现"以为点中了其实没有"。
+ */
 async function clickFlatCell(x: number, y: number, cols: number, rows: number): Promise<void> {
-  const hit = await evaluate(`(() => {
-    const canvas = document.querySelector('#board canvas[data-projection="flat"]');
-    if (!canvas) return false;
-    const rect = canvas.getBoundingClientRect();
-    const clientX = rect.left + (${x} + 0.5) * rect.width / ${cols};
-    const clientY = rect.top + (${y} + 0.5) * rect.height / ${rows};
-    if (!canvas.parentElement.contains(document.elementFromPoint(clientX, clientY))) return false;
-    canvas.dispatchEvent(new PointerEvent('pointerdown', {
-      bubbles: true, clientX, clientY, pointerType: ${JSON.stringify(MOBILE ? 'touch' : 'mouse')},
+  await clickCellAt(x, y, cols, rows);
+}
+
+async function clickCellAt(x: number, y: number, cols: number, rows: number): Promise<void> {
+  const result = await evaluate(`(() => {
+    const board = document.querySelector('.board');
+    if (!board) return { ok: false, why: '找不到 .board' };
+    const want = { x: ${x}, y: ${y} };
+
+    /*
+     * 首选：问页面自己要坐标（带 debug=point 时 main.ts 会挂上 __boardPoint）。
+     * 斜视图下这是唯一准的办法——那里没有格子 DOM，比例算法会偏一到两格。
+     */
+    const pt = window.__boardPoint;
+    let chosen = null;
+    if (pt) {
+      const p = pt.of(want.x, want.y);
+      if (p) {
+        /* 用 at() 反过来验一遍：算出来的点必须真的落回这一格 */
+        const back = pt.at(p.clientX, p.clientY);
+        if (back && back.x === want.x && back.y === want.y) chosen = p;
+      }
+    }
+
+    /*
+     * 退路：没有调试出口时按比例算（平铺模式够用；斜视图可能会偏，
+     * 所以只当兜底，并且会报出来让人知道）。
+     */
+    let usedFallback = false;
+    if (!chosen) {
+      const canvas = board.querySelector('.angled-board');
+      const tiles = board.querySelector('.tiles');
+      const box = (canvas ?? tiles ?? board).getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) return { ok: false, why: '棋盘尺寸是 0' };
+      const offsets = [[0.5, 0.5], [0.35, 0.5], [0.65, 0.5], [0.5, 0.35], [0.5, 0.65]];
+      for (const [u, v] of offsets) {
+        const c = {
+          clientX: box.left + (want.x + u) * box.width / ${cols},
+          clientY: box.top + (want.y + v) * box.height / ${rows},
+        };
+        if (pt) {
+          const back = pt.at(c.clientX, c.clientY);
+          if (back && back.x === want.x && back.y === want.y) { chosen = c; break; }
+        } else {
+          const el = document.elementFromPoint(c.clientX, c.clientY);
+          if (el && board.contains(el)) { chosen = c; usedFallback = true; break; }
+        }
+      }
+    }
+
+    if (!chosen) return { ok: false, why: '找不到能命中这一格的点', hasPointApi: !!pt };
+
+    const target = board.querySelector('.angled-board') ?? board;
+    target.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, clientX: chosen.clientX, clientY: chosen.clientY,
+      pointerType: ${JSON.stringify(MOBILE ? 'touch' : 'mouse')},
     }));
-    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY }));
-    return true;
+    target.dispatchEvent(new MouseEvent('click', {
+      bubbles: true, clientX: chosen.clientX, clientY: chosen.clientY,
+    }));
+    return { ok: true, usedFallback };
   })()`);
-  if (!hit) throw new Error('画布格无法命中 (' + x + ',' + y + ')');
+  if (!result?.ok) {
+    throw new Error('画布格无法命中 (' + x + ',' + y + ')：' + (result?.why ?? '未知')
+      + '（__boardPoint 存在=' + result?.hasPointApi + '）');
+  }
+  if (result.usedFallback) {
+    console.log(`  ⚠️ 点 (${x},${y}) 用的是比例算法（没有 __boardPoint），斜视图下可能不准`);
+  }
   await sleep(280);
 }
 
@@ -418,7 +496,7 @@ if (ARGS.includes('combat')) {
     { id: 'forecast-foe', type: 'militia', owner: 'B', x: 5, y: 5, hp: scene.unitTypes.militia.maxHp, moved: false, acted: false, kills: 0 },
   ];
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
-  await goto(BASE + '?loadSave=1&view=flat' + theme);
+  await goto(BASE + '?loadSave=1&view=flat&debug=point' + theme);
   const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
   if (titleOpen) await click('[data-title="continue"]');
   await clickFlatCell(4, 5, scene.w, scene.h);
@@ -896,7 +974,7 @@ if (ARGS.includes('manual')) {
   process.exit(0);
 }
 
-await goto(BASE + '?home=1&view=flat' + theme);
+await goto(BASE + '?home=1&view=flat&debug=point' + theme);
 await shot(`01-title-${tag}`);
 
 if (ARGS.includes('phase3')) {
