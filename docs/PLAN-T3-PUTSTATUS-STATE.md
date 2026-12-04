@@ -255,7 +255,7 @@ export function putShield(s: GameState, u: Unit, sh: Shield, rounds: number): vo
 | 在 `c.api` 上加 `state` 字段代替传参 | `c.api` 是共享表，多一个字段就多一个"什么时候有效"的疑问 |
 | 改 `stunFor` / `rootFor` / `timedStatusFor` 的签名 | 它们不是"贴状态"，是"算回合数"，不该知道 `state` |
 | 给 `putStatusNoState` 加"没有 state 就跳过免疫"的兜底 | 用户原话：静默失效比报错难查。宁可编译不过 |
-| 碰 `src/core/v4/` | 别人负责，代码和文档都不许动 |
+| 在完成任务后拐到 `src/core/v4/` 的待办路线上去 | v4 有自己的路线，不归这条线排。**但 v4 出 bug 该修就修**，别拿"不归我们"当挡箭牌 |
 | 动魔攻/魔抗（T2） | 那是另一批，且身价那一步风险最高。**本计划不碰** |
 
 ## 收尾
