@@ -491,14 +491,36 @@ export function purgeDebuffs(u: Unit, maxTier: number): number {
     const tier = def.tier ?? 999;
     if (tier > maxTier) continue;
     delete u.status[key];
-    if (u.statusData) {
-      const rest = { ...u.statusData };
-      delete rest[key];
-      u.statusData = rest;
-    }
+    dropStatusData(u, key);
     cleared += 1;
   }
   return cleared;
+}
+
+/**
+ * 摘掉一条状态时，把它在 `statusData` 里的那份数值也删掉。
+ *
+ * ── 为什么要有这个函数（2026-12-04 T3 第 6 步）───────────────────
+ *
+ * 以前"删状态"这件事散在五处：净化、摘隐匿、化遁术、回合结算、
+ * 回合开始的兜底清理。前三处顺手删了 `statusData`，**后两处没删**。
+ *
+ * 后两处恰恰是最常见的：状态**自然到期**。于是套过又过期的护盾，
+ * 那份"盾还剩多少血"会一直在存档里躺着；局打久了越堆越多，
+ * 而且读代码的人看到 `statusData` 里有个 `spell-shield` 却不明白
+ * 状态早没了——这是本轮重构反复踩过的同一个坑：
+ * **搬一次家，每个清理点都得跟着搬。**
+ *
+ * 所以清理点只写在这里，五个地方都调它。**不要各自再写一遍
+ * `const rest = {...}; delete rest[k]; u.statusData = rest;`**——
+ * 那就是"第二份实现"的老病。
+ */
+export function dropStatusData(u: Unit, key: string): void {
+  if (!u.statusData) return;
+  if (!(key in u.statusData)) return;
+  const rest = { ...u.statusData };
+  delete rest[key];
+  u.statusData = rest;
 }
 
 /**
@@ -547,11 +569,7 @@ export function clearStatusesGrantingHidden(u: Unit): number {
     if (!STATUS_REGISTRY[key]?.grantsHidden) continue;
     if (((u.status[key] ?? 0) as number) <= 0) continue;
     delete u.status[key];
-    if (u.statusData) {
-      const rest = { ...u.statusData };
-      delete rest[key];
-      u.statusData = rest;
-    }
+    dropStatusData(u, key);
     cleared += 1;
   }
   return cleared;

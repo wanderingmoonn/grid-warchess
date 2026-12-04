@@ -16885,6 +16885,42 @@ test('贴状态只有一道门：扩展走 abilityApi 也要判等级免疫、�
   assert.equal(legacy.status?.slow, undefined, '报错的那一下什么都没写进去');
 });
 
+test('状态自然到期时，statusData 里那份也要跟着消失（不留存档垃圾）', () => {
+  /*
+   * 2026-12-04（T3 第 6 步）：这条守的是"清理点漏搬"。
+   *
+   * 以前"删状态"散在五处：净化、摘隐匿、化遁术、回合结算、回合开始的兜底清理。
+   * 前三处顺手删了 `statusData`，后两处没删——而后两处恰恰是**最常见的**：
+   * 状态自然到期。于是套过又过期的护盾，那份"还剩多少盾血"会一直在存档里躺着。
+   *
+   * 这条用例只盯一件事：**状态没了，数据必须也没**。两次都走"自然到期"，
+   * 不碰净化也不碰化遁术——那两条路本来就会删，验它们等于没验。
+   */
+  const s = fresh({ expansionIds: [...FANTASY, 'cultivation'] });
+  clearArea(s, 4, 4, 7, 7);
+  const mage = place2(s, 'A', 'qi-cultivator', 5, 5);
+
+  // 挂一条"1 个自己回合"的护盾：存进去是 1，下一次轮到它就开始减
+  putShield(s, mage, { hp: 30, maxHp: 30, armor: 4 }, 1);
+  assert.equal(mage.status?.['spell-shield'], 1, '先挂上');
+  assert.ok(mage.statusData?.['spell-shield'], '数值也写进去了');
+
+  // 走一个整轮（A 结束 → B 结束），A 的状态在"轮到 A 开始"时递减
+  let cur = s;
+  for (let i = 0; i < 2; i++) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    cur = r.state;
+  }
+  const after = cur.units.find((u) => u.id === mage.id)!;
+  assert.equal(after.status?.['spell-shield'], undefined, '状态到期了');
+  assert.equal(
+    after.statusData?.['spell-shield'],
+    undefined,
+    '状态走了，数值也必须走——不然存档里会一直挂着"盾还剩多少血"',
+  );
+});
+
 runCultivation();
 
 test('溅射：单位自带比例时按自己的算，缺省仍是 50%', () => {

@@ -1897,6 +1897,7 @@ import {
   addStatusLayer,
   registerStatus,
   registerPutStatusImpl,
+  dropStatusData,
   consumedByFreeShot,
   blocksDebuffsOf,
   statusGrantsHidden,
@@ -8547,8 +8548,21 @@ function tickStatuses(s: GameState, p: PlayerId): void {
     for (const k of Object.keys(u.status)) {
       const v = u.status[k];
       if (typeof v !== 'number') continue;
-      if (v <= 1) delete u.status[k];
-      else u.status[k] = v - 1;
+      if (v <= 1) {
+        delete u.status[k];
+        /*
+         * 2026-12-04（T3 第 6 步）：到期的同时把数值也删掉。
+         *
+         * 以前只删状态、留着 `statusData` 里那份。最典型的受害者是护盾：
+         * 套过又过期的盾，那份"还剩多少盾血"会一直在存档里躺着，
+         * 局打久了越堆越多，而且读代码的人看到 `statusData.spell-shield`
+         * 会以为盾还在。
+         *
+         * 清理逻辑只在 `statuses.ts` 的 `dropStatusData` 一处，**别在这里
+         * 自己再写一遍"复制—delete—写回"**——那就是第二份实现。
+         */
+        dropStatusData(u, k);
+      } else u.status[k] = v - 1;
     }
   }
   sweepDead(s);
@@ -8617,7 +8631,11 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
       // 原来只清 ['poison','burn','slow','curse'] 四个，连内置的「咒缚」
       // （curse-deep）都漏在外面，扩展注册的状态更是一个都清不到。
       for (const [k, v] of Object.entries(u.status)) {
-        if (typeof v !== 'number' || v <= 0) delete u.status[k];
+        // 2026-12-04（T3 第 6 步）：这里删状态时也要顺手删数值，理由见 tickStatuses
+        if (typeof v !== 'number' || v <= 0) {
+          delete u.status[k];
+          dropStatusData(u, k);
+        }
       }
     }
     if (u.skillCd) {
