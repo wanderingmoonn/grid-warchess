@@ -3524,6 +3524,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       if (draw.fogDim) fogDim = dark;
       try {
         draw.paint(art);
+        /*
+         * `after` 必须在 `try` 里、`fogDim` 复位**之前**跑：它要在原地补上
+         * "画完再罩一层雾"，而且万一它抛错，`finally` 也能把 `fogDim` 复位。
+         *
+         * ⚠️ 2026-12-04 修复：2026-12-03 步 6 把 `paintTerrain` 的 if-else 链
+         * 搬成 `TERRAIN_ART` 表时，链尾那句 `if (dark) polygon(...FOG_SHADE)`
+         * 被搬成了表里的 `after: paintFogShade`，**但这里忘了调用它**。
+         * 后果：平原/丘陵/台地/谷地/沼泽/月壤/环形山/甲板/残骸/虚空/桥
+         * 在雾里的**顶面全都不罩雾了**，只剩侧壁还有——玩家看到的就是
+         * "平原和丘陵的迷雾没了"。森林和高山不受影响（它们走 `fogDim`
+         * 整体压暗，本来就不罩雾）。
+         *
+         * 量过的数字（整图铺一种地形、只留 1 格可见，数 FOG_SHADE 次数）：
+         *   修前 24 / 修后 167（平原、丘陵、台地、谷地、沼泽都一致）;
+         *   森林、高山前后都是 24，不该变。
+         */
+        draw.after?.(art);
       } finally {
         if (draw.fogDim) fogDim = false;
       }

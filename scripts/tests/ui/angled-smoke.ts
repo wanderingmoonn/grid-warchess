@@ -23,16 +23,23 @@ import { createAngledBoard } from '../../../src/ui/angled-board.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
 import { playerView } from '../../../src/core/fog.ts';
 
-/** 什么都吞的画布上下文：只需要"不抛错"，不需要真画 */
-function makeCanvas(doc: Document): HTMLCanvasElement {
+/**
+ * 什么都吞的画布上下文：只需要"不抛错"，不需要真画。
+ *
+ * `fills` 传进来时，每次 `fill()` 都把当时的 `fillStyle` 记一笔——
+ * 用来数"雾罩了几次"（见文件末尾的迷雾回归用例）。不传就完全不记录。
+ */
+function makeCanvas(doc: Document, fills?: string[]): HTMLCanvasElement {
   (doc.defaultView as unknown as Record<string, unknown>).CanvasRenderingContext2D = function () {};
   const canvas = doc.createElement('canvas');
   const noop = (): void => {};
+  let fillStyle = '';
   const ctx = new Proxy(
     {},
     {
       get: (_t, key) => {
         if (key === 'canvas') return canvas;
+        if (key === 'fillStyle') return fillStyle;
         if (key === 'measureText') return () => ({ width: 10 });
         if (key === 'createLinearGradient' || key === 'createRadialGradient' || key === 'createPattern') {
           return () => ({ addColorStop: noop });
@@ -40,9 +47,13 @@ function makeCanvas(doc: Document): HTMLCanvasElement {
         if (key === 'getImageData' || key === 'createImageData') {
           return () => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 });
         }
+        if (key === 'fill' && fills) return () => { fills.push(fillStyle); };
         return noop;
       },
-      set: () => true,
+      set: (_t, key, value) => {
+        if (key === 'fillStyle') fillStyle = value as string;
+        return true;
+      },
     },
   ) as unknown as CanvasRenderingContext2D;
   (canvas as unknown as { getContext: () => CanvasRenderingContext2D }).getContext = () => ctx;
@@ -83,4 +94,47 @@ export function run(): void {
   assert.doesNotThrow(() => board.draw(view), '第二次 draw 也不该抛');
 
   console.log('  ok   斜俯视棋盘：真实跑一遍 draw()（含斜面剖面）不抛错');
+
+  /*
+   * ── 迷雾：看不见的格子必须真的被罩上雾 ──────────────────────────
+   *
+   * 2026-12-04 用户报"平原和丘陵的迷雾没了"。根因是 2026-12-03 步 6
+   * （e4ec71c5）把 if-else 链搬成 `TERRAIN_ART` 表时，链尾那句
+   * `if (dark) polygon(...FOG_SHADE)` 被搬成表里的 `after: paintFogShade`，
+   * **但绘制主循环里从来没调用过 `after`**。
+   *
+   * 上面那条 `doesNotThrow` 抓不住它：少罩一层雾不会抛错，测试照样绿。
+   * 所以这里**数次数**——这才是"雾还在不在"。
+   *
+   * 判据不写死绝对数（场景一改就得跟着改），而是：
+   *   · 整图铺一种地形、只留 1 格可见 → 每个暗格都得罩一层；
+   *   · 所以"罩雾次数"必须 ≥ 暗格数，且跟亮着的格数无关。
+   * 修前是 24（只剩侧壁），修后是 167（远超 143 个暗格）。
+   */
+  const FOG_RE = /13,\s*20,\s*28,\s*0\.54/; // FOG_SHADE 的 rgba
+  function fogCount(terrain: string): { shades: number; dark: number } {
+    const fills: string[] = [];
+    const c = makeCanvas(new JSDOM('<!doctype html><div></div>').window.document, fills);
+    const b = createAngledBoard(c, { cacheGround: false })!;
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 4242);
+    s.fog = true;
+    s.current = 'A';
+    for (const tile of s.tiles) tile.terrain = terrain as never;
+    const v = playerView(s, 'A');
+    // 只留第 0 格可见，其余全在雾里（playerView 的别名字段也要一起改）
+    v.visible = [0];
+    (v as { visibleByBoard: Record<string, number[]> }).visibleByBoard = { earth: [0] } as never;
+    b.draw(v);
+    return { shades: fills.filter((f) => FOG_RE.test(f)).length, dark: s.w * s.h - 1 };
+  }
+
+  for (const terrain of ['plain', 'hill', 'plateau', 'valley', 'marsh']) {
+    const { shades, dark } = fogCount(terrain);
+    assert.ok(
+      shades >= dark,
+      `迷雾回归：${terrain} 有 ${dark} 个暗格，却只罩了 ${shades} 层雾——`
+      + '是不是 TERRAIN_ART 表里的 `after: paintFogShade` 又没被调用了？',
+    );
+  }
+  console.log('  ok   斜俯视棋盘：雾里的平原/丘陵/台地/谷地/沼泽顶面都罩了雾');
 }
