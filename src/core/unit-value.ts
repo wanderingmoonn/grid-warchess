@@ -29,6 +29,7 @@
  */
 import { allAbilities } from './ability-registry.ts';
 import type { UnitTypeDef } from './types.ts';
+import { magicAtkOfDef, magicResOfDef } from './magic-fields.ts';
 
 /** 能力权重表：0.15 = 值 15% 的价钱 */
 export const ABILITY_VALUE: Record<string, number> = {
@@ -522,7 +523,7 @@ export function combatCore(
   const spec = eraSpectrum(era);
   const pierce = (d.abilities ?? []).includes('armor-pierce');
   const phys = d.atk;
-  const magic = d.magicAtk ?? 0;
+  const magic = magicAtkOfDef(d);
   let dps = 0;
   for (const t of spec.targets) {
     const armorEff = pierce ? t.armor / 2 : t.armor;
@@ -530,7 +531,7 @@ export function combatCore(
   }
   return {
     dps: Math.max(1, dps) * burstFactor(d),
-    ehp: effectiveHp(d.maxHp, d.armor, d.magicRes ?? 0, era),
+    ehp: effectiveHp(d.maxHp, d.armor, magicResOfDef(d), era),
   };
 }
 

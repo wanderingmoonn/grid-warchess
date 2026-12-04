@@ -1,5 +1,6 @@
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf } from './terrain-defs.ts';
+import { magicAtkOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
 /**
@@ -1079,7 +1080,7 @@ function enemyThreatAt(
     // 只按 atk 估的话，法师在 AI 眼里是个"7 攻的废物"——它会心安理得地
     // 把兵停在法师脸上，然后被那 18 点魔攻（还不吃护甲）一炮带走。
     // 魔法段不吃护甲，所以这里不减那 2 点：它对重甲单位也照打。
-    dmg += Math.max(0, def.atk - 2) + (def.magicAtk ?? 0);
+    dmg += Math.max(0, def.atk - 2) + (magicAtkOfDef(def));
   }
   return { n, dmg };
 }
@@ -2744,7 +2745,7 @@ export function rosterRoleOf(def: UnitTypeDef): RosterRole {
   if (!def.hero && ab.includes('siege-master')) return 'siege';
   // 能打的支援兵（天使 42 攻、矮人王 34 攻）算前排：它们本职是站在线上，
   // 光环只是顺带。自己打不动的（牧师、巫医、召唤师）才算支援。
-  const brawler = (def.atk ?? 0) >= 20 || (def.magicAtk ?? 0) >= 16;
+  const brawler = (def.atk ?? 0) >= 20 || (magicAtkOfDef(def)) >= 16;
   if (!brawler && ab.some((a) => SUPPORT_ABILITIES.includes(a))) return 'support';
   if (def.range >= 3) return 'ranged';
   if ((def.armor ?? 0) >= 5 || (def.maxHp ?? 0) >= 65 || ab.includes('shield-wall')) return 'tank';
@@ -4642,7 +4643,7 @@ function threatLevelOf(s: GameState, me: PlayerId, foe: Unit[], mood: AiMood): n
   const powerOf = (us: readonly Unit[]): number =>
     us.reduce((n, u) => {
       const d = utype(s, u.type);
-      return n + Math.max(d.atk ?? 0, d.magicAtk ?? 0) * (d.burst ?? 1);
+      return n + Math.max(d.atk ?? 0, magicAtkOfDef(d)) * (d.burst ?? 1);
     }, 0);
   let worst = 0;
   for (const c of cities) {
@@ -5285,7 +5286,7 @@ export const aiTrace = {
 const OLD_RULER =
   (typeof process === 'undefined' ? '' : process.env.WB_RULER) !== 'new';
 const oldPower = (d: UnitTypeDef): number =>
-  (d.atk + (d.magicAtk ?? 0) * 1.2) *
+  (d.atk + (magicAtkOfDef(d)) * 1.2) *
   Math.sqrt(d.maxHp) *
   (1 + Math.min(4, Math.max(0, (d.range ?? 1) - 1)) * 0.45);
 const oldEfficiency = (d: UnitTypeDef, price: number): number =>
@@ -5742,7 +5743,7 @@ function recruitCandidate(
       // 打分一直只认 d.atk，于是法师在 52 个候选里排第 42 名：它把一半的伤害
       // 搬进了 magicAtk，而那笔钱 AI 不认。结果是"法师在表里、在规则里、
       // 就是不在战场上"。真把攻击力调到 20 才能进前十——那它就不是法师了。
-      const magic = d.magicAtk ?? 0;
+      const magic = magicAtkOfDef(d);
       if (magic > 0) score += Math.min(9, magic * 0.5);
 
       // 英雄：军中有一定规模、且买完还剩点余钱时才买。
@@ -6532,7 +6533,7 @@ function outputFrom(s: GameState, shooters: Unit[], targets: Unit[]): number {
   for (const e of shooters) {
     if (underConstruction(e)) continue;
     const ed = utype(s, e.type);
-    if ((ed.atk + (ed.magicAtk ?? 0)) <= 0) continue;
+    if ((ed.atk + (magicAtkOfDef(ed))) <= 0) continue;
     const shooter = { ...e, moved: false, acted: false };
     let hit = 0;
     for (const t of mine) {

@@ -463,6 +463,7 @@ import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, t
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest, moveSkillFx } from '../src/core/save-migrate.ts';
 import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
+import { elementOfDef, hasMagicOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
 import { auditSkillDecls, effectHandlerOf, implOf, implOfSkillId, registerEffect, registerSkill, skillDeclOf } from '../src/core/skill-decl.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
@@ -4005,6 +4006,66 @@ test('飞行：能和地面单位站在同一格，也能从同一格互相打',
   assert.equal(unitsAt(s, 5, 5).length, 2, '空中 + 地面应该各占一层');
   assert.ok(canStrike(s, lifted, ground), '飞在天上也能打脚下的人');
   assert.ok(canStrike(s, ground, lifted), '脚下的人也能还手');
+});
+
+test('魔法读取口：traits 优先、硬字段兜底（1-4a 收口子）', () => {
+  /*
+   * 为什么要有这条：魔法那 5 个字段要从 `UnitTypeDef` 搬到 `traits`，
+   * 但**约 28 个文件在直接读**（结算、两个 AI、估值、规则书、面板……）。
+   *
+   * 所以先把读取收成一个口子（`magic-fields.ts`），
+   * 顺序是「**traits 优先，硬字段兜底**」——
+   * 这样搬家当天只要往 traits 里填，所有读者自动跟着走。
+   *
+   * 这条用例钉住三件事：
+   *   ① 硬字段还在、traits 也填了 → **以 traits 为准**（新数据赢）
+   *   ② 只有硬字段（老存档） → 照旧读硬字段
+   *   ③ 两边都没有 → 0 / undefined，不炸
+   */
+  const base = { ...UNIT_TYPES.militia } as UnitTypeDef;
+
+  // ② 只有硬字段（老存档的形态）
+  const legacy = { ...base, magicAtk: 13, magicRes: 5 } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(legacy), 13, '没有 traits 时读硬字段');
+  assert.equal(magicResOfDef(legacy), 5);
+
+  // ① 两边都有 → traits 赢（用非默认值 7/9，默认值 0 抓不住"读错了边"）
+  const migrated = {
+    ...base,
+    magicAtk: 13,
+    magicRes: 5,
+    traits: {
+      'fantasy-core:magicAtk': 7,
+      'fantasy-core:magicRes': 9,
+      'fantasy-core:element': 'fire',
+      'fantasy-core:weak': { water: 1.5 },
+      'fantasy-core:resist': { fire: 0.7 },
+    },
+  } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(migrated), 7, '有 traits 时以 traits 为准');
+  assert.equal(magicResOfDef(migrated), 9);
+  assert.equal(elementOfDef(migrated), 'fire');
+  assert.equal(weakOfDef(migrated).water, 1.5);
+  assert.equal(resistOfDef(migrated).fire, 0.7);
+
+  // ③ 两边都没有
+  const none = { ...base, magicAtk: undefined, magicRes: undefined } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(none), 0, '都没有就是 0，不能是 NaN/undefined');
+  assert.equal(magicResOfDef(none), 0);
+  assert.equal(elementOfDef(none), undefined, '没有属性就是 undefined，不是空串');
+  assert.deepEqual(weakOfDef(none), {}, '没有弱点就是空对象，不能是 undefined');
+  assert.equal(hasMagicOfDef(none), false);
+
+  /*
+   * ④ traits 里的值坏了（写成字符串垃圾）→ 退回硬字段，不能变 NaN。
+   * 存档是玩家能改的文件，坏值必须挡得住。
+   */
+  const broken = {
+    ...base,
+    magicAtk: 4,
+    traits: { 'fantasy-core:magicAtk': 'abc' },
+  } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(broken), 4, 'traits 里是垃圾时退回硬字段');
 });
 
 test('规则书列声明 manualColumns：扩展能声明自己要显示哪几列', () => {

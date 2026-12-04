@@ -160,6 +160,7 @@ import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
+import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
@@ -1708,7 +1709,7 @@ export function unitsAtOn(s: GameState, board: BoardId, x: number, y: number): U
 
 /** 这个单位这一下的攻击属性（运行时覆盖优先，至尊法师轮换写的就是它） */
 export function elementOf(s: GameState, u: Unit): Element | undefined {
-  return u.element ?? utype(s, u.type).element;
+  return u.element ?? elementOfDef(utype(s, u.type));
 }
 
 /** 弹药打光了吗：没写 ammo 的兵种永远 false */
@@ -1777,7 +1778,7 @@ export function strikeDistance(s: GameState, attacker: Unit, defender: Unit): nu
  * "面板涨了、打出去的伤害没变"——所以取值只能有这两个函数。
  */
 export function magicAtkOf(s: GameState, u: Unit): number {
-  return (utype(s, u.type).magicAtk ?? 0) + (u.magicAtkBonus ?? 0);
+  return magicAtkOfDef(utype(s, u.type)) + (u.magicAtkBonus ?? 0);
 }
 
 /** 单位自身的护甲，地形和光环等修正另算。 */
@@ -1789,7 +1790,7 @@ function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
 
 export function magicResOf(s: GameState, u: Unit): number {
   const def = utype(s, u.type);
-  const base = (def.magicRes ?? 0) + (u.magicResBonus ?? 0);
+  const base = magicResOfDef(def) + (u.magicResBonus ?? 0);
   return applyBaseStatModifiers(def, u, 'magicResistance', base);
 }
 
@@ -2396,7 +2397,7 @@ export function canAttack(u: Unit): boolean {
  */
 export function isArmed(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
-  if ((def.atk ?? 0) > 0 || (def.magicAtk ?? 0) > 0) return true;
+  if ((def.atk ?? 0) > 0 || magicAtkOfDef(def) > 0) return true;
   // stagedFor 的结果按"能力 id 串"缓存，热循环里不会反复拼数组
   return stagedFor<HookCtx>(def, 'damage', u.extraAbilities).length > 0;
 }
@@ -3896,7 +3897,12 @@ export function computeDamage(
 
   // ── 属性 ──
   // 作用在整段伤害上
-  ctx.damage = applyElementMul(ctx.damage, elementOf(s, attacker), dt?.weak, dt?.resist);
+  ctx.damage = applyElementMul(
+    ctx.damage,
+    elementOf(s, attacker),
+    dt ? weakOfDef(dt) : undefined,
+    dt ? resistOfDef(dt) : undefined,
+  );
 
   // 属性之后、同源护壁之前
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postElement, to: DAMAGE_STAGE.elementMul });
