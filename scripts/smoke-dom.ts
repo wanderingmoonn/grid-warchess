@@ -6642,7 +6642,13 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
 
   const hero = saved().units.find((u) => u.id === 'h1')!;
   assert.equal(hero.skillCd?.['throw-axe'], 1, '按下去技能要真的进冷却');
-  assert.ok(hero.heroBuff?.rangeMul === 0.6, '投斧的效果也得落到这个兵身上');
+  // 2026-12-04 第 7 步：射程/倍率从 `heroBuff` 搬进了状态 `hero-throw-axe`
+  const heroSt = hero as unknown as {
+    status?: Record<string, number | undefined>;
+    statusData?: Record<string, Record<string, number> | undefined>;
+  };
+  assert.equal(heroSt.status?.['hero-throw-axe'], 1, '投斧的效果也得落到这个兵身上');
+  assert.equal(heroSt.statusData?.['hero-throw-axe']?.rangeMul, 0.6, '倍率记在状态数据里');
 
   // 开完之后按钮该灰掉并说明还要等几回合——不然玩家会以为没点中
   const after = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');

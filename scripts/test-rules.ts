@@ -4660,8 +4660,15 @@ test('投斧：默认只能近身，开了技能才够得着三格', () => {
   // 2. 算远程伤害
   const far = computeDamage(r.state, k2, foe);
   
-  // 3. 抹掉技能状态，算近战伤害
-  k2.heroBuff = {};
+  /*
+   * 3. 抹掉技能状态，算近战伤害
+   *
+   * 2026-12-04 第 7 步：投斧的射程/倍率从 `heroBuff` 搬进了状态
+   * `hero-throw-axe`，所以这里要清 `status` 而不是 `heroBuff`。
+   * （`heroBuff.freeShot` 还在，但它不影响伤害。）
+   */
+  delete k2.status?.['hero-throw-axe'];
+  delete k2.statusData?.['hero-throw-axe'];
   const melee = computeDamage(r.state, k2, foe);
   
   assert.equal(far, Math.round(melee * 0.6), `远程 ${far} 应该等于近身 ${melee} 的六成`);
@@ -4842,7 +4849,9 @@ test('转属性：自己切，切到的属性附带对应状态', () => {
   assert.ok(r.ok, r.ok ? '' : r.reason);
   const m2 = r.state.units.find((u) => u.id === mage.id)!;
   assert.equal(m2.element, 'water', '火 → 水');
-  assert.equal(m2.heroBuff?.elementHit, 'water');
+  // 2026-12-04 第 7 步：属性从 `heroBuff.elementHit` 搬进了状态 `hero-element`
+  assert.equal(m2.status?.['hero-element'], 1, '挂上了属性附魔状态');
+  assert.equal(m2.statusData?.['hero-element']?.element, 'water');
 
   const atk = applyAction(r.state, { type: 'ATTACK', unitId: mage.id, targetId: foe.id });
   assert.ok(atk.ok);

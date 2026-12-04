@@ -225,6 +225,30 @@ export interface StatusDef {
    */
   modifySplash?: (s: GameState, u: Unit, val: number, splash: number) => number;
 
+  /**
+   * 修正**打出去/挨到的伤害**（不是攻击力）。
+   *
+   * 2026-12-04 状态并表 第 7 步补。投斧的"隔远只有六成"就是这个：
+   * 它改的是伤害，不是攻击力——写进攻击力会让面板和实战对不上
+   * （面板显示攻击力，实战按伤害打折）。
+   *
+   * 调用点在 `computeDamage()` 的 `DAMAGE_STAGE.rangeMul` 那一段，
+   * 和扩展钩子 `modifyDamage` 同一个阶段。
+   *
+   * ⚠️ 核心不认"这是什么法术"。这个钩子只是"能不能改伤害"，谁用都行。
+   */
+  modifyDamage?: (s: GameState, u: Unit, val: number, damage: number, distance: number) => number;
+
+  /**
+   * 这条状态会被"免费射击"消耗掉（投斧扔出去之后射程加成该没了）。
+   *
+   * 2026-12-04 第 7 步。以前这件事写在 `finishStrike` 里，硬删
+   * `heroBuff.range` / `heroBuff.rangeMul` 两个具体字段——核心于是
+   * 认识"射程加成"是什么形状。搬进状态之后，改成"状态自己声明
+   * 它会被免费射击吃掉"，核心只做通用的摘除。
+   */
+  consumedByFreeShot?: boolean;
+
 
   /** 修正视野 */
   modifyVision?: (s: GameState, u: Unit, val: number, vision: number) => number;
@@ -321,4 +345,9 @@ export function addStatusLayer(status: NonNullable<Unit['status']>, id: string):
   if (limit === undefined || current >= limit) return undefined;
   status[id] = current + 1;
   return status[id];
+}
+
+/** 身上有哪些状态声明了"会被免费射击消耗掉"（给 `finishStrike` 用） */
+export function consumedByFreeShot(ids: readonly string[]): readonly string[] {
+  return ids.filter((id) => STATUS_REGISTRY[id]?.consumedByFreeShot);
 }

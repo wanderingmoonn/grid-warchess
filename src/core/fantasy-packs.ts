@@ -3262,7 +3262,19 @@ const HEROES: Expansion = {
 
 /** 投斧：这一回合把自己改成"射程 3、六成伤、附带一次免费射击" */
 registerSkillEffect('throw-axe', (c) => {
-  c.self.heroBuff = { ...c.self.heroBuff, range: 3, rangeMul: 0.6, freeShot: true };
+  /*
+   * 2026-12-04 第 7 步：射程/倍率搬进状态 `hero-throw-axe`。
+   *
+   * **`freeShot` 留在 heroBuff**：它不是"我还剩几回合的加成"，而是
+   * "这一下不占攻击次数"的一次性标记。按用户 2026-12-04 的定，
+   * 这类标记留给 T1 单独清（见进度文档待办）。
+   */
+  c.self.status = { ...(c.self.status ?? {}), [HERO_THROW_AXE]: 1 };
+  c.self.statusData = {
+    ...(c.self.statusData ?? {}),
+    [HERO_THROW_AXE]: { range: 3, rangeMul: 0.6 },
+  };
+  c.self.heroBuff = { ...c.self.heroBuff, freeShot: true };
 });
 
 /** 再生：按技能强度回一段血；满血时拒掉（不然按钮白按） */
@@ -3360,10 +3372,11 @@ registerSkillEffect('forest-tide', (c) => {
 /** 烈焰俯冲：本回合移动力加成 + 攻击带灼烧层数 */
 registerSkillEffect('dive', (c) => {
   const power = c.skill.power ?? 0;
-  c.self.heroBuff = {
-    ...c.self.heroBuff,
-    moveBonus: power,
-    burnLayers: Math.max(1, Math.round(power)),
+  // 2026-12-04 第 7 步：改成状态 `hero-dive`（移动加成由 StatusDef 钩子算）
+  c.self.status = { ...(c.self.status ?? {}), [HERO_DIVE]: 1 };
+  c.self.statusData = {
+    ...(c.self.statusData ?? {}),
+    [HERO_DIVE]: { moveBonus: power, burnLayers: Math.max(1, Math.round(power)) },
   };
 });
 
@@ -3379,7 +3392,9 @@ registerSkillEffect('cycle', (c) => {
   const i = cyc.indexOf(cur);
   const next = cyc[(i + 1) % cyc.length]!;
   c.self.element = next;
-  c.self.heroBuff = { ...c.self.heroBuff, elementHit: next };
+  // 2026-12-04 第 7 步：改成状态 `hero-element`（属性名存在 statusData 里）
+  c.self.status = { ...(c.self.status ?? {}), [HERO_ELEMENT]: 1 };
+  c.self.statusData = { ...(c.self.statusData ?? {}), [HERO_ELEMENT]: { element: next } };
 });
 
 /**
@@ -3634,6 +3649,89 @@ function buffArmorPctGainLocal(armor: number, pct: number): number {
   return Math.max(1, Math.round(Math.max(0, armor) * pct));
 }
 
+/* ==========================================================================
+ * 从 `Unit.heroBuff` 搬过来的三条（2026-12-04 状态并表 第 7 步）
+ *
+ * 只搬"有回合含义"的那几个字段：
+ *   range / rangeMul（投斧）→ `hero-throw-axe`
+ *   moveBonus / burnLayers（俯冲）→ `hero-dive`
+ *   elementHit（属性循环）→ `hero-element`
+ *
+ * **`freeShot` / `hidden` 不搬**：它们不是"我还剩几回合"的加成，而是
+ * "这一下攻击算不算数"的一次性标记。用户 2026-12-04 明确：
+ * 「不要继续用 buff 来造成误导，我们重构完处理」——它们留给 T1 单独清。
+ *
+ * 为什么这几条要搬：它们挂在 `heroBuff` 上、由"回合开始统一清空"来到期，
+ * 而这正是状态系统本来就擅长的。搬过来之后面板能显示「投斧 1 回合」，
+ * 玩家才知道自己这回合还带着什么。
+ * ======================================================================== */
+
+function heroBuffDataOf(u: Unit, id: string): Record<string, number> | undefined {
+  return u.statusData?.[id] as Record<string, number> | undefined;
+}
+
+/** 投斧：射程拉到 3，隔一格以上只有六成伤害 */
+export const HERO_THROW_AXE = 'hero-throw-axe';
+
+registerStatus({
+  id: HERO_THROW_AXE,
+  name: '投斧',
+  summary: '射程拉长，但隔远只有六成伤害',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 749,
+  /*
+   * 射程走**覆盖**而不是相加：投斧是"这一下改成射程 3"，
+   * 不是"在原来的射程上加 3"。所以这里直接返回记录值。
+   */
+  modifyRange: (_s, u, _v, range) => heroBuffDataOf(u, HERO_THROW_AXE)?.range ?? range,
+  /*
+   * 隔着一格以上只有六成伤害。
+   *
+   * "隔 2 格才打折"是**投斧自己的规则**，所以判断写在这里——
+   * 核心只提供"能不能改伤害"这个钩子，不知道六成是什么意思。
+   */
+  modifyDamage: (_s, u, _v, damage, distance) => {
+    const mul = heroBuffDataOf(u, HERO_THROW_AXE)?.rangeMul;
+    return mul !== undefined && distance >= 2 ? Math.round(damage * mul) : damage;
+  },
+  /*
+   * 扔出去就没了：这一斧是"免费的那一下"，打完射程回到 1。
+   * 以前这件事写在核心 `finishStrike` 里（硬删 `heroBuff.range`），
+   * 现在由状态自己声明，核心只做通用摘除。
+   */
+  consumedByFreeShot: true,
+});
+
+/** 烈焰俯冲：本回合移动力提高，攻击带灼烧层数 */
+export const HERO_DIVE = 'hero-dive';
+
+registerStatus({
+  id: HERO_DIVE,
+  name: '烈焰俯冲',
+  summary: '移动力提高，攻击附带灼烧',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 750,
+  modifyMove: (_s, u, _v, move) => move + (heroBuffDataOf(u, HERO_DIVE)?.moveBonus ?? 0),
+});
+
+/** 属性循环：这一击附上一个属性 */
+export const HERO_ELEMENT = 'hero-element';
+
+registerStatus({
+  id: HERO_ELEMENT,
+  name: '属性附魔',
+  summary: '这一击附带所选属性',
+  polarity: 'buff',
+  tier: 1,
+  from: 'fantasy',
+  order: 751,
+  /* 没有数值钩子：属性名是字符串，由 `fantasy-hit.ts` 读 `statusData` 判断 */
+});
+
 export const FANTASY: Expansion = {
   id: 'fantasy',
   /*
@@ -3646,7 +3744,10 @@ export const FANTASY: Expansion = {
    * 硬搬进一个数组会让 diff 巨大且看不出改了什么。
    * 声明式的好处照样有——规则书、面板可以直接遍历这张清单按包分组。
    */
-  statuses: claimStatuses('fantasy', ['poison', 'burn', 'curse', 'curse-deep', 'banner', 'ward-pill']),
+  statuses: claimStatuses('fantasy', [
+    'poison', 'burn', 'curse', 'curse-deep', 'banner', 'ward-pill',
+    HERO_THROW_AXE, HERO_DIVE, HERO_ELEMENT,
+  ]),
   // 王命能反复把精英骑兵晋升为皇家骑兵，配套牌比普通单卡多 45 分。
   draftSynergies: [{ units: ['elite-cavalry', 'royal-king'], score: 45 }],
   onSkillBuffHit: applyFantasySkillBuffHit,

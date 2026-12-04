@@ -1226,16 +1226,18 @@ export interface Unit extends BoardPiece {
    * 生命周期和"本回合是否已行动"完全一致。
    */
   heroBuff?: {
-    /** 本回合射程覆盖值（投斧把 1 拉成 3） */
-    range?: number;
-    /** 远程伤害系数（投斧隔远只有六成） */
-    rangeMul?: number;
-    /** 本回合移动力加成（俯冲 +2） */
-    moveBonus?: number;
-    /** 本回合攻击额外附带这个属性的状态 */
-    elementHit?: Element;
-    /** 本回合攻击额外叠几层点燃（俯冲是两层） */
-    burnLayers?: number;
+    /*
+     * 2026-12-04 状态并表 第 7 步：五个"有回合含义"的字段搬走了。
+     *
+     *   range / rangeMul  → 状态 `hero-throw-axe`
+     *   moveBonus / burnLayers → 状态 `hero-dive`
+     *   elementHit        → 状态 `hero-element`
+     *
+     * 剩下的 `freeShot` / `hidden` **故意不搬**：它们不是"我还剩几回合的加成"，
+     * 而是"这一下攻击算不算数""我现在藏没藏住"的一次性标记。
+     * 用户 2026-12-04 原话：「不要继续用 buff 来造成误导，我们重构完处理」
+     * ——留给待办 T1（`heroBuff` 语义清理）单独做。
+     */
     /**
      * 这一下攻击是"技能白送的"。
      *

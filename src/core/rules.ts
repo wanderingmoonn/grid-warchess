@@ -1718,7 +1718,7 @@ export function effectiveRange(s: GameState, u: Unit): number {
   const def = utype(s, u.type);
   if (typeof def.ammo === 'number' && outOfAmmo(s, u)) return 1;
   // 投斧：这一回合把射程拉长到技能给的值（矮人王 1 → 3）
-  let range = u.heroBuff?.range ?? def.range;
+  let range = def.range;
   // 状态改射程（2026-12-04 状态并表 第 3 步；族 6 的灵目术用它 +1）
   //
   // 放在扩展之前：和面板 `effectiveStats()` 的顺序保持一致，
@@ -1879,7 +1879,7 @@ export function applyElementMul(
   return out;
 }
 
-import { STATUS_REGISTRY, addStatusLayer, registerStatus } from './statuses.ts';
+import { STATUS_REGISTRY, addStatusLayer, registerStatus, consumedByFreeShot } from './statuses.ts';
 import type { StatusDef } from './statuses.ts';
 
 /*
@@ -2347,8 +2347,6 @@ export function movePower(s: GameState, unit: Unit): number {
   if (base <= 0) return 0;
   let move = base;
 
-  // 英雄技能的位移加成（不死鸟俯冲）：只在放技能的这一回合有效
-  move += unit.heroBuff?.moveBonus ?? 0;
 
   // 状态修正移动力（按 StatusDef.order，2026-12-04 第 4 步）
   for (const [key, val] of orderedStatuses(unit.status)) {
@@ -2771,11 +2769,6 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const moveItems: StatItem[] = [];
   let moveNow = moveBase;
   if (moveBase > 0) {
-    const heroMove = u.heroBuff?.moveBonus ?? 0;
-    if (heroMove !== 0) {
-      moveNow += heroMove;
-      moveItems.push({ label: '技能', delta: heroMove });
-    }
     for (const [key, val] of orderedStatuses(u.status)) {
       if (isImmuneToStatus(s, u, key)) continue;
       const sdef = STATUS_REGISTRY[key];
@@ -2862,10 +2855,6 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     rangeItems.push({ label: '弹药耗尽', delta: 1 - rangeBase });
     rangeNow = 1;
   } else {
-    if (u.heroBuff?.range !== undefined && u.heroBuff.range !== rangeBase) {
-      rangeItems.push({ label: '技能', delta: u.heroBuff.range - rangeBase });
-      rangeNow = u.heroBuff.range;
-    }
     // 状态改射程：顺序与 `effectiveRange()` 一致（状态 → 扩展）
     for (const [key, val] of orderedStatuses(u.status)) {
       if (val <= 0 || isImmuneToStatus(s, u, key)) continue;
@@ -3764,8 +3753,19 @@ export function computeDamage(
   // 矮人王的「投斧」不走能力，而是走 heroBuff：技能期间射程拉到 3、同样只给六成。
   // 两者共用同一个折扣，是因为它们说的是同一件事——"这一下是扔出去的"。
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.rangeMul, to: DAMAGE_STAGE.rangeFlat });
-  if (attacker.heroBuff?.rangeMul !== undefined && ctx.distance >= 2) {
-    ctx.damage = Math.round(ctx.damage * attacker.heroBuff.rangeMul);
+  /*
+   * 2026-12-04 第 7 步：`heroBuff.rangeMul` 搬进了状态。
+   *
+   * 走通用钩子 `StatusDef.modifyDamage`，**核心不认是哪门技能**——
+   * 它只问"身上有没有状态要改这一下伤害"。"隔 2 格以上才打折"
+   * 这个判断由状态自己写在钩子里（投斧的语义，不是核心的）。
+   */
+  for (const [key, val] of orderedStatuses(attacker.status)) {
+    if (isImmuneToStatus(s, attacker, key)) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifyDamage) {
+      ctx.damage = sdef.modifyDamage(s, attacker, val, ctx.damage, ctx.distance);
+    }
   }
 
   // 游骑（半人马）
@@ -6142,9 +6142,24 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
   if (attacker.heroBuff?.freeShot) {
     const rest = { ...attacker.heroBuff };
     delete rest.freeShot;
-    delete rest.range;
-    delete rest.rangeMul;
     attacker.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
+    /*
+     * 2026-12-04 第 7 步：射程/倍率已经搬进状态，这里改成把**那条状态**摘掉。
+     *
+     * 以前删的是 `heroBuff.range` / `rangeMul`（同一批数据的旧位置）。
+     * 搬走之后如果还删旧位置，射程状态会留下来——测试报的就是这个
+     * （"射程回到近战 3 !== 1"）。
+     *
+     * 核心仍然**不认识**具体是哪个状态：它只问"谁声明了自己会被免费射击消耗"。
+     */
+    for (const id of consumedByFreeShot(Object.keys(attacker.status ?? {}))) {
+      if (attacker.status) delete attacker.status[id];
+      if (attacker.statusData) {
+        const d = { ...attacker.statusData };
+        delete d[id];
+        attacker.statusData = d;
+      }
+    }
     pushLog(s, attacker.owner, `${name} 的这一下不占本回合的攻击`);
   } else {
     attacker.attacksLeft = Math.max(0, (attacker.attacksLeft ?? 1) - 1);
