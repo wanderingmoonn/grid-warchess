@@ -3071,8 +3071,13 @@ const HERO_UNITS: UnitTypeDef[] = [
         // 两回合的持续时间 + 两回合的冷却：空着不点就是全队白亏 3 甲 4 魔抗
         mustCast: true,
         radius: 2,
-        armorUp: 3,
-        magicResUp: 4,
+        /*
+         * 2026-12-04：加成从 `armorUp` / `magicResUp` 这些"某条技能专用"的
+         * `SkillDef` 顶层字段搬进 `custom`（和魂法、寿元那些约定同一个沙盒）。
+         * 理由：核心只需要认识 `effect / cooldown / charges / radius / power`
+         * 这一小撮通用参数，其余是**扩展自己**的约定。
+         */
+        custom: { fx: { armorUp: 3, magicResUp: 4 } },
       },
     ],
   },
@@ -3120,11 +3125,8 @@ const HERO_UNITS: UnitTypeDef[] = [
         // 永久叠加：早一回合觉醒，后面每一刀都多 8 攻。漏掉是永久亏
         mustCast: true,
         power: 0.3,
-        atkUp: 8,
-        armorUp: 2,
-        magicAtkUp: 8,
-        magicResUp: 2,
-        hpUp: 30,
+        // 永久成长那一串数值，同样搬进 `custom.fx`（见上面「圣旗」的说明）
+        custom: { fx: { atkUp: 8, armorUp: 2, magicAtkUp: 8, magicResUp: 2, hpUp: 30 } },
       },
     ],
   },

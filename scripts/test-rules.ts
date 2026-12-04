@@ -463,7 +463,7 @@ import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, h
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
-import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest } from '../src/core/save-migrate.ts';
+import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest, moveSkillFx } from '../src/core/save-migrate.ts';
 import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
@@ -23745,6 +23745,61 @@ test('整备：卖掉某格装备换钱，空格卖不动', () => {
   assert.equal(run.roster[0]!.gear![0], null, '格子清空');
   assert.equal(sellGearAt(run, 0, 0), null, '空格卖不动');
   assert.equal(sellGearAt(run, 9, 0), null, '没有这个兵');
+});
+
+test('技能专用字段搬进 custom.fx：迁移后数值和改前一致', () => {
+  /*
+   * 这是技能重构第一步的**真验收**：不是"字段搬走了"，而是
+   * **"老存档里的数值搬完之后，技能效果和以前一模一样"**。
+   *
+   * 为什么要数具体数值：这套字段搬错了不会报错，只会让圣旗静默退化成
+   * 默认的 3 甲 4 魔抗、圣剑觉醒退化成 +8 攻——玩家看到的是"这英雄变弱了"，
+   * 而代码里一切正常。所以这里拿**非默认**的数值来试，默认值抓不住这种错。
+   */
+  // 地球那张图的格子下标（测试里都用这一套：y * 宽 + x）
+  const at = (s: GameState, x: number, y: number) => y * boardOf(s, EARTH).w + x;
+  const s = fresh({ expansionIds: ['fantasy-core', 'pack-contemporary'] });
+  /*
+   * 直接拿一个普通战斗兵当模板造英雄，不去扩展表里找"圣旗骑士"——
+   * 那条技能的 owner 兵种在扩展数据里，查找方式会跟着数据改名而断，
+   * 而这里要测的是**技能结算**，不是"哪个兵种会这个技能"。
+   */
+  const template = s.units.find((u) => u.owner === 'A' && s.unitTypes[u.type]?.category === 'combat')!;
+  const legacySkill = {
+    id: 'holy-banner', name: '圣旗', summary: 'x', effect: 'holy-banner',
+    cooldown: 0, radius: 2,
+    armorUp: 7, magicResUp: 9,   // 故意不是默认的 3 / 4
+  } as unknown as SkillDef;
+  const hero = {
+    ...s.unitTypes[template.type]!, id: 'test-banner-hero', name: '试验骑士', short: '旗',
+    hero: true, skills: [legacySkill],
+  } as UnitTypeDef;
+  s.unitTypes[hero.id] = hero;
+
+  const a = { ...template, id: 'flag-bearer', type: hero.id, x: 5, y: 5 };
+  const near = { ...template, id: 'near-friend', type: hero.id, x: 6, y: 5 };
+  s.units.push(a, near);
+  s.tiles[at(s, 5, 5)] = { terrain: 'plain', cityId: null };
+  s.tiles[at(s, 6, 5)] = { terrain: 'plain', cityId: null };
+  s.current = 'A';
+  s.turn = 3;
+  a.bornTurn = 1;
+
+  // 走真正的迁移：老存档的五个字段搬进 custom.fx
+  const moved = moveSkillFx(s);
+  assert.equal(moved, true, '顶层有老字段时迁移器应当动手');
+  const after = s.unitTypes[hero.id]!.skills![0]!;
+  assert.equal((after as unknown as Record<string, unknown>).armorUp, undefined, '老字段被删掉');
+  assert.deepEqual((after.custom as { fx?: unknown }).fx, { armorUp: 7, magicResUp: 9 }, '数值搬进 custom.fx');
+
+  // 放一次圣旗，盾上的数字必须是 7 / 9，不是默认的 3 / 4
+  const r = applyAction(s, { type: 'HERO_SKILL', unitId: a.id, skillId: 'holy-banner' });
+  assert.equal(r.ok, true, `圣旗应当放得出来：${r.ok ? '' : r.reason}`);
+  const banner = r.state.units.find((u) => u.id === near.id)!.statusData?.banner as
+    | { armor: number; magicRes: number }
+    | undefined;
+  assert.equal(banner?.armor, 7, '护甲加成应当是 7（改前那个数）');
+  assert.equal(banner?.magicRes, 9, '魔抗加成应当是 9（改前那个数）');
 });
 
 test('旧存档修改器：两份 AI 记忆并进 aiFocus，旧的删掉', () => {

@@ -5,6 +5,22 @@ import { canPay, costLabel, missingLabel, payRes } from './resources.ts';
 import { registerSkillEffect, registerSkillTargetCells } from './skill-hooks.ts';
 import type { BoardId, FallenRecord, GameState, Unit, UnitTypeDef } from './types.ts';
 import { unitsOnBoard } from './query.ts';
+import type { SkillCtx } from './skill-hooks.ts';
+
+/**
+ * 读技能自己的数值包 `custom.fx`。
+ *
+ * 2026-12-04 之前，圣旗和圣剑觉醒的加成是 `SkillDef` 上的具名字段
+ * （`armorUp` / `magicAtkUp` / `hpUp` …）。那等于核心替奇想包记着
+ * "护甲增益""魔法攻击提升"这些概念——和状态系统那一轮要消灭的是同一个病。
+ *
+ * 现在挪进 `custom`：**引擎只透传、不解释**，怎么读是奇想包自己的约定。
+ * 和 `custom.soulBound`（魂法）走同一个沙盒，规矩也同一套。
+ */
+function fxOf(c: SkillCtx): Record<string, number> {
+  const fx = (c.skill as { custom?: { fx?: Record<string, number> } }).custom?.fx;
+  return fx ?? {};
+}
 
 /**
  * 招魂（暗夜死灵法师）：付这个兵的生产价格，把本回合倒下的一名友军拉回来。
@@ -79,8 +95,14 @@ registerSkillEffect('raise-dead', (c) => {
  */
 registerSkillEffect('holy-banner', (c) => {
   const radius = c.skill.radius ?? 2;
-  const armorUp = c.skill.armorUp ?? 3;
-  const magicUp = c.skill.magicResUp ?? 4;
+  /*
+   * 加成读 `custom.fx`（2026-12-04 从 `SkillDef` 顶层搬过来的）。
+   * 为什么搬：`armorUp` / `magicAtkUp` 这类字段只有这两条技能用，
+   * 长在公共类型上等于让核心替奇想包记着"护甲增益"这个概念。
+   */
+  const fx = fxOf(c);
+  const armorUp = fx.armorUp ?? 3;
+  const magicUp = fx.magicResUp ?? 4;
   let n = 0;
   for (const t of c.state.units) {
     if (t.owner !== c.self.owner || t.hp <= 0) continue;
@@ -116,11 +138,12 @@ registerSkillEffect('holy-banner', (c) => {
  * 兵种表是这一局的公共表，动了它等于全场同名单位一起变强。
  */
 registerSkillEffect('ascend', (c) => {
-  const atkUp = c.skill.atkUp ?? 8;
-  const armorUp = c.skill.armorUp ?? 2;
-  const hpUp = c.skill.hpUp ?? 30;
-  const magicAtkUp = c.skill.magicAtkUp ?? 0;
-  const magicResUp = c.skill.magicResUp ?? 0;
+  const fx = fxOf(c);
+  const atkUp = fx.atkUp ?? 8;
+  const armorUp = fx.armorUp ?? 2;
+  const hpUp = fx.hpUp ?? 30;
+  const magicAtkUp = fx.magicAtkUp ?? 0;
+  const magicResUp = fx.magicResUp ?? 0;
   const heal = c.skill.power ?? 0.3;
   c.self.atkBonus = (c.self.atkBonus ?? 0) + atkUp;
   c.self.armorBonus = (c.self.armorBonus ?? 0) + armorUp;

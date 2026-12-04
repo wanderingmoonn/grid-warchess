@@ -71,7 +71,7 @@ import { LEGACY_UNIT_FIELDS, rewriteLegacyUnitMap } from './unit-type-legacy.ts'
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 8;
+export const CURRENT_VERSION = 9;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -128,6 +128,14 @@ export const MIGRATIONS: readonly Migration[] = [
     what: 'AI 跨回合记忆：aiIntent + aiCommit 并进 aiFocus',
     run: (s) => {
       mergeAiFocus(s);
+      return s;
+    },
+  },
+  {
+    from: 8,
+    what: '技能：五个专用字段（armorUp 等）搬进 custom.fx',
+    run: (s) => {
+      moveSkillFx(s);
       return s;
     },
   },
@@ -229,6 +237,50 @@ export function fillLevelEventCounts(s: GameState): boolean {
  * 这类上下文就分不清同名不同物（航母的甲板容量也叫 `capacity`），
  * 所以用例的判据要求同时出现兵种定义的变量名。
  */
+/**
+ * 老存档里技能定义上的五个专用字段 → 搬进 `custom.fx`。
+ *
+ * 这是技能重构（`docs/PLAN-SKILL-REFACTOR.md`）的第一步。核心已经不认识
+ * `armorUp` / `magicAtkUp` 这些名字了，只有奇想包的两条技能从 `custom.fx` 读。
+ * 老存档里这些值还在 `SkillDef` 顶层，不搬的话**圣旗会退化成默认的 3 甲 4 魔抗、
+ * 圣剑觉醒会退化成默认的 +8 攻**——不报错，就是数值悄悄变回默认。
+ *
+ * 三个地方都要扫（技能定义不止一处）：
+ *   ① `state.unitTypes[].skills` —— 兵种自带的天赋技能；
+ *   ② `state.unitTypes[].extraSkills` —— 如果哪天兵种表里也存了学会的技能；
+ *   ③ `unit.extraSkills` —— **单位身上学会的技能**（修真"升级领悟"走这条）。
+ *
+ * `custom.fx` 已经有了就以它为准（新写法优先），老字段只删不搬。
+ */
+export function moveSkillFx(s: GameState): boolean {
+  let touched = false;
+  const visit = (defs: readonly unknown[] | undefined): void => {
+    if (!Array.isArray(defs)) return;
+    for (const d of defs) if (d && typeof d === 'object' && moveOneSkillFx(d as Record<string, unknown>)) touched = true;
+  };
+  for (const def of Object.values(s.unitTypes ?? {})) {
+    visit((def as { skills?: unknown[] }).skills);
+    visit((def as { extraSkills?: unknown[] }).extraSkills);
+  }
+  for (const u of s.units ?? []) visit(u.extraSkills as unknown[] | undefined);
+  return touched;
+}
+
+/** 单个技能定义。改了就返回 true。 */
+function moveOneSkillFx(sk: Record<string, unknown>): boolean {
+  const names = ['armorUp', 'magicResUp', 'atkUp', 'hpUp', 'magicAtkUp'] as const;
+  if (!names.some((k) => sk[k] !== undefined)) return false;
+  const custom = (sk.custom ?? {}) as Record<string, unknown>;
+  const existing = (custom.fx ?? {}) as Record<string, unknown>;
+  const fx: Record<string, unknown> = { ...existing };
+  for (const k of names) {
+    if (fx[k] === undefined && typeof sk[k] === 'number') fx[k] = sk[k];
+    delete sk[k];
+  }
+  sk.custom = { ...custom, fx };
+  return true;
+}
+
 export const MIGRATED_FIELDS: readonly string[] = [
   ...LEGACY_UNIT_FIELDS,
   'distance',
