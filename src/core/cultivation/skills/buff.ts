@@ -231,7 +231,7 @@ registerSkillEffect('buff', (c: SkillCtx) => {
   if (!stateId) {
     throw new Error(`法术「${spellId}」没有登记状态：在 SPELL_STATE_BY_SPELL 里加一行`);
   }
-  applySpellState(self, stateId, rounds, {
+  applySpellState(s, self, stateId, rounds, {
     ...(buffs.atkMul !== undefined ? { atkMul: buffs.atkMul } : {}),
     ...(buffs.vision !== undefined ? { vision: buffs.vision } : {}),
     ...(buffs.range !== undefined ? { range: buffs.range } : {}),

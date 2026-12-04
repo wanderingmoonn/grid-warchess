@@ -414,6 +414,8 @@ import { levelById } from '../src/core/level.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
 // 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
 import { isImmuneToStatus } from '../src/core/rules.ts';
+// 2026-12-04 T3 第 3 步：修真包自己直写状态的入口，要单独验它守不守规矩
+import { applySpellState } from '../src/core/cultivation/spell-statuses.ts';
 import { BUILD_VERSION } from '../src/core/build-info.ts';
 import {
   SNAPSHOT_VERSION,
@@ -16767,7 +16769,7 @@ test('贴状态只有一道门：扩展走 abilityApi 也要判等级免疫、�
    * 断言用**具体真假值**而不是"变少了"：模糊断言抓不住双重计算，
    * 也抓不住"两个入口各判一半"。这一批重构里踩过不止一次。
    */
-  const s = fresh({ expansionIds: FANTASY });
+  const s = fresh({ expansionIds: [...FANTASY, 'cultivation'] });
   clearArea(s, 4, 4, 7, 7);
   // 独角兽重骑士：圣洁免疫（`debuff-immune-1` → `immuneDebuffTier: 1`）
   const unicorn = place2(s, 'A', 'unicorn-knight', 5, 5);
@@ -16806,6 +16808,34 @@ test('贴状态只有一道门：扩展走 abilityApi 也要判等级免疫、�
       `诸邪辟易在场，扩展也不该贴得上「${key}」`,
     );
   }
+
+  /*
+   * ⑦ 修真包自己直写的那条路（2026-12-04 T3 第 3 步补）：`applySpellState`
+   *    以前是自己 `u.status[id] = Math.max(...)`，**既不看诸邪辟易、也不看等级免疫**。
+   *    所以"身上有诸邪辟易的修士照样会被法术贴上定身/麻痹"——这就是最初那个漏。
+   *
+   *    这里直接调它，不走任何技能，验的就是"这个函数自己守不守规矩"。
+   */
+  const spellCaster = place2(s, 'A', 'qi-cultivator', 4, 4);
+  spellCaster.status = { 'spell-zhu-xie': 3 };
+  applySpellState(s, spellCaster, 'spell-stun', 2);
+  assert.equal(spellCaster.status?.['spell-stun'], undefined, '有诸邪辟易，法术状态也贴不上');
+
+  /*
+   * 等级免疫这一半单独钉：修真包里**没有一级 debuff 状态**
+   * （麻痹 2 级、迟缓 2 级、熔甲 2 级、定身 2 级），所以用核心的「减速」（1 级）验。
+   * 两条挨着放，谁把 `tier` 填错、或者把"免疫一级"写成"免疫一切"，总有一条会红。
+   */
+  applySpellState(s, unicorn, 'slow', 2);
+  assert.equal(unicorn.status?.slow, undefined, '圣洁免疫挡得住一级的减速');
+  applySpellState(s, unicorn, 'spell-stun', 2);
+  assert.equal(unicorn.status?.['spell-stun'], 2, '麻痹是二级，圣洁免疫挡不住');
+
+  // 对照组：干净的单位照常贴上，回合数按传进去的写（不是 undefined）
+  const clean = place2(s, 'A', 'qi-cultivator', 4, 6);
+  applySpellState(s, clean, 'spell-ling-mu', 2, { vision: 2 });
+  assert.equal(clean.status?.['spell-ling-mu'], 2, '干净的单位照常挂上法术状态');
+  assert.deepEqual(clean.statusData?.['spell-ling-mu'], { vision: 2 }, '统计数据一并写进去');
 
   // ⑥ 少传 state 的老写法必须**当场抛错**，不能变成"贴了个叫 2 的状态"
   //    能力接口是结构类型，加前置必填参数时 tsc 拦不住旧调用，只能运行时认。

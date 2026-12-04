@@ -15,8 +15,8 @@
  * ⚠️ 本文件只能 import `../statuses.ts` 和 `../types.ts`，
  * 不许 import rules（会把扩展→rules→扩展绕成运行时环）。
  */
-import { registerStatus } from '../statuses.ts';
-import type { Unit } from '../types.ts';
+import { registerStatus, putStatusFromExtension } from '../statuses.ts';
+import type { GameState, Unit } from '../types.ts';
 
 /** 状态键。带 `spell-` 前缀是为了不和兵种、别的扩展撞名 */
 export const STUN_STATUS = 'spell-stun';
@@ -225,12 +225,67 @@ function spellStateData(u: Unit, id: string): Record<string, number> | undefined
   return u.statusData?.[id] as Record<string, number> | undefined;
 }
 
-/** 给单位挂一条法术状态，顺便存统计数据 */
-export function applySpellState(u: Unit, id: string, rounds: number, data?: Record<string, number>): void {
+/**
+ * 给单位挂一条法术状态，顺便存统计数据。
+ *
+ * ── 2026-12-04（T3 第 3 步）：改成走核心的统一入口 ──────────────────
+ *
+ * 以前这里是自己 `u.status[id] = Math.max(...)` —— **绕开了核心那一道门**。
+ * 后果和"扩展走 `c.api.putStatus` 不判等级免疫"是同一个，只是更隐蔽：
+ * 连"诸邪辟易挡负面"都不判。所以玩家能看到的最直白的现象是
+ * **身上挂着诸邪辟易的修士，照样能被法术贴上定身、麻痹**。
+ *
+ * 现在转给 `putStatusOn`，三件事一次判完：注册校验、挡负面、兵种等级免疫。
+ * 这就是为什么函数要多一个 `s`。
+ *
+ * ⚠️ **`s` 必须真的传**。参数是前置加进去的，旧的 4 参调用（`(u, id, rounds, data)`）
+ * 在结构类型上不会被 tsc 拦住——`u` 会落进 `s`、`id` 落进 `u`，状态就贴到了
+ * 一个根本不存在的单位上，而且不报错。所以这里也跟 `abilityApi.putStatus`
+ * 一样做一次运行时校验：`u` 不是对象就当场抛错。
+ *
+ * 返回值不对外：调用方（法术实现、钩子）从来不关心"贴没贴上"，
+ * 它们只关心"这一拍发生了什么"，战报由它们自己写。
+ */
+export function applySpellState(
+  s: GameState,
+  u: Unit,
+  id: string,
+  rounds: number,
+  data?: Record<string, number>,
+): void {
+  if (typeof u !== 'object' || u === null || typeof (u as Unit).type !== 'string') {
+    throw new Error(
+      `applySpellState 调用方式不对：签名是 (state, unit, id, rounds, data?)，`
+      + `第 2 个参数收到的不是单位。旧的四参写法 (unit, id, rounds, data) 会整体错位。`,
+    );
+  }
   if (rounds <= 0) return;
-  u.status ??= {};
-  u.status[id] = Math.max(u.status[id] ?? 0, rounds);
+  /*
+   * 挡负面 / 等级免疫都在 `putStatusOn` 里。**被挡住就不写数据**：
+   * 数据是"这条状态的具体数值"，状态本身没挂上，留着数据只会在存档里堆垃圾，
+   * 而且 `spellStateData()` 每次读之前都要先问 `hasSpellState`，写了也读不到。
+   */
+  if (!putStatusViaCore(s, u, id, rounds)) return;
   if (data) u.statusData = { ...(u.statusData ?? {}), [id]: data };
+}
+
+/**
+ * 修真包拿到的"带 `GameState` 的贴状态函数"。
+ *
+ * ── 为什么要绕这一圈（2026-12-04 T3 第 3 步）──────────────────────
+ *
+ * 本文件**不许 import `rules.ts`**（会把 `rules → 扩展 → rules` 绕成运行时环，
+ * 见文件顶部那条红线）。所以拿不到核心的 `putStatusOn`。
+ *
+ * 核心那边开了一个注入器：`rules.ts` 加载时把 `putStatusOn` 塞进一个变量，
+ * 这里再从 `statuses.ts` 把它取出来。**取不到就抛错**——不做
+ * "没有实现就自己直写 `u.status`"的兜底：那正是这次要修的病。
+ *
+ * 为什么挂在 `statuses.ts` 而不是这个文件：`statuses.ts` 是扩展和核心
+ * 都合法 import 的那一层，注入点放在这里，两边都不用互相 import。
+ */
+function putStatusViaCore(s: GameState, u: Unit, id: string, rounds: number): boolean {
+  return putStatusFromExtension(s, u, id, rounds);
 }
 
 /** 这个法术状态是不是还挂着（读附属数据前一律先问它） */

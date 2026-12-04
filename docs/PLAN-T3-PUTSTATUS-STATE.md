@@ -48,7 +48,7 @@ putShield(s, u, sh, rounds)                   ← 同上
 |---|---|---|---|
 | 1 | `AbilityApi.putStatus` 加 `s`；`abilityApi.putStatus` 转给 `putStatusOn`。改 14 个调用点 + `timedStatusFor` 传参链 | `npx tsc --noEmit` 绿；`test:rules` 1117 项不变 | 完成 |
 | 2 | 加回归用例：扩展贴负面时，等级免疫要挡住 | 新用例先红（改前）后绿（改后），其余 1117 不变 | 完成 |
-| 3 | `applySpellState` 加 `s` 参数，改走 `putStatusOn`。改 5 个调用点 | tsc 绿；`test:rules` 全绿；抽一门法术确认贴得上 | 未完成 |
+| 3 | `applySpellState` 加 `s` 参数，改走 `putStatusOn`。改 5 个调用点 | tsc 绿；`test:rules` 全绿；抽一门法术确认贴得上 | 完成 |
 | 4 | `putShield` 加 `s` 参数，改走 `putStatusOn`。改 2 个调用点 | tsc 绿；`test:rules` 全绿；护盾血吸满再碎一遍无异常 | 未完成 |
 | 5 | 删 `StatusDef.debuffTier` 字段与 7 处数据行 | tsc 绿（有漏读会报错）；`test:rules` 全绿 | 未完成 |
 | 6 | 状态自然到期时顺手删 `statusData` 里那一份 | `test:rules` 全绿；新用例：挂 1 回合的带数据状态，过两回合后 `statusData` 里没有残渣 | 未完成 |
@@ -154,6 +154,21 @@ stunFor((u, k, n) => c.api.putStatus(s, u, k, n), v, p.stun)
 只有 `assert.equal(..., false)` 这种才抓得住。
 
 ### 第 3 步：`applySpellState` 走统一入口
+
+**（2026-12-04 已完成。实际比计划多改了一个文件，原因见下。**
+
+**注入点开在 `statuses.ts`，不是 `rules.ts`。** 修真包那个文件红线是"不许 import
+`rules.ts`"（会成环），所以核心得反过来把实现**注入**到它合法 import 的那一层：
+`statuses.ts` 里放 `registerPutStatusImpl` / `putStatusFromExtension` 两个函数，
+`rules.ts` 加载时调一次注册。这样两边谁都不用 import 对方。
+**取不到实现就抛错**，不留"自己直写 `u.status`"的兜底——那正是这次要治的病。
+
+**修真包拿到的口子是 `putStatusFromExtension(s, u, id, rounds)`**，
+和 `AbilityApi.putStatus(s, target, key, turns)` 是同一个门、两个入口。
+以后凡是"手里只有单位、没有 `c.api`"的扩展工具函数，都走这一个。
+
+**行为变化（玩家能看见）**：身上挂诸邪辟易的修士，**法术贴不上负面了**
+（以前定身、麻痹、沉默照样贴）。用例已钉住，回退实现会红。）
 
 ```ts
 // 现在

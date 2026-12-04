@@ -1110,7 +1110,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				const rest = { ...(u.custom ?? {}) };
 				delete rest['feiXianCharge'];
 				u.custom = rest;
-				applySpellState(u, TIAN_WAI_STATUS, 1, { move: 99 });
+				applySpellState(state, u, TIAN_WAI_STATUS, 1, { move: 99 });
 				api.pushLog(state, player, `天外飞仙：${unitNameOf(state, u)} 这一回合可一步千里`);
 			}
 

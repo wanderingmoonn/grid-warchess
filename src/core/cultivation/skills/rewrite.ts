@@ -459,12 +459,12 @@ registerSkillEffect('rewrite', (c) => {
    */
   const rounds = Number(p.rounds ?? 1);
   if (id === 'zhu-xie-bi-yi') {
-    applySpellState(self, ZHU_XIE_STATUS, rounds);
+    applySpellState(s, self, ZHU_XIE_STATUS, rounds);
   } else if (id === 'wan-zu-zhi-jie') {
-    applySpellState(self, WAN_ZU_STATUS, rounds);
+    applySpellState(s, self, WAN_ZU_STATUS, rounds);
   } else {
     // 破碎虚空：射程拉满（99）+ 攻击次数 ×2
-    applySpellState(self, PO_SUI_STATUS, rounds, { range: 99 });
+    applySpellState(s, self, PO_SUI_STATUS, rounds, { range: 99 });
   }
   /*
    * **不再**同时写老的单槽 `spell-buff`。

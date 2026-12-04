@@ -1896,6 +1896,7 @@ import {
   STATUS_REGISTRY,
   addStatusLayer,
   registerStatus,
+  registerPutStatusImpl,
   consumedByFreeShot,
   blocksDebuffsOf,
   statusGrantsHidden,
@@ -1971,6 +1972,23 @@ function putStatusOn(s: GameState, target: Unit, key: string, turns: number): bo
   if (isImmuneToStatus(s, target, key)) return false;
   return putStatusNoState(target, key, turns);
 }
+
+/**
+ * 给修真包工具函数用的贴状态入口（2026-12-04 T3 第 3 步）。
+ *
+ * ── 为什么需要它 ──────────────────────────────────────────────
+ *
+ * `cultivation/spell-statuses.ts` 的 `applySpellState` 是修真包**所有法术挂状态的
+ * 唯一出口**，以前自己 `u.status[id] = ...`，绕开了免疫。要让它走统一门，
+ * 它得能拿到一个"带 `GameState` 的贴状态函数"。
+ *
+ * 但它**不能** import `rules.ts`（`rules → 扩展 → rules` 是运行时环，
+ * 见 `ability-hooks.ts` 顶部三条纪律），手里也没有 `c.api`。
+ *
+ * 所以注入点开在 `statuses.ts`（扩展和核心都合法 import 的那一层），
+ * 这里在**加载时**把 `putStatusOn` 塞进去。谁注册、谁调用，都在修真包自己的文件里。
+ */
+registerPutStatusImpl(putStatusOn);
 
 /** 带免疫校验的叠灼烧入口 */
 function addBurnLayerOn(s: GameState, target: Unit): number {

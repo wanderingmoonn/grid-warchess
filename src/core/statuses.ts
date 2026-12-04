@@ -26,6 +26,56 @@
 import type { GameState, Unit } from './types.ts';
 
 /**
+ * 核心的"带 `GameState` 的贴状态函数"，由 `rules.ts` 在加载时注入。
+ *
+ * ── 为什么要绕这一圈（2026-12-04 T3 第 3 步）──────────────────────
+ *
+ * 修真包的 `applySpellState`（`cultivation/spell-statuses.ts`）是那个包**所有法术
+ * 挂状态的唯一出口**。它以前自己 `u.status[id] = ...`，**绕开了免疫**——
+ * 于是"身上挂着诸邪辟易的修士照样能被法术贴上定身/麻痹"。
+ *
+ * 要修就得让它走核心的 `putStatusOn`。可它在扩展侧，**不能** import `rules.ts`
+ * （`rules → 扩展 → rules` 是运行时环），也没有 `c.api`。
+ *
+ * 于是口子开在这里：本文件是扩展和核心**都合法 import** 的那一层。
+ * `rules.ts` 加载时调 `registerPutStatusImpl` 把自己的实现塞进来，
+ * 扩展那边调 `putStatusFromExtension` 去用。
+ *
+ * ⚠️ **不要改成"没注入就自己直写 `u.status`"的兜底**。那正是这次要治的病：
+ * 兜底一旦存在，下一个扩展就会用它，然后免疫又变成"看谁在贴"。
+ */
+let putStatusImpl: ((s: GameState, target: Unit, key: string, turns: number) => boolean) | null = null;
+
+/** 由 `rules.ts` 在加载时调用（全仓库只有这一处调用点） */
+export function registerPutStatusImpl(
+  impl: (s: GameState, target: Unit, key: string, turns: number) => boolean,
+): void {
+  putStatusImpl = impl;
+}
+
+/**
+ * 给扩展的工具函数用的贴状态入口：带 `GameState`，走核心统一门。
+ *
+ * 和 `AbilityApi.putStatus` 的区别只有一个：那个是塞进能力钩子上下文里的
+ * （`c.api`），这个是给**手里只有单位和 state** 的普通函数用的。
+ * 两者最终都落到 `putStatusOn`，**不许各自再写一份判断**。
+ */
+export function putStatusFromExtension(
+  s: GameState,
+  target: Unit,
+  key: string,
+  turns: number,
+): boolean {
+  if (!putStatusImpl) {
+    throw new Error(
+      'putStatusFromExtension 还没接上：rules.ts 加载时会调 registerPutStatusImpl。'
+      + '走到这里说明有文件在 import 顺序上跑到了 rules 之前。',
+    );
+  }
+  return putStatusImpl(s, target, key, turns);
+}
+
+/**
  * 状态结算时的上下文。
  *
  * 为什么给一个 `hurt` 而不是让状态自己 `u.hp -= n`：状态掉血也是"扣血"，
