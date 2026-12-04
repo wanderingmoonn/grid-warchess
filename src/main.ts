@@ -137,7 +137,7 @@ import type { Rect, SandboxResult } from './core/sandbox.ts';
 import { loadCustomUnits } from './core/customUnits.ts';
 import { createMatch, DEFAULT_CONFIG, normalizePlayerNames, randomSeed } from './core/setup.ts';
 import { PLAYER_ORDER, seatsOf } from './core/types.ts';
-import type { Action, BoardId, City, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
+import type { Action, BoardId, City, CombatDefeats, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
 import {
   angledBoardMarker,
@@ -2849,14 +2849,14 @@ function actionFeedbackView(action?: Action): PlayerView | null {
 /** 已采纳的新局面统一记录受击、烈度与战报；房间只在确认后走这里。 */
 function recordActionOutcome(
   before: GameState,
-  step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null },
+  step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null; combatDefeats?: CombatDefeats },
 ): void {
   if (step?.feedbackBefore) {
     const after = viewNow();
-    const message = actionFeedback(step.feedbackBefore, after, step.action);
+    const message = actionFeedback(step.feedbackBefore, after, step.action, step.combatDefeats);
     if (message) {
       const cues = isCombatAction(step.action)
-        ? combatResultCues(step.feedbackBefore, after, step.action) : [];
+        ? combatResultCues(step.feedbackBefore, after, step.action, step.combatDefeats) : [];
       showActionFeedback(message, cues);
     }
   }
@@ -2978,7 +2978,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   boardOperation.combatInspectMode = false;
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
   if (isCombatAction(action)) lastStrikerId = action.unitId;
-  recordActionOutcome(before, { action, actor, feedbackBefore });
+  recordActionOutcome(before, { action, actor, feedbackBefore, combatDefeats: result.combatDefeats });
   // 肉鸽：每走一步看一眼"敌人是否清空 / 撤离倒计时"
   rogueAfterAction(before, state);
   const ongoingStage = activeRogueStage();
@@ -8496,7 +8496,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
     boardOperation.combatInspectMode = false;
     refreshSelection();
   }
-  recordActionOutcome(before, action ? { action, actor: seat.seat, feedbackBefore } : undefined);
+  recordActionOutcome(before, action ? { action, actor: seat.seat, feedbackBefore, combatDefeats: snapshot.combatDefeats } : undefined);
   hasRealSave = true;
   persistMatch(firstSnapshot || before.turn !== state.turn || state.winner ? 'immediate' : 'queued', seat);
   if (firstSnapshot) renderWithCamera(seat.spectator ? null : loadMatchCamera(state));

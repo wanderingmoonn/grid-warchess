@@ -138,6 +138,7 @@ import type {
   BuiltBridge,
   City,
   CombatAction,
+  CombatDefeats,
   Element,
   FallenRecord,
   GameState,
@@ -5947,7 +5948,8 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
     reactionSweep(s, result.state);
     syncBridges(result.state);
     // 放在 syncBridges 之后：桥塌落水也算"这一下没的"，早写就漏掉那一批
-    recordDeaths(result.state, rosterBefore, action);
+    const combatDefeats = recordDeaths(result.state, rosterBefore, action);
+    if (combatDefeats) result.combatDefeats = combatDefeats;
     result.state.winner = result.state.winner ?? checkWinner(result.state);
     refreshMemory(result.state);
     /*
@@ -8452,7 +8454,7 @@ function rosterOf(s: GameState): Map<string, FallenRecord> {
  * 自爆波及、桥塌落水、城破守军五处，分散写必然漏一处，而漏的那处
  * 在玩家眼里就是一个说不清的"招魂点了没反应"。
  */
-function recordDeaths(s: GameState, before: Map<string, FallenRecord>, action: Action): void {
+function recordDeaths(s: GameState, before: Map<string, FallenRecord>, action: Action): CombatDefeats | undefined {
   // 遣散是自己拆的，不是"倒下"——招魂把它拉回来等于花一次技能退钱
   if (action.type === 'DISBAND') return;
   const alive = new Set<string>();
@@ -8473,6 +8475,10 @@ function recordDeaths(s: GameState, before: Map<string, FallenRecord>, action: A
     return;
   }
   s.fallen = [...kept, ...fresh];
+  if (action.type !== 'ATTACK' && action.type !== 'SIEGE') return;
+  const attacker = before.has(action.unitId) && !alive.has(action.unitId);
+  const target = action.type === 'ATTACK' && before.has(action.targetId) && !alive.has(action.targetId);
+  if (attacker || target) return { attacker, target };
 }
 
 /** 中毒/燃烧每回合结算一次，然后把剩余回合数 −1 */

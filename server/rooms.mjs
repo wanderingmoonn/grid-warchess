@@ -239,6 +239,8 @@ function applyRoomAction(room, seat, raw) {
     result.state.turn === state.turn && result.state.current === seat && !result.state.winner &&
     !hasNewSight(state, result.state, seat);
   const response = commit(room, seat, result.state, reversible ? state : undefined);
+  // 这里只回传本次交锋双方的阵亡标记。目标已按行动席的视野校验。
+  if (result.combatDefeats) response.combatDefeats = result.combatDefeats;
   if (action.type === 'MOVE' && result.movePath) {
     const unit = state.units.find((u) => u.id === action.unitId);
     const id = boardIdOf(unit);

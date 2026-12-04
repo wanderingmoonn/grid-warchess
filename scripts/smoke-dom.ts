@@ -27,7 +27,7 @@ import { draftScreenHtml } from '../src/ui/draft-panel.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { actionFeedback, forecastCombat } from '../src/ui/combat-feedback.ts';
+import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
 import { unitRole } from '../src/ui/unit-insignia.ts';
 import { applyUiLayout } from '../src/ui/layout.ts';
 import { copyText, showManualCopy } from '../src/ui/clipboard.ts';
@@ -12147,9 +12147,34 @@ check('结算反馈：目标消失于视图时不假报零血或死亡', () => {
   const before = playerView(st, 'A');
   const after = playerView(st, 'A');
   after.state.units = after.state.units.filter((unit) => unit.id !== 'forecast-foe');
-  const message = actionFeedback(before, after, { type: 'ATTACK', unitId: 'forecast-own', targetId: 'forecast-foe' })!;
+  const attack = { type: 'ATTACK', unitId: 'forecast-own', targetId: 'forecast-foe' } as const;
+  const message = actionFeedback(before, after, attack)!;
   assert.match(message, /当前不可见/);
   assert.ok(!message.includes('→ 0'));
+  assert.ok(st.units.some((unit) => unit.id === 'forecast-foe' && unit.hp > 0));
+  const cue = combatResultCues(before, after, attack)[0]!;
+  assert.equal(cue.text, '离开视野');
+  assert.equal(cue.tone, 'neutral');
+});
+
+check('实战击杀：详情显示零血，棋盘提示已击杀', () => {
+  const st = combatFixture();
+  st.units[1]!.hp = 1;
+  const fresh = bootWith(st);
+  try {
+    for (const id of ['forecast-own', 'forecast-foe']) {
+      const unit = fresh.document.querySelector<HTMLElement>(`.unit[data-id="${id}"]`)!;
+      unit.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
+    }
+    assert.equal(fresh.document.querySelector('.unit[data-id="forecast-foe"]'), null);
+    const cue = fresh.document.querySelector('.combat-cues[data-phase="result"]');
+    assert.equal(cue?.textContent, '已击杀');
+    const message = fresh.document.querySelector('#action-feedback')?.textContent ?? '';
+    assert.match(message, /1 → 0；已击杀/);
+    assert.doesNotMatch(message, /视图|不可见/);
+  } finally {
+    fresh.close();
+  }
 });
 
 check('交锋预览：正确计算额外生命吸收，不消耗真实的多次攻击次数', () => {

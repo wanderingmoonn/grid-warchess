@@ -1,5 +1,5 @@
 import type { PlayerView } from '../core/fog.ts';
-import type { Action, ActionResult, BoardUnit, City, CombatAction, GameState, PlayerId, Unit } from '../core/types.ts';
+import type { Action, ActionResult, BoardUnit, City, CombatAction, CombatDefeats, GameState, PlayerId, Unit } from '../core/types.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { bridgeCombatTarget } from '../core/bridges.ts';
 import { canSiegeAt, cityName, cityTiles, simulateCombat, utype } from '../core/rules.ts';
@@ -105,19 +105,22 @@ function cue(s: GameState, piece: BoardUnit, text: string, self: boolean, below:
 
 function combatCues(
   s: GameState, attacker: Unit, target: BoardUnit, self: CombatHealth, enemy: CombatHealth, forecast: boolean, bridge: boolean,
+  defeats?: CombatDefeats,
 ): CombatCue[] {
   // 额外生命会先吸收伤害，棋盘上的数字计入这部分。
   const change = (item: CombatHealth): number => item.after - item.before + (item.extraAfter ?? 0) - (item.extraBefore ?? 0);
   const signed = (delta: number): string => delta < 0 ? `−${-delta}` : delta > 0 ? `+${delta}` : '0';
-  const targetDelta = change(enemy);
-  const selfDelta = change(self);
   const city = isCityUnit(target);
+  const lostSight = enemy.removed && !forecast && !bridge && !city && !defeats?.target;
+  const targetDelta = lostSight ? 0 : change(enemy);
+  const selfDelta = change(self);
   const targetText = enemy.removed
-    ? forecast ? (city ? '预计破城' : '预计击破') : (bridge ? '桥面坍塌' : city ? '城墙已破' : '离开视野')
+    ? forecast ? (city ? '预计破城' : '预计击破')
+      : bridge ? '桥面坍塌' : city ? '城墙已破' : defeats?.target ? '已击杀' : '离开视野'
     : signed(targetDelta);
   const cues = [cue(s, target, targetText, false, false, targetDelta)];
   if (selfDelta || self.removed) {
-    cues.push(cue(s, attacker, self.removed ? '本方离场' : `本方 ${signed(selfDelta)}`, true, true, selfDelta));
+    cues.push(cue(s, attacker, self.removed ? (defeats?.attacker ? '本方阵亡' : '本方离场') : `本方 ${signed(selfDelta)}`, true, true, selfDelta));
   }
   return cues;
 }
@@ -167,14 +170,14 @@ export function forecastCombat(view: PlayerView, me: PlayerId, action: CombatAct
   };
 }
 
-export function combatResultCues(before: PlayerView, after: PlayerView, action: CombatAction): CombatCue[] {
+export function combatResultCues(before: PlayerView, after: PlayerView, action: CombatAction, defeats?: CombatDefeats): CombatCue[] {
   const attacker = before.state.units.find((unit) => unit.id === action.unitId);
   if (!attacker) return [];
   const bridge = bridgeCombatTarget(before.state, attacker, action);
   const target = bridge?.target ?? combatTargetOf(before.state, action);
   if (!target) return [];
   const hp = combatHealth(before.state, after.state, attacker, target, action);
-  return combatCues(before.state, attacker, target, hp.attacker, hp.target, false, !!bridge);
+  return combatCues(before.state, attacker, target, hp.attacker, hp.target, false, !!bridge, defeats);
 }
 
 export function combatCuesHtml(cues: readonly CombatCue[]): string {
@@ -227,7 +230,7 @@ export function combatForecastHtml(forecast: CombatForecast, pinned: boolean, co
     <button class="btn btn-primary btn-block" data-combat="confirm">${pinned ? '确认' : '执行'}${forecast.city ? '攻城' : '攻击'}</button>`;
 }
 
-export function actionFeedback(before: PlayerView, after: PlayerView, action: Action): string | null {
+export function actionFeedback(before: PlayerView, after: PlayerView, action: Action, defeats?: CombatDefeats): string | null {
   const unit = 'unitId' in action ? before.state.units.find((entry) => entry.id === action.unitId) : undefined;
   const name = unit ? utype(before.state, unit.type).name : '单位';
   if (action.type === 'MOVE') return `${name} 已移动到 ${String.fromCharCode(65 + action.x)}${action.y + 1}`;
@@ -242,13 +245,16 @@ export function actionFeedback(before: PlayerView, after: PlayerView, action: Ac
     if (!target) return '攻击已结算';
     const remaining = combatTargetOf(after.state, action);
     const city = isCityUnit(target);
+    const defeated = !remaining && !city && defeats?.target === true;
     const targetName = city ? cityName(target) : utype(before.state, target.type).name;
-    const current = remaining ? Math.max(0, remaining.hp) : '当前不可见';
+    const current = remaining ? Math.max(0, remaining.hp) : defeated ? 0 : '当前不可见';
     const self = unit ? after.state.units.find((entry) => entry.id === unit.id) : undefined;
     const selfLoss = unit ? Math.max(0, unit.hp - (self?.hp ?? 0)) : 0;
     const extraBefore = city ? 0 : target.extraHp ?? 0;
-    const extraAfter = remaining && !isCityUnit(remaining) ? remaining.extraHp ?? 0 : extraBefore;
-    return `${name} → ${targetName}：${target.hp} → ${current}${extraBefore !== extraAfter ? `；额外生命 ${extraBefore} → ${extraAfter}` : ''}${selfLoss > 0 ? `；本方损失 ${selfLoss} 生命` : ''}${!remaining ? '；目标已离开当前视图' : isCityUnit(remaining) && remaining.ruined ? '；城墙已破，派兵接管' : ''}`;
+    const extraAfter = remaining && !isCityUnit(remaining) ? remaining.extraHp ?? 0 : defeated ? 0 : extraBefore;
+    const status = defeated ? '；已击杀' : !remaining ? '；目标已离开当前视图'
+      : isCityUnit(remaining) && remaining.ruined ? '；城墙已破，派兵接管' : '';
+    return `${name} → ${targetName}：${target.hp} → ${current}${extraBefore !== extraAfter ? `；额外生命 ${extraBefore} → ${extraAfter}` : ''}${selfLoss > 0 ? `；本方损失 ${selfLoss} 生命` : ''}${status}`;
   }
   if (action.type === 'RECRUIT') return `${before.state.unitTypes[action.unitType]?.name ?? '新兵'} 已生产，本回合不能行动`;
   if (action.type === 'BUILD') return `${before.state.unitTypes[action.unitType]?.name ?? '建筑'} 已下达建造指令`;

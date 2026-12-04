@@ -1,7 +1,7 @@
 import type { createWorkBuddyCloud } from '@tencent-ai/workbuddy-cloud-sdk';
 
 import { PLAYER_ORDER } from '../core/types.ts';
-import type { Action, GameState, PlayerId } from '../core/types.ts';
+import type { Action, CombatDefeats, GameState, PlayerId } from '../core/types.ts';
 import type { RoomChatRow } from './chat.ts';
 import { CLOUD_CONFIG } from './cloud-config.ts';
 import { createLocalCloud, useLocalApi } from './local-cloud.ts';
@@ -24,6 +24,8 @@ export interface RoomSnapshot extends RoomInfo {
   state: GameState;
   canUndo: boolean;
   movePath?: Array<{ x: number; y: number }>;
+  /** 只随本席提交攻击的响应返回。 */
+  combatDefeats?: CombatDefeats;
   visibleByBoard?: Record<string, number[]>;
 }
 

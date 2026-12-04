@@ -722,8 +722,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       impacts: unitImpacts(state, hpDrops, isCombatAction(action) ? action.unitId : null),
     });
     if (beforeView) {
-      const note = actionFeedback(beforeView, view, action);
-      if (note) flash(note, isCombatAction(action) ? combatResultCues(beforeView, view, action) : []);
+      const note = actionFeedback(beforeView, view, action, result.combatDefeats);
+      if (note) flash(note, isCombatAction(action) ? combatResultCues(beforeView, view, action, result.combatDefeats) : []);
     }
   }
 
