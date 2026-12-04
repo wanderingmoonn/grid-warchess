@@ -79,6 +79,9 @@ export const CULTIVATION_PACK: Expansion = {
     'spell-silence', 'spell-void', 'spell-dai',
     'spell-white', 'spell-equality', 'spell-seal',
     'spell-dream', 'spell-beetle', 'spell-shield',
+    // 每条法术自己的状态（2026-12-04 第 6 步后半）
+    'spell-ling-mu', 'spell-ti-shu', 'spell-tian-mo', 'spell-yu-feng',
+    'spell-zhu-xie', 'spell-wan-zu', 'spell-po-sui', 'spell-tian-wai',
   ]),
   name: '修真',
   blurb: '会修炼、能长境界的修士。',

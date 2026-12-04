@@ -2888,6 +2888,15 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const splashBase = def.splash ?? 0;
   const splashItems: StatItem[] = [];
   let splashNow = splashBase;
+  // 状态改溅射（2026-12-04 第 6 步；修真「天魔解体大法」+1 格）
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (!sdef?.modifySplash) continue;
+    const before = splashNow;
+    splashNow = sdef.modifySplash(s, u, val, splashNow);
+    if (splashNow !== before) splashItems.push({ label: sdef.name, delta: splashNow - before });
+  }
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifySplash) {
       const before = splashNow;
@@ -3897,6 +3906,12 @@ export function previewAttack(
 export function splashRadiusOf(s: GameState, u: Unit, override?: number): number {
   // 装甲武器：溅射写在武器上，由调用方把半径传进来（素体的 splash 是 0）
   let radius = override ?? utype(s, u.type).splash ?? 0;
+  // 状态改溅射：和面板同一个顺序（状态 → 扩展）
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
+    const sdef = STATUS_REGISTRY[key];
+    if (sdef?.modifySplash) radius = sdef.modifySplash(s, u, val, radius);
+  }
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifySplash) radius = e.hooks.modifySplash({ state: s, attacker: u, splash: radius });
   }

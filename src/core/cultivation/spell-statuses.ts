@@ -57,7 +57,7 @@ registerStatus({
 export function stunFor(u: Unit, turns: number): void {
   if (turns <= 0) return;
   // 诸邪辟易：免疫减益期间，麻痹/定身/熔甲一律挂不上去
-  if (spellBuffsOf(u).ignoresDebuff) return;
+  if (ignoresDebuffOf(u)) return;
   u.status ??= {};
   u.status[STUN_STATUS] = Math.max(u.status[STUN_STATUS] ?? 0, turns + 1);
 }
@@ -101,7 +101,7 @@ registerStatus({
  */
 export function rootFor(u: Unit, turns: number): void {
   if (turns <= 0) return;
-  if (spellBuffsOf(u).ignoresDebuff) return;
+  if (ignoresDebuffOf(u)) return;
   u.status ??= {};
   u.status[ROOT_STATUS] = Math.max(u.status[ROOT_STATUS] ?? 0, turns + 1);
 }
@@ -228,7 +228,7 @@ export function timedStatusFor(
   turns: number,
 ): void {
   if (turns <= 0) return;
-  if (spellBuffsOf(u).ignoresDebuff) return;
+  if (ignoresDebuffOf(u)) return;
   put(u, key, turns + 1);
 }
 
@@ -278,3 +278,214 @@ registerStatus({
   order: 600,
   modifyArmor: (_s, _u, val, armor) => (val > 0 ? Math.floor(armor / 2) : armor),
 });
+
+/* ==========================================================================
+ * 每条法术自己的状态（2026-12-04 状态并表 第 6 步后半）
+ *
+ * ── 为什么先前只有一条 `spell-buff` ──────────────────────────────
+ *
+ * 那时状态系统的 `modifyAtk` 引擎没接，法术加成只能全塞进 `custom.spellBuff`
+ * 由修真包自己的钩子读。于是"是哪门法术"这个信息丢了——面板只能显示
+ * 「术法加持 2 回合」，玩家不知道是体术还是灵目术。
+ *
+ * ── 现在的做法 ────────────────────────────────────────────────
+ *
+ * 每门法术一条状态，**加成用 `StatusDef` 的通用钩子直接表达**：
+ *
+ *   灵目术   → modifyVision + modifyRange
+ *   天魔解体 → modifyMove + modifyAttacks + modifySplash
+ *   天外飞仙 → modifyMove
+ *   ...
+ *
+ * 表达不了的（倍率 ×3、依赖场况的加成）才退回 `statusData`，
+ * 由修真包自己的 `CULTIVATION_HOOKS` 去读——**核心不知道这些词**。
+ *
+ * ⚠️ 红线：这里注册的状态全部是关键信息 `from: 'cultivation'`，
+ *    核心只提供 `StatusDef` 的通用钩子，不认识任何一门法术。
+ * ======================================================================== */
+
+/** 每条法术状态的统计数据存在这里（键是法术状态 id） */
+function spellStateData(u: Unit, id: string): Record<string, number> | undefined {
+  return u.statusData?.[id] as Record<string, number> | undefined;
+}
+
+/** 给单位挂一条法术状态，顺便存统计数据 */
+export function applySpellState(u: Unit, id: string, rounds: number, data?: Record<string, number>): void {
+  if (rounds <= 0) return;
+  u.status ??= {};
+  u.status[id] = Math.max(u.status[id] ?? 0, rounds);
+  if (data) u.statusData = { ...(u.statusData ?? {}), [id]: data };
+}
+
+/** 这个法术状态是不是还挂着（读附属数据前一律先问它） */
+export function hasSpellState(u: Unit, id: string): boolean {
+  return ((u.status?.[id] ?? 0) as number) > 0;
+}
+
+// ── 灵目术：视野 +2、射程 +1 ────────────────────────
+export const LING_MU_STATUS = 'spell-ling-mu';
+
+registerStatus({
+  id: LING_MU_STATUS,
+  name: '灵目术',
+  summary: '视野与射程提高',
+  polarity: 'buff',
+  tier: 1,
+  from: 'cultivation',
+  order: 741,
+  modifyVision: (_s, u, _v, vision) => vision + (spellStateData(u, LING_MU_STATUS)?.vision ?? 0),
+  modifyRange: (_s, u, _v, range) => range + (spellStateData(u, LING_MU_STATUS)?.range ?? 0),
+});
+
+// ── 体术：攻击伤害 ×N ──────────────────────────────
+export const TI_SHU_STATUS = 'spell-ti-shu';
+
+registerStatus({
+  id: TI_SHU_STATUS,
+  name: '体术',
+  summary: '攻击伤害成倍提高',
+  polarity: 'buff',
+  tier: 1,
+  from: 'cultivation',
+  order: 742,
+  /*
+   * 倍率**不走 `modifyAtk`**：那个是加减法（返回的是攻击力，不是伤害）。
+   * 体术 ×3 说的是"打出来的伤害"，写进面板攻击力会让玩家按 ×3 去算
+   * 攻城和反击，而那两条走的是别的钩子。
+   * 所以这里不提供钩子，交给修真包的 `damage` 钩子读 `statusData`。
+   */
+});
+
+// ── 天魔解体大法：移动 +2、攻击次数 +1、溅射 +1 ─────
+export const TIAN_MO_STATUS = 'spell-tian-mo';
+
+registerStatus({
+  id: TIAN_MO_STATUS,
+  name: '天魔解体大法',
+  summary: '移动、攻击次数、溅射半径都提高（代价已付）',
+  polarity: 'buff',
+  tier: 2,
+  from: 'cultivation',
+  order: 743,
+  modifyMove: (_s, u, _v, move) => move + (spellStateData(u, TIAN_MO_STATUS)?.move ?? 0),
+  modifyAttacks: (_s, u, _v, attacks) => attacks + (spellStateData(u, TIAN_MO_STATUS)?.attacks ?? 0),
+  modifySplash: (_s, u, _v, splash) => splash + (spellStateData(u, TIAN_MO_STATUS)?.splash ?? 0),
+});
+
+// ── 御风术：伤害额外加上本回合移动格数 ──────────────
+export const YU_FENG_STATUS = 'spell-yu-feng';
+
+registerStatus({
+  id: YU_FENG_STATUS,
+  name: '御风术',
+  summary: '攻击伤害额外加上本回合移动的格数',
+  polarity: 'buff',
+  tier: 1,
+  from: 'cultivation',
+  order: 744,
+  /* 依赖"本回合走了几格"，这只有伤害结算那一拍才知道，交给修真包的 damage 钩子 */
+});
+
+// ── 诸邪辟易：免疫减益 ─────────────────────────────
+export const ZHU_XIE_STATUS = 'spell-zhu-xie';
+
+registerStatus({
+  id: ZHU_XIE_STATUS,
+  name: '诸邪辟易',
+  summary: '免疫减益状态',
+  polarity: 'buff',
+  tier: 2,
+  from: 'cultivation',
+  order: 745,
+  /* 没有通用钩子能表达"免疫减益"，由修真包的 `ignoresDebuffOf()` 读状态判断 */
+});
+
+// ── 万族之劫：攻击力按麾下兵种种类数加成 ────────────
+export const WAN_ZU_STATUS = 'spell-wan-zu';
+
+registerStatus({
+  id: WAN_ZU_STATUS,
+  name: '万族之劫',
+  summary: '攻击力随麾下兵种种类数提高',
+  polarity: 'buff',
+  tier: 2,
+  from: 'cultivation',
+  order: 746,
+  /* 要扫全场，交给修真包的 damage 钩子 */
+});
+
+// ── 破碎虚空：射程拉满、攻击次数翻倍 ────────────────
+export const PO_SUI_STATUS = 'spell-po-sui';
+
+registerStatus({
+  id: PO_SUI_STATUS,
+  name: '破碎虚空',
+  summary: '射程拉满，攻击次数翻倍',
+  polarity: 'buff',
+  tier: 3,
+  from: 'cultivation',
+  order: 747,
+  modifyRange: (_s, u, _v, range) => Math.max(range, spellStateData(u, PO_SUI_STATUS)?.range ?? range),
+  /**
+   * 攻击次数这里是**乘法**，所以不能在 `modifyAttacks` 里做（那是加）。
+   * 交给修真包的 `modifyAttacks` 扩展钩子——它在那里既能加也能乘，
+   * 核心的 `StatusDef.modifyAttacks` 保持"只做加减"这一条简单约定。
+   */
+});
+
+// ── 天外飞仙：这一回合可一步千里 ───────────────────
+export const TIAN_WAI_STATUS = 'spell-tian-wai';
+
+registerStatus({
+  id: TIAN_WAI_STATUS,
+  name: '天外飞仙',
+  summary: '这一回合可以一步千里',
+  polarity: 'buff',
+  tier: 2,
+  from: 'cultivation',
+  order: 748,
+  modifyMove: (_s, u, _v, move) => Math.max(move, spellStateData(u, TIAN_WAI_STATUS)?.move ?? move),
+});
+
+// ── 天下皆白：别人的伤害随回合数暴涨 ────────────────
+/*
+ * 不在这里注册：它的效果是"别人的伤害变高"，挂在**施法者身上**、
+ * 但要影响的是全场判定，状态本身只当"术还在"的记号。
+ * 现有实现（`WHITE_STATUS`）已经是独立状态，处理方式一致，无需再动。
+ */
+
+/**
+ * 法术 id → 它那条状态的 id。
+ *
+ * 记在这里而不是让施放函数自己 if/else：加一门法术时只需要在这个表里
+ * 加一行 + 在上面注册一条状态，施放入口一行都不用改。
+ *
+ * 表里没有的法术走老路（`spell-buff`），保证不会静默失效。
+ */
+export const SPELL_STATE_BY_SPELL: Record<string, string> = {
+  'ling-mu-shu': LING_MU_STATUS,
+  'ti-shu': TI_SHU_STATUS,
+  'tian-mo-jie-ti': TIAN_MO_STATUS,
+  'yu-feng-shu': YU_FENG_STATUS,
+};
+
+/**
+ * 某一门法术状态挂在身上时，它的附属数值是什么。
+ *
+ * 修真包的钩子（攻击/伤害/攻击次数）统一用它取数，不再读
+ * `spellBuffsOf()`——那个是老的单槽，只为兼容没登记的法术留着。
+ */
+export function spellStateOf(u: Unit, id: string): Record<string, number> | undefined {
+  if (!hasSpellState(u, id)) return undefined;
+  return spellStateData(u, id);
+}
+
+/**
+ * 这个单位身上有没有任何一条**法术状态在免减益**（诸邪辟易）。
+ *
+ * 以前判断的是 `spellBuffsOf(u).ignoresDebuff`——那是"借一条状态装一个布尔值"。
+ * 现在诸邪辟易是独立状态，直接看它在不在。
+ */
+export function ignoresDebuffOf(u: Unit): boolean {
+  return hasSpellState(u, ZHU_XIE_STATUS) || spellBuffsOf(u).ignoresDebuff === true;
+}

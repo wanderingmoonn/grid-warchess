@@ -12,7 +12,17 @@ import {
   sectRecruitStone,
 } from './sect.ts';
 import { regenMana } from './mana.ts';
-import { isStunned, spellBuffsOf } from './spell-statuses.ts';
+import {
+  isStunned,
+  spellBuffsOf,
+  spellStateOf,
+  TI_SHU_STATUS,
+  YU_FENG_STATUS,
+  WAN_ZU_STATUS,
+  PO_SUI_STATUS,
+  TIAN_WAI_STATUS,
+  applySpellState,
+} from './spell-statuses.ts';
 import { marksOf, marksAt } from '../marks.ts';
 import { shieldOf, breakShield, SHIELD_STATUS } from './skills/shield.ts';
 import { reviveMarkOf } from './skills/revive.ts';
@@ -462,6 +472,14 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
      *     按 ×3 去算攻城和反击，而那两条走的是别的钩子。
      *   · 御风术加的是"本回合移动格数"，只有伤害结算这一拍才知道要不要加。
      */
+    /*
+     * 2026-12-04 第 6 步：法术加成改成"每门法术一条状态"。
+     * 倍率类和依赖场况的加成表达不成 `StatusDef` 的通用钩子，
+     * 就继续在这里读——**核心不认识这些法术**。
+     */
+    const tiShu = spellStateOf(attacker, TI_SHU_STATUS);
+    if (tiShu?.atkMul) out = Math.floor(out * tiShu.atkMul);
+    if (spellStateOf(attacker, YU_FENG_STATUS)) out += attacker.moveSpent ?? 0;
     const buff = spellBuffsOf(attacker);
     if (buff.atkMul) out = Math.floor(out * buff.atkMul);
     if (buff.wind) out += attacker.moveSpent ?? 0;
@@ -471,7 +489,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
      * 数的是**兵种种类**而不是个数：按个数给会让"爆兵"变成唯一解，
      * 而这条法术的意象是"万族来朝"——凑齐各族比堆同一族更契合。
      */
-    if (buff.legion) {
+    if (spellStateOf(attacker, WAN_ZU_STATUS) || buff.legion) {
       const kinds = new Set<string>();
       for (const u of state.units) {
         if (u.owner === attacker.owner && u.hp > 0) kinds.add(u.type);
@@ -613,7 +631,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		  const buff = spellBuffsOf(unit);
 		  let out = attacks + attTimesModifier(unit) + (buff.attacks ?? 0);
 		  // 破碎虚空：这一回合的攻击次数翻倍（先加后乘，"多打一次"也会被翻）
-		  if (buff.attacksMul) out = Math.floor(out * buff.attacksMul);
+		  if (spellStateOf(unit, PO_SUI_STATUS) || buff.attacksMul) out = Math.floor(out * 2);
 		  return out;
     }
     return attacks;
@@ -1086,6 +1104,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				const rest = { ...(u.custom ?? {}) };
 				delete rest['feiXianCharge'];
 				u.custom = rest;
+				applySpellState(u, TIAN_WAI_STATUS, 1, { move: 99 });
 				applySpellBuffs(u, 1, { move: 99 });
 				api.pushLog(state, player, `天外飞仙：${unitNameOf(state, u)} 这一回合可一步千里`);
 			}

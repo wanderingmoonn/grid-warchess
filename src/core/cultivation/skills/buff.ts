@@ -25,7 +25,12 @@
 import type { SkillCtx } from '../../skill-hooks.ts';
 import { registerSkillEffect } from '../../skill-hooks.ts';
 
-import { applySpellBuffs, type SpellBuffs } from '../spell-statuses.ts';
+import {
+  applySpellBuffs,
+  applySpellState,
+  SPELL_STATE_BY_SPELL,
+  type SpellBuffs,
+} from '../spell-statuses.ts';
 import {
   defineSpellSkill,
   registerManaReady,
@@ -186,7 +191,38 @@ registerSkillEffect('buff', (c: SkillCtx) => {
     splash: p.splash,
     wind: p.wind,
   };
-  applySpellBuffs(self, Number(p.rounds ?? 1), buffs);
+  /*
+   * 2026-12-04 第 6 步：改成"每门法术挂自己那条状态"。
+   *
+   * 以前只有一条 `spell-buff`，面板上全是「术法加持」——
+   * 玩家看不出这是体术还是灵目术。现在按法术 id 挂对应状态，
+   * 状态名就是法术名，面板直接显示「体术 2 回合」。
+   *
+   * 数值仍放 `statusData`：倍率（×3）和依赖场况的加成本来就表达不了，
+   * 由 `CULTIVATION_HOOKS` 里的 damage / modifyAttacks 去读。
+   * **核心不知道这些法术叫什么**，它只认 `StatusDef` 的通用钩子。
+   */
+  const rounds = Number(p.rounds ?? 1);
+  const spellId = (c.skill as { id?: string } | undefined)?.id ?? '';
+  const stateId = SPELL_STATE_BY_SPELL[spellId];
+  if (stateId) {
+    applySpellState(self, stateId, rounds, {
+      ...(buffs.atkMul !== undefined ? { atkMul: buffs.atkMul } : {}),
+      ...(buffs.vision !== undefined ? { vision: buffs.vision } : {}),
+      ...(buffs.range !== undefined ? { range: buffs.range } : {}),
+      ...(buffs.move !== undefined ? { move: buffs.move } : {}),
+      ...(buffs.attacks !== undefined ? { attacks: buffs.attacks } : {}),
+      ...(buffs.splash !== undefined ? { splash: buffs.splash } : {}),
+      ...(buffs.wind ? { wind: 1 } : {}),
+    });
+  } else {
+    /*
+     * 兜底：没登记的法术走老路（`spell-buff`）。
+     * 四种族 6 法术都登记了，这条路径目前不会走到——
+     * 留着是为了"加一门新法术却忘了登记"时不至于完全没效果。
+     */
+    applySpellBuffs(self, rounds, buffs);
+  }
 
   const parts: string[] = [];
   if (buffs.atkMul) parts.push(`攻击 ×${buffs.atkMul}`);

@@ -26,8 +26,13 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import { registerSkillEffect } from '../../skill-hooks.ts';
-import { applySpellBuffs, type SpellBuffs } from '../spell-statuses.ts';
 import { registerStatus } from '../../statuses.ts';
+import {
+  applySpellState,
+  ZHU_XIE_STATUS,
+  WAN_ZU_STATUS,
+  PO_SUI_STATUS,
+} from '../spell-statuses.ts';
 import { distToUnit, coversTile } from '../../query.ts';
 import type { GameState, Unit } from '../../types.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
@@ -439,13 +444,28 @@ registerSkillEffect('rewrite', (c) => {
    * 数值直接从技能 id 推，而不是再传一份参数：这三条各自的含义写在
    * 数据行的 summary 里，实现和文案指同一个地方，改一处就够。
    */
-  const buffs: SpellBuffs =
-    id === 'zhu-xie-bi-yi'
-      ? { ignoresDebuff: true }
-      : id === 'wan-zu-zhi-jie'
-        ? { legion: true }
-        : { range: 99, attacksMul: 2 };
-  applySpellBuffs(self, Number(p.rounds ?? 1), buffs);
+  /*
+   * 2026-12-04 第 6 步：改成"每门法术挂自己那条状态"。
+   *
+   * 以前这三条共用一个 `spell-buff` 槽，面板上全是「术法加持」。
+   * 现在各挂各的，状态名就是法术名。
+   */
+  const rounds = Number(p.rounds ?? 1);
+  if (id === 'zhu-xie-bi-yi') {
+    applySpellState(self, ZHU_XIE_STATUS, rounds);
+  } else if (id === 'wan-zu-zhi-jie') {
+    applySpellState(self, WAN_ZU_STATUS, rounds);
+  } else {
+    // 破碎虚空：射程拉满（99）+ 攻击次数 ×2
+    applySpellState(self, PO_SUI_STATUS, rounds, { range: 99 });
+  }
+  /*
+   * **不再**同时写老的单槽 `spell-buff`。
+   *
+   * 第一版写了（想着"旧存档还能读到"），结果体术的 ×3 被算了两次：
+   * 新状态里的 `atkMul` 算一次、老槽里的又算一次。
+   * 加成只能有一个来源——这里就是新状态。
+   */
 
   const what =
     id === 'zhu-xie-bi-yi' ? '免疫减益' : id === 'wan-zu-zhi-jie' ? '攻击力按兵种种类加成' : '射程拉满、攻击次数 ×2';

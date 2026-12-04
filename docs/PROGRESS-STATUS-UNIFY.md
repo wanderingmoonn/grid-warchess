@@ -514,3 +514,58 @@ function hasFlagOn(s, u, flag) {
 | `test:rules` | 1116 项 0 失败 |
 | `test:ui` | 391 项 0 失败 |
 | `custom` 里还有这两个字段吗 | **没有了**（grep 确认无读取） |
+
+### 第 6 步后半：每门法术一条状态（2026-12-04）
+
+用户定的原则：「补钩子 + 每法术一条状态，**注意扩展包的内容就写在扩展包里面，
+核心引擎最多开钩子，不要认识具体扩展包状态**」。
+
+**核心只开了一个通用钩子**
+
+| 钩子 | 位置 | 说明 |
+|---|---|---|
+| `StatusDef.modifySplash` | 面板 `effectiveStats` + 结算 `splashRadiusOf` | 溅射半径加减法，`0` = 没有溅射 |
+
+就这一个。**核心 `rules.ts` / `types.ts` / `ui` 里查不到任何法术名**
+（实测 grep：只有 `cultivation-packs.ts` 自己那份清单里有）。
+
+**修真包里新注册 8 条状态**（全部 `from: 'cultivation'`）
+
+| 状态 id | 名字 | 用通用钩子表达的部分 | 剩余交给修真包钩子 |
+|---|---|---|---|
+| `spell-ling-mu` | 灵目术 | `modifyVision` + `modifyRange` | — |
+| `spell-ti-shu` | 体术 | — | 伤害 ×3（倍率，不是加减） |
+| `spell-tian-mo` | 天魔解体大法 | `modifyMove` + `modifyAttacks` + `modifySplash` | — |
+| `spell-yu-feng` | 御风术 | — | 伤害 + 本回合移动格数 |
+| `spell-zhu-xie` | 诸邪辟易 | — | 免疫减益（用 `ignoresDebuffOf()` 判） |
+| `spell-wan-zu` | 万族之劫 | — | 攻击力 + 兵种种类数 |
+| `spell-po-sui` | 破碎虚空 | `modifyRange`（拉满 99） | 攻击次数 ×2（倍率） |
+| `spell-tian-wai` | 天外飞仙 | `modifyMove`（拉到 99） | — |
+
+**玩家看到的变化**：面板从「术法加持 2 回合」变成「体术 2 回合」。
+
+**踩到的坑：双重计算**
+
+第一版在挂新状态的同时**也照写老的单槽 `spell-buff`**（想着兼容旧存档）。
+结果体术的 ×3 被算了两次。删掉老路径才对。
+
+这条被 `test:rules` 的体术测试当场抓住——它断言的是 `hookBefore * 3`
+（**正好三倍**），不是"变高了"。可见精确断言比模糊断言值钱得多。
+
+**实测**
+
+```
+灵目术   status={"spell-ling-mu":2}  modifyVision(5)=7  modifyRange(1)=2
+天魔解体 modifyMove(3)=5  modifyAttacks(1)=2  modifySplash(0)=1
+天外飞仙 modifyMove(3)=99
+状态名：spell-ling-mu → 灵目术 / spell-ti-shu → 体术 / ...
+```
+
+**验证读数**
+
+| 项 | 结果 |
+|---|---|
+| `tsc --noEmit` | 0 错 |
+| `test:rules` | 1116 项 0 失败（含体术"正好三倍"、天魔解体"移动+2/攻击+1"） |
+| `test:ui` | 391 项 0 失败 |
+| 核心认不认识法术名 | **不认识**（只在修真包自己的清单里出现） |

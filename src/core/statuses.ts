@@ -212,6 +212,19 @@ export interface StatusDef {
    */
   modifyAttacks?: (s: GameState, u: Unit, val: number, attacks: number) => number;
 
+  /**
+   * 修正溅射半径。
+   *
+   * 2026-12-04 状态并表 第 6 步补。修真包的「天魔解体大法」要 +1 溅射半径，
+   * 而状态这一层没有这个钩子，所以它只能绕道 `statusData`。
+   *
+   * 调用点：`effectiveStats()`（面板）和溅射结算。和 `modifyRange` 一样，
+   * 面板与结算必须同一位置，否则会出现"面板写 2 格、实际炸 1 格"。
+   *
+   * 返回 0 表示没有溅射（和扩展钩子 `modifySplash` 同一个约定）。
+   */
+  modifySplash?: (s: GameState, u: Unit, val: number, splash: number) => number;
+
 
   /** 修正视野 */
   modifyVision?: (s: GameState, u: Unit, val: number, vision: number) => number;
