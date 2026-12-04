@@ -476,8 +476,10 @@ export const SPELL_STATE_BY_SPELL: Record<string, string> = {
 /**
  * 某一门法术状态挂在身上时，它的附属数值是什么。
  *
- * 修真包的钩子（攻击/伤害/攻击次数）统一用它取数，不再读
- * `spellBuffsOf()`——那个是老的单槽，只为兼容没登记的法术留着。
+ * 修真包的钩子（伤害倍率、攻击次数、视野……）统一用它取数。
+ *
+ * `spellBuffsOf()` 那个老的单槽函数**已经不存在了**（随 `custom.spellBuff`
+ * 一起删的，2026-12-04 状态并表）。别按旧名字去找它。
  */
 export function spellStateOf(u: Unit, id: string): Record<string, number> | undefined {
   if (!hasSpellState(u, id)) return undefined;

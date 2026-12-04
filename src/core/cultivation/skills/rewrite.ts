@@ -61,10 +61,21 @@ export interface RewriteParams extends Record<string, unknown> {
   radius?: number;
 }
 
-/** 一元复始要清掉的 custom 键：全部是"法术挂上去的效果" */
+/**
+ * 一元复始要清掉的 custom 键：全部是"法术挂上去的效果"。
+ *
+ * ── `spellBuff` / `shield` 已删（2026-12-04 T3 第 7 步）──────────
+ *
+ * 这两个键的数值早搬进 `statusData` 了（每门法术一条状态、护盾一条 `spell-shield`）。
+ * 留着它们是"清一个已经不存在的键"——无害，但会让下一个人以为
+ * 法术加成还写在 `custom` 里，照着去找，然后写出一套新的旧写法。
+ *
+ * 状态本身由上面那句 `self.status = {}` 清干净，数据跟着 `self.statusData = {}`
+ * 一起清，**不需要在这里列**。
+ *
+ * 其余几个键（`erode` / `pendingStrike` / …）都还有人在读写，不能动。
+ */
 const PURGE_KEYS = [
-  'spellBuff',
-  'shield',
   'revive',
   'erode',
   'convertIn',
