@@ -465,6 +465,7 @@ import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, t
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest, moveSkillFx } from '../src/core/save-migrate.ts';
 import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
+import { effectHandlerOf, implOfSkillId, registerSkill, skillDeclOf } from '../src/core/skill-decl.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
@@ -23921,6 +23922,48 @@ test('旧存档修改器：老字段过一遍完整的读档（JSON → 局面�
 
   // 回合号、版本号都要是"最新"，不然界面上那行"版本不对"的警告会误报
   assert.equal(round!.version, CURRENT_VERSION, '读进来就是当前版本');
+});
+
+test('技能声明：一条技能在一个地方登记，按 id 查得到全部附挂', () => {
+  /*
+   * 2026-12-04 技能合表的验收。
+   *
+   * 以前一条技能要登记 4~5 处、散在两张不同的键上（效果名 / 技能 id）。
+   * 现在身份证只有一个：技能 id。这条用例钉五件事：
+   *   ① 老写法（`registerSkillEffect` 等）照跑，而且**写进同一份声明**；
+   *   ② 按技能 id 能查到 ai / preview / targets / ready 四类附挂；
+   *   ③ `impl` 和 id 不同时，从 id 能反查到"用哪段代码"；
+   *   ④ 同一个 id 登记两次要抛错，不许静默覆盖；
+   *   ⑤ 修真包里"一条法术借别人的结算"这种，能写清 `impl`。
+   */
+  // ① 老写法 → 声明
+  registerSkillEffect('decl-old-style', () => {});
+  assert.ok(skillDeclOf('decl-old-style'), '老写法的效果登记，应当也进声明表');
+  assert.equal(implOfSkillId('decl-old-style'), 'decl-old-style', 'id 就是效果名时 impl 等于 id');
+
+  // ② 四类附挂都能按 id 查到
+  const ai = (() => 5) as never;
+  const preview = (() => [1, 2]) as never;
+  const targets = (() => [{ x: 1, y: 1 }]) as never;
+  const ready = (() => true) as never;
+  registerSkill({ id: 'decl-rich', impl: 'decl-old-style', ai, preview, targets, ready });
+  const d = skillDeclOf('decl-rich')!;
+  assert.equal(d.ai, ai, 'ai 按 id 查得到');
+  assert.equal(d.preview, preview, 'preview 按 id 查得到');
+  assert.equal(d.targets, targets, 'targets 按 id 查得到');
+  assert.equal(d.ready, ready, 'ready 按 id 查得到');
+
+  // ③ impl ≠ id：从 id 反查到"用哪段代码"
+  assert.equal(implOfSkillId('decl-rich'), 'decl-old-style', 'impl ≠ id 时按 id 能反查');
+  assert.equal(effectHandlerOf('decl-old-style'), effectHandlerOf(implOfSkillId('decl-rich')), '反查出来的就是那段代码');
+
+  // ④ 重复登记要抛错
+  assert.throws(() => registerSkill({ id: 'decl-rich' }), /已经登记过/, '同一个 id 登记两次必须抛错');
+  assert.throws(() => registerSkillEffect('decl-old-style', () => {}), /已经注册过/, '同一个效果登记两次必须抛错');
+
+  // ⑤ 没登记过的技能：不抛错，只是查不到（缺项 = 没有这一项）
+  assert.equal(skillDeclOf('这个技能不存在'), undefined);
+  assert.equal(effectHandlerOf('这个效果不存在'), undefined);
 });
 
 test('旧存档修改器：版本链能一级级升上来，断了会明说', () => {
