@@ -2,7 +2,7 @@ import { DIRS } from './ability-hooks.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import { boardIdOf } from './board.ts';
 import { canPay, costLabel, missingLabel, payRes } from './resources.ts';
-import { registerSkillEffect, registerSkillTargetCells } from './skill-hooks.ts';
+import { addSkillPart } from './skill-decl.ts';
 import type { BoardId, FallenRecord, GameState, Unit, UnitTypeDef } from './types.ts';
 import { unitsOnBoard } from './query.ts';
 import type { SkillCtx } from './skill-hooks.ts';
@@ -34,7 +34,7 @@ function fxOf(c: SkillCtx): Record<string, number> {
  *   · **一条记录只能复活一次**。不标记的话，同一具尸体能被反复招起来，
  *     那就不是"复活"而是"无限兵源"，一条技能就能拖死整局。
  */
-registerSkillEffect('raise-dead', (c) => {
+addSkillPart('raise-dead', 'run', (c) => {
   const owner = c.self.owner;
   // `turn >= 当前-1`：上一回合（对手刚打完的那一轮）+ 本回合。
   // 只看"当前 turn"不够用——你的兵基本都死在对面回合里。
@@ -93,7 +93,7 @@ registerSkillEffect('raise-dead', (c) => {
  * +4 魔抗只对法师有用、阵列只免疫溅射。合起来才是"这一片阵线顶住了这一轮"，
  * 也才对得起一个英雄的一次出手。
  */
-registerSkillEffect('holy-banner', (c) => {
+addSkillPart('holy-banner', 'run', (c) => {
   const radius = c.skill.radius ?? 2;
   /*
    * 加成读 `custom.fx`（2026-12-04 从 `SkillDef` 顶层搬过来的）。
@@ -137,7 +137,7 @@ registerSkillEffect('holy-banner', (c) => {
  * 加成写在单位上（`atkBonus` / `armorBonus` / `maxHpBonus`），不写兵种表——
  * 兵种表是这一局的公共表，动了它等于全场同名单位一起变强。
  */
-registerSkillEffect('ascend', (c) => {
+addSkillPart('ascend', 'run', (c) => {
   const fx = fxOf(c);
   const atkUp = fx.atkUp ?? 8;
   const armorUp = fx.armorUp ?? 2;
@@ -199,7 +199,7 @@ function eggDropCells(
 // 界面：把"能落蛋"的格子高亮出来（选点类技能的统一入口）。
 // 2026-11-10 起不再筛"砸得到人"——点空地也能放蛋，高亮就得跟着放宽，
 // 否则玩家会遇到"这一格能用却没亮"的反向挫败。
-registerSkillTargetCells('dragon-egg', ({ state: s, board, self, skill }, api) =>
+addSkillPart('dragon-egg', 'targets', ({ state: s, board, self, skill }, api) =>
   // 落点按**施法者那张图**算：月面上放蛋，能点的格子是月球那一片
   eggDropCells(api.canStandAt, s, board, self, skill.radius ?? 11, undefined, 'dragon-egg'),
 );
@@ -219,7 +219,7 @@ registerSkillTargetCells('dragon-egg', ({ state: s, board, self, skill }, api) =
  * 伤害走魔法段（不吃护甲、只被魔抗挡），再过一遍属性倍率——
  * 光属性的敌人会吃双倍，这正是邪龙王那条属性弱点的另一半。
  */
-registerSkillEffect('dragon-egg', (c) => {
+addSkillPart('dragon-egg', 'run', (c) => {
   const reach = c.skill.radius ?? 6;
   const blast = c.skill.power ?? 1;
   const eggType = 'dragon-egg';
@@ -310,7 +310,7 @@ registerSkillEffect('dragon-egg', (c) => {
       ? `陨卵落在 (${best.x},${best.y})：${hit} 个敌人共受 ${dealt} 点暗属性伤害`
       : `陨卵落在 (${best.x},${best.y})，这一下没砸到人`;
 });
-registerSkillEffect('mitosis', (c) => {
+addSkillPart('mitosis', 'run', (c) => {
   const def = c.api.utype(c.state, c.self.type);
   const kid = def.splitInto;
   if (!kid || !c.state.unitTypes[kid]) {
@@ -343,7 +343,7 @@ registerSkillEffect('mitosis', (c) => {
   }
 });
 
-registerSkillEffect('fuse', (c) => {
+addSkillPart('fuse', 'run', (c) => {
   const def = c.api.utype(c.state, c.self.type);
   const bossId = def.mergeInto;
   if (!bossId || !c.state.unitTypes[bossId]) {

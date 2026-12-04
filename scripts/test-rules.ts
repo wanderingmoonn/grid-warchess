@@ -23924,7 +23924,7 @@ test('旧存档修改器：老字段过一遍完整的读档（JSON → 局面�
   assert.equal(round!.version, CURRENT_VERSION, '读进来就是当前版本');
 });
 
-test('技能声明：每一处旧写法都已搬进声明，没有漏项的', () => {
+test('技能声明：全仓都不许再用旧写法（改一半最危险）', () => {
   /*
    * **这条是 C-3 的守门员，起因是一次真事故。**
    *
@@ -23936,22 +23936,34 @@ test('技能声明：每一处旧写法都已搬进声明，没有漏项的', ()
    * 有，就说明有人（或脚本）改了一半——旧写法仍然能用，所以不会报错，
    * 只会让"某个附挂挂在旧表上、某个挂在新表上"，查的时候两边不一致。
    */
-  const dir = 'src/core/cultivation/skills';
+  /*
+   * 范围是**整个 `src/`**（C-4 起所有包都搬完了）：一个都不许剩。
+   *
+   * 为什么是全仓而不是逐包：旧写法在新表里仍然能用，所以"某个包改了一半"
+   * 不会报错，只会让一部分附挂留在旧表、一部分进新表。只有"归零"能抓住这种错。
+   */
   const offenders: string[] = [];
-  for (const name of readdirSync(dir)) {
-    if (!name.endsWith('.ts')) continue;
-    const p = `${dir}/${name}`;
-    const src = readFileSync(p, 'utf8');
-    for (const [i, line] of src.split('\n').entries()) {
-      if (/^\s*(registerSkillEffect|registerSkillReadyCheck|registerSkillPreview|registerSkillAi|registerSkillTargetCells)\(/.test(line)) {
-        offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 70)}`);
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!e.name.endsWith('.ts')) continue;
+      // 定义旧入口的那两个文件当然还要写它们
+      if (p.endsWith('skill-hooks.ts') || p.endsWith('skill-decl.ts')) continue;
+      const src = readFileSync(p, 'utf8');
+      for (const [i, line] of src.split('\n').entries()) {
+        const code = line.replace(/^\s*\*.*$/, '').replace(/\/\/.*$/, '');
+        if (/\b(registerSkillEffect|registerSkillReadyCheck|registerSkillPreview|registerSkillAi|registerSkillTargetCells)\(/.test(code)) {
+          offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 70)}`);
+        }
       }
     }
-  }
+  };
+  walk('src');
   assert.deepEqual(
     offenders,
     [],
-    `修真包还有技能在用旧写法，改一半最危险（旧写法仍能用，所以不报错）：\n${offenders.join('\n')}`,
+    `还有技能在用旧写法。旧写法仍能用，所以"改一半"不报错——这才是危险的：\n${offenders.join('\n')}`,
   );
 });
 

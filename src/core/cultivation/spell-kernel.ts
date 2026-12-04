@@ -35,7 +35,7 @@
  */
 import type { BoardId, GameState, SkillDef, Unit } from '../types.ts';
 import type { SkillCtx } from '../skill-hooks.ts';
-import { registerSkillPreview, registerSkillReadyCheck } from '../skill-hooks.ts';
+import { addSkillPart } from '../skill-decl.ts';
 import { coversTile, distBetweenUnits, distToUnit, idxOn, inBoundsOn } from '../query.ts';
 import { boardIdOf, EARTH } from '../board.ts';
 import { canSpendMana, manaOf, spendMana } from './mana.ts';
@@ -142,12 +142,12 @@ export function manaReadyCheck(cost: number) {
 /**
  * 给一批法术统一挂上灵力检查。
  *
- * 为什么要批量：就绪检查是按 **skill.id** 注册的（`SKILL_READY_CHECKS[k.id]`），
+ * 为什么要批量：就绪检查是按 **skill.id** 挂的（`skillDeclOf(id).ready`），
  * 不是按族。100 门法术如果手写 100 段一模一样的闭包，改一次文案要改 100 处，
  * 而且漏一个都不报错——只有那一门法术的按钮永远是亮的。
  */
 export function registerManaReady(rows: readonly SpellRow[]): void {
-  for (const row of rows) registerSkillReadyCheck(row.id, manaReadyCheck(row.cost));
+  for (const row of rows) addSkillPart(row.id, 'ready', manaReadyCheck(row.cost));
 }
 
 // ── 瞄准高亮（批量）──────────────────────────────────────────────
@@ -161,10 +161,10 @@ export function registerPreview(rows: readonly SpellRow[]): void {
   for (const row of rows) {
     if (row.preview === 'ring') {
       // 以自己为中心的圈永远"够得着"，不需要再判射程
-      registerSkillPreview(row.id, (c) => ringCells(c.state, c.board, c.self, row.range));
+      addSkillPart(row.id, 'preview', (c) => ringCells(c.state, c.board, c.self, row.range));
     } else {
       const radius = row.radius ?? 0;
-      registerSkillPreview(row.id, (c) => {
+      addSkillPart(row.id, 'preview', (c) => {
         // 够不着的落点不要亮：亮出一片打不到的范围，比什么都不亮更误导
         if (manhattan(c.self, c.target) > row.range) return [];
         return blastCells(c.state, c.board, c.target, radius);

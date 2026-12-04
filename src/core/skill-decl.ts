@@ -123,16 +123,24 @@ export function registerSkill(decl: SkillDecl): void {
    * 但它们应该指向**同一段代码**。真出了两个不同的函数却抢同一个效果名，
    * 说明有人写错了——那是必须抛错的事（和"同一把技能两个脑子"同一条纪律）。
    */
-  if (decl.run) {
-    const prev = EFFECTS.get(impl);
-    if (prev && prev !== decl.run) {
-      throw new Error(
-        `效果「${impl}」已经由别的函数登记过了（技能「${decl.id}」想再用它）。` +
-          '一族共用结算时，应当只在族骨架里登记一次 run，这里就不要再带 run。',
-      );
-    }
-    if (!prev) EFFECTS.set(impl, decl.run);
+  if (decl.run) putEffect(impl, decl.run, decl.id);
+}
+
+/**
+ * 把结算函数登记到"效果名 → 函数"那张表。
+ *
+ * 两个入口共用（`registerSkill` 里带 `run` 的、和 `addSkillPart(id, 'run', …)`），
+ * 判断只写一遍：同一效果名不许被两个不同的函数抢。
+ */
+function putEffect(impl: string, handler: SkillEffectHandler, skillId: string): void {
+  const prev = EFFECTS.get(impl);
+  if (prev && prev !== handler) {
+    throw new Error(
+      `效果「${impl}」已经由别的函数登记过了（技能「${skillId}」想再用它）。` +
+        '一族共用结算时，应当只在族骨架里登记一次 run，这里就不要再带 run。',
+    );
   }
+  if (!prev) EFFECTS.set(impl, handler);
 }
 
 /**
@@ -178,7 +186,57 @@ export function effectHandlerOf(effect: string): SkillEffectHandler | undefined 
 }
 
 /**
- * 给一条技能补上登记项（给"分批迁移"用的）。
+ * 给一条技能挂上一项（**按字段名**，可以分多处调用）。
+ *
+ * 为什么要它：有些技能的三样附挂分散在文件的不同位置，中间隔着上百行代码
+ * （典型是太空的质量投射器：选点在最上面、结算在中间、就绪检查夹在两者之间）。
+ * 为了合成一个对象把它们**搬**到一起，改起来风险大、diff 也难看
+ * （真试过一次，把文件改坏了）。
+ *
+ * 用 `addSkillPart(id, 'targets', fn)` 就地改一行就够了：代码位置不动，
+ * 但登记**仍然进同一份声明**——这正是合表要的效果。
+ *
+ * 同一项挂两次会抛错（和"一条技能一个脑子"同一条纪律）。
+ */
+export function addSkillPart(id: string, part: 'run', value: SkillEffectHandler): void;
+export function addSkillPart(
+  id: string,
+  part: 'ai',
+  value: SkillAiHint,
+): void;
+export function addSkillPart(
+  id: string,
+  part: 'preview',
+  value: SkillPreviewer,
+): void;
+export function addSkillPart(
+  id: string,
+  part: 'targets',
+  value: SkillTargetCells,
+): void;
+export function addSkillPart(
+  id: string,
+  part: 'ready',
+  value: SkillReadyCheck,
+): void;
+export function addSkillPart(
+  id: string,
+  part: 'run' | 'ai' | 'preview' | 'targets' | 'ready',
+  value: SkillEffectHandler | SkillAiHint | SkillPreviewer | SkillTargetCells | SkillReadyCheck,
+): void {
+  /*
+   * 结算函数要同时写进"效果名 → 函数"那张表，否则技能点不动。
+   * 其余四项只挂到声明上即可。
+   */
+  if (part === 'run') {
+    attachSkill(id, 'run', value as SkillEffectHandler);
+    putEffect(implOfSkillId(id), value as SkillEffectHandler, id);
+    return;
+  }
+  attachSkill(id, part, value as never);
+}
+
+/** 给一条技能补上登记项（给"分批迁移"用的）。
  *
  * 为什么要有它：几十个已经写好的包是用老的五个 `registerXxx` 写的，
  * 那些调用点改成 `registerSkill` 要一批批来。中间态的写法是——
@@ -187,7 +245,7 @@ export function effectHandlerOf(effect: string): SkillEffectHandler | undefined 
  * `path` 说明要补哪一项，用字段名：`'ai'` / `'preview'` / `'targets'` / `'ready'` / `'impl'`。
  * 同一个字段补两次会抛错（和原来的重复注册同一条纪律）。
  */
-export function attachSkill<T extends keyof Omit<SkillDecl, 'id' | 'impl' | 'run'>>(
+export function attachSkill<T extends keyof Omit<SkillDecl, 'id' | 'impl'>>(
   id: string,
   path: T,
   value: NonNullable<SkillDecl[T]>,

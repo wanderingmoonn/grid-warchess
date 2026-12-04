@@ -191,7 +191,7 @@ D 会改 AI 行为，必须走 `AGENTS.md` 第三节的量法（先量动作一�
 | 3 | 删五个字段（搬空后） | tsc 绿（有漏读会直接报错） | **完成** |
 | 4 | 新增 `SkillDecl` 合表（结算/AI/预览/可选格/就绪），**和旧五表并行注册** | tsc 绿；`test:rules` 全绿 | **完成**（`skill-decl.ts`；旧五个 registerXxx 改成写声明，几十个包一行没动） |
 | 5 | 修真包改走合表 | 修真全部按 `id` 挂上；`cultivation.test.ts` 全绿 | **完成**（29 个有注册的文件全改；旧写法归零；`spell-kernel` 的批量挂载仍走旧入口，见下） |
-| 6 | 奇想 / 黑暗动乱 / 太空改走合表 | `test:rules` + `space.test.ts` + `cultivation.test.ts` 全绿 | 未完成 |
+| 6 | 奇想 / 黑暗动乱 / 太空改走合表 | 全绿；`src/` 里旧写法归零 | **完成**（C-4） |
 | 7 | 删旧五表，`doHeroSkill` 只查合表 | 全绿；启动时"注册了但没人声明"要报错 | 未完成 |
 | 8 | 启动对账：声明了 `impl` 但没实现 → 抛错 | 临时删一条实现，启动即报错；恢复后全绿 | 未完成 |
 | 9 | `heroSkill*` 改名（定义 + 测试调用，不动 `HERO_SKILL` 字符串） | tsc 绿；`test:rules` 1117 项数不变 | 未完成 |
@@ -265,3 +265,56 @@ registerSkill({
 **按行循环批量挂**的（`registerPreview(rows)`）。它用的是旧入口，但仍然工作正常
 （因为旧入口会往新声明里写）。**下一轮处理它**：把"批量"表达成声明，
 而不是给 90 条法术各写一遍。
+
+
+---
+
+## C-4 做完的记录（2026-12-04）
+
+**全仓 `src/` 里已经一处旧写法都没有了**（`grep 'registerSkillXxx('` 归零）。
+
+改了 7 个文件：`fantasy-skills`（7 项）、`fantasy-packs`（9 项）、
+`dark-turmoil-packs`（3 项）、`orbital-drop`、`return-to-orbit`、
+`moon-buildings`、`station`（8 项 / 3 条技能）。
+
+### 方法变了：不搬代码，只换挂载方式
+
+C-3 里我试图把分散的注册项**搬**到一起合成一个对象，**把 `moon-buildings.ts` 改坏了一次**
+（选点在最上面、结算在中间、就绪检查夹在两者之间，中间隔着一百多行，还嵌着注释）。
+回退之后换了个办法：
+
+```ts
+// 以前（三行，分散在三处）
+registerSkillTargetCells(ID, targetsFn);
+registerSkillReadyCheck(ID, readyFn);
+registerSkillEffect(ID, runFn);
+
+// 现在（同样分散在三处，但都进同一份声明）
+addSkillPart(ID, 'targets', targetsFn);
+addSkillPart(ID, 'ready', readyFn);
+addSkillPart(ID, 'run', runFn);
+```
+
+**代码位置一行都不动**，只是把"往旧表里写"换成"往声明里挂"。diff 干净、风险低，
+而且效果一样——查的时候只有一份声明。
+
+**这是个可复用的判断**：要在两个形状之间搬家时，先问"能不能只换入口、不挪代码"。
+挪代码的收益通常只是"看着整齐"，代价却是把文件改坏。
+
+### `spell-kernel` 的批量挂载保留了
+
+修真 28 族约 90 条法术的 `ready` / `preview` 是 `for (const row of rows)` 批量挂的。
+这套**批量本身是正确设计**（一条规则套一批法术，改文案只改一处），
+所以只把里面的 `registerSkillReadyCheck` / `registerSkillPreview` 换成
+`addSkillPart(id, 'ready'/'preview', …)`，循环结构没动。
+
+### 守门员升级成全仓
+
+`技能声明：全仓都不许再用旧写法（改一半最危险）` —— 从"只查修真包"改成**扫整个 `src/`**。
+故意塞一句旧调用进去，它会红并指出行号（实测过）。
+
+### 还没做的：AI 提示仍是"按效果名"登记的
+
+`fantasy-packs` 和 `dark-turmoil-packs` 里各有一处 AI 提示（`dragon-egg` / `soul-devour`）。
+它们现在挂进去了，但**主内核查的时候仍然按 `k.effect` 查**（`ai.ts` / `ai-v3.ts` 各一处）。
+C-5 一并改成按 id。

@@ -48,7 +48,7 @@ import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, marksAt } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
 import { registerStatus, claimStatuses, purgeDebuffs } from './statuses.ts';
-import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
+import { addSkillPart } from './skill-decl.ts';
 import type { GameState, Unit, UnitTypeDef } from './types.ts';
 
 /* ==========================================================================
@@ -3266,7 +3266,7 @@ const HEROES: Expansion = {
  * ========================================================================== */
 
 /** 投斧：这一回合把自己改成"射程 3、六成伤、附带一次免费射击" */
-registerSkillEffect('throw-axe', (c) => {
+addSkillPart('throw-axe', 'run', (c) => {
   /*
    * 射程/倍率进状态 `hero-throw-axe`（2026-12-04 第 7 步）。
    *
@@ -3283,7 +3283,7 @@ registerSkillEffect('throw-axe', (c) => {
 });
 
 /** 再生：按技能强度回一段血；满血时拒掉（不然按钮白按） */
-registerSkillEffect('regenerate', (c) => {
+addSkillPart('regenerate', 'run', (c) => {
   const power = c.skill.power ?? 0;
   const max = c.api.maxHpOf(c.state, c.self);
   const before = c.self.hp;
@@ -3302,7 +3302,7 @@ registerSkillEffect('regenerate', (c) => {
  * 效果名本身已经和内容绑定了（`summon-squad` 就是"召一队兽人步兵"），
  * 真要第二家再用，到时候再加参数不迟。
  */
-registerSkillEffect('summon-squad', (c) => {
+addSkillPart('summon-squad', 'run', (c) => {
   const n = Math.max(1, Math.round(c.skill.power ?? 4));
   const type = 'orc-grunt';
   if (!c.state.unitTypes[type]) {
@@ -3335,7 +3335,7 @@ registerSkillEffect('summon-squad', (c) => {
  * `grantTempAbility`（限时能力，到期自动摘）。扩展不自己碰 `tiles` 和
  * `extraAbilities`——那样要么改不回来，要么永久多一条能力。
  */
-registerSkillEffect('forest-tide', (c) => {
+addSkillPart('forest-tide', 'run', (c) => {
   const radius = Math.max(1, Math.round(c.skill.radius ?? 5));
   const turns = Math.max(1, Math.round(c.skill.power ?? 5));
   const cells: Array<{ x: number; y: number }> = [];
@@ -3375,7 +3375,7 @@ registerSkillEffect('forest-tide', (c) => {
 });
 
 /** 烈焰俯冲：本回合移动力加成 + 攻击带灼烧层数 */
-registerSkillEffect('dive', (c) => {
+addSkillPart('dive', 'run', (c) => {
   const power = c.skill.power ?? 0;
   // 2026-12-04 第 7 步：改成状态 `hero-dive`（移动加成由 StatusDef 钩子算）
   c.self.status = { ...(c.self.status ?? {}), [HERO_DIVE]: 1 };
@@ -3386,7 +3386,7 @@ registerSkillEffect('dive', (c) => {
 });
 
 /** 属性循环：切到下一系，并给这一击附上对应的属性 */
-registerSkillEffect('cycle', (c) => {
+addSkillPart('cycle', 'run', (c) => {
   const cyc = c.state.unitTypes[c.self.type]?.cycle ?? [];
   if (cyc.length === 0) {
     c.result.ok = false;
@@ -3408,7 +3408,7 @@ registerSkillEffect('cycle', (c) => {
  * 用 `c.api.maxHpOf` / `c.api.canBeHealed` 而不是规则层的同名函数——
  * 这两个本来就是给扩展准备的（"生命上限算没算境界加成"不该让每个技能自己猜）。
  */
-registerSkillEffect('descend', (c) => {
+addSkillPart('descend', 'run', (c) => {
   const power = c.skill.power ?? 0;
   const radius = c.skill.radius ?? 1;
   let healed = 0;
@@ -3432,7 +3432,7 @@ registerSkillEffect('descend', (c) => {
 });
 
 /** 隐匿（刺客）：藏起来；已经藏好了就拒掉（不然按钮白按） */
-registerSkillEffect('vanish', (c) => {
+addSkillPart('vanish', 'run', (c) => {
   // 2026-12-04 删 heroBuff：改成挂状态 `hero-vanish`
   if ((c.self.status?.[HERO_VANISH] ?? 0) > 0) {
     c.result.ok = false;
@@ -3509,7 +3509,7 @@ function nearestEggSpot(
  * 分都不高是有原因的：技能候选在核心那边还有 +300 的加成，所以只要给正分，
  * 冷却好了就会放；这两个数字只决定"和别的技能比，先放哪个"。
  */
-registerSkillAi('dragon-egg', (c) => {
+addSkillPart('dragon-egg', 'ai', (c) => {
   const reach = c.skill.radius ?? 6;
   if (c.foes.some((f) => c.api.distance(f, c.unit) <= reach)) return 30;
   const spot = nearestEggSpot(c, reach);

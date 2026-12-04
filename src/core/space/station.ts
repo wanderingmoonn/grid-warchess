@@ -34,7 +34,7 @@ import { boardIdOf, boardOf, boardName, EARTH, idxOn, setBoardTile } from '../bo
 import { tileAtOn } from '../query.ts';
 import { footprintOf } from '../query.ts';
 import { passable } from '../config.ts';
-import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells } from '../skill-hooks.ts';
+import { addSkillPart } from '../skill-decl.ts';
 import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, stationSurfaceBoard, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
 import { ASTRONAUT_ID } from './astronaut.ts';
@@ -1475,7 +1475,7 @@ function touchesDeck(s: GameState, board: string, x: number, y: number): boolean
  * 二者的处理完全一样（花钱铺成甲板），差别只在战报那句话——
  * 玩家把一格破口重新铺好时，看到"铺下一格甲板"会以为点错了。
  */
-registerSkillTargetCells('station-expand', ({ state, self }) => {
+addSkillPart('station-expand', 'targets', ({ state, self }) => {
   const board = boardIdOf(self);
   const b = boardOf(state, board);
   const out: Array<{ x: number; y: number }> = [];
@@ -1490,7 +1490,7 @@ registerSkillTargetCells('station-expand', ({ state, self }) => {
   return out;
 });
 
-registerSkillEffect('station-expand', (c) => {
+addSkillPart('station-expand', 'run', (c) => {
   const self = c.self;
   const t = c.target;
   if (!t) {
@@ -1656,7 +1656,7 @@ export const MODULE_DRAW: Readonly<Record<string, number>> = {
   [STATION_DOCK_ID]: HATCH_DRAW,
 };
 
-registerSkillReadyCheck('station-expand', (s, u) => {
+addSkillPart('station-expand', 'ready', (s, u) => {
   const cost = buildCost(s, u.owner, EXPAND_BASE_COST);
   if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
   return true;
@@ -1673,14 +1673,14 @@ registerSkillReadyCheck('station-expand', (s, u) => {
  * 一片红海什么都看不清（传送阵那条注释里踩过同一个坑）。
  * 界面拿到 `board` 会先切图，玩家点哪就用哪——合法性由 effect 判。
  */
-registerSkillTargetCells('station-observe', ({ state, self }) => {
+addSkillPart('station-observe', 'targets', ({ state, self }) => {
   // "脚下那颗星球"只有一份答案（见 `stationSurfaceBoard`）
   const board = stationSurfaceBoard(state, self);
   if (!board) return { cells: [] };
   return { board, cells: [] };
 });
 
-registerSkillEffect('station-observe', (c) => {
+addSkillPart('station-observe', 'run', (c) => {
   const self = c.self;
   const t = c.target;
   const fail = (reason: string): void => {
@@ -1822,7 +1822,7 @@ export function cannonActions(s: GameState, cannon: Unit): UnitActionOption[] {
  * 核心舱不是"护甲高"，是根本打不进去（用户定的规矩）。所以它连可点格都不给——
  * "点得亮、点下去说不行"是这套界面最忌讳的一种毛病。
  */
-registerSkillTargetCells('station-bombard', ({ state, self }) => {
+addSkillPart('station-bombard', 'targets', ({ state, self }) => {
   const board = cannonAimBoard(state, self);
   if (!board) return { cells: [] };
   const b = boardOf(state, board);
@@ -1840,7 +1840,7 @@ registerSkillTargetCells('station-bombard', ({ state, self }) => {
   return { board, cells };
 });
 
-registerSkillEffect('station-bombard', (c) => {
+addSkillPart('station-bombard', 'run', (c) => {
   const { state, self } = c;
   const fail = (reason: string): void => {
     c.result.ok = false;
@@ -1896,7 +1896,7 @@ registerSkillEffect('station-bombard', (c) => {
   log(state, victimOwnerOfBoard(state, board), `「${name}」${where}的甲板被机械臂剪烂`, true);
 });
 
-registerSkillReadyCheck('station-bombard', (s, u) => {
+addSkillPart('station-bombard', 'ready', (s, u) => {
   if (!isStaffed(s, u)) return '无航天员';
   if (stationPower(s, boardIdOf(u)).brownout) return '断电';
   if (!cannonAimBoard(s, u)) return '先选目标';
