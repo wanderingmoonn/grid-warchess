@@ -463,7 +463,7 @@ export const SPELLS: readonly SpellDef[] = [
   // ── 簇 B · 记录与延迟处决 + 呼名落马术（2026-11-14）──────
   //
   // 这三条里两条要玩家先填值（G5）：`SkillDef.input` 决定面板多一行输入框，
-  // 规则层在空值时直接拒（理由在 doHeroSkill 里统一给）。
+  // 规则层在空值时直接拒（理由在 castSkill 里统一给）。
   { skill: ZHAN_XIAN_FEI_DAO_SKILL, cost: ZHAN_XIAN_FEI_DAO_COST, minRank: ZHAN_XIAN_FEI_DAO_MIN_RANK },
   { skill: DING_TOU_QI_JIAN_SKILL, cost: DING_TOU_QI_JIAN_COST, minRank: DING_TOU_QI_JIAN_MIN_RANK },
   { skill: HU_MING_LUO_MA_SKILL, cost: HU_MING_LUO_MA_COST, minRank: HU_MING_LUO_MA_MIN_RANK },

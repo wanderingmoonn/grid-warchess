@@ -52,7 +52,7 @@ import {
   eggSpots,
   effectiveRangeAgainst,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   idx,
   inBounds,
   incomeOf,
@@ -2786,7 +2786,7 @@ interface RecruitSource {
  * 早开一轮和晚开一轮的差别远小于"根本不开"。
  * 分数给得比普通动作高一点（20~40），因为技能不占行动：开了还能接着打。
  */
-function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
+function skillCandidate(view: GameState, u: Unit): Candidate | null {
   const def = utype(view, u.type);
   const skills = def.skills ?? [];
   if (skills.length === 0) return null;
@@ -2797,10 +2797,10 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
   const hpRatio = u.hp / def.maxHp;
 
   for (const k of skills) {
-    // 能不能开读 heroSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
+    // 能不能开读 activeSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
     // 只认冷却会让 AI 以为它永远"不能用"（skillCd 一直是空的），
     // 于是整局一次都不藏。
-    const state = heroSkillsOf(view, u).find((x) => x.def.id === k.id);
+    const state = activeSkillsOf(view, u).find((x) => x.def.id === k.id);
     if (!state?.ready) continue;
     let score = 0;
     switch (k.effect) {
@@ -4141,7 +4141,7 @@ export function aiNextAction(s: GameState, budget: AiBudget = DEFAULT_BUDGET, re
 
   for (const u of unitsOf(view, me)) {
     candidates.push(...unitCandidates(view, u, fields, traits, rejected));
-    const skill = heroSkillCandidate(view, u);
+    const skill = skillCandidate(view, u);
     if (skill) candidates.push({ ...skill, score:skill.score+300 });
   }
 

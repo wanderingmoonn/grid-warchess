@@ -94,7 +94,7 @@ import {
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
 import { returnActions, setReturnStation } from '../../../src/core/space/return-to-orbit.ts';
-import { destroyCity, effectiveStats, heroSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
+import { destroyCity, effectiveStats, activeSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
 import {
@@ -1723,7 +1723,7 @@ test('核心舱：轨道观测——曼哈顿半径 3 一直亮，换点/核心�
 
   // 核心舱自带技能，不需要再放一座遥感模块、也不需要旁边站人
   assert.equal(
-    heroSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')?.ready,
+    activeSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')?.ready,
     true,
     '核心舱自己就能观测，不需要值守',
   );
@@ -1737,7 +1737,7 @@ test('核心舱：轨道观测——曼哈顿半径 3 一直亮，换点/核心�
     state: cur,
     board,
     self: core,
-    skill: heroSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')!.def,
+    skill: activeSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')!.def,
   });
   assert.equal(Array.isArray(cellsDecl), false, '观测要声明目标图，不能只给格子');
   assert.equal((cellsDecl as { board?: string }).board, EARTH, '目标图是脚下的地球');
@@ -1821,7 +1821,7 @@ test('遥感模块：观测搬走之后只剩耗电，不再是技能舱', () =>
   const mod = putOnBoard(cur, st.board, 'A', STATION_REMOTE_ID, 3, 3);
   assert.equal((mod.skills ?? []).length, 0, '遥感模块不再挂技能');
   assert.equal(
-    heroSkillsOf(cur, mod).find((k) => k.def.id === 'station-observe'),
+    activeSkillsOf(cur, mod).find((k) => k.def.id === 'station-observe'),
     undefined,
     '核心舱上才有观测',
   );
@@ -2786,7 +2786,7 @@ test('回轨道：充能两回合（期间不能动、被打不打断），第�
   eng.acted = false;
   eng.hp = cur.unitTypes[ORBITAL_GUARD_ID]!.maxHp;
 
-  const skill = heroSkillsOf(cur, eng).find((k) => k.def.id === 'return-to-orbit');
+  const skill = activeSkillsOf(cur, eng).find((k) => k.def.id === 'return-to-orbit');
   assert.ok(skill, '空天军该有「回轨道」');
   assert.equal(skill!.ready, true, '一开始能放');
 
@@ -2804,7 +2804,7 @@ test('回轨道：充能两回合（期间不能动、被打不打断），第�
   // ② 充能期间：移动力 0、技能不可用
   assert.equal(movePower(cur, charging), 0, '充能期间不能移动');
   assert.equal(
-    heroSkillsOf(cur, charging).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    activeSkillsOf(cur, charging).find((k) => k.def.id === 'return-to-orbit')?.ready,
     false,
     '充能期间不能放第二下',
   );
@@ -2826,14 +2826,14 @@ test('回轨道：充能两回合（期间不能动、被打不打断），第�
   cur = step(cur);
   const after1 = cur.units.find((u) => u.id === eng.id)!;
   assert.equal(
-    heroSkillsOf(cur, after1).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    activeSkillsOf(cur, after1).find((k) => k.def.id === 'return-to-orbit')?.ready,
     false,
     '过了一回合还在充能（还要一回合）',
   );
   cur = step(cur);
   const after2 = cur.units.find((u) => u.id === eng.id)!;
   assert.equal(
-    heroSkillsOf(cur, after2).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    activeSkillsOf(cur, after2).find((k) => k.def.id === 'return-to-orbit')?.ready,
     true,
     '两回合后充能完成',
   );
@@ -2879,7 +2879,7 @@ test('轨道空降：只落全队看得见的空地，能落城市/水面/已占
   // `putOnBoard` 的默认是"刚生成、这回合啥也干不了"；空降要验的是落地后的行动权
   trooper.moved = false;
   trooper.acted = false;
-  const skill = heroSkillsOf(cur, trooper).find((k) => k.def.id === 'orbital-drop');
+  const skill = activeSkillsOf(cur, trooper).find((k) => k.def.id === 'orbital-drop');
   assert.ok(skill, '空降师该有「轨道空降」');
   assert.equal(skill!.def.cooldown, 2, '冷却两个自己的回合');
 
@@ -3126,7 +3126,7 @@ test('攻击型机械臂：跨站盲剪——空甲板被剪烂，核心舱点�
     state: cur,
     view: cur,
     self: cannon,
-    skill: heroSkillsOf(cur, cannon).find((k) => k.def.id === 'station-bombard')!.def,
+    skill: activeSkillsOf(cur, cannon).find((k) => k.def.id === 'station-bombard')!.def,
   }) as { board?: string; cells: Array<{ x: number; y: number }> };
   assert.equal(decl.board, foe.board, '选点要声明"打的是对面那张图"');
   assert.equal(

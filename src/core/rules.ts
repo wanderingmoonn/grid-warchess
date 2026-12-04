@@ -2162,7 +2162,7 @@ function makeUnit(
     // 就凭空多出一次攻击，等于它自己偷偷多打了一刀。
     moved: true,
     acted: true,
-    // 出生回合：技能那条路（heroSkillsOf / doHeroSkill）拿它挡"刚上场就放大招"。
+    // 出生回合：技能那条路（activeSkillsOf / castSkill）拿它挡"刚上场就放大招"。
     // 走位和攻击靠上面两个 true 就够了，技能不查它们，所以得单独记。
     bornTurn: s.turn,
     ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
@@ -5956,7 +5956,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
       case 'DISBAND':
         return doDisband(next, action.unitId);
       case 'HERO_SKILL':
-        return doHeroSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input, action.targetBoard as BoardId | undefined);
+        return castSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input, action.targetBoard as BoardId | undefined);
       case 'UNIT_ACTION':
         return doUnitAction(next, action.unitId, action.actionId);
       case 'PLACE_EGG':
@@ -8081,7 +8081,7 @@ export function disbandRefundOf(s: GameState, u: Unit): number {
  * 界面和 AI 都读这里，不要各自去翻 `skillCd`——不然会出现"按钮亮着、
  * 点下去说没充能"这种只有玩家会发现的对不上号。
  */
-export function heroSkillsOf(
+export function activeSkillsOf(
   s: GameState,
   u: Unit,
 ): Array<{
@@ -8119,7 +8119,7 @@ export function heroSkillsOf(
 
     /*
      * 这一回合已经放过技能、而这个技能不能连发 —— 现在按下去只会被
-     * `doHeroSkill` 拒掉，按钮就不该还亮着。
+     * `castSkill` 拒掉，按钮就不该还亮着。
      *
      * 判据必须和那边那句 `if (!skill.multiCast && u.skillTurn === s.turn)` 完全一致：
      * `multiCast: false` 和"根本不写这个字段"是同一件事（都是 falsy）。
@@ -8138,7 +8138,7 @@ export function heroSkillsOf(
      * 本来就是成立的；但技能这条路不查那两个字段，于是刚招出来的英雄
      * 当回合就能放大招——等于一次招募买到"上场 + 一记技能"。
      *
-     * 判据用自带的 `bornTurn`（详见 types.ts 那段），文案要和 `doHeroSkill`
+     * 判据用自带的 `bornTurn`（详见 types.ts 那段），文案要和 `castSkill`
      * 里那句一字不差，否则又会出现"按钮亮着、点下去被拒"。
      */
     if (ready && u.bornTurn === s.turn) {
@@ -8208,7 +8208,7 @@ function doUnitAction(s: GameState, unitId: string, actionId: string): ActionRes
   return { ok: true, state: s };
 }
 
-function doHeroSkill(
+function castSkill(
   s: GameState,
   unitId: string,
   skillId: string,
@@ -8230,7 +8230,7 @@ function doHeroSkill(
     return { ok: false, reason: '这个单位这一回合已经放过技能了' };
   }
 
-  // 刚上场的单位这一回合不能放技能（和 `heroSkillsOf` 里那条逐字对应）。
+  // 刚上场的单位这一回合不能放技能（和 `activeSkillsOf` 里那条逐字对应）。
   // 招募出来的英雄以前当回合就能放大招：一次花钱买到"上场 + 技能"，
   // 而且对手算不出这笔账。
   if (u.bornTurn === s.turn) {
@@ -8595,7 +8595,7 @@ function decayUnits(s: GameState, p: PlayerId): void {
 /**
  * 回合开始的一串结算：冷却、临时状态、以及那些"自然发生"的被动。
  *
- * 这里只留被动。**英雄技能不在这里**——它们由玩家点（doHeroSkill），
+ * 这里只留被动。**英雄技能不在这里**——它们由玩家点（castSkill），
  * 冷却在这里 −1。把主动效果也塞进来的话，玩家就成了旁观者：
  * 英雄强不强只取决于数值，什么时候开、开在谁身上都没得选。
  */

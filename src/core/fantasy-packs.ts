@@ -2938,7 +2938,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     unlockCost: 200,
     weak: { fire: 1.5 },
     // 和「分裂」能力共用这一个字段：牢大没有 split 能力，所以阵亡时不会自动裂；
-    // 「裂殖」技能读它来决定裂成什么（见 rules 的 doHeroSkill）。
+    // 「裂殖」技能读它来决定裂成什么（见 rules 的 castSkill）。
     splitInto: 'slime-giant',
     skills: [
       {

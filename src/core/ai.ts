@@ -53,7 +53,7 @@ import {
   eggSpots,
   effectiveRangeAgainst,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   incomeOf,
   incomeResOf,
   ordersOf,
@@ -4012,7 +4012,7 @@ interface RecruitSource {
  * ⚠️ "AI 不会放某个技能"不要在这里加 case——用 `registerSkillAi`
  * （见 `src/core/skill-hooks.ts` 的说明）。这里的 switch 是历史遗留。
  */
-function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
+function skillCandidate(view: GameState, u: Unit): Candidate | null {
   const def = utype(view, u.type);
   const skills = def.skills ?? [];
   if (skills.length === 0) return null;
@@ -4023,10 +4023,10 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
   const hpRatio = u.hp / def.maxHp;
 
   for (const k of skills) {
-    // 能不能开读 heroSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
+    // 能不能开读 activeSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
     // 只认冷却会让 AI 以为它永远"不能用"（skillCd 一直是空的），
     // 于是整局一次都不藏。
-    const state = heroSkillsOf(view, u).find((x) => x.def.id === k.id);
+    const state = activeSkillsOf(view, u).find((x) => x.def.id === k.id);
     if (!state?.ready) continue;
 
     /*
@@ -6841,7 +6841,7 @@ function aiNextActionCoreInner(
   const myUnitsNow = unitsOf(view, me);
   for (const u of myUnitsNow) {
     const own = unitCandidates(view, u, fields, traits, rejected);
-    const skill = heroSkillCandidate(view, u);
+    const skill = skillCandidate(view, u);
 
     /*
      * 单兵 AI 的"加分插话"（`add` / `must`）。

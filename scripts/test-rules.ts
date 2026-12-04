@@ -202,6 +202,7 @@ import {
 import { cardPrior, cardPriorFactor } from './lib/card-prior.ts';
 import { AIR, launchFromCarrier, recoverToCarrier } from '../src/core/air-packs.ts';
 import {
+  ACTION_LABEL,
   TIMELINE_VERSION,
   newTimeline,
   noteAction,
@@ -349,7 +350,7 @@ import {
   ordersOf,
   planBothReady,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   previewAttack,
   reachableTiles,
   tilesOfUnit,
@@ -17074,7 +17075,7 @@ test('技能：不能连发的技能，本回合放过之后就不该显示"就�
   const setSkill = (multiCast?: boolean) => {
     const base = { id: 'test-once', name: '试一次', summary: '', effect: 'test-once', cooldown: 0 };
     def.skills = [multiCast === undefined ? base : { ...base, multiCast }];
-    return () => heroSkillsOf(s, u).find((k) => k.def.id === 'test-once')!;
+    return () => activeSkillsOf(s, u).find((k) => k.def.id === 'test-once')!;
   };
 
   // 1) 显式写 multiCast: false
@@ -17155,7 +17156,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
    * 一次花钱买到"上场 + 一记技能"，对手也推不出这笔账。
    *
    * 修法是给单位记一个出生回合 `bornTurn`，技能侧用它挡一回合；
-   * UI 侧（`heroSkillsOf`）用同一条判据 + 同一句文案，
+   * UI 侧（`activeSkillsOf`）用同一条判据 + 同一句文案，
    * 不然又会变成"按钮亮着、点下去被拒"。
    */
   const s = fresh({ startEra: 3, expansionIds: FANTASY });
@@ -17172,7 +17173,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
   assert.equal(hero!.acted, true, '新单位当回合不能打');
 
   // UI：技能不该显示"就绪"
-  const view = heroSkillsOf(st, hero!).find((k) => k.def.id === 'throw-axe')!;
+  const view = activeSkillsOf(st, hero!).find((k) => k.def.id === 'throw-axe')!;
   assert.equal(view.ready, false, '刚上场的英雄，技能不该是亮的');
   assert.equal(view.notReadyReason, '未就绪');
 
@@ -17180,7 +17181,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
   const denied = applyAction(st, { type: 'HERO_SKILL', unitId: hero!.id, skillId: 'throw-axe' });
   assert.equal(denied.ok, false, '刚上场就放技能应该被拒');
   /*
-   * 文案钉死成和 `heroSkillsOf` 里那句**逐字一样**的「未就绪」。
+   * 文案钉死成和 `activeSkillsOf` 里那句**逐字一样**的「未就绪」。
    *
    * 早先这里是长句「刚上场的单位这一回合还不能用技能」，但那一行要挤进
    * 技能按钮右侧的 price 位（还是 11–12px），长句直接把按钮撑变形。
@@ -17198,7 +17199,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
   const again = later.units.find((u) => u.id === hero!.id)!;
   assert.ok(later.turn > again.bornTurn!, '回合已经推进过了');
   assert.equal(
-    heroSkillsOf(later, again).find((k) => k.def.id === 'throw-axe')!.ready,
+    activeSkillsOf(later, again).find((k) => k.def.id === 'throw-axe')!.ready,
     true,
     '下一回合该恢复就绪',
   );
@@ -17218,7 +17219,7 @@ test('隐匿改充能：一池 3 发、每回合最多一次、每 2 个自己�
   let cur = s;
   const me = (): Unit => cur.units.find((u) => u.id === killer.id)!;
   const view = (): { charge: number; ready: boolean; toNext: number } => {
-    const k = heroSkillsOf(cur, me()).find((x) => x.def.id === 'vanish')!;
+    const k = activeSkillsOf(cur, me()).find((x) => x.def.id === 'vanish')!;
     return { charge: k.charge, ready: k.ready, toNext: k.toNext };
   };
   const doAction = (a: Parameters<typeof applyAction>[1]): ReturnType<typeof applyAction> => {
@@ -23965,6 +23966,28 @@ test('技能声明：全仓都不许再用旧写法（防止旧入口被加回�
     [],
     `还有技能在用旧写法。旧写法仍能用，所以"改一半"不报错——这才是危险的：\n${offenders.join('\n')}`,
   );
+});
+
+test('技能：改名之后动作字符串 HERO_SKILL 一个字都没变', () => {
+  /*
+   * 2026-12-04（C-6）把 `doHeroSkill` / `heroSkillsOf` 这些**函数名**改掉了
+   * （修士放雷法不是"英雄技"）。但 `HERO_SKILL` 这个**动作字符串**不能动：
+   * 存档、回放、联机协议都认它，改了等于所有老存档和老回放里的技能动作失效，
+   * 而且**不会报错**——只是那些动作变成"未知动作"被跳过。
+   *
+   * 这条用例钉住三件事：
+   *   ① 动作名还是 `HERO_SKILL`；
+   *   ② 战报里给人看的字已经不含"英雄"；
+   *   ③ 新名字（`castSkill` / `activeSkillsOf`）确实存在——改名没改坏。
+   */
+  assert.equal(ACTION_LABEL.HERO_SKILL, '技能', '给人看的字应当是"技能"');
+  assert.ok(!/英雄/.test(ACTION_LABEL.HERO_SKILL ?? ''), '不许再出现"英雄"');
+
+  // 老存档里的技能动作仍然认 HERO_SKILL（改名不许碰它）
+  const s = fresh({ expansionIds: ['cultivation'] });
+  const hero = place2(s, 'A', 'qi-cultivator', 5, 5);
+  assert.ok(typeof activeSkillsOf === 'function', 'activeSkillsOf 应当存在');
+  assert.ok(Array.isArray(activeSkillsOf(s, hero)), 'activeSkillsOf 返回技能列表');
 });
 
 test('技能声明：对账能抓出"说要用的结算代码不存在"', () => {

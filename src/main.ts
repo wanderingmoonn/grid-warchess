@@ -94,7 +94,7 @@ import {
   disbandRefundOf,
   eggSpots,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   hasQuit,
   incomeOf,
   isAirborne,
@@ -2023,7 +2023,7 @@ function refreshSelection(): void {
          * 点亮只影响观感：选点型的点击判定不查 `aimTiles`（见 skill-aim.ts），
          * 所以"圈外的格子点了会失败"这件事仍然由规则层给说法。
          */
-        const skillDef = heroSkillsOf(state, caster).find((k) => k.def.id === skillId)?.def;
+        const skillDef = activeSkillsOf(state, caster).find((k) => k.def.id === skillId)?.def;
         /* C-5：可选格按技能 id 查（这里传 skillDef.castEffect 是因为……见下） */
         const cellsOf = skillDef ? skillDeclOf(skillDef.id)?.targets : undefined;
         if (cellsOf && skillDef) {
@@ -3252,9 +3252,9 @@ function fireAtBridge(unitId: string, { x, y }: { x: number; y: number }): boole
  * 放完一次技能之后，还能不能接着放同一个。
  *
  * 两个条件缺一不可：
- *   · 技能声明了 `multiCast` —— 没声明的技能，`doHeroSkill` 的 `skillTurn`
+ *   · 技能声明了 `multiCast` —— 没声明的技能，`castSkill` 的 `skillTurn`
  *     会拒掉同一回合的第二次；
- *   · `heroSkillsOf` 说它 `ready` —— 冷却、充能、技能声明里的 `ready`
+ *   · `activeSkillsOf` 说它 `ready` —— 冷却、充能、技能声明里的 `ready`
  *     全都走这一条。剑气纵横就靠最后那一项：攻击次数没打完才 ready。
  *
  * 修的是"每次放完技能都掉回普通操作"这件事。高等级剑修一回合能挥好几下，
@@ -3264,7 +3264,7 @@ function fireAtBridge(unitId: string, { x, y }: { x: number; y: number }): boole
 function canRepeatSkill(unitId: string, skillId: string): boolean {
   const u = state.units.find((x) => x.id === unitId);
   if (!u) return false;
-  const info = heroSkillsOf(state, u).find((k) => k.def.id === skillId);
+  const info = activeSkillsOf(state, u).find((k) => k.def.id === skillId);
   if (!info) return false;
   return info.def.multiCast === true && info.ready;
 }
@@ -4306,7 +4306,7 @@ function handleAction(act: string, el: HTMLElement): void {
        *
        * 为什么要在这里读而不是把值写进 state：面板每次渲染都会重建 DOM，
        * 而玩家打字不触发渲染——值就存在那个 input 里，点"施放"那一刻才取。
-       * 取不到（空着）就交给规则层拒：理由文案在 `doHeroSkill` 里统一给。
+       * 取不到（空着）就交给规则层拒：理由文案在 `castSkill` 里统一给。
        */
       const inputEl = el.parentElement?.querySelector<HTMLInputElement>('.skill-input');
       const inputValue = inputEl ? inputEl.value : undefined;
@@ -4327,7 +4327,7 @@ function handleAction(act: string, el: HTMLElement): void {
         // 旧代码直接进——攻击次数用完之后点技能按钮，会进到一个"点哪都失败"
         // 的模式里。以前这个问题很轻（点一次失败就退回普通操作），现在
         // 连发模式要和它共存，就必须把这道门先关上。
-        if (unit && !heroSkillsOf(state, unit).find(k => k.def.id === skillId)?.ready) {
+        if (unit && !activeSkillsOf(state, unit).find(k => k.def.id === skillId)?.ready) {
           toast(skillDef.notReadyReason ?? `${skillDef.name} 现在还不能放`);
           return;
         }

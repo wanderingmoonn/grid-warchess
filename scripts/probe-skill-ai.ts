@@ -190,7 +190,7 @@ console.log('\n[5] 兜底');
     threw = true;
   }
   // 抛错本身由核心的 try/catch 兜（记一次、按"不放"处理），这里只确认"确实会抛"这个前提，
-  // 真正的兜底在 ai.ts 的 heroSkillCandidate 里
+  // 真正的兜底在 ai.ts 的 skillCandidate 里
   check('坏掉的 api 会抛错——核心那边要靠 try/catch 兜（不是靠提示自己容错）', threw);
 }
 

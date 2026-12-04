@@ -96,7 +96,7 @@ import {
   isEliminated,
   orderedStatuses,
   STATUS_REGISTRY,
-  heroSkillsOf,
+  activeSkillsOf,
   ordersOf,
   produceAt,
   recruitResCost,
@@ -982,11 +982,11 @@ function renderReport(s: GameState, info: PanelInput['report']): string {
  * "这一回合，我手上这几个人能做什么"。冷却是灰按钮，不是不显示——
  * 玩家要知道"再等一回合"，而不是以为技能丢了。
  *
- * 名字里的 hero 是历史包袱：这套框架最早只服务奇想的英雄技能，
- * 现在修士、建筑也在用。函数名没改（改起来牵连一堆调用点），
- * 但**给玩家看的字里不许再出现"英雄"**。
+ * 名字里的 hero 曾是历史包袱：这套框架最早只服务奇想的英雄技能，
+ * 现在修士、建筑也在用。2026-12-04（C-6）**函数名已经改成不含 hero 的写法**，
+ * 但**给玩家看的字里也不许出现"英雄"**——修士放雷法不是"英雄技"。
  */
-function heroSkillBlock(
+function skillBlock(
   s: GameState,
   units: Unit[],
   opts?: {
@@ -1006,7 +1006,7 @@ function heroSkillBlock(
   for (const u of units) {
     const def = utype(s, u.type);
     if (!skillsOf(s, u) || skillsOf(s, u).length === 0) continue;
-    for (const k of heroSkillsOf(s, u)) {
+    for (const k of activeSkillsOf(s, u)) {
       /*
        * 「待放」那一页只要两样：作者标了 `mustCast`，而且**此刻就绪**。
        * 没就绪的不列——这一页的语义是"现在该你出手了"，不是"技能一览"；
@@ -1820,7 +1820,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       </div>
       ${extPanelHtml(s, selectedUnit.x, selectedUnit.y, selectedUnit, me, boardIdOf(selectedUnit))}
 
-      ${mine && myTurn ? heroSkillBlock(s, [selectedUnit]) : ''}
+      ${mine && myTurn ? skillBlock(s, [selectedUnit]) : ''}
       ${armorBlock(s, selectedUnit, mine && myTurn)}
       ${carrierBlock(s, selectedUnit, mine && myTurn)}
       ${mine && myTurn ? unitActionBlock(s, selectedUnit, me, actionOpts) : ''}
@@ -1859,18 +1859,22 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
    * 现在只留作者标了 `mustCast` 的，而且只要**此刻就绪**的。其余的选中那个兵再看——
    * 它们一条都没少，只是不该占着"没选中任何东西"这一页。
    */
-  const myHeroes =
+  /*
+   * 这里只装"有必放技能的单位"（修士、英雄都可能有），
+   * 变量名叫 `mustCastUnits` 而不是 `myHeroes`——它从来就不是"英雄列表"。
+   */
+  const mustCastUnits =
     input.spectator !== true && myTurn
       ? unitsOf(s, me).filter((u) => skillsOf(s, u)?.some((k) => k.mustCast === true))
       : [];
-  const heroBlock = heroSkillBlock(s, myHeroes, {
+  const mustCastBlock = skillBlock(s, mustCastUnits, {
     mustCastOnly: true,
     open: (input.openFolds ?? NO_FOLDS).has('skill:must-cast'),
   });
 
   return `
-    ${heroBlock}
-    <details class="card-fold"${input.opsOpen ? ' open' : ''}${heroBlock ? ' style="margin-top:14px"' : ''}>
+    ${mustCastBlock}
+    <details class="card-fold"${input.opsOpen ? ' open' : ''}${mustCastBlock ? ' style="margin-top:14px"' : ''}>
     <summary class="card-title fold-head">操作</summary>
     ${
       /*

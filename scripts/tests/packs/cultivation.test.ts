@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, heroSkillsOf, unitYield, idx, abilityApi, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance, visionOf, attacksPerTurn, effectiveRange } from '../../../src/core/rules.ts';
+import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, activeSkillsOf, unitYield, idx, abilityApi, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance, visionOf, attacksPerTurn, effectiveRange } from '../../../src/core/rules.ts';
 import { distBetweenUnits } from '../../../src/core/query.ts';
 import { cultivationRank, getAgingYears, setCultivationExp } from '../../../src/core/cultivation-packs.ts';
 import { SPIRIT_STONE } from '../../../src/core/cultivation/resources.ts';
@@ -594,7 +594,7 @@ export function run() {
       x: 5, y: 5, hp: 28, kills: 0, moved: true, acted: false,
     });
     const tower = s.units.find((u) => u.id === 't-tower')!;
-    const skillOf = () => heroSkillsOf(s, tower).find((k) => k.def.id === 'tower-charge')!;
+    const skillOf = () => activeSkillsOf(s, tower).find((k) => k.def.id === 'tower-charge')!;
 
     s.players.A.res = { [SPIRIT_STONE]: 0 };
     assert.equal(skillOf().ready, false, '0 灵石时不该显示为可放');
@@ -1500,7 +1500,7 @@ export function run() {
     s.current = 'A';
     const spring = place2(s, 'A', 'cultivation-spirit-spring', 5, 5);
     const whole = place2(s, 'A', 'qi-cultivator', 4, 5); // 满血
-    const skillOf = () => heroSkillsOf(s, spring).find((k) => k.def.id === 'spring-surge')!;
+    const skillOf = () => activeSkillsOf(s, spring).find((k) => k.def.id === 'spring-surge')!;
 
     s.players.A.res = { [SPIRIT_STONE]: 0 };
     assert.equal(skillOf().ready, false, '一块灵石都没有时按钮该是灰的');
@@ -2637,7 +2637,7 @@ export function run() {
     foe.hp = 100;
 
     setMana(mage, PALM_THUNDER_COST - 1);
-    const skill = heroSkillsOf(s, mage).find((k) => k.def.id === 'palm-thunder')!;
+    const skill = activeSkillsOf(s, mage).find((k) => k.def.id === 'palm-thunder')!;
     assert.equal(skill.ready, false, '灵力不足时不该显示就绪');
     assert.ok(skill.notReadyReason?.includes('灵力'), `理由要说灵力：${skill.notReadyReason}`);
 
@@ -4698,7 +4698,7 @@ export function run() {
     teachSpell(mon, spellOf('spirit-breath')!);
     setQi(s, 6, 5, 100);
 
-    const card = heroSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath');
+    const card = activeSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath');
     assert.ok(card, '学会之后技能栏里要有它');
     assert.ok(card!.ready, `灵气和灵力都够，就该能点：${card!.notReadyReason}`);
 
@@ -4730,7 +4730,7 @@ export function run() {
     assert.equal(spiritBreathExp(100, 2), 8, '满灵气也只给上限那么多');
 
     setQi(s, 6, 5, SPIRIT_BREATH_MIN_QI - 1);
-    const card = heroSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath')!;
+    const card = activeSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath')!;
     assert.equal(card.ready, false, '灵气不够时不该是可点的');
     assert.ok(card.notReadyReason?.includes('灵气'), `理由要说灵气：${card.notReadyReason}`);
 
@@ -4910,7 +4910,7 @@ export function run() {
 
     const learned = cur.units.find((u) => u.id === qi.id)!;
     assert.equal(knownSpells(learned).length, 1);
-    assert.ok(heroSkillsOf(cur, learned).some((k) => k.def.id === 'palm-thunder'), '技能栏里能看到');
+    assert.ok(activeSkillsOf(cur, learned).some((k) => k.def.id === 'palm-thunder'), '技能栏里能看到');
 
     // 挪到静心阁旁边才能忘（走动是玩家自己的时间成本）
     learned.x = 3;
@@ -4919,7 +4919,7 @@ export function run() {
     assert.ok(r3.ok, r3.ok ? '' : r3.reason);
     const after = r3.state.units.find((u) => u.id === qi.id)!;
     assert.equal(knownSpells(after).length, 0, '忘掉了');
-    assert.ok(!heroSkillsOf(r3.state, after).some((k) => k.def.id === 'palm-thunder'), '技能栏里也没了');
+    assert.ok(!activeSkillsOf(r3.state, after).some((k) => k.def.id === 'palm-thunder'), '技能栏里也没了');
     assert.ok(r3.state.log.some((l) => l.text.includes('忘掉')), '战报要写');
 
     // 再忘一次：本来就不会了

@@ -83,7 +83,7 @@ export const SPIRIT_BREATH_SKILL: SkillDef = {
    * 开连放，但不另外写"每回合一次"：抽一半的写法自带衰减
    * （100 → 50 → 25 → 12），连抽第三下已经换不到 2 点修为。
    *
-   * 另一个理由是 `skillTurn` 是**整个单位**共用的（见 rules 的 doHeroSkill）：
+   * 另一个理由是 `skillTurn` 是**整个单位**共用的（见 rules 的 castSkill）：
    * 写成 `multiCast: false`，这一回合吐纳过就再也放不了别的非连发法术了。
    */
   multiCast: true,

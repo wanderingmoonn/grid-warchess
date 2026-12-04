@@ -165,7 +165,7 @@ export interface SkillDef {
    *
    * 为什么放在 `SkillDef` 而不是每条技能自己画界面：界面**由数据决定**才不会
    * 漏——新增一条要输入的法术，只要写这个字段，面板就会自动多出一个输入框；
-   * 而引擎那边（`doHeroSkill`）也会在缺输入时直接拒绝，不会带着空值跑到底。
+   * 而引擎那边（`castSkill`）也会在缺输入时直接拒绝，不会带着空值跑到底。
    */
   input?: {
     kind: 'number' | 'text';
@@ -1233,7 +1233,7 @@ export interface Unit extends BoardPiece {
    * 充能型技能的发数与计时：key 是技能 id。
    *
    * `n` 是还剩几发，`t` 是"攒了几回合"（回到 `regen` 就 n+1、t 归零）。
-   * 没有这个字段＝没放过也没攒过→按满发算（见 heroSkillsOf），
+   * 没有这个字段＝没放过也没攒过→按满发算（见 activeSkillsOf），
    * 所以老存档里的刺客大师不会因为新增字段而突然不能用隐匿。
    */
   skillCharge?: Record<string, { n: number; t: number }>;
