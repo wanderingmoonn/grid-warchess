@@ -10,7 +10,7 @@
 
 | 步 | 要做什么 / 处理什么问题 | 如何验收 | 状态 |
 |---|---|---|---|
-| 0 | 扩 `StatusDef` 字段（`polarity`/`tier`/`from`/`order`/`label`/`onRepeat`），给 `Expansion` 加 `statuses`；**不接任何逻辑** | `tsc` 绿、`test:rules` + `test:ui` 全绿且项数不变 | 未完成 |
+| 0 | 扩 `StatusDef` 字段（`polarity`/`tier`/`from`/`order`/`label`/`onRepeat`），给 `Expansion` 加 `statuses`；**不接任何逻辑** | `tsc` 绿、`test:rules` + `test:ui` 全绿且项数不变 | 完成 |
 | 1 | 17 条状态补 `polarity`/`tier`/`order`/`label`/`from`，仍放原位置 | 面板显示与现在一致；`test:rules` 项数不变 | 未完成 |
 | 2 | 注册合并逻辑照 `mark-registry.ts`（全量注册 + 记 `from`），扩展开关只影响"哪些兵种出现" | 关掉猛想包开一局，自定义兵勾「淬毒」仍能中毒 | 未完成 |
 | 3 | 接通 `modifyAtk`/`modifyRange`/`modifyAttacks`（现在引擎没接） | 面板数字与实伤一致（打一局对账） | 未完成 |
@@ -65,3 +65,29 @@
 2. 改变行为的阶段（5、8）额外：写清"怎么操作、看到什么"，等人确认。
 3. 每次 commit 单独一个，信息写清"这一步做了什么、为什么"。
 4. 更新本表的「状态」列，不许事后补写。
+
+## 执行记录
+
+### 第 0 步（2026-12-04，完成）
+
+**做了什么**
+
+- `src/core/statuses.ts` 的 `StatusDef` 加了 6 个字段：
+  `polarity` / `tier` / `from` / `order` / `label(val)` / `onRepeat(cur, incoming)`。
+  每个字段都写了为什么需要它、以及"第几步才接线"。
+- `stackLimit` 与 `debuffTier` 标 `@deprecated`，**保留不删**（还有 5 处在读 `debuffTier`）。
+- `src/core/expansions.ts` 的 `Expansion` 加了 `statuses?: StatusDef[]`，
+  顶部加 `import type { StatusDef }`（只 import type，不引实现）。
+
+**这步的验证**
+
+| 项 | 结果 |
+|---|---|
+| `npx tsc --noEmit` | 0 错 |
+| `npm run test:rules` | 1116 项 0 失败（与基线一致） |
+| `npm run test:ui` | 391 项 0 失败（与基线一致） |
+| 有没有代码读新字段 | 无（grep 全是 UI 排序、草稿队列等无关命中） |
+
+**为什么是"只声明不接线"**：这样第 1 步以后每步改动都能归因——
+哪一步动了行为，git log 一看就知道。如果第 0 步顺手把某条接线了，
+后面出问题时分不清是"搬家"还是"接线"造成的。

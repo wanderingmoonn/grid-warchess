@@ -32,6 +32,8 @@ import type { AbilityDef } from './abilities.ts';
 // 留痕种类（水雷/地雷……）的接口。同样只 import type：实现在 core/marks.ts，
 // 那边只依赖 types.ts，不会绕回来。
 import type { MarkKindDef } from './marks.ts';
+// 单位状态的接口。同样只 import type：实现在 core/statuses.ts，注册由第 2 步接。
+import type { StatusDef } from './statuses.ts';
 // 光环的声明式数据。同样只 import type：auras.ts 才是合并实现，
 // 而且它反过来要用 activeExpansions，写反了就是一个环。
 import type { AbilityApi, AuraSpec, HitCtx } from './ability-hooks.ts';
@@ -1137,6 +1139,24 @@ export interface Expansion {
    * 不用回规则层一行行找。
    */
   marks?: MarkKindDef[];
+  /**
+   * 这个扩展带来的**单位状态**（中毒、灼烧、麻痹……）。
+   *
+   * 和 `abilities` / `marks` 同一个模式，但有两点不一样：
+   *
+   * 1. **注册是全量的，不看这一局勾了哪些扩展。**
+   *    理由和兵种能力一致：自定义兵种编辑器里勾了「淬毒」，
+   *    在没开奇想包的局里也该照样生效。真按扩展过滤会变成
+   *    "玩家自己配的兵，换一局就哑了"，而且静默失败。
+   *    每条状态用 `StatusDef.from` 记住自己属于谁。
+   *
+   * 2. **没填 `from` 时由注册器自动补成这个扩展的 `id`**，
+   *    所以一般不用手写。
+   *
+   * ⚠️ 2026-12-04 第 0 步只加了字段，**注册还没切过来**：
+   *    现在各包仍在自己文件里调 `registerStatus(...)`。第 2 步才改成声明式。
+   */
+  statuses?: StatusDef[];
   /**
    * 这个扩展额外带来的兵种。
    * 不勾选这个扩展，这些兵种就不会出现在本局的兵种表里。
