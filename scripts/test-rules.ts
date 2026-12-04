@@ -23968,6 +23968,38 @@ test('技能声明：全仓都不许再用旧写法（防止旧入口被加回�
   );
 });
 
+test('两个版本号各管一件事：程序版本随发布变，存档版本只在形状变时 +1', () => {
+  /*
+   * 用户 2026-12-04 在服务器主界面看到 `v0.9.156`，问"是不是该和存档版本对齐"。
+   *
+   * **不能对齐**，这条用例就是钉住这个道理：
+   *   · `BUILD_VERSION`（0.9.x）每次发版都变——修文案、调美术都算；
+   *   · `GameState.version`（整数）只在**存档形状变了**时 +1。
+   *
+   * 一旦对齐，下次发版就等于"存档版本 +1"，迁移链会以为所有存档都要转换，
+   * 结果是**所有老存档都读不开**。而且不报错，只是读进去全错。
+   */
+  const s = fresh({});
+
+  // ① 两者是不同量纲：一个是语义化版本字符串，一个是整数形状号
+  assert.equal(typeof BUILD_VERSION, 'string', '程序版本是字符串');
+  assert.equal(typeof s.version, 'number', '存档版本是整数');
+  assert.ok(!String(s.version).includes('.'), '存档版本不该长得像 0.9.156');
+
+  // ② 存档版本必须落在迁移链能覆盖的范围里
+  assert.equal(s.version, CURRENT_VERSION, '新局写当前版本');
+
+  // ③ 存档记着"是哪版程序写的"。看不到就写 unknown，**不许瞎猜**
+  assert.equal(s.writtenBy, BUILD_VERSION, '新局记得自己是谁写的');
+
+  // ④ 老存档（没有 writtenBy）走一遍迁移链，补成 'unknown'——**不猜版本号**
+  const legacy = { ...s, version: 9 } as GameState;
+  delete (legacy as { writtenBy?: string }).writtenBy;
+  const migrated = migrateToLatest(legacy);
+  assert.equal(migrated?.state.writtenBy, 'unknown', '老存档补成 unknown，不猜版本');
+  assert.equal(migrated?.state.version, CURRENT_VERSION, '迁完之后是当前版本');
+});
+
 test('技能：改名之后动作字符串 HERO_SKILL 一个字都没变', () => {
   /*
    * 2026-12-04（C-6）把 `doHeroSkill` / `heroSkillsOf` 这些**函数名**改掉了

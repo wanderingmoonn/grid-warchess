@@ -30,6 +30,8 @@ export interface TitleOptions {
   preview?: TitleMatchPreview;
   /** 构建版本，底部署名 */
   version: string;
+  /** 存档形状版本（`GameState.version`）。和 `version` 不是一回事，见 `build-info.ts` */
+  saveVersion: number;
   /** 最近一版的一句话（可省） */
   latest?: string;
   onNew: () => void;
@@ -186,7 +188,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
       </ol>
       </div>
       ${preview || titleSandtable()}
-      <p class="title-foot">v${opts.version}</p>
+      <p class="title-foot">v${opts.version} · 存档 v${opts.saveVersion}</p>
     </div>
   `;
 

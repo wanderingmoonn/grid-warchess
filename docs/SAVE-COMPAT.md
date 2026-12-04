@@ -106,6 +106,39 @@ v4 ──[M5]──> v5 ──[M6]──> v6 ──[M7]──> v7 ──[M8]─�
 | v5→v6（2026-12-04） | **档 1**：清掉 4 个老字段，翻成新写法后删除。翻译逻辑在 `unit-type-legacy.ts` | ① `rules.ts` 的 `if (def.requiresWater)` 整段删掉；② `carry.ts` 的 `transport + capacity` 分支删掉；③ `produce.ts` 的 `if (def.barracks)` 删掉；④ `customUnits.ts` 读自定义兵种库时也过一遍 | `test:rules` 全绿；`@deprecated` 归零 |
 | v6→v7（2026-12-04） | **档 2 第一批**：航道补 `distance`、关卡事件补 `counts` | ① `space/starmap.ts` 的 `laneDistance` 不再兜底，`StarLane.distance` 改成**必填**；② `rules.ts` 里"按 fired 补 counts"的运行时兜底删掉 | 全绿；`distance` 进 `MIGRATED_FIELDS` |
 | v7→v8（2026-12-04） | **档 2 第二批**：AI 的两份旧记忆 `aiIntent` + `aiCommit` 并进 `aiFocus` | `ai.ts` / `ai-v3.ts` 的 `focusOf` 不再回落、`setFocus` 不再清旧字段；三处直接读 `s.aiCommit?.[me]` 的地方改走 `focusOf` | 全绿；两个旧字段从类型里删掉 |
+| v8→v9（2026-12-04） | **技能 C-1**：五个专用字段（`armorUp` / `magicResUp` / `atkUp` / `hpUp` / `magicAtkUp`）搬进 `custom.fx` | `fantasy-skills.ts` 改走 `fxOf(c)`；五个字段从 `SkillDef` 类型删掉 | 全绿；用例用**非默认数值 7/9** 验证 |
+| v9→v10（2026-12-04） | **记下"是哪一版程序写的"**：新增 `writtenBy` | 核心不留兜底——迁移器填 `'unknown'`（**不猜版本号**） | 全绿；`writtenBy` 进 `MIGRATED_FIELDS` |
+
+---
+
+## 四点五、两个版本号**不是一回事**（2026-12-04 用户问过，先写死在这里）
+
+主界面左下角有个 `v0.9.156`，存档里有个 `version: 10`。**它们没有任何对应关系。**
+
+| | 界面上的 `v0.9.x` | 存档里的 `version` |
+|---|---|---|
+| 是什么 | **程序**的发布版本（`package.json`） | **存档形状**的代数 |
+| 什么时候变 | 每次发版都变（修文案、调美术、改平衡都算） | **只有存档形状变了**才 +1 |
+| 存哪 | `BUILD_VERSION` | `GameState.version` |
+
+**为什么绝对不能对齐**：程序版本天天涨，存档形状几个月才变一次。一旦把
+`CURRENT_VERSION` 绑到 `0.9.156`，下次发版就变成"存档版本 +1"，
+迁移链会以为所有存档都要转，**所有老存档当场读不开**——而且不报错，
+是读进去全错。`test:rules` 有一条用例钉住这件事
+（`两个版本号各管一件事`）。
+
+### 第三个数字：`writtenBy`
+
+存档里还记着 **"这局是哪一版程序开的"**（`writtenBy`，比如 `0.9.156`）。
+
+它的用处只有一个：玩家报"读不开存档"时，一眼分清两种情况——
+  · **老程序写的** → 正常，走迁移或明确拒绝；
+  · **刚发的新程序写的** → **迁移器有 bug**，必须马上查。
+
+老存档没有这个字段，迁移器补成 `'unknown'`（**不猜版本号**，猜错比不知道更坏）。
+
+印在哪：反馈表单（`ui/feedback.ts`）、对局快照（`snapshot.ts` 的 `saveVersion` / `writtenBy`）、
+标题页版本行（`v0.9.156 · 存档 v10`）。
 
 ---
 

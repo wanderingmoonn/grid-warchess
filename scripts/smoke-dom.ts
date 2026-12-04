@@ -3114,6 +3114,7 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   let replayed = false;
   const close = openTitle(host, {
     hasSave: false,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => { started = true; },
     onRogue: () => {},
@@ -3148,6 +3149,7 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   // 重新挂一层来试导入：它是会撤层的
   const close2 = openTitle(host, {
     hasSave: true,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
     onRogue: () => {},
@@ -3166,6 +3168,7 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   // 复盘：同级的第三个入口，也是会撤层的那种（选完文件要看见棋盘）
   openTitle(host, {
     hasSave: true,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
     onRogue: () => {},
@@ -9501,6 +9504,7 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
    */
   const base = {
     hasSave: false,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
     onRogue: () => {},
@@ -12377,7 +12381,7 @@ check('首页更多：编辑器保留首页，导入与复盘入口仍能到达'
     const host = doc.createElement('div');
     let invoked = '';
     const close = openTitle(host, {
-      hasSave: true, version: 'test', onNew() {}, onContinue() {}, onRogue() {}, onTutorial() {}, onOnline() {}, onManual() {},
+      hasSave: true, version: 'test', saveVersion: 10, onNew() {}, onContinue() {}, onRogue() {}, onTutorial() {}, onOnline() {}, onManual() {},
       onEditor() { invoked = 'editor'; }, onImport() { invoked = 'import'; }, onReplay() { invoked = 'replay'; },
     });
     try {

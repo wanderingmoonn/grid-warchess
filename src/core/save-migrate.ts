@@ -28,14 +28,11 @@
  * 改数值、改平衡、调 AI、改文案——**都不动它**。
  * （改了就变成"每次发版老档全废"，这是以前最容易踩的坑。）
  *
- * 现在的链条：
+ * 现在的链条（完整表见 `docs/SAVE-COMPAT.md` 第二节）：
  *
- *   v4 ──[M5]──> v5 ──[M6]──> v6
- *   v6    = 当前（`CURRENT_VERSION`）
+ *   v4 → v5 → v6 → v7 → v8 → v9 → v10（当前）
  *
- * v4→v5（2026-12-04 第一版）：只把**原来散在四个入口里的迁移搬进一条链**，
- *   行为逐位不变。
- * v5→v6（2026-12-04 档 1）：清掉 4 个老字段，翻成新写法后删掉。
+ * 每一级干了什么，看下面 `MIGRATIONS` 里各条的 `what`，那是唯一口径。
  *
  * ══════════════════════════════════════════════════════════════════════
  *  以前散在各处的那几件事，现在都在这
@@ -71,7 +68,7 @@ import { LEGACY_UNIT_FIELDS, rewriteLegacyUnitMap } from './unit-type-legacy.ts'
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 9;
+export const CURRENT_VERSION = 10;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -136,6 +133,21 @@ export const MIGRATIONS: readonly Migration[] = [
     what: '技能：五个专用字段（armorUp 等）搬进 custom.fx',
     run: (s) => {
       moveSkillFx(s);
+      return s;
+    },
+  },
+  {
+    from: 9,
+    what: '记下"是哪一版程序写的"：writtenBy',
+    run: (s) => {
+      /*
+       * 老存档不知道自己是哪版程序写的，就写 `'unknown'`。
+       *
+       * **不猜一个版本号**：猜错了，"读不开存档"时会把它当成"新程序写的"，
+       * 于是我们去找一个并不存在的迁移器 bug。`'unknown'` 会如实说"不知道"。
+       * 同一条理由见 `build-info.ts` 文件头。
+       */
+      if (typeof s.writtenBy !== 'string' || !s.writtenBy) s.writtenBy = 'unknown';
       return s;
     },
   },
@@ -286,6 +298,7 @@ export const MIGRATED_FIELDS: readonly string[] = [
   'distance',
   'aiIntent',
   'aiCommit',
+  'writtenBy',
 ];
 
 /** 迁移过程的需要告诉玩家/开发者的事。读档时收集，最后一次性打出来。 */

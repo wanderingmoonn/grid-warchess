@@ -5516,6 +5516,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     // 第一次来（没打过一局、也没看过教程）：把教程摆成主按钮
     firstVisit: !hasRealSave && !tutorialSeen(),
     version: BUILD_VERSION,
+    saveVersion: CURRENT_VERSION,
     onNew: newGameFlow,
     onRogue: openRoguelike,
     onTutorial: showTutorialPicker,
