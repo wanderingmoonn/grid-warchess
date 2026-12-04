@@ -63,7 +63,7 @@ export interface SpellRow {
   name: string;
   /** 一句话说明，直接印在按钮上——玩家点之前要能看懂会发生什么 */
   summary: string;
-  /** 族的 id（`SKILL_EFFECTS` 的 key）。同一族的多条法术共用它 */
+  /** 族的 id（就是技能定义上的 `effect`）。同一族的多条法术共用它 */
   effect: string;
   /** 施放一次要多少灵力 */
   cost: number;

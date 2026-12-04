@@ -99,7 +99,7 @@ export const SPRING_SURGE_SKILL: SkillDef = {
 };
 
 // ── 实现 ──────────────────────────────────────────
-// 就绪检查按 **skill.id** 查（rules.ts 的 SKILL_READY_CHECKS[k.id]），
+// 就绪检查按 **skill.id** 查（skill-decl.ts 的 skillDeclOf(id).ready），
 // 写成 effect 名会静默失效：没灵石、旁边没人时按钮照样亮，点下去才报错。
 registerSkill({
   id: 'spring-surge',

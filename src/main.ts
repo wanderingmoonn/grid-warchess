@@ -236,7 +236,7 @@ import {
   suspendSaves,
 } from './storage/save.ts';
 import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
-import { SKILL_PREVIEWERS, SKILL_TARGET_CELLS } from './core/skill-hooks.ts';
+import { skillDeclOf } from './core/skill-decl.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
 import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT, uiMotionAllowed } from './ui/theme.ts';
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
@@ -1997,7 +1997,8 @@ function refreshSelection(): void {
 
     const caster = state.units.find(u => u.id === boardOperation.pendingSkill?.unitId);
     const skillId = boardOperation.pendingSkill.skillId;
-    const previewer = SKILL_PREVIEWERS[skillId];
+    // C-5：预览器按技能 id 查（以前也是 id，现在走声明表）
+    const previewer = skillDeclOf(skillId)?.preview;
 
     if (caster) {
       /*
@@ -2012,7 +2013,7 @@ function refreshSelection(): void {
          * 先点亮**可落点的范围圈**。
          *
          * 两条来源，谁有就用谁：
-         *   1. 技能登记过"合法落点"（`SKILL_TARGET_CELLS`，陨卵就是这种）——
+         *   1. 技能登记过"合法落点"（声明里的 `targets`，陨卵就是这种）——
          *      直接把它给的那一片点亮。这是玩家判断"9 格边界在哪"的唯一线索。
          *      2026-11-09 我合 main.ts 时以为这张表没人读，整段删了，
          *      结果陨卵在界面上没有射程圈；这次连"点空地也能放"一起补回来。
@@ -2023,7 +2024,8 @@ function refreshSelection(): void {
          * 所以"圈外的格子点了会失败"这件事仍然由规则层给说法。
          */
         const skillDef = heroSkillsOf(state, caster).find((k) => k.def.id === skillId)?.def;
-        const cellsOf = skillDef ? SKILL_TARGET_CELLS[skillDef.effect] : undefined;
+        /* C-5：可选格按技能 id 查（这里传 skillDef.castEffect 是因为……见下） */
+        const cellsOf = skillDef ? skillDeclOf(skillDef.id)?.targets : undefined;
         if (cellsOf && skillDef) {
           /*
            * 选点格按**技能自己声明的那张图**：缺省是施法者所在的图，
@@ -3252,7 +3254,7 @@ function fireAtBridge(unitId: string, { x, y }: { x: number; y: number }): boole
  * 两个条件缺一不可：
  *   · 技能声明了 `multiCast` —— 没声明的技能，`doHeroSkill` 的 `skillTurn`
  *     会拒掉同一回合的第二次；
- *   · `heroSkillsOf` 说它 `ready` —— 冷却、充能、`SKILL_READY_CHECKS`
+ *   · `heroSkillsOf` 说它 `ready` —— 冷却、充能、技能声明里的 `ready`
  *     全都走这一条。剑气纵横就靠最后那一项：攻击次数没打完才 ready。
  *
  * 修的是"每次放完技能都掉回普通操作"这件事。高等级剑修一回合能挥好几下，
@@ -4337,7 +4339,7 @@ function handleAction(act: string, el: HTMLElement): void {
          * `switchBoard` 会清掉 `pendingSkill`，所以顺序不能反过来。
          */
         if (targeting === 'point' && unit) {
-          const fn = SKILL_TARGET_CELLS[skillDef.effect];
+          const fn = skillDeclOf(skillDef.id)?.targets;
           const res = fn?.({ state, board: boardIdOf(unit), self: unit, skill: skillDef }, abilityApi);
           const want = res && !Array.isArray(res) ? res.board : undefined;
           if (want && want !== activeBoardId && hasBoard(state, want)) switchBoard(want);
@@ -9035,7 +9037,7 @@ boardEl.addEventListener('mousemove', (event) => {
     const key = `${coords.x},${coords.y}`;
     if (key !== boardOperation.skillAimKey) {
       const caster = state.units.find((u) => u.id === pending.unitId);
-      const previewer = SKILL_PREVIEWERS[pending.skillId];
+      const previewer = skillDeclOf(pending.skillId)?.preview;
       if (caster && previewer) {
         boardOperation.skillAimKey = key;
         skillThreatTiles = previewer({
@@ -9098,7 +9100,7 @@ boardEl.addEventListener('mouseover', (e) => {
   if (key === boardOperation.skillAimKey) return;
 
   const caster = state.units.find((u) => u.id === pending.unitId);
-  const previewer = SKILL_PREVIEWERS[pending.skillId];
+  const previewer = skillDeclOf(pending.skillId)?.preview;
   if (!caster || !previewer) return;
   boardOperation.skillAimKey = key;
   skillThreatTiles = previewer({ state, board: boardIdOf(caster), self: caster, target: { x, y } });
@@ -9113,7 +9115,7 @@ boardEl.addEventListener('mouseout', (e) => {
   // 离开棋盘不清空，而是退回"基础范围"（落点=自己）。技能还端着，
   // 射程就该一直看得见——清空会让人误以为技能已经取消了。
   const caster = state.units.find((u) => u.id === boardOperation.pendingSkill!.unitId);
-  const previewer = SKILL_PREVIEWERS[boardOperation.pendingSkill.skillId];
+  const previewer = skillDeclOf(boardOperation.pendingSkill.skillId)?.preview;
   boardOperation.skillAimKey = '';
   skillThreatTiles =
     caster && previewer

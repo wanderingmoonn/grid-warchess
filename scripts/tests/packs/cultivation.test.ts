@@ -69,7 +69,7 @@ import { CULTIVATION_ABILITIES } from '../../../src/core/cultivation/abilities/i
 import { CORE_ABILITIES } from '../../../src/core/abilities.ts';
 import { CULTIVATOR_SKILL_UNLOCKS } from '../../../src/core/cultivation/skills/unlocks.ts';
 import { CULTIVATOR_ABILITY_UNLOCKS } from '../../../src/core/cultivation/abilities/unlocks.ts';
-import { SKILL_EFFECTS, SKILL_PREVIEWERS } from '../../../src/core/skill-hooks.ts';
+import { effectHandlerOf, implOf, skillDeclOf } from '../../../src/core/skill-decl.ts';
 import { TELEPORT_COST, TELEPORT_RIFT_LOG } from '../../../src/core/cultivation/skills/teleport-swap.ts';
 import { SPRING_HP_PER_STONE } from '../../../src/core/cultivation/skills/spirit-spring.ts';
 import { sectLegacyMul, sectRecruitStone } from '../../../src/core/cultivation/sect.ts';
@@ -649,7 +649,7 @@ export function run() {
       }
       for (const sk of u.skills ?? []) {
         assert.ok(
-          SKILL_EFFECTS[sk.effect],
+          effectHandlerOf(implOf(sk)),
           `${u.name} 的技能「${sk.name}」指向的 effect「${sk.effect}」没有实现`,
         );
       }
@@ -665,7 +665,7 @@ export function run() {
 
     // 升级自动领悟的技能也要有实现
     for (const { skill } of CULTIVATOR_SKILL_UNLOCKS) {
-      assert.ok(SKILL_EFFECTS[skill.effect], `升级领悟的「${skill.name}」没有实现`);
+      assert.ok(effectHandlerOf(implOf(skill)), `升级领悟的「${skill.name}」没有实现`);
     }
 
     // 升级自动获得的能力：id 必须真的注册进 CULTIVATION_ABILITIES，
@@ -1321,7 +1321,7 @@ export function run() {
     place2(s, 'A', 'militia', 6, 5); // 源侧
     place2(s, 'B', 'militia', 10, 5); // 落点侧（落点 9,5）
 
-    const previewer = SKILL_PREVIEWERS['teleport-swap'];
+    const previewer = skillDeclOf('teleport-swap')!.preview!;
     assert.ok(previewer, '传送阵要注册落点预览，否则瞄准时什么都看不到');
     const set = new Set(previewer!({ state: s, view: s, self: arr, target: { x: 9, y: 5 } }));
     // 矢量 (4,0)：阵和源侧单位 +4，落点侧单位 −4

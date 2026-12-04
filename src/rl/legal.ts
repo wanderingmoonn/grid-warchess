@@ -30,9 +30,9 @@
  */
 import { earthW, tileAtOn } from '../core/query.ts';
 import { EARTH } from '../core/board.ts';
+import { effectHandlerOf, implOf } from '../core/skill-decl.ts';
 import { unitAtOn } from '../core/rules.ts';
 import {
-  SKILL_EFFECTS,
   attackableTargets,
   blockedFor,
   buildSiteError,
@@ -335,7 +335,7 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
   // 动作空间会炸开。这条限制写在文件头，评估要跟着说明。
   //
   // 就绪判据走 `heroSkillsOf`：它已经把冷却、充能、以及扩展注册的
-  // `SKILL_READY_CHECKS` 都算进去了——界面上的按钮亮不亮也是它决定的，
+  // 技能声明里的 `ready` 都算进去了——界面上的按钮亮不亮也是它决定的，
   // 三处读同一份，才不会出现"点了说没准备好"。
   for (const u of mine) {
     for (const info of heroSkillsOf(s, u)) {
@@ -343,8 +343,8 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
       const skill = info.def;
       if (skill.targeting === 'point' || skill.targeting === 'direction') continue;
       if (!skill.multiCast && u.skillTurn === s.turn) continue;
-      // doHeroSkill 最后一道关：效果没注册就直接拒
-      if (!SKILL_EFFECTS[skill.effect]) continue;
+      // doHeroSkill 最后一道关：效果没注册就直接拒（C-5 起按 implOf 三级回退查）
+      if (!effectHandlerOf(implOf(skill))) continue;
       out.push({ type: 'HERO_SKILL', unitId: u.id, skillId: skill.id });
     }
   }

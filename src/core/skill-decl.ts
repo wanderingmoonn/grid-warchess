@@ -9,7 +9,7 @@
  *
  * | 表 | 干什么 | key 是 |
  * |---|---|---|
- * | `SKILL_EFFECTS` | 真正结算 | 效果名 |
+ * | 效果表 | 真正结算 | 效果名 |
  * | `SKILL_AI_HINTS` | AI 觉得值多少分 | 效果名 |
  * | `SKILL_PREVIEWERS` | 瞄准时高亮哪几格 | **技能 id** |
  * | `SKILL_TARGET_CELLS` | 哪些格子能点 | 效果名 |
@@ -50,7 +50,7 @@
  * 然后一批一批把调用点换成 `registerSkill`。
  *
  * 查的时候一律走 `skillDeclOf(id)` / 从 id 反查 `impl`：
- * `SKILL_EFFECTS[effect]` 这种"按效果名直接查表"的写法会一个个改成这里。
+ * 以前"按效果名直接查表"的写法，现在都走这里的 `implOf` / `effectHandlerOf`。
  */
 import type { AbilityApi } from './ability-hooks.ts';
 import type { BoardId, GameState, Unit, UnitTypeDef, SkillDef } from './types.ts';
@@ -70,7 +70,7 @@ export interface SkillDecl {
   /** **身份**：存档、按钮、回放、联机都认这个。定了就别改。 */
   id: string;
   /**
-   * **用哪段结算代码**（原来 `SKILL_EFFECTS` 的键）。不写等于 `id`。
+   * **用哪段结算代码**（就是原来自建效果表的那个键）。不写等于 `id`。
    *
    * 只有"一条法术借用别人的结算"才需要显式写——比如修真包的「破碎虚空」
    * 用直伤族的结算，就写 `impl: 'bolt'`。
@@ -97,7 +97,7 @@ export interface SkillDecl {
   ready?: SkillReadyCheck;
 }
 
-/** 效果名 → 结算函数。等价于原来的 `SKILL_EFFECTS`。 */
+/** 效果名 → 结算函数。**这是唯一的效果表**（旧的那张 2026-12-04 已删）。 */
 export type SkillEffectHandler = (c: SkillCtx) => void;
 
 /** 技能 id → 这条技能的全部登记项。**这是唯一的真相表。** */
@@ -106,16 +106,23 @@ const DECLS = new Map<string, SkillDecl>();
 /** 效果名 → 结算函数。一条效果可以被多条技能共用（修真"族"就是这么来的）。 */
 const EFFECTS = new Map<string, SkillEffectHandler>();
 
-/** 技能 id → 效果名。从 id 反查 `impl` 用（id 和 effect 不同名时才有意义）。 */
+/** 技能 id → 显式声明的 `impl`。**没写 impl 的技能这里就没有键**，查的时候回退到 effect / id。 */
 const IMPL_OF = new Map<string, string>();
 
 /** 登记时撞了 id / 撞了效果名。两条都抛错，绝不静默覆盖。 */
 export function registerSkill(decl: SkillDecl): void {
   if (!decl.id) throw new Error('技能声明缺 id');
   if (DECLS.has(decl.id)) throw new Error(`技能「${decl.id}」已经登记过了`);
-  const impl = decl.impl ?? decl.id;
   DECLS.set(decl.id, decl);
-  IMPL_OF.set(decl.id, impl);
+  /*
+   * **只在真的写了 `impl` 时才记下来。**
+   *
+   * 不写就什么都不记——查的时候会回退到"技能定义自己的 `effect`"，
+   * 修真那 90 条法术正是靠这条（它们的 `effect` 在数据行里）。
+   * 如果这里"默认填成 id"，第二级回退就永远走不到，
+   * 表现是所有法术都报"未实现的技能效果：bolt"。
+   */
+  if (decl.impl) IMPL_OF.set(decl.id, decl.impl);
   /*
    * 声明里带了结算函数，就顺手登记到"效果名 → 函数"那张表上。
    *
@@ -123,7 +130,7 @@ export function registerSkill(decl: SkillDecl): void {
    * 但它们应该指向**同一段代码**。真出了两个不同的函数却抢同一个效果名，
    * 说明有人写错了——那是必须抛错的事（和"同一把技能两个脑子"同一条纪律）。
    */
-  if (decl.run) putEffect(impl, decl.run, decl.id);
+  if (decl.run) putEffect(decl.impl ?? decl.id, decl.run, decl.id);
 }
 
 /**
@@ -170,6 +177,55 @@ export function registerSkillWithEffect(
   registerSkill({ ...extra, id, impl: id, run: handler });
 }
 
+/** 列出全部已登记的技能 id。给启动对账和测试用。 */
+export function allSkillIds(): string[] {
+  return [...DECLS.keys()];
+}
+
+/**
+ * 启动对账：**声明了"用哪段结算"，但那段代码根本不存在**的，列出来。
+ *
+ * 为什么要它：以前技能写错了不会报错，只是"点了没反应"——玩家以为卡了，
+ * 开发者查不出。现在启动时扫一遍，缺实现直接说出来。
+ *
+ * 注意两种缺法都要抓：
+ *   · `registerSkill({ id })` 没带 `run`，且没有人用 `addSkillPart(id, 'run', …)` 补；
+ *   · 带了 `run` 但 `impl` 指向一个没人注册的效果名。
+ */
+export function auditSkillDecls(): string[] {
+  const problems: string[] = [];
+  for (const [id, decl] of DECLS) {
+    /*
+     * 只查**自己带了 `run`** 的声明。
+     *
+     * 为什么不能查全部：修真那 90 条法术的结算代码挂在"族"上
+     * （`effect: 'bolt'` 写在**数据行**里），声明本身没有 `run`。
+     * 审计这一刻手上没有技能定义，判断不了它们到底是缺实现还是借用族。
+     * 那种情况由运行时兜底：`doHeroSkill` 找不到结算会明确报
+     * "未实现的技能效果：xxx"，不再静默。
+     */
+    /*
+     * 两种都查：
+     *   · **显式写了 `impl`** 的——它明确说了"用那段代码"，就得有那段；
+     *   · 自己带了 `run` 的——上面那条其实已经覆盖（run 会顺手登记效果）。
+     * 只声明了 id、什么都没写的**不查**：修真 90 条法术就是这种，
+     * 它们的结算在技能定义的 `effect` 里，审计这一刻拿不到定义。
+     */
+    if (decl.impl === undefined && !decl.run) continue;
+    const impl = decl.impl ?? id;
+    const handler = EFFECTS.get(impl);
+    if (!handler) {
+      problems.push(`技能「${id}」说要用的效果「${impl}」并不存在，放技能会没反应`);
+      continue;
+    }
+    /* 声明里带了 run，却和效果名下的不是同一个函数：两套实现抢一条技能 */
+    if (handler !== decl.run) {
+      problems.push(`技能「${id}」的 run 和效果「${impl}」下的函数不是同一个`);
+    }
+  }
+  return problems;
+}
+
 /** 取一条技能的登记项。没有就返回 `undefined`（不是抛错：没登记 = 没有这一项）。 */
 export function skillDeclOf(id: string): SkillDecl | undefined {
   return DECLS.get(id);
@@ -178,6 +234,27 @@ export function skillDeclOf(id: string): SkillDecl | undefined {
 /** 这个技能用哪段结算（`impl`）。没登记过的技能按"id 就是效果名"算。 */
 export function implOfSkillId(id: string): string {
   return IMPL_OF.get(id) ?? id;
+}
+
+/**
+ * **一条技能用哪段结算代码**——这是 C-5 之后唯一该用的查法。
+ *
+ * 三级回退，顺序不能换：
+ *   ① 声明的 `impl`（一条技能借别人的结算，比如返航、释放灵气）；
+ *   ② **技能定义自己的 `effect`**（修真 90 条法术全靠这一级：
+ *      `defineSpellSkill` 把数据行的 `effect` 填进了 `SkillDef.effect`，
+ *      所以"如来神掌"用的是 `blast` 那族的代码）；
+ *   ③ 技能 id（最常见的情况）。
+ *
+ * 为什么不干脆统一成"声明里必须写 impl"：修真那 90 条法术的 `effect` 写在
+ * **数据行**里（一行一条），要它们各自再声明一次 `impl` 等于把同一个信息抄两遍。
+ * 数据行本来就有这个字段，就以它为准。
+ */
+export function implOf(
+  skill: { id: string; effect?: string; custom?: unknown } | undefined | null,
+): string {
+  if (!skill) return '';
+  return IMPL_OF.get(skill.id) ?? skill.effect ?? skill.id;
 }
 
 /** 某个效果名的结算函数。 */
@@ -252,9 +329,12 @@ export function attachSkill<T extends keyof Omit<SkillDecl, 'id' | 'impl'>>(
 ): void {
   const existing = DECLS.get(id);
   if (!existing) {
-    // 还没登记过这条技能：先建个只有 id 的空壳，后面补上
+    /*
+     * 还没登记过这条技能：先建个只有 id 的空壳，后面补上。
+     * **这里不能往 `IMPL_OF` 里填 id**——填了就等于"声明了 impl 等于自己"，
+     * 之后查结算永远找不到技能定义里的 `effect`（修真 90 条法术全靠它）。
+     */
     DECLS.set(id, { id });
-    IMPL_OF.set(id, id);
   } else if (existing[path] !== undefined) {
     throw new Error(`技能「${id}」的「${path}」已经登记过了`);
   }

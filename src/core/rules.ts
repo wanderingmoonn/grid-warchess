@@ -168,7 +168,7 @@ import { memoByState, memoTable } from './memo.ts';
 import { combatTargetOf, isActiveCity, isCityUnit, sameTeam, skillsOf } from './query.ts';
 export { isActiveCity, sameTeam } from './query.ts';
 export { cityTiles, seatsOf };
-import { SKILL_EFFECTS, registerSkillEffect, SKILL_READY_CHECKS } from './skill-hooks.ts';
+import { auditSkillDecls, effectHandlerOf, implOf, skillDeclOf } from './skill-decl.ts';
 import type { SkillApi, SkillCtx, SkillHandler } from './skill-hooks.ts';
 import {
   distance, 
@@ -202,8 +202,6 @@ import {
   curseSourcesOf
 } from './auras.ts';
 
-// 重新导出，保持兼容
-export { SKILL_EFFECTS, registerSkillEffect };
 export type { SkillCtx, SkillHandler };
 export {
   idx, 
@@ -8149,8 +8147,9 @@ export function heroSkillsOf(
     }
 
     // 核心扩展：如果基础条件是“就绪”，再问一句扩展有没有别的限制
-    if (ready && SKILL_READY_CHECKS[k.id]) {
-      const checkResult = SKILL_READY_CHECKS[k.id]!(s, u, abilityApi);
+    const readyCheck = skillDeclOf(k.id)?.ready;
+    if (ready && readyCheck) {
+      const checkResult = readyCheck(s, u, abilityApi);
       if (checkResult !== true) {
         ready = false;
         // 如果扩展返回了字符串，说明是具体的动态原因（比如“移动力不足”）
@@ -8264,7 +8263,7 @@ function doHeroSkill(
 
   /*
    * 沉默这类"嘴被封住"的限制：只封法术，不封移动和普攻。
-   * 问在 `SKILL_EFFECTS` 之前——它连"这个效果有没有实现"都不该走到。
+   * 问在查结算之前——它连"这个效果有没有实现"都不该走到。
    */
   for (const e of activeExpansions(s)) {
     if (!e.hooks.canCastSkill) continue;
@@ -8272,7 +8271,12 @@ function doHeroSkill(
     if (no) return { ok: false, reason: no };
   }
 
-  const handler = SKILL_EFFECTS[skill.effect];
+  /*
+   * 2026-12-04（C-5）：不再按"效果名"查表，改走 `implOf`——它按
+   * ① 声明的 impl ② 技能定义自己的 effect ③ 技能 id 三级回退。
+   * 修真那 90 条法术的 effect 写在数据行里，所以第二级正是给它们用的。
+   */
+  const handler = effectHandlerOf(implOf(skill));
   if (!handler) return { ok: false, reason: `未实现的技能效果：${skill.effect}` };
 
   const c: SkillCtx = {
@@ -9352,3 +9356,20 @@ function pickUpAt(s: GameState, unit: Unit): void {
  */
 installOrbitalDrop({ visibleTilesOn });
 installReturnToOrbit();
+
+/*
+ * 技能声明对账（2026-12-04，C-5 末一步）。
+ *
+ * 放在这里而不是各个包自己检查：本文件处在依赖环的末端，模块顶层跑完时
+ * 所有扩展都已经注册好了。**放在别处会误报"还没注册"**。
+ *
+ * 查的是"声明带了自己的结算函数、但那段代码不在"这种错——以前它会静默，
+ * 玩家只看到"点技能没反应"，开发者查不出原因。
+ */
+{
+  const problems = auditSkillDecls();
+  if (problems.length > 0) {
+    console.warn(`[技能] ${problems.length} 条技能声明对不上，放技能会没反应：`);
+    for (const p of problems) console.warn(`  · ${p}`);
+  }
+}

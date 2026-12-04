@@ -136,7 +136,7 @@ import type { Strategist } from './ai-strategist.ts';
 import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from './ai-meta.ts';
 import { unitAiAddsOf, unitAiWarn } from './unit-ai.ts';
 import { claimedIdleIds, nextClaimedAction, primeUnitClaims } from './unit-ai-turn.ts';
-import { SKILL_AI_HINTS } from './skill-hooks.ts';
+import { skillDeclOf } from './skill-decl.ts';
 import {
   COMMIT_BUILD_BONUS,
   allAiGoals,
@@ -6579,7 +6579,11 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
      * 返回值三种：null = 现在不放；数字 = 值几分；`{score,x,y}` = 值几分并指定落点。
      * 一个提示抛错不该把整局打死——记一次，按"不放"处理。
      */
-    const hint = SKILL_AI_HINTS[k.effect];
+    /*
+     * 2026-12-04（C-5）：按技能 id 查，不再按效果名。
+     * 修真那 90 条法术的 effect 写在数据行里，按 id 才能每条各自挂 AI 提示。
+     */
+    const hint = skillDeclOf(k.id)?.ai;
     if (hint) {
       let r: ReturnType<typeof hint> = null;
       try {

@@ -363,9 +363,7 @@ import {
   hurtPhysical,
   refreshMemory,
   reactionFireOn,
-  registerSkillEffect,
   registerStatus,
-  SKILL_EFFECTS,
   STATUS_REGISTRY,
   buildSiteError,
   buildSiteIndices,
@@ -407,7 +405,6 @@ import { buildBattleCard } from '../src/core/battle-card.ts';
 import { logEventSays } from '../src/ui/log-fold.ts';
 import { playerView, onlyVisibleCells } from '../src/core/fog.ts';
 import { canSeeTile } from '../src/core/rules.ts';
-import { SKILL_TARGET_CELLS } from '../src/core/skill-hooks.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { levelById } from '../src/core/level.ts';
@@ -465,7 +462,7 @@ import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, t
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
 import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest, moveSkillFx } from '../src/core/save-migrate.ts';
 import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
-import { effectHandlerOf, implOfSkillId, registerSkill, skillDeclOf } from '../src/core/skill-decl.ts';
+import { auditSkillDecls, effectHandlerOf, implOf, implOfSkillId, registerEffect, registerSkill, skillDeclOf } from '../src/core/skill-decl.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
@@ -3788,7 +3785,7 @@ test('陨卵：落点由玩家点，空地也能放（2026-11-10 放宽）', () 
   const skill = (s.unitTypes['evil-dragon-king']!.skills ?? []).find((k) => k.id === 'dragon-egg')!;
   assert.equal(skill.targeting, 'point', '要声明成选点技能，界面才会进瞄准模式');
 
-  const cells = SKILL_TARGET_CELLS['dragon-egg']!({ state: s, view: s, self: dragon, skill }, abilityApi);
+  const cells = skillDeclOf('dragon-egg')!.targets!({ state: s, view: s, self: dragon, skill }, abilityApi);
   assert.ok(cells.length > 0, '射程内放得下蛋的格子都该高亮');
   assert.ok(cells.some((p) => p.x === 10 && p.y === 5), '(10,5) 贴着敌人，是合法落点');
   assert.ok(
@@ -16647,8 +16644,8 @@ test('状态与技能注册表：本体表里的每一条都得有人接', () =>
   assert.ok(skills.length > 0, '整张兵种表里应当有带主动技能的英雄');
   for (const sk of skills) {
     assert.ok(
-      SKILL_EFFECTS[sk.effect],
-      `${sk.name} 的效果「${sk.effect}」在 SKILL_EFFECTS 里没有处理器`,
+      effectHandlerOf(implOf(sk)),
+      `${sk.name} 的效果「${sk.effect}」找不到结算代码`,
     );
   }
   // 四条内置状态是老规矩里的硬数值，注册表里必须都在，且都在一张表上查
@@ -16715,7 +16712,7 @@ test('状态能改攻击力，面板与结算算的是同一个数', () => {
     '重复注册状态要报错',
   );
   assert.throws(
-    () => registerSkillEffect('dive', () => {}),
+    () => registerEffect('dive', () => {}),
     /已经注册过/,
     '重复注册技能效果要报错',
   );
@@ -23924,7 +23921,7 @@ test('旧存档修改器：老字段过一遍完整的读档（JSON → 局面�
   assert.equal(round!.version, CURRENT_VERSION, '读进来就是当前版本');
 });
 
-test('技能声明：全仓都不许再用旧写法（改一半最危险）', () => {
+test('技能声明：全仓都不许再用旧写法（防止旧入口被加回来）', () => {
   /*
    * **这条是 C-3 的守门员，起因是一次真事故。**
    *
@@ -23937,10 +23934,13 @@ test('技能声明：全仓都不许再用旧写法（改一半最危险）', ()
    * 只会让"某个附挂挂在旧表上、某个挂在新表上"，查的时候两边不一致。
    */
   /*
-   * 范围是**整个 `src/`**（C-4 起所有包都搬完了）：一个都不许剩。
+   * 范围是**整个 `src/`**：一个都不许剩。
    *
-   * 为什么是全仓而不是逐包：旧写法在新表里仍然能用，所以"某个包改了一半"
-   * 不会报错，只会让一部分附挂留在旧表、一部分进新表。只有"归零"能抓住这种错。
+   * 这条的历史：C-3 批量改修真包时，脚本漏掉了两份文件，而**旧写法在那时仍然能用**，
+   * 所以"改一半"不报错，只有 `散灵台` 那条功能用例把它抓出来。
+   * C-5 已经把五个旧入口**从代码里删掉**，所以现在写它们会直接编译不过；
+   * 这条用例留着，是防"有人为了省事又把旧入口加回来"——
+   * 一旦加回来，"改一半"的坑就重新出现，而且依然是静默的。
    */
   const offenders: string[] = [];
   const walk = (dir: string): void => {
@@ -23967,6 +23967,25 @@ test('技能声明：全仓都不许再用旧写法（改一半最危险）', ()
   );
 });
 
+test('技能声明：对账能抓出"说要用的结算代码不存在"', () => {
+  /*
+   * 以前这类错是**静默**的：玩家点技能没反应，开发者查不出原因。
+   * 现在 `auditSkillDecls()` 会在启动时扫一遍（`rules.ts` 末尾）。
+   *
+   * 判据：真实局面下必须是 0 条问题；故意造一条坏的，必须被列出来。
+   */
+  assert.deepEqual(auditSkillDecls(), [], '真实局面不该有对不上的声明');
+
+  // 造一条"说用某段代码，但那段代码不存在"
+  registerSkill({ id: 'z-audit-probe', impl: 'effect-that-does-not-exist' });
+  const found = auditSkillDecls();
+  assert.equal(found.length, 1, '应当正好抓到 1 条');
+  assert.ok(found[0]!.includes('z-audit-probe'), `报错要点名是哪条技能：${found[0]}`);
+
+  // 修真那 90 条法术不该被误报（它们的结算挂在族的 effect 上）
+  assert.ok(!found.some((x) => x.includes('palm-thunder')), '修真法术不该被误报');
+});
+
 test('技能声明：一条技能在一个地方登记，按 id 查得到全部附挂', () => {
   /*
    * 2026-12-04 技能合表的验收。
@@ -23979,8 +23998,9 @@ test('技能声明：一条技能在一个地方登记，按 id 查得到全部�
    *   ④ 同一个 id 登记两次要抛错，不许静默覆盖；
    *   ⑤ 修真包里"一条法术借别人的结算"这种，能写清 `impl`。
    */
-  // ① 老写法 → 声明
-  registerSkillEffect('decl-old-style', () => {});
+  // ① 新写法的效果登记 → 声明（旧入口已在 C-5 删除）
+  registerEffect('decl-old-style', () => {});
+  registerSkill({ id: 'decl-old-style' });
   assert.ok(skillDeclOf('decl-old-style'), '老写法的效果登记，应当也进声明表');
   assert.equal(implOfSkillId('decl-old-style'), 'decl-old-style', 'id 就是效果名时 impl 等于 id');
 
@@ -24002,7 +24022,7 @@ test('技能声明：一条技能在一个地方登记，按 id 查得到全部�
 
   // ④ 重复登记要抛错
   assert.throws(() => registerSkill({ id: 'decl-rich' }), /已经登记过/, '同一个 id 登记两次必须抛错');
-  assert.throws(() => registerSkillEffect('decl-old-style', () => {}), /已经注册过/, '同一个效果登记两次必须抛错');
+  assert.throws(() => registerEffect('decl-old-style', () => {}), /已经注册过/, '同一个效果登记两次必须抛错');
 
   // ⑤ 没登记过的技能：不抛错，只是查不到（缺项 = 没有这一项）
   assert.equal(skillDeclOf('这个技能不存在'), undefined);

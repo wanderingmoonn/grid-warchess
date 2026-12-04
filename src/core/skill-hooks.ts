@@ -3,20 +3,13 @@ import type { BoardId, BoardUnit, Element, GameState, PlayerId, Unit, UnitTypeDe
 import type { AbilityApi } from './ability-hooks.ts';
 import type { ResourceCost } from './resources.ts';
 /*
- * 2026-12-04：五个注册表收成了一份声明（见 `skill-decl.ts`）。
+ * 这个文件现在**只剩类型和上下文接口**（`SkillCtx` / `SkillAiCtx` / 各预览器的入参）。
  *
- * 这个文件里的五个 `registerSkillXxx` **还在**，但实现改成"往声明表里写一项"。
- * 这样做是为了让已经写好的几十个包**一行都不用改**就能先跑起来，
- * 然后一批批把调用点换成 `registerSkill({ id, effect, ai, preview, targets, ready })`。
- * 新代码请直接用 `registerSkill`。
+ * 五张注册表在 2026-12-04 收进 `skill-decl.ts` 了；旧入口全仓已经归零，
+ * `test:rules` 有一条用例盯着（"全仓都不许再用旧写法"）。
+ * **注册/查询一律用 `skill-decl.ts` 里的 `registerSkill` / `addSkillPart` /
+ * `skillDeclOf` / `implOf` / `effectHandlerOf`。**
  */
-import {
-  attachSkill,
-  effectHandlerOf,
-  registerEffect,
-  registerSkill,
-  skillDeclOf,
-} from './skill-decl.ts';
 
 export interface SkillApi extends AbilityApi {
   applyElementMul(
@@ -102,54 +95,9 @@ export interface SkillCtx {
 
 export type SkillHandler = (c: SkillCtx) => void;
 
-/**
- * 技能效果表。**只为兼容旧调用点保留**（测试和几个工具还在直接查它）。
- *
- * 新代码用 `effectHandlerOf(effect)`。这张对象是**按需生成的只读快照**——
- * 直接改它不会生效，也不会报错，所以别改。
- */
-export const SKILL_EFFECTS: Record<string, SkillHandler> = new Proxy(
-  {} as Record<string, SkillHandler>,
-  {
-    get: (_t, prop: string) => effectHandlerOf(prop),
-    has: (_t, prop: string) => effectHandlerOf(prop) !== undefined,
-    ownKeys: () => [],
-    getOwnPropertyDescriptor: () => undefined,
-  },
-);
 
-/**
- * 登记一个技能效果（老的写法）。
- *
- * `id` 在这里**同时是效果名和技能 id**——这覆盖了绝大多数情况。
- * "一条法术借用别人的结算"那种（id 和效果名不同）请用 `registerSkill`。
- */
-export function registerSkillEffect(id: string, handler: SkillHandler): void {
-  registerEffect(id, handler);
-  // 技能声明可能已经由别处建好了空壳（比如先登记了 ai），这里补上 effect 那半
-  const decl = skillDeclOf(id);
-  if (decl) {
-    if (decl.impl !== undefined) throw new Error(`技能「${id}」的结算已经登记过了`);
-    (decl as { impl?: string }).impl = id;
-  } else {
-    registerSkill({ id, impl: id });
-  }
-}
 
 /** 技能就绪检查的注册表 */
-/** 就绪检查表。只为兼容旧调用点保留；新代码读 `skillDeclOf(id)?.ready`。 */
-export const SKILL_READY_CHECKS: Record<string, (s: GameState, u: Unit, api?: AbilityApi) => boolean | string> = new Proxy(
-  {} as Record<string, (s: GameState, u: Unit, api?: AbilityApi) => boolean | string>,
-  {
-    get: (_t, prop: string) => skillDeclOf(prop)?.ready,
-    has: (_t, prop: string) => skillDeclOf(prop)?.ready !== undefined,
-    ownKeys: () => [],
-    getOwnPropertyDescriptor: () => undefined,
-  },
-);
-export function registerSkillReadyCheck(id: string, check: (s: GameState, u: Unit, api?: AbilityApi) => boolean | string): void {
-  attachSkill(id, 'ready', check);
-}
 
 /* ══════════════════════════════════════════════════════════════════
  * 「这个技能什么时候值得放」——技能自带的 AI 提示
@@ -209,33 +157,6 @@ export type SkillAiHintResult = number | { score: number; x?: number; y?: number
 
 export type SkillAiHint = (c: SkillAiCtx) => SkillAiHintResult;
 
-/** AI 提示表。只为兼容旧调用点保留；新代码读 `skillDeclOf(id)?.ai`。 */
-export const SKILL_AI_HINTS: Record<string, SkillAiHint> = new Proxy(
-  {} as Record<string, SkillAiHint>,
-  {
-    get: (_t, prop: string) => skillDeclOf(prop)?.ai,
-    has: (_t, prop: string) => skillDeclOf(prop)?.ai !== undefined,
-    ownKeys: () => [],
-    getOwnPropertyDescriptor: () => undefined,
-  },
-);
-
-/**
- * 注册一个技能的 AI 提示。key 是**效果 id**（`skill.effect`），不是技能 id。
- *
- * 重复注册直接抛错：和技能效果、单兵行为表同一条纪律——不许"开了某个包，
- * 同一个技能换了个脑子"，那种问题玩家永远查不清。
- */
-export function registerSkillAi(effect: string, hint: SkillAiHint): void {
-  /*
-   * 老的 key 是**效果名**，新的身份是**技能 id**。现有的几个调用点里两者同名
-   * （`soul-devour` / `dragon-egg`），所以直接按 id 登记。
-   *
-   * 将来真有"一条法术借别人的结算又要单独给它写 AI"的情况，
-   * 应当用 `registerSkill({ id, effect, ai })` —— 那种情形下 key 本来就该是 id。
-   */
-  attachSkill(effect, 'ai', hint);
-}
 
 export interface SkillPreviewCtx {
   state: GameState;
@@ -249,20 +170,6 @@ export interface SkillPreviewCtx {
 /** 返回这个技能打向 target 时，会波及的所有格子索引 (y * w + x) */
 export type SkillPreviewer = (c: SkillPreviewCtx) => number[];
 
-/** 预览器表。只为兼容旧调用点保留；新代码读 `skillDeclOf(id)?.preview`。 */
-export const SKILL_PREVIEWERS: Record<string, SkillPreviewer> = new Proxy(
-  {} as Record<string, SkillPreviewer>,
-  {
-    get: (_t, prop: string) => skillDeclOf(prop)?.preview,
-    has: (_t, prop: string) => skillDeclOf(prop)?.preview !== undefined,
-    ownKeys: () => [],
-    getOwnPropertyDescriptor: () => undefined,
-  },
-);
-
-export function registerSkillPreview(id: string, previewer: SkillPreviewer): void {
-  attachSkill(id, 'preview', previewer);
-}
 
 /**
  * "选点类技能"（`targeting: 'point'`）里，玩家**能点**的格子。
@@ -296,18 +203,3 @@ export type SkillTargetCells = (c: {
       board?: BoardId;
       cells: Array<{ x: number; y: number }>;
     };
-
-/** 可选格表。只为兼容旧调用点保留；新代码读 `skillDeclOf(id)?.targets`。 */
-export const SKILL_TARGET_CELLS: Record<string, SkillTargetCells> = new Proxy(
-  {} as Record<string, SkillTargetCells>,
-  {
-    get: (_t, prop: string) => skillDeclOf(prop)?.targets,
-    has: (_t, prop: string) => skillDeclOf(prop)?.targets !== undefined,
-    ownKeys: () => [],
-    getOwnPropertyDescriptor: () => undefined,
-  },
-);
-
-export function registerSkillTargetCells(effect: string, fn: SkillTargetCells): void {
-  attachSkill(effect, 'targets', fn);
-}

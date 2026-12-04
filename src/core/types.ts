@@ -264,7 +264,7 @@ export interface SkillDef {
    *     不受此标记影响）。
    *
    * 和 `Unit.custom` 一个道理：只存不读、只透传不解释，
-   * 让扩展在自己的 `SKILL_EFFECTS` 里自行判定。
+   * 让扩展在自己的技能声明里自行判定。
    */
   custom?: Record<string, unknown>;
 }

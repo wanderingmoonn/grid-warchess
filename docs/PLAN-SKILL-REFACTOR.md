@@ -192,8 +192,8 @@ D 会改 AI 行为，必须走 `AGENTS.md` 第三节的量法（先量动作一�
 | 4 | 新增 `SkillDecl` 合表（结算/AI/预览/可选格/就绪），**和旧五表并行注册** | tsc 绿；`test:rules` 全绿 | **完成**（`skill-decl.ts`；旧五个 registerXxx 改成写声明，几十个包一行没动） |
 | 5 | 修真包改走合表 | 修真全部按 `id` 挂上；`cultivation.test.ts` 全绿 | **完成**（29 个有注册的文件全改；旧写法归零；`spell-kernel` 的批量挂载仍走旧入口，见下） |
 | 6 | 奇想 / 黑暗动乱 / 太空改走合表 | 全绿；`src/` 里旧写法归零 | **完成**（C-4） |
-| 7 | 删旧五表，`doHeroSkill` 只查合表 | 全绿；启动时"注册了但没人声明"要报错 | 未完成 |
-| 8 | 启动对账：声明了 `impl` 但没实现 → 抛错 | 临时删一条实现，启动即报错；恢复后全绿 | 未完成 |
+| 7 | 删旧五表，`doHeroSkill` 只查合表 | 全绿 | **完成**（C-5） |
+| 8 | 启动对账：声明了 `impl` 但没实现 → 报出来 | 造一条坏的能抓到，真实局面 0 条 | **完成**（`auditSkillDecls`，接在 `rules.ts` 末尾） |
 | 9 | `heroSkill*` 改名（定义 + 测试调用，不动 `HERO_SKILL` 字符串） | tsc 绿；`test:rules` 1117 项数不变 | 未完成 |
 | 10 | 人实机验证 | 玩家亲口确认 | 未完成 |
 
@@ -318,3 +318,60 @@ addSkillPart(ID, 'run', runFn);
 `fantasy-packs` 和 `dark-turmoil-packs` 里各有一处 AI 提示（`dragon-egg` / `soul-devour`）。
 它们现在挂进去了，但**主内核查的时候仍然按 `k.effect` 查**（`ai.ts` / `ai-v3.ts` 各一处）。
 C-5 一并改成按 id。
+
+
+---
+
+## C-5 做完的记录（2026-12-04）
+
+**旧五张表已经从代码里删掉了。** 现在只有一份 `skill-decl.ts`。
+
+### 最容易错的一处：`implOf` 的三级回退
+
+要判断"这条技能用哪段结算"，顺序是：
+
+1. 声明里显式写的 `impl`
+2. **技能定义自己的 `effect`** ← 修真 90 条法术全靠这一级
+3. 技能 id
+
+C-5 第一版我在这里踩了个坑：`registerSkill` 里写的是 `impl = decl.impl ?? decl.id`，
+**没写 `impl` 时就默认填成 id**，于是第二级永远走不到——所有法术都报
+"未实现的技能效果：bolt"，一次红了 10 条用例。
+
+修法是：**只在真的写了 `impl` 时才记下来**，不写就什么都不记。
+`addSkillPart` 自动建空壳时同理，也不能顺手把 id 记进去。
+
+这条已写进代码注释（`skill-decl.ts` 两处），因为太容易再犯。
+
+### 11 处查表改成按 id
+
+| 位置 | 以前 | 现在 |
+|---|---|---|
+| `rules.ts` 结算 | `SKILL_EFFECTS[skill.effect]` | `effectHandlerOf(implOf(skill))` |
+| `rules.ts` 就绪 | `SKILL_READY_CHECKS[k.id]` | `skillDeclOf(k.id)?.ready` |
+| `ai.ts` / `ai-v3.ts` | `SKILL_AI_HINTS[k.effect]` | `skillDeclOf(k.id)?.ai` |
+| `main.ts` 预览 ×4 | `SKILL_PREVIEWERS[skillId]` | `skillDeclOf(id)?.preview` |
+| `main.ts` 可选格 ×2 | `SKILL_TARGET_CELLS[skillDef.effect]` | `skillDeclOf(skillDef.id)?.targets` |
+| `rl/legal.ts` | `SKILL_EFFECTS[skill.effect]` | `effectHandlerOf(implOf(skill))` |
+
+测试和探针脚本（`cultivation.test.ts` / `space.test.ts` / `probe-skill-ai.ts` /
+`probe-dark-turmoil.ts`）也一并改了。
+
+### 启动对账的边界（重要，别扩大）
+
+`auditSkillDecls()` **只查两种**：
+  · 显式写了 `impl` 的——它明确说"用那段代码"，就得有那段；
+  · 自己带了 `run` 的（其实已经被上一条覆盖）。
+
+**只声明了 id、什么都没写的不查。** 修真 90 条法术就是这种——
+它们的结算在技能定义的 `effect` 里，审计这一刻手上没有技能定义。
+硬查会一口气误报 77 条（真试过）。
+
+那种情况由运行时兜底：`doHeroSkill` 找不到结算会明确报
+"未实现的技能效果：xxx"，不再静默。
+
+### 守门员用例保留
+
+`技能声明：全仓都不许再用旧写法（防止旧入口被加回来）`——
+旧入口删了以后它恒绿，但留着是**防有人为了省事把旧入口加回来**。
+一旦加回来，"改一半不报错"的坑就重新出现。

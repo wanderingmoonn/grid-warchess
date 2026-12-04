@@ -17,7 +17,7 @@
 import { boardIdOf } from '../src/core/board.ts';
 import { abilityApi, applyAction } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { SKILL_AI_HINTS } from '../src/core/skill-hooks.ts';
+import { skillDeclOf } from '../src/core/skill-decl.ts';
 import type { SkillAiCtx } from '../src/core/skill-hooks.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 
@@ -108,7 +108,7 @@ console.log('技能 AI 提示探针\n');
 
 /* ── 1. 注册表 ──────────────────────────────────────────────────── */
 console.log('[1] 注册表');
-const hint = SKILL_AI_HINTS[EGG];
+const hint = skillDeclOf(EGG)?.ai;
 check('dragon-egg 已经有人注册提示（不再是核心里的 case）', !!hint);
 if (!hint) {
   console.log('\n没有提示，后面的用例没有意义');

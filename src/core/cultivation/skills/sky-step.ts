@@ -39,7 +39,7 @@ function canSkyStep(s: GameState, u: Unit, api: AbilityApi): string | null {
   return null;
 }
 
-// 就绪检查按 **skill.id** 查（见 rules.ts 的 SKILL_READY_CHECKS[k.id]），
+// 就绪检查按 **skill.id** 查（见 skill-decl.ts 的 skillDeclOf(id).ready），
 // 不是按 effect 名——两者同名时无所谓，不同名时写错就静默失效。
 
 registerSkill({

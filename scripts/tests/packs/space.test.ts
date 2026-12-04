@@ -123,7 +123,7 @@ import {
 import { enterLane, laneTurnsFor } from '../../../src/core/space/transit.ts';
 import { hazardFromAttrs } from '../../../src/core/hazard.ts';
 import { effectAt, effectOfUnit } from '../../../src/core/seasons/effect.ts';
-import { SKILL_TARGET_CELLS } from '../../../src/core/skill-hooks.ts';
+import { skillDeclOf } from '../../../src/core/skill-decl.ts';
 import type { Board, GameState, Terrain, Unit } from '../../../src/core/types.ts';
 
 /** 地球铺平（这些用例只关心规则，不关心地形） */
@@ -1733,7 +1733,7 @@ test('核心舱：轨道观测——曼哈顿半径 3 一直亮，换点/核心�
    * 界面靠这个字段先切图再进瞄准——返回错了，玩家会在站上对着 5×5 点，
    * 而规则层判的是地球坐标。
    */
-  const cellsDecl = SKILL_TARGET_CELLS['station-observe']!({
+  const cellsDecl = skillDeclOf('station-observe')!.targets!({
     state: cur,
     board,
     self: core,
@@ -2749,7 +2749,7 @@ test('返航：有多座站时要自己选，没选不让落；选好之后落�
   // ③ 选第二座 → 落到第二座
   const ok = setReturnStation(cur, cur.units.find((u) => u.id === guard.id)!, `return:station:${second}`);
   assert.ok(ok, '选站本身要成功');
-  const spots = (SKILL_TARGET_CELLS['return-to-orbit']!(
+  const spots = (skillDeclOf('return-to-orbit')!.targets!(
     { state: cur, board: EARTH, self: cur.units.find((u) => u.id === guard.id)!, skill: {} },
     abilityApi,
   ) as { board?: string; cells: Array<{ x: number; y: number }> });
@@ -2839,7 +2839,7 @@ test('回轨道：充能两回合（期间不能动、被打不打断），第�
   );
 
   // 选点声明的是**站那张图**
-  const decl = SKILL_TARGET_CELLS['return-to-orbit']!(
+  const decl = skillDeclOf('return-to-orbit')!.targets!(
     { state: cur, board: EARTH, self: after2, skill: skill!.def },
     abilityApi,
   );
@@ -2884,7 +2884,7 @@ test('轨道空降：只落全队看得见的空地，能落城市/水面/已占
   assert.equal(skill!.def.cooldown, 2, '冷却两个自己的回合');
 
   // ① 选点声明的是脚下的地球
-  const decl = SKILL_TARGET_CELLS['orbital-drop']!({ state: cur, board, self: trooper, skill: skill!.def }, abilityApi);
+  const decl = skillDeclOf('orbital-drop')!.targets!({ state: cur, board, self: trooper, skill: skill!.def }, abilityApi);
   assert.equal(Array.isArray(decl), false, '要声明目标图');
   assert.equal((decl as { board?: string }).board, EARTH, '目标图是脚下的地球');
   const cells = (decl as { cells: Array<{ x: number; y: number }> }).cells;
@@ -3122,7 +3122,7 @@ test('攻击型机械臂：跨站盲剪——空甲板被剪烂，核心舱点�
 
   assert.equal(cannonAimBoard(cur, cannon), foe.board, '同轨道只有一座敌站：自动瞄上');
 
-  const decl = SKILL_TARGET_CELLS['station-bombard']!({
+  const decl = skillDeclOf('station-bombard')!.targets!({
     state: cur,
     view: cur,
     self: cannon,
