@@ -241,6 +241,13 @@ registerStatus({
   tier: 1,
   from: 'cultivation',
   order: 741,
+  detail: (_val, data) => {
+    const d = data as Record<string, number> | undefined;
+    const parts: string[] = [];
+    if (d?.vision) parts.push(`视野 +${d.vision}`);
+    if (d?.range) parts.push(`射程 +${d.range}`);
+    return parts.length ? parts.join('、') : '视野与射程提高';
+  },
   modifyVision: (_s, u, _v, vision) => vision + (spellStateData(u, LING_MU_STATUS)?.vision ?? 0),
   modifyRange: (_s, u, _v, range) => range + (spellStateData(u, LING_MU_STATUS)?.range ?? 0),
 });
@@ -256,6 +263,10 @@ registerStatus({
   tier: 1,
   from: 'cultivation',
   order: 742,
+  detail: (_val, data) => {
+    const mul = (data as Record<string, number> | undefined)?.atkMul;
+    return mul ? `攻击伤害 ×${mul}` : '攻击伤害成倍提高';
+  },
   /*
    * 倍率**不走 `modifyAtk`**：那个是加减法（返回的是攻击力，不是伤害）。
    * 体术 ×3 说的是"打出来的伤害"，写进面板攻击力会让玩家按 ×3 去算
@@ -275,6 +286,15 @@ registerStatus({
   tier: 2,
   from: 'cultivation',
   order: 743,
+  detail: (_val, data) => {
+    const d = data as Record<string, number> | undefined;
+    if (!d) return '移动、攻击次数、溅射半径都提高';
+    const parts: string[] = [];
+    if (d.move) parts.push(`移动 +${d.move}`);
+    if (d.attacks) parts.push(`攻击次数 +${d.attacks}`);
+    if (d.splash) parts.push(`溅射 +${d.splash}`);
+    return parts.join('、') || '移动、攻击次数、溅射半径都提高';
+  },
   modifyMove: (_s, u, _v, move) => move + (spellStateData(u, TIAN_MO_STATUS)?.move ?? 0),
   modifyAttacks: (_s, u, _v, attacks) => attacks + (spellStateData(u, TIAN_MO_STATUS)?.attacks ?? 0),
   modifySplash: (_s, u, _v, splash) => splash + (spellStateData(u, TIAN_MO_STATUS)?.splash ?? 0),
@@ -352,6 +372,10 @@ registerStatus({
   tier: 2,
   from: 'cultivation',
   order: 748,
+  detail: (_val, data) => {
+    const mv = (data as Record<string, number> | undefined)?.move;
+    return mv ? `移动力变成 ${mv}（可以一步千里）` : '这一回合可以一步千里';
+  },
   modifyMove: (_s, u, _v, move) => Math.max(move, spellStateData(u, TIAN_WAI_STATUS)?.move ?? move),
 });
 

@@ -3607,6 +3607,12 @@ registerStatus({
    * 魔抗是奇想包给核心带来的东西，不该让状态系统认识它。
    * 圣旗的「魔抗 +4」由 `FANTASY.hooks.modifyMagicRes` 实现（见下面）。
    */
+  /* 悬停能看到具体加了几点（加值由技能参数决定，每条都不一样） */
+  detail: (_val, data) => {
+    const d = data as BannerData | undefined;
+    if (!d) return '护甲、魔抗提升，且免疫溅射';
+    return `护甲 +${d.armor}、魔抗 +${d.magicRes}、免疫溅射`;
+  },
   modifyArmor: (_s, u, _val, armor) => armor + bannerDataOf(u).armor,
   /* 免疫溅射：走"状态贡献标记"这条路，不给 StatusDef 单开字段 */
   grantsFlags: ['immuneSplash'],
@@ -3638,6 +3644,10 @@ registerStatus({
    * 取整用 `Math.round`，和原来 `buffArmorPctGain` 一致——
    * 面板和结算读同一个函数，才不会出现"面板写 149、打出来按 142 算"。
    */
+  detail: (_val, data) => {
+    const pct = (data as { armorPct?: number } | undefined)?.armorPct;
+    return pct === undefined ? '护甲按比例提升' : `护甲 +${Math.round(pct * 100)}%`;
+  },
   modifyArmor: (_s, u, _val, armor) => {
     const pct = (u.statusData?.['ward-pill'] as { armorPct?: number } | undefined)?.armorPct ?? 0;
     return armor + buffArmorPctGainLocal(armor, pct);
@@ -3685,6 +3695,12 @@ registerStatus({
    * 射程走**覆盖**而不是相加：投斧是"这一下改成射程 3"，
    * 不是"在原来的射程上加 3"。所以这里直接返回记录值。
    */
+  detail: (_val, data) => {
+    const d = data as { range?: number; rangeMul?: number } | undefined;
+    if (!d?.range) return '射程拉长，隔远伤害降低';
+    const pct = Math.round((d.rangeMul ?? 1) * 100);
+    return `射程 ${d.range}，隔 2 格以上只有 ${pct}% 伤害`;
+  },
   modifyRange: (_s, u, _v, range) => heroBuffDataOf(u, HERO_THROW_AXE)?.range ?? range,
   /*
    * 隔着一格以上只有六成伤害。
@@ -3715,6 +3731,14 @@ registerStatus({
   tier: 1,
   from: 'fantasy',
   order: 750,
+  detail: (_val, data) => {
+    const d = data as { moveBonus?: number; burnLayers?: number } | undefined;
+    if (!d) return '移动力提高，攻击附带灼烧';
+    const parts: string[] = [];
+    if (d.moveBonus) parts.push(`移动 +${d.moveBonus}`);
+    if (d.burnLayers) parts.push(`攻击附带 ${d.burnLayers} 层灼烧`);
+    return parts.join('、') || '移动力提高，攻击附带灼烧';
+  },
   modifyMove: (_s, u, _v, move) => move + (heroBuffDataOf(u, HERO_DIVE)?.moveBonus ?? 0),
 });
 
@@ -3729,6 +3753,13 @@ registerStatus({
   tier: 1,
   from: 'fantasy',
   order: 751,
+  detail: (_val, data) => {
+    const el = (data as { element?: string } | undefined)?.element;
+    const names: Record<string, string> = {
+      fire: '火', water: '水', nature: '自然', dark: '暗',
+    };
+    return el ? `这一击附带「${names[el] ?? el}」属性` : '这一击附带所选属性';
+  },
   /* 没有数值钩子：属性名是字符串，由 `fantasy-hit.ts` 读 `statusData` 判断 */
 });
 

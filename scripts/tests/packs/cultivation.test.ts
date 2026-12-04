@@ -46,6 +46,7 @@ import {
 } from '../../../src/core/cultivation/skills/blood-rite.ts';
 import { getCultivationPanelLines } from '../../../src/core/cultivation/panel.ts';
 import { detailCardHtml } from '../../../src/ui/panel.ts';
+import { registerStatus, STATUS_REGISTRY } from '../../../src/core/statuses.ts';
 import {
   QI_BUILDING_SOURCE,
   QI_MAX,
@@ -5520,3 +5521,48 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
   if (stats.failed > 0) process.exit(1);
 }
+
+test('状态悬停说明能读到"这次加了几点"，不是只有静态文案', () => {
+  /*
+   * 2026-12-04 状态并表 第 8 步。
+   *
+   * 面板原来只显示「圣旗 2 回合」+ 静态 summary「护甲、魔抗提升」，
+   * 玩家永远不知道这次加的是 3 点还是 5 点——而圣旗的加值由技能参数决定。
+   *
+   * 现在状态可以给 `detail(val, data)`，面板拿它当悬停说明。
+   * 这条钉住两件事：① 有 data 时用 detail；② data 缺失（旧存档只有回合数）
+   * 时退回 summary，**不能崩**。
+   */
+  registerStatus({
+    id: 'test-detail',
+    name: '用例·明细',
+    summary: '静态文案（用例专用）',
+    polarity: 'buff',
+    tier: 1,
+    from: 'test',
+    order: 9999,
+    detail: (_val, data) => {
+      const d = data as { amount?: number } | undefined;
+      return d?.amount === undefined ? undefined : `加了 ${d.amount} 点`;
+    },
+  });
+  try {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    const u = place2(s, 'A', 'qi-cultivator', 5, 5);
+    const ctx = () => ({
+      view: playerView(s, 'A'), me: 'A' as const, selectedUnit: u,
+      selectedCityId: null, selectedCampId: null, selectedTile: null,
+    });
+
+    // ① 有数据：用 detail
+    u.status = { 'test-detail': 2 };
+    u.statusData = { 'test-detail': { amount: 7 } };
+    assert.ok(detailCardHtml(ctx(), true).includes('加了 7 点'), '悬停要说出具体数值');
+
+    // ② 旧存档只有回合数：退回 summary，不能崩
+    u.statusData = {};
+    assert.ok(detailCardHtml(ctx(), true).includes('静态文案'), '没有数据时退回 summary');
+  } finally {
+    delete STATUS_REGISTRY['test-detail'];
+  }
+});

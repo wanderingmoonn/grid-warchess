@@ -2757,7 +2757,17 @@ function statusRow(u: Unit): string {
      * 没写 `label` 的走兜底「名称 N 回合」——绝大多数状态就是回合数。
      */
     const text = def?.label ? def.label(val) : `${name} ${val} 回合`;
-    chips.push(`<span class="status-chip st-${key}" title="${escapeHtml(def?.summary ?? name)}">
+    /*
+     * 悬停说明：优先用状态自己算的 `detail`（能读到"这次加了几点"），
+     * 没有就退回 `summary` 那句静态文案。
+     *
+     * 2026-12-04 第 8 步。以前只有 `summary`：「圣旗 2 回合」+
+     * "护甲、魔抗提升"——玩家不知道这次是 3 点还是 5 点，
+     * 而圣旗的加值由技能参数决定，每次可能不一样。
+     */
+    const data = u.statusData?.[key];
+    const detail = def?.detail?.(val, data) ?? def?.summary ?? name;
+    chips.push(`<span class="status-chip st-${key}" title="${escapeHtml(detail)}">
         <b>${escapeHtml(def?.label ? text : name)}</b>${def?.label ? '' : `<i>${val} 回合</i>`}
       </span>`);
   }
