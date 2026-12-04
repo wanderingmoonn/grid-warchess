@@ -131,7 +131,8 @@
     "diag:replay": "node --experimental-strip-types scripts/diag-replay.ts",
     "exams:all": "node --experimental-strip-types scripts/exams-all.ts",
     "replay:check": "node --experimental-strip-types scripts/check-replay.ts",
-    "probe:magic-ruler": "node --experimental-strip-types scripts/probe-magic-ruler.ts"
+    "probe:magic-ruler": "node --experimental-strip-types scripts/probe-magic-ruler.ts",
+    "verify:fantasy-magic": "node --experimental-strip-types scripts/verify-fantasy-magic.ts"
   },
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
