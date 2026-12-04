@@ -1128,6 +1128,57 @@ export interface UnitAiProfile {
   handler: (c: UnitAiCtx) => UnitAiResult;
 }
 
+/**
+ * 规则书兵种表里的**一列**，由扩展自己声明。
+ *
+ * ── 为什么要有它（2026-12-04）──────────────────────────────────
+ *
+ * 以前规则书的"魔攻 / 魔抗 / 属性"三列是**写死在构建脚本里**的：
+ *
+ *     const magic = kind === 'fantasy';     // ← 构建脚本认识"fantasy"
+ *     cols = magic ? [...'魔攻', ...'魔抗', ...'属性'] : [...]
+ *
+ * 也就是说：核心的数据定义里没有魔法了，构建脚本却还认识它——
+ * **换了个地方存同样的污染**。而且奇想包之外谁想加一列都得改构建脚本。
+ *
+ * 现在改成：**谁的数据谁声明**。构建脚本只负责"按声明的顺序把列排出来"，
+ * 它不认识任何具体概念（不知道"魔攻"是什么，只知道 `label` 字段）。
+ *
+ * ── 插在哪 ─────────────────────────────────────────────────
+ *
+ * 用 `after` 指定锚点，锚点是**基础列**（表里本来就有、不属于任何扩展的那些）：
+ *
+ *     名称 | 图标 | 来源 | 时代 | 造价 | 攻 | 甲 | 血 | 移 | 射 | 视 | 特性
+ *
+ * 比如魔攻在"攻"后面、魔抗在"甲"后面、属性在"视"后面。
+ * 多个扩展锚在同一个位置时，**按扩展注册顺序**依次插入（先后有确定性）。
+ */
+export interface ManualColumn {
+  /** 这一列印什么（表头文字）。例：'魔攻' */
+  label: string;
+  /**
+   * 插在哪一列之后。必须是基础列之一：
+   * `'atk' | 'armor' | 'hp' | 'move' | 'range' | 'vision'`。
+   *
+   * 不写 = 插在"特性"之前（最后一个数据列之后）。
+   */
+  after?: 'atk' | 'armor' | 'hp' | 'move' | 'range' | 'vision';
+  /**
+   * 从兵种定义里取这一格的内容。
+   *
+   * 返回 `undefined` 或空串 = 这一格印占位符（`—`）。
+   * **允许调扩展自己的函数**——构建脚本已经在调 `AbilityDef.valueLabel`，
+   * 调这个没有额外风险。
+   *
+   * 为什么给函数而不是"键名 + 格式"：有些列不是一个值，是几个值拼一句话
+   * （奇想的"属性"列要印 `火 · 怕水×1.5 · 抗光 0.7`）。用数据描述那种拼法
+   * 会很别扭，一个函数最直接。
+   */
+  cell: (def: UnitTypeDef) => string | undefined;
+  /** 这一列的样式类。`'num'` = 右对齐数字，`'traits'` = 文字说明。默认 `'num'` */
+  cls?: 'num' | 'traits';
+}
+
 export interface Expansion {
   id: string;
   name: string;
@@ -1157,6 +1208,13 @@ export interface Expansion {
   adjustDisplayedAttack?: (state: GameState, unit: Unit, attack: number) => { value: number; label: string } | undefined;
   /** 只为本局启用的扩展追加单位说明。 */
   unitDescription?: (state: GameState, owner?: PlayerId) => string | undefined;
+  /**
+   * 规则书兵种表要为本扩展的兵**额外显示哪几列**。
+   *
+   * 见 `ManualColumn` 的注释：以前这几列写死在构建脚本里，现在由数据方声明。
+   * **不声明 = 一列都不加**（基础兵种册子就是这种情况）。
+   */
+  manualColumns?: readonly ManualColumn[];
   /**
    * 这个扩展带来的**兵种能力**：名字、说明、以及实现（钩子）。
    *

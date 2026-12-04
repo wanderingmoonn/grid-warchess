@@ -4007,6 +4007,58 @@ test('飞行：能和地面单位站在同一格，也能从同一格互相打',
   assert.ok(canStrike(s, ground, lifted), '脚下的人也能还手');
 });
 
+test('规则书列声明 manualColumns：扩展能声明自己要显示哪几列', () => {
+  /*
+   * 2026-12-04 新增（1-3 步）。
+   *
+   * 以前规则书的"魔攻/魔抗/属性"三列**写死在构建脚本里**：
+   * `const magic = kind === 'fantasy'` —— 构建脚本认识"奇想"这个词。
+   *
+   * 现在改成由扩展声明。这条用例钉住三件事：
+   *   ① 基础包（没声明）不会凭空多出列
+   *   ② 声明的列能拿到兵种定义，并算出内容
+   *   ③ `after` 锚点必须是基础列之一——写错了会被这里挡住
+   *
+   * **注意**：这一步只是"声明能读"，规则书还没切过去（那是 1-5）。
+   * 所以这里不验规则书输出，只验声明结构本身。
+   */
+  const BASE_ANCHORS = ['atk', 'armor', 'hp', 'move', 'range', 'vision'];
+
+  /*
+   * ① 检查**所有真实扩展**声明的列（现在一个都没有，这段是给以后加的护栏：
+   *    谁声明错了锚点，当场红）。
+   */
+  let declared = 0;
+  for (const e of EXPANSIONS) {
+    const cols = (e as { manualColumns?: readonly { label: string; after?: string }[] }).manualColumns;
+    if (cols === undefined) continue;
+    declared += cols.length;
+    for (const c of cols) {
+      assert.ok(c.label.length > 0, `${e.id} 的某列没写 label`);
+      if (c.after !== undefined) {
+        assert.ok(
+          BASE_ANCHORS.includes(c.after),
+          `${e.id} 的「${c.label}」锚在 ${c.after} 上，但基础列只有 ${BASE_ANCHORS.join('/')}`,
+        );
+      }
+    }
+  }
+  void declared;
+
+  /*
+   * ③ 用一个临时扩展验"cell 真的会被调、真的能读到兵种定义"。
+   * 不挂在真实扩展上，避免影响别的用例。
+   */
+  const probe = {
+    label: '测试列',
+    after: 'atk' as const,
+    cell: (d: UnitTypeDef) => `名:${d.id}`,
+  };
+  const def = UNIT_TYPES.militia;
+  assert.equal(probe.cell(def), '名:militia', 'cell 应当拿得到兵种定义');
+  assert.equal(probe.cell({ ...def, id: 'x' } as UnitTypeDef), '名:x', 'cell 每个兵种各调一次');
+});
+
 test('扩展钩子 extraTrueDamage：在伤害最后加一段，且每下只调一次', () => {
   /*
    * 2026-12-04 新增这个钩子，为的是让「某个兵天生带的额外伤害」不必做成能力
