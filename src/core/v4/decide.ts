@@ -20,7 +20,7 @@ import { incomeNow } from './project.ts';
 import { unitWorth, upgradedCity } from './world.ts';
 import { cityTiles, effectiveStats, previewAttack, utype } from '../rules.ts';
 import { passable } from '../config.ts';
-import { EARTH } from '../board.ts';
+import { boardOf, EARTH } from '../board.ts';
 import { tileAtOn } from '../query.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
 import type { GameState } from '../types.ts';
@@ -853,7 +853,7 @@ function econCandidates(
    */
   const left = world.developTurns();
   const dbgLeft = v4Env('V4_UPGRADE_LOG') === '1';
-  if (dbgLeft) v4Say(`[up] 发展手数 left=${left}（城守得住→上限 ${Math.max(10, s.w * 2)}）\n`);
+  if (dbgLeft) v4Say(`[up] 发展手数 left=${left}（城守得住→上限 ${Math.max(10, boardOf(s, EARTH).w * 2)}）\n`);
   if (left <= 0) {
     if (dbgLeft) v4Say(`[up] 跳过原因：窗口太短（left=${left}）\n`);
     return undefined;

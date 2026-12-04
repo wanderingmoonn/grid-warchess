@@ -1973,7 +1973,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      * 按地图尺度估：`(宽 + 高) ÷ 2` 是该图"半个周长"量级的路程，除移动力就是手数。
      * 这不是"猜一个数"，是**同一个量纲的粗估**，而且 `via: 'map'` 会在打点里标出来。
      */
-    const span = Math.ceil((s.w + s.h) / 2 / move);
+    const span = Math.ceil((boardOf(s, EARTH).w + boardOf(s, EARTH).h) / 2 / move);
     const a0 = mine[0]!;
     return { left: span, fromCityId: a0.id, cityId: foes[0]!.id, move, steps: span * move, via: 'map' };
   };
@@ -2289,7 +2289,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     if (live.length === 0) return 0;
     /* 有一座城守不住 → 发展期立刻结束（守不住的时候不该再攒钱 / 升级） */
     if (!live.every((c) => defensible(c).state === 'hold')) return 0;
-    return Math.max(10, s.w * 2);
+    return Math.max(10, boardOf(s, EARTH).w * 2);
   };
 
 

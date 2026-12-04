@@ -900,7 +900,7 @@ function freshPlan(s: GameState, sp: Decision['spend'], turn: number): V4Memory[
    * 攒到一半就自己到期（又回到"每手重算"的病）。
    */
   const save = sp.saveTurns ?? 3;
-  const horizon = Math.max(1, Math.floor(s.w * 2));
+  const horizon = Math.max(1, Math.floor(boardOf(s, EARTH).w * 2));
   const span = Math.min(horizon, Math.max(3, Math.ceil(save * 1.5)));
   return { targetEra, since: turn, untilTurn: turn + span };
 }
