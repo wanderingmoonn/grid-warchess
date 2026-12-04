@@ -16,7 +16,7 @@
 | 3 | 接通 `modifyAtk`/`modifyRange`/`modifyAttacks`（现在引擎没接） | 面板数字与实伤一致（打一局对账） | 完成 |
 | 4 | 排序显式化：面板与结算共用一套按 `order` 排序，替换"按键序遍历" | 结果与现在逐行一致（**这一步只许不变**） | 完成 |
 | 5 | `u.buff`（圣旗/护体丹）搬进状态表 | 效果不变；**能像其他状态一样被净化清掉**（这就是这一步的验收，见下方决策 8） | 完成 |
-| 6 | 修仙 `custom.spellBuff` / `custom.shield` 搬进状态表，删掉 `spell-buff`、`spell-shield` 两个计时器 | 六门法术与护盾效果不变；**同样能被净化清掉**；面板开始显示 | 未完成 |
+| 6 | 修仙 `custom.spellBuff` / `custom.shield` 搬进状态表 | 六门法术与护盾效果不变；**同样能被净化清掉**；面板显示 | 完成 |
 | 7 | `heroBuff` 里"有回合数"的部分搬走（`range`/`moveBonus`/`burnLayers` 等） | 投斧/俯冲/刺客大师行为不变 | 未完成 |
 | 8 | 面板统一显示所有状态（含原来隐形的 `spellBuff`） | 实机把所有兵种点一遍，每条状态都能看到 | 未完成 |
 | 9 | 规则书写清 `neutral` 不参与等级免疫 | `npm run manual` 产物与代码同一次提交 | 未完成 |
@@ -455,3 +455,62 @@ function hasFlagOn(s, u, flag) {
 | `test:rules` | 1116 项 0 失败（含圣旗那条"魔抗+4、获得阵列"） |
 | `test:ui` | 391 项 0 失败 |
 | `StatusDef` 上还有没有魔抗/溅射字段 | **都没有了**（实测 `banner` 字段里只剩 `grantsFlags`） |
+
+### 第 6 步（2026-12-04，完成）
+
+**做了什么**：把 `custom.spellBuff` 和 `custom.shield` 的数值搬到 `statusData`。
+
+| 位置 | 数据源 | 调用点改动 |
+|---|---|---|
+| `spellBuffsOf()` / `applySpellBuffs()` | `custom.spellBuff` → `statusData['spell-buff']` | **0 处**（10 个调用点签名不变） |
+| `shieldOf()` / `putShield()` / `breakShield()` | `custom.shield` → `statusData['spell-shield']` | **0 处** |
+| `absorbDamage` 扣盾 | 漏了一处，写回 `custom.shield` | 1 处（测试抓出来的） |
+
+**做法要点：只换数据源，不改函数签名**
+
+`spellBuffsOf(u)` 有 10 个调用点，写法全是 `spellBuffsOf(x).字段 ?? 0`。
+只要函数签名和返回值不变，这 10 处一行都不用动。护盾同理。
+
+**为什么"删掉两个计时器"没有照做**
+
+原计划写的是"删掉 `spell-buff`、`spell-shield` 两个计时器"。
+**实际做的时候发现不能删**——它们是"这门法术还剩几回合"的唯一载体，删了就没地方放。
+
+用户的原意是"**取消借状态当计时器这种绕法**"，而不是"删掉状态"。
+现在做到的正是前者：数值和回合数**都在同一条状态上**（键都是状态 id），
+不再是"状态只管数数、数值在别处"。`spell-buff` 的注释已改写说明这件事。
+
+**为什么数值不能直接写进 `StatusDef`**
+
+`StatusDef` 是**全局唯一的模板**，六门法术加成数值各不相同。
+写进模板就成了"所有单位共享一份数值"。所以必须是：
+**模板描述规则，实例（`statusData`）携带数据**。
+
+**这一步实测抓到一个真 bug**
+
+护盾测试报 `70 !== 50`——盾值没跟着扣。
+原因是扣盾的 `absorbDamage` 里还在写 `custom.shield`（我漏了这一处）。
+这说明"搬家"必须靠测试兜底，光看 grep 会漏。
+
+**验收实测**
+
+```
+挂上术法加持：status = {"spell-buff":2}
+              statusData = {"spell-buff":{"atkMul":3,"range":1}}
+              custom 里还有 spellBuff 吗: (无)
+清空 status 后 spellBuffsOf = {}     ← 加成跟着状态一起消失
+
+放入护盾：status = {"spell-shield":2}
+          statusData = {"spell-shield":{"hp":50,"maxHp":50,"armor":3}}
+          custom 里还有 shield 吗: (无)
+碎盾后 shieldOf = undefined
+```
+
+**验证读数**
+
+| 项 | 结果 |
+|---|---|
+| `tsc --noEmit` | 0 错 |
+| `test:rules` | 1116 项 0 失败 |
+| `test:ui` | 391 项 0 失败 |
+| `custom` 里还有这两个字段吗 | **没有了**（grep 确认无读取） |

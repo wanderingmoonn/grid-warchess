@@ -131,8 +131,18 @@ registerStatus({
   name: '术法加持',
   summary: '身上挂着一门临时法术加成',
   /*
-   * 纯计时器，自身不带任何效果——真正的数值在 `Unit.custom.spellBuff`。
-   * **第 6 步会把它和 spellBuff 一起搬进状态表**，届时这条会消失。
+   * ── 2026-12-04 第 6 步：它不再是"空壳计时器" ─────────────────
+   *
+   * 以前它只负责数回合，数值放在 `Unit.custom.spellBuff`——那是
+   * "用状态系统给别的系统做闹钟"，也是这次重构要取消的绕法。
+   *
+   * 现在数值放在 `Unit.statusData['spell-buff']`，**键就是这条状态的 id**，
+   * 生命周期跟着状态走。逻辑上仍然是"状态带值"，只是值不在
+   * `StatusDef` 这个**模板**上（模板是共享的），而在单位自己身上。
+   *
+   * 为什么值不能写进 `StatusDef`：六门法术的加成数值各不相同，
+   * 而 `StatusDef` 是全局唯一的模板——写进去就成了"所有单位共享一份数值"。
+   * 这也是为什么 `statusData` 必须存在：**模板描述规则，实例携带数据**。
    */
   polarity: 'buff',
   tier: 1,
@@ -165,13 +175,22 @@ export interface SpellBuffs {
 }
 
 /**
- * 此刻生效的加成。状态没挂上就一律当 0——**不要**在到期时回头清理
- * `Unit.custom`：清理点会分散在三四处（被打死、被驱散、回合切换），
- * 漏一处就变成"buff 没了但加成还在"。以状态为准，custom 只当值仓库。
+ * 此刻生效的加成。状态没挂上就一律当 0。
+ *
+ * ── 2026-12-04 状态并表 第 6 步：数据源从 `custom.spellBuff` 换成 `statusData`
+ *
+ * 搬家前后**这个函数的签名和返回值完全不变**，所以 10 个调用点
+ * （hooks.ts 里的攻击/射程/视野/攻击次数/溅射/移动）一行都不用改。
+ *
+ * 为什么只换数据源：那些字段本质就是"这个状态改哪个属性多少"，
+ * 而 `StatusDef` 现在有 `modifyAtk` / `modifyRange` / `modifyAttacks` /
+ * `modifyVision` / `modifyMove` 了——**但**族 6 的加成有一半是
+ * "倍率"（体术 ×3、破碎虚空 ×2），不是加减法，`modifyXxx` 表达不了。
+ * 所以数值仍然放在 `statusData` 里，由包自己的钩子去读。见文件末尾说明。
  */
 export function spellBuffsOf(u: Unit): SpellBuffs {
   if (((u.status?.[BUFF_STATUS] ?? 0) as number) <= 0) return {};
-  return ((u.custom?.['spellBuff'] as SpellBuffs | undefined) ?? {});
+  return ((u.statusData?.[BUFF_STATUS] as SpellBuffs | undefined) ?? {});
 }
 
 /**
@@ -192,7 +211,7 @@ export function spellBuffsOf(u: Unit): SpellBuffs {
 export function applySpellBuffs(u: Unit, turns: number, buffs: SpellBuffs): void {
   u.status ??= {};
   u.status[BUFF_STATUS] = Math.max(u.status[BUFF_STATUS] ?? 0, turns);
-  u.custom = { ...(u.custom ?? {}), spellBuff: buffs };
+  u.statusData = { ...(u.statusData ?? {}), [BUFF_STATUS]: buffs };
 }
 
 /**

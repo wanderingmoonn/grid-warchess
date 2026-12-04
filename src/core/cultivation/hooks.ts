@@ -14,7 +14,7 @@ import {
 import { regenMana } from './mana.ts';
 import { isStunned, spellBuffsOf } from './spell-statuses.ts';
 import { marksOf, marksAt } from '../marks.ts';
-import { shieldOf, breakShield } from './skills/shield.ts';
+import { shieldOf, breakShield, SHIELD_STATUS } from './skills/shield.ts';
 import { reviveMarkOf } from './skills/revive.ts';
 import { applySpellBuffs } from './spell-statuses.ts';
 import { TI_JIE_LING_SHEN_BIND_RADIUS, HUN_DENG_RATIO } from './skills/summon.ts';
@@ -522,8 +522,14 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			breakShield(victim);
 			return amount;
 		}
-		// 没碎：改 shield.hp 本身（同一个对象，写回 custom 保持一致）
-		victim.custom = { ...(victim.custom ?? {}), shield: { ...sh, hp: sh.hp - amount } };
+		/*
+		 * 没碎：把新盾值写回**同一条状态的数据**。
+		 *
+		 * 2026-12-04 第 6 步：原来是写回 `custom.shield`，现在写 `statusData`。
+		 * 键就是状态 id `spell-shield`——数据跟着状态走，盾碎了状态没了，
+		 * 数据自然读不到，不需要额外清理。
+		 */
+		victim.statusData = { ...(victim.statusData ?? {}), [SHIELD_STATUS]: { ...sh, hp: sh.hp - amount } };
 		return amount;
 	},
 	// 射程修正
