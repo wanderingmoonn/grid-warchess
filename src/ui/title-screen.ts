@@ -16,12 +16,13 @@
 
 import { unitInsignia, type UnitRole } from './unit-insignia.ts';
 import { titleMatchPreview, type TitleMatchPreview } from './title-match-preview.ts';
-import { createAngledBoard } from './angled-board.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
 import { EARTH } from '../core/board.ts';
 import { playerView, viewOnBoard } from '../core/fog.ts';
+import { earthTiles } from '../core/query.ts';
 import { uiIcon } from './icons.ts';
 import type { GameState, Terrain } from '../core/types.ts';
+import { loadTerrainRelief } from './terrain-relief.ts';
 
 export interface TitleOptions {
   /** 本机有没有可以接着打的对局 */
@@ -34,7 +35,7 @@ export interface TitleOptions {
   onNew: () => void;
   /** 肉鸽模式（切片）：一路打三关，打完回结算 */
   onRogue: () => void;
-  /** 新手教程：一条三分钟的固定局面，教选兵/移动/攻击/结束回合/攻城 */
+  /** 打开新手教程选关。 */
   onTutorial: () => void;
   /**
    * 第一次来（没打过一局、也没看过教程）。
@@ -45,6 +46,7 @@ export interface TitleOptions {
    */
   firstVisit?: boolean;
   onContinue: () => void;
+  onClose?: () => void;
   onOnline: () => void;
   onManual: () => void;
   /** 兵种编辑器：原来在顶栏，现在只留在这里 */
@@ -86,17 +88,18 @@ function buildTitleDioramaState(): GameState {
     w: 'water',
     c: 'city',
   };
+  const tiles = earthTiles(s);
   let i = 0;
   for (const row of rows) {
     for (const ch of row) {
-      if (s.tiles[i]) s.tiles[i]!.terrain = mapChar[ch] ?? 'plain';
+      if (tiles[i]) tiles[i]!.terrain = mapChar[ch] ?? 'plain';
       i += 1;
     }
   }
   s.fog = false;
   s.cities = [
-    { id: 'cA', owner: 'A', x: 0, y: 6, size: 2, hp: 30, maxHp: 30, armor: 1, era: 1 },
-    { id: 'cB', owner: 'B', x: 6, y: 0, size: 2, hp: 80, maxHp: 80, armor: 5, era: 6 },
+    { kind: 'city', id: 'cA', owner: 'A', x: 0, y: 6, size: 2, hp: 30, maxHp: 30, armor: 1, era: 1 },
+    { kind: 'city', id: 'cB', owner: 'B', x: 6, y: 0, size: 2, hp: 80, maxHp: 80, armor: 5, era: 6 },
   ];
   const candidates = [
     { id: 'u1', type: 'militia', owner: 'A' as const, x: 2, y: 5, hp: 28, moved: false, acted: false, kills: 0 },
@@ -204,39 +207,50 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
 
   // 真机浏览器下统一使用 3D 斜俯视实时沙盘（有存档则实景呈现当前战局，无存档则展示跨时代微缩沙盘；jsdom 自动回退静态沙盘）
   let dioramaCanvas: HTMLCanvasElement | null = null;
-  if (typeof win.CanvasRenderingContext2D === 'function') {
-    const table = layer.querySelector<HTMLElement>('.title-sandtable');
-    if (table) {
-      const wrap = doc.createElement('span');
-      wrap.className = 'title-iso-wrap';
-      const canvas = doc.createElement('canvas');
-      canvas.className = 'title-iso-canvas';
-      const badge = doc.createElement('span');
-      badge.className = 'title-iso-badge';
-      const saveView = opts.preview ? viewOnBoard(opts.preview.view, EARTH) : null;
-      const canShowSaveIso = !!saveView && saveView.state.w <= 24 && saveView.state.h <= 24;
-      badge.textContent = canShowSaveIso ? '3D 实景战局' : '3D 斜俯视';
-      wrap.append(canvas, badge);
-      const angled = createAngledBoard(canvas, doc.baseURI || win.location.href);
-      if (angled) {
-        if (canShowSaveIso && saveView) {
-          angled.draw(saveView);
-          table.replaceWith(wrap);
-          dioramaCanvas = canvas;
-        } else if (!preview) {
-          const diorama = buildTitleDioramaState();
-          angled.draw(playerView(diorama, 'A'));
-          table.replaceWith(wrap);
-          dioramaCanvas = canvas;
+  const table = layer.querySelector<HTMLElement>('.title-sandtable');
+  const prior = opts.preview;
+  if (table && typeof win.CanvasRenderingContext2D === 'function' &&
+      (!prior || (prior.view.state.w <= 24 && prior.view.state.h <= 24))) {
+    // 先显示可操作的首页，再加载立体预览。
+    win.requestAnimationFrame(() => win.setTimeout(() => {
+      if (!table.isConnected) return;
+      void import('./angled-board.ts').then(({ createAngledBoard }) => {
+        if (!table.isConnected) return;
+        const wrap = doc.createElement('span');
+        wrap.className = 'title-iso-wrap';
+        const canvas = doc.createElement('canvas');
+        canvas.className = 'title-iso-canvas';
+        const badge = doc.createElement('span');
+        badge.className = 'title-iso-badge';
+        const saveView = prior ? viewOnBoard(prior.view, EARTH) : null;
+        const canShowSaveIso = !!saveView && saveView.state.w <= 24 && saveView.state.h <= 24;
+        badge.textContent = canShowSaveIso ? '3D 实景战局' : '3D 斜俯视';
+        wrap.append(canvas, badge);
+        const angled = createAngledBoard(canvas, { cacheGround: false });
+        if (angled) {
+          if (canShowSaveIso && saveView) {
+            angled.draw(saveView, undefined, undefined, loadTerrainRelief(win));
+            table.replaceWith(wrap);
+            dioramaCanvas = canvas;
+          } else if (!preview) {
+            const diorama = buildTitleDioramaState();
+            angled.draw(playerView(diorama, 'A'));
+            table.replaceWith(wrap);
+            dioramaCanvas = canvas;
+          }
         }
-      }
-    }
+      }).catch((error) => console.warn('[首页] 立体预览加载失败', error));
+    }, 0));
   }
 
+  let closed = false;
   const close = (): void => {
+    if (closed) return;
+    closed = true;
     if (dioramaCanvas) dioramaCanvas.hidden = true;
     layer.remove();
     win.removeEventListener('keydown', onKey);
+    opts.onClose?.();
   };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Escape' && opts.hasSave) close();
@@ -252,7 +266,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         opts.onNew();
         break;
       case 'tutorial':
-        close();
         opts.onTutorial();
         break;
       case 'continue':

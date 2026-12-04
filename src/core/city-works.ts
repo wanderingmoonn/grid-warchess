@@ -19,7 +19,9 @@
  *      产出平庸、耐久 +35%，于是最划算的用法是把它修在隘口上堵路。
  */
 
+import { earthW, earthTiles } from './query.ts';
 import { navigable } from './config.ts';
+import { increaseCityMaxHp } from './city.ts';
 import { isProducer } from './produce.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Terrain, UnitTypeDef } from './types.ts';
@@ -288,7 +290,7 @@ function taxableOutputOf(s: GameState, p: PlayerId): number {
     if (u.owner !== p || u.hp <= 0) continue;
     const def = s.unitTypes[u.type];
     if (!def || def.id === TAX_UNIT) continue;
-    const tile = s.tiles[u.y * s.w + u.x];
+    const tile = earthTiles(s)[u.y * earthW(s) + u.x];
     const terrain = tile?.terrain ?? 'plain';
 
     // 能直接产粮/材的（扩展自己写的 yieldByTerrain）：原样计入
@@ -405,6 +407,12 @@ const EXTRA_BUILDS: Record<string, string[]> = {
   crew: ['quarry', 'granary', 'brickworks', 'cementworks', 'materialbase'],
 };
 
+export function cityWorksRecruitBonus(s: GameState, player: PlayerId, earners: number, targetEarners: number): number {
+  if (!s.config.expansionIds.includes('city-works') || !(earners < targetEarners)) return 0;
+  const res = s.players[player].res;
+  return (res?.food ?? 0) < 120 || (res?.material ?? 0) < 100 ? 30 : 0;
+}
+
 export const CITY_WORKS: Expansion = {
   id: 'city-works',
   name: '城郭与物料',
@@ -492,7 +500,7 @@ export const CITY_WORKS: Expansion = {
       const ecoBuilding = isEcoBuilding(def);
       if (!ecoUnit && !ecoBuilding) return yields;
 
-      const tile = state.tiles[unit.y * state.w + unit.x];
+      const tile = earthTiles(state)[unit.y * earthW(state) + unit.x];
       const terrain = tile?.terrain ?? 'plain';
 
       /*
@@ -539,7 +547,9 @@ export const CITY_WORKS: Expansion = {
     produceBlocked: ({ state, source, target }) => {
       if (target.id !== TAX_UNIT) return null;
       const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
-      const era = playerEraOf(state, owner);
+      if (!owner) return null;
+  if (!owner) return null;
+  const era = playerEraOf(state, owner);
       const cap = Math.max(1, era);
       const have = state.units.filter(
         (u) => u.owner === owner && u.type === TAX_UNIT && u.hp > 0,
@@ -622,8 +632,7 @@ export const CITY_WORKS: Expansion = {
 
       // 4) 主城：血更厚（城市是这一局的核心，3×3 的城不该比 2×2 的还脆）
       for (const city of state.cities) {
-        city.maxHp = Math.round(city.maxHp * 1.5);
-        city.hp = city.maxHp;
+        increaseCityMaxHp(city, Math.round(city.maxHp * 1.5) - city.maxHp);
       }
 
       // 5) 场上已有的建筑按新上限补血（开局就有城郊设施的场景、读档后的沙盒）

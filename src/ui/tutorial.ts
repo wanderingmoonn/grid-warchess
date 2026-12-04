@@ -13,22 +13,26 @@
  *   只要他换个顺序，教程就会卡住并显示"请点结束回合"，而他其实早就做完了。
  *   绑状态就不会——我们只关心"那个农民掉血了没有""城破了没有"。
  *
- * 为什么 B 席由教程代按结束回合：
- *   教程局里 B 不接 AI（见 core/tutorial.ts 文件头）。不代按的话，玩家结束回合后
- *   界面会停在"对方回合"，而对面永远不会动——新手会以为游戏卡了。所以只要看到
- *   `current === 'B'`，就延迟一帧替他按下结束回合，并配一句话解释"对面也在动"。
+ * 对手由教程驱动。第一关自动交回回合，第二关按固定目标走子。
  *
  * 卡片挂在 body 上，不挂 #app：`render()` 每帧会整块重写 #app 里的东西，
  * 挂进去等于每帧重建一次卡片（动画会闪、按钮会丢焦点）。
  */
-import { reachableTiles, unitsOf } from '../core/rules.ts';
+import { earthW, earthH } from '../core/query.ts';
+import { incomeOf, reachableTiles, unitsOf } from '../core/rules.ts';
+import { CROSSING_BRIDGE, CROSSING_HILL, nextCrossingEnemyAction } from '../core/tutorial-crossing.ts';
+import { SUPPLY_FIELD, nextSupplyEnemyAction } from '../core/tutorial-supply.ts';
+import { COUNTER_GUARD, nextCounterEnemyAction } from '../core/tutorial-counter.ts';
 import type { Action, GameState } from '../core/types.ts';
+import { parseTutorialLesson, TUTORIAL_LESSONS, type TutorialLesson } from './tutorial-lessons.ts';
 
 export interface TutorialHooks {
   /** 走 main 自己的应用路径（存档、渲染、联机同步都由它管） */
   apply: (a: Action) => void;
   /** 退出教程：main 负责把玩家原来那局还回去 */
-  exit: () => void;
+  exit: (selectLesson?: boolean) => void;
+  startLesson?: (lesson: TutorialLesson) => void;
+  refresh?: () => void;
 }
 
 interface Ctx {
@@ -77,11 +81,14 @@ interface Step {
 }
 
 const ME = 'A';
-const MY_ID = 'tut-mine';
+/** 第一关玩家手里的兵种。原来靠写死的单位 id（`tut-mine`）认人，
+ *  但第一关改成 `LevelDef` 之后 id 由建局器生成（`u0`…），所以改成按"我的兵种"取。 */
+const MY_TYPE = 'militia';
 
-const myUnit = (s: GameState) => s.units.find((u) => u.id === MY_ID) ?? null;
+const myUnit = (s: GameState) =>
+  s.units.find((u) => u.owner === ME && u.type === MY_TYPE) ?? s.units.find((u) => u.owner === ME) ?? null;
 const bait = (s: GameState) => s.units.find((u) => u.owner === 'B') ?? null;
-const foeCity = (s: GameState) => s.cities.find((c) => c.owner === 'B') ?? null;
+const foeCity = (s: GameState) => s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') ?? null;
 const ownCity = (s: GameState) => s.cities.find((c) => c.owner === ME) ?? null;
 
 /** 敌城四邻：走到这些格子上才能攻城 */
@@ -93,7 +100,7 @@ function cityRing(s: GameState): Array<{ x: number; y: number }> {
     for (let x = c.x - 1; x <= c.x + c.size; x++) {
       const inside = x >= c.x && x < c.x + c.size && y >= c.y && y < c.y + c.size;
       if (inside) continue;
-      if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
+      if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
       out.push({ x, y });
     }
   }
@@ -113,8 +120,8 @@ function allowedDestinations(s: GameState): Array<{ x: number; y: number }> {
   if (!u || !b) return [];
   const out: Array<{ x: number; y: number }> = [];
   for (const i of reachableTiles(s, u).keys()) {
-    const x = i % s.w;
-    const y = Math.floor(i / s.w);
+    const x = i % earthW(s);
+    const y = Math.floor(i / earthW(s));
     // 相邻（四邻：斜着走一步要花两步，所以斜角不算相邻）
     if (Math.abs(x - b.x) + Math.abs(y - b.y) === 1) out.push({ x, y });
   }
@@ -124,7 +131,7 @@ function allowedDestinations(s: GameState): Array<{ x: number; y: number }> {
 /** 这一步允不允许落在这个格子上（只在「走过去」那一步设限） */
 export function tutorialAllowsMove(state: GameState, x: number, y: number): boolean {
   if (!active) return true;
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   if (!step || step.key !== 'move') return true;
   return allowedDestinations(state).some((p) => p.x === x && p.y === y);
 }
@@ -147,7 +154,7 @@ function snapOf(s: GameState, tile: { x: number; y: number } | null = null): Sna
   };
 }
 
-const STEPS: Step[] = [
+const BASICS_STEPS: Step[] = [
   {
     key: 'goal',
     title: '赢的条件只有一个',
@@ -162,7 +169,10 @@ const STEPS: Step[] = [
       const u = myUnit(c.state);
       return u ? [{ x: u.x, y: u.y }] : [];
     },
-    done: (c) => c.selectedId === MY_ID,
+    done: (c) => {
+      const u = myUnit(c.state);
+      return Boolean(u) && c.selectedId === u!.id;
+    },
   },
   {
     key: 'move',
@@ -219,8 +229,8 @@ const STEPS: Step[] = [
     title: '最后一步：把城打下来',
     body: (c) => {
       const f = foeCity(c.state);
-      if (f?.ruined) return '城已经塌了，但它还不归你——把兵走进废墟，才算接管。\n（走之前先点一下你的兵）';
-      return '走到城墙边上（亮起来的格子），选中你的兵，再点那座城。\n打破城墙后派兵进去接管，这局就赢了。';
+      if (f?.ruined) return '让地面部队走进废墟，选中这支部队，再点击「重建」。';
+      return '让部队走到城墙边上。选中部队，再点城墙发起攻击。';
     },
     markCity: true,
     mark: (c) => {
@@ -236,10 +246,128 @@ const STEPS: Step[] = [
   {
     key: 'done',
     title: '赢了',
-    body: () => '这就是一局棋的骨架：选兵 → 移动 → 攻击 → 结束回合 → 升级城市 → 造兵 → 攻城接管。\n\n这一局没教扩展包、迷雾、多人模式和指挥官模式——那些等你打赢一局标准的再来。\n下面点「回到首页」，去开一局真的。',
+    body: () => '你接管了敌城。下一关练两支兵怎么配合。',
   },
 ];
 
+const CROSSING_STEPS: Step[] = [
+  {
+    key: 'crossing',
+    title: '守住渡口',
+    body: () => hintVisible
+      ? '民兵守桥，弓手上丘陵。从丘陵射向对岸谷地时，射程从 3 格变成 4 格。'
+      : '击退两名民兵，保住弓手。敌人会从桥上压过来，想想两支兵各站哪。',
+    mark: () => hintVisible ? [CROSSING_BRIDGE, CROSSING_HILL] : [],
+    done: ({ state }) => state.winner !== null,
+  },
+  {
+    key: 'done',
+    title: '守住了渡口',
+    body: ({ state }) => state.winner === ME
+      ? '你击退了两名敌兵，弓手也保住了。占住过河的路，远程兵就有空间出手。' + checkpointNote(state)
+      : '弓手阵亡了。重试时先守住桥口，再找弓手够得到敌人的位置。',
+  },
+];
+
+const SUPPLY_STEPS: Step[] = [
+  {
+    key: 'supply',
+    title: '守住补给',
+    body: ({ state }) => {
+      if (state.turn === 1) return hintVisible
+        ? '让农民走到亮着的平原，每回合多收 7 金。新回合开始时到账。'
+        : '敌兵正在接近。先看看顶栏的金币和每回合收入，再决定怎么守住城。';
+      if (hintVisible) return (ownCity(state)?.era ?? 1) > 1
+        ? '民兵可以撤进城内。铁器时代可以招募长枪兵，让它来接战。'
+        : '先补兵可立刻添一份战力。也可以攒够 220 金升级，下一回合再补铁器兵。';
+      return `回合收入已到账。按当前站位，下回合预计 +${incomeOf(state, ME)} 金。用这笔钱守城，击退两名敌兵。`;
+    },
+    mark: ({ state }) => hintVisible && state.turn === 1 ? [SUPPLY_FIELD] : [],
+    done: ({ state }) => state.winner !== null,
+  },
+  {
+    key: 'done',
+    title: '守住了补给',
+    body: ({ state }) => state.winner === ME
+      ? '你守住了城。把敌军到达的时间和金币到账的时间放在一起算，就知道该先补兵还是先攒钱。'
+      : '城墙被打空了。重试时可以先补兵，或先把农民移到平原，再积攒升级的钱。',
+  },
+];
+
+/**
+ * 第四关：别硬拼。
+ *
+ * 这一关不再分步——它就是个"看一眼、想一下、自己试"的小局面。
+ * 判定只有一条：骠骑兵倒下。其余交给结算页的 checkpoint 说。
+ */
+const COUNTER_STEPS: Step[] = [
+  {
+    key: 'counter',
+    title: '别硬拼',
+    body: () => hintVisible
+      ? '骠骑兵每挨一下都还手一半伤害：民兵打它 9 点，自己吃 11 点，三刀之后先倒下的是民兵。'
+        + '两个远程兵轮流后退、轮流开火——它追谁，另一个就打它。'
+      : `对面那个骠骑兵正朝你压过来（它在 ${COUNTER_GUARD.x}, ${COUNTER_GUARD.y}）。`
+        + '先别急着让民兵上——先想清楚这一下打下去，谁亏。',
+    mark: () => hintVisible ? [COUNTER_GUARD] : [],
+    done: ({ state }) => state.winner !== null,
+  },
+  {
+    key: 'done',
+    title: '打退了骠骑兵',
+    body: ({ state }) => state.winner === ME
+      ? '骠骑兵倒下了。你刚才做的事，就是"交换比"：让够不着你的兵去输出。' + checkpointNote(state)
+      : '你的兵全倒下了。硬拼换不过它：民兵打它 9 点、自己吃 11 点，三刀之后先倒的是民兵。',
+  },
+];
+
+/** 每一关"学会了没有"的判据。空数组＝这一关只看胜负 */
+interface LessonCheck {
+  key: string;
+  met: (state: GameState) => boolean;
+  /** 没做到时，结算页上说的那句话。要具体到"你哪一步没做" */
+  miss: string;
+}
+
+const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
+  1: [],
+  2: [
+    {
+      key: 'archer-from-hill',
+      met: () => actionLog.some((a) => a.kind === 'ATTACK' && a.actorType === 'archer' && a.actorOnHill),
+      miss: '你的弓手一次都没从丘陵上开火——"站高一点射得更远"就是这一关的全部。',
+    },
+  ],
+  // 第三关保持原样：它教的是"收入到账后怎么花"，赢下来就等于学会了
+  3: [],
+  4: [
+    {
+      key: 'melee-never-into-hussar',
+      met: () => !actionLog.some((a) => a.kind === 'ATTACK' && a.targetType === 'hussar' && a.actorType !== 'crossbow' && a.actorType !== 'archer'),
+      miss: '你让近战单位去打骠骑兵了：它每挨一下都还手一半伤害，那一刀是亏的。',
+    },
+    {
+      key: 'both-ranged-fired',
+      met: () => new Set(
+        actionLog.filter((a) => a.kind === 'ATTACK' && (a.actorType === 'archer' || a.actorType === 'crossbow')).map((a) => a.actorId),
+      ).size >= 2,
+      miss: '两个远程兵没有都开过火。拉扯的意思是：它追谁，另一个就打它。',
+    },
+  ],
+};
+
+/** 赢了但没做到时，追加在结算文案后面的那段话 */
+function checkpointNote(state: GameState): string {
+  if (state.winner !== ME) return '';
+  const missed = (LESSON_CHECKS[lesson] ?? []).filter((c) => !c.met(state));
+  if (!missed.length) return '';
+  return '\n\n不过这一局有个地方没练到：\n· ' + missed.map((c) => c.miss).join('\n· ');
+}
+
+const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: SUPPLY_STEPS, 4: COUNTER_STEPS };
+let steps = BASICS_STEPS;
+let lesson: TutorialLesson = 1;
+let hintVisible = false;
 let active = false;
 let stepIndex = 0;
 let snap: Snap = {
@@ -257,18 +385,67 @@ let card: HTMLElement | null = null;
  */
 let hostDoc: Document | null = null;
 let marked: HTMLElement[] = [];
-let endingTurn = false;
+let enemyTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * 玩家做过的动作，只留判定要用的几个事实。
+ *
+ * 为什么需要它：checkpoint 要回答的是"他**是不是这样做**才赢的"——比如第二关
+ * "弓手有没有从丘陵上开过火"。光看终局状态看不出来：弓手活着、敌人死了，
+ * 但他完全可能全程站在平地射完。所以要记动作，不是记结果。
+ */
+export interface TutorialActionNote {
+  kind: Action['type'];
+  actorId: string;
+  actorType: string;
+  /** 出手那一刻这个兵站在丘陵上（射程加成只在这里生效） */
+  actorOnHill: boolean;
+  targetType?: string;
+}
+let actionLog: TutorialActionNote[] = [];
+
+/** main 在应用每个动作**之前**调一次（要用应用前的局面判断地形） */
+export function tutorialNote(action: Action, before: GameState): void {
+  if (!active) return;
+  const actorId = 'unitId' in action ? (action.unitId as string | undefined) : undefined;
+  if (!actorId) return;
+  const actor = before.units.find((u) => u.id === actorId);
+  if (!actor) return;
+  const targetId = 'targetId' in action ? (action.targetId as string | undefined) : undefined;
+  const target = targetId ? before.units.find((u) => u.id === targetId) : undefined;
+  const tile = before.tiles[actor.y * earthW(before) + actor.x];
+  actionLog.push({
+    kind: action.type,
+    actorId,
+    actorType: actor.type,
+    actorOnHill: tile?.terrain === 'hill',
+    targetType: target?.type,
+  });
+}
+
+/** 只给用例用：看这一次教学里玩家做过哪些动作 */
+export function tutorialActionLog(): readonly TutorialActionNote[] {
+  return actionLog;
+}
 
 export function tutorialOn(): boolean {
   return active;
 }
 
-export function tutorialStart(h: TutorialHooks, host?: HTMLElement): void {
+export function tutorialLesson(): TutorialLesson | null {
+  return active ? lesson : null;
+}
+
+export function tutorialStart(h: TutorialHooks, host?: HTMLElement, id: TutorialLesson = 1): void {
+  tutorialExit();
   hostDoc = host?.ownerDocument ?? (typeof document === 'undefined' ? null : document);
   hooks = h;
+  lesson = id;
+  steps = LESSON_STEPS[id];
   active = true;
   stepIndex = 0;
-  endingTurn = false;
+  hintVisible = false;
+  actionLog = [];
 }
 
 export function tutorialSnapshot(state: GameState, tile: { x: number; y: number } | null = null): void {
@@ -281,9 +458,9 @@ export function tutorialMarks(state: GameState): {
   cityId: string | null;
   ownCityId: string | null;
 } {
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   if (!active || !step) return { tiles: [], cityId: null, ownCityId: null };
-  const tiles = (step.mark?.({ state, selectedId: null, tile: null }) ?? []).map((p) => p.y * state.w + p.x);
+  const tiles = (step.mark?.({ state, selectedId: null, tile: null }) ?? []).map((p) => p.y * earthW(state) + p.x);
   const cityId = step.markCity ? (foeCity(state)?.id ?? null) : null;
   const ownCityId = step.markOwnCity ? (ownCity(state)?.id ?? null) : null;
   return { tiles, cityId, ownCityId };
@@ -298,7 +475,7 @@ export function tutorialMarks(state: GameState): {
  */
 export function tutorialBlocking(): boolean {
   if (!active) return false;
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   return Boolean(step) && !step.done;
 }
 
@@ -308,23 +485,39 @@ export function tutorialBlocking(): boolean {
  * 布景代码里，反而看不出每一步在验什么。
  */
 export function tutorialGoto(key: string): void {
-  const i = STEPS.findIndex((x) => x.key === key);
+  const i = steps.findIndex((x) => x.key === key);
   if (i >= 0) stepIndex = i;
 }
 
 /** 当前步骤（给用例断言用） */
 export function tutorialStep(): string {
-  return STEPS[stepIndex]?.key ?? 'off';
+  return steps[stepIndex]?.key ?? 'off';
 }
 
 export function tutorialExit(): void {
   active = false;
+  clearTimeout(enemyTimer);
+  enemyTimer = undefined;
   hooks = null;
   for (const el of marked) el.classList.remove('tut-ring');
   marked = [];
   card?.remove();
   card = null;
 }
+
+/** 每一关的敌方行动：没有登记的就是"对面只会按结束回合"（第一关） */
+const ENEMY_ACTIONS: Partial<Record<TutorialLesson, (s: GameState) => Action>> = {
+  2: nextCrossingEnemyAction,
+  3: nextSupplyEnemyAction,
+  4: nextCounterEnemyAction,
+};
+
+/** 输了的时候卡片标题：说清楚"没守住的是什么"，不要只说"失败" */
+const FAIL_TITLES: Partial<Record<TutorialLesson, string>> = {
+  2: '弓手阵亡',
+  3: '补给城失守',
+  4: '全军覆没',
+};
 
 /**
  * 每次渲染后调一次。返回 true 表示"教程替玩家做了一个动作"，
@@ -337,25 +530,25 @@ export function tutorialTick(
 ): boolean {
   if (!active || !hooks || !hostDoc) return false;
 
-  // B 席：教程代按结束回合。延迟一帧，避免在 render 里再触发一次 render 的递归。
+  // 第一关让对面直接过回合。实战关逐步走子，让玩家看清敌兵从哪来。
   if (state.current !== ME && !state.winner) {
-    if (!endingTurn) {
-      endingTurn = true;
-      setTimeout(() => {
-        endingTurn = false;
-        if (active && hooks) hooks.apply({ type: 'END_TURN' } as Action);
-      }, 300);
+    const nextAction = ENEMY_ACTIONS[lesson] ?? null;
+    if (enemyTimer === undefined) {
+      enemyTimer = setTimeout(() => {
+        enemyTimer = undefined;
+        if (active && hooks) hooks.apply(nextAction ? nextAction(state) : { type: 'END_TURN' });
+      }, nextAction ? 450 : 300);
     }
-    paint(state, selectedId, tile, '对面在走它的回合……（这一局它不会打你）');
+    paint(state, selectedId, tile, nextAction ? '敌军正在推进。' : '对面在走它的回合……（这一局它不会打你）');
     return false;
   }
 
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   if (!step) return false;
   if (step.done && step.done({ state, selectedId, tile }, snap)) {
     stepIndex += 1;
     snap = snapOf(state, tile);
-    if (stepIndex >= STEPS.length) {
+    if (stepIndex >= steps.length) {
       tutorialExit();
       return false;
     }
@@ -374,7 +567,7 @@ function paint(
   override?: string,
 ): void {
   const doc = hostDoc;
-  const step = STEPS[stepIndex];
+  const step = steps[stepIndex];
   if (!doc || !step) return;
 
   if (!card) {
@@ -389,6 +582,9 @@ function paint(
       <p class="tut-body"></p>
       <div class="tut-foot">
         <button class="btn btn-primary" data-tut="next" type="button">继续</button>
+        <button class="btn btn-primary" data-tut="lesson" type="button" hidden></button>
+        <button class="btn" data-tut="hint" type="button" hidden aria-pressed="false">提示</button>
+        <button class="btn" data-tut="lessons" type="button" hidden>选关</button>
         <button class="btn" data-tut="done" type="button" hidden>回到首页</button>
       </div>
     `;
@@ -404,9 +600,18 @@ function paint(
         // 只有讲解步（没有 done）才允许手动继续；有 done 的步必须真做到
         stepIndex += 1;
         snap = snapOf(state, tile);
-        if (stepIndex >= STEPS.length) hooks?.exit();
+        if (stepIndex >= steps.length) hooks?.exit();
         else paint(state, selectedId, tile);
         return;
+      }
+      if (act === 'lesson') {
+        const targetLesson = parseTutorialLesson(btn.dataset.lesson);
+        if (targetLesson) hooks?.startLesson?.(targetLesson);
+      }
+      if (act === 'lessons') hooks?.exit(true);
+      if (act === 'hint') {
+        hintVisible = !hintVisible;
+        hooks?.refresh?.();
       }
       if (act === 'done') hooks?.exit();
     });
@@ -426,12 +631,25 @@ function paint(
   const selEl = step.markSel ? doc.querySelector<HTMLElement>(step.markSel) : null;
   if (selEl) { selEl.classList.add('tut-ring'); marked.push(selEl); }
 
-  card.querySelector('.tut-step')!.textContent = `第 ${stepIndex + 1} / ${STEPS.length} 步`;
-  card.querySelector('.tut-title')!.textContent = step.title;
+  const failed = state.winner === 'B';
+  card.querySelector('.tut-step')!.textContent = lesson === 1
+    ? `第 ${stepIndex + 1} / ${steps.length} 步` : `新手教程 · 第 ${lesson} 关`;
+  card.querySelector('.tut-title')!.textContent = failed && lesson !== 1
+    ? FAIL_TITLES[lesson] ?? '失败了' : step.title;
   card.querySelector('.tut-body')!.textContent = override ?? step.body({ state, selectedId, tile });
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;
   const done = card.querySelector<HTMLButtonElement>('[data-tut="done"]')!;
   const isLast = step.key === 'done';
+  const nextLesson = failed ? undefined : parseTutorialLesson(String(lesson + 1));
+  const lessonButton = card.querySelector<HTMLButtonElement>('[data-tut="lesson"]')!;
+  lessonButton.hidden = !isLast || !hooks?.startLesson;
+  lessonButton.dataset.lesson = String(nextLesson ?? lesson);
+  lessonButton.textContent = nextLesson ? `下一关 · ${TUTORIAL_LESSONS[nextLesson].name}` : failed ? '重试本关' : '再玩一次';
+  card.querySelector<HTMLButtonElement>('[data-tut="lessons"]')!.hidden = !isLast || !hooks?.startLesson;
+  const hint = card.querySelector<HTMLButtonElement>('[data-tut="hint"]')!;
+  hint.hidden = lesson === 1 || isLast || state.current !== ME;
+  hint.setAttribute('aria-pressed', String(hintVisible));
+  hint.textContent = hintVisible ? '收起提示' : '提示';
   next.hidden = Boolean(step.done) || isLast;
   done.hidden = !isLast;
 }

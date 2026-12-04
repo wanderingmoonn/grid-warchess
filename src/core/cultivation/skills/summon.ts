@@ -180,7 +180,7 @@ registerSkillEffect('summon', (c) => {
    * 用 `freeNeighbor` 而不是"先 spawn 一个试试"：那样万一灵力不够，
    * 试出来的那个单位已经落在场上了——白白多一个兵，而且没有任何提示。
    */
-  if (!c.api.freeNeighbor(c.view, self, unitType)) {
+  if (!c.api.freeNeighbor(c.state, self, unitType)) {
     c.result.ok = false;
     c.result.reason = '身边没有能站的位置';
     return;

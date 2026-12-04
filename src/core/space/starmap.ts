@@ -18,7 +18,7 @@
  * 好处是存档、回放、联机快照全都天然带上——它们在克隆整个 state，不需要兼容层。
  */
 
-import type { BoardId, GameState, StarLane, StarNode, StarNodeId, Starmap } from '../types.ts';
+import type { BoardId, GameState, StarLane, StarNode, StarNodeId, Starmap, Unit } from '../types.ts';
 import { boardIdOf, boardName, EARTH } from '../board.ts';
 import { MOON_BOARD } from './moon.ts';
 
@@ -102,6 +102,29 @@ export function starmapOf(s: GameState): Starmap | undefined {
 export function peekStarmap(s: GameState): Starmap | undefined {
   if (s.starmap) return s.starmap;
   return s.boards?.[MOON_BOARD] ? createStarmap({ moon: true }) : undefined;
+}
+
+/**
+ * 某个单位所在那座站**下方那颗星球**的棋盘 id（不在站上 / 站不在轨道上 → null）。
+ *
+ * 这是"跨图选点"最常用的那句查询：轨道观测、轨道空降、回轨道都是
+ * "站在轨道上，要选脚下那颗星球的格子"。
+ *
+ * ── 为什么放在这里而不是 `station.ts` ──────────────────────
+ *
+ * 它只依赖星图本身。放进 `station.ts` 会形成
+ * `astronaut → orbital-drop → station → expansions → space-age → astronaut`
+ * 的循环，模块初始化顺序一乱就炸——2026-12-03 真炸过一次：
+ * 跑规则书时报 `Cannot access 'EXPANSIONS' before initialization`。
+ *
+ * 注意星图上**没有独立的"轨道节点"**：建站时 `map.stations.push({ at: node.id })`，
+ * 那个 node 就是星球节点（`kind: 'planet'` / `'moon'`）。
+ */
+export function stationSurfaceBoard(s: GameState, u: Unit): BoardId | null {
+  const board = boardIdOf(u);
+  const rec = peekStarmap(s)?.stations.find((st) => st.board === board);
+  if (!rec) return null;
+  return nodeById(s, rec.at)?.board ?? null;
 }
 
 export function nodeById(s: GameState, id: StarNodeId): StarNode | undefined {

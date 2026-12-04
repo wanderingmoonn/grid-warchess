@@ -13,11 +13,16 @@
  * 一律"克隆再改"：调用方失败时要能整块丢掉，不留半截状态。
  */
 
-import { CONFIG, eraDef } from './config.ts';
+import { earthW, earthH, earthTiles } from './query.ts';
+import { terrainNameOf } from './terrain-defs.ts';
+import { boardIdOf, boardOf, EARTH } from './board.ts';
+import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } from './bridges.ts';
+
+import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
 import { canStandAt, cityAt, citySizeOf, coversTile } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
-import type { City, GameState, PlayerId, Terrain, Unit } from './types.ts';
+import type { BoardId, GameState, PlayerId, Terrain, Unit } from './types.ts';
 
 export type SandboxResult = { ok: true; state: GameState } | { ok: false; reason: string };
 
@@ -30,22 +35,25 @@ export function placeUnit(
   type: string,
   x: number,
   y: number,
+  /** 摆到**哪张图**（2026-12-02 加；缺省地球）。上帝模式在月球/空间站上摆兵时传当前图 */
+  board: BoardId = EARTH,
 ): SandboxResult {
   const def = s.unitTypes[type];
   if (!def) return { ok: false, reason: '这一局里没有这个兵种' };
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return { ok: false, reason: '点到棋盘外面了' };
+  const grid = boardOf(s, board);
+  if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) return { ok: false, reason: '点到棋盘外面了' };
 
   // 对方的城里不放兵。
   //
   // 不是不允许（canStandAt 根本不管城归谁），而是故意堵住：在敌人的城里
   // 摆一个兵，会产生一个规则层从没设计过的局面——城既没被攻陷也没被包围，
   // 却站着敌方部队，"占城"那套判定永远不会触发。想打城就在城外面摆兵。
-  const city = cityAt(s, x, y);
-  if (city && city.owner !== owner) {
+  const city = cityAt(s, x, y, board);
+  if (city?.owner && city.owner !== owner) {
     return { ok: false, reason: `这是${s.players[city.owner].name}的城，兵摆不进去` };
   }
 
-  const tile = s.tiles[y * s.w + x];
+  const tile = grid.tiles[y * grid.w + x];
   if (!tile) return { ok: false, reason: '点到棋盘外面了' };
 
   // 建筑走建造那一套地形规则（buildOn），不是走位那一套。
@@ -54,14 +62,15 @@ export function placeUnit(
   // "陆军不能站水里"把它挡掉——用 canStandAt 判建筑，结果就是沙盒里
   // 一座桥都架不起来，而桥恰恰是最想摆上来试的东西之一。
   if (def.buildOn) {
+    if (bridgeAt(tile)) return { ok: false, reason: '这里已经有桥面了' };
     if (!def.buildOn.includes(tile.terrain)) {
-      const names = def.buildOn.map((t) => CONFIG.terrainName[t]).join('、');
+      const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
       return { ok: false, reason: `${def.name} 只能建在${names}上` };
     }
-    if (s.units.some((u) => u.x === x && u.y === y)) {
+    if (s.units.some((u) => boardIdOf(u) === board && u.x === x && u.y === y)) {
       return { ok: false, reason: '这一格已经站着东西了' };
     }
-  } else if (!canStandAt(s, x, y, type)) {
+  } else if (!canStandAt(s, x, y, type, {}, board)) {
     const why = def.domain === 'water' ? '船只能停在水上、桥面或浅滩上' : '这一格站不住（水、山，或者已经有人了）';
     return { ok: false, reason: `${def.name}：${why}` };
   }
@@ -73,6 +82,7 @@ export function placeUnit(
     owner,
     x,
     y,
+    ...(board === EARTH ? {} : { board }),
     hp: def.maxHp,
     kills: 0,
     // 摆上场就能动、能打：沙盒里没有"刚造出来要等一回合"这回事，
@@ -82,6 +92,8 @@ export function placeUnit(
     ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
   };
   next.units.push(unit);
+  layUnitBridge(next, unit);
+  settleCompletedBridges(next);
   return { ok: true, state: next };
 }
 
@@ -104,15 +116,16 @@ function nextCityId(s: GameState): string {
  */
 export function sandboxCityProblem(s: GameState, left: number, top: number): string | null {
   const size = citySizeOf(s);
-  if (left < 0 || top < 0 || left + size > s.w || top + size > s.h) {
+  if (left < 0 || top < 0 || left + size > earthW(s) || top + size > earthH(s)) {
     return `城要占 ${size}×${size} 格，这个角放不下`;
   }
 
   for (let dy = 0; dy < size; dy++) {
     for (let dx = 0; dx < size; dx++) {
-      const tile = s.tiles[(top + dy) * s.w + (left + dx)];
+      const tile = earthTiles(s)[(top + dy) * earthW(s) + (left + dx)];
       if (!tile) continue;
       if (tile.cityId) return '这里有城了，城不能叠着盖';
+      if (bridgeAt(tile)) return '城不能盖在桥面上';
       if (tile.terrain === 'water') return '城不能盖在水上';
       if (tile.terrain === 'mountain') return '城不能盖在高山上';
     }
@@ -147,29 +160,15 @@ export function placeCity(
   // 上帝模式也不许造出一座"这一局根本升不到"的城：那种城没有兵种可造，
   // 面板上时代是 6、兵表里却一件六代装备都没有——看着像 bug，其实就是。
   const lv = Math.max(1, Math.min(eraCeilingOf(s), Math.round(era)));
-  const info = eraDef(lv);
   const next = clone(s);
-  const id = nextCityId(next);
-  const city: City = {
-    id,
+  next.cities.push(placeCityUnit(next, {
+    id: nextCityId(next),
     x: left,
     y: top,
     size,
     owner,
     era: lv,
-    hp: info.cityMaxHp,
-    maxHp: info.cityMaxHp,
-    armor: info.cityArmor,
-  };
-  next.cities.push(city);
-  for (let dy = 0; dy < size; dy++) {
-    for (let dx = 0; dx < size; dx++) {
-      const tile = next.tiles[(top + dy) * next.w + (left + dx)];
-      if (!tile) continue;
-      tile.terrain = 'city';
-      tile.cityId = id;
-    }
-  }
+  }));
   return { ok: true, state: next };
 }
 
@@ -180,22 +179,35 @@ export function placeCity(
  * 那个——手上是橡皮，看到的就该是"最上面那一层先没"。城被擦掉之后那四格
  * 退回平原：沙盒里没有"废墟"这个概念，留一片不能站人的瓦砾只会碍事。
  */
-export function removeAt(s: GameState, x: number, y: number): SandboxResult {
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return { ok: false, reason: '点到棋盘外面了' };
+export function removeAt(
+  s: GameState,
+  x: number,
+  y: number,
+  /** 擦**哪张图**（2026-12-02 加；缺省地球） */
+  board: BoardId = EARTH,
+): SandboxResult {
+  const grid = boardOf(s, board);
+  if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) return { ok: false, reason: '点到棋盘外面了' };
   const next = clone(s);
+  const nextGrid = boardOf(next, board);
 
-  const here = next.units.filter((u) => u.x === x && u.y === y);
+  const here = next.units.filter((u) => boardIdOf(u) === board && u.x === x && u.y === y);
   if (here.length > 0) {
     const victim = here[here.length - 1]!;
     next.units = next.units.filter((u) => u.id !== victim.id);
+    removeUnitBridge(next, victim);
     return { ok: true, state: next };
   }
 
-  const tile = next.tiles[y * next.w + x];
+  const tile = nextGrid.tiles[y * nextGrid.w + x];
+  if (tile?.bridge?.source === 'map' || tile?.bridge?.source === 'built') {
+    delete tile.bridge;
+    return { ok: true, state: next };
+  }
   const city = tile?.cityId ? next.cities.find((c) => c.id === tile.cityId) : null;
   if (city) {
     next.cities = next.cities.filter((c) => c.id !== city.id);
-    for (const t of next.tiles) {
+    for (const t of nextGrid.tiles) {
       if (t.cityId !== city.id) continue;
       t.cityId = null;
       t.terrain = 'plain';
@@ -267,6 +279,7 @@ export function deleteUnitsInRect(
   const ids = new Set(doomed.map((u) => u.id));
   const next = clone(s);
   next.units = next.units.filter((u) => !ids.has(u.id));
+  for (const u of doomed) removeUnitBridge(next, u);
   return { ok: true, state: next, removed: doomed.length };
 }
 
@@ -296,6 +309,7 @@ export function paintRect(
         continue;
       }
       t.terrain = terrain;
+      if (terrain === 'deep') delete t.bridge;
       painted += 1;
     }
   }
@@ -370,6 +384,8 @@ export function translateUnitsInRect(
   const next = clone(s);
   next.units = next.units.filter((u) => !ids.has(u.id));
 
+  for (const u of movers) removeUnitBridge(next, u);
+
   // 已经占住的格（没在移动的那批人）
   const taken = new Set<number>();
   for (const u of next.units) for (const t of tilesOfUnit(next, u)) taken.add(t.y * next.w + t.x);
@@ -388,21 +404,28 @@ export function translateUnitsInRect(
       taken.add(i);
     }
     // 地形/层级合法性交给 canStandAt；它看的是"这一格能不能站这个兵"
-    if (!canStandAt(next, nx, ny, u.type)) {
+    const def = next.unitTypes[u.type];
+    const tile = next.tiles[ny * next.w + nx];
+    const suitable = def?.bridges
+      ? !!tile && !bridgeAt(tile) && def.buildOn?.includes(tile.terrain)
+      : canStandAt(next, nx, ny, u.type, { moving: u });
+    if (!suitable) {
       return { ok: false, reason: `(${nx},${ny}) 这个兵站不上去` };
     }
     movedUnits.push({ ...u, x: nx, y: ny });
   }
   next.units.push(...movedUnits);
+  for (const u of movedUnits) layUnitBridge(next, u);
   return { ok: true, state: next, moved: movedUnits.length };
 }
 
 /** 把一方摆上去的兵全部撤走（城留着——城是靶子，不是"部队"） */
 export function clearUnits(s: GameState, owner: PlayerId): SandboxResult {
   const next = clone(s);
-  const before = next.units.length;
+  const doomed = next.units.filter((u) => u.owner === owner);
+  if (doomed.length === 0) return { ok: false, reason: '这一方本来就没有兵' };
   next.units = next.units.filter((u) => u.owner !== owner);
-  if (next.units.length === before) return { ok: false, reason: '这一方本来就没有兵' };
+  for (const u of doomed) removeUnitBridge(next, u);
   return { ok: true, state: next };
 }
 
@@ -415,6 +438,7 @@ export function clearUnits(s: GameState, owner: PlayerId): SandboxResult {
  * 想改那儿的地形，先拿橡皮把城擦掉（擦完那几格会退回平原）。
  *
  * 扩展新引入的地形**不在这里**：它们跟着扩展开关走，见 paintTerrainsFor。
+ * （地形高差那 5 种 2026-12-03 并进本体，已经算本体地形了。）
  */
 export const PAINT_TERRAINS: readonly Terrain[] = [
   'plain',
@@ -423,14 +447,20 @@ export const PAINT_TERRAINS: readonly Terrain[] = [
   'water',
   'mountain',
   'bridge',
+  // 2026-12-03：「地形高差」并进本体，这 5 种从"扩展地形"升级成本体地形
+  'plateau',
+  'valley',
+  'marsh',
+  'dune',
+  'shallow',
 ];
 
 /**
- * 这一局上帝模式能刷的地形：本体六种 + 已启用扩展新引入的地形。
+ * 这一局上帝模式能刷的地形：本体清单 + 已启用扩展新引入的地形。
  *
- * 为什么要问扩展而不是直接列全：没开「地形高差」的局里刷一块台地，
- * 得到的是一格"规则不认识、也不知道多高"的地形——玩家摆出来的是个空壳。
- * 画笔该跟规则同一份名单。
+ * 为什么要问扩展而不是直接列全：没开「太空时代」的局里刷一块月壤，
+ * 得到的是一格"规则不认识"的地形——玩家摆出来的是个空壳。画笔该跟规则同一份名单。
+ * （用户 2026-12-03：**能刷的都刷得出来，越自由越好**；地图生成侧的限制是另一回事。）
  */
 export function paintTerrainsFor(s: GameState): readonly Terrain[] {
   const out: Terrain[] = [...PAINT_TERRAINS];
@@ -457,28 +487,46 @@ export function paintTerrain(
   x: number,
   y: number,
   terrain: Terrain,
+  /** 刷**哪张图**（2026-12-02 加；缺省地球）。上帝模式在月球上刷时传当前图 */
+  board: BoardId = EARTH,
 ): SandboxResult {
   if (!paintTerrainsFor(s).includes(terrain)) {
     return { ok: false, reason: '这种地形不能直接刷' };
   }
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return { ok: false, reason: '点到棋盘外面了' };
+  const grid = boardOf(s, board);
+  if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) return { ok: false, reason: '点到棋盘外面了' };
 
-  const tile = s.tiles[y * s.w + x];
+  const tile = grid.tiles[y * grid.w + x];
   if (!tile) return { ok: false, reason: '点到棋盘外面了' };
-  if (tile.cityId) return { ok: false, reason: '城格归城市管，先把这座城擦掉再改地形' };
 
-  const blocker = s.units.find((u) => coversTile(s, u, x, y));
-  if (blocker) {
-    const def = s.unitTypes[blocker.type];
-    return { ok: false, reason: `${def?.name ?? '单位'}站在这一格上，先擦掉再改地形` };
-  }
-
+  /*
+   * ── 上帝模式不设防（2026-12-02 用户）──────────────────────────────
+   *
+   * 用户："沙盒模式就不要考虑什么规则意义了，越自由越好。"
+   * 而且明确说："'这一格有人'的判定也可以删了。"
+   *
+   * 原来这里有两道闸：
+   *   · `tile.cityId` —— 城格不许刷；
+   *   · `coversTile` —— 那格站着单位就不许刷。
+   *
+   * 两道都拆了。代价是可能摆出"人站在水里 / 山心里"的局面——那是
+   * **玩家自己选的**，沙盒存在的意义就是让他造出正式对局里不会出现的局面。
+   * 规则层读到这种局面时的表现（能不能走、算不算掩护）按地形走，
+   * 不会崩，只是可能不像话——这可以接受。
+   *
+   * 唯一保留的是"已经是这种地形了"那条：那不是限制，是**提示**
+   * （玩家连点同一种会觉得"点了没反应"）。
+   */
   if (tile.terrain === terrain) {
-    return { ok: false, reason: `这一格已经是${CONFIG.terrainName[terrain]}了` };
+    return { ok: false, reason: `这一格已经是${terrainNameOf(terrain)}了` };
   }
 
   const next = clone(s);
-  const t = next.tiles[y * next.w + x];
-  if (t) t.terrain = terrain;
+  const nextGrid = boardOf(next, board);
+  const t = nextGrid.tiles[y * nextGrid.w + x];
+  if (t) {
+    t.terrain = terrain;
+    if (terrain === 'deep') delete t.bridge;
+  }
   return { ok: true, state: next };
 }

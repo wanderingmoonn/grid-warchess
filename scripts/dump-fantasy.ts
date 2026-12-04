@@ -6,12 +6,13 @@
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { TERRAIN_DEFS } from '../src/core/terrain-defs.ts';
 
 import { abilityById, allAbilities } from '../src/core/ability-registry.ts';
 import { CONFIG, ERAS } from '../src/core/config.ts';
 import { packMap } from './lib/fantasy-observed.ts';
 import { FANTASY } from '../src/core/fantasy-packs.ts';
-import { BURN_MAX_LAYERS } from '../src/core/rules.ts';
+import { BURN_MAX_LAYERS } from '../src/core/fantasy-hit.ts';
 import { BURN_PER_LAYER } from '../src/core/fantasy-packs.ts';
 import { ELEMENT_NAME } from '../src/core/types.ts';
 
@@ -73,7 +74,7 @@ const payload = {
     splashRatio: CONFIG.splashRatio,
     counterAttackRatio: CONFIG.counterAttackRatio,
     maxUnits: CONFIG.maxUnits,
-    terrainDef: CONFIG.terrainDef,
+    terrainDef: Object.fromEntries(Object.values(TERRAIN_DEFS).map((d) => [d.id, d.def])),
     burnPerLayer: BURN_PER_LAYER,
     burnMaxLayers: BURN_MAX_LAYERS,
   },

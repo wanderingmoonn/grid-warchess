@@ -28,7 +28,7 @@ import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
 import { aiNextAction, decisiveViewGap, rememberedPowerOf } from '../src/core/ai-v3.ts';
-import { aiNextAction as oldAiNextAction } from './baselines/ai-9efb961.ts';
+const { aiNextAction: oldAiNextAction } = await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href) as Pick<typeof import('../src/core/ai.ts'), 'aiNextAction'>;
 import type { GameState, PlayerId } from '../src/core/types.ts';
 
 const argOf = (name: string, fallback = ''): string => {

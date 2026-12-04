@@ -28,6 +28,11 @@
  *   召唤物占不了编制却也不能当主力、英雄贵在解锁而不是贵在面板。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
+import { boardIdOf } from './board.ts';
+import './fantasy-skills.ts';
+import { BURN_MAX_LAYERS, applyFantasySkillBuffHit } from './fantasy-hit.ts';
+import { distBetweenUnits, isActiveCity } from './query.ts';
 import {
   ARMOR_STAGE,
   DAMAGE_STAGE,
@@ -37,13 +42,14 @@ import {
   TURN_START,
   auraTargets,
 } from './ability-hooks.ts';
+import type { AbilityApi } from './ability-hooks.ts';
 import type { AbilityDef } from './abilities.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, marksAt } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
 import { registerStatus } from './statuses.ts';
 import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
-import type { GameState, UnitTypeDef } from './types.ts';
+import type { GameState, Unit, UnitTypeDef } from './types.ts';
 
 /* ==========================================================================
  * 一、这个包自己的两条持续状态（中毒 / 灼烧）
@@ -76,6 +82,7 @@ registerStatus({
   id: 'poison',
   name: '中毒',
   summary: '每回合掉 6% 生命上限',
+  debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
     const dmg = Math.ceil(c.maxHpOf(c.unit) * 0.06);
@@ -87,7 +94,9 @@ registerStatus({
 registerStatus({
   id: 'burn',
   name: '灼烧',
+  stackLimit: BURN_MAX_LAYERS,
   summary: `每层每回合掉 ${BURN_PER_LAYER} 点生命（怕火翻倍）`,
+  debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
     const mul = Math.max(1, def.weak?.fire ?? 1);
@@ -208,9 +217,15 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
  * 顺序有意义：它同时是规则书、编辑器里的显示顺序，也是同一个 stage 上
  * 几条钩子的执行顺序。要重排就整块重排，然后跑一遍行为快照。
  */
+/** 石化随当前生命即时变化，阈值以兵种的基础生命上限计算。 */
+function belowHalfBaseHealth(def: UnitTypeDef, unit: Unit): boolean {
+  return unit.hp * 2 < def.maxHp;
+}
+
 const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'forest-walk',
+    aiValue: { bonus: 0.05 },
     name: '穿林',
     summary: '森林和丘陵的移动消耗按 1 算。',
     group: 'move',
@@ -220,6 +235,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'aura-armor',
+    aiValue: { bonus: 0.1, tempoTilt: -0.3 },
     name: '守护光环',
     summary: '2 格内的友军护甲 +2。',
     group: 'support',
@@ -229,6 +245,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'kill-rush',
+    aiValue: { bonus: 0.06, tempoTilt: 0.3 },
     name: '收割',
     summary:
       '亲手斩杀一个单位后，立刻恢复本回合的移动力（攻击次数不恢复）。杀完能走，但走完还是要等下回合才能再出手。',
@@ -264,6 +281,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'leap',
+    aiValue: { bonus: 0.1, tempoTilt: 0.4 },
     name: '跳跃',
     summary: '一跃过水：水面、森林、丘陵都按 1 步算，河防对它不成立。',
     group: 'move',
@@ -271,6 +289,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'charge',
+    aiValue: { bonus: 0.12, tempoTilt: 0.5 },
     name: '冲锋',
     summary: '本回合移动过时，攻击 +5。',
     group: 'attack',
@@ -288,6 +307,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'royal-decree',
+    aiValue: { bonus: 0.06 },
     name: '王命',
     summary:
       '回合开始时，半径 2 内所有「精英骑兵」晋升为「皇家骑兵」（按血量比例换装，上限不超过新兵种的生命）。每名骑兵只会晋升一次。',
@@ -324,6 +344,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'lifesteal',
+    aiValue: { bonus: 0.08 },
     name: '吸血',
     summary: '造成伤害的 40% 转成自己的生命，上限不超过生命上限。',
     group: 'attack',
@@ -347,6 +368,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'fear',
+    aiValue: { bonus: 0.08 },
     name: '威吓',
     summary: '相邻的敌军攻击 −2，最多叠两层。破解办法是拉开距离，或者先把它射掉。',
     group: 'support',
@@ -354,6 +376,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'regenerate',
+    aiValue: { bonus: 0.08, tempoTilt: -0.3 },
     name: '再生',
     summary: '每回合开始恢复 10% 生命上限，不需要站桩——代价是这种兵通常很慢。',
     group: 'defense',
@@ -377,31 +400,37 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   // 这五条都刻意做成"有代价/有前提"的机制，而不是纯数值加成：
   // 飞行要算落点、冲锋要先动过、吸血要真打疼人、威吓要贴上去、再生换的是慢。
   {
-    /*
-     * 石化：血量过半之后的另一副身子。
-     *
-     * 这里**不写任何钩子**，因为它的三件事（护甲翻倍、魔抗 +4、移动减半）
-     * 不是"结算时改一个数"，而是要同时影响面板、伤害、走位和 AI 的估算。
-     * 做成钩子只能在伤害公式里生效一半，面板和移动力会各说各话。
-     *
-     * 实际实现放在 `rules.ts` 的 `isPetrified()`，由三个取值口统一读取
-     * （ownArmorOf / magicResOf / movePower）。好处是**没有状态**：
-     * 血量过线的那一刻它就成立，回到一半以上立刻消失，
-     * 不存在"叠了两层只撤一层"或者"血回来了甲还在"这种残留。
-     *
-     * 判据是严格低于一半（`hp × 2 < maxHp`）。正好半血不触发——
-     * 用户给的两条规矩（低于 50% 触发、回到 50% 及以上解除）在 50% 这一点上
-     * 是重叠的，取"低于"才不会自相矛盾。
-     */
     id: 'stone-skin',
+    // 翻倍的护甲高于普通减伤估值，半血门槛与移速损失折进权重。
+    aiValue: { bonus: 0.15 },
     name: '石化',
     summary:
       '生命低于一半时护甲翻倍、魔法抗性 +4、移动力减半；回到一半以上立刻恢复。血越少越硬，也越走不动。',
     group: 'defense',
-    hooks: {},
+    hooks: {
+      baseStats: {
+        ownArmor: {
+          label: '石化 ×2',
+          modify: (def, unit, armor) => belowHalfBaseHealth(def, unit) ? armor * 2 : undefined,
+        },
+        magicResistance: {
+          label: '石化',
+          modify: (def, unit, resistance) => belowHalfBaseHealth(def, unit) ? resistance + 4 : undefined,
+        },
+        finalMove: {
+          label: '石化 ×0.5',
+          modify: (def, unit, move) => {
+            if (!(move > 0) || !belowHalfBaseHealth(def, unit)) return undefined;
+            const reduced = Math.max(1, Math.floor(move / 2));
+            return reduced === move ? undefined : reduced;
+          },
+        },
+      },
+    },
   },
   {
     id: 'vanish',
+    aiValue: { bonus: 0.08 },
     name: '隐匿',
     summary:
       '不挑地形：只要这一回合还没动过、没出过手，敌人就得贴到相邻格才看得见它。一出手就现形。',
@@ -412,6 +441,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'phase',
+    aiValue: { bonus: 0.06 },
     name: '穿行',
     summary: '可以穿过敌军（但不能停在敌军身上）。堵枪眼对它没用，它本来就是穿过去的。',
     group: 'move',
@@ -419,6 +449,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'slow-offroad',
+    aiValue: { bonus: 0.04 },
     name: '重甲难行',
     summary: '森林、丘陵、城市的进入消耗翻倍。铁罐头在平地上是墙，在树林里是靶子。',
     group: 'move',
@@ -429,6 +460,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'woodland',
+    aiValue: { bonus: 0.05 },
     name: '林地之主',
     summary: '站在森林或丘陵上时护甲 +3。把它赶出林子，它就没那么难打了。',
     group: 'defense',
@@ -463,6 +495,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'berserk',
+    aiValue: { bonus: 0.15 },
     name: '狂暴',
     summary: '生命降到一半以下时攻击 +50%。半血之前它只是个普通兵，半血之后才是麻烦。',
     group: 'attack',
@@ -512,6 +545,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'regenerate-plus',
+    aiValue: { bonus: 0.1, tempoTilt: -0.3 },
     name: '强再生',
     summary: '再生翻倍：每回合开始恢复 20% 生命上限。',
     group: 'defense',
@@ -520,6 +554,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'tracker',
+    aiValue: { bonus: 0.05 },
     name: '追猎',
     summary: '和目标每拉开 1 格攻击 +2（最多 +6）。它擅长的是追杀，不是站桩对捅。',
     group: 'attack',
@@ -541,6 +576,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'maul',
+    aiValue: { bonus: 0.06 },
     name: '撕咬',
     summary: '对生命已不足一半的目标攻击 +8。它追的是掉队的残兵，不是排好的方阵。',
     group: 'attack',
@@ -594,6 +630,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'kite',
+    aiValue: { bonus: 0.08, tempoTilt: 0.4 },
     name: '游骑',
     summary: '远程射击时，身边没有敌人 +3 攻击；被贴住 −3。它要的是距离，不是对捅。',
     group: 'attack',
@@ -618,6 +655,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'elf-shot',
+    aiValue: { bonus: 0.06 },
     name: '穿隙',
     summary:
       '攻击无视目标脚下的地形加成（森林、丘陵、城头都不顶用）。它不是破甲，重甲照旧是重甲。',
@@ -637,6 +675,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'knockback',
+    aiValue: { bonus: 0.05 },
     name: '击退',
     summary: '攻击后把目标推开 1 格（后方可站且没人时）。推不动就只是普通一击。',
     group: 'attack',
@@ -652,7 +691,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             const nx = c.target.x + dx;
             const ny = c.target.y + dy;
             // 按目标所在那张图判：月球上被击退，不该去查地球那一格站不站得住
-            if (!c.api.canStandAt(c.view, nx, ny, c.target.type)) return;
+            if (!c.api.canStandAt(c.state, boardIdOf(c.target), nx, ny, c.target.type)) return;
             c.target.x = nx;
             c.target.y = ny;
             c.result.pushed = true;
@@ -688,7 +727,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
               if (dx === 0 && dy === 0) break;
               const nx = c.target.x + dx;
               const ny = c.target.y + dy;
-              const tile = c.api.tileAt(c.view, nx, ny);
+              const tile = c.api.tileAt(c.state, boardIdOf(c.target), nx, ny);
               if (!tile) break;
               const water = tile.terrain === 'water' || tile.terrain === 'deep';
               if (water) {
@@ -707,7 +746,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
                 break;
               }
               // 陆地：这一格要能站（没被占、地形可站），否则拉不动
-              if (!c.api.canStandAt(c.view, nx, ny, c.target.type)) break;
+              if (!c.api.canStandAt(c.state, boardIdOf(c.target), nx, ny, c.target.type)) break;
               c.target.x = nx;
               c.target.y = ny;
               pulled += 1;
@@ -720,6 +759,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'poison-hit',
+    aiValue: { bonus: 0.06 },
     name: '淬毒',
     summary: '打中活人就让其中毒 3 回合，每回合掉 6% 生命上限。打不死人，但会让它不敢站着。',
     group: 'attack',
@@ -736,6 +776,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'burn-hit',
+    aiValue: { bonus: 0.06 },
     name: '燃焰',
     // 文案必须跟着规则走：点燃是**按层**的（每层每回合 4 点，最多 3 层），
     // 不是"8% 生命上限"——那是老版本按百分比结算时留下的说法，早就对不上了。
@@ -755,6 +796,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'slow-hit',
+    aiValue: { bonus: 0.05, tempoTilt: 0.2 },
     name: '霜缚',
     summary: '打中就让其减速 2 回合，移动力 −1（最少 1）。',
     group: 'attack',
@@ -771,6 +813,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'curse-hit',
+    aiValue: { bonus: 0.05 },
     name: '咒缚',
     summary: '打中就让其被咒缚 3 回合，护甲 −4。和普通诅咒不叠加，取强的那一个。',
     group: 'attack',
@@ -797,6 +840,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
      * 取强不叠乘：两个女巫不会变成 −50%。
      */
     id: 'hex-weak',
+    aiValue: { bonus: 0.08, tempoTilt: -0.2 },
     name: '虚咒',
     summary: '3 格内的敌军攻击力 −25%（多道虚咒取最强的一条，不叠乘）。',
     group: 'support',
@@ -804,10 +848,20 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'aoe-immune',
+    aiValue: { bonus: 0.08, tempoTilt: -0.25 },
     name: '阵列',
     summary: '免疫溅射伤害：炮火、法术溅射、亡语爆炸都伤不到它。但主目标那一下照吃。',
     group: 'defense',
     hooks: { immuneSplash: true },
+  },
+  {
+    id: 'debuff-immune-1',
+    aiValue: { bonus: 0.08, tempoTilt: -0.2 },
+    name: '圣洁免疫',
+    summary:
+      '免疫一级负面状态（中毒、灼烧、减速、诅咒）；咒缚、迟缓、熔甲等二级及以上负面状态照常生效。',
+    group: 'defense',
+    hooks: { immuneDebuffTier: 1 },
   },
   {
     id: 'steal-gold',
@@ -816,7 +870,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     group: 'attack',
     hooks: {
       siegeLoot: (c) => {
-        if (c.damage <= 0) return;
+        if (c.damage <= 0 || !c.city.owner) return;
         const loot = Math.min(c.state.players[c.city.owner].gold, c.damage * 2);
         if (loot > 0) c.result.loot = loot;
       },
@@ -860,6 +914,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'split',
+    aiValue: { bonus: 0.1 },
     name: '分裂',
     summary: '阵亡时分裂成两只小史莱姆（有空地才分裂）。所以"打死它"不等于"解决它"。',
     group: 'defense',
@@ -881,6 +936,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'aura-speed',
+    aiValue: { bonus: 0.08 },
     name: '疾行光环',
     summary: '相邻友军移动力 +1。',
     group: 'support',
@@ -888,6 +944,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'curse-aura',
+    aiValue: { bonus: 0.08 },
     name: '咒域',
     summary: '相邻敌军护甲 −2。和威吓是同一类：贴上去让对面变弱，破解办法都是拉开。',
     group: 'support',
@@ -895,6 +952,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'heal-aura',
+    aiValue: { bonus: 0.12, tempoTilt: -0.25 },
     name: '治疗光环',
     summary: '回合开始时，自己和相邻友军各恢复 10% 生命上限（机械单位除外）。',
     group: 'support',
@@ -919,6 +977,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'purge',
+    aiValue: { bonus: 0.05 },
     name: '净化',
     summary: '回合开始时，自己和相邻友军各移除**一层**负面状态（中毒→点燃→减速→诅咒的顺序）。',
     group: 'support',
@@ -970,6 +1029,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'repair',
+    aiValue: { bonus: 0.05 },
     name: '修缮',
     summary: '回合开始时，修复相邻的己方城市 10 点耐久。城下挨打的时候它是第二根血条。',
     group: 'support',
@@ -980,7 +1040,8 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           apply: (c) => {
             const def = c.api.utype(c.state, c.self.type);
             for (const city of c.api.citiesOf(c.state, c.owner)) {
-              if (c.api.distToCity(c.self, city) > 1 || city.ruined || city.hp >= city.maxHp) continue;
+              if (!isActiveCity(city) || boardIdOf(city) !== boardIdOf(c.self) ||
+                  distBetweenUnits(c.state, c.self, city) > 1 || city.hp >= city.maxHp) continue;
               // 2026-11-07：6 → 10。符文守卫 165 金、只能修 6 点，在同样价钱上
               // 不如多买一个兵——修城这条线本来就只有这一个兵在走，修得不够狠
               // 就等于不存在（400 局里符文守卫 0 次建造）。
@@ -1044,8 +1105,8 @@ const FANTASY_ABILITIES: AbilityDef[] = [
                 if (dx === 0 && dy === 0) continue;
                 const x = c.self.x + dx;
                 const y = c.self.y + dy;
-                if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-                const tile = s.tiles[y * s.w + x];
+                if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
+                const tile = earthTiles(s)[y * earthW(s) + x];
                 if (!tile || !LAND_MINE.on!.includes(tile.terrain)) continue;
                 if (tile.cityId) continue; // 城里不埋：那是别人的地板
                 if (marksAt(s, x, y).length > 0) continue; // 一格只放一件
@@ -1078,6 +1139,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   },
   {
     id: 'summoner',
+    aiValue: { bonus: 0.14 },
     name: '召唤',
     summary: '每隔几个自己的回合，在相邻空格召唤一个随从（有数量上限）。',
     group: 'support',
@@ -1179,7 +1241,7 @@ const KNIGHTS: Expansion = {
   scale: 'large',
   name: '奇想·骑士团',
   summary:
-    '人类的十七个兵种：剑士、精英骑兵、皇家骑兵、国王、游侠、牧师、法师、刺客、狂战士、圣骑士、超级重骑、皇家守卫、符文守卫、盗贼，以及并入本团的狮鹫骑士、龙骑兵、炼金术士。有魔法、有治疗、有隐身，也有最硬的一块肉；骑兵走"精英升皇家"这条线，国王负责把前者变成后者。',
+    '人类的十八个兵种：剑士、精英骑兵、皇家骑兵、国王、游侠、牧师、法师、刺客、狂战士、圣骑士、超级重骑、皇家守卫、符文守卫、盗贼、独角兽重骑士，以及并入本团的狮鹫骑士、龙骑兵、炼金术士。有魔法、有治疗、有隐身，也有最硬的一块肉；骑兵走"精英升皇家"这条线，国王负责把前者变成后者。',
   requires: ['fantasy-core'],
   hooks: {},
   units: [
@@ -1531,6 +1593,30 @@ const KNIGHTS: Expansion = {
       ammo: 6,
       abilities: ['burn-hit'],
     },
+    // ── 5 级：圣骑尖刀 ────────────────────────────────────────────────────
+    // 独角兽重骑士：骑士团 5 代王牌陆地重骑——高血、高双防、5 速冲锋，且免疫所有一级 debuff
+    // （中毒、灼烧、减速、诅咒），专门撕开挂满软控与消耗状态的法术防线；但二级负面（咒缚、
+    // 迟缓、熔甲）依然能压住它。
+    // 数值对照同代：坦克 400 金（56攻/10甲/88血/3速/射3）、重坦 480 金（60攻/14甲/100血/3速/射3）、
+    // 骷髅飞龙 430 金（42攻/8甲/92血/5速空）。它让出射程与飞行，换来 135 血、15 甲 10 魔抗、
+    // 6 速近战冲锋（44+5）与一级负面免疫，定价 460 金。
+    {
+      id: 'unicorn-knight',
+      name: '独角兽重骑士',
+      short: '独',
+      era: 5,
+      category: 'combat',
+      cost: 460,
+      move: 6,
+      atk: 44,
+      armor: 15,
+      maxHp: 135,
+      range: 1,
+      vision: 6,
+      magicRes: 10,
+      element: 'light',
+      abilities: ['charge', 'debuff-immune-1'],
+    },
   ],
 };
 
@@ -1560,8 +1646,7 @@ const LAND_MINE: MarkKindDef = {
     if (!c.unit) return;
     const def = c.api.utype(c.unit.type);
     c.api.hurtPhysical(c.unit, 10, (dealt) => `${def.name} 踩响哥布林陷阱，损失 ${dealt} 点生命`);
-    const st = (c.unit.status ??= {});
-    st.slow = Math.max(st.slow ?? 0, 1);
+    c.api.putStatus(c.unit, 'slow', 1);
     c.api.log(c.mark.owner, `哥布林陷阱命中 ${def.name}`);
   },
 };
@@ -1571,7 +1656,7 @@ const BEASTS: Expansion = {
   scale: 'large',
   name: '奇想·荒兽',
   summary:
-    '二十四个野性单位：兽人狼骑士、蜘蛛骑士、蛇人、蝙蝠、树人、食人魔、双头巨人、半人马、牛头人、巨魔、狼人、史莱姆、哥布林陷阱师、石像鬼、鹰身女妖、骷髅飞龙，以及哥布林投矛手、兽人萨满、哥布林皮划艇、海妖、矮人攻城车、哥布林战营（会自己产小兵）与它产出的哥布林小兵、兽人步兵。便宜的快、贵的硬，怕火的特别多。',
+    '二十五个野性单位：兽人狼骑士、蜘蛛骑士、蛇人、蝙蝠、树人、食人魔、双头巨人、半人马、牛头人、巨魔、狼人、史莱姆、哥布林陷阱师、石像鬼、鹰身女妖、骷髅飞龙、石巨人，以及哥布林投矛手、兽人萨满、哥布林皮划艇、海妖、矮人攻城车、哥布林战营（会自己产小兵）与它产出的哥布林小兵、兽人步兵。便宜的快、贵的硬，怕火的特别多。',
   requires: ['fantasy-core'],
   hooks: {},
   units: [
@@ -1869,7 +1954,7 @@ const BEASTS: Expansion = {
       burst: 2,
       abilities: ['siege-master'],
     },
-    // ── 5 级：飞行的攻坚 ──────────────────────────────────────────────────
+    // ── 5 级：飞行的攻坚 & 移动山岳 ───────────────────────────────────────
     {
       id: 'bone-dragon',
       name: '骷髅飞龙',
@@ -1886,6 +1971,24 @@ const BEASTS: Expansion = {
       flight: true,
       layer: 'air',
       abilities: ['siege-master'],
+    },
+    // 石巨人：荒兽 5 代超重型陆地肉盾——520 血、13 甲 4 魔抗、2 速、36 中攻近战。
+    // 它不靠爆发秒人，也不靠机动绕后，靠的是一座"走得慢但几乎推不倒的活体山岩"死死卡住关键通道：
+    // 同代坦克（56攻）或重坦（60攻）都要打十余轮才能掀翻它，但 2 速手短的代价让对手可以选择绕开或远程风筝。
+    {
+      id: 'stone-giant',
+      name: '石巨人',
+      short: '岩',
+      era: 5,
+      category: 'combat',
+      cost: 520,
+      move: 2,
+      atk: 36,
+      armor: 13,
+      maxHp: 520,
+      range: 1,
+      vision: 3,
+      magicRes: 4,
     },
     /*
      * ── 2026-11-22 新增八只（用户定）──────────────────────────
@@ -2710,11 +2813,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     short: '使',
     era: 5,
     category: 'combat',
-    cost: 550,
+    cost: 600,
     move: 5,
     atk: 42,
     armor: 10,
-    maxHp: 121,
+    maxHp: 151,
     range: 1,
     vision: 7,
     magicAtk: 12,
@@ -3194,7 +3297,7 @@ registerSkillEffect('forest-tide', (c) => {
     for (let dx = -radius; dx <= radius; dx += 1) {
       const x = c.self.x + dx;
       const y = c.self.y + dy;
-      const tile = c.api.tileAt(c.view, x, y);
+      const tile = c.api.tileAt(c.state, boardIdOf(c.self), x, y);
       if (!tile) continue;
       if (c.api.distance(c.self, { x, y }) > radius) continue;
       // 水域不动：水不会变成森林。城格与桥面也不动——那两个是"这里有一座城/
@@ -3203,7 +3306,7 @@ registerSkillEffect('forest-tide', (c) => {
       cells.push({ x, y });
     }
   }
-  const changed = c.api.patchTerrain(c.view, cells, 'forest', turns);
+  const changed = c.api.patchTerrain(c.state, boardIdOf(c.self), cells, 'forest', turns);
 
   let buffed = 0;
   for (const u of c.state.units) {
@@ -3315,7 +3418,7 @@ registerSkillEffect('vanish', (c) => {
  * 同距离时取扫描顺序靠前的那个（dy 外层、dx 内层），保证同一局面每次都选同一格。
  */
 function nearestEggSpot(
-  c: { state: GameState; unit: { x: number; y: number }; api: { canStandAt: (s: GameState, x: number, y: number, type: string) => boolean } },
+  c: { state: GameState; unit: Unit; api: Pick<AbilityApi, 'canStandAt'> },
   reach: number,
 ): { x: number; y: number } | null {
   let best: { x: number; y: number } | null = null;
@@ -3334,7 +3437,7 @@ function nearestEggSpot(
       if (cheb === 0) continue;
       const x = c.unit.x + dx;
       const y = c.unit.y + dy;
-      if (!c.api.canStandAt(c.state, x, y, 'dragon-egg')) continue;
+      if (!c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, 'dragon-egg')) continue;
       if (cheb < bestD) {
         bestD = cheb;
         best = { x, y };
@@ -3383,6 +3486,9 @@ registerSkillAi('dragon-egg', (c) => {
  */
 export const FANTASY: Expansion = {
   id: 'fantasy',
+  // 王命能反复把精英骑兵晋升为皇家骑兵，配套牌比普通单卡多 45 分。
+  draftSynergies: [{ units: ['elite-cavalry', 'royal-king'], score: 45 }],
+  onSkillBuffHit: applyFantasySkillBuffHit,
   scale: 'large',
   name: '奇想',
   blurb: '魔法、荒兽与英雄，一整套奇幻军备。',

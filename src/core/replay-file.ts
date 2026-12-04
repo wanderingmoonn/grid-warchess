@@ -23,8 +23,10 @@
  * 这两种会带上一条 `warning`，并在文件名旁边显示——**不能让玩家以为它是准的**。
  */
 import { applyAction } from './rules.ts';
-import { createMatch } from './setup.ts';
+import { createMatch, expansionUnitsFor } from './setup.ts';
+import { expansionById, restoreArmorPrerequisite } from './expansions.ts';
 import { UNIT_TYPES } from './config.ts';
+import { decodeGameState } from './state-file.ts';
 import type { Action, AiCallTrace, AiPlanTrace, AiSquadLog, GameState, MatchConfig, PlayerId } from './types.ts';
 
 /** 报告里要用到的那些字段。刻意宽松：老版本、缺字段都要能读进来 */
@@ -150,14 +152,21 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
   const warns: string[] = [];
   const size = Math.max(6, Math.round(r.board?.w ?? r.config?.size ?? 12));
   const startEra = Math.round(r.startEra ?? r.config?.startEra ?? 1);
-  const playerCount = Math.min(4, Math.max(2, Math.round(r.playerCount ?? r.config?.playerCount ?? 2))) as 2 | 3 | 4;
+  const playerCount = Math.min(6, Math.max(2, Math.round(r.playerCount ?? r.config?.playerCount ?? 2))) as 2 | 3 | 4 | 5 | 6;
   const expansions = r.expansions ?? r.config?.expansionIds ?? [];
 
   if (r.config) {
     // 新报告：原样用它。这里也要覆盖 size/startEra —— 报告顶层的这几个字段是
     // 从同一个 config 抄出来的，两边不一致说明文件被改过，以 config 为准。
     return {
-      config: { ...r.config, size: r.config.size || size, startEra: r.config.startEra ?? startEra, playerCount },
+      config: {
+        ...r.config,
+        facilityRules: r.config.facilityRules ?? 'legacy',
+        mapGenerationVersion: r.config.mapGenerationVersion ?? 1,
+        size: r.config.size || size,
+        startEra: r.config.startEra ?? startEra,
+        playerCount,
+      },
       exact: true,
       warns,
     };
@@ -165,6 +174,8 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
 
   // 老报告：只能按"原版全军 + 报告的扩展"重建
   const config: MatchConfig = {
+    facilityRules: 'legacy',
+    mapGenerationVersion: 1,
     size,
     startEra,
     playerCount,
@@ -175,6 +186,21 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
   };
   warns.push('这份数据是旧格式（没存开局参数），地图和兵力按种子重建，可能和当时不完全一致。');
   return { config, exact: false, warns };
+}
+
+/** 种子复盘补齐旧装甲局的前置，按原兵种池排除因此新增的兵种。 */
+function configForReplaySetup(config: MatchConfig): MatchConfig {
+  const ids = restoreArmorPrerequisite(config.expansionIds);
+  if (ids === config.expansionIds) return config;
+  const savedUnits = new Set(config.enabledUnits);
+  const contemporary = new Set(expansionById('pack-contemporary')?.units?.map((unit) => unit.id));
+  const disabledUnits = new Set(config.disabledUnits);
+  for (const unit of Object.values(expansionUnitsFor(ids))) {
+    if (!savedUnits.has(unit.id) && (contemporary.has(unit.id) || unit.requiresPack === 'pack-contemporary')) {
+      disabledUnits.add(unit.id);
+    }
+  }
+  return { ...config, expansionIds: ids, disabledUnits: [...disabledUnits] };
 }
 
 /**
@@ -200,10 +226,12 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
    * 带 `initial` 时直接从那一步开始走，`config` 只用来显示和兜底。
    */
   if (report.initial) {
-    initial = report.initial as GameState;
+    const saved = decodeGameState(report.initial, config.facilityRules ?? 'legacy');
+    if (!saved) return { ok: false, reason: '这份复盘的开局快照缺失或格式有误。' };
+    initial = saved;
   } else {
     try {
-      initial = createMatch(config, report.seed as number);
+      initial = createMatch(configForReplaySetup(config), report.seed as number);
     } catch (err) {
       return { ok: false, reason: `按这份参数开不出局（${(err as Error).message}）。可能是自定义兵种或选卡模式的对局。` };
     }
@@ -262,12 +290,17 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
 
   const stateAt = (index: number): GameState => {
     const target = Math.max(0, Math.min(applied, Math.round(index)));
-    if (target < cursorIndex) {
-      // 往回跳：从"不超过目标"的最近一个关键帧重新走。往回拖滑块是复盘的高频动作，
-      // 所以这一段必须是"最多走 KEYFRAME_EVERY 步"，而不是从第 0 步重来。
-      const k = Math.min(Math.floor(target / KEYFRAME_EVERY), keys.length - 1);
-      cursorIndex = k * KEYFRAME_EVERY;
-      cursorState = keys[k] ?? initial;
+    if (target === applied) {
+      cursorIndex = applied;
+      cursorState = finalState;
+      return cursorState;
+    }
+
+    const key = Math.floor(target / KEYFRAME_EVERY);
+    const keyIndex = key * KEYFRAME_EVERY;
+    if (cursorIndex > target || cursorIndex < keyIndex) {
+      cursorIndex = keyIndex;
+      cursorState = keys[key]!;
     }
     while (cursorIndex < target) {
       const r = applyAction(cursorState, actions[cursorIndex] as Action);

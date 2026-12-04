@@ -108,103 +108,21 @@ export const CONFIG = {
    */
   splashRatio: 0.5,
 
-  /** 地形防御加成，算进守方护甲 */
-  terrainDef: {
-    // 阴影乱流：什么都挡不住，也什么都藏不住
-    shadow: 0,
-    plain: 0,
-    forest: 2,
-    hill: 3,
-    city: 3,
-    water: 0,
-    // 站不上去的地形，防御加成没有意义
-    mountain: 0,
-    bridge: 0,
-    // 台地：坡陡墙高，但顶上没什么遮挡
-    plateau: 3,
-    // 谷地：被两边的坡夹着，等于半个掩体
-    valley: 2,
-    // 浅流：站在漫到小腿的水里，没处躲——比平地还差
-    shallow: -1,
-    // 深水：外海，没遮没挡（船在这里挨打就是挨打）
-    deep: 0,
-    // 沼泽：没掩护，还得站在泥里
-    marsh: 0,
-    // 沙丘：沙脊上目标明显
-    dune: 1,
-    // 月壤：开阔、没有掩护
-    regolith: 0,
-    // 环形山：坑缘的碎石能挡一下
-    crater: 2,
-    // 虚空：站不上去，防御加成没有意义
-    void: 0,
-    // 甲板：平的，没遮挡
-    deck: 0,
-    // 破损舱段：破口两面透风，站在那里就是露着
-    wreck: 0,
-  } as Record<Terrain, number>,
-
-  /** 进入一格的移动力消耗，99 表示不可通行。爬坡附加属于「地形高差」扩展，不在这里。 */
-  terrainCost: {
-    // 阴影乱流：地面是"有"的，只是每走一步都在被撕——能走，但走不快
-    shadow: 2,
-    plain: 1,
-    forest: 2,
-    hill: 2,
-    city: 1,
-    water: 99,
-    mountain: 99,
-    // 桥面就是普通路面
-    bridge: 1,
-    plateau: 2,
-    valley: 1,
-    // 浅流：陆军能涉水过去，但水底打滑、看不清脚，走一格顶两格。
-    // 水军也能过（水够深，船浮得起来）——它的水面判定在 navigable()，
-    // 这里写的只是陆军的价；水军照旧按 1 点一步算。
-    shallow: 2,
-    // 深水：陆军一律过不去（99），水军按 navigable() 走 1 点一步
-    deep: 99,
-    marsh: 2,
-    dune: 2,
-    // 月壤：松但平，正常走
-    regolith: 1,
-    // 环形山：爬坑缘费劲
-    crater: 2,
-    // 虚空：过不去（99 是"不可通行"的通用写法）
-    void: 99,
-    // 甲板：正常走
-    deck: 1,
-    // 破损舱段：能过，但碎钢架和裸露的管路绊脚，走一格顶两格
-    wreck: 2,
-  } as Record<Terrain, number>,
-
-  /**
-   * 爬坡附加消耗、高度差射程阈值、地形高度表——
-   * 都属于「地形高差」扩展，定义在 core/height-terrain.ts 里，
-   * 本体不认识"高度"这件事（关掉扩展就完全不存在这套规则）。
+  /*
+   * ── 地形三张表：已删除（2026-12-03 步 7）──────────────────────────
+   *
+   * 这里原来有三张派生视图：`terrainCost` / `terrainDef` / `terrainName`。
+   * 步 2 把它们从"手写全量表"改成了"从地形定义派生"，步 4 把读取点全换成
+   * `terrainCostOf()` 这类函数，步 7 把太空地形搬进太空包之后它们必须删掉：
+   *
+   *   **它们是模块加载那一刻就算好的快照。** 扩展注册自己地形定义发生在
+   *   之后（`space-age.ts` 顶层），派生视图因此永远看不到月壤和甲板——
+   *   实测 `CONFIG.terrainCost.deck` 是 `undefined`。
+   *
+   * 现在想知道地形的事，一律问 `core/terrain-defs.ts` 的函数：
+   *   `terrainCostOf` / `terrainDefOf` / `terrainNameOf` /
+   *   `terrainHeightOf` / `terrainVisionOf`。
    */
-
-  /** 地形中文名，给 UI 用 */
-  terrainName: {
-    plain: '平原',
-    forest: '森林',
-    hill: '丘陵',
-    city: '城市',
-    water: '水域',
-    mountain: '高山',
-    bridge: '桥',
-    plateau: '台地',
-    valley: '谷地',
-    marsh: '沼泽',
-    dune: '沙丘',
-    shallow: '浅流',
-    deep: '深水',
-    regolith: '月壤',
-    crater: '环形山',
-    void: '虚空',
-    deck: '甲板',
-    wreck: '破损舱段',
-  } as Record<Terrain, string>,
 };
 
 /**
@@ -627,7 +545,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 3,
     maxHp: 35,
     range: 2,
-    vision: 3,
+    vision: 3,
+
   },
   longbow: {
     id: 'longbow',

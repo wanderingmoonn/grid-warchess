@@ -23,9 +23,10 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`。
  */
+import { earthW, earthH } from '../../query.ts';
 import { registerSkillEffect } from '../../skill-hooks.ts';
 import type { GameState, TimeGapRecord, Unit } from '../../types.ts';
-import { coversTile } from '../../query.ts';
+import { coversTile, unitsOnBoard } from '../../query.ts';
 import {
   defineSpellSkill,
   paySpellCost,
@@ -82,7 +83,7 @@ registerSkillEffect('timegap', (c) => {
     c.result.reason = '选一个自己人';
     return;
   }
-  const victim = c.view.units.find((u) => u.hp > 0 && coversTile(c.view, u, t.x, t.y));
+  const victim = unitsOnBoard(c.state, c.board).find((u) => u.hp > 0 && coversTile(c.state, u, t.x, t.y));
   if (!victim) {
     c.result.ok = false;
     c.result.reason = '那一格没有单位';
@@ -161,7 +162,7 @@ function pushAside(s: GameState, u: Unit): boolean {
     for (const [dx, dy] of dirs) {
       const x = u.x + dx * r;
       const y = u.y + dy * r;
-      if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
+      if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
       const taken = s.units.some(
         (o) => o.id !== u.id && o.hp > 0 && (o.board ?? 'earth') === (u.board ?? 'earth') && coversTile(s, o, x, y),
       );

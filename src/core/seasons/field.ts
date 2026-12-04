@@ -44,7 +44,10 @@
  * ⚠️ 红线：本文件只能 import `climate.ts`（它不反向依赖这里）。
  * `climate.ts` 放类型、季节、海陆距离、效果表；`climateAt` 搬到了这里。
  */
+import { earthW, earthH, earthTiles, tileAtOn } from '../query.ts';
+import { EARTH } from '../board.ts';
 import type { GameState, Terrain } from '../types.ts';
+import { setBoardTile } from '../board.ts';
 import {
   coastClassOf,
   seasonOf,
@@ -99,8 +102,13 @@ export interface ClimateTuning {
    * 水比热大，沿海年温差小（冬暖夏凉）；内陆是大陆性气候。
    */
   coastAmp: Record<Coast, number>;
-  /** 地形的气象属性 */
-  terrain: Record<Terrain, TerrainClimate>;
+  /**
+   * 地形的气象属性。
+   *
+   * 2026-12-03 步 7：从 `Record<Terrain, …>` 放宽成部分表——月球/空间站那几种
+   * 跟着太空包走，核心的气候表不替它们占位。查不到就按平原（见 `profileOf`）。
+   */
+  terrain: Partial<Record<Terrain, TerrainClimate>>;
   /** 海陆的**湿度加成**：靠海更潮 */
   coastWet: Record<Coast, number>;
   /** 季节的湿度偏移：春天化雪、秋高气爽 */
@@ -228,6 +236,7 @@ export const TUNING: ClimateTuning = {
   coastAmp: { coastal: 60, nearshore: 85, inland: 115, shore: 105, shallow: 95, deep: 85 },
   terrain: {
     shadow: { temp: 0, wet: 0, evap: 0, heat: 0 },
+    void: { temp: 0, wet: 0, evap: 0, heat: 0 },
     plain: { temp: 0, wet: 62, evap: 2.6, heat: 480 },
     forest: { temp: -25, wet: 78, evap: 3.4, heat: 420 },
     hill: { temp: -30, wet: 72, evap: 3.0, heat: 450 },
@@ -236,14 +245,13 @@ export const TUNING: ClimateTuning = {
     valley: { temp: -10, wet: 70, evap: 2.8, heat: 470 },
     marsh: { temp: -20, wet: 96, evap: 4.6, heat: 430 },
     dune: { temp: 40, wet: 32, evap: 0.6, heat: 550 },
-    // 月球地形：气候场目前只跑地球，这里给个干燥值只为表完整
-    regolith: { temp: 0, wet: 10, evap: 0.1, heat: 520 },
-    crater: { temp: -10, wet: 8, evap: 0.1, heat: 520 },
-    // 空间站：站内是封闭环境，气候场根本不跑；给值只为表完整
-    void: { temp: 0, wet: 0, evap: 0, heat: 0 },
-    deck: { temp: 0, wet: 0, evap: 0, heat: 0 },
-    // 破损舱段：漏气了，比甲板还干；气候场同样不跑
-    wreck: { temp: 0, wet: 0, evap: 0, heat: 0 },
+    /*
+     * 2026-12-03 步 7：月球/空间站那几种地形**不在这里**了。
+     *
+     * 气候场只在地球上跑，那几种给这里的值是纯粹的占位（注释原来就写着
+     * "给值只为表完整"）。它们现在跟着太空包走；而且 `profileOf` 本来就有
+     * "不认识就按平原"的兜底，所以地球上收到一格月壤也不会把天气搞崩。
+     */
     city: { temp: 0, wet: 55, evap: 2.0, heat: 480 },
     bridge: { temp: 0, wet: 105, evap: 8.5, heat: 200 },
     water: { temp: 0, wet: 105, evap: 8.5, heat: 100 },
@@ -321,7 +329,7 @@ export function distToLandOf(s: GameState, x: number, y: number): number {
       for (let dx = -r; dx <= r; dx++) {
         // 只看这一圈的边：内圈上一轮已经查过了
         if (Math.abs(dx) + Math.abs(dy) !== r) continue;
-        const t = tileAt(s, x + dx, y + dy);
+        const t = tileAtOn(s, EARTH, x + dx, y + dy);
         if (!t) continue;
         if (!isWaterTerrain(t.terrain)) return r;
       }
@@ -340,14 +348,9 @@ function clampWet(v: number): number {
   return Math.max(0, Math.min(WET_MAX, Math.round(v)));
 }
 
-function tileAt(s: GameState, x: number, y: number) {
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return null;
-  return s.tiles[y * s.w + x] ?? null;
-}
-
 /** 地形归到哪一类。未知地形按平原算，别让新地形把天气搞崩 */
 function profileOf(t: Terrain | undefined): TerrainClimate {
-  return TUNING.terrain[t ?? 'plain'] ?? TUNING.terrain.plain;
+  return TUNING.terrain[t ?? 'plain'] ?? TUNING.terrain.plain!;
 }
 
 /** 饱和线本身（判类和脚本共用） */
@@ -362,7 +365,7 @@ export function satOf(temp: number): number {
  * 季节基准 → 按海陆振幅拉开年温差 → 加地形海拔修正。
  */
 export function tempTargetOf(s: GameState, x: number, y: number): number {
-  const tile = tileAt(s, x, y);
+  const tile = tileAtOn(s, EARTH, x, y);
   if (!tile) return TUNING.tempMean;
   const coast = coastClassOf(s, x, y);
   const amp = (TUNING.coastAmp[coast] ?? 100) / 100;
@@ -434,7 +437,7 @@ function seasonBaseOf(turn: number): number {
 }
 
 export function tempAt(s: GameState, x: number, y: number): number {
-  const tile = tileAt(s, x, y);
+  const tile = tileAtOn(s, EARTH, x, y);
   if (!tile) return TUNING.tempMean;
   const stored = tile.custom?.temp;
   if (typeof stored === 'number' && Number.isFinite(stored)) return clampTemp(stored);
@@ -448,7 +451,7 @@ export function tempAt(s: GameState, x: number, y: number): number {
  * 用绝对值的话，秋天攒下的湿气一入冬就全部变成雪，天天下雪。
  */
 function wetBaselineOf(s: GameState, x: number, y: number): number {
-  const tile = tileAt(s, x, y);
+  const tile = tileAtOn(s, EARTH, x, y);
   if (!tile) return 0;
   const prof = profileOf(tile.terrain);
   const coast = coastClassOf(s, x, y);
@@ -461,7 +464,7 @@ function wetBaselineOf(s: GameState, x: number, y: number): number {
 
 /** 这一格现在的湿度。没有落库字段时按地形 + 温度现算 */
 export function wetAt(s: GameState, x: number, y: number): number {
-  const tile = tileAt(s, x, y);
+  const tile = tileAtOn(s, EARTH, x, y);
   if (!tile) return 0;
   const stored = tile.custom?.wet;
   if (typeof stored === 'number' && Number.isFinite(stored)) return clampWet(stored);
@@ -484,9 +487,9 @@ export function satAt(s: GameState, x: number, y: number): number {
  */
 export function upliftAt(s: GameState, x: number, y: number): number {
   const wl = windAt(s, Math.max(0, x - 1), y);
-  const wr = windAt(s, Math.min(s.w - 1, x + 1), y);
+  const wr = windAt(s, Math.min(earthW(s) - 1, x + 1), y);
   const wu = windAt(s, x, Math.max(0, y - 1));
-  const wd = windAt(s, x, Math.min(s.h - 1, y + 1));
+  const wd = windAt(s, x, Math.min(earthH(s) - 1, y + 1));
   const div = (wr.x - wl.x + (wd.y - wu.y)) / 2;
   const lift = Math.round((-div * TUNING.converge) / 1000);
   // `+ 0` 把 -0 归一成 0：`Math.round(-0.2)` 是 -0，而 `Object.is(-0, 0)` 是假，
@@ -546,7 +549,7 @@ export function prevailingOf(s: GameState): Wind {
  * 缺省值给一个有方向的常规风，比给 0 更接近它该有的样子。
  */
 export function windAt(s: GameState, x: number, y: number): Wind {
-  const tile = tileAt(s, x, y);
+  const tile = tileAtOn(s, EARTH, x, y);
   if (!tile) return { x: 0, y: 0 };
   const wx = tile.custom?.windX;
   const wy = tile.custom?.windY;
@@ -589,34 +592,34 @@ export function isGaleAt(s: GameState, x: number, y: number): boolean {
  * 全部整数与四则运算：不用 sin/cos，回放两端算出来的风一模一样。
  */
 export function stepWind(s: GameState): void {
-  const n = s.w * s.h;
+  const n = earthW(s) * earthH(s);
   const p = new Array<number>(n);
 
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
       let sum = 0;
       let cnt = 0;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          if (!tileAt(s, x + dx, y + dy)) continue;
+          if (!tileAtOn(s, EARTH, x + dx, y + dy)) continue;
           sum += tempAt(s, x + dx, y + dy);
           cnt++;
         }
       }
-      p[y * s.w + x] = cnt === 0 ? 0 : Math.round(sum / cnt);
+      p[y * earthW(s) + x] = cnt === 0 ? 0 : Math.round(sum / cnt);
     }
   }
 
   const prev = prevailingOf(s);
   const cross = coriolisOf(s.seed);
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const i = y * s.w + x;
-      const tile = s.tiles[i];
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
+      const i = y * earthW(s) + x;
+      const tile = earthTiles(s)[i];
       if (!tile) continue;
       // 边界没有"外面那格"，梯度按 0 算：风在图的边上不会凭空拐弯
-      const gx = x > 0 && x < s.w - 1 ? p[i + 1]! - p[i - 1]! : 0;
-      const gy = y > 0 && y < s.h - 1 ? p[i + s.w]! - p[i - s.w]! : 0;
+      const gx = x > 0 && x < earthW(s) - 1 ? p[i + 1]! - p[i - 1]! : 0;
+      const gy = y > 0 && y < earthH(s) - 1 ? p[i + earthW(s)]! - p[i - earthW(s)]! : 0;
       /*
        * 梯度 → 风之前先**按地转偏向力拧一个角度**：北半球逆时针、南半球顺时针，
        * 偏转量随纬度增大（赤道 0、两极约 31°）。这就是"风不直着往低压走，
@@ -629,9 +632,11 @@ export function stepWind(s: GameState): void {
       const ry = gy + (gx * cross) / 1000;
       const wx = prev.x + Math.round((rx * TUNING.windGrad) / 1000);
       const wy = prev.y + Math.round((ry * TUNING.windGrad) / 1000);
-      tile.custom ??= {};
-      tile.custom.windX = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wx));
-      tile.custom.windY = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wy));
+      const windX = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wx));
+      const windY = Math.max(-TUNING.windMax, Math.min(TUNING.windMax, wy));
+      if (tile.custom?.windX !== windX || tile.custom?.windY !== windY) {
+        setBoardTile(s, i, { ...tile, custom: { ...tile.custom, windX, windY } });
+      }
     }
   }
 }
@@ -736,7 +741,7 @@ export function classifyClimate(
  * 等于把一个全局乘数压到产能上，玩家除了骂人没事可做。
  */
 export function climateAt(s: GameState, x: number, y: number): Climate {
-  const tile = tileAt(s, x, y);
+  const tile = tileAtOn(s, EARTH, x, y);
   if (!tile) return 'mild';
   if (tile.terrain === 'city') return 'mild';
   const temp = tempAt(s, x, y);
@@ -772,22 +777,21 @@ export function climateOfUnit(s: GameState, u: { x: number; y: number }): Climat
  * 不需要另写一条"延迟"规则。
  */
 function stepTemperature(s: GameState): void {
-  const n = s.w * s.h;
+  const n = earthW(s) * earthH(s);
   const next = new Array<number>(n);
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const i = y * s.w + x;
-      const heat = profileOf(s.tiles[i]?.terrain).heat / 1000;
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
+      const i = y * earthW(s) + x;
+      const heat = profileOf(earthTiles(s)[i]?.terrain).heat / 1000;
       const cur = tempAt(s, x, y);
       const target = tempTargetOf(s, x, y);
       next[i] = clampTemp(cur + Math.round((target - cur) * heat));
     }
   }
   for (let i = 0; i < n; i++) {
-    const tile = s.tiles[i];
+    const tile = earthTiles(s)[i];
     if (!tile) continue;
-    tile.custom ??= {};
-    tile.custom.temp = next[i]!;
+    if (tile.custom?.temp !== next[i]) setBoardTile(s, i, { ...tile, custom: { ...tile.custom, temp: next[i] } });
   }
 }
 
@@ -802,7 +806,7 @@ function stepTemperature(s: GameState): void {
  * 剩下的扩散仍然保留一小份：纯平流会让湿度场沿风向拉成丝，看着脏。
  */
 function stepHumidity(s: GameState): void {
-  const n = s.w * s.h;
+  const n = earthW(s) * earthH(s);
   const a = new Array<number>(n);
   const b = new Array<number>(n);
 
@@ -811,10 +815,10 @@ function stepHumidity(s: GameState): void {
   // 损耗这一步是**全图干湿的总闸门**：平衡湿度就是 `蒸发 / 损耗`。
   // 漏掉它的话湿度只增不减（降水只在超过饱和时扣一点），跑一年全图饱和、
   // 处处是雾——这条是实测踩出来的。
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const i = y * s.w + x;
-      const prof = profileOf(s.tiles[i]?.terrain);
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
+      const i = y * earthW(s) + x;
+      const prof = profileOf(earthTiles(s)[i]?.terrain);
       const temp = tempAt(s, x, y);
       // 温度因子：−10°C 时 0.225，15°C 时 0.875，30°C 时 1.25
       const factor = Math.max(0.1, Math.min(2.0, 0.5 + (temp + 100) / 400));
@@ -827,37 +831,37 @@ function stepHumidity(s: GameState): void {
   //
   // 位移 = 风(百分之一格/步) × `wetDrift`。风 30 → 一步挪 0.3 格，
   // 32 格的图上一场雨跨图要 100 多步——正好是"云在慢慢走"的节奏。
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const i = y * s.w + x;
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
+      const i = y * earthW(s) + x;
       const w = windAt(s, x, y);
       const fx = x - (w.x * TUNING.wetDrift) / 10000;
       const fy = y - (w.y * TUNING.wetDrift) / 10000;
       // 采样点钳在图内：边界按"贴边那格的湿度"算，不让水汽漏出地图
-      const cx = Math.max(0, Math.min(s.w - 1, fx));
-      const cy = Math.max(0, Math.min(s.h - 1, fy));
+      const cx = Math.max(0, Math.min(earthW(s) - 1, fx));
+      const cy = Math.max(0, Math.min(earthH(s) - 1, fy));
       const x0 = Math.floor(cx);
       const y0 = Math.floor(cy);
-      const x1 = Math.min(s.w - 1, x0 + 1);
-      const y1 = Math.min(s.h - 1, y0 + 1);
+      const x1 = Math.min(earthW(s) - 1, x0 + 1);
+      const y1 = Math.min(earthH(s) - 1, y0 + 1);
       const tx = cx - x0;
       const ty = cy - y0;
-      const top = a[y0 * s.w + x0]! * (1 - tx) + a[y0 * s.w + x1]! * tx;
-      const bot = a[y1 * s.w + x0]! * (1 - tx) + a[y1 * s.w + x1]! * tx;
+      const top = a[y0 * earthW(s) + x0]! * (1 - tx) + a[y0 * earthW(s) + x1]! * tx;
+      const bot = a[y1 * earthW(s) + x0]! * (1 - tx) + a[y1 * earthW(s) + x1]! * tx;
       b[i] = clampWet(top * (1 - ty) + bot * ty);
     }
   }
 
   // 3) 扩散：向四邻的**均值**靠拢（凸组合，任意 D 都稳定）
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const i = y * s.w + x;
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
+      const i = y * earthW(s) + x;
       let sum = 0;
       let cnt = 0;
       if (x > 0) { sum += b[i - 1]!; cnt++; }
-      if (x < s.w - 1) { sum += b[i + 1]!; cnt++; }
-      if (y > 0) { sum += b[i - s.w]!; cnt++; }
-      if (y < s.h - 1) { sum += b[i + s.w]!; cnt++; }
+      if (x < earthW(s) - 1) { sum += b[i + 1]!; cnt++; }
+      if (y > 0) { sum += b[i - earthW(s)]!; cnt++; }
+      if (y < earthH(s) - 1) { sum += b[i + earthW(s)]!; cnt++; }
       // 没有邻居（1×1 的图）：原地不动，绝不除以 0
       a[i] = cnt === 0 ? b[i]! : b[i]! + TUNING.wetDiffuse * (sum / cnt - b[i]!);
     }
@@ -868,9 +872,9 @@ function stepHumidity(s: GameState): void {
   // 固定扣量做过一版，问题是要么"永远差一点点到不了大雨"、要么"一次倒空
   // 之后连旱十回合"。按比例凝结让过饱和量稳定在 `蒸发 / rainDrain`：
   // 水面（蒸發 8.5）能到 +21、平地（2.6）只有 +6，大雨自然只落在大片水上。
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const i = y * s.w + x;
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
+      const i = y * earthW(s) + x;
       const sat = satEffAt(s, x, y);
       let v = a[i]!;
       const over = v - sat;
@@ -883,10 +887,9 @@ function stepHumidity(s: GameState): void {
 
   // 5) 写回
   for (let i = 0; i < n; i++) {
-    const tile = s.tiles[i];
+    const tile = earthTiles(s)[i];
     if (!tile) continue;
-    tile.custom ??= {};
-    tile.custom.wet = b[i]!;
+    if (tile.custom?.wet !== b[i]) setBoardTile(s, i, { ...tile, custom: { ...tile.custom, wet: b[i] } });
   }
 }
 

@@ -22,6 +22,7 @@
  *    它的用法是"去看、去换"，不是"去赢"。
  */
 
+import { earthW, earthH } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
 import { DAMAGE_STAGE } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
@@ -124,6 +125,7 @@ const ANTI_SHIP: AbilityDef = {
  */
 const STEALTH: AbilityDef = {
   id: 'af-stealth',
+  aiValue: { bonus: 0.08 },
   name: '隐身',
   summary:
     '迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新隐身。',
@@ -561,7 +563,7 @@ function findAirspace(state: GameState, carrier: Unit, radius: number): { x: num
         if (Math.abs(dx) + Math.abs(dy) !== r) continue;
         const x = carrier.x + dx;
         const y = carrier.y + dy;
-        if (x < 0 || y < 0 || x >= state.w || y >= state.h) continue;
+        if (x < 0 || y < 0 || x >= earthW(state) || y >= earthH(state)) continue;
         // 已经有飞机停在那一格就不行（同层互斥）；地面单位不影响
         const busy = state.units.some(
           (u) => u.x === x && u.y === y && state.unitTypes[u.type]?.layer === 'air',
@@ -712,6 +714,7 @@ export function recoverToCarrier(state: GameState, carrier: Unit, plane: Unit): 
  */
 export const AIR: Expansion = {
   id: 'air',
+  draftGroup: 'air',
   name: '空军',
   blurb: '从侦察气球到喷气机，能上航母甲板。',
   scale: 'large',

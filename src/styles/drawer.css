@@ -1,0 +1,1913 @@
+/* ---------- 侧栏 ---------- */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  flex: 1;
+}
+
+.side-drawer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mobile-drawer-head {
+  display: none;
+}
+
+.unit.owner-A,
+.unit-chip.a,
+.hero-piece.a,
+.hero-city.a {
+  --piece-team: var(--team-a);
+}
+
+.unit.owner-B,
+.unit-chip.b,
+.hero-piece.b,
+.hero-city.b {
+  --piece-team: var(--team-b);
+}
+
+.unit.owner-C {
+  --piece-team: var(--team-c);
+}
+
+.unit.owner-D {
+  --piece-team: var(--team-d);
+}
+
+.unit.owner-E {
+  --piece-team: var(--team-e);
+}
+
+.unit.owner-F {
+  --piece-team: var(--team-f);
+}
+
+.board .unit .unit-inner:not(.has-art) {
+  border: 1px solid var(--piece-team, var(--counter-edge));
+  border-top: 3px solid var(--piece-team, var(--counter-edge));
+  border-radius: 16%;
+  background: var(--counter-face);
+  color: var(--on-light);
+  font-size: calc(var(--cell) * 0.36);
+  font-weight: 700;
+  box-shadow: 0 3px 0 var(--counter-edge), 0 5px 8px rgba(43, 40, 35, 0.18);
+}
+
+.unit-glyph {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.unit-insignia {
+  position: absolute;
+  right: 4%;
+  bottom: 16%;
+  width: 23%;
+  height: 23%;
+  color: var(--piece-team, var(--on-light));
+  pointer-events: none;
+}
+
+.unit-insignia svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.board .unit.role-economy .unit-inner:not(.has-art) {
+  border-radius: 45%;
+}
+
+.board .unit.role-building .unit-inner:not(.has-art),
+.board .unit.role-builder .unit-inner:not(.has-art) {
+  border-radius: 7%;
+}
+
+.board .unit.wide .unit-inner:not(.has-art) {
+  font-size: calc(var(--cell) * 0.6);
+}
+
+.board .unit.selected .unit-inner:not(.has-art) {
+  box-shadow: 0 0 0 2px var(--counter-face), 0 0 0 4px var(--warn), 0 4px 8px rgba(43, 40, 35, 0.2);
+}
+
+.board.big .unit-insignia {
+  display: none;
+}
+
+.city-block[class*='era-']:not(.selected):not(.siege-target) {
+  border-width: 2px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px rgba(248, 242, 228, 0.65);
+}
+
+.city-plate {
+  padding: 3px;
+  border: 1px solid var(--counter-edge);
+  border-radius: 4px;
+  background: var(--counter-face);
+  color: var(--on-light);
+}
+
+.city-plate .city-name {
+  color: var(--on-light);
+}
+
+html[data-ui-layout='refined'] .city-state-detail {
+  display: none;
+}
+
+html[data-ui-layout='refined'] .city-plate :is(.city-stale, .city-ruin) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 760px) {
+  html[data-ui-layout='refined'] .city-plate {
+    left: 6%;
+    right: 6%;
+    gap: 2px;
+    padding: 2px;
+  }
+
+  html[data-ui-layout='refined'] .city-plate :is(.city-era, .city-armor) {
+    padding-inline: 3px;
+  }
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 13px;
+  flex: 0 0 auto;
+}
+
+/* 可折叠的信息卡：标题行就是开关，右侧一个箭头指示开合。
+   用原生 <details> 而不是自己写开合：键盘（Enter/空格）、读屏、默认焦点行为
+   全都白送，而这些自己实现起来最容易漏。 */
+.card-fold {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+/* 卡片里只剩这一块（还没选任何东西时的默认页）：别再画卡片的框。
+   留着框会变成一条 34px 高的空盒子，看起来像个坏掉的输入框。 */
+.card:has(> .card-fold:only-child) {
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+
+/* 它要是卡片里的第一块，就不该再画一条分隔线——那是"和上面分开"的意思，
+   而上面什么都没有。 */
+.card-fold:first-child {
+  margin-top: 0;
+  border-top: none;
+  padding-top: 0;
+}
+
+.card-fold > .fold-head {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  margin: 0;
+}
+
+/* 展开时才需要它和正文拉开一点 */
+.card-fold[open] > .fold-head {
+  margin-bottom: 8px;
+}
+
+.card-fold > .fold-head::-webkit-details-marker {
+  display: none;
+}
+
+.card-fold > .fold-head::after {
+  content: '⌄';
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  transition: transform 0.15s ease;
+}
+
+.card-fold[open] > .fold-head::after {
+  content: '⌃';
+}
+
+.card-fold > .fold-head:hover {
+  color: var(--text);
+}
+
+.card-title {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-3);
+  letter-spacing: 0.06em;
+  margin-bottom: 10px;
+}
+
+.battle-turn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.combat-preview {
+  position: absolute;
+  right: 16px;
+  bottom: 64px;
+  z-index: 65;
+  width: min(340px, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.2);
+}
+
+.combat-preview[hidden],
+.action-feedback[hidden] {
+  display: none;
+}
+
+.combat-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.combat-preview-head > b {
+  font-size: var(--fs-h2);
+}
+
+.combat-clash-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.combat-health {
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+
+.combat-health-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.combat-health-head > span {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.combat-ko {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--b-fill);
+  color: #ffffff;
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.combat-health > small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  line-height: 1.4;
+}
+
+.combat-health-nums {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: var(--fs-h2);
+  font-variant-numeric: tabular-nums;
+}
+
+.combat-hp-track {
+  height: 5px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.combat-hp-track > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--a);
+  transition: width 0.18s ease;
+}
+
+.combat-hp-track.is-ko > i {
+  background: var(--b);
+}
+
+.combat-health .loss {
+  color: var(--b);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.combat-health .gain {
+  color: var(--ok-deep);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.combat-preview-note {
+  margin: 10px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.combat-aim-btn {
+  margin: 8px 0;
+}
+
+.combat-aim-btn[aria-pressed='true'] {
+  border-color: var(--a);
+  background: var(--a-soft);
+  color: var(--a);
+}
+
+.action-feedback {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 24;
+  max-width: min(520px, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--a);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.combat-readable .tile.reach::after {
+  background: rgba(47, 110, 168, 0.17);
+  box-shadow: inset 0 0 0 1px rgba(47, 110, 168, 0.68);
+}
+
+.combat-readable .tile.reach-hover::after {
+  background: rgba(47, 110, 168, 0.32);
+}
+
+.combat-readable .tile.threat:not(.attackable)::after {
+  inset: 1px;
+  border: 1px dashed rgba(118, 86, 37, 0.42);
+  background: none;
+  box-shadow: none;
+}
+
+.combat-readable .tile.attackable::after {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--danger-ring);
+}
+
+.board.combat-readable .unit.selected .unit-inner {
+  box-shadow: 0 2px 4px rgba(43, 40, 35, 0.22);
+}
+
+.combat-readable .unit.selected::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  --corner: linear-gradient(var(--warn-deep), var(--warn-deep));
+  background:
+    var(--corner) top left / 27% 2px,
+    var(--corner) top left / 2px 27%,
+    var(--corner) top right / 27% 2px,
+    var(--corner) top right / 2px 27%,
+    var(--corner) bottom left / 27% 2px,
+    var(--corner) bottom left / 2px 27%,
+    var(--corner) bottom right / 27% 2px,
+    var(--corner) bottom right / 2px 27%;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 1px var(--counter-face));
+}
+
+.combat-readable .unit.targeted::after,
+.combat-readable .city-block.siege-target::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 4;
+  width: clamp(12px, 44%, 21px);
+  aspect-ratio: 1;
+  color: #a53531;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background:
+    linear-gradient(currentColor, currentColor) center / 65% 1px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 1px 65% no-repeat,
+    var(--counter-face);
+  pointer-events: none;
+}
+
+.combat-readable .city-block.siege-target {
+  animation: none;
+}
+
+.combat-cues {
+  position: absolute;
+  inset: 6px;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  pointer-events: none;
+}
+
+.combat-cue {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.combat-cue b {
+  position: absolute;
+  bottom: calc(100% - 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  color: var(--text);
+  background: var(--panel);
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.combat-cue[data-below='true'] b {
+  top: calc(100% - 4px);
+  bottom: auto;
+}
+
+.combat-cue[data-inset][data-below='false'] b {
+  top: 0;
+  bottom: auto;
+}
+
+.combat-cue[data-inset][data-below='true'] b {
+  top: auto;
+  bottom: 0;
+}
+
+.combat-cue[data-edge='left'] b {
+  left: 0;
+  transform: none;
+}
+
+.combat-cue[data-edge='right'] b {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+.combat-cue.loss b {
+  color: var(--b);
+}
+
+.combat-cue.gain b {
+  color: var(--ok-deep);
+}
+
+.combat-cues[data-phase='result'] .combat-cue b {
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.24);
+  animation: combat-cue-in 0.18s ease-out;
+}
+
+@keyframes combat-cue-in {
+  from { opacity: 0.25; scale: 0.86; }
+  to { opacity: 1; scale: 1; }
+}
+
+html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
+  animation: none;
+}
+
+.side-drawer > .combat-preview {
+  position: static;
+  flex: none;
+  width: 100%;
+  padding: 10px 12px;
+  box-shadow: none;
+}
+
+.combat-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.combat-summary > div {
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--panel-2);
+}
+
+.combat-summary span,
+.combat-summary small,
+.combat-collateral {
+  display: block;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.combat-summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.combat-summary b {
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.combat-buttons {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#app[data-combat-confirm] .footer-main {
+  display: none;
+}
+
+.action-feedback[data-inline] {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.unit-action-mark {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-micro);
+  line-height: 1;
+  pointer-events: none;
+}
+
+.board.big .unit-action-mark {
+  display: none;
+}
+
+@media (max-width: 920px) {
+  .combat-preview {
+    position: fixed;
+    right: 12px;
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    width: auto;
+    max-height: calc(100vh - 160px);
+    max-height: calc(100dvh - 160px);
+    overflow-y: auto;
+  }
+
+  .action-feedback {
+    position: fixed;
+    right: 12px;
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    max-width: none;
+  }
+
+  .side-drawer > .combat-preview {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 45;
+    width: 100%;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    border-radius: 10px 10px 0 0;
+    box-shadow: 0 -4px 16px rgba(43, 40, 35, 0.13);
+  }
+
+  .combat-buttons .btn {
+    min-height: 44px;
+  }
+
+  #app[data-combat-confirm] .zoom-bar {
+    visibility: hidden;
+  }
+}
+
+.battle-resources {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 0.8fr;
+  gap: 10px;
+  margin: 14px 0 4px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.battle-resources > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.battle-resources span {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.battle-resources strong {
+  font-size: var(--fs-num);
+  line-height: 1;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.battle-resources b {
+  font-size: var(--fs-h1);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.battle-resources small {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.battle-extra-resources:empty {
+  display: none;
+}
+
+.battle-extra-resources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.battle-extra-resources span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.battle-extra-resources span > b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-fold > .fold-head {
+  min-height: 30px;
+  letter-spacing: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.card-seats .panel-fold {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 0;
+}
+
+.unit-readiness {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.unit-readiness span {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.unit-readiness span.is-ready {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok-deep);
+  font-weight: 600;
+}
+
+.unit-next-action {
+  margin: 10px 0;
+  font-size: var(--fs-body);
+  color: var(--text-2);
+}
+
+/* 双方对比 */
+.versus {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vs-side {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vs-side.right {
+  text-align: right;
+}
+
+.vs-name {
+  font-weight: 600;
+  font-size: var(--fs-body);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vs-side.right .vs-name {
+  justify-content: flex-end;
+}
+
+.vs-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.vs-dot.a {
+  background: var(--team-a);
+}
+.vs-dot.b {
+  background: var(--team-b);
+}
+
+.vs-stats {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+.vs-mid {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  text-align: center;
+  min-width: 52px;
+}
+
+.turn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.turn-badge.active-A {
+  background: var(--team-a-soft);
+  border-color: rgba(184, 67, 58, 0.35);
+  color: var(--team-a);
+}
+
+.turn-badge.active-B {
+  background: var(--team-b-soft);
+  border-color: rgba(47, 110, 168, 0.35);
+  color: var(--team-b);
+}
+
+/* 观战：中性灰，不站任何一边 */
+.turn-badge.watching {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+  color: var(--text-2);
+}
+
+/* 单位信息 */
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-body);
+  padding: 3px 0;
+  color: var(--text-2);
+}
+
+/* 数值列用等宽数字（tabular-nums）。
+   战棋里"17/175""护甲 4""剩 2 次"这类数字每秒都在扫，比例字体的 1 比 7 窄，
+   上下两行就对不齐；等宽之后竖着一列能直接比大小。成本是零——只影响字形宽度，不改字号。 */
+.info-row b,
+.recruit-btn .price,
+.upgrade-btn .price,
+.unit-sub,
+.city-line {
+  font-variant-numeric: tabular-nums;
+}
+
+.info-row b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/*
+ * 单位属性表：两列。
+ *
+ * 来历：一行一条的排法，每行右边半截永远是空的（13px 字，一行只用掉
+ * 十二三个字符宽），一个普通兵光属性就吃掉 140px 竖向空间，玩家看兵得先
+ * 滚一屏才够得着「拆除」。
+ *
+ * 这里的排法是**竖排**（标签在上、数值在下），不是"两个 标签—数值 并排"：
+ * 并排时一格只剩 ~150px，「攻击 / 护甲 13 / 2（基础 1）」必然折行，折完
+ * 标签和数值对不上号；竖排让数值独占整格宽度，长也就自己换第二行。
+ *
+ * `minmax(0, 1fr)` 而不是 `1fr`：1fr 的下限是 min-content，
+ * 一条长数值会把整列撑宽顶出侧栏——和 `.main` 那次踩的是同一个坑。
+ */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 14px;
+  margin: 6px 0 2px;
+}
+
+/* 跨两列：带修正明细的攻击组、以及收入这种一行装不下的 */
+/*
+ * 跨两列的格子（攻击组、城市卡的「驻军休整」）。
+ *
+ * 内部也是两列：左边是数值，右边是修正明细。
+ * 最初写成"数值一行、明细整行铺在下面"，结果攻击跨列之后，
+ * 紧跟其后的「射程 / 视野」只剩半格，右边空出整整一格——看着像有个数字没加载出来。
+ * 明细挪到右边之后，那块宽度被用掉了，而且"哪里来的 +3"就贴在自己那个 13 的旁边。
+ */
+.stat-span,
+.stat-grid > .stat-wide {
+  grid-column: 1 / -1;
+}
+
+.stat-span {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+  align-items: start;
+}
+
+.stat-grid > .info-row,
+.stat-span > .info-row {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 0;
+}
+
+/* 标签降一档、降一级灰度；数值升一档字重——一眼先看数字，再看它是什么 */
+.stat-grid > .info-row > span,
+.stat-span > .info-row > span {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.3;
+}
+
+.stat-grid > .info-row > b,
+.stat-span > .info-row > b {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.35;
+  /* 数值再长也不许撑破格子：宁可折行，不许把第二列挤出去 */
+  overflow-wrap: anywhere;
+}
+
+/* 明细收紧一点：它现在是跨列块的一部分，左边距要留给那条竖线 */
+.stat-span .stat-mods {
+  margin: 0 0 0 2px;
+}
+
+/* 真实数值的修正明细：攻击/护甲下面逐条列出"哪里来的几点"。
+   加成用绿、削弱用红——和血条的红绿语义一致（绿=好，红=糟）；
+   字号比主行小一档、缩一点，视觉上是主行的附属说明。 */
+.stat-mods {
+  margin: 2px 0 2px 10px;
+  border-left: 2px solid var(--line);
+  padding-left: 8px;
+}
+
+.info-row.stat-mod {
+  font-size: var(--fs-sm);
+  padding: 1.5px 0;
+  color: var(--text-3);
+}
+
+.info-row.stat-mod b.up {
+  color: #4d8a4d;
+  font-weight: 600;
+}
+
+.info-row.stat-mod b.down {
+  color: #b8544a;
+  font-weight: 600;
+}
+
+/* 状态栏：中毒 / 灼烧 / 减速 / 诅咒 / 咒缚。
+   颜色只做区分，不做强度暗示；剩余回合写成一个小小的角标，
+   因为它每回合都在变，写进正文会让人误以为是固定属性。 */
+.status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 2px;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--text-2);
+  background: var(--panel-2);
+}
+
+.status-chip b {
+  font-weight: 600;
+}
+
+.status-chip i {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  opacity: 0.75;
+}
+
+/* 中毒：绿里带一点黄，和森林/草地的绿区分开 */
+.status-chip.st-poison {
+  color: #6f8a2f;
+}
+
+/* 灼烧：橙红 */
+.status-chip.st-burn {
+  color: #b45a1f;
+}
+
+/* 减速：冷蓝 */
+.status-chip.st-slow {
+  color: #3f6f96;
+}
+
+/* 诅咒 / 咒缚：紫，咒缚深一档 */
+.status-chip.st-curse {
+  color: #7a5aa0;
+}
+
+.status-chip.st-curse-deep {
+  color: #5b3a86;
+  border-width: 2px;
+}
+
+/* 隐匿：藏住了是冷灰蓝（"不显眼"），露出来是暖红（"你快挨打了"） */
+.status-chip.st-stealth {
+  color: #4a6b8a;
+  border-style: dashed;
+}
+
+.status-chip.st-exposed {
+  color: #b4463c;
+}
+
+/* 增益（药力、圣旗……）：青绿，和四种减益的色系分开。
+   它和减益排在同一行、用同一个形状，因为它们要回答的是同一个问题：
+   "这东西还剩几回合"——而不是"我的属性为什么是这个数"。 */
+.status-chip.st-buff {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--panel-2));
+}
+
+/* 单位与地形的"说明书" */
+.unit-notes {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  line-height: 1.85;
+}
+
+/*
+ * 扩展往兵种卡上补的那几行（境界、灵力、法术位、真元……）。
+ * 换个颜色是为了让玩家一眼分清"这条是兵种表里本来就有的"和"这条是某个
+ * 扩展算出来的"——两者混成一色时，查数值差异会从第一行就开始看错。
+ */
+.unit-notes.ext {
+  color: #8b7eb6;
+}
+
+/*
+ * 「说明」被折起来的时候（条数超过 UNIT_NOTES_FOLD_AT）。
+ * 折叠标题本身已经有一条分隔线，里面的第一块就不该再画一条——两条虚线上下
+ * 夹着标题，看着像排版坏了。
+ */
+.unit-notes-fold .unit-notes {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+/* 兵种说明和扩展说明是两块，折起来之后仍然要隔开 */
+.unit-notes-fold .unit-notes.ext {
+  margin-top: 8px;
+}
+
+.hpbar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--track);
+  overflow: hidden;
+  margin: 8px 0 10px;
+}
+
+.hpbar > i {
+  display: block;
+  height: 100%;
+  background: var(--hp-high);
+  transition: width 0.2s ease;
+}
+
+/* 装配坞的电力收支条。
+   横向条 = 已用 / 产能，过载时整条变红并铺满——装配坞里最常见的挫败
+   就是"装上去才发现过载"，数字要先于按钮被看见。 */
+.power-line {
+  margin: 6px 0 4px;
+}
+
+.power-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.power-bar > i {
+  display: block;
+  height: 100%;
+  background: #5b9bd5;
+  transition: width 0.2s ease;
+}
+
+.power-bar > i.over {
+  background: var(--danger-strong);
+}
+
+/* 空间站的能量条：青绿，和地面电网的蓝区分开。
+   同一条横条、同一组数字，玩家不用再学一遍怎么读。 */
+.power-bar.station > i {
+  background: #3fae96;
+}
+
+.power-bar.station > i.over {
+  background: var(--danger-strong);
+}
+
+.power-nums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 5px;
+  font-size: var(--fs-sm);
+  /*
+   * 2026-11-12：这一块从装甲面板挪到了侧栏顶部（有电站就常驻），
+   * 所以配色不能再写死深灰——新版主题是深色面板，写死就成深底深字。
+   * 改用文字色变量，两套主题各自自洽。
+   */
+  color: var(--text-2);
+}
+
+.power-nums b {
+  color: var(--text);
+}
+
+.power-nums em {
+  font-style: normal;
+  opacity: 0.65;
+  margin-left: 4px;
+}
+
+.power-nums .over {
+  color: var(--danger-strong);
+}
+
+/* 上帝模式的框选：半透明底 + 内描边。
+   只加底色会被地形色吃掉（沙漠、雪原都亮），所以描边是必须的那一半；
+   用内阴影而不是 outline，是因为格子是 grid 里的紧邻块，outline 会和外层
+   .board 的边框打架、在放大档还会被裁。 */
+.tile.god-sel {
+  background-color: rgba(74, 144, 226, 0.25);
+  box-shadow: inset 0 0 0 2px rgba(46, 112, 196, 0.85);
+}
+
+.unit-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.unit-chip {
+  width: 30px;
+  height: 30px;
+  border-radius: 26%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 600;
+  font-size: var(--fs-md);
+}
+
+.unit-chip.a {
+  background: var(--team-a);
+}
+.unit-chip.b {
+  background: var(--team-b);
+}
+.unit-chip.c {
+  background: var(--team-c);
+}
+.unit-chip.d {
+  background: var(--team-d);
+}
+.unit-chip.e {
+  background: var(--team-e);
+}
+.unit-chip.f {
+  background: var(--team-f);
+}
+
+.unit-chip.a,
+.unit-chip.b,
+.unit-chip.c,
+.unit-chip.d,
+.unit-chip.e,
+.unit-chip.f {
+  border: 1px solid var(--piece-team);
+  border-top: 3px solid var(--piece-team);
+  border-radius: 5px;
+  background: var(--counter-face);
+  color: var(--on-light);
+  box-shadow: 0 2px 0 var(--counter-edge);
+}
+
+.unit-title {
+  font-weight: 600;
+  font-size: var(--fs-md);
+}
+
+.unit-sub {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+/* 造兵 */
+.recruit-group {
+  margin-bottom: 10px;
+}
+
+.recruit-group:last-child {
+  margin-bottom: 0;
+}
+
+.recruit-group-title {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+  margin-bottom: 5px;
+}
+
+.recruit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+/*
+ * 长列表收起来的那一行（「还有 111 种」）。
+ *
+ * 画成一条虚线槽而不是按钮：它不是一个动作，是"这里还有东西、我替你收着了"的
+ * 标记。做成实心按钮会让人以为点它等于"全部买下"。
+ *
+ * 它本身是 `.recruit-list`（纵向 flex）里的一个子项，点开后里面再套一层
+ * `.recruit-list`，所以按钮的间距和上一排是同一套，不会突然变紧。
+ */
+.list-fold {
+  display: block;
+}
+
+.list-fold > .list-fold-head {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  padding: 7px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 9px;
+}
+
+.list-fold > .list-fold-head::-webkit-details-marker {
+  display: none;
+}
+
+.list-fold > .list-fold-head:hover {
+  color: var(--text);
+  border-color: var(--text-3);
+}
+
+/* 展开时才需要和下面的按钮拉开一点，收起时它自己就是最后一行 */
+.list-fold[open] > .list-fold-head {
+  margin-bottom: 7px;
+}
+
+.list-fold > .list-fold-head::after {
+  content: ' ⌄';
+}
+
+.list-fold[open] > .list-fold-head::after {
+  content: ' ⌃';
+}
+
+/*
+ * 产兵按钮的浮层宿主。多包一层 span 不是为了排版，是因为 disabled 的按钮
+ * 在部分浏览器里连 mouseover 都不派发——钱不够、不是自己回合时，玩家恰恰
+ * 最需要看"这工兵能盖什么"。宿主不禁用，浮层就还在。
+ */
+.recruit-wrap {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.recruit-wrap > .recruit-btn {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  min-height: 62px;
+  margin-right: 44px;
+  padding: 10px;
+}
+
+.recruit-wrap > .panel-fold {
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+}
+
+.recruit-wrap > .panel-fold[open] {
+  padding-bottom: 10px;
+}
+
+.recruit-fold > .fold-head {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  min-height: 62px;
+  flex-direction: column;
+  justify-content: center;
+  margin: 0;
+  gap: 4px;
+  border-left: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.recruit-fold[open] > .fold-head {
+  margin: 0;
+}
+
+.recruit-wrap > .recruit-btn > .price {
+  max-width: 38%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.recruit-fold > .fold-head::after {
+  margin-left: 0;
+}
+
+.recruit-wrap .unit-chip {
+  flex-shrink: 0;
+}
+
+.recruit-spec {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.recruit-wrap > .recruit-btn:disabled {
+  opacity: 1;
+}
+
+.recruit-wrap > .recruit-btn:disabled .unit-chip {
+  opacity: 0.55;
+}
+
+.recruit-btn .meta .recruit-reason {
+  color: var(--b);
+  font-size: var(--fs-sm);
+}
+
+.recruit-wrap .meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.recruit-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.recruit-btn:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.recruit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.recruit-btn .meta {
+  flex: 1;
+  /* 没有它，长条目的子项会按"内容宽度"撑开，挤旁边的格——见下面 .price 那段 */
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.recruit-btn .meta b {
+  font-weight: 500;
+  font-size: var(--fs-body);
+}
+
+.recruit-btn .meta span {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.recruit-btn .price {
+  font-size: var(--fs-sm);
+  color: var(--price);
+  font-weight: 500;
+  /*
+   * 右边的短标记（"就绪" / "电力不足 3/15"）**不换行**。
+   *
+   * 换行本身没错，错的是它会把左边的标题挤到只剩一个字宽——技能名变成竖排，
+   * 玩家读不出这是哪个技能。文案已经改短，这里再兜一层：它永远是一行。
+   */
+  flex: 0 0 auto;
+  white-space: nowrap;
+  /*
+   * 但"永远一行"还有下半句：**得有上限**（2026-11-20）。
+   *
+   * 宗门大殿那几十门法术，按不了的理由（"没有藏经阁：一门法术都研发不了……"）
+   * 比法术名字还长，nowrap 一撑，左边的说明被压成五行竖排——玩家读不出这是
+   * 哪门法术。所以这一格封顶，超了打点，全文放 `title` 里。
+   * 文案侧也同步改短了（见 spells.ts 的 researchProblem），这里是第二道保险。
+   */
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+/*
+ * 扩展声明的操作按钮（研发 / 研读 / 遗弃 / 服用……）。
+ *
+ * 内容和技能行一样是"标题 + 一到两行说明"，所以让图标和标记**贴着顶**排：
+ * 说明换成三行时，居中的价格会漂到中间，读起来像是另一行的东西。
+ */
+.action-btn {
+  align-items: flex-start;
+}
+
+/*
+ * 技能行（面板里的「技能」菜单）。
+ *
+ * 和产兵行共用 `.recruit-btn`，但要解决两个只有技能才有的问题：
+ *
+ *   1. **状态格必须有上限**。技能的就绪原因可以很长（灵力、法术位、境界、
+ *      站没站对地方），而 `.price` 是 nowrap 的——不封顶它能把整个按钮撑爆，
+ *      把左边那句"会发生什么"挤成一列竖排字。文案侧已经在 `panel.ts` 里
+ *      截成短标签，这里再按宽度兜一次，鼠标停上去能看到全文。
+ *   2. **说明允许两行**。法术说明本来就比"造一个民兵"长，一行装不下时
+ *      给出两行的余地，而不是让人横着读一条被压扁的窄栏。
+ */
+.skill-btn {
+  align-items: flex-start;
+}
+
+.skill-btn .price {
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+ * 需要填值的技能（钉头七箭书、呼名落马术）。
+ *
+ * 卡片一行 + 输入行一行：输入框**不在按钮里面**——嵌套交互元素点击会冒泡，
+ * 玩家还没打完字法术就放出去了。
+ */
+.skill-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.skill-input-row {
+  display: flex;
+  gap: 6px;
+  padding-left: 36px; /* 和上面那行的文字对齐（26px 图标 + 10px 间距） */
+}
+
+.skill-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.skill-input:focus {
+  outline: none;
+  border-color: var(--line-strong);
+}
+
+.skill-btn .meta span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.45;
+}
+
+/*
+ * 标题（"空间站核心舱 · 建造推进器舱"）也守一行。
+ *
+ * 太长就省略，不要折成竖排——横排能扫读，竖排只能一个字一个字猜。
+ * 完整名字在 `title` 属性里（`heroSkillBlock` 已经写了）。
+ */
+.recruit-btn .meta b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+ * 只读行：已装模块的展示行（2026-11-12）。
+ *
+ * 它和下面「可装模块」共用一套排版，但**不是按钮**——拆卸已经挪到单独一组。
+ * 所以要把"能点"的暗示全摘掉：手指不变成手型、悬停不亮、右侧那格写"已装"
+ * 而不是价格。留着 hover 效果的话，玩家会一直去点它。
+ */
+.recruit-btn.is-static {
+  background: var(--panel);
+  cursor: default;
+}
+
+.recruit-btn.is-static:hover {
+  border-color: var(--line);
+  background: var(--panel);
+}
+
+.recruit-btn.is-static .price {
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+/* 来源徽标：兵种从 49 个涨到 118 个之后，"这兵是哪个包的"必须写在脸上——
+   它决定了"关掉那个包为什么它就没了" */
+.recruit-src {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* 产兵搜索框 */
+.recruit-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  /*
+   * 钉在列表顶上。
+   *
+   * 它唯一的用处是"边翻边筛"，而几十种兵的列表一长，搜索框会跟着列表
+   * 一起滚出视野——滚走了的搜索框等于没有（实测在 760px 高的窗口里，
+   * 它在 top≈975 的位置，首屏根本看不到）。
+   * sticky 让它始终停在可视区顶部；背景色是必须的，否则底下的卡片会透上来。
+   * 它的活动范围被限制在自己那张卡片内，卡片滚完了它就跟着走，不会浮到别处。
+   */
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--panel);
+  padding: 6px 0 8px;
+}
+
+.recruit-search-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: var(--fs-sm);
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+/* 不清掉 type=search 的原生外观：浏览器自带的那个「×」就是清空按钮，
+   自己再画一个只会多一套要维护的图标 */
+.recruit-search-input::placeholder {
+  color: var(--text-3);
+}
+
+.recruit-search-input:focus {
+  outline: 2px solid var(--a-soft);
+  border-color: var(--a);
+  background: var(--surface-hover);
+}
+
+.recruit-search-count {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 扩展包筛选：和搜索框一起钉在列表顶上。
+   侧栏窄，chip 比工具栏那套小一号，否则一行放不下三个包名 */
+.pack-row {
+  margin-bottom: 8px;
+}
+
+/*
+ * 时代那一行紧跟在包那一行后面。
+ *
+ * 两条都按 8px 排会读成两块互不相干的东西，而它们是同一个筛选块的两个维度；
+ * 上边距收窄到 4px，"两排 chip + 一个搜索框"才会被看成一组。
+ */
+.era-row {
+  margin-top: -4px;
+}
+
+.pack-row .chip {
+  padding: 3px 9px;
+  font-size: var(--fs-sm);
+}
+
+/* 升级时代按钮：比产兵按钮更醒目，因为这是个战略决策 */
+.upgrade-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #cdb684;
+  border-radius: 10px;
+  background: var(--surface-warm);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.upgrade-btn:hover:not(:disabled) {
+  background: var(--surface-warm-2);
+  border-color: #b19a5c;
+}
+
+.upgrade-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.upgrade-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.upgrade-main b {
+  font-size: var(--fs-body);
+  font-weight: 500;
+}
+
+.upgrade-main span {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.45;
+}
+
+.upgrade-btn .price {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--price);
+}
+
+/* 战报 */
+.log {
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+
+.log-item {
+  padding: 2px 0;
+  color: var(--text-2);
+  border-bottom: 1px dotted transparent;
+}
+
+.log-item .who {
+  font-weight: 600;
+  margin-right: 5px;
+}
+
+.log-item.a .who {
+  color: var(--team-a);
+}
+.log-item.b .who {
+  color: var(--team-b);
+}
+
+/* 战损条目：对面也看得见的那种。左侧一道竖线就够了——
+   它要传达的信息只有"这条不是你一个人的情报"，不该抢走注意力 */
+.log-item.open {
+  border-left: 2px solid var(--line-strong);
+  padding-left: 6px;
+  margin-left: -8px;
+}
+
+.log-empty {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  padding: 6px 0;
+}
+
+/* 底部按钮 */
+.side-footer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+/*
+ * 桌面端也把这一排钉在侧栏底部（2026-11-20）。
+ *
+ * 原来只有手机窄屏才固定，理由是"那时侧栏是棋盘下面的一整条，滑动距离最长"。
+ * 但桌面上侧栏同样是**独立的滚动区**：产兵列表长到两三百行时，「结束行动」
+ * 被推到最底下，每回合都要先滑好几屏才能交棒——而这个按钮是每回合必经的动作，
+ * 它不该为"这一屏正好在选城市"付代价。
+ *
+ * 用 sticky 而不是 fixed：
+ *   · 它仍然在文档流里占着那一格，滚到底时就在原位，不会盖住最后一张卡；
+ *   · 内容短的时候靠上面的 `margin-top: auto` 自然沉底，不用另算高度；
+ *   · 手机那边保持原有的 fixed 方案（单列布局下 `#side` 不是滚动容器，
+ *     sticky 没有可吸附的对象），所以这条只对并排布局生效。
+ *
+ * 背景必须给：不加的话卡片会从它背后穿过去，字叠字。
+ */
+@media (min-width: 921px) {
+  .side-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 6;
+    padding-top: 10px;
+    background: var(--bg);
+    box-shadow: 0 -1px 0 var(--line);
+  }
+}
+
+/* 只装主按钮（结束行动 / 提交计划）的那一层。
+   桌面它只是个普通容器；手机上它会变成贴底固定的一条（见文件末尾的手机适配）。 */
+.footer-main {
+  display: flex;
+}
+
+.footer-main > .btn {
+  flex: 1;
+}
+
+/* 结束回合下面那排：撤回 / 认输 */
+.side-actions {
+  display: flex;
+  gap: 8px;
+}
+.side-actions .btn {
+  flex: 1;
+}
+/* "危险但不显眼"：认输和拆除都不可逆，用红字提示，但不做成实心红按钮，
+   免得误点——这两个动作都是要拦一下的 */
+.btn-quiet-danger {
+  color: var(--b);
+  border-color: rgba(184, 67, 58, 0.35);
+}
+.btn-quiet-danger:hover:not(:disabled) {
+  background: rgba(184, 67, 58, 0.08);
+}
+
+.btn {
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  padding: 9px 13px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: var(--fs-body);
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+a.btn {
+  display: inline-block;
+  text-decoration: none;
+  line-height: 1.35;
+}
+
+.btn-primary {
+  background: var(--text);
+  color: var(--panel);
+  border-color: var(--text);
+  font-weight: 500;
+}
+
+.btn-primary:hover:not(:disabled) {
+  /*
+   * 2026-11-11：这里原来写死 `#1f1d19`。legacy 下看不出问题（黑底白字，hover 更深），
+   * 但 modern 下 `.btn-primary` 是**反相**的——`background: var(--text)` 是浅色、
+   * `color: var(--panel)` 是深色——背景被这条硬编码压成近黑，文字还是深色，
+   * 于是按钮一悬停就变成黑底黑字。用户报的就是这个（"鼠标移到开始对局"）。
+   *
+   * 改成让背景跟着 `--text` 一起压暗：legacy 从近黑到更黑、modern 从浅灰到稍暗的浅灰，
+   * 文字色两头都不动，对比度就都保住了。顺手也少了一个魔法色值。
+   */
+  background: color-mix(in srgb, var(--text) 88%, #000);
+}
+
+.btn-block {
+  width: 100%;
+}
+
+.btn-sm {
+  padding: 6px 10px;
+  font-size: var(--fs-sm);
+}
+
+.hint {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  line-height: 1.6;
+}
+
+/* 提示句里的行内动作（"清掉筛选"）。做成下划线链接的样子而不是按钮：
+   它跟在句子里读，摆成一个方块按钮会把那句提示截成两段。 */
+.link-btn {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent, #6ea8fe);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--accent-strong, #4f8ef7);
+}

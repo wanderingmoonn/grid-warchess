@@ -42,11 +42,39 @@ export function setRecon(
   s.recon.push({ owner, board, by, cells: [...new Set(cells)], turn: s.turn });
 }
 
+/** 一条情报现在还算不算数（源还在、而且还在那张图上） */
+export type ReconAlive = (s: GameState, r: ReconMark) => boolean;
+
+const aliveChecks: ReconAlive[] = [];
+
+/**
+ * 登记一条"情报的有效性判据"。
+ *
+ * 为什么要这个口子：有些情报不是"拍一张照片"，而是**一台一直开着的仪器**——
+ * 空间核心舱的观测就是这样：核心舱被打掉、换了选点、或者站开了，
+ * 那片情报就该跟着消失。把这句话写进 `recon.ts` 等于让这个文件认识空间站，
+ * 所以反过来说：**结论由谁产的情报，就由谁登记"它还活不活"**。
+ *
+ * 判据是**读时用**的：`reconCellsOn` 每次问一遍，不成立就跳过这条。
+ * 和维生仓那条"读时算、不写回"同一条理由——写回状态的话，
+ * 销毁路径漏一条，就会留下一条永远亮着的情报，而没人查得出来。
+ */
+export function registerReconAlive(fn: ReconAlive): void {
+  aliveChecks.push(fn);
+}
+
+/** 这一条情报现在是否还有效（没有登记任何判据的，一律算永久有效） */
+export function reconAlive(s: GameState, r: ReconMark): boolean {
+  for (const fn of aliveChecks) if (!fn(s, r)) return false;
+  return true;
+}
+
 /** 这一方在某张图上靠情报看到的格号 */
 export function reconCellsOn(s: GameState, owner: PlayerId, board: BoardId): number[] {
   const out: number[] = [];
   for (const r of reconOf(s)) {
     if (r.owner !== owner || r.board !== board) continue;
+    if (!reconAlive(s, r)) continue;
     for (const i of r.cells) out.push(i);
   }
   return out;

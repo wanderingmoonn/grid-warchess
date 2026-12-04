@@ -1,3 +1,4 @@
+import { bridgeAt, surfaceTerrain } from '../src/core/bridges.ts';
 /**
  * 探针：地图到底有没有被水**分割**，桥到底有没有起**联通**作用。
  *
@@ -43,7 +44,7 @@ type Ai = (
   rejected: ReadonlySet<string>,
 ) => ReturnType<typeof import('../src/core/ai.ts')['aiNextAction']>;
 const modNew = (await import('../src/core/ai-v3.ts')) as { aiNextAction: Ai };
-const modOld = (await import('./baselines/ai-9efb961.ts')) as { aiNextAction: Ai };
+const modOld = (await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href)) as { aiNextAction: Ai };
 const aiFor = (p: PlayerId): Ai => (p === SIDE ? modNew.aiNextAction : modOld.aiNextAction);
 
 let s: GameState = createMatch(
@@ -57,20 +58,15 @@ let s: GameState = createMatch(
  */
 function components(bridgeAsWall: boolean): { comp: Int16Array; count: number } {
   const comp = new Int16Array(s.w * s.h).fill(-1);
-  /*
-   * 地图自带的桥（`s.mapBridges`）**不能**当墙。
-   *
-   * 第一版只判 `terrain === 'bridge'`，把地图桥也拆了，于是"无桥时断开"全线报假——
-   * 这局地图上本来就有 `3,3 / 4,4 / 5,4 / 6,5` 一条栈道。工兵桥才是"要拆掉看看"的那个。
-   */
-  const statics = new Set(s.mapBridges ?? []);
-  const isWall = (k: number, t: Terrain): boolean => bridgeAsWall && t === 'bridge' && !statics.has(k);
+  const ground = (i: number) => {
+    const tile = s.tiles[i]!;
+    return bridgeAsWall && bridgeAt(tile)?.source === 'unit' ? tile.terrain : surfaceTerrain(tile);
+  };
   let count = 0;
   for (let start = 0; start < s.w * s.h; start++) {
     if (comp[start] !== -1) continue;
-    const t = s.tiles[start]!.terrain;
+    const t = ground(start);
     if (!passable(t)) continue;
-    if (isWall(start, t)) continue;
     const id = count++;
     const queue = [start];
     comp[start] = id;
@@ -89,9 +85,8 @@ function components(bridgeAsWall: boolean): { comp: Int16Array; count: number } 
         if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
         const nk = ny * s.w + nx;
         if (comp[nk] !== -1) continue;
-        const nt = s.tiles[nk]!.terrain;
+        const nt = ground(nk);
         if (!passable(nt)) continue;
-        if (isWall(nk, nt)) continue;
         comp[nk] = id;
         queue.push(nk);
       }
@@ -235,7 +230,7 @@ while (!s.winner && s.turn <= q.cap) {
     const critical = withBridge.linked ? bridges.filter((b) => isCriticalBridge(b.x, b.y)).length : 0;
     /* 桥单位 vs 桥面地形：差集就是"造了桥但没铺成路"的格 */
     const deck = new Set<number>();
-    for (let i = 0; i < s.tiles.length; i++) if (s.tiles[i]!.terrain === 'bridge') deck.add(i);
+    for (let i = 0; i < s.tiles.length; i++) if (bridgeAt(s.tiles[i])) deck.add(i);
     const unitCells = new Set(bridges.map((b) => b.y * s.w + b.x));
     const noDeck = [...unitCells].filter((k) => !deck.has(k));
     const noUnit = [...deck].filter((k) => !unitCells.has(k));

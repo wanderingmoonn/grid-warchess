@@ -456,6 +456,7 @@ export interface Constraints {
    * 后者不能被 `hold` 的"离城 2 格就停"截住（那正好停在他要进去的门口）。
    */
   captureId?: string;
+  captureCityId?: string;
   captureTarget?: { x: number; y: number };
   /**
    * 这一手**最多能花多少金**（采购上限）。

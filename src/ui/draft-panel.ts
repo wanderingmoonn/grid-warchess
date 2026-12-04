@@ -10,6 +10,7 @@
  *   （决定"现在该不该急"），底部是流水（回看谁禁了谁）。
  */
 
+import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { draftMsOf, draftPhaseLabel, draftSecondsLeft, draftView } from '../core/draft.ts';
@@ -167,7 +168,7 @@ function sideBlock(
   opts: { seat: PlayerId; toAct: PlayerId | null; myTurnHere: boolean },
 ): string {
   const view = draftView(s)!;
-  const mine = view[side === 'A' ? 'a' : 'b'];
+  const mine = side === 'A' ? view.a : view.b;
   // 传 id 而不是名字：槽位要自己查面板上的完整详情（见 slotChip）
   const banned = mine.bans;
   const picked = mine.picks;
@@ -406,7 +407,7 @@ function pickedPanel(s: GameState, seat: PlayerId): string {
   const cards = picks.map((id, i) => pickedCard(s.unitTypes[id]!, i + 1)).join('');
   const empty = picks.length === 0;
 
-  return `<section class="draft-picked is-${seat === 'A' ? 'a' : 'b'}">
+  return `<section class="draft-picked is-${seat.toLowerCase()}">
     <div class="draft-picked-head">
       <b>我已选 · ${sideName(s, seat)}</b>
       <span class="draft-picked-count">${picks.length} / ${draft.pickSlots}</span>
@@ -439,7 +440,7 @@ export function draftedCardsHtml(s: GameState, seat: PlayerId): string {
   const picks = (draft.picks[seat] ?? []).filter((id) => !!s.unitTypes[id]);
   if (picks.length === 0) return '';
   const cards = picks.map((id, i) => pickedCard(s.unitTypes[id]!, i + 1)).join('');
-  return `<section class="draft-picked is-${seat === 'A' ? 'a' : 'b'}" style="margin-top:12px">
+  return `<section class="draft-picked is-${seat.toLowerCase()}" style="margin-top:12px">
     <div class="draft-picked-head">
       <b>${sideName(s, seat)} · 选到的卡</b>
       <span class="draft-picked-count">${picks.length} / ${draft.pickSlots}</span>
@@ -539,7 +540,7 @@ function lobbyHtml(s: GameState, ctx: DraftScreenCtx): string {
  * 压垮"的教训是同一件事：缩略图只该有颜色。
  */
 function mapPreviewHtml(s: GameState): string {
-  const W = s.w;
+  const W = earthW(s);
   // 城市格单独标出来：地形是 city，但要能看出是谁的城
   const cityOwner = new Map<number, PlayerId>();
   for (const c of s.cities) {
@@ -547,27 +548,27 @@ function mapPreviewHtml(s: GameState): string {
       for (let dx = 0; dx < c.size; dx++) {
         const x = c.x + dx;
         const y = c.y + dy;
-        if (x < 0 || y < 0 || x >= W || y >= s.h) continue;
-        cityOwner.set(y * W + x, c.owner);
+        if (x < 0 || y < 0 || x >= W || y >= earthH(s)) continue;
+        if (c.owner) cityOwner.set(y * W + x, c.owner);
       }
     }
   }
   const cells: string[] = [];
   let wet = 0;
-  for (let i = 0; i < s.tiles.length; i++) {
-    const terrain = s.tiles[i]?.terrain ?? 'plain';
+  for (let i = 0; i < earthTiles(s).length; i++) {
+    const terrain = earthTiles(s)[i]?.terrain ?? 'plain';
     if (terrain === 'water' || terrain === 'deep') wet += 1;
     const own = cityOwner.get(i);
     cells.push(`<i class="mp t-${terrain}${own ? ` own-${own}` : ''}"></i>`);
   }
-  const share = s.tiles.length > 0 ? Math.round((wet / s.tiles.length) * 100) : 0;
+  const share = earthTiles(s).length > 0 ? Math.round((wet / earthTiles(s).length) * 100) : 0;
   const cities = s.cities.filter((c) => !c.ruined).length;
   return `<section class="draft-map" data-ref="draft-map">
     <div class="draft-map-head">
       <span>本局地图</span>
-      <span class="draft-map-facts">${W}×${s.h} · 水域 ${share}% · 城市 ${cities} 座</span>
+      <span class="draft-map-facts">${W}×${earthH(s)} · 水域 ${share}% · 城市 ${cities} 座</span>
     </div>
-    <div class="draft-map-grid" style="--cols:${W};--rows:${s.h}">${cells.join('')}</div>
+    <div class="draft-map-grid" style="--cols:${W};--rows:${earthH(s)}">${cells.join('')}</div>
     <p class="draft-map-note">双方看到的是同一张图（AI 选卡时也在看它）</p>
   </section>`;
 }
@@ -691,10 +692,10 @@ export function draftScreenHtml(s: GameState, ctx: DraftScreenCtx): string {
       const who = sideName(s, h.side);
       if (h.kind === 'ban') {
         const what = h.unitId ? s.unitTypes[h.unitId]?.name ?? h.unitId : '放弃';
-        return `<li><b class="is-${h.side === 'A' ? 'a' : 'b'}">${who}</b> 禁用 ${what}${h.auto ? '（超时）' : ''}</li>`;
+        return `<li><b class="is-${h.side.toLowerCase()}">${who}</b> 禁用 ${what}${h.auto ? '（超时）' : ''}</li>`;
       }
       const what = h.unitId ? s.unitTypes[h.unitId]?.name ?? h.unitId : '—';
-      return `<li><b class="is-${h.side === 'A' ? 'a' : 'b'}">${who}</b> 选用 ${what}${h.auto ? '（超时代选）' : ''}</li>`;
+      return `<li><b class="is-${h.side.toLowerCase()}">${who}</b> 选用 ${what}${h.auto ? '（超时代选）' : ''}</li>`;
     })
     .join('');
 

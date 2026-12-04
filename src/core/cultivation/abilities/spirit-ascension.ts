@@ -1,3 +1,4 @@
+import { boardIdOf } from '../../board.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import {
   isCultivatorUnit,
@@ -29,7 +30,7 @@ export const SPIRIT_ASCENSION: AbilityDef = {
 
       // 落脚点：原地优先，若 air 层同格冲突则找相邻空格
       let x = victim.x, y = victim.y;
-      if (!api.canStandAt(state, x, y, UNIT_IDS.SPIRIT)) {
+      if (!api.canStandAt(state, boardIdOf(victim), x, y, UNIT_IDS.SPIRIT)) {
         const spot = api.freeNeighbor(state, victim, UNIT_IDS.SPIRIT);
         if (!spot) return;// 无处落脚，真死
         x = spot.x; y = spot.y;

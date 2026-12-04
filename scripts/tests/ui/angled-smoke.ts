@@ -1,0 +1,86 @@
+/**
+ * 斜俯视棋盘：**真的跑一遍 draw()**。
+ *
+ * ── 为什么需要这个文件 ──────────────────────────────────────
+ *
+ * 2026-12-03 实机报错 `Cannot access 'FACE_SECTION' before initialization`，
+ * 而 1103 条规则测试 + 385 条界面测试**全绿**。原因是：jsdom 没有
+ * `CanvasRenderingContext2D`，`createAngledBoard` 会直接 return null，
+ * 于是冒烟测试只验到"降级不炸"，**一行绘制代码都没跑过**。
+ *
+ * 这里造一个极简的 2D 上下文替身，让 `draw()` 真的从头跑到尾：
+ *   · TDZ、初始化顺序、闭包引用错这类错，只有真跑才会暴露；
+ *   · 用一局**故意有高差**的地图（一半台地），保证"侧面剖面"那条路径被走到——
+ *     那就是本次出问题的那条路。
+ *
+ * 跑法：`node --experimental-strip-types scripts/tests/ui/angled-smoke.ts`，
+ * 或者由 `scripts/test-rules.ts` 一起跑（那里调 `run()`）。
+ */
+
+import { JSDOM } from 'jsdom';
+import assert from 'node:assert/strict';
+import { createAngledBoard } from '../../../src/ui/angled-board.ts';
+import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
+import { playerView } from '../../../src/core/fog.ts';
+
+/** 什么都吞的画布上下文：只需要"不抛错"，不需要真画 */
+function makeCanvas(doc: Document): HTMLCanvasElement {
+  (doc.defaultView as unknown as Record<string, unknown>).CanvasRenderingContext2D = function () {};
+  const canvas = doc.createElement('canvas');
+  const noop = (): void => {};
+  const ctx = new Proxy(
+    {},
+    {
+      get: (_t, key) => {
+        if (key === 'canvas') return canvas;
+        if (key === 'measureText') return () => ({ width: 10 });
+        if (key === 'createLinearGradient' || key === 'createRadialGradient' || key === 'createPattern') {
+          return () => ({ addColorStop: noop });
+        }
+        if (key === 'getImageData' || key === 'createImageData') {
+          return () => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 });
+        }
+        return noop;
+      },
+      set: () => true,
+    },
+  ) as unknown as CanvasRenderingContext2D;
+  (canvas as unknown as { getContext: () => CanvasRenderingContext2D }).getContext = () => ctx;
+  Object.defineProperty(canvas, 'width', { value: 800, writable: true });
+  Object.defineProperty(canvas, 'height', { value: 600, writable: true });
+  Object.defineProperty(canvas, 'isConnected', { value: true });
+  (canvas as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+    ({ x: 0, y: 0, width: 800, height: 600, top: 0, left: 0, right: 800, bottom: 600, toJSON: () => ({}) }) as DOMRect;
+  return canvas;
+}
+
+export function run(): void {
+  const dom = new JSDOM('<!doctype html><div></div>');
+  const canvas = makeCanvas(dom.window.document);
+
+  const board = createAngledBoard(canvas);
+  assert.ok(board, '画布有了，就不该降级成 null');
+
+  /* 建一局：故意把左半边抬成台地 → 相邻格有 2 层落差 → 一定会走"侧面剖面" */
+  function sceneWithCliffs() {
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 4242);
+    s.fog = false;
+    s.current = 'A';
+    const half = Math.floor(s.w / 2);
+    for (let i = 0; i < s.tiles.length; i += 1) {
+      if (i % s.w < half) s.tiles[i]!.terrain = 'plateau';
+    }
+    return s;
+  }
+
+  const view = playerView(sceneWithCliffs(), 'A');
+  assert.doesNotThrow(
+    () => board.draw(view),
+    'draw() 不该抛错——这里跑的是真实绘制路径，包括侧面剖面',
+  );
+
+  /* 再画一遍"同一张图"：第二次走缓存分支，也要稳 */
+  assert.doesNotThrow(() => board.draw(view), '第二次 draw 也不该抛');
+
+  console.log('  ok   斜俯视棋盘：真实跑一遍 draw()（含斜面剖面）不抛错');
+}

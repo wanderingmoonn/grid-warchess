@@ -22,9 +22,11 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（原因见 sky-step.ts 顶部）。
  */
+import { inBoundsOn } from '../../query.ts';
+import { EARTH } from '../../board.ts';
 import type { GameState, Unit, SkillDef } from '../../types.ts';
 import { registerSkillEffect, registerSkillReadyCheck } from '../../skill-hooks.ts';
-import { distToUnit, inBounds } from '../../query.ts';
+import { distToUnit, unitsOnBoard } from '../../query.ts';
 import { boardIdOf } from '../../board.ts';
 import { addExp, ensureLifespan, getRank } from '../progression.ts';
 
@@ -64,7 +66,7 @@ export function bloodRiteCells(s: GameState, self: Unit, radius: number): Array<
       if (Math.abs(dx) + Math.abs(dy) > radius) continue;
       const x = self.x + dx;
       const y = self.y + dy;
-      if (!inBounds(s, x, y)) continue;
+      if (!inBoundsOn(s, EARTH, x, y)) continue;
       out.push({ x, y });
     }
   }
@@ -112,12 +114,12 @@ registerSkillEffect('blood-rite', (c) => {
 
   // 2. 战况烈度：圆盘每一格都记，空地和友军那几格也算
   //    （"范围"是几何，不是"谁掉了血"）
-  for (const cell of bloodRiteCells(c.view, self, radius)) {
+  for (const cell of bloodRiteCells(c.state, self, radius)) {
     c.api.noteHeat(c.state, cell.x, cell.y, boardIdOf(self));
   }
 
   // 3. 受害者：半径内除自己以外的所有单位，不分敌我
-  const victims = c.view.units.filter(
+  const victims = unitsOnBoard(c.state, c.board).filter(
     (u) =>
       u.id !== self.id &&
       u.hp > 0 &&

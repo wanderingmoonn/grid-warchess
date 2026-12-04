@@ -145,14 +145,34 @@ export function canHold(carrier: UnitTypeDef, pax: UnitTypeDef): CarryVerdict {
   return { ok: true };
 }
 
-/** 货舱还剩几个位置 */
+/**
+ * 这条船能装几个**货箱**（2026-12-02 新增）。
+ *
+ * 缺省 1：一条船就是"这一趟运的那一仓人"。要装多仓的（空间站舱口）自己写。
+ */
+export function podSlotsOf(def: UnitTypeDef | undefined | null): number {
+  const n = carryOf(def)?.pods;
+  return typeof n === 'number' && n > 0 ? Math.round(n) : 1;
+}
+
+/** 一个**货箱**里能装几个单位（`hold.max`，2026-12-02 起是这个意思） */
+export function podSizeOf(def: UnitTypeDef | undefined | null): number {
+  return holdOf(def)?.max ?? 0;
+}
+
+/** 这条船一共能装几个单位 = 货箱数 × 每个货箱的容量 */
+export function holdCapacityOf(def: UnitTypeDef | undefined | null): number {
+  return podSlotsOf(def) * podSizeOf(def);
+}
+
+/** 货舱还剩几个位置（按 `holdCapacityOf` 算总容量） */
 export function holdRoom(
   def: UnitTypeDef | undefined | null,
   unit: { cargo?: unknown[] | null },
 ): number {
-  const hold = holdOf(def);
-  if (!hold) return 0;
-  return Math.max(0, hold.max - (unit.cargo?.length ?? 0));
+  const cap = holdCapacityOf(def);
+  if (cap <= 0) return 0;
+  return Math.max(0, cap - (unit.cargo?.length ?? 0));
 }
 
 const CATEGORY_CN: Record<string, string> = {

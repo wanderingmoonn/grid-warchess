@@ -1,3 +1,4 @@
+import { migrateBridges, surfaceTerrain } from './bridges.ts';
 /**
  * 开局：把一份对局配置变成一局具体的游戏。
  *
@@ -6,7 +7,8 @@
  * 同一个 (config, seed) 永远得到完全一样的一局，回放和联机才有意义。
  */
 
-import { CITY, CONFIG, UNIT_TYPES, eraDef, isPseudoUnit, passable } from './config.ts';
+import { CITY, CONFIG, UNIT_TYPES, isPseudoUnit, passable } from './config.ts';
+import { placeCityUnit } from './city.ts';
 import {
   EXPANSIONS,
   activeExpansions,
@@ -21,7 +23,7 @@ import { validateFixedMap } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
 import { PLAYER_ORDER } from './types.ts';
-import type { City, GameState, MatchConfig, PlayerId, Terrain, Tile, Unit, UnitTypeDef } from './types.ts';
+import type { City, ExtraSeat, GameState, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -63,6 +65,7 @@ export function clampBoardSize(n: unknown): number {
  * 现代图小了又摆不开坦克和火炮。开局面板选时代时会自动换成对应尺寸。
  */
 export const DEFAULT_CONFIG: MatchConfig = {
+  facilityRules: 'neutral',
   size: 12,
   startEra: 1,
   aiOpponent: false,
@@ -80,12 +83,13 @@ export const DEFAULT_CONFIG: MatchConfig = {
   // 补完之后落到 60.0% / 50.9%。这是目前唯一一个真正把先手优势压下来的规则
   // （+5%/+20% 起始金、削首回合收入那几条都试过，只有它稳）。
   /*
-   * 2026-11-24：地形高差并进本体 —— 新对局默认就带它。
+   * 2026-11-24：地形高差并进本体。
    *
-   * 不放进 `enabledExpansionIds` 里硬塞（那样会连带改掉血战/奇想/海军的
-   * 判定），只在默认配置里写一份；老存档由 save 的迁移补上。
+   * 2026-12-03 彻底删掉了那个包（`height-terrain` 现在只是老存档里的一个别名，
+   * 读到就丢），所以这里**不再列它**——高度、爬坡、俯射、六种等高线地貌
+   * 全部无条件生效。
    */
-  expansionIds: ['bloodbath', 'turn-order-comp', 'height-terrain'],
+  expansionIds: ['bloodbath', 'turn-order-comp'],
   enabledUnits: Object.keys(UNIT_TYPES),
 };
 
@@ -113,14 +117,18 @@ export function startGoldFor(startEra: number): number {
  */
 // C/D 从来没有过"我方/敌方"这种旧默认名，所以它们的旧值就等于新值——
 // 这条迁移只对 A/B 生效，写成同一份只是为了满足 Record 的四个键。
-const LEGACY_PLAYER_NAMES: Record<PlayerId, string> = { A: '我方', B: '敌方', C: '绿方', D: '黄方' };
+const LEGACY_PLAYER_NAMES: Record<PlayerId, string> = {
+  A: '我方', B: '敌方', C: '绿方', D: '黄方', E: '紫方', F: '青方',
+};
 /**
  * 默认名字跟着席位走：红 / 蓝 / 绿 / 黄。
  *
  * 三家四家局里光看"我方/敌方"是分不清的，所以默认名直接用颜色——
  * 棋盘上的配色、血条、战报名字用的也是同一套（见 style.css 的 own-*）。
  */
-export const DEFAULT_PLAYER_NAMES: Record<PlayerId, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
+export const DEFAULT_PLAYER_NAMES: Record<PlayerId, string> = {
+  A: '红方', B: '蓝方', C: '绿方', D: '黄方', E: '紫方', F: '青方',
+};
 
 /** 就地把旧默认名换成新默认名；返回是否动过（调用方据此决定要不要回存） */
 export function normalizePlayerNames(s: GameState): boolean {
@@ -272,7 +280,7 @@ export function createMatch(
    * （`citiesA/B`），所以不提供第三四家的城。**关卡不受这条限制**——它自己带
    * `seats.cities` 给第三四席，见 `LevelSeats`。
    */
-  const playerCount = (level?.seats?.count ?? config.playerCount ?? 2) as 2 | 3 | 4;
+  const playerCount = (level?.seats?.count ?? config.playerCount ?? 2) as SeatCount;
   /**
    * 三人四人局：托管整方的 AI 开关以前按两席关掉，现在不关了。
    *
@@ -413,7 +421,16 @@ export function createMatch(
    * 缺一个就不走固定布局，退回生成器——宁可换一张随机图，也不要造出
    * "有一家没城、第一回合就出局"的局面（那看起来像 bug，其实是配置错）。
    */
-  const extraCities = level?.seats?.cities ?? {};
+  /*
+   * 第 3~6 席的城位：关卡与手绘地图都可以给，关卡优先（同一席位两处都写时以关卡为准）。
+   *
+   * 手绘图以前只有 A/B 两个城位，所以三家局也必须靠关卡补 C；
+   * 现在地图文件里可以直接写 `cities: { C: [...], E: [...] }`。
+   */
+  const extraCities: Partial<Record<ExtraSeat, Array<{ x: number; y: number }>>> = {
+    ...(fixedMap?.cities ?? {}),
+    ...(level?.seats?.cities ?? {}),
+  };
   /*
    * "没有城"的席位不算缺城。
    *
@@ -427,15 +444,19 @@ export function createMatch(
     seatList
       .slice(2)
       .every(
-        (p) => citylessSeats.includes(p) || (extraCities[p as 'C' | 'D']?.length ?? 0) > 0,
+        (p) => citylessSeats.includes(p) || (extraCities[p as ExtraSeat]?.length ?? 0) > 0,
       );
   /* 第三四席的城也要夹一次：理由和 A/B 完全相同（开城郭之后 3×3 会伸出棋盘） */
-  const clampExtraCities = (): Partial<Record<'C' | 'D', Array<{ x: number; y: number }>>> => {
-    const out: Partial<Record<'C' | 'D', Array<{ x: number; y: number }>>> = {};
-    if (extraCities.C) out.C = extraCities.C.map(clampCityInto);
-    if (extraCities.D) out.D = extraCities.D.map(clampCityInto);
+  /* 第 3~6 席的城也要夹一次：理由和 A/B 完全相同（开城郭之后 3×3 会伸出棋盘） */
+  const clampExtraCities = (): Partial<Record<ExtraSeat, Array<{ x: number; y: number }>>> => {
+    const out: Partial<Record<ExtraSeat, Array<{ x: number; y: number }>>> = {};
+    for (const seat of ['C', 'D', 'E', 'F'] as const) {
+      const list = extraCities[seat];
+      if (list) out[seat] = list.map(clampCityInto);
+    }
     return out;
   };
+  const mapGenerationVersion = config.mapGenerationVersion === 1 ? 1 : 2;
   const layout =
     fixedMap && multiOk
       ? layoutFromRows(
@@ -446,7 +467,17 @@ export function createMatch(
           citySize,
           clampExtraCities(),
         )
-      : playerCount > 2
+      : playerCount > 4
+        ? (() => {
+            /*
+             * 5/6 席只走"作者指定城位"（关卡或手绘地图）。
+             *
+             * 随机生成器的锚点是四角/三等分，六家挤在同一张随机图上没有意义；
+             * 与其生成一张每席贴脸的图，不如把问题说清楚——少一个城位就是少一个家。
+             */
+            throw new Error(`这一局有 ${playerCount} 家，但地图没有给第 5/6 席留城位：请用关卡或手绘地图`);
+          })()
+        : playerCount > 2
         ? generateMultiLayout(
             /*
              * 双城市开局：棋盘**不许小于约束要求**。
@@ -462,6 +493,7 @@ export function createMatch(
               players: playerCount === 3 ? 3 : 4,
               citySize,
               style: config.mapStyle,
+              mapGenerationVersion,
               twoCities: config.twoCities === true,
               // 和双人同一个口径：只有本局真正启用的扩展才能贡献地貌
               // （高原/峡谷/沼泽/群岛/大川）。扩展关掉，这几种就不该出现。
@@ -476,6 +508,7 @@ export function createMatch(
               style: config.mapStyle ?? 'random',
               symmetry: config.mapSymmetry ?? 'fair',
               citySize,
+              mapGenerationVersion,
               // 只能画本局真正启用的扩展带来的地形。关掉「地形高差」的局里
               // 一格台地/熔岩都不会出现——老规则、老存档不受影响。
               expansions: expansionIds.filter((id) => liveExpansions.has(id)),
@@ -557,26 +590,14 @@ export function createMatch(
       1,
       Math.min(eraCeilingFor(expansionIds), level?.seats?.cityEra?.[owner] ?? startEra),
     );
-    const info = eraDef(cityEra);
-    cities.push({
+    cities.push(placeCityUnit({ w, tiles }, {
       id,
       x: left,
       y: top,
       size: citySize,
       owner,
       era: cityEra,
-      hp: info.cityMaxHp,
-      maxHp: info.cityMaxHp,
-      armor: info.cityArmor,
-    });
-    for (let dy = 0; dy < citySize; dy++) {
-      for (let dx = 0; dx < citySize; dx++) {
-        const tile = tiles[(top + dy) * w + (left + dx)];
-        if (!tile) continue;
-        tile.terrain = 'city';
-        tile.cityId = id;
-      }
-    }
+    }));
   };
 
   /** 这一局实际坐人的席位，按行动顺序（= 前面算 aiSeatList 用的那份） */
@@ -628,12 +649,17 @@ export function createMatch(
     B: layout.citiesB,
     C: layout.citiesC ?? [],
     D: layout.citiesD ?? [],
+    // 随机生成器只摆 2~4 家；第 5/6 席的城位一律由关卡/手绘地图给（见 extraCities）
+    E: extraCities.E ?? [],
+    F: extraCities.F ?? [],
   };
   const layoutSpawns: Record<PlayerId, SpawnDef[]> = {
     A: layout.spawnsA,
     B: layout.spawnsB,
     C: layout.spawnsC ?? [],
     D: layout.spawnsD ?? [],
+    E: layout.spawnsE ?? [],
+    F: layout.spawnsF ?? [],
   };
 
   /**
@@ -725,9 +751,11 @@ export function createMatch(
     version: 4,
     seed,
     config: {
+      facilityRules: config.facilityRules ?? 'neutral',
       size: clampBoardSize(config.size),
       startEra,
       mapStyle: config.mapStyle ?? 'random',
+      mapGenerationVersion,
       mapSymmetry: config.mapSymmetry ?? 'fair',
       // 城市边长要存进存档：读档之后建城、上帝模式摆城、界面画城都读它
       citySize,
@@ -881,33 +909,6 @@ export function createMatch(
     tiles,
     cities,
     units,
-    /*
-     * 地图自带的桥面：开局时地形就是桥的那些格。
-     *
-     * 必须在**建城之后**扫（建城会把格子改成 city，但城不会压在桥上；
-     * 顺序其实无所谓，写在这里只是因为这是 tiles 定稿的地方）。
-     */
-    mapBridges: (() => {
-      const out: number[] = [];
-      for (let i = 0; i < tiles.length; i += 1) {
-        if (tiles[i]?.terrain === 'bridge') out.push(i);
-      }
-      return out;
-    })(),
-    /*
-     * 地图桥的"河床"：一律按水域记。
-     *
-     * 地图字符只有一个 `=`，它不表达桥下是水还是沼泽，而现有三张内置关的桥
-     * 都是跨水的。记下来是为了让"事件把这一片水位改浅之后，拆桥能还原成浅水"
-     * 这条路对地图桥也成立（以前只有工兵桥才有原地形记录）。
-     */
-    bridgeDeck: (() => {
-      const out: Record<string, Terrain> = {};
-      for (let i = 0; i < tiles.length; i += 1) {
-        if (tiles[i]?.terrain === 'bridge') out[String(i)] = 'water';
-      }
-      return out;
-    })(),
     // 四个席位都建出来（这一局没坐人的席位名字和金币留着也没人读：
     // 所有遍历都走 seatsOf，不会碰它们）。这样 `players[p]` 永远是定义好的。
     players: {
@@ -915,6 +916,8 @@ export function createMatch(
       B: { id: 'B', name: DEFAULT_PLAYER_NAMES.B, gold: goldOf('B') },
       C: { id: 'C', name: DEFAULT_PLAYER_NAMES.C, gold: goldOf('C') },
       D: { id: 'D', name: DEFAULT_PLAYER_NAMES.D, gold: goldOf('D') },
+      E: { id: 'E', name: DEFAULT_PLAYER_NAMES.E, gold: goldOf('E') },
+      F: { id: 'F', name: DEFAULT_PLAYER_NAMES.F, gold: goldOf('F') },
     },
     nextUnitSeq: unitSeq,
     // 上帝模式一律关雾。
@@ -933,10 +936,14 @@ export function createMatch(
       B: { known: [] },
       C: { known: [] },
       D: { known: [] },
+      E: { known: [] },
+      F: { known: [] },
     },
     // 有未登场的席位才写这个字段：普通对局和以前一字不差
     ...(hiddenSeatList.length > 0 ? { levelState: { fired: [], hidden: [...hiddenSeatList] } } : {}),
   };
+
+  migrateBridges(state);
 
   /*
    * 关卡点名的开局兵（`LevelDef.deploy`）。
@@ -1136,7 +1143,7 @@ function freeSpotNear(
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= w || y >= h) continue;
         const t = tiles[y * w + x];
-        if (!t || !passable(t.terrain) || t.terrain === 'city') continue;
+        if (!t || !passable(surfaceTerrain(t)) || t.terrain === 'city') continue;
         if (units.some((u) => u.x === x && u.y === y)) continue;
         return { x, y };
       }

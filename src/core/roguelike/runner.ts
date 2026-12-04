@@ -10,6 +10,7 @@
 import type { GameState, PlayerId } from '../types.ts';
 import { cityTiles } from '../rules.ts';
 import type { RosterUnit, RunState } from './run-state.ts';
+import { itemPrice, keepBest, lootFrom, padGear, parseGearType } from './items.ts';
 import { cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
 
@@ -47,6 +48,14 @@ export interface StageResult {
   turnsUsed: number;
   /** 没清场就结束（败退） */
   halfDone: boolean;
+  /** 战利品变现得到的金币（撤离时按"每类只留最好的一件"卖掉其余） */
+  lootGold: number;
+  /** 卖掉的东西（给提示用） */
+  sold: string[];
+  /** 本关结束时剩下的钥匙（写回 run.keys，跨关保留） */
+  keys: number;
+  /** 因为 3 格满了而丢掉的件数 */
+  dropped: number;
 }
 
 /**
@@ -68,7 +77,8 @@ export function initRunner(): RunnerSnapshot {
 }
 
 function foesOf(state: GameState, seat: PlayerId): number {
-  return state.units.filter((u) => u.owner !== seat && u.hp > 0).length;
+  // 守卫箱的塔不算敌人（2026-11-29）：不挡撤离，玩家可以绕开它们
+  return state.units.filter((u) => u.owner !== seat && u.hp > 0 && !u.lootGuard).length;
 }
 
 /**
@@ -90,13 +100,19 @@ export function observe(
   if (snap.phase === 'done') return snap;
 
   if (snap.phase === 'battle') {
-    // 清空敌人 → 撤离（哪怕引擎已经判我赢，也要先让我把兵带回城）
-    if (foesOf(next, ctx.playerSeat) === 0) {
-      return { phase: 'evac', evacLeft: Math.max(1, ctx.evacTurns), clearedTurn: next.turn };
-    }
     // 输了就没得撤
     if (next.winner && next.winner !== ctx.playerSeat) return { ...snap, phase: 'done' };
-    return snap;
+    /*
+     * 清场只记一个时间戳（算"省了几手"用），**不再触发撤离**。
+     * 2026-11-29：上一版"敌人清空 → 自动撤离"是清版肉鸽的遗留，
+     * 搜打撤里撤是你随时能做的决定，跟敌人死没死无关。
+     */
+    const clearedTurn = snap.clearedTurn ?? (foesOf(next, ctx.playerSeat) === 0 ? next.turn : null);
+    /*
+     * 2026-11-30：**撤离改成按钮**。这里不再自动进撤，只记清场时间；
+     * 条件判定挪到 `evacReadiness()`，由顶栏那颗「撤离」按钮按需来问。
+     */
+    return { ...snap, clearedTurn };
   }
 
   /*
@@ -144,13 +160,51 @@ function valueOfUnit(state: GameState, type: string): number {
  * 城内的人超过兵额才需要按身价排。
  */
 export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerCtx): StageResult {
+  /*
+   * 撤离点 ∪ 城内（2026-11-29）：站进撤离点撤出去的兵要能带走，
+   * 城内则保留原来的"回家=保住"口径。
+   */
   const inside = insideCitySet(state, ctx.playerSeat);
   const mine = state.units.filter((u) => u.owner === ctx.playerSeat);
-  const toRoster = (u: (typeof mine)[number]): RosterUnit => ({
-    type: u.type,
-    hp: Math.max(1, u.hp),
-    cardLv: 0,
-  });
+  const toRoster = (u: (typeof mine)[number]): RosterUnit => {
+    /*
+     * 装备挂在派生 type 上（形如 `militia#g:mail+sword`）。撤离时把尾巴剥掉、
+     * 装备原样记回花名册——**活着带出去的才是你的**。
+     * 阵亡的兵根本不会走到这里（`state.units` 里已经没了），所以"死了丢装备"是自动成立的。
+     */
+    const parsed = parseGearType(u.type);
+    const gear = padGear(parsed?.gear);
+    // 这一关捡到的东西：有空格就装进去，满了就丢（"带不回去"的痛）
+    for (const fromType of picksOf.get(u.id) ?? []) {
+      const slot = gear.indexOf(null);
+      if (slot < 0) {
+        dropped += 1;
+        continue;
+      }
+      const roll = (hash32(`${u.id}#${fromType}#${slot}`) % 1000) / 1000;
+      // 箱子掉落用 `chest:N`，没有对应兵种；`lootFrom` 两条路都认
+      gear[slot] = lootFrom(fromType, state.unitTypes[fromType], roll);
+    }
+    return {
+      type: parsed ? parsed.base : u.type,
+      hp: Math.max(1, u.hp),
+      cardLv: 0,
+      record: { kills: u.kills },
+      gear,
+    };
+  };
+
+  /*
+   * 拾取记录按"谁捡的"分组（2026-11-29 真拾取）。
+   * 捡到的人死了就不在 `mine` 里了，他捡的那些自然落空——这就是搜打撤的代价。
+   */
+  const picksOf = new Map<string, string[]>();
+  for (const p of state.picked ?? []) {
+    const arr = picksOf.get(p.unitId) ?? [];
+    arr.push(p.fromType);
+    picksOf.set(p.unitId, arr);
+  }
+  let dropped = 0;
 
   const inCity: RosterUnit[] = [];
   const outside: RosterUnit[] = [];
@@ -164,6 +218,8 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
    * 以前这里还有一项 `ctx.capacityBonus`（驮马遗物 +2），等于绕过"空间就是名额"
    * 凭空多塞两个人——和"城里挤满了就得当场选"这条设计正面冲突，已删除。
    */
+  let lootGold = 0;
+  const sold: string[] = [];
   const capacity = cityCapacity(state.config.citySize ?? 2);
   const valueOf = (u: RosterUnit): number => valueOfUnit(state, u.type);
   const split = settleRoster(inCity, outside, capacity, valueOf);
@@ -188,5 +244,75 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     halfDone,
   });
 
-  return { gold, taken: split.taken, left: split.left, refund: split.refund, turnsUsed, halfDone };
+  /*
+   * 变现（2026-11-29）：撤离成功后，**每类只留最好的一件穿身上**，其余卖掉。
+   *
+   * 掉落不再按击杀数算——现在靠"真的走过去捡"（`state.picked`），
+   * 上面 `toRoster` 里已经把捡到的东西填进空格了。
+   */
+  const taken = split.taken.map((u) => {
+    const { keep, sell } = keepBest(u.gear);
+    for (const id of sell) {
+      sold.push(id);
+      lootGold += itemPrice(id);
+    }
+    return { ...u, gear: keep };
+  });
+
+  return { gold, taken, left: split.left, refund: split.refund, turnsUsed, halfDone, lootGold, sold, dropped, keys: state.lootKeys ?? 0 };
+}
+
+/** 32 位字符串哈希：只用来把"兵+序号"变成稳定的 [0, 2^32) 整数 */
+function hash32(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+/**
+ * 现在能不能撤（2026-11-29 定稿：**城市本身就是撤离点**）。
+ *
+ * 三个条件同时成立才开撤：
+ *   ① 有自己人站在城里——城内就是"带走的区域"，和结算口径是同一个集合；
+ *   ② 城里没有敌人——被围城时撤走等于白送一座城，那不叫撤离；
+ *   ③ 过了最低回合（`MIN_EVAC_TURN`）——否则开局站在城里就能直接收工，
+ *      前几关会被刷成白给。
+ */
+const MIN_EVAC_TURN = 3;
+
+export interface EvacReadiness {
+  /** 现在能不能撤 */
+  ok: boolean;
+  /** 不能撤的一句话原因（能撤时是空串） */
+  reason: string;
+  /** 城里会被带走的兵数 */
+  carried: number;
+  /** 城外会被丢下的兵数 */
+  lost: number;
+}
+
+/**
+ * 现在按「撤离」会怎样（2026-11-30 改成按钮制）。
+ *
+ * 按钮必须能提前说清代价——"带走 3 个、丢下 2 个"比事后一句"你丢了两个兵"有用得多。
+ * 三个门槛没变：在城里、城里没敌人、过了最低回合；无城的关卡退回"清场即可"。
+ */
+export function evacReadiness(state: GameState, seat: PlayerId): EvacReadiness {
+  const inside = insideCitySet(state, seat);
+  const mine = state.units.filter((u) => u.owner === seat && u.hp > 0);
+  const carried = mine.filter((u) => inside.has(`${u.x},${u.y}`)).length;
+  const lost = mine.length - carried;
+  const out = (ok: boolean, reason: string): EvacReadiness => ({ ok, reason, carried, lost });
+
+  if (state.turn < MIN_EVAC_TURN) return out(false, `第 ${MIN_EVAC_TURN} 回合起才能撤（现在第 ${state.turn}）`);
+  if (inside.size === 0) {
+    // 没有城的关卡（守城战）：退回"清场即可撤"
+    return foesOf(state, seat) === 0 ? out(true, '') : out(false, '先把敌人清空才能撤');
+  }
+  if (carried === 0) return out(false, '城里没有兵，走回自己的城市才能撤');
+  const foeInside = state.units.some((u) => u.owner !== seat && u.hp > 0 && inside.has(`${u.x},${u.y}`));
+  if (foeInside) return out(false, '城里有敌人，先清掉才能撤');
+  return out(true, '');
 }

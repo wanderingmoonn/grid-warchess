@@ -1,3 +1,4 @@
+import { surfaceTerrain } from '../src/core/bridges.ts';
 /**
  * AI 对战模拟器。
  *
@@ -78,7 +79,7 @@ const reports: TurnReport[] = [];
 const recruitByCat: Record<string, number> = {};
 const buildByType: Record<string, number> = {};
 /** 每方最后一次能算出来的战线（灭国后 frontOf 会给 NaN） */
-const lastFront: Record<PlayerId, number> = { A: NaN, B: NaN, C: NaN, D: NaN };
+const lastFront: Record<PlayerId, number> = { A: NaN, B: NaN, C: NaN, D: NaN, E: NaN, F: NaN };
 let bridges = 0;
 let bridgesOk = 0;
 let campsOk = 0;
@@ -125,7 +126,7 @@ for (let turn = 1; turn <= TURNS; turn++) {
       bridges += 1;
       buildByType[action.unitType] = (buildByType[action.unitType] ?? 0) + 1;
       const t = s.tiles[action.y * s.w + action.x];
-      if (t && t.terrain === 'bridge') bridgesOk += 1;
+      if (t && surfaceTerrain(t) === 'bridge') bridgesOk += 1;
       if (isProducer(s.unitTypes[action.unitType])) campsOk += 1;
     }
     if (action.type === 'UPGRADE') budget.upgraded += 1;

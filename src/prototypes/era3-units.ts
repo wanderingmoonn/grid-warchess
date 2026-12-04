@@ -91,7 +91,7 @@ function buildEra3State(teamMode: TeamMode): GameState {
       fixedMap: map,
       size: MAP_W,
       startEra: 3,
-      expansionIds: ['height-terrain'],
+      expansionIds: [],
     },
     20261126,
     {},
@@ -148,7 +148,7 @@ const markersEl = document.querySelector<HTMLElement>('#markers')!;
 const inspectPill = document.querySelector<HTMLElement>('#inspect-pill')!;
 const toggleTagsBtn = document.querySelector<HTMLButtonElement>('#toggle-tags')!;
 
-const angled = createAngledBoard(canvas, new URL('../../', document.baseURI).href);
+const angled = createAngledBoard(canvas);
 
 let zoom = 1;
 let teamMode: TeamMode = 'VS';

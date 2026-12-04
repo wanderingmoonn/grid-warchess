@@ -1,47 +1,57 @@
 /**
- * 扩展规则：地形高差。
+ * 地形高差 —— **本体规则，2026-12-03 起不再是扩展**。
  *
- * 本体只认"这一格什么地形、加多少防御、走一格几步"。这个扩展在这之上
- * 加了三层东西：
+ * 以前它挂在「地形高差」这个扩展的钩子后面（有开关、能整个关掉）。
+ * 并进本体的过程做了一半：面板把开关藏了，可它仍然是注册表里的一个包，
+ * 老存档里缺这个 id 就**真的没有地形高差**，而玩家还没有任何入口能修。
+ * 2026-12-03 用户拍板：**整个包删掉，规则直接写进本体。**
+ *
+ * ── 它给地形加了三层东西 ──────────────────────────────
  *
  *   1. **高度**。每类地形有一个高度（层），是所有高差规则的唯一输入；
  *   2. **高差咬住战斗与机动**：站得比目标高 2 层以上射程 +1、低 2 层以上 -1；
  *      往高处走每层多花 1 点移动力（封顶算 2 层），下坡不加价；
  *   3. **每类地形自己的脾气**（不只是数字高低）：
- *        · 熔岩  —— 能过，但回合末会烧人（5 点真伤），逼你算清"值不值得抄近路"；
- *        · 沼泽  —— 陷足，走出去那一步还要多花 1 点（进来便宜、出去难）；
+ *        · 沼泽  —— 陷足，走出去那一步要多花（`MARSH_BOG_E`）；
  *        · 沙丘  —— 沙脊视野 +1，但没有掩体（防御只有 +1）；
  *        · 台地  —— 视野 +1、射程 +1，代价是从下面爬上来要 4 点；
  *        · 谷地  —— 视野 -1、射程 -1，但防御 +2，是"躲"的地方不是"打"的地方；
  *        · 浅流  —— 陆军唯一能涉水过去的水域，防御 -1（站在水里没处躲），
- *                   水军反而进不来（水太浅，船搁底）；
- *        · 火山  —— 整张图最高的东西，纯粹是墙。
+ *                   水军反而进不来（水太浅，船搁底）。
  *
- * 关掉这个扩展：没有新地形、没有高度、没有熔岩烫人，步耗与射程与本体完全一致——
- * 所有规则都挂在这一个 Expansion 的钩子里，本体一行都不认识"高度"。
+ * ── 为什么放在 `rules.ts` 之外 ────────────────────────
  *
- * 为什么"高度差"要放在射程钩子而不是兵种射程里：同一支弓箭手，
- * 站台地上和站谷地里射程本来就该不一样，那是**地形**的属性，
+ * 高度、爬坡、俯射这三件事**已经是本体规则**了（`rules.ts` 的 `stepCostInto` /
+ * `effectiveRangeAgainst` / `visionOf` 直接读这里的三张表）。文件单独留着，
+ * 是因为它同时还有**地图生成**那一半（六种等高线地貌 + 山脚收尾），
+ * 而 mapgen 不能反过来 import rules。
+ *
+ * ── 为什么"高度差"要放在射程里而不是兵种射程里 ──────────
+ *
+ * 同一支弓箭手，站台地上和站谷地里射程本来就该不一样，那是**地形**的属性，
  * 写进兵种表就变成"每个兵种都要为每类地形各写一份"。
  */
 
-import { buildContour } from './height-mapgen.ts';
-import type { Expansion } from './expansions.ts';
-import type { GameState, Terrain, Unit } from './types.ts';
+import type { Terrain } from './types.ts';
+import { terrainDefView, terrainHeightOf, terrainVisionOf } from './terrain-defs.ts';
+import { buildContour, HEIGHT_MAP_TERRAIN } from './height-mapgen.ts';
+export { HEIGHT_MAP_TERRAIN };
+
 
 /**
  * 这个单位是不是在**空中层**。
  *
- * 放在这里而不是从 rules.ts 引：rules → expansions → 本文件，反过来引会成环。
  * 判据和 rules 的 `airLayer` 一致（类型字段优先，老数据的能力标记兜底）——
  * 两处写法的差别只允许是"一个也没有"。
  */
-function airborne(state: GameState, unit: Unit | undefined): boolean {
+function airborne(s: { unitTypes: Record<string, { layer?: string; flight?: boolean }> },
+                  unit: { type: string } | undefined | null): boolean {
   if (!unit) return false;
-  const def = state.unitTypes[unit.type];
+  const def = s.unitTypes[unit.type];
   if (!def) return false;
   return def.layer === 'air' || def.flight === true;
 }
+
 
 /**
  * 高度（层）：**相对平原**的带符号层数，平原 = 0。
@@ -56,32 +66,7 @@ function airborne(state: GameState, unit: Unit | undefined): boolean {
  * 浅流、水域、深水都是 0：水面和陆地基准面齐平，真正的落差来自岸线而不是水深
  * （水文上的深浅由"能不能过、大舰会不会搁浅"表达，那是另一条规则）。
  */
-export const TERRAIN_HEIGHT: Record<Terrain, number> = {
-  water: 0,
-  // 阴影乱流是平的一片（阴面没有任何起伏）
-  shadow: 0,
-  deep: 0,
-  shallow: 0,
-  valley: -1,
-  marsh: -1,
-  plain: 0,
-  forest: 0,
-  city: 0,
-  bridge: 0,
-  hill: 1,
-  dune: 1,
-  // 月球：月壤就是基准面，环形山的坑缘比它高一档
-  regolith: 0,
-  crater: 1,
-  plateau: 2,
-  // 天险：任何单位都上不去，用无穷大表示"不参与算账"
-  mountain: Number.POSITIVE_INFINITY,
-  // 空间站：没有高度概念
-  void: 0,
-  deck: 0,
-  wreck: 0,
-};
-
+export const TERRAIN_HEIGHT: Record<Terrain, number> = terrainDefView('height');
 /**
  * 视野 = 高度层数（森林额外 −1，树冠把天遮了一半）。
  *
@@ -89,36 +74,7 @@ export const TERRAIN_HEIGHT: Record<Terrain, number> = {
  * （差 2 层以上 ±1），丘陵/台地/沙丘以前那点"制高点 +1"现在由高度自然表达，
  * 再单独挂一份静态修正就是同一件事算两次。视野留着，因为森林挡视线是高度算不出来的。
  */
-export const TERRAIN_VISION_MOD: Record<Terrain, number> = {
-  // 水面上没有遮挡，也没有制高点
-  water: 0,
-  // 阴面没有遮挡
-  shadow: 0,
-  deep: 0,
-  shallow: 0,
-  // 洼地：被两侧坡挡住
-  valley: -1,
-  marsh: -1,
-  // 基准面。森林是唯一"高度 0 但挡视线"的：树冠
-  plain: 0,
-  forest: -1,
-  city: 0,
-  bridge: 0,
-  // 高处看得远
-  hill: 1,
-  dune: 1,
-  // 月壤平坦、环形山坑缘不算制高点（站在坑里和坑外差不多）
-  regolith: 0,
-  crater: 0,
-  plateau: 2,
-  // 站不上去，写 0 只是为了让表完整
-  mountain: 0,
-  // 空间站：站内一马平川，视野不额外加减
-  void: 0,
-  deck: 0,
-  wreck: 0,
-};
-
+export const TERRAIN_VISION_MOD: Record<Terrain, number> = terrainDefView('vision');
 /**
  * 每往上一层多花多少移动力。
  *
@@ -157,8 +113,13 @@ export const RANGE_HEIGHT_BAND = 2;
 /** 沼泽陷足：从泥里拔出脚的那一格多花多少 */
 export const MARSH_BOG_E = 10;
 
-/** 这个扩展带来的地貌风格（地图生成器认这几个 id，各自带生成器） */
-export const HEIGHT_MAP_STYLES: Array<{
+/**
+ * 本体地貌之外的六种**等高线地貌**。
+ *
+ * 2026-12-03 之前它们挂在扩展的 `mapStyles` 上，靠"勾了这个包"才出现在
+ * 开局面板的"地貌"一栏。现在是本体地貌，**永远可选、也进随机袋**。
+ */
+export const MAP_STYLES_CONTOUR: Array<{
   id: string;
   name: string;
   note: string;
@@ -196,7 +157,12 @@ export const HEIGHT_MAP_STYLES: Array<{
   },
 ];
 
-/** 这个扩展带来的新地形（地图生成与上帝模式画笔都照这张表） */
+/**
+ * 地形高差带来的 5 种地形（地图生成与上帝模式画笔都照这张表）。
+ *
+ * 2026-12-03 之前它挂在扩展的 `terrains` 字段上，靠"勾了这个包"才出现。
+ * 现在是本体地形：**永远可生成、永远可刷**（用户定的"上帝模式越自由越好"）。
+ */
 export const HEIGHT_PAINT_TERRAINS: readonly Terrain[] = [
   'plateau',
   'valley',
@@ -210,7 +176,7 @@ export const HEIGHT_PAINT_TERRAINS: readonly Terrain[] = [
  *
  * 本体那五种地貌是**撒团块**的：山是一坨一坨撒出来的，团块的边缘也就是山的边缘，
  * 靠外的格子直接和平原/丘陵接壤——一步就从 2 层跨到 5 层。
- * 这个扩展的卖点是"高低差层层递进"，所以开它的时候要把这道悬崖抹成坡：
+ * 地形高差要的是"高低差层层递进"，所以每张图长完都要把这道悬崖抹成坡：
  *
  *   1. 从所有高山/火山出发做一次 4 邻 BFS，记下"离山心几格"；
  *   2. 第 1 圈抬成台地（4 层）、第 2 圈抬成丘陵（3 层）；
@@ -277,115 +243,94 @@ export function softenPeaks(g: Terrain[], w: number, h: number, keep?: ReadonlyS
     if (keep?.has(i) && d !== 1) continue;
     const t = g[i] as Terrain;
     if (t !== 'plain' && t !== 'forest' && t !== 'hill') continue;
-    const height = TERRAIN_HEIGHT[t] ?? 0;
+    const height = terrainHeightOf(t);
     if (d === 1 && height < 4) g[i] = 'plateau';
     else if (d === 2 && height < 3) g[i] = 'hill';
   }
 }
 
-export const HEIGHT_TERRAIN: Expansion = {
-  id: 'height-terrain',
-  name: '地形高差',
-  blurb: '地形有高低：俯射占优，爬坡费步。',
-  summary:
-    '每类地形有自己的高度与脾气：站得高看得远（俯射 +1 格、视野 +1），仰攻吃亏，' +
-    '往高处走每层多花 1 点移动力；熔岩会烧人、沼泽会陷脚、沙丘看得远但没掩体、' +
-    '浅流是唯一两边都能走的水（陆军涉水、水军贴滩）。带 7 种新地形与 6 种等高线地貌（高原、峡谷、火山群、' +
-    '沼泽、群岛、大川）。',
-  scale: 'small',
-  // 对玩家开放。开局面板的「扩展」里勾上它，才做三件事：
-  //   1. 地图里才会出现那 7 种新地形（`terrains` 门控）；
-  //   2. 「地貌」一栏才会多出高原/峡谷/火山群/沼泽/群岛/大川六颗 chip（`mapStyles`）；
-  //   3. 步耗与射程的那套钩子才会挂上（关掉 = 与从前逐格相同）。
-  // 换句话说："勾了才有那些按钮"，勾选本身就是这一整套规则的开关。
-  // 这些地形只有勾了本扩展才会被画进地图、才会出现在上帝模式的画笔里
-  terrains: HEIGHT_PAINT_TERRAINS,
-  // 六种高差地貌同理：开局界面的"地貌"一栏跟着扩展开关一起增减
-  mapStyles: HEIGHT_MAP_STYLES,
-  // 不论哪张地貌（包括本体的开阔/山岭/横河/纵河），长完都补一遍"山脚"
-  afterTerrain: softenPeaks,
-  hooks: {
-    terrainHeight: (t) => TERRAIN_HEIGHT[t] ?? 0,
+/* ===========================================================================
+ * 规则侧：爬坡、俯射、地形视野
+ *
+ * 这三段原来是扩展的钩子（`modifyStepCost` / `modifyRangeAgainst` / `modifyVision`），
+ * 2026-12-03 并进本体。**行为与当时逐字相同**，只是不再需要"先有一个包把它挂上"。
+ * ======================================================================== */
 
-    /**
-     * 单格步耗：**只加爬坡这一条**。
-     *
-     * 往高处走每层 +1（封顶 2 层），下坡与平走不加价、也不减价。
-     * 各地形自带的额外步耗与沼泽陷足都已取消——它们和爬坡叠加之后，
-     * 移动力 2 的兵连相邻的丘陵都迈不上去，那是规则把自己堵死。
-     *
-     * 2026-11-09：**丘陵的地形费也退了**。本体地形表里丘陵是 2（平原 1 + "陡" 1），
-     * 可是高差已经用爬坡把"上去吃力"收过一次费——同一件事收两遍，
-     * 结果是平原→丘陵 3 点，移动力 2 的步兵爬上去正好一格不动。
-     * 现在 `hill` 的地形费按 1 算，上坡只收 `dh × CLIMB_COST`：
-     * 平原→丘陵 = 1 + 1 = 2（和森林同价），丘陵→丘陵 = 1，丘陵→平原（下坡）= 1。
-     * **森林不动**（它是高度 0 的"难走"，不是"难爬"）。
-     *
-     * 最后再钳一下：**一格最多吃掉这个兵全部的移动力**。
-     * 这样"爬得上去"永远成立（有移动力就上得去），只是这一回合就到头了；
-     * 不会出现"看起来能走、点了没反应"的死角。
-     */
-    modifyStepCost: ({ state, unit, from, to, cost }) => {
-      // 丘陵：把地形表里那 1 点"陡"退回去，陡不陡交给下面的爬坡算。
-      // 只在丘陵上退，台地（2）与森林（2）照旧——它们贵在别的理由上。
-      const base = to === 'hill' ? Math.max(1, cost - HILL_TERRAIN_CREDIT) : cost;
-      if (!from) return base === cost ? undefined : base;
+/**
+ * 爬坡与丘陵地形费：从某类地形走进某类地形的**加价**。
+ *
+ *   · 往高处走每层 +1（封顶 2 层），下坡与平走不加价；
+ *   · 丘陵的地形费先退回 1（本体表里它是 2 = 平原 1 + "陡" 1，
+ *     而"陡"已经由爬坡收过费了，同一件事收两遍会让移动力 2 的步兵爬不上一格丘陵）；
+ *   · 森林不动（它是高度 0 的"难走"，不是"难爬"）。
+ *
+ * `state` / `unit` 可以是 null：AI 的地形距离图是一张给全军用的静态图，没有具体单位。
+ * 传了单位时再钳一下"一格最多吃掉这个兵全部的移动力"——这样"爬得上去"永远成立，
+ * 不会出现"看起来能走、点了没反应"的死角。
+ */
+export function stepCostAdjust(
+  state: { unitTypes: Record<string, { move?: number }> } | null,
+  unit: { type: string } | null,
+  from: Terrain | null,
+  to: Terrain,
+  cost: number,
+): number {
+  // 丘陵：把地形表里那 1 点"陡"退回去，陡不陡交给下面的爬坡算。
+  // 只在丘陵上退，台地（2）与森林（2）照旧——它们贵在别的理由上。
+  const base = to === 'hill' ? Math.max(1, cost - HILL_TERRAIN_CREDIT) : cost;
+  if (!from) return base;
 
-      const dh = (TERRAIN_HEIGHT[to] ?? 0) - (TERRAIN_HEIGHT[from] ?? 0);
-      if (!(dh > 0)) return base === cost ? undefined : base;
+  const dh = terrainHeightOf(to) - terrainHeightOf(from);
+  if (!(dh > 0)) return base;
 
-      const out = base + Math.min(CLIMB_CAP, dh) * CLIMB_COST;
-      if (!unit) return out;
-      // 兵种自己的移动力（天气/减益会再压它，这里取表里的基础值做上限）
-      const move = state.unitTypes[unit.type]?.move ?? 0;
-      return move > 0 ? Math.min(out, move) : out;
-    },
+  const out = base + Math.min(CLIMB_CAP, dh) * CLIMB_COST;
+  if (!state || !unit) return out;
+  const move = state.unitTypes[unit.type]?.move ?? 0;
+  return move > 0 ? Math.min(out, move) : out;
+}
 
-    /**
-     * 射程：只看与目标的高度差。
-     *
-     * 只对**远程兵种**生效。近战兵种的 range 就是它的贴身距离，
-     * 站上台地让它"隔三格砍人"不是我们所想的"看得远"——
-     * 判断依据取兵种表里的基础射程，不取传进来的 range
-     * （那个已经被天气之类改过了，浓雾天会让弓兵看起来像近战）。
-     *
-     * 加成分可以叠加，减成分取最差的那一个、不叠加：
-     *   台地打谷地  +1（制高点）+1（高差）= +2，站得又高、对面又在坑里；
-     *   谷地打台地  -1，不是 -2——"被坡挡住"和"被地形本身压住"是同一件事，
-     *               把两个惩罚乘在一起会让弓兵在谷地里只剩射程 1，那不是削弱，是废掉。
-     */
-    modifyRangeAgainst: ({ unit, targetTerrain, range, state }) => {
-      const base = state.unitTypes[unit.type]?.range ?? 1;
-      if (base <= 1) return range;
-      // 空中单位不吃高差：它不在坡上，也不在谷底
-      if (airborne(state, unit)) return range;
-      const here = state.tiles[unit.y * state.w + unit.x]?.terrain;
-      if (!here) return range;
+/**
+ * 高差给射程的修正：只看射手与目标的高度差。
+ *
+ * 只对**远程兵种**生效（`baseRange <= 1` 直接不动）。近战兵种的射程就是贴身距离，
+ * 站上台地让它"隔三格砍人"不是我们所想的"看得远"——判断依据取兵种表的
+ * **基础射程**，不取传进来的 `range`（那个已经被天气之类改过了，浓雾天会让弓兵
+ * 看起来像近战）。
+ *
+ * 加成分可以叠加，减成分取最差的那一个：谷地打台地 -1（不是 -2）——
+ * "被坡挡住"和"被地形本身压住"是同一件事，两个惩罚乘在一起会让弓兵在谷地里
+ * 只剩射程 1，那不是削弱，是废掉。
+ */
+export function rangeHeightAdjust(
+  here: Terrain | null,
+  targetTerrain: Terrain | null,
+  range: number,
+  baseRange: number,
+): number {
+  if (baseRange <= 1) return range;
+  if (!here || !targetTerrain) return range;
+  const dh = terrainHeightOf(here) - terrainHeightOf(targetTerrain);
+  if (!Number.isFinite(dh)) return range;
+  if (dh >= RANGE_HEIGHT_BAND) return range + 1;
+  if (dh <= -RANGE_HEIGHT_BAND) return Math.max(1, range - 1);
+  return range;
+}
 
-      // 只有高差这一条：站得比目标高 2 层以上 +1，低 2 层以上 −1，其余不动。
-      // 地形自带的"制高点 +1"已经由高度表达过了，不再单独加一份。
-      if (!targetTerrain) return range;
-      const dh = (TERRAIN_HEIGHT[here] ?? 0) - (TERRAIN_HEIGHT[targetTerrain] ?? 0);
-      if (!Number.isFinite(dh)) return range;
-      if (dh >= RANGE_HEIGHT_BAND) return range + 1;
-      if (dh <= -RANGE_HEIGHT_BAND) return Math.max(1, range - 1);
-      return range;
-    },
+/**
+ * 地形给这个兵**自己**视野的修正。
+ *
+ * 只改"这个兵自己看多远"，不改整方的视野半径——后者是"国家有多少眼睛"，
+ * 和脚下站的是什么没关系。空中单位不吃（飞在沙脊上并不比飞在平原上看得远）。
+ */
+export function visionHeightAdjust(here: Terrain | null, base: number): number {
+  if (!here) return base;
+  return Math.max(1, base + terrainVisionOf(here));
+}
 
-    /**
-     * 视野：站在什么样的地上，就能看多远。
-     *
-     * 只改"这个兵自己看多远"，不改整方的视野半径——后者是"国家有多少眼睛"，
-     * 和脚下站的是什么没关系（这一条由 unit 是否为空区分）。
-     */
-    modifyVision: ({ state, unit, base }) => {
-      if (!unit) return base;
-      // 空中单位的地形视野加成一律不算：飞在沙脊上并不比飞在平原上看得远
-      if (airborne(state, unit)) return base;
-      const here = state.tiles[unit.y * state.w + unit.x]?.terrain;
-      if (!here) return base;
-      return Math.max(1, base + (TERRAIN_VISION_MOD[here] ?? 0));
-    },
-
-  },
-};
+/** 这个单位是不是在**空中层**（判据与 `rules.airLayer` 同源） */
+export function isAirborneUnit(
+  s: { unitTypes: Record<string, { layer?: string; flight?: boolean }> },
+  unit: { type: string } | undefined | null,
+): boolean {
+  return airborne(s, unit);
+}

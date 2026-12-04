@@ -23,12 +23,16 @@
 
 export type UiMode = 'legacy' | 'modern';
 export type UiMotion = 'full' | 'reduced';
+export type UiMotionPreference = 'system' | UiMotion;
+
+export const UI_MOTION_EVENT = 'warchess:ui-motion';
 
 const MODE_KEY = 'warchess:ui';
 const MOTION_KEY = 'warchess:motion';
 
 const MODES: readonly UiMode[] = ['legacy', 'modern'];
-const MOTIONS: readonly UiMotion[] = ['full', 'reduced'];
+const MOTIONS: readonly UiMotionPreference[] = ['system', 'full', 'reduced'];
+const motionQueries = new WeakMap<Window, MediaQueryList>();
 
 function fromUrl(name: string): string | null {
   try {
@@ -56,9 +60,46 @@ export function resolveUiMode(): UiMode {
   return pick(fromUrl('ui') ?? fromStore(MODE_KEY), MODES, 'legacy');
 }
 
-/** 当前该用哪一档动效（URL > localStorage > full） */
-export function resolveUiMotion(): UiMotion {
-  return pick(fromUrl('motion') ?? fromStore(MOTION_KEY), MOTIONS, 'full');
+export function currentUiMotionPreference(root: HTMLElement = document.documentElement): UiMotionPreference {
+  return pick(root.dataset.motionPreference ?? null, MOTIONS, 'system');
+}
+
+function applyEffectiveMotion(root: HTMLElement, preference: UiMotionPreference, systemReduces: boolean): UiMotion {
+  const motion = preference === 'system' ? (systemReduces ? 'reduced' : 'full') : preference;
+  const changed = root.dataset.motion !== motion;
+  root.dataset.motionPreference = preference;
+  root.dataset.motion = motion;
+  const win = root.ownerDocument.defaultView;
+  if (changed && win && root === win.document.documentElement) win.dispatchEvent(new win.Event(UI_MOTION_EVENT));
+  return motion;
+}
+
+function systemMotionQuery(win: Window | null): MediaQueryList | undefined {
+  if (!win || typeof win.matchMedia !== 'function') return undefined;
+  const cached = motionQueries.get(win);
+  if (cached) return cached;
+  const query = win.matchMedia('(prefers-reduced-motion: reduce)');
+  motionQueries.set(win, query);
+  const onChange = ({ matches }: MediaQueryListEvent) => {
+    const root = win.document.documentElement;
+    if (root.dataset.motionPreference === 'system') applyEffectiveMotion(root, 'system', matches);
+  };
+  if (typeof query.addEventListener === 'function') query.addEventListener('change', onChange);
+  else query.addListener?.(onChange);
+  return query;
+}
+
+function applyMotionPreference(root: HTMLElement, preference: UiMotionPreference): UiMotion {
+  const systemReduces = systemMotionQuery(root.ownerDocument.defaultView)?.matches ?? false;
+  return applyEffectiveMotion(root, preference, systemReduces);
+}
+
+export function uiMotionAllowed(node: HTMLElement): boolean {
+  const doc = node.ownerDocument;
+  const motion = doc.documentElement.dataset.motion;
+  // 独立的棋盘样片没有初始化游戏设置，沿用系统偏好。
+  if (motion === undefined) return !systemMotionQuery(doc.defaultView)?.matches;
+  return motion !== 'reduced';
 }
 
 /**
@@ -67,14 +108,16 @@ export function resolveUiMotion(): UiMotion {
 export function applyUiTheme(opts: {
   root?: HTMLElement;
   mode?: UiMode;
-  motion?: UiMotion;
+  motion?: UiMotionPreference;
 } = {}): { mode: UiMode; motion: UiMotion } {
   const mode = opts.mode ?? resolveUiMode();
-  const motion = opts.motion ?? resolveUiMotion();
   const root = opts.root ?? document.documentElement;
+  // URL 优先于存储值。页面初始化后，切主题时沿用当前的动效选项。
+  const preference = opts.motion ?? pick(
+    root.dataset.motionPreference ?? fromUrl('motion') ?? fromStore(MOTION_KEY), MOTIONS, 'system',
+  );
   root.dataset.ui = mode;
-  root.dataset.motion = motion;
-  return { mode, motion };
+  return { mode, motion: applyMotionPreference(root, preference) };
 }
 
 /**
@@ -90,13 +133,13 @@ export function setUiMode(mode: UiMode, root?: HTMLElement): void {
   applyUiTheme({ mode, root });
 }
 
-export function setUiMotion(motion: UiMotion, root?: HTMLElement): void {
+export function setUiMotion(preference: UiMotionPreference, root: HTMLElement = document.documentElement): void {
   try {
-    window.localStorage.setItem(MOTION_KEY, motion);
+    root.ownerDocument.defaultView?.localStorage.setItem(MOTION_KEY, preference);
   } catch {
     /* 同上 */
   }
-  applyUiTheme({ motion, root });
+  applyMotionPreference(root, preference);
 }
 
 /**

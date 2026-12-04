@@ -37,7 +37,8 @@
 import type { SkillCtx } from '../../skill-hooks.ts';
 import type { Unit } from '../../types.ts';
 import { registerSkillEffect } from '../../skill-hooks.ts';
-import { coversTile } from '../../query.ts';
+import { coversTile, unitsOnBoard, idxOn, tileAtOn } from '../../query.ts';
+import { boardOf, setBoardTile } from '../../board.ts';
 import { getRank } from '../progression.ts';
 import { trueDamageOf } from '../stats.ts';
 import { stunFor, rootFor, timedStatusFor } from '../spell-statuses.ts';
@@ -369,10 +370,10 @@ function knockback(c: SkillCtx, victim: Unit, point: { x: number; y: number }, c
   for (let i = 0; i < cells; i++) {
     const nx = victim.x + dx;
     const ny = victim.y + dy;
-    if (!c.api.canStandAt(c.view, nx, ny, victim.type, { ignoreUnits: true })) break;
+    if (!c.api.canStandAt(c.state, c.board, nx, ny, victim.type, { ignoreUnits: true })) break;
     // 地形站得住还不够：那一格不能已经有人（空中/地面各一个的规则交给 isAirborne）
-    const occupied = c.view.units.some(
-      (o) => o !== victim && o.hp > 0 && coversTile(c.view, o, nx, ny),
+    const occupied = unitsOnBoard(c.state, c.board).some(
+      (o) => o !== victim && o.hp > 0 && coversTile(c.state, o, nx, ny),
     );
     if (occupied) break;
     victim.x = nx;
@@ -423,14 +424,16 @@ function knockDown(c: SkillCtx, victim: Unit, notes: string[]): void {
 
 /** 把一片区域的地形改成平原（保留城池归属与格子上的扩展数据） */
 function flattenArea(c: SkillCtx, point: { x: number; y: number }, radius: number): boolean {
-  const view = c.view;
+  const s = c.state;
+  const board = c.board;
   let changed = false;
-  for (const { x, y } of blastCoords(view, point, radius)) {
-    const i = y * view.w + x;
-    const tile = view.tiles[i];
+  for (const { x, y } of blastCoords(s, board, point, radius)) {
+    const tile = tileAtOn(s, board, x, y);
     if (!tile || tile.terrain === 'plain') continue;
-    // 只换地形，`cityId` / `custom`（灵气浓度等）原样保留
-    view.tiles[i] = { ...tile, terrain: 'plain' };
+    // 只换地形，`cityId` / `custom`（灵气浓度等）原样保留。
+    // 走 setBoardTile 而不是直接赋值：它负责把"视图与真身共享的格表"拆开
+    // （`shareBoardTiles` 那套），直接写会改到上一手的快照。
+    setBoardTile(boardOf(s, board), idxOn(s, board, x, y), { ...tile, terrain: 'plain' });
     changed = true;
   }
   return changed;
@@ -492,7 +495,7 @@ registerSkillEffect('blast', (c) => {
   // 余场：焱烧过的地方会继续着火（复用族 3 的放场逻辑，不另写一套）
   let leftField = 0;
   if (p.leaveField) {
-    leftField = placeField(s, c.view, {
+    leftField = placeField(s, c.board, {
       owner: self.owner,
       kind: p.leaveField.kind,
       center: cast.point,

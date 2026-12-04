@@ -1,13 +1,10 @@
+import { earthW, earthH } from '../core/query.ts';
+import { migrateBridges } from '../core/bridges.ts';
 /**
  * 存档层（本机）。
  *
- * 每次动作后自动落盘，所以刷新、关页面、切设备都不会丢这一局的进度。
- * 联机时这一层存的是**草稿**——只有点了"结束回合"才会把整局推到云端
- * （见 net/room.ts），所以对方看不到你正在怎么摆兵。
- *
- * 一个必须记住的边界：本机的存档是完整的 fullState。
- * 热座模式无所谓（同一个人操作两边），联机模式下意味着
- * "迷雾是界面约定而不是安全边界"。
+ * 连续动作合并写入，结束回合和离开页面时立即保存。
+ * 联机槽保存服务端已经下发的席位视图，和本机对局分开。
  */
 
 import { normalizeUnitTypes } from '../core/customUnits.ts';
@@ -17,10 +14,12 @@ import { normalizeExpansionIds } from '../core/expansions.ts';
 import { normalizePlayerNames } from '../core/setup.ts';
 import { pruneLegacyDraftPool } from '../core/draft.ts';
 import { levelById } from '../core/level.ts';
+import { decodeGameState, encodeGameState } from '../core/state-file.ts';
 import type { BoardId, GameState, PlayerId } from '../core/types.ts';
+import { clearMatchRecord, forgetMatchCheckpoint, MATCH_KEY, readMatchRecord, writeMatchRecord } from './match-record.ts';
 
-const KEY_MATCH = 'warchess:match:v1';
 const KEY_META = 'warchess:meta:v1';
+const AUTOSAVE_MS = 400;
 
 /**
  * 当前存档写到哪个键。
@@ -30,27 +29,42 @@ const KEY_META = 'warchess:meta:v1';
  *   1. 房间里的草稿不会把你本机那局冲掉，退出房间还能接着打；
  *   2. 同一个浏览器同时挂两局也不会互相覆盖。
  */
-let scopedKey = KEY_MATCH;
+let scopedKey = MATCH_KEY;
+let pending: { key: string; state: GameState } | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => forgetMatchCheckpoint(event.key));
+}
 
 /**
  * 存档暂停开关。
  *
- * 复盘时 `state` 会被临时换成"别人那一局"，而 main.ts 里二十多个地方都会
- * 顺手 `saveMatch(state)`——不拦住的话，玩家看一次复盘就等于把自己没打完的那局
- * 覆盖掉了，而且没有任何提示（下次打开就是别人的棋）。
- *
- * 为什么做在存档层而不是改那二十多个调用点：那种改法漏一处就出一次事故，
- * 而且以后新加的动作路径还会再漏一次。**开关只该有一处**。
+ * 复盘、教程或首页占位局面期间暂停写入棋局和相机。
+ * 暂停前先把已经排队的棋局写入原槽。
  */
 let suspended = false;
 
 export function suspendSaves(on: boolean): void {
+  if (on) flushMatchSave();
   suspended = on;
+}
+
+function saveScopeKey(roomCode: string | null): string {
+  return roomCode ? `${MATCH_KEY}:room:${roomCode}` : MATCH_KEY;
+}
+
+export function isSaveScope(roomCode: string | null): boolean {
+  return scopedKey === saveScopeKey(roomCode);
 }
 
 /** 切到某个房间的草稿槽；传 null 回到本机对局 */
 export function setSaveScope(roomCode: string | null): void {
-  scopedKey = roomCode ? `${KEY_MATCH}:room:${roomCode}` : KEY_MATCH;
+  const key = saveScopeKey(roomCode);
+  if (key === scopedKey && !roomCode) return;
+  flushMatchSave();
+  // 重新进同一间房也要立新检查点，参战和观战可能拿到不同的视图。
+  if (roomCode) forgetMatchCheckpoint(key);
+  scopedKey = key;
 }
 
 export interface MatchMeta {
@@ -83,7 +97,7 @@ export function loadMatchCamera(state: GameState): MatchCamera | null {
     const raw = localStorage.getItem(`${scopedKey}:camera`);
     if (!raw) return null;
     const saved = JSON.parse(raw) as MatchCamera & Pick<GameState, 'seed' | 'w' | 'h'>;
-    if (!saved || saved.seed !== state.seed || saved.w !== state.w || saved.h !== state.h) return null;
+    if (!saved || saved.seed !== state.seed || saved.w !== earthW(state) || saved.h !== earthH(state)) return null;
     const { board, zoom, x, y } = saved;
     if (typeof board !== 'string' || !Number.isFinite(zoom) ||
         !Number.isFinite(x) || x < 0 || x > 1 || !Number.isFinite(y) || y < 0 || y > 1) return null;
@@ -101,15 +115,39 @@ export function clearMatchCamera(): void {
   }
 }
 
+function takePending(): typeof pending {
+  if (saveTimer !== undefined) clearTimeout(saveTimer);
+  saveTimer = undefined;
+  const current = pending;
+  pending = null;
+  return current;
+}
+
+/** 窗口从第一步开始计时，连续行动时也会定期落盘。 */
+export function queueMatchSave(s: GameState): void {
+  if (suspended) return;
+  pending = { key: scopedKey, state: s };
+  saveTimer ??= setTimeout(flushMatchSave, AUTOSAVE_MS);
+}
+
 export function saveMatch(s: GameState): void {
   if (suspended) return;
+  pending = { key: scopedKey, state: s };
+  flushMatchSave();
+}
+
+export function flushMatchSave(): void {
+  const save = takePending();
+  if (!save) return;
+  const { key, state } = save;
   try {
-    localStorage.setItem(scopedKey, JSON.stringify(s));
+    writeMatchRecord(localStorage, key, state, { roomSnapshot: key !== MATCH_KEY });
     const prev = loadMeta();
+    const now = Date.now();
     const meta: MatchMeta = {
-      createdAt: prev?.createdAt ?? Date.now(),
-      updatedAt: Date.now(),
-      pendingFor: s.current,
+      createdAt: prev?.createdAt ?? now,
+      updatedAt: now,
+      pendingFor: state.current,
     };
     localStorage.setItem(KEY_META, JSON.stringify(meta));
   } catch {
@@ -151,11 +189,10 @@ export function pruneUnknownUnits(s: GameState): number {
 }
 
 export function loadMatch(): GameState | null {
+  flushMatchSave();
   try {
-    const raw = localStorage.getItem(scopedKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as GameState;
-    if (!isValidState(parsed)) return null;
+    const parsed = readMatchRecord(localStorage, scopedKey);
+    if (!parsed) return null;
     /*
      * 关卡改过之后：**照样续档，只提醒一句**。
      *
@@ -199,29 +236,7 @@ export function loadMatch(): GameState | null {
     // 兵种表会被删（2026-11-09 删了弩手）：存档里残留的旧兵种必须在这里摘掉，
     // 否则 `utype()` 一抛错，这局就是"读不开"而不是"少个兵"。
     pruneUnknownUnits(parsed);
-    /*
-     * 2026-11-15 之前的存档没有 `mapBridges`（地图自带的桥面）。
-     *
-     * 那时候 `syncBridges` 会把地图上的桥当成"没有桥单位撑着"而拆掉，
-     * 所以老存档里**还剩下的**桥面基本都是真的架起来的。这里按"读出来时
-     * 是桥面、且那格上没有任何桥单位"补一次——只影响这一份内存数据，
-     * 下次落盘自然写成新格式。
-     */
-    if (parsed.mapBridges === undefined) {
-      const decked = new Set<string>();
-      for (const u of parsed.units ?? []) {
-        if (parsed.unitTypes?.[u.type]?.bridges) decked.add(`${u.x},${u.y}`);
-      }
-      const out: number[] = [];
-      (parsed.tiles ?? []).forEach((t, i) => {
-        if (t?.terrain !== 'bridge') return;
-        const x = i % parsed.w;
-        const y = Math.floor(i / parsed.w);
-        if (!decked.has(`${x},${y}`)) out.push(i);
-      });
-      parsed.mapBridges = out;
-    }
-    return parsed;
+    return migrateBridges(parsed);
   } catch {
     return null;
   }
@@ -238,36 +253,58 @@ export function loadMeta(): MatchMeta | null {
 }
 
 export function clearMatch(): void {
+  takePending();
   clearMatchCamera();
   try {
-    localStorage.removeItem(scopedKey);
+    clearMatchRecord(localStorage, scopedKey);
     localStorage.removeItem(KEY_META);
   } catch {
     // ignore
   }
 }
 
-function isValidState(s: unknown): s is GameState {
-  if (!s || typeof s !== 'object') return false;
-  const o = s as Partial<GameState>;
-  return (
-    // 版本必须对上，否则结构字段可能缺失，读出来会到处崩
-    o.version === 4 &&
-    typeof o.w === 'number' &&
-    typeof o.h === 'number' &&
-    Array.isArray(o.tiles) &&
-    Array.isArray(o.units) &&
-    Array.isArray(o.cities) &&
-    !!o.players &&
-    !!o.memory &&
-    !!o.config &&
-    !!o.unitTypes
-  );
+export function backupMatch(key = scopedKey): boolean {
+  let raw = localStorage.getItem(key);
+  let delta = localStorage.getItem(`${key}:delta`);
+  if (pending?.key === key) {
+    raw = JSON.stringify(encodeGameState(pending.state));
+    delta = null;
+  } else {
+    try {
+      const full = readMatchRecord(localStorage, key);
+      if (full) {
+        raw = JSON.stringify(full);
+        delta = null;
+      }
+    } catch {
+      // 检查点损坏时保留原文和增量。
+    }
+  }
+  if (raw === null && delta === null) return false;
+  const base = `${key}.broken`;
+  let backup = base;
+  for (let index = 2; localStorage.getItem(backup) !== null || localStorage.getItem(`${backup}:delta`) !== null; index++) {
+    backup = `${base}.${index}`;
+  }
+  if (raw !== null) localStorage.setItem(backup, raw);
+  if (delta !== null) localStorage.setItem(`${backup}:delta`, delta);
+  return true;
+}
+
+export function resetLocalMatch(): void {
+  backupMatch(MATCH_KEY);
+  if (pending?.key === MATCH_KEY) takePending();
+  clearMatchRecord(localStorage, MATCH_KEY);
+  localStorage.removeItem(`${MATCH_KEY}:camera`);
+  if (scopedKey === MATCH_KEY) {
+    suspended = true;
+    localStorage.removeItem(KEY_META);
+  }
 }
 
 /** 导出成一段文本，可以直接发微信给对方 */
 export function exportMatch(s: GameState): string {
-  return JSON.stringify({ kind: 'warchess-match', version: 1, state: s });
+  return JSON.stringify({ kind: 'warchess-match', version: 2, state: encodeGameState(s) });
 }
 
 /**
@@ -280,12 +317,12 @@ export function exportMatch(s: GameState): string {
  */
 export function importMatch(text: string): GameState | null {
   try {
-    const parsed = JSON.parse(text) as { kind?: string; state?: GameState };
+    const parsed = JSON.parse(text) as { kind?: string; state?: unknown };
     if (parsed.kind !== 'warchess-match' && parsed.kind !== 'snapshot') return null;
-    if (!parsed.state) return null;
-    if (!isValidState(parsed.state)) return null;
-    normalizePlayerNames(parsed.state);
-    return parsed.state;
+    const state = decodeGameState(parsed.state);
+    if (!state) return null;
+    normalizePlayerNames(state);
+    return migrateBridges(state);
   } catch {
     return null;
   }

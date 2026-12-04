@@ -20,7 +20,6 @@
  */
 import {
   ARMOR_STAGE,
-  BURN_MAX_LAYERS,
   DAMAGE_STAGE,
   DIRS,
   HIT_STAGE,
@@ -29,6 +28,10 @@ import {
   runStaged,
 } from './ability-hooks.ts';
 import type { TurnEndCtx } from './ability-hooks.ts';
+import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
+// 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
+import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
+import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
 import type {
   AbilityHooks,
   AbilityApi,
@@ -45,7 +48,15 @@ import type {
   StrikeCtx,
   TurnStartCtx,
 } from './ability-hooks.ts';
-import { canBeHealed, hasAbilityIn, hasFlag, hooksFor, stagedFor } from './ability-registry.ts';
+import {
+  applyBaseStatModifiers,
+  canBeHealed,
+  hasAbilityIn,
+  hasFlag,
+  hooksFor,
+  immuneDebuffTierOf,
+  stagedFor,
+} from './ability-registry.ts';
 import type { StagedKey } from './ability-registry.ts';
 import {
   CITY,
@@ -61,7 +72,8 @@ import {
   navigable,
   passable,
 } from './config.ts';
-import { LAST_STAND_BONUS, activeExpansions, eraCeilingOf, lockedEraPacks } from './expansions.ts';
+import { EXPANSIONS, activeExpansions, eraCeilingOf, lockedEraPacks } from './expansions.ts';
+import { hidesTerrainInFog } from './blackout.ts';
 import { upgradeTargetOf } from './era-routes.ts';
 import {
   doMount,
@@ -79,7 +91,7 @@ import {
   shotsLeftThisTurn,
   type WeaponProfile,
 } from './armor.ts';
-import { canHold, holdOf, holdRoom } from './carry.ts';
+import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import { airwingOps, deckOf } from './naval-carrier.ts';
 import {
   noteHeatAt, 
@@ -122,13 +134,17 @@ import type {
   ActionResult,
   Action,
   BoardId,
+  BoardUnit,
+  BuiltBridge,
   City,
+  CombatAction,
   Element,
   FallenRecord,
   GameState,
   NearSpec,
   OrderDirective,
   SkillDef,
+  ExtraSeat,
   PlayerId,
   ResourceId,
   Terrain,
@@ -139,19 +155,22 @@ import type {
   ProduceSource,
 } from './types.ts';
 import { seatsOf } from './types.ts';
-import { boardIdOf, boardIds, boardOf, boardStateOf, EARTH, idxOn } from './board.ts';
+import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
+import { installOrbitalDrop } from './space/orbital-drop.ts';
+import { installReturnToOrbit } from './space/return-to-orbit.ts';
+import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
+import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
+import { canSeeTileOn, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFor, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
 import { memoByState, memoTable } from './memo.ts';
-import { skillsOf } from './query.ts';
-export { seatsOf };
-import { SKILL_EFFECTS, registerSkillEffect, SKILL_READY_CHECKS, registerSkillTargetCells } from './skill-hooks.ts';
-import type { SkillCtx, SkillHandler } from './skill-hooks.ts';
+import { combatTargetOf, isActiveCity, isCityUnit, sameTeam, skillsOf } from './query.ts';
+export { isActiveCity, sameTeam } from './query.ts';
+export { cityTiles, seatsOf };
+import { SKILL_EFFECTS, registerSkillEffect, SKILL_READY_CHECKS } from './skill-hooks.ts';
+import type { SkillApi, SkillCtx, SkillHandler } from './skill-hooks.ts';
 import {
-  idx, 
-  xyOf, 
-  inBounds, 
   distance, 
   underConstruction, 
   footprintOf, 
@@ -159,7 +178,14 @@ import {
   tilesOfUnit,
   distToUnit,
   distBetweenUnits,
+  tileAtOn,
+  inBoundsOn,
+  xyOn,
 } from './query.ts';
+// 老调用点从 `rules.ts` 引 `tileAtOn`；实现只有 query.ts 那一份。
+export { tileAtOn, inBoundsOn } from './query.ts';
+/** 旧名字，只给冻结的 AI 基线快照用（见 `query.ts` 里的说明）。新代码别用 */
+export { tileAt } from './query.ts';
 import { 
   auraSourcesOf, 
   auraBonusOf, 
@@ -181,7 +207,7 @@ export { SKILL_EFFECTS, registerSkillEffect };
 export type { SkillCtx, SkillHandler };
 export {
   idx, 
-  xyOf, 
+  xyOf,
   inBounds, 
   distance, 
   underConstruction, 
@@ -252,7 +278,7 @@ export function adjacentRequirementText(
   const adj = adjacentRequirementOf(def);
   if (!adj) return null;
   const names = [
-    ...(adj.terrain ?? []).map((t) => CONFIG.terrainName[t]),
+    ...(adj.terrain ?? []).map((t) => terrainNameOf(t)),
     ...(adj.unit ?? []).map(nameOf),
   ];
   return `必须紧邻${names.join('或')}`;
@@ -290,11 +316,19 @@ export function grantTempAbility(s: GameState, u: Unit, ids: string[], turns: nu
 /**
  * 把一片格子临时改成某种地形（`turns` 个回合后还原）。
  *
- * 只接受**同一张图**上的格子：调用方从 `c.view` 取坐标，这里也按那份 state 改，
- * 不会出现"在月面改地形、改的是地球那一格"。
+ * ── 2026-12-02 修：这里以前是**真 bug** ───────────────────────────────
+ *
+ * 旧注释说"只接受同一张图上的格子，调用方从 `c.view` 取坐标"，但实现写的是
+ * `s.tiles` / `s.w`。而 `c.view` 可能是月球或空间站的投影——于是在月球上放
+ * 「林海」，改的是**地球那一格**：月球毫无变化，地球却凭空长出一片林子，
+ * 五回合后再被还原成"月球那格的地形"（可能根本不是地球那里的地形）。
+ *
+ * 根因是把"读投影"和"写真身"混用了。修法是**显式收一个 board**：
+ * 读、写、记三处都用同一张图。
  */
 export function patchTerrain(
   s: GameState,
+  board: BoardId,
   cells: Array<{ x: number; y: number }>,
   terrain: Terrain,
   turns: number,
@@ -303,7 +337,7 @@ export function patchTerrain(
   const patch = (s.terrainPatches ??= []);
   let changed = 0;
   for (const { x, y } of cells) {
-    const t = s.tiles[y * s.w + x];
+    const t = tileAtOn(s, board, x, y);
     if (!t) continue;
     if (t.terrain === terrain) continue;
     /*
@@ -316,9 +350,10 @@ export function patchTerrain(
      *     到期会把 `'bridge'` 又写回去，凭空长出一段没有桥的桥面。
      * 所以判据放在这里，而不是让每个扩展各自记得避开。
      */
-    if (t.terrain === 'city' || t.terrain === 'bridge') continue;
-    patch.push({ x, y, from: t.terrain, until });
-    t.terrain = terrain;
+    if (t.terrain === 'city' || bridgeAt(t)) continue;
+    // board 只在地球以外的图才写进记录：老存档/地球那条路一个字节都不变
+    patch.push(board === EARTH ? { x, y, from: t.terrain, until } : { x, y, board, from: t.terrain, until });
+    setBoardTile(boardOf(s, board), idxOn(s, board, x, y), { ...t, terrain });
     changed += 1;
   }
   return changed;
@@ -333,8 +368,10 @@ function expireTemps(s: GameState): void {
         keep.push(p);
         continue;
       }
-      const t = s.tiles[p.y * s.w + p.x];
-      if (t) t.terrain = p.from;
+      // 记录里没写 board 的就是地球（老存档、以及绝大多数普通对局）
+      const board = p.board ?? EARTH;
+      const t = tileAtOn(s, board, p.x, p.y);
+      if (t) setBoardTile(boardOf(s, board), idxOn(s, board, p.x, p.y), { ...t, terrain: p.from });
     }
     s.terrainPatches = keep;
   }
@@ -375,10 +412,11 @@ function canBeHealedOn(s: GameState, u: Unit): boolean {
  */
 export const abilityApi: AbilityApi = {
   utype,
-  tileAt,
+  // 扩展侧签名是 (s, board, x, y)：查格子必须先说哪张图
+  tileAt: (s, board, x, y) => tileAtOn(s, board, x, y),
   distance,
   strikeDistance,
-  canStandAt,
+  canStandAt: (s, board, x, y, type, opts) => canStandAt(s, x, y, type, opts, board),
   freeNeighbor,
   // 所有"凭空出现"的单位都从这条路走（召唤 / 分裂 / 孵化 / 裂殖 / 聚合）。
   // 在这里统一打标记，比让五个调用点各自记得打要可靠。
@@ -390,7 +428,6 @@ export const abilityApi: AbilityApi = {
     u.summoned = true;
     s.units.push(u);
   },
-  viewOf: (s, u) => boardStateOf(s, u),
   tileOf: (s, u) => tileUnder(s, u),
   /**
    * 找空地 + 生成，一步做完。
@@ -413,7 +450,7 @@ export const abilityApi: AbilityApi = {
     return u.hp > 0;
   },
   grantTempAbility: (s, u, ids, turns) => grantTempAbility(s, u, ids, turns),
-  patchTerrain: (s, cells, terrain, turns) => patchTerrain(s, cells, terrain, turns),
+  patchTerrain: (s, board, cells, terrain, turns) => patchTerrain(s, board, cells, terrain, turns),
   pushLog,
   citiesOf,
   distToCity,
@@ -440,13 +477,7 @@ export const abilityApi: AbilityApi = {
     st[key] = turns;
     return true;
   },
-  addBurnLayer: (target) => {
-    const st = (target.status ??= {});
-    const now = st.burn ?? 0;
-    if (now >= BURN_MAX_LAYERS) return 0;
-    st.burn = now + 1;
-    return st.burn;
-  },
+  addBurnLayer: (target) => addStatusLayer((target.status ??= {}), 'burn') ?? 0,
   hurt: (s, target, amount, opts) => {
     hurtUnit(s, target, amount, opts);
   },
@@ -458,14 +489,37 @@ export const abilityApi: AbilityApi = {
   attacksPerTurn: (s, u) => attacksPerTurn(s, u),
   killUnit: (s, victim, killer, logText) => killUnit(s, victim, killer, logText),
   destroyCity: (s, city, attackerOwner) => destroyCity(s, city, attackerOwner),
+  hurtCity,
+  sameTeam,
   noteHeat: (s, x, y, board) => {
     // 只记地球：格号在两张图上会撞（见 ability-hooks 的说明）
     if (board && board !== EARTH) return;
     noteHeatCell(s, x, y);
   },
   isAirborne: (s, u) => isAirborne(s, u),
-  unitsAt: (s, x, y) => unitsAt(s, x, y),
+  // 扩展侧签名是 (s, board, x, y)：按图筛，别把别的图上同坐标的人算进来
+  unitsAt: (s, board, x, y) => unitsAtOn(s, board, x, y),
   movePower: (s, u) => movePower(s, u),
+};
+
+const skillApi: SkillApi = {
+  ...abilityApi,
+  applyElementMul,
+  freeSpotWithin,
+  magicDamageOf,
+  makeUnit,
+  recruitCost,
+  recruitResCost,
+  sweepDead,
+  splashVictims: (s, c) => splashVictims(s, c.attacker, c.rect, {
+    hit: c.hit,
+    excludeIds: c.excludeIds,
+    onBoard: c.onBoard,
+    radius: c.radius,
+  }),
+  // 和攻城/普攻同一个算式（第三条腿：不给伤害计算再开一条路）
+  strikeDamage: (s, attacker, target, splash = false) =>
+    strikeDamage(s, attacker, target, undefined, undefined, splash),
 };
 
 /**
@@ -537,6 +591,23 @@ export function drainDamageLedger(): DamageEvent[] {
   return out;
 }
 
+function recordDamage(target: BoardUnit, amount: number, source?: Unit, kind = 'attack'): void {
+  if (!damageLedger || !source || amount <= 0) return;
+  damageLedger.push({
+    srcId: source.id,
+    srcType: source.type,
+    dstId: target.id,
+    dstType: isCityUnit(target) ? '__city__' : target.type,
+    amount,
+    kind,
+    lethal: target.hp <= 0,
+  });
+}
+
+function debitHealth(target: BoardUnit, amount: number): void {
+  target.hp -= amount; // hp-exempt: 兵和城墙共用扣血入口
+}
+
 function hurtUnit(
   s: GameState,
   target: Unit,
@@ -606,7 +677,7 @@ function hurtUnit(
     victim.extraHp -= absorb;
     toHp -= absorb;
   }
-  victim.hp -= toHp; // hp-exempt: 唯一的扣血出口，全仓库只有这里可以直接改 hp
+  debitHealth(victim, toHp);
 
   /*
    * 转移的战报必须写，而且默认公开。
@@ -656,17 +727,7 @@ function hurtUnit(
   }
 
   // 流水放在最后：`victim.hp` 已经被钩子们处理过，`lethal` 才是真的结论
-  if (damageLedger && opts.source && toHp > 0) {
-    damageLedger.push({
-      srcId: opts.source.id,
-      srcType: opts.source.type,
-      dstId: victim.id,
-      dstType: victim.type,
-      amount: toHp,
-      kind: opts.kind ?? 'attack',
-      lethal: victim.hp <= 0,
-    });
-  }
+  recordDamage(victim, toHp, opts.source, opts.kind);
 
   return { victim, amount: dmg, redirected };
 }
@@ -753,15 +814,18 @@ interface BoundHook<C> {
 }
 
 function bindHooks<C>(
-  def: UnitTypeDef,
+  def: UnitTypeDef | undefined,
   self: Unit,
   foe: Unit | undefined,
   side: Side,
   key: 'armorPhase' | 'damage',
   extra?: string[],
+  cityTarget = false,
 ): BoundHook<C>[] {
   const out: BoundHook<C>[] = [];
-  for (const h of stagedFor<C>(def, key, extra)) out.push({ stage: h.stage, self, foe, side, hook: h });
+  for (const h of stagedFor<C>(def, key, extra)) {
+    if (!cityTarget || h.againstCity) out.push({ stage: h.stage, self, foe, side, hook: h });
+  }
   return out;
 }
 
@@ -859,7 +923,7 @@ export function isEliminated(s: GameState, p: PlayerId): boolean {
   if (isCitylessSeat(s, p)) return unitsOf(s, p).length === 0;
 
   /*
-   * 有城席位：**要么还有一座能用的城，要么手上还有人**。
+   * 有城席位：至少还保有一座运营中的城市，或有机会重建废墟。
    *
    * 2026-11-19 修：以前只看 `citiesOf`，而它把**废墟也算成城**，于是
    * "城全被砸成废墟 + 兵全灭"这一方会永远停在场上——它既产不出兵，
@@ -868,12 +932,14 @@ export function isEliminated(s: GameState, p: PlayerId): boolean {
    * 判据的顺序有讲究：
    *   1. 有一座**没塌**的城 → 活着（哪怕一个兵都没有，还能造）；
    *   2. 一座城都没有 → 死（和以前一样）；
-   *   3. 全是废墟 → 只有"手上还有人"才可能翻（走进去重建），否则死。
+   *   3. 全是废墟 → 需要有能入驻的部队，或能生产、运送这类部队的单位。
    */
   const cities = citiesOf(s, p);
-  if (cities.some((c) => !c.ruined)) return false;
-  if (cities.length === 0) return true;
-  return unitsOf(s, p).length === 0;
+  if (cities.some(isActiveCity)) return false;
+  const sites = neutralFacilities(s.config)
+    ? s.cities.filter((city) => city.ruined && (city.formerOwner ?? city.owner) === p)
+    : cities;
+  return !sites.some((city) => s.units.some((u) => u.owner === p && canRecoverCityWith(s, u, city)));
 }
 
 /** 还没出局的席位 */
@@ -939,25 +1005,19 @@ export function occupantAt(
   );
 }
 
-export function tileAt(s: GameState, x: number, y: number): Tile | null {
-  if (!inBounds(s, x, y)) return null;
-  return s.tiles[idx(s, x, y)] ?? null;
-}
-
 /**
  * 某一格的地形，**按图取**。
  *
- * `tileAt` 读的是 `s.tiles`（地球那张），月球单位拿它查会得到"地球上同一坐标"
- * 的地形——月面上站在环形山里，护甲却按地球那块草地算。战斗链上凡是
+ * 不带 `On` 的 `tileAt` 已经删了（2026-12-02）：它读 `s.tiles`（地球那张），
+ * 月球单位拿它查会得到"地球上同一坐标"的地形——月面上站在环形山里，
+ * 护甲却按地球那块草地算。战斗链上凡是
  * "拿目标坐标去查地形"的地方，一律走这个。
  *
  * 地球那条路不绕：`boardOf(s, EARTH)` 直接返回 `s` 自己。
+ *
+ * 实现就在 `query.ts`（2026-12-02 起只留一份，`board.ts::tileOn` 已合并进去）；
+ * 本文件在顶部 import 了它，并 re-export 给老调用点。
  */
-export function tileAtOn(s: GameState, board: BoardId, x: number, y: number): Tile | null {
-  const g = boardOf(s, board);
-  if (x < 0 || y < 0 || x >= g.w || y >= g.h) return null;
-  return g.tiles[y * g.w + x] ?? null;
-}
 
 /** 某个单位脚下（锚点）的地形，按它所在的那张图算 */
 function tileUnder(s: GameState, u: { board?: BoardId; x: number; y: number }): Tile | null {
@@ -966,18 +1026,13 @@ function tileUnder(s: GameState, u: { board?: BoardId; x: number; y: number }): 
 
 // ── 地形高度：射程与机动的共同尺度 ────────────────────────────────────
 //
-// 高度**不是本体规则**，是「地形高差」扩展带来的。本体只提供两个钩子口：
-//   · stepCostInto —— 走进一格的真实步耗（扩展在这里加爬坡费）
-//   · effectiveRangeAgainst —— 对某个具体目标的射程（扩展在这里加高差修正）
-// 没开那个扩展时两个口子都原样放行，步耗与射程与从前一模一样。
+// 2026-12-03 起高度是**本体规则**（原来是「地形高差」扩展的钩子）。
+// 表在 `height-terrain.ts`，爬坡/俯射/地形视野的算法也在那里，这里只负责把它接到
+// 具体的一步移动和一次射击上。
 
-/** 某类地形在这一局里的高度：扩展没开就是 0（谁都一样高） */
-export function heightOfTerrain(s: GameState, terrain: Terrain): number {
-  for (const e of activeExpansions(s)) {
-    const h = e.hooks.terrainHeight?.(terrain);
-    if (typeof h === 'number') return h;
-  }
-  return 0;
+/** 某类地形的高度（相对平原的层数） */
+export function heightOfTerrain(_s: GameState, terrain: Terrain): number {
+  return terrainHeightOf(terrain);
 }
 
 /**
@@ -992,9 +1047,11 @@ export function stepCostBetween(
   from: Terrain | null,
   to: Terrain,
 ): number {
-  const base = CONFIG.terrainCost[to] ?? 99;
+  const base = terrainCostOf(to);
   if (base >= 99) return 99;
-  let cost = base;
+  /* 先算本体那层（爬坡、丘陵退费），再让扩展在它上面加价。
+   * 顺序和当年「地形高差」还是个包的时候完全一样：它在注册表里排在其他包前面。 */
+  let cost = stepCostAdjust(s, null, from, to, base);
   for (const e of activeExpansions(s)) {
     if (!e.hooks.modifyStepCost) continue;
     const over = e.hooks.modifyStepCost({ state: s, unit: null, from, to, cost });
@@ -1010,6 +1067,31 @@ export function stepCostBetween(
  * （部署、凭空出现、只评估落点），这时只算地形价——没有坡可爬。
  * 水军和飞行不走这条：水军航道一格一步，飞行从空中过不看地面起伏。
  */
+/**
+ * "这个地形我按 1 步走"的能力名。
+ *
+ * 表里没有的地形 = 没有任何能力能让人走进去（深水、高山仍是谁都过不去）。
+ * 加新条目时要同时确认 `config.ts` 的 `terrainCost` 里那条是 99，
+ * 否则这行永远不会被走到。
+ */
+const TERRAIN_STEP_ONE: Partial<Record<Terrain, string>> = {
+  void: 'void-walk',
+};
+
+/**
+ * 这个单位身上有没有某条能力（含后天挂上的）。
+ *
+ * 和 `hazard.ts` 里那个同名工具是一个思路：**能力名判据只写一处**，
+ * 免得"面板说有天，走起来没有"。
+ */
+function hasAbilityId(s: GameState, unit: Unit, id: string): boolean {
+  const def = s.unitTypes[unit.type];
+  if (def?.abilities?.includes(id)) return true;
+  if (unit.extraAbilities?.includes(id)) return true;
+  return Boolean(unit.tempAbilities?.some((t) => t.until > s.turn && t.ids.includes(id)));
+}
+
+
 export function stepCostInto(
   s: GameState,
   unit: Unit,
@@ -1017,6 +1099,7 @@ export function stepCostInto(
   toIdx: number,
   opts: { waterUnit?: boolean; flyer?: boolean } = {},
 ): number {
+  // lint-boards: ok —— 参数是格号，调用方已经按图算好；这里按格号索引是对的
   const to = s.tiles[toIdx];
   if (!to) return 99;
   if (opts.waterUnit) return 1;
@@ -1035,17 +1118,35 @@ export function stepCostInto(
     }
     return cost;
   }
-  const base = CONFIG.terrainCost[to.terrain] ?? 99;
-  if (base >= 99) return 99;
+  const surface = surfaceTerrain(to);
+  const base = terrainCostOf(surface);
+  if (base >= 99) {
+    /*
+     * **本来不可通行的地形**（虚空、深水对陆军、高山），除非兵种带了一条
+     * "这类地形我按 1 步走"的能力。
+     *
+     * 为什么能力放在这道闸**之前**判、而不是走 `modifyStepCost`：
+     * 那个钩子在 `base >= 99` 之后才轮到，拿到手已经是 99 了——
+     * 改价的能力永远救不了"根本不许进"的地形。所以这里单独开一个口子。
+     *
+     * 现在的用法只有「太空步」（`void-walk`，见 `space/astronaut.ts`）：
+     * 虚空对它是 1 步。深水和高山没有对应的能力，行为一个字没变。
+     */
+    const stepOne = TERRAIN_STEP_ONE[surface];
+    if (stepOne && hasAbilityId(s, unit, stepOne)) return 1;
+    return 99;
+  }
+  // lint-boards: ok —— 同 toIdx：格号已经属于某一张图
   const from = fromIdx >= 0 ? (s.tiles[fromIdx] ?? null) : null;
-  let cost = base;
+  // 本体那层先算：丘陵退费 + 爬坡（含"一格最多吃掉全部移动力"的钳位）
+  let cost = stepCostAdjust(s, unit, surfaceTerrain(from) ?? null, surface, base);
   for (const e of activeExpansions(s)) {
     if (!e.hooks.modifyStepCost) continue;
     const over = e.hooks.modifyStepCost({
       state: s,
       unit,
-      from: from?.terrain ?? null,
-      to: to.terrain,
+      from: surfaceTerrain(from) ?? null,
+      to: surface,
       cost,
     });
     if (over !== undefined) cost = over;
@@ -1062,7 +1163,16 @@ export function effectiveRangeAgainst(
   targetTile: Tile | null,
 ): number {
   let range = effectiveRange(s, attacker);
-  const targetTerrain = targetTile ? targetTile.terrain : null;
+  const targetTerrain = surfaceTerrain(targetTile) ?? null;
+  /* 本体那条（高差俯射）先加，扩展的瞄准修正叠在它上面——
+   * 顺序与当年「地形高差」还是个包时相同。
+   *
+   * 空中单位**整条跳过**：它不在坡上，也不在谷底。当年那个包在钩子里自己判了一次，
+   * 现在轮到调用方判——漏了这一句就是"飞机也在吃俯射加成"，实测射程 4 变 3。 */
+  if (!isAirborne(s, attacker)) {
+    const here = surfaceTerrain(tileUnder(s, attacker)) ?? null;
+    range = rangeHeightAdjust(here, targetTerrain, range, s.unitTypes[attacker.type]?.range ?? 1);
+  }
   for (const e of activeExpansions(s)) {
     if (!e.hooks.modifyRangeAgainst) continue;
     range = e.hooks.modifyRangeAgainst({ state: s, unit: attacker, targetTerrain, range });
@@ -1104,9 +1214,43 @@ export function offWorld(u: Unit): boolean {
  * 移动判定会说"那格已经有人了"，玩家看到的是一个明明站着自己的兵却动不了的格子。
  */
 export function unitAt(s: GameState, x: number, y: number): Unit | undefined {
+  // null = 不按图筛。`unitAt` 的老语义是"全图混装里第一个命中的人"，
+  // 它在地球上是对的（地球上只有地球的单位），所以保持逐位不变；
+  // 要按图问就用 `unitAtOn`。
+  return pickUnitAt(s, null, x, y);
+}
+
+/**
+ * 这一格上的单位，**只看某一张图**。
+ *
+ * 和 `unitAt` 的差别不只是"换了个宽高"：`s.units` 是**全图混装**的，
+ * 一座 7×7 空间站上的 `(3, 3)` 和地球上的 `(3, 3)` 在数组里挨着。
+ * 拿 `unitAt` 问空间站的格子，会先撞上地球那个兵，然后回答"这格有人"——
+ * 于是站内明明空的甲板盖不了舱段，或者反过来，站里的核心舱把地球某格"占住"了。
+ *
+ * 过滤放在**取单位之前**（`boardIdOf(u) === board`），不是取到之后再筛：
+ * 顺序筛的话，"地球那格站着一个飞行单位"会让这里提前返回空。
+ */
+export function unitAtOn(
+  s: GameState,
+  board: BoardId,
+  x: number,
+  y: number,
+): Unit | undefined {
+  return pickUnitAt(s, board, x, y);
+}
+
+/** `unitAt` / `unitAtOn` 共用的挑选规则。`board` 为 null 时不按图筛（老行为） */
+function pickUnitAt(
+  s: GameState,
+  board: BoardId | null,
+  x: number,
+  y: number,
+): Unit | undefined {
   let building: Unit | undefined;
   let air: Unit | undefined;
   for (const u of s.units) {
+    if (board !== null && boardIdOf(u) !== board) continue;
     if (!coversTile(s, u, x, y)) continue;
     const cat = s.unitTypes[u.type]?.category;
     if (cat === 'building') {
@@ -1233,9 +1377,15 @@ export function cityById(s: GameState, id: string): City | undefined {
   return s.cities.find((c) => c.id === id);
 }
 
-/** 某格属于哪座城市 */
-export function cityAt(s: GameState, x: number, y: number): City | undefined {
-  const tile = tileAt(s, x, y);
+/**
+ * 某格属于哪座城市。
+ *
+ * `board` 不给就是地球。城市目前只在地球上，所以这条的默认值**恰好**是对的；
+ * 但将来往月面/站里放城时，调用点必须显式传图，否则会"问月球那一格、
+ * 拿到地球同坐标的城"。
+ */
+export function cityAt(s: GameState, x: number, y: number, board: BoardId = EARTH): City | undefined {
+  const tile = tileAtOn(s, board, x, y);
   if (!tile?.cityId) return undefined;
   return cityById(s, tile.cityId);
 }
@@ -1248,17 +1398,92 @@ export function rebuildCost(city: City, free = false): number {
   return Math.round(city.maxHp * 2.5);
 }
 
+export function cityCaptureProblem(s: GameState, unit: Unit, city: City): string | null {
+  const def = utype(s, unit.type);
+  if (unit.hp <= 0 || boardIdOf(unit) !== boardIdOf(city) || def.category === 'building' ||
+      def.domain === 'water' || def.move <= 0 || isAirborne(s, unit)) {
+    return '只有同一张图上能走动的地面部队可以入驻重建';
+  }
+  for (const h of hooksOfUnit(s, unit)) {
+    const reason = h.canCaptureCity?.({ state: s, unit, city });
+    if (reason) return reason;
+  }
+  return null;
+}
+
+function canRecoverCityWith(s: GameState, unit: Unit, city: City): boolean {
+  if (unit.hp <= 0) return false;
+  if (cityCaptureProblem(s, unit, city) === null) return true;
+  if (boardIdOf(unit) !== boardIdOf(city)) return false;
+  if (unit.cargo?.some((u) => cityCaptureProblem(s, { ...u, board: unit.board }, city) === null)) return true;
+  if (!isProducer(utype(s, unit.type))) return false;
+  return Object.values(s.unitTypes).some((def) =>
+    def.move > 0 && def.domain !== 'water' && !airLayer(def) && produceAt(s, { kind: 'camp', camp: unit }, def).ok,
+  );
+}
+
+export function cityGarrison(s: GameState, city: City): Unit[] {
+  const board = boardIdOf(city);
+  return s.units.filter((u) =>
+    u.hp > 0 && u.owner === city.owner && boardIdOf(u) === board && !isAirborne(s, u) &&
+    utype(s, u.type).category !== 'building' &&
+    distBetweenUnits(s, u, city) === 0);
+}
+
 export function citiesOf(s: GameState, p: PlayerId): City[] {
   return s.cities.filter((c) => c.owner === p);
 }
 
-/** 城市占的全部格子坐标 */
-export function cityTiles(city: City): Array<{ x: number; y: number }> {
-  const out: Array<{ x: number; y: number }> = [];
-  for (let dy = 0; dy < city.size; dy++) {
-    for (let dx = 0; dx < city.size; dx++) out.push({ x: city.x + dx, y: city.y + dy });
+/** 进出废墟照常走子。选择重建时才检查入驻、敌军和费用。 */
+export function rebuildProblem(s: GameState, unit: Unit, city: City): string | null {
+  if (!neutralFacilities(s.config) || !city.ruined) return '此处没有可重建的废墟';
+  if (unit.owner !== s.current) return '只能用当值席位的单位重建';
+  const problem = cityCaptureProblem(s, unit, city);
+  if (problem) return problem;
+  if (distBetweenUnits(s, unit, city) !== 0) return '陆军入驻废墟后才能重建';
+  if (s.units.some((u) => u.hp > 0 && boardIdOf(u) === boardIdOf(city) && !isAirborne(s, u) &&
+      !sameTeam(s, u.owner, unit.owner) && distBetweenUnits(s, u, city) === 0)) {
+    return '敌军仍在城址内，暂时无法重建';
   }
-  return out;
+  const price = rebuildCost(city, s.config.freeRebuild === true);
+  return s.players[unit.owner].gold < price ? `重建需要 ${price} 金` : null;
+}
+
+export function rebuildActionFor(s: GameState, city: City): Extract<Action, { type: 'REBUILD' }> | null {
+  if (!city.ruined || !neutralFacilities(s.config)) return null;
+  const unit = s.units.find((u) => u.owner === s.current &&
+    boardIdOf(u) === boardIdOf(city) && distBetweenUnits(s, u, city) === 0 &&
+    rebuildProblem(s, u, city) === null);
+  return unit ? { type: 'REBUILD', unitId: unit.id, cityId: city.id } : null;
+}
+
+function finishCityRebuild(s: GameState, unit: Unit, city: City): void {
+  const price = rebuildCost(city, s.config.freeRebuild === true);
+  const previous = city.formerOwner ?? city.owner;
+  s.players[unit.owner].gold -= price;
+  city.owner = unit.owner;
+  city.ruined = false;
+  delete city.formerOwner;
+  city.hp = Math.max(1, Math.ceil(city.maxHp * CITY.captureHpRatio));
+  city.capturedTurn = s.turn;
+  const prefix = neutralFacilities(s.config) ? '' : '入驻废墟，';
+  pushLog(s, unit.owner, `${prefix}支付 ${price} 金重建，${cityName(city)} 归你`, true);
+  for (const h of hooksOfUnit(s, unit)) {
+    h.onCityCaptured?.({ state: s, unit, city, prevOwner: previous ?? unit.owner });
+  }
+  s.winner = checkWinner(s);
+  if (previous) retireLostSeat(s, previous);
+}
+
+function doRebuild(s: GameState, unitId: string, cityId: string): ActionResult {
+  const unit = unitById(s, unitId);
+  const city = cityById(s, cityId);
+  if (!unit || !city) return { ok: false, reason: '单位或城址不存在' };
+  const problem = rebuildProblem(s, unit, city);
+  if (problem) return { ok: false, reason: problem };
+  finishCityRebuild(s, unit, city);
+  refreshMemory(s);
+  return { ok: true, state: s };
 }
 
 /**
@@ -1300,6 +1525,7 @@ export function distToCity(unit: { x: number; y: number }, city: City): number {
  */
 function nearSpecCount(
   s: GameState,
+  board: BoardId,
   x: number,
   y: number,
   n: number,
@@ -1311,10 +1537,10 @@ function nearSpecCount(
   if (terrain.length === 0 && units.length === 0) return 0;
   const hits = new Set<string>();
   const look = (tx: number, ty: number): void => {
-    if (!inBounds(s, tx, ty)) return;
-    const tile = tileAt(s, tx, ty);
+    if (!inBoundsOn(s, board, tx, ty)) return;
+    const tile = tileAtOn(s, board, tx, ty);
     if (tile && terrain.includes(tile.terrain)) hits.add(`t:${tx},${ty}`);
-    const u = unitAt(s, tx, ty);
+    const u = unitAtOn(s, board, tx, ty);
     if (u && u.owner === owner && units.includes(u.type)) hits.add(`u:${u.id}`);
   };
   for (let dy = 0; dy < n; dy++) {
@@ -1331,13 +1557,14 @@ function nearSpecCount(
 /** 一组邻里要求满不满足（`count` 默认 1 = 有其中之一就够了） */
 function adjacentSatisfied(
   s: GameState,
+  board: BoardId,
   x: number,
   y: number,
   n: number,
   spec: NearSpec,
   owner: PlayerId,
 ): boolean {
-  return nearSpecCount(s, x, y, n, spec, owner) >= (spec.count ?? 1);
+  return nearSpecCount(s, board, x, y, n, spec, owner) >= (spec.count ?? 1);
 }
 
 /**
@@ -1348,7 +1575,7 @@ function adjacentSatisfied(
  */
 export function nearSpecText(spec: NearSpec, nameOf: (id: string) => string): string {
   const parts = [
-    ...(spec.terrain ?? []).map((t) => CONFIG.terrainName[t]),
+    ...(spec.terrain ?? []).map((t) => terrainNameOf(t)),
     ...(spec.unit ?? []).map(nameOf),
   ];
   const need = spec.count ?? 1;
@@ -1379,6 +1606,17 @@ export function supplyEraAt(
 
 export function cloneState(s: GameState): GameState {
   return structuredClone(s);
+}
+
+/** 单步结算复制可写字段。兵种定义归这一局共享，地形在实际改格子时复制。 */
+function cloneActionState(s: GameState): GameState {
+  const { tiles, unitTypes, boards, ...mutable } = s;
+  const next: GameState = { ...structuredClone(mutable), tiles: shareBoardTiles(tiles), unitTypes };
+  if (boards) {
+    next.boards = Object.fromEntries(Object.entries(boards).map(([id, { tiles, ...grid }]) =>
+      [id, { ...structuredClone(grid), tiles: shareBoardTiles(tiles) }]));
+  }
+  return next;
 }
 
 // ── 奇想兵种包：魔法、属性、状态 ─────────────────────────────────────────
@@ -1436,9 +1674,15 @@ export function unitsAt(s: GameState, x: number, y: number): Unit[] {
   return s.units.filter((u) => coversTile(s, u, x, y));
 }
 
-/** 这一格上有没有"同一层"的单位（空中和地面互不占位） */
-function sameLayerAt(s: GameState, x: number, y: number, air: boolean): Unit | undefined {
-  return s.units.find((u) => coversTile(s, u, x, y) && isAirborne(s, u) === air);
+/**
+ * 同一格上的全部单位，**只看某一张图**。
+ *
+ * 和 `unitsAt` 一样是"全收"（空中和地面都算），区别只有按图过滤。
+ * 这一层多图判定尤其要紧：空间站是 5×5 / 7×7 的小图，坐标很容易和地球撞号，
+ * 不按图筛的结果就是"站里空着的甲板显示有 3 个人"。
+ */
+export function unitsAtOn(s: GameState, board: BoardId, x: number, y: number): Unit[] {
+  return s.units.filter((u) => boardIdOf(u) === board && coversTile(s, u, x, y));
 }
 
 /** 这个单位这一下的攻击属性（运行时覆盖优先，至尊法师轮换写的就是它） */
@@ -1504,42 +1748,17 @@ export function magicAtkOf(s: GameState, u: Unit): number {
   return (utype(s, u.type).magicAtk ?? 0) + (u.magicAtkBonus ?? 0);
 }
 
-/**
- * 石化（巨魔的被动）：生命**严格低于**一半时成立。
- *
- * 为什么不做成"加一个状态、到点了再删掉"：那样每一处掉血、回血、治疗、复活
- * 之后都得检查一次，漏一处就是"血回来了护甲还翻倍"，或者叠了两层只撤一层。
- * 这里改成**每次读属性时现算**——血量过线，下一次读就是新值，没有可残留的东西，
- * 也就不可能重复叠加。和「狂暴」（低血加攻）走的是同一条路子。
- *
- * 判据是"严格低于"：正好半血不触发（设成 ≤ 半血的话，50% 那一刻会同时满足
- * "恢复到 50% 及以上应当消失"，两条规则会打架）。
- */
-export function isPetrified(s: GameState, u: Unit): boolean {
-  const def = utype(s, u.type);
-  if (!(def.abilities ?? []).includes('stone-skin')) return false;
-  return u.hp * 2 < def.maxHp;
-}
-
-/**
- * 单位**自身**的护甲：兵种基础 + 圣剑觉醒这类长在身上的加成。
- *
- * 不含地形、光环、驻军、诅咒——石化翻倍翻的是"它自己的甲"，
- * 不是"脚下这块地的甲"。所以翻倍放在这一个取值口上，
- * 面板（effectiveStats）和伤害结算（computeDamage）都走它，
- * 两边才不会出现"面板 ×2、打出来没翻"。
- */
-function ownArmorOf(s: GameState, u: Unit): number {
+/** 单位自身的护甲，地形和光环等修正另算。 */
+function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
   const def = utype(s, u.type);
   const base = def.armor + (u.armorBonus ?? 0);
-  return isPetrified(s, u) ? base * 2 : base;
+  return applyBaseStatModifiers(def, u, 'ownArmor', base, items);
 }
 
 export function magicResOf(s: GameState, u: Unit): number {
-  const base = (utype(s, u.type).magicRes ?? 0) + (u.magicResBonus ?? 0);
-  // 石化 +4。这里是魔抗**唯一**的取值口（面板、伤害、AI 估算都读它），
-  // 加在这一处就同时管住三边，不用各自再写一遍。
-  return isPetrified(s, u) ? base + 4 : base;
+  const def = utype(s, u.type);
+  const base = (def.magicRes ?? 0) + (u.magicResBonus ?? 0);
+  return applyBaseStatModifiers(def, u, 'magicResistance', base);
 }
 
 /**
@@ -1599,6 +1818,7 @@ export function attackPowerNow(s: GameState, attacker: Unit): number {
   const atkPct = allyAtkPctOf(s, attacker);
   if (atkPct) atkNow = Math.round(atkNow * (1 + atkPct.value));
   for (const [key, val] of orderedStatuses(attacker.status)) {
+    if (isImmuneToStatus(s, attacker, key)) continue;
     const sdef = STATUS_REGISTRY[key];
     if (sdef?.modifyAtk) atkNow = sdef.modifyAtk(s, attacker, val, atkNow);
   }
@@ -1630,7 +1850,7 @@ export function applyElementMul(
   return out;
 }
 
-import { STATUS_REGISTRY, registerStatus } from './statuses.ts';
+import { STATUS_REGISTRY, addStatusLayer, registerStatus } from './statuses.ts';
 import type { StatusDef } from './statuses.ts';
 
 /*
@@ -1647,11 +1867,42 @@ export { STATUS_REGISTRY, registerStatus };
  * 关掉奇想之后核心不该还留着一份"没人会贴的状态"。注册表本身在
  * `statuses.ts`——那一层扩展也能 import，且不会把 rules 拖进环里。
  */
+/** 此单位是否免疫指定状态（按状态的 debuffTier 与单位的 immuneDebuffTier 比对） */
+export function isImmuneToStatus(s: GameState, target: Unit, key: string): boolean {
+  const tier = STATUS_REGISTRY[key]?.debuffTier;
+  if (tier == null || tier <= 0) return false;
+  return immuneDebuffTierOf(utype(s, target.type), target.extraAbilities) >= tier;
+}
+
+/** 带免疫校验的贴状态入口：一级 debuff 免疫单位不会被贴上中毒/灼烧/减速/诅咒 */
+function putStatusOn(s: GameState, target: Unit, key: string, turns: number): boolean {
+  if (!Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, key)) {
+    throw new Error(`未注册的状态「${key}」：先用 registerStatus() 注册，再调用 putStatus()`);
+  }
+  if (isImmuneToStatus(s, target, key)) return false;
+  const st = (target.status ??= {});
+  if ((st[key] ?? 0) >= turns) return false;
+  st[key] = turns;
+  return true;
+}
+
+/** 带免疫校验的叠灼烧入口 */
+function addBurnLayerOn(s: GameState, target: Unit): number {
+  if (isImmuneToStatus(s, target, 'burn')) return 0;
+  const st = (target.status ??= {});
+  const limit = STATUS_REGISTRY.burn?.stackLimit ?? 3;
+  const now = st.burn ?? 0;
+  if (now >= limit) return 0;
+  st.burn = now + 1;
+  return st.burn;
+}
+
 const CORE_STATUS_DEFS: Record<string, StatusDef> = {
   slow: {
     id: 'slow',
     name: '减速',
     summary: '移动力 −1',
+    debuffTier: 1,
     // 原逻辑：只要 slow > 0，就扣 1 点移动
     modifyMove: (_s, _u, val, move) => (val > 0 ? move - 1 : move),
   },
@@ -1668,6 +1919,7 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
     id: 'chill',
     name: '迟缓',
     summary: '移动力减半（至少留 1 格）',
+    debuffTier: 2,
     modifyMove: (_s, _u, val, move) => (val > 0 ? Math.max(1, Math.floor(move * 0.5)) : move),
   },
   /*
@@ -1681,12 +1933,14 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
     id: 'sunder',
     name: '熔甲',
     summary: '护甲减半',
+    debuffTier: 2,
     modifyArmor: (_s, _u, val, armor) => (val > 0 ? Math.floor(armor / 2) : armor),
   },
   curse: {
     id: 'curse',
     name: '诅咒',
     summary: '护甲 −2',
+    debuffTier: 1,
     /*
      * 只要 curse > 0 就扣 2 点护甲（不看剩余回合——它是"诅咒还在"的二值判断）。
      *
@@ -1707,6 +1961,7 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
     id: 'curse-deep',
     name: '咒缚',
     summary: '护甲 −4',
+    debuffTier: 2,
     modifyArmor: (_s, _u, val, armor) => (val > 0 ? armor - 4 : armor),
   },
 };
@@ -1738,45 +1993,24 @@ export function orderedStatuses(status: Unit['status']): Array<[string, number]>
 }
 
 /**
- * 燃烧：每层每回合多少伤害。
- *
- * 从"按生命上限的百分比"改成固定值，是因为百分比对高血量单位太狠：
- * 九头蛇 115 血，8% 就是 9 点，一个 70 血的恶魔才 5 点——
- * 同一把火在体型大的身上烧得更旺，这件事在直觉上说不通，
- * 而且它让"怕火的巨型单位"直接没法上场。
- *
- * 现在叠层负责强度：挨一次火加一层，最多三层，每层 4 点，
- * 结算完掉一层。站着挨烤会越烧越旺，走出去两回合就熄了。
- */
-// 「每层烧多少」是奇想包的内容（见 fantasy-packs.ts 的 BURN_PER_LAYER）。
-// 核心只留「最多几层」：那是命中类能力和回合结算共用的上限，属于机制。
-export { BURN_MAX_LAYERS };
-
-/**
  * 攻击命中后把状态贴上去。返回贴上了哪几种，给战报用。
  *
  * 只在"真打出伤害、目标还活着"时生效：打不穿护甲的一下不该带毒，
  * 否则淬毒就成了"无视护甲的软刀"，那是另一条规则了。
- *
- * 燃烧是唯一**累加**的一条：反复打就反复加层，最多三层。
- * 其余三条都是"贴上时长"，重复命中只是续命——中毒不会因为被打三次就更毒。
  */
 function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: number): string[] {
   if (dmg <= 0 || target.hp <= 0) return [];
   const touched: string[] = [];
   // 即使一条状态都没贴上，也要把 status 建出来：老实现在这里 `??= {}`，
   // 一旦哪天不建了，"空对象"和"没有字段"的区别会从存档和战报里漏出来。
-  target.status ??= {};
-  const st = target.status;
-  /** 点燃一层；已经满了就不再报"点燃"（否则战报会天天说一件没发生的事） */
-  const burn = () => {
-    const now = st.burn ?? 0;
-    if (now >= BURN_MAX_LAYERS) return;
-    st.burn = now + 1;
-    touched.push(now === 0 ? '点燃' : `点燃 ${st.burn} 层`);
+  const status = (target.status ??= {});
+  // 为 onHit 钩子与扩展技能增益绑定带状态免疫校验的 putStatus / addBurnLayer
+  const hitApi: AbilityApi = {
+    ...abilityApi,
+    putStatus: (t, key, turns) => putStatusOn(s, t, key, turns),
+    addBurnLayer: (t) => addBurnLayerOn(s, t),
   };
-
-  const hitCtx: HitCtx = { state: s, self: attacker, target, damage: dmg, api: abilityApi, touched };
+  const hitCtx: HitCtx = { state: s, self: attacker, target, damage: dmg, api: hitApi, touched };
   const hitHooks = stagedOfUnit<HitCtx>(s, attacker, 'onHit');
 
   // 先跑"命中即贴"那批（淬毒/燃焰/霜缚/咒缚）
@@ -1785,22 +2019,11 @@ function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: numbe
   // 空槽：普通状态之后，属性精研之前（150 ~ 199）
   runStaged(hitHooks, hitCtx, { from: HIT_STAGE.postStatus, to: HIT_STAGE.element });
 
-  // 技能附带的属性效果（不死鸟俯冲是"这一下多点几层"）
-  const layers = attacker.heroBuff?.burnLayers ?? 0;
-  for (let i = 0; i < layers; i++) burn();
+  const hasElementHook = hitHooks.some((hook) => hook.stage >= HIT_STAGE.element);
+  // 技能增益属于单位数据，旧局关闭扩展时也需要结算。
+  for (const expansion of EXPANSIONS) expansion.onSkillBuffHit?.(hitCtx, status, hasElementHook);
 
-  // 转属性：这一回合的攻击带上切到的属性状态。
-  //
-  // 有「属性精研」这种能力的兵种跳过这一支——它按**当前属性**永久生效，
-  // 两支都跑会让火属性一次叠两层，等于偷偷加强。判据不用点名能力：
-  // 谁在 element 那一档自己挂了命中钩子，谁就是"常驻属性"，这里让位给它。
-  if (!hitHooks.some((h) => h.stage >= HIT_STAGE.element)) {
-    const el = attacker.heroBuff?.elementHit;
-    if (el === 'fire') burn();
-    else if (el === 'water') put(st, 'slow', 2, '减速', touched);
-    else if (el === 'nature') put(st, 'poison', 3, '中毒', touched);
-    else if (el === 'dark') put(st, 'curse', 3, '诅咒', touched);
-  } else {
+  if (hasElementHook) {
     // 属性精研
     runStaged(hitHooks, hitCtx, { from: HIT_STAGE.element, to: HIT_STAGE.postElement });
     // 属性精研之后
@@ -1808,19 +2031,6 @@ function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: numbe
   }
 
   return touched;
-}
-
-/** 贴一层持续状态：已经贴够时长就不重复报（战报只报真正发生的事） */
-function put(
-  st: NonNullable<Unit['status']>,
-  key: 'poison' | 'burn' | 'slow' | 'curse',
-  turns: number,
-  label: string,
-  touched: string[],
-): void {
-  if ((st[key] ?? 0) >= turns) return;
-  st[key] = turns;
-  touched.push(label);
 }
 
 /** 确定性抽样：规则层不许用 Math.random，随机召唤也得从种子派生 */
@@ -1928,71 +2138,67 @@ export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
   return crossesWater(def) && (terrain === 'water' || terrain === 'deep');
 }
 
-/**
- * 这个兵种能不能站在这一格：地形可走、同层没单位。
- *
- * 导出是给沙盒（上帝模式）用的：那个模式可以凭空摆兵，但"摆得合不合理"
- * 必须和走子用同一条判断——否则会出现船停在山顶上这种局面，
- * 之后每一次寻路、每一发攻击都在跟它较劲。
- */
-/**
- * 单格能不能站（不含占地展开）。
- *
- * 拆出来是因为 2×2 的单位/建筑要**逐格**过同一套判断：
- * 地形、城市归属、同层占位。写两份必然走样。
- */
+/** 陆军走桥面，水军按河床和吃水通行。 */
+export function terrainWalkableOn(def: UnitTypeDef, tile: Tile, footprint: number = def.footprint ?? 1): boolean {
+  const terrain = def.domain === 'water' ? tile.terrain : surfaceTerrain(tile);
+  if (def.domain === 'water' && terrain === 'shallow' && footprint > 1) return false;
+  return terrainWalkable(def, terrain);
+}
+
+type StandOptions = {
+  avoidCityId?: string;
+  ignoreUnits?: boolean;
+  /** 挪动已有单位时，用它的实际占地，并从同层占位里豁免自身。 */
+  moving?: Unit;
+};
+
+/** 单格站位判定。桥面可供驻扎，桥上的其他同层单位照常占位。 */
 function tileStandsOk(
   s: GameState,
+  board: BoardId,
   x: number,
   y: number,
   def: UnitTypeDef,
-  /** 只看地形，不管这一格有没有人（传送落位校验用：人还没挪过去） */
-  ignoreUnits = false,
+  footprint: number,
+  opts: StandOptions,
 ): boolean {
-  const tile = tileAt(s, x, y);
-  if (!tile) return false;
-  if (def.domain === 'water') {
-    if (!navigable(tile.terrain)) return false;
-  } else if (!passable(tile.terrain)) {
-    // 空中层：地形对它不存在，停哪儿都行（高山顶上也一样）。
-    // 和 reachableTiles 的 terrainOk 是同一条判据——那两处一旦不一致，
-    // 就会出现"飞得进去、停不下来"或者反过来。
-    if (airLayer(def)) {
-      // 不拦
-    } else if ((tile.terrain === 'water' || tile.terrain === 'deep') && crossesWater(def)) {
-      // 掠水（不是空中层）：能停在水面上，但爬不了山。
-      // 河防对飞行本来就不成立，如果连落脚都不许，飞行就只是"绕着水走"，
-      // 反而比走路更别扭——一只鹰停在桅杆上，没人会觉得这需要一条规则解释。
-      // 深水同理：海上空域也是空域，不让飞机停在航母头顶上说不通。
-    } else {
-      return false;
-    }
+  const tile = tileAtOn(s, board, x, y);
+  if (!tile || (opts.avoidCityId && tile.cityId === opts.avoidCityId)) return false;
+  if (!airLayer(def) && !terrainWalkableOn(def, tile, footprint)) {
+    return false;
   }
   if (tile.cityId) {
     const city = cityById(s, tile.cityId);
-    if (city && city.ruined) return false;
+    if (city?.ruined && !airLayer(def) && !neutralFacilities(s.config)) return false;
   }
-  return ignoreUnits ? true : !sameLayerAt(s, x, y, airLayer(def));
+  if (opts.ignoreUnits) return true;
+  const air = airLayer(def);
+  return !s.units.some((u) => {
+    if (boardIdOf(u) !== board) return false;
+    if (u.id === opts.moving?.id || !coversTile(s, u, x, y) || isAirborne(s, u) !== air) return false;
+    return !!def.bridges || !bridgeSupportedBy(tile, u);
+  });
 }
 
 /**
- * 这个兵种能不能站在这一格（锚点）。占地 2 的兵要四格都成立。
+ * 判定锚点能否落脚，覆盖范围内每格都须成立。
  *
- * 注意"能不能站"和"这一格有没有人"是两件事：前者是地形与层，
- * 后者由 sameLayerAt 逐格判（所以 2×2 的兵贴着一座 2×2 的建筑放不下）。
+ * `board` 不给就是地球（2026-12-02：以前只能问地球，月球/空间站上问"这格能站吗"
+ * 会拿到地球同坐标的答案）。
  */
 export function canStandAt(
   s: GameState,
   x: number,
   y: number,
   type: string,
-  opts: { ignoreUnits?: boolean } = {},
+  opts: StandOptions = {},
+  board: BoardId = boardIdOf(opts.moving),
 ): boolean {
   const def = utype(s, type);
-  const n = footprintOf(s, type);
+  const n = footprintOf(s, opts.moving ?? type);
   for (let dy = 0; dy < n; dy++) {
     for (let dx = 0; dx < n; dx++) {
-      if (!tileStandsOk(s, x + dx, y + dy, def, opts.ignoreUnits)) return false;
+      if (!tileStandsOk(s, board, x + dx, y + dy, def, n, opts)) return false;
     }
   }
   return true;
@@ -2010,6 +2216,7 @@ function freeSpotWithin(
   unit: Unit,
   type: string,
   radius: number,
+  opts: StandOptions = {},
 ): { x: number; y: number } | null {
   for (let r = 1; r <= radius; r++) {
     for (let dy = -r; dy <= r; dy++) {
@@ -2018,7 +2225,7 @@ function freeSpotWithin(
         if (Math.abs(dx) + Math.abs(dy) !== r) continue;
         const x = unit.x + dx;
         const y = unit.y + dy;
-        if (canStandAt(s, x, y, type)) return { x, y };
+        if (canStandAt(s, x, y, type, opts)) return { x, y };
       }
     }
   }
@@ -2036,7 +2243,7 @@ function freeNeighbor(s: GameState, unit: Unit, type: string): { x: number; y: n
 }
 
 export function canMove(u: Unit): boolean {
-  return !u.moved;
+  return !u.moved && !u.stranded;
 }
 
 /**
@@ -2107,7 +2314,8 @@ export function curseAuraPenalty(s: GameState, unit: Unit): number {
 
 /** 算上扩展规则后的移动力。建筑（move 0）永远是 0，也不吃加速。 */
 export function movePower(s: GameState, unit: Unit): number {
-  const base = utype(s, unit.type).move;
+  const def = utype(s, unit.type);
+  const base = def.move;
   if (base <= 0) return 0;
   let move = base;
 
@@ -2116,8 +2324,14 @@ export function movePower(s: GameState, unit: Unit): number {
 
   // 状态修正移动力
   for (const [key, val] of Object.entries(unit.status ?? {})) {
-    if (typeof val !== 'number' || val <= 0) continue;
+    if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, unit, key)) continue;
     const def = STATUS_REGISTRY[key];
+    /*
+     * 封住移动的状态（回轨充能）：直接归零并**跳过**下面的"保底 1"。
+     * 保底那一条是给减速类状态准备的——它不该被人用来彻底封死一个单位，
+     * 但也意味着 `modifyMove: () => 0` 是封不住的。见 `StatusDef.locksMove`。
+     */
+    if (def?.locksMove) return 0;
     if (def?.modifyMove) move = def.modifyMove(s, unit, val, move);
   }
 
@@ -2146,23 +2360,9 @@ export function movePower(s: GameState, unit: Unit): number {
       move = e.hooks.modifyMove({ state: s, unit, move, visionOf: (x) => visionOf(s, x) });
     }
   }
-  /*
-   * 石化：移动力减半（向下取整，最低 1）。
-   *
-   * 放在所有加减法**之后**：玩家看到的是"它现在只能走一半的路"，
-   * 所以连血战那种全军 +1 也一起折半，而不是"先折半再 +1"。
-   * `move > 0` 那道守卫不能省：扩展钩子返回 0 是引擎写明的"这一回合动不了"
-   * （封冻、行动点耗尽），减半之后若再套"保底 1"，封冻就被悄悄解开了。
-   */
-  /*
-   * 地图环境（外空、辐射、毒雾）：**先环境、后状态**。
-   *
-   * 顺序有讲究：环境是"这张图让所有人变慢"，石化是"这个单位自己变慢"。
-   * 反过来先折石化再折环境，同一支兵在两张图上会得到不一样的结果，
-   * 玩家没法用"我在月球上就是慢一半"来解释。
-   */
+  // 地图环境先作用于整张图，兵种天赋再修正单位的最终移动力。
   move = hazardMoveOf(move, hazardFor(s, unit));
-  if (move > 0 && isPetrified(s, unit)) move = Math.max(1, Math.floor(move / 2));
+  move = applyBaseStatModifiers(def, unit, 'finalMove', move);
   // 钩子返回 0 = 这一回合动不了（封冻的海军）。
   move -= unit.moveSpent ?? 0; 
   return Math.max(0, move);
@@ -2189,6 +2389,7 @@ function applyStatusVision(
   if (!u.status) return base;
   let r = base;
   for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
     const def = STATUS_REGISTRY[key];
     if (!def?.modifyVision) continue;
     const before = r;
@@ -2235,6 +2436,18 @@ function visionOfNow(s: GameState, unit: Unit): number {
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyVision) r = e.hooks.modifyVision({ state: s, player: unit.owner, unit, base: r });
   }
+  /*
+   * 地形给的视野修正（2026-12-03 并进本体，原来在「地形高差」的钩子里）。
+   *
+   * 排在扩展钩子之后，与当年它作为包排在注册表中间时一致；空中单位不吃。
+   * 注意它**不能**抬高"本来就不看"的东西（兵种表 vision 0 = 桥）：
+   * 当年钩子的输入 `base` 已经是 0，它内部那句 `Math.max(1, …)` 会把它抬成 1，
+   * 但紧接着下面那道"本体里视野就是 0 就一格都不给"会再压回 0。
+   * 这里保持同样的先后顺序，所以判据挪到了修正之后。
+   */
+  let here: Terrain | null = null;
+  if (!isAirborne(s, unit)) here = surfaceTerrain(tileUnder(s, unit)) ?? null;
+  if (here) r = visionHeightAdjust(here, r);
   /*
    * 本体里视野就是 0 的东西（桥）**一格都不给**。
    *
@@ -2296,6 +2509,7 @@ export interface EffectiveStats {
  */
 export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const def = utype(s, u.type);
+  const expansions = activeExpansions(s);
 
   // ── 攻击 ──
   const atkBase = def.atk + (u.atkBonus ?? 0);
@@ -2318,14 +2532,15 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 老兵不死：击杀数只在扩展开启时增长，kills > 0 就说明加成真实存在
   // 状态修正攻击力面板：与 computeDamage 同一段逻辑，位置也在光环之后
   for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
     const sdef = STATUS_REGISTRY[key];
     if (!sdef?.modifyAtk) continue;
     const before = atk;
     atk = sdef.modifyAtk(s, u, val, atk);
     if (atk !== before) atkItems.push({ label: sdef.name, delta: atk - before });
   }
-  // 扩展修改攻击力面板面板
-  for (const e of activeExpansions(s)) {
+  // 扩展修改攻击力明细
+  for (const e of expansions) {
     if (e.hooks.modifyStatAtk) {
       const before = atk;
       atk = e.hooks.modifyStatAtk({ state: s, unit: u, atk });
@@ -2347,10 +2562,10 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 放在威吓之后、哀兵必胜之前：原来就在这个位置，而乘法必须吃满前面的加减。
   const atkCtx: HookCtx = {
     state: s,
-    // 只读视角：`self` 会被 runBound 逐个改绑，所以必须用 getter——
+    // 图：`self` 会被 runBound 逐个改绑，所以必须用 getter——
     // 写成固定字段的话，第二条能力拿到的是第一个主人的那张图。
-    get view() {
-      return boardStateOf(this.state, this.self);
+    get board() {
+      return boardIdOf(this.self);
     },
     self: u,
     // 面板没有对手：算攻击时它当自己是出手的一方，算护甲时当自己挨打。
@@ -2368,22 +2583,18 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   };
   runStaged(stagedOfUnit<HookCtx>(s, u, 'statAttack'), atkCtx);
   atk = atkCtx.atk;
-  // 哀兵必胜：先丢过城的一方全军 +10%，取整规则与 lastStandDamage 同源
-  if (s.firstCityLost === u.owner) {
-    const after = Math.round(atk * (1 + LAST_STAND_BONUS));
-    atkItems.push({ label: '哀兵必胜 +10%', delta: after - atk });
-    atk = after;
+  for (const expansion of expansions) {
+    const adjustment = expansion.adjustDisplayedAttack?.(s, u, atk);
+    if (!adjustment) continue;
+    atkItems.push({ label: adjustment.label, delta: adjustment.value - atk });
+    atk = adjustment.value;
   }
 
   // ── 护甲（按当前所在格算）──
-  const armorBase = ownArmorOf(s, u);
   const armorItems: StatItem[] = [];
-  let armor = armorBase;
   if (u.armorBonus) armorItems.push({ label: '圣剑觉醒', delta: u.armorBonus });
-  // 石化翻倍的是"它自己的甲"，所以只在 armorBase 上生效，写一条明细给面板看
-  if (isPetrified(s, u)) {
-    armorItems.push({ label: '石化 ×2', delta: armorBase - (def.armor + (u.armorBonus ?? 0)) });
-  }
+  const armorBase = ownArmorOf(s, u, armorItems);
+  let armor = armorBase;
   // 地形加成按**这个单位所在的图**取：月球上站在环形山里，面板该写环形山的 +2 甲
   const tile = tileUnder(s, u);
   for (const src of auraSourcesOf(s, u, 'allyArmor')) {
@@ -2409,19 +2620,19 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   // 地形护甲：**空中层不吃这一条**。飞机不在林子里、不在山脊上，
   // 脚下是什么对它没有任何意义——给它 +2 掩体等于让"贴着树林飞"变成一种战术，
   // 而空中层存在的理由恰恰是"从上面过去，地面的事与它无关"。
-  const terrainDef = tile && !isAirborne(s, u) ? CONFIG.terrainDef[tile.terrain] : 0;
+  const terrainDef = tile && !isAirborne(s, u) ? terrainDefOf(surfaceTerrain(tile)) : 0;
   if (terrainDef !== 0) {
     armor += terrainDef;
-    armorItems.push({ label: `地形 · ${CONFIG.terrainName[tile!.terrain]}`, delta: terrainDef });
+    armorItems.push({ label: `地形 · ${terrainNameOf(surfaceTerrain(tile!) ?? 'plain')}`, delta: terrainDef });
   }
   // 面板上的护甲修正（林地之主）：和地形加成同一种东西，所以紧跟在它后面，
   // 也在驻军、诅咒之前——那两项排在它之后，面板上的算式才和结算顺序一致。
   const armorCtx: HookCtx = {
     state: s,
-    // 只读视角：`self` 会被 runBound 逐个改绑，所以必须用 getter——
+    // 图：`self` 会被 runBound 逐个改绑，所以必须用 getter——
     // 写成固定字段的话，第二条能力拿到的是第一个主人的那张图。
-    get view() {
-      return boardStateOf(this.state, this.self);
+    get board() {
+      return boardIdOf(this.self);
     },
     self: u,
     side: 'defender',
@@ -2444,7 +2655,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   }
   // 状态修正护甲（面板）
   for (const [key, val] of Object.entries(u.status ?? {})) {
-    if (typeof val !== 'number' || val <= 0) continue;
+    if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, u, key)) continue;
     const def = STATUS_REGISTRY[key];
     if (def?.modifyArmor) {
       const before = armor;
@@ -2521,7 +2732,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
       moveItems.push({ label: '技能', delta: heroMove });
     }
     for (const [key, val] of Object.entries(u.status ?? {})) {
-      if (typeof val !== 'number' || val <= 0) continue;
+      if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, u, key)) continue;
       const sdef = STATUS_REGISTRY[key];
       if (sdef?.modifyMove) {
         const before = moveNow;
@@ -2563,19 +2774,13 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
         if (moveNow !== before) moveItems.push({ label: e.name, delta: moveNow - before });
       }
     }
-    // 地图环境：和 movePower 同一个位置（扩展钩子之后、石化之前）
+    // 与 movePower 一样，先应用地图环境，再应用兵种天赋。
     if (hz) {
       const before = moveNow;
       moveNow = hazardMoveOf(moveNow, hz);
       if (moveNow !== before) moveItems.push({ label: hz.name, delta: moveNow - before });
     }
-    // 石化减半：和 movePower 同一个位置（扩展钩子之后）、同一个算法，
-    // 面板和实际走位才对得上
-    if (moveNow > 0 && isPetrified(s, u)) {
-      const before = moveNow;
-      moveNow = Math.max(1, Math.floor(moveNow / 2));
-      if (moveNow !== before) moveItems.push({ label: '石化 ×0.5', delta: moveNow - before });
-    }
+    moveNow = applyBaseStatModifiers(def, u, 'finalMove', moveNow, moveItems);
     const spent = u.moveSpent ?? 0;
     if (spent > 0) {
       moveNow = Math.max(0, moveNow - spent);
@@ -2757,23 +2962,6 @@ export function heroBlocked(s: GameState, player: PlayerId, def: UnitTypeDef): s
  * （桥面算岸），掠水/飞行能进水，高山谁都不能进。城市格按归属判定。
  */
 /**
- * 这两家算不算**一伙的**（同一个队，或者就是自己）。
- *
- * 没写 `seats.teams` 的对局恒等于 `a === b` —— 既有对局一个字都不变。
- *
- * 用到它的地方全是"原来写 `owner === owner`"的判定：
- *   · 打兵 / 打城 / 溅射：同队不能打；
- *   · 寻路占位：同队可以**穿过**（但终点仍然不能停在别人身上）；
- *   · 城市与建筑：同队的城能进、建筑能站。
- */
-export function sameTeam(s: GameState, a: PlayerId, b: PlayerId): boolean {
-  if (a === b) return true;
-  const teams = s.config.level?.seats?.teams;
-  if (!teams || teams.length === 0) return false;
-  return teams.some((group) => group.includes(a) && group.includes(b));
-}
-
-/**
  * 这一席所在的队伍（含自己）。
  *
  * 没写 `seats.teams` 的对局返回 `[p]` —— 一个人一队，界面上"队名"就等于人名，
@@ -2812,9 +3000,18 @@ export function blockedFor(
     layer?: UnitLayer;
     id?: string;
     custom?: Record<string, unknown>;
+    /**
+     * 这个"人"在哪张图上（2026-12-02 加）。
+     *
+     * 规则层的口径：**问"这一格能不能进"必须先知道问的是哪张图**。
+     * 不传就是地球——旧存档、旧回放、所有单图玩法都没这个字段，
+     * 行为逐位不变。真实单位（`Unit`）本身就带 `board`，所以传整只即可。
+     */
+    board?: BoardId;
   },
 ): boolean {
-  const tile = tileAt(s, x, y);
+  const board = boardIdOf(unit);
+  const tile = tileAtOn(s, board, x, y);
   if (!tile) return true;
 
   /*
@@ -2842,21 +3039,15 @@ export function blockedFor(
     !unit.layer && !!unit.modules?.length && hasHoverModule(s, unit as Unit);
   if (hover) {
     if (tile.terrain === 'mountain') return true;
-  } else if (!terrainWalkable(def, tile.terrain)) {
+  } else if (!terrainWalkableOn(def, tile, footprintOf(s, unit))) {
     return true;
-  }
-  if (def.domain === 'water') {
-    // 吃水：占地 2×2 的大舰进不了浅流，会搁浅。
-    // 这是「浅水 vs 深水」这一对地形真正的分工——否则浅流对舰队只是"另一片水"。
-    // 判据用 footprint 而不是船名表：以后再加巨舰不用回来改这里。
-    if (tile.terrain === 'shallow' && footprintOf(s, unit.type) > 1) return true;
   }
 
   if (tile.cityId) {
     const city = cityById(s, tile.cityId);
     // 废墟可以进：进城那一下就是"接管"这个动作本身
     // 友军的城也不挡：合作关里两人可以走对方的城（但入驻仍然按各家的城算）
-    if (city && !sameTeam(s, city.owner, unit.owner) && !city.ruined) return true;
+    if (city && isActiveCity(city) && !sameTeam(s, city.owner, unit.owner)) return true;
   }
   return false;
 }
@@ -2939,12 +3130,18 @@ function detectBonus(s: GameState, viewerUnit: Unit, target: Unit): number {
  * 返回 格索引 -> 累计消耗。被友军占据的格子会从结果里去掉：
  * 己方单位可以穿过友军，但不能停在友军身上。
  */
-export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
+export function reachableTiles(s: GameState, unit: Unit): Map<number, number> {
+  return searchMovement(s, unit);
+}
+
+function searchMovement(s0: GameState, unit: Unit, previous?: Map<number, number>): Map<number, number> {
+  if (unit.stranded) return new Map();
   /*
    * 按**单位所在的那张图**算：月球上的兵不能用地球的地形和宽度寻路。
    * 换成的是一份只读投影（`boardStateOf`），地球单位拿到的就是原 state。
    */
   const s = boardStateOf(s0, unit);
+  const board = boardIdOf(unit);
 
   // 占地 2 的单位也能移动（2026-10-30）。
   //
@@ -2998,13 +3195,13 @@ export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
   const terrainOk = (ax: number, ay: number): boolean => {
     for (const c of cellsAt(ax, ay)) {
       if (!blockedFor(s, c.x, c.y, unit)) continue;
-      const ft = tileAt(s, c.x, c.y);
+      const ft = tileAtOn(s0, board, c.x, c.y);
       if (!ft) return false;
       if (air) {
         // 敌方（未成废墟的）城市仍然拦：那一段是防空火力，不是地形
         const city = ft.cityId ? cityById(s, ft.cityId) : null;
         // 同队豁免（和地面单位走同一个判据，否则友军的城会拦住空军）
-        if (!city || sameTeam(s, city.owner, unit.owner) || city.ruined) continue;
+        if (!city || !isActiveCity(city) || sameTeam(s, city.owner, unit.owner)) continue;
         return false;
       }
       // 掠水（不是空中层）曾经在这里单独放行水面——那条豁免现在在
@@ -3019,12 +3216,11 @@ export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
     if (phasing) return false;
     for (const c of cellsAt(ax, ay)) {
       const hit = s.units.some((u) => {
-        if (!coversTile(s, u, c.x, c.y)) return false;
+        if (boardIdOf(u) !== board || !coversTile(s, u, c.x, c.y)) return false;
         // 同队不挡路：能穿过去，但停不下来（见 blockedAnchor）
         if (sameTeam(s, u.owner, unit.owner)) return false;
         if (isAirborne(s, u) !== air) return false;
-        if (utype(s, u.type).bridges) return false;
-        return true;
+        return !bridgeSupportedBy(tileAtOn(s0, board, c.x, c.y), u);
       });
       if (hit) return true;
     }
@@ -3032,7 +3228,7 @@ export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
   };
 
   const best = new Map<number, number>();
-  const start = idx(s, unit.x, unit.y);
+  const start = idxOn(s0, board, unit.x, unit.y);
   best.set(start, 0);
 
   const queue: Array<{ i: number; cost: number }> = [{ i: start, cost: 0 }];
@@ -3043,17 +3239,17 @@ export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
     if (!cur) break;
     if (cur.cost > (best.get(cur.i) ?? Infinity)) continue;
 
-    const { x, y } = xyOf(s, cur.i);
+    const { x, y } = xyOn(s0, board, cur.i);
     for (const [dx, dy] of DIRS) {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(s, nx, ny)) continue;
+      if (!inBoundsOn(s0, board, nx, ny)) continue;
       // 地形与城市：四格全过（n=1 时就是原来那一格）。
       // 飞行只放行"水面"这一种阻挡：敌方城市、高山、越界照旧拦住。
       // 放行的代价是不能停在水上（见下面的终点过滤），所以它只是过河，不是潜水。
       if (!terrainOk(nx, ny)) continue;
 
-      const tile = s.tiles[idx(s, nx, ny)];
+      const tile = tileAtOn(s0, board, nx, ny);
       if (!tile) continue;
 
       // 敌军挡路：既不能进，也不能穿（除非你会穿行）。
@@ -3074,8 +3270,8 @@ export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
       // 空中层一律 1 步：它连高山都过得去（见 terrainOk），没理由在那上面
       // 按地形的 99 点收费。写成 `flyer || air` 而不是只写 flyer，是因为
       // 这两件事本来就该分家：一只鹰能掠水但爬不了山，飞机两样都能。
-      let stepCost = stepCostInto(s, unit, cur.i, idx(s, nx, ny), { waterUnit, flyer: flyer || air });
-      const moveCtx = { state: s, unit, def, terrain: tile.terrain, cost: stepCost };
+      let stepCost = stepCostInto(s, unit, cur.i, idxOn(s0, board, nx, ny), { waterUnit, flyer: flyer || air });
+      const moveCtx = { state: s, unit, def, terrain: waterUnit ? tile.terrain : surfaceTerrain(tile), cost: stepCost };
       for (const h of hooks) {
         if (!h.moveCost) continue;
         const over = h.moveCost(moveCtx);
@@ -3090,9 +3286,10 @@ export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
       const nextCost = cur.cost + stepCost;
       if (nextCost > budget) continue;
 
-      const ni = idx(s, nx, ny);
+      const ni = idxOn(s0, board, nx, ny);
       if (nextCost < (best.get(ni) ?? Infinity)) {
         best.set(ni, nextCost);
+        previous?.set(ni, cur.i);
         queue.push({ i: ni, cost: nextCost });
       }
     }
@@ -3112,13 +3309,13 @@ export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
   // 多格单位逐格看：**只要有一格停不下，整个锚点就不算落点**。
   const blockedAnchor = (x: number, y: number): boolean =>
     cellsAt(x, y).some(({ x: cx, y: cy }) => {
-      const here = s.units.filter((u) => u.id !== unit.id && coversTile(s, u, cx, cy));
+      const here = s.units.filter((u) => boardIdOf(u) === board && u.id !== unit.id && coversTile(s, u, cx, cy));
       const blockers = here.filter((u) => {
         // 不同层不占位：脚底下站着敌人，头上那格照样能停
         if (isAirborne(s, u) !== air) return false;
         const d = utype(s, u.type);
         if (d.category !== 'building') return true;
-        if (d.bridges) return false; // 桥是双向的，谁都能站
+        if (d.bridges) return !bridgeSupportedBy(tileAtOn(s0, board, cx, cy), u);
         if (d.obstacle) return true; // 墙：自己人也过不去
         return !sameTeam(s, u.owner, unit.owner); // 自家/友军设施能站，敌方的先打掉
       });
@@ -3126,7 +3323,7 @@ export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
     });
 
   for (const i of Array.from(best.keys())) {
-    const { x, y } = xyOf(s, i);
+    const { x, y } = xyOn(s0, board, i);
     if (blockedAnchor(x, y)) best.delete(i);
   }
   // 飞行单位可以停在水面上（见 canStandAt 的同一条说明）。
@@ -3146,7 +3343,11 @@ export function reachableTiles(s0: GameState, unit: Unit): Map<number, number> {
  *
  * 建筑（移动力 0）永远按第二种算。
  */
-export function threatTiles(state: GameState, unit: Unit): Set<number> {
+export function threatTiles(
+  state: GameState,
+  unit: Unit,
+  movement?: ReadonlyMap<number, number>,
+): Set<number> {
   /*
    * 纯几何，按**这个单位所在的那张图**算。
    *
@@ -3155,8 +3356,9 @@ export function threatTiles(state: GameState, unit: Unit): Set<number> {
    * 月面上的单位会算出一圈"地球上能打到哪"——月面战斗接上之后这就是错的。
    */
   const s = boardStateOf(state, unit);
+  const board = boardIdOf(unit);
   const out = new Set<number>();
-  const targets = [...new Map(s.tiles.map(t => [t.terrain,t])).values()];
+  const targets = [...new Map(boardOf(s, board).tiles.map(t => [surfaceTerrain(t),t])).values()];
   // 多格单位：距离要量到**整个矩形**，不能量锚点。
   // 量锚点的话，2×2 的船右边和下边会少画一排——玩家看到"打不到"，
   // 实际能打，这种错比不画还糟。
@@ -3169,17 +3371,17 @@ export function threatTiles(state: GameState, unit: Unit): Set<number> {
 
   const addAround = (cx: number, cy: number) => {
     const projected = { ...unit, x: cx, y: cy, moved: unit.moved || cx !== unit.x || cy !== unit.y };
-    const ranges = new Map(targets.map(t => [t.terrain,effectiveRangeAgainst(s,projected,t)]));
+    const ranges = new Map(targets.map(t => [surfaceTerrain(t),effectiveRangeAgainst(s,projected,t)]));
     const range = Math.max(...ranges.values());
     const pad = range + n - 1;
     for (let dy = -pad; dy <= pad; dy++) {
       for (let dx = -pad; dx <= pad; dx++) {
         const x = cx + dx;
         const y = cy + dy;
-        if (!inBounds(s, x, y)) continue;
+        if (!inBoundsOn(state, board, x, y)) continue;
         const gap = gapTo(cx, cy, x, y);
         if (gap === 0) continue; // 自己身体那几格不算威胁
-        if (gap <= ranges.get(tileAt(s,x,y)!.terrain)!) out.add(idx(s, x, y));
+        if (gap <= ranges.get(surfaceTerrain(tileAtOn(state, board, x, y)!))!) out.add(idxOn(state, board, x, y));
       }
     }
   };
@@ -3190,16 +3392,16 @@ export function threatTiles(state: GameState, unit: Unit): Set<number> {
     return out;
   }
 
-  const reach = reachableTiles(s, unit);
+  const reach = movement ?? reachableTiles(s, unit);
   addAround(unit.x, unit.y);
   for (const i of reach.keys()) {
-    const { x, y } = xyOf(s, i);
+    const { x, y } = xyOn(state, board, i);
     addAround(x, y);
   }
 
   // 能走到的格子不用再叠一层红
   for (const i of reach.keys()) out.delete(i);
-  out.delete(idx(s, unit.x, unit.y));
+  out.delete(idxOn(state, board, unit.x, unit.y));
 
   return out;
 }
@@ -3269,6 +3471,9 @@ export function attackableTargets(s: GameState, unit: Unit): Unit[] {
   return s.units.filter(
     (u) =>
       u.owner !== unit.owner &&
+      // 同盟：友军不能被列为目标（AI 的候选表也走这里，少了这条它会反复
+      // 提一个"不能攻击友军"的动作，把回合耗在队友身上）
+      !sameTeam(s, unit.owner, u.owner) &&
       canStrike(s, unit, u) &&
       // 看得见才打得到（开雾时才管）。派生的候选列表和真正的校验共用这一条，
       // 否则 AI 会提一个必被拒的动作，界面也会画一个点不动的红框。
@@ -3280,23 +3485,40 @@ export function attackableTargets(s: GameState, unit: Unit): Unit[] {
   );
 }
 
-/** 射程内的敌方城市 */
+export function bridgeAttackAt(s: GameState, unit: Unit, x: number, y: number): Extract<CombatAction, { type: 'ATTACK' }> | null {
+  const id = boardIdOf(unit);
+  const bridge = bridgeAt(tileAtOn(s, id, x, y));
+  if (bridge?.source !== 'built' || strikeReadiness(s, unit) || !canSeeTile(s, unit.owner, x, y, id)) return null;
+  const action = { type: 'ATTACK', unitId: unit.id, targetId: bridge.id, x, y } as const;
+  const target = bridgeCombatTarget(s, unit, action)?.target;
+  if (!target) return null;
+  if (!utype(s, unit.type).armorFrame) return canStrike(s, unit, target) ? action : null;
+  const weapon = chooseSiegeWeapon(s, unit, strikeDistance(s, unit, target));
+  if (!weapon || weapon.kind === 'reject') return null;
+  if (weapon.kind === 'ram' && strikeDistance(s, unit, target) > weapon.w.range) return null;
+  return weapon.kind === 'weapon' ? { ...action, weapon: weapon.moduleId } : action;
+}
+
+function chooseSiegeWeapon(s: GameState, attacker: Unit, distance: number, weaponId?: string) {
+  if (!utype(s, attacker.type).armorFrame) return null;
+  return resolveArmorWeapon(s, attacker, weaponId, s.turn,
+    (w) => w.targets !== 'air' && distance <= w.range + armorRangeBonus(attacker));
+}
+
+function siegeRange(s: GameState, attacker: Unit, city: City, weapon: ReturnType<typeof chooseSiegeWeapon>): number {
+  if (weapon?.kind === 'reject') return 0;
+  if (weapon?.kind === 'ram') return weapon.w.range;
+  if (weapon?.kind === 'weapon') return weapon.w.range + armorRangeBonus(attacker);
+  return effectiveRangeAgainst(s, attacker, tileAtOn(s, boardIdOf(city), city.x, city.y));
+}
+
+/** 射程内可用武器攻击的敌方城市。 */
 export function siegeTargets(s: GameState, unit: Unit): City[] {
-  // 没武器的单位连攻城列表都不该进（桥、渡船、土墙、魔龙卵），见 isArmed
-  if (!canAttack(unit) || !isArmed(s, unit)) return [];
-  // 城按"城市"那一层算高度（2 层）：站在台地上砸城比从谷底仰着砸多一格，
-  // 和野战用同一条规则，不另开一套。
-  return s.cities.filter((c) => {
-    if (c.owner === unit.owner) return false;
-    // 城只在地球上；月球上的部队没有城可砸。同一条"几何只看同一张图"。
-    if (boardIdOf(c) !== boardIdOf(unit)) return false;
-    // 废墟不用再砸：它已经没有耐久可打，接下来该做的是派兵进去
-    if (c.ruined) return false;
-    // 城是被"画在"地图上的（地形公开），但看不见就不能砸——见 tileVisibleTo 的说明
-    if (!cityInSightOf(s, unit.owner, c)) return false;
-    const d = distToCity(unit, c);
-    if (d <= 0) return false;
-    return d <= effectiveRangeAgainst(s, unit, tileAtOn(s, boardIdOf(c), c.x, c.y));
+  if (unit.acted || unit.attacksLeft === 0 || underConstruction(unit) || !isArmed(s, unit)) return [];
+  return s.cities.filter((city) => {
+    if (!isActiveCity(city) || sameTeam(s, city.owner, unit.owner)) return false;
+    if (boardIdOf(city) !== boardIdOf(unit) || !cityInSightOf(s, unit.owner, city)) return false;
+    return siegeAim(s, unit, city).ok;
   });
 }
 
@@ -3307,7 +3529,7 @@ export function siegeTargets(s: GameState, unit: Unit): City[] {
 export function computeDamage(
   s: GameState,
   attacker: Unit,
-  defender: any, // 放宽类型，兼容裸 City 和伪 Unit
+  target: BoardUnit,
   isCounter = false,
   /**
    * 装甲武器：这一发用的那件武器。
@@ -3323,46 +3545,37 @@ export function computeDamage(
    * 不是"用什么打的"——同一个武器当主目标打和当余波打，规则不一样。
    */
   splash = false,
+  hitDistance?: number,
+  neutralFacility = false,
 ): number {
-  // 1. 识别是否为城市
-  const isCity = defender?.__isCity === true || defender?.type === '__city__';
-  const city = isCity ? (defender.__city || defender) : null;
-
+  const owner = target.owner;
+  if (owner === null) return 0;
+  const isCity = isCityUnit(target);
+  const city = isCity ? target : undefined;
+  const defender = isCity ? cityHookView(target, owner) : target;
+  const dt = city ? undefined : utype(s, defender.type);
   const at = utype(s, attacker.type);
-  //拦截：如果是城市，现场伪造一个兵种定义，绝对不去查 s.unitTypes，彻底免疫旧存档报错
-  let dt: any;
-  if (isCity) {
-    dt = {
-      id: '__city__',
-      name: '城市',
-      armor: 0,
-      weak: undefined,
-      resist: undefined,
-      bridges: false,
-      abilities: [],
-    };
-  } else {
-    dt = utype(s, defender.type);
-  }
 
-  // 2. 城市不吃地形和光环；空中单位同样不吃地形（见 effectiveStats 同一处注释）
+  // 城墙使用自己的护甲。空中单位同样不吃地形掩护。
   // 地形掩护按**挨打的那个人所在的那张图**取：月球单位站在环形山里，
   // 该拿环形山的 +2 甲，而不是地球上同一坐标那块地的掩护。
-  const tile = isCity ? null : tileUnder(s, defender);
-  const terrainBonus = tile && !isAirborne(s, defender) ? CONFIG.terrainDef[tile.terrain] : 0;
-  const defenderAura = isCity ? { atk: 0, armor: 0, move: 0 } : auraBonusOf(s, defender);
+  const tile = city ? null : tileUnder(s, defender);
+  const terrainBonus = tile && !isAirborne(s, defender) ? terrainDefOf(surfaceTerrain(tile)) : 0;
+  const fixed = !!city || neutralFacility;
+  const defenderAura = fixed ? { atk: 0, armor: 0, move: 0 } : auraBonusOf(s, defender);
 
   // 状态修正攻击力：放在最前面，后面那些乘算（射程折扣、属性倍率）才吃得到。
   // 装甲武器直接用它自己的伤害：素体 atk 只是撞击，不进这条线。
-  const atkNow = weapon ? weapon.damage : attackPowerNow(s, attacker);
+  const weaponMultiplier = city || dt?.category === 'building' ? weapon?.vsBuilding ?? 1 : 1;
+  const atkNow = weapon ? weapon.damage * weaponMultiplier : attackPowerNow(s, attacker);
 
   // 3. 核心：真实护甲是动态读取城市的，而不是读全局表里的 0
   //    石化翻倍也在这里生效：ownArmorOf 是"自己的甲"的唯一取值口
-  const actualArmor = isCity ? city.armor : ownArmorOf(s, defender);
+  const actualArmor = city ? city.armor : ownArmorOf(s, defender);
 
   // 护甲百分比光环：面板（effectiveStats）里有这一段，这里也必须有——
   // 少一处就是"面板写着 12 甲、实际按 9 甲挨打"。
-  const armorPctSrc = isCity ? null : allyArmorPctOf(s, defender);
+  const armorPctSrc = fixed ? null : allyArmorPctOf(s, defender);
   const armorBaseNow =
     actualArmor + defenderAura.armor + (armorPctSrc
       ? Math.max(1, Math.round((actualArmor + defenderAura.armor) * armorPctSrc.value))
@@ -3370,10 +3583,10 @@ export function computeDamage(
 
   const ctx: HookCtx = {
     state: s,
-    // 只读视角：`self` 会被 runBound 逐个改绑，所以必须用 getter——
+    // 图：`self` 会被 runBound 逐个改绑，所以必须用 getter——
     // 写成固定字段的话，第二条能力拿到的是第一个主人的那张图。
-    get view() {
-      return boardStateOf(this.state, this.self);
+    get board() {
+      return boardIdOf(this.self);
     },
     self: defender,
     foe: attacker,
@@ -3387,14 +3600,14 @@ export function computeDamage(
     trueDamagePct: allyTrueDamagePctOf(s, attacker)?.value ?? 0,
     terrainBonus,
     ignoreCover: false,
-    distance: isCity ? 1 : strikeDistance(s, attacker, defender),
+    distance: hitDistance ?? (city ? distBetweenUnits(s, attacker, city) : strikeDistance(s, attacker, defender)),
     api: abilityApi,
   };
 
   // 护甲阶段的钩子：攻方和守方的都进同一张表，
   // 按 stage 排；每条跑的时候 ctx.self 临时指向它自己的主人。
-  const armorHooks = isCity ? [] : [
-    ...bindHooks<HookCtx>(at, attacker, defender, 'attacker', 'armorPhase', attacker.extraAbilities),
+  const armorHooks = [
+    ...bindHooks<HookCtx>(at, attacker, defender, 'attacker', 'armorPhase', attacker.extraAbilities, !!city),
     ...bindHooks<HookCtx>(dt, defender, attacker, 'defender', 'armorPhase', defender.extraAbilities),
   ];
 
@@ -3402,7 +3615,7 @@ export function computeDamage(
   runBound(armorHooks, ctx, { to: ARMOR_STAGE.postIgnoreCover });
 
   // 驻军：站在自家可驻军建筑上，多一层掩护（和地形加成同一种东西）
-  if (!isCity) ctx.armor += garrisonBonus(s, defender);
+  if (!fixed) ctx.armor += garrisonBonus(s, defender);
 
   // 林地之主之前
   runBound(armorHooks, ctx, { from: ARMOR_STAGE.postIgnoreCover, to: ARMOR_STAGE.postWoodland });
@@ -3412,14 +3625,14 @@ export function computeDamage(
 
   // 状态修正护甲
   for (const [key, val] of Object.entries(defender.status ?? {})) {
-      if (typeof val !== 'number' || val <= 0) continue;
+      if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, defender, key)) continue;
       const def = STATUS_REGISTRY[key];
       if (def?.modifyArmor) ctx.armor = def.modifyArmor(s, defender, val, ctx.armor);
     }
   // 圣旗 / 护体丹：临时护甲，和面板走同一个字段
-  if (!isCity && defender.buff?.armor) ctx.armor += defender.buff.armor;
+  if (!city && defender.buff?.armor) ctx.armor += defender.buff.armor;
   // 咒域光环
-  ctx.armor -= curseAuraPenalty(s, defender);
+  if (!fixed) ctx.armor -= curseAuraPenalty(s, defender);
 
   // 小型扩展
   for (const e of activeExpansions(s)) {
@@ -3439,12 +3652,12 @@ export function computeDamage(
   // 百分比护甲（护体丹）：和 effectiveStats 一样，必须等扩展钩子跑完再乘。
   // 结算这条还得赶在**破甲之前**——破甲削的是"这个人本来有多少甲"，
   // 药力加成也是那部分甲的一部分。
-  if (!isCity && defender.buff?.armorPct) {
+  if (!city && defender.buff?.armorPct) {
     ctx.armor += buffArmorPctGain(ctx.armor, defender.buff.armorPct);
   }
 
   // 地图环境：护甲整除数（和 effectiveStats 同一个位置：所有加成之后、破甲之前）
-  if (!isCity) {
+  if (!city) {
     const hz = hazardFor(s, defender);
     if (hz) ctx.armor = hazardArmorOf(ctx.armor, hz);
   }
@@ -3463,8 +3676,8 @@ export function computeDamage(
   runBound(armorHooks, ctx, { from: ARMOR_STAGE.postPierce });
 
   // ── 伤害计算 ──
-  const damageHooks = isCity ? [] : [
-    ...bindHooks<HookCtx>(at, attacker, defender, 'attacker', 'damage', attacker.extraAbilities),
+  const damageHooks = [
+    ...bindHooks<HookCtx>(at, attacker, defender, 'attacker', 'damage', attacker.extraAbilities, !!city),
     ...bindHooks<HookCtx>(dt, defender, attacker, 'defender', 'damage', defender.extraAbilities),
   ];
 
@@ -3483,7 +3696,7 @@ export function computeDamage(
   // 矮人王的「投斧」不走能力，而是走 heroBuff：技能期间射程拉到 3、同样只给六成。
   // 两者共用同一个折扣，是因为它们说的是同一件事——"这一下是扔出去的"。
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.rangeMul, to: DAMAGE_STAGE.rangeFlat });
-  if (!isCity && attacker.heroBuff?.rangeMul !== undefined && ctx.distance >= 2) {
+  if (attacker.heroBuff?.rangeMul !== undefined && ctx.distance >= 2) {
     ctx.damage = Math.round(ctx.damage * attacker.heroBuff.rangeMul);
   }
 
@@ -3493,7 +3706,7 @@ export function computeDamage(
   // 魔法之前
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postRange, to: DAMAGE_STAGE.postMagic });
   
-  if (!isCity) {
+  if (!city) {
     let dmg = ctx.damage;
     for (const e of activeExpansions(s)) {
       if (e.hooks.modifyDamage) {
@@ -3504,11 +3717,11 @@ export function computeDamage(
   }
 
   // ── 城市：攻城加成（破城×1.5 / 扩展 modifySiegeDamage）──
-  if (isCity) {
+  if (city) {
     const sctx: SiegeDamageCtx = {
       state: s,
       self: attacker,
-      city: city!,
+      city: city,
       damage: ctx.damage,
       api: abilityApi,
     };
@@ -3517,7 +3730,7 @@ export function computeDamage(
     for (const e of activeExpansions(s)) {
       if (e.hooks.modifySiegeDamage) {
         ctx.damage = e.hooks.modifySiegeDamage({
-          state: s, attacker, city: city!, damage: ctx.damage,
+          state: s, attacker, city: city, damage: ctx.damage,
         });
       }
     }
@@ -3535,7 +3748,7 @@ export function computeDamage(
 
   // ── 属性 ──
   // 作用在整段伤害上
-  ctx.damage = applyElementMul(ctx.damage, elementOf(s, attacker), dt.weak, dt.resist);
+  ctx.damage = applyElementMul(ctx.damage, elementOf(s, attacker), dt?.weak, dt?.resist);
 
   // 属性之后、同源护壁之前
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postElement, to: DAMAGE_STAGE.elementMul });
@@ -3547,33 +3760,34 @@ export function computeDamage(
   // 真实伤害阶段
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.trueDamage });
 
-  if (!isCity && isCounter) {
+  if (!city && isCounter) {
     ctx.damage = Math.max(0, Math.round(ctx.damage * CONFIG.counterAttackRatio));
   }
 
-  if (!isCity && dt.bridges && ctx.distance > 1) {
+  if (dt?.bridges && ctx.distance > 1) {
     ctx.damage = Math.round(ctx.damage * CONFIG.bridgeRangedDamageRatio);
   }
 
   return Math.max(0, Math.round(ctx.damage));
 }
 
-/**
- * 对城市的伤害。
- * 历史遗留，现在已经瘦身。
- */
-export function damageToCity(attacker: Unit, city: City, s: GameState): number {
-  // 把城市伪装成一个带 __isCity 标记的伪单位
-  const fakeDefender = {
-    type: '__city__',
-    __isCity: true,
-    __city: city,
-    x: city.x,
-    y: city.y,
-    status: {},
-  } as any;
+/** 给仍接收 Unit 的能力钩子提供城市的完整棋盘身份。 */
+function cityHookView(city: City, owner: PlayerId): Unit {
+  return { ...city, owner, type: '__city__', moved: false, acted: false, kills: 0 };
+}
 
-  return computeDamage(s, attacker, fakeDefender);
+function strikeDamage(s: GameState, attacker: Unit, target: BoardUnit, weapon?: WeaponProfile, hitDistance?: number, splash = false, neutralFacility = false): number {
+  const damage = computeDamage(s, attacker, target, false, weapon, splash, hitDistance, neutralFacility);
+  return weapon && utype(s, attacker.type).armorFrame && attacker.moved && !hasGyro(attacker)
+    ? Math.round(damage * 0.7)
+    : damage;
+}
+
+/** 给评分和预览使用的城墙伤害。 */
+export function damageToCity(attacker: Unit, city: City, s: GameState): number {
+  const distance = distBetweenUnits(s, attacker, city);
+  const weapon = chooseSiegeWeapon(s, attacker, distance);
+  return strikeDamage(s, attacker, city, weapon && weapon.kind !== 'reject' ? weapon.w : undefined, distance);
 }
 
 /** 预估伤害，给 UI 的攻击预览用，不改变状态 */
@@ -3658,13 +3872,25 @@ function strikeCellsOf(
   attacker: Unit,
   rect: { x: number; y: number; n: number },
   hit?: { x?: number; y?: number },
+  weapon?: WeaponProfile,
+  onBoard?: BoardId,
+  radiusOverride?: number,
 ): number[] {
+  /*
+   * `onBoard` 缺省 = 攻击者所在的那张图。
+   *
+   * 跨图打击（质量投射器：站在月球、打地球）必须显式指定，否则格号会按
+   * 月球的宽度算，命中一片"地球上根本不存在的格"。默认值只是为了让
+   * 同图开火那十几处调用点不用改。
+   */
+  const board = onBoard ?? boardIdOf(attacker);
   const center = pickHitCell(attacker, rect, hit);
-  const radius = splashRadiusOf(s, attacker);
+  const radius = radiusOverride
+    ?? splashRadiusOf(s, attacker, weapon?.splash ?? (weapon ? 0 : undefined));
   const line = utype(s, attacker.type).splashLine === true;
   // 覆盖格是"格号"的集合，而格号只在某一张图里成立：地球 20 宽的一个格号，
-  // 在 9 宽的月球上指向完全不同的位置。所以按攻击者那张图的宽高算。
-  return strikeCoverCells(boardOf(s, boardIdOf(attacker)), attacker, center, radius, line);
+  // 在 9 宽的月球上指向完全不同的位置。所以按目标那张图的宽高算。
+  return strikeCoverCells(boardOf(s, board), attacker, center, radius, line);
 }
 
 /**
@@ -3697,11 +3923,20 @@ function splashVictims(
   s: GameState,
   attacker: Unit,
   rect: { x: number; y: number; n: number },
-  opts: { hit?: { x?: number; y?: number }; excludeIds?: readonly string[] } = {},
+  opts: {
+    hit?: { x?: number; y?: number };
+    excludeIds?: readonly string[];
+    weapon?: WeaponProfile;
+    /** 在哪张图上铺。缺省 = 攻击者所在那张（同图开火的默认行为） */
+    onBoard?: BoardId;
+    /** 覆盖半径；缺省读兵种/武器。跨图的技能要自己给 */
+    radius?: number;
+  } = {},
 ): Array<{ unit: Unit; dmg: number }> {
-  if (splashRadiusOf(s, attacker) <= 0) return [];
+  const radius = opts.radius ?? splashRadiusOf(s, attacker, opts.weapon?.splash ?? (opts.weapon ? 0 : undefined));
+  if (radius <= 0) return [];
 
-  const covered = new Set(strikeCellsOf(s, attacker, rect, opts.hit));
+  const covered = new Set(strikeCellsOf(s, attacker, rect, opts.hit, opts.weapon, opts.onBoard, radius));
   if (covered.size === 0) return [];
 
   const skip = new Set(opts.excludeIds ?? []);
@@ -3714,7 +3949,7 @@ function splashVictims(
    * 不判图的话，月面上一炮"溅射"过去的会是地球上某个坐标恰好相同的人——
    * 这是接月面战斗时最容易犯、也最难查的错。
    */
-  const board = boardIdOf(attacker);
+  const board = opts.onBoard ?? boardIdOf(attacker);
   for (const v of s.units) {
     if (sameTeam(s, v.owner, attacker.owner)) continue;
     if (boardIdOf(v) !== board) continue;
@@ -3725,7 +3960,7 @@ function splashVictims(
     if (hasFlagOn(s, v, 'immuneSplash')) continue;
     // 圣旗给的阵列是临时的，所以不能只认兵种表上的那条能力
     if (v.buff?.splashImmune) continue;
-    const dmg = Math.floor(computeDamage(s, attacker, v, false, undefined, true) * ratio);
+    const dmg = Math.floor(strikeDamage(s, attacker, v, opts.weapon, undefined, true) * ratio);
     if (dmg <= 0) continue;
     out.push({ unit: v, dmg });
   }
@@ -3827,6 +4062,13 @@ function creditKill(s: GameState, killer: Unit): void {
  */
 function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?: string): void {
   if (!s.units.some((u) => u.id === victim.id)) return; // 幂等
+  /*
+   * 阵亡掉落（2026-11-29）：肉鸽里死掉的兵会在地上留一件战利品。
+   * 只记"从哪个兵种掉的"，具体物品由上层折算——规则层不认装备表。
+   * 普通对局不开肉鸽，`drops` 一直是 undefined，这一段不产生任何状态。
+   */
+  if (s.drops) s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
+
   s.units = s.units.filter((u) => u.id !== victim.id);
   /*
    * 战报给谁看：有凶手就写给凶手那边；没有凶手（毒死、烧死、坐化、
@@ -3934,7 +4176,7 @@ function fireKilled(s: GameState, victim: Unit, killer: Unit | undefined): void 
   const dctx: DeathCtx = {
     state: s,
     // 死在月面上的，亡语也该在月面上结算（见 ability-hooks 里 view 的契约）
-    view: boardStateOf(s, victim),
+    board: boardIdOf(victim),
     victim,
     killer,
     api: abilityApi,
@@ -4157,14 +4399,14 @@ export function unitYield(s: GameState, u: Unit): ResourceCost {
   };
 
   if (tile) {
-    const byTerrain = def.yieldByTerrain?.[tile.terrain];
+    const byTerrain = def.yieldByTerrain?.[surfaceTerrain(tile)];
     if (byTerrain) {
       for (const [id, n] of Object.entries(byTerrain)) add(id, n);
     } else if (def.yield) {
       for (const [id, n] of Object.entries(def.yield)) add(id, n);
     }
     // 金币沿用老的两条：写了表就按表（站错地方就是 0），没写表才用固定值
-    if (def.incomeByTerrain) add(GOLD, def.incomeByTerrain[tile.terrain] ?? 0);
+    if (def.incomeByTerrain) add(GOLD, def.incomeByTerrain[surfaceTerrain(tile)] ?? 0);
     else add(GOLD, def.income);
   } else if (def.yield) {
     for (const [id, n] of Object.entries(def.yield)) add(id, n);
@@ -4250,7 +4492,7 @@ export function incomeResOf(s: GameState, p: PlayerId): ResourceCost {
     out[id] = (out[id] ?? 0) + n;
   };
   for (const city of citiesOf(s, p)) {
-    if (city.ruined) continue; // 废墟不产出：它现在只是一堆石头
+    if (!isActiveCity(city)) continue;
     add(GOLD, eraDef(city.era).cityIncome);
   }
   for (const u of unitsOf(s, p)) {
@@ -4328,15 +4570,12 @@ function recoverCities(s: GameState, p: PlayerId): void {
  * 而这些数字必须和规则完全同源，不能各算一遍。
  */
 export function cityRegenOf(s: GameState, city: City): number {
-  // 废墟不回血：它连墙都没了
-  if (city.ruined) return 0;
-  const garrison = s.units.filter(
-    (u) => u.owner === city.owner && cityTiles(city).some((t) => t.x === u.x && t.y === u.y),
-  ).length;
+  if (!isActiveCity(city)) return 0;
+  const garrison = cityGarrison(s, city).length;
   if (garrison === 0) return 0;
-
-  // 被围城就不休整：敌方单位（活人，不是幽灵）贴在城墙一圈内
-  if (s.units.some((u) => u.owner !== city.owner && distToCity(u, city) <= 1)) return 0;
+  const board = boardIdOf(city);
+  if (s.units.some((u) => u.hp > 0 && boardIdOf(u) === board &&
+    !sameTeam(s, u.owner, city.owner) && distBetweenUnits(s, u, city) <= 1)) return 0;
 
   const bonus = Math.min(
     CONFIG.cityRegenCap - CONFIG.cityRegen,
@@ -4622,29 +4861,8 @@ function reactionSweep(before: GameState, after: GameState): void {
  * 而画面上的工地看起来随时会塌——先绕路，建完再通，才说得通。
  */
 function finishBuild(s: GameState, u: Unit): void {
-  deckBridge(s, u);
-}
-
-/**
- * 桥建成：把脚下的地形换成桥面。
- *
- * 判据来自数据里的 `buildOn`，**不写死 `water`**。以前写死 water，
- * 往沼泽上架桥会"桥立起来了、路面没变"——陆军照样按沼泽的移动力 2 走，
- * 玩家只会觉得"这桥白造了"。
- *
- * 原地形记两份：单位上的 `custom.deckFrom`（迷雾里按原样还回去用）和
- * 局面的 `bridgeDeck`（桥塌之后按它还原）。后者必须存在局面上——
- * 桥单位被摧毁后就不在 `s.units` 里了，那时再去问单位"你原来架在哪"是问不到的。
- */
-function deckBridge(s: GameState, bridge: Unit): void {
-  const def = utype(s, bridge.type);
-  if (!def.bridges) return;
-  const tile = tileAt(s, bridge.x, bridge.y);
-  if (!tile || tile.terrain === 'bridge') return;
-  if (!(def.buildOn ?? []).includes(tile.terrain)) return;
-  bridge.custom = { ...(bridge.custom ?? {}), deckFrom: tile.terrain };
-  s.bridgeDeck = { ...(s.bridgeDeck ?? {}), [String(bridge.y * s.w + bridge.x)]: tile.terrain };
-  tile.terrain = 'bridge';
+  layUnitBridge(s, u);
+  for (const e of activeExpansions(s)) e.hooks.onUnitBuilt?.({ state: s, unit: u });
 }
 
 /**
@@ -4675,6 +4893,7 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
     u.buildLeft = (u.buildLeft ?? 0) - 1;
     if (u.buildLeft <= 0) {
       delete u.buildLeft;
+      finishBuild(s, u);
       pushLog(s, p, `${utype(s, u.type).name} 建成`);
     }
   }
@@ -4687,6 +4906,10 @@ function resetUnitsFor(s: GameState, p: PlayerId): void {
       u.acted = false;
       delete u.attacksLeft;
       delete u.moveSpent;
+      // "这回合开过火"只在这一回合里有效。它是**扩展要用的标记**，
+      // 所以放在 `custom`（核心给的通用口袋）里，不往 `Unit` 上加字段——
+      // 核心只负责"记一个数、换回合抹掉"，怎么解释由扩展自己判。
+      clearFiredTurn(u);
     }
   }
 }
@@ -4779,7 +5002,8 @@ function commandBlockedBy(s: GameState, action: Action): string | null {
 function spawnFromEvent(s: GameState, owner: PlayerId, type: string, x: number, y: number): string | null {
   const def = s.unitTypes[type];
   if (!def) return `本局没有「${type}」这个兵种`;
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return '坐标在棋盘外';
+  // 关卡事件只作用于地球那张图（`applyTerrainEvent` 同理），所以这里写死 EARTH
+  if (!inBoundsOn(s, EARTH, x, y)) return '坐标在棋盘外';
 
   const placeable = (px: number, py: number): boolean => {
     const c = cityAt(s, px, py);
@@ -4814,7 +5038,7 @@ function spawnFromEvent(s: GameState, owner: PlayerId, type: string, x: number, 
           Math.abs(a[0] - x) + Math.abs(a[1] - y) - (Math.abs(b[0] - x) + Math.abs(b[1] - y)),
       );
       for (const [px, py] of ring) {
-        if (px < 0 || py < 0 || px >= s.w || py >= s.h) continue;
+        if (!inBoundsOn(s, EARTH, px, py)) continue;
         if (!placeable(px, py)) continue;
         tx = px;
         ty = py;
@@ -5085,33 +5309,23 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     return;
   }
   if (act.kind === 'damage') {
-    /*
-     * 区域伤害（2026-11-19）。
-     *
-     * 走的是现成的两个口子，不自己算血：
-     *   · 经过护甲 → `hurtPhysical`（甲先减，全被吃掉时它自己会写一条私有战报）；
-     *   · 无视护甲 → `hurtUnit`（它就是"已经算好的伤害"，不减甲）。
-     *
-     * 每一段都**重新筛一次**活着的兵：上一段可能已经把人打死了，
-     * 而 `s.units` 在 `killUnit` 之后已经变了。
-     */
     const z = act.zone;
     const x0 = Math.min(z.x0, z.x1);
     const x1 = Math.max(z.x0, z.x1);
     const y0 = Math.min(z.y0, z.y1);
     const y1 = Math.max(z.y0, z.y1);
+    // 选区坐标属于关卡的地球图。占地和区域相交时，每段只命中一次。
+    const inZone = (piece: BoardUnit): boolean => {
+      if (piece.hp <= 0 || boardIdOf(piece) !== EARTH || (act.owner && piece.owner !== act.owner)) return false;
+      const size = footprintOf(s, piece);
+      return piece.x <= x1 && piece.x + size > x0 && piece.y <= y1 && piece.y + size > y0;
+    };
     const rounds = act.times ?? 1;
     for (let round = 0; round < rounds; round += 1) {
-      const victims = s.units.filter(
-        (u) =>
-          u.hp > 0 &&
-          u.x >= x0 &&
-          u.x <= x1 &&
-          u.y >= y0 &&
-          u.y <= y1 &&
-          (!act.owner || u.owner === act.owner),
-      );
-      if (victims.length === 0) break;
+      const victims = act.targets === 'cities' ? [] : s.units.filter(inZone);
+      const cities = act.targets === 'cities' || act.targets === 'both'
+        ? s.cities.filter((city) => isActiveCity(city) && inZone(city)) : [];
+      if (victims.length === 0 && cities.length === 0) break;
       for (const u of victims) {
         if (u.hp <= 0) continue;
         const name = utype(s, u.type).name;
@@ -5125,6 +5339,10 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
           // 记进这一手的差量：同一批里靠 `unitDied` 触发的其他事件能看到
           ctx.died.push(u);
         }
+      }
+      for (const city of cities) {
+        const damage = act.amount - (act.ignoreArmor ? 0 : city.armor);
+        hurtCity(s, city, damage, undefined, 'event');
       }
     }
     return;
@@ -5209,28 +5427,16 @@ function addCityFor(s: GameState, owner: PlayerId, left: number, top: number): v
    * 它进来就是一座青铜城，跟两家打了半局的对手处在同一档，"后发而强"就没了。
    */
   const era = Math.max(1, Math.round(s.config.level?.seats?.cityEra?.[owner] ?? s.config.startEra));
-  const info = eraDef(era);
   const maxSeq = s.cities.reduce((m, c) => Math.max(m, Number(String(c.id).replace(/\D/g, '')) || 0), 0);
   const id = `c${maxSeq + 1}`;
-  s.cities.push({
+  s.cities.push(placeCityUnit(s, {
     id,
     x: left,
     y: top,
     size,
     owner,
     era,
-    hp: info.cityMaxHp,
-    maxHp: info.cityMaxHp,
-    armor: info.cityArmor,
-  });
-  for (let dy = 0; dy < size; dy += 1) {
-    for (let dx = 0; dx < size; dx += 1) {
-      const tile = s.tiles[(top + dy) * s.w + (left + dx)];
-      if (!tile) continue;
-      tile.terrain = 'city';
-      tile.cityId = id;
-    }
-  }
+  }));
 }
 
 /**
@@ -5255,7 +5461,7 @@ function deploySeat(s: GameState, seat: PlayerId): void {
       ? lv?.map.citiesA
       : seat === 'B'
         ? lv?.map.citiesB
-        : lv?.seats?.cities?.[seat as 'C' | 'D'];
+        : lv?.seats?.cities?.[seat as ExtraSeat];
   for (const p of pts ?? []) addCityFor(s, seat, p.x, p.y);
 
   s.levelState = { ...(s.levelState ?? { fired: [] }), hidden: hidden.filter((x) => x !== seat) };
@@ -5316,8 +5522,9 @@ function revealZone(
   let added = 0;
   for (let y = zone.y0; y <= zone.y1; y += 1) {
     for (let x = zone.x0; x <= zone.x1; x += 1) {
-      if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-      const i = y * s.w + x;
+      // 「点亮」只记地球（见 `GameState.revealed` 的注释），所以格号也按地球算
+      if (!inBoundsOn(s, EARTH, x, y)) continue;
+      const i = idxOn(s, EARTH, x, y);
       const prev = keep.get(i);
       if (prev !== undefined && prev >= until) continue;
       if (prev === undefined) added += 1;
@@ -5328,164 +5535,92 @@ function revealZone(
   s.revealed = [...keep].map(([i, at]) => ({ i, until: at }));
 }
 
+/** 地貌改变和桥塌共用落水、搁浅及撤到邻近空地的结算。 */
+function settleTerrainOccupants(
+  s: GameState,
+  id: BoardId,
+  changed: ReadonlySet<number>,
+  say: (u: Unit, text: string) => void,
+): void {
+  const board = boardState(s, id);
+  const view = id === EARTH && s.boards
+    ? { ...board, units: s.units.filter((u) => boardIdOf(u) === id) }
+    : board;
+  const gone = new Set<string>();
+
+  for (const u of view.units) {
+    if (isAirborne(s, u)) continue;
+    const affected = tilesOfUnit(view, u).filter(({ x, y }) => inBoundsOn(s, id, x, y) && changed.has(idxOn(s, id, x, y)));
+    if (affected.length === 0) continue;
+
+    const def = utype(s, u.type);
+    if (canStandAt(view, u.x, u.y, u.type, { ignoreUnits: true, moving: u })) {
+      delete u.stranded;
+      continue;
+    }
+    if (def.domain === 'water') {
+      if (!u.stranded) say(u, `${def.name}搁浅了`);
+      u.stranded = true;
+      continue;
+    }
+    if (def.bridges) {
+      gone.add(u.id);
+      say(u, `${def.name}塌了`);
+      continue;
+    }
+
+    const terrain = affected.map(({ x, y }) => tileAtOn(s, id, x, y)?.terrain);
+    const deep = terrain.includes('deep');
+    const flooded = deep || terrain.includes('water');
+    if (flooded && !drownUnit(s, u, deep)) {
+      gone.add(u.id);
+      continue;
+    }
+    const spot = freeSpotWithin(view, u, u.type, 6, { moving: u });
+    if (spot) {
+      u.x = spot.x;
+      u.y = spot.y;
+      say(u, `${def.name}${flooded ? '被冲上岸' : '被挤到'} (${spot.x}, ${spot.y})`);
+    } else {
+      gone.add(u.id);
+      say(u, `${def.name}${flooded ? '没能上岸' : '无处可退，没了'}`);
+    }
+  }
+  if (gone.size > 0) s.units = s.units.filter((u) => !gone.has(u.id));
+}
+
 function applyTerrainEvent(s: GameState, act: Extract<import('./level.ts').LevelDo, { kind: 'terrain' }>): void {
   const say = (text: string): void => {
     s.log.push({ turn: s.turn, player: 'A', text, open: true, system: true });
   };
 
   const cells = new Set<number>();
+  const changed = new Set<number>();
+  const washedOut = new Set<string>();
   for (let y = act.zone.y0; y <= act.zone.y1; y += 1) {
     for (let x = act.zone.x0; x <= act.zone.x1; x += 1) {
-      const i = y * s.w + x;
-      const tile = s.tiles[i];
-      if (!tile) continue;
-      if (tile.cityId) continue; // 城格归城市管
-      /*
-       * 桥格：**桥面不动，桥下的地跟着水位走**。
-       *
-       * 事件改地形说的是"这一片的地貌变了"（水位退了、河断流了），
-       * 桥底下那块河床当然也在这一片里。但桥面本身不能改成浅水——那会得到
-       * 一座"架在浅水上的桥"，而且桥单位会因为脚下不再是桥面被挤掉：
-       * 玩家看到的是"我的桥被一个改水位的事件吃了"，完全没有道理。
-       *
-       * 判断 `only` 时看的是**桥下那块地**，不是桥面：作者写
-       * `only: ['water']` 的意思是"只改变水域"，而这座桥下的河床正是水域。
-       * 拿 'bridge' 去比白名单的话，只要写了 `only` 就永远命中不了桥，
-       * 水位退了之后拆桥又会原地冒出一条河。
-       */
-      if (tile.terrain === 'bridge') {
-        const key = String(i);
-        const bed = s.bridgeDeck?.[key] ?? 'water';
-        if (act.only && !act.only.includes(bed as never)) continue;
-        /*
-         * 改成**深水**会把桥冲垮——这是"事件拆桥"的唯一出口。
-         *
-         * 桥面能架在水上，也能在浅水/干河床上留着（水位退、河断流），但撑不住深水。
-         * 孤城关第 10 次行动那句"桥被洪水冲垮了"就靠这条：不写 only、to: 'deep'。
-         * 作者要拆桥时记得配一句播报，否则桥会安静地消失。
-         */
-        if (act.to === 'deep') {
-          s.units = s.units.filter((u) => !(u.x === x && u.y === y && utype(s, u.type).bridges));
-          if (s.bridgeDeck) delete s.bridgeDeck[key];
-          tile.terrain = act.to;
-          cells.add(i);
-          continue;
-        }
-        if (bed === act.to) continue;
-        s.bridgeDeck = { ...(s.bridgeDeck ?? {}), [key]: act.to };
-        // 迷雾里按 `custom.deckFrom` 还原桥面，两份记录要一起更新
-        const bridgeUnit = s.units.find((u) => u.x === x && u.y === y && utype(s, u.type).bridges);
-        if (bridgeUnit) bridgeUnit.custom = { ...(bridgeUnit.custom ?? {}), deckFrom: act.to };
-        continue; // 桥面没变，不算进"地形变了 N 格"
-      }
-      if (act.only && !act.only.includes(tile.terrain as never)) continue;
-      if (tile.terrain === act.to) continue;
-      tile.terrain = act.to;
-      cells.add(i);
+      // 关卡事件（`LevelDo` 的 terrain）只作用地球那张图，坐标就是地球坐标
+      const tile = tileAtOn(s, EARTH, x, y);
+      if (!tile || tile.cityId || (act.only && !act.only.includes(tile.terrain as never))) continue;
+
+      const i = idxOn(s, EARTH, x, y);
+      const bridge = bridgeAt(tile);
+      const next: Tile = { ...tile, terrain: act.to };
+      if (bridge && act.to === 'deep') {
+        if (bridge.source === 'unit') washedOut.add(bridge.unitId);
+        delete next.bridge;
+      } else if (tile.terrain === act.to) continue;
+
+      setBoardTile(s, i, next);
+      changed.add(i);
+      if (!bridge || act.to === 'deep') cells.add(i);
     }
   }
+  if (washedOut.size > 0) s.units = s.units.filter((u) => !washedOut.has(u.id));
+  if (changed.size === 0) return;
+  if (cells.size > 0) say(`地形变了：${cells.size} 格成为${terrainNameOf(act.to)}`);
+  settleTerrainOccupants(s, EARTH, changed, (_u, text) => say(text));
   if (cells.size === 0) return;
-
-  say(`地形变了：${cells.size} 格成为${CONFIG.terrainName[act.to] ?? act.to}`);
-
-  /*
-   * 挤走站不住的兵。
-   *
-   * 判定用 `ignoreUnits: true`：这时候那个人**本来就在这一格上**，
-   * 带着占用去问"能不能站"，永远得到否——那会把所有人都判成"站不住"。
-   */
-  const gone: Unit[] = [];
-  for (const u of s.units) {
-    const n = footprintOf(s, u.type);
-    let touched = false;
-    for (let dy = 0; dy < n && !touched; dy += 1) {
-      for (let dx = 0; dx < n; dx += 1) {
-        if (cells.has((u.y + dy) * s.w + (u.x + dx))) {
-          touched = true;
-          break;
-        }
-      }
-    }
-    if (!touched) continue;
-    /*
-     * **空中单位不受地形影响**（2026-11-20）：这一片改成水也好、深水也好，
-     * 飞在天上的东西照旧停在那儿，不该被"挤走"，更不该跟着淹死。
-     */
-    if (isAirborne(s, u)) continue;
-    if (canStandAt(s, u.x, u.y, u.type, { ignoreUnits: true })) continue;
-
-    const name = utype(s, u.type).name;
-    /*
-     * 地形变成水/深水，**地面单位淹死**，不是被挤到旁边（2026-11-20）。
-     *
-     * 原来一律走"找个空地挪过去"：桥下的河床改成深水时，站在桥面上的兵
-     * 会凭空出现在岸上——玩家看到的是"水来了，人没事还传送了"。
-     * 会水的（船）不受影响，它们本来就该在水里。
-     */
-    const here = tileUnder(s, u)?.terrain;
-    /*
-     * 水上单位脚下变陆地 → **搁浅**（2026-11-20）。
-     *
-     * 以前它走下面那条"挤走"：被挪到最近的水里，挤不到就消失。船凭空出现在
-     * 另一片水里同样说不通。现在留在原地、动不了、还能打——固定炮台。
-     * 地形变回水时解除（本函数末尾统一检查）。
-     */
-    if (utype(s, u.type).domain === 'water' && here !== 'water' && here !== 'deep') {
-      u.stranded = true;
-      say(`${name}搁浅了`);
-      continue;
-    }
-    if ((here === 'water' || here === 'deep') && utype(s, u.type).domain !== 'water') {
-      /*
-       * 水来了：先受一次大伤害，活下来的被冲到岸上（2026-11-20 改）。
-       *
-       * 原来这里直接 `gone.push(u)`——"水来了人凭空没了"。和桥塌那条路
-       * （`syncBridges`）一样改成"先淹一次"，两条路的处理才对得上。
-       */
-      if (!drownUnit(s, u, here === 'deep')) {
-        gone.push(u);
-        continue;
-      }
-      const spot = freeSpotWithin(s, u, u.type, 6);
-      if (spot) {
-        u.x = spot.x;
-        u.y = spot.y;
-        say(`${name}被冲上岸 (${spot.x}, ${spot.y})`);
-      } else {
-        gone.push(u);
-        say(`${name}没能上岸`);
-      }
-      continue;
-    }
-    // 桥挪不了：地没了，桥就是没了
-    if (utype(s, u.type).bridges) {
-      gone.push(u);
-      say(`${name}塌了`);
-      continue;
-    }
-    const spot = freeSpotWithin(s, u, u.type, 6);
-    if (spot) {
-      u.x = spot.x;
-      u.y = spot.y;
-      say(`${name}被挤到 (${spot.x}, ${spot.y})`);
-    } else {
-      gone.push(u);
-      say(`${name}无处可退，没了`);
-    }
-  }
-  if (gone.length > 0) {
-    const ids = new Set(gone.map((u) => u.id));
-    s.units = s.units.filter((u) => !ids.has(u.id));
-  }
-
-  /*
-   * 搁浅的船：水回来了就重新浮起来（2026-11-20）。
-   * 不解除的话，地形改回来之后那条船永远动不了。
-   */
-  for (const u of s.units) {
-    if (!u.stranded) continue;
-    if (canStandAt(s, u.x, u.y, u.type, { ignoreUnits: true })) delete u.stranded;
-  }
 
   // 地形影响视野（高地看得远），改完要重新算一遍雾
   refreshMemory(s);
@@ -5542,7 +5677,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
     action.type === 'DRAFT_PICK' ||
     action.type === 'DRAFT_TIMEOUT'
   ) {
-    const staged = cloneState(s);
+    const staged = migrateRuins(migrateBridges(cloneActionState(s)));
     return applyDraftAction(staged, action, by);
   }
   if (draftInProgress(s)) {
@@ -5550,7 +5685,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   }
   if (by !== s.current) return { ok: false, reason: '还没轮到你行动' };
 
-  const next = cloneState(s);
+  const next = migrateRuins(migrateBridges(cloneActionState(s)));
   // 招魂要读"本回合谁没了"，所以每一个动作前后各数一次人头（见 recordDeaths）
   const rosterBefore = rosterOf(next);
 
@@ -5562,6 +5697,8 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
       // 选卡动作在上面就被分流走了，类型在这里已经被排除，不用也不该再列分支
       case 'MOVE':
         return doMove(next, action.unitId, action.x, action.y);
+      case 'REBUILD':
+        return doRebuild(next, action.unitId, action.cityId);
       case 'ATTACK':
       case 'SIEGE': {
         /*
@@ -5572,13 +5709,20 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
          */
         const shooter = next.units.find((u) => u.id === action.unitId);
         if (shooter && action.x !== undefined && action.y !== undefined) {
-          if (!canSeeTile(next, shooter.owner, action.x, action.y)) {
+          if (!canSeeTile(next, shooter.owner, action.x, action.y, boardIdOf(shooter))) {
             return { ok: false, reason: '看不见那个位置（视野外）' };
           }
         }
-        return action.type === 'ATTACK'
-          ? doAttack(next, action.unitId, action.targetId, action.x, action.y, action.weapon)
-          : doSiege(next, action.unitId, action.cityId, action.x, action.y);
+        if (!shooter) return { ok: false, reason: '单位不存在' };
+        const target = combatTargetOf(next, action);
+        if (!target) {
+          const neutral = bridgeCombatTarget(next, shooter, action);
+          if (neutral) return doAttack(next, shooter, neutral.target, action.x, action.y, action.weapon, neutral.bridge);
+        }
+        if (!target) return { ok: false, reason: action.type === 'SIEGE' ? '城市不存在' : '目标不存在' };
+        return isCityUnit(target)
+          ? doSiege(next, shooter, target, action.x, action.y, action.weapon)
+          : doAttack(next, shooter, target, action.x, action.y, action.weapon);
       }
       case 'RECRUIT':
         return doRecruit(
@@ -5655,7 +5799,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
       case 'DISBAND':
         return doDisband(next, action.unitId);
       case 'HERO_SKILL':
-        return doHeroSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input);
+        return doHeroSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input, action.targetBoard as BoardId | undefined);
       case 'UNIT_ACTION':
         return doUnitAction(next, action.unitId, action.actionId);
       case 'PLACE_EGG':
@@ -5668,6 +5812,8 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
   })();
 
   if (result.ok) {
+    const completedBridges = settleCompletedBridges(result.state);
+    for (const id of completedBridges) rosterBefore.delete(id);
     /*
      * 反应射击补扫：走子那条路已经在 doMove 里按"踩雷 → 反应射击 → 入驻"
      * 结算过了（`reactedTurn` 会把它挡在门外），这里管其余所有"把单位放到
@@ -5689,107 +5835,34 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
      * 事件里判的胜负会被后面的 checkWinner 覆盖掉。
      */
     runLevelEvents(s, result.state);
+    settleCompletedBridges(result.state);
   }
 
   return result;
 }
 
-/**
- * 桥面与桥的存活状态对齐。
- *
- * 桥就是"站在水格上的建筑 + 把那一格改成桥面"。这样一套数据能同时满足：
- * 谁都能从上面走过（桥面双向通行，不是自家专属的浮桥）、
- * 但谁也停不下来（那一格被桥自己占着，只能穿）——
- * 想断掉这条路，只能把桥打塌，打塌之后地形自动回退成水。
- *
- * 做成每次动作后统一对账，而不是"在七八处删除单位的地方各写一遍"：
- * 阵亡、自爆波及、城破守军损失这些路径都会经过这里，漏不掉。
- */
+/** 逐图清理失去支撑的桥面，河床一直保存在格子里。 */
 function syncBridges(s: GameState): void {
-  const alive = new Set<number>();
+  const completed = new Map<string, Unit>();
   for (const u of s.units) {
-    if (utype(s, u.type).bridges) alive.add(u.y * s.w + u.x);
+    if (u.hp > 0 && utype(s, u.type).bridges && !underConstruction(u)) completed.set(u.id, u);
   }
-  /*
-   * 地图自带的桥不参与对账。
-   *
-   * `alive` 里装的是"有桥单位撑着的格"，判据是"是桥面但没人撑着 → 塌"。
-   * 地图上画的桥（`=`）本来就没有单位，按这条判据会在**第一步结算就塌掉**，
-   * 站在上面的兵跟着落水——`断后` 关那个守桥的民兵就是这么没的。
-   *
-   * 分界线记在 `state.mapBridges`（建局时扫出来的格号）。工兵架出来的桥
-   * 不在这个集合里，照旧"没单位就塌"。
-   */
-  const statics = s.mapBridges && s.mapBridges.length > 0 ? new Set(s.mapBridges) : null;
-  const collapsed: number[] = [];
-  for (let i = 0; i < s.tiles.length; i++) {
-    const tile = s.tiles[i];
-    if (!tile || tile.terrain !== 'bridge') continue;
-    if (alive.has(i)) continue;
-    if (statics?.has(i)) continue; // 地图的一部分，不塌
-    /*
-     * 还原成**桥下那块地**，不是一律还原成水域。
-     *
-     * 以前写死 `water`：水位退成浅水之后，桥一塌，脚下凭空冒出一条河，
-     * 而周围全是能淌过去的浅水。沼泽上架的桥同理。
-     * `bridgeDeck` 是建桥那一刻记下的；旧存档没有这个字段，退回水域（和以前一致）。
-     */
-    const key = String(i);
-    tile.terrain = s.bridgeDeck?.[key] ?? 'water';
-    if (s.bridgeDeck) delete s.bridgeDeck[key];
-    collapsed.push(i);
-  }
-  if (collapsed.length === 0) return;
-
-  /*
-   * 桥塌的时候**站不住**的兵一起没。
-   *
-   * 判据是"塌完之后这一格还站得住吗"，不是"桥塌了就一定落水"：
-   * 桥塌成浅水/沼泽时那是能站的地，兵应当留在原地——否则会出现
-   * "水退了，桥断了，站在桥上的兵反而淹死"这种没道理的事。
-   */
-  const drowned = s.units.filter((u) => {
-    /*
-     * **空中不落水**（2026-11-20）。
-     *
-     * 判据原来只有"船本来就在水上"。飞行单位（含挂反重力模块的地面素体）
-     * 站在桥格上，桥塌之后 `canStandAt` 会拿**兵种**去判地形，
-     * 于是飞在天上的东西被判成"站不住"——桥塌了，鹰跟着掉下来。
-     * 这里按**这个单位实际在哪一层**判断，不看兵种。
-     */
-    if (isAirborne(s, u)) return false;
-    if (utype(s, u.type).domain === 'water') return false; // 船本来就在水上
-    const i = u.y * s.w + u.x;
-    if (!collapsed.includes(i)) return false;
-    return !canStandAt(s, u.x, u.y, u.type, { ignoreUnits: true });
-  });
-  if (drowned.length === 0) return;
-  /*
-   * 和事件改地形**走同一个结算**（2026-11-20）：先受一次大伤害，
-   * 活下来的被冲到岸上。两条路以前各写一套（那边直接删、这边也直接删），
-   * 表现都是"水来了人凭空没了"。
-   *
-   * 刻意**不走** `killUnit`：淹死不是"被击杀"——没有凶手，也不该跑亡语
-   * （一个自爆兵掉进河里不该再炸一次）。"死亡"与"移除"的分界写在 killUnit
-   * 的注释里：有亡语的走前者，纯粹消失的走后者。
-   */
-  const gone = new Set<string>();
-  for (const u of drowned) {
-    const deadly = tileUnder(s, u)?.terrain === 'deep';
-    if (!drownUnit(s, u, deadly)) {
-      gone.add(u.id);
-      continue;
+  for (const id of boardIds(s)) {
+    const board = boardOf(s, id);
+    const collapsed = new Set<number>();
+    for (let i = 0; i < board.tiles.length; i++) {
+      const tile = board.tiles[i];
+      const bridge = bridgeAt(tile);
+      if (!tile || bridge?.source !== 'unit') continue;
+      const u = completed.get(bridge.unitId);
+      if (u && boardIdOf(u) === id && idxOn(s, id, u.x, u.y) === i) continue;
+      const next = { ...tile };
+      delete next.bridge;
+      setBoardTile(board, i, next);
+      collapsed.add(i);
     }
-    const spot = freeSpotWithin(s, u, u.type, 6);
-    if (spot) {
-      u.x = spot.x;
-      u.y = spot.y;
-      pushLog(s, u.owner, `${utype(s, u.type).name} 被冲上岸 (${spot.x}, ${spot.y})`, true);
-    } else {
-      gone.add(u.id);
-    }
+    if (collapsed.size > 0) settleTerrainOccupants(s, id, collapsed, (u, text) => pushLog(s, u.owner, text, true));
   }
-  if (gone.size > 0) s.units = s.units.filter((u) => !gone.has(u.id));
 }
 
 /**
@@ -5814,6 +5887,7 @@ function markApi(s: GameState): MarkApi {
     },
     hurtPhysical: (unit, amount, text, opts) =>
       hurtPhysical(s, unit, amount, { logText: text, pierce: opts?.pierce }),
+    putStatus: (unit, key, turns) => putStatusOn(s, unit, key, turns),
   };
 }
 
@@ -5828,43 +5902,57 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   if (unit.stranded) return { ok: false, reason: '这条船搁浅了，动不了' };
   /*
    * 走子按**单位所在的那张图**结算：月球上的兵走月球的格子。
-   * `st` 是只读投影，变更仍然写在真的 `s` 上（单位对象本来就是同一个）。
+   * 这里显式取 board，不再走 `boardStateOf` 投影——投影只适合"整段都用它算"，
+   * 而这个函数后半段要写回真 state，混着用正是"读投影、写真身"的隐患来源。
    */
-  const st = boardStateOf(s, unit);
   if (unit.moved) return { ok: false, reason: '该单位本回合已经移动过' };
-  if (!inBounds(st, x, y)) return { ok: false, reason: '目标越界' };
+  if (!inBoundsOn(s, boardIdOf(unit), x, y)) return { ok: false, reason: '目标越界' };
 
-  const reach = reachableTiles(s, unit);
-  if (!reach.has(idx(st, x, y))) return { ok: false, reason: '目标格不可达' };
+  const previous = new Map<number, number>();
+  const destination = idxOn(s, boardIdOf(unit), x, y);
+  const cost = searchMovement(s, unit, previous).get(destination);
+  if (cost === undefined) return { ok: false, reason: '目标格不可达' };
+
+  const movePath = [xyOn(s, boardIdOf(unit), destination)];
+  for (let i = previous.get(destination); i !== undefined; i = previous.get(i)) movePath.push(xyOn(s, boardIdOf(unit), i));
+  movePath.reverse();
 
   // 把到达目标格的真实消耗加进 moveSpent
-  const cost = reach.get(idx(st, x, y))!;
   unit.moveSpent = (unit.moveSpent ?? 0) + cost;
 
   // 走进废墟 = 接管。钱要在动之前就查：走到一半发现掏不起重建费，
   // 会留下一个"已经站在城里但城市还是别人的"的中间态，很难收拾。
-  const destTile = tileAt(st, x, y);
-  const destCity = destTile?.cityId ? cityById(s, destTile.cityId) : null;
-  if (destCity?.ruined) {
-    const price = rebuildCost(destCity, s.config.freeRebuild === true);
+  let rebuilding: City | undefined;
+  if (!neutralFacilities(s.config) && !isAirborne(s, unit)) {
+    const cityIds = new Set(tilesOfUnit(s, { ...unit, x, y }).map((p) => tileAtOn(s, boardIdOf(unit), p.x, p.y)?.cityId));
+    for (const id of cityIds) {
+      if (!id) continue;
+      const city = cityById(s, id);
+      if (!city || isActiveCity(city) || boardIdOf(city) !== boardIdOf(unit)) continue;
+      if (rebuilding) return { ok: false, reason: '一次只能入驻一座废墟' };
+      rebuilding = city;
+    }
+  }
+  if (rebuilding) {
+    const reason = cityCaptureProblem(s, unit, rebuilding);
+    if (reason) return { ok: false, reason };
+    const price = rebuildCost(rebuilding, s.config.freeRebuild === true);
     if (s.players[unit.owner].gold < price) {
       return { ok: false, reason: `接管这座废墟要 ${price} 金重建，金币不够` };
-    }
-    /*
-     * 再问一遍**这个兵**能不能占城——「痴愚」那种词条会在这里说不。
-     *
-     * 放在"动之前"：不然它走到一半被拒，会停在废墟上却不算占下来，
-     * 那种中间态没人说得清。理由字符串直接给玩家看（能力自己写）。
-     */
-    for (const h of hooksOfUnit(s, unit)) {
-      const why = h.canCaptureCity?.({ state: s, unit, city: destCity });
-      if (why) return { ok: false, reason: why };
     }
   }
 
   unit.x = x;
   unit.y = y;
   unit.moved = true;
+
+  /*
+   * 落脚就把地上的东西捡起来（2026-11-29）。
+   *
+   * 放在踩雷之前也无妨：捡到的记在 `picked` 上、按"拾取者"归属，
+   * 这个兵要是当场被雷炸死，结算时它不在幸存名单里，捡的也就一起没了。
+   */
+  pickUpAt(s, unit);
 
   // 落脚之后再算雷：**先站上去，再挨炸**。
   // 顺序不能反——反过来的话"能不能进这一格"要先去问一遍地上的东西，
@@ -5875,7 +5963,7 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
     // 炸死的就地清场：不清的话，下一步"入驻废墟"会由一个 0 血的单位执行
     if (unit.hp <= 0) {
       sweepDead(s);
-      return { ok: true, state: s };
+      return { ok: true, state: s, movePath };
     }
   }
 
@@ -5893,28 +5981,14 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   reactionFireOn(s, unit);
   if (unit.hp <= 0 || !s.units.includes(unit)) {
     sweepDead(s);
-    return { ok: true, state: s };
+    return { ok: true, state: s, movePath };
   }
 
-  if (destCity?.ruined) {
-    const price = rebuildCost(destCity, s.config.freeRebuild === true);
-    const prevOwner = destCity.owner;
-    s.players[unit.owner].gold -= price;
-    destCity.owner = unit.owner;
-    destCity.ruined = false;
-    destCity.hp = Math.max(1, Math.ceil(destCity.maxHp * CITY.captureHpRatio));
-    destCity.capturedTurn = s.turn;
-    pushLog(s, unit.owner, `入驻废墟，支付 ${price} 金重建，${cityName(destCity)} 归你`, true);
-    // 易手之后通知能力（「断传承」在这里把城的时代打回一级）
-    for (const h of hooksOfUnit(s, unit)) {
-      h.onCityCaptured?.({ state: s, unit, city: destCity, prevOwner: prevOwner ?? destCity.owner });
-    }
-    s.winner = checkWinner(s);
-    // 这是全代码里**唯一**一处城市易手，所以"丢掉最后一座城"也只可能发生在这里
-    retireLostSeat(s, prevOwner);
+  if (rebuilding?.ruined) {
+    finishCityRebuild(s, unit, rebuilding);
   }
 
-  return { ok: true, state: s };
+  return { ok: true, state: s, movePath };
 }
 
 /**
@@ -5923,7 +5997,7 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
  * `hit` 必须落在矩形内，否则当作没点。
  */
 function pickHitCell(
-  attacker: Unit,
+  attacker: { x: number; y: number },
   rect: { x: number; y: number; n: number },
   hit?: { x?: number; y?: number },
 ): { x: number; y: number } {
@@ -5957,6 +6031,7 @@ function noteStrikeHeat(
    * 要落到 `s.turn - 1` 才看得见，所以这里留个口子；不传就是"当前行动方打到对手"。
    */
   book?: { owner: PlayerId; turn: number },
+  weapon?: WeaponProfile,
 ): void {
   /*
    * 战况烈度目前**只记地球**。
@@ -5967,26 +6042,66 @@ function noteStrikeHeat(
    * 真要月面也显示，得先给 heat 加上"图"这一维——那是独立的一件事。
    */
   if (boardIdOf(attacker) !== EARTH) return;
-  for (const i of strikeCellsOf(s, attacker, rect, hit)) {
-    const { x, y } = xyOf(s, i);
+  for (const i of strikeCellsOf(s, attacker, rect, hit, weapon)) {
+    const { x, y } = xyOn(s, EARTH, i);
     if (book) noteHeatAt(s, book.owner, book.turn, x, y);
     else noteHeatCell(s, x, y);
   }
 }
 
+function strikeReadiness(s: GameState, attacker: Unit): string | null {
+  if (attacker.owner !== s.current) return '这不是你的单位';
+  if (underConstruction(attacker)) return `${utype(s, attacker.type).name} 还在施工，没装好武器`;
+  if (attacker.acted) return '该单位本回合已经攻击过';
+  if (!isArmed(s, attacker)) return `${utype(s, attacker.type).name} 没有武器，不能攻击`;
+  if (attacker.attacksLeft !== undefined && attacker.attacksLeft <= 0) return '该单位本回合没有剩余攻击次数';
+  return null;
+}
+
+/** 普攻和攻城共用每次开火的资源与行动结算。 */
+function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, moduleId?: string | null): void {
+  const def = utype(s, attacker.type);
+  const name = def.name;
+  if (typeof def.ammo === 'number') {
+    attacker.ammoLeft = Math.max(0, (attacker.ammoLeft ?? def.ammo) - 1);
+  }
+  if (attacker.heroBuff?.freeShot) {
+    const rest = { ...attacker.heroBuff };
+    delete rest.freeShot;
+    delete rest.range;
+    delete rest.rangeMul;
+    attacker.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
+    pushLog(s, attacker.owner, `${name} 的这一下不占本回合的攻击`);
+  } else {
+    attacker.attacksLeft = Math.max(0, (attacker.attacksLeft ?? 1) - 1);
+    if (def.armorFrame && moduleId && weapon) {
+      noteWeaponFired(attacker, moduleId, weapon, s.turn);
+      if (shotsLeftThisTurn(s, attacker, s.turn) > 0) attacker.attacksLeft = 1;
+    }
+    attacker.moved = true;
+    // 记下"这一回合开过火"（存在 `custom` 里，扩展按需读；见 `markFiredTurn`）
+    markFiredTurn(attacker, s.turn);
+    if (attacker.attacksLeft <= 0) attacker.acted = true;
+  }
+  if (attacker.heroBuff?.hidden) {
+    const rest = { ...attacker.heroBuff };
+    delete rest.hidden;
+    attacker.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
+    pushLog(s, attacker.owner, `${name} 动手，隐匿失效`);
+  }
+}
+
 function doAttack(
   s: GameState,
-  unitId: string,
-  targetId: string,
+  attacker: Unit,
+  defender: Unit,
   hitX?: number,
   hitY?: number,
   weaponId?: string,
+  neutralBridge?: BuiltBridge,
 ): ActionResult {
-  const attacker = unitById(s, unitId);
-  const defender = unitById(s, targetId);
-  if (!attacker) return { ok: false, reason: '单位不存在' };
-  if (!defender) return { ok: false, reason: '目标不存在' };
-  if (attacker.owner !== s.current) return { ok: false, reason: '这不是你的单位' };
+  const reason = strikeReadiness(s, attacker);
+  if (reason) return { ok: false, reason };
   /*
    * 原来这里是 `if (offWorld(attacker) || offWorld(defender)) 这张图还不能开火`。
    *
@@ -5998,16 +6113,7 @@ function doAttack(
   if (boardIdOf(attacker) !== boardIdOf(defender)) {
     return { ok: false, reason: '不在同一张图上，打不到' };
   }
-  if (sameTeam(s, defender.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军' };
-  if (underConstruction(attacker)) {
-    return { ok: false, reason: `${utype(s, attacker.type).name} 还在施工，没装好武器` };
-  }
-  if (attacker.acted) return { ok: false, reason: '该单位本回合已经攻击过' };
-  // 单独立一条，别让它落到下面的"目标超出射程"：桥对邻格本来就是"射程够"，
-  // 走射程分支会回一句误导的话（见 isArmed）。
-  if (!isArmed(s, attacker)) {
-    return { ok: false, reason: `${utype(s, attacker.type).name} 没有武器，不能攻击` };
-  }
+  if (!neutralBridge && sameTeam(s, defender.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军' };
   /*
    * 看得见才打得到。
    *
@@ -6015,7 +6121,7 @@ function doAttack(
    * 但规则层以前只看射程，于是可以对着自己视野外的东西开火。
    * 这条放在 `isArmed` 之后：先告诉玩家"这兵没武器"，再谈看不看得见。
    */
-  if (!unitInSightOf(s, attacker.owner, defender)) {
+  if (!neutralBridge && !unitInSightOf(s, attacker.owner, defender)) {
     return { ok: false, reason: `看不见 ${utype(s, defender.type).name}（在视野外）` };
   }
 
@@ -6026,7 +6132,9 @@ function doAttack(
   // 装甲素体走"武器分支"：射程、伤害、溅射全看选中的那一件。
   // 普通兵 `armorFrame` 是 undefined，`wpn` 恒为 null，下面每一处都退回老路径。
   const frameDef = utype(s, attacker.type);
-  const picked = frameDef.armorFrame ? resolveArmorWeapon(s, attacker, weaponId, s.turn) : null;
+  const picked = neutralBridge
+    ? chooseSiegeWeapon(s, attacker, strikeDistance(s, attacker, defender), weaponId)
+    : frameDef.armorFrame ? resolveArmorWeapon(s, attacker, weaponId, s.turn) : null;
   if (picked && picked.kind === 'reject') return { ok: false, reason: picked.reason };
   // 拆成两个普通变量（profile / 模块 id），后面就不用跟联合类型角力
   const wpn: WeaponProfile | null = picked ? picked.w : null;
@@ -6074,27 +6182,17 @@ function doAttack(
   const atName = atkDef.name;
   const dfName = utype(s, defender.type).name;
 
-  // 本回合第一次攻击时把剩余次数填满；之后每次攻击各扣一次
-  if (attacker.attacksLeft === undefined) {
-    attacker.attacksLeft = Math.max(1, attacksPerTurn(s, attacker));
-  }
-  if (attacker.attacksLeft <= 0) {
-    return { ok: false, reason: '该单位本回合没有剩余攻击次数' };
-  }
-  let dmg = computeDamage(s, attacker, defender, false, wpn ?? undefined);
-  // 移动后开火：伤害 ×0.7，装了「陀螺稳定器」就免这一条（设计 4.1 / 6.1.2）
-  if (frameDef.armorFrame && wpn && attacker.moved && !hasGyro(attacker)) {
-    dmg = Math.round(dmg * 0.7);
-  }
+  attacker.attacksLeft ??= Math.max(1, attacksPerTurn(s, attacker));
+  const dmg = strikeDamage(s, attacker, defender, wpn ?? undefined, undefined, false, !!neutralBridge);
   // 走唯一出口：守御阵可能把这一下接走。注意 `defender` 仍然是他，
   // 所以反击判定、命中状态、击退都还作用在他身上（只有伤害被转走）。
-  hurtUnit(s, defender, dmg, { source: attacker });
+  if (!neutralBridge) hurtUnit(s, defender, dmg, { source: attacker });
 
-  // 武器自带的状态（8 代的电磁脉冲炮 / 缓速弹）：打中了活人才能贴上。
+  // 武器自带的状态（8 代的电磁脉冲炮 / 缓速弹）：打中了活人才能贴上（经过免疫校验）。
   // 这里把"层数"当"回合数"用——状态表本来就是按剩余回合记的，
   // 多一层和久一回合在这套引擎里是同一件事（见 STATUS_REGISTRY 的 slow）。
-  if (wpn?.status && defender.hp > 0) {
-    abilityApi.putStatus(defender, wpn.status.id, wpn.status.stacks);
+  if (!neutralBridge && wpn?.status && defender.hp > 0) {
+    putStatusOn(s, defender, wpn.status.id, wpn.status.stacks);
   }
 
     // 战况烈度：一次攻击覆盖到的所有格，纯几何
@@ -6103,6 +6201,8 @@ function doAttack(
     s, attacker,
     { x: defender.x, y: defender.y, n: footprintOf(s, defender) },
     { x: hitX, y: hitY },
+    undefined,
+    wpn ?? undefined,
   );
 
   // 溅射和上面那片红用同一份格表：红格盖住了谁，谁就掉一份。
@@ -6110,13 +6210,22 @@ function doAttack(
   const splashed = splashVictims(
     s, attacker,
     { x: defender.x, y: defender.y, n: footprintOf(s, defender) },
-    { hit: { x: hitX, y: hitY }, excludeIds: [defender.id] },
+    { hit: { x: hitX, y: hitY }, excludeIds: [defender.id], weapon: wpn ?? undefined },
   );
   for (const v of splashed) {
     // 每个受害者单独判一次：一座守御阵可能同时替好几个人挨溅射
     hurtUnit(s, v.unit, v.dmg, { source: attacker });
     // 波及也算"命中"：寒水镜冻一片、赤炎珠熔一片都靠这里
     if (v.unit.hp > 0) runSplashHooks(s, attacker, v.unit, v.dmg);
+  }
+
+  if (neutralBridge) {
+    for (const v of splashed) {
+      if (v.unit.hp <= 0) killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
+    }
+    finishStrike(s, attacker, wpn ?? undefined, wpnId);
+    strikeBridge(s, attacker, defender, neutralBridge, dmg);
+    return { ok: true, state: s };
   }
 
   const noCounter = hasFlagOn(s, attacker, 'noCounter');
@@ -6158,7 +6267,7 @@ function doAttack(
   const sctx: StrikeCtx = {
     state: s,
     // 出手方与目标一定同图（doAttack 的门槛），取出手方那张
-    view: boardStateOf(s, attacker),
+    board: boardIdOf(attacker),
     self: attacker,
     target: defender,
     damage: dmg,
@@ -6181,11 +6290,6 @@ function doAttack(
   // 击退之后
   runStaged(strikeHooks, sctx, { from: STRIKE_STAGE.postStatus });
   const pushed = sctx.result.pushed;
-  // 弹药：打一次少一发。打光了还能贴身砍，只是不再有魔法段、射程掉回 1。
-  if (typeof atkDef.ammo === 'number') {
-    attacker.ammoLeft = Math.max(0, (attacker.ammoLeft ?? atkDef.ammo) - 1);
-  }
-
   const splashText =
     splashed.length > 0
       ? `，溅射 ${splashed.map((v) => utype(s, v.unit.type).name).join('、')}`
@@ -6221,44 +6325,8 @@ function doAttack(
   }
   if (healed > 0) pushLog(s, attacker.owner, `${atName} 吸取 ${healed} 点生命`);
 
-  // 投斧那一类是"技能白送的一下"：它不写 acted/moved，扔完还能再正常打一次。
-  // 顺手把射程/折扣收回去——斧子扔出去了，手里只剩刀。
-  if (attacker.heroBuff?.freeShot) {
-    const rest = { ...attacker.heroBuff };
-    delete rest.freeShot;
-    delete rest.range;
-    delete rest.rangeMul;
-    attacker.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
-    pushLog(s, attacker.owner, `${atName} 的这一下不占本回合的攻击`);
-  } else {
-    attacker.attacksLeft = Math.max(0, (attacker.attacksLeft ?? 1) - 1);
-    // 装甲：把这件武器的账记上（每回合次数、要不要冷却）
-    if (frameDef.armorFrame && wpnId && wpn) {
-      noteWeaponFired(attacker, wpnId, wpn, s.turn);
-      // 还有别的武器能打，就把闸门重新打开。
-      //
-      // 不走 `modifyAttacks` 钩子，是因为那个数同时被拿去当**反击次数**
-      // （`countersLeft`）——装甲一装上两门炮，挨打时就能反击两次，
-      // 那是白送的战力。这里只在"自己的回合开火收尾"处重开，影响面最小。
-      if (shotsLeftThisTurn(s, attacker, s.turn) > 0) {
-        attacker.attacksLeft = 1;
-      }
-    }
-    attacker.moved = true;
-    
-    // 次数扣完了，才算彻底行动结束
-    if (attacker.attacksLeft <= 0) {
-      attacker.acted = true;
-    }
-  }
+  finishStrike(s, attacker, wpn ?? undefined, wpnId);
 
-  // 一出手就现形：技能隐匿只保到"你先动手为止"，不是永久隐身。
-  if (attacker.heroBuff?.hidden) {
-    const rest = { ...attacker.heroBuff };
-    delete rest.hidden;
-    attacker.heroBuff = Object.keys(rest).length > 0 ? rest : undefined;
-    pushLog(s, attacker.owner, `${atName} 动手，隐匿失效`);
-  }
   // 挨了实伤一样暴露：刀落在身上，隐身衣挡不住
   if (dmg > 0 && defender.heroBuff?.hidden) {
     const rest = { ...defender.heroBuff };
@@ -6276,7 +6344,7 @@ function doAttack(
     if (attacker.hp > 0 && s.units.some((u) => u.id === attacker.id)) {
       const kctx: KillCtx = {
         state: s,
-        view: boardStateOf(s, attacker),
+        board: boardIdOf(attacker),
         self: attacker,
         victim: defender,
         api: abilityApi,
@@ -6303,6 +6371,25 @@ function doAttack(
   return { ok: true, state: s };
 }
 
+function strikeBridge(s: GameState, attacker: Unit, target: Unit, bridge: BuiltBridge, damage: number): void {
+  const id = boardIdOf(target);
+  const i = idxOn(s, id, target.x, target.y);
+  const board = boardOf(s, id);
+  const tile = board.tiles[i]!;
+  const name = utype(s, bridge.type).name;
+  const hp = Math.max(0, bridge.hp - damage);
+  pushLog(s, attacker.owner, `${name} 耐久 ${bridge.hp} → ${hp}`);
+  if (hp > 0) {
+    setBoardTile(board, i, { ...tile, bridge: { ...bridge, hp } });
+    return;
+  }
+  const next = { ...tile };
+  delete next.bridge;
+  setBoardTile(board, i, next);
+  pushLog(s, attacker.owner, `${name} 已拆除`);
+  settleTerrainOccupants(s, id, new Set([i]), (unit, message) => pushLog(s, unit.owner, message));
+}
+
 /**
  * 攻破城市：将城市变为废墟，并挤出城内的守军。
  * 
@@ -6314,18 +6401,23 @@ function doAttack(
 export function destroyCity(
   s: GameState,
   city: City,
-  attackerOwner: PlayerId,
+  logSeat?: PlayerId,
   byUnit?: Unit,
 ): void {
-  if (city.ruined) return; // 幂等：已经是废墟就不重复结算
+  if (!isActiveCity(city)) return;
 
   const prevOwner = city.owner;
+  const garrison = cityGarrison(s, city);
+  const recipient = logSeat ?? prevOwner;
   if (s.firstCityLost === undefined) s.firstCityLost = prevOwner;
 
   // 破城 ≠ 易主。城墙打塌，城市变废墟
-  city.ruined = true;
+  Object.assign(city, { ruined: true });
   city.hp = 0;
   city.capturedTurn = s.turn;
+  if (neutralFacilities(s.config)) {
+    Object.assign(city, { owner: null, formerOwner: prevOwner });
+  }
 
   /*
    * 通知"亲手砸开这座城"的那个兵。
@@ -6338,20 +6430,25 @@ export function destroyCity(
       h.onCityRazed?.({ state: s, unit: byUnit, city, prevOwner });
     }
   }
+  /*
+   * 扩展也要知道"这座城塌了"：月球定居点靠它做到**不留废墟**。
+   *
+   * 放在守军被挤出去之前——城这一刻还占着那 2×2，扩展要把地形还原、
+   * 把人从 `s.cities` 里拿掉，都得趁现在；再往后守军已经散到周围了。
+   */
+  for (const e of activeExpansions(s)) e.hooks.onCityRazed?.({ state: s, city, prevOwner });
 
-  // 城破了，守军不该跟着一起没。把他们挤出城外。
-  const tiles = cityTiles(city);
-  const garrison = s.units.filter(
-    (u) => u.owner === prevOwner && tiles.some((t) => t.x === u.x && t.y === u.y),
-  );
-  
+  const board = boardIdOf(city);
+  const view = boardState(s, board);
+  const unitsHere = board === EARTH && s.boards
+    ? { ...view, units: s.units.filter((u) => boardIdOf(u) === board) }
+    : view;
+
   let spilled = 0;
   let stuck = 0;
   
   for (const g of garrison) {
-    // 因为城市已经置为 ruined，canStandAt 会把城内格子排除，
-    // 所以 freeNeighbor 只会往城外找位置。
-    const spot = freeNeighbor(s, g, g.type);
+    const spot = freeSpotWithin(unitsHere, g, g.type, city.size + 1, { moving: g, avoidCityId: city.id });
     if (!spot) {
       stuck += 1;
       continue;
@@ -6365,54 +6462,85 @@ export function destroyCity(
     const parts: string[] = [];
     if (spilled > 0) parts.push(`${spilled} 个守军被逐出城外`);
     if (stuck > 0) parts.push(`${stuck} 个被围在废墟里无路可退`);
-    pushLog(s, attackerOwner, `破城，${parts.join('，')}`, true);
+    pushLog(s, recipient, `破城，${parts.join('，')}`, true);
   }
 
-  pushLog(s, attackerOwner, `${cityName(city)} 被攻破——派兵入驻才能接管`, true);
+  pushLog(s, recipient, `${cityName(city)} 被攻破——派兵入驻后可重建`, true);
+}
+
+function debitCityWall(s: GameState, city: City, damage: number, source: Unit | undefined, kind: string): number {
+  if (!isActiveCity(city)) return 0;
+  const dealt = Math.min(Math.max(0, city.hp), Math.max(0, Math.round(damage)));
+  if (dealt <= 0) return 0;
+  debitHealth(city, dealt);
+  recordDamage(city, dealt, source, kind);
+  const name = source ? (unitInSightOf(s, city.owner, source) ? utype(s, source.type).name : '视野外的一击') : '区域伤害';
+  pushLog(s, city.owner, `${name} 命中 ${cityName(city)}，城墙损失 ${dealt} 点耐久`);
+  return dealt;
+}
+
+function hurtCity(s: GameState, city: City, damage: number, source?: Unit, kind = 'skill'): number {
+  const dealt = debitCityWall(s, city, damage, source, kind);
+  if (dealt > 0 && city.hp <= 0) destroyCity(s, city, source?.owner, source);
+  return dealt;
+}
+
+type SiegeAim =
+  | { ok: true; hit: { x: number; y: number }; distance: number; weapon?: WeaponProfile; moduleId?: string | null }
+  | { ok: false; reason: string };
+
+function siegeAim(
+  s: GameState, attacker: Unit, city: City, hitX?: number, hitY?: number, weaponId?: string,
+): SiegeAim {
+  const rect = { x: city.x, y: city.y, n: city.size };
+  const n = footprintOf(s, attacker);
+  const front = {
+    x: Math.min(Math.max(city.x, attacker.x), attacker.x + n - 1),
+    y: Math.min(Math.max(city.y, attacker.y), attacker.y + n - 1),
+  };
+  if (hitX !== undefined && hitY !== undefined &&
+    (!Number.isInteger(hitX) || !Number.isInteger(hitY) || !coversTile(s, city, hitX, hitY))) {
+    return { ok: false, reason: '命中位置不在所选城墙上' };
+  }
+  const hit = pickHitCell(front, rect, { x: hitX, y: hitY });
+  const distance = distToUnit(s, hit, attacker);
+  const picked = chooseSiegeWeapon(s, attacker, distance, weaponId);
+  if (picked?.kind === 'reject') return { ok: false, reason: picked.reason };
+  if (picked?.w.targets === 'air') return { ok: false, reason: '这件武器只能打空中目标' };
+  if (distance <= 0 || distance > siegeRange(s, attacker, city, picked)) {
+    return { ok: false, reason: '所选城墙超出射程' };
+  }
+  return { ok: true, hit, distance, weapon: picked?.w, moduleId: picked?.moduleId };
+}
+
+/** 指向指定城格时，使用与实际开火相同的射程、占地和武器判定。 */
+export function canSiegeAt(s: GameState, attacker: Unit, city: City, x: number, y: number): boolean {
+  return siegeAim(s, attacker, city, x, y).ok;
 }
 
 function doSiege(
   s: GameState,
-  unitId: string,
-  cityId: string,
+  attacker: Unit,
+  city: City,
   hitX?: number,
   hitY?: number,
+  weaponId?: string,
 ): ActionResult {
-  const attacker = unitById(s, unitId);
-  const city = cityById(s, cityId);
-  if (!attacker) return { ok: false, reason: '单位不存在' };
-  if (!city) return { ok: false, reason: '城市不存在' };
-  if (attacker.owner !== s.current) return { ok: false, reason: '这不是你的单位' };
+  const reason = strikeReadiness(s, attacker);
+  if (reason) return { ok: false, reason };
   if (boardIdOf(attacker) !== boardIdOf(city)) return { ok: false, reason: '不在同一张图上，够不着这座城' };
   if (sameTeam(s, city.owner, attacker.owner)) return { ok: false, reason: '不能攻击友军的城市' };
-  if (city.ruined) return { ok: false, reason: '这已经是废墟了，派兵入驻才能接管' };
-  if (attacker.acted) return { ok: false, reason: '该单位本回合已经攻击过' };
-  // 和野战同理：没武器的单位不能攻城。否则桥会对着邻格的城市"攻城"，
-  // 打 0 点、白吃一回合，还往战报里写"木桥 攻城，但打不动这座城的城墙"。
-  if (!isArmed(s, attacker)) {
-    return { ok: false, reason: `${utype(s, attacker.type).name} 没有武器，不能攻城` };
-  }
+  if (!isActiveCity(city)) return { ok: false, reason: '这已经是废墟了，派兵入驻才能接管' };
+  if (!cityInSightOf(s, attacker.owner, city)) return { ok: false, reason: '看不见那座城（在视野外）' };
 
-  if (attacker.attacksLeft === undefined) {
-    attacker.attacksLeft = Math.max(1, attacksPerTurn(s, attacker));
-  }
-  if (attacker.attacksLeft <= 0) {
-    return { ok: false, reason: '该单位本回合没有剩余攻击次数' };
-  }
-  
-  // 城市永远画在地图上（地形是公开的），但那不等于"你看得见它"。
-  // 不判这一条，就会出现"整片雾里凭空砸城墙"。
-  if (!cityInSightOf(s, attacker.owner, city)) {
-    return { ok: false, reason: '看不见那座城（在视野外）' };
-  }
-  const dist = distToCity(attacker, city);
-  if (dist > effectiveRangeAgainst(s, attacker, tileAtOn(s, boardIdOf(city), city.x, city.y))) {
-    return { ok: false, reason: '城市超出射程' };
-  }
+  const aim = siegeAim(s, attacker, city, hitX, hitY, weaponId);
+  if (!aim.ok) return aim;
+  const { hit, distance, weapon } = aim;
+  const rect = { x: city.x, y: city.y, n: city.size };
 
+  attacker.attacksLeft ??= Math.max(1, attacksPerTurn(s, attacker));
   const atName = utype(s, attacker.type).name;
-  const dmg = damageToCity(attacker, city, s);
-  city.hp -= dmg; // hp-exempt: 城市不是 Unit，hurtUnit 收不了它（城墙有自己的护甲公式）
+  const dmg = debitCityWall(s, city, strikeDamage(s, attacker, city, weapon, distance), attacker, 'siege');
 
   /*
    * 溅射：炮火砸在城墙上，附近挨得近的敌兵一样吃一份。
@@ -6426,8 +6554,8 @@ function doSiege(
    */
   const splashed = splashVictims(
     s, attacker,
-    { x: city.x, y: city.y, n: city.size },
-    { hit: { x: hitX, y: hitY } },
+    rect,
+    { hit, weapon },
   );
   for (const v of splashed) {
     hurtUnit(s, v.unit, v.dmg, { source: attacker });
@@ -6435,7 +6563,7 @@ function doSiege(
   }
 
   // 战况烈度：攻城按几何覆盖记，和攻击单位走同一套
-  noteStrikeHeat(s, attacker, { x: city.x, y: city.y, n: city.size }, { x: hitX, y: hitY });
+  noteStrikeHeat(s, attacker, rect, hit, undefined, weapon);
 
   // 窃掠：砸墙还能顺手捞一笔。上限按对方金库算，
   // 不然一个盗贼反复敲同一座城就成了印钞机。
@@ -6489,11 +6617,7 @@ function doSiege(
     killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
   }
 
-  attacker.attacksLeft = Math.max(0, (attacker.attacksLeft ?? 1) - 1);
-  attacker.moved = true;
-  if (attacker.attacksLeft <= 0) {
-    attacker.acted = true;
-  }
+  finishStrike(s, attacker, weapon, aim.moduleId);
 
   if (city.hp <= 0) {
     destroyCity(s, city, attacker.owner, attacker);
@@ -6503,13 +6627,12 @@ function doSiege(
   return { ok: true, state: s };
 }
 
+const BRIDGE_CHAIN_RANGE = CONFIG.buildRange + 2;
+
 /**
  * 桥能不能从建造者这里"接着往前铺"。
  *
- * 桥面那一格是被桥自己占着的——单位过得了、停不下，所以工程队永远站不到
- * 第二段桥旁边。没有这条规则，两格宽的水道就是铺不通：铺好第一段，
- * 第二段的四邻里没有一格站得住人。这里改成按"沿着同一条直线，
- * 中间那几格是不是已经铺好的桥"来量距离，等于工程队站在岸上把桥往外递。
+ * 工程队可以沿着已完工的桥面向前接桥，省去每铺一段就往前挪一步。
  *
  * 只认横平竖直：桥面是一条直线，斜着接没有物理意义。
  */
@@ -6520,12 +6643,12 @@ export function bridgeChainOk(builder: Unit, x: number, y: number, s: GameState)
   if (dx !== 0 && dy !== 0) return false;
   const steps = Math.abs(dx) + Math.abs(dy);
   // 最多再接两节：再长就不是"过河"，是在水上修路了
-  if (steps > CONFIG.buildRange + 2) return false;
+  if (steps > BRIDGE_CHAIN_RANGE) return false;
   const sx = Math.sign(dx);
   const sy = Math.sign(dy);
   for (let k = 1; k < steps; k++) {
-    const t = tileAt(s, builder.x + sx * k, builder.y + sy * k);
-    if (!t || t.terrain !== 'bridge') return false;
+    const t = tileAtOn(s, boardIdOf(builder), builder.x + sx * k, builder.y + sy * k);
+    if (!bridgeAt(t)) return false;
   }
   return true;
 }
@@ -6579,9 +6702,14 @@ function doLoad(s: GameState, ferryId: string, cargoId: string): ActionResult {
    */
   if (distBetweenUnits(s, ferry, cargo) !== 1) return { ok: false, reason: '要贴着船才能上船' };
 
+  /*
+   * 容量按**两层**算（2026-12-02）：`hold.max` 是一个货箱装几个，
+   * 货箱数量看 `carry.pods`（缺省 1）。既有载具只写了 `hold.max`，
+   * 所以总容量 = 原来的数 × 1，一个不差。
+   */
   const load = ferry.cargo ?? [];
-  if (holdRoom(ferryDef, ferry) <= 0) {
-    return { ok: false, reason: `这条船装满了（${hold.max}）` };
+  if (load.length >= holdCapacityOf(ferryDef)) {
+    return { ok: false, reason: `这条船装满了（${holdCapacityOf(ferryDef)}）` };
   }
 
   // 上船：从棋盘上摘下来，整个对象存进货舱。
@@ -6596,6 +6724,53 @@ function doLoad(s: GameState, ferryId: string, cargoId: string): ActionResult {
 
   pushLog(s, s.current, `${cargoDef.name} 登上了${ferryDef.name}`);
   return { ok: true, state: s };
+}
+
+/** 枚举货舱里任一单位可上岸的落点。 */
+/**
+ * 船周围能卸下货的那几格。
+ *
+ * `cargo` 可选（2026-12-02 我们加的"点名卸货"）：不传就按"任一乘客能站"算
+ * （main 原来的口径）；传了就只按那**一个人**算——2×2 的兵和一格的小兵
+ * 能站的地方本来就不一样，高亮必须跟着选中的那个人走。
+ */
+export function unloadSiteIndices(s: GameState, ferry: Unit, cargo?: Unit): number[] {
+  if (!ferry.cargo?.length) return [];
+  const only = cargo ?? null;
+  const board = boardStateOf(s, ferry);
+  const size = footprintOf(board, ferry);
+  const out: number[] = [];
+  for (let y = Math.max(0, ferry.y - 1); y <= Math.min(board.h - 1, ferry.y + size); y++) {
+    for (let x = Math.max(0, ferry.x - 1); x <= Math.min(board.w - 1, ferry.x + size); x++) {
+      const candidates = only ? [only] : ferry.cargo;
+      if (candidates.some((one) => unloadSiteError(board, ferry, one, x, y) === null)) {
+        out.push(idxOn(s, boardIdOf(ferry), x, y));
+      }
+    }
+  }
+  return out;
+}
+
+export function unloadProblem(s: GameState, ferry: Unit, cargo: Unit, x: number, y: number): string | null {
+  /*
+   * 2026-12-03 合并 main：main 把这段抽成了 `unloadSiteError`（按"船那张图的投影"判）。
+   * 结构用 main 的，**越界判定沿用我们的 `inBoundsOn`**——它显式带上图 id，
+   * 多图护栏认得出来；`inBounds(view, ...)` 是在投影上判，护栏看不见是哪张图。
+   */
+  return unloadSiteError(boardStateOf(s, ferry), ferry, cargo, x, y);
+}
+
+function unloadSiteError(view: GameState, ferry: Unit, cargo: Unit, x: number, y: number): string | null {
+  // `view` 已经是船那张图的投影，所以直接用它的宽高判越界就够了
+  if (!inBoundsOn(view, boardIdOf(ferry), x, y)) return '目标越界';
+  if (distToUnit(view, { x, y }, ferry) !== 1) return '只能在船边一格下船';
+  const n = footprintOf(view, cargo);
+  for (let dy = 0; dy < n; dy++) {
+    for (let dx = 0; dx < n; dx++) {
+      if (blockedFor(view, x + dx, y + dy, cargo)) return '那里上不了岸';
+    }
+  }
+  return canStandAt(view, x, y, cargo.type, { moving: cargo }) ? null : '那一格已经有人了';
 }
 
 /**
@@ -6643,11 +6818,8 @@ function doUnload(
    * 以前这里读的是地球的格子表，在月球/空间站上下船会拿到"地球上同一坐标"
    * 的地形——一个明明能站的地方被说成上不了岸，反过来也成立。
    */
-  const view = boardStateOf(s, ferry);
-  if (!inBounds(view, x, y)) return { ok: false, reason: '目标越界' };
-  if (distToUnit(view, { x, y }, ferry) !== 1) return { ok: false, reason: '只能在船边一格下船' };
-  if (unitAt(view, x, y)) return { ok: false, reason: '那一格已经有人了' };
-  if (blockedFor(view, x, y, cargo)) return { ok: false, reason: '那里上不了岸' };
+  const reason = unloadProblem(s, ferry, cargo, x, y);
+  if (reason) return { ok: false, reason };
 
   ferry.cargo = load.filter((u) => u.id !== cargoId);
 
@@ -6679,6 +6851,50 @@ function doUnload(
       : `${cargoDef.name} 在岸边下船`,
   );
   return { ok: true, state: s };
+}
+
+function buildOutOfRange(
+  s: GameState,
+  builder: Unit,
+  x: number,
+  y: number,
+  size: number,
+  reach: number,
+  overWater: boolean,
+): boolean {
+  const cx = Math.min(Math.max(builder.x, x), x + size - 1);
+  const cy = Math.min(Math.max(builder.y, y), y + size - 1);
+  const gap = Math.abs(builder.x - cx) + Math.abs(builder.y - cy);
+  /*
+   * `-1` = 覆盖整张图（空间站核心舱在自己站上建舱段就是这种，见 `buildRange`）。
+   * 这时候距离这一条直接放行，别的条件一条不少。
+   */
+  if (reach < 0) return false;
+  return gap > reach && !(overWater && bridgeChainOk(builder, x, y, s));
+}
+
+/** 先枚举距离内的锚点，再沿用建造动作的选址判定和棋盘顺序。 */
+export function buildSiteIndices(s: GameState, def: UnitTypeDef, builder: Unit): number[] {
+  const boardId = boardIdOf(builder);
+  const board = boardStateOf(s, builder);
+  const size = footprintOf(board, def.id);
+  const reach = def.buildRange ?? CONFIG.buildRange;
+  const overWater = Boolean(def.bridges);
+  const range = Math.max(0, reach, overWater ? BRIDGE_CHAIN_RANGE : 0);
+  const radius = Number.isNaN(range) ? Infinity : range;
+  const minX = Math.max(0, Math.ceil(builder.x - radius - size + 1));
+  const minY = Math.max(0, Math.ceil(builder.y - radius - size + 1));
+  const maxX = Math.min(board.w - 1, Math.floor(builder.x + radius));
+  const maxY = Math.min(board.h - 1, Math.floor(builder.y + radius));
+
+  const out: number[] = [];
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      if (buildOutOfRange(board, builder, x, y, size, reach, overWater)) continue;
+      if (buildSiteError(board, def, builder, x, y) === null) out.push(idxOn(s, boardId, x, y));
+    }
+  }
+  return out;
 }
 
 /**
@@ -6722,10 +6938,10 @@ export function buildSiteError(
     for (let dx = 0; dx < n; dx++) {
       const tx = x + dx;
       const ty = y + dy;
-      if (!inBounds(s, tx, ty)) return '目标越界';
-      const tile = tileAt(s, tx, ty);
+      if (!inBoundsOn(s, boardIdOf(builder), tx, ty)) return '目标越界';
+      const tile = tileAtOn(s, boardIdOf(builder), tx, ty);
       if (!tile) return '目标越界';
-      if (unitAt(s, tx, ty)) return '这里已经有单位或建筑了';
+      if (unitAtOn(s, boardIdOf(builder), tx, ty)) return '这里已经有单位或建筑了';
 
       // 敌方的城里不许动土。
       //
@@ -6733,7 +6949,9 @@ export function buildSiteError(
       // 等于不费一兵就插了面旗。以前只判「这里是空地」，于是可以趁城刚易手、
       // 出兵位还空着的一瞬间把一块建筑塞进去，等于凭空在敌国境内落一颗钉子。
       // 废墟也不例外——废墟仍挂在原主名下，重建是另一套流程。
-      const hostOwner = cityAt(s, tx, ty)?.owner;
+      const host = cityAt(s, tx, ty);
+      if (host && !isActiveCity(host)) return '这座城市已成废墟，先派兵入驻重建';
+      const hostOwner = host?.owner;
       if (hostOwner && hostOwner !== builder.owner) {
         return '这里属于敌方城市，不能在里面建造';
       }
@@ -6741,13 +6959,13 @@ export function buildSiteError(
       // 地形要求写在数据里（buildOn）：军营要平地/丘陵，桥要水面
       if (def.buildOn) {
         if (!def.buildOn.includes(tile.terrain)) {
-          const names = def.buildOn.map((t) => CONFIG.terrainName[t]).join('、');
+          const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
           return `${def.name} 只能建在${names}上`;
         }
       } else if (!passable(tile.terrain)) {
         return '水面和高山上不能建造';
       }
-      if (tile.terrain === 'bridge' && !overWater) {
+      if (bridgeAt(tile)) {
         return '桥面上不能再盖东西';
       }
     }
@@ -6756,8 +6974,8 @@ export function buildSiteError(
   if (overWater) {
     // 桥只能跨"一窄条水"：要有一侧是陆地，否则是一片汪洋，架不起来
     const touchesLand = DIRS.some(([dx, dy]) => {
-      const nb = tileAt(s, x + dx, y + dy);
-      return !!nb && passable(nb.terrain);
+      const nb = tileAtOn(s, boardIdOf(builder), x + dx, y + dy);
+      return !!nb && passable(surfaceTerrain(nb));
     });
     if (!touchesLand) return '这里四面都是水，架不了桥';
   }
@@ -6772,7 +6990,7 @@ export function buildSiteError(
   // 以前就是各写一份：界面上的建造高亮用 `adjacentToWater`（它把桥面也算水面），
   // 这里只认 `water`，于是"在桥头扎营"会被高亮成可建、点下去才回一句"必须扎在水边"。
   const adjacent = adjacentRequirementOf(def);
-  if (adjacent && !adjacentSatisfied(s, x, y, n, adjacent, builder.owner)) {
+  if (adjacent && !adjacentSatisfied(s, boardIdOf(builder), x, y, n, adjacent, builder.owner)) {
     return `${def.name}${adjacentRequirementText(def, (id) => s.unitTypes[id]?.name ?? id)}`;
   }
 
@@ -6792,7 +7010,7 @@ export function buildSiteError(
   if (hostCity) {
     const covered = (tx: number, ty: number) => tx >= x && tx < x + n && ty >= y && ty < y + n;
     const slotsLeft = cityTiles(hostCity).filter(
-      (t) => !covered(t.x, t.y) && !unitAt(s, t.x, t.y),
+      (t) => !covered(t.x, t.y) && !unitAtOn(s, boardIdOf(builder), t.x, t.y),
     );
     if (slotsLeft.length === 0) {
       return '这一格是这座城最后一个出兵位，建在这里会让它再也造不出兵';
@@ -6806,11 +7024,20 @@ export function buildSiteError(
   // 2×2 的建筑按**整块地到建造者的最近一格**算，不是按左上角锚点：
   // 锚点算法下，贴着它右下角站也会被拒（"离得太远"），玩家没法从画面推出规则。
   // n = 1 时这个式子和 `distance(builder, {x,y})` 完全一样。
-  const reach = def.buildRange ?? CONFIG.buildRange;
-  const cx = Math.min(Math.max(builder.x, x), x + n - 1);
-  const cy = Math.min(Math.max(builder.y, y), y + n - 1);
-  const gap = Math.abs(builder.x - cx) + Math.abs(builder.y - cy);
-  if (gap > reach && !(overWater && bridgeChainOk(builder, x, y, s))) {
+  /*
+   * 距离看**建造者**的 `buildRange`，不是被建的那个。
+   *
+   * 原来这里读的是 `def.buildRange`（要建的东西），那是"海上钻井平台
+   * 可以离岸远一点"的用法。空间站核心舱是反过来的：**它自己**要能够到
+   * 整站的甲板，所以 `-1` 写在它身上。两处都要认，取两者里更宽的：
+   * 被建的东西自己写了大数（钻井平台）也仍然有效。
+   */
+  const builderReach = utype(s, builder.type).buildRange;
+  const reach = builderReach === -1 ? -1 : Math.max(
+    builderReach ?? CONFIG.buildRange,
+    def.buildRange ?? CONFIG.buildRange,
+  );
+  if (buildOutOfRange(s, builder, x, y, n, reach, overWater)) {
     return overWater
       ? `建造者离得太远（最多 ${reach} 格；桥可以沿已有的桥面再往外接两节）`
       : `建造者离得太远（最多 ${reach} 格）`;
@@ -6857,7 +7084,13 @@ function doBuild(
   const builder = unitById(s, unitId);
   if (!builder) return { ok: false, reason: '建造者不存在' };
   if (builder.owner !== s.current) return { ok: false, reason: '这不是你的单位' };
-  if (builder.acted) return { ok: false, reason: '该单位本回合已经行动过' };
+  /*
+   * "已经行动过"这条闸对**不占回合的工人**（`buildsFree`，空间站核心舱）不生效：
+   * 它一回合就是拿来连造好几座的，被自己第一座挡住就没法用了。
+   */
+  if (builder.acted && utype(s, builder.type).buildsFree !== true) {
+    return { ok: false, reason: '该单位本回合已经行动过' };
+  }
   /*
    * 施工按**建造者所在的那张图**结算：月面上的工程队盖的是月面的格子。
    * `st` 是只读投影，真正的变更（扣钱、落单位）仍然写在 `s` 上。
@@ -6927,7 +7160,8 @@ function doBuild(
       delete site.buildDone;
       delete site.buildNeed;
       delete site.buildRate;
-      deckBridge(s, site);
+      layUnitBridge(s, site);
+      for (const e of activeExpansions(s)) e.hooks.onUnitBuilt?.({ state: s, unit: site });
       pushLog(s, s.current, `${builderDef.name} 接手 ${def.name} 的工地，当场完工`);
     } else {
       pushLog(
@@ -6976,12 +7210,29 @@ function doBuild(
   // 桥建成才把那一格换成桥面：工地桥不许提前通车（船也要先绕）
   if (def.bridges && !unfinished) {
     const built = s.units[s.units.length - 1];
-    if (built) deckBridge(s, built);
+    if (built) layUnitBridge(s, built);
   }
 
-  // 建造要占掉这个单位的整回合
-  builder.moved = true;
-  builder.acted = true;
+  /*
+   * 建造要占掉这个单位的整回合——除非它是"不占回合的工人"（`buildsFree`）。
+   *
+   * 见 `buildsFree` 的说明：空间站核心舱要用它，因为它 `move: 0`、
+   * 没有别的动作可做，一次建造换掉整个回合只会让造站慢一倍。
+   */
+  if (!builderDef.buildsFree) {
+    builder.moved = true;
+    builder.acted = true;
+  } else {
+    /*
+     * 不占回合的工人也不该被"这一回合已经行动过"挡住。
+     *
+     * 空间站核心舱入轨时带 `acted: true`（新兵当回合不能动），原来还靠
+     * `moved/acted` 限制"一座舱段一次"；现在它一回合能连造好几座，
+     * 那道闸必须放开，否则刚发射上来的那座站什么也造不了。
+     */
+    builder.moved = false;
+    builder.acted = false;
+  }
 
   pushLog(
     s,
@@ -7003,18 +7254,8 @@ function doBuild(
 function doUpgrade(s: GameState, cityId: string): ActionResult {
   const city = cityById(s, cityId);
   if (!city) return { ok: false, reason: '城市不存在' };
+  if (city.ruined) return { ok: false, reason: '这座城市已成废墟，入驻并重建后才能升级' };
   if (city.owner !== s.current) return { ok: false, reason: '只能升级自己的城市' };
-  /*
-   * 废墟不能升级（2026-11-21 用户报）。
-   *
-   * 城被打成废墟之后，`ruined` 这一位同时管着三条：不产出（`incomeResOf` 跳过它）、
-   * 不能产兵（recruit 那边已有闸门）、也不能作为升级的对象。漏掉最后一条时，
-   * 玩家可以花几百金把一堆石头升到最高时代——`city.era` 变了、耐久和护甲也涨了，
-   * 但一分钱产出都没有，等于钱花了什么都没换到。
-   *
-   * 复活它的路只有一条：派陆军走进城里接管（`moveInto` 里 `destCity.ruined = false`）。
-   */
-  if (city.ruined) return { ok: false, reason: '这座城市已成废墟，先派兵入驻接管，再升级' };
 
   const target = upgradeTargetOf(s, city);
   const cost = target ? target.cost : null;
@@ -7081,22 +7322,24 @@ export function recruitSpawnCells(
     if (!camp) return [];
     // 兵从营地外围出来。占 2×2 的军营门口有十来格，逐个四邻去掉自家的格子，
     // 拿"锚点四邻"算的话，右半边永远出不了一个人。
-    const self = new Set(tilesOfUnit(s, camp).map((p) => p.y * s.w + p.x));
+    const campBoard = boardIdOf(camp);
+    const self = new Set(tilesOfUnit(s, camp).map((p) => idxOn(s, campBoard, p.x, p.y)));
     const seen = new Set<number>();
     const out: Array<{ x: number; y: number }> = [];
     for (const cell of tilesOfUnit(s, camp)) {
       for (const [dx, dy] of DIRS) {
         const x = cell.x + dx;
         const y = cell.y + dy;
-        const k = y * s.w + x;
+        if (!inBoundsOn(s, campBoard, x, y)) continue;
+        const k = idxOn(s, campBoard, x, y);
         if (self.has(k) || seen.has(k)) continue;
-        const t = tileAt(s, x, y);
+        const t = tileAtOn(s, campBoard, x, y);
         if (!t) continue;
         // 判据必须是**这个兵种**的，不是"陆军能不能走"。
         // 这里以前写 `passable()`，于是军营一圈全是水时，飞行兵也算"没地方出兵"——
         // 而它明明能停在水面上（canStandAt 放行）。规则层自己把兵卡在了产线上。
-        if (!terrainWalkable(def, t.terrain)) continue;
-        if (!canStandAt(s, x, y, unitTypeId)) continue;
+        if (!terrainWalkableOn(def, t)) continue;
+        if (!canStandAt(s, x, y, unitTypeId, {}, campBoard)) continue;
         seen.add(k);
         out.push({ x, y });
       }
@@ -7105,15 +7348,15 @@ export function recruitSpawnCells(
   }
 
   const city = cityId ? cityById(s, cityId) : undefined;
-  if (!city) return [];
+  if (!city || !isActiveCity(city)) return [];
   if (def.domain === 'water') {
     // 水军要下到城边那一格空水面上去。浅滩也算水面（船浮得起来），
     // 桥面不算：桥是别人架的东西，新船不该直接刷在桥面上。
     return cityTiles(city)
       .flatMap((t) => DIRS.map(([dx, dy]) => ({ x: t.x + dx, y: t.y + dy })))
       .filter((p) => {
-        const nb = tileAt(s, p.x, p.y);
-        return !!nb && navigable(nb.terrain) && nb.terrain !== 'bridge' && !unitAt(s, p.x, p.y);
+        const nb = tileAtOn(s, boardIdOf(city), p.x, p.y);
+        return !!nb && !bridgeAt(nb) && terrainWalkableOn(def, nb) && canStandAt(s, p.x, p.y, unitTypeId, {}, boardIdOf(city));
       });
   }
   return cityTiles(city).filter((t) => canStandAt(s, t.x, t.y, unitTypeId));
@@ -7150,9 +7393,11 @@ export function produceAt(
   }
 
   const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
+  if (!owner) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
   const era = source.kind === 'city' ? source.city.era : utype(s, source.camp.type).era;
 
   if (source.kind === 'city') {
+    if (!isActiveCity(source.city)) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
     // 城市是不设限的产兵点，所以"只能由产兵建筑造"的东西要在这里显式挡掉
     if (target.campOnly) {
       return { ok: false, reason: `${target.name} 只能由产兵建筑造，城市产线不供` };
@@ -7171,7 +7416,7 @@ export function produceAt(
       const specs = Array.isArray(near) ? near : [near];
       const n = footprintOf(s, source.camp);
       const ok = specs.some((sp) =>
-        adjacentSatisfied(s, source.camp.x, source.camp.y, n, sp, owner),
+        adjacentSatisfied(s, boardIdOf(source.camp), source.camp.x, source.camp.y, n, sp, owner),
       );
       if (!ok) {
         const need = specs
@@ -7280,7 +7525,7 @@ function doRecruit(
     if (!city) return { ok: false, reason: '城市不存在' };
     if (city.owner !== s.current) return { ok: false, reason: '只能在自己的城市产兵' };
     label = cityName(city);
-    if (city.ruined) {
+    if (!isActiveCity(city)) {
       return { ok: false, reason: '这座城市已成废墟，先派兵入驻接管' };
     }
     if (city.capturedTurn === s.turn) {
@@ -7755,351 +8000,6 @@ export function heroSkillsOf(
   });
 }
 
-/*
- * 技能实现。
- *
- * 简单的四个（投斧 / 再生 / 俯冲 / 切属性）已经搬回奇想包
- * （`fantasy-packs.ts` 第三节），走的是同一个 `registerSkillEffect` 表。
- * 留在这里的是**要用规则层内部函数**的那些：hurtUnit、sweepDead、armySize…
- * 它们要搬，得先给技能上下文补口子。
- */
-/**
- * 招魂（暗夜死灵法师）：付这个兵的生产价格，把本回合倒下的一名友军拉回来。
- *
- * 三个刻意的选择：
- *   · **自动挑最贵的那个**。技能按钮不带选目标（引擎的 HERO_SKILL 没有目标字段），
- *     而"救便宜的那个"等于替玩家做了一笔亏本买卖——按造价排序，
- *     最贵的那次牺牲先被拉回来，这是唯一不需要额外操作、也不会被骂的判断。
- *   · **出场即"本回合不能动"**。走 makeUnit 的老规矩（moved/acted 都是 true），
- *     否则招魂就成了一次白送的行动，节奏上等于凭空多出一个回合。
- *   · **一条记录只能复活一次**。不标记的话，同一具尸体能被反复招起来，
- *     那就不是"复活"而是"无限兵源"，一条技能就能拖死整局。
- */
-SKILL_EFFECTS['raise-dead'] = (c) => {
-  const owner = c.self.owner;
-  // `turn >= 当前-1`：上一回合（对手刚打完的那一轮）+ 本回合。
-  // 只看"当前 turn"不够用——你的兵基本都死在对面回合里。
-  // 英雄不进名单：全场唯一，招魂再拉一个出来就变成"两个牢大"，
-  // 而"唯一"是英雄这条设计的根。活着的时候不能有两只，死了也不该被造出第二只。
-  const pool = (c.state.fallen ?? []).filter(
-    (r) =>
-      r.owner === owner &&
-      r.turn >= c.state.turn - 1 &&
-      !r.revived &&
-      !!c.state.unitTypes[r.type] &&
-      c.state.unitTypes[r.type]!.hero !== true,
-  );
-  if (pool.length === 0) {
-    c.result.ok = false;
-    c.result.reason = '本轮没有可招魂的友军（英雄不在其列）';
-    return;
-  }
-  // 造价高的排前面：钱是按生产价格付的，先救回最值钱的那一次牺牲
-  const ranked = [...pool].sort(
-    (a, b) =>
-      recruitCost(c.state, owner, c.state.unitTypes[b.type] as UnitTypeDef) -
-      recruitCost(c.state, owner, c.state.unitTypes[a.type] as UnitTypeDef),
-  );
-  const pick = ranked[0] as FallenRecord;
-  const def = c.state.unitTypes[pick.type] as UnitTypeDef;
-  const cost = recruitResCost(c.state, owner, def);
-  const me = c.state.players[owner];
-  if (!canPay(me, cost)) {
-    c.result.ok = false;
-    c.result.reason = `招魂「${def.name}」还差：${missingLabel(me, cost)}`;
-    return;
-  }
-  // 两格以内（2026-10-31 从"相邻一格"放宽）：混战里贴身的四格基本是满的。
-  // 落点按**施法者所在的那张图**找：月球上招魂，不该站起来一个地球单位。
-  const view = boardStateOf(c.state, c.self);
-  const spot = freeSpotWithin(view, c.self, pick.type, 2);
-  if (!spot) {
-    c.result.ok = false;
-    c.result.reason = '两格内没有能站起来的空地';
-    return;
-  }
-  payRes(me, cost);
-  c.api.spawn(c.state, owner, pick.type, spot.x, spot.y, boardIdOf(c.self));
-  pick.revived = true;
-  c.api.pushLog(
-    c.state,
-    owner,
-    `招魂：${def.name} 重新站起（支付 ${costLabel(cost)}，落位 ${spot.x},${spot.y}）`,
-    true,
-  );
-};
-/**
- * 圣旗（神圣骑士长）：半径内的友军（含自己）获得护甲、魔抗与阵列。
- *
- * 三样东西一起给，是因为它们各自单拎出来都不够看：+3 甲挡不住一轮集火、
- * +4 魔抗只对法师有用、阵列只免疫溅射。合起来才是"这一片阵线顶住了这一轮"，
- * 也才对得起一个英雄的一次出手。
- */
-SKILL_EFFECTS['holy-banner'] = (c) => {
-  const radius = c.skill.radius ?? 2;
-  const armorUp = c.skill.armorUp ?? 3;
-  const magicUp = c.skill.magicResUp ?? 4;
-  let n = 0;
-  for (const t of c.state.units) {
-    if (t.owner !== c.self.owner || t.hp <= 0) continue;
-    if (c.api.distance(t, c.self) > radius) continue;
-    t.buff = {
-      armor: armorUp,
-      magicRes: magicUp,
-      splashImmune: true,
-      // 撑到自己的下个回合开始：要保护的是**对面**那一个回合
-      turns: 1,
-      label: '圣旗',
-    };
-    n += 1;
-  }
-  if (n === 0) {
-    c.result.ok = false;
-    c.result.reason = '半径内没有友军';
-    return;
-  }
-  c.api.pushLog(c.state, c.self.owner, `圣旗：${n} 个友军获得护甲 +${armorUp}、魔抗 +${magicUp}、阵列`);
-};
-
-/**
- * 圣剑觉醒（圣剑勇者）：永久强化自己，并回一口血。
- *
- * 为什么是**永久**而不是"这一回合"：这个英雄的定位就是"越打越强"，
- * 它没有位移、没有控场，全部价值都压在"给它两三个回合，它就变成另一个兵"。
- * 加成写在单位上（`atkBonus` / `armorBonus` / `maxHpBonus`），不写兵种表——
- * 兵种表是这一局的公共表，动了它等于全场同名单位一起变强。
- */
-SKILL_EFFECTS['ascend'] = (c) => {
-  const atkUp = c.skill.atkUp ?? 8;
-  const armorUp = c.skill.armorUp ?? 2;
-  const hpUp = c.skill.hpUp ?? 30;
-  const magicAtkUp = c.skill.magicAtkUp ?? 0;
-  const magicResUp = c.skill.magicResUp ?? 0;
-  const heal = c.skill.power ?? 0.3;
-  c.self.atkBonus = (c.self.atkBonus ?? 0) + atkUp;
-  c.self.armorBonus = (c.self.armorBonus ?? 0) + armorUp;
-  c.self.maxHpBonus = (c.self.maxHpBonus ?? 0) + hpUp;
-  // 魔法段的两项：只在这条技能真的配了值时才写，免得老数据平白多出 0 字段
-  if (magicAtkUp) c.self.magicAtkBonus = (c.self.magicAtkBonus ?? 0) + magicAtkUp;
-  if (magicResUp) c.self.magicResBonus = (c.self.magicResBonus ?? 0) + magicResUp;
-  // 上限涨了，回血按**新的**上限算：先加上限再回血，这一口才吃得到自己刚长出来的那截
-  const max = maxHpOf(c.state, c.self);
-  const healed = Math.max(1, Math.round(max * heal)) + hpUp;
-  c.self.hp = Math.min(max, c.self.hp + healed);
-  const extra = (magicAtkUp ? `、魔攻 +${magicAtkUp}` : '') + (magicResUp ? `、魔抗 +${magicResUp}` : '');
-  c.result.log = `圣剑觉醒：攻 +${atkUp}、甲 +${armorUp}${extra}、生命上限 +${hpUp}，回复 ${healed} 点`;
-};
-
-/**
- * 陨卵能落在哪些格：曼哈顿半径 `reach` 内、棋盘里、那一格放得下蛋。
- *
- * `blast` 给了就再多筛一层"砸得到人"——界面高亮用这个口径。
- * 一处口径给两个消费者（界面高亮 / 效果实现兜底），避免"高亮了点下去说不行"。
- */
-export function eggDropCells(
-  s: GameState,
-  self: Unit,
-  reach: number,
-  blast?: number,
-  eggType = 'dragon-egg',
-): Array<{ x: number; y: number }> {
-  const foes =
-    blast === undefined
-      ? []
-      : s.units.filter((u) => u.owner !== self.owner && u.hp > 0);
-  const out: Array<{ x: number; y: number }> = [];
-  for (let dy = -reach; dy <= reach; dy += 1) {
-    for (let dx = -reach; dx <= reach; dx += 1) {
-      if (Math.abs(dx) + Math.abs(dy) > reach) continue;
-      const x = self.x + dx;
-      const y = self.y + dy;
-      if (!canStandAt(s, x, y, eggType)) continue;
-      if (blast !== undefined) {
-        const hits = foes.some((f) => Math.abs(f.x - x) + Math.abs(f.y - y) <= blast);
-        if (!hits) continue;
-      }
-      out.push({ x, y });
-    }
-  }
-  return out;
-}
-
-// 界面：把"能落蛋"的格子高亮出来（选点类技能的统一入口）。
-// 2026-11-10 起不再筛"砸得到人"——点空地也能放蛋，高亮就得跟着放宽，
-// 否则玩家会遇到"这一格能用却没亮"的反向挫败。
-registerSkillTargetCells('dragon-egg', ({ view, self, skill }) =>
-  // 落点按**施法者那张图**算：月面上放蛋，能点的格子是月球那一片
-  eggDropCells(view, self, skill.radius ?? 11, undefined, 'dragon-egg'),
-);
-
-/**
- * 陨卵（邪龙王）：在超大范围内落下一枚魔龙卵，落点周围吃一发暗属性魔法。
- *
- * 落点**由玩家选**（技能声明了 `targeting: 'point'`，界面会把合法格子高亮，
- * 点哪格就落哪格）。只有一种情况会退回自动挑：`c.target` 没传——
- * AI 走这条（它不需要"看一眼再决定"的操作节奏），旧复盘也走这条，
- * 所以老录像仍然能一模一样地重放。
- *
- * 自动挑的规则沿用原来的：按"这一发能打出最多伤害"选——先算每个可站格子里
- * 能覆盖到多少敌人、各吃多少，再挑总和最高的那个；并列时取扫描顺序里的第一个
- * （左上到右下），和改动前逐字一致，旧复盘才能重放成一模一样。
- *
- * 伤害走魔法段（不吃护甲、只被魔抗挡），再过一遍属性倍率——
- * 光属性的敌人会吃双倍，这正是邪龙王那条属性弱点的另一半。
- */
-SKILL_EFFECTS['dragon-egg'] = (c) => {
-  const reach = c.skill.radius ?? 6;
-  const blast = c.skill.power ?? 1;
-  const eggType = 'dragon-egg';
-  if (!c.state.unitTypes[eggType]) {
-    c.result.ok = false;
-    c.result.reason = '这个版本里没有魔龙卵';
-    return;
-  }
-  // 落点、遮挡、能砸到谁，全都按**施法者那张图**看：月球上放的卵不该去砸地球的人
-  const view = boardStateOf(c.state, c.self);
-  const foes = view.units.filter((u) => u.owner !== c.self.owner && u.hp > 0);
-
-  /*
-   * 玩家能点的格子 = 射程内放得下蛋的格子，**不要求周围有敌人**（2026-11-10）。
-   *
-   * 以前这里把"砸得到人"当合法性的一部分，于是想往空地上放蛋（等两回合后
-   * 孵出一条龙、当筹码用）会被回一句"那一格周围没有敌人"。卵本身是战力，
-   * 不是只能当陨石——所以合法性只看"落得下"，伤害交给下面那一段自己算：
-   * 一个都没砸到就写"这一下没砸到人"。
-   */
-  const spots = eggDropCells(view, c.self, reach, undefined, eggType);
-  if (spots.length === 0) {
-    c.result.ok = false;
-    c.result.reason = `陨卵只能落在 ${reach} 格内的空地上`;
-    return;
-  }
-
-  let best: { x: number; y: number } | null = null;
-  if (c.target) {
-    const hit = spots.find((p) => p.x === c.target!.x && p.y === c.target!.y);
-    if (!hit) {
-      c.result.ok = false;
-      // 两种失败要分开说：射程外 / 那一格放不下
-      const inReach =
-        Math.abs(c.target.x - c.self.x) + Math.abs(c.target.y - c.self.y) <= reach;
-      c.result.reason = !inReach
-        ? `陨卵只能落在 ${reach} 格内`
-        : '那一格放不下魔龙卵';
-      return;
-    }
-    best = hit;
-  } else {
-    /*
-     * 自动挑（AI / 旧复盘）：口径**故意不跟着放宽**——AI 只有当这一发能伤到人
-     * 才算"值得放"，而且老录像要能逐字重放（当年就是在"砸得到人"的格子里挑的）。
-     * 玩家手动点空地的自由不影响这条。
-     */
-    const legal = eggDropCells(view, c.self, reach, blast, eggType);
-    let bestScore = -1;
-    for (const p of legal) {
-      let score = 0;
-      for (const f of foes) {
-        if (Math.abs(f.x - p.x) + Math.abs(f.y - p.y) > blast) continue;
-        score += magicDamageOf(c.state, c.self, f);
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        best = p;
-      }
-    }
-    // 和旧行为对齐：自动挑的时候，"砸下去一个人都伤不到"不算找到落点。
-    // （手动选点不套这一条——玩家点的那一格，地是他自己挑的。）
-    if (bestScore <= 0) best = null;
-  }
-  if (!best) {
-    c.result.ok = false;
-    c.result.reason = '没有能砸到敌人的落点';
-    return;
-  }
-
-  c.api.spawn(c.state, c.self.owner, eggType, best.x, best.y, boardIdOf(c.self));
-  let hit = 0;
-  let dealt = 0;
-  for (const f of foes) {
-    if (Math.abs(f.x - best.x) + Math.abs(f.y - best.y) > blast) continue;
-    const fd = utype(c.state, f.type);
-    const raw = magicDamageOf(c.state, c.self, f);
-    const dmg = Math.max(0, Math.round(applyElementMul(raw, 'dark', fd.weak, fd.resist)));
-    if (dmg <= 0) continue;
-    // 扩展技能的直伤也算"敌人打过来的伤害"，走唯一出口才能被守御阵接走
-    hurtUnit(c.state, f, dmg, { source: c.self });
-    hit += 1;
-    dealt += dmg;
-  }
-  sweepDead(c.state);
-  c.result.log =
-    hit > 0
-      ? `陨卵落在 (${best.x},${best.y})：${hit} 个敌人共受 ${dealt} 点暗属性伤害`
-      : `陨卵落在 (${best.x},${best.y})，这一下没砸到人`;
-};
-SKILL_EFFECTS['mitosis'] = (c) => {
-  const def = utype(c.state, c.self.type);
-  const kid = def.splitInto;
-  if (!kid || !c.state.unitTypes[kid]) {
-    c.result.ok = false;
-    c.result.reason = '这个单位没有可裂出的形态';
-    return;
-  }
-  const spots: Array<{ x: number; y: number }> = [];
-  for (const [dx, dy] of DIRS) {
-    if (canStandAt(c.state, c.self.x + dx, c.self.y + dy, kid)) {
-      spots.push({ x: c.self.x + dx, y: c.self.y + dy });
-    }
-  }
-  if (spots.length < 4) {
-    c.result.ok = false;
-    c.result.reason = `周围只有 ${spots.length} 格空地，裂成四个需要 4 格`;
-    return;
-  }
-  const share = Math.max(1, Math.floor(c.self.hp / 4));
-  let left = c.self.hp;
-  // 把自己从棋盘上删掉
-  c.state.units = c.state.units.filter((x) => x.id !== c.self.id);
-  for (let i = 0; i < 4; i += 1) {
-    const spot = spots[i]!;
-    const born = makeUnit(c.state, c.self.owner, kid, spot.x, spot.y);
-    const hp = i === 3 ? Math.max(1, left) : share;
-    born.hp = Math.max(1, Math.min(maxHpOf(c.state, born), hp));
-    left -= hp;
-    c.state.units.push(born);
-  }
-};
-
-SKILL_EFFECTS['fuse'] = (c) => {
-  const def = utype(c.state, c.self.type);
-  const bossId = def.mergeInto;
-  if (!bossId || !c.state.unitTypes[bossId]) {
-    c.result.ok = false;
-    c.result.reason = '这个单位没有可合体的形态';
-    return;
-  }
-  if (c.state.units.some((x) => x.owner === c.self.owner && x.type === bossId && x.hp > 0)) {
-    c.result.ok = false;
-    c.result.reason = '牢大已经在场上了';
-    return;
-  }
-  const kin = c.state.units.filter((x) => x.owner === c.self.owner && x.type === c.self.type && x.hp > 0);
-  if (kin.length < 2) {
-    c.result.ok = false;
-    c.result.reason = '至少要有两只大史莱姆才能合体';
-    return;
-  }
-  const bossDef = utype(c.state, bossId);
-  const total = kin.reduce((n, x) => n + x.hp, 0);
-  const at = { x: c.self.x, y: c.self.y };
-  c.state.units = c.state.units.filter((n) => !kin.some((k) => k.id === n.id));
-  const boss = makeUnit(c.state, c.self.owner, bossId, at.x, at.y);
-  boss.hp = Math.max(1, Math.min(maxHpOf(c.state, boss), total));
-  c.state.units.push(boss);
-  pushLog(c.state, c.self.owner, `${kin.length} 只大史莱姆聚合，${bossDef.name}带着 ${boss.hp} 点生命归位`);
-};
-
 /**
  * 扩展自定义的单位操作（`UNIT_ACTION`）。
  *
@@ -8144,6 +8044,7 @@ function doHeroSkill(
   targetX?: number,
   targetY?: number,
   input?: string,
+  targetBoard?: BoardId,
 ): ActionResult {
   const u = s.units.find((x) => x.id === unitId);
   if (!u) return { ok: false, reason: '这里已经没有这个单位了' };
@@ -8204,11 +8105,13 @@ function doHeroSkill(
 
   const c: SkillCtx = {
     state: s, 
-    // 技能里的选点、范围、地形一律按施法者那张图（见 skill-hooks 的 view 契约）
-    view: boardStateOf(s, u),
+    // 施法者在哪张图（查"施法者脚下一格"用它）
+    board: boardIdOf(u),
+    // 选点落在哪张图：跨图技能才和 `board` 不同（见 `SkillCtx.targetBoard`）
+    targetBoard,
     self: u, 
     skill, 
-    api: abilityApi,
+    api: skillApi,
     target: (typeof targetX === 'number' && typeof targetY === 'number') ? { x: targetX, y: targetY } : undefined,
     input,
     result: { ok: true, log: `${def.name} 使用「${skill.name}」` }
@@ -8256,8 +8159,8 @@ export function eggSpots(s: GameState): Array<{ x: number; y: number }> {
       if (Math.abs(dx) + Math.abs(dy) > egg.radius) continue;
       const x = egg.x + dx;
       const y = egg.y + dy;
-      if (!inBounds(s, x, y)) continue;
-      if (canStandAt(s, x, y, egg.type)) out.push({ x, y });
+      if (!inBoundsOn(s, EARTH, x, y)) continue;
+      if (canStandAt(s, x, y, egg.type, {}, EARTH)) out.push({ x, y });
     }
   }
   return out;
@@ -8343,7 +8246,7 @@ function retireLostSeat(s: GameState, p: PlayerId): void {
   if (hasQuit(s, p)) return;
   // 无城席位天生 0 城，别把它的军队当成"丢城撤离"撤走
   if (isCitylessSeat(s, p)) return;
-  if (citiesOf(s, p).length > 0) return;
+  if (neutralFacilities(s.config) ? !isEliminated(s, p) : citiesOf(s, p).length > 0) return;
   const gone = withdrawUnits(s, p);
   if (gone === 0) return;
   pushLog(s, p, `${s.players[p].name} 的城市全部失守，${gone} 个单位撤离战场`, true);
@@ -8444,6 +8347,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
 
     // 1. 按固定顺序遍历身上的状态，查表执行效果
     for (const [key, val] of orderedStatuses(u.status)) {
+      if (isImmuneToStatus(s, u, key)) continue;
       const def = STATUS_REGISTRY[key];
       if (def?.onTurnStart) {
         /*
@@ -8614,7 +8518,7 @@ function runTurnStart(s: GameState, u: Unit, p: PlayerId, from: number, to: numb
   if (hooks.length === 0) return;
   runStaged(
     hooks,
-    { state: s, view: boardStateOf(s, u), self: u, owner: p, rested, healable: canBeHealedOn(s, u), api: abilityApi },
+    { state: s, board: boardIdOf(u), self: u, owner: p, rested, healable: canBeHealedOn(s, u), api: abilityApi },
     { from, to },
   );
 }
@@ -8706,7 +8610,15 @@ function doEndTurn(s: GameState): ActionResult {
     if (u.owner !== prevPlayer || u.hp <= 0) continue;
     const hooks = stagedOfUnit<TurnEndCtx>(s, u, 'onTurnEnd');
     if (hooks.length === 0) continue;
-    runStaged(hooks, { state: s, view: boardStateOf(s, u), self: u, owner: prevPlayer, api: abilityApi });
+    runStaged(hooks, {
+      state: s,
+      board: boardIdOf(u),
+      self: u,
+      owner: prevPlayer,
+      api: abilityApi,
+      // 和扩展层 `TurnEndCtx.hurt` 同一条路：只把血扣到 0，清场归 sweepDead
+      hurt: (target: Unit, amount: number) => hurtUnit(s, target, amount, { attrition: true }),
+    });
   }
   if (activeExpansions(s).some((e) => e.hooks.onTurnEnd)) sweepDead(s);
 
@@ -8796,6 +8708,11 @@ export function cityName(city: City): string {
  * 和单格判定（`tileVisibleTo`，攻击合法性用）。两边各写一遍来源，
  * 迟早出现"画出来是亮的、却打不着"或者反过来。来源只此一份。
  */
+/** `query.ts` 的 `canSeeTileOn` 靠这个拿到"谁看得见"（几何那一层只认圆） */
+registerVisionSources((s, p, fn) => {
+  forEachVisionSource(s, p, (board, x, y, r) => fn({ board, x, y, r }));
+});
+
 function forEachVisionSource(
   s: GameState,
   p: PlayerId,
@@ -8806,7 +8723,7 @@ function forEachVisionSource(
     fn(boardIdOf(u), u.x, u.y, visionOf(s, u));
   }
   for (const city of s.cities) {
-    if (city.owner !== p) continue;
+    if (city.owner !== p || !isActiveCity(city)) continue;
     for (const t of cityTiles(city)) fn(boardIdOf(city), t.x, t.y, CONFIG.cityVision);
   }
 }
@@ -8829,19 +8746,25 @@ function forEachVisionSource(
  * 关掉迷雾之后双方都看得见整张地图，但打一个没人看见的目标依然不该成立——
  * 这条判据就是"看全图 ≠ 能打全图"。
  */
-export function canSeeTile(s: GameState, side: PlayerId, x: number, y: number): boolean {
-  if (s.config.godMode === true) return true;
+export function canSeeTile(s: GameState, side: PlayerId, x: number, y: number, board = EARTH): boolean {
   /*
-   * **城市是公开信息**：城墙就在那儿，归属和耐久从不藏。
-   * 所以城格永远"看得见"——攻城不受视野限制，这一条和面板上的口径一致
-   * （"城市归属和耐久是公开信息"），否则迷雾里连城都拆不了。
+   * 几何部分（视野圈 / 城格 / 点亮 / 侦察）在 `query.ts` 的 `canSeeTileOn`：
+   * 那个文件只做纯查询，扩展可以直接 import 它，不会把整个规则层拖进来。
+   *
+   * 这里只补**扩展那一层**（`extraVision`）——它只有规则层知道，
+   * 因为它要跑钩子。顺序和以前一样：先问几何，问不到再看扩展给了什么。
    */
-  const tile = s.tiles[y * s.w + x];
-  if (tile?.cityId) return true;
-  if ((s.revealed?.length ?? 0) > 0 && s.revealed!.some((r) => r.i === y * s.w + x && r.until >= s.turn)) {
-    return true;
+  if (canSeeTileOn(s, side, board, x, y)) return true;
+  // 额外视野只有地球的索引，别的图直接跳过
+  if (board !== EARTH) return false;
+  if (s.config.godMode === true) return false;
+  if (tileAtOn(s, board, x, y)?.cityId) return true;
+  const i = idxOn(s, EARTH, x, y);
+  for (const e of activeExpansions(s)) {
+    const extra = e.hooks.extraVision?.({ state: s, player: side });
+    if (extra && extra.includes(i)) return true;
   }
-  return visibleTilesOn(s, side).has(y * s.w + x);
+  return false;
 }
 
 export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): Set<number> {
@@ -8951,7 +8874,7 @@ export function tileVisibleTo(
   if (lit) return true;
   // 额外视野只有地球的索引，别的图直接跳过
   if (id === EARTH) {
-    const i = idx(s, x, y);
+    const i = idxOn(s, EARTH, x, y);
     for (const e of activeExpansions(s)) {
       const extra = e.hooks.extraVision?.({ state: s, player: p });
       if (extra && extra.includes(i)) return true;
@@ -9004,12 +8927,31 @@ export function unitInSightOf(s: GameState, p: PlayerId, u: Unit): boolean {
  * 必须每次状态迁移后都跑一次，否则幽灵位置会停在上上个回合。
  * 这段逻辑放在规则内核里而不是 UI 里，就是为了让它不可被忘记。
  */
+/**
+ * 「黑暗动乱 × 浓雾蔽野」要抹掉记忆的格（2026-12-01）。
+ *
+ * 两个扩展没同时开 → 返回 `null`（连一次数组分配都不做）。
+ * 同时开 → 返回当前暗影覆盖的地球格号。
+ *
+ * 为什么单独抽一个函数：`refreshMemory` 里有四处要问这件事，
+ * 而且这个判断以后可能还要加条件（比如"只有仙境以上才抹"），
+ * 散在四处迟早改漏一处。
+ */
+function shadowErasureCells(s: GameState): ReadonlySet<number> | null {
+  const ids = s.config.expansionIds ?? [];
+  if (!hidesTerrainInFog(ids)) return null;
+  if (!ids.includes('dark-turmoil')) return null;
+  const cells = s.overlays?.shadow;
+  if (!cells || cells.length === 0) return null;
+  return new Set(cells);
+}
+
 export function refreshMemory(s: GameState): void {
   if (!s.fog) return;
 
   // 只有「浓雾蔽野」需要地形与城市的记忆：它把地图也遮了，
   // 走过的地方必须留下个样子，否则第二次经过等于第一次来。
-  const keepMap = s.config.expansionIds.includes('blackout');
+  const keepMap = hidesTerrainInFog(s.config.expansionIds);
   const ids = boardIds(s);
 
   for (const p of seatsOf(s)) {
@@ -9021,6 +8963,9 @@ export function refreshMemory(s: GameState): void {
      */
     const visByBoard: Record<BoardId, Set<number>> = {};
     for (const id of ids) visByBoard[id] = visibleTilesOn(s, p, id);
+    for (const mark of s.revealed ?? []) {
+      if (mark.until >= s.turn) visByBoard[EARTH]!.add(mark.i);
+    }
 
     const mem = s.memory[p];
     const aliveIds = new Set(s.units.map((u) => u.id));
@@ -9054,6 +8999,19 @@ export function refreshMemory(s: GameState): void {
       return !vis || !vis.has(idxOn(s, id, k.x, k.y));
     });
 
+    const ownBridges = new Set(s.units.filter((u) => u.owner === p && s.unitTypes[u.type]?.bridges).map((u) => u.id));
+    for (const id of ids) {
+      const board = boardOf(s, id);
+      const remembered = mem.bridgesByBoard?.[id] ?? {};
+      for (const i of visByBoard[id]!) {
+        const bridge = bridgeAt(board.tiles[i]);
+        if (bridge?.source === 'map' || bridge?.source === 'built' ||
+            (bridge?.source === 'unit' && !ownBridges.has(bridge.unitId))) remembered[i] = true;
+        else delete remembered[i];
+      }
+      if (Object.keys(remembered).length > 0) (mem.bridgesByBoard ??= {})[id] = remembered;
+    }
+
     if (!keepMap) continue;
 
     /*
@@ -9072,9 +9030,33 @@ export function refreshMemory(s: GameState): void {
         const tile = board.tiles[i];
         if (tile) store[i] = tile.terrain;
       }
+      /*
+       * ── 黑暗动乱 × 浓雾蔽野：暗影把记忆抹掉（2026-12-01，作者纠正）──
+       *
+       * 语义是**"这格变回从没探索过"**，不是"这一帧不给看"。
+       *
+       * ── 为什么必须在这里删，而不是"暗影在时不写"──────────────
+       *
+       * 第一版只做了"暗影格别写进记忆"。那有个致命的洞：
+       * **暗影移开之后**，那格就重新被正常写进记忆 —— 于是玩家看到
+       * "刚才黑的那片现在又能看了"，直接反推出"那里刚才有诡异"。
+       * 这比不做还糟：等于给玩家一个免费的怪物位置提示。
+       *
+       * 现在改成**主动删**：每回合末把暗影覆盖的格从记忆里抹掉。
+       * 它立刻退回"未探索"，下次玩家自己走过去，走正常的开视野流程
+       * 就能重新记住——直到暗影再来一次。
+       *
+       * 删完再 `store` 里那份也要同步（下面 `mem.tiles` 是从 `store` 拷过去的）。
+       */
+      if (id === EARTH) {
+        const shadow = shadowErasureCells(s);
+        if (shadow) {
+          for (const i of shadow) delete store[i];
+        }
+      }
       if (id === EARTH) {
         mem.tiles ??= {};
-        for (const [key, terrain] of Object.entries(store)) mem.tiles[Number(key)] = terrain;
+        mem.tiles = {...store};
       }
     }
 
@@ -9084,7 +9066,7 @@ export function refreshMemory(s: GameState): void {
     for (const city of s.cities) {
       if (boardIdOf(city) !== EARTH) continue;
       // 沾到城的任意一格就算见过：城格是实心的，视野一定先落在它身上
-      if (!cityTiles(city).some((t) => earthVis.has(idx(s, t.x, t.y)))) continue;
+      if (!cityTiles(city).some((t) => earthVis.has(idxOn(s, EARTH, t.x, t.y)))) continue;
       const snap = { owner: city.owner, era: city.era, ruined: city.ruined === true, seenAt: s.turn };
       const known = mem.cities.find((c) => c.id === city.id);
       if (known) Object.assign(known, snap);
@@ -9097,3 +9079,89 @@ export function refreshMemory(s: GameState): void {
 export function playerHasActions(s: GameState): boolean {
   return unitsOf(s, s.current).some((u) => canMove(u) || canAttack(u));
 }
+
+/**
+ * 把这一格上的战利品收进 `picked`（按拾取者记账）。
+ *
+ * 只有肉鸽会开 `drops`；普通对局里这是空转。
+ */
+/** 一档箱爆钥匙的概率（2026-11-29 定：三成半，够用又不至于满地是钥匙） */
+const KEY_DROP_CHANCE = 0.35;
+
+function pickUpAt(s: GameState, unit: Unit): void {
+  /*
+   * 只有"能结算的人"才开箱/拾取（2026-11-29）。
+   * 不然敌人一路走过把箱子吃干净，玩家到那儿只剩空气。
+   */
+  if (s.lootOwner !== unit.owner) return;
+  /*
+   * 先开箱（2026-11-29）：脚下的箱子把里面的东西摊到地上，
+   * 然后走正常的拾取流程——**"开"和"捡"是同一步**，玩家不用多点一次。
+   */
+  if (s.chests && s.chests.length > 0) {
+    const here = s.chests.filter((c) => c.x === unit.x && c.y === unit.y);
+    if (here.length > 0) {
+      s.drops = s.drops ?? [];
+      const opened: number[] = [];
+      for (const c of here) {
+        /*
+         * 二档以上是上锁的（2026-11-29）：**得先有钥匙**。
+         * 没钥匙就留在原地——这一步只是"走到了锁着的箱子前"，不开。
+         */
+        if (c.tier >= 2) {
+          if ((s.lootKeys ?? 0) <= 0) continue;
+          s.lootKeys = (s.lootKeys ?? 0) - 1;
+        }
+        s.drops.push({ x: c.x, y: c.y, fromType: `chest:${c.tier}` });
+        opened.push(c.tier);
+        /*
+         * 一档箱有概率顺手给一把钥匙（2026-11-29 用户点名）。
+         * 用确定性公式而不是 Math.random：同一局同一格永远同一个结果，回放才对得上。
+         */
+        if (c.tier === 1) {
+          const roll = (Math.abs(Math.imul(c.x * 73856093 ^ c.y * 19349663 ^ s.turn, 31)) % 100) / 100;
+          if (roll < KEY_DROP_CHANCE) s.drops.push({ x: c.x, y: c.y, fromType: 'key' });
+        }
+      }
+      if (opened.length > 0) {
+        s.chests = s.chests.filter((c) => !(c.x === unit.x && c.y === unit.y));
+      }
+    }
+  }
+  if (!s.drops || s.drops.length === 0) return;
+  const left: { x: number; y: number; fromType: string }[] = [];
+  for (const d of s.drops) {
+    if (d.x !== unit.x || d.y !== unit.y) {
+      left.push(d);
+      continue;
+    }
+    if (d.fromType === 'key') {
+      // 钥匙直接进计数，不占 3 格、也不进拾取账
+      s.lootKeys = (s.lootKeys ?? 0) + 1;
+      continue;
+    }
+    s.picked = s.picked ?? [];
+    s.picked.push({ unitId: unit.id, fromType: d.fromType });
+  }
+  s.drops = left;
+}
+
+/*
+ * 给太空包的几个技能注入规则层的查询。
+ *
+ * ── 为什么要在**这里**装 ──────────────────────────────────
+ *
+ * `space/orbital-drop.ts` 需要 `visibleTilesOn`（视野）。直接从那个文件
+ * `import { visibleTilesOn } from '../rules.ts'` 会形成
+ * `rules → expansions → space-age → orbital-drop → rules` 的**静态环**，
+ * 于是 `mark-registry.ts` 在环里读到 `EXPANSIONS` 时报
+ * `Cannot access 'EXPANSIONS' before initialization`（2026-12-03 踩过，
+ * 当时规则书直接生成不出来）。
+ *
+ * 本文件处在环的末端：模块顶层跑完时一切都已就绪。在这里把函数**传进去**，
+ * 那个文件就只需要拿到一个变量，不再 import 本文件。
+ *
+ * 函数声明会提升，所以放在文件末尾也拿得到 `visibleTilesOn`。
+ */
+installOrbitalDrop({ visibleTilesOn });
+installReturnToOrbit();

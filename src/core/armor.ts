@@ -1,3 +1,6 @@
+import { earthW, earthTiles, inBoundsOn } from './query.ts';
+import { EARTH } from './board.ts';
+import { surfaceTerrain } from "./bridges.ts";
 /**
  * 「装甲与装配」的数据表与工具（时代 7）。
  *
@@ -1128,9 +1131,15 @@ export type WeaponPick =
  * 不传 `weaponId` 时退到"第一件能开火的武器"，再退到撞击——这样界面只发一个
  * ATTACK 也能用，AI 也不会因为没挑武器就哑火。
  */
-export function resolveArmorWeapon(s: GameState, u: Unit, weaponId: string | undefined, turn: number): WeaponPick {
+export function resolveArmorWeapon(
+  s: GameState,
+  u: Unit,
+  weaponId: string | undefined,
+  turn: number,
+  eligible: (w: WeaponProfile) => boolean = () => true,
+): WeaponPick {
   const off = offlineModules(s, u);
-  const list = weaponsOf(u).filter((x) => !off.has(x.id));
+  const list = weaponsOf(u).filter((x) => !off.has(x.id) && eligible(x.w));
 
   if (weaponId) {
     const own = weaponsOf(u).find((x) => x.id === weaponId);
@@ -1268,10 +1277,6 @@ export interface DeviceTarget {
   targetId?: string;
 }
 
-function inBounds(s: GameState, x: number, y: number): boolean {
-  return x >= 0 && y >= 0 && x < s.w && y < s.h;
-}
-
 /** 八邻 */
 function around(u: { x: number; y: number }): { x: number; y: number }[] {
   const out: { x: number; y: number }[] = [];
@@ -1297,15 +1302,15 @@ function isAirDef(def: UnitTypeDef | undefined): boolean {
  *   · 空中和地面**可以同格**（这条是 4.1 定的，别按"有人就挡住"写）。
  */
 function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean {
-  if (!inBounds(s, x, y)) return false;
-  const tile = s.tiles[y * s.w + x];
+  if (!inBoundsOn(s, EARTH, x, y)) return false;
+  const tile = earthTiles(s)[y * earthW(s) + x];
   if (!tile) return false;
   const def = s.unitTypes[mover.type];
   const air = isAirDef(def);
   if (!air) {
     if (def?.domain === 'water') {
       if (!navigable(tile.terrain)) return false;
-    } else if (!passable(tile.terrain)) return false;
+    } else if (!passable(surfaceTerrain(tile))) return false;
   }
   for (const other of s.units) {
     if (other.id === mover.id || other.hp <= 0) continue;
@@ -1325,7 +1330,7 @@ function teleportTo(s: GameState, u: Unit, target: DeviceTarget | undefined, max
   const x = target?.x;
   const y = target?.y;
   if (typeof x !== 'number' || typeof y !== 'number') return '要指定落点';
-  if (!inBounds(s, x, y)) return '落点越界';
+  if (!inBoundsOn(s, EARTH, x, y)) return '落点越界';
   if (Math.abs(x - u.x) + Math.abs(y - u.y) > max) return `这件设备只有 ${max} 格`;
   if (x === u.x && y === u.y) return '已经在那一格了';
   if (!standableFor(s, u, x, y)) return '那一格站不住';
@@ -1385,7 +1390,7 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
     case 'smoke': {
       let n = 0;
       for (const sp of [{ x: u.x, y: u.y }, ...around(u)]) {
-        if (!inBounds(s, sp.x, sp.y)) continue;
+        if (!inBoundsOn(s, EARTH, sp.x, sp.y)) continue;
         const here = marksAt(s, sp.x, sp.y).filter(
           (k) => k.kind === SMOKE_KIND && k.owner === u.owner,
         );
@@ -1419,8 +1424,8 @@ export function doUseDevice(s: GameState, unitId: string, deviceId: string, targ
       for (const sp of around(u)) {
         if (n >= 2) break;
         if (!standableFor(s, u, sp.x, sp.y)) continue;
-        const tile = s.tiles[sp.y * s.w + sp.x];
-        if (!tile || !passable(tile.terrain)) continue;
+        const tile = earthTiles(s)[sp.y * earthW(s) + sp.x];
+        if (!tile || !passable(surfaceTerrain(tile))) continue;
         if (marksAt(s, sp.x, sp.y).some((k) => k.kind === MINE_KIND)) continue;
         addMark(s, { kind: MINE_KIND, owner: u.owner, x: sp.x, y: sp.y, charges: 1 });
         n += 1;

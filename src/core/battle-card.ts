@@ -8,6 +8,7 @@
  * 数据全部来自 GameState，不依赖录制器：关掉"详细记录"的局也要能出卡。
  * 唯一借用的历史信息是 `city.capturedTurn`（攻陷回合），那是规则自己写的。
  */
+import { earthW, earthH } from './query.ts';
 import { citiesOf, cityName, sameTeam, teamOf, unitsOf, utype } from './rules.ts';
 import { seatsOf } from './types.ts';
 import type { GameState, PlayerId } from './types.ts';
@@ -107,7 +108,7 @@ function firstCaptureTurn(
   let best: { turn: number; city: string } | null = null;
   for (const c of s.cities) {
     // 按**队**找：同盟局里"你们第几回合破的城"，不该只看 winner 那一席的城
-    if (!by.includes(c.owner) || c.capturedTurn === undefined) continue;
+    if (!c.owner || !by.includes(c.owner) || c.capturedTurn === undefined) continue;
     if (!best || c.capturedTurn < best.turn) {
       best = { turn: c.capturedTurn, city: cityName(c) };
     }
@@ -185,7 +186,7 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string): Batt
 
   const steps: string[] = [];
   steps.push(
-    `开局：${s.w}×${s.h}，第 ${s.config.startEra ?? 1} 代起手` +
+    `开局：${earthW(s)}×${earthH(s)}，第 ${s.config.startEra ?? 1} 代起手` +
       ((s.config.expansionIds?.length ?? 0) > 0 ? `，${s.config.expansionIds!.length} 个扩展` : ''),
   );
   if (cap) {
@@ -203,7 +204,7 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string): Batt
     me,
     // 按队判：同盟局里队友赢了也是"你赢了"，否则蓝方打开卡会看到"失败"
     iWon: s.winner ? sameTeam(s, s.winner, me) : false,
-    board: `${s.w}×${s.h}`,
+    board: `${earthW(s)}×${earthH(s)}`,
     turns: s.turn,
     winTurn,
     mvp,

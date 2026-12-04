@@ -14,9 +14,12 @@
  * rules.ts 一行都不用改。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
+import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
-import type { MapStyleBuild } from './mapgen.ts';
+import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
+import type { TerrainDef } from './terrain-defs.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -30,7 +33,7 @@ import type { AbilityDef } from './abilities.ts';
 import type { MarkKindDef } from './marks.ts';
 // 光环的声明式数据。同样只 import type：auras.ts 才是合并实现，
 // 而且它反过来要用 activeExpansions，写反了就是一个环。
-import type { AbilityApi, AuraSpec } from './ability-hooks.ts';
+import type { AbilityApi, AuraSpec, HitCtx } from './ability-hooks.ts';
 import type { AiGoal } from './ai-goal.ts';
 // 五个时代兵种包放在单独文件里：六十多个单位的数据摆在这里会把钩子表淹掉。
 // 循环依赖是安全的——那边只 `import type`，运行时没有回指。
@@ -39,8 +42,14 @@ import { FANTASY } from './fantasy-packs.ts';
 import { CITY_WORKS } from './city-works.ts';
 import { SEASONS } from './seasons/index.ts';
 import { SPACE_AGE } from './space/space-age.ts';
-import { SPACE_WAR } from './space/space-war.ts';
-import { HEIGHT_TERRAIN } from './height-terrain.ts';
+/*
+ * 「地形高差」2026-12-03 并进本体，**不再是扩展包**：
+ * 高度表、爬坡、俯射、地形视野都在 `height-terrain.ts`，由 rules.ts 直接读；
+ * 六种等高线地貌也进了本体地图生成器。这里不再 import 任何东西。
+ */
+import { BLACKOUT } from './blackout.ts';
+import { LAST_STAND } from './last-stand.ts';
+export { LAST_STAND_BONUS } from './last-stand.ts';
 //修真扩展包
 import { CULTIVATION_PACK } from './cultivation-packs.ts';
 import { DARK_TURMOIL } from './dark-turmoil-packs.ts';
@@ -600,6 +609,23 @@ export interface ExpansionHooks {
   modifyUpgradeCost?: (c: UpgradeCostCtx) => number | null;
   /** 有副作用：单位被消灭之后 */
   onUnitKilled?: (c: KillCtx) => void;
+  /**
+   * 有副作用：**施工完成的那一刻**（工地变成正式建筑）。
+   *
+   * 两条路都要喊：回合开始到账完工（`advanceConstruction`）和
+   * 工兵当场补最后一把力（`doBuild`）。只喊一边的话，"补完最后一下"建出来的
+   * 东西永远不会触发钩子，而这正是老玩家最常用的盖法。
+   *
+   * 第一个用户是月球定居点：它完工的那一刻要从"建筑"变成"一座城"。
+   */
+  onUnitBuilt?: (c: { state: GameState; unit: Unit }) => void;
+  /**
+   * 有副作用：**一座城被打成废墟**的那一刻（守军还没被挤出去）。
+   *
+   * 建筑被拆没有城市那条流程，所以想"城塌了就怎样"的扩展只能挂这里。
+   * 第一个用户是月球定居点：它被打塌时**不留废墟**——直接从场上消失。
+   */
+  onCityRazed?: (c: { state: GameState; city: City; prevOwner: PlayerId | null }) => void;
   /** 有副作用：某方回合开始时 */
   onTurnStart?: (c: TurnStartCtx) => void;
   /** 有副作用：某方回合结束时（可以扣血、扣钱、写战报） */
@@ -783,7 +809,7 @@ export interface ExpansionHooks {
    * 和 `redactUnit` 分工不同：那个是"看得见这个人，抹掉他兜里的东西"，
    * 这个是"连人影都不给"。空间站的舱段是第一个用户——敌方空间站的**外形**
    * 是公开的（甲板铺到哪了大家都看得见），但舱段装的是什么、装在哪，
-   * 只能靠轨道轰击一格一格试出来。
+   * 只能靠轨道剪一格一格试出来。
    *
    * 三条约定和 `redactUnit` 一样（只对非自己的单位调用、观战不裁）。
    * 额外一条：**记忆也要过这道闸**。否则"曾经看过"会在 `memory.known` 里
@@ -957,7 +983,17 @@ export interface UnitAiCtx {
   allies: Unit[];
 }
 
-/** 扩展的回答。只有两项，别再扩。 */
+/**
+ * 扩展的回答。
+ *
+ * 三个出口，按"管得多到少"排：
+ *   · `claim` —— **整回合归我**（总指挥闭嘴）
+ *   · `must`  —— 这一手必须做（其余仍归总指挥）
+ *   · `add`   —— 加分表里塞几条（大家一起排序）
+ *
+ * 别再加第四个。加之前先想清楚：是"更想"还是"归我管"，
+ * 中间地带越多，调试时越说不清"这一步到底谁决定的"。
+ */
 export interface UnitAiResult {
   /**
    * 这个兵"自己想做"的动作。
@@ -977,6 +1013,44 @@ export interface UnitAiResult {
    * 它会被一次普攻抢走——普攻的分常常比"看起来很重要但没伤害"的动作高。
    */
   must?: { action: Action; reason?: string };
+  /**
+   * **接管**：这一回合这个兵归扩展管，总指挥给的候选全部作废。
+   *
+   * ── 和 `must` 差在哪 ─────────────────────────────────────────────
+   *
+   * · `must` 只保证"有一手必须做"，做完总指挥接着管其余的；
+   * · `claim` 是整回合归扩展，扩展自己排优先级，总指挥一个字都不许插。
+   *
+   * 有了它，扩展写的剧本行为才**不会随核心 AI 换版本而失真**：
+   * 以前单兵 AI 只能往打分表里塞意见（还要乘 `aiAutonomy`），
+   * 核心 AI 一换打分口径，"回家"就可能被"拆迁"压过去。
+   *
+   * ── 纪律（2026-12-01 作者定）────────────────────────────────────
+   *
+   * · 只准单兵动作，白名单见 `unit-ai.ts` 的 `ALLOWED_ACTIONS`
+   *   ——**不准**招募、升级、结束回合、改策略（那些是席位级的决定，
+   *   一个兵不该替整家花钱）；
+   * · **只准接管自己**，不能替别的兵做主。想让仆从跟着走，
+   *   让仆从自己也写一条 `claim`——各管各的，比"一个兵接管一批"好查得多。
+   *
+   * ── 两个必须分清的写法 ───────────────────────────────────────────
+   *
+   * · 不返回 `claim`（`undefined`）= **没接管**，总指挥照常管；
+   * · 返回 `claim: { actions: [] }` = **接管了，但这一回合原地不动**。
+   *
+   * 后一种是"我决定待着"，不是"我不干预"。仙帝待在沉眠地就是这种。
+   */
+  claim?: {
+    /**
+     * 这个兵这一回合想做的事，**按数组顺序**执行。
+     *
+     * 排在前面的先做。做不到的（被拒 / 冷却 / 距离不够）会自动跳过，
+     * 接着试下一条——所以不必自己排"万一失败怎么办"。
+     */
+    actions: Action[];
+    /** 为什么接管。只写进 AI 日志，不显示给玩家。调试时全靠这一行 */
+    reason?: string;
+  };
 }
 
 /** 一个行为表。实现跟着扩展走，删掉扩展就跟着消失（和 abilities / marks 同构）。 */
@@ -1007,6 +1081,14 @@ export interface Expansion {
    */
   summary: string;
   hooks: ExpansionHooks;
+  draftGroup?: 'naval' | 'air' | 'era';
+  draftSynergies?: ReadonlyArray<{ units: readonly [string, string]; score: number }>;
+  /** 处理单位身上已存在的技能增益，在常驻属性命中钩子之前运行。 */
+  onSkillBuffHit?: (ctx: HitCtx, status: NonNullable<Unit['status']>, hasElementHook: boolean) => void;
+  /** 为本局启用的扩展追加最终攻击力明细。 */
+  adjustDisplayedAttack?: (state: GameState, unit: Unit, attack: number) => { value: number; label: string } | undefined;
+  /** 只为本局启用的扩展追加单位说明。 */
+  unitDescription?: (state: GameState, owner?: PlayerId) => string | undefined;
   /**
    * 这个扩展带来的**兵种能力**：名字、说明、以及实现（钩子）。
    *
@@ -1159,6 +1241,20 @@ export interface Expansion {
    * 所以老存档、老对局不会被新地形污染。
    */
   terrains?: readonly Terrain[];
+  /**
+   * 这个扩展带来的地形的**完整定义**（2026-12-03 步 7）。
+   *
+   * `terrains` 原来只写一个名字，定义（通行、防御、高度、视野、字符、说明）
+   * 却躺在核心的 `terrain-defs.ts` 里——"扩展引入的地形"和"核心认识的地形"
+   * 是同一件事，那正是扩展污染核心。现在定义跟着扩展走：
+   *   · 勾了它，`terrainTableFor()` 把这几条并进这一局的地形表；
+   *   · 没勾，核心连这几个名字都不认识（读存档时按虚空兜底 + 警告）。
+   *
+   * 两个字段并存：`terrains` 仍然是"名字清单"（画笔、地图生成器读它），
+   * `terrainDefs` 是"定义"。只写名字不写定义会被测试拦下来。
+   */
+  terrainDefs?: readonly TerrainDef[];
+  mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。
    *
@@ -1316,19 +1412,6 @@ export function turnOrderBonusFor(size: number): number {
 }
 
 /**
- * 「哀兵必胜」的攻击加成比例。
- *
- * 10% 这个量级是挑过的：它够让劣势方在野战里换得更划算，但又小于
- * "差一个时代"的兵种差距（同代民兵 atk 10，下一时代的中坚大约 14~16，
- * 也就是 40%~60%）。所以它撮合对局，但翻不了盘——这正是这条规则该待的位置：
- * 给丢城的一方一口气，不给它一条捷径。
- *
- * 伤害是整数，10% 在低伤害上会被取整放大（10 → 11 是 10%，5 → 6 就是 20%），
- * 这是刻意的：小伤害的兵本来就该从这条规则里受益更多。
- */
-export const LAST_STAND_BONUS = 0.1;
-
-/**
  * 「老兵不死」在城市地块上的每回合回复比例（占最大生命）。
  *
  * 8% 这个数是按"两回合回一次有效攻击"挑的：蒸汽时代一轮集火大约打掉 30%~40%，
@@ -1336,17 +1419,6 @@ export const LAST_STAND_BONUS = 0.1;
  * 再高（比如 15%）会让攻城变成谁先撤谁赢的拉锯，那就不是在打，是在耗。
  */
 export const VETERAN_CITY_HEAL = 0.08;
-
-/**
- * 「哀兵必胜」的伤害修正，野战和攻城共用一份，免得两边取整规则走散。
- *
- * 靠 state.firstCityLost 而不是"当前城数"：城会被抢回来，抢回来那一刻
- * 当前城数就复原了，只有这条记录留得住"谁先丢的"。加成跟着人走、不跟着城走，
- * 所以抢回城之后它也不会消失。
- */
-function lastStandDamage(state: GameState, owner: PlayerId, damage: number): number {
-  return state.firstCityLost === owner ? Math.round(damage * (1 + LAST_STAND_BONUS)) : damage;
-}
 
 /**
  * 这一族兵算不算**陆地单位**。
@@ -1419,7 +1491,7 @@ export const EXPANSIONS: Expansion[] = [
         let healed = 0;
         for (const u of state.units) {
           if (u.owner !== player || u.hp <= 0) continue;
-          const tile = state.tiles[u.y * state.w + u.x];
+          const tile = earthTiles(state)[u.y * earthW(state) + u.x];
           if (!tile?.cityId) continue;
           const city = state.cities.find((c) => c.id === tile.cityId);
           if (!city || city.owner !== player || city.ruined) continue;
@@ -1444,7 +1516,7 @@ export const EXPANSIONS: Expansion[] = [
     summary: '站在森林或丘陵上的单位额外 +2 护甲（吃破甲，也挡得住低时代攻击）。',
     hooks: {
       modifyArmor: ({ state, defender, armor }) => {
-        const tile = state.tiles[defender.y * state.w + defender.x];
+        const tile = earthTiles(state)[defender.y * earthW(state) + defender.x];
         if (tile && (tile.terrain === 'forest' || tile.terrain === 'hill')) {
           return armor + 2;
         }
@@ -1493,24 +1565,7 @@ export const EXPANSIONS: Expansion[] = [
       modifyVision: ({ base }) => Math.max(1, base - 1),
     },
   },
-  {
-    id: 'blackout',
-    name: '浓雾蔽野',
-    blurb: '连地图也遮住，走过才记得。',
-    summary:
-      '基础规则的雾只遮单位，地图永远看得见。这个扩展把地图本身也遮掉：没去过的格连地形和城市都不画，只剩一片黑。走过的地方会留在记忆里——地形按上次看到的样子画（压暗），城画成虚线框的"旧情报"，敌人的位置停在最后被看见的那一格。而且迷雾锁定开启、不能关掉；对面的金币也看不见（HUD 上只有一个「?」）。',
-    // 纯表现层扩展：不改任何规则数值，只让渲染层把"没去过"画成空白，
-    // 顺带让 HUD 藏起对面的金币（见 ui/panel.ts 的 resLine）——
-    // 两件事是同一个意思：看不见的东西不该出现在屏幕上。
-    //
-    // 为什么不连 AI 一起遮：地形是静态的，走一遍就记住了，让 AI 忘掉地形
-    // 只会让它的寻路整体失灵（一支部队卡在山口来回走），而不是变成"更笨的对手"。
-    // 单位迷雾照旧——AI 本来就只拿 playerView，看不到视野外的敌人。
-    // （玩家这边的"记忆里的地形"也只画不改：它进 PlayerView 的独立字段，
-    //   不覆盖 state.tiles，所以不会顺手把 AI 也蒙上眼睛。）
-    hooks: {},
-    presentationOnly: true,
-  },
+  BLACKOUT,
   {
     id: 'scorched-earth',
     name: '死亡枕藉',
@@ -1524,7 +1579,7 @@ export const EXPANSIONS: Expansion[] = [
           [0, 1],
           [0, -1],
         ];
-        const w = state.w;
+        const w = earthW(state);
         const spanOf = (type: string): number => (state.unitTypes[type]?.footprint === 2 ? 2 : 1);
 
         /*
@@ -1550,7 +1605,7 @@ export const EXPANSIONS: Expansion[] = [
           for (const [dx, dy] of dirs) {
             const nx = x + dx;
             const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= w || ny >= state.h) continue;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= earthH(state)) continue;
             const nk = ny * w + nx;
             if (!body.has(nk)) ring.add(nk);
           }
@@ -1603,8 +1658,7 @@ export const EXPANSIONS: Expansion[] = [
       onMatchStart: ({ state }) => {
         for (const city of state.cities) {
           city.armor += 1;
-          city.maxHp += 20;
-          city.hp = city.maxHp;
+          increaseCityMaxHp(city, 20);
         }
       },
     },
@@ -1653,22 +1707,18 @@ export const EXPANSIONS: Expansion[] = [
       '后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。',
     hooks: {
       // 只报比例，具体加多少钱由 setup.ts 在"开局改动之后、第一回合收入之前"结算
-      modifySecondGold: ({ state }) => turnOrderBonusFor(state.w),
+      modifySecondGold: ({ state }) => turnOrderBonusFor(earthW(state)),
     },
   },
-  {
-    id: 'last-stand',
-    name: '哀兵必胜',
-    blurb: '先丢城的一方攻击更高。',
-    summary: `先丢掉一座城的一方，全军攻击 +${Math.round(LAST_STAND_BONUS * 100)}%——野战、反击、攻城都算。城没了，气还在。`,
-    hooks: {
-      modifyDamage: ({ state, attacker, damage }) => lastStandDamage(state, attacker.owner, damage),
-      modifySiegeDamage: ({ state, attacker, damage }) => lastStandDamage(state, attacker.owner, damage),
-    },
-  },
-  // 地形高差：给地形加"高度"，并让高差影响射程与机动。
-  // 放在兵种包之前，因为它只动地形规则，不动兵种表。
-  HEIGHT_TERRAIN,
+  LAST_STAND,
+  /*
+   * 「地形高差」不在这一列里了（2026-12-03 并进本体）。
+   *
+   * 以前它排在这里、靠 `hooks` 把高度和爬坡挂上来；现在这些是本体规则，
+   * rules.ts 直接读 `height-terrain.ts` 的表，不需要任何包把它"装"上去。
+   * 老存档 / 老分享链接里的 `height-terrain` 由 setup 的归一化静默丢掉，
+   * 不会再被当成"未知扩展"报错，也不会再把地形关掉。
+   */
   // 「时代军备」：五个时代各一组兵 + 第六代的 15 个专精兵，一个包
   // （2026-11-04 由 pack-antiquity…pack-modern 五包 + pack-contemporary-war 合并）。
   // 第六代那批靠兵种级 requiresPack 门控，不开「信息化」不进场。
@@ -1678,9 +1728,8 @@ export const EXPANSIONS: Expansion[] = [
   // 太空时代：目前只做"开局生成月球图"，为后面的火箭/登月打底。
   // 排在季节之后、修真之前，只是读起来顺——它只挂 onMatchStart，没有判定顺序问题。
   SPACE_AGE,
-  // 「太空战争」：星图 + 空间站，**依赖太空时代**（requires）。
-  // 紧跟在基础包后面：它挂的是空间站那摊事，和修真/军备没有顺序关系。
-  SPACE_WAR,
+  // 2026-12-02：「太空战争」整个并进「太空时代」——没有月球就没有轨道站，
+  // 拆两个包只会让玩家开场多勾一个框。空间站那批兵种和钩子现在都在 SPACE_AGE 里。
   CULTIVATION_PACK,
   // 「信息化」：第六时代的底座——解锁这一级科技 + 9 个最基本的兵。
   // 它是「时代军备」「海军」「空军」里那批第六代兵种的兵种级前置（requiresPack）。
@@ -1743,6 +1792,17 @@ const MERGED_INTO: Readonly<Record<string, string>> = {
   // 空军 + 现代空军 → 空军
   'air-corps': 'air',
   'air-modern': 'air',
+  // 2026-12-02：「太空战争」整个并进「太空时代」。
+  // 老存档里存的是 space-war，不迁移的话那一局的兵种表会少掉整个空间站。
+  'space-war': 'space-age',
+  /*
+   * 2026-12-03：「地形高差」并进本体，**没有去处**（不是并进别的包，是并进引擎）。
+   * 老存档、老分享链接、老回放里这个 id 要**静默丢掉**：
+   * 留着它会让 `activeExpansions` 找不到对应的包，而那些对局本来也不该因为它
+   * 消失而失去地形高差——那套规则现在已经无条件生效了。
+   * 注意值的空串是"删掉"，见 `normalizeExpansionIds`。
+   */
+  'height-terrain': '',
 };
 
 /**
@@ -1755,9 +1815,17 @@ export function normalizeExpansionIds(ids: readonly string[]): string[] {
   const out: string[] = [];
   for (const id of ids) {
     const next = MERGED_INTO[id] ?? id;
+    if (!next) continue; // 并进引擎、没有去处（如 height-terrain）：静默丢掉
     if (!out.includes(next)) out.push(next);
   }
   return out;
+}
+
+/** 旧对局允许单独开启装甲时代，读取时补上新前置。 */
+export function restoreArmorPrerequisite(ids: string[]): string[] {
+  const armor = ids.indexOf('armor-era7');
+  if (armor < 0 || ids.includes('pack-contemporary')) return ids;
+  return [...ids.slice(0, armor), 'pack-contemporary', ...ids.slice(armor)];
 }
 
 /** 这个 id 是不是旧写法（给"要不要回存存档"这类判断用） */

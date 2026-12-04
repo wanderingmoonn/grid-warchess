@@ -7,6 +7,7 @@
 
 import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
+import { itemById, itemPrice } from '../../core/roguelike/items.ts';
 import { RELICS, relicNames } from '../../core/roguelike/relics.ts';
 import { uiIcon } from '../icons.ts';
 /** 各面板各写一份，和别的 UI 文件保持一致（没有共享的 util） */
@@ -37,8 +38,12 @@ export interface RunPanelOptions {
   onStart: () => void;
   onNewRun: (allowRestart: boolean) => void;
   onClose: () => void;
+  /** 局外仓库（跨局）：让人看见"上一局留下了什么" */
+  profile?: { gold: number; keys: number; bestStage: number; clears: number };
   /** 有存档时才有 */
   onAbandon?: () => void;
+  /** 卖掉某个兵第 slot 格的装备（面板关掉后由调用方刷新） */
+  onSellGear?: (idx: number, slot: number) => void;
 }
 
 export function openRunPanel(opts: RunPanelOptions): void {
@@ -58,6 +63,10 @@ export function openRunPanel(opts: RunPanelOptions): void {
           <span class="rogue-chip">${uiIcon('gold')}金币 <b>${run.gold}</b></span>
           <span class="rogue-chip">${uiIcon('swords')}兵额 <b>${run.roster.length} / ${cap}</b></span>
           <span class="rogue-chip">${uiIcon('city')}城市时代 <b>${run.cityEra}</b></span>
+          <span class="rogue-chip" title="跨局保留：下一局开局自动带入">
+            ${uiIcon('gold')}仓库 <b>${opts.profile ? opts.profile.gold : 0}</b>
+            ${opts.profile && opts.profile.keys > 0 ? ` + ${opts.profile.keys} 钥匙` : ''}
+          </span>
           <span class="rogue-chip">${uiIcon('flag')}免费建造 <b>${run.freeBuilds}</b></span>
           <span class="rogue-chip">${uiIcon('ready')}遗物 <b>${
             run.relics.length === 0 ? '无' : relicNames(run).join('、')
@@ -66,12 +75,31 @@ export function openRunPanel(opts: RunPanelOptions): void {
         </div>
         ${
           run.roster.length > 0
-            ? `<div class="field-hint">带进这一关的兵：${run.roster
-                .map((u) => `${esc(u.type)}(${u.hp})`)
-                .join('、')}</div>`
+            ? `<div class="rogue-roster">${run.roster
+                .map((u, i) => {
+                  const gear = u.gear ?? [];
+                  const slots = Array.from({ length: 3 }, (_, s) => {
+                    const id = gear[s];
+                    const def = id ? itemById(id) : undefined;
+                    if (!id || !def) {
+                      return '<span class="rogue-slot is-empty" title="空格：留给战利品"></span>';
+                    }
+                    const bits = [
+                      def.atk ? `攻+${def.atk}` : '',
+                      def.armor ? `甲+${def.armor}` : '',
+                      def.maxHp ? `血+${def.maxHp}` : '',
+                      def.range ? `射+${def.range}` : '',
+                      def.vision ? `视+${def.vision}` : '',
+                    ].filter(Boolean).join(' ');
+                    return `<button class="rogue-slot" data-act="sell-gear" data-idx="${i}" data-slot="${s}" title="${esc(def.name)}（${bits}）· 点一下卖掉 ${itemPrice(id)} 金">${esc(def.name)}</button>`;
+                  }).join('');
+                  return `<div class="rogue-unit"><span class="rogue-unit-name">${esc(u.type)} <b>${u.hp}</b></span><span class="rogue-slots">${slots}</span></div>`;
+                })
+                .join('')}</div>
+                <div class="field-hint">点格子里的装备可以卖掉换钱。空格留给战利品。</div>`
             : '<div class="field-hint">还没有兵——第一关的兵要在战前征募（切片阶段由关卡自带开局兵）。</div>'
         }
-        <div class="field-hint">敌人清空后还有 <b>2 手</b>把兵带进城：只有城内的单位能进下一关。</div>
+        <div class="field-hint">回到自己的城市后按左上角的「撤离」，<b>只有城里的兵能</b>进下一关。</div>
       </div>
       <div class="modal-foot">
         ${
@@ -100,6 +128,16 @@ export function openRunPanel(opts: RunPanelOptions): void {
       openRelicPanel(opts.run);
       return;
     }
+    if (act === 'sell-gear') {
+      const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-act="sell-gear"]');
+      const idx = Number(el?.dataset.idx);
+      const slot = Number(el?.dataset.slot);
+      if (Number.isInteger(idx) && Number.isInteger(slot)) {
+        mask.remove();
+        opts.onSellGear?.(idx, slot);
+      }
+      return;
+    }
     if (act === 'start') {
       mask.remove();
       opts.onStart();
@@ -123,17 +161,19 @@ export interface SettlePanelOptions {
   left: RosterUnit[];
   refund: number;
   halfDone: boolean;
-  onNext: () => void;
+  ending?: 'clear' | 'wiped';
+  onNext: () => boolean | void;
 }
 
 export function openSettlePanel(opts: SettlePanelOptions): void {
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
+  const title = opts.ending === 'clear' ? '通关' : opts.ending === 'wiped' ? '本局结束' : opts.halfDone ? '败退' : '撤离完成';
   mask.innerHTML = `
     <div class="modal rogue-panel">
       <div class="modal-head">
-        <h2 class="modal-title-ico">${uiIcon('flag')}${opts.halfDone ? '败退' : '撤离完成'}</h2>
-        <p>${opts.halfDone ? '没清完敌人就撤了，结算只给三成。' : '清完场了，看看带回来什么。'}</p>
+        <h2 class="modal-title-ico">${uiIcon('flag')}${title}</h2>
+        ${opts.ending ? '' : `<p>${opts.halfDone ? '未清场撤离，按三成结算。' : '检查撤离成果。'}</p>`}
       </div>
       <div class="modal-body">
         <div class="rogue-stats">
@@ -145,7 +185,7 @@ export function openSettlePanel(opts: SettlePanelOptions): void {
         ${
           opts.taken.length > 0
             ? `<div class="field-hint">带走：${opts.taken.map((u) => `${esc(u.type)}(${u.hp})`).join('、')}</div>`
-            : '<div class="field-hint">一个都没带回来——下一关只能靠新征的兵。</div>'
+            : opts.ending ? '' : '<div class="field-hint">下一关可重新招募部队。</div>'
         }
         ${
           opts.left.length > 0
@@ -154,14 +194,13 @@ export function openSettlePanel(opts: SettlePanelOptions): void {
         }
       </div>
       <div class="modal-foot">
-        <button class="btn btn-primary" data-act="next">继续</button>
+        <button class="btn btn-primary" data-act="next">${opts.ending ? '返回首页' : '继续'}</button>
       </div>
     </div>`;
   mask.addEventListener('click', (ev) => {
     const act = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
-    if (act === 'next') {
+    if (act === 'next' && opts.onNext() !== false) {
       mask.remove();
-      opts.onNext();
     }
   });
   document.body.appendChild(mask);

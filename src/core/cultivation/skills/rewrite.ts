@@ -30,7 +30,9 @@ import { applySpellBuffs, type SpellBuffs } from '../spell-statuses.ts';
 import { registerStatus } from '../../statuses.ts';
 import { distToUnit, coversTile } from '../../query.ts';
 import type { GameState, Unit } from '../../types.ts';
+import type { AbilityApi } from '../../ability-hooks.ts';
 import { isCultivatorUnit } from '../identity.ts';
+import { boardIdOf } from '../../board.ts';
 import {
   defineSpellSkill,
   paySpellCost,
@@ -282,7 +284,8 @@ export function giantStuckOf(u: Unit): boolean {
  */
 export function refreshGiantStuck(
   state: GameState,
-  api: { canStandAt: (s: GameState, x: number, y: number, type: string, opts?: { ignoreUnits?: boolean }) => boolean },
+  // 直接引用接口自己的签名：以后加参数不用回来改这份抄写的类型
+  api: Pick<AbilityApi, 'canStandAt'>,
   u: Unit,
 ): boolean {
   const n = 2;
@@ -291,7 +294,7 @@ export function refreshGiantStuck(
     for (let dx = 0; dx < n && !stuck; dx++) {
       const x = u.x + dx;
       const y = u.y + dy;
-      if (!api.canStandAt(state, x, y, u.type, { ignoreUnits: true })) {
+      if (!api.canStandAt(state, boardIdOf(u), x, y, u.type, { ignoreUnits: true })) {
         stuck = true;
         break;
       }
@@ -370,7 +373,7 @@ registerSkillEffect('rewrite', (c) => {
     let marked = 0;
     for (const u of s.units) {
       if (u.hp <= 0 || u.owner !== self.owner) continue;
-      if (distToUnit(c.view, { x: self.x, y: self.y }, u) > radius) continue;
+      if (distToUnit(c.state, { x: self.x, y: self.y }, u) > radius) continue;
       // 只有修士有境界；法器、建筑不该被这个图腾影响
       if (!isCultivatorUnit(s, u)) continue;
       u.status = { ...(u.status ?? {}), [EQUALITY_STATUS]: Number(p.rounds ?? 1) };

@@ -29,6 +29,7 @@ import {
   lockedEraPacks,
 } from '../core/expansions.ts';
 import { MAP_STYLES, MAP_SYMMETRIES, mapStylesFor, twoCityMinSize } from '../core/mapgen.ts';
+import { uiMotionAllowed } from './theme.ts';
 import { draftAlwaysAllowed } from '../core/draft.ts';
 import {
   MAP_MAX_BYTES,
@@ -68,7 +69,7 @@ import {
   randomSeed,
   startGoldFor,
 } from '../core/setup.ts';
-import type { MatchConfig, PlayerId, UnitTypeDef } from '../core/types.ts';
+import type { MatchConfig, PlayerId, SeatCount, UnitTypeDef } from '../core/types.ts';
 
 export interface SetupResult {
   config: MatchConfig;
@@ -133,6 +134,16 @@ function extraPacksOf(cfg: MatchConfig): string[] {
   );
 }
 
+function expandPrerequisites(ids: readonly string[], forbidden: readonly string[] = []): string[] {
+  const selected = new Set(ids);
+  for (const id of selected) {
+    for (const need of expansionById(id)?.requires ?? []) {
+      if (!forbidden.includes(need)) selected.add(need);
+    }
+  }
+  return [...selected];
+}
+
 export function openSetupPanel(initial: MatchConfig, seed: number): Promise<SetupResult | null> {
   return new Promise((resolve) => {
     const config: MatchConfig = {
@@ -166,7 +177,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       // 关卡也跟着上一局走。**这一行漏了，选关卡就会在"开一次面板"之后静默消失**——
       // 这个对象是逐个字段抄的，和 createMatch 里那份是同一个坑。
       level: initial.level,
-      expansionIds: [...initial.expansionIds],
+      expansionIds: expandPrerequisites(initial.expansionIds, initial.level?.expansions?.forbid),
       enabledUnits: [...initial.enabledUnits],
       // 关掉的兵种是"上一局的选择"的一部分：不抄过来的话，每次开新局
       // 兵种池都会回到"扩展兵全开"的默认状态，那个开关等于一次性的。
@@ -208,6 +219,20 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
 
     let currentSeed = seed;
 
+    /**
+     * 换地图之后把人数收回到这张图支持的档位。
+     *
+     * 5/6 席要求地图写了 `cities.E` / `cities.F`；选回一张只有 A/B 城位的图，
+     * 留在 6 人的结果是开局时报"没有城位"——不如当场退回 4 人。
+     * 关卡自己定人数，不进这条。
+     */
+    const clampSeatsToMap = (): void => {
+      if (config.level) return;
+      const extra = config.fixedMap?.cities;
+      const max = extra?.F ? 6 : extra?.E ? 5 : 4;
+      if ((config.playerCount ?? 2) > max) config.playerCount = max as SeatCount;
+    };
+
     // 上一次的选择（存下来的 config）可能带着"第六时代"，而这一次的扩展勾选
     // 里没有「现代战争」——先夹一次，否则面板上五颗时代按钮没有一个高亮，
     // 玩家看不出自己到底会从哪一级开局。
@@ -231,10 +256,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
      */
     const startWithLevel = (level: LevelDef): void => {
       Object.assign(config, applyLevelToConfig(config, level));
-      const ids = new Set(config.expansionIds);
-      for (const id of Array.from(ids)) {
-        for (const need of expansionById(id)?.requires ?? []) ids.add(need);
-      }
+      const ids = new Set(expandPrerequisites(config.expansionIds, config.level?.expansions?.forbid));
       const ordered = EXPANSIONS.filter((e) => ids.has(e.id)).map((e) => e.id);
       close({ config: { ...config, expansionIds: ordered }, seed: currentSeed });
     };
@@ -482,7 +504,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         });
     };
 
-    const paint = () => {
+    const paint = (enter = false) => {
       autoFetchCloudLevels();
       advancedOpen = mask.querySelector<HTMLDetailsElement>('.start-advanced')?.open ?? advancedOpen;
       // 面板是整块 innerHTML 换掉的，重绘会把滚动位置和键盘焦点一起清零。
@@ -516,21 +538,38 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        * 所以选了三家/四家之后，下面那栏"对手"会整块收起——不留一个点了没反应的开关。
        */
       const playerCount = config.playerCount ?? 2;
-      const playerChips = [2, 3, 4]
+      /*
+       * 5/6 席只走"地图自带城位"（2026-12-01）。
+       *
+       * 随机生成器只摆 2~4 家，第六家没有城位可站；所以这两档只有在所选
+       * 手绘地图写了 `cities.E` / `cities.F` 时才出现——按钮本身就是一句
+       * "这张图支持几家"，比开完局再报错清楚。
+       */
+      const fixedExtraCities = config.fixedMap?.cities;
+      const canFive = !!fixedExtraCities?.E;
+      const canSix = canFive && !!fixedExtraCities?.F;
+      const seatChoices: SeatCount[] = [
+        2, 3, 4,
+        ...(canFive ? [5 as const] : []),
+        ...(canSix ? [6 as const] : []),
+      ];
+      const playerChips = seatChoices
         .map(
           (n) =>
             `<button class="chip ${playerCount === n ? 'active' : ''}" data-players="${n}">${n} 人</button>`,
         )
         .join('');
-      const twoCities = config.twoCities === true && playerCount > 2;
+      const twoCities = config.twoCities === true && playerCount > 2 && playerCount <= 4;
       const playerHint =
         playerCount === 2
           ? ''
-          : `${playerCount} 家各自为战，每家${twoCities ? '两' : '一'}座城`;
+          : playerCount > 4
+            ? `${playerCount} 家各自为战，城位由所选地图提供`
+            : `${playerCount} 家各自为战，每家${twoCities ? '两' : '一'}座城`;
       const playerNote =
         playerCount === 2
           ? ''
-          : `失去全部城市即出局。${config.size < 16 ? '建议至少 16 × 16。' : ''}`;
+          : `失去全部城市即出局。${config.size < (playerCount > 4 ? 20 : 16) ? `建议至少 ${playerCount > 4 ? 20 : 16} × ${playerCount > 4 ? 20 : 16}。` : ''}`;
 
       /*
        * 双城市开局的开关：只在三人四人局出现。
@@ -540,7 +579,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        * 开关上直接把最小边长写出来，点了会自动把尺寸抬上去。
        */
       const twoCityToggle =
-        playerCount === 2
+        playerCount === 2 || playerCount > 4
           ? ''
           : `<button class="chip ${twoCities ? 'active' : ''}" data-two-cities="1"
                title="每家两座城，摆在外圈、两两相邻；两城之间不保证连通。连线不交叉、城市间距有下限">
@@ -824,7 +863,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       const EXP_CATS: ReadonlyArray<{ title: string; ids: ReadonlySet<string> }> = [
         {
           title: '时代与兵种包',
-          ids: new Set(['pack-contemporary', 'armor-era7', 'armor-era8', 'era-arms', 'naval', 'air', 'space-age', 'space-war']),
+          ids: new Set(['pack-contemporary', 'armor-era7', 'armor-era8', 'era-arms', 'naval', 'air', 'space-age']),
         },
         {
           title: '地形与环境',
@@ -862,11 +901,11 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         </label>`;
       };
       /*
-       * 2026-11-24：地形高差并进本体，不再作为可勾选项出现。
-       * 它仍然是注册表里的一个 pack（地形表/钩子/等高线地貌挂上面），
-       * 但玩家不该再看到这颗开关 —— 默认就是开着的。
+       * 2026-11-24：地形高差并进本体。
+       * 2026-12-03：包已整个删除，`availableExpansions()` 里本来就没有它了，
+       * 这里不再需要过滤（留着会让人以为它还是个包）。
        */
-      const allExps = availableExpansions().filter((e) => e.id !== 'height-terrain');
+      const allExps = availableExpansions();
       const groupedIds = new Set<string>();
       const expGroupBlocks = EXP_CATS.map((cat) => {
         const list = allExps.filter((e) => cat.ids.has(e.id));
@@ -1810,6 +1849,18 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         </div>
       `;
 
+      /*
+       * 入场动画只在**真正打开**的那一次播。
+       *
+       * 面板是整块 innerHTML 换的：点一个时代、切一页、贴图加载完成都会调 paint()，
+       * 新插入的 .modal 会重新走一遍 ui-pop-in——看起来就是"点一下弹窗自己刷新了"。
+       * 所以重绘出来的节点一律标 no-enter；打开时那次 paint(true) 才留着动画，
+       * 而且动效选了「减少」时同样不播。
+       */
+      if (!enter || !uiMotionAllowed(mask)) {
+        mask.querySelector('.modal')?.classList.add('no-enter');
+      }
+
       // 把滚动位置与焦点搬回重绘前的状态
       const nextBody = mask.querySelector<HTMLElement>('.modal-body');
       if (nextBody) {
@@ -1831,7 +1882,10 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       if (preset === 'learn' || preset === 'standard' || preset === 'hotseat' || preset === 'elevation') {
         const recordDetail = config.recordDetail;
         for (const key of Object.keys(config)) Reflect.deleteProperty(config, key);
-        const presetExps = preset === 'elevation' ? ['height-terrain'] : [...DEFAULT_CONFIG.expansionIds];
+        // `elevation` 这个预设原本的意义就是"只开地形高差、别的都关"。
+        // 2026-12-03 高差并进本体之后，那个含义变成"只留默认包"——地形高差
+        // 已经无条件生效，不需要任何 id 去开它。
+        const presetExps = [...DEFAULT_CONFIG.expansionIds];
         Object.assign(config, DEFAULT_CONFIG, {
           enabledUnits: [...DEFAULT_CONFIG.enabledUnits],
           expansionIds: presetExps,
@@ -2046,7 +2100,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       const playersBtn = target.closest<HTMLElement>('[data-players]');
       if (playersBtn?.dataset.players) {
         const n = Number(playersBtn.dataset.players);
-        config.playerCount = n === 3 ? 3 : n === 4 ? 4 : 2;
+        config.playerCount = (n >= 5 && n <= 6 ? n : n === 3 ? 3 : n === 4 ? 4 : 2) as SeatCount;
         /*
          * 改人数＝脱离关卡。
          *
@@ -2055,7 +2109,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
          * 这也正好是玩家想做的事：他要自己调，那就不该还在关卡里。
          */
         config.level = undefined;
-        if (config.playerCount > 2) {
+        if ((config.playerCount ?? 2) > 2) {
           config.aiOpponent = false;
           config.aiAlly = false;
           // 三家四家：从"全真人"起步，谁要电脑得自己去点那一席
@@ -2246,6 +2300,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         const id = mapBtn.dataset.map ?? '';
         const picked = id ? fixedMapById(id) : null;
         config.fixedMap = picked ?? undefined;
+        clampSeatsToMap();
         // 在小窗口里点图＝"就它了"，选完把窗口收掉（主面板上的卡片不受影响）
         mapPickOpen = false;
         // 尺寸跟着地图走：面板上那排尺寸按钮显示的是"这一局多大"，
@@ -2284,10 +2339,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         // 钩子是有叠加效果的，顺序漂移会让"同一局"算出不同结果。
         // 前置补齐再排序。勾选时已经补过一次，这里再补一次是因为
         // 配置也可能从别处进来（存档、分享的链接），不能假设它自洽。
-        const ids = new Set(config.expansionIds);
-        for (const id of Array.from(ids)) {
-          for (const need of expansionById(id)?.requires ?? []) ids.add(need);
-        }
+        const ids = new Set(expandPrerequisites(config.expansionIds, config.level?.expansions?.forbid));
         const ordered = EXPANSIONS.filter((e) => ids.has(e.id)).map((e) => e.id);
         close({ config: { ...config, expansionIds: ordered }, seed: currentSeed });
       }
@@ -2380,6 +2432,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
             registerUserMaps([got]);
             config.fixedMap = got;
             config.size = got.w;
+            clampSeatsToMap();
             mapDraft = null;
             mapNote = `已提交「${got.name}」，等审核放行后别人就能选到它（本局已选中，你自己随时能用）`;
             mapBad = false;
@@ -2472,19 +2525,30 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
           paint();
           return;
         }
+        const added = expandPrerequisites([id]).filter((pack) => !config.expansionIds.includes(pack));
+        const forbidden = added.find((pack) => config.level?.expansions?.forbid?.includes(pack));
+        if (forbidden) {
+          expNote = '这一关禁用了前置扩展「' + (expansionById(forbidden)?.name ?? forbidden) + '」。';
+          paint();
+          return;
+        }
         expNote = '';
-        if (!config.expansionIds.includes(id)) config.expansionIds.push(id);
-        // 自动补上前置：勾了「骑士团」却没勾「法则」，这包兵根本不会进场。
-        for (const need of expansionById(id)?.requires ?? []) {
-          if (config.expansionIds.includes(need)) continue;
-          config.expansionIds.push(need);
-          const box = mask.querySelector<HTMLInputElement>(`[data-exp="${need}"]`);
+        config.expansionIds.push(...added);
+        for (const need of added) {
+          const box = mask.querySelector<HTMLInputElement>('[data-exp="' + need + '"]');
           if (box) {
             box.checked = true;
             box.closest('.expansion-item')?.classList.add('on');
           }
         }
       } else {
+        const dependent = config.expansionIds.find((pack) => expansionById(pack)?.requires?.includes(id));
+        if (dependent) {
+          expNote = '请先取消依赖这个前置扩展的「' + (expansionById(dependent)?.name ?? dependent) + '」。';
+          paint();
+          return;
+        }
+        expNote = '';
         config.expansionIds = config.expansionIds.filter((x) => x !== id);
         // 这一包的兵从名单里消失了，那些"关掉"的记录也就没了意义——
         // 留着的话，下次再把这一包勾回来，玩家会发现几条船还是关着的，
@@ -2536,7 +2600,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
       }
     });
 
-    paint();
+    paint(true);
     document.body.appendChild(mask);
     loadCloudMaps();
   });

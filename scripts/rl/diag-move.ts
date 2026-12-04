@@ -4,8 +4,9 @@
  * 只跑一局、只在进程内，不碰 worker。打印前 12 个不匹配的细节：
  * 单位、老师的目标格、该格上有什么、距离、reachableTiles 里有没有它。
  */
+import { EARTH } from '../../src/core/board.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiNextAction } from '../../src/core/ai.ts';
-import { applyAction, reachableTiles, tileAt, unitAt, utype } from '../../src/core/rules.ts';
+import { applyAction, reachableTiles, tileAtOn, unitAt, utype } from '../../src/core/rules.ts';
 import { DEFAULT_CONFIG, createMatch } from '../../src/core/setup.ts';
 import type { GameState } from '../../src/core/types.ts';
 import { legalActions } from './legal.ts';
@@ -66,7 +67,7 @@ while (!s.winner && s.turn <= 150) {
       line.push(
         `    单位 ${u.id}(${u.type}) 在 (${u.x},${u.y}) moved=${u.moved} 目标 (${picked.x},${picked.y})`,
         `    reachable 里有？${reach.has(key)} 距离=${Math.abs(u.x - picked.x) + Math.abs(u.y - picked.y)}`,
-        `    目标地形=${tileAt(s, picked.x, picked.y)?.terrain} 有人？${unitAt(s, picked.x, picked.y)?.id ?? '无'}`,
+        `    目标地形=${tileAtOn(s, EARTH, picked.x, picked.y)?.terrain} 有人？${unitAt(s, picked.x, picked.y)?.id ?? '无'}`,
         `    预算 move=${utype(s, u.type).move} reach 可达格数=${reach.size}`,
       );
     }

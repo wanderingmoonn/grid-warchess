@@ -17,7 +17,7 @@ function arena(): GameState {
    */
   s.fog=false; s.config.aiVision=false; s.units=[]; s.current='A'; s.turn=15;
   s.players.A.gold=0; s.players.B.gold=0;
-  s.cities=[['A',1,1],['A',1,12],['B',12,1],['B',12,12]].map((v,i)=>({id:`city${i}`,owner:v[0] as PlayerId,x:v[1] as number,y:v[2] as number,size:2,era:3,hp:70,maxHp:70,armor:4}));
+  s.cities=[['A',1,1],['A',1,12],['B',12,1],['B',12,12]].map((v,i)=>({kind:'city',id:`city${i}`,owner:v[0] as PlayerId,x:v[1] as number,y:v[2] as number,size:2,era:3,hp:70,maxHp:70,armor:4}));
   for(let y=0;y<s.h;y++)for(let x=0;x<s.w;x++) {
     const c=s.cities.find(c=>x>=c.x&&x<c.x+c.size&&y>=c.y&&y<c.y+c.size);
     s.tiles[y*s.w+x]={terrain:c?'city':'plain',cityId:c?.id??null};
@@ -159,7 +159,16 @@ test('Same state gives same legal action without mutation',()=>{
    * 某个单位的 acted 置了"），这条用例照样会红。将来 AI 再加私有字段，记得加进名单——
    * 那样这条用例才会继续提醒你"又有一个字段被偷偷写进对局事实里了"。
    */
-  const AI_BOOKKEEPING = ['aiFocus', 'aiResMark', 'aiStale', 'aiIntent', 'aiCommit'];
+  /*
+   * `aiUnitClaims` 是 2026-12-01 加的（`c32fc106 接管层提到 AI 之上`）：
+   * 一回合一份的"单兵接管表"，记哪些兵被 aiProfile 接管了、哪些已经问过。
+   *
+   * 和上面几个完全同性质——**AI 的私有笔记本**，不是局面事实：
+   * 它不改任何合法动作，旧存档没有这个字段读出来是 undefined 也照样能跑。
+   * 加进白名单正是 `types.ts` 那段注释要求的："将来 AI 再加私有字段，
+   * 记得加进名单——那样这条用例才会继续提醒你'又有一个字段被偷偷写进对局事实里了'"。
+   */
+  const AI_BOOKKEEPING = ['aiFocus', 'aiResMark', 'aiStale', 'aiIntent', 'aiCommit', 'aiUnitClaims'];
   const withoutAiBookkeeping = (json: string): string => {
     const o = JSON.parse(json) as Record<string, unknown>;
     for (const k of AI_BOOKKEEPING) delete o[k];
@@ -282,7 +291,7 @@ test('Proactive withdrawal needs a nearby superior enemy and a productive rear',
 });
 
 test('High-ground fire is included beyond base range; low-ground fire is excluded',()=>{
-  const s=arena(); s.config.expansionIds.push('height-terrain');
+  const s=arena(); 
   // 高差只剩"一条"之后（plateau +2 / valley −1 → dh 3 ≥ 波段 2）加成是 +1，
   // 不再是"制高点 +1 再叠高差 +1"的 +2。所以取距离 4：弓兵射程 3 → 4 打得着，
   // 取 5 就只有旧的 +2 打得着，那是在测一条已经不存在的规则。
@@ -299,7 +308,7 @@ test('High-ground fire is included beyond base range; low-ground fire is exclude
 });
 
 test('Siege selection and execution agree on height-dependent range',()=>{
-  const s=arena(); s.config.expansionIds.push('height-terrain');
+  const s=arena(); 
   // city2 占 (12..13, 1..2)，台地上一格是高差 +2（≥ 波段 2）→ 射程 3 变 4
   const attacker=unit(s,'A','archer',8,1,{range:3,atk:20});
   s.tiles[idx(s,8,1)]!.terrain='plateau';
@@ -316,7 +325,7 @@ test('Siege selection and execution agree on height-dependent range',()=>{
 });
 
 test('AI approach distances preserve uphill and downhill direction',()=>{
-  const s=arena(); s.config.expansionIds.push('height-terrain');
+  const s=arena(); 
   for(const tile of s.tiles) tile.terrain='mountain';
   s.tiles[idx(s,3,5)]!.terrain='valley';
   s.tiles[idx(s,4,5)]!.terrain='plain';
@@ -327,7 +336,7 @@ test('AI approach distances preserve uphill and downhill direction',()=>{
 });
 
 for(const highDefender of [false,true]) test(`Counterattack preview matches execution with ${highDefender?'high':'low'} defender`,()=>{
-  const s=arena(); s.config.expansionIds.push('height-terrain');
+  const s=arena(); 
   const attacker=unit(s,'A','archer',5,6,{range:5,atk:10,maxHp:100});
   const defender=unit(s,'B','archer',8,6,{range:3,atk:20,maxHp:100});
   s.tiles[idx(s,5,6)]!.terrain=highDefender?'valley':'plateau';
@@ -346,7 +355,7 @@ function twoIslands(): GameState {
   s.fog = false; s.units = []; s.current = 'A'; s.turn = 5;
   s.players.A.gold = 1200; s.players.B.gold = 1200;
   s.cities = [['A',1,1],['A',1,12],['B',12,1],['B',12,12]].map((v,i)=>({
-    id:`city${i}`, owner:v[0] as PlayerId, x:v[1] as number, y:v[2] as number,
+    kind:'city', id:`city${i}`, owner:v[0] as PlayerId, x:v[1] as number, y:v[2] as number,
     size:2, era:3, hp:70, maxHp:70, armor:4,
   }));
   for(let y=0;y<s.h;y++) for(let x=0;x<s.w;x++){

@@ -203,7 +203,7 @@ registerSkillEffect('sequence', (c) => {
     c.result.reason = `太远了（${skillName}射程 ${range} 格）`;
     return;
   }
-  if (!c.api.canStandAt(c.view, t.x, t.y, self.type, { ignoreUnits: true })) {
+  if (!c.api.canStandAt(c.state, c.board, t.x, t.y, self.type, { ignoreUnits: true })) {
     c.result.ok = false;
     c.result.reason = '那里站不住';
     return;

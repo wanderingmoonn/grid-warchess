@@ -1,3 +1,4 @@
+import { surfaceTerrain } from "../bridges.ts";
 /**
  * 航道投送——"一个单位从图 A 到图 B"的唯一一条路。
  *
@@ -26,7 +27,8 @@
  */
 
 import type { BoardId, GameState, PlayerId, StarLane, StarNodeId, Transit, Unit } from '../types.ts';
-import { boardIdOf, boardOf, tileOn } from '../board.ts';
+import { boardIdOf, boardOf } from '../board.ts';
+import { tileAtOn } from '../query.ts';
 import { tilesOfUnit } from '../query.ts';
 import { passable } from '../config.ts';
 import { laneCruise, starmapOf, nodeName } from './starmap.ts';
@@ -71,8 +73,8 @@ export function registerOrbitArrival(fn: OrbitArrival): void {
 /** 这一格能不能落人：地形过得去、也没人占着 */
 function freeSpotOn(s: GameState, board: BoardId, x: number, y: number): boolean {
   // 按图取格：`tileOn` 认"地球的格在 s 上、别的图在 boards 里"这条约定
-  const tile = tileOn(s, board, x, y);
-  if (!tile || !passable(tile.terrain)) return false;
+  const tile = tileAtOn(s, board, x, y);
+  if (!tile || !passable(surfaceTerrain(tile))) return false;
   for (const u of s.units) {
     if (boardIdOf(u) !== board) continue;
     for (const t of tilesOfUnit(s, u)) {

@@ -1,0 +1,93 @@
+import { boardIdOf, boardIds, boardOf, EARTH } from '../src/core/board.ts';
+import { playerView } from '../src/core/fog.ts';
+import { cityTiles } from '../src/core/rules.ts';
+import { seatsOf } from '../src/core/types.ts';
+
+/** The room response is an allowlist, distinct from the full state used by the rules engine. */
+export function roomView(full, seat, publicSeed, view) {
+  /*
+   * 无雾、已结束，或者**观众（无席位）**：下发完整棋盘。
+   *
+   * 观战给的是全知视角（2026-11-30 定的口径：目前没有反作弊需求）。
+   * 迷雾仍然只约束参赛双方——各席位取盘还是走下面那套按视野裁剪的投影。
+   */
+  if (!full.fog || full.winner || !seat) return { ...full, showAll: false, seeAllSeen: false };
+  view ??= playerView(full, seat, false, true);
+  const source = view.state;
+  const visible = Object.fromEntries(boardIds(source).map((id) => [id, new Set(view.visibleByBoard[id] ?? [])]));
+  const own = (record) => record?.[seat] === undefined ? undefined : { [seat]: record[seat] };
+  const config = { ...source.config, fixedMap: undefined, examId: undefined, seeAll: false };
+  if (config.level) {
+    const { id, name, goals } = config.level;
+    config.level = { id, name, goals };
+  }
+  const cities = [];
+  for (const city of source.cities) {
+    const board = boardOf(source, boardIdOf(city));
+    const lit = cityTiles(city).some(({ x, y }) => visible[boardIdOf(city)]?.has(y * board.w + x));
+    if (lit || city.owner === seat) {
+      cities.push(city);
+    } else if (!view.terrainHidden) {
+      cities.push({ kind: 'city', id: city.id, x: city.x, y: city.y, board: city.board, size: city.size,
+        owner: city.owner, era: city.era, ruined: city.ruined, hp: 0, maxHp: 1, armor: 0, statsKnown: false });
+    } else {
+      const known = view.rememberedCities.get(city.id);
+      if (known) cities.push({ kind: 'city', id: city.id, x: city.x, y: city.y, board: city.board, size: city.size,
+        owner: known.owner, era: known.era, ruined: known.ruined, hp: 0, maxHp: 1, armor: 0, statsKnown: false });
+    }
+  }
+  const knownCities = new Set(cities.map((city) => city.id));
+  function projectedTiles(id) {
+    const board = boardOf(source, id);
+    return board.tiles.map((tile, i) => {
+      if (visible[id]?.has(i)) return tile;
+      const remembered = view.rememberedByBoard[id]?.get(i);
+      return {
+        terrain: view.terrainHidden ? (remembered ?? 'void') : tile.terrain,
+        ...(tile.bridge && (!view.terrainHidden || remembered !== undefined) ? { bridge: tile.bridge } : {}),
+        cityId: tile.cityId && knownCities.has(tile.cityId) ? tile.cityId : null,
+      };
+    });
+  }
+
+  const units = source.units.map((unit) => {
+    if (unit.owner === seat) return unit;
+    const {
+      id, type, board, owner, x, y, hp, moved, acted, kills, status, stranded, summoned, modules,
+      extraHp, extraHpBonus, buildDone, buildNeed, buildLeft, reactedTurn, maxHpBonus, atkBonus,
+      armorBonus, magicAtkBonus, magicResBonus, buff, heroBuff,
+    } = unit;
+    return {
+      id, type, board, owner, x, y, hp, moved, acted, kills, status, stranded, summoned, modules,
+      extraHp, extraHpBonus, buildDone, buildNeed, buildLeft, reactedTurn, maxHpBonus, atkBonus,
+      armorBonus, magicAtkBonus, magicResBonus, buff, heroBuff,
+    };
+  });
+  const players = Object.fromEntries(Object.keys(source.players).map((id) => [
+    id, id === seat ? source.players[id] : { id, name: source.players[id].name, gold: 0 },
+  ]));
+  const memory = Object.fromEntries(seatsOf(source).map((id) => [
+    id, id === seat ? source.memory[id] : { known: [] },
+  ]));
+  const boards = source.boards && Object.fromEntries(Object.entries(source.boards).map(([id, board]) => [
+    id, { ...board, tiles: projectedTiles(id) },
+  ]));
+
+  return {
+    version: source.version, bridgeFormat: source.bridgeFormat, seed: publicSeed, config, unitTypes: source.unitTypes,
+    turn: source.turn, current: source.current, w: source.w, h: source.h, tiles: projectedTiles(EARTH), boards,
+    cities, units, players, memory, draft: source.draft,
+    fog: true, winner: source.winner, out: source.out, nextUnitSeq: 0,
+    log: source.log.filter((entry) => entry.player === seat || entry.open),
+    heat: own(source.heat), unlocked: own(source.unlocked), researched: own(source.researched),
+    orders: own(source.orders), orderSites: own(source.orderSites), orderDirectives: own(source.orderDirectives),
+    orderReady: source.orderReady, planStart: source.planStart,
+    marks: source.marks?.map(({ data: _data, custom: _custom, ...mark }) => mark),
+    starmap: source.starmap,
+    transit: source.transit?.map((trip) => trip.owner === seat ? trip : { ...trip, cargo: [] }),
+    recon: source.recon?.filter((mark) => mark.owner === seat),
+    revealed: source.revealed,
+    pendingEgg: source.pendingEgg?.owner === seat ? source.pendingEgg : undefined,
+    fallen: source.fallen?.filter((record) => record.owner === seat),
+  };
+}

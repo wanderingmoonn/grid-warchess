@@ -36,6 +36,7 @@
  * 故意不做经济单位，免得把农民/牧民挤出开局。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
 // 第六时代的 14 个专精兵和他们那一套能力仍然定义在 contemporary-packs.ts 里
 // （那边有按 EHP 校准过的数值口径），这里只负责把它们并进同一个包。
@@ -133,7 +134,8 @@ const ANTIQUITY: UnitTypeDef[] = [
     armor: 4,
     maxHp: 35,
     range: 1,
-    vision: 4,
+    vision: 4,
+
   },
   {
     // 埃及/赫梯战车：青铜唯一的"高机动打击力量"，代价是脆
@@ -688,8 +690,8 @@ function makeMineLayer(kind: string, cap: number, label: string): AbilityDef {
                 if (Math.abs(dx) + Math.abs(dy) > 2) continue;
                 const x = c.self.x + dx;
                 const y = c.self.y + dy;
-                if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-                const tile = s.tiles[y * s.w + x];
+                if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
+                const tile = earthTiles(s)[y * earthW(s) + x];
                 if (!tile || !terrenos.includes(tile.terrain)) continue;
                 if (tile.cityId) continue; // 城里是别人的地板
                 if (marksAt(s, x, y).length > 0) continue; // 一格只放一件
@@ -733,6 +735,7 @@ export const ARMOR_PIERCE_2: AbilityDef = {
   hooks: {
     armorPhase: [
       {
+        againstCity: true,
         stage: ARMOR_STAGE.postPierce,
         apply: (c) => {
           if (c.side !== 'attacker') return;
@@ -1609,6 +1612,7 @@ const MODERN: UnitTypeDef[] = [
  */
 export const ERA_ARMS: Expansion = {
   id: 'era-arms',
+  draftGroup: 'era',
   scale: 'large',
   // 第六代那 15 个专精兵挂在「信息化」上（兵种级 requiresPack），不开它就不进场
   recommends: ['pack-contemporary'],

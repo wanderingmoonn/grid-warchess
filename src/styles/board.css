@@ -1,0 +1,1544 @@
+/* ---------- 主区 ---------- */
+.main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 18px;
+  padding: 18px;
+  min-height: 0;
+}
+
+.board-wrap {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+/* 滚动发生在这个内层容器里，缩放条留在外层（fixed 定位，见下）。
+   之前滚动直接开在 board-wrap 上，绝对定位的缩放条就成了"可滚动内容"的一部分，
+   放大后一拖动地图，按钮跟着内容一起走掉。
+   注意：这里刻意**不用** position:absolute —— 窄屏单列布局下 board-wrap 是
+   "按内容撑开"的高度，绝对定位的子元素不参与撑高，会把整块棋盘区压成 0 高。 */
+.board-scroll {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 关键：宽度只能由父级给，不能由里面的棋盘反推。
+     flex-basis 0 + width 0 让它的"固有宽度"是 0，否则窄屏单列
+     （grid-template-columns: 1fr，min 是 min-content）会被棋盘撑宽，
+     整页横向溢出——棋盘右侧和侧栏文字都被裁掉一截。 */
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.board-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.board-stage {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 放大后由舞台撑出实际滚动范围，同时在较短的轴上居中。 */
+.board-scroll.zoomed {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  border-radius: 0;
+  cursor: grab;
+  flex: 0 0 auto;
+}
+
+.board-scroll.zoomed > .board-stage {
+  width: max-content;
+  min-height: 100%;
+}
+
+@media (min-width: 921px) {
+  /* 宽屏上棋盘缩放后仍可能横向放得下，保留一小段横移空间。 */
+  .board-scroll.zoomed > .board-stage {
+    min-width: calc(100% + clamp(64px, 8vw, 144px));
+  }
+}
+
+.board-scroll.zoomed.dragging {
+  cursor: grabbing;
+  /* 拖的时候别选中格子里的字 */
+  user-select: none;
+}
+
+.board-scroll.orbiting,
+.board-scroll.orbiting .board {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.angle-hud {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 55;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(24, 34, 42, 0.88);
+  color: #f6f8fa;
+  font-size: var(--fs-sm);
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.angle-hud[hidden] {
+  display: none;
+}
+
+/* ---------- 缩放与视角胶囊 ---------- */
+.zoom-bar {
+  position: fixed;
+  right: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--hud-glass);
+  box-shadow: var(--hud-shadow-sm);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: 60;
+  transition: opacity 0.15s ease, box-shadow 0.15s ease;
+  pointer-events: auto;
+}
+
+.zoom-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--line);
+  flex: 0 0 auto;
+}
+
+.zoom-sep[hidden] {
+  display: none;
+}
+
+.zoom-ico {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 桌面 Canvas-First：左下角独立视角与缩放胶囊，不与右下角悬浮指挥坞冲突 */
+@media (min-width: 921px) {
+  .zoom-bar {
+    left: 16px;
+    right: auto;
+    bottom: 16px;
+  }
+}
+
+.zoom-bar:hover,
+.zoom-bar:focus-within {
+  box-shadow: var(--hud-shadow);
+}
+
+.angle-view-toggle[hidden],
+.angle-rot-btn[hidden],
+.angle-reset-btn[hidden] {
+  display: none;
+}
+
+.angle-view-toggle {
+  font-weight: 600;
+}
+
+.angle-view-toggle[aria-pressed='true'] {
+  background: var(--a-fill);
+  border-color: var(--a-fill);
+  color: #ffffff;
+}
+
+.angle-view-toggle[aria-pressed='true']:hover {
+  background: var(--a-fill);
+  border-color: var(--a);
+  color: #ffffff;
+  filter: brightness(1.08);
+}
+
+.board.has-board-canvas {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.board.has-board-canvas > :not(.angled-board, .combat-cues) {
+  display: none;
+}
+
+.angled-board {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.angled-board[hidden] {
+  display: none;
+}
+
+.board.has-board-canvas .combat-cues {
+  inset: 0;
+  display: block;
+}
+
+.board.has-board-canvas .combat-cue {
+  position: absolute;
+}
+
+.zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 9px;
+  font-size: var(--fs-sm);
+  line-height: 1;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.zoom-btn-icon {
+  padding: 0;
+  width: 30px;
+}
+
+.zoom-btn:hover {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.zoom-btn:active {
+  transform: translateY(1px);
+}
+
+/* ---------- 左上角：星图（地图切换 + 在途） ---------- */
+/*
+ * 收起时只有一枚"当前图"的按钮，点开在它**下面**列出所有节点、相连关系和在途。
+ *
+ * 为什么从右下角搬到左上：左下角挤着缩放条和底栏，玩家反馈"手感不好"——
+ * 一枚要经常点的按钮不该和缩放挤在同一个角上。左上角在顶栏下面，
+ * 平时是空的，点起来也不挡地图中央。
+ *
+ * 容器本身不接点击，只有按钮接。
+ */
+.board-list {
+  position: fixed;
+  left: 14px;
+  /*
+   * 顶栏 +（可能存在的）指挥官条 + 10px。
+   *
+   * 以前写死 `54px + 10px`：上帝模式和 AI 观战会在顶栏下面多一条指挥官条，
+   * 列表就正好压在它上面，两边都点不顺手。`--chrome` 由 `fitBoard()` 写
+   * （它就是算棋盘可用高度时用的那个数），默认 54 是"只有顶栏"。
+   */
+  top: calc(var(--chrome, 54px) + 10px);
+  z-index: 60;
+  display: flex;
+  /* 向下展开：按钮在上，菜单在它下面（以前在左下角是向上展开的） */
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  opacity: 0.8;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+/*
+ * 只有一张图时整个列表都不出现。
+ *
+ * 它存在的理由是"在地球和月球之间切换"；只有地球的时候，它是一块永远
+ * 只有一个选项的按钮，占着左下角还挡地图。`display:none` 必须写在
+ * `.board-list` 之后（同优先级靠源码顺序压过上面的 `display:flex`），
+ * 也别改成 `visibility`——那还占着点击区。
+ */
+.board-list.single {
+  display: none;
+}
+
+.board-list:hover,
+.board-list:focus-within,
+.board-list.open {
+  opacity: 1;
+}
+
+.bl-current,
+.bl-row,
+.bl-add {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 110, 92, 0.35);
+  background: rgba(252, 250, 244, 0.92);
+  color: #4a463d;
+  font-size: var(--fs-sm);
+  line-height: 1;
+  cursor: pointer;
+  backdrop-filter: blur(2px);
+}
+
+/*
+ * hover / 选中态把底色换成了更亮的浅色，这里必须**显式再写一遍字色**：
+ * 只有底色、没有 color 的规则，`npm run test:contrast` 会按"继承 --text"去算，
+ * 而现代主题下 --text 近白 —— 于是报"浅底浅字"。
+ * 实际渲染没问题（文字色由上面那条基础规则给死），但显式写出来既不靠推断，
+ * 也把"这族按钮永远浅底深字、不跟主题变深"这条意图写在原地。
+ */
+.bl-current:hover,
+.bl-row:hover {
+  background: #fffdf6;
+  border-color: rgba(120, 110, 92, 0.6);
+  color: #4a463d;
+}
+
+.bl-current {
+  font-weight: 500;
+}
+
+.bl-menu {
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  /* 图多的时候别顶出屏幕；超过就自己滚 */
+  max-height: 42vh;
+  overflow-y: auto;
+}
+
+.board-list.open .bl-menu {
+  display: flex;
+}
+
+.bl-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: rgba(120, 110, 92, 0.16);
+  font-size: var(--fs-xs);
+  color: #6b6459;
+}
+
+.bl-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bl-ready {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: #f0c987;
+  color: #5a4212;
+  font-size: var(--fs-micro);
+  line-height: 15px;
+  text-align: center;
+}
+
+.bl-contact {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c4553f;
+}
+
+/*
+ * 废墟倒计时：「废 3」。
+ *
+ * 用灰褐色的方块而不是红点：红色在这个列表里已经是"这里有敌人"，
+ * 废墟是"这里快没了"——两件事都得一眼看见，但不能混。
+ * 显式写死深字浅底，别让对比度体检按主题推断。
+ */
+.bl-ruin {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #d9cfc0;
+  color: #4a3b2c;
+  font-size: var(--fs-micro);
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.bl-row.on {
+  background: #fbf3e2;
+  border-color: rgba(120, 110, 92, 0.7);
+  /* 同理：浅底必须配显式深字，别让体检按 --text 推断（见上面那条注释） */
+  color: #4a463d;
+}
+
+.bl-caret {
+  color: #8b8477;
+  font-size: var(--fs-micro);
+  transition: transform 0.15s ease;
+}
+
+.board-list.open .bl-caret {
+  transform: rotate(180deg);
+}
+
+/*
+ * 星图：相连 + 在途。
+ *
+ * 只读文字，不接点击。航道那行是"谁和谁连着、几回合"，
+ * 在途那行是"谁的东西正在飞、还剩几回合"——同一块面板回答
+ * "我在哪、还能去哪、路上有什么"。
+ */
+.bl-star {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 132px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(120, 110, 92, 0.35);
+}
+
+.bl-lane,
+.bl-trip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+  color: #8b8477;
+  white-space: nowrap;
+}
+
+/* 航程靠右：一行里左边是"谁连着谁"，右边是"几回合" */
+.bl-lane-t,
+.bl-trip-left {
+  margin-left: auto;
+  color: #6b6459;
+}
+
+.bl-trip {
+  color: #6b6459;
+}
+
+.bl-trip-who {
+  font-weight: 500;
+}
+
+/* 列表里的分组标签（"空间站"）：一行小字 + 上方一道细线，不占点击 */
+.bl-sep {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 4px 2px 0;
+  border-top: 1px dashed rgba(120, 110, 92, 0.3);
+  font-size: var(--fs-micro);
+  color: #8b8477;
+  pointer-events: none;
+}
+
+.bl-add {
+  border-style: dashed;
+  color: #8b8477;
+  font-size: var(--fs-xs);
+}
+
+/* ---------- 星图覆盖层 ---------- */
+/*
+ * 星图是"长得像棋盘的视图"，不是 boards 里的一张图（见 ui/star-map.ts 开头）。
+ * 盖在棋盘区上、压暗底下的棋盘，按「关闭」退出——这样切换图和看星图
+ * 是两件事，不会互相打断。
+ */
+.star-map {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  padding: 18px;
+  background: rgba(18, 17, 14, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+/*
+ * 不用 `.star-map { display:flex }`：那会被 `[hidden]` 的 UA 样式压住吗？
+ * 反了——是类选择器会压住 `[hidden]`。所以只在"没 hidden"时才给 flex。
+ */
+.star-map:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sm-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(560px, 100%);
+  max-height: 100%;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.sm-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.sm-title {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.sm-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.sm-close {
+  margin-left: auto;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.sm-close:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.sm-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--sm, 5), 1fr);
+  grid-template-rows: repeat(var(--sm, 5), 1fr);
+  aspect-ratio: 1 / 1;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--panel-2);
+}
+
+/* 空格：只画一条极淡的线，让"棋盘"有骨架又不抢节点 */
+.sm-cell {
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  opacity: 0.5;
+}
+
+.sm-lanes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 细线负责好看，粗的透明线负责接点击 */
+.sm-lane-line {
+  stroke: var(--line-strong);
+  stroke-width: 0.06;
+  fill: none;
+}
+
+/*
+ * 航线的**命中条**：一根透明的长按钮，铺在两点之间。
+ *
+ * 不把点击挂在 SVG 的 `<line>` 上：那要依赖 SVG 根 `pointer-events:none`
+ * 被子元素覆盖，实机上点不到（上一版就是这么翻车的）。普通按钮的命中
+ * 是浏览器最基础的能力，还自带 hover 与键盘焦点。
+ *
+ * 定位靠百分比：left/top 是 a 格中心的百分比，宽度是两点距离占整块的比例，
+ * 再按角度旋转——正方形网格下这样算正好贴合。
+ */
+.sm-lane-tap {
+  position: absolute;
+  height: 18px;
+  margin-top: -9px;
+  transform-origin: 0 50%;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.sm-lane-tap:hover {
+  background: rgba(216, 162, 74, 0.14);
+}
+
+.sm-lane-tap.on {
+  background: rgba(216, 162, 74, 0.2);
+}
+
+.sm-lane-tap:focus-visible {
+  outline: 2px solid #d8a24a;
+  outline-offset: 1px;
+}
+
+.sm-lane.on .sm-lane-line {
+  stroke: #d8a24a;
+  stroke-width: 0.1;
+}
+
+.sm-node {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin: 7%;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.sm-node:hover {
+  border-color: #d8a24a;
+}
+
+.sm-node.on {
+  border-color: #d8a24a;
+  box-shadow: inset 0 0 0 1px #d8a24a;
+}
+
+/* 还没有棋盘的节点（轨道槽位）：虚线，看得出来"现在去不了" */
+.sm-node.bare {
+  border-style: dashed;
+  opacity: 0.6;
+  cursor: default;
+}
+
+.sm-node-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 角标挤在右上：待命数、在途、停泊的站数 */
+.sm-ready,
+.sm-trip,
+.sm-stations {
+  position: absolute;
+  top: 3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  font-size: var(--fs-micro);
+  line-height: 15px;
+  text-align: center;
+}
+
+.sm-ready {
+  right: 3px;
+  background: #f0c987;
+  color: #5a4212;
+}
+
+.sm-trip {
+  right: 3px;
+  top: 20px;
+  background: #7fb0d8;
+  color: #14303f;
+}
+
+.sm-stations {
+  left: 3px;
+  top: 3px;
+  background: #9fd8b6;
+  color: #16402a;
+}
+
+/* 航行中的站：航线上的小三角，位置就是航程进度 */
+.sm-sail polygon {
+  stroke: rgba(20, 18, 14, 0.5);
+  /* 三角本身只有 0.19 个单位宽，描边再粗就把形状糊掉了 */
+  stroke-width: 0.012;
+}
+
+.sm-sail.a polygon {
+  fill: var(--team-a);
+}
+
+.sm-sail.b polygon {
+  fill: var(--team-b);
+}
+
+/* 有空间站正在驶离这个节点：一个轻巧的箭头，不抢站数角标 */
+.sm-sailing {
+  position: absolute;
+  left: 3px;
+  top: 22px;
+  font-size: var(--fs-micro);
+  line-height: 1;
+  color: #4d8fbf;
+}
+
+.sm-contact {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c4553f;
+}
+
+/* ---------- 棋盘 ---------- */
+.board {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  /*
+   * 尺寸由 JS 的 fitBoard() 写成像素：这里任何"自动算"的写法都不保险——
+   *   · calc(100dvh - 108px) 把"顶栏多高"写死了，加一条参谋部栏就顶穿容器；
+   *   · 容器查询（100cqh）在不支持的客户端上整条声明失效，退回 100% 宽，
+   *     容器比它矮时就被裁掉最后一行。
+   * 量一次、写死像素，就没有"支持不支持"这回事了。
+   *
+   * `aspect-ratio` 只在 JS 还没跑（或者跑失败）时当兜底：`fitBoard()` 会同时写
+   * width 和 height，那时它不生效。**别把它当成"棋盘就是正方形"的断言**——
+   * 地图允许 12×10 / 8×40，格局由 `fitBoardBox()` 按地图长宽算。
+   */
+  width: 100%;
+  max-width: 100%;
+  border-radius: 14px;
+  background: #cfc9bc;
+  padding: 6px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.6) inset,
+    0 8px 28px rgba(60, 50, 30, 0.14);
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 放大时不受容器宽度约束：让元素真的比容器大，由外层滚动容器吃掉 */
+.board.zoomed {
+  max-width: none;
+  flex: none;
+}
+
+/*
+ * 笔刷在手：拖动 = 画画，不是滚地图。
+ *
+ * `touch-action: none` 必须在这一层写死。`.board-scroll` 在放大档是
+ * `pan-x pan-y`，手指往边上一划就会被浏览器判成滚动手势，pointermove 直接
+ * 停发——拖到一半断掉，画出来只有第一格。这一条压过祖先的声明。
+ *
+ * 光标**不在这里改**。格子的光标只由交互状态决定（见下面 `.tile` 那段说明），
+ * 笔刷层再给格子写一句 cursor: crosshair 就会和"能不能去"那一套打架——
+ * 而且那条不变量是有测试守着的（它会扫这份样式表里 `.tile` 的基线块）。
+ */
+.board.brush-paint {
+  touch-action: none;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 12), 1fr);
+  grid-template-rows: repeat(var(--rows, 12), 1fr);
+  width: 100%;
+  height: 100%;
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+/*
+ * 格子的光标**只由交互状态决定，不由地形决定**。
+ *
+ * 这里以前给水、深水、高山、火山四类地形各写了一句 `cursor: not-allowed`，
+ * 那是"水 = 走不过去"时代的产物。后来船能下水、飞行能掠水过山，
+ * 那句话就变成了纯粹的谎话：把鼠标移到任何一片海上都是禁止符号，
+ * 哪怕此刻选中的是一架飞机、那一格明明在可达高亮里。
+ *
+ * 所以现在只剩基线的 `pointer`（点格子 = 看信息/选中），
+ * "能不能去"由 `.reach` / `.attackable` / `.aim` 这些按局面算出来的类表达。
+ * 加新地形时别在 `.tile.t-*` 里写 cursor——那一定会和可达性打架。
+ */
+.tile {
+  /* 棋盘是**唯一**不跟主题变的面（地形色按浅底调的）。
+     所以格子里的字色必须钉死成深色——继承 --text 的话，主题一变就白底白字。 */
+  color: var(--on-light);
+  position: relative;
+  border-right: 1px solid rgba(0, 0, 0, 0.045);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.045);
+  cursor: pointer;
+}
+
+/*
+ * 基础地形：纯色。
+ *
+ * 2026-11-11 这里一度塞了手画的 CSS 纹理（radial-gradient 点阵、假树冠、假坡），
+ * 想解决"一片死色"。**删掉了**，两个原因：
+ *   1. 小格子上它一眼假——44px 里那几个半圆看着像贴纸，不像地面；
+ *   2. 更要命的是它成了**默认外观**：开关默认关，玩家看到的就是这套手画的，
+ *      真正生成的材质反而要手动去开。回退方案不该冒充成品。
+ *
+ * 现在：关 = 纯色（就是这张表），开 = 生成的材质图（见下面那一节）。
+ * 深水波纹、山、台地、沼泽、沙丘这些**保留**——它们是识别标志（"这是山，过不去"），
+ * 不是纹理，删了玩家会认错地形。
+ */
+.tile.t-plain {
+  background: var(--plain);
+}
+.tile.t-forest {
+  background: var(--forest);
+}
+.tile.t-hill {
+  background: var(--hill);
+}
+.tile.t-water {
+  background: var(--water);
+}
+
+/* 浅水：细波纹。和水面色只差一点，靠"有纹路"表达"这是水" */
+.tile.t-water {
+  background-color: var(--water);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.32) 0 1px,
+    transparent 1px calc(var(--cell) * 0.19)
+  );
+  background-position: var(--jx, 0) var(--jy, 0);
+}
+
+/* 深水（外海/大河心）：深蓝底 + 稀疏波纹 + 内阴影。
+   三条一起用，是因为只改颜色还不够——缩到 20px 的缩略图上，
+   明度差会被抗锯齿抹平，得靠"有没有纹路"来分辨。
+   波纹比浅流更疏（9px vs 6px）：深水是"看不到底"，浅流是"能踩过去"。 */
+.tile.t-deep {
+  background: var(--deep);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12), inset 0 -2px 4px rgba(0, 0, 0, 0.18);
+}
+.tile.t-deep::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.16) 0 1px,
+    transparent 1px 9px
+  );
+}
+/* 高山：画成一座带雪顶的尖山。
+   以前它只是"比丘陵深一点的底色"，缩略或者隔着雾看一眼，
+   和丘陵、城市几乎分不清——而它恰恰是地图上唯一"任何单位都过不去"的地形，
+   认错一次就要多走五六格。所以这里给它一个和丘陵完全不同的形状：尖的。
+
+   雪顶不用第二个伪元素：`.tile::after` 是高亮层（可达/可攻击/选中），
+   占用它会让"这座山被瞄准了"这类提示画不出来。三角形本身是等腰的，
+   一条横向色带落在顶部就是一块天然的雪帽。 */
+.tile.t-mountain {
+  background: var(--mountain);
+  /* 冷灰底 + 深色尖山，和沙色的丘陵在缩略图里也拉得开 */
+  box-shadow: inset 0 0 0 1px rgba(72, 78, 94, 0.32);
+}
+
+.tile.t-mountain::before {
+  content: '';
+  position: absolute;
+  inset: 12% 9% 18% 9%;
+  background: linear-gradient(
+    to bottom,
+    #fbfbf9 0 27%,
+    #7d8497 27% 55%,
+    #5b6376 55% 100%
+  );
+  clip-path: polygon(50% 0%, 100% 100%, 0% 100%);
+}
+.tile.t-bridge {
+  background: var(--bridge);
+}
+.tile.t-city {
+  background: var(--city);
+}
+
+/* ── 高度地形 ──
+   台地：一整片略带阶梯边的浅色台面（比丘陵更亮、更平）。
+   谷地：暗绿凹地，用内阴影表现"陷下去"。
+   沼泽：湿绿底 + 几个水洼点。
+   沙丘：暖沙色 + 一道弧形沙脊。
+   熔岩：橙红底 + 流动的纹路，能走但一眼看出"很贵、还会烧人"。
+   火山：深紫灰锥体，和雪顶高山区分开（火山没有雪帽，顶上开口）。 */
+.tile.t-plateau {
+  background: var(--plateau);
+  box-shadow: inset 0 0 0 1px rgba(120, 130, 100, 0.35);
+}
+.tile.t-plateau::before {
+  content: '';
+  position: absolute;
+  inset: 18% 14% 18% 14%;
+  background: rgba(150, 160, 120, 0.28);
+  clip-path: polygon(12% 0%, 88% 0%, 100% 100%, 0% 100%);
+}
+
+
+.tile.t-valley {
+  background: var(--valley);
+  box-shadow: inset 0 3px 6px rgba(70, 90, 50, 0.22);
+}
+
+.tile.t-marsh {
+  background: var(--marsh);
+}
+.tile.t-marsh::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 30% 35%, rgba(90, 130, 120, 0.55) 0 14%, transparent 15%),
+    radial-gradient(circle at 68% 64%, rgba(90, 130, 120, 0.45) 0 11%, transparent 12%),
+    radial-gradient(circle at 55% 22%, rgba(90, 130, 120, 0.35) 0 8%, transparent 9%);
+}
+
+.tile.t-dune {
+  background: var(--dune);
+}
+.tile.t-dune::before {
+  content: '';
+  position: absolute;
+  inset: 30% 12% 34% 12%;
+  border-radius: 50% 50% 40% 40%;
+  border-top: 3px solid rgba(180, 150, 90, 0.55);
+  background: rgba(200, 175, 115, 0.22);
+}
+
+.tile.t-regolith {
+  background: var(--regolith);
+}
+
+/*
+ * 空间站的两格。
+ *
+ * 虚空不是"一种地形"，是"这里还没有东西"——所以它不该有纹理、不该有细节，
+ * 只是一块凹下去的深色。甲板相反：要有存在感，玩家一眼能看出站长到哪了。
+ */
+.tile.t-void {
+  background: var(--void);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+/* 甲板：冷灰金属 + 极淡的横向拼缝，像一块块铺板 */
+.tile.t-deck {
+  background: var(--deck);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.tile.t-deck::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.12) 0 1px,
+    transparent 1px 7px
+  );
+}
+
+/*
+ * 破损舱段：甲板被炸穿的破口。
+ *
+ * 要一眼和甲板、虚空都分开：底色比甲板深得多（露出来的舱体结构），
+ * 但没有虚空那么黑（那里连地板都没有）。纹理用**斜向断口**而不是横拼缝，
+ * 远看就能认出"这一格不是好地板"——玩家要能扫一眼数出哪里被打开了口子。
+ */
+.tile.t-wreck {
+  background: var(--wreck);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+.tile.t-wreck::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.16) 0 1px,
+      transparent 1px 6px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(0, 0, 0, 0.35) 0 2px,
+      transparent 2px 9px
+    );
+}
+/* 月壤：细碎的麻点，别做成花纹——它是"什么都没有"的底 */.tile.t-regolith::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 32% 38%, rgba(110, 105, 96, 0.16) 0 6%, transparent 7%),
+    radial-gradient(circle at 70% 66%, rgba(110, 105, 96, 0.12) 0 5%, transparent 6%);
+}
+
+/* 环形山：坑缘一圈，中间比周围暗一点 */
+.tile.t-crater {
+  background: var(--crater);
+}
+.tile.t-crater::before {
+  content: '';
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  border: 2px solid rgba(92, 88, 80, 0.32);
+  background: rgba(120, 115, 106, 0.22);
+}
+
+/* 浅流：浅青底色 + 几道横向水纹，比深水（河）亮一档，
+   一眼能看出"这里能踩过去"。 */
+.tile.t-shallow {
+  background: var(--shallow);
+  box-shadow: inset 0 0 0 1px rgba(110, 160, 160, 0.35);
+}
+.tile.t-shallow::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.55) 0 1px,
+    transparent 1px 6px
+  );
+}
+
+.tile.t-lava {
+  background: var(--lava);
+  box-shadow: inset 0 0 0 1px rgba(170, 80, 40, 0.35);
+}
+.tile.t-lava::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    72deg,
+    rgba(212, 96, 48, 0.75) 0 2px,
+    rgba(240, 176, 96, 0.35) 2px 6px,
+    rgba(168, 64, 32, 0.5) 6px 9px
+  );
+}
+
+/* 火山：深紫灰锥体 + 顶端一个火山口。
+   火山口画在底图上，不能占用 `::after`——那一层是"可达/可攻击/选中"的高亮，
+   火山格也必须能被瞄准高亮，否则玩家看不出它到底打不打得到。 */
+.tile.t-volcano {
+  background-color: var(--volcano);
+  background-image: radial-gradient(
+    circle at 50% 14%,
+    rgba(226, 108, 48, 0.95) 0 8%,
+    transparent 9%
+  );
+}
+.tile.t-volcano::before {
+  content: '';
+  position: absolute;
+  inset: 14% 12% 20% 12%;
+  background: linear-gradient(to bottom, #4a4147 0 22%, #6f6470 22% 100%);
+  clip-path: polygon(50% 0%, 100% 100%, 0% 100%);
+}
+
+.tile.t-forest::before {
+  content: '';
+  position: absolute;
+  inset: 26% 30% 34% 30%;
+  border-radius: 50% 50% 42% 42%;
+  background: rgba(60, 100, 50, 0.35);
+}
+
+.tile.t-hill::before {
+  content: '';
+  position: absolute;
+  inset: 42% 20% 32% 20%;
+  border-radius: 50% 50% 10% 10%;
+  background: rgba(140, 110, 60, 0.32);
+}
+
+.tile.t-bridge::before {
+  content: '';
+  position: absolute;
+  inset: 30% 0% 30% 0%;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(120, 90, 55, 0.5) 0 3px,
+    rgba(120, 90, 55, 0.18) 3px 7px
+  );
+}
+
+.tile.t-city {
+  background: #dfe2e7;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+}
+
+.tile.t-city.own-A {
+  background: #eee0d2;
+}
+
+.tile.t-city.own-B {
+  background: #dce5e5;
+}
+
+/* 叠加高亮层 */
+.tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: background 0.12s ease;
+}
+
+.tile.reach::after {
+  background: rgba(47, 110, 168, 0.3);
+  box-shadow: inset 0 0 0 1px rgba(47, 110, 168, 0.55);
+}
+
+.tile.reach-hover::after {
+  background: rgba(47, 110, 168, 0.52);
+}
+
+.tile.attackable::after {
+  background: rgba(184, 67, 58, 0.2);
+  box-shadow: inset 0 0 0 2px rgba(184, 67, 58, 0.85);
+}
+
+.tile.aim::after {
+  /* 叠加一层浅红色底 */
+  background-color: rgba(191, 28, 16, 0.628);
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(200, 80, 60, 0.13) 0 4px,
+    rgba(200, 80, 60, 0) 4px 8px
+  );
+  box-shadow: inset 0 0 0 2px rgba(184, 67, 58, 0.9),
+              inset 0 0 8px rgba(184, 67, 58, 0.5);
+  cursor: crosshair;
+}
+
+/* 全图选点（传送阵「挪移」）：这一整张图都是可点的落点。
+ *
+ * 不逐格染红——`.tile.aim` 那块红斜纹铺满一千格会盖住整个战场。
+ * 用十字光标说明"这里能点"，落点范围由鼠标悬停时现画（.skill-threat）。 */
+.board.aim-point .tile {
+  cursor: crosshair;
+}
+
+.tile.skill-threat::after {
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(200, 80, 60, 0.13) 0 4px,
+    rgba(200, 80, 60, 0) 4px 8px
+  );
+  box-shadow: inset 0 0 0 1px rgba(218, 106, 14, 0.814);
+}
+
+.tile.selected::after {
+  box-shadow: inset 0 0 0 3px var(--warn);
+}
+
+/* 威胁范围：这个单位挪过去之后能打到哪些格。
+ *
+ * 用**琥珀色**，不用红：红色在这张图上已经有两个确定含义——
+ * "可攻击的目标"（`.attackable`）和"刚挨过打"（`.fx-heat`）。
+ * 再插一个红色进来，玩家会以为弓手带了溅射（它没有：兵种数据里根本没有 splash，
+ * 但它移动 2 + 射程 3 铺出来的这片斜纹，看着确实像一片溅射范围）。 */
+.tile.threat::after {
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(198, 148, 46, 0.16) 0 4px,
+    rgba(198, 148, 46, 0) 4px 8px
+  );
+  box-shadow: inset 0 0 0 1px rgba(198, 148, 46, 0.34);
+}
+
+/* 建造选址：可以落子的空地 */
+.tile.placeable::after {
+  background: rgba(224, 163, 60, 0.26);
+  box-shadow: inset 0 0 0 2px rgba(224, 163, 60, 0.85);
+  animation: place-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes place-pulse {
+  0%,
+  100% {
+    background: rgba(224, 163, 60, 0.2);
+  }
+  50% {
+    background: rgba(224, 163, 60, 0.4);
+  }
+}
+
+.tile.spawnable::after {
+  background: rgba(224, 163, 60, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(224, 163, 60, 0.75);
+}
+
+/* 经济单位的移动产出预览：可达格右下角印出"站上来能收几金"。
+   暖金底是收入的颜色（和面板里的金币语义一致），半透明底保证
+   压在地形色上依然可读；pointer-events 穿透，不挡点格子。 */
+.tile-income {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 1;
+  pointer-events: none;
+  font-size: calc(var(--cell, 40px) * 0.3);
+  font-weight: 700;
+  line-height: 1.25;
+  color: #6b4e12;
+  background: rgba(255, 241, 199, 0.92);
+  border: 1px solid rgba(160, 120, 30, 0.45);
+  border-radius: 4px;
+  padding: 0 3px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+/*
+ * 迷雾：视野外的格子压暗。
+ *
+ * 这里**不用** `filter: brightness() saturate()` ——那是 2026-11-04 修的一起事故：
+ * 玩家开雾跑 64×64 会闪退，关雾就正常，两者差的就是下面这一条规则。
+ *
+ * 原因不是"filter 慢"，是它**逐元素建合成层**：64×64 有 4096 格，开雾时
+ * 四千个格子同时带 filter，浏览器要为每一格单独开离屏缓冲；再叠上 64×64
+ * 必然要放大滚动（`.board-scroll.zoomed` 开 overflow）和每帧整盘重绘，
+ * 显存与合成器队列就顶穿了——表现是标签页直接崩掉，而不是变卡。
+ *
+ * `::after` 叠一层半透明色。新版用较淡的冷色阴影，压暗视野外的地形，
+ * 同时保留草地、树林和水面的色差。保留纯色填充，避免逐格创建滤镜层。
+ */
+/*
+ * 雾里"格子边框发亮"的根因（2026-11-04）。
+ *
+ * `::after` 是**绝对定位的子元素**，`inset: 0` 对齐的是父元素的 **padding box**
+ * ——那 1px 的 `border-right/bottom` 在它**外面**，压根盖不到。于是：
+ *   格心 = 地形色 + 52% 灰（暗下去了）；
+ *   边线 = 地形色 + 4.5% 黑（几乎就是原亮度）。
+ * 一暗一亮挨在一起，整张雾区就变成"一张亮线织的网格"，格子越小越刺眼
+ * （64×64 上是 4096 条边，看着像满屏白格）。
+ *
+ * 修法：把边框也刷成同一个半透明色。边框是画在地形色**之上**的，
+ * 混出来的值和格心完全一致，网格自然消失——不用动布局、不用加元素，
+ * 也没有 filter（上面那条"逐格 filter 把标签页压垮"的教训不能踩回去）。
+ */
+.board.fog {
+  --fog-shade: rgba(74, 70, 62, 0.52);
+  --fog-memory-shade: rgba(70, 66, 60, 0.56);
+}
+
+html[data-ui-layout='refined'] .board.fog {
+  --fog-shade: rgba(13, 20, 28, 0.54);
+  --fog-memory-shade: rgba(13, 20, 28, 0.66);
+}
+
+.board.fog .tile.out {
+  border-color: var(--fog-shade);
+}
+
+.board.fog .tile.out::after {
+  background: var(--fog-shade);
+  /*
+   * 另外把 `.tile.placeable` 那条**无限动画**按掉：CSS 里动画的优先级高于任何
+   * 普通声明，place-pulse 的琥珀色背景会把迷雾灰整个盖掉——表现为"雾里有一格
+   * 在一鼓一鼓地发光"。而它确实可能落在视野外：建造范围最大 6 格，视野常常只有 2~3 格。
+   */
+  animation: none;
+}
+
+/* 浓雾扩展（blackout）：视野外连地形都不显示，只剩一块暗面。
+   和上面的 .out 是两档——.out 是"记得但看不见"，这里是"根本不知道"。 */
+.board.blackout .tile.unknown {
+  background: #211e19;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+/* 去过、但此刻看不见的格：按记忆里的地形画，比"眼前"暗一档、比"没去过"亮。
+   这三档必须一眼分得开，否则玩家会以为自己压根没走过这里。
+   同样是纯色盖层，比 .out 更重一档；放在 .out 之后，
+   两条规则权重一样，靠顺序压过。 */
+.board.blackout .tile.remembered {
+  /* 同 `.out`：边框必须和格心一起压暗，否则记忆区也是一张亮线网格 */
+  border-color: var(--fog-memory-shade);
+}
+
+.board.blackout .tile.remembered::after {
+  background: var(--fog-memory-shade);
+  animation: none;
+}
+.board.blackout .tile.unknown.reach,
+.board.blackout .tile.unknown.threat {
+  background: #2c2822;
+}
+
+/*
+ * 大地图（> 1024 格，见 board.ts 的 `big`）：逐格的过渡与闪烁一律关掉。
+ *
+ * 过渡本身不贵，贵在"同时"。每帧重绘时会有成百上千个格子换 class，
+ * 如果每个 `::after` 都带 0.12s 过渡，浏览器就要同时跑成百上千条动画，
+ * 每条都要自己的一份状态——这正是 64×64 上最容易把合成器压垮的地方。
+ *
+ * 小图上这几条动画是"好看"，大图上它们只是"看不见的账"：格子只有 18px，
+ * 淡入淡出根本分辨不出来。
+ */
+.board.big .tile::after {
+  transition: none;
+}
+.board.big .tile.placeable::after {
+  animation: none;
+}
+
+/* ---------- 棋子层 ---------- */
+.units {
+  position: absolute;
+  inset: 6px;
+  pointer-events: none;
+}
+
+/* ---------- 城市层 ---------- */
+/* 放在棋子之后、背景透明：视觉上压在棋子上方，但只画边框和血条，
+   点击全部穿透，点格子照常生效。 */
+.cities {
+  position: absolute;
+  inset: 6px;
+  pointer-events: none;
+}
+
+.city-block {
+  position: absolute;
+  border: 2px solid rgba(95, 94, 90, 0.45);
+  border-radius: 9px;
+  background: transparent;
+  pointer-events: none;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.city-block.owner-A {
+  border-color: rgba(184, 67, 58, 0.78);
+}
+
+.city-block.owner-B {
+  border-color: rgba(47, 110, 168, 0.78);
+}
+
+.city-block.siege-target {
+  border-color: var(--danger-ring);
+  animation: siege-pulse 1.15s ease-in-out infinite;
+}
+
+@keyframes siege-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px rgba(217, 72, 63, 0.35),
+      0 0 0 7px rgba(217, 72, 63, 0.12);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px rgba(217, 72, 63, 0.62),
+      0 0 0 12px rgba(217, 72, 63, 0.2);
+  }
+}
+
+.city-block.selected {
+  box-shadow: 0 0 0 3px rgba(224, 163, 60, 0.9);
+}
+
+/* 废墟：城市被打空但还没被接管。灰掉、去掉血条，只留"待接管"三个字 */
+.city-block.ruined {
+  filter: grayscale(0.75) brightness(0.92);
+}
+.city-block.ruined .city-plate {
+  border-style: dashed;
+}
+.city-ruin {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.04em;
+  color: #8a2b22;
+  white-space: nowrap;
+}
+
+/* 旧情报：去过但此刻看不见的城。虚线框 + 压暗，和"眼前这座"一眼分得开；
+   不画血条——上次看到的耐久早就不作数了。 */
+.city-block.stale {
+  border-style: dashed;
+  filter: brightness(0.72) saturate(0.5);
+}
+.city-stale {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.04em;
+  color: #6d6255;
+  white-space: nowrap;
+}
+
+.city-plate {
+  position: absolute;
+  left: 7%;
+  right: 7%;
+  top: 5%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.city-name {
+  font-size: calc(var(--cell) * 0.19);
+  line-height: 1;
+  font-weight: 500;
+  color: rgba(43, 40, 35, 0.55);
+  white-space: nowrap;
+}
+
+/* 时代徽章：一眼看出哪座城是高级城 */
+.city-era {
+  font-size: calc(var(--cell) * 0.18);
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: rgba(43, 40, 35, 0.24);
+  color: rgba(255, 255, 255, 0.95);
+  white-space: nowrap;
+}
+
+.city-block.era-2 .city-era {
+  background: rgba(184, 120, 40, 0.85);
+}
+
+.city-block.era-3 .city-era {
+  background: rgba(140, 60, 140, 0.9);
+}
+
+.city-block.era-2 {
+  border-width: 2.5px;
+}
+
+.city-block.era-3 {
+  border-width: 3px;
+  box-shadow: 0 0 0 1px rgba(140, 60, 140, 0.25);
+}
+
+.city-block.era-3.siege-target {
+  animation: siege-pulse 1.15s ease-in-out infinite;
+}
+
+.city-hp {
+  flex: 1;
+  height: calc(var(--cell) * 0.13);
+  min-height: 4px;
+  background: rgba(0, 0, 0, 0.36);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.city-hp > i {
+  display: block;
+  height: 100%;
+  background: var(--hp-high);
+  transition: width 0.25s ease;
+}
+
+.city-hp > i.mid {
+  background: var(--hp-mid);
+}
+
+.city-hp > i.low {
+  background: var(--hp-low);
+}
+
+.city-armor {
+  font-size: calc(var(--cell) * 0.19);
+  line-height: 1;
+  font-weight: 500;
+  color: #fff;
+  background: rgba(43, 40, 35, 0.74);
+  border-radius: 3px;
+  padding: 2px 4px;
+  white-space: nowrap;
+}
+
+.board-fallback .unit {
+  position: absolute;
+  display: grid;
+  place-content: center;
+  color: var(--on-light);
+  pointer-events: none;
+}
+
+.board-fallback .unit-glyph {
+  padding: 1px 4px;
+  border: 2px solid var(--unit-team, #655f51);
+  border-radius: 4px;
+  background: #fbf4df;
+  color: var(--on-light);
+  font-weight: 700;
+}
+
+.board-fallback .unit.owner-A { --unit-team: #82362a; }
+.board-fallback .unit.owner-B { --unit-team: #285e89; }
+.board-fallback .unit.selected .unit-glyph { background: #c6e6f5; color: var(--on-light); }
+.board-fallback .unit.targeted .unit-glyph { background: #f9c5bb; color: var(--on-light); }

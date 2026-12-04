@@ -31,10 +31,11 @@
  * 对方进房后看到的是已经定下来的名单（界面会写明这一点）。
  */
 
+import { earthTiles } from './query.ts';
 import { isProducer } from './produce.ts';
 import { isEcoBuilding } from './city-works.ts';
 import { isPseudoUnit } from './config.ts';
-import { unitSourceIdOf } from './expansions.ts';
+import { EXPANSIONS, unitSourceIdOf } from './expansions.ts';
 import { nextRandom } from './rng.ts';
 import { seatsOf } from './types.ts';
 import type { Action, ActionResult, DraftState, GameState, PlayerId, UnitTypeDef } from './types.ts';
@@ -122,22 +123,12 @@ export interface DraftBonus {
 }
 
 export function draftBonus(expansionIds: readonly string[]): DraftBonus {
-  /*
-   * 2026-11-04 之后按**包 id 精确判断**，不再用前缀。
-   *
-   * 以前是 `startsWith('naval-')` / `startsWith('pack-')`：那时海战有 naval-fleet /
-   * naval-modern 两个包，时代军备有五个 pack-*。合并之后它们分别叫 naval / air /
-   * era-arms，前缀规则一个都匹配不上——表现是"开了海军，选卡名额没涨"。
-   *
-   * 这里刻意不写成"前缀 + 新 id 都算"：那种写法会在下次改名时再坏一次，
-   * 而且旧 id 早已在 config 迁移里被换掉（normalizeExpansionIds），
-   * 运行期看不到旧写法。
-   */
-  const naval = expansionIds.includes('naval');
-  const air = expansionIds.includes('air');
-  // 时代军备＝「青铜/铁器/火器/蒸汽/机械化」五组 + 第六代那批专精兵。
-  // 「信息化」也算：它自己带九个兵、还把科技线推高一格，是同一类"整代军备"。
-  const era = expansionIds.includes('era-arms') || expansionIds.includes('pack-contemporary');
+  const groups = new Set(EXPANSIONS
+    .filter((e) => expansionIds.includes(e.id))
+    .map((e) => e.draftGroup));
+  const naval = groups.has('naval');
+  const air = groups.has('air');
+  const era = groups.has('era');
 
   let bans = 0;
   let picks = 0;
@@ -659,9 +650,9 @@ export function createDraft(state: GameState): DraftState {
     pool: sampled.pool,
     banSlots: budget.bans,
     pickSlots: budget.picks,
-    // 四个席位都开出来：三人四人局的 BP 也走同一套蛇形
-    bans: { A: [], B: [], C: [], D: [] },
-    picks: { A: [], B: [], C: [], D: [] },
+    // 六个席位都开出来：多人局的 BP 也走同一套蛇形
+    bans: { A: [], B: [], C: [], D: [], E: [], F: [] },
+    picks: { A: [], B: [], C: [], D: [], E: [], F: [] },
     order,
     /*
      * 轮流禁用**从后拿第一签的那一方开始**。
@@ -1369,23 +1360,13 @@ function draftScoreOf(id: string, ctx: DraftScoreCtx): number | null {
   if (!has((d) => (d.splash ?? 0) > 0) && (def.splash ?? 0) > 0) score += 18;
   if (!has((d) => (d.range ?? 0) >= 3) && (def.range ?? 0) >= 3) score += 14;
   if (!has((d) => (d.maxHp ?? 0) >= 140) && (def.maxHp ?? 0) >= 140) score += 12;
-  /*
-   * 配合：国王 + 精英骑兵。
-   *
-   * 「王命」每回合把自己半径 2 内的精英骑兵晋升成皇家骑兵（按血量比例，每人一次），
-   * 所以"国王 + 一批 125 金的骑兵"是这包里少有的明确 A+B 组合。
-   * 但评分只看单张卡，AI 原来对它完全无感：200 局选卡里国王被选 64 次、
-   * 精英骑兵被选 5 次，**一次都没落在同一方**——王命在线上从来没触发过。
-   *
-   * 判据写作"手里有没有那张配套卡"，而不是解析能力钩子：钩子里没有
-   * "我强化谁"这种声明，硬读等于在 AI 里重写一遍规则。
-   */
-  // 分值 45：比"一张好卡"的量级再高一点，因为这条配合是**可重复的**——
-  // 王命每回合都能晋，一匹 125 金的骑兵会变成 235 金的皇家骑兵（攻 16→38、甲 4→8）。
-  // 试过 20，实测不够：手里有国王时它仍然优先选皇家骑兵本身（235 金那张），
-  // 等于花更多钱买同一个东西，配合反而永远凑不起来。
-  if (def.id === 'elite-cavalry' && has((d) => d.id === 'royal-king')) score += 45;
-  if (def.id === 'royal-king' && has((d) => d.id === 'elite-cavalry')) score += 45;
+  // 按本局候选和手牌识别配合，也覆盖从旧存档或自定义名单读到的兵种。
+  for (const expansion of EXPANSIONS) {
+    for (const { units: [first, second], score: bonus } of expansion.draftSynergies ?? []) {
+      if (def.id === first && has((d) => d.id === second)) score += bonus;
+      if (def.id === second && has((d) => d.id === first)) score += bonus;
+    }
+  }
   // 旱地图上的船：占一个名额，整局开不出去。门槛和 ai.ts 的 WATER_MIN_SHARE /
   // WATER_GOOD_SHARE 对齐（<8% 旱地 / 8~14% 勉强能开 / ≥14% 水网）。
   if (def.domain === 'water') score *= water >= 0.14 ? 0.9 : water >= 0.08 ? 0.5 : 0.2;
@@ -1409,7 +1390,7 @@ function draftScoreOf(id: string, ctx: DraftScoreCtx): number | null {
  * AI 在一条小河边也会把两个名额花在船和运输船上——那两条船整局都开不出港口。
  */
 function waterShareOf(state: GameState): number {
-  const tiles = state.tiles;
+  const tiles = earthTiles(state);
   if (!tiles || tiles.length === 0) return 0;
   let n = 0;
   // 口径和 ai.ts 的 waterShare 对齐：只数 deep water，浅滩是能蹚过去的，不算航道

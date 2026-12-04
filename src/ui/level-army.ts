@@ -15,7 +15,8 @@
  * 但会先被 lint 警告一句（那是故意的设计，不是错误）。
  */
 
-import { CONFIG, ERAS, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { ERAS, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { terrainNameOf } from '../core/terrain-defs.ts';
 import { unitStatLine } from '../core/info.ts';
 import { loadCustomUnits } from '../core/customUnits.ts';
 import { standState } from '../core/level-lint.ts';
@@ -26,7 +27,7 @@ import type { PlayerId, UnitTypeDef } from '../core/types.ts';
 import { cityLookup, gridFromRows, renderLevelGrid } from './level-grid.ts';
 import { toast } from './toast.ts';
 
-const SEATS: PlayerId[] = ['A', 'B', 'C', 'D'];
+const SEATS: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
 const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
 /** 城的边长（和画布保持同一个假设：地图数据里没有城大小这个字段） */
 const CITY_SIZE = 2;
@@ -92,7 +93,7 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
     if (x < 0 || y < 0 || x >= w || y >= h) return '超出棋盘';
     const t = terrainFromChar(rows[y]?.[x] ?? '.');
     const state = standState(catalog[type], t);
-    if (state === 'bad') return `${CONFIG.terrainName[t]}上站不住`;
+    if (state === 'bad') return `${terrainNameOf(t)}上站不住`;
     const city = cityAt(x, y);
     if (city && city.seat !== editing) return `那是${SEAT_NAME[city.seat] ?? city.seat}的城`;
     const other = unitOnCell(x, y);

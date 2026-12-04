@@ -13,14 +13,29 @@
 
 import { CONFIG } from './config.ts';
 import { activeExpansions } from './expansions.ts';
+import { hidesTerrainInFog } from './blackout.ts';
 import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board.ts';
+import { bridgeAt, migrateBridges } from './bridges.ts';
+import { migrateRuins } from './city.ts';
 import { visibleMarks } from './marks.ts';
-import { cityTiles, idx, isHiddenFrom, visibleTilesOn } from './rules.ts';
+import { cityTiles, isHiddenFrom, visibleTilesOn } from './rules.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain } from './types.ts';
 
 export interface PlayerView {
   /** 可以直接喂给界面的状态：敌方单位已经被裁掉 */
   state: GameState;
+  /**
+   * **这份视图是哪一张图的**（2026-12-02 加）。
+   *
+   * `state` 已经换成那张图的宽高与格表了（见 `viewOnBoard`），但"是哪张图"
+   * 这件事本身没有记下来——于是渲染层读到 `view.state.w` 时，
+   * 它其实是"某张图的宽"，而代码写起来像是"地球的宽"。
+   *
+   * 加了这个字段，渲染层就能显式写 `boardOf(view.state, view.board)`
+   * 或 `idxOn(view.state, view.board, x, y)`：编译器看得出这是哪张图，
+   * 多图护栏也认得出来。**渲染层不许再假设自己是地球。**
+   */
+  board: BoardId;
   /**
    * **地球**的可见格索引。
    *
@@ -96,6 +111,7 @@ export function playerView(
    * 现在规则层的视野由这个参数单独控制：AI 传 `true`，玩家显示不传。
    */
   clipByVision = false,
+  projectedVisibility?: Readonly<Record<BoardId, readonly number[]>>,
 ): PlayerView {
   /*
    * 每张图各算一份可见格。
@@ -113,9 +129,11 @@ export function playerView(
      * 而且站就几格大，核心舱视野 4 基本也全罩住了——这条只是把"基本"变成"一定"。
      */
     let set =
-      reveal || boardKindOf(s, id) === 'station'
-        ? allTilesOn(s, id)
-        : visibleTilesOn(s, p, id);
+      projectedVisibility && !reveal
+        ? new Set(projectedVisibility[id] ?? [])
+        : reveal || boardKindOf(s, id) === 'station'
+          ? allTilesOn(s, id)
+          : visibleTilesOn(s, p, id);
     /*
      * 事件点亮的格子并进可见集（`{ kind: 'reveal' }`）。
      *
@@ -128,13 +146,37 @@ export function playerView(
       for (const r of s.revealed!) if (r.until >= s.turn) merged.add(r.i);
       set = merged;
     }
+    /*
+     * ── 黑暗动乱 × 浓雾蔽野：暗影格重新被雾吞掉（2026-12-01）──────────
+     *
+     * 两个扩展同时开的时候，**暗影区域的格一律不给看**——
+     * 除非此刻正被自己（或队友）的视野照着。
+     *
+     * ── 为什么这条联动说得通 ────────────────────────────────────
+     *
+     * 浓雾蔽野会记住走过的地方（`rememberedTiles`），但暗影是**会动**的、
+     * 是主动侵蚀的东西。"走过的路它给你抹掉了"——这一条把浓雾那层
+     * "记忆可靠"的假设拔掉了，正是"未知的恐怖"该有的样子。
+     *
+     * ── 为什么不加任何提示 ──────────────────────────────────────
+     *
+     * 作者 2026-12-01 明确要求：**不要提示**。暗影格和"未探明"长得一模一样，
+     * 玩家分不清"我没去过"和"我去过但它把记忆抹了"——这个分不清本身就是恐怖。
+     *
+     * ── 实现上只做减法，不加新逻辑 ──────────────────────────────
+     *
+     * 剔掉之后，下游（`panel.ts` 的"未探明"那条路）自动就对了，
+     * 单位筛选也会跟着把它们藏起来——所以这里不需要另外处理单位。
+     *
+     * **只在我方视角做**（`reveal` 是观战/复盘，要看全）。
+     */
     visibleSets[id] = set;
     visibleByBoard[id] = Array.from(set);
   }
   const visible = visibleByBoard[EARTH] ?? [];
   const earthSet = visibleSets[EARTH] ?? new Set<number>();
 
-  const cloned = structuredClone(s);
+  const cloned = migrateRuins(migrateBridges(structuredClone(s)));
 
   /*
    * 隐藏信息：有些"底牌"和视野无关，是设计上就不给对面看的。
@@ -154,7 +196,7 @@ export function playerView(
   }
 
   // 「浓雾蔽野」连地形一起遮。判断只做这一次，下游（面板、棋子）都读这个字段。
-  const terrainHidden = s.fog && !reveal && s.config.expansionIds.includes('blackout');
+  const terrainHidden = s.fog && !reveal && hidesTerrainInFog(s.config.expansionIds);
 
   /*
    * "设计上不给看"的单位（敌方空间站里的舱段）。
@@ -182,6 +224,8 @@ export function playerView(
     if (own) own.known = own.known.filter((k) => !concealed(k));
     return {
       state: cloned,
+      // playerView 产出的都是地球那一份（别的图走 viewOnBoard 再裁）
+      board: EARTH,
       visible,
       visibleByBoard,
       ghosts: [],
@@ -220,44 +264,20 @@ export function playerView(
     cloned.marks = visibleMarks(s, p, (i) => earthSet.has(i));
   }
 
-  /*
-   * 桥是"修出来的地形"，跟着视野走。
-   *
-   * 地形本身是公开的（基础规则的雾只遮单位），但桥不是地形，是人盖的东西：
-   * 对面趁夜在下游架了一座桥，第二天这边就多出一条过河的路——这件事没有理由
-   * 凭空可见。所以凡是有桥单位站着的桥面、又不在自己视野里，一律按水面画。
-   *
-   * 两条边界：
-   *   · 自己修的桥一直知道自己修了，不遮；
-   *   · 地图自带的路桥（固定地图里的 `=`）下面没有桥单位，照常当普通地形显示。
-   */
-  if (!reveal) {
-    for (const u of s.units) {
-      if (!s.unitTypes[u.type]?.bridges) continue;
-      if (u.owner === p) continue;
-      const id = boardIdOf(u);
-      const set = visibleSets[id];
-      if (!set) continue;
-      const i = idxOn(s, id, u.x, u.y);
-      if (set.has(i)) continue;
-      const tile = boardOf(cloned, id).tiles[i];
-      /*
-       * 看不见的桥要还原成**桥下那块地**，不是一律还原成水。
-       *
-       * 桥现在也能架在沼泽上（`buildOn: ['water', 'marsh']`），而水位还可能被
-       * 事件改浅。一律还原成水的话，沼泽上那座桥在迷雾里会凭空变成一条河——
-       * 河过不去、沼泽能过（移动力 2），玩家按错的地形做判断。
-       *
-       * 优先读局面的 `bridgeDeck`（事件改水位时会同步更新），再退回单位上
-       * 建桥那一刻记的 `custom.deckFrom`；老存档两样都没有，退回水面。
-       */
-      if (tile && tile.terrain === 'bridge') {
-        const recorded = u.custom?.deckFrom;
-        const bed =
-          cloned.bridgeDeck?.[String(i)] ??
-          (typeof recorded === 'string' ? (recorded as typeof tile.terrain) : undefined);
-        tile.terrain = bed ?? 'water';
-      }
+  // 看不见的格只保留自己修的桥，或上次观察到的桥面。
+  const ownBridges = new Set(s.units.filter((u) => u.owner === p && s.unitTypes[u.type]?.bridges).map((u) => u.id));
+  const rememberedBridges = cloned.memory[p]?.bridgesByBoard;
+  for (const id of ids) {
+    const board = boardOf(cloned, id);
+    const visibleHere = visibleSets[id]!;
+    const known = rememberedBridges?.[id];
+    for (let i = 0; i < board.tiles.length; i++) {
+      const tile = board.tiles[i];
+      if (!tile || visibleHere.has(i)) continue;
+      const bridge = bridgeAt(tile);
+      if (bridge?.source === 'unit' && ownBridges.has(bridge.unitId)) continue;
+      if (known?.[i]) tile.bridge = { source: 'memory' };
+      else if (bridge) delete tile.bridge;
     }
   }
 
@@ -326,6 +346,8 @@ export function playerView(
 
   return {
     state: cloned,
+    // 同上：这里是地球那一份
+    board: EARTH,
     visible,
     visibleByBoard,
     ghosts,
@@ -359,12 +381,13 @@ export function viewOnBoard(view: PlayerView, id: BoardId): PlayerView {
     cities.length === view.state.cities.length &&
     ghosts.length === view.ghosts.length
   ) {
-    return view;
+    return view.board === EARTH ? view : { ...view, board: EARTH };
   }
 
   const b = boardOf(view.state, id);
   return {
     ...view,
+    board: id,
     state: {
       ...view.state,
       w: b.w,
@@ -412,5 +435,5 @@ export function onlyVisibleCells<T extends { x: number; y: number }>(
 /** 视野外的格子亮度，用于渲染时压暗。返回 0-1 */
 export function tileDim(visibleSet: ReadonlySet<number>, s: GameState, x: number, y: number): number {
   if (!s.fog) return 0;
-  return visibleSet.has(idx(s, x, y)) ? 0 : CONFIG.fogDim;
+  return visibleSet.has(idxOn(s, EARTH, x, y)) ? 0 : CONFIG.fogDim;
 }

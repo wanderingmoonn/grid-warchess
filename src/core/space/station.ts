@@ -4,7 +4,7 @@
  * ── 三条设计上的取舍 ────────────────────────────────────
  *
  * 1. **不运输、不施工队**。站上的东西全靠"花资源"直接长出来：
- *    铺一格甲板、造一座生产舱。玩家不用先派工兵，也不用等施工回合。
+ *    铺一格甲板、造一座舱段。玩家不用先派工兵，也不用等施工回合。
  *    太空战争的节奏已经够慢（发射 1 回合、航程 1 回合），再叠一层运输
  *    就只剩等待了。
  *
@@ -19,6 +19,7 @@
 
 import type {
   Board,
+  BoardId,
   GameState,
   PlayerId,
   SkillDef,
@@ -29,21 +30,20 @@ import type {
   Unit,
   UnitTypeDef,
 } from '../types.ts';
-import { boardIdOf, boardOf, boardName, boardStateOf, EARTH, tileOn } from '../board.ts';
-import { footprintOf, tilesOfUnit } from '../query.ts';
+import { boardIdOf, boardOf, boardName, EARTH, idxOn, setBoardTile } from '../board.ts';
+import { tileAtOn } from '../query.ts';
+import { footprintOf } from '../query.ts';
 import { passable } from '../config.ts';
-import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
-import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, starmapOf } from './starmap.ts';
+import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells } from '../skill-hooks.ts';
+import { lanesFrom, laneDistance, nodeById, nodeName, nodeOf, peekStarmap, stationSurfaceBoard, starmapOf } from './starmap.ts';
 import { cellName, registerOrbitArrival } from './transit.ts';
-import { SILO_ID } from './silo.ts';
 import { SPACE_HAZARD } from './space-hazard.ts';
 import { ASTRONAUT_ID } from './astronaut.ts';
 import { registerHazardExempt } from '../hazard.ts';
-import { setRecon } from '../recon.ts';
+import { registerReconAlive, setRecon } from '../recon.ts';
 import type { UnitActionOption } from '../expansions.ts';
 
 export const STATION_CORE_ID = 'station-core';
-export const STATION_PRODUCER_ID = 'station-producer';
 export const STATION_SOLAR_ID = 'station-solar';
 export const STATION_LIFE_ID = 'station-life-support';
 export const STATION_REMOTE_ID = 'station-remote';
@@ -58,8 +58,76 @@ export const STATION_THRUSTER_ID = 'station-thruster';
  */
 export const STATION_CANNON_ID = 'station-cannon';
 export const STATION_ARMOR_ID = 'station-armor';
+/**
+ * 「舱口」——一个口，进也走它、出也走它（2026-12-02 用户定）。
+ *
+ * 原来是两个建筑：「出舱口」把人打出去、「入舱口」接住送来的人。
+ * 玩家反馈"没必要搞成两个"，合并之后：
+ *   · **进**：同轨道我方舱口送来的人先存在这里（原入舱口的职责）；
+ *   · **出**：把相邻的人送到同轨道我方舱口，或者敌方站上的破口（原出舱口的职责）。
+ *
+ * 两个旧 id **保留成别名**：存档里存的是 id，删掉它们等于让老存档里
+ * 那座建筑变成"查不到定义的单位"。所以下面 `STATION_HATCH_IDS` 三个都认。
+ */
+export const STATION_HATCH_ID = 'station-hatch';
+/** @deprecated 2026-12-02 并入「舱口」。老存档里还会出现，判定一律走 `STATION_HATCH_IDS` */
 export const STATION_LAUNCH_ID = 'station-launch';
+/** @deprecated 同上 */
 export const STATION_DOCK_ID = 'station-dock';
+
+/** 所有"舱口"的 id（新的 + 两个老名字） */
+export const STATION_HATCH_IDS: readonly string[] = [
+  STATION_HATCH_ID,
+  STATION_LAUNCH_ID,
+  STATION_DOCK_ID,
+];
+
+/** 这个单位是不是舱口（不管新旧 id） */
+export function isHatch(id: string): boolean {
+  return STATION_HATCH_IDS.includes(id);
+}
+
+/**
+ * 能收"一个火箭货舱"的容器（2026-12-02）：**核心舱和入舱口**。
+ *
+ * 定义在这里而不是 `silo.ts`：`station.ts` 是底座（`silo.ts` 要 import 它），
+ * 反过来 import 会咬成环。而"哪些建筑能收货"本来就是站自己的知识。
+ */
+export const CONTAINER_IDS: readonly string[] = [
+  // 货箱自己也是个容器（能装一仓货、能卸）
+  'cargo-pod',
+  // 接驳站：星球上的收货点（2026-12-02）
+  'landing-pad',
+  STATION_CORE_ID,
+  // 舱口（含两个老名字：存档里可能还是 station-launch / station-dock）
+  STATION_HATCH_ID,
+  STATION_LAUNCH_ID,
+  STATION_DOCK_ID,
+];
+
+/**
+ * 发射井类的兵种 id（`silo.ts` 里定义，这里只放一份**名单**）。
+ *
+ * 为什么名单在 `station.ts`：折扣计算要用它，而折扣在 `station.ts` 里，
+ * `silo.ts` 又 import `station.ts`——反过来 import 会咬成环。
+ * 两边的一致性由 `silo.ts` 自己断言（见那边的 `ALL_SILO_IDS` 注释）。
+ */
+export const SILO_TYPE_IDS: readonly string[] = [
+  'rocket_silo',
+  'rocket_silo_light',
+  'rocket_silo_heavy',
+  'rocket_silo_advanced',
+];
+
+export function isSiloType(id: string): boolean {
+  return SILO_TYPE_IDS.includes(id);
+}
+
+/** 这座井给太空建设打几折（0 = 不打折）。键名和 `silo.ts` 的 `SILO_DISCOUNT_KEY` 一致 */
+export function stationDiscountOf(def: UnitTypeDef | undefined): number {
+  const raw = def?.traits?.['space:stationDiscount'];
+  return typeof raw === 'number' && raw > 0 ? raw : 0;
+}
 
 /**
  * 上线测试期的**采用率折扣**：太空建设的额定价整体打七折。
@@ -76,8 +144,6 @@ export const PRICE_CUT = 0.7;
 
 /** 额定价（会乘折扣，也会被 PRICE_CUT 打折） */
 export const EXPAND_BASE_COST = 80;
-/** 一座生产舱的额定价（会乘折扣） */
-export const PRODUCER_BASE_COST = 320;
 /** 一块太阳能舱的额定价（会乘折扣） */
 export const SOLAR_BASE_COST = 240;
 /** 一台推进器舱的额定价（会乘折扣） */
@@ -91,6 +157,8 @@ export const COMM_BASE_COST = 340;
 export const CANNON_BASE_COST = 620;
 export const ARMOR_BASE_COST = 300;
 export const LAUNCH_BASE_COST = 380;
+/** 合并后「舱口」的造价：出舱口 380 / 入舱口 320 取中 */
+export const HATCH_BASE_COST = 350;
 export const DOCK_BASE_COST = 320;
 
 /**
@@ -100,8 +168,12 @@ export const DOCK_BASE_COST = 320;
  * "贴不贴得上"。8 邻域会让人以为斜角也算，而移动不能斜走。
  */
 export const CREW_REACH = 1;
-/** 生产舱每回合产多少金币 */
-export const PRODUCER_INCOME = 6;
+
+/** 「随军技师」能力：带它的人才能给舱段值班（见 `abilities.ts`） */
+const CREW_ABILITY = 'crew-station';
+/* 生产舱（每回合 +6 金、204 金造价 = 34 回合回本）2026-12-02 删掉了：
+ * 地面经济单位一般 5~6 回合回本，它在太空里造钱既奇怪又亏模。
+ * 空间站现在不再产金币，它换来的是"地面做不到的事"，不是现金流。 */
 
 /* ── 能量：每座空间站自己的一条账 ──────────────────────────────
  *
@@ -114,12 +186,10 @@ export const PRODUCER_INCOME = 6;
  *
  * 数值取整是有意的：玩家在面板上要能心算"再来一块太阳能够不够"。
  */
-/** 核心舱自带的一点电：让新站至少能带一座生产舱，不至于开局就断电 */
+/** 核心舱自带的一点电：让新站至少能带一座舱段，不至于开局就断电 */
 export const CORE_POWER = 10;
 /** 一块太阳能舱发多少电 */
 export const SOLAR_POWER = 12;
-/** 一座生产舱吃多少电 */
-export const PRODUCER_DRAW = 4;
 /** 一台推进器吃多少电 */
 export const THRUSTER_DRAW = 15;
 /**
@@ -146,18 +216,36 @@ export const CANNON_DRAW = 14;
  */
 export const ARMOR_DRAW = 0;
 export const LAUNCH_DRAW = 8;
+/** 合并后「舱口」的耗电：出舱口 8 / 入舱口 6 取中 */
+export const HATCH_DRAW = 7;
 export const DOCK_DRAW = 6;
 
 /**
- * 轨道炮一发打多少（再照常扣护甲、扣地形掩护、过环境）。
+ * 攻击型机械臂一次剪多疼（再照常扣护甲、扣地形掩护、过环境）。
  *
- * 30 这个数是"两发打不掉一块新装甲板"的量级：装甲舱 180 血、站内护甲被
- * 环境折过之后基本是 2~3，一发约 27~28。于是"守着破口"至少要挨七八发——
- * 防守方有整整两个回合去补人，而不是被一发穿透。
+ * 30 这个数是"两下剪不断一块新装甲板"的量级：装甲舱 180 血、站内护甲被
+ * 环境折过之后基本是 2~3，一下约 27~28。于是"守着破口"至少要挨七八下——
+ * 防守方有整整两个回合去补人，而不是被一下剪穿。
  */
 export const CANNON_ATK = 30;
-/** 入舱口能缓存几个单位（满了拒绝进入） */
+/**
+ * **一个货舱最多装几个人**（2026-12-02 改口径）。
+ *
+ * 原来叫"入舱口能缓存几个单位"——那是"散兵一个个进"的时代。
+ * 现在统一成"一个容器只收一个货舱"，所以这个数变成了**货舱的容量**：
+ * 舱口送人一次最多装 3 个，装不满也是一舱。
+ */
 export const DOCK_CAPACITY = 3;
+
+/**
+ * 落在空地上的货箱的血量与护甲（2026-12-02）。
+ *
+ * 用户："不同的发送货箱的单位发送出来的货箱的生命值和护甲不一样"。
+ * 目前的发货方只有空间站舱口，所以这两个数是舱口货箱的。
+ * 以后有别的发货方（比如被打下来的运兵船），在 `makePodUnit` 里按来源挑。
+ */
+export const POD_HP = 60;
+export const POD_ARMOR = 4;
 
 /**
  * 废墟能撑几个"原主的回合"。
@@ -175,6 +263,30 @@ export const RUIN_TURNS = 3;
 export const SALVAGE_BASE_COST = 200;
 export const SALVAGE_PER_SIZE = 60;
 
+/**
+ * 核心舱周围自带的甲板：**十字四格**。
+ *
+ * 2026-12-02 起，新站展开时核心舱上下左右四格直接就是甲板。
+ * 理由不是"更便宜"，是**缩短第一次操作**：以前一个新站只有一个格子，
+ * 想造第一座舱段得先点两次「扩建甲板」；现在一入轨就能直接开工。
+ *
+ * 为什么是十字而不是 3×3：3×3 等于把 5×5 的站一口气送出近一半地皮，
+ * "扩建"这件事就没有意义了；十字刚好够放下第一座舱段和一个人。
+ */
+export const CORE_DECK_OFFSETS: Array<[number, number]> = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/**
+ * 核心舱周围自带的一名航天员。
+ *
+ * 同样是为了缩短流程：功能舱段要求"相邻一名航天员才工作"，
+ * 以前新站展开后第一件事是造火箭把她送上去，等于要先空跑两三回合。
+ * 现在核心舱自带一名——**这也就是发射火箭时本来就该派的那一个人**。
+ */
+export const CORE_CREW_BOARD = 'astro';
+
+/** 核心舱「轨道观测」的点亮半径（曼哈顿距离） */
+export const OBSERVE_RADIUS = 3;
+
 /** 接驳站：太空部队降落的落点由它决定 */
 export const LANDING_PAD_ID = 'landing-pad';
 /**
@@ -186,9 +298,17 @@ export const LANDING_PAD_ID = 'landing-pad';
  */
 export const LANDING_PAD_COST = Math.round(320 * PRICE_CUT);
 
-/** 微重力研究室：每座 +5%，软上限 +20% */
-export const GRAVITY_PER = 0.05;
-export const GRAVITY_CAP = 0.2;
+/**
+ * 微重力研究室：每座 +10%，软上限 +40%。
+ *
+ * 2026-12-02 从「+5% / 上限 +20%」加倍：生产舱（每回合产金）删掉之后，
+ * 这座舱是空间站**唯一能用金币衡量产出**的东西，5% 在时代 5（单城 82 金
+ * 一回合）只值 4 金，配不上它的造价与电。
+ * 上限从 20% 抬到 40%，保持的还是"4 座顶满"那个形状：
+ * 前两座每座 +10% 都很实在，第五座起再多造就不赚了。
+ */
+export const GRAVITY_PER = 0.1;
+export const GRAVITY_CAP = 0.4;
 /** 材料研究室：每座全方护甲 +1，软上限 +5 */
 export const MATERIAL_PER = 1;
 export const MATERIAL_CAP = 5;
@@ -232,42 +352,76 @@ export function coreDef(id: string): CoreDef | undefined {
 // ── 太空建设折扣 ─────────────────────────────────────────────────────
 
 /**
- * 火箭井的**等效数量**。
+ * 每座井按自己的贡献打折，**叠加时边际递减**（用户 2026-12-02 定）。
  *
- * 现在只有一种发射井，所以就是"建好的井有几座"。
- * 以后分型号时，这里改成"按型号加权求和"——重型井算 1.5 座、轻型算 0.5 座，
- * 下面那条曲线一个字都不用改。
+ * ── 为什么是"每座井贡献一个百分比" ──────────────────────────────────
  *
- * 为什么要判 `underConstruction`：一座还没盖完的井不该开始打折，
- * 否则"先拍三座地基"就成了刷折扣的手法。
+ * 原来是 `0.5 − 0.8^n`（n = 井的数量），所有井一视同仁、只数数量。
+ * 现在有了分代井，得让"重型井比小型井更值钱"能表达出来，于是把那条式子
+ * 展开成"每座井贡献多少"：
+ *
+ *   第 1 座贡献 20%、第 2 座 16%、第 3 座 12.8%……（每多一座乘 0.8）
+ *
+ * **数值和原来完全等价**——基础井（`space:stationDiscount = 20`）排在前面的
+ * 结果就是 0.5 − 0.8^n 那一串。所以这一改对既有对局的影响是零。
+ *
+ * ── 三条口径（用户定）────────────────────────────────────────────────
+ *
+ *   1. 每座井的贡献取它自己的 `space:stationDiscount`（百分比）；
+ *   2. 递减系数 0.8，按**贡献从大到小**排序（玩家不用算计"先盖哪座"）；
+ *   3. "没有井就贵 50%"那个常数保留。
  */
-export function siloWeight(s: GameState, player: PlayerId): number {
-  if (!s.unitTypes[SILO_ID]) return 0;
-  return s.units.filter(
-    (u) => u.owner === player && u.type === SILO_ID && (u.buildNeed ?? 0) <= (u.buildDone ?? 0),
-  ).length;
+export const DISCOUNT_ON_CONST = 0.5;
+export const DISCOUNT_DECAY = 0.8;
+
+/** 这一方所有**盖好了的**井各自贡献多少（已排序：从大到小） */
+export function siloDiscounts(s: GameState, player: PlayerId): number[] {
+  const out: number[] = [];
+  for (const u of s.units) {
+    if (u.owner !== player || !isSiloType(u.type)) continue;
+    // 还没盖完的井不该开始打折，否则"先拍三座地基"就成了刷折扣
+    if ((u.buildNeed ?? 0) > (u.buildDone ?? 0)) continue;
+    const pct = stationDiscountOf(s.unitTypes[u.type]);
+    if (pct > 0) out.push(pct / 100);
+  }
+  return out.sort((x, y) => y - x);
 }
 
 /**
  * 折扣率：正数 = 减免，负数 = 加价。
  *
- * `rate(n) = 0.5 − 0.8^n`
+ * ```
+ * rate = 0.5 − (1 − Σ 贡献_i × 0.8^(i−1))        i 从 1 开始，按贡献降序
+ * ```
  *
- *   0 座井 → −50%（贵一半）
- *   1 座   → −30%
- *   2 座   → −14%
- *   3 座   → −1.2%（差不多平价）
- *   4 座   → +9%
- *   6 座   → +24%
- *   10 座  → +39%
- *   20 座  → +48.8%
- *
- * 为什么不是线性：线性要么需要封顶（到顶之后"再盖一座井"完全没意义），
- * 要么会算出 100% 以上的免单。这条曲线**永远不到 +50%**，所以每多一座井
- * 都还有一点点回报，只是越来越小——正是想要的激励形状。
+ * 只有一种井时退化成老的 `0.5 − 0.8^n`（每座都贡献 20%），所以
+ * 既有对局的数值一分不变。
  */
 export function buildRate(s: GameState, player: PlayerId): number {
-  return 0.5 - Math.pow(0.8, siloWeight(s, player));
+  const list = siloDiscounts(s, player);
+  /*
+   * **逐项相加，不是连乘**。
+   *
+   * 老公式 `0.5 − 0.8^n` 展开之后是"第 k 座井带来 0.2 × 0.8^(k−1)"，
+   * 也就是**从 0.5 这个基准上累加**（0.5 − 0.8^n = −0.5 + Σ…）。
+   * 连乘算出来是另一条曲线（两座 −17.2% vs 老的 −14%），对不上"影响为零"。
+   *
+   * 所以：`rate = 0.5 − 1 + Σ 贡献_k`，贡献按"从大到小"排、每座再乘 0.8^(k−1)。
+   * 只有基础井（都是 20%）时，退化成 Σ 0.2×0.8^(k−1) = 1 − 0.8^n，
+   * 正好是老公式。
+   */
+  let sum = 0;
+  list.forEach((pct, i) => {
+    if (pct <= 0) return;
+    sum += pct * Math.pow(DISCOUNT_DECAY, i);
+  });
+  // 上限：永远不能把价格打到 0（`DISCOUNT_ON_CONST - 1 = -0.5` 是"最多半价"）
+  return Math.min(1, DISCOUNT_ON_CONST - 1 + sum);
+}
+
+/** "等效井数"：给规则书和面板用的近似数字（老的 `siloWeight` 的替代） */
+export function siloWeight(s: GameState, player: PlayerId): number {
+  return siloDiscounts(s, player).length;
 }
 
 /** 按折扣算出来的实际价格（至少 1 金，免得算成免费） */
@@ -278,19 +432,33 @@ export function buildCost(s: GameState, player: PlayerId, base: number): number 
 // ── 棋盘 ─────────────────────────────────────────────────────────────
 
 /**
- * 造一张空间站棋盘：正中间一格甲板，其余全是虚空。
+ * 造一张空间站棋盘：正中间是甲板，其余是虚空。
  *
- * 核心舱本身站在那一格甲板上，所以"中心"既是地板也是它的位置——
- * 不用为它单开一个地形。
+ * `coreDeck` 为真时，核心舱上下左右四格也一起铺成甲板（见 `CORE_DECK_OFFSETS`）。
+ * 默认给真——玩家真正造出来的站都是这一档；`createStationBoard(id, n, name)` 这种
+ * 三参数的老写法保持"只有中心一格"，界面测试和手搓图还靠它。
  */
-export function createStationBoard(id: string, size: number, name: string): Board {
+export function createStationBoard(
+  id: string,
+  size: number,
+  name: string,
+  coreDeck = true,
+): Board {
   const n = Math.max(3, Math.round(size));
   const mid = (n - 1) / 2;
+  const deck = new Set<number>();
+  const offsets = coreDeck ? CORE_DECK_OFFSETS : [[0, 0]];
+  for (const [dx, dy] of offsets) {
+    const x = mid + dx;
+    const y = mid + dy;
+    if (x < 0 || y < 0 || x >= n || y >= n) continue;
+    deck.add(y * n + x);
+  }
   const tiles = [];
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       tiles.push({
-        terrain: x === mid && y === mid ? ('deck' as const) : ('void' as const),
+        terrain: deck.has(y * n + x) ? ('deck' as const) : ('void' as const),
         cityId: null,
       });
     }
@@ -314,10 +482,9 @@ export interface StationPower {
   cores: number;
   solars: number;
   thrusters: number;
-  producers: number;
   lives: number;
   /**
-   * 供电不足。所有耗能舱段一起停机：推进器不提速、生产舱不产金。
+   * 供电不足。所有耗能舱段一起停机：推进器不提速、维生仓与功能舱不起作用。
    *
    * 为什么是"整站停"而不是"按顺序挑几个停"：玩家在面板上看到的是
    * 一条红条 + 一个负数，最直觉的解释就是"这站电不够，停摆了"。
@@ -341,7 +508,7 @@ export function stationRecordOf(s: GameState, board: string): StarStation | unde
  *
  * 判据只有 `StarStation.ruin` 一个：**别去数"核心舱还在不在"**——
  * 核心舱被自拆、被打掉、被遣散是三条路径，漏一条就出现"没有核心舱却还
- * 在产金"的站。ruin 是显式状态，写一次管到底。
+ * 在给加成"的站。ruin 是显式状态，写一次管到底。
  */
 export function isRuined(s: GameState, board: string): boolean {
   return !!stationRecordOf(s, board)?.ruin;
@@ -358,8 +525,8 @@ export function stationPower(s: GameState, board: string): StationPower {
    * 废墟：整站断电。
    *
    * 为什么不"照常算出来、再让各处自己判"：这座站已经没有核心舱了，
-   * 太阳能板没人接线、生产舱没人维护——**物理上就是没电**。
-   * 在这里返回 brownout 之后，所有"断电就停摆"的既有判据（产能、航速、
+   * 太阳能板没人接线、舱段没人维护——**物理上就是没电**。
+   * 在这里返回 brownout 之后，所有"断电就停摆"的既有判据（航速、
    * 维生仓、功能舱加成）一次全部失效，不用再逐处补 `isRuined`。
    */
   if (isRuined(s, board)) {
@@ -370,7 +537,6 @@ export function stationPower(s: GameState, board: string): StationPower {
       cores: 0,
       solars: 0,
       thrusters: 0,
-      producers: 0,
       lives: 0,
       brownout: true,
     };
@@ -380,7 +546,6 @@ export function stationPower(s: GameState, board: string): StationPower {
   let cores = 0;
   let solars = 0;
   let thrusters = 0;
-  let producers = 0;
   let lives = 0;
   // `?? []`：界面测试会拿一个只带 starmap 的假 state 来算航程，
   // 这里不该因为"没有 units 字段"就炸
@@ -394,10 +559,6 @@ export function stationPower(s: GameState, board: string): StationPower {
       case STATION_SOLAR_ID:
         solars += 1;
         supply += SOLAR_POWER;
-        break;
-      case STATION_PRODUCER_ID:
-        producers += 1;
-        demand += PRODUCER_DRAW;
         break;
       case STATION_THRUSTER_ID:
         thrusters += 1;
@@ -422,11 +583,10 @@ export function stationPower(s: GameState, board: string): StationPower {
       case STATION_CANNON_ID:
         demand += CANNON_DRAW;
         break;
+      case STATION_HATCH_ID:
       case STATION_LAUNCH_ID:
-        demand += LAUNCH_DRAW;
-        break;
       case STATION_DOCK_ID:
-        demand += DOCK_DRAW;
+        demand += HATCH_DRAW;
         break;
       /* 太空装甲 ARMOR_DRAW = 0：不挂 case 就是不吃电，见那个常量的注释 */
       default:
@@ -440,7 +600,6 @@ export function stationPower(s: GameState, board: string): StationPower {
     cores,
     solars,
     thrusters,
-    producers,
     lives,
     brownout: demand > supply,
   };
@@ -467,7 +626,7 @@ registerHazardExempt((s, unit, h) => {
   if (h.id !== SPACE_HAZARD.id) return false;
   const board = boardIdOf(unit);
   if (!isStationBoard(s, board)) return false;
-  // 断电 = 生命维持停摆。和"断电的生产舱不产金、推进器不提速"同一条口径
+  // 断电 = 生命维持停摆。和"断电的推进器不提速、功能舱加成失效"同一条口径
   if (stationPower(s, board).brownout) return false;
   return s.units.some(
     (v) =>
@@ -482,6 +641,9 @@ registerHazardExempt((s, unit, h) => {
 /* ===========================================================================
  * 航行：装了推进器，空间站就是飞船
  * ======================================================================== */
+
+/** 站脚下那颗星球（实现在 `starmap.ts`，避开循环依赖，见那里的说明） */
+export { stationSurfaceBoard };
 
 /** 这支兵所在的站记录（不在站上返回 undefined） */
 export function stationOf(s: GameState, u: Unit): StarStation | undefined {
@@ -630,7 +792,6 @@ export function stationPowerHtml(s: GameState, u: Unit): string | null {
     p.solars > 0 ? `${p.solars} 块太阳能` : '',
     p.lives > 0 ? `${p.lives} 座维生仓` : '',
     p.thrusters > 0 ? `${p.thrusters} 台推进器` : '',
-    p.producers > 0 ? `${p.producers} 座生产舱` : '',
   ].filter(Boolean);
   const st = stationOf(s, u);
   const speed = st ? stationSpeed(s, st) : 0;
@@ -643,7 +804,7 @@ export function stationPowerHtml(s: GameState, u: Unit): string | null {
     </div>
   </div>
   <div class="hint">${parts.length > 0 ? parts.join(' · ') : '只有核心舱'} · 航速 ${speed}${
-    over ? '（<b>断电：推进器与生产舱停摆</b>）' : ''
+    over ? '（<b>断电：推进器与功能舱停摆</b>）' : ''
   }</div>`;
 }
 
@@ -701,6 +862,32 @@ export function deployStationAt(
     custom: { coreId: core.id },
   });
 
+  /*
+   * 站上自带一名航天员（见 `CORE_CREW_BOARD`）。
+   *
+   * 位置是有讲究的：核心舱正下方 (mid, mid+1)。那一格现在已经是甲板，
+   * 而且**不和核心舱重合**——重合的话"站在哪一格"会和核心舱打架；
+   * 放在正下方而不是左右，是因为推进器规定要装在核心舱下半区，
+   * 把人留在上半区，下半区的四格就都还空着。
+   *
+   * 老存档没有这个人：那时候玩家本来就得自己派上去一个，不用补。
+   */
+  if (s.unitTypes[ASTRONAUT_ID]) {
+    s.units.push({
+      id: `u${s.nextUnitSeq++}`,
+      type: ASTRONAUT_ID,
+      owner,
+      x: mid,
+      y: mid + 1,
+      hp: s.unitTypes[ASTRONAUT_ID]?.maxHp ?? 24,
+      kills: 0,
+      // 同上：刚入轨这一回合就是他"刚下飞船"，不能动
+      moved: true,
+      acted: true,
+      board: boardId,
+    });
+  }
+
   log(
     s,
     owner,
@@ -751,12 +938,23 @@ export function launchCore(s: GameState, silo: Unit, coreId: string): string | n
 
 // ── 单位 ─────────────────────────────────────────────────────────────
 
+/**
+ * 轨道观测（2026-12-02 从遥感模块搬到核心舱）。
+ *
+ * 变化有三处，都是用户当天定的：
+ *   · **谁放**：核心舱自己（不再需要一座 380 金的遥感模块，也不再要求
+ *     "旁边有没有人"——这个能力是核心舱的，不是仪器的）。
+ *   · **多大**：从"目标格 + 四邻共 5 格"变成**曼哈顿半径 3 的整片**（25 格，
+ *     出界的不算）。5 格连一个城都盖不住，看不出"我在轨道上盯着这片地"。
+ *   · **多久**：从"拍一张照片永久有效"变成**一直亮着**，直到核心舱被打掉、
+ *     换一个观测点、或者这座站开去了别的星球（见下面的 `registerReconAlive`）。
+ */
 const STATION_OBSERVE: SkillDef = {
   id: 'station-observe',
-  name: '星球表面观测',
+  name: '轨道观测',
   summary:
-    '对脚下这颗星球的表面做一次观测：选一格，点亮它和上下左右共 5 格。' +
-    '情报永久有效（同一座模块再观测会替换上一次）。每回合 1 次。',
+    `从轨道上盯着脚下这颗星球的一点：曼哈顿 ${OBSERVE_RADIUS} 格内一直亮着，` +
+    '直到核心舱被打掉、换一个观测点，或者这座站开去了别的星球。每回合可以换一次。',
   effect: 'station-observe',
   cooldown: 0,
   // 1 发、每回合回 1：正好是"每回合最多一次"，而且跨回合不会攒
@@ -776,153 +974,15 @@ const STATION_EXPAND: SkillDef = {
   targeting: 'point',
 };
 
-const STATION_BUILD: SkillDef = {
-  id: 'station-build',
-  name: '建造生产舱',
-  summary:
-    `在空的甲板上造一座生产舱，每回合产 ${PRODUCER_INCOME} 金（耗电 ${PRODUCER_DRAW}）。` +
-    '价格按太空建设折扣算。',
-  effect: 'station-build',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_SOLAR: SkillDef = {
-  id: 'station-build-solar',
-  name: '建造太阳能舱',
-  summary: `在空的甲板上造一块太阳能舱，发电 ${SOLAR_POWER}。它自己不用电，所以电力再紧也能造。`,
-  effect: 'station-build-solar',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_LIFE: SkillDef = {
-  id: 'station-build-life',
-  name: '建造维生仓',
-  summary:
-    `在空的甲板上造一座维生仓（耗电 ${LIFE_DRAW}），让周围 ${LIFE_RADIUS} 格内的单位` +
-    '不再吃「恶劣外空环境」：护甲不再 ÷5、移动不再减半。',
-  effect: 'station-build-life',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_THRUSTER: SkillDef = {
-  id: 'station-build-thruster',
-  name: '建造推进器舱',
-  summary:
-    `在核心舱<b>下半区</b>的空甲板上造一台推进器，耗电 ${THRUSTER_DRAW}。` +
-    `每台让本方航道速度 +${THRUSTER_SPEED}（航程 = 距离 ÷ 速度）。`,
-  effect: 'station-build-thruster',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_REMOTE: SkillDef = {
-  id: 'station-build-remote',
-  name: '建造遥感模块',
-  summary: `在空的甲板上造一座遥感模块（耗电 ${REMOTE_DRAW}）。它有「星球表面观测」技能：从轨道上点亮地表一小片。需要航天员相邻才工作。`,
-  effect: 'station-build-remote',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_GRAVITY: SkillDef = {
-  id: 'station-build-gravity',
-  name: '建造微重力研究室',
-  summary: `在空的甲板上造一座微重力研究室（耗电 ${GRAVITY_DRAW}）：每座让本方<b>总金币收入 +${Math.round(GRAVITY_PER * 100)}%</b>，多座叠加、上限 +${Math.round(GRAVITY_CAP * 100)}%。需要航天员相邻才工作。`,
-  effect: 'station-build-gravity',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_MATERIAL: SkillDef = {
-  id: 'station-build-material',
-  name: '建造材料研究室',
-  summary: `在空的甲板上造一座材料研究室（耗电 ${MATERIAL_DRAW}）：每座让本方<b>所有单位护甲 +${MATERIAL_PER}</b>，上限 +${MATERIAL_CAP}。需要航天员相邻才工作。`,
-  effect: 'station-build-material',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_COMM: SkillDef = {
-  id: 'station-build-comm',
-  name: '建造通讯模块',
-  summary: `在空的甲板上造一座通讯模块（耗电 ${COMM_DRAW}）：每座让本方<b>所有单位视野 +${COMM_PER}</b>，上限 +${COMM_CAP}。需要航天员相邻才工作。`,
-  effect: 'station-build-comm',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-/* ── 战斗舱段的四个建造技能 ────────────────────────────────────── */
-
-const STATION_BUILD_CANNON: SkillDef = {
-  id: 'station-build-cannon',
-  name: '建造轨道炮舱',
-  summary: `在空的甲板上造一座轨道炮舱（耗电 ${CANNON_DRAW}）：技能「轨道轰击」，对同一轨道的敌方空间站点火。需要航天员相邻才工作。`,
-  effect: 'station-build-cannon',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_ARMOR: SkillDef = {
-  id: 'station-build-armor',
-  name: '建造太空装甲',
-  summary: `在空的甲板上焊一块太空装甲：不吃电，血厚甲硬。敌方轨道轰击会打在它身上，` +
-    '脚下的甲板就不会被打穿。',
-  effect: 'station-build-armor',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_LAUNCH: SkillDef = {
-  id: 'station-build-launch',
-  name: '建造出舱口',
-  summary: `在空的甲板上造一座出舱口（耗电 ${LAUNCH_DRAW}）：把一个相邻单位发射到` +
-    '同一轨道上我方空间站的入舱口，或敌方空间站的破损舱段。每回合 1 次。',
-  effect: 'station-build-launch',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-const STATION_BUILD_DOCK: SkillDef = {
-  id: 'station-build-dock',
-  name: '建造入舱口',
-  summary: `在空的甲板上造一座入舱口（耗电 ${DOCK_DRAW}）：接收同轨道我方出舱口送来的人，` +
-    `最多缓存 ${DOCK_CAPACITY} 个，满了拒绝进入；要人下船得再点「卸下」。`,
-  effect: 'station-build-dock',
-  cooldown: 0,
-  multiCast: true,
-  targeting: 'point',
-};
-
-/**
- * 轨道轰击：这一包唯一的**跨图攻击**。
- *
- * 为什么不做成"普通攻击"：站与站之间隔着同一轨道上的真空，坐标距离毫无意义，
- * 而普通攻击的射程/视线全靠几何（同图判定见 `doAttack`）。做成技能之后，
- * "打得到"由"同一轨道"决定，选哪一格由玩家点，两件事各自清楚。
- */
 const STATION_BOMBARD: SkillDef = {
   id: 'station-bombard',
-  name: '轨道轰击',
+  name: '轨道剪',
   summary:
-    '对同一轨道上的一座敌方空间站打一发：选一格。<b>看不出那一格有没有舱段</b>——' +
-    '空的甲板会被打穿成破损舱段，打中舱段则照常结算伤害。核心舱打不穿。每回合 1 次。',
+    '机械臂伸过去，剪同一轨道上敌方空间站的一格。<b>看不出那一格有没有舱段</b>——' +
+    '空的甲板会被剪烂成破损舱段，剪中舱段则照常结算伤害。核心舱够不着。每回合 1 次。',
   effect: 'station-bombard',
   cooldown: 0,
-  // 和遥感一样：每回合 1 发，跨回合不攒
+  // 和遥感一样：每回合 1 次，跨回合不攒
   charges: 1,
   regen: 1,
   targeting: 'point',
@@ -944,38 +1004,41 @@ export const STATION_CORE: UnitTypeDef = {
   vision: 4,
   footprint: 1,
   summonedOnly: true,
-  skills: [
-    STATION_EXPAND,
-    STATION_BUILD,
-    STATION_BUILD_SOLAR,
-    STATION_BUILD_LIFE,
-    STATION_BUILD_THRUSTER,
-    STATION_BUILD_REMOTE,
-    STATION_BUILD_GRAVITY,
-    STATION_BUILD_MATERIAL,
-    STATION_BUILD_COMM,
-    STATION_BUILD_CANNON,
-    STATION_BUILD_ARMOR,
-    STATION_BUILD_LAUNCH,
-    STATION_BUILD_DOCK,
+  /**
+   * 建造点数（2026-12-02 从默认的 8 调上来，用户："造每个舱段都要等好久"）。
+   *
+   * 舱段要 40~103 点（造价 ÷ 6），60 点意味着：
+   *   · 太阳能 / 装甲 / 维生仓…… 大多**一回合成型**；
+   *   · 最贵的攻击型机械臂（103）要两回合。
+   * 这正好是用户要的"1~2 回合建好"，而且保留了"大件更费工"的梯度。
+   */
+  buildPower: 60,
+  /*
+   * 只剩两个技能（2026-12-02 用户定）。
+   *
+   * 以前这里挂着 13 个：2 个选点 + 11 个"建造 XX"。那 11 个不是技能，
+   * 是**建造**——所以核心舱现在是一个"不动的工人"：
+   *   · `buildRange: -1` → 本站任意一块甲板都够得到；
+   *   · `builds` → 它会盖哪些舱段（写在数据里，和工程队同一套）；
+   *   · 舱段自己的 `buildOn: ['deck']` → 只能盖在铺好的甲板上。
+   * 留下的两个是真的"选点"：扩建甲板（能连铺）和轨道观测（要选观测点）。
+   */
+  buildRange: -1,
+  // 一回合能连造好几座：见 `buildsFree` 的说明
+  buildsFree: true,
+  builds: [
+    STATION_SOLAR_ID,
+    STATION_LIFE_ID,
+    STATION_THRUSTER_ID,
+    STATION_REMOTE_ID,
+    STATION_LAB_GRAVITY_ID,
+    STATION_LAB_MATERIAL_ID,
+    STATION_COMM_ID,
+    STATION_CANNON_ID,
+    STATION_ARMOR_ID,
+    STATION_HATCH_ID,
   ],
-};
-
-export const STATION_PRODUCER: UnitTypeDef = {
-  id: STATION_PRODUCER_ID,
-  name: '生产舱',
-  short: '产',
-  era: 5,
-  category: 'building',
-  cost: 0,
-  move: 0,
-  atk: 0,
-  armor: 4,
-  maxHp: 60,
-  range: 0,
-  vision: 1,
-  footprint: 1,
-  summonedOnly: true,
+  skills: [STATION_OBSERVE, STATION_EXPAND],
 };
 
 export const STATION_SOLAR: UnitTypeDef = {
@@ -984,7 +1047,8 @@ export const STATION_SOLAR: UnitTypeDef = {
   short: '阳',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: SOLAR_BASE_COST,
   move: 0,
   atk: 0,
   armor: 4,
@@ -993,6 +1057,13 @@ export const STATION_SOLAR: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /**
@@ -1008,7 +1079,8 @@ export const STATION_LIFE: UnitTypeDef = {
   short: '生',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: LIFE_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1017,13 +1089,25 @@ export const STATION_LIFE: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /**
- * 遥感模块：从轨道上拍一张地表照片。
+ * 遥感模块：**导弹制导**（2026-12-02 改，A4）。
  *
- * 它自己不能建在地表（站只在轨道上），技能选点会切到**脚下那颗星球**的棋盘。
- * 这张情报是永久的：卫星拍下来的就是那几格。
+ * 「轨道观测」搬到核心舱之后，这座舱空了一段时间；现在接上的是"制导"：
+ * 每座让本方所有导弹类的移动力 +1（见 `space-war.ts` 的 `modifyMove`）。
+ * 不加成射程、不加成伤害——导弹真正卡的是"寿命用完之前飞不飞得到"，
+ * 而移动力正好解这一条。
+ *
+ * 它自身没有技能：加成是全方被动的，和微重力研究室 / 材料研究室 / 通讯模块
+ * 同一档（但要航天员相邻才工作，那一条在 `activeModuleCount` 里）。
  */
 export const STATION_REMOTE: UnitTypeDef = {
   id: STATION_REMOTE_ID,
@@ -1031,7 +1115,8 @@ export const STATION_REMOTE: UnitTypeDef = {
   short: '遥',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: REMOTE_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1040,7 +1125,13 @@ export const STATION_REMOTE: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
-  skills: [STATION_OBSERVE],
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 export const STATION_LAB_GRAVITY: UnitTypeDef = {
@@ -1049,7 +1140,8 @@ export const STATION_LAB_GRAVITY: UnitTypeDef = {
   short: '微',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: GRAVITY_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1058,6 +1150,13 @@ export const STATION_LAB_GRAVITY: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 export const STATION_LAB_MATERIAL: UnitTypeDef = {
@@ -1066,7 +1165,8 @@ export const STATION_LAB_MATERIAL: UnitTypeDef = {
   short: '材',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: MATERIAL_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1075,6 +1175,13 @@ export const STATION_LAB_MATERIAL: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 export const STATION_COMM: UnitTypeDef = {
@@ -1083,7 +1190,8 @@ export const STATION_COMM: UnitTypeDef = {
   short: '讯',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: COMM_BASE_COST,
   move: 0,
   atk: 0,
   armor: 3,
@@ -1092,6 +1200,13 @@ export const STATION_COMM: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 export const STATION_THRUSTER: UnitTypeDef = {
@@ -1100,7 +1215,8 @@ export const STATION_THRUSTER: UnitTypeDef = {
   short: '推',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: THRUSTER_BASE_COST,
   move: 0,
   atk: 0,
   armor: 4,
@@ -1109,23 +1225,33 @@ export const STATION_THRUSTER: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /**
- * 轨道炮舱：这一包唯一的跨图武器。
+ * 攻击型机械臂：这一包唯一的跨站武器。
  *
- * `atk` 就写炮击值（`CANNON_ATK`）——伤害结算走的是通用的
- * `computeDamage`，它读的就是这个字段。炮本身不参加普通攻击（站与站之间
+ * `atk` 就写一下剪多疼（`CANNON_ATK`）——伤害结算走的是通用的
+ * `computeDamage`，它读的就是这个字段。机械臂本身不参加普通攻击（站与站之间
  * 没有几何，`doAttack` 的同图闸门会先把它挡住），所以这个数值只在
- * 「轨道轰击」里被用到。
+ * 「轨道剪」里被用到。
+ *
+ * 名字：2026-12-02 从「轨道炮舱」改成「攻击型机械臂」，id 仍是 `station-cannon`。
  */
 export const STATION_CANNON: UnitTypeDef = {
   id: STATION_CANNON_ID,
-  name: '轨道炮舱',
-  short: '炮',
+  name: '攻击型机械臂',
+  short: '臂',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: CANNON_BASE_COST,
   move: 0,
   atk: CANNON_ATK,
   armor: 6,
@@ -1133,15 +1259,21 @@ export const STATION_CANNON: UnitTypeDef = {
   range: 0,
   vision: 1,
   footprint: 1,
-  summonedOnly: true,
   skills: [STATION_BOMBARD],
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
 /**
  * 太空装甲：一块焊在甲板上的板子。
  *
- * 它的作用方式很朴素——**它站在那儿**。轨道轰击选中的格子上只要有东西，
- * 就打那个东西；所以把装甲铺在要保住的甲板上，炮就只能打在它身上。
+ * 它的作用方式很朴素——**它站在那儿**。机械臂选中的格子上只要有东西，
+ * 就剪那个东西；所以把装甲铺在要保住的甲板上，机械臂就只能剪在它身上。
  * 不给光环、不给减伤：一层"替甲板挨打的血条"就够了，规则越少越好解释。
  */
 export const STATION_ARMOR: UnitTypeDef = {
@@ -1150,7 +1282,8 @@ export const STATION_ARMOR: UnitTypeDef = {
   short: '甲',
   era: 5,
   category: 'building',
-  cost: 0,
+  /** 造价：和原来那个「建造 XX」技能收的钱是同一个数 */
+  cost: ARMOR_BASE_COST,
   move: 0,
   atk: 0,
   armor: 14,
@@ -1159,42 +1292,38 @@ export const STATION_ARMOR: UnitTypeDef = {
   vision: 1,
   footprint: 1,
   summonedOnly: true,
+  /*
+   * 2026-12-02：舱段不再靠「建造 XX」技能生成，改成**在甲板上建造**。
+   * 核心舱就是那个不动的工人（`buildRange: -1` = 覆盖整站）。
+   * `buildOn: ['deck']` 是这条改动的地基：只有铺好的甲板能放，
+   * 虚空不行（`passable` 会放行 void，所以必须显式写）。
+   */
+  buildOn: ['deck'],
 };
 
-/** 出舱口：把相邻的人打出去（送到同轨道的我方入舱口，或敌方破口） */
-export const STATION_LAUNCH: UnitTypeDef = {
-  id: STATION_LAUNCH_ID,
-  name: '出舱口',
-  short: '出',
+/**
+ * 舱口：**一个口，进也走它、出也走它**（2026-12-02 由出舱口 + 入舱口合并）。
+ *
+ * 造价取两者中间（380 / 320 → 350），耗电也是（8 / 6 → 7）：
+ * 合并之后它一件顶原来两件，但两件事每回合各只能做一次，
+ * 所以不是"两倍的东西"，取平均更像"少了一个建筑的位置费"。
+ */
+export const STATION_HATCH: UnitTypeDef = {
+  id: STATION_HATCH_ID,
+  name: '舱口',
+  short: '舱',
   era: 5,
   category: 'building',
-  cost: 0,
+  cost: 350,
   move: 0,
   atk: 0,
   armor: 4,
-  maxHp: 60,
+  maxHp: 70,
   range: 0,
   vision: 1,
   footprint: 1,
   summonedOnly: true,
-};
-
-/** 入舱口：接收送过来的人，缓存到有人来卸为止 */
-export const STATION_DOCK: UnitTypeDef = {
-  id: STATION_DOCK_ID,
-  name: '入舱口',
-  short: '入',
-  era: 5,
-  category: 'building',
-  cost: 0,
-  move: 0,
-  atk: 0,
-  armor: 4,
-  maxHp: 60,
-  range: 0,
-  vision: 1,
-  footprint: 1,
-  summonedOnly: true,
+  buildOn: ['deck'],
 };
 
 /**
@@ -1206,6 +1335,47 @@ export const STATION_DOCK: UnitTypeDef = {
  *
  * 每颗星球每方一座（`buildProblem` 兜这道闸），2×2：它是场地，不是箱子。
  */
+/**
+ * **落在空地上的货箱**（2026-12-02 第二步）。
+ *
+ * 用户："货箱就当作一种建筑来处理，建筑怎么处理货箱就这么处理。"
+ *
+ * 所以它就是一个普通的 `category: 'building'`：
+ *   · 占一格、挡路（建筑本来就挡路）；
+ *   · 能被攻击，血没了就消失——**里面的人一起没**（和船被打沉一个口径）；
+ *   · 不进迷雾以外的视野逻辑、不进 AI 采购名单（`summonedOnly`）；
+ *   · 玩家点它 → 面板上出现「卸下 X」按钮（走 `dockActions`）。
+ *
+ * 它不是"建造"出来的，是舱口送出来的，所以 `cost: 0` + `summonedOnly`。
+ * 血量 / 护甲跟着**发货方**走：见 `makePodUnit`。
+ */
+export const CARGO_POD_ID = 'cargo-pod';
+
+export const CARGO_POD: UnitTypeDef = {
+  id: CARGO_POD_ID,
+  name: '货箱',
+  short: '箱',
+  era: 5,
+  category: 'building',
+  // 不是造出来的：只能由舱口送来
+  cost: 0,
+  move: 0,
+  atk: 0,
+  armor: POD_ARMOR,
+  maxHp: POD_HP,
+  range: 0,
+  vision: 0,
+  footprint: 1,
+  summonedOnly: true,
+  // 建筑默认挡路；货箱也一样（"建筑怎么处理货箱就这么处理"）
+  obstacle: true,
+  /**
+   * 它自己就是一个"容器"（能装一仓货）——所以卸载按钮、`DockCargo` 那套
+   * 一行都不用重写，`dockActions` 直接能用。
+   */
+  carry: { hold: { max: DOCK_CAPACITY } },
+};
+
 export const LANDING_PAD: UnitTypeDef = {
   id: LANDING_PAD_ID,
   name: '接驳站',
@@ -1227,6 +1397,14 @@ export const LANDING_PAD: UnitTypeDef = {
    * 修一座接驳站，这件事没有意义。
    */
   buildOn: ['plain', 'forest', 'hill', 'plateau', 'valley', 'marsh', 'dune', 'regolith', 'crater', 'city'],
+  /*
+   * 接驳站也是**收容位**（2026-12-02 用户定）。
+   *
+   * 有它的时候，空投的货箱不进空地、而是**整仓落进它的收容位**，
+   * 玩家点它一个一个卸。这样"接驳站"才真的在接东西，
+   * 而不只是"把落点挪到它旁边"。
+   */
+  carry: { hold: { max: DOCK_CAPACITY } },
 };
 
 // ── 技能：扩建 / 建造 ────────────────────────────────────────────────
@@ -1244,7 +1422,7 @@ function log(s: GameState, p: PlayerId, text: string, open = false): void {
  */
 function touchesDeck(s: GameState, board: string, x: number, y: number): boolean {
   const solid = (xx: number, yy: number): boolean => {
-    const t = tileOn(s, board, xx, yy)?.terrain;
+    const t = tileAtOn(s, board, xx, yy)?.terrain;
     return t === 'deck' || t === 'wreck';
   };
   return solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1) || solid(x, y + 1);
@@ -1262,7 +1440,7 @@ registerSkillTargetCells('station-expand', ({ state, self }) => {
   const out: Array<{ x: number; y: number }> = [];
   for (let y = 0; y < b.h; y++) {
     for (let x = 0; x < b.w; x++) {
-      const t = tileOn(state, board, x, y)?.terrain;
+      const t = tileAtOn(state, board, x, y)?.terrain;
       if (t !== 'void' && t !== 'wreck') continue;
       if (!touchesDeck(state, board, x, y)) continue;
       out.push({ x, y });
@@ -1280,7 +1458,7 @@ registerSkillEffect('station-expand', (c) => {
     return;
   }
   const board = boardIdOf(self);
-  const tile = tileOn(c.state, board, t.x, t.y);
+  const tile = tileAtOn(c.state, board, t.x, t.y);
   if (!tile || (tile.terrain !== 'void' && tile.terrain !== 'wreck')) {
     c.result.ok = false;
     c.result.reason = '只能铺虚空或破损舱段';
@@ -1300,20 +1478,10 @@ registerSkillEffect('station-expand', (c) => {
   }
   const repair = tile.terrain === 'wreck';
   c.state.players[self.owner].gold -= cost;
-  tile.terrain = 'deck';
+  setBoardTile(boardOf(c.state, board), idxOn(c.state, board, t.x, t.y), { ...tile, terrain: 'deck' });
   c.result.log = repair ? `修复一格破损舱段（${cost} 金）` : `铺下一格甲板（${cost} 金）`;
 });
 
-/**
- * 这一格有没有单位站着。
- *
- * 不用 `rules.unitAt`：那会把 station → rules → expansions → space-age → station
- * 绕成一个环。站内都是 1×1 的东西，按占地遍历一下就够了。
- */
-function occupiedAt(s: GameState, self: Unit, x: number, y: number): boolean {
-  const view = boardStateOf(s, self);
-  return view.units.some((u) => tilesOfUnit(view, u).some((t) => t.x === x && t.y === y));
-}
 
 /**
  * 这座功能舱有没有**人在值班**：4 邻域里有本方的航天员。
@@ -1329,7 +1497,9 @@ export function isStaffed(s: GameState, u: Unit): boolean {
   return (s.units ?? []).some(
     (v) =>
       v.owner === u.owner &&
-      v.type === ASTRONAUT_ID &&
+      // 谁能值班看**能力**（`crew-station` 随军技师），不看类型——
+      // 见 `abilities.ts` 里那条能力的说明
+      s.unitTypes[v.type]?.abilities?.includes(CREW_ABILITY) === true &&
       v.hp > 0 &&
       boardIdOf(v) === board &&
       Math.abs(v.x - u.x) + Math.abs(v.y - u.y) <= CREW_REACH,
@@ -1360,20 +1530,6 @@ export function activeModuleCount(s: GameState, owner: PlayerId, typeId: string)
   return n;
 }
 
-/** 站内所有空的甲板（没有单位占着） */
-function emptyDeckCells(s: GameState, self: Unit): Array<{ x: number; y: number }> {
-  const board = boardIdOf(self);
-  const b = boardOf(s, board);
-  const out: Array<{ x: number; y: number }> = [];
-  for (let y = 0; y < b.h; y++) {
-    for (let x = 0; x < b.w; x++) {
-      if (tileOn(s, board, x, y)?.terrain !== 'deck') continue;
-      if (occupiedAt(s, self, x, y)) continue;
-      out.push({ x, y });
-    }
-  }
-  return out;
-}
 
 /** 这座站的核心舱（推进器的"下半区"以它为基准） */
 function coreOf(s: GameState, board: string): Unit | undefined {
@@ -1395,150 +1551,69 @@ export function inThrusterZone(s: GameState, self: Unit, x: number, y: number): 
 }
 
 /**
- * 造一座舱段的公共流程：验格 → 验位置 → 验电 → 验钱 → 落成。
+ * 舱段作为"建筑"的施工前检查（2026-12-02）。
  *
- * 三个建造技能只差参数，所以合成一条。最容易写漏的是**耗电检查**：
- * 以前没有能量这回事，造完就生效；现在"电力不够"必须是建造前的一道闸，
- * 而不是造出来之后发现它不转。
+ * 原来是 `buildModule` 那一段：验格 → 验位置 → 验电 → 验钱。现在前三条搬到这里，
+ * **验钱交给建造流程**（`doBuild` 自己会算 `buildCost` 并扣），
+ * 落成也由建造流程负责——舱段不再由技能 `spawn`，而是走普通建造。
+ *
+ * 传进来的 `state` 是**建造者那张图**的投影（见 `buildProblem` 的约定），
+ * 所以 `state.units` 就是这座站上的全部东西，可以直接数。
  */
-function buildModule(
-  c: SkillCtx,
-  opts: { typeId: string; baseCost: number; draw: number; needThrusterZone?: boolean; what: string },
-): void {
-  const { state, self } = c;
-  const t = c.target;
-  if (!t) {
-    c.result.ok = false;
-    c.result.reason = '要选一格空甲板';
-    return;
+export function stationBuildProblem(
+  s: GameState,
+  player: PlayerId,
+  typeId: string,
+  /** 不参与判断：占地固定的 1 格舱段只看"哪一行的下半区"，和列号无关 */
+  _x: number,
+  y: number,
+): string | null {
+  const def = s.unitTypes[typeId];
+  if (!def || def.buildOn?.[0] !== 'deck') return null;
+  /*
+   * 推进器舱：必须在核心舱的下半区。
+   *
+   * 判据走 `inThrusterZone`（和以前那个技能是同一条），先抓住本站的核心舱。
+   * 找不到核心舱 = 这不是一座正常的站，直接拒掉。
+   */
+  if (typeId === STATION_THRUSTER_ID) {
+    const core = s.units.find((u) => u.type === STATION_CORE_ID && u.owner === player && u.hp > 0);
+    if (!core) return '这座站没有核心舱，装不了推进器';
+    if (!(y > core.y)) return '推进器必须装在核心舱的下半区';
   }
-  const board = boardIdOf(self);
-  if (tileOn(state, board, t.x, t.y)?.terrain !== 'deck') {
-    c.result.ok = false;
-    c.result.reason = '只能建在甲板上';
-    return;
-  }
-  if (occupiedAt(state, self, t.x, t.y)) {
-    c.result.ok = false;
-    c.result.reason = '那一格已经有东西了';
-    return;
-  }
-  if (opts.needThrusterZone && !inThrusterZone(state, self, t.x, t.y)) {
-    c.result.ok = false;
-    c.result.reason = '推进器必须装在核心舱的下半区';
-    return;
-  }
-  if (opts.draw > 0) {
-    const p = stationPower(state, board);
-    if (p.headroom < opts.draw) {
-      c.result.ok = false;
-      c.result.reason = `电力不足 ${p.headroom}/${opts.draw}`;
-      return;
+  /*
+   * 耗电：**建造前就要够**。
+   *
+   * 写完就生效的舱段如果等造完再查，玩家会看到"造出来却不转"——
+   * 那比造不了更让人迷惑。这条和原来技能里的那道闸是同一个判据。
+   */
+  const draw = MODULE_DRAW[typeId] ?? 0;
+  if (draw > 0) {
+    const core = s.units.find((u) => u.type === STATION_CORE_ID && u.hp > 0);
+    if (core) {
+      const p = stationPower(s, boardIdOf(core));
+      if (p.headroom < draw) return `电力不足（余量 ${p.headroom}，这座舱段要 ${draw}）`;
     }
   }
-  const cost = buildCost(state, self.owner, opts.baseCost);
-  if (state.players[self.owner].gold < cost) {
-    c.result.ok = false;
-    c.result.reason = `金币不够（要 ${cost}）`;
-    return;
-  }
-
-  state.players[self.owner].gold -= cost;
-  c.api.spawn(state, self.owner, opts.typeId, t.x, t.y, board);
-  // 刚造出来这一回合不干活：和"新招的兵当回合不能动"同一条
-  const born = state.units[state.units.length - 1];
-  if (born) born.acted = true;
-  const name = state.unitTypes[opts.typeId]?.name ?? opts.what;
-  c.result.log = `建成一座${name}（${cost} 金）`;
+  return null;
 }
 
-registerSkillTargetCells('station-build', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-solar', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-life', ({ state, self }) => emptyDeckCells(state, self));
-
-registerSkillTargetCells('station-build-thruster', ({ state, self }) => {
-  // 只给下半区：点不亮的格子，玩家一眼就知道推进器该往哪装
-  const board = boardIdOf(self);
-  const b = boardOf(state, board);
-  const core = coreOf(state, board);
-  if (!core) return [];
-  return emptyDeckCells(state, self).filter((p) => inThrusterZone(state, self, p.x, p.y) && p.y < b.h);
-});
-
-registerSkillEffect('station-build', (c) => {
-  buildModule(c, {
-    typeId: STATION_PRODUCER_ID,
-    baseCost: PRODUCER_BASE_COST,
-    draw: PRODUCER_DRAW,
-    what: '生产舱',
-  });
-});
-
-registerSkillEffect('station-build-solar', (c) => {
-  buildModule(c, {
-    typeId: STATION_SOLAR_ID,
-    baseCost: SOLAR_BASE_COST,
-    draw: 0,
-    what: '太阳能舱',
-  });
-});
-
-registerSkillTargetCells('station-build-remote', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-gravity', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-material', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-comm', ({ state, self }) => emptyDeckCells(state, self));
-
-registerSkillEffect('station-build-remote', (c) => {
-  buildModule(c, { typeId: STATION_REMOTE_ID, baseCost: REMOTE_BASE_COST, draw: REMOTE_DRAW, what: '遥感模块' });
-});
-registerSkillEffect('station-build-gravity', (c) => {
-  buildModule(c, { typeId: STATION_LAB_GRAVITY_ID, baseCost: GRAVITY_BASE_COST, draw: GRAVITY_DRAW, what: '微重力研究室' });
-});
-registerSkillEffect('station-build-material', (c) => {
-  buildModule(c, { typeId: STATION_LAB_MATERIAL_ID, baseCost: MATERIAL_BASE_COST, draw: MATERIAL_DRAW, what: '材料研究室' });
-});
-registerSkillEffect('station-build-comm', (c) => {
-  buildModule(c, { typeId: STATION_COMM_ID, baseCost: COMM_BASE_COST, draw: COMM_DRAW, what: '通讯模块' });
-});
-
-/* ── 战斗舱段：四个建造技能 ─────────────────────────────────────── */
-
-registerSkillTargetCells('station-build-cannon', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-armor', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-launch', ({ state, self }) => emptyDeckCells(state, self));
-registerSkillTargetCells('station-build-dock', ({ state, self }) => emptyDeckCells(state, self));
-
-registerSkillEffect('station-build-cannon', (c) => {
-  buildModule(c, { typeId: STATION_CANNON_ID, baseCost: CANNON_BASE_COST, draw: CANNON_DRAW, what: '轨道炮舱' });
-});
-registerSkillEffect('station-build-armor', (c) => {
-  buildModule(c, { typeId: STATION_ARMOR_ID, baseCost: ARMOR_BASE_COST, draw: ARMOR_DRAW, what: '太空装甲' });
-});
-registerSkillEffect('station-build-launch', (c) => {
-  buildModule(c, { typeId: STATION_LAUNCH_ID, baseCost: LAUNCH_BASE_COST, draw: LAUNCH_DRAW, what: '出舱口' });
-});
-registerSkillEffect('station-build-dock', (c) => {
-  buildModule(c, { typeId: STATION_DOCK_ID, baseCost: DOCK_BASE_COST, draw: DOCK_DRAW, what: '入舱口' });
-});
-
-registerSkillEffect('station-build-life', (c) => {
-  buildModule(c, {
-    typeId: STATION_LIFE_ID,
-    baseCost: LIFE_BASE_COST,
-    draw: LIFE_DRAW,
-    what: '维生仓',
-  });
-});
-
-registerSkillEffect('station-build-thruster', (c) => {
-  buildModule(c, {
-    typeId: STATION_THRUSTER_ID,
-    baseCost: THRUSTER_BASE_COST,
-    draw: THRUSTER_DRAW,
-    needThrusterZone: true,
-    what: '推进器舱',
-  });
-});
+/** 每座舱段要几度电（0 = 自己不用电）。和 `buildModule` 当年那张表同源 */
+export const MODULE_DRAW: Readonly<Record<string, number>> = {
+  [STATION_SOLAR_ID]: 0,
+  [STATION_LIFE_ID]: LIFE_DRAW,
+  [STATION_THRUSTER_ID]: THRUSTER_DRAW,
+  [STATION_REMOTE_ID]: REMOTE_DRAW,
+  [STATION_LAB_GRAVITY_ID]: GRAVITY_DRAW,
+  [STATION_LAB_MATERIAL_ID]: MATERIAL_DRAW,
+  [STATION_COMM_ID]: COMM_DRAW,
+  [STATION_CANNON_ID]: CANNON_DRAW,
+  [STATION_ARMOR_ID]: ARMOR_DRAW,
+  [STATION_HATCH_ID]: HATCH_DRAW,
+  // 老存档里还可能是这两个名字，耗电按同一个算
+  [STATION_LAUNCH_ID]: HATCH_DRAW,
+  [STATION_DOCK_ID]: HATCH_DRAW,
+};
 
 registerSkillReadyCheck('station-expand', (s, u) => {
   const cost = buildCost(s, u.owner, EXPAND_BASE_COST);
@@ -1546,41 +1621,7 @@ registerSkillReadyCheck('station-expand', (s, u) => {
   return true;
 });
 
-registerSkillReadyCheck('station-build', (s, u) => {
-  const p = stationPowerOf(s, u);
-  if (p && p.headroom < PRODUCER_DRAW) {
-    return `电力不足 ${p.headroom}/${PRODUCER_DRAW}`;
-  }
-  const cost = buildCost(s, u.owner, PRODUCER_BASE_COST);
-  if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
-  return true;
-});
 
-registerSkillReadyCheck('station-build-solar', (s, u) => {
-  const cost = buildCost(s, u.owner, SOLAR_BASE_COST);
-  if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
-  return true;
-});
-
-for (const [id, draw, cost] of [
-  ['station-build-remote', REMOTE_DRAW, REMOTE_BASE_COST],
-  ['station-build-gravity', GRAVITY_DRAW, GRAVITY_BASE_COST],
-  ['station-build-material', MATERIAL_DRAW, MATERIAL_BASE_COST],
-  ['station-build-comm', COMM_DRAW, COMM_BASE_COST],
-  ['station-build-cannon', CANNON_DRAW, CANNON_BASE_COST],
-  // 装甲不耗电（draw 0），但金币门槛照走同一条
-  ['station-build-armor', ARMOR_DRAW, ARMOR_BASE_COST],
-  ['station-build-launch', LAUNCH_DRAW, LAUNCH_BASE_COST],
-  ['station-build-dock', DOCK_DRAW, DOCK_BASE_COST],
-] as Array<[string, number, number]>) {
-  registerSkillReadyCheck(id, (s, u) => {
-    const p = stationPowerOf(s, u);
-    if (p && p.headroom < draw) return `电力不足 ${p.headroom}/${draw}`;
-    const price = buildCost(s, u.owner, cost);
-    if (s.players[u.owner].gold < price) return `金币不足 ${s.players[u.owner].gold}/${price}`;
-    return true;
-  });
-}
 
 /* ── 遥感模块的技能 ───────────────────────────────────────────── */
 
@@ -1592,9 +1633,8 @@ for (const [id, draw, cost] of [
  * 界面拿到 `board` 会先切图，玩家点哪就用哪——合法性由 effect 判。
  */
 registerSkillTargetCells('station-observe', ({ state, self }) => {
-  const rec = stationOf(state, self);
-  const node = rec ? nodeById(state, rec.at) : undefined;
-  const board = node?.board;
+  // "脚下那颗星球"只有一份答案（见 `stationSurfaceBoard`）
+  const board = stationSurfaceBoard(state, self);
   if (!board) return { cells: [] };
   return { board, cells: [] };
 });
@@ -1606,88 +1646,82 @@ registerSkillEffect('station-observe', (c) => {
     c.result.ok = false;
     c.result.reason = reason;
   };
-  if (!isStaffed(c.state, self)) return fail('没有航天员在旁边，仪器没人看');
-  const rec = stationOf(c.state, self);
-  const node = rec ? nodeById(c.state, rec.at) : undefined;
-  const board = node?.board;
+  /*
+   * 落点在哪张图：**界面点的那张**（`targetBoard`），缺省退回"脚下那颗星球"。
+   *
+   * 为什么两个来源：`targetBoard` 是 2026-12-03 才有的——回放/存档里没有它，
+   * 得靠 `stationSurfaceBoard` 兜底；而新派发的动作两个都一致。
+   * 有了 `targetBoard` 之后，这条技能不再需要"自己猜一遍脚下是哪颗星球"。
+   */
+  const board = c.targetBoard ?? stationSurfaceBoard(c.state, self);
   if (!board) return fail('这座站不在任何星球的轨道上');
   if (!t) return fail('要选一格');
+  const rec = stationOf(c.state, self);
 
   const b = boardOf(c.state, board);
   if (t.x < 0 || t.y < 0 || t.x >= b.w || t.y >= b.h) return fail('那一格在这张图外面');
 
   /*
-   * 目标格 + 上下左右，共 5 格（出界的不算）。
-   * 用"四邻"而不是 3×3：和移动、扩建、值守同一套邻接口径，
-   * 玩家看到的就是"这一格和它四面"。
+   * 曼哈顿半径内的整片（不是方块）：和移动、扩建、维生仓覆盖半径
+   * 同一套距离口径——玩家量"隔几格"一直用的是这个数（|dx|+|dy|）。
    */
   const cells: number[] = [];
-  const push = (x: number, y: number): void => {
-    if (x < 0 || y < 0 || x >= b.w || y >= b.h) return;
-    cells.push(y * b.w + x);
-  };
-  push(t.x, t.y);
-  push(t.x - 1, t.y);
-  push(t.x + 1, t.y);
-  push(t.x, t.y - 1);
-  push(t.x, t.y + 1);
+  for (let dy = -OBSERVE_RADIUS; dy <= OBSERVE_RADIUS; dy++) {
+    for (let dx = -OBSERVE_RADIUS; dx <= OBSERVE_RADIUS; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) > OBSERVE_RADIUS) continue;
+      const x = t.x + dx;
+      const y = t.y + dy;
+      if (x < 0 || y < 0 || x >= b.w || y >= b.h) continue;
+      cells.push(y * b.w + x);
+    }
+  }
 
+  /*
+   * 选点也记进 `custom`：`setRecon` 只记"哪几格"，而"核心舱是不是还在盯着
+   * 这一点"要靠核心舱自己去查——被打掉、被移动、站换轨道时都要能一眼判断。
+   */
+  self.custom = { ...(self.custom ?? {}), observe: { board, x: t.x, y: t.y } };
   setRecon(c.state, self.owner, board, self.id, cells);
-  c.result.log = `遥感观测：${nodeName(c.state, rec!.at)} ${cellName(t.x, t.y)} 及四邻已标亮`;
+  c.result.log =
+    `轨道观测：${nodeName(c.state, rec!.at)} ${cellName(t.x, t.y)} 周围 ${cells.length} 格已标亮`;
 });
 
-registerSkillReadyCheck('station-observe', (s, u) => (isStaffed(s, u) ? true : '无航天员'));
-
-registerSkillReadyCheck('station-build-life', (s, u) => {
-  const p = stationPowerOf(s, u);
-  if (p && p.headroom < LIFE_DRAW) {
-    return `电力不足 ${p.headroom}/${LIFE_DRAW}`;
-  }
-  const cost = buildCost(s, u.owner, LIFE_BASE_COST);
-  if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
-  return true;
+/*
+ * 这条观测什么时候失效（见 `registerReconAlive`）。
+ *
+ * 三个条件，正好是玩家在界面上能理解的三个：
+ *   · 核心舱没了（被打掉 / 自拆）——没有观测的人；
+ *   · 换了选点——`custom.observe` 已经不是老的那一点；
+ *   · 站开走了——它现在挂在别的星球轨道上，脚下不再是那张图。
+ *
+ * 为什么不用"到期回合"那套：它不是限时情报，是"一台一直开着的仪器"。
+ * 用回合数表达，玩家会以为时间到了还要再点一次。
+ */
+registerReconAlive((s, r) => {
+  const core = (s.units ?? []).find((u) => u.id === r.by);
+  if (!core || core.hp <= 0 || core.type !== STATION_CORE_ID) return false;
+  const seen = core.custom?.observe as { board?: string; x?: number; y?: number } | undefined;
+  if (!seen || seen.board !== r.board) return false;
+  const rec = starmapOf(s)?.stations.find((st) => st.board === boardIdOf(core));
+  if (!rec) return false;
+  const node = nodeById(s, rec.at);
+  return node?.board === r.board;
 });
 
-registerSkillReadyCheck('station-build-thruster', (s, u) => {
-  const p = stationPowerOf(s, u);
-  if (p && p.headroom < THRUSTER_DRAW) {
-    return `电力不足 ${p.headroom}/${THRUSTER_DRAW}`;
-  }
-  const cost = buildCost(s, u.owner, THRUSTER_BASE_COST);
-  if (s.players[u.owner].gold < cost) return `金币不足 ${s.players[u.owner].gold}/${cost}`;
-  return true;
-});
 
-/** 回合开始：每座**通电的**生产舱给自己主人产金币 */
-export function tickProducers(s: GameState, player: PlayerId): void {
-  if (!s.unitTypes[STATION_PRODUCER_ID]) return;
-  let n = 0;
-  for (const u of s.units) {
-    if (u.owner !== player || u.type !== STATION_PRODUCER_ID) continue;
-    const board = boardIdOf(u);
-    if (!isStationBoard(s, board)) continue;
-    // 断电的站整站停摆：这条和推进器不提速是同一个判据（见 stationPower）
-    if (stationPower(s, board).brownout) continue;
-    n += 1;
-  }
-  if (n === 0) return;
-  const gain = n * PRODUCER_INCOME;
-  s.players[player].gold += gain;
-  log(s, player, `${n} 座生产舱产出 ${gain} 金`, false);
-}
 
 /* ===========================================================================
- * 战斗：轨道轰击与登船
+ * 战斗：轨道剪与登船
  *
  * ── 这一段的两个前提 ─────────────────────────────────────────
  *
  * 1. **敌人站里的舱段看不见**。甲板铺到哪是公开的（`playerView` 里空间站
  *    所有格都可见），但装了什么、装在哪，只能靠一格一格打出来
  *    （`hideUnit` 钩子，见 space-war）。所以这里的选点**不做任何"那里有东西"
- *    的判断**——有东西就打东西，没东西就打穿甲板。
+ *    的判断**——有东西就剪舱段，没东西就剪烂甲板。
  *
  * 2. **站与站之间没有几何**。同一轨道上的两座站隔着一段真空，坐标距离
- *    毫无意义，所以轨道轰击不是普通攻击，是技能：能不能打由"同一轨道"决定。
+ *    毫无意义，所以轨道剪不是普通攻击，是技能：够不够得着由"同一轨道"决定。
  * ======================================================================== */
 
 /** 这一格站着谁（站内全是 1×1，按格坐标查就够了；空格 = undefined） */
@@ -1714,10 +1748,10 @@ export function rivalStationsOnOrbit(s: GameState, self: Unit): StarStation[] {
 }
 
 /**
- * 这一炮现在瞄着哪座站。
+ * 这台机械臂现在瞄着哪座站。
  *
  * 自动瞄的条件是"只有一个目标"：玩家没有必要为了唯一的选择多点一次按钮。
- * 两个以上就必须自己选——不然"打错了站"没有任何提示，而一发一回合。
+ * 两个以上就必须自己选——不然"剪错了站"没有任何提示，而一次一回合。
  */
 export function cannonAimBoard(s: GameState, self: Unit): string | null {
   const rivals = rivalStationsOnOrbit(s, self);
@@ -1736,7 +1770,7 @@ export function cannonActions(s: GameState, cannon: Unit): UnitActionOption[] {
     id: `station:aim:${st.board}`,
     group: '目标',
     label: `瞄准「${boardName(s, st.board)}」`,
-    detail: '把轨道炮对准这座站，再用技能「轨道轰击」选一格',
+    detail: '把机械臂对准这座站，再用技能「轨道剪」选一格',
     note: st.board === aim ? '已瞄准' : '未瞄准',
   }));
 }
@@ -1757,7 +1791,7 @@ registerSkillTargetCells('station-bombard', ({ state, self }) => {
   const cells: Array<{ x: number; y: number }> = [];
   for (let y = 0; y < b.h; y++) {
     for (let x = 0; x < b.w; x++) {
-      if (tileOn(state, board, x, y)?.terrain !== 'deck') continue;
+      if (tileAtOn(state, board, x, y)?.terrain !== 'deck') continue;
       if (core && core.x === x && core.y === y) continue;
       cells.push({ x, y });
     }
@@ -1779,7 +1813,7 @@ registerSkillEffect('station-bombard', (c) => {
   const t = c.target;
   if (!t) return fail('要选一格');
 
-  const tile = tileOn(state, board, t.x, t.y);
+  const tile = tileAtOn(state, board, t.x, t.y);
   if (!tile || tile.terrain !== 'deck') return fail('那一格不是甲板');
   const victim = unitOnCell(state, board, t.x, t.y);
   if (victim?.type === STATION_CORE_ID) return fail('核心舱有整座站的外壳护着，打不穿');
@@ -1801,10 +1835,10 @@ registerSkillEffect('station-bombard', (c) => {
     c.api.hurt(state, victim, dmg, { source: self });
     const what = state.unitTypes[victim.type]?.name ?? '舱段';
     const down = victim.hp <= 0 ? '，舱段被摧毁' : '';
-    c.result.log = `轨道轰击命中「${name}」的${what}：${dmg} 伤害${down}`;
+    c.result.log = `轨道剪剪中「${name}」的${what}：${dmg} 伤害${down}`;
     // 两边都要有一条：挨打的人不该只看到自己血少了
-    log(state, self.owner, `轨道轰击命中「${name}」的${what}，造成 ${dmg} 伤害${down}`, true);
-    log(state, victim.owner, `「${name}」的${what}被轨道轰击命中，承受 ${dmg} 伤害${down}`, true);
+    log(state, self.owner, `轨道剪剪中「${name}」的${what}，造成 ${dmg} 伤害${down}`, true);
+    log(state, victim.owner, `「${name}」的${what}被机械臂剪中，承受 ${dmg} 伤害${down}`, true);
     return;
   }
 
@@ -1815,10 +1849,10 @@ registerSkillEffect('station-bombard', (c) => {
    * 打穿之后它是 `wreck`：还能走人（登船就是从破口进来的）、还能从旁边铺，
    * 但站不住舱段；修复要走核心舱的「扩建甲板」。
    */
-  tile.terrain = 'wreck';
-  c.result.log = `轨道轰击打穿了「${name}」${where}的甲板`;
-  log(state, self.owner, `轨道轰击打穿了「${name}」${where}的甲板`, true);
-  log(state, victimOwnerOfBoard(state, board), `「${name}」${where}的甲板被轨道轰击打穿`, true);
+  setBoardTile(boardOf(state, board), idxOn(state, board, t.x, t.y), { ...tile, terrain: 'wreck' });
+  c.result.log = `轨道剪剪烂了「${name}」${where}的甲板`;
+  log(state, self.owner, `轨道剪剪烂了「${name}」${where}的甲板`, true);
+  log(state, victimOwnerOfBoard(state, board), `「${name}」${where}的甲板被机械臂剪烂`, true);
 });
 
 registerSkillReadyCheck('station-bombard', (s, u) => {
@@ -1844,10 +1878,112 @@ function victimOwnerOfBoard(s: GameState, board: string): PlayerId {
  * 存在 `custom.cargo` 里而不是新开一个全局表：缓存跟着那座舱门走，
  * 舱门被打掉（单位消失）时里面的人也一起没了，不需要另一条清理路径。
  */
+/**
+ * 容器里**一条货**。
+ *
+ * 2026-12-02 统一口径（用户定）：**一切都当"一个装了 N 个人的货舱"看**。
+ *
+ *   · 火箭送上来：一舱人 = 一个货舱（`isPack: true`，`unit.cargo` 里是那几个人）
+ *   · 舱口送过去：3 个人时装一个货舱里过去，收的一方也是收**这个货舱**
+ *   · 一个人单独进去：就是这个货舱里只装了 1 个人
+ *
+ * 所以下面所有地方（面板、卸载、容量、战报）都只认"货舱"，
+ * 不需要再分"这是散兵还是包"。`isPack` 只用来区分**来源**（火箭 vs 舱口），
+ * 影响文案，不影响任何判定。
+ */
 export interface DockCargo {
+  /** 货舱"本身"：`cargo` 字段里装着这一舱的单位 */
   unit: Unit;
   /** 进舱那一回合：**当回合不能卸**，得在里面待一轮 */
   arrivedTurn: number;
+  /**
+   * 来源是**火箭**（`isPack: true`）还是**舱口投送**（不写）。
+   *
+   * 只影响文案（"火箭货舱" vs "舱口送来的"），**不影响判定**——
+   * 两种货舱的卸法、容量、能不能收，全都一样。
+   */
+  isPack?: boolean;
+  /** 这个货舱最多装几个（缺省 = 现在装的这几个，不再加） */
+  cap?: number;
+}
+
+/**
+ * 把一组人打成一个"货舱"。
+ *
+ * 为什么要包一层：货舱是**行动的单位**——它整体被送进另一个容器、
+ * 整体出现在面板上、整体被拒绝("满了")。散着存的话，每一次"收了几个"
+ * 都要各自维护，而"一个容器只收一个货舱"这条就表达不出来。
+ */
+export function makePod(
+  owner: PlayerId,
+  pax: Unit[],
+  board: BoardId,
+  x: number,
+  y: number,
+  opts: { isPack?: boolean; fromType?: string } = {},
+): DockCargo {
+  return {
+    unit: {
+      id: `pod-${owner}-${x}-${y}-${pax[0]?.id ?? 'e'}-${pax.length}`,
+      type: opts.fromType ?? STATION_HATCH_ID,
+      owner,
+      x,
+      y,
+      hp: 1,
+      kills: 0,
+      moved: true,
+      acted: true,
+      board,
+      cargo: pax.map((u) => ({ ...u })),
+    },
+    arrivedTurn: -1,
+    ...(opts.isPack ? { isPack: true } : {}),
+    cap: pax.length,
+  };
+}
+
+/**
+ * 把一仓人做成**棋盘上的货箱建筑**（2026-12-02）。
+ *
+ * 它和 `makePod()` 的区别：`makePod` 产出的是"塞在容器 `custom.cargo` 里的记录"，
+ * 这个是**场上一个真单位**（`s.units` 里的一条）。
+ *
+ * 血量 / 护甲按**发货方**取（用户："不同的发送货箱的单位……不一样"）。
+ * 现在只有空间站舱口发货，所以都取 `POD_HP / POD_ARMOR`；
+ * 以后要分化就在这里加一张"来源 → 数值"的表。
+ */
+function makePodUnit(
+  s: GameState,
+  owner: PlayerId,
+  pax: Unit[],
+  board: string,
+  x: number,
+  y: number,
+): Unit {
+  const def = s.unitTypes[CARGO_POD_ID];
+  const box: Unit = {
+    id: `pod-${board}-${x}-${y}-${s.turn}-${pax[0]?.id ?? 'e'}`,
+    type: CARGO_POD_ID,
+    owner,
+    x,
+    y,
+    hp: def?.maxHp ?? POD_HP,
+    kills: 0,
+    moved: true,
+    acted: true,
+    ...(board === EARTH ? {} : { board }),
+  };
+  /*
+   * 里面装的人按"一条 `DockCargo`"存——和核心舱 / 舱口**完全一样**的格式，
+   * 所以 `dockActions` / `station:unpack:i:k` 不用改就能卸它。
+   */
+  box.custom = { cargo: [makePod(owner, pax, board, x, y, { fromType: CARGO_POD_ID })] };
+  return box;
+}
+
+/** 这个容器现在是不是空的（可以收一个货舱）。和 `silo.ts` 的 `containerEmpty` 同一条判据 */
+export function emptyContainer(u: Unit): boolean {
+  return dockCargo(u).length === 0;
 }
 
 export function dockCargo(port: Unit): DockCargo[] {
@@ -1864,10 +2000,23 @@ function launchable(s: GameState, u: Unit): boolean {
 /** 入舱口旁边能放下一个人的空甲板（4 邻域，按"上右下左"找第一格） */
 function freeDeckBeside(s: GameState, port: Unit): { x: number; y: number } | null {
   const board = boardIdOf(port);
+  /*
+   * 能放人的邻格：
+   *   · 站上（`deck` 甲板）→ 一定要是甲板，虚空站不了人；
+   *   · 星球上（货箱空投落在那种地方）→ 按**地形能不能站**判，不是找甲板。
+   *
+   * 2026-12-02 之前这里只认 `deck`：货箱落到星球之后，旁边全是平原，
+   * 一个都判成"不能放"，于是"人卸不下来"。这是货箱能落地之后才暴露的。
+   */
   for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
     const x = port.x + dx;
     const y = port.y + dy;
-    if (tileOn(s, board, x, y)?.terrain !== 'deck') continue;
+    const tile = tileAtOn(s, board, x, y);
+    if (!tile) continue;
+    if (tile.terrain !== 'deck') {
+      // 不是甲板：那就在星球上，按"能站"判（城格可以进，那是走进去）
+      if (!passable(tile.terrain) || tile.terrain === 'void') continue;
+    }
     if (unitOnCell(s, board, x, y)) continue;
     return { x, y };
   }
@@ -1884,6 +2033,11 @@ function freeDeckBeside(s: GameState, port: Unit): { x: number; y: number } | nu
  * 每回合 1 次：一个舱门一口气把半支队伍甩过去，等于给了"传送"。
  */
 export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
+  /*
+   * 能"发射货箱"的只有**舱口和核心舱**（2026-12-02 用户定）。
+   * 核心舱是站上的主控，舱口是专门的舱门——两者都能把身边的人送走。
+   */
+  if (!isHatch(port.type) && port.type !== STATION_CORE_ID) return [];
   const out: UnitActionOption[] = [];
   if (port.custom?.launchedTurn === s.turn) return out;
   if (!stationOf(s, port)) return out;
@@ -1902,16 +2056,34 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
   );
   if (cargos.length === 0) return out;
 
+  /*
+   * **这一仓装谁**（2026-12-02 用户定：送出去的是"一个装了 N 人的容器"）。
+   *
+   * 规则很简单：舱口旁边所有能走的单位**一起走**，装进一个货舱。
+   * 给上限是因为"整站的人挤一舱飞过去"太离谱，而且对面也没法拦——
+   * `DOCK_CAPACITY`（3）就是"一舱最多几个人"。
+   */
+  const podPax = cargos.slice(0, DOCK_CAPACITY);
+  const podPlan = {
+    pax: podPax,
+    ids: podPax.map((u) => u.id),
+    get label(): string {
+      return podPax.length === 1
+        ? s.unitTypes[podPax[0]!.type]?.name ?? '单位'
+        : `${podPax.length} 个单位`;
+    },
+  };
+
   // 我方入舱口：**满了也列出来**，只是点不动——"为什么我的入舱口不在列表里"
   // 是比"它写着满了"更差的一种体验
   const docks: Array<{ board: string; dock: Unit; space: number }> = [];
   for (const st of stationsOnOrbit(s, port)) {
     if (st.owner !== port.owner || st.board === board) continue;
     const dock = (s.units ?? []).find(
-      (u) => u.type === STATION_DOCK_ID && u.hp > 0 && boardIdOf(u) === st.board,
+      (u) => isHatch(u.type) && u.hp > 0 && boardIdOf(u) === st.board,
     );
     if (!dock) continue;
-    docks.push({ board: st.board, dock, space: DOCK_CAPACITY - dockCargo(dock).length });
+    docks.push({ board: st.board, dock, space: emptyContainer(dock) ? 1 : 0 });
   }
 
   // 敌方站上的破口（能直接登船的地方）
@@ -1922,7 +2094,7 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
     const b = boardOf(s, st.board);
     for (let y = 0; y < b.h; y++) {
       for (let x = 0; x < b.w; x++) {
-        if (tileOn(s, st.board, x, y)?.terrain !== 'wreck') continue;
+        if (tileAtOn(s, st.board, x, y)?.terrain !== 'wreck') continue;
         if (unitOnCell(s, st.board, x, y)) continue;
         wrecks.push({ board: st.board, x, y });
       }
@@ -1939,58 +2111,111 @@ export function launchActions(s: GameState, port: Unit): UnitActionOption[] {
   const planet = rec ? nodeById(s, rec.at)?.board : undefined;
   const landSpot = planet ? landingCell(s, planet, port.owner) : null;
 
-  for (const cargo of cargos) {
-    const name = s.unitTypes[cargo.type]?.name ?? '单位';
-    for (const d of docks) {
-      out.push({
-        id: `station:launch:${cargo.id}:dock:${d.dock.id}`,
-        group: `出舱口 · ${name}`,
-        label: `送 ${name} →「${boardName(s, d.board)}」入舱口`,
-        detail: `进去之后要等一回合才能卸下（还能再进 ${Math.max(0, d.space)} 个）`,
-        note: d.space > 0 ? '同轨道' : `满了 ${DOCK_CAPACITY}/${DOCK_CAPACITY}`,
-        disabled: d.space <= 0,
-      });
-    }
-    for (const w of wrecks) {
-      out.push({
-        id: `station:launch:${cargo.id}:wreck:${w.board}:${w.x}:${w.y}`,
-        group: `出舱口 · ${name}`,
-        label: `送 ${name} →「${boardName(s, w.board)}」${cellName(w.x, w.y)}`,
-        detail: '从破口直接登船（落点有敌人就打不了）',
-        note: '登船',
-      });
-    }
-    if (planet && landSpot) {
-      const pad = (s.units ?? []).some(
-        (u) => u.type === LANDING_PAD_ID && u.owner === port.owner && u.hp > 0 && boardIdOf(u) === planet,
-      );
-      out.push({
-        id: `station:launch:${cargo.id}:land`,
-        group: `出舱口 · ${name}`,
-        label: `送 ${name} → 降落「${boardName(s, planet)}」`,
-        detail: pad
-          ? `落在接驳站旁边的空地上（${cellName(landSpot.x, landSpot.y)}）`
-          : `落在图中央（${cellName(landSpot.x, landSpot.y)}）；盖一座接驳站可以改落点`,
-        note: '降落',
-      });
-    }
+  /*
+   * **投送到别的站：每座目标舱口一个按钮**，送的是"这一仓人"。
+   *
+   * 2026-12-02 之前是"每个乘客 × 每个目标"各一个按钮，一舱 3 个人就铺出 3 个
+   * 一模一样的按钮。现在一仓人是一件事，所以按钮数 = 目标舱口数。
+   */
+  for (const d of docks) {
+    out.push({
+      id: `station:launch:${podPlan.ids.join('+')}:dock:${d.dock.id}`,
+      group: '舱口',
+      label: `装一仓（${podPlan.label}）→「${boardName(s, d.board)}」`,
+      detail: `这 ${podPax.length} 人合成一个货舱整仓过去；进去之后要等一回合才能一个个卸`,
+      note: d.space > 0 ? '同轨道' : '那边已经有一仓货了',
+      disabled: d.space <= 0,
+    });
+  }
+
+  /*
+   * **破口和降落也是"整仓"**（2026-12-02）。
+   *
+   * 原来是 `for (const cargo of cargos)` 里每个乘客各列一个"降落"按钮——
+   * 一仓 3 人就有 3 个一模一样的按钮。现在按目的地列：
+   *   · 每处破口一个（能落几个由格子决定，见 `deliverPod`）
+   *   · 降落一个（一仓人散开）
+   */
+  for (const w of wrecks) {
+    out.push({
+      id: `station:launch:${podPlan.ids.join('+')}:wreck:${w.board}:${w.x}:${w.y}`,
+      group: '舱口',
+      label: `装一仓（${podPlan.label}）→ 破口 ${cellName(w.x, w.y)}`,
+      detail: '从破口直接登船（破口只容得下 1 个人，其余留下来）',
+      note: '登船',
+    });
+  }
+  if (planet && landSpot) {
+    const pad = (s.units ?? []).some(
+      (u) => u.type === LANDING_PAD_ID && u.owner === port.owner && u.hp > 0 && boardIdOf(u) === planet,
+    );
+    out.push({
+      id: `station:launch:${podPlan.ids.join('+')}:land`,
+      group: '舱口',
+      label: `装一仓（${podPlan.label}）→ 降落「${boardName(s, planet)}」`,
+      detail: pad
+        ? `一仓人散开落在接驳站旁边（${cellName(landSpot.x, landSpot.y)}）`
+        : `一仓人散开落在图中央附近（${cellName(landSpot.x, landSpot.y)}）；盖一座接驳站可以改落点`,
+      note: '降落',
+    });
   }
   return out;
 }
 
-/** 入舱口的按钮：舱里有几个能卸的人就有几个按钮 */
+/**
+ * 容器（入舱口 / 核心舱）的按钮：舱里有几条就有几个按钮。
+ *
+ * 2026-12-02 核心舱也成了容器（火箭到站就停在这里），所以这个函数
+ * 不再是"入舱口专用"。**火箭货舱**（`isPack`）单独一条：一次卸一整舱人。
+ */
 export function dockActions(s: GameState, port: Unit): UnitActionOption[] {
   const out: UnitActionOption[] = [];
   if (isRuined(s, boardIdOf(port))) return out;
   const cargo = dockCargo(port);
+  const group = s.unitTypes[port.type]?.name ?? '舱门';
   for (let i = 0; i < cargo.length; i += 1) {
     const item = cargo[i]!;
-    const name = s.unitTypes[item.unit.type]?.name ?? '单位';
     const stuck = item.arrivedTurn >= s.turn;
+
+    /*
+     * 火箭货舱（`isPack`）：**包里每人一个按钮**（2026-12-02 用户定）。
+     *
+     * 上一版是"一次全卸"，那等于把货舱上限钉死在"舱口旁边 4 格"——
+     * 装 5、装 6 的井白设计了。现在改成点名卸：
+     * 想在哪个位置放谁，由玩家决定；放不下的就先留着，下次再卸。
+     *
+     * 落点判据走本体的 `unloadProblem`（越界 / 贴一格 / 能不能站），
+     * 不再自己数"旁边有几格空位"——那是另一种二次实现。
+     */
+    /*
+     * **任何货舱都一样**（2026-12-02 统一口径）：
+     * 一舱人，每人一个按钮，点谁卸谁。不再区分"火箭货舱"和"舱口送来的"——
+     * 两种东西现在的存法、卸法、容量全都相同，`isPack` 只影响这一行的说法。
+     */
+    const pax = item.unit.cargo ?? [];
+    if (pax.length === 0) continue;
+    const from = item.isPack ? '火箭货舱' : '舱口送来';
+    for (let k = 0; k < pax.length; k += 1) {
+      const one = pax[k]!;
+      const name = s.unitTypes[one.type]?.name ?? one.type;
+      const spot = freeDeckBeside(s, port);
+      out.push({
+        id: `station:unpack:${i}:${k}`,
+        group: `${group}·${from}`,
+        label: `卸下 ${name}`,
+        detail: stuck
+          ? '刚进舱，还在固定（下一回合才能出来）'
+          : `放到舱口旁边一格空甲板上（这一仓还剩 ${pax.length} 人）`,
+        note: stuck ? '等一回合' : spot ? cellName(spot.x, spot.y) : '旁边没空位',
+        disabled: stuck || !spot,
+      });
+    }
+
+    const name = s.unitTypes[item.unit.type]?.name ?? '单位';
     const spot = freeDeckBeside(s, port);
     out.push({
       id: `station:unload:${i}`,
-      group: '入舱口',
+      group,
       label: `卸下 ${name}`,
       detail: stuck ? '刚进舱，还在固定（下一回合才能出来）' : '放到隔壁的空甲板上，下来就能动',
       note: stuck ? '等一回合' : spot ? cellName(spot.x, spot.y) : '旁边没空位',
@@ -1999,6 +2224,7 @@ export function dockActions(s: GameState, port: Unit): UnitActionOption[] {
   }
   return out;
 }
+
 
 /**
  * 处理出舱口/入舱口的动作。返回字符串 = 拒绝（给玩家看的理由），null = 成功。
@@ -2016,71 +2242,133 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
       return '那不是一个能打的目标';
     }
     unit.custom = { ...(unit.custom ?? {}), aim: board };
-    log(s, unit.owner, `轨道炮转向「${boardName(s, board)}」`, false);
+    log(s, unit.owner, `机械臂转向「${boardName(s, board)}」`, false);
     return null;
   }
 
-  if (actionId.startsWith('station:unload:')) {
-    if (unit.type !== STATION_DOCK_ID) return '这支部队不是入舱口';
-    const idx = Number(actionId.slice('station:unload:'.length));
+  /*
+   * 从容器里卸人。两种 actionId：
+   *   `station:unload:i`       —— 普通的一条（一个人）
+   *   `station:unpack:i:k`     —— 火箭货舱里的第 k 个人（2026-12-02）
+   *
+   * 后者是这次改动的全部：之前是"一次全卸"，那等于把货舱上限钉死在
+   * "舱口旁边 4 格"。现在每人一个按钮，想放谁、放哪格，玩家自己定。
+   */
+  if (actionId.startsWith('station:unload:') || actionId.startsWith('station:unpack:')) {
+    if (!CONTAINER_IDS.includes(unit.type)) return '这支部队不是容器';
+    const isUnpack = actionId.startsWith('station:unpack:');
+    const parts = actionId.slice(isUnpack ? 'station:unpack:'.length : 'station:unload:'.length).split(':');
+    const idx = Number(parts[0]);
     const cargo = dockCargo(unit);
     const item = cargo[idx];
     if (!item) return '舱里没有这个人';
     if (item.arrivedTurn >= s.turn) return '刚进舱，这一回合还在固定';
-    const spot = freeDeckBeside(s, unit);
-    if (!spot) return '旁边没有空的甲板，卸不下来';
 
-    const board = boardIdOf(unit);
-    const body = item.unit;
-    body.board = board;
-    body.x = spot.x;
-    body.y = spot.y;
-    // 在舱里待了一轮，落地就是满状态（不然"下船即残废"）
-    body.moved = false;
-    body.acted = false;
-    s.units.push(body);
-    cargo.splice(idx, 1);
-    unit.custom = { ...(unit.custom ?? {}), cargo };
-    log(s, unit.owner, `${s.unitTypes[body.type]?.name ?? '单位'} 从入舱口卸下（${cellName(spot.x, spot.y)}）`, false);
+    {
+      const k = Number(parts[1]);
+      const pax = item.unit.cargo ?? [];
+      const one = pax[k];
+      if (!one) return '货舱里没有这个人';
+      /*
+       * 落点：走本体同一套 `unloadProblem`（贴一格、能不能站、越界）。
+       * 放不下就只拒绝这一个人，货舱里其余的人照旧待着。
+       */
+      const spot = freeDeckBeside(s, unit);
+      if (!spot) return '旁边没有空的甲板，这个人卸不下来';
+      const board = boardIdOf(unit);
+      s.units.push({
+        ...one,
+        board,
+        x: spot.x,
+        y: spot.y,
+        // 落地就能动：这一舱人在发射前就已经整装待发
+        moved: false,
+        acted: false,
+      });
+      const rest = pax.filter((_, j) => j !== k);
+      const name = s.unitTypes[one.type]?.name ?? '单位';
+      if (rest.length === 0) {
+        // 包空了：这一条 cargo 消失，容器变空，下一趟火箭能进
+        cargo.splice(idx, 1);
+      } else {
+        cargo[idx] = { ...item, unit: { ...item.unit, cargo: rest } };
+      }
+      unit.custom = { ...(unit.custom ?? {}), cargo };
+      /*
+       * **货箱卸空了就自己消失**（2026-12-02）。
+       *
+       * 只有落在空地上的那种货箱要走这条：它是"一次性的包装"，
+       * 里面的人拿完了它还杵在那儿，就成了一个挡路的空箱子。
+       * 站上的核心舱 / 舱口当然不能删——它们一直是收容位。
+       */
+      if (cargo.length === 0 && unit.type === CARGO_POD_ID) {
+        s.units = s.units.filter((u) => u.id !== unit.id);
+      }
+      log(
+        s,
+        unit.owner,
+        `${name} 从货舱下到甲板（${cellName(spot.x, spot.y)}）${rest.length > 0 ? `，货舱里还剩 ${rest.length} 人` : '，货舱空了'}`,
+        false,
+      );
+      return null;
+    }
+
+    /*
+     * 走到这里说明有一条既不是 `unpack`、里面又没装人的记录——
+     * 那是 2026-12-02 之前存的"散装"老数据。新数据一律是货舱（`unit.cargo`），
+     * 所以这里什么都不做，交给玩家重新装一次就好。
+     */
     return null;
   }
 
   if (!actionId.startsWith('station:launch:')) return null;
 
-  if (unit.type !== STATION_LAUNCH_ID) return '这支部队不是出舱口';
+  // 能发射的只有舱口和核心舱（和 `launchActions` 同一条口径）
+  if (!isHatch(unit.type) && unit.type !== STATION_CORE_ID) return '这支部队不能发射';
   if (unit.custom?.launchedTurn === s.turn) return '这个出舱口本回合已经发射过了';
   if (stationPower(s, boardIdOf(unit)).brownout) return '这座站断电了，舱门打不开';
 
   const rest = actionId.slice('station:launch:'.length).split(':');
-  const cargoId = rest[0] ?? '';
+  /*
+   * 第一段可能是**一舱人**（`id1+id2+id3`）——2026-12-02 起"送出去"送的是
+   * 一个装了 N 个人的容器，而不是一个一个送。
+   */
+  const podIds = (rest[0] ?? '').split('+').filter(Boolean);
+  const cargoId = podIds[0] ?? '';
   const kind = rest[1] ?? '';
   const body = (s.units ?? []).find((u) => u.id === cargoId);
   if (!body) return '这个人已经不在了';
   if (body.owner !== unit.owner) return '不能把别人的兵发射出去';
   if (!launchable(s, body)) return '舱段没法自己走进舱门';
   if (boardIdOf(body) !== boardIdOf(unit)) return '这个人不在这座站上';
-  if (Math.abs(body.x - unit.x) + Math.abs(body.y - unit.y) !== 1) return '要贴着一个单位才能装它';
+  // 一舱人都要贴着舱口——有一个走不到就不许发（免得"半舱人飞了"）
+  const podPax: Unit[] = [];
+  for (const id of podIds) {
+    const one = (s.units ?? []).find((u) => u.id === id);
+    if (!one) return '有一个人已经不在了';
+    if (one.owner !== unit.owner) return '不能把别人的兵发射出去';
+    if (!launchable(s, one)) return '舱段没法自己走进舱门';
+    if (boardIdOf(one) !== boardIdOf(unit)) return '有人不在这座站上';
+    if (Math.abs(one.x - unit.x) + Math.abs(one.y - unit.y) !== 1) return '要贴着舱口才能把这一仓送出去';
+    podPax.push(one);
+  }
 
   if (kind === 'dock') {
     const dock = (s.units ?? []).find((u) => u.id === rest[2]);
-    if (!dock || dock.type !== STATION_DOCK_ID) return '那个入舱口不见了';
-    if (dock.owner !== unit.owner) return '不能往别人的入舱口里送人';
+    if (!dock || !isHatch(dock.type)) return '那个舱口不见了';
+    if (dock.owner !== unit.owner) return '不能往别人的舱口里送人';
     const orbit = stationsOnOrbit(s, unit).find((st) => st.board === boardIdOf(dock));
-    if (!orbit) return '那个入舱口不在同一轨道上';
-    const cargo = dockCargo(dock);
-    if (cargo.length >= DOCK_CAPACITY) return `那个入舱口满了（${DOCK_CAPACITY}/${DOCK_CAPACITY}）`;
+    if (!orbit) return '那个舱口不在同一轨道上';
+    if (dockCargo(dock).length > 0) return '那个舱口里已经有一仓货了，等它卸完再送';
 
-    // 从棋盘上摘下来，装进舱里
-    s.units = s.units.filter((u) => u.id !== body.id);
-    body.moved = true;
-    body.acted = true;
-    cargo.push({ unit: body, arrivedTurn: s.turn });
-    dock.custom = { ...(dock.custom ?? {}), cargo };
+    // 整仓塞进对面的收容位（公共路径）
+    const placed = deliverPod(s, podPax, { kind: 'container', dock });
+    if (placed.length === 0) return '那边收不下这一仓货';
     unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
     log(
       s,
       unit.owner,
-      `${s.unitTypes[body.type]?.name ?? '单位'} 从出舱口发射，进入「${boardName(s, boardIdOf(dock))}」的入舱口`,
+      `一仓 ${placed.length} 人从舱口发射，进入「${boardName(s, boardIdOf(dock))}」`,
       false,
     );
     return null;
@@ -2090,21 +2378,47 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
     const rec = stationOf(s, unit);
     const planet = rec ? nodeById(s, rec.at)?.board : undefined;
     if (!planet) return '这个轨道上没有可以降落的星球';
-    const cell = landingCell(s, planet, unit.owner);
-    if (!cell) return '那颗星球上没有能落脚的地方';
 
-    s.units = s.units.filter((u) => u.id !== body.id);
-    body.board = planet === EARTH ? undefined : planet;
-    body.x = cell.x;
-    body.y = cell.y;
-    body.moved = true;
-    body.acted = true;
-    s.units.push(body);
+    /*
+     * **有我方接驳站 → 整仓进它的收容位**（2026-12-02 用户定）。
+     *
+     * 以前是"落在接驳站旁边的空地、人直接散开站着"；现在接驳站是个容器，
+     * 货先存在里面，玩家点它一个一个卸。这样"接驳站"才真的在**接**东西。
+     */
+    const pad = (s.units ?? []).find(
+      (u) => u.type === LANDING_PAD_ID && u.owner === unit.owner && u.hp > 0 && boardIdOf(u) === planet,
+    );
+    if (pad) {
+      if (dockCargo(pad).length > 0) return '这颗星球上的接驳站里已经有一仓货了';
+      const placed = deliverPod(s, podPax, { kind: 'container', dock: pad });
+      if (placed.length === 0) return '接驳站收不下这一仓货';
+      unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
+      log(
+        s,
+        unit.owner,
+        `一仓 ${placed.length} 人空投进「${boardName(s, planet)}」的接驳站，等卸货`,
+        true,
+      );
+      return null;
+    }
+
+    /*
+     * **没有接驳站 → 落成货箱，砸在正中**（不看地形，只看别砸到人）。
+     *
+     * 用户："以前那个设计是因为没有『货箱』这个概念，现在不需要管了，
+     * 只需要管不砸到别的单位就行。"——所以这里不再按人散开，
+     * 整仓变成一个 `cargo-pod`，落在图上，谁都能去点它。
+     */
+    const cell = landingCell(s, planet, unit.owner);
+    if (!cell) return '那颗星球上一个空位都没有';
+    const placed = deliverPod(s, podPax, { kind: 'ground', board: planet, x: cell.x, y: cell.y, owner: unit.owner });
+    if (placed.length === 0) return '那颗星球上放不下货箱';
     unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
+    const box = placed[0]!;
     log(
       s,
       unit.owner,
-      `${s.unitTypes[body.type]?.name ?? '单位'} 从出舱口跳下，降落在「${boardName(s, planet)}」${cellName(cell.x, cell.y)}`,
+      `一仓 ${podPax.length} 人空投成货箱，落在「${boardName(s, planet)}」${cellName(box.x, box.y)}`,
       true,
     );
     return null;
@@ -2116,24 +2430,27 @@ export function combatUnitAction(s: GameState, unit: Unit, actionId: string): st
     const y = Number(rest[4]);
     const orbit = rivalStationsOnOrbit(s, unit).find((st) => st.board === board);
     if (!orbit) return '那个破口不在同一轨道上';
-    if (tileOn(s, board, x, y)?.terrain !== 'wreck') return '那已经不是一个破口了';
+    if (tileAtOn(s, board, x, y)?.terrain !== 'wreck') return '那已经不是一个破口了';
     if (unitOnCell(s, board, x, y)) return '破口那儿已经有人了';
 
-    s.units = s.units.filter((u) => u.id !== body.id);
-    body.board = board;
-    body.x = x;
-    body.y = y;
-    body.moved = true;
-    body.acted = true;
-    s.units.push(body);
+    /*
+     * 破口是**一格**：`deliverPod` 里"每人各站一格"自然只放得下一个人，
+     * 剩下的留在舱口旁边。这是几何结论，不为破口另开规则。
+     */
+    const placed = deliverPod(s, podPax, { kind: 'wreck', board, from: { x, y } });
+    if (placed.length === 0) return '破口那儿站不下人';
     unit.custom = { ...(unit.custom ?? {}), launchedTurn: s.turn };
+    const first = placed[0]!;
     log(
       s,
       unit.owner,
-      `${s.unitTypes[body.type]?.name ?? '单位'} 从破口登上「${boardName(s, board)}」${cellName(x, y)}`,
+      `${s.unitTypes[first.type]?.name ?? '单位'} 从破口登上「${boardName(s, board)}」${cellName(first.x, first.y)}`,
       true,
     );
-    log(s, orbit.owner, `有敌人从 ${cellName(x, y)} 的破口登上了「${boardName(s, board)}」`, true);
+    log(s, orbit.owner, `有敌人从 ${cellName(first.x, first.y)} 的破口登上了「${boardName(s, board)}」`, true);
+    if (placed.length < podPax.length) {
+      log(s, unit.owner, `破口只容得下 1 个人，另外 ${podPax.length - placed.length} 人还留在舱口旁边`, true);
+    }
     return null;
   }
 
@@ -2174,25 +2491,27 @@ export function combatLines(s: GameState, u: Unit): string[] {
       const def = s.unitTypes[STATION_ARMOR_ID];
       return [
         `生命 ${u.hp}/${def?.maxHp ?? 0} · 不吃电`,
-        '它在的时候，轨道轰击只能打在它身上——脚下这格甲板不会被打穿',
+        '它在的时候，机械臂只能剪在它身上——脚下这格甲板不会被剪烂',
         '站被打成破口之后，往往就是靠它顶着，让对面没法接着往下打',
       ];
     }
-    case STATION_LAUNCH_ID: {
+    case STATION_HATCH_ID:
+    case STATION_LAUNCH_ID:
+    case STATION_DOCK_ID: {
+      /*
+       * 舱口的面板行：**进出两件事都写**（合并之后它是一个门）。
+       * 老 id 也走这一支——存档里的老出舱口 / 入舱口读进来之后
+       * 显示的就是新的合并版本。
+       */
       const used = u.custom?.launchedTurn === s.turn;
       const dark = stationPower(s, boardIdOf(u)).brownout;
-      return [
-        dark ? '这座站断电了，舱门打不开' : used ? '这个出舱口本回合已经发射过了' : '本回合可以发射一次',
-        '把相邻的一个单位送到同一轨道上：我方入舱口的空位，或敌方站上的破口',
-        '送进破口的人当回合不能动；送进入舱口的人要等一回合才能卸下来',
-      ];
-    }
-    case STATION_DOCK_ID: {
       const n = dockCargo(u).length;
-      const out = [`舱内缓存 ${n}/${DOCK_CAPACITY}${n >= DOCK_CAPACITY ? '（满了，拒绝进入）' : ''}`];
-      if (n > 0) out.push('点下面的「卸下」把里面的人放到隔壁空甲板');
-      else out.push('同轨道我方出舱口送来的人会先存在这里');
-      return out;
+      return [
+        dark ? '这座站断电了，舱门打不开' : used ? '这个舱口本回合已经送人出去过了' : '本回合可以送一次人出去',
+        '送出去：把相邻的一个单位送到同一轨道的我方舱口空位，或敌方站上的破口',
+        `收进来：舱内缓存 ${n}/${DOCK_CAPACITY}${n >= DOCK_CAPACITY ? '（满了，拒绝进入）' : ''}`,
+        n > 0 ? '点下面的「卸下」把里面的人放到隔壁空甲板' : '同轨道我方舱口送来的人会先存在这里',
+      ];
     }
     default:
       return [];
@@ -2216,7 +2535,7 @@ export function stationLines(s: GameState, u: Unit): string[] {
   const rec = stationOf(s, u);
   const out = [
     `规模 ${b.w}×${b.h} · 建设${pct >= 0 ? `便宜 ${pct}%` : `贵 ${-pct}%`}（${siloWeight(s, u.owner)} 座发射井）`,
-    `舱段 ${p.solars} 太阳能 · ${p.lives} 维生仓 · ${p.thrusters} 推进器 · ${p.producers} 生产舱 · 航速 ${rec ? stationSpeed(s, rec) : 1}`,
+    `舱段 ${p.solars} 太阳能 · ${p.lives} 维生仓 · ${p.thrusters} 推进器 · 航速 ${rec ? stationSpeed(s, rec) : 1}`,
   ];
   // 在航是一个**状态**，不是说明——它得在这儿，因为启航按钮只列目的地
   if (rec?.travel) out.push(`正在驶向${nodeName(s, rec.travel.to)}：还有 ${Math.max(0, rec.travel.left)} 回合`);
@@ -2415,7 +2734,7 @@ export function salvageStation(s: GameState, unit: Unit): string | null {
     for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
       const nx = x + dx;
       const ny = y + dy;
-      if (tileOn(s, board, nx, ny)?.terrain !== 'deck') continue;
+      if (tileAtOn(s, board, nx, ny)?.terrain !== 'deck') continue;
       if (coveredOn(s, board, nx, ny)) continue;
       spot = { x: nx, y: ny };
       break;
@@ -2473,53 +2792,222 @@ export function scuttleStation(s: GameState, unit: Unit): string | null {
  * 从中心往外找而不是"中心不行就失败"：正中央常常压着城或山，
  * 那种情况下还回一句"落不下去"，等于让这个目的地随机不可用。
  */
-export function landingCell(s: GameState, board: string, owner: PlayerId): { x: number; y: number } | null {
+/**
+ * 从某个落点**往外散开**的一串格子（2026-12-02）。
+ *
+ * 为什么需要它：`landingCell` 只回答"落哪儿合适"，返回**一格**。
+ * 而"送下去一仓 3 个人"需要 3 格。以前三条目的地各写一遍"摘人 → 写坐标"，
+ * 于是降落/破口那两条只处理了第一个人（真 bug）。
+ *
+ * 这里按 4 邻域 BFS 一圈圈往外找，返回**最多 n 个**能站人的格子：
+ *
+ *   · 地形可通行、不是空地（`void`）、不是废墟、不是城格；
+ *   · 该格上没人（按 `coveredOn` 判，桥那种不占位的也算"有人"）。
+ *
+ * 顺序是"离落点由近到远"，所以第一个人永远落在最理想的那一格。
+ */
+export function spilloverCells(
+  s: GameState,
+  board: string,
+  from: { x: number; y: number },
+  n: number,
+): Array<{ x: number; y: number }> {
   const b = boardOf(s, board);
-  const free = (x: number, y: number): boolean => {
+  /*
+   * `wreck`（破损舱段）**要放行**：破口登船的唯一落点就是那种格子。
+   * 以前这里把 `wreck` 和 `void` 一起排除，于是"破口就在 (0,0)"时
+   * 起点那一格被跳过，人落到了隔壁 (1,0)——看着像"登错地方"。
+   */
+  const ok = (x: number, y: number): boolean => {
     if (x < 0 || y < 0 || x >= b.w || y >= b.h) return false;
-    const tile = tileOn(s, board, x, y);
+    const tile = tileAtOn(s, board, x, y);
     if (!tile) return false;
     const t = tile.terrain;
-    // 城格不算落点：空降进城等于绕过城墙，而"入城"在这套规则里是走进去的事
     if (t === 'city' || tile.cityId) return false;
-    if (!passable(t) || t === 'void' || t === 'wreck') return false;
+    if (!passable(t) || t === 'void') return false;
     return !coveredOn(s, board, x, y);
   };
 
+  const out: Array<{ x: number; y: number }> = [];
+  const seen = new Set<number>();
+  const push = (x: number, y: number): void => {
+    if (out.length >= n) return;
+    const i = y * b.w + x;
+    if (seen.has(i)) return;
+    seen.add(i);
+    if (ok(x, y)) out.push({ x, y });
+  };
+
+  /*
+   * 从落点自己开始，按**欧氏距离由近到远**取格子。
+   *
+   * 为什么不是逐圈扫曼哈顿环：那样在 `r=2` 时，"前两格"会先给到
+   * (from.x±2, from.y) 而不是更近的斜角，人散开的形状会歪。
+   * 这里直接把所有候选按 (dx²+dy², dy, dx) 排序，取前 n 个——
+   * 第一格永远是落点自己，其余从小到大一圈圈推开。
+   */
+  const cand: Array<{ x: number; y: number; d: number; dy: number; dx: number }> = [];
+  for (let dy = -b.h; dy <= b.h; dy += 1) {
+    for (let dx = -b.w; dx <= b.w; dx += 1) {
+      const x = from.x + dx;
+      const y = from.y + dy;
+      if (x < 0 || y < 0 || x >= b.w || y >= b.h) continue;
+      if (!ok(x, y)) continue;
+      cand.push({ x, y, d: dx * dx + dy * dy, dy, dx });
+    }
+  }
+  cand.sort((p, q) => p.d - q.d || p.dy - q.dy || p.dx - q.dx);
+  for (const c of cand) {
+    push(c.x, c.y);
+    if (out.length >= n) break;
+  }
+  return out.slice(0, n);
+}
+
+/**
+ * **把一仓人送到某处**——所有"送出去"的唯一出口（2026-12-02）。
+ *
+ * 三个目的地原本各写一遍"摘人 → 写坐标 → 推回 `s.units`"，于是降落和破口
+ * 那两条只处理了 `podPax[0]`，其余人被静默留在原地。抽成一个函数之后，
+ * 这种漏法从结构上不可能再出现。
+ *
+ * 三种目标：
+ *   · `container`：整仓塞进一个收容位（核心舱 / 舱口）——不落地
+ *   · `surface`  ：铺到某张图上（`from` 是理想落点，放不下的往外散）
+ *   · `wreck`    ：和 `surface` 同一条路，只是落点是唯一的破口格
+ *
+ * 返回被放下的单位；放不下的留在原处（调用方据此决定"这一仓走了几个"）。
+ */
+export function deliverPod(
+  s: GameState,
+  podPax: Unit[],
+  target:
+    | { kind: 'container'; dock: Unit }
+    | { kind: 'surface' | 'wreck'; board: string; from: { x: number; y: number } }
+    /** 落到空地上 = 变成一个**货箱建筑**（2026-12-02 第二步） */
+    | { kind: 'ground'; board: string; x: number; y: number; owner: PlayerId },
+): Unit[] {
+  if (podPax.length === 0) return [];
+
+  /*
+   * 落到空地：**整仓变成一个货箱建筑**（不是把人摊开）。
+   *
+   * 用户定："货箱就当作一种建筑来处理"。所以这里只生成**一个** `cargo-pod`
+   * 单位，里面装着这一仓人；要拿人出来，玩家点这个货箱、点「卸下 X」。
+   *
+   * 这样"货箱"在棋盘上是一个正常单位：占格、挡路、能被打、被打掉连人一起没——
+   * 全是建筑本来就有的行为，不需要为它写第二条规则。
+   */
+  if (target.kind === 'ground') {
+    const tile = tileAtOn(s, target.board, target.x, target.y);
+    if (!tile) return [];
+    if (coveredOn(s, target.board, target.x, target.y)) return [];
+    const ids = new Set(podPax.map((u) => u.id));
+    s.units = s.units.filter((u) => !ids.has(u.id));
+    const box = makePodUnit(s, target.owner, podPax, target.board, target.x, target.y);
+    s.units.push(box);
+    return [box];
+  }
+
+  if (target.kind === 'container') {
+    const cargo = dockCargo(target.dock);
+    // 一个收容位只收一个货箱
+    if (cargo.length > 0) return [];
+    const ids = new Set(podPax.map((u) => u.id));
+    s.units = s.units.filter((u) => !ids.has(u.id));
+    const pod = makePod(podPax[0]!.owner, podPax, boardIdOf(target.dock), target.dock.x, target.dock.y, {
+      fromType: target.dock.type,
+    });
+    /*
+     * 进舱那一回合**不能卸**（给防守方一个能反应的窗口）。
+     * `makePod` 默认 `-1`（"早就到了"），这里必须覆盖成"这一回合刚到"。
+     */
+    pod.arrivedTurn = s.turn;
+    cargo.push(pod);
+    target.dock.custom = { ...(target.dock.custom ?? {}), cargo };
+    return podPax;
+  }
+
+  /*
+   * 落地：**每个人各站一格**，放不下的留在原地。
+   *
+   * 破口只有一格，所以 `spilloverCells(..., 1)` 自然只放得下一个人——
+   * 这是"一格站一个"的几何结论，不需要为破口单开一条规则。
+   */
+  const spots = spilloverCells(s, target.board, target.from, podPax.length);
+  const placed: Unit[] = [];
+  const ids = new Set<string>();
+  podPax.forEach((pax, i) => {
+    const spot = spots[i];
+    if (!spot) return;
+    ids.add(pax.id);
+    const landed: Unit = {
+      ...pax,
+      board: target.board === EARTH ? undefined : target.board,
+      x: spot.x,
+      y: spot.y,
+      moved: true,
+      acted: true,
+    };
+    placed.push(landed);
+  });
+  if (placed.length === 0) return [];
+  const movedIds = new Set(placed.map((u) => u.id));
+  s.units = s.units.filter((u) => !movedIds.has(u.id));
+  s.units.push(...placed);
+  return placed;
+}
+
+/**
+ * 货箱空投的落点（2026-12-02 口径）。
+ *
+ * ── 规则（用户定）──────────────────────────────────────────────────
+ *
+ *   · 这颗星球上有**我方接驳站** → 不落空地，整仓进接驳站的收容位
+ *     （调用方自己判，这个函数不管）
+ *   · 没有 → **直接落地图正中，不看地形**
+ *
+ * "不看地形"是用户明确要求的：
+ * "以前那个设计是因为没有『货箱』这个概念，现在不需要管了，
+ * 只需要管不砸到别的单位就行。"
+ *
+ * 所以这里只排除一种情况：**那一格上已经有单位**（货箱不能砸在人身上）。
+ * 城、山、水、虚空都可以——货箱是个包装箱，它不是"人走进去"。
+ *
+ * ── 为什么还返回 null ────────────────────────────────────────────────
+ *
+ * 正中被占的时候，规格上没说怎么办。这里给一个**保守**的处理：
+ * 从中心往外找第一格**没人**的格子（仍然不看地形）。
+ * 这样"中央被人站着"不会导致完全降不了——那对玩家是莫名其妙的失败。
+ */
+export function landingCell(s: GameState, board: string, owner: PlayerId): { x: number; y: number } | null {
+  const b = boardOf(s, board);
+  const cx = Math.floor((b.w - 1) / 2);
+  const cy = Math.floor((b.h - 1) / 2);
+
+  /*
+   * 有接驳站：落点就是接驳站自己（整仓进它的收容位）。
+   * 返回接驳站的锚点，调用方据此走"投进容器"那条路。
+   */
   const pad = (s.units ?? []).find(
     (u) => u.type === LANDING_PAD_ID && u.owner === owner && u.hp > 0 && boardIdOf(u) === board,
   );
-  if (pad) {
-    // 接驳站是 2×2：从它外沿那一圈开始，一圈一圈往外找
-    const n = footprintOf(s, pad);
-    const ringOf = (x: number, y: number, ring: number): boolean =>
-      x === pad.x - ring ||
-      x === pad.x + n - 1 + ring ||
-      y === pad.y - ring ||
-      y === pad.y + n - 1 + ring;
-    for (let ring = 1; ring <= Math.max(b.w, b.h); ring += 1) {
-      for (let y = pad.y - ring; y <= pad.y + n - 1 + ring; y += 1) {
-        for (let x = pad.x - ring; x <= pad.x + n - 1 + ring; x += 1) {
-          if (!ringOf(x, y, ring)) continue;
-          if (free(x, y)) return { x, y };
-        }
-      }
-    }
-    return null;
-  }
+  if (pad) return { x: pad.x, y: pad.y };
 
-  const cx = Math.floor((b.w - 1) / 2);
-  const cy = Math.floor((b.h - 1) / 2);
-  for (let ring = 0; ring < Math.max(b.w, b.h); ring += 1) {
-    for (let y = cy - ring; y <= cy + ring; y += 1) {
-      for (let x = cx - ring; x <= cx + ring; x += 1) {
-        // 只走"这一圈"的格，否则越近的格子会被反复检查
-        if (Math.abs(x - cx) + Math.abs(y - cy) !== ring) continue;
-        if (free(x, y)) return { x, y };
-      }
+  // 没接驳站：正中，不看地形，只看"有没有人"
+  if (!coveredOn(s, board, cx, cy)) return { x: cx, y: cy };
+
+  // 正中被占：由近到远找第一格没人的（仍然不看地形）
+  const cand: Array<{ x: number; y: number; d: number }> = [];
+  for (let y = 0; y < b.h; y += 1) {
+    for (let x = 0; x < b.w; x += 1) {
+      if (coveredOn(s, board, x, y)) continue;
+      cand.push({ x, y, d: (x - cx) ** 2 + (y - cy) ** 2 });
     }
   }
-  return null;
+  cand.sort((p, q) => p.d - q.d || p.y - q.y || p.x - q.x);
+  const spot = cand[0];
+  return spot ? { x: spot.x, y: spot.y } : null;
 }
 
 /** 这一格是不是被某个单位（按占地）压着 */

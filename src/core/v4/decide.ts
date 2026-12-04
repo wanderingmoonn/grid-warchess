@@ -1,3 +1,4 @@
+import { surfaceTerrain } from '../bridges.ts';
 /**
  * **决定层**：这一段时间做什么、做到什么时候、为什么。
  *
@@ -19,9 +20,11 @@ import { incomeNow } from './project.ts';
 import { unitWorth, upgradedCity } from './world.ts';
 import { cityTiles, effectiveStats, previewAttack, utype } from '../rules.ts';
 import { passable } from '../config.ts';
-import { EARTH, tileOn } from '../board.ts';
+import { EARTH } from '../board.ts';
+import { tileAtOn } from '../query.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
 import type { GameState } from '../types.ts';
+import { v4Env, v4Say } from './env.ts';
 
 /**
  * 沿用上一条理由时加一个标记（D6）。
@@ -849,10 +852,10 @@ function econCandidates(
    * 发展局里没敌人，`developLeft` 却按路程报出 9 手，于是"9 手里升级不划算"。
    */
   const left = world.developTurns();
-  const dbgLeft = typeof process !== 'undefined' && process.env?.V4_UPGRADE_LOG === '1';
-  if (dbgLeft) process.stderr.write(`[up] 发展手数 left=${left}（城守得住→上限 ${Math.max(10, s.w * 2)}）\n`);
+  const dbgLeft = v4Env('V4_UPGRADE_LOG') === '1';
+  if (dbgLeft) v4Say(`[up] 发展手数 left=${left}（城守得住→上限 ${Math.max(10, s.w * 2)}）\n`);
   if (left <= 0) {
-    if (dbgLeft) process.stderr.write(`[up] 跳过原因：窗口太短（left=${left}）\n`);
+    if (dbgLeft) v4Say(`[up] 跳过原因：窗口太短（left=${left}）\n`);
     return undefined;
   }
 
@@ -1051,10 +1054,10 @@ function battleUpgradeOf(
 
 /** 这一期要不要升代（D4a）：先问"救不救得了"，再问"钱是不是多到花不完" */
 function upgradeOf(s: GameState, world: World, mem: V4Memory | undefined, d: Decision): Decision['upgrade'] {
-  const dbg = typeof process !== 'undefined' && process.env?.V4_UPGRADE_LOG === '1';
+  const dbg = v4Env('V4_UPGRADE_LOG') === '1';
   /* 攒钱期不升级：那笔钱是重建费，动了就前功尽弃 */
   if (d.spend.mode === 'save') {
-    if (dbg) process.stderr.write(`[up] T=${s.turn} 挡住：spend=save\n`);
+    if (dbg) v4Say(`[up] T=${s.turn} 挡住：spend=save\n`);
     return undefined;
   }
   const gold = s.players[world.me]?.gold ?? 0;
@@ -1073,7 +1076,7 @@ function upgradeOf(s: GameState, world: World, mem: V4Memory | undefined, d: Dec
    */
   const rescue = rescueCandidates(s, world, gold);
   const econ = econCandidates(s, world, mem, gold);
-  if (dbg) process.stderr.write(`[up] T=${s.turn} gold=${gold} econ=${econ ? '有' : '无'} live=${mem?.eraPlan ? `${mem.eraPlan.cityId}->${mem.eraPlan.targetEra}@T${mem.eraPlan.since}` : '-'}\n`);
+  if (dbg) v4Say(`[up] T=${s.turn} gold=${gold} econ=${econ ? '有' : '无'} live=${mem?.eraPlan ? `${mem.eraPlan.cityId}->${mem.eraPlan.targetEra}@T${mem.eraPlan.since}` : '-'}\n`);
   /*
    * ══════════════════════════════════════════════════════════════════════
    * **战斗计划优先：有敌情时，"升到几代"由打完剩几个决定**
@@ -1104,7 +1107,7 @@ function upgradeOf(s: GameState, world: World, mem: V4Memory | undefined, d: Dec
   const battleBuys = battle?.buys.length ? battle.buys : null;
   if (battle) {
     if (dbg)
-      process.stderr.write(
+      v4Say(
         `[up] T=${s.turn} 战斗计划接管：升到第 ${battle.era} 代，打完剩 ${battle.left.toFixed(1)} 个（敌剩 ${battle.foesLeft.toFixed(1)}，${battle.rounds} 轮）[${battle.buys.join(',')}]\n`,
       );
     const liveCity = world.myCities.find((c) => !c.ruined);
@@ -1136,7 +1139,7 @@ function upgradeOf(s: GameState, world: World, mem: V4Memory | undefined, d: Dec
    * 清单置空——这条路是"没有敌情"的世界，采购应该走原来那套排序（用户 20:25 第 4 条）。
    */
   if (rescue.length > 0) {
-    if (dbg) process.stderr.write(`[up] T=${s.turn} rescue 接管（${rescue.length} 个候选）\n`);
+    if (dbg) v4Say(`[up] T=${s.turn} rescue 接管（${rescue.length} 个候选）\n`);
     return { kind: 'rescue', candidates: rescue, battleBuys: null };
   }
   return econ ? { ...econ, battleBuys: null } : undefined;
@@ -1608,7 +1611,7 @@ export function decide(s: GameState, world: World, mem?: V4Memory): Decision {
      */
     let bank = { ...stand };
     for (let i = 0; i < 6; i += 1) {
-      const t = tileOn(s, EARTH, bank.x, bank.y)?.terrain;
+      const t = surfaceTerrain(tileAtOn(s, EARTH, bank.x, bank.y));
       if (!t || !passable(t)) break;
       if (t !== 'bridge') break;
       bank = { x: bank.x - dir[0], y: bank.y - dir[1] };
@@ -1619,7 +1622,7 @@ export function decide(s: GameState, world: World, mem?: V4Memory): Decision {
      */
     for (let i = 0; i < 2; i += 1) {
       const nb = { x: bank.x - dir[0], y: bank.y - dir[1] };
-      const t = tileOn(s, EARTH, nb.x, nb.y)?.terrain;
+      const t = surfaceTerrain(tileAtOn(s, EARTH, nb.x, nb.y));
       if (!t || !passable(t) || t === 'bridge' || t === 'city') break;
       bank = nb;
     }

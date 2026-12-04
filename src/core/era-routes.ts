@@ -254,6 +254,8 @@ export function nextEraOf(state: GameState, city: City): EraDef | null {
  * 玩家就会看见一个点得动、点了却没反应的按钮。
  */
 export function upgradeTargetOf(state: GameState, city: City): EraUpgradeTarget | null {
+  if (!city.owner) return null;
+  if (!city.owner) return null;
   const edge = upgradeEdgeOf(state, city);
   if (!edge) return null;
   if (city.era >= eraCeilingOf(state)) return null;

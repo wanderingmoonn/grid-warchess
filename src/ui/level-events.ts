@@ -15,7 +15,8 @@
  *   2. **区域和落点在地图上点**，不让人手写 x0/y0/x1/y1。
  */
 
-import { CONFIG, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { terrainNameOf } from '../core/terrain-defs.ts';
 import { standState } from '../core/level-lint.ts';
 import {
   LEVEL_TERRAINS,
@@ -49,7 +50,7 @@ const DO_KIND_NAME: Record<string, string> = {
   gold: '给某一家金币',
   win: '直接判某一家胜利',
   branch: '如果…就…（分支）',
-  damage: '对区域内的单位造成伤害',
+  damage: '区域伤害',
 };
 const WHEN_KIND_NAME: Record<string, string> = {
   turn: '第 N 次行动',
@@ -571,7 +572,13 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (act.kind === 'damage') {
       return `${kindSel}<span class="level-when-arg">
         <button class="btn btn-sm" data-pick-do-zone="${key}">${esc(zoneText(act.zone))}</button>
-        内每个单位扣
+        内的
+        <select class="level-mini-select" data-dmg-targets="${key}" aria-label="伤害目标">
+          <option value="units" ${!act.targets || act.targets === 'units' ? 'selected' : ''}>单位</option>
+          <option value="cities" ${act.targets === 'cities' ? 'selected' : ''}>城墙</option>
+          <option value="both" ${act.targets === 'both' ? 'selected' : ''}>单位和城墙</option>
+        </select>
+        每个受到
         <input type="number" min="1" max="9999" class="level-mini-num" data-dmg-amount="${key}" value="${act.amount}">
         点 ×
         <input type="number" min="1" max="20" class="level-mini-num" data-dmg-times="${key}" value="${act.times ?? 1}">
@@ -588,7 +595,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         把 <button class="btn btn-sm" data-pick-do-zone="${key}">${esc(zoneText(act.zone))}</button>
         改成
         <select class="level-mini-select" data-terr-to="${key}">${LEVEL_TERRAINS.map(
-          (t) => `<option value="${t}" ${act.to === t ? 'selected' : ''}>${esc(CONFIG.terrainName[t] ?? t)}</option>`,
+          (t) => `<option value="${t}" ${act.to === t ? 'selected' : ''}>${esc(terrainNameOf(t))}</option>`,
         ).join('')}</select>
         <span class="field-hint">（城和桥改不了；改成<b>深水</b>会把桥冲垮）</span>
       </span>`;
@@ -674,7 +681,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           }
         }
         chips.push(`改地形 ${cells} 格`);
-        details.push(`改成${CONFIG.terrainName[act.to] ?? act.to}`);
+        details.push(`改成${terrainNameOf(act.to)}`);
       }
     }
     return { chips, detail: details.join(' · ') };
@@ -803,7 +810,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       // 动作分支的选区只认 key，`pick.ev` 在那一支里是 -1
       if (pick.slot === 'do') {
         const act = pick.actKey ? doNode(pick.actKey) : undefined;
-        return act && (act.kind === 'terrain' || act.kind === 'reveal') ? act.zone : null;
+        return act && 'zone' in act ? act.zone : null;
       }
       const ev = events[pick.ev];
       if (!ev) return null;
@@ -897,6 +904,9 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         if (act.kind === 'reveal' && outOfBounds(act.zone)) {
           out.push(`${at}：点亮区域整块在地图外，点了也没有效果`);
         }
+        if (act.kind === 'damage' && outOfBounds(act.zone)) {
+          out.push(`${at}：伤害区域整块在地图外`);
+        }
         if (act.kind === 'spawn') {
           if (act.units.length === 0) out.push(`${at}：刷兵没有落点（至少在地图上点一个位置）`);
           for (const u of act.units) {
@@ -907,7 +917,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
               // 站不住会"就近找位"（引擎的规定），所以只提醒，不当成不能存
               const st = standState(catalog[u.type], terrainAt(grid, u.x, u.y));
               if (st === 'bad') {
-                out.push(`${at}：(${u.x},${u.y}) 是${CONFIG.terrainName[terrainAt(grid, u.x, u.y)]}，这个兵种站不住，会被挤到旁边`);
+                out.push(`${at}：(${u.x},${u.y}) 是${terrainNameOf(terrainAt(grid, u.x, u.y))}，这个兵种站不住，会被挤到旁边`);
               }
             }
           }
@@ -971,7 +981,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (!pick || pick.kind !== 'zone') return;
       if (pick.slot === 'do') {
         const act = pick.actKey ? doNode(pick.actKey) : undefined;
-        if (act && (act.kind === 'terrain' || act.kind === 'reveal')) act.zone = zone;
+        if (act && 'zone' in act) act.zone = zone;
       } else {
         const ev0 = events[pick.ev];
         const node = ev0 ? whenAt(ev0.when, pick.path ?? '') : null;
@@ -1149,6 +1159,15 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (act && act.kind === 'damage') {
         if ((el as HTMLInputElement).checked) act.ignoreArmor = true;
         else delete act.ignoreArmor;
+      }
+      return;
+    }
+    const dmgTargets = el.getAttribute('data-dmg-targets');
+    if (dmgTargets !== null) {
+      const act = doNode(dmgTargets);
+      if (act && act.kind === 'damage') {
+        if (val === 'cities' || val === 'both') act.targets = val;
+        else delete act.targets;
       }
       return;
     }

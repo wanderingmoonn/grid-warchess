@@ -189,7 +189,7 @@ registerSkillEffect('convert', (c) => {
       c.result.reason = `灵力不足（需要 ${cost} 点）`;
       return;
     }
-    const placed = placeField(s, c.view, {
+    const placed = placeField(s, c.board, {
       owner: self.owner,
       kind: p.markKind ?? 'spell-tint',
       center: t,

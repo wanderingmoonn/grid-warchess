@@ -1,3 +1,4 @@
+import { bridgeSupportedBy, surfaceTerrain } from '../bridges.ts';
 /**
  * v4 的**服务层**（阶段 1a）。
  *
@@ -51,7 +52,9 @@
  */
 import { eraDef, passable } from '../config.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
-import { EARTH, idxOn, tileOn } from '../board.ts';
+import { boardOf, EARTH } from '../board.ts';
+import { idxOn } from '../query.ts';
+import { tileAtOn } from '../query.ts';
 import {
   attackableTargets,
   attacksPerTurn,
@@ -69,6 +72,7 @@ import {
 } from '../rules.ts';
 import type { City, GameState, PlayerId, Unit } from '../types.ts';
 import { geometricNeeds, keepClearOf, type Need } from './needs.ts';
+import { v4Env } from './env.ts';
 
 /**
  * **身价 = 相对战力**（2026-11-27 换，S1）。
@@ -104,18 +108,9 @@ import { geometricNeeds, keepClearOf, type Need } from './needs.ts';
  * `V4_WORTH=old`：把身价**整条链切回旧公式**（2026-11-29 12:55 收口之后，默认是 B1）。
  * 留着它只为一件事：**回退对照**。查旧读数、复现旧红绿时用得上。
  */
-/**
- * 读一个调试开关。
- *
- * ⚠️ **不能直接写 `process.env.X`**（2026-11-30 21:40）：`world.ts` 会被界面直接 import，
- * 浏览器里没有 `process`，于是 **v4 调试面板整块崩在 `process is not defined`**——
- * `npm run test:ui` 里那条"v4 面板要出现"一直是红的（改动前就红，和本轮改动无关）。
- * 这里统一走一层判空，界面里读到 `undefined` 就当关着，不影响任何决策。
- */
-const envFlag = (key: string): string | undefined =>
-  typeof process === 'undefined' ? undefined : process.env?.[key];
-
-const useOld = (): boolean => envFlag('V4_WORTH') === 'old';
+/* 调试开关统一走 `v4Env`（`env.ts`）：浏览器里没有 `process`，它内部做了判空，
+   界面读到 `undefined` 就当关着，不影响决策。 */
+const useOld = (): boolean => v4Env('V4_WORTH') === 'old';
 
 export function unitWorthOfType(s: GameState, typeId: string): number {
   /* **B1 现在就是默认**（2026-11-29 12:55 收口）。旧公式留着当对照，设 `V4_WORTH=old` 可回退。 */
@@ -1451,7 +1446,7 @@ function distanceField(
   sources: number[],
   opt: FieldOpt = {},
 ): { dist: Float64Array; prev: Int32Array } {
-  const n = s.w * s.h;
+  const n = boardOf(s, EARTH).w * boardOf(s, EARTH).h;
   const dist = new Float64Array(n).fill(Infinity);
   const prev = new Int32Array(n).fill(-1);
   const perTurn = Math.max(1, opt.perTurn ?? 1);
@@ -1482,19 +1477,19 @@ function distanceField(
       const k = bucket[head[bi]++]!;
       if (dist[k] !== d) continue; /* 过期记录：这一格已被更短的路重写过 */
       if (d >= maxDist) continue; /* 只算这么远，再往外不扩 */
-      const x = k % s.w;
-      const y = (k - x) / s.w;
+      const x = k % boardOf(s, EARTH).w;
+      const y = (k - x) / boardOf(s, EARTH).w;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const nx = x + dx;
         const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
-        const nk = ny * s.w + nx;
+        if (nx < 0 || ny < 0 || nx >= boardOf(s, EARTH).w || ny >= boardOf(s, EARTH).h) continue;
+        const nk = ny * boardOf(s, EARTH).w + nx;
         if (Number.isFinite(dist[nk])) continue;
-        const t = s.tiles[nk]?.terrain;
+        const t = surfaceTerrain(boardOf(s, EARTH).tiles[nk]);
         if (!t || !passable(t)) continue;
         /* 波与单位的关系（见 `through`） */
         if (through !== 'none') {
-          const occ = s.units.find((u) => u.y * s.w + u.x === nk);
+          const occ = s.units.find((u) => u.y * boardOf(s, EARTH).w + u.x === nk && !bridgeSupportedBy(boardOf(s, EARTH).tiles[nk], u));
           if (occ) {
             const ally = opt.ally ?? s.current;
             if (occ.owner !== ally) continue; /* 敌人一律挡死 */
@@ -1584,7 +1579,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
   /* 从每座敌城出发算一张"回合图"，城角色和行军都用它 —— 一场棋里敌城不多，值得算 */
   /* 敌城出发的"回合场"：城的角色、行军远近都读它 */
   const flipFromFoeCity = foeCities.map(
-    (c) => distanceField(s, [c.y * s.w + c.x], { perTurn: foeMove }).dist,
+    (c) => distanceField(s, [c.y * boardOf(s, EARTH).w + c.x], { perTurn: foeMove }).dist,
   );
 
   const marchCache = new Map<string, Float64Array>();
@@ -1592,7 +1587,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const key = `${p.x},${p.y}`;
     const hit = marchCache.get(key);
     if (hit) return hit;
-    const t = distanceField(s, [p.y * s.w + p.x], { perTurn: move }).dist;
+    const t = distanceField(s, [p.y * boardOf(s, EARTH).w + p.x], { perTurn: move }).dist;
     marchCache.set(key, t);
     return t;
   };
@@ -1603,7 +1598,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const key = `${p.x},${p.y}`;
     const hit = stepCache.get(key);
     if (hit) return hit;
-    const t = distanceField(s, [p.y * s.w + p.x], { perTurn: 1 }).dist;
+    const t = distanceField(s, [p.y * boardOf(s, EARTH).w + p.x], { perTurn: 1 }).dist;
     stepCache.set(key, t);
     return t;
   };
@@ -1632,7 +1627,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const st = effectiveStats(s, u);
     return {
       unit: u,
-      dist: distanceField(s, [u.y * s.w + u.x], { perTurn: 1 }).dist,
+      dist: distanceField(s, [u.y * boardOf(s, EARTH).w + u.x], { perTurn: 1 }).dist,
       move: Math.max(1, st.move ?? 2),
       range: Math.max(1, st.range ?? 1),
     };
@@ -1721,7 +1716,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       const range = Math.max(1, effectiveStats(s, u).range ?? 1);
       const field = stepFrom({ x: u.x, y: u.y });
       let steps = Infinity;
-      for (const t of tiles) steps = Math.min(steps, field[t.y * s.w + t.x] ?? Infinity);
+      for (const t of tiles) steps = Math.min(steps, field[t.y * boardOf(s, EARTH).w + t.x] ?? Infinity);
       const atCity = Number.isFinite(steps) && steps <= range;
       if (atCity) front.push(id);
       if (attackableTargets(s, u).length > 0) engaged.push(id);
@@ -1760,7 +1755,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       foeSteps.flatMap((f) => {
         /* 到**任意一格**城格的最小步数：从哪一格进城算哪一格 */
         let steps = Infinity;
-        for (const t of tiles) steps = Math.min(steps, f.dist[t.y * s.w + t.x] ?? Infinity);
+        for (const t of tiles) steps = Math.min(steps, f.dist[t.y * boardOf(s, EARTH).w + t.x] ?? Infinity);
         if (!Number.isFinite(steps)) return []; /* 地形堵死，走不到 */
         const dmg = damageToCity(f.unit, target, s) * attacksPerTurn(s, f.unit);
         if (dmg <= 0) return []; /* 打不动这座城（甲的功劳），不参与 */
@@ -2497,7 +2492,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      * 从**城的每一格**同时出发摊开，按敌速换算成回合。
      * BFS 是对称的，所以"从城出发到 p"等于"从 p 走回城"，方向不用管。
      */
-    const seeds = cityTiles(city).map((t) => t.y * s.w + t.x);
+    const seeds = cityTiles(city).map((t) => t.y * boardOf(s, EARTH).w + t.x);
     const f = distanceField(s, seeds, { perTurn: raidMove }).dist;
     raidCache.set(city.id, f);
     return f;
@@ -2573,9 +2568,9 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const field = stepFrom({ x: to.x, y: to.y });
     const path: Array<{ x: number; y: number }> = [];
     let cur = { x: from.x, y: from.y };
-    let d = field[cur.y * s.w + cur.x] ?? Infinity;
+    let d = field[cur.y * boardOf(s, EARTH).w + cur.x] ?? Infinity;
     if (!Number.isFinite(d)) return [];
-    for (let guard = 0; guard < s.w * s.h; guard += 1) {
+    for (let guard = 0; guard < boardOf(s, EARTH).w * boardOf(s, EARTH).h; guard += 1) {
       path.push(cur);
       if (d <= 0) break;
       let next: { x: number; y: number } | undefined;
@@ -2583,8 +2578,8 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       for (const [dx, dy] of DIRS4) {
         const x = cur.x + dx;
         const y = cur.y + dy;
-        if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-        const v = field[y * s.w + x] ?? Infinity;
+        if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+        const v = field[y * boardOf(s, EARTH).w + x] ?? Infinity;
         if (v < best) {
           best = v;
           next = { x, y };
@@ -2624,7 +2619,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     }
     const path = corridorOf(foeCity, city);
     if (path.length === 0) return { feasible: false, why: '找不到走廊' };
-    const idx = path.findIndex((p) => (field[p.y * s.w + p.x] ?? Infinity) <= need);
+    const idx = path.findIndex((p) => (field[p.y * boardOf(s, EARTH).w + p.x] ?? Infinity) <= need);
     if (idx < 0) return { feasible: false, why: '走廊上找不到等时线（距离场和走廊不同源？）' };
     const edge = path[idx]!;
     /* 朝敌城方向退回"视野刚好盖住 edge"的位置：走 vision-1 格，edge 就落在视野边缘 */
@@ -2651,7 +2646,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const hit = seatCache.get(city.id);
     if (hit !== undefined) return hit;
     const tiles = cityTiles(city);
-    const inCity = new Set(tiles.map((t) => t.y * s.w + t.x));
+    const inCity = new Set(tiles.map((t) => t.y * boardOf(s, EARTH).w + t.x));
     /* 射程按"这座城能造的最强兵"算——它就是将来站上去的那批人 */
     const type = bestPerCell(city)?.type;
     const range = Math.max(1, type ? (utype(s, type).range ?? 1) : 1);
@@ -2659,11 +2654,11 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const fields = tiles.map((t) => stepFrom({ x: t.x, y: t.y }));
     /* 按图取格：裸格表永远是地球那张，多图下会静默出错（`lint:boards` 会拦） */
     let seats = 0;
-    for (let y = 0; y < s.h; y++) {
-      for (let x = 0; x < s.w; x++) {
-        const k = y * s.w + x;
+    for (let y = 0; y < boardOf(s, EARTH).h; y++) {
+      for (let x = 0; x < boardOf(s, EARTH).w; x++) {
+        const k = y * boardOf(s, EARTH).w + x;
         if (inCity.has(k)) continue;
-        const terr = tileOn(s, EARTH, x, y)?.terrain;
+        const terr = surfaceTerrain(tileAtOn(s, EARTH, x, y));
         if (!terr || !passable(terr)) continue;
         let steps = Infinity;
         for (const f of fields) steps = Math.min(steps, f[k] ?? Infinity);
@@ -2685,8 +2680,8 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const src = [...myCombat, ...myEcon];
     const seeds =
       src.length > 0
-        ? src.map((u) => u.y * s.w + u.x)
-        : myCities.map((c) => c.y * s.w + c.x);
+        ? src.map((u) => u.y * boardOf(s, EARTH).w + u.x)
+        : myCities.map((c) => c.y * boardOf(s, EARTH).w + c.x);
     myFieldCache = distanceField(s, seeds, { perTurn: 1 }).dist;
     return myFieldCache;
   };
@@ -2704,8 +2699,8 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     let ok = false;
     for (let y = city.y - 1; y <= city.y + size && !ok; y += 1) {
       for (let x = city.x - 1; x <= city.x + size && !ok; x += 1) {
-        if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-        if (Number.isFinite(f[y * s.w + x])) ok = true;
+        if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+        if (Number.isFinite(f[y * boardOf(s, EARTH).w + x])) ok = true;
       }
     }
     reachCache.set(city.id, ok);
@@ -2750,15 +2745,15 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const center = { x: city.x + Math.floor(size / 2), y: city.y + Math.floor(size / 2) };
     const toFoe = stepFrom(center);
     let best: { x: number; y: number; dir: [number, number]; cells: number; score: number } | null = null;
-    for (let y = 0; y < s.h; y += 1) {
-      for (let x = 0; x < s.w; x += 1) {
-        const here = tileOn(s, EARTH, x, y)?.terrain;
+    for (let y = 0; y < boardOf(s, EARTH).h; y += 1) {
+      for (let x = 0; x < boardOf(s, EARTH).w; x += 1) {
+        const here = surfaceTerrain(tileAtOn(s, EARTH, x, y));
         if (here !== 'water' && here !== 'marsh') continue;
         for (const [dx, dy] of DIRS4) {
           const bx = x - dx;
           const by = y - dy;
-          if (bx < 0 || by < 0 || bx >= s.w || by >= s.h) continue;
-          const back = tileOn(s, EARTH, bx, by)?.terrain;
+          if (bx < 0 || by < 0 || bx >= boardOf(s, EARTH).w || by >= boardOf(s, EARTH).h) continue;
+          const back = surfaceTerrain(tileAtOn(s, EARTH, bx, by));
           if (!back || !passable(back) || back === 'city') continue;
           /* 朝前数：连续的"能架桥的格"，到岸为止；超过 4 格说明这条不是窄口 */
           let cells = 0;
@@ -2766,8 +2761,8 @@ export function buildWorld(s: GameState, me: PlayerId): World {
           let cy = y;
           let far: { x: number; y: number } | null = null;
           for (let k = 0; k < 4; k += 1) {
-            if (cx < 0 || cy < 0 || cx >= s.w || cy >= s.h) break;
-            const t = tileOn(s, EARTH, cx, cy)?.terrain;
+            if (cx < 0 || cy < 0 || cx >= boardOf(s, EARTH).w || cy >= boardOf(s, EARTH).h) break;
+            const t = surfaceTerrain(tileAtOn(s, EARTH, cx, cy));
             if (!t) break;
             if (passable(t)) {
               far = { x: cx, y: cy };
@@ -2779,8 +2774,8 @@ export function buildWorld(s: GameState, me: PlayerId): World {
             cy += dy;
           }
           if (!far || cells === 0) continue;
-          const fromMe = my[by * s.w + bx] ?? Infinity;
-          const onward = toFoe[far.y * s.w + far.x] ?? Infinity;
+          const fromMe = my[by * boardOf(s, EARTH).w + bx] ?? Infinity;
+          const onward = toFoe[far.y * boardOf(s, EARTH).w + far.x] ?? Infinity;
           if (!Number.isFinite(fromMe) || !Number.isFinite(onward)) continue;
           const score = fromMe + onward;
           if (!best || cells < best.cells || (cells === best.cells && score < best.score)) {
@@ -2821,20 +2816,20 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     if (hit !== undefined) return hit;
     const src = [...myCombat, ...myBuilders, ...myEcon];
     const seeds =
-      src.length > 0 ? src.map((u) => u.y * s.w + u.x) : myCities.map((c) => c.y * s.w + c.x);
+      src.length > 0 ? src.map((u) => u.y * boardOf(s, EARTH).w + u.x) : myCities.map((c) => c.y * boardOf(s, EARTH).w + c.x);
     const seen = new Set<number>(seeds);
     const q = [...seeds];
     for (let h = 0; h < q.length; h += 1) {
       const k = q[h]!;
-      const x = k % s.w;
-      const y = (k - x) / s.w;
+      const x = k % boardOf(s, EARTH).w;
+      const y = (k - x) / boardOf(s, EARTH).w;
       for (const [dx, dy] of DIRS4) {
         const nx = x + dx;
         const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
-        const nk = ny * s.w + nx;
+        if (nx < 0 || ny < 0 || nx >= boardOf(s, EARTH).w || ny >= boardOf(s, EARTH).h) continue;
+        const nk = ny * boardOf(s, EARTH).w + nx;
         if (seen.has(nk)) continue;
-        const t = tileOn(s, EARTH, nx, ny)?.terrain;
+        const t = surfaceTerrain(tileAtOn(s, EARTH, nx, ny));
         if (!t || !passable(t) || t === 'bridge') continue;
         seen.add(nk);
         q.push(nk);
@@ -2844,8 +2839,8 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     let ok = false;
     for (let y = city.y - 1; y <= city.y + size && !ok; y += 1) {
       for (let x = city.x - 1; x <= city.x + size && !ok; x += 1) {
-        if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-        if (seen.has(y * s.w + x)) ok = true;
+        if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+        if (seen.has(y * boardOf(s, EARTH).w + x)) ok = true;
       }
     }
     needsCache.set(city.id, !ok);
@@ -2855,8 +2850,8 @@ export function buildWorld(s: GameState, me: PlayerId): World {
   const world: World = {
     me,
     foe,
-    w: s.w,
-    h: s.h,
+    w: boardOf(s, EARTH).w,
+    h: boardOf(s, EARTH).h,
     cities,
     myCities,
     foeCities,
@@ -2921,10 +2916,10 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       const ny = dx;
       if (nx === 0 && ny === 0) return 1;
       const walkable = (x: number, y: number): boolean => {
-        if (x < 0 || y < 0 || x >= s.w || y >= s.h) return false;
-        const t = s.tiles[y * s.w + x]?.terrain;
+        if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) return false;
+        const t = surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]);
         if (!t || !passable(t)) return false;
-        const occ = s.units.find((u) => u.x === x && u.y === y);
+        const occ = s.units.find((u) => u.x === x && u.y === y && !bridgeSupportedBy(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x], u));
         return !occ || occ.owner === me;
       };
       let w = 1;
@@ -2951,7 +2946,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      * 对每个敌人看"它到废墟最近一格的步数 ≤ 自己的移动力 + 射程"。
      */
     ruinThreats: (city) => {
-      const cells = cityTiles(city).map((t) => t.y * s.w + t.x);
+      const cells = cityTiles(city).map((t) => t.y * boardOf(s, EARTH).w + t.x);
       if (cells.length === 0) return [];
       const nearest = (f: (typeof foeSteps)[number]): number => {
         let best = Infinity;
@@ -2983,14 +2978,14 @@ export function buildWorld(s: GameState, me: PlayerId): World {
        */
       const nearBridge = new Set<number>();
       for (const k of keepClear) {
-        if (s.tiles[k]?.terrain !== 'bridge') continue;
-        const kx = k % s.w;
-        const ky = (k - kx) / s.w;
+        if (surfaceTerrain(boardOf(s, EARTH).tiles[k]) !== 'bridge') continue;
+        const kx = k % boardOf(s, EARTH).w;
+        const ky = (k - kx) / boardOf(s, EARTH).w;
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1], [0, 0]] as const) {
           const x = kx + dx;
           const y = ky + dy;
-          if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-          nearBridge.add(y * s.w + x);
+          if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+          nearBridge.add(y * boardOf(s, EARTH).w + x);
         }
       }
 
@@ -3007,15 +3002,15 @@ export function buildWorld(s: GameState, me: PlayerId): World {
           const forestWalk = (d.abilities ?? []).includes('forest-walk');
           walk.set(
             d.id,
-            distanceField(s, [city.y * s.w + city.x], {
+            distanceField(s, [city.y * boardOf(s, EARTH).w + city.x], {
               costOf: (t) => (t === 'forest' && !forestWalk ? 2 : 1),
             }).dist,
           );
         }
 
-        for (let k = 0; k < s.w * s.h; k++) {
+        for (let k = 0; k < boardOf(s, EARTH).w * boardOf(s, EARTH).h; k++) {
           if (seen.has(k) || keep.has(k) || nearBridge.has(k)) continue;
-          const t = s.tiles[k]?.terrain;
+          const t = surfaceTerrain(boardOf(s, EARTH).tiles[k]);
           if (!t || !passable(t)) continue;
           /*
            * **自家经济兵站着的格，仍然算候选。**
@@ -3025,10 +3020,10 @@ export function buildWorld(s: GameState, me: PlayerId): World {
            * 在 (4,6)/(4,7) 之间每手互换）。
            * 敌人和平民以外的自家单位（战斗兵）仍然排除——那种格是真的站不上。
            */
-          const occ = s.units.find((u) => u.y * s.w + u.x === k);
+          const occ = s.units.find((u) => u.y * boardOf(s, EARTH).w + u.x === k);
           if (occ && (occ.owner !== me || utype(s, occ.type).category !== 'economy')) continue;
-          const x = k % s.w;
-          const y = (k - x) / s.w;
+          const x = k % boardOf(s, EARTH).w;
+          const y = (k - x) / boardOf(s, EARTH).w;
 
           let best: EconSpot | null = null;
           for (const d of defs) {

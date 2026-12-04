@@ -58,6 +58,16 @@ export interface StatusDef {
   id: string;
   name: string;
   summary: string;
+  /** 累加状态的上限，按回合计时的状态不需要声明。 */
+  stackLimit?: number;
+
+  /**
+   * 负面状态等级（非负面标记留空）：
+   *   · 1 = 一级基础负面状态（中毒 / 灼烧 / 减速 / 诅咒），可被「免疫一级负面」类能力豁免；
+   *   · 2 = 二级强效负面状态（咒缚 / 迟缓 / 熔甲 / 虚弱）；
+   *   · 3 = 三级绝杀/天劫类负面状态（仙帝凝视等）。
+   */
+  debuffTier?: number;
 
   /**
    * 回合开始时的结算（比如掉血、回血）。
@@ -68,6 +78,17 @@ export interface StatusDef {
 
   /** 修正移动力 */
   modifyMove?: (s: GameState, u: Unit, val: number, move: number) => number;
+
+  /**
+   * **完全封住移动**（2026-12-03，回轨充能用）。
+   *
+   * 和 `modifyMove: () => 0` 的区别：那个会被 `movePower` 的"保底 1"抬回去
+   * （保底是给减速类状态准备的，不能让减速把人封死）。
+   * 这里要的是**真的动不了**，所以单独开一个语义明确的开关。
+   *
+   * 读的地方只有 `movePower` 一处——和 `moveSpent` 归零走同一个出口。
+   */
+  locksMove?: boolean;
 
   /** 修正护甲 */
   modifyArmor?: (s: GameState, u: Unit, val: number, armor: number) => number;
@@ -93,4 +114,12 @@ export function registerStatus(def: StatusDef): void {
     throw new Error(`状态「${def.id}」已经注册过了`);
   }
   STATUS_REGISTRY[def.id] = def;
+}
+
+export function addStatusLayer(status: NonNullable<Unit['status']>, id: string): number | undefined {
+  const limit = STATUS_REGISTRY[id]?.stackLimit;
+  const current = status[id] ?? 0;
+  if (limit === undefined || current >= limit) return undefined;
+  status[id] = current + 1;
+  return status[id];
 }

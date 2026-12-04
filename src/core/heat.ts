@@ -27,6 +27,7 @@
  * 它们是"环境"，不是"对面打了你"，混进来会让"哪里打得最狠"失真。
  */
 
+import { earthW, earthH } from './query.ts';
 import type { GameState, PlayerId, Unit } from './types.ts';
 
 /**
@@ -51,24 +52,26 @@ import type { GameState, PlayerId, Unit } from './types.ts';
  * 传 state 就会不自觉地按地球算，月面战斗第一次接上时这里正好是最容易漏的一处。
  */
 export function strikeCoverCells(
-  s: { w: number; h: number },
+  // 参数是**一张图的格子表**（调用方给 `boardOf(...)`），不是 `GameState`。
+  // 2026-12-02 从 `s` 改名成 `g`：叫 `s` 会被多图护栏误判成"读地球宽高"。
+  g: { w: number; h: number },
   attacker: { x: number; y: number },
   hit: { x: number; y: number },
   radius: number,
   line: boolean,
 ): number[] {
-  if (hit.x < 0 || hit.y < 0 || hit.x >= s.w || hit.y >= s.h) return [];
-  const out: number[] = [hit.y * s.w + hit.x];
+  if (hit.x < 0 || hit.y < 0 || hit.x >= g.w || hit.y >= g.h) return [];
+  const out: number[] = [hit.y * g.w + hit.x];
   if (radius <= 0) return out;
 
   const seen = new Set<number>(out);
   for (let ty = hit.y - radius; ty <= hit.y + radius; ty++) {
     for (let tx = hit.x - radius; tx <= hit.x + radius; tx++) {
-      if (tx < 0 || ty < 0 || tx >= s.w || ty >= s.h) continue;
+      if (tx < 0 || ty < 0 || tx >= g.w || ty >= g.h) continue;
       const d = Math.abs(tx - hit.x) + Math.abs(ty - hit.y);
       if (d > radius) continue;
       if (line && !onStrikeRay(attacker, hit, tx, ty)) continue;
-      const i = ty * s.w + tx;
+      const i = ty * g.w + tx;
       if (seen.has(i)) continue;
       seen.add(i);
       out.push(i);
@@ -102,11 +105,11 @@ export function noteHeatAt(
   x: number,
   y: number,
 ): void {
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return;
+  if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return;
   const perPlayer = ((s.heat ??= {})[owner] ??= {});
   const key = String(turn);
   const cells = (perPlayer[key] ??= {});
-  const i = y * s.w + x;
+  const i = y * earthW(s) + x;
   cells[i] = (cells[i] ?? 0) + 1;
 
   for (const k of Object.keys(perPlayer)) {

@@ -17,6 +17,8 @@
  * 输出：  results/balance-era1.json（每个时代一个文件，便于三个进程并行跑）
  */
 
+import { EARTH } from '../src/core/board.ts';
+import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { DEFAULT_SIZE_FOR_ERA } from '../src/ui/setup-panel.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiNextAction } from '../src/core/ai.ts';
 import {
@@ -28,7 +30,7 @@ import {
   idx,
   inBounds,
   recruitCost,
-  tileAt,
+  tileAtOn,
   unitAt,
   unitsOf,
   utype,
@@ -305,7 +307,7 @@ interface DrawInfo {
   }>;
   cityList: Array<{
     id: string;
-    owner: PlayerId;
+    owner: PlayerId | null;
     x: number;
     y: number;
     era: number;
@@ -370,7 +372,7 @@ function boardOf(s: GameState): { terrain: string[]; units: string[] } {
     let trow = '';
     let urow = '';
     for (let x = 0; x < s.w; x++) {
-      const t = tileAt(s, x, y);
+      const t = tileAtOn(s, EARTH, x, y);
       trow += t ? (TERRAIN_CH[t.terrain] ?? '?') : '?';
       const u = unitAt(s, x, y);
       urow += u ? (utype(s, u.type).short || '?') : '.';
@@ -411,12 +413,12 @@ function canEverReach(s: GameState, p: PlayerId, foes: City[]): boolean | null {
         const nx = cur.x + dx;
         const ny = cur.y + dy;
         if (!inBounds(s, nx, ny)) continue;
-        const t = tileAt(s, nx, ny);
+        const t = tileAtOn(s, EARTH, nx, ny);
         if (!t) continue;
         // 陆军进不了水（桥面算路）；水军只能待在航道和桥下
         if (waterUnit) {
-          if (t.terrain !== 'water' && t.terrain !== 'bridge') continue;
-        } else if (CONFIG.terrainCost[t.terrain] >= 99) continue;
+          if (t.terrain !== 'water') continue;
+        } else if (terrainCostOf(t.terrain) >= 99) continue;
         const ni = idx(s, nx, ny);
         if (seen.has(ni)) continue;
         seen.add(ni);
@@ -429,7 +431,7 @@ function canEverReach(s: GameState, p: PlayerId, foes: City[]): boolean | null {
 
 /** 一条直线（整列/整行）上，两端都接陆地的连续水面最短要几格 —— 也就是最少要连铺几座桥 */
 function minBridgeSpan(s: GameState): number {
-  const pass = (t: Terrain): boolean => CONFIG.terrainCost[t] < 99;
+  const pass = (t: Terrain): boolean => terrainCostOf(t) < 99;
   let best = 0;
   const consider = (n: number) => {
     if (n > 0 && (best === 0 || n < best)) best = n;
@@ -879,7 +881,7 @@ function runGame(seed: number): {
     for (const c0 of before.cities) {
       const c1 = after.cities.find((c) => c.id === c0.id);
       if (c1 && c1.owner !== c0.owner) {
-        flips.push({ turn: before.turn, cityId: c0.id, from: c0.owner, to: c1.owner });
+        flips.push({ turn: before.turn, cityId: c0.id, from: c0.owner ?? '中立', to: c1.owner ?? '中立' });
       }
     }
 

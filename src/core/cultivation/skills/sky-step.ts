@@ -49,7 +49,7 @@ registerSkillEffect('sky-step', (c) => {
 
   const targetAir = !c.api.isAirborne(c.state, c.self);
   const blockers = c.api
-    .unitsAt(c.state, c.self.x, c.self.y)
+    .unitsAt(c.state, c.board, c.self.x, c.self.y)
     .filter((u) => u.id !== c.self.id && c.api.isAirborne(c.state, u) === targetAir);
   if (blockers.length > 0) {
     c.result.ok = false;

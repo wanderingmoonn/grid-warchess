@@ -32,7 +32,7 @@ import { ERAS, UNIT_TYPES } from './config.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
-import type { MatchConfig, PlayerId, Terrain, UnitTypeDef } from './types.ts';
+import type { ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
 
 /**
  * 关卡规定的一个开局兵。
@@ -216,7 +216,7 @@ export type LevelDo =
    */
   | { kind: 'win'; seat: PlayerId }
   /**
-   * **对区域内的每个单位造成伤害**（2026-11-19）。
+   * **对区域内的单位或城墙造成伤害**（2026-11-19）。
    *
    * 给爆炸、毒雾、落石这类"一次性打到一片"的东西用。和刷兵一样，不经过普攻流程。
    *
@@ -232,11 +232,13 @@ export type LevelDo =
       kind: 'damage';
       zone: LevelZone;
       amount: number;
+      /** 默认只打部队和普通建筑。 */
+      targets?: 'units' | 'cities' | 'both';
       /** 真＝完全无视护甲；不写＝走护甲减免 */
       ignoreArmor?: boolean;
       /** 打几段（默认 1，最多 20） */
       times?: number;
-      /** 只打这一家的兵；不写＝区域内不分敌我 */
+      /** 只打这一方的目标；不写＝区域内不分敌我 */
       owner?: PlayerId;
     };
 
@@ -372,8 +374,8 @@ export const LEVEL_TERRAINS: readonly LevelTerrain[] = [
   'valley',
   'marsh',
   'dune',
-  'regolith',
-  'crater',
+  // 2026-12-03 步 7：月壤/环形山搬进太空包，不属于"关卡能改的本体地形"。
+  // 关卡要改月球地面的话，得让关卡也带上太空包——那是以后的事。
 ];
 
 /**
@@ -481,14 +483,14 @@ export interface LevelExpansionRules {
  */
 export interface LevelSeats {
   /** 这一关几家 */
-  count: 2 | 3 | 4;
+  count: SeatCount;
   /**
    * 第三、第四席的城（左上角）。A/B 用地图自带的那两组，这里只写多出来的。
    *
    * `count` 是 3 就必须给 C；是 4 就必须给 C 和 D。
    * **例外**：在 `cityless` 里点名的席位不需要城，见下面那个字段。
    */
-  cities?: Partial<Record<'C' | 'D', MapPoint[]>>;
+  cities?: Partial<Record<ExtraSeat, MapPoint[]>>;
   /** 哪些席位由电脑操作。不写＝全是真人；写了 B 就是 B 交给电脑 */
   ai?: PlayerId[];
   /**
@@ -2520,7 +2522,17 @@ export const LEVELS: LevelDef[] = [
       teams: [['A', 'B'], ['C']],
     },
     setup: { startEra: 1, firstSide: 'A' },
-    expansions: { require: ['dark-turmoil', 'cultivation', 'era-arms', 'naval', 'air'] },
+    /*
+     * 2026-12-01（作者）：
+     *   · **必须开浓雾蔽野**——这一关的核心是"你不知道那边有什么"，
+     *     配合黑暗动乱的"暗影抹记忆"，才叫未知的恐怖；
+     *   · **禁止血战**——血战会给双方加金币、提前解锁高阶兵，
+     *     把前期那段"摸黑发展"直接跳过去了，和关卡节奏冲突。
+     */
+    expansions: {
+      require: ['dark-turmoil', 'cultivation', 'era-arms', 'naval', 'air', 'blackout'],
+      forbid: ['bloodbath'],
+    },
     deploy: {
       // 开局兵从城位派生（每城一民兵一工兵），不手写坐标
       A: boneSeaDeploy(BONE_SEA_MAP.citiesA),
@@ -2531,14 +2543,55 @@ export const LEVELS: LevelDef[] = [
         { type: 'corpse-emperor', x: 55, y: 31 },
         // 海心小岛上的碑（陆军上不去，只有飞得到）
         { type: 'imperial-stele', x: 36, y: 28 },
-        // 东南角藏着的罐子
-        { type: 'funerary-urn', x: 61, y: 61 },
+        /*
+         * 罐子在沉眠地正右方（2026-12-01 从东南角 (61,61) 挪过来）。
+         *
+         * 为什么挪：玩家反馈"生成的怪物对下方玩家不友好"。实测距离 ——
+         *   原位置 (61,61)：A 玩家最近 87 格，**B 玩家最近 53 格**（差 34 格）
+         *   新位置 (62,31)：A 58 格，B 65 格（差 7 格）
+         * 原来罐子每回合召唤的怪物直接砸进下方玩家脸上，上方隔着一整片海。
+         *
+         * 顺带也更合剧情：罐子是他的来历，放在他歇脚的地方，
+         * 比扔在地图角落更说得通。
+         */
+        { type: 'funerary-urn', x: 62, y: 31 },
       ],
     },
     goals: [
       { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'corpse-emperor', label: '尸骸仙帝', group: 1 },
     ],
     events: [
+      {
+        /*
+         * ── 开局那半张地图（2026-12-01，作者）────────────────────────
+         *
+         * 浓雾蔽野是这一关的硬要求，可一开局全黑的话玩家连自己的城在哪都要摸，
+         * 前几回合全花在"试探地图"上，没有发展窗口。
+         *
+         * 所以**前 5 回合把河左边那半张图点亮**——x 0~28，全高。
+         *
+         * 为什么是"河的左边"而不是"上下各一半"（2026-12-01 作者改正）：
+         *   · 两家的城全在左岸（A 的 x 是 1/2/10/12，B 的 x 是 2/3/10/13）；
+         *   · 河在 x 29~44，右岸只有帝骸渡和海心碑；
+         *   · 按上下分的话，两边各自那半加起来就是**整张图**，等于开局没雾。
+         *
+         * 按左右分才留得住"那边是什么"——河对岸永远是黑的，
+         * 直到你自己过去看。
+         *
+         * `turns: 15` = 持续 15 次行动。**这一关是三家（A/B/C），
+         * 所以 5 回合 = 15 次行动**，不是 10 次——实测写 10 会在第 11 次
+         * 就熄灯，只亮了不到 4 回合。
+         *
+         * 5 回合之后熄灭——**从亮着到全黑**这个转折就是"黑暗正在笼罩"。
+         * 比一开局就黑更有压迫感：你刚刚看清了自己的家，然后灯灭了。
+         */
+        id: 'first-light',
+        when: { kind: 'turn', at: 1 },
+        do: [
+          { kind: 'reveal', zone: { x0: 0, y0: 0, x1: 28, y1: 63 }, turns: 15 },
+          { kind: 'say', text: '还有一点光。趁它还在，把家看好——河那边，从来就看不清楚。' },
+        ],
+      },
       {
         id: 'opens',
         when: { kind: 'turn', at: 1 },
@@ -2557,6 +2610,20 @@ export const LEVELS: LevelDef[] = [
             text: '他倒下不是结束——东南角有一只罐子，里面还留着一份他自己。想让他真的死，先砸了那只罐子。',
           },
         ],
+      },
+      {
+        /*
+         * 灯灭的那一刻（2026-12-01，作者要的氛围）。
+         *
+         * `first-light` 亮了 15 次行动（三家 × 5 回合），第 16 次起不再点亮。
+         * 这条放在第 16 次行动，正好接上"刚刚还看得见，现在看不见了"。
+         *
+         * 用 `>=` 而不是 `=`：万一某次结算没跑到（动作被拒之类），
+         * `=` 会让这一刻永久错过且不报错。
+         */
+        id: 'dark-closing',
+        when: { kind: 'turn', at: 16 },
+        do: [{ kind: 'say', text: '黑暗正在笼罩。刚才还看得清的地方，现在只剩下记忆——而记忆也不总是靠得住。' }],
       },
       {
         id: 'cross',
@@ -3045,7 +3112,7 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   const rawSeats = (obj.seats ?? {}) as Partial<LevelSeats> & Record<string, unknown>;
   const rawCityless = (Array.isArray(rawSeats.cityless) ? rawSeats.cityless : [])
     .map((p) => String(p).toUpperCase())
-    .filter((p) => SEAT_ORDER.includes(p as 'A' | 'B' | 'C' | 'D'));
+    .filter((p) => SEAT_ORDER.includes(p as 'A' | 'B' | ExtraSeat));
   const checkedMap = validateFixedMap(obj.map, { allowEmpty: rawCityless });
   if (!checkedMap.ok) {
     // 地图的错因原样带出来：作者在关卡里写错一格，和在地图文件里写错一格，
@@ -3160,7 +3227,7 @@ function normalizeDeploy(
   const taken = new Set<string>();
   for (const key of Object.keys(obj)) {
     const seat = String(key).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
       errors.push(`部署里的席位「${key}」不是 A/B/C/D`);
       continue;
     }
@@ -3231,7 +3298,7 @@ function normUnits(
 }
 
 /** 席位顺序。和 `PLAYER_ORDER` 同一份；本地重复一遍是为了不把运行期依赖引进来 */
-const SEAT_ORDER = ['A', 'B', 'C', 'D'] as const;
+const SEAT_ORDER = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 
 /**
  * 校验事件表。
@@ -3909,6 +3976,11 @@ function normalizeDo(
   if (kind === 'damage') {
     const zone = normZone(a.zone, `事件「${id}」的伤害区域`, map, errors);
     if (!zone) return undefined;
+    const targets = a.targets;
+    if (targets !== undefined && targets !== 'units' && targets !== 'cities' && targets !== 'both') {
+      errors.push(`事件「${id}」的伤害目标应为单位、城墙或两者`);
+      return undefined;
+    }
     const amount = Math.round(Number(a.amount));
     if (!Number.isFinite(amount) || amount < 1 || amount > 9999) {
       errors.push(`事件「${id}」的伤害值要在 1~9999（现在 ${String(a.amount)}）`);
@@ -3935,6 +4007,7 @@ function normalizeDo(
       kind: 'damage',
       zone,
       amount,
+      ...(targets === 'cities' || targets === 'both' ? { targets } : {}),
       ...(a.ignoreArmor === true ? { ignoreArmor: true } : {}),
       // 1 段是默认值，不写进 JSON
       ...(times !== undefined && times !== 1 ? { times } : {}),
@@ -3989,8 +4062,8 @@ function normalizeSeats(
   const obj = raw as Partial<LevelSeats> & Record<string, unknown>;
 
   const count = Math.round(Number(obj.count));
-  if (!(count === 2 || count === 3 || count === 4)) {
-    errors.push(`关卡有几家（seats.count）只能是 2 / 3 / 4，现在是 ${String(obj.count)}`);
+  if (!(count >= 2 && count <= 6)) {
+    errors.push(`关卡有几家（seats.count）只能是 2~6，现在是 ${String(obj.count)}`);
     return undefined;
   }
   const seated = SEAT_ORDER.slice(0, count) as readonly PlayerId[];
@@ -4004,8 +4077,8 @@ function normalizeSeats(
   const cityless: PlayerId[] = [];
   for (const p of Array.isArray(obj.cityless) ? obj.cityless : []) {
     const seat = String(p).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
-      errors.push(`「没有城」的席位「${String(p)}」不是有效席位（只能是 A/B/C/D）`);
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`「没有城」的席位「${String(p)}」不是有效席位（只能是 A~F）`);
       continue;
     }
     if (!seated.includes(seat)) {
@@ -4017,7 +4090,7 @@ function normalizeSeats(
   for (const seat of cityless) {
     const own = [
       ...(seat === 'A' ? map.citiesA : seat === 'B' ? map.citiesB : []),
-      ...(((obj.cities ?? {}) as Partial<Record<'C' | 'D', MapPoint[]>>)[seat as 'C' | 'D'] ?? []),
+      ...(((obj.cities ?? {}) as Partial<Record<ExtraSeat, MapPoint[]>>)[seat as ExtraSeat] ?? []),
     ];
     if (own.length > 0) {
       errors.push(
@@ -4040,8 +4113,8 @@ function normalizeSeats(
       const group: PlayerId[] = [];
       for (const p of Array.isArray(raw) ? raw : []) {
         const seat = String(p).toUpperCase() as PlayerId;
-        if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
-          errors.push(`同盟第 ${gi + 1} 队里有「${String(p)}」，不是有效席位（只能是 A/B/C/D）`);
+        if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+          errors.push(`同盟第 ${gi + 1} 队里有「${String(p)}」，不是有效席位（只能是 A~F）`);
           continue;
         }
         if (!seated.includes(seat)) {
@@ -4071,7 +4144,7 @@ function normalizeSeats(
   const ai: PlayerId[] = [];
   for (const p of aiRaw) {
     const seat = String(p).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
       errors.push(`AI 席位「${String(p)}」不是有效席位（只能是 A/B/C/D）`);
       continue;
     }
@@ -4082,9 +4155,9 @@ function normalizeSeats(
     if (!ai.includes(seat)) ai.push(seat);
   }
 
-  const cities: Partial<Record<'C' | 'D', MapPoint[]>> = {};
-  const extraSeats = seated.slice(2) as Array<'C' | 'D'>;
-  const rawCities = (obj.cities ?? {}) as Partial<Record<'C' | 'D', unknown>>;
+  const cities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
+  const extraSeats = seated.slice(2) as Array<ExtraSeat>;
+  const rawCities = (obj.cities ?? {}) as Partial<Record<ExtraSeat, unknown>>;
   /** 已经占掉的城位：地图自带的 A/B 也进来，防止第三家的城压在别人的城上 */
   const taken: MapPoint[] = [...map.citiesA, ...map.citiesB];
   const overlaps = (p: MapPoint): boolean =>
@@ -4158,7 +4231,7 @@ function normalizeSeats(
   const hidden: PlayerId[] = [];
   for (const raw of Array.isArray(obj.hidden) ? obj.hidden : []) {
     const seat = String(raw).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
       errors.push(`未登场的席位「${String(raw)}」不是 A/B/C/D`);
       continue;
     }

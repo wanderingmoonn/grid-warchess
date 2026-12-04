@@ -19,6 +19,7 @@
  *      地图设计。只有"2×2 框不进棋盘"才拦——那不是风格问题，是数据不成立。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
 import {
   MAP_MAX_SIZE,
   MAP_MIN_SIZE,
@@ -26,39 +27,20 @@ import {
   type FixedMap,
   type MapPoint,
 } from './fixed-maps.ts';
+import { surfaceTerrain } from './bridges.ts';
 import { terrainCharOf } from './mapgen.ts';
-import type { GameState, PlayerId, Terrain } from './types.ts';
+import type { ExtraSeat, GameState, Terrain } from './types.ts';
+import { TERRAIN_DEFS } from './terrain-defs.ts';
 
 /**
- * "扩展地形"：地图生成器只有在开对应扩展时才会画出来的那几种。
+ * "非本体地形"：不归核心、但规则层照样支持的那几种。
  *
- * 收进地图**没有问题**（规则层无条件支持），但要提醒作者一句：
- * 别人的对局里不会自然生成它们，看到这张图时会有点意外。
+ * 收进地图**没有问题**（规则层无条件支持），但要提醒作者一句：别人的对局里
+ * 不一定能自然生成它们。名单不再手抄——问 `terrain-defs.ts` 里的归属，
+ * 2026-12-03 之前这里是第二份表，跟地形定义迟早对不上。
  */
-const EXPANSION_TERRAINS: ReadonlySet<string> = new Set([
-  'plateau',
-  'valley',
-  'marsh',
-  'dune',
-  'shallow',
-  'deep',
-  'shadow',
-]);
-
-const TERRAIN_NAME: Record<string, string> = {
-  plain: '平原',
-  forest: '森林',
-  hill: '丘陵',
-  water: '水域',
-  mountain: '高山',
-  bridge: '桥',
-  plateau: '台地',
-  valley: '谷地',
-  marsh: '沼泽',
-  dune: '沙丘',
-  shallow: '浅流',
-  deep: '深水',
-};
+const isForeignTerrain = (t: string): boolean =>
+  TERRAIN_DEFS[t as Terrain] !== undefined && TERRAIN_DEFS[t as Terrain]!.owner !== 'core';
 
 export interface MapExportResult {
   ok: boolean;
@@ -82,15 +64,15 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   const errors: string[] = [];
 
   if (
-    state.w < MAP_MIN_SIZE ||
-    state.w > MAP_MAX_SIZE ||
-    state.h < MAP_MIN_SIZE ||
-    state.h > MAP_MAX_SIZE
+    earthW(state) < MAP_MIN_SIZE ||
+    earthW(state) > MAP_MAX_SIZE ||
+    earthH(state) < MAP_MIN_SIZE ||
+    earthH(state) > MAP_MAX_SIZE
   ) {
     return {
       ok: false,
       errors: [
-        `这张图是 ${state.w}×${state.h}，能分享的地图只收 ${MAP_MIN_SIZE}~${MAP_MAX_SIZE}`,
+        `这张图是 ${earthW(state)}×${earthH(state)}，能分享的地图只收 ${MAP_MIN_SIZE}~${MAP_MAX_SIZE}`,
       ],
       note: '',
     };
@@ -100,17 +82,17 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   const extras = new Map<string, number>();
   const unknown = new Set<string>();
   const rows: string[] = [];
-  for (let y = 0; y < state.h; y += 1) {
+  for (let y = 0; y < earthH(state); y += 1) {
     let line = '';
-    for (let x = 0; x < state.w; x += 1) {
-      const t = (state.tiles[y * state.w + x]?.terrain ?? 'plain') as Terrain;
+    for (let x = 0; x < earthW(state); x += 1) {
+      const t = surfaceTerrain(earthTiles(state)[y * earthW(state) + x]) ?? 'plain';
       // 城格在地形层是平原：这一格是不是城由 citiesA/B 记，字符只管地貌
       if (t === 'city') {
         line += '.';
         continue;
       }
       line += terrainCharOf(t);
-      if (EXPANSION_TERRAINS.has(t)) extras.set(t, (extras.get(t) ?? 0) + 1);
+      if (isForeignTerrain(t)) extras.set(t, (extras.get(t) ?? 0) + 1);
       // 老存档里可能还留着已删除的地形（lava / volcano），导出会按平原算：
       // 不报错，但要说一句，别让作者以为图坏了
       if (t !== 'plain' && terrainCharOf(t) === '.') unknown.add(t);
@@ -118,15 +100,20 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
     rows.push(line);
   }
 
-  // 城位：左上角原样取，按归属分两堆
+  // 城位：左上角原样取，A/B 各一堆，其余席位进 `cities`
   const citiesA: MapPoint[] = [];
   const citiesB: MapPoint[] = [];
+  const extraCities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
   for (const c of state.cities ?? []) {
-    const owner: PlayerId = c.owner;
+    const owner = c.owner;
+    if (!owner) continue;
     const point = { x: c.x, y: c.y };
     if (owner === 'A') citiesA.push(point);
     else if (owner === 'B') citiesB.push(point);
-    // 三/四人局里的 C/D 没有位置放，直接丢掉——固定地图只认两方
+    else {
+      // 2026-12-01：地图格式认 C~F 了，6 席沙盒导出的城不用再丢掉
+      (extraCities[owner as ExtraSeat] ??= []).push(point);
+    }
   }
   if (citiesA.length === 0) errors.push('甲方一座城都没有：先用「城市」笔刷给红方摆一座');
   if (citiesB.length === 0) errors.push('乙方一座城都没有：先用「城市」笔刷给蓝方摆一座');
@@ -135,7 +122,7 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   if (extras.size > 0) {
     parts.push(
       `用了扩展地形：${[...extras.entries()]
-        .map(([t, n]) => `${TERRAIN_NAME[t] ?? t} ${n} 格`)
+        .map(([t, n]) => `${TERRAIN_DEFS[t as Terrain]?.name ?? t} ${n} 格`)
         .join('、')}（没开对应扩展的对局里它们照样是这些地形，只是不会自然生成）`,
     );
   }
@@ -147,7 +134,10 @@ export function stateToFixedMap(state: GameState, name: string): MapExportResult
   if (errors.length > 0) return { ok: false, errors, note };
 
   // 最后过一遍公开格式的校验：城放不放得下、叠不叠、每方上限都在那里面
-  const checked = validateFixedMap({ name, rows, citiesA, citiesB });
+  const checked = validateFixedMap({
+    name, rows, citiesA, citiesB,
+    ...(Object.keys(extraCities).length > 0 ? { cities: extraCities } : {}),
+  });
   if (!checked.ok) return { ok: false, errors: checked.errors, note };
 
   return {

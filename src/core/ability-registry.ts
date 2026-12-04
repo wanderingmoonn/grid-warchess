@@ -15,10 +15,12 @@ import type { AbilityDef } from './abilities.ts';
 import type { 
   AbilityHooks, 
   AuraSpec,
-  Staged 
+  BaseStatKey,
+  Staged,
+  StatItem
 } from './ability-hooks.ts';
 import { EXPANSIONS } from './expansions.ts';
-import type { Terrain, UnitTypeDef } from './types.ts';
+import type { Terrain, Unit, UnitTypeDef } from './types.ts';
 
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
@@ -109,6 +111,25 @@ export function hooksFor(def: UnitTypeDef | undefined, extra?: string[]): Abilit
   return frozen;
 }
 
+export function applyBaseStatModifiers(
+  def: UnitTypeDef,
+  unit: Unit,
+  key: BaseStatKey,
+  value: number,
+  items?: StatItem[],
+): number {
+  const ids = def.abilities ?? [];
+  for (const [index, id] of ids.entries()) {
+    const modifier = byId.get(id)?.hooks?.baseStats?.[key];
+    if (!modifier || ids.indexOf(id) !== index) continue;
+    const adjusted = modifier.modify(def, unit, value);
+    if (adjusted === undefined) continue;
+    items?.push({ label: modifier.label, delta: adjusted - value });
+    value = adjusted;
+  }
+  return value;
+}
+
 /**
  * 这个兵种站在各种地形上能多拿多少护甲（来自 terrainArmor 声明）。
  *
@@ -143,6 +164,15 @@ export function hasFlag(
   extra?: string[],
 ): boolean {
   return hooksFor(def, extra).some((h) => h[flag] === true);
+}
+
+/** 此单位可免疫的最高负面状态等级（0 = 不免疫） */
+export function immuneDebuffTierOf(def: UnitTypeDef | undefined, extra?: string[]): number {
+  let max = 0;
+  for (const h of hooksFor(def, extra)) {
+    if (h.immuneDebuffTier && h.immuneDebuffTier > max) max = h.immuneDebuffTier;
+  }
+  return max;
 }
 
 /** 带时机的钩子字段名 */

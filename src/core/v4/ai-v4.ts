@@ -21,23 +21,27 @@
  * 所以这里按"回合"缓存：同一回合内的后续动作沿用同一份 World 与约束，
  * 只有局面真变了（单位数、金币）才重建。
  */
-import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai.ts';
+import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../ai-meta.ts';
+import { nextClaimedAction, primeUnitClaims } from '../unit-ai-turn.ts';
 import { playerView } from '../fog.ts';
-import { EARTH } from '../board.ts';
+import { boardOf, EARTH } from '../board.ts';
 import { buildWorld, unitWorth, unitWorthOfType, type World } from './world.ts';
 import { decide } from './decide.ts';
 import { constrain } from './constrain.ts';
-import { actFor, recruitAction, recruitEcon, takeEnc } from './tactics.ts';
+import { actFor, plannedRebuild, recruitAction, recruitEcon, takeEnc } from './tactics.ts';
 import { canSeeTile, effectiveStats, recruitPriceOf, utype, visionOf } from '../rules.ts';
 import type { Band, BandReport, Constraints, Decision, V4Memory } from './types.ts';
 import type { Action, GameState, PlayerId, Unit } from '../types.ts';
+import { v4Env, v4Say } from './env.ts';
 
-interface TurnCache {
-  /** 缓存键：回合号 + 轮到谁 + 单位数 + 金币。变了就重算 */
-  key: string;
+interface TurnPlan {
   world: World;
   decision: Decision;
   con: Constraints;
+}
+
+interface TurnCache extends TurnPlan {
+  key: string;
   /** 这一回合已经试过、被引擎拒的动作（避免每步重试同一个坏动作） */
   tried: Set<string>;
   /** 这一回合已经造了几个兵。**必须有上限**，否则钱会被换成兵、一个兵都不走 */
@@ -122,6 +126,17 @@ function seeAllOf(s: GameState): boolean {
 export function currentView(s: GameState, me: PlayerId): TurnCache {
   const key = keyOf(s, me);
   if (cache && cache.key === key) return cache;
+  const plan = planTurn(s, me);
+  const { world, decision, con, memory } = plan;
+  writeMemory(s, me, memory);
+  logLane(s, world, con, memory);
+  cache = { world, decision, con, key, tried: new Set(), recruits: 0, combatRecruits: 0 };
+  logSquads(s, me, world, decision, con, memory);
+  return cache;
+}
+
+/** 计算一份计划。只有实际回合提交记忆和日志。 */
+function planTurn(s: GameState, me: PlayerId): TurnPlan & { memory: V4Memory } {
   /*
    * **视野在这里裁一次，然后一路用它。**
    *
@@ -199,11 +214,7 @@ export function currentView(s: GameState, me: PlayerId): TurnCache {
     buildBand: con.buildBand,
     ...laneMemo(s, world, con, decision, mem, s.turn),
   };
-  writeMemory(s, me, nextMem);
-  logLane(s, world, con, nextMem);
-  cache = { key, world, decision, con, tried: new Set(), recruits: 0, combatRecruits: 0 };
-  logSquads(s, world.me, world, decision, con, nextMem);
-  return cache;
+  return { world, decision, con, memory: nextMem };
 }
 
 /** 读记忆。形状是 `types.ts` 里的 `V4Memory` */
@@ -488,13 +499,13 @@ function laneMemo(
    */
   const alreadyDiffed = exchange.length > 0 && exchange[exchange.length - 1]!.turn === turn;
   /* 预警读数：同一道门，一手打一行（阶段 5 §2.2-0，只打日志） */
-  if (!alreadyDiffed && typeof process !== 'undefined' && process.env?.V4_ALERT_LOG) logAlert(s, world, con, decision, turn);
+  if (!alreadyDiffed && v4Env('V4_ALERT_LOG')) logAlert(s, world, con, decision, turn);
   /*
    * **遭遇读数**（阶段 5 §2.6 第 0 步）：`V4_ENCOUNTER_LOG=1` 时每手一行。
    * `够了` = 偏一步就能打到、却没打的人次；`打了` = 本来就打到的人次。
    * 只打日志、不参与判断。`takeEnc()` 会清零，所以一行就是一手。
    */
-  if (typeof process !== 'undefined' && process.env?.V4_ENCOUNTER_LOG) {
+  if (v4Env('V4_ENCOUNTER_LOG')) {
     const tally = takeEnc();
     if (tally.length > 0) {
       /* 人次（一个兵可能被问多次，所以也报"兵数"：用第一手的人头数当分母） */
@@ -734,7 +745,7 @@ function bridgeText(s: GameState, world: World, con: Constraints): string {
 let laneLoggedTurn = -1;
 
 function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): void {
-  if (typeof process === 'undefined' || !process.env?.V4_LANE_LOG) return;
+  if (!v4Env('V4_LANE_LOG')) return;
   /* 一手只打一行：`currentView` 一手内会被重建多次（每花一笔钱一次） */
   if (laneLoggedTurn === s.turn) return;
   laneLoggedTurn = s.turn;
@@ -754,7 +765,7 @@ function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): v
   const gone = waves.filter((w) => w.end === 'gone').length;
   const last = open.at(-1);
   const gap = cid ? mem.lineGap?.[cid] : undefined;
-  process.stderr.write(
+  v4Say(
     `[lane] T=${s.turn} ${cid ?? '-'} front=${lane?.front ?? '-'} 接火=${lane?.engaged ?? '-'} road=${lane?.road ?? '-'} make=${lane?.make ?? '-'}` +
       ` · 批 ${waves.length}批(并${merged}光${wiped}撤${withdrawn}失${gone})` +
       `${open.length > 0 ? ` · ${open.slice(-4).map(waveBrief).join(' ; ')}` : ' · 无在途批'}` +
@@ -777,13 +788,13 @@ function logLane(s: GameState, world: World, con: Constraints, mem: V4Memory): v
       .filter((u): u is Unit => !!u)
       .map((u) => `${u.x},${u.y}`)
       .join(' ');
-    process.stderr.write(
+    v4Say(
       `[build] T=${s.turn} 岸(${bq.at?.x ?? '-'},${bq.at?.y ?? '-'}) 建(${bq.buildAt?.x ?? '-'},${bq.buildAt?.y ?? '-'}) 工兵@${pos}\n`,
     );
   }
   const reps = bandReports(s, world, con, mem);
   if (reps.length > 0) {
-    process.stderr.write(
+    v4Say(
       `[band] T=${s.turn} ` +
         reps
           .map(
@@ -941,6 +952,17 @@ export function aiNextActionV4(
   _budget: typeof DEFAULT_BUDGET = DEFAULT_BUDGET,
   rejected: ReadonlySet<string> = new Set(),
 ): Action | null {
+  /*
+   * **接管层优先**（2026-12-01，和 v1 / v3 完全同一行）。
+   *
+   * 这正是"接管高于 AI"这个设计的收益：v4 是一套完全不同的架构
+   * （优先级流水线而不是打分表），接入接管层**只需要这一行**。
+   * 以后再来 v5、v6，也是这一行。
+   */
+  const claimed = nextClaimedAction(s, rejected);
+  if (claimed) return claimed;
+  primeUnitClaims(s);
+
   const me = s.current;
   const view = currentView(s, me);
   const { world, con } = view;
@@ -961,12 +983,15 @@ export function aiNextActionV4(
   const usable = (a: Action | null): a is Action =>
     !!a && !rejected.has(aiActionKey(a)) && !view.tried.has(aiActionKey(a));
 
+  const rebuild = plannedRebuild(s, con);
+  if (usable(rebuild)) return rebuild;
+
   /* ① 让开：站在 keepClear 上的战斗单位（经济兵也照办，它们同样会堵产兵格） */
   for (const u of s.units.filter((x) => x.owner === me)) {
     /* 本回合已经动过的跳过：新兵出生就在产兵格上，且它的行动已经用掉了。
      * 不跳过的话，这里会一直给它派"让开"，然后被引擎反复拒（实测每回合空烧十几次） */
     if (u.moved || u.acted) continue;
-    if (!con.keepClear.includes(u.y * s.w + u.x)) continue;
+    if (!con.keepClear.includes(u.y * boardOf(s, EARTH).w + u.x)) continue;
     /*
      * **有临时调令的挡路兵排在最后走**（2026-11-25，9.18 的收尾）。
      *
@@ -1345,8 +1370,9 @@ export function v4Snapshot(s: GameState, me: PlayerId): {
   /** W3.6 第 5 步：采购要造到多少人（编制之和 + 一支预备队） */
   bandNeed?: Constraints['bandNeed'];
 } {
-  const v = currentView(s, me);
-  return {
+  const v = planTurn(s, me);
+  const { memory } = v;
+  return structuredClone({
     decision: v.decision,
     /* `ids` 只给诊断用（看清楚一支队到底装了谁）；判断一律只看 id/order/n */
     squads: v.con.squads.map((q) => ({ id: q.id, order: q.order, n: q.unitIds.length, ids: q.unitIds })),
@@ -1355,13 +1381,13 @@ export function v4Snapshot(s: GameState, me: PlayerId): {
     upgrade: v.con.upgrade,
     upgradeBlocked: v.con.upgradeBlocked,
     lane: v.con.lane,
-    waves: memoryOf(s, me).waves ?? [],
-    lineGap: memoryOf(s, me).lineGap ?? {},
-    exchangeByCity: memoryOf(s, me).exchangeByCity ?? {},
-    exchange: memoryOf(s, me).exchange ?? [],
-    bands: bandReports(s, v.world, v.con, memoryOf(s, me)),
+    waves: memory.waves ?? [],
+    lineGap: memory.lineGap ?? {},
+    exchangeByCity: memory.exchangeByCity ?? {},
+    exchange: memory.exchange ?? [],
+    bands: bandReports(s, v.world, v.con, memory),
     bandNeed: v.con.bandNeed,
-  };
+  });
 }
 
 /** `AI_MAX_STEPS` 在这个文件里只是给探针看的常量，别在这里循环 */
@@ -1432,7 +1458,7 @@ function bottleneckOf(
   const size = city.size ?? 2;
   const center = { x: city.x + Math.floor(size / 2), y: city.y + Math.floor(size / 2) };
   const field = world.stepsFrom(center);
-  const at = (u: { x: number; y: number }): number => field[u.y * s.w + u.x] ?? Infinity;
+  const at = (u: { x: number; y: number }): number => field[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
   const lead = [...units].sort((a, c) => at(a) - at(c))[0]!;
   let cur = { x: lead.x, y: lead.y };
   let best = { x: cur.x, y: cur.y, w: Infinity };
@@ -1447,7 +1473,7 @@ function bottleneckOf(
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const nx = cur.x + dx;
       const ny = cur.y + dy;
-      if (field[ny * s.w + nx] === d - 1) {
+      if (field[ny * boardOf(s, EARTH).w + nx] === d - 1) {
         next = { x: nx, y: ny };
         break;
       }

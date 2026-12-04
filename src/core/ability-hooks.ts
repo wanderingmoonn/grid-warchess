@@ -23,7 +23,7 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
 
 /** 四邻方向。规则层到处都要用，放这里省得扩展自己再抄一份 */
@@ -33,9 +33,6 @@ export const DIRS: ReadonlyArray<readonly [number, number]> = [
   [0, 1],
   [0, -1],
 ];
-
-/** 燃烧最多叠几层。命中类能力与回合结算共用同一个上限 */
-export const BURN_MAX_LAYERS = 3;
 
 /** 面板上一条算式："指挥光环 +2" */
 export interface StatItem {
@@ -48,14 +45,35 @@ export interface StatItem {
  *
  * 由 rules.ts 注入，而不是让扩展文件去 `import { canStandAt } from './rules.ts'`——
  * rules 引扩展、扩展引 rules，就成了运行时循环依赖。
+ *
+ * ── 2026-12-02：吃坐标的方法多了一个 `board` ──────────────────────────
+ *
+ * 以前签名是 `tileAt(s: GameState, x, y)`——只有 `s`，于是"哪张图"这件事
+ * 要么默认地球（月球上静默错），要么靠调用方塞一个 `c.view`（那张图的替身）。
+ * 两种写法并存，就一定有人选错那个，而且**地球上永远看不出错**。
+ *
+ * 现在 `board` 是**必填**的第二个参数：
+ *
+ *   · 手里有单位 `u` → `api.tileAt(s, boardIdOf(u), x, y)`
+ *   · 在能力/技能里 → `api.tileAt(c.state, c.board, x, y)`
+ *
+ * `boardIdOf` 从 `core/board.ts` 引，单位自己知道自己在哪张图，
+ * 所以这个写法**自己能证明对**，不依赖"是不是碰巧指到了那张图"。
+ *
+ * 为什么 `s` 还留着：这张接口是**单个对象**（`abilityApi`），方法里拿不到
+ * "当前是哪一局"。多传一个 `board` 就够清楚了，为此引入可变全局反而更糟。
+ *
+ * 吃 `Unit` 的那些方法（`tileOf` / `spawnNear` / `isAirborne` …）不用改：
+ * 单位自带 board，它们本来就对。
  */
 export interface AbilityApi {
   utype(s: GameState, id: string): UnitTypeDef;
-  tileAt(s: GameState, x: number, y: number): { terrain: Terrain } | null;
+  /** 某一格的格信息。`board` 必填——见上面接口注释。 */
+  tileAt(s: GameState, board: BoardId, x: number, y: number): { terrain: Terrain } | null;
   distance(a: { x: number; y: number }, b: { x: number; y: number }): number;
   strikeDistance(s: GameState, a: Unit, b: Unit): number;
   /**
-   * 这一格能不能站。
+   * 这一格能不能站（在 `board` 那张图上）。
    *
    * `ignoreUnits: true` 只判地形与层，不管这一格有没有人——
    * 传送这类"一群人同时换位置"的效果必须在**所有人都还没挪过去**的时候校验，
@@ -63,6 +81,7 @@ export interface AbilityApi {
    */
   canStandAt(
     s: GameState,
+    board: BoardId,
     x: number,
     y: number,
     type: string,
@@ -70,15 +89,10 @@ export interface AbilityApi {
   ): boolean;
   freeNeighbor(s: GameState, u: Unit, type: string): { x: number; y: number } | null;
   /**
-   * `u` 所在那张图的只读视角。手边没有 ctx（比如就绪检查回调）时用它：
-   * `const view = api.viewOf(s, u)`，之后 `api.tileAt(view, x, y)` 就是对的。
-   */
-  viewOf(s: GameState, u: Unit): GameState;
-  /**
    * `u` 脚下那一格的地形（**按它所在的那张图**取）。
    *
-   * 比 `tileAt(s, u.x, u.y)` 多知道一件事：u 在哪张图。地球之外的图上，
-   * 后者拿到的是"地球上同一坐标"的地形，而且不会报错。
+   * 吃 `Unit` 而不是 `(board, x, y)`：这两种写法里，前者的 board 是
+   * 单位自己带的，扩展开不可能传错。
    */
   tileOf(s: GameState, u: Unit): { terrain: Terrain } | null;
   /**
@@ -104,8 +118,14 @@ export interface AbilityApi {
    * **扩展不该自己往 `extraAbilities` 里塞**：那个字段是永久的，塞进去就再也拿不出来了。
    */
   grantTempAbility(s: GameState, u: Unit, ids: string[], turns: number): void;
-  /** 把一片格子临时改成某种地形，`turns` 回合后自动还原；返回实际改了几格 */
-  patchTerrain(s: GameState, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number): number;
+  /**
+   * 把一片格子临时改成某种地形，`turns` 回合后自动还原；返回实际改了几格。
+   *
+   * `board` 是必填的（2026-12-02 改）：以前只有 `s`，扩展传 `c.view`（可能是
+   * 月球投影）时，写入落在**地球**那一格——月球没变、地球凭空长树。
+   * 现在读、写、记三处都认这一张图，别再用"传投影、写真相"的写法。
+   */
+  patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number): number;
   /** 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球 */
   spawn(
     s: GameState,
@@ -200,7 +220,7 @@ export interface AbilityApi {
    */
   convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string): void;
   /** 算一下这个单位打那个单位能造成多少伤害 */
-  computeDamage(s: GameState, attacker: Unit, defender: any, isCounter?: boolean): number;
+  computeDamage(s: GameState, attacker: Unit, defender: BoardUnit, isCounter?: boolean): number;
   /** 算一下这个单位现在的溅射半径 */
   splashRadiusOf(s: GameState, u: Unit): number;
   attacksPerTurn(s: GameState, u: Unit): number;
@@ -216,6 +236,9 @@ export interface AbilityApi {
   killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?: string): void;
   /** 摧毁一座城市：变废墟、挤出守军、写战报。幂等（已废墟的再打不生效）。 */
   destroyCity(s: GameState, city: City, attackerOwner: PlayerId): void;
+  sameTeam(s: GameState, a: PlayerId, b: PlayerId): boolean;
+  /** 对城墙造成直伤并在耐久耗尽时结算破城。 */
+  hurtCity(s: GameState, city: City, amount: number, source: Unit, kind?: string): number;
   /** 把这一格记进战斗烈度（供被攻击方下回合闪红） */
   /**
    * 给"战况烈度"记一格。
@@ -226,7 +249,16 @@ export interface AbilityApi {
    */
   noteHeat(s: GameState, x: number, y: number, board?: BoardId): void;
   isAirborne(s: GameState, u: Unit): boolean;
-  unitsAt(s: GameState, x: number, y: number): Unit[];
+  /**
+   * 这一格上有哪些单位（**只看 `board` 那张图**）。
+   *
+   * 2026-12-02 加了 `board`：原来签名只有 `(s, x, y)`，于是月面上同一个
+   * 坐标站着一个地球单位时，扩展会以为"这格已经有人"——`sky-step`
+   * 就在这上面栽过（上下层的判断被另一个图上的人挡住了）。
+   *
+   * 扩展一律传 `c.board`；手里有单位时传 `boardIdOf(u)`。
+   */
+  unitsAt(s: GameState, board: BoardId, x: number, y: number): Unit[];
   /** 算上扩展规则后的剩余移动力（已扣除 moveSpent） */
   movePower(s: GameState, u: Unit): number;
 }
@@ -252,18 +284,23 @@ export type Side = 'attacker' | 'defender';
 export interface HookCtx {
   state: GameState;
   /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
+   * 能力的主人在哪张图。
    *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
+   * ── 2026-12-02：原来是 `view: GameState`（那张图的替身），已删 ────────
    *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
+   * 删它的理由不是"不好用"，是**它和 `state` 长得一模一样**：都有 `.tiles` /
+   * `.w` / `.units`，没有任何东西能拦住"顺手用 state 查格子"。而
+   * `api.tileAt(c.state, x, y)` 在地球上永远是对的，只在月球/空间站上错，
+   * 不报错、不崩，只是结果不对——这类错查起来最贵。
    *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
+   * 现在只有一种写法：
+   *
+   *   api.tileAt(c.board, x, y)
+   *   api.canStandAt(c.board, x, y, type)
+   *
+   * `c.board` 就在手边，不需要再"想起要去拿 view"。
    */
-  view: GameState;
+  board: BoardId;
   /** 能力的主人 */
   self: Unit;
   /** 对面那个；没有对手的场合（面板数值）为 undefined */
@@ -307,6 +344,8 @@ export interface HookCtx {
  * 这一条让面板预览和 AI 试算可以随便调用它们。
  */
 export interface Staged<C> {
+  /** 攻击方钩子可以作用于固定城墙。 */
+  againstCity?: boolean;
   stage: number;
   apply: (c: C) => void;
 }
@@ -467,19 +506,8 @@ export interface SplashHitCtx {
 
 export interface DeathCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   /** 倒下的那个 */
   victim: Unit;
   killer: Unit | undefined;
@@ -516,28 +544,59 @@ export interface DamagedCtx {
  */
 export interface TurnEndCtx {
   state: GameState;
-  /** 自己那张图的只读视角 */
-  view: GameState;
+  /** 自己那张图（2026-12-02：原来是 `view: GameState`，已删） */
+  board: BoardId;
   self: Unit;
   owner: PlayerId;
   api: AbilityApi;
+  /**
+   * 把单位自己的血扣掉（不吃护甲、不触发受伤钩子）。
+   *
+   * 由规则层注入（`runStaged` 那条路会带上它），和扩展层的 `TurnEndCtx.hurt`
+   * 是同一件事——但**能力比扩展早写两年**，那条 ctx 上没有它，所以补在这里。
+   * 归零之后照旧由 `sweepDead` 清场：能力不自己删单位。
+   */
+  hurt: (u: Unit, amount: number) => void;
+}
+
+/**
+ * 「这一回合开过火」的标记：写在单位的 `custom` 口袋里，不占 `Unit` 字段。
+ *
+ * 谁需要它：太空包的「导弹类」——它要区分"我自己打完收的场"（不殉爆）
+ * 和"别人把我打下来的"（要炸），判据就是这一个回合号。
+ *
+ * 为什么放在这个文件、又为什么要核心来记：**"这一回合开过火"是引擎的事实**，
+ * 任何扩展都可能想问；而核心写它的时候不能认识"导弹"这个词。
+ * 所以核心只负责"记一个号"（`markFiredTurn`）和"换回合时抹掉"
+ * （`clearFiredTurn`），至于这个号怎么解释，由扩展自己判。
+ *
+ * 键名带 `firedTurn`：`custom` 是所有扩展共用的一个口袋，名字撞了会互相覆盖。
+ */
+export const FIRED_TURN_KEY = 'firedTurn';
+
+/** 记下"这一回合开过火"（由规则层在攻击结算里调） */
+export function markFiredTurn(u: Unit, turn: number): void {
+  u.custom = { ...(u.custom ?? {}), [FIRED_TURN_KEY]: turn };
+}
+
+/** 读"最后一次开火是哪回合"（没开过火返回 undefined） */
+export function firedTurnOf(u: Unit): number | undefined {
+  const v = u.custom?.[FIRED_TURN_KEY];
+  return typeof v === 'number' ? v : undefined;
+}
+
+/** 换回合时抹掉（由规则层的 `resetUnitsFor` 调） */
+export function clearFiredTurn(u: Unit): void {
+  if (!u.custom || !(FIRED_TURN_KEY in u.custom)) return;
+  const rest = { ...u.custom };
+  delete rest[FIRED_TURN_KEY];
+  u.custom = rest;
 }
 
 export interface KillCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   /** 击杀者（攻方） */
   self: Unit;
   victim: Unit;
@@ -547,19 +606,8 @@ export interface KillCtx {
 
 export interface StrikeCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   self: Unit;
   target: Unit;
   /** 这一下真打出来的伤害 */
@@ -604,19 +652,8 @@ export interface MagicCtx {
 
 export interface TurnStartCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   self: Unit;
   /** 自己的那一方 */
   owner: PlayerId;
@@ -754,8 +791,18 @@ export interface AuraSpec {
   maxLayers?: number;
 }
 
+export type BaseStatKey = 'ownArmor' | 'magicResistance' | 'finalMove';
+
+export interface BaseStatModifier {
+  label: string;
+  /** 返回 undefined 时能力未生效，也不会产生面板明细。 */
+  modify: (def: UnitTypeDef, unit: Unit, value: number) => number | undefined;
+}
+
 /** 一条能力能挂的全部钩子。没实现的部分留空即可。 */
 export interface AbilityHooks {
+  /** 只取兵种天赋。移动力在地形环境之后、扣除已走步数之前计算。 */
+  baseStats?: Partial<Record<BaseStatKey, BaseStatModifier>>;
   /**
    * 面板显示用的名字。不写就按属性派生一个兜底名。
    * 数据里写了就用数据的——"将军光环"和"指挥光环"可以各自显示。
@@ -886,6 +933,11 @@ export interface AbilityHooks {
   detect?: (c: DetectCtx) => number;
   /** 免疫溅射 */
   immuneSplash?: boolean;
+  /**
+   * 免疫不超过此等级的负面状态（1 = 免疫一级 debuff：中毒 / 灼烧 / 减速 / 诅咒；
+   * 咒缚 / 迟缓 / 熔甲等二级及以上负面状态照常生效）。
+   */
+  immuneDebuffTier?: number;
   /** false = 不能被治疗（机械） */
   healable?: boolean;
   /** 不引发反击（先手） */

@@ -32,6 +32,15 @@ jobs:
       - name: 类型检查
         run: npx tsc --noEmit
 
+      # 多图护栏：谁再把地球当成唯一那张图（裸用 s.tiles / idx / tileAt …），
+      # 这里直接红。
+      #
+      # 2026-12-02 起是**零容忍**：债务已经清零，基线文件也删了。
+      # 不是说"不许超过历史数字"，是"一处都不许有"。
+      # 写地球专用代码用 earthW/earthH/earthTiles；知道是哪张图用 boardOf/idxOn。
+      - name: 多图护栏（零容忍）
+        run: npm run lint:boards
+
       - name: 规则内核测试
         run: npm run test:rules
 
