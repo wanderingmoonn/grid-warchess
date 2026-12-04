@@ -92,7 +92,7 @@ import {
   bestWeaponFor,
 } from './armor-ai.ts';
 import { cityWorksRecruitBonus } from './city-works.ts';
-import { royalComboBonus } from './fantasy-ai.ts';
+import { royalComboBonus } from './fantasy/ai.ts';
 import { canUseType, eraWindowOk } from './draft.ts';
 import { isArmed, orderDirectiveOf } from './rules.ts';
 import { neutralFacilities } from './city.ts';

@@ -1,6 +1,6 @@
-import { HERO_DIVE, HERO_ELEMENT } from './fantasy-packs.ts';
-import type { HitCtx } from './ability-hooks.ts';
-import type { Unit } from './types.ts';
+import { HERO_DIVE, HERO_ELEMENT } from './packs.ts';
+import type { HitCtx } from '../ability-hooks.ts';
+import type { Unit } from '../types.ts';
 
 export const BURN_MAX_LAYERS = 3;
 

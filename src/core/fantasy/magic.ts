@@ -30,9 +30,10 @@
  * 和核心原来的顺序**逐字对应**（原来是「加魔法 → 乘元素 → 乘护壁」）。
  */
 
-import type { GameState, Unit, UnitTypeDef } from './types.ts';
-import type { Element } from './types.ts';
-import type { AbilityApi } from './ability-hooks.ts';
+import type { GameState, Unit, UnitTypeDef } from '../types.ts';
+import type { Element } from '../types.ts';
+import type { AbilityApi } from '../ability-hooks.ts';
+import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../magic-fields.ts';
 
 /** 这个文件需要的最小上下文：和一个伤害钩子拿到的差不多 */
 export interface MagicCalcCtx {
@@ -69,13 +70,13 @@ export interface MagicCalcCtx {
  * **和核心的 `magicAtkOf` 逐字相同**——搬的是"这套规则归谁"，不是"换个算法"。
  */
 export function magicAtkOfUnit(s: GameState, u: Unit, utype: (s: GameState, id: string) => UnitTypeDef): number {
-  return (utype(s, u.type).magicAtk ?? 0) + (u.magicAtkBonus ?? 0);
+  return magicAtkOfDef(utype(s, u.type)) + (u.magicAtkBonus ?? 0);
 }
 
 /** 单位的魔法抗性 = 兵种魔抗 + 临时加成。和核心 `magicResOf` 逐字相同。 */
 export function magicResOfUnit(s: GameState, u: Unit, utype: (s: GameState, id: string) => UnitTypeDef): number {
   const def = utype(s, u.type);
-  return (def.magicRes ?? 0) + (u.magicResBonus ?? 0);
+  return magicResOfDef(def) + (u.magicResBonus ?? 0);
 }
 
 /**
@@ -112,7 +113,7 @@ export function elementOfUnit(
   u: Unit,
   utype: (s: GameState, id: string) => UnitTypeDef,
 ): Element | undefined {
-  return u.element ?? utype(s, u.type).element;
+  return u.element ?? elementOfDef(utype(s, u.type));
 }
 
 /**
@@ -151,8 +152,8 @@ export function sameElementWard(
   const warder = c.warder;
   if (!warder) return damage;
   // 「自己怕不怕」读挨打方；「来的是什么属性」读出手方
-  const own = warder.element ?? c.api.utype(c.state, warder.type).element;
-  const incoming = c.attacker.element ?? c.api.utype(c.state, c.attacker.type).element;
+  const own = warder.element ?? elementOfDef(c.api.utype(c.state, warder.type));
+  const incoming = c.attacker.element ?? elementOfDef(c.api.utype(c.state, c.attacker.type));
   if (!incoming || !own || incoming !== own) return damage;
   return Math.round(damage * 0.5);
 }
@@ -181,7 +182,7 @@ export function magicAndElementOf(c: MagicCalcCtx): {
 
   const el = elementOfUnit(c.state, c.attacker, c.api.utype);
   const def = c.defender ? c.api.utype(c.state, c.defender.type) : undefined;
-  const withElement = elementMul(withMagic, el, def?.weak, def?.resist);
+  const withElement = elementMul(withMagic, el, def ? weakOfDef(def) : undefined, def ? resistOfDef(def) : undefined);
 
   const final = sameElementWard(withElement, c);
   return { magic, withMagic, withElement, final };

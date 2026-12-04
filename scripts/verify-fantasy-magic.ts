@@ -37,7 +37,8 @@
 import './../src/core/rules.ts';
 import { computeDamage, occupantAt, abilityApi } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { elementMul, magicSegmentOf, magicAtkOfUnit, magicResOfUnit } from '../src/core/fantasy-magic.ts';
+import { elementMul, magicSegmentOf, magicAtkOfUnit, magicResOfUnit } from '../src/core/fantasy/magic.ts';
+import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 
 function openMatch(expansionIds: string[]): GameState {
@@ -82,10 +83,18 @@ function pair(
   const atkDef = s.unitTypes[atkType]!;
 
   const core = computeDamage(s, a, b);
-  const saved = atkDef.magicAtk;
-  atkDef.magicAtk = 0;
+  /*
+   * 2026-12-05：魔攻搬进 traits 了，所以"临时清零"要改 `traits` 里那个键。
+   * 清硬字段已经不管用了（那是 deprecated 的老位置）。
+   */
+  const savedTraits = atkDef.traits as Record<string, unknown> | undefined;
+  const savedAtk = savedTraits?.['fantasy-core:magicAtk'];
+  if (savedTraits) savedTraits['fantasy-core:magicAtk'] = 0;
   const phys = computeDamage(s, a, b);
-  atkDef.magicAtk = saved;
+  if (savedTraits) {
+    if (savedAtk === undefined) delete savedTraits['fantasy-core:magicAtk'];
+    else savedTraits['fantasy-core:magicAtk'] = savedAtk;
+  }
 
   const magicNew = magicSegmentOf({
     state: s,
@@ -120,8 +129,8 @@ function main(): void {
    * 只挑**没有元素的法师**：这样核心链路里魔法段之后没有元素倍率和护壁，
    * `core − phys` 就等于"魔法段原样加了进来"。
    */
-  const plainMages = defs.filter((d) => (d.magicAtk ?? 0) > 0 && !d.element);
-  const plainTargets = defs.filter((d) => !d.element);
+  const plainMages = defs.filter((d) => magicAtkOfDef(d) > 0 && !elementOfDef(d));
+  const plainTargets = defs.filter((d) => !elementOfDef(d));
 
   console.log(`第一层：魔法段本身`);
   console.log(`  无元素的法师：${plainMages.map((d) => d.id).join(', ') || '（没有）'}`);
@@ -185,16 +194,16 @@ function main(): void {
   console.log(`\n第二层：元素倍率（直接验函数，比值口径）`);
   let elemChecked = 0;
   const elemBad: string[] = [];
-  for (const e of defs.filter((d) => d.element)) {
+  for (const e of defs.filter((d) => elementOfDef(d))) {
     for (const t of defs) {
-      const w = t.weak?.[e.element!];
-      const r = t.resist?.[e.element!];
+      const w = weakOfDef(t)[elementOfDef(e)!];
+      const r = resistOfDef(t)[elementOfDef(e)!];
       if (!w && !r) continue;
-      const got = elementMul(100, e.element, t.weak, t.resist);
+      const got = elementMul(100, elementOfDef(e), weakOfDef(t), resistOfDef(t));
       const want = 100 * (w && w > 0 ? w : 1) * (r ?? 1);
       elemChecked += 1;
       if (Math.abs(got - want) > 1e-9) {
-        elemBad.push(`${e.id}(${e.element}) 打 ${t.id}：期望 ${want}，得到 ${got}`);
+        elemBad.push(`${e.id}(${elementOfDef(e)}) 打 ${t.id}：期望 ${want}，得到 ${got}`);
       }
     }
   }
@@ -221,8 +230,8 @@ function main(): void {
       const atkNew = magicAtkOfUnit(s, withBonus, abilityApi.utype);
       const resNew = magicResOfUnit(s, withBonus, abilityApi.utype);
       statChecked += 1;
-      if (atkNew !== (d.magicAtk ?? 0) + 7) statBad.push(`${d.id} 魔攻：期望 ${(d.magicAtk ?? 0) + 7}，得到 ${atkNew}`);
-      if (resNew !== (d.magicRes ?? 0) + 9) statBad.push(`${d.id} 魔抗：期望 ${(d.magicRes ?? 0) + 9}，得到 ${resNew}`);
+      if (atkNew !== magicAtkOfDef(d) + 7) statBad.push(`${d.id} 魔攻：期望 ${magicAtkOfDef(d) + 7}，得到 ${atkNew}`);
+      if (resNew !== magicResOfDef(d) + 9) statBad.push(`${d.id} 魔抗：期望 ${magicResOfDef(d) + 9}，得到 ${resNew}`);
       continue;
     }
     const withBonus = { ...u, magicAtkBonus: 7, magicResBonus: 9 } as Unit;
@@ -230,8 +239,8 @@ function main(): void {
     const resNew = magicResOfUnit(s, withBonus, abilityApi.utype);
     statChecked += 1;
     // ★ 用非默认值 7 / 9：默认值 0 抓不住"加成没读进来"这种错
-    if (atkNew !== (d.magicAtk ?? 0) + 7) statBad.push(`${d.id} 魔攻：期望 ${(d.magicAtk ?? 0) + 7}，得到 ${atkNew}`);
-    if (resNew !== (d.magicRes ?? 0) + 9) statBad.push(`${d.id} 魔抗：期望 ${(d.magicRes ?? 0) + 9}，得到 ${resNew}`);
+    if (atkNew !== magicAtkOfDef(d) + 7) statBad.push(`${d.id} 魔攻：期望 ${magicAtkOfDef(d) + 7}，得到 ${atkNew}`);
+    if (resNew !== magicResOfDef(d) + 9) statBad.push(`${d.id} 魔抗：期望 ${magicResOfDef(d) + 9}，得到 ${resNew}`);
     clear(s, u);
   }
   console.log(`  对比 ${statChecked} 个兵种`);

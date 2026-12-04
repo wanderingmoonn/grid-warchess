@@ -1,11 +1,11 @@
-import { DIRS } from './ability-hooks.ts';
-import type { AbilityApi } from './ability-hooks.ts';
-import { boardIdOf } from './board.ts';
-import { canPay, costLabel, missingLabel, payRes } from './resources.ts';
-import { addSkillPart } from './skill-decl.ts';
-import type { BoardId, FallenRecord, GameState, Unit, UnitTypeDef } from './types.ts';
-import { unitsOnBoard } from './query.ts';
-import type { SkillCtx } from './skill-hooks.ts';
+import { DIRS } from '../ability-hooks.ts';
+import type { AbilityApi } from '../ability-hooks.ts';
+import { boardIdOf } from '../board.ts';
+import { canPay, costLabel, missingLabel, payRes } from '../resources.ts';
+import { addSkillPart } from '../skill-decl.ts';
+import type { BoardId, FallenRecord, GameState, Unit, UnitTypeDef } from '../types.ts';
+import { unitsOnBoard } from '../query.ts';
+import type { SkillCtx } from '../skill-hooks.ts';
 
 /**
  * 读技能自己的数值包 `custom.fx`。

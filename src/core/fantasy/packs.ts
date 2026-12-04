@@ -28,11 +28,11 @@
  *   召唤物占不了编制却也不能当主力、英雄贵在解锁而不是贵在面板。
  */
 
-import { earthW, earthH, earthTiles } from './query.ts';
-import { boardIdOf } from './board.ts';
-import './fantasy-skills.ts';
-import { BURN_MAX_LAYERS, applyFantasySkillBuffHit } from './fantasy-hit.ts';
-import { distBetweenUnits, isActiveCity } from './query.ts';
+import { earthW, earthH, earthTiles } from '../query.ts';
+import { boardIdOf } from '../board.ts';
+import './skills.ts';
+import { BURN_MAX_LAYERS, applyFantasySkillBuffHit } from './hit.ts';
+import { distBetweenUnits, isActiveCity } from '../query.ts';
 import {
   ARMOR_STAGE,
   DAMAGE_STAGE,
@@ -41,16 +41,16 @@ import {
   STRIKE_STAGE,
   TURN_START,
   auraTargets,
-} from './ability-hooks.ts';
-import type { AbilityApi } from './ability-hooks.ts';
-import { elementOfDef } from './magic-fields.ts';
-import type { AbilityDef } from './abilities.ts';
-import type { Expansion } from './expansions.ts';
-import { addMark, markCountOf, marksAt } from './marks.ts';
-import type { MarkKindDef } from './marks.ts';
-import { registerStatus, claimStatuses, purgeDebuffs } from './statuses.ts';
-import { addSkillPart } from './skill-decl.ts';
-import type { GameState, Unit, UnitTypeDef } from './types.ts';
+} from '../ability-hooks.ts';
+import type { AbilityApi } from '../ability-hooks.ts';
+import { elementOfDef } from '../magic-fields.ts';
+import type { AbilityDef } from '../abilities.ts';
+import type { Expansion } from '../expansions.ts';
+import { addMark, markCountOf, marksAt } from '../marks.ts';
+import type { MarkKindDef } from '../marks.ts';
+import { registerStatus, claimStatuses, purgeDebuffs } from '../statuses.ts';
+import { addSkillPart } from '../skill-decl.ts';
+import type { GameState, Unit, UnitTypeDef } from '../types.ts';
 
 /* ==========================================================================
  * 一、这个包自己的两条持续状态（中毒 / 灼烧）

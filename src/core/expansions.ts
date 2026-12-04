@@ -41,7 +41,7 @@ import type { AiGoal } from './ai-goal.ts';
 // 五个时代兵种包放在单独文件里：六十多个单位的数据摆在这里会把钩子表淹掉。
 // 循环依赖是安全的——那边只 `import type`，运行时没有回指。
 import { ERA_ARMS } from './era-packs.ts';
-import { FANTASY } from './fantasy-packs.ts';
+import { FANTASY } from './fantasy/packs.ts';
 import { CITY_WORKS } from './city-works.ts';
 import { SEASONS } from './seasons/index.ts';
 import { SPACE_AGE } from './space/space-age.ts';
