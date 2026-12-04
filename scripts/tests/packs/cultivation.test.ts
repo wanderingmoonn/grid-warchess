@@ -8,7 +8,7 @@ import { SPIRIT_STONE } from '../../../src/core/cultivation/resources.ts';
 import { nextUpgradeCost } from '../../../src/core/config.ts';
 // GameState 只在 nextTurn/unitOf 的签名里当类型用；@ts-nocheck 关掉了检查，
 // 但漏了真 import 的话，将来取消 nocheck 会一次冒出十几个报错。
-import type { GameState } from '../../../src/core/types.ts';
+import type { GameState, Unit } from '../../../src/core/types.ts';
 import { skillsOf } from '../../../src/core/query.ts';
 import {
   getExp,
@@ -3761,7 +3761,8 @@ export function run() {
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(3)); // 4 期
     teachSpell(mage, spellOf('yi-yuan-fu-shi')!);
-    rootFor(abilityApi.putStatus, mage, 2);
+    // 2026-12-04：`putStatus` 加了 `state`，`rootFor` 只收三参数的口子
+    rootFor((u, k, n) => abilityApi.putStatus(s, u, k, n), mage, 2);
     assert.ok(isRooted(mage), '先挂个定身');
 
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'yi-yuan-fu-shi' });
@@ -3784,8 +3785,9 @@ export function run() {
      * 这条用例现在验的是**真路径**：如果 putStatus 不挡负面，
      * 下面两条断言就会红。
      */
-    stunFor(abilityApi.putStatus, caster, 2);
-    rootFor(abilityApi.putStatus, caster, 2);
+    const put = (u: Unit, k: string, n: number) => abilityApi.putStatus(r.state, u, k, n);
+    stunFor(put, caster, 2);
+    rootFor(put, caster, 2);
     assert.ok(!isStunned(caster), '麻痹挂不上');
     assert.ok(!isRooted(caster), '定身挂不上');
 
@@ -3797,10 +3799,10 @@ export function run() {
      * 实际一条核心负面都挡不住。
      */
     for (const key of ['poison', 'burn', 'curse', 'slow']) {
-      assert.equal(abilityApi.putStatus(caster, key, 3), false, `负面「${key}」该被诸邪辟易挡住`);
+      assert.equal(abilityApi.putStatus(r.state, caster, key, 3), false, `负面「${key}」该被诸邪辟易挡住`);
     }
     // 增益不该被挡：挡了会变成"开了诸邪辟易就吃不了药"
-    assert.equal(abilityApi.putStatus(caster, 'spell-ti-shu', 2), true, '增益「体术」照常贴得上');
+    assert.equal(abilityApi.putStatus(r.state, caster, 'spell-ti-shu', 2), true, '增益「体术」照常贴得上');
   });
 
   test('破碎虚空：射程拉满、攻击次数翻倍', () => {

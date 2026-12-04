@@ -482,9 +482,15 @@ registerSkillEffect('blast', (c) => {
   const notes: string[] = [];
   for (const v of cast.victims) {
     if (v.hp <= 0) continue;
-    if (p.stun) stunFor(c.api.putStatus, v, p.stun);
-    if (p.root) rootFor(c.api.putStatus, v, p.root);
-    if (p.sunder) timedStatusFor((u, k, n) => c.api.putStatus(u, k, n), v, 'sunder', p.sunder);
+    /*
+     * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 1 步）：`putStatus` 加了 `s`，
+     * 这里用一个绑好的函数把它收成一个三参数的口子，再交给 `stunFor` / `rootFor` /
+     * `timedStatusFor`——那三个只负责"回合数 +1"，不该知道 `state`。
+     */
+    const put = (u: Unit, k: string, n: number) => c.api.putStatus(c.state, u, k, n);
+    if (p.stun) stunFor(put, v, p.stun);
+    if (p.root) rootFor(put, v, p.root);
+    if (p.sunder) timedStatusFor(put, v, 'sunder', p.sunder);
     // 先击退再击落：落点按最终位置算，撞到的人才是真的被压到的那个
     if (p.knockback) knockback(c, v, cast.point, p.knockback);
     if (p.downAir) knockDown(c, v, notes);

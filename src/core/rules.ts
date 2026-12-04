@@ -469,7 +469,7 @@ export const abilityApi: AbilityApi = {
   hashPick,
   hasAbility: (s, u, id) => hasAbilityOn(s, u, id),
   canBeHealed: (s, u) => canBeHealed(utype(s, u.type), u.extraAbilities), 
-  putStatus: (target, key, turns) => {
+  putStatus: (s, target, key, turns) => {
     /*
      * 2026-12-04 第 11 步：这里原来是**第二份**贴状态实现。
      *
@@ -477,16 +477,34 @@ export const abilityApi: AbilityApi = {
      * 有两个答案：核心自己贴（`putStatusOn`）会判免疫，扩展贴
      * （这里）不判。诸邪辟易"免疫减益"挡不住扩展贴的状态，根子就在这。
      *
-     * 现在直接转给 `putStatusOn`——但那边需要 `GameState` 来查免疫，
-     * 而这个接口拿不到（签名只有 `target`）。所以免疫判断只用
-     * "目标身上有没有挡负面的状态"这一半，不查兵种表的能力等级。
+     * ── 现在（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 1 步）────────────
      *
-     * ⚠️ 已知缺口：扩展贴状态时**不做等级免疫**（`immuneDebuffTier`）。
-     *    这是这个接口签名缺 `state` 带来的，不是故意漏的。
-     *    要补得改 `AbilityApi.putStatus` 的签名，影响所有扩展调用点，
-     *    属于单独一轮的事（记在进度文档待办里）。
+     * 签名补上了 `s`，所以这里可以直接转 `putStatusOn`：
+     * 注册校验、挡负面、等级免疫三件事都在那一处。
+     * 以前那段"已知缺口：扩展贴状态不做等级免疫"的说明到此作废——
+     * **别再走 `putStatusNoState`**，那是给还没拿到 `s` 的老路径留的。
+     *
+     * `s ?? undefined` 这层兜底是**过渡期专用**，别当成新写法照抄：
+     * 类型上 `s` 是必填的，但运行时还有一批老地方（旧的调用签名、
+     * 以及从外部直接调 `abilityApi` 的脚本）会少传一个参数，
+     * 那样 `(s=undefined, target=状态名, key=回合数)` 全部错位。
+     * 错位后`target` 不是单位对象、查不到免疫，等级免疫仍然生效不了——
+     * **等于什么都没修**。所以在这里显式接住并退回
+     * `putStatusNoState`（第 11 步的行为），同时抛一条警告，
+     * 让还在用旧签名的调用点一眼看得出来。
+     * 等 `grep` 确认全仓库没有旧签名之后，删掉这个分支。
      */
-    return putStatusNoState(target, key, turns);
+    if (s == null) {
+      const rest = [target, key, turns] as unknown[];
+      const t = rest[0] as Unit;
+      const k = rest[1] as string;
+      const n = rest[2] as number;
+      console.warn(
+        `abilityApi.putStatus 少传了 state，退回到不判等级免疫的老路径：状态「${String(k)}」`,
+      );
+      return putStatusNoState(t, k, n);
+    }
+    return putStatusOn(s, target, key, turns);
   },
   addBurnLayer: (target) => addStatusLayer((target.status ??= {}), 'burn') ?? 0,
   hurt: (s, target, amount, opts) => {
@@ -2066,7 +2084,7 @@ function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: numbe
   // 为 onHit 钩子与扩展技能增益绑定带状态免疫校验的 putStatus / addBurnLayer
   const hitApi: AbilityApi = {
     ...abilityApi,
-    putStatus: (t, key, turns) => putStatusOn(s, t, key, turns),
+    putStatus: (_s, t, key, turns) => putStatusOn(s, t, key, turns),
     addBurnLayer: (t) => addBurnLayerOn(s, t),
   };
   const hitCtx: HitCtx = { state: s, self: attacker, target, damage: dmg, api: hitApi, touched };

@@ -9,7 +9,7 @@ export function applyFantasySkillBuffHit(
   _status: NonNullable<Unit['status']>,
   hasElementHook: boolean,
 ): void {
-  const { self, target, api, touched } = ctx;
+  const { state, self, target, api, touched } = ctx;
   /*
    * 2026-12-04 第 7 步：`heroBuff.burnLayers` / `heroBuff.elementHit`
    * 搬进了状态 `hero-dive` / `hero-element`。
@@ -37,7 +37,7 @@ export function applyFantasySkillBuffHit(
   if (hasElementHook) return;
   const elementHit = (self.statusData?.[HERO_ELEMENT] as { element?: string } | undefined)?.element;
   if (elementHit === 'fire') burn();
-  else if (elementHit === 'water' && api.putStatus(target, 'slow', 2)) touched.push('减速');
-  else if (elementHit === 'nature' && api.putStatus(target, 'poison', 3)) touched.push('中毒');
-  else if (elementHit === 'dark' && api.putStatus(target, 'curse', 3)) touched.push('诅咒');
+  else if (elementHit === 'water' && api.putStatus(state, target, 'slow', 2)) touched.push('减速');
+  else if (elementHit === 'nature' && api.putStatus(state, target, 'poison', 3)) touched.push('中毒');
+  else if (elementHit === 'dark' && api.putStatus(state, target, 'curse', 3)) touched.push('诅咒');
 }

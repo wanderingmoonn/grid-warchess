@@ -785,7 +785,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
         {
           stage: HIT_STAGE.status,
           apply: (c) => {
-            if (c.api.putStatus(c.target, 'poison', 3)) c.touched.push('中毒');
+            if (c.api.putStatus(c.state, c.target, 'poison', 3)) c.touched.push('中毒');
           },
         },
       ],
@@ -822,7 +822,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
         {
           stage: HIT_STAGE.status,
           apply: (c) => {
-            if (c.api.putStatus(c.target, 'slow', 2)) c.touched.push('减速');
+            if (c.api.putStatus(c.state, c.target, 'slow', 2)) c.touched.push('减速');
           },
         },
       ],
@@ -839,7 +839,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
         {
           stage: HIT_STAGE.status,
           apply: (c) => {
-            if (c.api.putStatus(c.target, 'curse-deep', 3)) c.touched.push('咒缚');
+            if (c.api.putStatus(c.state, c.target, 'curse-deep', 3)) c.touched.push('咒缚');
           },
         },
       ],
@@ -1215,7 +1215,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
               const n = c.api.addBurnLayer(c.target);
               if (n > 0) c.touched.push(n === 1 ? '点燃' : `点燃 ${n} 层`);
             } else if (own === 'water') {
-              if (c.api.putStatus(c.target, 'slow', 2)) c.touched.push('霜缚');
+              if (c.api.putStatus(c.state, c.target, 'slow', 2)) c.touched.push('霜缚');
             } else if (own === 'nature') {
               const cap = def.maxHp;
               const heal = Math.min(cap - c.self.hp, Math.max(1, Math.round(cap * 0.1)));

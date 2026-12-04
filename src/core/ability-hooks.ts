@@ -146,18 +146,25 @@ export interface AbilityApi {
   /** 能不能被治疗（机械单位不行） */
   canBeHealed(s: GameState, u: Unit): boolean;
   /**
-   * 贴一层持续状态。
+   * 贴一层持续状态。**扩展贴状态只走这一条路。**
    *
-   * `key` 是**任意已注册的状态 id**：内置的（中毒/灼烧/减速/诅咒/咒缚）和扩展用
-   * `registerStatus` 注册的都算。以前这里写死了 5 个字面量，导致扩展能注册状态
-   * 却贴不上去——注册表对外开着，入口却是关的。
+   * `key` 是**任意已注册的状态 id**：核心的（减速）和各扩展用 `registerStatus`
+   * 注册的都算。以前这里写死了 5 个字面量，导致扩展能注册状态却贴不上去——
+   * 注册表对外开着，入口却是关的。
    *
-   * 没注册过的 id 会当场抛错，而不是静默什么都不发生：贴错一个名字查起来
-   * 比崩一次难得多。
+   * `s` 是**2026-12-04 补的**（见 `docs/PLAN-T3-PUTSTATUS-STATE.md`）。
+   * 不带它的时候查不了兵种的能力等级免疫（`immuneDebuffTier`），于是
+   * "能不能贴状态"有两个答案：核心贴会判免疫，扩展贴不判。
+   * 现在两边都过 `putStatusOn` 同一道门。
+   *
+   * 判三件事，任一不过就返回 false、什么都不写：
+   *   ① 这条状态注册过没有（没注册**当场抛错**，不静默）；
+   *   ② 目标兵种有没有「免疫 N 级负面」；
+   *   ③ 目标身上有没有「诸邪辟易」这类挡负面的状态。
    *
    * 返回是否真的贴上了（已有同等或更多的回合数时返回 false，战报就不要报了）。
    */
-  putStatus(target: Unit, key: string, turns: number): boolean;
+  putStatus(s: GameState, target: Unit, key: string, turns: number): boolean;
   /** 点燃一层；返回当前层数，到顶就返回 0 */
   addBurnLayer(target: Unit): number;
   /**

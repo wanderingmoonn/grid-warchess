@@ -16714,7 +16714,7 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
     const me = s.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
     const baseVision = visionOf(s, me);
 
-    assert.equal(abilityApi.putStatus(me, 'test-farsight', 2), true, '自定义状态应该贴得上');
+    assert.equal(abilityApi.putStatus(s, me, 'test-farsight', 2), true, '自定义状态应该贴得上');
     assert.equal(me.status?.['test-farsight'], 2);
 
     assert.equal(visionOf(s, me), baseVision + 2, '实际视野要 +2');
@@ -16722,11 +16722,11 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
     assert.ok(item && item.delta === 2, `面板明细也要 +2，实际是 ${JSON.stringify(item)}`);
 
     // 更短的时长不该覆盖更长的：返回 false，调用方据此不写战报
-    assert.equal(abilityApi.putStatus(me, 'test-farsight', 1), false, '时长不该被缩短');
+    assert.equal(abilityApi.putStatus(s, me, 'test-farsight', 1), false, '时长不该被缩短');
 
     // 没注册过的 id 当场抛错，而不是静默什么都不发生
     assert.throws(
-      () => abilityApi.putStatus(me, 'test-not-registered', 1),
+      () => abilityApi.putStatus(s, me, 'test-not-registered', 1),
       /未注册的状态/,
       '贴一个没注册的状态要报错',
     );
