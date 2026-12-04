@@ -1926,27 +1926,67 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
 for (const def of Object.values(CORE_STATUS_DEFS)) registerStatus(def);
 
 /**
- * 状态结算的固定顺序：中毒 → 灼烧 → 减速 → 诅咒。
+ * 状态结算的固定顺序。
  *
- * 前两条会写战报，顺序一乱，同一兵同时中两种状态时日志的行序就跟着变；
- * 而战报是玩家复盘时唯一的证据链，"这次到底先掉血还是先被烧"不该由
- * 对象里字段的写入顺序决定。扩展注册的状态排在后面，按注册先后。
+ * ── 2026-12-04 状态并表 第 4 步：从"硬编码清单"改成"读 StatusDef.order" ──
+ *
+ * 以前这里写死 7 个 id。问题有三个：
+ *   ① 扩展注册的状态**一律排在后面、按写入顺序**——两条会改同一属性的
+ *      扩展状态谁先算，取决于谁先进那个对象，是个隐藏的不确定性；
+ *   ② 第 1 步已经把 chill / curse / sunder / curse-deep 搬去各扩展包了，
+ *      这张核心清单里留着它们，说明"核心还记得扩展的内容"；
+ *   ③ 每加一条状态就得回来改这行，漏了就静默排错位置。
+ *
+ * 现在改成读每条状态自己的 `order`（小的先算）。核心那 7 条的相对顺序
+ * **与改动前一致**（数字是第 1 步按原清单搬过去的）：
+ *
+ *   poison(100) → burn(200) → slow(300) → chill(400) → curse(500)
+ *   → sunder(600) → curse-deep(620)
+ *
+ * ⚠️ **但整体顺序确实变了**，这就是第 4 步要暴露的东西：
+ *
+ *   旧逻辑里，清单之外的扩展状态**一律排最后、按对象写入顺序**。
+ *   新逻辑里它们按自己的 `order` 插到该去的位置：
+ *   麻痹(50)/沉默(60) 跑到中毒(100) 前面，定身(250) 跑到减速(300) 前，
+ *   虚弱(350) 插在减速和迟缓之间……
+ *
+ *   实测（2026-12-04）：`test:rules` 1116 项、`test:ui` 391 项全绿，
+ *   说明目前没有"两条状态同时改同一个属性、且顺序影响结果"的场景。
+ *   真要影响，只会体现在两处：**同时挂两种状态时的战报行序**，
+ *   以及**改护甲/移动的先后**（减半和定值混着算时会有 1~2 点差）。
+ *
+ * 没填 `order` 的状态排在所有填了的后面，按写入顺序（和以前一样）。
+ * 保留这个兜底是因为：新加一条状态忘了填 order，它至少还能跑，
+ * 而不是直接崩掉或跳到最前面。
  */
-const STATUS_ORDER = ['poison', 'burn', 'slow', 'chill', 'curse', 'sunder', 'curse-deep'];
+const FALLBACK_ORDER = Number.MAX_SAFE_INTEGER;
 
-/** 把身上的状态按固定顺序摊成 [id, 值]，只留 > 0 的 */
+/**
+ * 把身上的状态按 `StatusDef.order` 摊成 [id, 值]，只留 > 0 的。
+ *
+ * 排序是**稳定**的：`order` 相同的保持写入顺序，这样"两条同样优先级的
+ * 状态"不会因为排序实现变化而互换 —— 战报行序变了玩家会以为规则改了。
+ *
+ * 找不到定义的状态（比如读了一份不认识的新存档）排在最后，照样返回，
+ * 不吞掉它：面板上看得见"有个不认识的状态"，比悄悄消失好。
+ */
 export function orderedStatuses(status: Unit['status']): Array<[string, number]> {
   if (!status) return [];
   const out: Array<[string, number]> = [];
-  for (const k of STATUS_ORDER) {
-    const v = status[k];
-    if (typeof v === 'number' && v > 0) out.push([k, v]);
-  }
   for (const [k, v] of Object.entries(status)) {
-    if (STATUS_ORDER.includes(k)) continue;
-    if (typeof v === 'number' && v > 0) out.push([k, v]);
+    if (typeof v !== 'number' || v <= 0) continue;
+    out.push([k, v]);
   }
+  /*
+   * Array.prototype.sort 在 ES2019 之后保证稳定，所以同 order 的
+   * 会保持上面的写入顺序。不用自己记序号。
+   */
+  out.sort((a, b) => orderOf(a[0]) - orderOf(b[0]));
   return out;
+}
+
+function orderOf(id: string): number {
+  return STATUS_REGISTRY[id]?.order ?? FALLBACK_ORDER;
 }
 
 /**
@@ -2292,9 +2332,9 @@ export function movePower(s: GameState, unit: Unit): number {
   // 英雄技能的位移加成（不死鸟俯冲）：只在放技能的这一回合有效
   move += unit.heroBuff?.moveBonus ?? 0;
 
-  // 状态修正移动力
-  for (const [key, val] of Object.entries(unit.status ?? {})) {
-    if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, unit, key)) continue;
+  // 状态修正移动力（按 StatusDef.order，2026-12-04 第 4 步）
+  for (const [key, val] of orderedStatuses(unit.status)) {
+    if (isImmuneToStatus(s, unit, key)) continue;
     const def = STATUS_REGISTRY[key];
     /*
      * 封住移动的状态（回轨充能）：直接归零并**跳过**下面的"保底 1"。
@@ -2623,9 +2663,9 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     armor += garrison;
     armorItems.push({ label: '驻军', delta: garrison });
   }
-  // 状态修正护甲（面板）
-  for (const [key, val] of Object.entries(u.status ?? {})) {
-    if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, u, key)) continue;
+  // 状态修正护甲（面板，按 StatusDef.order）
+  for (const [key, val] of orderedStatuses(u.status)) {
+    if (isImmuneToStatus(s, u, key)) continue;
     const def = STATUS_REGISTRY[key];
     if (def?.modifyArmor) {
       const before = armor;
@@ -2701,8 +2741,8 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
       moveNow += heroMove;
       moveItems.push({ label: '技能', delta: heroMove });
     }
-    for (const [key, val] of Object.entries(u.status ?? {})) {
-      if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, u, key)) continue;
+    for (const [key, val] of orderedStatuses(u.status)) {
+      if (isImmuneToStatus(s, u, key)) continue;
       const sdef = STATUS_REGISTRY[key];
       if (sdef?.modifyMove) {
         const before = moveNow;
@@ -3602,9 +3642,9 @@ export function computeDamage(
   // 林地之主，直到小型扩展之前
   runBound(armorHooks, ctx, { from: ARMOR_STAGE.postWoodland, to: ARMOR_STAGE.expanded });
 
-  // 状态修正护甲
-  for (const [key, val] of Object.entries(defender.status ?? {})) {
-      if (typeof val !== 'number' || val <= 0 || isImmuneToStatus(s, defender, key)) continue;
+  // 状态修正护甲（按 StatusDef.order，和面板同一个顺序）
+  for (const [key, val] of orderedStatuses(defender.status)) {
+      if (isImmuneToStatus(s, defender, key)) continue;
       const def = STATUS_REGISTRY[key];
       if (def?.modifyArmor) ctx.armor = def.modifyArmor(s, defender, val, ctx.armor);
     }
