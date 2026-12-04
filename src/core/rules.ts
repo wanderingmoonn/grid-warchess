@@ -392,8 +392,19 @@ function stagedOfUnit<C>(s: GameState, u: Unit, key: StagedKey): Staged<C>[] {
 function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(utype(s, u.type), id, abilitiesOf(s, u));
 }
-function hasFlagOn(s: GameState, u: Unit, flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter'): boolean {
-  return hasFlag(utype(s, u.type), flag, abilitiesOf(s, u));
+/** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter';
+
+function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
+  if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
+  /*
+   * 状态也能临时给一个标记（圣旗给「阵列」就是这么来的）。
+   *
+   * 2026-12-04：收在这一个函数里，而不是在调用点各写一遍。
+   * 以前 `immuneSplash` 有两个来源（兵种能力、`Unit.buff`），
+   * 每个来源各写一处，加第三种就要改三个地方。
+   */
+  return statusGrantsFlag(s, u, flag);
 }
 function canBeHealedOn(s: GameState, u: Unit): boolean {
   return canBeHealed(utype(s, u.type), abilitiesOf(s, u));
@@ -1806,15 +1817,17 @@ export function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): num
   // 它不在这局的兵种表里——也不该在：城市不是一个能造、能选、能上场的兵种。
   // 城市没有魔法抗性可言，按 0 算；绝不能因为"查不到这个 id"把整条结算打断。
   const base = isPseudoUnit(defender.type) ? 0 : magicResOf(s, defender);
-  // 圣旗之类"临时加魔抗"的增益在这条线上生效：魔法段是唯一一条
-  // 只看魔抗、不看护甲的伤害，把增益挂在别处就等于没加。
-  let ward = 0;
-  for (const [key, val] of orderedStatuses(defender.status)) {
-    if (isImmuneToStatus(s, defender, key)) continue;
-    const sdef = STATUS_REGISTRY[key];
-    if (sdef?.modifyMagicRes) ward = sdef.modifyMagicRes(s, defender, val, ward);
+  /*
+   * 临时魔抗加成（圣旗）走**扩展钩子**，不走状态（2026-12-04 修正）。
+   *
+   * 魔抗是奇想包给核心带来的东西，不该让状态系统认识它。
+   * 状态只管"还剩几回合"，具体加多少魔抗由奇想包自己算。
+   */
+  let ward = base;
+  for (const e of activeExpansions(s)) {
+    if (e.hooks.modifyMagicRes) ward = e.hooks.modifyMagicRes({ state: s, unit: defender, magicRes: ward });
   }
-  return magicSegment(s, attacker, base + Math.max(0, ward), defender);
+  return magicSegment(s, attacker, Math.max(0, ward), defender);
 }
 
 /**
@@ -2098,10 +2111,10 @@ export function maxHpOf(s: GameState, u: Unit): number {
  *
  * 注意只看"被波及"：当主目标时照吃（调用点已经保证——主目标不走这个分支）。
  */
-function statusGivesSplashImmunity(s: GameState, u: Unit): boolean {
+function statusGrantsFlag(s: GameState, u: Unit, flag: FlagName): boolean {
   for (const [key] of orderedStatuses(u.status)) {
     if (isImmuneToStatus(s, u, key)) continue;
-    if (STATUS_REGISTRY[key]?.immuneSplash) return true;
+    if (STATUS_REGISTRY[key]?.grantsFlags?.includes(flag)) return true;
   }
   return false;
 }
@@ -4005,7 +4018,7 @@ function splashVictims(
     // 阵列：只免疫"被波及"，当主目标时那一下照吃
     if (hasFlagOn(s, v, 'immuneSplash')) continue;
     // 圣旗给的阵列是临时的，所以不能只认兵种表上的那条能力
-    if (statusGivesSplashImmunity(s, v)) continue;
+    if (statusGrantsFlag(s, v, 'immuneSplash')) continue;
     const dmg = Math.floor(strikeDamage(s, attacker, v, opts.weapon, undefined, true) * ratio);
     if (dmg <= 0) continue;
     out.push({ unit: v, dmg });

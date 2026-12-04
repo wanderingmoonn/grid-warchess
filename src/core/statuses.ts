@@ -217,25 +217,22 @@ export interface StatusDef {
   modifyVision?: (s: GameState, u: Unit, val: number, vision: number) => number;
 
   /**
-   * 修正**魔法抗性**。
+   * 这个状态给单位**临时加上的能力标记**（`immuneSplash` / `noCounter` 等）。
    *
-   * 2026-12-04 状态并表 第 5 步新接（圣旗的「魔抗 +4」要搬进状态表）。
-   * 魔法段是唯一一条"只看魔抗、不看护甲"的伤害，所以它需要独立的钩子：
-   * 挂在 `modifyArmor` 里是无效的——那一段根本不参与魔法伤害。
+   * ── 为什么是"标记列表"而不是一个个具名字段（2026-12-04 修正）────────
    *
-   * 调用点：`magicDamageOf()`。注意它只对**魔法段**生效，
-   * 对物理伤害一点作用都没有（这是设计，不是漏了）。
+   * 第 5 步第一版给 `immuneSplash` 单开了一个布尔字段。用户指出：
+   * "免疫溅射的东西好像也不多……有没有更好的处理方法"。
+   *
+   * 对——`rules.ts` 早就有一张统一的标记表（`hasFlagOn`：`passThrough` /
+   * `crossesWater` / `airLayer` / `immuneSplash` / `noCounter`）。
+   * 给每个标记都在这里开一个字段，以后想临时给 `noCounter` 又得加一个。
+   * 所以这里只开**一个数组字段**，状态说自己加了哪些标记。
+   *
+   * 读的地方仍然只有 `hasFlagOn` 一处：它先问兵种表和能力，
+   * 再问身上有没有状态在贡献这个标记。
    */
-  modifyMagicRes?: (s: GameState, u: Unit, val: number, magicRes: number) => number;
-
-  /**
-   * 免疫溅射（只免疫"被波及"，当主目标时照吃）。
-   *
-   * 2026-12-04 状态并表 第 5 步新接（圣旗的「阵列」要搬进状态表）。
-   * 和 `immuneSplash` 能力是两回事：那个是兵种自带的永久特性，
-   * 这个是临时的、有回合数的。
-   */
-  immuneSplash?: boolean;
+  grantsFlags?: ReadonlyArray<'immuneSplash' | 'noCounter' | 'passThrough' | 'crossesWater' | 'airLayer'>;
 
 }
 

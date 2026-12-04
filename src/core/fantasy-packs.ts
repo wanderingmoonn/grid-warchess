@@ -1241,6 +1241,18 @@ const CORE: Expansion = {
   summary:
     '奇想兵种的前置基础包：开启「魔法攻击 / 魔法抗性」「属性伤害与弱点」「中毒·点燃·减速·诅咒」四类负面状态，以及「空中层」——飞行单位可以和地面单位站在同一格。',
   hooks: {
+    /*
+     * 临时魔抗加成（圣旗「魔抗 +4」）。
+     *
+     * 2026-12-04：魔抗这套东西是奇想包带进来的，不该让状态系统认识它。
+     * 状态只负责"还剩几回合"，加多少魔抗由这里自己算。
+     * 将来把魔法整段搬进奇想包时，这个钩子一起走。
+     */
+    modifyMagicRes: ({ unit, magicRes }) => {
+      const d = unit.statusData?.['banner'] as { magicRes?: number } | undefined;
+      if (!unit.status?.['banner'] || unit.status['banner'] <= 0) return magicRes;
+      return magicRes + (d?.magicRes ?? 0);
+    },
     onMatchStart: ({ state }) => {
       // 法则包自己不需要改任何数值，它只是"允许这些字段生效"。
       // 留一条开局战报，是为了让玩家在战报里能确认自己确实开了它。
@@ -3575,9 +3587,14 @@ registerStatus({
    * `magicRes` 走的是 `modifyMagicRes`，不是 `modifyArmor`：
    * 魔法段只看魔抗，挂在护甲那一段等于没加。
    */
+  /*
+   * 只改护甲。**魔抗不在这里**（2026-12-04 修正）：
+   * 魔抗是奇想包给核心带来的东西，不该让状态系统认识它。
+   * 圣旗的「魔抗 +4」由 `FANTASY.hooks.modifyMagicRes` 实现（见下面）。
+   */
   modifyArmor: (_s, u, _val, armor) => armor + bannerDataOf(u).armor,
-  modifyMagicRes: (_s, u, _val, mr) => mr + bannerDataOf(u).magicRes,
-  immuneSplash: true,
+  /* 免疫溅射：走"状态贡献标记"这条路，不给 StatusDef 单开字段 */
+  grantsFlags: ['immuneSplash'],
 });
 
 export interface BannerData {

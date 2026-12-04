@@ -405,3 +405,49 @@
 | `test:rules` | 1116 项 0 失败（与基线一致） |
 | `test:ui` | 391 项 0 失败 |
 | 增益可被净化 | ✓ 实测通过 |
+
+### 第 5 步修正：撤掉 `modifyMagicRes` / `immuneSplash` 两个具名字段（2026-12-04）
+
+用户看完第 5 步后提了两个疑问，都成立：
+
+> 「魔攻和魔抗是奇想包才有的东西，也是设计时对核心的污染，直接写到 StatusDef 里面好不好？
+> 虽然这是另一重重构了，或许应该等我们这一批做完再处理。」
+>
+> 「免疫溅射这一块我也是同样的疑问，直接单开字段好吗，有没有更好的处理方法，
+> 因为免疫溅射的东西好像也不多。」
+
+**核查结果：魔攻/魔抗确实是纯污染**
+
+| 事实 | 数据 |
+|---|---|
+| `config.ts` 里带 `magicAtk` 的单位 | **0 个** |
+| `rules.ts` 里魔法相关 | 17 行、3 个函数 |
+| 扩展改魔抗的钩子 | **原本没有** |
+
+**处理方式：两个字段都撤掉，各自走该走的路**
+
+| 原来 | 改成 | 为什么 |
+|---|---|---|
+| `StatusDef.modifyMagicRes` | **`ExpansionHooks.modifyMagicRes`**（新加） | 魔抗是奇想包带来的，就留在奇想包里。状态只管"还剩几回合"，加多少魔抗由包自己算。将来魔法整段搬进奇想包时，这个钩子跟着走，核心不用动。 |
+| `StatusDef.immuneSplash: boolean` | **`StatusDef.grantsFlags: string[]`** | `rules.ts` 早有统一的标记表（`hasFlagOn`：`passThrough`/`crossesWater`/`airLayer`/`immuneSplash`/`noCounter`）。给每个标记开一个字段，以后想临时给 `noCounter` 又要加一个。改成"状态说自己加了哪些标记"，一个字段管全部。 |
+
+**`hasFlagOn` 现在两个来源都认**
+
+```ts
+function hasFlagOn(s, u, flag) {
+  if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;  // 兵种能力
+  return statusGrantsFlag(s, u, flag);                                   // 状态临时给
+}
+```
+
+收在这一个函数里，而不是在调用点各写一遍。以前 `immuneSplash` 有两个来源
+（兵种能力、`Unit.buff`），每个来源各写一处，加第三种就要改三个地方。
+
+**验证读数**（修正后）
+
+| 项 | 结果 |
+|---|---|
+| `tsc --noEmit` | 0 错 |
+| `test:rules` | 1116 项 0 失败（含圣旗那条"魔抗+4、获得阵列"） |
+| `test:ui` | 391 项 0 失败 |
+| `StatusDef` 上还有没有魔抗/溅射字段 | **都没有了**（实测 `banner` 字段里只剩 `grantsFlags`） |
