@@ -5,14 +5,24 @@
  * 先看见的**——jsdom 能验"属性写对了"，但验不了"看得见"。改组件形状和布局之前
  * 先得有一双眼睛，否则就是在盲改。
  *
- * 不装 playwright/puppeteer：Windows 自带 Edge，用 `--remote-debugging-port` 起一个
+ * 不装 playwright/puppeteer：用本机已经装好的 Chromium 系浏览器（Edge / Chrome /
+ * Chromium / Brave，Windows / macOS / Linux 都行），`--remote-debugging-port` 起一个
  * 无头实例，再用 Node 22 自带的全局 WebSocket 说 CDP。零依赖。
+ *
+ * 找不到浏览器时会给出明确的提示（Safari 和 Firefox 不支持 CDP，不能用）；
+ * 装在冷门位置的话用 `UI_SHOT_BROWSER=/你的/路径` 指定。
  *
  * 用法：
  *   node --experimental-strip-types scripts/ui-shot.ts              # 桌面（1440×900）
  *   node --experimental-strip-types scripts/ui-shot.ts modern       # 桌面 + 新版主题
  *   node --experimental-strip-types scripts/ui-shot.ts mobile       # 手机（390×844 @2x）
  *   node --experimental-strip-types scripts/ui-shot.ts modern mobile
+ *   node --experimental-strip-types scripts/ui-shot.ts angled       # 斜俯视棋盘
+ *   node --experimental-strip-types scripts/ui-shot.ts angled fog root=dist   # 看当前源码 + 迷雾
+ *
+ * **`root=dist`**：默认拍 `_publish/`（发布产物，平时是旧的）。要看当前源码的
+ * 效果，先 `npm run build` 再带上它，否则拍出来的是上一次部署的版本。
+ * **`out=目录`**：换输出目录（默认 `.tmp/shots/`），做前后对照时很有用。
  *
  * 产物在 `.tmp/shots/`。不出现在 npm test 里：它依赖本机浏览器和端口，
  * 不适合当 CI 闸门。
@@ -25,7 +35,66 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+/*
+ * 用哪个浏览器。
+ *
+ * 这套截图靠的是 Chrome DevTools Protocol（CDP，一个"让程序远程指挥浏览器"的
+ * 协议）。**只有 Chromium 系浏览器支持它**——Safari、Firefox 都不行。所以候选
+ * 清单里只放 Chromium 系的。
+ *
+ * 原来这里写死成 Windows 的 Edge 路径，于是在 Mac / Linux 上一启动就报"路径不存在"，
+ * 而且报错完全看不出是"没装浏览器"还是"路径写错了"。现在：
+ *   1. 先看环境变量 `UI_SHOT_BROWSER`（要指定冷门安装位置时用）；
+ *   2. 再按平台依次试常见位置；
+ *   3. 一个都没有，就报一句人话提示，而不是抛一个莫名其妙的 spawn 错误。
+ */
+function findBrowser(): string {
+  if (process.env.UI_SHOT_BROWSER) {
+    if (fs.existsSync(process.env.UI_SHOT_BROWSER)) return process.env.UI_SHOT_BROWSER;
+    throw new Error(`UI_SHOT_BROWSER 指向的文件不存在：${process.env.UI_SHOT_BROWSER}`);
+  }
+
+  const candidates: string[] =
+    process.platform === 'win32'
+      ? [
+        'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+        'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+        'C:/Program Files/Google/Chrome/Application/chrome.exe',
+        'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+      ]
+      : process.platform === 'darwin'
+        ? [
+          '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+          '/Applications/Chromium.app/Contents/MacOS/Chromium',
+          '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+          // 用户自己装在 ~/Applications 的情况
+          `${process.env.HOME}/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge`,
+          `${process.env.HOME}/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`,
+        ]
+        : [
+          // Linux
+          '/usr/bin/microsoft-edge',
+          '/usr/bin/google-chrome',
+          '/usr/bin/google-chrome-stable',
+          '/usr/bin/chromium',
+          '/usr/bin/chromium-browser',
+          '/snap/bin/chromium',
+        ];
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+
+  throw new Error(
+    '找不到可以用来截图的浏览器。\n'
+    + '这个脚本需要 Chromium 系的浏览器（Edge / Chrome / Chromium / Brave），Safari 和 Firefox 不行。\n'
+    + `已经试过这些位置：\n  ${candidates.join('\n  ')}\n`
+    + '装一个 Edge 或 Chrome 就行；装在别处的话，用 UI_SHOT_BROWSER=/你的/路径 指定。',
+  );
+}
+
+const BROWSER = findBrowser();
 const PORT = 19000 + process.pid % 10000;
 
 /*
@@ -82,6 +151,13 @@ function startStatic(root: string): Promise<http.Server> {
   return new Promise((resolve) => server.listen(PORT_HTTP, '127.0.0.1', () => resolve(server)));
 }
 
+/*
+ * ⚠️ 默认截的是 `_publish/`——那是**发布产物**，什么时候部署什么时候重建，
+ * 平时它是旧的。2026-12-04 就栽过：`_publish` 里是 11-26 的构建，
+ * 拿它截出来的图根本看不出今天改的东西，还以为是新代码有问题。
+ *
+ * **要看当前源码的效果，先 `npm run build`，再加 `root=dist`。**
+ */
 const staticServer = await startStatic(ROOT_ARG?.slice(5) || '_publish');
 const BASE = `http://127.0.0.1:${PORT_HTTP}/`;
 const OUT = OUT_ARG?.slice(4) || '.tmp/shots';
@@ -132,7 +208,7 @@ class Client {
   }
 }
 
-const proc = spawn(EDGE, [
+const proc = spawn(BROWSER, [
   '--headless=new',
   `--remote-debugging-port=${PORT}`,
   `--user-data-dir=${process.cwd()}/.tmp/ui-shot-${process.pid}`,
@@ -141,13 +217,41 @@ const proc = spawn(EDGE, [
   '--no-default-browser-check',
   '--hide-scrollbars',
   '--disable-gpu',
+  /*
+   * 下面几个是"别自己上网"相关的（2026-12-04 在 macOS 上补的）。
+   *
+   * 现象：不加的时候浏览器能起来、CDP 也能连上，但会看到
+   * `Network service crashed or was terminated, restarting service` 一直刷，
+   * 同时 EdgeUpdater 在后台反复 POST 到 edge.microsoft.com。
+   * 截图只需要一个本地静态页，这些网络功能一个都用不上，关掉最稳。
+   */
+  '--disable-background-networking',
+  '--disable-component-update',
+  '--disable-sync',
+  '--disable-default-apps',
+  '--metrics-recording-only',
+  '--no-pings',
+  /*
+   * `--no-sandbox`：只在非 Windows 上加。
+   *
+   * 2026-12-04 在 macOS 上查到的真凶：浏览器进程能起、CDP 连得上、
+   * 建标签页也成功，但**发给标签页的命令（Page.enable）永远没有回音**。
+   * stderr 里一直是 `sandbox initialization failed: Operation not permitted`
+   * 和 `GPU process exited unexpectedly: exit_code=6`——渲染进程自己的沙箱
+   * 起不来，于是那个标签页根本没有进程在跑。
+   *
+   * 加上 `--no-sandbox` 之后一切正常（实测 `Runtime.evaluate('1+1')` 返回 2）。
+   * 这里截的是本地静态页，不加载任何外来内容，关掉浏览器沙箱没有实际风险。
+   * **Windows 上不加**：那边原样一直跑得好好的，不动它。
+   */
+  ...(process.platform === 'win32' ? [] : ['--no-sandbox', '--disable-dev-shm-usage']),
   `--window-size=${W},${H}`,
   'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
 proc.stderr?.on('data', (b: Buffer) => {
   const t = String(b);
-  if (/DevTools|error/i.test(t)) process.stderr.write('[edge] ' + t.trim().slice(0, 160) + '\n');
+  if (/DevTools|error/i.test(t)) process.stderr.write('[browser] ' + t.trim().slice(0, 160) + '\n');
 });
 
 const browserUrl = await cdp();
