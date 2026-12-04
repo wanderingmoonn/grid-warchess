@@ -416,6 +416,8 @@ import { runLevelEvents } from '../src/core/rules.ts';
 import { isImmuneToStatus } from '../src/core/rules.ts';
 // 2026-12-04 T3 第 3 步：修真包自己直写状态的入口，要单独验它守不守规矩
 import { applySpellState } from '../src/core/cultivation/spell-statuses.ts';
+// 2026-12-04 T3 第 4 步：护盾的两个入口
+import { putShield, breakShield, shieldOf } from '../src/core/cultivation/skills/shield.ts';
 import { BUILD_VERSION } from '../src/core/build-info.ts';
 import {
   SNAPSHOT_VERSION,
@@ -16836,6 +16838,40 @@ test('贴状态只有一道门：扩展走 abilityApi 也要判等级免疫、�
   applySpellState(s, clean, 'spell-ling-mu', 2, { vision: 2 });
   assert.equal(clean.status?.['spell-ling-mu'], 2, '干净的单位照常挂上法术状态');
   assert.deepEqual(clean.statusData?.['spell-ling-mu'], { vision: 2 }, '统计数据一并写进去');
+
+  /*
+   * ⑧ 护体灵光（2026-12-04 T3 第 4 步补）：`putShield` 以前也是自己写 `u.status[...]`。
+   *    护盾是增益、眼下不会被挡，但"绕开统一门"这件事本身要钉住——
+   *    否则下一个给负面状态开槽的人会照这个写法抄，免疫又变成"看谁在贴"。
+   *
+   *    钉三件事：贴得上、数值和回合数**都对**（第 1 步那种"回合数 = undefined"
+   *    的坑在护盾这里也验一遍）、短盾**不能**把长盾顶掉。
+   */
+  const shieldedCaster = place2(s, 'A', 'qi-cultivator', 6, 6);
+  putShield(s, shieldedCaster, { hp: 50, maxHp: 50, armor: 4 }, 3);
+  assert.equal(shieldedCaster.status?.['spell-shield'], 3, '护盾状态挂上了，回合数是 3');
+  assert.deepEqual(
+    shieldedCaster.statusData?.['spell-shield'],
+    { hp: 50, maxHp: 50, armor: 4 },
+    '盾的数值一并写进去',
+  );
+  // 短盾不顶长盾：回合数取大，数值也不该被换掉
+  putShield(s, shieldedCaster, { hp: 5, maxHp: 5, armor: 0 }, 1);
+  assert.equal(shieldedCaster.status?.['spell-shield'], 3, '一层 1 回合的盾不该把 3 回合的顶成 1');
+  assert.equal(
+    (shieldedCaster.statusData?.['spell-shield'] as { hp: number }).hp,
+    50,
+    '被挡住的那一下也不该覆盖数值',
+  );
+  // 盾碎了：状态和数据一起没（`shieldOf` 立刻读不到）
+  assert.ok(shieldOf(shieldedCaster), '碎之前读得到');
+  breakShield(shieldedCaster);
+  assert.equal(shieldOf(shieldedCaster), undefined, '碎之后读不到');
+  assert.equal(
+    shieldedCaster.statusData?.['spell-shield'],
+    undefined,
+    '碎盾不留数据残渣',
+  );
 
   // ⑥ 少传 state 的老写法必须**当场抛错**，不能变成"贴了个叫 2 的状态"
   //    能力接口是结构类型，加前置必填参数时 tsc 拦不住旧调用，只能运行时认。

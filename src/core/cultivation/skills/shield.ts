@@ -29,8 +29,8 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
-import { registerStatus } from '../../statuses.ts';
-import type { Unit } from '../../types.ts';
+import { registerStatus, putStatusFromExtension } from '../../statuses.ts';
+import type { GameState, Unit } from '../../types.ts';
 import { registerSkillEffect } from '../../skill-hooks.ts';
 import { getRank } from '../progression.ts';
 import {
@@ -78,10 +78,35 @@ export function shieldOf(u: Unit): Shield | undefined {
   return sh && sh.hp > 0 ? sh : undefined;
 }
 
-/** 挂一层盾。回合数走状态（和族 6 的加持同一个口径：不 +1，当场生效） */
-export function putShield(u: Unit, sh: Shield, rounds: number): void {
-  u.status ??= {};
-  u.status[SHIELD_STATUS] = Math.max(u.status[SHIELD_STATUS] ?? 0, rounds);
+/**
+ * 挂一层盾。回合数走状态（和族 6 的加持同一个口径：不 +1，当场生效）。
+ *
+ * ── 2026-12-04（T3 第 4 步）：改走核心的统一入口 ──────────────────
+ *
+ * 以前这里是自己 `u.status[SHIELD_STATUS] = Math.max(...)`，**绕开了免疫**。
+ * 护盾是增益，眼下不会被"免疫负面"挡住，但"绕开统一门"这件事本身就是病：
+ * 下一个人照这个写法给一条负面状态开槽，免疫又变成"看谁在贴"。
+ * 所以和 `applySpellState` 一样收进 `putStatusFromExtension`。
+ *
+ * `s` 是为此补的。**签名改动 tsc 拦得住**（它不是塞进结构类型里的回调，
+ * 是直接调用的函数），所以这里不用像 `abilityApi.putStatus` 那样再加运行时校验。
+ */
+export function putShield(s: GameState, u: Unit, sh: Shield, rounds: number): void {
+  /*
+   * ① 先写数值，再写回合数。
+   *
+   * 以前是"先写回合数、再无条件覆盖数值"。现在多了一条"可能被挡住"的分支，
+   * 顺序就得反过来：**被挡住时不能留下数值**（状态没挂上、`shieldOf` 读不到，
+   * 留着只是一团存档垃圾）。所以先粘状态、贴上了才写数据。
+   *
+   * ② 贴不上就**不覆盖已有的盾**。
+   *
+   * 这和以前不一样：以前是无条件覆盖（同一回合连按两次，第二次覆盖第一次）。
+   * 现在只有贴上时才写，而 `putStatusFromExtension` 在"已有更大回合数"时返回 false——
+   * 也就是**不会**用一层短盾把长盾顶掉。护盾本来就该"取强的那个"，
+   * 和净化/减速那套"取大回合数"一个口径。
+   */
+  if (!putStatusFromExtension(s, u, SHIELD_STATUS, rounds)) return;
   u.statusData = { ...(u.statusData ?? {}), [SHIELD_STATUS]: sh };
 }
 
@@ -161,7 +186,7 @@ registerSkillEffect('shield', (c) => {
   const rank = getRank(self);
   const hp = p.hp + p.hpPerRank * rank;
   const armor = p.armor + p.armorPerRank * rank;
-  putShield(self, { hp, maxHp: hp, armor }, Number(p.rounds ?? 1));
+  putShield(s, self, { hp, maxHp: hp, armor }, Number(p.rounds ?? 1));
 
   c.result.log =
     `${name}施放${skillName}：护盾 ${hp} 点血 / ${armor} 点甲，持续 ${p.rounds} 回合（耗 ${cost} 灵力）`;

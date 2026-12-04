@@ -49,7 +49,7 @@ putShield(s, u, sh, rounds)                   ← 同上
 | 1 | `AbilityApi.putStatus` 加 `s`；`abilityApi.putStatus` 转给 `putStatusOn`。改 14 个调用点 + `timedStatusFor` 传参链 | `npx tsc --noEmit` 绿；`test:rules` 1117 项不变 | 完成 |
 | 2 | 加回归用例：扩展贴负面时，等级免疫要挡住 | 新用例先红（改前）后绿（改后），其余 1117 不变 | 完成 |
 | 3 | `applySpellState` 加 `s` 参数，改走 `putStatusOn`。改 5 个调用点 | tsc 绿；`test:rules` 全绿；抽一门法术确认贴得上 | 完成 |
-| 4 | `putShield` 加 `s` 参数，改走 `putStatusOn`。改 2 个调用点 | tsc 绿；`test:rules` 全绿；护盾血吸满再碎一遍无异常 | 未完成 |
+| 4 | `putShield` 加 `s` 参数，改走 `putStatusOn`。改 2 个调用点 | tsc 绿；`test:rules` 全绿；护盾血吸满再碎一遍无异常 | 完成 |
 | 5 | 删 `StatusDef.debuffTier` 字段与 7 处数据行 | tsc 绿（有漏读会报错）；`test:rules` 全绿 | 未完成 |
 | 6 | 状态自然到期时顺手删 `statusData` 里那一份 | `test:rules` 全绿；新用例：挂 1 回合的带数据状态，过两回合后 `statusData` 里没有残渣 | 未完成 |
 | 7 | 清 `PURGE_KEYS` 里已搬走的老键；改两处过时注释 | `test:rules` 全绿；`grep 'spellBuff' src/core/cultivation/skills/buff.ts` 只剩历史说明 | 未完成 |
@@ -189,6 +189,20 @@ export function applySpellState(s: GameState, u: Unit, id: string, rounds: numbe
 混在一个提交里，回滚时分不开。
 
 ### 第 4 步：`putShield` 走统一入口
+
+**（2026-12-04 已完成。调用点只有 1 个真调用（`shield.ts` 自己的技能），
+`skills/index.ts` 那处只是转发导出。用例接在第 3 步那条里，编号 ⑧。**
+
+**顺序反过来了一次，这一步是有意的**：以前是"先写回合数、再无条件覆盖数值"，
+现在改成"**先贴状态、贴上了才写数值**"。原因有两个：
+
+1. 被挡住时不能留数值（状态没挂上、`shieldOf` 读不到，留着只是存档垃圾）；
+2. `putStatusFromExtension` 在"已有更大回合数"时返回 false —— 所以**短盾不会再顶掉长盾**。
+   以前是无条件覆盖，同一回合连按两次，第二次会把第一次的盾和数值一起换掉。
+
+第 2 条是**行为变化**：同一回合套两层盾，现在取"回合数更长的那层"。
+护盾本来就该取强的那个，和净化/减速那套"取大回合数"同一个口径。
+用例已钉（短盾不顶长盾、数值也不被覆盖）。
 
 ```ts
 export function putShield(s: GameState, u: Unit, sh: Shield, rounds: number): void
