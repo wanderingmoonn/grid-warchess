@@ -1,6 +1,6 @@
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf } from './terrain-defs.ts';
-import { magicAtkOfDef } from './magic-fields.ts';
+import { magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
 /**
@@ -6660,7 +6660,7 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
         const near = foes.filter((f) => distance(f, u) <= def.range + 1);
         if (near.length === 0) break;
         // 切到的属性正好克对面的弱点，这一轮就更值得
-        const weak = near.some((f) => (utype(view, f.type).weak?.[next] ?? 1) > 1);
+        const weak = near.some((f) => (weakOfDef(utype(view, f.type))[next] ?? 1) > 1);
         score = weak ? 40 : 22;
         break;
       }

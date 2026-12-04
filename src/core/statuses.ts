@@ -101,7 +101,18 @@ export interface StatusTickCtx {
   /** 这个单位此刻的生命上限（含境界加成、衰老等修正） */
   maxHpOf(unit: Unit): number;
   /** 兵种定义（状态要写"谁中毒了"，就得拿得到名字） */
-  utypeOf(typeId: string): { name: string; armor?: number; weak?: Partial<Record<string, number>> };
+  /**
+   * 查兵种定义（只给状态系统要用的那几样）。
+   *
+   * `weakOf` 是**函数**而不是 `weak` 字段：2026-12-05 把弱点搬进了
+   * `traits['fantasy-core:weak']`，这里再暴露 `weak?:` 就等于让状态系统
+   * 认识核心的老字段——状态系统本来就不该认识魔法。
+   */
+  utypeOf(typeId: string): {
+    name: string;
+    armor?: number;
+    weakOf: () => Partial<Record<string, number>>;
+  };
 }
 
 export interface StatusDef {

@@ -7,6 +7,7 @@
  */
 
 import type { UnitTypeDef } from './types.ts';
+import { resistOfDef } from './magic-fields.ts';
 import { rewriteLegacyUnitMap } from './unit-type-legacy.ts';
 
 const KEY = 'warchess:custom-units:v1';
@@ -34,8 +35,13 @@ export function legacyResistToMultiplier(v: number): number {
  * 修正一个兵种定义里的抗性。没改动就返回 null（省得白白复制对象）。
  */
 export function normalizeUnitResist(def: UnitTypeDef): UnitTypeDef | null {
-  const src = def.resist;
-  if (!src) return null;
+  /*
+   * 2026-12-05：抗性搬进 `traits['fantasy-core:resist']` 了。
+   * 这里读的是"合并后"的值（traits 优先、老字段兜底），
+   * 写回也写 traits —— 老字段由 `migrateMagicUnitTypes` 统一删。
+   */
+  const src = resistOfDef(def);
+  if (Object.keys(src).length === 0) return null;
   const next: Partial<Record<string, number>> = {};
   let changed = false;
   for (const [el, v] of Object.entries(src)) {
@@ -44,7 +50,11 @@ export function normalizeUnitResist(def: UnitTypeDef): UnitTypeDef | null {
     next[el] = mul;
     if (mul !== v) changed = true;
   }
-  return changed ? { ...def, resist: next as UnitTypeDef['resist'] } : null;
+  if (!changed) return null;
+  return {
+    ...def,
+    traits: { ...(def.traits ?? {}), 'fantasy-core:resist': next },
+  };
 }
 
 /**

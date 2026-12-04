@@ -16538,8 +16538,17 @@ test('旧的自定义兵种：整数抗性要折成倍率', () => {
   } as unknown as Parameters<typeof normalizeUnitResist>[0];
   const fixed = normalizeUnitResist(legacy);
   assert.ok(fixed, '有整数抗性就该被修正');
+  /*
+   * 2026-12-05：抗性现在写在 `traits['fantasy-core:resist']` 上，
+   * 所以修正之后要断言的是 traits 里的值（`resistOfDef` 会帮我们读）。
+   */
   assert.ok((resistOfDef(fixed!).water ?? 1) < 1, '水抗要折成倍率');
-  assert.equal(fixed!.resist?.fire, 0.8, '已经合法的不要动');
+  assert.equal(resistOfDef(fixed!).fire, 0.8, '已经合法的不要动');
+  assert.equal(
+    (fixed!.traits as Record<string, unknown>)?.['fantasy-core:resist'] !== undefined,
+    true,
+    '修正结果要落在 traits 上（老字段由迁移器统一删）',
+  );
 
   assert.equal(normalizeUnitResist(fixed!), null, '修过的定义不该再次被改');
   assert.equal(normalizeUnitTypes({ c_1: fixed! }), false, '第二遍应该报"没改过"');
@@ -16547,7 +16556,7 @@ test('旧的自定义兵种：整数抗性要折成倍率', () => {
   const table: Record<string, typeof legacy> = { c_1: legacy, c_2: { ...legacy, id: 'c_2' } };
   assert.equal(normalizeUnitTypes(table), true, '第一次应当真的改了');
   for (const def of Object.values(table)) {
-    for (const v of Object.values(def.resist ?? {})) {
+    for (const v of Object.values(resistOfDef(def as UnitTypeDef))) {
       assert.ok(v > 0 && v < 1, `折完之后必须是倍率，实际 ${v}`);
     }
   }
@@ -24170,6 +24179,87 @@ test('两个版本号各管一件事：程序版本随发布变，存档版本�
   assert.equal(migrated?.state.version, CURRENT_VERSION, '迁完之后是当前版本');
 });
 
+test('v10 → v11：魔法/元素 5 个字段搬进 traits', () => {
+  /*
+   * 2026-12-05 加。
+   *
+   * `GameState.unitTypes` 是**存进存档的一份完整快照**，所以魔法字段
+   * 从硬字段搬到 `traits` 之后，v10 的老存档读进来必须能补上——
+   * 不补的话法师全变成"不会打人的兵"，**而且不报错，只是数不对**。
+   *
+   * ⚠️ 全部用**非默认值**：默认值 0 / undefined 抓不住"根本没搬"这种错。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+
+  /*
+   * 造一份 v10 的兵种表：魔法字段在硬字段上，traits 里什么都没有。
+   * 直接拿现役兵种改（它现在 traits 里已经有值了），先清空。
+   */
+  const legacyTypes = {
+    'probe-mage': {
+      id: 'probe-mage',
+      name: '测试法师',
+      short: '测',
+      era: 3,
+      category: 'combat',
+      cost: 100,
+      move: 2,
+      atk: 0,
+      armor: 3,
+      maxHp: 30,
+      range: 3,
+      vision: 4,
+      /* 五个字段全给非默认值 */
+      magicAtk: 17,
+      magicRes: 6,
+      element: 'fire',
+      weak: { water: 1.5 },
+      resist: { fire: 0.7 },
+      abilities: [],
+    },
+  } as unknown as Record<string, UnitTypeDef>;
+
+  const before = { ...s, version: 10, unitTypes: legacyTypes } as GameState;
+  const out = migrateToLatest(before);
+  assert.ok(out, 'v10 的存档必须能迁上来');
+  const def = out!.state.unitTypes['probe-mage']!;
+
+  // ① 值搬过去了
+  assert.equal(magicAtkOfDef(def), 17, '魔攻要搬进 traits');
+  assert.equal(magicResOfDef(def), 6, '魔抗要搬进 traits');
+  assert.equal(elementOfDef(def), 'fire', '属性要搬进 traits');
+  assert.equal(weakOfDef(def).water, 1.5, '弱点要搬进 traits');
+  assert.equal(resistOfDef(def).fire, 0.7, '抗性要搬进 traits');
+
+  // ② 老字段真的删干净了（不是"两边都留着"）
+  const raw = def as unknown as Record<string, unknown>;
+  for (const k of ['magicAtk', 'magicRes', 'element', 'weak', 'resist']) {
+    assert.equal(raw[k], undefined, `老字段 ${k} 迁移后必须删掉`);
+  }
+
+  // ③ 幂等：再跑一遍不该有变化
+  const again = migrateToLatest(out!.state);
+  assert.equal(magicAtkOfDef(again!.state.unitTypes['probe-mage']!), 17, '第二遍不能把值搬丢');
+
+  /*
+   * ④ 新写法优先：两边都写时以 traits 为准。
+   * 这是"迁移器不猜"的规矩——`traits` 才是这份存档真正想表达的意思，
+   * 老字段只是没删干净的残留。
+   */
+  const bothTypes = {
+    'probe-mage': {
+      ...legacyTypes['probe-mage'],
+      magicAtk: 99,                                   // 老字段写 99
+      traits: { 'fantasy-core:magicAtk': 17 },         // traits 写 17
+    },
+  } as unknown as Record<string, UnitTypeDef>;
+  const both = migrateToLatest({ ...s, version: 10, unitTypes: bothTypes } as GameState);
+  assert.equal(magicAtkOfDef(both!.state.unitTypes['probe-mage']!), 17, 'traits 优先，老字段只删不翻');
+
+  // ⑤ 版本号推到 11
+  assert.equal(out!.state.version, 11, '迁完应当是 v11');
+});
+
 test('技能：改名之后动作字符串 HERO_SKILL 一个字都没变', () => {
   /*
    * 2026-12-04（C-6）把 `doHeroSkill` / `heroSkillsOf` 这些**函数名**改掉了
@@ -24319,11 +24409,38 @@ test('旧存档修改器：已保证有值的字段，核心代码里不许再�
       if (!e.name.endsWith('.ts')) continue;
       // 迁移器自己当然要读这些字段
       if (p.endsWith('save-migrate.ts') || p.endsWith('types.ts')) continue;
+      /*
+       * `magic-fields.ts` 是**唯一允许读魔法老字段的地方**——它的职责就是
+       * "traits 优先、老字段兜底"。它读老字段不是"不相信迁移器"，
+       * 而是"v11 之前的存档里只有老字段"。
+       *
+       * 2026-12-05：加这一条时正好被它抓到过 7 处真漏网
+       * （ai.ts / ai-v3.ts / customUnits.ts / fantasy/ 里还有直读），
+       * 说明这条护栏本身是有效的，别因为这次豁免就放宽判据。
+       */
+      if (p.endsWith('unit-type-legacy.ts') || p.endsWith('magic-fields.ts')) continue;
       const src = readFileSync(p, 'utf8');
       for (const [i, line] of src.split('\n').entries()) {
         const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
         for (const field of MIGRATED_FIELDS) {
-          if (!new RegExp(`\\.${field}\\b`).test(code)) continue;
+          /*
+           * ⚠️ 2026-12-05：判据要看清**是谁在读**。
+           *
+           * `u.element` / `c.self.element` / `warder.element` 是**单位实例**
+           * 的运行时覆盖（至尊法师每回合切属性写的就是它），不是兵种定义。
+           * 只看"这行有没有 def/utype("会把它全算成违规——
+           * 而"传给了 utype(...)" 恰恰说明兵种那一半走的是新口子。
+           *
+           * 所以要求：读这个字段的**接收者本身**得像兵种定义。
+           */
+          /*
+           * 接收者必须是"兵种定义"的三种写法之一：
+           *   `def.magicAtk` / `d.magicAtk` / `unitType.magicAtk`
+           *   `utype(s, id).magicAtk` ← **这种最容易漏，它没有变量名**
+           * 而 `u.element` / `c.self.element`（单位实例）不算。
+           */
+          const readRe = new RegExp(`(\\b(def|unitType|d|ut)\\.${field}\\b|\\)\\.${field}\\b)`);
+          if (!readRe.test(code)) continue;
           if (!LOOKS_LIKE_DEF.test(code)) continue;
           offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 80)}`);
           break;

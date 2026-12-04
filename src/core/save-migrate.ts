@@ -60,7 +60,7 @@ import { normalizeExpansionIds } from './expansions.ts';
 import { normalizePlayerNames } from './setup.ts';
 import type { AiFocus, GameState, PlayerId } from './types.ts';
 import { MOON_LANE_DISTANCE } from './space/moon.ts';
-import { LEGACY_UNIT_FIELDS, rewriteLegacyUnitMap } from './unit-type-legacy.ts';
+import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewriteLegacyUnitMap } from './unit-type-legacy.ts';
 
 /**
  * 当前存档形状的版本号。**只在形状变了时 +1**（见文件头）。
@@ -68,7 +68,7 @@ import { LEGACY_UNIT_FIELDS, rewriteLegacyUnitMap } from './unit-type-legacy.ts'
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 10;
+export const CURRENT_VERSION = 11;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -148,6 +148,24 @@ export const MIGRATIONS: readonly Migration[] = [
        * 同一条理由见 `build-info.ts` 文件头。
        */
       if (typeof s.writtenBy !== 'string' || !s.writtenBy) s.writtenBy = 'unknown';
+      return s;
+    },
+  },
+  {
+    from: 10,
+    what: '魔法/元素 5 个字段搬进 traits：magicAtk / magicRes / element / weak / resist',
+    run: (s) => {
+      /*
+       * 兵种表里的硬字段 → `traits['fantasy-core:xxx']`。
+       *
+       * 为什么升版本：`GameState.unitTypes` 是**存进存档的一份完整快照**，
+       * 形状变了就得升。不升的话，v10 的存档读进来会没有 traits，
+       * 法师全变成"不会打人的兵"——而且不报错，只是数不对。
+       *
+       * 幂等：新存档里 traits 已经有值、硬字段已经删干净，跑一遍返回 false。
+       * **新写法优先**：两边都有时以 traits 为准（见 `migrateOneMagicType`）。
+       */
+      migrateMagicUnitTypes(s.unitTypes);
       return s;
     },
   },
@@ -295,6 +313,7 @@ function moveOneSkillFx(sk: Record<string, unknown>): boolean {
 
 export const MIGRATED_FIELDS: readonly string[] = [
   ...LEGACY_UNIT_FIELDS,
+  ...LEGACY_MAGIC_FIELDS,
   'distance',
   'aiIntent',
   'aiCommit',

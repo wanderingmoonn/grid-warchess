@@ -8571,7 +8571,10 @@ function tickStatuses(s: GameState, p: PlayerId): void {
           val,
           hurt: (amount) => hurtUnit(s, u, amount, { attrition: true }).amount,
           maxHpOf: (x) => maxHpOf(s, x),
-          utypeOf: (typeId) => utype(s, typeId),
+          utypeOf: (typeId) => {
+            const d = utype(s, typeId);
+            return { name: d.name, armor: d.armor, weakOf: () => weakOfDef(d) };
+          },
         });
         /*
          * 掉血这条要标成公开。

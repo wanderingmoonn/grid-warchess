@@ -115,7 +115,7 @@ registerStatus({
   label: (val) => `灼烧 ${val} 层`,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
-    const mul = Math.max(1, def.weak?.fire ?? 1);
+    const mul = Math.max(1, def.weakOf().fire ?? 1);
     const dmg = c.val * BURN_PER_LAYER * mul;
     c.hurt(dmg);
     return `${def.name} 被灼烧（${c.val} 层）失去 ${dmg} 点生命`;

@@ -95,3 +95,80 @@ function rewriteOneUnitType(def: UnitTypeDef): UnitTypeDef | null {
   for (const k of LEGACY_UNIT_FIELDS) delete (out as unknown as Record<string, unknown>)[k];
   return out;
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+ *  魔法 / 元素：硬字段 → `traits['fantasy-core:xxx']`
+ * ══════════════════════════════════════════════════════════════════════
+ *
+ * 2026-12-05 加。理由和上面那四个字段一样：**只有奇想包会填的字段，
+ * 不该在核心的兵种类型上开成具名字段**。按 `UnitTypeDef.traits` 的注释，
+ * 它们该进扩展沙盒。
+ *
+ * 和上面四个字段的区别：**这次数据在正常游戏里已经搬完了**（v10 的存档
+ * 是新程序写的，`traits` 里已经有了）。所以这段迁移实际要处理的是：
+ *
+ *   ① **老存档**（v10 及以前写的）：兵种表里只有硬字段
+ *   ② 玩家自己改过的兵种文件（存档是文本，有人手改过）
+ *   ③ 老存档里的**单位实例**：`magicAtkBonus` / `magicResBonus` / `element`
+ *
+ * ③ 最容易漏，而且它不在兵种表里——`magicAtkBonus` 是圣剑觉醒叠上去的
+ * 运行时值，挂在每个 `Unit` 上。
+ */
+
+/**
+ * 要搬的五个字段。
+ *
+ * **名字和 `magic-fields.ts` 的 `MAGIC_TRAIT_KEYS` 必须一致**——
+ * 但那个文件不能 import（它会 import `types.ts`，这里只能依赖 types，
+ * 两边都 import 会成环）。所以这里另写一份，并用一条用例盯着两份不跑偏。
+ */
+export const LEGACY_MAGIC_FIELDS = ['magicAtk', 'magicRes', 'element', 'weak', 'resist'] as const;
+
+/** 老字段 → traits 里的键名 */
+const MAGIC_TRAIT_OF: Record<string, string> = {
+  magicAtk: 'fantasy-core:magicAtk',
+  magicRes: 'fantasy-core:magicRes',
+  element: 'fantasy-core:element',
+  weak: 'fantasy-core:weak',
+  resist: 'fantasy-core:resist',
+};
+
+/** 单个兵种：把魔法字段搬进 traits。不动就返回 null（省得重新分配对象） */
+function migrateOneMagicType(def: UnitTypeDef): UnitTypeDef | null {
+  const raw = def as unknown as Record<string, unknown>;
+  const has = LEGACY_MAGIC_FIELDS.some((k) => raw[k] !== undefined);
+  if (!has) return null;
+
+  const out: UnitTypeDef = { ...def };
+  const traits: Record<string, unknown> = { ...(out.traits ?? {}) };
+
+  for (const k of LEGACY_MAGIC_FIELDS) {
+    const v = raw[k];
+    if (v === undefined) continue;
+    const key = MAGIC_TRAIT_OF[k];
+    /*
+     * **新写法优先**：`traits` 里已经有值就以它为准，老字段只删不翻。
+     * 和上面四个字段同一个规矩——两边都写的时候，新的是"这份存档的作者
+     * 真正想表达的意思"，老字段只是没删干净的残留。
+     */
+    if (traits[key] === undefined) traits[key] = v;
+    delete (out as unknown as Record<string, unknown>)[k];
+  }
+
+  if (Object.keys(traits).length > 0) out.traits = traits;
+  return out;
+}
+
+/** 批量：一张兵种表 */
+export function migrateMagicUnitTypes(types: Record<string, UnitTypeDef> | undefined): boolean {
+  if (!types) return false;
+  let touched = false;
+  for (const [id, def] of Object.entries(types)) {
+    const fixed = migrateOneMagicType(def);
+    if (fixed) {
+      types[id] = fixed;
+      touched = true;
+    }
+  }
+  return touched;
+}
