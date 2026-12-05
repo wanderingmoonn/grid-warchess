@@ -740,19 +740,25 @@ check('布局契约：窄屏/矮屏的开局面板能滚（样式表里那三条
 });
 
 /**
- * 结束行动按钮那块磨砂底，**不许挂在 `footer-main` 自己身上**。
+ * 「结束回合」按钮**不能在带磨砂的祖先里**，也不能自己挂磨砂。
  *
- * 2026-12-05 用户报"有时候看不到右下角的结束回合，但鼠标能点那个位置"。
- * 截图复核证实是真的没画出来（布局盒、elementFromPoint 都正常，像素上却是空的），
- * 复现条件是"引导卡被拖动过"。逐个排除 z-index / overflow 都无效，
- * **只有去掉这一层的 backdrop-filter 按钮才回来**——拖动时 Chromium 会重新合成
- * 那张卡片所在的层，这个 fixed + backdrop-filter 的元素没被重新合成，整块不画。
+ * ── 这条守的是 Safari 的一个坑（2026-12-05 定案）──────────────────
  *
- * 现在磨砂改由 `::before` 承载（和 `.side-drawer::before` 一样）。
- * jsdom 不做渲染，这条只能钉"样式表里那两条声明去哪了"——
- * 但这就够：只要有人把 backdrop-filter 挪回本体，这条就会红。
+ * 用户报"右下角看不见但点得到"，而且**只有他一个人**有问题——他用 Safari。
+ *
+ * Safari 的规矩：`backdrop-filter` 会给元素建立**包含块**，
+ * 里面的 `position: fixed` 不再相对视口，而是相对那层毛玻璃容器。
+ * 侧栏只占屏幕上方一截，按钮就被推到屏幕外：外观"不见了"，
+ * 点击判定却还在原处——所以点得到。Chrome 没这条规矩，别人都正常。
+ *
+ * 所以它现在挂在 `#app` 下、跟侧栏平级（`main.ts` 里 `#footer-main`）。
+ *
+ * jsdom 不做渲染，这条只能钉**样式表和 DOM 结构**：
+ *   ① 按钮那层的选择器不许带 `.side-drawer`（等于回到磨砂层里面）；
+ *   ② 它自己不许挂 `backdrop-filter`。
+ * 两条都成立，Safari 才会把它按视口定位。
  */
-check('结束行动按钮的磨砂底挂在 ::before 上，本体不许有 backdrop-filter', () => {
+check('「结束回合」按钮不在磨砂层里：选择器不带 .side-drawer、本体不挂 backdrop-filter', () => {
   const blockOf = (sel: string): string => {
     const i = css.indexOf(sel);
     if (i < 0) return '';
@@ -760,13 +766,13 @@ check('结束行动按钮的磨砂底挂在 ::before 上，本体不许有 backd
     const close = css.indexOf('}', open);
     return open < 0 || close < 0 ? '' : css.slice(open + 1, close);
   };
-  const own = blockOf('.side-drawer .side-footer .footer-main {');
-  const glass = blockOf('.side-drawer .side-footer .footer-main::before');
+  const own = blockOf('.footer-main {');
+  const glass = blockOf('.footer-main::before');
 
-  assert.ok(own.length > 0, '找不到结束行动按钮那一层的样式，选择器是不是改了？');
+  assert.ok(own.length > 0, '找不到 .footer-main 的样式，选择器是不是改了？');
   assert.ok(
     !/backdrop-filter/.test(own),
-    '结束行动按钮本体又挂上 backdrop-filter 了——拖动引导卡之后它会整个不画（见这条用例的注释）',
+    '.footer-main 本体又挂上 backdrop-filter 了——拖动卡片/重绘时它会整个不画',
   );
   assert.ok(
     /backdrop-filter:\s*blur/.test(glass),
@@ -775,6 +781,21 @@ check('结束行动按钮的磨砂底挂在 ::before 上，本体不许有 backd
   assert.ok(
     /position:\s*absolute/.test(glass) && /inset:\s*0/.test(glass),
     '::before 要撑满本体：position:absolute + inset:0',
+  );
+
+  /*
+   * ② 结构上：`#footer-main` 必须是 `#app` 的**直接子元素**，不能在 `.side-drawer` 里。
+   * 这条是这次修复的核心——只要有人把它挪回侧栏，Safari 上立刻复发。
+   */
+  const footer = doc.querySelector('#footer-main');
+  assert.ok(footer, '页面上要有 #footer-main 这个独立挂载点');
+  assert.ok(
+    !footer!.closest('.side-drawer'),
+    '#footer-main 又跑回 .side-drawer 里了——Safari 会把它的 fixed 改成相对磨砂层定位，按钮会跑到屏幕外',
+  );
+  assert.ok(
+    footer!.closest('#app'),
+    '#footer-main 应该在 #app 下面（和侧栏平级）',
   );
 });
 
@@ -4716,8 +4737,13 @@ await checkAsync('指挥官模式：推进游戏只剩「执行一批」这一�
     null,
     '指挥官模式里不该再有「结束行动，交给对方」',
   );
-  const run = doc.querySelector<HTMLElement>('#side [data-act="commander-run"]');
-  assert.ok(run, '底栏那颗按钮要换成"执行一批再交还"');
+  /*
+   * 2026-12-05：这颗按钮从 `#side` 搬到了 `#footer-main`（Safari 的
+   * `backdrop-filter` 包含块问题，见 `main.ts` 里那段注释）。
+   * 断言跟着搬，否则它永远红——但**检查的事没变**：这条路径上不该有「结束行动」。
+   */
+  const run = doc.querySelector<HTMLElement>('#footer-main [data-act="commander-run"]');
+  assert.ok(run, '底栏那颗按钮要换成"执行一批再交还"（它在 #footer-main 里，不在 #side）');
   assert.ok((run!.textContent ?? '').includes('回合'), `按钮要写清打几个回合，实际：${run!.textContent}`);
 
   // 顶栏那颗也改成同一件事的另一条入口，而不是"把某一方托管给 AI"

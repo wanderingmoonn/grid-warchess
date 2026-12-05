@@ -461,9 +461,26 @@ export function invalidatePanel(el: HTMLElement): void {
   panelCards.delete(el);
 }
 
-export function renderPanel(el: HTMLElement, input: PanelInput): void {
+/**
+ * 把侧栏画到 `el` 里。
+ *
+ * `footerHost` 是**可选**的第二个挂载点：「结束回合」那一块会画到它里面去，
+ * 而不是跟着侧栏走（2026-12-05，Safari 的 `backdrop-filter` 包含块问题，
+ * 详见 `main.ts` 里 `#footer-main` 那段注释）。
+ *
+ * 不给就还画在侧栏里——用例和别的调用方不用改。
+ */
+export function renderPanel(el: HTMLElement, input: PanelInput, footerHost?: HTMLElement | null): void {
   const previous = panelCards.get(el);
-  const cards = panelContent(input).filter((card) => card.html);
+  /*
+   * `footer` 这张卡片被摘出去了：它不进侧栏的卡片流，改成单独画到 `footerHost`。
+   * 摘出去的理由只有一个——它里面是 `position: fixed`，而侧栏整层带磨砂，
+   * Safari 会把 fixed 改成"相对磨砂层"定位，按钮就被推到屏幕外。
+   */
+  const all = panelContent(input).filter((card) => card.html);
+  const footerCard = footerHost ? all.find((card) => card.key === 'footer') : undefined;
+  const cards = footerHost ? all.filter((card) => card.key !== 'footer') : all;
+  if (footerHost && footerCard) renderFooterCard(footerHost, footerCard.html);
   if (previous?.size === cards.length && el.children.length === cards.length &&
       cards.every((card, i) => {
         const current = previous.get(card.key);
@@ -512,6 +529,35 @@ export function renderPanel(el: HTMLElement, input: PanelInput): void {
   }
   while (el.children.length > cards.length) el.lastElementChild?.remove();
   panelCards.set(el, next);
+}
+
+/**
+ * 把「结束回合」那一块画到独立容器里（2026-12-05）。
+ *
+ * **永远只建一次节点，之后只改文字。**
+ *
+ * 这件事在这里特别要紧，原因有两层：
+ *   1. 这块是 `position: fixed`，反复重建会让 Chrome 漏掉重绘
+ *      （用户第一次报的就是这个，靠"原地更新"压住了）；
+ *   2. 搬出来之后它脱离了侧栏的磨砂层，Safari 才肯按视口定位
+ *      （用户第二次报的，只有他一个人复现，因为他用 Safari）。
+ *
+ * 所以这里的策略比侧栏那边更硬：结构对不上就**整块重画**，
+ * 对得上就只动文字，绝不做"换节点"。
+ */
+function renderFooterCard(host: HTMLElement, html: string): void {
+  const doc = host.ownerDocument;
+  const existing = host.firstElementChild;
+  if (existing) {
+    // 已经有一份了：只更新文字。`updateTextInPlace` 会因为按钮换种类
+    // （结束回合 ↔ 参谋部 · 提交计划）而失败，那时候整块换掉是对的。
+    if (updateTextInPlace(existing, html)) return;
+    host.replaceChildren();
+  }
+  const tpl = doc.createElement('template');
+  tpl.innerHTML = html;
+  const node = tpl.content.firstElementChild;
+  if (node) host.appendChild(node);
 }
 
 function panelFold(key: string, title: string, body: string, forceOpen = false, className = '', label = title): string {

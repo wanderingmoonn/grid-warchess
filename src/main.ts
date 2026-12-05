@@ -300,6 +300,24 @@ const appEl = pick<HTMLElement>(document, '#app');
 const pageControllers = new AbortController();
 const pageSignal = pageControllers.signal;
 
+/*
+ * ── 为什么「结束回合」按钮挂在 `#app` 下、不在侧栏里（2026-12-05 第二次修）──
+ *
+ * 用户报"右下角看不见，但鼠标点那个位置能结束回合"，并且说**只有他一个人的电脑有**。
+ * 那句"只有我"是决定性的——他用 Safari。
+ *
+ * Safari 有个 Chrome 没有的规矩：**`backdrop-filter` 会给元素建立包含块**，
+ * 里面的 `position: fixed` 不再相对视口定位，而是相对那层毛玻璃容器。
+ * 侧栏只占屏幕上方一截，按钮就被推到屏幕外去了：外观上"不见了"，
+ * 可点击判定还留在原来那个坐标——所以他点得到。
+ *
+ * 原来 `.side-drawer::before` 承载磨砂、本体不挂，注释里写着"这样就不影响 fixed 了"。
+ * **那个假设在 Safari 上不成立**：`::before` 带磨砂，整层照样是包含块。
+ * Chrome 没这条规矩，所以别人的电脑都正常；`renderPanel` 反复重建节点
+ * 只是让它更容易触发，于是表现成"有时候看得见、有时候看不见"。
+ *
+ * 搬到这里之后，祖先链上一个磨砂都没有，Safari 也按视口定位。
+ */
 appEl.innerHTML = `
   <div class="app">
     <header class="battle-header">
@@ -341,6 +359,7 @@ appEl.innerHTML = `
         </div>
         <div class="side" id="side"></div>
       </aside>
+      <div class="footer-main" id="footer-main"></div>
     </div>
     <div class="draft-mask" id="draft" hidden></div>
   </div>
@@ -408,6 +427,8 @@ const starMapEl = pick<HTMLElement>(appEl, '#star-map');
  */
 const forceFlagEl = pick<HTMLElement>(appEl, '#force-flag');
 const sideEl = pick<HTMLElement>(appEl, '#side');
+/** 「结束回合」那一块的独立挂载点（在侧栏外面，见上面那段 Safari 的注释） */
+const footerEl = pick<HTMLElement>(appEl, '#footer-main');
 const drawerEl = pick<HTMLElement>(appEl, '#side-drawer');
 
 const sideDrawer = createSideDrawer({
@@ -1662,7 +1683,7 @@ function render(): void {
     if (starOpen) {
       // 清签名：关掉星图之后货架才会被重画回来（否则签名没变会早退）
       godShelfSig = '';
-      keepSideScroll(() => renderPanel(sideEl, panelInput(view)));
+      keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
     } else {
       renderGodShelf();
     }
@@ -1671,7 +1692,7 @@ function render(): void {
     // 下次再进上帝模式时不会拿着上一局的签名把重绘挡掉
     godSig = '';
     godShelfSig = '';
-    keepSideScroll(() => renderPanel(sideEl, panelInput(view)));
+    keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
     renderCommander();
   }
 
@@ -9237,7 +9258,7 @@ function repaintSearchPanel(act: string): void {
     godShelfSig = '';
     renderGodShelf();
   } else {
-    keepSideScroll(() => renderPanel(sideEl, panelInput()));
+    keepSideScroll(() => renderPanel(sideEl, panelInput(), footerEl));
   }
 
   const again = sideEl.querySelector<HTMLInputElement>(`[data-act="${act}"]`);
