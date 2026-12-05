@@ -272,6 +272,41 @@ export function run() {
     assert.deepEqual(lintChapters(CHAPTERS), [], '章数据有写错的地方，见上面的报错');
   });
 
+  /*
+   * 2026-12-05 步 3.6：**章里的每个 levelId 都要能查到关卡**。
+   *
+   * 这是"加一关改两处"能成立的前提。以前清单和章节各写一遍，
+   * 对不上也不报错——表现是界面上多了个点不动的节点，或者点了被当成自由对局。
+   * 现在关卡对象只有一处分派（`level.ts` 的 `TUTORIAL_BY_ID`），
+   * 这条用例盯着"章节说的 id 和那张表说的是不是同一批"。
+   */
+  test('章里的每一个 levelId 都查得到关卡（两处对得上）', () => {
+    for (const ch of CHAPTERS) {
+      for (const node of ch.nodes) {
+        assert.ok(
+          levelById(node.levelId),
+          `章「${ch.title}」的节点「${node.id}」指向 ${node.levelId}，但查不到这张关`,
+        );
+      }
+    }
+  });
+
+  /*
+   * 反过来：`level.ts` 登记了但**哪一章都没用**的教程关，也要报出来。
+   *
+   * 这种"孤儿关卡"不报错，但那之后的关卡加了却没进章，玩家永远看不到它——
+   * 而且没人会发现自己漏了。`allLevels()` 里多一张查不到的关，比少一张更难发现。
+   */
+  test('每张教程关都至少在一章里用上了（没有孤儿关）', () => {
+    const used = new Set(CHAPTERS.flatMap((c) => c.nodes.map((n) => n.levelId)));
+    for (const lv of TUTORIAL_LEVELS) {
+      assert.ok(
+        used.has(lv.id),
+        `教程关「${lv.name}」(${lv.id}) 登记在 level.ts 里，但没有任何一章的节点用它`,
+      );
+    }
+  });
+
   test('新手章是四个节点，一条直线', () => {
     const ch = chapterById('tutorial');
     assert.ok(ch, '应该有一章叫 tutorial');

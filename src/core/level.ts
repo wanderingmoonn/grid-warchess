@@ -1431,20 +1431,53 @@ function boneSeaDeploy(cities: MapPoint[]): Array<{ type: string; x: number; y: 
 }
 
 /**
- * 新手教学的四张关，按教学顺序。
+ * 新手教学的四张关——**唯一一处"关卡文件 → 关卡对象"的登记**。
  *
- * 它们**不进玩家的自由选关列表**（`playableLevels()` 会滤掉 `dev: true` 的），
- * 只在「关卡」页的新手教学那一章里出现（见 `levels/chapters.ts`）。
+ * ── 加一张新手关要改哪几处 ──────────────────────────────────────
  *
- * 原来这四关是各自文件里的私有常量、外界查不到，靠 `levels/tutorial-registry.ts`
- * 用注册回调硬塞进来。2026-12-05 把数据拆出来之后，这里直接引用就行。
+ *   **两处**：
+ *     1. 写一个 `LevelDef`（`tutorial-xxx.ts`）；
+ *     2. 在 `levels/chapters.ts` 的节点里写它的 `levelId`。
+ *
+ * 还要在下面这张表里加一行 import —— 但**这不是"加关要记得改的地方"**，
+ * 它是"TS 怎么知道有这么一个文件"的手续。漏了的话 tsc 当场红
+ * （章节里的 id 查不到），不会像以前那样静默跑到运行时才出问题。
+ *
+ * ── 以前错在哪 ──────────────────────────────────────────────────
+ *
+ * 以前是 `TUTORIAL_LEVELS: LevelDef[] = [...]` 一张手写的顺序清单，
+ * 它和章节里的节点**说的是同一件事**（"这几张关存在"）。两边都要改，
+ * 漏一处不报错——2026-12-05 的"点新手关跳到战役页"就是这么来的。
+ *
+ * 现在只留一张 `Record<id, LevelDef>`：**id 是键，不存在"顺序"这一层含义**。
+ * 顺序归章节管。`TUTORIAL_LEVELS` 从这张表派生，不再是第二份数据。
+ *
+ * ── 为什么还要 `dev: true` ──────────────────────────────────────
+ *
+ * 这四关从「关卡」页的新手章进，不该在自由选关里再出现一次
+ * （同一关两个入口、其中一个还不记进度）。`dev` 是"进不进自由选关"的安排，
+ * 不写进关卡文件——那是这一层的事，不是关卡本身的性质。
  */
-export const TUTORIAL_LEVELS: LevelDef[] = [
-  { ...tutorialBasics, dev: true },
-  { ...tutorialCrossing, dev: true },
-  { ...tutorialSupply, dev: true },
-  { ...tutorialCounter, dev: true },
-];
+const TUTORIAL_BY_ID: Record<string, LevelDef> = {
+  [tutorialBasics.id]: tutorialBasics,
+  [tutorialCrossing.id]: tutorialCrossing,
+  [tutorialSupply.id]: tutorialSupply,
+  [tutorialCounter.id]: tutorialCounter,
+};
+
+/**
+ * 新手教学的四张关，带 `dev`。——**从上面那张表派生，不是第二份数据**。
+ *
+ * `allLevels()` 用它（让"全部关卡"里有这四张），`levelById()` 走同一个来源。
+ * 顺序取对象键的顺序（= 上面字面量的书写顺序），但**别依赖这个顺序**：
+ * 真正的顺序在 `levels/chapters.ts`。
+ */
+export const TUTORIAL_LEVELS: LevelDef[] = Object.values(TUTORIAL_BY_ID).map((l) => ({ ...l, dev: true as const }));
+
+/** 按 id 找教程关。返回的是 `TUTORIAL_LEVELS` 里的那一份（带 `dev`） */
+function tutorialById(id: string): LevelDef | null {
+  return TUTORIAL_LEVELS.find((l) => l.id === id) ?? null;
+}
 
 export const LEVELS: LevelDef[] = [
   /* ── 玩家关 1：孤城（防守）────────────────────────────────── */
@@ -3074,7 +3107,7 @@ export function levelById(id: string | null | undefined): LevelDef | null {
   if (!id) return null;
   return (
     LEVELS.find((l) => l.id === id) ??
-    TUTORIAL_LEVELS.find((l) => l.id === id) ??
+    tutorialById(id) ??
     storyList().find((l) => l.id === id) ??
     extraLevels().find((l) => l.id === id) ??
     null
