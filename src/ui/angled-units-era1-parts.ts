@@ -1791,79 +1791,60 @@ export function paintBronzeTrireme(
 
   /*
    * ================================================================
-   * 绘制顺序（用户 2026-12-05 一次点出五个问题，其中四个都是顺序/位置错）
+   * 绘制顺序（用户 2026-12-05 指定，**照这个来，别再改**）
    * ================================================================
    *
-   * 层从后到前：船体 → 桨 → 桨手 → 舷墙 → 甲板人物
+   *   桨手 → 甲板人物 → 船体 → 舷墙 → 撞角 → 三层桨
    *
-   * 关键理解：**视平线在船的"上方偏后"**，所以：
-   *   · 桨手坐在船舱里，观者看到的是"越过舷墙看到他们的上半身"；
-   *     所以 桨手要画在**舷墙之前**（先画人再画墙盖住腰）。
-   *   · 桨从船身侧面伸出去，桨门在**舷墙外侧**，所以桨必须画在舷墙**之后**
-   *     （否则会被墙上的木条压住 —— 这就是"竖条遮挡船桨"那个问题）。
-   *   · 船首战士和旗站在甲板上、在舷墙的上方，所以最后画。
+   * 为什么这个顺序成立（想清楚一次，以后不用再试）：
    *
-   * 五个问题的对应修法：
-   *   ① 眼睛被桨挡 → 眼睛画在船体上（桨之前就画好了），并且**桨的横向范围
-   *      避开船首**（hullRight 从 0.7L 缩到 0.5L），眼睛区留空。
-   *   ② 撞角不明显 → 把它做成**独立的一大块青铜**，从船首水面水平伸出，
-   *      而且画在最后（在所有桨之前），谁也挡不住它。
-   *   ③④ 桨手/战士错位 → 位置全部改为由 railY 推出，`railY + 5.4` 是"腰"，
-   *      不是"脚"；战士站在 railY 下方一点点的甲板上。
-   *   ⑤ 竖条遮桨 → 顺序改成 桨 → 舷墙，或者把竖条只画在墙的中段。
-   *      这里是后者：竖条限制在墙的下半段，上半段（桨门那一排）保持干净。
+   *   · 桨手和战士**在船体里面**，所以要先画；后画的船体自然把他们的
+   *     下半身盖住 —— 人和船永远是一个整体，不会"飘在船上方"。
+   *   · 船体在人物之后画，于是船身就成了"人物的遮挡层"，
+   *     不需要再单独算"腰在哪"。
+   *   · 舷墙再接一层，是船舷内侧那圈挡板。
+   *   · 撞角在船体上，跟着船体一起靠前。
+   *   · **三层桨最后画**：桨是从船舱里穿过桨门伸出去的，
+   *     从观者角度看，桨的柄在船里、桨身露在船外，
+   *     所以桨的整条线要压在船体之上才读得通。
    */
 
-  // ================= ① 船体（含船首眼睛） =================
-  bronzeHull(ctx, m, pal, { halfLen: L, depth: 10.5, ram: false, style: 'painted' });
-
-  // ================= ② 三层桨（从船侧伸出，避开船首） =================
-  const hullLeft = -L * 0.84;
-  const hullRight = L * 0.46;       // ← 缩到这里：船首（眼睛、撞角）留给船体
-  const rowCount = 7;
-  const tierGap = 4.0;
-
-  for (let tier = 2; tier >= 0; tier--) {
-    // tier 0 = 上层（最高、最平、最短）；tier 2 = 下层（最低、最陡、最长）
-    const portBaseY = railY + 5.0 + tier * tierGap;
-    const oarLen = 8.6 + tier * 1.4;
-    const oarDrop = 5.4 + tier * 2.2;
-    const thick = 1.15 - tier * 0.14;
-
-    for (let i = 0; i < rowCount; i++) {
-      const t = i / (rowCount - 1);
-      const portX = hullRight - t * (hullRight - hullLeft);
-      const portY = portBaseY + Math.abs(t - 0.5) * 0.9;
-      const tipX = portX - oarLen;
-      const tipY = portY + oarDrop;
-
-      strokeSeg(ctx, portX + 2.4, portY - 1.4, tipX, tipY, m.edge, thick + 0.7);
-      strokeSeg(ctx, portX + 2.4, portY - 1.4, tipX, tipY, m.woodMid, thick);
-      strokeSeg(ctx, portX + 2.0, portY - 1.7, tipX + 0.8, tipY - 0.5, m.woodLit, 0.3);
-      strokeSeg(ctx, tipX + 1.5, tipY - 0.6, tipX - 1.8, tipY + 0.9, m.woodDark, 1.45);
-      // 桨门（画在船身上，明确"桨从这里出来"）
-      poly(ctx, [
-        [portX - 1.0, portY - 1.6], [portX + 1.0, portY - 1.6],
-        [portX + 1.0, portY + 1.4], [portX - 1.0, portY + 1.4],
-      ], m.bronzeShade, m.edge, 0.3);
-    }
-  }
-
-  // ================= ③ 桨手（坐在船里，先画人） =================
+  // 人物的关键高度（都以 railY 为基准）
+  const wallTop = railY + 6.2;      // 舷墙顶
+  const wallBot = railY + 10.4;     // 舷墙底（与船身接）
   /*
-   * 基线修正：桨手的"腰"要落在舷墙顶（wallTop）下方一点，这样后画的墙能盖住腿。
-   * 之前把 `railY + 5.4` 当成了"脚"，于是人在墙上方飘着 —— 这就是"错位到船外面"。
+   * 桨手的"腰"落在哪。
+   * 注意 y 是**向上为负**：人从脚往头是 y 变小。
+   * 这里给的是"腰"的位置，画的时候要把它换算成"脚的起点"（见下面的 translate）。
    */
-  const wallTop = railY + 6.2;
-  const wallBot = railY + 10.0;
-  const rowerWaistY = wallTop - 0.4;   // 腰略高于墙顶，露出半个身子
+  /*
+   * 桨手的腰必须**高于船体上沿**（railY 是 -10.5，船首还到 -11.7）。
+   * 算过：人 scale 0.54 时，"腰"到"头顶"占 9 像素左右。
+   * 想让头露在船体之上，腰就得给到 railY - 1 附近（即负得更多 = 更靠上）。
+   * 之前给 railY+5.0，头顶 -10.4 —— 正好被 -10.5 的舷顶压住，所以完全看不见。
+   */
+  const rowerWaistY = railY - 1.2;
+  const crewDeckY = railY + 4.6;    // 甲板：船首战士的脚
 
+  // ================= ① 桨手（在船里，先画） =================
+  /*
+   * 左右范围：船身从 -L 到 L+1.4，但两端是尖收的，
+   * 能坐人的实际区间只有 [-L*0.76, +L*0.30]。
+   * 之前写成 `-0.4 - i*4.3`，第 5 个人落到 -17.6 —— **直接跑出船尾**，
+   * 这就是用户说的"左右错位"。现在在这个区间里等距铺开，永远出不去。
+   */
+  const rowerX0 = L * 0.30;
+  const rowerX1 = -L * 0.76;
   for (let i = 0; i < 5; i++) {
-    const x = -0.4 - i * 4.3;
+    const x = rowerX0 + (rowerX1 - rowerX0) * (i / 4);
     ctx.save();
-    // 腰在 rowerWaistY，人再往上画身和头
-    ctx.translate(x, rowerWaistY);
-    ctx.scale(0.52, 0.52);
+    /*
+     * 换算：`p.torso` / `p.head` 是按"脚在原点"画的（腰大约在 -11）。
+     * 所以想让"腰"落在 rowerWaistY，**脚就得放在 rowerWaistY + 11*scale**（往下）。
+     * 之前写成 rowerWaistY + 9.6 是正数加法但方向错了 —— 人整个沉到水线以下。
+     */
+    ctx.translate(x, rowerWaistY + 11 * 0.54);
+    ctx.scale(0.54, 0.54);
     p.torso(ctx, pal, { lean: 0.34, shoulder: -0.3, sash: false, belt: false });
     p.head(ctx, pal, { lean: 0.34, wear: i % 2 ? 'bare' : 'headband', y: -17.8 });
     p.armTo(ctx, 2.4, -13.6, 5.6, -11.0);
@@ -1871,7 +1852,21 @@ export function paintBronzeTrireme(
     ctx.restore();
   }
 
-  // ================= ④ 舷墙（后画，盖住桨手的腿） =================
+  // ================= ② 甲板人物（船首战士） =================
+  ctx.save();
+  ctx.translate(L * 0.60, crewDeckY);
+  ctx.scale(0.74, 0.74);
+  p.torso(ctx, pal, { lean: 0.16, shoulder: 0.1 });
+  p.head(ctx, pal, { lean: 0.16, wear: 'cap', y: -17.4 });
+  p.armTo(ctx, 2.3, -14.0, 3.8, -15.0);
+  p.spear(ctx, 2.0, -6.4, 4.2, -24.6, 1.05, 3.6, 0.42);
+  p.armTo(ctx, -2.3, -14.4, -3.0, -11.2, true);
+  ctx.restore();
+
+  // ================= ③ 船体（盖住人物的腰以下） =================
+  bronzeHull(ctx, m, pal, { halfLen: L, depth: 10.5, ram: false, style: 'painted' });
+
+  // ================= ④ 舷墙 =================
   poly(ctx, [
     [-L * 0.92, wallTop + 0.6], [-L * 0.5, wallTop - 0.4], [L * 0.34, wallTop - 0.2], [L * 0.8, wallTop + 1.8],
     [L * 0.78, wallBot], [-L * 0.9, wallBot],
@@ -1881,67 +1876,77 @@ export function paintBronzeTrireme(
     [-L * 0.92, wallTop + 0.6], [-L * 0.5, wallTop - 0.4], [L * 0.34, wallTop - 0.2], [L * 0.8, wallTop + 1.8],
     [L * 0.79, wallTop + 2.5], [-L * 0.5, wallTop + 0.3], [-L * 0.92, wallTop + 1.4],
   ], m.woodLit, m.edge, 0.45);
-  /*
-   * 竖向木条**只画在墙的下半段**：
-   * 上半段是"舷墙内壁"，观者从这里看进去的，画木条会和桨门的横线打架；
-   * 下半段才是"外墙的板缝"。用户指出的"竖条遮挡船桨"就是上半段那些木条造成的。
-   */
+  // 竖木条：只画在墙的下半段（上半段是看进船舱的视线区）
   for (let i = 1; i < 7; i++) {
     const x = -L * 0.88 + i * ((L * 1.62) / 7);
-    strokeSeg(ctx, x, wallTop + 3.2, x + 0.3, wallBot - 0.4, m.woodDark, 0.45);
+    strokeSeg(ctx, x, wallTop + 3.4, x + 0.3, wallBot - 0.4, m.woodDark, 0.45);
   }
-  // 一道水平的"舷墙上沿压条"，把上、下半段分开
-  strokeSeg(ctx, -L * 0.9, wallTop + 3.0, L * 0.79, wallTop + 4.0, m.woodDark, 0.7);
+  strokeSeg(ctx, -L * 0.9, wallTop + 3.2, L * 0.79, wallTop + 4.2, m.woodDark, 0.7);
 
-  // ================= ⑤ 船首战士 + 旗（站在甲板上） =================
+  // ================= ⑤ 青铜撞角（最后一块大件，谁都挡不住） =================
+  const ramX = L + 0.4;
+  const ramY = waterY - 1.2;
+  poly(ctx, [
+    [ramX, ramY - 2.6], [ramX + 5.8, ramY - 0.6], [ramX + 6.6, ramY + 1.8],
+    [ramX + 3.2, ramY + 3.4], [ramX, ramY + 2.8],
+  ], m.bronzeMid, m.edge, 0.85);
+  poly(ctx, [
+    [ramX + 0.3, ramY - 2.2], [ramX + 5.6, ramY - 0.4], [ramX + 5.8, ramY + 0.7], [ramX + 0.6, ramY + 0.5],
+  ], m.bronzeLit);
+  poly(ctx, [[ramX + 5.2, ramY - 0.2], [ramX + 6.5, ramY + 1.6], [ramX + 5.2, ramY + 2.4]], m.bronzeLit);
+  poly(ctx, [
+    [ramX - 0.8, ramY - 3.0], [ramX + 0.6, ramY - 2.8], [ramX + 0.6, ramY + 3.2], [ramX - 0.8, ramY + 3.0],
+  ], m.bronzeShade, m.edge, 0.5);
+
+  // ================= ⑥ 三层桨（最后画，压在船体之上） =================
   /*
-   * 战士站在船首的甲板上，甲板高度约 `railY + 1.6`（不是 railY + 1.0 那种"半空"）。
-   * 而且他前面还有一段船首抬高，所以要把人画在**船体之上、浆之上**。
+   * 桨要"从船舱里穿过桨门伸出去"，所以整条桨线压在船体和舷墙之上：
+   * 柄在船内（看得见一截），穿过船侧的桨门，桨身和桨叶露在船外。
+   *
+   * 横向范围避开船首（眼睛区）和船尾尖端，只在中段排开。
    */
-  ctx.save();
-  ctx.translate(L * 0.62, railY + 4.4);
-  ctx.scale(0.74, 0.74);
-  p.torso(ctx, pal, { lean: 0.16, shoulder: 0.1 });
-  p.head(ctx, pal, { lean: 0.16, wear: 'cap', y: -17.4 });
-  p.armTo(ctx, 2.3, -14.0, 3.8, -15.0);
-  p.spear(ctx, 2.0, -6.4, 4.2, -24.6, 1.05, 3.6, 0.42);
-  p.armTo(ctx, -2.3, -14.4, -3.0, -11.2, true);
-  ctx.restore();
+  const hullLeft = -L * 0.8;
+  const hullRight = L * 0.44;
+  const rowCount = 7;
+  const tierGap = 4.2;
 
-  // 船首立柱 + 三角旗
+  for (let tier = 2; tier >= 0; tier--) {
+    // tier 0 = 上层（最高、最平）；tier 2 = 下层（最低、最陡、最长）
+    const portBaseY = wallTop + 2.6 + tier * tierGap;
+    const oarLen = 8.8 + tier * 1.4;
+    const oarDrop = 5.6 + tier * 2.2;
+    const thick = 1.15 - tier * 0.14;
+
+    for (let i = 0; i < rowCount; i++) {
+      const t = i / (rowCount - 1);
+      const portX = hullRight - t * (hullRight - hullLeft);
+      const portY = portBaseY + Math.abs(t - 0.5) * 0.8;
+      const tipX = portX - oarLen;
+      const tipY = portY + oarDrop;
+
+      // 桨杆（内侧一段在船里，外面伸到水里）
+      strokeSeg(ctx, portX + 3.2, portY - 1.8, tipX, tipY, m.edge, thick + 0.75);
+      strokeSeg(ctx, portX + 3.2, portY - 1.8, tipX, tipY, m.woodMid, thick);
+      strokeSeg(ctx, portX + 2.8, portY - 2.1, tipX + 0.8, tipY - 0.5, m.woodLit, 0.3);
+      // 桨叶
+      strokeSeg(ctx, tipX + 1.5, tipY - 0.6, tipX - 1.8, tipY + 0.9, m.woodDark, 1.45);
+      // 桨门铜环
+      poly(ctx, [
+        [portX - 1.1, portY - 2.0], [portX + 1.1, portY - 2.0],
+        [portX + 1.1, portY + 1.2], [portX - 1.1, portY + 1.2],
+      ], m.bronzeShade, m.edge, 0.32);
+    }
+  }
+
+  // 船首立柱 + 三角旗（最后画，压在桨上面）
   const flagBaseX = L * 0.98;
-  strokeSeg(ctx, flagBaseX, railY + 3.0, flagBaseX + 0.4, railY - 8.6, m.edge, 1.7);
-  strokeSeg(ctx, flagBaseX, railY + 3.0, flagBaseX + 0.4, railY - 8.6, m.woodLit, 0.95);
+  strokeSeg(ctx, flagBaseX, railY + 4.2, flagBaseX + 0.4, railY - 8.6, m.edge, 1.7);
+  strokeSeg(ctx, flagBaseX, railY + 4.2, flagBaseX + 0.4, railY - 8.6, m.woodLit, 0.95);
   poly(ctx, [[flagBaseX + 0.4, railY - 8.4], [flagBaseX - 5.2, railY - 6.2], [flagBaseX + 0.2, railY - 3.6]], pal.mid, m.edge, 0.5);
   poly(ctx, [[flagBaseX, railY - 8.1], [flagBaseX - 2.4, railY - 6.5], [flagBaseX - 0.1, railY - 4.8]], pal.lit);
 
-  // ================= ⑥ 青铜撞角（最后画，谁都挡不住） =================
-  /*
-   * 用户说"不知道哪个是青铜撞角"。原来它又小又被桨压着。
-   * 现在：一块**明显更大的青铜楔**，从船首水线附近平伸出去，
-   * 而且放在最后画 —— 无论前面画了什么，它一定在最前面、最亮。
-   */
-  const ramX = L + 0.6;
-  const ramY = waterY - 1.4;
-  poly(ctx, [
-    [ramX, ramY - 2.4], [ramX + 5.6, ramY - 0.6], [ramX + 6.4, ramY + 1.6],
-    [ramX + 3.2, ramY + 3.2], [ramX, ramY + 2.6],
-  ], m.bronzeMid, m.edge, 0.85);
-  // 受光的上面
-  poly(ctx, [
-    [ramX + 0.3, ramY - 2.0], [ramX + 5.4, ramY - 0.4], [ramX + 5.6, ramY + 0.6], [ramX + 0.6, ramY + 0.4],
-  ], m.bronzeLit);
-  // 撞角尖端的白高光（告诉观者"这是最硬的尖"）
-  poly(ctx, [
-    [ramX + 5.0, ramY - 0.2], [ramX + 6.3, ramY + 1.4], [ramX + 5.0, ramY + 2.2],
-  ], m.bronzeLit);
-  // 撞角与船身的接合铜箍
-  poly(ctx, [
-    [ramX - 0.6, ramY - 2.8], [ramX + 0.6, ramY - 2.6], [ramX + 0.6, ramY + 3.0], [ramX - 0.6, ramY + 2.8],
-  ], m.bronzeShade, m.edge, 0.5);
-
   // 船首浪花
-  strokeSeg(ctx, -L * 0.6, waterY + 1.4, ramX + 5.0, waterY + 0.4, 'rgba(246, 252, 255, 0.6)', 0.95);
+  strokeSeg(ctx, -L * 0.6, waterY + 1.4, ramX + 5.2, waterY + 0.4, 'rgba(246, 252, 255, 0.6)', 0.95);
 
   ctx.restore();
 }
