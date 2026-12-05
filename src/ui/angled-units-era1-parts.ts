@@ -1106,9 +1106,7 @@ export function unitPair(
   draw: (posture: BronzePosture) => void,
 ): void {
   ctx.save();
-  // 朝向翻转 + 整体缩到 0.86：这辆车比步兵宽一倍，按 1:1 画会挤满格子、
-  // 和旁边的**单个人**不成比例（棋盘上人和车看起来该是"人牵着车"的大小关系）。
-  ctx.scale(opts.facing * 0.9, 0.82);
+  ctx.scale(opts.facing, 1);
   unitPosture(ctx, 'back', draw);
   unitPosture(ctx, 'front', draw);
   ctx.restore();
@@ -1278,10 +1276,11 @@ export function paintBronzeChariot(
   const crew = config.crew ?? 'driver-warrior';
 
   ctx.save();
-  // 灰化（"本回合已行动"）除了换色板，整体还要降一点不透明度，
-  // 否则顶光下看不太出"这车已经动不了了"。
-  if (opts.dim) ctx.globalAlpha = 0.82;
-  ctx.scale(opts.facing, 1);
+  // 灰化交给色板（`bronzeMat(true)` / `bronzeHorseColors(true)`），
+  // **不再额外降整体透明度** —— 原版兵种也只用色板灰化，加透明度会让车看起来"虚"。
+  // 朝向翻转 + 整体缩到 0.9 / 0.82：这辆车比步兵宽一倍，按 1:1 画会挤满格子、
+  // 和旁边的单个人不成比例（棋盘上人和车看起来该是"人牵着车"的大小关系）。
+  ctx.scale(opts.facing * 0.9, 0.82);
 
   /*
    * 分层画的关键：**先画远侧马，再画车厢和车轮，最后画近侧马的一部分**。
@@ -1296,52 +1295,87 @@ export function paintBronzeChariot(
   // 整体投影（车 + 马）
   ctx.fillStyle = 'rgba(28, 23, 17, 0.30)';
   ctx.beginPath();
-  ctx.ellipse(3.4, 1.4, 17.0, 5.0, 0.14, 0, Math.PI * 2);
+  ctx.ellipse(4.2, 1.4, 18.4, 5.2, 0.14, 0, Math.PI * 2);
   ctx.fill();
 
   // ---- 1. 远侧马（小一圈、偏左上、毛色压暗） ----
-  bronzeHorse(ctx, m, pal, 3.4, -5.2, { coat: 'bay', gait: 'gallop', scale: 0.82, shadeBoost: 0.5, dim: opts.dim === true });
+  bronzeHorse(ctx, m, pal, 7.0, -5.0, { coat: 'bay', gait: 'gallop', scale: 0.80, shadeBoost: 0.5, dim: opts.dim === true });
 
   // ---- 2. 近侧马（完整大小，脚落地） ----
-  bronzeHorse(ctx, m, pal, 9.6, 0.4, { coat: 'chestnut', gait: 'gallop', scale: 1.02, dim: opts.dim === true });
+  bronzeHorse(ctx, m, pal, 12.8, 0.4, { coat: 'chestnut', gait: 'gallop', scale: 1.00, dim: opts.dim === true });
 
   // ---- 3. 车辕（两根木杆从车厢伸到马轭，压在马的肩前） ----
-  bronzeDraftPole(ctx, m, -2.0, -11.4, 14.2, -12.6, 1.3);
-  bronzeDraftPole(ctx, m, -1.2, -9.8, 13.2, -6.8, 1.1);
+  bronzeDraftPole(ctx, m, -1.0, -11.4, 17.6, -12.6, 1.3);
+  bronzeDraftPole(ctx, m, -0.4, -9.8, 16.6, -6.8, 1.1);
 
   // ---- 4. 车厢（抬高到车轮上方；人站在车厢里，不是站在地上） ----
-  bronzeCarBox(ctx, m, pal, -4.6, -9.6, 12.6, 7.0);
+  bronzeCarBox(ctx, m, pal, -5.0, -9.4, 11.2, 6.4);
 
   // ---- 5. 车轮（**画在车厢之后**，压在车身下沿；半径要小于车厢底到地面的距离，
   //         否则会从车厢两侧鼓出来，看起来像"车轮比车还大"） ----
-  bronzeWheel(ctx, m, -5.8, -5.4, 5.6, 0.56, opts.dim === true);
+  bronzeWheel(ctx, m, -6.0, -5.2, 5.4, 0.56, opts.dim === true);
 
   // ---- 6. 车上的人 ----
+  /*
+   * 车上两人的画法。用户 2026-12-05 提了两个问题，这里逐条解决：
+   *
+   *  ① "两个人看着是站着的，感觉不稳当"。
+   *     原因：原来把两人当成站在地面上的步兵画了全身，而车厢只有 7 高，
+   *     于是腿从车厢里穿出来、脚落到了地上 —— 看起来就是"站在车外面"。
+   *
+   *     正确做法（三层）：
+   *       第一层 先画车厢（上面第 5 步已经画了）；
+   *       第二层 人的**脚踩在车厢底板上**（y ≈ -9.0），不是地面；
+   *       第三层 再画一遍车厢**上沿栏板**，把膝盖以下挡住。
+   *     这样人只剩"腰以上"露在外面，视觉上就是站在车厢里、半身被车壁挡着。
+   *
+   *  ② "驾车的那位没个缰绳"。
+   *     → 后画 `reins()`，从驭手的手一直拉到最前排那匹马的笼头。
+   *       缰绳必须**画在马之后**，否则会被马身盖掉。
+   */
+
+  // 车厢底板高度（人的脚落在这里）与栏板顶（挡住膝盖以下）
+  const deckY = -9.2;
+
   if (crew !== 'none') {
-    // 驭手：站在车厢前半，双手前伸挽缰
+    // --- 驭手：站在车厢前部，右手前伸攥缰，左手搭在车壁上 ---
     ctx.save();
-    ctx.translate(-0.6, -10.2);
+    ctx.translate(-1.0, deckY - 6.4);
     ctx.scale(0.80, 0.80);
     p.legs(ctx, 0.5);
-    p.torso(ctx, pal, { lean: 0.32, shoulder: -0.3 });
-    p.head(ctx, pal, { lean: 0.32, wear: 'headband', y: -17.4 });
-    p.armTo(ctx, 2.2, -14.0, 6.4, -13.0);
-    p.grip(ctx, 6.4, -13.0, 0.85, 0.1);
-    p.armTo(ctx, -2.2, -14.4, 1.2, -12.8, true);
+    p.torso(ctx, pal, { lean: 0.3, shoulder: -0.2 });
+    p.head(ctx, pal, { lean: 0.3, wear: 'headband', y: -17.4 });
+    // 前伸攥缰的手
+    p.armTo(ctx, 2.2, -14.0, 6.2, -13.4);
+    p.grip(ctx, 6.2, -13.4, 0.8, 0.05);
+    // 后手
+    p.armTo(ctx, -2.2, -14.4, -1.0, -11.4, true);
     ctx.restore();
 
     if (crew === 'driver-warrior') {
-      // 武士：站在驭手左后方，高举长矛
+      // --- 武士：站在驭手左后方，长矛竖起 ---
       ctx.save();
-      ctx.translate(-6.6, -10.0);
-      ctx.scale(0.78, 0.78);
-      p.legs(ctx, 0.7);
-      p.torso(ctx, pal, { lean: 0.2, shoulder: 0.35 });
-      p.head(ctx, pal, { lean: 0.2, wear: 'cap', y: -17.6 });
-      p.armTo(ctx, 2.3, -14.0, 3.4, -16.6);
-      p.spear(ctx, 2.2, -7.6, 4.0, -24.4, 1.05, 3.4, 0.5);
+      ctx.translate(-6.4, deckY - 6.6);
+      ctx.scale(0.76, 0.76);
+      p.legs(ctx, 0.65);
+      p.torso(ctx, pal, { lean: 0.15, shoulder: 0.3 });
+      p.head(ctx, pal, { lean: 0.15, wear: 'cap', y: -17.6 });
+      // 撑矛的手臂
+      p.armTo(ctx, 2.3, -14.2, 3.6, -15.0);
+      p.spear(ctx, 2.2, -7.0, 4.0, -24.6, 1.05, 3.4, 0.42);
       ctx.restore();
     }
+
+    // --- 后画栏板：把两人的膝盖以下挡住（这一步才是"站进车里"的关键） ---
+    bronzeCarFrontPanel(ctx, m, pal, -5.0, deckY + 1.6, 11.2, 7.4);
+
+    // --- 缰绳：从驭手的手拉到最前排马的笼头（画在马之后才不会被盖住） ---
+    ctx.save();
+    ctx.translate(-1.0, deckY - 6.4);
+    ctx.scale(0.80, 0.80);
+    reins(ctx, m, 6.2, -13.4, 16.0, -2.4);
+    reins(ctx, m, 6.0, -12.8, 15.0, -1.8);
+    ctx.restore();
   }
 
   // ---- 7. 旗 ----
@@ -1350,4 +1384,75 @@ export function paintBronzeChariot(
   }
 
   ctx.restore();
+}
+
+/**
+ * 车厢**上沿栏板**——和 `bronzeCarBox` 是同一件东西，但专门用来**后画一遍盖住人的下半身**。
+ *
+ * 为什么拆成两个函数：
+ * `bronzeCarBox` 要在人之前画（车壳），这一层要在人之后画（挡腿）。
+ * 如果只画一遍，人要么"站在地上"（不画腿时下半身悬空），
+ * 要么腿穿出车厢（画了腿但没东西挡）。分两层才是"人站在车厢里"。
+ */
+export function bronzeCarFrontPanel(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  pal: TeamClothPalette,
+  cx: number,
+  bottomY: number,
+  w = 11,
+  h = 7,
+): void {
+  const bx = cx - w / 2;
+  // 外挡板（比内挡板高，是"从外面看到的那面墙"）
+  poly(ctx, [
+    [bx + 2.2, bottomY - 1.8 - h * 0.72],
+    [bx + w - 0.4, bottomY - 1.8 - h * 0.62],
+    [bx + w, bottomY - 1.2],
+    [bx + 2.4, bottomY - 1.2],
+  ], m.woodDark, m.edge, 0.6);
+  // 后挡板
+  poly(ctx, [[bx, bottomY - 1.4], [bx + 2.4, bottomY - 1.4], [bx + 2.2, bottomY - 1.8 - h], [bx + 0.2, bottomY - h]], m.woodMid, m.edge, 0.6);
+  // 受光上沿
+  poly(ctx, [
+    [bx + 0.2, bottomY - h], [bx + 2.2, bottomY - 1.8 - h],
+    [bx + w - 0.4, bottomY - 1.8 - h * 0.62], [bx + w - 1.2, bottomY - 1.8 - h * 0.62 + 0.9],
+  ], m.woodLit, m.edge, 0.4);
+  // 阵营布幔
+  const ix = bx + 3.2;
+  const iw = w - 5.2;
+  poly(ctx, [[ix, bottomY - 2.2], [ix + iw, bottomY - 2.2], [ix + iw, bottomY - 2.2 - h * 0.46], [ix, bottomY - 2.2 - h * 0.48]], pal.mid, m.edge, 0.4);
+  poly(ctx, [[ix, bottomY - 2.2], [ix + iw * 0.5, bottomY - 2.2], [ix + iw * 0.5, bottomY - 2.2 - h * 0.47], [ix, bottomY - 2.2 - h * 0.48]], pal.lit);
+}
+
+/**
+ * 缰绳：从驭手手里拉到马笼头，中间**自然下垂**（三段折线，不是一根直棍）。
+ *
+ * @param x0,y0 手里那端
+ * @param x1,y1 马笼头那端
+ */
+export function reins(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): void {
+  const midX = (x0 + x1) / 2;
+  const sag = 2.6;                       // 下垂量
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.quadraticCurveTo(midX, (y0 + y1) / 2 + sag, x1, y1);
+  ctx.strokeStyle = m.leatherDark;
+  ctx.lineWidth = 1.0;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  // 受光的一侧
+  ctx.beginPath();
+  ctx.moveTo(x0, y0 - 0.3);
+  ctx.quadraticCurveTo(midX, (y0 + y1) / 2 + sag - 0.3, x1, y1 - 0.3);
+  ctx.strokeStyle = m.leatherMid;
+  ctx.lineWidth = 0.45;
+  ctx.stroke();
 }
