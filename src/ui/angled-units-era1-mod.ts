@@ -1,0 +1,24 @@
+/**
+ * 时代军备（`era-arms`）· **青铜时代**补充兵种的贴图。
+ *
+ * 这张表单独一张，**不往原版 `ERA1_UNIT_SPECS` 里塞**：
+ * 原版那张表是"原版 12 个兵种"的定稿，混进扩展包的兵会让以后想查
+ * "原版到底有哪些"变难。这里只在 `angled-units.ts` 的总表里并入。
+ *
+ * 加新兵种：写一个 `paintXxx` → 在这张表里登记 → 填好尺寸参数。
+ * 写法照 `angled-units-era1-parts.ts` 文件头的模板。
+ */
+
+import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
+import type { Era1UnitSpec } from './angled-units-era1.ts';
+import { paintBronzeChariot } from './angled-units-era1-parts.ts';
+
+/** 战车：两匹马 + 两轮车 + 驭手和武士。见 `paintBronzeChariot` 的注释。 */
+function paintChariot(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
+  paintBronzeChariot(ctx, pal, opts, {});
+}
+
+export const ERA1_MOD_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
+  // 战车比步兵宽一倍（两匹马），光环开到 13 才包得住整车
+  anc_chariot: { paint: paintChariot, ringRx: 13.2, ringRy: 5.6, barY: 6.4, hitTop: 27 },
+};

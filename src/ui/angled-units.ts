@@ -11,6 +11,7 @@
 
 import type { PlayerId } from '../core/types.ts';
 import { ERA1_UNIT_SPECS } from './angled-units-era1.ts';
+import { ERA1_MOD_UNIT_SPECS } from './angled-units-era1-mod.ts';
 import { ERA2_UNIT_SPECS } from './angled-units-era2.ts';
 import { ERA3_UNIT_SPECS } from './angled-units-era3.ts';
 import { ERA4_UNIT_SPECS } from './angled-units-era4.ts';
@@ -134,6 +135,7 @@ const DIM_PALETTE: TeamClothPalette = {
 const SUPPORTED_UNIT_ART = new Set<string>(['militia']);
 const BUILTIN_UNIT_SPECS = {
   ...ERA1_UNIT_SPECS,
+  ...ERA1_MOD_UNIT_SPECS,
   ...ERA2_UNIT_SPECS,
   ...ERA3_UNIT_SPECS,
   ...ERA4_UNIT_SPECS,

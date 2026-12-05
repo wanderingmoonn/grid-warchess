@@ -787,6 +787,220 @@ export function withBody(
 }
 
 /* ================================================================== */
+/* 13. 马（战车、旌旗车、轻骑共用）                                    */
+/* ================================================================== */
+
+/**
+ * 青铜战马的毛色。**单列一组**，因为原版青铜色板里没有马（原版 era1 没有骑兵）。
+ *
+ * 为什么不用木色顶替：木色偏黄、饱和度低，当了马毛会显得像"木头马"；
+ * 这里给的是暖栗棕（受光偏橙、背光偏紫），和青铜的暖铜是同一温度，但不撞色。
+ */
+export interface BronzeHorseColors {
+  lit: string;
+  mid: string;
+  shade: string;
+  /** 鬃毛 / 尾巴 / 蹄 */
+  mane: string;
+}
+
+export function bronzeHorseColors(dim: boolean, coat: 'bay' | 'chestnut' | 'grey' = 'bay'): BronzeHorseColors {
+  if (coat === 'grey') {
+    return dim
+      ? { lit: '#c9c5bc', mid: '#a49f95', shade: '#7a756d', mane: '#4e4a44' }
+      : { lit: '#ece6d8', mid: '#c6bfae', shade: '#98907e', mane: '#57503f' };
+  }
+  if (coat === 'chestnut') {
+    return dim
+      ? { lit: '#a08a80', mid: '#82706a', shade: '#61524c', mane: '#4a423c' }
+      : { lit: '#c89a72', mid: '#9c704c', shade: '#6d4a2f', mane: '#4a3120' };
+  }
+  return dim
+    ? { lit: '#a89f92', mid: '#877f73', shade: '#615a51', mane: '#45403a' }
+    : { lit: '#bd9569', mid: '#93693f', shade: '#63452a', mane: '#3a2818' };
+}
+
+export interface BronzeHorseOpts {
+  /** 整体缩放（车旁的马比骑乘马略小） */
+  scale?: number;
+  /** 毛色 */
+  coat?: 'bay' | 'chestnut' | 'grey';
+  /** 腿的动作：'gallop' 奔驰（前后腿伸展）/ 'stand' 站定 / 'trot' 小跑 */
+  gait?: 'gallop' | 'stand' | 'trot';
+  /** 是否画鞍垫（战车马不驮人，但系挽具；骑乘马要鞍） */
+  saddle?: boolean;
+  /** 挽具（拉车的革带）颜色 */
+  harness?: string;
+  /**
+   * 压暗系数 0~1：0 = 正常，1 = 全暗。用于"两匹马并排"时把**远侧那匹压暗**，
+   * 否则两匹马同色同行，四条腿在地面上会糊成一片，看不出是两匹马。
+   */
+  shadeBoost?: number;
+  /** 灰化（"本回合已行动"）：换一套低饱和毛色 */
+  dim?: boolean;
+}
+
+/**
+ * 一匹侧面的青铜战马，**头朝右**，四蹄落在地面 y=0。
+ *
+ * 尺寸：马背约 -13、马头最高约 -21，比人（-19~-21）略矮一点，
+ * 这样"骑手坐上去"的高度才和步兵差不多，棋盘上不会显得马特别大。
+ */
+function horse(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  pal: TeamClothPalette,
+  o: BronzeHorseOpts = {},
+): void {
+  const h = bronzeHorseColors(o.dim === true, o.coat);
+  const s = o.scale ?? 1;
+  const gait = o.gait ?? 'stand';
+
+  ctx.save();
+  ctx.scale(s, s);
+
+  // 落地投影
+  drawGroundShadow(ctx, 1.0, 0.8, 9.6 * 1.0, 3.2);
+
+  const legSpread = gait === 'gallop' ? 2.4 : gait === 'trot' ? 1.2 : 0.3;
+
+  // ---- 远侧两条腿（先画，颜色压暗） ----
+  poly(ctx, [[-7.4, -7.0], [-5.4, -7.0], [-6.8 - legSpread, -1.0], [-8.2 - legSpread, -1.2]], h.shade, m.edge, 0.5);
+  poly(ctx, [[-8.2 - legSpread, -1.2], [-6.8 - legSpread, -1.0], [-6.7 - legSpread, 0.5], [-8.3 - legSpread, 0.5]], h.mane);
+  poly(ctx, [[3.2, -7.2], [5.2, -7.2], [7.4 + legSpread, -1.4], [5.9 + legSpread, -0.6]], h.shade, m.edge, 0.5);
+  poly(ctx, [[5.9 + legSpread, -1.0], [7.5 + legSpread, -1.6], [7.7 + legSpread, -0.2], [6.0 + legSpread, 0.2]], h.mane);
+
+  // ---- 尾巴（从臀部后方甩出） ----
+  poly(ctx, [
+    [-8.6, -12.4], [-11.8, -10.6], [-12.6, -7.0], [-11.0, -6.2], [-10.2, -9.0], [-8.4, -10.4],
+  ], h.mane, m.edge, 0.5);
+
+  // ---- 躯干 ----
+  poly(ctx, [
+    [-8.8, -12.8], [-3.0, -13.6], [4.8, -13.2], [7.6, -10.8],
+    [6.8, -6.6], [-7.0, -6.4], [-9.2, -9.2],
+  ], h.mid, m.edge, 0.62);
+  // 受光背脊
+  poly(ctx, [
+    [-8.4, -12.6], [-2.8, -13.4], [4.4, -13.0], [6.4, -11.0], [5.2, -9.4], [-7.8, -9.6],
+  ], h.lit);
+  // 腹部背光
+  poly(ctx, [[-6.8, -7.6], [6.2, -7.8], [6.6, -6.6], [-6.8, -6.4]], h.shade);
+
+  // ---- 鞍垫（只有骑乘马需要） ----
+  if (o.saddle) {
+    poly(ctx, [[-4.4, -13.6], [3.4, -13.4], [3.2, -8.6], [-4.2, -8.8]], pal.mid, m.edge, 0.52);
+    poly(ctx, [[-4.2, -13.4], [-0.4, -13.4], [-0.6, -8.9], [-4.0, -9.0]], pal.lit);
+    poly(ctx, [[-3.2, -13.8], [2.2, -13.6], [1.8, -11.6], [-3.0, -11.8]], m.leatherDark, m.edge, 0.45);
+    strokeSeg(ctx, 0.4, -11.4, 0.2, -6.6, m.leatherDark, 0.85);
+  }
+
+  // ---- 近侧两条腿（受光） ----
+  poly(ctx, [[-6.0, -6.6], [-3.8, -6.6], [-4.4 + legSpread, 0.6], [-6.4 + legSpread, 0.6]], h.lit, m.edge, 0.55);
+  poly(ctx, [[-6.4 + legSpread, 0.2], [-4.4 + legSpread, 0.2], [-4.3 + legSpread, 1.4], [-6.5 + legSpread, 1.4]], h.mane);
+  poly(ctx, [[4.0, -6.8], [6.2, -7.0], [8.6 - legSpread, -2.8], [7.0 - legSpread, -1.6], [5.6 - legSpread, 0.4], [4.3 - legSpread, 0.2], [5.6 - legSpread, -3.2]], h.lit, m.edge, 0.55);
+  poly(ctx, [[5.4 - legSpread, 0.0], [7.4 - legSpread, -0.4], [7.6 - legSpread, 0.9], [5.5 - legSpread, 1.2]], h.mane);
+
+  // ---- 脖子与头（马颈前倾，头朝右下） ----
+  poly(ctx, [[3.4, -13.0], [6.6, -19.2], [10.0, -18.4], [8.6, -11.8]], h.lit, m.edge, 0.6);
+  // 鬃毛（沿颈背一道深色）
+  poly(ctx, [[3.4, -13.0], [6.4, -19.0], [7.8, -18.6], [5.6, -12.6]], h.mane);
+  // 头颅
+  poly(ctx, [[6.6, -19.2], [10.0, -18.8], [12.0, -15.6], [10.6, -14.6], [7.6, -16.0]], h.mid, m.edge, 0.58);
+  poly(ctx, [[7.4, -19.0], [9.9, -18.7], [11.4, -16.2], [9.6, -16.4]], h.lit);
+  // 耳朵
+  poly(ctx, [[7.4, -19.0], [8.0, -21.0], [8.9, -19.0]], h.lit, m.edge, 0.4);
+  // 鼻口与眼
+  poly(ctx, [[10.6, -15.4], [12.1, -15.6], [11.9, -14.4], [10.5, -14.5]], h.shade);
+  ctx.fillStyle = m.edge;
+  ctx.beginPath();
+  ctx.arc(9.4, -17.4, 0.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // ---- 挽具 / 缰绳 ----
+  const harness = o.harness ?? m.leatherDark;
+  strokeSeg(ctx, 8.6, -16.2, 11.2, -15.4, harness, 0.7);
+  if (!o.saddle) {
+    // 拉车的胸带与背带
+    strokeSeg(ctx, 5.8, -12.4, 6.6, -8.4, harness, 1.0);
+    strokeSeg(ctx, 1.0, -13.2, 1.2, -8.8, harness, 0.9);
+  }
+
+  /*
+   * 压暗（远侧那匹用）。
+   *
+   * 不在这里做——马的整套部件已经在上面画完了，再盖色需要混合模式，
+   * 而 `source-atop` 会作用到整块画布（背景、地形、别的兵），
+   * 现实里会在马周围糊出一个方块（踩过）。所以改成**外面包一层**：
+   * `bronzeHorse()` 会把整匹马画进一张离屏画布，压暗后一次贴回来。
+   */
+
+  ctx.restore();
+}
+
+/** 把手：一个单位多匹马时用它，别再一个个手摆坐标。 */
+export function bronzeHorse(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  pal: TeamClothPalette,
+  x: number,
+  y: number,
+  o: BronzeHorseOpts = {},
+): void {
+  // 不开压暗：直接画，最简单也最快
+  if (!o.shadeBoost) {
+    ctx.save();
+    ctx.translate(x, y);
+    horse(ctx, m, pal, o);
+    ctx.restore();
+    return;
+  }
+
+  /*
+   * 要压暗（远侧那匹）：**先画到离屏画布，压暗完再贴回来。**
+   *
+   * 为什么不直接在主画布上盖一层半透明深色：
+   * 那需要 `source-atop` 之类的混合模式，而它们作用于**整块画布上已经画过的
+   * 所有像素**——包括地形、背景、别的兵。实测会在马周围糊出一个方块。
+   *
+   * 离屏画布用**固定的世界坐标窗口**（以马脚 (x,y) 为中心 96×96 世界单位），
+   * 与主画布当前的缩放/平移无关。这样调用方在任何缩放下都得到同一匹马，
+   * 不会因为"离屏变换抄错"而糊掉（这也是踩过的坑）。
+   */
+  const S = 4;                       // 超采样倍数，保证贴回来不糊
+  const span = 96;                   // 世界坐标窗口边长，足够装下整匹马
+  const off = document.createElement('canvas');
+  off.width = span * S;
+  off.height = span * S;
+  const octx = off.getContext('2d');
+  if (!octx) {
+    ctx.save();
+    ctx.translate(x, y);
+    horse(ctx, m, pal, { ...o, shadeBoost: 0 });
+    ctx.restore();
+    return;
+  }
+
+  // 离屏坐标系：原点 = (x, y)，1 单位 = S 像素，画面左上角对应世界 (-span/2, -span*0.75)
+  octx.setTransform(S, 0, 0, S, (span / 2) * S, (span * 0.75) * S);
+  horse(octx, m, pal, { ...o, shadeBoost: 0 });
+
+  const boost = Math.min(1, o.shadeBoost);
+  octx.globalCompositeOperation = 'source-atop';
+  octx.fillStyle = `rgba(30, 24, 18, ${boost * 0.30})`;
+  octx.fillRect(0, 0, off.width, off.height);
+  octx.globalCompositeOperation = 'source-over';
+
+  // 贴回主画布：主画布此刻的变换由调用方管（已有 facing/scale），
+  // 这里只负责把"(x,y) 为中心的一张图"摆到正确位置。
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.drawImage(off, -span / 2, -span * 0.75, span, span);
+  ctx.restore();
+}
+
+
+/* ================================================================== */
 /* 12. 动作（同一个人的两种姿态）                                      */
 /* ================================================================== */
 
@@ -892,10 +1106,248 @@ export function unitPair(
   draw: (posture: BronzePosture) => void,
 ): void {
   ctx.save();
-  ctx.scale(opts.facing, 1);
+  // 朝向翻转 + 整体缩到 0.86：这辆车比步兵宽一倍，按 1:1 画会挤满格子、
+  // 和旁边的**单个人**不成比例（棋盘上人和车看起来该是"人牵着车"的大小关系）。
+  ctx.scale(opts.facing * 0.9, 0.82);
   unitPosture(ctx, 'back', draw);
   unitPosture(ctx, 'front', draw);
   ctx.restore();
 }
 
 
+/* ================================================================== */
+/* 14. 车轮与车辕（战车、旌旗车共用）                                  */
+/* ================================================================== */
+
+/**
+ * 一只青铜车轮：木辐 + 铜箍。**画在侧面**（椭圆，宽 4~5、高 8~9）。
+ *
+ * @param r 半径（战车约 7.6）
+ * @param perspective 侧面压缩比，战棋视角约 0.55
+ */
+export function bronzeWheel(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  cx: number,
+  cy: number,
+  r = 7.4,
+  perspective = 0.58,
+  dim = false,
+): void {
+  const rx = r * perspective;
+  // 轮辐（6 根，从轮心放射）
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3 + Math.PI / 12;
+    strokeSeg(
+      ctx,
+      cx + Math.cos(a) * rx * 0.18, cy + Math.sin(a) * r * 0.18,
+      cx + Math.cos(a) * rx * 0.92, cy + Math.sin(a) * r * 0.92,
+      m.woodDark, 0.85,
+    );
+  }
+  // 轮辋（外圈木 + 铜箍）
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, r, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = m.woodMid;
+  ctx.lineWidth = 1.7;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx - 1.0, r - 1.0, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = dim ? m.bronzeShade : m.bronzeMid;
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+  // 轮毂
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.24, r * 0.16, 0, 0, Math.PI * 2);
+  ctx.fillStyle = m.bronzeMid;
+  ctx.fill();
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 0.35;
+  ctx.stroke();
+}
+
+/**
+ * 车辕：从车厢前方伸出、连到马身上的两根长木杆（侧视只看到一根）。
+ */
+export function bronzeDraftPole(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  x0: number, y0: number,
+  x1: number, y1: number,
+  thick = 1.5,
+): void {
+  strokeSeg(ctx, x0, y0, x1, y1, m.edge, thick + 0.9);
+  strokeSeg(ctx, x0, y0, x1, y1, m.woodDark, thick);
+  strokeSeg(ctx, x0 + 0.3, y0 - 0.3, x1 - 0.3, y1 - 0.3, m.woodLit, 0.5);
+}
+
+/**
+ * 车厢（半圆形挡板，青铜车常见形制）。
+ *
+ * @param w 车厢宽（侧视）
+ * @param h 挡板高
+ */
+export function bronzeCarBox(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  pal: TeamClothPalette,
+  cx: number,
+  bottomY: number,
+  w = 11,
+  h = 7,
+): void {
+  const bx = cx - w / 2;
+  // 车台（底板）
+  poly(ctx, [[bx - 1.2, bottomY], [bx + w + 1.2, bottomY], [bx + w + 0.6, bottomY - 2.2], [bx - 0.6, bottomY - 2.2]], m.woodMid, m.edge, 0.55);
+  // 后挡板（高）与外挡板
+  poly(ctx, [[bx, bottomY - 1.8], [bx + 2.4, bottomY - 1.8], [bx + 2.2, bottomY - 1.8 - h], [bx + 0.2, bottomY - h]], m.woodMid, m.edge, 0.6);
+  poly(ctx, [[bx + 2.4, bottomY - 1.8], [bx + w, bottomY - 1.8], [bx + w - 0.4, bottomY - 1.8 - h * 0.62], [bx + 2.2, bottomY - 1.8 - h * 0.72]], m.woodDark, m.edge, 0.6);
+  // 受光的上沿
+  poly(ctx, [[bx + 0.2, bottomY - h], [bx + 2.2, bottomY - 1.8 - h], [bx + w - 0.4, bottomY - 1.8 - h * 0.62], [bx + w - 1.2, bottomY - 1.8 - h * 0.62 + 0.9]], m.woodLit, m.edge, 0.4);
+  // 阵营布幔（贴在挡板内侧）
+  const ix = bx + 3.2;
+  const iw = w - 5.2;
+  poly(ctx, [[ix, bottomY - 2.6], [ix + iw, bottomY - 2.6], [ix + iw, bottomY - 2.6 - h * 0.48], [ix, bottomY - 2.6 - h * 0.5]], pal.mid, m.edge, 0.4);
+  poly(ctx, [[ix, bottomY - 2.6], [ix + iw * 0.5, bottomY - 2.6], [ix + iw * 0.5, bottomY - 2.6 - h * 0.49], [ix, bottomY - 2.6 - h * 0.5]], pal.lit);
+  // 铜箍
+  poly(ctx, [[bx + 1.9, bottomY - 1.9], [bx + 2.6, bottomY - 1.9], [bx + 2.6, bottomY - 1.9 - h * 0.9], [bx + 1.9, bottomY - h * 0.9]], m.bronzeShade);
+}
+
+/* ================================================================== */
+/* 15. 旗（旌旗车用）                                                  */
+/* ================================================================== */
+
+/**
+ * 车上竖旗：旗杆 + 一面长条阵营旗，旗面朝后飘。
+ *
+ * @param topY 旗杆顶端的 y
+ */
+export function bronzeStandard(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  pal: TeamClothPalette,
+  x: number,
+  baseY: number,
+  topY: number,
+  flagW = 8,
+  flagH = 6,
+): void {
+  strokeSeg(ctx, x, baseY, x, topY, m.edge, 1.8);
+  strokeSeg(ctx, x, baseY, x, topY, m.woodDark, 1.0);
+  // 杆顶铜饰
+  poly(ctx, [[x - 1.0, topY], [x + 1.0, topY], [x, topY - 2.4]], m.bronzeLit, m.edge, 0.4);
+  // 旗面（挂杆左侧向后飘）
+  poly(ctx, [
+    [x, topY + 1.0], [x - flagW, topY + 1.8], [x - flagW * 0.78, topY + 1.8 + flagH * 0.55],
+    [x - flagW, topY + 1.8 + flagH], [x, topY + 1.8 + flagH],
+  ], pal.mid, m.edge, 0.45);
+  poly(ctx, [
+    [x, topY + 1.2], [x - flagW * 0.45, topY + 1.6], [x - flagW * 0.4, topY + 1.8 + flagH * 0.9], [x, topY + 1.8 + flagH * 0.94],
+  ], pal.lit);
+  // 横木
+  strokeSeg(ctx, x, topY + 1.0, x - flagW, topY + 1.6, m.bronzeShade, 0.9);
+}
+
+/* ================================================================== */
+/* 16. 战车（1-1）                                                     */
+/* ================================================================== */
+
+/**
+ * 青铜战车：两匹马拉一辆两轮敞车，车上两人——一个驭手、一个持矛的武士。
+ *
+ * 为什么是"侧视的一辆"而不是"俯视的一辆"：
+ * 棋盘上所有兵种都是侧俯视的微缩模型，马和车必须也能看出**朝哪边走**。
+ * 侧视最省事也最像沙盘：马头朝右 = 前进方向，敌人一眼能读出"这车要冲到哪去"。
+ *
+ * 布局（从右到左）：马头 → 马身 → 车辕 → 车厢 → 车轮。
+ * 一个人总高 21px，这辆车整体高约 26px、宽约 30px，所以 `hitTop` 给 30。
+ */
+export function paintBronzeChariot(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+  config: {
+    /** 车上有没有人（旌旗车也要人） */
+    crew?: 'driver-warrior' | 'driver-only' | 'none';
+    /** 旗杆高度；不传则不插旗 */
+    standard?: number;
+  } = {},
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const p = bronzeParts(m);
+  const crew = config.crew ?? 'driver-warrior';
+
+  ctx.save();
+  // 灰化（"本回合已行动"）除了换色板，整体还要降一点不透明度，
+  // 否则顶光下看不太出"这车已经动不了了"。
+  if (opts.dim) ctx.globalAlpha = 0.82;
+  ctx.scale(opts.facing, 1);
+
+  /*
+   * 分层画的关键：**先画远侧马，再画车厢和车轮，最后画近侧马的一部分**。
+   *
+   * 第一版把两匹马并排一画，四条腿在地面上缠成一团，分不出是两匹马。
+   * 现在靠三件事分开：
+   *   ① 远侧马缩到 0.78、整体往左上抬 5px —— 自然形成"后面那匹"；
+   *   ② 远侧马画得更暗（用 shade 当主色），近侧用 lit；
+   *   ③ 近侧马压在前面，车身盖住两匹马之间的接缝。
+   */
+
+  // 整体投影（车 + 马）
+  ctx.fillStyle = 'rgba(28, 23, 17, 0.30)';
+  ctx.beginPath();
+  ctx.ellipse(3.4, 1.4, 17.0, 5.0, 0.14, 0, Math.PI * 2);
+  ctx.fill();
+
+  // ---- 1. 远侧马（小一圈、偏左上、毛色压暗） ----
+  bronzeHorse(ctx, m, pal, 3.4, -5.2, { coat: 'bay', gait: 'gallop', scale: 0.82, shadeBoost: 0.5, dim: opts.dim === true });
+
+  // ---- 2. 近侧马（完整大小，脚落地） ----
+  bronzeHorse(ctx, m, pal, 9.6, 0.4, { coat: 'chestnut', gait: 'gallop', scale: 1.02, dim: opts.dim === true });
+
+  // ---- 3. 车辕（两根木杆从车厢伸到马轭，压在马的肩前） ----
+  bronzeDraftPole(ctx, m, -2.0, -11.4, 14.2, -12.6, 1.3);
+  bronzeDraftPole(ctx, m, -1.2, -9.8, 13.2, -6.8, 1.1);
+
+  // ---- 4. 车厢（抬高到车轮上方；人站在车厢里，不是站在地上） ----
+  bronzeCarBox(ctx, m, pal, -4.6, -9.6, 12.6, 7.0);
+
+  // ---- 5. 车轮（**画在车厢之后**，压在车身下沿；半径要小于车厢底到地面的距离，
+  //         否则会从车厢两侧鼓出来，看起来像"车轮比车还大"） ----
+  bronzeWheel(ctx, m, -5.8, -5.4, 5.6, 0.56, opts.dim === true);
+
+  // ---- 6. 车上的人 ----
+  if (crew !== 'none') {
+    // 驭手：站在车厢前半，双手前伸挽缰
+    ctx.save();
+    ctx.translate(-0.6, -10.2);
+    ctx.scale(0.80, 0.80);
+    p.legs(ctx, 0.5);
+    p.torso(ctx, pal, { lean: 0.32, shoulder: -0.3 });
+    p.head(ctx, pal, { lean: 0.32, wear: 'headband', y: -17.4 });
+    p.armTo(ctx, 2.2, -14.0, 6.4, -13.0);
+    p.grip(ctx, 6.4, -13.0, 0.85, 0.1);
+    p.armTo(ctx, -2.2, -14.4, 1.2, -12.8, true);
+    ctx.restore();
+
+    if (crew === 'driver-warrior') {
+      // 武士：站在驭手左后方，高举长矛
+      ctx.save();
+      ctx.translate(-6.6, -10.0);
+      ctx.scale(0.78, 0.78);
+      p.legs(ctx, 0.7);
+      p.torso(ctx, pal, { lean: 0.2, shoulder: 0.35 });
+      p.head(ctx, pal, { lean: 0.2, wear: 'cap', y: -17.6 });
+      p.armTo(ctx, 2.3, -14.0, 3.4, -16.6);
+      p.spear(ctx, 2.2, -7.6, 4.0, -24.4, 1.05, 3.4, 0.5);
+      ctx.restore();
+    }
+  }
+
+  // ---- 7. 旗 ----
+  if (config.standard) {
+    bronzeStandard(ctx, m, pal, -9.4, -11.4, -11.4 - config.standard, 7.4, 5.6);
+  }
+
+  ctx.restore();
+}
