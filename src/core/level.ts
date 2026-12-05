@@ -450,10 +450,28 @@ export type LevelGoal =
    */
   | { kind: 'gold'; seat: PlayerId; amount: number; group?: number };
 
-/** 胜利条件的人话版本。顶栏、选关页、开局战报都用它，免得三处各写一遍措辞 */
-export function goalText(goal: LevelGoal): string {
-  if (goal.kind === 'survive') return `守住 ${goal.untilTurn} 次行动`;
-  if (goal.kind === 'gold') return `手上攒到 ${goal.amount} 金币`;
+/**
+ * 胜利条件的人话版本。顶栏、选关页、开局战报都用它，免得三处各写一遍措辞。
+ *
+ * `me` 是**看这句话的人坐在哪一席**，可选。
+ *
+ *   · 不传（选关页、开局战报）＝"以目标所有者的口吻说"，外面会补上席位名，
+ *     读起来是"红方：消灭对方全部「X」"。
+ *   · 传了（顶栏）＝**改写成这个人该做的事**。差别只在 `assassinate`：
+ *     第二关的目标写成 `winner: 'B', loser: 'A'`（弓手死就输），
+ *     等于从敌方视角声明。不翻译的话顶栏会显示
+ *     "消灭对方全部我方弓手"——主语是乱的（2026-12-05 实机截图看到的）。
+ */
+export function goalText(goal: LevelGoal, me?: PlayerId): string {
+  if (goal.kind === 'survive') {
+    // 守方是别人、我要去打它的时候，说的是"在多少步内解决掉它"
+    if (me && goal.seat !== me) return `${goal.untilTurn} 次行动内解决对方`;
+    return `守住 ${goal.untilTurn} 次行动`;
+  }
+  if (goal.kind === 'gold') {
+    if (me && goal.seat !== me) return `对方要攒到 ${goal.amount} 金币（别让它攒到）`;
+    return `手上攒到 ${goal.amount} 金币`;
+  }
   if (goal.kind === 'escort') {
     const { x0, y0, x1, y1 } = goal.zone;
     const at = x0 === x1 && y0 === y1 ? `(${x0}, ${y0})` : `(${x0}, ${y0})–(${x1}, ${y1})`;
@@ -462,9 +480,36 @@ export function goalText(goal: LevelGoal): string {
       : goal.unitType
         ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」`
         : '一个兵';
+    if (me && goal.seat !== me) return `别让${who}走到 ${at}`;
     return `把${who}送到 ${at}`;
   }
-  const what = goal.label ?? (goal.unitType ? `「${goal.unitType}」` : '主力');
+  /*
+   * `label` 是**目标所有者自己起的名字**（第二关写的是"我方弓手"）。
+   * 从对面念的时候必须换掉"我方/敌方"这两个词，否则会念出
+   * "消灭对方全部我方弓手"——2026-12-05 顶栏就是这个毛病。
+   *
+   * 只换这两个词，不重写整个名字：作者起的名字（"信使""守将"）要保住。
+   */
+  const flip = (name: string): string => name.replace(/我方/g, '对方').replace(/敌方/g, '我方');
+  const raw = goal.label ?? (goal.unitType ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」` : '主力');
+  const mine = !me || goal.loser === me;
+  const what = mine ? raw : flip(raw);
+  if (me && goal.loser === me) {
+    /*
+     * 这是我"不能被消灭"的一方（第二关的弓手）。
+     * 说成"保住"比说"别被杀"顺口，而且直接告诉玩家该干什么。
+     */
+    return `保住${what}，消灭对方`;
+  }
+  /*
+   * 念法只有一种，但要看名字里有没有"对方"这个词：
+   *
+   *   · 作者起的名字里**没提谁家的人**（"守将""信使""主力"）→ 补一句"对方"，
+   *     说清是谁家的：**消灭对方全部「守将」**；
+   *   · 名字里已经写了归属（翻过来之后是"对方弓手"）→ 再说"对方"就重复了：
+   *     ~~消灭对方全部对方弓手~~ → **消灭对方弓手**。
+   */
+  if (/对方|敌方/.test(what)) return `消灭${what}`;
   return `消灭对方全部${what}`;
 }
 

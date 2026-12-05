@@ -1714,7 +1714,15 @@ function render(): void {
     tutorial: tutorial.tutorialOn(),
     commander: state.config.commanderMode === true,
     commanderRunning: commanderRun !== null,
-    goalLine: lesson === 2 ? '击退敌军 · 保住弓手' : lesson === 3 ? '击退敌军 · 守住补给城' : levelGoalLine(state),
+    /*
+     * 第二课（地形和远程兵）不再写死顶栏文案：它的目标就是"保住弓手、消灭对方"，
+     * `goalText` 已经会按玩家视角翻译（`winner: 'B', loser: 'A'` → "保住「我方弓手」，消灭对方"）。
+     * 以前写死的那句"击退敌军 · 保住弓手"是配旧关卡「守住渡口」的，留着会和文案打架。
+     *
+     * 第三课仍然写死：它的目标 `cityHp <= 0 → B 赢` 翻出来是"守住城"，
+     * 但玩家真正要记的是"别让补给城掉"——那句白话比翻出来的机械句好读。
+     */
+    goalLine: lesson === 3 ? '击退敌军 · 守住补给城' : levelGoalLine(state, me()),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。

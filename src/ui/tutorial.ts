@@ -20,7 +20,7 @@
  */
 import { earthW, earthH } from '../core/query.ts';
 import { incomeOf, movePower, reachableTiles, unitsOf } from '../core/rules.ts';
-import { CROSSING_BRIDGE, CROSSING_HILL } from '../core/tutorial-crossing.ts';
+import { CROSSING_HILL } from '../core/tutorial-crossing.ts';
 import { nextCrossingEnemyAction } from '../core/tutorial-crossing-run.ts';
 import { SUPPLY_FIELD } from '../core/tutorial-supply.ts';
 import { nextSupplyEnemyAction } from '../core/tutorial-supply-run.ts';
@@ -309,22 +309,62 @@ const BASICS_STEPS: Step[] = [
   },
 ];
 
+/**
+ * 第二课：地形和远程兵（2026-12-05 重写，原来是「守住渡口」）。
+ *
+ * 两道题，各问一件事，**都不考站位**：
+ *
+ *   ① 地形能改变数字（站上去和不站上去不一样）；
+ *   ② 远程兵隔两格就能打，它和近战兵不是一回事。
+ *
+ * 官方答案（丘陵站弓手、打谷地里的人）只要走两步就能达成：弓手已经在丘陵上，
+ * 敌人从北边谷地压下来，第一回合就能开火。但**判定不要求走那条路**——
+ * 只要弓手开过火、民兵开过火，就算两种兵都使过。这样玩家换个打法也不会卡住。
+ */
 const CROSSING_STEPS: Step[] = [
   {
-    key: 'crossing',
-    title: '守住渡口',
+    key: 'terrain',
+    title: '地形会改数字',
+    body: () => '地图上有两种地形要注意：丘陵和谷地。\n'
+      + '站上去之后，面板里的数字会变，三个最要紧的：\n'
+      + '· 丘陵「进入消耗 2」：移动力 2 的兵走一格就用完，比平原贵一倍；\n'
+      + '· 丘陵「防御 +3」：站上去挨打，少掉 3 点；\n'
+      + '· 丘陵「视野 +1」：站上去看得更远。\n'
+      + '谷地正好反过来——高度低，视野 −1。',
+  },
+  {
+    key: 'archer-fire',
+    title: '让弓手开一枪',
     body: () => hintVisible
-      ? '民兵守桥，弓手上丘陵。从丘陵射向对岸谷地时，射程从 3 格变成 4 格。'
-      : '击退两名民兵，保住弓手。敌人会从桥上压过来，想想两支兵各站哪。',
-    mark: () => hintVisible ? [CROSSING_BRIDGE, CROSSING_HILL] : [],
+      ? '弓手现在就站在丘陵上、离敌人两格——射程 3 够得着，直接点它打。\n'
+        + '它站丘陵打谷地，高度差正好 2 格，射程变成 4；退回平地高度差就没那么大了。'
+      : '先看看两支兵的差别：民兵射程 1，必须贴着打；弓手射程 3，隔两格就能打。\n'
+        + '但弓手血 22、甲 1，民兵血 28、甲 2——它更脆，别让它挨打。\n'
+        + '现在让弓手打一下。',
+    mark: () => hintVisible ? [CROSSING_HILL] : [],
+    done: () => actionLog.some((a) => a.kind === 'ATTACK' && a.actorType === 'archer'),
+  },
+  {
+    key: 'militia-hit',
+    title: '让民兵打一次',
+    body: () => '民兵只能贴着打（射程 1）。点它，走到敌人旁边，再打。\n'
+      + '顺便看它的「移动力」：进丘陵要花 2 点，它一回合就只能走那一格。',
+    done: () => actionLog.some((a) => a.kind === 'ATTACK' && a.actorType === 'militia'),
+  },
+  {
+    key: 'crossing',
+    title: '把两个敌兵都清掉',
+    body: () => '剩下的自己打。目标是保住弓手、把两个敌兵解决掉——\n'
+      + '注意敌人会优先咬弓手，因为它脆。',
     done: ({ state }) => state.winner !== null,
   },
   {
     key: 'done',
-    title: '守住了渡口',
+    title: '打完了',
     body: ({ state }) => state.winner === ME
-      ? '你击退了两名敌兵，弓手也保住了。占住过河的路，远程兵就有空间出手。' + checkpointNote(state)
-      : '弓手阵亡了。重试时先守住桥口，再找弓手够得到敌人的位置。',
+      ? '两个敌兵都清掉了，弓手也保住了。\n'
+        + '这一关的两件事：地形会改数字（消耗/防御/视野），远程兵能隔格打但更脆。' + checkpointNote(state)
+      : '弓手阵亡了。重试时记住：它更脆，别让它顶在最前面。',
   },
 ];
 
@@ -388,11 +428,22 @@ interface LessonCheck {
 
 const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
   1: [],
+  /*
+   * 第二课「地形和远程兵」（2026-12-05 重写）。
+   *
+   * 引导里的 `archer-fire` / `militia-hit` 两步已经卡过"两种兵都使过"了，
+   * 所以这里**不再重复检查那件事**——同一个要求查两遍，玩家会觉得被念叨。
+   *
+   * 留下的是引导**卡不住**的那条：弓手有没有真的利用高地。
+   * 引导那一步只要求"弓手开过火"，玩家完全可能站在平地上打完；
+   * 结算时提醒一句"你没试过站高地"，比在步骤里硬卡着不让过要好——
+   * 教程的原则是"赢了就能往下走，没做到只是提示"（见 DESIGN-CHAPTER-MAP 第八节）。
+   */
   2: [
     {
       key: 'archer-from-hill',
       met: () => actionLog.some((a) => a.kind === 'ATTACK' && a.actorType === 'archer' && a.actorOnHill),
-      miss: '你的弓手一次都没从丘陵上开火——"站高一点射得更远"就是这一关的全部。',
+      miss: '你的弓手没试过站在丘陵上开火。站高一点，射程从 3 格变成 4 格（高度差够 2 格才加）。',
     },
   ],
   // 第三关保持原样：它教的是"收入到账后怎么花"，赢下来就等于学会了

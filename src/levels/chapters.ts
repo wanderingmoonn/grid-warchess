@@ -25,7 +25,7 @@ import type { Chapter } from '../core/chapter.ts';
  *
  * 顺序沿用现在的教程 1→2→3→4，**没有重排**：
  *   · 1 攻下第一座城 —— 教"选兵、移动、攻击、建城"
- *   · 2 守住渡口     —— 教"站高地、卡桥口"
+ *   · 2 地形和远程兵 —— 教"地形改数字、远程兵隔格打"（2026-12-05 由「守住渡口」改）
  *   · 3 守住补给     —— 教"看收入、决定补兵还是升级"
  *   · 4 别硬拼       —— 教"交换比、远程兵轮流打"
  *
@@ -42,7 +42,7 @@ const tutorial: Chapter = {
     // 每关都不写 next / requires：一条直线时，"接上一个"就够了，
     // 写出来只是噪音（`requiredNodes` 的默认行为就管这个）。
     { id: 'tut-1', levelId: 'level:tutorial-basics', title: '攻下第一座城' },
-    { id: 'tut-2', levelId: 'level:tutorial-crossing', title: '守住渡口' },
+    { id: 'tut-2', levelId: 'level:tutorial-crossing', title: '地形和远程兵' },
     { id: 'tut-3', levelId: 'level:tutorial-supply', title: '守住补给' },
     { id: 'tut-4', levelId: 'level:tutorial-counter', title: '别硬拼' },
   ],

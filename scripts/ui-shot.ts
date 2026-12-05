@@ -1463,11 +1463,18 @@ if (ARGS.includes('chapter-2')) {
    * 目的是验**结算和进度**，不是验战斗逻辑。
    * 但"弓手在丘陵上开过火"这条日志得真的记上，所以走一次真攻击。
    */
+  /*
+   * 2026-12-05：第二关照地图改了，弓手**开局就站在丘陵上**（`CROSSING_HILL`），
+   * 不用先走一步。所以这里直接开火——原来那句"走到 (4,4)"是旧地图的坐标，
+   * 新地图 (4,4) 是平原，会走空。
+   *
+   * 打哪个敌人：挑**距离 4 的那个谷地敌人**（`CROSSING_FAR_FOE`），
+   * 它是这一关唯一能证明"射程 3→4"的目标。打近的那个也行，但验不到射程。
+   */
   const archer = st.units.find((u) => u.owner === 'A' && u.type === 'archer');
-  const foe = st.units.find((u) => u.owner === 'B');
-  const up = applyAction(st, { type: 'MOVE', unitId: archer.id, x: 4, y: 4 });
-  if (!up.ok) throw new Error('弓手走不上丘陵：' + up.reason);
-  st = up.state;
+  const foe = st.units
+    .filter((u) => u.owner === 'B')
+    .sort((a, b) => (Math.abs(b.x - archer.x) + Math.abs(b.y - archer.y)) - (Math.abs(a.x - archer.x) + Math.abs(a.y - archer.y)))[0];
   const hit = applyAction(st, { type: 'ATTACK', unitId: archer.id, targetId: foe.id });
   if (!hit.ok) throw new Error('丘陵上开不了火：' + hit.reason);
   st = hit.state;

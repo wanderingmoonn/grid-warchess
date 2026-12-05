@@ -71,8 +71,8 @@ import {
   lessonOfGuide,
 } from '../src/ui/tutorial.ts';
 import { createBasicsTutorialMatch } from '../src/core/tutorial-basics-run.ts';
-import { CROSSING_BRIDGE, CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
-import { createCrossingTutorialMatch, nextCrossingEnemyAction } from '../src/core/tutorial-crossing-run.ts';
+import { CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
+import { createCrossingTutorialMatch } from '../src/core/tutorial-crossing-run.ts';
 import { SUPPLY_FIELD } from '../src/core/tutorial-supply.ts';
 import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
 import { createCounterTutorialMatch, nextCounterEnemyAction } from '../src/core/tutorial-counter-run.ts';
@@ -98,7 +98,7 @@ import type { BoardUi } from '../src/ui/board.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks } from '../src/ui/books.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
-import { LEVELS, levelById } from '../src/core/level.ts';
+import { LEVELS, goalText, levelById } from '../src/core/level.ts';
 import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
@@ -9878,20 +9878,71 @@ check('新手教程：攻城、入驻并重建后获胜', () => {
   assert.equal(s.winner, 'A');
 });
 
-check('渡口教学：选做提示指向桥和丘陵，离开后恢复常规存档', () => {
+check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全部我方弓手」', () => {
+  /*
+   * 2026-12-05 实机截图看到的：第二关顶栏写着「消灭对方全部我方弓手」。
+   *
+   * 根因：第二关的目标是 `winner: 'B', loser: 'A'`——**从敌方视角**声明的
+   * （弓手死就输）。而 `goalText` 原来只会说"消灭对方全部 X"，
+   * 顶栏又不带席位名，于是"对方"和"我方"撞在了一句话里。
+   *
+   * 修法：`goalText` 多收一个可选的 `me`，顶栏传进去。
+   * 不传的老调用方（选关页、开局战报，外面会补席位名）行为不变。
+   */
+  const lv = levelById('level:tutorial-crossing')!;
+  const goal = lv.goals![0]!;
+
+  /*
+   * 不带视角：老措辞不变（外面会拼上"蓝方："）。
+   * 注意 `label` 是有值时**原样拼**、不加书名号（`？？` 那条分支里 `label` 优先），
+   * 所以这里就是"我方弓手"四个字——这正是截图里那半句的来源。
+   */
+  assert.equal(goalText(goal), '消灭对方全部我方弓手', '不传 me 时保持原措辞（这就是截图里那半句）');
+
+  // 带视角（玩家坐 A，而这一条判的是 A 家的弓手不能死）
+  const asA = goalText(goal, 'A');
+  assert.ok(!/对方全部我方/.test(asA), `主语不能撞车，实际：${asA}`);
+  assert.match(asA, /保住/, `玩家视角该说成"保住"，实际：${asA}`);
+
+  /*
+   * 从对面看（B 席）：这才是真的"要消灭那个弓手"。
+   * 注意断言的是**不重复**：应该是"消灭对方弓手"，
+   * 而不是"消灭对方全部对方弓手"（那个兵种名已经把归属写进去了）。
+   */
+  const asB = goalText(goal, 'B');
+  assert.match(asB, /消灭/, `B 席视角该说"消灭"，实际：${asB}`);
+  assert.equal(
+    (asB.match(/对方/g) ?? []).length,
+    1,
+    `"对方"只能出现一次（第二次就是重复），实际：${asB}`,
+  );
+});
+
+check('地形教学：提示指向丘陵，离开后恢复常规存档', () => {
+  /*
+   * 2026-12-05 重写（原「渡口教学」）。
+   *
+   * 这一关现在教的是"地形改数字 + 远程兵隔格打"，**不再有桥**，
+   * 所以原来那条"提示圈出桥和丘陵两个地方"的断言没意义了——只剩丘陵一个点。
+   * 同时原来验 `/4 格/`（射程变 4 格）也挪走了：那句话现在在「让弓手开一枪」
+   * 那一步的提示里，第一步讲的是地形。
+   */
   const saved = createBasicsTutorialMatch();
   const fresh = bootWith(saved, '?tutorial=2');
   try {
     const d = fresh.document;
     const click = (selector: string) => d.querySelector<HTMLElement>(selector)!.click();
-    assert.equal(d.querySelector('.tut-title')?.textContent, '守住渡口');
+    assert.equal(d.querySelector('.tut-title')?.textContent, '地形会改数字');
     assert.equal(d.querySelectorAll('#board .tile').length, 64);
     assert.equal(d.querySelectorAll('#board .unit.owner-A').length, 2);
     assert.equal(d.querySelectorAll('#board .unit.owner-B').length, 2);
+    // 第一步是纯讲解，不该圈任何格子
     assert.equal(d.querySelectorAll('#board .tile.tut-ring').length, 0);
-    click('[data-tut="hint"]');
-    assert.equal(d.querySelectorAll('#board .tile.tut-ring').length, 2);
-    assert.match(d.querySelector('.tut-body')?.textContent ?? '', /4 格/);
+    // 讲到地形三个数：进入消耗 / 防御 / 视野
+    const body = d.querySelector('.tut-body')?.textContent ?? '';
+    assert.match(body, /进入消耗/, '要讲"进入消耗"');
+    assert.match(body, /防御/, '要讲"防御"');
+    assert.match(body, /视野/, '要讲"视野"');
     click('[data-tut="skip"]');
     assert.ok(d.querySelector('.title-screen'));
     assert.equal(d.querySelector('.tut-card'), null);
@@ -9901,30 +9952,87 @@ check('渡口教学：选做提示指向桥和丘陵，离开后恢复常规存�
   }
 });
 
-check('渡口教学：丘陵能打到谷地后卫，桥上的民兵替弓手接敌', () => {
-  const play = (guard: boolean) => {
-    let s = createCrossingTutorialMatch();
-    const [militia, archer] = unitsOf(s, 'A');
-    const rear = unitsOf(s, 'B').find((u) => u.y === 1)!;
-    const bow = () => s.units.find((u) => u.id === archer!.id)!;
-    const act = (action: Parameters<typeof applyAction>[1]) => {
-      const result = applyAction(s, action);
-      assert.ok(result.ok, JSON.stringify(action));
-      s = result.state;
+check('地形教学：距离 4 的敌人，站丘陵打得到、站平地打不到', () => {
+  /*
+   * 2026-12-05 重写（原「丘陵能打到谷地后卫，桥上的民兵替弓手接敌」）。
+   *
+   * 用户问过"丘陵射程 +1 是不是旧版本的东西"。**不是**——
+   * 那是 `height-terrain.ts` 的核心规则（`rangeHeightAdjust`）：
+   * 高度差 ≥ `RANGE_HEIGHT_BAND`（= 2）就 +1。丘陵高 1、谷地高 −1，正好差 2。
+   *
+   * ── 这条用例的关键是"同样距离 4，只换脚下的地形" ────────────────
+   *
+   * 只验"站丘陵打得到"是不够的：一个"永远返回 true"的实现也能过。
+   * 所以拿**距离相同的另一格平地**做反证——两边的距离都是 4，
+   * 差别只有地形，于是结果差异只可能来自高度加成。
+   *
+   * 地图必须保证存在这样一对格子。现在这对是：
+   *   丘陵 (2,4) 打得到；(3,3) 平地打不到。两个都离敌人 (2,0) 正好 4 格。
+   * **改地图之后先跑这条用例**，它会告诉你还剩不剩这样一对。
+   */
+  const dist = (ax: number, ay: number, bx: number, by: number) => Math.abs(ax - bx) + Math.abs(ay - by);
+
+  const base = createCrossingTutorialMatch();
+  const archer0 = unitsOf(base, 'A').find((u) => u.type === 'archer')!;
+  const far = unitsOf(base, 'B').find((u) => u.y === 0)!;
+
+  // 前置：弓手脚下真是丘陵，那个敌人真是谷地
+  assert.equal(
+    base.tiles[CROSSING_HILL.y * 8 + CROSSING_HILL.x].terrain,
+    'hill',
+    '弓手脚下应该是丘陵（`CROSSING_HILL` 和地图 `rows` 里的 h 对不上）',
+  );
+  assert.equal(base.tiles[far.y * 8 + far.x].terrain, 'valley', '远处的敌人应该站在谷地');
+
+  /** 把弓手挪到某格（不动别的），问"它够不够得着那个远处的敌人" */
+  const canHitFrom = (x: number, y: number): boolean => {
+    const moved = {
+      ...base,
+      units: base.units.map((u) => (u.id === archer0.id ? { ...u, x, y, moved: false, acted: false } : u)),
     };
-    assert.ok(!attackableTargets(s, bow()).some((u) => u.id === rear.id));
-    if (guard) act({ type: 'MOVE', unitId: militia!.id, ...CROSSING_BRIDGE });
-    act({ type: 'MOVE', unitId: bow().id, ...CROSSING_HILL });
-    assert.ok(attackableTargets(s, bow()).some((u) => u.id === rear.id));
-    const hp = bow().hp;
-    act({ type: 'END_TURN' });
-    for (let i = 0; i < 5 && s.current === 'B'; i++) act(nextCrossingEnemyAction(s));
-    assert.equal(s.current, 'A');
-    assert.equal(bow().hp < hp, !guard);
+    const archer = moved.units.find((u) => u.id === archer0.id)!;
+    return attackableTargets(moved, archer).some((u) => u.id === far.id);
   };
-  play(true);
-  play(false);
+
+  // ① 站在丘陵上：距离 4，射程 3 + 1 = 4，够得着
+  assert.equal(dist(CROSSING_HILL.x, CROSSING_HILL.y, far.x, far.y), 4, '丘陵到敌人应该是 4 格');
+  assert.ok(canHitFrom(CROSSING_HILL.x, CROSSING_HILL.y), '丘陵上打 4 格外的谷地敌人，应该够得着');
+
+  // ② 换到同样距离 4 的平地：高度差没了，射程回到 3，够不着
+  const flat = { x: 3, y: 3 };
+  assert.equal(base.tiles[flat.y * 8 + flat.x].terrain, 'plain', '(3,3) 应该是平原');
+  assert.equal(dist(flat.x, flat.y, far.x, far.y), 4, '(3,3) 到敌人也是 4 格——这是对照组的前提');
+  assert.ok(
+    !canHitFrom(flat.x, flat.y),
+    '同样距离 4，站平地就该够不着；够得着说明"只有高地才加射程"这条没生效',
+  );
+
+  // ③ 近战兵不吃这个加成（`rangeHeightAdjust` 对基础射程 ≤ 1 的兵直接返回原值）
+  const militia = unitsOf(base, 'A').find((u) => u.type === 'militia')!;
+  assert.ok(
+    ruleIsMeleeNoHeightBonus(base),
+    '民兵射程 1，站丘陵也不该够到 4 格外的敌人（近战不吃高度加成）',
+  );
+  void militia;
 });
+
+/**
+ * 近战兵不吃高度射程加成。
+ *
+ * 单独抽出来是因为它验的是规则的另一半：`rangeHeightAdjust` 开头有
+ * `if (baseRange <= 1) return range`——近战兵站得多高，射程都还是 1。
+ */
+function ruleIsMeleeNoHeightBonus(base: ReturnType<typeof createCrossingTutorialMatch>): boolean {
+  const militia = unitsOf(base, 'A').find((u) => u.type === 'militia')!;
+  const foe = unitsOf(base, 'B').find((u) => u.y === 0)!;
+  // 把民兵也摆到丘陵上（同一格地形下比较）
+  const moved = {
+    ...base,
+    units: base.units.map((u) => (u.id === militia.id ? { ...u, ...CROSSING_HILL, moved: false, acted: false } : u)),
+  };
+  const me = moved.units.find((u) => u.id === militia.id)!;
+  return !attackableTargets(moved, me).some((u) => u.id === foe.id);
+}
 
 check('「跳过教程」出现在教学关，点了算通关', () => {
   /*
@@ -10093,7 +10201,8 @@ check('教学 checkpoint：记下"从丘陵开火"这件事', () => {
   tutorialSnapshot(s);
 
   const archer = s.units.find((u) => u.owner === 'A' && u.type === 'archer')!;
-  // 把弓手挪到丘陵上（第二关的丘陵在 4,4）
+  // 弓手开局就站在 `CROSSING_HILL`（第二关的地图 4,4 是丘陵）；这里再显式放一次，
+  // 免得以后改部署位置把这条例用悄悄弄成"测平地"
   const onHill = { ...s, units: s.units.map((u) => (u.id === archer.id ? { ...u, x: CROSSING_HILL.x, y: CROSSING_HILL.y } : u)) };
   tutorialNote({ type: 'ATTACK', unitId: archer.id, targetId: 'whatever' }, onHill);
   const flat = { ...s, units: s.units.map((u) => (u.id === archer.id ? { ...u, x: 0, y: 0 } : u)) };
@@ -10571,8 +10680,8 @@ check('「关卡」栏：自由对局 + 按章分组（新手教学 / 主线）�
     el.textContent?.replace(/\s+/g, ' ').trim(),
   );
   assert.equal(tut.length, 4, `新手章应该画四关，实际 ${tut.length}：${tut.join(' | ')}`);
-  // 名字和顺序都要对（现在的关卡顺序是 攻下第一座城 → 守住渡口 → 守住补给 → 别硬拼）
-  for (const [i, name] of ['攻下第一座城', '守住渡口', '守住补给', '别硬拼'].entries()) {
+  // 名字和顺序都要对（现在的顺序是 攻下第一座城 → 地形和远程兵 → 守住补给 → 别硬拼）
+  for (const [i, name] of ['攻下第一座城', '地形和远程兵', '守住补给', '别硬拼'].entries()) {
     assert.ok(tut[i]?.includes(name), `第 ${i + 1} 关应该是「${name}」，实际「${tut[i]}」`);
   }
 
