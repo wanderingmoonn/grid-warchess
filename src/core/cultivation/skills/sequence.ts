@@ -21,7 +21,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { registerStatus } from '../../statuses.ts';
 import {
   defineSpellSkill,
@@ -145,20 +145,78 @@ registerManaReady(SEQUENCE_ROWS);
 registerPreview(SEQUENCE_ROWS);
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('sequence', (c) => {
-  const p = spellCustom<SequenceParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const range = Number(p.spellRange);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'sequence',
+  run: (c) => {
+    const p = spellCustom<SequenceParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const range = Number(p.spellRange);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  // ① 一颗金丹：一整局只能用一次，所以先查"用没用过"
-  if (p.mode === 'reset') {
-    if (self.custom?.['jinDanUsed'] === true) {
+    // ① 一颗金丹：一整局只能用一次，所以先查"用没用过"
+    if (p.mode === 'reset') {
+      if (self.custom?.['jinDanUsed'] === true) {
+        c.result.ok = false;
+        c.result.reason = '这一颗金丹已经用掉了（整场只能吞一次）';
+        return;
+      }
+      if (!paySpellCost(c, cost)) {
+        c.result.ok = false;
+        c.result.reason = `灵力不足（需要 ${cost} 点）`;
+        return;
+      }
+      self.moved = false;
+      self.acted = false;
+      self.moveSpent = 0;
+      self.attacksLeft = c.api.attacksPerTurn(s, self);
+      self.custom = { ...(self.custom ?? {}), jinDanUsed: true };
+      c.result.log = `${name}吞下一颗金丹：行动额度尽数回还（整场只能用一次）`;
+      return;
+    }
+
+    // ② 天外飞仙：先蓄力，下一回合给移动力
+    if (p.mode === 'immortal') {
+      if (!paySpellCost(c, cost)) {
+        c.result.ok = false;
+        c.result.reason = `灵力不足（需要 ${cost} 点）`;
+        return;
+      }
+      self.custom = { ...(self.custom ?? {}), [FEI_XIAN_KEY]: 1 };
+      c.result.log = `${name}施放${skillName}：蓄力一回合，下一回合可一步千里`;
+      return;
+    }
+
+    // ③ 苍蜣登阶：挂状态，检定在 hooks.onTurnStart
+    if (p.mode === 'beetle') {
+      if (!paySpellCost(c, cost)) {
+        c.result.ok = false;
+        c.result.reason = `灵力不足（需要 ${cost} 点）`;
+        return;
+      }
+      self.status = { ...(self.status ?? {}), [BEETLE_STATUS]: Number(p.rounds ?? 10) };
+      self.custom = { ...(self.custom ?? {}), beetleExp: Number(p.expPerCheck ?? 15) };
+      c.result.log = `${name}施放${skillName}：登阶之路开始，每 5 回合检定一次`;
+      return;
+    }
+
+    // ④ 缩地成寸：记落点，下一回合开始瞬移
+    const t = c.target;
+    if (!t) {
       c.result.ok = false;
-      c.result.reason = '这一颗金丹已经用掉了（整场只能吞一次）';
+      c.result.reason = '选一个落点';
+      return;
+    }
+    if (Math.abs(self.x - t.x) + Math.abs(self.y - t.y) > range) {
+      c.result.ok = false;
+      c.result.reason = `太远了（${skillName}射程 ${range} 格）`;
+      return;
+    }
+    if (!c.api.canStandAt(c.state, c.board, t.x, t.y, self.type, { ignoreUnits: true })) {
+      c.result.ok = false;
+      c.result.reason = '那里站不住';
       return;
     }
     if (!paySpellCost(c, cost)) {
@@ -166,65 +224,10 @@ registerSkillEffect('sequence', (c) => {
       c.result.reason = `灵力不足（需要 ${cost} 点）`;
       return;
     }
-    self.moved = false;
-    self.acted = false;
-    self.moveSpent = 0;
-    self.attacksLeft = c.api.attacksPerTurn(s, self);
-    self.custom = { ...(self.custom ?? {}), jinDanUsed: true };
-    c.result.log = `${name}吞下一颗金丹：行动额度尽数回还（整场只能用一次）`;
-    return;
-  }
-
-  // ② 天外飞仙：先蓄力，下一回合给移动力
-  if (p.mode === 'immortal') {
-    if (!paySpellCost(c, cost)) {
-      c.result.ok = false;
-      c.result.reason = `灵力不足（需要 ${cost} 点）`;
-      return;
-    }
-    self.custom = { ...(self.custom ?? {}), [FEI_XIAN_KEY]: 1 };
-    c.result.log = `${name}施放${skillName}：蓄力一回合，下一回合可一步千里`;
-    return;
-  }
-
-  // ③ 苍蜣登阶：挂状态，检定在 hooks.onTurnStart
-  if (p.mode === 'beetle') {
-    if (!paySpellCost(c, cost)) {
-      c.result.ok = false;
-      c.result.reason = `灵力不足（需要 ${cost} 点）`;
-      return;
-    }
-    self.status = { ...(self.status ?? {}), [BEETLE_STATUS]: Number(p.rounds ?? 10) };
-    self.custom = { ...(self.custom ?? {}), beetleExp: Number(p.expPerCheck ?? 15) };
-    c.result.log = `${name}施放${skillName}：登阶之路开始，每 5 回合检定一次`;
-    return;
-  }
-
-  // ④ 缩地成寸：记落点，下一回合开始瞬移
-  const t = c.target;
-  if (!t) {
-    c.result.ok = false;
-    c.result.reason = '选一个落点';
-    return;
-  }
-  if (Math.abs(self.x - t.x) + Math.abs(self.y - t.y) > range) {
-    c.result.ok = false;
-    c.result.reason = `太远了（${skillName}射程 ${range} 格）`;
-    return;
-  }
-  if (!c.api.canStandAt(c.state, c.board, t.x, t.y, self.type, { ignoreUnits: true })) {
-    c.result.ok = false;
-    c.result.reason = '那里站不住';
-    return;
-  }
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
-  self.custom = {
-    ...(self.custom ?? {}),
-    suoDi: { x: t.x, y: t.y } satisfies StepMark,
-  };
-  c.result.log = `${name}施放${skillName}：落点已定（${t.x},${t.y}），下一回合踏出即到`;
+    self.custom = {
+      ...(self.custom ?? {}),
+      suoDi: { x: t.x, y: t.y } satisfies StepMark,
+    };
+    c.result.log = `${name}施放${skillName}：落点已定（${t.x},${t.y}），下一回合踏出即到`;
+  },
 });

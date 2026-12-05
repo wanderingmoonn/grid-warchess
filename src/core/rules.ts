@@ -68,7 +68,6 @@ import {
   buildCostOf,
   buildPowerOf,
   eraDef,
-  isPseudoUnit,
   navigable,
   passable,
 } from './config.ts';
@@ -161,6 +160,7 @@ import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
+import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
@@ -169,7 +169,7 @@ import { memoByState, memoTable } from './memo.ts';
 import { combatTargetOf, isActiveCity, isCityUnit, sameTeam, skillsOf } from './query.ts';
 export { isActiveCity, sameTeam } from './query.ts';
 export { cityTiles, seatsOf };
-import { SKILL_EFFECTS, registerSkillEffect, SKILL_READY_CHECKS } from './skill-hooks.ts';
+import { auditSkillDecls, effectHandlerOf, implOf, skillDeclOf } from './skill-decl.ts';
 import type { SkillApi, SkillCtx, SkillHandler } from './skill-hooks.ts';
 import {
   distance, 
@@ -203,8 +203,6 @@ import {
   curseSourcesOf
 } from './auras.ts';
 
-// 重新导出，保持兼容
-export { SKILL_EFFECTS, registerSkillEffect };
 export type { SkillCtx, SkillHandler };
 export {
   idx, 
@@ -248,22 +246,21 @@ export function adjacentToWater(
 }
 
 /**
- * 把"邻里要求"的两种写法归一。
+ * 把"邻里要求"归一成一个 `NearSpec`。
  *
- * 新写法 `adjacent` 优先；旧存档里的 `requiresWater: true` 翻译成"紧邻水域"。
- * 两者都写时以 adjacent 为准——取并集的话，"我只想临山"会莫名其妙也要求临水。
+ * 2026-12-04：老字段 `requiresWater` 的翻译搬去了 `save-migrate.ts`
+ * （读档那一刻已经改成 `adjacent: { terrain: WATER_TERRAINS }`）。
+ * 这里只剩 `adjacent` 一条路——以前是"两条路谁优先"，那正是同一件事
+ * 有两个答案的来源。
  */
 export function adjacentRequirementOf(
   def: UnitTypeDef,
 ): NearSpec | null {
-  if (def.adjacent) {
-    const terrain = def.adjacent.terrain ?? [];
-    const unit = def.adjacent.unit ?? [];
-    if (terrain.length === 0 && unit.length === 0) return null;
-    return { terrain, unit, count: def.adjacent.count };
-  }
-  if (def.requiresWater) return { terrain: WATER_TERRAINS, unit: [] };
-  return null;
+  if (!def.adjacent) return null;
+  const terrain = def.adjacent.terrain ?? [];
+  const unit = def.adjacent.unit ?? [];
+  if (terrain.length === 0 && unit.length === 0) return null;
+  return { terrain, unit, count: def.adjacent.count };
 }
 
 /**
@@ -470,24 +467,37 @@ export const abilityApi: AbilityApi = {
   hashPick,
   hasAbility: (s, u, id) => hasAbilityOn(s, u, id),
   canBeHealed: (s, u) => canBeHealed(utype(s, u.type), u.extraAbilities), 
-  putStatus: (target, key, turns) => {
+  /*
+   * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 1 步）：签名补上了 `s`，
+   * 于是扩展贴状态也能判兵种的能力等级免疫——以前这里只有"挡负面"那一半。
+   *
+   * ⚠️ **参数个数必须照着签名写**（`(s, target, key, turns)`），不许省成 3 个装进
+   * `arguments` 里再猜。原因：`AbilityApi` 是**结构类型**，给它加一个前置必填参数
+   * 时，旧的 3 参调用**不会被 tsc 拦住**——`(me, 'test-farsight', 2)` 会被当成
+   * `(s = 单位, target = 'test-farsight', key = 2, turns = undefined)`，
+   * 运行时全部错位、状态名变成「2」，而且不报错。实测就是这条淹掉了 3 个用例。
+   *
+   * 所以这里把 4 个形参老老实实写出来，**并逐个校验类型**：`s` 得是对象、
+   * `target` 得是对象、`key` 得是字符串。少传 `s` 时这四个值会整体左移一格，
+   * 校验当场就能发现。**不要写成三个参数 + `arguments` 去猜**——那是把
+   * 类型系统关掉了之后再手写一遍。
+   */
+  putStatus: (s, target, key, turns) => {
     /*
-     * 2026-12-04 第 11 步：这里原来是**第二份**贴状态实现。
+     * ── 形参校验（不是兜底，永久留着）──────────────────────────
      *
-     * 它和 `putStatusOn` 做同一件事，但**不判免疫**。于是"能不能贴"
-     * 有两个答案：核心自己贴（`putStatusOn`）会判免疫，扩展贴
-     * （这里）不判。诸邪辟易"免疫减益"挡不住扩展贴的状态，根子就在这。
-     *
-     * 现在直接转给 `putStatusOn`——但那边需要 `GameState` 来查免疫，
-     * 而这个接口拿不到（签名只有 `target`）。所以免疫判断只用
-     * "目标身上有没有挡负面的状态"这一半，不查兵种表的能力等级。
-     *
-     * ⚠️ 已知缺口：扩展贴状态时**不做等级免疫**（`immuneDebuffTier`）。
-     *    这是这个接口签名缺 `state` 带来的，不是故意漏的。
-     *    要补得改 `AbilityApi.putStatus` 的签名，影响所有扩展调用点，
-     *    属于单独一轮的事（记在进度文档待办里）。
+     * 少传 `s` 的调用不会被 tsc 拦住（见上面那段），所以只能在运行时认。
+     * 认出之后**抛错**，不静默退回老路径：错位之后连"没生效"都看不出来，
+     * 用户的口径是「静默失效比报错难查」。
      */
-    return putStatusNoState(target, key, turns);
+    if (s == null || typeof target !== 'object' || target === null || typeof key !== 'string') {
+      throw new Error(
+        `abilityApi.putStatus 调用方式不对：签名是 (state, target, key, turns)，`
+        + `实际收到 s=${String(s)}, target=${String(target)}, key=${String(key)}。`
+        + `旧的三参写法 (target, key, turns) 会被当成 (s, target, key) 而全部错位。`,
+      );
+    }
+    return putStatusOn(s, target, key, turns);
   },
   addBurnLayer: (target) => addStatusLayer((target.status ??= {}), 'burn') ?? 0,
   hurt: (s, target, amount, opts) => {
@@ -516,9 +526,7 @@ export const abilityApi: AbilityApi = {
 
 const skillApi: SkillApi = {
   ...abilityApi,
-  applyElementMul,
   freeSpotWithin,
-  magicDamageOf,
   makeUnit,
   recruitCost,
   recruitResCost,
@@ -1699,7 +1707,7 @@ export function unitsAtOn(s: GameState, board: BoardId, x: number, y: number): U
 
 /** 这个单位这一下的攻击属性（运行时覆盖优先，至尊法师轮换写的就是它） */
 export function elementOf(s: GameState, u: Unit): Element | undefined {
-  return u.element ?? utype(s, u.type).element;
+  return elementOfUnitIn(u) ?? elementOfDef(utype(s, u.type));
 }
 
 /** 弹药打光了吗：没写 ammo 的兵种永远 false */
@@ -1759,18 +1767,6 @@ export function strikeDistance(s: GameState, attacker: Unit, defender: Unit): nu
   return d;
 }
 
-/**
- * 这个单位现在的魔法攻击 / 魔法抗性。
- *
- * 兵种表上的值是"这一局这类兵的基础值"，而圣剑觉醒那类加成属于**这一个单位**
- * （和 atkBonus / armorBonus 同一个道理，见 types 里的注释）。
- * 魔法段是唯一一条只看魔抗、不看护甲的结算，两处各读各的话就会出现
- * "面板涨了、打出去的伤害没变"——所以取值只能有这两个函数。
- */
-export function magicAtkOf(s: GameState, u: Unit): number {
-  return (utype(s, u.type).magicAtk ?? 0) + (u.magicAtkBonus ?? 0);
-}
-
 /** 单位自身的护甲，地形和光环等修正另算。 */
 function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
   const def = utype(s, u.type);
@@ -1778,58 +1774,21 @@ function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
   return applyBaseStatModifiers(def, u, 'ownArmor', base, items);
 }
 
-export function magicResOf(s: GameState, u: Unit): number {
-  const def = utype(s, u.type);
-  const base = (def.magicRes ?? 0) + (u.magicResBonus ?? 0);
-  return applyBaseStatModifiers(def, u, 'magicResistance', base);
-}
-
-/**
- * 这一下能打出多少魔法伤害。
- * 魔法段本身只被魔抗平减，
- * 不需要目标是个单位；只有「属性精研·暗」那种"按对手放大"的钩子需要它，
- * 没有对手时自然跳过。
+/*
+ * ── 魔法段 / 元素倍率：**已经全搬进奇想包**（2026-12-05，3-1 收尾）──
+ *
+ * 原来这里有三个函数：`magicSegment` / `magicDamageOf` / `applyElementMul`。
+ * 归位检查发现**只有奇想包在用**（`fantasy/skills.ts` 走 `c.api` 调的），
+ * 核心自己一次都不调——所以它们跟着魔法一起搬走了（`fantasy/magic.ts`
+ * 的 `magicOf` / `elementMul`）。
+ *
+ * 需要"这一下能打多少魔法"的地方，去调 `magicDamageOf` 的替代品：
+ *   · 结算 → `ExpansionHooks.extraTrueDamage`（奇想包 `fantasyExtraTrueDamage`）
+ *   · 预览/技能评分 → `fantasy/magic.ts` 的 `magicOf`
+ *
+ * `applyElementMul` 也一起走了：属性倍率只对带属性的兵有意义，
+ * 而带属性的兵只有奇想包有。
  */
-export function magicSegment(
-  s: GameState,
-  attacker: Unit,
-  magicRes: number,
-  foe: Unit | null,
-): number {
-  if (outOfAmmo(s, attacker)) return 0;
-  const magic = magicAtkOf(s, attacker);
-  if (magic <= 0) return 0;
-  const out = Math.max(0, magic - magicRes);
-  // 魔法段的倍率交给能力自己（现在只有「属性精研·暗」用它）。
-  // 先减魔抗再放大——"打穿"和"放大"是两件事，顺序反过来对高魔抗目标会变成白送。
-  let dmgMagic = out;
-  if (!foe) return dmgMagic;
-  for (const h of hooksOfUnit(s, attacker)) {
-    if (h.magicMul) {
-      dmgMagic = h.magicMul({ state: s, self: attacker, foe, magic: dmgMagic, api: abilityApi });
-    }
-  }
-  return dmgMagic;
-}
-
-/** 这一下能打出多少魔法伤害：只被目标的魔法抗性挡，不吃护甲/地形/破甲 */
-export function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number {
-  // 攻城时传进来的是一条"伪单位"壳（把 City 包成 Unit 的形状喂给结算）。
-  // 它不在这局的兵种表里——也不该在：城市不是一个能造、能选、能上场的兵种。
-  // 城市没有魔法抗性可言，按 0 算；绝不能因为"查不到这个 id"把整条结算打断。
-  const base = isPseudoUnit(defender.type) ? 0 : magicResOf(s, defender);
-  /*
-   * 临时魔抗加成（圣旗）走**扩展钩子**，不走状态（2026-12-04 修正）。
-   *
-   * 魔抗是奇想包给核心带来的东西，不该让状态系统认识它。
-   * 状态只管"还剩几回合"，具体加多少魔抗由奇想包自己算。
-   */
-  let ward = base;
-  for (const e of activeExpansions(s)) {
-    if (e.hooks.modifyMagicRes) ward = e.hooks.modifyMagicRes({ state: s, unit: defender, magicRes: ward });
-  }
-  return magicSegment(s, attacker, Math.max(0, ward), defender);
-}
 
 /**
  * 出手方的攻击力：基础 + 光环 + 状态修正（威吓、狂暴……）。
@@ -1855,35 +1814,12 @@ export function attackPowerNow(s: GameState, attacker: Unit): number {
   return atkNow;
 }
 
-/**
- * 属性倍率：弱点放大、抗性打折。
- *
- * 作用在**整段**伤害上（物理 + 魔法），所以必须放在魔法段之后。
- * 单位和城市共用：城没有 weak/resist 字段时这两行什么都不做。
- */
-export function applyElementMul(
-  damage: number,
-  el: Element | undefined,
-  weak?: Partial<Record<Element, number>>,
-  resist?: Partial<Record<Element, number>>,
-): number {
-  if (!el) return damage;
-  let out = damage;
-  const w = weak?.[el];
-  if (w && w > 0) out *= w;
-  // 抗性和弱点一样是**倍率**：`weak` 放大（>1），`resist` 打折（0~1）。
-  // 所以数据必须写成 0.7 这种形式——写成 4 不是"少挨 4 点"，是"受四倍伤害"。
-  // 这条注释是踩过坑留下的：2026-10-28 改结算顺序时，代码换成倍乘、数据没跟着换，
-  // 水元素抗性从 4 变成了 ×4，实测水元素互殴从 15 点涨到 60 点。
-  const r = resist?.[el];
-  if (r) out *= r;
-  return out;
-}
-
 import {
   STATUS_REGISTRY,
   addStatusLayer,
   registerStatus,
+  registerPutStatusImpl,
+  dropStatusData,
   consumedByFreeShot,
   blocksDebuffsOf,
   statusGrantsHidden,
@@ -1926,15 +1862,19 @@ export function isImmuneToStatus(s: GameState, target: Unit, key: string): boole
 }
 
 
-/** 带免疫校验的贴状态入口：一级 debuff 免疫单位不会被贴上中毒/灼烧/减速/诅咒 */
 /**
- * 贴状态，但不查兵种表能力（只查"身上有没有状态在挡负面"）。
+ * 贴状态的**唯一实现**：注册校验 + 挡负面（诸邪辟易）+ 取较大的回合数。
  *
- * 给 `abilityApi.putStatus` 用：那个接口的签名里没有 `GameState`，
- * 查不了等级免疫。等级免疫只有核心自己贴的路径（`putStatusOn`）才有。
+ * 三件事只写在这一处，`putStatusOn` 也调它。**不判兵种等级免疫**——
+ * 那件事需要 `GameState`，所以在 `putStatusOn` 那一层加。
  *
- * 两份逻辑收在这一个函数里，`putStatusOn` 也调它——
- * 这样"注册校验 + 挡负面 + 取较大的回合数"三件事只有一处实现。
+ * ── 2026-12-04（T3 第 1、3、4 步之后）谁在调它 ────────────────────
+ *
+ * 只有 `putStatusOn` 一个调用点。以前 `abilityApi.putStatus` 也直接调它
+ * （因为接口签名里没有 `state`，判不了等级免疫），现在签名补上了 `s`，
+ * 那个入口已经改走 `putStatusOn`。
+ *
+ * **新代码不要直接调它**：少判一道等级免疫，就等于开了第二个答案。
  */
 function putStatusNoState(target: Unit, key: string, turns: number): boolean {
   if (!Object.prototype.hasOwnProperty.call(STATUS_REGISTRY, key)) {
@@ -1960,6 +1900,23 @@ function putStatusOn(s: GameState, target: Unit, key: string, turns: number): bo
   return putStatusNoState(target, key, turns);
 }
 
+/**
+ * 给修真包工具函数用的贴状态入口（2026-12-04 T3 第 3 步）。
+ *
+ * ── 为什么需要它 ──────────────────────────────────────────────
+ *
+ * `cultivation/spell-statuses.ts` 的 `applySpellState` 是修真包**所有法术挂状态的
+ * 唯一出口**，以前自己 `u.status[id] = ...`，绕开了免疫。要让它走统一门，
+ * 它得能拿到一个"带 `GameState` 的贴状态函数"。
+ *
+ * 但它**不能** import `rules.ts`（`rules → 扩展 → rules` 是运行时环，
+ * 见 `ability-hooks.ts` 顶部三条纪律），手里也没有 `c.api`。
+ *
+ * 所以注入点开在 `statuses.ts`（扩展和核心都合法 import 的那一层），
+ * 这里在**加载时**把 `putStatusOn` 塞进去。谁注册、谁调用，都在修真包自己的文件里。
+ */
+registerPutStatusImpl(putStatusOn);
+
 /** 带免疫校验的叠灼烧入口 */
 function addBurnLayerOn(s: GameState, target: Unit): number {
   if (isImmuneToStatus(s, target, 'burn')) return 0;
@@ -1980,7 +1937,6 @@ const CORE_STATUS_DEFS: Record<string, StatusDef> = {
     tier: 1,
     from: 'core',
     order: 300,
-    debuffTier: 1,
     // 原逻辑：只要 slow > 0，就扣 1 点移动
     modifyMove: (_s, _u, val, move) => (val > 0 ? move - 1 : move),
   },
@@ -2067,7 +2023,7 @@ function applyOnHitStatus(s: GameState, attacker: Unit, target: Unit, dmg: numbe
   // 为 onHit 钩子与扩展技能增益绑定带状态免疫校验的 putStatus / addBurnLayer
   const hitApi: AbilityApi = {
     ...abilityApi,
-    putStatus: (t, key, turns) => putStatusOn(s, t, key, turns),
+    putStatus: (_s, t, key, turns) => putStatusOn(s, t, key, turns),
     addBurnLayer: (t) => addBurnLayerOn(s, t),
   };
   const hitCtx: HitCtx = { state: s, self: attacker, target, damage: dmg, api: hitApi, touched };
@@ -2131,7 +2087,7 @@ function makeUnit(
     // 就凭空多出一次攻击，等于它自己偷偷多打了一刀。
     moved: true,
     acted: true,
-    // 出生回合：技能那条路（heroSkillsOf / doHeroSkill）拿它挡"刚上场就放大招"。
+    // 出生回合：技能那条路（activeSkillsOf / castSkill）拿它挡"刚上场就放大招"。
     // 走位和攻击靠上面两个 true 就够了，技能不查它们，所以得单独记。
     bornTurn: s.turn,
     ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
@@ -2365,7 +2321,7 @@ export function canAttack(u: Unit): boolean {
  */
 export function isArmed(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
-  if ((def.atk ?? 0) > 0 || (def.magicAtk ?? 0) > 0) return true;
+  if ((def.atk ?? 0) > 0 || magicAtkOfDef(def) > 0) return true;
   // stagedFor 的结果按"能力 id 串"缓存，热循环里不会反复拼数组
   return stagedFor<HookCtx>(def, 'damage', u.extraAbilities).length > 0;
 }
@@ -3820,9 +3776,12 @@ export function computeDamage(
   // 游骑（半人马）
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.rangeFlat, to: DAMAGE_STAGE.postRange });
 
-  // 魔法之前
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postRange, to: DAMAGE_STAGE.postMagic });
-  
+  /*
+   * 防空 / 对空（挂 `postRange`，"先翻倍再减护甲"）。
+   * 上界写 `damageTakenMul`：800 那段是"最终减伤"，必须排在下面所有伤害之后。
+   */
+  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postRange, to: DAMAGE_STAGE.damageTakenMul });
+
   if (!city) {
     let dmg = ctx.damage;
     for (const e of activeExpansions(s)) {
@@ -3856,26 +3815,64 @@ export function computeDamage(
   // 物理伤害减去护甲，并保底为 0
   ctx.damage = Math.max(0, ctx.damage - ctx.armor);
 
-  // ── 魔法段 ──
-  // 不吃护甲、不吃地形、不吃破甲，只被目标的魔法抗性平减。
-  ctx.damage += magicDamageOf(s, attacker, defender);
+  /*
+   * ── 最终减伤（800）：金刚不坏这类。──
+   *
+   * 语义：**只管物理那一段**。魔法和真元都不吃。
+   *
+   *   物理扣甲 → 减伤(800) → 真伤层（魔法 / 真元）→ 反击·过桥折减
+   *
+   * ── 历史（重要，别再改回去）────────────────────────────────
+   *
+   * 2026-12-05 之前魔法算在减伤**之前**，所以金刚不坏被迫"连魔法一起减"，
+   * `body-ward.ts` 里也照着写了"只减物理 + 魔法"。那只是**引擎位置逼出来的妥协**，
+   * 不是设计意图——"硬抗刀枪"挡不住法术，更挡不住真元。
+   *
+   * 魔法整段搬进奇想包、排到减伤之后结算，这个妥协就撤销了（用户 2026-12-05 定）。
+   * 现在法师打体修照常疼，炼气士/剑修的真元更是照吃不误。
+   */
+  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.damageTakenMul, to: DAMAGE_STAGE.trueDamage });
 
-  //魔法之后、属性之前
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postMagic, to: DAMAGE_STAGE.postElement });
+  /*
+   * ── 真实伤害层：**只有一个**。──
+   *
+   * 语义是「**无视防御的那一段**」。两种东西长在同一层：
+   *
+   *   ① 能力钩子（`DAMAGE_STAGE.trueDamage`）：真元这种"兵种自带一条能力"的；
+   *   ② 扩展钩子（`ExpansionHooks.extraTrueDamage`）：魔法这类"**不该**在
+   *      `abilities` 里多一条"的——否则规则书里数值印一列、能力又印一条，
+   *      自定义兵种时还多看到一个能力。
+   *
+   * **两者写在同一个位置**，对外只有"真伤层"一个概念。谁先谁后无所谓：
+   * 都是往同一段伤害里加的加法。
+   *
+   * ⚠️ **别再拆成两个位置。** 2026-12-05 之前就是拆开的（能力在 1000、
+   * 扩展在 1000 之后另起一段），"魔法到底算不算真伤"只能靠人记，
+   * 结果 2-3 连续改错两次（先是被金刚不坏减了、后是躲过了减伤）。
+   *
+   * 攻城也要跑：城墙没有魔抗，魔法段本该原样打上去。
+   * （一开始写了 `if (!city)`，结果是「法师攻城等于没带兵」。）
+   */
+  {
+    // ① 能力：真元这类
+    runBound(damageHooks, ctx, { from: DAMAGE_STAGE.trueDamage });
 
-  // ── 属性 ──
-  // 作用在整段伤害上
-  ctx.damage = applyElementMul(ctx.damage, elementOf(s, attacker), dt?.weak, dt?.resist);
-
-  // 属性之后、同源护壁之前
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postElement, to: DAMAGE_STAGE.elementMul });
-
-  // 同源护壁（至尊法师）：挨的是和自己**当前属性**同一路的伤害，只吃一半。
-  // 放在弱点/抗性之后、反击折减之前：它说的是"这一路的伤害对我打对折"。
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.elementMul, to: DAMAGE_STAGE.trueDamage });
-
-  // 真实伤害阶段
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.trueDamage });
+    // ② 扩展：魔法这类
+    for (const e of activeExpansions(s)) {
+      if (!e.hooks.extraTrueDamage) continue;
+      ctx.damage = e.hooks.extraTrueDamage({
+        state: s,
+        attacker,
+        defender,
+        damage: ctx.damage,
+        isCounter,
+        distance: ctx.distance,
+        splash,
+        utype,
+        hasAbility: hasAbilityOn,
+      });
+    }
+  }
 
   if (!city && isCounter) {
     ctx.damage = Math.max(0, Math.round(ctx.damage * CONFIG.counterAttackRatio));
@@ -5233,11 +5230,14 @@ export function runLevelEvents(prev: GameState, cur: GameState): void {
   const fired = new Set(cur.levelState?.fired ?? []);
   if (events.every((e) => e.repeat !== true && fired.has(e.id))) return;
   /*
-   * 触发次数。老存档没有 `counts`：按 `fired` 兜底成 1——"发生过"至少算一次，
-   * 不能因为加了字段就让老存档里的事件变成"没发生过"。
+   * 触发次数。
+   *
+   * 2026-12-04：老存档缺 `counts` 的情况由迁移器补（`save-migrate.ts` 的
+   * `fillLevelEventCounts`——按 `fired` 补成 1）。这里只做本回合的增量，
+   * 不再为"老存档可能没有"兜底：那种兜底会在每一步都被重复执行一次，
+   * 而它只在读档那一刻才该发生。
    */
   const counts: Record<string, number> = { ...(cur.levelState?.counts ?? {}) };
-  for (const id of fired) if (counts[id] === undefined) counts[id] = 1;
 
   /*
    * 差量用 id 建表来算，不写 `filter + some`。
@@ -5922,7 +5922,7 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
       case 'DISBAND':
         return doDisband(next, action.unitId);
       case 'HERO_SKILL':
-        return doHeroSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input, action.targetBoard as BoardId | undefined);
+        return castSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input, action.targetBoard as BoardId | undefined);
       case 'UNIT_ACTION':
         return doUnitAction(next, action.unitId, action.actionId);
       case 'PLACE_EGG':
@@ -8048,7 +8048,7 @@ export function disbandRefundOf(s: GameState, u: Unit): number {
  * 界面和 AI 都读这里，不要各自去翻 `skillCd`——不然会出现"按钮亮着、
  * 点下去说没充能"这种只有玩家会发现的对不上号。
  */
-export function heroSkillsOf(
+export function activeSkillsOf(
   s: GameState,
   u: Unit,
 ): Array<{
@@ -8086,7 +8086,7 @@ export function heroSkillsOf(
 
     /*
      * 这一回合已经放过技能、而这个技能不能连发 —— 现在按下去只会被
-     * `doHeroSkill` 拒掉，按钮就不该还亮着。
+     * `castSkill` 拒掉，按钮就不该还亮着。
      *
      * 判据必须和那边那句 `if (!skill.multiCast && u.skillTurn === s.turn)` 完全一致：
      * `multiCast: false` 和"根本不写这个字段"是同一件事（都是 falsy）。
@@ -8105,7 +8105,7 @@ export function heroSkillsOf(
      * 本来就是成立的；但技能这条路不查那两个字段，于是刚招出来的英雄
      * 当回合就能放大招——等于一次招募买到"上场 + 一记技能"。
      *
-     * 判据用自带的 `bornTurn`（详见 types.ts 那段），文案要和 `doHeroSkill`
+     * 判据用自带的 `bornTurn`（详见 types.ts 那段），文案要和 `castSkill`
      * 里那句一字不差，否则又会出现"按钮亮着、点下去被拒"。
      */
     if (ready && u.bornTurn === s.turn) {
@@ -8114,8 +8114,9 @@ export function heroSkillsOf(
     }
 
     // 核心扩展：如果基础条件是“就绪”，再问一句扩展有没有别的限制
-    if (ready && SKILL_READY_CHECKS[k.id]) {
-      const checkResult = SKILL_READY_CHECKS[k.id]!(s, u, abilityApi);
+    const readyCheck = skillDeclOf(k.id)?.ready;
+    if (ready && readyCheck) {
+      const checkResult = readyCheck(s, u, abilityApi);
       if (checkResult !== true) {
         ready = false;
         // 如果扩展返回了字符串，说明是具体的动态原因（比如“移动力不足”）
@@ -8174,7 +8175,7 @@ function doUnitAction(s: GameState, unitId: string, actionId: string): ActionRes
   return { ok: true, state: s };
 }
 
-function doHeroSkill(
+function castSkill(
   s: GameState,
   unitId: string,
   skillId: string,
@@ -8196,7 +8197,7 @@ function doHeroSkill(
     return { ok: false, reason: '这个单位这一回合已经放过技能了' };
   }
 
-  // 刚上场的单位这一回合不能放技能（和 `heroSkillsOf` 里那条逐字对应）。
+  // 刚上场的单位这一回合不能放技能（和 `activeSkillsOf` 里那条逐字对应）。
   // 招募出来的英雄以前当回合就能放大招：一次花钱买到"上场 + 技能"，
   // 而且对手算不出这笔账。
   if (u.bornTurn === s.turn) {
@@ -8229,7 +8230,7 @@ function doHeroSkill(
 
   /*
    * 沉默这类"嘴被封住"的限制：只封法术，不封移动和普攻。
-   * 问在 `SKILL_EFFECTS` 之前——它连"这个效果有没有实现"都不该走到。
+   * 问在查结算之前——它连"这个效果有没有实现"都不该走到。
    */
   for (const e of activeExpansions(s)) {
     if (!e.hooks.canCastSkill) continue;
@@ -8237,7 +8238,12 @@ function doHeroSkill(
     if (no) return { ok: false, reason: no };
   }
 
-  const handler = SKILL_EFFECTS[skill.effect];
+  /*
+   * 2026-12-04（C-5）：不再按"效果名"查表，改走 `implOf`——它按
+   * ① 声明的 impl ② 技能定义自己的 effect ③ 技能 id 三级回退。
+   * 修真那 90 条法术的 effect 写在数据行里，所以第二级正是给它们用的。
+   */
+  const handler = effectHandlerOf(implOf(skill));
   if (!handler) return { ok: false, reason: `未实现的技能效果：${skill.effect}` };
 
   const c: SkillCtx = {
@@ -8501,7 +8507,10 @@ function tickStatuses(s: GameState, p: PlayerId): void {
           val,
           hurt: (amount) => hurtUnit(s, u, amount, { attrition: true }).amount,
           maxHpOf: (x) => maxHpOf(s, x),
-          utypeOf: (typeId) => utype(s, typeId),
+          utypeOf: (typeId) => {
+            const d = utype(s, typeId);
+            return { name: d.name, armor: d.armor, weakOf: () => weakOfDef(d) };
+          },
         });
         /*
          * 掉血这条要标成公开。
@@ -8519,8 +8528,21 @@ function tickStatuses(s: GameState, p: PlayerId): void {
     for (const k of Object.keys(u.status)) {
       const v = u.status[k];
       if (typeof v !== 'number') continue;
-      if (v <= 1) delete u.status[k];
-      else u.status[k] = v - 1;
+      if (v <= 1) {
+        delete u.status[k];
+        /*
+         * 2026-12-04（T3 第 6 步）：到期的同时把数值也删掉。
+         *
+         * 以前只删状态、留着 `statusData` 里那份。最典型的受害者是护盾：
+         * 套过又过期的盾，那份"还剩多少盾血"会一直在存档里躺着，
+         * 局打久了越堆越多，而且读代码的人看到 `statusData.spell-shield`
+         * 会以为盾还在。
+         *
+         * 清理逻辑只在 `statuses.ts` 的 `dropStatusData` 一处，**别在这里
+         * 自己再写一遍"复制—delete—写回"**——那就是第二份实现。
+         */
+        dropStatusData(u, k);
+      } else u.status[k] = v - 1;
     }
   }
   sweepDead(s);
@@ -8547,7 +8569,7 @@ function decayUnits(s: GameState, p: PlayerId): void {
 /**
  * 回合开始的一串结算：冷却、临时状态、以及那些"自然发生"的被动。
  *
- * 这里只留被动。**英雄技能不在这里**——它们由玩家点（doHeroSkill），
+ * 这里只留被动。**英雄技能不在这里**——它们由玩家点（castSkill），
  * 冷却在这里 −1。把主动效果也塞进来的话，玩家就成了旁观者：
  * 英雄强不强只取决于数值，什么时候开、开在谁身上都没得选。
  */
@@ -8589,7 +8611,11 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
       // 原来只清 ['poison','burn','slow','curse'] 四个，连内置的「咒缚」
       // （curse-deep）都漏在外面，扩展注册的状态更是一个都清不到。
       for (const [k, v] of Object.entries(u.status)) {
-        if (typeof v !== 'number' || v <= 0) delete u.status[k];
+        // 2026-12-04（T3 第 6 步）：这里删状态时也要顺手删数值，理由见 tickStatuses
+        if (typeof v !== 'number' || v <= 0) {
+          delete u.status[k];
+          dropStatusData(u, k);
+        }
       }
     }
     if (u.skillCd) {
@@ -9304,3 +9330,20 @@ function pickUpAt(s: GameState, unit: Unit): void {
  */
 installOrbitalDrop({ visibleTilesOn });
 installReturnToOrbit();
+
+/*
+ * 技能声明对账（2026-12-04，C-5 末一步）。
+ *
+ * 放在这里而不是各个包自己检查：本文件处在依赖环的末端，模块顶层跑完时
+ * 所有扩展都已经注册好了。**放在别处会误报"还没注册"**。
+ *
+ * 查的是"声明带了自己的结算函数、但那段代码不在"这种错——以前它会静默，
+ * 玩家只看到"点技能没反应"，开发者查不出原因。
+ */
+{
+  const problems = auditSkillDecls();
+  if (problems.length > 0) {
+    console.warn(`[技能] ${problems.length} 条技能声明对不上，放技能会没反应：`);
+    for (const p of problems) console.warn(`  · ${p}`);
+  }
+}

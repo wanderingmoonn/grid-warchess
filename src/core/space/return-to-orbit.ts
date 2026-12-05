@@ -30,7 +30,8 @@ import type { BoardId, GameState, SkillDef, Unit } from '../types.ts';
 import { boardIdOf, boardOf } from '../board.ts';
 import { tileAtOn } from '../query.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
-import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
+import { registerSkill } from '../skill-decl.ts';
+import type { SkillCtx } from '../skill-hooks.ts';
 import { registerStatus } from '../statuses.ts';
 import { boardName } from '../board.ts';
 import { peekStarmap } from './starmap.ts';
@@ -262,20 +263,27 @@ registerStatus({
  * 顶层注册会在环没走完时执行。所以由 `rules.ts` 在文件末尾调用。
  */
 export function installReturnToOrbit(): void {
-  registerSkillTargetCells(RETURN_TO_ORBIT_EFFECT, targetCells);
-  registerSkillEffect(RETURN_TO_ORBIT_EFFECT, effect);
   /*
-   * 充能期间技能**不可用**。
-   *
-   * 这是"三步走"里第 2 步的唯一体现：身上有充能状态 = 还没充完。
-   * 没有这条的话，玩家可以立刻点第二下直接回站，两回合白省了。
-   *
-   * 提示语带上剩余回合：玩家等的是"还有几回合"，只说"不可用"等于没说。
+   * 2026-12-04 技能合表：选点、结算、就绪三样收进**一条声明**。
+   * 以前是三行 `registerSkillXxx(EFFECT, …)`，同一个常量写三遍。
    */
-  registerSkillReadyCheck(RETURN_TO_ORBIT_EFFECT, (_s, u) => {
-    const left = u.status?.[CHARGING_STATUS];
-    if (typeof left === 'number' && left > 0) return `还在充能（还剩 ${left} 回合）`;
-    return true;
+  registerSkill({
+    id: RETURN_TO_ORBIT_EFFECT,
+    /*
+     * 充能期间技能**不可用**。
+     *
+     * 这是"三步走"里第 2 步的唯一体现：身上有充能状态 = 还没充完。
+     * 没有这条的话，玩家可以立刻点第二下直接回站，两回合白省了。
+     *
+     * 提示语带上剩余回合：玩家等的是"还有几回合"，只说"不可用"等于没说。
+     */
+    ready: (_s, u) => {
+      const left = u.status?.[CHARGING_STATUS];
+      if (typeof left === 'number' && left > 0) return `还在充能（还剩 ${left} 回合）`;
+      return true;
+    },
+    targets: targetCells,
+    run: effect,
   });
 }
 

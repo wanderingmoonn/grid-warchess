@@ -32,7 +32,7 @@ import {
   attackableTargets,
   cityAt,
   cityById,
-  heroSkillsOf,
+  activeSkillsOf,
   isAirborne,
   maxHpOf,
   reachableTiles,
@@ -815,7 +815,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     if (busy || finished || state.current !== 'A') return;
     const unit = state.units.find((u) => u.id === unitId);
     if (!unit) return;
-    const info = heroSkillsOf(state, unit).find((k) => k.def.id === skillId);
+    const info = activeSkillsOf(state, unit).find((k) => k.def.id === skillId);
     if (!info) return;
     if (!info.ready) {
       flash(info.notReadyReason ?? '这个技能还不能用');

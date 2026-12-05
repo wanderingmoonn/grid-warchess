@@ -422,7 +422,12 @@ export const ACTION_LABEL: Record<string, string> = {
   UNLOAD: '下船',
   UPGRADE: '升城',
   DISBAND: '拆除',
-  HERO_SKILL: '英雄技',
+  /*
+   * 动作名还叫 `HERO_SKILL`（存档/回放/联机都认这个字符串，不能改），
+   * 但**印给人看的字**不能叫"英雄技"了：修士放雷法、太空站开炮都走这条，
+   * 写"英雄技"会让人以为这些不是技能（2026-12-04 用户定）。
+   */
+  HERO_SKILL: '技能',
   END_TURN: '结束回合',
   SET_ORDERS: '排产',
   PLACE_EGG: '孵化',

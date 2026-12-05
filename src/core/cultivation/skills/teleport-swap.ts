@@ -15,7 +15,7 @@
  *
  * 灵石**先扣**。界内不够、地形站不住、落点被大单位占着……一律不细说，
  * 只报"传送失败，传送阵过载"。而且失败的这一次仍然算作本回合已经放过技能
- * （doHeroSkill 成功分支才写 skillTurn，所以这里失败也返回 ok，只是不挪人）。
+ * （castSkill 成功分支才写 skillTurn，所以这里失败也返回 ok，只是不挪人）。
  *
  * 代价必须**撤不回来**，所以这条技能声明了 `irreversible`：界面用完就把撤回栈
  * 清空。否则撤一下就能把灵石和这一次施放机会全拿回来，"失败也照扣"等于没说。
@@ -30,7 +30,7 @@
 import { distance, earthW, inBoundsOn, unitsOnBoard } from '../../query.ts';
 import { EARTH } from '../../board.ts';
 import type { SkillDef, Unit } from '../../types.ts';
-import { registerSkillEffect, registerSkillPreview } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { resOf, addRes } from '../../resources.ts';
 import { SPIRIT_STONE } from '../resources.ts';
 
@@ -64,7 +64,16 @@ export const TELEPORT_SKILL: SkillDef = {
   irreversible: true,
 };
 
-registerSkillEffect('teleport-swap', (c) => {
+/*
+ * 2026-12-04 技能合表：**一条技能只在这里登记一次**。
+ *
+ * 以前是两段分开写——`registerSkillEffect('teleport-swap', …)` 管结算、
+ * `registerSkillPreview('teleport-swap', …)` 管高亮，两个 key 各写一遍。
+ * 现在收成一份声明：`id` 是身份，`effect` / `preview` 是它的两项附挂。
+ */
+registerSkill({
+  id: 'teleport-swap',
+  run: (c) => {
   const s = c.state;
   const self = c.self;
   const target = c.target;
@@ -136,16 +145,17 @@ registerSkillEffect('teleport-swap', (c) => {
     plan.length > 1
       ? `传送阵挪移了 ${plan.length} 个单位的位置`
       : `传送阵只挪走了自己`;
-});
+  },
 
-/**
- * 瞄准预览：鼠标停在哪一格，就把"谁会挪到哪"标出来。
- *
- * 返回的是**单位的目的格**，不是"技能作用范围"——传送阵波及的是人不是地，
- * 把两片 2 格圆盘整块染红，反而看不出谁会被挤掉、谁只是站着不动。
- * 大单位不参与（和效果里的规则一致），界外的目的格直接跳过。
- */
-registerSkillPreview('teleport-swap', (c) => {
+  /*
+   * 瞄准预览：鼠标停在哪一格，就把"谁会挪到哪"标出来。
+   *
+   * 返回的是**单位的目的格**，不是"技能作用范围"——传送阵波及的是人不是地，
+   * 把两片 2 格圆盘整块染红，反而看不出谁会被挤掉、谁只是站着不动。
+   * 大单位不参与（和效果里的规则一致），界外的目的格直接跳过。
+   */
+  preview: (c) => {
+
   // 只列**同一张图**上的人：月球上没人会被地球那边的传送阵挪走
   const { state, board, self, target } = c;
   const vx = target.x - self.x;
@@ -166,4 +176,5 @@ registerSkillPreview('teleport-swap', (c) => {
     cells.add(to.y * earthW(state) + to.x);
   }
   return Array.from(cells);
+  },
 });

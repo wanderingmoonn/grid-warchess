@@ -25,7 +25,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import type { Unit } from '../../types.ts';
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import {
   defineSpellSkill,
   paySpellCost,
@@ -127,61 +127,64 @@ registerManaReady(REVIVE_ROWS);
 registerPreview(REVIVE_ROWS);
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('revive', (c) => {
-  const p = spellCustom<ReviveParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'revive',
+  run: (c) => {
+    const p = spellCustom<ReviveParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  // 群活先看"有没有可唤的人"，没有就别扣灵力
-  if (p.mode === 'mass') {
-    const pool = (s.fallen ?? []).filter(
-      (r) => r.owner === self.owner && !r.revived && !!s.unitTypes[r.type],
-    );
-    if (pool.length === 0) {
-      c.result.ok = false;
-      c.result.reason = '忘川里没有可以唤回的同伴';
+    // 群活先看"有没有可唤的人"，没有就别扣灵力
+    if (p.mode === 'mass') {
+      const pool = (s.fallen ?? []).filter(
+        (r) => r.owner === self.owner && !r.revived && !!s.unitTypes[r.type],
+      );
+      if (pool.length === 0) {
+        c.result.ok = false;
+        c.result.reason = '忘川里没有可以唤回的同伴';
+        return;
+      }
+      if (!paySpellCost(c, cost)) {
+        c.result.ok = false;
+        c.result.reason = `灵力不足（需要 ${cost} 点）`;
+        return;
+      }
+
+      /*
+       * 从最近的开始（`turn` 大的优先）。**一条记录只能唤一次**：`revived`
+       * 标记和核心的招魂共用，避免同一具形体被两个技能反复拉起——那就不是
+       * 复活，而是"无限兵源"。
+       */
+      const picked = [...pool].sort((a, b) => b.turn - a.turn).slice(0, p.maxCount ?? 1);
+      const spots: string[] = [];
+      for (const rec of picked) {
+        const spot = c.api.spawnNear(s, self.owner, rec.type, self);
+        if (!spot) break;
+        const ratio = p.ratio ?? 0.5;
+        spot.hp = Math.max(1, Math.round(c.api.maxHpOf(s, spot) * ratio));
+        rec.revived = true;
+        spots.push(c.api.utype(s, rec.type).name);
+      }
+      if (spots.length === 0) {
+        c.result.ok = false;
+        c.result.reason = '身边没有能站起来的位置';
+        return;
+      }
+      c.result.log = `${name}施放${skillName}：${spots.join('、')} 从忘川归来（耗 ${cost} 灵力）`;
       return;
     }
+
     if (!paySpellCost(c, cost)) {
       c.result.ok = false;
       c.result.reason = `灵力不足（需要 ${cost} 点）`;
       return;
     }
-
-    /*
-     * 从最近的开始（`turn` 大的优先）。**一条记录只能唤一次**：`revived`
-     * 标记和核心的招魂共用，避免同一具形体被两个技能反复拉起——那就不是
-     * 复活，而是"无限兵源"。
-     */
-    const picked = [...pool].sort((a, b) => b.turn - a.turn).slice(0, p.maxCount ?? 1);
-    const spots: string[] = [];
-    for (const rec of picked) {
-      const spot = c.api.spawnNear(s, self.owner, rec.type, self);
-      if (!spot) break;
-      const ratio = p.ratio ?? 0.5;
-      spot.hp = Math.max(1, Math.round(c.api.maxHpOf(s, spot) * ratio));
-      rec.revived = true;
-      spots.push(c.api.utype(s, rec.type).name);
-    }
-    if (spots.length === 0) {
-      c.result.ok = false;
-      c.result.reason = '身边没有能站起来的位置';
-      return;
-    }
-    c.result.log = `${name}施放${skillName}：${spots.join('、')} 从忘川归来（耗 ${cost} 灵力）`;
-    return;
-  }
-
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
-  putReviveMark(self, { ratio: p.ratio ?? 0.5, atKiller: p.atKiller === true });
-  c.result.log =
-    `${name}施放${skillName}：下一次阵亡时会${p.atKiller ? '在凶手处' : '原地'}复活` +
-    `（保留 ${Math.round((p.ratio ?? 0.5) * 100)}% 生命，耗 ${cost} 灵力）`;
+    putReviveMark(self, { ratio: p.ratio ?? 0.5, atKiller: p.atKiller === true });
+    c.result.log =
+      `${name}施放${skillName}：下一次阵亡时会${p.atKiller ? '在凶手处' : '原地'}复活` +
+      `（保留 ${Math.round((p.ratio ?? 0.5) * 100)}% 生命，耗 ${cost} 灵力）`;
+  },
 });

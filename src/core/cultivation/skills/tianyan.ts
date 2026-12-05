@@ -25,7 +25,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import type { GameState, Unit } from '../../types.ts';
 import {
   defineSpellSkill,
@@ -97,27 +97,30 @@ export function restoreFromTianyan(
   return wiped;
 }
 
-registerSkillEffect('tianyan', (c) => {
-  const p = spellCustom<Record<string, unknown>>(c);
-  const s = c.state;
-  const self = c.self;
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'tianyan',
+  run: (c) => {
+    const p = spellCustom<Record<string, unknown>>(c);
+    const s = c.state;
+    const self = c.self;
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  if (!paySpellCost(c, Number(p.spellCost))) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${p.spellCost} 点）`;
-    return;
-  }
+    if (!paySpellCost(c, Number(p.spellCost))) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${p.spellCost} 点）`;
+      return;
+    }
 
-  if (s.tianyan) {
-    const wiped = restoreFromTianyan(s, (owner, text) =>
-      c.api.pushLog(s, owner as never, text, true),
-    );
-    c.result.log = `${name}施放${skillName}：回到存点（抹去 ${wiped} 回合的棋盘变化）`;
-    return;
-  }
+    if (s.tianyan) {
+      const wiped = restoreFromTianyan(s, (owner, text) =>
+        c.api.pushLog(s, owner as never, text, true),
+      );
+      c.result.log = `${name}施放${skillName}：回到存点（抹去 ${wiped} 回合的棋盘变化）`;
+      return;
+    }
 
-  s.tianyan = { owner: self.owner, caster: self.id, turn: s.turn, units: snapshotUnits(s) };
-  c.result.log = `${name}施放${skillName}：留了一条退路（存点于第 ${s.turn} 回合，耗 ${p.spellCost} 灵力）`;
+    s.tianyan = { owner: self.owner, caster: self.id, turn: s.turn, units: snapshotUnits(s) };
+    c.result.log = `${name}施放${skillName}：留了一条退路（存点于第 ${s.turn} 回合，耗 ${p.spellCost} 灵力）`;
+  },
 });

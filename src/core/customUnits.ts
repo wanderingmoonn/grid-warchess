@@ -7,6 +7,9 @@
  */
 
 import type { UnitTypeDef } from './types.ts';
+import { resistOfDef } from './magic-fields.ts';
+import { withUnitStat } from './unit-stats.ts';
+import { rewriteLegacyUnitMap } from './unit-type-legacy.ts';
 
 const KEY = 'warchess:custom-units:v1';
 export const CUSTOM_PREFIX = 'c_';
@@ -33,8 +36,14 @@ export function legacyResistToMultiplier(v: number): number {
  * 修正一个兵种定义里的抗性。没改动就返回 null（省得白白复制对象）。
  */
 export function normalizeUnitResist(def: UnitTypeDef): UnitTypeDef | null {
-  const src = def.resist;
-  if (!src) return null;
+  /*
+   * 2026-12-05（3-1）：读和写都走 `unit-stats` 的口子。
+   *
+   * 核心**不自己拼** `traits['fantasy-core:resist']`——那还是会写奇想的键名。
+   * 现在只对扩展说"把这个兵的 `resist` 改成这个"，存哪儿由奇想包决定。
+   */
+  const src = resistOfDef(def);
+  if (Object.keys(src).length === 0) return null;
   const next: Partial<Record<string, number>> = {};
   let changed = false;
   for (const [el, v] of Object.entries(src)) {
@@ -43,7 +52,8 @@ export function normalizeUnitResist(def: UnitTypeDef): UnitTypeDef | null {
     next[el] = mul;
     if (mul !== v) changed = true;
   }
-  return changed ? { ...def, resist: next as UnitTypeDef['resist'] } : null;
+  if (!changed) return null;
+  return withUnitStat(def, 'resist', next);
 }
 
 /**
@@ -76,7 +86,14 @@ export function loadCustomUnits(): Record<string, UnitTypeDef> {
       }
     }
     // 顺手把老格式的抗性折成倍率：改过就写回，之后每次读都是干净的
-    if (normalizeUnitTypes(out)) saveCustomUnits(out);
+    let dirty = normalizeUnitTypes(out);
+    /*
+     * 自定义兵种库是**第二个存档**（`warchess:units`），它不走 `decodeGameState`，
+     * 所以四个老字段（`barracks` / `transport` / `capacity` / `requiresWater`）
+     * 得在这里单独过一遍迁移器——否则玩家"自己捏的军营"一读进来就变回普通建筑。
+     */
+    if (rewriteLegacyUnitMap(out)) dirty = true;
+    if (dirty) saveCustomUnits(out);
     return out;
   } catch {
     return {};

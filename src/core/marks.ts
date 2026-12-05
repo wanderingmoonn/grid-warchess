@@ -60,7 +60,14 @@ export interface MarkApi {
     text?: string | ((dealt: number) => string),
     opts?: { pierce?: boolean },
   ): number;
-  /** 给踩中留痕的单位贴一条持续状态（会经过负面状态免疫校验；免疫或已有更长时长返回 false） */
+  /**
+   * 给踩中留痕的单位贴一条持续状态（会经过负面状态免疫校验；免疫或已有更长时长返回 false）。
+   *
+   * **不在这里再要一个 `s`**：留痕的接口是"这张图上的这个场"，`MarkCtx` 已经带着
+   * `state`，而 `markApi(s)` 在构造时就绑死了它——和 `addBurnLayer` 当时的口径一致。
+   * 反过来给 `MarkApi.putStatus` 再加一个 `s`，等于让扩展有能力"往别的局里贴状态"，
+   * 那是这个接口从来没有过的自由。
+   */
   putStatus(unit: Unit, key: string, turns: number): boolean;
 }
 

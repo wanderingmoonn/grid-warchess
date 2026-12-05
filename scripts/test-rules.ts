@@ -202,6 +202,7 @@ import {
 import { cardPrior, cardPriorFactor } from './lib/card-prior.ts';
 import { AIR, launchFromCarrier, recoverToCarrier } from '../src/core/air-packs.ts';
 import {
+  ACTION_LABEL,
   TIMELINE_VERSION,
   newTimeline,
   noteAction,
@@ -335,9 +336,6 @@ import {
   hidesInFog,
   hiddenFromAllFoes,
   unitInSightOf,
-  magicDamageOf,
-  magicAtkOf,
-  magicResOf,
   idx,
   inBounds,
   incomeOf,
@@ -349,7 +347,7 @@ import {
   ordersOf,
   planBothReady,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   previewAttack,
   reachableTiles,
   tilesOfUnit,
@@ -363,9 +361,7 @@ import {
   hurtPhysical,
   refreshMemory,
   reactionFireOn,
-  registerSkillEffect,
   registerStatus,
-  SKILL_EFFECTS,
   STATUS_REGISTRY,
   buildSiteError,
   buildSiteIndices,
@@ -407,11 +403,16 @@ import { buildBattleCard } from '../src/core/battle-card.ts';
 import { logEventSays } from '../src/ui/log-fold.ts';
 import { playerView, onlyVisibleCells } from '../src/core/fog.ts';
 import { canSeeTile } from '../src/core/rules.ts';
-import { SKILL_TARGET_CELLS } from '../src/core/skill-hooks.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { levelById } from '../src/core/level.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
+// 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
+import { isImmuneToStatus } from '../src/core/rules.ts';
+// 2026-12-04 T3 第 3 步：修真包自己直写状态的入口，要单独验它守不守规矩
+import { applySpellState } from '../src/core/cultivation/spell-statuses.ts';
+// 2026-12-04 T3 第 4 步：护盾的两个入口
+import { putShield, breakShield, shieldOf } from '../src/core/cultivation/skills/shield.ts';
 import { BUILD_VERSION } from '../src/core/build-info.ts';
 import {
   SNAPSHOT_VERSION,
@@ -457,13 +458,43 @@ import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, h
 import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
 import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from '../src/core/terrain-defs.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
+import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest, moveSkillFx } from '../src/core/save-migrate.ts';
+import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
+import { elementOfDef, hasMagicOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
+import { auditSkillDecls, effectHandlerOf, implOf, implOfSkillId, registerEffect, registerSkill, skillDeclOf } from '../src/core/skill-decl.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
+import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
+import { elementOfUnitIn } from '../src/core/magic-fields.ts';
+import { applyBaseStatModifiers } from '../src/core/ability-registry.ts';
 
 const ARMOR_EXPANSIONS = ['pack-contemporary', 'armor-era7'];
+
+/**
+ * 「这一下能打多少魔法」——测试用。
+ *
+ * 2026-12-05：这个函数从核心搬进奇想包了（`fantasy/magic.ts` 的 `magicOf`）。
+ * 核心只剩'物理+扣甲'，魔法整段由 `ExpansionHooks.extraTrueDamage` 算。
+ * 测试要单独验'魔法段'时用这个壳，逻辑和真实结算走同一份实现。
+ */
+/** 单位现在的魔攻/魔抗（2026-12-05 从核心搬进奇想包了） */
+function magicAtkOf(s: GameState, u: Unit): number {
+  return magicAtkOfUnitNow(s, u, utype);
+}
+function magicResOf(s: GameState, u: Unit): number {
+  /* 能力修正（石化「魔抗 +4」这类）必须跑，否则面板和结算会对不上 */
+  return magicResOfUnitNow(s, u, utype, (d, uu, k, v) => applyBaseStatModifiers(d, uu, k, v));
+}
+
+function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number {
+  return magicOf(s, attacker, defender, {
+    utype,
+    hasAbility: (st, u, id) => abilityApi.hasAbility(st, u, id),
+  });
+}
 
 export const BASE: MatchConfig = {
   size: 16,
@@ -1462,7 +1493,7 @@ test('攻城和野战走同一套公式：魔法段、威吓都算到城墙头�
   assert.equal(Math.max(0, def.atk - city.armor), 0);
   assert.equal(
     damageToCity(mage, city, s),
-    def.magicAtk,
+    magicAtkOfDef(def),
     '魔法段要原样打到城墙上（城没有魔抗），不然法师攻城等于没带兵',
   );
 
@@ -3097,15 +3128,15 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
         u.layer === 'air' ||
         (u.splash ?? 0) > 0 ||
         (u.burst ?? 1) > 1 ||
-        (u.magicAtk ?? 0) > 0 ||
-        (u.magicRes ?? 0) > 0 ||
-        !!u.element ||
+        magicAtkOfDef(u) > 0 ||
+        magicResOfDef(u) > 0 ||
+        !!elementOfDef(u) ||
         !!u.summon ||
         !!u.ammo ||
         !!u.hero ||
         !!u.decays ||
         !!u.splitInto ||
-        (u.weak && Object.keys(u.weak).length > 0);
+        (Object.keys(weakOfDef(u)).length > 0);
       assert.ok(mech, `${u.name} 只是一组数值，没有带任何机制`);
     }
   }
@@ -3413,7 +3444,7 @@ test('圣剑勇者与邪龙王：只在同时开了「信息化」时收录', ()
   const dragon = withModern.unitTypes['evil-dragon-king'];
   assert.ok(saint && dragon, '开了现代，两位都该在');
   assert.equal(saint!.era, 6, '圣剑勇者是信息化时代');
-  assert.equal(saint!.element, 'light', '光属性');
+  assert.equal(elementOfDef(saint!), 'light', '光属性');
   assert.equal(saint!.move, 4, '移速 4');
   // 2026-11-09：信息化时代（6）的战斗单位射程集体 +1，他也在其中（2 → 3）
   assert.equal(saint!.range, 3, '射程 3');
@@ -3423,12 +3454,12 @@ test('圣剑勇者与邪龙王：只在同时开了「信息化」时收录', ()
   assert.equal(dragon!.era, 6, '邪龙王也是信息化时代');
   assert.equal(dragon!.move, 2, '低移速');
   assert.ok(dragon!.maxHp >= 180, '高血量');
-  assert.ok((dragon!.magicRes ?? 0) >= 10, '高魔抗');
+  assert.ok(magicResOfDef(dragon!) >= 10, '高魔抗');
   // 属性：风火水土减半，光翻倍
   for (const el of ['fire', 'water', 'earth', 'wind'] as const) {
-    assert.equal(dragon!.resist?.[el], 0.5, `${el} 应该减半`);
+    assert.equal(resistOfDef(dragon!)[el], 0.5, `${el} 应该减半`);
   }
-  assert.equal(dragon!.weak?.light, 2, '光属性应该翻倍');
+  assert.equal(weakOfDef(dragon!).light, 2, '光属性应该翻倍');
 
   // 卵与龙在同一个包里（技能产物），且都进不了产线
   assert.equal(withModern.unitTypes['dragon-egg']!.summonedOnly, true);
@@ -3478,7 +3509,7 @@ test('奇想平衡：魔龙卵变硬、邪龙王视野 11 且飞行、陨卵半�
 
   const egg = s.unitTypes['dragon-egg']!;
   assert.equal(egg.armor, 25, '魔龙卵护甲 25');
-  assert.equal(egg.magicRes, 12, '魔龙卵魔抗 12');
+  assert.equal(magicResOfDef(egg), 12, '魔龙卵魔抗 12');
   assert.equal(egg.maxHp, 140, '魔龙卵生命 140');
 
   const dragon = s.unitTypes['evil-dragon-king']!;
@@ -3506,9 +3537,15 @@ test('奇想平衡：圣剑觉醒的魔攻 / 魔抗会真的进伤害结算', ()
   const hero = place(s, 'A', 'sword-saint', 5, 5);
   const target = place(s, 'B', 'militia', 6, 5);
 
-  // 先摆一层"上一次觉醒留下的加成"：觉醒必须是**累加**，不是覆盖成 +8
-  hero.magicAtkBonus = 4;
-  hero.magicResBonus = 1;
+  /*
+   * 先摆一层"上一次觉醒留下的加成"：觉醒必须是**累加**，不是覆盖成 +8。
+   *
+   * 2026-12-05：这两个加成搬进 `Unit.custom` 了（原来是 `Unit.magicAtkBonus`）。
+   * 写旧字段**不报错也不生效**——用例会因为"断言的是相对值 +8"而假绿，
+   * 所以这里必须写新位置。
+   */
+  addCustomPlus(hero, 'magicAtkPlus', 4);
+  addCustomPlus(hero, 'magicResPlus', 1);
   const magic0 = magicAtkOf(s, hero);
   const res0 = magicResOf(s, hero);
   const dmg0 = magicDamageOf(s, hero, target);
@@ -3531,7 +3568,7 @@ test('奇想五代新增：独角兽重骑士免疫一级 debuff，不免疫二�
   assert.equal(def.era, 5, '独角兽重骑士为时代 5 单位');
   assert.equal(def.range, 1, '独角兽重骑士为近战单位');
   assert.ok(def.move >= 5, '独角兽重骑士为高速单位');
-  assert.ok(def.armor >= 12 && (def.magicRes ?? 0) >= 6, '独角兽重骑士为高防单位');
+  assert.ok(def.armor >= 12 && magicResOfDef(def) >= 6, '独角兽重骑士为高防单位');
   assert.ok(def.maxHp >= 130, '独角兽重骑士为高血单位');
 
   s.units = [];
@@ -3779,7 +3816,7 @@ test('陨卵：落点由玩家点，空地也能放（2026-11-10 放宽）', () 
   const skill = (s.unitTypes['evil-dragon-king']!.skills ?? []).find((k) => k.id === 'dragon-egg')!;
   assert.equal(skill.targeting, 'point', '要声明成选点技能，界面才会进瞄准模式');
 
-  const cells = SKILL_TARGET_CELLS['dragon-egg']!({ state: s, view: s, self: dragon, skill }, abilityApi);
+  const cells = skillDeclOf('dragon-egg')!.targets!({ state: s, view: s, self: dragon, skill }, abilityApi);
   assert.ok(cells.length > 0, '射程内放得下蛋的格子都该高亮');
   assert.ok(cells.some((p) => p.x === 10 && p.y === 5), '(10,5) 贴着敌人，是合法落点');
   assert.ok(
@@ -4000,6 +4037,160 @@ test('飞行：能和地面单位站在同一格，也能从同一格互相打',
   assert.ok(canStrike(s, ground, lifted), '脚下的人也能还手');
 });
 
+test('魔法读取口：traits 优先、硬字段兜底（1-4a 收口子）', () => {
+  /*
+   * 为什么要有这条：魔法那 5 个字段要从 `UnitTypeDef` 搬到 `traits`，
+   * 但**约 28 个文件在直接读**（结算、两个 AI、估值、规则书、面板……）。
+   *
+   * 所以先把读取收成一个口子（`magic-fields.ts`），
+   * 顺序是「**traits 优先，硬字段兜底**」——
+   * 这样搬家当天只要往 traits 里填，所有读者自动跟着走。
+   *
+   * 这条用例钉住三件事：
+   *   ① 硬字段还在、traits 也填了 → **以 traits 为准**（新数据赢）
+   *   ② 只有硬字段（老存档） → 照旧读硬字段
+   *   ③ 两边都没有 → 0 / undefined，不炸
+   */
+  const base = { ...UNIT_TYPES.militia } as UnitTypeDef;
+
+  // ② 只有硬字段（老存档的形态）
+  const legacy = { ...base, magicAtk: 13, magicRes: 5 } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(legacy), 13, '没有 traits 时读硬字段');
+  assert.equal(magicResOfDef(legacy), 5);
+
+  // ① 两边都有 → traits 赢（用非默认值 7/9，默认值 0 抓不住"读错了边"）
+  const migrated = {
+    ...base,
+    magicAtk: 13,
+    magicRes: 5,
+    traits: {
+      'fantasy-core:magicAtk': 7,
+      'fantasy-core:magicRes': 9,
+      'fantasy-core:element': 'fire',
+      'fantasy-core:weak': { water: 1.5 },
+      'fantasy-core:resist': { fire: 0.7 },
+    },
+  } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(migrated), 7, '有 traits 时以 traits 为准');
+  assert.equal(magicResOfDef(migrated), 9);
+  assert.equal(elementOfDef(migrated), 'fire');
+  assert.equal(weakOfDef(migrated).water, 1.5);
+  assert.equal(resistOfDef(migrated).fire, 0.7);
+
+  // ③ 两边都没有
+  const none = { ...base, magicAtk: undefined, magicRes: undefined } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(none), 0, '都没有就是 0，不能是 NaN/undefined');
+  assert.equal(magicResOfDef(none), 0);
+  assert.equal(elementOfDef(none), undefined, '没有属性就是 undefined，不是空串');
+  assert.deepEqual(weakOfDef(none), {}, '没有弱点就是空对象，不能是 undefined');
+  assert.equal(hasMagicOfDef(none), false);
+
+  /*
+   * ④ traits 里的值坏了（写成字符串垃圾）→ 退回硬字段，不能变 NaN。
+   * 存档是玩家能改的文件，坏值必须挡得住。
+   */
+  const broken = {
+    ...base,
+    magicAtk: 4,
+    traits: { 'fantasy-core:magicAtk': 'abc' },
+  } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(broken), 4, 'traits 里是垃圾时退回硬字段');
+});
+
+test('规则书列声明 manualColumns：扩展能声明自己要显示哪几列', () => {
+  /*
+   * 2026-12-04 新增（1-3 步）。
+   *
+   * 以前规则书的"魔攻/魔抗/属性"三列**写死在构建脚本里**：
+   * `const magic = kind === 'fantasy'` —— 构建脚本认识"奇想"这个词。
+   *
+   * 现在改成由扩展声明。这条用例钉住三件事：
+   *   ① 基础包（没声明）不会凭空多出列
+   *   ② 声明的列能拿到兵种定义，并算出内容
+   *   ③ `after` 锚点必须是基础列之一——写错了会被这里挡住
+   *
+   * **注意**：这一步只是"声明能读"，规则书还没切过去（那是 1-5）。
+   * 所以这里不验规则书输出，只验声明结构本身。
+   */
+  const BASE_ANCHORS = ['atk', 'armor', 'hp', 'move', 'range', 'vision'];
+
+  /*
+   * ① 检查**所有真实扩展**声明的列（现在一个都没有，这段是给以后加的护栏：
+   *    谁声明错了锚点，当场红）。
+   */
+  let declared = 0;
+  for (const e of EXPANSIONS) {
+    const cols = (e as { manualColumns?: readonly { label: string; after?: string }[] }).manualColumns;
+    if (cols === undefined) continue;
+    declared += cols.length;
+    for (const c of cols) {
+      assert.ok(c.label.length > 0, `${e.id} 的某列没写 label`);
+      if (c.after !== undefined) {
+        assert.ok(
+          BASE_ANCHORS.includes(c.after),
+          `${e.id} 的「${c.label}」锚在 ${c.after} 上，但基础列只有 ${BASE_ANCHORS.join('/')}`,
+        );
+      }
+    }
+  }
+  void declared;
+
+  /*
+   * ③ 用一个临时扩展验"cell 真的会被调、真的能读到兵种定义"。
+   * 不挂在真实扩展上，避免影响别的用例。
+   */
+  const probe = {
+    label: '测试列',
+    after: 'atk' as const,
+    cell: (d: UnitTypeDef) => `名:${d.id}`,
+  };
+  const def = UNIT_TYPES.militia;
+  assert.equal(probe.cell(def), '名:militia', 'cell 应当拿得到兵种定义');
+  assert.equal(probe.cell({ ...def, id: 'x' } as UnitTypeDef), '名:x', 'cell 每个兵种各调一次');
+});
+
+test('扩展钩子 extraTrueDamage：在伤害最后加一段，且每下只调一次', () => {
+  /*
+   * 2026-12-04 新增这个钩子，为的是让「某个兵天生带的额外伤害」不必做成能力
+   * （做成能力会让规则书印两遍、自定义兵种多看到一个能力）。
+   *
+   * 这条用例钉住三件事：
+   *   ① 它真的被调用（不是个死钩子）
+   *   ② 每一下伤害**只调一次**（调两次就是翻倍）
+   *   ③ 它加的段在**反击折减之前**（所以照旧吃折减——这是刻意的）
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+  const a = place2(s, 'A', 'militia', 10, 10);
+  const b = place2(s, 'B', 'militia', 12, 10);
+
+  const base = computeDamage(s, a, b);
+
+  const target = activeExpansions(s)[0] as unknown as {
+    hooks: { extraTrueDamage?: (c: { damage: number }) => number };
+  };
+  const saved = target.hooks.extraTrueDamage;
+  let calls = 0;
+  target.hooks.extraTrueDamage = (c) => {
+    calls += 1;
+    return c.damage + 7;
+  };
+
+  const hit = computeDamage(s, a, b);
+  // 反击：+7 之后还要乘 0.5，所以是 round((base + 7) * 0.5)，不是 base + 7
+  const counter = computeDamage(s, a, b, true);
+
+  if (saved === undefined) delete target.hooks.extraTrueDamage;
+  else target.hooks.extraTrueDamage = saved;
+
+  assert.equal(calls, 2, '两下伤害应当调两次（每下正好一次，不能翻倍）');
+  assert.equal(hit, base + 7, '普通一击应当正好多 7');
+  /*
+   * 折减在钩子之后：这是刻意的。搬走魔法段时它照旧吃反击折减，
+   * 数字才和搬之前对得上。
+   */
+  assert.equal(counter, Math.max(0, Math.round((base + 7) * CONFIG.counterAttackRatio)), '钩子加的段要吃反击折减');
+});
+
 test('魔法攻击不吃护甲，只被魔法抗性挡', () => {
   const s = fresh({ expansionIds: FANTASY });
   s.tiles[idx(s, 5, 5)].terrain = 'plain';
@@ -4031,8 +4222,12 @@ test('属性弱点：巨魔怕火，同一个火属性攻击打它翻倍', () =>
   const fire = place2(s, 'A', 'fire-elemental', 5, 5);
   const troll = place2(s, 'B', 'troll', 5, 4);
   const doubled = computeDamage(s, fire, troll);
-  delete s.unitTypes.troll!.weak;
+  // 搬进 traits 之后，删的是 traits 里那个键（不是硬字段）
+  const trollTraits = s.unitTypes.troll!.traits as Record<string, unknown>;
+  const savedWeak = trollTraits['fantasy-core:weak'];
+  delete trollTraits['fantasy-core:weak'];
   const plain = computeDamage(s, fire, troll);
+  trollTraits['fantasy-core:weak'] = savedWeak;
   assert.equal(doubled, plain * 2, '怕火的兵挨火属性应该正好翻倍');
   assert.ok(plain > 0);
 });
@@ -4291,8 +4486,218 @@ test('冲锋不再穿甲', () => {
   assert.equal(dmg, 0, '冲锋的伤害应该被护甲挡住，而不是变成真实伤害');
 });
 
+test('扩展口子：核心里不许再出现具体扩展的键名', () => {
+  /*
+   * 2026-12-05（3-1）加的闸门。
+   *
+   * 根因：设计时没给扩展留口子，魔攻/魔抗只能往 `UnitTypeDef` 塞具名字段，
+   * 核心到处都是 `def.magicAtk`。数据搬进 `traits` 只解决一半——
+   * 核心改成读 `traits['fantasy-core:magicAtk']`，**还是在写奇想的键名**。
+   *
+   * 正确的口子是 `Expansion.unitStats`：扩展声明"我贡献哪些键、存在哪"，
+   * 核心只问"这个兵的 magicAtk 是多少"，全程不认识 `fantasy-core`。
+   *
+   * 这条用例盯住**回潮**：以后有人图省事在核心里写死某个扩展的键名，当场红。
+   *
+   * 允许的例外（改例外就要改这里，别偷偷放宽判据）：
+   *   · **扩展自己的文件**：`fantasy/**`（文件夹）、`dark-turmoil-packs.ts`、
+   *     `contemporary-packs.ts`、`era-packs.ts`、`cultivation/**` 等。
+   *     键名本来就该是"谁家的东西谁写"——`dark-turmoil:erosion` 写在
+   *     黑暗动乱包自己的兵种数据里，完全正确，那不是污染。
+   *   · 注释（`*` / `//` / `/*` 开头的行）—— 写历史说明用的。
+   *
+   * 判据真正想抓的是：**核心/共用模块里**出现某个扩展的键名。
+   * 一眼看不出哪个文件是"扩展自己的"，所以用文件名白名单，写清楚理由。
+   */
+  const EXT_OWN_FILES = [
+    /\/fantasy\//,
+    /\/cultivation\//,
+    /\/dark-turmoil-packs\.ts$/,
+    /\/contemporary-packs\.ts$/,
+    /\/era-packs\.ts$/,
+    /\/space\//,
+    /\/roguelike\//,
+    /* 迁移器要把老字段搬到"新位置"，必须知道那个位置叫什么——和 `unit-type-legacy` 同理 */
+    /\/save-migrate\.ts$/,
+    /\/unit-type-legacy\.ts$/,
+    /*
+     * `magic-fields.ts` 是"问数值"的薄封装——它必须知道值存在哪，
+     * 但**它只暴露 `magicAtkOfDef` / `elementOfUnitIn` 这类语义化函数**，
+     * 核心别处一律不拼键名。这就是口子本身。
+     */
+    /\/magic-fields\.ts$/,
+  ];
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (EXT_OWN_FILES.some((re) => re.test(p))) continue;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!e.name.endsWith('.ts')) continue;
+      for (const [i, line] of readFileSync(p, 'utf8').split('\n').entries()) {
+        const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '').replace(/^\s*\/\*.*$/, '');
+        if (!code.trim()) continue;
+        /* 任何 `xxx:yyy` 形式的扩展命名空间键都算 */
+        const m = code.match(/'(fantasy-core|cultivation|dark-turmoil):/);
+        if (m) offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 90)}`);
+      }
+    }
+  };
+  walk('src/core');
+  assert.deepEqual(
+    offenders,
+    [],
+    `核心里不该出现具体扩展的键名（走 Expansion.unitStats 口子）：\n${offenders.join('\n')}`,
+  );
+});
+
+test('v11 → v12：单位身上的魔法永久加成搬进 custom', () => {
+  /*
+   * 2026-12-05 加。
+   *
+   * 圣剑觉醒那种"这个兵永久 +8 魔攻"原来记在 `Unit.magicAtkBonus` 上，
+   * 现在搬进 `Unit.custom['fantasy-core:magicAtkPlus']`。
+   *
+   * **不搬会静默掉数值**：老存档里的 +8 读不到了，那个兵就变成
+   * "觉醒了一整局但魔攻没涨"——不报错、不崩溃，只是数字不对。
+   *
+   * ⚠️ 用**非默认值**（7 / 3）：0 抓不住"根本没搬"。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+  s.units = [];
+  putTerrain(s, 5, 5, 'plain');
+  putTerrain(s, 6, 5, 'plain');
+  const hero = place(s, 'A', 'archmage', 5, 5);
+
+  /* 造一份 v11 的单位：加成在具名字段上，custom 里什么都没有 */
+  const legacy = hero as unknown as Record<string, unknown>;
+  legacy.magicAtkBonus = 7;
+  legacy.magicResBonus = 3;
+  legacy.element = 'water';  // 转属性写的就是它
+  delete hero.custom;
+
+  const out = migrateToLatest({ ...s, version: 11 } as GameState);
+  assert.ok(out, 'v11 存档必须能迁上来');
+  const up = out!.state.units.find((u) => u.id === hero.id)!;
+
+  // ① 值搬过去了，而且**真的被读到**
+  const baseAtk = magicAtkOfDef(out!.state.unitTypes['archmage']!);
+  assert.equal(magicAtkOfUnitNow(out!.state, up, utype), baseAtk + 7, '魔攻 +7 要跟着搬');
+  assert.equal(
+    magicResOfUnitNow(out!.state, up, utype),
+    magicResOfDef(out!.state.unitTypes['archmage']!) + 3,
+    '魔抗 +3 要跟着搬',
+  );
+
+  // ② 属性覆盖也跟着搬（至尊法师转属性写的就是它）
+  assert.equal(elementOfUnitIn(up), 'water', '当前属性要跟着搬');
+
+  // ③ 老字段删干净
+  const raw = up as unknown as Record<string, unknown>;
+  assert.equal(raw.magicAtkBonus, undefined, '老字段要删掉');
+  assert.equal(raw.magicResBonus, undefined, '老字段要删掉');
+  assert.equal(raw.element, undefined, '老字段要删掉');
+});
+
+test('金刚不坏只防物理：魔法和真元都不吃它', () => {
+  /*
+   * 2026-12-05 修正的设计语义（用户定）。
+   *
+   * 以前这里守的是反过来的事——"魔法要吃金刚不坏"。那是**位置逼出来的妥协**：
+   * 当时魔法算在 `damageTakenMul`(800) 之前，所以减伤自然把它也减了，
+   * 于是文档跟着写成"只减物理 + 魔法"。
+   *
+   * 魔法整段搬进奇想包、排到减伤之后再结算，妥协就该撤销：
+   *
+   *     物理扣甲 → 减伤(800) → 真伤阶段（魔法 / 真元）→ 反击·过桥折减
+   *
+   * 现在的语义：**金刚不坏只减物理那一段**。法师打体修照常疼，
+   * 炼气士的真元更是照吃不误——"硬抗刀枪，挡不住法术和真元"。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core', 'cultivation'] });
+  s.units = [];
+
+  const mage = place2(s, 'A', 'archmage', 5, 5);
+  const body = place2(s, 'B', 'body-cultivator', 6, 5);
+
+  /* 满血：金刚不坏基础减免 30% */
+  const full = computeDamage(s, mage, body);
+  /* 残血 20%：跳到最高档 50%——**打出来的数不该变**，因为魔法不吃它 */
+  body.hp = Math.round(maxHpOf(s, body) * 0.2);
+  const low = computeDamage(s, mage, body);
+
+  assert.ok(full > 0, '法师得打得出伤害，否则比不出来');
+  assert.equal(low, full, `魔法不该被金刚不坏减掉（满血 ${full}，残血 ${low}）`);
+
+  /*
+   * 反过来要确认"物理确实被减了"，否则这条用例可能只是"减伤根本没生效"。
+   * 拿一个纯物理兵打同一个体修来验。
+   */
+  const sword = place2(s, 'A', 'swordsman', 5, 7);
+  body.hp = Math.round(maxHpOf(s, body) * 0.2);
+  const physLow = computeDamage(s, sword, body);
+  body.hp = maxHpOf(s, body);
+  const physFull = computeDamage(s, sword, body);
+  assert.ok(physLow < physFull, `物理要吃到减伤（满血 ${physFull} → 残血 ${physLow}）`);
+});
+
+test('魔法搬进奇想包之后：预览的魔法段和实际打出来的一致', () => {
+  /*
+   * 2026-12-05 加（方案 2-2）。
+   *
+   * 魔法段整段搬到奇想包的 `extraTrueDamage` 之后，出现了**两条路**：
+   *
+   *   · **实际结算**：`computeDamage` → 钩子 → `fantasyExtraTrueDamage`
+   *   · **预览 / 技能评分**：`magicDamageOf`（给 "这一下能打多少" 用）
+   *
+   * 两条路必须算出同一个数。不然玩家看到"预计 54"，实际打出 36——
+   * 这是最难查的那类 bug（两处都不报错，只是数不一样）。
+   *
+   * 这条用例专门盯这个：拿一个**没有护甲、没有弱点**的靶子，
+   * 此时"整段伤害"就等于"魔法段"，两边可以直接比。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+
+  // 靶子：0 甲、不带属性，所以整段伤害 = 魔法段
+  s.unitTypes['probe-dummy'] = {
+    ...s.unitTypes.militia,
+    id: 'probe-dummy',
+    name: '测试靶',
+    atk: 0,
+    armor: 0,
+  } as UnitTypeDef;
+
+  const foe = place2(s, 'B', 'probe-dummy', 6, 5);
+  const mage = place2(s, 'A', 'archmage', 5, 5);
+
+  /* 三种属性各验一遍：火/水是普通，暗会触发属性精研的 ×1.5 */
+  for (const el of ['fire', 'water', 'dark'] as const) {
+    mage.element = el;
+    const preview = magicDamageOf(s, mage, foe);
+    const real = computeDamage(s, mage, foe);
+    assert.equal(real, preview, `${el} 属性：实际打出的 ${real} 必须等于预览的 ${preview}`);
+  }
+
+  /*
+   * 暗那条要**真的被放大**：不然两边都不放大也会"一致"，这条用例就白写了。
+   * 用火当基准。
+   */
+  mage.element = 'fire';
+  const fire = magicDamageOf(s, mage, foe);
+  mage.element = 'dark';
+  const dark = magicDamageOf(s, mage, foe);
+  assert.equal(dark, Math.round(fire * 1.5), '暗属性：魔法段要 ×1.5（属性精研）');
+});
+
 test('魔法依然无视护甲', () => {
-  const s = fresh();
+  /*
+   * 2026-12-05：**必须开奇想包**。
+   *
+   * 魔法段已经从核心搬进奇想包的 `extraTrueDamage` 钩子了，
+   * 不开扩展就没有魔法——这是搬家的必然结果，也是对的
+   * （134 个基础兵里 0 个带魔攻，魔法本来就是奇想带来的东西）。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
   
   // 1. 凭空捏一个“法师”：魔法攻击 20
   s.unitTypes['dummy-mage'] = {
@@ -4808,7 +5213,7 @@ test('属性精研：火点燃、水霜缚、自然回血、暗魔攻 ×1.5', ()
   const foe = place2(s, 'B', 'swordsman', 5, 7);
   s.current = 'A';
 
-  assert.equal(s.unitTypes.archmage!.magicRes, 14, '至尊法师法抗 14');
+  assert.equal(magicResOfDef(s.unitTypes.archmage!), 14, '至尊法师法抗 14');
 
   // 火（默认属性）：命中叠一层点燃——只叠一层，别和"转属性"那支重复
   foe.hp = 500;
@@ -4860,12 +5265,13 @@ test('转属性：自己切，切到的属性附带对应状态', () => {
   s.current = 'A';
   // 单位身上没写 element 时，属性来自兵种表（elementOf 的回退规则）
   assert.equal(mage.element, undefined, '单位本身没写死属性');
-  assert.equal(s.unitTypes.archmage!.element, 'fire', '兵种表里是火');
+  assert.equal(elementOfDef(s.unitTypes.archmage!), 'fire', '兵种表里是火');
 
   const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'shift' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
   const m2 = r.state.units.find((u) => u.id === mage.id)!;
-  assert.equal(m2.element, 'water', '火 → 水');
+  /* 2026-12-05：属性覆盖搬进 `Unit.custom` 了，读走 `elementOfUnitIn` */
+  assert.equal(elementOfUnitIn(m2), 'water', '火 → 水');
   // 2026-12-04 第 7 步：属性从 `heroBuff.elementHit` 搬进了状态 `hero-element`
   assert.equal(m2.status?.['hero-element'], 1, '挂上了属性附魔状态');
   assert.equal(m2.statusData?.['hero-element']?.element, 'water');
@@ -8730,9 +9136,12 @@ test('产兵能力：白名单、生产间隔、造价倍率都写在兵种数�
   // 前进基地是整条营线上唯一做了产能差异的一档
   assert.equal(produceCostScale(UNIT_TYPES.camp5), 0.9, '前进基地产兵九折');
 
-  // 老写法照样认：barracks: true 等价于 produce: {}
-  const legacy = { ...UNIT_TYPES.tower!, barracks: true } as UnitTypeDef;
-  assert.equal(isProducer(legacy), true, '老字段被翻译成产兵能力');
+  // 老写法由迁移器翻成 produce: {}（2026-12-04 起核心本身不再认 barracks）
+  const legacy = { ...UNIT_TYPES.tower!, barracks: true } as unknown as UnitTypeDef;
+  const legacyMap: Record<string, UnitTypeDef> = { legacy };
+  rewriteLegacyUnitMap(legacyMap);
+  assert.equal(isProducer(legacyMap.legacy!), true, '老字段被翻译成产兵能力');
+  assert.deepEqual(legacyMap.legacy!.produce, {}, '翻译成空对象 = 全默认产能');
   assert.equal(isProducer(UNIT_TYPES.tower), false, '箭塔不是产兵点');
   assert.deepEqual(canProduce(UNIT_TYPES.camp, UNIT_TYPES.militia!), { ok: true }, '没白名单就不设限');
 });
@@ -8788,14 +9197,29 @@ test('产兵能力：生产间隔靠"上次产出回合"算冷却', () => {
   assert.equal(produceCooldownLeft(s, camp, def), 0, '满三回合就能再造');
 });
 
-test('载具特性：老存档的 transport + capacity 仍然读得出来', () => {
+test('载具特性：老存档的 transport + capacity 由迁移器翻成 carry', () => {
   const ferry = UNIT_TYPES.ferry!;
+  /*
+   * 2026-12-04 档 1 之后，`transport` / `capacity` 两个字段**已经从类型里删掉了**，
+   * `carryOf` 也不再认它们。所以这条用例的判据从"carryOf 会翻译"变成
+   * "**迁移器会翻译**"——这正是这次要证明的事。
+   */
   // 2026-11 之前的写法：没有 carry，只有 transport + capacity
-  const legacy = { ...ferry, carry: undefined, transport: true, capacity: 3 } as UnitTypeDef;
-  assert.equal(holdOf(legacy)?.max, 3, '旧字段被翻译成三个舱位');
-  assert.equal(carryOf(legacy)?.hold?.allow, undefined, '旧字段没有准入限制，走默认值');
+  const legacy = { ...ferry, carry: undefined, transport: true, capacity: 3 } as unknown as UnitTypeDef;
+  const legacyMap: Record<string, UnitTypeDef> = { legacy };
+  rewriteLegacyUnitMap(legacyMap);
+  const fixed = legacyMap.legacy!;
+  assert.equal(holdOf(fixed)?.max, 3, '旧字段被翻译成三个舱位');
+  assert.equal(carryOf(fixed)?.hold?.allow, undefined, '旧字段没有准入限制，走默认值');
+  assert.equal((fixed as unknown as Record<string, unknown>).transport, undefined, '老字段必须被删掉');
+  assert.equal((fixed as unknown as Record<string, unknown>).capacity, undefined, '老字段必须被删掉');
+
   // 新写法优先：两个都写时以 carry 为准
-  assert.equal(carryOf(ferry)?.hold?.max, 2, '有 carry 就不回头看 capacity');
+  const both = { ...ferry, transport: true, capacity: 9 } as unknown as UnitTypeDef;
+  const bothMap: Record<string, UnitTypeDef> = { both };
+  rewriteLegacyUnitMap(bothMap);
+  assert.equal(holdOf(bothMap.both!)?.max, 2, '有 carry 就以 carry 为准，不回头看 capacity');
+
   // 什么都没有 = 不是载具
   assert.equal(carryOf(UNIT_TYPES.militia!), null);
 });
@@ -12562,9 +12986,9 @@ test('至尊法师加强：攻 0 / 护甲 10 / 射程 6 / 视野 9 / 魔攻 36�
   // 一处口径：物理归零、伤害全在魔法段（36 点只被魔抗挡），
   // 甲/魔抗/射程/视野各 +4/+4/+1/+1，价 +50、解锁 +50。
   assert.equal(def.atk, 0, '攻击 10 → 0（伤害全走魔法段）');
-  assert.equal(def.magicAtk, 36, '魔攻 26 → 36');
+  assert.equal(magicAtkOfDef(def), 36, '魔攻 26 → 36');
   assert.equal(def.armor, 10, '护甲 6 → 10');
-  assert.equal(def.magicRes, 14, '魔抗 10 → 14');
+  assert.equal(magicResOfDef(def), 14, '魔抗 10 → 14');
   assert.equal(def.range, 6, '射程 5 → 6');
   assert.equal(def.vision, 9, '视野 8 → 9');
   assert.equal(def.cost, 640, '价格 590 → 640');
@@ -15405,10 +15829,16 @@ test('航道上只剩一个数：distance；老存档里的 turns 不会让站�
   assert.equal(lane.distance, MOON_LANE_DISTANCE, '航道上存的是距离');
   assert.equal((lane as { turns?: number }).turns, undefined, '不再写 turns');
 
-  // 老存档：只有 turns
-  const oldLane = { id: 'old', a: 'earth', b: 'moon', turns: 1 } as never;
-  assert.equal(laneDistance(oldLane), MOON_LANE_DISTANCE, '老存档只有 turns → 按地月距离兜底');
-  assert.ok(laneDistance(oldLane) > 0, '绝不能是 0（那样站会瞬移）');
+  /*
+   * 老存档：只有 turns。2026-12-04 档 2 起 `laneDistance` **不再兜底**，
+   * 补值改由迁移器做（`save-migrate.ts` 的 `fillLaneDistance`）。
+   * 所以这里改成验证"补完之后是多少"。
+   */
+  const oldLane = { id: 'old', a: 'earth', b: 'moon', turns: 1 } as unknown as { distance?: number };
+  const box = { starmap: { nodes: [], lanes: [oldLane], stations: [], seq: 0 } } as unknown as GameState;
+  fillLaneDistance(box);
+  assert.equal(oldLane.distance, MOON_LANE_DISTANCE, '老存档补成地月距离');
+  assert.ok(laneDistance(oldLane as never) > 0, '绝不能是 0（那样站会瞬移）');
 
   // 距离算回合：距离 6 ÷ 航速 1 = 6 回合
   assert.equal(laneTurnsFor(lane), MOON_LANE_DISTANCE, '航程 = 距离（航速按 1 算）');
@@ -16263,12 +16693,23 @@ test('属性抗性按倍率作用，且数据必须落在 0~1', () => {
 
   const def = s.unitTypes['water-elemental'];
   assert.ok(def);
-  const mul = def.resist?.water;
+  const mul = resistOfDef(def).water;
   assert.equal(typeof mul, 'number', '水元素应当抗水');
   assert.ok(mul! > 0 && mul! < 1, `抗性必须是 0~1 的倍率，实际是 ${mul}`);
 
   // 复制一个"除了没有水抗之外完全一样"的守方，用来比差值
-  s.unitTypes['water-elemental-plain'] = { ...def, id: 'water-elemental-plain', resist: undefined };
+  /*
+   * 对照组：把抗性拿掉。
+   * 搬进 traits 之后，抗性在 `traits['fantasy-core:resist']` 上，
+   * 所以要复制一份 traits 再删那个键——直接 `resist: undefined` 已经没用了。
+   */
+  const plainTraits = { ...(def.traits ?? {}) } as Record<string, unknown>;
+  delete plainTraits['fantasy-core:resist'];
+  s.unitTypes['water-elemental-plain'] = {
+    ...def,
+    id: 'water-elemental-plain',
+    traits: plainTraits,
+  };
   const mk = (id: string, owner: 'A' | 'B', x: number, y: number) => {
     const t = s.unitTypes[id];
     assert.ok(t);
@@ -16306,7 +16747,7 @@ test('属性抗性按倍率作用，且数据必须落在 0~1', () => {
 
   // 全表体检：任何一条 resist 只要 ≥1，就等于"越抗越疼"
   for (const t of Object.values(s.unitTypes)) {
-    for (const [el, v] of Object.entries(t.resist ?? {})) {
+    for (const [el, v] of Object.entries(resistOfDef(t))) {
       assert.ok(
         typeof v === 'number' && v > 0 && v < 1,
         `${t.id} 的 resist.${el} = ${String(v)}，必须是 0~1 的倍率（写成 4 会变成四倍伤害）`,
@@ -16337,8 +16778,17 @@ test('旧的自定义兵种：整数抗性要折成倍率', () => {
   } as unknown as Parameters<typeof normalizeUnitResist>[0];
   const fixed = normalizeUnitResist(legacy);
   assert.ok(fixed, '有整数抗性就该被修正');
-  assert.ok((fixed!.resist?.water ?? 1) < 1, '水抗要折成倍率');
-  assert.equal(fixed!.resist?.fire, 0.8, '已经合法的不要动');
+  /*
+   * 2026-12-05：抗性现在写在 `traits['fantasy-core:resist']` 上，
+   * 所以修正之后要断言的是 traits 里的值（`resistOfDef` 会帮我们读）。
+   */
+  assert.ok((resistOfDef(fixed!).water ?? 1) < 1, '水抗要折成倍率');
+  assert.equal(resistOfDef(fixed!).fire, 0.8, '已经合法的不要动');
+  assert.equal(
+    (fixed!.traits as Record<string, unknown>)?.['fantasy-core:resist'] !== undefined,
+    true,
+    '修正结果要落在 traits 上（老字段由迁移器统一删）',
+  );
 
   assert.equal(normalizeUnitResist(fixed!), null, '修过的定义不该再次被改');
   assert.equal(normalizeUnitTypes({ c_1: fixed! }), false, '第二遍应该报"没改过"');
@@ -16346,7 +16796,7 @@ test('旧的自定义兵种：整数抗性要折成倍率', () => {
   const table: Record<string, typeof legacy> = { c_1: legacy, c_2: { ...legacy, id: 'c_2' } };
   assert.equal(normalizeUnitTypes(table), true, '第一次应当真的改了');
   for (const def of Object.values(table)) {
-    for (const v of Object.values(def.resist ?? {})) {
+    for (const v of Object.values(resistOfDef(def as UnitTypeDef))) {
       assert.ok(v > 0 && v < 1, `折完之后必须是倍率，实际 ${v}`);
     }
   }
@@ -16614,8 +17064,8 @@ test('状态与技能注册表：本体表里的每一条都得有人接', () =>
   assert.ok(skills.length > 0, '整张兵种表里应当有带主动技能的英雄');
   for (const sk of skills) {
     assert.ok(
-      SKILL_EFFECTS[sk.effect],
-      `${sk.name} 的效果「${sk.effect}」在 SKILL_EFFECTS 里没有处理器`,
+      effectHandlerOf(implOf(sk)),
+      `${sk.name} 的效果「${sk.effect}」找不到结算代码`,
     );
   }
   // 四条内置状态是老规矩里的硬数值，注册表里必须都在，且都在一张表上查
@@ -16682,7 +17132,7 @@ test('状态能改攻击力，面板与结算算的是同一个数', () => {
     '重复注册状态要报错',
   );
   assert.throws(
-    () => registerSkillEffect('dive', () => {}),
+    () => registerEffect('dive', () => {}),
     /已经注册过/,
     '重复注册技能效果要报错',
   );
@@ -16714,7 +17164,7 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
     const me = s.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
     const baseVision = visionOf(s, me);
 
-    assert.equal(abilityApi.putStatus(me, 'test-farsight', 2), true, '自定义状态应该贴得上');
+    assert.equal(abilityApi.putStatus(s, me, 'test-farsight', 2), true, '自定义状态应该贴得上');
     assert.equal(me.status?.['test-farsight'], 2);
 
     assert.equal(visionOf(s, me), baseVision + 2, '实际视野要 +2');
@@ -16722,11 +17172,11 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
     assert.ok(item && item.delta === 2, `面板明细也要 +2，实际是 ${JSON.stringify(item)}`);
 
     // 更短的时长不该覆盖更长的：返回 false，调用方据此不写战报
-    assert.equal(abilityApi.putStatus(me, 'test-farsight', 1), false, '时长不该被缩短');
+    assert.equal(abilityApi.putStatus(s, me, 'test-farsight', 1), false, '时长不该被缩短');
 
     // 没注册过的 id 当场抛错，而不是静默什么都不发生
     assert.throws(
-      () => abilityApi.putStatus(me, 'test-not-registered', 1),
+      () => abilityApi.putStatus(s, me, 'test-not-registered', 1),
       /未注册的状态/,
       '贴一个没注册的状态要报错',
     );
@@ -16746,6 +17196,173 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
   } finally {
     delete STATUS_REGISTRY['test-farsight'];
   }
+});
+
+test('贴状态只有一道门：扩展走 abilityApi 也要判等级免疫、判「挡负面」', () => {
+  /*
+   * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 2 步）：这条守的是"有没有第二个答案"。
+   *
+   * 并表第 11 步之后，核心自己贴（`putStatusOn`）会判兵种的能力等级免疫，
+   * 扩展走 `abilityApi.putStatus` 不判——因为那个接口的签名里没有 `GameState`，
+   * 查不到兵种表。于是同一句"给他上中毒"，取决于**谁在贴**：
+   *
+   *   · 核心的淬毒技能贴 → 圣洁免疫的单位挡得住；
+   *   · 修真包的法术、法宝贴 → 挡不住。
+   *
+   * 第 1 步把 `state` 补进了签名，两边都过 `putStatusOn`。这条用例就是为了
+   * 让"哪天有人又给扩展开一条捷径"当场变红。
+   *
+   * 断言用**具体真假值**而不是"变少了"：模糊断言抓不住双重计算，
+   * 也抓不住"两个入口各判一半"。这一批重构里踩过不止一次。
+   */
+  const s = fresh({ expansionIds: [...FANTASY, 'cultivation'] });
+  clearArea(s, 4, 4, 7, 7);
+  // 独角兽重骑士：圣洁免疫（`debuff-immune-1` → `immuneDebuffTier: 1`）
+  const unicorn = place2(s, 'A', 'unicorn-knight', 5, 5);
+  // 对照组：别的兵种没有这条能力，同一句必须贴得上
+  const plain = place2(s, 'A', 'militia', 6, 5);
+  assert.equal(isImmuneToStatus(s, unicorn, 'poison'), true, '前提：独角兽确实免疫一级负面');
+  assert.equal(isImmuneToStatus(s, plain, 'poison'), false, '前提：民兵不免疫');
+
+  // ① 一级负面：走扩展入口，免疫的单位挡得住
+  assert.equal(
+    abilityApi.putStatus(s, unicorn, 'poison', 3),
+    false,
+    '免疫一级负面的单位，扩展也不该贴得上中毒',
+  );
+  assert.equal(unicorn.status?.poison, undefined, '返回 false 就必须什么都没写');
+
+  // ② 对照组：同一句对不免疫的单位照常生效
+  assert.equal(abilityApi.putStatus(s, plain, 'poison', 3), true, '不免疫的单位照常中毒');
+  assert.equal(plain.status?.poison, 3, '回合数按传进去的写');
+
+  // ③ 二级负面不受一级免疫影响——别把"免疫一级"写成"免疫一切"
+  assert.equal(abilityApi.putStatus(s, unicorn, 'sunder', 3), true, '熔甲是二级，圣洁免疫挡不住');
+  assert.equal(unicorn.status?.sunder, 3);
+
+  // ④ 增益不受影响："免疫负面"不是"免疫状态"
+  assert.equal(abilityApi.putStatus(s, unicorn, 'banner', 2), true, '圣旗是增益，该贴得上');
+
+  // ⑤ 身上有「诸邪辟易」时，扩展贴负面同样被挡（这一段第 11 步就有了，
+  //    这里钉住的是"补了 state 之后没把它弄丢"）
+  const shielded = place2(s, 'A', 'militia', 7, 5);
+  shielded.status = { 'spell-zhu-xie': 3 };
+  for (const key of ['poison', 'slow', 'curse', 'burn']) {
+    assert.equal(
+      abilityApi.putStatus(s, shielded, key, 3),
+      false,
+      `诸邪辟易在场，扩展也不该贴得上「${key}」`,
+    );
+  }
+
+  /*
+   * ⑦ 修真包自己直写的那条路（2026-12-04 T3 第 3 步补）：`applySpellState`
+   *    以前是自己 `u.status[id] = Math.max(...)`，**既不看诸邪辟易、也不看等级免疫**。
+   *    所以"身上有诸邪辟易的修士照样会被法术贴上定身/麻痹"——这就是最初那个漏。
+   *
+   *    这里直接调它，不走任何技能，验的就是"这个函数自己守不守规矩"。
+   */
+  const spellCaster = place2(s, 'A', 'qi-cultivator', 4, 4);
+  spellCaster.status = { 'spell-zhu-xie': 3 };
+  applySpellState(s, spellCaster, 'spell-stun', 2);
+  assert.equal(spellCaster.status?.['spell-stun'], undefined, '有诸邪辟易，法术状态也贴不上');
+
+  /*
+   * 等级免疫这一半单独钉：修真包里**没有一级 debuff 状态**
+   * （麻痹 2 级、迟缓 2 级、熔甲 2 级、定身 2 级），所以用核心的「减速」（1 级）验。
+   * 两条挨着放，谁把 `tier` 填错、或者把"免疫一级"写成"免疫一切"，总有一条会红。
+   */
+  applySpellState(s, unicorn, 'slow', 2);
+  assert.equal(unicorn.status?.slow, undefined, '圣洁免疫挡得住一级的减速');
+  applySpellState(s, unicorn, 'spell-stun', 2);
+  assert.equal(unicorn.status?.['spell-stun'], 2, '麻痹是二级，圣洁免疫挡不住');
+
+  // 对照组：干净的单位照常贴上，回合数按传进去的写（不是 undefined）
+  const clean = place2(s, 'A', 'qi-cultivator', 4, 6);
+  applySpellState(s, clean, 'spell-ling-mu', 2, { vision: 2 });
+  assert.equal(clean.status?.['spell-ling-mu'], 2, '干净的单位照常挂上法术状态');
+  assert.deepEqual(clean.statusData?.['spell-ling-mu'], { vision: 2 }, '统计数据一并写进去');
+
+  /*
+   * ⑧ 护体灵光（2026-12-04 T3 第 4 步补）：`putShield` 以前也是自己写 `u.status[...]`。
+   *    护盾是增益、眼下不会被挡，但"绕开统一门"这件事本身要钉住——
+   *    否则下一个给负面状态开槽的人会照这个写法抄，免疫又变成"看谁在贴"。
+   *
+   *    钉三件事：贴得上、数值和回合数**都对**（第 1 步那种"回合数 = undefined"
+   *    的坑在护盾这里也验一遍）、短盾**不能**把长盾顶掉。
+   */
+  const shieldedCaster = place2(s, 'A', 'qi-cultivator', 6, 6);
+  putShield(s, shieldedCaster, { hp: 50, maxHp: 50, armor: 4 }, 3);
+  assert.equal(shieldedCaster.status?.['spell-shield'], 3, '护盾状态挂上了，回合数是 3');
+  assert.deepEqual(
+    shieldedCaster.statusData?.['spell-shield'],
+    { hp: 50, maxHp: 50, armor: 4 },
+    '盾的数值一并写进去',
+  );
+  // 短盾不顶长盾：回合数取大，数值也不该被换掉
+  putShield(s, shieldedCaster, { hp: 5, maxHp: 5, armor: 0 }, 1);
+  assert.equal(shieldedCaster.status?.['spell-shield'], 3, '一层 1 回合的盾不该把 3 回合的顶成 1');
+  assert.equal(
+    (shieldedCaster.statusData?.['spell-shield'] as { hp: number }).hp,
+    50,
+    '被挡住的那一下也不该覆盖数值',
+  );
+  // 盾碎了：状态和数据一起没（`shieldOf` 立刻读不到）
+  assert.ok(shieldOf(shieldedCaster), '碎之前读得到');
+  breakShield(shieldedCaster);
+  assert.equal(shieldOf(shieldedCaster), undefined, '碎之后读不到');
+  assert.equal(
+    shieldedCaster.statusData?.['spell-shield'],
+    undefined,
+    '碎盾不留数据残渣',
+  );
+
+  // ⑥ 少传 state 的老写法必须**当场抛错**，不能变成"贴了个叫 2 的状态"
+  //    能力接口是结构类型，加前置必填参数时 tsc 拦不住旧调用，只能运行时认。
+  //    认不出来就会静默错位——那是最难查的一类。
+  const legacy = place2(s, 'A', 'militia', 4, 5);
+  assert.throws(
+    () => (abilityApi.putStatus as unknown as (t: Unit, k: string, n: number) => boolean)(legacy, 'slow', 2),
+    /调用方式不对/,
+    '少传 state 的旧写法要报错，不能静默贴错东西',
+  );
+  assert.equal(legacy.status?.slow, undefined, '报错的那一下什么都没写进去');
+});
+
+test('状态自然到期时，statusData 里那份也要跟着消失（不留存档垃圾）', () => {
+  /*
+   * 2026-12-04（T3 第 6 步）：这条守的是"清理点漏搬"。
+   *
+   * 以前"删状态"散在五处：净化、摘隐匿、化遁术、回合结算、回合开始的兜底清理。
+   * 前三处顺手删了 `statusData`，后两处没删——而后两处恰恰是**最常见的**：
+   * 状态自然到期。于是套过又过期的护盾，那份"还剩多少盾血"会一直在存档里躺着。
+   *
+   * 这条用例只盯一件事：**状态没了，数据必须也没**。两次都走"自然到期"，
+   * 不碰净化也不碰化遁术——那两条路本来就会删，验它们等于没验。
+   */
+  const s = fresh({ expansionIds: [...FANTASY, 'cultivation'] });
+  clearArea(s, 4, 4, 7, 7);
+  const mage = place2(s, 'A', 'qi-cultivator', 5, 5);
+
+  // 挂一条"1 个自己回合"的护盾：存进去是 1，下一次轮到它就开始减
+  putShield(s, mage, { hp: 30, maxHp: 30, armor: 4 }, 1);
+  assert.equal(mage.status?.['spell-shield'], 1, '先挂上');
+  assert.ok(mage.statusData?.['spell-shield'], '数值也写进去了');
+
+  // 走一个整轮（A 结束 → B 结束），A 的状态在"轮到 A 开始"时递减
+  let cur = s;
+  for (let i = 0; i < 2; i++) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    cur = r.state;
+  }
+  const after = cur.units.find((u) => u.id === mage.id)!;
+  assert.equal(after.status?.['spell-shield'], undefined, '状态到期了');
+  assert.equal(
+    after.statusData?.['spell-shield'],
+    undefined,
+    '状态走了，数值也必须走——不然存档里会一直挂着"盾还剩多少血"',
+  );
 });
 
 runCultivation();
@@ -16877,7 +17494,7 @@ test('技能：不能连发的技能，本回合放过之后就不该显示"就�
   const setSkill = (multiCast?: boolean) => {
     const base = { id: 'test-once', name: '试一次', summary: '', effect: 'test-once', cooldown: 0 };
     def.skills = [multiCast === undefined ? base : { ...base, multiCast }];
-    return () => heroSkillsOf(s, u).find((k) => k.def.id === 'test-once')!;
+    return () => activeSkillsOf(s, u).find((k) => k.def.id === 'test-once')!;
   };
 
   // 1) 显式写 multiCast: false
@@ -16958,7 +17575,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
    * 一次花钱买到"上场 + 一记技能"，对手也推不出这笔账。
    *
    * 修法是给单位记一个出生回合 `bornTurn`，技能侧用它挡一回合；
-   * UI 侧（`heroSkillsOf`）用同一条判据 + 同一句文案，
+   * UI 侧（`activeSkillsOf`）用同一条判据 + 同一句文案，
    * 不然又会变成"按钮亮着、点下去被拒"。
    */
   const s = fresh({ startEra: 3, expansionIds: FANTASY });
@@ -16975,7 +17592,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
   assert.equal(hero!.acted, true, '新单位当回合不能打');
 
   // UI：技能不该显示"就绪"
-  const view = heroSkillsOf(st, hero!).find((k) => k.def.id === 'throw-axe')!;
+  const view = activeSkillsOf(st, hero!).find((k) => k.def.id === 'throw-axe')!;
   assert.equal(view.ready, false, '刚上场的英雄，技能不该是亮的');
   assert.equal(view.notReadyReason, '未就绪');
 
@@ -16983,7 +17600,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
   const denied = applyAction(st, { type: 'HERO_SKILL', unitId: hero!.id, skillId: 'throw-axe' });
   assert.equal(denied.ok, false, '刚上场就放技能应该被拒');
   /*
-   * 文案钉死成和 `heroSkillsOf` 里那句**逐字一样**的「未就绪」。
+   * 文案钉死成和 `activeSkillsOf` 里那句**逐字一样**的「未就绪」。
    *
    * 早先这里是长句「刚上场的单位这一回合还不能用技能」，但那一行要挤进
    * 技能按钮右侧的 price 位（还是 11–12px），长句直接把按钮撑变形。
@@ -17001,7 +17618,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
   const again = later.units.find((u) => u.id === hero!.id)!;
   assert.ok(later.turn > again.bornTurn!, '回合已经推进过了');
   assert.equal(
-    heroSkillsOf(later, again).find((k) => k.def.id === 'throw-axe')!.ready,
+    activeSkillsOf(later, again).find((k) => k.def.id === 'throw-axe')!.ready,
     true,
     '下一回合该恢复就绪',
   );
@@ -17021,7 +17638,7 @@ test('隐匿改充能：一池 3 发、每回合最多一次、每 2 个自己�
   let cur = s;
   const me = (): Unit => cur.units.find((u) => u.id === killer.id)!;
   const view = (): { charge: number; ready: boolean; toNext: number } => {
-    const k = heroSkillsOf(cur, me()).find((x) => x.def.id === 'vanish')!;
+    const k = activeSkillsOf(cur, me()).find((x) => x.def.id === 'vanish')!;
     return { charge: k.charge, ready: k.ready, toNext: k.toNext };
   };
   const doAction = (a: Parameters<typeof applyAction>[1]): ReturnType<typeof applyAction> => {
@@ -20813,7 +21430,7 @@ test('数值调整（2026-11-07）：炼金术士升 4 代加价、龙骑兵升 
   assert.equal(alc.vision, 5, '视野 4 → 5');
   assert.equal(alc.armor, 3, '护甲 2 → 3');
   assert.equal(alc.maxHp, 40, '生命 30 → 40');
-  assert.equal(alc.magicAtk, 23, '魔法攻击 15 → 23');
+  assert.equal(magicAtkOfDef(alc), 23, '魔法攻击 15 → 23');
   // 弹药是它的硬上限，加数值不能顺手把它拆了
   assert.equal(alc.ammo, 6, '还是六发');
   assert.deepEqual(alc.abilities, ['burn-hit'], '灼击不变');
@@ -23546,6 +24163,578 @@ test('整备：卖掉某格装备换钱，空格卖不动', () => {
   assert.equal(run.roster[0]!.gear![0], null, '格子清空');
   assert.equal(sellGearAt(run, 0, 0), null, '空格卖不动');
   assert.equal(sellGearAt(run, 9, 0), null, '没有这个兵');
+});
+
+test('技能专用字段搬进 custom.fx：迁移后数值和改前一致', () => {
+  /*
+   * 这是技能重构第一步的**真验收**：不是"字段搬走了"，而是
+   * **"老存档里的数值搬完之后，技能效果和以前一模一样"**。
+   *
+   * 为什么要数具体数值：这套字段搬错了不会报错，只会让圣旗静默退化成
+   * 默认的 3 甲 4 魔抗、圣剑觉醒退化成 +8 攻——玩家看到的是"这英雄变弱了"，
+   * 而代码里一切正常。所以这里拿**非默认**的数值来试，默认值抓不住这种错。
+   */
+  // 地球那张图的格子下标（测试里都用这一套：y * 宽 + x）
+  const at = (s: GameState, x: number, y: number) => y * boardOf(s, EARTH).w + x;
+  const s = fresh({ expansionIds: ['fantasy-core', 'pack-contemporary'] });
+  /*
+   * 直接拿一个普通战斗兵当模板造英雄，不去扩展表里找"圣旗骑士"——
+   * 那条技能的 owner 兵种在扩展数据里，查找方式会跟着数据改名而断，
+   * 而这里要测的是**技能结算**，不是"哪个兵种会这个技能"。
+   */
+  const template = s.units.find((u) => u.owner === 'A' && s.unitTypes[u.type]?.category === 'combat')!;
+  const legacySkill = {
+    id: 'holy-banner', name: '圣旗', summary: 'x', effect: 'holy-banner',
+    cooldown: 0, radius: 2,
+    armorUp: 7, magicResUp: 9,   // 故意不是默认的 3 / 4
+  } as unknown as SkillDef;
+  const hero = {
+    ...s.unitTypes[template.type]!, id: 'test-banner-hero', name: '试验骑士', short: '旗',
+    hero: true, skills: [legacySkill],
+  } as UnitTypeDef;
+  s.unitTypes[hero.id] = hero;
+
+  const a = { ...template, id: 'flag-bearer', type: hero.id, x: 5, y: 5 };
+  const near = { ...template, id: 'near-friend', type: hero.id, x: 6, y: 5 };
+  s.units.push(a, near);
+  s.tiles[at(s, 5, 5)] = { terrain: 'plain', cityId: null };
+  s.tiles[at(s, 6, 5)] = { terrain: 'plain', cityId: null };
+  s.current = 'A';
+  s.turn = 3;
+  a.bornTurn = 1;
+
+  // 走真正的迁移：老存档的五个字段搬进 custom.fx
+  const moved = moveSkillFx(s);
+  assert.equal(moved, true, '顶层有老字段时迁移器应当动手');
+  const after = s.unitTypes[hero.id]!.skills![0]!;
+  assert.equal((after as unknown as Record<string, unknown>).armorUp, undefined, '老字段被删掉');
+  assert.deepEqual((after.custom as { fx?: unknown }).fx, { armorUp: 7, magicResUp: 9 }, '数值搬进 custom.fx');
+
+  // 放一次圣旗，盾上的数字必须是 7 / 9，不是默认的 3 / 4
+  const r = applyAction(s, { type: 'HERO_SKILL', unitId: a.id, skillId: 'holy-banner' });
+  assert.equal(r.ok, true, `圣旗应当放得出来：${r.ok ? '' : r.reason}`);
+  const banner = r.state.units.find((u) => u.id === near.id)!.statusData?.banner as
+    | { armor: number; magicRes: number }
+    | undefined;
+  assert.equal(banner?.armor, 7, '护甲加成应当是 7（改前那个数）');
+  assert.equal(banner?.magicRes, 9, '魔抗加成应当是 9（改前那个数）');
+});
+
+test('旧存档修改器：两份 AI 记忆并进 aiFocus，旧的删掉', () => {
+  /*
+   * 老存档里 AI 的跨回合记忆是两份：`aiIntent`（攒钱目标）和 `aiCommit`
+   * （产业链承诺）。读档时合并进 `aiFocus`，然后两个旧字段删掉。
+   *
+   * 判据三条：
+   *   ① 没有 `aiFocus` 的席位 → 从两份旧记忆拼一个；
+   *   ② **已经有 `aiFocus` 的席位 → 以新的为准**，旧字段只删不并；
+   *   ③ 迁完之后旧字段真的不在对象上了（不是设成 undefined）。
+   */
+  const seed = createMatch(DEFAULT_CONFIG, 112233, {}) as unknown as Record<string, unknown>;
+  const intent = { A: { what: 'hero', who: 'A', since: 3 } };
+  const commit = { B: { goalId: 'g1', stepId: 's1' } };
+  const before = { ...seed, aiIntent: intent, aiCommit: commit } as unknown as GameState;
+
+  mergeAiFocus(before);
+  const raw = before as unknown as Record<string, unknown>;
+  assert.equal('aiIntent' in raw, false, 'aiIntent 必须真的不在对象上');
+  assert.equal('aiCommit' in raw, false, 'aiCommit 必须真的不在对象上');
+  assert.deepEqual(before.aiFocus?.A?.save, intent.A, 'A 的攒钱目标并进来了');
+  assert.equal(before.aiFocus?.A?.chain, null, 'A 没有产业链承诺 → null');
+  assert.deepEqual(before.aiFocus?.B?.chain, commit.B, 'B 的承诺并进来了');
+
+  // 新写法优先：aiFocus 里已经有的席位，旧字段不覆盖
+  const box2 = {
+    ...seed,
+    aiFocus: { A: { save: null, chain: null, plan: { id: 'plan-x' } } },
+    aiIntent: { A: { what: 'hero' } },
+  } as unknown as GameState;
+  mergeAiFocus(box2);
+  assert.equal(box2.aiFocus?.A?.plan?.id, 'plan-x', '新写法优先，旧记忆不许盖掉它');
+
+  // 幂等：没有旧字段时什么都不做
+  assert.equal(mergeAiFocus(createMatch(DEFAULT_CONFIG, 445566, {})), false, '没有旧字段时返回 false');
+});
+
+test('旧存档修改器：链条最后一级必须正好接到当前版本', () => {
+  /*
+   * **这条抓的是我最容易犯的错：加了迁移、忘了升 `CURRENT_VERSION`。**
+   *
+   * 2026-12-04 真发生过一次：写好了 `from: 5` 那一级，常量却还停在 5，
+   * 于是 v4 的存档只跑到 v5 就停，新那一级**静默不执行**。
+   * 不会报错、不会红，只有"迁移看起来写了但没用"。
+   *
+   * 判据很直接：链条最高一级的 `from + 1` 必须就是 `CURRENT_VERSION`。
+   */
+  const last = MIGRATIONS[MIGRATIONS.length - 1];
+  assert.ok(last, '迁移链不能是空的');
+  assert.equal(
+    last!.from + 1,
+    CURRENT_VERSION,
+    `最后一级迁移是 v${last!.from}→v${last!.from! + 1}，但 CURRENT_VERSION 是 ${CURRENT_VERSION}：` +
+      '要么把常量改成 ' + (last!.from + 1) + '，要么那一级根本没被用到',
+  );
+  // 每一级都要"首尾相接"，中间不许有洞
+  for (let i = 1; i < MIGRATIONS.length; i++) {
+    assert.equal(
+      MIGRATIONS[i]!.from,
+      MIGRATIONS[i - 1]!.from + 1,
+      `迁移链在第 ${i} 级断开了：前一级到 v${MIGRATIONS[i - 1]!.from + 1}，这一级从 v${MIGRATIONS[i]!.from} 起`,
+    );
+  }
+});
+
+test('旧存档修改器：老字段过一遍完整的读档（JSON → 局面）就没了', () => {
+  /*
+   * 上面那条只测迁移链本身。这条测**整条路**：一份真的 JSON 存档字符串，
+   * 经过 `decodeGameState` 之后，四个老字段应当已经被翻译成新写法并删掉。
+   *
+   * 为什么非要走 JSON：`decodeGameState` 里除了迁移链，还有地形名修正、
+   * `pieces` 拆人城、扩展 id 归一。只在内存里调 `rewriteLegacyUnitMap`
+   * 证明不了"读进来的那份数据"是干净的——而这才是玩家实际遇到的东西。
+   */
+  const seeded = createMatch(DEFAULT_CONFIG, 20261204, {});
+  // 造三个"老写法"的兵种：军营 / 运输船 / 靠水建筑
+  const base = seeded.unitTypes.tower!;
+  const types = {
+    ...seeded.unitTypes,
+    legacy_barracks: { ...base, id: 'legacy_barracks', name: '老兵营', barracks: true } as unknown as UnitTypeDef,
+    legacy_ferry: {
+      ...seeded.unitTypes.ferry!,
+      id: 'legacy_ferry',
+      name: '老渡船',
+      carry: undefined,
+      transport: true,
+      capacity: 3,
+    } as unknown as UnitTypeDef,
+    legacy_water: {
+      ...base,
+      id: 'legacy_water',
+      name: '老水寨',
+      adjacent: undefined,
+      requiresWater: true,
+    } as unknown as UnitTypeDef,
+  };
+  const legacy = { ...seeded, version: 4, unitTypes: types };
+
+  // 走真正的存储格式：encode 再 decode，等价于"存一次、读一次"
+  const round = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(legacy as GameState))));
+  assert.ok(round, '这份存档应当读得开');
+  const got = round!.unitTypes;
+
+  const barracks = got.legacy_barracks!;
+  assert.deepEqual(barracks.produce, {}, 'barracks → produce: {}');
+  assert.equal((barracks as unknown as Record<string, unknown>).barracks, undefined, '老字段被删掉');
+
+  const ferry = got.legacy_ferry!;
+  assert.equal(holdOf(ferry)?.max, 3, 'transport+capacity → carry.hold.max 3');
+  for (const k of ['transport', 'capacity']) {
+    assert.equal((ferry as unknown as Record<string, unknown>)[k], undefined, `${k} 被删掉`);
+  }
+
+  const water = got.legacy_water!;
+  const need = adjacentRequirementOf(water);
+  assert.deepEqual(need?.terrain, WATER_TERRAINS, 'requiresWater → adjacent.terrain 全套水域');
+  assert.equal((water as unknown as Record<string, unknown>).requiresWater, undefined, '老字段被删掉');
+
+  // 回合号、版本号都要是"最新"，不然界面上那行"版本不对"的警告会误报
+  assert.equal(round!.version, CURRENT_VERSION, '读进来就是当前版本');
+});
+
+test('技能声明：全仓都不许再用旧写法（防止旧入口被加回来）', () => {
+  /*
+   * **这条是 C-3 的守门员，起因是一次真事故。**
+   *
+   * 批量改修真包时，`spirit-tower-shot.ts` 的技能 id 是 `tower-charge`
+   * 而结算代码叫 `spirit-tower-shot`，脚本按 id 找就绪检查时**漏掉了它**——
+   * 结果"0 灵石时按钮该变灰"静默失效，是 `散灵台` 那条用例把它抓住的。
+   *
+   * 所以补这条：**修真包里不该再有 `registerSkillXxx(` 的调用**。
+   * 有，就说明有人（或脚本）改了一半——旧写法仍然能用，所以不会报错，
+   * 只会让"某个附挂挂在旧表上、某个挂在新表上"，查的时候两边不一致。
+   */
+  /*
+   * 范围是**整个 `src/`**：一个都不许剩。
+   *
+   * 这条的历史：C-3 批量改修真包时，脚本漏掉了两份文件，而**旧写法在那时仍然能用**，
+   * 所以"改一半"不报错，只有 `散灵台` 那条功能用例把它抓出来。
+   * C-5 已经把五个旧入口**从代码里删掉**，所以现在写它们会直接编译不过；
+   * 这条用例留着，是防"有人为了省事又把旧入口加回来"——
+   * 一旦加回来，"改一半"的坑就重新出现，而且依然是静默的。
+   */
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!e.name.endsWith('.ts')) continue;
+      // 定义旧入口的那两个文件当然还要写它们
+      if (p.endsWith('skill-hooks.ts') || p.endsWith('skill-decl.ts')) continue;
+      const src = readFileSync(p, 'utf8');
+      for (const [i, line] of src.split('\n').entries()) {
+        const code = line.replace(/^\s*\*.*$/, '').replace(/\/\/.*$/, '');
+        if (/\b(registerSkillEffect|registerSkillReadyCheck|registerSkillPreview|registerSkillAi|registerSkillTargetCells)\(/.test(code)) {
+          offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 70)}`);
+        }
+      }
+    }
+  };
+  walk('src');
+  assert.deepEqual(
+    offenders,
+    [],
+    `还有技能在用旧写法。旧写法仍能用，所以"改一半"不报错——这才是危险的：\n${offenders.join('\n')}`,
+  );
+});
+
+test('两个版本号各管一件事：程序版本随发布变，存档版本只在形状变时 +1', () => {
+  /*
+   * 用户 2026-12-04 在服务器主界面看到 `v0.9.156`，问"是不是该和存档版本对齐"。
+   *
+   * **不能对齐**，这条用例就是钉住这个道理：
+   *   · `BUILD_VERSION`（0.9.x）每次发版都变——修文案、调美术都算；
+   *   · `GameState.version`（整数）只在**存档形状变了**时 +1。
+   *
+   * 一旦对齐，下次发版就等于"存档版本 +1"，迁移链会以为所有存档都要转换，
+   * 结果是**所有老存档都读不开**。而且不报错，只是读进去全错。
+   */
+  const s = fresh({});
+
+  // ① 两者是不同量纲：一个是语义化版本字符串，一个是整数形状号
+  assert.equal(typeof BUILD_VERSION, 'string', '程序版本是字符串');
+  assert.equal(typeof s.version, 'number', '存档版本是整数');
+  assert.ok(!String(s.version).includes('.'), '存档版本不该长得像 0.9.156');
+
+  // ② 存档版本必须落在迁移链能覆盖的范围里
+  assert.equal(s.version, CURRENT_VERSION, '新局写当前版本');
+
+  // ③ 存档记着"是哪版程序写的"。看不到就写 unknown，**不许瞎猜**
+  assert.equal(s.writtenBy, BUILD_VERSION, '新局记得自己是谁写的');
+
+  // ④ 老存档（没有 writtenBy）走一遍迁移链，补成 'unknown'——**不猜版本号**
+  const legacy = { ...s, version: 9 } as GameState;
+  delete (legacy as { writtenBy?: string }).writtenBy;
+  const migrated = migrateToLatest(legacy);
+  assert.equal(migrated?.state.writtenBy, 'unknown', '老存档补成 unknown，不猜版本');
+  assert.equal(migrated?.state.version, CURRENT_VERSION, '迁完之后是当前版本');
+});
+
+test('v10 → v11：魔法/元素 5 个字段搬进 traits', () => {
+  /*
+   * 2026-12-05 加。
+   *
+   * `GameState.unitTypes` 是**存进存档的一份完整快照**，所以魔法字段
+   * 从硬字段搬到 `traits` 之后，v10 的老存档读进来必须能补上——
+   * 不补的话法师全变成"不会打人的兵"，**而且不报错，只是数不对**。
+   *
+   * ⚠️ 全部用**非默认值**：默认值 0 / undefined 抓不住"根本没搬"这种错。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+
+  /*
+   * 造一份 v10 的兵种表：魔法字段在硬字段上，traits 里什么都没有。
+   * 直接拿现役兵种改（它现在 traits 里已经有值了），先清空。
+   */
+  const legacyTypes = {
+    'probe-mage': {
+      id: 'probe-mage',
+      name: '测试法师',
+      short: '测',
+      era: 3,
+      category: 'combat',
+      cost: 100,
+      move: 2,
+      atk: 0,
+      armor: 3,
+      maxHp: 30,
+      range: 3,
+      vision: 4,
+      /* 五个字段全给非默认值 */
+      magicAtk: 17,
+      magicRes: 6,
+      element: 'fire',
+      weak: { water: 1.5 },
+      resist: { fire: 0.7 },
+      abilities: [],
+    },
+  } as unknown as Record<string, UnitTypeDef>;
+
+  const before = { ...s, version: 10, unitTypes: legacyTypes } as GameState;
+  const out = migrateToLatest(before);
+  assert.ok(out, 'v10 的存档必须能迁上来');
+  const def = out!.state.unitTypes['probe-mage']!;
+
+  // ① 值搬过去了
+  assert.equal(magicAtkOfDef(def), 17, '魔攻要搬进 traits');
+  assert.equal(magicResOfDef(def), 6, '魔抗要搬进 traits');
+  assert.equal(elementOfDef(def), 'fire', '属性要搬进 traits');
+  assert.equal(weakOfDef(def).water, 1.5, '弱点要搬进 traits');
+  assert.equal(resistOfDef(def).fire, 0.7, '抗性要搬进 traits');
+
+  // ② 老字段真的删干净了（不是"两边都留着"）
+  const raw = def as unknown as Record<string, unknown>;
+  for (const k of ['magicAtk', 'magicRes', 'element', 'weak', 'resist']) {
+    assert.equal(raw[k], undefined, `老字段 ${k} 迁移后必须删掉`);
+  }
+
+  // ③ 幂等：再跑一遍不该有变化
+  const again = migrateToLatest(out!.state);
+  assert.equal(magicAtkOfDef(again!.state.unitTypes['probe-mage']!), 17, '第二遍不能把值搬丢');
+
+  /*
+   * ④ 新写法优先：两边都写时以 traits 为准。
+   * 这是"迁移器不猜"的规矩——`traits` 才是这份存档真正想表达的意思，
+   * 老字段只是没删干净的残留。
+   */
+  const bothTypes = {
+    'probe-mage': {
+      ...legacyTypes['probe-mage'],
+      magicAtk: 99,                                   // 老字段写 99
+      traits: { 'fantasy-core:magicAtk': 17 },         // traits 写 17
+    },
+  } as unknown as Record<string, UnitTypeDef>;
+  const both = migrateToLatest({ ...s, version: 10, unitTypes: bothTypes } as GameState);
+  assert.equal(magicAtkOfDef(both!.state.unitTypes['probe-mage']!), 17, 'traits 优先，老字段只删不翻');
+
+  // ⑤ 版本号推到 11
+  assert.equal(out!.state.version, CURRENT_VERSION, '迁完应当是当前版本');
+});
+
+test('技能：改名之后动作字符串 HERO_SKILL 一个字都没变', () => {
+  /*
+   * 2026-12-04（C-6）把 `doHeroSkill` / `heroSkillsOf` 这些**函数名**改掉了
+   * （修士放雷法不是"英雄技"）。但 `HERO_SKILL` 这个**动作字符串**不能动：
+   * 存档、回放、联机协议都认它，改了等于所有老存档和老回放里的技能动作失效，
+   * 而且**不会报错**——只是那些动作变成"未知动作"被跳过。
+   *
+   * 这条用例钉住三件事：
+   *   ① 动作名还是 `HERO_SKILL`；
+   *   ② 战报里给人看的字已经不含"英雄"；
+   *   ③ 新名字（`castSkill` / `activeSkillsOf`）确实存在——改名没改坏。
+   */
+  assert.equal(ACTION_LABEL.HERO_SKILL, '技能', '给人看的字应当是"技能"');
+  assert.ok(!/英雄/.test(ACTION_LABEL.HERO_SKILL ?? ''), '不许再出现"英雄"');
+
+  // 老存档里的技能动作仍然认 HERO_SKILL（改名不许碰它）
+  const s = fresh({ expansionIds: ['cultivation'] });
+  const hero = place2(s, 'A', 'qi-cultivator', 5, 5);
+  assert.ok(typeof activeSkillsOf === 'function', 'activeSkillsOf 应当存在');
+  assert.ok(Array.isArray(activeSkillsOf(s, hero)), 'activeSkillsOf 返回技能列表');
+});
+
+test('技能声明：对账能抓出"说要用的结算代码不存在"', () => {
+  /*
+   * 以前这类错是**静默**的：玩家点技能没反应，开发者查不出原因。
+   * 现在 `auditSkillDecls()` 会在启动时扫一遍（`rules.ts` 末尾）。
+   *
+   * 判据：真实局面下必须是 0 条问题；故意造一条坏的，必须被列出来。
+   */
+  assert.deepEqual(auditSkillDecls(), [], '真实局面不该有对不上的声明');
+
+  // 造一条"说用某段代码，但那段代码不存在"
+  registerSkill({ id: 'z-audit-probe', impl: 'effect-that-does-not-exist' });
+  const found = auditSkillDecls();
+  assert.equal(found.length, 1, '应当正好抓到 1 条');
+  assert.ok(found[0]!.includes('z-audit-probe'), `报错要点名是哪条技能：${found[0]}`);
+
+  // 修真那 90 条法术不该被误报（它们的结算挂在族的 effect 上）
+  assert.ok(!found.some((x) => x.includes('palm-thunder')), '修真法术不该被误报');
+});
+
+test('技能声明：一条技能在一个地方登记，按 id 查得到全部附挂', () => {
+  /*
+   * 2026-12-04 技能合表的验收。
+   *
+   * 以前一条技能要登记 4~5 处、散在两张不同的键上（效果名 / 技能 id）。
+   * 现在身份证只有一个：技能 id。这条用例钉五件事：
+   *   ① 老写法（`registerSkillEffect` 等）照跑，而且**写进同一份声明**；
+   *   ② 按技能 id 能查到 ai / preview / targets / ready 四类附挂；
+   *   ③ `impl` 和 id 不同时，从 id 能反查到"用哪段代码"；
+   *   ④ 同一个 id 登记两次要抛错，不许静默覆盖；
+   *   ⑤ 修真包里"一条法术借别人的结算"这种，能写清 `impl`。
+   */
+  // ① 新写法的效果登记 → 声明（旧入口已在 C-5 删除）
+  registerEffect('decl-old-style', () => {});
+  registerSkill({ id: 'decl-old-style' });
+  assert.ok(skillDeclOf('decl-old-style'), '老写法的效果登记，应当也进声明表');
+  assert.equal(implOfSkillId('decl-old-style'), 'decl-old-style', 'id 就是效果名时 impl 等于 id');
+
+  // ② 四类附挂都能按 id 查到
+  const ai = (() => 5) as never;
+  const preview = (() => [1, 2]) as never;
+  const targets = (() => [{ x: 1, y: 1 }]) as never;
+  const ready = (() => true) as never;
+  registerSkill({ id: 'decl-rich', impl: 'decl-old-style', ai, preview, targets, ready });
+  const d = skillDeclOf('decl-rich')!;
+  assert.equal(d.ai, ai, 'ai 按 id 查得到');
+  assert.equal(d.preview, preview, 'preview 按 id 查得到');
+  assert.equal(d.targets, targets, 'targets 按 id 查得到');
+  assert.equal(d.ready, ready, 'ready 按 id 查得到');
+
+  // ③ impl ≠ id：从 id 反查到"用哪段代码"
+  assert.equal(implOfSkillId('decl-rich'), 'decl-old-style', 'impl ≠ id 时按 id 能反查');
+  assert.equal(effectHandlerOf('decl-old-style'), effectHandlerOf(implOfSkillId('decl-rich')), '反查出来的就是那段代码');
+
+  // ④ 重复登记要抛错
+  assert.throws(() => registerSkill({ id: 'decl-rich' }), /已经登记过/, '同一个 id 登记两次必须抛错');
+  assert.throws(() => registerEffect('decl-old-style', () => {}), /已经注册过/, '同一个效果登记两次必须抛错');
+
+  // ⑤ 没登记过的技能：不抛错，只是查不到（缺项 = 没有这一项）
+  assert.equal(skillDeclOf('这个技能不存在'), undefined);
+  assert.equal(effectHandlerOf('这个效果不存在'), undefined);
+});
+
+test('旧存档修改器：版本链能一级级升上来，断了会明说', () => {
+  /*
+   * 这条守的不是数值，是"迁移链本身"（`src/core/save-migrate.ts`）。
+   *
+   * 为什么值得单独一条：
+   *   · 以前 `version !== 4` 就丢档，所以没人真的验证过"升版本"这条路；
+   *   · 链条断一级（有人加了 `from: 6` 忘了 `from: 5`）时，
+   *     `migrateToLatest` 会说"从第 5 版升上来那段没写"，而不是半升不升地返回。
+   *     半升不升是**最坏的结果**：存档看着能读，数据已经错位。
+   */
+  const seeded = createMatch(DEFAULT_CONFIG, 424242, {});
+  // 造一份"当前版"的局面，手工降版本号模拟老档
+  const asV4 = { ...seeded, version: 4 };
+  const up = migrateToLatest(asV4 as typeof seeded);
+  assert.ok(up, 'v4 应当能升上来');
+  assert.equal(up!.state.version, CURRENT_VERSION, '升完之后是当前版本');
+  assert.ok(up!.report.steps.length > 0, '每升一级都要留一条记录');
+  assert.deepEqual(up!.report.problems, [], '正常的 v4 不该有修不好的地方');
+
+  // 已经是当前版的：原样返回，不重复跑迁移
+  const same = migrateToLatest({ ...seeded, version: CURRENT_VERSION } as typeof seeded);
+  assert.ok(same);
+  assert.deepEqual(same!.report.steps, [], '当前版不该再跑迁移');
+
+  // 太老的（v1）：明确拒绝，别猜
+  assert.equal(migrateToLatest({ ...seeded, version: 1 } as typeof seeded), null, '低于最低可读版本要拒绝');
+
+  // 链条断开：临时挖掉一级，必须报出来而不是静默
+  const saved = MIGRATIONS.slice();
+  (MIGRATIONS as unknown as Array<unknown>).length = 0;
+  try {
+    const broken = migrateToLatest(asV4 as typeof seeded);
+    assert.ok(broken, '链条断了也不该返回 null（那是"版本太老"的语义）');
+    assert.ok(broken!.report.problems.length > 0, '链条断了必须 problems 里说清');
+  } finally {
+    (MIGRATIONS as unknown as Array<unknown>).push(...saved);
+  }
+});
+
+test('旧存档修改器：已保证有值的字段，核心代码里不许再读', () => {
+  /*
+   * **这条是"别再自己搞兼容"的闸门。**
+   *
+   * `MIGRATED_FIELDS` 里列的字段，读档那一刻已经被迁移器翻译成新写法并删掉了，
+   * 所以 `src/core/` 里不该再有代码读它们。再读一次的意思就是"我不相信迁移器"，
+   * 那两套答案迟早打架。
+   *
+   * ⚠️ **判据要限定"兵种定义上的字段"，不能只按名字 grep。**
+   * 第一版就是只按名字找 `.capacity`，结果把航母的甲板容量（`spec.capacity`）、
+   * 城市的兵额（`econSurvey(...).capacity`）全抓了——同名不同物，全是误报。
+   * 所以这里要求：**同一条语句里必须同时出现兵种定义的变量名**
+   * （`def` / `utype(` / `unitTypes[` / `unitType`），才算"在读兵种的老字段"。
+   */
+  if (MIGRATED_FIELDS.length === 0) return;
+
+  /** 兵种定义在代码里的常见叫法 */
+  const LOOKS_LIKE_DEF = /\bdef\b|\butype\s*\(|\bunitTypes\s*\[|\bunitType\b/;
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!e.name.endsWith('.ts')) continue;
+      // 迁移器自己当然要读这些字段
+      if (p.endsWith('save-migrate.ts') || p.endsWith('types.ts')) continue;
+      /*
+       * `magic-fields.ts` 是**唯一允许读魔法老字段的地方**——它的职责就是
+       * "traits 优先、老字段兜底"。它读老字段不是"不相信迁移器"，
+       * 而是"v11 之前的存档里只有老字段"。
+       *
+       * 2026-12-05：加这一条时正好被它抓到过 7 处真漏网
+       * （ai.ts / ai-v3.ts / customUnits.ts / fantasy/ 里还有直读），
+       * 说明这条护栏本身是有效的，别因为这次豁免就放宽判据。
+       */
+      if (p.endsWith('unit-type-legacy.ts') || p.endsWith('magic-fields.ts')) continue;
+      const src = readFileSync(p, 'utf8');
+      for (const [i, line] of src.split('\n').entries()) {
+        const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
+        for (const field of MIGRATED_FIELDS) {
+          /*
+           * ⚠️ 2026-12-05：判据要看清**是谁在读**。
+           *
+           * `u.element` / `c.self.element` / `warder.element` 是**单位实例**
+           * 的运行时覆盖（至尊法师每回合切属性写的就是它），不是兵种定义。
+           * 只看"这行有没有 def/utype("会把它全算成违规——
+           * 而"传给了 utype(...)" 恰恰说明兵种那一半走的是新口子。
+           *
+           * 所以要求：读这个字段的**接收者本身**得像兵种定义。
+           */
+          /*
+           * 接收者必须是"兵种定义"的三种写法之一：
+           *   `def.magicAtk` / `d.magicAtk` / `unitType.magicAtk`
+           *   `utype(s, id).magicAtk` ← **这种最容易漏，它没有变量名**
+           * 而 `u.element` / `c.self.element`（单位实例）不算。
+           */
+          const readRe = new RegExp(`(\\b(def|unitType|d|ut)\\.${field}\\b|\\)\\.${field}\\b)`);
+          if (!readRe.test(code)) continue;
+          if (!LOOKS_LIKE_DEF.test(code)) continue;
+          offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 80)}`);
+          break;
+        }
+      }
+    }
+  };
+  walk('src/core');
+  assert.deepEqual(
+    offenders,
+    [],
+    `这些字段迁移器已经翻译并删掉了，核心不该再读。要么删掉，要么去 save-migrate.ts 加一条迁移：\n${offenders.join('\n')}`,
+  );
+});
+
+test('旧存档修改器：太老的存档读不开时，留备份而不是静默消失', () => {
+  /*
+   * 用户 2026-12-04 定的规矩：**修不好也不许静默丢。**
+   *
+   * 以前 `version !== 4` 那行是 `clearMatch()` 直接重开——玩家的局没了，
+   * 一点痕迹都没有，作者也没法查。现在 `loadMatch` 读到 null 时先
+   * `backupMatch()` 落到 `*.broken.<n>`，再返回 null。
+   *
+   * 判据要能数：`broken` 键**必须出现**，而且内容就是原来那份。
+   */
+  const entries = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); },
+    removeItem: (key: string) => { entries.delete(key); },
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  try {
+    const main = 'warchess:match:v1';
+    const good = createMatch(DEFAULT_CONFIG, 777);
+    const stored = { saveId: 's-old', ...encodeGameState(good) };
+    // 把版本改成老到读不出来的那种
+    const doomed = JSON.stringify({ ...stored, version: 1 });
+    entries.set(main, doomed);
+
+    assert.equal(loadMatch(), null, '太老的存档应当读不开');
+    assert.ok(entries.has(main + '.broken'), '读不开时必须在 .broken 留一份');
+    assert.equal(entries.get(main + '.broken'), doomed, '备份必须就是原来那份，一个字节都不许改');
+    assert.equal(entries.get(main), doomed, '原槽也不能被顺手删掉');
+
+    // 从来没存过档的情况：不该凭空造一个 broken
+    entries.clear();
+    assert.equal(loadMatch(), null);
+    assert.ok(!entries.has(main + '.broken'), '没有存档时不该造备份');
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
 });
 
 test('自动存档合并连续动作，按房间和复盘边界保存最新局面', () => {

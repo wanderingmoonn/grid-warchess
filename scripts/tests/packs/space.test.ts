@@ -94,7 +94,7 @@ import {
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
 import { returnActions, setReturnStation } from '../../../src/core/space/return-to-orbit.ts';
-import { destroyCity, effectiveStats, heroSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
+import { destroyCity, effectiveStats, activeSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf } from '../../../src/core/rules.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
 import {
@@ -123,7 +123,7 @@ import {
 import { enterLane, laneTurnsFor } from '../../../src/core/space/transit.ts';
 import { hazardFromAttrs } from '../../../src/core/hazard.ts';
 import { effectAt, effectOfUnit } from '../../../src/core/seasons/effect.ts';
-import { SKILL_TARGET_CELLS } from '../../../src/core/skill-hooks.ts';
+import { skillDeclOf } from '../../../src/core/skill-decl.ts';
 import type { Board, GameState, Terrain, Unit } from '../../../src/core/types.ts';
 
 /** 地球铺平（这些用例只关心规则，不关心地形） */
@@ -1723,7 +1723,7 @@ test('核心舱：轨道观测——曼哈顿半径 3 一直亮，换点/核心�
 
   // 核心舱自带技能，不需要再放一座遥感模块、也不需要旁边站人
   assert.equal(
-    heroSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')?.ready,
+    activeSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')?.ready,
     true,
     '核心舱自己就能观测，不需要值守',
   );
@@ -1733,11 +1733,11 @@ test('核心舱：轨道观测——曼哈顿半径 3 一直亮，换点/核心�
    * 界面靠这个字段先切图再进瞄准——返回错了，玩家会在站上对着 5×5 点，
    * 而规则层判的是地球坐标。
    */
-  const cellsDecl = SKILL_TARGET_CELLS['station-observe']!({
+  const cellsDecl = skillDeclOf('station-observe')!.targets!({
     state: cur,
     board,
     self: core,
-    skill: heroSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')!.def,
+    skill: activeSkillsOf(cur, core).find((k) => k.def.id === 'station-observe')!.def,
   });
   assert.equal(Array.isArray(cellsDecl), false, '观测要声明目标图，不能只给格子');
   assert.equal((cellsDecl as { board?: string }).board, EARTH, '目标图是脚下的地球');
@@ -1821,7 +1821,7 @@ test('遥感模块：观测搬走之后只剩耗电，不再是技能舱', () =>
   const mod = putOnBoard(cur, st.board, 'A', STATION_REMOTE_ID, 3, 3);
   assert.equal((mod.skills ?? []).length, 0, '遥感模块不再挂技能');
   assert.equal(
-    heroSkillsOf(cur, mod).find((k) => k.def.id === 'station-observe'),
+    activeSkillsOf(cur, mod).find((k) => k.def.id === 'station-observe'),
     undefined,
     '核心舱上才有观测',
   );
@@ -2749,7 +2749,7 @@ test('返航：有多座站时要自己选，没选不让落；选好之后落�
   // ③ 选第二座 → 落到第二座
   const ok = setReturnStation(cur, cur.units.find((u) => u.id === guard.id)!, `return:station:${second}`);
   assert.ok(ok, '选站本身要成功');
-  const spots = (SKILL_TARGET_CELLS['return-to-orbit']!(
+  const spots = (skillDeclOf('return-to-orbit')!.targets!(
     { state: cur, board: EARTH, self: cur.units.find((u) => u.id === guard.id)!, skill: {} },
     abilityApi,
   ) as { board?: string; cells: Array<{ x: number; y: number }> });
@@ -2786,7 +2786,7 @@ test('回轨道：充能两回合（期间不能动、被打不打断），第�
   eng.acted = false;
   eng.hp = cur.unitTypes[ORBITAL_GUARD_ID]!.maxHp;
 
-  const skill = heroSkillsOf(cur, eng).find((k) => k.def.id === 'return-to-orbit');
+  const skill = activeSkillsOf(cur, eng).find((k) => k.def.id === 'return-to-orbit');
   assert.ok(skill, '空天军该有「回轨道」');
   assert.equal(skill!.ready, true, '一开始能放');
 
@@ -2804,7 +2804,7 @@ test('回轨道：充能两回合（期间不能动、被打不打断），第�
   // ② 充能期间：移动力 0、技能不可用
   assert.equal(movePower(cur, charging), 0, '充能期间不能移动');
   assert.equal(
-    heroSkillsOf(cur, charging).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    activeSkillsOf(cur, charging).find((k) => k.def.id === 'return-to-orbit')?.ready,
     false,
     '充能期间不能放第二下',
   );
@@ -2826,20 +2826,20 @@ test('回轨道：充能两回合（期间不能动、被打不打断），第�
   cur = step(cur);
   const after1 = cur.units.find((u) => u.id === eng.id)!;
   assert.equal(
-    heroSkillsOf(cur, after1).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    activeSkillsOf(cur, after1).find((k) => k.def.id === 'return-to-orbit')?.ready,
     false,
     '过了一回合还在充能（还要一回合）',
   );
   cur = step(cur);
   const after2 = cur.units.find((u) => u.id === eng.id)!;
   assert.equal(
-    heroSkillsOf(cur, after2).find((k) => k.def.id === 'return-to-orbit')?.ready,
+    activeSkillsOf(cur, after2).find((k) => k.def.id === 'return-to-orbit')?.ready,
     true,
     '两回合后充能完成',
   );
 
   // 选点声明的是**站那张图**
-  const decl = SKILL_TARGET_CELLS['return-to-orbit']!(
+  const decl = skillDeclOf('return-to-orbit')!.targets!(
     { state: cur, board: EARTH, self: after2, skill: skill!.def },
     abilityApi,
   );
@@ -2879,12 +2879,12 @@ test('轨道空降：只落全队看得见的空地，能落城市/水面/已占
   // `putOnBoard` 的默认是"刚生成、这回合啥也干不了"；空降要验的是落地后的行动权
   trooper.moved = false;
   trooper.acted = false;
-  const skill = heroSkillsOf(cur, trooper).find((k) => k.def.id === 'orbital-drop');
+  const skill = activeSkillsOf(cur, trooper).find((k) => k.def.id === 'orbital-drop');
   assert.ok(skill, '空降师该有「轨道空降」');
   assert.equal(skill!.def.cooldown, 2, '冷却两个自己的回合');
 
   // ① 选点声明的是脚下的地球
-  const decl = SKILL_TARGET_CELLS['orbital-drop']!({ state: cur, board, self: trooper, skill: skill!.def }, abilityApi);
+  const decl = skillDeclOf('orbital-drop')!.targets!({ state: cur, board, self: trooper, skill: skill!.def }, abilityApi);
   assert.equal(Array.isArray(decl), false, '要声明目标图');
   assert.equal((decl as { board?: string }).board, EARTH, '目标图是脚下的地球');
   const cells = (decl as { cells: Array<{ x: number; y: number }> }).cells;
@@ -3122,11 +3122,11 @@ test('攻击型机械臂：跨站盲剪——空甲板被剪烂，核心舱点�
 
   assert.equal(cannonAimBoard(cur, cannon), foe.board, '同轨道只有一座敌站：自动瞄上');
 
-  const decl = SKILL_TARGET_CELLS['station-bombard']!({
+  const decl = skillDeclOf('station-bombard')!.targets!({
     state: cur,
     view: cur,
     self: cannon,
-    skill: heroSkillsOf(cur, cannon).find((k) => k.def.id === 'station-bombard')!.def,
+    skill: activeSkillsOf(cur, cannon).find((k) => k.def.id === 'station-bombard')!.def,
   }) as { board?: string; cells: Array<{ x: number; y: number }> };
   assert.equal(decl.board, foe.board, '选点要声明"打的是对面那张图"');
   assert.equal(

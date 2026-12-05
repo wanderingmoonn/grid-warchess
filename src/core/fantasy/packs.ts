@@ -28,11 +28,11 @@
  *   召唤物占不了编制却也不能当主力、英雄贵在解锁而不是贵在面板。
  */
 
-import { earthW, earthH, earthTiles } from './query.ts';
-import { boardIdOf } from './board.ts';
-import './fantasy-skills.ts';
-import { BURN_MAX_LAYERS, applyFantasySkillBuffHit } from './fantasy-hit.ts';
-import { distBetweenUnits, isActiveCity } from './query.ts';
+import { earthW, earthH, earthTiles } from '../query.ts';
+import { boardIdOf } from '../board.ts';
+import './skills.ts';
+import { BURN_MAX_LAYERS, applyFantasySkillBuffHit } from './hit.ts';
+import { distBetweenUnits, isActiveCity } from '../query.ts';
 import {
   ARMOR_STAGE,
   DAMAGE_STAGE,
@@ -41,15 +41,17 @@ import {
   STRIKE_STAGE,
   TURN_START,
   auraTargets,
-} from './ability-hooks.ts';
-import type { AbilityApi } from './ability-hooks.ts';
-import type { AbilityDef } from './abilities.ts';
-import type { Expansion } from './expansions.ts';
-import { addMark, markCountOf, marksAt } from './marks.ts';
-import type { MarkKindDef } from './marks.ts';
-import { registerStatus, claimStatuses, purgeDebuffs } from './statuses.ts';
-import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
-import type { GameState, Unit, UnitTypeDef } from './types.ts';
+} from '../ability-hooks.ts';
+import type { AbilityApi } from '../ability-hooks.ts';
+import { cycleOfDef, elementOfDef, elementOfUnitIn, setUnitElementNow } from '../magic-fields.ts';
+import { amplifyMagic, fantasyExtraTrueDamage } from './magic.ts';
+import type { AbilityDef } from '../abilities.ts';
+import type { Expansion } from '../expansions.ts';
+import { addMark, markCountOf, marksAt } from '../marks.ts';
+import type { MarkKindDef } from '../marks.ts';
+import { registerStatus, claimStatuses, purgeDebuffs } from '../statuses.ts';
+import { addSkillPart } from '../skill-decl.ts';
+import type { GameState, Unit, UnitTypeDef } from '../types.ts';
 
 /* ==========================================================================
  * 一、这个包自己的两条持续状态（中毒 / 灼烧）
@@ -86,7 +88,6 @@ registerStatus({
   tier: 1,
   from: 'fantasy',
   order: 100,
-  debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
     const dmg = Math.ceil(c.maxHpOf(c.unit) * 0.06);
@@ -113,10 +114,9 @@ registerStatus({
    * 用户 2026-12-04 定：保持现状，显示递减的层数。
    */
   label: (val) => `灼烧 ${val} 层`,
-  debuffTier: 1,
   onTurnStart: (c) => {
     const def = c.utypeOf(c.unit.type);
-    const mul = Math.max(1, def.weak?.fire ?? 1);
+    const mul = Math.max(1, def.weakOf().fire ?? 1);
     const dmg = c.val * BURN_PER_LAYER * mul;
     c.hurt(dmg);
     return `${def.name} 被灼烧（${c.val} 层）失去 ${dmg} 点生命`;
@@ -163,7 +163,9 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 2,
     summonedOnly: true,
-    weak: { fire: 2 },
+    traits: {
+      'fantasy-core:weak': { fire: 2 }
+    },
   },
   {
     id: 'imp',
@@ -279,22 +281,19 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     summary:
       '受到与自身**当前属性**相同的伤害减半。火打火、水打水都只吃一半——但换个属性打它就照常疼。',
     group: 'defense',
-    hooks: {
-      damage: [
-        {
-          stage: DAMAGE_STAGE.elementMul,
-          apply: (c) => {
-            if (c.side !== 'defender') return;
-            const self = c.api.utype(c.state, c.self.type);
-            const own = c.self.element ?? self.element;
-            const foe = c.foe ? c.api.utype(c.state, c.foe.type) : undefined;
-            const incoming = c.foe?.element ?? foe?.element;
-            if (!incoming || !own || incoming !== own) return;
-            c.damage = Math.round(c.damage * 0.5);
-          },
-        },
-      ],
-    },
+    /*
+     * 2026-12-05：**伤害计算搬走了，能力本身留着**。
+     *
+     * 以前这条能力挂在 `DAMAGE_STAGE.elementMul` 上乘 0.5。现在整段魔法/元素/护壁
+     * 都在 `ExpansionHooks.extraTrueDamage` 里一次算完（见 `fantasyExtraTrueDamage`），
+     * 这里再改一次就成"减半两遍"。
+     *
+     * 但**能力条目必须留着**：
+     *   · 兵种的 `abilities` 里有它 → 规则书会印出"同源护壁"这条说明；
+     *   · 删了能力 id，规则书就少一条，玩家看不出这个兵为什么打不动。
+     *
+     * 判"这个兵有没有护壁"由钩子那边用 `hasAbility(state, defender, 'element-ward')` 问。
+     */
   },
   {
     id: 'leap',
@@ -430,7 +429,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           label: '石化 ×2',
           modify: (def, unit, armor) => belowHalfBaseHealth(def, unit) ? armor * 2 : undefined,
         },
-        magicResistance: {
+        extraResist: {
           label: '石化',
           modify: (def, unit, resistance) => belowHalfBaseHealth(def, unit) ? resistance + 4 : undefined,
         },
@@ -785,7 +784,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
         {
           stage: HIT_STAGE.status,
           apply: (c) => {
-            if (c.api.putStatus(c.target, 'poison', 3)) c.touched.push('中毒');
+            if (c.api.putStatus(c.state, c.target, 'poison', 3)) c.touched.push('中毒');
           },
         },
       ],
@@ -822,7 +821,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
         {
           stage: HIT_STAGE.status,
           apply: (c) => {
-            if (c.api.putStatus(c.target, 'slow', 2)) c.touched.push('减速');
+            if (c.api.putStatus(c.state, c.target, 'slow', 2)) c.touched.push('减速');
           },
         },
       ],
@@ -839,7 +838,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
         {
           stage: HIT_STAGE.status,
           apply: (c) => {
-            if (c.api.putStatus(c.target, 'curse-deep', 3)) c.touched.push('咒缚');
+            if (c.api.putStatus(c.state, c.target, 'curse-deep', 3)) c.touched.push('咒缚');
           },
         },
       ],
@@ -1210,12 +1209,12 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           stage: HIT_STAGE.element,
           apply: (c) => {
             const def = c.api.utype(c.state, c.self.type);
-            const own = c.self.element ?? def.element;
+            const own = elementOfUnitIn(c.self) ?? elementOfDef(def);
             if (own === 'fire') {
               const n = c.api.addBurnLayer(c.target);
               if (n > 0) c.touched.push(n === 1 ? '点燃' : `点燃 ${n} 层`);
             } else if (own === 'water') {
-              if (c.api.putStatus(c.target, 'slow', 2)) c.touched.push('霜缚');
+              if (c.api.putStatus(c.state, c.target, 'slow', 2)) c.touched.push('霜缚');
             } else if (own === 'nature') {
               const cap = def.maxHp;
               const heal = Math.min(cap - c.self.hp, Math.max(1, Math.round(cap * 0.1)));
@@ -1228,11 +1227,6 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           },
         },
       ],
-      magicMul: (c) => {
-        const def = c.api.utype(c.state, c.self.type);
-        const own = c.self.element ?? def.element;
-        return own === 'dark' ? Math.round(c.magic * 1.5) : c.magic;
-      },
     },
   },
 ];
@@ -1253,10 +1247,10 @@ const CORE: Expansion = {
      * 状态只负责"还剩几回合"，加多少魔抗由这里自己算。
      * 将来把魔法整段搬进奇想包时，这个钩子一起走。
      */
-    modifyMagicRes: ({ unit, magicRes }) => {
+    modifyExtraResist: ({ unit, extraResist }) => {
       const d = unit.statusData?.['banner'] as { magicRes?: number } | undefined;
-      if (!unit.status?.['banner'] || unit.status['banner'] <= 0) return magicRes;
-      return magicRes + (d?.magicRes ?? 0);
+      if (!unit.status?.['banner'] || unit.status['banner'] <= 0) return extraResist;
+      return extraResist + (d?.magicRes ?? 0);
     },
     onMatchStart: ({ state }) => {
       // 法则包自己不需要改任何数值，它只是"允许这些字段生效"。
@@ -1388,9 +1382,11 @@ const KNIGHTS: Expansion = {
       maxHp: 30,
       range: 2,
       vision: 4,
-      magicAtk: 6,
-      magicRes: 3,
-      element: 'light',
+      traits: {
+        'fantasy-core:magicAtk': 6,
+        'fantasy-core:magicRes': 3,
+        'fantasy-core:element': 'light'
+      },
       abilities: ['heal-aura', 'purge'],
     },
     // 盗贼：攻城顺手捞钱。它存在的意义是让"打不动城墙"也有一点回报。
@@ -1444,8 +1440,10 @@ const KNIGHTS: Expansion = {
       maxHp: 24,
       range: 3,
       vision: 4,
-      magicAtk: 18,
-      element: 'arcane',
+      traits: {
+        'fantasy-core:magicAtk': 18,
+        'fantasy-core:element': 'arcane'
+      },
       splash: 1,
     },
     // 刺客：隐匿 + 26 攻。它的强不在换血，在"先手选一个软的打掉"。
@@ -1506,9 +1504,11 @@ const KNIGHTS: Expansion = {
       maxHp: 58,
       range: 1,
       vision: 3,
-      magicAtk: 5,
-      magicRes: 4,
-      element: 'light',
+      traits: {
+        'fantasy-core:magicAtk': 5,
+        'fantasy-core:magicRes': 4,
+        'fantasy-core:element': 'light'
+      },
       abilities: ['aura-armor', 'heal-aura'],
     },
     // 符文守卫：不打架，修城。城被打到 5 点耐久的时候，它一人顶一次防守。
@@ -1525,7 +1525,9 @@ const KNIGHTS: Expansion = {
       maxHp: 50,
       range: 1,
       vision: 3,
-      magicRes: 5,
+      traits: {
+        'fantasy-core:magicRes': 5
+      },
       abilities: ['repair', 'shield-wall'],
     },
     // ── 4 级 ──────────────────────────────────────────────────────────────
@@ -1621,8 +1623,10 @@ const KNIGHTS: Expansion = {
       maxHp: 40,
       range: 4,
       vision: 5,
-      magicAtk: 23,
-      element: 'fire',
+      traits: {
+        'fantasy-core:magicAtk': 23,
+        'fantasy-core:element': 'fire'
+      },
       splash: 1,
       ammo: 6,
       abilities: ['burn-hit'],
@@ -1647,8 +1651,10 @@ const KNIGHTS: Expansion = {
       maxHp: 135,
       range: 1,
       vision: 6,
-      magicRes: 10,
-      element: 'light',
+      traits: {
+        'fantasy-core:magicRes': 10,
+        'fantasy-core:element': 'light'
+      },
       abilities: ['charge', 'debuff-immune-1'],
     },
   ],
@@ -1827,7 +1833,9 @@ const BEASTS: Expansion = {
       vision: 2,
       abilities: ['split'],
       splitInto: 'slimelet',
-      weak: { fire: 2 },
+      traits: {
+        'fantasy-core:weak': { fire: 2 }
+      },
     },
     // 哥布林陷阱师：不靠数值，靠"你敢不敢贴上来"。
     {
@@ -1864,7 +1872,9 @@ const BEASTS: Expansion = {
       range: 1,
       vision: 3,
       abilities: ['regenerate', 'woodland', 'siege-master'],
-      weak: { fire: 1.5 },
+      traits: {
+        'fantasy-core:weak': { fire: 1.5 }
+      },
     },
     {
       id: 'ogre',
@@ -1915,7 +1925,9 @@ const BEASTS: Expansion = {
       range: 1,
       vision: 3,
       abilities: ['regenerate', 'stone-skin'],
-      weak: { fire: 2 },
+      traits: {
+        'fantasy-core:weak': { fire: 2 }
+      },
     },
     // 石像鬼：半血从"会飞的石头"变成"会飞的疯子"。
     {
@@ -1932,7 +1944,9 @@ const BEASTS: Expansion = {
       maxHp: 40,
       range: 1,
       vision: 5,
-      magicRes: 3,
+      traits: {
+        'fantasy-core:magicRes': 3
+      },
       flight: true,
       layer: 'air',
       abilities: ['berserk'],
@@ -2022,7 +2036,9 @@ const BEASTS: Expansion = {
       maxHp: 520,
       range: 1,
       vision: 3,
-      magicRes: 4,
+      traits: {
+        'fantasy-core:magicRes': 4
+      },
     },
     /*
      * ── 2026-11-22 新增八只（用户定）──────────────────────────
@@ -2201,7 +2217,9 @@ const ARCANE: Expansion = {
       // 它一回合只能走一格，所以"没挪窝就减伤"对它来说几乎是常驻的——
       // 这不是白送：想吃到它就得放弃推进，一座会走路的掩体换不来一座城。
       abilities: ['shield-wall'],
-      weak: { fire: 2 },
+      traits: {
+        'fantasy-core:weak': { fire: 2 }
+      },
     },
     // ── 2 级 ──────────────────────────────────────────────────────────────
     // 吟游诗人：两个光环。它自己不打，但它让三条线同时变快、变狠。
@@ -2234,8 +2252,10 @@ const ARCANE: Expansion = {
       maxHp: 30,
       range: 3,
       vision: 4,
-      magicAtk: 15,
-      element: 'nature',
+      traits: {
+        'fantasy-core:magicAtk': 15,
+        'fantasy-core:element': 'nature'
+      },
       abilities: ['woodland', 'forest-walk'],
     },
     // 死灵法师：每 2 回合一个骷髅，最多 4 个。它转变的是"时间"，不是伤害。
@@ -2252,8 +2272,10 @@ const ARCANE: Expansion = {
       maxHp: 28,
       range: 3,
       vision: 4,
-      magicAtk: 12,
-      element: 'dark',
+      traits: {
+        'fantasy-core:magicAtk': 12,
+        'fantasy-core:element': 'dark'
+      },
       abilities: ['summoner'],
       summon: { type: 'skeleton', every: 2, max: 4 },
     },
@@ -2270,8 +2292,10 @@ const ARCANE: Expansion = {
       maxHp: 32,
       range: 3,
       vision: 4,
-      magicAtk: 10,
-      element: 'nature',
+      traits: {
+        'fantasy-core:magicAtk': 10,
+        'fantasy-core:element': 'nature'
+      },
       splash: 1,
       abilities: ['heal-aura'],
     },
@@ -2314,8 +2338,10 @@ const ARCANE: Expansion = {
       maxHp: 25,
       range: 3,
       vision: 5,
-      magicAtk: 9,
-      element: 'dark',
+      traits: {
+        'fantasy-core:magicAtk': 9,
+        'fantasy-core:element': 'dark'
+      },
       splash: 1,
       // 「咒缚」换成「虚咒」（3 格内敌军攻击力 −25%）：原来那套"打中才贴护甲 −4"
       // 要靠她站到射程里才有用，而她是全场最脆的法师——换成常驻光环之后，
@@ -2351,8 +2377,10 @@ const ARCANE: Expansion = {
       maxHp: 28,
       range: 3,
       vision: 4,
-      magicAtk: 12,
-      element: 'dark',
+      traits: {
+        'fantasy-core:magicAtk': 12,
+        'fantasy-core:element': 'dark'
+      },
       abilities: ['curse-hit', 'fear'],
     },
     // 幻术师：召唤"幻象"——攻击力是真的，血是假的。诱它来打你。
@@ -2369,7 +2397,9 @@ const ARCANE: Expansion = {
       maxHp: 26,
       range: 3,
       vision: 5,
-      magicAtk: 10,
+      traits: {
+        'fantasy-core:magicAtk': 10
+      },
       abilities: ['summoner'],
       summon: { type: 'phantom', every: 3, max: 2 },
     },
@@ -2386,10 +2416,12 @@ const ARCANE: Expansion = {
       maxHp: 48,
       range: 1,
       vision: 4,
-      magicAtk: 8,
-      element: 'fire',
+      traits: {
+        'fantasy-core:magicAtk': 8,
+        'fantasy-core:element': 'fire',
+        'fantasy-core:weak': { water: 2 }
+      },
       abilities: ['burn-hit'],
-      weak: { water: 2 },
     },
     {
       id: 'water-elemental',
@@ -2404,12 +2436,14 @@ const ARCANE: Expansion = {
       maxHp: 52,
       range: 1,
       vision: 4,
-      magicAtk: 6,
-      element: 'water',
+      traits: {
+        'fantasy-core:magicAtk': 6,
+        'fantasy-core:element': 'water',
+        'fantasy-core:weak': { fire: 1.5 },
+        'fantasy-core:resist': { water: 0.7 }
+      },
       abilities: ['slow-hit'],
-      weak: { fire: 1.5 },
       // 抗性按倍率算：这里是"水伤打七折"，不是"少挨 4 点"
-      resist: { water: 0.7 },
     },
     // 土元素：10 甲 + 每回合立一道墙。它的作用是"把路堵住"，不是"打死谁"。
     {
@@ -2425,7 +2459,9 @@ const ARCANE: Expansion = {
       maxHp: 66,
       range: 1,
       vision: 2,
-      magicRes: 4,
+      traits: {
+        'fantasy-core:magicRes': 4
+      },
       abilities: ['build-wall'],
       builds: ['earth-wall'],
     },
@@ -2460,9 +2496,11 @@ const ARCANE: Expansion = {
       maxHp: 30,
       range: 1,
       vision: 4,
-      magicRes: 5,
+      traits: {
+        'fantasy-core:magicRes': 5,
+        'fantasy-core:weak': { light: 2 }
+      },
       abilities: ['phase'],
-      weak: { light: 2 },
     },
     // 地狱犬：7 视野 + 撕咬。它专杀撤退的残兵，正面顶不住。
     {
@@ -2514,7 +2552,9 @@ const ARCANE: Expansion = {
       maxHp: 34,
       range: 3,
       vision: 5,
-      magicAtk: 14,
+      traits: {
+        'fantasy-core:magicAtk': 14
+      },
       abilities: ['summoner'],
       // 随机召唤：种子决定，回放对得上
       summon: {
@@ -2539,7 +2579,9 @@ const ARCANE: Expansion = {
       flight: true,
       layer: 'air',
       abilities: ['lifesteal'],
-      weak: { fire: 2, light: 2 },
+      traits: {
+        'fantasy-core:weak': { fire: 2, light: 2 }
+      },
     },
     // 机关傀儡：不会好起来的兵。能一直打，但不能一直撑。
     {
@@ -2572,8 +2614,10 @@ const ARCANE: Expansion = {
       maxHp: 78,
       range: 2,
       vision: 6,
-      magicAtk: 10,
-      element: 'fire',
+      traits: {
+        'fantasy-core:magicAtk': 10,
+        'fantasy-core:element': 'fire'
+      },
       flight: true,
       layer: 'air',
       abilities: ['kamikaze', 'summoner'],
@@ -2755,7 +2799,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 4,
     abilities: ['regenerate-plus', 'siege-master'],
-    weak: { fire: 2 },
+    traits: {
+      'fantasy-core:weak': { fire: 2 }
+    },
   },
   // 不死鸟：每局从灰烬里站起来一次。它不硬，但它死不完。
   {
@@ -2771,8 +2817,10 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 89,
     range: 2,
     vision: 7,
-    magicAtk: 10,
-    element: 'fire',
+    traits: {
+      'fantasy-core:magicAtk': 10,
+      'fantasy-core:element': 'fire'
+    },
     hero: true,
     unlockCost: 220,
     flight: true,
@@ -2812,15 +2860,18 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 72,
     range: 6,
     vision: 9,
-    magicAtk: 36,
+    traits: {
+      'fantasy-core:magicAtk': 36,
+      'fantasy-core:magicRes': 14,
+      'fantasy-core:element': 'fire',
+      /* 能切哪四种属性：走 unitStats 口子的 `cycle` 键（读 `cycleOfDef`） */
+      'fantasy-core:cycle': ['fire', 'water', 'nature', 'dark'],
+    },
     // 法抗 14 让它不至于被对面一发法师打回原形：至尊法师该是"法师里的法师"，
     // 对轰的时候不能比对面脆。
-    magicRes: 14,
-    element: 'fire',
     splash: 2,
     hero: true,
     unlockCost: 350,
-    cycle: ['fire', 'water', 'nature', 'dark'],
     // 属性不再只是"这一回合上什么状态"，而是四种形态：
     // 火/水继续压状态，自然变成自愈，暗变成纯粹的伤害放大（见 element-mastery）。
     // 「同源护壁」是这次加的：火属性的至尊法师被火打只吃一半——
@@ -2854,9 +2905,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 151,
     range: 1,
     vision: 7,
-    magicAtk: 12,
-    magicRes: 6,
-    element: 'light',
+    traits: {
+      'fantasy-core:magicAtk': 12,
+      'fantasy-core:magicRes': 6,
+      'fantasy-core:element': 'light'
+    },
     hero: true,
     unlockCost: 250,
     flight: true,
@@ -2938,9 +2991,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     vision: 4,
     hero: true,
     unlockCost: 200,
-    weak: { fire: 1.5 },
+    traits: {
+      'fantasy-core:weak': { fire: 1.5 }
+    },
     // 和「分裂」能力共用这一个字段：牢大没有 split 能力，所以阵亡时不会自动裂；
-    // 「裂殖」技能读它来决定裂成什么（见 rules 的 doHeroSkill）。
+    // 「裂殖」技能读它来决定裂成什么（见 rules 的 castSkill）。
     splitInto: 'slime-giant',
     skills: [
       {
@@ -2976,7 +3031,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 3,
     summonedOnly: true,
-    weak: { fire: 1.5 },
+    traits: {
+      'fantasy-core:weak': { fire: 1.5 }
+    },
     mergeInto: 'slime-boss',
     skills: [
       {
@@ -3014,9 +3071,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 76,
     range: 3,
     vision: 4,
-    magicAtk: 14,
-    magicRes: 3,
-    element: 'dark',
+    traits: {
+      'fantasy-core:magicAtk': 14,
+      'fantasy-core:magicRes': 3,
+      'fantasy-core:element': 'dark'
+    },
     hero: true,
     unlockCost: 160,
     abilities: ['element-ward'],
@@ -3057,8 +3116,10 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 170,
     range: 1,
     vision: 4,
-    magicRes: 5,
-    element: 'light',
+    traits: {
+      'fantasy-core:magicRes': 5,
+      'fantasy-core:element': 'light'
+    },
     hero: true,
     unlockCost: 220,
     abilities: ['shield-wall'],
@@ -3073,8 +3134,13 @@ const HERO_UNITS: UnitTypeDef[] = [
         // 两回合的持续时间 + 两回合的冷却：空着不点就是全队白亏 3 甲 4 魔抗
         mustCast: true,
         radius: 2,
-        armorUp: 3,
-        magicResUp: 4,
+        /*
+         * 2026-12-04：加成从 `armorUp` / `magicResUp` 这些"某条技能专用"的
+         * `SkillDef` 顶层字段搬进 `custom`（和魂法、寿元那些约定同一个沙盒）。
+         * 理由：核心只需要认识 `effect / cooldown / charges / radius / power`
+         * 这一小撮通用参数，其余是**扩展自己**的约定。
+         */
+        custom: { fx: { armorUp: 3, magicResUp: 4 } },
       },
     ],
   },
@@ -3102,9 +3168,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 140,
     range: 3,
     vision: 7,
-    magicAtk: 12,
-    magicRes: 6,
-    element: 'light',
+    traits: {
+      'fantasy-core:magicAtk': 12,
+      'fantasy-core:magicRes': 6,
+      'fantasy-core:element': 'light'
+    },
     splash: 1,
     splashLine: true,
     hero: true,
@@ -3122,11 +3190,8 @@ const HERO_UNITS: UnitTypeDef[] = [
         // 永久叠加：早一回合觉醒，后面每一刀都多 8 攻。漏掉是永久亏
         mustCast: true,
         power: 0.3,
-        atkUp: 8,
-        armorUp: 2,
-        magicAtkUp: 8,
-        magicResUp: 2,
-        hpUp: 30,
+        // 永久成长那一串数值，同样搬进 `custom.fx`（见上面「圣旗」的说明）
+        custom: { fx: { atkUp: 8, armorUp: 2, magicAtkUp: 8, magicResUp: 2, hpUp: 30 } },
       },
     ],
   },
@@ -3153,9 +3218,13 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 两者对齐，玩家看到"能砸到的地方"和"能看见的地方"是同一片。
     // 2026-11-10：两边一起从 9 提到 11（用户点单），对齐关系保持不变。
     vision: 11,
-    magicAtk: 30,
-    magicRes: 12,
-    element: 'dark',
+    traits: {
+      'fantasy-core:magicAtk': 30,
+      'fantasy-core:magicRes': 12,
+      'fantasy-core:element': 'dark',
+      'fantasy-core:weak': { light: 2 },
+      'fantasy-core:resist': { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 }
+    },
     // 飞行：它飞在王座之上，不和地面单位抢格子（见 layer 的说明）。
     // 代价是地形护甲对它不再生效——这是空中层本来就有的交易。
     flight: true,
@@ -3165,8 +3234,6 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 解锁门槛跟着挪一档，免得它成为"最便宜的大杀器"。
     unlockCost: 350,
     requiresPack: 'pack-contemporary',
-    weak: { light: 2 },
-    resist: { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 },
     skills: [
       {
         id: 'dragon-egg',
@@ -3208,8 +3275,10 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 140,
     range: 0,
     vision: 2,
-    magicRes: 12,
-    element: 'dark',
+    traits: {
+      'fantasy-core:magicRes': 12,
+      'fantasy-core:element': 'dark'
+    },
     summonedOnly: true,
     hatch: { into: 'magic-dragon', turns: 2 },
   },
@@ -3229,14 +3298,16 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 150,
     range: 3,
     vision: 7,
-    magicAtk: 22,
-    magicRes: 8,
-    element: 'dark',
+    traits: {
+      'fantasy-core:magicAtk': 22,
+      'fantasy-core:magicRes': 8,
+      'fantasy-core:element': 'dark',
+      'fantasy-core:weak': { light: 2 },
+      'fantasy-core:resist': { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 }
+    },
     flight: true,
     layer: 'air',
     summonedOnly: true,
-    weak: { light: 2 },
-    resist: { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 },
   },
 ];
 
@@ -3266,7 +3337,7 @@ const HEROES: Expansion = {
  * ========================================================================== */
 
 /** 投斧：这一回合把自己改成"射程 3、六成伤、附带一次免费射击" */
-registerSkillEffect('throw-axe', (c) => {
+addSkillPart('throw-axe', 'run', (c) => {
   /*
    * 射程/倍率进状态 `hero-throw-axe`（2026-12-04 第 7 步）。
    *
@@ -3283,7 +3354,7 @@ registerSkillEffect('throw-axe', (c) => {
 });
 
 /** 再生：按技能强度回一段血；满血时拒掉（不然按钮白按） */
-registerSkillEffect('regenerate', (c) => {
+addSkillPart('regenerate', 'run', (c) => {
   const power = c.skill.power ?? 0;
   const max = c.api.maxHpOf(c.state, c.self);
   const before = c.self.hp;
@@ -3302,7 +3373,7 @@ registerSkillEffect('regenerate', (c) => {
  * 效果名本身已经和内容绑定了（`summon-squad` 就是"召一队兽人步兵"），
  * 真要第二家再用，到时候再加参数不迟。
  */
-registerSkillEffect('summon-squad', (c) => {
+addSkillPart('summon-squad', 'run', (c) => {
   const n = Math.max(1, Math.round(c.skill.power ?? 4));
   const type = 'orc-grunt';
   if (!c.state.unitTypes[type]) {
@@ -3335,7 +3406,7 @@ registerSkillEffect('summon-squad', (c) => {
  * `grantTempAbility`（限时能力，到期自动摘）。扩展不自己碰 `tiles` 和
  * `extraAbilities`——那样要么改不回来，要么永久多一条能力。
  */
-registerSkillEffect('forest-tide', (c) => {
+addSkillPart('forest-tide', 'run', (c) => {
   const radius = Math.max(1, Math.round(c.skill.radius ?? 5));
   const turns = Math.max(1, Math.round(c.skill.power ?? 5));
   const cells: Array<{ x: number; y: number }> = [];
@@ -3375,7 +3446,7 @@ registerSkillEffect('forest-tide', (c) => {
 });
 
 /** 烈焰俯冲：本回合移动力加成 + 攻击带灼烧层数 */
-registerSkillEffect('dive', (c) => {
+addSkillPart('dive', 'run', (c) => {
   const power = c.skill.power ?? 0;
   // 2026-12-04 第 7 步：改成状态 `hero-dive`（移动加成由 StatusDef 钩子算）
   c.self.status = { ...(c.self.status ?? {}), [HERO_DIVE]: 1 };
@@ -3386,17 +3457,17 @@ registerSkillEffect('dive', (c) => {
 });
 
 /** 属性循环：切到下一系，并给这一击附上对应的属性 */
-registerSkillEffect('cycle', (c) => {
-  const cyc = c.state.unitTypes[c.self.type]?.cycle ?? [];
+addSkillPart('cycle', 'run', (c) => {
+  const cyc = cycleOfDef(c.state.unitTypes[c.self.type]!);
   if (cyc.length === 0) {
     c.result.ok = false;
     c.result.reason = '这个单位没有可切的属性';
     return;
   }
-  const cur = c.self.element ?? cyc[0]!;
+  const cur = elementOfUnitIn(c.self) ?? cyc[0]!;
   const i = cyc.indexOf(cur);
   const next = cyc[(i + 1) % cyc.length]!;
-  c.self.element = next;
+  setUnitElementNow(c.self, next);
   // 2026-12-04 第 7 步：改成状态 `hero-element`（属性名存在 statusData 里）
   c.self.status = { ...(c.self.status ?? {}), [HERO_ELEMENT]: 1 };
   c.self.statusData = { ...(c.self.statusData ?? {}), [HERO_ELEMENT]: { element: next } };
@@ -3408,7 +3479,7 @@ registerSkillEffect('cycle', (c) => {
  * 用 `c.api.maxHpOf` / `c.api.canBeHealed` 而不是规则层的同名函数——
  * 这两个本来就是给扩展准备的（"生命上限算没算境界加成"不该让每个技能自己猜）。
  */
-registerSkillEffect('descend', (c) => {
+addSkillPart('descend', 'run', (c) => {
   const power = c.skill.power ?? 0;
   const radius = c.skill.radius ?? 1;
   let healed = 0;
@@ -3432,7 +3503,7 @@ registerSkillEffect('descend', (c) => {
 });
 
 /** 隐匿（刺客）：藏起来；已经藏好了就拒掉（不然按钮白按） */
-registerSkillEffect('vanish', (c) => {
+addSkillPart('vanish', 'run', (c) => {
   // 2026-12-04 删 heroBuff：改成挂状态 `hero-vanish`
   if ((c.self.status?.[HERO_VANISH] ?? 0) > 0) {
     c.result.ok = false;
@@ -3509,7 +3580,7 @@ function nearestEggSpot(
  * 分都不高是有原因的：技能候选在核心那边还有 +300 的加成，所以只要给正分，
  * 冷却好了就会放；这两个数字只决定"和别的技能比，先放哪个"。
  */
-registerSkillAi('dragon-egg', (c) => {
+addSkillPart('dragon-egg', 'ai', (c) => {
   const reach = c.skill.radius ?? 6;
   if (c.foes.some((f) => c.api.distance(f, c.unit) <= reach)) return 30;
   const spot = nearestEggSpot(c, reach);
@@ -3549,7 +3620,6 @@ registerStatus({
   tier: 1,
   from: 'fantasy',
   order: 500,
-  debuffTier: 1,
   /*
    * 只要 curse > 0 就扣 2 点护甲（不看剩余回合——它是"诅咒还在"的二值判断）。
    *
@@ -3575,7 +3645,6 @@ registerStatus({
   tier: 2,
   from: 'fantasy',
   order: 620,
-  debuffTier: 2,
   modifyArmor: (_s, _u, val, armor) => (val > 0 ? armor - 4 : armor),
 });
 
@@ -3603,13 +3672,13 @@ registerStatus({
    * 数值从 `statusData.banner` 读。读不到（比如存档里只有 status 没有 data）
    * 就当加成是 0——宁可少加，也不要按一个猜的数字算。
    *
-   * `magicRes` 走的是 `modifyMagicRes`，不是 `modifyArmor`：
+   * `magicRes` 走的是 `modifyExtraResist`，不是 `modifyArmor`：
    * 魔法段只看魔抗，挂在护甲那一段等于没加。
    */
   /*
    * 只改护甲。**魔抗不在这里**（2026-12-04 修正）：
    * 魔抗是奇想包给核心带来的东西，不该让状态系统认识它。
-   * 圣旗的「魔抗 +4」由 `FANTASY.hooks.modifyMagicRes` 实现（见下面）。
+   * 圣旗的「魔抗 +4」由 `FANTASY.hooks.modifyExtraResist` 实现（见下面）。
    */
   /* 悬停能看到具体加了几点（加值由技能参数决定，每条都不一样） */
   detail: (_val, data) => {
@@ -3801,6 +3870,29 @@ registerStatus({
 export const FANTASY: Expansion = {
   id: 'fantasy',
   /*
+   * 兵种「额外数值」：魔攻 / 魔抗 / 属性 / 弱点 / 抗性。
+   *
+   * 2026-12-05 之前这五个是 `UnitTypeDef` 上的具名字段（设计时没有扩展口子，
+   * 只能往核心塞）。现在反过来：**奇想包声明"我贡献这五个键"，核心只负责问**。
+   *
+   * 存的物理位置是 `traits['fantasy-core:xxx']`——**这个前缀只有这里认识**，
+   * 核心用的是短名（`magicAtk`），永远看不到命名空间。
+   */
+  unitStats: {
+    /*
+     * `cycle` = "这个兵能切哪几种属性"（至尊法师的转属性）。
+     * 它也是魔法概念，同样不该是 `UnitTypeDef` 的具名字段。
+     */
+    keys: ['magicAtk', 'magicRes', 'element', 'weak', 'resist', 'cycle'],
+    get: (def, key) => def.traits?.[`fantasy-core:${key}`],
+    /* 写回：`customUnits` 的老数据修正要用（核心不自己拼键名） */
+    set: (def, key, value) => ({
+      ...def,
+      traits: { ...(def.traits ?? {}), [`fantasy-core:${key}`]: value },
+    }),
+  },
+
+  /*
    * 这个包的状态清单（2026-12-04 状态并表 第 2 步）。
    *
    * 定义还在上面原处（各状态夹在自己那段说明旁边），这里只声明**归属**：
@@ -3828,7 +3920,34 @@ export const FANTASY: Expansion = {
     '英雄第一次招募要额外付解锁费，解锁后永久开放；圣剑勇者与邪龙王需要同时开「信息化」。',
   // 只有法则包有钩子（开局写一条战报，让玩家确认法则生效）。
   // 合并之后它就是整包的钩子——四组兵种本来就没有钩子。
-  hooks: CORE.hooks,
+  /*
+   * 2026-12-05：魔法/元素/护壁的**结算**也归奇想包了。
+   *
+   * 以前这三步写死在核心 `computeDamage` 里（`magicDamageOf` + `applyElementMul`
+   * + 护壁能力）。现在核心只做「物理 + 扣甲」，然后调这个钩子。
+   *
+   * 为什么走扩展钩子而不是做成能力：做成能力会让**兵种的 `abilities` 多一条**
+   * ——规则书里数值印一列、能力又印一条，自定义兵种时还多看到一个能力。
+   * 用户 2026-12-04 明确要"不走能力"的办法，`extraTrueDamage` 就是那个办法。
+   */
+  hooks: {
+    ...CORE.hooks,
+    extraTrueDamage: (c) => fantasyExtraTrueDamage(c),
+    /*
+     * 属性精研·暗的放大：预览和技能评分走这条（实际结算在 `extraTrueDamage` 里）。
+     *
+     * 两处共用 `amplifyMagic`，**只有一份 ×1.5 的写法**。
+     */
+    modifyExtraSegment: ({ state, attacker, defender, extra, hasAbility }) =>
+      amplifyMagic({
+        state,
+        attacker,
+        defender,
+        magic: extra,
+        utype: (st, id) => st.unitTypes[id]!,
+        hasAbility,
+      }),
+  },
   abilities: CORE.abilities,
   // 留痕种类也必须一起并进来：哥布林陷阱（gb-mine）原来挂在荒兽包上。
   // 漏了它不会报错，只会"陷阱师埋了雷、敌人踩上去什么也不发生"——

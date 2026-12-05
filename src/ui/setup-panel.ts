@@ -701,7 +701,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         ? `<div class="chip-row ai-level-row">
             <button class="chip ${aiLevelOn && config.aiLevel === 'basic' ? 'active' : ''}" data-ailevel="basic" title="只想着往前推：不算对面能打到哪，也不挑交换比">初级 AI</button>
             <button class="chip ${aiLevelOn && config.aiLevel === 'tactic' ? 'active' : ''}" data-ailevel="tactic" title="在高级的评估之上再挂三套战术：速攻压制、骚扰消耗、弃城爆发——打法会随局面换档">中级 AI</button>
-            <button class="chip ${aiLevelOn && config.aiLevel === 'advanced' ? 'active' : ''}" data-ailevel="advanced" title="v3 内核（core/ai-v3.ts，2026-11-22 起接替原高级 AI）：远期目标规划 + 威胁范围、换子价值、现金预算、英雄技优先级，产兵按产能放开">高级 AI</button>
+            <button class="chip ${aiLevelOn && config.aiLevel === 'advanced' ? 'active' : ''}" data-ailevel="advanced" title="v3 内核（core/ai-v3.ts，2026-11-22 起接替原高级 AI）：远期目标规划 + 威胁范围、换子价值、现金预算、技能优先级，产兵按产能放开">高级 AI</button>
             ${
               netAllowed
                 ? `<button class="chip is-brain ${netOn ? 'active' : ''}" data-aibrain="net" title="自博弈训练出来的策略网络。自带全视野：开雾也看得见你的全部部队；只会一种打法节奏，没有档位">测试 AI · 全视野</button>`

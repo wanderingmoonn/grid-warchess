@@ -1,14 +1,14 @@
 // @ts-nocheck
 import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, heroSkillsOf, unitYield, idx, abilityApi, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance, visionOf, attacksPerTurn, effectiveRange } from '../../../src/core/rules.ts';
+import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, activeSkillsOf, unitYield, idx, abilityApi, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance, visionOf, attacksPerTurn, effectiveRange } from '../../../src/core/rules.ts';
 import { distBetweenUnits } from '../../../src/core/query.ts';
 import { cultivationRank, getAgingYears, setCultivationExp } from '../../../src/core/cultivation-packs.ts';
 import { SPIRIT_STONE } from '../../../src/core/cultivation/resources.ts';
 import { nextUpgradeCost } from '../../../src/core/config.ts';
 // GameState 只在 nextTurn/unitOf 的签名里当类型用；@ts-nocheck 关掉了检查，
 // 但漏了真 import 的话，将来取消 nocheck 会一次冒出十几个报错。
-import type { GameState } from '../../../src/core/types.ts';
+import type { GameState, Unit } from '../../../src/core/types.ts';
 import { skillsOf } from '../../../src/core/query.ts';
 import {
   getExp,
@@ -69,7 +69,7 @@ import { CULTIVATION_ABILITIES } from '../../../src/core/cultivation/abilities/i
 import { CORE_ABILITIES } from '../../../src/core/abilities.ts';
 import { CULTIVATOR_SKILL_UNLOCKS } from '../../../src/core/cultivation/skills/unlocks.ts';
 import { CULTIVATOR_ABILITY_UNLOCKS } from '../../../src/core/cultivation/abilities/unlocks.ts';
-import { SKILL_EFFECTS, SKILL_PREVIEWERS } from '../../../src/core/skill-hooks.ts';
+import { effectHandlerOf, implOf, skillDeclOf } from '../../../src/core/skill-decl.ts';
 import { TELEPORT_COST, TELEPORT_RIFT_LOG } from '../../../src/core/cultivation/skills/teleport-swap.ts';
 import { SPRING_HP_PER_STONE } from '../../../src/core/cultivation/skills/spirit-spring.ts';
 import { sectLegacyMul, sectRecruitStone } from '../../../src/core/cultivation/sect.ts';
@@ -594,7 +594,7 @@ export function run() {
       x: 5, y: 5, hp: 28, kills: 0, moved: true, acted: false,
     });
     const tower = s.units.find((u) => u.id === 't-tower')!;
-    const skillOf = () => heroSkillsOf(s, tower).find((k) => k.def.id === 'tower-charge')!;
+    const skillOf = () => activeSkillsOf(s, tower).find((k) => k.def.id === 'tower-charge')!;
 
     s.players.A.res = { [SPIRIT_STONE]: 0 };
     assert.equal(skillOf().ready, false, '0 灵石时不该显示为可放');
@@ -649,7 +649,7 @@ export function run() {
       }
       for (const sk of u.skills ?? []) {
         assert.ok(
-          SKILL_EFFECTS[sk.effect],
+          effectHandlerOf(implOf(sk)),
           `${u.name} 的技能「${sk.name}」指向的 effect「${sk.effect}」没有实现`,
         );
       }
@@ -665,7 +665,7 @@ export function run() {
 
     // 升级自动领悟的技能也要有实现
     for (const { skill } of CULTIVATOR_SKILL_UNLOCKS) {
-      assert.ok(SKILL_EFFECTS[skill.effect], `升级领悟的「${skill.name}」没有实现`);
+      assert.ok(effectHandlerOf(implOf(skill)), `升级领悟的「${skill.name}」没有实现`);
     }
 
     // 升级自动获得的能力：id 必须真的注册进 CULTIVATION_ABILITIES，
@@ -1321,7 +1321,7 @@ export function run() {
     place2(s, 'A', 'militia', 6, 5); // 源侧
     place2(s, 'B', 'militia', 10, 5); // 落点侧（落点 9,5）
 
-    const previewer = SKILL_PREVIEWERS['teleport-swap'];
+    const previewer = skillDeclOf('teleport-swap')!.preview!;
     assert.ok(previewer, '传送阵要注册落点预览，否则瞄准时什么都看不到');
     const set = new Set(previewer!({ state: s, view: s, self: arr, target: { x: 9, y: 5 } }));
     // 矢量 (4,0)：阵和源侧单位 +4，落点侧单位 −4
@@ -1500,7 +1500,7 @@ export function run() {
     s.current = 'A';
     const spring = place2(s, 'A', 'cultivation-spirit-spring', 5, 5);
     const whole = place2(s, 'A', 'qi-cultivator', 4, 5); // 满血
-    const skillOf = () => heroSkillsOf(s, spring).find((k) => k.def.id === 'spring-surge')!;
+    const skillOf = () => activeSkillsOf(s, spring).find((k) => k.def.id === 'spring-surge')!;
 
     s.players.A.res = { [SPIRIT_STONE]: 0 };
     assert.equal(skillOf().ready, false, '一块灵石都没有时按钮该是灰的');
@@ -2637,7 +2637,7 @@ export function run() {
     foe.hp = 100;
 
     setMana(mage, PALM_THUNDER_COST - 1);
-    const skill = heroSkillsOf(s, mage).find((k) => k.def.id === 'palm-thunder')!;
+    const skill = activeSkillsOf(s, mage).find((k) => k.def.id === 'palm-thunder')!;
     assert.equal(skill.ready, false, '灵力不足时不该显示就绪');
     assert.ok(skill.notReadyReason?.includes('灵力'), `理由要说灵力：${skill.notReadyReason}`);
 
@@ -3761,7 +3761,8 @@ export function run() {
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(3)); // 4 期
     teachSpell(mage, spellOf('yi-yuan-fu-shi')!);
-    rootFor(abilityApi.putStatus, mage, 2);
+    // 2026-12-04：`putStatus` 加了 `state`，`rootFor` 只收三参数的口子
+    rootFor((u, k, n) => abilityApi.putStatus(s, u, k, n), mage, 2);
     assert.ok(isRooted(mage), '先挂个定身');
 
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'yi-yuan-fu-shi' });
@@ -3784,8 +3785,9 @@ export function run() {
      * 这条用例现在验的是**真路径**：如果 putStatus 不挡负面，
      * 下面两条断言就会红。
      */
-    stunFor(abilityApi.putStatus, caster, 2);
-    rootFor(abilityApi.putStatus, caster, 2);
+    const put = (u: Unit, k: string, n: number) => abilityApi.putStatus(r.state, u, k, n);
+    stunFor(put, caster, 2);
+    rootFor(put, caster, 2);
     assert.ok(!isStunned(caster), '麻痹挂不上');
     assert.ok(!isRooted(caster), '定身挂不上');
 
@@ -3797,10 +3799,10 @@ export function run() {
      * 实际一条核心负面都挡不住。
      */
     for (const key of ['poison', 'burn', 'curse', 'slow']) {
-      assert.equal(abilityApi.putStatus(caster, key, 3), false, `负面「${key}」该被诸邪辟易挡住`);
+      assert.equal(abilityApi.putStatus(r.state, caster, key, 3), false, `负面「${key}」该被诸邪辟易挡住`);
     }
     // 增益不该被挡：挡了会变成"开了诸邪辟易就吃不了药"
-    assert.equal(abilityApi.putStatus(caster, 'spell-ti-shu', 2), true, '增益「体术」照常贴得上');
+    assert.equal(abilityApi.putStatus(r.state, caster, 'spell-ti-shu', 2), true, '增益「体术」照常贴得上');
   });
 
   test('破碎虚空：射程拉满、攻击次数翻倍', () => {
@@ -4696,7 +4698,7 @@ export function run() {
     teachSpell(mon, spellOf('spirit-breath')!);
     setQi(s, 6, 5, 100);
 
-    const card = heroSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath');
+    const card = activeSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath');
     assert.ok(card, '学会之后技能栏里要有它');
     assert.ok(card!.ready, `灵气和灵力都够，就该能点：${card!.notReadyReason}`);
 
@@ -4728,7 +4730,7 @@ export function run() {
     assert.equal(spiritBreathExp(100, 2), 8, '满灵气也只给上限那么多');
 
     setQi(s, 6, 5, SPIRIT_BREATH_MIN_QI - 1);
-    const card = heroSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath')!;
+    const card = activeSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath')!;
     assert.equal(card.ready, false, '灵气不够时不该是可点的');
     assert.ok(card.notReadyReason?.includes('灵气'), `理由要说灵气：${card.notReadyReason}`);
 
@@ -4908,7 +4910,7 @@ export function run() {
 
     const learned = cur.units.find((u) => u.id === qi.id)!;
     assert.equal(knownSpells(learned).length, 1);
-    assert.ok(heroSkillsOf(cur, learned).some((k) => k.def.id === 'palm-thunder'), '技能栏里能看到');
+    assert.ok(activeSkillsOf(cur, learned).some((k) => k.def.id === 'palm-thunder'), '技能栏里能看到');
 
     // 挪到静心阁旁边才能忘（走动是玩家自己的时间成本）
     learned.x = 3;
@@ -4917,7 +4919,7 @@ export function run() {
     assert.ok(r3.ok, r3.ok ? '' : r3.reason);
     const after = r3.state.units.find((u) => u.id === qi.id)!;
     assert.equal(knownSpells(after).length, 0, '忘掉了');
-    assert.ok(!heroSkillsOf(r3.state, after).some((k) => k.def.id === 'palm-thunder'), '技能栏里也没了');
+    assert.ok(!activeSkillsOf(r3.state, after).some((k) => k.def.id === 'palm-thunder'), '技能栏里也没了');
     assert.ok(r3.state.log.some((l) => l.text.includes('忘掉')), '战报要写');
 
     // 再忘一次：本来就不会了

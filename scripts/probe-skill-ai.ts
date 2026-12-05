@@ -17,7 +17,7 @@
 import { boardIdOf } from '../src/core/board.ts';
 import { abilityApi, applyAction } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { SKILL_AI_HINTS } from '../src/core/skill-hooks.ts';
+import { skillDeclOf } from '../src/core/skill-decl.ts';
 import type { SkillAiCtx } from '../src/core/skill-hooks.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 
@@ -108,7 +108,7 @@ console.log('技能 AI 提示探针\n');
 
 /* ── 1. 注册表 ──────────────────────────────────────────────────── */
 console.log('[1] 注册表');
-const hint = SKILL_AI_HINTS[EGG];
+const hint = skillDeclOf(EGG)?.ai;
 check('dragon-egg 已经有人注册提示（不再是核心里的 case）', !!hint);
 if (!hint) {
   console.log('\n没有提示，后面的用例没有意义');
@@ -190,7 +190,7 @@ console.log('\n[5] 兜底');
     threw = true;
   }
   // 抛错本身由核心的 try/catch 兜（记一次、按"不放"处理），这里只确认"确实会抛"这个前提，
-  // 真正的兜底在 ai.ts 的 heroSkillCandidate 里
+  // 真正的兜底在 ai.ts 的 skillCandidate 里
   check('坏掉的 api 会抛错——核心那边要靠 try/catch 兜（不是靠提示自己容错）', threw);
 }
 

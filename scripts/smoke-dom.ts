@@ -101,6 +101,7 @@ import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
 import { ROGUE_PROGRESS_KEY, loadRogueProgress } from '../src/storage/rogue.ts';
 import { RoomRequestGate, seatStorageKey, type RoomInfo, type RoomSeat, type RoomSnapshot, type RoomUpdate } from '../src/net/room.ts';
 import { createRoomSession } from '../src/net/room-session.ts';
+import { setUnitElementNow } from '../src/core/magic-fields.ts';
 
 const result = await build({
   entryPoints: ['src/main.ts'],
@@ -3120,6 +3121,7 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   let replayed = false;
   const close = openTitle(host, {
     hasSave: false,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => { started = true; },
     onRogue: () => {},
@@ -3154,6 +3156,7 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   // 重新挂一层来试导入：它是会撤层的
   const close2 = openTitle(host, {
     hasSave: true,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
     onRogue: () => {},
@@ -3172,6 +3175,7 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   // 复盘：同级的第三个入口，也是会撤层的那种（选完文件要看见棋盘）
   openTitle(host, {
     hasSave: true,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
     onRogue: () => {},
@@ -4987,14 +4991,14 @@ check('英雄面板：隐匿显示剩余发数，至尊法师显示当前属性'
   assert.ok((host.textContent ?? '').includes('回合回一发'), '要写清多久回一发');
 
   // ② 至尊法师：当前属性跟着运行时值走，攻 0 的兵必须把魔法段单独写出来
-  mage.element = 'dark';
+  setUnitElementNow(mage, 'dark');
   paint(mage);
   const dark = host.textContent ?? '';
   assert.ok(dark.includes('当前属性'), '要有一行「当前属性」');
   assert.ok(dark.includes('暗'), '显示的是运行时属性（切过之后是暗）');
   assert.ok(dark.includes('魔法段 ×1.5'), '暗形态要说明它干了什么');
   assert.ok(dark.includes('魔法攻击'), '攻 0 的兵不写魔法段，看着就像不会打人');
-  mage.element = 'fire';
+  setUnitElementNow(mage, 'fire');
   paint(mage);
   assert.ok((host.textContent ?? '').includes('火'), '切回火属性要跟着变');
 });
@@ -9509,6 +9513,7 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
    */
   const base = {
     hasSave: false,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
     onRogue: () => {},
@@ -12410,7 +12415,7 @@ check('首页更多：编辑器保留首页，导入与复盘入口仍能到达'
     const host = doc.createElement('div');
     let invoked = '';
     const close = openTitle(host, {
-      hasSave: true, version: 'test', onNew() {}, onContinue() {}, onRogue() {}, onTutorial() {}, onOnline() {}, onManual() {},
+      hasSave: true, version: 'test', saveVersion: 10, onNew() {}, onContinue() {}, onRogue() {}, onTutorial() {}, onOnline() {}, onManual() {},
       onEditor() { invoked = 'editor'; }, onImport() { invoked = 'import'; }, onReplay() { invoked = 'replay'; },
     });
     try {

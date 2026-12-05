@@ -137,7 +137,7 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, viewer?: 
     // 当前减伤是"此刻"的值：血一少，面板上的数字就该跟着涨，玩家才信这套机制
     const ward = Math.round(bodyWardPct(unit.hp, getMaxHp(state, unit)) * 100);
     lines.push(
-      `${BODY_WARD_LABEL}：当前减伤 ${ward}%（血越少越高，残血 50%；真元与持续伤害不受影响）`,
+      `${BODY_WARD_LABEL}：当前减伤 ${ward}%（血越少越高，残血 50%）`,
     );
     // 上面那行「境界加成」印的是纯境界值（不乘系数），体修的射程/移动是要折算的，
     // 所以这里把**折算后实际加到多少**也写出来，免得玩家对着 +1 的射程发呆。

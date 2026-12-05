@@ -25,7 +25,8 @@
 import type { GameState, PlayerId, SkillDef, UnitTypeDef } from '../types.ts';
 import { boardIdOf } from '../board.ts';
 import { earthH, earthW } from '../query.ts';
-import { registerSkillEffect, registerSkillReadyCheck, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
+import { addSkillPart } from '../skill-decl.ts';
+import type { SkillCtx } from '../skill-hooks.ts';
 import { canSeeTileOn } from '../query.ts';
 import { MOON_BOARD } from './moon.ts';
 import { MOON_CITY_PREFIX } from './settlement.ts';
@@ -214,7 +215,7 @@ export const MASS_DRIVER: UnitTypeDef = {
  * 这是整个太空包里唯一"从月球指向地球"的动作，所以 `board` 必须显式写成
  * 地球——不写的话界面会按施法者所在的月球去高亮，玩家点的是月面。
  */
-registerSkillTargetCells(MASS_DRIVER_SKILL, (c) => {
+addSkillPart(MASS_DRIVER_SKILL, 'targets', (c) => {
   /*
    * 用 `earthW` / `earthH` 而不是 `state.w` / `state.tiles`：后两个是"默认地球"
    * 的写法（多图护栏零容忍，见 `scripts/lint-boards.ts`）。这里要的确实是地球，
@@ -231,7 +232,7 @@ registerSkillTargetCells(MASS_DRIVER_SKILL, (c) => {
 });
 
 /** 就绪检查：定居点在、钱够。两者都写在理由里，玩家不用猜 */
-registerSkillReadyCheck(MASS_DRIVER_SKILL, (s, u) => {
+addSkillPart(MASS_DRIVER_SKILL, 'ready', (s, u) => {
   if (!lunarWorks(s, u.owner)) return '本方在月球上没有定居点，质量投射器不工作';
   if (s.players[u.owner].gold < MASS_DRIVER_FIRE_COST) {
     return `金币不足（要 ${MASS_DRIVER_FIRE_COST}）`;
@@ -239,7 +240,7 @@ registerSkillReadyCheck(MASS_DRIVER_SKILL, (s, u) => {
   return true;
 });
 
-registerSkillEffect(MASS_DRIVER_SKILL, (c: SkillCtx) => {
+addSkillPart(MASS_DRIVER_SKILL, 'run', (c: SkillCtx) => {
   const s = c.state;
   const self = c.self;
   const t = c.target;

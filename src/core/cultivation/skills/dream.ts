@@ -20,7 +20,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { distToUnit } from '../../query.ts';
 import { registerStatus } from '../../statuses.ts';
 import type { BoardId, PlayerId, Unit } from '../../types.ts';
@@ -107,63 +107,66 @@ registerManaReady(DREAM_ROWS);
 registerPreview(DREAM_ROWS);
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('dream', (c) => {
-  const p = spellCustom<Record<string, unknown>>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
-  const radius = MING_TIAN_DA_MENG_RADIUS;
+registerSkill({
+  id: 'dream',
+  run: (c) => {
+    const p = spellCustom<Record<string, unknown>>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
+    const radius = MING_TIAN_DA_MENG_RADIUS;
 
-  const caught = s.units.filter(
-    (u) => u.hp > 0 && (u.board ?? 'earth') === (self.board ?? 'earth') && distToUnit(c.state, self, u) <= radius,
-  );
-  if (caught.length <= 1) {
-    c.result.ok = false;
-    c.result.reason = '半径内没有别人，困不住谁';
-    return;
-  }
+    const caught = s.units.filter(
+      (u) => u.hp > 0 && (u.board ?? 'earth') === (self.board ?? 'earth') && distToUnit(c.state, self, u) <= radius,
+    );
+    if (caught.length <= 1) {
+      c.result.ok = false;
+      c.result.reason = '半径内没有别人，困不住谁';
+      return;
+    }
 
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
+    if (!paySpellCost(c, cost)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${cost} 点）`;
+      return;
+    }
 
-  /*
-   * 先全部拍快照，再统一挂状态。
-   *
-   * 快照要**拷贝**（`clone`）：存引用的话，梦里掉的血会把"入梦那一刻"也一起改掉——
-   * 醒来发现所有人都回到"只剩一滴血"的样子。这是个很容易写错又很难查的坑。
-   */
-  const snap: Record<string, DreamSnap> = {};
-  for (const u of caught) {
-    snap[u.id] = clone({
-      x: u.x,
-      y: u.y,
-      hp: u.hp,
-      board: u.board,
-      moved: u.moved,
-      acted: u.acted,
-      status: u.status ?? {},
-      custom: u.custom ?? {},
-    });
-  }
+    /*
+     * 先全部拍快照，再统一挂状态。
+     *
+     * 快照要**拷贝**（`clone`）：存引用的话，梦里掉的血会把"入梦那一刻"也一起改掉——
+     * 醒来发现所有人都回到"只剩一滴血"的样子。这是个很容易写错又很难查的坑。
+     */
+    const snap: Record<string, DreamSnap> = {};
+    for (const u of caught) {
+      snap[u.id] = clone({
+        x: u.x,
+        y: u.y,
+        hp: u.hp,
+        board: u.board,
+        moved: u.moved,
+        acted: u.acted,
+        status: u.status ?? {},
+        custom: u.custom ?? {},
+      });
+    }
 
-  for (const u of caught) {
-    u.status = { ...(u.status ?? {}), [DREAM_STATUS]: 99 };
-    u.custom = {
-      ...(u.custom ?? {}),
-      [DREAM_RING_KEY]: { cx: self.x, cy: self.y, radius, by: self.id } satisfies DreamRing,
+    for (const u of caught) {
+      u.status = { ...(u.status ?? {}), [DREAM_STATUS]: 99 };
+      u.custom = {
+        ...(u.custom ?? {}),
+        [DREAM_RING_KEY]: { cx: self.x, cy: self.y, radius, by: self.id } satisfies DreamRing,
+      };
+    }
+    self.custom = {
+      ...(self.custom ?? {}),
+      [DREAM_KEY]: { cx: self.x, cy: self.y, radius, owner: self.owner, snap } satisfies DreamRecord,
     };
-  }
-  self.custom = {
-    ...(self.custom ?? {}),
-    [DREAM_KEY]: { cx: self.x, cy: self.y, radius, owner: self.owner, snap } satisfies DreamRecord,
-  };
 
-  c.result.log = `${name}施放${skillName}：${caught.length} 人被拖进梦里，半径 ${radius} 格内走不出去`;
+    c.result.log = `${name}施放${skillName}：${caught.length} 人被拖进梦里，半径 ${radius} 格内走不出去`;
+  },
 });
 
 /** 这个单位身上的梦境边界（没被困就是 undefined） */

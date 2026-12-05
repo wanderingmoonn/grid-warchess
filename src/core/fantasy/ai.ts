@@ -1,4 +1,4 @@
-import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import type { GameState, PlayerId, Unit, UnitTypeDef } from '../types.ts';
 
 /**
  * 「国王 + 精英骑兵」的采购配合：王命每回合把身边的精英骑兵晋成皇家骑兵。

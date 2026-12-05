@@ -146,18 +146,26 @@ export interface AbilityApi {
   /** 能不能被治疗（机械单位不行） */
   canBeHealed(s: GameState, u: Unit): boolean;
   /**
-   * 贴一层持续状态。
+   * 贴一层持续状态。**扩展贴状态只走这一条路。**
    *
-   * `key` 是**任意已注册的状态 id**：内置的（中毒/灼烧/减速/诅咒/咒缚）和扩展用
-   * `registerStatus` 注册的都算。以前这里写死了 5 个字面量，导致扩展能注册状态
-   * 却贴不上去——注册表对外开着，入口却是关的。
+   * `key` 是**任意已注册的状态 id**：核心的（减速）和各扩展用 `registerStatus`
+   * 注册的都算，例如奇想包的中毒/灼烧/诅咒，修真包的麻痹/定身/迟缓/熔甲，
+   * 黑暗动乱的虚弱。以前这里写死了 5 个字面量，导致扩展能注册状态却贴不上去——
+   * 注册表对外开着，入口却是关的。
    *
-   * 没注册过的 id 会当场抛错，而不是静默什么都不发生：贴错一个名字查起来
-   * 比崩一次难得多。
+   * `s` 是**2026-12-04 补的**（见 `docs/PLAN-T3-PUTSTATUS-STATE.md`）。
+   * 不带它的时候查不了兵种的能力等级免疫（`immuneDebuffTier`），于是
+   * "能不能贴状态"有两个答案：核心贴会判免疫，扩展贴不判。
+   * 现在两边都过 `putStatusOn` 同一道门。
+   *
+   * 判三件事，任一不过就返回 false、什么都不写：
+   *   ① 这条状态注册过没有（没注册**当场抛错**，不静默）；
+   *   ② 目标兵种有没有「免疫 N 级负面」；
+   *   ③ 目标身上有没有「诸邪辟易」这类挡负面的状态。
    *
    * 返回是否真的贴上了（已有同等或更多的回合数时返回 false，战报就不要报了）。
    */
-  putStatus(target: Unit, key: string, turns: number): boolean;
+  putStatus(s: GameState, target: Unit, key: string, turns: number): boolean;
   /** 点燃一层；返回当前层数，到顶就返回 0 */
   addBurnLayer(target: Unit): number;
   /**
@@ -398,13 +406,17 @@ export const DAMAGE_STAGE = {
   /** 游骑：拉开 +3，被贴 −3 */
   rangeFlat: 600,
   
-  // 把 600~700 之间切成几段，给未来留空槽 ──
-  postRange: 610,     // 游骑之后、魔法之前
-  postMagic: 650,     // 魔法之后、属性之前
-  postElement: 680,   // 属性之后、同源护壁之前
-
-  /** 同源护壁：同一属性的伤害减半（在属性弱点之后） */
-  elementMul: 700,
+  /*
+   * 游骑之后、魔法之前。
+   *
+   * **防空 / 对空**（`anti-air` / `anti-air-2`）挂在这里：
+   * "先翻倍再减护甲"，所以要排在扣甲之前。
+   *
+   * 2026-12-05 删掉了 `postMagic: 650` / `postElement: 680` / `elementMul: 700`
+   * ——魔法、元素倍率、同源护壁都搬进奇想包了，这三个阶段**一个能力都没挂**，
+   * 留着只会让人以为这里还算魔法。
+   */
+  postRange: 610,
 
   /**
    * 最终伤害倍率：这里改的是"落到自己身上的这一下"（减伤、易伤）。
@@ -791,7 +803,17 @@ export interface AuraSpec {
   maxLayers?: number;
 }
 
-export type BaseStatKey = 'ownArmor' | 'magicResistance' | 'finalMove';
+/**
+ * 能力可以改的三个基础属性。
+ *
+ * ⚠️ **这里不许出现具体玩法概念的名字**（`magicResistance` 曾经就是，2026-12-05 改掉）。
+ * 这三个键的含义：
+ *   · `ownArmor`     —— 自己身上的护甲（不含地形/光环）
+ *   · `extraResist`  —— **第二道抗性**。核心只知道"有些伤害不吃护甲、只被一个数平减"，
+ *                       至于那个数叫魔抗还是别的，核心不管。现在用它的是奇想包的魔抗。
+ *   · `finalMove`    —— 最终移动力
+ */
+export type BaseStatKey = 'ownArmor' | 'extraResist' | 'finalMove';
 
 export interface BaseStatModifier {
   label: string;

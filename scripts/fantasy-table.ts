@@ -25,6 +25,7 @@ import {
 } from '../src/core/unit-value.ts';
 import type { UnitTypeDef } from '../src/core/types.ts';
 import { packMap } from './lib/fantasy-observed.ts';
+import { magicAtkOfDef, magicResOfDef } from '../src/core/magic-fields.ts';
 
 const PUSH = { tempo: 1, visionCoverage: 0.4, fog: true };
 const TURTLE = { tempo: -1, visionCoverage: 0.4, fog: true };
@@ -153,7 +154,7 @@ lines.push(head, sep);
 uniq.forEach((r, i) => {
   const d = r.d;
   lines.push(
-    `| ${i + 1} | ${d.name} | ${d.id} | ${r.pack} | ${d.era} | ${d.cost} | ${d.atk} | ${d.magicAtk ?? 0} | ${d.maxHp} | ${d.armor} | ${d.magicRes ?? 0} | ${d.move} | ${d.vision} | ${d.range ?? 1} | ${d.burst ?? 1} | ${f2(r.ability)} | ${n(r.dps)} | ${n(r.ehp)} | ${n(r.power)} | ${n(r.push)} | ${n(r.turtle)} | ${f2(r.eff)} | ${n(Math.min(26, r.eff * 3))}${r.eff * 3 >= 26 ? '★' : ''} | ${effRank.get(d.id) ?? '—'} | ${r.note} |`,
+    `| ${i + 1} | ${d.name} | ${d.id} | ${r.pack} | ${d.era} | ${d.cost} | ${d.atk} | ${magicAtkOfDef(d)} | ${d.maxHp} | ${d.armor} | ${magicResOfDef(d)} | ${d.move} | ${d.vision} | ${d.range ?? 1} | ${d.burst ?? 1} | ${f2(r.ability)} | ${n(r.dps)} | ${n(r.ehp)} | ${n(r.power)} | ${n(r.push)} | ${n(r.turtle)} | ${f2(r.eff)} | ${n(Math.min(26, r.eff * 3))}${r.eff * 3 >= 26 ? '★' : ''} | ${effRank.get(d.id) ?? '—'} | ${r.note} |`,
   );
 });
 
@@ -210,8 +211,8 @@ for (const r of uniq) {
   const d = r.d;
   csv.push(
     [
-      d.name, d.id, r.pack, d.era, d.category, d.cost, d.atk, d.magicAtk ?? 0, d.maxHp, d.armor,
-      d.magicRes ?? 0, d.move, d.vision, d.range ?? 1, d.burst ?? 1, f2(r.ability), r.dps.toFixed(1),
+      d.name, d.id, r.pack, d.era, d.category, d.cost, d.atk, magicAtkOfDef(d), d.maxHp, d.armor,
+      magicResOfDef(d), d.move, d.vision, d.range ?? 1, d.burst ?? 1, f2(r.ability), r.dps.toFixed(1),
       r.ehp.toFixed(1), r.power.toFixed(1), r.push.toFixed(1), r.turtle.toFixed(1), f2(r.eff),
       effRank.get(d.id) ?? '', r.note,
     ].join(','),

@@ -29,7 +29,8 @@ import type { BoardId, GameState, PlayerId, SkillDef, Unit } from '../types.ts';
 import { boardIdOf, boardOf } from '../board.ts';
 import { idxOn, tileAtOn } from '../query.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
-import { registerSkillEffect, registerSkillTargetCells, type SkillCtx } from '../skill-hooks.ts';
+import { registerSkill } from '../skill-decl.ts';
+import type { SkillCtx } from '../skill-hooks.ts';
 import { stationSurfaceBoard } from './station.ts';
 
 export const ORBITAL_DROP_EFFECT = 'orbital-drop';
@@ -179,6 +180,6 @@ export function installOrbitalDrop(deps: {
   visibleTilesOn: (s: GameState, owner: PlayerId, board: BoardId) => Set<number>;
 }): void {
   visibleQuery = deps.visibleTilesOn;
-  registerSkillTargetCells(ORBITAL_DROP_EFFECT, targetCells);
-  registerSkillEffect(ORBITAL_DROP_EFFECT, effect);
+  // 2026-12-04 技能合表：选点和结算收进一条声明
+  registerSkill({ id: ORBITAL_DROP_EFFECT, targets: targetCells, run: effect });
 }

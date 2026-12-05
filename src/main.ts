@@ -94,7 +94,7 @@ import {
   disbandRefundOf,
   eggSpots,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   hasQuit,
   incomeOf,
   isAirborne,
@@ -135,7 +135,8 @@ import {
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
 import { loadCustomUnits } from './core/customUnits.ts';
-import { createMatch, DEFAULT_CONFIG, normalizePlayerNames, randomSeed } from './core/setup.ts';
+import { createMatch, DEFAULT_CONFIG, randomSeed } from './core/setup.ts';
+import { CURRENT_VERSION, adoptRemoteState } from './core/save-migrate.ts';
 import { PLAYER_ORDER, seatsOf } from './core/types.ts';
 import type { Action, BoardId, City, CombatDefeats, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
@@ -239,7 +240,7 @@ import {
   suspendSaves,
 } from './storage/save.ts';
 import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
-import { SKILL_PREVIEWERS, SKILL_TARGET_CELLS } from './core/skill-hooks.ts';
+import { skillDeclOf } from './core/skill-decl.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
 import { applyUiTheme, currentUiMotionPreference, installUiConsole, UI_MOTION_EVENT } from './ui/theme.ts';
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
@@ -1970,7 +1971,8 @@ function refreshSelection(): void {
 
     const caster = state.units.find(u => u.id === boardOperation.pendingSkill?.unitId);
     const skillId = boardOperation.pendingSkill.skillId;
-    const previewer = SKILL_PREVIEWERS[skillId];
+    // C-5：预览器按技能 id 查（以前也是 id，现在走声明表）
+    const previewer = skillDeclOf(skillId)?.preview;
 
     if (caster) {
       /*
@@ -1985,7 +1987,7 @@ function refreshSelection(): void {
          * 先点亮**可落点的范围圈**。
          *
          * 两条来源，谁有就用谁：
-         *   1. 技能登记过"合法落点"（`SKILL_TARGET_CELLS`，陨卵就是这种）——
+         *   1. 技能登记过"合法落点"（声明里的 `targets`，陨卵就是这种）——
          *      直接把它给的那一片点亮。这是玩家判断"9 格边界在哪"的唯一线索。
          *      2026-11-09 我合 main.ts 时以为这张表没人读，整段删了，
          *      结果陨卵在界面上没有射程圈；这次连"点空地也能放"一起补回来。
@@ -1995,8 +1997,9 @@ function refreshSelection(): void {
          * 点亮只影响观感：选点型的点击判定不查 `aimTiles`（见 skill-aim.ts），
          * 所以"圈外的格子点了会失败"这件事仍然由规则层给说法。
          */
-        const skillDef = heroSkillsOf(state, caster).find((k) => k.def.id === skillId)?.def;
-        const cellsOf = skillDef ? SKILL_TARGET_CELLS[skillDef.effect] : undefined;
+        const skillDef = activeSkillsOf(state, caster).find((k) => k.def.id === skillId)?.def;
+        /* C-5：可选格按技能 id 查（这里传 skillDef.castEffect 是因为……见下） */
+        const cellsOf = skillDef ? skillDeclOf(skillDef.id)?.targets : undefined;
         if (cellsOf && skillDef) {
           /*
            * 选点格按**技能自己声明的那张图**：缺省是施法者所在的图，
@@ -3203,9 +3206,9 @@ function fireAtBridge(unitId: string, { x, y }: { x: number; y: number }): boole
  * 放完一次技能之后，还能不能接着放同一个。
  *
  * 两个条件缺一不可：
- *   · 技能声明了 `multiCast` —— 没声明的技能，`doHeroSkill` 的 `skillTurn`
+ *   · 技能声明了 `multiCast` —— 没声明的技能，`castSkill` 的 `skillTurn`
  *     会拒掉同一回合的第二次；
- *   · `heroSkillsOf` 说它 `ready` —— 冷却、充能、`SKILL_READY_CHECKS`
+ *   · `activeSkillsOf` 说它 `ready` —— 冷却、充能、技能声明里的 `ready`
  *     全都走这一条。剑气纵横就靠最后那一项：攻击次数没打完才 ready。
  *
  * 修的是"每次放完技能都掉回普通操作"这件事。高等级剑修一回合能挥好几下，
@@ -3215,7 +3218,7 @@ function fireAtBridge(unitId: string, { x, y }: { x: number; y: number }): boole
 function canRepeatSkill(unitId: string, skillId: string): boolean {
   const u = state.units.find((x) => x.id === unitId);
   if (!u) return false;
-  const info = heroSkillsOf(state, u).find((k) => k.def.id === skillId);
+  const info = activeSkillsOf(state, u).find((k) => k.def.id === skillId);
   if (!info) return false;
   return info.def.multiCast === true && info.ready;
 }
@@ -4257,7 +4260,7 @@ function handleAction(act: string, el: HTMLElement): void {
        *
        * 为什么要在这里读而不是把值写进 state：面板每次渲染都会重建 DOM，
        * 而玩家打字不触发渲染——值就存在那个 input 里，点"施放"那一刻才取。
-       * 取不到（空着）就交给规则层拒：理由文案在 `doHeroSkill` 里统一给。
+       * 取不到（空着）就交给规则层拒：理由文案在 `castSkill` 里统一给。
        */
       const inputEl = el.parentElement?.querySelector<HTMLInputElement>('.skill-input');
       const inputValue = inputEl ? inputEl.value : undefined;
@@ -4278,7 +4281,7 @@ function handleAction(act: string, el: HTMLElement): void {
         // 旧代码直接进——攻击次数用完之后点技能按钮，会进到一个"点哪都失败"
         // 的模式里。以前这个问题很轻（点一次失败就退回普通操作），现在
         // 连发模式要和它共存，就必须把这道门先关上。
-        if (unit && !heroSkillsOf(state, unit).find(k => k.def.id === skillId)?.ready) {
+        if (unit && !activeSkillsOf(state, unit).find(k => k.def.id === skillId)?.ready) {
           toast(skillDef.notReadyReason ?? `${skillDef.name} 现在还不能放`);
           return;
         }
@@ -4290,7 +4293,7 @@ function handleAction(act: string, el: HTMLElement): void {
          * `switchBoard` 会清掉 `pendingSkill`，所以顺序不能反过来。
          */
         if (targeting === 'point' && unit) {
-          const fn = SKILL_TARGET_CELLS[skillDef.effect];
+          const fn = skillDeclOf(skillDef.id)?.targets;
           const res = fn?.({ state, board: boardIdOf(unit), self: unit, skill: skillDef }, abilityApi);
           const want = res && !Array.isArray(res) ? res.board : undefined;
           if (want && want !== activeBoardId && hasBoard(state, want)) switchBoard(want);
@@ -5467,6 +5470,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
     // 第一次来（没打过一局、也没看过教程）：把教程摆成主按钮
     firstVisit: !hasRealSave && !tutorialSeen(),
     version: BUILD_VERSION,
+    saveVersion: CURRENT_VERSION,
     onNew: newGameFlow,
     onRogue: openRoguelike,
     onTutorial: showTutorialPicker,
@@ -8393,8 +8397,14 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   setSaveScope(seat.code);
   dropHeatFlash();
   replaceMatchState(snapshot.state);
-  // 云端房间可能是老版本建的，"我方/敌方"这种旧默认名顺手换掉
-  normalizePlayerNames(state);
+  /*
+   * 云端房间可能是老版本建的，"我方/敌方"这种旧默认名要换掉。
+   *
+   * **2026-12-04**：这句原来是手写的 `normalizePlayerNames(state)`，
+   * 是"老存档兼容"被抄到第二处的地方。现在统一走 `adoptRemoteState`
+   * （转给 `core/save-migrate.ts` 的整条链），和本地读档同一个答案。
+   */
+  adoptRemoteState(state);
   // 房间里的这一局记不记，看它自己的配置；换了局就得重开一个记录器
   resetRecorder();
   /*
@@ -8982,7 +8992,7 @@ boardEl.addEventListener('mousemove', (event) => {
     const key = `${coords.x},${coords.y}`;
     if (key !== boardOperation.skillAimKey) {
       const caster = state.units.find((u) => u.id === pending.unitId);
-      const previewer = SKILL_PREVIEWERS[pending.skillId];
+      const previewer = skillDeclOf(pending.skillId)?.preview;
       if (caster && previewer) {
         boardOperation.skillAimKey = key;
         skillThreatTiles = previewer({
@@ -9045,7 +9055,7 @@ boardEl.addEventListener('mouseover', (e) => {
   if (key === boardOperation.skillAimKey) return;
 
   const caster = state.units.find((u) => u.id === pending.unitId);
-  const previewer = SKILL_PREVIEWERS[pending.skillId];
+  const previewer = skillDeclOf(pending.skillId)?.preview;
   if (!caster || !previewer) return;
   boardOperation.skillAimKey = key;
   skillThreatTiles = previewer({ state, board: boardIdOf(caster), self: caster, target: { x, y } });
@@ -9060,7 +9070,7 @@ boardEl.addEventListener('mouseout', (e) => {
   // 离开棋盘不清空，而是退回"基础范围"（落点=自己）。技能还端着，
   // 射程就该一直看得见——清空会让人误以为技能已经取消了。
   const caster = state.units.find((u) => u.id === boardOperation.pendingSkill!.unitId);
-  const previewer = SKILL_PREVIEWERS[boardOperation.pendingSkill.skillId];
+  const previewer = skillDeclOf(boardOperation.pendingSkill.skillId)?.preview;
   boardOperation.skillAimKey = '';
   skillThreatTiles =
     caster && previewer
@@ -9161,15 +9171,32 @@ function dropStaleSelfControl(): void {
 
 let resuming = false;
 try {
+  /*
+   * 存档读不开时（版本太老/格式认不出），`loadMatch` 会留一份备份并派发这个事件。
+   * **必须有人接**：只写日志的话玩家什么也看不到，只会觉得"我的局消失了"。
+   * 挂在这里而不是 `save.ts` 里直接 toast，是因为存档层不该依赖界面。
+   */
+  if (typeof window !== 'undefined') {
+    window.addEventListener('warchess:save-unreadable', (e) => {
+      const detail = (e as CustomEvent<{ kept: boolean; msg: string }>).detail;
+      toast(detail?.msg ?? '上一局存档读不开了，已经留了备份。');
+    });
+  }
   // 先看看上次是不是在某个房间里：是的话要先把存档作用域切过去，再读草稿
   resuming = resumeRoom();
 
-  // 旧版本存档结构已经变了，直接丢掉重新开局
-  if (state.version !== 4) {
-    clearMatch();
-    detachRoom();
-    replaceMatchState(createMatch(DEFAULT_CONFIG, randomSeed(), loadCustomUnits()));
-    resuming = false;
+  /*
+   * 存档版本对不上就不再"丢掉重开"了（2026-12-04，旧存档修改器）。
+   *
+   * 以前这里是 `if (state.version !== 4) { clearMatch(); 重开一局 }`——
+   * 等于**每发一次版，玩家那一局就没了**。现在版本升级由
+   * `core/save-migrate.ts` 的迁移链负责，读档那一刻已经升到最新的了；
+   * 走不到"版本不对"的，只有"太老/认不出"，那时 `loadMatch` 会返回 null，
+   * 下面自然就是新开一局——那种情况才该重开，而且不是因为我们改了版。
+   */
+  if (state.version !== CURRENT_VERSION) {
+    // 真走到了这里说明有别的入口塞进来一份没迁移过的局面：报出来，别静默
+    console.warn(`[存档] 局面版本 ${state.version} 不是当前版本 ${CURRENT_VERSION}，可能有入口绕过了读档收口`);
   }
 
   const patched = resuming ? 0 : repairLoadedState();

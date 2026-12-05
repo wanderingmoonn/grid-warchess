@@ -23,6 +23,8 @@ import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, t
 import { validateFixedMap } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
+import { CURRENT_VERSION } from './save-migrate.ts';
+import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
 import type { City, ExtraSeat, GameState, MatchConfig, PlayerId, SeatCount, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
@@ -749,7 +751,9 @@ export function createMatch(
   }
 
   const state: GameState = {
-    version: 4,
+    version: CURRENT_VERSION,
+    // 记下"是哪一版程序开的局"，读档出问题时用来区分是迁移器 bug 还是老程序写的
+    writtenBy: BUILD_VERSION,
     seed,
     config: {
       facilityRules: config.facilityRules ?? 'neutral',

@@ -27,12 +27,13 @@
  */
 
 import { earthW, earthH } from './query.ts';
+import { magicAtkOfDef } from './magic-fields.ts';
 import type { Expansion } from './expansions.ts';
 import { DAMAGE_STAGE, HIT_STAGE, STRIKE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import type { AbilityDef } from './abilities.ts';
 import type { Action, BoardId, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
-import { registerSkillAi, registerSkillEffect } from './skill-hooks.ts';
+import { addSkillPart } from './skill-decl.ts';
 import { boardIdOf } from './board.ts';
 import { registerStatus, claimStatuses } from './statuses.ts';
 import { sameTeam } from './query.ts';
@@ -320,7 +321,7 @@ function isDevourBanned(type: string): boolean {
   return type === FUNERARY_URN || type === IMPERIAL_STELE || type === SLUMBER;
 }
 
-registerSkillEffect('soul-devour', (c) => {
+addSkillPart('soul-devour', 'run', (c) => {
   const t = c.target;
   if (!t) {
     c.result.ok = false;
@@ -370,7 +371,7 @@ registerSkillEffect('soul-devour', (c) => {
  * 挑谁：**境界最低的优先**，境界一样挑最便宜的——和设计里"从低级开始清理"一致。
  * 返回 200 分：这是保命动作，压过普攻（≈89），但不如"必须做"（1000）。
  */
-registerSkillAi('soul-devour', (c) => {
+addSkillPart('soul-devour', 'ai', (c) => {
   const left = yearsLeft(c.unit);
   if (left > STARVE_LEFT) return null;
   const nearFoes = c.foes.filter((f) => dist(f, c.unit) <= 8).length;
@@ -698,7 +699,7 @@ function inShadowCell(state: GameState, x: number, y: number, board?: string): b
  *     **跳完也能走**——它和普通移动不是同一个额度，所以这里不碰 `moved`；
  *   · 冷却 1 个自己的回合（等于每回合一次），另由 `skillTurn` 兜住"一回合一次"。
  */
-registerSkillEffect('shadow-step', (c) => {
+addSkillPart('shadow-step', 'run', (c) => {
   const t = c.target;
   if (!t) {
     c.result.ok = false;
@@ -924,7 +925,7 @@ function escortOf(c: UnitAiCtx, target: Unit): number {
 /** 威胁大小：能打出多少伤害（物攻 + 法攻），血越少越"好欺负"只是附加项 */
 function threatOf(c: UnitAiCtx, u: Unit): number {
   const d = c.state.unitTypes[u.type];
-  return (d?.atk ?? 0) + (d?.magicAtk ?? 0);
+  return (d?.atk ?? 0) + (d ? magicAtkOfDef(d) : 0);
 }
 
 /**
@@ -2661,7 +2662,6 @@ registerStatus({
   from: 'dark-turmoil',
   /* 同时改移动和攻击，排在减速（300）之后，免得和减速叠的时候顺序不定 */
   order: 350,
-  debuffTier: 2,
   modifyMove: (_s, _u, _val, move) => Math.max(1, Math.round(move * 0.7)),
   modifyAtk: (_s, _u, _val, atk) => Math.max(0, Math.round(atk * 0.7)),
 });
@@ -3736,7 +3736,6 @@ registerStatus({
   tier: 3,
   from: 'dark-turmoil',
   order: 900,
-  debuffTier: 3,
 });
 
 /**

@@ -36,13 +36,13 @@ export const CHILL_HIT: AbilityDef = {
       {
         stage: HIT_STAGE.status,
         apply: (c) => {
-          if (c.api.putStatus(c.target, 'chill', ARTIFACT_DEBUFF_TURNS)) c.touched.push('迟缓');
+          if (c.api.putStatus(c.state, c.target, 'chill', ARTIFACT_DEBUFF_TURNS)) c.touched.push('迟缓');
         },
       },
     ],
     // 溅射受害者：只挂状态，不写战报（一场 AOE 冻三个人不该刷三行）
     onSplash: (c) => {
-      c.api.putStatus(c.victim, 'chill', ARTIFACT_DEBUFF_TURNS);
+      c.api.putStatus(c.state, c.victim, 'chill', ARTIFACT_DEBUFF_TURNS);
     },
   } satisfies AbilityHooks,
 };
@@ -59,12 +59,12 @@ export const SUNDER_HIT: AbilityDef = {
       {
         stage: HIT_STAGE.status,
         apply: (c) => {
-          if (c.api.putStatus(c.target, 'sunder', ARTIFACT_DEBUFF_TURNS)) c.touched.push('熔甲');
+          if (c.api.putStatus(c.state, c.target, 'sunder', ARTIFACT_DEBUFF_TURNS)) c.touched.push('熔甲');
         },
       },
     ],
     onSplash: (c) => {
-      c.api.putStatus(c.victim, 'sunder', ARTIFACT_DEBUFF_TURNS);
+      c.api.putStatus(c.state, c.victim, 'sunder', ARTIFACT_DEBUFF_TURNS);
     },
   } satisfies AbilityHooks,
 };

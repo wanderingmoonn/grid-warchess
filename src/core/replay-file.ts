@@ -188,7 +188,14 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
   return { config, exact: false, warns };
 }
 
-/** 种子复盘补齐旧装甲局的前置，按原兵种池排除因此新增的兵种。 */
+/**
+ * 种子复盘补齐旧装甲局的前置，按原兵种池排除因此新增的兵种。
+ *
+ * ⚠️ 这一处**不在** `save-migrate.ts` 的统一链里，是故意的：
+ * 它修的是**重建开局用的 `MatchConfig`**，不是读进来的 `GameState`。
+ * 报告里没有状态，只有 `config + seed + 动作序列`，所以拿不到"状态收口"
+ * 那一层的迁移。改这一处之前，先读 `docs/SAVE-COMPAT.md` 第一节的适用范围。
+ */
 function configForReplaySetup(config: MatchConfig): MatchConfig {
   const ids = restoreArmorPrerequisite(config.expansionIds);
   if (ids === config.expansionIds) return config;

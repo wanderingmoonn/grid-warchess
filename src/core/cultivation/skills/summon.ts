@@ -22,7 +22,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { UNIT_IDS } from '../identity.ts';
 import {
   defineSpellSkill,
@@ -165,83 +165,86 @@ registerManaReady(SUMMON_ROWS);
 registerPreview(SUMMON_ROWS);
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('summon', (c) => {
-  const p = spellCustom<SummonParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
-  const unitType = p.unitType ?? UNIT_IDS.SERVANT;
+registerSkill({
+  id: 'summon',
+  run: (c) => {
+    const p = spellCustom<SummonParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
+    const unitType = p.unitType ?? UNIT_IDS.SERVANT;
 
-  /*
-   * 先探"身边还有没有位置"，再扣灵力。
-   *
-   * 用 `freeNeighbor` 而不是"先 spawn 一个试试"：那样万一灵力不够，
-   * 试出来的那个单位已经落在场上了——白白多一个兵，而且没有任何提示。
-   */
-  if (!c.api.freeNeighbor(c.state, self, unitType)) {
-    c.result.ok = false;
-    c.result.reason = '身边没有能站的位置';
-    return;
-  }
-
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
-
-  if (p.mode === 'servant') {
-    let spawned = 0;
-    for (let i = 0; i < (p.count ?? 1); i++) {
-      if (!c.api.spawnNear(s, self.owner, unitType, self)) break;
-      spawned += 1;
+    /*
+     * 先探"身边还有没有位置"，再扣灵力。
+     *
+     * 用 `freeNeighbor` 而不是"先 spawn 一个试试"：那样万一灵力不够，
+     * 试出来的那个单位已经落在场上了——白白多一个兵，而且没有任何提示。
+     */
+    if (!c.api.freeNeighbor(c.state, self, unitType)) {
+      c.result.ok = false;
+      c.result.reason = '身边没有能站的位置';
+      return;
     }
-    c.result.log = `${name}施放${skillName}：${spawned} 个${c.api.utype(s, unitType).name}落地（耗 ${cost} 灵力）`;
-    return;
-  }
 
-  const spawned = c.api.spawnNear(s, self.owner, unitType, self);
-  if (!spawned) {
-    c.result.ok = false;
-    c.result.reason = '身边没有能站的位置';
-    return;
-  }
+    if (!paySpellCost(c, cost)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${cost} 点）`;
+      return;
+    }
 
-  if (p.mode === 'decoy') {
-    // 绑定记在**主人**身上：谁替谁挨打，是主人这边的属性
-    self.custom = { ...(self.custom ?? {}), lingShen: spawned.id };
-    c.result.log = `${name}施放${skillName}：灵身落地（${TI_JIE_LING_SHEN_BIND_RADIUS} 格内替你挨打）`;
-    return;
-  }
+    if (p.mode === 'servant') {
+      let spawned = 0;
+      for (let i = 0; i < (p.count ?? 1); i++) {
+        if (!c.api.spawnNear(s, self.owner, unitType, self)) break;
+        spawned += 1;
+      }
+      c.result.log = `${name}施放${skillName}：${spawned} 个${c.api.utype(s, unitType).name}落地（耗 ${cost} 灵力）`;
+      return;
+    }
 
-  if (p.mode === 'clone') {
-    // 分身记住本体是谁 + 还能活几个回合；到期由 onTurnEnd 收场
-    spawned.custom = {
-      ...(spawned.custom ?? {}),
-      cloneOf: self.id,
-      cloneTurns: Number(p.rounds ?? 1),
+    const spawned = c.api.spawnNear(s, self.owner, unitType, self);
+    if (!spawned) {
+      c.result.ok = false;
+      c.result.reason = '身边没有能站的位置';
+      return;
+    }
+
+    if (p.mode === 'decoy') {
+      // 绑定记在**主人**身上：谁替谁挨打，是主人这边的属性
+      self.custom = { ...(self.custom ?? {}), lingShen: spawned.id };
+      c.result.log = `${name}施放${skillName}：灵身落地（${TI_JIE_LING_SHEN_BIND_RADIUS} 格内替你挨打）`;
+      return;
+    }
+
+    if (p.mode === 'clone') {
+      // 分身记住本体是谁 + 还能活几个回合；到期由 onTurnEnd 收场
+      spawned.custom = {
+        ...(spawned.custom ?? {}),
+        cloneOf: self.id,
+        cloneTurns: Number(p.rounds ?? 1),
+      };
+      c.result.log = `${name}施放${skillName}：化身落地，还能存在 ${p.rounds} 回合`;
+      return;
+    }
+
+    if (p.mode === 'gate') {
+      spawned.custom = {
+        ...(spawned.custom ?? {}),
+        gateRadius: Number(p.auraRadius ?? 2),
+        gateExp: Number(p.expPerTurn ?? 0),
+      };
+      c.result.log =
+        `${name}施放${skillName}：门立起来了，半径 ${p.auraRadius} 格内每回合 +${p.expPerTurn} 修为`;
+      return;
+    }
+
+    // lamp：把灯的位置记在主人身上，倒下时按它找回来
+    self.custom = {
+      ...(self.custom ?? {}),
+      hunDeng: { id: spawned.id, x: spawned.x, y: spawned.y },
     };
-    c.result.log = `${name}施放${skillName}：化身落地，还能存在 ${p.rounds} 回合`;
-    return;
-  }
-
-  if (p.mode === 'gate') {
-    spawned.custom = {
-      ...(spawned.custom ?? {}),
-      gateRadius: Number(p.auraRadius ?? 2),
-      gateExp: Number(p.expPerTurn ?? 0),
-    };
-    c.result.log =
-      `${name}施放${skillName}：门立起来了，半径 ${p.auraRadius} 格内每回合 +${p.expPerTurn} 修为`;
-    return;
-  }
-
-  // lamp：把灯的位置记在主人身上，倒下时按它找回来
-  self.custom = {
-    ...(self.custom ?? {}),
-    hunDeng: { id: spawned.id, x: spawned.x, y: spawned.y },
-  };
-  c.result.log = `${name}施放${skillName}：魂灯已点（倒下时按半血接回一次）`;
+    c.result.log = `${name}施放${skillName}：魂灯已点（倒下时按半血接回一次）`;
+  },
 });

@@ -15,7 +15,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import type { Unit } from '../../types.ts';
 import { coversTile, unitsOnBoard } from '../../query.ts';
 import { getRank } from '../progression.ts';
@@ -131,73 +131,76 @@ function pullVictim(c: SkillCtx, victim: Unit, toward: { x: number; y: number },
 }
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('pull', (c: SkillCtx) => {
-  const p = spellCustom<PullParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const range = Number(p.spellRange);
-  const radius = Number(p.spellRadius ?? 0);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'pull',
+  run: (c: SkillCtx) => {
+    const p = spellCustom<PullParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const range = Number(p.spellRange);
+    const radius = Number(p.spellRadius ?? 0);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  const area = radius > 0;
-  const cast = resolveCast(c, {
-    cost,
-    range,
-    mode: area ? 'area' : 'single',
-    radius,
-    rangeFrom: area ? 'point' : 'victim',
-    noTargetReason: () => (area ? '选一个落点' : '选一个目标'),
-    noUnitReason: () => '那一格没有单位',
-    emptyReason: () => '那里没有敌人',
-    allyReason: (ctx, victim) => `不能拉自己的${ctx.api.utype(ctx.state, victim.type).name}`,
-    tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
-  });
-  if (!cast.ok) {
-    c.result.ok = false;
-    c.result.reason = cast.reason;
-    return;
-  }
-
-  const dmg = p.dmg ? p.dmg + (p.perRank ?? 0) * getRank(self) : 0;
-  /*
-   * 拖向哪儿：单体法术**拖向施法者自己**，群体法术拖向落点。
-   *
-   * 单体的 `cast.point` 就是目标脚下那格——拿它当"朝向"等于原地不动
-   * （第一次写就栽在这里，测试直接报"拖了 0 格"）。
-   */
-  const toward = area ? cast.point : { x: self.x, y: self.y };
-  let dragged = 0;
-  let total = 0;
-  let killed = 0;
-  const notes: string[] = [];
-
-  for (const v of cast.victims) {
-    const steps = pullVictim(c, v, toward, p.steps);
-    dragged += steps;
-    if (p.root) rootFor(c.api.putStatus, v, p.root);
-    if (dmg > 0) {
-      const r = strike(
-        c,
-        v,
-        dmg,
-        {
-          hurt: (x) => `${c.api.utype(s, x.type).name}被${skillName}拖近 ${steps} 格，受到 ${dmg} 点伤害`,
-          kill: (x) => `${c.api.utype(s, x.type).name}被${skillName}拖散`,
-        },
-        { physical: p.physical },
-      );
-      total += r.dealt;
-      if (r.killed) killed += 1;
+    const area = radius > 0;
+    const cast = resolveCast(c, {
+      cost,
+      range,
+      mode: area ? 'area' : 'single',
+      radius,
+      rangeFrom: area ? 'point' : 'victim',
+      noTargetReason: () => (area ? '选一个落点' : '选一个目标'),
+      noUnitReason: () => '那一格没有单位',
+      emptyReason: () => '那里没有敌人',
+      allyReason: (ctx, victim) => `不能拉自己的${ctx.api.utype(ctx.state, victim.type).name}`,
+      tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
+    });
+    if (!cast.ok) {
+      c.result.ok = false;
+      c.result.reason = cast.reason;
+      return;
     }
-  }
-  if (dragged === 0) notes.push('但一格都没拖动（被挡住或本来就贴着）');
 
-  const bits: string[] = [`拖动 ${cast.victims.length} 人共 ${dragged} 格`];
-  if (p.root) bits.push('定身');
-  if (total > 0) bits.push(`造成 ${total} 点伤害`);
-  if (killed > 0) bits.push(`${killed} 人殒命`);
-  if (notes.length > 0) bits.push(...notes);
-  c.result.log = `${name}施放${skillName}：${bits.join('，')}（耗 ${cost} 灵力）`;
+    const dmg = p.dmg ? p.dmg + (p.perRank ?? 0) * getRank(self) : 0;
+    /*
+     * 拖向哪儿：单体法术**拖向施法者自己**，群体法术拖向落点。
+     *
+     * 单体的 `cast.point` 就是目标脚下那格——拿它当"朝向"等于原地不动
+     * （第一次写就栽在这里，测试直接报"拖了 0 格"）。
+     */
+    const toward = area ? cast.point : { x: self.x, y: self.y };
+    let dragged = 0;
+    let total = 0;
+    let killed = 0;
+    const notes: string[] = [];
+
+    for (const v of cast.victims) {
+      const steps = pullVictim(c, v, toward, p.steps);
+      dragged += steps;
+      if (p.root) rootFor((x, k, n) => c.api.putStatus(c.state, x, k, n), v, p.root);
+      if (dmg > 0) {
+        const r = strike(
+          c,
+          v,
+          dmg,
+          {
+            hurt: (x) => `${c.api.utype(s, x.type).name}被${skillName}拖近 ${steps} 格，受到 ${dmg} 点伤害`,
+            kill: (x) => `${c.api.utype(s, x.type).name}被${skillName}拖散`,
+          },
+          { physical: p.physical },
+        );
+        total += r.dealt;
+        if (r.killed) killed += 1;
+      }
+    }
+    if (dragged === 0) notes.push('但一格都没拖动（被挡住或本来就贴着）');
+
+    const bits: string[] = [`拖动 ${cast.victims.length} 人共 ${dragged} 格`];
+    if (p.root) bits.push('定身');
+    if (total > 0) bits.push(`造成 ${total} 点伤害`);
+    if (killed > 0) bits.push(`${killed} 人殒命`);
+    if (notes.length > 0) bits.push(...notes);
+    c.result.log = `${name}施放${skillName}：${bits.join('，')}（耗 ${cost} 灵力）`;
+  },
 });

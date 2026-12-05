@@ -41,7 +41,7 @@ import type { AiGoal } from './ai-goal.ts';
 // 五个时代兵种包放在单独文件里：六十多个单位的数据摆在这里会把钩子表淹掉。
 // 循环依赖是安全的——那边只 `import type`，运行时没有回指。
 import { ERA_ARMS } from './era-packs.ts';
-import { FANTASY } from './fantasy-packs.ts';
+import { FANTASY } from './fantasy/packs.ts';
 import { CITY_WORKS } from './city-works.ts';
 import { SEASONS } from './seasons/index.ts';
 import { SPACE_AGE } from './space/space-age.ts';
@@ -133,6 +133,64 @@ export interface SiegeDamageCtx {
   city: City;
   /** 已经算好的基础伤害（攻击 − 城市护甲，含攻城大师的 1.5 倍） */
   damage: number;
+}
+
+/**
+ * 「最后再追加一段伤害」的上下文。
+ *
+ * ── 为什么需要这个钩子（2026-12-04）──────────────────────────────
+ *
+ * 伤害管线最后有一个「真实伤害」阶段，但那个阶段**只认能力钩子**
+ * （`AbilityDef.hooks.damage`）。于是像修真真元、黑暗动乱暗蚀这种
+ * 「某个兵天生带的、非技能性质的」额外伤害，只能被迫做成一条能力——
+ * 结果是**规则书里数值印一列、能力又印一条，自定义兵种时还多看到一个能力**。
+ *
+ * 这个钩子给它们一条不走能力的路：扩展直接判断「这一下要不要加」，
+ * 兵种的 `abilities` 里干干净净。
+ *
+ * ── 位置：和 `DAMAGE_STAGE.trueDamage` 是**同一层** ──────────────
+ *
+ * 它在「真实伤害层」里跑，紧挨着 `DAMAGE_STAGE.trueDamage` 那批能力钩子
+ * （`rules.ts` 的 `computeDamage` 里，两者写在同一个块里）。
+ *
+ * **不是另一个阶段。** 这一层只有一个概念：「无视防御的那一段」。
+ * 2026-12-05 之前它是独立的一段（跑在 1000 之后），结果是
+ * 「魔法到底算不算真伤」要靠人记，连续改错两次才合并。
+ *
+ * 位置影响：它加的那段**吃反击折减和过桥折减**（和原来魔法段一样），
+ * 但**不吃** `damageTakenMul`(800) 的金刚不坏——那一层只管物理。
+ *
+ * ── 和 `modifyDamage` 的区别 ────────────────────────────────
+ *
+ * `modifyDamage` 跑在**减护甲之前**（拿到的数是没扣甲的），
+ * 想表达「目标实际掉血 ×0.7」还得自己算护甲——2026-11-13 那次就是卡在这。
+ * 这个钩子跑在最后，拿到的是**已经扣完甲、加完各种加成**的整段伤害。
+ */
+export interface TrueDamageAddCtx {
+  state: GameState;
+  /** 出手方 */
+  attacker: Unit;
+  /** 挨打方（攻城时是城市的壳，见 `cityHookView`） */
+  defender: Unit;
+  /** 当前的整段伤害（已经扣完护甲） */
+  damage: number;
+  isCounter: boolean;
+  /** 两者之间的攻击距离（含空中 +1） */
+  distance: number;
+  /** 这一下是溅射余波还是主命中 */
+  splash: boolean;
+  /*
+   * ── 两个查表口（2026-12-05 加）──────────────────────────
+   *
+   * **为什么不直接给整个 `abilityApi`**：`rules.ts` → `expansions.ts` →
+   * `fantasy/packs.ts` 已经是一条链，钩子实现那边再 import `rules.ts`
+   * 取 `abilityApi` 就成环了（Node 的 ESM 环运行时才炸，编译期看不出来）。
+   *
+   * 所以按 `ArmorCtx.armorOf` 的老套路：**把要问的那两件事当函数递进来**。
+   * 扩展拿不到整个 api，只能问它真需要的问题——这也顺带限制了它能干的事。
+   */
+  utype: (state: GameState, id: string) => UnitTypeDef;
+  hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
 }
 
 export interface MoveCtx {
@@ -399,6 +457,18 @@ export interface ExpansionHooks {
   modifyDamage?: (c: DamageCtx) => number;
   /** 纯函数：修正攻城伤害（野战那套钩子不参与攻城） */
   modifySiegeDamage?: (c: SiegeDamageCtx) => number;
+
+  /**
+   * 纯函数：**在伤害最后再追加一段**（返回新的整段伤害）。
+   *
+   * 给「某个兵天生带的额外伤害」用，**不用做成能力**——见 `TrueDamageAddCtx`
+   * 的注释，那里写了为什么需要它、跑在哪一步。
+   *
+   * 调用方保证：**只有野战会调**（攻城那条路不算额外伤害）。
+   * 第一个判断通常是「这个兵有没有这个属性，没有就原样返回」，
+   * 所以大部分兵只花一次函数调用。
+   */
+  extraTrueDamage?: (c: TrueDamageAddCtx) => number;
   /** 纯函数：修正护甲（会在破甲之前生效） */
   modifyArmor?: (c: ArmorCtx) => number;
 
@@ -678,7 +748,26 @@ export interface ExpansionHooks {
    * 状态只负责"还剩几回合"。将来把魔法整段搬进奇想包时，
    * 这个钩子跟着一起走，核心不用再动。
    */
-  modifyMagicRes?: (c: { state: GameState; unit: Unit; magicRes: number }) => number;
+  modifyExtraResist?: (c: { state: GameState; unit: Unit; extraResist: number }) => number;
+  /**
+   * 纯函数：修正**已经减过魔抗**的魔法段。
+   *
+   * 和 `modifyExtraResist` 的分工：那个改"挨打的人的第二道抗性"，这个改"打出来的那一段额外伤害"。
+   * 属性精研·暗（暗属性魔法段 ×1.5）走的就是这个。
+   *
+   * 2026-12-05 从能力钩子 `AbilityHooks.magicMul` 搬过来：
+   * 魔法整段归奇想包之后，核心不该再认识"魔法段可以被放大"这件事。
+   * 搬走的同时删掉了能力上的 `magicMul`，**只有一份实现**。
+   */
+  modifyExtraSegment?: (c: {
+    state: GameState;
+    attacker: Unit;
+    defender: Unit;
+    /** 已经减过第二道抗性、还没被放大的那一段额外伤害 */
+    extra: number;
+    /** 查"这个兵有没有这条能力"（临时加成也算），见 `TrueDamageAddCtx.hasAbility` 的说明 */
+    hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
+  }) => number;
 
   /**
    * 纯函数：扩展给兵种面板提供自定义的信息行。
@@ -938,7 +1027,7 @@ export interface UnitActionOption {
  *
  * 为什么要这一层：全局 AI 是**按席位**算分的，所有兵共用一套评分，
  * 而且它完全不认识扩展（修士在电脑手里只会走过去平砍，不会施法）。
- * 兵种自带的技能它也不认——`heroSkillCandidate` 里是一串写死的 case。
+ * 兵种自带的技能它也不认——`skillCandidate` 里是一串写死的 case。
  * 所以"按特定流程行动的 boss"在这套结构里根本没有位置。
  *
  * 这一层只解决"什么时候问、问到的东西怎么接进去"：
@@ -1077,6 +1166,110 @@ export interface UnitAiProfile {
   handler: (c: UnitAiCtx) => UnitAiResult;
 }
 
+/**
+ * 规则书兵种表里的**一列**，由扩展自己声明。
+ *
+ * ── 为什么要有它（2026-12-04）──────────────────────────────────
+ *
+ * 以前规则书的"魔攻 / 魔抗 / 属性"三列是**写死在构建脚本里**的：
+ *
+ *     const magic = kind === 'fantasy';     // ← 构建脚本认识"fantasy"
+ *     cols = magic ? [...'魔攻', ...'魔抗', ...'属性'] : [...]
+ *
+ * 也就是说：核心的数据定义里没有魔法了，构建脚本却还认识它——
+ * **换了个地方存同样的污染**。而且奇想包之外谁想加一列都得改构建脚本。
+ *
+ * 现在改成：**谁的数据谁声明**。构建脚本只负责"按声明的顺序把列排出来"，
+ * 它不认识任何具体概念（不知道"魔攻"是什么，只知道 `label` 字段）。
+ *
+ * ── 插在哪 ─────────────────────────────────────────────────
+ *
+ * 用 `after` 指定锚点，锚点是**基础列**（表里本来就有、不属于任何扩展的那些）：
+ *
+ *     名称 | 图标 | 来源 | 时代 | 造价 | 攻 | 甲 | 血 | 移 | 射 | 视 | 特性
+ *
+ * 比如魔攻在"攻"后面、魔抗在"甲"后面、属性在"视"后面。
+ * 多个扩展锚在同一个位置时，**按扩展注册顺序**依次插入（先后有确定性）。
+ */
+/**
+ * 兵种「额外数值」的声明口。
+ *
+ * ══════════════════════════════════════════════════════════════
+ * 为什么需要这个（2026-12-05）
+ * ══════════════════════════════════════════════════════════════
+ *
+ * 魔攻 / 魔抗 / 属性 / 弱点 / 抗性 这几个数**只有奇想包会填**，
+ * 但设计当时没有开扩展口子，只能把它们塞进 `UnitTypeDef` 当具名字段。
+ * 结果是核心到处都是 `def.magicAtk`，AI、估值、规则书、面板全被污染。
+ *
+ * 把数据搬进 `traits` 只解决了一半：**核心还是在问"这个兵多少魔攻"**，
+ * 只是改成从 `traits['fantasy-core:magicAtk']` 读——那仍然是核心认识奇想的名字。
+ *
+ * 真正的解法是开口子：**扩展声明"我贡献哪些键"，核心只负责问**。
+ *
+ * ══════════════════════════════════════════════════════════════
+ * 它和 `abilities` / `marks` / `statuses` 是同一个模式
+ * ══════════════════════════════════════════════════════════════
+ *
+ * 实现跟着扩展走，合并进一张注册表（`unit-stats.ts`），核心只查表。
+ * 删掉奇想包，它的键就跟着消失——核心不用回一行行找"哪段是谁的"。
+ *
+ * ⚠️ **核心不认识这些键的含义。** `magicAtk` 这个词只该出现在奇想包里。
+ *    核心说"问这个兵 `atk` 那个键的值"，至于 `atk` 背后是魔法还是别的，核心不管。
+ */
+export interface UnitStatProvider {
+  /**
+   * 这个扩展贡献的键名（不带命名空间的短名，比如 `'magicAtk'`）。
+   *
+   * 分两层是有理由的：
+   *   · 短名 → 核心/规则书/面板**显示**用的名字（`magicAtk`）
+   *   · 带命名空间的 traits 键 → **存档**里真正存的位置（`fantasy-core:magicAtk`）
+   * 前者是给人看的，后者是给机器存的，不混用。
+   */
+  keys: readonly string[];
+  /**
+   * 取一个键的值。**只取数，不做判断**——和 `magic-fields.ts` 的老规矩一致：
+   * 值取回来就完了，"法师打重甲加成"那种规则属于结算，不属于这里。
+   */
+  get: (def: UnitTypeDef, key: string) => unknown;
+  /**
+   * 写回一个键（返回**改好的新定义**，不就地改）。
+   *
+   * 为什么口子要双向：`customUnits.ts` 有个"老存档里整数抗性折成倍率"的修正，
+   * 它要把改好的值写回去。如果核心自己拼 `traits['fantasy-core:resist']`，
+   * 那核心还是在写奇想的键名——等于读口子开了、写口子没开，白搭。
+   *
+   * 不实现 `set` 的扩展就是**只读**的（核心不会尝试写）。
+   */
+  set?: (def: UnitTypeDef, key: string, value: unknown) => UnitTypeDef;
+}
+
+export interface ManualColumn {
+  /** 这一列印什么（表头文字）。例：'魔攻' */
+  label: string;
+  /**
+   * 插在哪一列之后。必须是基础列之一：
+   * `'atk' | 'armor' | 'hp' | 'move' | 'range' | 'vision'`。
+   *
+   * 不写 = 插在"特性"之前（最后一个数据列之后）。
+   */
+  after?: 'atk' | 'armor' | 'hp' | 'move' | 'range' | 'vision';
+  /**
+   * 从兵种定义里取这一格的内容。
+   *
+   * 返回 `undefined` 或空串 = 这一格印占位符（`—`）。
+   * **允许调扩展自己的函数**——构建脚本已经在调 `AbilityDef.valueLabel`，
+   * 调这个没有额外风险。
+   *
+   * 为什么给函数而不是"键名 + 格式"：有些列不是一个值，是几个值拼一句话
+   * （奇想的"属性"列要印 `火 · 怕水×1.5 · 抗光 0.7`）。用数据描述那种拼法
+   * 会很别扭，一个函数最直接。
+   */
+  cell: (def: UnitTypeDef) => string | undefined;
+  /** 这一列的样式类。`'num'` = 右对齐数字，`'traits'` = 文字说明。默认 `'num'` */
+  cls?: 'num' | 'traits';
+}
+
 export interface Expansion {
   id: string;
   name: string;
@@ -1106,6 +1299,27 @@ export interface Expansion {
   adjustDisplayedAttack?: (state: GameState, unit: Unit, attack: number) => { value: number; label: string } | undefined;
   /** 只为本局启用的扩展追加单位说明。 */
   unitDescription?: (state: GameState, owner?: PlayerId) => string | undefined;
+  /**
+   * 规则书兵种表要为本扩展的兵**额外显示哪几列**。
+   *
+   * 见 `ManualColumn` 的注释：以前这几列写死在构建脚本里，现在由数据方声明。
+   * **不声明 = 一列都不加**（基础兵种册子就是这种情况）。
+   */
+  manualColumns?: readonly ManualColumn[];
+  /**
+   * 这个扩展给兵种贡献的**额外数值**（魔攻、仇恨值、腐蚀度……）。
+   *
+   * 和 `abilities` / `marks` / `statuses` 同一个模式：实现跟着扩展走，
+   * 合并进 `unit-stats.ts` 的注册表，核心只查表。
+   *
+   * **这是"扩展包该有的口子"的样板**：以前这类数只能往 `UnitTypeDef`
+   * 塞具名字段，塞一次就污染核心一次（魔攻/魔抗就是这么来的）。
+   * 以后再有扩展要加"每个兵一个数"，走这里，别再改 `types.ts`。
+   *
+   * 注册是**全量**的（不看这一局勾了哪些扩展），理由同 `abilities`：
+   * 数值是兵种的一部分，自定义兵种勾了某个键，换一局也该照样生效。
+   */
+  unitStats?: UnitStatProvider;
   /**
    * 这个扩展带来的**兵种能力**：名字、说明、以及实现（钩子）。
    *

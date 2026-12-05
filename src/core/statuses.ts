@@ -26,6 +26,56 @@
 import type { GameState, Unit } from './types.ts';
 
 /**
+ * 核心的"带 `GameState` 的贴状态函数"，由 `rules.ts` 在加载时注入。
+ *
+ * ── 为什么要绕这一圈（2026-12-04 T3 第 3 步）──────────────────────
+ *
+ * 修真包的 `applySpellState`（`cultivation/spell-statuses.ts`）是那个包**所有法术
+ * 挂状态的唯一出口**。它以前自己 `u.status[id] = ...`，**绕开了免疫**——
+ * 于是"身上挂着诸邪辟易的修士照样能被法术贴上定身/麻痹"。
+ *
+ * 要修就得让它走核心的 `putStatusOn`。可它在扩展侧，**不能** import `rules.ts`
+ * （`rules → 扩展 → rules` 是运行时环），也没有 `c.api`。
+ *
+ * 于是口子开在这里：本文件是扩展和核心**都合法 import** 的那一层。
+ * `rules.ts` 加载时调 `registerPutStatusImpl` 把自己的实现塞进来，
+ * 扩展那边调 `putStatusFromExtension` 去用。
+ *
+ * ⚠️ **不要改成"没注入就自己直写 `u.status`"的兜底**。那正是这次要治的病：
+ * 兜底一旦存在，下一个扩展就会用它，然后免疫又变成"看谁在贴"。
+ */
+let putStatusImpl: ((s: GameState, target: Unit, key: string, turns: number) => boolean) | null = null;
+
+/** 由 `rules.ts` 在加载时调用（全仓库只有这一处调用点） */
+export function registerPutStatusImpl(
+  impl: (s: GameState, target: Unit, key: string, turns: number) => boolean,
+): void {
+  putStatusImpl = impl;
+}
+
+/**
+ * 给扩展的工具函数用的贴状态入口：带 `GameState`，走核心统一门。
+ *
+ * 和 `AbilityApi.putStatus` 的区别只有一个：那个是塞进能力钩子上下文里的
+ * （`c.api`），这个是给**手里只有单位和 state** 的普通函数用的。
+ * 两者最终都落到 `putStatusOn`，**不许各自再写一份判断**。
+ */
+export function putStatusFromExtension(
+  s: GameState,
+  target: Unit,
+  key: string,
+  turns: number,
+): boolean {
+  if (!putStatusImpl) {
+    throw new Error(
+      'putStatusFromExtension 还没接上：rules.ts 加载时会调 registerPutStatusImpl。'
+      + '走到这里说明有文件在 import 顺序上跑到了 rules 之前。',
+    );
+  }
+  return putStatusImpl(s, target, key, turns);
+}
+
+/**
  * 状态结算时的上下文。
  *
  * 为什么给一个 `hurt` 而不是让状态自己 `u.hp -= n`：状态掉血也是"扣血"，
@@ -51,7 +101,18 @@ export interface StatusTickCtx {
   /** 这个单位此刻的生命上限（含境界加成、衰老等修正） */
   maxHpOf(unit: Unit): number;
   /** 兵种定义（状态要写"谁中毒了"，就得拿得到名字） */
-  utypeOf(typeId: string): { name: string; armor?: number; weak?: Partial<Record<string, number>> };
+  /**
+   * 查兵种定义（只给状态系统要用的那几样）。
+   *
+   * `weakOf` 是**函数**而不是 `weak` 字段：2026-12-05 把弱点搬进了
+   * `traits['fantasy-core:weak']`，这里再暴露 `weak?:` 就等于让状态系统
+   * 认识核心的老字段——状态系统本来就不该认识魔法。
+   */
+  utypeOf(typeId: string): {
+    name: string;
+    armor?: number;
+    weakOf: () => Partial<Record<string, number>>;
+  };
 }
 
 export interface StatusDef {
@@ -93,8 +154,9 @@ export interface StatusDef {
    *     3 = 绝杀类（仙帝凝视本来就是 neutral，这里只留位置）；
    *   · buff / neutral：目前没有免疫机制读它，填 1 即可。
    *
-   * 和老的 `debuffTier` 的关系：那个字段**暂时保留**，第 1 步把值搬过来之后
-   * 再看能不能删。现在两个都在，读的时候只该读 `tier`。
+   * 2026-12-04（T3 第 5 步）：旧的 `debuffTier` 字段已删。它只给 7 条状态填了值，
+   * 而免疫读的是 `tier`——两边一分家就会出现「沉默明明是一级负面、免疫却挡不住」。
+   * 现在**只有 `tier` 一份**，改值只改这里。
    */
   tier?: number;
 
@@ -162,19 +224,6 @@ export interface StatusDef {
 
   /** 累加状态的上限，按回合计时的状态不需要声明。@deprecated 见 `onRepeat` */
   stackLimit?: number;
-
-  /**
-   * 负面状态等级（非负面标记留空）：
-   *   · 1 = 一级基础负面状态（中毒 / 灼烧 / 减速 / 诅咒），可被「免疫一级负面」类能力豁免；
-   *   · 2 = 二级强效负面状态（咒缚 / 迟缓 / 熔甲 / 虚弱）；
-   *   · 3 = 三级绝杀/天劫类负面状态（仙帝凝视等）。
-   *
-   * @deprecated 2026-12-04 起改用 `polarity` + `tier`。
-   *   这个字段暂时留着是因为**还有 5 处在读它**（`rules.ts` 的 `isImmuneToStatus`、
-   *   各包的定义）。第 1 步把值搬到 `tier` 之后，读的地方统一改成 `tier`，
-   *   再删这一行。**现在别在新代码里用它。**
-   */
-  debuffTier?: number;
 
   /**
    * 回合开始时的结算（比如掉血、回血）。
@@ -453,14 +502,36 @@ export function purgeDebuffs(u: Unit, maxTier: number): number {
     const tier = def.tier ?? 999;
     if (tier > maxTier) continue;
     delete u.status[key];
-    if (u.statusData) {
-      const rest = { ...u.statusData };
-      delete rest[key];
-      u.statusData = rest;
-    }
+    dropStatusData(u, key);
     cleared += 1;
   }
   return cleared;
+}
+
+/**
+ * 摘掉一条状态时，把它在 `statusData` 里的那份数值也删掉。
+ *
+ * ── 为什么要有这个函数（2026-12-04 T3 第 6 步）───────────────────
+ *
+ * 以前"删状态"这件事散在五处：净化、摘隐匿、化遁术、回合结算、
+ * 回合开始的兜底清理。前三处顺手删了 `statusData`，**后两处没删**。
+ *
+ * 后两处恰恰是最常见的：状态**自然到期**。于是套过又过期的护盾，
+ * 那份"盾还剩多少血"会一直在存档里躺着；局打久了越堆越多，
+ * 而且读代码的人看到 `statusData` 里有个 `spell-shield` 却不明白
+ * 状态早没了——这是本轮重构反复踩过的同一个坑：
+ * **搬一次家，每个清理点都得跟着搬。**
+ *
+ * 所以清理点只写在这里，五个地方都调它。**不要各自再写一遍
+ * `const rest = {...}; delete rest[k]; u.statusData = rest;`**——
+ * 那就是"第二份实现"的老病。
+ */
+export function dropStatusData(u: Unit, key: string): void {
+  if (!u.statusData) return;
+  if (!(key in u.statusData)) return;
+  const rest = { ...u.statusData };
+  delete rest[key];
+  u.statusData = rest;
 }
 
 /**
@@ -509,11 +580,7 @@ export function clearStatusesGrantingHidden(u: Unit): number {
     if (!STATUS_REGISTRY[key]?.grantsHidden) continue;
     if (((u.status[key] ?? 0) as number) <= 0) continue;
     delete u.status[key];
-    if (u.statusData) {
-      const rest = { ...u.statusData };
-      delete rest[key];
-      u.statusData = rest;
-    }
+    dropStatusData(u, key);
     cleared += 1;
   }
   return cleared;

@@ -52,7 +52,7 @@ import {
   eggSpots,
   effectiveRangeAgainst,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   idx,
   inBounds,
   incomeOf,
@@ -91,6 +91,7 @@ import type { Action, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } fr
 // 不该为了两行判断把整个引擎拉进首屏。这里只是转手引用（并继续对外导出）。
 import type { AiBudget } from '../src/core/ai-meta.ts';
 import { DEFAULT_BUDGET, aiLevelOf, isAiSide } from '../src/core/ai-meta.ts';
+import { magicAtkOfDef, magicResOfDef } from '../src/core/magic-fields.ts';
 
 export type { AiBudget } from '../src/core/ai-meta.ts';
 
@@ -811,7 +812,7 @@ function enemyThreatAt(
     // 只按 atk 估的话，法师在 AI 眼里是个"7 攻的废物"——它会心安理得地
     // 把兵停在法师脸上，然后被那 18 点魔攻（还不吃护甲）一炮带走。
     // 魔法段不吃护甲，所以这里不减那 2 点：它对重甲单位也照打。
-    dmg += Math.max(0, def.atk - 2) + (def.magicAtk ?? 0);
+    dmg += Math.max(0, def.atk - 2) + (magicAtkOfDef(def));
   }
   return { n, dmg };
 }
@@ -2226,7 +2227,7 @@ export function rosterRoleOf(def: UnitTypeDef): RosterRole {
   if (!def.hero && ab.includes('siege-master')) return 'siege';
   // 能打的支援兵（天使 42 攻、矮人王 34 攻）算前排：它们本职是站在线上，
   // 光环只是顺带。自己打不动的（牧师、巫医、召唤师）才算支援。
-  const brawler = (def.atk ?? 0) >= 20 || (def.magicAtk ?? 0) >= 16;
+  const brawler = (def.atk ?? 0) >= 20 || (magicAtkOfDef(def)) >= 16;
   if (!brawler && ab.some((a) => SUPPORT_ABILITIES.includes(a))) return 'support';
   if (def.range >= 3) return 'ranged';
   if ((def.armor ?? 0) >= 5 || (def.maxHp ?? 0) >= 65 || ab.includes('shield-wall')) return 'tank';
@@ -2786,7 +2787,7 @@ interface RecruitSource {
  * 早开一轮和晚开一轮的差别远小于"根本不开"。
  * 分数给得比普通动作高一点（20~40），因为技能不占行动：开了还能接着打。
  */
-function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
+function skillCandidate(view: GameState, u: Unit): Candidate | null {
   const def = utype(view, u.type);
   const skills = def.skills ?? [];
   if (skills.length === 0) return null;
@@ -2797,10 +2798,10 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
   const hpRatio = u.hp / def.maxHp;
 
   for (const k of skills) {
-    // 能不能开读 heroSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
+    // 能不能开读 activeSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
     // 只认冷却会让 AI 以为它永远"不能用"（skillCd 一直是空的），
     // 于是整局一次都不藏。
-    const state = heroSkillsOf(view, u).find((x) => x.def.id === k.id);
+    const state = activeSkillsOf(view, u).find((x) => x.def.id === k.id);
     if (!state?.ready) continue;
     let score = 0;
     switch (k.effect) {
@@ -3288,7 +3289,7 @@ export const aiRecruitTrace: {
  */
 function combatEfficiency(d: UnitTypeDef, price: number): number {
   return (
-    ((d.atk + (d.magicAtk ?? 0) * 1.2) *
+    ((d.atk + (magicAtkOfDef(d)) * 1.2) *
       Math.sqrt(d.maxHp) *
       (1 + Math.min(4, Math.max(0, d.range - 1)) * 0.45)) /
     Math.max(20, price) ** 0.8
@@ -3630,7 +3631,7 @@ function recruitCandidate(
       // 打分一直只认 d.atk，于是法师在 52 个候选里排第 42 名：它把一半的伤害
       // 搬进了 magicAtk，而那笔钱 AI 不认。结果是"法师在表里、在规则里、
       // 就是不在战场上"。真把攻击力调到 20 才能进前十——那它就不是法师了。
-      const magic = d.magicAtk ?? 0;
+      const magic = magicAtkOfDef(d);
       if (magic > 0) score += Math.min(9, magic * 0.5);
 
       // 英雄：军中有一定规模、且买完还剩点余钱时才买。
@@ -4141,7 +4142,7 @@ export function aiNextAction(s: GameState, budget: AiBudget = DEFAULT_BUDGET, re
 
   for (const u of unitsOf(view, me)) {
     candidates.push(...unitCandidates(view, u, fields, traits, rejected));
-    const skill = heroSkillCandidate(view, u);
+    const skill = skillCandidate(view, u);
     if (skill) candidates.push({ ...skill, score:skill.score+300 });
   }
 

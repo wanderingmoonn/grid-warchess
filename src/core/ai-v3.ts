@@ -1,5 +1,6 @@
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf } from './terrain-defs.ts';
+import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
 /**
@@ -79,7 +80,7 @@ import {
   eggSpots,
   effectiveRangeAgainst,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   incomeOf,
   incomeResOf,
   ordersOf,
@@ -117,7 +118,7 @@ import {
   bestWeaponFor,
 } from './armor-ai.ts';
 import { cityWorksRecruitBonus } from './city-works.ts';
-import { royalComboBonus } from './fantasy-ai.ts';
+import { royalComboBonus } from './fantasy/ai.ts';
 import { canUseType, eraWindowOk } from './draft.ts';
 import { isArmed, orderDirectiveOf } from './rules.ts';
 import { neutralFacilities } from './city.ts';
@@ -136,7 +137,7 @@ import type { Strategist } from './ai-strategist.ts';
 import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from './ai-meta.ts';
 import { unitAiAddsOf, unitAiWarn } from './unit-ai.ts';
 import { claimedIdleIds, nextClaimedAction, primeUnitClaims } from './unit-ai-turn.ts';
-import { SKILL_AI_HINTS } from './skill-hooks.ts';
+import { skillDeclOf } from './skill-decl.ts';
 import {
   COMMIT_BUILD_BONUS,
   allAiGoals,
@@ -1252,7 +1253,7 @@ function enemyThreatAt(
     // 只按 atk 估的话，法师在 AI 眼里是个"7 攻的废物"——它会心安理得地
     // 把兵停在法师脸上，然后被那 18 点魔攻（还不吃护甲）一炮带走。
     // 魔法段不吃护甲，所以这里不减那 2 点：它对重甲单位也照打。
-    dmg += Math.max(0, def.atk - 2) + (def.magicAtk ?? 0);
+    dmg += Math.max(0, def.atk - 2) + (magicAtkOfDef(def));
   }
   return { n, dmg };
 }
@@ -5011,7 +5012,7 @@ export function rosterRoleOf(def: UnitTypeDef): RosterRole {
   if (!def.hero && ab.includes('siege-master')) return 'siege';
   // 能打的支援兵（天使 42 攻、矮人王 34 攻）算前排：它们本职是站在线上，
   // 光环只是顺带。自己打不动的（牧师、巫医、召唤师）才算支援。
-  const brawler = (def.atk ?? 0) >= 20 || (def.magicAtk ?? 0) >= 16;
+  const brawler = (def.atk ?? 0) >= 20 || (magicAtkOfDef(def)) >= 16;
   if (!brawler && ab.some((a) => SUPPORT_ABILITIES.includes(a))) return 'support';
   if (def.range >= 3) return 'ranged';
   if ((def.armor ?? 0) >= 5 || (def.maxHp ?? 0) >= 65 || ab.includes('shield-wall')) return 'tank';
@@ -5178,15 +5179,16 @@ function goalCtxOf(
  * `aiFocus` 里——它们本来就是同一个问题的两半，分开存的时候两处各搬一次
  * （雾图副本 → 真状态），漏一处就是"攒到一半忘了"。
  *
- * 老存档里只有 `aiIntent` / `aiCommit`：读的时候回落，写的时候只写 `aiFocus`。
+ * 老存档里只有 `aiIntent` / `aiCommit`：2026-12-04 起由迁移器并进 `aiFocus`，
+ * 这里不再回落（见下面 `focusOf`）。
  */
 function focusOf(s: GameState, me: PlayerId): AiFocus {
-  const f = s.aiFocus?.[me];
-  if (f) return f;
-  return {
-    save: s.aiIntent?.[me] ?? null,
-    chain: s.aiCommit?.[me] ?? null,
-  };
+  /*
+   * 2026-12-04：老存档的 `aiIntent` / `aiCommit` 由迁移器并进 `aiFocus`
+   * （`save-migrate.ts` 的 `mergeAiFocus`），读档那一刻就并完了。
+   * 这里不再回落——**两套记忆并存正是"攒到一半忘了"的来源**。
+   */
+  return s.aiFocus?.[me] ?? {};
 }
 
 function setFocus(s: GameState, me: PlayerId, f: AiFocus | null): void {
@@ -5194,20 +5196,11 @@ function setFocus(s: GameState, me: PlayerId, f: AiFocus | null): void {
    * 不比较"有没有变就跳过写"：`cost` / `since` / `seen` 每回合都会刷新，
    * 漏写它们会让 `INTENT_TURNS` 的新鲜度判断走偏（实测指纹会变）。
    * 一次对象分配换"行为和搬迁前逐字一致"，值。
+   *
+   * 2026-12-04：以前这里还要顺手清掉 `aiIntent` / `aiCommit` 两个旧字段；
+   * 现在那两个字段读档时就被迁移器清掉了，这里不用再管。
    */
-  const bag = { ...(s.aiFocus ?? {}), [me]: f ?? {} };
-  s.aiFocus = bag;
-  // 旧字段随之清掉，免得"新的写了、旧的还在"两套记忆打架
-  if (s.aiIntent?.[me]) {
-    const b = { ...s.aiIntent };
-    delete b[me];
-    s.aiIntent = b;
-  }
-  if (s.aiCommit?.[me]) {
-    const b = { ...s.aiCommit };
-    delete b[me];
-    s.aiCommit = b;
-  }
+  s.aiFocus = { ...(s.aiFocus ?? {}), [me]: f ?? {} };
 }
 
 /**
@@ -6561,7 +6554,7 @@ interface RecruitSource {
  * ⚠️ "AI 不会放某个技能"不要在这里加 case——用 `registerSkillAi`
  * （见 `src/core/skill-hooks.ts` 的说明）。这里的 switch 是历史遗留。
  */
-function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
+function skillCandidate(view: GameState, u: Unit): Candidate | null {
   const def = utype(view, u.type);
   const skills = def.skills ?? [];
   if (skills.length === 0) return null;
@@ -6572,10 +6565,10 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
   const hpRatio = u.hp / def.maxHp;
 
   for (const k of skills) {
-    // 能不能开读 heroSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
+    // 能不能开读 activeSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
     // 只认冷却会让 AI 以为它永远"不能用"（skillCd 一直是空的），
     // 于是整局一次都不藏。
-    const state = heroSkillsOf(view, u).find((x) => x.def.id === k.id);
+    const state = activeSkillsOf(view, u).find((x) => x.def.id === k.id);
     if (!state?.ready) continue;
 
     /*
@@ -6587,7 +6580,11 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
      * 返回值三种：null = 现在不放；数字 = 值几分；`{score,x,y}` = 值几分并指定落点。
      * 一个提示抛错不该把整局打死——记一次，按"不放"处理。
      */
-    const hint = SKILL_AI_HINTS[k.effect];
+    /*
+     * 2026-12-04（C-5）：按技能 id 查，不再按效果名。
+     * 修真那 90 条法术的 effect 写在数据行里，按 id 才能每条各自挂 AI 提示。
+     */
+    const hint = skillDeclOf(k.id)?.ai;
     if (hint) {
       let r: ReturnType<typeof hint> = null;
       try {
@@ -6656,14 +6653,14 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
         break;
       }
       case 'cycle': {
-        const cyc = def.cycle ?? [];
+        const cyc = cycleOfDef(def);
         if (cyc.length === 0) break;
-        const cur = u.element ?? cyc[0]!;
+        const cur = elementOfUnitIn(u) ?? cyc[0]!;
         const next = cyc[(cyc.indexOf(cur) + 1) % cyc.length]!;
         const near = foes.filter((f) => distance(f, u) <= def.range + 1);
         if (near.length === 0) break;
         // 切到的属性正好克对面的弱点，这一轮就更值得
-        const weak = near.some((f) => (utype(view, f.type).weak?.[next] ?? 1) > 1);
+        const weak = near.some((f) => (weakOfDef(utype(view, f.type))[next] ?? 1) > 1);
         score = weak ? 40 : 22;
         break;
       }
@@ -7178,7 +7175,7 @@ function threatLevelOf(s: GameState, me: PlayerId, foe: Unit[], mood: AiMood): n
   const powerOf = (us: readonly Unit[]): number =>
     us.reduce((n, u) => {
       const d = utype(s, u.type);
-      return n + Math.max(d.atk ?? 0, d.magicAtk ?? 0) * (d.burst ?? 1);
+      return n + Math.max(d.atk ?? 0, magicAtkOfDef(d)) * (d.burst ?? 1);
     }, 0);
   let worst = 0;
   for (const c of cities) {
@@ -7513,7 +7510,7 @@ function buildPlan(
      * "攒英雄"和"攒宗门"能直接比大小，不需要再写一段"谁优先"的 if。
      * 分怎么来由扩展给（`saveScore`），核心不替它定价。
      */
-    const commit = s.aiCommit?.[me] ?? null;
+    const commit = focusOf(s, me).chain ?? null;
     if (commit) {
       const live = goalStepsInPlay(goalCtxOf(s, me, eraNowOf(s), urgent, threatNow, commit));
       const cur = live.find(
@@ -7813,7 +7810,7 @@ export const aiTrace = {
 const OLD_RULER =
   (typeof process === 'undefined' ? '' : process.env.WB_RULER) !== 'new';
 const oldPower = (d: UnitTypeDef): number =>
-  (d.atk + (d.magicAtk ?? 0) * 1.2) *
+  (d.atk + (magicAtkOfDef(d)) * 1.2) *
   Math.sqrt(d.maxHp) *
   (1 + Math.min(4, Math.max(0, (d.range ?? 1) - 1)) * 0.45);
 const oldEfficiency = (d: UnitTypeDef, price: number): number =>
@@ -7993,7 +7990,7 @@ function recruitCandidate(
    * 产业链目标的读数：整次采购算一遍，别跟着每个兵种重算
    * （`goalStepsInPlay` 会问每个目标的价值，海军那条还要查水域）。
    */
-  const goalCtx = goalCtxOf(s, me, eraNowOf(s), plan.urgent, plan.threat, s.aiCommit?.[me] ?? null);
+  const goalCtx = goalCtxOf(s, me, eraNowOf(s), plan.urgent, plan.threat, focusOf(s, me).chain ?? null);
   /*
    * 这个产兵点的"规则层身份"。
    *
@@ -8467,7 +8464,7 @@ function recruitCandidate(
       // 打分一直只认 d.atk，于是法师在 52 个候选里排第 42 名：它把一半的伤害
       // 搬进了 magicAtk，而那笔钱 AI 不认。结果是"法师在表里、在规则里、
       // 就是不在战场上"。真把攻击力调到 20 才能进前十——那它就不是法师了。
-      const magic = d.magicAtk ?? 0;
+      const magic = magicAtkOfDef(d);
       if (magic > 0) score += Math.min(9, magic * 0.5);
 
       // 英雄：军中有一定规模、且买完还剩点余钱时才买。
@@ -9190,7 +9187,7 @@ function outputFrom(s: GameState, shooters: Unit[], targets: Unit[]): number {
   for (const e of shooters) {
     if (underConstruction(e)) continue;
     const ed = utype(s, e.type);
-    if ((ed.atk + (ed.magicAtk ?? 0)) <= 0) continue;
+    if ((ed.atk + (magicAtkOfDef(ed))) <= 0) continue;
     const shooter = { ...e, moved: false, acted: false };
     let hit = 0;
     for (const t of mine) {
@@ -9804,7 +9801,7 @@ function aiNextActionCoreInner(
   const myUnitsNow = unitsOf(view, me);
   for (const u of myUnitsNow) {
     const own = unitCandidates(view, u, fields, traits, rejected);
-    const skill = heroSkillCandidate(view, u);
+    const skill = skillCandidate(view, u);
 
     /*
      * 单兵 AI 的"加分插话"（`add` / `must`）。

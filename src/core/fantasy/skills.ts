@@ -1,10 +1,28 @@
-import { DIRS } from './ability-hooks.ts';
-import type { AbilityApi } from './ability-hooks.ts';
-import { boardIdOf } from './board.ts';
-import { canPay, costLabel, missingLabel, payRes } from './resources.ts';
-import { registerSkillEffect, registerSkillTargetCells } from './skill-hooks.ts';
-import type { BoardId, FallenRecord, GameState, Unit, UnitTypeDef } from './types.ts';
-import { unitsOnBoard } from './query.ts';
+import { DIRS } from '../ability-hooks.ts';
+import { resistOfDef, weakOfDef } from '../magic-fields.ts';
+import { addCustomPlus, elementMul, magicOf } from './magic.ts';
+import type { AbilityApi } from '../ability-hooks.ts';
+import { boardIdOf } from '../board.ts';
+import { canPay, costLabel, missingLabel, payRes } from '../resources.ts';
+import { addSkillPart } from '../skill-decl.ts';
+import type { BoardId, FallenRecord, GameState, Unit, UnitTypeDef } from '../types.ts';
+import { unitsOnBoard } from '../query.ts';
+import type { SkillCtx } from '../skill-hooks.ts';
+
+/**
+ * 读技能自己的数值包 `custom.fx`。
+ *
+ * 2026-12-04 之前，圣旗和圣剑觉醒的加成是 `SkillDef` 上的具名字段
+ * （`armorUp` / `magicAtkUp` / `hpUp` …）。那等于核心替奇想包记着
+ * "护甲增益""魔法攻击提升"这些概念——和状态系统那一轮要消灭的是同一个病。
+ *
+ * 现在挪进 `custom`：**引擎只透传、不解释**，怎么读是奇想包自己的约定。
+ * 和 `custom.soulBound`（魂法）走同一个沙盒，规矩也同一套。
+ */
+function fxOf(c: SkillCtx): Record<string, number> {
+  const fx = (c.skill as { custom?: { fx?: Record<string, number> } }).custom?.fx;
+  return fx ?? {};
+}
 
 /**
  * 招魂（暗夜死灵法师）：付这个兵的生产价格，把本回合倒下的一名友军拉回来。
@@ -18,7 +36,7 @@ import { unitsOnBoard } from './query.ts';
  *   · **一条记录只能复活一次**。不标记的话，同一具尸体能被反复招起来，
  *     那就不是"复活"而是"无限兵源"，一条技能就能拖死整局。
  */
-registerSkillEffect('raise-dead', (c) => {
+addSkillPart('raise-dead', 'run', (c) => {
   const owner = c.self.owner;
   // `turn >= 当前-1`：上一回合（对手刚打完的那一轮）+ 本回合。
   // 只看"当前 turn"不够用——你的兵基本都死在对面回合里。
@@ -77,10 +95,16 @@ registerSkillEffect('raise-dead', (c) => {
  * +4 魔抗只对法师有用、阵列只免疫溅射。合起来才是"这一片阵线顶住了这一轮"，
  * 也才对得起一个英雄的一次出手。
  */
-registerSkillEffect('holy-banner', (c) => {
+addSkillPart('holy-banner', 'run', (c) => {
   const radius = c.skill.radius ?? 2;
-  const armorUp = c.skill.armorUp ?? 3;
-  const magicUp = c.skill.magicResUp ?? 4;
+  /*
+   * 加成读 `custom.fx`（2026-12-04 从 `SkillDef` 顶层搬过来的）。
+   * 为什么搬：`armorUp` / `magicAtkUp` 这类字段只有这两条技能用，
+   * 长在公共类型上等于让核心替奇想包记着"护甲增益"这个概念。
+   */
+  const fx = fxOf(c);
+  const armorUp = fx.armorUp ?? 3;
+  const magicUp = fx.magicResUp ?? 4;
   let n = 0;
   for (const t of c.state.units) {
     if (t.owner !== c.self.owner || t.hp <= 0) continue;
@@ -115,19 +139,20 @@ registerSkillEffect('holy-banner', (c) => {
  * 加成写在单位上（`atkBonus` / `armorBonus` / `maxHpBonus`），不写兵种表——
  * 兵种表是这一局的公共表，动了它等于全场同名单位一起变强。
  */
-registerSkillEffect('ascend', (c) => {
-  const atkUp = c.skill.atkUp ?? 8;
-  const armorUp = c.skill.armorUp ?? 2;
-  const hpUp = c.skill.hpUp ?? 30;
-  const magicAtkUp = c.skill.magicAtkUp ?? 0;
-  const magicResUp = c.skill.magicResUp ?? 0;
+addSkillPart('ascend', 'run', (c) => {
+  const fx = fxOf(c);
+  const atkUp = fx.atkUp ?? 8;
+  const armorUp = fx.armorUp ?? 2;
+  const hpUp = fx.hpUp ?? 30;
+  const magicAtkUp = fx.magicAtkUp ?? 0;
+  const magicResUp = fx.magicResUp ?? 0;
   const heal = c.skill.power ?? 0.3;
   c.self.atkBonus = (c.self.atkBonus ?? 0) + atkUp;
   c.self.armorBonus = (c.self.armorBonus ?? 0) + armorUp;
   c.self.maxHpBonus = (c.self.maxHpBonus ?? 0) + hpUp;
   // 魔法段的两项：只在这条技能真的配了值时才写，免得老数据平白多出 0 字段
-  if (magicAtkUp) c.self.magicAtkBonus = (c.self.magicAtkBonus ?? 0) + magicAtkUp;
-  if (magicResUp) c.self.magicResBonus = (c.self.magicResBonus ?? 0) + magicResUp;
+  if (magicAtkUp) addCustomPlus(c.self, 'magicAtkPlus', magicAtkUp);
+  if (magicResUp) addCustomPlus(c.self, 'magicResPlus', magicResUp);
   // 上限涨了，回血按**新的**上限算：先加上限再回血，这一口才吃得到自己刚长出来的那截
   const max = c.api.maxHpOf(c.state, c.self);
   const healed = Math.max(1, Math.round(max * heal)) + hpUp;
@@ -176,7 +201,7 @@ function eggDropCells(
 // 界面：把"能落蛋"的格子高亮出来（选点类技能的统一入口）。
 // 2026-11-10 起不再筛"砸得到人"——点空地也能放蛋，高亮就得跟着放宽，
 // 否则玩家会遇到"这一格能用却没亮"的反向挫败。
-registerSkillTargetCells('dragon-egg', ({ state: s, board, self, skill }, api) =>
+addSkillPart('dragon-egg', 'targets', ({ state: s, board, self, skill }, api) =>
   // 落点按**施法者那张图**算：月面上放蛋，能点的格子是月球那一片
   eggDropCells(api.canStandAt, s, board, self, skill.radius ?? 11, undefined, 'dragon-egg'),
 );
@@ -196,7 +221,7 @@ registerSkillTargetCells('dragon-egg', ({ state: s, board, self, skill }, api) =
  * 伤害走魔法段（不吃护甲、只被魔抗挡），再过一遍属性倍率——
  * 光属性的敌人会吃双倍，这正是邪龙王那条属性弱点的另一半。
  */
-registerSkillEffect('dragon-egg', (c) => {
+addSkillPart('dragon-egg', 'run', (c) => {
   const reach = c.skill.radius ?? 6;
   const blast = c.skill.power ?? 1;
   const eggType = 'dragon-egg';
@@ -250,7 +275,7 @@ registerSkillEffect('dragon-egg', (c) => {
       let score = 0;
       for (const f of foes) {
         if (Math.abs(f.x - p.x) + Math.abs(f.y - p.y) > blast) continue;
-        score += c.api.magicDamageOf(c.state, c.self, f);
+        score += magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility });
       }
       if (score > bestScore) {
         bestScore = score;
@@ -273,8 +298,8 @@ registerSkillEffect('dragon-egg', (c) => {
   for (const f of foes) {
     if (Math.abs(f.x - best.x) + Math.abs(f.y - best.y) > blast) continue;
     const fd = c.api.utype(c.state, f.type);
-    const raw = c.api.magicDamageOf(c.state, c.self, f);
-    const dmg = Math.max(0, Math.round(c.api.applyElementMul(raw, 'dark', fd.weak, fd.resist)));
+    const raw = magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility });
+    const dmg = Math.max(0, Math.round(elementMul(raw, 'dark', weakOfDef(fd), resistOfDef(fd))));
     if (dmg <= 0) continue;
     // 扩展技能的直伤也算"敌人打过来的伤害"，走唯一出口才能被守御阵接走
     c.api.hurt(c.state, f, dmg, { source: c.self });
@@ -287,7 +312,7 @@ registerSkillEffect('dragon-egg', (c) => {
       ? `陨卵落在 (${best.x},${best.y})：${hit} 个敌人共受 ${dealt} 点暗属性伤害`
       : `陨卵落在 (${best.x},${best.y})，这一下没砸到人`;
 });
-registerSkillEffect('mitosis', (c) => {
+addSkillPart('mitosis', 'run', (c) => {
   const def = c.api.utype(c.state, c.self.type);
   const kid = def.splitInto;
   if (!kid || !c.state.unitTypes[kid]) {
@@ -320,7 +345,7 @@ registerSkillEffect('mitosis', (c) => {
   }
 });
 
-registerSkillEffect('fuse', (c) => {
+addSkillPart('fuse', 'run', (c) => {
   const def = c.api.utype(c.state, c.self.type);
   const bossId = def.mergeInto;
   if (!bossId || !c.state.unitTypes[bossId]) {

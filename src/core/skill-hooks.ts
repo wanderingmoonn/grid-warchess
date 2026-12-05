@@ -1,17 +1,18 @@
 // src/core/skill-hooks.ts
-import type { BoardId, BoardUnit, Element, GameState, PlayerId, Unit, UnitTypeDef, SkillDef } from './types.ts';
+import type { BoardId, BoardUnit, GameState, PlayerId, Unit, UnitTypeDef, SkillDef } from './types.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import type { ResourceCost } from './resources.ts';
+/*
+ * 这个文件现在**只剩类型和上下文接口**（`SkillCtx` / `SkillAiCtx` / 各预览器的入参）。
+ *
+ * 五张注册表在 2026-12-04 收进 `skill-decl.ts` 了；旧入口全仓已经归零，
+ * `test:rules` 有一条用例盯着（"全仓都不许再用旧写法"）。
+ * **注册/查询一律用 `skill-decl.ts` 里的 `registerSkill` / `addSkillPart` /
+ * `skillDeclOf` / `implOf` / `effectHandlerOf`。**
+ */
 
 export interface SkillApi extends AbilityApi {
-  applyElementMul(
-    damage: number,
-    element: Element | undefined,
-    weak?: Partial<Record<Element, number>>,
-    resist?: Partial<Record<Element, number>>,
-  ): number;
   freeSpotWithin(s: GameState, u: Unit, type: string, radius: number): { x: number; y: number } | null;
-  magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number;
   /** 创建单位并分配编号，交给技能决定何时入场。 */
   makeUnit(s: GameState, owner: PlayerId, type: string, x: number, y: number, board?: BoardId): Unit;
   recruitCost(s: GameState, owner: PlayerId, def: UnitTypeDef): number;
@@ -87,20 +88,9 @@ export interface SkillCtx {
 
 export type SkillHandler = (c: SkillCtx) => void;
 
-export const SKILL_EFFECTS: Record<string, SkillHandler> = {};
 
-export function registerSkillEffect(id: string, handler: SkillHandler): void {
-  if (Object.prototype.hasOwnProperty.call(SKILL_EFFECTS, id)) {
-    throw new Error(`技能效果「${id}」已经注册过了`);
-  }
-  SKILL_EFFECTS[id] = handler;
-}
 
 /** 技能就绪检查的注册表 */
-export const SKILL_READY_CHECKS: Record<string, (s: GameState, u: Unit, api?: AbilityApi) => boolean | string> = {};
-export function registerSkillReadyCheck(id: string, check: (s: GameState, u: Unit, api?: AbilityApi) => boolean | string): void {
-  SKILL_READY_CHECKS[id] = check;
-}
 
 /* ══════════════════════════════════════════════════════════════════
  * 「这个技能什么时候值得放」——技能自带的 AI 提示
@@ -160,20 +150,6 @@ export type SkillAiHintResult = number | { score: number; x?: number; y?: number
 
 export type SkillAiHint = (c: SkillAiCtx) => SkillAiHintResult;
 
-export const SKILL_AI_HINTS: Record<string, SkillAiHint> = {};
-
-/**
- * 注册一个技能的 AI 提示。key 是**效果 id**（`skill.effect`），不是技能 id。
- *
- * 重复注册直接抛错：和技能效果、单兵行为表同一条纪律——不许"开了某个包，
- * 同一个技能换了个脑子"，那种问题玩家永远查不清。
- */
-export function registerSkillAi(effect: string, hint: SkillAiHint): void {
-  if (Object.prototype.hasOwnProperty.call(SKILL_AI_HINTS, effect)) {
-    throw new Error(`技能「${effect}」的 AI 提示已经注册过了`);
-  }
-  SKILL_AI_HINTS[effect] = hint;
-}
 
 export interface SkillPreviewCtx {
   state: GameState;
@@ -187,11 +163,6 @@ export interface SkillPreviewCtx {
 /** 返回这个技能打向 target 时，会波及的所有格子索引 (y * w + x) */
 export type SkillPreviewer = (c: SkillPreviewCtx) => number[];
 
-export const SKILL_PREVIEWERS: Record<string, SkillPreviewer> = {};
-
-export function registerSkillPreview(id: string, previewer: SkillPreviewer): void {
-  SKILL_PREVIEWERS[id] = previewer;
-}
 
 /**
  * "选点类技能"（`targeting: 'point'`）里，玩家**能点**的格子。
@@ -225,9 +196,3 @@ export type SkillTargetCells = (c: {
       board?: BoardId;
       cells: Array<{ x: number; y: number }>;
     };
-
-export const SKILL_TARGET_CELLS: Record<string, SkillTargetCells> = {};
-
-export function registerSkillTargetCells(effect: string, fn: SkillTargetCells): void {
-  SKILL_TARGET_CELLS[effect] = fn;
-}

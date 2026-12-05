@@ -15,7 +15,7 @@
 
 import { abilityApi, applyAction, isHiddenFrom, refreshMemory, visionOf } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { SKILL_AI_HINTS } from '../src/core/skill-hooks.ts';
+import { skillDeclOf } from '../src/core/skill-decl.ts';
 import type { SkillAiCtx } from '../src/core/skill-hooks.ts';
 import { realmArmorBase, realmAtkBase, trueDamageForRank, extraAttacksForRank } from '../src/core/cultivation/stats.ts';
 import { totalHpBonusForRank } from '../src/core/cultivation/progression.ts';
@@ -1774,7 +1774,7 @@ section('9 仙帝');
   be.custom = { lifespan: 200, dtInit: 1 };
   be.age = 197;
   const urn = banned.mk('u', FUNERARY_URN, 'B', 11, 10);
-  const hint = SKILL_AI_HINTS['soul-devour'];
+  const hint = skillDeclOf('soul-devour')?.ai;
   const ctx = {
     state: banned.s,
     unit: be,

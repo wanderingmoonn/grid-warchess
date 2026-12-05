@@ -21,6 +21,7 @@ import { resourceName } from '../core/resources.ts';
 import { unitStatLine } from '../core/info.ts';
 import type { ResourceId } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
+import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../core/magic-fields.ts';
 import type { GameState, PlayerId, UnitTypeDef } from '../core/types.ts';
 import type { DraftState } from '../core/types.ts';
 
@@ -322,12 +323,13 @@ function traitBlocks(def: UnitTypeDef): string {
   }
 
   // 属性与克制关系：这一条在池子卡片上从来不写，可它决定"这个兵该拿去打谁"
-  if (def.element) {
-    const bits = [ELEMENT_NAME[def.element]];
-    for (const [el, mul] of Object.entries(def.weak ?? {})) {
+  const elOwn = elementOfDef(def);
+  if (elOwn) {
+    const bits = [ELEMENT_NAME[elOwn]];
+    for (const [el, mul] of Object.entries(weakOfDef(def))) {
       if (typeof mul === 'number' && mul > 1) bits.push(`弱 ${ELEMENT_NAME[el as keyof typeof ELEMENT_NAME]} ×${mul}`);
     }
-    for (const [el, mul] of Object.entries(def.resist ?? {})) {
+    for (const [el, mul] of Object.entries(resistOfDef(def))) {
       if (typeof mul === 'number' && mul < 1) bits.push(`抗 ${ELEMENT_NAME[el as keyof typeof ELEMENT_NAME]} ×${mul}`);
     }
     out.push(`<div class="dp-trait is-element"><b>属性</b><span>${bits.join(' · ')}</span></div>`);
@@ -367,8 +369,10 @@ function pickedCard(def: UnitTypeDef, index: number): string {
   const stats: string[] = [statCell('攻', def.atk), statCell('甲', def.armor), statCell('血', def.maxHp)];
   if (def.move > 0) stats.push(statCell('移', def.move));
   stats.push(statCell('射', def.range), statCell('视', def.vision));
-  if (def.magicAtk) stats.push(statCell('魔攻', def.magicAtk));
-  if (def.magicRes) stats.push(statCell('魔抗', def.magicRes));
+  const mAtk = magicAtkOfDef(def);
+  const mRes = magicResOfDef(def);
+  if (mAtk) stats.push(statCell('魔攻', mAtk));
+  if (mRes) stats.push(statCell('魔抗', mRes));
   if (def.splash) stats.push(statCell('溅射', `${def.splash}${def.splashLine ? '（直线）' : ''}`));
   if (def.burst && def.burst > 1) stats.push(statCell('连击', def.burst));
   if (def.ammo) stats.push(statCell('弹药', def.ammo));

@@ -82,7 +82,16 @@ export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = doc
         <div class="modal-body">
           <div class="fb-summary">
             <b>${esc(snapshotHeadline(s))}</b>
-            <span>种子 ${s.seed} · 版本 ${esc(BUILD_VERSION)}</span>
+            <!--
+              两个版本号都印出来，缺一不可（2026-12-04 用户要求）：
+                · 程序版本 BUILD_VERSION：玩家玩的是哪一版
+                · 存档版本 s.version：这份局面的形状是第几代
+              另加 writtenBy：这局是**哪一版程序**开的。收报告时靠它区分
+              "老程序写的（正常）"和"新程序写的但读不开（迁移器有 bug）"。
+            -->
+            <span>种子 ${s.seed} · 程序 ${esc(BUILD_VERSION)} · 存档 v${s.version}${
+              s.writtenBy && s.writtenBy !== 'unknown' ? ` · 开局于 ${esc(s.writtenBy)}` : ''
+            }</span>
           </div>
 
           <label class="fb-field">

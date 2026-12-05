@@ -22,7 +22,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { setDai } from '../transfer.ts';
 import {
   defineSpellSkill,
@@ -56,41 +56,44 @@ export const ZHANG_GUAN_LI_DAI_SKILL = defineSpellSkill(ZHANG_GUAN_LI_DAI);
 registerManaReady(TRANSFER_ROWS);
 registerPreview(TRANSFER_ROWS);
 
-registerSkillEffect('transfer', (c) => {
-  const p = spellCustom<Record<string, unknown>>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const range = Number(p.spellRange);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'transfer',
+  run: (c) => {
+    const p = spellCustom<Record<string, unknown>>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const range = Number(p.spellRange);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  const cast = resolveCast(c, {
-    cost,
-    range,
-    mode: 'single',
-    rangeFrom: 'victim',
-    noTargetReason: () => '选一个替身',
-    noUnitReason: () => '那一格没有单位',
-    allyReason: (ctx, victim) => `要指定敌人做替身（${ctx.api.utype(ctx.state, victim.type).name} 是自己人）`,
-    tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
-  });
-  if (!cast.ok) {
-    c.result.ok = false;
-    c.result.reason = cast.reason;
-    return;
-  }
+    const cast = resolveCast(c, {
+      cost,
+      range,
+      mode: 'single',
+      rangeFrom: 'victim',
+      noTargetReason: () => '选一个替身',
+      noUnitReason: () => '那一格没有单位',
+      allyReason: (ctx, victim) => `要指定敌人做替身（${ctx.api.utype(ctx.state, victim.type).name} 是自己人）`,
+      tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
+    });
+    if (!cast.ok) {
+      c.result.ok = false;
+      c.result.reason = cast.reason;
+      return;
+    }
 
-  /*
-   * 注意：**不要**在这里再付一次灵力。
-   * `resolveCast` 已经按传进去的 `cost` 扣过了（它管选目标 + 校验 + 扣费），
-   * 再调一次 `paySpellCost` 就是双倍扣费——第一次 95、第二次只剩 15，
-   * 报出来的是"灵力不足"，看着像门槛太高，其实是我多扣了一次。
-   */
+    /*
+     * 注意：**不要**在这里再付一次灵力。
+     * `resolveCast` 已经按传进去的 `cost` 扣过了（它管选目标 + 校验 + 扣费），
+     * 再调一次 `paySpellCost` 就是双倍扣费——第一次 95、第二次只剩 15，
+     * 报出来的是"灵力不足"，看着像门槛太高，其实是我多扣了一次。
+     */
 
-  const victim = cast.victims[0]!;
-  setDai(self, victim.id, Number(p.rounds ?? 1));
-  c.result.log = `${name}施放${skillName}：${
-    c.api.utype(s, victim.type).name
-  } 成了替身，此后冲你来的都算他的（耗 ${cost} 灵力）`;
+    const victim = cast.victims[0]!;
+    setDai(self, victim.id, Number(p.rounds ?? 1));
+    c.result.log = `${name}施放${skillName}：${
+      c.api.utype(s, victim.type).name
+    } 成了替身，此后冲你来的都算他的（耗 ${cost} 灵力）`;
+  },
 });

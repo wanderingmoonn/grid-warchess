@@ -23,6 +23,7 @@ import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf } from '../src/core/expansions.ts';
+import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
 // 修真那一册的正文要从这些地方取数字，一个都不许在文案里手打。
 import {
   AGING_DEATH_AGE,
@@ -201,7 +202,7 @@ import { ARTIFACT_DEBUFF_TURNS } from '../src/core/cultivation/abilities/artifac
 import { CULTIVATOR_ABILITY_UNLOCKS } from '../src/core/cultivation/abilities/unlocks.ts';
 import { CULTIVATOR_SKILL_UNLOCKS } from '../src/core/cultivation/skills/unlocks.ts';
 import { AP_BY_TIER, AP_COST } from '../src/core/action-points.ts';
-import { FANTASY } from '../src/core/fantasy-packs.ts';
+import { FANTASY } from '../src/core/fantasy/packs.ts';
 import { DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { ELEMENT_NAME } from '../src/core/types.ts';
 import { resourceShort } from '../src/core/resources.ts';
@@ -815,10 +816,12 @@ const FANTASY_NAMES = new Map<string, string>();
 for (const u of FANTASY.units ?? []) FANTASY_NAMES.set(u.id, u.name);
 
 function elementLabel(u: UnitTypeDef): string {
-  if (u.cycle && u.cycle.length > 0) {
-    return `轮换（${u.cycle.map((e) => ELEMENT_NAME[e]).join(' → ')}）`;
+  const cyc = cycleOfDef(u);
+  if (cyc.length > 0) {
+    return `轮换（${cyc.map((e) => ELEMENT_NAME[e]).join(' → ')}）`;
   }
-  if (u.element) return ELEMENT_NAME[u.element];
+  const el = elementOfDef(u);
+  if (el) return ELEMENT_NAME[el];
   return '—';
 }
 
@@ -827,16 +830,16 @@ function elementCell(u: UnitTypeDef): string {
   const parts: string[] = [];
   const atkEl = elementLabel(u);
   if (atkEl !== '—') {
-    noteTerm(u.cycle && u.cycle.length > 0 ? 'cycle' : 'elem');
+    noteTerm(cycleOfDef(u).length > 0 ? 'cycle' : 'elem');
     parts.push(atkEl);
   }
-  for (const [k, v] of Object.entries(u.weak ?? {})) {
+  for (const [k, v] of Object.entries(weakOfDef(u))) {
     if ((v ?? 0) > 1) {
       noteTerm('weak');
       parts.push(`怕${ELEMENT_NAME[k as Element]}×${v}`);
     }
   }
-  for (const [k, v] of Object.entries(u.resist ?? {})) {
+  for (const [k, v] of Object.entries(resistOfDef(u))) {
     if ((v ?? 0) > 0) {
       noteTerm('resist');
       parts.push(`抗${ELEMENT_NAME[k as Element]} ${v}`);
@@ -855,8 +858,10 @@ function fantasyTraits(u: UnitTypeDef): string {
   const parts: string[] = [];
   const base = traitsOf(u);
   if (base !== '—') parts.push(base);
-  if (u.magicAtk) parts.push(ref('magic', `魔攻 ${u.magicAtk}`));
-  if (u.magicRes) parts.push(ref('mres', `魔抗 ${u.magicRes}`));
+  const mAtk = magicAtkOfDef(u);
+  const mRes = magicResOfDef(u);
+  if (mAtk) parts.push(ref('magic', `魔攻 ${mAtk}`));
+  if (mRes) parts.push(ref('mres', `魔抗 ${mRes}`));
   if (u.summon) {
     const what = u.summon.type
       ? (FANTASY_NAMES.get(u.summon.type) ?? u.summon.type)
@@ -1654,7 +1659,7 @@ const CORE_BODY_MAIN = `    <section id="goal">
         <dt>建造单位</dt><dd>自己不产金，但能盖建筑。建造会占掉整个回合。</dd>
         <dt>建筑</dt><dd>移动力 0，不可移动。军事建筑会反应射击（敌人踏进射程即打），经济建筑按地形产金，桥把水面变成可通行的桥面，军营则是能推到前线的产兵点。</dd>
         <dt>水军</dt><dd>只能在水面上行动（一格一步），从<b>临水城市</b>或<b>临水军营</b>边上的空水面下水。上不了岸，也进不了城；桥底下能过。</dd>
-        <dt>运输船</dt><dd>渡船不打架，但它能把贴身的陆军装进货舱（容量 ${UNIT_TYPES.ferry?.capacity ?? 2}）运过水面。这是没有桥的时候唯一的过河方式，也是所有运输单位的通例：船沉了，舱里的人一起没。</dd>
+        <dt>运输船</dt><dd>渡船不打架，但它能把贴身的陆军装进货舱（容量 ${UNIT_TYPES.ferry?.carry?.hold?.max ?? 2}）运过水面。这是没有桥的时候唯一的过河方式，也是所有运输单位的通例：船沉了，舱里的人一起没。</dd>
       </dl>
       <div class="callout">
         <b>开局部队只给时代 1 的战斗单位</b>，外加两个经济单位（摆在城外）。高级兵、建造者、建筑都要自己想办法弄出来。
@@ -2724,9 +2729,10 @@ function mergedTable(
         `<td class="num">${u.atk}${u.burst ? `×${u.burst}` : ''}</td>`,
       ];
       if (magic) {
-        cells.push(`<td class="num">${u.magicAtk ?? '—'}</td>`);
+        const mAtk = magicAtkOfDef(u);
+        cells.push(`<td class="num">${mAtk || '—'}</td>`);
         cells.push(`<td class="num">${u.armor}</td>`);
-        cells.push(`<td class="num">${u.magicRes ?? 0}</td>`);
+        cells.push(`<td class="num">${magicResOfDef(u)}</td>`);
       } else {
         cells.push(`<td class="num">${u.armor}</td>`);
       }

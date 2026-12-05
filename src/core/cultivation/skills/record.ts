@@ -8,7 +8,7 @@
  *   斩仙飞刀     不用填，但要先**记录**三回合
  *
  * 前两条就是 G5（输入通道）存在的理由：`SkillDef.input` 声明要填什么，
- * 面板自动多一个输入框，规则层在动手之前拒绝空值（见 `doHeroSkill`）。
+ * 面板自动多一个输入框，规则层在动手之前拒绝空值（见 `castSkill`）。
  *
  * ── 斩仙飞刀的"记录"是什么 ──────────────────────────────────────
  *
@@ -19,7 +19,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { getRank } from '../progression.ts';
 import { rootFor } from '../spell-statuses.ts';
 import {
@@ -149,102 +149,105 @@ registerManaReady(RECORD_ROWS);
 registerPreview(RECORD_ROWS);
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('record', (c) => {
-  const p = spellCustom<RecordParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const range = Number(p.spellRange);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
-  const rank = getRank(self);
+registerSkill({
+  id: 'record',
+  run: (c) => {
+    const p = spellCustom<RecordParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const range = Number(p.spellRange);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
+    const rank = getRank(self);
 
-  // ① 呼名落马术：按名字找全图的敌人，不需要选点
-  if (p.mode === 'name') {
-    const want = (c.input ?? '').trim();
-    if (!want) {
-      c.result.ok = false;
-      c.result.reason = '报一个兵种名';
+    // ① 呼名落马术：按名字找全图的敌人，不需要选点
+    if (p.mode === 'name') {
+      const want = (c.input ?? '').trim();
+      if (!want) {
+        c.result.ok = false;
+        c.result.reason = '报一个兵种名';
+        return;
+      }
+      const hits = s.units.filter(
+        (u) => u.hp > 0 && u.owner !== self.owner && c.api.utype(s, u.type).name.includes(want),
+      );
+      if (hits.length === 0) {
+        c.result.ok = false;
+        c.result.reason = `没有叫「${want}」的敌人`;
+        return;
+      }
+      if (!paySpellCost(c, cost)) {
+        c.result.ok = false;
+        c.result.reason = `灵力不足（需要 ${cost} 点）`;
+        return;
+      }
+      const dmg = (p.base ?? 0) + (p.perRank ?? 0) * rank;
+      let dealt = 0;
+      for (const u of hits) {
+        const r = strike(c, u, dmg, {
+          hurt: (x) => `${c.api.utype(s, x.type).name}被呼名落马，受到 ${dmg} 点伤害`,
+          kill: (x) => `${c.api.utype(s, x.type).name}被一声断喝震落`,
+        });
+        dealt += r.dealt;
+        if (p.root) rootFor((x, k, n) => c.api.putStatus(c.state, x, k, n), u, p.root);
+      }
+      c.result.log = `${name}施放${skillName}：唤「${want}」，${hits.length} 人落马（共 ${dealt} 点伤害，耗 ${cost} 灵力）`;
       return;
     }
-    const hits = s.units.filter(
-      (u) => u.hp > 0 && u.owner !== self.owner && c.api.utype(s, u.type).name.includes(want),
-    );
-    if (hits.length === 0) {
-      c.result.ok = false;
-      c.result.reason = `没有叫「${want}」的敌人`;
-      return;
-    }
-    if (!paySpellCost(c, cost)) {
-      c.result.ok = false;
-      c.result.reason = `灵力不足（需要 ${cost} 点）`;
-      return;
-    }
-    const dmg = (p.base ?? 0) + (p.perRank ?? 0) * rank;
-    let dealt = 0;
-    for (const u of hits) {
-      const r = strike(c, u, dmg, {
-        hurt: (x) => `${c.api.utype(s, x.type).name}被呼名落马，受到 ${dmg} 点伤害`,
-        kill: (x) => `${c.api.utype(s, x.type).name}被一声断喝震落`,
-      });
-      dealt += r.dealt;
-      if (p.root) rootFor(c.api.putStatus, u, p.root);
-    }
-    c.result.log = `${name}施放${skillName}：唤「${want}」，${hits.length} 人落马（共 ${dealt} 点伤害，耗 ${cost} 灵力）`;
-    return;
-  }
 
-  // ② 另外两条都要点一个目标
-  const cast = resolveCast(c, {
-    cost,
-    range,
-    mode: 'single',
-    rangeFrom: 'victim',
-    noTargetReason: () => '选一个目标',
-    noUnitReason: () => '那一格没有单位',
-    allyReason: (ctx, victim) => `不能对自己人用${skillName}（${ctx.api.utype(ctx.state, victim.type).name}）`,
-    tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
-  });
-  if (!cast.ok) {
-    c.result.ok = false;
-    c.result.reason = cast.reason;
-    return;
-  }
-  const victim = cast.victims[0]!;
-  const dmg = (p.base ?? 0) + (p.perRank ?? 0) * rank;
-
-  // ② a 钉头七箭书：比年龄
-  if (p.mode === 'arrow') {
-    const guess = Number(c.input);
-    if (!Number.isFinite(guess)) {
-      c.result.ok = false;
-      c.result.reason = '年龄要填一个数字';
-      return;
-    }
-    const truth = victim.age ?? 0;
-    const hit = guess === truth;
-    const out = hit ? dmg : Math.max(1, Math.round(dmg * DING_TOU_QI_JIAN_MISS_RATIO));
-    const r = strike(c, victim, out, {
-      hurt: (x) => `${c.api.utype(s, x.type).name}被七箭钉住，受到 ${out} 点伤害`,
-      kill: (x) => `${c.api.utype(s, x.type).name}被七箭钉散`,
+    // ② 另外两条都要点一个目标
+    const cast = resolveCast(c, {
+      cost,
+      range,
+      mode: 'single',
+      rangeFrom: 'victim',
+      noTargetReason: () => '选一个目标',
+      noUnitReason: () => '那一格没有单位',
+      allyReason: (ctx, victim) => `不能对自己人用${skillName}（${ctx.api.utype(ctx.state, victim.type).name}）`,
+      tooFarReason: () => `太远了（${skillName}射程 ${range} 格）`,
     });
-    if (hit && p.root) rootFor(c.api.putStatus, victim, p.root);
-    c.result.log =
-      `${name}施放${skillName}：报「${guess} 岁」——` +
-      (hit ? `正中！${c.api.utype(s, victim.type).name} 受到 ${r.dealt} 点伤害并被钉住` : `猜错了，只擦到 ${r.dealt} 点`);
-    return;
-  }
+    if (!cast.ok) {
+      c.result.ok = false;
+      c.result.reason = cast.reason;
+      return;
+    }
+    const victim = cast.victims[0]!;
+    const dmg = (p.base ?? 0) + (p.perRank ?? 0) * rank;
 
-  // ② b 斩仙飞刀：记下位置，三回合后落刀
-  victim.custom = {
-    ...(victim.custom ?? {}),
-    feiDao: {
-      turns: Number(p.turns ?? 3),
-      by: self.owner,
-      x: victim.x,
-      y: victim.y,
-      dmg,
-    } satisfies KnifeMark,
-  };
-  c.result.log = `${name}施放${skillName}：记下${c.api.utype(s, victim.type).name}此刻的位置，${p.turns} 回合后刀落（耗 ${cost} 灵力）`;
+    // ② a 钉头七箭书：比年龄
+    if (p.mode === 'arrow') {
+      const guess = Number(c.input);
+      if (!Number.isFinite(guess)) {
+        c.result.ok = false;
+        c.result.reason = '年龄要填一个数字';
+        return;
+      }
+      const truth = victim.age ?? 0;
+      const hit = guess === truth;
+      const out = hit ? dmg : Math.max(1, Math.round(dmg * DING_TOU_QI_JIAN_MISS_RATIO));
+      const r = strike(c, victim, out, {
+        hurt: (x) => `${c.api.utype(s, x.type).name}被七箭钉住，受到 ${out} 点伤害`,
+        kill: (x) => `${c.api.utype(s, x.type).name}被七箭钉散`,
+      });
+      if (hit && p.root) rootFor((x, k, n) => c.api.putStatus(c.state, x, k, n), victim, p.root);
+      c.result.log =
+        `${name}施放${skillName}：报「${guess} 岁」——` +
+        (hit ? `正中！${c.api.utype(s, victim.type).name} 受到 ${r.dealt} 点伤害并被钉住` : `猜错了，只擦到 ${r.dealt} 点`);
+      return;
+    }
+
+    // ② b 斩仙飞刀：记下位置，三回合后落刀
+    victim.custom = {
+      ...(victim.custom ?? {}),
+      feiDao: {
+        turns: Number(p.turns ?? 3),
+        by: self.owner,
+        x: victim.x,
+        y: victim.y,
+        dmg,
+      } satisfies KnifeMark,
+    };
+    c.result.log = `${name}施放${skillName}：记下${c.api.utype(s, victim.type).name}此刻的位置，${p.turns} 回合后刀落（耗 ${cost} 灵力）`;
+  },
 });

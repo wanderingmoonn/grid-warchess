@@ -165,7 +165,7 @@ export interface SkillDef {
    *
    * 为什么放在 `SkillDef` 而不是每条技能自己画界面：界面**由数据决定**才不会
    * 漏——新增一条要输入的法术，只要写这个字段，面板就会自动多出一个输入框；
-   * 而引擎那边（`doHeroSkill`）也会在缺输入时直接拒绝，不会带着空值跑到底。
+   * 而引擎那边（`castSkill`）也会在缺输入时直接拒绝，不会带着空值跑到底。
    */
   input?: {
     kind: 'number' | 'text';
@@ -195,28 +195,15 @@ export interface SkillDef {
   radius?: number;
   /** 数值参数（回复比例、伤害系数、移动加成），含义由 effect 决定 */
   power?: number;
-  /**
-   * 护甲增益（神圣骑士长的「圣旗」）。
+  /*
+   * 2026-12-04：`armorUp` / `magicResUp` / `atkUp` / `hpUp` / `magicAtkUp`
+   * 这五个字段**已经从类型里删掉了**。
    *
-   * 为什么单独开一个字段而不是复用 power：同一条技能要同时给三样东西
-   * （护甲、魔抗、阵列），一个 power 说不清哪个数是哪一项，
-   * 而规则书和按钮文案都要把这个数读出来写给人看。
+   * 它们原本只有两条技能在用（圣旗、圣剑觉醒），长在这里等于让核心替奇想包
+   * 记着"护甲增益""魔法攻击提升"这些概念——和状态系统那一轮要消灭的是同一个病。
+   * 现在搬进 `custom.fx`：引擎只透传、不解释，怎么读是扩展自己的事。
+   * 老存档里那五个值由迁移器读档时搬过去（`save-migrate.ts` 的 `moveSkillFx`）。
    */
-  armorUp?: number;
-  /** 魔法抗性增益，和 armorUp 配套 */
-  magicResUp?: number;
-  /** 永久攻击力提升（圣剑勇者的「圣剑觉醒」） */
-  atkUp?: number;
-  /** 永久生命上限提升，配套 atkUp */
-  hpUp?: number;
-  /**
-   * 永久魔法攻击提升（圣剑觉醒的「魔攻 +8」）。
-   *
-   * 为什么单开一个而不是并进 atkUp：魔法段只被魔抗挡、物理段只被护甲挡，
-   * 两个数在结算里从来不参与同一道算式。并进 atkUp 会让「打重甲」和
-   * 「打高魔抗」变成同一件事，圣剑勇者也就没有性格了。
-   */
-  magicAtkUp?: number;
   /** 如果为 true，允许一回合放多次，由技能自己决定终止逻辑 */
   multiCast?: boolean;
   /** 如果没就绪，界面上显示的提示文本（不写默认显示"就绪"） */
@@ -277,7 +264,7 @@ export interface SkillDef {
    *     不受此标记影响）。
    *
    * 和 `Unit.custom` 一个道理：只存不读、只透传不解释，
-   * 让扩展在自己的 `SKILL_EFFECTS` 里自行判定。
+   * 让扩展在自己的技能声明里自行判定。
    */
   custom?: Record<string, unknown>;
 }
@@ -626,13 +613,6 @@ export interface UnitTypeDef {
    */
   produce?: ProduceSpec;
   /**
-   * @deprecated 老存档兼容用，等价于 `produce: {}`（全部走默认值）。
-   *
-   * 新代码一律用 `isProducer(def)` / `produceOf(def)` 判断，它们会把这个
-   * 旧写法翻译过来。**新增产兵建筑请写 `produce`**，写了就以 `produce` 为准。
-   */
-  barracks?: boolean;
-  /**
    * 建造点数：这座建筑要投进去多少"工"才立得起来。
    *
    * 不写在回合上，是因为"回合"没法体现工兵差异：同样一座箭塔，奴隶要三回合、
@@ -739,16 +719,6 @@ export interface UnitTypeDef {
    */
   carry?: CarrySpec;
   /**
-   * @deprecated 老存档兼容用，等价于 `carry.hold.max`。
-   *
-   * 新代码一律读 `carryOf(def)`（它会把这个旧写法翻译过来），
-   * 这里保留声明只是为了让一年前的存档/房间快照读进来不至于"船突然不能载人"。
-   * **新增载具不要写这两个字段**，写了 `carry` 就以 `carry` 为准。
-   */
-  transport?: boolean;
-  /** @deprecated 老存档兼容用，等价于 `carry.hold.max`。见上。 */
-  capacity?: number;
-  /**
    * 选址的「邻里」要求：占地的每一格**连同它自己的四邻**一起看，
    * 出现其中之一就算满足（所以建在山头上的炉子也算"挨着山"）。
    *
@@ -762,50 +732,21 @@ export interface UnitTypeDef {
    */
   adjacent?: NearSpec;
 
-  /**
-   * 必须紧邻水域才能建（军营靠水补给）。
+  /*
+   * ── 魔法 / 元素：**不在这里了**（2026-12-05，3-1）────────────────
    *
-   * @deprecated 用 `adjacent: { terrain: [...] }` 表达。这里只为旧存档里的
-   * 自定义兵种保留——读的时候由 adjacentRequirementOf 翻译成等价的邻里要求，
-   * 新数据不要再写这个字段。它当年存在，是因为 buildOn 只能描述"脚下这块地"，
-   * 而"旁边有没有水"是邻居的事，才单独开了个布尔。
+   * 魔攻、魔抗、属性、弱点、抗性这五个数以前是这一组具名字段。
+   * 根因不是"数据放错了地方"，是**当时没给扩展留口子**——
+   * 只有奇想包会填的东西，只能往核心的兵种类型上塞。
+   *
+   * 现在的做法：
+   *   · 数据存在 `traits['fantasy-core:xxx']`（扩展沙盒）；
+   *   · 奇想包用 `Expansion.unitStats` **声明**自己贡献这五个键；
+   *   · 核心只问"这个兵的 `magicAtk` 是多少"，**不认识魔法是什么**
+   *     （`src/core/unit-stats.ts`）。
+   *
+   * 以后再要"每个兵一个数"，走 `unitStats`，**别再往这里加字段**。
    */
-  requiresWater?: boolean;
-
-  // ── 奇想兵种包的机制字段 ────────────────────────────────────────────────
-  //
-  // 这一组全部是可选的：旧数据表一个都不写，读出来就是 undefined，
-  // 语义正好等于"没有魔法、没有属性、不是英雄"。所以不用升存档版本号。
-
-  /**
-   * 魔法攻击力：一次攻击的**第二段**伤害。
-   *
-   * 为什么单独一段而不是"另一种护甲"：魔法段的全部意义是绕过护甲——
-   * 它对重甲单位和轻甲单位打出来一样多，也不吃地形加成。挡它的只有
-   * `magicRes`。这样法师就是重甲的解，而不是又一个数值更高的弓手。
-   *
-   * 数值刻意压得低（同代物理攻击的 1/3 ~ 1/2）：它不吃护甲，
-   * 一个 20 点魔攻的法师打在 10 甲的重骑身上，比 40 点物攻的步枪兵还疼。
-   */
-  magicAtk?: number;
-  /**
-   * 魔法抗性：直接平减魔法段。默认 0。
-   *
-   * 不参与物理伤害，也不是护甲——所以"破甲"对它没作用。
-   * 数值同样压得低（0~6），高魔抗兵种一局里只该有几个。
-   */
-  magicRes?: number;
-  /** 攻击属性。缺省表示纯物理，属性倍率表不参与结算。 */
-  element?: Element;
-  /** 属性弱点：受到该属性伤害时**倍乘**（巨魔怕火就是 fire: 2）。 */
-  weak?: Partial<Record<Element, number>>;
-  /**
-   * 属性抗性：受到该属性伤害时**倍乘**（水元素抗水三成就是 water: 0.7）。
-   *
-   * 取值必须落在 0~1：这是**倍率**不是点数。写成 4 的后果不是"少挨 4 点"，
-   * 而是"受四倍伤害"——2026-10-28 那次伤害结算重构就踩过这个坑。
-   */
-  resist?: Partial<Record<Element, number>>;
   /**
    * 英雄：同一方场上只能有一个，而且**第一次招它要额外付解锁费**。
    *
@@ -895,8 +836,13 @@ export interface UnitTypeDef {
   summon?: { type?: string; random?: string[]; every: number; max: number };
   /** 每回合自损多少生命。给土墙、召唤物这类"临时存在"用。 */
   decays?: number;
-  /** 回合开始按这个列表轮换自己的攻击属性（已被至尊法师的手动技能取代，保留字段兼容旧存档） */
-  cycle?: Element[];
+  /*
+   * `cycle`（能切哪几种属性，至尊法师的「转属性」）**不在这里了**（2026-12-05）。
+   *
+   * 它也是魔法概念，走 `Expansion.unitStats` 的 `cycle` 键，读 `cycleOfDef(def)`。
+   * （顺带更正一条老注释：它并**没有**"被手动技能取代"——
+   *  `packs.ts` 里那条 `effect: 'cycle'` 的技能就是读它干活的。）
+   */
   /**
    * 阵亡时分裂成两只这个兵种（史莱姆）。配「分裂」能力用。
    *
@@ -1176,8 +1122,11 @@ export interface Unit extends BoardPiece {
 
   // ── 奇想兵种包的运行时字段（全部可选，旧存档读出来都是 undefined） ──
 
-  /** 本局自己的攻击属性覆盖值（至尊法师每回合轮换就写这里） */
-  element?: Element;
+  /*
+   * 攻击属性的运行时覆盖（至尊法师转属性）**不在这里了**（2026-12-05）。
+   * 存在 `custom['fantasy-core:elementNow']`，读 `elementOfUnitIn(u)`，
+   * 写 `setUnitElementNow(u, el)`（`magic-fields.ts`）。
+   */
   /** 剩余弹药；没写 ammo 的兵种不读这个字段 */
   ammoLeft?: number;
 
@@ -1212,8 +1161,16 @@ export interface Unit extends BoardPiece {
    * `status` 里那一条没了，这里的对应数据就是死的（读的时候一律
    * 先查 `status` 有没有、值是否 > 0，没有就当没有数据）。
    *
-   * 这样不需要任何"到期清理"代码：清理点分散在四五处（打死、驱散、
-   * 回合切换）必然漏一处，漏一处的表现是"buff 没了但加成还在"。
+   * ── 关于"到期清理"（2026-12-04 T3 第 6 步更正）─────────────────
+   *
+   * 以前这段写的是"不需要任何到期清理代码，读的时候先查 status 就够了"。
+   * 那是对的一半：**读不到，所以不会出错**。但它没解决另一半——
+   * 数据会一直躺在存档里。状态是**自然到期**的（回合数减到 0），
+   * 那条路上以前根本没人删它，于是套过又过期的护盾会攒一堆
+   * "盾还剩多少血"。
+   *
+   * 现在两边都做：读之前查 status（防错），到期时删数据（防堆积）。
+   * 删数据只有一处实现：`statuses.ts` 的 `dropStatusData`。
    *
    * ⚠️ 核心**不读**这些数据，只透传。谁的状态谁自己解释。
    */
@@ -1267,7 +1224,7 @@ export interface Unit extends BoardPiece {
    * 充能型技能的发数与计时：key 是技能 id。
    *
    * `n` 是还剩几发，`t` 是"攒了几回合"（回到 `regen` 就 n+1、t 归零）。
-   * 没有这个字段＝没放过也没攒过→按满发算（见 heroSkillsOf），
+   * 没有这个字段＝没放过也没攒过→按满发算（见 activeSkillsOf），
    * 所以老存档里的刺客大师不会因为新增字段而突然不能用隐匿。
    */
   skillCharge?: Record<string, { n: number; t: number }>;
@@ -1315,15 +1272,15 @@ export interface Unit extends BoardPiece {
   atkBonus?: number;
   /** 永久护甲加成，和 atkBonus 同一套理由 */
   armorBonus?: number;
-  /**
-   * 永久魔法攻击加成（圣剑觉醒里的「魔攻 +8」）。
+  /*
+   * 魔攻/魔抗的永久加成（圣剑觉醒的「魔攻 +8」）**不在这里**（2026-12-05）。
    *
-   * 和 atkBonus 并列单独存一份，而不是加进 atkBonus：这两笔走的是两条
-   * 完全不同的结算（魔法段只看魔抗、不看护甲），合并就再也拆不开了。
+   * 它们存在 `custom['fantasy-core:magicAtkPlus']` / `:magicResPlus` 里，
+   * 由奇想包自己读写（`fantasy/magic.ts` 的 `addCustomPlus`）。
+   *
+   * 为什么不留具名字段：只有奇想包会写它，和 `UnitTypeDef.magicAtk`
+   * 是同一个毛病——核心替扩展记着它的概念。
    */
-  magicAtkBonus?: number;
-  /** 永久魔法抗性加成，和 magicAtkBonus 配套 */
-  magicResBonus?: number;
   /**
    * 孵化还剩几个自己的回合（只有写 `hatch` 的兵种有）。
    *
@@ -2641,9 +2598,12 @@ export interface StarLane {
    * 那座空间站"，同一个星图节点，不需要航程。
    * 用户原话："现在和未来都没有直飞了。"
    *
-   * 老存档里还留着 `turns`（读进来会被忽略），所以这个字段标可选。
+   * 2026-12-04 起**必填**：老存档里缺这个数的情况，由迁移器在读档那一刻
+   * 补成 `MOON_LANE_DISTANCE`（见 `save-migrate.ts` 的 `fillLaneDistance`）。
+   * 以前它是可选的、读的时候兜底，那种写法会让"缺值"一路漂到规则层。
+   * 老存档里残留的 `turns` 读进来会被忽略（类型里已经没有它了）。
    */
-  distance?: number;
+  distance: number;
 }
 
 /** 一座空间站：一张棋盘 + 它现在停在哪个节点上 + 是谁的 */
@@ -2768,7 +2728,27 @@ export interface Chest {
   tier: 1 | 2 | 3;
 }
 export interface GameState {
+  /**
+   * **存档形状的版本**（迁移链的级数）。**只在形状变了时 +1**，
+   * 和"程序版本"（`BUILD_VERSION`，0.9.x）是两回事，别混。
+   *
+   * 迁移规矩见 `save-migrate.ts` 文件头 + `docs/SAVE-COMPAT.md`。
+   */
   version: number;
+  /**
+   * **写这份存档的那个程序版本**（`BUILD_VERSION`，比如 `0.9.156`）。
+   *
+   * 为什么要有它（2026-12-04 用户提出）：两个版本号职责不同，
+   * `version` 说"形状是第几代"，这个说"用哪一版程序写的"。
+   * 玩家报"读不开存档"时，只看 `version` 分不清两种情况——
+   *   · 很老的程序写的（正常，该走迁移或拒绝）
+   *   · 刚发的新程序写的（**迁移器有 bug**，必须马上查）
+   * 有了这个字段一眼就能分开。
+   *
+   * 老存档没有它：读进来时由迁移器补成 `'unknown'`，语义是"不知道"，
+   * 不猜成一个版本——猜错比不知道更坏（见 `build-info.ts` 的同一条理由）。
+   */
+  writtenBy?: string;
   /** 种子化随机的种子，所有随机都必须从这里派生 */
   seed: number;
   /** 本局的规则与选型 */
@@ -2935,21 +2915,12 @@ export interface GameState {
    * 目标就从"攒英雄"变成 null，攒到一半的钱当场散回产线——人不会这样，
    * 人会说"我这一路就是要攒英雄"。这条记忆补的就是这中间缺的那一格。
    *
-   * 只由 AI 自己读写，玩家和规则层都不看它：它不改变任何合法动作，
-   * 只改变"这一回合要不要停手攒钱"。旧存档没有这个字段，读出来是 undefined，
-   * 语义正好等于"没有正在攒的目标"，不影响继续玩。
-   */
-  aiIntent?: Partial<Record<PlayerId, AiIntent>>;
-  /**
-   * 产业链目标的承诺（见 `AiCommit`）。旧存档没有这个字段，读出来是 undefined，
-   * 语义正好等于"没有在追任何产业链"。
-   */
-  aiCommit?: Partial<Record<PlayerId, AiCommit>>;
+
   /**
    * AI 的跨回合记忆（2026-11-20 起两份记忆合并到这里）。
    *
-   * `aiIntent` / `aiCommit` 是旧字段，只为老存档保留：读的时候如果 `aiFocus`
-   * 没有，就回落到它们；写一律写 `aiFocus`。等老存档自然淘汰了可以删。
+   * 2026-12-04：老字段 `aiIntent` / `aiCommit` **已经从类型里删掉**，
+   * 读档时由迁移器并进来（`save-migrate.ts` 的 `mergeAiFocus`）。
    */
   aiFocus?: Partial<Record<PlayerId, AiFocus>>;
   /**

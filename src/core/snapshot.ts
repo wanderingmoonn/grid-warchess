@@ -52,6 +52,15 @@ export interface BugSnapshot {
   at: string;
   /** 游戏版本：拿到快照第一件事是"这条是哪个版本报的" */
   build: string;
+  /**
+   * **存档形状版本**（`GameState.version`，和 `build` 是两回事）。
+   *
+   * 为什么要单独记：`build` 说明"程序是哪一版"，这个说明"局面是第几代形状"。
+   * 有人报"读不开存档"时，两个数一对就知道问题出在迁移链还是出在别的环节。
+   */
+  saveVersion?: number;
+  /** 这局是**哪一版程序**开的（老存档是 `'unknown'`） */
+  writtenBy?: string;
   /** 玩家自己写的一句话，可以为空 */
   note: string;
   kind: 'snapshot';
@@ -109,6 +118,8 @@ export function buildSnapshot(
     v: SNAPSHOT_VERSION,
     at: now.toISOString(),
     build: BUILD_VERSION,
+    saveVersion: s.version,
+    writtenBy: s.writtenBy,
     note: (opts.note ?? '').trim().slice(0, 500),
     kind: 'snapshot',
     seed: s.seed,
