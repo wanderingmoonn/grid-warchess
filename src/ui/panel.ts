@@ -861,7 +861,7 @@ function panelContent(input: PanelInput): PanelCard[] {
               return `<button class="btn btn-primary btn-block end-turn-btn" data-act="end-turn" ${myTurn ? '' : 'disabled'}>
                <span>${
                  myTurn
-                   ? '结束行动，交给对方'
+                   ? '结束回合'
                    : spectator
                      ? input.replay
                        ? '复盘 · 只能看'
