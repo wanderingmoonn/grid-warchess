@@ -4457,8 +4457,63 @@ test('冲锋不再穿甲', () => {
   assert.equal(dmg, 0, '冲锋的伤害应该被护甲挡住，而不是变成真实伤害');
 });
 
+test('魔法搬进奇想包之后：预览的魔法段和实际打出来的一致', () => {
+  /*
+   * 2026-12-05 加（方案 2-2）。
+   *
+   * 魔法段整段搬到奇想包的 `extraTrueDamage` 之后，出现了**两条路**：
+   *
+   *   · **实际结算**：`computeDamage` → 钩子 → `fantasyExtraTrueDamage`
+   *   · **预览 / 技能评分**：`magicDamageOf`（给 "这一下能打多少" 用）
+   *
+   * 两条路必须算出同一个数。不然玩家看到"预计 54"，实际打出 36——
+   * 这是最难查的那类 bug（两处都不报错，只是数不一样）。
+   *
+   * 这条用例专门盯这个：拿一个**没有护甲、没有弱点**的靶子，
+   * 此时"整段伤害"就等于"魔法段"，两边可以直接比。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+
+  // 靶子：0 甲、不带属性，所以整段伤害 = 魔法段
+  s.unitTypes['probe-dummy'] = {
+    ...s.unitTypes.militia,
+    id: 'probe-dummy',
+    name: '测试靶',
+    atk: 0,
+    armor: 0,
+  } as UnitTypeDef;
+
+  const foe = place2(s, 'B', 'probe-dummy', 6, 5);
+  const mage = place2(s, 'A', 'archmage', 5, 5);
+
+  /* 三种属性各验一遍：火/水是普通，暗会触发属性精研的 ×1.5 */
+  for (const el of ['fire', 'water', 'dark'] as const) {
+    mage.element = el;
+    const preview = magicDamageOf(s, mage, foe);
+    const real = computeDamage(s, mage, foe);
+    assert.equal(real, preview, `${el} 属性：实际打出的 ${real} 必须等于预览的 ${preview}`);
+  }
+
+  /*
+   * 暗那条要**真的被放大**：不然两边都不放大也会"一致"，这条用例就白写了。
+   * 用火当基准。
+   */
+  mage.element = 'fire';
+  const fire = magicDamageOf(s, mage, foe);
+  mage.element = 'dark';
+  const dark = magicDamageOf(s, mage, foe);
+  assert.equal(dark, Math.round(fire * 1.5), '暗属性：魔法段要 ×1.5（属性精研）');
+});
+
 test('魔法依然无视护甲', () => {
-  const s = fresh();
+  /*
+   * 2026-12-05：**必须开奇想包**。
+   *
+   * 魔法段已经从核心搬进奇想包的 `extraTrueDamage` 钩子了，
+   * 不开扩展就没有魔法——这是搬家的必然结果，也是对的
+   * （134 个基础兵里 0 个带魔攻，魔法本来就是奇想带来的东西）。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
   
   // 1. 凭空捏一个“法师”：魔法攻击 20
   s.unitTypes['dummy-mage'] = {

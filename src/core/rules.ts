@@ -160,7 +160,7 @@ import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
-import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
+import { elementOfDef, magicAtkOfDef, magicResOfDef, weakOfDef } from './magic-fields.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
@@ -1814,9 +1814,22 @@ export function magicSegment(
   // 先减魔抗再放大——"打穿"和"放大"是两件事，顺序反过来对高魔抗目标会变成白送。
   let dmgMagic = out;
   if (!foe) return dmgMagic;
-  for (const h of hooksOfUnit(s, attacker)) {
-    if (h.magicMul) {
-      dmgMagic = h.magicMul({ state: s, self: attacker, foe, magic: dmgMagic, api: abilityApi });
+  /*
+   * 2026-12-05：放大交给**扩展钩子**了（原来走能力钩子 `magicMul`）。
+   *
+   * 理由：魔法整段归奇想包之后，核心不该再认识"魔法段可以被放大"。
+   * 而且 `magicMul` 和新的 `extraTrueDamage` 里有**两份 ×1.5**，
+   * 改一处忘另一处就是"预览说 54、实际打 36"。
+   */
+  for (const e of activeExpansions(s)) {
+    if (e.hooks.modifyMagicSegment) {
+      dmgMagic = e.hooks.modifyMagicSegment({
+        state: s,
+        attacker,
+        defender: foe,
+        magic: dmgMagic,
+        hasAbility: hasAbilityOn,
+      });
     }
   }
   return dmgMagic;
@@ -3888,21 +3901,19 @@ export function computeDamage(
   // 物理伤害减去护甲，并保底为 0
   ctx.damage = Math.max(0, ctx.damage - ctx.armor);
 
-  // ── 魔法段 ──
-  // 不吃护甲、不吃地形、不吃破甲，只被目标的魔法抗性平减。
-  ctx.damage += magicDamageOf(s, attacker, defender);
-
-  //魔法之后、属性之前
+  /*
+   * ── 魔法段 / 属性倍率：已经搬到奇想包（2026-12-05）────────────
+   *
+   * 这两步**只有奇想包才用得上**（134 个兵种里 0 个基础兵带魔攻/属性），
+   * 现在由 `ExpansionHooks.extraTrueDamage` 在下面「真实伤害」之后一次算完
+   * （奇想包那边是 `fantasyExtraTrueDamage`）。
+   *
+   * 顺序仍然是「加魔法 → 乘元素 → 乘护壁」，只是执行位置从这挪到了那。
+   *
+   * ⚠️ 删这两步的同时必须让钩子接上，否则法师直接不会打人。
+   * 而且**不能两边都留**——那样魔法会算两遍。
+   */
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postMagic, to: DAMAGE_STAGE.postElement });
-
-  // ── 属性 ──
-  // 作用在整段伤害上
-  ctx.damage = applyElementMul(
-    ctx.damage,
-    elementOf(s, attacker),
-    dt ? weakOfDef(dt) : undefined,
-    dt ? resistOfDef(dt) : undefined,
-  );
 
   // 属性之后、同源护壁之前
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postElement, to: DAMAGE_STAGE.elementMul });
@@ -3925,9 +3936,12 @@ export function computeDamage(
    * 所以它加的这段**照旧吃那两个折减**，和原来的魔法段一样——这是刻意的：
    * 搬到哪都不该偷偷变强。
    *
-   * 攻城（`city` 有值）不调：那条路本来就不算魔法段。
+   * **攻城也要调**（2026-12-05 修）。
+   * 一开始写了 `if (!city)` 跳过攻城，结果是「法师攻城等于没带兵」——
+   * 城墙没有魔抗，魔法段本该原样打上去。现在城被包成 `cityHookView`，
+   * 形状和单位一样，钩子那边按"没有魔抗、没有属性"处理即可。
    */
-  if (!city) {
+  {
     for (const e of activeExpansions(s)) {
       if (e.hooks.extraTrueDamage) {
         ctx.damage = e.hooks.extraTrueDamage({
@@ -3938,6 +3952,8 @@ export function computeDamage(
           isCounter,
           distance: ctx.distance,
           splash,
+          utype,
+          hasAbility: hasAbilityOn,
         });
       }
     }

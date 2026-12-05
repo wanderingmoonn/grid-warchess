@@ -44,6 +44,7 @@ import {
 } from '../ability-hooks.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { elementOfDef } from '../magic-fields.ts';
+import { amplifyMagic, fantasyExtraTrueDamage } from './magic.ts';
 import type { AbilityDef } from '../abilities.ts';
 import type { Expansion } from '../expansions.ts';
 import { addMark, markCountOf, marksAt } from '../marks.ts';
@@ -280,22 +281,19 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     summary:
       '受到与自身**当前属性**相同的伤害减半。火打火、水打水都只吃一半——但换个属性打它就照常疼。',
     group: 'defense',
-    hooks: {
-      damage: [
-        {
-          stage: DAMAGE_STAGE.elementMul,
-          apply: (c) => {
-            if (c.side !== 'defender') return;
-            const self = c.api.utype(c.state, c.self.type);
-            const own = c.self.element ?? self.element;
-            const foe = c.foe ? c.api.utype(c.state, c.foe.type) : undefined;
-            const incoming = c.foe?.element ?? (foe ? elementOfDef(foe) : undefined);
-            if (!incoming || !own || incoming !== own) return;
-            c.damage = Math.round(c.damage * 0.5);
-          },
-        },
-      ],
-    },
+    /*
+     * 2026-12-05：**伤害计算搬走了，能力本身留着**。
+     *
+     * 以前这条能力挂在 `DAMAGE_STAGE.elementMul` 上乘 0.5。现在整段魔法/元素/护壁
+     * 都在 `ExpansionHooks.extraTrueDamage` 里一次算完（见 `fantasyExtraTrueDamage`），
+     * 这里再改一次就成"减半两遍"。
+     *
+     * 但**能力条目必须留着**：
+     *   · 兵种的 `abilities` 里有它 → 规则书会印出"同源护壁"这条说明；
+     *   · 删了能力 id，规则书就少一条，玩家看不出这个兵为什么打不动。
+     *
+     * 判"这个兵有没有护壁"由钩子那边用 `hasAbility(state, defender, 'element-ward')` 问。
+     */
   },
   {
     id: 'leap',
@@ -1229,11 +1227,6 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           },
         },
       ],
-      magicMul: (c) => {
-        const def = c.api.utype(c.state, c.self.type);
-        const own = c.self.element ?? elementOfDef(def);
-        return own === 'dark' ? Math.round(c.magic * 1.5) : c.magic;
-      },
     },
   },
 ];
@@ -3903,7 +3896,34 @@ export const FANTASY: Expansion = {
     '英雄第一次招募要额外付解锁费，解锁后永久开放；圣剑勇者与邪龙王需要同时开「信息化」。',
   // 只有法则包有钩子（开局写一条战报，让玩家确认法则生效）。
   // 合并之后它就是整包的钩子——四组兵种本来就没有钩子。
-  hooks: CORE.hooks,
+  /*
+   * 2026-12-05：魔法/元素/护壁的**结算**也归奇想包了。
+   *
+   * 以前这三步写死在核心 `computeDamage` 里（`magicDamageOf` + `applyElementMul`
+   * + 护壁能力）。现在核心只做「物理 + 扣甲」，然后调这个钩子。
+   *
+   * 为什么走扩展钩子而不是做成能力：做成能力会让**兵种的 `abilities` 多一条**
+   * ——规则书里数值印一列、能力又印一条，自定义兵种时还多看到一个能力。
+   * 用户 2026-12-04 明确要"不走能力"的办法，`extraTrueDamage` 就是那个办法。
+   */
+  hooks: {
+    ...CORE.hooks,
+    extraTrueDamage: (c) => fantasyExtraTrueDamage(c),
+    /*
+     * 属性精研·暗的放大：预览和技能评分走这条（实际结算在 `extraTrueDamage` 里）。
+     *
+     * 两处共用 `amplifyMagic`，**只有一份 ×1.5 的写法**。
+     */
+    modifyMagicSegment: ({ state, attacker, defender, magic, hasAbility }) =>
+      amplifyMagic({
+        state,
+        attacker,
+        defender,
+        magic,
+        utype: (st, id) => st.unitTypes[id]!,
+        hasAbility,
+      }),
+  },
   abilities: CORE.abilities,
   // 留痕种类也必须一起并进来：哥布林陷阱（gb-mine）原来挂在荒兽包上。
   // 漏了它不会报错，只会"陷阱师埋了雷、敌人踩上去什么也不发生"——

@@ -172,6 +172,18 @@ export interface TrueDamageAddCtx {
   distance: number;
   /** 这一下是溅射余波还是主命中 */
   splash: boolean;
+  /*
+   * ── 两个查表口（2026-12-05 加）──────────────────────────
+   *
+   * **为什么不直接给整个 `abilityApi`**：`rules.ts` → `expansions.ts` →
+   * `fantasy/packs.ts` 已经是一条链，钩子实现那边再 import `rules.ts`
+   * 取 `abilityApi` 就成环了（Node 的 ESM 环运行时才炸，编译期看不出来）。
+   *
+   * 所以按 `ArmorCtx.armorOf` 的老套路：**把要问的那两件事当函数递进来**。
+   * 扩展拿不到整个 api，只能问它真需要的问题——这也顺带限制了它能干的事。
+   */
+  utype: (state: GameState, id: string) => UnitTypeDef;
+  hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
 }
 
 export interface MoveCtx {
@@ -730,6 +742,25 @@ export interface ExpansionHooks {
    * 这个钩子跟着一起走，核心不用再动。
    */
   modifyMagicRes?: (c: { state: GameState; unit: Unit; magicRes: number }) => number;
+  /**
+   * 纯函数：修正**已经减过魔抗**的魔法段。
+   *
+   * 和 `modifyMagicRes` 的分工：那个改"挨打的人的魔抗"，这个改"打出来的魔法段"。
+   * 属性精研·暗（暗属性魔法段 ×1.5）走的就是这个。
+   *
+   * 2026-12-05 从能力钩子 `AbilityHooks.magicMul` 搬过来：
+   * 魔法整段归奇想包之后，核心不该再认识"魔法段可以被放大"这件事。
+   * 搬走的同时删掉了能力上的 `magicMul`，**只有一份实现**。
+   */
+  modifyMagicSegment?: (c: {
+    state: GameState;
+    attacker: Unit;
+    defender: Unit;
+    /** 已经减过魔抗、还没被放大的魔法段 */
+    magic: number;
+    /** 查"这个兵有没有这条能力"（临时加成也算），见 `TrueDamageAddCtx.hasAbility` 的说明 */
+    hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
+  }) => number;
 
   /**
    * 纯函数：扩展给兵种面板提供自定义的信息行。

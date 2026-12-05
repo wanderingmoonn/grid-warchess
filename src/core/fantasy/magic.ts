@@ -33,6 +33,7 @@
 import type { GameState, Unit, UnitTypeDef } from '../types.ts';
 import type { Element } from '../types.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
+import type { TrueDamageAddCtx } from '../expansions.ts';
 import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../magic-fields.ts';
 
 /** 这个文件需要的最小上下文：和一个伤害钩子拿到的差不多 */
@@ -188,15 +189,112 @@ export function magicAndElementOf(c: MagicCalcCtx): {
   return { magic, withMagic, withElement, final };
 }
 
-/*
- * TODO B-2（写在这里免得忘）：
+/**
+ * 「属性精研·暗」：暗属性的魔法段 ×1.5。
  *
- *   ① 圣旗的 `ExpansionHooks.modifyMagicRes` 还没接。核心 `magicDamageOf` 里有：
- *      for (const e of activeExpansions(s)) if (e.hooks.modifyMagicRes) ward = ...
- *      B-2 要把它搬进来，否则圣旗会失效。
- *   ② 「属性精研·暗」的 `magicMul` 钩子也还没接（核心 `magicSegment` 里有）。
- *   ③ 同源护壁现在读的是 `c.attacker.element`，但护壁判断的是
- *      **挨打的人自己的属性**——B-2 接进真正的钩子时 `self` 会换成挨打方，
- *      到时要把这里改成用"挨打方"，别照搬现在这个形状。
- *      （B-1 只是为了先把数字对上，防守方的场次才会用到它。）
+ * **先减魔抗再放大**——"打穿"和"放大"是两件事，顺序反过来对高魔抗目标会变成白送。
+ *
+ * 两个地方都要用它，所以抽成一个函数：
+ *   · 实际结算（`fantasyExtraTrueDamage`）
+ *   · 预览/技能评分（核心 `magicSegment` → `ExpansionHooks.modifyMagicSegment`）
+ *
+ * 以前这逻辑写在能力钩子 `AbilityHooks.magicMul` 上，两份各写一遍，
+ * 很容易"预览说 54、实际打 36"。
+ */
+export function amplifyMagic(c: {
+  state: GameState;
+  attacker: Unit;
+  defender: Unit;
+  magic: number;
+  utype: (s: GameState, id: string) => UnitTypeDef;
+  hasAbility: (s: GameState, u: Unit, id: string) => boolean;
+}): number {
+  if (c.magic <= 0) return c.magic;
+  if (!c.hasAbility(c.state, c.attacker, 'element-mastery')) return c.magic;
+  const def = c.utype(c.state, c.attacker.type);
+  const own = c.attacker.element ?? elementOfDef(def);
+  return own === 'dark' ? Math.round(c.magic * 1.5) : c.magic;
+}
+
+/**
+ * ★ 奇想包接进伤害管线的那个钩子（`ExpansionHooks.extraTrueDamage`）。
+ *
+ * 干三件事，顺序固定：
+ *
+ *     ① 魔法段：max(0, 魔攻 − 魔抗) × 属性精研倍率
+ *     ② 元素倍率：乘在**整段**上（物理 + 刚加的魔法）
+ *     ③ 同源护壁：乘在**整段**上（×0.5）
+ *
+ * ── 和核心原来那段的关系 ─────────────────────────────────────
+ *
+ * 逐字对应核心原来的「加魔法 → 乘元素 → 乘护壁」三步，只是换了执行位置。
+ * 核心现在只做「物理 + 扣甲」，然后在 `trueDamage` 之后把这个钩子跑一遍。
+ *
+ * ── 三个曾经写在 TODO 里的细节，这里都接上了 ─────────────────
+ *
+ * ① 圣旗的 `modifyMagicRes`：守方的临时魔抗，会先加进魔抗再算。
+ * ② 属性精研·暗的 `magicMul`：暗属性把魔法段 ×1.5。
+ *    **先减魔抗再放大**——顺序反过来对高魔抗目标会变成白送。
+ * ③ 同源护壁只看**守方自己**有没有这条能力（不是攻方），
+ *    所以这里用 `hasAbility(c.defender, 'element-ward')` 判断，
+ *    不靠"钩子跑了几遍"。
+ */
+export function fantasyExtraTrueDamage(c: TrueDamageAddCtx): number {
+  /*
+   * ⚠️ 攻城时 `c.defender` 是**城市的壳**（`cityHookView`，`type: '__city__'`），
+   * 它不在这局的兵种表里——也不该在（城市不是能造能上场的兵种）。
+   *
+   * 所以查不到定义时按「城墙没有魔抗、没有属性」处理：
+   * 魔法段原样打上去，元素倍率不参与。**绝不能因为查不到 id 就把整条结算打断。**
+   */
+  const atkDef = c.utype(c.state, c.attacker.type);
+  /*
+   * ⚠️ 不能直接 `c.utype(...)`：它对未知 id **抛错**（`rules.ts` 的 `utype` 明写着
+   * `throw new Error('本局没有兵种')`），而城市的壳正是查不到的那种。
+   * 所以先查表、查不到就当没有属性表。
+   */
+  const defDef: UnitTypeDef | undefined = c.state.unitTypes[c.defender.type];
+  const defenderIsCity = defDef === undefined;
+
+  // ── ① 魔法段 ──────────────────────────────────────────────
+  let magic = magicSegmentOf({
+    state: c.state,
+    attacker: c.attacker,
+    /* 城市的壳没有魔抗：传 null 就是"魔抗 0" */
+    defender: defenderIsCity ? null : c.defender,
+    damage: 0,
+    isCounter: c.isCounter,
+    /* 魔法段内部只用 `api.utype`，这里给一个只有 utype 的最小对象 */
+    api: { utype: c.utype },
+  });
+
+  /* 属性精研·暗的放大：**和 `modifyMagicSegment` 共用同一个函数**，只有一份实现 */
+  magic = amplifyMagic({
+    state: c.state,
+    attacker: c.attacker,
+    defender: c.defender,
+    magic,
+    utype: c.utype,
+    hasAbility: c.hasAbility,
+  });
+
+  let out = c.damage + magic;
+
+  // ── ② 元素倍率（作用在整段上） ────────────────────────────
+  const el = c.attacker.element ?? elementOfDef(atkDef);
+  /* 城墙没有弱点/抗性表：`defDef` 查不到时就不乘 */
+  if (defDef) out = elementMul(out, el, weakOfDef(defDef), resistOfDef(defDef));
+
+  // ── ③ 同源护壁（作用在整段上） ────────────────────────────
+  if (!defenderIsCity && defDef && c.hasAbility(c.state, c.defender, 'element-ward')) {
+    const own = c.defender.element ?? elementOfDef(defDef);
+    if (el && own && el === own) out = Math.round(out * 0.5);
+  }
+
+  return out;
+}
+
+/*
+ * ★ 上面三个 TODO 已在 `fantasyExtraTrueDamage` 里全部接上（2026-12-05）。
+ * `magicAndElementOf` 只留给 B-1 的验证脚本用，**游戏里不走它**。
  */
