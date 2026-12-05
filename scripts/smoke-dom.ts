@@ -9554,11 +9554,14 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
   c2();
 });
 
-check('新手教程：从首页选第一关，棋盘和教学卡一起出现', () => {
+await checkAsync('首页「新手教程」跳去关卡页的新手章（不再弹选关窗）', async () => {
   /*
-   * 这条测的是**接线**：入口在首屏、点了会换局、换出来的确实是教学局。
-   * 上面那条只测卡片自己，测不到"main.ts 有没有把教程接上"——
-   * 而接线断了正是这种功能最容易出的问题（卡片能写，入口没人点得到）。
+   * 2026-12-05 步 5：首页的教程入口改了。
+   *
+   * 以前点它弹一个窗列出 1/2/3/4，点哪个打哪个——没有先后、不记进度，
+   * 第 4 关随时能点。现在直接去「关卡」页的新手章，那里有路线图和解锁顺序。
+   *
+   * 这条盯的是**入口去了哪**：不再是选关弹窗，而是面板 + 关卡栏 + 新手章。
    */
   const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
     url: 'http://localhost/?loadSave=1',
@@ -9574,23 +9577,38 @@ check('新手教程：从首页选第一关，棋盘和教学卡一起出现', (
   const entry = d.querySelector<HTMLElement>('[data-title="tutorial"]');
   assert.ok(entry, '首页要有「新手教程」入口');
   entry!.click();
-  assert.equal(d.querySelectorAll('[data-tutorial-lesson]').length, 4);
-  d.querySelector<HTMLElement>('[data-tutorial-lesson="1"]')!.click();
+  /*
+   * 开局面板是**动态 import** 的（首屏不下载它）。点完之后要等它到货，
+   * `setTimeout(0)` 不够——那条路径是 import().then()，至少一个微任务 + 一次宏任务。
+   */
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-  assert.ok(d.querySelector('.tut-card'), '选关之后教练卡片要出现');
-  assert.ok((d.body.textContent ?? '').includes('赢的条件'), '第一句要讲清胜利条件是破城');
-  assert.equal(d.querySelectorAll('#board .tile').length, 144, '教学局应该是 12×12（144 格）');
-  assert.ok(!d.querySelector('.title-screen'), '进教程要撤掉首页');
+  // 面板要打开，并且停在关卡栏
+  assert.ok(d.querySelector('.start-panel'), '点了教程应该打开开局面板');
+  assert.equal(d.querySelector('.tutorial-picker'), null, '不该再弹选关窗');
+  assert.ok(d.querySelector('[data-tab="levels"].active'), '应该停在「关卡」栏');
+  // 新手教学那一章在，四个节点都在
+  const chapter = d.querySelector('[data-chapter="tutorial"]');
+  assert.ok(chapter, '关卡栏里应该有新手教学这一章');
+  assert.equal(chapter!.querySelectorAll('.chapter-node').length, 4, '新手章应该有 4 个节点');
 
-  // 敌城要"一个整块的红框"，不是四个格子各描一圈（那样交界处有线、中间有个十字）
-  const ringed = Array.from(d.querySelectorAll<HTMLElement>('#board .city-block.tut-city-ring'));
-  assert.equal(ringed.length, 1, '只有敌城挂红框');
-  assert.ok(ringed[0]!.className.includes('owner-B'), '挂红框的必须是对面那座城');
-  assert.equal(
-    d.querySelectorAll('#board .tile.tut-ring').length,
-    0,
-    '第一步不该给任何格子描边（城市靠整块红框指出来）',
-  );
+  // 首页这时候**还在**——只是打开了面板，还没开局（取消的话要能回首页）
+  assert.ok(d.querySelector('.title-screen'), '只是打开面板时不该把首页关掉');
+
+  /*
+   * 开一局：首页必须消失（2026-12-05 修）。
+   * 以前这里没关，从首页进来开局会出现"棋盘和引导卡都在、首页盖在上面"。
+   */
+  chapter!.querySelector<HTMLElement>('.chapter-node.is-open')!.click();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  d.querySelector<HTMLElement>('[data-act="confirm-level"]')!.click();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  d.querySelector<HTMLElement>('.picker-card [data-act="start"]')!.click();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(d.querySelector('.title-screen'), null, '开局之后首页必须撤掉');
+  assert.ok(d.querySelector('.tut-card'), '开的是教学关，引导卡要挂上');
 });
 
 check('新手教程：第三步只放行「走完能贴着对手」的格子', () => {
@@ -9790,25 +9808,52 @@ check('渡口教学：丘陵能打到谷地后卫，桥上的民兵替弓手接�
   play(false);
 });
 
-check('教程选关：取消回首页，第二关和第三关都可单独进入', () => {
-  const fresh = bootWith(undefined, '?home=1');
-  try {
-    const d = fresh.document;
-    const click = (selector: string) => d.querySelector<HTMLElement>(selector)!.click();
-    click('[data-title="tutorial"]');
-    d.activeElement!.dispatchEvent(new fresh.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    assert.equal(d.querySelector('.tutorial-picker'), null);
-    assert.ok(d.querySelector('.title-screen'));
-    for (const [id, title] of [[2, '守住渡口'], [3, '守住补给']]) {
-      click('[data-title="tutorial"]');
-      click(`[data-tutorial-lesson="${id}"]`);
-      assert.equal(d.querySelector('.tut-title')?.textContent, title);
-      assert.equal(d.querySelector('.tutorial-picker'), null);
-      click('[data-tut="skip"]');
-    }
-  } finally {
-    fresh.close();
-  }
+check('「跳过教程」出现在教学关，点了算通关', () => {
+  /*
+   * 2026-12-05 步 5（用户报的）。
+   *
+   * ── 以前 ────────────────────────────────────────────────────
+   *
+   * 那个按钮写死在卡片的 HTML 里、**从不隐藏**，每个教学关的每一步右上角
+   * 都挂着一个"跳过教程"。而且点了只是把卡片摘掉，什么也不算。
+   *
+   * ── 现在 ────────────────────────────────────────────────────
+   *
+   * 只有给了 `onSkip` 的引导才显示（＝教学关）。
+   * 点了算这一关通关，回路线图——用户定的："跳过 = 这一关不想学，但要往下走"。
+   *
+   * ── 为什么这里直接问 hooks 而不是点界面 ──────────────────────
+   *
+   * 点界面要开真局（会把开局面板的舞台拆掉，后面十几条用例全找不到面板）。
+   * 所以这条验两件能单独验的事：
+   *   1. 没给 `onSkip` 时按钮不显示（剧情卡将来走的就是这条路）；
+   *   2. 给了之后，点它调的是 `onSkip` 而不是 `exit`。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+
+  // ① 不给 onSkip：按钮必须藏着
+  let exitCalls = 0;
+  tutorialStart({ apply: () => {}, exit: () => { exitCalls += 1; } }, host, 1);
+  tutorialSnapshot(createBasicsTutorialMatch());
+  tutorialTick(createBasicsTutorialMatch(), null, null);
+  const skip = doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="skip"]');
+  assert.ok(skip, '卡片里应该还是有这个按钮（只是隐藏）');
+  assert.equal(skip!.hidden, true, '没给 onSkip 时「跳过教程」不该显示——这条口子只属于教学关');
+  tutorialExit();
+
+  // ② 给了 onSkip：点了走 onSkip，不走 exit
+  let skipCalls = 0;
+  let exited = 0;
+  tutorialStart({ apply: () => {}, exit: () => { exited += 1; }, onSkip: () => { skipCalls += 1; } }, host, 1);
+  tutorialSnapshot(createBasicsTutorialMatch());
+  tutorialTick(createBasicsTutorialMatch(), null, null);
+  const skip2 = doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="skip"]');
+  assert.equal(skip2!.hidden, false, '给了 onSkip 就该显示');
+  skip2!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.equal(skipCalls, 1, '点「跳过教程」应该走 onSkip');
+  assert.equal(exited, 0, '跳过不是"摘掉卡片"（exit），是另一件事');
+  tutorialExit();
 });
 
 check('补给教学：平原收入到账，先补兵和先升铁器都能守城', () => {

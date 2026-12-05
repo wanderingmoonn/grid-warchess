@@ -156,7 +156,11 @@ function expandPrerequisites(ids: readonly string[], forbidden: readonly string[
 export function openSetupPanel(
   initial: MatchConfig,
   seed: number,
-  opts: { tab?: 'battle' | 'levels' | 'editor' } = {},
+  opts: {
+    tab?: 'battle' | 'levels' | 'editor';
+    /** 打开后滚到哪一章（关卡栏）。不传＝不滚 */
+    chapter?: string;
+  } = {},
 ): Promise<SetupResult | null> {
   return new Promise((resolve) => {
     const config: MatchConfig = {
@@ -2765,5 +2769,17 @@ export function openSetupPanel(
     paint(true);
     document.body.appendChild(mask);
     loadCloudMaps();
+    /*
+     * 从首页「新手教程」进来时定位到那一章（2026-12-05 步 5）。
+     *
+     * **必须是"挂进 DOM 之后"**：在这之前元素还没有布局，`scrollIntoView`
+     * 什么都不会发生。用 `requestAnimationFrame` 等一帧，是因为
+     * 面板打开有入场动画，当场滚会被动画的位移算错位置。
+     */
+    if (opts.chapter) {
+      mask.ownerDocument.defaultView?.requestAnimationFrame(() => {
+        mask.querySelector<HTMLElement>(`[data-chapter="${opts.chapter}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      });
+    }
   });
 }

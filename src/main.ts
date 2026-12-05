@@ -15,7 +15,7 @@ import { createBasicsTutorialMatch } from './core/tutorial-basics-run.ts';
 import { createCrossingTutorialMatch } from './core/tutorial-crossing-run.ts';
 import { createSupplyTutorialMatch } from './core/tutorial-supply-run.ts';
 import { createCounterTutorialMatch } from './core/tutorial-counter-run.ts';
-import { openTutorialPicker, parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
+import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
 
 import { holdOf } from './core/carry.ts';
 import { bridgeCombatTarget } from './core/bridges.ts';
@@ -5771,15 +5771,15 @@ function openUnitEditorFlow(): void {
  * @param tab 打开时停在哪一页。不传＝战役页（原来就是这样）。
  *   「回路线图」传 `'levels'` 直接落到关卡页。
  */
-function newGameFlow(tab?: 'battle' | 'levels' | 'editor'): void {
+function newGameFlow(tab?: 'battle' | 'levels' | 'editor', chapter?: string): void {
   if (openingSetupPanel) return;
   if (setupPanel) {
-    startSetupPanel(setupPanel, tab);
+    startSetupPanel(setupPanel, tab, chapter);
     return;
   }
   openingSetupPanel = true;
   void loadSetupPanel().then((openSetupPanel) => {
-    if (!pageSignal.aborted) startSetupPanel(openSetupPanel, tab);
+    if (!pageSignal.aborted) startSetupPanel(openSetupPanel, tab, chapter);
   }).catch(() => {
     if (!pageSignal.aborted) toast('开局面板加载失败，请重试');
   }).finally(() => {
@@ -5787,9 +5787,28 @@ function newGameFlow(tab?: 'battle' | 'levels' | 'editor'): void {
   });
 }
 
-function startSetupPanel(openSetupPanel: OpenSetupPanel, tab?: 'battle' | 'levels' | 'editor'): void {
-  void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), tab ? { tab } : {}).then((result) => {
+function startSetupPanel(
+  openSetupPanel: OpenSetupPanel,
+  tab?: 'battle' | 'levels' | 'editor',
+  chapter?: string,
+): void {
+  void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), {
+    ...(tab ? { tab } : {}),
+    ...(chapter ? { chapter } : {}),
+  }).then((result) => {
+    /*
+     * **取消（result 为 null）就什么都不做**：首页留着。
+     * 从首页点「新手教程」进来看了一眼关卡页又退出，不该把人从首页撵走。
+     */
     if (!result) return;
+    /*
+     * 开局了就要撤掉首页（2026-12-05 修）。
+     *
+     * 以前这里没这句——因为那时开局面板只从"已经在游戏里"的地方打开，
+     * 首页早就关了。现在首页能直接进关卡页，不关的话会出现
+     * "棋盘和引导卡都在、但首页盖在上面"的画面（截图抓到过）。
+     */
+    closeTitle?.();
     suspendSaves(false);
     replaceMatchState(createMatch(result.config, result.seed, loadCustomUnits()));
     /*
@@ -5874,6 +5893,18 @@ function mountGuideIfNeeded(): void {
     doneLabel: '回路线图',
     onDone: () => {
       tutorial.tutorialExit();
+      newGameFlow('levels');
+    },
+    /*
+     * 「跳过教程」＝这一关直接算过、回路线图（用户 2026-12-05 定）。
+     *
+     * **算过**是对的：这一关的关卡数据本身就是那一课要教的东西（地图、兵力、
+     * 目标都对），玩家只是不想看卡片的逐步说明。跳过 ≠ 没玩过。
+     * 不给"算过"的话，跳过的人会卡在路线图上——他不想学，但也没法往下走。
+     */
+    onSkip: () => {
+      tutorial.tutorialExit();
+      recordChapterClear();
       newGameFlow('levels');
     },
     refresh: render,
@@ -7015,8 +7046,31 @@ function playtestLevel(level: LevelDef): void {
  * 都会调 saveMatch，不挂起的话玩家正在打的那局会被一张教学棋盘顶掉，
  * 而且没有任何提示——退出教程时再把存档读回来，他原来那局还在原地。
  */
+/**
+ * 首页「新手教程」（2026-12-05 步 5）。
+ *
+ * ── 以前 ────────────────────────────────────────────────────────
+ *
+ * 弹一个窗口列出 1/2/3/4，点哪个打哪个——**没有先后、不记进度**。
+ * 第 4 关随时能点，打完也不会解锁什么。
+ *
+ * ── 现在 ────────────────────────────────────────────────────────
+ *
+ * 直接去「关卡」页的新手章。那里有路线图、有解锁顺序、打完记进度。
+ * 一条路，不再有两个入口说两套话。
+ *
+ * ── 为什么还留着 `startTutorial` 和选关弹窗 ──────────────────────
+ *
+ * 老路径（`startTutorial` → 自己造局 → 挂引导）暂时还留着：
+ * 引导层最后一步的「下一关 · xxx」按钮走的是它。等确认那条路不再需要，
+ * 再一起删（见 `docs/TODO-CHAPTER-MAP.md`）。
+ *
+ * 但**首页不再通向它**——玩家看到的只有一条路。
+ */
 function showTutorialPicker(): void {
-  openTutorialPicker(document.body, startTutorial);
+  // 点了教程就算"看过"，首页那行副标题不必再提"第一次来"
+  markTutorialSeen();
+  newGameFlow('levels', 'tutorial');
 }
 
 const TUTORIAL_MATCHES = {

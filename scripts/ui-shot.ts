@@ -1014,6 +1014,68 @@ await shot(`02-setup-${tag}`);
  * 这三个是用户实机报的 bug：动作记不下来、战报卡只有第 1 关给、
  * 带引导的局不记进度。
  */
+/*
+ * 第 5 步（2026-12-05）：首页「新手教程」→ 关卡页的新手章。
+ * 顺便看引导卡片右上角的「跳过教程」在不在。
+ */
+if (ARGS.includes('home-tutorial')) {
+  await evaluate(`localStorage.clear()`);
+  await goto(BASE + '?home=1' + theme);
+  await sleep(900);
+  const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
+  if (!titleOpen) throw new Error('首页没打开');
+  await shot(`22a-home-${tag}`);
+  const entry = await evaluate(`(() => {
+    const b = document.querySelector('[data-title="tutorial"]');
+    return b ? b.textContent.trim() : null;
+  })()`);
+  console.log('  首页教程按钮：', entry ?? '没有');
+  if (!entry) throw new Error('首页没有「新手教程」入口');
+  await click('[data-title="tutorial"]');
+  await sleep(1200);
+  const landed = await evaluate(`(() => {
+    const t = document.querySelector('[data-tab="levels"]');
+    return {
+      panel: !!document.querySelector('.start-panel'),
+      onLevels: !!t && t.classList.contains('active'),
+      picker: !!document.querySelector('.tutorial-picker'),
+      chapter: !!document.querySelector('[data-chapter="tutorial"]'),
+      nodes: document.querySelectorAll('[data-chapter="tutorial"] .chapter-node').length,
+    };
+  })()`);
+  console.log('  落地情况：', JSON.stringify(landed));
+  if (!landed.panel || !landed.onLevels || !landed.chapter) throw new Error('没落在关卡页的新手章');
+  if (landed.nodes !== 4) throw new Error('新手章应该有 4 个节点，实际 ' + landed.nodes);
+  await shot(`22b-home-to-levels-${tag}`);
+
+  // 进第 1 关看「跳过教程」
+  await click('[data-chapter="tutorial"] .chapter-node.is-open');
+  await sleep(300);
+  await click('[data-act="confirm-level"]');
+  await sleep(300);
+  await click('.picker-card [data-act="start"]');
+  await sleep(1200);
+  const skip = await evaluate(`(() => {
+    const b = document.querySelector('.tut-card [data-tut="skip"]');
+    return b ? { text: b.textContent, hidden: b.hidden } : null;
+  })()`);
+  console.log('  跳过教程按钮：', JSON.stringify(skip));
+  if (!skip || skip.hidden) throw new Error('教学关的卡片上应该有「跳过教程」');
+  const state = await evaluate(`(() => ({
+    board: !!document.querySelector('#board .tile'),
+    panel: !!document.querySelector('.start-panel'),
+    title: !!document.querySelector('.title-screen'),
+    card: !!document.querySelector('.tut-card'),
+    body: (document.body.textContent || '').slice(0, 80),
+  }))()`);
+  console.log('  开打后：', JSON.stringify(state));
+  await shot(`22c-guide-skip-${tag}`);
+  proc.kill();
+  staticServer.close();
+  console.log('\n完成：', OUT);
+  process.exit(0);
+}
+
 if (ARGS.includes('chapter-2')) {
   const { createMatch: mk, DEFAULT_CONFIG: dc } = await import('../src/core/setup.ts');
   const { applyAction } = await import('../src/core/rules.ts');

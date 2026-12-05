@@ -51,6 +51,18 @@ export interface TutorialHooks {
    */
   doneLabel?: string;
   onDone?: () => void;
+  /**
+   * 点「跳过教程」做什么（2026-12-05 步 5）。
+   *
+   * ── 为什么不复用 `exit` ──────────────────────────────────────
+   *
+   * `exit` 是"把卡片摘掉、接着下棋"。跳过是"这一关我不学了，直接算过、回路线图"——
+   * 两件事。分开放，将来想改其中一个不会牵动另一个。
+   *
+   * 不传就**不显示「跳过教程」**。这是刻意的：这个按钮只属于教学关。
+   * 剧情卡片、以后的其它引导都没有这个口子——玩家没法靠"跳过"绕过剧情。
+   */
+  onSkip?: () => void;
 }
 
 interface Ctx {
@@ -623,7 +635,7 @@ function paint(
     card.innerHTML = `
       <div class="tut-head">
         <span class="tut-step"></span>
-        <button class="tut-skip" data-tut="skip" type="button">跳过教程</button>
+        <button class="tut-skip" data-tut="skip" type="button" hidden>跳过教程</button>
       </div>
       <h3 class="tut-title"></h3>
       <p class="tut-body"></p>
@@ -640,7 +652,13 @@ function paint(
       if (!btn) return;
       const act = btn.dataset.tut;
       if (act === 'skip') {
-        hooks?.exit();
+        /*
+         * 教学关专属：直接算这一关过了、回路线图（2026-12-05 步 5）。
+         * 没有 `onSkip` 的引导（比如以后的剧情卡）不该有这个按钮，
+         * 见 `TutorialHooks.onSkip`。
+         */
+        if (hooks?.onSkip) hooks.onSkip();
+        else hooks?.exit();
         return;
       }
       if (act === 'next') {
@@ -695,7 +713,6 @@ function paint(
   lessonButton.hidden = !isLast || !hooks?.startLesson;
   lessonButton.dataset.lesson = String(nextLesson ?? lesson);
   lessonButton.textContent = nextLesson ? `下一关 · ${TUTORIAL_LESSONS[nextLesson].name}` : failed ? '重试本关' : '再玩一次';
-  card.querySelector<HTMLButtonElement>('[data-tut="lessons"]')!.hidden = !isLast || !hooks?.startLesson;
   const hint = card.querySelector<HTMLButtonElement>('[data-tut="hint"]')!;
   hint.hidden = lesson === 1 || isLast || state.current !== ME;
   hint.setAttribute('aria-pressed', String(hintVisible));
@@ -708,4 +725,17 @@ function paint(
    * （比如玩家在引导里点「选关」换了一关），只写一次会留着上一套的字。
    */
   done.textContent = hooks?.doneLabel ?? '回到首页';
+  /*
+   * 「跳过教程」只在给了 `onSkip` 时出现（2026-12-05 步 5）。
+   *
+   * 以前这个按钮写死在卡片的 HTML 里、**从不隐藏**，于是每个教学关的每一步
+   * 右上角都挂着一个"跳过教程"。现在它只属于教学关；剧情卡和其它引导没有这个口子。
+   */
+  card.querySelector<HTMLButtonElement>('[data-tut="skip"]')!.hidden = !hooks?.onSkip;
+  /*
+   * 「选关」也是老教程弹窗时代的遗留：它靠 `startLesson` 重开一关，
+   * 而现在路线图才是选关的地方。没有 `startLesson` 就不该出现。
+   */
+  card.querySelector<HTMLButtonElement>('[data-tut="lessons"]')!.hidden =
+    !isLast || !hooks?.startLesson;
 }
