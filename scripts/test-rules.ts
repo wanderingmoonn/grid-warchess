@@ -468,6 +468,7 @@ import { run as runSpace } from './tests/packs/space.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
+import { elementOfUnitIn } from '../src/core/magic-fields.ts';
 import { applyBaseStatModifiers } from '../src/core/ability-registry.ts';
 
 const ARMOR_EXPANSIONS = ['pack-contemporary', 'armor-era7'];
@@ -4519,6 +4520,12 @@ test('扩展口子：核心里不许再出现具体扩展的键名', () => {
     /* 迁移器要把老字段搬到"新位置"，必须知道那个位置叫什么——和 `unit-type-legacy` 同理 */
     /\/save-migrate\.ts$/,
     /\/unit-type-legacy\.ts$/,
+    /*
+     * `magic-fields.ts` 是"问数值"的薄封装——它必须知道值存在哪，
+     * 但**它只暴露 `magicAtkOfDef` / `elementOfUnitIn` 这类语义化函数**，
+     * 核心别处一律不拼键名。这就是口子本身。
+     */
+    /\/magic-fields\.ts$/,
   ];
   const offenders: string[] = [];
   const walk = (dir: string): void => {
@@ -4566,6 +4573,7 @@ test('v11 → v12：单位身上的魔法永久加成搬进 custom', () => {
   const legacy = hero as unknown as Record<string, unknown>;
   legacy.magicAtkBonus = 7;
   legacy.magicResBonus = 3;
+  legacy.element = 'water';  // 转属性写的就是它
   delete hero.custom;
 
   const out = migrateToLatest({ ...s, version: 11 } as GameState);
@@ -4581,10 +4589,14 @@ test('v11 → v12：单位身上的魔法永久加成搬进 custom', () => {
     '魔抗 +3 要跟着搬',
   );
 
-  // ② 老字段删干净
+  // ② 属性覆盖也跟着搬（至尊法师转属性写的就是它）
+  assert.equal(elementOfUnitIn(up), 'water', '当前属性要跟着搬');
+
+  // ③ 老字段删干净
   const raw = up as unknown as Record<string, unknown>;
   assert.equal(raw.magicAtkBonus, undefined, '老字段要删掉');
   assert.equal(raw.magicResBonus, undefined, '老字段要删掉');
+  assert.equal(raw.element, undefined, '老字段要删掉');
 });
 
 test('金刚不坏只防物理：魔法和真元都不吃它', () => {
@@ -5258,7 +5270,8 @@ test('转属性：自己切，切到的属性附带对应状态', () => {
   const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'shift' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
   const m2 = r.state.units.find((u) => u.id === mage.id)!;
-  assert.equal(m2.element, 'water', '火 → 水');
+  /* 2026-12-05：属性覆盖搬进 `Unit.custom` 了，读走 `elementOfUnitIn` */
+  assert.equal(elementOfUnitIn(m2), 'water', '火 → 水');
   // 2026-12-04 第 7 步：属性从 `heroBuff.elementHit` 搬进了状态 `hero-element`
   assert.equal(m2.status?.['hero-element'], 1, '挂上了属性附魔状态');
   assert.equal(m2.statusData?.['hero-element']?.element, 'water');

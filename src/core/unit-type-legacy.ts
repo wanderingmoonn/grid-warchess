@@ -123,7 +123,7 @@ function rewriteOneUnitType(def: UnitTypeDef): UnitTypeDef | null {
  * 真正存哪儿由提供它的扩展决定（`Expansion.unitStats.set`）——
  * 迁移器自己拼 `traits['fantasy-core:xxx']` 的话，核心又在写奇想的键名了。
  */
-export const LEGACY_MAGIC_FIELDS = ['magicAtk', 'magicRes', 'element', 'weak', 'resist'] as const;
+export const LEGACY_MAGIC_FIELDS = ['magicAtk', 'magicRes', 'element', 'weak', 'resist', 'cycle'] as const;
 
 /** 单个兵种：把魔法字段搬进 traits。不动就返回 null（省得重新分配对象） */
 function migrateOneMagicType(def: UnitTypeDef): UnitTypeDef | null {

@@ -18,7 +18,7 @@ import { resourceShort } from './resources.ts';
 import { ELEMENT_NAME } from './types.ts';
 import { TERRAIN_DEFS, type TerrainDef } from './terrain-defs.ts';
 import type { Element, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
-import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
+import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
 
 export interface TerrainInfo {
   name: string;
@@ -233,9 +233,9 @@ export function describeUnit(
       `召唤：每 ${def.summon.every} 个自己的回合，在相邻空格召来一个${what}，场上最多 ${def.summon.max} 个。`,
     );
   }
-  if (def.cycle && def.cycle.length > 0) {
+  if (cycleOfDef(def).length > 0) {
     lines.push(
-      `可切属性：${def.cycle.map((e) => ELEMENT_NAME[e]).join(' → ')}。切换后攻击按当前属性附带效果（火=点燃、水=霜缚、自然=自身回血 10%、暗=魔法段 ×1.5）。`,
+      `可切属性：${cycleOfDef(def).map((e) => ELEMENT_NAME[e]).join(' → ')}。切换后攻击按当前属性附带效果（火=点燃、水=霜缚、自然=自身回血 10%、暗=魔法段 ×1.5）。`,
     );
   }
 

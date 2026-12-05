@@ -171,7 +171,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     from: 11,
-    what: '单位身上的魔法永久加成搬进 custom：magicAtkBonus / magicResBonus',
+    what: '单位身上的魔法运行时字段搬进 custom：magicAtkBonus / magicResBonus / element',
     run: (s) => {
       /*
        * 圣剑觉醒那种"这个兵永久 +8 魔攻"记在单位身上。
@@ -187,7 +187,9 @@ export const MIGRATIONS: readonly Migration[] = [
         const raw = u as unknown as Record<string, unknown>;
         const atk = raw.magicAtkBonus;
         const res = raw.magicResBonus;
-        if (atk === undefined && res === undefined) continue;
+        /* 当前的攻击属性（至尊法师转属性写的就是它） */
+        const el = raw.element;
+        if (atk === undefined && res === undefined && el === undefined) continue;
         const custom: Record<string, unknown> = { ...(u.custom ?? {}) };
         if (atk !== undefined && custom['fantasy-core:magicAtkPlus'] === undefined) {
           custom['fantasy-core:magicAtkPlus'] = atk;
@@ -195,9 +197,13 @@ export const MIGRATIONS: readonly Migration[] = [
         if (res !== undefined && custom['fantasy-core:magicResPlus'] === undefined) {
           custom['fantasy-core:magicResPlus'] = res;
         }
+        if (el !== undefined && custom['fantasy-core:elementNow'] === undefined) {
+          custom['fantasy-core:elementNow'] = el;
+        }
         u.custom = custom;
         delete raw.magicAtkBonus;
         delete raw.magicResBonus;
+        delete raw.element;
       }
       return s;
     },

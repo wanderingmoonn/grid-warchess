@@ -159,7 +159,7 @@ import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
-import { elementOfDef, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
+import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
@@ -1706,7 +1706,7 @@ export function unitsAtOn(s: GameState, board: BoardId, x: number, y: number): U
 
 /** 这个单位这一下的攻击属性（运行时覆盖优先，至尊法师轮换写的就是它） */
 export function elementOf(s: GameState, u: Unit): Element | undefined {
-  return u.element ?? elementOfDef(utype(s, u.type));
+  return elementOfUnitIn(u) ?? elementOfDef(utype(s, u.type));
 }
 
 /** 弹药打光了吗：没写 ammo 的兵种永远 false */

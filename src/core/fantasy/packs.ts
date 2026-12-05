@@ -43,7 +43,7 @@ import {
   auraTargets,
 } from '../ability-hooks.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
-import { elementOfDef } from '../magic-fields.ts';
+import { cycleOfDef, elementOfDef, elementOfUnitIn, setUnitElementNow } from '../magic-fields.ts';
 import { amplifyMagic, fantasyExtraTrueDamage } from './magic.ts';
 import type { AbilityDef } from '../abilities.ts';
 import type { Expansion } from '../expansions.ts';
@@ -1209,7 +1209,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           stage: HIT_STAGE.element,
           apply: (c) => {
             const def = c.api.utype(c.state, c.self.type);
-            const own = c.self.element ?? elementOfDef(def);
+            const own = elementOfUnitIn(c.self) ?? elementOfDef(def);
             if (own === 'fire') {
               const n = c.api.addBurnLayer(c.target);
               if (n > 0) c.touched.push(n === 1 ? '点燃' : `点燃 ${n} 层`);
@@ -2863,14 +2863,15 @@ const HERO_UNITS: UnitTypeDef[] = [
     traits: {
       'fantasy-core:magicAtk': 36,
       'fantasy-core:magicRes': 14,
-      'fantasy-core:element': 'fire'
+      'fantasy-core:element': 'fire',
+      /* 能切哪四种属性：走 unitStats 口子的 `cycle` 键（读 `cycleOfDef`） */
+      'fantasy-core:cycle': ['fire', 'water', 'nature', 'dark'],
     },
     // 法抗 14 让它不至于被对面一发法师打回原形：至尊法师该是"法师里的法师"，
     // 对轰的时候不能比对面脆。
     splash: 2,
     hero: true,
     unlockCost: 350,
-    cycle: ['fire', 'water', 'nature', 'dark'],
     // 属性不再只是"这一回合上什么状态"，而是四种形态：
     // 火/水继续压状态，自然变成自愈，暗变成纯粹的伤害放大（见 element-mastery）。
     // 「同源护壁」是这次加的：火属性的至尊法师被火打只吃一半——
@@ -3457,16 +3458,16 @@ addSkillPart('dive', 'run', (c) => {
 
 /** 属性循环：切到下一系，并给这一击附上对应的属性 */
 addSkillPart('cycle', 'run', (c) => {
-  const cyc = c.state.unitTypes[c.self.type]?.cycle ?? [];
+  const cyc = cycleOfDef(c.state.unitTypes[c.self.type]!);
   if (cyc.length === 0) {
     c.result.ok = false;
     c.result.reason = '这个单位没有可切的属性';
     return;
   }
-  const cur = c.self.element ?? cyc[0]!;
+  const cur = elementOfUnitIn(c.self) ?? cyc[0]!;
   const i = cyc.indexOf(cur);
   const next = cyc[(i + 1) % cyc.length]!;
-  c.self.element = next;
+  setUnitElementNow(c.self, next);
   // 2026-12-04 第 7 步：改成状态 `hero-element`（属性名存在 statusData 里）
   c.self.status = { ...(c.self.status ?? {}), [HERO_ELEMENT]: 1 };
   c.self.statusData = { ...(c.self.statusData ?? {}), [HERO_ELEMENT]: { element: next } };
@@ -3878,7 +3879,11 @@ export const FANTASY: Expansion = {
    * 核心用的是短名（`magicAtk`），永远看不到命名空间。
    */
   unitStats: {
-    keys: ['magicAtk', 'magicRes', 'element', 'weak', 'resist'],
+    /*
+     * `cycle` = "这个兵能切哪几种属性"（至尊法师的转属性）。
+     * 它也是魔法概念，同样不该是 `UnitTypeDef` 的具名字段。
+     */
+    keys: ['magicAtk', 'magicRes', 'element', 'weak', 'resist', 'cycle'],
     get: (def, key) => def.traits?.[`fantasy-core:${key}`],
     /* 写回：`customUnits` 的老数据修正要用（核心不自己拼键名） */
     set: (def, key, value) => ({

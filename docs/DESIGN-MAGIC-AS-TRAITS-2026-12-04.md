@@ -36,7 +36,10 @@
      3-2 TODO-MAGIC 标完成 ────────────────────── ⬜
 ```
 
-**整个方案完成。核心已不认识 `fantasy-core` 这个键名。**
+**✅ 整个方案完成（2026-12-05 10:40）。核心已不认识 `fantasy-core` 这个键名。**
+
+做完之后又复查了两轮（十七、十八节），每轮都还有漏网的——**六处 + 四处**。
+所以「做完」不等于「做完」，第二次复查才真的到底。
 
 ---
 
@@ -1080,3 +1083,60 @@ withUnitStat(def, 'resist', v) // 也不知道会写到哪个键
 
 **核心仍然知道"有魔法这个东西"**——但**不知道它存在哪、算怎么算**。
 这是合理的：AI 要打法师，总得能问"这兵多少魔攻"。
+
+
+---
+
+## 十八、第二轮复查（2026-12-05 10:40）—— 又 4 处，这次真的到底了
+
+用户说「再排查一轮，没问题就收尾标完成」。又扫出 4 处，**这次是逐个文件看过去的**。
+
+| # | 漏网 | 处理 |
+|---|---|---|
+| 1 | `UnitTypeDef.cycle`（至尊法师能切哪几种属性） | 走 `unitStats` 的 `cycle` 键，读 `cycleOfDef` |
+| 2 | `Unit.element`（当前的攻击属性，转属性写的） | 搬进 `custom['fantasy-core:elementNow']` |
+| 3 | 7 处 `c.self.element` / `x.element` 直读 | 全改 `elementOfUnitIn()` |
+| 4 | 至尊法师兵种数据里的 `cycle: [...]` | 改写进 `traits['fantasy-core:cycle']` |
+
+### 顺带更正一条错注释
+
+`types.ts` 里 `cycle` 原来写着「**已被至尊法师的手动技能取代，保留字段兼容旧存档**」。
+
+**这是错的。** 我查了过去：`packs.ts` 里那条 `effect: 'cycle'` 的技能（「转属性」）
+**就是读它干活的**——`cycle` 是它的数据源。所以它不是死字段，是活字段。
+
+（如果信了那条注释直接删，至尊法师的转属性技能会**当场失效**，
+而且开局不报错，只有玩家按了技能才发现。这类"注释写错了事实"最危险。）
+
+### 最后一遍扫描：剩下的都是该留的
+
+| 剩的 | 为什么留 |
+|---|---|
+| `magicAtkOfDef` 这类"问数值" | AI/估值/规则书/面板都要问。**问是对的** |
+| `unit-value.ts` 的 `Threat { atk, magic }` / `{ armor, magicRes }` | 这是**估值时的假想对手规格**，不是兵种数据。就像"我要评估这兵能不能打死一个 10 甲 2 魔抗的靶子"，和 `armor` 平级 |
+| `rules.ts` 的 `HIT_STAGE.element` | 是**命中结算的一个阶段位置**（属性精研挂在这），不是兵种数据。改它收益小、风险大 |
+| `Element` / `ELEMENT_NAME` | "问数值"要有个返回类型 |
+| `wuxing.ts` 的 `custom.element` | **五行**（木火土金水），和核心 `Element` 是两套东西 |
+
+### 最终验收
+
+| 项 | 结果 |
+|---|---|
+| `test:rules` | **1139** 全绿 |
+| `test:ui`（=`smoke-dom`） | 391 全绿 |
+| 尺子差异 | 0（52 场景一位不差） |
+| 规则书 | 无变化 |
+| `verify:fantasy-magic` | 三层全过 |
+| 存档版本 | **v12** |
+
+### 这批一共搬走了什么（1-1 ~ 3-1 全景）
+
+| 层 | 搬走的东西 |
+|---|---|
+| **数据** | `UnitTypeDef` 的 6 个字段（`magicAtk`/`magicRes`/`element`/`weak`/`resist`/`cycle`）+ `Unit` 的 3 个（`magicAtkBonus`/`magicResBonus`/`element`） |
+| **计算** | `computeDamage` 里的魔法段 + 元素倍率 + 护壁；`rules.ts` 的 5 个函数；`applyElementMul` |
+| **接口** | `SkillApi` 的两个方法；`BaseStatKey.magicResistance` |
+| **钩子** | `modifyMagicRes` / `modifyMagicSegment` 改中性名 |
+| **口子** | 新增 `Expansion.unitStats`（get/set），核心只问短名 |
+
+**核心里 `fantasy-core:` 代码 0 处**，有用例钉住。

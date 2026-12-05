@@ -117,6 +117,7 @@ import { skillsOf } from '../core/query.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
 import { magicAtkOfUnitNow, magicResOfUnitNow } from '../core/fantasy/magic.ts';
+import { cycleOfDef } from '../core/magic-fields.ts';
 import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 
 /**
@@ -1653,7 +1654,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
     // 当前属性（运行时值优先：至尊法师每回合写 u.element）
     const elNow = elementOf(s, selectedUnit);
     const hasMastery = (def.abilities ?? []).includes('element-mastery');
-    const canShift = (def.cycle ?? []).length > 1;
+    const canShift = cycleOfDef(def).length > 1;
 
     /*
      * 攻击/护甲这一格。

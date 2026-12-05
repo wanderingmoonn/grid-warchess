@@ -1,6 +1,6 @@
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf } from './terrain-defs.ts';
-import { magicAtkOfDef, weakOfDef } from './magic-fields.ts';
+import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
 /**
@@ -4112,9 +4112,9 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
         break;
       }
       case 'cycle': {
-        const cyc = def.cycle ?? [];
+        const cyc = cycleOfDef(def);
         if (cyc.length === 0) break;
-        const cur = u.element ?? cyc[0]!;
+        const cur = elementOfUnitIn(u) ?? cyc[0]!;
         const next = cyc[(cyc.indexOf(cur) + 1) % cyc.length]!;
         const near = foes.filter((f) => distance(f, u) <= def.range + 1);
         if (near.length === 0) break;

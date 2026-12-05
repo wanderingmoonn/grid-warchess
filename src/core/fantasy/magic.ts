@@ -35,7 +35,7 @@ import type { Element } from '../types.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { activeExpansions } from '../expansions.ts';
 import type { TrueDamageAddCtx } from '../expansions.ts';
-import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../magic-fields.ts';
+import { elementOfDef, elementOfUnitIn, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../magic-fields.ts';
 
 /** 这个文件需要的最小上下文：和一个伤害钩子拿到的差不多 */
 export interface MagicCalcCtx {
@@ -115,7 +115,7 @@ export function elementOfUnit(
   u: Unit,
   utype: (s: GameState, id: string) => UnitTypeDef,
 ): Element | undefined {
-  return u.element ?? elementOfDef(utype(s, u.type));
+  return elementOfUnitIn(u) ?? elementOfDef(utype(s, u.type));
 }
 
 /**
@@ -154,8 +154,8 @@ export function sameElementWard(
   const warder = c.warder;
   if (!warder) return damage;
   // 「自己怕不怕」读挨打方；「来的是什么属性」读出手方
-  const own = warder.element ?? elementOfDef(c.api.utype(c.state, warder.type));
-  const incoming = c.attacker.element ?? elementOfDef(c.api.utype(c.state, c.attacker.type));
+  const own = elementOfUnitIn(warder) ?? elementOfDef(c.api.utype(c.state, warder.type));
+  const incoming = elementOfUnitIn(c.attacker) ?? elementOfDef(c.api.utype(c.state, c.attacker.type));
   if (!incoming || !own || incoming !== own) return damage;
   return Math.round(damage * 0.5);
 }
@@ -239,7 +239,7 @@ export function amplifyMagic(c: {
   if (c.magic <= 0) return c.magic;
   if (!c.hasAbility(c.state, c.attacker, 'element-mastery')) return c.magic;
   const def = c.utype(c.state, c.attacker.type);
-  const own = c.attacker.element ?? elementOfDef(def);
+  const own = elementOfUnitIn(c.attacker) ?? elementOfDef(def);
   return own === 'dark' ? Math.round(c.magic * 1.5) : c.magic;
 }
 
@@ -308,13 +308,13 @@ export function fantasyExtraTrueDamage(c: TrueDamageAddCtx): number {
   let out = c.damage + magic;
 
   // ── ② 元素倍率（作用在整段上） ────────────────────────────
-  const el = c.attacker.element ?? elementOfDef(atkDef);
+  const el = elementOfUnitIn(c.attacker) ?? elementOfDef(atkDef);
   /* 城墙没有弱点/抗性表：`defDef` 查不到时就不乘 */
   if (defDef) out = elementMul(out, el, weakOfDef(defDef), resistOfDef(defDef));
 
   // ── ③ 同源护壁（作用在整段上） ────────────────────────────
   if (!defenderIsCity && defDef && c.hasAbility(c.state, c.defender, 'element-ward')) {
-    const own = c.defender.element ?? elementOfDef(defDef);
+    const own = elementOfUnitIn(c.defender) ?? elementOfDef(defDef);
     if (el && own && el === own) out = Math.round(out * 0.5);
   }
 

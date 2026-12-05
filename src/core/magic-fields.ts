@@ -38,7 +38,7 @@
  * 所以单独一个文件，**只依赖 `types.ts`**。
  */
 
-import type { Element, UnitTypeDef } from './types.ts';
+import type { Element, Unit, UnitTypeDef } from './types.ts';
 import { rawUnitStat } from './unit-stats.ts';
 
 /*
@@ -129,4 +129,30 @@ export function hasMagicOfDef(def: UnitTypeDef): boolean {
     Object.keys(weakOfDef(def)).length > 0 ||
     Object.keys(resistOfDef(def)).length > 0
   );
+}
+
+/** 这个兵能切哪几种属性（至尊法师的转属性）。没有就是空数组 */
+export function cycleOfDef(def: UnitTypeDef): Element[] {
+  const v = rawUnitStat(def, 'cycle');
+  if (Array.isArray(v)) return v as Element[];
+  return legacy<Element[]>(def, 'cycle') ?? [];
+}
+
+/**
+ * 单位**当前**的攻击属性：运行时覆盖优先，没有就用兵种自带的。
+ *
+ * 运行时覆盖存在 `Unit.custom['fantasy-core:elementNow']`（2026-12-05 从
+ * `Unit.element` 搬过来，和 `magicAtkPlus` 同一个理由）。
+ *
+ * `setUnitElementNow` 是写入口——**核心不拼这个键名，由奇想包负责**。
+ */
+export function elementOfUnitIn(u: Unit): Element | undefined {
+  const v = u.custom?.['fantasy-core:elementNow'];
+  if (typeof v === 'string') return v as Element;
+  return (u as unknown as { element?: Element }).element;
+}
+
+/** 写"当前的攻击属性"（至尊法师转属性用） */
+export function setUnitElementNow(u: Unit, el: Element): void {
+  u.custom = { ...(u.custom ?? {}), 'fantasy-core:elementNow': el };
 }

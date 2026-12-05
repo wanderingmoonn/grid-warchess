@@ -23,7 +23,7 @@ import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf } from '../src/core/expansions.ts';
-import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
+import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
 // 修真那一册的正文要从这些地方取数字，一个都不许在文案里手打。
 import {
   AGING_DEATH_AGE,
@@ -816,8 +816,9 @@ const FANTASY_NAMES = new Map<string, string>();
 for (const u of FANTASY.units ?? []) FANTASY_NAMES.set(u.id, u.name);
 
 function elementLabel(u: UnitTypeDef): string {
-  if (u.cycle && u.cycle.length > 0) {
-    return `轮换（${u.cycle.map((e) => ELEMENT_NAME[e]).join(' → ')}）`;
+  const cyc = cycleOfDef(u);
+  if (cyc.length > 0) {
+    return `轮换（${cyc.map((e) => ELEMENT_NAME[e]).join(' → ')}）`;
   }
   const el = elementOfDef(u);
   if (el) return ELEMENT_NAME[el];
@@ -829,7 +830,7 @@ function elementCell(u: UnitTypeDef): string {
   const parts: string[] = [];
   const atkEl = elementLabel(u);
   if (atkEl !== '—') {
-    noteTerm(u.cycle && u.cycle.length > 0 ? 'cycle' : 'elem');
+    noteTerm(cycleOfDef(u).length > 0 ? 'cycle' : 'elem');
     parts.push(atkEl);
   }
   for (const [k, v] of Object.entries(weakOfDef(u))) {

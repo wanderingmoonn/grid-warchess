@@ -834,8 +834,13 @@ export interface UnitTypeDef {
   summon?: { type?: string; random?: string[]; every: number; max: number };
   /** 每回合自损多少生命。给土墙、召唤物这类"临时存在"用。 */
   decays?: number;
-  /** 回合开始按这个列表轮换自己的攻击属性（已被至尊法师的手动技能取代，保留字段兼容旧存档） */
-  cycle?: Element[];
+  /*
+   * `cycle`（能切哪几种属性，至尊法师的「转属性」）**不在这里了**（2026-12-05）。
+   *
+   * 它也是魔法概念，走 `Expansion.unitStats` 的 `cycle` 键，读 `cycleOfDef(def)`。
+   * （顺带更正一条老注释：它并**没有**"被手动技能取代"——
+   *  `packs.ts` 里那条 `effect: 'cycle'` 的技能就是读它干活的。）
+   */
   /**
    * 阵亡时分裂成两只这个兵种（史莱姆）。配「分裂」能力用。
    *
@@ -1115,8 +1120,11 @@ export interface Unit extends BoardPiece {
 
   // ── 奇想兵种包的运行时字段（全部可选，旧存档读出来都是 undefined） ──
 
-  /** 本局自己的攻击属性覆盖值（至尊法师每回合轮换就写这里） */
-  element?: Element;
+  /*
+   * 攻击属性的运行时覆盖（至尊法师转属性）**不在这里了**（2026-12-05）。
+   * 存在 `custom['fantasy-core:elementNow']`，读 `elementOfUnitIn(u)`，
+   * 写 `setUnitElementNow(u, el)`（`magic-fields.ts`）。
+   */
   /** 剩余弹药；没写 ammo 的兵种不读这个字段 */
   ammoLeft?: number;
 
