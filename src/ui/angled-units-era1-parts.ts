@@ -1997,3 +1997,168 @@ export function paintBronzeTrireme(
 
   ctx.restore();
 }
+
+/* ================================================================== */
+/* 19. 攻城槌（1-3）                                                   */
+/* ================================================================== */
+
+/**
+ * 攻城槌：一辆**带顶棚的四轮木车**，车底用绳索吊着一根撞木，前端包铜。
+ *
+ * 为什么是这个形状（攻城槌的识别符号不是"锤子"，而是"棚子"）：
+ * 真实的攻城槌必须防箭、防火油，所以外面罩一层皮棚或木板棚。
+ * 画成"一把大锤"会被误认成武器道具，画成"带棚的车"才一眼是攻城器械。
+ *
+ * 结构（从下往上层）：
+ *   ① 车轮（4 个，2 前 2 后，侧面看到 2 个）
+ *   ② 车架（两侧纵梁）
+ *   ③ 撞木（吊在车架下，前端包铜，头上带一个尖）
+ *   ④ 吊绳（2 根，从车架悬下来挂在撞木上）
+ *   ⑤ 顶棚（木板 + 兽皮，盖住整个车架；**最后画，盖住撞木上半部**）
+ *   ⑥ 顶棚上的阵营布条
+ */
+export function paintBronzeRam(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+
+  ctx.save();
+  ctx.scale(opts.facing, 1);
+
+  // 整体投影（车 + 棚）
+  shadow(ctx, 1.0, 1.6, 13.0, 4.2);
+
+  // ============ ① 车轮 ============
+  // 侧视看到两个：后轮（左）和前轮（右）
+  /*
+   * 车轮要**露在车架外面**才看得见。原来把轮心放在 -4.6（车架下沿 -8.4 之下太多），
+   * 大半个轮子被车架和撞木盖住，只剩脚下一小段弧。
+   * 现在轮心放到 -3.4、半径 6.2，轮子有一半以上露在车架下方。
+   */
+  bronzeWheel(ctx, m, -7.8, -3.4, 6.2, 0.60, opts.dim === true);
+  bronzeWheel(ctx, m, 7.4, -3.4, 6.2, 0.60, opts.dim === true);
+
+  // ============ ② 车架（两侧纵梁 + 横撑） ============
+  // 下纵梁：一条贯穿前后的粗木
+  poly(ctx, [
+    [-11.6, -9.6], [12.0, -9.6], [12.0, -7.0], [-11.6, -7.0],
+  ], m.woodDark, m.edge, 0.7);
+  poly(ctx, [
+    [-11.4, -9.4], [11.8, -9.4], [11.8, -8.2], [-11.4, -8.2],
+  ], m.woodMid);
+  // 竖立柱（4 根，撑起顶棚）
+  for (const px of [-9.4, -3.0, 3.4, 9.8]) {
+    poly(ctx, [
+      [px - 1.2, -9.6], [px + 1.2, -9.6], [px + 1.2, -20.4], [px - 1.2, -20.4],
+    ], m.woodDark, m.edge, 0.55);
+    // 受光的一侧
+    poly(ctx, [
+      [px - 1.1, -9.6], [px - 0.2, -9.6], [px - 0.2, -20.2], [px - 1.1, -20.2],
+    ], m.woodLit);
+  }
+  // 斜撑（两个前立柱各一根，做到"加固"的感觉）
+  strokeSeg(ctx, 9.8, -9.4, 6.0, -13.4, m.woodDark, 1.2);
+  strokeSeg(ctx, -9.4, -9.4, -5.8, -13.4, m.woodDark, 1.2);
+
+  // ============ ③ 撞木（吊在车架下，前端包铜） ============
+  // 撞木本体：一条粗木，从车后伸到车头之外
+  const ramBack = -9.0;
+  const ramTip = 13.4;
+  const ramY = -6.4;
+  strokeSeg(ctx, ramBack, ramY - 0.4, ramTip, ramY + 0.2, m.edge, 3.4);
+  strokeSeg(ctx, ramBack, ramY - 0.4, ramTip, ramY + 0.2, m.woodMid, 2.4);
+  // 受光上缘
+  strokeSeg(ctx, ramBack + 0.6, ramY - 1.3, ramTip - 0.6, ramY - 0.8, m.woodLit, 0.7);
+  // 铜头（撞门的那一端）
+  poly(ctx, [
+    [ramTip - 0.8, ramY - 1.9], [ramTip + 2.2, ramY - 0.9], [ramTip + 2.8, ramY + 0.8],
+    [ramTip + 0.4, ramY + 2.2], [ramTip - 0.8, ramY + 1.8],
+  ], m.bronzeMid, m.edge, 0.75);
+  poly(ctx, [
+    [ramTip - 0.4, ramY - 1.6], [ramTip + 2.0, ramY - 0.7], [ramTip + 2.2, ramY + 0.2],
+    [ramTip - 0.2, ramY + 0.4],
+  ], m.bronzeLit);
+  // 铜箍（两道）
+  for (const bx of [ramTip - 1.2, ramTip - 4.4, ramTip - 7.6]) {
+    poly(ctx, [
+      [bx - 0.6, ramY - 1.6], [bx + 0.6, ramY - 1.6], [bx + 0.6, ramY + 1.8], [bx - 0.6, ramY + 1.8],
+    ], m.bronzeShade, m.edge, 0.4);
+  }
+
+  // ============ ④ 吊绳（两根，从车架垂到撞木） ============
+  for (const rx of [-5.2, 4.2]) {
+    strokeSeg(ctx, rx, -8.4, rx + 0.3, ramY - 1.4, m.leatherDark, 1.2);
+    strokeSeg(ctx, rx + 0.2, -8.4, rx + 0.5, ramY - 1.4, m.leatherMid, 0.5);
+    // 绳结
+    poly(ctx, [
+      [rx - 0.9, ramY - 2.3], [rx + 1.2, ramY - 2.3], [rx + 1.2, ramY - 1.2], [rx - 0.9, ramY - 1.2],
+    ], m.leatherMid, m.edge, 0.4);
+  }
+
+  // ============ ⑤ 顶棚（盖住整个车架） ============
+  /*
+   * 顶棚最后画，把撞木、吊绳的上半截全盖住 —— 观者只看到撞木从棚下伸出来，
+   * 这才是"撞木挂在棚子里面"。
+   */
+  const roofTop = -21.6;
+  const roofL = -12.0;
+  const roofR = 12.4;
+  // 棚顶主体（微微拱起）
+  // 棚侧面（厚度）：先画一块深色侧壁，给棚"体积"
+  poly(ctx, [
+    [roofL + 0.6, -17.6], [roofL + 2.4, roofTop + 1.2], [roofR - 2.2, roofTop + 0.8], [roofR - 0.6, -17.0],
+    [roofR - 1.4, -9.8], [roofL + 1.4, -10.2],
+  ], m.woodDark, m.edge, 0.7);
+  // 棚顶主体（微微拱起）
+  poly(ctx, [
+    [roofL, -17.4], [roofL + 2.2, roofTop], [roofR - 2.0, roofTop - 0.4], [roofR, -16.8],
+    [roofR - 1.0, -14.2], [roofL + 1.0, -14.6],
+  ], m.thatchMid, m.edge, 0.72);
+  // 受光面
+  poly(ctx, [
+    [roofL + 0.4, -17.4], [roofL + 2.4, roofTop + 0.4], [roofR - 2.4, roofTop],
+    [roofR - 2.6, -16.0], [roofL + 0.6, -16.4],
+  ], m.thatchLit);
+  // 背光面（右下）
+  poly(ctx, [
+    [roofR - 2.4, roofTop], [roofR - 0.2, -16.9], [roofR - 1.2, -14.3], [roofR - 3.0, -15.6],
+  ], m.thatchShade);
+  // 木板骨架（横向木条，暗示"木板棚"）
+  for (const ly of [-17.2, -15.8]) {
+    strokeSeg(ctx, roofL + 1.6, ly, roofR - 1.2, ly - 0.4, m.woodDark, 0.7);
+  }
+  // 棚檐（前沿的厚木边）
+  poly(ctx, [
+    [roofL + 0.8, -14.6], [roofR - 0.8, -14.2], [roofR - 0.8, -13.2], [roofL + 0.8, -13.6],
+  ], m.woodDark, m.edge, 0.55);
+  // 棚顶湿兽皮（攻城槌防火油的典型做法：顶部铺一层生皮）
+  poly(ctx, [
+    [roofL + 3.4, roofTop + 1.2], [roofR - 3.4, roofTop + 0.8],
+    [roofR - 4.2, -17.0], [roofL + 4.2, -17.4],
+  ], m.leatherMid, m.edge, 0.45);
+  poly(ctx, [
+    [roofL + 3.6, roofTop + 1.4], [roofL + 8.0, roofTop + 1.2],
+    [roofL + 8.0, -17.2], [roofL + 4.2, -17.2],
+  ], m.leatherLit);
+
+  // ============ ⑥ 阵营布条（挂在棚檐下） ============
+  for (let i = 0; i < 4; i++) {
+    const x = -8.0 + i * 5.2;
+    poly(ctx, [
+      [x, -13.6], [x + 3.6, -13.4], [x + 3.2, -11.0], [x + 0.8, -11.6],
+    ], pal.mid, m.edge, 0.42);
+    poly(ctx, [
+      [x + 0.3, -13.3], [x + 1.8, -13.2], [x + 1.6, -11.2], [x + 0.6, -11.6],
+    ], pal.lit);
+  }
+
+  // ============ ⑦ 尾部推杠（两个人从后面推的把手） ============
+  strokeSeg(ctx, -11.4, -7.0, -16.4, -10.4, m.edge, 2.0);
+  strokeSeg(ctx, -11.4, -7.0, -16.4, -10.4, m.woodLit, 1.2);
+  // 推杠末端的横档
+  strokeSeg(ctx, -16.8, -11.6, -15.6, -9.2, m.woodDark, 1.4);
+
+  ctx.restore();
+}

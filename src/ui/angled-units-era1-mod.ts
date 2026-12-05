@@ -11,7 +11,7 @@
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
-import { paintBronzeChariot, paintBronzeTrireme } from './angled-units-era1-parts.ts';
+import { paintBronzeChariot, paintBronzeTrireme, paintBronzeRam } from './angled-units-era1-parts.ts';
 
 /** 战车：两匹马 + 两轮车 + 驭手和武士。见 `paintBronzeChariot` 的注释。 */
 function paintChariot(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
@@ -21,6 +21,8 @@ function paintChariot(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 export const ERA1_MOD_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
   // 三层桨战船：水面单位。水圈比船身略大，血条压到船身下方
   anc_trireme: { paint: paintBronzeTrireme, waterUnit: true, barY: 11.5, hitTop: 30 },
+  // 攻城槌：带棚的四轮车，比步兵高一点、宽不少
+  anc_ram: { paint: paintBronzeRam, ringRx: 12.6, ringRy: 5.2, barY: 6.2, hitTop: 30 },
   // 战车比步兵宽一倍（两匹马），光环开到 13 才包得住整车
   anc_chariot: { paint: paintChariot, ringRx: 13.2, ringRy: 5.6, barY: 6.4, hitTop: 27 },
 };
