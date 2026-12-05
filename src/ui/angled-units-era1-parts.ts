@@ -1898,43 +1898,56 @@ export function paintBronzeTrireme(
     [ramX - 0.8, ramY - 3.0], [ramX + 0.6, ramY - 2.8], [ramX + 0.6, ramY + 3.2], [ramX - 0.8, ramY + 3.0],
   ], m.bronzeShade, m.edge, 0.5);
 
-  // ================= ⑥ 三层桨（最后画，压在船体之上） =================
+  // ================= ⑥ 三层桨 =================
   /*
-   * 桨要"从船舱里穿过桨门伸出去"，所以整条桨线压在船体和舷墙之上：
-   * 柄在船内（看得见一截），穿过船侧的桨门，桨身和桨叶露在船外。
+   * 桨"看起来没连上船"和"桨之间叠压不对"，是用户 2026-12-05 指出的两个问题。
    *
-   * 横向范围避开船首（眼睛区）和船尾尖端，只在中段排开。
+   * ① 没连上船：原来的桨里端只到 `portX + 3.2`，而 portY 已经落在船身外壳之外，
+   *    于是每支桨都浮在水面上。现在**桨门钉在船身外壳上**（portY 落在船舷厚度内），
+   *    里端再往船内伸 4.2 像素，保证真的插进船里。
+   *
+   * ② 叠压顺序：按用户指定——**从船尾画到船首**（先左后右）、**从下层画到上层**
+   *    （先 tier2 再 tier0）。这样后画的（靠船首、靠上层）压在前面。
+   *
+   *    实现上注意：想要"下层先画"，循环就要从 tier=2 写到 tier=0，
+   *    但 `oarDrop` 这些值是按 tier 算的，不能把 tier 当成"画到第几遍"。
    */
-  const hullLeft = -L * 0.8;
-  const hullRight = L * 0.44;
+
+  const hullLeft = -L * 0.78;
+  const hullRight = L * 0.42;
   const rowCount = 7;
   const tierGap = 4.2;
 
+  // 从下层画到上层：tier 2 → 1 → 0
   for (let tier = 2; tier >= 0; tier--) {
-    // tier 0 = 上层（最高、最平）；tier 2 = 下层（最低、最陡、最长）
-    const portBaseY = wallTop + 2.6 + tier * tierGap;
-    const oarLen = 8.8 + tier * 1.4;
-    const oarDrop = 5.6 + tier * 2.2;
+    const portBaseY = railY + 12.6 + tier * tierGap;  // 桨门在船身侧面（船舷厚度内）
+    const oarLen = 9.2 + tier * 1.4;
+    const oarDrop = 5.2 + tier * 2.0;
     const thick = 1.15 - tier * 0.14;
 
+    // 从船尾画到船首：i 从 0（船尾端）递增
     for (let i = 0; i < rowCount; i++) {
       const t = i / (rowCount - 1);
-      const portX = hullRight - t * (hullRight - hullLeft);
-      const portY = portBaseY + Math.abs(t - 0.5) * 0.8;
+      const portX = hullLeft + t * (hullRight - hullLeft);
+      const portY = portBaseY + Math.abs(t - 0.5) * 1.0;
+
+      // 里端伸进船内
+      const inX = portX + 5.0;
+      const inY = portY - 2.8;
       const tipX = portX - oarLen;
       const tipY = portY + oarDrop;
 
-      // 桨杆（内侧一段在船里，外面伸到水里）
-      strokeSeg(ctx, portX + 3.2, portY - 1.8, tipX, tipY, m.edge, thick + 0.75);
-      strokeSeg(ctx, portX + 3.2, portY - 1.8, tipX, tipY, m.woodMid, thick);
-      strokeSeg(ctx, portX + 2.8, portY - 2.1, tipX + 0.8, tipY - 0.5, m.woodLit, 0.3);
+      // 桨杆（先画杆，再画桨门压在上面 —— 这样桨才像"穿过"船侧）
+      strokeSeg(ctx, inX, inY, tipX, tipY, m.edge, thick + 0.8);
+      strokeSeg(ctx, inX, inY, tipX, tipY, m.woodMid, thick);
+      strokeSeg(ctx, inX - 0.4, inY - 0.4, tipX + 0.8, tipY - 0.6, m.woodLit, 0.3);
       // 桨叶
-      strokeSeg(ctx, tipX + 1.5, tipY - 0.6, tipX - 1.8, tipY + 0.9, m.woodDark, 1.45);
-      // 桨门铜环
+      strokeSeg(ctx, tipX + 1.6, tipY - 0.7, tipX - 1.9, tipY + 1.0, m.woodDark, 1.5);
+      // 桨门：压在桨杆上，把桨和船"钉"在一起
       poly(ctx, [
-        [portX - 1.1, portY - 2.0], [portX + 1.1, portY - 2.0],
-        [portX + 1.1, portY + 1.2], [portX - 1.1, portY + 1.2],
-      ], m.bronzeShade, m.edge, 0.32);
+        [portX - 1.0, portY - 1.5], [portX + 1.0, portY - 1.5],
+        [portX + 1.0, portY + 1.3], [portX - 1.0, portY + 1.3],
+      ], m.bronzeShade, m.edge, 0.35);
     }
   }
 
