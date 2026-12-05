@@ -20,7 +20,7 @@
 import { EARTH } from '../src/core/board.ts';
 import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { DEFAULT_SIZE_FOR_ERA } from '../src/ui/setup-panel.ts';
-import { AI_MAX_STEPS, DEFAULT_BUDGET, aiNextAction } from '../src/core/ai.ts';
+import { AI_MAX_STEPS, DEFAULT_BUDGET } from '../src/core/ai.ts';
 import {
   applyAction,
   armySize,
@@ -95,6 +95,27 @@ const STYLE = argOf('style', 'random');
 const COMMANDER = args.includes('--commander');
 /** 给了路径就额外写一份 Markdown 表格（模组平衡报告直接引用这一份） */
 const MD = argOf('md', '');
+
+/*
+ * **跑批默认用 v3**（2026-12-05 起，用户定的）。
+ *
+ * 之前这里是从 `core/ai.ts` 静态导入 `aiNextAction`——那是 **v1**。而界面里"高级"
+ * 走的是 `engineForAi()` → **v3**（见 `core/ai-loader.ts`）。于是命令行写着
+ * `--level advanced`、跑出来的却是 v1 的棋：未决率、交换比、选卡胜率全是老引擎的数。
+ *
+ * `--engine v1` 仍然保留：历史基线都是 v1 的，要跟旧数据对齐时才用。
+ */
+const ENGINE = argOf('engine', 'v3');
+const engineMod = ENGINE === 'v1'
+  ? await import('../src/core/ai.ts')
+  : ENGINE === 'v4'
+    ? await import('../src/core/v4/ai-v4.ts')
+    : await import('../src/core/ai-v3.ts');
+const aiNextAction: typeof import('../src/core/ai.ts').aiNextAction = ENGINE === 'v4'
+  // v4 的入口是另一个名字、参数少两个；包一层只为把签名对齐到调用方
+  ? ((s, b, r) => (engineMod as typeof import('../src/core/v4/ai-v4.ts')).aiNextActionV4(s, b, r))
+  : (engineMod as typeof import('../src/core/ai.ts')).aiNextAction;
+
 
 /** 一个兵种的累计账 */
 interface Tally {
