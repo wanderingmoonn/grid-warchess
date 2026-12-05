@@ -2490,3 +2490,128 @@ export function paintBronzeJavelineer(
     }
   });
 }
+
+/* ================================================================== */
+/* 21. 近战：战斧手 / 青铜剑士（1-5）                                  */
+/* ================================================================== */
+
+/**
+ * 战斧手：单人，双手（或单手高举）抡一把**宽刃战斧**。
+ *
+ * 造型要体现数据（甲 1、血 30、攻 19）：
+ *   轻装 —— 不穿胸甲，只有布衣和一条斜肩带；**上身裸露一点**，显得"莽"；
+ *   高攻 —— 斧子画得大而宽，刃面朝观者（这是最容易被认出来的第二个剪影）。
+ *
+ * 和剑士的区别（这是验收标准，一定要拉开）：
+ *   斧 = **上宽下窄的扇形刃 + 长柄**，横向展开；站姿大开大合（两腿分开、上身侧转）；
+ *   剑 = **细长直条**，斜举在前；站姿收得很紧（盾在前、剑在后）。
+ */
+export function paintBronzeAxeman(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const p = bronzeParts(m);
+
+  ctx.save();
+  ctx.scale(opts.facing, 1);
+
+  p.shadow(ctx, 2.0, 0.8, 5.0, 2.1);
+  // 站姿：两腿大幅分开，重心低 —— 挥斧要靠腰腿
+  p.legs(ctx, 1.25);
+  // 上身侧转前倾，露出"随时要抡"的张力
+  p.torso(ctx, pal, { lean: 0.62, shoulder: 0.45, sash: true, belt: true });
+  p.head(ctx, pal, { lean: 0.3, wear: 'headband' });
+
+  /*
+   * 斧：**高举过头，宽刃朝天**
+   * 举过头顶是战斧最典型的剪影（剑不会这么举），而且刃面横向展开，
+   * 在一堆竖着的长矛里非常显眼。
+   */
+  const hx = 1.6;
+  const hy = -15.0;
+  // 举斧的手（从肩往右上抬）
+  p.armTo(ctx, 2.4, -14.0, hx, hy);
+  // 斧柄从手下方向右上，刃在柄端
+  p.axe(ctx, hx, hy, -1.18, 15.5);
+  // 另一手（空着，往前伸，保持平衡）
+  p.armTo(ctx, -2.4, -14.2, 3.2, -11.0, true);
+  p.grip(ctx, 3.2, -11.0, 0.9, 0.3);
+
+  // 斜挎的皮肩带（轻装的身份标记）
+  poly(ctx, [
+    [-3.4, -13.4], [2.8, -14.6], [3.2, -13.0], [-3.0, -11.8],
+  ], m.leatherDark, m.edge, 0.5);
+
+  // 绑腿（战斧手跑得快、要护小腿）
+  p.armor(ctx, 'greaves', 0.6, -4.4, 2.8);
+  p.armor(ctx, 'greaves', -1.8, -4.2, 2.6);
+
+  ctx.restore();
+}
+
+/**
+ * 青铜剑士：单人，**盾在前、剑在侧**，站姿收得很紧。
+ *
+ * 造型要体现数据（甲 2、血 37、攻 20）：
+ *   有甲 —— 戴兜鍪、穿胸甲护片；站位端正，像个"扛得住的兵"；
+ *   剑 —— **细长直条**斜举，和斧的宽刃形成最直接的对比。
+ *
+ * 和战斧手的区别：**剑士有一面大盾**（斧手没有）。
+ * 这是两者在棋盘上最容易分辨的一处 —— 盾是圆的、占一大块面积。
+ */
+export function paintBronzeSwordsman(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const p = bronzeParts(m);
+
+  ctx.save();
+  ctx.scale(opts.facing, 1);
+
+  p.shadow(ctx, 2.0, 0.8, 5.0, 2.1);
+  // 站姿：步子收得小，重心正 —— 举盾的人的站法
+  p.legs(ctx, 0.9);
+  p.torso(ctx, pal, { lean: 0.26, shoulder: -0.2, sash: false, belt: true });
+  // 青铜兜鍪（有甲的身份标记，和斧手的布头巾拉开）
+  p.head(ctx, pal, { lean: 0.2, wear: 'cap' });
+  // 兜鍪的护颈片（后颈一块垂下来的铜片，让兜鍪更"重"）
+  poly(ctx, [
+    [-3.2, -17.0], [-1.0, -17.6], [-0.8, -14.6], [-3.0, -14.2],
+  ], m.bronzeMid, m.edge, 0.5);
+  poly(ctx, [
+    [-3.0, -16.8], [-1.4, -17.2], [-1.2, -15.6], [-2.8, -15.2],
+  ], m.bronzeLit);
+
+  /*
+   * 剑：斜举在身体右前方，**细长直条**，剑尖朝上前方。
+   * 举得比斧低很多（剑是"刺"不是"劈"），这一高一低就是最好的区分。
+   */
+  const hx = 3.4;
+  const hy = -12.2;
+  p.armTo(ctx, 2.4, -13.6, hx, hy);
+  p.sword(ctx, hx, hy, -1.25, 13.0);
+  // 另一手把小圆盾举在胸前
+  p.armTo(ctx, -2.4, -13.8, -1.0, -10.4, true);
+
+  // 圆盾（阵营色 + 中脊），盖住左半边身体
+  p.shield(ctx, pal, -3.6, -10.4, 5.4, 'round', 'bar');
+  // 盾中心铜钉
+  ctx.beginPath();
+  ctx.arc(-3.6, -10.4, 1.1, 0, Math.PI * 2);
+  ctx.fillStyle = m.bronzeLit;
+  ctx.fill();
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 0.45;
+  ctx.stroke();
+
+  // 胸甲护片（有甲的另一个标记）
+  p.armor(ctx, 'pauldron', 1.2, -12.0, 3.2);
+  p.armor(ctx, 'greaves', 0.6, -4.6, 2.8);
+  p.armor(ctx, 'greaves', -1.6, -4.4, 2.6);
+
+  ctx.restore();
+}

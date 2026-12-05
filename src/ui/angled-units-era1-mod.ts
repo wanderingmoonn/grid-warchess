@@ -17,6 +17,8 @@ import {
   paintBronzeRam,
   paintBronzeSlinger,
   paintBronzeJavelineer,
+  paintBronzeAxeman,
+  paintBronzeSwordsman,
 } from './angled-units-era1-parts.ts';
 
 /** 战车：两匹马 + 两轮车 + 驭手和武士。见 `paintBronzeChariot` 的注释。 */
@@ -32,6 +34,9 @@ export const ERA1_MOD_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
   // 投石兵 / 标枪兵：单人步兵骨架，标枪兵手里多一把杆，头顶更高
   anc_slinger: { paint: paintBronzeSlinger, ringRx: 9.8, ringRy: 4.2, hitTop: 27 },
   anc_javelineer: { paint: paintBronzeJavelineer, ringRx: 9.8, ringRy: 4.2, hitTop: 29 },
+  // 战斧手：斧举过头，头顶更高；剑士：圆盾占面积，光环略宽
+  anc_axeman: { paint: paintBronzeAxeman, ringRx: 9.8, ringRy: 4.2, hitTop: 25 },
+  anc_bronzesword: { paint: paintBronzeSwordsman, ringRx: 10.4, ringRy: 4.4, hitTop: 26 },
   // 战车比步兵宽一倍（两匹马），光环开到 13 才包得住整车
   anc_chariot: { paint: paintChariot, ringRx: 13.2, ringRy: 5.6, barY: 6.4, hitTop: 27 },
 };
