@@ -1940,9 +1940,17 @@ export function paintBronzeTrireme(
       // 桨门沿船身外形走：船首端略高（船身上翘），中段最低
       const portY = portBaseY + (t - 0.5) * 2.4;
 
-      // 里端伸进船内
-      const inX = portX + 3.4;
-      const inY = portY - 1.8;
+      /*
+       * 桨的里端（尾端）**必须完全藏在船身内部**，否则观者会看到桨的上端露在船外，
+       * 就变成"桨搭在船外面"（用户 2026-12-05 指出）。
+       *
+       * 两个方向都要收：
+       *   · x：往船里收，但不能超过船身右边界（hullRight 之外就没有船了）
+       *   · y：压在桨门所在那一层里，别往上冒到船舷外面
+       */
+      // 里端**停在桨门上**，不外伸进船身，这样画面上看不到"桨尾"
+      const inX = portX - 0.4;
+      const inY = portY - 0.9;
       const tipX = portX - oarLen;
       const tipY = portY + oarDrop;
 
@@ -1952,11 +1960,28 @@ export function paintBronzeTrireme(
       strokeSeg(ctx, inX - 0.4, inY - 0.4, tipX + 0.8, tipY - 0.6, m.woodLit, 0.3);
       // 桨叶
       strokeSeg(ctx, tipX + 1.6, tipY - 0.7, tipX - 1.9, tipY + 1.0, m.woodDark, 1.5);
-      // 桨门：压在桨杆上，把桨和船"钉"在一起
-      poly(ctx, [
-        [portX - 1.0, portY - 1.5], [portX + 1.0, portY - 1.5],
-        [portX + 1.0, portY + 1.3], [portX - 1.0, portY + 1.3],
-      ], m.bronzeShade, m.edge, 0.35);
+      /*
+       * 桨门画成"一个洞"而不是"一个方块"：
+       * 深色的孔 + 上沿一道受光边（船板的厚度）+ 孔里一小截桨。
+       * 这样才读得出"桨从孔里穿进去"，而不是"桨贴在船外面"。
+       */
+      // 孔内的阴影（只在靠外的桨上画孔，靠里的被挡住看不见，画多了像栅栏）
+      if (i < 5) poly(ctx, [
+        [portX - 1.2, portY - 1.8], [portX + 1.4, portY - 1.8],
+        [portX + 1.4, portY + 1.6], [portX - 1.2, portY + 1.6],
+      ], '#2a2016');
+      // 孔里那一小截桨（证明桨确实进去了）
+      if (i < 5) strokeSeg(ctx, portX + 1.2, portY - 1.4, portX - 0.6, portY + 1.0, m.woodDark, thick * 0.9);
+      // 孔的上沿受光边（船板厚度）
+      if (i < 5) poly(ctx, [
+        [portX - 1.4, portY - 2.4], [portX + 1.6, portY - 2.4],
+        [portX + 1.6, portY - 1.7], [portX - 1.4, portY - 1.7],
+      ], m.woodLit);
+      // 铜环
+      if (i < 5) poly(ctx, [
+        [portX - 1.5, portY - 2.6], [portX + 1.7, portY - 2.6],
+        [portX + 1.7, portY - 2.2], [portX - 1.5, portY - 2.2],
+      ], m.bronzeMid, m.edge, 0.25);
     }
   }
 
