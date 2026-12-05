@@ -10066,6 +10066,49 @@ check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全�
   );
 });
 
+check('结算页不许锁操作，而且得给一颗能点的按钮', () => {
+  /*
+   * 2026-12-05 用户报的死锁：
+   *
+   *   "造完箭塔……想要民兵顶上去收割，但是卡住不让移动和攻击，什么都干不了，
+   *    只能点结束回合，上面弹出一个需要点「继续」，问题是我也没有继续的按钮。"
+   *
+   * 形成原因（两头堵）：
+   *   · 结算页 `key === 'done'` 没有 `done` 谓词 → `tutorialBlocking()` 判 `!step.done` 成立 → 锁住所有动作；
+   *   · `next.hidden = Boolean(step.done) || isLast` → 最后一页没有「继续」。
+   *   动不了、也翻不了页，只能一直按结束回合。
+   *
+   * 现在两条都改了：
+   *   ① `tutorialBlocking()` 对 `key === 'done'` 直接返回 false（不锁）；
+   *   ② 结算页在"还没赢"时把「继续」还回来，文字是「继续打」。
+   */
+  // ① 不锁：走到最后一页，`tutorialBlocking()` 必须是 false
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  // 直接跳到结算页：把它前面的步骤一次性做完太绕，用 goto
+  tutorialGoto('done');
+  tutorialTick(s, null); // 这一下会 paint
+  const title = doc.querySelector('.tut-title')?.textContent ?? '';
+  assert.ok(title.length > 0, `结算页应该画出标题，实际空（说明没到 done 页）`);
+  assert.equal(
+    tutorialBlocking(),
+    false,
+    '结算页不许锁操作——锁了之后玩家动不了、也翻不了页，只能一直按结束回合',
+  );
+
+  // ② 有按钮：还没赢的时候必须有一颗「继续打」
+  const next = doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="next"]')!;
+  assert.ok(next, '卡片上必须有「继续」那颗按钮');
+  assert.equal(next.hidden, false, '还没赢的时候「继续」不该藏着——藏了就点不到任何东西');
+  assert.equal(next.textContent, '继续打', `文字应该是"继续打"，实际：${next.textContent}`);
+
+  tutorialExit();
+  host.remove();
+});
+
 check('教学卡片上没有「选关 / 回路线图」这类退出口', () => {
   /*
    * 2026-12-05 用户报的："不要把回路线图这种东西亮出来，新手什么按钮都可能按，

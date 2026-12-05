@@ -902,7 +902,25 @@ export function tutorialMarks(state: GameState): {
 export function tutorialBlocking(): boolean {
   if (!active) return false;
   const step = steps[stepIndex];
-  return Boolean(step) && !step.done;
+  if (!step) return false;
+  /*
+   * ── 最后一页（结算页）**不许锁**（2026-12-05 用户报的，死锁）──────────
+   *
+   * 用户："造完箭塔……想要民兵顶上去收割，但是卡住不让移动和攻击，
+   *       什么都干不了，只能点结束回合，上面弹出一个需要点「继续」，
+   *       问题是我也没有继续的按钮。"
+   *
+   * 死锁是怎么形成的：
+   *   · 这一页 `key === 'done'`，它**没有 `done` 谓词**（它是结算页，不是动作页）；
+   *   · 于是 `!step.done` 成立 → 锁住所有动作；
+   *   · 而 `next.hidden = Boolean(step.done) || isLast` → 最后一页没有「继续」；
+   *   · 结果：动不了、也翻不了页，只能点结束回合，永远出不来。
+   *
+   * 结算页本来就该是"看结果"的，玩家在上面还能继续下棋才对
+   * （尤其是这一关的 `done` 页可能就是"这一关还没结束"，那就更得让他打）。
+   */
+  if (step.key === 'done') return false;
+  return !step.done;
 }
 
 /**
@@ -1134,7 +1152,26 @@ function paint(
   hint.hidden = !step.hint || isLast || failed || state.current !== ME;
   hint.setAttribute('aria-pressed', String(hintVisible));
   hint.textContent = hintVisible ? '收起提示' : '提示';
-  next.hidden = Boolean(step.done) || isLast;
+  /*
+   * 「继续」在结算页上的特殊处理（2026-12-05 用户报的死锁）。
+   *
+   * 用户："卡住不让移动和攻击，什么都干不了，只能点结束回合，
+   *       上面弹出一个需要点「继续」，问题是我也没有继续的按钮。"
+   *
+   * 结算页原来既锁操作（`tutorialBlocking` 判 `!step.done`）、又没有「继续」
+   * （`next.hidden` 里带 `isLast`）——两头堵死。
+   *
+   * 现在 `tutorialBlocking` 已经把结算页放开了，这一步再把「继续」还给它：
+   * 只要这一关还没赢，就显示「继续打」，点了摘掉卡片让人自由下完这一局。
+   * 赢了就走「回路线图」，输了走「重试本关」，各归各的。
+   */
+  if (isLast && !failed && state.winner !== ME) {
+    next.hidden = false;
+    next.textContent = '继续打';
+  } else {
+    next.hidden = Boolean(step.done) || isLast;
+    next.textContent = '继续';
+  }
   /*
    * 「回路线图 / 回到首页」这颗**只在真的通关之后才亮**（2026-12-05 用户报的）。
    *
