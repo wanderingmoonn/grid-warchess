@@ -2009,7 +2009,7 @@ export function openSetupPanel(
                      </div>
                      <div class="picker-body">${briefingView}</div>
                      <div class="picker-foot">
-                       <button class="btn" data-act="brief-cancel">返回选关</button>
+                       <button class="btn" data-act="brief-cancel">取消</button>
                        <button class="btn btn-primary" data-act="start">开始对局</button>
                      </div>
                    </div>
@@ -2845,7 +2845,15 @@ export function openSetupPanel(
      */
     if (opts.chapter) {
       mask.ownerDocument.defaultView?.requestAnimationFrame(() => {
-        mask.querySelector<HTMLElement>(`[data-chapter="${opts.chapter}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        const target = mask.querySelector<HTMLElement>(`[data-chapter="${opts.chapter}"]`);
+        /*
+         * `scrollIntoView` 在**测试环境（jsdom）里不存在**——直接调会抛，
+         * 而这个异常是在 rAF 里抛的，会变成一条"页面上有个错"的噪音日志，
+         * 甚至把后面的用例带崩。所以先问一句再调。
+         */
+        if (typeof target?.scrollIntoView === 'function') {
+          target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
       });
     }
   });

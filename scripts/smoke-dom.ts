@@ -18,6 +18,7 @@ import { build } from 'esbuild';
 import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { JSDOM } from 'jsdom';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { readAppCss } from './lib/read-app-css.ts';
 
 import { UNIT_TYPES } from '../src/core/config.ts';
@@ -9552,6 +9553,70 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
     '老玩家也要留教程入口（复习、作者自己进去看都靠它）',
   );
   c2();
+});
+
+await checkAsync('只有动过的局，进关时才提醒"会替换"', async () => {
+  /*
+   * 2026-12-05 步 7（用户定的）。
+   *
+   * 「会替换当前对局」不该每次都弹：谁都没动过的局就是一张刚摆好的棋盘，
+   * 替换它不损失任何东西，提醒只会让人以为自己在做什么危险操作。
+   *
+   * 这条验的是那个判断的**接线**：动作成功之后 `matchTouched` 变 true，
+   * 换一局之后又回 false。
+   *
+   * 为什么不做成"点进去看 toast"：那要走完整的开局流程，而且 toast 有淡出，
+   * 断言起来很脆。判断对了，文案就在旁边一行，肉眼一看就知道。
+   */
+  const src = readFileSync('src/main.ts', 'utf8');
+  assert.ok(/matchTouched\s*=\s*true/.test(src), '动作成功之后要把"动过"记下来');
+  const replaceAt = src.indexOf('function replaceMatchState');
+  assert.ok(replaceAt > 0, '应该还有 replaceMatchState');
+  const body = src.slice(replaceAt, replaceAt + 900);
+  assert.ok(/matchTouched\s*=\s*next\.turn\s*>\s*1/.test(body),
+    '换局时要按回合数重新判断——读档回来的对局不能一律当新局');
+  // 判断必须发生在 replaceMatchState 之前，否则读到的是新局的值
+  const replaceCall = src.indexOf('replaceMatchState(createMatch(result.config');
+  assert.ok(replaceCall > 0, '应该找得到开局时那次 replaceMatchState');
+  const guard = src.slice(Math.max(0, replaceCall - 1200), replaceCall);
+  assert.ok(guard.includes('const replacing = matchTouched'),
+    '要在 replaceMatchState **之前**读 matchTouched，之后读到的已经被重置了');
+});
+
+await checkAsync('开局窗口的「取消」回主界面，不动原来那局', async () => {
+  /*
+   * 2026-12-05（用户报的）。
+   *
+   * 以前取消是 `return`，什么都不做——于是面板一关，露出的是**背后那一局**，
+   * 玩家以为自己被塞进了一个自由对局，要绕一圈才能回到选关。
+   *
+   * 用户的说法：取消就是取消掉这个窗口、回到上一层。
+   * 所以开局窗口的取消 → 主界面；简报的取消 → 回选关（面板内部处理）。
+   */
+  const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
+    url: 'http://localhost/?loadSave=1',
+    pretendToBeVisual: true,
+    runScripts: 'outside-only',
+  }).window;
+  if (!w.structuredClone) {
+    (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
+  }
+  w.eval(code);
+  const d = w.document;
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  // 首页 -> 开始对局（打开面板）
+  d.querySelector<HTMLElement>('[data-title="new"]')!.click();
+  await tick();
+  await tick();
+  assert.ok(d.querySelector('.start-panel'), '应该打开开局窗口');
+
+  // 点取消
+  d.querySelector<HTMLElement>('[data-act="cancel"]')!.click();
+  await tick();
+
+  assert.equal(d.querySelector('.start-panel'), null, '窗口应该关掉');
+  assert.ok(d.querySelector('.title-screen'), '应该回到主界面（不是露出背后那一局）');
 });
 
 await checkAsync('首页「新手教程」跳去关卡页的新手章（不再弹选关窗）', async () => {

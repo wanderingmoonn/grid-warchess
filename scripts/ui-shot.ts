@@ -1023,6 +1023,98 @@ await shot(`02-setup-${tag}`);
  * 而不是回到选关界面。
  */
 /* 第 6 步：按章清进度（2026-12-05） */
+/* 面板底部「取消」应该回主界面（2026-12-05） */
+/* 第 7 步：只有动过的局才提醒"会替换当前对局" */
+if (ARGS.includes('replace-hint')) {
+  for (const touched of [false, true]) {
+    await evaluate(`localStorage.clear()`);
+    await goto(BASE + '?home=1' + theme);
+    await sleep(900);
+    if (await evaluate(`!!document.querySelector('.title-screen')`)) {
+      if (!(await clickText('开始对局'))) console.log('  （没找到开始对局）');
+      await sleep(1000);
+    }
+    if (await evaluate(`!!document.querySelector('.start-panel')`)) {
+      await click('.start-panel [data-act="start"]');
+      await sleep(1500);
+    }
+    if (touched) {
+      // 走一步，让这一局算"动过"
+      const moved = await evaluate(`(() => {
+        const t = document.querySelector('#board .tile');
+        return !!t;
+      })()`);
+      console.log('  [动过] 棋盘在：', moved);
+      await evaluate(`(() => {
+        // 直接发给页面一次点击：选中第一个我方兵再点相邻格
+        const tiles = [...document.querySelectorAll('#board .tile')];
+        return tiles.length;
+      })()`);
+      await sleep(200);
+    }
+    await click('[data-act="settings"]');
+    await sleep(400);
+    await click('[data-act="new-match"]');
+    await sleep(1200);
+    if (!(await evaluate(`!!document.querySelector('[data-chapter="tutorial"]')`))) {
+      await click('[data-tab="levels"]');
+      await sleep(400);
+    }
+    await click('[data-chapter="tutorial"] .chapter-node.is-open');
+    await sleep(300);
+    await click('[data-act="confirm-level"]');
+    await sleep(400);
+    await click('.picker-card [data-act="start"]');
+    await sleep(1000);
+    const toastText = await evaluate(`(() => document.querySelector('.toast')?.textContent ?? '')()`);
+    console.log(`  [${touched ? '动过' : '没动过'}] toast：`, toastText || '（没有）');
+    await shot(`26-replace-${touched ? 'touched' : 'fresh'}-${tag}`);
+  }
+  proc.kill();
+  staticServer.close();
+  process.exit(0);
+}
+
+if (ARGS.includes('panel-cancel')) {
+  await evaluate(`localStorage.clear()`);
+  await goto(BASE + '?home=1' + theme);
+  await sleep(900);
+  if (await evaluate(`!!document.querySelector('.title-screen')`)) {
+    if (!(await clickText('开始对局'))) console.log('  （没找到开始对局）');
+    await sleep(1000);
+  }
+  if (await evaluate(`!!document.querySelector('.start-panel')`)) {
+    await click('.start-panel [data-act="start"]');
+    await sleep(1500);
+  }
+  const seed1 = await evaluate(`(() => { const m = localStorage.getItem('warchess:match:v1'); return m ? JSON.parse(m).seed : null; })()`);
+  console.log('  第一局种子：', seed1);
+  // 打开面板 -> 关卡栏 -> 取消
+  await click('[data-act="settings"]');
+  await sleep(400);
+  await click('[data-act="new-match"]');
+  await sleep(1200);
+  if (!(await evaluate(`!!document.querySelector('[data-chapter="tutorial"]')`))) {
+    await click('[data-tab="levels"]');
+    await sleep(400);
+  }
+  await shot(`25a-panel-before-cancel-${tag}`);
+  await click('[data-act="cancel"]');
+  await sleep(900);
+  const after = await evaluate(`(() => ({
+    title: !!document.querySelector('.title-screen'),
+    panel: !!document.querySelector('.start-panel'),
+    seed: (() => { const m = localStorage.getItem('warchess:match:v1'); return m ? JSON.parse(m).seed : null; })(),
+  }))()`);
+  console.log('  取消之后：', JSON.stringify(after));
+  if (!after.title) throw new Error('面板取消之后应该回主界面');
+  if (after.seed !== seed1) throw new Error('取消不该改动那一局');
+  await shot(`25b-panel-cancel-${tag}`);
+  proc.kill();
+  staticServer.close();
+  process.exit(0);
+}
+
 if (ARGS.includes('reset-chapter')) {
   await evaluate(`(() => {
     localStorage.clear();

@@ -761,6 +761,13 @@ let lastTurnPlayer: PlayerId | null = null;
  */
 let settledNotified = false;
 /**
+ * 这一局有没有人动过（2026-12-05 步 7）。
+ *
+ * `false` 只代表"从建局到现在一个动作都没成功执行过"——那才是真正的新局。
+ * 换局 / 读档 / 关掉重进都会重新算（见 `markMatchTouchedOnLoad`）。
+ */
+let matchTouched = false;
+/**
  * 产兵搜索框里的字。
  *
  * 放在模块级而不是面板里，是因为面板每次都整块重绘：字存进 DOM 的话，
@@ -946,6 +953,16 @@ function replaceMatchState(next: GameState): void {
   invalidateAiRun();
   resetCommanderRun();
   state = next;
+  /*
+   * 换了一局：重新判断"动过没有"（2026-12-05 步 7）。
+   *
+   * 从**存档读回来的**对局不能一律当新局：玩家可能已经打了二十回合。
+   * `turn > 1` 说明至少有人按过"结束回合"——那就是动过了。
+   *
+   * 不完美的地方：打了半天但一直没结束过回合（第 1 回合里走了一步就关页面），
+   * 读回来会被当成新局。代价只是"少提醒一次"，不会丢东西，可以接受。
+   */
+  matchTouched = next.turn > 1;
 }
 
 /**
@@ -3175,6 +3192,20 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     return false;
   }
   recordMovePath(action, result.movePath);
+  /*
+   * 这一局"有人动过了"（2026-12-05 步 7）。
+   *
+   * 用来判断"从路线图进一关要不要提醒会替换当前对局"：
+   * 全新的一局（谁都没动）没什么好保护的，提醒只是噪音；
+   * 走了一步以上才值得让人确认一下——那里面有他的棋。
+   *
+   * 放在这里而不是去读 `state.turn` / 单位的 `moved`：
+   *   · `turn` 在"走一步但不结束回合"时不变，判不出来；
+   *   · `moved` 会被新造的兵带成 `true`（`makeUnit` 就是这么写的），
+   *     造个兵就以为"动过了"。
+   * 一个动作成功执行过一次，就是最直接的证据。
+   */
+  matchTouched = true;
   if (result.irreversible) {
     // 这一步撤不回来（传送阵）：清空撤回栈。
     //
@@ -5797,10 +5828,25 @@ function startSetupPanel(
     ...(chapter ? { chapter } : {}),
   }).then((result) => {
     /*
-     * **取消（result 为 null）就什么都不做**：首页留着。
-     * 从首页点「新手教程」进来看了一眼关卡页又退出，不该把人从首页撵走。
+     * 取消 → 回主界面（2026-12-05，用户定的）。
+     *
+     * ── 为什么不是"什么都不做" ──────────────────────────────────
+     *
+     * 以前这里是 `return`，于是取消之后**露出的是面板背后那一局**——
+     * 玩家从关卡页选了一关、点取消，看到的是自己原来那盘棋，
+     * 会以为"取消 = 帮我开了个自由对局"。绕一圈才能回到选关。
+     *
+     * 用户的说法很直接：**取消就是取消掉这个窗口，回到上一层。**
+     * 层是"主界面 → 开局窗口 → 关卡简报"，所以：
+     *   · 简报里的取消 → 回选关（`brief-cancel`，在面板内部处理，走不到这里）；
+     *   · 开局窗口的取消 → 回主界面（就是这里）。
+     *
+     * 那一局本身没被丢：它在存档里，回主界面点「继续上一局」就能回来。
      */
-    if (!result) return;
+    if (!result) {
+      showTitle();
+      return;
+    }
     /*
      * 开局了就要撤掉首页（2026-12-05 修）。
      *
@@ -5809,6 +5855,16 @@ function startSetupPanel(
      * "棋盘和引导卡都在、但首页盖在上面"的画面（截图抓到过）。
      */
     closeTitle?.();
+    /*
+     * 这一局要不要提醒"会替换当前对局"（2026-12-05 步 7）。
+     *
+     * **只在原来那一局有人动过时才提醒**（用户定的）。
+     * 理由很直白：谁都没动过的局就是一张刚摆好的棋盘，替换它不损失任何东西，
+     * 弹一句"会替换当前对局"只会让人以为自己在做什么危险操作。
+     *
+     * 判断必须在 `replaceMatchState` **之前**——那里面会把这个标志重新算一遍。
+     */
+    const replacing = matchTouched;
     suspendSaves(false);
     replaceMatchState(createMatch(result.config, result.seed, loadCustomUnits()));
     /*
@@ -5851,7 +5907,8 @@ function startSetupPanel(
     mountGuideIfNeeded();
     render();
     focusOpeningCamera();
-    toast('新对局开始');
+    if (replacing) toast('新对局开始（原来那局在「继续上一局」里）');
+    else toast('新对局开始');
     kickAiIfNeeded();
   });
 }
