@@ -309,10 +309,11 @@ export function run() {
     }
   });
 
-  test('新手章是四个节点，一条直线', () => {
+  test('新手章是一条直线的五关', () => {
     const ch = chapterById('tutorial');
     assert.ok(ch, '应该有一章叫 tutorial');
-    assert.equal(ch.nodes.length, 4, '新手章是 4 关');
+    // 2026-12-05 新增「造建筑」：4 关变 5 关
+    assert.equal(ch.nodes.length, 5, '新手章是 5 关');
     assert.equal(ch.empty, undefined, '新手章有内容');
     // 每个节点都要指到一张真的关卡
     for (const node of ch.nodes) {

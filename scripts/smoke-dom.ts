@@ -73,6 +73,8 @@ import {
 import { createBasicsTutorialMatch } from '../src/core/tutorial-basics-run.ts';
 import { CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
 import { createCrossingTutorialMatch } from '../src/core/tutorial-crossing-run.ts';
+import { BUILD_SITE } from '../src/core/tutorial-build.ts';
+import { createBuildTutorialMatch, nextBuildEnemyAction } from '../src/core/tutorial-build-run.ts';
 import { SUPPLY_FIELD } from '../src/core/tutorial-supply.ts';
 import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
 import { createCounterTutorialMatch, nextCounterEnemyAction } from '../src/core/tutorial-counter-run.ts';
@@ -9839,7 +9841,7 @@ await checkAsync('首页「新手教程」跳去关卡页的新手章（不再�
   // 新手教学那一章在，四个节点都在
   const chapter = d.querySelector('[data-chapter="tutorial"]');
   assert.ok(chapter, '关卡栏里应该有新手教学这一章');
-  assert.equal(chapter!.querySelectorAll('.chapter-node').length, 4, '新手章应该有 4 个节点');
+  assert.equal(chapter!.querySelectorAll('.chapter-node').length, 5, '新手章应该有 5 个节点（2026-12-05 新增「造建筑」）');
 
   // 首页这时候**还在**——只是打开了面板，还没开局（取消的话要能回首页）
   assert.ok(d.querySelector('.title-screen'), '只是打开面板时不该把首页关掉');
@@ -10060,6 +10062,88 @@ check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全�
     1,
     `"对方"只能出现一次（第二次就是重复），实际：${asB}`,
   );
+});
+
+check('造建筑教学：造工兵 → 动工 8/16 → 下一回合建成 → 塔自己开火', () => {
+  /*
+   * 第三课（2026-12-05 新写）。四件事按顺序验，**每一步都读引擎现场**：
+   *   ① 城里能造出工兵；
+   *   ② 工兵动工之后场上出现工地，进度正好 8/16；
+   *   ③ 过一个自己的回合，点数自动到账，塔建成；
+   *   ④ 敌人走进射程，塔**不用玩家指挥**就开火。
+   *
+   * ③ 的数字是硬道理：奴隶 `buildPower: 8`、箭塔 `buildCost: 16`，
+   * 所以"8/16 然后一次到账就完工"。谁要是改了这两个数，
+   * 这条用例会先红——那也正是"两回合"这句话失效的时候。
+   */
+  const act = (s: GameState, action: Parameters<typeof applyAction>[1]): GameState => {
+    const r = applyAction(s, action);
+    // `ActionResult` 是联合类型：`ok: false` 那一支才有 `reason`，
+    // 直接写 `r.reason` 在 `ok: true` 上是 tsc 报错的
+    if (!r.ok) throw new Error(`${action.type} 失败：${r.reason}`);
+    return r.state;
+  };
+  const endEnemyTurn = (s: GameState) => {
+    for (let i = 0; i < 10 && s.current === 'B' && !s.winner; i += 1) s = act(s, nextBuildEnemyAction(s));
+    return s;
+  };
+  const mine = (s: GameState, type: string) => s.units.find((u) => u.owner === 'A' && u.type === type);
+
+  let s = createBuildTutorialMatch();
+  assert.equal(s.players.A.gold, 300, '这一关给足钱（钱是第四课的事）');
+
+  // ① 造工兵
+  s = act(s, { type: 'RECRUIT', cityId: s.cities.find((c) => c.owner === 'A')!.id, unitType: 'laborer' });
+  const laborer = mine(s, 'laborer');
+  assert.ok(laborer, '城里应该能造出奴隶（工兵）');
+  // 新兵这回合动不了，先结束
+  s = act(s, { type: 'END_TURN' });
+  s = endEnemyTurn(s);
+
+  // ② 动工：进度应该是 8 / 16
+  s = act(s, { type: 'MOVE', unitId: laborer!.id, x: BUILD_SITE.x, y: BUILD_SITE.y + 1 });
+  s = act(s, { type: 'BUILD', unitId: laborer!.id, unitType: 'tower', x: BUILD_SITE.x, y: BUILD_SITE.y });
+  const site = mine(s, 'tower');
+  assert.ok(site, '动工之后场上应该出现一座箭塔（工地）');
+  assert.equal(site!.buildDone, 8, '动工那一下投 8 点');
+  assert.equal(site!.buildNeed, 16, '箭塔要 16 点');
+  assert.equal(site!.buildRate, 8, '每回合到账 8 点');
+  assert.equal(site!.hp, 30, '工地就已经是 30 血了（它是个真单位）');
+
+  // ③ 过一个自己的回合：点数到账，塔建成
+  s = act(s, { type: 'END_TURN' });
+  s = endEnemyTurn(s);
+  const tower = mine(s, 'tower');
+  assert.ok(tower, '塔应该还在');
+  assert.equal(tower!.buildNeed, undefined, '过了一个回合就该建成（8 + 8 = 16）');
+  assert.equal(tower!.buildDone, undefined, '建成之后进度字段要清干净');
+
+  // ④ 塔自己开火：敌人走过来就挨打，玩家什么都不用做
+  const foeBefore = s.units.filter((u) => u.owner === 'B').map((u) => u.hp).reduce((a, b) => a + b, 0);
+  for (let t = 0; t < 4 && !s.winner; t += 1) {
+    s = act(s, { type: 'END_TURN' });
+    s = endEnemyTurn(s);
+  }
+  const foeAfter = s.units.filter((u) => u.owner === 'B').map((u) => u.hp).reduce((a, b) => a + b, 0);
+  assert.ok(foeAfter < foeBefore, `塔应该自己打掉了伤害（敌人总血 ${foeBefore} → ${foeAfter}）`);
+  assert.ok(
+    s.log.some((l) => l.text.includes('箭塔') && /开火|反应射击/.test(l.text)),
+    '战报里应该有箭塔开火的记录',
+  );
+
+  /*
+   * ⑤ 这一关的设计前提：**不造塔打不过**。
+   *
+   * 如果只靠两个民兵就能赢，"造建筑"就成了可选项，这一课就没有意义了。
+   * 实测（2026-12-05）：什么都不做，两个民兵被打光，敌人还剩一个。
+   * 这条用例守的是"塔是必需的"，不是"塔有多强"。
+   */
+  let passive = createBuildTutorialMatch();
+  for (let t = 0; t < 12 && !passive.winner; t += 1) {
+    passive = act(passive, { type: 'END_TURN' });
+    passive = endEnemyTurn(passive);
+  }
+  assert.equal(passive.winner, null, '完全不造塔应该赢不了——否则这一课是白上的');
 });
 
 check('地形教学：提示指向丘陵，离开后恢复常规存档', () => {
@@ -10814,7 +10898,7 @@ check('「关卡」栏：自由对局 + 按章分组（新手教学 / 主线）�
   assert.ok(freeCard, '「自由对局」应该还在');
   assert.ok(!freeCard.closest('[data-chapter]'), '自由对局不该被塞进某一章里');
 
-  // 新手章：4 个节点，按教学顺序
+  // 新手章：5 个节点，按教学顺序
   /*
    * 查 `.chapter-node` 而不是 `[data-level]`：**锁着的节点故意不带 `data-level`**
    * （带了就会被当成能点的）。只查 `data-level` 只能拿到第一关，
@@ -10823,9 +10907,9 @@ check('「关卡」栏：自由对局 + 按章分组（新手教学 / 主线）�
   const tut = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')].map((el) =>
     el.textContent?.replace(/\s+/g, ' ').trim(),
   );
-  assert.equal(tut.length, 4, `新手章应该画四关，实际 ${tut.length}：${tut.join(' | ')}`);
+  assert.equal(tut.length, 5, `新手章应该画五关，实际 ${tut.length}：${tut.join(' | ')}`);
   // 名字和顺序都要对（现在的顺序是 攻下第一座城 → 地形和远程兵 → 守住补给 → 别硬拼）
-  for (const [i, name] of ['攻下第一座城', '地形和远程兵', '守住补给', '别硬拼'].entries()) {
+  for (const [i, name] of ['攻下第一座城', '地形和远程兵', '造建筑', '守住补给', '别硬拼'].entries()) {
     assert.ok(tut[i]?.includes(name), `第 ${i + 1} 关应该是「${name}」，实际「${tut[i]}」`);
   }
 
@@ -10846,7 +10930,7 @@ check('新手章：没打过时只有第一关能点，其余都写着"先通关
   click('[data-tab="levels"]');
   const body = doc.querySelector('.modal-body') as HTMLElement;
   const nodes = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')];
-  assert.equal(nodes.length, 4, `新手章应该画 4 个节点，实际 ${nodes.length}`);
+  assert.equal(nodes.length, 5, `新手章应该画 5 个节点，实际 ${nodes.length}`);
   /*
    * 状态判定：能点的是 `<button>`（有 `data-level`），锁着的是 `<div>`
    * （不给点，因为上面要写"先通关 xx"——disabled 按钮写不了这些）。
@@ -10949,15 +11033,19 @@ check('从路线图选的关，认得出该挂哪套引导', () => {
   assert.ok(doc.querySelector('[data-act="confirm-level"]'), '选了关之后应该是「确定」');
 
   /*
-   * 四张教程关各自声明了 `guide`，要分别能翻成对应的课号。
+   * 五张教程关各自声明了 `guide`，要分别能翻成对应的课号。
    * 这里直接问 `lessonOfGuide`（`main.ts` 的 `mountGuideIfNeeded` 用的就是它），
    * 不经界面——因为界面那条路会开局、拆掉舞台。
+   *
+   * 2026-12-05：新增「造建筑」占了 3，「守住补给」和「别硬拼」顺延成 4 / 5。
+   * 这张表就是"关卡 id → 第几课"的对照，编号一动它必须跟着动。
    */
   const cases: Array<[string, number]> = [
     ['level:tutorial-basics', 1],
     ['level:tutorial-crossing', 2],
-    ['level:tutorial-supply', 3],
-    ['level:tutorial-counter', 4],
+    ['level:tutorial-build', 3],
+    ['level:tutorial-supply', 4],
+    ['level:tutorial-counter', 5],
   ];
   for (const [id, expected] of cases) {
     const lv = levelById(id);

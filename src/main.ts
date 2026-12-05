@@ -13,6 +13,7 @@ import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { createSideDrawer } from './ui/side-drawer.ts';
 import { createBasicsTutorialMatch } from './core/tutorial-basics-run.ts';
 import { createCrossingTutorialMatch } from './core/tutorial-crossing-run.ts';
+import { createBuildTutorialMatch } from './core/tutorial-build-run.ts';
 import { createSupplyTutorialMatch } from './core/tutorial-supply-run.ts';
 import { createCounterTutorialMatch } from './core/tutorial-counter-run.ts';
 import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
@@ -1743,7 +1744,12 @@ function render(): void {
      * 第三课仍然写死：它的目标 `cityHp <= 0 → B 赢` 翻出来是"守住城"，
      * 但玩家真正要记的是"别让补给城掉"——那句白话比翻出来的机械句好读。
      */
-    goalLine: lesson === 3 ? '击退敌军 · 守住补给城' : levelGoalLine(state, me()),
+    /*
+     * 2026-12-05：编号整体后移了——「造建筑」是 3，「守住补给」变成 4。
+     * 这里那两句写死的文案也要跟着挪，否则第 3 关（造建筑）会顶着
+     * "守住补给城"的目标跑（实机截图看到的）。
+     */
+    goalLine: lesson === 4 ? '击退敌军 · 守住补给城' : levelGoalLine(state, me()),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
@@ -7182,8 +7188,9 @@ function showTutorialPicker(): void {
 const TUTORIAL_MATCHES = {
   1: createBasicsTutorialMatch,
   2: createCrossingTutorialMatch,
-  3: createSupplyTutorialMatch,
-  4: createCounterTutorialMatch,
+  3: createBuildTutorialMatch,
+  4: createSupplyTutorialMatch,
+  5: createCounterTutorialMatch,
 };
 
 function startTutorial(lesson: TutorialLesson): void {

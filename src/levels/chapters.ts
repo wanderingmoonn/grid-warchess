@@ -43,8 +43,23 @@ const tutorial: Chapter = {
     // 写出来只是噪音（`requiredNodes` 的默认行为就管这个）。
     { id: 'tut-1', levelId: 'level:tutorial-basics', title: '攻下第一座城' },
     { id: 'tut-2', levelId: 'level:tutorial-crossing', title: '地形和远程兵' },
-    { id: 'tut-3', levelId: 'level:tutorial-supply', title: '守住补给' },
-    { id: 'tut-4', levelId: 'level:tutorial-counter', title: '别硬拼' },
+    /*
+     * 2026-12-05 新增「造建筑」。
+     *
+     * **ID 用 tut-3 而原来的「守住补给」已经占了 tut-3**——所以后面两个
+     * 顺延成 tut-4 / tut-5。
+     *
+     * 顺延的代价：本机存的关卡进度是按 ID 记的（`warchess:chapter-progress:v1`），
+     * 老玩家打过「守住补给」的进度记在旧 tut-3 名下，现在 tut-3 变成了「造建筑」，
+     * 于是**「造建筑」会显示成已通关、「守住补给」要重打**。
+     *
+     * 这可以接受：这三关本来就要按第五节挪去主线，进度重置只是提前发生；
+     * 而且错位只影响开发期，玩家手上的版本还没发。
+     * （真要修就得给节点加 `legacyIds` 做别名，那是等这几关定稿之后的事。）
+     */
+    { id: 'tut-3', levelId: 'level:tutorial-build', title: '造建筑' },
+    { id: 'tut-4', levelId: 'level:tutorial-supply', title: '守住补给' },
+    { id: 'tut-5', levelId: 'level:tutorial-counter', title: '别硬拼' },
   ],
 };
 

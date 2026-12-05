@@ -22,6 +22,8 @@ import { earthW, earthH } from '../core/query.ts';
 import { incomeOf, movePower, reachableTiles, unitsOf } from '../core/rules.ts';
 import { CROSSING_HILL } from '../core/tutorial-crossing.ts';
 import { nextCrossingEnemyAction } from '../core/tutorial-crossing-run.ts';
+import { BUILD_SITE } from '../core/tutorial-build.ts';
+import { nextBuildEnemyAction } from '../core/tutorial-build-run.ts';
 import { SUPPLY_FIELD } from '../core/tutorial-supply.ts';
 import { nextSupplyEnemyAction } from '../core/tutorial-supply-run.ts';
 import { COUNTER_GUARD } from '../core/tutorial-counter.ts';
@@ -384,6 +386,105 @@ const CROSSING_STEPS: Step[] = [
   },
 ];
 
+/**
+ * 第三课：造建筑（2026-12-05 新写）。
+ *
+ * 教三件事，**都不考战术**：
+ *   1. 建筑也是单位（在场上、有血、会被打）；
+ *   2. 造建筑要工兵，工兵自己也得从城里造；
+ *   3. 建造要投点数，一回合投不完就分两回合。
+ *
+ * ── 判定为什么这么写 ────────────────────────────────────────────
+ *
+ * 每一步都读**引擎的真实现场**，不记"玩家点过什么按钮"：
+ *   · 有工兵 → `state.units` 里有 `laborer`；
+ *   · 动了工 → 场上出现一个 `buildNeed` 还没清的 `tower`（工地）；
+ *   · 建完了 → 那个 `tower` 的 `buildNeed` 没了。
+ *
+ * 为什么不用动作日志：日志记的是"他做了什么"，可这一关允许玩家换个打法
+ * （比如先造兵再建塔）。按现场判"东西有没有出现"，换顺序也认。
+ */
+const BUILD_STEPS: Step[] = [
+  {
+    key: 'building-is-unit',
+    title: '建筑也是单位',
+    body: () => '先把一件事说清楚：建筑也是单位。\n'
+      + '它站在格子上、有血有条，会被打、会被拆，和士兵一样。\n'
+      + '区别只有两个：它自己不会走动；\n'
+      + '而箭塔这种带「自动攻击」的建筑，不占你的行动——回合开始时它会自己开火。',
+  },
+  {
+    key: 'make-laborer',
+    title: '先造个工兵',
+    body: () => '所有兵都从城里造，工兵也一样。\n'
+      + '点你右下角那座城，在产兵列表里找到「奴隶」（50 金），造一个。\n'
+      + '它跑得不快、也打不疼，但它是唯一会盖房子的兵。',
+    markOwnCity: true,
+    // 场上有工兵就算做到了
+    done: ({ state }) => state.units.some((u) => u.owner === ME && u.type === 'laborer'),
+  },
+  {
+    key: 'start-build',
+    title: '找个地方动工',
+    body: () => '工兵刚造出来，这一回合还动不了（新兵都要等一个回合）。\n'
+      + '轮到它之后：选中它，往上走两格到亮着的那格，\n'
+      + '面板上会列出它能盖的东西，点「箭塔」，再点空地。',
+    // 圈出建议的动工点（塔就盖在这里）
+    mark: () => [BUILD_SITE],
+    // 场上出现一座还没建完的箭塔 = 动工了
+    done: ({ state }) =>
+      state.units.some((u) => u.owner === ME && u.type === 'tower' && (u.buildNeed ?? 0) > 0),
+  },
+  {
+    key: 'two-turns',
+    title: '要两回合才盖好',
+    body: ({ state }) => {
+      const site = state.units.find((u) => u.owner === ME && u.type === 'tower' && (u.buildNeed ?? 0) > 0);
+      if (!site) return '工兵每回合能投 8 点建造点，箭塔要 16 点——所以要两回合。\n现在按「结束回合」，等它自己建。';
+      const done = site.buildDone ?? 0;
+      const need = site.buildNeed ?? 16;
+      return `工地现在是 ${done} / ${need}。\n`
+        + '工兵每回合能投 8 点，箭塔要 16 点——所以要两回合。\n'
+        + '按「结束回合」，下一个你自己的回合开始时，剩下的点数会自动到账。\n'
+        + '（点一下工地，右边会写出还差多少。）';
+    },
+    // 场上有箭塔且 buildNeed 清零 = 建完了
+    done: ({ state }) => state.units.some((u) => u.owner === ME && u.type === 'tower' && !(u.buildNeed ?? 0)),
+  },
+  {
+    key: 'tower-fires',
+    title: '让塔自己打',
+    body: () => '塔建好了。它不需要你指挥：敌人走进射程，它自己开火。\n'
+      + '你现在什么都不用做，按「结束回合」，看它打。\n'
+      + '（顺便注意：塔有 10 点攻击、射程 3，比民兵打得远得多。）',
+    // 塔开过火 → 敌人掉血。用"敌人总血下降过"来判不方便（要多存一份快照），
+    // 所以改成"塔建成之后又过了至少一个自己的回合"——那时它必然打过一轮
+    done: ({ state }) => {
+      const tower = state.units.find((u) => u.owner === ME && u.type === 'tower' && !(u.buildNeed ?? 0));
+      if (!tower) return false;
+      // 有塔、且已经过了建成那一步（`buildReadyAt` 由 paint 时记下）
+      return towerReadyTurn !== null && state.turn > towerReadyTurn;
+    },
+  },
+  {
+    key: 'done',
+    title: '打完了',
+    body: ({ state }) => state.winner === ME
+      ? '清场了。这一关的三件事：\n'
+        + '建筑也是单位（有血、会被打）；造建筑要工兵，工兵也得从城里造；\n'
+        + '建造要投点数，一回合投不完就分两回合。' + checkpointNote(state)
+      : '你的兵全倒了。重试时记住：先把塔盖起来，它比民兵打得远。',
+  },
+];
+
+/**
+ * 塔是哪一次行动建成的——记下来给「让塔自己打」那步判"过了一个回合"。
+ *
+ * 为什么不直接从 `state.turn` 推：建成可能发生在任何回合，而"它开过火"
+ * 需要**在建成之后的某次回合开始**才可能发生。只记一个数最省事。
+ */
+let towerReadyTurn: number | null = null;
+
 const SUPPLY_STEPS: Step[] = [
   {
     key: 'supply',
@@ -464,9 +565,18 @@ const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
       miss: '你的弓手没试过站在丘陵上开火。站高一点，射程从 3 格变成 4 格（高度差够 2 格才加）。',
     },
   ],
-  // 第三关保持原样：它教的是"收入到账后怎么花"，赢下来就等于学会了
+  /*
+   * 第三课「造建筑」（2026-12-05 新写）。空数组＝赢下来就算学会了。
+   *
+   * 引导的四步已经把"造工兵 / 动工 / 建完"都卡过了，这里再查一遍是重复。
+   * 而且这一关**没有"做不到但能赢"的路径**——不盖塔打不过（实测：只靠两个
+   * 民兵会被打光），所以赢了必然盖过塔。
+   */
   3: [],
-  4: [
+  // 第四课「守住补给」：它教的是"收入到账后怎么花"，赢下来就等于学会了
+  4: [],
+  // 第五课「别硬拼」
+  5: [
     {
       key: 'melee-never-into-hussar',
       met: () => !actionLog.some((a) => a.kind === 'ATTACK' && a.targetType === 'hussar' && a.actorType !== 'crossbow' && a.actorType !== 'archer'),
@@ -490,7 +600,7 @@ function checkpointNote(state: GameState): string {
   return '\n\n不过这一局有个地方没练到：\n· ' + missed.map((c) => c.miss).join('\n· ');
 }
 
-const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: SUPPLY_STEPS, 4: COUNTER_STEPS };
+const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: BUILD_STEPS, 4: SUPPLY_STEPS, 5: COUNTER_STEPS };
 let steps = BASICS_STEPS;
 let lesson: TutorialLesson = 1;
 
@@ -515,8 +625,9 @@ let lesson: TutorialLesson = 1;
 export const GUIDE_TO_LESSON: Record<string, TutorialLesson> = {
   basics: 1,
   crossing: 2,
-  supply: 3,
-  counter: 4,
+  build: 3,
+  supply: 4,
+  counter: 5,
 };
 
 /** 按 `LevelDef.guide` 的名字取第几课。不认识的名字返回 undefined（＝这一关没引导） */
@@ -605,6 +716,8 @@ export function tutorialStart(h: TutorialHooks, host?: HTMLElement, id: Tutorial
   stepIndex = 0;
   hintVisible = false;
   actionLog = [];
+  // 第三课那一步要读它，重开一关必须清掉，否则上一局"塔已建成"的回合数会带过来
+  towerReadyTurn = null;
 }
 
 /**
@@ -676,15 +789,17 @@ export function tutorialExit(): void {
 /** 每一关的敌方行动：没有登记的就是"对面只会按结束回合"（第一关） */
 const ENEMY_ACTIONS: Partial<Record<TutorialLesson, (s: GameState) => Action>> = {
   2: nextCrossingEnemyAction,
-  3: nextSupplyEnemyAction,
-  4: nextCounterEnemyAction,
+  3: nextBuildEnemyAction,
+  4: nextSupplyEnemyAction,
+  5: nextCounterEnemyAction,
 };
 
 /** 输了的时候卡片标题：说清楚"没守住的是什么"，不要只说"失败" */
 const FAIL_TITLES: Partial<Record<TutorialLesson, string>> = {
   2: '弓手阵亡',
-  3: '补给城失守',
-  4: '全军覆没',
+  3: '全军覆没',
+  4: '补给城失守',
+  5: '全军覆没',
 };
 
 /**
@@ -740,6 +855,21 @@ function paint(
   const doc = hostDoc;
   const step = steps[stepIndex];
   if (!doc || !step) return;
+
+  /*
+   * 第三课：记住"塔是哪一回合建成的"。
+   *
+   * 「让塔自己打」那一步要判"建成之后至少过了一个自己的回合"——那时塔
+   * 必然已经自动开过火了。判"敌人掉过血"要多存一份快照，判"过了一回合"
+   * 只要一个数。
+   *
+   * 只记第一次（`=== null`）：建成之后塔的 `buildNeed` 一直是空的，
+   * 每次重画都覆盖的话，"过了一个回合"就永远不成立。
+   */
+  if (lesson === 3 && towerReadyTurn === null) {
+    const tower = state.units.find((u) => u.owner === ME && u.type === 'tower' && !(u.buildNeed ?? 0));
+    if (tower) towerReadyTurn = state.turn;
+  }
 
   if (!card) {
     card = doc.createElement('div');

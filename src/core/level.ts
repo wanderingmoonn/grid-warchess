@@ -39,6 +39,7 @@ import { STORY_RAW } from '../levels/story/index.ts';
  */
 import { basics as tutorialBasics } from './tutorial-basics.ts';
 import { crossing as tutorialCrossing } from './tutorial-crossing.ts';
+import { build as tutorialBuild } from './tutorial-build.ts';
 import { supply as tutorialSupply } from './tutorial-supply.ts';
 import { counter as tutorialCounter } from './tutorial-counter.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
@@ -1535,6 +1536,7 @@ function boneSeaDeploy(cities: MapPoint[]): Array<{ type: string; x: number; y: 
 const TUTORIAL_BY_ID: Record<string, LevelDef> = {
   [tutorialBasics.id]: tutorialBasics,
   [tutorialCrossing.id]: tutorialCrossing,
+  [tutorialBuild.id]: tutorialBuild,
   [tutorialSupply.id]: tutorialSupply,
   [tutorialCounter.id]: tutorialCounter,
 };

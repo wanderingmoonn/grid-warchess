@@ -1,11 +1,13 @@
-const LESSON_IDS = [1, 2, 3, 4] as const;
+const LESSON_IDS = [1, 2, 3, 4, 5] as const;
 export type TutorialLesson = typeof LESSON_IDS[number];
 
 export const TUTORIAL_LESSONS = {
   1: { name: '攻下第一座城', summary: '选兵、移动、攻击，最后把城打下来。' },
   2: { name: '地形和远程兵', summary: '丘陵站上去看得远也扛打；弓手隔两格就能打，但它更脆。' },
-  3: { name: '守住补给', summary: '看收入到账，再决定补兵还是升级。' },
-  4: { name: '别硬拼', summary: '骠骑兵会还手，用两个远程兵轮流打。' },
+  // 2026-12-05：新增「造建筑」占了 3，原来那两关顺延成 4 / 5
+  3: { name: '造建筑', summary: '造个工兵盖一座箭塔——要两回合才盖好，盖好之后它自己打人。' },
+  4: { name: '守住补给', summary: '看收入到账，再决定补兵还是升级。' },
+  5: { name: '别硬拼', summary: '骠骑兵会还手，用两个远程兵轮流打。' },
 } satisfies Record<TutorialLesson, { name: string; summary: string }>;
 
 export function parseTutorialLesson(value: string | null | undefined): TutorialLesson | undefined {

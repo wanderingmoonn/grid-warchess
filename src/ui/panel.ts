@@ -580,6 +580,31 @@ function panelFold(key: string, title: string, body: string, forceOpen = false, 
  *
  * 两种都该读作「0 金」（2026-11-21，用户报的是关卡模式那张截图）。
  */
+/**
+ * 工地那一行状态文字（2026-12-05）。
+ *
+ * 原来只写「施工中 · 无法行动」——**玩家看不出还差多少**。
+ * 第三课整节都在讲"要 2 回合"，界面上却不给进度，等于讲了不给看。
+ *
+ * 三个数从单位上直接读（`rules.ts` 的 `advanceConstruction` 就是往这三个上写）：
+ *   · `buildDone` 已经投入的点数
+ *   · `buildNeed` 总共要多少
+ *   · `buildRate` 每个自己回合自动到账多少
+ *
+ * 用点数而不是回合数：`buildRate` 取决于建它的工兵（老兵带新兵会更快），
+ * 换算成"还剩几回合"会在换工兵之后骗人。点数加一句"每回合 +N"就够读了。
+ */
+function constructionLine(u: Unit): string {
+  const done = u.buildDone ?? 0;
+  const need = u.buildNeed ?? 0;
+  if (need <= 0) return '施工中 · 无法行动';
+  const rate = Math.max(1, u.buildRate ?? 1);
+  const left = Math.max(0, need - done);
+  // 还差几回合：向上取整。这是给玩家看的估算，真正的账在每个回合开始时结
+  const turns = Math.ceil(left / rate);
+  return `施工中 ${done}/${need} · 每回合 +${rate}，还要 ${turns} 回合`;
+}
+
 function incomeTextOf(s: GameState, p: PlayerId): string {
   const income = incomeResOf(s, p);
   // 判"有没有正数"而不是判表空：普通局至少会有 gold: 0，noIncome 直接给 {}
@@ -1560,7 +1585,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       status.push('观战中 · 仅查看');
     } else if (mine) {
       if (!myTurn) status.push('等待本方回合');
-      else if (underConstruction(selectedUnit)) status.push('施工中 · 无法行动');
+      else if (underConstruction(selectedUnit)) status.push(constructionLine(selectedUnit));
       else {
         status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
         status.push(readyToAttack ? `可攻击 · 剩 ${attacksLeftOf(s, selectedUnit)} 次` : isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
