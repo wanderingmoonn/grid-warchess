@@ -56,7 +56,7 @@ export interface FeedbackOptions {
   timeline: () => MatchTimeline | null;
 }
 
-export function openFeedbackPanel(opts: FeedbackOptions): void {
+export function openFeedbackPanel(opts: FeedbackOptions, host: HTMLElement = document.body): void {
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
 
@@ -259,7 +259,7 @@ export function openFeedbackPanel(opts: FeedbackOptions): void {
   });
 
   paint();
-  document.body.appendChild(mask);
+  host.appendChild(mask);
 }
 
 

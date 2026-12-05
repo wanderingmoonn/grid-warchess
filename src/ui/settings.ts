@@ -11,11 +11,13 @@
  *   · 对局：导出对局、回首页
  *   · 其它：规则书、反馈问题
  *
- * 只负责**渲染**，开合与落盘都在 main（这个文件是纯函数，方便测）。
+ * 普通对局与肉鸽共用这张面板，棋盘和对局动作由各自的控制器接入。
  */
 
 import { uiIcon } from './icons.ts';
+import { setUiMode, setUiMotion, uiMotionAllowed } from './theme.ts';
 import type { UiMotionPreference } from './theme.ts';
+import { chimeLabel, playChime, saveChimeVolume } from './sound.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface SettingsOptions {
@@ -70,6 +72,8 @@ export interface SettingsOptions {
   blackout?: boolean;
   /** 联机房间码；null = 本机对局 */
   roomCode?: string | null;
+  /** 肉鸽的战斗内设置不展示本体的导出、开局和联机入口。 */
+  rogueBattle?: boolean;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -77,7 +81,7 @@ const chip = (on: boolean, act: string, label: string, extra = ''): string =>
 
 export function settingsHtml(o: SettingsOptions): string {
   return `
-  <div class="modal modal-narrow" role="dialog" aria-label="设置">
+  <div class="modal modal-narrow" role="dialog" aria-modal="true" aria-label="设置">
     <div class="modal-head">
       <h2 class="modal-title-ico">${uiIcon('settings')}<span>设置</span></h2>
     </div>
@@ -141,7 +145,7 @@ export function settingsHtml(o: SettingsOptions): string {
         </div>
       </section>
 
-      <section class="set-group">
+      ${o.rogueBattle ? '' : `<section class="set-group">
         <div class="set-title">对局</div>
         <div class="set-actions">
           ${
@@ -160,7 +164,7 @@ export function settingsHtml(o: SettingsOptions): string {
             <kbd class="set-key">Alt</kbd><span class="set-key-plus">+</span><kbd class="set-key">N</kbd>
           </div>
         </div>
-      </section>
+      </section>`}
 
       ${
         /*
@@ -169,7 +173,7 @@ export function settingsHtml(o: SettingsOptions): string {
          * 桌面顶栏本来就有「联机」这颗按钮，这里再放一份就是两处状态、
          * 两条路径；手机上顶栏放不下，它们才搬进来。
          */
-        o.compact
+        o.compact && !o.rogueBattle
           ? `<section class="set-group">
         <div class="set-title">对局中</div>
         <div class="set-row">
@@ -207,4 +211,89 @@ export function settingsHtml(o: SettingsOptions): string {
       <button class="btn btn-sm btn-primary" data-act="settings-close">完成</button>
     </div>
   </div>`;
+}
+
+interface SettingsDialogHandlers {
+  setAngle: (angled: boolean) => void;
+  setRelief: (relief: TerrainRelief) => void;
+  setVolume: (volume: number) => void;
+  onAction: (action: string) => void;
+}
+
+export function openSettingsDialog(
+  host: HTMLElement,
+  options: SettingsOptions,
+  handlers: SettingsDialogHandlers,
+): { mask: HTMLElement; close: () => void } {
+  const doc = host.ownerDocument;
+  const opener = doc.activeElement;
+  const mask = doc.createElement('div');
+  mask.className = 'modal-mask';
+  mask.innerHTML = settingsHtml(options);
+  if (!uiMotionAllowed(mask)) mask.querySelector('.modal')?.classList.add('no-enter');
+  let volume = options.chime;
+
+  function close(): void {
+    if (!mask.isConnected) return;
+    doc.removeEventListener('keydown', onKey);
+    mask.remove();
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key === 'Escape') close();
+  }
+
+  function selectChip(act: string, key: string, value: string): void {
+    for (const button of mask.querySelectorAll<HTMLElement>(`[data-act="${act}"]`)) {
+      const on = button.dataset[key] === value;
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  mask.addEventListener('click', (event) => {
+    const target = event.target as HTMLElement;
+    const button = target.closest<HTMLElement>('[data-act]');
+    const act = button?.dataset.act;
+    if (target === mask || act === 'settings-close') {
+      close();
+    } else if (act === 'set-theme') {
+      const mode = button!.dataset.theme === 'modern' ? 'modern' : 'legacy';
+      setUiMode(mode, doc.documentElement);
+      selectChip(act, 'theme', mode);
+    } else if (act === 'set-board-angle') {
+      const angle = button!.dataset.angle === 'angled' ? 'angled' : 'flat';
+      handlers.setAngle(angle === 'angled');
+      selectChip(act, 'angle', angle);
+    } else if (act === 'set-terrain-relief') {
+      const relief = button!.dataset.relief;
+      if (relief !== 'terrace' && relief !== 'slope') return;
+      handlers.setRelief(relief);
+      selectChip(act, 'relief', relief);
+    } else if (act === 'set-motion') {
+      const motion = button!.dataset.motion;
+      if (motion !== 'system' && motion !== 'full' && motion !== 'reduced') return;
+      setUiMotion(motion, doc.documentElement);
+      selectChip(act, 'motion', motion);
+    } else if (act === 'chime-test') {
+      playChime(volume);
+    } else if (act && act !== 'chime-range') {
+      close();
+      handlers.onAction(act);
+    }
+  });
+  mask.addEventListener('input', (event) => {
+    const input = event.target as HTMLInputElement;
+    if (input.dataset.act !== 'chime-range' || !Number.isFinite(input.valueAsNumber)) return;
+    volume = Math.min(1, Math.max(0, input.valueAsNumber / 100));
+    saveChimeVolume(volume);
+    handlers.setVolume(volume);
+    const label = mask.querySelector('.set-value');
+    if (label) label.textContent = chimeLabel(volume);
+  });
+  doc.addEventListener('keydown', onKey);
+  host.appendChild(mask);
+  mask.querySelector<HTMLElement>('[data-act="settings-close"]')?.focus({ preventScroll: true });
+  return { mask, close };
 }

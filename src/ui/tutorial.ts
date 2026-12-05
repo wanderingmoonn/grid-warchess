@@ -158,13 +158,13 @@ const BASICS_STEPS: Step[] = [
   {
     key: 'goal',
     title: '赢的条件只有一个',
-    body: () => '这盘棋的胜利条件是把对面的城打下来。\n红框圈住的那座城就是目标。',
+    body: () => '把对面那座城打下来就赢。红框圈住的就是它。',
     markCity: true,
   },
   {
     key: 'select',
-    title: '第一步：选中你的兵',
-    body: () => '点亮着的那一格——那是你唯一的兵。\n选中之后，它能走到的格子会亮起来。',
+    title: '选中你的兵',
+    body: () => '点一下亮着的那格——你只有这一个兵。\n选中后，能走的格子会亮起来。',
     mark: (c) => {
       const u = myUnit(c.state);
       return u ? [{ x: u.x, y: u.y }] : [];
@@ -176,8 +176,8 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'move',
-    title: '第二步：走过去',
-    body: () => '点亮起来的格子，兵就走过去了。（这一课只让它走到那个农民旁边，别的格子先不给点）\n每个兵每回合只能走一次、打一次；走完它会自动取消选中，想做下一件事要重新点它。',
+    title: '走过去',
+    body: () => '点亮的格子就能走。这一课只放行农民旁边那几格。\n每个兵每回合只能走一次、打一次。',
     mark: (c) => allowedDestinations(c.state),
     done: (c) => {
       const u = myUnit(c.state);
@@ -188,14 +188,14 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'terrain',
-    title: '第三步：看一眼地形',
-    body: () => '点一下棋盘上的空地（不是兵、也不是城）——界面会告诉你这是什么地形、走一格要多少代价。\n开打之前先看地，比打完了找原因便宜。',
+    title: '看一眼地形',
+    body: () => '点一下空地，界面会告诉你这是什么地形、走一格要多少代价。\n开打前先看地，比打完了再找原因省事。',
     done: (c, s) => c.tile !== null && (c.tile.x !== s.tileX || c.tile.y !== s.tileY),
   },
   {
     key: 'attack',
-    title: '第四步：攻击',
-    body: () => '选中兵，再点旁边的农民。按提示完成攻击，看看它的血条掉了多少。',
+    title: '攻击',
+    body: () => '选中兵，再点旁边的农民。\n看它的血条掉了多少。',
     mark: (c) => {
       const b = bait(c.state);
       return b ? [{ x: b.x, y: b.y }] : [];
@@ -204,33 +204,33 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'endturn',
-    title: '第五步：结束回合',
-    body: () => '兵打完了，这一回合就没什么可做的了——按「结束回合」。\n对面也会走一回合，所以每做一个动作都要想想：他下一步会不会打过来。',
+    title: '结束回合',
+    body: () => '这一回合没什么可做的了，按「结束回合」。\n对面也要走一回合，所以动手前先想：它会不会打过来。',
     markSel: '[data-act="end-turn"]',
     done: (c) => c.state.current !== ME || c.state.turn > 1,
   },
   {
     key: 'upgrade',
-    title: '第六步：升级城市',
-    body: () => '点一下你自己那座城（琥珀色框住的那座），面板里会出现「升级城市」。\n升级之后城墙更厚、能造的兵也更新一代——钱主要就花在这种地方。',
+    title: '升级城市',
+    body: () => '点你自己那座城（琥珀色框住的），面板里有个「升级城市」。\n升级后城墙更厚，能造的兵也更新一代。钱主要就花在这儿。',
     markOwnCity: true,
     markSel: '[data-act="upgrade"]',
     done: (c, s) => (ownCity(c.state)?.era ?? 0) > s.cityEra,
   },
   {
     key: 'recruit',
-    title: '第七步：造兵',
-    body: () => '再点一次你自己的城，面板里就是能造的兵种，挑一个便宜的（民兵就够）。\n兵会站在城边的空格上；每个兵每回合仍然只能走一次、打一次。',
+    title: '造兵',
+    body: () => '再点一次自己的城，挑个便宜的兵种，民兵就够。\n新兵会站在城边的空地上。',
     markOwnCity: true,
     done: (c, s) => unitsOf(c.state, ME).length > s.myUnits,
   },
   {
     key: 'siege',
-    title: '最后一步：把城打下来',
+    title: '把城打下来',
     body: (c) => {
       const f = foeCity(c.state);
-      if (f?.ruined) return '让地面部队走进废墟，选中这支部队，再点击「重建」。';
-      return '让部队走到城墙边上。选中部队，再点城墙发起攻击。';
+      if (f?.ruined) return '走进废墟，选中这支部队，点「重建」。';
+      return '走到城墙边上，选中部队，再点城墙。';
     },
     markCity: true,
     mark: (c) => {
@@ -246,7 +246,7 @@ const BASICS_STEPS: Step[] = [
   {
     key: 'done',
     title: '赢了',
-    body: () => '你接管了敌城。下一关练两支兵怎么配合。',
+    body: () => '城是你的了。下一关练两支兵怎么配合。',
   },
 ];
 
@@ -305,10 +305,8 @@ const COUNTER_STEPS: Step[] = [
     key: 'counter',
     title: '别硬拼',
     body: () => hintVisible
-      ? '骠骑兵每挨一下都还手一半伤害：民兵打它 9 点，自己吃 11 点，三刀之后先倒下的是民兵。'
-        + '两个远程兵轮流后退、轮流开火——它追谁，另一个就打它。'
-      : `对面那个骠骑兵正朝你压过来（它在 ${COUNTER_GUARD.x}, ${COUNTER_GUARD.y}）。`
-        + '先别急着让民兵上——先想清楚这一下打下去，谁亏。',
+      ? '骠骑兵挨一下就还手一半：民兵打它 9 点，自己要吃 11 点，三刀下去先倒的是民兵。\n让两个远程兵轮流退、轮流打——它追谁，另一个就打它。'
+      : `骠骑兵正朝你压过来（它在 ${COUNTER_GUARD.x}, ${COUNTER_GUARD.y}）。\n先别让民兵上，先算算这一刀谁亏。`,
     mark: () => hintVisible ? [COUNTER_GUARD] : [],
     done: ({ state }) => state.winner !== null,
   },
@@ -316,8 +314,8 @@ const COUNTER_STEPS: Step[] = [
     key: 'done',
     title: '打退了骠骑兵',
     body: ({ state }) => state.winner === ME
-      ? '骠骑兵倒下了。你刚才做的事，就是"交换比"：让够不着你的兵去输出。' + checkpointNote(state)
-      : '你的兵全倒下了。硬拼换不过它：民兵打它 9 点、自己吃 11 点，三刀之后先倒的是民兵。',
+      ? '骠骑兵倒了。够不着你的兵才该去输出——这就是交换比。' + checkpointNote(state)
+      : '你的兵全倒了。硬拼换不过它：民兵打它 9 点，自己要吃 11 点。',
   },
 ];
 
@@ -344,14 +342,14 @@ const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
     {
       key: 'melee-never-into-hussar',
       met: () => !actionLog.some((a) => a.kind === 'ATTACK' && a.targetType === 'hussar' && a.actorType !== 'crossbow' && a.actorType !== 'archer'),
-      miss: '你让近战单位去打骠骑兵了：它每挨一下都还手一半伤害，那一刀是亏的。',
+      miss: '你让近战兵去砍骠骑兵了。它挨一下就还手一半，那一刀是亏的。',
     },
     {
       key: 'both-ranged-fired',
       met: () => new Set(
         actionLog.filter((a) => a.kind === 'ATTACK' && (a.actorType === 'archer' || a.actorType === 'crossbow')).map((a) => a.actorId),
       ).size >= 2,
-      miss: '两个远程兵没有都开过火。拉扯的意思是：它追谁，另一个就打它。',
+      miss: '两个远程兵没都开过火。它追谁，另一个就该打它。',
     },
   ],
 };

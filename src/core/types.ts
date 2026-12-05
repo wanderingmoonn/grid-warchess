@@ -450,6 +450,8 @@ export interface NearSpec {
 
 export interface UnitTypeDef {
   id: string;
+  /** 复用另一兵种的棋盘模型，战斗数值仍以本兵种为准。 */
+  artId?: string;
   name: string;
   /** 棋盘上显示的单字图标 */
   short: string;
@@ -3466,6 +3468,12 @@ export type ProduceSource =
   | { kind: 'city'; city: City }
   | { kind: 'camp'; camp: Unit };
 
+/** 本次交锋的参战单位中，哪些已确认阵亡。 */
+export interface CombatDefeats {
+  attacker: boolean;
+  target: boolean;
+}
+
 /** 规则引擎的返回结果：要么成功带新状态，要么失败带原因 */
 export type ActionResult =
   | {
@@ -3475,5 +3483,6 @@ export type ActionResult =
       irreversible?: boolean;
       /** MOVE 实际走过的锚点序列，包含起点和终点。 */
       movePath?: Array<{ x: number; y: number }>;
+      combatDefeats?: CombatDefeats;
     }
   | { ok: false; reason: string };

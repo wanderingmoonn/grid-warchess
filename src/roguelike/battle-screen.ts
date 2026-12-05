@@ -23,11 +23,12 @@
  */
 import { earthW, earthH } from '../core/query.ts';
 import { aiEngines } from '../core/ai-loader.ts';
-import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../core/ai-meta.ts';
+import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey, aiProgressFingerprint, aiStallGuard } from '../core/ai-meta.ts';
 import type { AiBudget } from '../core/ai-meta.ts';
 import { EARTH } from '../core/board.ts';
 import { activeExpansions } from '../core/expansions.ts';
 import {
+  applyAction,
   attackableTargets,
   cityAt,
   cityById,
@@ -41,25 +42,39 @@ import {
   utype,
 } from '../core/rules.ts';
 import { playerView } from '../core/fog.ts';
-import { cellAtPoint, coordsFromEvent, fitBoardBox, renderActiveBoard } from '../ui/board.ts';
+import { cellAtPoint, coordsFromEvent, fitBoardBox, paintCombatCues, refreshAngledBoardMotion, renderActiveBoard } from '../ui/board.ts';
 import { computePerspectiveMetrics } from '../ui/angled-camera.ts';
 import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotation.ts';
-import { loadTerrainRelief } from '../ui/terrain-relief.ts';
+import { loadTerrainRelief, saveTerrainRelief } from '../ui/terrain-relief.ts';
+import { openSettingsDialog } from '../ui/settings.ts';
+import { chimeLabel, loadChimeVolume, playChime } from '../ui/sound.ts';
+import { currentUiMotionPreference, UI_MOTION_EVENT } from '../ui/theme.ts';
+import { manualBooks, openManualChooser } from '../ui/books.ts';
+import { openFeedbackPanel } from '../ui/feedback.ts';
+import { uiIcon } from '../ui/icons.ts';
 import type { BoardUi } from '../ui/board.ts';
 import {
   actionFeedback,
+  actionMovePath,
   cityAttackAt,
+  collectHpDrops,
   combatForecastHtml,
+  combatResultCues,
   forecastCombat,
+  hasActionFeedback,
+  isCombatAction,
+  isCombatTouchPointer,
+  shouldConfirmCombat,
+  unitImpacts,
 } from '../ui/combat-feedback.ts';
-import type { CombatAction } from '../ui/combat-feedback.ts';
+import type { CombatAction, CombatCue, CombatForecast } from '../ui/combat-feedback.ts';
 import {
   battleStatusShell,
   renderPanel,
   updateBattleStatus,
 } from '../ui/panel.ts';
-import type { Action, GameState, Unit } from '../core/types.ts';
-import { buildBattle, baseTypeOf, outcomeOf, resultOf, spawnWave, step } from './battle.ts';
+import type { Action, ActionResult, GameState, Unit } from '../core/types.ts';
+import { buildBattle, baseTypeOf, outcomeOf, resultOf, spawnWave } from './battle.ts';
 import type { BattleInit, BattleResult } from './types.ts';
 import { growthOf, unitName } from './data.ts';
 
@@ -99,6 +114,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   let targets: string[] = [];
   let sieges: string[] = [];
   let busy = false;
+  let aiError: string | null = null;
   let finished = false;
   let disposed = false;
   let paused = false;
@@ -127,7 +143,9 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   let forceMode: 'move' | 'attack' | null = null;
   /** 攻击预览（战役的 combat-aim）：开着时点目标先出预估，确认才打 */
   let previewMode = false;
-  let pendingCombat: CombatAction | null = null;
+  let touchCombatInput = false;
+  let pendingCombat: CombatForecast | null = null;
+  let feedbackTimer = 0;
   /** 同一格连点翻页 */
   let pick: { key: number; ids: string[]; index: number } | null = null;
   /** 棋盘尺寸缓存 */
@@ -184,7 +202,9 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     throw new Error('战斗界面结构缺失');
   }
   const angleEvents = new AbortController();
-  const terrainRelief = loadTerrainRelief(window);
+  let terrainRelief = loadTerrainRelief(window);
+  let chimeVolume = loadChimeVolume();
+  let settingsDialog: ReturnType<typeof openSettingsDialog> | undefined;
   const boardRotation = createBoardRotation({
     boardEl, boardWrapEl, boardScrollEl, angleHudEl,
     getBoardZoom: () => boardZoom,
@@ -202,11 +222,12 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     markBoardDirty: () => { fitDirty = true; },
     rightButtonOrbit: false,
     storageSuffix: ':rogue2',
-    clearCombatPreview: () => { pendingCombat = null; },
-    clearActionFeedback: () => { feedbackEl.hidden = true; },
+    clearCombatPreview: () => setCombatPreview(null),
+    clearActionFeedback,
     render,
   });
   boardRotation.bindAngleOrbit(angleEvents.signal);
+  window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl), { signal: angleEvents.signal });
 
   /* ------------------------------------------------------------------ 顶栏 */
 
@@ -223,7 +244,9 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     <div class="topbar-spacer"></div>
     <div class="topbar-actions">
       <button class="btn btn-sm" data-act="pause" data-ref="pause">暂停 AI</button>
+      <button class="btn btn-sm" data-act="retry-ai" data-ref="retry-ai" hidden>重试 AI</button>
       <button class="btn btn-sm" data-act="speed" data-ref="speed">速度 正常</button>
+      <button type="button" class="btn btn-sm btn-ghost-hud" data-act="settings" aria-label="设置" title="主题、视角、声音与规则书">${uiIcon('settings')}<span data-label>设置</span></button>
     </div>`;
   statusEl.innerHTML = battleStatusShell();
 
@@ -278,7 +301,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     if (dot) dot.className = `side-dot ${state.current === 'A' ? 'a' : 'b'}`;
     const who = ref('who');
     if (who) {
-      who.textContent = state.current === 'A' ? '轮到你' : `${state.players[state.current]?.name ?? '对方'}行动`;
+      who.textContent = aiError ? 'AI 回合中断'
+        : state.current === 'A' ? '轮到你' : `${state.players[state.current]?.name ?? '对方'}行动`;
     }
     const goal = ref('goal');
     if (goal) {
@@ -288,8 +312,13 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     }
     const pause = ref('pause');
     if (pause) {
-      pause.hidden = finished || busy === false && state.current === 'A';
+      pause.hidden = finished || aiError !== null || busy === false && state.current === 'A';
       pause.textContent = paused ? '继续 AI' : '暂停 AI';
+    }
+    const retry = ref('retry-ai');
+    if (retry) {
+      retry.hidden = !aiError || busy || finished;
+      retry.title = aiError ?? '';
     }
     const speed = ref('speed');
     if (speed) speed.textContent = `速度 ${AI_SPEEDS[speedIdx]?.label ?? '正常'}`;
@@ -307,6 +336,38 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     }
     if (init.kind === 'elite') return `摧毁据点 · 回合上限 ${init.roundLimit}`;
     return `击溃敌军 · 回合上限 ${init.roundLimit}`;
+  }
+
+  function openBattleSettings(): void {
+    settingsDialog?.close();
+    settingsDialog = openSettingsDialog(host, {
+      theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
+      angledBoard: boardRotation.prefersAngled,
+      canAngle: boardRotation.canUseAngledBoard(),
+      terrainRelief,
+      motionPreference: currentUiMotionPreference(),
+      chime: chimeVolume,
+      chimeText: chimeLabel(chimeVolume),
+      rogueBattle: true,
+    }, {
+      setAngle: boardRotation.setAngledBoardPreference,
+      setRelief: (relief) => {
+        if (terrainRelief === relief) return;
+        terrainRelief = relief;
+        saveTerrainRelief(window, relief);
+        render();
+      },
+      setVolume: (volume) => { chimeVolume = volume; },
+      onAction: (action) => {
+        if (action === 'manual') {
+          const books = manualBooks(state.config.expansionIds);
+          if (books.length === 1) window.open(`./${books[0]!.file}`, '_blank', 'noopener');
+          else openManualChooser(books, host);
+        } else if (action === 'feedback') {
+          openFeedbackPanel({ current: () => state, timeline: () => null }, host);
+        }
+      },
+    });
   }
 
   /* ------------------------------------------------------------------ 棋盘尺寸 */
@@ -435,11 +496,16 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
   /* ------------------------------------------------------------------ 渲染 */
 
-  function render(): void {
+  function render(
+    view?: ReturnType<typeof playerView>,
+    effects?: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'>,
+  ): void {
     if (disposed) return;
     refreshSelection();
-    const view = playerView(state, 'A');
+    view ??= playerView(state, 'A');
     const ui: BoardUi = {
+      ...effects,
+      me: 'A',
       selectedId: inspectedId ?? selectedId,
       selectedCityId,
       reach,
@@ -482,7 +548,6 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
           : forceMode === 'attack'
             ? '强制攻击：点目标就开火（含身下那个）· 再点按钮退出'
             : '';
-    renderCombatPreview();
   }
 
   /**
@@ -630,51 +695,64 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
         .join('')}`;
   }
 
-  function renderCombatPreview(): void {
-    if (!pendingCombat) {
-      previewEl!.hidden = true;
-      previewEl!.innerHTML = '';
-      return;
+  function setCombatPreview(forecast: CombatForecast | null): void {
+    if (forecast === pendingCombat) return;
+    pendingCombat = forecast;
+    previewEl!.hidden = !forecast;
+    previewEl!.innerHTML = forecast ? combatForecastHtml(forecast, true) : '';
+    if (forecast) {
+      clearActionFeedback();
+      paintCombatCues(boardEl!, forecast.cues, 'preview');
+    } else if (boardEl!.querySelector('.combat-cues[data-phase="preview"]')) {
+      paintCombatCues(boardEl!, []);
     }
-    const forecast = forecastCombat(playerView(state, 'A'), 'A', pendingCombat);
-    if (!forecast) {
-      pendingCombat = null;
-      previewEl!.hidden = true;
-      return;
-    }
-    previewEl!.hidden = false;
-    previewEl!.innerHTML = combatForecastHtml(forecast, true);
   }
 
   /* ---------------------------------------------------------------- 动作 */
 
-  function act(action: Action): void {
-    if (busy || finished || state.current !== 'A') return;
-    const before = playerView(state, 'A');
-    const r = step(state, action);
-    if (!r.ok) {
-      flash(r.reason ?? '这一步走不了');
-      return;
+  function presentAction(action: Action, result: Extract<ActionResult, { ok: true }>, announce = false): void {
+    const before = state;
+    const beforeView = announce && hasActionFeedback(action) ? playerView(before, 'A') : null;
+    state = result.state;
+    const view = playerView(state, 'A');
+    const hpDrops = collectHpDrops(before, state);
+    render(view, {
+      movePath: actionMovePath(action, result.movePath),
+      hpDrops,
+      impacts: unitImpacts(state, hpDrops, isCombatAction(action) ? action.unitId : null),
+    });
+    if (beforeView) {
+      const note = actionFeedback(beforeView, view, action, result.combatDefeats);
+      if (note) flash(note, isCombatAction(action) ? combatResultCues(beforeView, view, action, result.combatDefeats) : []);
     }
-    if (action.type !== 'END_TURN') {
+  }
+
+  function act(action: Action): boolean {
+    if (busy || finished || state.current !== 'A') return false;
+    const r = applyAction(state, action);
+    if (!r.ok) {
+      flash(r.reason);
+      return false;
+    }
+    if (r.irreversible || action.type === 'END_TURN') {
+      undoStack.length = 0;
+    } else {
       undoStack.push(state);
       if (undoStack.length > UNDO_LIMIT) undoStack.shift();
     }
-    state = r.state;
     if (action.type === 'END_TURN') {
       selectedId = null;
       inspectedId = null;
     }
-    pendingCombat = null;
+    setCombatPreview(null);
+    previewMode = false;
     pendingSkill = null;
     skillAim = [];
     selectedCityId = null;
     selectedTile = null;
-    render();
-    const after = playerView(state, 'A');
-    const note = actionFeedback(before, after, action);
-    if (note) flash(note);
-    checkEnd();
+    presentAction(action, r, true);
+    if (action.type !== 'END_TURN') checkEnd();
+    return true;
   }
 
   function undo(): void {
@@ -691,17 +769,25 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     selectedTile = null;
     pendingSkill = null;
     skillAim = [];
-    pendingCombat = null;
+    setCombatPreview(null);
+    clearActionFeedback();
     render();
   }
 
-  function flash(msg: string): void {
-    if (!feedbackEl) return;
-    feedbackEl.textContent = msg;
-    feedbackEl.hidden = false;
-    window.setTimeout(() => {
-      if (!disposed && feedbackEl) feedbackEl.hidden = true;
-    }, 2600);
+  function clearActionFeedback(): void {
+    window.clearTimeout(feedbackTimer);
+    feedbackTimer = 0;
+    feedbackEl!.hidden = true;
+    feedbackEl!.textContent = '';
+    if (boardEl!.querySelector('.combat-cues[data-phase="result"]')) paintCombatCues(boardEl!, []);
+  }
+
+  function flash(msg: string, cues: readonly CombatCue[] = []): void {
+    clearActionFeedback();
+    if (cues.length) paintCombatCues(boardEl!, cues, 'result');
+    feedbackEl!.textContent = msg;
+    feedbackEl!.hidden = false;
+    feedbackTimer = window.setTimeout(clearActionFeedback, 2600);
   }
 
   function checkEnd(): void {
@@ -742,6 +828,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     }
     const targeting = info.def.targeting;
     if (targeting === 'point' || targeting === 'direction') {
+      setCombatPreview(null);
       pendingSkill = { unitId, skillId, targeting };
       skillAim =
         targeting === 'direction'
@@ -791,6 +878,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       flash(`钱不够：招他得 ${cost} 金`);
       return;
     }
+    setCombatPreview(null);
     undoStack.push(state);
     if (undoStack.length > UNDO_LIMIT) undoStack.shift();
     state = {
@@ -809,6 +897,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
   function dismissNeutral(u: Unit): void {
     if (busy || finished || state.current !== 'A') return;
+    setCombatPreview(null);
     undoStack.push(state);
     if (undoStack.length > UNDO_LIMIT) undoStack.shift();
     state = { ...state, units: state.units.filter((x) => x.id !== u.id) };
@@ -823,90 +912,132 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   }
 
   async function runAi(): Promise<void> {
-    if (busy || finished) return;
+    if (busy || finished || disposed) return;
     busy = true;
+    aiError = null;
     undoStack.length = 0;
-    render();
-    const engine = await aiEngines.v1().catch(() => null);
-    if (!engine || disposed) {
+    try {
+      updateTopbarChrome();
+      const engine = await aiEngines.v1();
+      const budget: AiBudget = {
+        ...DEFAULT_BUDGET,
+        maxRecruit: Math.max(0, init.enemyRecruit - enemyRecruited),
+        maxUpgrade: 0,
+      };
+      while (!disposed && !finished && state.current !== 'A' && !outcomeOf(state, init)) {
+        await waitWhilePaused();
+        if (disposed || finished) break;
+        const seat = state.current;
+        const rejected = new Set<string>();
+        const stall = aiStallGuard();
+        try {
+          for (let i = 0; i < AI_MAX_STEPS; i += 1) {
+            await waitWhilePaused();
+            if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
+            const action = engine.aiNextAction(state, budget, rejected);
+            if (!action || action.type === 'END_TURN') break;
+            const key = aiActionKey(action);
+            const result = applyAction(state, action);
+            if (!result.ok) {
+              if (rejected.has(key)) break;
+              rejected.add(key);
+              continue;
+            }
+            rejected.clear();
+            if (action.type === 'RECRUIT') {
+              budget.recruited += 1;
+              enemyRecruited += 1;
+            }
+            if (action.type === 'UPGRADE') budget.upgraded += 1;
+            presentAction(action, result);
+            if (stall.note(key, aiProgressFingerprint(state))) break;
+            await sleep(AI_SPEEDS[speedIdx]?.ms ?? 45);
+          }
+        } catch (error) {
+          // 出不了下一步时仍按规则结束这一席。已结算的动作无需重放。
+          console.warn('[肉鸽 2.0] AI 行动中断', { seat, turn: state.turn, error });
+        }
+        if (!disposed && !finished && state.current === seat && !outcomeOf(state, init)) {
+          finishAiTurn();
+        }
+      }
+    } catch (error) {
+      aiError = error instanceof Error ? error.message : String(error);
+      console.error('[肉鸽 2.0] 无法交回行动权', { seat: state.current, turn: state.turn, error });
+    } finally {
       busy = false;
       if (!disposed) {
-        render();
-        flash('AI 加载失败，请刷新后重试');
+        try {
+          if (state.current === 'A') arrivalWaves();
+          checkEnd();
+          render();
+          if (state.current === 'A' && !finished) playChime(chimeVolume);
+        } catch (error) {
+          updateTopbarChrome();
+          console.error('[肉鸽 2.0] AI 回合后重绘失败', error);
+        }
+        if (aiError) flash(`AI 回合中断：${aiError}。可点击「重试 AI」。`);
+      }
+    }
+  }
+
+  function finishAiTurn(): void {
+    const action = { type: 'END_TURN' } as const;
+    let failure: unknown;
+    // 只重试尚未提交的结束回合，避免重复发放收入或施加回合钩子。
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let result: ActionResult;
+      try {
+        result = applyAction(state, action);
+        if (!result.ok) throw new Error(result.reason);
+        if ((result.state.turn <= state.turn || result.state.current === state.current) && !outcomeOf(result.state, init)) {
+          throw new Error('结束回合后局面未推进');
+        }
+      } catch (error) {
+        failure = error;
+        continue;
+      }
+      try {
+        presentAction(action, result);
+      } catch (error) {
+        console.warn('[肉鸽 2.0] 结束回合已结算，重绘失败', error);
       }
       return;
     }
-    const budget: AiBudget = {
-      ...DEFAULT_BUDGET,
-      maxRecruit: Math.max(0, init.enemyRecruit - enemyRecruited),
-      maxUpgrade: 0,
-    };
-    while (!disposed && !finished && state.current !== 'A' && !outcomeOf(state, init)) {
-      await waitWhilePaused();
-      if (disposed || finished) break;
-      const seat = state.current;
-      const rejected = new Set<string>();
-      for (let i = 0; i < AI_MAX_STEPS; i += 1) {
-        if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
-        await waitWhilePaused();
-        const action = engine.aiNextAction(state, budget, rejected);
-        if (!action) break;
-        const r = step(state, action);
-        if (!r.ok) {
-          rejected.add(aiActionKey(action));
-          continue;
-        }
-        rejected.clear();
-        state = r.state;
-        if (action.type === 'RECRUIT') {
-          budget.recruited += 1;
-          enemyRecruited += 1;
-        }
-        if (action.type === 'UPGRADE') budget.upgraded += 1;
-        render();
-        await sleep(AI_SPEEDS[speedIdx]?.ms ?? 45);
-      }
-      if (!disposed && !finished && state.current === seat && !outcomeOf(state, init)) {
-        const end = step(state, { type: 'END_TURN' });
-        if (!end.ok) break;
-        state = end.state;
-      }
-      render();
-    }
-    busy = false;
-    arrivalWaves();
-    render();
-    checkEnd();
+    throw failure;
   }
 
   /* ---------------------------------------------------------------- 波次 */
 
   function arrivalWaves(): void {
     if (finished || disposed) return;
-    let came = false;
     while (waveIdx < init.waves.length) {
       const wave = init.waves[waveIdx] as BattleInit['waves'][number];
       if (wave.atRound > roundsNow()) break;
       waveIdx += 1;
       const units = spawnWave(state, wave.types, init.seed ^ (waveIdx * 7919), foeSeat);
-      if (units.length === 0) continue;
-      came = true;
-      flash(`第 ${waveIdx + 1} 波到了：${units.length} 个兵`);
+      if (units.length > 0) flash(`第 ${waveIdx + 1} 波到了：${units.length} 个兵`);
     }
-    if (came) render();
   }
 
   /* ---------------------------------------------------------------- 点击 */
 
   function tryCombat(action: CombatAction): void {
-    if (previewMode) {
-      pendingCombat = action;
-      renderCombatPreview();
-      render();
+    if (shouldConfirmCombat(action, touchCombatInput, previewMode)) {
+      const forecast = forecastCombat(playerView(state, 'A'), 'A', action);
+      setCombatPreview(forecast);
+      if (!forecast) flash('当前无法预览这次攻击，请重新选择单位和目标');
       return;
     }
     act(action);
   }
+
+  boardEl!.addEventListener('pointerdown', (event) => {
+    touchCombatInput = isCombatTouchPointer(event);
+  });
+  boardEl!.addEventListener('pointercancel', () => {
+    touchCombatInput = false;
+  });
 
   boardEl!.addEventListener('click', (e) => {
     if (busy || finished || state.current !== 'A') return;
@@ -989,7 +1120,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       inspectedId = clicked.id;
       selectedCityId = null;
       selectedTile = null;
-      pendingCombat = null;
+      setCombatPreview(null);
       render();
       return;
     }
@@ -1029,16 +1160,14 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       selectedCityId = null;
       selectedTile = { x, y };
     }
-    pendingCombat = null;
+    setCombatPreview(null);
     render();
   });
 
   /**
    * 右键 = **只看不打**。
    *
-   * 棋盘上左键点一个"够得着的敌人"会直接开火（肉鸽保持了短平快的手感），
-   * 但玩家常常只想先看它的射程/护甲/技能。右键把这一下变成纯查看：
-   * 不接管指令权、不触发攻击，详情卡照样排到侧栏最上。
+   * 右键查看敌军的射程、护甲和技能，详情卡会排到侧栏最上。
    */
   boardEl!.addEventListener('contextmenu', (e) => {
     if (busy || finished) return;
@@ -1052,7 +1181,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     else selectedId = null;
     selectedCityId = null;
     selectedTile = null;
-    pendingCombat = null;
+    setCombatPreview(null);
     render();
   });
 
@@ -1070,7 +1199,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       selectedTile = null;
       pendingSkill = null;
       skillAim = [];
-      pendingCombat = null;
+      setCombatPreview(null);
       forceMode = null;
       render();
     }
@@ -1106,7 +1235,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       inspectedId = pickUnit;
       selectedCityId = null;
       selectedTile = null;
-      pendingCombat = null;
+      setCombatPreview(null);
       render();
       return;
     }
@@ -1133,33 +1262,37 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     /* ---- 攻击预览的确认/取消 ---- */
     const combat = target?.closest<HTMLElement>('[data-combat]')?.dataset.combat;
     if (combat === 'cancel') {
-      pendingCombat = null;
-      render();
+      setCombatPreview(null);
       return;
     }
     if (combat === 'confirm' && pendingCombat) {
-      const action = pendingCombat;
-      pendingCombat = null;
-      act(action);
+      const { action } = pendingCombat;
+      if (action.unitId !== selectedId || !act(action)) setCombatPreview(null);
       return;
     }
 
     /* ---- 面板动作 ---- */
     const actName = target?.closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (actName === 'settings') {
+      openBattleSettings();
+      return;
+    }
     if (actName === 'end-turn') {
-      if (busy || finished || state.current !== 'A') return;
-      const r = step(state, { type: 'END_TURN' });
-      if (r.ok) {
-        state = r.state;
-        selectedId = null;
-        inspectedId = null;
-        selectedCityId = null;
-        selectedTile = null;
-        pendingSkill = null;
-        skillAim = [];
-        pendingCombat = null;
-        undoStack.length = 0;
-        render();
+      try {
+        act({ type: 'END_TURN' });
+      } catch (error) {
+        console.error('[肉鸽 2.0] 玩家结束回合失败', error);
+        if (state.current === 'A') flash('结束回合失败，请重试。');
+      } finally {
+        // 规则已换席时，即使这一帧画失败，AI 仍需接管。
+        if (state.current !== 'A') void runAi();
+        else checkEnd();
+      }
+      return;
+    }
+    if (actName === 'retry-ai') {
+      if (aiError && state.current !== 'A') {
+        paused = false;
         void runAi();
       }
       return;
@@ -1176,19 +1309,21 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     }
     if (actName === 'force-move') {
       forceMode = forceMode === 'move' ? null : 'move';
+      setCombatPreview(null);
       pick = null;
       render();
       return;
     }
     if (actName === 'force-attack') {
       forceMode = forceMode === 'attack' ? null : 'attack';
+      setCombatPreview(null);
       pick = null;
       render();
       return;
     }
     if (actName === 'combat-aim') {
       previewMode = !previewMode;
-      pendingCombat = null;
+      setCombatPreview(null);
       render();
       return;
     }
@@ -1308,6 +1443,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
   return () => {
     disposed = true;
+    settingsDialog?.close();
+    clearActionFeedback();
     angleEvents.abort();
     ro?.disconnect();
     host.innerHTML = '';

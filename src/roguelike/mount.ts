@@ -29,7 +29,10 @@ function backToTitle(): void {
  * 用捕获阶段拦掉这两个键：不 preventDefault，所以按钮的键盘激活不受影响。
  */
 function keyGuard(e: KeyboardEvent): void {
-  if (e.key === 'Escape') e.stopPropagation();
+  const target = e.target;
+  if (e.key === 'Escape' && (!(target instanceof Node) || !document.getElementById('rogue-root')?.contains(target))) {
+    e.stopPropagation();
+  }
   else if (e.altKey && (e.code === 'KeyN' || (e.key ?? '').toLowerCase() === 'n')) e.stopPropagation();
 }
 

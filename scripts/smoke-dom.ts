@@ -27,7 +27,7 @@ import { draftScreenHtml } from '../src/ui/draft-panel.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { actionFeedback, forecastCombat } from '../src/ui/combat-feedback.ts';
+import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
 import { unitRole } from '../src/ui/unit-insignia.ts';
 import { applyUiLayout } from '../src/ui/layout.ts';
 import { copyText, showManualCopy } from '../src/ui/clipboard.ts';
@@ -351,6 +351,7 @@ check('月面选中单位时，可攻击目标不能整组清空', () => {
    * 这条守的就是"选中的单位在哪张图上，那张图的高亮就照用"。
    */
   const ui = {
+    me: 'A',
     selectedId: 'm1',
     reach: [1, 2, 3],
     targets: ['e1'],
@@ -746,6 +747,7 @@ check('浓雾扩展：视野外的地形和敌城都不渲染', () => {
     // 那样根本测不出"城市被雾遮住"这件事
     const s2 = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds }, 777);
     renderBoard(host, playerView(s2, 'A'), {
+      me: 'A',
       selectedId: null,
       reach: [],
       targets: [],
@@ -785,6 +787,7 @@ check('大地图（>1024 格）才进轻量渲染：64×64 带 big，12×12 不�
     doc.body.appendChild(host);
     const s2 = createMatch({ ...DEFAULT_CONFIG, size }, 20261104);
     renderBoard(host, playerView(s2, 'A'), {
+      me: 'A',
       selectedId: null,
       reach: [],
       targets: [],
@@ -949,6 +952,7 @@ check('浓雾扩展：走过的地形和城会留在记忆里', () => {
 
   try {
     renderBoard(host, playerView(st, 'A'), {
+      me: 'A',
       selectedId: null,
       reach: [],
       targets: [],
@@ -985,6 +989,7 @@ console.log('\n增量重绘');
  * 这类问题在手动点几下时几乎看不出来，所以必须在这里钉住。
  */
 const emptyUi = {
+  me: 'A' as const,
   selectedId: null,
   reach: [] as number[],
   targets: [] as string[],
@@ -1795,6 +1800,7 @@ check('经济单位选中后，可达格上印出每格产出数字', () => {
   const host = doc.createElement('div');
   host.className = 'board';
   renderBoard(host, playerView(st, 'A'), {
+    me: 'A',
     selectedId: farmer.id,
     reach,
     targets: [],
@@ -5964,6 +5970,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 606);
   const marked = [0, 1, 12, 13];
   renderBoard(host, playerView(st, 'A'), {
+    me: 'A',
     selectedId: null,
     reach: [],
     targets: [],
@@ -8974,6 +8981,7 @@ check('点地图：落点不在格子上，也要能算出是哪一格', () => {
   doc.body.appendChild(host);
   const s2 = createMatch({ ...DEFAULT_CONFIG, size: 16 }, 606);
   renderBoard(host, playerView(s2, 'A'), {
+    me: 'A',
     selectedId: null, reach: [], targets: [], siegeTargets: [],
     selectedCityId: null, placeable: [], threat: [],
   });
@@ -12144,9 +12152,34 @@ check('结算反馈：目标消失于视图时不假报零血或死亡', () => {
   const before = playerView(st, 'A');
   const after = playerView(st, 'A');
   after.state.units = after.state.units.filter((unit) => unit.id !== 'forecast-foe');
-  const message = actionFeedback(before, after, { type: 'ATTACK', unitId: 'forecast-own', targetId: 'forecast-foe' })!;
+  const attack = { type: 'ATTACK', unitId: 'forecast-own', targetId: 'forecast-foe' } as const;
+  const message = actionFeedback(before, after, attack)!;
   assert.match(message, /当前不可见/);
   assert.ok(!message.includes('→ 0'));
+  assert.ok(st.units.some((unit) => unit.id === 'forecast-foe' && unit.hp > 0));
+  const cue = combatResultCues(before, after, attack)[0]!;
+  assert.equal(cue.text, '离开视野');
+  assert.equal(cue.tone, 'neutral');
+});
+
+check('实战击杀：详情显示零血，棋盘提示已击杀', () => {
+  const st = combatFixture();
+  st.units[1]!.hp = 1;
+  const fresh = bootWith(st);
+  try {
+    for (const id of ['forecast-own', 'forecast-foe']) {
+      const unit = fresh.document.querySelector<HTMLElement>(`.unit[data-id="${id}"]`)!;
+      unit.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
+    }
+    assert.equal(fresh.document.querySelector('.unit[data-id="forecast-foe"]'), null);
+    const cue = fresh.document.querySelector('.combat-cues[data-phase="result"]');
+    assert.equal(cue?.textContent, '已击杀');
+    const message = fresh.document.querySelector('#action-feedback')?.textContent ?? '';
+    assert.match(message, /1 → 0；已击杀/);
+    assert.doesNotMatch(message, /视图|不可见/);
+  } finally {
+    fresh.close();
+  }
 });
 
 check('交锋预览：正确计算额外生命吸收，不消耗真实的多次攻击次数', () => {

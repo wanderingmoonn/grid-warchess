@@ -266,6 +266,27 @@ try {
   const back = await post<RoomSnapshot>(townRoute + '/undo', { token: tokenA, revision: collapsed.revision });
   assert.deepEqual(back.state.tiles[bridgeIndex], townMatch.tiles[bridgeIndex]);
 
+  const combatMatch = structuredClone(townMatch);
+  const defender = { ...b, id: 'visible-defender', type: 'militia', x: 5, y: 7, hp: 1 };
+  const hiddenReserve = { ...defender, id: 'unseen-reserve', x: 14, y: 2 };
+  combatMatch.units.push(defender, hiddenReserve);
+  const combatRoom = await post<Opened>('/rooms', { mode: 'current', state: combatMatch, token: tokenA });
+  const combatRoute = '/rooms/' + combatRoom.snapshot.code;
+  assert.equal(combatRoom.snapshot.state.units.some((unit) => unit.id === defender.id), true);
+  assert.equal(combatRoom.snapshot.state.units.some((unit) => unit.id === hiddenReserve.id), false);
+  await post<Claim>(combatRoute + '/claim', { seat: 'B', token: tokenB });
+  const hit = await post<RoomSnapshot>(combatRoute + '/action', {
+    token: tokenA, revision: combatRoom.snapshot.revision,
+    action: { type: 'ATTACK', unitId: 'attacker', targetId: defender.id },
+  });
+  assert.deepEqual(hit.combatDefeats, { attacker: false, target: true });
+  assert.equal(hit.state.units.some((unit) => unit.id === defender.id), false);
+  assert.doesNotMatch(JSON.stringify(hit), /unseen-reserve|visible-defender/);
+  const foeView = await post<RoomSnapshot>(combatRoute + '/snapshot', { token: tokenB });
+  const watcherView = await post<RoomSnapshot>(combatRoute + '/snapshot', {});
+  assert.equal(foeView.combatDefeats, undefined);
+  assert.equal(watcherView.combatDefeats, undefined);
+
   const facilities = structuredClone(townMatch);
   const site = facilities.cities.find((candidate) => candidate.id === front.id)!;
   site.ruined = true;
@@ -352,7 +373,7 @@ try {
   });
   assert.equal(banned.revision, 2);
   assert.equal(banned.turn, 1);
-  console.log('联机回归通过：席位凭证、战争迷雾与浓雾、观战、回合版本、认输、选卡。');
+  console.log('联机回归通过：席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡。');
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   if (previousFolder === undefined) delete process.env.WARCHESS_DATA;

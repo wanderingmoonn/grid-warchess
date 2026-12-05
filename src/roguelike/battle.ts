@@ -16,10 +16,10 @@
  */
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { UNIT_TYPES } from '../core/config.ts';
-import { applyAction, maxHpOf } from '../core/rules.ts';
+import { maxHpOf } from '../core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
 import type { LevelDef } from '../core/level.ts';
-import type { Action, GameState, PlayerId, Unit, UnitTypeDef } from '../core/types.ts';
+import type { GameState, PlayerId, Unit, UnitTypeDef } from '../core/types.ts';
 import type { ArmyEntry, BattleInit, BattleResult } from './types.ts';
 import {
   expForRank,
@@ -62,6 +62,7 @@ function variantOf(
     const clone: UnitTypeDef = {
       ...def,
       id,
+      artId: def.artId ?? type,
       atk: Math.max(0, def.atk + atk),
       move: Math.max(0, def.move + move),
       armor: Math.max(0, def.armor + armor),
@@ -1269,11 +1270,4 @@ export function resultOf(s: GameState, win: boolean): BattleResult {
     wounds,
     cultivation,
   };
-}
-
-/** 应用一个动作；失败时原样返回，调用方决定是提示还是重试 */
-export function step(s: GameState, action: Action): { state: GameState; ok: boolean; reason?: string } {
-  const r = applyAction(s, action);
-  if (!r.ok) return { state: s, ok: false, reason: r.reason };
-  return { state: r.state, ok: true };
 }

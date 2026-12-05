@@ -3666,9 +3666,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const spent = unit.acted || (unit.moved && (def.atk ?? 0) <= 0);
     const dim = isMine && spent && !selected && !target;
 
-    if (hasAngledUnitArt(unit.type)) {
+    const artId = def.artId ?? unit.type;
+    if (hasAngledUnitArt(artId)) {
       const hitPoly = paintAngledUnit(ctx, {
-        typeId: unit.type,
+        typeId: artId,
         owner: unit.owner,
         hp: unit.hp,
         maxHp: def.maxHp,

@@ -138,12 +138,13 @@ import { loadCustomUnits } from './core/customUnits.ts';
 import { createMatch, DEFAULT_CONFIG, randomSeed } from './core/setup.ts';
 import { CURRENT_VERSION, adoptRemoteState } from './core/save-migrate.ts';
 import { PLAYER_ORDER, seatsOf } from './core/types.ts';
-import type { Action, BoardId, City, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
+import type { Action, BoardId, City, CombatDefeats, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
 import {
   angledBoardMarker,
   cellAtPoint,
   coordsFromEvent,
+  paintCombatCues,
   refreshAngledBoardMotion,
   setBoardCanvasPaused,
   renderActiveBoard,
@@ -156,7 +157,10 @@ import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
-import { actionFeedback, cityAttackAt, combatCuesHtml, combatForecastHtml, combatResultCues, forecastCombat } from './ui/combat-feedback.ts';
+import {
+  actionFeedback, actionMovePath, cityAttackAt, collectHpDrops, combatForecastHtml, combatResultCues,
+  forecastCombat, hasActionFeedback, isCombatAction, isCombatTouchPointer, shouldConfirmCombat, unitImpacts,
+} from './ui/combat-feedback.ts';
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
@@ -194,7 +198,7 @@ import {
 import { godBarHtml, godShelfHtml, godSideCountText } from './ui/god-panel.ts';
 import type { GodBrush } from './ui/god-panel.ts';
 import { openMapUpload } from './ui/map-upload.ts';
-import { chimeLabel, loadChimeVolume, playChime, saveChimeVolume } from './ui/sound.ts';
+import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
 import { buildReplayFromText } from './core/replay-file.ts';
 import type { ReplaySession } from './core/replay-file.ts';
@@ -238,10 +242,10 @@ import {
 import { markTutorialSeen, tutorialSeen } from './storage/tutorial-seen.ts';
 import { skillDeclOf } from './core/skill-decl.ts';
 import { skillTargetPicked } from './ui/skill-aim.ts';
-import { applyUiTheme, currentUiMotionPreference, installUiConsole, setUiMode, setUiMotion, UI_MOTION_EVENT, uiMotionAllowed } from './ui/theme.ts';
+import { applyUiTheme, currentUiMotionPreference, installUiConsole, UI_MOTION_EVENT } from './ui/theme.ts';
 import { applyUiLayout, currentUiLayout, UI_LAYOUT_EVENT } from './ui/layout.ts';
 import { uiIcon } from './ui/icons.ts';
-import { settingsHtml } from './ui/settings.ts';
+import { openSettingsDialog } from './ui/settings.ts';
 import { loadTerrainRelief, saveTerrainRelief } from './ui/terrain-relief.ts';
 import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
@@ -789,38 +793,13 @@ let actionFilter = '';
  * 表现为"打了一个兵，旁边几个老伤号一起演了一遍掉血"。
  *
  * 所以改成**动作前后对账**：`dispatch` / AI 每落地一个动作，就在
- * `noteHpDrops` 里把"这一下真少了血的单位"记进 `pendingDrops`，
+ * 把"这一下真少了血的单位"记进 `pendingDrops`，
  * 绘制时取走并清空。一次动作只可能标记它真正伤到的那几个。
  *
  * 出手那一侧算不出来（它自己没掉血），所以由 dispatch 记一笔，绘制时消费一次。
  */
 const pendingDrops = new Map<string, number>();
 let lastStrikerId: string | null = null;
-
-/**
- * 对账：`after` 里哪些单位比 `before` 少血，以及少之前占最大生命的比例。
- *
- * 三条保守约定：
- *   · 换型的（晋升/孵卵/聚合）不算掉血——maxHp 变了，比例不可比；
- *   · 只见于一边的（新兵出生、阵亡）不算，它们没有"之前"；
- *   · 比例差小于 0.1% 的忽略，避免浮点噪声把满血单位也标记成受击。
- */
-function noteHpDrops(before: GameState, after: GameState): void {
-  const prev = new Map<string, { type: string; ratio: number }>();
-  for (const u of before.units) {
-    const def = before.unitTypes[u.type];
-    if (!def || def.maxHp <= 0) continue;
-    prev.set(u.id, { type: u.type, ratio: u.hp / def.maxHp });
-  }
-  for (const u of after.units) {
-    const was = prev.get(u.id);
-    if (!was || was.type !== u.type) continue;
-    const def = after.unitTypes[u.type];
-    if (!def || def.maxHp <= 0) continue;
-    const now = u.hp / def.maxHp;
-    if (now < was.ratio - 0.001) pendingDrops.set(u.id, was.ratio);
-  }
-}
 
 const {
   saveReportOptIn, reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
@@ -972,7 +951,7 @@ let pendingMovePath: Map<string, Array<{ x: number; y: number }>> | null = null;
 
 /** 记一条"这个单位这一步是从哪走到哪"，供动画用 */
 function recordMovePath(action: Action, path: Array<{ x: number; y: number }> | undefined): void {
-  pendingMovePath = action.type === 'MOVE' && path ? new Map([[action.unitId, path]]) : null;
+  pendingMovePath = actionMovePath(action, path) ?? null;
 }
 
 /** 现在这一方是 AI 在走、且没被暂停 */
@@ -1533,13 +1512,8 @@ function render(): void {
   // 这一帧要抖谁、谁的血条要演残留：**只认上一个动作里真掉血的单位**
   const hpDrops = new Map(pendingDrops);
   pendingDrops.clear();
-  const impacts = new Map<string, number>();
-  for (const id of hpDrops.keys()) impacts.set(id, 1);
-  if (lastStrikerId) {
-    // 出手方可能已经死了（反击打死自己）：那就只抖挨打的那一侧
-    if (state.units.some((u) => u.id === lastStrikerId)) impacts.set(lastStrikerId, 0.55);
-    lastStrikerId = null;
-  }
+  const impacts = unitImpacts(state, hpDrops, lastStrikerId);
+  lastStrikerId = null;
 
   const boardUi: BoardUi = {
     selectedId: selectedUnitId(),
@@ -2798,7 +2772,7 @@ function clearCombatPreview(): void {
   boardOperation.combatAim = null;
   combatPreviewEl.hidden = true;
   delete appEl.dataset.combatConfirm;
-  if (boardEl.querySelector('.combat-cues[data-phase="preview"]')) paintCombatCues([]);
+  if (boardEl.querySelector('.combat-cues[data-phase="preview"]')) paintCombatCues(boardEl, []);
   if (actionFeedbackEl.textContent) actionFeedbackEl.hidden = false;
 }
 
@@ -2808,31 +2782,14 @@ function clearActionFeedback(): void {
   actionFeedbackEl.hidden = true;
   actionFeedbackEl.textContent = '';
   delete actionFeedbackEl.dataset.inline;
-  if (boardEl.querySelector('.combat-cues[data-phase="result"]')) paintCombatCues([]);
-}
-
-function paintCombatCues(cues: readonly CombatCue[], phase?: 'preview' | 'result'): void {
-  const layer = boardEl.querySelector<HTMLElement>('.combat-cues');
-  if (!layer) return;
-  layer.innerHTML = combatCuesHtml(cues);
-  if (boardEl.classList.contains('has-board-canvas')) {
-    for (const [index, node] of layer.querySelectorAll<HTMLElement>('.combat-cue').entries()) {
-      const cue = cues[index]!;
-      const marker = angledBoardMarker(boardEl, cue.x, cue.y, cue.size, cue.below ? -2 : 31);
-      if (!marker) continue;
-      node.style.left = `${marker[0] * 100}%`;
-      node.style.top = `${marker[1] * 100}%`;
-    }
-  }
-  if (phase) layer.dataset.phase = phase;
-  else delete layer.dataset.phase;
+  if (boardEl.querySelector('.combat-cues[data-phase="result"]')) paintCombatCues(boardEl, []);
 }
 
 function showActionFeedback(message: string, cues: readonly CombatCue[] = []): void {
   clearActionFeedback();
   if (cues.length && currentUiLayout(document.documentElement) === 'refined') {
     actionFeedbackEl.dataset.inline = 'true';
-    paintCombatCues(cues, 'result');
+    paintCombatCues(boardEl, cues, 'result');
   }
   actionFeedbackEl.textContent = message;
   actionFeedbackEl.hidden = false;
@@ -2854,7 +2811,7 @@ function showCombatPreview(action: CombatAction, pinned: boolean): boolean {
   const compact = currentUiLayout(document.documentElement) === 'refined';
   if (compact) {
     drawerEl.appendChild(combatPreviewEl);
-    paintCombatCues(boardOperation.combatAim.forecast.cues, 'preview');
+    paintCombatCues(boardEl, boardOperation.combatAim.forecast.cues, 'preview');
   } else if (combatPreviewEl.parentElement !== boardWrapEl) {
     boardWrapEl.appendChild(combatPreviewEl);
   }
@@ -2888,29 +2845,27 @@ combatPreviewEl.addEventListener('click', (event) => {
   }
 });
 
-const ACTIONS_WITH_FEEDBACK = new Set<Action['type']>(['MOVE', 'ATTACK', 'SIEGE', 'RECRUIT', 'BUILD', 'UPGRADE', 'REBUILD']);
-
 function actionFeedbackView(action?: Action): PlayerView | null {
-  return action && ACTIONS_WITH_FEEDBACK.has(action.type) ? viewNow() : null;
+  return action && hasActionFeedback(action) ? viewNow() : null;
 }
 
 /** 已采纳的新局面统一记录受击、烈度与战报；房间只在确认后走这里。 */
 function recordActionOutcome(
   before: GameState,
-  step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null },
+  step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null; combatDefeats?: CombatDefeats },
 ): void {
   if (step?.feedbackBefore) {
     const after = viewNow();
-    const message = actionFeedback(step.feedbackBefore, after, step.action);
+    const message = actionFeedback(step.feedbackBefore, after, step.action, step.combatDefeats);
     if (message) {
-      const cues = step.action.type === 'ATTACK' || step.action.type === 'SIEGE'
-        ? combatResultCues(step.feedbackBefore, after, step.action) : [];
+      const cues = isCombatAction(step.action)
+        ? combatResultCues(step.feedbackBefore, after, step.action, step.combatDefeats) : [];
       showActionFeedback(message, cues);
     }
   }
 
   noteStrikeFlash(before, state);
-  noteHpDrops(before, state);
+  collectHpDrops(before, state, pendingDrops);
   if (step) {
     noteStep(step.actor, step.action);
     if (step.action.type === 'END_TURN') noteTurnEnd();
@@ -2982,8 +2937,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     return false;
   }
 
-  if ((action.type === 'ATTACK' || action.type === 'SIEGE') && !confirmingCombat &&
-    (touchCombatInput || boardOperation.combatInspectMode) && !godMode()) {
+  if (!confirmingCombat && !godMode() && shouldConfirmCombat(action, touchCombatInput, boardOperation.combatInspectMode)) {
     const attacker = action.type === 'ATTACK' ? state.units.find((u) => u.id === action.unitId) : undefined;
     if (!attacker || !bridgeCombatTarget(state, attacker, action)) {
       if (!showCombatPreview(action, true)) toast('当前无法预览这次攻击，请重新选择单位和目标');
@@ -3026,8 +2980,8 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
-  if (action.type === 'ATTACK' || action.type === 'SIEGE') lastStrikerId = action.unitId;
-  recordActionOutcome(before, { action, actor, feedbackBefore });
+  if (isCombatAction(action)) lastStrikerId = action.unitId;
+  recordActionOutcome(before, { action, actor, feedbackBefore, combatDefeats: result.combatDefeats });
   // 肉鸽：每走一步看一眼"敌人是否清空 / 撤离倒计时"
   rogueAfterAction(before, state);
   const ongoingStage = activeRogueStage();
@@ -6803,7 +6757,7 @@ function startTutorial(lesson: TutorialLesson): void {
       const r = applyAction(state, a);
       if (!r.ok) return;
       recordMovePath(a, r.movePath);
-      noteHpDrops(state, r.state);
+      collectHpDrops(state, r.state, pendingDrops);
       state = r.state;
       render();
     },
@@ -8552,7 +8506,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
     boardOperation.combatInspectMode = false;
     refreshSelection();
   }
-  recordActionOutcome(before, action ? { action, actor: seat.seat, feedbackBefore } : undefined);
+  recordActionOutcome(before, action ? { action, actor: seat.seat, feedbackBefore, combatDefeats: snapshot.combatDefeats } : undefined);
   hasRealSave = true;
   persistMatch(firstSnapshot || before.turn !== state.turn || state.winner ? 'immediate' : 'queued', seat);
   if (firstSnapshot) renderWithCamera(seat.spectator ? null : loadMatchCamera(state));
@@ -8987,7 +8941,7 @@ window.addEventListener('keydown', (e) => {
   if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable)) return;
   const openMask = document.querySelector('.modal-mask');
   if (openMask) {
-    if (openMask !== settingsMask) return;
+    if (openMask !== settingsDialog?.mask) return;
     closeSettings();
   }
   e.preventDefault();
@@ -8997,7 +8951,7 @@ window.addEventListener('keydown', (e) => {
 replayPlayback.bindReplaySlider(replayEl);
 
 boardEl.addEventListener('pointerdown', (event) => {
-  touchCombatInput = event.pointerType === 'touch' || event.pointerType === 'pen';
+  touchCombatInput = isCombatTouchPointer(event);
 });
 
 function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coordsFromEvent>): void {
@@ -9371,163 +9325,39 @@ if (new URLSearchParams(location.search).has('admin')) {
  * 为什么自己建节点而不进 render()：面板每帧重建，而弹窗是**短暂**的、带输入
  * 焦点（滑块）——扔进渲染循环会被反复冲掉，拖动滑块的手感直接废掉。
  */
-let settingsMask: HTMLElement | null = null;
-
-/**
- * 就地刷新一组 chip 的选中态。
- *
- * 画面选项点完立刻生效：整块重画会让焦点掉到 body、
- * 手机上还会把滚动位置弹回顶部——为了两颗按钮的状态去重建整个面板不值当。
- */
-function paintChoice(mask: HTMLElement, act: string, key: 'theme' | 'motion' | 'relief', value: string): void {
-  for (const btn of mask.querySelectorAll<HTMLElement>(`[data-act="${act}"]`)) {
-    const on = btn.dataset[key] === value;
-    btn.classList.toggle('active', on);
-    btn.setAttribute('aria-pressed', String(on));
-  }
-}
+let settingsDialog: ReturnType<typeof openSettingsDialog> | null = null;
 
 function closeSettings(): void {
-  settingsMask?.remove();
-  settingsMask = null;
+  settingsDialog?.close();
+  settingsDialog = null;
 }
 
 function openSettings(): void {
   closeSettings();
-  const mask = document.createElement('div');
-  mask.className = 'modal-mask';
-  settingsMask = mask;
-
-  const paint = (enter = false): void => {
-    // 整块 innerHTML 换掉会把滚动位置和键盘焦点清零。设置页通常不需要滚，
-    // 但手机上「动态效果」那一排在下面——点一下跳回顶部就成了"点错了"。
-    const prevBody = mask.querySelector<HTMLElement>('.modal-body');
-    const prevScrollTop = prevBody?.scrollTop ?? 0;
-    const prevFocusEl = document.activeElement;
-    const prevFocusIndex =
-      prevFocusEl instanceof HTMLElement && mask.contains(prevFocusEl)
-        ? Array.from(mask.querySelectorAll<HTMLElement>('[data-act]')).indexOf(prevFocusEl)
-        : -1;
-
-    mask.innerHTML = settingsHtml({
-      theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
-      angledBoard: boardRotation.prefersAngled,
-      canAngle: boardRotation.canUseAngledBoard(),
-      terrainRelief,
-      motionPreference: currentUiMotionPreference(),
-      chime: chimeVolume,
-      chimeText: chimeLabel(chimeVolume),
-      replay: replay !== null,
-      exam: examLevel !== null || examActionsWanted(),
-      showAll: state.showAll === true,
-      // 窄屏顶栏放不下「联机」「迷雾」，这两项只在手机上搬进设置。
-      // matchMedia 在 jsdom 里没有实现，取不到就退回 innerWidth（测试跑在 1024）。
-      compact:
-        typeof window.matchMedia === 'function'
-          ? window.matchMedia('(max-width: 640px)').matches
-          : window.innerWidth <= 640,
-      fog: state.fog !== false,
-      blackout: hidesTerrainInFog(state.config.expansionIds),
-      roomCode: room?.code ?? null,
-    });
-
-    /*
-     * 入场动画只在**真正打开**的那一次播。
-     *
-     * 设置页每次改选项都整块重画：新插入的 .modal 会重新走一遍 ui-pop-in，
-     * 看着就是"点一个按钮，设置页自己刷新重开了一次"。重绘出来的节点一律标 no-enter，
-     * 打开时那次 paint(true) 才留着动画；动效选「减少」时打开也不播。
-     */
-    if (!enter || !uiMotionAllowed(mask)) {
-      mask.querySelector('.modal')?.classList.add('no-enter');
-    }
-
-    const nextBody = mask.querySelector<HTMLElement>('.modal-body');
-    if (nextBody) nextBody.scrollTop = prevScrollTop;
-    if (prevFocusIndex >= 0) {
-      mask.querySelectorAll<HTMLElement>('[data-act]')[prevFocusIndex]?.focus({ preventScroll: true });
-    }
-  };
-  paint(true);
-  document.body.append(mask);
-
-  mask.addEventListener('click', (e) => {
-    const t = e.target as HTMLElement;
-    // 点遮罩空白处 = 关闭（和规则书那些弹窗一个手势）
-    if (t === mask) {
-      closeSettings();
-      return;
-    }
-    const el = t.closest<HTMLElement>('[data-act]');
-    const act = el?.dataset.act;
-    if (!act) return;
-
-    if (act === 'settings-close') {
-      closeSettings();
-      return;
-    }
-    if (act === 'set-theme') {
-      const mode = el!.dataset.theme === 'modern' ? 'modern' : 'legacy';
-      setUiMode(mode);
-      paintChoice(mask, 'set-theme', 'theme', mode);
-      return;
-    }
-    if (act === 'set-board-angle') {
-      const next = el!.dataset.angle === 'angled';
-      boardRotation.setAngledBoardPreference(next);
-      paint();
-      return;
-    }
-    if (act === 'set-terrain-relief') {
-      const preference = el?.dataset.relief;
-      if (preference === 'terrace' || preference === 'slope') {
-        if (terrainRelief !== preference) {
-          terrainRelief = preference;
-          saveTerrainRelief(window, preference);
-          render();
-        }
-        paintChoice(mask, 'set-terrain-relief', 'relief', preference);
-      }
-      return;
-    }
-    if (act === 'set-motion') {
-      const preference = el?.dataset.motion;
-      if (preference === 'system' || preference === 'full' || preference === 'reduced') {
-        setUiMotion(preference);
-        // 就地刷新：从「减少」切回「正常」时不重播入场动画，下次打开再播。
-        paintChoice(mask, 'set-motion', 'motion', preference);
-      }
-      return;
-    }
-
-    if (act === 'chime-test') {
-      playChime(chimeVolume);
-      return;
-    }
-
-    /*
-     * 其余动作（导出 / 回首页 / 规则书 / 反馈 / 联机）走**主分发**，不在这里重写一遍。
-     * 造一个带同样 data-act 的替身点一下：多一条实现就多一条会跑偏的地方。
-     */
-    closeSettings();
-    const proxy = document.createElement('button');
-    proxy.dataset.act = act;
-    appEl.append(proxy);
-    proxy.click();
-    proxy.remove();
-  });
-
-  // 滑块：拖动时只改音量与那一行文字，不整块重画（重画会丢焦点、断手感）
-  mask.addEventListener('input', (e) => {
-    const t = e.target as HTMLInputElement;
-    if (t.dataset.act !== 'chime-range') return;
-    chimeVolume = Math.min(1, Math.max(0, Number(t.value) / 100));
-    saveChimeVolume(chimeVolume);
-    const value = mask.querySelector('.set-value');
-    if (value) value.textContent = chimeLabel(chimeVolume);
+  settingsDialog = openSettingsDialog(document.body, {
+    theme: document.documentElement.dataset.ui === 'modern' ? 'modern' : 'legacy',
+    angledBoard: boardRotation.prefersAngled,
+    canAngle: boardRotation.canUseAngledBoard(),
+    terrainRelief,
+    motionPreference: currentUiMotionPreference(),
+    chime: chimeVolume,
+    chimeText: chimeLabel(chimeVolume),
+    replay: replay !== null,
+    exam: examLevel !== null || examActionsWanted(),
+    showAll: state.showAll === true,
+    compact: window.matchMedia?.('(max-width: 640px)').matches ?? window.innerWidth <= 640,
+    fog: state.fog !== false,
+    blackout: hidesTerrainInFog(state.config.expansionIds),
+    roomCode: room?.code ?? null,
+  }, {
+    setAngle: boardRotation.setAngledBoardPreference,
+    setRelief: (preference) => {
+      if (terrainRelief === preference) return;
+      terrainRelief = preference;
+      saveTerrainRelief(window, preference);
+      render();
+    },
+    setVolume: (volume) => { chimeVolume = volume; },
+    onAction: (action) => handleAction(action, document.body),
   });
 }
-
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && settingsMask) closeSettings();
-});

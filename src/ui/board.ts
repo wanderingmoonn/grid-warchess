@@ -5,6 +5,8 @@ import type { ResourceCost } from '../core/resources.ts';
 import type { AngledCamera } from './angled-camera.ts';
 import type { createAngledBoard } from './angled-board.ts';
 import { renderBoardFallback } from './board-fallback.ts';
+import { combatCuesHtml } from './combat-feedback.ts';
+import type { CombatCue } from './combat-feedback.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface BoardUi {
@@ -114,14 +116,8 @@ export interface BoardUi {
    * 一次动作只给出这一次真的少血的单位——棋盘只画它给的，不再自己猜。
    */
   hpDrops?: ReadonlyMap<string, number>;
-  /**
-   * 这个视角是谁的（渲染"地上的东西"要用）。
-   *
-   * 只影响一件事：自己布的那几件画成实心、敌方已发现的画成空心虚线框。
-   * 不给也照样画，只是不分这两种——脚本里的屏幕快照、性能基准都走这条路，
-   * 不该为了一个装饰性差别去补一个座位号。
-   */
-  me?: PlayerId;
+  /** 当前视角的席位，用于行动状态和地面标记。 */
+  me: PlayerId;
 }
 
 export const BOARD_PAD = 12;
@@ -275,6 +271,23 @@ export function setAngledBoardHover(
 
 export function angledBoardMarker(board: HTMLElement, x: number, y: number, span = 1, lift = 0) {
   if (board.classList.contains('has-board-canvas')) return angledBoards.get(board)?.marker(x, y, span, lift);
+}
+
+export function paintCombatCues(board: HTMLElement, cues: readonly CombatCue[], phase?: 'preview' | 'result'): void {
+  const layer = board.querySelector<HTMLElement>('.combat-cues');
+  if (!layer) return;
+  layer.innerHTML = combatCuesHtml(cues);
+  if (board.classList.contains('has-board-canvas')) {
+    for (const [index, node] of layer.querySelectorAll<HTMLElement>('.combat-cue').entries()) {
+      const cue = cues[index]!;
+      const marker = angledBoardMarker(board, cue.x, cue.y, cue.size, cue.below ? -2 : 31);
+      if (!marker) continue;
+      node.style.left = `${marker[0] * 100}%`;
+      node.style.top = `${marker[1] * 100}%`;
+    }
+  }
+  if (phase) layer.dataset.phase = phase;
+  else delete layer.dataset.phase;
 }
 
 /** 从事件目标反推棋盘坐标 */

@@ -130,7 +130,7 @@ export function manualBooks(enabled: string[]): ManualBook[] {
  * 只有一本书的时候调用方应该直接打开它，别为了形式多问一次；
  * 这个函数只在真的存在"看哪本"这个选择时才被调。
  */
-export function openManualChooser(books: ManualBook[]): void {
+export function openManualChooser(books: ManualBook[], host: HTMLElement = document.body): void {
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
 
@@ -173,5 +173,5 @@ export function openManualChooser(books: ManualBook[]): void {
   });
   mask.querySelector<HTMLElement>('[data-close]')?.addEventListener('click', close);
 
-  document.body.appendChild(mask);
+  host.appendChild(mask);
 }
