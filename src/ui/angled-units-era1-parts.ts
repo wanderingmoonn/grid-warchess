@@ -1197,15 +1197,23 @@ export function bronzeCarBox(
   const bx = cx - w / 2;
   // 车台（底板）
   poly(ctx, [[bx - 1.2, bottomY], [bx + w + 1.2, bottomY], [bx + w + 0.6, bottomY - 2.2], [bx - 0.6, bottomY - 2.2]], m.woodMid, m.edge, 0.55);
-  // 后挡板（高）与外挡板
-  poly(ctx, [[bx, bottomY - 1.8], [bx + 2.4, bottomY - 1.8], [bx + 2.2, bottomY - 1.8 - h], [bx + 0.2, bottomY - h]], m.woodMid, m.edge, 0.6);
-  poly(ctx, [[bx + 2.4, bottomY - 1.8], [bx + w, bottomY - 1.8], [bx + w - 0.4, bottomY - 1.8 - h * 0.62], [bx + 2.2, bottomY - 1.8 - h * 0.72]], m.woodDark, m.edge, 0.6);
+  /*
+   * 车厢壳：**只画到人腰以下**。
+   *
+   * 这里踩过一次：原来后挡板画到 `bottomY - h`（和人一样高），
+   * 结果它从两个人的中间竖起来，看起来像"两个人站在一个木箱后面"。
+   * 车壳的高度应该和观者看到的挡板（`bronzeCarSeatBack` 的 topY）对齐，
+   * 不能各画各的高度。
+   */
+  const shellTop = bottomY - h * 0.5;
+  poly(ctx, [[bx, bottomY - 1.8], [bx + 2.4, bottomY - 1.8], [bx + 2.2, shellTop], [bx + 0.2, shellTop + 0.4]], m.woodMid, m.edge, 0.6);
+  poly(ctx, [[bx + 2.4, bottomY - 1.8], [bx + w, bottomY - 1.8], [bx + w - 0.4, shellTop + h * 0.1], [bx + 2.2, shellTop]], m.woodDark, m.edge, 0.6);
   // 受光的上沿
-  poly(ctx, [[bx + 0.2, bottomY - h], [bx + 2.2, bottomY - 1.8 - h], [bx + w - 0.4, bottomY - 1.8 - h * 0.62], [bx + w - 1.2, bottomY - 1.8 - h * 0.62 + 0.9]], m.woodLit, m.edge, 0.4);
+  poly(ctx, [[bx + 0.2, shellTop + 0.4], [bx + 2.2, shellTop], [bx + w - 0.4, shellTop + h * 0.1], [bx + w - 1.2, shellTop + h * 0.1 + 0.9]], m.woodLit, m.edge, 0.4);
   // 阵营布幔**不在这里画**：`bronzeCarSeatBack` 后画的那层才是观者看到的挡板，
   // 两边都画会叠成两块红，看着像贴了两张纸（踩过）。这里只留车台和木架。
   // 铜箍
-  poly(ctx, [[bx + 1.9, bottomY - 1.9], [bx + 2.6, bottomY - 1.9], [bx + 2.6, bottomY - 1.9 - h * 0.9], [bx + 1.9, bottomY - h * 0.9]], m.bronzeShade);
+  poly(ctx, [[bx + 1.9, bottomY - 1.9], [bx + 2.6, bottomY - 1.9], [bx + 2.6, shellTop + 0.6], [bx + 1.9, shellTop + 0.8]], m.bronzeShade);
 }
 
 /* ================================================================== */
@@ -1312,60 +1320,60 @@ export function paintBronzeChariot(
   //         否则会从车厢两侧鼓出来，看起来像"车轮比车还大"） ----
   bronzeWheel(ctx, m, -6.0, -5.2, 5.4, 0.56, opts.dim === true);
 
-  // ---- 6. 车上的人（**坐着**） ----
+  // ---- 6. 车上的人 ----
   /*
-   * 为什么改成"坐"而不是"站"（用户 2026-12-05 两次指出）：
+   * 车上两人的画法（用户 2026-12-05 三次修正，最后一次给了办法）：
    *
-   * 站着的画法要"人画全身 + 车厢挡住膝盖以下"，但车厢只有 6.4 高，
-   * 而一个人 21 高 —— 挡住的量根本不够，腿一定会露出来。试了两版都失败。
+   *   "把上面两个人再往下移动一点，然后让车的部分画在人前面遮挡住腰部以下。"
    *
-   * 坐着就绕开了这个矛盾：**只画到腰**，膝盖和腿完全不画，车厢挡板一挡，
-   * 无论挡多少都是自然的（因为本来就没有腿要挡）。古代战车本来就是站的，
-   * 但在这个 20px 的尺度上，"坐"读起来一样对、而且不会出错。
+   * 所以顺序是：**先画人（含腿）→ 再画车厢挡板盖住腰以下**。
+   * 人往下压到只露胸口以上，挡板多高都无所谓 —— 反正人整块被它盖住一半。
    *
-   * 三个要点：
-   *   ① 人的"腰"落在挡板上沿，只画躯干 + 头 + 手臂；
-   *   ② 车厢挡板要**比人先画的位置高**，这样才能把人"卡"在车里；
-   *   ③ 驭手的缰绳从手拉到马笼头，画在马之后。
+   * 三个坐标是这里唯一的调参点：
+   *   BODY_Y  人的脚（相对车台）；越小越往下
+   *   PANEL_TOP  挡板上沿；人的腰落在它下面 1~2px
+   *   PANEL_BOTTOM 挡板下沿（车台，盖住车轮轴以上）
    */
-  if (crew !== 'none') {
-    // 挡板上沿（人的腰卡在这里）
-    const seatY = -13.2;
+  const BODY_Y = -6.6;        // 人的脚下位置（越低越往下沉）
+  const PANEL_TOP = -12.4;    // 挡板上沿：正好在人的腰
+  const PANEL_BOTTOM = -6.4;
 
-    // --- 驭手：坐在车厢前部，右手攥缰、左手扶着车沿 ---
+  if (crew !== 'none') {
+    // ---- 6.1 先画人（此刻腿是露出来的，下一步会被挡板盖掉） ----
+    // 驭手：坐在车厢前部，右手攥缰
     ctx.save();
-    ctx.translate(-1.4, seatY + 1.6);
+    ctx.translate(-1.4, BODY_Y);
     ctx.scale(0.84, 0.84);
+    p.legs(ctx, 0.5);
     p.torso(ctx, pal, { lean: 0.26, shoulder: -0.2 });
     p.head(ctx, pal, { lean: 0.26, wear: 'headband', y: -17.2 });
-    // 前伸攥缰
     p.armTo(ctx, 2.2, -14.0, 6.4, -13.6);
     p.grip(ctx, 6.4, -13.6, 0.8, 0.05);
-    // 后手扶车沿
     p.armTo(ctx, -2.2, -14.4, -1.4, -11.6, true);
     ctx.restore();
 
     if (crew === 'driver-warrior') {
-      // --- 武士：坐在驭手左后方，长矛竖起 ---
+      // 武士：坐在驭手左后方，长矛竖起
       ctx.save();
-      ctx.translate(-7.0, seatY + 2.0);
+      ctx.translate(-7.0, BODY_Y + 0.4);
       ctx.scale(0.80, 0.80);
+      p.legs(ctx, 0.6);
       p.torso(ctx, pal, { lean: 0.12, shoulder: 0.3 });
       p.head(ctx, pal, { lean: 0.12, wear: 'cap', y: -17.4 });
       p.armTo(ctx, 2.3, -14.2, 3.8, -14.6);
       p.spear(ctx, 2.2, -7.0, 4.2, -24.8, 1.05, 3.4, 0.45);
-      // 另一只手扶车沿
       p.armTo(ctx, -2.3, -14.4, -1.6, -11.8, true);
       ctx.restore();
     }
 
-    // --- 后画挡板：把两人的"腰以下"封死在车里（这一步是"坐着"的关键） ---
-    bronzeCarSeatBack(ctx, m, pal, -5.4, seatY + 1.2, 11.6, -8.2);
+    // ---- 6.2 再画挡板：**画在人前面**，直接盖住腰以下 ----
+    bronzeCarSeatBack(ctx, m, pal, -5.4, PANEL_TOP, 11.6, PANEL_BOTTOM);
 
-    // --- 缰绳：从驭手的手拉到最前排马的笼头（画在马之后才不会被盖住） ---
+    // ---- 6.3 缰绳最后画（要在挡板前面，不能被挡板切掉） ----
     ctx.save();
-    ctx.translate(-1.4, seatY + 1.6);
+    ctx.translate(-1.4, BODY_Y);
     ctx.scale(0.84, 0.84);
+    // 从驭手的手出发，绕过挡板上沿、伸到马笼头
     reins(ctx, m, 6.4, -13.6, 17.6, -2.4);
     reins(ctx, m, 6.2, -13.0, 16.4, -1.4);
     ctx.restore();
