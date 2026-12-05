@@ -176,36 +176,53 @@
 
 | 东西 | 在哪 | 有什么用 |
 |---|---|---|
-| 青铜共用件 | `src/ui/angled-units-era1-parts.ts` | 腿、脸、躯干、头、手臂、握持、矛/剑/斧/弓、盾、护具、体型 |
-| 自检脚本 | `scripts/check-bronze-parts.ts` | `node --experimental-strip-types` 跑，42 项，确认每个零件真的画了东西、坐标没有 NaN |
+| 青铜共用件 | `src/ui/angled-units-era1-parts.ts` | 腿、脸、躯干、头、手臂、握持、矛/剑/斧/弓、盾、护具、体型、**双人编组** |
+| 自检脚本 | `scripts/check-bronze-parts.ts` | `node --experimental-strip-types` 跑，确认每个零件真的画了东西、坐标没有 NaN |
 | 截图脚本 | `scripts/preview-shot.ts` | 打开任意 HTML 并整页截图（不用 build） |
-| 验收页 | `.tmp/bronze-parts-preview.html` | 6 行零件预览 |
+| 验收页 | `.tmp/bronze-parts-preview.html` | 5 行零件预览（双人编组 / 握持 / 头饰 / 体型 / 盾） |
 
 **写新兵种的模板**（抄这个）：
 
 ```ts
-import { bronzeMat, bronzeParts, withBody } from './angled-units-era1-parts.ts';
+import { bronzeMat, bronzeParts, withBody, unitPair } from './angled-units-era1-parts.ts';
 
 function paintNewGuy(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts) {
   withBody(ctx, 'regular', (plan) => {
     const m = bronzeMat(opts.dim === true);
     const p = bronzeParts(m);
-    p.shadow(ctx);                                   // 投影（必须第一个）
-    p.legs(ctx, 0.95);                               // 腿
-    p.torso(ctx, pal, { lean: 0.35, shoulder: plan.shoulder });
-    p.head(ctx, pal, { lean: 0.35, wear: 'headband', drop: plan.headDrop });
-    p.armTo(ctx, 2.4, -14.2, 5.4, -11.6);            // 手臂指向手的位置
-    p.spear(ctx, -6.4, -6.0, 9.2, -24.4);            // 武器
-    p.grip(ctx, 5.4, -11.6);                         // 手掌按在武器上
+    // unitPair 会自动画两个人：后排左上站稳、前排右下跨步，动作不同
+    unitPair(ctx, opts, (posture) => {
+      const front = posture.rank === 'front';
+      p.shadow(ctx);                                        // 每个人的投影
+      p.legs(ctx, posture.stride, front && '要半跪就写 true');
+      p.torso(ctx, pal, { lean: posture.lean, shoulder: plan.shoulder });
+      p.head(ctx, pal, { lean: posture.lean, wear: 'headband', drop: plan.headDrop + posture.headDrop });
+      // 武器：最后一个参数是"握持点在杆上的位置"，给了它就会顺手把手指画上去
+      p.spear(ctx, -4.4, -7.0, 8.2, -23.0, 1.15, 4.4, 0.42);
+    });
   });
 }
 ```
 
+### 三条铁律（用户 2026-12-05 亲自指出，别忘）
+
+**① 一个单位不是一个人。** 青铜时代几乎全是"两个人错开站位、动作略有不同"。
+必须用 `unitPair`，不要只画一个人。后排（`back`）往左上挪、缩小 0.95、站得稳；
+前排（`front`）往右下、1.02、跨步前倾。光靠站位不够，**动作也要不同**
+（`posture.stride / lean / aim / headDrop`），否则就是把同一个人复制两遍。
+
+**② 武器必须画在手里。** 顺序是：先画武器 → 再画手（`grip` 在手画完之前调用）。
+`grip` 会画出三道手指包住杆，看起来才像握着。**只画一个圆点是不够的**——
+试过，圆点被杆从中间穿过时，视觉上像矛从背后穿过去。
+
+**③ 两个人的武器别穿过对方胸口。** 后排的杆往自己身体这侧收（别伸到前排脸上），
+前排在右下。两块盾尤其不能叠——会糊成一团认不出是两个人。
+
 **四条踩过的坑**（写的时候别重复）：
 1. `opts.dim` 要传给 `bronzeMat()`，否则"本回合走过了"的兵不会灰化。
 2. **投影必须第一个画**，否则会盖在腿上。
-3. 手臂 `armTo` 的终点必须和 `grip` 的位置**一致**，不然手会飘在武器旁边。
-4. 战斧这类"手上握的短柄武器"，`hx,hy` 是**手**的位置，柄上下只在 ±1.6 内；不要指望柄尾巴画到地上。
+3. 手臂 `armTo` 的终点要接近武器上的握持点，不然手会飘在武器旁边。
+4. 短柄武器（斧、剑）的 `hx,hy` 是**手**的位置；柄只在手上下 ±1.6 内。
 
 ---
 

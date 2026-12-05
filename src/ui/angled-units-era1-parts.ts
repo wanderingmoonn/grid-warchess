@@ -308,12 +308,34 @@ function armTo(
   poly(ctx, [[sx + 0.1, sy + 0.1], [sx + 0.8, sy + 0.4], [wx, wy], [wx - 0.5, wy - 0.3]], skin);
 }
 
-/** 握东西的那只手（一个小圆，按在武器杆上）。 */
-function grip(ctx: CanvasRenderingContext2D, m: ReturnType<typeof bronzeMat>, x: number, y: number, r = 1.05): void {
+/** 握东西的那只手。
+ *
+ * **画法很重要**：手要画在武器的**上面**（后画），并且把手指方向画出来
+ * （几道短弧斜着包住杆），否则看起来像"武器从背后穿过去"。
+ * 单画一个圆点是不够的 —— 试过，杆从圆点正中间穿过时，视觉上像杆在手的后面。
+ */
+function grip(ctx: CanvasRenderingContext2D, m: ReturnType<typeof bronzeMat>, x: number, y: number, r = 1.05, angle = 0): void {
+  const ca = Math.cos(angle);
+  const sa = Math.sin(angle);
+  // 掌心
   ctx.fillStyle = m.skinLit;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
+  // 三道手指：沿杆的垂直方向排开，绕杆"包"过去
+  const px = -sa;
+  const py = ca;
+  for (let i = -1; i <= 1; i++) {
+    const ox = x + px * i * r * 0.62;
+    const oy = y + py * i * r * 0.62;
+    ctx.beginPath();
+    ctx.moveTo(ox - ca * r * 0.95, oy - sa * r * 0.95);
+    ctx.lineTo(ox + ca * r * 0.95, oy + sa * r * 0.95);
+    ctx.strokeStyle = m.skinShade;
+    ctx.lineWidth = r * 0.42;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
 }
 
 /* ================================================================== */
@@ -362,7 +384,12 @@ function spearTip(
   poly(ctx, [[tipX - dx * 0.4, tipY - dy * 0.4], l, end], m.bronzeLit);
 }
 
-/** 完整的一支青铜长矛（杆 + 麻绳缠扎 + 铜镞）。 */
+/** 完整的一支青铜长矛（杆 + 麻绳缠扎 + 铜镞）。
+ *
+ * @param gripAt 0~1，握持点在杆上的位置。给了它就**顺手把手画在这个点上**，
+ *   保证"手包在杆外面"、看起来是人握着矛，而不是矛从背后穿过去。
+ *   不传则不画手（比如插在地上的旗杆、靠在墙上的矛）。
+ */
 function spear(
   ctx: CanvasRenderingContext2D,
   m: ReturnType<typeof bronzeMat>,
@@ -370,6 +397,7 @@ function spear(
   bx: number, by: number,
   thick = 1.15,
   tipLen = 4.4,
+  gripAt?: number,
 ): void {
   const dx0 = bx - ax;
   const dy0 = by - ay;
@@ -382,6 +410,10 @@ function spear(
   const py = ux;
   strokeSeg(ctx, bx - ux * 1.0 + px * 0.9, by - uy * 1.0 + py * 0.9, bx - ux * 1.0 - px * 0.9, by - uy * 1.0 - py * 0.9, m.hempMid, 1.25);
   spearTip(ctx, m, bx, by, ux, uy, tipLen);
+  // 手画在杆**之后**，才会盖在杆上面
+  if (gripAt !== undefined) {
+    grip(ctx, m, ax + dx0 * gripAt, ay + dy0 * gripAt, thick * 0.95, Math.atan2(dy0, dx0));
+  }
 }
 
 /** 青铜短剑（三段：刃身 + 受光棱 + 护手），默认竖握、刃尖朝上。 */
@@ -402,6 +434,8 @@ function sword(
   poly(ctx, [base, [base[0] + px * 0.45, base[1] + py * 0.45], [tip[0], tip[1]], [base[0] - px * 0.05, base[1] - py * 0.05]], m.bronzeLit);
   // 护手
   strokeSeg(ctx, hx - 1.3, hy, hx + 1.4, hy - 0.3, m.bronzeMid, 1.5);
+  // 手包在柄上（后画，所以盖在剑柄外面）
+  grip(ctx, m, hx, hy, 1.0, Math.atan2(dy, dx));
 }
 
 /** 青铜战斧（短柄 + 单面斧刃），`angle` 是斧柄方向（-1.4 约等于竖直向上偏左）。
@@ -447,6 +481,8 @@ function axe(
     [tipX + px * 1.2 - dx * 1.4, tipY + py * 1.2 - dy * 1.4],
     [tipX - px * 1.2 - dx * 1.4, tipY - py * 1.2 - dy * 1.4],
   ], m.bronzeShade, m.edge, 0.4);
+  // 手包在柄上（后画，所以盖在柄外面）
+  grip(ctx, m, hx, hy, 1.1, Math.atan2(dy, dx));
 }
 
 /* ================================================================== */
@@ -639,9 +675,9 @@ export function bronzeParts(m: ReturnType<typeof bronzeMat>) {
     torso: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o: BronzeTorsoOpts = {}) => torso(ctx, pal, m, o),
     head: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o: BronzeHeadOpts = {}) => head(ctx, pal, m, o),
     armTo: (ctx: CanvasRenderingContext2D, sx: number, sy: number, tx: number, ty: number, shade = false) => armTo(ctx, m, sx, sy, tx, ty, shade),
-    grip: (ctx: CanvasRenderingContext2D, x: number, y: number, r = 1.05) => grip(ctx, m, x, y, r),
+    grip: (ctx: CanvasRenderingContext2D, x: number, y: number, r = 1.05, angle = 0) => grip(ctx, m, x, y, r, angle),
     shaft: (ctx: CanvasRenderingContext2D, ax: number, ay: number, bx: number, by: number, thick = 1.15) => shaft(ctx, m, ax, ay, bx, by, thick),
-    spear: (ctx: CanvasRenderingContext2D, ax: number, ay: number, bx: number, by: number, thick = 1.15, tipLen = 4.4) => spear(ctx, m, ax, ay, bx, by, thick, tipLen),
+    spear: (ctx: CanvasRenderingContext2D, ax: number, ay: number, bx: number, by: number, thick = 1.15, tipLen = 4.4, gripAt?: number) => spear(ctx, m, ax, ay, bx, by, thick, tipLen, gripAt),
     spearTip: (ctx: CanvasRenderingContext2D, tx: number, ty: number, dx: number, dy: number, len = 4.4) => spearTip(ctx, m, tx, ty, dx, dy, len),
     sword: (ctx: CanvasRenderingContext2D, hx: number, hy: number, angle = -1.15, len = 11) => sword(ctx, m, hx, hy, angle, len),
     axe: (ctx: CanvasRenderingContext2D, hx: number, hy: number, angle = -1.4, len = 13) => axe(ctx, m, hx, hy, angle, len),
@@ -749,4 +785,117 @@ export function withBody(
   draw(plan);
   ctx.restore();
 }
+
+/* ================================================================== */
+/* 12. 动作（同一个人的两种姿态）                                      */
+/* ================================================================== */
+
+/**
+ * 一个人的**动作**。
+ *
+ * **为什么必须有这个**：棋盘上一个单位**不是一个人**，在青铜时代大多是
+ * "两个人错开站位、动作略有不同"。原版 era1 的每一个步兵都是这么画的：
+ * 后排（`back`）往左上挪一点、缩到 0.95；前排（`front`）往右下挪、
+ * 保持 1.0 —— 两个人叠出纵深，看起来才像"一队人"而不是"一个图标"。
+ *
+ * 光靠站位还不够：两个人的**动作**也要有区别，否则就是把同一个人
+ * 复制粘贴两遍。所以 `posture` 给出这套数值：
+ *
+ * | 字段 | back（后排） | front（前排） |
+ * |---|---|---|
+ * | 站姿跨步 | 小（0.75，站稳） | 大（1.0~1.15，跨步向前） |
+ * | 上身倾角 | 小（0.1，挺直） | 大（0.55~0.8，前倾） |
+ * | 武器角度 | 高举（竖起） | 低平（前指） |
+ * | 整体高低 | 上移（-2.6） | 下移（+1.5） |
+ */
+export interface BronzePosture {
+  /** 这个人是后排还是前排 */
+  rank: 'back' | 'front';
+  /** 站位偏移（相对格心） */
+  dx: number;
+  dy: number;
+  /** 这个人的整体缩放 */
+  scale: number;
+  /** 腿部跨步幅度 */
+  stride: number;
+  /** 上身/头部前倾量 */
+  lean: number;
+  /** 武器相对基准的角度修正（-1 更竖、+1 更平） */
+  aim: number;
+  /** 头是否压低（弓手后排抬头，前排伏身） */
+  headDrop: number;
+}
+
+export const POSTURE_BACK: BronzePosture = {
+  rank: 'back', dx: -3.6, dy: -2.7, scale: 0.95,
+  stride: 0.75, lean: 0.12, aim: -1, headDrop: 0,
+};
+export const POSTURE_FRONT: BronzePosture = {
+  rank: 'front', dx: 3.3, dy: 1.5, scale: 1.02,
+  stride: 1.05, lean: 0.55, aim: 1, headDrop: 0.3,
+};
+
+/**
+ * 在两种动作里挑一种。`rank` 里写清楚你想要哪个人。
+ *
+ * ```ts
+ * unitPosture(ctx, palette, opts, 'front', (posture) => {
+ *
+ * });
+ * ```
+ */
+export function unitPosture(
+  ctx: CanvasRenderingContext2D,
+  rank: 'back' | 'front',
+  draw: (posture: BronzePosture) => void,
+  /** 想微调站位时传（比如船上的两个人、车上的驭手和载兵） */
+  dist?: { dx?: number; dy?: number; scale?: number },
+): void {
+  const base = rank === 'back' ? POSTURE_BACK : POSTURE_FRONT;
+  const posture: BronzePosture = {
+    ...base,
+    dx: dist?.dx ?? base.dx,
+    dy: dist?.dy ?? base.dy,
+    scale: dist?.scale ?? base.scale,
+  };
+  ctx.save();
+  ctx.translate(posture.dx, posture.dy);
+  ctx.scale(posture.scale, posture.scale);
+  draw(posture);
+  ctx.restore();
+}
+
+/**
+ * 一个单位 = 两个人。**绝大多数青铜步兵都该用这个，而不是自己拼。**
+ *
+ * 它会：① 按 `opts.facing` 翻转朝向；② 先画后排、再画前排；
+ * ③ 自动套上"后排左上 + 前排右下"的站位和两种动作。
+ *
+ * ```ts
+ * function paintSlinger(ctx, pal, opts) {
+ *   unitPair(ctx, pal, opts, (posture) => {
+ *     const m = bronzeMat(opts.dim === true);
+ *     const p = bronzeParts(m);
+ *     const front = posture.rank === 'front';
+ *     p.shadow(ctx);                                   // 每个人自己的投影
+ *     p.legs(ctx, posture.stride);
+ *     p.torso(ctx, pal, { lean: posture.lean, shoulder: posture.planShoulder });
+ *     p.head(ctx, pal, { lean: posture.lean, wear: front ? 'headband' : 'bare' });
+ *     // 武器按 posture.aim 决定"高举"还是"前指"
+ *   });
+ * }
+ * ```
+ */
+export function unitPair(
+  ctx: CanvasRenderingContext2D,
+  opts: AngledUnitPaintOpts,
+  draw: (posture: BronzePosture) => void,
+): void {
+  ctx.save();
+  ctx.scale(opts.facing, 1);
+  unitPosture(ctx, 'back', draw);
+  unitPosture(ctx, 'front', draw);
+  ctx.restore();
+}
+
 
