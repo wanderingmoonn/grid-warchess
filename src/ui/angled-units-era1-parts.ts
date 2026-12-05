@@ -1,0 +1,752 @@
+/**
+ * 时代 1（青铜）**共用部件基准**——给"时代军备"扩展包里的青铜新兵种用。
+ *
+ * ------------------------------------------------------------------
+ * 这个文件是干什么的
+ * ------------------------------------------------------------------
+ * 时代军备（`src/core/era-packs.ts`）在青铜时代还有 14 个兵种没有画法。
+ * 如果每个兵都从零写，平均 85 行一个；但如果把"腿、脸、躯干、武器"拆成零件，
+ * 第二个兵通常只要一二十行（实测铁器：长矛兵 82 行，弩手 19 行）。
+ *
+ * 所以这个文件负责两件事：
+ *   1. 把原版 era1 里**已经存在的成熟零件**（腿 `drawHumanLegs`、脸 `drawHumanFace`、
+ *      投影 `drawGroundShadow`）通过 `bronzeParts` 交给外部调用；
+ *   2. 补上原版没写、但新兵种**几乎人人都要用**的零件：
+ *      躯干 / 手臂 / 握持 / 膝盾 / 青铜兵器（矛、剑、斧）/ 弓 / 短弓 / 盾 / 弓袋 / 兜鍪 / 绑腿 / 布巾。
+ *
+ * ------------------------------------------------------------------
+ * 新兵种怎么写（照这个抄）
+ * ------------------------------------------------------------------
+ * ```ts
+ * import { bronzeMat, bronzeParts, drawBronzeHoplon } from './angled-units-era1-parts.ts';
+ *
+ * function paintNewGuy(ctx, pal, opts) {
+ *   const m = bronzeMat(opts.dim === true);        // ← 注意 dim 是传给 mat 的
+ *   const p = bronzeParts(m);                      // ← 这套零件的"把手"
+ *   p.shadow(ctx, 2.0, 0.6, 4.7, 2.0);             // 脚下投影（必须第一个画）
+ *   p.legs(ctx, 1.0);                              // 双腿（stride 0.7~1.1，膝盖弯传 true）
+ *   p.torso(ctx, pal, { lean: 0.55, cloth: m.leatherMid, clothLit: m.leatherLit });  // 躯干
+ *   p.head(ctx, pal, { lean: 0.55 });              // 头（可选 helmet / headband / bare）
+ *   p.armTo(ctx, pal, 2.8, -13.7, 6.0, -12.0);     // 手臂指向某个点
+ *   p.grip(ctx, 5.2, -9.0);                        // 握东西的手
+ *   p.spear(ctx, 0, 1, 2.4, -9.0, 1);              // 长矛（竖向）
+ * }
+ * ```
+ *
+ * 坐标约定（和原版完全一致，**别自己发明**）：
+ * - 原点 (0,0) 是**双脚站立中心**，y 轴向上为负；一个人总高约 21px（头顶 ≈ -19，脚底 = 0）。
+ * - 受光方向是**西北**（左上亮、右下暗），所以每个块面都要有"受光面 + 背光面"两块。
+ * - 阵营色只走布巾、披风、肩带、盾牌图案，**不要给整件衣服染阵营色**。
+ *
+ * ------------------------------------------------------------------
+ * 一条纪律：不许改原版
+ * ------------------------------------------------------------------
+ * 原版 era1 的 12 个兵种（戈兵、弓手、斥候……）的**外观必须一个像素都不变**。
+ * 所以这个文件里凡是"原版已经在用"的形状，都用**同一组数字重画一遍**，
+ * 而不是去改 `angled-units-era1.ts` 里那几个函数。
+ * 将来如果原版要改，两边一起改；在那之前，两边各自独立、互不影响。
+ */
+
+import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
+import {
+  drawGroundShadow,
+  drawHumanFace,
+  drawHumanLegs,
+  getMat,
+  poly,
+  strokeSeg,
+} from './angled-units-era1.ts';
+
+export type { Era1Mat } from './angled-units-era1.ts';
+export type { Era1BodyPainter, Era1UnitSpec } from './angled-units-era1.ts';
+
+/** 取一份青铜时代的材质色板（`dim = true` 是"本回合走过了"的灰化版）。 */
+export function bronzeMat(dim: boolean) {
+  return getMat(dim);
+}
+
+/* ================================================================== */
+/* 1. 投在格子上的阴影                                                */
+/* ================================================================== */
+
+/**
+ * 脚下投影。**必须第一个画**，否则会盖住腿。
+ * 方向固定朝东南（右下），和松树、城池、其它兵种一致。
+ *
+ * @param rx 横向半径，单人大约 4.5~4.8
+ * @param ry 纵向半径，单人大约 1.9~2.0
+ */
+function shadow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+): void {
+  drawGroundShadow(ctx, cx, cy, rx, ry);
+}
+
+/* ================================================================== */
+/* 2. 腿                                                              */
+/* ================================================================== */
+
+/**
+ * 双腿。
+ *
+ * @param stride 跨步幅度：站定 0.7，正常 0.9~1.0，大步 1.1
+ * @param kneel  是否半跪（弓手架姿、蹲伏）
+ */
+function legs(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  stride: number,
+  kneel = false,
+): void {
+  drawHumanLegs(ctx, m, stride, kneel);
+}
+
+/* ================================================================== */
+/* 3. 躯干                                                            */
+/* ================================================================== */
+
+export interface BronzeTorsoOpts {
+  /** 上身前倾量（正数往前倾），0.1 站定 / 0.55 微倾 / 0.8 弓步 */
+  lean?: number;
+  /** 胸甲/短褐的中间色 */
+  cloth?: string;
+  /** 受光面（西北） */
+  clothLit?: string;
+  /** 背光面（东南） */
+  clothShade?: string;
+  /** 下摆长度类型：短褐到 -9.8，长战裙到 -8.2 */
+  hem?: 'short' | 'long';
+  /** 是否画阵营肩带（斜跨胸口的那条布带） */
+  sash?: boolean;
+  /** 是否画腰带 */
+  belt?: boolean;
+  /** 腰带扣颜色（默认青铜亮） */
+  beltBuckle?: string;
+}
+
+export interface BronzeTorsoOpts {
+  /** 上身前倾量（正数往前倾），0.1 站定 / 0.55 微倾 / 0.8 弓步 */
+  lean?: number;
+  /** 胸甲/短褐的中间色 */
+  cloth?: string;
+  /** 受光面（西北） */
+  clothLit?: string;
+  /** 背光面（东南） */
+  clothShade?: string;
+  /** 下摆长度类型：短褐到 -9.8，长战裙到 -8.2 */
+  hem?: 'short' | 'long';
+  /** 是否画阵营肩带（斜跨胸口的那条布带） */
+  sash?: boolean;
+  /** 是否画腰带 */
+  belt?: boolean;
+  /** 腰带扣颜色（默认青铜亮） */
+  beltBuckle?: string;
+  /** 肩宽调整（来自 `bodyPlan().shoulder`，正数加宽、负数收窄） */
+  shoulder?: number;
+}
+
+/**
+ * 躯干：下摆 + 上身 + 受光/背光两块 + 阵营肩带 + 腰带。
+ *
+ * 画完这些，一个人的"衣服"就齐了；护甲（皮甲、胸板、铜鳞）是**另一层**，
+ * 由各兵种自己叠在上面（照原版 `drawGeSoldier` 的写法：先画衣服，再叠胸甲）。
+ */
+function torso(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: ReturnType<typeof bronzeMat>,
+  o: BronzeTorsoOpts = {},
+): void {
+  const lean = o.lean ?? 0.3;
+  const cloth = o.cloth ?? m.hempMid;
+  const clothLit = o.clothLit ?? m.hempLit;
+  const clothShade = o.clothShade ?? m.hempShade;
+  const long = o.hem === 'long';
+
+  // 下摆
+  if (long) {
+    poly(ctx, [[-2.7, -9.8], [2.5, -9.8], [3.1, -8.2], [-3.0, -8.4]], cloth, m.edge, 0.62);
+    poly(ctx, [[-2.6, -9.6], [0.2, -9.6], [0.0, -8.3], [-2.8, -8.5]], clothLit);
+    poly(ctx, [[0.9, -9.6], [2.4, -9.6], [2.9, -8.3], [1.0, -8.4]], clothShade);
+  } else {
+    poly(ctx, [[-2.6, -9.8], [2.4, -9.8], [3.0, -6.5], [-2.9, -6.8]], cloth, m.edge, 0.65);
+    poly(ctx, [[-2.5, -9.6], [0.3, -9.6], [0.1, -6.7], [-2.7, -6.9]], clothLit);
+    poly(ctx, [[0.9, -9.6], [2.3, -9.6], [2.8, -6.6], [1.1, -6.7]], clothShade);
+  }
+
+  // 上身（`sw` = 肩宽调整，来自体型）
+  const sw = o.shoulder ?? 0;
+  poly(ctx, [[-2.7 + lean - sw, -15.4], [2.3 + lean + sw, -15.2], [2.5, -9.6], [-2.5, -9.6]], cloth, m.edge, 0.7);
+  poly(ctx, [[-2.5 + lean - sw, -15.2], [0.3 + lean, -15.1], [0.0, -9.8], [-2.3 - sw * 0.6, -9.8]], clothLit);
+  poly(ctx, [[0.9 + lean, -15.0], [2.1 + lean + sw, -15.0], [2.3 + sw * 0.6, -9.8], [1.0, -9.8]], clothShade);
+
+  // 阵营肩带
+  if (o.sash !== false) {
+    poly(ctx, [[-2.4 + lean - sw, -15.3], [-0.4 + lean, -15.3], [2.4, -10.0], [0.8, -9.8]], pal.mid);
+    poly(ctx, [[-2.3 + lean - sw, -15.2], [-1.1 + lean, -15.2], [0.9, -11.4], [0.0, -11.4]], pal.lit);
+    poly(ctx, [[0.8, -11.4], [1.7, -11.4], [2.3, -10.1], [1.2, -10.0]], pal.shade);
+  }
+
+  // 腰带
+  if (o.belt !== false) {
+    poly(ctx, [[-2.6, -10.2], [2.5, -10.0], [2.5, -9.2], [-2.6, -9.4]], m.leatherDark);
+    if (o.beltBuckle) {
+      poly(ctx, [[-0.6, -10.2], [0.8, -10.1], [0.8, -9.3], [-0.6, -9.4]], o.beltBuckle);
+    }
+  }
+}
+
+/* ================================================================== */
+/* 4. 头                                                              */
+/* ================================================================== */
+
+export type BronzeHeadwear =
+  /** 光着头（只画头发） */
+  | 'bare'
+  /** 阵营额巾（细布条 + 脑后飘带） */
+  | 'headband'
+  /** 束发发髻（朴素，无巾） */
+  | 'topknot'
+  /** 青铜小兜鍪（原版戈兵那种） */
+  | 'cap'
+  /** 草笠（原版农民那种宽檐帽） */
+  | 'straw'
+  /** 不画头饰（已有自己的头盔时用，比如画完再叠） */
+  | 'none';
+
+export interface BronzeHeadOpts {
+  lean?: number;
+  /** 头顶 y（默认 -18） */
+  y?: number;
+  wear?: BronzeHeadwear;
+  /** 头发颜色（默认 m.hairDark） */
+  hair?: 'dark' | 'light';
+  /** 头的垂直偏移（来自 `bodyPlan().headDrop`：矮壮的头压低、魁梧的头抬高） */
+  drop?: number;
+}
+
+/** 头 + 可选头饰。返回实际用的 hx / hy，方便调用方把武器/手臂对准。 */
+function head(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: ReturnType<typeof bronzeMat>,
+  o: BronzeHeadOpts = {},
+): { hx: number; hy: number } {
+  const lean = o.lean ?? 0.3;
+  // 头和肩膀一起按 lean 前移，保证脖子落在锁骨中间（否则前倾时头会"脖子悬空"）
+  const hx = lean * 1.1;
+  const hy = (o.y ?? -18.0) + (o.drop ?? 0);
+  drawHumanFace(ctx, m, hx, hy);
+
+  const hairDark = o.hair === 'light' ? m.hairLit : m.hairDark;
+  const wear = o.wear ?? 'headband';
+
+  // 头发：除了"青铜兜鍪"以外都先画一层头发打底
+  if (wear !== 'cap') {
+    poly(ctx, [
+      [hx - 2.1, hy - 0.8], [hx - 1.8, hy - 2.6], [hx + 0.5, hy - 3.0],
+      [hx + 1.9, hy - 2.0], [hx + 1.7, hy - 0.9], [hx - 0.5, hy - 1.1],
+    ], hairDark, m.edge, 0.58);
+    poly(ctx, [[hx - 1.7, hy - 2.3], [hx + 0.2, hy - 2.8], [hx + 0.4, hy - 1.8], [hx - 1.6, hy - 1.5]], m.hairLit);
+  }
+
+  if (wear === 'headband') {
+    poly(ctx, [[hx - 2.0, hy - 1.4], [hx + 1.8, hy - 1.4], [hx + 1.8, hy - 0.4], [hx - 2.0, hy - 0.4]], pal.mid);
+    poly(ctx, [[hx - 1.9, hy - 1.3], [hx + 0.2, hy - 1.3], [hx + 0.2, hy - 0.5], [hx - 1.9, hy - 0.5]], pal.lit);
+    // 脑后飘带尾端
+    poly(ctx, [[hx - 2.1, hy - 1.1], [hx - 3.4, hy - 0.2], [hx - 3.0, hy + 0.5], [hx - 1.9, hy - 0.4]], pal.shade);
+  } else if (wear === 'topknot') {
+    // 脑后小发髻
+    poly(ctx, [[hx - 2.9, hy - 1.8], [hx - 1.8, hy - 2.4], [hx - 1.6, hy - 0.9], [hx - 2.7, hy - 0.7]], hairDark, m.edge, 0.5);
+  } else if (wear === 'straw') {
+    // 宽檐草笠
+    poly(ctx, [[hx - 4.2, hy - 1.0], [hx + 4.0, hy - 1.2], [hx + 2.1, hy - 4.4], [hx - 1.9, hy - 4.4]], m.thatchMid, m.edge, 0.6);
+    poly(ctx, [[hx - 3.8, hy - 1.2], [hx - 0.2, hy - 1.4], [hx - 0.4, hy - 4.0], [hx - 1.7, hy - 4.0]], m.thatchLit);
+  } else if (wear === 'cap') {
+    // 青铜小兜鍪（和原版戈兵完全同一组数字）
+    poly(ctx, [
+      [hx - 2.3, hy - 0.6], [hx - 2.2, hy - 2.6], [hx - 0.6, hy - 3.6],
+      [hx + 1.0, hy - 3.4], [hx + 2.1, hy - 2.2], [hx + 2.0, hy - 0.7],
+    ], m.leatherMid, m.edge, 0.62);
+    poly(ctx, [[hx - 2.0, hy - 2.4], [hx - 0.6, hy - 3.4], [hx + 0.4, hy - 3.3], [hx + 0.1, hy - 1.3], [hx - 2.0, hy - 1.2]], m.leatherLit);
+    poly(ctx, [[hx - 2.3, hy - 1.1], [hx + 2.1, hy - 1.1], [hx + 2.1, hy - 0.3], [hx - 2.3, hy - 0.3]], m.bronzeMid, m.edge, 0.45);
+    poly(ctx, [[hx - 2.2, hy - 1.0], [hx + 0.3, hy - 1.0], [hx + 0.3, hy - 0.4], [hx - 2.2, hy - 0.4]], m.bronzeLit);
+    poly(ctx, [[hx - 0.5, hy - 3.9], [hx + 0.5, hy - 3.9], [hx + 0.4, hy - 3.2], [hx - 0.4, hy - 3.2]], m.bronzeLit);
+  }
+
+  return { hx, hy };
+}
+
+/* ================================================================== */
+/* 5. 手臂与握持                                                      */
+/* ================================================================== */
+
+/**
+ * 一条伸向目标点的手臂。
+ *
+ * @param sx,sy 肩部起点（一般在 -14 ~ -14.8 之间）
+ * @param tx,ty 手的位置
+ * @param shade 用背光肤色（后手臂）还是受光肤色（前手臂）
+ */
+function armTo(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  shade = false,
+): void {
+  const skin = shade ? m.skinShade : m.skinLit;
+  const wx = (sx + tx) / 2 + (ty > sy ? 0.6 : -0.3);
+  const wy = (sy + ty) / 2;
+  poly(ctx, [[sx, sy], [sx + 1.4, sy + 0.5], [tx + 0.3, ty + 0.5], [tx - 0.8, ty - 0.6]], skin, m.edge, 0.52);
+  poly(ctx, [[sx + 0.1, sy + 0.1], [sx + 0.8, sy + 0.4], [wx, wy], [wx - 0.5, wy - 0.3]], skin);
+}
+
+/** 握东西的那只手（一个小圆，按在武器杆上）。 */
+function grip(ctx: CanvasRenderingContext2D, m: ReturnType<typeof bronzeMat>, x: number, y: number, r = 1.05): void {
+  ctx.fillStyle = m.skinLit;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/* ================================================================== */
+/* 6. 青铜兵器                                                        */
+/* ================================================================== */
+
+/**
+ * 长矛 / 戈 / 剑 之类的**杆状兵器**统一入口：先画暗边，再画杆，再画一道受光亮脊。
+ *
+ * @param ax,ay 杆尾（脚下那头）
+ * @param bx,by 杆头
+ * @param thick 杆粗（1.0 细矛 / 1.35 长矛 / 1.6 粗杆）
+ */
+function shaft(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  ax: number, ay: number,
+  bx: number, by: number,
+  thick = 1.15,
+): void {
+  strokeSeg(ctx, ax, ay, bx, by, m.edge, thick + 0.85);
+  strokeSeg(ctx, ax, ay, bx, by, m.woodDark, thick);
+  strokeSeg(ctx, ax + 0.25, ay - 0.2, bx - 0.2, by - 0.2, m.woodLit, 0.45);
+}
+
+/**
+ * 矛尖：沿着杆的方向延伸出的三棱铜镞。
+ *
+ * @param tipX,tipY 杆头坐标
+ * @param dx,dy     杆的方向单位向量（指向矛尖）
+ * @param len       镞长（3.5 短矛 / 5 长矛）
+ */
+function spearTip(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  tipX: number, tipY: number,
+  dx: number, dy: number,
+  len = 4.4,
+): void {
+  const px = -dy;
+  const py = dx;
+  const end: readonly [number, number] = [tipX + dx * len, tipY + dy * len];
+  const l: readonly [number, number] = [tipX + dx * 1.0 + px * 1.15, tipY + dy * 1.0 + py * 1.15];
+  const r: readonly [number, number] = [tipX + dx * 1.0 - px * 1.15, tipY + dy * 1.0 - py * 1.15];
+  poly(ctx, [[tipX - dx * 0.4, tipY - dy * 0.4], l, end, r], m.bronzeShade, m.edge, 0.55);
+  poly(ctx, [[tipX - dx * 0.4, tipY - dy * 0.4], l, end], m.bronzeLit);
+}
+
+/** 完整的一支青铜长矛（杆 + 麻绳缠扎 + 铜镞）。 */
+function spear(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  ax: number, ay: number,
+  bx: number, by: number,
+  thick = 1.15,
+  tipLen = 4.4,
+): void {
+  const dx0 = bx - ax;
+  const dy0 = by - ay;
+  const len = Math.hypot(dx0, dy0) || 1;
+  const ux = dx0 / len;
+  const uy = dy0 / len;
+  shaft(ctx, m, ax, ay, bx, by, thick);
+  // 麻绳缠扎
+  const px = -uy;
+  const py = ux;
+  strokeSeg(ctx, bx - ux * 1.0 + px * 0.9, by - uy * 1.0 + py * 0.9, bx - ux * 1.0 - px * 0.9, by - uy * 1.0 - py * 0.9, m.hempMid, 1.25);
+  spearTip(ctx, m, bx, by, ux, uy, tipLen);
+}
+
+/** 青铜短剑（三段：刃身 + 受光棱 + 护手），默认竖握、刃尖朝上。 */
+function sword(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  hx: number, hy: number,
+  angle = -1.15,
+  len = 11,
+): void {
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  const px = -dy * 0.95;
+  const py = dx * 0.95;
+  const base: readonly [number, number] = [hx + dx * 1.6, hy + dy * 1.6];
+  const tip: readonly [number, number] = [hx + dx * len, hy + dy * len];
+  poly(ctx, [base, [base[0] + px, base[1] + py], tip, [tip[0] - px * 0.15, tip[1] - py * 0.15]], m.bronzeShade, m.edge, 0.5);
+  poly(ctx, [base, [base[0] + px * 0.45, base[1] + py * 0.45], [tip[0], tip[1]], [base[0] - px * 0.05, base[1] - py * 0.05]], m.bronzeLit);
+  // 护手
+  strokeSeg(ctx, hx - 1.3, hy, hx + 1.4, hy - 0.3, m.bronzeMid, 1.5);
+}
+
+/** 青铜战斧（短柄 + 单面斧刃），`angle` 是斧柄方向（-1.4 约等于竖直向上偏左）。
+ *
+ * 注意：`hx,hy` 是**手的位置**，柄从手往上长到刃、往下只留一小截。
+ * 所以柄头就在手上方 len 处；柄尾不到 -2.5，别画太长，否则会拖到地上。
+ */
+function axe(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  hx: number, hy: number,
+  angle = -1.4,
+  len = 11,
+): void {
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  const tipX = hx + dx * len;
+  const tipY = hy + dy * len;
+  // 柄：手上方到刃、手下只露 1.6（握把在柄中上段，符合挥斧的握法）
+  shaft(ctx, m, hx - dx * 1.6, hy - dy * 1.6, tipX, tipY, 1.15);
+  const px = -dy;
+  const py = dx;
+  // 斧刃贴着柄头，朝杆的**右侧**鼓出去；刃背仍与杆相连，不会飘
+  poly(ctx, [
+    [tipX - px * 0.9 + dx * 0.6, tipY - py * 0.9 + dy * 0.6],
+    [tipX + px * 3.2 + dx * 0.2, tipY + py * 3.2 + dy * 0.2],
+    [tipX + px * 4.6 - dx * 1.6, tipY + py * 4.6 - dy * 1.6],
+    [tipX + px * 4.2 - dx * 4.2, tipY + py * 4.2 - dy * 4.2],
+    [tipX + px * 2.4 - dx * 4.6, tipY + py * 2.4 - dy * 4.6],
+    [tipX + px * 0.9 - dx * 2.2, tipY + py * 0.9 - dy * 2.2],
+  ], m.bronzeMid, m.edge, 0.55);
+  // 受光的刃面
+  poly(ctx, [
+    [tipX + px * 1.0 - dx * 0.4, tipY + py * 1.0 - dy * 0.4],
+    [tipX + px * 3.1 - dx * 0.6, tipY + py * 3.1 - dy * 0.6],
+    [tipX + px * 4.1 - dx * 2.0, tipY + py * 4.1 - dy * 2.0],
+    [tipX + px * 2.6 - dx * 2.6, tipY + py * 2.6 - dy * 2.6],
+  ], m.bronzeLit);
+  // 柄头小铜箍，把刃和杆在视觉上钉住
+  poly(ctx, [
+    [tipX - px * 1.2, tipY - py * 1.2],
+    [tipX + px * 1.2, tipY + py * 1.2],
+    [tipX + px * 1.2 - dx * 1.4, tipY + py * 1.2 - dy * 1.4],
+    [tipX - px * 1.2 - dx * 1.4, tipY - py * 1.2 - dy * 1.4],
+  ], m.bronzeShade, m.edge, 0.4);
+}
+
+/* ================================================================== */
+/* 7. 弓与箭                                                          */
+/* ================================================================== */
+
+/**
+ * 反曲大弓（拉满弦 + 搭箭）。
+ *
+ * @param hx,hy   持弓手位置
+ * @param drawX,drawY 拉弦手位置
+ * @param scale   弓的大小（1 = 原版弓手那种大弓）
+ */
+function bow(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  hx: number, hy: number,
+  drawX: number, drawY: number,
+  scale = 1,
+): void {
+  const s = scale;
+  const bowTopX = hx - 0.8 * s;
+  const bowTopY = hy - 8.6 * s;
+  const bowBotX = hx - 1.6 * s;
+  const bowBotY = hy + 7.6 * s;
+  const bowMidX = hx + 2.2 * s;
+
+  // 弦
+  ctx.beginPath();
+  ctx.moveTo(bowTopX, bowTopY);
+  ctx.lineTo(drawX, drawY);
+  ctx.lineTo(bowBotX, bowBotY);
+  ctx.strokeStyle = 'rgba(244, 238, 222, 0.85)';
+  ctx.lineWidth = 0.65;
+  ctx.stroke();
+
+  // 弓臂：暗边 → 暖木 → 受光脊
+  for (const [col, w] of [[m.edge, 1.5], [m.woodMid, 0.95], [m.woodLit, 0.4]] as const) {
+    ctx.beginPath();
+    ctx.moveTo(bowTopX, bowTopY);
+    ctx.quadraticCurveTo(bowMidX + 1.0 * s, hy - 2.8 * s, hx + 1.0 * s, hy);
+    ctx.quadraticCurveTo(bowMidX + 0.6 * s, hy + 2.8 * s, bowBotX, bowBotY);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  // 搭在弦上的箭
+  strokeSeg(ctx, drawX, drawY, hx + 1.4 * s, hy - 0.2, m.woodMid, 0.8);
+  poly(ctx, [[hx + 1.4 * s, hy - 0.2], [hx + 2.6 * s, hy - 0.9], [hx + 2.4 * s, hy + 0.5]], m.bronzeMid, m.edge, 0.35);
+}
+
+/** 背在身后的箭袋（露出三支白羽箭尾）——弓手最有辨识度的一件。 */
+function quiver(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  lean: number,
+  scale = 1,
+): void {
+  const s = scale;
+  poly(ctx, [[-4.8 * s + lean, -16.8 * s], [-3.0 * s + lean, -17.4 * s], [-1.2 * s, -10.8 * s], [-3.0 * s, -10.4 * s]], m.leatherDark, m.edge, 0.55);
+  poly(ctx, [[-4.6 * s + lean, -16.7 * s], [-3.5 * s + lean, -17.1 * s], [-2.0 * s, -11.0 * s], [-2.9 * s, -10.8 * s]], m.leatherLit);
+  strokeSeg(ctx, -4.6 * s + lean, -17.1 * s, -5.6 * s + lean, -19.2 * s, m.woolLit, 1.0 * s);
+  strokeSeg(ctx, -3.9 * s + lean, -17.3 * s, -4.7 * s + lean, -19.6 * s, m.woolMid, 1.0 * s);
+  strokeSeg(ctx, -3.2 * s + lean, -17.4 * s, -3.8 * s + lean, -19.4 * s, m.woolLit, 0.9 * s);
+}
+
+/* ================================================================== */
+/* 8. 盾                                                              */
+/* ================================================================== */
+
+/**
+ * 阵营纹样：一条横带 + 一个色块。用在盾面、披风、旗帜上，提供"这是谁"的远景读数。
+ *
+ * @param kind 'bar' 横带 / 'patch' 方块 / 'chevron' 人字
+ */
+export function drawBronzeCrest(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: ReturnType<typeof bronzeMat>,
+  cx: number, cy: number,
+  w: number, h: number,
+  kind: 'bar' | 'patch' | 'chevron' = 'bar',
+): void {
+  if (kind === 'bar') {
+    poly(ctx, [[cx - w / 2, cy - h / 2], [cx + w / 2, cy - h / 2], [cx + w / 2, cy + h / 2], [cx - w / 2, cy + h / 2]], pal.mid, m.edge, 0.35);
+    poly(ctx, [[cx - w / 2, cy - h / 2], [cx, cy - h / 2], [cx, cy + h / 2], [cx - w / 2, cy + h / 2]], pal.lit);
+  } else if (kind === 'patch') {
+    poly(ctx, [[cx - w / 2, cy - h / 2], [cx + w / 2, cy - h / 2], [cx + w / 2, cy + h / 2], [cx - w / 2, cy + h / 2]], pal.mid);
+  } else {
+    poly(ctx, [
+      [cx - w / 2, cy + h / 2], [cx, cy - h / 2], [cx + w / 2, cy + h / 2],
+      [cx + w / 4, cy + h / 2], [cx, cy - h / 6], [cx - w / 4, cy + h / 2],
+    ], pal.mid);
+  }
+}
+
+export type BronzeShieldShape = 'round' | 'oval' | 'rect';
+
+/**
+ * 盾（青铜包边 + 皮革或木面 + 阵营纹样）。
+ *
+ * @param shape 'round' 圆盾（希腊式）/ 'oval' 椭圆盾 / 'rect' 方盾（罗马式）
+ * @param r     半径或半宽
+ */
+export function drawBronzeShield(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: ReturnType<typeof bronzeMat>,
+  cx: number, cy: number,
+  r: number,
+  shape: BronzeShieldShape = 'round',
+  crest: 'bar' | 'patch' | 'chevron' = 'bar',
+): void {
+  if (shape === 'round') {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r, r * 0.92, 0, 0, Math.PI * 2);
+    ctx.fillStyle = m.leatherMid;
+    ctx.fill();
+    ctx.strokeStyle = m.bronzeMid;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // 受光的一侧弧面
+    ctx.beginPath();
+    ctx.ellipse(cx - r * 0.18, cy - r * 0.18, r * 0.62, r * 0.56, 0, Math.PI * 0.85, Math.PI * 1.55);
+    ctx.strokeStyle = m.bronzeLit;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    drawBronzeCrest(ctx, pal, m, cx, cy, r * 0.9, r * 0.34, crest);
+  } else if (shape === 'oval') {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r, r * 1.35, 0, 0, Math.PI * 2);
+    ctx.fillStyle = m.leatherMid;
+    ctx.fill();
+    ctx.strokeStyle = m.bronzeShade;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    drawBronzeCrest(ctx, pal, m, cx, cy, r * 1.1, r * 0.4, crest);
+  } else {
+    poly(ctx, [[cx - r, cy - r * 1.3], [cx + r, cy - r * 1.3], [cx + r, cy + r * 1.3], [cx - r, cy + r * 1.3]], m.leatherMid, m.bronzeShade, 1.4);
+    // 罗马式弧形边
+    poly(ctx, [[cx - r, cy - r * 1.3], [cx + r, cy - r * 1.3], [cx + r, cy - r * 1.0], [cx - r, cy - r * 1.0]], m.bronzeMid);
+    drawBronzeCrest(ctx, pal, m, cx, cy, r * 1.1, r * 0.42, crest);
+  }
+}
+
+/* ================================================================== */
+/* 9. 护具（叠在躯干之上）                                            */
+/* ================================================================== */
+
+/**
+ * 胫甲 / 绑腿 / 护肩 这类**叠在已画好的部位上**的小件。
+ *
+ * @param kind 'greaves' 胫甲（小腿铜板）/ 'bracer' 护腕 / 'pauldron' 护肩
+ */
+export function drawBronzeArmor(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  kind: 'greaves' | 'bracer' | 'pauldron',
+  x: number, y: number,
+  w = 2.4,
+): void {
+  if (kind === 'greaves') {
+    poly(ctx, [[x - w / 2, y - 2.2], [x + w / 2 + 0.2, y - 2.0], [x + w / 2 - 0.2, y + 0.3], [x - w / 2, y + 0.1]], m.bronzeMid, m.edge, 0.4);
+    poly(ctx, [[x - w / 2 + 0.2, y - 2.0], [x + 0.1, y - 1.9], [x - 0.1, y + 0.1], [x - w / 2 + 0.2, y + 0.1]], m.bronzeLit);
+  } else if (kind === 'bracer') {
+    poly(ctx, [[x - w / 2, y - 1.4], [x + w / 2, y - 1.1], [x + w / 2, y + 1.1], [x - w / 2, y + 1.4]], m.bronzeMid, m.edge, 0.4);
+    poly(ctx, [[x - w / 2 + 0.2, y - 1.2], [x - 0.1, y - 1.1], [x - 0.1, y + 1.0], [x - w / 2 + 0.2, y + 1.2]], m.bronzeLit);
+  } else {
+    poly(ctx, [[x - w, y], [x - w * 0.5, y - 1.8], [x + w * 0.7, y - 1.5], [x + w, y + 0.4], [x, y + 1.4], [x - w + 0.3, y + 1.0]], m.bronzeMid, m.edge, 0.45);
+    poly(ctx, [[x - w * 0.5, y - 1.5], [x + w * 0.5, y - 1.3], [x + w * 0.1, y - 0.2], [x - w * 0.6, y - 0.1]], m.bronzeLit);
+  }
+}
+
+/* ================================================================== */
+/* 10. 成套把手：一次拿到上面所有零件                                  */
+/* ================================================================== */
+
+/**
+ * 拿到这套零件。每个新兵种的 `paint` 开头调一次就行。
+ *
+ * 形状和 `Era2Mat` 那套"m"参数一样：都是第一个参数传色板、后面传几何。
+ */
+export function bronzeParts(m: ReturnType<typeof bronzeMat>) {
+  return {
+    mat: m,
+    shadow: (ctx: CanvasRenderingContext2D, cx = 2.0, cy = 0.6, rx = 4.7, ry = 2.0) => shadow(ctx, cx, cy, rx, ry),
+    legs: (ctx: CanvasRenderingContext2D, stride = 0.9, kneel = false) => legs(ctx, m, stride, kneel),
+    torso: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o: BronzeTorsoOpts = {}) => torso(ctx, pal, m, o),
+    head: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o: BronzeHeadOpts = {}) => head(ctx, pal, m, o),
+    armTo: (ctx: CanvasRenderingContext2D, sx: number, sy: number, tx: number, ty: number, shade = false) => armTo(ctx, m, sx, sy, tx, ty, shade),
+    grip: (ctx: CanvasRenderingContext2D, x: number, y: number, r = 1.05) => grip(ctx, m, x, y, r),
+    shaft: (ctx: CanvasRenderingContext2D, ax: number, ay: number, bx: number, by: number, thick = 1.15) => shaft(ctx, m, ax, ay, bx, by, thick),
+    spear: (ctx: CanvasRenderingContext2D, ax: number, ay: number, bx: number, by: number, thick = 1.15, tipLen = 4.4) => spear(ctx, m, ax, ay, bx, by, thick, tipLen),
+    spearTip: (ctx: CanvasRenderingContext2D, tx: number, ty: number, dx: number, dy: number, len = 4.4) => spearTip(ctx, m, tx, ty, dx, dy, len),
+    sword: (ctx: CanvasRenderingContext2D, hx: number, hy: number, angle = -1.15, len = 11) => sword(ctx, m, hx, hy, angle, len),
+    axe: (ctx: CanvasRenderingContext2D, hx: number, hy: number, angle = -1.4, len = 13) => axe(ctx, m, hx, hy, angle, len),
+    bow: (ctx: CanvasRenderingContext2D, hx: number, hy: number, drawX: number, drawY: number, scale = 1) => bow(ctx, m, hx, hy, drawX, drawY, scale),
+    quiver: (ctx: CanvasRenderingContext2D, lean = 0.3, scale = 1) => quiver(ctx, m, lean, scale),
+    shield: (ctx: CanvasRenderingContext2D, pal: TeamClothPalette, cx: number, cy: number, r: number, shape: BronzeShieldShape = 'round', crest: 'bar' | 'patch' | 'chevron' = 'bar') => drawBronzeShield(ctx, pal, m, cx, cy, r, shape, crest),
+    armor: (ctx: CanvasRenderingContext2D, kind: 'greaves' | 'bracer' | 'pauldron', x: number, y: number, w = 2.4) => drawBronzeArmor(ctx, m, kind, x, y, w),
+    /** 直接画多边形（兜底用） */
+    poly: (ctx: CanvasRenderingContext2D, pts: ReadonlyArray<readonly [number, number]>, fill: string, stroke?: string, lw?: number) => poly(ctx, pts, fill, stroke ?? m.edge, lw),
+  };
+}
+
+/** 尺寸基准：新兵种登记进 `ERA1_MOD_UNIT_SPECS` 时照这个抄。 */
+export const BRONZE_SPEC_BASELINE = {
+  /** 单人步兵 */
+  infantry: { hitTop: 26, ringRx: 9.8, ringRy: 4.2 },
+  /** 拿长兵器的（戈、长矛），头顶更高 */
+  polearm: { hitTop: 29, ringRx: 9.8, ringRy: 4.2 },
+  /** 持大盾的，光环略宽 */
+  shield: { hitTop: 27, ringRx: 10.4, ringRy: 4.4 },
+  /** 战车 / 攻城槌这类大件 */
+  vehicle: { hitTop: 32, ringRx: 12.2, ringRy: 5.2, barY: 5.6 },
+  /** 水面单位（必须 waterUnit: true，否则会画陆地光环） */
+  water: { hitTop: 26, waterUnit: true, barY: 6.0 },
+  /** 建筑 */
+  building: { hitTop: 30, ringRx: 11.6, ringRy: 5.0, barY: 5.8 },
+} as const;
+
+/** 这个文件的 `paint` 签名（和 `AngledUnitPainter` 一致，方便直接登记）。 */
+export type BronzePartPainter = (ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts) => void;
+
+/* ================================================================== */
+/* 11. 身材：同一套零件换比例                                          */
+/* ================================================================== */
+
+/**
+ * 青铜兵种的身体类型。
+ *
+ * **为什么要这个**：同一个时代的兵如果都长得一样高，玩家在棋盘上分不清。
+ * 原版已经靠"武器"拉开差距了（戈 vs 弓 vs 木矛），但新兵种里有很多
+ * "武器也差不多"的（投石兵 / 标枪兵 / 努比亚弓手都是远程），
+ * 所以再加一层**体型差**：矮壮的投石兵、纤细的弓手、宽肩的斧手。
+ *
+ * 每个类型给出的是：整体缩放 + 上身宽度系数 + 头的相对位置。
+ * 用法见 `bodyPlan()` 和下面的 `withBody()`。
+ */
+export type BronzeBodyType =
+  /** 标准壮年男子（原版戈兵那种） */
+  | 'regular'
+  /** 矮壮敦实：个头矮、肩宽、腿短——投石兵、工匠 */
+  | 'stocky'
+  /** 纤细修长：个头中等、肩窄——弓手、轻装侦察 */
+  | 'lithe'
+  /** 高大魁梧：个头高、肩极宽——战斧手、重甲 */
+  | 'burly';
+
+export interface BronzeBodyPlan {
+  /** 整体缩放（1 = 原版比例） */
+  scale: number;
+  /** 上身横向加宽量（正数变宽、负数变窄），直接加在 x 上 */
+  shoulder: number;
+  /** 头发/头饰相对基准 y 的偏移（负数更矮的头） */
+  headDrop: number;
+}
+
+/** 取某个体型的具体数值。 */
+export function bodyPlan(type: BronzeBodyType = 'regular'): BronzeBodyPlan {
+  switch (type) {
+    case 'stocky':
+      return { scale: 0.93, shoulder: 0.7, headDrop: 0.6 };
+    case 'lithe':
+      return { scale: 0.97, shoulder: -0.4, headDrop: 0.2 };
+    case 'burly':
+      return { scale: 1.06, shoulder: 1.0, headDrop: -0.4 };
+    default:
+      return { scale: 1, shoulder: 0, headDrop: 0 };
+  }
+}
+
+/**
+ * 把一段"画人"的代码包进某个体型里。
+ *
+ * ```ts
+ * function paintSlinger(ctx, pal, opts) {
+ *   withBody(ctx, 'stocky', (plan) => {
+ *     const p = bronzeParts(bronzeMat(opts.dim === true));
+ *     p.shadow(ctx, 2.0, 0.6, 4.7, 2.0);
+ *     p.legs(ctx, 0.95);
+ *     p.torso(ctx, pal, { lean: 0.4, shoulder: plan.shoulder });
+ *     ...
+ *   });
+ * }
+ * ```
+ *
+ * 注意：**投影要在 `withBody` 里面画**，这样它才会跟着一起缩放。
+ */
+export function withBody(
+  ctx: CanvasRenderingContext2D,
+  type: BronzeBodyType,
+  draw: (plan: BronzeBodyPlan) => void,
+): void {
+  const plan = bodyPlan(type);
+  ctx.save();
+  ctx.scale(plan.scale, plan.scale);
+  draw(plan);
+  ctx.restore();
+}
+
