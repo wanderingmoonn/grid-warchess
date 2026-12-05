@@ -40,7 +40,16 @@ export const supply: LevelDef = {
     citiesB: [],
   },
   seats: { count: 2, cityless: ['B'] },
-  setup: { startEra: 1, firstSide: 'A', gold: { A: 165, B: 0 }, fog: false },
+  /*
+   * 开局 100 金（2026-12-05 从 165 降下来）。
+   *
+   * 用户："数值上可以降低到 100，这也是防呆设计，避免乱花钱。"
+   *
+   * 165 金开局 + 57 金/回合，玩家在第一回合就能造 6 个兵，一路碾压过去，
+   * 这一课"钱要算着花"的分量就没了。100 金只够造两个便宜兵，
+   * 想多造就得等收入到账——**这就是这一课要让人体会的东西**。
+   */
+  setup: { startEra: 1, firstSide: 'A', gold: { A: 100, B: 0 }, fog: false },
   deploy: {
     A: [{ type: 'militia', x: 3, y: 3 }, { type: 'farmer', x: 4, y: 5 }],
     B: [

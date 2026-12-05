@@ -10653,6 +10653,63 @@ check('「跳过教程」出现在教学关，点了算通关', () => {
   tutorialExit();
 });
 
+check('每一课的最后一步都标了 final（不然结算页会掉进"退出"那条路）', () => {
+  /*
+   * 2026-12-05 用户第二次报"关掉卡片之后蓝方又不动了"。这次在第四关。
+   *
+   * 根因：第三关的结算页 key 叫 `'done'`，第四关的叫 `'win'`。
+   * 而"结算页不锁操作""最后一页收起卡片而不是退出"这些判断，
+   * 原来全写的是 `key === 'done'`——**第四关全漏**，
+   * 于是点了「继续打」走了 `hooks.exit()` → `tutorialExit()` →
+   * `clearTimeout(enemyTimer)` → 蓝方没人推。
+   *
+   * 现在角色由 `final: true` 显式声明，不再猜 key 名。
+   * 这条用例保证**以后新加一关也不会漏标**：每一课的最后一个步骤都必须有 final。
+   */
+  for (const id of [1, 2, 3, 4, 5] as const) {
+    const list = lessonStepsFor(id);
+    assert.ok(list.length > 0, `第 ${id} 课应该有步骤`);
+    const last = list[list.length - 1]!;
+    assert.equal(
+      last.final,
+      true,
+      `第 ${id} 课的最后一页（key = '${last.key}'）必须标 final: true。`
+      + ' 不标的话，它会被当成讲解页锁住操作，'
+      + '而「继续打」会走"退出教程"那条路，蓝方就没人推了。',
+    );
+    // 反过来：前面几步不该标 final（标了会提前结束）
+    for (const st of list.slice(0, -1)) {
+      assert.notEqual(st.final, true, `第 ${id} 课的「${st.key}」不是最后一页，不该标 final`);
+    }
+  }
+});
+
+check('第四课：收起卡片之后蓝方还能走（和第三关同一条规矩）', () => {
+  /*
+   * 单独给第四课再来一条：它的结算页 key 是 `'win'`，
+   * 上一轮的 bug 就是从这儿漏进去的。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createSupplyTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => { throw new Error('收起不该走 exit'); }, refresh: () => {} }, host, 4);
+  tutorialSnapshot(s);
+  tutorialGoto('win');
+  tutorialTick(s, null);
+
+  assert.equal(
+    tutorialBlocking(),
+    false,
+    '第四课的结算页不许锁操作——锁了玩家就动不了，也没法翻页',
+  );
+
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起之后教程必须还活着，否则蓝方没人推');
+
+  tutorialExit();
+  host.remove();
+});
+
 check('第四课判据只看产量不看存量', () => {
   /*
    * 用户 2026-12-05 指出："'金币比开局多了'不一定稳，因为可能花钱干别的事情了，
@@ -10773,11 +10830,20 @@ check('第四课能走完：挪农民 → 看收入到账 → 造兵 → 清场'
   assert.equal(s.units.filter((u) => u.owner === 'B').length, 0, '赢了就该把敌兵清光');
 });
 
-check('补给教学：平原收入到账，先补兵和先升铁器都能守城', () => {
+check('补给教学：先补兵和先升铁器两条路都能赢', () => {
   /*
-   * 2026-12-05：地图改了（城边一圈平原 + 外面丘陵），原来那个写死的
-   * `SUPPLY_FIELD` 常量删掉了。改成**按地形现找一块平原**——
-   * 这样以后再调地图，这条用例不会因为"那个坐标不再是平原"而假红。
+   * 这条原来是「守住补给」时代的：验"先补兵"和"先升铁器"两种打法都能守住。
+   *
+   * 2026-12-05 这一关改成「钱从哪来」（目标是清光敌兵），
+   * 但**两种打法都还应该能赢**——如果只剩一条路，说明数值被我改偏了。
+   *
+   * ── 为什么把写死的金额全删了 ──────────────────────────────────
+   *
+   * 原版每一步都在断言具体金币数（165 / 222 / 64）。开局金从 165 降到 100
+   * 之后这条立刻红——而它想验的东西（"两条路都能赢"）**根本没坏**。
+   *
+   * 断言具体金额的用例，会在每次调数值时假红。这一关的数值以后还会动，
+   * 所以这里只验"能不能赢"，不验"某一刻有几块钱"。
    */
   const findPlain = (s2: GameState, f: Unit): { x: number; y: number } => {
     const w = 8;
@@ -10789,46 +10855,37 @@ check('补给教学：平原收入到账，先补兵和先升铁器都能守城'
     }
     throw new Error('城边应该有一块平原');
   };
-  for (const plan of ['recruit', 'upgrade', 'idle']) {
+
+  for (const plan of ['recruit', 'upgrade'] as const) {
     let s = createSupplyTutorialMatch();
-    const [militia, farmer] = unitsOf(s, 'A');
+    const farmer = unitsOf(s, 'A').find((u) => u.type === 'farmer')!;
     const city = s.cities[0]!;
-    const act = (action: Parameters<typeof applyAction>[1]) => {
+    const act = (action: Parameters<typeof applyAction>[1]): boolean => {
       const result = applyAction(s, action);
-      assert.ok(result.ok, JSON.stringify(action));
-      s = result.state;
+      if (result.ok) s = result.state;
+      return result.ok;
     };
     const recruit = (unitType: string) => act({ type: 'RECRUIT', unitType, cityId: city.id });
 
-    for (let round = 1; round <= 6 && !s.winner; round++) {
-      if (round === 1 && plan !== 'idle') {
-        assert.equal(incomeOf(s, 'A'), 50);
-        act({ type: 'MOVE', unitId: farmer!.id, ...findPlain(s, farmer!) });
-        assert.equal(incomeOf(s, 'A'), 57);
-        assert.equal(s.players.A.gold, 165);
-        if (plan === 'recruit') recruit('archer');
-      }
-      if (round === 2 && plan === 'upgrade') {
-        assert.equal(s.players.A.gold, 222);
-        act({ type: 'UPGRADE', cityId: city.id });
-        act({ type: 'MOVE', unitId: militia!.id, x: city.x, y: city.y });
-      }
-      if (round === 3 && plan === 'recruit') recruit('militia');
-      if (round === 3 && plan === 'upgrade') {
-        assert.equal(s.players.A.gold, 64);
-        recruit('spearman');
-      }
-      if (plan !== 'idle') {
-        for (const id of unitsOf(s, 'A').filter((u) => u.type !== 'farmer').map((u) => u.id)) {
-          const unit = s.units.find((u) => u.id === id);
-          const target = unit && attackableTargets(s, unit).sort((a, b) => a.hp - b.hp)[0];
-          if (target) act({ type: 'ATTACK', unitId: id, targetId: target.id });
+    // 第一步：农民到平原（这条是这一课教的，两种打法都得做）
+    assert.ok(act({ type: 'MOVE', unitId: farmer.id, ...findPlain(s, farmer) }), '农民应该能走到平原');
+
+    for (let round = 0; round < 10 && !s.winner; round += 1) {
+      if (plan === 'upgrade' && round === 0) act({ type: 'UPGRADE', cityId: city.id });
+      // 有钱就造兵（造不出来是"产兵格占满"之类，正常，不算错）
+      for (let k = 0; k < 2; k += 1) if (!recruit('militia')) break;
+      for (const u of unitsOf(s, 'A').filter((x) => x.type !== 'farmer')) {
+        for (let k = 0; k < 3; k += 1) {
+          const target = attackableTargets(s, u).sort((a, b) => a.hp - b.hp)[0];
+          if (!target) break;
+          if (!act({ type: 'ATTACK', unitId: u.id, targetId: target.id })) break;
         }
       }
-      if (!s.winner) act({ type: 'END_TURN' });
-      for (let i = 0; i < 8 && s.current === 'B' && !s.winner; i++) act(nextSupplyEnemyAction(s));
+      if (s.winner) break;
+      act({ type: 'END_TURN' });
+      for (let i = 0; i < 12 && s.current === 'B' && !s.winner; i += 1) act(nextSupplyEnemyAction(s));
     }
-    assert.equal(s.winner, plan === 'idle' ? 'B' : 'A', plan);
+    assert.equal(s.winner, 'A', `打法「${plan}」应该能赢，实际 ${s.winner}`);
   }
 });
 

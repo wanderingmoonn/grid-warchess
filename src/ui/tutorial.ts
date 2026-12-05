@@ -103,6 +103,20 @@ interface Step {
   body: (c: Ctx) => string;
   /** 返回 true = 这一步做到了。没有 done 的是纯讲解，等玩家点「继续」 */
   done?: (c: Ctx, s: Snap) => boolean;
+  /**
+   * 这一页是**结算页**（最后那一页，只报结果、不要求玩家做动作）。
+   *
+   * ── 为什么要显式声明，而不是靠 `key === 'done'` 猜 ──────────────
+   *
+   * 2026-12-05 踩了：第三关的结算页 key 叫 `'done'`，第四关的叫 `'win'`。
+   * 而"结算页不锁操作""最后一页给继续""结算页收起卡片"这三处判断
+   * 全都写的是 `key === 'done'`——**第四关三处全漏**，
+   * 表现就是"关掉卡片之后蓝方不动了"（走了退出那条路）。
+   *
+   * 靠 key 字符串判断"这一页是什么角色"，加一关就漏一次。
+   * 现在改成由作者显式标 `final: true`：**角色写在数据上，不写在名字里**。
+   */
+  final?: boolean;
   /** 要高亮的格子 */
   mark?: (c: Ctx) => Array<{ x: number; y: number }>;
   /** 要高亮的面板元素（CSS 选择器） */
@@ -391,6 +405,7 @@ const BASICS_STEPS: Step[] = [
   },
   {
     key: 'done',
+    final: true,
     title: '赢了',
     body: () => '城是你的了。下一关练两支兵怎么配合。',
   },
@@ -448,6 +463,7 @@ const CROSSING_STEPS: Step[] = [
   },
   {
     key: 'done',
+    final: true,
     title: '打完了',
     body: ({ state }) => state.winner === ME
       ? '两个敌兵都清掉了，弓手也保住了。\n'
@@ -546,6 +562,7 @@ const BUILD_STEPS: Step[] = [
   },
   {
     key: 'done',
+    final: true,
     /*
      * 这一页要分三种情况说，**不能只有"赢"和"输"两种**（2026-12-05 用户报的）。
      *
@@ -704,6 +721,7 @@ const SUPPLY_STEPS: Step[] = [
   },
   {
     key: 'win',
+    final: true,
     title: '把两个敌兵清掉',
     body: ({ state }) => state.winner === ME
       ? '清场了。这一课要记住的是：\n'
@@ -758,6 +776,7 @@ const COUNTER_STEPS: Step[] = [
   },
   {
     key: 'done',
+    final: true,
     title: '打退了骠骑兵',
     body: ({ state }) => state.winner === ME
       ? '骠骑兵倒了。够不着你的兵才该去输出——这就是交换比。' + checkpointNote(state)
@@ -1094,7 +1113,7 @@ export function tutorialBlocking(): boolean {
    *       问题是我也没有继续的按钮。"
    *
    * 死锁是怎么形成的：
-   *   · 这一页 `key === 'done'`，它**没有 `done` 谓词**（它是结算页，不是动作页）；
+   *   · 这一页是结算页（`final: true`），它**没有 `done` 谓词**（不是动作页）；
    *   · 于是 `!step.done` 成立 → 锁住所有动作；
    *   · 而 `next.hidden = Boolean(step.done) || isLast` → 最后一页没有「继续」；
    *   · 结果：动不了、也翻不了页，只能点结束回合，永远出不来。
@@ -1102,7 +1121,7 @@ export function tutorialBlocking(): boolean {
    * 结算页本来就该是"看结果"的，玩家在上面还能继续下棋才对
    * （尤其是这一关的 `done` 页可能就是"这一关还没结束"，那就更得让他打）。
    */
-  if (step.key === 'done') return false;
+  if (step.final) return false;
   return !step.done;
 }
 
@@ -1198,7 +1217,7 @@ const ENEMY_ACTIONS: Partial<Record<TutorialLesson, (s: GameState) => Action>> =
 const FAIL_TITLES: Partial<Record<TutorialLesson, string>> = {
   2: '弓手阵亡',
   3: '全军覆没',
-  4: '补给城失守',
+  4: '没打下来',
   5: '全军覆没',
 };
 
@@ -1333,7 +1352,7 @@ function paint(
          *
          * 现在改成收起：卡片藏起来、教程在后台接着跑，蓝方照常被推着走。
          */
-        if (steps[stepIndex]?.key === 'done' && !state.winner) {
+        if (steps[stepIndex]?.final && !state.winner) {
           tutorialCollapse();
           hooks?.refresh?.();
           return;
@@ -1404,7 +1423,7 @@ function paint(
   card.querySelector('.tut-body')!.textContent = override ?? step.body({ state, selectedId, tile });
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;
   const done = card.querySelector<HTMLButtonElement>('[data-tut="done"]')!;
-  const isLast = step.key === 'done';
+  const isLast = step.final === true;
   const nextLesson = failed || no === undefined ? undefined : parseTutorialLesson(String(no + 1));
   const lessonButton = card.querySelector<HTMLButtonElement>('[data-tut="lesson"]')!;
   /*
