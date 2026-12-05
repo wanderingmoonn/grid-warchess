@@ -4457,6 +4457,37 @@ test('冲锋不再穿甲', () => {
   assert.equal(dmg, 0, '冲锋的伤害应该被护甲挡住，而不是变成真实伤害');
 });
 
+test('伤害阶段顺序：魔法吃金刚不坏，真元不吃', () => {
+  /*
+   * 2026-12-05（2-3）这里改错过两次，两次都不报错、只是数字悄悄变了：
+   *
+   *   · 放到 `trueDamage`(1000) 之后 → **魔法躲过减伤**，
+   *     体修被法师打成全额（36 而不是 18）
+   *   · 放到魔法之前 → 金刚不坏连魔法一起减，报 `14 !== 13`
+   *
+   * `body-ward.ts` 里写的语义是「**只减物理 + 魔法那一段，真元不吃**」，
+   * 所以顺序必须是：
+   *
+   *     物理扣甲 → 魔法/元素/护壁 → 减伤(800) → 真伤(1000)
+   *
+   * 这条用例用真的体修 + 真的法师，直接盯这个顺序。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core', 'cultivation'] });
+  s.units = [];
+
+  const mage = place2(s, 'A', 'archmage', 5, 5);
+  const body = place2(s, 'B', 'body-cultivator', 6, 5);
+
+  /* 满血：金刚不坏的基础减免 30% */
+  const full = computeDamage(s, mage, body);
+  /* 残血 20%：跳到最高一档 50%，数字必须比满血时更小 */
+  body.hp = Math.round(maxHpOf(s, body) * 0.2);
+  const low = computeDamage(s, mage, body);
+
+  assert.ok(full > 0, '法师得打得出伤害，否则比不出来');
+  assert.ok(low < full, `魔法要吃到金刚不坏的减伤（满血 ${full} → 残血 ${low}）`);
+});
+
 test('魔法搬进奇想包之后：预览的魔法段和实际打出来的一致', () => {
   /*
    * 2026-12-05 加（方案 2-2）。

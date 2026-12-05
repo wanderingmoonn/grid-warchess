@@ -3865,9 +3865,12 @@ export function computeDamage(
   // 游骑（半人马）
   runBound(damageHooks, ctx, { from: DAMAGE_STAGE.rangeFlat, to: DAMAGE_STAGE.postRange });
 
-  // 魔法之前
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postRange, to: DAMAGE_STAGE.postMagic });
-  
+  /*
+   * 防空 / 对空（挂 `postRange`，"先翻倍再减护甲"）。
+   * 上界写 `damageTakenMul`：800 那段是"最终减伤"，必须排在下面所有伤害之后。
+   */
+  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postRange, to: DAMAGE_STAGE.damageTakenMul });
+
   if (!city) {
     let dmg = ctx.damage;
     for (const e of activeExpansions(s)) {
@@ -3902,29 +3905,25 @@ export function computeDamage(
   ctx.damage = Math.max(0, ctx.damage - ctx.armor);
 
   /*
-   * ── 魔法段 / 属性倍率：已经搬到奇想包（2026-12-05）────────────
+   * ── 魔法段 / 元素倍率 / 同源护壁：都在奇想包里（2026-12-05）──────
    *
-   * 这两步**只有奇想包才用得上**（134 个兵种里 0 个基础兵带魔攻/属性），
-   * 现在由 `ExpansionHooks.extraTrueDamage` 在下面「真实伤害」之后一次算完
-   * （奇想包那边是 `fantasyExtraTrueDamage`）。
+   * 这三步原来在这，现在由 `ExpansionHooks.extraTrueDamage` 在「真实伤害」
+   * 之后一次算完（奇想包那边是 `fantasyExtraTrueDamage`）。
    *
-   * 顺序仍然是「加魔法 → 乘元素 → 乘护壁」，只是执行位置从这挪到了那。
+   * 2026-12-05（2-3）连**阶段枚举**也删了（`postMagic` / `postElement` /
+   * `elementMul`）——它们一个能力都没挂，留着只是路标，写着"这里曾经算魔法"。
    *
-   * ⚠️ 删这两步的同时必须让钩子接上，否则法师直接不会打人。
-   * 而且**不能两边都留**——那样魔法会算两遍。
+   * 删完之后的阶段链：
+   *
+   *     rangeFlat → postRange(610) → damageTakenMul(800) → extraTrueDamage
+   *       → trueDamage(1000) → 反击/过桥折减
+   *
+   * ⚠️ 三处边界不能动（都是踩过才知道的）：
+   *   1. 防空/对空挂 `postRange`（"先翻倍再减护甲"），`runBound` 左闭右开，
+   *      所以必须有一条 `from: postRange` 来跑它们；
+   *   2. **不能**把 `from` 提到 `rangeFlat`——那会把 `rangeFlat` 上的能力重复跑；
+   *   3. 上界写 `damageTakenMul` 而不是 `trueDamage`，否则 800 那段会被算进"魔法之前"。
    */
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postMagic, to: DAMAGE_STAGE.postElement });
-
-  // 属性之后、同源护壁之前
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.postElement, to: DAMAGE_STAGE.elementMul });
-
-  // 同源护壁（至尊法师）：挨的是和自己**当前属性**同一路的伤害，只吃一半。
-  // 放在弱点/抗性之后、反击折减之前：它说的是"这一路的伤害对我打对折"。
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.elementMul, to: DAMAGE_STAGE.trueDamage });
-
-  // 真实伤害阶段
-  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.trueDamage });
-
   /*
    * 扩展追加（2026-12-04 新增，`ExpansionHooks.extraTrueDamage`）。
    *
@@ -3932,9 +3931,15 @@ export function computeDamage(
    * 走这里而不是能力，是为了让**兵种的 `abilities` 里不多一条东西**——
    * 否则规则书会"数值印一列、能力又印一条"，自定义兵种时还多看到一个能力。
    *
-   * 位置：真实伤害能力钩子之后、反击/过桥折减之前。
-   * 所以它加的这段**照旧吃那两个折减**，和原来的魔法段一样——这是刻意的：
-   * 搬到哪都不该偷偷变强。
+   * ── 位置（2026-12-05 修正）────────────────────────────────
+   *
+   *   物理扣甲 → 减伤(800) → **这里（魔法/元素/护壁）** → 真伤(1000) → 反击/过桥折减
+   *
+   * 一开始放在「真伤之后」，结果是金刚不坏(800) 把魔法也减了，
+   * 表现成"体修被法师打不动"（`14 !== 13`）。**魔法要在减伤之后、真伤之前**，
+   * 和搬走之前的位置一致。
+   *
+   * 它加的这段**照旧吃反击/过桥折减**，和原来的魔法段一样——搬到哪都不该偷偷变强。
    *
    * **攻城也要调**（2026-12-05 修）。
    * 一开始写了 `if (!city)` 跳过攻城，结果是「法师攻城等于没带兵」——
@@ -3958,6 +3963,24 @@ export function computeDamage(
       }
     }
   }
+
+  /*
+   * ── 最终减伤（800）：金刚不坏这类。──
+   *
+   * 语义（`body-ward.ts` 里写死的）：**减"物理 + 魔法"那一段，真元不吃**。
+   * 所以它必须排在**魔法之后、真伤之前**：
+   *
+   *     物理扣甲 → 魔法/元素/护壁（扩展钩子）→ 减伤(800) → 真伤(1000)
+   *
+   * 2026-12-05（2-3）这里改错过两次，都是顺序问题：
+   *   · 第一次放到 `trueDamage` 之后 → 魔法躲过减伤，**体修被法师打成 36（全额）**
+   *   · 第二次放到魔法之前 → 金刚不坏连魔法一起减，`14 !== 13`
+   * 两次都不报错，只是数字悄悄变了。
+   */
+  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.damageTakenMul, to: DAMAGE_STAGE.trueDamage });
+
+  // 真实伤害阶段（1000）：真元这类"最后加、不吃减伤"
+  runBound(damageHooks, ctx, { from: DAMAGE_STAGE.trueDamage });
 
   if (!city && isCounter) {
     ctx.damage = Math.max(0, Math.round(ctx.damage * CONFIG.counterAttackRatio));
