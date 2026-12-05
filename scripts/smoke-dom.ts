@@ -739,6 +739,45 @@ check('布局契约：窄屏/矮屏的开局面板能滚（样式表里那三条
   );
 });
 
+/**
+ * 结束行动按钮那块磨砂底，**不许挂在 `footer-main` 自己身上**。
+ *
+ * 2026-12-05 用户报"有时候看不到右下角的结束回合，但鼠标能点那个位置"。
+ * 截图复核证实是真的没画出来（布局盒、elementFromPoint 都正常，像素上却是空的），
+ * 复现条件是"引导卡被拖动过"。逐个排除 z-index / overflow 都无效，
+ * **只有去掉这一层的 backdrop-filter 按钮才回来**——拖动时 Chromium 会重新合成
+ * 那张卡片所在的层，这个 fixed + backdrop-filter 的元素没被重新合成，整块不画。
+ *
+ * 现在磨砂改由 `::before` 承载（和 `.side-drawer::before` 一样）。
+ * jsdom 不做渲染，这条只能钉"样式表里那两条声明去哪了"——
+ * 但这就够：只要有人把 backdrop-filter 挪回本体，这条就会红。
+ */
+check('结束行动按钮的磨砂底挂在 ::before 上，本体不许有 backdrop-filter', () => {
+  const blockOf = (sel: string): string => {
+    const i = css.indexOf(sel);
+    if (i < 0) return '';
+    const open = css.indexOf('{', i);
+    const close = css.indexOf('}', open);
+    return open < 0 || close < 0 ? '' : css.slice(open + 1, close);
+  };
+  const own = blockOf('.side-drawer .side-footer .footer-main {');
+  const glass = blockOf('.side-drawer .side-footer .footer-main::before');
+
+  assert.ok(own.length > 0, '找不到结束行动按钮那一层的样式，选择器是不是改了？');
+  assert.ok(
+    !/backdrop-filter/.test(own),
+    '结束行动按钮本体又挂上 backdrop-filter 了——拖动引导卡之后它会整个不画（见这条用例的注释）',
+  );
+  assert.ok(
+    /backdrop-filter:\s*blur/.test(glass),
+    '磨砂底应当由 ::before 承载（inset:0 + backdrop-filter），别把效果整个删掉',
+  );
+  assert.ok(
+    /position:\s*absolute/.test(glass) && /inset:\s*0/.test(glass),
+    '::before 要撑满本体：position:absolute + inset:0',
+  );
+});
+
 check('浓雾扩展：视野外的地形和敌城都不渲染', () => {
   // 两档雾的区别要守住：
   //   基础规则 —— 雾只遮单位，地形永远画出来，视野外只是压暗（.tile.out）；

@@ -1804,7 +1804,28 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     box-shadow: none;
   }
 
-  /* 结束行动按钮独立常驻视口右下角（不随右上角抽屉开合跳动） */
+  /*
+   * 结束行动按钮独立常驻视口右下角（不随右上角抽屉开合跳动）。
+   *
+   * ── 2026-12-05：磨砂改由 `::before` 承载，**这一层不许挂 backdrop-filter** ──
+   *
+   * 用户报的现象：有时候右下角的「结束行动」看不见，但鼠标点那个位置
+   * 还能结束回合。截图复核证实是**真的没画出来**——不是被盖住：
+   * 布局盒完整（y 906~966，视口高 982）、`elementFromPoint` 命中的就是
+   * 这个按钮，可像素上那块是纯背景色。
+   *
+   * 复现条件：**引导卡被拖动过之后**。同一块区域，没拖过有按钮、拖过就没了。
+   *
+   * 定位过程：把 `z-index` 调到 60（比引导卡的 75 还低，没用）、
+   * 把引导卡的 z-index 降到 1（没用）、把 `.side` 的 overflow 改成
+   * visible（没用）——**只有去掉这里的 `backdrop-filter`，按钮立刻画出来**
+   * （对照图 md5 从 `0e7a…` 变成 `0d87…`，其余三种改法的 md5 完全没变）。
+   *
+   * 原因：拖动卡片时 Chromium 会把 `body` 下那张卡提成独立合成层，
+   * 而这个 fixed + backdrop-filter 的元素在 `#app` 里、层级又低，
+   * 重排之后它的模糊背景没被重新合成，整块就不画了。
+   * 磨砂保留，只是换一层承载——和 `.side-drawer::before` 早就在用的写法一致。
+   */
   .side-drawer .side-footer .footer-main {
     position: fixed;
     right: 16px;
@@ -1816,8 +1837,18 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     border-radius: 14px;
     background: var(--hud-glass);
     box-shadow: var(--hud-shadow);
+  }
+
+  /* 磨砂底：撑满 footer-main，盖在本体下面。不吃点击，不影响按钮 */
+  .side-drawer .side-footer .footer-main::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
+    pointer-events: none;
   }
 
   .side-drawer:not([data-context='idle']) {
