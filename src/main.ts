@@ -3695,6 +3695,11 @@ function onBoardClick(e: Event): void {
 
     if (boardOperation.buildPlan) {
       const plan = boardOperation.buildPlan;
+      // 和地球那处同一个拦法（第三课目前只在 10×14 的地球图上，这里留着对称）
+      if (tutorial.tutorialOn() && !tutorial.tutorialAllowsBuild(state, at.x, at.y)) {
+        toast('这一课只学一件事：把塔盖在亮着的格子旁边，挡在敌人来路上');
+        return;
+      }
       const built = dispatch({
         type: 'BUILD',
         unitId: plan.unitId,
@@ -4031,6 +4036,17 @@ function onBoardClick(e: Event): void {
   // 正在选址：点哪儿就让建造者在那儿开工
   if (boardOperation.buildPlan) {
     if (!coords) return;
+    /*
+     * 第三课「造建筑」：塔只能盖在敌人必经的那一段。
+     *
+     * 盖到别处塔就打不到人，"让塔自己开火"那一步会一直等下去，而教程不倒退。
+     * 和"走过去"那一步同一个道理：把会让后面的课断掉的位置直接拦在门外，
+     * 比在文案里喊"请盖在那儿"可靠。
+     */
+    if (tutorial.tutorialOn() && !tutorial.tutorialAllowsBuild(state, coords.x, coords.y)) {
+      toast('这一课只学一件事：把塔盖在亮着的格子旁边，挡在敌人来路上');
+      return;
+    }
     const ok = dispatch({
       type: 'BUILD',
       unitId: boardOperation.buildPlan.unitId,

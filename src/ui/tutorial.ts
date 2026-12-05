@@ -96,7 +96,11 @@ interface Snap {
 
 interface Step {
   key: string;
-  title: string;
+  /**
+   * 卡片标题。给字符串是常态；给函数是为了**按局面换标题**——
+   * 结算页那一页要知道"打完了 / 兵没了 / 还没打完"三种情况（见 `BUILD_STEPS` 的 `done`）。
+   */
+  title: string | ((c: Ctx) => string);
   body: (c: Ctx) => string;
   /** 返回 true = 这一步做到了。没有 done 的是纯讲解，等玩家点「继续」 */
   done?: (c: Ctx, s: Snap) => boolean;
@@ -179,12 +183,66 @@ function allowedDestinations(s: GameState): Array<{ x: number; y: number }> {
   return out;
 }
 
-/** 这一步允不允许落在这个格子上（只在「走过去」那一步设限） */
+/**
+ * 第三课「造建筑」：工兵这一步允许走到哪。
+ *
+ * ── 为什么也要拦（2026-12-05 用户报的）──────────────────────────
+ *
+ * 用户原话："这关有些缺少像第一关那样的防呆设计，玩家很可能乱造，
+ * 导致看不到教程后面的指引。"
+ *
+ * 这一关的链条比第一关长：工兵要走对地方 → 在那里动工 → 等两回合 → 塔开火。
+ * 只要中间走错一步，后面就全断了，而教程**不倒退**，玩家只能卡在那里重开。
+ *
+ * 拦的只有一点：**动工那一步，工兵只能走到"贴着预定工地"的格子**。
+ * 别的地方点不动——然后在 toast 里说清为什么。
+ * 这一点和第一关的 `allowedDestinations` 是同一个思路：
+ * 与其在文案里喊"请往上走两格"，不如直接把别的格子拦在门外。
+ */
+function allowedBuildWalk(s: GameState): Array<{ x: number; y: number }> {
+  const u = s.units.find((x) => x.owner === ME && x.type === 'laborer');
+  if (!u) return [];
+  const out: Array<{ x: number; y: number }> = [];
+  for (const i of reachableTiles(s, u).keys()) {
+    const x = i % earthW(s);
+    const y = Math.floor(i / earthW(s));
+    // 站到工地正下方那一格（(3, 9)），这样"往上盖"就是玩家看得到的方向感
+    if (x === BUILD_SITE.x && y === BUILD_SITE.y + 1) out.push({ x, y });
+  }
+  return out;
+}
+
+/** 这一步允不允许落在这个格子上 */
 export function tutorialAllowsMove(state: GameState, x: number, y: number): boolean {
   if (!active) return true;
   const step = steps[stepIndex];
-  if (!step || step.key !== 'move') return true;
-  return allowedDestinations(state).some((p) => p.x === x && p.y === y);
+  if (!step) return true;
+  // 第一课：走过去那一步只放行能贴着对手的格子
+  if (step.key === 'move') return allowedDestinations(state).some((p) => p.x === x && p.y === y);
+  // 第三课：动工那一步只放行"贴着预定工地"的格子
+  if (lesson === 3 && step.key === 'start-build') {
+    // 工地已经在了（也可能是在别处动过工）就不拦：别把已经做到的事再挡回去
+    if (state.units.some((u) => u.owner === ME && u.type === 'tower')) return true;
+    return allowedBuildWalk(state).some((p) => p.x === x && p.y === y);
+  }
+  return true;
+}
+
+/**
+ * 第三课：建造位置允不允许。
+ *
+ * 塔要盖在**敌人必经之路上**，否则它打不到人，"让塔自己开火"那一步会一直等。
+ * 放行范围是「目标格周围 1 格以内」——玩家想盖在 (2,8) 或 (4,8) 都行，
+ * 那两格同样卡在路上，塔照样能开火。
+ *
+ * 不限制"必须正对"是因为教程不该在这种事上吹毛求疵；只挡住那些
+ * **明显会让后面的课断掉**的位置（比如盖到城边上，敌人在另一头）。
+ */
+export function tutorialAllowsBuild(_state: GameState, x: number, y: number): boolean {
+  if (!active || lesson !== 3) return true;
+  const step = steps[stepIndex];
+  if (step?.key !== 'start-build') return true;
+  return Math.abs(x - BUILD_SITE.x) + Math.abs(y - BUILD_SITE.y) <= 1;
 }
 
 function snapOf(s: GameState): Snap {
@@ -411,7 +469,7 @@ const BUILD_STEPS: Step[] = [
     body: () => '先把一件事说清楚：建筑也是单位。\n'
       + '它站在格子上、有血有条，会被打、会被拆，和士兵一样。\n'
       + '区别只有两个：它自己不会走动；\n'
-      + '而箭塔这种带「自动攻击」的建筑，不占你的行动——回合开始时它会自己开火。',
+      + '而箭塔这种带「反应攻击」的建筑，能在敌人进入射程时自动开火，是优质防御建筑。',
   },
   {
     key: 'make-laborer',
@@ -468,12 +526,37 @@ const BUILD_STEPS: Step[] = [
   },
   {
     key: 'done',
-    title: '打完了',
-    body: ({ state }) => state.winner === ME
-      ? '清场了。这一关的三件事：\n'
-        + '建筑也是单位（有血、会被打）；造建筑要工兵，工兵也得从城里造；\n'
-        + '建造要投点数，一回合投不完就分两回合。' + checkpointNote(state)
-      : '你的兵全倒了。重试时记住：先把塔盖起来，它比民兵打得远。',
+    /*
+     * 这一页要分三种情况说，**不能只有"赢"和"输"两种**（2026-12-05 用户报的）。
+     *
+     * 用户："我明明还没输，什么单位都没死，突然判'你的兵全打完了'。"
+     *
+     * 原来这里写成二选一（`winner === ME ? 赢 : 输`），可"没赢"里还包含
+     * "还在打"这一大块。更糟的是：**这一关的引擎根本不会判负**
+     * （B 方没有城，`checkWinner` 里没有能判 B 赢的条件），
+     * 所以那句话永远是错的——玩家打赢之前翻到这一页，就会看到"你的兵全倒了"。
+     *
+     * 现在按现场读数分三档：
+     *   ① 赢了 → 总结
+     *   ② 兵真的没了 → 才说输
+     *   ③ 都还没发生 → 说"还在打"，并且告诉他现在该干什么
+     */
+    title: ({ state }) => (state.winner === ME ? '打完了'
+      : unitsOf(state, ME).length === 0 ? '你的兵没了' : '还没打完'),
+    body: ({ state }) => {
+      if (state.winner === ME) {
+        return '清场了。这一关的三件事：\n'
+          + '建筑也是单位（有血、会被打）；造建筑要工兵，工兵也得从城里造；\n'
+          + '建造要投点数，一回合投不完就分两回合。' + checkpointNote(state);
+      }
+      if (unitsOf(state, ME).length === 0) {
+        return '你的兵没了。重试时记住：先把塔盖起来，它比民兵打得远。';
+      }
+      // 还在打：说清楚"这一关什么时候算完"，别让人以为已经结束了
+      return '这一关要**把两个敌兵清掉**才算完。\n'
+        + '现在还没清完——按「结束回合」，塔和民兵会继续打。\n'
+        + '要是觉得打不动了，可以先造个兵补上来。';
+    },
   },
 ];
 
@@ -601,6 +684,17 @@ function checkpointNote(state: GameState): string {
 }
 
 const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: BUILD_STEPS, 4: SUPPLY_STEPS, 5: COUNTER_STEPS };
+
+/**
+ * 取某一课的步骤数组（**只读**，给用例用）。
+ *
+ * 有了它，用例可以直接调某一步的 `title` / `body` 函数去验文案，
+ * 不必先"点按钮翻到那一页"——中间几步有 `done` 条件，点不过去，
+ * 硬点会验到别的东西（2026-12-05 写用例时踩到的）。
+ */
+export function lessonStepsFor(id: TutorialLesson): readonly Step[] {
+  return LESSON_STEPS[id];
+}
 let steps = BASICS_STEPS;
 let lesson: TutorialLesson = 1;
 
@@ -952,8 +1046,10 @@ function paint(
   const failed = state.winner === 'B';
   card.querySelector('.tut-step')!.textContent = lesson === 1
     ? `第 ${stepIndex + 1} / ${steps.length} 步` : `新手教程 · 第 ${lesson} 关`;
+  const stepTitle = typeof step.title === 'function'
+    ? step.title({ state, selectedId, tile }) : step.title;
   card.querySelector('.tut-title')!.textContent = failed && lesson !== 1
-    ? FAIL_TITLES[lesson] ?? '失败了' : step.title;
+    ? FAIL_TITLES[lesson] ?? '失败了' : stepTitle;
   card.querySelector('.tut-body')!.textContent = override ?? step.body({ state, selectedId, tile });
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;
   const done = card.querySelector<HTMLButtonElement>('[data-tut="done"]')!;

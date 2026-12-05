@@ -69,6 +69,8 @@ import {
   tutorialStep,
   tutorialTick,
   lessonOfGuide,
+  lessonStepsFor,
+  tutorialAllowsBuild,
 } from '../src/ui/tutorial.ts';
 import { createBasicsTutorialMatch } from '../src/core/tutorial-basics-run.ts';
 import { CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
@@ -10062,6 +10064,86 @@ check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全�
     1,
     `"对方"只能出现一次（第二次就是重复），实际：${asB}`,
   );
+});
+
+check('造建筑教学：塔只能盖在敌人来路上（盖到别处后面的课会断）', () => {
+  /*
+   * 2026-12-05 用户报的："这关缺少像第一关那样的防呆设计，玩家很可能乱造，
+   * 导致看不到教程后面的指引。"
+   *
+   * 这一关的链条比第一关长：工兵走对 → 在那里动工 → 等两回合 → 塔开火。
+   * 中间任一步走偏，后面就全断，而教程**不倒退**，玩家只能重开。
+   *
+   * 拦住的是"塔盖在打不到人的地方"——那时候"让塔自己开火"那一步会一直等。
+   * 放行范围：目标格周围 1 格（盖在 (2,8)/(4,8) 也行，同样卡在路上）。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  // 走到「找个地方动工」那一步（第 1 步是讲解，点继续能过）
+  const next = (): HTMLElement | null => doc.querySelector<HTMLElement>('.tut-card [data-tut="next"]:not([hidden])');
+  next()?.click();
+  // 第二步（先造个工兵）有 done 条件，点不过去——直接把它做到：造一个奴隶
+  const city = s.cities.find((c) => c.owner === 'A')!;
+  const r = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'laborer' });
+  assert.ok(r.ok, '应该能造出奴隶');
+  tutorialTick(r.state, null);
+  tutorialTick(r.state, null);
+  // 现在应该到「找个地方动工」（或者还在那一步的判定里），总之这一步开始生效
+  const allowed = (x: number, y: number) => tutorialAllowsBuild(r.state, x, y);
+
+  assert.ok(allowed(BUILD_SITE.x, BUILD_SITE.y), '亮着的那格（(3,8)）当然该放行');
+  assert.ok(allowed(BUILD_SITE.x - 1, BUILD_SITE.y), '(2,8) 也该放行——同样卡在路上');
+  assert.ok(allowed(BUILD_SITE.x + 1, BUILD_SITE.y), '(4,8) 也该放行');
+  assert.ok(!allowed(1, 1), '盖到棋盘另一头会打不到人，必须拦住');
+  assert.ok(!allowed(BUILD_SITE.x, BUILD_SITE.y + 5), '盖到城边上也拦——敌人从远处来，塔够不着');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('造建筑教学：没输的时候不许说「你的兵没了」', () => {
+  /*
+   * 2026-12-05 用户报："我明明还没输，什么单位都没死，突然判'你的兵全打完了'。"
+   *
+   * 根因：结算那一页原来写成 `winner === ME ? 赢 : 输` 的二选一，
+   * 可"没赢"里还有一大块是"还在打"。更糟的是**这一关的引擎根本不会判负**
+   * （B 方没城，`checkWinner` 里没有能判 B 赢的条件），
+   * 所以那句"你的兵全倒了"永远是错的——玩家打到一半翻到那页就会看到。
+   *
+   * 现在按现场分三档：赢了 / 兵真的没了 / 还在打。
+   * 这条用例守的是第三档：**活着就说还在打**。
+   */
+  /*
+   * 不靠点按钮翻页（中间几步有 `done` 条件，点不过去）。直接读那一步的
+   * `title` / `body` 函数——它们是纯函数，喂一个"还没赢、兵还在"的局面就行。
+   *
+   * 这样验的正是那句文案本身，不受"能不能点到那一页"干扰。
+   */
+  const BUILD_DONE_STEP = lessonStepsFor(3).find((st) => st.key === 'done')!;
+  assert.ok(BUILD_DONE_STEP, '第三课应该有一页 key 是 done 的结算页');
+
+  // 局面：一个兵没死、也没赢（开局原样）
+  const alive = createBuildTutorialMatch();
+  assert.equal(alive.winner, null, '开局不该有输赢');
+  assert.ok(alive.units.filter((u) => u.owner === 'A').length > 0, '开局我方应该有兵');
+
+  const ctx = { state: alive, selectedId: null, tile: null };
+  const title = typeof BUILD_DONE_STEP.title === 'function' ? BUILD_DONE_STEP.title(ctx) : BUILD_DONE_STEP.title;
+  const body = BUILD_DONE_STEP.body(ctx);
+  assert.notEqual(title, '你的兵没了', `一个兵都没死，标题不该说兵没了（实际：${title}）`);
+  assert.doesNotMatch(body, /兵全倒|兵没了|重试/, `正文不许说兵死了或让人重试（实际：${body.slice(0, 60)}）`);
+  assert.equal(title, '还没打完', `应该显示"还没打完"，实际：${title}`);
+
+  // 反过来：兵真的没了，才该说兵没了
+  const wiped = { ...alive, units: alive.units.filter((u) => u.owner !== 'A') };
+  const wipedCtx = { state: wiped, selectedId: null, tile: null };
+  const wipedTitle = typeof BUILD_DONE_STEP.title === 'function' ? BUILD_DONE_STEP.title(wipedCtx) : BUILD_DONE_STEP.title;
+  assert.equal(wipedTitle, '你的兵没了', `兵真没了才该这么说，实际：${wipedTitle}`);
 });
 
 check('造建筑教学：造工兵 → 动工 8/16 → 下一回合建成 → 塔自己开火', () => {
