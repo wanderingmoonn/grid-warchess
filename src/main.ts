@@ -157,6 +157,7 @@ import { bindReplayFileInput } from './ui/replay-file-input.ts';
 import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation.ts';
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
+import { highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
 import {
   actionFeedback, actionMovePath, cityAttackAt, collectHpDrops, combatForecastHtml, combatResultCues,
@@ -1382,6 +1383,26 @@ function tutorialMarksOf(): {
 }
 
 /**
+ * 教程的圈 + 剧情卡片的圈，合成一份。
+ *
+ * 剧情卡的圈是**格子坐标**，而渲染层要的是**下标**（`y * w + x`），
+ * 所以在这里换算一次。换算放这里而不是放进 `story-card.ts`：
+ * 那个文件只管"圈谁"，不知道棋盘多宽——那是核心的口径（`state.w`）。
+ */
+function tutorialMarksWithStory(): {
+  tutorialTiles: number[];
+  tutorialCityId: string | null;
+  tutorialOwnCityId: string | null;
+} {
+  const base = tutorial.tutorialOn()
+    ? tutorialMarksOf()
+    : { tutorialTiles: [] as number[], tutorialCityId: null, tutorialOwnCityId: null };
+  if (!storyCardMarks.length) return base;
+  const extra = storyCardMarks.map((p) => p.y * state.w + p.x);
+  return { ...base, tutorialTiles: [...base.tutorialTiles, ...extra] };
+}
+
+/**
  * 贴图清单是异步的：**第一帧一定还没有它**。
  *
  * 所以不能在启动时拉一次就完事——那一刻还没有渲染入口，拉到了也没人重画，
@@ -1546,7 +1567,11 @@ function render(): void {
      * 新手教程的圈和城里红框。走渲染参数而不是渲染完再贴 class：
      * 棋盘每帧重建、首帧还在 rAF 里，贴上去的那一下经常白贴（城市红框就是这么丢的）。
      */
-    ...(tutorial.tutorialOn() ? tutorialMarksOf() : {}),
+    /*
+     * 新手教程的圈 / 剧情卡片的圈，都走这一层（2026-12-05 步 3.8 合的）。
+     * 两者不会同时出现：剧情卡是整屏遮罩，开卡的时候教程那套本来就在底下。
+     */
+    ...(tutorial.tutorialOn() || storyCardMarks.length ? tutorialMarksWithStory() : {}),
   };
   /*
    * 画**当前这一张**图。
@@ -1558,6 +1583,7 @@ function render(): void {
    */
   const scopedView = activeBoardView(view);
   const scopedUi = boardUiFor(boardUi, activeBoardId);
+
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
@@ -1723,6 +1749,87 @@ function render(): void {
       setTimeout(() => { if (tutorial.tutorialOn()) render(); }, 0);
     }
   }
+  /*
+   * 剧情卡片（2026-12-05 步 3.8）：战报里有没有"该弹还没弹"的 card。
+   *
+   * 放在 render 末尾而不是"事件执行完"那里，是因为触发点太多：
+   * 走一步、结束回合、电脑走棋、事件刷兵之后都可能刚触发一条。
+   * 每次 render 检查一次最省心（战报没变时只是一次长度和字段判断）。
+   *
+   * 复盘、观战、看别人存档时**不弹**：那些不是"我正在经历的剧情"。
+   */
+  if (!replay && !watching()) maybeShowStoryCard();
+}
+
+/**
+ * 弹一张剧情卡（如果有没看过的话）。
+ *
+ * 一次只弹一张：多张同时触发时排队，关掉一张之后 `render()` 会挑出下一张。
+ * 卡片本身不进 `GameState`，关掉之后只在本机记一笔"看过了"——
+ * 所以刷新页面不会重复弹，换台机器会重看一遍（这是对的）。
+ */
+function maybeShowStoryCard(): void {
+  if (storyCardOpen) return;
+  if (typeof document === 'undefined') return;
+  const card = nextUnseenCard(state);
+  if (!card) return;
+  storyCardOpen = card.key;
+  presentStoryCard(card);
+}
+
+let storyCardOpen: string | null = null;
+
+/**
+ * 把卡片画出来，等玩家点「继续」。
+ *
+ * 为什么用**整屏遮罩**而不是像新手引导那样浮在底部：剧情卡是要人一定看见的，
+ * 底部浮层玩家可以一直不看它直接下棋。新手引导的卡片浮在底部是因为它要
+ * 一边看棋盘一边跟着做；剧情卡没有"一边做"这回事。
+ */
+function presentStoryCard(card: StoryCard): void {
+  const mask = document.createElement('div');
+  mask.className = 'story-card-mask';
+  mask.setAttribute('role', 'dialog');
+  mask.setAttribute('aria-modal', 'true');
+
+  /*
+   * 圈出来的格子：交给棋盘渲染层画（`BoardUi.tutorialMarks` 那条路）。
+   * 这里只把格子算出来，真正画在 `render` 里。
+   */
+  storyCardMarks = highlightTiles(state, card.highlight);
+
+  const box = document.createElement('div');
+  box.className = 'story-card-box';
+  const title = card.title ?? state.config.level?.name ?? '';
+  box.innerHTML = `
+    ${title ? `<div class="story-card-title">${escapeHtml(title)}</div>` : ''}
+    <div class="story-card-text">${escapeHtml(card.text)}</div>
+    <div class="story-card-foot">
+      <button class="btn btn-primary" type="button" data-story-card="ok">继续</button>
+    </div>`;
+  mask.appendChild(box);
+
+  const close = (): void => {
+    mask.remove();
+    markCardSeen(card.key);
+    storyCardMarks = [];
+    storyCardOpen = null;
+    render();
+  };
+  box.querySelector<HTMLButtonElement>('[data-story-card="ok"]')!.addEventListener('click', close);
+  // 点遮罩本身也算"我知道了"——不这样的话手机上点外面没反应，玩家会以为卡死
+  mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
+  document.body.appendChild(mask);
+  box.querySelector<HTMLButtonElement>('[data-story-card="ok"]')!.focus();
+  // 圈出来的格子要真的画出来，得让棋盘重画一次
+  render();
+}
+
+/** 当前剧情卡要圈的格子（画在棋盘上）。没有卡时是空的 */
+let storyCardMarks: Array<{ x: number; y: number }> = [];
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
 const boardRotation = createBoardRotation({

@@ -466,6 +466,7 @@ import { auditSkillDecls, effectHandlerOf, implOf, implOfSkillId, registerEffect
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
 import { run as runChapter } from './tests/chapter.test.ts';
+import { run as runStoryCard } from './tests/story-card.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
@@ -23764,6 +23765,8 @@ runSpace();
 runAngledSmoke();
 // 关卡主线路线图（章 / 节点 / 进度）：纯数据 + 纯函数，见 `tests/chapter.test.ts`
 runChapter();
+// 剧情卡片（`card` 事件动作 + 界面侧的去重/圈人）
+runStoryCard();
   runRoguelike();
 
 console.log('\n搜打撤：装备与 3 格');

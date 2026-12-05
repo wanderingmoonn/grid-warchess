@@ -995,6 +995,93 @@ await shot(`02-setup-${tag}`);
  * 而关卡页是它的一个页签，得先点进去。要看路线图时跑
  * `node --experimental-strip-types scripts/ui-shot.ts levels`。
  */
+/*
+ * 剧情卡片（2026-12-05 步 3.8）：写一张带 `card` 事件的关，看卡弹不弹。
+ *
+ * 单独一个场景：卡片是"开一局之后才有"的东西，和关卡页那组不是一路。
+ */
+if (ARGS.includes('story-card')) {
+  const { createMatch: mk, DEFAULT_CONFIG: dc } = await import('../src/core/setup.ts');
+  const { validateLevel } = await import('../src/core/level.ts');
+  const level = {
+    id: 'level:story-card-demo', version: 1, name: '剧情卡片演示',
+    map: {
+      id: 'levelmap:story-card-demo', name: '剧情卡片演示', source: 'builtin',
+      w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '.'.repeat(12)),
+      citiesA: [{ x: 2, y: 9 }], citiesB: [{ x: 8, y: 2 }],
+    },
+    seats: { count: 2 },
+    setup: { startEra: 1, firstSide: 'A', fog: false },
+    events: [
+      {
+        id: 'open', when: { kind: 'turn', at: 1 },
+        // 圈敌人那一方（B）的城：验证 highlight 走的是"按局面找"不是写死坐标
+        do: [{ kind: 'card', title: '敌军压境', text: '北岸来了一支队伍。高亮框住的就是他们的营寨——打掉它就赢了。', highlight: { kind: 'city', seat: 'B' } }],
+      },
+    ],
+  };
+  const checked = validateLevel(level);
+  if (!checked.ok) throw new Error('演示关没过校验：' + (checked.errors ?? []).join(' / '));
+  const scene = mk({ ...dc, expansionIds: [], level: checked.level, aiOpponent: false, aiAlly: false }, 20261205);
+  await evaluate(`(() => {
+    localStorage.clear();
+    localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))});
+  })()`);
+  await goto(BASE + '?loadSave=1' + theme);
+  await sleep(900);
+  const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
+  if (titleOpen) await click('[data-title="continue"]');
+  await sleep(900);
+  const shown = await evaluate(`(() => {
+    const box = document.querySelector('.story-card-box');
+    return box ? { title: box.querySelector('.story-card-title')?.textContent ?? '', text: box.querySelector('.story-card-text')?.textContent ?? '' } : null;
+  })()`);
+  if (!shown) throw new Error('剧情卡片没有弹出来');
+  const marks = await evaluate(`(() => {
+    // 斜俯视走的是 canvas，格子高亮画在画布上。数一下画布上有没有琥珀色像素
+    const c = document.querySelector('#board canvas');
+    if (!c) return { err: 'no canvas' };
+    const ctx = c.getContext('2d');
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let amber = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      // #bd760d 描边 / #f3c35930 填充：红高、绿中、蓝低
+      if (d[i] > 150 && d[i + 1] > 90 && d[i + 1] < 200 && d[i + 2] < 70 && d[i + 3] > 40) amber += 1;
+    }
+    /*
+     * 分左右两半各数一次：B 家的城在右（x=8），A 家在左（x=2）。
+     * 只数琥珀描边色（#bd760d 附近），填充太淡数不出来。
+     */
+    let leftAmber = 0, rightAmber = 0;
+    for (let y = 0; y < c.height; y += 1) {
+      for (let x = 0; x < c.width; x += 1) {
+        const i = (y * c.width + x) * 4;
+        const on = d[i] > 160 && d[i + 1] > 95 && d[i + 1] < 185 && d[i + 2] < 80 && d[i + 3] > 120;
+        if (!on) continue;
+        if (x < c.width / 2) leftAmber += 1; else rightAmber += 1;
+      }
+    }
+    return { canvas: c.width + 'x' + c.height, amber, leftAmber, rightAmber };
+  })()`);
+  console.log('  诊断 marks:', JSON.stringify(marks));
+  console.log('  卡片：', shown.title, '/', shown.text.slice(0, 24) + '…');
+  await shot(`19-story-card-${tag}`);
+  // 关掉卡片单拍一张棋盘，专门看圈有没有画上（卡在的时候遮罩压暗，看不清）
+  await click('[data-story-card="ok"]');
+  await sleep(400);
+  await shot(`19c-marks-${Date.now()}`);
+  // 已经点过继续了，确认它不再弹
+  await sleep(500);
+  const still = await evaluate(`!!document.querySelector('.story-card-box')`);
+  if (still) throw new Error('点了继续之后卡片还在');
+  await shot(`19b-story-card-closed-${tag}`);
+  proc.kill();
+  staticServer.close();
+  console.log('\n完成：', OUT);
+  process.exit(0);
+}
+
 if (ARGS.includes('levels')) {
   await click('[data-tab="levels"]');
   await sleep(400);

@@ -43,7 +43,7 @@ import { supply as tutorialSupply } from './tutorial-supply.ts';
 import { counter as tutorialCounter } from './tutorial-counter.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
-import type { ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
+import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
 
 /**
  * 关卡规定的一个开局兵。
@@ -174,6 +174,18 @@ export type LevelDo =
   | { kind: 'spawn'; owner: PlayerId; units: DeployUnit[] }
   /** 播报一句。写进战报，双方都能看到（`open`） */
   | { kind: 'say'; text: string }
+  /**
+   * 弹一张卡，**挡住画面等玩家点继续**（2026-12-05 步 3.8）。
+   *
+   * 和 `say` 的区别只有一条：`say` 是"往战报里加一行"，玩家一不留神就漏过去；
+   * `card` 是"挡在画面中间，不点不往下走"。**剧情演出用它**。
+   *
+   * 仍会进战报（点了继续之后还留在那里），所以它和 `say` 不是二选一：
+   * 想让人一定看见就用 `card`，想留个记录又不想打断就用 `say`。
+   *
+   * `highlight` 只写"圈谁"（`unitType` / `city`），坐标由界面按当前局面算。
+   */
+  | { kind: 'card'; text: string; title?: string; highlight?: CardHighlight }
   /** 改这一席电脑的打法（守/攻/经营/停手），AI 下一手就按它来 */
   | { kind: 'doctrine'; seat: PlayerId; strategy: 'auto' | 'rush' | 'boom' | 'hold'; targetSeat?: PlayerId }
   /**
@@ -3984,6 +3996,56 @@ function normalizeDo(
       return undefined;
     }
     return { kind: 'say', text };
+  }
+
+  if (kind === 'card') {
+    /*
+     * 弹卡（2026-12-05 步 3.8）。正文的规矩和 `say` 一样（非空、不超过 120 字），
+     * 标题更短（一行放得下）。`highlight` 只收认得的两种写法——
+     * 写错就报错而不是静默丢掉：作者会以为"我明明写了圈谁"。
+     */
+    const text = typeof a.text === 'string' ? a.text.trim() : '';
+    if (!text) {
+      errors.push(`事件「${id}」的卡片是空的`);
+      return undefined;
+    }
+    if (text.length > 120) {
+      errors.push(`事件「${id}」的卡片正文太长（最多 120 字）`);
+      return undefined;
+    }
+    const title = typeof a.title === 'string' ? a.title.trim() : '';
+    if (title.length > 24) {
+      errors.push(`事件「${id}」的卡片标题太长（最多 24 字，一行放不下）`);
+      return undefined;
+    }
+    let highlight: CardHighlight | undefined;
+    if (a.highlight !== undefined && a.highlight !== null) {
+      const h = a.highlight as Record<string, unknown>;
+      if (h.kind === 'unitType') {
+        const type = String(h.type ?? '');
+        if (!UNIT_TYPES[type]) {
+          errors.push(`事件「${id}」的卡片要圈兵种「${type}」，但没这个兵种`);
+          return undefined;
+        }
+        const owner = h.owner === undefined ? undefined : (String(h.owner).toUpperCase() as PlayerId);
+        if (owner !== undefined && !seated.includes(owner)) {
+          errors.push(`事件「${id}」的卡片要圈第 ${String(h.owner)} 家的兵，但这一关只坐 ${seated.join(' / ')}`);
+          return undefined;
+        }
+        highlight = { kind: 'unitType', type, ...(owner ? { owner } : {}) };
+      } else if (h.kind === 'city') {
+        const seat = String(h.seat ?? '').toUpperCase() as PlayerId;
+        if (!seated.includes(seat)) {
+          errors.push(`事件「${id}」的卡片要圈第 ${String(h.seat)} 家的城，但这一关只坐 ${seated.join(' / ')}`);
+          return undefined;
+        }
+        highlight = { kind: 'city', seat };
+      } else {
+        errors.push(`事件「${id}」的卡片 highlight 只支持 unitType / city，实际写了「${String(h.kind)}」`);
+        return undefined;
+      }
+    }
+    return { kind: 'card', text, ...(title ? { title } : {}), ...(highlight ? { highlight } : {}) };
   }
 
   if (kind === 'doctrine') {

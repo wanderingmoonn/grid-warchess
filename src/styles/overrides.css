@@ -2754,3 +2754,63 @@ button.chapter-node.is-done > i { color: var(--ok); }
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
+
+/* ── 剧情卡片（2026-12-05 步 3.8） ────────────────────────────────
+ *
+ * 关卡事件里写 `{ kind: 'card' }` 时弹出来。和 `.tut-card`（新手引导）的区别：
+ *   · 引导浮在底部、不挡棋盘 —— 它要玩家一边看一边跟着做；
+ *   · 这张是**整屏遮罩 + 居中** —— 剧情要人一定看见，不点不往下走。
+ *
+ * 为什么不复用 `.tut-card`：那个的定位是 `bottom: 16px`，玩家可以完全无视它
+ * 继续下棋，正好是剧情最不该有的行为。
+ */
+.story-card-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(20, 18, 15, 0.55);
+  /* 出现不要太跳：淡入 0.16s。关掉是瞬时的——不要让人等一个动画才能继续 */
+  animation: story-card-in 0.16s ease-out;
+}
+
+@keyframes story-card-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.story-card-box {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 18px 20px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.32);
+  color: var(--text);
+}
+
+.story-card-title {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.35;
+  margin-bottom: 8px;
+}
+
+.story-card-text {
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  /* 正文里的空行要能断开段落（作者可能写 "…\n\n…"） */
+  white-space: pre-wrap;
+  color: var(--text);
+}
+
+.story-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
