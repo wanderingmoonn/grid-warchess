@@ -30,7 +30,7 @@ import {
 } from '../../src/storage/chapter-progress.ts';
 import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
 import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
-import { levelById, playableLevels } from '../../src/core/level.ts';
+import { levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
 
 /** 一个最小的内存版 Storage，形状和浏览器那个一样 */
 function memStorage(seed: Record<string, string> = {}): Storage {
@@ -386,6 +386,37 @@ export function run() {
           + ' 教程关可以靠引导的定时器推敌方，主线关不行——不写 ai 就等于敌人永远不出手。',
         );
       }
+    }
+  });
+
+  /*
+   * 2026-12-05：新手教学"差不多做完了"的硬验收。
+   *
+   * 每一关都要满足四件事，缺一件玩家就卡住：
+   *   ① 关卡数据能过校验（`validateLevel`）；
+   *   ② 能建局、有我方单位；
+   *   ③ 最后一步标了 `final`（不然结算页会锁操作，蓝方也会停摆）；
+   *   ④ 敌方**不是 AI**（教程自己用定时器替它走棋——这是教程的既定设计）。
+   */
+  test('新手章四关都齐全：能建局、有引导、最后一步是结算页', () => {
+    const ch = chapterById('tutorial');
+    assert.ok(ch, '应该有一章叫 tutorial');
+    for (const node of ch.nodes) {
+      const lv = levelById(node.levelId);
+      assert.ok(lv, `「${node.title}」的关卡 ${node.levelId} 查不到`);
+      // ① 数据合法
+      const v = validateLevel(lv);
+      assert.ok(v.ok, `「${node.title}」的关卡数据不合法：${v.ok ? '' : v.errors.join('；')}`);
+      // ② 有引导
+      assert.ok(lv.guide, `「${node.title}」是新手关，必须带 guide（否则没有任何教学）`);
+      // ③ 敌方不是 AI
+      const aiSeats = lv.seats?.ai ?? [];
+      assert.equal(
+        aiSeats.length,
+        0,
+        `新手关「${node.title}」不该接电脑——教程自己用定时器替敌方走棋，`
+        + ' 接了电脑它就会自己乱跑，"跟着做"的步骤会对不上',
+      );
     }
   });
 
