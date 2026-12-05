@@ -2188,3 +2188,283 @@ export function paintBronzeRam(
 
   ctx.restore();
 }
+
+/* ================================================================== */
+/* 20. 瞭望塔（1-4）                                                   */
+/* ================================================================== */
+
+/**
+ * 青铜瞭望塔。
+ *
+ * 它和原版箭塔的区别必须一眼看出来，否则两个塔在棋盘上会混：
+ *
+ *   箭塔：**矮胖**的木质塔楼，四坡茅草顶，塔身上一排射孔，暗示"打得凶"。
+ *   瞭望塔（这个）：**又高又瘦**，塔身上部开一圈**大瞭望窗**（要看得远），
+ *     顶上是一个**空顶平台 + 火盆**，没有整块屋顶遮住视线。
+ *
+ * 数据也支持这个设计：瞭望塔视野 6、射程只有 4 ——
+ * 它是"看得远、打得近"的侦察塔，所以把"看"的部件（大窗、空顶、火盆）画足。
+ */
+export function paintBronzeWatchtower(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+
+  ctx.save();
+  ctx.scale(opts.facing, 1);
+
+  // 东南长投影（和原版建筑一致）
+  poly(ctx, [[-5.4, 0.6], [6.6, -2.2], [14.8, 1.6], [2.6, 5.0]], 'rgba(26, 21, 15, 0.34)');
+
+  // ============ ① 石砌塔基 ============
+  poly(ctx, [[-7.4, 0.2], [0.0, -3.2], [7.4, 0.2], [0.0, 3.6]], m.stoneMid, m.edge, 0.68);
+  poly(ctx, [[-7.0, 0.1], [0.0, -3.0], [0.0, 3.3]], m.stoneLit);
+  // 基座上的石块分缝
+  for (const sx of [-3.6, 0.0, 3.6]) {
+    strokeSeg(ctx, sx, 0.4, sx * 0.5, -2.2, m.edge, 0.4);
+  }
+
+  // ============ ② 塔身（高瘦的四根立柱 + X 斜撑） ============
+  /*
+   * "高瘦"是这个塔的关键：塔身高 22（原版箭塔 14），
+   * 底部收窄到 ±4.6（原版 ±5.8），这样细长的轮廓才是瞭望塔。
+   */
+  const towerTop = -24.0;
+  // 后面两根（暗）
+  strokeSeg(ctx, -4.0, -2.4, -3.2, towerTop + 1.6, m.woodDark, 2.2);
+  strokeSeg(ctx, 4.0, -2.4, 3.2, towerTop + 1.6, m.woodDark, 2.2);
+  // X 斜撑（三层，营造"高塔"的层数感）
+  for (const [y0, y1] of [[-3.0, -10.0], [-10.0, -17.0], [-17.0, -23.2]]) {
+    strokeSeg(ctx, -4.4, y0, 4.0, y1, m.woodDark, 1.15);
+    strokeSeg(ctx, 4.4, y0, -4.0, y1, m.woodMid, 1.15);
+  }
+  // 前面两根（受光）
+  strokeSeg(ctx, -4.8, 1.4, -3.8, towerTop + 0.8, m.edge, 3.0);
+  strokeSeg(ctx, -4.8, 1.4, -3.8, towerTop + 0.8, m.woodLit, 1.9);
+  strokeSeg(ctx, 4.8, 1.4, 3.8, towerTop + 0.8, m.edge, 3.0);
+  strokeSeg(ctx, 4.8, 1.4, 3.8, towerTop + 0.8, m.woodMid, 1.9);
+  // 中柱
+  strokeSeg(ctx, 0.0, 3.0, 0.0, towerTop + 2.0, m.edge, 2.2);
+  strokeSeg(ctx, 0.0, 3.0, 0.0, towerTop + 2.0, m.woodMid, 1.3);
+
+  // 横梁（每层一根，强化"高塔分层"）
+  for (const hy of [-9.6, -16.6]) {
+    strokeSeg(ctx, -4.5, hy, 0.0, hy + 1.8, m.woodLit, 1.3);
+    strokeSeg(ctx, 0.0, hy + 1.8, 4.5, hy, m.woodDark, 1.3);
+  }
+
+  // ============ ③ 瞭望平台（比塔身宽出去一圈） ============
+  const deckY = towerTop + 0.6;
+  // 平台底板（受光/背光两面）
+  poly(ctx, [[-7.2, deckY - 2.2], [0.0, deckY + 0.6], [0.0, deckY - 4.6], [-7.2, deckY - 7.4]], m.woodLit, m.edge, 0.7);
+  poly(ctx, [[0.0, deckY + 0.6], [7.2, deckY - 2.2], [7.2, deckY - 7.4], [0.0, deckY - 4.6]], m.woodDark, m.edge, 0.7);
+  // 平台板缝
+  for (const lx of [-5.4, -3.0, 3.0, 5.4]) {
+    strokeSeg(ctx, lx, deckY - 2.6 + Math.abs(lx) * 0.24, lx, deckY - 6.8 + Math.abs(lx) * 0.24, m.woodDark, 0.45);
+  }
+
+  // ============ ④ 大瞭望窗（四面开窗，是"看得远"的关键） ============
+  /*
+   * 这块和原版箭塔最大的差别：箭塔是密实的墙 + 小射孔，
+   * 瞭望塔是**四个大窗**，能看出"里面有人往外看"。
+   */
+  // 左面窗（受光，亮）
+  poly(ctx, [[-5.6, deckY - 5.0], [-1.0, deckY - 3.6], [-1.0, deckY - 8.6], [-5.6, deckY - 10.0]], '#2a2016', m.woodDark, 0.6);
+  // 右面窗（背光，更暗）
+  poly(ctx, [[1.0, deckY - 3.6], [5.6, deckY - 5.0], [5.6, deckY - 10.0], [1.0, deckY - 8.6]], '#1e1610', m.woodDark, 0.6);
+  // 窗框（窗洞两侧的立柱，铜钉装饰）
+  for (const wx of [-5.8, -0.8, 0.8, 5.8]) {
+    const sgn = wx < 0 ? 1 : -1;
+    strokeSeg(ctx, wx, deckY - 4.4 + sgn * 0.9, wx, deckY - 9.4 + sgn * 0.9, m.woodLit, 1.2);
+  }
+  // 窗台横木
+  strokeSeg(ctx, -6.0, deckY - 4.0, 6.0, deckY - 4.0, m.woodLit, 1.4);
+
+  // 窗里探出的瞭望兵（只露头和肩，看方向）
+  ctx.save();
+  ctx.translate(-3.4, deckY - 5.6);
+  ctx.scale(0.44, 0.44);
+  const p = bronzeParts(m);
+  p.torso(ctx, pal, { lean: 0.5, shoulder: 0, sash: false, belt: false });
+  p.head(ctx, pal, { lean: 0.5, wear: 'headband', y: -17.8 });
+  // 一只手扶窗台
+  p.armTo(ctx, 2.2, -14.0, 5.6, -12.6);
+  p.grip(ctx, 5.6, -12.6, 0.9, 0.1);
+  ctx.restore();
+
+  // ============ ⑤ 空顶 + 火盆（没有大屋顶，才能看得远） ============
+  /*
+   * 原版箭塔顶上是一整顶茅草屋顶。瞭望塔**不能有顶** ——
+   * 有顶就等于"看不见上面"。所以这里画四根角柱撑起的**栏杆** + 中间一个火盆。
+   */
+  const railBaseY = deckY - 9.0;
+  // 四根角柱
+  for (const px of [-6.6, -2.4, 2.4, 6.6]) {
+    const sgn = px < 0 ? 1 : -1;
+    strokeSeg(ctx, px, railBaseY + sgn * 1.4, px, railBaseY - 5.2 + sgn * 1.4, m.woodDark, 1.6);
+    strokeSeg(ctx, px, railBaseY + sgn * 1.4, px, railBaseY - 5.2 + sgn * 1.4, m.woodLit, 0.9);
+  }
+  // 上方栏杆横木（两道）
+  strokeSeg(ctx, -6.8, railBaseY - 4.0, 0.0, railBaseY - 2.6, m.woodLit, 1.2);
+  strokeSeg(ctx, 0.0, railBaseY - 2.6, 6.8, railBaseY - 4.0, m.woodDark, 1.2);
+  strokeSeg(ctx, -6.4, railBaseY - 1.6, 0.0, railBaseY - 0.2, m.woodLit, 1.0);
+  strokeSeg(ctx, 0.0, railBaseY - 0.2, 6.4, railBaseY - 1.6, m.woodDark, 1.0);
+
+  // 火盆（铜的三足盆 + 火光）
+  const brazierY = railBaseY - 0.6;
+  // 三足
+  strokeSeg(ctx, -1.8, brazierY, -2.6, brazierY + 3.0, m.bronzeShade, 1.1);
+  strokeSeg(ctx, 1.8, brazierY, 2.6, brazierY + 3.0, m.bronzeShade, 1.1);
+  strokeSeg(ctx, 0.0, brazierY, 0.0, brazierY + 3.2, m.bronzeShade, 1.1);
+  // 盆体
+  poly(ctx, [[-2.6, brazierY - 2.6], [2.6, brazierY - 2.6], [1.8, brazierY + 0.2], [-1.8, brazierY + 0.2]], m.bronzeMid, m.edge, 0.65);
+  poly(ctx, [[-2.4, brazierY - 2.4], [0.0, brazierY - 2.4], [0.0, brazierY], [-1.6, brazierY]], m.bronzeLit);
+  // 火（三层：外焰暗红、中焰橙、芯亮黄）
+  const fireY = brazierY - 3.2;
+  poly(ctx, [[-2.2, fireY + 2.6], [-1.2, fireY + 0.4], [0.0, fireY - 3.0], [1.4, fireY + 0.2], [2.2, fireY + 2.6]], '#b4552a', m.edge, 0.4);
+  poly(ctx, [[-1.4, fireY + 2.4], [-0.6, fireY + 0.8], [0.2, fireY - 1.8], [1.0, fireY + 0.6], [1.4, fireY + 2.4]], '#e08a3c');
+  poly(ctx, [[-0.7, fireY + 2.2], [0.0, fireY - 0.4], [0.7, fireY + 2.2]], '#f6d27a');
+
+  // ============ ⑥ 阵营旗（挂在塔身中段，远处速判归属） ============
+  poly(ctx, [[-4.4, -13.4], [-0.8, -12.0], [-0.8, -7.4], [-4.4, -8.8]], pal.mid, m.edge, 0.5);
+  poly(ctx, [[-4.2, -13.2], [-2.2, -12.4], [-2.2, -8.0], [-4.2, -8.8]], pal.lit);
+  poly(ctx, [[0.8, -12.0], [4.4, -13.4], [4.4, -8.8], [0.8, -7.4]], pal.shade, m.edge, 0.5);
+
+  // ============ ⑦ 塔身底部的石砌护墙 ============
+  poly(ctx, [[-5.4, -2.0], [0.0, -0.2], [0.0, -3.6], [-5.4, -5.4]], m.stoneMid, m.edge, 0.6);
+  poly(ctx, [[0.0, -0.2], [5.4, -2.0], [5.4, -5.4], [0.0, -3.6]], m.stoneShade, m.edge, 0.6);
+
+  ctx.restore();
+}
+
+/* ================================================================== */
+/* 20. 远程兵：投石兵 / 标枪兵（1-4）                                  */
+/* ================================================================== */
+
+/**
+ * 投石兵：双手抡一根**石索**，索子在头顶转圈，末端挂一块石头。
+ *
+ * 识别靠"石索"而不是"石头"：石头在 20px 的棋盘上只是个点，
+ * 但**"一条从手里甩出去、末端带球的弧线"**是很独特的剪影，一眼就分得出。
+ */
+export function paintBronzeSlinger(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const p = bronzeParts(m);
+
+  unitPair(ctx, opts, (posture) => {
+    const front = posture.rank === 'front';
+    p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
+    p.legs(ctx, front ? 1.05 : 0.85);
+    p.torso(ctx, pal, { lean: front ? 0.5 : 0.28, shoulder: front ? 0.3 : -0.1 });
+    p.head(ctx, pal, { lean: front ? 0.5 : 0.28, wear: front ? 'headband' : 'bare' });
+
+    /*
+     * 石索：从手出发 → 头顶上方绕一个半圈 → 末端一个小球。
+     * 前排是"正在甩"（索子已经转到最高点），后排是"刚起手"（索子还在腰边）。
+     */
+    if (front) {
+      // 抡起来的手臂
+      p.armTo(ctx, 2.2, -13.8, 3.4, -17.6);
+      p.grip(ctx, 3.4, -17.6, 1.0, -0.5);
+      // 索绳：从手里往右上方甩出一个弧
+      ctx.beginPath();
+      ctx.moveTo(3.4, -17.6);
+      ctx.quadraticCurveTo(8.6, -22.4, 9.4, -16.0);
+      ctx.strokeStyle = m.leatherDark;
+      ctx.lineWidth = 0.85;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      // 索子末端的石头
+      ctx.beginPath();
+      ctx.ellipse(9.4, -15.2, 1.9, 1.7, 0.3, 0, Math.PI * 2);
+      ctx.fillStyle = m.stoneMid;
+      ctx.fill();
+      ctx.strokeStyle = m.edge;
+      ctx.lineWidth = 0.45;
+      ctx.stroke();
+      // 石头受光面
+      ctx.beginPath();
+      ctx.ellipse(9.0, -15.7, 1.0, 0.8, 0.3, 0, Math.PI * 2);
+      ctx.fillStyle = m.stoneLit;
+      ctx.fill();
+    } else {
+      // 后排：手在腰侧，索子和石头垂下来
+      p.armTo(ctx, 2.2, -13.6, 4.2, -10.6);
+      p.grip(ctx, 4.2, -10.6, 0.95, 0.4);
+      ctx.beginPath();
+      ctx.moveTo(4.2, -10.6);
+      ctx.quadraticCurveTo(6.4, -8.0, 5.0, -5.6);
+      ctx.strokeStyle = m.leatherDark;
+      ctx.lineWidth = 0.8;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(4.8, -4.9, 1.6, 1.4, 0.2, 0, Math.PI * 2);
+      ctx.fillStyle = m.stoneMid;
+      ctx.fill();
+      ctx.strokeStyle = m.edge;
+      ctx.lineWidth = 0.4;
+      ctx.stroke();
+    }
+    // 另一只手（空着手，扶着腰）
+    p.armTo(ctx, -2.2, -14.0, -2.6, -10.8, true);
+
+    // 腰间的备用石袋（投石兵的身份标记，比石头本身更好认）
+    poly(ctx, [
+      [1.0, -11.4], [4.4, -11.0], [4.0, -7.4], [1.4, -7.8],
+    ], m.leatherMid, m.edge, 0.55);
+    poly(ctx, [
+      [1.3, -11.2], [2.4, -11.1], [2.2, -7.6], [1.6, -7.7],
+    ], m.leatherLit);
+  });
+}
+
+/**
+ * 标枪兵：一只手举着**一把标枪**（不是一根），另一只手在前指方向。
+ *
+ * 识别靠"多支"：一支标枪容易和长矛混，**手里攥一把（露出 3 个尖）**就不会错了。
+ */
+export function paintBronzeJavelineer(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const p = bronzeParts(m);
+
+  unitPair(ctx, opts, (posture) => {
+    const front = posture.rank === 'front';
+    p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
+    p.legs(ctx, front ? 1.1 : 0.85);
+    p.torso(ctx, pal, { lean: front ? 0.45 : 0.22, shoulder: front ? -0.35 : 0.15 });
+    p.head(ctx, pal, { lean: front ? 0.45 : 0.22, wear: front ? 'headband' : 'cap' });
+
+    /*
+     * 标枪：**每人手里两把**，不做"一人 3 把 + 背后再挂"。
+     * 试过 3+1 的堆法，在 20px 的棋盘上直接糊成一簇金色尖头，
+     * 反而看不出是标枪。两把 + 前后动作不同，剪影最干净。
+     */
+    if (front) {
+      // 前排：前手指方向（瞄准），后手把标枪举过肩——这是"要投了"
+      p.armTo(ctx, 2.2, -13.8, 6.8, -13.0);
+      p.grip(ctx, 6.8, -13.0, 0.9, 0.1);
+      p.armTo(ctx, -2.2, -14.0, -1.2, -17.2, true);
+      p.grip(ctx, -1.2, -17.2, 1.0, -1.0);
+      p.spear(ctx, -2.0, -15.4, 3.0, -22.0, 0.95, 2.8);
+      p.spear(ctx, -0.4, -15.8, 4.6, -22.2, 0.95, 2.8);
+    } else {
+      // 后排：标枪竖着拄在地上（不做动作，等口令）—— 和前排一眼分开
+      p.armTo(ctx, 2.2, -13.6, 4.4, -11.4);
+      p.grip(ctx, 4.4, -11.4, 1.0, 0.2);
+      p.spear(ctx, 4.0, 0.6, 4.6, -19.0, 0.95, 2.8);
+      p.spear(ctx, 5.4, 0.8, 5.8, -18.6, 0.9, 2.8);
+      p.armTo(ctx, -2.2, -14.2, -2.8, -10.8, true);
+    }
+  });
+}
