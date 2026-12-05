@@ -16,6 +16,7 @@ import { createCrossingTutorialMatch } from './core/tutorial-crossing.ts';
 import { createSupplyTutorialMatch } from './core/tutorial-supply.ts';
 import { createCounterTutorialMatch } from './core/tutorial-counter.ts';
 import { openTutorialPicker, parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
+import { registerTutorialLevels } from './levels/tutorial-registry.ts';
 
 import { holdOf } from './core/carry.ts';
 import { bridgeCombatTarget } from './core/bridges.ts';
@@ -26,6 +27,7 @@ import { hidesTerrainInFog } from './core/blackout.ts';
 import type { BoardView } from './core/expansions.ts';
 // 只取"这一方是不是 AI / 难度叫什么"这几个判断——它们要用来画首屏。
 import {
+
   DEFAULT_BUDGET, aiActionKey, aiLevelOf, aiNameOf, aiProgressFingerprint, aiStallGuard, aiStepCap,
   anyAiSide, engineForAi, isAiSide,
 } from './core/ai-meta.ts';
@@ -249,6 +251,18 @@ import { openSettingsDialog } from './ui/settings.ts';
 import { loadTerrainRelief, saveTerrainRelief } from './ui/terrain-relief.ts';
 import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
+
+/*
+ * 把四张教程关接进关卡注册表（2026-12-05）。
+ *
+ * 路线图上的节点按 id 指关卡（`levelId: 'level:tutorial-basics'`），
+ * 而这四关原来是各自文件里的私有常量，`levelById()` 查不到——
+ * 不注册的话节点会指到一个点不动的关卡。
+ *
+ * 放在 import 之后、所有初始化之前：它幂等，而且任何"按 id 查关卡"的入口
+ * （含 `?exam=` 那条）都应该在它之后跑。
+ */
+registerTutorialLevels();
 
 /*
  * 主题要在**任何渲染之前**落地。

@@ -40,7 +40,7 @@ const TUTORIAL_CITY_HP = 18;
  * 2026-12-03 起改用 `LevelDef` 描述（原来是在代码里手搓坐标、清地形、重排城市）。
  * 好处是"加一关"从写代码变成写数据；两套写法并存时，改教学节奏要改两个地方。
  */
-const basics: LevelDef = {
+export const basics: LevelDef = {
   id: 'level:tutorial-basics',
   version: 1,
   name: '攻下第一座城',

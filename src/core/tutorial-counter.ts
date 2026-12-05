@@ -35,7 +35,7 @@ export const COUNTER_GUARD = { x: 3, y: 1 };
  *     所以"站得远"不够，得**交替退**——它追弩兵时弓手在打，追弓手时弩兵在打。
  *     只给一个远程兵的话，它贴上来就只能干挨打，这一关会变成"必输"。
  */
-const counter: LevelDef = {
+export const counter: LevelDef = {
   id: 'level:tutorial-counter',
   version: 1,
   name: '别硬拼',

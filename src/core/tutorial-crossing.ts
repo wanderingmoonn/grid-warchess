@@ -6,7 +6,7 @@ import type { Action, GameState } from './types.ts';
 export const CROSSING_BRIDGE = { x: 3, y: 3 };
 export const CROSSING_HILL = { x: 4, y: 4 };
 
-const crossing: LevelDef = {
+export const crossing: LevelDef = {
   id: 'level:tutorial-crossing',
   version: 1,
   name: '守住渡口',

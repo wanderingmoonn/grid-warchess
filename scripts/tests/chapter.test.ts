@@ -26,6 +26,9 @@ import {
   readProgress,
   writeProgress,
 } from '../../src/storage/chapter-progress.ts';
+import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
+import { registerTutorialLevels, TUTORIAL_LEVEL_IDS } from '../../src/levels/tutorial-registry.ts';
+import { levelById, playableLevels } from '../../src/core/level.ts';
 
 /** 一个最小的内存版 Storage，形状和浏览器那个一样 */
 function memStorage(seed: Record<string, string> = {}): Storage {
@@ -258,6 +261,100 @@ export function run() {
       setItem: () => { throw new Error('QuotaExceededError'); },
     } as unknown as Storage;
     writeProgress(broken, markCleared({}, 'a'));
+  });
+
+  // ── 真实的章数据（`src/levels/chapters.ts`） ────────────────────
+  /*
+   * 这一组验的是"数据没写错"，不是逻辑：
+   * 节点指到的关卡真的存在、一条直线接得下去、自检干净。
+   */
+  test('章数据本身通过自检', () => {
+    assert.deepEqual(lintChapters(CHAPTERS), [], '章数据有写错的地方，见上面的报错');
+  });
+
+  test('新手章是四个节点，一条直线', () => {
+    // 先注册，否则下面按 id 查关卡会扑空（真实入口在 main.ts 启动时注册）
+    registerTutorialLevels();
+    const ch = chapterById('tutorial');
+    assert.ok(ch, '应该有一章叫 tutorial');
+    assert.equal(ch.nodes.length, 4, '新手章是 4 关');
+    assert.equal(ch.empty, undefined, '新手章有内容');
+    // 每个节点都要指到一张真的关卡
+    for (const node of ch.nodes) {
+      assert.ok(levelById(node.levelId), `节点「${node.id}」指的关卡 ${node.levelId} 查不到`);
+    }
+    // 一条直线：第 n 个节点的前置就是第 n-1 个
+    for (let i = 1; i < ch.nodes.length; i += 1) {
+      assert.deepEqual(requiredNodes(ch, ch.nodes[i]!), [ch.nodes[i - 1]!.id], `第 ${i + 1} 关的前置接错了`);
+    }
+  });
+
+  test('新手章一开始只有第一关能点', () => {
+    const ch = chapterById('tutorial');
+    const v = viewChapter(ch, new Set());
+    assert.equal(v.next?.id, 'tut-1');
+    assert.equal(v.nodes.filter((n) => n.state === 'open').length, 1, '一开始只能点一个');
+    assert.equal(v.done, 0);
+  });
+
+  test('打通第 1 关，第 2 关才亮；一路打通到 4 关', () => {
+    const ch = chapterById('tutorial');
+    let cleared = new Set<string>();
+    for (let i = 0; i < ch.nodes.length; i += 1) {
+      const v = viewChapter(ch, cleared);
+      assert.equal(v.next?.id, ch.nodes[i]!.id, `第 ${i + 1} 步该引导去打 ${ch.nodes[i]!.id}`);
+      cleared = new Set([...cleared, ch.nodes[i]!.id]);
+    }
+    assert.equal(viewChapter(ch, cleared).next, null, '全通了就没有下一个');
+  });
+
+  test('主线章先摆出来，但标着"空的"', () => {
+    const ch = chapterById('main');
+    assert.ok(ch, '应该有一章叫 main');
+    assert.equal(ch.empty, true, '主线现在没内容，要标 empty 让界面说一声');
+    assert.deepEqual(ch.nodes, []);
+  });
+
+  test('章按 order 排好，界面不用再排序', () => {
+    const orders = CHAPTERS.map((c) => c.order);
+    assert.deepEqual(orders, [...orders].sort((a, b) => a - b), 'CHAPTERS 在定义处就该排好');
+  });
+
+  // ── 教程关接进注册表 ────────────────────────────────────────────
+  test('教程关注册后能按 id 查到', () => {
+    registerTutorialLevels();
+    for (const id of TUTORIAL_LEVEL_IDS) {
+      assert.ok(levelById(id), `注册之后 levelById('${id}') 应该查得到`);
+    }
+  });
+
+  test('教程关不进玩家的自由选关列表', () => {
+    registerTutorialLevels();
+    /*
+     * 教程关是路线图上的节点，从路线图进；塞进自由选关列表会变成
+     * "同一关有两个入口，其中一个还不记进度"。
+     */
+    const menu = new Set(playableLevels().map((l) => l.id));
+    for (const id of TUTORIAL_LEVEL_IDS) {
+      assert.ok(!menu.has(id), `教程关 ${id} 不该出现在 playableLevels() 里`);
+    }
+  });
+
+  test('注册两次不出两份', () => {
+    /*
+     * 幂等靠两层：`registerTutorialLevels` 自己有个开关，
+     * `registerLevelSource` 那边还会去重。这里验的是结果——
+     * 重复调用之后 `levelById` 还是只给一张，而且返回的是同一个对象。
+     *
+     * （`playableLevels()` 滤掉了教程关，所以没法用它数个数。）
+     */
+    registerTutorialLevels();
+    const a = levelById(TUTORIAL_LEVEL_IDS[0]!);
+    registerTutorialLevels();
+    const b = levelById(TUTORIAL_LEVEL_IDS[0]!);
+    assert.ok(a && b, '两次都应该查得到');
+    assert.equal(a.id, b.id);
+    assert.equal(a, b, '重复注册不该造出第二份对象');
   });
 }
 

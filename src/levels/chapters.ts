@@ -1,0 +1,79 @@
+/**
+ * 关卡主线的「章」数据（2026-12-05）。
+ *
+ * ── 这里放什么 ───────────────────────────────────────────────────
+ *
+ * 只放"哪一关之后打哪一关"这一层关系。地图、兵力、胜负条件全在关卡自己身上
+ * （`tutorial-*.ts` / `level.ts` 的 `LEVELS`）。所以改数值不用来这里。
+ *
+ * 加一章 / 加一关的步骤：
+ *   1. 关卡本身得能在 `levelById()` 里查到（要么在 `LEVELS`，要么像教程关那样导出）；
+ *   2. 在下面 `CHAPTERS` 里加一项，`levelId` 写那张关的 id；
+ *   3. 跑 `npm run test:rules`，`lintChapters` 会把写错的地方报出来。
+ *
+ * ── 为什么写在这里而不是 JSON ─────────────────────────────────────
+ *
+ * 教程关是代码里的 `LevelDef` 常量，不是 JSON。章要按 id 指向它们，
+ * 用 TS 写就能被类型检查兜住（`levelId` 写错在 tsc 阶段就红）。
+ * 等以后关卡真的改从 `src/levels/story/*.json` 读，再考虑把章也搬成 JSON。
+ */
+
+import type { Chapter } from '../core/chapter.ts';
+
+/**
+ * 新手教学：四个节点，一条直线。
+ *
+ * 顺序沿用现在的教程 1→2→3→4，**没有重排**：
+ *   · 1 攻下第一座城 —— 教"选兵、移动、攻击、建城"
+ *   · 2 守住渡口     —— 教"站高地、卡桥口"
+ *   · 3 守住补给     —— 教"看收入、决定补兵还是升级"
+ *   · 4 别硬拼       —— 教"交换比、远程兵轮流打"
+ *
+ * 这四个的顺序是有依赖的：第 2 关要会移动和攻击，第 3 关要会建城（第 1 关教的），
+ * 第 4 关要会算伤害。所以调顺序之前先想清楚前一关教的东西后一关用不用得上。
+ */
+const tutorial: Chapter = {
+  id: 'tutorial',
+  title: '新手教学',
+  brief: '从选兵一路到算交换比，四关走完就能自己开一局。',
+  kind: 'tutorial',
+  order: 0,
+  nodes: [
+    // 每关都不写 next / requires：一条直线时，"接上一个"就够了，
+    // 写出来只是噪音（`requiredNodes` 的默认行为就管这个）。
+    { id: 'tut-1', levelId: 'level:tutorial-basics', title: '攻下第一座城' },
+    { id: 'tut-2', levelId: 'level:tutorial-crossing', title: '守住渡口' },
+    { id: 'tut-3', levelId: 'level:tutorial-supply', title: '守住补给' },
+    { id: 'tut-4', levelId: 'level:tutorial-counter', title: '别硬拼' },
+  ],
+};
+
+/**
+ * 主线：**先摆出来，内容还没有**（2026-12-05 用户定）。
+ *
+ * 界面上仍然画这一章，点进去是一句"还没写完"。为什么不干脆藏起来：
+ * 藏起来的话玩家不知道有这条路，也不知道以后会有；摆出来但说明"没写完"，
+ * 至少没骗人。
+ *
+ * 加节点时记得把 `empty` 删掉。
+ */
+const main: Chapter = {
+  id: 'main',
+  title: '主线',
+  brief: '主线故事还没写。',
+  kind: 'story',
+  order: 1,
+  empty: true,
+  nodes: [],
+};
+
+/**
+ * 全部章，**按 `order` 排好**。
+ *
+ * 为什么在定义处就排好、而不是让界面去 sort：界面那边每次渲染都要用一份
+ * 排好序的，两处各 sort 一次，迟早有一处漏了、章的顺序就随机跳。
+ */
+export const CHAPTERS: readonly Chapter[] = [tutorial, main];
+
+/** 单个章的出口，给用例和界面按 id 取 */
+export const chapterById = (id: string): Chapter | null => CHAPTERS.find((c) => c.id === id) ?? null;

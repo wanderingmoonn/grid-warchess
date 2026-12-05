@@ -7,7 +7,7 @@ import type { Action, GameState } from './types.ts';
 
 export const SUPPLY_FIELD = { x: 5, y: 6 };
 
-const supply: LevelDef = {
+export const supply: LevelDef = {
   id: 'level:tutorial-supply',
   version: 1,
   name: '守住补给',
