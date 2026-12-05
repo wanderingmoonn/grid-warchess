@@ -1,5 +1,5 @@
 // src/core/skill-hooks.ts
-import type { BoardId, BoardUnit, Element, GameState, PlayerId, Unit, UnitTypeDef, SkillDef } from './types.ts';
+import type { BoardId, BoardUnit, GameState, PlayerId, Unit, UnitTypeDef, SkillDef } from './types.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import type { ResourceCost } from './resources.ts';
 /*
@@ -12,14 +12,7 @@ import type { ResourceCost } from './resources.ts';
  */
 
 export interface SkillApi extends AbilityApi {
-  applyElementMul(
-    damage: number,
-    element: Element | undefined,
-    weak?: Partial<Record<Element, number>>,
-    resist?: Partial<Record<Element, number>>,
-  ): number;
   freeSpotWithin(s: GameState, u: Unit, type: string, radius: number): { x: number; y: number } | null;
-  magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number;
   /** 创建单位并分配编号，交给技能决定何时入场。 */
   makeUnit(s: GameState, owner: PlayerId, type: string, x: number, y: number, board?: BoardId): Unit;
   recruitCost(s: GameState, owner: PlayerId, def: UnitTypeDef): number;

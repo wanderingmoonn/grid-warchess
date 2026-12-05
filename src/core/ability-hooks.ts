@@ -803,7 +803,17 @@ export interface AuraSpec {
   maxLayers?: number;
 }
 
-export type BaseStatKey = 'ownArmor' | 'magicResistance' | 'finalMove';
+/**
+ * 能力可以改的三个基础属性。
+ *
+ * ⚠️ **这里不许出现具体玩法概念的名字**（`magicResistance` 曾经就是，2026-12-05 改掉）。
+ * 这三个键的含义：
+ *   · `ownArmor`     —— 自己身上的护甲（不含地形/光环）
+ *   · `extraResist`  —— **第二道抗性**。核心只知道"有些伤害不吃护甲、只被一个数平减"，
+ *                       至于那个数叫魔抗还是别的，核心不管。现在用它的是奇想包的魔抗。
+ *   · `finalMove`    —— 最终移动力
+ */
+export type BaseStatKey = 'ownArmor' | 'extraResist' | 'finalMove';
 
 export interface BaseStatModifier {
   label: string;

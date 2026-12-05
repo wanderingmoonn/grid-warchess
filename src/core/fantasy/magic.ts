@@ -33,6 +33,7 @@
 import type { GameState, Unit, UnitTypeDef } from '../types.ts';
 import type { Element } from '../types.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
+import { activeExpansions } from '../expansions.ts';
 import type { TrueDamageAddCtx } from '../expansions.ts';
 import { elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../magic-fields.ts';
 
@@ -71,20 +72,20 @@ export interface MagicCalcCtx {
  * **和核心的 `magicAtkOf` 逐字相同**——搬的是"这套规则归谁"，不是"换个算法"。
  */
 export function magicAtkOfUnit(s: GameState, u: Unit, utype: (s: GameState, id: string) => UnitTypeDef): number {
-  return magicAtkOfDef(utype(s, u.type)) + (u.magicAtkBonus ?? 0);
+  return magicAtkOfDef(utype(s, u.type)) + numCustom(u, 'magicAtkPlus');
 }
 
 /** 单位的魔法抗性 = 兵种魔抗 + 临时加成。和核心 `magicResOf` 逐字相同。 */
 export function magicResOfUnit(s: GameState, u: Unit, utype: (s: GameState, id: string) => UnitTypeDef): number {
   const def = utype(s, u.type);
-  return magicResOfDef(def) + (u.magicResBonus ?? 0);
+  return magicResOfDef(def) + numCustom(u, 'magicResPlus');
 }
 
 /**
  * 这一下能打出多少魔法伤害。
  *
  * **注意它和核心 `magicDamageOf` 的一个差别**：核心那版还会去问
- * `ExpansionHooks.modifyMagicRes`（圣旗的临时魔抗）。
+ * `ExpansionHooks.modifyExtraResist`（圣旗的临时魔抗）。
  * 这里暂时没接——B-1 只验"基础算法一致"，等 B-2 一起接。
  * 见本文件末尾 `TODO B-2`。
  */
@@ -190,13 +191,39 @@ export function magicAndElementOf(c: MagicCalcCtx): {
 }
 
 /**
+ * 单位身上"永久加成"的键（存在 `Unit.custom` 里，带命名空间）。
+ *
+ * 为什么不放在 `Unit` 的具名字段上：那是核心的类型，只有奇想包会写，
+ * 和 `UnitTypeDef.magicAtk` 是同一个毛病。2026-12-05 搬进 `custom`。
+ */
+const PLUS_KEYS = {
+  atk: 'fantasy-core:magicAtkPlus',
+  res: 'fantasy-core:magicResPlus',
+} as const;
+
+/** 读一个"永久加成"（没有就是 0） */
+function numCustom(u: Unit, which: 'magicAtkPlus' | 'magicResPlus'): number {
+  const key = which === 'magicAtkPlus' ? PLUS_KEYS.atk : PLUS_KEYS.res;
+  const v = u.custom?.[key];
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** 在单位身上累加一个"永久加成"。 */
+export function addCustomPlus(u: Unit, which: 'magicAtkPlus' | 'magicResPlus', delta: number): void {
+  const key = which === 'magicAtkPlus' ? PLUS_KEYS.atk : PLUS_KEYS.res;
+  u.custom = { ...(u.custom ?? {}), [key]: numCustom(u, which) + delta };
+}
+
+
+/**
  * 「属性精研·暗」：暗属性的魔法段 ×1.5。
  *
  * **先减魔抗再放大**——"打穿"和"放大"是两件事，顺序反过来对高魔抗目标会变成白送。
  *
  * 两个地方都要用它，所以抽成一个函数：
  *   · 实际结算（`fantasyExtraTrueDamage`）
- *   · 预览/技能评分（核心 `magicSegment` → `ExpansionHooks.modifyMagicSegment`）
+ *   · 预览/技能评分（核心 `magicSegment` → `ExpansionHooks.modifyExtraSegment`）
  *
  * 以前这逻辑写在能力钩子 `AbilityHooks.magicMul` 上，两份各写一遍，
  * 很容易"预览说 54、实际打 36"。
@@ -232,7 +259,7 @@ export function amplifyMagic(c: {
  *
  * ── 三个曾经写在 TODO 里的细节，这里都接上了 ─────────────────
  *
- * ① 圣旗的 `modifyMagicRes`：守方的临时魔抗，会先加进魔抗再算。
+ * ① 圣旗的 `modifyExtraResist`：守方的临时魔抗，会先加进魔抗再算。
  * ② 属性精研·暗的 `magicMul`：暗属性把魔法段 ×1.5。
  *    **先减魔抗再放大**——顺序反过来对高魔抗目标会变成白送。
  * ③ 同源护壁只看**守方自己**有没有这条能力（不是攻方），
@@ -268,7 +295,7 @@ export function fantasyExtraTrueDamage(c: TrueDamageAddCtx): number {
     api: { utype: c.utype },
   });
 
-  /* 属性精研·暗的放大：**和 `modifyMagicSegment` 共用同一个函数**，只有一份实现 */
+  /* 属性精研·暗的放大：**和 `modifyExtraSegment` 共用同一个函数**，只有一份实现 */
   magic = amplifyMagic({
     state: c.state,
     attacker: c.attacker,
@@ -298,3 +325,92 @@ export function fantasyExtraTrueDamage(c: TrueDamageAddCtx): number {
  * ★ 上面三个 TODO 已在 `fantasyExtraTrueDamage` 里全部接上（2026-12-05）。
  * `magicAndElementOf` 只留给 B-1 的验证脚本用，**游戏里不走它**。
  */
+
+
+/* ══════════════════════════════════════════════════════════════════════
+ *  「这一下能打多少魔法」—— 从核心搬来的（2026-12-05，3-1 收尾）
+ * ══════════════════════════════════════════════════════════════════════
+ *
+ * 核心原来有三个函数：`magicSegment` / `magicDamageOf` / `applyElementMul`。
+ * 归位检查发现**只有奇想包在用**（`skills.ts` 走 `c.api` 调的），
+ * 核心自己一次都不调——那就该跟着魔法一起搬过来。
+ *
+ * 这里比 `magicSegmentOf` 完整：它还带上「圣旗的临时魔抗」和「属性精研·暗的放大」，
+ * 那两步在核心是分开放的（一个钩子 + 一个能力）。
+ */
+
+/** 这一下能打出多少魔法伤害：只被目标的魔法抗性挡，不吃护甲/地形/破甲 */
+export function magicOf(
+  s: GameState,
+  attacker: Unit,
+  defender: Unit,
+  api: {
+    utype: (s: GameState, id: string) => UnitTypeDef;
+    hasAbility: (s: GameState, u: Unit, id: string) => boolean;
+  },
+): number {
+  /*
+   * 攻城时传进来的是一条"伪单位"壳（把 City 包成 Unit 的形状喂给结算）。
+   * 城市没有魔法抗性可言，按 0 算；**绝不能因为"查不到这个 id"把结算打断**
+   * （`utype` 对未知 id 是 `throw`）。
+   */
+  const defDef: UnitTypeDef | undefined = s.unitTypes[defender.type];
+  const base = defDef ? magicResOfUnit(s, defender, api.utype) : 0;
+
+  /* 临时魔抗加成（圣旗）：走扩展钩子，不是状态 */
+  let ward = base;
+  for (const e of activeExpansions(s)) {
+    if (e.hooks.modifyExtraResist) {
+      ward = e.hooks.modifyExtraResist({ state: s, unit: defender, extraResist: ward });
+    }
+  }
+
+  /* 弹药打光就没有魔法了 */
+  const atkDef = api.utype(s, attacker.type);
+  if (typeof atkDef.ammo === 'number' && (attacker.ammoLeft ?? atkDef.ammo) <= 0) return 0;
+
+  const magicAtk = magicAtkOfUnit(s, attacker, api.utype);
+  if (magicAtk <= 0) return 0;
+
+  /* 先减魔抗再放大（`amplifyMagic` 里那条"顺序反过来会白送"的理由） */
+  let out = Math.max(0, magicAtk - Math.max(0, ward));
+  out = amplifyMagic({
+    state: s,
+    attacker,
+    defender,
+    magic: out,
+    utype: api.utype,
+    hasAbility: api.hasAbility,
+  });
+  return out;
+}
+
+/** 这个单位现在的魔法攻击（兵种基础值 + 圣剑觉醒那类单位加成） */
+export function magicAtkOfUnitNow(
+  s: GameState,
+  u: Unit,
+  utype: (s: GameState, id: string) => UnitTypeDef,
+): number {
+  return magicAtkOfDef(utype(s, u.type)) + numCustom(u, 'magicAtkPlus');
+}
+
+/**
+ * 这个单位现在的魔法抗性（兵种基础值 + 单位加成 + 能力修正）。
+ *
+ * `applyBaseStat` 是"跑一遍 `extraResist` 那类能力修正"的口子——
+ * 核心的 `applyBaseStatModifiers` 在 `ability-registry.ts` 里，传进来即可
+ * （`magic.ts` 不直接 import 它，那是 `unit-value`/AI 的依赖链上游，
+ * 弄不好会成环）。
+ *
+ * 不传就只算"兵种值 + 单位加成"——面板显示够用，结算要传。
+ */
+export function magicResOfUnitNow(
+  s: GameState,
+  u: Unit,
+  utype: (s: GameState, id: string) => UnitTypeDef,
+  applyBaseStat?: (def: UnitTypeDef, unit: Unit, key: 'extraResist', value: number) => number,
+): number {
+  const def = utype(s, u.type);
+  const base = magicResOfDef(def) + numCustom(u, 'magicResPlus');
+  return applyBaseStat ? applyBaseStat(def, u, 'extraResist', base) : base;
+}

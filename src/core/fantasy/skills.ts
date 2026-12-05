@@ -1,5 +1,6 @@
 import { DIRS } from '../ability-hooks.ts';
 import { resistOfDef, weakOfDef } from '../magic-fields.ts';
+import { addCustomPlus, elementMul, magicOf } from './magic.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { boardIdOf } from '../board.ts';
 import { canPay, costLabel, missingLabel, payRes } from '../resources.ts';
@@ -150,8 +151,8 @@ addSkillPart('ascend', 'run', (c) => {
   c.self.armorBonus = (c.self.armorBonus ?? 0) + armorUp;
   c.self.maxHpBonus = (c.self.maxHpBonus ?? 0) + hpUp;
   // 魔法段的两项：只在这条技能真的配了值时才写，免得老数据平白多出 0 字段
-  if (magicAtkUp) c.self.magicAtkBonus = (c.self.magicAtkBonus ?? 0) + magicAtkUp;
-  if (magicResUp) c.self.magicResBonus = (c.self.magicResBonus ?? 0) + magicResUp;
+  if (magicAtkUp) addCustomPlus(c.self, 'magicAtkPlus', magicAtkUp);
+  if (magicResUp) addCustomPlus(c.self, 'magicResPlus', magicResUp);
   // 上限涨了，回血按**新的**上限算：先加上限再回血，这一口才吃得到自己刚长出来的那截
   const max = c.api.maxHpOf(c.state, c.self);
   const healed = Math.max(1, Math.round(max * heal)) + hpUp;
@@ -274,7 +275,7 @@ addSkillPart('dragon-egg', 'run', (c) => {
       let score = 0;
       for (const f of foes) {
         if (Math.abs(f.x - p.x) + Math.abs(f.y - p.y) > blast) continue;
-        score += c.api.magicDamageOf(c.state, c.self, f);
+        score += magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility });
       }
       if (score > bestScore) {
         bestScore = score;
@@ -297,8 +298,8 @@ addSkillPart('dragon-egg', 'run', (c) => {
   for (const f of foes) {
     if (Math.abs(f.x - best.x) + Math.abs(f.y - best.y) > blast) continue;
     const fd = c.api.utype(c.state, f.type);
-    const raw = c.api.magicDamageOf(c.state, c.self, f);
-    const dmg = Math.max(0, Math.round(c.api.applyElementMul(raw, 'dark', weakOfDef(fd), resistOfDef(fd))));
+    const raw = magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility });
+    const dmg = Math.max(0, Math.round(elementMul(raw, 'dark', weakOfDef(fd), resistOfDef(fd))));
     if (dmg <= 0) continue;
     // 扩展技能的直伤也算"敌人打过来的伤害"，走唯一出口才能被守御阵接走
     c.api.hurt(c.state, f, dmg, { source: c.self });

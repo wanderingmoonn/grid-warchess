@@ -336,9 +336,6 @@ import {
   hidesInFog,
   hiddenFromAllFoes,
   unitInSightOf,
-  magicDamageOf,
-  magicAtkOf,
-  magicResOf,
   idx,
   inBounds,
   incomeOf,
@@ -470,8 +467,33 @@ import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
+import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
+import { applyBaseStatModifiers } from '../src/core/ability-registry.ts';
 
 const ARMOR_EXPANSIONS = ['pack-contemporary', 'armor-era7'];
+
+/**
+ * 「这一下能打多少魔法」——测试用。
+ *
+ * 2026-12-05：这个函数从核心搬进奇想包了（`fantasy/magic.ts` 的 `magicOf`）。
+ * 核心只剩'物理+扣甲'，魔法整段由 `ExpansionHooks.extraTrueDamage` 算。
+ * 测试要单独验'魔法段'时用这个壳，逻辑和真实结算走同一份实现。
+ */
+/** 单位现在的魔攻/魔抗（2026-12-05 从核心搬进奇想包了） */
+function magicAtkOf(s: GameState, u: Unit): number {
+  return magicAtkOfUnitNow(s, u, utype);
+}
+function magicResOf(s: GameState, u: Unit): number {
+  /* 能力修正（石化「魔抗 +4」这类）必须跑，否则面板和结算会对不上 */
+  return magicResOfUnitNow(s, u, utype, (d, uu, k, v) => applyBaseStatModifiers(d, uu, k, v));
+}
+
+function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number {
+  return magicOf(s, attacker, defender, {
+    utype,
+    hasAbility: (st, u, id) => abilityApi.hasAbility(st, u, id),
+  });
+}
 
 export const BASE: MatchConfig = {
   size: 16,
@@ -3514,9 +3536,15 @@ test('奇想平衡：圣剑觉醒的魔攻 / 魔抗会真的进伤害结算', ()
   const hero = place(s, 'A', 'sword-saint', 5, 5);
   const target = place(s, 'B', 'militia', 6, 5);
 
-  // 先摆一层"上一次觉醒留下的加成"：觉醒必须是**累加**，不是覆盖成 +8
-  hero.magicAtkBonus = 4;
-  hero.magicResBonus = 1;
+  /*
+   * 先摆一层"上一次觉醒留下的加成"：觉醒必须是**累加**，不是覆盖成 +8。
+   *
+   * 2026-12-05：这两个加成搬进 `Unit.custom` 了（原来是 `Unit.magicAtkBonus`）。
+   * 写旧字段**不报错也不生效**——用例会因为"断言的是相对值 +8"而假绿，
+   * 所以这里必须写新位置。
+   */
+  addCustomPlus(hero, 'magicAtkPlus', 4);
+  addCustomPlus(hero, 'magicResPlus', 1);
   const magic0 = magicAtkOf(s, hero);
   const res0 = magicResOf(s, hero);
   const dmg0 = magicDamageOf(s, hero, target);
@@ -4488,6 +4516,9 @@ test('扩展口子：核心里不许再出现具体扩展的键名', () => {
     /\/era-packs\.ts$/,
     /\/space\//,
     /\/roguelike\//,
+    /* 迁移器要把老字段搬到"新位置"，必须知道那个位置叫什么——和 `unit-type-legacy` 同理 */
+    /\/save-migrate\.ts$/,
+    /\/unit-type-legacy\.ts$/,
   ];
   const offenders: string[] = [];
   const walk = (dir: string): void => {
@@ -4511,6 +4542,49 @@ test('扩展口子：核心里不许再出现具体扩展的键名', () => {
     [],
     `核心里不该出现具体扩展的键名（走 Expansion.unitStats 口子）：\n${offenders.join('\n')}`,
   );
+});
+
+test('v11 → v12：单位身上的魔法永久加成搬进 custom', () => {
+  /*
+   * 2026-12-05 加。
+   *
+   * 圣剑觉醒那种"这个兵永久 +8 魔攻"原来记在 `Unit.magicAtkBonus` 上，
+   * 现在搬进 `Unit.custom['fantasy-core:magicAtkPlus']`。
+   *
+   * **不搬会静默掉数值**：老存档里的 +8 读不到了，那个兵就变成
+   * "觉醒了一整局但魔攻没涨"——不报错、不崩溃，只是数字不对。
+   *
+   * ⚠️ 用**非默认值**（7 / 3）：0 抓不住"根本没搬"。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+  s.units = [];
+  putTerrain(s, 5, 5, 'plain');
+  putTerrain(s, 6, 5, 'plain');
+  const hero = place(s, 'A', 'archmage', 5, 5);
+
+  /* 造一份 v11 的单位：加成在具名字段上，custom 里什么都没有 */
+  const legacy = hero as unknown as Record<string, unknown>;
+  legacy.magicAtkBonus = 7;
+  legacy.magicResBonus = 3;
+  delete hero.custom;
+
+  const out = migrateToLatest({ ...s, version: 11 } as GameState);
+  assert.ok(out, 'v11 存档必须能迁上来');
+  const up = out!.state.units.find((u) => u.id === hero.id)!;
+
+  // ① 值搬过去了，而且**真的被读到**
+  const baseAtk = magicAtkOfDef(out!.state.unitTypes['archmage']!);
+  assert.equal(magicAtkOfUnitNow(out!.state, up, utype), baseAtk + 7, '魔攻 +7 要跟着搬');
+  assert.equal(
+    magicResOfUnitNow(out!.state, up, utype),
+    magicResOfDef(out!.state.unitTypes['archmage']!) + 3,
+    '魔抗 +3 要跟着搬',
+  );
+
+  // ② 老字段删干净
+  const raw = up as unknown as Record<string, unknown>;
+  assert.equal(raw.magicAtkBonus, undefined, '老字段要删掉');
+  assert.equal(raw.magicResBonus, undefined, '老字段要删掉');
 });
 
 test('金刚不坏只防物理：魔法和真元都不吃它', () => {
@@ -24410,7 +24484,7 @@ test('v10 → v11：魔法/元素 5 个字段搬进 traits', () => {
   assert.equal(magicAtkOfDef(both!.state.unitTypes['probe-mage']!), 17, 'traits 优先，老字段只删不翻');
 
   // ⑤ 版本号推到 11
-  assert.equal(out!.state.version, 11, '迁完应当是 v11');
+  assert.equal(out!.state.version, CURRENT_VERSION, '迁完应当是当前版本');
 });
 
 test('技能：改名之后动作字符串 HERO_SKILL 一个字都没变', () => {

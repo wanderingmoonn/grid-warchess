@@ -90,8 +90,6 @@ import {
   effectiveStats,
   elementOf,
   maxHpOf, 
-  magicAtkOf,
-  magicResOf,
   hasQuit,
   isEliminated,
   orderedStatuses,
@@ -118,6 +116,8 @@ import { seatsOf } from '../core/types.ts';
 import { skillsOf } from '../core/query.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
+import { magicAtkOfUnitNow, magicResOfUnitNow } from '../core/fantasy/magic.ts';
+import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 
 /**
  * 星图面板要显示的内容。
@@ -1751,11 +1751,14 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           // 只写"攻击 0"等于告诉玩家这个兵不会打人。
           // 魔攻/魔抗也走"单位现值"而不是兵种表：圣剑觉醒会往上叠 +8 魔攻 / +2 魔抗，
           // 面板若只读 def，玩家会看到"技能说加了，数字没动"。
-          magicAtkOf(s, selectedUnit) > 0
-            ? `<div class="info-row"><span>魔法攻击 / 魔抗</span><b>${magicAtkOf(
+          magicAtkOfUnitNow(s, selectedUnit, utype) > 0
+            ? `<div class="info-row"><span>魔法攻击 / 魔抗</span><b>${magicAtkOfUnitNow(
                 s,
                 selectedUnit,
-              )} / ${magicResOf(s, selectedUnit)}</b></div>`
+                utype,
+              )} / ${magicResOfUnitNow(s, selectedUnit, utype, (d, u, k, v) =>
+                applyBaseStatModifiers(d, u, k, v),
+              )}</b></div>`
             : ''
         }
         ${

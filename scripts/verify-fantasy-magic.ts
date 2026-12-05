@@ -226,7 +226,14 @@ function main(): void {
     if (!u) {
       // 放不下就临时造一个（只为了读数）
       const fake: Unit = { id: 'x', type: d.id, owner: 'A', x: 0, y: 0, hp: 1, kills: 0, moved: false, acted: false } as Unit;
-      const withBonus = { ...fake, magicAtkBonus: 7, magicResBonus: 9 } as Unit;
+      /*
+       * 2026-12-05：加成搬进 `Unit.custom` 了（原来在 `magicAtkBonus` 上）。
+       * 写旧字段不生效——这也是"改数据位置必须同步改探针"的一个例子。
+       */
+      const withBonus = {
+        ...fake,
+        custom: { 'fantasy-core:magicAtkPlus': 7, 'fantasy-core:magicResPlus': 9 },
+      } as Unit;
       const atkNew = magicAtkOfUnit(s, withBonus, abilityApi.utype);
       const resNew = magicResOfUnit(s, withBonus, abilityApi.utype);
       statChecked += 1;
@@ -234,7 +241,10 @@ function main(): void {
       if (resNew !== magicResOfDef(d) + 9) statBad.push(`${d.id} 魔抗：期望 ${magicResOfDef(d) + 9}，得到 ${resNew}`);
       continue;
     }
-    const withBonus = { ...u, magicAtkBonus: 7, magicResBonus: 9 } as Unit;
+    const withBonus = {
+      ...u,
+      custom: { 'fantasy-core:magicAtkPlus': 7, 'fantasy-core:magicResPlus': 9 },
+    } as Unit;
     const atkNew = magicAtkOfUnit(s, withBonus, abilityApi.utype);
     const resNew = magicResOfUnit(s, withBonus, abilityApi.utype);
     statChecked += 1;

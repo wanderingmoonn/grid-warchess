@@ -748,23 +748,23 @@ export interface ExpansionHooks {
    * 状态只负责"还剩几回合"。将来把魔法整段搬进奇想包时，
    * 这个钩子跟着一起走，核心不用再动。
    */
-  modifyMagicRes?: (c: { state: GameState; unit: Unit; magicRes: number }) => number;
+  modifyExtraResist?: (c: { state: GameState; unit: Unit; extraResist: number }) => number;
   /**
    * 纯函数：修正**已经减过魔抗**的魔法段。
    *
-   * 和 `modifyMagicRes` 的分工：那个改"挨打的人的魔抗"，这个改"打出来的魔法段"。
+   * 和 `modifyExtraResist` 的分工：那个改"挨打的人的第二道抗性"，这个改"打出来的那一段额外伤害"。
    * 属性精研·暗（暗属性魔法段 ×1.5）走的就是这个。
    *
    * 2026-12-05 从能力钩子 `AbilityHooks.magicMul` 搬过来：
    * 魔法整段归奇想包之后，核心不该再认识"魔法段可以被放大"这件事。
    * 搬走的同时删掉了能力上的 `magicMul`，**只有一份实现**。
    */
-  modifyMagicSegment?: (c: {
+  modifyExtraSegment?: (c: {
     state: GameState;
     attacker: Unit;
     defender: Unit;
-    /** 已经减过魔抗、还没被放大的魔法段 */
-    magic: number;
+    /** 已经减过第二道抗性、还没被放大的那一段额外伤害 */
+    extra: number;
     /** 查"这个兵有没有这条能力"（临时加成也算），见 `TrueDamageAddCtx.hasAbility` 的说明 */
     hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
   }) => number;

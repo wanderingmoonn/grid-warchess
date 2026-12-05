@@ -68,7 +68,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 11;
+export const CURRENT_VERSION = 12;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -166,6 +166,39 @@ export const MIGRATIONS: readonly Migration[] = [
        * **新写法优先**：两边都有时以 traits 为准（见 `migrateOneMagicType`）。
        */
       migrateMagicUnitTypes(s.unitTypes);
+      return s;
+    },
+  },
+  {
+    from: 11,
+    what: '单位身上的魔法永久加成搬进 custom：magicAtkBonus / magicResBonus',
+    run: (s) => {
+      /*
+       * 圣剑觉醒那种"这个兵永久 +8 魔攻"记在单位身上。
+       *
+       * 2026-12-05：这两个字段从 `Unit` 的具名字段搬进 `Unit.custom`
+       * （带命名空间的键）。理由和兵种字段一样——只有奇想包会写它们，
+       * 不该是核心类型上的具名字段。
+       *
+       * **不搬就会静默掉数值**：老存档里的 +8 读不到了，
+       * 那个兵就"觉醒了一整局但魔攻没涨"。
+       */
+      for (const u of Array.isArray(s.units) ? s.units : []) {
+        const raw = u as unknown as Record<string, unknown>;
+        const atk = raw.magicAtkBonus;
+        const res = raw.magicResBonus;
+        if (atk === undefined && res === undefined) continue;
+        const custom: Record<string, unknown> = { ...(u.custom ?? {}) };
+        if (atk !== undefined && custom['fantasy-core:magicAtkPlus'] === undefined) {
+          custom['fantasy-core:magicAtkPlus'] = atk;
+        }
+        if (res !== undefined && custom['fantasy-core:magicResPlus'] === undefined) {
+          custom['fantasy-core:magicResPlus'] = res;
+        }
+        u.custom = custom;
+        delete raw.magicAtkBonus;
+        delete raw.magicResBonus;
+      }
       return s;
     },
   },

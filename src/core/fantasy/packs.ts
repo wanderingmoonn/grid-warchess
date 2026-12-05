@@ -429,7 +429,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           label: '石化 ×2',
           modify: (def, unit, armor) => belowHalfBaseHealth(def, unit) ? armor * 2 : undefined,
         },
-        magicResistance: {
+        extraResist: {
           label: '石化',
           modify: (def, unit, resistance) => belowHalfBaseHealth(def, unit) ? resistance + 4 : undefined,
         },
@@ -1247,10 +1247,10 @@ const CORE: Expansion = {
      * 状态只负责"还剩几回合"，加多少魔抗由这里自己算。
      * 将来把魔法整段搬进奇想包时，这个钩子一起走。
      */
-    modifyMagicRes: ({ unit, magicRes }) => {
+    modifyExtraResist: ({ unit, extraResist }) => {
       const d = unit.statusData?.['banner'] as { magicRes?: number } | undefined;
-      if (!unit.status?.['banner'] || unit.status['banner'] <= 0) return magicRes;
-      return magicRes + (d?.magicRes ?? 0);
+      if (!unit.status?.['banner'] || unit.status['banner'] <= 0) return extraResist;
+      return extraResist + (d?.magicRes ?? 0);
     },
     onMatchStart: ({ state }) => {
       // 法则包自己不需要改任何数值，它只是"允许这些字段生效"。
@@ -3671,13 +3671,13 @@ registerStatus({
    * 数值从 `statusData.banner` 读。读不到（比如存档里只有 status 没有 data）
    * 就当加成是 0——宁可少加，也不要按一个猜的数字算。
    *
-   * `magicRes` 走的是 `modifyMagicRes`，不是 `modifyArmor`：
+   * `magicRes` 走的是 `modifyExtraResist`，不是 `modifyArmor`：
    * 魔法段只看魔抗，挂在护甲那一段等于没加。
    */
   /*
    * 只改护甲。**魔抗不在这里**（2026-12-04 修正）：
    * 魔抗是奇想包给核心带来的东西，不该让状态系统认识它。
-   * 圣旗的「魔抗 +4」由 `FANTASY.hooks.modifyMagicRes` 实现（见下面）。
+   * 圣旗的「魔抗 +4」由 `FANTASY.hooks.modifyExtraResist` 实现（见下面）。
    */
   /* 悬停能看到具体加了几点（加值由技能参数决定，每条都不一样） */
   detail: (_val, data) => {
@@ -3933,12 +3933,12 @@ export const FANTASY: Expansion = {
      *
      * 两处共用 `amplifyMagic`，**只有一份 ×1.5 的写法**。
      */
-    modifyMagicSegment: ({ state, attacker, defender, magic, hasAbility }) =>
+    modifyExtraSegment: ({ state, attacker, defender, extra, hasAbility }) =>
       amplifyMagic({
         state,
         attacker,
         defender,
-        magic,
+        magic: extra,
         utype: (st, id) => st.unitTypes[id]!,
         hasAbility,
       }),

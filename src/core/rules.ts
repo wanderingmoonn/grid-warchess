@@ -68,7 +68,6 @@ import {
   buildCostOf,
   buildPowerOf,
   eraDef,
-  isPseudoUnit,
   navigable,
   passable,
 } from './config.ts';
@@ -160,7 +159,7 @@ import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
-import { elementOfDef, magicAtkOfDef, magicResOfDef, weakOfDef } from './magic-fields.ts';
+import { elementOfDef, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
@@ -526,9 +525,7 @@ export const abilityApi: AbilityApi = {
 
 const skillApi: SkillApi = {
   ...abilityApi,
-  applyElementMul,
   freeSpotWithin,
-  magicDamageOf,
   makeUnit,
   recruitCost,
   recruitResCost,
@@ -1769,18 +1766,6 @@ export function strikeDistance(s: GameState, attacker: Unit, defender: Unit): nu
   return d;
 }
 
-/**
- * 这个单位现在的魔法攻击 / 魔法抗性。
- *
- * 兵种表上的值是"这一局这类兵的基础值"，而圣剑觉醒那类加成属于**这一个单位**
- * （和 atkBonus / armorBonus 同一个道理，见 types 里的注释）。
- * 魔法段是唯一一条只看魔抗、不看护甲的结算，两处各读各的话就会出现
- * "面板涨了、打出去的伤害没变"——所以取值只能有这两个函数。
- */
-export function magicAtkOf(s: GameState, u: Unit): number {
-  return magicAtkOfDef(utype(s, u.type)) + (u.magicAtkBonus ?? 0);
-}
-
 /** 单位自身的护甲，地形和光环等修正另算。 */
 function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
   const def = utype(s, u.type);
@@ -1788,71 +1773,21 @@ function ownArmorOf(s: GameState, u: Unit, items?: StatItem[]): number {
   return applyBaseStatModifiers(def, u, 'ownArmor', base, items);
 }
 
-export function magicResOf(s: GameState, u: Unit): number {
-  const def = utype(s, u.type);
-  const base = magicResOfDef(def) + (u.magicResBonus ?? 0);
-  return applyBaseStatModifiers(def, u, 'magicResistance', base);
-}
-
-/**
- * 这一下能打出多少魔法伤害。
- * 魔法段本身只被魔抗平减，
- * 不需要目标是个单位；只有「属性精研·暗」那种"按对手放大"的钩子需要它，
- * 没有对手时自然跳过。
+/*
+ * ── 魔法段 / 元素倍率：**已经全搬进奇想包**（2026-12-05，3-1 收尾）──
+ *
+ * 原来这里有三个函数：`magicSegment` / `magicDamageOf` / `applyElementMul`。
+ * 归位检查发现**只有奇想包在用**（`fantasy/skills.ts` 走 `c.api` 调的），
+ * 核心自己一次都不调——所以它们跟着魔法一起搬走了（`fantasy/magic.ts`
+ * 的 `magicOf` / `elementMul`）。
+ *
+ * 需要"这一下能打多少魔法"的地方，去调 `magicDamageOf` 的替代品：
+ *   · 结算 → `ExpansionHooks.extraTrueDamage`（奇想包 `fantasyExtraTrueDamage`）
+ *   · 预览/技能评分 → `fantasy/magic.ts` 的 `magicOf`
+ *
+ * `applyElementMul` 也一起走了：属性倍率只对带属性的兵有意义，
+ * 而带属性的兵只有奇想包有。
  */
-export function magicSegment(
-  s: GameState,
-  attacker: Unit,
-  magicRes: number,
-  foe: Unit | null,
-): number {
-  if (outOfAmmo(s, attacker)) return 0;
-  const magic = magicAtkOf(s, attacker);
-  if (magic <= 0) return 0;
-  const out = Math.max(0, magic - magicRes);
-  // 魔法段的倍率交给能力自己（现在只有「属性精研·暗」用它）。
-  // 先减魔抗再放大——"打穿"和"放大"是两件事，顺序反过来对高魔抗目标会变成白送。
-  let dmgMagic = out;
-  if (!foe) return dmgMagic;
-  /*
-   * 2026-12-05：放大交给**扩展钩子**了（原来走能力钩子 `magicMul`）。
-   *
-   * 理由：魔法整段归奇想包之后，核心不该再认识"魔法段可以被放大"。
-   * 而且 `magicMul` 和新的 `extraTrueDamage` 里有**两份 ×1.5**，
-   * 改一处忘另一处就是"预览说 54、实际打 36"。
-   */
-  for (const e of activeExpansions(s)) {
-    if (e.hooks.modifyMagicSegment) {
-      dmgMagic = e.hooks.modifyMagicSegment({
-        state: s,
-        attacker,
-        defender: foe,
-        magic: dmgMagic,
-        hasAbility: hasAbilityOn,
-      });
-    }
-  }
-  return dmgMagic;
-}
-
-/** 这一下能打出多少魔法伤害：只被目标的魔法抗性挡，不吃护甲/地形/破甲 */
-export function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number {
-  // 攻城时传进来的是一条"伪单位"壳（把 City 包成 Unit 的形状喂给结算）。
-  // 它不在这局的兵种表里——也不该在：城市不是一个能造、能选、能上场的兵种。
-  // 城市没有魔法抗性可言，按 0 算；绝不能因为"查不到这个 id"把整条结算打断。
-  const base = isPseudoUnit(defender.type) ? 0 : magicResOf(s, defender);
-  /*
-   * 临时魔抗加成（圣旗）走**扩展钩子**，不走状态（2026-12-04 修正）。
-   *
-   * 魔抗是奇想包给核心带来的东西，不该让状态系统认识它。
-   * 状态只管"还剩几回合"，具体加多少魔抗由奇想包自己算。
-   */
-  let ward = base;
-  for (const e of activeExpansions(s)) {
-    if (e.hooks.modifyMagicRes) ward = e.hooks.modifyMagicRes({ state: s, unit: defender, magicRes: ward });
-  }
-  return magicSegment(s, attacker, Math.max(0, ward), defender);
-}
 
 /**
  * 出手方的攻击力：基础 + 光环 + 状态修正（威吓、狂暴……）。
@@ -1876,31 +1811,6 @@ export function attackPowerNow(s: GameState, attacker: Unit): number {
     if (sdef?.modifyAtk) atkNow = sdef.modifyAtk(s, attacker, val, atkNow);
   }
   return atkNow;
-}
-
-/**
- * 属性倍率：弱点放大、抗性打折。
- *
- * 作用在**整段**伤害上（物理 + 魔法），所以必须放在魔法段之后。
- * 单位和城市共用：城没有 weak/resist 字段时这两行什么都不做。
- */
-export function applyElementMul(
-  damage: number,
-  el: Element | undefined,
-  weak?: Partial<Record<Element, number>>,
-  resist?: Partial<Record<Element, number>>,
-): number {
-  if (!el) return damage;
-  let out = damage;
-  const w = weak?.[el];
-  if (w && w > 0) out *= w;
-  // 抗性和弱点一样是**倍率**：`weak` 放大（>1），`resist` 打折（0~1）。
-  // 所以数据必须写成 0.7 这种形式——写成 4 不是"少挨 4 点"，是"受四倍伤害"。
-  // 这条注释是踩过坑留下的：2026-10-28 改结算顺序时，代码换成倍乘、数据没跟着换，
-  // 水元素抗性从 4 变成了 ×4，实测水元素互殴从 15 点涨到 60 点。
-  const r = resist?.[el];
-  if (r) out *= r;
-  return out;
 }
 
 import {

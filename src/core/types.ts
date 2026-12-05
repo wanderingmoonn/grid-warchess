@@ -1262,15 +1262,15 @@ export interface Unit extends BoardPiece {
   atkBonus?: number;
   /** 永久护甲加成，和 atkBonus 同一套理由 */
   armorBonus?: number;
-  /**
-   * 永久魔法攻击加成（圣剑觉醒里的「魔攻 +8」）。
+  /*
+   * 魔攻/魔抗的永久加成（圣剑觉醒的「魔攻 +8」）**不在这里**（2026-12-05）。
    *
-   * 和 atkBonus 并列单独存一份，而不是加进 atkBonus：这两笔走的是两条
-   * 完全不同的结算（魔法段只看魔抗、不看护甲），合并就再也拆不开了。
+   * 它们存在 `custom['fantasy-core:magicAtkPlus']` / `:magicResPlus` 里，
+   * 由奇想包自己读写（`fantasy/magic.ts` 的 `addCustomPlus`）。
+   *
+   * 为什么不留具名字段：只有奇想包会写它，和 `UnitTypeDef.magicAtk`
+   * 是同一个毛病——核心替扩展记着它的概念。
    */
-  magicAtkBonus?: number;
-  /** 永久魔法抗性加成，和 magicAtkBonus 配套 */
-  magicResBonus?: number;
   /**
    * 孵化还剩几个自己的回合（只有写 `hatch` 的兵种有）。
    *
