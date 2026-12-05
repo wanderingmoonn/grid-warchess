@@ -1471,3 +1471,375 @@ export function reins(
   ctx.lineWidth = 0.45;
   ctx.stroke();
 }
+
+/* ================================================================== */
+/* 17. 船（1-2 三层桨战船；后面铁器/火器/蒸汽的船都从这里起）          */
+/* ================================================================== */
+
+/**
+ * 船所在的水面：涟漪 + 船体吃水的暗影。
+ *
+ * **水面单位必须调用它**，而且要在船体之前画 —— 原版 `drawWaterRipples` 就是这么用的
+ * （见 `angled-units-era1.ts` 的 `paintBoat`）。不画这一圈，船会像浮在空气里。
+ *
+ * @param rx,ry 水圈的半径（椭圆，横大竖小）
+ */
+export function bronzeWaterRipples(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  selected: boolean,
+  target: boolean,
+  rx = 13.0,
+  ry = 4.8,
+): void {
+  ctx.save();
+  // 外圈涟漪
+  ctx.beginPath();
+  ctx.ellipse(0, 1.8, rx + 2.4, ry + 1.2, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = selected ? '#1f6c96' : target ? '#c4322b' : 'rgba(240, 248, 252, 0.56)';
+  ctx.lineWidth = selected || target ? 1.8 : 1.0;
+  ctx.stroke();
+  // 内圈吃水暗影
+  ctx.beginPath();
+  ctx.ellipse(0, 1.5, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = selected ? 'rgba(210, 236, 248, 0.48)' : target ? 'rgba(248, 224, 214, 0.48)' : 'rgba(20, 42, 56, 0.34)';
+  ctx.fill();
+  ctx.strokeStyle = pal.ring;
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+  ctx.restore();
+}
+
+export interface BronzeHullOpts {
+  /** 船长（半长，左右各这么多） */
+  halfLen?: number;
+  /** 船高（从吃水线到舷顶） */
+  depth?: number;
+  /** 是否画船首撞角（三层桨战船有，商船没有） */
+  ram?: boolean;
+  /** 舷侧颜色：'plain' 素木 / 'painted' 涂饰（船首眼、装饰线） */
+  style?: 'plain' | 'painted';
+}
+
+/**
+ * 一层桨。**从船体侧面伸出来的长桨**，按行排开，向外下方倾斜。
+ *
+ * 三层桨战船 = 三层这个。原版舢板只有一根后桨，这里要一次排一整列。
+ *
+ * @param rows 桨的数量
+ * @param y0   桨门所在的 y（从上往下排）
+ * @param tier 第几层（0 = 最上层，越大越靠下、越靠外）
+ */
+export function bronzeOarBank(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  x0: number,
+  y0: number,
+  rows = 5,
+  tier = 0,
+): void {
+  /*
+   * **三层桨必须一眼能数出来。** 只靠错开高度不够（试过，糊成一团），
+   * 三层要同时满足四个差别：
+   *   ① 垂直间距 3.6（够大）；
+   *   ② 桨的**伸出角度**不同 —— 上层接近水平、下层往水里扎得深；
+   *   ③ 桨长不同 —— 上层最长；
+   *   ④ 桨粗不同 —— 上层最粗（离观者近）。
+   */
+  const dy = tier * 3.6;
+  const len = 17.5 - tier * 2.6;
+  const drop = 3.2 + tier * 2.8;
+  const thick = 1.0 - tier * 0.12;
+  for (let i = 0; i < rows; i++) {
+    const px = x0 - i * 4.7;
+    const py = y0 + dy;
+    const ex = px - len * 0.44;
+    const ey = py + drop;
+    strokeSeg(ctx, px + 2.0, py - 0.7, ex, ey, m.edge, thick + 0.75);
+    strokeSeg(ctx, px + 2.0, py - 0.7, ex, ey, m.woodMid, thick);
+    strokeSeg(ctx, px + 1.8, py - 1.0, ex + 0.4, ey - 0.5, m.woodLit, 0.32);
+    // 桨叶（入水段）
+    strokeSeg(ctx, ex + 0.6, ey - 0.5, ex - 3.0, ey + 1.2, m.woodDark, 1.35);
+    // 桨门铜环
+    poly(ctx, [[px + 1.2, py - 1.5], [px + 2.6, py - 1.5], [px + 2.6, py - 0.1], [px + 1.2, py - 0.1]], m.bronzeShade, m.edge, 0.3);
+  }
+}
+
+/**
+ * 船体：一条侧面的木船，船首在右。
+ *
+ * 结构和原版 `paintBoat` 一致：背舷（暗）→ 前舷（亮）→ 舷线 → 吃水暗部。
+ * 这样新船和原版舢板、渡船摆在一起是同一个语汇。
+ */
+export function bronzeHull(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  pal: TeamClothPalette,
+  o: BronzeHullOpts = {},
+): void {
+  /*
+   * 船体几何（这个函数第一版画得太扁，被舷墙盖住看不见 —— 重写）：
+   *
+   *   y = 0      吃水线（水就在这条线上）
+   *   y = -H     舷顶（船的最高处）
+   *   y = +2     船底（沉在水下，只露出一点暗影）
+   *
+   * 半长 L、船高 H，默认 L=13.4 / H=10.5 —— 约 2.5:1 的细长比，
+   * 和原版舢板（约 2.6:1）一致，是一艘"长船"不是"澡盆"。
+   */
+  const L = o.halfLen ?? 13.4;
+  const H = o.depth ?? 10.5;
+  const painted = o.style === 'painted';
+
+  // ---- 吃水阴影（船底压在水下的部分） ----
+  poly(ctx, [
+    [-L * 0.94, -1.2], [-L * 0.7, 1.6], [L * 0.5, 1.8], [L + 1.0, 0.2],
+    [L * 0.4, 2.4], [-L * 0.66, 2.3],
+  ], m.woodDark);
+
+  // ---- 船体主面（外板） ----
+  poly(ctx, [
+    [-L, -H + 3.4], [-L * 0.62, -H], [L * 0.48, -H], [L + 2.6, -H + 3.0],
+    [L + 3.0, -1.8], [L * 1.0, 1.4], [-L * 0.9, 1.2], [-L * 1.06, -0.6],
+  ], m.woodMid, m.edge, 0.8);
+
+  // ---- 受光的舷侧上部（西北受光） ----
+  poly(ctx, [
+    [-L * 0.98, -H + 3.2], [-L * 0.6, -H + 0.3], [L * 0.46, -H + 0.3], [L + 2.2, -H + 3.0],
+    [L + 2.0, -H + 5.6], [L * 0.3, -H + 4.0], [-L * 0.6, -H + 4.2], [-L * 1.0, -H + 5.2],
+  ], m.woodLit);
+
+  // ---- 舷线（阵营色涂装带） ----
+  poly(ctx, [
+    [-L * 1.0, -H + 5.0], [-L * 0.6, -H + 4.0], [L * 0.3, -H + 3.8], [L + 2.4, -H + 5.6],
+    [L + 2.4, -H + 7.2], [L * 0.3, -H + 5.4], [-L * 0.6, -H + 5.6], [-L * 1.0, -H + 6.6],
+  ], pal.mid);
+  poly(ctx, [
+    [-L * 0.98, -H + 5.2], [-L * 0.6, -H + 4.2], [-L * 0.1, -H + 4.1],
+    [-L * 0.1, -H + 5.1], [-L * 0.6, -H + 5.2], [-L * 0.98, -H + 6.2],
+  ], pal.lit);
+
+  // ---- 舷顶的厚木边（一条实心的亮带，把船的轮廓钉住） ----
+  poly(ctx, [
+    [-L * 1.02, -H + 2.4], [-L * 0.6, -H - 0.8], [L * 0.48, -H - 0.8], [L + 2.8, -H + 2.4],
+    [L + 2.8, -H + 3.8], [L * 0.48, -H + 0.6], [-L * 0.6, -H + 0.6], [-L * 1.02, -H + 3.8],
+  ], m.woodDark, m.edge, 0.5);
+
+  // ---- 木板横缝（每 3 像素一道，做出"一列船板"的质感） ----
+  for (let i = 1; i <= 4; i++) {
+    const y = -H + 3.4 + i * ((H + 0.0) / 5.4);
+    if (y > -1.0) break;
+    const halfAt = L * (0.98 - Math.abs(i - 2) * 0.05);
+    strokeSeg(ctx, -halfAt, y, halfAt, y + 0.5, m.woodDark, 0.35);
+  }
+
+  // ---- 船首撞角（青铜，三层桨战船的标志） ----
+  if (o.ram) {
+    poly(ctx, [
+      [L + 2.0, -H + 6.0], [L + 3.6, -2.8], [L + 4.4, 0.6], [L + 2.4, 0.9], [L + 1.6, -1.2],
+    ], m.bronzeMid, m.edge, 0.7);
+    poly(ctx, [
+      [L + 2.2, -H + 6.2], [L + 3.4, -2.6], [L + 3.8, 0.2], [L + 2.9, -0.2], [L + 2.4, -2.8],
+    ], m.bronzeLit);
+    // 撞角上的铜箍
+    strokeSeg(ctx, L + 2.6, -H + 5.4, L + 3.2, -3.4, m.bronzeShade, 1.1);
+  }
+
+  // ---- 船首装饰眼睛（涂饰船） ----
+  if (painted) {
+    const ex = L * 0.86;
+    const ey = -H + 6.6;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 2.1, 1.9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = m.hempLit;
+    ctx.fill();
+    ctx.strokeStyle = m.bronzeShade;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(ex, ey, 0.95, 0, Math.PI * 2);
+    ctx.fillStyle = m.edge;
+    ctx.fill();
+  }
+
+  // ---- 艏柱 / 艉柱 ----
+  // 艏柱只在舷顶那一小段露出来（往上翘出船头），别画成一根竖棍。
+  // 之前画到 -H-3.4（比船还高 3 像素），看起来像"船头插了根旗杆"。
+  poly(ctx, [
+    [L + 2.0, -H + 2.4], [L + 3.2, -H + 1.2], [L + 3.4, -H - 1.0], [L + 2.6, -H - 1.2], [L + 1.9, -H + 1.0],
+  ], m.woodDark, m.edge, 0.5);
+  // 艉柱（船尾那道向后翘的曲线柱）
+  poly(ctx, [
+    [-L * 0.98, 0.2], [-L * 1.06, -H + 1.4], [-L * 1.2, -H - 0.6], [-L * 1.12, -H - 0.9], [-L * 0.96, -H + 1.0],
+  ], m.woodDark, m.edge, 0.5);
+}
+
+/**
+ * 一根桅杆 + 横桁 + 方帆。船首在右，帆朝右侧鼓。
+ *
+ * @param mastH 桅高
+ * @param yardW 帆宽
+ * @param billow 帆被风吹鼓的幅度
+ */
+export function bronzeSquareSail(
+  ctx: CanvasRenderingContext2D,
+  m: ReturnType<typeof bronzeMat>,
+  pal: TeamClothPalette,
+  x: number,
+  deckY: number,
+  mastH = 20,
+  yardW = 13,
+  billow = 2.6,
+): void {
+  const topY = deckY - mastH;
+  // 桅杆
+  strokeSeg(ctx, x, deckY, x, topY - 1.4, m.edge, 2.0);
+  strokeSeg(ctx, x, deckY, x, topY - 1.4, m.woodMid, 1.1);
+  // 横桁
+  strokeSeg(ctx, x - yardW / 2, topY, x + yardW / 2, topY - 0.8, m.woodDark, 1.5);
+  // 帆（梯形 + 鼓风弧）
+  const sailTop = topY + 1.2;
+  const sailBot = topY + mastH * 0.62;
+  ctx.beginPath();
+  ctx.moveTo(x - yardW * 0.46, sailTop);
+  ctx.lineTo(x + yardW * 0.46, sailTop - 0.6);
+  ctx.quadraticCurveTo(x + yardW * 0.5 + billow, sailBot * 1 + (sailTop - sailBot) * 0.4, x + yardW * 0.42, sailBot);
+  ctx.lineTo(x - yardW * 0.44, sailBot);
+  ctx.quadraticCurveTo(x - yardW * 0.4, (sailTop + sailBot) / 2, x - yardW * 0.46, sailTop);
+  ctx.closePath();
+  ctx.fillStyle = m.hempLit;
+  ctx.fill();
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 0.55;
+  ctx.stroke();
+  // 帆上的阵营条纹
+  poly(ctx, [
+    [x - yardW * 0.44, sailTop + (sailBot - sailTop) * 0.34],
+    [x + yardW * 0.44, sailTop + (sailBot - sailTop) * 0.30],
+    [x + yardW * 0.44, sailTop + (sailBot - sailTop) * 0.52],
+    [x - yardW * 0.44, sailTop + (sailBot - sailTop) * 0.56],
+  ], pal.mid);
+  // 背光的一侧
+  poly(ctx, [
+    [x + yardW * 0.1, sailTop + (sailBot - sailTop) * 0.6],
+    [x + yardW * 0.43, sailTop + (sailBot - sailTop) * 0.58],
+    [x + yardW * 0.42, sailBot],
+    [x + yardW * 0.12, sailBot],
+  ], 'rgba(90, 74, 52, 0.22)');
+}
+
+/* ================================================================== */
+/* 18. 三层桨战船（1-2）                                               */
+/* ================================================================== */
+
+/**
+ * 青铜时代的三层桨战船。
+ *
+ * 为什么画"侧面的三层桨"而不是俯视的一整条船：
+ * 棋盘上所有兵种都是侧俯视微缩模型，船的**识别符号不是船身，而是那一列列桨**。
+ * 三层桨（trieres）的名字就来自"桨手分三层坐"，这个特征必须一眼看出来，
+ * 否则它和原版的舢板、渡船就只剩大小差别了。
+ *
+ * 布局（从右到左）：青铜撞角 → 船首 → 甲板上的士兵 → 上层桨 → 中层桨 → 下层桨 → 船尾。
+ */
+export function paintBronzeTrireme(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const p = bronzeParts(m);
+
+  // 水面（必须在船体之前）
+  bronzeWaterRipples(ctx, pal, opts.selected, opts.target, 14.6, 5.2);
+
+  ctx.save();
+  ctx.scale(opts.facing, 1);
+  ctx.scale(0.96, 0.96);
+
+  const L = 13.4;
+  const D = 10.5;   // 船高（和 bronzeHull 的 H 一致）
+
+  /*
+   * 绘制顺序（水面战船的难点全在这）：
+   *   船体 → 三层桨（从下往上）→ 桨手 → 舷墙盖住桨手下半身 → 船首战士和旗
+   *
+   * 为什么桨要在船体**之后**：桨是从船壳的桨门里伸出来的，画在船体之前会被压住，
+   * 只剩船身下面露出一截，看着像水草。先用船体占住"船在哪"，
+   * 再把桨一根根插上去，桨门（铜环）落在船壳上才是"从船里伸出来"。
+   *
+   * 三层的纵向位置（相对船体舷顶 -D+1.2）：上层贴舷顶、中层低 3.6、下层再低 3.6。
+   * 角度靠 `drop` 递增实现：上层几乎平伸、下层扎进水里。
+   */
+  const oarTopY = -D + 4.4;
+  // 下层（先画最下面的，后画的压在上面）
+  bronzeOarBank(ctx, m, L * 0.66, oarTopY + 7.2, 6, 2);
+  // 中层
+  bronzeOarBank(ctx, m, L * 0.68, oarTopY + 3.6, 6, 1);
+  // 上层
+  bronzeOarBank(ctx, m, L * 0.7, oarTopY, 6, 0);
+
+  // ---- 桨手：沉进船里，只露头和一点肩 ----
+  const wallTop = -D + 3.2;
+  const wallBot = -D + 7.8;
+  const rowerY = wallTop + 6.6;
+
+  for (let i = 0; i < 5; i++) {
+    const x = -1.4 - i * 4.5;
+    ctx.save();
+    ctx.translate(x, rowerY);
+    ctx.scale(0.52, 0.52);
+    p.torso(ctx, pal, { lean: 0.36, shoulder: -0.3, sash: false, belt: false });
+    p.head(ctx, pal, { lean: 0.36, wear: i % 2 ? 'bare' : 'headband', y: -17.6 });
+    p.armTo(ctx, 2.4, -13.6, 5.2, -11.4);
+    p.grip(ctx, 5.2, -11.4, 0.95, 0.25);
+    ctx.restore();
+  }
+
+  // ---- 舷墙（后画，盖住桨手腰部以下） ----
+  poly(ctx, [
+    [-L * 0.9, wallTop + 0.6], [-L * 0.5, wallTop - 0.2], [L * 0.32, wallTop], [L * 0.76, wallTop + 1.5],
+    [L * 0.74, wallBot], [-L * 0.88, wallBot],
+  ], m.woodMid, m.edge, 0.62);
+  // 受光的墙顶（一条亮边，说明"船舷到这里为止"）
+  poly(ctx, [
+    [-L * 0.9, wallTop + 0.6], [-L * 0.5, wallTop - 0.2], [L * 0.32, wallTop], [L * 0.76, wallTop + 1.5],
+    [L * 0.74, wallTop + 2.1], [-L * 0.5, wallTop + 0.5], [-L * 0.9, wallTop + 1.4],
+  ], m.woodLit, m.edge, 0.4);
+  // 舷墙：一排竖向木条 + 一道中部横档，别让它变成一块平板
+  for (let i = 1; i < 7; i++) {
+    const x = -L * 0.88 + i * ((L * 1.62) / 7);
+    strokeSeg(ctx, x, wallTop + 0.8, x + 0.25, wallBot - 0.3, m.woodDark, 0.5);
+  }
+  strokeSeg(ctx, -L * 0.89, wallTop + 2.6, L * 0.74, wallTop + 3.6, m.woodDark, 0.6);
+  // 舷墙下沿的暗部（和船体分开）
+  poly(ctx, [
+    [-L * 0.88, wallBot - 1.4], [L * 0.74, wallBot - 1.0],
+    [L * 0.74, wallBot], [-L * 0.88, wallBot],
+  ], m.woodDark);
+  // ---- 7. 船首的战士：站在甲板最前面，持矛 ----
+  ctx.save();
+  ctx.translate(L * 0.46, -D + 1.2);
+  ctx.scale(0.78, 0.78);
+  p.torso(ctx, pal, { lean: 0.2, shoulder: 0.1 });
+  p.head(ctx, pal, { lean: 0.2, wear: 'cap', y: -17.4 });
+  p.armTo(ctx, 2.3, -14.0, 3.6, -15.2);
+  p.spear(ctx, 2.0, -6.6, 4.2, -25.0, 1.05, 3.6, 0.45);
+  p.armTo(ctx, -2.3, -14.4, -2.8, -11.4, true);
+  ctx.restore();
+
+  // ---- 8. 船首高挑的立柱 + 阵营三角旗 ----
+  strokeSeg(ctx, L + 1.4, -D + 5.0, L + 3.0, -D - 8.0, m.edge, 1.7);
+  strokeSeg(ctx, L + 1.4, -D + 5.0, L + 3.0, -D - 8.0, m.woodLit, 0.95);
+  poly(ctx, [[L + 3.0, -D - 7.8], [L - 2.0, -D - 5.6], [L + 2.8, -D - 3.2]], pal.mid, m.edge, 0.5);
+  poly(ctx, [[L + 2.8, -D - 7.6], [L + 0.0, -D - 6.0], [L + 2.7, -D - 4.2]], pal.lit);
+
+  // ---- 9. 船尾翘起的艉柱 ----
+  strokeSeg(ctx, -L * 1.0, -D + 2.6, -L - 1.6, -D - 3.4, m.woodDark, 2.2);
+  poly(ctx, [[-L - 1.8, -D - 3.6], [-L + 0.0, -D - 2.8], [-L - 1.0, -D - 1.6]], m.bronzeMid, m.edge, 0.45);
+
+  // ---- 10. 船首浪花 ----
+  strokeSeg(ctx, -L * 0.7, 1.6, L + 2.2, 1.0, 'rgba(246, 252, 255, 0.65)', 0.95);
+
+  ctx.restore();
+}
