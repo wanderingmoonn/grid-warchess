@@ -9697,29 +9697,43 @@ check('新手教程：第三步只放行「走完能贴着对手」的格子', (
   tutorialExit();
 });
 
-check('新手教程：看地形 / 升级城市 / 造兵 都按「真的做到了」判定', () => {
+check('新手教程：升级城市 / 造兵 都按「真的做到了」判定', () => {
   /*
-   * 这三步的共同点是"动作发生在面板里"，教程看不见点击，只能看结果：
-   *   · 看地形 → selectedTile 变了；
+   * 这两步的共同点是"动作发生在面板里"，教程看不见点击，只能看结果：
    *   · 升级   → 自家城的时代 +1；
    *   · 造兵   → 我方单位数 +1。
    * 用 tutorialGoto 直接落到那一步，免得布景代码盖住断言。
+   *
+   * 2026-12-05：「看一眼地形」那一步**已从第一课删掉**（地形属于进阶内容，
+   * 挪到第二课）。原来这里有一条"点了空格才算过"的断言，跟着那一步一起删了——
+   * 删的时候顺手确认了：`terrain` 这个 key 在 `BASICS_STEPS` 里已经不存在，
+   * 下面加的 `tutorialGoto('terrain')` 断言保证它不会偷偷回来。
    */
   const host = doc.createElement('div');
   doc.body.appendChild(host);
   let s = createBasicsTutorialMatch();
   tutorialStart({ apply: () => {}, exit: () => tutorialExit() }, host);
   tutorialSnapshot(s);
-  const tick = (sel: string | null = null, tile: { x: number; y: number } | null = null): string => {
-    tutorialTick(s, sel, tile);
+  const tick = (sel: string | null = null): string => {
+    tutorialTick(s, sel);
     return tutorialStep();
   };
 
-  // 看地形：点一格空地才过
-  tutorialGoto('terrain');
-  tutorialSnapshot(s);
-  assert.equal(tick(null, null), 'terrain', '没点格子不该过');
-  assert.equal(tick(null, { x: 9, y: 9 }), 'attack', '点了一格就该过');
+  /*
+   * 地形步不再属于第一课（2026-12-05，挪去第二课）。
+   *
+   * 步骤表是模块内的私有常量，用例拿不到，所以这里读源码断言——
+   * 和这个仓库里其它"接线断言"是同一个手法（见 `TODO-CHAPTER-MAP.md` 第 1 条）：
+   * 光验函数不够，要验"表里确实没有那一步"。
+   * 用 `key: 'terrain'` 精确匹配，是因为 `terrain` 这个词在文件里还有别的用处。
+   */
+  const basicsSrc = readFileSync(new URL('../src/ui/tutorial.ts', import.meta.url), 'utf8');
+  const basicsBlock = basicsSrc.slice(
+    basicsSrc.indexOf('const BASICS_STEPS'),
+    basicsSrc.indexOf('const CROSSING_STEPS'),
+  );
+  assert.ok(basicsBlock.includes("key: 'attack'"), '第一课的步骤表应该能找到（否则切片切错了）');
+  assert.ok(!basicsBlock.includes("key: 'terrain'"), '第一课不该再有「看地形」这一步');
 
   // 升级城市：时代真的变了才过
   tutorialGoto('upgrade');

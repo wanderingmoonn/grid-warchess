@@ -19,7 +19,7 @@
  * 挂进去等于每帧重建一次卡片（动画会闪、按钮会丢焦点）。
  */
 import { earthW, earthH } from '../core/query.ts';
-import { incomeOf, reachableTiles, unitsOf } from '../core/rules.ts';
+import { incomeOf, movePower, reachableTiles, unitsOf } from '../core/rules.ts';
 import { CROSSING_BRIDGE, CROSSING_HILL } from '../core/tutorial-crossing.ts';
 import { nextCrossingEnemyAction } from '../core/tutorial-crossing-run.ts';
 import { SUPPLY_FIELD } from '../core/tutorial-supply.ts';
@@ -69,7 +69,13 @@ export interface TutorialHooks {
 interface Ctx {
   state: GameState;
   selectedId: string | null;
-  /** 玩家点过的空格（看地形用）。点兵/点城不会留这个。 */
+  /**
+   * 玩家这一手点过的空格。点兵/点城不会留这个。
+   *
+   * 2026-12-05 起**没有哪一步依赖它**了：原来「看一眼地形」那一步靠它判定，
+   * 但地形属于进阶内容，挪到第二课去了（见 `docs/PLAN-TUTORIAL-REWORK-2026-12-05.md`）。
+   * 字段先留着——它是"玩家刚点了哪一格"的唯一来源，以后做地形课还要用。
+   */
   tile: { x: number; y: number } | null;
 }
 
@@ -84,9 +90,6 @@ interface Snap {
   /** 我方单位数与自家城的时代：造兵 / 升级两步靠它判断"做到了没有" */
   myUnits: number;
   cityEra: number;
-  /** 上一步结束时点过的那格（看地形那步要"点一格**新的**"） */
-  tileX: number;
-  tileY: number;
 }
 
 interface Step {
@@ -167,7 +170,7 @@ export function tutorialAllowsMove(state: GameState, x: number, y: number): bool
   return allowedDestinations(state).some((p) => p.x === x && p.y === y);
 }
 
-function snapOf(s: GameState, tile: { x: number; y: number } | null = null): Snap {
+function snapOf(s: GameState): Snap {
   const c = foeCity(s);
   const u = myUnit(s);
   const home = ownCity(s);
@@ -180,8 +183,6 @@ function snapOf(s: GameState, tile: { x: number; y: number } | null = null): Sna
     turn: s.turn,
     myUnits: unitsOf(s, ME).length,
     cityEra: home?.era ?? 0,
-    tileX: tile?.x ?? -1,
-    tileY: tile?.y ?? -1,
   };
 }
 
@@ -189,13 +190,16 @@ const BASICS_STEPS: Step[] = [
   {
     key: 'goal',
     title: '赢的条件只有一个',
-    body: () => '把对面那座城打下来就赢。红框圈住的就是它。',
+    body: () => '把对面那座城打下来就赢。红框圈住的就是它。\n屏幕顶上那行字也会一直写着这一局要你做什么。',
     markCity: true,
   },
   {
     key: 'select',
     title: '选中你的兵',
-    body: () => '点一下亮着的那格——你只有这一个兵。\n选中后，能走的格子会亮起来。',
+    body: () => '点一下亮着的那格——你只有这一个兵。\n'
+      + '选中的同时，右边会弹出一张单位面板，上面有五个数字：生命、移动力、攻击 / 护甲、射程 / 视野。\n'
+      + '先把它们认个脸——等会儿攻击的时候要拿它们算账。括号里写的是"基础值"，'
+      + '前面那个数才是这一下真正生效的（站在城里、站在高地上都会变）。',
     mark: (c) => {
       const u = myUnit(c.state);
       return u ? [{ x: u.x, y: u.y }] : [];
@@ -208,7 +212,19 @@ const BASICS_STEPS: Step[] = [
   {
     key: 'move',
     title: '走过去',
-    body: () => '点亮的格子就能走。这一课只放行农民旁边那几格。\n每个兵每回合只能走一次、打一次。',
+    body: (c) => {
+      /*
+       * 面板上"移动力"那一格显示的是**这回合还剩多少**（`movePower` 已经扣掉了
+       * `moveSpent`），基础值只写在括号里——所以选中的那一刻看到的是「移动力 2」，
+       * 走完之后会变成「0（基础 2）」。文案得跟着这个字的实际含义写，
+       * 否则玩家对着面板找"2"会找不到（2026-12-05 实机截图核对过）。
+       */
+      const u = myUnit(c.state);
+      const left = u ? movePower(c.state, u) : 0;
+      return `点亮的格子就能走。这一课只放行农民旁边那几格。\n`
+        + `右边面板上的「移动力」是这一回合还剩几格：你现在还有 ${left} 格，`
+        + '走到用光之后会变成「0（基础 2）」，这一回合就不能再走了。';
+    },
     mark: (c) => allowedDestinations(c.state),
     done: (c) => {
       const u = myUnit(c.state);
@@ -218,15 +234,21 @@ const BASICS_STEPS: Step[] = [
     },
   },
   {
-    key: 'terrain',
-    title: '看一眼地形',
-    body: () => '点一下空地，界面会告诉你这是什么地形、走一格要多少代价。\n开打前先看地，比打完了再找原因省事。',
-    done: (c, s) => c.tile !== null && (c.tile.x !== s.tileX || c.tile.y !== s.tileY),
-  },
-  {
     key: 'attack',
     title: '攻击',
-    body: () => '选中兵，再点旁边的农民。\n看它的血条掉了多少。',
+    body: () => {
+      /*
+       * 这里**不写死"护甲 2"**：民兵站在自家城格上有 +3 护甲（截图实测显示
+       * 「13 / 5（甲基础 2）」）。数字直接念面板上的现值，玩家才不会对不上。
+       * 攻击那半边的 13 是稳定的（城格不加攻击），但同样走现值，少一个前提。
+       */
+      return '选中兵，再点旁边的农民。\n'
+        + '点中兵的时候右边那张面板上有五个数，就这么读：'
+        + '「攻击 / 护甲」是打出去多疼、挨一下扛多少；「生命」是血条；'
+        + '「射程」是隔几格能打到；「移动力」是这回合还能走几格。\n'
+        + '这一下能打掉多少 = 自己的攻击 − 对方的护甲。农民护甲 1，所以是 12。\n'
+        + '打完顺手点一下那个农民，面板会换成它的数字——两边对着看，就知道下一次该怎么打。';
+    },
     mark: (c) => {
       const b = bait(c.state);
       return b ? [{ x: b.x, y: b.y }] : [];
@@ -236,14 +258,18 @@ const BASICS_STEPS: Step[] = [
   {
     key: 'endturn',
     title: '结束回合',
-    body: () => '这一回合没什么可做的了，按「结束回合」。\n对面也要走一回合，所以动手前先想：它会不会打过来。',
+    body: (c) => '这一回合没什么可做的了，按「结束回合」。\n'
+      + `注意顶上的回合数：现在是第 ${c.state.turn} 回合。`
+      + '它每结束一次行动就 +1，所以「第 3 回合」＝你和对面各走了 3 次，不是「走完一轮」。',
     markSel: '[data-act="end-turn"]',
     done: (c) => c.state.current !== ME || c.state.turn > 1,
   },
   {
     key: 'upgrade',
     title: '升级城市',
-    body: () => '点你自己那座城（琥珀色框住的），面板里有个「升级城市」。\n升级后城墙更厚，能造的兵也更新一代。钱主要就花在这儿。',
+    body: () => '点你自己那座城（琥珀色框住的），面板里有个「升级城市」。\n'
+      + '升一级：城墙耐久从 45 涨到 63、护甲从 4 涨到 6，能造的兵更新一代，'
+      + '本城收入也从每回合 50 金涨到 55 金。\n钱主要就花在这儿。',
     markOwnCity: true,
     markSel: '[data-act="upgrade"]',
     done: (c, s) => (ownCity(c.state)?.era ?? 0) > s.cityEra,
@@ -251,7 +277,9 @@ const BASICS_STEPS: Step[] = [
   {
     key: 'recruit',
     title: '造兵',
-    body: () => '再点一次自己的城，挑个便宜的兵种，民兵就够。\n新兵会站在城边的空地上。',
+    body: () => '再点一次自己的城，挑个便宜的兵种，民兵就够（25 金）。\n'
+      + '兵只能从自己的城里造出来，新兵站在城边的空地上——'
+      + '城边能站的位置是有限的，站满了这一回合就造不出来了。',
     markOwnCity: true,
     done: (c, s) => unitsOf(c.state, ME).length > s.myUnits,
   },
@@ -432,7 +460,7 @@ let active = false;
 let stepIndex = 0;
 let snap: Snap = {
   baitHp: 0, cityHp: 0, cityRuined: false, myX: -1, myY: -1, turn: 1,
-  myUnits: 0, cityEra: 0, tileX: -1, tileY: -1,
+  myUnits: 0, cityEra: 0,
 };
 let hooks: TutorialHooks | null = null;
 let card: HTMLElement | null = null;
@@ -510,8 +538,15 @@ export function tutorialStart(h: TutorialHooks, host?: HTMLElement, id: Tutorial
   actionLog = [];
 }
 
-export function tutorialSnapshot(state: GameState, tile: { x: number; y: number } | null = null): void {
-  snap = snapOf(state, tile);
+/**
+ * 记下这一步开始时的局面读数。
+ *
+ * 第二个参数 `tile` 2026-12-05 起**没人传了**（地形步挪去第二课），
+ * 但签名留着——它在 `main.ts` 和一批用例里被调，删参数会牵动十几处调用点，
+ * 收益只有一个未使用的形参。等第二课真要用"点过的格子"再决定留不留。
+ */
+export function tutorialSnapshot(state: GameState, _tile: { x: number; y: number } | null = null): void {
+  snap = snapOf(state);
 }
 
 /** 这一步要圈的格子 / 要框的城，直接交给棋盘渲染（见 BoardUi.tutorialTiles） */
@@ -611,7 +646,7 @@ export function tutorialTick(
   if (!step) return false;
   if (step.done && step.done({ state, selectedId, tile }, snap)) {
     stepIndex += 1;
-    snap = snapOf(state, tile);
+    snap = snapOf(state);
     if (stepIndex >= steps.length) {
       tutorialExit();
       return false;
@@ -669,7 +704,7 @@ function paint(
       if (act === 'next') {
         // 只有讲解步（没有 done）才允许手动继续；有 done 的步必须真做到
         stepIndex += 1;
-        snap = snapOf(state, tile);
+        snap = snapOf(state);
         if (stepIndex >= steps.length) hooks?.exit();
         else paint(state, selectedId, tile);
         return;
