@@ -81,7 +81,6 @@ import { CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
 import { createCrossingTutorialMatch } from '../src/core/tutorial-crossing-run.ts';
 import { BUILD_SITE } from '../src/core/tutorial-build.ts';
 import { createBuildTutorialMatch, nextBuildEnemyAction } from '../src/core/tutorial-build-run.ts';
-import { SUPPLY_FIELD } from '../src/core/tutorial-supply.ts';
 import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
 import { createCounterTutorialMatch, nextCounterEnemyAction } from '../src/core/tutorial-counter-run.ts';
 import { distBetweenUnits } from '../src/core/query.ts';
@@ -10654,7 +10653,142 @@ check('「跳过教程」出现在教学关，点了算通关', () => {
   tutorialExit();
 });
 
+check('第四课判据只看产量不看存量', () => {
+  /*
+   * 用户 2026-12-05 指出："'金币比开局多了'不一定稳，因为可能花钱干别的事情了，
+   * 应该看产量而不是存量。"
+   *
+   * 这条用例钉三件事：
+   *   ① 农民站在城里 → 它产 0；
+   *   ② 农民走到平原 → 它产 7（且总收入 50 → 57）；
+   *   ③ **把金币花光，农民那份产出不变**——证明判据和存量无关。
+   *
+   * ③ 是这条用例的重点：如果是"看存量"的判据，花光钱就会判失败。
+   */
+  let s = createSupplyTutorialMatch();
+  const farmer = s.units.find((u) => u.owner === 'A' && u.type === 'farmer')!;
+  assert.ok(farmer, '这一关该有一个农民');
+
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string }> }).tiles;
+  const farmIncomeOf = (st: GameState): number => {
+    const f = st.units.find((u) => u.owner === 'A' && u.type === 'farmer');
+    if (!f) return 0;
+    const without = { ...st, units: st.units.filter((u) => u.id !== f.id) };
+    return incomeOf(st, 'A') - incomeOf(without, 'A');
+  };
+
+  // ① 站在城里：产出 0
+  assert.equal(farmIncomeOf(s), 0, '农民站在城里时不该产钱');
+  const baseIncome = incomeOf(s, 'A');
+
+  // ② 走到平原：产出 7
+  let plain: { x: number; y: number } | null = null;
+  for (const i of reachableTiles(s, farmer).keys()) {
+    const x = i % 8;
+    const y = Math.floor(i / 8);
+    if (tiles?.[y * 8 + x]?.terrain === 'plain') { plain = { x, y }; break; }
+  }
+  assert.ok(plain, '城边应该有一块平原可以站');
+  const moved = applyAction(s, { type: 'MOVE', unitId: farmer.id, ...plain! });
+  assert.ok(moved.ok, '农民应该能走到那块平原');
+  s = moved.state;
+  assert.equal(farmIncomeOf(s), 7, '农民站在平原上应该产 7 金');
+  assert.equal(incomeOf(s, 'A'), baseIncome + 7, '总收入应该跟着涨 7');
+
+  // ③ 花光钱：产出不变（判据和存量无关）
+  s = { ...s, players: { ...s.players, A: { ...s.players.A, gold: 0 } } };
+  assert.equal(farmIncomeOf(s), 7, '钱花光了，农民那份产出照样是 7——判据不看存量');
+});
+
+check('第四课：城边是平原、外面是丘陵', () => {
+  /*
+   * 2026-12-05 改的地图：原来整张图全平原，农民站哪都一样（都是 7 金），
+   * 于是"农民站对地方"这一步**没有"错"可站**，教不出任何东西。
+   *
+   * 现在城边一圈平原（7 金）、外面丘陵（4 金）。农民走出城一格就到平原，
+   * 再往远走反而变穷——玩家自己就能看出"住在城边最优"。
+   */
+  const s = createSupplyTutorialMatch();
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string }> }).tiles ?? [];
+  const count = (t: string) => tiles.filter((x) => x?.terrain === t).length;
+  assert.ok(count('plain') > 0, '城边应该有平原');
+  assert.ok(count('hill') > 0, '外面应该有丘陵——不然"站对地方"没得选');
+  assert.ok(count('hill') > count('plain'), '丘陵应该比平原多（"加一堆丘陵"）');
+});
+
+check('第四课能走完：挪农民 → 看收入到账 → 造兵 → 清场', () => {
+  /*
+   * 整关走一遍，验"按引导的顺序"能不能赢。
+   *
+   * 引导有五步：钱从哪来（讲解）→ 农民到平原 → 看它到账 → 造个兵 → 清掉敌兵。
+   * 这条用例照着做，最后必须 `winner === 'A'`。
+   *
+   * 为什么要这条：改完地图（城边平原 + 外面丘陵）和胜负（goals）之后，
+   * 单看每一步的判据都对，但整体可能打不赢——比如兵造多了金不够、
+   * 或者清不掉敌兵。那只有整关跑一遍才发现。
+   */
+  let s = createSupplyTutorialMatch();
+  const act = (action: Parameters<typeof applyAction>[1]): boolean => {
+    const r = applyAction(s, action);
+    if (r.ok) s = r.state;
+    return r.ok;
+  };
+  const me = (type?: string) => s.units.filter((u) => u.owner === 'A' && (!type || u.type === type));
+
+  // ① 农民走到城边的平原
+  const farmer = me('farmer')[0]!;
+  assert.ok(farmer, '该有农民');
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string }> }).tiles;
+  let plain: { x: number; y: number } | null = null;
+  for (const i of reachableTiles(s, farmer).keys()) {
+    const x = i % 8;
+    const y = Math.floor(i / 8);
+    if (tiles?.[y * 8 + x]?.terrain === 'plain') { plain = { x, y }; break; }
+  }
+  assert.ok(plain, '城边该有平原');
+  assert.ok(act({ type: 'MOVE', unitId: farmer.id, ...plain! }), '农民应该能走到平原');
+  assert.equal(incomeOf(s, 'A'), 57, '挪到平原之后每回合 57 金');
+
+  // ② 之后每回合：先造兵，再造出来的兵去打
+  for (let round = 0; round < 10 && !s.winner; round += 1) {
+    const city = s.cities.find((c) => c.owner === 'A');
+    if (city) {
+      // 造兵会因"产兵格占满"失败，失败就停——那是正常限制，不是错误
+      for (let k = 0; k < 2; k += 1) if (!act({ type: 'RECRUIT', cityId: city.id, unitType: 'militia' })) break;
+    }
+    for (const u of me()) {
+      if (u.type === 'farmer') continue;
+      for (let k = 0; k < 3; k += 1) {
+        const targets = attackableTargets(s, u);
+        if (targets.length === 0) break;
+        if (!act({ type: 'ATTACK', unitId: u.id, targetId: targets[0]!.id })) break;
+      }
+    }
+    if (s.winner) break;
+    act({ type: 'END_TURN' });
+    for (let i = 0; i < 12 && s.current === 'B' && !s.winner; i += 1) act(nextSupplyEnemyAction(s));
+  }
+
+  assert.equal(s.winner, 'A', `按引导的顺序打应该赢，实际 ${s.winner}`);
+  assert.equal(s.units.filter((u) => u.owner === 'B').length, 0, '赢了就该把敌兵清光');
+});
+
 check('补给教学：平原收入到账，先补兵和先升铁器都能守城', () => {
+  /*
+   * 2026-12-05：地图改了（城边一圈平原 + 外面丘陵），原来那个写死的
+   * `SUPPLY_FIELD` 常量删掉了。改成**按地形现找一块平原**——
+   * 这样以后再调地图，这条用例不会因为"那个坐标不再是平原"而假红。
+   */
+  const findPlain = (s2: GameState, f: Unit): { x: number; y: number } => {
+    const w = 8;
+    for (const i of reachableTiles(s2, f).keys()) {
+      const x = i % w;
+      const y = Math.floor(i / w);
+      const t = (s2 as unknown as { tiles?: Array<{ terrain?: string }> }).tiles?.[y * w + x];
+      if (t?.terrain === 'plain') return { x, y };
+    }
+    throw new Error('城边应该有一块平原');
+  };
   for (const plan of ['recruit', 'upgrade', 'idle']) {
     let s = createSupplyTutorialMatch();
     const [militia, farmer] = unitsOf(s, 'A');
@@ -10669,7 +10803,7 @@ check('补给教学：平原收入到账，先补兵和先升铁器都能守城'
     for (let round = 1; round <= 6 && !s.winner; round++) {
       if (round === 1 && plan !== 'idle') {
         assert.equal(incomeOf(s, 'A'), 50);
-        act({ type: 'MOVE', unitId: farmer!.id, ...SUPPLY_FIELD });
+        act({ type: 'MOVE', unitId: farmer!.id, ...findPlain(s, farmer!) });
         assert.equal(incomeOf(s, 'A'), 57);
         assert.equal(s.players.A.gold, 165);
         if (plan === 'recruit') recruit('archer');

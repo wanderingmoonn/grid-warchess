@@ -1716,7 +1716,6 @@ function render(): void {
     !state.winner && !state.config.commanderMode && !aiBusy() && !hasQuit(state, statusPlayer) &&
     (seatsOf(state).length <= 2 || !isEliminated(state, statusPlayer));
   updateBattleStatus(battleStatusEl, state, statusPlayer, canUndo);
-  const lesson = tutorial.tutorialLesson();
   const topbarChanged = updateTopbar(topbarEl, {
     fog: state.fog,
     blackout: hidesTerrainInFog(state.config.expansionIds),
@@ -1745,11 +1744,18 @@ function render(): void {
      * 但玩家真正要记的是"别让补给城掉"——那句白话比翻出来的机械句好读。
      */
     /*
-     * 2026-12-05：编号整体后移了——「造建筑」是 3，「守住补给」变成 4。
-     * 这里那两句写死的文案也要跟着挪，否则第 3 关（造建筑）会顶着
-     * "守住补给城"的目标跑（实机截图看到的）。
+     * 2026-12-05：这里**不再写死任何一句**。
+     *
+     * 原来是 `lesson === 4 ? '击退敌军 · 守住补给城' : ...`。两次踩坑：
+     *   ① 编号后移时忘了跟着改，第 3 关顶着第 4 关的目标跑；
+     *   ② 第 4 关改版之后（「钱从哪来」+ goals 判"清光敌兵"），
+     *      "守住补给城"这句话本身就不对了。
+     *
+     * 现在第 4 关自己声明了 `goals`（`assassinate`），`levelGoalLine`
+     * 会把它翻成「目标：消灭对方全部兵力」——和这一关真正要做的事一致。
+     * **写死的文案只在"翻出来的话不好读"时才值得加**，这一课不该有。
      */
-    goalLine: lesson === 4 ? '击退敌军 · 守住补给城' : levelGoalLine(state, me()),
+    goalLine: levelGoalLine(state, me()),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。

@@ -24,7 +24,6 @@ import { CROSSING_HILL } from '../core/tutorial-crossing.ts';
 import { nextCrossingEnemyAction } from '../core/tutorial-crossing-run.ts';
 import { BUILD_SITE } from '../core/tutorial-build.ts';
 import { nextBuildEnemyAction } from '../core/tutorial-build-run.ts';
-import { SUPPLY_FIELD } from '../core/tutorial-supply.ts';
 import { nextSupplyEnemyAction } from '../core/tutorial-supply-run.ts';
 import { COUNTER_GUARD } from '../core/tutorial-counter.ts';
 import { nextCounterEnemyAction } from '../core/tutorial-counter-run.ts';
@@ -621,31 +620,124 @@ function foeHp(s: GameState): number {
   return sum;
 }
 
+/**
+ * 第四课：钱从哪来（2026-12-05 重写）。
+ *
+ * ── 这一课只教"看见钱"，不教"规划钱" ──────────────────────────
+ *
+ * 原来的「守住补给」教的是"补兵还是攒钱"——那是资源规划，属于主线的事。
+ * 但它底下压着一个从没教过的基础事实：**钱每回合自己会到账，从哪看、怎么变多？**
+ * 新手现在完全不知道钱从哪来（顶栏只在选中自己的城时才显示"每回合收入"）。
+ *
+ * ── 每一步的判据为什么这么写 ────────────────────────────────────
+ *
+ * 用户 2026-12-05 指出："'金币比开局多了'不一定稳，因为可能花钱干别的事情了，
+ * 应该看产量而不是存量。" 对，所以：
+ *   · 第 2 步判的是**农民这一个人产出了多少**（不是总收入，也不是存量）；
+ *   · 第 3 步判的是**真的过了一个自己的回合**（不看钱，只看回合）。
+ *
+ * 为什么不直接判总收入 `incomeOf(state,'A') > 50`：**城升级也会让收入涨**
+ * （实测 1 代 50 → 2 代 55）。玩家什么都没学、只是点了升级，就会被判"学会了"。
+ * 所以 `farmIncome()` 只算农民那一份。
+ */
 const SUPPLY_STEPS: Step[] = [
   {
-    key: 'supply',
-    title: '守住补给',
-    body: ({ state }) => {
-      if (state.turn === 1) return hintVisible
-        ? '让农民走到亮着的平原，每回合多收 7 金。新回合开始时到账。'
-        : '敌兵正在接近。先看看顶栏的金币和每回合收入，再决定怎么守住城。';
-      if (hintVisible) return (ownCity(state)?.era ?? 1) > 1
-        ? '民兵可以撤进城内。铁器时代可以招募长枪兵，让它来接战。'
-        : '先补兵可立刻添一份战力。也可以攒够 220 金升级，下一回合再补铁器兵。';
-      return `回合收入已到账。按当前站位，下回合预计 +${incomeOf(state, ME)} 金。用这笔钱守城，击退两名敌兵。`;
-    },
-    mark: ({ state }) => hintVisible && state.turn === 1 ? [SUPPLY_FIELD] : [],
-    done: ({ state }) => state.winner !== null,
-    hint: true,
+    key: 'see-income',
+    title: '钱从哪来',
+    body: () => '先弄清楚一件最基本的事：你的钱是每回合自己到账的。\n'
+      + '来源有两块：\n'
+      + '· 城本身——城越大、时代越高，给得越多；\n'
+      + '· 会干活的单位——农民、牧民、伐木工，站在什么地形上就产什么。\n'
+      + '现在你的农民站在城里，什么也没产。',
+    markOwnCity: true,
   },
   {
-    key: 'done',
-    title: '守住了补给',
+    key: 'move-farmer',
+    title: '让农民到平原上去',
+    body: ({ state }) => {
+      const cur = incomeOf(state, ME);
+      const gain = farmIncome(state);
+      return '点一下农民，把它挪到城边的平原上（亮着的格子）。\n'
+        + (gain > 0
+          ? `现在它每回合给你产 ${gain} 金，全方合计 ${cur} 金/回合。`
+          : `它现在站在城里，产出是 0，全方合计 ${cur} 金/回合。\n`
+            + '挪出去之后这个数会变大——你可以在右边面板上看着它涨。')
+        + '\n（城外面全是丘陵，丘陵比平原差一截，所以别走远。）';
+    },
+    mark: ({ state }) => {
+      const f = state.units.find((u) => u.owner === ME && u.type === 'farmer');
+      if (!f) return [];
+      const out: Array<{ x: number; y: number }> = [];
+      const w = earthW(state);
+      for (const i of reachableTiles(state, f).keys()) {
+        const x = i % w;
+        const y = Math.floor(i / w);
+        if (tileTerrain(state, x, y) === 'plain') out.push({ x, y });
+      }
+      return out;
+    },
+    /*
+     * 判据：**农民真的在产钱了**。
+     *
+     * 不判"农民动过"——走到另一格城里也算动过，等于没教。
+     * 也不判总收入——升代会把它顶上去。只算农民这一份。
+     */
+    done: ({ state }) => farmIncome(state) > 0,
+  },
+  {
+    key: 'watch-income',
+    title: '看它到账',
+    body: ({ state }) => `现在每回合能收 ${incomeOf(state, ME)} 金。\n`
+      + '它不会立刻进你口袋——要到这一回合结束、交给对面的时候才结算。\n'
+      + '按「结束回合」，然后看顶栏的金币数字。',
+    // 判据：真的过了一个自己的回合（回合数涨了），不看钱
+    done: ({ state }) => incomeSnap !== null && state.turn > incomeSnap.turn,
+  },
+  {
+    key: 'spend',
+    title: '拿这笔钱造个兵',
+    body: () => '钱不是摆着看的，是拿来花的。\n'
+      + '点你的城，在产兵列表里挑一个便宜的近战兵造出来。\n'
+      + '（注意：城边能站的位置有限，站满了就造不出来了。）',
+    markOwnCity: true,
+    done: ({ state }) => incomeSnap !== null && unitsOf(state, ME).length > incomeSnap.myUnits,
+  },
+  {
+    key: 'win',
+    title: '把两个敌兵清掉',
     body: ({ state }) => state.winner === ME
-      ? '你守住了城。把敌军到达的时间和金币到账的时间放在一起算，就知道该先补兵还是先攒钱。'
-      : '城墙被打空了。重试时可以先补兵，或先把农民移到平原，再积攒升级的钱。',
+      ? '清场了。这一课要记住的是：\n'
+        + '钱每回合自己到账；会干活的单位站在什么地形上，就产多少。' + checkpointNote(state)
+      : '两个敌兵还在。用你造出来的兵把它们打掉——钱就是这么变成战斗力的。',
   },
 ];
+
+/**
+ * 第四课：「看它到账」和「造个兵」两步要跟一个起点比，所以在进这一课的第 1 步时记一次。
+ *
+ * 为什么不直接用 `snapOf()` 里那份：那份记的是"当前步骤开始时"，
+ * 而这两步要的是"这一课开始时"。混用的话，玩家翻到第 3 步时快照被刷成
+ * 当时的回合数，就永远判不到了。
+ */
+let incomeSnap: { turn: number; myUnits: number } | null = null;
+
+/** 农民的产出（金币/回合）。只算这一个单位，不受城升级影响 */
+function farmIncome(s: GameState): number {
+  for (const u of s.units) {
+    if (u.owner !== ME || u.type !== 'farmer') continue;
+    // 走引擎的口径：把它拿掉，收入差多少，就是它产了多少
+    const without = { ...s, units: s.units.filter((x) => x.id !== u.id) };
+    return incomeOf(s, ME) - incomeOf(without, ME);
+  }
+  return 0;
+}
+
+/** 某格的地形 */
+function tileTerrain(s: GameState, x: number, y: number): string {
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string } | undefined> }).tiles;
+  return tiles?.[y * earthW(s) + x]?.terrain ?? 'plain';
+}
+
 
 /**
  * 第四关：别硬拼。
@@ -908,6 +1000,7 @@ export function tutorialStart(h: TutorialHooks, host?: HTMLElement, id: Tutorial
   actionLog = [];
   // 第三课那一步要读它，重开一关必须清掉，否则上一局记的血量会带过来
   foeHpAtTowerReady = null;
+  incomeSnap = null;
 }
 
 /**
@@ -947,6 +1040,7 @@ export function tutorialStartWith(
   hintVisible = false;
   actionLog = [];
   foeHpAtTowerReady = null;
+  incomeSnap = null;
 }
 
 /**
@@ -1184,6 +1278,18 @@ function paint(
   if (lesson === 3 && foeHpAtTowerReady === null) {
     const tower = state.units.find((u) => u.owner === ME && u.type === 'tower' && !(u.buildNeed ?? 0));
     if (tower) foeHpAtTowerReady = foeHp(state);
+  }
+  /*
+   * 第四课：进第 1 步时记一次回合数和兵力。
+   *
+   * 「看它到账」和「造个兵」两步要跟这个起点比（`state.turn > incomeSnap.turn`
+   * 之类的写法）。**必须在这一课的开头记**，不能每帧刷——每帧刷的话
+   * 基准跟着走，永远判不到。
+   *
+   * 用 `!== undefined` 判"记过没有"而不是判值：开局回合数可能就是 0。
+   */
+  if (lesson === 4 && incomeSnap === null) {
+    incomeSnap = { turn: state.turn, myUnits: unitsOf(state, ME).length };
   }
 
   if (!card) {
