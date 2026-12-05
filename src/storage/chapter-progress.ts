@@ -121,9 +121,38 @@ export function clearedSet(progress: ChapterProgress): Set<string> {
   return new Set(Object.keys(progress).filter((id) => progress[id]?.cleared === true));
 }
 
-/** 清空进度（"重打主线"按钮）。返回空对象，不改传进来的那个 */
+/** 清空**全部**进度。返回空对象，不改传进来的那个 */
 export function clearProgress(): ChapterProgress {
   return {};
+}
+
+/**
+ * 只清**一章**的进度（2026-12-05 用户定：按章清，全清清太多了）。
+ *
+ * ── 为什么要按章清 ──────────────────────────────────────────────
+ *
+ * 玩家想重打的是"新手教学"或者某一章，不是把全部进度归零——
+ * 全清之后连"我打到第几章"都忘了，而且别的章的通关记录白白丢掉。
+ *
+ * ── 传进来的是节点 id 列表，不是一个"章"对象 ────────────────────
+ *
+ * 这个文件**不认识 `Chapter`**（它只存"哪个节点通了"，不知道章是什么）。
+ * 让它去 import 章数据会把存储层和内容绑死——以后章改成从服务器读，
+ * 这里就得跟着改。所以由调用方把"这一章有哪些节点"算好传进来。
+ */
+export function clearChapter(progress: ChapterProgress, nodeIds: readonly string[]): ChapterProgress {
+  if (nodeIds.length === 0) return progress;
+  const drop = new Set(nodeIds);
+  const out: ChapterProgress = {};
+  for (const [id, rec] of Object.entries(progress)) {
+    if (!drop.has(id)) out[id] = rec;
+  }
+  /*
+   * 一个都没删掉就**原样返回传进来那份**（引用不变）：
+   * 调用方靠 `after === before` 判断"有没有变化、要不要写盘"，
+   * 每次都返回新对象会让它白写一次。
+   */
+  return Object.keys(out).length === Object.keys(progress).length ? progress : out;
 }
 
 /** 只给用例用：清掉本机的那份 */

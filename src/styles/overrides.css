@@ -2814,3 +2814,37 @@ button.chapter-node.is-done > i { color: var(--ok); }
   justify-content: flex-end;
   margin-top: 14px;
 }
+
+/* ── 「重打这一章」（2026-12-05 步 6）─────────────────────────────
+ *
+ * 放在路线图下面、靠右。刻意做得不起眼：它是"偶尔用一次"的动作，
+ * 而路线图的主角是关卡本身。真正危险的时刻是**第二次点击**——
+ * 那时候按钮变成红色 + "再点一次确认"，不会看不清。
+ */
+.chapter-reset {
+  display: flex;
+  align-items: center;
+  /* 靠右、两个元素贴在一起：`flex-end` + 说明文字不撑开，
+     否则中间会空一大片，看着像两行不相干的东西 */
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.chapter-reset .field-hint {
+  /* 说明文字不抢宽度：它能缩就缩，缩不下就换行在按钮左边 */
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: right;
+}
+
+@media (max-width: 560px) {
+  .chapter-reset {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .chapter-reset .field-hint { text-align: right; }
+}

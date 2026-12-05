@@ -1018,6 +1018,153 @@ await shot(`02-setup-${tag}`);
  * 第 5 步（2026-12-05）：首页「新手教程」→ 关卡页的新手章。
  * 顺便看引导卡片右上角的「跳过教程」在不在。
  */
+/*
+ * 用户报：关卡页 -> 选一关 -> 简报 -> 点「取消」，结果进了一个自由对局
+ * 而不是回到选关界面。
+ */
+/* 第 6 步：按章清进度（2026-12-05） */
+if (ARGS.includes('reset-chapter')) {
+  await evaluate(`(() => {
+    localStorage.clear();
+    const now = Date.now();
+    localStorage.setItem('warchess:chapter-progress:v1', JSON.stringify({
+      'tut-1': { cleared: true, at: now, turns: 12 },
+      'tut-2': { cleared: true, at: now, turns: 8 },
+    }));
+  })()`);
+  await goto(BASE + '?home=1' + theme);
+  await sleep(900);
+  if (await evaluate(`!!document.querySelector('.title-screen')`)) await click('[data-title="tutorial"]');
+  await sleep(1200);
+  const before = await evaluate(`document.querySelectorAll('[data-chapter="tutorial"] .chapter-node.is-done').length`);
+  console.log('  清之前已通关节点：', before);
+  const btn = await evaluate(`(() => {
+    const b = document.querySelector('[data-act="reset-chapter"]');
+    return b ? b.textContent.trim() : null;
+  })()`);
+  console.log('  按钮：', btn ?? '没有');
+  if (!btn) throw new Error('没有「重打这一章」按钮');
+  await shot(`24a-reset-before-${tag}`);
+  // 第一次点：应该只说"再点一次确认"，还不清
+  await click('[data-act="reset-chapter"]');
+  await sleep(400);
+  const armed = await evaluate(`(() => {
+    const b = document.querySelector('[data-act="reset-chapter"]');
+    return { label: b?.textContent.trim(), done: document.querySelectorAll('[data-chapter="tutorial"] .chapter-node.is-done').length };
+  })()`);
+  console.log('  第一次点之后：', JSON.stringify(armed));
+  if (!armed.label?.includes('再点一次')) throw new Error('第一次点应该进入确认状态');
+  if (armed.done !== 2) throw new Error('第一次点不该清掉记录');
+  await shot(`24b-reset-armed-${tag}`);
+  // 第二次点：真的清
+  await click('[data-act="reset-chapter"]');
+  await sleep(600);
+  const after = await evaluate(`(() => ({
+    done: document.querySelectorAll('[data-chapter="tutorial"] .chapter-node.is-done').length,
+    stored: localStorage.getItem('warchess:chapter-progress:v1'),
+  }))()`);
+  console.log('  第二次点之后：', JSON.stringify(after));
+  if (after.done !== 0) throw new Error('确认之后应该清掉这一章');
+  await shot(`24c-reset-done-${tag}`);
+  proc.kill();
+  staticServer.close();
+  process.exit(0);
+}
+
+if (ARGS.includes('brief-cancel-2')) {
+  /*
+   * 用户的实际场景：**对局开着**，打开关卡页，选一关，点简报的「取消」。
+   *
+   * 关键对比：取消前后 `state.seed` 和棋盘格数有没有变。
+   * 变了 = 真的开了新局（bug）；没变 = 只是退回游戏界面（那是另一个问题：
+   * 玩家想回的是"选关界面"，而不是"游戏"）。
+   */
+  await evaluate(`localStorage.clear()`);
+  await goto(BASE + '?loadSave=1' + theme);
+  await sleep(900);
+  if (await evaluate(`!!document.querySelector('.title-screen')`)) {
+    if (!(await clickText('开始对局'))) console.log('  （没找到开始对局）');
+    await sleep(1000);
+  }
+  // 自由对局：没有简报，面板底部直接「开始对局」
+  if (await evaluate(`!!document.querySelector('.start-panel')`)) {
+    await click('.start-panel [data-act="start"]');
+    await sleep(1500);
+  }
+  const first = await evaluate(`(() => {
+    const m = localStorage.getItem('warchess:match:v1');
+    return { seed: m ? JSON.parse(m).seed : null, tiles: document.querySelectorAll('#board .tile').length };
+  })()`);
+  console.log('  第一局：', JSON.stringify(first));
+
+  // 打开关卡页 -> 选第 1 关 -> 简报 -> 取消
+  // 「新对局」在设置弹窗里
+  await click('[data-act="settings"]');
+  await sleep(400);
+  await click('[data-act="new-match"]');
+  await sleep(1200);
+  const opened = await evaluate(`!!document.querySelector('.start-panel')`);
+  console.log('  面板打开：', opened);
+  if (opened) {
+    if (!(await evaluate(`!!document.querySelector('[data-chapter="tutorial"]')`))) {
+      await click('[data-tab="levels"]');
+      await sleep(400);
+    }
+    await click('[data-chapter="tutorial"] .chapter-node.is-open');
+    await sleep(300);
+    await click('[data-act="confirm-level"]');
+    await sleep(500);
+    console.log('  简报打开：', await evaluate(`!!document.querySelector('.picker-card')`));
+    await click('[data-act="brief-cancel"]');
+    await sleep(900);
+  }
+  const after = await evaluate(`(() => {
+    const m = localStorage.getItem('warchess:match:v1');
+    return {
+      seed: m ? JSON.parse(m).seed : null,
+      panel: !!document.querySelector('.start-panel'),
+      onLevels: !!document.querySelector('[data-tab="levels"].active'),
+      tiles: document.querySelectorAll('#board .tile').length,
+      picker: !!document.querySelector('.picker-card'),
+    };
+  })()`);
+  console.log('  取消之后：', JSON.stringify(after));
+  console.log('  种子变了吗：', first.seed !== after.seed ? '变了（真的开了新局）' : '没变');
+  await shot(`23-after-brief-cancel-${tag}`);
+  proc.kill();
+  staticServer.close();
+  process.exit(0);
+}
+
+if (ARGS.includes('brief-cancel')) {
+  await evaluate(`localStorage.clear()`);
+  await goto(BASE + '?home=1' + theme);
+  await sleep(900);
+  if (await evaluate(`!!document.querySelector('.title-screen')`)) await click('[data-title="tutorial"]');
+  await sleep(1200);
+  console.log('  进关卡页：', await evaluate(`!!document.querySelector('[data-chapter="tutorial"]')`));
+  await click('[data-chapter="tutorial"] .chapter-node.is-open');
+  await sleep(300);
+  await click('[data-act="confirm-level"]');
+  await sleep(500);
+  console.log('  简报打开：', await evaluate(`!!document.querySelector('.picker-card')`));
+  await click('[data-act="brief-cancel"]');
+  await sleep(800);
+  const after = await evaluate(`(() => ({
+    panel: !!document.querySelector('.start-panel'),
+    title: !!document.querySelector('.title-screen'),
+    board: document.querySelectorAll('#board .tile').length,
+    onLevels: !!document.querySelector('[data-tab="levels"].active'),
+    picker: !!document.querySelector('.picker-card'),
+    hud: !!document.querySelector('.topbar, .hud'),
+  }))()`);
+  console.log('  取消之后：', JSON.stringify(after));
+  await shot(`23-after-brief-cancel-${tag}`);
+  proc.kill();
+  staticServer.close();
+  process.exit(0);
+}
+
 if (ARGS.includes('home-tutorial')) {
   await evaluate(`localStorage.clear()`);
   await goto(BASE + '?home=1' + theme);

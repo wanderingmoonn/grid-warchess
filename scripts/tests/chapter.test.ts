@@ -20,6 +20,7 @@ import {
   type Chapter,
 } from '../../src/core/chapter.ts';
 import {
+  clearChapter,
   clearedSet,
   clearProgressStorage,
   markCleared,
@@ -375,6 +376,44 @@ export function run() {
       assert.ok(id, `第 ${i + 1} 张教程关应该找得到节点`);
     }
     assert.equal(new Set(ids).size, ids.length, `不该有两张关指向同一个节点，实际：${ids.join(' / ')}`);
+  });
+
+  /*
+   * 按章清进度（2026-12-05 步 6，用户定的：按章清，不全清）。
+   *
+   * 玩家想重打的是"新手教学"或者某一章，不是把全部进度归零——
+   * 全清之后连"我打到第几章"都忘了，别的章的通关记录白白丢掉。
+   */
+  test('清一章只清这一章的节点，别的章留着', () => {
+    const prog = markCleared(markCleared({}, 'tut-1'), 'tut-2');
+    const other = markCleared(prog, 'dark-turmoil-1');
+    const after = clearChapter(other, ['tut-1', 'tut-2']);
+    assert.deepEqual(Object.keys(after), ['dark-turmoil-1'], '新手章清掉，别的章还在');
+    assert.equal(after['tut-1'], undefined, 'tut-1 该没了');
+    assert.equal(after['tut-2'], undefined, 'tut-2 该没了');
+  });
+
+  test('清一个本来就没通的章：原样返回同一份（不白写盘）', () => {
+    const prog = markCleared({}, 'tut-1');
+    const after = clearChapter(prog, ['tut-3', 'tut-4']);
+    /*
+     * `===` 是刻意的：调用方靠"引用变没变"决定要不要写 localStorage。
+     * 每次都返回新对象会让它白写一次，而且"进度有没有变化"的判断全失效。
+     */
+    assert.equal(after, prog, '一个都没删掉时应该返回同一份（引用相等）');
+  });
+
+  test('清空的章列表（没有节点）：原样返回', () => {
+    const prog = markCleared({}, 'tut-1');
+    assert.equal(clearChapter(prog, []), prog);
+  });
+
+  test('清章不影响时间戳和别的字段', () => {
+    const prog = markCleared({}, 'tut-1', { turns: 12 });
+    const kept = markCleared(prog, 'dark-turmoil-1', { turns: 30 });
+    const after = clearChapter(kept, ['tut-1']);
+    assert.equal(after['dark-turmoil-1']?.turns, 30, '别的章的回合数要留着');
+    assert.equal(typeof after['dark-turmoil-1']?.at, 'number', '时间戳要留着');
   });
 
   test('章按 order 排好，界面不用再排序', () => {

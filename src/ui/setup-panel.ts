@@ -53,7 +53,7 @@ import {
   type LevelDef,
 } from '../core/level.ts';
 import { viewChapter, titleOfNode, type Chapter, type ChapterNode, type NodeState } from '../core/chapter.ts';
-import { clearedSet, readProgress } from '../storage/chapter-progress.ts';
+import { clearChapter, clearedSet, readProgress, writeProgress } from '../storage/chapter-progress.ts';
 import { CHAPTERS } from '../levels/chapters.ts';
 import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from '../core/userLevels.ts';
 import { cachedCloudLevels, listSharedLevels } from '../net/levels.ts';
@@ -410,6 +410,17 @@ export function openSetupPanel(
     let tab: 'battle' | 'levels' | 'editor' = opts.tab ?? 'battle';
     let advancedOpen = false;
     let appliedPreset: { id: string; settings: string } | undefined;
+    /*
+     * 「重打这一章」的二次确认状态（2026-12-05 步 6）。
+     *
+     * 不用弹窗：弹窗要再造一层遮罩，而这个动作的后果是"清掉记录"——
+     * 让同一颗按钮改口说"再点一次确认"就够醒目的，而且不打断其它操作。
+     * 值是章 id；`resetArmedAt` 是进入待确认的**准确时刻**，超时就自动撤销
+     * （计时器比记录时刻好：面板整块重绘会把计时器的闭包冲掉，记时刻不受影响）。
+     */
+    let resetArmedId: string | null = null;
+    let resetArmedAt = 0;
+    const RESET_ARM_MS = 4000;
     const presetSettings = () => JSON.stringify({ ...config, recordDetail: undefined });
     /**
      * 关卡栏里各章是否展开（2026-12-05 起按章分）。
@@ -1659,9 +1670,25 @@ export function openSetupPanel(
                  })
                  .join('')}
              </div>`;
+        /*
+         * 「重打这一章」（2026-12-05 步 6，用户定的：按章清，不全清）。
+         *
+         * 三个条件才给：这一章有节点、通过关、没在清空中。
+         * **没通过的章不给**：一个"重打"按钮点下去什么都不变，只会让人以为坏了。
+         */
+        const armed = resetArmedId === chapter.id && Date.now() - resetArmedAt < RESET_ARM_MS;
+        const resetRow = v.done > 0 && !chapter.empty
+          ? `<div class="chapter-reset">
+               <button class="btn btn-sm${armed ? ' btn-danger' : ''}" type="button" data-act="reset-chapter" data-chapter-id="${esc(chapter.id)}">
+                 ${armed ? '再点一次确认' : '重打这一章'}
+               </button>
+               <span class="field-hint">${armed ? '会清掉这一章的全部通关记录' : `清掉这一章的 ${v.done} 关记录，其它章不受影响`}</span>
+             </div>`
+          : '';
         return `<section class="field chapter-field" data-chapter="${esc(chapter.id)}">
           ${foldHead(chapter.id, chapter.title, chapter.brief ?? hint, chapter.empty ? '' : ` · ${v.done}/${v.total} 关`)}
           ${open ? inner : ''}
+          ${open ? resetRow : ''}
         </section>`;
       };
 
@@ -1982,7 +2009,7 @@ export function openSetupPanel(
                      </div>
                      <div class="picker-body">${briefingView}</div>
                      <div class="picker-foot">
-                       <button class="btn" data-act="brief-cancel">取消</button>
+                       <button class="btn" data-act="brief-cancel">返回选关</button>
                        <button class="btn btn-primary" data-act="start">开始对局</button>
                      </div>
                    </div>
@@ -2515,6 +2542,46 @@ export function openSetupPanel(
        */
       if (act === 'confirm-level') {
         briefOpen = true;
+        paint();
+        return;
+      }
+      if (act === 'reset-chapter') {
+        /*
+         * 第一次点：改成"再点一次确认"（2026-12-05 步 6）。
+         * 第二次点（4 秒内）：真的清掉这一章。
+         */
+        const chapterId = (e.target as HTMLElement).closest<HTMLElement>('[data-chapter-id]')?.dataset.chapterId ?? '';
+        if (!chapterId) return;
+        const ready = resetArmedId === chapterId && Date.now() - resetArmedAt < RESET_ARM_MS;
+        if (!ready) {
+          resetArmedId = chapterId;
+          resetArmedAt = Date.now();
+          paint();
+          /*
+           * 4 秒后自动撤销。面板重绘不会取消这个 timer（它挂在 setup 的闭包外面），
+           * 到点之后如果状态还是它，画一帧让按钮改回「重打这一章」。
+           */
+          const armedFor = chapterId;
+          setTimeout(() => {
+            if (resetArmedId !== armedFor) return;
+            if (Date.now() - resetArmedAt < RESET_ARM_MS) return;
+            resetArmedId = null;
+            paint();
+          }, RESET_ARM_MS + 50);
+          return;
+        }
+        // 确认了：清这一章的节点
+        const chapter = CHAPTERS.find((c) => c.id === chapterId);
+        resetArmedId = null;
+        if (!chapter) return;
+        try {
+          const before = readProgress(localStorage);
+          const after = clearChapter(before, chapter.nodes.map((n) => n.id));
+          if (after !== before) writeProgress(localStorage, after);
+        } catch {
+          /* 存不了就算：清不掉比清一半好，至少不会崩 */
+        }
+        resetScroll = true;
         paint();
         return;
       }
