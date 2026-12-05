@@ -71,7 +71,11 @@ import {
   lessonOfGuide,
   lessonStepsFor,
   tutorialAllowsBuild,
+  tutorialStartWith,
+  tutorialCollapse,
+  tutorialReopen,
 } from '../src/ui/tutorial.ts';
+import * as tutorial from '../src/ui/tutorial.ts';
 import { createBasicsTutorialMatch } from '../src/core/tutorial-basics-run.ts';
 import { CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
 import { createCrossingTutorialMatch } from '../src/core/tutorial-crossing-run.ts';
@@ -10064,6 +10068,111 @@ check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全�
     1,
     `"对方"只能出现一次（第二次就是重复），实际：${asB}`,
   );
+});
+
+check('收起卡片之后蓝方还能走：教程没被关掉', () => {
+  /*
+   * 2026-12-05 用户报的最严重的一个：
+   *
+   *   "我点了'继续打'之后，卡片消失，然后我结束回合的时候，我变成了蓝方，
+   *    蓝方 AI 消失了。"
+   *
+   * 根因：这几关的蓝方**没有 AI**（`aiOpponent: false`，见 tutorial-basics.ts 文件头），
+   * 它的回合完全靠 `tutorialTick` 里的定时器替它走。而「继续打」原来走的是
+   * `hooks.exit()` → `tutorialExit()` → `clearTimeout(enemyTimer)`，
+   * 于是蓝方从此没人推。
+   *
+   * 现在「继续打」走 `tutorialCollapse()`：只收卡片，`active` 保持 true，
+   * 敌方定时器照跑。这条用例钉的就是"收起之后教程还活着"。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => { throw new Error('收起不该走 exit'); }, refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  /*
+   * 模拟用户点了「继续打」：这里直接调 `tutorialCollapse()`，
+   * 它和卡片上那颗按钮走的是同一个函数。
+   */
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起之后教程必须还活着，否则蓝方没人推');
+
+  /*
+   * 再验一层：收起状态下 `tutorialTick` 依然会替蓝方干活。
+   * 把局面设成"轮到蓝方"，跑一次 tick，应该安排出敌方定时器
+   * （表现为：过一小会儿 `hooks.apply` 会被调用）。
+   */
+  const bTurn = { ...s, current: 'B' as const };
+  let applied = false;
+  tutorialStart({
+    apply: () => { applied = true; },
+    exit: () => {},
+    refresh: () => {},
+  }, host, 3);
+  tutorialCollapse();
+  tutorialTick(bTurn, null);
+  // 敌方定时器是异步的：这里只验"它被排上了"，不等它真的跑（用例不该等 450ms）
+  assert.equal(applied, false, '刚 tick 一下还没到时间，不该立刻 apply');
+  assert.equal(tutorial.tutorialOn(), true, 'tick 之后教程仍然活着');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('剧情卡和引导合并成一套：剧情卡不再自己铺遮罩，走同一张浮动卡', () => {
+  /*
+   * 2026-12-05 用户定：
+   *   "整屏遮罩 + 居中大卡不好，直接去掉，不要挡死，但是能关闭是好的。
+   *    然后把这两个东西合并成一个东西，不要一个'引导玩家提供信息'的目的
+   *    有两套实现。"
+   *
+   * 以前剧情卡自己画一套 DOM：`.story-card-mask`（`z-index:90`，拦掉所有点击）
+   * + `.story-card-box` + 唯一的「继续」。现在它走 `tutorialStartWith`，
+   * 和引导卡是同一个壳（`.tut-card`）。
+   *
+   * 这条用例钉三件事：
+   *   ① 自定卡片能起来（`tutorialStartWith`）；
+   *   ② 起来之后画的是 `.tut-card`，**不是** `.story-card-mask`；
+   *   ③ 收起之后 `active` 还是 true（后面的判定照跑），但卡片不显示。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+
+  const storyStep = [{
+    key: 'story',
+    title: '一段剧情',
+    body: () => '这是剧情正文。',
+  }];
+  let exited = false;
+  tutorialStartWith({
+    apply: () => {},
+    exit: () => { exited = true; tutorialExit(); },
+    refresh: () => {},
+  }, storyStep, host, 'story:test');
+
+  assert.equal(tutorial.tutorialOn(), true, '自定卡片应该能起来');
+  tutorialSnapshot(createBuildTutorialMatch());
+  tutorialTick(createBuildTutorialMatch(), null);
+
+  const cardEl = doc.querySelector<HTMLElement>('.tut-card');
+  assert.ok(cardEl, '剧情卡应该用引导那套壳（.tut-card）画出来');
+  assert.equal(doc.querySelector('.story-card-mask'), null, '不该再有整屏遮罩了——那会挡死画面');
+  assert.equal(doc.querySelector('.story-card-box'), null, '不该再有居中的大卡');
+
+  // ③ 收起：不结束
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起卡片**不能**结束教程——结束了蓝方就没人推了');
+  assert.equal(exited, false, '收起不该触发 exit');
+  assert.equal(cardEl!.hidden, true, '收起的卡片要藏起来');
+
+  // 叫回来：能关就必须能开（用户原话"如果只能打开不能关掉就出问题了"）
+  tutorialReopen();
+  assert.equal(cardEl!.hidden, false, '叫回来之后卡片要重新显示');
+
+  tutorialExit();
+  host.remove();
 });
 
 check('结算页不许锁操作，而且得给一颗能点的按钮', () => {

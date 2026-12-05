@@ -159,7 +159,6 @@ import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
-import { makeDraggable } from './ui/draggable.ts';
 import { markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
 import { nodeOfLevel } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
@@ -1445,12 +1444,13 @@ function tutorialMarksWithStory(): {
   tutorialCityId: string | null;
   tutorialOwnCityId: string | null;
 } {
-  const base = tutorial.tutorialOn()
+  /*
+   * 2026-12-05：剧情卡的圈格也走引导的 `mark` 了（两套实现合并），
+   * 所以这里不再单独拼 `storyCardMarks`——那个变量现在恒为空，只是还没删干净。
+   */
+  return tutorial.tutorialOn()
     ? tutorialMarksOf()
     : { tutorialTiles: [] as number[], tutorialCityId: null, tutorialOwnCityId: null };
-  if (!storyCardMarks.length) return base;
-  const extra = storyCardMarks.map((p) => p.y * state.w + p.x);
-  return { ...base, tutorialTiles: [...base.tutorialTiles, ...extra] };
 }
 
 /**
@@ -1822,6 +1822,15 @@ function render(): void {
    * 圈出来的格子也得每帧重挂一次。tutorial 自己判断"还是不是同一张卡片"，
    * 不会每帧新建节点（否则按钮会丢焦点、动画会闪）。
    */
+  /*
+   * 卡片被收起来时，右下角留一颗"叫回来"的小按钮（2026-12-05）。
+   *
+   * 用户："如果只能打开不能关掉就出问题了。"反过来也一样——
+   * 能关掉却找不回来，玩家会以为教程丢了，而它其实还在后台跑着
+   * （蓝方还在被它推着走）。
+   */
+  syncGuideRestoreChip();
+
   if (tutorial.tutorialOn()) {
     const before = tutorial.tutorialStep();
     tutorial.tutorialTick(state, selectedUnitId(), selection.kind === 'tile' ? selection : null);
@@ -1918,6 +1927,32 @@ function recordChapterClear(): void {
 }
 
 /**
+ * 右下角那颗「教程」小按钮：卡片收起来时出现，点了把卡片叫回来。
+ *
+ * 只有**收起状态**才画。正常有卡片时它不占地方。
+ */
+let guideRestoreChip: HTMLElement | null = null;
+
+function syncGuideRestoreChip(): void {
+  if (typeof document === 'undefined') return;
+  const want = tutorial.tutorialCollapsed();
+  if (!want) {
+    guideRestoreChip?.remove();
+    guideRestoreChip = null;
+    return;
+  }
+  if (guideRestoreChip?.isConnected) return;
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.className = 'guide-restore-chip';
+  el.textContent = '教程';
+  el.title = '把教学卡片叫回来';
+  el.addEventListener('click', () => tutorial.tutorialReopen());
+  document.body.appendChild(el);
+  guideRestoreChip = el;
+}
+
+/**
  * 弹一张剧情卡（如果有没看过的话）。
  *
  * 一次只弹一张：多张同时触发时排队，关掉一张之后 `render()` 会挑出下一张。
@@ -1936,76 +1971,82 @@ function maybeShowStoryCard(): void {
 let storyCardOpen: string | null = null;
 
 /**
- * 把卡片画出来，等玩家点「继续」。
+ * 把剧情卡画出来。
  *
- * 为什么用**整屏遮罩**而不是像新手引导那样浮在底部：剧情卡是要人一定看见的，
- * 底部浮层玩家可以一直不看它直接下棋。新手引导的卡片浮在底部是因为它要
- * 一边看棋盘一边跟着做；剧情卡没有"一边做"这回事。
+ * ── 2026-12-05：不再自己画一套，改走引导卡的壳 ─────────────────────
+ *
+ * 用户："整屏遮罩 + 居中大卡不好，直接去掉，不要挡死，但是能关闭是好的。
+ *       然后把这两个东西合并成一个东西，不要一个'引导玩家提供信息'的目的
+ *       有两套实现。"
+ *
+ * 以前这里是：整屏遮罩（`z-index:90`，拦掉所有点击）+ 居中大卡 + 唯一的「继续」。
+ * 那套东西**挡死画面**，而且和引导卡各写一份 DOM、各写一份拖拽、各写一份样式，
+ * 改一处必漏一处。
+ *
+ * 现在剧情卡就是一个"只有一步、没有判定条件"的引导：
+ *   · 用同一个壳（可拖动、浮在底部、不挡棋盘）；
+ *   · 关掉走 `tutorialCollapse()`（只收卡片，不影响别的东西）；
+ *   · 圈格子交给引导已有的 `mark`。
+ *
+ * ── 为什么不挡死了 ──────────────────────────────────────────────
+ *
+ * 原来的理由是"剧情要人一定看见"。但那套设计有个代价：玩家**不能一边看一边下棋**。
+ * 以后 `card` 会逐步替代 `say`（用户 2026-12-05 定），卡片会变多，
+ * 每条都挡死屏幕就没法玩了。改成浮动卡片之后，"要不要停下来读"变成玩家自己的选择。
  */
-function presentStoryCard(card: StoryCard): void {
-  const mask = document.createElement('div');
-  mask.className = 'story-card-mask';
-  mask.setAttribute('role', 'dialog');
-  mask.setAttribute('aria-modal', 'true');
-
+function presentStoryCard(cardData: StoryCard): void {
   /*
-   * 圈出来的格子：交给棋盘渲染层画（`BoardUi.tutorialMarks` 那条路）。
-   * 这里只把格子算出来，真正画在 `render` 里。
+   * 圈出来的格子：交给引导的 `mark`，它已经被 `render` 画在棋盘上了。
+   * 不再自己维护 `storyCardMarks`——那是"两套实现"的一部分。
    */
-  storyCardMarks = highlightTiles(state, card.highlight);
+  const oneStep: Array<{
+    key: string;
+    title: string;
+    body: () => string;
+    mark?: () => Array<{ x: number; y: number }>;
+  }> = [{
+    key: 'story',
+    title: cardData.title ?? state.config.level?.name ?? '剧情',
+    body: () => cardData.text,
+    ...(cardData.highlight
+      ? { mark: () => highlightTiles(state, cardData.highlight) }
+      : {}),
+  }];
 
-  const box = document.createElement('div');
-  box.className = 'story-card-box';
-  const title = card.title ?? state.config.level?.name ?? '';
-  box.innerHTML = `
-    ${title ? `<div class="story-card-title">${escapeHtml(title)}</div>` : ''}
-    <div class="story-card-text">${escapeHtml(card.text)}</div>
-    <div class="story-card-foot">
-      <button class="btn btn-primary" type="button" data-story-card="ok">继续</button>
-    </div>`;
-  mask.appendChild(box);
-
-  const close = (): void => {
-    mask.remove();
-    markCardSeen(card.key);
-    storyCardMarks = [];
-    storyCardOpen = null;
-    render();
-  };
-  box.querySelector<HTMLButtonElement>('[data-story-card="ok"]')!.addEventListener('click', close);
-  // 点遮罩本身也算"我知道了"——不这样的话手机上点外面没反应，玩家会以为卡死
-  mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
-  document.body.appendChild(mask);
-  /*
-   * 剧情卡也能拖到旁边（2026-12-05 步 8）。
-   *
-   * **拖的是 `box`（那张卡片），不是 `mask`（整屏遮罩）**：
-   * 遮罩是"挡住画面、不点不走"的本体，让它跟着走等于把剧情的前提拆了。
-   *
-   * 卡片会缩到文字大小，所以先把它摆到中间（`.story-card-box` 现在是靠
-   * 遮罩的 `place-items: center` 居中的）——拖过之后就得由脚本管位置了。
-   */
-  const boxDrag = makeDraggable(box, 'warchess:story-card-pos:v1');
-  {
-    const r = box.getBoundingClientRect();
-    mask.style.placeItems = 'start';
-    box.style.position = 'fixed';
-    box.style.left = `${Math.round(r.left)}px`;
-    box.style.top = `${Math.round(r.top)}px`;
-    box.style.margin = '0';
-    boxDrag.apply();
-  }
-  box.querySelector<HTMLButtonElement>('[data-story-card="ok"]')!.focus();
-  // 圈出来的格子要真的画出来，得让棋盘重画一次
+  tutorial.tutorialStartWith({
+    /*
+     * 剧情卡上的动作不该改局面——它只是信息。
+     * 但引导的 `apply` 是必需的（敌方回合要用），所以照常转发。
+     */
+    apply: (a) => { void dispatch(a); },
+    /*
+     * 退出：**只有这一条路才是"真退出"**（卡片关掉、记"看过"）。
+     *
+     * 注意这里和教程局的 `exit` 不一样：剧情卡不是"这一局是我的"，
+     * 它只是一个浮层。退出的后果只有一个——别再弹它。
+     */
+    exit: () => {
+      tutorial.tutorialExit();
+      markCardSeen(cardData.key);
+      storyCardOpen = null;
+      render();
+    },
+    refresh: () => render(),
+  }, oneStep, document.body, `story:${cardData.key}`);
+  storyCardOpen = cardData.key;
+  storyCardMarks = [];
   render();
 }
 
-/** 当前剧情卡要圈的格子（画在棋盘上）。没有卡时是空的 */
+/**
+ * 当前剧情卡要圈的格子。
+ *
+ * **2026-12-05 起恒为空**：圈格改由引导的 `mark` 提供（两套实现合并之后）。
+ * 变量留着是因为 `presentStoryCard` 里还在给它赋值清空，删了要动三处；
+ * 等下次碰这块再一起收。
+ */
 let storyCardMarks: Array<{ x: number; y: number }> = [];
 
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-}
 
 const boardRotation = createBoardRotation({
   boardEl,

@@ -731,12 +731,26 @@ const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
 /** 赢了但没做到时，追加在结算文案后面的那段话 */
 function checkpointNote(state: GameState): string {
   if (state.winner !== ME) return '';
-  const missed = (LESSON_CHECKS[lesson] ?? []).filter((c) => !c.met(state));
+  const no = lessonNo();
+  const missed = (no === undefined ? [] : (LESSON_CHECKS[no as TutorialLesson] ?? []))
+    .filter((c) => !c.met(state));
   if (!missed.length) return '';
   return '\n\n不过这一局有个地方没练到：\n· ' + missed.map((c) => c.miss).join('\n· ');
 }
 
 const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: BUILD_STEPS, 4: SUPPLY_STEPS, 5: COUNTER_STEPS };
+
+/**
+ * 把 `lesson` 收窄成课号。
+ *
+ * `lesson` 现在是 `TutorialLesson | string`（剧情卡用字符串身份）。
+ * 凡是需要**按课号查表**的地方（步骤表、敌方 AI 表、结算检查表）都先过这里：
+ * 剧情卡的字符串身份一律返回 `undefined`，查不到 → 走"没有专属逻辑"那条路，
+ * 这正是剧情卡要的。
+ */
+function lessonNo(): number | undefined {
+  return typeof lesson === 'number' ? lesson : undefined;
+}
 
 /**
  * 取某一课的步骤数组（**只读**，给用例用）。
@@ -749,7 +763,15 @@ export function lessonStepsFor(id: TutorialLesson): readonly Step[] {
   return LESSON_STEPS[id];
 }
 let steps = BASICS_STEPS;
-let lesson: TutorialLesson = 1;
+/**
+ * 这套卡片的身份。
+ *
+ * 平时是课号（`1`~`5`）；剧情卡走 `tutorialStartWith` 时是一串名字，
+ * 比如 `'story:level-x:3:abc'`。**类型放宽是有意的**：卡片渲染本身不关心
+ * 它是几号，只有各课自己的专属逻辑（`lesson === 3` 之类）才关心，
+ * 而那些判断对字符串一律不命中——正是剧情卡要的。
+ */
+let lesson: TutorialLesson | string = 1;
 
 /**
  * `LevelDef.guide` 里写的名字 → 第几课。
@@ -805,6 +827,26 @@ let marked: HTMLElement[] = [];
 let enemyTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
+ * 卡片被收起来了吗（2026-12-05）。
+ *
+ * ── 为什么要单独一个状态 ────────────────────────────────────────
+ *
+ * 用户点「继续打」把卡片收走时，**教程本身不能停**：
+ * 这几关的敌方没有 AI，是靠 `tutorialTick` 里的定时器替它走棋的
+ * （`aiOpponent: false`，见 `tutorial-basics.ts` 文件头）。
+ * 一 `tutorialExit()` 就会 `clearTimeout(enemyTimer)`，蓝方从此不动——
+ * 用户报的"我变成了蓝方、蓝方 AI 消失了"就是这个。
+ *
+ * 所以"收起"和"结束"必须是两件事：
+ *   · 收起（这个变量）→ 卡片 DOM 藏起来，`active` 仍为 true，引导在后台继续跑；
+ *   · 结束（`tutorialExit`）→ 真停，连敌方定时器一起收掉。
+ *
+ * 收起之后玩家还能把它叫回来（`tutorialReopen`），
+ * 不然"能关不能开"就出问题了——用户原话。
+ */
+let collapsed = false;
+
+/**
  * 玩家做过的动作，只留判定要用的几个事实。
  *
  * 为什么需要它：checkpoint 要回答的是"他**是不是这样做**才赢的"——比如第二关
@@ -850,7 +892,7 @@ export function tutorialOn(): boolean {
 }
 
 export function tutorialLesson(): TutorialLesson | null {
-  return active ? lesson : null;
+  return active && typeof lesson === 'number' ? lesson : null;
 }
 
 export function tutorialStart(h: TutorialHooks, host?: HTMLElement, id: TutorialLesson = 1): void {
@@ -860,10 +902,50 @@ export function tutorialStart(h: TutorialHooks, host?: HTMLElement, id: Tutorial
   lesson = id;
   steps = LESSON_STEPS[id];
   active = true;
+  collapsed = false;
   stepIndex = 0;
   hintVisible = false;
   actionLog = [];
   // 第三课那一步要读它，重开一关必须清掉，否则上一局记的血量会带过来
+  foeHpAtTowerReady = null;
+}
+
+/**
+ * 用**一张自定卡片**启动（2026-12-05 起剧情卡也走这条路）。
+ *
+ * ── 为什么要它 ──────────────────────────────────────────────────
+ *
+ * 用户："把这两个东西合并成一个东西，不要一个'引导玩家提供信息'的目的有两套实现。"
+ *
+ * 以前剧情卡（`story-card.ts`）自己画一套 DOM：整屏遮罩 + 居中大卡 + 一个「继续」。
+ * 那套东西**挡死画面、不能只收起不结束**，而且和引导卡各写一份样式、
+ * 各写一份拖拽逻辑。同一件事两套实现，改一处必漏一处。
+ *
+ * 现在剧情卡也走这个入口：它就是一个"只有一步、没有判定条件"的引导。
+ * 于是它自动获得引导卡的一切——可拖动、浮在底部、不挡棋盘、能收起。
+ *
+ * `key` 只是给卡片的身份（和 `TutorialLesson` 的数字编号并列），
+ * `steps` 里的判定里 `lesson === 3` 这类判断对它不成立，正好——
+ * 剧情卡不需要那些专属逻辑。
+ */
+export function tutorialStartWith(
+  h: TutorialHooks,
+  cardSteps: readonly Step[],
+  host?: HTMLElement,
+  key: string = 'card',
+): void {
+  tutorialExit();
+  hostDoc = host?.ownerDocument ?? (typeof document === 'undefined' ? null : document);
+  hooks = h;
+  // 用一个"不存在的课号"当身份：`LESSON_STEPS[...]` 那些判断全部不命中。
+  // 类型上仍塞成 `TutorialLesson`，因为卡片逻辑里只把它当"身份"用。
+  lesson = key;
+  steps = cardSteps as Step[];
+  active = true;
+  collapsed = false;
+  stepIndex = 0;
+  hintVisible = false;
+  actionLog = [];
   foeHpAtTowerReady = null;
 }
 
@@ -901,6 +983,13 @@ export function tutorialMarks(state: GameState): {
  */
 export function tutorialBlocking(): boolean {
   if (!active) return false;
+  /*
+   * 收起了就不许锁（2026-12-05）。
+   *
+   * 收起的意思是"我要自己下"，这时候还锁操作就是死锁的另一种形态：
+   * 卡片看不见、提示却还在说"点继续"。
+   */
+  if (collapsed) return false;
   const step = steps[stepIndex];
   if (!step) return false;
   /*
@@ -938,8 +1027,45 @@ export function tutorialStep(): string {
   return steps[stepIndex]?.key ?? 'off';
 }
 
+/**
+ * 把卡片收起来——**教程不停**（2026-12-05）。
+ *
+ * 用户要的就是这个：「继续打」点完卡片消失、能自由下棋，
+ * 但蓝方还得有人替它走、后面的步骤还得继续认。
+ *
+ * 和 `tutorialExit()` 的区别就一句话：
+ *   · 这个 → 卡片藏起来，`active` 还是 true，敌方定时器照跑；
+ *   · `tutorialExit()` → 真停，`clearTimeout(enemyTimer)`，蓝方从此不动。
+ *
+ * 收起之后**引导不会忘掉自己的进度**：`stepIndex` 不变、`done` 判定照常跑，
+ * 只是不画卡。玩家再点「提示」可以从右下角叫回来（`tutorialReopen`）。
+ */
+export function tutorialCollapse(): void {
+  if (!active) return;
+  collapsed = true;
+  if (card) card.hidden = true;
+  // 圈在棋盘上的格子也要撤掉：卡片都没了还留着圈，看着像bug
+  for (const el of marked) el.classList.remove('tut-ring');
+  marked = [];
+}
+
+/** 卡片是不是被收起来了（main 用它决定要不要画那个"叫回来"的小按钮） */
+export function tutorialCollapsed(): boolean {
+  return active && collapsed;
+}
+
+/** 把收起来的卡片叫回来（不改步骤、不改判定） */
+export function tutorialReopen(): void {
+  if (!active || !collapsed) return;
+  collapsed = false;
+  if (card) card.hidden = false;
+  hooks?.refresh?.();
+}
+
+
 export function tutorialExit(): void {
   active = false;
+  collapsed = false;
   clearTimeout(enemyTimer);
   enemyTimer = undefined;
   hooks = null;
@@ -980,7 +1106,8 @@ export function tutorialTick(
 
   // 第一关让对面直接过回合。实战关逐步走子，让玩家看清敌兵从哪来。
   if (state.current !== ME && !state.winner) {
-    const nextAction = ENEMY_ACTIONS[lesson] ?? null;
+    const no = lessonNo();
+    const nextAction = no === undefined ? null : (ENEMY_ACTIONS[no as TutorialLesson] ?? null);
     if (enemyTimer === undefined) {
       enemyTimer = setTimeout(() => {
         enemyTimer = undefined;
@@ -1020,6 +1147,14 @@ function paint(
   const doc = hostDoc;
   const step = steps[stepIndex];
   if (!doc || !step) return;
+  /*
+   * 收起来了就不画（2026-12-05）。
+   *
+   * 注意 `tutorialTick` 里**判定照常跑**：收起只是不画卡，
+   * 不是暂停教程。玩家收起卡片之后自己打赢了，该翻页还是翻页、
+   * 该记进度还是记进度——只是他看不见那张卡在动。
+   */
+  if (collapsed) return;
 
   /*
    * 第三课：塔建成的那一刻，把敌人的总血量记下来。
@@ -1068,7 +1203,21 @@ function paint(
         return;
       }
       if (act === 'next') {
-        // 只有讲解步（没有 done）才允许手动继续；有 done 的步必须真做到
+        /*
+         * 结算页上的「继续打」＝**收起卡片**，不是退出教程（2026-12-05 修）。
+         *
+         * 用户报的 bug：点了它之后蓝方就不动了。
+         * 因为原来走的是 `hooks.exit()`，而退出会 `clearTimeout(enemyTimer)`，
+         * 而这几关的蓝方**没有 AI**、全靠那个定时器替它走棋。
+         *
+         * 现在改成收起：卡片藏起来、教程在后台接着跑，蓝方照常被推着走。
+         */
+        if (steps[stepIndex]?.key === 'done' && !state.winner) {
+          tutorialCollapse();
+          hooks?.refresh?.();
+          return;
+        }
+        // 其余情况：讲解步（没有 done）才允许手动继续；有 done 的步必须真做到
         stepIndex += 1;
         hintVisible = false; // 同上：提示状态不跨步骤
         snap = snapOf(state);
@@ -1114,17 +1263,28 @@ function paint(
   if (selEl) { selEl.classList.add('tut-ring'); marked.push(selEl); }
 
   const failed = state.winner === 'B';
-  card.querySelector('.tut-step')!.textContent = lesson === 1
-    ? `第 ${stepIndex + 1} / ${steps.length} 步` : `新手教程 · 第 ${lesson} 关`;
+  const no = lessonNo();
+  /*
+   * 卡片抬头那一行。
+   *
+   * 课号（1~5）→ 「新手教程 · 第 N 关」；第一课特殊，显示「第 x / y 步」。
+   * 剧情卡没有课号 → 留空：它不该顶着"第几关"的帽子，
+   * 标题（`.tut-title`）已经说清这是什么了。
+   */
+  card.querySelector('.tut-step')!.textContent = no === undefined
+    ? ''
+    : no === 1
+      ? `第 ${stepIndex + 1} / ${steps.length} 步`
+      : `新手教程 · 第 ${no} 关`;
   const stepTitle = typeof step.title === 'function'
     ? step.title({ state, selectedId, tile }) : step.title;
-  card.querySelector('.tut-title')!.textContent = failed && lesson !== 1
-    ? FAIL_TITLES[lesson] ?? '失败了' : stepTitle;
+  card.querySelector('.tut-title')!.textContent = failed && no !== undefined && no !== 1
+    ? FAIL_TITLES[no as TutorialLesson] ?? '失败了' : stepTitle;
   card.querySelector('.tut-body')!.textContent = override ?? step.body({ state, selectedId, tile });
   const next = card.querySelector<HTMLButtonElement>('[data-tut="next"]')!;
   const done = card.querySelector<HTMLButtonElement>('[data-tut="done"]')!;
   const isLast = step.key === 'done';
-  const nextLesson = failed ? undefined : parseTutorialLesson(String(lesson + 1));
+  const nextLesson = failed || no === undefined ? undefined : parseTutorialLesson(String(no + 1));
   const lessonButton = card.querySelector<HTMLButtonElement>('[data-tut="lesson"]')!;
   /*
    * 和「回路线图」同一条规矩：**通关之后才给**（2026-12-05）。

@@ -2802,65 +2802,39 @@ button.chapter-node.is-done > i { color: var(--ok); }
   color: var(--text-3);
 }
 
-/* ── 剧情卡片（2026-12-05 步 3.8） ────────────────────────────────
+/*
+ * 「把教程卡片叫回来」那颗小按钮（2026-12-05）。
  *
- * 关卡事件里写 `{ kind: 'card' }` 时弹出来。和 `.tut-card`（新手引导）的区别：
- *   · 引导浮在底部、不挡棋盘 —— 它要玩家一边看一边跟着做；
- *   · 这张是**整屏遮罩 + 居中** —— 剧情要人一定看见，不点不往下走。
+ * ── 取代了什么 ──────────────────────────────────────────────────
  *
- * 为什么不复用 `.tut-card`：那个的定位是 `bottom: 16px`，玩家可以完全无视它
- * 继续下棋，正好是剧情最不该有的行为。
+ * 这里原来是剧情卡那一套样式（`.story-card-mask` 整屏遮罩 + `.story-card-box`
+ * 居中大卡）。2026-12-05 用户定：**遮罩直接去掉、不要挡死**，
+ * 剧情卡改走引导那套浮动卡片（`.tut-card`），于是这几十行全没用了。
+ *
+ * ── 这颗按钮为什么需要 ──────────────────────────────────────────
+ *
+ * 用户："如果只能打开不能关掉就出问题了。"反过来也一样：能关却找不回来，
+ * 玩家会以为教程丢了——而它其实还在后台跑（蓝方还靠它推着走）。
  */
-.story-card-mask {
+.guide-restore-chip {
   position: fixed;
-  inset: 0;
-  z-index: 90;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: rgba(20, 18, 15, 0.55);
-  /* 出现不要太跳：淡入 0.16s。关掉是瞬时的——不要让人等一个动画才能继续 */
-  animation: story-card-in 0.16s ease-out;
-}
-
-@keyframes story-card-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.story-card-box {
-  width: min(520px, 100%);
-  max-height: calc(100vh - 40px);
-  overflow-y: auto;
-  box-sizing: border-box;
-  padding: 18px 20px 14px;
-  background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.32);
-  color: var(--text);
-}
-
-.story-card-title {
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  line-height: 1.35;
-  margin-bottom: 8px;
-}
-
-.story-card-text {
+  right: 16px;
+  bottom: 16px;
+  z-index: 48;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--hud-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text-2);
   font-size: var(--fs-sm);
-  line-height: 1.65;
-  /* 正文里的空行要能断开段落（作者可能写 "…\n\n…"） */
-  white-space: pre-wrap;
-  color: var(--text);
+  cursor: pointer;
+  box-shadow: var(--hud-shadow);
 }
 
-.story-card-foot {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 14px;
-}
+.guide-restore-chip:hover { color: var(--text); }
+
 
 /* ── 「重打这一章」（2026-12-05 步 6）─────────────────────────────
  *
@@ -2903,8 +2877,7 @@ button.chapter-node.is-done > i { color: var(--ok); }
  * `touch-action: none` 在 JS 里设了（必须设，不然手机上拖动会变成滚动页面），
  * 这里补一条视觉提示：拖动中稍微提起来一点，让人知道抓住了。
  */
-.tut-card.is-dragging,
-.story-card-box.is-dragging {
+.tut-card.is-dragging {
   cursor: grabbing;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
   /* 拖动时不要有过渡/动画，否则卡片会追着指针慢半拍 */
@@ -2916,7 +2889,3 @@ button.chapter-node.is-done > i { color: var(--ok); }
   cursor: grab;
 }
 
-.story-card-box {
-  /* 由脚本摆位之后，靠遮罩的 place-items 已经不管用了 */
-  position: fixed;
-}
