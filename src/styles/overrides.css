@@ -1846,6 +1846,13 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     border-radius: 14px;
     background: var(--hud-glass);
     box-shadow: var(--hud-shadow);
+    /*
+     * 竖着码：「阵营/战报/说明」在上，「结束回合」在下。
+     * 这两样 2026-12-05 起在同一个盒子里（原来分居两处，那一排跑到了屏幕外）。
+     */
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
   }
 
   /* 磨砂底：撑满本体，盖在下面。不吃点击，不影响按钮 */

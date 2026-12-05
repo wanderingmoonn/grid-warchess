@@ -1866,6 +1866,15 @@ function render(): void {
 function chapterBack(): { label: string; go: () => void } | null {
   if (!state.winner || state.winner !== me()) return null;
   if (replay !== null || watching()) return null;
+  /*
+   * 教程局一律不给（2026-12-05 用户报的："新手什么按钮都可能按，
+   * 按到回路线图就要重新打了"）。
+   *
+   * 本来上面"赢了才给"这一条已经把大半挡住了，但教程有自己的收尾节奏：
+   * 卡片还没走到最后一页时，玩家已经赢了——这时候冒出"回路线图"，
+   * 点了会把还没看完的引导一起丢掉。
+   */
+  if (tutorial.tutorialOn()) return null;
   const hit = nodeOfLevel(CHAPTERS, state.config.level?.id);
   if (!hit) return null;
   return {

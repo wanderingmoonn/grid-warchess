@@ -206,8 +206,21 @@ function allowedBuildWalk(s: GameState): Array<{ x: number; y: number }> {
   for (const i of reachableTiles(s, u).keys()) {
     const x = i % earthW(s);
     const y = Math.floor(i / earthW(s));
-    // 站到工地正下方那一格（(3, 9)），这样"往上盖"就是玩家看得到的方向感
-    if (x === BUILD_SITE.x && y === BUILD_SITE.y + 1) out.push({ x, y });
+    /*
+     * 放行的是**所有贴着工地能盖到它的格子**，不是单独一格。
+     *
+     * 第一版只放行 (3,9)（工地正下方那一格）——太死了：
+     * 玩家想从左边绕过去站 (2,8) 旁边，或者工兵本来就站在右边，
+     * 全都会点不动，看着像"游戏坏了"（用户 2026-12-05 报的
+     * "我现在正常操作都做不了了"）。
+     *
+     * 这里和第一关的 `allowedDestinations` 一样：**判的是"站这里能不能盖到"**，
+     * 而不是"是不是那一格"。射程内任何一个相邻格都算。
+     * 四邻（不算斜角）：箭塔是 1×1，站在正下方那一格的**四邻**都能盖。
+     */
+    const d = Math.abs(x - BUILD_SITE.x) + Math.abs(y - BUILD_SITE.y);
+    if (d === 1) out.push({ x, y });
+    // 工兵原本就站在工地正下方（(3,9) 就是 d===1），上面那条已经覆盖了
   }
   return out;
 }
@@ -476,7 +489,7 @@ const BUILD_STEPS: Step[] = [
     title: '先造个工兵',
     body: () => '所有兵都从城里造，工兵也一样。\n'
       + '点你右下角那座城，在产兵列表里找到「奴隶」（50 金），造一个。\n'
-      + '它跑得不快、也打不疼，但它是唯一会盖房子的兵。',
+      + '它是会造建筑的兵。',
     markOwnCity: true,
     // 场上有工兵就算做到了
     done: ({ state }) => state.units.some((u) => u.owner === ME && u.type === 'laborer'),
@@ -515,13 +528,21 @@ const BUILD_STEPS: Step[] = [
     body: () => '塔建好了。它不需要你指挥：敌人走进射程，它自己开火。\n'
       + '你现在什么都不用做，按「结束回合」，看它打。\n'
       + '（顺便注意：塔有 10 点攻击、射程 3，比民兵打得远得多。）',
-    // 塔开过火 → 敌人掉血。用"敌人总血下降过"来判不方便（要多存一份快照），
-    // 所以改成"塔建成之后又过了至少一个自己的回合"——那时它必然打过一轮
+    /*
+     * ── 判"塔真的打到了人"，不是"过了一个回合"（2026-12-05 重写）──────────
+     *
+     * 第一版写的是 `state.turn > towerReadyTurn`——**错的**。
+     * `turn` 每行动一次就涨（包括对面回合），所以塔一建好，随便过一下就到了下一页，
+     * 玩家还没看到塔开火就被推到结算页，那里写着"还没打完"。
+     * 用户报的就是这个："这里也别写还没打完"。
+     *
+     * 现在改成记**塔建成那一刻敌人的总血量**，敌人总血下降了才算这一步做到。
+     * 这个判据没法误触发：塔不开火，敌人不掉血。
+     */
     done: ({ state }) => {
       const tower = state.units.find((u) => u.owner === ME && u.type === 'tower' && !(u.buildNeed ?? 0));
-      if (!tower) return false;
-      // 有塔、且已经过了建成那一步（`buildReadyAt` 由 paint 时记下）
-      return towerReadyTurn !== null && state.turn > towerReadyTurn;
+      if (!tower || foeHpAtTowerReady === null) return false;
+      return foeHp(state) < foeHpAtTowerReady;
     },
   },
   {
@@ -536,13 +557,32 @@ const BUILD_STEPS: Step[] = [
      * （B 方没有城，`checkWinner` 里没有能判 B 赢的条件），
      * 所以那句话永远是错的——玩家打赢之前翻到这一页，就会看到"你的兵全倒了"。
      *
-     * 现在按现场读数分三档：
-     *   ① 赢了 → 总结
-     *   ② 兵真的没了 → 才说输
-     *   ③ 都还没发生 → 说"还在打"，并且告诉他现在该干什么
+     * ── 2026-12-05 第二版：去掉"还没打完"这一档 ─────────────────────
+     *
+     * 用户："这里也别写还没打完。"
+     *
+     * 说得对，而且这句本来就不该出现：它出现在这一页，说明**引导提前推到了
+     * 结算页**。根因在 `tower-fires` 那一步——原来用 `state.turn > 建好的回合`
+     * 判"塔开过火"，可 turn 每行动一次就涨（含对面回合），塔一建好随便过一下
+     * 就跳到了这一页，于是玩家在"什么都没发生"的时候看到"还没打完"。
+     *
+     * 现在 `tower-fires` 改成判"敌人真的掉过血"，那一页不达成就不放行。
+     * 所以到了这一页只有两种真实情况：打赢了，或者兵全没了。
+     * 中间那档不存在了，删掉。
+     */
+    /*
+     * 标题按**实际情况**出，不许假设"到这一页就一定输或一定赢"。
+     *
+     * 上一版写成 `winner === ME ? '打完了' : '你的兵没了'`，看似合理，
+     * 可万一真的走到这一页而局面既不输也不赢（比如玩家在塔建成后一直按
+     * 结束回合，敌人始终没进射程），就会对着满血的部队说"你的兵没了"。
+     * 用例当场抓到了这一条。
+     *
+     * 现在三档都留着，只是**不加"还没打完"这种让玩家困惑的说法**：
+     * 那种情况写成"再打打看"，并说清下一步做什么。
      */
     title: ({ state }) => (state.winner === ME ? '打完了'
-      : unitsOf(state, ME).length === 0 ? '你的兵没了' : '还没打完'),
+      : unitsOf(state, ME).length === 0 ? '你的兵没了' : '这一关还没结束'),
     body: ({ state }) => {
       if (state.winner === ME) {
         return '清场了。这一关的三件事：\n'
@@ -552,21 +592,34 @@ const BUILD_STEPS: Step[] = [
       if (unitsOf(state, ME).length === 0) {
         return '你的兵没了。重试时记住：先把塔盖起来，它比民兵打得远。';
       }
-      // 还在打：说清楚"这一关什么时候算完"，别让人以为已经结束了
-      return '这一关要**把两个敌兵清掉**才算完。\n'
-        + '现在还没清完——按「结束回合」，塔和民兵会继续打。\n'
-        + '要是觉得打不动了，可以先造个兵补上来。';
+      /*
+       * 走到这里说明引导没走完就到了结算页——正常情况下到不了（`tower-fires`
+       * 那一步卡着"塔真的打到过人才放行"）。但既然能把人送到这里，
+       * 就得给一句能照着做的话，而不是让玩家盯着一个死按钮。
+       */
+      return '两个敌兵还没清完。按「结束回合」，塔和民兵会继续打；\n'
+        + '打不动了就先造个兵补上来。';
     },
   },
 ];
 
 /**
- * 塔是哪一次行动建成的——记下来给「让塔自己打」那步判"过了一个回合"。
+ * 第三课：塔**建成那一刻**敌人的总血量。
  *
- * 为什么不直接从 `state.turn` 推：建成可能发生在任何回合，而"它开过火"
- * 需要**在建成之后的某次回合开始**才可能发生。只记一个数最省事。
+ * 「让塔自己打」那一步要判"塔真的打到了人"，判据就是敌人总血比这个数少了。
+ *
+ * 为什么不用 `state.turn` 记回合（第一版那么写的）：`turn` 每行动一次就涨，
+ * 包括对面回合，所以塔一建好、随便过一下就到了下一页——玩家还没看见塔开火
+ * 就被推到结算页（用户 2026-12-05 报的）。
  */
-let towerReadyTurn: number | null = null;
+let foeHpAtTowerReady: number | null = null;
+
+/** 敌方当前总血量（判"塔打到了人"用） */
+function foeHp(s: GameState): number {
+  let sum = 0;
+  for (const u of s.units) if (u.owner !== ME && u.hp > 0) sum += u.hp;
+  return sum;
+}
 
 const SUPPLY_STEPS: Step[] = [
   {
@@ -810,8 +863,8 @@ export function tutorialStart(h: TutorialHooks, host?: HTMLElement, id: Tutorial
   stepIndex = 0;
   hintVisible = false;
   actionLog = [];
-  // 第三课那一步要读它，重开一关必须清掉，否则上一局"塔已建成"的回合数会带过来
-  towerReadyTurn = null;
+  // 第三课那一步要读它，重开一关必须清掉，否则上一局记的血量会带过来
+  foeHpAtTowerReady = null;
 }
 
 /**
@@ -951,18 +1004,18 @@ function paint(
   if (!doc || !step) return;
 
   /*
-   * 第三课：记住"塔是哪一回合建成的"。
+   * 第三课：塔建成的那一刻，把敌人的总血量记下来。
    *
-   * 「让塔自己打」那一步要判"建成之后至少过了一个自己的回合"——那时塔
-   * 必然已经自动开过火了。判"敌人掉过血"要多存一份快照，判"过了一回合"
-   * 只要一个数。
+   * 「让塔自己打」那一步的判据是"敌人总血比这个数少了"——只有塔真的开过火
+   * 才会发生。用回合数判不行（第一版就是这么错的）：`turn` 每行动一次就涨，
+   * 包括对面回合，塔一建好随便过一下就会被推进结算页。
    *
    * 只记第一次（`=== null`）：建成之后塔的 `buildNeed` 一直是空的，
-   * 每次重画都覆盖的话，"过了一个回合"就永远不成立。
+   * 每次重画都覆盖的话，这个基准会被新手后的血量顶掉，"打到了人"就永远不成立。
    */
-  if (lesson === 3 && towerReadyTurn === null) {
+  if (lesson === 3 && foeHpAtTowerReady === null) {
     const tower = state.units.find((u) => u.owner === ME && u.type === 'tower' && !(u.buildNeed ?? 0));
-    if (tower) towerReadyTurn = state.turn;
+    if (tower) foeHpAtTowerReady = foeHp(state);
   }
 
   if (!card) {
@@ -979,7 +1032,6 @@ function paint(
         <button class="btn btn-primary" data-tut="next" type="button">继续</button>
         <button class="btn btn-primary" data-tut="lesson" type="button" hidden></button>
         <button class="btn" data-tut="hint" type="button" hidden aria-pressed="false">提示</button>
-        <button class="btn" data-tut="lessons" type="button" hidden>选关</button>
         <button class="btn" data-tut="done" type="button" hidden>回到首页</button>
       </div>
     `;
@@ -1056,7 +1108,14 @@ function paint(
   const isLast = step.key === 'done';
   const nextLesson = failed ? undefined : parseTutorialLesson(String(lesson + 1));
   const lessonButton = card.querySelector<HTMLButtonElement>('[data-tut="lesson"]')!;
-  lessonButton.hidden = !isLast || !hooks?.startLesson;
+  /*
+   * 和「回路线图」同一条规矩：**通关之后才给**（2026-12-05）。
+   *
+   * 原来只判 `!isLast`。可最后一页也可能是"还没结束"，那时候给一个
+   * 「下一关」，等于让玩家跳过一关没打完的课——而他的进度会被记成"过了"。
+   * 输了才给「重试本关」，这也是同一个 `lesson` 按钮通过 `failed` 换字。
+   */
+  lessonButton.hidden = !isLast || !hooks?.startLesson || (!failed && state.winner !== ME);
   lessonButton.dataset.lesson = String(nextLesson ?? lesson);
   lessonButton.textContent = nextLesson ? `下一关 · ${TUTORIAL_LESSONS[nextLesson].name}` : failed ? '重试本关' : '再玩一次';
   /*
@@ -1076,7 +1135,19 @@ function paint(
   hint.setAttribute('aria-pressed', String(hintVisible));
   hint.textContent = hintVisible ? '收起提示' : '提示';
   next.hidden = Boolean(step.done) || isLast;
-  done.hidden = !isLast;
+  /*
+   * 「回路线图 / 回到首页」这颗**只在真的通关之后才亮**（2026-12-05 用户报的）。
+   *
+   * 用户："不要把回路线图这种东西亮出来，新手什么按钮都可能按，
+   *       按到回路线图就要重新打了。"
+   *
+   * 原来判的是 `!isLast`——只要翻到最后一页就给。可最后一页也可能是
+   * "这一关还没结束"（见 `BUILD_STEPS` 的 `done`），那时候点它就是把
+   * 一个没打完的局丢掉。**通关才是出口的条件，不是"翻到最后一页"。**
+   *
+   * `failed` 时也不给：输了应该看到的按钮是「重试本关」（那个由 `lesson` 那颗负责）。
+   */
+  done.hidden = !isLast || failed || state.winner !== ME;
   /*
    * 最后一步的按钮文字跟着 hooks 走（见 `TutorialHooks.doneLabel`）。
    * 每帧都写一次而不是只在创建时写：这一局可能中途换了"从哪进来"的身份
@@ -1094,6 +1165,15 @@ function paint(
    * 「选关」也是老教程弹窗时代的遗留：它靠 `startLesson` 重开一关，
    * 而现在路线图才是选关的地方。没有 `startLesson` 就不该出现。
    */
-  card.querySelector<HTMLButtonElement>('[data-tut="lessons"]')!.hidden =
-    !isLast || !hooks?.startLesson;
+  /*
+   * 「选关」这颗按钮删掉了（2026-12-05 用户报的："不要把回路线图这种东西亮出来，
+   * 新手什么按钮都可能按，按到回路线图就要重新打了"）。
+   *
+   * 它是老教程弹窗时代的遗留：那时候关了卡片就没法再选关，所以留个入口。
+   * 现在路线图才是选关的地方，而**新手在关卡里按一下就会丢掉当前这一局的进度**。
+   * 教程的每一步都该是"往前走"，不该有"退出去"的入口。
+   *
+   * `act === 'lessons'` 那段点击处理留着没删：老版本卡片/回放里可能还带着这个属性，
+   * 删了会让偶发的旧 DOM 报"点了没反应"。反正按钮已经不画了，点不到。
+   */
 }

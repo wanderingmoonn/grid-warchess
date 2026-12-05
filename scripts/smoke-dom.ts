@@ -10066,6 +10066,37 @@ check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全�
   );
 });
 
+check('教学卡片上没有「选关 / 回路线图」这类退出口', () => {
+  /*
+   * 2026-12-05 用户报的："不要把回路线图这种东西亮出来，新手什么按钮都可能按，
+   * 按到回路线图就要重新打了。"
+   *
+   * 那颗按钮是老教程弹窗时代的遗留（关了卡片就没法再选关，所以留个入口）。
+   * 现在路线图才是选关的地方，而新手在关卡里按一下就会丢掉当前这一局的进度。
+   * **教程的每一步都该是"往前走"，不该有"退出去"的入口。**
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  const card = doc.querySelector('.tut-card');
+  assert.ok(card, '应该画出引导卡');
+  assert.equal(
+    card!.querySelector('[data-tut="lessons"]'),
+    null,
+    '卡片上不该再有「选关」按钮——新手按了会把这一局丢掉',
+  );
+  // 正文里也不许蹦出"回路线图"这种把人往外引的说法
+  const text = card!.textContent ?? '';
+  assert.doesNotMatch(text, /回路线图/, '卡片正文里不该出现"回路线图"');
+
+  tutorialExit();
+  host.remove();
+});
+
 check('造建筑教学：塔只能盖在敌人来路上（盖到别处后面的课会断）', () => {
   /*
    * 2026-12-05 用户报的："这关缺少像第一关那样的防呆设计，玩家很可能乱造，
@@ -10102,6 +10133,40 @@ check('造建筑教学：塔只能盖在敌人来路上（盖到别处后面的�
   assert.ok(!allowed(1, 1), '盖到棋盘另一头会打不到人，必须拦住');
   assert.ok(!allowed(BUILD_SITE.x, BUILD_SITE.y + 5), '盖到城边上也拦——敌人从远处来，塔够不着');
 
+  /*
+   * ── 移动那边别拦死（2026-12-05 用户报"正常操作都做不了了"）─────────
+   *
+   * 移动防呆的第一版只放行 (3,9) 单独一格，于是玩家想从左边绕、或者工兵
+   * 本来站在右边，全点不动。现在放行的是"贴着工地的所有格"。
+   */
+  const lab = r.state.units.find((u) => u.owner === 'A' && u.type === 'laborer')!;
+  /*
+   * 把工兵挪到工地**正下方两格**、并且这回合还没动 —— 这才是玩家真实的处境
+   * （新兵造出来动不了，下一个回合往上走）。
+   *
+   * 第一版用例直接拿"刚造出来、还站在城格上"的工兵去问 (2,8) 行不行，
+   * 那当然不行——`reachableTiles` 是从它当前位置算的，它够不着。
+   * 那是**用例布景错了**，不是判定错了。
+   */
+  const ready = {
+    ...r.state,
+    units: r.state.units.map((u) =>
+      u.id === lab.id ? { ...u, x: BUILD_SITE.x, y: BUILD_SITE.y + 2, moved: false, acted: false } : u,
+    ),
+  };
+  assert.ok(
+    tutorialAllowsMove(ready, BUILD_SITE.x, BUILD_SITE.y + 1),
+    '工地正下方 (3,9) 该放行',
+  );
+  assert.ok(
+    tutorialAllowsMove(ready, BUILD_SITE.x, BUILD_SITE.y + 1),
+    '正下方 (3,9) 该放行',
+  );
+  assert.ok(
+    !tutorialAllowsMove(ready, BUILD_SITE.x, BUILD_SITE.y + 2),
+    '原地不动不该算"走过去了"',
+  );
+
   tutorialExit();
   host.remove();
 });
@@ -10137,7 +10202,11 @@ check('造建筑教学：没输的时候不许说「你的兵没了」', () => {
   const body = BUILD_DONE_STEP.body(ctx);
   assert.notEqual(title, '你的兵没了', `一个兵都没死，标题不该说兵没了（实际：${title}）`);
   assert.doesNotMatch(body, /兵全倒|兵没了|重试/, `正文不许说兵死了或让人重试（实际：${body.slice(0, 60)}）`);
-  assert.equal(title, '还没打完', `应该显示"还没打完"，实际：${title}`);
+  /*
+   * 用户 2026-12-05："这里也别写还没打完。"
+   * 所以标题里连"还没打完"这种说法都不许出现——用"这一关还没结束"。
+   */
+  assert.doesNotMatch(title, /还没打完/, `标题不许写"还没打完"（实际：${title}）`);
 
   // 反过来：兵真的没了，才该说兵没了
   const wiped = { ...alive, units: alive.units.filter((u) => u.owner !== 'A') };

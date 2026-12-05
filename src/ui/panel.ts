@@ -973,12 +973,18 @@ function panelContent(input: PanelInput): PanelCard[] {
         ${logHtml}
       </details>
     </div>` },
+    /*
+     * 「阵营 / 战报 / 说明」这一排和「结束回合」必须在**同一个盒子**里（2026-12-05 修）。
+     *
+     * 上次为了修 Safari 的磨砂包含块问题，把整块 side-footer 搬到了 #app 下、
+     * 和侧栏平级。搬是搬了，可 `.side-drawer .side > .side-footer` 那一整套
+     * 定位规则全部失效——它掉回默认布局，跑到屏幕左下角、右半边被切掉、
+     * 还压着「结束回合」（用户截图看到的就是这个）。
+     *
+     * 现在这一排移进了 .footer-main：那颗按钮已经被 CSS 钉在视口右下角，
+     * 这一排贴在它上面，位置就回到原来那样了。
+     */
     { key: 'footer', html: `<div class="side-footer">
-      <div class="dock-quick-row" aria-label="快捷面板">
-        <button type="button" class="dock-pill" data-act="dock-open" data-dock="match" title="查看阵营与对局概况">${uiIcon('flag')}<span>阵营</span></button>
-        <button type="button" class="dock-pill" data-act="dock-open" data-dock="log" title="查看战报记录">${uiIcon('log')}<span>战报</span></button>
-        <button type="button" class="dock-pill" data-act="dock-open" data-dock="ops" title="查看操作说明">${uiIcon('book')}<span>说明</span></button>
-      </div>
       <!--
         主按钮单独包一层（2026-11-11）。
         手机上是"棋盘在上、侧栏在下一整条"，侧栏会长到两三屏（产兵表 + 战报），
@@ -986,6 +992,11 @@ function panelContent(input: PanelInput): PanelCard[] {
         窄屏时这一层改成贴底固定，认输和提示仍然随内容走（它们不该常驻遮挡）。
       -->
       <div class="footer-main">
+      <div class="dock-quick-row" aria-label="快捷面板">
+        <button type="button" class="dock-pill" data-act="dock-open" data-dock="match" title="查看阵营与对局概况">${uiIcon('flag')}<span>阵营</span></button>
+        <button type="button" class="dock-pill" data-act="dock-open" data-dock="log" title="查看战报记录">${uiIcon('log')}<span>战报</span></button>
+        <button type="button" class="dock-pill" data-act="dock-open" data-dock="ops" title="查看操作说明">${uiIcon('book')}<span>说明</span></button>
+      </div>
       ${
         /*
          * 指挥官模式：这里原来还是「结束行动，交给对方」。
