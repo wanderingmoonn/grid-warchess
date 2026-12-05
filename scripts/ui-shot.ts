@@ -988,6 +988,46 @@ if (!(await clickText('开始对局'))) console.log('  （标题页没找到「�
 await sleep(900);
 await shot(`02-setup-${tag}`);
 
+/*
+ * 关卡页（2026-12-05）：按章分组的路线图。
+ *
+ * 单独一个场景而不是并进默认流程：默认流程拍的是"开局面板"，
+ * 而关卡页是它的一个页签，得先点进去。要看路线图时跑
+ * `node --experimental-strip-types scripts/ui-shot.ts levels`。
+ */
+if (ARGS.includes('levels')) {
+  await click('[data-tab="levels"]');
+  await sleep(400);
+  await shot(`18-levels-${tag}`);
+
+  /*
+   * 再拍一张"打过两关"的：直接往 localStorage 塞进度再重开。
+   *
+   * 为什么不真打两关：那要跑 AI 对局，几分钟起步，而且截图脚本
+   * 不该依赖对局逻辑。进度就是几行 JSON，塞进去更稳、更快。
+   */
+  await evaluate(`(() => {
+    const now = Date.now();
+    localStorage.setItem('warchess:chapter-progress:v1', JSON.stringify({
+      'tut-1': { cleared: true, at: now, turns: 12, myLosses: 0 },
+      'tut-2': { cleared: true, at: now, turns: 8, myLosses: 1 },
+    }));
+  })()`);
+  await goto(BASE + '?home=1' + theme);
+  await sleep(500);
+  if (await evaluate(`!!document.querySelector('.title-screen')`)) {
+    if (!(await clickText('开始对局'))) console.log('  （重开之后没找到「开始对局」）');
+    await sleep(800);
+  }
+  await click('[data-tab="levels"]');
+  await sleep(400);
+  await shot(`18b-levels-progress-${tag}`);
+  proc.kill();
+  staticServer.close();
+  console.log('\n完成：', OUT);
+  process.exit(0);
+}
+
 // 自定义棋盘边长那一行（输入框 + 说明）。手机上面板几乎占满一屏，首屏拍不到它——
 // 而"输入框被旁边那段说明挤出去/压住"恰恰只在窄屏出现。
 await evaluate(`(() => {

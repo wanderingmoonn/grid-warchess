@@ -2580,3 +2580,177 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
   background: transparent;
   cursor: default;
 }
+
+/* ── 关卡路线图（2026-12-05） ──────────────────────────────────────
+ *
+ * 一章里画一条横向的节点链。节点三种状态：
+ *   已通关  绿框 + 打勾 + 当时的成绩
+ *   能点    主色框（和选中的卡片同一个视觉语言）
+ *   锁着    虚线灰框 + "先通关 xx"，用 div 不给点
+ *
+ * **状态不只靠颜色区分**：色弱玩家看不出绿/琥珀，所以"已通关"额外打勾、
+ * "锁着"额外虚线 + 一行小字。这条和 `map-card` 那边一样。
+ */
+.chapter-field { margin-top: 6px; }
+
+.chapter-track {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  /*
+   * 横向滚动而不是换行：一条链被折成两行，连线就断了，看起来像两条并行的路。
+   * 宁可让玩家左右滑，也不要把结构画错。
+   */
+  overflow-x: auto;
+  padding: 4px 2px 10px;
+  /* 滚动条细一点，且不占高（Safari / Chrome 都认） */
+  scrollbar-width: thin;
+}
+
+.chapter-node {
+  flex: 0 0 auto;
+  /*
+   * 124px：名字最长的"攻下第一座城"是 6 个汉字，12px 字号大约 72px，
+   * 加上左右 padding 12px 和缩略图边框，112 太挤（截图上看名字贴到了边）。
+   */
+  width: 124px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  min-width: 0;
+  transition: border-color 0.12s ease, transform 0.12s ease;
+}
+
+.chapter-node-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 6px;
+  overflow: hidden;
+  background-color: var(--panel-2);
+  background-image: repeating-linear-gradient(45deg, var(--panel-2) 0 6px, var(--panel) 6px 12px);
+  border: 1px solid var(--line);
+  /* 角标要贴在缩略图上，所以这里是定位的参照物 */
+  position: relative;
+}
+
+/*
+ * 缩略图右下角的角标（"无城 · 固定开局"之类的）。
+ *
+ * 为什么不写进缩略图本体：那要改 `mapThumbSvg`，而它别处也在用
+ * （地图库、上传预览）。这里只加一层文字，不影响那张图。
+ */
+.chapter-node-badge {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  max-width: calc(100% - 4px);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.chapter-node > b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  /*
+   * 名字最多两行，超了省略——不然一关名字特别长会把整条链的节点撑得不齐。
+   * 完整名字在 `title` 里悬停可看。
+   */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.chapter-node > i {
+  font-style: normal;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.3;
+  /*
+   * 强制一行，超了省略。放开折行的话"12 回合 · 损 0"会断成两行，
+   * 卡片高度跟着变，一条链上的节点就高低不齐。
+   */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 能点：和 `.map-card.active` 同一套（主色框 + 浅底） */
+button.chapter-node.is-open {
+  cursor: pointer;
+  border-color: var(--a);
+  background: var(--a-soft);
+}
+button.chapter-node.is-open:hover { transform: translateY(-1px); }
+button.chapter-node.is-open.active { box-shadow: inset 0 0 0 1px var(--a); }
+
+/* 已通关：绿框。仍是可点的——玩家可能想重打，或者换个打法 */
+button.chapter-node.is-done {
+  cursor: pointer;
+  border-color: var(--ok);
+}
+button.chapter-node.is-done:hover { transform: translateY(-1px); }
+button.chapter-node.is-done > i { color: var(--ok); }
+
+/* 锁着：虚线 + 灰。不做成 disabled 按钮，因为它上面要写字说明为什么锁 */
+.chapter-node.is-locked {
+  border-style: dashed;
+  opacity: 0.72;
+  cursor: default;
+}
+.chapter-node.is-locked > i { color: var(--text-3); }
+
+/* 关卡数据找不到：红色虚线，比"锁着"更显眼，因为这通常是数据写错了 */
+.chapter-node.is-broken {
+  border: 1px dashed var(--bad, #b8433a);
+  opacity: 0.8;
+  cursor: default;
+}
+.chapter-node.is-broken > i { color: var(--bad, #b8433a); }
+
+/* 节点之间的连线。竖线居中、两端各留一点空隙，别贴着卡片边框看成一体的 */
+.chapter-link {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 18px;
+  height: 2px;
+  background: var(--line);
+  border-radius: 1px;
+  position: relative;
+}
+/* 末端一个小三角，表示"往这个方向走"。用 0 尺寸边框画，不用图片 */
+.chapter-link::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  top: 50%;
+  transform: translateY(-50%);
+  border-left: 5px solid var(--line);
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+}
+
+/* 空章（主线）：一句话说明，别留一大片空白 */
+.chapter-empty {
+  padding: 10px 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}

@@ -10380,24 +10380,65 @@ check('左侧三页：关卡 / 战役 / 编辑器', () => {
   );
 });
 
-check('「关卡」栏：自由对局 + 主线（现在只有自由对局），支线单独一组', () => {
+check('「关卡」栏：自由对局 + 按章分组（新手教学 / 主线），支线单独一组', () => {
   click('[data-tab="levels"]');
   const body = doc.querySelector('.modal-body') as HTMLElement;
-  // 两块可折叠标题：主线 / 支线
+  /*
+   * 2026-12-05：主线那一栏改成"按章分组"（`levels/chapters.ts`）。
+   * 断言从"两块固定分组"改成"章的顺序跟着数据走"。
+   */
   const folds = [...body.querySelectorAll<HTMLElement>('[data-fold]')].map((el) => el.dataset.fold);
-  assert.deepEqual(folds, ['main', 'side'], `应该有两块可折叠分组，实际 ${folds.join(',')}`);
-  // 主线组里只有「自由对局」（data-level=""）
-  const mainIds = [...body.querySelectorAll<HTMLElement>('[data-fold="main"] ~ .map-gallery [data-level]')].map(
-    (el) => el.dataset.level,
+  assert.deepEqual(folds, ['tutorial', 'main', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
+
+  // 自由对局：单独一张卡，不在任何章里
+  const freeCard = body.querySelector<HTMLElement>('.map-card[data-level=""]');
+  assert.ok(freeCard, '「自由对局」应该还在');
+  assert.ok(!freeCard.closest('[data-chapter]'), '自由对局不该被塞进某一章里');
+
+  // 新手章：4 个节点，按教学顺序
+  /*
+   * 查 `.chapter-node` 而不是 `[data-level]`：**锁着的节点故意不带 `data-level`**
+   * （带了就会被当成能点的）。只查 `data-level` 只能拿到第一关，
+   * 看起来像"章里少画了三关"，其实只是选择器写窄了。
+   */
+  const tut = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')].map((el) =>
+    el.textContent?.replace(/\s+/g, ' ').trim(),
   );
-  assert.deepEqual(mainIds, [''], `主线组应该只有「自由对局」，实际 ${mainIds.join(',') || '空'}`);
-  assert.ok((body.textContent ?? '').includes('还在设计'), '主线空着时要说明为什么');
+  assert.equal(tut.length, 4, `新手章应该画四关，实际 ${tut.length}：${tut.join(' | ')}`);
+  // 名字和顺序都要对（现在的关卡顺序是 攻下第一座城 → 守住渡口 → 守住补给 → 别硬拼）
+  for (const [i, name] of ['攻下第一座城', '守住渡口', '守住补给', '别硬拼'].entries()) {
+    assert.ok(tut[i]?.includes(name), `第 ${i + 1} 关应该是「${name}」，实际「${tut[i]}」`);
+  }
+
+  // 主线章：先摆出来，写着"还没写完"
+  const mainBlock = body.querySelector<HTMLElement>('[data-chapter="main"]');
+  assert.ok(mainBlock, '主线章要摆出来（哪怕没内容）');
+  assert.ok((mainBlock.textContent ?? '').includes('还没写完'), '主线空着时要说明为什么');
+
   // 支线组里是那两张带卷名的关
   const sideIds = [...body.querySelectorAll<HTMLElement>('[data-fold="side"] ~ .side-chapter [data-level]')].map(
     (el) => el.dataset.level,
   );
   assert.ok(sideIds.includes('level:dark-turmoil') && sideIds.includes('level:shadow-tide'), `支线组缺关：${sideIds.join(',')}`);
   assert.ok((body.textContent ?? '').includes('黑暗动乱'), '支线要显示卷名「黑暗动乱」');
+});
+
+check('新手章：没打过时只有第一关能点，其余都写着"先通关"', () => {
+  click('[data-tab="levels"]');
+  const body = doc.querySelector('.modal-body') as HTMLElement;
+  const nodes = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')];
+  assert.equal(nodes.length, 4, `新手章应该画 4 个节点，实际 ${nodes.length}`);
+  /*
+   * 状态判定：能点的是 `<button>`（有 `data-level`），锁着的是 `<div>`
+   * （不给点，因为上面要写"先通关 xx"——disabled 按钮写不了这些）。
+   */
+  assert.ok(nodes[0]!.classList.contains('is-open'), '第 1 关应该是"能点"');
+  assert.ok(nodes[0]!.tagName === 'BUTTON', '能点的节点要是按钮，点得动');
+  for (const node of nodes.slice(1)) {
+    assert.ok(node.classList.contains('is-locked'), `没打过时后面的关都该锁着，实际 ${node.className}`);
+    assert.ok(!node.hasAttribute('data-level'), '锁着的节点不该带 data-level，否则会被当成能点的');
+  }
+  assert.ok(nodes[1]!.textContent!.includes('先通关'), '锁着的节点要写清还差哪一关');
 });
 
 check('折起「支线」：那一组关消失，再点一次回来', () => {
