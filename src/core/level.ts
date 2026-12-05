@@ -30,6 +30,17 @@ import { validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts'
 import { expansionById } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
+/*
+ * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
+ *
+ * 为什么不走 `registerLevelSource` 再注册一遍：那要多一份"注册"的概念
+ * （谁注册、什么时候注册、注册了会不会重复）。拆完之后数据文件不依赖任何东西，
+ * 直接 import 就行。这是 2026-12-05 那次拆分的全部意义。
+ */
+import { basics as tutorialBasics } from './tutorial-basics.ts';
+import { crossing as tutorialCrossing } from './tutorial-crossing.ts';
+import { supply as tutorialSupply } from './tutorial-supply.ts';
+import { counter as tutorialCounter } from './tutorial-counter.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
@@ -575,11 +586,15 @@ export interface LevelDef {
   /** 写死的开局设定（时代 / 先手 / 双城）。没写的仍然归玩家 */
   setup?: LevelSetup;
   /**
-   * 测试夹具：**不进玩家菜单**，只留给探针和自检。
+   * **不进玩家的自由选关列表**（`playableLevels()` 会滤掉）。
    *
-   * 这些图的存在意义是各验一条机制（部署、改地形、晚到的一家……），
-   * 不追求好玩。放在选关列表里，玩家点进去只会觉得是半成品。
-   * 关掉标记也不会删掉它们——探针二十多段全靠它们，删了等于把回归覆盖一起删。
+   * 两种用途：
+   *   · 测试夹具（平地探针 / 三岔口 / 断后……）——各验一条机制，不追求好玩，
+   *     放进选关列表玩家点进去只会觉得是半成品；
+   *   · **新手教学的四张关**（2026-12-05 起）——它们从「关卡」页的新手章进，
+   *     不该在自由对局里再出现一次（否则同一关有两个入口，其中一个还不记进度）。
+   *
+   * 关掉标记也不会删掉它们——探针二十多段全靠夹具，删了等于把回归覆盖一起删。
    */
   dev?: boolean;
   /**
@@ -1414,6 +1429,22 @@ function boneSeaDeploy(cities: MapPoint[]): Array<{ type: string; x: number; y: 
   });
   return out;
 }
+
+/**
+ * 新手教学的四张关，按教学顺序。
+ *
+ * 它们**不进玩家的自由选关列表**（`playableLevels()` 会滤掉 `dev: true` 的），
+ * 只在「关卡」页的新手教学那一章里出现（见 `levels/chapters.ts`）。
+ *
+ * 原来这四关是各自文件里的私有常量、外界查不到，靠 `levels/tutorial-registry.ts`
+ * 用注册回调硬塞进来。2026-12-05 把数据拆出来之后，这里直接引用就行。
+ */
+export const TUTORIAL_LEVELS: LevelDef[] = [
+  { ...tutorialBasics, dev: true },
+  { ...tutorialCrossing, dev: true },
+  { ...tutorialSupply, dev: true },
+  { ...tutorialCounter, dev: true },
+];
 
 export const LEVELS: LevelDef[] = [
   /* ── 玩家关 1：孤城（防守）────────────────────────────────── */
@@ -3034,6 +3065,7 @@ export function levelById(id: string | null | undefined): LevelDef | null {
   if (!id) return null;
   return (
     LEVELS.find((l) => l.id === id) ??
+    TUTORIAL_LEVELS.find((l) => l.id === id) ??
     storyList().find((l) => l.id === id) ??
     extraLevels().find((l) => l.id === id) ??
     null

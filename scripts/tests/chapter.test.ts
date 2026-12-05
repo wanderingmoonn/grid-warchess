@@ -27,7 +27,7 @@ import {
   writeProgress,
 } from '../../src/storage/chapter-progress.ts';
 import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
-import { registerTutorialLevels, TUTORIAL_LEVEL_IDS } from '../../src/levels/tutorial-registry.ts';
+import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
 import { levelById, playableLevels } from '../../src/core/level.ts';
 
 /** 一个最小的内存版 Storage，形状和浏览器那个一样 */
@@ -273,8 +273,6 @@ export function run() {
   });
 
   test('新手章是四个节点，一条直线', () => {
-    // 先注册，否则下面按 id 查关卡会扑空（真实入口在 main.ts 启动时注册）
-    registerTutorialLevels();
     const ch = chapterById('tutorial');
     assert.ok(ch, '应该有一章叫 tutorial');
     assert.equal(ch.nodes.length, 4, '新手章是 4 关');
@@ -321,40 +319,33 @@ export function run() {
   });
 
   // ── 教程关接进注册表 ────────────────────────────────────────────
-  test('教程关注册后能按 id 查到', () => {
-    registerTutorialLevels();
-    for (const id of TUTORIAL_LEVEL_IDS) {
-      assert.ok(levelById(id), `注册之后 levelById('${id}') 应该查得到`);
+  test('教程关能按 id 查到（拆完文件之后不再需要"注册"这一步）', () => {
+    for (const lv of TUTORIAL_LEVELS) {
+      assert.ok(levelById(lv.id), `levelById('${lv.id}') 应该直接查得到`);
     }
   });
 
   test('教程关不进玩家的自由选关列表', () => {
-    registerTutorialLevels();
     /*
      * 教程关是路线图上的节点，从路线图进；塞进自由选关列表会变成
      * "同一关有两个入口，其中一个还不记进度"。
      */
     const menu = new Set(playableLevels().map((l) => l.id));
-    for (const id of TUTORIAL_LEVEL_IDS) {
-      assert.ok(!menu.has(id), `教程关 ${id} 不该出现在 playableLevels() 里`);
+    for (const lv of TUTORIAL_LEVELS) {
+      assert.ok(!menu.has(lv.id), `教程关 ${lv.id} 不该出现在 playableLevels() 里`);
     }
   });
 
-  test('注册两次不出两份', () => {
+  test('反复查同一张教程关，拿到的是同一份', () => {
     /*
-     * 幂等靠两层：`registerTutorialLevels` 自己有个开关，
-     * `registerLevelSource` 那边还会去重。这里验的是结果——
-     * 重复调用之后 `levelById` 还是只给一张，而且返回的是同一个对象。
-     *
-     * （`playableLevels()` 滤掉了教程关，所以没法用它数个数。）
+     * 拆文件之前这里验的是"注册幂等"，因为那时关卡靠注册回调塞进去，
+     * 重复注册有可能出两份。现在 `levelById` 就是查一张常量表，
+     * 所以验的东西变成"别有人不小心让每次查询都复制一份"。
      */
-    registerTutorialLevels();
-    const a = levelById(TUTORIAL_LEVEL_IDS[0]!);
-    registerTutorialLevels();
-    const b = levelById(TUTORIAL_LEVEL_IDS[0]!);
+    const a = levelById(TUTORIAL_LEVELS[0]!.id);
+    const b = levelById(TUTORIAL_LEVELS[0]!.id);
     assert.ok(a && b, '两次都应该查得到');
-    assert.equal(a.id, b.id);
-    assert.equal(a, b, '重复注册不该造出第二份对象');
+    assert.equal(a, b, '同一张关不该每次查询都造个新对象');
   });
 }
 

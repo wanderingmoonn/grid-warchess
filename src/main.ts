@@ -11,12 +11,11 @@ import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { createSideDrawer } from './ui/side-drawer.ts';
-import { createBasicsTutorialMatch } from './core/tutorial-basics.ts';
-import { createCrossingTutorialMatch } from './core/tutorial-crossing.ts';
-import { createSupplyTutorialMatch } from './core/tutorial-supply.ts';
-import { createCounterTutorialMatch } from './core/tutorial-counter.ts';
+import { createBasicsTutorialMatch } from './core/tutorial-basics-run.ts';
+import { createCrossingTutorialMatch } from './core/tutorial-crossing-run.ts';
+import { createSupplyTutorialMatch } from './core/tutorial-supply-run.ts';
+import { createCounterTutorialMatch } from './core/tutorial-counter-run.ts';
 import { openTutorialPicker, parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
-import { registerTutorialLevels } from './levels/tutorial-registry.ts';
 
 import { holdOf } from './core/carry.ts';
 import { bridgeCombatTarget } from './core/bridges.ts';
@@ -252,17 +251,6 @@ import { loadTerrainRelief, saveTerrainRelief } from './ui/terrain-relief.ts';
 import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
 
-/*
- * 把四张教程关接进关卡注册表（2026-12-05）。
- *
- * 路线图上的节点按 id 指关卡（`levelId: 'level:tutorial-basics'`），
- * 而这四关原来是各自文件里的私有常量，`levelById()` 查不到——
- * 不注册的话节点会指到一个点不动的关卡。
- *
- * 放在 import 之后、所有初始化之前：它幂等，而且任何"按 id 查关卡"的入口
- * （含 `?exam=` 那条）都应该在它之后跑。
- */
-registerTutorialLevels();
 
 /*
  * 主题要在**任何渲染之前**落地。

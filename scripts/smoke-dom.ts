@@ -68,10 +68,12 @@ import {
   tutorialStep,
   tutorialTick,
 } from '../src/ui/tutorial.ts';
-import { createBasicsTutorialMatch } from '../src/core/tutorial-basics.ts';
-import { CROSSING_BRIDGE, CROSSING_HILL, createCrossingTutorialMatch, nextCrossingEnemyAction } from '../src/core/tutorial-crossing.ts';
-import { createSupplyTutorialMatch, nextSupplyEnemyAction, SUPPLY_FIELD } from '../src/core/tutorial-supply.ts';
-import { createCounterTutorialMatch, nextCounterEnemyAction } from '../src/core/tutorial-counter.ts';
+import { createBasicsTutorialMatch } from '../src/core/tutorial-basics-run.ts';
+import { CROSSING_BRIDGE, CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
+import { createCrossingTutorialMatch, nextCrossingEnemyAction } from '../src/core/tutorial-crossing-run.ts';
+import { SUPPLY_FIELD } from '../src/core/tutorial-supply.ts';
+import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
+import { createCounterTutorialMatch, nextCounterEnemyAction } from '../src/core/tutorial-counter-run.ts';
 import { distBetweenUnits } from '../src/core/query.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';

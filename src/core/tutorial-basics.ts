@@ -1,7 +1,4 @@
 import type { LevelDef } from './level.ts';
-import { createMatch, DEFAULT_CONFIG } from './setup.ts';
-import { UNIT_TYPES } from './config.ts';
-import type { GameState } from './types.ts';
 
 export const TUTORIAL_SEED = 20261107;
 export const TUTORIAL_SIZE = 12;
@@ -16,9 +13,6 @@ export const BASICS_MY_CITY = { x: 2, y: 7 };
 export const BASICS_FOE_CITY = { x: 5, y: 3 };
 export const BASICS_MY_UNIT_AT = { x: 3, y: 7 };
 export const BASICS_BAIT_AT = { x: 4, y: 5 };
-
-/** 教程局的城墙上限：一两次攻城就能破，否则新手会以为"打不动" */
-const TUTORIAL_CITY_HP = 18;
 
 /**
  * 第一关：攻下第一座城。
@@ -70,27 +64,3 @@ export const basics: LevelDef = {
     B: [{ type: BAIT_UNIT, ...BASICS_BAIT_AT }],
   },
 };
-
-export function createBasicsTutorialMatch(): GameState {
-  const state = createMatch({
-    ...DEFAULT_CONFIG,
-    size: TUTORIAL_SIZE,
-    expansionIds: [],
-    enabledUnits: Object.keys(UNIT_TYPES),
-    level: basics,
-    aiOpponent: false,
-    aiAlly: false,
-    godMode: false,
-  }, TUTORIAL_SEED);
-
-  /*
-   * 城墙削矮。`LevelDef` 目前没有"城市血量"这一栏——它本来是给正式关卡用的，
-   * 而那些关的城墙就该是真实数值。教学局是个例外，所以留这一行事后调整，
-   * 并在注释里说清原因，免得后来的人以为漏了字段。
-   */
-  for (const city of state.cities) {
-    city.hp = Math.min(city.hp, TUTORIAL_CITY_HP);
-    city.maxHp = Math.min(city.maxHp, TUTORIAL_CITY_HP);
-  }
-  return state;
-}

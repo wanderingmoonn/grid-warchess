@@ -1,8 +1,4 @@
 import type { LevelDef } from './level.ts';
-import { distBetweenUnits } from './query.ts';
-import { createMatch, DEFAULT_CONFIG } from './setup.ts';
-import { firstAttackable, tutorialEnemyAction } from './tutorial-ai.ts';
-import type { Action, GameState } from './types.ts';
 
 /** 骠骑兵开局位置：玩家一眼看见它从北边压下来 */
 export const COUNTER_GUARD = { x: 3, y: 1 };
@@ -72,29 +68,3 @@ export const counter: LevelDef = {
   },
   goals: [{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'hussar', label: '骠骑兵' }],
 };
-
-export function createCounterTutorialMatch(): GameState {
-  return createMatch({
-    ...DEFAULT_CONFIG, expansionIds: [], level: counter, aiOpponent: false, aiAlly: false,
-  }, 20261203);
-}
-
-/** 骠骑兵：谁近打谁，够不着就朝最近的玩家单位压过去。 */
-export function nextCounterEnemyAction(state: GameState): Action {
-  return tutorialEnemyAction(state, {
-    target: (s, enemy) => firstAttackable(s, enemy),
-    goal: (s, enemy) => {
-      let nearest: { x: number; y: number } | null = null;
-      let best = Number.POSITIVE_INFINITY;
-      for (const unit of s.units) {
-        if (unit.owner === 'B') continue;
-        const d = distBetweenUnits(s, enemy, unit);
-        if (d < best) {
-          best = d;
-          nearest = { x: unit.x, y: unit.y };
-        }
-      }
-      return nearest;
-    },
-  });
-}

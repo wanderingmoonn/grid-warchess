@@ -20,9 +20,12 @@
  */
 import { earthW, earthH } from '../core/query.ts';
 import { incomeOf, reachableTiles, unitsOf } from '../core/rules.ts';
-import { CROSSING_BRIDGE, CROSSING_HILL, nextCrossingEnemyAction } from '../core/tutorial-crossing.ts';
-import { SUPPLY_FIELD, nextSupplyEnemyAction } from '../core/tutorial-supply.ts';
-import { COUNTER_GUARD, nextCounterEnemyAction } from '../core/tutorial-counter.ts';
+import { CROSSING_BRIDGE, CROSSING_HILL } from '../core/tutorial-crossing.ts';
+import { nextCrossingEnemyAction } from '../core/tutorial-crossing-run.ts';
+import { SUPPLY_FIELD } from '../core/tutorial-supply.ts';
+import { nextSupplyEnemyAction } from '../core/tutorial-supply-run.ts';
+import { COUNTER_GUARD } from '../core/tutorial-counter.ts';
+import { nextCounterEnemyAction } from '../core/tutorial-counter-run.ts';
 import type { Action, GameState } from '../core/types.ts';
 import { parseTutorialLesson, TUTORIAL_LESSONS, type TutorialLesson } from './tutorial-lessons.ts';
 
