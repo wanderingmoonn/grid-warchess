@@ -67,6 +67,7 @@ import {
   tutorialNote,
   tutorialStep,
   tutorialTick,
+  lessonOfGuide,
 } from '../src/ui/tutorial.ts';
 import { createBasicsTutorialMatch } from '../src/core/tutorial-basics-run.ts';
 import { CROSSING_BRIDGE, CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
@@ -96,7 +97,7 @@ import type { BoardUi } from '../src/ui/board.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks } from '../src/ui/books.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
-import { LEVELS } from '../src/core/level.ts';
+import { LEVELS, levelById } from '../src/core/level.ts';
 import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
@@ -10467,6 +10468,48 @@ check('新手章：点第 1 关真的选中了它，不能跳到战役页', () =
   const confirm = doc.querySelector<HTMLElement>('[data-act="confirm-level"]');
   assert.ok(confirm, '选了关之后，右下角应该是「确定」，实际没有——说明这张关没选上');
   assert.ok(!doc.querySelector('[data-act="start"]'), '选了关就不该还显示「开始对局」');
+});
+
+/*
+ * 2026-12-05 步 3.7：从路线图进新手关，**引导要挂上**。
+ *
+ * 以前引导只挂在 `startTutorial()` 那条路上（它自己造局），
+ * 改成从关卡页的路线图进关之后，那条路没人走，引导就丢了。
+ *
+ * ── 为什么不在这里真的开一局 ──────────────────────────────────
+ *
+ * 第一版就是点「开始对局」开真局的，结果面板被关掉，**后面 10 条用例全部
+ * 找不到 `.start-panel`**。开局面板是这组用例共用的舞台，不能在这里拆。
+ *
+ * 所以这条只验"挂载这个判断"——真正"开打之后卡片在不在"，由 `ui-shot.ts`
+ * 的 `levels` 场景截图验（`18e-guide-*.png`）。
+ */
+check('从路线图选的关，认得出该挂哪套引导', () => {
+  click('[data-tab="levels"]');
+  click('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(doc.querySelector('[data-act="confirm-level"]'), '选了关之后应该是「确定」');
+
+  /*
+   * 四张教程关各自声明了 `guide`，要分别能翻成对应的课号。
+   * 这里直接问 `lessonOfGuide`（`main.ts` 的 `mountGuideIfNeeded` 用的就是它），
+   * 不经界面——因为界面那条路会开局、拆掉舞台。
+   */
+  const cases: Array<[string, number]> = [
+    ['level:tutorial-basics', 1],
+    ['level:tutorial-crossing', 2],
+    ['level:tutorial-supply', 3],
+    ['level:tutorial-counter', 4],
+  ];
+  for (const [id, expected] of cases) {
+    const lv = levelById(id);
+    assert.ok(lv, `应该查得到 ${id}`);
+    assert.ok(lv.guide, `${id} 上应该写着 guide`);
+    assert.equal(lessonOfGuide(lv.guide), expected, `${id} 的 guide「${lv.guide}」该翻成第 ${expected} 课`);
+  }
+  // 没写 guide 的关（孤城那些）不该被挂引导
+  assert.equal(lessonOfGuide(levelById('level:lone-city')?.guide), undefined, '没写 guide 的关不该有引导');
+  // 写错名字的也不该崩，当作没有
+  assert.equal(lessonOfGuide('no-such-guide'), undefined, '认不出的 guide 名字当没有');
 });
 
 check('折起「支线」：那一组关消失，再点一次回来', () => {

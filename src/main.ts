@@ -5588,11 +5588,66 @@ function startSetupPanel(openSetupPanel: OpenSetupPanel): void {
     if (result.config.recordDetail === true) saveReportOptIn(true);
     persistMatch();
     hasRealSave = true;
+    /*
+     * 从路线图进来的一关如果声明了 `guide`，把引导挂上（2026-12-05 步 3.7）。
+     *
+     * ── 为什么以前没有 ──────────────────────────────────────────
+     *
+     * 引导层一直存在，但它只挂在 `startTutorial()` 那条路上——而那条路
+     * 是**自己造局**的（`TUTORIAL_MATCHES[lesson]()`）。玩家从首页的教程弹窗进去
+     * 才走动那条路。改成从「关卡」页的路线图进关之后，走的是这里，
+     * 于是引导就丢了——玩家看到的就是"新手关和普通关一模一样"。
+     *
+     * ── 现在怎么判断要不要挂 ────────────────────────────────────
+     *
+     * 不问"从哪进来的"，问"这一局打的是哪张关卡、它要不要引导"。
+     * 这样不管以后从哪个入口进（自由选关、调试直达、以后的主线页），
+     * 只要关卡声明了 `guide` 就会挂上，不会再有"某条路上丢了"。
+     *
+     * 不挂 `suspendSaves`：走这条路进来的局是**真的要存**的（第十一节定过：
+     * 直接覆盖当前存档）。教程原来挂起存档是因为它"临时借用一下棋盘"，
+     * 而现在这条路上，这一局就是玩家要玩的那一局。
+     */
+    mountGuideIfNeeded();
     render();
     focusOpeningCamera();
     toast('新对局开始');
     kickAiIfNeeded();
   });
+}
+
+/**
+ * 这一局要不要挂分步引导（见 `LevelDef.guide`）。
+ *
+ * 挂在 `apply` 上的那个函数和 `startTutorial` 里那份是同一套动作：
+ * 先记一笔"玩家做了什么"，再走主循环平常那条路。**两处都要维护**——
+ * 以后动引导的 `apply` 记得两边一起改。
+ */
+function mountGuideIfNeeded(): void {
+  const lesson = tutorial.lessonOfGuide(state.config.level?.guide);
+  if (lesson === undefined) return;
+  tutorial.tutorialStart({
+    apply: (a) => {
+      tutorial.tutorialNote(a, state);
+      const r = applyAction(state, a);
+      if (!r.ok) return;
+      recordMovePath(a, r.movePath);
+      collectHpDrops(state, r.state, pendingDrops);
+      state = r.state;
+      render();
+    },
+    /*
+     * 退出引导：这里**不还回原来那局**。和 `exitTutorial` 的区别是——
+     * 那条路是"教程临时借棋盘"，这条路是"这一局本来就是你的"。
+     * 所以只摘掉卡片，棋盘留着继续打。
+     */
+    exit: () => {
+      tutorial.tutorialExit();
+      render();
+    },
+    refresh: render,
+  }, document.body, lesson);
+  tutorial.tutorialSnapshot(state);
 }
 
 /**

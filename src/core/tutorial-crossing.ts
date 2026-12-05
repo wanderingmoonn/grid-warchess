@@ -6,6 +6,7 @@ export const CROSSING_HILL = { x: 4, y: 4 };
 export const crossing: LevelDef = {
   id: 'level:tutorial-crossing',
   version: 1,
+  guide: 'crossing',
   name: '守住渡口',
   map: {
     id: 'levelmap:tutorial-crossing',

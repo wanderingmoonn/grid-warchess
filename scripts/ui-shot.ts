@@ -1001,10 +1001,41 @@ if (ARGS.includes('levels')) {
   await shot(`18-levels-${tag}`);
 
   /*
-   * 再拍一张"打过两关"的：直接往 localStorage 塞进度再重开。
+   * 从**第 1 关**开一局，验引导（2026-12-05 步 3.7）。
    *
-   * 为什么不真打两关：那要跑 AI 对局，几分钟起步，而且截图脚本
-   * 不该依赖对局逻辑。进度就是几行 JSON，塞进去更稳、更快。
+   * 必须先拍这一段再往 localStorage 塞进度：塞了之后第一关变成"已通关"，
+   * 就不再是「点这里开始」那个按钮，下面的选择器会点空。
+   */
+  await click('[data-chapter="tutorial"] .chapter-node.is-open');
+  await sleep(300);
+  await click('[data-act="confirm-level"]');
+  await sleep(300);
+  await click('.picker-card [data-act="start"]');
+  await sleep(1200);
+  const firstCard = await evaluate(`(() => {
+    const el = document.querySelector('.tut-card');
+    return el ? {
+      title: el.querySelector('.tut-title')?.textContent ?? '',
+      step: el.querySelector('.tut-step')?.textContent ?? '',
+      body: el.querySelector('.tut-body')?.textContent ?? '',
+    } : null;
+  })()`);
+  if (!firstCard) throw new Error('从路线图开第 1 关之后引导卡片没出现');
+  console.log('  第 1 关引导：', firstCard.step, '/', firstCard.title);
+  await shot(`18e-guide-${tag}`);
+
+  // 回首页，接着拍"打过两关"的进度版
+  await goto(BASE + '?home=1' + theme);
+  await sleep(600);
+  if (await evaluate(`!!document.querySelector('.title-screen')`)) {
+    if (!(await clickText('开始对局'))) console.log('  （没找到「开始对局」）');
+    await sleep(800);
+  }
+
+
+  /*
+   * 塞两关进度，拍"打过两关"的样子。
+   * 这一张是给"点了跳去战役页"那个 bug 留的证据（2026-12-05）。
    */
   await evaluate(`(() => {
     const now = Date.now();
@@ -1014,19 +1045,15 @@ if (ARGS.includes('levels')) {
     }));
   })()`);
   await goto(BASE + '?home=1' + theme);
-  await sleep(500);
+  await sleep(600);
   if (await evaluate(`!!document.querySelector('.title-screen')`)) {
-    if (!(await clickText('开始对局'))) console.log('  （重开之后没找到「开始对局」）');
+    if (!(await clickText('开始对局'))) console.log('  （没找到「开始对局」）');
     await sleep(800);
   }
   await click('[data-tab="levels"]');
   await sleep(400);
   await shot(`18b-levels-progress-${tag}`);
 
-  /*
-   * 点第 3 关（现在能点的那一关）看 "确定" 是不是出来了。
-   * 这一张是给"点了跳去战役页"那个 bug 留的证据（2026-12-05）。
-   */
   await click('[data-chapter="tutorial"] .chapter-node.is-open');
   await sleep(400);
   await shot(`18c-levels-picked-${tag}`);

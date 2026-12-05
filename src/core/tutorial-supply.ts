@@ -5,6 +5,7 @@ export const SUPPLY_FIELD = { x: 5, y: 6 };
 export const supply: LevelDef = {
   id: 'level:tutorial-supply',
   version: 1,
+  guide: 'supply',
   name: '守住补给',
   map: {
     id: 'levelmap:tutorial-supply',

@@ -368,6 +368,37 @@ function checkpointNote(state: GameState): string {
 const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: SUPPLY_STEPS, 4: COUNTER_STEPS };
 let steps = BASICS_STEPS;
 let lesson: TutorialLesson = 1;
+
+/**
+ * `LevelDef.guide` 里写的名字 → 第几课。
+ *
+ * ── 为什么还要数字 ────────────────────────────────────────────────
+ *
+ * 引导层内部（`ENEMY_ACTIONS` / `FAIL_TITLES` / 卡片上的"下一关"）
+ * 到处按 1~4 索引，"第几课"这个概念在界面上也是有用意的（"第 2 关"比
+ * "crossing 那关"好读）。所以内部不改，只在**入口处**做一次名字→数字的翻译。
+ *
+ * ── 为什么入口要用名字 ────────────────────────────────────────────
+ *
+ * 从路线图进关时，手上只有"这一局打的是哪张关卡"（`config.level`），
+ * 不知道"第几课"。让关卡自己声明 `guide: 'crossing'`，入口按名字查回来，
+ * 就不必在入口维护一张"关卡 id → 第几课"的表（那又是一份要同步的数据）。
+ *
+ * 加一套新引导：写 `BASICS_STEPS` 那样的步骤数组，塞进 `LESSON_STEPS`
+ * （数字索引，`TutorialLesson` 类型要跟着扩），再在这里加一行名字。
+ */
+export const GUIDE_TO_LESSON: Record<string, TutorialLesson> = {
+  basics: 1,
+  crossing: 2,
+  supply: 3,
+  counter: 4,
+};
+
+/** 按 `LevelDef.guide` 的名字取第几课。不认识的名字返回 undefined（＝这一关没引导） */
+export function lessonOfGuide(guide: string | undefined | null): TutorialLesson | undefined {
+  if (!guide) return undefined;
+  return GUIDE_TO_LESSON[guide];
+}
 let hintVisible = false;
 let active = false;
 let stepIndex = 0;

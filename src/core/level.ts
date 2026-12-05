@@ -694,6 +694,23 @@ export interface LevelDef {
    * 写了就是"**提前**宣布赢"：目标达成立刻结束，不必等对手出局。
    */
   goals?: LevelGoal[];
+  /**
+   * 这一关用哪套**分步引导**（`ui/tutorial.ts` 里那套"一步一步教你做什么"的卡片）。
+   *
+   * 值是一个名字，对应 `ui/tutorial.ts` 里登记的一套步骤：
+   *   `'basics'` / `'crossing'` / `'supply'` / `'counter'`
+   *
+   * **为什么放关卡上而不是节点上**：引导是"这一关怎么教"的一部分，
+   * 和地图、兵力、事件同层。放在节点上会让"同一张关在两个章里引导不同"
+   * 变成可能，而那不是想要的行为。
+   *
+   * 不写＝这一关没有引导，开打就直接是普通对局。
+   *
+   * **引导步骤本身还是代码**（要读局面：圈哪一格、判断做到了没有），
+   * 这里只声明"用哪一套"。以后要做"剧情演出也写进数据"，那是另一条路
+   * （见 `docs/DESIGN-CHAPTER-MAP-2026-12-05.md` 第 3.8 步）。
+   */
+  guide?: string;
 }
 
 /**
@@ -3227,6 +3244,18 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
       ...(banUnits ? { banUnits: [...banUnits] } : {}),
       ...(obj.story === true ? { story: true } : {}),
       ...(aiTuning ? { ai: aiTuning } : {}),
+      /*
+       * `guide` 必须在这里显式列出（2026-12-05 步 3.7）。
+       *
+       * 这个函数是**白名单**：只把上面点过名的字段返回给调用方。新加一个字段
+       * 忘了写在这里，表现是"关卡上明明写了，建局之后就是没有"——
+       * 而且不报错。步 3.7 第一次就是栽在这：`createMatch` 拿到的是这里的返回值，
+       * 于是 `state.config.level.guide` 是 undefined，引导永远挂不上。
+       *
+       * 只收字符串、并且认得出是哪一套（`GUIDE_TO_LESSON` 里有它），
+       * 认不出的当没有——写错名字不该让一整关打不开。
+       */
+      ...(typeof obj.guide === 'string' && obj.guide ? { guide: String(obj.guide).slice(0, 40) } : {}),
     },
   };
 }

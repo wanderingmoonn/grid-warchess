@@ -34,6 +34,7 @@ export const COUNTER_GUARD = { x: 3, y: 1 };
 export const counter: LevelDef = {
   id: 'level:tutorial-counter',
   version: 1,
+  guide: 'counter',
   name: '别硬拼',
   brief: '骠骑兵会还手。用两个远程兵轮流退、轮流打，近战只管挡路。',
   map: {

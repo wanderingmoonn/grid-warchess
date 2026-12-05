@@ -37,6 +37,7 @@ export const BASICS_BAIT_AT = { x: 4, y: 5 };
 export const basics: LevelDef = {
   id: 'level:tutorial-basics',
   version: 1,
+  guide: 'basics',
   name: '攻下第一座城',
   brief: '选兵、移动、攻击，最后把城打下来。',
   map: {
