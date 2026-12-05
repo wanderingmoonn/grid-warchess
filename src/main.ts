@@ -1295,7 +1295,14 @@ function panelInput(known?: PlayerView): PanelInput {
      * 上帝模式、双 AI 观战**给**：前者是自家最常用的模式，
      * 后者打完一局正好发群里。
      */
-    battleCard: state.winner !== null && replay === null && (tutorial.tutorialLesson() ?? 1) === 1,
+    /*
+     * 战报卡：打完就能生成（2026-12-05 修）。
+     *
+     * 以前多一个条件 `(tutorial.tutorialLesson() ?? 1) === 1`——只有第 1 关给，
+     * 第 2/3/4 关一律不给。那是在"教程局"还是个特殊玩意的时候写的特例；
+     * 现在四关都是路线图上的正常关卡，第 2 关打通了却拿不到战报卡，说不通。
+     */
+    battleCard: state.winner !== null && replay === null,
   };
 }
 
@@ -1735,7 +1742,16 @@ function render(): void {
      * 只记**从路线图进来**的局：`nodeOfLevel` 找不到节点就说明这不是路线图上的关
      * （自由对局、示例关、玩家自制关），那种局没有"节点"可记。
      */
-    if (replay === null && !tutorial.tutorialOn() && state.winner === me()) {
+    /*
+     * **带引导的局也要记**（2026-12-05 修）。
+     *
+     * 原来这里有 `!tutorial.tutorialOn()`，理由是"教程局有自己的收尾"。
+     * 但现在新手四关全都带引导（`guide` 字段），这一条等于**把 2/3/4 关的
+     * 进度全跳过了**——打通第 2 关，第 3 关永远不解锁。
+     *
+     * 引导只是"额外浮一层卡片"，不影响"这一关打完了"这件事。
+     */
+    if (replay === null && state.winner === me()) {
       recordChapterClear();
     }
     if (replay === null && !tutorial.tutorialOn()) {
@@ -3136,6 +3152,22 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   const actor = state.current;
   const before = state;
   const feedbackBefore = actionFeedbackView(action);
+  /*
+   * 教程 / 引导层要记一笔"玩家做了什么"（2026-12-05 修）。
+   *
+   * ── 为什么在这里 ────────────────────────────────────────────
+   *
+   * 结算页的"这一局有个地方没练到"靠的是 `actionLog`（第 2 关要判
+   * "弓手有没有从丘陵开过火"，第 4 关要判"有没有让近战去砍骠骑兵"）。
+   * 而那个日志以前只在引导卡片的按钮里记——**玩家在棋盘上点的那条路没人记**。
+   *
+   * 表现：弓手明明上了丘陵也开过火，结算还是说"一次都没从丘陵上开火"。
+   * 空日志让"要求型"判定永远失败，让"禁止型"判定永远通过——两种错都出过。
+   *
+   * 放在 `applyAction` **之前**：`tutorialNote` 要用应用前的局面判断
+   * "这个兵此刻站的是什么地形"（走上去再打，两次动作之间位置已经变了）。
+   */
+  tutorial.tutorialNote(action, before);
   const result = applyAction(state, action);
   if (!result.ok) {
     pendingMovePath = null;

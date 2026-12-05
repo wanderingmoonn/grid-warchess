@@ -1007,6 +1007,69 @@ await shot(`02-setup-${tag}`);
  * 再落盘读回来。**注意 win 是 `state.winner`，不是凭空造一个**——
  * `recordChapterClear` 判的就是它。
  */
+/*
+ * 第 2 关的整条链（2026-12-05）：走上去 -> 从丘陵开火 -> 打赢
+ * -> 结算不说"没练到" -> 有战报卡 -> 进度写了 tut-2。
+ *
+ * 这三个是用户实机报的 bug：动作记不下来、战报卡只有第 1 关给、
+ * 带引导的局不记进度。
+ */
+if (ARGS.includes('chapter-2')) {
+  const { createMatch: mk, DEFAULT_CONFIG: dc } = await import('../src/core/setup.ts');
+  const { applyAction } = await import('../src/core/rules.ts');
+  const { levelById: lvById } = await import('../src/core/level.ts');
+  const lv = lvById('level:tutorial-crossing');
+  if (!lv) throw new Error('找不到第二关');
+  let st = mk({ ...dc, expansionIds: [], level: lv, aiOpponent: false, aiAlly: false }, 20261203);
+
+  /*
+   * 不跑 AI：直接把 A 的兵摆到能赢的位置再把 B 的兵清掉。
+   * 目的是验**结算和进度**，不是验战斗逻辑。
+   * 但"弓手在丘陵上开过火"这条日志得真的记上，所以走一次真攻击。
+   */
+  const archer = st.units.find((u) => u.owner === 'A' && u.type === 'archer');
+  const foe = st.units.find((u) => u.owner === 'B');
+  const up = applyAction(st, { type: 'MOVE', unitId: archer.id, x: 4, y: 4 });
+  if (!up.ok) throw new Error('弓手走不上丘陵：' + up.reason);
+  st = up.state;
+  const hit = applyAction(st, { type: 'ATTACK', unitId: archer.id, targetId: foe.id });
+  if (!hit.ok) throw new Error('丘陵上开不了火：' + hit.reason);
+  st = hit.state;
+  /*
+   * 收尾：清掉剩下的敌兵，再走一个动作让引擎重判胜负。
+   * **不能只改 units 就存盘**：胜负是"走过一步"之后才算的，
+   * 光把兵删掉、`state.winner` 还是 null（第一版就是这么失败的）。
+   */
+  st = { ...st, units: st.units.filter((u) => u.owner !== 'B') };
+  const end = applyAction(st, { type: 'END_TURN' });
+  if (!end.ok) throw new Error('结束回合失败：' + end.reason);
+  st = end.state;
+  if (st.winner !== 'A') throw new Error('清完敌兵之后该判 A 赢，实际 winner=' + String(st.winner));
+
+  await evaluate(`(() => {
+    localStorage.clear();
+    localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(st))});
+  })()`);
+  await goto(BASE + '?loadSave=1' + theme);
+  await sleep(900);
+  if (await evaluate(`!!document.querySelector('.title-screen')`)) await click('[data-title="continue"]');
+  await sleep(1200);
+
+  const progress = await evaluate(`localStorage.getItem('warchess:chapter-progress:v1')`);
+  console.log('  进度：', progress ?? '（空）');
+  if (!progress || !JSON.parse(progress)['tut-2']) throw new Error('打通第 2 关没记进度（第 3 关不会解锁）');
+
+  // 结算面板上应该有「生成战报卡」
+  const hasCardBtn = await evaluate(`!!document.querySelector('[data-act="battle-card"]')`);
+  console.log('  战报卡按钮：', hasCardBtn ? '有' : '没有');
+  if (!hasCardBtn) throw new Error('第 2 关打通了却没有生成战报卡的地方');
+  await shot(`21-crossing-${tag}`);
+  proc.kill();
+  staticServer.close();
+  console.log('\n完成：', OUT);
+  process.exit(0);
+}
+
 if (ARGS.includes('chapter-clear')) {
   const { createMatch: mk, DEFAULT_CONFIG: dc } = await import('../src/core/setup.ts');
   const { levelById: lvById } = await import('../src/core/level.ts');

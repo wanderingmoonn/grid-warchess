@@ -9,6 +9,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/story-card.test.ts`
  */
 import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { test, assert, stats } from './support.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { validateLevel } from '../../src/core/level.ts';
@@ -142,6 +143,60 @@ export function run() {
       const b = nextUnseenCard(mk('level:b'));
       assert.ok(b, '换一张关，同一句话该重新弹');
     });
+  });
+
+  /*
+   * ── 接线（2026-12-05 修过的三个 bug）──────────────────────────
+   *
+   * 这三个都不是"函数写错了"，是**没人调它 / 条件写窄了**。
+   * 所以用例盯的不是函数的返回值，是"接线有没有断"。
+   * 用源码断言而不是点 DOM：这几条接在 `main.ts` 的主循环里，
+   * jsdom 里点棋盘点不出真实路径，而断线这件事一行正则就看得住。
+   */
+  test('主循环在应用动作之前会记一笔（弓手在丘陵开火那种判定靠它）', () => {
+    const src = readFileSync('src/main.ts', 'utf8');
+    /*
+     * 找主循环里那段：`const before = state;` … `applyAction(state, action);`
+     * 中间必须有 `tutorialNote(action, before)`。
+     *
+     * 断了会怎样：第 2 关结算永远说"弓手一次都没从丘陵上开火"
+     * （空日志让"要求型"判定永远失败）；第 4 关反过来——
+     * 空日志让"禁止型"判定永远通过，那一课的判据就形同虚设。
+     */
+    const at = src.indexOf('const before = state;');
+    assert.ok(at > 0, '主循环里应该还有 `const before = state;`');
+    const applyAt = src.indexOf('applyAction(state, action)', at);
+    assert.ok(applyAt > at, '这之后应该是 applyAction');
+    const gap = src.slice(at, applyAt);
+    assert.ok(gap.includes('tutorialNote(action, before)'),
+      '主循环里 applyAction 之前没有调 tutorialNote——玩家在棋盘上做的动作记不下来了');
+  });
+
+  test('带引导的局，赢了之后也要记进度', () => {
+    const src = readFileSync('src/main.ts', 'utf8');
+    /*
+     * 原来条件是 `!tutorial.tutorialOn() && state.winner === me()`，
+     * 而新手四关全都带引导 → 2/3/4 关的进度全被跳过 → 打通了也不解锁下一关。
+     */
+    const at = src.indexOf('function recordChapterClear');
+    assert.ok(at > 0, '应该还有 recordChapterClear');
+    // 往回调 60 行找调用点
+    const callArea = src.slice(Math.max(0, at - 4000), at);
+    assert.ok(callArea.includes('recordChapterClear()'), '应该找得到调用');
+    assert.ok(!/!tutorial\.tutorialOn\(\)\s*&&\s*state\.winner/.test(callArea),
+      '记进度的条件里不该再有 `!tutorial.tutorialOn()`——那会把带引导的关全跳过');
+  });
+
+  test('战报卡不再只给第 1 关', () => {
+    /*
+     * 只扫**代码行**，跳过注释：修这个 bug 的注释里正好引用了那行旧条件，
+     * 扫全文会把自己写的说明当成残留（第一次就是这么误报的）。
+     */
+    const lines = readFileSync('src/main.ts', 'utf8').split('\n')
+      .filter((l) => { const t = l.trim(); return !t.startsWith('*') && !t.startsWith('//') && !t.startsWith('/*'); });
+    const hit = lines.filter((l) => l.includes('tutorialLesson() ?? 1) === 1'));
+    assert.deepEqual(hit, [],
+      '战报卡的显示条件里不该再按"第几课"卡——2/3/4 关打通了也该能生成');
   });
 
   // ── 界面侧：圈哪几格 ────────────────────────────────────────────
