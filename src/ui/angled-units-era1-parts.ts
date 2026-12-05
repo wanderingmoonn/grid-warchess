@@ -1914,26 +1914,35 @@ export function paintBronzeTrireme(
    */
 
   const hullLeft = -L * 0.78;
-  const hullRight = L * 0.42;
+  const hullRight = L * 0.30;   // 右界再往里收：给船首眼睛和撞角留出位置
   const rowCount = 7;
-  const tierGap = 4.2;
 
   // 从下层画到上层：tier 2 → 1 → 0
   for (let tier = 2; tier >= 0; tier--) {
-    const portBaseY = railY + 12.6 + tier * tierGap;  // 桨门在船身侧面（船舷厚度内）
-    const oarLen = 9.2 + tier * 1.4;
-    const oarDrop = 5.2 + tier * 2.0;
+    /*
+     * 桨门的三个高度**必须全部落在船身外壳的厚度里**。
+     *
+     * 实测：船身外壳 y 从 railY(-10.5) 到 waterY+0.6，也就是约 11 像素厚。
+     * 三层桨要挤进这 11 像素：间隔给 3.2，三层分别落在
+     *   railY+3.4 / railY+6.6 / railY+9.8
+     * 上一版写成 railY+12.6 起、间隔 4.2，三层分别落到 +2.1 / +6.3 / +10.5 ——
+     * **全部在船底以下**（船底才 +0.6），所以三层都悬在水里，看起来完全没连上船。
+     */
+    const portBaseY = railY + 3.4 + tier * 3.2;
+    const oarLen = 9.6 + tier * 1.3;
+    const oarDrop = 4.4 + tier * 1.8;
     const thick = 1.15 - tier * 0.14;
 
     // 从船尾画到船首：i 从 0（船尾端）递增
     for (let i = 0; i < rowCount; i++) {
       const t = i / (rowCount - 1);
       const portX = hullLeft + t * (hullRight - hullLeft);
-      const portY = portBaseY + Math.abs(t - 0.5) * 1.0;
+      // 桨门沿船身外形走：船首端略高（船身上翘），中段最低
+      const portY = portBaseY + (t - 0.5) * 2.4;
 
       // 里端伸进船内
-      const inX = portX + 5.0;
-      const inY = portY - 2.8;
+      const inX = portX + 3.4;
+      const inY = portY - 1.8;
       const tipX = portX - oarLen;
       const tipY = portY + oarDrop;
 
