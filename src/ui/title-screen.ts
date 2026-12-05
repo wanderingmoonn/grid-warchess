@@ -151,7 +151,6 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     }).join('')}</div>
     <div class="title-inner">
       <div class="title-copy">
-      <p class="title-kicker">回合制 · 跨时代战棋</p>
       <h1 class="title-name"><span>时代与</span><span>回旋镖</span></h1>
       <p class="title-sub">经营城市，调度军队，推进时代。</p>
 

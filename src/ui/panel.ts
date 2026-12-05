@@ -2900,7 +2900,7 @@ export function setWatchCount(n: number): void {
 
 export function topbarShell(): string {
   return `
-    <div class="brand">时代与回旋镖 <small>回合制 · 1v1</small></div>
+    <div class="brand">时代与回旋镖</div>
     <div class="turn-chip" title="当前行动方">
       <b data-ref="turn"></b>
       <span class="side-dot a" data-ref="dot"></span>

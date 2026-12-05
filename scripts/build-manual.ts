@@ -3978,7 +3978,7 @@ const books: Book[] = [
   {
     file: 'public/manual.html',
     title: '时代与回旋镖 · 规则书',
-    subtitle: '回合制 · 1v1 · 五个时代 · 本文件由 npm run manual 从配置自动生成，数值与代码一致。扩展的规则在各自分册里。',
+    subtitle: '本文件由 npm run manual 从配置自动生成，数值与代码一致。扩展的规则在各自分册里。',
     nav: CORE_NAV,
     body: CORE_BODY,
   },
