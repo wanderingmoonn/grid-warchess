@@ -1054,6 +1054,21 @@ export function tutorialCollapsed(): boolean {
   return active && collapsed;
 }
 
+/**
+ * 屏幕上**有没有一张挡路的卡片**（2026-12-05）。
+ *
+ * 和 `tutorialOn()` 的区别：收起之后它仍然是"开着"（教程要接着推蓝方），
+ * 但屏幕上已经没有卡片了。需要判断"玩家是不是正被一张卡挡着"的地方用这个。
+ *
+ * 目前两处用它：
+ *   · 结算页「回路线图」显不显示（`main.ts` 的 `chapterBack`）——
+ *     卡片开着时给这个按钮，玩家点它会把没看完的引导丢掉；
+ *     收起之后就该给，用户报的"关掉卡片打赢了没有回路线图"就是这个。
+ */
+export function tutorialCardOnScreen(): boolean {
+  return active && !collapsed;
+}
+
 /** 把收起来的卡片叫回来（不改步骤、不改判定） */
 export function tutorialReopen(): void {
   if (!active || !collapsed) return;

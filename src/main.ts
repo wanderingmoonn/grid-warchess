@@ -1876,19 +1876,39 @@ function chapterBack(): { label: string; go: () => void } | null {
   if (!state.winner || state.winner !== me()) return null;
   if (replay !== null || watching()) return null;
   /*
-   * 教程局一律不给（2026-12-05 用户报的："新手什么按钮都可能按，
+   * 教程局里**卡片还开着**时不给（2026-12-05 用户报的："新手什么按钮都可能按，
    * 按到回路线图就要重新打了"）。
    *
    * 本来上面"赢了才给"这一条已经把大半挡住了，但教程有自己的收尾节奏：
    * 卡片还没走到最后一页时，玩家已经赢了——这时候冒出"回路线图"，
    * 点了会把还没看完的引导一起丢掉。
+   *
+   * ── 2026-12-05 补：卡片被收起时**要给** ─────────────────────────
+   *
+   * 用户报的："把卡片关掉之后打赢了，这时生成战报卡时下面就没有「回路线图」了。"
+   *
+   * 判 `tutorialOn()` 是不够的：收起卡片之后它仍然是 true（这是**故意的**——
+   * 教程要在后台继续推蓝方走棋，见 `tutorialCollapse` 的注释）。
+   * 可那时候屏幕上根本没有卡片，也就谈不上"点它会把引导丢掉"。
+   *
+   * 所以判据换成"卡片还开着吗"（`tutorialCollapsed()`）。
    */
-  if (tutorial.tutorialOn()) return null;
+  if (tutorial.tutorialCardOnScreen()) return null;
   const hit = nodeOfLevel(CHAPTERS, state.config.level?.id);
   if (!hit) return null;
   return {
     label: '回路线图',
-    go: () => newGameFlow('levels'),
+    go: () => {
+      /*
+       * 走之前把教程收干净（2026-12-05）。
+       *
+       * 能走到这里说明玩家赢了、而且要么卡片已收起、要么根本没挂引导。
+       * 收起状态的教程还在后台跑（推蓝方），离开这一局就该停掉——
+       * 不然它会跟着进开局面板、甚至跟到下一局。
+       */
+      if (tutorial.tutorialOn()) tutorial.tutorialExit();
+      newGameFlow('levels');
+    },
   };
 }
 

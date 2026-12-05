@@ -10121,6 +10121,47 @@ check('收起卡片之后蓝方还能走：教程没被关掉', () => {
   host.remove();
 });
 
+check('卡片收起之后，结算页要给「回路线图」', () => {
+  /*
+   * 2026-12-05 用户报的：
+   *
+   *   "把卡片关掉之后打赢了，这时生成战报卡时下面就没有「回路线图」的按钮了。"
+   *
+   * 根因：`chapterBack()` 判的是 `tutorial.tutorialOn()`——但收起卡片之后
+   * 它**仍然是 true**（故意的：教程要在后台继续推蓝方走棋）。
+   * 于是「回路线图」被吞掉了。
+   *
+   * 判据换成 `tutorialCardOnScreen()`：屏幕上**真有卡片**时才不给。
+   * 收起之后屏幕上没卡，也就谈不上"点它会丢掉没看完的引导"。
+   */
+  assert.equal(tutorial.tutorialCardOnScreen(), false, '没开引导时，屏幕上没有卡片');
+
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => {}, refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  assert.equal(tutorial.tutorialOn(), true, '引导开着');
+  assert.equal(
+    tutorial.tutorialCardOnScreen(),
+    true,
+    '这时候卡片正挡在屏幕上——不该给「回路线图」，点了会丢掉没看完的引导',
+  );
+
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起之后教程仍然活着（蓝方还要靠它推）');
+  assert.equal(
+    tutorial.tutorialCardOnScreen(),
+    false,
+    '卡片已经收起来了，屏幕上没有东西挡着——这时候**必须**给「回路线图」',
+  );
+
+  tutorialExit();
+  host.remove();
+});
+
 check('剧情卡和引导合并成一套：剧情卡不再自己铺遮罩，走同一张浮动卡', () => {
   /*
    * 2026-12-05 用户定：
