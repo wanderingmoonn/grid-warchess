@@ -32,11 +32,11 @@
      ── 验收：尺子差异 ≤1 且双向、均值≈0
 
   ③收尾
-     3-1 清掉 types.ts 里最后的东西（Element 等）── ⬜
+     3-1 开口子：Expansion.unitStats ──────────── ✅ 已完成
      3-2 TODO-MAGIC 标完成 ────────────────────── ⬜
 ```
 
-**第二步全部完成。当前卡在哪：`3-1`（清掉 types.ts 最后的东西）。**
+**整个方案完成。核心已不认识 `fantasy-core` 这个键名。**
 
 ---
 
@@ -143,7 +143,7 @@
 
 | 步 | 做什么 | 怎么算完 | 状态 |
 |---|---|---|---|
-| **3-1** | 清掉 `types.ts` 里最后的魔法/元素残渣（`Element`、`ELEMENT_NAME`、5 个字段） | 核心 `magic`/`element`/`weak`/`resist` 提及 **0** | ⬜ |
+| **3-1** | 开口子 `Expansion.unitStats`，删 5 个字段 | 核心代码里 `fantasy-core:` **0 处**（有用例钉住） | ✅ **已完成** |
 | **3-2** | `TODO-MAGIC-IN-CORE.md` 标完成；ROADMAP 更新 | 六条判据全量到位 | ⬜ |
 
 ---
@@ -969,3 +969,114 @@ attackFlat(100) → attackMul(200) → defenderFlat(300) → fear(400)
 
 `test:rules` 1137 / `test:ui` 391 / 尺子差异 0 / `verify` 三层过 /
 规则书只有金刚不坏那一条文字更新（**该变**）。
+
+
+---
+
+## 十六、3-1：从"搬数据"改成"开口子"（2026-12-05 10:1x）
+
+> 用户原话：「AI 估值就和之前魔法攻击/抗性一样由扩展包注入。这几个东西根本原因就是
+> 设计的时候根本没考虑扩展包问题，没有留口子给扩展包，导致直接污染，所以正确做法是开口子。」
+
+### 原计划的 3-1 是错的方向
+
+方案里写的是「核心 `magic`/`element` 提及 0」。查下去发现**做不到，也不该做**：
+
+| 谁在问 | 问什么 |
+|---|---|
+| `ai.ts` / `ai-v3.ts` | 这个兵多少魔攻、怕不怕火 |
+| `unit-value.ts` | DPS 里加多少魔攻 |
+| `rules.ts` / `info.ts` | 预览、说明 |
+
+**AI 不知道对面多少法伤就不会打仗。** 这个"问"必须留着。
+
+而且「从 `traits['fantasy-core:magicAtk']` 读」**只是污染换了个位置**——
+核心里仍然写死了奇想的键名。
+
+### 真正的解法：开口子
+
+照 `abilities` / `marks` / `statuses` 的老套路，给 `Expansion` 加第五个口子：
+
+```ts
+// 奇想包声明
+unitStats: {
+  keys: ['magicAtk', 'magicRes', 'element', 'weak', 'resist'],
+  get: (def, key) => def.traits?.[`fantasy-core:${key}`],
+  set: (def, key, value) => ({ ...def, traits: { ...def.traits, [`fantasy-core:${key}`]: value } }),
+}
+```
+
+```ts
+// 核心只问（unit-stats.ts）
+numUnitStat(def, 'magicAtk')   // 不认识魔法是什么
+withUnitStat(def, 'resist', v) // 也不知道会写到哪个键
+```
+
+**核心用短名（`magicAtk`），扩展管命名空间（`fantasy-core:`）。**
+
+### 口子必须双向
+
+第一版只做了 `get`，结果 `customUnits.ts`（老存档整数抗性折倍率）
+还得自己拼 `traits['fantasy-core:resist']`——**读口子开了、写口子没开，白搭**。
+
+所以加了 `set`。现在核心那 5 处 `fantasy-core:` **全部清 0**。
+
+### 删掉的字段
+
+`UnitTypeDef` 上的 `magicAtk` / `magicRes` / `element` / `weak` / `resist` 删除。
+
+**删字段时编译器一次揪出 8 处漏网**（`skills.ts`、`script-hold.ts`、`magic-fields.ts`）——
+这正是"类型干净"的价值：以前这些字段永远在，编译器替你兜不了底。
+
+### ★ 踩的两个坑
+
+**① `Cannot access 'EXPANSIONS' before initialization`**
+
+`unit-stats.ts` 顶层 `for (const e of EXPANSIONS)` 直接炸——因为它被
+`expansions.ts` 加载到一半时引用了（TDZ）。`ability-registry.ts` 能用顶层 for
+是因为它在依赖链**下游**，这里在**上游**。
+
+改成懒初始化（第一次查询才建表）。
+
+**② 口子加错了扩展**
+
+`unitStats` 第一版加到 `CORE`（奇想·法则，**不带兵种**），
+而兵种和 traits 在 `FANTASY`（奇想）上。结果尺子场景从 52 掉到 5，**不报错**。
+挪过去就好了。
+
+**③ "提供了但是垃圾"要兜底**
+
+`traits` 里写 `'abc'` 时，新版直接给 0（那个兵悄悄变成没法系）。
+旧用例 `traits 里是垃圾时退回硬字段` 抓到了。改成"不是有限数就兜底"。
+
+### 新增护栏
+
+```
+扩展口子：核心里不许再出现具体扩展的键名
+```
+
+扫 `src/core/`（**跳过扩展自己的文件**：`fantasy/`、`dark-turmoil-packs.ts` 等），
+任何 `'fantasy-core:` / `'dark-turmoil:` / `'cultivation:` 都算违规。
+
+**故意写回去验证过**，报出了准确的文件行号。
+
+### 验收
+
+| 项 | 结果 |
+|---|---|
+| 核心代码里 `fantasy-core:` | **0 处** |
+| `test:rules` | 1138 全绿 |
+| `test:ui` | 391 全绿 |
+| 尺子差异 | 0 |
+| 规则书 | 无变化 |
+
+### 留下的东西（**故意留着**）
+
+| 东西 | 为什么留 |
+|---|---|
+| `Element` / `ELEMENT_NAME` | `unit-stats` 的返回值要有个类型；核心"问数值"仍然需要它 |
+| `magic-fields.ts` | 核心问"这个兵多少魔攻"的**薄封装**，内部走 `unit-stats`，不认识键名 |
+| `ELEMENT_EFFECT` / `Unit.element` / `cycle` | 运行时状态（至尊法师切属性），不是兵种定义 |
+
+**核心仍然知道"有魔法这个东西"**——但**不知道它存在哪、算怎么算**。
+这是合理的：AI 要打法师，总得能问"这兵多少魔攻"。

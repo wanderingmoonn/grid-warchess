@@ -4457,6 +4457,62 @@ test('冲锋不再穿甲', () => {
   assert.equal(dmg, 0, '冲锋的伤害应该被护甲挡住，而不是变成真实伤害');
 });
 
+test('扩展口子：核心里不许再出现具体扩展的键名', () => {
+  /*
+   * 2026-12-05（3-1）加的闸门。
+   *
+   * 根因：设计时没给扩展留口子，魔攻/魔抗只能往 `UnitTypeDef` 塞具名字段，
+   * 核心到处都是 `def.magicAtk`。数据搬进 `traits` 只解决一半——
+   * 核心改成读 `traits['fantasy-core:magicAtk']`，**还是在写奇想的键名**。
+   *
+   * 正确的口子是 `Expansion.unitStats`：扩展声明"我贡献哪些键、存在哪"，
+   * 核心只问"这个兵的 magicAtk 是多少"，全程不认识 `fantasy-core`。
+   *
+   * 这条用例盯住**回潮**：以后有人图省事在核心里写死某个扩展的键名，当场红。
+   *
+   * 允许的例外（改例外就要改这里，别偷偷放宽判据）：
+   *   · **扩展自己的文件**：`fantasy/**`（文件夹）、`dark-turmoil-packs.ts`、
+   *     `contemporary-packs.ts`、`era-packs.ts`、`cultivation/**` 等。
+   *     键名本来就该是"谁家的东西谁写"——`dark-turmoil:erosion` 写在
+   *     黑暗动乱包自己的兵种数据里，完全正确，那不是污染。
+   *   · 注释（`*` / `//` / `/*` 开头的行）—— 写历史说明用的。
+   *
+   * 判据真正想抓的是：**核心/共用模块里**出现某个扩展的键名。
+   * 一眼看不出哪个文件是"扩展自己的"，所以用文件名白名单，写清楚理由。
+   */
+  const EXT_OWN_FILES = [
+    /\/fantasy\//,
+    /\/cultivation\//,
+    /\/dark-turmoil-packs\.ts$/,
+    /\/contemporary-packs\.ts$/,
+    /\/era-packs\.ts$/,
+    /\/space\//,
+    /\/roguelike\//,
+  ];
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (EXT_OWN_FILES.some((re) => re.test(p))) continue;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!e.name.endsWith('.ts')) continue;
+      for (const [i, line] of readFileSync(p, 'utf8').split('\n').entries()) {
+        const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '').replace(/^\s*\/\*.*$/, '');
+        if (!code.trim()) continue;
+        /* 任何 `xxx:yyy` 形式的扩展命名空间键都算 */
+        const m = code.match(/'(fantasy-core|cultivation|dark-turmoil):/);
+        if (m) offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 90)}`);
+      }
+    }
+  };
+  walk('src/core');
+  assert.deepEqual(
+    offenders,
+    [],
+    `核心里不该出现具体扩展的键名（走 Expansion.unitStats 口子）：\n${offenders.join('\n')}`,
+  );
+});
+
 test('金刚不坏只防物理：魔法和真元都不吃它', () => {
   /*
    * 2026-12-05 修正的设计语义（用户定）。

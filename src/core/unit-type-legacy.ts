@@ -34,6 +34,7 @@
  * `test:rules` 有一条用例盯着"核心不许再读它们"。
  */
 import { WATER_TERRAINS } from './config.ts';
+import { rawUnitStat, withUnitStat } from './unit-stats.ts';
 import type { UnitTypeDef } from './types.ts';
 
 /** 清掉的那四个老字段。清单只写一次，判断和删除都用它，改名时不会漏。 */
@@ -118,20 +119,11 @@ function rewriteOneUnitType(def: UnitTypeDef): UnitTypeDef | null {
 /**
  * 要搬的五个字段。
  *
- * **名字和 `magic-fields.ts` 的 `MAGIC_TRAIT_KEYS` 必须一致**——
- * 但那个文件不能 import（它会 import `types.ts`，这里只能依赖 types，
- * 两边都 import 会成环）。所以这里另写一份，并用一条用例盯着两份不跑偏。
+ * **这一层只写"短名"，不知道它们最终存到哪。**
+ * 真正存哪儿由提供它的扩展决定（`Expansion.unitStats.set`）——
+ * 迁移器自己拼 `traits['fantasy-core:xxx']` 的话，核心又在写奇想的键名了。
  */
 export const LEGACY_MAGIC_FIELDS = ['magicAtk', 'magicRes', 'element', 'weak', 'resist'] as const;
-
-/** 老字段 → traits 里的键名 */
-const MAGIC_TRAIT_OF: Record<string, string> = {
-  magicAtk: 'fantasy-core:magicAtk',
-  magicRes: 'fantasy-core:magicRes',
-  element: 'fantasy-core:element',
-  weak: 'fantasy-core:weak',
-  resist: 'fantasy-core:resist',
-};
 
 /** 单个兵种：把魔法字段搬进 traits。不动就返回 null（省得重新分配对象） */
 function migrateOneMagicType(def: UnitTypeDef): UnitTypeDef | null {
@@ -139,23 +131,22 @@ function migrateOneMagicType(def: UnitTypeDef): UnitTypeDef | null {
   const has = LEGACY_MAGIC_FIELDS.some((k) => raw[k] !== undefined);
   if (!has) return null;
 
-  const out: UnitTypeDef = { ...def };
-  const traits: Record<string, unknown> = { ...(out.traits ?? {}) };
+  let out: UnitTypeDef = { ...def };
 
   for (const k of LEGACY_MAGIC_FIELDS) {
     const v = raw[k];
     if (v === undefined) continue;
-    const key = MAGIC_TRAIT_OF[k];
     /*
-     * **新写法优先**：`traits` 里已经有值就以它为准，老字段只删不翻。
+     * **新写法优先**：新位置已经有值就以它为准，老字段只删不翻。
      * 和上面四个字段同一个规矩——两边都写的时候，新的是"这份存档的作者
      * 真正想表达的意思"，老字段只是没删干净的残留。
+     *
+     * 判"新位置有没有值"用 `rawUnitStat`（读口子），写回用 `withUnitStat`（写口子）。
+     * 核心全程不知道这些键存在 `traits['fantasy-core:xxx']`。
      */
-    if (traits[key] === undefined) traits[key] = v;
+    if (rawUnitStat(out, k) === undefined) out = withUnitStat(out, k, v);
     delete (out as unknown as Record<string, unknown>)[k];
   }
-
-  if (Object.keys(traits).length > 0) out.traits = traits;
   return out;
 }
 

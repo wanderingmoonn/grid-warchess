@@ -8,6 +8,7 @@
 
 import type { UnitTypeDef } from './types.ts';
 import { resistOfDef } from './magic-fields.ts';
+import { withUnitStat } from './unit-stats.ts';
 import { rewriteLegacyUnitMap } from './unit-type-legacy.ts';
 
 const KEY = 'warchess:custom-units:v1';
@@ -36,9 +37,10 @@ export function legacyResistToMultiplier(v: number): number {
  */
 export function normalizeUnitResist(def: UnitTypeDef): UnitTypeDef | null {
   /*
-   * 2026-12-05：抗性搬进 `traits['fantasy-core:resist']` 了。
-   * 这里读的是"合并后"的值（traits 优先、老字段兜底），
-   * 写回也写 traits —— 老字段由 `migrateMagicUnitTypes` 统一删。
+   * 2026-12-05（3-1）：读和写都走 `unit-stats` 的口子。
+   *
+   * 核心**不自己拼** `traits['fantasy-core:resist']`——那还是会写奇想的键名。
+   * 现在只对扩展说"把这个兵的 `resist` 改成这个"，存哪儿由奇想包决定。
    */
   const src = resistOfDef(def);
   if (Object.keys(src).length === 0) return null;
@@ -51,10 +53,7 @@ export function normalizeUnitResist(def: UnitTypeDef): UnitTypeDef | null {
     if (mul !== v) changed = true;
   }
   if (!changed) return null;
-  return {
-    ...def,
-    traits: { ...(def.traits ?? {}), 'fantasy-core:resist': next },
-  };
+  return withUnitStat(def, 'resist', next);
 }
 
 /**

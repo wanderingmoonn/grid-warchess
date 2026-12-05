@@ -3869,6 +3869,25 @@ registerStatus({
 export const FANTASY: Expansion = {
   id: 'fantasy',
   /*
+   * 兵种「额外数值」：魔攻 / 魔抗 / 属性 / 弱点 / 抗性。
+   *
+   * 2026-12-05 之前这五个是 `UnitTypeDef` 上的具名字段（设计时没有扩展口子，
+   * 只能往核心塞）。现在反过来：**奇想包声明"我贡献这五个键"，核心只负责问**。
+   *
+   * 存的物理位置是 `traits['fantasy-core:xxx']`——**这个前缀只有这里认识**，
+   * 核心用的是短名（`magicAtk`），永远看不到命名空间。
+   */
+  unitStats: {
+    keys: ['magicAtk', 'magicRes', 'element', 'weak', 'resist'],
+    get: (def, key) => def.traits?.[`fantasy-core:${key}`],
+    /* 写回：`customUnits` 的老数据修正要用（核心不自己拼键名） */
+    set: (def, key, value) => ({
+      ...def,
+      traits: { ...(def.traits ?? {}), [`fantasy-core:${key}`]: value },
+    }),
+  },
+
+  /*
    * 这个包的状态清单（2026-12-04 状态并表 第 2 步）。
    *
    * 定义还在上面原处（各状态夹在自己那段说明旁边），这里只声明**归属**：

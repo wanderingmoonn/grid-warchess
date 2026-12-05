@@ -49,6 +49,7 @@ import {
 import { canUseType, eraWindowOk } from '../src/core/draft.ts';
 import type { Action, City, GameState, PlayerId, Unit, UnitTypeDef } from '../src/core/types.ts';
 import type { AiBudget } from '../src/core/ai-meta.ts';
+import { magicAtkOfDef } from '../src/core/magic-fields.ts';
 
 /** 保留城"看见"敌军的半径（格）。雾图里大约是这么远，这里取一个保守值 */
 const VISION = 4;
@@ -61,7 +62,7 @@ const PUSH_ERA = 4;
 
 /** "看着最能打"：攻击 × 血量的平方根 × 射程系数（人看面板也就这么估） */
 function punch(d: UnitTypeDef): number {
-  return (d.atk + (d.magicAtk ?? 0) * 1.2) * Math.sqrt(Math.max(1, d.maxHp)) * (1 + ((d.range ?? 1) - 1) * 0.4);
+  return (d.atk + magicAtkOfDef(d) * 1.2) * Math.sqrt(Math.max(1, d.maxHp)) * (1 + ((d.range ?? 1) - 1) * 0.4);
 }
 
 /** 一片地上这个兵每回合能产多少金币 */

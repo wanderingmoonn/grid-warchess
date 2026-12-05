@@ -1,4 +1,5 @@
 import { DIRS } from '../ability-hooks.ts';
+import { resistOfDef, weakOfDef } from '../magic-fields.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { boardIdOf } from '../board.ts';
 import { canPay, costLabel, missingLabel, payRes } from '../resources.ts';
@@ -297,7 +298,7 @@ addSkillPart('dragon-egg', 'run', (c) => {
     if (Math.abs(f.x - best.x) + Math.abs(f.y - best.y) > blast) continue;
     const fd = c.api.utype(c.state, f.type);
     const raw = c.api.magicDamageOf(c.state, c.self, f);
-    const dmg = Math.max(0, Math.round(c.api.applyElementMul(raw, 'dark', fd.weak, fd.resist)));
+    const dmg = Math.max(0, Math.round(c.api.applyElementMul(raw, 'dark', weakOfDef(fd), resistOfDef(fd))));
     if (dmg <= 0) continue;
     // 扩展技能的直伤也算"敌人打过来的伤害"，走唯一出口才能被守御阵接走
     c.api.hurt(c.state, f, dmg, { source: c.self });
