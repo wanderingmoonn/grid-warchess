@@ -9846,7 +9846,8 @@ await checkAsync('首页「新手教程」跳去关卡页的新手章（不再�
   // 新手教学那一章在，四个节点都在
   const chapter = d.querySelector('[data-chapter="tutorial"]');
   assert.ok(chapter, '关卡栏里应该有新手教学这一章');
-  assert.equal(chapter!.querySelectorAll('.chapter-node').length, 5, '新手章应该有 5 个节点（2026-12-05 新增「造建筑」）');
+  // 2026-12-05 定稿 4 关：「别硬拼」搬去主线了，新手章从 5 关变 4 关
+  assert.equal(chapter!.querySelectorAll('.chapter-node').length, 4, '新手章应该有 4 个节点');
 
   // 首页这时候**还在**——只是打开了面板，还没开局（取消的话要能回首页）
   assert.ok(d.querySelector('.title-screen'), '只是打开面板时不该把首页关掉');
@@ -11433,7 +11434,7 @@ check('「关卡」栏：自由对局 + 按章分组（新手教学 / 主线）�
   assert.ok(freeCard, '「自由对局」应该还在');
   assert.ok(!freeCard.closest('[data-chapter]'), '自由对局不该被塞进某一章里');
 
-  // 新手章：5 个节点，按教学顺序
+  // 新手章：4 个节点，按教学顺序（2026-12-05 定稿，「别硬拼」搬去主线）
   /*
    * 查 `.chapter-node` 而不是 `[data-level]`：**锁着的节点故意不带 `data-level`**
    * （带了就会被当成能点的）。只查 `data-level` 只能拿到第一关，
@@ -11442,9 +11443,9 @@ check('「关卡」栏：自由对局 + 按章分组（新手教学 / 主线）�
   const tut = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')].map((el) =>
     el.textContent?.replace(/\s+/g, ' ').trim(),
   );
-  assert.equal(tut.length, 5, `新手章应该画五关，实际 ${tut.length}：${tut.join(' | ')}`);
+  assert.equal(tut.length, 4, `新手章应该画四关，实际 ${tut.length}：${tut.join(' | ')}`);
   // 名字和顺序都要对（现在的顺序是 攻下第一座城 → 地形和远程兵 → 守住补给 → 别硬拼）
-  for (const [i, name] of ['攻下第一座城', '地形和远程兵', '造建筑', '守住补给', '别硬拼'].entries()) {
+  for (const [i, name] of ['攻下第一座城', '地形和远程兵', '造建筑', '钱从哪来'].entries()) {
     assert.ok(tut[i]?.includes(name), `第 ${i + 1} 关应该是「${name}」，实际「${tut[i]}」`);
   }
 
@@ -11480,7 +11481,7 @@ check('新手章：没打过时只有第一关能点，其余都写着"先通关
   click('[data-tab="levels"]');
   const body = doc.querySelector('.modal-body') as HTMLElement;
   const nodes = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')];
-  assert.equal(nodes.length, 5, `新手章应该画 5 个节点，实际 ${nodes.length}`);
+  assert.equal(nodes.length, 4, `新手章应该画 4 个节点，实际 ${nodes.length}`);
   /*
    * 状态判定：能点的是 `<button>`（有 `data-level`），锁着的是 `<div>`
    * （不给点，因为上面要写"先通关 xx"——disabled 按钮写不了这些）。

@@ -301,7 +301,17 @@ export function run() {
    */
   test('每张教程关都至少在一章里用上了（没有孤儿关）', () => {
     const used = new Set(CHAPTERS.flatMap((c) => c.nodes.map((n) => n.levelId)));
+    /*
+     * 2026-12-05：`level:tutorial-counter` 的**内容**已经搬去主线第 2 关
+     * （`level:main-counter`），原来的新手节点删了。
+     *
+     * 这张关还在 `TUTORIAL_BY_ID` 里登记着，因为 `ui/tutorial.ts` 第 5 课
+     * 的引导还指着它（那套步骤暂时留着备查）。
+     * 等那条线彻底清掉，这个豁免一起删。
+     */
+    const movedToMain = new Set(['level:tutorial-counter']);
     for (const lv of TUTORIAL_LEVELS) {
+      if (movedToMain.has(lv.id)) continue;
       assert.ok(
         used.has(lv.id),
         `教程关「${lv.name}」(${lv.id}) 登记在 level.ts 里，但没有任何一章的节点用它`,
@@ -309,11 +319,19 @@ export function run() {
     }
   });
 
-  test('新手章是一条直线的五关', () => {
+  test('新手章是一条直线的四关', () => {
     const ch = chapterById('tutorial');
     assert.ok(ch, '应该有一章叫 tutorial');
-    // 2026-12-05 新增「造建筑」：4 关变 5 关
-    assert.equal(ch.nodes.length, 5, '新手章是 5 关');
+    /*
+     * 2026-12-05 定稿 4 关：攻下第一座城 / 地形和远程兵 / 造建筑 / 钱从哪来。
+     * 原来是 5 关，第 5 关「别硬拼」搬去主线了（它要算交换比，不是基础动作）。
+     */
+    assert.equal(ch.nodes.length, 4, '新手章是 4 关');
+    assert.deepEqual(
+      ch.nodes.map((n) => n.title),
+      ['攻下第一座城', '地形和远程兵', '造建筑', '钱从哪来'],
+      '新手章四关的顺序和名字',
+    );
     assert.equal(ch.empty, undefined, '新手章有内容');
     // 每个节点都要指到一张真的关卡
     for (const node of ch.nodes) {
@@ -404,11 +422,15 @@ export function run() {
     assert.equal(nodeOfLevel(CHAPTERS, 'level:no-such-level'), null);
   });
 
-  test('四张教程关各对应一个不同的节点（没有一张关进两个节点）', () => {
-    const ids = TUTORIAL_LEVELS.map((lv) => nodeOfLevel(CHAPTERS, lv.id)?.node.id);
-    for (const [i, id] of ids.entries()) {
-      assert.ok(id, `第 ${i + 1} 张教程关应该找得到节点`);
-    }
+  test('教程关各对应一个不同的节点（没有一张关进两个节点）', () => {
+    /*
+     * 2026-12-05：`level:tutorial-counter` 已经不在任何章里了（搬去主线了），
+     * 所以这里只查**还在章里**的那几张。
+     */
+    const ids = TUTORIAL_LEVELS
+      .map((lv) => nodeOfLevel(CHAPTERS, lv.id)?.node.id)
+      .filter((id): id is string => id !== undefined);
+    assert.ok(ids.length > 0, '至少要有几张教程关在章里');
     assert.equal(new Set(ids).size, ids.length, `不该有两张关指向同一个节点，实际：${ids.join(' / ')}`);
   });
 
