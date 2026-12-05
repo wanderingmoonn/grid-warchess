@@ -2063,28 +2063,54 @@ export function paintBronzeRam(
   strokeSeg(ctx, -9.4, -9.4, -5.8, -13.4, m.woodDark, 1.2);
 
   // ============ ③ 撞木（吊在车架下，前端包铜） ============
-  // 撞木本体：一条粗木，从车后伸到车头之外
-  const ramBack = -9.0;
-  const ramTip = 13.4;
+  /*
+   * 撞木本体 + 铜头。
+   *
+   * 用户 2026-12-05："槌不够大，远处看着不明显。"
+   * 原来撞木只有 2.4 像素粗、铜头才 3.6 像素长 —— 在棋盘上（一格 20 像素）
+   * 根本认不出是个"槌"，看着像根细棍。
+   *
+   * 现在：撞木加粗到 5.2，铜头放大到 9×7 的一个真正的楔形锤头。
+   * **攻城槌的识别全靠这一块铜**，它必须足够大、足够亮。
+   */
+  const ramBack = -5.0;   // 尾端藏在车架里，不从车尾穿出
+  const ramTip = 12.6;
   const ramY = -6.4;
-  strokeSeg(ctx, ramBack, ramY - 0.4, ramTip, ramY + 0.2, m.edge, 3.4);
-  strokeSeg(ctx, ramBack, ramY - 0.4, ramTip, ramY + 0.2, m.woodMid, 2.4);
+
+  // 撞木：粗木杆（先画深色描边，再压亮色）
+  strokeSeg(ctx, ramBack, ramY, ramTip, ramY + 0.3, m.edge, 6.0);
+  strokeSeg(ctx, ramBack, ramY, ramTip, ramY + 0.3, m.woodMid, 4.4);
   // 受光上缘
-  strokeSeg(ctx, ramBack + 0.6, ramY - 1.3, ramTip - 0.6, ramY - 0.8, m.woodLit, 0.7);
-  // 铜头（撞门的那一端）
+  strokeSeg(ctx, ramBack + 0.6, ramY - 1.9, ramTip - 0.4, ramY - 1.6, m.woodLit, 1.1);
+  // 背光下缘
+  strokeSeg(ctx, ramBack + 0.6, ramY + 2.2, ramTip - 0.4, ramY + 2.5, m.woodDark, 1.0);
+
+  // ---- 铜头：一个大楔形锤头 ----
+  const hx = ramTip;
+  // 锤头主体（比原来大近一倍：宽 9、高 8）
   poly(ctx, [
-    [ramTip - 0.8, ramY - 1.9], [ramTip + 2.2, ramY - 0.9], [ramTip + 2.8, ramY + 0.8],
-    [ramTip + 0.4, ramY + 2.2], [ramTip - 0.8, ramY + 1.8],
-  ], m.bronzeMid, m.edge, 0.75);
+    [hx - 1.2, ramY - 4.2], [hx + 4.6, ramY - 3.0], [hx + 7.4, ramY + 0.4],
+    [hx + 4.8, ramY + 4.0], [hx - 1.2, ramY + 4.4],
+  ], m.bronzeMid, m.edge, 0.9);
+  // 锤头受光的上面
   poly(ctx, [
-    [ramTip - 0.4, ramY - 1.6], [ramTip + 2.0, ramY - 0.7], [ramTip + 2.2, ramY + 0.2],
-    [ramTip - 0.2, ramY + 0.4],
+    [hx - 0.8, ramY - 3.8], [hx + 4.4, ramY - 2.7], [hx + 6.2, ramY + 0.2],
+    [hx + 3.6, ramY - 0.4], [hx - 0.6, ramY - 1.6],
   ], m.bronzeLit);
-  // 铜箍（两道）
-  for (const bx of [ramTip - 1.2, ramTip - 4.4, ramTip - 7.6]) {
+  // 锤头背光的下面
+  poly(ctx, [
+    [hx - 1.0, ramY + 1.4], [hx + 4.6, ramY + 1.8], [hx + 4.4, ramY + 3.7], [hx - 1.0, ramY + 4.1],
+  ], m.bronzeShade);
+  // 尖端的高光（让锤尖"亮"出来）
+  poly(ctx, [
+    [hx + 5.6, ramY - 0.6], [hx + 7.4, ramY + 0.4], [hx + 5.8, ramY + 2.4],
+  ], m.bronzeLit);
+
+  // 铜箍（三道，横跨撞木；收窄一点，别喧宾夺主）
+  for (const bx of [hx - 2.4, hx - 5.0]) {
     poly(ctx, [
-      [bx - 0.6, ramY - 1.6], [bx + 0.6, ramY - 1.6], [bx + 0.6, ramY + 1.8], [bx - 0.6, ramY + 1.8],
-    ], m.bronzeShade, m.edge, 0.4);
+      [bx - 0.9, ramY - 3.0], [bx + 0.9, ramY - 3.0], [bx + 0.9, ramY + 3.4], [bx - 0.9, ramY + 3.4],
+    ], m.bronzeShade, m.edge, 0.45);
   }
 
   // ============ ④ 吊绳（两根，从车架垂到撞木） ============
