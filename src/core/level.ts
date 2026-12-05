@@ -3005,9 +3005,18 @@ function storyList(): LevelDef[] {
 export function allLevels(): LevelDef[] {
   const extra = extraLevels();
   const story = storyList();
-  // 没有外部来源时返回同一个数组引用：老代码（和探针）里 `=== LEVELS` 用得着
-  if (extra.length === 0 && story.length === 0) return LEVELS;
-  return [...LEVELS, ...story, ...extra];
+  /*
+   * 教程关也算"全部关卡"（2026-12-05 补）。
+   *
+   * 漏过这一步，选关面板就点不动新手教学：那里面板查 `allLevels()`，
+   * 查不到就把 `picked` 当成 null，于是被当成"点了自由对局"、直接切到战役页。
+   * 表现是"点新手关跳去了战役页"，完全不报错——`smoke-dom` 有一条用例
+   * 盯着这个（只验渲染不验点击是抓不到的）。
+   *
+   * **注意 `playableLevels()` 会把它们滤掉**（标了 `dev`），所以自由选关里
+   * 还是看不到教程关，只在「关卡」页的新手章里出现。
+   */
+  return [...LEVELS, ...TUTORIAL_LEVELS, ...story, ...extra];
 }
 
 /** 玩家能选到的关卡（去掉 `dev` 那些测试夹具） */

@@ -10443,6 +10443,32 @@ check('新手章：没打过时只有第一关能点，其余都写着"先通关
   assert.ok(nodes[1]!.textContent!.includes('先通关'), '锁着的节点要写清还差哪一关');
 });
 
+/*
+ * 这一条是补的（2026-12-05 用户实机报的）：
+ *
+ * 点新手章第 1 关，界面直接跳去了「战役」页。原因是面板点击时查的是
+ * `allLevels()`，而教程关当时只加进了 `levelById()`，`allLevels()` 里没有——
+ * 查不到就把 `picked` 当成 null，于是走了"点了自由对局"那条分支（切页）。
+ *
+ * 上面那条用例只验了"节点画出来了、带了 data-level"，**验不出"点了没选上"**。
+ * 所以这条专验点击的后果：不切页、关卡真的进了 config、右下角变成「确定」。
+ */
+check('新手章：点第 1 关真的选中了它，不能跳到战役页', () => {
+  click('[data-tab="levels"]');
+  const first = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(first, '应该有一个"能点"的节点');
+  first.click();
+
+  // 还在关卡页（选关不会自己切页）
+  const levelsTab = doc.querySelector<HTMLElement>('[data-tab="levels"]');
+  assert.ok(levelsTab?.classList.contains('active'), '点关卡节点之后不该跳到「战役」页');
+
+  // 右下角的按钮应该从「开始对局」变成「确定」（选了关才这样）
+  const confirm = doc.querySelector<HTMLElement>('[data-act="confirm-level"]');
+  assert.ok(confirm, '选了关之后，右下角应该是「确定」，实际没有——说明这张关没选上');
+  assert.ok(!doc.querySelector('[data-act="start"]'), '选了关就不该还显示「开始对局」');
+});
+
 check('折起「支线」：那一组关消失，再点一次回来', () => {
   const before = doc.querySelectorAll('[data-fold="side"] ~ .side-chapter').length;
   click('[data-fold="side"]');

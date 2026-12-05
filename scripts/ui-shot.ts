@@ -1022,6 +1022,14 @@ if (ARGS.includes('levels')) {
   await click('[data-tab="levels"]');
   await sleep(400);
   await shot(`18b-levels-progress-${tag}`);
+
+  /*
+   * 点第 3 关（现在能点的那一关）看 "确定" 是不是出来了。
+   * 这一张是给"点了跳去战役页"那个 bug 留的证据（2026-12-05）。
+   */
+  await click('[data-chapter="tutorial"] .chapter-node.is-open');
+  await sleep(400);
+  await shot(`18c-levels-picked-${tag}`);
   proc.kill();
   staticServer.close();
   console.log('\n完成：', OUT);
