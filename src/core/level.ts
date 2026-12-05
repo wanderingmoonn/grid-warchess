@@ -42,6 +42,8 @@ import { crossing as tutorialCrossing } from './tutorial-crossing.ts';
 import { build as tutorialBuild } from './tutorial-build.ts';
 import { supply as tutorialSupply } from './tutorial-supply.ts';
 import { counter as tutorialCounter } from './tutorial-counter.ts';
+import { mainFord } from '../levels/main-01-ford.ts';
+import { mainCounter } from '../levels/main-02-counter.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
@@ -3054,6 +3056,16 @@ export const LEVELS: LevelDef[] = [
       },
     ],
   },
+  /*
+   * ── 主线前两关（2026-12-05 从新手教程搬过来）──────────────────
+   *
+   * 它们**既不标 demo 也不标 dev**，于是自动进 `storyLevels()`
+   * （见那个函数的注释：`LEVELS` 里没标 demo 的内建关算主线）。
+   *
+   * 为什么不标 dev：dev 是"不进自由选关"的安排，而这正是要给玩家打的主线。
+   */
+  mainFord,
+  mainCounter,
 ];
 
 /**

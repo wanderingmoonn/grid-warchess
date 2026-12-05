@@ -11448,10 +11448,25 @@ check('「关卡」栏：自由对局 + 按章分组（新手教学 / 主线）�
     assert.ok(tut[i]?.includes(name), `第 ${i + 1} 关应该是「${name}」，实际「${tut[i]}」`);
   }
 
-  // 主线章：先摆出来，写着"还没写完"
+  /*
+   * 主线章：2026-12-05 起**真的有内容了**（从新手教程搬来的「守住渡口」和「别硬拼」）。
+   * 原来这条断言的是"主线空着时要说明为什么"，现在改成验那两关真的画出来了。
+   */
   const mainBlock = body.querySelector<HTMLElement>('[data-chapter="main"]');
-  assert.ok(mainBlock, '主线章要摆出来（哪怕没内容）');
-  assert.ok((mainBlock.textContent ?? '').includes('还没写完'), '主线空着时要说明为什么');
+  assert.ok(mainBlock, '主线章要摆出来');
+  /*
+   * 注意：**锁着的节点是没有 `data-level` 属性的**（它渲染成 `<div>` 而不是 `<button>`，
+   * 见 `setup-panel.ts` 的 `chapterNode`）。所以这里不能数 `[data-level]` 的个数。
+   *
+   * 没打过任何主线关时：第 1 关能点（有 `data-level`），第 2 关锁着（只有文字）。
+   */
+  const mainText = mainBlock.textContent ?? '';
+  assert.ok(mainText.includes('守住渡口'), '主线第 1 关应该是「守住渡口」');
+  assert.ok(mainText.includes('别硬拼'), '主线第 2 关应该是「别硬拼」');
+  assert.ok(!mainText.includes('还没写完'), '主线有内容了，不该再说"还没写完"');
+  const clickable = [...mainBlock.querySelectorAll('[data-level]')];
+  assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
+  assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「守住渡口」');
 
   // 支线组里是那两张带卷名的关
   const sideIds = [...body.querySelectorAll<HTMLElement>('[data-fold="side"] ~ .side-chapter [data-level]')].map(

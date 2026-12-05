@@ -344,11 +344,44 @@ export function run() {
     assert.equal(viewChapter(ch, cleared).next, null, '全通了就没有下一个');
   });
 
-  test('主线章先摆出来，但标着"空的"', () => {
+  /*
+   * 2026-12-05 改了：主线原来只有个空壳（"主线故事还没写"）。
+   * 现在从新手教程搬来了两关（守住渡口 / 别硬拼），**主线真的有能打的关了**。
+   */
+  /*
+   * 2026-12-05 踩的：从新手教程搬关卡时只搬了**地图和兵力**，
+   * 没注意 `seats` 里没有 `ai`——教程关的敌方本来就靠教程的定时器推，
+   * 搬过来之后没有那套定时器，结果"敌方永远不出手"，实机试打 12 回合没人动。
+   *
+   * 这条用例保证：**路线图上每一关的敌人都是电脑**（除非它是教程关）。
+   */
+  test('路线图上非教程关的敌人都是电脑（不然打不起来）', () => {
+    for (const ch of CHAPTERS) {
+      if (ch.kind === 'tutorial') continue;
+      for (const node of ch.nodes) {
+        const lv = levelById(node.levelId);
+        assert.ok(lv, `${ch.id}/${node.id} 指向的关卡应该存在`);
+        const aiSeats = lv.seats?.ai ?? [];
+        assert.ok(
+          aiSeats.length > 0,
+          `主线关「${node.title}」没有声明任何电脑席位。`
+          + ' 教程关可以靠引导的定时器推敌方，主线关不行——不写 ai 就等于敌人永远不出手。',
+        );
+      }
+    }
+  });
+
+  test('主线章有能打的关，而且不再标"空的"', () => {
     const ch = chapterById('main');
     assert.ok(ch, '应该有一章叫 main');
-    assert.equal(ch.empty, true, '主线现在没内容，要标 empty 让界面说一声');
-    assert.deepEqual(ch.nodes, []);
+    assert.notEqual(ch.empty, true, '主线已经有内容了，不该再标 empty');
+    assert.ok(ch.nodes.length > 0, '主线该有关卡节点');
+    for (const node of ch.nodes) {
+      assert.ok(
+        levelById(node.levelId),
+        `主线节点「${node.title}」指向的 ${node.levelId} 应该真的存在`,
+      );
+    }
   });
 
   /*
