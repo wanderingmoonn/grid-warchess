@@ -1305,6 +1305,124 @@ check('城市详情：中立废墟提示重建', () => {
   assert.doesNotMatch(html, /本城收入/);
 });
 
+check('「提示」按钮只在真有提示的步骤出现（没提示就不画）', () => {
+  /*
+   * 2026-12-05 用户报的：有些步骤那张卡根本没有提示，按钮却一直在；
+   * 点了没反应（文字不变），看起来像按钮坏了。
+   *
+   * 原来的判据是"不是第一课、不是最后一步、轮到我动"——满足就显示。
+   * 可**大多数步骤的正文压根没有提示那句话**，于是按钮空转。
+   *
+   * 现在判据是步骤自己的 `hint` 字段：写了才画。
+   * 这条用例拿第二课来验（它四步里只有「让弓手开一枪」有提示）：
+   *   ① 第一步「地形会改数字」是讲解，没有提示 → 按钮必须藏着；
+   *   ② 走到「让弓手开一枪」→ 按钮必须出来，而且点了文字真的会变。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createCrossingTutorialMatch();
+  /*
+   * `refresh` 必须给：卡片是"每帧重画"的，点「提示」只改了一个开关，
+   * 真正把新文字写进 DOM 靠的就是 `refresh`（`main.ts` 里传的是"标脏、下一帧重绘"）。
+   * 第一版用例没给，于是点了文字不变——看着像产品 bug，其实是用例布景缺了一块。
+   */
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => tutorialTick(s, null) }, host, 2);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  const hintBtn = (): HTMLButtonElement => doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="hint"]')!;
+  const bodyText = (): string => doc.querySelector('.tut-body')?.textContent ?? '';
+
+  // ① 第一步（讲地形三个数）：没有提示
+  assert.equal(doc.querySelector('.tut-title')?.textContent, '地形会改数字', '第一步应该是「地形会改数字」');
+  assert.equal(hintBtn().hidden, true, '这一步没有提示，按钮不该出现');
+
+  // ② 走到「让弓手开一枪」：有提示，点一下文字要真的变
+  doc.querySelector<HTMLElement>('.tut-card [data-tut="next"]')!.click();
+  assert.equal(doc.querySelector('.tut-title')?.textContent, '让弓手开一枪', '第二步应该是「让弓手开一枪」');
+  assert.equal(hintBtn().hidden, false, '这一步有提示，按钮该出来');
+  const before = bodyText();
+  hintBtn().click();
+  const after = bodyText();
+  assert.notEqual(before, after, '点了「提示」文字必须真的变——不变就是那个按钮在空转');
+  assert.equal(hintBtn().textContent, '收起提示', '打开之后按钮文字要变成「收起提示」');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('重绘侧栏不替换「结束回合」那个节点（换了它会漏画）', () => {
+  /*
+   * 2026-12-05 用户第二次报"按钮看不见但点得到"，自己试出触发路径：
+   * 点兵种看信息之后。
+   *
+   * 根因不在 CSS，在 `renderPanel` 的做法：html 变了就把整块 DOM 换成新的。
+   * 而这块按钮的 html 带着实时数字（还剩几个兵可动），点一下兵数字就变，
+   * 于是 `position: fixed` + 磨砂的那块**被反复销毁重建**，
+   * 重建过程中 Chromium 会漏掉重绘：布局盒还在、`elementFromPoint` 也命中，
+   * 屏幕上就是没画出来。
+   *
+   * 第一条修（磨砂挪到 ::before）只压住了"拖引导卡"那条路径，因为那条不改数字。
+   *
+   * 现在 `footer` 这张卡片走"原地只改文字"，节点身份不变。
+   * 这条用例守的就是**节点身份**——只验"文字对"是不够的，文字对但节点换了照样漏画。
+   */
+  /*
+   * 要点：**必须让那块 html 真的变**，否则 renderPanel 走的是"html 没变、直接复用"
+   * 那条老路，用例就什么都没验到（第一版就是这么空过的，`IN_PLACE_KEYS` 删成空
+   * 都还是绿的）。
+   *
+   * 能让它变的就是按钮上那个「剩 N」：N 是"本回合还能动的兵数"。
+   * 所以这里真的去移动一个兵，把 N 从 7 减到 6，html 才会变。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  let st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 4242);
+
+  const render = (state: Parameters<typeof playerView>[0]) => {
+    renderPanel(host, {
+      view: playerView(state, 'A'),
+      me: 'A',
+      selectedUnit: null,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+    } as never);
+  };
+  const badge = () => host.querySelector('.end-turn-badge')?.textContent?.trim() ?? '';
+
+  render(st);
+  const first = host.querySelector('[data-act="end-turn"]');
+  assert.ok(first, '第一版应该画出结束回合按钮');
+  const before = badge();
+  assert.match(before, /剩 \d+/, '按钮上应该有「剩 N」，没有的话这条用例验不到东西');
+
+  /*
+   * 真把一个兵**彻底用完**：光走路不算——它还剩一次攻击，照样算"还能动"。
+   * 所以走完再让它的 `acted` 置上（这就是"这一回合它没得做了"的状态）。
+   */
+  const mover = unitsOf(st, 'A').find((u) => u.type === 'militia')!;
+  const idx0 = st.units.findIndex((u) => u.id === mover.id);
+  st = {
+    ...st,
+    units: st.units.map((u) =>
+      u.id === mover.id ? { ...u, moved: true, acted: true } : u,
+    ),
+  };
+  assert.ok(idx0 >= 0, '应该找得到那个兵');
+  // 再画一遍：这次 html 里的 N 一定和上一次不同
+  render(st);
+  const after = badge();
+  assert.notEqual(before, after, `这一步没让「剩 N」变化（${before} → ${after}），用例验不到东西`);
+
+  const second = host.querySelector('[data-act="end-turn"]');
+  assert.ok(second, '重绘之后按钮还得在');
+  assert.equal(second, first, '重绘把按钮节点换掉了——换成新节点就会漏画（见这条用例的注释）');
+  assert.equal(badge(), after, '文字要更新到同一个节点上');
+
+  host.remove();
+});
+
 check('装配坞：每件装备写着数据与耗电，插槽与电力收支都看得见', () => {
   /*
    * 用户 2026-11-10 的诉求：装配坞以前每件只写"耗能 N"，装甲板/系统槽装了

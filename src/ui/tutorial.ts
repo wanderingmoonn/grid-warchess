@@ -112,6 +112,21 @@ interface Step {
   markCity?: boolean;
   /** 把自家城框成琥珀色（"点这里"），和敌城的红框分开 */
   markOwnCity?: boolean;
+  /**
+   * 这一步**有没有提示可看**。不写＝没有。
+   *
+   * ── 为什么要这个字段（2026-12-05 用户报的）────────────────────
+   *
+   * 原来的判据是"不是第一课、不是最后一步、轮到我动"——满足就显示「提示」。
+   * 可**大多数步骤的正文里根本没有提示那句话**（`body` 不看 `hintVisible`），
+   * 于是玩家点了按钮：文字不变、格子不变，看起来就是"这个按钮坏了"。
+   *
+   * 现在把"这一步到底有没有另一句话可说"变成数据，写在步骤上。
+   * **写了 `hint` 才画按钮**；`body` 里那句 `hintVisible ? ...` 是配套的两份文案。
+   *
+   * 两者必须同时给：只给 `hint` 不给 `body` 分支，点了还是没反应。
+   */
+  hint?: boolean;
 }
 
 const ME = 'A';
@@ -343,6 +358,7 @@ const CROSSING_STEPS: Step[] = [
         + '现在让弓手打一下。',
     mark: () => hintVisible ? [CROSSING_HILL] : [],
     done: () => actionLog.some((a) => a.kind === 'ATTACK' && a.actorType === 'archer'),
+    hint: true,
   },
   {
     key: 'militia-hit',
@@ -383,6 +399,7 @@ const SUPPLY_STEPS: Step[] = [
     },
     mark: ({ state }) => hintVisible && state.turn === 1 ? [SUPPLY_FIELD] : [],
     done: ({ state }) => state.winner !== null,
+    hint: true,
   },
   {
     key: 'done',
@@ -408,6 +425,7 @@ const COUNTER_STEPS: Step[] = [
       : `骠骑兵正朝你压过来（它在 ${COUNTER_GUARD.x}, ${COUNTER_GUARD.y}）。\n先别让民兵上，先算算这一刀谁亏。`,
     mark: () => hintVisible ? [COUNTER_GUARD] : [],
     done: ({ state }) => state.winner !== null,
+    hint: true,
   },
   {
     key: 'done',
@@ -697,6 +715,9 @@ export function tutorialTick(
   if (!step) return false;
   if (step.done && step.done({ state, selectedId, tile }, snap)) {
     stepIndex += 1;
+    // 换了一步就把提示收起来：上一步开着"收起提示"的状态不该带到下一步，
+    // 否则新卡片的正文会直接是"提示版"，玩家以为自己没操作过（2026-12-05）
+    hintVisible = false;
     snap = snapOf(state);
     if (stepIndex >= steps.length) {
       tutorialExit();
@@ -755,6 +776,7 @@ function paint(
       if (act === 'next') {
         // 只有讲解步（没有 done）才允许手动继续；有 done 的步必须真做到
         stepIndex += 1;
+        hintVisible = false; // 同上：提示状态不跨步骤
         snap = snapOf(state);
         if (stepIndex >= steps.length) hooks?.exit();
         else paint(state, selectedId, tile);
@@ -811,8 +833,20 @@ function paint(
   lessonButton.hidden = !isLast || !hooks?.startLesson;
   lessonButton.dataset.lesson = String(nextLesson ?? lesson);
   lessonButton.textContent = nextLesson ? `下一关 · ${TUTORIAL_LESSONS[nextLesson].name}` : failed ? '重试本关' : '再玩一次';
+  /*
+   * 「提示」按钮只在**这一步真有提示**时出现（2026-12-05 用户报的）。
+   *
+   * 以前的条件是"不是第一课、不是最后一步、轮到我动"——可大部分步骤的正文
+   * 压根没有提示那句话，于是按钮在、点了一点反应都没有（看起来像坏了）。
+   * 现在判据是 `step.hint`：写在步骤上，有才有。
+   *
+   * 后面三条仍然要留：
+   *   · 最后一页没有"下一步"可提示；
+   *   · 不是自己回合时不给提示（提示里常说"现在就打"，对面回合点了会误导）；
+   *   · 已经输了（`failed`）时也给不出有意义的提示。
+   */
   const hint = card.querySelector<HTMLButtonElement>('[data-tut="hint"]')!;
-  hint.hidden = lesson === 1 || isLast || state.current !== ME;
+  hint.hidden = !step.hint || isLast || failed || state.current !== ME;
   hint.setAttribute('aria-pressed', String(hintVisible));
   hint.textContent = hintVisible ? '收起提示' : '提示';
   next.hidden = Boolean(step.done) || isLast;

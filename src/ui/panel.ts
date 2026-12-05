@@ -344,6 +344,86 @@ interface RenderedCard {
 
 const panelCards = new WeakMap<HTMLElement, Map<string, RenderedCard>>();
 
+/**
+ * 「这两个 html 结构一样、只差几个字」——只认 `footer` 这张卡片。
+ *
+ * ── 为什么要这个（2026-12-05 用户第二次报的）──────────────────────
+ *
+ * 用户报「结束回合按钮看不见但能点」，自己试出了路径：点兵种看信息之后。
+ *
+ * 根因不在 CSS：`renderPanel` 是按"html 变了就换成新节点"来做的，而这块按钮的
+ * html 里带着实时数字（还剩几个兵可动）。点一下兵，`readyLeft` 就变，
+ * 于是那块 `position: fixed` + 磨砂的 DOM **被整个销毁重建**。
+ * 反复重建之下，Chromium 会漏掉重绘——布局盒还在、`elementFromPoint` 也命中，
+ * 但屏幕上就是没画出来。
+ *
+ * 第一次修（磨砂挪到 `::before`）只压住了"拖动引导卡"那条路径，因为那条
+ * 不常改 `readyLeft`。点兵每次都改，于是又露出来了。
+ *
+ * 修法：给这张卡片一个"原地更新"的口子——结构没变就**不换节点**，
+ * 只把文字写进去。节点始终是同一个，也就没有"重建"这件事了。
+ */
+const IN_PLACE_KEYS: ReadonlySet<string> = new Set(['footer']);
+
+/**
+ * 把 `html` 里的纯文字更新到已有的 `node` 上，**不动任何元素节点**。
+ *
+ * 只处理"同一个元素里文字变了"这一种情况：按标签、class、`data-act`
+ * 把新结构里的文字节点对齐到旧节点上。结构对不上（元素数量不同）就返回 false，
+ * 让调用方退回"整块替换"——宁可偶尔换节点，也不要写出半截坏 DOM。
+ *
+ * 用一个临时 `<template>` 解析新 html，再逐个元素比对，不自己写 HTML 解析器。
+ */
+function updateTextInPlace(node: Element, html: string): boolean {
+  const doc = node.ownerDocument;
+  const tpl = doc.createElement('template');
+  tpl.innerHTML = html;
+  const fresh = tpl.content.firstElementChild;
+  if (!fresh || fresh.tagName !== node.tagName) return false;
+
+  const walk = (oldEl: Element, newEl: Element): boolean => {
+    const oldKids = Array.from(oldEl.children);
+    const newKids = Array.from(newEl.children);
+    if (oldKids.length !== newKids.length) return false;
+    for (const [i, newKid] of newKids.entries()) {
+      const oldKid = oldKids[i]!;
+      // 元素本身必须是同一个"东西"：标签、class、关键 data 属性都不能变，
+      // 变了就说明是另一个按钮（比如「结束回合」换成「认输」），得整块换
+      if (oldKid.tagName !== newKid.tagName) return false;
+      /*
+       * class 要比**属性字符串**，不能比 `className`。
+       * SVG 元素（图标）的 `className` 是个 `SVGAnimatedString` 对象，
+       * 两个空 class 的 SVG 拿来比也永远不相等——一进循环就 return false，
+       * 整个"原地更新"直接失效（2026-12-05 踩到，用例当场红）。
+       */
+      if (oldKid.getAttribute('class') !== newKid.getAttribute('class')) return false;
+      for (const attr of ['data-act', 'data-type', 'data-dock']) {
+        if (oldKid.getAttribute(attr) !== newKid.getAttribute(attr)) return false;
+      }
+      // 属性里也可能带数字（`disabled`、`title="尚有 N 个单位"`），照样同步
+      for (const attr of ['disabled', 'title', 'aria-pressed']) {
+        const v = newKid.getAttribute(attr);
+        if (v === null) oldKid.removeAttribute(attr);
+        else if (oldKid.getAttribute(attr) !== v) oldKid.setAttribute(attr, v);
+      }
+      if (!walk(oldKid, newKid)) return false;
+    }
+    /*
+     * 文字：只在**没有子元素**的节点上比。有子元素的节点，文字由它的孩子负责
+     * （比如 `<button><span>结束回合</span><span>剩 1</span></button>` 里
+     * button 自己那段空白不算数），直接跳过。
+     */
+    if (newKids.length === 0) {
+      const text = newEl.textContent ?? '';
+      if (oldEl.textContent !== text) oldEl.textContent = text;
+    }
+    return true;
+  };
+
+  if (!walk(node, fresh)) return false;
+  return true;
+}
+
 /** 没有任何长列表被展开时的占位：省掉每个调用点都写 `?? new Set()` */
 const NO_FOLDS: ReadonlySet<string> = new Set();
 
@@ -404,6 +484,17 @@ export function renderPanel(el: HTMLElement, input: PanelInput): void {
     const current = previous?.get(card.key);
     let node: Element;
     if (current?.html === card.html && current.node.parentElement === el) {
+      node = current.node;
+    } else if (
+      current &&
+      current.node.parentElement === el &&
+      IN_PLACE_KEYS.has(card.key) &&
+      updateTextInPlace(current.node, card.html)
+    ) {
+      /*
+       * 原地更新成功：节点没换，只改了文字。
+       * `html` 记成新的，下次比较才是"和屏幕上一致的那份"比。
+       */
       node = current.node;
     } else {
       const template = el.ownerDocument.createElement('template');
