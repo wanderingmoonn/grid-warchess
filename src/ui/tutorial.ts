@@ -28,6 +28,7 @@ import { COUNTER_GUARD } from '../core/tutorial-counter.ts';
 import { nextCounterEnemyAction } from '../core/tutorial-counter-run.ts';
 import type { Action, GameState } from '../core/types.ts';
 import { parseTutorialLesson, TUTORIAL_LESSONS, type TutorialLesson } from './tutorial-lessons.ts';
+import { makeDraggable, type DraggableHandle } from './draggable.ts';
 
 export interface TutorialHooks {
   /** 走 main 自己的应用路径（存档、渲染、联机同步都由它管） */
@@ -435,6 +436,8 @@ let snap: Snap = {
 };
 let hooks: TutorialHooks | null = null;
 let card: HTMLElement | null = null;
+/** 引导卡的拖动手柄（卡片只建一次，手柄跟着它走） */
+let dragHandle: DraggableHandle | null = null;
 /**
  * 用宿主自己的 document，而不是全局那个。
  *
@@ -560,6 +563,8 @@ export function tutorialExit(): void {
   hooks = null;
   for (const el of marked) el.classList.remove('tut-ring');
   marked = [];
+  dragHandle?.destroy();
+  dragHandle = null;
   card?.remove();
   card = null;
 }
@@ -683,7 +688,14 @@ function paint(
         else hooks?.exit();
       }
     });
+    /*
+     * 卡片可以拖到旁边（2026-12-05 步 8）：它浮在棋盘底部中间，
+     * 正好压住靠下那几排格子。位置记在本机，四关共用一个键——
+     * 它本来就是"同一块地方的东西"，拖过一次就不用再拖。
+     */
+    dragHandle = makeDraggable(card, 'warchess:tut-card-pos:v1');
     doc.body.appendChild(card);
+    dragHandle.apply();
   }
 
   /*

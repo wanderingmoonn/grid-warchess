@@ -2848,3 +2848,28 @@ button.chapter-node.is-done > i { color: var(--ok); }
   }
   .chapter-reset .field-hint { text-align: right; }
 }
+
+/* ── 卡片可以拖到旁边（2026-12-05 步 8）─────────────────────────
+ *
+ * 拖动的逻辑在 `ui/draggable.ts`；这里只管"看起来能拖"和"拖起来的手感"。
+ *
+ * `touch-action: none` 在 JS 里设了（必须设，不然手机上拖动会变成滚动页面），
+ * 这里补一条视觉提示：拖动中稍微提起来一点，让人知道抓住了。
+ */
+.tut-card.is-dragging,
+.story-card-box.is-dragging {
+  cursor: grabbing;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+  /* 拖动时不要有过渡/动画，否则卡片会追着指针慢半拍 */
+  transition: none;
+}
+
+.tut-card {
+  /* 头部是拖动的抓手：整张卡都能拖，但头部最顺手 */
+  cursor: grab;
+}
+
+.story-card-box {
+  /* 由脚本摆位之后，靠遮罩的 place-items 已经不管用了 */
+  position: fixed;
+}

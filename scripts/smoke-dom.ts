@@ -10580,6 +10580,49 @@ check('新手章：点第 1 关真的选中了它，不能跳到战役页', () =
   assert.ok(!doc.querySelector('[data-act="start"]'), '选了关就不该还显示「开始对局」');
 });
 
+check('双击关卡节点直接打开简报（不用再把鼠标挪到「确定」）', () => {
+  /*
+   * 2026-12-05（用户提的）：选一关要点两下——点节点、再把鼠标挪到下面点「确定」。
+   * 现在双击就在原地把简报打开。
+   *
+   * ── 为什么不用 `event.detail` ────────────────────────────────
+   *
+   * 第一次点击里面板会 `paint()` 整块重绘，第二次点击落在**新元素**上，
+   * 浏览器的双击计数会重置，`detail` 到不了 2。所以实现是自己记
+   * "上一次点的是哪个节点、什么时候"（450ms 内同一个节点算双击）。
+   *
+   * 这条用例就是钉那个实现：连点两次同一个节点要开简报，中间隔太久不要。
+   */
+  click('[data-tab="levels"]');
+  const first = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(first, '应该有一个"能点"的节点');
+
+  /*
+   * 上一条用例刚点过同一个节点，**间隔不到 450ms**——直接再点会被判成双击。
+   * 那不是 bug（真实玩家连点两下同一关就是想去），但会让这条用例测不到
+   * "单击不弹"这件事。所以先等过那个窗口。
+   */
+  const waitOutDoubleClick = (): void => {
+    const until = Date.now() + 500;
+    while (Date.now() < until) { /* 空转，测试里这几百毫秒不值钱 */ }
+  };
+  waitOutDoubleClick();
+
+  // 只点一次：不该弹简报
+  first!.click();
+  assert.equal(doc.querySelector('.picker-card'), null, '单击只是选中，不该弹简报');
+
+  // 再点一次同一个节点（重绘之后要重新查，元素已经换了）
+  const again = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(again, '重绘之后节点还在');
+  again!.click();
+  assert.ok(doc.querySelector('.picker-card'), '双击应该直接打开任务简报');
+
+  // 关掉简报，回到选关（不影响后面的用例）
+  click('[data-act="brief-cancel"]');
+  assert.equal(doc.querySelector('.picker-card'), null, '「取消」应该关掉简报');
+});
+
 /*
  * 2026-12-05 步 3.7：从路线图进新手关，**引导要挂上**。
  *

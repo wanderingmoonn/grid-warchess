@@ -418,6 +418,13 @@ export function openSetupPanel(
      * 值是章 id；`resetArmedAt` 是进入待确认的**准确时刻**，超时就自动撤销
      * （计时器比记录时刻好：面板整块重绘会把计时器的闭包冲掉，记时刻不受影响）。
      */
+    /**
+     * 上一次点了哪个关卡节点、什么时候（双击判定用，见下面的 levelBtn 分支）。
+     *
+     * 不用 `event.detail`：那需要两次点击落在**同一个 DOM 元素**上，
+     * 而我们第一次点完就重绘了整块面板。
+     */
+    let lastNodeClick: { id: string; at: number } = { id: '', at: 0 };
     let resetArmedId: string | null = null;
     let resetArmedAt = 0;
     const RESET_ARM_MS = 4000;
@@ -2267,6 +2274,29 @@ export function openSetupPanel(
          */
         if (!picked) tab = 'battle';
         paint();
+        /*
+         * **双击直接进简报**（2026-12-05，用户提的）。
+         *
+         * 原来选一关要点两下：点节点、再把鼠标挪到下面点「确定」。
+         * 现在第二下双击就在原地把简报打开，鼠标不用跑远。
+         *
+         * 为什么不动"单击"：单击是"选中"，玩家可能只是想看看这一关的扩展限制，
+         * 也可能选完要点「确定」。单击就跳简报会让"只是看看"变得很难。
+         */
+        /*
+         * 判"双击"**不能靠 `e.detail`**：第一次点击里我们调了 `paint()`，
+         * 整块 DOM 被换掉了，第二次点击落在**新的元素**上，
+         * 浏览器的双击计数会重置，`detail` 到不了 2。
+         * 所以自己记一笔"上一次点的是哪个节点、什么时候"，两个条件都对才算双击。
+         */
+        const now = Date.now();
+        const isDouble = picked && lastNodeClick.id === (picked.id) && now - lastNodeClick.at < 450;
+        lastNodeClick = { id: picked?.id ?? '', at: now };
+        if (isDouble) {
+          lastNodeClick = { id: '', at: 0 };
+          briefOpen = true;
+          paint();
+        }
         return;
       }
 

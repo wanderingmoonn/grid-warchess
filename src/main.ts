@@ -158,6 +158,7 @@ import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
+import { makeDraggable } from './ui/draggable.ts';
 import { markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
 import { nodeOfLevel } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
@@ -1931,6 +1932,25 @@ function presentStoryCard(card: StoryCard): void {
   // 点遮罩本身也算"我知道了"——不这样的话手机上点外面没反应，玩家会以为卡死
   mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
   document.body.appendChild(mask);
+  /*
+   * 剧情卡也能拖到旁边（2026-12-05 步 8）。
+   *
+   * **拖的是 `box`（那张卡片），不是 `mask`（整屏遮罩）**：
+   * 遮罩是"挡住画面、不点不走"的本体，让它跟着走等于把剧情的前提拆了。
+   *
+   * 卡片会缩到文字大小，所以先把它摆到中间（`.story-card-box` 现在是靠
+   * 遮罩的 `place-items: center` 居中的）——拖过之后就得由脚本管位置了。
+   */
+  const boxDrag = makeDraggable(box, 'warchess:story-card-pos:v1');
+  {
+    const r = box.getBoundingClientRect();
+    mask.style.placeItems = 'start';
+    box.style.position = 'fixed';
+    box.style.left = `${Math.round(r.left)}px`;
+    box.style.top = `${Math.round(r.top)}px`;
+    box.style.margin = '0';
+    boxDrag.apply();
+  }
   box.querySelector<HTMLButtonElement>('[data-story-card="ok"]')!.focus();
   // 圈出来的格子要真的画出来，得让棋盘重画一次
   render();
