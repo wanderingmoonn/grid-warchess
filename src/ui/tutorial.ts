@@ -36,6 +36,21 @@ export interface TutorialHooks {
   exit: (selectLesson?: boolean) => void;
   startLesson?: (lesson: TutorialLesson) => void;
   refresh?: () => void;
+  /**
+   * 最后一步那个按钮（原来固定写「回到首页」）的标签和行为（2026-12-05 步 4）。
+   *
+   * ── 为什么要可定制 ────────────────────────────────────────────
+   *
+   * 同一个按钮在两条路上意思不一样：
+   *   · 首页教程弹窗进来（老路）：这一局是"借来的棋盘"，回首页是对的；
+   *   · 从关卡页的路线图进来（步 3.7 起）：这一局是玩家的真对局，
+   *     按「回到首页」会让人以为要退出游戏，而它其实只是摘掉卡片——
+   *     这就是用户报的"点了没反应"。
+   *
+   * 不传就还是「回到首页」+ `exit()`，老路一个字都不用改。
+   */
+  doneLabel?: string;
+  onDone?: () => void;
 }
 
 interface Ctx {
@@ -645,7 +660,10 @@ function paint(
         hintVisible = !hintVisible;
         hooks?.refresh?.();
       }
-      if (act === 'done') hooks?.exit();
+      if (act === 'done') {
+        if (hooks?.onDone) hooks.onDone();
+        else hooks?.exit();
+      }
     });
     doc.body.appendChild(card);
   }
@@ -684,4 +702,10 @@ function paint(
   hint.textContent = hintVisible ? '收起提示' : '提示';
   next.hidden = Boolean(step.done) || isLast;
   done.hidden = !isLast;
+  /*
+   * 最后一步的按钮文字跟着 hooks 走（见 `TutorialHooks.doneLabel`）。
+   * 每帧都写一次而不是只在创建时写：这一局可能中途换了"从哪进来"的身份
+   * （比如玩家在引导里点「选关」换了一关），只写一次会留着上一套的字。
+   */
+  done.textContent = hooks?.doneLabel ?? '回到首页';
 }

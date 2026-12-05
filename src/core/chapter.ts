@@ -179,6 +179,31 @@ export function spotOf(chapter: Chapter, node: ChapterNode): NodeSpot {
 }
 
 /**
+ * 这一局打的是**哪个节点**（2026-12-05 步 4）。
+ *
+ * 打完之后要记进度，得先知道"赢的这一关在路线图上是哪个节点"。
+ * 关卡文件里只有关卡 id，节点才知道自己叫 `tut-1`。
+ *
+ * 返回 `null` 表示这一局不是从路线图进来的（自由对局、示例关、玩家的自制关），
+ * 那种局**不记进度**——路线图上没有它。
+ *
+ * 一张关卡只许出现在一个章的一个节点里（`lintChapters` 有检查），
+ * 所以这里返回单个结果而不是数组。
+ */
+export function nodeOfLevel(
+  chapters: readonly Chapter[],
+  levelId: string | null | undefined,
+): { chapter: Chapter; node: ChapterNode } | null {
+  if (!levelId) return null;
+  for (const chapter of chapters) {
+    for (const node of chapter.nodes) {
+      if (node.levelId === levelId) return { chapter, node };
+    }
+  }
+  return null;
+}
+
+/**
  * 把章的节点按"能不能点"分一下，顺便算出这一章第一个能打的节点。
  *
  * 界面和"从首页跳进来落在哪"两处都要用它，所以放在这里。

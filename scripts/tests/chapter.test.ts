@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats } from './support.ts';
 import {
   lintChapters,
+  nodeOfLevel,
   missingNodes,
   nodeState,
   requiredNodes,
@@ -346,6 +347,34 @@ export function run() {
     assert.ok(ch, '应该有一章叫 main');
     assert.equal(ch.empty, true, '主线现在没内容，要标 empty 让界面说一声');
     assert.deepEqual(ch.nodes, []);
+  });
+
+  /*
+   * `nodeOfLevel`（2026-12-05 步 4）：打完一关之后要知道"这关在路线图上是哪个节点"。
+   * 找不到就是要"这一局不记进度"的信号（自由对局、示例关、自制关）。
+   */
+  test('按关卡 id 找得到它在路线图上的节点', () => {
+    const hit = nodeOfLevel(CHAPTERS, 'level:tutorial-crossing');
+    assert.ok(hit, '守住渡口应该找得到一个节点');
+    assert.equal(hit.node.id, 'tut-2');
+    assert.equal(hit.chapter.id, 'tutorial');
+  });
+
+  test('不是路线图上的关：找不到节点（＝这一局不记进度）', () => {
+    // 自由对局的 config.level 是 null
+    assert.equal(nodeOfLevel(CHAPTERS, null), null, 'null 该直接返回 null');
+    // 示例关（编辑器栏那几张）不在任何章里
+    assert.equal(nodeOfLevel(CHAPTERS, 'level:lone-city'), null, '示例关不该有节点');
+    // 不存在的关
+    assert.equal(nodeOfLevel(CHAPTERS, 'level:no-such-level'), null);
+  });
+
+  test('四张教程关各对应一个不同的节点（没有一张关进两个节点）', () => {
+    const ids = TUTORIAL_LEVELS.map((lv) => nodeOfLevel(CHAPTERS, lv.id)?.node.id);
+    for (const [i, id] of ids.entries()) {
+      assert.ok(id, `第 ${i + 1} 张教程关应该找得到节点`);
+    }
+    assert.equal(new Set(ids).size, ids.length, `不该有两张关指向同一个节点，实际：${ids.join(' / ')}`);
   });
 
   test('章按 order 排好，界面不用再排序', () => {

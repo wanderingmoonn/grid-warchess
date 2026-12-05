@@ -1000,6 +1000,78 @@ await shot(`02-setup-${tag}`);
  *
  * 单独一个场景：卡片是"开一局之后才有"的东西，和关卡页那组不是一路。
  */
+/*
+ * 通关记进度（2026-12-05 步 4）：把第 1 关打赢，再回关卡页看第 2 关亮没亮。
+ *
+ * 怎么"打赢"：不跑 AI 对局（几分钟起），直接把这一局改成"我已经赢了"的状态
+ * 再落盘读回来。**注意 win 是 `state.winner`，不是凭空造一个**——
+ * `recordChapterClear` 判的就是它。
+ */
+if (ARGS.includes('chapter-clear')) {
+  const { createMatch: mk, DEFAULT_CONFIG: dc } = await import('../src/core/setup.ts');
+  const { levelById: lvById } = await import('../src/core/level.ts');
+  const lv = lvById('level:tutorial-basics');
+  if (!lv) throw new Error('找不到第一关');
+  const scene = mk({ ...dc, expansionIds: [], level: lv, aiOpponent: false, aiAlly: false }, 20261205);
+  scene.winner = 'A';
+  await evaluate(`(() => {
+    localStorage.clear();
+    localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))});
+  })()`);
+  await goto(BASE + '?loadSave=1' + theme);
+  await sleep(900);
+  if (await evaluate(`!!document.querySelector('.title-screen')`)) await click('[data-title="continue"]');
+  await sleep(900);
+  const saved = await evaluate(`localStorage.getItem('warchess:chapter-progress:v1')`);
+  if (!saved) throw new Error('赢了一局，但没有记下任何章节进度');
+  const prog = JSON.parse(saved);
+  if (!prog['tut-1']?.cleared) throw new Error('进度里没有 tut-1 的通关记录：' + saved);
+  console.log('  进度已记：', saved);
+  await shot(`20-cleared-${tag}`);
+
+  // 战报卡上应该有「回路线图」（赢了 + 是路线图上的关）
+  await click('[data-act="battle-card"]');
+  await sleep(500);
+  const backBtn = await evaluate(`(() => {
+    const b = document.querySelector('[data-bc="back"]');
+    return b ? b.textContent : null;
+  })()`);
+  console.log('  战报卡上的回路线图按钮：', backBtn ?? '没有');
+  await shot(`20c-battle-card-${tag}`);
+  if (backBtn) {
+    await click('[data-bc="back"]');
+    await sleep(900);
+    const landed = await evaluate(`(() => {
+      const t = document.querySelector('[data-tab="levels"]');
+      return { onLevels: !!t && t.classList.contains('active'), panel: !!document.querySelector('.start-panel') };
+    })()`);
+    console.log('  点了之后：', JSON.stringify(landed));
+    await shot(`20d-back-to-map-${tag}`);
+    if (!landed.onLevels) throw new Error('点「回路线图」之后没落在关卡页');
+  }
+
+  // 回关卡页看第 2 关亮没亮
+  await goto(BASE + '?home=1' + theme);
+  await sleep(600);
+  if (await evaluate(`!!document.querySelector('.title-screen')`)) {
+    if (!(await clickText('开始对局'))) console.log('  （没找到「开始对局」）');
+    await sleep(800);
+  }
+  await click('[data-tab="levels"]');
+  await sleep(400);
+  const nodes = await evaluate(`(() => [...document.querySelectorAll('[data-chapter="tutorial"] .chapter-node')]
+    .map((el) => el.className.replace('chapter-node ', '') + ' | ' + (el.textContent || '').replace(/\s+/g, ' ').trim()))()`);
+  console.log('  节点状态：');
+  for (const n of nodes) console.log('   ', n);
+  const second = nodes[1] ?? '';
+  if (!second.includes('is-open')) throw new Error('第 1 关通了，第 2 关应该是"能点"，实际：' + second);
+  await shot(`20b-next-open-${tag}`);
+  proc.kill();
+  staticServer.close();
+  console.log('\n完成：', OUT);
+  process.exit(0);
+}
+
 if (ARGS.includes('story-card')) {
   const { createMatch: mk, DEFAULT_CONFIG: dc } = await import('../src/core/setup.ts');
   const { validateLevel } = await import('../src/core/level.ts');

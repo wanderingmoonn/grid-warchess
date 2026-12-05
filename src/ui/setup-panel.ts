@@ -146,7 +146,18 @@ function expandPrerequisites(ids: readonly string[], forbidden: readonly string[
   return [...selected];
 }
 
-export function openSetupPanel(initial: MatchConfig, seed: number): Promise<SetupResult | null> {
+/**
+ * @param initial 上一次的设置
+ * @param seed    这一局的种子
+ * @param opts    额外选项
+ *   - `tab`：打开时停在哪一页。不传＝`'battle'`（原来就是这样）。
+ *     「回路线图」用它直接落到关卡页，省掉"打开再点一下关卡"那一步。
+ */
+export function openSetupPanel(
+  initial: MatchConfig,
+  seed: number,
+  opts: { tab?: 'battle' | 'levels' | 'editor' } = {},
+): Promise<SetupResult | null> {
   return new Promise((resolve) => {
     const config: MatchConfig = {
       size: initial.size,
@@ -392,7 +403,7 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
      * 关卡单独一页，而不是塞在战役页顶上：它会一直长（每加一张关卡就多一张卡），
      * 和"人数 / 对手 / 时代"这些一屏就放得下的开关不是一类东西。
      */
-    let tab: 'battle' | 'levels' | 'editor' = 'battle';
+    let tab: 'battle' | 'levels' | 'editor' = opts.tab ?? 'battle';
     let advancedOpen = false;
     let appliedPreset: { id: string; settings: string } | undefined;
     const presetSettings = () => JSON.stringify({ ...config, recordDetail: undefined });

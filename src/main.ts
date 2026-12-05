@@ -158,6 +158,9 @@ import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
+import { markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
+import { nodeOfLevel } from './core/chapter.ts';
+import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
 import {
   actionFeedback, actionMovePath, cityAttackAt, collectHpDrops, combatForecastHtml, combatResultCues,
@@ -814,6 +817,7 @@ const {
   watching,
   me,
   render,
+  chapterBack,
 });
 
 /**
@@ -1722,6 +1726,18 @@ function render(): void {
    */
   if (state.winner && !settledNotified) {
     settledNotified = true;
+    /*
+     * 通关记进度（2026-12-05 步 4）。
+     *
+     * **只记"我赢了"**：`state.winner === me()`。输了、平了、观战、复盘都不记——
+     * 路线图要表达的是"你打过了这一关"，不是"你玩过这一关"。
+     *
+     * 只记**从路线图进来**的局：`nodeOfLevel` 找不到节点就说明这不是路线图上的关
+     * （自由对局、示例关、玩家自制关），那种局没有"节点"可记。
+     */
+    if (replay === null && !tutorial.tutorialOn() && state.winner === me()) {
+      recordChapterClear();
+    }
     if (replay === null && !tutorial.tutorialOn()) {
       toast('这局打完了——右侧「战报卡」能存成图片');
     }
@@ -1759,6 +1775,68 @@ function render(): void {
    * 复盘、观战、看别人存档时**不弹**：那些不是"我正在经历的剧情"。
    */
   if (!replay && !watching()) maybeShowStoryCard();
+}
+
+/**
+ * 「回路线图」该不该出现、点了做什么（2026-12-05 步 4）。
+ *
+ * ── 什么时候给 ──────────────────────────────────────────────────
+ *
+ * 三个条件同时成立：
+ *   1. 赢了（`state.winner === me()`）；
+ *   2. 这一局打的是路线图上的关（`nodeOfLevel` 找得到）；
+ *   3. 不在复盘 / 观战里。
+ *
+ * ── 点了之后 ────────────────────────────────────────────────────
+ *
+ * 打开开局面板、直接落在关卡页；**把这一局从"要先确认覆盖"的路径上摘掉**——
+ * 玩家刚通关，下一件事就是看路线图，不该再问一遍"要替换当前对局吗"。
+ *
+ * 返回 `null` 就是不显示按钮。
+ */
+function chapterBack(): { label: string; go: () => void } | null {
+  if (!state.winner || state.winner !== me()) return null;
+  if (replay !== null || watching()) return null;
+  const hit = nodeOfLevel(CHAPTERS, state.config.level?.id);
+  if (!hit) return null;
+  return {
+    label: '回路线图',
+    go: () => newGameFlow('levels'),
+  };
+}
+
+/**
+ * 把"这一关通了"记进本机进度（2026-12-05 步 4）。
+ *
+ * ── 记什么 ──────────────────────────────────────────────────────
+ *
+ * 节点 id（`tut-1`）、通关时间、这一局打了多少回合。
+ * **损失数现在记不了**：报告是终局快照，没有"累计损失"这个量，
+ * 而现造一个统计量属于"为了显示一个数字改核心"。等真需要时再加。
+ *
+ * ── 什么时候不记 ────────────────────────────────────────────────
+ *
+ * · 不是从路线图进来的局（`nodeOfLevel` 找不到）——自由对局没有节点；
+ * · 教程局（`tutorialOn()`）——它有自己的收尾，而且它的棋盘是"借来的"；
+ * · 复盘 / 观战——那不是你在打。
+ *
+ * 这几个条件在调用处就判过了，这里只管写。
+ */
+function recordChapterClear(): void {
+  const levelId = state.config.level?.id;
+  const hit = nodeOfLevel(CHAPTERS, levelId);
+  if (!hit) return;
+  try {
+    const before = readProgress(localStorage);
+    const after = markCleared(before, hit.node.id, { turns: state.turn });
+    if (after === before) return;
+    writeProgress(localStorage, after);
+  } catch {
+    /*
+     * 隐私模式下 localStorage 会抛。**不提示玩家**：进度记不上不是他做错了什么，
+     * 弹一句"存不下来"只会让人以为这一关白打了。他自己也知道这盘赢了。
+     */
+  }
 }
 
 /**
@@ -5657,15 +5735,19 @@ function openUnitEditorFlow(): void {
   });
 }
 
-function newGameFlow(): void {
+/**
+ * @param tab 打开时停在哪一页。不传＝战役页（原来就是这样）。
+ *   「回路线图」传 `'levels'` 直接落到关卡页。
+ */
+function newGameFlow(tab?: 'battle' | 'levels' | 'editor'): void {
   if (openingSetupPanel) return;
   if (setupPanel) {
-    startSetupPanel(setupPanel);
+    startSetupPanel(setupPanel, tab);
     return;
   }
   openingSetupPanel = true;
   void loadSetupPanel().then((openSetupPanel) => {
-    if (!pageSignal.aborted) startSetupPanel(openSetupPanel);
+    if (!pageSignal.aborted) startSetupPanel(openSetupPanel, tab);
   }).catch(() => {
     if (!pageSignal.aborted) toast('开局面板加载失败，请重试');
   }).finally(() => {
@@ -5673,8 +5755,8 @@ function newGameFlow(): void {
   });
 }
 
-function startSetupPanel(openSetupPanel: OpenSetupPanel): void {
-  void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed()).then((result) => {
+function startSetupPanel(openSetupPanel: OpenSetupPanel, tab?: 'battle' | 'levels' | 'editor'): void {
+  void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), tab ? { tab } : {}).then((result) => {
     if (!result) return;
     suspendSaves(false);
     replaceMatchState(createMatch(result.config, result.seed, loadCustomUnits()));
@@ -5751,6 +5833,16 @@ function mountGuideIfNeeded(): void {
     exit: () => {
       tutorial.tutorialExit();
       render();
+    },
+    /*
+     * 最后一步的按钮：从路线图进来的局，这一局是**玩家自己的对局**，
+     * 说「回到首页」等于让人以为要退出游戏（用户 2026-12-05 报的"点了没反应"）。
+     * 所以改成「回路线图」——和他接下来想做的事一致。
+     */
+    doneLabel: '回路线图',
+    onDone: () => {
+      tutorial.tutorialExit();
+      newGameFlow('levels');
     },
     refresh: render,
   }, document.body, lesson);

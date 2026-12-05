@@ -178,6 +178,18 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
 export interface BattleCardHooks {
   /** 复制到剪贴板；返回 false = 这个环境复制不了（由调用方兜底提示） */
   onCopied?: () => void;
+  /**
+   * 「回路线图」的标签（2026-12-05 步 4）。
+   *
+   * **不传就是没有这个按钮**。什么时候传由调用方决定：
+   * 只有"赢了 + 这一局是路线图上的关"才该出现——自由对局没有路线图可回。
+   *
+   * 为什么不在这里判断：这张卡只管画，它不知道"这一局算不算通关"。
+   * 那个判断要读章数据，属于调用方。
+   */
+  backLabel?: string;
+  /** 点「回路线图」。调用方负责关面板、开关卡页 */
+  onBack?: () => void;
 }
 
 /**
@@ -210,9 +222,18 @@ export function openBattleCard(
       ${imgUrl ? `<img class="bc-img" alt="战报卡" src="${imgUrl}" />` : '<p class="bc-fallback"></p>'}
       <p class="hint bc-tip">${imgUrl ? '图片只在你这台机器上生成，不会上传到任何地方。' : '这个环境画不出图片，可以先复制文字。'}</p>
       <div class="bc-actions">
-        ${imgUrl ? '<button class="btn btn-sm btn-primary" data-bc="save" type="button">存成图片</button>' : ''}
+        ${
+          /*
+           * 有「回路线图」时，**主色留给它**（2026-12-05 步 4）。
+           *
+           * 两个主色按钮并排，玩家看不出该点哪个。而打完一局的下一步
+           * 是回路线图看下一关亮没亮，存图是次要动作。
+           */
+          imgUrl ? `<button class="btn btn-sm ${hooks.backLabel && hooks.onBack ? '' : 'btn-primary'}" data-bc="save" type="button">存成图片</button>` : ''
+        }
         ${canShare ? '<button class="btn btn-sm" data-bc="share" type="button">分享</button>' : ''}
         <button class="btn btn-sm" data-bc="copy" type="button">复制文字</button>
+        ${hooks.backLabel && hooks.onBack ? `<button class="btn btn-sm btn-primary" data-bc="back" type="button">${hooks.backLabel.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]!)}</button>` : ''}
         <button class="btn btn-sm" data-bc="close" type="button">关闭</button>
       </div>
     </div>
@@ -238,6 +259,11 @@ export function openBattleCard(
     if (!btn) return;
     const act = btn.dataset.bc;
     if (act === 'close') { close(); return; }
+    /*
+     * 回路线图（2026-12-05 步 4）：先关卡再跳，顺序不能反——
+     * 反过来的话新开的面板会被这张卡的遮罩压在下面，看着像"点了没反应"。
+     */
+    if (act === 'back' && hooks.onBack) { close(); hooks.onBack(); return; }
     if (act === 'save' && imgUrl) {
       const a = doc.createElement('a');
       a.href = imgUrl;
