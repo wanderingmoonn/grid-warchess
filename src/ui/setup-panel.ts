@@ -1684,7 +1684,10 @@ export function openSetupPanel(
        * 三种状态用**边框和底色**区分，不只用颜色：色弱玩家看颜色分不出来，
        * 所以"已通关"额外打勾、"未解锁"额外虚线 + 小字。
        */
-      const chapterNode = (view: { node: ChapterNode; state: NodeState; missing: string[] }, chapter: Chapter): string => {
+      const chapterNode = (
+        view: { node: ChapterNode; state: NodeState; missing: string[]; missingAny: string[] },
+        chapter: Chapter,
+      ): string => {
         const lv = levelOf(view.node.levelId);
         // 关卡查不到时不能说"点不动"，要说清楚是数据坏了——不然会以为是个 bug
         if (!lv) {
@@ -1730,8 +1733,25 @@ export function openSetupPanel(
          * **不把前置关卡名列出来**：一列就变成"先通关 攻下第一座城"这种
          * 九个字塞进一百多像素的小字，必然折行、还把卡片撑高（截图上看就是这样）。
          * 具体缺哪几关放在 `title` 里，悬停能看到。
+         *
+         * ── "或"和"与"要分开说（2026-12-06） ─────────────────────
+         *
+         * 有 `requiresAny` 之后，"还差 N 关"会被读成"N 个都得打"。
+         * 那种情况下玩家真正要听的是"这几条路**挑一条**打"，不是"全打"。
+         * 所以只要"或"那组一个都没打，就用挑一条的说法——**它才是当前真正卡住的那一项**：
+         * "与"那组一般早就通了（排在前面），卡住人的多半是"两条岔路一条都没走"。
          */
         const need = view.missing.map((id) => titleOfNode(chapter, id, new Map())).filter(Boolean);
+        const pickFrom = view.missingAny.map((id) => titleOfNode(chapter, id, new Map())).filter(Boolean);
+        if (pickFrom.length > 0) {
+          return `<div class="chapter-node is-locked" title="这几关打通任意一关就行：${esc(pickFrom.join(' 或 '))}">
+            <span class="chapter-node-thumb">
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}
+            </span>
+            <b>${name}</b>
+            <i>${pickFrom.length > 1 ? `${pickFrom.length} 条路挑一条` : '先走另一条路'}</i>
+          </div>`;
+        }
         return `<div class="chapter-node is-locked" title="还差：${esc(need.join('、'))}">
           <span class="chapter-node-thumb">
             ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}

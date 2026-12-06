@@ -64,14 +64,27 @@ export interface ChapterNode {
    * 不写＝没有下游（这一章到此为止）。
    */
   next?: string[];
-  /**
-   * 进来之前必须先通关哪些节点。**不写＝取"上一个节点"的 `next`**。
-   *
-   * 只有两种情况要手写：
-   *   · 汇合：这一关要前面两条路都打完才开；
-   *   · 一章的第一个节点：不写，永远能点。
-   */
-  requires?: string[];
+/**
+ * 进来之前必须先通关哪些节点。**不写＝取"上一个节点"的 `next`**。
+ *
+ * 只有两种情况要手写：
+ *   · 汇合：这一关要前面两条路都打完才开；
+ *   · 一章的第一个节点：不写，永远能点。
+ *
+ * 这里写的是"**与**"：列表里每一个都要打过。要"打其中一个就行"，用 `requiresAny`。
+ */
+requires?: string[];
+/**
+ * 打过其中**任意一个**就能进来（"或"）。2026-12-06 加，给主线的岔路用。
+ *
+ * 和 `requires` 同时写，两个条件是"与"的关系：
+ * "必须打过第 3 关，并且打过第 4 关或第 5 关"＝
+ * `requires: ['n3'], requiresAny: ['n4','n5']`。
+ *
+ * 为什么是平铺的两个字段、而不是 `{ any, all }` 那种对象：
+ * 关卡数据是手写的表，改一行就能看懂关系；套成对象要多看一眼才明白谁管谁。
+ */
+requiresAny?: string[];
   /**
    * 画在路线图上的位置。**手填，不自动排版**。
    *
@@ -152,16 +165,41 @@ export function requiredNodes(chapter: Chapter, node: ChapterNode): string[] {
 export function nodeState(chapter: Chapter, node: ChapterNode, cleared: ReadonlySet<string>): NodeState {
   if (cleared.has(node.id)) return 'done';
   const need = requiredNodes(chapter, node);
-  return need.every((id) => cleared.has(id)) ? 'open' : 'locked';
+  // "与"：每一个都要打过
+  if (!need.every((id) => cleared.has(id))) return 'locked';
+  /*
+   * "或"：`requiresAny` 是另一组条件，打过一个就成立；没写这一组就不算障碍。
+   * 和上面那组是"与"的关系——两组都成立才能点。
+   */
+  const anyOf = node.requiresAny ?? [];
+  if (anyOf.length > 0 && !anyOf.some((id) => cleared.has(id))) return 'locked';
+  return 'open';
 }
 
 /**
  * 这个节点还差哪几关才能点（给界面写"先通关 xx"用）。
  *
  * 已经能点或已经通了时返回空数组。
+ *
+ * **这是"与"那一组里还缺的。** 光看它不够：一个节点可能"与"都满足、
+ * 但"或"那组一个都没打（`requiresAny`）——那种情况下这里会返回空数组。
+ * 所以界面要判断**能不能点**时一律问 `nodeState`；这个函数只负责
+ * 在"还差谁"的时候把名字凑出来。`missingAnyNodes` 同理。
  */
 export function missingNodes(chapter: Chapter, node: ChapterNode, cleared: ReadonlySet<string>): string[] {
   return requiredNodes(chapter, node).filter((id) => !cleared.has(id));
+}
+
+/**
+ * "或"那一组里还缺的（`requiresAny` 一个都没打时，把这些名字列出来让玩家挑）。
+ *
+ * 打过一个就返回空数组——**不需要全打**，所以只报"一个都没打"这一种情况。
+ */
+export function missingAnyNodes(node: ChapterNode, cleared: ReadonlySet<string>): string[] {
+  const anyOf = node.requiresAny ?? [];
+  if (anyOf.length === 0) return [];
+  if (anyOf.some((id) => cleared.has(id))) return [];
+  return [...anyOf];
 }
 
 /**
@@ -210,7 +248,15 @@ export function nodeOfLevel(
  */
 export interface ChapterView {
   chapter: Chapter;
-  nodes: Array<{ node: ChapterNode; state: NodeState; missing: string[]; spot: NodeSpot }>;
+  nodes: Array<{
+    node: ChapterNode;
+    state: NodeState;
+    /** "与"那组还缺的 */
+    missing: string[];
+    /** "或"那组还缺的（一个都没打时才非空；打过一个就空） */
+    missingAny: string[];
+    spot: NodeSpot;
+  }>;
   /** 现在应该引导玩家去打的那个节点（第一个能点的）；全通了返回 null */
   next: ChapterNode | null;
   /** 一共几关、通了几关 */
@@ -227,7 +273,13 @@ export function viewChapter(chapter: Chapter, cleared: ReadonlySet<string>): Cha
     // "第一个能点的"＝按数组顺序找第一个 open。**不用 `next` 字段**：
     // 分叉之后哪条都不算"唯一的下一个"，按顺序取第一个是最不容易冤枉玩家的做法。
     if (state === 'open' && !next) next = node;
-    return { node, state, missing: missingNodes(chapter, node, cleared), spot: spotOf(chapter, node) };
+    return {
+      node,
+      state,
+      missing: missingNodes(chapter, node, cleared),
+      missingAny: missingAnyNodes(node, cleared),
+      spot: spotOf(chapter, node),
+    };
   });
   return { chapter, nodes, next, total: chapter.nodes.length, done };
 }
@@ -270,7 +322,7 @@ export function lintChapters(chapters: readonly Chapter[]): string[] {
      * 所以对**分叉点之后的每一条岔路**都查一遍：分叉点自己（第一条）不用写，
      * 后面跟的那些只要不在 `requires` 里点名，就是漏了。
      */
-    const explicit = new Set(ch.nodes.filter((n) => n.requires).map((n) => n.id));
+    const explicit = new Set(ch.nodes.filter((n) => n.requires || n.requiresAny).map((n) => n.id));
     for (const branch of ch.nodes) {
       const downstream = branch.next;
       if (!downstream || downstream.length < 2) continue;
@@ -296,8 +348,29 @@ export function lintChapters(chapters: readonly Chapter[]): string[] {
       if (owner) out.push(`关卡「${node.levelId}」同时是节点「${owner}」和「${node.id}」，一章一关一节点`);
       else usedLevels.set(node.levelId, node.id);
 
-      for (const id of [...(node.next ?? []), ...(node.requires ?? [])]) {
+      for (const id of [...(node.next ?? []), ...(node.requires ?? []), ...(node.requiresAny ?? [])]) {
         if (!ids.has(id)) out.push(`节点「${node.id}」指向了本章不存在的节点「${id}」`);
+      }
+      /*
+       * `requiresAny` 写成空数组。
+       *
+       * 空组在判定里等于"没有这一组"（`anyOf.length > 0` 才查），
+       * 所以不会出错——但写的人多半是想写点什么、结果漏了，或者
+       * 本意是"永远能点"却没意识到 `requires: []` 表达的是同一件事。
+       * 让他把这行删掉，比留一行看不懂的空数组好。
+       */
+      if (node.requiresAny && node.requiresAny.length === 0) {
+        out.push(`节点「${node.id}」写了空的 requiresAny——要"永远能点"就把这一行删掉`);
+      }
+      /*
+       * 同一个 id 同时出现在 `requires` 和 `requiresAny` 里。
+       * 逻辑上不矛盾（"与"那组要求它、"或"那组也允许它），但一定是写错了：
+       * 玩家的表现是"这一关锁着，提示说差它，可它已经通了"。
+       */
+      for (const id of node.requiresAny ?? []) {
+        if ((node.requires ?? []).includes(id)) {
+          out.push(`节点「${node.id}」的 requires 和 requiresAny 里都有「${id}」，写重了`);
+        }
       }
       const spot = spotOf(ch, node);
       const key = `${spot.col},${spot.row}`;

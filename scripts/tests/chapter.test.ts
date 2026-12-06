@@ -12,6 +12,7 @@ import { test, assert, stats } from './support.ts';
 import {
   lintChapters,
   nodeOfLevel,
+  missingAnyNodes,
   missingNodes,
   nodeState,
   requiredNodes,
@@ -120,6 +121,101 @@ export function run() {
   test('还差哪几关能算出来（给界面写"先通关 xx"）', () => {
     assert.deepEqual(missingNodes(fork, fork.nodes[3]!, new Set(['fa', 'fb'])), ['fc']);
     assert.deepEqual(missingNodes(fork, fork.nodes[3]!, new Set(['fa', 'fb', 'fc'])), [], '能点了就不再提');
+  });
+
+  // ── "或"：requiresAny（2026-12-06） ─────────────────────────────
+  /*
+   * 主线的岔路要这样：走哪条都行，打其中一条就能往下走。
+   * 所以拆出两组：`requires` 是"与"（全要打），`requiresAny` 是"或"（挑一条）。
+   *
+   * 用的形状和主线一样：x → (y1 | y2) → z，**z 只要 y1 或 y2 通一个就开**。
+   * 注意 y2 仍然要写 `requires` 指回 x（不然分叉的第二条会被串成链，lint 会报）。
+   */
+  const choose: Chapter = {
+    id: 'test-any',
+    title: '测试或',
+    kind: 'story',
+    order: 2,
+    nodes: [
+      { id: 'xa', levelId: 'level:xa', next: ['xy1', 'xy2'] },
+      { id: 'xy1', levelId: 'level:xy1', next: ['xz'], requires: ['xa'], at: { col: 1, row: 0 } },
+      { id: 'xy2', levelId: 'level:xy2', next: ['xz'], requires: ['xa'], at: { col: 1, row: 1 } },
+      /*
+       * `requires: []` 必须写出来（**不是省略**）。
+       *
+       * 省略 `requires` 会退回"上一个节点"＝`xy2`，于是变成"必须打过 xy2"，
+       * "或"当场失效——第一次写这条用例就撞上了这个（`nodeState` 返回 locked）。
+       * 这也是分叉数据一律要手写 requires 的原因，主线写岔路时同理。
+       */
+      { id: 'xz', levelId: 'level:xz', requires: [], requiresAny: ['xy1', 'xy2'], at: { col: 2, row: 0 } },
+    ],
+  };
+
+  test('"或"：打通其中一条，下一关就开', () => {
+    assert.equal(nodeState(choose, choose.nodes[3]!, new Set(['xa'])), 'locked', '两条都没打，锁着');
+    assert.equal(nodeState(choose, choose.nodes[3]!, new Set(['xa', 'xy1'])), 'open', '只通了 xy1，也开');
+    assert.equal(nodeState(choose, choose.nodes[3]!, new Set(['xa', 'xy2'])), 'open', '只通了 xy2，也开');
+    assert.equal(nodeState(choose, choose.nodes[3]!, new Set(['xa', 'xy1', 'xy2'])), 'open', '两条都通，还是 open');
+  });
+
+  test('"或"没满足时，报出的是"这几条挑一条"，不是"还差几关"', () => {
+    assert.deepEqual(missingNodes(choose, choose.nodes[3]!, new Set(['xa'])), [], '"与"那组已经满足，这里不报');
+    assert.deepEqual(
+      missingAnyNodes(choose.nodes[3]!, new Set(['xa'])),
+      ['xy1', 'xy2'],
+      '一个都没打，两条都列出来让玩家挑',
+    );
+    assert.deepEqual(
+      missingAnyNodes(choose.nodes[3]!, new Set(['xa', 'xy1'])),
+      [],
+      '打过一个就不再提示——不需要全打',
+    );
+  });
+
+  test('"与"和"或"同时写：两组都要成立（它们之间也是"与"）', () => {
+    /*
+     * 形状：先打 xa，然后 xy1 / xy2 挑一条，才能进 xz。
+     * 这里给 xz 再压一个"与"：还必须打过 xa。
+     */
+    const both: Chapter = {
+      id: 'test-both',
+      title: '测试与或',
+      kind: 'story',
+      order: 3,
+      nodes: [
+        { id: 'ba', levelId: 'level:ba', next: ['bb'] },
+        { id: 'bb', levelId: 'level:bb', next: ['bz'] },
+        { id: 'bc', levelId: 'level:bc', next: ['bz'] },
+        { id: 'bz', levelId: 'level:bz', requires: ['ba'], requiresAny: ['bb', 'bc'] },
+      ],
+    };
+    const z = both.nodes[3]!;
+    assert.equal(nodeState(both, z, new Set(['bb'])), 'locked', '"与"要的 ba 没通，就算 bb 通了也锁');
+    assert.equal(nodeState(both, z, new Set(['ba'])), 'locked', '"或"那组一个都没打，锁');
+    assert.equal(nodeState(both, z, new Set(['ba', 'bc'])), 'open', '两组都成立才开');
+  });
+
+  test('lint 抓三种 requiresAny 的写法错误', () => {
+    const bad = lintChapters([
+      {
+        id: 'test-bad',
+        title: '测试坏数据',
+        kind: 'story',
+        order: 0,
+        nodes: [
+          { id: 'qa', levelId: 'level:qa' },
+          // 空数组：等于没写，但看着像写了
+          { id: 'qb', levelId: 'level:qb', requiresAny: [] },
+          // 指到不存在的节点
+          { id: 'qc', levelId: 'level:qc', requiresAny: ['qq'] },
+          // 同一个 id 在两组里都有
+          { id: 'qd', levelId: 'level:qd', requires: ['qa'], requiresAny: ['qa'] },
+        ],
+      },
+    ] as const);
+    assert.ok(bad.some((e) => e.includes('空的 requiresAny')), `空数组要被抓，实际：${bad.join(' | ')}`);
+    assert.ok(bad.some((e) => e.includes('不存在的节点「qq」')), `指向不存在的节点要被抓，实际：${bad.join(' | ')}`);
+    assert.ok(bad.some((e) => e.includes('写重了')), `两组重复要被抓，实际：${bad.join(' | ')}`);
   });
 
   // ── 位置 ────────────────────────────────────────────────────────
