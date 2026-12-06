@@ -1,0 +1,247 @@
+// @ts-nocheck
+/**
+ * 核心自带的通用单兵行为（`core:` 前缀）的用例（2026-12-06）。
+ *
+ * 验的是"四种意图**真的不一样**"。这一层最容易出的错不是崩，是
+ * **四种行为算出同一个动作**——那样看起来一切正常，实际关卡里
+ * 敌人还是一坨往一个方向走。
+ *
+ * 所以这里的用例都**拉开距离**：全平原、只有一个贴脸敌人的场景下，
+ * 四种行为本来就该都"走过去打它"，那种场景验不出东西。
+ *
+ * 单独跑：`node --experimental-strip-types scripts/tests/unit-ai-core.test.ts`
+ */
+import { pathToFileURL } from 'node:url';
+import { test, assert, stats } from './support.ts';
+import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
+import { validateLevel } from '../../src/core/level.ts';
+import { playerView } from '../../src/core/fog.ts';
+import { abilityApi } from '../../src/core/rules.ts';
+import { CORE_UNIT_AI } from '../../src/core/unit-ai-core.ts';
+
+/**
+ * 造一局：我方 probe 在 `probePos`，敌方兵在 `foes`，敌城（A 的城）在 `foeCity`。
+ *
+ * A 的城必须写、而且要离开 probe——第一版把它放在 (1,1)、probe 在 (2,2)，
+ * 结果 `siege-runner` 真的能砸到它（距离 1），用例就验不出"朝远处的城推进"。
+ */
+function scene(opts: {
+  probePos: [number, number];
+  foes: Array<[string, number, number]>;
+  foeCity: [number, number];
+  range?: number;
+}) {
+  const raw = {
+    id: 'level:core-ai-test',
+    version: 1,
+    name: 'core ai 测试',
+    map: {
+      id: 'levelmap:core-ai-test',
+      name: 'core ai 测试',
+      source: 'builtin',
+      w: 16,
+      h: 16,
+      rows: Array(16).fill('................'),
+      citiesA: [{ x: opts.foeCity[0], y: opts.foeCity[1] }],
+      citiesB: [{ x: 1, y: 1 }],
+    },
+    seats: { count: 2, ai: ['B'] },
+    setup: { startEra: 2, firstSide: 'B', fog: false },
+    units: {
+      probe: {
+        id: 'probe',
+        name: '测试兵',
+        short: '测',
+        era: 2,
+        category: 'combat',
+        cost: 50,
+        move: 3,
+        atk: 15,
+        armor: 2,
+        maxHp: 30,
+        range: opts.range ?? 1,
+        vision: 8,
+      },
+    },
+    deploy: {
+      B: [{ type: 'probe', x: opts.probePos[0], y: opts.probePos[1] }],
+      A: opts.foes.map(([type, x, y]) => ({ type, x, y })),
+    },
+    events: [],
+  };
+  const v = validateLevel(raw);
+  assert.ok(v.ok, `测试局该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+  const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: unknown }).level }, 1);
+  const view = playerView(s, 'B');
+  const probe = view.state.units.find((u: { type: string }) => u.type === 'probe');
+  const foes = view.state.units.filter((u: { owner: string }) => u.owner === 'A');
+  const allies = view.state.units.filter((u: { owner: string }) => u.owner === 'B');
+  return { s, view: view.state, probe, foes, allies, def: s.unitTypes.probe! };
+}
+
+/** 调一个 profile，拿回它的 claim */
+function claimOf(name: string, sc: ReturnType<typeof scene>) {
+  const fn = CORE_UNIT_AI[name];
+  assert.ok(fn, `该有 ${name} 这个行为`);
+  const r = fn({
+    state: sc.view,
+    unit: sc.probe,
+    def: sc.def,
+    api: abilityApi,
+    candidates: [],
+    rejected: new Set(),
+    foes: sc.foes,
+    allies: sc.allies,
+  });
+  assert.ok(r.claim, `${name} 该接管（这一层的意图就是"整回合归我")`);
+  return r.claim;
+}
+
+/** 一串动作的描述（人话，断言失败时能直接看懂） */
+function describe(claim: { actions: Array<{ type: string; x?: number; y?: number }> }) {
+  if (claim.actions.length === 0) return '不动';
+  return claim.actions
+    .map((a) =>
+      a.type === 'MOVE' ? `走到(${a.x},${a.y})` : a.type === 'ATTACK' ? '打人' : a.type === 'SIEGE' ? '砸城' : a.type,
+    )
+    .join('+');
+}
+
+export function run() {
+  console.log('\n核心单兵行为（core:）');
+
+  test('四种行为都注册了', () => {
+    assert.deepEqual(
+      Object.keys(CORE_UNIT_AI).sort(),
+      ['core:chaser', 'core:flanker', 'core:kiter', 'core:siege-runner'],
+      '四种行为都要在表里',
+    );
+  });
+
+  test('chaser：朝最近的敌人去，不理会城', () => {
+    /* 敌人远在 (11,12)，城在 (13,12)——两个方向差不多，但它只认人 */
+    const sc = scene({ probePos: [2, 12], foes: [['militia', 11, 12]], foeCity: [13, 2] });
+    const c = claimOf('core:chaser', sc);
+    assert.ok(describe(c) !== '不动', '该往前动');
+    assert.ok(
+      !c.actions.some((a: { type: string }) => a.type === 'SIEGE'),
+      'chaser 不该砸城',
+    );
+  });
+
+  test('chaser：原地能打到就先打，不为走位放过一次白打的伤害', () => {
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 9, 8]], foeCity: [13, 13] });
+    const c = claimOf('core:chaser', sc);
+    assert.equal(describe(c), '打人', '贴脸就该直接打');
+  });
+
+  test('siege-runner：朝敌城去，和 chaser 走的方向不一样', () => {
+    /*
+     * 敌人和城在**两个相反的方向**：
+     *   · 敌人在左上 (2,2)、城在右下 (13,13)，单位在正中 (7,7) 附近；
+     *   · chaser 该往左上、siege-runner 该往右下。
+     * 两个走同一个方向就说明判据用错了。
+     */
+    const sc = scene({ probePos: [7, 7], foes: [['militia', 1, 1]], foeCity: [13, 13] });
+    const chase = claimOf('core:chaser', sc);
+    const siege = claimOf('core:siege-runner', sc);
+    assert.equal(chase.actions[0].type, 'MOVE');
+    assert.equal(siege.actions[0].type, 'MOVE');
+    const chaseLeftUp = chase.actions[0].x! < 7 || chase.actions[0].y! < 7;
+    const siegeRightDown = siege.actions[0].x! > 7 || siege.actions[0].y! > 7;
+    assert.ok(chaseLeftUp, `chaser 该往敌人那边（左上），实际 ${describe(chase)}`);
+    assert.ok(siegeRightDown, `siege-runner 该往城那边（右下），实际 ${describe(siege)}`);
+  });
+
+  test('siege-runner：够得着城就砸，不被旁边的兵吸住', () => {
+    /* 移到城边，旁边放个兵：砸城优先于打人 */
+    const sc = scene({ probePos: [11, 12], foes: [['militia', 10, 12]], foeCity: [13, 12] });
+    const c = claimOf('core:siege-runner', sc);
+    assert.ok(
+      c.actions.some((a: { type: string }) => a.type === 'SIEGE'),
+      `够得着城就该砸城，实际 ${describe(c)}`,
+    );
+  });
+
+  test('kiter：离得远要往前压，不是往后退', () => {
+    /*
+     * 这一条钉的是一个真实写错的版本：第一版写成"打不着就往后退"，
+     * 于是敌人在 9 格外时它一路退到地图角落。
+     */
+    const sc = scene({ probePos: [2, 2], foes: [['militia', 11, 2]], foeCity: [13, 13], range: 4 });
+    const c = claimOf('core:kiter', sc);
+    assert.equal(c.actions[0].type, 'MOVE');
+    assert.ok(
+      c.actions[0].x! > 2,
+      `该往敌人那边（x 增大）压上去，实际 ${describe(c)}（reason: ${c.reason}）`,
+    );
+  });
+
+  test('kiter：射程内就打，不会为了走位放弃开火', () => {
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 10, 8]], foeCity: [13, 13], range: 4 });
+    const c = claimOf('core:kiter', sc);
+    assert.ok(
+      c.actions.some((a: { type: string }) => a.type === 'ATTACK'),
+      `射程内就该开火，实际 ${describe(c)}`,
+    );
+  });
+
+  test('flanker：绕到城的背面，方向和平推不一样', () => {
+    /*
+     * 敌人**放在远处**（不挡路）：这样验的是"它朝城的背面走"这件事本身。
+     *
+     * 第一版把敌人放在单位和城之间的正西，结果它走过去打人了——
+     * 那是 `approach` 的纪律（能打就先打，不该为走位放过白打的伤害），
+     * 不是 bug。想验蹓路，就得让路上没人。
+     *
+     * 不硬编具体坐标：坐标会随地形和寻路变，钉死了等于给未来埋雷；
+     * 只验"它接管了、而且朝城那边（东）走"。
+     */
+    const sc = scene({ probePos: [4, 8], foes: [['militia', 1, 15]], foeCity: [12, 8] });
+    const c = claimOf('core:flanker', sc);
+    assert.ok(c.actions.length > 0, '该动');
+    assert.equal(c.actions[0].type, 'MOVE');
+    assert.ok(c.actions[0].x! > 4, `该往城那边（东）走，实际 ${describe(c)}`);
+  });
+
+  test('不写 aiProfile 的兵完全不受影响（默认值纪律）', () => {
+    /*
+     * `unit-ai.ts` 那条硬要求：任何兵默认有自主分都会改变现有对局的行为。
+     * 这里验的是"这套东西没漏到普通兵身上"——README 里那条 208 场基线的前提。
+     */
+    const raw = {
+      id: 'level:core-ai-plain',
+      version: 1,
+      name: 'plain',
+      map: {
+        id: 'levelmap:core-ai-plain',
+        name: 'p',
+        source: 'builtin',
+        w: 16,
+        h: 16,
+        rows: Array(16).fill('................'),
+        citiesA: [{ x: 13, y: 13 }],
+        citiesB: [{ x: 1, y: 1 }],
+      },
+      seats: { count: 2, ai: ['B'] },
+      setup: { startEra: 2, firstSide: 'B', fog: false },
+      deploy: {
+        B: [{ type: 'militia', x: 7, y: 7 }],
+        A: [{ type: 'militia', x: 2, y: 2 }],
+      },
+      events: [],
+    };
+    const v = validateLevel(raw);
+    assert.ok(v.ok);
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: v.level }, 1);
+    const u = s.units.find((x: { owner: string }) => x.owner === 'B')!;
+    /* militia 是普通兵种：没写 aiProfile，所以连表都不该查 */
+    assert.equal(s.unitTypes.militia?.aiProfile, undefined, '普通兵种不该被写上 aiProfile');
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

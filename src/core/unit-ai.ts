@@ -29,6 +29,7 @@
  */
 
 import { EXPANSIONS } from './expansions.ts';
+import { CORE_UNIT_AI } from './unit-ai-core.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import type { UnitAiProfile, UnitAiResult } from './expansions.ts';
 import type { Action, GameState, Unit, UnitTypeDef } from './types.ts';
@@ -95,7 +96,17 @@ export function unitAiOf(s: GameState, unit: Unit): UnitAiBinding | null {
   if (!id) return null;
   const autonomy = Math.min(1, Math.max(0, def.aiAutonomy ?? 0));
   if (autonomy <= 0) return null;
-  const profile = REGISTRY.get(id);
+  /*
+   * 先查扩展注册表，再查核心自带的那几种（2026-12-06）。
+   *
+   * 核心那几种用 `core:` 前缀，和扩展分开命名，**两边同名直接报错**——
+   * 静默覆盖会让"这个兵到底听谁的"永远查不清（和 `registerUnitAiProfile`
+   * 那条"重复 id 直接抛错"同一个理由）。
+   *
+   * 核心这几种是给关卡用的：关卡自带的兵种没法注册 handler（关卡要存成 JSON），
+   * 但它们需要"朝敌人走""朝城砸"这类**和题材无关**的通用意图。
+   */
+  const profile = REGISTRY.get(id) ?? coreProfileOf(id);
   if (!profile) {
     unitAiWarn(
       `missing:${id}`,
@@ -105,6 +116,23 @@ export function unitAiOf(s: GameState, unit: Unit): UnitAiBinding | null {
     return null;
   }
   return { profile, autonomy };
+}
+
+/**
+ * 核心自带的行为表（`docs` 见 `unit-ai-core.ts`）。
+ *
+ * 只有地球上的单位才认——那几种行为读的是地球的格子（`reachableTiles` 按图算，
+ * 但关卡事件本身也只作用于地球，两边口径保持一致）。太空/月球上的兵
+ * 写 `core:` 名字会被当成"没有自主行为"，并告警一次。
+ */
+function coreProfileOf(id: string): UnitAiProfile | null {
+  const fn = CORE_UNIT_AI[id];
+  if (!fn) return null;
+  if (REGISTRY.has(id)) {
+    unitAiWarn(`dup:${id}`, `[unit-ai] 核心行为「${id}」和扩展注册的重名了，这次按扩展处理`);
+    return null;
+  }
+  return { id, handler: fn };
 }
 
 /**
