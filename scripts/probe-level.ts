@@ -70,6 +70,50 @@ for (const def of allLevels()) {
   const aOk = res.level.map.citiesA.length > 0 || cityless.has('A');
   const bOk = res.level.map.citiesB.length > 0 || cityless.has('B');
   check(aOk && bOk, `${def.id} 非无城席位各有城`);
+
+  /*
+   * ★ `assassinate` 要打的兵种，必须真的会被部署上去（2026-12-06）。
+   *
+   * 踩过：1-2「别硬拼」的敌方从骠骑兵换成骑士，`deploy` 改了、`goals` 忘了改。
+   * 结果是场上根本没有骠骑兵 → `singleGoalWinner` 里
+   * `stillThere` 恒为 false → **第一手就判玩家赢**。
+   *
+   * 引擎里那条"兵种不在 `unitTypes` 里就不算"的防护拦不住这个：
+   * 骠骑兵是注册过的兵种，`unitTypes` 里有它，只是这张关没摆。
+   *
+   * 所以在这里从**关卡数据**（deploy + 刷兵事件）里数一遍：
+   * 这个兵种到底有没有可能出现在场上。
+   */
+  const lv = res.level;
+  const deployed = new Set<string>();
+  for (const seat of Object.keys(lv.deploy ?? {}) as Array<'A' | 'B' | 'C' | 'D'>) {
+    for (const d of lv.deploy?.[seat] ?? []) deployed.add(d.type);
+  }
+  /* 刷兵事件也算——事件里刷出来的兵同样会上场 */
+  const walk = (list: unknown[]): void => {
+    for (const act of list as Array<Record<string, unknown>>) {
+      if (!act || typeof act !== 'object') continue;
+      if (act.kind === 'spawn') {
+        for (const u of (act.units as Array<{ type?: string }>) ?? []) {
+          if (u?.type) deployed.add(u.type);
+        }
+      }
+      if (Array.isArray(act.then)) walk(act.then);
+      if (Array.isArray(act.else)) walk(act.else);
+      if (Array.isArray(act.do)) walk(act.do);
+    }
+  };
+  for (const ev of lv.events ?? []) walk([ev]);
+
+  for (const goal of lv.goals ?? []) {
+    if (goal.kind !== 'assassinate' || !goal.unitType) continue;
+    check(
+      deployed.has(goal.unitType),
+      `${def.id} 斩首要打的「${goal.unitType}」确实会被部署上场`,
+      `场上永远不会有这个兵种 → 第一手就判 ${goal.winner} 赢（` +
+        `这一关实际没得打）。部署表里有：${[...deployed].join('、') || '（空）'}`,
+    );
+  }
 }
 
 /*
