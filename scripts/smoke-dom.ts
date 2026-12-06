@@ -11406,7 +11406,7 @@ check('左侧三页：关卡 / 战役 / 编辑器', () => {
   );
 });
 
-check('「关卡」栏：自由对局 + 按章分组（新手教学 / 主线），支线单独一组', () => {
+check('「关卡」栏：按章分组（新手教学 / 主线），支线单独一组，顶上没有「自由对局」', () => {
   click('[data-tab="levels"]');
   const body = doc.querySelector('.modal-body') as HTMLElement;
   /*
@@ -11416,10 +11416,19 @@ check('「关卡」栏：自由对局 + 按章分组（新手教学 / 主线）�
   const folds = [...body.querySelectorAll<HTMLElement>('[data-fold]')].map((el) => el.dataset.fold);
   assert.deepEqual(folds, ['tutorial', 'main', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
 
-  // 自由对局：单独一张卡，不在任何章里
-  const freeCard = body.querySelector<HTMLElement>('.map-card[data-level=""]');
-  assert.ok(freeCard, '「自由对局」应该还在');
-  assert.ok(!freeCard.closest('[data-chapter]'), '自由对局不该被塞进某一章里');
+  /*
+   * 2026-12-06：顶上那张「自由对局」卡删掉了。
+   *
+   * 它本来就是"清掉关卡 + 跳到战役页"，和左侧「战役」选项卡完全重叠，
+   * 却摆在关卡页最上面，看着像第一关，点下去整页切走。
+   * 现在"点战役 = 自己定规则"这一条只走导航，关卡页第一眼就是新手教学章。
+   */
+  assert.ok(
+    !body.querySelector('.map-card[data-level=""]'),
+    '关卡页不该再有「自由对局」那张卡',
+  );
+  const firstFold = body.querySelector<HTMLElement>('[data-fold]');
+  assert.equal(firstFold?.dataset.fold, 'tutorial', `关卡页第一块应该是新手教学章，实际 ${firstFold?.dataset.fold}`);
 
   // 新手章：4 个节点，按教学顺序（2026-12-05 定稿，「别硬拼」搬去主线）
   /*
@@ -11626,6 +11635,8 @@ check('编辑器栏列出五张示例关，测试夹具不出现', () => {
 });
 
 check('选「孤城」：卡片有缩略图，说明写清几城、目标、有事件', () => {
+  // 孤城是示例关，在「编辑器」栏里
+  click('[data-tab="editor"]');
   click('[data-level="level:lone-city"]');
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
   assert.ok(body.includes('胜利条件'), `要写清怎么算赢，实际：${body.slice(0, 240)}`);
@@ -11636,20 +11647,25 @@ check('选「孤城」：卡片有缩略图，说明写清几城、目标、有�
   assert.ok(!!card?.querySelector('svg.map-thumb'), '关卡卡片要有缩略图');
 });
 
-check('选了关卡：战役页还在，点「确定」才弹出简报', () => {
+check('选了关卡：停在关卡页，点「确定」才弹出简报', () => {
   /*
    * 2026-11-17：简报从"一页"改成"一个窗口"。
    *
    * 以前选了关，侧栏那一项就从「战役」改名成「简报」、战役页整个被顶掉：
    * 玩家点错一关就再也找不到人数和时代，而且他完全可以一次都不看简报直接开打。
+   *
+   * 2026-12-06：**点「战役」选项卡现在会清关卡**（顶上那张「自由对局」卡删了，
+   * 这条路成了退关的唯一出口）。所以这条用例不能再"点战役页进去看"——
+   * 一进去关卡就没了。改成"选完关还停在关卡页"，看底部按钮对不对。
    */
-  click('[data-tab="battle"]');
-  /*
-   * 1) 战役页没被顶掉：数据收集那一块就是战役页的标志。
-   *    `[data-players]` 在关卡局里本来就不渲染（换成"这一关是 N 家"的说明），
-   *    所以不能拿它当判据。
-   */
-  assert.ok(doc.querySelector('[data-field="record"]'), '战役页不该被简报顶掉');
+  click('[data-tab="levels"]');
+  click('[data-tab="editor"]');
+  click('[data-level="level:lone-city"]');
+  // 1) 选完还停在编辑器页——没被顶掉，也没被送走
+  assert.ok(
+    doc.querySelector('[data-tab="editor"]')?.classList.contains('active'),
+    '选完关卡应当还停在原来那一页',
+  );
 
   // 2) 底部主按钮变成「确定」
   const footBtn = doc.querySelector<HTMLElement>('.start-foot [data-act="confirm-level"]');
@@ -11759,7 +11775,16 @@ check('换扩展：抽屉复用原来那份列表，锁定项写在上面', () =
   assert.ok(warnTag, '这一档要在条目上标出来');
   assert.ok((warnTag!.textContent ?? '').includes('变难'), '标签要写清楚是变难，不是禁用');
 
-  const briefText = doc.querySelector('.modal-body')?.textContent ?? '';
+  /*
+   * 这句提醒在**简报窗口**里（`expLockNote` 渲染在「这一关固定」那一块）。
+   *
+   * 2026-12-06：不能查 `.modal-body`——抽屉盖在简报上面，`.modal-body` 读到的是
+   * 抽屉底下那一层；选中关卡时留在编辑器页，那一层根本不是简报。
+   * 所以按窗口去查，结论才不会随"当前停在哪一页"漂。
+   */
+  const briefWin = doc.querySelector('[data-picker="brief"]');
+  assert.ok(briefWin, '这一段应当在简报窗口里');
+  const briefText = briefWin!.textContent ?? '';
   assert.ok(briefText.includes('明显变难'), '简报页也要提醒一句，实际：' + briefText.slice(0, 200));
   click('[data-act="exp-close"]');
   assert.equal(doc.querySelector('.exp-drawer'), null, '点关闭应该收起抽屉');
@@ -11785,18 +11810,25 @@ check('选「黄雀」：说清第三家要中途才登场', () => {
   assert.ok(body.includes('绿方'), '要指名是哪一家晚到');
 });
 
-check('已选关卡时点「自由对局」：清掉关卡并直接落到战役页', () => {
+check('已选关卡时点「战役」选项卡：清掉关卡并落到战役页', () => {
   /*
-   * 2026-11-17：以前点「自由对局」只清数据、不切页，玩家点完还站在关卡页，
-   * 得自己再点一次「战役」——那一步就是"想打自由对局要点很多次"的来源之一。
+   * 2026-12-06：以前这件事是关卡页顶上那张「自由对局」卡干的，那张卡已经删了。
+   * 现在"进战役页 = 我要自己定规则"由左侧导航承担——**它同时是退出已选关卡的
+   * 唯一显式出口**，所以离开这条路之前，这条用例必须还在。
    */
   click('[data-tab="editor"]');
   click('[data-level="level:lone-city"]');
   click('[data-tab="levels"]');
-  click('[data-level=""]');
+  click('[data-tab="battle"]');
   assert.ok(doc.querySelector('[data-players]'), '点完应当已经在战役页（有人数开关）');
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
   assert.ok(!body.includes('由关卡决定'), `关卡不该残留，实际：${body.slice(0, 160)}`);
+  /*
+   * 再回关卡页看一眼：关卡真的被清掉了，不是只是页面上看不见。
+   * 摘要里那行「关卡「孤城」」跟着消失，玩家能自己看到"关卡没了"。
+   */
+  const foot = doc.querySelector('.start-summary')?.textContent ?? '';
+  assert.ok(!foot.includes('关卡「'), `摘要里不该再有"关卡「"，实际：${foot}`);
 });
 
 check('简报窗口点「取消」：退回「关卡」栏，不把整个面板关掉', () => {
@@ -11828,8 +11860,13 @@ check('简报窗口点「取消」：退回「关卡」栏，不把整个面板�
 });
 
 check('切回「自由对局」：人数开关回来，关卡不残留', () => {
+  /*
+   * 2026-12-06：那张「自由对局」卡删了之后，"切回自由对局"就是"点战役选项卡"——
+   * 上一条已经验过一次；这里连着来回切两趟，钉住"反复切换不会出怪状态"。
+   */
   click('[data-tab="levels"]');
-  click('[data-level=""]');
+  click('[data-tab="battle"]');
+  click('[data-tab="levels"]');
   click('[data-tab="battle"]');
   assert.ok(doc.querySelector('[data-players]'), '自由对局下应该有人数开关');
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
@@ -11866,7 +11903,7 @@ check('开局后顶栏常驻一行关卡目标', () => {
 openSetup();
 await wait(40);
 click('[data-tab="levels"]');
-click('[data-level=""]');
+// 2026-12-06：顶上那张「自由对局」卡删了，退出关卡改走「战役」选项卡
 click('[data-tab="battle"]');
 // 顺手点「双人热座」：这一条要验的是顶栏，不是 AI；而且没有 AI 就没有后台定时器，
 // 测试进程能干净地自己退出（否则会挂住，被外层杀掉）

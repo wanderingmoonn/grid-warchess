@@ -1379,15 +1379,6 @@ export function openSetupPanel(
                 }</span>
               </div>
               <div class="map-gallery">
-                ${
-                  kind === 'story'
-                    ? `<button type="button" class="map-card ${levelOn ? '' : 'active'}" data-level="" title="自己定所有设置">
-                  <span class="map-card-thumb is-random">自由</span>
-                  <b>自由对局</b>
-                  <i>自己选地图和对手</i>
-                </button>`
-                    : ''
-                }
                 ${presets.map(levelCard).join('')}
               </div>
               <div class="field-hint">${
@@ -1699,20 +1690,17 @@ export function openSetupPanel(
         </section>`;
       };
 
+      /*
+       * ── 关卡页第一眼就是第一章（2026-12-06） ─────────────────────────
+       *
+       * 以前顶上挂着一张「自由对局」卡，点它就是"清掉关卡 + 跳到战役页"。
+       * 那张卡看着像第一关，点下去整页切走，玩家以为是点错了。
+       *
+       * 现在这条路走左侧导航：**点「战役」＝我要自己定规则，关卡顺手清掉**。
+       * 只留一个入口，关卡页最上面直接是「新手教学」章。
+       * 想退出已选的关卡也还是同一个动作——不用再另外找出口。
+       */
       const levelsTabView = `
-        <section class="field">
-          <div class="field-label">
-            自由对局
-            <span class="field-hint">自己选地图、人数和对手</span>
-          </div>
-          <div class="map-gallery">
-            <button type="button" class="map-card ${levelOn ? '' : 'active'}" data-level="" title="自己定所有设置">
-              <span class="map-card-thumb is-random">自由</span>
-              <b>自由对局</b>
-              <i>自己选地图和对手</i>
-            </button>
-          </div>
-        </section>
         ${CHAPTERS.map(chapterBlock).join('')}
 
         ${
@@ -1937,7 +1925,7 @@ export function openSetupPanel(
                     : `<h2>${compact ? '设置对局' : '战役'}</h2>`
                   : tab === 'levels'
                     ? `<h2>关卡</h2>
-                       <p>选择关卡，或开始自由对局。</p>`
+                       <p>选择关卡。</p>`
                     : `<h2>编辑器</h2>
                        <p>创建关卡与地图。</p>`
               }
@@ -2148,6 +2136,25 @@ export function openSetupPanel(
         // 白名单要跟着导航一起长：新加的页漏在这里，点了会掉回「战役」
         const next = t === 'levels' ? 'levels' : t === 'editor' ? 'editor' : 'battle';
         if (next === tab) return;
+        /*
+         * **进「战役」页 = 我要自己定规则，关卡清掉**（2026-12-06）。
+         *
+         * 以前这件事是关卡页顶上一张「自由对局」卡干的，那张卡已经删了。
+         * 现在只剩这一个入口，**它同时是"退出已选关卡"的唯一显式出口**——
+         * 所以要在这里清，而不是只切页。
+         *
+         * 为什么必须清而不是留着：战役页一显示关卡局的只读配置（人数"由关卡决定"、
+         * 尺寸锁死），玩家站在这儿却改不了，还得想办法回关卡页退关。
+         * 清掉之后战役页就是它本来的样子——一份能随便改的自由对局设置。
+         *
+         * 清空走 `applyLevelToConfig(config, null)`，和原来那个按钮同一条路：
+         * 关卡带进来的地图、兵力、时代都由它统一还原，不在这里手写第二份。
+         */
+        if (next === 'battle') {
+          Object.assign(config, applyLevelToConfig(config, null));
+          expDrawerOpen = false;
+          briefOpen = false;
+        }
         tab = next;
         resetScroll = true;
         paint();
@@ -2259,20 +2266,18 @@ export function openSetupPanel(
          * 原来这里只查它，于是点云端卡片永远查到 null → 被当成"自由对局"，
          * 玩家点了半天等于没选（2026-11-16 用户报的就是这个）。
          * 云端关卡去缓存里补一次；`cloud:` 前缀保证不会和本机关卡撞 id。
+         *
+         * **查不到（`picked` 为 null）只可能意味着关卡数据坏了**——2026-12-06 删掉
+         * 「自由对局」那张 `data-level=""` 卡之后，界面上再没有"点了等于取消"的按钮。
+         * 所以这里不做任何补救（不切页、不清关卡），当成没点处理，别顺手把人送走。
          */
         const picked = id
           ? (allLevels().find((l) => l.id === id) ?? cachedCloudLevels().find((l) => l.id === id) ?? null)
           : null;
+        if (!picked) return;
         Object.assign(config, applyLevelToConfig(config, picked));
         // 换了关，抽屉里「这一关锁定哪些包」已经变了，收起来重新看
         expDrawerOpen = false;
-        /*
-         * 点「自由对局」不只是清掉关卡——它同时是"我要自己定规则"的意思，
-         * 所以顺手把页面切回战役页。以前只清数据不切页，玩家点完还站在关卡页，
-         * 得自己再点一次「战役」才知道发生了什么（2026-11-17 实机反馈：
-         * "想打自由对局要点很多次"）。
-         */
-        if (!picked) tab = 'battle';
         paint();
         /*
          * **双击直接进简报**（2026-12-05，用户提的）。
