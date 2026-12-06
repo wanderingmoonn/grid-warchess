@@ -136,6 +136,41 @@ export function run() {
     });
   });
 
+  test('★ 战报被裁（下标全部平移）之后，看过的卡不会再弹', () => {
+    /*
+     * 2026-12-06，用户报的：「card 动作要么不出现，要么出现在错误的位置」。
+     *
+     * 根因：卡片 key 的结尾拼了这条战报在 `state.log` 里的**下标**。
+     * 而 `rules.ts` 里战报超过 120 条就 `splice(0, len-120)` 切掉最老的，
+     * 一切，所有下标整体往前平移 → key 全变 → 看过的重新弹、
+     * 没看的可能和旧 key 撞上而永远不弹。
+     *
+     * 这一条钉住：**同一个关卡、同一回合、同一句话，无论它在数组的哪个位置，
+     * key 都必须一样。**
+     */
+    withFakeStorage(() => {
+      const card = (turn: number, text: string) =>
+        ({ turn, player: 'A', text, open: true, system: true, card: { title: 'T' } }) as never;
+      const filler = (n: number, tag: string) =>
+        Array.from({ length: n }, (_, i) => ({ turn: 1, player: 'A', text: `${tag}${i}`, open: true, system: true }) as never);
+      const at = (log: unknown[]) => ({ log, config: { level: { id: 'level:x' } } }) as never;
+
+      const cardEntry = card(3, '守住城门');
+      /* 同一条卡放在两个差很远的下标上，key 必须一致 */
+      const logA = [...filler(5, 'a'), cardEntry];
+      const logB = [...filler(80, 'b'), cardEntry];
+      const keyA = nextUnseenCard(at(logA))?.key;
+      const keyB = nextUnseenCard(at(logB))?.key;
+      assert.ok(keyA, '该挑得到');
+      assert.equal(keyA, keyB, '同一条卡换个下标必须还是同一个 key（不然裁剪之后会乱弹）');
+
+      /* 看过之后，两个位置都不该再弹 */
+      markCardSeen(keyA!);
+      assert.equal(nextUnseenCard(at(logA)), null, '看过的卡不该因为下标变了又弹一次');
+      assert.equal(nextUnseenCard(at(logB)), null, '同上');
+    });
+  });
+
   test('同一张卡在两张关里算两张', () => {
     withFakeStorage(() => {
       const mk = (id) => matchOf([{ id: 'c1', when: { kind: 'turn', at: 1 }, do: [{ kind: 'card', text: '援军到了' }] }], id);

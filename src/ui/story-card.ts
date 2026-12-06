@@ -49,10 +49,13 @@ export function nextUnseenCard(state: GameState): StoryCard | null {
   const log = state.log;
   if (!log || log.length === 0) return null;
   const seen = loadSeen();
-  for (let i = 0; i < log.length; i += 1) {
-    const entry = log[i]!;
+  /*
+   * 遍历用 `for...of`、不取下标——**下标不该参与任何判断**
+   * （见 `cardKey` 那段注释：`log` 会被裁，下标会平移）。
+   */
+  for (const entry of log) {
     if (!entry.card) continue;
-    const key = cardKey(state, entry, i);
+    const key = cardKey(state, entry);
     if (seen.has(key)) continue;
     return { key, title: entry.card.title, text: entry.text, highlight: entry.card.highlight };
   }
@@ -102,20 +105,30 @@ function loadSeen(): Set<string> {
  * 带**关卡 id**：同一句"援军到了"在两张关里是两张不同的卡。
  * 带**文本**：作者在中间插一句不会让后面的全部错位成"看过了"。
  * 带**回合**：同一关里重复触发的卡（`repeat`）能各弹一次。
+ *
+ * ── 绝对不掺 `log` 的下标（2026-12-06 修的就是这个）──────────────
+ *
+ * 原来结尾拼了一个 `index`（这条战报在 `state.log` 里的位置）。看着无害，
+ * 但 **`state.log` 会被裁**：`rules.ts` 里超过 120 条就
+ * `splice(0, len-120)` 切掉最老的。一切，所有下标整体往前平移，
+ * 于是：
+ *   · 已经看过的卡 → key 变了 → **重新弹一遍**；
+ *   · 还没看的卡 → key 也变了 → 可能和旧 key 撞上 → **永远不弹**。
+ * 用户看到的正是"要么不出现，要么出现在错误的位置"。
+ *
+ * 现在只用**内容**做键：同一关、同一回合、同一句话 = 同一张卡。
+ * 代价是"同一回合里同一句话触发两次"会只弹一张——那种情况本来也分不清，
+ * 宁可少弹一张，也不要乱弹。
  */
-function cardKey(state: GameState, entry: LogEntry, index: number): string {
+function cardKey(state: GameState, entry: LogEntry): string {
   const level = state.config.level?.id ?? 'free';
-  /*
-   * 不用 `index` 做主键，只拿它做"同回合同一句话出现两次"时的区分后缀。
-   * 用短哈希而不是整段文本：键会写进 localStorage，长文本没必要全存。
-   */
+  /* 用短哈希而不是整段文本：键会写进 localStorage，长文本没必要全存 */
   const seed = `${level}|${entry.turn}|${entry.text}`;
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) {
     hash = (hash * 31 + seed.charCodeAt(i)) | 0;
   }
-  // 同一条事件在同一回合触发了两次（少见）：靠 index 区分
-  return `${level}:${entry.turn}:${(hash >>> 0).toString(36)}:${index}`;
+  return `${level}:${entry.turn}:${(hash >>> 0).toString(36)}`;
 }
 
 /**

@@ -2640,19 +2640,112 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
  */
 .chapter-field { margin-top: 6px; }
 
-.chapter-track {
-  display: flex;
-  align-items: stretch;
-  gap: 0;
+/* ── 一章的路线图（2026-12-06 第三版：网格坐标系）──────────────────
+ *
+ * 结构：
+ *   .chapter-map                 grid 容器（--cols 由渲染层给）
+ *     .chapter-wires             连线层，铺满整格
+ *       .chapter-wire            一条折线（SVG polyline）
+ *         .chapter-wire-line     折线本体
+ *     .chapter-slot              一个格位
+ *       .chapter-node            卡片
+ *
+ * 为什么是 grid：数据里本来就有 `{col, row}`。前两版用流式布局（平铺 / flex-wrap）
+ * 去凑一棵树，永远对不齐——流式布局没有"第几列"的概念。
+ *
+ * 三条来自用户的要求，全部由这一版满足：
+ *   · 同列的关必须对齐      → grid-column 由数据决定
+ *   · 关卡多了要能横向滚    → 外层 overflow-x，宽度按最大 col 撑开
+ *   · 有几层分支就高几倍    → grid-auto-rows，行数自动等于最大 row+1
+ */
+.chapter-map {
+  /* 高度由渲染层算好写进 inline style（行数可能带小数，算不准就让内容撑） */
+  --node-w: 100px;
+  /* 2026-12-06 翻倍：16 → 32。原来折线和卡片挤在一起（用户说线和关卡重合了） */
+  --col-gap: 32px;
+  --row-h: 124px;
+  --gap-y: 20px;
+  /* 列步长：一格卡片的宽度 + 列间隙。连线端点全按它算 */
+  --step: calc(var(--node-w) + var(--col-gap));
+
   /*
-   * 横向滚动而不是换行：一条链被折成两行，连线就断了，看起来像两条并行的路。
-   * 宁可让玩家左右滑，也不要把结构画错。
+   * 改成**绝对定位的舞台**（2026-12-06）：每个格位由渲染层给 left/top。
+   *
+   * 为什么不再用 grid：每列均匀分布之后，行号会出现 0.5 这种值
+   * （该列只有 1 个节点时它居中在两行之间），grid 的行是整数格，
+   * 表达不了半行。绝对定位可以。
+   */
+  position: relative;
+  display: block;
+  /*
+   * 横向滚动：关卡多了整片会变宽，让它滚而不是折行。
+   * 折行会把同一层拆散，那就又回到"对不齐"的老问题了。
    */
   overflow-x: auto;
-  padding: 4px 2px 10px;
-  /* 滚动条细一点，且不占高（Safari / Chrome 都认） */
+  overflow-y: visible;
+  padding: 4px 2px 6px;
   scrollbar-width: thin;
 }
+
+/* ── 连线层 ──────────────────────────────────────────────────────── */
+
+/*
+ * 铺满整个网格，**在卡片下面**（z-index 0 vs 卡片 1）。
+ *
+ * 为什么不把线挂在卡片上：挂卡片上就只能用 `left: 50%` 从卡片中心往下，
+ * 方向被写死成"朝右下方"。而 `2b → 上面那层的 4` 是**往上连**，
+ * 卡片挂不住这种线。
+ */
+.chapter-wires {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/*
+ * 一条折线（2026-12-06 第四版：从父卡片**右边中点** 到子卡片**左边中点**）。
+ *
+ * 为什么用 SVG `polyline` 而不是三块 `<span>`：
+ *   · 三块拼接容易出现 1px 缝隙——前两版"线断了"就是这么露的；
+ *   · 一条 polyline 天然连续，拐角用 `stroke-linejoin: round` 也圆润；
+ *   · 坐标只算一次（渲染层算好写进 `left/top/width/height` + points），
+ *     不用管三处对齐。
+ *
+ * 用户定的规则（原话）：「从前一个关卡的右边中点连折线到下 n 个关卡的左边中点」。
+ */
+.chapter-wire {
+  position: absolute;
+  pointer-events: none;
+  overflow: visible;
+  /*
+   * 不能加 `z-index: -1`：那会让线跑到卡片**后面**，被卡片背景盖住。
+   * 也不需要设正数——`.chapter-wires` 整层是 z-index 0，卡片是 1，
+   * 线在卡片下面、但格位之间的空白里看得见，正好。
+   */
+}
+
+.chapter-wire-line {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+
+
+/* ── 格位 ────────────────────────────────────────────────────────── */
+.chapter-slot {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  /* 宽高固定：连线端点是按这两个值算的，不能让它被内容撑变 */
+  width: var(--node-w);
+  height: var(--row-h);
+}
+
+
 
 .chapter-node {
   flex: 0 0 auto;
@@ -2660,11 +2753,14 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
    * 124px：名字最长的"攻下第一座城"是 6 个汉字，12px 字号大约 72px，
    * 加上左右 padding 12px 和缩略图边框，112 太挤（截图上看名字贴到了边）。
    */
-  width: 124px;
+  flex: 1 1 auto;
+  /* 宽度由格位决定（`--node-w`），卡片自己不再定宽——它必须和网格对齐 */
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px;
+  gap: 3px;
+  padding: 5px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--panel-2);
@@ -2678,7 +2774,13 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
 .chapter-node-thumb {
   display: block;
   width: 100%;
-  aspect-ratio: 1 / 1;
+  /*
+   * 从 1:1 改成 4:3（2026-12-06 用户："每个关卡卡片再方一些，现在过于长方形了"）。
+   *
+   * 缩略图是卡片里最高的一块。它要是正方形，卡片就是"一个方形 + 两行字"，
+   * 整体偏长；压扁一点之后卡片更接近方形，一行里也还能横着放下更多。
+   */
+  aspect-ratio: 4 / 3;
   border-radius: 6px;
   overflow: hidden;
   background-color: var(--panel-2);
@@ -2773,27 +2875,16 @@ button.chapter-node.is-done > i { color: var(--ok); }
 }
 .chapter-node.is-broken > i { color: var(--bad, #b8433a); }
 
-/* 节点之间的连线。竖线居中、两端各留一点空隙，别贴着卡片边框看成一体的 */
-.chapter-link {
-  flex: 0 0 auto;
-  align-self: center;
-  width: 18px;
-  height: 2px;
-  background: var(--line);
-  border-radius: 1px;
-  position: relative;
-}
-/* 末端一个小三角，表示"往这个方向走"。用 0 尺寸边框画，不用图片 */
-.chapter-link::after {
-  content: '';
-  position: absolute;
-  right: -1px;
-  top: 50%;
-  transform: translateY(-50%);
-  border-left: 5px solid var(--line);
-  border-top: 3px solid transparent;
-  border-bottom: 3px solid transparent;
-}
+/*
+ * 节点之间不再画连线（2026-12-06 第二版）。
+ *
+ * 第一版在相邻 DOM 之间插一段带箭头的横线。改成网格换行之后，
+ * "相邻"只对一行里的前几个成立，换行处会断——而且那时候箭头指向的
+ * 未必是真正的前置关（`flex-wrap` 是按宽度断的，不是按依赖断的）。
+ *
+ * 现在靠**位置和缩进**表达关系：同一行从左到右就是"往右推进"，
+ * 缩进的那一行就是"从上面分出来的"。不再有画错的连线。
+ */
 
 /* 空章（主线）：一句话说明，别留一大片空白 */
 .chapter-empty {

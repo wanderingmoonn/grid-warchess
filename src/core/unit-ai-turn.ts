@@ -113,15 +113,20 @@ function alreadyDone(u: Unit, action: Action): boolean {
   }
 }
 
-/** 一个席位的敌人 / 自己人（含同盟队友）。和 AI 内部那套口径一致 */
-function sidesOf(s: GameState, me: PlayerId): { foes: Unit[]; allies: Unit[] } {
+/**
+ * 一个席位的敌人 / 自己人（含同盟队友）。和 AI 内部那套口径一致。
+ *
+ * 另外带上 `visible`（这一方看得见的格子）：核心那几种行为要靠它区分
+ * "这片没敌人"和"这片我从没看过"——后者该去搜，前者该往别处走。
+ */
+function sidesOf(s: GameState, me: PlayerId, visible: ReadonlySet<number>): { foes: Unit[]; allies: Unit[]; visible: ReadonlySet<number> } {
   const foes: Unit[] = [];
   const allies: Unit[] = [];
   for (const seat of seatsOf(s)) {
     if (sameTeam(s, seat, me)) allies.push(...unitsOf(s, seat));
     else foes.push(...unitsOf(s, seat));
   }
-  return { foes, allies };
+  return { foes, allies, visible };
 }
 
 /**
@@ -159,7 +164,7 @@ function liveView(s: GameState, view: GameState, u: Unit): GameState {
  * 不给它看 AI 本来打算干什么。否则扩展会开始模仿 AI，
  * 那就又变回"AI 主导"了——这一层存在的意义正是反过来的。
  */
-function claimOf(s: GameState, view: GameState, u: Unit, sides: { foes: Unit[]; allies: Unit[] }): UnitClaim | null {
+function claimOf(s: GameState, view: GameState, u: Unit, sides: { foes: Unit[]; allies: Unit[]; visible: ReadonlySet<number> }): UnitClaim | null {
   const t = tableOf(s);
   /*
    * ── 缓存什么、不缓存什么（2026-12-01 实地跑出来的）─────────────
@@ -206,7 +211,7 @@ function reask(
   s: GameState,
   view: GameState,
   u: Unit,
-  sides: { foes: Unit[]; allies: Unit[] },
+  sides: { foes: Unit[]; allies: Unit[]; visible: ReadonlySet<number> },
   t: NonNullable<GameState['aiUnitClaims']>,
 ): UnitClaim | null {
   const def = view.unitTypes[u.type];
@@ -227,6 +232,7 @@ function reask(
     rejected: new Set(),
     foes: sides.foes,
     allies: sides.allies,
+    visible: sides.visible,
   });
   if (claim === null) return null;
   const rec: UnitClaim = { actions: claim.actions, reason: claim.reason };
@@ -268,8 +274,9 @@ function reask(
  */
 export function primeUnitClaims(s: GameState): void {
   const me = s.current;
-  const view = playerView(s, me, false, true).state;
-  const sides = sidesOf(view, me);
+  const pv = playerView(s, me, false, true);
+  const view = pv.state;
+  const sides = sidesOf(view, me, new Set(pv.visible));
   for (const u of view.units) {
     if (u.owner !== me || u.hp <= 0) continue;
     const real = s.units.find((x) => x.id === u.id) ?? u;
@@ -283,8 +290,9 @@ export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): 
    * 雾图：扩展只能看到 AI 能看到的那一份，不然 boss 会隔墙开大。
    * `.state` 才是被裁过的局面——`PlayerView` 外层是给界面用的。
    */
-  const view = playerView(s, me, false, true).state;
-  const sides = sidesOf(view, me);
+  const pv = playerView(s, me, false, true);
+  const view = pv.state;
+  const sides = sidesOf(view, me, new Set(pv.visible));
 
   for (const u of view.units) {
     if (u.owner !== me || u.hp <= 0) continue;

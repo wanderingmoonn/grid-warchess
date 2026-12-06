@@ -11530,6 +11530,148 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
   assert.ok(mainText.includes('守住渡口'), '主线第 1 关应该是「守住渡口」');
   assert.ok(mainText.includes('别硬拼'), '主线第 2 关应该是「别硬拼」');
   assert.ok(!mainText.includes('还没写完'), '主线有内容了，不该再说"还没写完"');
+  /*
+   * 第 2 章「铁器」五关（2026-12-06）。没打过任何主线关时它们全是锁着的，
+   * 所以只能验名字都在、而且**分叉的那两条路都画出来了**（不是串成一条链）。
+   */
+  for (const name of ['来路不明的人', '夺回城关', '守住城门', '两座城', '他们的大本营']) {
+    assert.ok(mainText.includes(name), `主线该画出「${name}」`);
+  }
+  const mainNodes = mainBlock.querySelectorAll('.chapter-node').length;
+  assert.equal(mainNodes, 7, `主线该画 7 个节点（2 关老关 + 5 关第 2 章），实际 ${mainNodes}`);
+
+  /*
+   * **分叉靠网格坐标表达**（2026-12-06，第三版）。
+   *
+   * 前两版失败的方式不一样，但根子一样——用流式布局凑一棵树：
+   *   · 第一版平铺列表：关卡一多横向溢出，分支挤在同一行；
+   *   · 第二版 flex-wrap：换行按宽度断，同层被拆散、对不齐。
+   *
+   * 现在 `spot = {col,row}` 直接当网格坐标用。下面钉住四件事：
+   *   ① 同列的节点 `grid-column` 相同（**这就是"对齐"的定义**）；
+   *   ② 分支节点在**下面那一行**（`grid-row` 更大）；
+   *   ③ 分叉处有连线，而且连线的**起止列对得上**；
+   *   ④ 有"从这里分出去"的小圆点，挂在分叉节点上。
+   */
+  {
+    const map = mainBlock.querySelector('.chapter-map');
+    assert.ok(map, '该有 .chapter-map');
+
+    const slots = [...mainBlock.querySelectorAll('.chapter-slot')] as HTMLElement[];
+    assert.ok(slots.length >= 7, `主线该有至少 7 个格位，实际 ${slots.length}`);
+
+    /*
+     * ① 位置：现在格位是**绝对定位**（`left/top` 是像素），不再是 `grid-row`。
+     *
+     * 为什么要改成绝对定位：每列均匀分布之后行号会出现 0.5
+     * （该列只有 1 个节点时它居中），grid 的行是整数格，表达不了半行。
+     *
+     * 验算用的常量：`--node-w` 100、`--col-gap` 32 → 步长 132；
+     * `--row-h` 124、`--gap-y` 20 → 行距 144。
+     *
+     * 主线 7 关分两"层"（rowSpan = 1）。按均匀分布：
+     *   · col3 有 2 个节点（「夺回城关」row0 +「守住城门」row1）
+     *     → 首尾贴边，落 0 和 1 → top 0 / 144
+     *   · 其他列各 1 个 → 居中 = 0.5 → top 72
+     */
+    const at = new Map<string, { col: number; top: number }>();
+    for (const slot of slots) {
+      const name = (slot.querySelector('.chapter-node b')?.textContent ?? '').trim();
+      at.set(name, {
+        col: parseFloat(slot.style.left || '0'),
+        top: parseFloat(slot.style.top || '0'),
+      });
+    }
+    const STEP = 132;
+    assert.equal(at.get('守住渡口')?.col, 0, '「守住渡口」该在第 0 列');
+    assert.equal(at.get('来路不明的人')?.col, 2 * STEP, '「来路不明的人」该在第 2 列（264px）');
+    /* ★ 分叉：两条岔路在**同一列**、**上下分开** */
+    assert.equal(at.get('夺回城关')?.col, 3 * STEP, '「夺回城关」该在第 3 列（396px）');
+    assert.equal(at.get('守住城门')?.col, 3 * STEP, '「守住城门」该和「夺回城关」同列（并排的两个选择）');
+    assert.equal(at.get('夺回城关')?.top, 0, '「夺回城关」落在这一列的上端');
+    assert.equal(at.get('守住城门')?.top, 144, '「守住城门」落在这一列的下端（行距 144）');
+    /* ★ 每列均匀分布：只有 1 个节点的列居中 */
+    assert.equal(at.get('守住渡口')?.top, 72, '只有 1 个节点的列该竖直居中（0.5 行 = 72px）');
+    /* 汇合回主线：第 5 列，居中 */
+    assert.equal(at.get('两座城')?.col, 4 * STEP, '「两座城」该在第 4 列（528px）');
+    assert.equal(at.get('两座城')?.top, 72, '「两座城」居中');
+
+    /* ③ 连线：分叉处该有，而且从第 3 列连到第 4 列 */
+    const wires = [...mainBlock.querySelectorAll('.chapter-wire')] as HTMLElement[];
+    assert.ok(wires.length >= 1, `分叉处该有连线，实际 ${wires.length} 条`);
+    /*
+     * 连线现在是一条 SVG `polyline`，坐标算成了具体像素。
+     *
+     * 步长 = `--node-w`(100) + `--col-gap`(32) = **132**。
+     * 卡片右边中点 x = `col*132 + 100`，再减掉 2px 余量：
+     *
+     *   col0 → 98    col1 → 230   col2 → 362   col3 → 494   col4 → 626
+     *
+     * 用户 2026-12-06：「相邻有解锁关系的全都连上」。
+     * 主线 7 关该有 **7 条**线，一条一条数得清：
+     *   守住渡口→别硬拼、别硬拼→来路不明的人、
+     *   来路不明的人→夺回城关、来路不明的人→守住城门（**分叉 2 条**）、
+     *   夺回城关→两座城、守住城门→两座城（**汇合 2 条**）、
+     *   两座城→他们的大本营。
+     *
+     * 两条岔路各连一条所以是 7 不是 6——**汇合处也是两条**。
+     *
+     * ★ 上一版这里只有 1 条：代码里有一句 `if (|row差| !== 1) continue`
+     *   （"只连相邻两层"），把直线推进的关卡全毙了——它们的 row 都相同、
+     *   差 0。这条断言就是为了钉住"别再退回去"。
+     */
+    const lefts = wires.map((w) => parseFloat(w.style.left || '0'));
+    assert.equal(wires.length, 7, `主线该有 7 条线（含分叉 2 条 + 汇合 2 条），实际 ${wires.length} 条：${lefts.join(' / ')}`);
+    for (const [col, expect] of [[0, 98], [1, 230], [2, 362]] as const) {
+      assert.ok(
+        lefts.includes(expect),
+        `该有一条从 col${col} 右边中点出发的线（left=${expect}），实际：${lefts.join(' / ')}`,
+      );
+    }
+    /*
+     * 分叉：col2 右边中点该出去**两条**（一条进「夺回城关」、一条进「守住城门」）。
+     * 这是"分叉"在图上的定义——同一个起点，两个终点。
+     */
+    assert.equal(
+      lefts.filter((x) => x === 362).length,
+      2,
+      `「来路不明的人」该分出去两条线，实际 ${lefts.filter((x) => x === 362).length} 条`,
+    );
+    /*
+     * 两种线都该有：
+     *   · **同一高度**的两关 → 2 个点（一条直线，"一关接一关"）；
+     *   · **高度不同**（分叉 / 汇合）→ 4 个点（右中 → 拐 → 拐 → 左中）。
+     *
+     * 均匀分布之后各是几条，一条一条数得清（行号：col3 的两个落 0 和 1，
+     * 其余列居中落 0.5）：
+     *
+     *   守住渡口(0.5) → 别硬拼(0.5)        直线
+     *   别硬拼(0.5)   → 来路不明的人(0.5)  直线
+     *   来路不明的人(0.5) → 夺回城关(0)     折线  ← 分叉
+     *   来路不明的人(0.5) → 守住城门(1)     折线  ← 分叉
+     *   夺回城关(0)   → 两座城(0.5)        折线  ← 汇合
+     *   守住城门(1)   → 两座城(0.5)        折线  ← 汇合
+     *   两座城(0.5)   → 他们的大本营(0.5)  直线
+     *
+     * 所以 3 条直线 + 4 条折线。
+     *
+     * ★ 注意别按"直觉"猜：均匀分布之前是 5 直线 + 2 折线，
+     *   之后变成 3 + 4——因为分支两侧的那几段都跨行了。数字变了是正常的。
+     */
+    const polys = [...mainBlock.querySelectorAll('.chapter-wire-line')].map(
+      (p) => (p.getAttribute('points') ?? '').trim().split(/\s+/),
+    );
+    const count = (n: number) => polys.filter((pts) => pts.length === n).length;
+    assert.equal(count(2), 3, `直线该有 3 条，实际 ${count(2)} 条：${polys.map((p) => p.length).join(' / ')}`);
+    assert.equal(count(4), 4, `折线该有 4 条（分叉 2 + 汇合 2），实际 ${count(4)} 条`);
+    assert.equal(polys.length, 7, `一共该有 7 条线，实际 ${polys.length} 条`);
+    /* 分叉小圆点按用户要求去掉了 */
+    assert.equal(
+      mainBlock.querySelectorAll('.chapter-fork-dot').length,
+      0,
+      '分叉小圆点已按用户要求移除',
+    );
+  }
   const clickable = [...mainBlock.querySelectorAll('[data-level]')];
   assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
   assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「守住渡口」');

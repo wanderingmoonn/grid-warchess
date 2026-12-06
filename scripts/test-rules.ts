@@ -467,6 +467,7 @@ import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
 import { run as runChapter } from './tests/chapter.test.ts';
 import { run as runStoryCard } from './tests/story-card.test.ts';
+import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
 import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
 import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
@@ -23767,6 +23768,8 @@ runAngledSmoke();
 runChapter();
 // 剧情卡片（`card` 事件动作 + 界面侧的去重/圈人）
 runStoryCard();
+// 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）
+runUnitAiCore();
   runRoguelike();
 
 console.log('\n搜打撤：装备与 3 格');

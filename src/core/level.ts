@@ -43,6 +43,12 @@ import { build as tutorialBuild } from './tutorial-build.ts';
 import { supply as tutorialSupply } from './tutorial-supply.ts';
 import { mainFord } from '../levels/main-01-ford.ts';
 import { mainCounter } from '../levels/main-02-counter.ts';
+/* 第 2 章「铁器」五关（2026-12-06）。2a / 2b 是二选一的两条岔路 */
+import { mainCh2Recon } from '../levels/main-ch2-01-recon.ts';
+import { mainCh2Assault } from '../levels/main-ch2-02a-assault.ts';
+import { mainCh2Hold } from '../levels/main-ch2-02b-hold.ts';
+import { mainCh2Duel } from '../levels/main-ch2-03-duel.ts';
+import { mainCh2Stronghold } from '../levels/main-ch2-04-stronghold.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
@@ -57,6 +63,32 @@ export interface DeployUnit {
   type: string;
   x: number;
   y: number;
+  /**
+   * **这一个兵**的单兵行为，覆盖兵种上写的那个（2026-12-06）。
+   *
+   * 用途：同一波兵要各干各的——「三个正面冲门、两个绕后偷经济」。
+   * 兵的 `type` 一样，但按兵种只能给一个行为，所以得落到单位上。
+   *
+   * ── 为什么不加字段到 `Unit`，而是塞 `custom` ────────────────────
+   *
+   * `Unit.custom` 就是"只存不读、只透传"的口袋，引擎永远不会解释它——
+   * 加一个 `Unit.aiProfile` 等于核心开始认识"AI"这个概念，
+   * 而那正是这次要避免的（核心里已经有 `aiUnitClaims` 这类运行时记录，
+   * 那些是**跑起来才有**的，这是**配置**，两件事）。
+   *
+   * 落进局面时它变成 `unit.custom.unitAiProfile`，读的地方只有 `unit-ai.ts`。
+   *
+   * 不写 = 听兵种的（`UnitTypeDef.aiProfile`）；两者都不写 = 不接管。
+   */
+  aiProfile?: string;
+  /**
+   * 这一个兵的自主分，语义同 `UnitTypeDef.aiAutonomy`（0~1，不写＝听兵种的）。
+   *
+   * **和 `aiProfile` 一起写**：只写 profile 不写这个，自主分还是兵种的那个，
+   * 而兵种可能压根没写（= 0）——那时这个覆盖就是空的，查起来很费劲。
+   * 校验会拦这种写法。
+   */
+  aiAutonomy?: number;
 }
 
 /**
@@ -611,6 +643,32 @@ export interface LevelSeats {
    * 这一条是整套里最省事的表达方式：不用发明"中立阵营"，只是让某一席**晚一点上班**。
    */
   hidden?: PlayerId[];
+  /**
+   * **这一席的城市不许升级时代**（2026-12-06）。
+   *
+   * 用来表达"他们抢来什么城就用什么城，自己升不上去"——主线第 2 章那伙人的
+   * 核心设定。写在这一席的任何一座城上都不许升，玩家那几家不受影响。
+   *
+   * ── 为什么必须放在规则层，而不是调 AI ────────────────────────
+   *
+   * AI 的升级评分里有一条"落后就要补课"（对手时代更高就 +26 分），
+   * 它的本意是"AI 别被科技甩开"——但和"他们永远升不上去"直接冲突。
+   * 光调 AI 参数改不掉这条（那是评分表里的一行，不是倾向）。
+   *
+   * 而单兵 AI 的接管层**明确管不到这一层**：`unit-ai-turn.ts` 的白名单挡掉了
+   * 招募 / 升级 / 结束回合，那些是席位级的决定。所以这条只能落在这里。
+   *
+   * ── 为什么不是"整关禁升级" ────────────────────────────────────
+   *
+   * 主线的设定是"**他们**不会升级"，玩家当然能升——而"升级"恰恰是第 2 章
+   * 要教的东西。所以按席位写，不按关写。
+   *
+   * ── 对 AI 没有副作用 ──────────────────────────────────────────
+   *
+   * AI 试走时拿到的是"动作被拒"，然后选下一个最好的（造兵 / 走位）。
+   * 那条路和"钱不够升不起"完全同一条，AI 天天在走，不会卡住。
+   */
+  noUpgrade?: PlayerId[];
 }
 
 /**
@@ -3064,6 +3122,12 @@ export const LEVELS: LevelDef[] = [
    */
   mainFord,
   mainCounter,
+  /* ── 第 2 章「铁器」（2026-12-06）── */
+  mainCh2Recon,
+  mainCh2Assault,
+  mainCh2Hold,
+  mainCh2Duel,
+  mainCh2Stronghold,
 ];
 
 /**
@@ -3285,10 +3349,18 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   const seats = normalizeSeats(obj.seats, map, errors);
   const expansions = normalizeExpansions(obj.expansions, errors);
   const deploy = normalizeDeploy(obj.deploy, map, seats, errors);
-  const events = normalizeEvents(obj.events, map, seats, errors);
+  /*
+   * `units` 要排在 `events` 前面（2026-12-06）。
+   *
+   * 事件里的 `card.highlight` 会圈一个兵种，校验时要去兵种表里核对。
+   * 原来只认全局 `UNIT_TYPES`，于是**关卡自带的兵种（`summonedOnly` 那种首领）
+   * 圈不了自己**——报"没这个兵种"，而它明明就在同一份数据里。
+   * 把顺序换一下、把这一关的兵种传进去，就能认了。
+   */
+  const units = normalizeLevelUnits(obj.units, errors);
+  const events = normalizeEvents(obj.events, map, seats, errors, units);
   const goals = normalizeGoals(obj.goals, map, seats, errors);
   const setup = normalizeSetup(obj.setup, seats, errors);
-  const units = normalizeLevelUnits(obj.units, errors);
   const banUnits = normalizeBanUnits(obj.banUnits, errors);
   const aiTuning = normalizeAiTuning(obj.ai, errors);
   if (errors.length > 0) return { ok: false, errors };
@@ -3464,7 +3536,35 @@ function normUnits(
       continue;
     }
     taken.add(key);
-    units.push({ type, x, y });
+    /*
+     * 单个兵的 AI 覆盖（2026-12-06）。
+     *
+     * `aiProfile` 和 `aiAutonomy` **必须一起写**：只写 profile 的话，
+     * 自主分还是兵种那个，而兵种可能没写（= 0），于是覆盖静默无效——
+     * 那种"写了却没生效"是这个代码库里最难查的一类 bug，直接拦掉。
+     */
+    const unit: DeployUnit = { type, x, y };
+    if (u.aiProfile !== undefined) {
+      const prof = typeof u.aiProfile === 'string' ? u.aiProfile.trim() : '';
+      if (!prof) {
+        errors.push(`${label}里的「${type}」(@${x},${y}) 写了 aiProfile 但是空的`);
+        continue;
+      }
+      const auto = Number(u.aiAutonomy);
+      if (!Number.isFinite(auto) || auto <= 0 || auto > 1) {
+        errors.push(
+          `${label}里的「${type}」(@${x},${y}) 写了 aiProfile 就必须一起写 aiAutonomy（0~1），` +
+            `否则自主分是兵种那个，覆盖会静默失效`,
+        );
+        continue;
+      }
+      unit.aiProfile = prof;
+      unit.aiAutonomy = auto;
+    } else if (u.aiAutonomy !== undefined) {
+      errors.push(`${label}里的「${type}」(@${x},${y}) 只写了 aiAutonomy 没写 aiProfile：这个覆盖没有意义`);
+      continue;
+    }
+    units.push(unit);
   }
   return units;
 }
@@ -3484,7 +3584,35 @@ const SEAT_ORDER = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
  * 反过来，**兵种存不存在**这里查不了（要等建局时的兵种表），那一条在 `createMatch`
  * 里处理：查不到就跳过那个兵并在战报里说一声，不炸整局。
  */
+/**
+ * 正在校验的这份关卡自带的兵种（`level.units`）。
+ *
+ * 为什么用模块级变量而不是一路传参：`card.highlight` 在
+ * `normalizeEvents → normalizeDoList → normalizeDo → branch` 四层深处，
+ * 为了一个"认不认得出这个兵种"给四层都加参数不划算，而且每加一层就多一个
+ * 忘了传的地方。校验是同步、单线程、一次一份的，用完就清，没有并发风险。
+ */
+let validatingLevelUnits: Record<string, UnitTypeDef> = {};
+
 function normalizeEvents(
+  raw: unknown,
+  map: FixedMap,
+  seats: LevelSeats | undefined,
+  errors: string[],
+  /** 这一关自带的兵种（`level.units`）。卡片圈兵种时要连它们一起认 */
+  levelUnits: Record<string, UnitTypeDef> = {},
+): LevelEvent[] | undefined {
+  /* 记下来给深层的 `normalizeDo` 用；本函数返回时恢复，别影响下一份 */
+  const prevUnits = validatingLevelUnits;
+  validatingLevelUnits = levelUnits;
+  try {
+    return normalizeEventsInner(raw, map, seats, errors);
+  } finally {
+    validatingLevelUnits = prevUnits;
+  }
+}
+
+function normalizeEventsInner(
   raw: unknown,
   map: FixedMap,
   seats: LevelSeats | undefined,
@@ -4118,7 +4246,7 @@ function normalizeDo(
       const h = a.highlight as Record<string, unknown>;
       if (h.kind === 'unitType') {
         const type = String(h.type ?? '');
-        if (!UNIT_TYPES[type]) {
+        if (!UNIT_TYPES[type] && !validatingLevelUnits[type]) {
           errors.push(`事件「${id}」的卡片要圈兵种「${type}」，但没这个兵种`);
           return undefined;
         }
@@ -4502,6 +4630,25 @@ function normalizeSeats(
     if (!hidden.includes(seat)) hidden.push(seat);
   }
 
+  /*
+   * 不许升级的席位（2026-12-06）。和 `ai` / `hidden` 同一套写法：
+   * 按席位名收，写了个这一局没坐人的席位就报错——静默忽略会让作者
+   * 以为设好了，而敌人照样升级。
+   */
+  const noUpgrade: PlayerId[] = [];
+  for (const raw of Array.isArray(obj.noUpgrade) ? obj.noUpgrade : []) {
+    const seat = String(raw).toUpperCase() as PlayerId;
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`不许升级的席位「${String(raw)}」不是有效席位（只能是 A~F）`);
+      continue;
+    }
+    if (!seated.includes(seat)) {
+      errors.push(`第 ${seat} 家被写成"不许升级"，但这一关没坐这一家`);
+      continue;
+    }
+    if (!noUpgrade.includes(seat)) noUpgrade.push(seat);
+  }
+
   return {
     count: count as 2 | 3 | 4,
     ...(Object.keys(cities).length > 0 ? { cities } : {}),
@@ -4510,5 +4657,6 @@ function normalizeSeats(
     ai,
     ...(hidden.length > 0 ? { hidden } : {}),
     ...(Object.keys(cityEra).length > 0 ? { cityEra } : {}),
+    ...(noUpgrade.length > 0 ? { noUpgrade } : {}),
   };
 }

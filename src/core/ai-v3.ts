@@ -8728,6 +8728,18 @@ function upgradeCandidate(s: GameState, city: City, mood?: AiMood, plan?: AiPlan
   // 花在一个必被拒绝的动作上——跑批时被拒动作要顺延，等于白丢一步。
   // （2026-11-22 从 main 的 ai-v2 同步过来）
   if (city.ruined) return null;
+  /*
+   * 关卡把这一席锁在"升不上去"（`seats.noUpgrade`，2026-12-06）。
+   *
+   * 规则层 `doUpgrade` 已经会拒，这里是同一个理由的前置版：**AI 不该把一次决策
+   * 花在一个必被拒绝的动作上**（上面"废墟不能升级"那条注释说的就是这件事——
+   * 被拒动作要顺延，等于白丢一步）。
+   *
+   * 实测：只靠规则层拒也能跑完一整局（239 个动作、0 次闲置），
+   * 但那是"试走一次被拒、再换下一个"的结果，白丢两次试走。
+   * 提前剔掉让 AI 连想都不想，逻辑和"钱不够"完全一样。
+   */
+  if (s.config.level?.seats?.noUpgrade?.includes(city.owner)) return null;
   const cost = upgradeCostOf(s, city);
   if (cost === null) return null;
   const gold = s.players[s.current].gold;

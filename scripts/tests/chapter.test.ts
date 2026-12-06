@@ -32,6 +32,11 @@ import {
 import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
 import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
 import { levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
+import type { LevelDef } from '../../src/core/level.ts';
+import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
+import { applyAction, isEliminated } from '../../src/core/rules.ts';
+import { playerView } from '../../src/core/fog.ts';
+import { aiNextAction } from '../../src/core/ai-v3.ts';
 
 /** 一个最小的内存版 Storage，形状和浏览器那个一样 */
 function memStorage(seed: Record<string, string> = {}): Storage {
@@ -517,6 +522,276 @@ export function run() {
         `主线节点「${node.title}」指向的 ${node.levelId} 应该真的存在`,
       );
     }
+  });
+
+  test('主线第 2 章：攻坚和守城是二选一，打完任一条都能进「两座城」', () => {
+    /*
+     * 2026-12-06：路线图第一次用真正的分叉 + `requiresAny`（"或"）。
+     *
+     * 验三件事：
+     *   ① 只通到「来路不明的人」时，两条岔路**都能点**（不是串成一条链）；
+     *   ② 汇合的「两座城」在两条都没打时**锁着**；
+     *   ③ 通**任意一条**就能开——这才是"或"，通两条也应该开。
+     */
+    const ch = chapterById('main');
+    const node = (id: string) => ch.nodes.find((n) => n.id === id)!;
+    const base = ['main-1', 'main-2', 'main-3'];
+
+    assert.equal(nodeState(ch, node('main-4'), new Set(base)), 'open', '攻坚该能点');
+    assert.equal(nodeState(ch, node('main-5'), new Set(base)), 'open', '守城该能点（不能被串在攻坚后面）');
+    assert.equal(nodeState(ch, node('main-6'), new Set(base)), 'locked', '两条都没打，汇合点该锁着');
+
+    assert.equal(
+      nodeState(ch, node('main-6'), new Set([...base, 'main-4'])),
+      'open',
+      '只打了攻坚，也该能进两座城',
+    );
+    assert.equal(
+      nodeState(ch, node('main-6'), new Set([...base, 'main-5'])),
+      'open',
+      '只打了守城，也该能进两座城',
+    );
+    assert.equal(
+      nodeState(ch, node('main-6'), new Set([...base, 'main-4', 'main-5'])),
+      'open',
+      '两条都打，当然也开',
+    );
+  });
+
+  test('主线第 2 章：关卡都在，而且敌人是电脑、敌人不升级', () => {
+    /*
+     * 三条硬要求，都是踩过的坑：
+     *   · `seats.ai` 不写 → 敌人永远不出手（主线没有教程那套定时器）；
+     *   · 敌人"抢来的城"时代要**低于**玩家 → 用 `seats.cityEra` 按下去，
+     *     写错地方（放进 `setup`）会静默无效，这一关的科技差就没了；
+     *   · 关卡要能过校验（`validateLevel`），不然进不去。
+     */
+    const ch = chapterById('main');
+    const ch2 = ch.nodes.filter((n) => n.levelId.startsWith('level:main-ch2-'));
+    assert.equal(ch2.length, 5, `第 2 章该有 5 关，实际 ${ch2.length}`);
+
+    for (const n of ch2) {
+      const raw = levelById(n.levelId)!;
+      const v = validateLevel(raw);
+      assert.ok(v.ok, `${n.levelId} 该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+      const lv = (v as { ok: true; level: LevelDef }).level;
+      assert.ok(
+        (lv.seats?.ai ?? []).includes('B'),
+        `${n.levelId} 的敌人必须是电脑（不写 seats.ai 敌人永远不动）`,
+      );
+    }
+
+    /* 「夺回城关」的敌城压在青铜：科技差就靠这一条 */
+    const assault = levelById('level:main-ch2-assault')!;
+    assert.equal(assault.seats?.cityEra?.B, 1, '夺回城关的敌城该压在青铜');
+    assert.equal(assault.setup?.startEra, 2, '玩家该是铁器开局');
+  });
+
+  test('主线第 2 章：五关都开着战争迷雾，而且关键目标单独点亮', () => {
+    /*
+     * 2026-12-06：五关原来都写了 `fog: false`（照抄新手关，教学要同图）。
+     * 主线不是教学——**开雾才让"视野"这个属性有用**。
+     *
+     * `fog` 的语义是"不写 = 开"，所以这里断言 `!== false` 而不是 `=== true`，
+     * 免得以后有人把默认值改了还过。
+     *
+     * 顺带钉住"目标看得见"：开雾之后，攻坚/对峙/大本营这三关的城和首领
+     * 必须在第 1 手就被点亮（`reveal`），否则玩家不知道该往哪打。
+     * 用 `playerView` 真的算一遍可见格，不数事件条数——
+     * 事件写了但 `reveal` 的范围写错，数条数是发现不了的。
+     */
+    const ids = [
+      'level:main-ch2-recon',
+      'level:main-ch2-assault',
+      'level:main-ch2-hold',
+      'level:main-ch2-duel',
+      'level:main-ch2-stronghold',
+    ];
+    /* 这三关有"要打掉的目标"，必须一开始就看得见 */
+    const needVisibleTarget = new Set([
+      'level:main-ch2-assault',
+      'level:main-ch2-duel',
+      'level:main-ch2-stronghold',
+    ]);
+
+    for (const id of ids) {
+      const raw = levelById(id)!;
+      assert.notEqual(raw.setup?.fog, false, `${id} 不该关雾`);
+      const v = validateLevel(raw);
+      assert.ok(v.ok, `${id} 该过校验`);
+      const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+      assert.equal(s.fog, true, `${id} 建局之后该是开雾的`);
+      if (!needVisibleTarget.has(id)) continue;
+      const view = playerView(s, 'A');
+      const vis = new Set(view.visible);
+      const enemyCity = s.cities.find((c) => c.owner === 'B');
+      assert.ok(enemyCity, `${id} 该有敌方城`);
+      assert.ok(
+        vis.has(enemyCity.y * s.w + enemyCity.x),
+        `${id} 的敌方城该一开始就点亮（开着雾看不见目标，玩家就不知道该往哪打）`,
+      );
+    }
+  });
+
+  test('主线第 2 章：有城的敌人不许升级（抢来什么城就用什么城）', () => {
+    /*
+     * 2026-12-06。AI 的升级评分里有一条"对手时代更高就 +26"（AI 别被科技甩开），
+     * 和"他们永远升不上去"直接冲突。加了 `seats.noUpgrade` 把它挡在规则层。
+     *
+     * 这里验三件事，缺一条这个机制就不算立住：
+     *   ① 关卡数据里真有这个字段（写在 `seats` 里，写进 `setup` 是静默无效的）；
+     *   ② 轮到敌人时 `UPGRADE` 真的被拒，**理由要能区分**
+     *      （是"这座城市升不上去"，不是"钱不够"）；
+     *   ③ **玩家那一席不受影响**——设定是"他们"不升级，不是"这一关都不许升"。
+     */
+    const assault = levelById('level:main-ch2-assault')!;
+    assert.deepEqual(assault.seats?.noUpgrade, ['B'], '夺回城关该禁 B 升级');
+    const duel = levelById('level:main-ch2-duel')!;
+    assert.deepEqual(duel.seats?.noUpgrade, ['B'], '两座城该禁 B 升级（否则它会自己升到火器）');
+
+    const v = validateLevel(duel);
+    assert.ok(v.ok);
+    let s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+
+    /* 轮到 B：升级被拒，理由是"升不上去" */
+    s.current = 'B';
+    s.players.B.gold = 3000;
+    const cityB = s.cities.find((c) => c.owner === 'B')!;
+    const rB = applyAction(s, { type: 'UPGRADE', cityId: cityB.id } as never);
+    assert.equal(rB.ok, false, 'B 该升不上去');
+    assert.ok(
+      (rB as { reason?: string }).reason?.includes('升不上去'),
+      `拒绝理由该说清是"这座城升不上去"，实际：${(rB as { reason?: string }).reason}`,
+    );
+
+    /* 轮到 A：升级照常成功 */
+    s.current = 'A';
+    s.players.A.gold = 3000;
+    const cityA = s.cities.find((c) => c.owner === 'A')!;
+    const rA = applyAction(s, { type: 'UPGRADE', cityId: cityA.id } as never);
+    assert.equal(rA.ok, true, '玩家该能照常升级');
+  });
+
+  test('★ 「守住城门」：把对面清光 ≠ 赢，因为后面还有援军没来', () => {
+    /*
+     * 2026-12-06，用户报的：「击杀对面所有单位之后可以直接赢，
+     * 但是我不知道之后有没有在特定回合数刷兵的事件」。
+     *
+     * 根因：这一关攻方 B 是 `cityless`（无城），引擎的
+     * `isEliminated` 对无城席位的判定是"**兵打光就出局**"——
+     * 而它的援军写在**第 6 / 11 手才触发**的 `spawn` 事件里。
+     * 判定先跑，援军永远等不到出场。
+     *
+     * 修法：增了一条很窄的豁免——"这一关还有给它的刷兵事件没触发，
+     * 就不算它出局"。这一条钉住三个面：
+     *   ① 清光之后**不判出局**（援军还有机会）；
+     *   ② 事件全部刷过之后，**照常判出局**（豁免不能无限延长）；
+     *   ③ 没有关卡的普通对局一个字都不受影响。
+     */
+    const raw = levelById('level:main-ch2-hold')!;
+    const v = validateLevel(raw);
+    assert.ok(v.ok, `守住城门该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+    const start = createMatch(
+      { ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level },
+      1,
+    );
+
+    const events = start.config.level?.events ?? [];
+    assert.ok(events.length >= 2, '这一关该有不止一个事件（初始卡片不算，后面该有刷兵）');
+
+    /* ① 把 B 的兵全删掉：还不算出局 */
+    const cleared = { ...start, units: start.units.filter((u) => u.owner !== 'B') };
+    assert.equal(cleared.units.filter((u) => u.owner === 'B').length, 0, '前提：B 应该一个兵都没有');
+    assert.equal(
+      isEliminated(cleared, 'B'),
+      false,
+      '还有援军没来，不能判它出局——否则玩家在援军到来前清干净就直接赢了',
+    );
+
+    /* ② 所有事件都标记成"触发过"：这时该判出局 */
+    const allFired = {
+      ...cleared,
+      levelState: { fired: events.map((e) => e.id) },
+    };
+    assert.equal(isEliminated(allFired, 'B'), true, '援军都到齐了还一个兵都没有，就该判出局');
+
+    /* ③ 普通对局（没有关卡）不受这条豁免影响 */
+    const free = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 1);
+    const freeCityless = free.cities.filter((c) => c.owner === 'B').length === 0;
+    if (freeCityless) {
+      const freeNoUnits = { ...free, units: free.units.filter((u) => u.owner !== 'B') };
+      assert.equal(isEliminated(freeNoUnits, 'B'), true, '普通对局里无城方没兵依然算出局');
+    }
+  });
+
+  test('主线第 2 章：「守住城门」躺平会输（这一关的整个意义）', () => {
+    /*
+     * 2026-12-06。这一关原来的样子是**玩家什么都不做也能赢**：
+     * 40 手后敌兵攒到 9 个，我方城一滴血没掉。根因是 AI 在无城时会判断
+     * "战力不足"就不往前压，而调 riskAversion / pressure 对 v3 不灵。
+     *
+     * 修法：敌人的冲门兵用 `core:siege-runner` 接管（整回合绕过 AI），
+     * 只留几个给 AI 当"眼睛"（整队接管会让 AI 看不见战场）。
+     *
+     * 这一条必须存在：它是"这一关到底有没有做出来"的唯一判据。
+     * 数字上不钉死回合数——只用"躺平必输"这一条定性事实，
+     * 具体回合随平衡调整会变（现在约 20 手）。
+     */
+    const raw = levelById('level:main-ch2-hold')!;
+    const v = validateLevel(raw);
+    assert.ok(v.ok, `守住城门该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+    let s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+
+    /* 只让 B（电脑）走，A 一动不动 */
+    for (let guard = 0; guard < 200 && !s.winner; guard += 1) {
+      if (s.current === 'B') {
+        const rejected = new Set<string>();
+        for (let k = 0; k < 60; k += 1) {
+          const a = aiNextAction(s, undefined, rejected);
+          if (!a) break;
+          const r = applyAction(s, a as never);
+          if (r.ok) s = r.state;
+          else rejected.add(a.type);
+          if (s.winner) break;
+        }
+      }
+      if (s.winner) break;
+      const r = applyAction(s, { type: 'END_TURN' } as never);
+      if (r.ok) s = r.state;
+    }
+
+    assert.equal(s.winner, 'B', '玩家什么都不做，敌人该把城打下来——不然这一关等于没做');
+  });
+
+  test('主线第 2 章：「两座城」升级会刷铁器骑兵，而且每个级别只刷一次', () => {
+    /*
+     * 这一关是整章的核心机制，也是 `fired(自己, times:1)` 写法的第一个真实用例。
+     * 用真实动作走一遍：升火器 → 刷 3 个骑士；空走几步不该再刷；升蒸汽 → 再刷 4 个。
+     */
+    const raw = levelById('level:main-ch2-duel')!;
+    const v = validateLevel(raw);
+    assert.ok(v.ok, `两座城该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+    let s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+    const knights = () => s.units.filter((u) => u.owner === 'B' && u.type === 'knight').length;
+    const cityA = () => s.cities.find((c) => c.owner === 'A')!;
+    const step = (a: object) => {
+      const r = applyAction(s, a as never);
+      if (r.ok) s = r.state;
+      return r.ok;
+    };
+
+    assert.equal(knights(), 0, '开局不该有骑兵');
+    s.players.A.gold = 5000;
+    step({ type: 'UPGRADE', cityId: cityA().id });
+    assert.equal(cityA().era, 3, '该升到火器');
+    assert.equal(knights(), 3, '升到火器该刷 3 个骑士');
+
+    for (let i = 0; i < 6; i += 1) step({ type: 'END_TURN' });
+    assert.equal(knights(), 3, '空走几手不该再刷——这就是"每个级别只刷一次"');
+
+    step({ type: 'UPGRADE', cityId: cityA().id });
+    assert.equal(cityA().era, 4, '该升到蒸汽');
+    assert.equal(knights(), 7, '升到蒸汽该再刷 4 个（3 + 4）');
   });
 
   /*

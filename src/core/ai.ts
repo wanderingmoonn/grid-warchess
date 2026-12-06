@@ -6074,6 +6074,8 @@ function upgradeCandidate(s: GameState, city: City, mood?: AiMood, plan?: AiPlan
   // 废墟不能升级（规则层也拦，见 doUpgrade）：这里先剔掉，免得 AI 把一次决策
   // 花在一个必被拒绝的动作上——跑批时被拒动作要顺延，等于白丢一步。
   if (city.ruined) return null;
+  /* 关卡把这一席锁在"升不上去"（`seats.noUpgrade`，2026-12-06）。和 v3 同一处 */
+  if (s.config.level?.seats?.noUpgrade?.includes(city.owner)) return null;
   const cost = upgradeCostOf(s, city);
   if (cost === null) return null;
   const gold = s.players[s.current].gold;

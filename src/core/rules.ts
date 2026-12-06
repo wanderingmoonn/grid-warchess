@@ -928,6 +928,37 @@ export function isCitylessSeat(s: GameState, p: PlayerId): boolean {
   return s.config.level?.seats?.cityless?.includes(p) === true;
 }
 
+/**
+ * 这一关**还有没有**给席位 `p` 刷兵的事件没触发（2026-12-06）。
+ *
+ * 用途只有一个：`isEliminated` 判"无城席位兵打光了"时，先问一句
+ * "它后面还有没有援军"。有就别判死——否则援军永远等不到出场
+ * （用户报的：守城关把对面清干净就直接赢了，后面的波次根本没触发）。
+ *
+ * ── 为什么条件写得这么窄 ────────────────────────────────────────
+ *
+ * 这是**引擎地基**里的一条判断，普通对局也走这条路。所以：
+ *   · 没有关卡就没有事件，一个都不受影响（`config.level?.events` 为空直接返回 false）；
+ *   · 只认 `spawn` **且** `owner === p`——别人家的援军救不了它；
+ *   · 只认**没触发过**的（`levelState.fired` 里没有）。
+ *
+ * `repeat` 的事件触发过还会再来，所以那种情况也算"还pending"——
+ * 按 `counts` 判断不了未来（重复事件没有终点），保守地当成还有，
+ * 玩家最多是"多等一会儿"，不会出现"援军没来就赢了"。
+ */
+function hasPendingSpawn(s: GameState, p: PlayerId): boolean {
+  const events = s.config.level?.events;
+  if (!events || events.length === 0) return false;
+  const fired = new Set(s.levelState?.fired ?? []);
+  for (const ev of events) {
+    if (!ev.do.some((a) => a.kind === 'spawn' && a.owner === p)) continue;
+    /* 重复事件永远"还有下一次"，保守地算成 pending */
+    if (ev.repeat) return true;
+    if (!fired.has(ev.id)) return true;
+  }
+  return false;
+}
+
 export function isEliminated(s: GameState, p: PlayerId): boolean {
   // 未登场：没城是正常的，判成出局会让整局在第一回合就结束
   if (isHiddenSeat(s, p)) return false;
@@ -939,8 +970,29 @@ export function isEliminated(s: GameState, p: PlayerId): boolean {
    * 这是"没城＝出局"的第三个豁免（前两个是 godMode 和 hidden）。
    * 注意它和 hidden 不能同时成立——那样开局就没有任何东西，谁也不知道该按哪条判；
    * 关卡校验会把这种组合拦住。
+   *
+   * ── 但是：**后面还会刷兵时，不能凭"现在没兵"判死**（2026-12-06）──
+   *
+   * 用户报的现象：「守城关击杀对面所有单位之后可以直接赢，
+   * 但是我打完之后不知道之后还会不会有刷兵」。
+   *
+   * 根因就在这里：`cityless` 的席位（守城关的攻方）兵一打光就出局，
+   * 而它的援军写在**第 6 / 11 手才触发**的 `spawn` 事件里——判定先跑，
+   * 刷兵永远没机会。玩家在援军到来前把对面清干净，直接赢了。
+   *
+   * 现在补一条豁免：这一关**还有给 `p` 刷兵的事件没触发**，就不算它出局。
+   * 条件写得很窄，不会影响别的局：
+   *   · 只有关卡（`config.level`）才有事件，普通对局一个都不受；
+   *   · 事件得是 `spawn` **并且** `owner === p`（别人家的援军救不了它）；
+   *   · 得还没触发过（`fired` 里没有）。
+   *
+   * 刷完之后援军还在、豁免自然失效，判定回到"兵打光＝出局"。
    */
-  if (isCitylessSeat(s, p)) return unitsOf(s, p).length === 0;
+  if (isCitylessSeat(s, p)) {
+    if (unitsOf(s, p).length > 0) return false;
+    if (hasPendingSpawn(s, p)) return false;
+    return true;
+  }
 
   /*
    * 有城席位：至少还保有一座运营中的城市，或有机会重建废墟。
@@ -5119,7 +5171,21 @@ function commandBlockedBy(s: GameState, action: Action): string | null {
  *
  * 返回失败原因（null = 成功）。
  */
-function spawnFromEvent(s: GameState, owner: PlayerId, type: string, x: number, y: number): string | null {
+function spawnFromEvent(
+  s: GameState,
+  owner: PlayerId,
+  type: string,
+  x: number,
+  y: number,
+  /**
+   * 这一个兵的 AI 覆盖（2026-12-06）。
+   *
+   * 关卡事件刷的兵也常常要"各干各的"（一波骑兵里几个冲、几个绕后），
+   * 所以和开局部署（`setup.ts` 里那段）一样，把覆盖塞进 `custom`。
+   * 不传 = 听兵种的。
+   */
+  ai?: { profile?: string; autonomy?: number },
+): string | null {
   const def = s.unitTypes[type];
   if (!def) return `本局没有「${type}」这个兵种`;
   // 关卡事件只作用于地球那张图（`applyTerrainEvent` 同理），所以这里写死 EARTH
@@ -5179,6 +5245,7 @@ function spawnFromEvent(s: GameState, owner: PlayerId, type: string, x: number, 
     kills: 0,
     moved: false,
     acted: false,
+    ...(ai?.profile ? { custom: { unitAiProfile: ai.profile, unitAiAutonomy: ai.autonomy } } : {}),
   });
   return null;
 }
@@ -5494,7 +5561,7 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
   }
   if (act.kind === 'spawn') {
     for (const u of act.units) {
-      const why = spawnFromEvent(s, act.owner, u.type, u.x, u.y);
+      const why = spawnFromEvent(s, act.owner, u.type, u.x, u.y, u.aiProfile ? { profile: u.aiProfile, autonomy: u.aiAutonomy } : undefined);
       // 摆不上去就说一声：静默跳过会让作者以为"我明明写了"
       if (why) s.log.push({ turn: s.turn, player: 'A', text: `关卡刷兵：${why}（${u.type}）`, open: true, system: true });
     }
@@ -7407,6 +7474,19 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
   if (!city) return { ok: false, reason: '城市不存在' };
   if (city.ruined) return { ok: false, reason: '这座城市已成废墟，入驻并重建后才能升级' };
   if (city.owner !== s.current) return { ok: false, reason: '只能升级自己的城市' };
+  /*
+   * 关卡把这一席锁在"升不上去"（`seats.noUpgrade`，2026-12-06）。
+   *
+   * 主线那伙人的设定是"抢来什么城就用什么城"：AI 的升级评分里有一条
+   * "对手时代更高就 +26"（AI 别被科技甩开），和这个设定直接冲突，
+   * 光调参数改不掉——只能在这里拒。
+   *
+   * 排在费用检查**之前**：钱不够是"再攒攒"，这一条是"这条路根本走不通"，
+   * 玩家/AI 看到的原因不一样，下一步动作也不一样（和上面路线 `blocked` 同一个道理）。
+   */
+  if (s.config.level?.seats?.noUpgrade?.includes(city.owner)) {
+    return { ok: false, reason: '这座城市升不上去' };
+  }
 
   const target = upgradeTargetOf(s, city);
   const cost = target ? target.cost : null;

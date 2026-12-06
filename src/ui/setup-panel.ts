@@ -1761,7 +1761,297 @@ export function openSetupPanel(
         </div>`;
       };
 
-            /** 支线按 `chapter` 分卷；没写 chapter 的归到「其他」 */
+      /**
+       * 一章的路线图（2026-12-06 第三版：**网格坐标系**）。
+       *
+       * ── 前两版为什么都不行 ──────────────────────────────────────────
+       *
+       * 第一版：一条横链 + 相邻 DOM 之间插箭头。关卡一多就横向溢出，
+       *         分支被画在同一行，看不出是二选一。
+       * 第二版：网格 + `flex-wrap` 换行 + 缩进。换行是按**宽度**断的，
+       *         不是按依赖断的，于是同一层被拆散、对不齐、说不出从哪分叉。
+       *
+       * 两版的共同错误：**想用流式布局去凑一棵树**。流式布局没有
+       * "第几列第几行"的概念，所以永远对不齐。
+       *
+       * ── 这一版 ──────────────────────────────────────────────────────
+       *
+       * 数据里本来就有坐标（`spot = { col, row }`），之前一直没用。
+       * 现在直接当网格坐标用：
+       *
+       *   · `grid-template-columns: repeat(最大col+1, 88px)`
+       *   · 每个节点 `grid-column: col+1; grid-row: row+1`
+       *   · **列数决定宽度**（关卡多了自然变宽，外层横向滚）
+       *   · **行数决定高度**（有几层分支就高几倍）——用户要的正是这个
+       *
+       * 连线画在**独立的一层** `.chapter-wires` 里，按列坐标算位置，
+       * 不挂在卡片上——挂卡片上就只能朝右下方连线，"2b 直接连到上面的 4"
+       * 那种往上连的情形就画不出来。
+       *
+       * ── 连线公式（全部用 CSS 变量，不写像素）──────────────────────
+       *
+       * 设 `--step` = 节点宽 + 列间隙，`--node-w` = 节点宽：
+       *
+       *   · 竖段（出）：`left = col_from * step + node-w/2`，从 from 行底往下
+       *   · 横段：`left = min(两列) * step + node-w/2`，
+       *            `width = |col差| * step`（**同一个公式管跨 1 列和跨 3 列**）
+       *   · 竖段（入）：`left = col_to * step + node-w/2`
+       *
+       * 所以窗口怎么缩放都对——没有一处是硬编码像素。
+       *
+       * ── 只连相邻两层 ────────────────────────────────────────────────
+       *
+       * `|row 差| > 1` 的不画（现在也没有这种设计）。真要支持跨多层，
+       * 得考虑"绕开中间那层的卡片"，复杂度高一个量级，到时候单独做。
+       */
+      const chapterMap = (
+        nodes: ReturnType<typeof viewChapter>['nodes'],
+        chapter: Chapter,
+      ): string => {
+        const maxCol = nodes.reduce((m, n) => Math.max(m, n.spot.col), 0);
+        /*
+         * 只算列数：**高度不用算**——`grid-auto-rows` 会让行数自动等于
+         * 最大的 `row + 1`，有几层分支就自动高几倍（用户要的那条）。
+         */
+        const cols = maxCol + 1;
+
+        /*
+         * 连线：每个节点的 `requires` / `requiresAny` 指向的父节点各连一条，
+         * 但**只连相邻两层**（见上面那段说明）。
+         *
+         * 用 `requires` 而不是"数组里前一个"：分叉处两条岔路的 `requires`
+         * 都指向同一个上游，这才能正确画出"从那一关分出来"。
+         * 没写 `requires` 的（直线推进的章）退回"前一个节点"——
+         * 和 `spotOf` 的默认行为保持一致。
+         */
+        const byId = new Map(nodes.map((n) => [n.node.id, n] as const));
+        const idxOf = new Map(nodes.map((n, i) => [n.node.id, i] as const));
+        /*
+         * 尺寸常量：和样式里的 `--node-w / --col-gap / --row-h / --gap-y` 一一对应。
+         *
+         * 为什么要在这里也写一份：坐标要**算成具体像素**才能交给 SVG
+         * （`polyline` 的 points 不接受 calc）。两份数值必须一致，
+         * 改样式的时候别忘了这里（样式里那四行有注释指向这一段）。
+         */
+        const nodeW = 100;
+        const gapX = 32;
+        const rowH = 124;
+        const gapY = 20;
+        const step = nodeW + gapX;
+
+        /*
+         * ── 每列内部垂直均匀分布（2026-12-06，用户要求）─────────────────
+         *
+         * 原来的问题是：`row` 只是一个序号，同列的分支全往下堆，
+         * 于是**上面挤满一排、下面孤零零一个**，看着像"上面一条主路"。
+         *
+         * 用户的原话：「关卡在容器内上下居中排布」「每列均匀分布垂直居中」。
+         *
+         * 做法：每一列的节点在**全图可用高度**里等距铺开——
+         *   · 该列只有 1 个 → 落在正中（`(H-1)/2`，H=2 时就是 0.5）；
+         *   · 有 n 个 → 首尾贴边、中间等距（`i * (H-1)/(n-1)`）。
+         *
+         * 所以位置不再是整数行号，而是**带小数的行号**（0.5 行很常见）。
+         * grid 表达不了 0.5 行，所以格位改成绝对定位。
+         *
+         * 注意 `H` 用"最大行号 + 1"，跨度是 `H - 1`。第一版写成 `H`，
+         * H=2 且有 3 个节点时算出了 -0.17（越界），验算才发现。
+         */
+        const maxRowIdx = nodes.reduce((m, n) => Math.max(m, n.spot.row), 0);
+        const rowSpan = maxRowIdx; /* = H - 1 */
+        /* 先按列分组，算出每个节点最终落在哪一行（可以是小数） */
+        const byCol = new Map<number, typeof nodes>();
+        for (const n of nodes) {
+          const list = byCol.get(n.spot.col);
+          if (list) list.push(n);
+          else byCol.set(n.spot.col, [n]);
+        }
+        const placeY = new Map<string, number>();
+        for (const [, list] of byCol) {
+          /* 按数据里的 row 排，保证"视觉顺序"和作者写的一致 */
+          const sorted = [...list].sort((a, b) => a.spot.row - b.spot.row);
+          const n = sorted.length;
+          sorted.forEach((node, i) => {
+            const pos = n === 1 ? rowSpan / 2 : (i * rowSpan) / (n - 1);
+            placeY.set(node.node.id, pos);
+          });
+        }
+        /** 某节点最终落在第几行（小数） */
+        const rowAt = (id: string, fallback: number): number => placeY.get(id) ?? fallback;
+
+        /*
+         * 线段存**节点 id** 而不是行列号：行号要等"每列均匀分布"算完才知道
+         * （见上面 `placeY`），拿 id 存着、渲染时再查最省事。
+         */
+        type Seg = { fromId: string; toId: string };
+        const segs: Seg[] = [];
+        const seenSeg = new Set<string>();
+        /*
+         * 每个节点，连到它**所有前置**（`requires` 与 `requiresAny` 的并集）。
+         *
+         * 用户 2026-12-06：「相邻有解锁关系的全都连上」。
+         *
+         * ── 这里修掉的那个 bug ────────────────────────────────────────
+         *
+         * 上一版有一句 `if (|row差| !== 1) continue`（"只连相邻两层"），
+         * 于是**所有直线推进的关卡全部不画线**——它们的 `row` 都相同、
+         * 差 0，一条都通不过。整张图只剩第 2 章那一条跨行的分叉线。
+         *
+         * 那句话本来是防"跨多层要穿过中间卡片"的，但它把最常见的情况
+         * （同一行、相邻两列）也一起毙了。现在去掉——一关连一关的时候
+         * 两端在同一行，折线退化成一条直线，本来就不需要任何特殊处理。
+         *
+         * 真要说"跨多层"，现在的数据里也没有：第 2 章的分叉都是相邻两行。
+         */
+        for (const n of nodes) {
+          const ups = [...(n.node.requires ?? []), ...(n.node.requiresAny ?? [])];
+          /*
+           * 没写 `requires` 的节点：接**上一个节点**（和 `spotOf` 的默认行为一致）。
+           *
+           * 注意判的是 `requires === undefined` 而不是"数组为空"：
+           * 显式写 `requires: []` 是作者在说"我不要默认前置"（第 2 章那个
+           * 汇合节点就是这么写的），不能给它补一条。
+           */
+          if (n.node.requires === undefined) {
+            const i = idxOf.get(n.node.id) ?? 0;
+            const prev = i > 0 ? nodes[i - 1] : null;
+            if (prev) ups.push(prev.node.id);
+          }
+          for (const upId of ups) {
+            const up = byId.get(upId);
+            if (!up) continue;
+            const key = `${up.node.id}->${n.node.id}`;
+            if (seenSeg.has(key)) continue;
+            seenSeg.add(key);
+            segs.push({ fromId: up.node.id, toId: n.node.id });
+          }
+        }
+
+        /*
+         * ── 连线：从上一关的**右边中点** 折线到下一关的**左边中点** ──────
+         *
+         * 用户 2026-12-06 定的规则，照着这个画：
+         *   · 不写"行间隙"那一套（那是按上下方向排的，方向就错了）；
+         *   · **每个关卡是图上的一个矩形**，连线接在它的左/右边中点上；
+         *   · 一条线 = 三段：出（右边中点往右一小段）→ 竖（在中间那条竖直通道上
+         *     上下挪到目标那一行）→ 进（往右接到目标左边中点）。
+         *
+         * 座标全部由 `col / row` 算出**（卡片尺寸固定，不需要测量 DOM）**：
+         *   · 卡片右边中点 x = col * step + node-w
+         *   · 卡片左边中点 x = col * step
+         *   · 卡片中线   y = row * (row-h + gap-y) + row-h / 2
+         *
+         * 分叉时**两条线共用同一个拐弯竖线起点的 x**（都在父节点右边外面一点），
+         * 于是它们从同一个点散开——这就是"分叉"的样子。
+         */
+        /**
+         * 一条折线的三截坐标。
+         *
+         * `x0` = 父卡片右边中点；`x1` = 中间竖直通道；`x2` = 子卡片左边中点。
+         *
+         * `x1` 取**父卡片右边 + 半个列间隙**：
+         *   · 同一个父节分出去的几条线，`x1` 完全一样 → 竖线重合成一根，
+         *     看起来就是"一条粗线分出去"，正是分叉该有的样子；
+         *   · 相邻列时 `x1` 正好在两卡片中间（半个间隙处），最短最好看。
+         */
+        /*
+         * `y` 用**均匀分布之后**的行号（可能是 0.5 这种小数），
+         * 不是数据里那个整数 `row`——否则线会连到"数据说的地方"
+         * 而不是"卡片实际在的地方"。
+         */
+        const yOfRow = (r: number): number => r * (rowH + gapY) + rowH / 2;
+        const paths = segs
+          .map((seg) => {
+            const fromNode = byId.get(seg.fromId);
+            const toNode = byId.get(seg.toId);
+            if (!fromNode || !toNode) return null;
+            const y0 = yOfRow(rowAt(seg.fromId, fromNode.spot.row));
+            const y1 = yOfRow(rowAt(seg.toId, toNode.spot.row));
+            const x0 = fromNode.spot.col * step + nodeW;
+            const x2 = toNode.spot.col * step;
+            const x1 = x0 + gapX / 2;
+            return { x0, y0, x1, y1, x2 };
+          })
+          .filter((p): p is NonNullable<typeof p> => p !== null);
+
+        /*
+         * 一条折线画成一整块 SVG（一格里放一条 polyline）。
+         *
+         * 为什么改用 SVG 而不是三个 `<span>`：
+         *   · 三段拼接容易出现 1px 缝隙（前两版就是这么露的）；
+         *   · `polyline` 一条折线天然连续，`stroke-linejoin: round` 拐角也圆润；
+         *   · 坐标只算一次，不用管什么 left/width/top 三处对齐。
+         *
+         * `overflow: visible` 让线可以画到网格外面（相邻列的线有一部分在格间）。
+         */
+        const wires = paths
+          .map((pt) => {
+            const minX = Math.min(pt.x0, pt.x1, pt.x2);
+            const minY = Math.min(pt.y0, pt.y1);
+            const w = Math.max(pt.x0, pt.x1, pt.x2) - minX;
+            const h = Math.abs(pt.y1 - pt.y0);
+            /*
+             * polyline 用"相对这张 SVG 左上角"的坐标，所以要减掉 minX/minY。
+             * 给每段留 2px 余量，免得线条被 viewBox 切掉半个笔宽。
+             */
+            const pad = 2;
+            /*
+             * 两端在**同一行**时（最常见的"一关接一关"），折线退化成一条直线：
+             * 只留首尾两个点。不这么化简的话会算出 `x1,y0 → x1,y0` 这种
+             * 重复点，`height: 0` 的 SVG 有些浏览器会直接不渲染。
+             */
+            const sameRow = Math.abs(pt.y0 - pt.y1) < 0.5;
+            const pts: Array<[number, number]> = sameRow
+              ? [
+                  [pt.x0 - minX + pad, pt.y0 - minY + pad],
+                  [pt.x2 - minX + pad, pt.y0 - minY + pad],
+                ]
+              : [
+                  [pt.x0 - minX + pad, pt.y0 - minY + pad],
+                  [pt.x1 - minX + pad, pt.y0 - minY + pad],
+                  [pt.x1 - minX + pad, pt.y1 - minY + pad],
+                  [pt.x2 - minX + pad, pt.y1 - minY + pad],
+                ];
+            const d = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+            return `<svg class="chapter-wire" aria-hidden="true"
+              style="left:${minX - pad}px;top:${minY - pad}px;width:${w + pad * 2}px;height:${h + pad * 2}px">
+              <polyline class="chapter-wire-line" points="${d}" /></svg>`;
+          })
+          .join('');
+
+        /*
+         * 容器尺寸要**自己算出来**：格位全是绝对定位，撑不开父元素。
+         *   · 宽 = 最后一列的右边（`(cols-1)*step + nodeW`）
+         *   · 高 = 最后一行卡片的下边（`rowSpan*(rowH+gapY) + rowH`）
+         *
+         * 高用 `rowSpan`（= 最大行号）而不是"节点系数"：均匀分布不会超出
+         * 原始行号范围（验算过），所以这个值就是真实高度。
+         */
+        const mapW = (cols - 1) * step + nodeW;
+        const mapH = rowSpan * (rowH + gapY) + rowH;
+        return `<div class="chapter-map" style="--cols:${cols};width:${mapW}px;height:${mapH}px">
+          <div class="chapter-wires" aria-hidden="true">${wires}</div>
+          ${nodes
+            .map((n) => {
+              /*
+               * 底部挂一个小圆点：明确"从这一关分出去"（用户 2026-12-06 提的：
+               * "玩家看不出来是哪一关分叉的"）。只给**有分支出去**的节点挂。
+               */
+              /*
+               * 绝对定位而不是 `grid-row`：均匀分布之后行号带小数（0.5），
+               * grid 表达不了。`top` 用同一套公式现算。
+               */
+              const top = rowAt(n.node.id, n.spot.row) * (rowH + gapY);
+              return `<div class="chapter-slot"
+                style="left:${n.spot.col * step}px;top:${top.toFixed(1)}px">
+                ${chapterNode(n, chapter)}
+              </div>`;
+            })
+            .join('')}
+        </div>`;
+      };
+
+      /** 支线按 `chapter` 分卷；没写 chapter 的归到「其他」 */
       const sideByChapter = (() => {
         const map = new Map<string, typeof sidePresets>();
         for (const l of sidePresets) {
@@ -1784,22 +2074,31 @@ export function openSetupPanel(
         const v = viewChapter(chapter, cleared);
         const hint = chapter.empty ? '还没写内容' : `${v.done} / ${v.total} 已通关`;
         const open = folded[chapter.id] ?? true;
+        /*
+         * ── 路线图按 `col / row` 排（2026-12-06 第 6 步）────────────
+         *
+         * 原来这里是**一个从左到右的平铺列表**，箭头在相邻两个 DOM 之间机械地
+         * 插一段——`spotOf` 算出来的 `{col, row}` **一处都没被用过**。
+         * 于是分叉（「夺回城关」和「守住城门」两条路）被画在同一行上，
+         * 看起来像"先打左边再打右边"，玩家根本看不出是二选一。
+         *
+         * 现在：**`row` 是层，`col` 是层内的位置**。
+         *   · 同一层 = 一条轨道，节点按 `col` 从左往右；
+         *   · 不同层 = 上下两行，中间用一段"分叉/汇合"的连线接起来；
+         *   · 老章节 `row` 全是 0，所以对它们来说仍然是原来那一行，零变化。
+         *
+         * 行与行之间的连线怎么画：**上一行的所有节点 → 下一行的所有节点**
+         * 在父关系里各连一条（`requires` / `requiresAny` 里指向的节点）。
+         * 不按"相邻"连——那种连法在分叉处会画出一条穿过节点的斜线，很像 bug。
+         */
         const inner = chapter.empty
           ? `<div class="chapter-empty">这一章还没写完。以后会有关卡加在这里。</div>`
-          : `<div class="chapter-track">
-               ${v.nodes
-                 .map((n, i) => {
-                   // 两个节点之间画一段连线；末节点后面不画
-                   const line = i < v.nodes.length - 1 ? '<span class="chapter-link" aria-hidden="true"></span>' : '';
-                   return chapterNode(n, chapter) + line;
-                 })
-                 .join('')}
-             </div>`;
+          : chapterMap(v.nodes, chapter);
         const armed = resetArmedId === chapter.id && Date.now() - resetArmedAt < RESET_ARM_MS;
         const resetRow = v.done > 0 && !chapter.empty
           ? `<div class="chapter-reset">
                <button class="btn btn-sm${armed ? ' btn-danger' : ''}" type="button" data-act="reset-chapter" data-chapter-id="${esc(chapter.id)}">
-                 ${armed ? '再次确认' : '重制本章'}
+                 ${armed ? '再次确认' : '重置本章'}
                </button>
                <span class="field-hint">${armed ? '会清掉这一章的全部通关记录' : `清掉这一章的 ${v.done} 关记录`}</span>
              </div>`
@@ -2165,16 +2464,64 @@ export function openSetupPanel(
         mask.querySelector('.modal')?.classList.add('no-enter');
       }
 
-      // 把滚动位置与焦点搬回重绘前的状态
-      const nextBody = mask.querySelector<HTMLElement>('.modal-body');
-      if (nextBody) {
-        nextBody.scrollTop = prevScrollTop;
-        nextBody.scrollLeft = prevScrollLeft;
+      /*
+       * 把滚动位置与焦点搬回重绘前的状态。
+       *
+       * ── 为什么要等一帧（2026-12-06，用户反复报的"点关卡滚动条弹回左边"）──
+       *
+       * 原来是 `mask.innerHTML = ...` 之后**立刻**设 `scrollLeft`。
+       * 那一刻浏览器还没做布局：新插进来的路线图 `scrollWidth` 还是 0，
+       * 于是把 `scrollLeft = 300` 夹成 0 —— 值就这么被丢掉了。
+       *
+       * 之前几轮一直没查出来，是因为 **jsdom 不做布局**：`scrollWidth`
+       * 恒为 0、`scrollLeft` 设多少读多少，测试里永远是"对的"。
+       * 只有真浏览器会夹。
+       *
+       * 修法：设两次。
+       *   · 第一次**同步**设——大多数重绘在同一个任务里就完成了布局，
+       *     这一次就够，而且不会闪；
+       *   · 第二次放进 `requestAnimationFrame`——贴图、字体这类
+       *     异步撑开宽度的东西布局完再补一次，兜住"第一帧宽度还不够"的情况。
+       *     补的时候再读一次当前值：用户可能已经自己拖动过了，
+       *     那就别把他的操作擦掉。
+       */
+      const restoreScroll = () => {
+        const body = mask.querySelector<HTMLElement>('.modal-body');
+        if (body) {
+          /*
+           * 直接写。浏览器自己会把超出的值夹到"实际能滚到的最远处"，
+           * 那是最合理的降级（内容变短了，就滚到新的底部）。
+           *
+           * 第一版在这里加了 `scrollWidth >= clientWidth + prev` 的守卫，
+           * 想"只在确实能滚那么远时才写"——但**在没做布局的环境里
+           * （jsdom）这两个值都是 0**，守卫永远不成立，位置一次都没恢复。
+           * 那就是从"可能被夹"变成了"一定不写"，更糟。
+           */
+          body.scrollLeft = prevScrollLeft;
+          body.scrollTop = prevScrollTop;
+        }
+        const pool = mask.querySelector<HTMLElement>('.pool-body');
+        if (pool) pool.scrollTop = prevPoolScroll;
+        const drawer = mask.querySelector<HTMLElement>('.exp-drawer-body');
+        if (drawer) drawer.scrollTop = prevDrawerScroll;
+      };
+      restoreScroll();
+      /*
+       * 一帧之后再补一次。用 `requestAnimationFrame` 而不是 `setTimeout`：
+       * 它保证在布局之后、绘制之前跑，写在里面的滚动位置不会闪。
+       *
+       * 补的时候**先看用户有没有自己动过**——动过就不覆盖，
+       * 否则"点完关卡马上拖滚动条"会被这次补写拉回去。
+       */
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
+      if (raf) {
+        const bodyNow = mask.querySelector<HTMLElement>('.modal-body');
+        const userLeft = bodyNow?.scrollLeft ?? 0;
+        const userMoved = Math.abs(userLeft - prevScrollLeft) > 2;
+        raf(() => {
+          if (!userMoved) restoreScroll();
+        });
       }
-      const nextPool = mask.querySelector<HTMLElement>('.pool-body');
-      if (nextPool) nextPool.scrollTop = prevPoolScroll;
-      const nextDrawer = mask.querySelector<HTMLElement>('.exp-drawer-body');
-      if (nextDrawer) nextDrawer.scrollTop = prevDrawerScroll;
       if (prevFocus) {
         mask.querySelector<HTMLElement>(prevFocus)?.focus({ preventScroll: true });
       }

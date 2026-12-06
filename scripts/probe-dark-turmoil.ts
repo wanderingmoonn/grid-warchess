@@ -134,6 +134,8 @@ const endTurnOf = (s: GameState, side: PlayerId): GameState => {
 };
 const ctxOf = (s: GameState, u: Unit): UnitAiCtx => ({
   state: s,
+  /* 探测脚本关雾，整张图都算"看得见" */
+  visible: new Set<number>(),
   unit: u,
   def: s.unitTypes[u.type]!,
   api: abilityApi,

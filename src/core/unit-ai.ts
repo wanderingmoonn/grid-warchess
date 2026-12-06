@@ -29,6 +29,7 @@
  */
 
 import { EXPANSIONS } from './expansions.ts';
+import { CORE_UNIT_AI } from './unit-ai-core.ts';
 import type { AbilityApi } from './ability-hooks.ts';
 import type { UnitAiProfile, UnitAiResult } from './expansions.ts';
 import type { Action, GameState, Unit, UnitTypeDef } from './types.ts';
@@ -91,11 +92,33 @@ export interface UnitAiBinding {
 export function unitAiOf(s: GameState, unit: Unit): UnitAiBinding | null {
   const def = s.unitTypes[unit.type];
   if (!def) return null;
-  const id = def.aiProfile;
+  /*
+   * **单个兵的覆盖优先于兵种**（2026-12-06）。
+   *
+   * 用途：同一波兵各干各的——三个正面冲门、两个绕后偷经济。
+   * 兵的 `type` 一样，按兵种只能给一个行为，所以覆盖落在单位上
+   * （存在 `custom` 里，见 `DeployUnit.aiProfile` 那段注释）。
+   *
+   * 不写覆盖 = 听兵种的，和以前完全一样。
+   */
+  const over = unit.custom as { unitAiProfile?: unknown; unitAiAutonomy?: unknown } | undefined;
+  const overProfile = typeof over?.unitAiProfile === 'string' ? over.unitAiProfile : '';
+  const id = overProfile || def.aiProfile;
   if (!id) return null;
-  const autonomy = Math.min(1, Math.max(0, def.aiAutonomy ?? 0));
+  const rawAutonomy = overProfile ? Number(over?.unitAiAutonomy) : (def.aiAutonomy ?? 0);
+  const autonomy = Math.min(1, Math.max(0, Number.isFinite(rawAutonomy) ? rawAutonomy : 0));
   if (autonomy <= 0) return null;
-  const profile = REGISTRY.get(id);
+  /*
+   * 先查扩展注册表，再查核心自带的那几种（2026-12-06）。
+   *
+   * 核心那几种用 `core:` 前缀，和扩展分开命名，**两边同名直接报错**——
+   * 静默覆盖会让"这个兵到底听谁的"永远查不清（和 `registerUnitAiProfile`
+   * 那条"重复 id 直接抛错"同一个理由）。
+   *
+   * 核心这几种是给关卡用的：关卡自带的兵种没法注册 handler（关卡要存成 JSON），
+   * 但它们需要"朝敌人走""朝城砸"这类**和题材无关**的通用意图。
+   */
+  const profile = REGISTRY.get(id) ?? coreProfileOf(id);
   if (!profile) {
     unitAiWarn(
       `missing:${id}`,
@@ -105,6 +128,23 @@ export function unitAiOf(s: GameState, unit: Unit): UnitAiBinding | null {
     return null;
   }
   return { profile, autonomy };
+}
+
+/**
+ * 核心自带的行为表（`docs` 见 `unit-ai-core.ts`）。
+ *
+ * 只有地球上的单位才认——那几种行为读的是地球的格子（`reachableTiles` 按图算，
+ * 但关卡事件本身也只作用于地球，两边口径保持一致）。太空/月球上的兵
+ * 写 `core:` 名字会被当成"没有自主行为"，并告警一次。
+ */
+function coreProfileOf(id: string): UnitAiProfile | null {
+  const fn = CORE_UNIT_AI[id];
+  if (!fn) return null;
+  if (REGISTRY.has(id)) {
+    unitAiWarn(`dup:${id}`, `[unit-ai] 核心行为「${id}」和扩展注册的重名了，这次按扩展处理`);
+    return null;
+  }
+  return { id, handler: fn };
 }
 
 /**
@@ -184,6 +224,13 @@ export interface UnitAiAskInput {
   rejected: ReadonlySet<string>;
   foes: Unit[];
   allies: Unit[];
+  /**
+   * 这一方看得见的格子（`y*w+x`）。开雾时用来"朝没看过的地方搜"。
+   *
+   * 不传＝空集，核心那几种行为会当成"哪儿都没看过"处理（会往雾里走）。
+   * 开雾之外的局面本来也没有"看不见的地方"，所以传不传都不影响正常对局。
+   */
+  visible?: ReadonlySet<number>;
 }
 
 /**
@@ -212,6 +259,7 @@ export function askUnitAi(input: UnitAiAskInput): { binding: UnitAiBinding; out:
       rejected: input.rejected,
       foes: input.foes,
       allies: input.allies,
+      visible: input.visible ?? new Set<number>(),
     });
   } catch (err) {
     unitAiWarn(
