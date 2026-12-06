@@ -12854,7 +12854,7 @@ check('从模板加一条「炸桥」：卡片里是播报 + 改地形两个动�
 });
 
 check('播报清空 → 点应用被拦，并指到第几条', () => {
-  const say = doc.querySelector<HTMLInputElement>('[data-say]')!;
+  const say = doc.querySelector<HTMLInputElement>('[data-do-text]')!;
   say.value = '   ';
   say.dispatchEvent(new window.Event('input', { bubbles: true }));
   [...doc.querySelectorAll('.modal-mask')].pop()?.querySelector<HTMLElement>('[data-act="apply"]')?.click();
@@ -12866,7 +12866,7 @@ check('播报清空 → 点应用被拦，并指到第几条', () => {
 });
 
 check('补回播报再应用：事件的 JSON 结构正确', () => {
-  const say = doc.querySelector<HTMLInputElement>('[data-say]')!;
+  const say = doc.querySelector<HTMLInputElement>('[data-do-text]')!;
   say.value = '桥被炸断了。';
   say.dispatchEvent(new window.Event('input', { bubbles: true }));
   [...doc.querySelectorAll('.modal-mask')].pop()?.querySelector<HTMLElement>('[data-act="apply"]')?.click();
@@ -12881,8 +12881,8 @@ check('补回播报再应用：事件的 JSON 结构正确', () => {
   assert.equal(data.events?.[0]?.do?.length, 2, '两个动作');
   assert.deepEqual(
     data.events?.[0]?.do?.map((a) => a.kind),
-    ['say', 'terrain'],
-    '动作顺序应当保持 播报 → 改地形',
+    ['log', 'terrain'],
+    '动作顺序应当保持 播报 → 改地形（播报用 log：不挡屏）',
   );
   // id 自动生成，不能是空串（否则触发记录会分不清是哪一条）
   assert.ok((data.events?.[0]?.id ?? '').length > 0, 'id 必须自动生成');

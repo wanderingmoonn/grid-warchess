@@ -166,8 +166,8 @@ export const mainFord: LevelDef = {
         all: [{ kind: 'fired', id: 'foe-1-down' }, { kind: 'unitDied', owner: 'B' }],
       },
       do: [
-        { kind: 'say', text: '「斥候」过了桥，往南去了。' },
-        { kind: 'say', text: '「队长」追。看看他们从哪儿来。' },
+        { kind: 'card', title: '渡口', text: '「斥候」过了桥，往南去了。' },
+        { kind: 'card', title: '渡口', text: '「队长」追。看看他们从哪儿来。' },
       ],
     },
     {
@@ -179,7 +179,7 @@ export const mainFord: LevelDef = {
        * 这里加一句战报，顺便让玩家知道"对面折了一个"。
        */
       when: { kind: 'unitDied', owner: 'B' },
-      do: [{ kind: 'say', text: '对面倒下了一个。' }],
+      do: [{ kind: 'log', text: '对面倒下了一个。' }],
     },
   ],
 };

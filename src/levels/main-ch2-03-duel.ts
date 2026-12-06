@@ -66,7 +66,7 @@ function upgradeWave(
       id: `era${era}-seen`,
       when: { kind: 'cityEra', seat: 'A', value: era },
       // 只打记号。不能省——`say` 写空字符串也可以，但写一句更好，玩家能看到"他们注意到了"
-      do: [{ kind: 'say', text: `你们升到了新时代。远处有人开始动。` }],
+      do: [{ kind: 'card', title: '两座城', text: `你们升到了新时代。远处有人开始动。` }],
     },
     {
       id: `era${era}-wave`,
@@ -98,7 +98,7 @@ function upgradeWave(
                 '「斥候」东北方向有动静——一队骑兵。\n' +
                 '「队长」他们一直在看着。我们每升一次时代，他们就来一次。',
             }
-          : { kind: 'say', text: '一队骑兵从东北方向压过来了——他们盯上了你们的新东西。' },
+          : { kind: 'card', title: '两座城', text: '一队骑兵从东北方向压过来了——他们盯上了你们的新东西。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -224,7 +224,7 @@ export const mainCh2Duel: LevelDef = {
       id: 'city-broken',
       when: { kind: 'cityHp', seat: 'B', op: '<=', value: 1 },
       do: [
-        { kind: 'say', text: '他们的城破了。这一次，城墙后面没有反扑。' },
+        { kind: 'card', title: '两座城', text: '他们的城破了。这一次，城墙后面没有反扑。' },
         { kind: 'win', seat: 'A' },
       ],
     },

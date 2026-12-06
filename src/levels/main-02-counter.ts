@@ -194,7 +194,7 @@ export const mainCounter: LevelDef = {
       id: 'foe-1-down',
       /* 第一个骠骑兵倒下：只记一笔给 `cleared` 当门槛，顺手报一句 */
       when: { kind: 'unitDied', owner: 'B' },
-      do: [{ kind: 'say', text: '「斥候」倒了一个。还有一个。' }],
+      do: [{ kind: 'log', text: '「斥候」倒了一个。还有一个。' }],
     },
   ],
 };

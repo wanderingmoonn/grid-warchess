@@ -333,7 +333,12 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   /* ---- 事件 ---- */
   for (const ev of level.events ?? []) {
     const acts = flattenDo(ev.do);
-    const hasSay = acts.some((a) => a.kind === 'say');
+    /*
+     * 改地形的提示算"说过话了"（2026-12-06）：`log` 和 `card` 都算。
+     * 原来只认 `say`，`say` 删掉之后这里会永远 false，
+     * 于是"改了地形却没提示"的警告会对**每一处**改地形都报一次。
+     */
+    const hasSay = acts.some((a) => a.kind === 'log' || a.kind === 'card');
     for (const act of acts) {
       if (act.kind === 'spawn') {
         const label = `事件「${ev.id}」刷兵`;

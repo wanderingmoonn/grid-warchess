@@ -551,7 +551,7 @@ line('13. "走进区域"必须是"从外面走进去"');
         {
           id: 'step',
           when: { kind: 'enter', zone: { x0: 5, y0: 5, x1: 5, y1: 5 }, owner: 'A' },
-          do: [{ kind: 'say', text: '踩到了' }],
+          do: [{ kind: 'log', text: '踩到了' }],
         },
       ]) as never,
     },
@@ -584,17 +584,17 @@ line('14. 坏事件');
 {
   const mk = (events: unknown): unknown => ({ ...rear!, id: 'level:x', events });
   const cases: Array<[string, unknown]> = [
-    ['没写 id', mk([{ when: { kind: 'turn', at: 2 }, do: [{ kind: 'say', text: 'x' }] }])],
+    ['没写 id', mk([{ when: { kind: 'turn', at: 2 }, do: [{ kind: 'log', text: 'x' }] }])],
     ['id 重复', mk([
-      { id: 'a', when: { kind: 'turn', at: 2 }, do: [{ kind: 'say', text: 'x' }] },
-      { id: 'a', when: { kind: 'turn', at: 3 }, do: [{ kind: 'say', text: 'y' }] },
+      { id: 'a', when: { kind: 'turn', at: 2 }, do: [{ kind: 'log', text: 'x' }] },
+      { id: 'a', when: { kind: 'turn', at: 3 }, do: [{ kind: 'log', text: 'y' }] },
     ])],
-    ['条件不认识', mk([{ id: 'a', when: { kind: 'moonPhase' }, do: [{ kind: 'say', text: 'x' }] }])],
+    ['条件不认识', mk([{ id: 'a', when: { kind: 'moonPhase' }, do: [{ kind: 'log', text: 'x' }] }])],
     ['动作不认识', mk([{ id: 'a', when: { kind: 'turn', at: 2 }, do: [{ kind: 'explode' }] }])],
     ['区域越界', mk([{
       id: 'a',
       when: { kind: 'enter', zone: { x0: 0, y0: 0, x1: 99, y1: 99 } },
-      do: [{ kind: 'say', text: 'x' }],
+      do: [{ kind: 'log', text: 'x' }],
     }])],
     ['给不存在的席位刷兵', mk([{
       id: 'a', when: { kind: 'turn', at: 2 },
@@ -1292,7 +1292,7 @@ line('25. 孤城：隔河白打与一夫当关都不成立');
     `两翼兵种都在本局兵种表里（${[...new Set(spots.map((u) => u.type))].join('、')}）`,
     `这些兵种本局不存在，刷不出来：${missing.join('、')}`,
   );
-  const silent = waves.filter((w) => !w.do.some((d) => d.kind === 'say')).map((w) => w.id);
+  const silent = waves.filter((w) => !w.do.some((d) => d.kind === 'log' || d.kind === 'card')).map((w) => w.id);
   check(silent.length === 0, '每一波援军都有播报', `这几波是静默的：${silent.join('、')}`);
   /*
    * 桥塌：**从关卡数据里读**时间和目标地形，不写死。
@@ -1346,7 +1346,7 @@ console.log('');
 
 {
   const base = allLevels().find((l) => l.id === 'level:probe-flat')!;
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
   const counted = validateLevel({
     ...structuredClone(base),
     id: 'level:tmp-count',
@@ -1406,7 +1406,7 @@ console.log('');
 
   // 城血条件：开局城有血，`<= 0` 不该触发
   const hpLevel = mk([
-    { id: 'gone', when: { kind: 'cityHp', seat: 'A', op: '<=', value: 0 }, do: [{ kind: 'say', text: '城没了' }] },
+    { id: 'gone', when: { kind: 'cityHp', seat: 'A', op: '<=', value: 0 }, do: [{ kind: 'log', text: '城没了' }] },
   ]);
   if (hpLevel.ok) {
     let st = createMatch({ ...DEFAULT_CONFIG, level: hpLevel.level }, 3);
@@ -1421,7 +1421,7 @@ console.log('');
 
   // 时代条件：开局城是 1 级
   const eraLevel = mk([
-    { id: 'era', when: { kind: 'cityEra', seat: 'A', value: 1 }, do: [{ kind: 'say', text: '已经是 1 级' }] },
+    { id: 'era', when: { kind: 'cityEra', seat: 'A', value: 1 }, do: [{ kind: 'log', text: '已经是 1 级' }] },
   ]);
   if (eraLevel.ok) {
     let st = createMatch({ ...DEFAULT_CONFIG, level: eraLevel.level }, 3);
@@ -1437,7 +1437,7 @@ console.log('');
 
 {
   const base = allLevels().find((l) => l.id === 'level:probe-flat')!;
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
   /*
    * 先扣光钱再判断：验证「分支条件读的是执行到这一步时的局面」。
    * 如果读的是事件触发那一刻的局面，这里就会走 then（开局有钱）。
@@ -1537,7 +1537,7 @@ console.log('');
           { kind: 'damage', zone, amount, ...extra },
         ],
       },
-      { id: 'after', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'say', text: '炸死了' }] },
+      { id: 'after', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'log', text: '炸死了' }] },
     ]);
 
   const hitOne = (lv: { ok: boolean; level?: unknown }) => {
@@ -1673,7 +1673,7 @@ console.log('');
     const v = validateLevel({ ...structuredClone(base), id: 'level:tmp-lint', name: 'lint 探针', events });
     return v.ok ? lintLevel(v.level) : [];
   };
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
 
   const missing = lintOf([{ id: 'a', when: { kind: 'fired', id: 'nope' }, do: say('x') }]);
   check(
@@ -1718,7 +1718,7 @@ console.log('');
   const withEvents = (events: unknown[]) =>
     validateLevel({ ...structuredClone(base), id: 'level:tmp-ev', name: '事件条件探针', events });
 
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
 
   const empty = withEvents([{ id: 'e1', when: { all: [] }, do: say('x') }]);
   check(!empty.ok, '空组被拦下（不能当成"恒真"）', empty.ok ? '' : empty.errors[0]?.slice(0, 40));

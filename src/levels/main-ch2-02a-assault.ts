@@ -119,7 +119,7 @@ export const mainCh2Assault: LevelDef = {
       id: 'city-broken',
       when: { kind: 'cityHp', seat: 'B', op: '<=', value: 1 },
       do: [
-        { kind: 'say', text: '城墙塌了。里面的人转身就跑——他们不守废墟。' },
+        { kind: 'card', title: '夺回城关', text: '城墙塌了。里面的人转身就跑——他们不守废墟。' },
         { kind: 'win', seat: 'A' },
       ],
     },

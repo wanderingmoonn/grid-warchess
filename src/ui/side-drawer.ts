@@ -120,7 +120,7 @@ export function createSideDrawer(deps: {
       const events = state.config.level?.events ?? [];
       const says = logEventSays(lastFired, fired, (id) => {
         const ev = events.find((e) => e.id === id);
-        return ev?.do.some((a) => a.kind === 'say') ?? false;
+        return ev?.do.some((a) => a.kind === 'log' || a.kind === 'card') ?? false;
       });
       if (says) logOpen = true;
       /*

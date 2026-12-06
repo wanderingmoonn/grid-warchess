@@ -111,7 +111,7 @@ export const mainCh2Recon: LevelDef = {
     {
       id: 'mock-1',
       when: { kind: 'turn', at: 5 },
-      do: [{ kind: 'say', text: '他们不退，也不喊。只是往前走。' }],
+      do: [{ kind: 'card', title: '来路不明的人', text: '他们不退，也不喊。只是往前走。' }],
     },
   ],
 };

@@ -206,16 +206,30 @@ export type LevelDo =
   | { kind: 'branch'; when: LevelWhen; then: LevelDo[]; else?: LevelDo[] }
   /** 刷兵：不看钱、不看产线，只看"这一格站不站得住"*/
   | { kind: 'spawn'; owner: PlayerId; units: DeployUnit[] }
-  /** 播报一句。写进战报，双方都能看到（`open`） */
-  | { kind: 'say'; text: string }
+  /**
+   * **只进战报，不挡屏**（2026-12-06，取代原来的 `say`）。
+   *
+   * 用它的情况：这一句"看到更好、错过也不影响"——
+   * 比如「对面倒下了一个」这种系统播报。
+   *
+   * ── 为什么把 `say` 删了换个名字 ────────────────────────────────
+   *
+   * 用户原话：「用 say 写的信息很可能被漏过去……后面的人总是会用错，
+   * 现在趁早全改了」。
+   *
+   * `say` 这个名字**看不出它不挡屏**。作者写剧情时会顺手用它，
+   * 然后玩家漏掉整段剧情（实际发生过）。名字改成 `log` 之后，
+   * "这是一条日志"本身就说清了它的分量。
+   *
+   * **剧情一律用 `card`。** 两者的区别不再是"要不要打断"这种需要
+   * 作者临场判断的事，而是"这是剧情还是播报"这种一眼能分的事。
+   */
+  | { kind: 'log'; text: string }
   /**
    * 弹一张卡，**挡住画面等玩家点继续**（2026-12-05 步 3.8）。
    *
-   * 和 `say` 的区别只有一条：`say` 是"往战报里加一行"，玩家一不留神就漏过去；
-   * `card` 是"挡在画面中间，不点不往下走"。**剧情演出用它**。
-   *
-   * 仍会进战报（点了继续之后还留在那里），所以它和 `say` 不是二选一：
-   * 想让人一定看见就用 `card`，想留个记录又不想打断就用 `say`。
+   * **剧情演出一律用它。** 点了继续之后它仍会留在战报里，
+   * 所以不存在"用 card 就丢记录"的问题。
    *
    * `highlight` 只写"圈谁"（`unitType` / `city`），坐标由界面按当前局面算。
    */
@@ -1134,12 +1148,12 @@ function tideLevel(o: {
       group: 1,
     })),
     events: [
-      { id: 'opens', when: { kind: 'turn', at: 1 }, do: [{ kind: 'say', text: o.opening }] },
-      { id: 'grows', when: { kind: 'turn', at: 10 }, do: [{ kind: 'say', text: o.growing }] },
+      { id: 'opens', when: { kind: 'turn', at: 1 }, do: [{ kind: 'card', title: o.name, text: o.opening }] },
+      { id: 'grows', when: { kind: 'turn', at: 10 }, do: [{ kind: 'card', title: o.name, text: o.growing }] },
       ...leaders.map((t, i) => ({
         id: `down-${i}`,
         when: { kind: 'unitDied' as const, type: t },
-        do: [{ kind: 'say' as const, text: o.down }],
+        do: [{ kind: 'card' as const, title: o.name, text: o.down }],
       })),
     ],
   };
@@ -1242,12 +1256,12 @@ function tideBigLevel(o: {
       group: 1,
     })),
     events: [
-      { id: 'opens', when: { kind: 'turn', at: 1 }, do: [{ kind: 'say', text: o.opening }] },
-      { id: 'grows', when: { kind: 'turn', at: 12 }, do: [{ kind: 'say', text: o.growing }] },
+      { id: 'opens', when: { kind: 'turn', at: 1 }, do: [{ kind: 'card', title: o.name, text: o.opening }] },
+      { id: 'grows', when: { kind: 'turn', at: 12 }, do: [{ kind: 'card', title: o.name, text: o.growing }] },
       ...leaders.map((t, i) => ({
         id: `down-${i}`,
         when: { kind: 'unitDied' as const, type: t },
-        do: [{ kind: 'say' as const, text: o.down }],
+        do: [{ kind: 'card' as const, title: o.name, text: o.down }],
       })),
     ],
   };
@@ -1672,7 +1686,7 @@ export const LEVELS: LevelDef[] = [
         id: 'flank-1',
         when: { kind: 'turn', at: 6 },
         do: [
-          { kind: 'say', text: '北边冒出斥候，小心之后更多的援兵。' },
+          { kind: 'log', text: '北边冒出斥候，小心之后更多的援兵。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'scout', x: 2, y: 0 }] },
         ],
       },
@@ -1680,7 +1694,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-1',
         when: { kind: 'turn', at: 8 },
         do: [
-          { kind: 'say', text: '对岸有人在动。' },
+          { kind: 'log', text: '对岸有人在动。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 12, y: 7 }] },
         ],
       },
@@ -1688,7 +1702,7 @@ export const LEVELS: LevelDef[] = [
         id: 'blow',
         when: { kind: 'turn', at: 10 },
         do: [
-          { kind: 'say', text: '桥被洪水冲垮了。' },
+          { kind: 'log', text: '桥被洪水冲垮了。' },
           { kind: 'terrain', zone: { x0: 7, y0: 0, x1: 8, y1: 13 }, to: 'deep' },
         ],
       },
@@ -1696,7 +1710,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-2',
         when: { kind: 'turn', at: 12 },
         do: [
-          { kind: 'say', text: '东岸又有人在集结。' },
+          { kind: 'log', text: '东岸又有人在集结。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 12, y: 7 }, { type: 'knight', x: 12, y: 8 }] },
         ],
       },
@@ -1704,7 +1718,7 @@ export const LEVELS: LevelDef[] = [
         id: 'flank-2',
         when: { kind: 'turn', at: 15 },
         do: [
-          { kind: 'say', text: '北边骑兵绕行来了，南边也有先遣部队。' },
+          { kind: 'log', text: '北边骑兵绕行来了，南边也有先遣部队。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 2, y: 0 }, { type: 'scout', x: 3, y: 13 }] },
         ],
       },
@@ -1712,7 +1726,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-3',
         when: { kind: 'turn', at: 15 },
         do: [
-          { kind: 'say', text: '又上来一队人，这次带着长弓手。' },
+          { kind: 'log', text: '又上来一队人，这次带着长弓手。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 12, y: 7 }, { type: 'knight', x: 12, y: 8 }, { type: 'longbow', x: 13, y: 7 }, { type: 'longbow', x: 13, y: 8 }] },
         ],
       },
@@ -1720,7 +1734,7 @@ export const LEVELS: LevelDef[] = [
         id: 'ebb',
         when: { kind: 'turn', at: 18 },
         do: [
-          { kind: 'say', text: '水位退了。整条河都能淌过去。' },
+          { kind: 'log', text: '水位退了。整条河都能淌过去。' },
           { kind: 'terrain', zone: { x0: 7, y0: 0, x1: 8, y1: 13 }, to: 'shallow' },
         ],
       },
@@ -1728,7 +1742,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-4',
         when: { kind: 'turn', at: 18 },
         do: [
-          { kind: 'say', text: '又上来一队长弓手。' },
+          { kind: 'log', text: '又上来一队长弓手。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'longbow', x: 13, y: 7 }, { type: 'longbow', x: 13, y: 8 }] },
         ],
       },
@@ -1736,7 +1750,7 @@ export const LEVELS: LevelDef[] = [
         id: 'end',
         when: { kind: 'turn', at: 22 },
         do: [
-          { kind: 'say', text: '河断流了。' },
+          { kind: 'log', text: '河断流了。' },
           { kind: 'terrain', zone: { x0: 7, y0: 0, x1: 8, y1: 13 }, to: 'plain' },
         ],
       },
@@ -1744,7 +1758,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-5',
         when: { kind: 'turn', at: 22 },
         do: [
-          { kind: 'say', text: '东岸又有人在集结。' },
+          { kind: 'log', text: '东岸又有人在集结。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 12, y: 7 }, { type: 'knight', x: 12, y: 8 }, { type: 'knight', x: 13, y: 7 }, { type: 'knight', x: 13, y: 8 }] },
         ],
       },
@@ -1752,7 +1766,7 @@ export const LEVELS: LevelDef[] = [
         id: 'flank-3',
         when: { kind: 'turn', at: 24 },
         do: [
-          { kind: 'say', text: '这次是南北夹击。' },
+          { kind: 'log', text: '这次是南北夹击。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 2, y: 0 }, { type: 'knight', x: 3, y: 0 }, { type: 'knight', x: 2, y: 13 }, { type: 'knight', x: 3, y: 13 }] },
         ],
       },
@@ -1919,7 +1933,7 @@ export const LEVELS: LevelDef[] = [
         id: 'arrive',
         when: { kind: 'turn', at: 8 },
         do: [
-          { kind: 'say', text: '东南角立起一座城——旌旗是铁器时代的。第三家来了。' },
+          { kind: 'log', text: '东南角立起一座城——旌旗是铁器时代的。第三家来了。' },
           { kind: 'deploy', seat: 'C' },
           /*
            * 直接扑向人数最多的那一家。
@@ -2044,7 +2058,7 @@ export const LEVELS: LevelDef[] = [
         id: 'first-gate',
         when: { kind: 'turn', at: 1 },
         do: [
-          { kind: 'say', text: '护送信使穿过走廊，到东边去。别让追兵追上。' },
+          { kind: 'card', title: '护送', text: '护送信使穿过走廊，到东边去。别让追兵追上。' },
           /*
            * 开局把**终点区域**点亮，亮 10 次行动（约 5 轮）。
            *
@@ -2066,7 +2080,7 @@ export const LEVELS: LevelDef[] = [
         id: 'ambush-1',
         when: { kind: 'enter', zone: { x0: 7, y0: 3, x1: 8, y1: 4 }, owner: 'A' },
         do: [
-          { kind: 'say', text: '北边的林子后头窜出一队追兵！' },
+          { kind: 'log', text: '北边的林子后头窜出一队追兵！' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'militia', x: 8, y: 2 }, { type: 'archer', x: 9, y: 2 }] },
           // 伏兵的位置亮一下就走（默认 1 次）：玩家看清"那儿有人"，下一手重新没入迷雾
           { kind: 'reveal', zone: { x0: 7, y0: 1, x1: 10, y1: 3 } },
@@ -2079,7 +2093,7 @@ export const LEVELS: LevelDef[] = [
         id: 'ambush-2',
         when: { kind: 'enter', zone: { x0: 11, y0: 3, x1: 12, y1: 5 }, owner: 'A' },
         do: [
-          { kind: 'say', text: '身后又追上来一队——退路被断了。' },
+          { kind: 'log', text: '身后又追上来一队——退路被断了。' },
           /*
            * 追兵用**青铜兵**（民兵），比玩家的铁器兵弱：玩家单挑打得过，
            * 但它们是**从身后堵退路**的，逼玩家往前、不能回头磨。
@@ -2095,7 +2109,7 @@ export const LEVELS: LevelDef[] = [
       {
         id: 'messenger-down',
         when: { kind: 'unitDied', type: 'messenger' },
-        do: [{ kind: 'say', text: '信使倒下了——护送失败了。' }],
+        do: [{ kind: 'card', title: '护送', text: '信使倒下了——护送失败了。' }],
       },
     ],
     /*
@@ -2249,7 +2263,7 @@ export const LEVELS: LevelDef[] = [
         id: 'omen',
         when: { kind: 'turn', at: 1 },
         do: [
-          { kind: 'say', text: '北面的山裂开了一道缝。有东西要下来了——趁现在把兵攒起来。' },
+          { kind: 'card', title: '邪龙', text: '北面的山裂开了一道缝。有东西要下来了——趁现在把兵攒起来。' },
           { kind: 'reveal', zone: { x0: 11, y0: 0, x1: 16, y1: 6 }, turns: 12 },
         ],
       },
@@ -2265,7 +2279,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-1',
         when: { kind: 'turn', at: 7 },
         do: [
-          { kind: 'say', text: '又一队龙骑兵从裂隙里钻出来，贴着山脊往南飞。' },
+          { kind: 'log', text: '又一队龙骑兵从裂隙里钻出来，贴着山脊往南飞。' },
           {
             kind: 'spawn',
             owner: 'C',
@@ -2283,7 +2297,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-2',
         when: { kind: 'turn', at: 12 },
         do: [
-          { kind: 'say', text: '一些恶魔跟着下来了。' },
+          { kind: 'log', text: '一些恶魔跟着下来了。' },
           {
             kind: 'spawn',
             owner: 'C',
@@ -2308,7 +2322,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-3',
         when: { kind: 'turn', at: 17 },
         do: [
-          { kind: 'say', text: '骷髅飞龙从云里钻出来了——它专门拆城，别让它靠近。' },
+          { kind: 'card', title: '邪龙', text: '骷髅飞龙从云里钻出来了——它专门拆城，别让它靠近。' },
           { kind: 'spawn', owner: 'C', units: [
             { type: 'bone-dragon', x: 13, y: 1 },
             { type: 'bone-dragon', x: 13, y: 2 },
@@ -2332,7 +2346,7 @@ export const LEVELS: LevelDef[] = [
         id: 'full',
         when: { kind: 'turn', at: 26 },
         do: [
-          { kind: 'say', text: '天黑了。邪龙王亲自下来了——它身后还跟着一整队。' },
+          { kind: 'card', title: '邪龙', text: '天黑了。邪龙王亲自下来了——它身后还跟着一整队。' },
           {
             kind: 'spawn',
             owner: 'C',
@@ -2361,7 +2375,7 @@ export const LEVELS: LevelDef[] = [
       {
         id: 'dragon-down',
         when: { kind: 'unitDied', type: 'evil-dragon-king' },
-        do: [{ kind: 'say', text: '邪龙王栽下去了。剩下的不过是一群没了主人的野兽——清干净。' }],
+        do: [{ kind: 'card', title: '邪龙', text: '邪龙王栽下去了。剩下的不过是一群没了主人的野兽——清干净。' }],
       },
     ],
   },
@@ -2432,18 +2446,18 @@ export const LEVELS: LevelDef[] = [
         id: 'wake',
         when: { kind: 'turn', at: 1 },
         do: [
-          { kind: 'say', text: '沉眠地的白骨又动了一下。它在数这个天地间还剩多少活物。' },
+          { kind: 'card', title: '黑暗动乱', text: '沉眠地的白骨又动了一下。它在数这个天地间还剩多少活物。' },
         ],
       },
       {
         id: 'devour-warning',
         when: { kind: 'turn', at: 6 },
-        do: [{ kind: 'say', text: '仙帝的呼吸越来越重——它快饿死了，而它带来的那两个"侍从"正站在它身边。' }],
+        do: [{ kind: 'card', title: '黑暗动乱', text: '仙帝的呼吸越来越重——它快饿死了，而它带来的那两个"侍从"正站在它身边。' }],
       },
       {
         id: 'emperor-down',
         when: { kind: 'unitDied', type: 'corpse-emperor' },
-        do: [{ kind: 'say', text: '尸骸散落一地。天地间忽然安静下来，只剩下风声。' }],
+        do: [{ kind: 'card', title: '黑暗动乱', text: '尸骸散落一地。天地间忽然安静下来，只剩下风声。' }],
       },
     ],
   },
@@ -2665,17 +2679,17 @@ export const LEVELS: LevelDef[] = [
       {
         id: 'opens',
         when: { kind: 'turn', at: 1 },
-        do: [{ kind: 'say', text: '河对岸开始动了。不是一支，是整片。' }],
+        do: [{ kind: 'card', title: '满潮', text: '河对岸开始动了。不是一支，是整片。' }],
       },
       {
         id: 'grows',
         when: { kind: 'turn', at: 14 },
-        do: [{ kind: 'say', text: '它们已经过了河。你们得决定谁守哪一段。' }],
+        do: [{ kind: 'card', title: '满潮', text: '它们已经过了河。你们得决定谁守哪一段。' }],
       },
       {
         id: 'one-down',
         when: { kind: 'unitDied', type: 'bone-unnamed' },
-        do: [{ kind: 'say', text: '那具拼起来的东西散了。地上的零件还在动。' }],
+        do: [{ kind: 'card', title: '满潮', text: '那具拼起来的东西散了。地上的零件还在动。' }],
       },
     ],
   },
@@ -2787,13 +2801,13 @@ export const LEVELS: LevelDef[] = [
         when: { kind: 'turn', at: 1 },
         do: [
           { kind: 'reveal', zone: { x0: 0, y0: 0, x1: 28, y1: 63 }, turns: 15 },
-          { kind: 'say', text: '还有一点光。趁它还在，把家看好——河那边，从来就看不清楚。' },
+          { kind: 'card', title: '帝骸渡', text: '还有一点光。趁它还在，把家看好——河那边，从来就看不清楚。' },
         ],
       },
       {
         id: 'opens',
         when: { kind: 'turn', at: 1 },
-        do: [{ kind: 'say', text: '海那边很安静。安静得不像有活物。' }],
+        do: [{ kind: 'card', title: '帝骸渡', text: '海那边很安静。安静得不像有活物。' }],
       },
       {
         /*
@@ -2804,7 +2818,8 @@ export const LEVELS: LevelDef[] = [
         when: { kind: 'turn', at: 2 },
         do: [
           {
-            kind: 'say',
+            kind: 'card',
+            title: '帝骸渡',
             text: '他倒下不是结束——东南角有一只罐子，里面还留着一份他自己。想让他真的死，先砸了那只罐子。',
           },
         ],
@@ -2821,17 +2836,17 @@ export const LEVELS: LevelDef[] = [
          */
         id: 'dark-closing',
         when: { kind: 'turn', at: 16 },
-        do: [{ kind: 'say', text: '黑暗正在笼罩。刚才还看得清的地方，现在只剩下记忆——而记忆也不总是靠得住。' }],
+        do: [{ kind: 'card', title: '帝骸渡', text: '黑暗正在笼罩。刚才还看得清的地方，现在只剩下记忆——而记忆也不总是靠得住。' }],
       },
       {
         id: 'cross',
         when: { kind: 'turn', at: 10 },
-        do: [{ kind: 'say', text: '三条堤坝都在退潮时露出来——它们也知道。' }],
+        do: [{ kind: 'card', title: '帝骸渡', text: '三条堤坝都在退潮时露出来——它们也知道。' }],
       },
       {
         id: 'down',
         when: { kind: 'unitDied', type: 'corpse-emperor' },
-        do: [{ kind: 'say', text: '他倒下了。但海那边，罐子还开着。' }],
+        do: [{ kind: 'card', title: '帝骸渡', text: '他倒下了。但海那边，罐子还开着。' }],
       },
     ],
   },
@@ -2948,7 +2963,7 @@ export const LEVELS: LevelDef[] = [
       {
         id: 'reinforce',
         when: { kind: 'turn', at: 3 },        do: [
-          { kind: 'say', text: '对岸的旌旗又多了两面——他们加了人。' },
+          { kind: 'log', text: '对岸的旌旗又多了两面——他们加了人。' },
           {
             kind: 'spawn',
             owner: 'B',
@@ -2970,13 +2985,13 @@ export const LEVELS: LevelDef[] = [
          * 攻方推进的第一步就会经过它。
          */
         when: { kind: 'enter', zone: { x0: 7, y0: 7, x1: 7, y1: 7 }, owner: 'B' },
-        do: [{ kind: 'say', text: '他们推到桥头了，桥随时会丢。' }],
+        do: [{ kind: 'log', text: '他们推到桥头了，桥随时会丢。' }],
       },
       {
         id: 'bridge-lost',
         when: { kind: 'unitDied', owner: 'A' },
         do: [
-          { kind: 'say', text: '桥头那个兵倒下了。' },
+          { kind: 'card', title: '断后', text: '桥头那个兵倒下了。' },
           { kind: 'doctrine', seat: 'B', strategy: 'rush' },
         ],
       },
@@ -3040,7 +3055,7 @@ export const LEVELS: LevelDef[] = [
         id: 'relief',
         when: { kind: 'turn', at: 10 },
         do: [
-          { kind: 'say', text: '后面来人了——援军到了，堵上去。' },
+          { kind: 'log', text: '后面来人了——援军到了，堵上去。' },
           {
             kind: 'spawn',
             owner: 'A',
@@ -3098,7 +3113,7 @@ export const LEVELS: LevelDef[] = [
         id: 'blow-bridge',
         when: { kind: 'turn', at: 4 },
         do: [
-          { kind: 'say', text: '轰的一声——桥没了。' },
+          { kind: 'log', text: '轰的一声——桥没了。' },
           { kind: 'terrain', zone: { x0: 7, y0: 7, x1: 8, y1: 7 }, to: 'deep' },
         ],
       },
@@ -3106,7 +3121,7 @@ export const LEVELS: LevelDef[] = [
         id: 'ebb',
         when: { kind: 'turn', at: 8 },
         do: [
-          { kind: 'say', text: '水位落下去了一截，河床露了出来——他们能淌过来了。' },
+          { kind: 'log', text: '水位落下去了一截，河床露了出来——他们能淌过来了。' },
           { kind: 'terrain', zone: { x0: 7, y0: 0, x1: 7, y1: 13 }, to: 'shallow', only: ['water'] },
         ],
       },
@@ -4208,7 +4223,10 @@ function normalizeDo(
     return { kind: 'spawn', owner, units };
   }
 
-  if (kind === 'say') {
+  /*
+   * `log` = 只进战报、不挡屏。校验规矩和 `card` 的正文一样（非空、不超过 120 字）。
+   */
+  if (kind === 'log') {
     const text = typeof a.text === 'string' ? a.text.trim() : '';
     if (!text) {
       errors.push(`事件「${id}」的播报是空的`);
@@ -4218,7 +4236,16 @@ function normalizeDo(
       errors.push(`事件「${id}」的播报太长（最多 120 字）`);
       return undefined;
     }
-    return { kind: 'say', text };
+    return { kind: 'log', text };
+  }
+  /*
+   * `say` 已经删了（2026-12-06）。这里**主动报错**而不是默默当 `log`：
+   * 关卡数据是写给人看的，写错了就要立刻知道，不能让它"碰巧还能跑"。
+   * 老存档里的 `say` 由 `save-migrate.ts` 兜住，不走这条校验。
+   */
+  if (kind === 'say') {
+    errors.push(`事件「${id}」用了已删除的 say 动作：剧情用 card（挡屏），播报用 log（不挡屏）`);
+    return undefined;
   }
 
   if (kind === 'card') {

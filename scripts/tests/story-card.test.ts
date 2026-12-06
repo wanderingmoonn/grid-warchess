@@ -130,7 +130,7 @@ export function run() {
 
   test('只挑带 card 标记的，普通 say 不会弹', () => {
     withFakeStorage(() => {
-      const cur = matchOf([{ id: 's1', when: { kind: 'turn', at: 1 }, do: [{ kind: 'say', text: '这只是一行战报' }] }]);
+      const cur = matchOf([{ id: 's1', when: { kind: 'turn', at: 1 }, do: [{ kind: 'log', text: '这只是一行战报' }] }]);
       assert.ok(cur.log.some((e) => e.text === '这只是一行战报'), 'say 应该进战报');
       assert.equal(nextUnseenCard(cur), null, 'say 不该弹卡');
     });
@@ -318,7 +318,7 @@ export function run() {
    */
   test('自引用 fired(自己, times:1)：过了校验，而且只触发一次', () => {
     const events = [
-      { id: 'seen', when: { kind: 'cityEra', seat: 'A', value: 2 }, do: [{ kind: 'say', text: '升了' }] },
+      { id: 'seen', when: { kind: 'cityEra', seat: 'A', value: 2 }, do: [{ kind: 'log', text: '升了' }] },
       {
         id: 'wave', repeat: true,
         when: {
@@ -354,7 +354,7 @@ export function run() {
 
   test('不带 times 的自引用仍然被拦（它真的永远不会触发）', () => {
     const checked = validateLevel(
-      levelWith([{ id: 'x', when: { kind: 'fired', id: 'x' }, do: [{ kind: 'say', text: '?' }] }]),
+      levelWith([{ id: 'x', when: { kind: 'fired', id: 'x' }, do: [{ kind: 'log', text: '?' }] }]),
     );
     assert.ok(!checked.ok, '不带 times 的自引用该被拦');
     assert.ok(

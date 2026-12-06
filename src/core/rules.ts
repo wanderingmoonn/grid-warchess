@@ -5537,10 +5537,15 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     }
     return;
   }
-  if (act.kind === 'say') {
+  if (act.kind === 'log') {
     /*
+     * 只进战报、不挡屏（2026-12-06 取代 `say`）。
+     *
      * 旁白写进战报，**公开**（`open`）——这一关发生的事双方都该看到。
      * `player` 只是给界面配色的占位：战报条目必须有这么个字段。
+     *
+     * 剧情别用这个：玩家正在操作时不会去看战报，整段剧情就这么漏了。
+     * 剧情用 `card`。
      */
     s.log.push({ turn: s.turn, player: 'A', text: act.text, open: true, system: true });
     return;

@@ -113,7 +113,7 @@ export const mainCh2Hold: LevelDef = {
       id: 'wave-2',
       when: { kind: 'turn', at: 6 },
       do: [
-        { kind: 'say', text: '北边又来了一拨人。' },
+        { kind: 'card', title: '守住城门', text: '北边又来了一拨人。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -157,7 +157,7 @@ export const mainCh2Hold: LevelDef = {
       id: 'wave-3',
       when: { kind: 'turn', at: 11 },
       do: [
-        { kind: 'say', text: '最后那拨人里，有个骑马的。他们捡到了铁。' },
+        { kind: 'card', title: '守住城门', text: '最后那拨人里，有个骑马的。他们捡到了铁。' },
         {
           kind: 'spawn',
           owner: 'B',

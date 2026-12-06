@@ -170,7 +170,7 @@ export const mainCh2Stronghold: LevelDef = {
       id: 'harbinger-down',
       when: { kind: 'unitDied', owner: 'B', type: 'harbinger' },
       do: [
-        { kind: 'say', text: '那个东西倒下去的时候没有声音。周围的兵立刻散了，像断了线。' },
+        { kind: 'card', title: '他们的大本营', text: '那个东西倒下去的时候没有声音。周围的兵立刻散了，像断了线。' },
         { kind: 'win', seat: 'A' },
       ],
     },
