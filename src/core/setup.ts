@@ -1037,9 +1037,22 @@ export function createMatch(
       player: 'A',
       open: true,
       system: true,
-      // 传箭头函数而不是直接 `map(goalText)`：后者会把**下标**当第二个参数
-      // 传进 `me`（`goalText(goal, me?)` 的第二个参数），tsc 当场红。
-      text: `这一关的目标：${level.goals.map((g) => goalText(g)).join('；')}`,
+      /*
+       * **必须传 `me`**（2026-12-06 修）。
+       *
+       * 不传的时候 `goalText` 按"目标所有者的口吻"念，而「别硬拼」那关的
+       * 目标是 `winner: 'B', loser: 'A', label: '我方弓手'`——所有者是 **B**，
+       * 于是念出来是"消灭对方全部**我方弓手**"，主语是乱的。
+       * 用户实机看到的正是这一句。
+       *
+       * 这条战报本来就挂在先手（玩家）名下（上面 `player: 'A'`），
+       * 所以按先手视角念才对：`goalText` 会把"我方/敌方"翻过来，
+       * 第二关就念成"**别让「对方弓手」被杀**"。
+       *
+       * 传箭头函数而不是直接 `map(goalText)`：后者会把**下标**当第二个参数
+       * 传进 `me`（`goalText(goal, me?)` 的第二个参数），tsc 当场红。
+       */
+      text: `这一关的目标：${level.goals.map((g) => goalText(g, state.current)).join('；')}`,
     });
   }
 
