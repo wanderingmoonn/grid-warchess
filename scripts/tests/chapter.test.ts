@@ -34,7 +34,7 @@ import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
 import { levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
 import type { LevelDef } from '../../src/core/level.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
-import { applyAction } from '../../src/core/rules.ts';
+import { applyAction, isEliminated } from '../../src/core/rules.ts';
 import { playerView } from '../../src/core/fog.ts';
 import { aiNextAction } from '../../src/core/ai-v3.ts';
 
@@ -670,6 +670,58 @@ export function run() {
     const cityA = s.cities.find((c) => c.owner === 'A')!;
     const rA = applyAction(s, { type: 'UPGRADE', cityId: cityA.id } as never);
     assert.equal(rA.ok, true, '玩家该能照常升级');
+  });
+
+  test('★ 「守住城门」：把对面清光 ≠ 赢，因为后面还有援军没来', () => {
+    /*
+     * 2026-12-06，用户报的：「击杀对面所有单位之后可以直接赢，
+     * 但是我不知道之后有没有在特定回合数刷兵的事件」。
+     *
+     * 根因：这一关攻方 B 是 `cityless`（无城），引擎的
+     * `isEliminated` 对无城席位的判定是"**兵打光就出局**"——
+     * 而它的援军写在**第 6 / 11 手才触发**的 `spawn` 事件里。
+     * 判定先跑，援军永远等不到出场。
+     *
+     * 修法：增了一条很窄的豁免——"这一关还有给它的刷兵事件没触发，
+     * 就不算它出局"。这一条钉住三个面：
+     *   ① 清光之后**不判出局**（援军还有机会）；
+     *   ② 事件全部刷过之后，**照常判出局**（豁免不能无限延长）；
+     *   ③ 没有关卡的普通对局一个字都不受影响。
+     */
+    const raw = levelById('level:main-ch2-hold')!;
+    const v = validateLevel(raw);
+    assert.ok(v.ok, `守住城门该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+    const start = createMatch(
+      { ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level },
+      1,
+    );
+
+    const events = start.config.level?.events ?? [];
+    assert.ok(events.length >= 2, '这一关该有不止一个事件（初始卡片不算，后面该有刷兵）');
+
+    /* ① 把 B 的兵全删掉：还不算出局 */
+    const cleared = { ...start, units: start.units.filter((u) => u.owner !== 'B') };
+    assert.equal(cleared.units.filter((u) => u.owner === 'B').length, 0, '前提：B 应该一个兵都没有');
+    assert.equal(
+      isEliminated(cleared, 'B'),
+      false,
+      '还有援军没来，不能判它出局——否则玩家在援军到来前清干净就直接赢了',
+    );
+
+    /* ② 所有事件都标记成"触发过"：这时该判出局 */
+    const allFired = {
+      ...cleared,
+      levelState: { fired: events.map((e) => e.id) },
+    };
+    assert.equal(isEliminated(allFired, 'B'), true, '援军都到齐了还一个兵都没有，就该判出局');
+
+    /* ③ 普通对局（没有关卡）不受这条豁免影响 */
+    const free = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 1);
+    const freeCityless = free.cities.filter((c) => c.owner === 'B').length === 0;
+    if (freeCityless) {
+      const freeNoUnits = { ...free, units: free.units.filter((u) => u.owner !== 'B') };
+      assert.equal(isEliminated(freeNoUnits, 'B'), true, '普通对局里无城方没兵依然算出局');
+    }
   });
 
   test('主线第 2 章：「守住城门」躺平会输（这一关的整个意义）', () => {

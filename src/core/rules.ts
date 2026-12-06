@@ -928,6 +928,37 @@ export function isCitylessSeat(s: GameState, p: PlayerId): boolean {
   return s.config.level?.seats?.cityless?.includes(p) === true;
 }
 
+/**
+ * 这一关**还有没有**给席位 `p` 刷兵的事件没触发（2026-12-06）。
+ *
+ * 用途只有一个：`isEliminated` 判"无城席位兵打光了"时，先问一句
+ * "它后面还有没有援军"。有就别判死——否则援军永远等不到出场
+ * （用户报的：守城关把对面清干净就直接赢了，后面的波次根本没触发）。
+ *
+ * ── 为什么条件写得这么窄 ────────────────────────────────────────
+ *
+ * 这是**引擎地基**里的一条判断，普通对局也走这条路。所以：
+ *   · 没有关卡就没有事件，一个都不受影响（`config.level?.events` 为空直接返回 false）；
+ *   · 只认 `spawn` **且** `owner === p`——别人家的援军救不了它；
+ *   · 只认**没触发过**的（`levelState.fired` 里没有）。
+ *
+ * `repeat` 的事件触发过还会再来，所以那种情况也算"还pending"——
+ * 按 `counts` 判断不了未来（重复事件没有终点），保守地当成还有，
+ * 玩家最多是"多等一会儿"，不会出现"援军没来就赢了"。
+ */
+function hasPendingSpawn(s: GameState, p: PlayerId): boolean {
+  const events = s.config.level?.events;
+  if (!events || events.length === 0) return false;
+  const fired = new Set(s.levelState?.fired ?? []);
+  for (const ev of events) {
+    if (!ev.do.some((a) => a.kind === 'spawn' && a.owner === p)) continue;
+    /* 重复事件永远"还有下一次"，保守地算成 pending */
+    if (ev.repeat) return true;
+    if (!fired.has(ev.id)) return true;
+  }
+  return false;
+}
+
 export function isEliminated(s: GameState, p: PlayerId): boolean {
   // 未登场：没城是正常的，判成出局会让整局在第一回合就结束
   if (isHiddenSeat(s, p)) return false;
@@ -939,8 +970,29 @@ export function isEliminated(s: GameState, p: PlayerId): boolean {
    * 这是"没城＝出局"的第三个豁免（前两个是 godMode 和 hidden）。
    * 注意它和 hidden 不能同时成立——那样开局就没有任何东西，谁也不知道该按哪条判；
    * 关卡校验会把这种组合拦住。
+   *
+   * ── 但是：**后面还会刷兵时，不能凭"现在没兵"判死**（2026-12-06）──
+   *
+   * 用户报的现象：「守城关击杀对面所有单位之后可以直接赢，
+   * 但是我打完之后不知道之后还会不会有刷兵」。
+   *
+   * 根因就在这里：`cityless` 的席位（守城关的攻方）兵一打光就出局，
+   * 而它的援军写在**第 6 / 11 手才触发**的 `spawn` 事件里——判定先跑，
+   * 刷兵永远没机会。玩家在援军到来前把对面清干净，直接赢了。
+   *
+   * 现在补一条豁免：这一关**还有给 `p` 刷兵的事件没触发**，就不算它出局。
+   * 条件写得很窄，不会影响别的局：
+   *   · 只有关卡（`config.level`）才有事件，普通对局一个都不受；
+   *   · 事件得是 `spawn` **并且** `owner === p`（别人家的援军救不了它）；
+   *   · 得还没触发过（`fired` 里没有）。
+   *
+   * 刷完之后援军还在、豁免自然失效，判定回到"兵打光＝出局"。
    */
-  if (isCitylessSeat(s, p)) return unitsOf(s, p).length === 0;
+  if (isCitylessSeat(s, p)) {
+    if (unitsOf(s, p).length > 0) return false;
+    if (hasPendingSpawn(s, p)) return false;
+    return true;
+  }
 
   /*
    * 有城席位：至少还保有一座运营中的城市，或有机会重建废墟。
