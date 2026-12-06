@@ -2649,7 +2649,6 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
  *         .chapter-wire-line     折线本体
  *     .chapter-slot              一个格位
  *       .chapter-node            卡片
- *       .chapter-fork-dot        "这一关往下分了"的小圆点（落在右边中点）
  *
  * 为什么是 grid：数据里本来就有 `{col, row}`。前两版用流式布局（平铺 / flex-wrap）
  * 去凑一棵树，永远对不齐——流式布局没有"第几列"的概念。
@@ -2661,7 +2660,8 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
  */
 .chapter-map {
   --node-w: 100px;
-  --col-gap: 16px;
+  /* 2026-12-06 翻倍：16 → 32。原来折线和卡片挤在一起（用户说线和关卡重合了） */
+  --col-gap: 32px;
   --row-h: 124px;
   --gap-y: 20px;
   /* 列步长：一格卡片的宽度 + 列间隙。连线端点全按它算 */
@@ -2729,19 +2729,7 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
   stroke-linecap: round;
 }
 
-/* 「这一关往下分了」的小圆点：落在父卡片右边中点上 */
-.chapter-fork-dot {
-  position: absolute;
-  /* 和卡片右边中点重合 */
-  right: -3px;
-  top: 50%;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--line);
-  transform: translateY(-50%);
-  z-index: 2;
-}
+
 
 /* ── 格位 ────────────────────────────────────────────────────────── */
 .chapter-slot {

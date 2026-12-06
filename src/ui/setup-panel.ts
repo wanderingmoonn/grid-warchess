@@ -1834,7 +1834,7 @@ export function openSetupPanel(
          * 改样式的时候别忘了这里（样式里那四行有注释指向这一段）。
          */
         const nodeW = 100;
-        const gapX = 16;
+        const gapX = 32;
         const rowH = 124;
         const gapY = 20;
         const step = nodeW + gapX;
@@ -1842,10 +1842,33 @@ export function openSetupPanel(
         type Seg = { fromCol: number; fromRow: number; toCol: number; toRow: number };
         const segs: Seg[] = [];
         const seenSeg = new Set<string>();
+        /*
+         * 每个节点，连到它**所有前置**（`requires` 与 `requiresAny` 的并集）。
+         *
+         * 用户 2026-12-06：「相邻有解锁关系的全都连上」。
+         *
+         * ── 这里修掉的那个 bug ────────────────────────────────────────
+         *
+         * 上一版有一句 `if (|row差| !== 1) continue`（"只连相邻两层"），
+         * 于是**所有直线推进的关卡全部不画线**——它们的 `row` 都相同、
+         * 差 0，一条都通不过。整张图只剩第 2 章那一条跨行的分叉线。
+         *
+         * 那句话本来是防"跨多层要穿过中间卡片"的，但它把最常见的情况
+         * （同一行、相邻两列）也一起毙了。现在去掉——一关连一关的时候
+         * 两端在同一行，折线退化成一条直线，本来就不需要任何特殊处理。
+         *
+         * 真要说"跨多层"，现在的数据里也没有：第 2 章的分叉都是相邻两行。
+         */
         for (const n of nodes) {
           const ups = [...(n.node.requires ?? []), ...(n.node.requiresAny ?? [])];
-          /* 没写 requires：接上一个节点（和 spotOf 一条心） */
-          if (ups.length === 0 && (n.node.requires === undefined || n.node.requires.length === 0)) {
+          /*
+           * 没写 `requires` 的节点：接**上一个节点**（和 `spotOf` 的默认行为一致）。
+           *
+           * 注意判的是 `requires === undefined` 而不是"数组为空"：
+           * 显式写 `requires: []` 是作者在说"我不要默认前置"（第 2 章那个
+           * 汇合节点就是这么写的），不能给它补一条。
+           */
+          if (n.node.requires === undefined) {
             const i = idxOf.get(n.node.id) ?? 0;
             const prev = i > 0 ? nodes[i - 1] : null;
             if (prev) ups.push(prev.node.id);
@@ -1853,8 +1876,6 @@ export function openSetupPanel(
           for (const upId of ups) {
             const up = byId.get(upId);
             if (!up) continue;
-            /* 只连相邻两层 */
-            if (Math.abs(up.spot.row - n.spot.row) !== 1) continue;
             const key = `${up.spot.col},${up.spot.row}->${n.spot.col},${n.spot.row}`;
             if (seenSeg.has(key)) continue;
             seenSeg.add(key);
@@ -1919,14 +1940,24 @@ export function openSetupPanel(
              * 给每段留 2px 余量，免得线条被 viewBox 切掉半个笔宽。
              */
             const pad = 2;
-            const d = [
-              [pt.x0 - minX + pad, pt.y0 - minY + pad],
-              [pt.x1 - minX + pad, pt.y0 - minY + pad],
-              [pt.x1 - minX + pad, pt.y1 - minY + pad],
-              [pt.x2 - minX + pad, pt.y1 - minY + pad],
-            ]
-              .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
-              .join(' ');
+            /*
+             * 两端在**同一行**时（最常见的"一关接一关"），折线退化成一条直线：
+             * 只留首尾两个点。不这么化简的话会算出 `x1,y0 → x1,y0` 这种
+             * 重复点，`height: 0` 的 SVG 有些浏览器会直接不渲染。
+             */
+            const sameRow = Math.abs(pt.y0 - pt.y1) < 0.5;
+            const pts: Array<[number, number]> = sameRow
+              ? [
+                  [pt.x0 - minX + pad, pt.y0 - minY + pad],
+                  [pt.x2 - minX + pad, pt.y0 - minY + pad],
+                ]
+              : [
+                  [pt.x0 - minX + pad, pt.y0 - minY + pad],
+                  [pt.x1 - minX + pad, pt.y0 - minY + pad],
+                  [pt.x1 - minX + pad, pt.y1 - minY + pad],
+                  [pt.x2 - minX + pad, pt.y1 - minY + pad],
+                ];
+            const d = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
             return `<svg class="chapter-wire" aria-hidden="true"
               style="left:${minX - pad}px;top:${minY - pad}px;width:${w + pad * 2}px;height:${h + pad * 2}px">
               <polyline class="chapter-wire-line" points="${d}" /></svg>`;
@@ -1941,11 +1972,8 @@ export function openSetupPanel(
                * 底部挂一个小圆点：明确"从这一关分出去"（用户 2026-12-06 提的：
                * "玩家看不出来是哪一关分叉的"）。只给**有分支出去**的节点挂。
                */
-              const hasBranch = segs.some(
-                (sg) => sg.fromRow === n.spot.row && sg.fromCol === n.spot.col,
-              );
               return `<div class="chapter-slot" style="grid-column:${n.spot.col + 1};grid-row:${n.spot.row + 1}">
-                ${chapterNode(n, chapter)}${hasBranch ? '<span class="chapter-fork-dot" aria-hidden="true"></span>' : ''}
+                ${chapterNode(n, chapter)}
               </div>`;
             })
             .join('')}

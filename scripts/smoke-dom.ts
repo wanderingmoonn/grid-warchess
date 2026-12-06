@@ -11586,34 +11586,62 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
     const wires = [...mainBlock.querySelectorAll('.chapter-wire')] as HTMLElement[];
     assert.ok(wires.length >= 1, `分叉处该有连线，实际 ${wires.length} 条`);
     /*
-     * 连线现在是一条 SVG `polyline`，坐标算成了具体像素
-     * （`--node-w` 100 + `--col-gap` 16 = 步长 116）。
+     * 连线现在是一条 SVG `polyline`，坐标算成了具体像素。
      *
-     * 分叉那条从 col2 的**右边中点**出发：`left = 2*116 + 100 - 2(余量) = 330`。
-     * 断言这个具体数字，而不是"有连线"——数字不对说明坐标算错了，
-     * 而那正是前几版反复出错的地方。
+     * 步长 = `--node-w`(100) + `--col-gap`(32) = **132**。
+     * 卡片右边中点 x = `col*132 + 100`，再减掉 2px 余量：
+     *
+     *   col0 → 98    col1 → 230   col2 → 362   col3 → 494   col4 → 626
+     *
+     * 用户 2026-12-06：「相邻有解锁关系的全都连上」。
+     * 主线 7 关该有 **7 条**线，一条一条数得清：
+     *   守住渡口→别硬拼、别硬拼→来路不明的人、
+     *   来路不明的人→夺回城关、来路不明的人→守住城门（**分叉 2 条**）、
+     *   夺回城关→两座城、守住城门→两座城（**汇合 2 条**）、
+     *   两座城→他们的大本营。
+     *
+     * 两条岔路各连一条所以是 7 不是 6——**汇合处也是两条**。
+     *
+     * ★ 上一版这里只有 1 条：代码里有一句 `if (|row差| !== 1) continue`
+     *   （"只连相邻两层"），把直线推进的关卡全毙了——它们的 row 都相同、
+     *   差 0。这条断言就是为了钉住"别再退回去"。
      */
     const lefts = wires.map((w) => parseFloat(w.style.left || '0'));
-    assert.ok(
-      lefts.includes(330),
-      `该有一条从 col2 右边中点出发的线（left=330），实际：${lefts.join(' / ')}`,
+    assert.equal(wires.length, 7, `主线该有 7 条线（含分叉 2 条 + 汇合 2 条），实际 ${wires.length} 条：${lefts.join(' / ')}`);
+    for (const [col, expect] of [[0, 98], [1, 230], [2, 362]] as const) {
+      assert.ok(
+        lefts.includes(expect),
+        `该有一条从 col${col} 右边中点出发的线（left=${expect}），实际：${lefts.join(' / ')}`,
+      );
+    }
+    /*
+     * 分叉：col2 右边中点该出去**两条**（一条进「夺回城关」、一条进「守住城门」）。
+     * 这是"分叉"在图上的定义——同一个起点，两个终点。
+     */
+    assert.equal(
+      lefts.filter((x) => x === 362).length,
+      2,
+      `「来路不明的人」该分出去两条线，实际 ${lefts.filter((x) => x === 362).length} 条`,
     );
     /*
-     * 折线本身要有 4 个点：右中 → 拐弯 → 拐弯 → 左中。
-     * 少于 4 个点说明退化成直线了，分叉就对不上。
+     * 两种线都该有：
+     *   · **同行直连** → 2 个点（一条直线，"一关接一关"）；
+     *   · **跨行（分叉/汇合）** → 4 个点（右中 → 拐 → 拐 → 左中）。
+     *
+     * 只断"有一条 4 点折线"不够——那会让同行直连退化也看不出来；
+     * 只断"有 2 点直线"也不够——那分叉就没了。两个都要。
      */
-    const poly = mainBlock.querySelector('.chapter-wire-line');
-    assert.ok(poly, '该有 polyline');
-    const pts = (poly!.getAttribute('points') ?? '').trim().split(/\s+/);
-    assert.equal(pts.length, 4, `折线该有 4 个点（出→竖→竖→进），实际 ${pts.length} 个：${pts.join(' ')}`);
-
-    /* ④ 分叉节点上挂圆点 */
-    const forkNode = [...mainBlock.querySelectorAll('.chapter-slot')].find(
-      (el) => (el.querySelector('.chapter-node b')?.textContent ?? '').includes('来路不明的人'),
+    const polys = [...mainBlock.querySelectorAll('.chapter-wire-line')].map(
+      (p) => (p.getAttribute('points') ?? '').trim().split(/\s+/),
     );
-    assert.ok(
-      forkNode?.querySelector('.chapter-fork-dot'),
-      '「来路不明的人」是分叉点，该挂"从这里分出去"的圆点',
+    const count = (n: number) => polys.filter((pts) => pts.length === n).length;
+    assert.equal(count(2), 5, `同行直连该有 5 条（2 点直线），实际 ${count(2)} 条：${polys.map((p) => p.length).join(' / ')}`);
+    assert.equal(count(4), 2, `跨行该有 2 条（4 点折线：分叉 1、汇合 1），实际 ${count(4)} 条`);
+    /* 分叉小圆点按用户要求去掉了 */
+    assert.equal(
+      mainBlock.querySelectorAll('.chapter-fork-dot').length,
+      0,
+      '分叉小圆点已按用户要求移除',
     );
   }
   const clickable = [...mainBlock.querySelectorAll('[data-level]')];
