@@ -1784,22 +1784,127 @@ export function openSetupPanel(
         const v = viewChapter(chapter, cleared);
         const hint = chapter.empty ? '还没写内容' : `${v.done} / ${v.total} 已通关`;
         const open = folded[chapter.id] ?? true;
+        /*
+         * ── 路线图按 `col / row` 排（2026-12-06 第 6 步）────────────
+         *
+         * 原来这里是**一个从左到右的平铺列表**，箭头在相邻两个 DOM 之间机械地
+         * 插一段——`spotOf` 算出来的 `{col, row}` **一处都没被用过**。
+         * 于是分叉（「夺回城关」和「守住城门」两条路）被画在同一行上，
+         * 看起来像"先打左边再打右边"，玩家根本看不出是二选一。
+         *
+         * 现在：**`row` 是层，`col` 是层内的位置**。
+         *   · 同一层 = 一条轨道，节点按 `col` 从左往右；
+         *   · 不同层 = 上下两行，中间用一段"分叉/汇合"的连线接起来；
+         *   · 老章节 `row` 全是 0，所以对它们来说仍然是原来那一行，零变化。
+         *
+         * 行与行之间的连线怎么画：**上一行的所有节点 → 下一行的所有节点**
+         * 在父关系里各连一条（`requires` / `requiresAny` 里指向的节点）。
+         * 不按"相邻"连——那种连法在分叉处会画出一条穿过节点的斜线，很像 bug。
+         */
         const inner = chapter.empty
           ? `<div class="chapter-empty">这一章还没写完。以后会有关卡加在这里。</div>`
-          : `<div class="chapter-track">
-               ${v.nodes
-                 .map((n, i) => {
-                   // 两个节点之间画一段连线；末节点后面不画
-                   const line = i < v.nodes.length - 1 ? '<span class="chapter-link" aria-hidden="true"></span>' : '';
-                   return chapterNode(n, chapter) + line;
-                 })
-                 .join('')}
-             </div>`;
+          : (() => {
+              /* 按 row 分组，每组内部按 col 排（同 col 按原顺序，保证稳定） */
+              const byRow = new Map<number, typeof v.nodes>();
+              for (const n of v.nodes) {
+                const r = n.spot.row;
+                if (!byRow.has(r)) byRow.set(r, []);
+                byRow.get(r)!.push(n);
+              }
+              const rows = [...byRow.keys()].sort((a, b) => a - b);
+
+              /*
+               * ── 怎么画"行间连线"（2026-12-06 第 6 步）──────────────
+               *
+               * 试过两版：
+               *
+               * ① 只画一段竖线表示"这里分路"。看着像一根孤零零的柱子，
+               *    **看不出是从哪个节点分出去的**。
+               *
+               * ② 现在这版：**逐对画斜线**——上一个节点的右边缘 → 下一个节点的左边缘。
+               *    分叉时一个上游连两个下游，于是两条斜线从同一点散开；
+               *    汇合时两个上游连一个下游，两条斜线收拢到一点。
+               *
+               * 坐标怎么来：节点是定宽的（`--node-w`），轨道有左内边距（`--lane-pad`）。
+               * 所以第 i 个节点的中心 = `lane-pad + i * (node-w + gap/…)`。
+               * 用 CSS 变量存着，样式那边改宽度时这两边一起变，不会错位。
+               */
+              const laneOf = (row: number) => byRow.get(row)!.slice().sort((a, b) => a.spot.col - b.spot.col);
+
+              /**
+               * 上一行的第 `from` 个节点 → 这一行的第 `to` 个节点，画一条斜线。
+               *
+               * 用 SVG 而不是 CSS 梯形：梯形的斜边角度固定，而这里两端可能差很多格；
+               * SVG 一条线段，端点算准了就行，不受角度限制。
+               */
+              const bridge = (fromIdx: number, toIdx: number): string => {
+                /* 行高固定，宽度按最长那一行算（宽度由样式里的 SVG viewBox 兜住） */
+                return `<line x1="calc(var(--lane-pad) + ${fromIdx} * var(--node-step) + var(--node-w) / 2)" y1="0"
+                              x2="calc(var(--lane-pad) + ${toIdx} * var(--node-step) + var(--node-w) / 2)" y2="100%"
+                              class="chapter-bridge-line" vector-effect="non-scaling-stroke" />`;
+              };
+
+              return `<div class="chapter-map" style="--rows: ${rows.length}">
+                ${rows
+                  .map((row, ri) => {
+                    const lane = laneOf(row);
+                    /*
+                     * 这一行的每个节点，它的上游是上一行的哪几个。
+                     * 用 `requires` / `requiresAny` 判断——**真实的依赖关系**，
+                     * 不是"按数组顺序相邻"。分叉的两条路都连到上游那一个节点上。
+                     */
+                    let connector = '';
+                    if (ri > 0) {
+                      const prevLane = laneOf(rows[ri - 1]!);
+                      const idxOf = new Map<string, number>();
+                      prevLane.forEach((n, i) => idxOf.set(n.node.id, i));
+                      const lines: string[] = [];
+                      lane.forEach((down, toIdx) => {
+                        for (const upId of [...(down.node.requires ?? []), ...(down.node.requiresAny ?? [])]) {
+                          const fromIdx = idxOf.get(upId);
+                          if (fromIdx === undefined) continue;
+                          lines.push(bridge(fromIdx, toIdx));
+                        }
+                      });
+                      /*
+                       * **一条都连不上时补一根直落的线**：作者可能没写 `requires`
+                       * （一条直线时"接上一个"就够）。不补的话下面那一行会悬空，
+                       * 看起来像一张断开的图。
+                       */
+                      if (lines.length === 0) lines.push(bridge(0, 0));
+                      connector = `<svg class="chapter-bridge" aria-hidden="true" preserveAspectRatio="none">
+                        ${lines.join('')}
+                      </svg>`;
+                    }
+                    return `${connector}<div class="chapter-track" data-row="${row}">
+                      ${lane
+                        .map((n, i) => {
+                          /*
+                           * 同一层里相邻的两个节点之间连一段。
+                           *
+                           * 只有"后者真的依赖前者"才画：同一层里也可能有两个
+                           * **互不依赖**的节点并排（比如两个都得打的关），
+                           * 那种画线会比断着更误导。
+                           */
+                          const prev = i > 0 ? lane[i - 1]! : null;
+                          const linked =
+                            prev !== null &&
+                            ((n.node.requires ?? []).includes(prev.node.id) ||
+                              (n.node.requiresAny ?? []).includes(prev.node.id));
+                          const line = linked ? '<span class="chapter-link" aria-hidden="true"></span>' : '';
+                          return line + chapterNode(n, chapter);
+                        })
+                        .join('')}
+                    </div>`;
+                  })
+                  .join('')}
+              </div>`;
+            })();
         const armed = resetArmedId === chapter.id && Date.now() - resetArmedAt < RESET_ARM_MS;
         const resetRow = v.done > 0 && !chapter.empty
           ? `<div class="chapter-reset">
                <button class="btn btn-sm${armed ? ' btn-danger' : ''}" type="button" data-act="reset-chapter" data-chapter-id="${esc(chapter.id)}">
-                 ${armed ? '再次确认' : '重制本章'}
+                 ${armed ? '再次确认' : '重置本章'}
                </button>
                <span class="field-hint">${armed ? '会清掉这一章的全部通关记录' : `清掉这一章的 ${v.done} 关记录`}</span>
              </div>`

@@ -11539,6 +11539,40 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
   }
   const mainNodes = mainBlock.querySelectorAll('.chapter-node').length;
   assert.equal(mainNodes, 7, `主线该画 7 个节点（2 关老关 + 5 关第 2 章），实际 ${mainNodes}`);
+
+  /*
+   * **分叉真的分成两行**（2026-12-06 第 6 步）。
+   *
+   * 在此之前这里是"一个从左到右的平铺列表"，`spot.row` 一处都没被用过，
+   * 于是「夺回城关」和「守住城门」被画在同一行，看起来像"先打左边再打右边"。
+   *
+   * 断言的是**结构**（有几条轨道、各装几个节点），不是文字——
+   * 文字断言看不出"并排还是上下"。
+   */
+  {
+    const tracks = [...mainBlock.querySelectorAll('.chapter-track')];
+    assert.ok(tracks.length >= 2, `主线该有至少两行轨道（分叉），实际 ${tracks.length} 行`);
+    const sizes = tracks.map((t) => t.querySelectorAll('.chapter-node').length);
+    assert.ok(
+      sizes.some((n) => n >= 2),
+      `该有一行装着分叉的两条路（≥2 个节点），实际每行 [${sizes.join(', ')}]`,
+    );
+    /*
+     * 分叉处要有斜线，而且**起止点对**：
+     *   · 「守住城门」在 row 1，它依赖 row 0 的「来路不明的人」（index 2），
+     *     所以那条线该从 index 2 连到 index 0。
+     *
+     * 只断言"有斜线"不够——`bridge(0,0)` 那种保底直落线也能过，
+     * 而那样等于没画出分叉。
+     */
+    const bridges = [...mainBlock.querySelectorAll('.chapter-bridge line')];
+    assert.ok(bridges.length >= 1, `分叉的行之间该有斜线，实际 ${bridges.length} 条`);
+    const starts = bridges.map((l) => l.getAttribute('x1') ?? '');
+    assert.ok(
+      starts.some((x1) => x1.includes('2 * var(--node-step)')),
+      `该有一条从「来路不明的人」（第 3 个节点）分出去的斜线，实际起点：${starts.join(' / ')}`,
+    );
+  }
   const clickable = [...mainBlock.querySelectorAll('[data-level]')];
   assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
   assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「守住渡口」');

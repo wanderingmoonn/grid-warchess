@@ -2640,6 +2640,23 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
  */
 .chapter-field { margin-top: 6px; }
 
+/*
+ * 一章的路线图（2026-12-06 改成"按 row 分层"）。
+ *
+ * 结构：
+ *   .chapter-map       外面这层只管纵向堆叠
+ *     .chapter-track     一行 = 一个 row（原来叫"一条链"）
+ *     .chapter-fork      行与行之间的分叉/汇合
+ *
+ * 为什么要分层：分叉的两条路（「夺回城关」/「守住城门」）原来被画在同一行，
+ * 看起来像"先打左边再打右边"。分层之后它们真的上下分开，一眼就是二选一。
+ */
+.chapter-map {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
 .chapter-track {
   display: flex;
   align-items: stretch;
@@ -2647,11 +2664,56 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
   /*
    * 横向滚动而不是换行：一条链被折成两行，连线就断了，看起来像两条并行的路。
    * 宁可让玩家左右滑，也不要把结构画错。
+   *
+   * 注意：分层的**纵向**不归这里管（那是 `.chapter-map` 的事），
+   * 这里的 `overflow-x` 只管这一行自己。
    */
   overflow-x: auto;
   padding: 4px 2px 10px;
   /* 滚动条细一点，且不占高（Safari / Chrome 都认） */
   scrollbar-width: thin;
+}
+
+/*
+ * 一行里有几个节点、每个多宽。
+ *
+ * 这三个数**渲染层和样式层共用**（斜线的端点就是按它们算的），
+ * 所以必须写成变量：改宽度只改这里，`setup-panel.ts` 那段 `calc()` 自动跟着走。
+ * 上一版把 64px 写死过，节点一改宽就全错位。
+ */
+.chapter-map {
+  --node-w: 124px;
+  --lane-pad: 2px;
+  /*
+   * 相邻两个节点"中心到中心"的距离 = 节点宽 + 中间那段连线的宽度。
+   * 下面 `.chapter-link` 的宽度必须 = `--node-step` − `--node-w`，
+   * 否则斜线端点会和节点对不齐（差几像素看不出来，改一个数就会露出来）。
+   */
+  --node-step: 142px;
+}
+
+/*
+ * 行与行之间的斜线（分叉 / 汇合）。
+ *
+ * 用 SVG 而不是 CSS：分叉时两端可能隔好几格，角度不固定；
+ * 一条 `<line>` 端点算准就行，梯形做不到。
+ *
+ * 高度固定 22px：够画出"散开/收拢"的形状，又不至于把两行拉得太远。
+ */
+.chapter-bridge {
+  display: block;
+  width: 100%;
+  height: 22px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.chapter-bridge-line {
+  stroke: var(--line);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  /* 虚线：和"顺序推进"的实心箭头区分开——这条是"分出去/合回来"，不是"打完这个打那个" */
+  stroke-dasharray: 3 3;
 }
 
 .chapter-node {
@@ -2660,7 +2722,7 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
    * 124px：名字最长的"攻下第一座城"是 6 个汉字，12px 字号大约 72px，
    * 加上左右 padding 12px 和缩略图边框，112 太挤（截图上看名字贴到了边）。
    */
-  width: 124px;
+  width: var(--node-w, 124px);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2777,6 +2839,7 @@ button.chapter-node.is-done > i { color: var(--ok); }
 .chapter-link {
   flex: 0 0 auto;
   align-self: center;
+  /* 必须等于 --node-step − --node-w（见 .chapter-map 那段注释） */
   width: 18px;
   height: 2px;
   background: var(--line);
