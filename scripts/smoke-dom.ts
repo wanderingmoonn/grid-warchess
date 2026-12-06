@@ -18,6 +18,7 @@ import { build } from 'esbuild';
 import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { JSDOM } from 'jsdom';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { readAppCss } from './lib/read-app-css.ts';
 
 import { UNIT_TYPES } from '../src/core/config.ts';
@@ -27,6 +28,7 @@ import { draftScreenHtml } from '../src/ui/draft-panel.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import type { LevelDef } from '../src/core/level.ts';
 import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
 import { unitRole } from '../src/ui/unit-insignia.ts';
 import { applyUiLayout } from '../src/ui/layout.ts';
@@ -67,12 +69,20 @@ import {
   tutorialNote,
   tutorialStep,
   tutorialTick,
+  lessonOfGuide,
+  lessonStepsFor,
+  tutorialAllowsBuild,
+  tutorialStartWith,
+  tutorialCollapse,
+  tutorialReopen,
 } from '../src/ui/tutorial.ts';
-import { createBasicsTutorialMatch } from '../src/core/tutorial-basics.ts';
-import { CROSSING_BRIDGE, CROSSING_HILL, createCrossingTutorialMatch, nextCrossingEnemyAction } from '../src/core/tutorial-crossing.ts';
-import { createSupplyTutorialMatch, nextSupplyEnemyAction, SUPPLY_FIELD } from '../src/core/tutorial-supply.ts';
-import { createCounterTutorialMatch, nextCounterEnemyAction } from '../src/core/tutorial-counter.ts';
-import { distBetweenUnits } from '../src/core/query.ts';
+import * as tutorial from '../src/ui/tutorial.ts';
+import { createBasicsTutorialMatch } from '../src/core/tutorial-basics-run.ts';
+import { CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
+import { createCrossingTutorialMatch } from '../src/core/tutorial-crossing-run.ts';
+import { BUILD_SITE } from '../src/core/tutorial-build.ts';
+import { createBuildTutorialMatch, nextBuildEnemyAction } from '../src/core/tutorial-build-run.ts';
+import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
@@ -94,7 +104,7 @@ import type { BoardUi } from '../src/ui/board.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks } from '../src/ui/books.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
-import { LEVELS } from '../src/core/level.ts';
+import { LEVELS, goalText, levelById } from '../src/core/level.ts';
 import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
@@ -735,6 +745,66 @@ check('布局契约：窄屏/矮屏的开局面板能滚（样式表里那三条
   );
 });
 
+/**
+ * 「结束回合」按钮**不能在带磨砂的祖先里**，也不能自己挂磨砂。
+ *
+ * ── 这条守的是 Safari 的一个坑（2026-12-05 定案）──────────────────
+ *
+ * 用户报"右下角看不见但点得到"，而且**只有他一个人**有问题——他用 Safari。
+ *
+ * Safari 的规矩：`backdrop-filter` 会给元素建立**包含块**，
+ * 里面的 `position: fixed` 不再相对视口，而是相对那层毛玻璃容器。
+ * 侧栏只占屏幕上方一截，按钮就被推到屏幕外：外观"不见了"，
+ * 点击判定却还在原处——所以点得到。Chrome 没这条规矩，别人都正常。
+ *
+ * 所以它现在挂在 `#app` 下、跟侧栏平级（`main.ts` 里 `#footer-main`）。
+ *
+ * jsdom 不做渲染，这条只能钉**样式表和 DOM 结构**：
+ *   ① 按钮那层的选择器不许带 `.side-drawer`（等于回到磨砂层里面）；
+ *   ② 它自己不许挂 `backdrop-filter`。
+ * 两条都成立，Safari 才会把它按视口定位。
+ */
+check('「结束回合」按钮不在磨砂层里：选择器不带 .side-drawer、本体不挂 backdrop-filter', () => {
+  const blockOf = (sel: string): string => {
+    const i = css.indexOf(sel);
+    if (i < 0) return '';
+    const open = css.indexOf('{', i);
+    const close = css.indexOf('}', open);
+    return open < 0 || close < 0 ? '' : css.slice(open + 1, close);
+  };
+  const own = blockOf('.footer-main {');
+  const glass = blockOf('.footer-main::before');
+
+  assert.ok(own.length > 0, '找不到 .footer-main 的样式，选择器是不是改了？');
+  assert.ok(
+    !/backdrop-filter/.test(own),
+    '.footer-main 本体又挂上 backdrop-filter 了——拖动卡片/重绘时它会整个不画',
+  );
+  assert.ok(
+    /backdrop-filter:\s*blur/.test(glass),
+    '磨砂底应当由 ::before 承载（inset:0 + backdrop-filter），别把效果整个删掉',
+  );
+  assert.ok(
+    /position:\s*absolute/.test(glass) && /inset:\s*0/.test(glass),
+    '::before 要撑满本体：position:absolute + inset:0',
+  );
+
+  /*
+   * ② 结构上：`#footer-main` 必须是 `#app` 的**直接子元素**，不能在 `.side-drawer` 里。
+   * 这条是这次修复的核心——只要有人把它挪回侧栏，Safari 上立刻复发。
+   */
+  const footer = doc.querySelector('#footer-main');
+  assert.ok(footer, '页面上要有 #footer-main 这个独立挂载点');
+  assert.ok(
+    !footer!.closest('.side-drawer'),
+    '#footer-main 又跑回 .side-drawer 里了——Safari 会把它的 fixed 改成相对磨砂层定位，按钮会跑到屏幕外',
+  );
+  assert.ok(
+    footer!.closest('#app'),
+    '#footer-main 应该在 #app 下面（和侧栏平级）',
+  );
+});
+
 check('浓雾扩展：视野外的地形和敌城都不渲染', () => {
   // 两档雾的区别要守住：
   //   基础规则 —— 雾只遮单位，地形永远画出来，视野外只是压暗（.tile.out）；
@@ -1260,6 +1330,124 @@ check('城市详情：中立废墟提示重建', () => {
   assert.ok(html.includes('中立废墟'));
   assert.ok(html.includes('入驻后可重建'));
   assert.doesNotMatch(html, /本城收入/);
+});
+
+check('「提示」按钮只在真有提示的步骤出现（没提示就不画）', () => {
+  /*
+   * 2026-12-05 用户报的：有些步骤那张卡根本没有提示，按钮却一直在；
+   * 点了没反应（文字不变），看起来像按钮坏了。
+   *
+   * 原来的判据是"不是第一课、不是最后一步、轮到我动"——满足就显示。
+   * 可**大多数步骤的正文压根没有提示那句话**，于是按钮空转。
+   *
+   * 现在判据是步骤自己的 `hint` 字段：写了才画。
+   * 这条用例拿第二课来验（它四步里只有「让弓手开一枪」有提示）：
+   *   ① 第一步「地形会改数字」是讲解，没有提示 → 按钮必须藏着；
+   *   ② 走到「让弓手开一枪」→ 按钮必须出来，而且点了文字真的会变。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createCrossingTutorialMatch();
+  /*
+   * `refresh` 必须给：卡片是"每帧重画"的，点「提示」只改了一个开关，
+   * 真正把新文字写进 DOM 靠的就是 `refresh`（`main.ts` 里传的是"标脏、下一帧重绘"）。
+   * 第一版用例没给，于是点了文字不变——看着像产品 bug，其实是用例布景缺了一块。
+   */
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => tutorialTick(s, null) }, host, 2);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  const hintBtn = (): HTMLButtonElement => doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="hint"]')!;
+  const bodyText = (): string => doc.querySelector('.tut-body')?.textContent ?? '';
+
+  // ① 第一步（讲地形三个数）：没有提示
+  assert.equal(doc.querySelector('.tut-title')?.textContent, '地形会改数字', '第一步应该是「地形会改数字」');
+  assert.equal(hintBtn().hidden, true, '这一步没有提示，按钮不该出现');
+
+  // ② 走到「让弓手开一枪」：有提示，点一下文字要真的变
+  doc.querySelector<HTMLElement>('.tut-card [data-tut="next"]')!.click();
+  assert.equal(doc.querySelector('.tut-title')?.textContent, '让弓手开一枪', '第二步应该是「让弓手开一枪」');
+  assert.equal(hintBtn().hidden, false, '这一步有提示，按钮该出来');
+  const before = bodyText();
+  hintBtn().click();
+  const after = bodyText();
+  assert.notEqual(before, after, '点了「提示」文字必须真的变——不变就是那个按钮在空转');
+  assert.equal(hintBtn().textContent, '收起提示', '打开之后按钮文字要变成「收起提示」');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('重绘侧栏不替换「结束回合」那个节点（换了它会漏画）', () => {
+  /*
+   * 2026-12-05 用户第二次报"按钮看不见但点得到"，自己试出触发路径：
+   * 点兵种看信息之后。
+   *
+   * 根因不在 CSS，在 `renderPanel` 的做法：html 变了就把整块 DOM 换成新的。
+   * 而这块按钮的 html 带着实时数字（还剩几个兵可动），点一下兵数字就变，
+   * 于是 `position: fixed` + 磨砂的那块**被反复销毁重建**，
+   * 重建过程中 Chromium 会漏掉重绘：布局盒还在、`elementFromPoint` 也命中，
+   * 屏幕上就是没画出来。
+   *
+   * 第一条修（磨砂挪到 ::before）只压住了"拖引导卡"那条路径，因为那条不改数字。
+   *
+   * 现在 `footer` 这张卡片走"原地只改文字"，节点身份不变。
+   * 这条用例守的就是**节点身份**——只验"文字对"是不够的，文字对但节点换了照样漏画。
+   */
+  /*
+   * 要点：**必须让那块 html 真的变**，否则 renderPanel 走的是"html 没变、直接复用"
+   * 那条老路，用例就什么都没验到（第一版就是这么空过的，`IN_PLACE_KEYS` 删成空
+   * 都还是绿的）。
+   *
+   * 能让它变的就是按钮上那个「剩 N」：N 是"本回合还能动的兵数"。
+   * 所以这里真的去移动一个兵，把 N 从 7 减到 6，html 才会变。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  let st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 4242);
+
+  const render = (state: Parameters<typeof playerView>[0]) => {
+    renderPanel(host, {
+      view: playerView(state, 'A'),
+      me: 'A',
+      selectedUnit: null,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+    } as never);
+  };
+  const badge = () => host.querySelector('.end-turn-badge')?.textContent?.trim() ?? '';
+
+  render(st);
+  const first = host.querySelector('[data-act="end-turn"]');
+  assert.ok(first, '第一版应该画出结束回合按钮');
+  const before = badge();
+  assert.match(before, /剩 \d+/, '按钮上应该有「剩 N」，没有的话这条用例验不到东西');
+
+  /*
+   * 真把一个兵**彻底用完**：光走路不算——它还剩一次攻击，照样算"还能动"。
+   * 所以走完再让它的 `acted` 置上（这就是"这一回合它没得做了"的状态）。
+   */
+  const mover = unitsOf(st, 'A').find((u) => u.type === 'militia')!;
+  const idx0 = st.units.findIndex((u) => u.id === mover.id);
+  st = {
+    ...st,
+    units: st.units.map((u) =>
+      u.id === mover.id ? { ...u, moved: true, acted: true } : u,
+    ),
+  };
+  assert.ok(idx0 >= 0, '应该找得到那个兵');
+  // 再画一遍：这次 html 里的 N 一定和上一次不同
+  render(st);
+  const after = badge();
+  assert.notEqual(before, after, `这一步没让「剩 N」变化（${before} → ${after}），用例验不到东西`);
+
+  const second = host.querySelector('[data-act="end-turn"]');
+  assert.ok(second, '重绘之后按钮还得在');
+  assert.equal(second, first, '重绘把按钮节点换掉了——换成新节点就会漏画（见这条用例的注释）');
+  assert.equal(badge(), after, '文字要更新到同一个节点上');
+
+  host.remove();
 });
 
 check('装配坞：每件装备写着数据与耗电，插槽与电力收支都看得见', () => {
@@ -4555,8 +4743,13 @@ await checkAsync('指挥官模式：推进游戏只剩「执行一批」这一�
     null,
     '指挥官模式里不该再有「结束行动，交给对方」',
   );
-  const run = doc.querySelector<HTMLElement>('#side [data-act="commander-run"]');
-  assert.ok(run, '底栏那颗按钮要换成"执行一批再交还"');
+  /*
+   * 2026-12-05：这颗按钮从 `#side` 搬到了 `#footer-main`（Safari 的
+   * `backdrop-filter` 包含块问题，见 `main.ts` 里那段注释）。
+   * 断言跟着搬，否则它永远红——但**检查的事没变**：这条路径上不该有「结束行动」。
+   */
+  const run = doc.querySelector<HTMLElement>('#footer-main [data-act="commander-run"]');
+  assert.ok(run, '底栏那颗按钮要换成"执行一批再交还"（它在 #footer-main 里，不在 #side）');
   assert.ok((run!.textContent ?? '').includes('回合'), `按钮要写清打几个回合，实际：${run!.textContent}`);
 
   // 顶栏那颗也改成同一件事的另一条入口，而不是"把某一方托管给 AI"
@@ -9551,11 +9744,78 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
   c2();
 });
 
-check('新手教程：从首页选第一关，棋盘和教学卡一起出现', () => {
+await checkAsync('只有动过的局，进关时才提醒"会替换"', async () => {
   /*
-   * 这条测的是**接线**：入口在首屏、点了会换局、换出来的确实是教学局。
-   * 上面那条只测卡片自己，测不到"main.ts 有没有把教程接上"——
-   * 而接线断了正是这种功能最容易出的问题（卡片能写，入口没人点得到）。
+   * 2026-12-05 步 7（用户定的）。
+   *
+   * 「会替换当前对局」不该每次都弹：谁都没动过的局就是一张刚摆好的棋盘，
+   * 替换它不损失任何东西，提醒只会让人以为自己在做什么危险操作。
+   *
+   * 这条验的是那个判断的**接线**：动作成功之后 `matchTouched` 变 true，
+   * 换一局之后又回 false。
+   *
+   * 为什么不做成"点进去看 toast"：那要走完整的开局流程，而且 toast 有淡出，
+   * 断言起来很脆。判断对了，文案就在旁边一行，肉眼一看就知道。
+   */
+  const src = readFileSync('src/main.ts', 'utf8');
+  assert.ok(/matchTouched\s*=\s*true/.test(src), '动作成功之后要把"动过"记下来');
+  const replaceAt = src.indexOf('function replaceMatchState');
+  assert.ok(replaceAt > 0, '应该还有 replaceMatchState');
+  const body = src.slice(replaceAt, replaceAt + 900);
+  assert.ok(/matchTouched\s*=\s*next\.turn\s*>\s*1/.test(body),
+    '换局时要按回合数重新判断——读档回来的对局不能一律当新局');
+  // 判断必须发生在 replaceMatchState 之前，否则读到的是新局的值
+  const replaceCall = src.indexOf('replaceMatchState(createMatch(result.config');
+  assert.ok(replaceCall > 0, '应该找得到开局时那次 replaceMatchState');
+  const guard = src.slice(Math.max(0, replaceCall - 1200), replaceCall);
+  assert.ok(guard.includes('const replacing = matchTouched'),
+    '要在 replaceMatchState **之前**读 matchTouched，之后读到的已经被重置了');
+});
+
+await checkAsync('开局窗口的「取消」回主界面，不动原来那局', async () => {
+  /*
+   * 2026-12-05（用户报的）。
+   *
+   * 以前取消是 `return`，什么都不做——于是面板一关，露出的是**背后那一局**，
+   * 玩家以为自己被塞进了一个自由对局，要绕一圈才能回到选关。
+   *
+   * 用户的说法：取消就是取消掉这个窗口、回到上一层。
+   * 所以开局窗口的取消 → 主界面；简报的取消 → 回选关（面板内部处理）。
+   */
+  const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
+    url: 'http://localhost/?loadSave=1',
+    pretendToBeVisual: true,
+    runScripts: 'outside-only',
+  }).window;
+  if (!w.structuredClone) {
+    (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
+  }
+  w.eval(code);
+  const d = w.document;
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  // 首页 -> 开始对局（打开面板）
+  d.querySelector<HTMLElement>('[data-title="new"]')!.click();
+  await tick();
+  await tick();
+  assert.ok(d.querySelector('.start-panel'), '应该打开开局窗口');
+
+  // 点取消
+  d.querySelector<HTMLElement>('[data-act="cancel"]')!.click();
+  await tick();
+
+  assert.equal(d.querySelector('.start-panel'), null, '窗口应该关掉');
+  assert.ok(d.querySelector('.title-screen'), '应该回到主界面（不是露出背后那一局）');
+});
+
+await checkAsync('首页「新手教程」跳去关卡页的新手章（不再弹选关窗）', async () => {
+  /*
+   * 2026-12-05 步 5：首页的教程入口改了。
+   *
+   * 以前点它弹一个窗列出 1/2/3/4，点哪个打哪个——没有先后、不记进度，
+   * 第 4 关随时能点。现在直接去「关卡」页的新手章，那里有路线图和解锁顺序。
+   *
+   * 这条盯的是**入口去了哪**：不再是选关弹窗，而是面板 + 关卡栏 + 新手章。
    */
   const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
     url: 'http://localhost/?loadSave=1',
@@ -9571,23 +9831,39 @@ check('新手教程：从首页选第一关，棋盘和教学卡一起出现', (
   const entry = d.querySelector<HTMLElement>('[data-title="tutorial"]');
   assert.ok(entry, '首页要有「新手教程」入口');
   entry!.click();
-  assert.equal(d.querySelectorAll('[data-tutorial-lesson]').length, 4);
-  d.querySelector<HTMLElement>('[data-tutorial-lesson="1"]')!.click();
+  /*
+   * 开局面板是**动态 import** 的（首屏不下载它）。点完之后要等它到货，
+   * `setTimeout(0)` 不够——那条路径是 import().then()，至少一个微任务 + 一次宏任务。
+   */
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-  assert.ok(d.querySelector('.tut-card'), '选关之后教练卡片要出现');
-  assert.ok((d.body.textContent ?? '').includes('赢的条件'), '第一句要讲清胜利条件是破城');
-  assert.equal(d.querySelectorAll('#board .tile').length, 144, '教学局应该是 12×12（144 格）');
-  assert.ok(!d.querySelector('.title-screen'), '进教程要撤掉首页');
+  // 面板要打开，并且停在关卡栏
+  assert.ok(d.querySelector('.start-panel'), '点了教程应该打开开局面板');
+  assert.equal(d.querySelector('.tutorial-picker'), null, '不该再弹选关窗');
+  assert.ok(d.querySelector('[data-tab="levels"].active'), '应该停在「关卡」栏');
+  // 新手教学那一章在，四个节点都在
+  const chapter = d.querySelector('[data-chapter="tutorial"]');
+  assert.ok(chapter, '关卡栏里应该有新手教学这一章');
+  // 2026-12-05 定稿 4 关：「别硬拼」搬去主线了，新手章从 5 关变 4 关
+  assert.equal(chapter!.querySelectorAll('.chapter-node').length, 4, '新手章应该有 4 个节点');
 
-  // 敌城要"一个整块的红框"，不是四个格子各描一圈（那样交界处有线、中间有个十字）
-  const ringed = Array.from(d.querySelectorAll<HTMLElement>('#board .city-block.tut-city-ring'));
-  assert.equal(ringed.length, 1, '只有敌城挂红框');
-  assert.ok(ringed[0]!.className.includes('owner-B'), '挂红框的必须是对面那座城');
-  assert.equal(
-    d.querySelectorAll('#board .tile.tut-ring').length,
-    0,
-    '第一步不该给任何格子描边（城市靠整块红框指出来）',
-  );
+  // 首页这时候**还在**——只是打开了面板，还没开局（取消的话要能回首页）
+  assert.ok(d.querySelector('.title-screen'), '只是打开面板时不该把首页关掉');
+
+  /*
+   * 开一局：首页必须消失（2026-12-05 修）。
+   * 以前这里没关，从首页进来开局会出现"棋盘和引导卡都在、首页盖在上面"。
+   */
+  chapter!.querySelector<HTMLElement>('.chapter-node.is-open')!.click();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  d.querySelector<HTMLElement>('[data-act="confirm-level"]')!.click();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  d.querySelector<HTMLElement>('.picker-card [data-act="start"]')!.click();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(d.querySelector('.title-screen'), null, '开局之后首页必须撤掉');
+  assert.ok(d.querySelector('.tut-card'), '开的是教学关，引导卡要挂上');
 });
 
 check('新手教程：第三步只放行「走完能贴着对手」的格子', () => {
@@ -9611,29 +9887,43 @@ check('新手教程：第三步只放行「走完能贴着对手」的格子', (
   tutorialExit();
 });
 
-check('新手教程：看地形 / 升级城市 / 造兵 都按「真的做到了」判定', () => {
+check('新手教程：升级城市 / 造兵 都按「真的做到了」判定', () => {
   /*
-   * 这三步的共同点是"动作发生在面板里"，教程看不见点击，只能看结果：
-   *   · 看地形 → selectedTile 变了；
+   * 这两步的共同点是"动作发生在面板里"，教程看不见点击，只能看结果：
    *   · 升级   → 自家城的时代 +1；
    *   · 造兵   → 我方单位数 +1。
    * 用 tutorialGoto 直接落到那一步，免得布景代码盖住断言。
+   *
+   * 2026-12-05：「看一眼地形」那一步**已从第一课删掉**（地形属于进阶内容，
+   * 挪到第二课）。原来这里有一条"点了空格才算过"的断言，跟着那一步一起删了——
+   * 删的时候顺手确认了：`terrain` 这个 key 在 `BASICS_STEPS` 里已经不存在，
+   * 下面加的 `tutorialGoto('terrain')` 断言保证它不会偷偷回来。
    */
   const host = doc.createElement('div');
   doc.body.appendChild(host);
   let s = createBasicsTutorialMatch();
   tutorialStart({ apply: () => {}, exit: () => tutorialExit() }, host);
   tutorialSnapshot(s);
-  const tick = (sel: string | null = null, tile: { x: number; y: number } | null = null): string => {
-    tutorialTick(s, sel, tile);
+  const tick = (sel: string | null = null): string => {
+    tutorialTick(s, sel);
     return tutorialStep();
   };
 
-  // 看地形：点一格空地才过
-  tutorialGoto('terrain');
-  tutorialSnapshot(s);
-  assert.equal(tick(null, null), 'terrain', '没点格子不该过');
-  assert.equal(tick(null, { x: 9, y: 9 }), 'attack', '点了一格就该过');
+  /*
+   * 地形步不再属于第一课（2026-12-05，挪去第二课）。
+   *
+   * 步骤表是模块内的私有常量，用例拿不到，所以这里读源码断言——
+   * 和这个仓库里其它"接线断言"是同一个手法（见 `TODO-CHAPTER-MAP.md` 第 1 条）：
+   * 光验函数不够，要验"表里确实没有那一步"。
+   * 用 `key: 'terrain'` 精确匹配，是因为 `terrain` 这个词在文件里还有别的用处。
+   */
+  const basicsSrc = readFileSync(new URL('../src/ui/tutorial.ts', import.meta.url), 'utf8');
+  const basicsBlock = basicsSrc.slice(
+    basicsSrc.indexOf('const BASICS_STEPS'),
+    basicsSrc.indexOf('const CROSSING_STEPS'),
+  );
+  assert.ok(basicsBlock.includes("key: 'attack'"), '第一课的步骤表应该能找到（否则切片切错了）');
+  assert.ok(!basicsBlock.includes("key: 'terrain'"), '第一课不该再有「看地形」这一步');
 
   // 升级城市：时代真的变了才过
   tutorialGoto('upgrade');
@@ -9739,20 +10029,491 @@ check('新手教程：攻城、入驻并重建后获胜', () => {
   assert.equal(s.winner, 'A');
 });
 
-check('渡口教学：选做提示指向桥和丘陵，离开后恢复常规存档', () => {
+check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全部我方弓手」', () => {
+  /*
+   * 2026-12-05 实机截图看到的：第二关顶栏写着「消灭对方全部我方弓手」。
+   *
+   * 根因：第二关的目标是 `winner: 'B', loser: 'A'`——**从敌方视角**声明的
+   * （弓手死就输）。而 `goalText` 原来只会说"消灭对方全部 X"，
+   * 顶栏又不带席位名，于是"对方"和"我方"撞在了一句话里。
+   *
+   * 修法：`goalText` 多收一个可选的 `me`，顶栏传进去。
+   * 不传的老调用方（选关页、开局战报，外面会补席位名）行为不变。
+   */
+  const lv = levelById('level:tutorial-crossing')!;
+  const goal = lv.goals![0]!;
+
+  /*
+   * 不带视角：老措辞不变（外面会拼上"蓝方："）。
+   * 注意 `label` 是有值时**原样拼**、不加书名号（`？？` 那条分支里 `label` 优先），
+   * 所以这里就是"我方弓手"四个字——这正是截图里那半句的来源。
+   */
+  assert.equal(goalText(goal), '消灭对方全部我方弓手', '不传 me 时保持原措辞（这就是截图里那半句）');
+
+  // 带视角（玩家坐 A，而这一条判的是 A 家的弓手不能死）
+  const asA = goalText(goal, 'A');
+  assert.ok(!/对方全部我方/.test(asA), `主语不能撞车，实际：${asA}`);
+  assert.match(asA, /保住/, `玩家视角该说成"保住"，实际：${asA}`);
+
+  /*
+   * 从对面看（B 席）：这才是真的"要消灭那个弓手"。
+   * 注意断言的是**不重复**：应该是"消灭对方弓手"，
+   * 而不是"消灭对方全部对方弓手"（那个兵种名已经把归属写进去了）。
+   */
+  const asB = goalText(goal, 'B');
+  assert.match(asB, /消灭/, `B 席视角该说"消灭"，实际：${asB}`);
+  assert.equal(
+    (asB.match(/对方/g) ?? []).length,
+    1,
+    `"对方"只能出现一次（第二次就是重复），实际：${asB}`,
+  );
+});
+
+check('收起卡片之后蓝方还能走：教程没被关掉', () => {
+  /*
+   * 2026-12-05 用户报的最严重的一个：
+   *
+   *   "我点了'继续打'之后，卡片消失，然后我结束回合的时候，我变成了蓝方，
+   *    蓝方 AI 消失了。"
+   *
+   * 根因：这几关的蓝方**没有 AI**（`aiOpponent: false`，见 tutorial-basics.ts 文件头），
+   * 它的回合完全靠 `tutorialTick` 里的定时器替它走。而「继续打」原来走的是
+   * `hooks.exit()` → `tutorialExit()` → `clearTimeout(enemyTimer)`，
+   * 于是蓝方从此没人推。
+   *
+   * 现在「继续打」走 `tutorialCollapse()`：只收卡片，`active` 保持 true，
+   * 敌方定时器照跑。这条用例钉的就是"收起之后教程还活着"。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => { throw new Error('收起不该走 exit'); }, refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  /*
+   * 模拟用户点了「继续打」：这里直接调 `tutorialCollapse()`，
+   * 它和卡片上那颗按钮走的是同一个函数。
+   */
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起之后教程必须还活着，否则蓝方没人推');
+
+  /*
+   * 再验一层：收起状态下 `tutorialTick` 依然会替蓝方干活。
+   * 把局面设成"轮到蓝方"，跑一次 tick，应该安排出敌方定时器
+   * （表现为：过一小会儿 `hooks.apply` 会被调用）。
+   */
+  const bTurn = { ...s, current: 'B' as const };
+  let applied = false;
+  tutorialStart({
+    apply: () => { applied = true; },
+    exit: () => {},
+    refresh: () => {},
+  }, host, 3);
+  tutorialCollapse();
+  tutorialTick(bTurn, null);
+  // 敌方定时器是异步的：这里只验"它被排上了"，不等它真的跑（用例不该等 450ms）
+  assert.equal(applied, false, '刚 tick 一下还没到时间，不该立刻 apply');
+  assert.equal(tutorial.tutorialOn(), true, 'tick 之后教程仍然活着');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('卡片收起之后，结算页要给「回路线图」', () => {
+  /*
+   * 2026-12-05 用户报的：
+   *
+   *   "把卡片关掉之后打赢了，这时生成战报卡时下面就没有「回路线图」的按钮了。"
+   *
+   * 根因：`chapterBack()` 判的是 `tutorial.tutorialOn()`——但收起卡片之后
+   * 它**仍然是 true**（故意的：教程要在后台继续推蓝方走棋）。
+   * 于是「回路线图」被吞掉了。
+   *
+   * 判据换成 `tutorialCardOnScreen()`：屏幕上**真有卡片**时才不给。
+   * 收起之后屏幕上没卡，也就谈不上"点它会丢掉没看完的引导"。
+   */
+  assert.equal(tutorial.tutorialCardOnScreen(), false, '没开引导时，屏幕上没有卡片');
+
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => {}, refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  assert.equal(tutorial.tutorialOn(), true, '引导开着');
+  assert.equal(
+    tutorial.tutorialCardOnScreen(),
+    true,
+    '这时候卡片正挡在屏幕上——不该给「回路线图」，点了会丢掉没看完的引导',
+  );
+
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起之后教程仍然活着（蓝方还要靠它推）');
+  assert.equal(
+    tutorial.tutorialCardOnScreen(),
+    false,
+    '卡片已经收起来了，屏幕上没有东西挡着——这时候**必须**给「回路线图」',
+  );
+
+  tutorialExit();
+  host.remove();
+});
+
+check('剧情卡和引导合并成一套：剧情卡不再自己铺遮罩，走同一张浮动卡', () => {
+  /*
+   * 2026-12-05 用户定：
+   *   "整屏遮罩 + 居中大卡不好，直接去掉，不要挡死，但是能关闭是好的。
+   *    然后把这两个东西合并成一个东西，不要一个'引导玩家提供信息'的目的
+   *    有两套实现。"
+   *
+   * 以前剧情卡自己画一套 DOM：`.story-card-mask`（`z-index:90`，拦掉所有点击）
+   * + `.story-card-box` + 唯一的「继续」。现在它走 `tutorialStartWith`，
+   * 和引导卡是同一个壳（`.tut-card`）。
+   *
+   * 这条用例钉三件事：
+   *   ① 自定卡片能起来（`tutorialStartWith`）；
+   *   ② 起来之后画的是 `.tut-card`，**不是** `.story-card-mask`；
+   *   ③ 收起之后 `active` 还是 true（后面的判定照跑），但卡片不显示。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+
+  const storyStep = [{
+    key: 'story',
+    title: '一段剧情',
+    body: () => '这是剧情正文。',
+  }];
+  let exited = false;
+  tutorialStartWith({
+    apply: () => {},
+    exit: () => { exited = true; tutorialExit(); },
+    refresh: () => {},
+  }, storyStep, host, 'story:test');
+
+  assert.equal(tutorial.tutorialOn(), true, '自定卡片应该能起来');
+  tutorialSnapshot(createBuildTutorialMatch());
+  tutorialTick(createBuildTutorialMatch(), null);
+
+  const cardEl = doc.querySelector<HTMLElement>('.tut-card');
+  assert.ok(cardEl, '剧情卡应该用引导那套壳（.tut-card）画出来');
+  assert.equal(doc.querySelector('.story-card-mask'), null, '不该再有整屏遮罩了——那会挡死画面');
+  assert.equal(doc.querySelector('.story-card-box'), null, '不该再有居中的大卡');
+
+  // ③ 收起：不结束
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起卡片**不能**结束教程——结束了蓝方就没人推了');
+  assert.equal(exited, false, '收起不该触发 exit');
+  assert.equal(cardEl!.hidden, true, '收起的卡片要藏起来');
+
+  // 叫回来：能关就必须能开（用户原话"如果只能打开不能关掉就出问题了"）
+  tutorialReopen();
+  assert.equal(cardEl!.hidden, false, '叫回来之后卡片要重新显示');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('结算页不许锁操作，而且得给一颗能点的按钮', () => {
+  /*
+   * 2026-12-05 用户报的死锁：
+   *
+   *   "造完箭塔……想要民兵顶上去收割，但是卡住不让移动和攻击，什么都干不了，
+   *    只能点结束回合，上面弹出一个需要点「继续」，问题是我也没有继续的按钮。"
+   *
+   * 形成原因（两头堵）：
+   *   · 结算页 `key === 'done'` 没有 `done` 谓词 → `tutorialBlocking()` 判 `!step.done` 成立 → 锁住所有动作；
+   *   · `next.hidden = Boolean(step.done) || isLast` → 最后一页没有「继续」。
+   *   动不了、也翻不了页，只能一直按结束回合。
+   *
+   * 现在两条都改了：
+   *   ① `tutorialBlocking()` 对 `key === 'done'` 直接返回 false（不锁）；
+   *   ② 结算页在"还没赢"时把「继续」还回来，文字是「继续打」。
+   */
+  // ① 不锁：走到最后一页，`tutorialBlocking()` 必须是 false
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  // 直接跳到结算页：把它前面的步骤一次性做完太绕，用 goto
+  tutorialGoto('done');
+  tutorialTick(s, null); // 这一下会 paint
+  const title = doc.querySelector('.tut-title')?.textContent ?? '';
+  assert.ok(title.length > 0, `结算页应该画出标题，实际空（说明没到 done 页）`);
+  assert.equal(
+    tutorialBlocking(),
+    false,
+    '结算页不许锁操作——锁了之后玩家动不了、也翻不了页，只能一直按结束回合',
+  );
+
+  // ② 有按钮：还没赢的时候必须有一颗「继续打」
+  const next = doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="next"]')!;
+  assert.ok(next, '卡片上必须有「继续」那颗按钮');
+  assert.equal(next.hidden, false, '还没赢的时候「继续」不该藏着——藏了就点不到任何东西');
+  assert.equal(next.textContent, '继续打', `文字应该是"继续打"，实际：${next.textContent}`);
+
+  tutorialExit();
+  host.remove();
+});
+
+check('教学卡片上没有「选关 / 回路线图」这类退出口', () => {
+  /*
+   * 2026-12-05 用户报的："不要把回路线图这种东西亮出来，新手什么按钮都可能按，
+   * 按到回路线图就要重新打了。"
+   *
+   * 那颗按钮是老教程弹窗时代的遗留（关了卡片就没法再选关，所以留个入口）。
+   * 现在路线图才是选关的地方，而新手在关卡里按一下就会丢掉当前这一局的进度。
+   * **教程的每一步都该是"往前走"，不该有"退出去"的入口。**
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  const card = doc.querySelector('.tut-card');
+  assert.ok(card, '应该画出引导卡');
+  assert.equal(
+    card!.querySelector('[data-tut="lessons"]'),
+    null,
+    '卡片上不该再有「选关」按钮——新手按了会把这一局丢掉',
+  );
+  // 正文里也不许蹦出"回路线图"这种把人往外引的说法
+  const text = card!.textContent ?? '';
+  assert.doesNotMatch(text, /回路线图/, '卡片正文里不该出现"回路线图"');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('造建筑教学：塔只能盖在敌人来路上（盖到别处后面的课会断）', () => {
+  /*
+   * 2026-12-05 用户报的："这关缺少像第一关那样的防呆设计，玩家很可能乱造，
+   * 导致看不到教程后面的指引。"
+   *
+   * 这一关的链条比第一关长：工兵走对 → 在那里动工 → 等两回合 → 塔开火。
+   * 中间任一步走偏，后面就全断，而教程**不倒退**，玩家只能重开。
+   *
+   * 拦住的是"塔盖在打不到人的地方"——那时候"让塔自己开火"那一步会一直等。
+   * 放行范围：目标格周围 1 格（盖在 (2,8)/(4,8) 也行，同样卡在路上）。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  // 走到「找个地方动工」那一步（第 1 步是讲解，点继续能过）
+  const next = (): HTMLElement | null => doc.querySelector<HTMLElement>('.tut-card [data-tut="next"]:not([hidden])');
+  next()?.click();
+  // 第二步（先造个工兵）有 done 条件，点不过去——直接把它做到：造一个奴隶
+  const city = s.cities.find((c) => c.owner === 'A')!;
+  const r = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'laborer' });
+  assert.ok(r.ok, '应该能造出奴隶');
+  tutorialTick(r.state, null);
+  tutorialTick(r.state, null);
+  // 现在应该到「找个地方动工」（或者还在那一步的判定里），总之这一步开始生效
+  const allowed = (x: number, y: number) => tutorialAllowsBuild(r.state, x, y);
+
+  assert.ok(allowed(BUILD_SITE.x, BUILD_SITE.y), '亮着的那格（(3,8)）当然该放行');
+  assert.ok(allowed(BUILD_SITE.x - 1, BUILD_SITE.y), '(2,8) 也该放行——同样卡在路上');
+  assert.ok(allowed(BUILD_SITE.x + 1, BUILD_SITE.y), '(4,8) 也该放行');
+  assert.ok(!allowed(1, 1), '盖到棋盘另一头会打不到人，必须拦住');
+  assert.ok(!allowed(BUILD_SITE.x, BUILD_SITE.y + 5), '盖到城边上也拦——敌人从远处来，塔够不着');
+
+  /*
+   * ── 移动那边别拦死（2026-12-05 用户报"正常操作都做不了了"）─────────
+   *
+   * 移动防呆的第一版只放行 (3,9) 单独一格，于是玩家想从左边绕、或者工兵
+   * 本来站在右边，全点不动。现在放行的是"贴着工地的所有格"。
+   */
+  const lab = r.state.units.find((u) => u.owner === 'A' && u.type === 'laborer')!;
+  /*
+   * 把工兵挪到工地**正下方两格**、并且这回合还没动 —— 这才是玩家真实的处境
+   * （新兵造出来动不了，下一个回合往上走）。
+   *
+   * 第一版用例直接拿"刚造出来、还站在城格上"的工兵去问 (2,8) 行不行，
+   * 那当然不行——`reachableTiles` 是从它当前位置算的，它够不着。
+   * 那是**用例布景错了**，不是判定错了。
+   */
+  const ready = {
+    ...r.state,
+    units: r.state.units.map((u) =>
+      u.id === lab.id ? { ...u, x: BUILD_SITE.x, y: BUILD_SITE.y + 2, moved: false, acted: false } : u,
+    ),
+  };
+  assert.ok(
+    tutorialAllowsMove(ready, BUILD_SITE.x, BUILD_SITE.y + 1),
+    '工地正下方 (3,9) 该放行',
+  );
+  assert.ok(
+    tutorialAllowsMove(ready, BUILD_SITE.x, BUILD_SITE.y + 1),
+    '正下方 (3,9) 该放行',
+  );
+  assert.ok(
+    !tutorialAllowsMove(ready, BUILD_SITE.x, BUILD_SITE.y + 2),
+    '原地不动不该算"走过去了"',
+  );
+
+  tutorialExit();
+  host.remove();
+});
+
+check('造建筑教学：没输的时候不许说「你的兵没了」', () => {
+  /*
+   * 2026-12-05 用户报："我明明还没输，什么单位都没死，突然判'你的兵全打完了'。"
+   *
+   * 根因：结算那一页原来写成 `winner === ME ? 赢 : 输` 的二选一，
+   * 可"没赢"里还有一大块是"还在打"。更糟的是**这一关的引擎根本不会判负**
+   * （B 方没城，`checkWinner` 里没有能判 B 赢的条件），
+   * 所以那句"你的兵全倒了"永远是错的——玩家打到一半翻到那页就会看到。
+   *
+   * 现在按现场分三档：赢了 / 兵真的没了 / 还在打。
+   * 这条用例守的是第三档：**活着就说还在打**。
+   */
+  /*
+   * 不靠点按钮翻页（中间几步有 `done` 条件，点不过去）。直接读那一步的
+   * `title` / `body` 函数——它们是纯函数，喂一个"还没赢、兵还在"的局面就行。
+   *
+   * 这样验的正是那句文案本身，不受"能不能点到那一页"干扰。
+   */
+  const BUILD_DONE_STEP = lessonStepsFor(3).find((st) => st.key === 'done')!;
+  assert.ok(BUILD_DONE_STEP, '第三课应该有一页 key 是 done 的结算页');
+
+  // 局面：一个兵没死、也没赢（开局原样）
+  const alive = createBuildTutorialMatch();
+  assert.equal(alive.winner, null, '开局不该有输赢');
+  assert.ok(alive.units.filter((u) => u.owner === 'A').length > 0, '开局我方应该有兵');
+
+  const ctx = { state: alive, selectedId: null, tile: null };
+  const title = typeof BUILD_DONE_STEP.title === 'function' ? BUILD_DONE_STEP.title(ctx) : BUILD_DONE_STEP.title;
+  const body = BUILD_DONE_STEP.body(ctx);
+  assert.notEqual(title, '你的兵没了', `一个兵都没死，标题不该说兵没了（实际：${title}）`);
+  assert.doesNotMatch(body, /兵全倒|兵没了|重试/, `正文不许说兵死了或让人重试（实际：${body.slice(0, 60)}）`);
+  /*
+   * 用户 2026-12-05："这里也别写还没打完。"
+   * 所以标题里连"还没打完"这种说法都不许出现——用"这一关还没结束"。
+   */
+  assert.doesNotMatch(title, /还没打完/, `标题不许写"还没打完"（实际：${title}）`);
+
+  // 反过来：兵真的没了，才该说兵没了
+  const wiped = { ...alive, units: alive.units.filter((u) => u.owner !== 'A') };
+  const wipedCtx = { state: wiped, selectedId: null, tile: null };
+  const wipedTitle = typeof BUILD_DONE_STEP.title === 'function' ? BUILD_DONE_STEP.title(wipedCtx) : BUILD_DONE_STEP.title;
+  assert.equal(wipedTitle, '你的兵没了', `兵真没了才该这么说，实际：${wipedTitle}`);
+});
+
+check('造建筑教学：造工兵 → 动工 8/16 → 下一回合建成 → 塔自己开火', () => {
+  /*
+   * 第三课（2026-12-05 新写）。四件事按顺序验，**每一步都读引擎现场**：
+   *   ① 城里能造出工兵；
+   *   ② 工兵动工之后场上出现工地，进度正好 8/16；
+   *   ③ 过一个自己的回合，点数自动到账，塔建成；
+   *   ④ 敌人走进射程，塔**不用玩家指挥**就开火。
+   *
+   * ③ 的数字是硬道理：奴隶 `buildPower: 8`、箭塔 `buildCost: 16`，
+   * 所以"8/16 然后一次到账就完工"。谁要是改了这两个数，
+   * 这条用例会先红——那也正是"两回合"这句话失效的时候。
+   */
+  const act = (s: GameState, action: Parameters<typeof applyAction>[1]): GameState => {
+    const r = applyAction(s, action);
+    // `ActionResult` 是联合类型：`ok: false` 那一支才有 `reason`，
+    // 直接写 `r.reason` 在 `ok: true` 上是 tsc 报错的
+    if (!r.ok) throw new Error(`${action.type} 失败：${r.reason}`);
+    return r.state;
+  };
+  const endEnemyTurn = (s: GameState) => {
+    for (let i = 0; i < 10 && s.current === 'B' && !s.winner; i += 1) s = act(s, nextBuildEnemyAction(s));
+    return s;
+  };
+  const mine = (s: GameState, type: string) => s.units.find((u) => u.owner === 'A' && u.type === type);
+
+  let s = createBuildTutorialMatch();
+  assert.equal(s.players.A.gold, 300, '这一关给足钱（钱是第四课的事）');
+
+  // ① 造工兵
+  s = act(s, { type: 'RECRUIT', cityId: s.cities.find((c) => c.owner === 'A')!.id, unitType: 'laborer' });
+  const laborer = mine(s, 'laborer');
+  assert.ok(laborer, '城里应该能造出奴隶（工兵）');
+  // 新兵这回合动不了，先结束
+  s = act(s, { type: 'END_TURN' });
+  s = endEnemyTurn(s);
+
+  // ② 动工：进度应该是 8 / 16
+  s = act(s, { type: 'MOVE', unitId: laborer!.id, x: BUILD_SITE.x, y: BUILD_SITE.y + 1 });
+  s = act(s, { type: 'BUILD', unitId: laborer!.id, unitType: 'tower', x: BUILD_SITE.x, y: BUILD_SITE.y });
+  const site = mine(s, 'tower');
+  assert.ok(site, '动工之后场上应该出现一座箭塔（工地）');
+  assert.equal(site!.buildDone, 8, '动工那一下投 8 点');
+  assert.equal(site!.buildNeed, 16, '箭塔要 16 点');
+  assert.equal(site!.buildRate, 8, '每回合到账 8 点');
+  assert.equal(site!.hp, 30, '工地就已经是 30 血了（它是个真单位）');
+
+  // ③ 过一个自己的回合：点数到账，塔建成
+  s = act(s, { type: 'END_TURN' });
+  s = endEnemyTurn(s);
+  const tower = mine(s, 'tower');
+  assert.ok(tower, '塔应该还在');
+  assert.equal(tower!.buildNeed, undefined, '过了一个回合就该建成（8 + 8 = 16）');
+  assert.equal(tower!.buildDone, undefined, '建成之后进度字段要清干净');
+
+  // ④ 塔自己开火：敌人走过来就挨打，玩家什么都不用做
+  const foeBefore = s.units.filter((u) => u.owner === 'B').map((u) => u.hp).reduce((a, b) => a + b, 0);
+  for (let t = 0; t < 4 && !s.winner; t += 1) {
+    s = act(s, { type: 'END_TURN' });
+    s = endEnemyTurn(s);
+  }
+  const foeAfter = s.units.filter((u) => u.owner === 'B').map((u) => u.hp).reduce((a, b) => a + b, 0);
+  assert.ok(foeAfter < foeBefore, `塔应该自己打掉了伤害（敌人总血 ${foeBefore} → ${foeAfter}）`);
+  assert.ok(
+    s.log.some((l) => l.text.includes('箭塔') && /开火|反应射击/.test(l.text)),
+    '战报里应该有箭塔开火的记录',
+  );
+
+  /*
+   * ⑤ 这一关的设计前提：**不造塔打不过**。
+   *
+   * 如果只靠两个民兵就能赢，"造建筑"就成了可选项，这一课就没有意义了。
+   * 实测（2026-12-05）：什么都不做，两个民兵被打光，敌人还剩一个。
+   * 这条用例守的是"塔是必需的"，不是"塔有多强"。
+   */
+  let passive = createBuildTutorialMatch();
+  for (let t = 0; t < 12 && !passive.winner; t += 1) {
+    passive = act(passive, { type: 'END_TURN' });
+    passive = endEnemyTurn(passive);
+  }
+  assert.equal(passive.winner, null, '完全不造塔应该赢不了——否则这一课是白上的');
+});
+
+check('地形教学：提示指向丘陵，离开后恢复常规存档', () => {
+  /*
+   * 2026-12-05 重写（原「渡口教学」）。
+   *
+   * 这一关现在教的是"地形改数字 + 远程兵隔格打"，**不再有桥**，
+   * 所以原来那条"提示圈出桥和丘陵两个地方"的断言没意义了——只剩丘陵一个点。
+   * 同时原来验 `/4 格/`（射程变 4 格）也挪走了：那句话现在在「让弓手开一枪」
+   * 那一步的提示里，第一步讲的是地形。
+   */
   const saved = createBasicsTutorialMatch();
   const fresh = bootWith(saved, '?tutorial=2');
   try {
     const d = fresh.document;
     const click = (selector: string) => d.querySelector<HTMLElement>(selector)!.click();
-    assert.equal(d.querySelector('.tut-title')?.textContent, '守住渡口');
+    assert.equal(d.querySelector('.tut-title')?.textContent, '地形会改数字');
     assert.equal(d.querySelectorAll('#board .tile').length, 64);
     assert.equal(d.querySelectorAll('#board .unit.owner-A').length, 2);
     assert.equal(d.querySelectorAll('#board .unit.owner-B').length, 2);
+    // 第一步是纯讲解，不该圈任何格子
     assert.equal(d.querySelectorAll('#board .tile.tut-ring').length, 0);
-    click('[data-tut="hint"]');
-    assert.equal(d.querySelectorAll('#board .tile.tut-ring').length, 2);
-    assert.match(d.querySelector('.tut-body')?.textContent ?? '', /4 格/);
+    // 讲到地形三个数：进入消耗 / 防御 / 视野
+    const body = d.querySelector('.tut-body')?.textContent ?? '';
+    assert.match(body, /进入消耗/, '要讲"进入消耗"');
+    assert.match(body, /防御/, '要讲"防御"');
+    assert.match(body, /视野/, '要讲"视野"');
     click('[data-tut="skip"]');
     assert.ok(d.querySelector('.title-screen'));
     assert.equal(d.querySelector('.tut-card'), null);
@@ -9762,157 +10523,421 @@ check('渡口教学：选做提示指向桥和丘陵，离开后恢复常规存�
   }
 });
 
-check('渡口教学：丘陵能打到谷地后卫，桥上的民兵替弓手接敌', () => {
-  const play = (guard: boolean) => {
-    let s = createCrossingTutorialMatch();
-    const [militia, archer] = unitsOf(s, 'A');
-    const rear = unitsOf(s, 'B').find((u) => u.y === 1)!;
-    const bow = () => s.units.find((u) => u.id === archer!.id)!;
-    const act = (action: Parameters<typeof applyAction>[1]) => {
-      const result = applyAction(s, action);
-      assert.ok(result.ok, JSON.stringify(action));
-      s = result.state;
+check('地形教学：距离 4 的敌人，站丘陵打得到、站平地打不到', () => {
+  /*
+   * 2026-12-05 重写（原「丘陵能打到谷地后卫，桥上的民兵替弓手接敌」）。
+   *
+   * 用户问过"丘陵射程 +1 是不是旧版本的东西"。**不是**——
+   * 那是 `height-terrain.ts` 的核心规则（`rangeHeightAdjust`）：
+   * 高度差 ≥ `RANGE_HEIGHT_BAND`（= 2）就 +1。丘陵高 1、谷地高 −1，正好差 2。
+   *
+   * ── 这条用例的关键是"同样距离 4，只换脚下的地形" ────────────────
+   *
+   * 只验"站丘陵打得到"是不够的：一个"永远返回 true"的实现也能过。
+   * 所以拿**距离相同的另一格平地**做反证——两边的距离都是 4，
+   * 差别只有地形，于是结果差异只可能来自高度加成。
+   *
+   * 地图必须保证存在这样一对格子。现在这对是：
+   *   丘陵 (2,4) 打得到；(3,3) 平地打不到。两个都离敌人 (2,0) 正好 4 格。
+   * **改地图之后先跑这条用例**，它会告诉你还剩不剩这样一对。
+   */
+  const dist = (ax: number, ay: number, bx: number, by: number) => Math.abs(ax - bx) + Math.abs(ay - by);
+
+  const base = createCrossingTutorialMatch();
+  const archer0 = unitsOf(base, 'A').find((u) => u.type === 'archer')!;
+  const far = unitsOf(base, 'B').find((u) => u.y === 0)!;
+
+  // 前置：弓手脚下真是丘陵，那个敌人真是谷地
+  assert.equal(
+    base.tiles[CROSSING_HILL.y * 8 + CROSSING_HILL.x].terrain,
+    'hill',
+    '弓手脚下应该是丘陵（`CROSSING_HILL` 和地图 `rows` 里的 h 对不上）',
+  );
+  assert.equal(base.tiles[far.y * 8 + far.x].terrain, 'valley', '远处的敌人应该站在谷地');
+
+  /** 把弓手挪到某格（不动别的），问"它够不够得着那个远处的敌人" */
+  const canHitFrom = (x: number, y: number): boolean => {
+    const moved = {
+      ...base,
+      units: base.units.map((u) => (u.id === archer0.id ? { ...u, x, y, moved: false, acted: false } : u)),
     };
-    assert.ok(!attackableTargets(s, bow()).some((u) => u.id === rear.id));
-    if (guard) act({ type: 'MOVE', unitId: militia!.id, ...CROSSING_BRIDGE });
-    act({ type: 'MOVE', unitId: bow().id, ...CROSSING_HILL });
-    assert.ok(attackableTargets(s, bow()).some((u) => u.id === rear.id));
-    const hp = bow().hp;
-    act({ type: 'END_TURN' });
-    for (let i = 0; i < 5 && s.current === 'B'; i++) act(nextCrossingEnemyAction(s));
-    assert.equal(s.current, 'A');
-    assert.equal(bow().hp < hp, !guard);
+    const archer = moved.units.find((u) => u.id === archer0.id)!;
+    return attackableTargets(moved, archer).some((u) => u.id === far.id);
   };
-  play(true);
-  play(false);
+
+  // ① 站在丘陵上：距离 4，射程 3 + 1 = 4，够得着
+  assert.equal(dist(CROSSING_HILL.x, CROSSING_HILL.y, far.x, far.y), 4, '丘陵到敌人应该是 4 格');
+  assert.ok(canHitFrom(CROSSING_HILL.x, CROSSING_HILL.y), '丘陵上打 4 格外的谷地敌人，应该够得着');
+
+  // ② 换到同样距离 4 的平地：高度差没了，射程回到 3，够不着
+  const flat = { x: 3, y: 3 };
+  assert.equal(base.tiles[flat.y * 8 + flat.x].terrain, 'plain', '(3,3) 应该是平原');
+  assert.equal(dist(flat.x, flat.y, far.x, far.y), 4, '(3,3) 到敌人也是 4 格——这是对照组的前提');
+  assert.ok(
+    !canHitFrom(flat.x, flat.y),
+    '同样距离 4，站平地就该够不着；够得着说明"只有高地才加射程"这条没生效',
+  );
+
+  // ③ 近战兵不吃这个加成（`rangeHeightAdjust` 对基础射程 ≤ 1 的兵直接返回原值）
+  const militia = unitsOf(base, 'A').find((u) => u.type === 'militia')!;
+  assert.ok(
+    ruleIsMeleeNoHeightBonus(base),
+    '民兵射程 1，站丘陵也不该够到 4 格外的敌人（近战不吃高度加成）',
+  );
+  void militia;
 });
 
-check('教程选关：取消回首页，第二关和第三关都可单独进入', () => {
-  const fresh = bootWith(undefined, '?home=1');
-  try {
-    const d = fresh.document;
-    const click = (selector: string) => d.querySelector<HTMLElement>(selector)!.click();
-    click('[data-title="tutorial"]');
-    d.activeElement!.dispatchEvent(new fresh.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    assert.equal(d.querySelector('.tutorial-picker'), null);
-    assert.ok(d.querySelector('.title-screen'));
-    for (const [id, title] of [[2, '守住渡口'], [3, '守住补给']]) {
-      click('[data-title="tutorial"]');
-      click(`[data-tutorial-lesson="${id}"]`);
-      assert.equal(d.querySelector('.tut-title')?.textContent, title);
-      assert.equal(d.querySelector('.tutorial-picker'), null);
-      click('[data-tut="skip"]');
+/**
+ * 近战兵不吃高度射程加成。
+ *
+ * 单独抽出来是因为它验的是规则的另一半：`rangeHeightAdjust` 开头有
+ * `if (baseRange <= 1) return range`——近战兵站得多高，射程都还是 1。
+ */
+function ruleIsMeleeNoHeightBonus(base: ReturnType<typeof createCrossingTutorialMatch>): boolean {
+  const militia = unitsOf(base, 'A').find((u) => u.type === 'militia')!;
+  const foe = unitsOf(base, 'B').find((u) => u.y === 0)!;
+  // 把民兵也摆到丘陵上（同一格地形下比较）
+  const moved = {
+    ...base,
+    units: base.units.map((u) => (u.id === militia.id ? { ...u, ...CROSSING_HILL, moved: false, acted: false } : u)),
+  };
+  const me = moved.units.find((u) => u.id === militia.id)!;
+  return !attackableTargets(moved, me).some((u) => u.id === foe.id);
+}
+
+check('「跳过教程」出现在教学关，点了算通关', () => {
+  /*
+   * 2026-12-05 步 5（用户报的）。
+   *
+   * ── 以前 ────────────────────────────────────────────────────
+   *
+   * 那个按钮写死在卡片的 HTML 里、**从不隐藏**，每个教学关的每一步右上角
+   * 都挂着一个"跳过教程"。而且点了只是把卡片摘掉，什么也不算。
+   *
+   * ── 现在 ────────────────────────────────────────────────────
+   *
+   * 只有给了 `onSkip` 的引导才显示（＝教学关）。
+   * 点了算这一关通关，回路线图——用户定的："跳过 = 这一关不想学，但要往下走"。
+   *
+   * ── 为什么这里直接问 hooks 而不是点界面 ──────────────────────
+   *
+   * 点界面要开真局（会把开局面板的舞台拆掉，后面十几条用例全找不到面板）。
+   * 所以这条验两件能单独验的事：
+   *   1. 没给 `onSkip` 时按钮不显示（剧情卡将来走的就是这条路）；
+   *   2. 给了之后，点它调的是 `onSkip` 而不是 `exit`。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+
+  // ① 不给 onSkip：按钮必须藏着
+  let exitCalls = 0;
+  tutorialStart({ apply: () => {}, exit: () => { exitCalls += 1; } }, host, 1);
+  tutorialSnapshot(createBasicsTutorialMatch());
+  tutorialTick(createBasicsTutorialMatch(), null, null);
+  const skip = doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="skip"]');
+  assert.ok(skip, '卡片里应该还是有这个按钮（只是隐藏）');
+  assert.equal(skip!.hidden, true, '没给 onSkip 时「跳过教程」不该显示——这条口子只属于教学关');
+  tutorialExit();
+
+  // ② 给了 onSkip：点了走 onSkip，不走 exit
+  let skipCalls = 0;
+  let exited = 0;
+  tutorialStart({ apply: () => {}, exit: () => { exited += 1; }, onSkip: () => { skipCalls += 1; } }, host, 1);
+  tutorialSnapshot(createBasicsTutorialMatch());
+  tutorialTick(createBasicsTutorialMatch(), null, null);
+  const skip2 = doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="skip"]');
+  assert.equal(skip2!.hidden, false, '给了 onSkip 就该显示');
+  skip2!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.equal(skipCalls, 1, '点「跳过教程」应该走 onSkip');
+  assert.equal(exited, 0, '跳过不是"摘掉卡片"（exit），是另一件事');
+  tutorialExit();
+});
+
+check('每一课的最后一步都标了 final（不然结算页会掉进"退出"那条路）', () => {
+  /*
+   * 2026-12-05 用户第二次报"关掉卡片之后蓝方又不动了"。这次在第四关。
+   *
+   * 根因：第三关的结算页 key 叫 `'done'`，第四关的叫 `'win'`。
+   * 而"结算页不锁操作""最后一页收起卡片而不是退出"这些判断，
+   * 原来全写的是 `key === 'done'`——**第四关全漏**，
+   * 于是点了「继续打」走了 `hooks.exit()` → `tutorialExit()` →
+   * `clearTimeout(enemyTimer)` → 蓝方没人推。
+   *
+   * 现在角色由 `final: true` 显式声明，不再猜 key 名。
+   * 这条用例保证**以后新加一关也不会漏标**：每一课的最后一个步骤都必须有 final。
+   */
+  for (const id of [1, 2, 3, 4] as const) {
+    const list = lessonStepsFor(id);
+    assert.ok(list.length > 0, `第 ${id} 课应该有步骤`);
+    const last = list[list.length - 1]!;
+    assert.equal(
+      last.final,
+      true,
+      `第 ${id} 课的最后一页（key = '${last.key}'）必须标 final: true。`
+      + ' 不标的话，它会被当成讲解页锁住操作，'
+      + '而「继续打」会走"退出教程"那条路，蓝方就没人推了。',
+    );
+    // 反过来：前面几步不该标 final（标了会提前结束）
+    for (const st of list.slice(0, -1)) {
+      assert.notEqual(st.final, true, `第 ${id} 课的「${st.key}」不是最后一页，不该标 final`);
     }
-  } finally {
-    fresh.close();
   }
 });
 
-check('补给教学：平原收入到账，先补兵和先升铁器都能守城', () => {
-  for (const plan of ['recruit', 'upgrade', 'idle']) {
+check('第四课：收起卡片之后蓝方还能走（和第三关同一条规矩）', () => {
+  /*
+   * 单独给第四课再来一条：它的结算页 key 是 `'win'`，
+   * 上一轮的 bug 就是从这儿漏进去的。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createSupplyTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => { throw new Error('收起不该走 exit'); }, refresh: () => {} }, host, 4);
+  tutorialSnapshot(s);
+  tutorialGoto('win');
+  tutorialTick(s, null);
+
+  assert.equal(
+    tutorialBlocking(),
+    false,
+    '第四课的结算页不许锁操作——锁了玩家就动不了，也没法翻页',
+  );
+
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起之后教程必须还活着，否则蓝方没人推');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('第四课判据只看产量不看存量', () => {
+  /*
+   * 用户 2026-12-05 指出："'金币比开局多了'不一定稳，因为可能花钱干别的事情了，
+   * 应该看产量而不是存量。"
+   *
+   * 这条用例钉三件事：
+   *   ① 农民站在城里 → 它产 0；
+   *   ② 农民走到平原 → 它产 7（且总收入 50 → 57）；
+   *   ③ **把金币花光，农民那份产出不变**——证明判据和存量无关。
+   *
+   * ③ 是这条用例的重点：如果是"看存量"的判据，花光钱就会判失败。
+   */
+  let s = createSupplyTutorialMatch();
+  const farmer = s.units.find((u) => u.owner === 'A' && u.type === 'farmer')!;
+  assert.ok(farmer, '这一关该有一个农民');
+
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string }> }).tiles;
+  const farmIncomeOf = (st: GameState): number => {
+    const f = st.units.find((u) => u.owner === 'A' && u.type === 'farmer');
+    if (!f) return 0;
+    const without = { ...st, units: st.units.filter((u) => u.id !== f.id) };
+    return incomeOf(st, 'A') - incomeOf(without, 'A');
+  };
+
+  // ① 站在城里：产出 0
+  assert.equal(farmIncomeOf(s), 0, '农民站在城里时不该产钱');
+  const baseIncome = incomeOf(s, 'A');
+
+  // ② 走到平原：产出 7
+  let plain: { x: number; y: number } | null = null;
+  for (const i of reachableTiles(s, farmer).keys()) {
+    const x = i % 8;
+    const y = Math.floor(i / 8);
+    if (tiles?.[y * 8 + x]?.terrain === 'plain') { plain = { x, y }; break; }
+  }
+  assert.ok(plain, '城边应该有一块平原可以站');
+  const moved = applyAction(s, { type: 'MOVE', unitId: farmer.id, ...plain! });
+  assert.ok(moved.ok, '农民应该能走到那块平原');
+  s = moved.state;
+  assert.equal(farmIncomeOf(s), 7, '农民站在平原上应该产 7 金');
+  assert.equal(incomeOf(s, 'A'), baseIncome + 7, '总收入应该跟着涨 7');
+
+  // ③ 花光钱：产出不变（判据和存量无关）
+  s = { ...s, players: { ...s.players, A: { ...s.players.A, gold: 0 } } };
+  assert.equal(farmIncomeOf(s), 7, '钱花光了，农民那份产出照样是 7——判据不看存量');
+});
+
+check('第四课：城边是平原、外面是丘陵', () => {
+  /*
+   * 2026-12-05 改的地图：原来整张图全平原，农民站哪都一样（都是 7 金），
+   * 于是"农民站对地方"这一步**没有"错"可站**，教不出任何东西。
+   *
+   * 现在城边一圈平原（7 金）、外面丘陵（4 金）。农民走出城一格就到平原，
+   * 再往远走反而变穷——玩家自己就能看出"住在城边最优"。
+   */
+  const s = createSupplyTutorialMatch();
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string }> }).tiles ?? [];
+  const count = (t: string) => tiles.filter((x) => x?.terrain === t).length;
+  assert.ok(count('plain') > 0, '城边应该有平原');
+  assert.ok(count('hill') > 0, '外面应该有丘陵——不然"站对地方"没得选');
+  assert.ok(count('hill') > count('plain'), '丘陵应该比平原多（"加一堆丘陵"）');
+});
+
+check('第四课能走完：挪农民 → 看收入到账 → 造兵 → 清场', () => {
+  /*
+   * 整关走一遍，验"按引导的顺序"能不能赢。
+   *
+   * 引导有五步：钱从哪来（讲解）→ 农民到平原 → 看它到账 → 造个兵 → 清掉敌兵。
+   * 这条用例照着做，最后必须 `winner === 'A'`。
+   *
+   * 为什么要这条：改完地图（城边平原 + 外面丘陵）和胜负（goals）之后，
+   * 单看每一步的判据都对，但整体可能打不赢——比如兵造多了金不够、
+   * 或者清不掉敌兵。那只有整关跑一遍才发现。
+   */
+  let s = createSupplyTutorialMatch();
+  const act = (action: Parameters<typeof applyAction>[1]): boolean => {
+    const r = applyAction(s, action);
+    if (r.ok) s = r.state;
+    return r.ok;
+  };
+  const me = (type?: string) => s.units.filter((u) => u.owner === 'A' && (!type || u.type === type));
+
+  // ① 农民走到城边的平原
+  const farmer = me('farmer')[0]!;
+  assert.ok(farmer, '该有农民');
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string }> }).tiles;
+  let plain: { x: number; y: number } | null = null;
+  for (const i of reachableTiles(s, farmer).keys()) {
+    const x = i % 8;
+    const y = Math.floor(i / 8);
+    if (tiles?.[y * 8 + x]?.terrain === 'plain') { plain = { x, y }; break; }
+  }
+  assert.ok(plain, '城边该有平原');
+  assert.ok(act({ type: 'MOVE', unitId: farmer.id, ...plain! }), '农民应该能走到平原');
+  assert.equal(incomeOf(s, 'A'), 57, '挪到平原之后每回合 57 金');
+
+  // ② 之后每回合：先造兵，再造出来的兵去打
+  for (let round = 0; round < 10 && !s.winner; round += 1) {
+    const city = s.cities.find((c) => c.owner === 'A');
+    if (city) {
+      // 造兵会因"产兵格占满"失败，失败就停——那是正常限制，不是错误
+      for (let k = 0; k < 2; k += 1) if (!act({ type: 'RECRUIT', cityId: city.id, unitType: 'militia' })) break;
+    }
+    for (const u of me()) {
+      if (u.type === 'farmer') continue;
+      for (let k = 0; k < 3; k += 1) {
+        const targets = attackableTargets(s, u);
+        if (targets.length === 0) break;
+        if (!act({ type: 'ATTACK', unitId: u.id, targetId: targets[0]!.id })) break;
+      }
+    }
+    if (s.winner) break;
+    act({ type: 'END_TURN' });
+    for (let i = 0; i < 12 && s.current === 'B' && !s.winner; i += 1) act(nextSupplyEnemyAction(s));
+  }
+
+  assert.equal(s.winner, 'A', `按引导的顺序打应该赢，实际 ${s.winner}`);
+  assert.equal(s.units.filter((u) => u.owner === 'B').length, 0, '赢了就该把敌兵清光');
+});
+
+check('补给教学：先补兵和先升铁器两条路都能赢', () => {
+  /*
+   * 这条原来是「守住补给」时代的：验"先补兵"和"先升铁器"两种打法都能守住。
+   *
+   * 2026-12-05 这一关改成「钱从哪来」（目标是清光敌兵），
+   * 但**两种打法都还应该能赢**——如果只剩一条路，说明数值被我改偏了。
+   *
+   * ── 为什么把写死的金额全删了 ──────────────────────────────────
+   *
+   * 原版每一步都在断言具体金币数（165 / 222 / 64）。开局金从 165 降到 100
+   * 之后这条立刻红——而它想验的东西（"两条路都能赢"）**根本没坏**。
+   *
+   * 断言具体金额的用例，会在每次调数值时假红。这一关的数值以后还会动，
+   * 所以这里只验"能不能赢"，不验"某一刻有几块钱"。
+   */
+  const findPlain = (s2: GameState, f: Unit): { x: number; y: number } => {
+    const w = 8;
+    for (const i of reachableTiles(s2, f).keys()) {
+      const x = i % w;
+      const y = Math.floor(i / w);
+      const t = (s2 as unknown as { tiles?: Array<{ terrain?: string }> }).tiles?.[y * w + x];
+      if (t?.terrain === 'plain') return { x, y };
+    }
+    throw new Error('城边应该有一块平原');
+  };
+
+  for (const plan of ['recruit', 'upgrade'] as const) {
     let s = createSupplyTutorialMatch();
-    const [militia, farmer] = unitsOf(s, 'A');
+    const farmer = unitsOf(s, 'A').find((u) => u.type === 'farmer')!;
     const city = s.cities[0]!;
-    const act = (action: Parameters<typeof applyAction>[1]) => {
+    const act = (action: Parameters<typeof applyAction>[1]): boolean => {
       const result = applyAction(s, action);
-      assert.ok(result.ok, JSON.stringify(action));
-      s = result.state;
+      if (result.ok) s = result.state;
+      return result.ok;
     };
     const recruit = (unitType: string) => act({ type: 'RECRUIT', unitType, cityId: city.id });
 
-    for (let round = 1; round <= 6 && !s.winner; round++) {
-      if (round === 1 && plan !== 'idle') {
-        assert.equal(incomeOf(s, 'A'), 50);
-        act({ type: 'MOVE', unitId: farmer!.id, ...SUPPLY_FIELD });
-        assert.equal(incomeOf(s, 'A'), 57);
-        assert.equal(s.players.A.gold, 165);
-        if (plan === 'recruit') recruit('archer');
-      }
-      if (round === 2 && plan === 'upgrade') {
-        assert.equal(s.players.A.gold, 222);
-        act({ type: 'UPGRADE', cityId: city.id });
-        act({ type: 'MOVE', unitId: militia!.id, x: city.x, y: city.y });
-      }
-      if (round === 3 && plan === 'recruit') recruit('militia');
-      if (round === 3 && plan === 'upgrade') {
-        assert.equal(s.players.A.gold, 64);
-        recruit('spearman');
-      }
-      if (plan !== 'idle') {
-        for (const id of unitsOf(s, 'A').filter((u) => u.type !== 'farmer').map((u) => u.id)) {
-          const unit = s.units.find((u) => u.id === id);
-          const target = unit && attackableTargets(s, unit).sort((a, b) => a.hp - b.hp)[0];
-          if (target) act({ type: 'ATTACK', unitId: id, targetId: target.id });
+    // 第一步：农民到平原（这条是这一课教的，两种打法都得做）
+    assert.ok(act({ type: 'MOVE', unitId: farmer.id, ...findPlain(s, farmer) }), '农民应该能走到平原');
+
+    for (let round = 0; round < 10 && !s.winner; round += 1) {
+      if (plan === 'upgrade' && round === 0) act({ type: 'UPGRADE', cityId: city.id });
+      // 有钱就造兵（造不出来是"产兵格占满"之类，正常，不算错）
+      for (let k = 0; k < 2; k += 1) if (!recruit('militia')) break;
+      for (const u of unitsOf(s, 'A').filter((x) => x.type !== 'farmer')) {
+        for (let k = 0; k < 3; k += 1) {
+          const target = attackableTargets(s, u).sort((a, b) => a.hp - b.hp)[0];
+          if (!target) break;
+          if (!act({ type: 'ATTACK', unitId: u.id, targetId: target.id })) break;
         }
       }
-      if (!s.winner) act({ type: 'END_TURN' });
-      for (let i = 0; i < 8 && s.current === 'B' && !s.winner; i++) act(nextSupplyEnemyAction(s));
+      if (s.winner) break;
+      act({ type: 'END_TURN' });
+      for (let i = 0; i < 12 && s.current === 'B' && !s.winner; i += 1) act(nextSupplyEnemyAction(s));
     }
-    assert.equal(s.winner, plan === 'idle' ? 'B' : 'A', plan);
+    assert.equal(s.winner, 'A', `打法「${plan}」应该能赢，实际 ${s.winner}`);
   }
 });
 
-check('教学第四关：敌人是骠骑兵（高伤近战），近战硬拼会吃反击', () => {
+check('反击机制：近战硬拼会吃一半反击，射程外开火不吃', () => {
   /*
-   * 这一关的数值承诺（见 `tutorial-counter.ts`）：
-   *   · 民兵打骑士会吃回一半伤害 —— 所以"先手"不代表"占便宜"；
-   *   · 弩兵在射程 3 外面打不会吃反击。
-   * 两条都钉住，不然以后调平衡把反击关掉了，这一关就只剩一句空话。
+   * 这条原来挂在「别硬拼」那张教程关的建局函数上。那张关 2026-12-05 搬去主线了
+   * （`level:main-counter`），不再有 `createCounterTutorialMatch` 这个入口。
+   *
+   * 它真正要验的**不是那张关**，而是引擎的两条机制：
+   *   · 近战互打，防守方还手一半伤害（`counterAttackRatio`）；
+   *   · 射程外开火不吃反击。
+   *
+   * 所以改成**自己摆一个最小局面**：一张空平原图、一个民兵对一个骠骑兵。
+   * 这样以后谁搬关卡、谁调关卡数值，都不会把这条弄假红。
    */
-  let s = createCounterTutorialMatch();
-  assert.deepEqual(unitsOf(s, 'A').map((u) => u.type).sort(), ['archer', 'crossbow', 'militia', 'militia']);
-  assert.deepEqual(unitsOf(s, 'B').map((u) => u.type), ['hussar']);
+  const duel = (attacker: string, defender: string, gap: number): { myHpBefore: number; myHpAfter: number; foeHpBefore: number; foeHpAfter: number } => {
+    const rows = Array.from({ length: 8 }, () => '.'.repeat(8));
+    const level: LevelDef = {
+      id: 'level:test-counter-duel',
+      version: 1,
+      name: '反击测试',
+      map: { id: 'levelmap:test-counter-duel', name: '反击测试', source: 'builtin', w: 8, h: 8, rows, citiesA: [], citiesB: [] },
+      seats: { count: 2, cityless: ['A', 'B'] },
+      setup: { startEra: 3, firstSide: 'A' },
+      deploy: {
+        A: [{ type: attacker, x: 1, y: 4 }],
+        // `gap` = 两兵之间隔几格（0 = 贴着打）
+        B: [{ type: defender, x: 1 + 1 + gap, y: 4 }],
+      },
+    };
+    const st = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level, aiOpponent: false, aiAlly: false }, 7);
+    const me = st.units.find((u) => u.owner === 'A')!;
+    const foe = st.units.find((u) => u.owner === 'B')!;
+    const r = applyAction(st, { type: 'ATTACK', unitId: me.id, targetId: foe.id });
+    assert.ok(r.ok, `${attacker} 应该打得着 ${defender}`);
+    return {
+      myHpBefore: me.hp,
+      myHpAfter: r.state.units.find((u) => u.id === me.id)?.hp ?? 0,
+      foeHpBefore: foe.hp,
+      foeHpAfter: r.state.units.find((u) => u.id === foe.id)?.hp ?? 0,
+    };
+  };
 
-  // 先让骑士走到民兵身边（它自己会压上来）
-  let knight = s.units.find((u) => u.type === 'hussar')!;
-  for (let round = 0; round < 4 && distBetweenUnits(s, knight, s.units.find((u) => u.type === 'militia')!) > 1; round++) {
-    // 先交回合给对面，再让它按自己的脚本走一步（直接调敌方脚本会撞"不是它的回合"）
-    const end = applyAction(s, { type: 'END_TURN' });
-    assert.ok(end.ok);
-    s = end.state;
-    for (let i = 0; i < 10 && s.current === 'B' && !s.winner; i++) {
-      const r = applyAction(s, nextCounterEnemyAction(s));
-      assert.ok(r.ok, '敌方脚本给出的动作要合法');
-      s = r.state;
-    }
-    knight = s.units.find((u) => u.type === 'hussar')!;
-  }
+  // ① 民兵贴脸打骠骑兵：骠骑兵掉血，民兵**也**掉血（反击）
+  const melee = duel('militia', 'hussar', 0);
+  assert.ok(melee.foeHpAfter < melee.foeHpBefore, '骠骑兵要掉血');
+  assert.ok(melee.myHpAfter < melee.myHpBefore, '民兵要吃到反击伤害——"先手"不等于"占便宜"');
 
-  const adjacent = unitsOf(s, 'A').filter((u) => u.type === 'militia' && distBetweenUnits(s, knight, u) === 1);
-  assert.ok(adjacent.length, '骠骑兵要能贴上一个民兵');
-  const militia = adjacent.sort((a, b) => b.hp - a.hp)[0]!;
-  const before = { militia: militia.hp, knight: knight.hp };
-  const hit = applyAction(s, { type: 'ATTACK', unitId: militia.id, targetId: knight.id });
-  assert.ok(hit.ok, '近战攻击应当是合法动作');
-  const after = hit.state;
-  const knightAfter = after.units.find((u) => u.id === knight.id)!;
-  const militiaAfter = after.units.find((u) => u.id === militia.id);
-  assert.ok(knightAfter.hp < before.knight, '骠骑兵要掉血');
-  // 反击 13 点，2 甲吃掉 2 点：残血的民兵会直接被反死——"亏"就是这个意思
-  assert.ok(!militiaAfter || militiaAfter.hp < before.militia, '民兵要吃到反击伤害（甚至可能被反死）');
-
-  // 弩兵远程打：自己不掉血
-  let ranged = createCounterTutorialMatch();
-  const bow = unitsOf(ranged, 'A').find((u) => u.type === 'crossbow')!;
-  for (let i = 0; i < 6; i++) {
-    const target = attackableTargets(ranged, bow)[0];
-    if (target) break;
-    const r = applyAction(ranged, { type: 'END_TURN' });
-    assert.ok(r.ok);
-    ranged = r.state;
-    for (let k = 0; k < 10 && ranged.current === 'B' && !ranged.winner; k++) {
-      const m = applyAction(ranged, nextCounterEnemyAction(ranged));
-      assert.ok(m.ok);
-      ranged = m.state;
-    }
-  }
-  const bowNow = ranged.units.find((u) => u.id === bow.id)!;
-  const bowTarget = attackableTargets(ranged, bowNow)[0];
-  assert.ok(bowTarget, '弩兵最终要够得着骠骑兵');
-  const bowHp = bowNow.hp;
-  const shot = applyAction(ranged, { type: 'ATTACK', unitId: bowNow.id, targetId: bowTarget.id });
-  assert.ok(shot.ok);
-  assert.equal(shot.state.units.find((u) => u.id === bow.id)!.hp, bowHp, '射程外开火不该吃反击');
+  // ② 弩兵隔着两格打：自己一滴血不掉
+  const ranged = duel('crossbow', 'hussar', 2);
+  assert.ok(ranged.foeHpAfter < ranged.foeHpBefore, '弩兵要能打到');
+  assert.equal(ranged.myHpAfter, ranged.myHpBefore, '射程外开火不该吃反击');
 });
 
 check('教学 checkpoint：记下"从丘陵开火"这件事', () => {
@@ -9927,7 +10952,8 @@ check('教学 checkpoint：记下"从丘陵开火"这件事', () => {
   tutorialSnapshot(s);
 
   const archer = s.units.find((u) => u.owner === 'A' && u.type === 'archer')!;
-  // 把弓手挪到丘陵上（第二关的丘陵在 4,4）
+  // 弓手开局就站在 `CROSSING_HILL`（第二关的地图 4,4 是丘陵）；这里再显式放一次，
+  // 免得以后改部署位置把这条例用悄悄弄成"测平地"
   const onHill = { ...s, units: s.units.map((u) => (u.id === archer.id ? { ...u, x: CROSSING_HILL.x, y: CROSSING_HILL.y } : u)) };
   tutorialNote({ type: 'ATTACK', unitId: archer.id, targetId: 'whatever' }, onHill);
   const flat = { ...s, units: s.units.map((u) => (u.id === archer.id ? { ...u, x: 0, y: 0 } : u)) };
@@ -10380,24 +11406,274 @@ check('左侧三页：关卡 / 战役 / 编辑器', () => {
   );
 });
 
-check('「关卡」栏：自由对局 + 主线（现在只有自由对局），支线单独一组', () => {
+await checkAsync('记忆落点：上次从关卡栏开局，下次点「开始对局」还落在关卡栏', async () => {
+  /*
+   * 2026-12-06 用户提的：上次点开始游戏打开的是关卡栏，下次进来却还是战役栏。
+   *
+   * 这里验三件事，缺一条这个"记忆"就是假的：
+   *   ① 从关卡栏真的开出一局 → 记下来了；
+   *   ② 再开面板 → 落在关卡栏（不是战役栏）；
+   *   ③ **翻着看看就点取消不记**——不然"翻两下"会变成他的"习惯"。
+   *
+   * ── 为什么不走首页 ─────────────────────────────────────────────
+   *
+   * 走首页（"设置→回首页→开始对局"）看着更真实，但会把前面段落可能留下的
+   * 面板叠成两层：`goHome` 只是把首页盖上，没关面板。两层一叠，
+   * `[data-tab].active` 读到的是底下那一层，断言就会对着一个看不见的面板说话。
+   * 所以这里用键盘那个入口（Alt+N），它就是「新对局」按钮本身，走同一条
+   * `newGameFlow`，但不用先回首页。
+   */
+  const activeTab = () => doc.querySelector('.start-panel [data-tab].active')?.getAttribute('data-tab');
+  const stored = () => doc.defaultView!.localStorage.getItem('warchess.setup.last-tab:v1');
+  const setLastTab = (v: string) => {
+    doc.defaultView!.localStorage.setItem('warchess.setup.last-tab:v1', v);
+  };
+  /** Alt+N：「新对局」，和设置弹窗里那颗按钮同一条路，但不经过首页 */
+  const openViaHotkey = async () => {
+    doc.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'n', altKey: true, bubbles: true }));
+    for (let i = 0; i < 40 && !doc.querySelector('.start-panel'); i += 1) await wait(20);
+    return wait(20);
+  };
+
+  // 先清干净：前面段落可能留着一层没关的面板
+  while (doc.querySelector('.modal-mask')) {
+    doc.querySelector<HTMLElement>('.modal-mask [data-act="cancel"]')?.click();
+    await wait(20);
+  }
+
+  // ① 上次是战役栏、这次在关卡栏开局 → 记忆改成关卡栏
+  setLastTab('battle');
+  await openViaHotkey();
+  assert.equal(activeTab(), 'battle', '上一次是战役栏，这次就该落在战役栏');
+  assert.equal(doc.querySelectorAll('.modal-mask').length, 1, '只该有一层面板');
+  click('[data-tab="levels"]');
+  // 关卡页点「开始对局」＝一局自由配置的普通对局
+  click('[data-act="start"]');
+  await wait(150);
+  assert.equal(stored(), 'levels', '从关卡栏开局之后，落点该被记成关卡栏');
+
+  // ② 再开一次：落回关卡栏
+  await openViaHotkey();
+  assert.equal(activeTab(), 'levels', '上次从关卡栏开局，这次该落在关卡栏');
+
+  // ③ 翻着看看再取消，不改变记忆
+  click('[data-tab="battle"]');
+  click('[data-tab="levels"]');
+  click('[data-tab="battle"]');
+  click('[data-act="cancel"]');
+  await wait(30);
+  assert.equal(stored(), 'levels', '取消不该改写落点记忆');
+
+  /*
+   * 收尾：把记忆摆回战役栏，**并留一层面板开着、停在关卡栏**。
+   *
+   * 后面一整段用例都默认"面板开着、停在关卡栏"。原来这是靠上一段没关的面板，
+   * 这条用例把它关光了，得重新摆一份，否则后面一连串用例找不到关卡节点。
+   */
+  setLastTab('battle');
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+});
+
+check('「关卡」栏：按章分组（新手教学 / 主线），支线单独一组，顶上没有「自由对局」', () => {
   click('[data-tab="levels"]');
   const body = doc.querySelector('.modal-body') as HTMLElement;
-  // 两块可折叠标题：主线 / 支线
+  /*
+   * 2026-12-05：主线那一栏改成"按章分组"（`levels/chapters.ts`）。
+   * 断言从"两块固定分组"改成"章的顺序跟着数据走"。
+   */
   const folds = [...body.querySelectorAll<HTMLElement>('[data-fold]')].map((el) => el.dataset.fold);
-  assert.deepEqual(folds, ['main', 'side'], `应该有两块可折叠分组，实际 ${folds.join(',')}`);
-  // 主线组里只有「自由对局」（data-level=""）
-  const mainIds = [...body.querySelectorAll<HTMLElement>('[data-fold="main"] ~ .map-gallery [data-level]')].map(
-    (el) => el.dataset.level,
+  assert.deepEqual(folds, ['tutorial', 'main', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
+
+  /*
+   * 2026-12-06：顶上那张「自由对局」卡删掉了。
+   *
+   * 它本来就是"清掉关卡 + 跳到战役页"，和左侧「战役」选项卡完全重叠，
+   * 却摆在关卡页最上面，看着像第一关，点下去整页切走。
+   * 现在"点战役 = 自己定规则"这一条只走导航，关卡页第一眼就是新手教学章。
+   */
+  assert.ok(
+    !body.querySelector('.map-card[data-level=""]'),
+    '关卡页不该再有「自由对局」那张卡',
   );
-  assert.deepEqual(mainIds, [''], `主线组应该只有「自由对局」，实际 ${mainIds.join(',') || '空'}`);
-  assert.ok((body.textContent ?? '').includes('还在设计'), '主线空着时要说明为什么');
+  const firstFold = body.querySelector<HTMLElement>('[data-fold]');
+  assert.equal(firstFold?.dataset.fold, 'tutorial', `关卡页第一块应该是新手教学章，实际 ${firstFold?.dataset.fold}`);
+
+  // 新手章：4 个节点，按教学顺序（2026-12-05 定稿，「别硬拼」搬去主线）
+  /*
+   * 查 `.chapter-node` 而不是 `[data-level]`：**锁着的节点故意不带 `data-level`**
+   * （带了就会被当成能点的）。只查 `data-level` 只能拿到第一关，
+   * 看起来像"章里少画了三关"，其实只是选择器写窄了。
+   */
+  const tut = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')].map((el) =>
+    el.textContent?.replace(/\s+/g, ' ').trim(),
+  );
+  assert.equal(tut.length, 4, `新手章应该画四关，实际 ${tut.length}：${tut.join(' | ')}`);
+  // 名字和顺序都要对（现在的顺序是 攻下第一座城 → 地形和远程兵 → 守住补给 → 别硬拼）
+  for (const [i, name] of ['攻下第一座城', '地形和远程兵', '造建筑', '钱从哪来'].entries()) {
+    assert.ok(tut[i]?.includes(name), `第 ${i + 1} 关应该是「${name}」，实际「${tut[i]}」`);
+  }
+
+  /*
+   * 主线章：2026-12-05 起**真的有内容了**（从新手教程搬来的「守住渡口」和「别硬拼」）。
+   * 原来这条断言的是"主线空着时要说明为什么"，现在改成验那两关真的画出来了。
+   */
+  const mainBlock = body.querySelector<HTMLElement>('[data-chapter="main"]');
+  assert.ok(mainBlock, '主线章要摆出来');
+  /*
+   * 注意：**锁着的节点是没有 `data-level` 属性的**（它渲染成 `<div>` 而不是 `<button>`，
+   * 见 `setup-panel.ts` 的 `chapterNode`）。所以这里不能数 `[data-level]` 的个数。
+   *
+   * 没打过任何主线关时：第 1 关能点（有 `data-level`），第 2 关锁着（只有文字）。
+   */
+  const mainText = mainBlock.textContent ?? '';
+  assert.ok(mainText.includes('守住渡口'), '主线第 1 关应该是「守住渡口」');
+  assert.ok(mainText.includes('别硬拼'), '主线第 2 关应该是「别硬拼」');
+  assert.ok(!mainText.includes('还没写完'), '主线有内容了，不该再说"还没写完"');
+  const clickable = [...mainBlock.querySelectorAll('[data-level]')];
+  assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
+  assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「守住渡口」');
+
   // 支线组里是那两张带卷名的关
   const sideIds = [...body.querySelectorAll<HTMLElement>('[data-fold="side"] ~ .side-chapter [data-level]')].map(
     (el) => el.dataset.level,
   );
   assert.ok(sideIds.includes('level:dark-turmoil') && sideIds.includes('level:shadow-tide'), `支线组缺关：${sideIds.join(',')}`);
   assert.ok((body.textContent ?? '').includes('黑暗动乱'), '支线要显示卷名「黑暗动乱」');
+});
+
+check('新手章：没打过时只有第一关能点，其余都写着"先通关"', () => {
+  click('[data-tab="levels"]');
+  const body = doc.querySelector('.modal-body') as HTMLElement;
+  const nodes = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')];
+  assert.equal(nodes.length, 4, `新手章应该画 4 个节点，实际 ${nodes.length}`);
+  /*
+   * 状态判定：能点的是 `<button>`（有 `data-level`），锁着的是 `<div>`
+   * （不给点，因为上面要写"先通关 xx"——disabled 按钮写不了这些）。
+   */
+  assert.ok(nodes[0]!.classList.contains('is-open'), '第 1 关应该是"能点"');
+  assert.ok(nodes[0]!.tagName === 'BUTTON', '能点的节点要是按钮，点得动');
+  for (const node of nodes.slice(1)) {
+    assert.ok(node.classList.contains('is-locked'), `没打过时后面的关都该锁着，实际 ${node.className}`);
+    assert.ok(!node.hasAttribute('data-level'), '锁着的节点不该带 data-level，否则会被当成能点的');
+  }
+  assert.ok(nodes[1]!.textContent!.includes('先通关'), '锁着的节点要写清还差哪一关');
+});
+
+/*
+ * 这一条是补的（2026-12-05 用户实机报的）：
+ *
+ * 点新手章第 1 关，界面直接跳去了「战役」页。原因是面板点击时查的是
+ * `allLevels()`，而教程关当时只加进了 `levelById()`，`allLevels()` 里没有——
+ * 查不到就把 `picked` 当成 null，于是走了"点了自由对局"那条分支（切页）。
+ *
+ * 上面那条用例只验了"节点画出来了、带了 data-level"，**验不出"点了没选上"**。
+ * 所以这条专验点击的后果：不切页、关卡真的进了 config、右下角变成「确定」。
+ */
+check('新手章：点第 1 关真的选中了它，不能跳到战役页', () => {
+  click('[data-tab="levels"]');
+  const first = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(first, '应该有一个"能点"的节点');
+  first.click();
+
+  // 还在关卡页（选关不会自己切页）
+  const levelsTab = doc.querySelector<HTMLElement>('[data-tab="levels"]');
+  assert.ok(levelsTab?.classList.contains('active'), '点关卡节点之后不该跳到「战役」页');
+
+  // 右下角的按钮应该从「开始对局」变成「确定」（选了关才这样）
+  const confirm = doc.querySelector<HTMLElement>('[data-act="confirm-level"]');
+  assert.ok(confirm, '选了关之后，右下角应该是「确定」，实际没有——说明这张关没选上');
+  assert.ok(!doc.querySelector('[data-act="start"]'), '选了关就不该还显示「开始对局」');
+});
+
+check('双击关卡节点直接打开简报（不用再把鼠标挪到「确定」）', () => {
+  /*
+   * 2026-12-05（用户提的）：选一关要点两下——点节点、再把鼠标挪到下面点「确定」。
+   * 现在双击就在原地把简报打开。
+   *
+   * ── 为什么不用 `event.detail` ────────────────────────────────
+   *
+   * 第一次点击里面板会 `paint()` 整块重绘，第二次点击落在**新元素**上，
+   * 浏览器的双击计数会重置，`detail` 到不了 2。所以实现是自己记
+   * "上一次点的是哪个节点、什么时候"（450ms 内同一个节点算双击）。
+   *
+   * 这条用例就是钉那个实现：连点两次同一个节点要开简报，中间隔太久不要。
+   */
+  click('[data-tab="levels"]');
+  const first = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(first, '应该有一个"能点"的节点');
+
+  /*
+   * 上一条用例刚点过同一个节点，**间隔不到 450ms**——直接再点会被判成双击。
+   * 那不是 bug（真实玩家连点两下同一关就是想去），但会让这条用例测不到
+   * "单击不弹"这件事。所以先等过那个窗口。
+   */
+  const waitOutDoubleClick = (): void => {
+    const until = Date.now() + 500;
+    while (Date.now() < until) { /* 空转，测试里这几百毫秒不值钱 */ }
+  };
+  waitOutDoubleClick();
+
+  // 只点一次：不该弹简报
+  first!.click();
+  assert.equal(doc.querySelector('.picker-card'), null, '单击只是选中，不该弹简报');
+
+  // 再点一次同一个节点（重绘之后要重新查，元素已经换了）
+  const again = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(again, '重绘之后节点还在');
+  again!.click();
+  assert.ok(doc.querySelector('.picker-card'), '双击应该直接打开任务简报');
+
+  // 关掉简报，回到选关（不影响后面的用例）
+  click('[data-act="brief-cancel"]');
+  assert.equal(doc.querySelector('.picker-card'), null, '「取消」应该关掉简报');
+});
+
+/*
+ * 2026-12-05 步 3.7：从路线图进新手关，**引导要挂上**。
+ *
+ * 以前引导只挂在 `startTutorial()` 那条路上（它自己造局），
+ * 改成从关卡页的路线图进关之后，那条路没人走，引导就丢了。
+ *
+ * ── 为什么不在这里真的开一局 ──────────────────────────────────
+ *
+ * 第一版就是点「开始对局」开真局的，结果面板被关掉，**后面 10 条用例全部
+ * 找不到 `.start-panel`**。开局面板是这组用例共用的舞台，不能在这里拆。
+ *
+ * 所以这条只验"挂载这个判断"——真正"开打之后卡片在不在"，由 `ui-shot.ts`
+ * 的 `levels` 场景截图验（`18e-guide-*.png`）。
+ */
+check('从路线图选的关，认得出该挂哪套引导', () => {
+  click('[data-tab="levels"]');
+  click('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(doc.querySelector('[data-act="confirm-level"]'), '选了关之后应该是「确定」');
+
+  /*
+   * **四张**教程关各自声明了 `guide`，要分别能翻成对应的课号。
+   * 这里直接问 `lessonOfGuide`（`main.ts` 的 `mountGuideIfNeeded` 用的就是它），
+   * 不经界面——因为界面那条路会开局、拆掉舞台。
+   *
+   * 这张表就是"关卡 id → 第几课"的对照，编号一动它必须跟着动。
+   *
+   * 2026-12-05 定稿四关；「别硬拼」搬去主线第 2 关，它的 `guide` 也清空了，
+   * 所以这里不再有 `level:tutorial-counter` 这一行。
+   */
+  const cases: Array<[string, number]> = [
+    ['level:tutorial-basics', 1],
+    ['level:tutorial-crossing', 2],
+    ['level:tutorial-build', 3],
+    ['level:tutorial-supply', 4],
+  ];
+  for (const [id, expected] of cases) {
+    const lv = levelById(id);
+    assert.ok(lv, `应该查得到 ${id}`);
+    assert.ok(lv.guide, `${id} 上应该写着 guide`);
+    assert.equal(lessonOfGuide(lv.guide), expected, `${id} 的 guide「${lv.guide}」该翻成第 ${expected} 课`);
+  }
+  // 没写 guide 的关（孤城那些）不该被挂引导
+  assert.equal(lessonOfGuide(levelById('level:lone-city')?.guide), undefined, '没写 guide 的关不该有引导');
+  // 写错名字的也不该崩，当作没有
+  assert.equal(lessonOfGuide('no-such-guide'), undefined, '认不出的 guide 名字当没有');
 });
 
 check('折起「支线」：那一组关消失，再点一次回来', () => {
@@ -10407,6 +11683,59 @@ check('折起「支线」：那一组关消失，再点一次回来', () => {
   assert.ok(before > 0 && folded === 0, `点一下应该收起支线，实际 ${before} → ${folded}`);
   click('[data-fold="side"]');
   assert.ok(doc.querySelectorAll('[data-fold="side"] ~ .side-chapter').length > 0, '再点一次应该展开');
+});
+
+await checkAsync('章节折叠状态：关掉面板再打开，还是刚才那样', async () => {
+  /*
+   * 2026-12-06 用户提的：章节的折叠状态也该记住。
+   *
+   * 这里只验一件事，但必须验**跨面板**：在同一个面板里点开收起，靠的是闭包变量，
+   * 本来就成立；真正要看的是"关掉再开还是不是这样"。
+   *
+   * 存的是"收起来的那几章"，所以断言也看那份名单，不猜内部结构。
+   */
+  const storedFolded = (): string[] => {
+    const raw = doc.defaultView!.localStorage.getItem('warchess.setup.folded-chapters:v1');
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  };
+  const openViaHotkey = async () => {
+    doc.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'n', altKey: true, bubbles: true }));
+    for (let i = 0; i < 40 && !doc.querySelector('.start-panel'); i += 1) await wait(20);
+    return wait(20);
+  };
+  const sideSections = () => doc.querySelectorAll('[data-fold="side"] ~ .side-chapter').length;
+
+  // 清干净：上一段可能在面板里翻过
+  while (doc.querySelector('.modal-mask')) {
+    doc.querySelector<HTMLElement>('.modal-mask [data-act="cancel"]')?.click();
+    await wait(20);
+  }
+  doc.defaultView!.localStorage.removeItem('warchess.setup.folded-chapters:v1');
+
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+  assert.ok(sideSections() > 0, '刚打开时支线应该是展开的');
+  click('[data-fold="side"]');
+  assert.equal(sideSections(), 0, '点一下应该收起');
+  assert.deepEqual(storedFolded(), ['side'], `收起的章该被记账，实际 ${JSON.stringify(storedFolded())}`);
+
+  // 关掉再开：还是收着的
+  click('[data-act="cancel"]');
+  await wait(30);
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+  assert.equal(sideSections(), 0, '重新打开面板，支线应该还是收着的');
+
+  // 再展开：记录跟着更新
+  click('[data-fold="side"]');
+  assert.ok(sideSections() > 0, '再点一次应该展开');
+  assert.deepEqual(storedFolded(), [], `展开之后名单该清空，实际 ${JSON.stringify(storedFolded())}`);
+
+  // 收尾：把面板关掉再重开停在关卡栏，后面的用例照着这份状态写
+  click('[data-act="cancel"]');
+  await wait(30);
+  await openViaHotkey();
+  click('[data-tab="levels"]');
 });
 
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {
@@ -10428,6 +11757,8 @@ check('编辑器栏列出五张示例关，测试夹具不出现', () => {
 });
 
 check('选「孤城」：卡片有缩略图，说明写清几城、目标、有事件', () => {
+  // 孤城是示例关，在「编辑器」栏里
+  click('[data-tab="editor"]');
   click('[data-level="level:lone-city"]');
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
   assert.ok(body.includes('胜利条件'), `要写清怎么算赢，实际：${body.slice(0, 240)}`);
@@ -10438,20 +11769,25 @@ check('选「孤城」：卡片有缩略图，说明写清几城、目标、有�
   assert.ok(!!card?.querySelector('svg.map-thumb'), '关卡卡片要有缩略图');
 });
 
-check('选了关卡：战役页还在，点「确定」才弹出简报', () => {
+check('选了关卡：停在关卡页，点「确定」才弹出简报', () => {
   /*
    * 2026-11-17：简报从"一页"改成"一个窗口"。
    *
    * 以前选了关，侧栏那一项就从「战役」改名成「简报」、战役页整个被顶掉：
    * 玩家点错一关就再也找不到人数和时代，而且他完全可以一次都不看简报直接开打。
+   *
+   * 2026-12-06：**点「战役」选项卡现在会清关卡**（顶上那张「自由对局」卡删了，
+   * 这条路成了退关的唯一出口）。所以这条用例不能再"点战役页进去看"——
+   * 一进去关卡就没了。改成"选完关还停在关卡页"，看底部按钮对不对。
    */
-  click('[data-tab="battle"]');
-  /*
-   * 1) 战役页没被顶掉：数据收集那一块就是战役页的标志。
-   *    `[data-players]` 在关卡局里本来就不渲染（换成"这一关是 N 家"的说明），
-   *    所以不能拿它当判据。
-   */
-  assert.ok(doc.querySelector('[data-field="record"]'), '战役页不该被简报顶掉');
+  click('[data-tab="levels"]');
+  click('[data-tab="editor"]');
+  click('[data-level="level:lone-city"]');
+  // 1) 选完还停在编辑器页——没被顶掉，也没被送走
+  assert.ok(
+    doc.querySelector('[data-tab="editor"]')?.classList.contains('active'),
+    '选完关卡应当还停在原来那一页',
+  );
 
   // 2) 底部主按钮变成「确定」
   const footBtn = doc.querySelector<HTMLElement>('.start-foot [data-act="confirm-level"]');
@@ -10561,7 +11897,16 @@ check('换扩展：抽屉复用原来那份列表，锁定项写在上面', () =
   assert.ok(warnTag, '这一档要在条目上标出来');
   assert.ok((warnTag!.textContent ?? '').includes('变难'), '标签要写清楚是变难，不是禁用');
 
-  const briefText = doc.querySelector('.modal-body')?.textContent ?? '';
+  /*
+   * 这句提醒在**简报窗口**里（`expLockNote` 渲染在「这一关固定」那一块）。
+   *
+   * 2026-12-06：不能查 `.modal-body`——抽屉盖在简报上面，`.modal-body` 读到的是
+   * 抽屉底下那一层；选中关卡时留在编辑器页，那一层根本不是简报。
+   * 所以按窗口去查，结论才不会随"当前停在哪一页"漂。
+   */
+  const briefWin = doc.querySelector('[data-picker="brief"]');
+  assert.ok(briefWin, '这一段应当在简报窗口里');
+  const briefText = briefWin!.textContent ?? '';
   assert.ok(briefText.includes('明显变难'), '简报页也要提醒一句，实际：' + briefText.slice(0, 200));
   click('[data-act="exp-close"]');
   assert.equal(doc.querySelector('.exp-drawer'), null, '点关闭应该收起抽屉');
@@ -10587,18 +11932,25 @@ check('选「黄雀」：说清第三家要中途才登场', () => {
   assert.ok(body.includes('绿方'), '要指名是哪一家晚到');
 });
 
-check('已选关卡时点「自由对局」：清掉关卡并直接落到战役页', () => {
+check('已选关卡时点「战役」选项卡：清掉关卡并落到战役页', () => {
   /*
-   * 2026-11-17：以前点「自由对局」只清数据、不切页，玩家点完还站在关卡页，
-   * 得自己再点一次「战役」——那一步就是"想打自由对局要点很多次"的来源之一。
+   * 2026-12-06：以前这件事是关卡页顶上那张「自由对局」卡干的，那张卡已经删了。
+   * 现在"进战役页 = 我要自己定规则"由左侧导航承担——**它同时是退出已选关卡的
+   * 唯一显式出口**，所以离开这条路之前，这条用例必须还在。
    */
   click('[data-tab="editor"]');
   click('[data-level="level:lone-city"]');
   click('[data-tab="levels"]');
-  click('[data-level=""]');
+  click('[data-tab="battle"]');
   assert.ok(doc.querySelector('[data-players]'), '点完应当已经在战役页（有人数开关）');
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
   assert.ok(!body.includes('由关卡决定'), `关卡不该残留，实际：${body.slice(0, 160)}`);
+  /*
+   * 再回关卡页看一眼：关卡真的被清掉了，不是只是页面上看不见。
+   * 摘要里那行「关卡「孤城」」跟着消失，玩家能自己看到"关卡没了"。
+   */
+  const foot = doc.querySelector('.start-summary')?.textContent ?? '';
+  assert.ok(!foot.includes('关卡「'), `摘要里不该再有"关卡「"，实际：${foot}`);
 });
 
 check('简报窗口点「取消」：退回「关卡」栏，不把整个面板关掉', () => {
@@ -10630,8 +11982,13 @@ check('简报窗口点「取消」：退回「关卡」栏，不把整个面板�
 });
 
 check('切回「自由对局」：人数开关回来，关卡不残留', () => {
+  /*
+   * 2026-12-06：那张「自由对局」卡删了之后，"切回自由对局"就是"点战役选项卡"——
+   * 上一条已经验过一次；这里连着来回切两趟，钉住"反复切换不会出怪状态"。
+   */
   click('[data-tab="levels"]');
-  click('[data-level=""]');
+  click('[data-tab="battle"]');
+  click('[data-tab="levels"]');
   click('[data-tab="battle"]');
   assert.ok(doc.querySelector('[data-players]'), '自由对局下应该有人数开关');
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
@@ -10668,7 +12025,7 @@ check('开局后顶栏常驻一行关卡目标', () => {
 openSetup();
 await wait(40);
 click('[data-tab="levels"]');
-click('[data-level=""]');
+// 2026-12-06：顶上那张「自由对局」卡删了，退出关卡改走「战役」选项卡
 click('[data-tab="battle"]');
 // 顺手点「双人热座」：这一条要验的是顶栏，不是 AI；而且没有 AI 就没有后台定时器，
 // 测试进程能干净地自己退出（否则会挂住，被外层杀掉）

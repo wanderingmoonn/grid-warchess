@@ -132,7 +132,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       <select class="level-mini-select" data-kind="${i}">${Object.entries(KIND_NAME)
         .map(([k, n]) => `<option value="${k}" ${g.kind === k ? 'selected' : ''}>${esc(n)}</option>`)
         .join('')}</select>
-      <label class="level-goal-group" title="同一组的条件要**全部**满足才算赢；不同组之间是或">
+      <label class="level-goal-group" title="同一组的条件要全部满足才算赢；不同组之间是或">
         第 <input type="number" class="level-mini-num" min="1" max="9" data-group="${i}" value="${
           g.group ?? 1
         }"> 组

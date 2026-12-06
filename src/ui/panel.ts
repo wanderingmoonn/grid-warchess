@@ -344,6 +344,86 @@ interface RenderedCard {
 
 const panelCards = new WeakMap<HTMLElement, Map<string, RenderedCard>>();
 
+/**
+ * 「这两个 html 结构一样、只差几个字」——只认 `footer` 这张卡片。
+ *
+ * ── 为什么要这个（2026-12-05 用户第二次报的）──────────────────────
+ *
+ * 用户报「结束回合按钮看不见但能点」，自己试出了路径：点兵种看信息之后。
+ *
+ * 根因不在 CSS：`renderPanel` 是按"html 变了就换成新节点"来做的，而这块按钮的
+ * html 里带着实时数字（还剩几个兵可动）。点一下兵，`readyLeft` 就变，
+ * 于是那块 `position: fixed` + 磨砂的 DOM **被整个销毁重建**。
+ * 反复重建之下，Chromium 会漏掉重绘——布局盒还在、`elementFromPoint` 也命中，
+ * 但屏幕上就是没画出来。
+ *
+ * 第一次修（磨砂挪到 `::before`）只压住了"拖动引导卡"那条路径，因为那条
+ * 不常改 `readyLeft`。点兵每次都改，于是又露出来了。
+ *
+ * 修法：给这张卡片一个"原地更新"的口子——结构没变就**不换节点**，
+ * 只把文字写进去。节点始终是同一个，也就没有"重建"这件事了。
+ */
+const IN_PLACE_KEYS: ReadonlySet<string> = new Set(['footer']);
+
+/**
+ * 把 `html` 里的纯文字更新到已有的 `node` 上，**不动任何元素节点**。
+ *
+ * 只处理"同一个元素里文字变了"这一种情况：按标签、class、`data-act`
+ * 把新结构里的文字节点对齐到旧节点上。结构对不上（元素数量不同）就返回 false，
+ * 让调用方退回"整块替换"——宁可偶尔换节点，也不要写出半截坏 DOM。
+ *
+ * 用一个临时 `<template>` 解析新 html，再逐个元素比对，不自己写 HTML 解析器。
+ */
+function updateTextInPlace(node: Element, html: string): boolean {
+  const doc = node.ownerDocument;
+  const tpl = doc.createElement('template');
+  tpl.innerHTML = html;
+  const fresh = tpl.content.firstElementChild;
+  if (!fresh || fresh.tagName !== node.tagName) return false;
+
+  const walk = (oldEl: Element, newEl: Element): boolean => {
+    const oldKids = Array.from(oldEl.children);
+    const newKids = Array.from(newEl.children);
+    if (oldKids.length !== newKids.length) return false;
+    for (const [i, newKid] of newKids.entries()) {
+      const oldKid = oldKids[i]!;
+      // 元素本身必须是同一个"东西"：标签、class、关键 data 属性都不能变，
+      // 变了就说明是另一个按钮（比如「结束回合」换成「认输」），得整块换
+      if (oldKid.tagName !== newKid.tagName) return false;
+      /*
+       * class 要比**属性字符串**，不能比 `className`。
+       * SVG 元素（图标）的 `className` 是个 `SVGAnimatedString` 对象，
+       * 两个空 class 的 SVG 拿来比也永远不相等——一进循环就 return false，
+       * 整个"原地更新"直接失效（2026-12-05 踩到，用例当场红）。
+       */
+      if (oldKid.getAttribute('class') !== newKid.getAttribute('class')) return false;
+      for (const attr of ['data-act', 'data-type', 'data-dock']) {
+        if (oldKid.getAttribute(attr) !== newKid.getAttribute(attr)) return false;
+      }
+      // 属性里也可能带数字（`disabled`、`title="尚有 N 个单位"`），照样同步
+      for (const attr of ['disabled', 'title', 'aria-pressed']) {
+        const v = newKid.getAttribute(attr);
+        if (v === null) oldKid.removeAttribute(attr);
+        else if (oldKid.getAttribute(attr) !== v) oldKid.setAttribute(attr, v);
+      }
+      if (!walk(oldKid, newKid)) return false;
+    }
+    /*
+     * 文字：只在**没有子元素**的节点上比。有子元素的节点，文字由它的孩子负责
+     * （比如 `<button><span>结束回合</span><span>剩 1</span></button>` 里
+     * button 自己那段空白不算数），直接跳过。
+     */
+    if (newKids.length === 0) {
+      const text = newEl.textContent ?? '';
+      if (oldEl.textContent !== text) oldEl.textContent = text;
+    }
+    return true;
+  };
+
+  if (!walk(node, fresh)) return false;
+  return true;
+}
+
 /** 没有任何长列表被展开时的占位：省掉每个调用点都写 `?? new Set()` */
 const NO_FOLDS: ReadonlySet<string> = new Set();
 
@@ -381,9 +461,26 @@ export function invalidatePanel(el: HTMLElement): void {
   panelCards.delete(el);
 }
 
-export function renderPanel(el: HTMLElement, input: PanelInput): void {
+/**
+ * 把侧栏画到 `el` 里。
+ *
+ * `footerHost` 是**可选**的第二个挂载点：「结束回合」那一块会画到它里面去，
+ * 而不是跟着侧栏走（2026-12-05，Safari 的 `backdrop-filter` 包含块问题，
+ * 详见 `main.ts` 里 `#footer-main` 那段注释）。
+ *
+ * 不给就还画在侧栏里——用例和别的调用方不用改。
+ */
+export function renderPanel(el: HTMLElement, input: PanelInput, footerHost?: HTMLElement | null): void {
   const previous = panelCards.get(el);
-  const cards = panelContent(input).filter((card) => card.html);
+  /*
+   * `footer` 这张卡片被摘出去了：它不进侧栏的卡片流，改成单独画到 `footerHost`。
+   * 摘出去的理由只有一个——它里面是 `position: fixed`，而侧栏整层带磨砂，
+   * Safari 会把 fixed 改成"相对磨砂层"定位，按钮就被推到屏幕外。
+   */
+  const all = panelContent(input).filter((card) => card.html);
+  const footerCard = footerHost ? all.find((card) => card.key === 'footer') : undefined;
+  const cards = footerHost ? all.filter((card) => card.key !== 'footer') : all;
+  if (footerHost && footerCard) renderFooterCard(footerHost, footerCard.html);
   if (previous?.size === cards.length && el.children.length === cards.length &&
       cards.every((card, i) => {
         const current = previous.get(card.key);
@@ -405,6 +502,17 @@ export function renderPanel(el: HTMLElement, input: PanelInput): void {
     let node: Element;
     if (current?.html === card.html && current.node.parentElement === el) {
       node = current.node;
+    } else if (
+      current &&
+      current.node.parentElement === el &&
+      IN_PLACE_KEYS.has(card.key) &&
+      updateTextInPlace(current.node, card.html)
+    ) {
+      /*
+       * 原地更新成功：节点没换，只改了文字。
+       * `html` 记成新的，下次比较才是"和屏幕上一致的那份"比。
+       */
+      node = current.node;
     } else {
       const template = el.ownerDocument.createElement('template');
       template.innerHTML = card.html;
@@ -421,6 +529,35 @@ export function renderPanel(el: HTMLElement, input: PanelInput): void {
   }
   while (el.children.length > cards.length) el.lastElementChild?.remove();
   panelCards.set(el, next);
+}
+
+/**
+ * 把「结束回合」那一块画到独立容器里（2026-12-05）。
+ *
+ * **永远只建一次节点，之后只改文字。**
+ *
+ * 这件事在这里特别要紧，原因有两层：
+ *   1. 这块是 `position: fixed`，反复重建会让 Chrome 漏掉重绘
+ *      （用户第一次报的就是这个，靠"原地更新"压住了）；
+ *   2. 搬出来之后它脱离了侧栏的磨砂层，Safari 才肯按视口定位
+ *      （用户第二次报的，只有他一个人复现，因为他用 Safari）。
+ *
+ * 所以这里的策略比侧栏那边更硬：结构对不上就**整块重画**，
+ * 对得上就只动文字，绝不做"换节点"。
+ */
+function renderFooterCard(host: HTMLElement, html: string): void {
+  const doc = host.ownerDocument;
+  const existing = host.firstElementChild;
+  if (existing) {
+    // 已经有一份了：只更新文字。`updateTextInPlace` 会因为按钮换种类
+    // （结束回合 ↔ 参谋部 · 提交计划）而失败，那时候整块换掉是对的。
+    if (updateTextInPlace(existing, html)) return;
+    host.replaceChildren();
+  }
+  const tpl = doc.createElement('template');
+  tpl.innerHTML = html;
+  const node = tpl.content.firstElementChild;
+  if (node) host.appendChild(node);
 }
 
 function panelFold(key: string, title: string, body: string, forceOpen = false, className = '', label = title): string {
@@ -443,6 +580,31 @@ function panelFold(key: string, title: string, body: string, forceOpen = false, 
  *
  * 两种都该读作「0 金」（2026-11-21，用户报的是关卡模式那张截图）。
  */
+/**
+ * 工地那一行状态文字（2026-12-05）。
+ *
+ * 原来只写「施工中 · 无法行动」——**玩家看不出还差多少**。
+ * 第三课整节都在讲"要 2 回合"，界面上却不给进度，等于讲了不给看。
+ *
+ * 三个数从单位上直接读（`rules.ts` 的 `advanceConstruction` 就是往这三个上写）：
+ *   · `buildDone` 已经投入的点数
+ *   · `buildNeed` 总共要多少
+ *   · `buildRate` 每个自己回合自动到账多少
+ *
+ * 用点数而不是回合数：`buildRate` 取决于建它的工兵（老兵带新兵会更快），
+ * 换算成"还剩几回合"会在换工兵之后骗人。点数加一句"每回合 +N"就够读了。
+ */
+function constructionLine(u: Unit): string {
+  const done = u.buildDone ?? 0;
+  const need = u.buildNeed ?? 0;
+  if (need <= 0) return '施工中 · 无法行动';
+  const rate = Math.max(1, u.buildRate ?? 1);
+  const left = Math.max(0, need - done);
+  // 还差几回合：向上取整。这是给玩家看的估算，真正的账在每个回合开始时结
+  const turns = Math.ceil(left / rate);
+  return `施工中 ${done}/${need} · 每回合 +${rate}，还要 ${turns} 回合`;
+}
+
 function incomeTextOf(s: GameState, p: PlayerId): string {
   const income = incomeResOf(s, p);
   // 判"有没有正数"而不是判表空：普通局至少会有 gold: 0，noIncome 直接给 {}
@@ -811,12 +973,18 @@ function panelContent(input: PanelInput): PanelCard[] {
         ${logHtml}
       </details>
     </div>` },
+    /*
+     * 「阵营 / 战报 / 说明」这一排和「结束回合」必须在**同一个盒子**里（2026-12-05 修）。
+     *
+     * 上次为了修 Safari 的磨砂包含块问题，把整块 side-footer 搬到了 #app 下、
+     * 和侧栏平级。搬是搬了，可 `.side-drawer .side > .side-footer` 那一整套
+     * 定位规则全部失效——它掉回默认布局，跑到屏幕左下角、右半边被切掉、
+     * 还压着「结束回合」（用户截图看到的就是这个）。
+     *
+     * 现在这一排移进了 .footer-main：那颗按钮已经被 CSS 钉在视口右下角，
+     * 这一排贴在它上面，位置就回到原来那样了。
+     */
     { key: 'footer', html: `<div class="side-footer">
-      <div class="dock-quick-row" aria-label="快捷面板">
-        <button type="button" class="dock-pill" data-act="dock-open" data-dock="match" title="查看阵营与对局概况">${uiIcon('flag')}<span>阵营</span></button>
-        <button type="button" class="dock-pill" data-act="dock-open" data-dock="log" title="查看战报记录">${uiIcon('log')}<span>战报</span></button>
-        <button type="button" class="dock-pill" data-act="dock-open" data-dock="ops" title="查看操作说明">${uiIcon('book')}<span>说明</span></button>
-      </div>
       <!--
         主按钮单独包一层（2026-11-11）。
         手机上是"棋盘在上、侧栏在下一整条"，侧栏会长到两三屏（产兵表 + 战报），
@@ -824,6 +992,11 @@ function panelContent(input: PanelInput): PanelCard[] {
         窄屏时这一层改成贴底固定，认输和提示仍然随内容走（它们不该常驻遮挡）。
       -->
       <div class="footer-main">
+      <div class="dock-quick-row" aria-label="快捷面板">
+        <button type="button" class="dock-pill" data-act="dock-open" data-dock="match" title="查看阵营与对局概况">${uiIcon('flag')}<span>阵营</span></button>
+        <button type="button" class="dock-pill" data-act="dock-open" data-dock="log" title="查看战报记录">${uiIcon('log')}<span>战报</span></button>
+        <button type="button" class="dock-pill" data-act="dock-open" data-dock="ops" title="查看操作说明">${uiIcon('book')}<span>说明</span></button>
+      </div>
       ${
         /*
          * 指挥官模式：这里原来还是「结束行动，交给对方」。
@@ -861,7 +1034,7 @@ function panelContent(input: PanelInput): PanelCard[] {
               return `<button class="btn btn-primary btn-block end-turn-btn" data-act="end-turn" ${myTurn ? '' : 'disabled'}>
                <span>${
                  myTurn
-                   ? '结束行动，交给对方'
+                   ? '结束回合'
                    : spectator
                      ? input.replay
                        ? '复盘 · 只能看'
@@ -1423,7 +1596,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       status.push('观战中 · 仅查看');
     } else if (mine) {
       if (!myTurn) status.push('等待本方回合');
-      else if (underConstruction(selectedUnit)) status.push('施工中 · 无法行动');
+      else if (underConstruction(selectedUnit)) status.push(constructionLine(selectedUnit));
       else {
         status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
         status.push(readyToAttack ? `可攻击 · 剩 ${attacksLeftOf(s, selectedUnit)} 次` : isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
@@ -2900,7 +3073,7 @@ export function setWatchCount(n: number): void {
 
 export function topbarShell(): string {
   return `
-    <div class="brand">时代与回旋镖 <small>回合制 · 1v1</small></div>
+    <div class="brand">时代与回旋镖</div>
     <div class="turn-chip" title="当前行动方">
       <b data-ref="turn"></b>
       <span class="side-dot a" data-ref="dot"></span>

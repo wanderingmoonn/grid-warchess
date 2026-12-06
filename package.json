@@ -37,7 +37,7 @@
     "test:space": "node --experimental-strip-types scripts/tests/packs/space.test.ts",
     "test:replay": "node --experimental-strip-types scripts/test-replay-file.ts",
     "test:net": "node --experimental-strip-types scripts/test-net-weights.ts",
-    "test:ui": "node --experimental-strip-types scripts/smoke-dom.ts",
+    "test:ui": "node --experimental-strip-types scripts/smoke-dom.ts && node --experimental-strip-types scripts/tests/draggable.test.ts",
     "test:rogue": "node --experimental-strip-types scripts/rogue-smoke.ts && node --experimental-strip-types scripts/rogue-ui-smoke.ts",
     "rogue:balance": "node --experimental-strip-types scripts/rogue-balance.ts",
     "test:serve": "npm run build:static && node --experimental-strip-types scripts/smoke-serve.ts",

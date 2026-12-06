@@ -1027,7 +1027,9 @@ export function createMatch(
       player: 'A',
       open: true,
       system: true,
-      text: `这一关的目标：${level.goals.map(goalText).join('；')}`,
+      // 传箭头函数而不是直接 `map(goalText)`：后者会把**下标**当第二个参数
+      // 传进 `me`（`goalText(goal, me?)` 的第二个参数），tsc 当场红。
+      text: `这一关的目标：${level.goals.map((g) => goalText(g)).join('；')}`,
     });
   }
 

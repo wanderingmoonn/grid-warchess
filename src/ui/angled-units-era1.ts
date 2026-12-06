@@ -30,7 +30,7 @@ export interface Era1UnitSpec {
   hitTop?: number;
 }
 
-interface Era1Mat {
+export interface Era1Mat {
   edge: string;
   hempLit: string;
   hempMid: string;
@@ -64,7 +64,7 @@ interface Era1Mat {
   cloakShade: string;
 }
 
-function getMat(dim: boolean): Era1Mat {
+export function getMat(dim: boolean): Era1Mat {
   return {
     edge: dim ? 'rgba(42, 39, 35, 0.64)' : 'rgba(38, 32, 24, 0.72)',
     hempLit: dim ? '#c7c2b7' : '#ddd3bc',
@@ -100,7 +100,7 @@ function getMat(dim: boolean): Era1Mat {
   };
 }
 
-function poly(
+export function poly(
   ctx: CanvasRenderingContext2D,
   pts: ReadonlyArray<readonly [number, number]>,
   fill: string,
@@ -121,7 +121,7 @@ function poly(
   }
 }
 
-function strokeSeg(
+export function strokeSeg(
   ctx: CanvasRenderingContext2D,
   x0: number,
   y0: number,
@@ -139,7 +139,7 @@ function strokeSeg(
   ctx.stroke();
 }
 
-function drawGroundShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
+export function drawGroundShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
   ctx.fillStyle = 'rgba(28, 23, 17, 0.34)';
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0.14, 0, Math.PI * 2);
@@ -147,7 +147,7 @@ function drawGroundShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number,
 }
 
 /** 通用写实双腿（与民兵完全同源的 4.8 头身下肢比例） */
-function drawHumanLegs(ctx: CanvasRenderingContext2D, m: Era1Mat, stride: number, kneel = false): void {
+export function drawHumanLegs(ctx: CanvasRenderingContext2D, m: Era1Mat, stride: number, kneel = false): void {
   if (kneel) {
     // 伏身/半蹲姿态（斥候前排/弓手架姿）
     poly(ctx, [[-2.3, -5.8], [-0.4, -5.8], [-2.0, -1.8], [-3.8, -2.0]], m.pantsShade, m.edge, 0.55);
@@ -168,7 +168,7 @@ function drawHumanLegs(ctx: CanvasRenderingContext2D, m: Era1Mat, stride: number
 }
 
 /** 通用写实头部（不含头饰，便于各兵种叠戴兜鍪/草笠/兜帽/发髻） */
-function drawHumanFace(ctx: CanvasRenderingContext2D, m: Era1Mat, hx: number, hy: number): void {
+export function drawHumanFace(ctx: CanvasRenderingContext2D, m: Era1Mat, hx: number, hy: number): void {
   poly(ctx, [[hx - 0.8, hy + 2.0], [hx + 0.9, hy + 2.0], [hx + 0.9, hy + 3.1], [hx - 0.8, hy + 3.1]], m.skinShade);
   poly(ctx, [
     [hx - 1.6, hy - 1.3],

@@ -5478,6 +5478,20 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     s.log.push({ turn: s.turn, player: 'A', text: act.text, open: true, system: true });
     return;
   }
+  if (act.kind === 'card') {
+    /*
+     * 弹卡（2026-12-05 步 3.8）。
+     *
+     * 引擎这一层**只做"把这条记下来 + 标记要弹"**，不负责弹——弹窗是界面的事，
+     * 引擎连 DOM 都不认识。界面读战报时挑出 `card` 字段的新条目弹出来，
+     * 点过之后自己在本地记一笔"看过了"（不进存档：换个设备重看一遍不算错）。
+     */
+    s.log.push({
+      turn: s.turn, player: 'A', text: act.text, open: true, system: true,
+      card: { ...(act.title ? { title: act.title } : {}), ...(act.highlight ? { highlight: act.highlight } : {}) },
+    });
+    return;
+  }
   if (act.kind === 'spawn') {
     for (const u of act.units) {
       const why = spawnFromEvent(s, act.owner, u.type, u.x, u.y);

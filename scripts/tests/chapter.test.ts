@@ -1,0 +1,628 @@
+// @ts-nocheck
+/**
+ * 关卡主线路线图的用例（2026-12-05）。
+ *
+ * 验的是"能不能点"这一条链：数据 → 状态 → 界面要用的视图。
+ * 不验界面长什么样（那个由 `smoke-dom.ts` 管），也不验真实对局。
+ *
+ * 单独跑：`node --experimental-strip-types scripts/tests/chapter.test.ts`
+ */
+import { pathToFileURL } from 'node:url';
+import { test, assert, stats } from './support.ts';
+import {
+  lintChapters,
+  nodeOfLevel,
+  missingAnyNodes,
+  missingNodes,
+  nodeState,
+  requiredNodes,
+  spotOf,
+  viewChapter,
+  type Chapter,
+} from '../../src/core/chapter.ts';
+import {
+  clearChapter,
+  clearedSet,
+  clearProgressStorage,
+  markCleared,
+  PROGRESS_KEY,
+  readProgress,
+  writeProgress,
+} from '../../src/storage/chapter-progress.ts';
+import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
+import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
+import { levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
+
+/** 一个最小的内存版 Storage，形状和浏览器那个一样 */
+function memStorage(seed: Record<string, string> = {}): Storage {
+  const map = new Map(Object.entries(seed));
+  return {
+    get length() { return map.size; },
+    clear: () => map.clear(),
+    getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+    key: (i: number) => [...map.keys()][i] ?? null,
+    removeItem: (k: string) => { map.delete(k); },
+    setItem: (k: string, v: string) => { map.set(k, String(v)); },
+  } as Storage;
+}
+
+/** 一条最简的链：a → b → c */
+const line: Chapter = {
+  id: 'test-line',
+  title: '测试链',
+  kind: 'story',
+  order: 0,
+  nodes: [
+    { id: 'a', levelId: 'level:a' },
+    { id: 'b', levelId: 'level:b' },
+    { id: 'c', levelId: 'level:c' },
+  ],
+};
+
+/** 分叉再汇合：a → (b | c) → d，d 要 b 和 c 都通。
+ *  id 用 f 开头：节点 id 是**跨章全局唯一**的，和上面那条链共用 a/b/c 会被自检抓出来 */
+const fork: Chapter = {
+  id: 'test-fork',
+  title: '测试分叉',
+  kind: 'story',
+  order: 1,
+  nodes: [
+    { id: 'fa', levelId: 'level:fa', next: ['fb', 'fc'] },
+    /*
+     * 分叉的第二条路**必须手写 requires**：不写就会退回"上一个节点"，
+     * 变成"要先打通 fb 才开 fc"——两条岔路被串成一条链。
+     * `lintChapters` 有一条专门抓这个。
+     */
+    { id: 'fb', levelId: 'level:fb', next: ['fd'], requires: ['fa'], at: { col: 1, row: 0 } },
+    { id: 'fc', levelId: 'level:fc', next: ['fd'], requires: ['fa'], at: { col: 1, row: 1 } },
+    { id: 'fd', levelId: 'level:fd', requires: ['fb', 'fc'], at: { col: 2, row: 0 } },
+  ],
+};
+
+export function run() {
+  console.log('\n关卡主线路线图');
+
+  // ── 前置关系：不写 requires 时自动接上一个节点 ──────────────────
+  test('不写 requires 时，前置取上一个节点的下一个', () => {
+    assert.deepEqual(requiredNodes(line, line.nodes[0]!), [], '第一个节点没有前置，永远能点');
+    assert.deepEqual(requiredNodes(line, line.nodes[1]!), ['a'], 'b 的前置是 a（a 没写 next 时当"要打通上一个"）');
+  });
+
+  test('写了 requires 就用写的，不猜', () => {
+    assert.deepEqual(requiredNodes(fork, fork.nodes[3]!), ['fb', 'fc'], '汇合节点要两条路都通');
+  });
+
+  // ── 三种状态 ────────────────────────────────────────────────────
+  test('一开始只有第一个节点能点，其余都锁着', () => {
+    const cleared = new Set<string>();
+    assert.equal(nodeState(line, line.nodes[0]!, cleared), 'open');
+    assert.equal(nodeState(line, line.nodes[1]!, cleared), 'locked');
+    assert.equal(nodeState(line, line.nodes[2]!, cleared), 'locked');
+  });
+
+  test('通了 a，b 就开了；c 还锁着', () => {
+    const cleared = new Set(['a']);
+    assert.equal(nodeState(line, line.nodes[0]!, cleared), 'done');
+    assert.equal(nodeState(line, line.nodes[1]!, cleared), 'open');
+    assert.equal(nodeState(line, line.nodes[2]!, cleared), 'locked');
+  });
+
+  test('汇合节点：只通一条路不开，两条都通才开', () => {
+    assert.equal(nodeState(fork, fork.nodes[3]!, new Set(['fa', 'fb'])), 'locked', '只通 fa+fb，fd 还不能点');
+    assert.equal(nodeState(fork, fork.nodes[3]!, new Set(['fa', 'fb', 'fc'])), 'open', '三关都通了，fd 才能点');
+  });
+
+  test('分叉之后两条路都能点，不是只能走一条', () => {
+    const cleared = new Set(['fa']);
+    assert.equal(nodeState(fork, fork.nodes[1]!, cleared), 'open');
+    assert.equal(nodeState(fork, fork.nodes[2]!, cleared), 'open');
+  });
+
+  test('还差哪几关能算出来（给界面写"先通关 xx"）', () => {
+    assert.deepEqual(missingNodes(fork, fork.nodes[3]!, new Set(['fa', 'fb'])), ['fc']);
+    assert.deepEqual(missingNodes(fork, fork.nodes[3]!, new Set(['fa', 'fb', 'fc'])), [], '能点了就不再提');
+  });
+
+  // ── "或"：requiresAny（2026-12-06） ─────────────────────────────
+  /*
+   * 主线的岔路要这样：走哪条都行，打其中一条就能往下走。
+   * 所以拆出两组：`requires` 是"与"（全要打），`requiresAny` 是"或"（挑一条）。
+   *
+   * 用的形状和主线一样：x → (y1 | y2) → z，**z 只要 y1 或 y2 通一个就开**。
+   * 注意 y2 仍然要写 `requires` 指回 x（不然分叉的第二条会被串成链，lint 会报）。
+   */
+  const choose: Chapter = {
+    id: 'test-any',
+    title: '测试或',
+    kind: 'story',
+    order: 2,
+    nodes: [
+      { id: 'xa', levelId: 'level:xa', next: ['xy1', 'xy2'] },
+      { id: 'xy1', levelId: 'level:xy1', next: ['xz'], requires: ['xa'], at: { col: 1, row: 0 } },
+      { id: 'xy2', levelId: 'level:xy2', next: ['xz'], requires: ['xa'], at: { col: 1, row: 1 } },
+      /*
+       * `requires: []` 必须写出来（**不是省略**）。
+       *
+       * 省略 `requires` 会退回"上一个节点"＝`xy2`，于是变成"必须打过 xy2"，
+       * "或"当场失效——第一次写这条用例就撞上了这个（`nodeState` 返回 locked）。
+       * 这也是分叉数据一律要手写 requires 的原因，主线写岔路时同理。
+       */
+      { id: 'xz', levelId: 'level:xz', requires: [], requiresAny: ['xy1', 'xy2'], at: { col: 2, row: 0 } },
+    ],
+  };
+
+  test('"或"：打通其中一条，下一关就开', () => {
+    assert.equal(nodeState(choose, choose.nodes[3]!, new Set(['xa'])), 'locked', '两条都没打，锁着');
+    assert.equal(nodeState(choose, choose.nodes[3]!, new Set(['xa', 'xy1'])), 'open', '只通了 xy1，也开');
+    assert.equal(nodeState(choose, choose.nodes[3]!, new Set(['xa', 'xy2'])), 'open', '只通了 xy2，也开');
+    assert.equal(nodeState(choose, choose.nodes[3]!, new Set(['xa', 'xy1', 'xy2'])), 'open', '两条都通，还是 open');
+  });
+
+  test('"或"没满足时，报出的是"这几条挑一条"，不是"还差几关"', () => {
+    assert.deepEqual(missingNodes(choose, choose.nodes[3]!, new Set(['xa'])), [], '"与"那组已经满足，这里不报');
+    assert.deepEqual(
+      missingAnyNodes(choose.nodes[3]!, new Set(['xa'])),
+      ['xy1', 'xy2'],
+      '一个都没打，两条都列出来让玩家挑',
+    );
+    assert.deepEqual(
+      missingAnyNodes(choose.nodes[3]!, new Set(['xa', 'xy1'])),
+      [],
+      '打过一个就不再提示——不需要全打',
+    );
+  });
+
+  test('"与"和"或"同时写：两组都要成立（它们之间也是"与"）', () => {
+    /*
+     * 形状：先打 xa，然后 xy1 / xy2 挑一条，才能进 xz。
+     * 这里给 xz 再压一个"与"：还必须打过 xa。
+     */
+    const both: Chapter = {
+      id: 'test-both',
+      title: '测试与或',
+      kind: 'story',
+      order: 3,
+      nodes: [
+        { id: 'ba', levelId: 'level:ba', next: ['bb'] },
+        { id: 'bb', levelId: 'level:bb', next: ['bz'] },
+        { id: 'bc', levelId: 'level:bc', next: ['bz'] },
+        { id: 'bz', levelId: 'level:bz', requires: ['ba'], requiresAny: ['bb', 'bc'] },
+      ],
+    };
+    const z = both.nodes[3]!;
+    assert.equal(nodeState(both, z, new Set(['bb'])), 'locked', '"与"要的 ba 没通，就算 bb 通了也锁');
+    assert.equal(nodeState(both, z, new Set(['ba'])), 'locked', '"或"那组一个都没打，锁');
+    assert.equal(nodeState(both, z, new Set(['ba', 'bc'])), 'open', '两组都成立才开');
+  });
+
+  test('lint 抓三种 requiresAny 的写法错误', () => {
+    const bad = lintChapters([
+      {
+        id: 'test-bad',
+        title: '测试坏数据',
+        kind: 'story',
+        order: 0,
+        nodes: [
+          { id: 'qa', levelId: 'level:qa' },
+          // 空数组：等于没写，但看着像写了
+          { id: 'qb', levelId: 'level:qb', requiresAny: [] },
+          // 指到不存在的节点
+          { id: 'qc', levelId: 'level:qc', requiresAny: ['qq'] },
+          // 同一个 id 在两组里都有
+          { id: 'qd', levelId: 'level:qd', requires: ['qa'], requiresAny: ['qa'] },
+        ],
+      },
+    ] as const);
+    assert.ok(bad.some((e) => e.includes('空的 requiresAny')), `空数组要被抓，实际：${bad.join(' | ')}`);
+    assert.ok(bad.some((e) => e.includes('不存在的节点「qq」')), `指向不存在的节点要被抓，实际：${bad.join(' | ')}`);
+    assert.ok(bad.some((e) => e.includes('写重了')), `两组重复要被抓，实际：${bad.join(' | ')}`);
+  });
+
+  // ── 位置 ────────────────────────────────────────────────────────
+  test('不写位置就依次往右排；写了就用写的', () => {
+    assert.deepEqual(spotOf(line, line.nodes[0]!), { col: 0, row: 0 });
+    assert.deepEqual(spotOf(line, line.nodes[2]!), { col: 2, row: 0 });
+    assert.deepEqual(spotOf(fork, fork.nodes[3]!), { col: 2, row: 0 }, '手填的位置优先');
+  });
+
+  // ── 界面视图 ────────────────────────────────────────────────────
+  test('视图里能拿到"下一个该打哪个"和进度', () => {
+    const v = viewChapter(line, new Set(['a']));
+    assert.equal(v.total, 3);
+    assert.equal(v.done, 1);
+    assert.equal(v.next?.id, 'b', '第一个能点的就是 b');
+    assert.equal(v.nodes[1]!.state, 'open');
+  });
+
+  test('全通了就没有"下一个"', () => {
+    const v = viewChapter(line, new Set(['a', 'b', 'c']));
+    assert.equal(v.next, null);
+    assert.equal(v.done, 3);
+  });
+
+  test('分叉时"下一个"取数组顺序里的第一个能点节点', () => {
+    const vf = viewChapter(fork, new Set(['fa']));
+    assert.equal(vf.next?.id, 'fb', '按数组顺序取，不认 next 字段里的排列');
+  });
+
+  // ── 数据自检 ────────────────────────────────────────────────────
+  test('自检能抓出重复 id、指错的节点、位置撞车', () => {
+    const bad: Chapter = {
+      ...line,
+      nodes: [
+        { id: 'a', levelId: 'level:a', next: ['nope'] },
+        { id: 'a', levelId: 'level:b' },
+        { id: 'c', levelId: 'level:c', at: { col: 0, row: 0 } },
+      ],
+    };
+    const issues = lintChapters([bad]);
+    assert.ok(issues.some((s) => s.includes('重复')), `该抓出重复 id，实际：${issues.join(' / ')}`);
+    assert.ok(issues.some((s) => s.includes('不存在')), `该抓出指错的节点，实际：${issues.join(' / ')}`);
+    assert.ok(issues.some((s) => s.includes('同一格')), `该抓出位置撞车，实际：${issues.join(' / ')}`);
+  });
+
+  test('自检能抓出"同一张关卡进了两个节点"', () => {
+    const dup: Chapter = {
+      ...line,
+      nodes: [
+        { id: 'a', levelId: 'level:same' },
+        { id: 'b', levelId: 'level:same' },
+      ],
+    };
+    assert.ok(lintChapters([dup]).some((s) => s.includes('一章一关一节点')));
+  });
+
+  test('自检能抓出"分叉第二条路忘了写 requires"', () => {
+    /*
+     * 这是写数据时最容易踩的一处：分叉之后第二条岔路如果没写 `requires`，
+     * 它会退回"上一个节点"，两条岔路就被串成一条链（要先打通第一条才开第二条）。
+     * 不报错，但玩家看到的分叉是假的。
+     */
+    const forgot: Chapter = {
+      id: 'test-forgot',
+      title: '忘了写 requires',
+      kind: 'story',
+      order: 2,
+      nodes: [
+        { id: 'ga', levelId: 'level:ga', next: ['gb', 'gc'] },
+        { id: 'gb', levelId: 'level:gb', requires: ['ga'], at: { col: 1, row: 0 } },
+        { id: 'gc', levelId: 'level:gc', at: { col: 1, row: 1 } },
+      ],
+    };
+    const issues = lintChapters([forgot]);
+    assert.ok(issues.some((s) => s.includes('没写 requires')), `该抓出来，实际：${issues.join(' / ') || '什么都没报'}`);
+  });
+
+  test('自检对正常的章不吭声', () => {
+    assert.deepEqual(lintChapters([line, fork]), []);
+  });
+
+  // ── 进度存储 ────────────────────────────────────────────────────
+  test('进度能存能读', () => {
+    const st = memStorage();
+    const p = markCleared({}, 'a', { turns: 12, myLosses: 0 }, 1000);
+    writeProgress(st, p);
+    const back = readProgress(st);
+    assert.deepEqual(back.a, { cleared: true, at: 1000, turns: 12, myLosses: 0 });
+  });
+
+  test('没存过 → 空进度，不抛错', () => {
+    assert.deepEqual(readProgress(memStorage()), {});
+  });
+
+  test('存坏了的 JSON → 当空的，不崩', () => {
+    assert.deepEqual(readProgress(memStorage({ [PROGRESS_KEY]: '{{{' })), {});
+    assert.deepEqual(readProgress(memStorage({ [PROGRESS_KEY]: '[1,2,3]' })), {}, '数组也不算');
+  });
+
+  test('一条记录坏了不连累其他的', () => {
+    const st = memStorage({
+      [PROGRESS_KEY]: JSON.stringify({
+        good: { cleared: true, at: 1, turns: 5 },
+        bad1: { cleared: 'yes', at: 2 },
+        bad2: { at: 3 },
+        bad3: null,
+      }),
+    });
+    assert.deepEqual(Object.keys(readProgress(st)), ['good'], '只留下形状对的那些');
+  });
+
+  test('markCleared 不改传进来的那份（返回新的）', () => {
+    const before = {};
+    const after = markCleared(before, 'a');
+    assert.deepEqual(before, {}, '原来那份不该被改');
+    assert.ok(after.a?.cleared);
+  });
+
+  test('重打一关以最后一次为准', () => {
+    let p = markCleared({}, 'a', { turns: 20 }, 100);
+    p = markCleared(p, 'a', { turns: 8 }, 200);
+    assert.equal(p.a.turns, 8);
+    assert.equal(p.a.at, 200);
+  });
+
+  test('已通关集合只认 cleared', () => {
+    const p = markCleared({}, 'a', {}, 1);
+    assert.deepEqual([...clearedSet(p)], ['a']);
+  });
+
+  test('清进度：先存再清', () => {
+    const st = memStorage();
+    writeProgress(st, markCleared({}, 'a'));
+    clearProgressStorage(st);
+    assert.deepEqual(readProgress(st), {});
+  });
+
+  test('写不进去时静默失败（隐私模式），不抛', () => {
+    const broken = {
+      ...memStorage(),
+      setItem: () => { throw new Error('QuotaExceededError'); },
+    } as unknown as Storage;
+    writeProgress(broken, markCleared({}, 'a'));
+  });
+
+  // ── 真实的章数据（`src/levels/chapters.ts`） ────────────────────
+  /*
+   * 这一组验的是"数据没写错"，不是逻辑：
+   * 节点指到的关卡真的存在、一条直线接得下去、自检干净。
+   */
+  test('章数据本身通过自检', () => {
+    assert.deepEqual(lintChapters(CHAPTERS), [], '章数据有写错的地方，见上面的报错');
+  });
+
+  /*
+   * 2026-12-05 步 3.6：**章里的每个 levelId 都要能查到关卡**。
+   *
+   * 这是"加一关改两处"能成立的前提。以前清单和章节各写一遍，
+   * 对不上也不报错——表现是界面上多了个点不动的节点，或者点了被当成自由对局。
+   * 现在关卡对象只有一处分派（`level.ts` 的 `TUTORIAL_BY_ID`），
+   * 这条用例盯着"章节说的 id 和那张表说的是不是同一批"。
+   */
+  test('章里的每一个 levelId 都查得到关卡（两处对得上）', () => {
+    for (const ch of CHAPTERS) {
+      for (const node of ch.nodes) {
+        assert.ok(
+          levelById(node.levelId),
+          `章「${ch.title}」的节点「${node.id}」指向 ${node.levelId}，但查不到这张关`,
+        );
+      }
+    }
+  });
+
+  /*
+   * 反过来：`level.ts` 登记了但**哪一章都没用**的教程关，也要报出来。
+   *
+   * 这种"孤儿关卡"不报错，但那之后的关卡加了却没进章，玩家永远看不到它——
+   * 而且没人会发现自己漏了。`allLevels()` 里多一张查不到的关，比少一张更难发现。
+   */
+  test('每张教程关都至少在一章里用上了（没有孤儿关）', () => {
+    const used = new Set(CHAPTERS.flatMap((c) => c.nodes.map((n) => n.levelId)));
+    for (const lv of TUTORIAL_LEVELS) {
+      assert.ok(
+        used.has(lv.id),
+        `教程关「${lv.name}」(${lv.id}) 登记在 level.ts 里，但没有任何一章的节点用它`,
+      );
+    }
+  });
+
+  test('新手章是一条直线的四关', () => {
+    const ch = chapterById('tutorial');
+    assert.ok(ch, '应该有一章叫 tutorial');
+    /*
+     * 2026-12-05 定稿 4 关：攻下第一座城 / 地形和远程兵 / 造建筑 / 钱从哪来。
+     * 原来是 5 关，第 5 关「别硬拼」搬去主线了（它要算交换比，不是基础动作）。
+     */
+    assert.equal(ch.nodes.length, 4, '新手章是 4 关');
+    assert.deepEqual(
+      ch.nodes.map((n) => n.title),
+      ['攻下第一座城', '地形和远程兵', '造建筑', '钱从哪来'],
+      '新手章四关的顺序和名字',
+    );
+    assert.equal(ch.empty, undefined, '新手章有内容');
+    // 每个节点都要指到一张真的关卡
+    for (const node of ch.nodes) {
+      assert.ok(levelById(node.levelId), `节点「${node.id}」指的关卡 ${node.levelId} 查不到`);
+    }
+    // 一条直线：第 n 个节点的前置就是第 n-1 个
+    for (let i = 1; i < ch.nodes.length; i += 1) {
+      assert.deepEqual(requiredNodes(ch, ch.nodes[i]!), [ch.nodes[i - 1]!.id], `第 ${i + 1} 关的前置接错了`);
+    }
+  });
+
+  test('新手章一开始只有第一关能点', () => {
+    const ch = chapterById('tutorial');
+    const v = viewChapter(ch, new Set());
+    assert.equal(v.next?.id, 'tut-1');
+    assert.equal(v.nodes.filter((n) => n.state === 'open').length, 1, '一开始只能点一个');
+    assert.equal(v.done, 0);
+  });
+
+  test('打通第 1 关，第 2 关才亮；一路打通到 4 关', () => {
+    const ch = chapterById('tutorial');
+    let cleared = new Set<string>();
+    for (let i = 0; i < ch.nodes.length; i += 1) {
+      const v = viewChapter(ch, cleared);
+      assert.equal(v.next?.id, ch.nodes[i]!.id, `第 ${i + 1} 步该引导去打 ${ch.nodes[i]!.id}`);
+      cleared = new Set([...cleared, ch.nodes[i]!.id]);
+    }
+    assert.equal(viewChapter(ch, cleared).next, null, '全通了就没有下一个');
+  });
+
+  /*
+   * 2026-12-05 改了：主线原来只有个空壳（"主线故事还没写"）。
+   * 现在从新手教程搬来了两关（守住渡口 / 别硬拼），**主线真的有能打的关了**。
+   */
+  /*
+   * 2026-12-05 踩的：从新手教程搬关卡时只搬了**地图和兵力**，
+   * 没注意 `seats` 里没有 `ai`——教程关的敌方本来就靠教程的定时器推，
+   * 搬过来之后没有那套定时器，结果"敌方永远不出手"，实机试打 12 回合没人动。
+   *
+   * 这条用例保证：**路线图上每一关的敌人都是电脑**（除非它是教程关）。
+   */
+  test('路线图上非教程关的敌人都是电脑（不然打不起来）', () => {
+    for (const ch of CHAPTERS) {
+      if (ch.kind === 'tutorial') continue;
+      for (const node of ch.nodes) {
+        const lv = levelById(node.levelId);
+        assert.ok(lv, `${ch.id}/${node.id} 指向的关卡应该存在`);
+        const aiSeats = lv.seats?.ai ?? [];
+        assert.ok(
+          aiSeats.length > 0,
+          `主线关「${node.title}」没有声明任何电脑席位。`
+          + ' 教程关可以靠引导的定时器推敌方，主线关不行——不写 ai 就等于敌人永远不出手。',
+        );
+      }
+    }
+  });
+
+  /*
+   * 2026-12-05：新手教学"差不多做完了"的硬验收。
+   *
+   * 每一关都要满足四件事，缺一件玩家就卡住：
+   *   ① 关卡数据能过校验（`validateLevel`）；
+   *   ② 能建局、有我方单位；
+   *   ③ 最后一步标了 `final`（不然结算页会锁操作，蓝方也会停摆）；
+   *   ④ 敌方**不是 AI**（教程自己用定时器替它走棋——这是教程的既定设计）。
+   */
+  test('新手章四关都齐全：能建局、有引导、最后一步是结算页', () => {
+    const ch = chapterById('tutorial');
+    assert.ok(ch, '应该有一章叫 tutorial');
+    for (const node of ch.nodes) {
+      const lv = levelById(node.levelId);
+      assert.ok(lv, `「${node.title}」的关卡 ${node.levelId} 查不到`);
+      // ① 数据合法
+      const v = validateLevel(lv);
+      assert.ok(v.ok, `「${node.title}」的关卡数据不合法：${v.ok ? '' : v.errors.join('；')}`);
+      // ② 有引导
+      assert.ok(lv.guide, `「${node.title}」是新手关，必须带 guide（否则没有任何教学）`);
+      // ③ 敌方不是 AI
+      const aiSeats = lv.seats?.ai ?? [];
+      assert.equal(
+        aiSeats.length,
+        0,
+        `新手关「${node.title}」不该接电脑——教程自己用定时器替敌方走棋，`
+        + ' 接了电脑它就会自己乱跑，"跟着做"的步骤会对不上',
+      );
+    }
+  });
+
+  test('主线章有能打的关，而且不再标"空的"', () => {
+    const ch = chapterById('main');
+    assert.ok(ch, '应该有一章叫 main');
+    assert.notEqual(ch.empty, true, '主线已经有内容了，不该再标 empty');
+    assert.ok(ch.nodes.length > 0, '主线该有关卡节点');
+    for (const node of ch.nodes) {
+      assert.ok(
+        levelById(node.levelId),
+        `主线节点「${node.title}」指向的 ${node.levelId} 应该真的存在`,
+      );
+    }
+  });
+
+  /*
+   * `nodeOfLevel`（2026-12-05 步 4）：打完一关之后要知道"这关在路线图上是哪个节点"。
+   * 找不到就是要"这一局不记进度"的信号（自由对局、示例关、自制关）。
+   */
+  test('按关卡 id 找得到它在路线图上的节点', () => {
+    const hit = nodeOfLevel(CHAPTERS, 'level:tutorial-crossing');
+    assert.ok(hit, '守住渡口应该找得到一个节点');
+    assert.equal(hit.node.id, 'tut-2');
+    assert.equal(hit.chapter.id, 'tutorial');
+  });
+
+  test('不是路线图上的关：找不到节点（＝这一局不记进度）', () => {
+    // 自由对局的 config.level 是 null
+    assert.equal(nodeOfLevel(CHAPTERS, null), null, 'null 该直接返回 null');
+    // 示例关（编辑器栏那几张）不在任何章里
+    assert.equal(nodeOfLevel(CHAPTERS, 'level:lone-city'), null, '示例关不该有节点');
+    // 不存在的关
+    assert.equal(nodeOfLevel(CHAPTERS, 'level:no-such-level'), null);
+  });
+
+  test('教程关各对应一个不同的节点（没有一张关进两个节点）', () => {
+    const ids = TUTORIAL_LEVELS.map((lv) => nodeOfLevel(CHAPTERS, lv.id)?.node.id);
+    for (const [i, id] of ids.entries()) {
+      assert.ok(id, `第 ${i + 1} 张教程关应该找得到节点`);
+    }
+    assert.equal(new Set(ids).size, ids.length, `不该有两张关指向同一个节点，实际：${ids.join(' / ')}`);
+  });
+
+  /*
+   * 按章清进度（2026-12-05 步 6，用户定的：按章清，不全清）。
+   *
+   * 玩家想重打的是"新手教学"或者某一章，不是把全部进度归零——
+   * 全清之后连"我打到第几章"都忘了，别的章的通关记录白白丢掉。
+   */
+  test('清一章只清这一章的节点，别的章留着', () => {
+    const prog = markCleared(markCleared({}, 'tut-1'), 'tut-2');
+    const other = markCleared(prog, 'dark-turmoil-1');
+    const after = clearChapter(other, ['tut-1', 'tut-2']);
+    assert.deepEqual(Object.keys(after), ['dark-turmoil-1'], '新手章清掉，别的章还在');
+    assert.equal(after['tut-1'], undefined, 'tut-1 该没了');
+    assert.equal(after['tut-2'], undefined, 'tut-2 该没了');
+  });
+
+  test('清一个本来就没通的章：原样返回同一份（不白写盘）', () => {
+    const prog = markCleared({}, 'tut-1');
+    const after = clearChapter(prog, ['tut-3', 'tut-4']);
+    /*
+     * `===` 是刻意的：调用方靠"引用变没变"决定要不要写 localStorage。
+     * 每次都返回新对象会让它白写一次，而且"进度有没有变化"的判断全失效。
+     */
+    assert.equal(after, prog, '一个都没删掉时应该返回同一份（引用相等）');
+  });
+
+  test('清空的章列表（没有节点）：原样返回', () => {
+    const prog = markCleared({}, 'tut-1');
+    assert.equal(clearChapter(prog, []), prog);
+  });
+
+  test('清章不影响时间戳和别的字段', () => {
+    const prog = markCleared({}, 'tut-1', { turns: 12 });
+    const kept = markCleared(prog, 'dark-turmoil-1', { turns: 30 });
+    const after = clearChapter(kept, ['tut-1']);
+    assert.equal(after['dark-turmoil-1']?.turns, 30, '别的章的回合数要留着');
+    assert.equal(typeof after['dark-turmoil-1']?.at, 'number', '时间戳要留着');
+  });
+
+  test('章按 order 排好，界面不用再排序', () => {
+    const orders = CHAPTERS.map((c) => c.order);
+    assert.deepEqual(orders, [...orders].sort((a, b) => a - b), 'CHAPTERS 在定义处就该排好');
+  });
+
+  // ── 教程关接进注册表 ────────────────────────────────────────────
+  test('教程关能按 id 查到（拆完文件之后不再需要"注册"这一步）', () => {
+    for (const lv of TUTORIAL_LEVELS) {
+      assert.ok(levelById(lv.id), `levelById('${lv.id}') 应该直接查得到`);
+    }
+  });
+
+  test('教程关不进玩家的自由选关列表', () => {
+    /*
+     * 教程关是路线图上的节点，从路线图进；塞进自由选关列表会变成
+     * "同一关有两个入口，其中一个还不记进度"。
+     */
+    const menu = new Set(playableLevels().map((l) => l.id));
+    for (const lv of TUTORIAL_LEVELS) {
+      assert.ok(!menu.has(lv.id), `教程关 ${lv.id} 不该出现在 playableLevels() 里`);
+    }
+  });
+
+  test('反复查同一张教程关，拿到的是同一份', () => {
+    /*
+     * 拆文件之前这里验的是"注册幂等"，因为那时关卡靠注册回调塞进去，
+     * 重复注册有可能出两份。现在 `levelById` 就是查一张常量表，
+     * 所以验的东西变成"别有人不小心让每次查询都复制一份"。
+     */
+    const a = levelById(TUTORIAL_LEVELS[0]!.id);
+    const b = levelById(TUTORIAL_LEVELS[0]!.id);
+    assert.ok(a && b, '两次都应该查得到');
+    assert.equal(a, b, '同一张关不该每次查询都造个新对象');
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run();
+  console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+  if (stats.failed > 0) process.exit(1);
+}

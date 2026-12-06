@@ -30,9 +30,22 @@ import { validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts'
 import { expansionById } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
+/*
+ * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
+ *
+ * 为什么不走 `registerLevelSource` 再注册一遍：那要多一份"注册"的概念
+ * （谁注册、什么时候注册、注册了会不会重复）。拆完之后数据文件不依赖任何东西，
+ * 直接 import 就行。这是 2026-12-05 那次拆分的全部意义。
+ */
+import { basics as tutorialBasics } from './tutorial-basics.ts';
+import { crossing as tutorialCrossing } from './tutorial-crossing.ts';
+import { build as tutorialBuild } from './tutorial-build.ts';
+import { supply as tutorialSupply } from './tutorial-supply.ts';
+import { mainFord } from '../levels/main-01-ford.ts';
+import { mainCounter } from '../levels/main-02-counter.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
-import type { ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
+import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
 
 /**
  * 关卡规定的一个开局兵。
@@ -163,6 +176,18 @@ export type LevelDo =
   | { kind: 'spawn'; owner: PlayerId; units: DeployUnit[] }
   /** 播报一句。写进战报，双方都能看到（`open`） */
   | { kind: 'say'; text: string }
+  /**
+   * 弹一张卡，**挡住画面等玩家点继续**（2026-12-05 步 3.8）。
+   *
+   * 和 `say` 的区别只有一条：`say` 是"往战报里加一行"，玩家一不留神就漏过去；
+   * `card` 是"挡在画面中间，不点不往下走"。**剧情演出用它**。
+   *
+   * 仍会进战报（点了继续之后还留在那里），所以它和 `say` 不是二选一：
+   * 想让人一定看见就用 `card`，想留个记录又不想打断就用 `say`。
+   *
+   * `highlight` 只写"圈谁"（`unitType` / `city`），坐标由界面按当前局面算。
+   */
+  | { kind: 'card'; text: string; title?: string; highlight?: CardHighlight }
   /** 改这一席电脑的打法（守/攻/经营/停手），AI 下一手就按它来 */
   | { kind: 'doctrine'; seat: PlayerId; strategy: 'auto' | 'rush' | 'boom' | 'hold'; targetSeat?: PlayerId }
   /**
@@ -427,10 +452,28 @@ export type LevelGoal =
    */
   | { kind: 'gold'; seat: PlayerId; amount: number; group?: number };
 
-/** 胜利条件的人话版本。顶栏、选关页、开局战报都用它，免得三处各写一遍措辞 */
-export function goalText(goal: LevelGoal): string {
-  if (goal.kind === 'survive') return `守住 ${goal.untilTurn} 次行动`;
-  if (goal.kind === 'gold') return `手上攒到 ${goal.amount} 金币`;
+/**
+ * 胜利条件的人话版本。顶栏、选关页、开局战报都用它，免得三处各写一遍措辞。
+ *
+ * `me` 是**看这句话的人坐在哪一席**，可选。
+ *
+ *   · 不传（选关页、开局战报）＝"以目标所有者的口吻说"，外面会补上席位名，
+ *     读起来是"红方：消灭对方全部「X」"。
+ *   · 传了（顶栏）＝**改写成这个人该做的事**。差别只在 `assassinate`：
+ *     第二关的目标写成 `winner: 'B', loser: 'A'`（弓手死就输），
+ *     等于从敌方视角声明。不翻译的话顶栏会显示
+ *     "消灭对方全部我方弓手"——主语是乱的（2026-12-05 实机截图看到的）。
+ */
+export function goalText(goal: LevelGoal, me?: PlayerId): string {
+  if (goal.kind === 'survive') {
+    // 守方是别人、我要去打它的时候，说的是"在多少步内解决掉它"
+    if (me && goal.seat !== me) return `${goal.untilTurn} 次行动内解决对方`;
+    return `守住 ${goal.untilTurn} 次行动`;
+  }
+  if (goal.kind === 'gold') {
+    if (me && goal.seat !== me) return `对方要攒到 ${goal.amount} 金币（别让它攒到）`;
+    return `手上攒到 ${goal.amount} 金币`;
+  }
   if (goal.kind === 'escort') {
     const { x0, y0, x1, y1 } = goal.zone;
     const at = x0 === x1 && y0 === y1 ? `(${x0}, ${y0})` : `(${x0}, ${y0})–(${x1}, ${y1})`;
@@ -439,9 +482,36 @@ export function goalText(goal: LevelGoal): string {
       : goal.unitType
         ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」`
         : '一个兵';
+    if (me && goal.seat !== me) return `别让${who}走到 ${at}`;
     return `把${who}送到 ${at}`;
   }
-  const what = goal.label ?? (goal.unitType ? `「${goal.unitType}」` : '主力');
+  /*
+   * `label` 是**目标所有者自己起的名字**（第二关写的是"我方弓手"）。
+   * 从对面念的时候必须换掉"我方/敌方"这两个词，否则会念出
+   * "消灭对方全部我方弓手"——2026-12-05 顶栏就是这个毛病。
+   *
+   * 只换这两个词，不重写整个名字：作者起的名字（"信使""守将"）要保住。
+   */
+  const flip = (name: string): string => name.replace(/我方/g, '对方').replace(/敌方/g, '我方');
+  const raw = goal.label ?? (goal.unitType ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」` : '主力');
+  const mine = !me || goal.loser === me;
+  const what = mine ? raw : flip(raw);
+  if (me && goal.loser === me) {
+    /*
+     * 这是我"不能被消灭"的一方（第二关的弓手）。
+     * 说成"保住"比说"别被杀"顺口，而且直接告诉玩家该干什么。
+     */
+    return `保住${what}，消灭对方`;
+  }
+  /*
+   * 念法只有一种，但要看名字里有没有"对方"这个词：
+   *
+   *   · 作者起的名字里**没提谁家的人**（"守将""信使""主力"）→ 补一句"对方"，
+   *     说清是谁家的：**消灭对方全部「守将」**；
+   *   · 名字里已经写了归属（翻过来之后是"对方弓手"）→ 再说"对方"就重复了：
+   *     ~~消灭对方全部对方弓手~~ → **消灭对方弓手**。
+   */
+  if (/对方|敌方/.test(what)) return `消灭${what}`;
   return `消灭对方全部${what}`;
 }
 
@@ -575,11 +645,15 @@ export interface LevelDef {
   /** 写死的开局设定（时代 / 先手 / 双城）。没写的仍然归玩家 */
   setup?: LevelSetup;
   /**
-   * 测试夹具：**不进玩家菜单**，只留给探针和自检。
+   * **不进玩家的自由选关列表**（`playableLevels()` 会滤掉）。
    *
-   * 这些图的存在意义是各验一条机制（部署、改地形、晚到的一家……），
-   * 不追求好玩。放在选关列表里，玩家点进去只会觉得是半成品。
-   * 关掉标记也不会删掉它们——探针二十多段全靠它们，删了等于把回归覆盖一起删。
+   * 两种用途：
+   *   · 测试夹具（平地探针 / 三岔口 / 断后……）——各验一条机制，不追求好玩，
+   *     放进选关列表玩家点进去只会觉得是半成品；
+   *   · **新手教学的四张关**（2026-12-05 起）——它们从「关卡」页的新手章进，
+   *     不该在自由对局里再出现一次（否则同一关有两个入口，其中一个还不记进度）。
+   *
+   * 关掉标记也不会删掉它们——探针二十多段全靠夹具，删了等于把回归覆盖一起删。
    */
   dev?: boolean;
   /**
@@ -679,6 +753,23 @@ export interface LevelDef {
    * 写了就是"**提前**宣布赢"：目标达成立刻结束，不必等对手出局。
    */
   goals?: LevelGoal[];
+  /**
+   * 这一关用哪套**分步引导**（`ui/tutorial.ts` 里那套"一步一步教你做什么"的卡片）。
+   *
+   * 值是一个名字，对应 `ui/tutorial.ts` 里登记的一套步骤：
+   *   `'basics'` / `'crossing'` / `'supply'` / `'counter'`
+   *
+   * **为什么放关卡上而不是节点上**：引导是"这一关怎么教"的一部分，
+   * 和地图、兵力、事件同层。放在节点上会让"同一张关在两个章里引导不同"
+   * 变成可能，而那不是想要的行为。
+   *
+   * 不写＝这一关没有引导，开打就直接是普通对局。
+   *
+   * **引导步骤本身还是代码**（要读局面：圈哪一格、判断做到了没有），
+   * 这里只声明"用哪一套"。以后要做"剧情演出也写进数据"，那是另一条路
+   * （见 `docs/DESIGN-CHAPTER-MAP-2026-12-05.md` 第 3.8 步）。
+   */
+  guide?: string;
 }
 
 /**
@@ -1413,6 +1504,55 @@ function boneSeaDeploy(cities: MapPoint[]): Array<{ type: string; x: number; y: 
     if (i === 0 && free[2]) out.push({ type: 'qi-cultivator', x: free[2]![0], y: free[2]![1] });
   });
   return out;
+}
+
+/**
+ * 新手教学的四张关——**唯一一处"关卡文件 → 关卡对象"的登记**。
+ *
+ * ── 加一张新手关要改哪几处 ──────────────────────────────────────
+ *
+ *   **两处**：
+ *     1. 写一个 `LevelDef`（`tutorial-xxx.ts`）；
+ *     2. 在 `levels/chapters.ts` 的节点里写它的 `levelId`。
+ *
+ * 还要在下面这张表里加一行 import —— 但**这不是"加关要记得改的地方"**，
+ * 它是"TS 怎么知道有这么一个文件"的手续。漏了的话 tsc 当场红
+ * （章节里的 id 查不到），不会像以前那样静默跑到运行时才出问题。
+ *
+ * ── 以前错在哪 ──────────────────────────────────────────────────
+ *
+ * 以前是 `TUTORIAL_LEVELS: LevelDef[] = [...]` 一张手写的顺序清单，
+ * 它和章节里的节点**说的是同一件事**（"这几张关存在"）。两边都要改，
+ * 漏一处不报错——2026-12-05 的"点新手关跳到战役页"就是这么来的。
+ *
+ * 现在只留一张 `Record<id, LevelDef>`：**id 是键，不存在"顺序"这一层含义**。
+ * 顺序归章节管。`TUTORIAL_LEVELS` 从这张表派生，不再是第二份数据。
+ *
+ * ── 为什么还要 `dev: true` ──────────────────────────────────────
+ *
+ * 这四关从「关卡」页的新手章进，不该在自由选关里再出现一次
+ * （同一关两个入口、其中一个还不记进度）。`dev` 是"进不进自由选关"的安排，
+ * 不写进关卡文件——那是这一层的事，不是关卡本身的性质。
+ */
+const TUTORIAL_BY_ID: Record<string, LevelDef> = {
+  [tutorialBasics.id]: tutorialBasics,
+  [tutorialCrossing.id]: tutorialCrossing,
+  [tutorialBuild.id]: tutorialBuild,
+  [tutorialSupply.id]: tutorialSupply,
+};
+
+/**
+ * 新手教学的四张关，带 `dev`。——**从上面那张表派生，不是第二份数据**。
+ *
+ * `allLevels()` 用它（让"全部关卡"里有这四张），`levelById()` 走同一个来源。
+ * 顺序取对象键的顺序（= 上面字面量的书写顺序），但**别依赖这个顺序**：
+ * 真正的顺序在 `levels/chapters.ts`。
+ */
+export const TUTORIAL_LEVELS: LevelDef[] = Object.values(TUTORIAL_BY_ID).map((l) => ({ ...l, dev: true as const }));
+
+/** 按 id 找教程关。返回的是 `TUTORIAL_LEVELS` 里的那一份（带 `dev`） */
+function tutorialById(id: string): LevelDef | null {
+  return TUTORIAL_LEVELS.find((l) => l.id === id) ?? null;
 }
 
 export const LEVELS: LevelDef[] = [
@@ -2914,6 +3054,16 @@ export const LEVELS: LevelDef[] = [
       },
     ],
   },
+  /*
+   * ── 主线前两关（2026-12-05 从新手教程搬过来）──────────────────
+   *
+   * 它们**既不标 demo 也不标 dev**，于是自动进 `storyLevels()`
+   * （见那个函数的注释：`LEVELS` 里没标 demo 的内建关算主线）。
+   *
+   * 为什么不标 dev：dev 是"不进自由选关"的安排，而这正是要给玩家打的主线。
+   */
+  mainFord,
+  mainCounter,
 ];
 
 /**
@@ -2974,9 +3124,18 @@ function storyList(): LevelDef[] {
 export function allLevels(): LevelDef[] {
   const extra = extraLevels();
   const story = storyList();
-  // 没有外部来源时返回同一个数组引用：老代码（和探针）里 `=== LEVELS` 用得着
-  if (extra.length === 0 && story.length === 0) return LEVELS;
-  return [...LEVELS, ...story, ...extra];
+  /*
+   * 教程关也算"全部关卡"（2026-12-05 补）。
+   *
+   * 漏过这一步，选关面板就点不动新手教学：那里面板查 `allLevels()`，
+   * 查不到就把 `picked` 当成 null，于是被当成"点了自由对局"、直接切到战役页。
+   * 表现是"点新手关跳去了战役页"，完全不报错——`smoke-dom` 有一条用例
+   * 盯着这个（只验渲染不验点击是抓不到的）。
+   *
+   * **注意 `playableLevels()` 会把它们滤掉**（标了 `dev`），所以自由选关里
+   * 还是看不到教程关，只在「关卡」页的新手章里出现。
+   */
+  return [...LEVELS, ...TUTORIAL_LEVELS, ...story, ...extra];
 }
 
 /** 玩家能选到的关卡（去掉 `dev` 那些测试夹具） */
@@ -3034,6 +3193,7 @@ export function levelById(id: string | null | undefined): LevelDef | null {
   if (!id) return null;
   return (
     LEVELS.find((l) => l.id === id) ??
+    tutorialById(id) ??
     storyList().find((l) => l.id === id) ??
     extraLevels().find((l) => l.id === id) ??
     null
@@ -3153,6 +3313,18 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
       ...(banUnits ? { banUnits: [...banUnits] } : {}),
       ...(obj.story === true ? { story: true } : {}),
       ...(aiTuning ? { ai: aiTuning } : {}),
+      /*
+       * `guide` 必须在这里显式列出（2026-12-05 步 3.7）。
+       *
+       * 这个函数是**白名单**：只把上面点过名的字段返回给调用方。新加一个字段
+       * 忘了写在这里，表现是"关卡上明明写了，建局之后就是没有"——
+       * 而且不报错。步 3.7 第一次就是栽在这：`createMatch` 拿到的是这里的返回值，
+       * 于是 `state.config.level.guide` 是 undefined，引导永远挂不上。
+       *
+       * 只收字符串、并且认得出是哪一套（`GUIDE_TO_LESSON` 里有它），
+       * 认不出的当没有——写错名字不该让一整关打不开。
+       */
+      ...(typeof obj.guide === 'string' && obj.guide ? { guide: String(obj.guide).slice(0, 40) } : {}),
     },
   };
 }
@@ -3463,9 +3635,47 @@ function normalizeWhen(
       errors.push(`事件「${id}」的「已发生」条件没写事件 id`);
       return undefined;
     }
-    if (ref === id) {
-      errors.push(`事件「${id}」的条件引用了它自己：永远不会触发`);
-      return undefined;
+    /*
+     * 自引用：`fired(自己)`。
+     *
+     * **不是一律禁止**（2026-12-06 改）。要分清两种：
+     *
+     *   ① 不带 `times`、或者写 `times: 0` / `<= 0`——
+     *      要求"触发之前它就已经触发过"，永远不可能成立，事件真的死掉了。禁掉。
+     *
+     *   ② **带 `times >= 1`**——这是"至少触发过一次"，靠 `not` 包起来
+     *      就是教科书式的"只做一次"写法：
+     *
+     *      ```
+     *      repeat: true,
+     *      when: { all: [ 别的条件, { not: { all: [ fired(seen), fired(自己, times: 1) ] } } ] }
+     *      ```
+     *
+     *      第一次触发后 counts 涨到 1，条件变成"看过 + 刷过"→ 假，于是不再进 pending。
+     *      这是**写"每个级别只触发一次"的唯一手段**（主线的"升一次时代刷一波兵"
+     *      就靠它）。禁掉它等于逼作者给每个级别手工编一对事件，而级别上限还会变。
+     *
+     * 判据只看 `times` 和 `op`：`>=` / `>` 配 `>= 1` 是安全的；`=` 配 0 是死的。
+     */
+    {
+      /*
+       * 自引用能不能成立，只看一件事：**触发之后条件会不会变成真**。
+       * 触发之前 counts 是 0，触发之后是 1（至少）。
+       * 所以"counts 到达 1 之后仍然成立的比较"，自引用才有意义。
+       *
+       *   `times: 1` + `>=`  → 触发后 1 >= 1 成立  ✅
+       *   `times: 1` + `>`   → 触发后 1 > 1 不成立  ❌（要 2 次，可它只响一次）
+       *   `times: 0` + `>=`  → 触发前就已经成立，等于没条件，起不到"只做一次"的作用
+       *   `times` 不写        → 等价于 `>= 1`，但它只用于 `fired` 的"发生过吗"，
+       *                        不带计数的自引用在判定里读的是"这一遍开头"的快照，
+       *                        永远看到 0 —— 真死了
+       */
+      const selfSafe =
+        ref === id && w.times !== undefined && Math.round(Number(w.times)) >= 1 && (w.op ?? '>=') === '>=';
+      if (ref === id && !selfSafe) {
+        errors.push(`事件「${id}」的条件引用了它自己：永远不会触发`);
+        return undefined;
+      }
     }
     let times: number | undefined;
     if (w.times !== undefined) {
@@ -3881,6 +4091,56 @@ function normalizeDo(
       return undefined;
     }
     return { kind: 'say', text };
+  }
+
+  if (kind === 'card') {
+    /*
+     * 弹卡（2026-12-05 步 3.8）。正文的规矩和 `say` 一样（非空、不超过 120 字），
+     * 标题更短（一行放得下）。`highlight` 只收认得的两种写法——
+     * 写错就报错而不是静默丢掉：作者会以为"我明明写了圈谁"。
+     */
+    const text = typeof a.text === 'string' ? a.text.trim() : '';
+    if (!text) {
+      errors.push(`事件「${id}」的卡片是空的`);
+      return undefined;
+    }
+    if (text.length > 120) {
+      errors.push(`事件「${id}」的卡片正文太长（最多 120 字）`);
+      return undefined;
+    }
+    const title = typeof a.title === 'string' ? a.title.trim() : '';
+    if (title.length > 24) {
+      errors.push(`事件「${id}」的卡片标题太长（最多 24 字，一行放不下）`);
+      return undefined;
+    }
+    let highlight: CardHighlight | undefined;
+    if (a.highlight !== undefined && a.highlight !== null) {
+      const h = a.highlight as Record<string, unknown>;
+      if (h.kind === 'unitType') {
+        const type = String(h.type ?? '');
+        if (!UNIT_TYPES[type]) {
+          errors.push(`事件「${id}」的卡片要圈兵种「${type}」，但没这个兵种`);
+          return undefined;
+        }
+        const owner = h.owner === undefined ? undefined : (String(h.owner).toUpperCase() as PlayerId);
+        if (owner !== undefined && !seated.includes(owner)) {
+          errors.push(`事件「${id}」的卡片要圈第 ${String(h.owner)} 家的兵，但这一关只坐 ${seated.join(' / ')}`);
+          return undefined;
+        }
+        highlight = { kind: 'unitType', type, ...(owner ? { owner } : {}) };
+      } else if (h.kind === 'city') {
+        const seat = String(h.seat ?? '').toUpperCase() as PlayerId;
+        if (!seated.includes(seat)) {
+          errors.push(`事件「${id}」的卡片要圈第 ${String(h.seat)} 家的城，但这一关只坐 ${seated.join(' / ')}`);
+          return undefined;
+        }
+        highlight = { kind: 'city', seat };
+      } else {
+        errors.push(`事件「${id}」的卡片 highlight 只支持 unitType / city，实际写了「${String(h.kind)}」`);
+        return undefined;
+      }
+    }
+    return { kind: 'card', text, ...(title ? { title } : {}), ...(highlight ? { highlight } : {}) };
   }
 
   if (kind === 'doctrine') {

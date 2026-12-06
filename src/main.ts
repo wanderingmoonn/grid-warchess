@@ -11,11 +11,11 @@ import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { createSideDrawer } from './ui/side-drawer.ts';
-import { createBasicsTutorialMatch } from './core/tutorial-basics.ts';
-import { createCrossingTutorialMatch } from './core/tutorial-crossing.ts';
-import { createSupplyTutorialMatch } from './core/tutorial-supply.ts';
-import { createCounterTutorialMatch } from './core/tutorial-counter.ts';
-import { openTutorialPicker, parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
+import { createBasicsTutorialMatch } from './core/tutorial-basics-run.ts';
+import { createCrossingTutorialMatch } from './core/tutorial-crossing-run.ts';
+import { createBuildTutorialMatch } from './core/tutorial-build-run.ts';
+import { createSupplyTutorialMatch } from './core/tutorial-supply-run.ts';
+import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
 
 import { holdOf } from './core/carry.ts';
 import { bridgeCombatTarget } from './core/bridges.ts';
@@ -26,6 +26,7 @@ import { hidesTerrainInFog } from './core/blackout.ts';
 import type { BoardView } from './core/expansions.ts';
 // 只取"这一方是不是 AI / 难度叫什么"这几个判断——它们要用来画首屏。
 import {
+
   DEFAULT_BUDGET, aiActionKey, aiLevelOf, aiNameOf, aiProgressFingerprint, aiStallGuard, aiStepCap,
   anyAiSide, engineForAi, isAiSide,
 } from './core/ai-meta.ts';
@@ -156,6 +157,10 @@ import { bindReplayFileInput } from './ui/replay-file-input.ts';
 import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation.ts';
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
+import { highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
+import { markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
+import { nodeOfLevel } from './core/chapter.ts';
+import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
 import {
   actionFeedback, actionMovePath, cityAttackAt, collectHpDrops, combatForecastHtml, combatResultCues,
@@ -250,6 +255,7 @@ import { loadTerrainRelief, saveTerrainRelief } from './ui/terrain-relief.ts';
 import { copyText, showManualCopy } from './ui/clipboard.ts';
 import { MODULES, deviceTargetOf } from './core/armor.ts';
 
+
 /*
  * 主题要在**任何渲染之前**落地。
  *
@@ -293,6 +299,24 @@ const appEl = pick<HTMLElement>(document, '#app');
 const pageControllers = new AbortController();
 const pageSignal = pageControllers.signal;
 
+/*
+ * ── 为什么「结束回合」按钮挂在 `#app` 下、不在侧栏里（2026-12-05 第二次修）──
+ *
+ * 用户报"右下角看不见，但鼠标点那个位置能结束回合"，并且说**只有他一个人的电脑有**。
+ * 那句"只有我"是决定性的——他用 Safari。
+ *
+ * Safari 有个 Chrome 没有的规矩：**`backdrop-filter` 会给元素建立包含块**，
+ * 里面的 `position: fixed` 不再相对视口定位，而是相对那层毛玻璃容器。
+ * 侧栏只占屏幕上方一截，按钮就被推到屏幕外去了：外观上"不见了"，
+ * 可点击判定还留在原来那个坐标——所以他点得到。
+ *
+ * 原来 `.side-drawer::before` 承载磨砂、本体不挂，注释里写着"这样就不影响 fixed 了"。
+ * **那个假设在 Safari 上不成立**：`::before` 带磨砂，整层照样是包含块。
+ * Chrome 没这条规矩，所以别人的电脑都正常；`renderPanel` 反复重建节点
+ * 只是让它更容易触发，于是表现成"有时候看得见、有时候看不见"。
+ *
+ * 搬到这里之后，祖先链上一个磨砂都没有，Safari 也按视口定位。
+ */
 appEl.innerHTML = `
   <div class="app">
     <header class="battle-header">
@@ -334,6 +358,7 @@ appEl.innerHTML = `
         </div>
         <div class="side" id="side"></div>
       </aside>
+      <div class="footer-main" id="footer-main"></div>
     </div>
     <div class="draft-mask" id="draft" hidden></div>
   </div>
@@ -401,6 +426,8 @@ const starMapEl = pick<HTMLElement>(appEl, '#star-map');
  */
 const forceFlagEl = pick<HTMLElement>(appEl, '#force-flag');
 const sideEl = pick<HTMLElement>(appEl, '#side');
+/** 「结束回合」那一块的独立挂载点（在侧栏外面，见上面那段 Safari 的注释） */
+const footerEl = pick<HTMLElement>(appEl, '#footer-main');
 const drawerEl = pick<HTMLElement>(appEl, '#side-drawer');
 
 const sideDrawer = createSideDrawer({
@@ -755,6 +782,13 @@ let lastTurnPlayer: PlayerId | null = null;
  */
 let settledNotified = false;
 /**
+ * 这一局有没有人动过（2026-12-05 步 7）。
+ *
+ * `false` 只代表"从建局到现在一个动作都没成功执行过"——那才是真正的新局。
+ * 换局 / 读档 / 关掉重进都会重新算（见 `markMatchTouchedOnLoad`）。
+ */
+let matchTouched = false;
+/**
  * 产兵搜索框里的字。
  *
  * 放在模块级而不是面板里，是因为面板每次都整块重绘：字存进 DOM 的话，
@@ -811,6 +845,7 @@ const {
   watching,
   me,
   render,
+  chapterBack,
 });
 
 /**
@@ -939,6 +974,16 @@ function replaceMatchState(next: GameState): void {
   invalidateAiRun();
   resetCommanderRun();
   state = next;
+  /*
+   * 换了一局：重新判断"动过没有"（2026-12-05 步 7）。
+   *
+   * 从**存档读回来的**对局不能一律当新局：玩家可能已经打了二十回合。
+   * `turn > 1` 说明至少有人按过"结束回合"——那就是动过了。
+   *
+   * 不完美的地方：打了半天但一直没结束过回合（第 1 回合里走了一步就关页面），
+   * 读回来会被当成新局。代价只是"少提醒一次"，不会丢东西，可以接受。
+   */
+  matchTouched = next.turn > 1;
 }
 
 /**
@@ -1288,7 +1333,14 @@ function panelInput(known?: PlayerView): PanelInput {
      * 上帝模式、双 AI 观战**给**：前者是自家最常用的模式，
      * 后者打完一局正好发群里。
      */
-    battleCard: state.winner !== null && replay === null && (tutorial.tutorialLesson() ?? 1) === 1,
+    /*
+     * 战报卡：打完就能生成（2026-12-05 修）。
+     *
+     * 以前多一个条件 `(tutorial.tutorialLesson() ?? 1) === 1`——只有第 1 关给，
+     * 第 2/3/4 关一律不给。那是在"教程局"还是个特殊玩意的时候写的特例；
+     * 现在四关都是路线图上的正常关卡，第 2 关打通了却拿不到战报卡，说不通。
+     */
+    battleCard: state.winner !== null && replay === null,
   };
 }
 
@@ -1377,6 +1429,27 @@ function tutorialMarksOf(): {
 } {
   const m = tutorial.tutorialMarks(state);
   return { tutorialTiles: m.tiles, tutorialCityId: m.cityId, tutorialOwnCityId: m.ownCityId };
+}
+
+/**
+ * 教程的圈 + 剧情卡片的圈，合成一份。
+ *
+ * 剧情卡的圈是**格子坐标**，而渲染层要的是**下标**（`y * w + x`），
+ * 所以在这里换算一次。换算放这里而不是放进 `story-card.ts`：
+ * 那个文件只管"圈谁"，不知道棋盘多宽——那是核心的口径（`state.w`）。
+ */
+function tutorialMarksWithStory(): {
+  tutorialTiles: number[];
+  tutorialCityId: string | null;
+  tutorialOwnCityId: string | null;
+} {
+  /*
+   * 2026-12-05：剧情卡的圈格也走引导的 `mark` 了（两套实现合并），
+   * 所以这里不再单独拼 `storyCardMarks`——那个变量现在恒为空，只是还没删干净。
+   */
+  return tutorial.tutorialOn()
+    ? tutorialMarksOf()
+    : { tutorialTiles: [] as number[], tutorialCityId: null, tutorialOwnCityId: null };
 }
 
 /**
@@ -1544,7 +1617,11 @@ function render(): void {
      * 新手教程的圈和城里红框。走渲染参数而不是渲染完再贴 class：
      * 棋盘每帧重建、首帧还在 rAF 里，贴上去的那一下经常白贴（城市红框就是这么丢的）。
      */
-    ...(tutorial.tutorialOn() ? tutorialMarksOf() : {}),
+    /*
+     * 新手教程的圈 / 剧情卡片的圈，都走这一层（2026-12-05 步 3.8 合的）。
+     * 两者不会同时出现：剧情卡是整屏遮罩，开卡的时候教程那套本来就在底下。
+     */
+    ...(tutorial.tutorialOn() || storyCardMarks.length ? tutorialMarksWithStory() : {}),
   };
   /*
    * 画**当前这一张**图。
@@ -1556,6 +1633,7 @@ function render(): void {
    */
   const scopedView = activeBoardView(view);
   const scopedUi = boardUiFor(boardUi, activeBoardId);
+
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
@@ -1605,7 +1683,7 @@ function render(): void {
     if (starOpen) {
       // 清签名：关掉星图之后货架才会被重画回来（否则签名没变会早退）
       godShelfSig = '';
-      keepSideScroll(() => renderPanel(sideEl, panelInput(view)));
+      keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
     } else {
       renderGodShelf();
     }
@@ -1614,7 +1692,7 @@ function render(): void {
     // 下次再进上帝模式时不会拿着上一局的签名把重绘挡掉
     godSig = '';
     godShelfSig = '';
-    keepSideScroll(() => renderPanel(sideEl, panelInput(view)));
+    keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
     renderCommander();
   }
 
@@ -1637,7 +1715,6 @@ function render(): void {
     !state.winner && !state.config.commanderMode && !aiBusy() && !hasQuit(state, statusPlayer) &&
     (seatsOf(state).length <= 2 || !isEliminated(state, statusPlayer));
   updateBattleStatus(battleStatusEl, state, statusPlayer, canUndo);
-  const lesson = tutorial.tutorialLesson();
   const topbarChanged = updateTopbar(topbarEl, {
     fog: state.fog,
     blackout: hidesTerrainInFog(state.config.expansionIds),
@@ -1657,7 +1734,27 @@ function render(): void {
     tutorial: tutorial.tutorialOn(),
     commander: state.config.commanderMode === true,
     commanderRunning: commanderRun !== null,
-    goalLine: lesson === 2 ? '击退敌军 · 保住弓手' : lesson === 3 ? '击退敌军 · 守住补给城' : levelGoalLine(state),
+    /*
+     * 第二课（地形和远程兵）不再写死顶栏文案：它的目标就是"保住弓手、消灭对方"，
+     * `goalText` 已经会按玩家视角翻译（`winner: 'B', loser: 'A'` → "保住「我方弓手」，消灭对方"）。
+     * 以前写死的那句"击退敌军 · 保住弓手"是配旧关卡「守住渡口」的，留着会和文案打架。
+     *
+     * 第三课仍然写死：它的目标 `cityHp <= 0 → B 赢` 翻出来是"守住城"，
+     * 但玩家真正要记的是"别让补给城掉"——那句白话比翻出来的机械句好读。
+     */
+    /*
+     * 2026-12-05：这里**不再写死任何一句**。
+     *
+     * 原来是 `lesson === 4 ? '击退敌军 · 守住补给城' : ...`。两次踩坑：
+     *   ① 编号后移时忘了跟着改，第 3 关顶着第 4 关的目标跑；
+     *   ② 第 4 关改版之后（「钱从哪来」+ goals 判"清光敌兵"），
+     *      "守住补给城"这句话本身就不对了。
+     *
+     * 现在第 4 关自己声明了 `goals`（`assassinate`），`levelGoalLine`
+     * 会把它翻成「目标：消灭对方全部兵力」——和这一关真正要做的事一致。
+     * **写死的文案只在"翻出来的话不好读"时才值得加**，这一课不该有。
+     */
+    goalLine: levelGoalLine(state, me()),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
@@ -1694,6 +1791,27 @@ function render(): void {
    */
   if (state.winner && !settledNotified) {
     settledNotified = true;
+    /*
+     * 通关记进度（2026-12-05 步 4）。
+     *
+     * **只记"我赢了"**：`state.winner === me()`。输了、平了、观战、复盘都不记——
+     * 路线图要表达的是"你打过了这一关"，不是"你玩过这一关"。
+     *
+     * 只记**从路线图进来**的局：`nodeOfLevel` 找不到节点就说明这不是路线图上的关
+     * （自由对局、示例关、玩家自制关），那种局没有"节点"可记。
+     */
+    /*
+     * **带引导的局也要记**（2026-12-05 修）。
+     *
+     * 原来这里有 `!tutorial.tutorialOn()`，理由是"教程局有自己的收尾"。
+     * 但现在新手四关全都带引导（`guide` 字段），这一条等于**把 2/3/4 关的
+     * 进度全跳过了**——打通第 2 关，第 3 关永远不解锁。
+     *
+     * 引导只是"额外浮一层卡片"，不影响"这一关打完了"这件事。
+     */
+    if (replay === null && state.winner === me()) {
+      recordChapterClear();
+    }
     if (replay === null && !tutorial.tutorialOn()) {
       toast('这局打完了——右侧「战报卡」能存成图片');
     }
@@ -1709,6 +1827,15 @@ function render(): void {
    * 圈出来的格子也得每帧重挂一次。tutorial 自己判断"还是不是同一张卡片"，
    * 不会每帧新建节点（否则按钮会丢焦点、动画会闪）。
    */
+  /*
+   * 卡片被收起来时，右下角留一颗"叫回来"的小按钮（2026-12-05）。
+   *
+   * 用户："如果只能打开不能关掉就出问题了。"反过来也一样——
+   * 能关掉却找不回来，玩家会以为教程丢了，而它其实还在后台跑着
+   * （蓝方还在被它推着走）。
+   */
+  syncGuideRestoreChip();
+
   if (tutorial.tutorialOn()) {
     const before = tutorial.tutorialStep();
     tutorial.tutorialTick(state, selectedUnitId(), selection.kind === 'tile' ? selection : null);
@@ -1721,7 +1848,230 @@ function render(): void {
       setTimeout(() => { if (tutorial.tutorialOn()) render(); }, 0);
     }
   }
+  /*
+   * 剧情卡片（2026-12-05 步 3.8）：战报里有没有"该弹还没弹"的 card。
+   *
+   * 放在 render 末尾而不是"事件执行完"那里，是因为触发点太多：
+   * 走一步、结束回合、电脑走棋、事件刷兵之后都可能刚触发一条。
+   * 每次 render 检查一次最省心（战报没变时只是一次长度和字段判断）。
+   *
+   * 复盘、观战、看别人存档时**不弹**：那些不是"我正在经历的剧情"。
+   */
+  if (!replay && !watching()) maybeShowStoryCard();
 }
+
+/**
+ * 「回路线图」该不该出现、点了做什么（2026-12-05 步 4）。
+ *
+ * ── 什么时候给 ──────────────────────────────────────────────────
+ *
+ * 三个条件同时成立：
+ *   1. 赢了（`state.winner === me()`）；
+ *   2. 这一局打的是路线图上的关（`nodeOfLevel` 找得到）；
+ *   3. 不在复盘 / 观战里。
+ *
+ * ── 点了之后 ────────────────────────────────────────────────────
+ *
+ * 打开开局面板、直接落在关卡页；**把这一局从"要先确认覆盖"的路径上摘掉**——
+ * 玩家刚通关，下一件事就是看路线图，不该再问一遍"要替换当前对局吗"。
+ *
+ * 返回 `null` 就是不显示按钮。
+ */
+function chapterBack(): { label: string; go: () => void } | null {
+  if (!state.winner || state.winner !== me()) return null;
+  if (replay !== null || watching()) return null;
+  /*
+   * 教程局里**卡片还开着**时不给（2026-12-05 用户报的："新手什么按钮都可能按，
+   * 按到回路线图就要重新打了"）。
+   *
+   * 本来上面"赢了才给"这一条已经把大半挡住了，但教程有自己的收尾节奏：
+   * 卡片还没走到最后一页时，玩家已经赢了——这时候冒出"回路线图"，
+   * 点了会把还没看完的引导一起丢掉。
+   *
+   * ── 2026-12-05 补：卡片被收起时**要给** ─────────────────────────
+   *
+   * 用户报的："把卡片关掉之后打赢了，这时生成战报卡时下面就没有「回路线图」了。"
+   *
+   * 判 `tutorialOn()` 是不够的：收起卡片之后它仍然是 true（这是**故意的**——
+   * 教程要在后台继续推蓝方走棋，见 `tutorialCollapse` 的注释）。
+   * 可那时候屏幕上根本没有卡片，也就谈不上"点它会把引导丢掉"。
+   *
+   * 所以判据换成"卡片还开着吗"（`tutorialCollapsed()`）。
+   */
+  if (tutorial.tutorialCardOnScreen()) return null;
+  const hit = nodeOfLevel(CHAPTERS, state.config.level?.id);
+  if (!hit) return null;
+  return {
+    label: '回路线图',
+    go: () => {
+      /*
+       * 走之前把教程收干净（2026-12-05）。
+       *
+       * 能走到这里说明玩家赢了、而且要么卡片已收起、要么根本没挂引导。
+       * 收起状态的教程还在后台跑（推蓝方），离开这一局就该停掉——
+       * 不然它会跟着进开局面板、甚至跟到下一局。
+       */
+      if (tutorial.tutorialOn()) tutorial.tutorialExit();
+      newGameFlow('levels');
+    },
+  };
+}
+
+/**
+ * 把"这一关通了"记进本机进度（2026-12-05 步 4）。
+ *
+ * ── 记什么 ──────────────────────────────────────────────────────
+ *
+ * 节点 id（`tut-1`）、通关时间、这一局打了多少回合。
+ * **损失数现在记不了**：报告是终局快照，没有"累计损失"这个量，
+ * 而现造一个统计量属于"为了显示一个数字改核心"。等真需要时再加。
+ *
+ * ── 什么时候不记 ────────────────────────────────────────────────
+ *
+ * · 不是从路线图进来的局（`nodeOfLevel` 找不到）——自由对局没有节点；
+ * · 教程局（`tutorialOn()`）——它有自己的收尾，而且它的棋盘是"借来的"；
+ * · 复盘 / 观战——那不是你在打。
+ *
+ * 这几个条件在调用处就判过了，这里只管写。
+ */
+function recordChapterClear(): void {
+  const levelId = state.config.level?.id;
+  const hit = nodeOfLevel(CHAPTERS, levelId);
+  if (!hit) return;
+  try {
+    const before = readProgress(localStorage);
+    const after = markCleared(before, hit.node.id, { turns: state.turn });
+    if (after === before) return;
+    writeProgress(localStorage, after);
+  } catch {
+    /*
+     * 隐私模式下 localStorage 会抛。**不提示玩家**：进度记不上不是他做错了什么，
+     * 弹一句"存不下来"只会让人以为这一关白打了。他自己也知道这盘赢了。
+     */
+  }
+}
+
+/**
+ * 右下角那颗「教程」小按钮：卡片收起来时出现，点了把卡片叫回来。
+ *
+ * 只有**收起状态**才画。正常有卡片时它不占地方。
+ */
+let guideRestoreChip: HTMLElement | null = null;
+
+function syncGuideRestoreChip(): void {
+  if (typeof document === 'undefined') return;
+  const want = tutorial.tutorialCollapsed();
+  if (!want) {
+    guideRestoreChip?.remove();
+    guideRestoreChip = null;
+    return;
+  }
+  if (guideRestoreChip?.isConnected) return;
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.className = 'guide-restore-chip';
+  el.textContent = '教程';
+  el.title = '把教学卡片叫回来';
+  el.addEventListener('click', () => tutorial.tutorialReopen());
+  document.body.appendChild(el);
+  guideRestoreChip = el;
+}
+
+/**
+ * 弹一张剧情卡（如果有没看过的话）。
+ *
+ * 一次只弹一张：多张同时触发时排队，关掉一张之后 `render()` 会挑出下一张。
+ * 卡片本身不进 `GameState`，关掉之后只在本机记一笔"看过了"——
+ * 所以刷新页面不会重复弹，换台机器会重看一遍（这是对的）。
+ */
+function maybeShowStoryCard(): void {
+  if (storyCardOpen) return;
+  if (typeof document === 'undefined') return;
+  const card = nextUnseenCard(state);
+  if (!card) return;
+  storyCardOpen = card.key;
+  presentStoryCard(card);
+}
+
+let storyCardOpen: string | null = null;
+
+/**
+ * 把剧情卡画出来。
+ *
+ * ── 2026-12-05：不再自己画一套，改走引导卡的壳 ─────────────────────
+ *
+ * 用户："整屏遮罩 + 居中大卡不好，直接去掉，不要挡死，但是能关闭是好的。
+ *       然后把这两个东西合并成一个东西，不要一个'引导玩家提供信息'的目的
+ *       有两套实现。"
+ *
+ * 以前这里是：整屏遮罩（`z-index:90`，拦掉所有点击）+ 居中大卡 + 唯一的「继续」。
+ * 那套东西**挡死画面**，而且和引导卡各写一份 DOM、各写一份拖拽、各写一份样式，
+ * 改一处必漏一处。
+ *
+ * 现在剧情卡就是一个"只有一步、没有判定条件"的引导：
+ *   · 用同一个壳（可拖动、浮在底部、不挡棋盘）；
+ *   · 关掉走 `tutorialCollapse()`（只收卡片，不影响别的东西）；
+ *   · 圈格子交给引导已有的 `mark`。
+ *
+ * ── 为什么不挡死了 ──────────────────────────────────────────────
+ *
+ * 原来的理由是"剧情要人一定看见"。但那套设计有个代价：玩家**不能一边看一边下棋**。
+ * 以后 `card` 会逐步替代 `say`（用户 2026-12-05 定），卡片会变多，
+ * 每条都挡死屏幕就没法玩了。改成浮动卡片之后，"要不要停下来读"变成玩家自己的选择。
+ */
+function presentStoryCard(cardData: StoryCard): void {
+  /*
+   * 圈出来的格子：交给引导的 `mark`，它已经被 `render` 画在棋盘上了。
+   * 不再自己维护 `storyCardMarks`——那是"两套实现"的一部分。
+   */
+  const oneStep: Array<{
+    key: string;
+    title: string;
+    body: () => string;
+    mark?: () => Array<{ x: number; y: number }>;
+  }> = [{
+    key: 'story',
+    title: cardData.title ?? state.config.level?.name ?? '剧情',
+    body: () => cardData.text,
+    ...(cardData.highlight
+      ? { mark: () => highlightTiles(state, cardData.highlight) }
+      : {}),
+  }];
+
+  tutorial.tutorialStartWith({
+    /*
+     * 剧情卡上的动作不该改局面——它只是信息。
+     * 但引导的 `apply` 是必需的（敌方回合要用），所以照常转发。
+     */
+    apply: (a) => { void dispatch(a); },
+    /*
+     * 退出：**只有这一条路才是"真退出"**（卡片关掉、记"看过"）。
+     *
+     * 注意这里和教程局的 `exit` 不一样：剧情卡不是"这一局是我的"，
+     * 它只是一个浮层。退出的后果只有一个——别再弹它。
+     */
+    exit: () => {
+      tutorial.tutorialExit();
+      markCardSeen(cardData.key);
+      storyCardOpen = null;
+      render();
+    },
+    refresh: () => render(),
+  }, oneStep, document.body, `story:${cardData.key}`);
+  storyCardOpen = cardData.key;
+  storyCardMarks = [];
+  render();
+}
+
+/**
+ * 当前剧情卡要圈的格子。
+ *
+ * **2026-12-05 起恒为空**：圈格改由引导的 `mark` 提供（两套实现合并之后）。
+ * 变量留着是因为 `presentStoryCard` 里还在给它赋值清空，删了要动三处；
+ * 等下次碰这块再一起收。
+ */
+let storyCardMarks: Array<{ x: number; y: number }> = [];
+
 
 const boardRotation = createBoardRotation({
   boardEl,
@@ -2949,6 +3299,22 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   const actor = state.current;
   const before = state;
   const feedbackBefore = actionFeedbackView(action);
+  /*
+   * 教程 / 引导层要记一笔"玩家做了什么"（2026-12-05 修）。
+   *
+   * ── 为什么在这里 ────────────────────────────────────────────
+   *
+   * 结算页的"这一局有个地方没练到"靠的是 `actionLog`（第 2 关要判
+   * "弓手有没有从丘陵开过火"，第 4 关要判"有没有让近战去砍骠骑兵"）。
+   * 而那个日志以前只在引导卡片的按钮里记——**玩家在棋盘上点的那条路没人记**。
+   *
+   * 表现：弓手明明上了丘陵也开过火，结算还是说"一次都没从丘陵上开火"。
+   * 空日志让"要求型"判定永远失败，让"禁止型"判定永远通过——两种错都出过。
+   *
+   * 放在 `applyAction` **之前**：`tutorialNote` 要用应用前的局面判断
+   * "这个兵此刻站的是什么地形"（走上去再打，两次动作之间位置已经变了）。
+   */
+  tutorial.tutorialNote(action, before);
   const result = applyAction(state, action);
   if (!result.ok) {
     pendingMovePath = null;
@@ -2956,6 +3322,20 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     return false;
   }
   recordMovePath(action, result.movePath);
+  /*
+   * 这一局"有人动过了"（2026-12-05 步 7）。
+   *
+   * 用来判断"从路线图进一关要不要提醒会替换当前对局"：
+   * 全新的一局（谁都没动）没什么好保护的，提醒只是噪音；
+   * 走了一步以上才值得让人确认一下——那里面有他的棋。
+   *
+   * 放在这里而不是去读 `state.turn` / 单位的 `moved`：
+   *   · `turn` 在"走一步但不结束回合"时不变，判不出来；
+   *   · `moved` 会被新造的兵带成 `true`（`makeUnit` 就是这么写的），
+   *     造个兵就以为"动过了"。
+   * 一个动作成功执行过一次，就是最直接的证据。
+   */
+  matchTouched = true;
   if (result.irreversible) {
     // 这一步撤不回来（传送阵）：清空撤回栈。
     //
@@ -3390,6 +3770,11 @@ function onBoardClick(e: Event): void {
 
     if (boardOperation.buildPlan) {
       const plan = boardOperation.buildPlan;
+      // 和地球那处同一个拦法（第三课目前只在 10×14 的地球图上，这里留着对称）
+      if (tutorial.tutorialOn() && !tutorial.tutorialAllowsBuild(state, at.x, at.y)) {
+        toast('这一课只学一件事：把塔盖在亮着的格子旁边，挡在敌人来路上');
+        return;
+      }
       const built = dispatch({
         type: 'BUILD',
         unitId: plan.unitId,
@@ -3726,6 +4111,17 @@ function onBoardClick(e: Event): void {
   // 正在选址：点哪儿就让建造者在那儿开工
   if (boardOperation.buildPlan) {
     if (!coords) return;
+    /*
+     * 第三课「造建筑」：塔只能盖在敌人必经的那一段。
+     *
+     * 盖到别处塔就打不到人，"让塔自己开火"那一步会一直等下去，而教程不倒退。
+     * 和"走过去"那一步同一个道理：把会让后面的课断掉的位置直接拦在门外，
+     * 比在文案里喊"请盖在那儿"可靠。
+     */
+    if (tutorial.tutorialOn() && !tutorial.tutorialAllowsBuild(state, coords.x, coords.y)) {
+      toast('这一课只学一件事：把塔盖在亮着的格子旁边，挡在敌人来路上');
+      return;
+    }
     const ok = dispatch({
       type: 'BUILD',
       unitId: boardOperation.buildPlan.unitId,
@@ -5548,15 +5944,19 @@ function openUnitEditorFlow(): void {
   });
 }
 
-function newGameFlow(): void {
+/**
+ * @param tab 打开时停在哪一页。不传＝战役页（原来就是这样）。
+ *   「回路线图」传 `'levels'` 直接落到关卡页。
+ */
+function newGameFlow(tab?: 'battle' | 'levels' | 'editor', chapter?: string): void {
   if (openingSetupPanel) return;
   if (setupPanel) {
-    startSetupPanel(setupPanel);
+    startSetupPanel(setupPanel, tab, chapter);
     return;
   }
   openingSetupPanel = true;
   void loadSetupPanel().then((openSetupPanel) => {
-    if (!pageSignal.aborted) startSetupPanel(openSetupPanel);
+    if (!pageSignal.aborted) startSetupPanel(openSetupPanel, tab, chapter);
   }).catch(() => {
     if (!pageSignal.aborted) toast('开局面板加载失败，请重试');
   }).finally(() => {
@@ -5564,9 +5964,53 @@ function newGameFlow(): void {
   });
 }
 
-function startSetupPanel(openSetupPanel: OpenSetupPanel): void {
-  void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed()).then((result) => {
-    if (!result) return;
+function startSetupPanel(
+  openSetupPanel: OpenSetupPanel,
+  tab?: 'battle' | 'levels' | 'editor',
+  chapter?: string,
+): void {
+  void openSetupPanel(room ? DEFAULT_CONFIG : state.config, randomSeed(), {
+    ...(tab ? { tab } : {}),
+    ...(chapter ? { chapter } : {}),
+  }).then((result) => {
+    /*
+     * 取消 → 回主界面（2026-12-05，用户定的）。
+     *
+     * ── 为什么不是"什么都不做" ──────────────────────────────────
+     *
+     * 以前这里是 `return`，于是取消之后**露出的是面板背后那一局**——
+     * 玩家从关卡页选了一关、点取消，看到的是自己原来那盘棋，
+     * 会以为"取消 = 帮我开了个自由对局"。绕一圈才能回到选关。
+     *
+     * 用户的说法很直接：**取消就是取消掉这个窗口，回到上一层。**
+     * 层是"主界面 → 开局窗口 → 关卡简报"，所以：
+     *   · 简报里的取消 → 回选关（`brief-cancel`，在面板内部处理，走不到这里）；
+     *   · 开局窗口的取消 → 回主界面（就是这里）。
+     *
+     * 那一局本身没被丢：它在存档里，回主界面点「继续上一局」就能回来。
+     */
+    if (!result) {
+      showTitle();
+      return;
+    }
+    /*
+     * 开局了就要撤掉首页（2026-12-05 修）。
+     *
+     * 以前这里没这句——因为那时开局面板只从"已经在游戏里"的地方打开，
+     * 首页早就关了。现在首页能直接进关卡页，不关的话会出现
+     * "棋盘和引导卡都在、但首页盖在上面"的画面（截图抓到过）。
+     */
+    closeTitle?.();
+    /*
+     * 这一局要不要提醒"会替换当前对局"（2026-12-05 步 7）。
+     *
+     * **只在原来那一局有人动过时才提醒**（用户定的）。
+     * 理由很直白：谁都没动过的局就是一张刚摆好的棋盘，替换它不损失任何东西，
+     * 弹一句"会替换当前对局"只会让人以为自己在做什么危险操作。
+     *
+     * 判断必须在 `replaceMatchState` **之前**——那里面会把这个标志重新算一遍。
+     */
+    const replacing = matchTouched;
     suspendSaves(false);
     replaceMatchState(createMatch(result.config, result.seed, loadCustomUnits()));
     /*
@@ -5586,11 +6030,89 @@ function startSetupPanel(openSetupPanel: OpenSetupPanel): void {
     if (result.config.recordDetail === true) saveReportOptIn(true);
     persistMatch();
     hasRealSave = true;
+    /*
+     * 从路线图进来的一关如果声明了 `guide`，把引导挂上（2026-12-05 步 3.7）。
+     *
+     * ── 为什么以前没有 ──────────────────────────────────────────
+     *
+     * 引导层一直存在，但它只挂在 `startTutorial()` 那条路上——而那条路
+     * 是**自己造局**的（`TUTORIAL_MATCHES[lesson]()`）。玩家从首页的教程弹窗进去
+     * 才走动那条路。改成从「关卡」页的路线图进关之后，走的是这里，
+     * 于是引导就丢了——玩家看到的就是"新手关和普通关一模一样"。
+     *
+     * ── 现在怎么判断要不要挂 ────────────────────────────────────
+     *
+     * 不问"从哪进来的"，问"这一局打的是哪张关卡、它要不要引导"。
+     * 这样不管以后从哪个入口进（自由选关、调试直达、以后的主线页），
+     * 只要关卡声明了 `guide` 就会挂上，不会再有"某条路上丢了"。
+     *
+     * 不挂 `suspendSaves`：走这条路进来的局是**真的要存**的（第十一节定过：
+     * 直接覆盖当前存档）。教程原来挂起存档是因为它"临时借用一下棋盘"，
+     * 而现在这条路上，这一局就是玩家要玩的那一局。
+     */
+    mountGuideIfNeeded();
     render();
     focusOpeningCamera();
-    toast('新对局开始');
+    if (replacing) toast('新对局开始（原来那局在「继续上一局」里）');
+    else toast('新对局开始');
     kickAiIfNeeded();
   });
+}
+
+/**
+ * 这一局要不要挂分步引导（见 `LevelDef.guide`）。
+ *
+ * 挂在 `apply` 上的那个函数和 `startTutorial` 里那份是同一套动作：
+ * 先记一笔"玩家做了什么"，再走主循环平常那条路。**两处都要维护**——
+ * 以后动引导的 `apply` 记得两边一起改。
+ */
+function mountGuideIfNeeded(): void {
+  const lesson = tutorial.lessonOfGuide(state.config.level?.guide);
+  if (lesson === undefined) return;
+  tutorial.tutorialStart({
+    apply: (a) => {
+      tutorial.tutorialNote(a, state);
+      const r = applyAction(state, a);
+      if (!r.ok) return;
+      recordMovePath(a, r.movePath);
+      collectHpDrops(state, r.state, pendingDrops);
+      state = r.state;
+      render();
+    },
+    /*
+     * 退出引导：这里**不还回原来那局**。和 `exitTutorial` 的区别是——
+     * 那条路是"教程临时借棋盘"，这条路是"这一局本来就是你的"。
+     * 所以只摘掉卡片，棋盘留着继续打。
+     */
+    exit: () => {
+      tutorial.tutorialExit();
+      render();
+    },
+    /*
+     * 最后一步的按钮：从路线图进来的局，这一局是**玩家自己的对局**，
+     * 说「回到首页」等于让人以为要退出游戏（用户 2026-12-05 报的"点了没反应"）。
+     * 所以改成「回路线图」——和他接下来想做的事一致。
+     */
+    doneLabel: '回路线图',
+    onDone: () => {
+      tutorial.tutorialExit();
+      newGameFlow('levels');
+    },
+    /*
+     * 「跳过教程」＝这一关直接算过、回路线图（用户 2026-12-05 定）。
+     *
+     * **算过**是对的：这一关的关卡数据本身就是那一课要教的东西（地图、兵力、
+     * 目标都对），玩家只是不想看卡片的逐步说明。跳过 ≠ 没玩过。
+     * 不给"算过"的话，跳过的人会卡在路线图上——他不想学，但也没法往下走。
+     */
+    onSkip: () => {
+      tutorial.tutorialExit();
+      recordChapterClear();
+      newGameFlow('levels');
+    },
+    refresh: render,
+  }, document.body, lesson);
+  tutorial.tutorialSnapshot(state);
 }
 
 /**
@@ -6727,15 +7249,38 @@ function playtestLevel(level: LevelDef): void {
  * 都会调 saveMatch，不挂起的话玩家正在打的那局会被一张教学棋盘顶掉，
  * 而且没有任何提示——退出教程时再把存档读回来，他原来那局还在原地。
  */
+/**
+ * 首页「新手教程」（2026-12-05 步 5）。
+ *
+ * ── 以前 ────────────────────────────────────────────────────────
+ *
+ * 弹一个窗口列出 1/2/3/4，点哪个打哪个——**没有先后、不记进度**。
+ * 第 4 关随时能点，打完也不会解锁什么。
+ *
+ * ── 现在 ────────────────────────────────────────────────────────
+ *
+ * 直接去「关卡」页的新手章。那里有路线图、有解锁顺序、打完记进度。
+ * 一条路，不再有两个入口说两套话。
+ *
+ * ── 为什么还留着 `startTutorial` 和选关弹窗 ──────────────────────
+ *
+ * 老路径（`startTutorial` → 自己造局 → 挂引导）暂时还留着：
+ * 引导层最后一步的「下一关 · xxx」按钮走的是它。等确认那条路不再需要，
+ * 再一起删（见 `docs/TODO-CHAPTER-MAP.md`）。
+ *
+ * 但**首页不再通向它**——玩家看到的只有一条路。
+ */
 function showTutorialPicker(): void {
-  openTutorialPicker(document.body, startTutorial);
+  // 点了教程就算"看过"，首页那行副标题不必再提"第一次来"
+  markTutorialSeen();
+  newGameFlow('levels', 'tutorial');
 }
 
 const TUTORIAL_MATCHES = {
   1: createBasicsTutorialMatch,
   2: createCrossingTutorialMatch,
-  3: createSupplyTutorialMatch,
-  4: createCounterTutorialMatch,
+  3: createBuildTutorialMatch,
+  4: createSupplyTutorialMatch,
 };
 
 function startTutorial(lesson: TutorialLesson): void {
@@ -8810,7 +9355,7 @@ function repaintSearchPanel(act: string): void {
     godShelfSig = '';
     renderGodShelf();
   } else {
-    keepSideScroll(() => renderPanel(sideEl, panelInput()));
+    keepSideScroll(() => renderPanel(sideEl, panelInput(), footerEl));
   }
 
   const again = sideEl.querySelector<HTMLInputElement>(`[data-act="${act}"]`);

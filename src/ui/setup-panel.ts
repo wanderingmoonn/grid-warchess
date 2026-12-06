@@ -49,10 +49,12 @@ import {
   goalText,
   levelById,
   demoLevels,
-  storyLevels,
   sideLevels,
   type LevelDef,
 } from '../core/level.ts';
+import { viewChapter, titleOfNode, type Chapter, type ChapterNode, type NodeState } from '../core/chapter.ts';
+import { clearChapter, clearedSet, readProgress, writeProgress } from '../storage/chapter-progress.ts';
+import { CHAPTERS } from '../levels/chapters.ts';
 import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from '../core/userLevels.ts';
 import { cachedCloudLevels, listSharedLevels } from '../net/levels.ts';
 import { toast } from './toast.ts';
@@ -96,6 +98,101 @@ export function DEFAULT_SIZE_FOR_ERA(era: number): number {
  * 优先级：本机偏好 > 上一局 config > 关。
  */
 const RECORD_PREF_KEY = 'warchess.setup.record';
+
+/**
+ * 上次点「开始对局」时停在哪一栏（2026-12-06）。
+ *
+ * ── 为什么要记它 ────────────────────────────────────────────────
+ *
+ * 玩家的抱怨："上次打开的是关卡栏，下次进来还是先跳到战役栏。"
+ * 这三栏用途差别很大——来打关的人每次都从关卡栏开始，来自己配一局的人
+ * 每次都从战役栏开始。固定停在战役页，等于其中一半人每次都要多点一下。
+ *
+ * ── 只记"开局"那一次，不是"点了页签就记" ─────────────────────────
+ *
+ * 玩家在面板里来回翻着看（关卡 → 战役 → 关卡）然后点了取消，
+ * 那不是他的习惯，只是这一次的路径。记它会让下次的落点变得莫名其妙。
+ * 所以**只有真的开了局才写**，在 `close({...})` 那两处。
+ *
+ * ── 存的是 `window.localStorage`，不是裸的 `localStorage`（踩过） ──
+ *
+ * 这个模块也会被打进界面冒烟测试（跑在 jsdom 里）。**jsdom 里两个是两份不同的存储**：
+ * 直接写 `localStorage` 会写到 Node 那边去，然后读回来——同一份代码自己读自己，
+ * 看着完全正常；可玩家那一侧、以及测试那一侧，读到的是各自窗口里那份。
+ * 2026-12-06 第一次写就成了这样：存进去了、读不出来，面板永远停战役页。
+ *
+ * 所以读写都从这里进。判据是 `typeof localStorage !== 'undefined'`：
+ * 浏览器和 jsdom 都满足，被判成"没有存储"的环境（比如纯 Node 里被 import）
+ * 就退回默认，不抛错。
+ */
+const LAST_TAB_KEY = 'warchess.setup.last-tab:v1';
+type SetupTab = 'battle' | 'levels' | 'editor';
+
+function tabStorage(): Storage | undefined {
+  return typeof localStorage !== 'undefined' ? localStorage : undefined;
+}
+
+function loadLastTab(): SetupTab | undefined {
+  try {
+    const raw = tabStorage()?.getItem(LAST_TAB_KEY);
+    return raw === 'levels' || raw === 'battle' || raw === 'editor' ? raw : undefined;
+  } catch {
+    /* 隐私模式读不到：退回默认的战役页 */
+    return undefined;
+  }
+}
+
+function saveLastTab(tab: SetupTab): void {
+  try {
+    tabStorage()?.setItem(LAST_TAB_KEY, tab);
+  } catch {
+    /* 写不进去就每次都停战役页，不影响能玩 */
+  }
+}
+
+/**
+ * 关卡栏里被收起来的那几章（2026-12-06）。
+ *
+ * 存的是**章 id 数组**，不是 `{章: 展开?}`。理由：
+ *   · 以后加新章，"没在名单里"就默认展开——玩家不会因为一份老记录里没它，
+ *     而看不到刚做完的那一章；
+ *   · 名单天然只有几项，写坏了也只是"多展开一章"，不丢内容。
+ *
+ * 读不懂就当一条也没收（全部展开），和上面两个偏好一个态度：宁可回到默认，
+ * 不因为一份坏数据让关卡页打不开。
+ */
+const FOLDED_KEY = 'warchess.setup.folded-chapters:v1';
+
+function loadFoldedChapters(): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  let raw: string | null | undefined;
+  try {
+    raw = tabStorage()?.getItem(FOLDED_KEY);
+  } catch {
+    return out;
+  }
+  if (!raw) return out;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return out;
+  }
+  if (!Array.isArray(parsed)) return out;
+  for (const id of parsed) {
+    if (typeof id === 'string' && id) out[id] = false;
+  }
+  return out;
+}
+
+function saveFoldedChapters(folded: Record<string, boolean>): void {
+  const shut = Object.keys(folded).filter((id) => folded[id] === false);
+  try {
+    tabStorage()?.setItem(FOLDED_KEY, JSON.stringify(shut));
+  } catch {
+    /* 存不了就这次有效，下次全展开 */
+  }
+}
 
 function loadRecordPref(): boolean | null {
   try {
@@ -144,7 +241,24 @@ function expandPrerequisites(ids: readonly string[], forbidden: readonly string[
   return [...selected];
 }
 
-export function openSetupPanel(initial: MatchConfig, seed: number): Promise<SetupResult | null> {
+/**
+ * @param initial 上一次的设置
+ * @param seed    这一局的种子
+ * @param opts    额外选项
+ *   - `tab`：打开时停在哪一页。**不传就回到上次开局时那一栏**（2026-12-06），
+ *     一次都没开过局才是 `'battle'`。「回路线图」传 `'levels'` 直接落到关卡页，
+ *     这一次的落点优先于记忆，但**不覆盖**记忆（那是"这次从这个口进来"，
+ *     不是玩家的习惯）。
+ */
+export function openSetupPanel(
+  initial: MatchConfig,
+  seed: number,
+  opts: {
+    tab?: 'battle' | 'levels' | 'editor';
+    /** 打开后滚到哪一章（关卡栏）。不传＝不滚 */
+    chapter?: string;
+  } = {},
+): Promise<SetupResult | null> {
   return new Promise((resolve) => {
     const config: MatchConfig = {
       size: initial.size,
@@ -243,6 +357,13 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
     mask.className = 'modal-mask';
 
     const close = (result: SetupResult | null) => {
+      /*
+       * 记住"从哪一栏开出来的"（2026-12-06）。
+       *
+       * 放在这里而不是点点页签就记：只有真的开了局，这一次的落点才算
+       * 玩家的习惯。翻着看两下又点了取消，不该改变下次进来停在哪。
+       */
+      if (result) saveLastTab(tab);
       alive = false;
       mask.remove();
       resolve(result);
@@ -385,23 +506,47 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
     };
 
     /**
-     * 左侧三页：关卡（打哪一关）、战役（怎么打）、地图（在哪打）。默认停在战役。
+     * 左侧三页：关卡（打哪一关）、战役（怎么打）、编辑器。
+     *
+     * 落点优先级：调用方指定的 `opts.tab` > 上次开局时那一栏 > 战役页。
+     * 关卡的落点最后那个兜底是给"啥都没记过"的新玩家的——他要的第一件事
+     * 是打一局，战役页上「开始对局」那颗最显眼。
      *
      * 关卡单独一页，而不是塞在战役页顶上：它会一直长（每加一张关卡就多一张卡），
      * 和"人数 / 对手 / 时代"这些一屏就放得下的开关不是一类东西。
      */
-    let tab: 'battle' | 'levels' | 'editor' = 'battle';
+    let tab: SetupTab = opts.tab ?? loadLastTab() ?? 'battle';
     let advancedOpen = false;
     let appliedPreset: { id: string; settings: string } | undefined;
+    /*
+     * 「重打这一章」的二次确认状态（2026-12-05 步 6）。
+     * 上一次点了哪个关卡节点、什么时候（双击判定用，见下面的 levelBtn 分支）。
+     *
+     * 不用 `event.detail`：那需要两次点击落在**同一个 DOM 元素**上，
+     * 而我们第一次点完就重绘了整块面板。
+     */
+    let lastNodeClick: { id: string; at: number } = { id: '', at: 0 };
+    let resetArmedId: string | null = null;
+    let resetArmedAt = 0;
+    const RESET_ARM_MS = 4000;
     const presetSettings = () => JSON.stringify({ ...config, recordDetail: undefined });
     /**
-     * 关卡栏里两个可折叠分组（2026-11-18）：`true` = 展开。
+     * 关卡栏里各章是否展开（2026-12-05 起按章分）。
+     *
+     * 以前是固定的 `{ main, side }` 两组；现在章是按数据来的（`CHAPTERS`），
+     * 所以用 `Record<string, boolean>`，key 是章 id。没写过的章默认展开。
      *
      * 为什么放在这里而不是用原生 `<details>`：面板每次点一下都会整块重绘，
      * `<details>` 的展开状态在重绘时会被重置（玩家点一张关，分组就自己收起来）。
      * 所以状态得和 `tab` 一样活在这个渲染闭包里。
+     *
+     * **2026-12-06 起跨次打开也记住**：关掉面板、下次再开，还是同样的展开状态。
+     * 和页签落点（`LAST_TAB_KEY`）不同，这个**点了就存**——折叠本身没有副作用，
+     * 玩家把它收起来就是在表达"这一章我现在不想看"，不存在"翻着看看"的误记问题。
+     * 存的是"收起来的那几章"而不是"展开的那几章"：以后加新章，新章默认展开，
+     * 不会因为老存档里没它而被当成收起。
      */
-    const folded: Record<'main' | 'side', boolean> = { main: true, side: true };
+    const folded: Record<string, boolean> = loadFoldedChapters();
     /**
      * 这套面板是不是已经自动拉过一次云端关卡（2026-11-16）。
      *
@@ -1260,7 +1405,11 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        * 教学节奏和叙事。所以那五张全标了 `demo`。
        */
       const demoPresets = demoLevels().filter((l) => !isUserLevelId(l.id));
-      const storyPresets = storyLevels().filter((l) => !isUserLevelId(l.id));
+      /*
+       * 主线关卡（`storyLevels()`）不再在这里用了：2026-12-05 起「关卡」栏按章画，
+       * 章和节点来自 `levels/chapters.ts`。函数还留着是因为探针和界面用例要用它
+       * 校验"玩家可见的关卡"那三栏，别把它删掉。
+       */
       const sidePresets = sideLevels().filter((l) => !isUserLevelId(l.id));
       const editingMine = !!config.level && isUserLevelId(config.level.id);
       /*
@@ -1337,15 +1486,6 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
                 }</span>
               </div>
               <div class="map-gallery">
-                ${
-                  kind === 'story'
-                    ? `<button type="button" class="map-card ${levelOn ? '' : 'active'}" data-level="" title="自己定所有设置">
-                  <span class="map-card-thumb is-random">自由</span>
-                  <b>自由对局</b>
-                  <i>自己选地图和对手</i>
-                </button>`
-                    : ''
-                }
                 ${presets.map(levelCard).join('')}
               </div>
               <div class="field-hint">${
@@ -1482,20 +1622,146 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
        *   · 「编辑器」= 内建示例关 + 我的关卡。
        */
       /*
-       * 关卡栏（2026-11-18 改版）：**自由对局和主线一组、支线一组**，两组都能收起。
+       * ── 关卡栏：自由对局 + 按章分组（2026-12-05） ──────────────────
        *
-       * 为什么不再用 `levelsViewWith(...,'story')`：那个是"一栏平铺"的结构。
-       * 主线会一直长（每加一关多一张卡），支线还会按卷分组，平铺下去一屏放不完，
-       * 玩家每次进来都要滚半天才找得到"自由对局"。
+       * 以前是固定的两组「自由对局 / 主线」和「支线」。现在改成：
+       *   自由对局一张卡，然后每章一块（新手教学 / 主线 / 黑暗动乱 …）。
+       *
+       * 章从 `CHAPTERS` 来，每章里画一条**路线图**：节点按 `next` 连起来，
+       * 三种状态各自上色。点节点＝选那张关（走原来 `data-level` 那条路，
+       * 所以"选完变成任务简报"这一套完全不用改）。
+       *
+       * 「支线」那一栏被「黑暗动乱」这一章吸收掉了——它本来就是一章的内容，
+       * 只是以前没有"章"这个概念、只能平铺。
        */
-      const foldHead = (key: 'main' | 'side', title: string, hint: string, count: number): string => `
-        <button type="button" class="lvl-fold" data-fold="${key}">
-          <span class="lvl-fold-arrow">${folded[key] ? '▾' : '▸'}</span>
-          <b>${title}</b>
-          <span class="field-hint">${hint}${count > 0 ? ` · ${count} 关` : ''}</span>
+      const foldHead = (key: string, title: string, hint: string, extra = ''): string => `
+        <button type="button" class="lvl-fold" data-fold="${esc(key)}">
+          <span class="lvl-fold-arrow">${folded[key] ?? true ? '▾' : '▸'}</span>
+          <b>${esc(title)}</b>
+          <span class="field-hint">${esc(hint)}${extra}</span>
         </button>`;
 
-      /** 支线按 `chapter` 分卷；没写 chapter 的归到「其他」 */
+      /*
+       * 进度读一次，本页所有章共用。
+       *
+       * `localStorage` 在隐私模式下 `getItem` 会抛——`readProgress` 自己吞了，
+       * 返回空对象，表现是"节点全灰、第一关能点"，也就是从头开始，不会崩。
+       */
+      const progress = readProgress(localStorage);
+      const cleared = clearedSet(progress);
+
+      /*
+       * 关卡 id → 关卡对象。路线图要拿每张关的名字和缩略图，
+       * 走 `levelById()` 而不是自己拼一张表：那个函数保证"内置优先、后玩家"，
+       * 自己拼容易在重名时拿错一张。
+       */
+      const levelOf = (id: string) => levelById(id);
+
+      /**
+       * 缩略图角上标一句"什么规模"。
+       *
+       * 为什么要它：缩略图只画地形和城，**不画兵**。第 2、3、4 关是
+       * 8×8 全平原、有的连城都没有，缩略图就是一片空白（截图上看就是个空格子）。
+       * 三张卡片长得一模一样，玩家只能靠名字分辨。
+       *
+       * 补一句"几家 · 有没有城 · 固定开局"，比硬往缩略图里塞兵点靠谱——
+       * 那要改 `mapThumbSvg`，而它别处也在用（地图库、上传预览），
+       * 不该为了这一处动。
+       */
+      const deployBadge = (lv: LevelDef): string => {
+        const seats = lv.seats?.count ?? 2;
+        const cityless = lv.seats?.cityless ?? [];
+        const noCity = cityless.length >= seats ? '无城' : cityless.length > 0 ? '一方无城' : '';
+        const label = [seats > 2 ? `${seats} 家` : '', noCity, lv.deploy ? '固定开局' : '']
+          .filter(Boolean)
+          .join(' · ');
+        return label ? `<span class="chapter-node-badge">${esc(label)}</span>` : '';
+      };
+
+      /**
+       * 一个节点画成什么样。
+       *
+       * 三种状态用**边框和底色**区分，不只用颜色：色弱玩家看颜色分不出来，
+       * 所以"已通关"额外打勾、"未解锁"额外虚线 + 小字。
+       */
+      const chapterNode = (
+        view: { node: ChapterNode; state: NodeState; missing: string[]; missingAny: string[] },
+        chapter: Chapter,
+      ): string => {
+        const lv = levelOf(view.node.levelId);
+        // 关卡查不到时不能说"点不动"，要说清楚是数据坏了——不然会以为是个 bug
+        if (!lv) {
+          return `<div class="chapter-node is-broken" title="这一关的数据找不到">
+            <b>${esc(view.node.title ?? view.node.id)}</b>
+            <i>关卡数据缺失</i>
+          </div>`;
+        }
+        const name = esc(view.node.title ?? lv.name);
+        const rec = progress[view.node.id];
+        if (view.state === 'done') {
+          /*
+           * 成绩压成一行：卡片只有 124px 宽，写"已通关 · 12 回合 · 损 0"
+           * 必然折成两行，把卡片撑高、和旁边那几张对不齐。
+           * 所以"已通关"用打勾表示，后面只留两个数。
+           */
+          const bits: string[] = [];
+          if (typeof rec?.turns === 'number') bits.push(`${rec.turns} 回合`);
+          if (typeof rec?.myLosses === 'number') bits.push(`损 ${rec.myLosses}`);
+          if (!bits.length) bits.push('已通关');
+          return `<button type="button" class="chapter-node is-done" data-level="${esc(lv.id)}" title="${esc(lv.brief ?? '')}">
+            <span class="chapter-node-thumb">
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}
+            </span>
+            <b>${name}</b>
+            <i>✓ ${esc(bits.join(' · '))}</i>
+          </button>`;
+        }
+        if (view.state === 'open') {
+          return `<button type="button" class="chapter-node is-open ${config.level?.id === lv.id ? 'active' : ''}" data-level="${esc(lv.id)}" title="${esc(lv.brief ?? '')}">
+            <span class="chapter-node-thumb">
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}
+            </span>
+            <b>${name}</b>
+            <i>点这里开始</i>
+          </button>`;
+        }
+        /*
+         * 锁着的：画成 `<div>` 而不是 disabled 的 `<button>`。
+         * disabled 按钮点下去什么都不发生，玩家会以为界面卡了；
+         * div 上面能直接写一句为什么打不了。
+         *
+         * **不把前置关卡名列出来**：一列就变成"先通关 攻下第一座城"这种
+         * 九个字塞进一百多像素的小字，必然折行、还把卡片撑高（截图上看就是这样）。
+         * 具体缺哪几关放在 `title` 里，悬停能看到。
+         *
+         * ── "或"和"与"要分开说（2026-12-06） ─────────────────────
+         *
+         * 有 `requiresAny` 之后，"还差 N 关"会被读成"N 个都得打"。
+         * 那种情况下玩家真正要听的是"这几条路**挑一条**打"，不是"全打"。
+         * 所以只要"或"那组一个都没打，就用挑一条的说法——**它才是当前真正卡住的那一项**：
+         * "与"那组一般早就通了（排在前面），卡住人的多半是"两条岔路一条都没走"。
+         */
+        const need = view.missing.map((id) => titleOfNode(chapter, id, new Map())).filter(Boolean);
+        const pickFrom = view.missingAny.map((id) => titleOfNode(chapter, id, new Map())).filter(Boolean);
+        if (pickFrom.length > 0) {
+          return `<div class="chapter-node is-locked" title="这几关打通任意一关就行：${esc(pickFrom.join(' 或 '))}">
+            <span class="chapter-node-thumb">
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}
+            </span>
+            <b>${name}</b>
+            <i>${pickFrom.length > 1 ? `${pickFrom.length} 条路挑一条` : '先走另一条路'}</i>
+          </div>`;
+        }
+        return `<div class="chapter-node is-locked" title="还差：${esc(need.join('、'))}">
+          <span class="chapter-node-thumb">
+            ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}
+          </span>
+          <b>${name}</b>
+          <i>${need.length > 1 ? `还差 ${need.length} 关` : need.length ? '先通关上一关' : '未解锁'}</i>
+        </div>`;
+      };
+
+            /** 支线按 `chapter` 分卷；没写 chapter 的归到「其他」 */
       const sideByChapter = (() => {
         const map = new Map<string, typeof sidePresets>();
         for (const l of sidePresets) {
@@ -1507,49 +1773,87 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         return [...map.entries()];
       })();
 
-      const levelsTabView = `
-        <section class="field">
-          ${foldHead('main', '自由对局 / 主线', '自己开一局，或者一关一关往下走', storyPresets.length)}
-          ${
-            folded.main
-              ? `<div class="map-gallery">
-                   <button type="button" class="map-card ${levelOn ? '' : 'active'}" data-level="" title="自己定所有设置">
-                     <span class="map-card-thumb is-random">自由</span>
-                     <b>自由对局</b>
-                     <i>自己选地图和对手</i>
-                   </button>
-                   ${storyPresets.map(levelCard).join('')}
-                 </div>
-                 <div class="field-hint">${
-                   storyPresets.length === 0
-                     ? '主线 / 教学关还在设计，这一栏暂时只有「自由对局」。想看关卡编辑器能做什么，点左边「编辑器」——那几张关都是用它搭出来的。'
-                     : '选一张之后，「战役」和「地图」两页里对应的设置会变成只读。'
-                 }</div>`
-              : ''
-          }
-        </section>
+/** 一章 = 折叠头 + 路线图（或"这一章还没写完"） */
+      const chapterBlock = (chapter: Chapter): string => {
+        /*
+         * 扩展包主题章：玩家没开那个包就不显示这一章。
+         * 不开包那些兵根本不存在，关卡打不了——显示出来只会让人以为进了 bug。
+         */
+        if (chapter.needsExpansion && !config.expansionIds.includes(chapter.needsExpansion)) return '';
 
-        <section class="field">
-          ${foldHead('side', '支线', '和主线共用世界观，不占主线的位置', sidePresets.length)}
-          ${
-            folded.side
-              ? sideByChapter
-                  .map(
-                    ([chapter, list]) => `
-                    <div class="side-chapter">
-                      <div class="field-label">${esc(chapter)}<span class="field-hint">${list.length} 关</span></div>
-                      <div class="map-gallery">${list.map(levelCard).join('')}</div>
-                    </div>`,
-                  )
-                  .join('') +
-                `<div class="field-hint">${
-                  sidePresets.length === 0
-                    ? '还没有支线关。'
-                    : '支线不影响主线进度，随时可以进来打。'
-                }</div>`
-              : ''
-          }
+        const v = viewChapter(chapter, cleared);
+        const hint = chapter.empty ? '还没写内容' : `${v.done} / ${v.total} 已通关`;
+        const open = folded[chapter.id] ?? true;
+        const inner = chapter.empty
+          ? `<div class="chapter-empty">这一章还没写完。以后会有关卡加在这里。</div>`
+          : `<div class="chapter-track">
+               ${v.nodes
+                 .map((n, i) => {
+                   // 两个节点之间画一段连线；末节点后面不画
+                   const line = i < v.nodes.length - 1 ? '<span class="chapter-link" aria-hidden="true"></span>' : '';
+                   return chapterNode(n, chapter) + line;
+                 })
+                 .join('')}
+             </div>`;
+        const armed = resetArmedId === chapter.id && Date.now() - resetArmedAt < RESET_ARM_MS;
+        const resetRow = v.done > 0 && !chapter.empty
+          ? `<div class="chapter-reset">
+               <button class="btn btn-sm${armed ? ' btn-danger' : ''}" type="button" data-act="reset-chapter" data-chapter-id="${esc(chapter.id)}">
+                 ${armed ? '再次确认' : '重制本章'}
+               </button>
+               <span class="field-hint">${armed ? '会清掉这一章的全部通关记录' : `清掉这一章的 ${v.done} 关记录`}</span>
+             </div>`
+          : '';
+        return `<section class="field chapter-field" data-chapter="${esc(chapter.id)}">
+          ${foldHead(chapter.id, chapter.title, chapter.brief ?? hint, chapter.empty ? '' : ` · ${v.done}/${v.total} 关`)}
+          ${open ? inner : ''}
+          ${open ? resetRow : ''}
         </section>`;
+      };
+
+      /*
+       * ── 关卡页第一眼就是第一章（2026-12-06） ─────────────────────────
+       *
+       * 以前顶上挂着一张「自由对局」卡，点它就是"清掉关卡 + 跳到战役页"。
+       * 那张卡看着像第一关，点下去整页切走，玩家以为是点错了。
+       *
+       * 现在这条路走左侧导航：**点「战役」＝我要自己定规则，关卡顺手清掉**。
+       * 只留一个入口，关卡页最上面直接是「新手教学」章。
+       * 想退出已选的关卡也还是同一个动作——不用再另外找出口。
+       */
+      const levelsTabView = `
+        ${CHAPTERS.map(chapterBlock).join('')}
+
+        ${
+          /*
+           * 支线：**这一版先留着**（2026-12-05）。
+           *
+           * 计划里它要被「黑暗动乱」这一章吸收掉，但那一步还没做
+           * （章数据里还没有黑暗动乱）。现在直接删掉的话，
+           * 那 3 张关在界面上就没入口了——玩家点不到，等于删内容。
+           *
+           * 等「黑暗动乱」章写进 `CHAPTERS` 之后再删这一块，
+           * 到那时它和章里重复，删掉才不丢东西。
+           */
+          sidePresets.length > 0
+            ? `<section class="field">
+                 ${foldHead('side', '支线', '和主线共用世界观，不占主线的位置', ` · ${sidePresets.length} 关`)}
+                 ${
+                   folded.side ?? true
+                     ? sideByChapter
+                         .map(
+                           ([chap, list]) => `
+                             <div class="side-chapter">
+                               <div class="field-label">${esc(chap)}<span class="field-hint">${list.length} 关</span></div>
+                               <div class="map-gallery">${list.map(levelCard).join('')}</div>
+                             </div>`,
+                         )
+                         .join('')
+                     : ''
+                 }
+               </section>`
+            : ''
+        }`;
 
       const storyView = levelsTabView;
       const levelsView = levelsViewWith(demoPresets, 'demo');
@@ -1742,9 +2046,9 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
                     : `<h2>${compact ? '设置对局' : '战役'}</h2>`
                   : tab === 'levels'
                     ? `<h2>关卡</h2>
-                       <p>选择关卡，或开始自由对局。</p>`
+                       <p>选择关卡</p>`
                     : `<h2>编辑器</h2>
-                       <p>创建关卡与地图。</p>`
+                       <p>创建关卡与地图</p>`
               }
             </div>
 
@@ -1932,11 +2236,18 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         return;
       }
 
-      // 关卡栏的分组折叠（2026-11-18）
+      // 关卡栏的分章折叠（2026-12-05：章是按数据来的，key 就是章 id）
       const foldBtn = target.closest<HTMLElement>('[data-fold]');
-      if (foldBtn?.dataset.fold === 'main' || foldBtn?.dataset.fold === 'side') {
+      if (foldBtn?.dataset.fold) {
         const key = foldBtn.dataset.fold;
-        folded[key] = !folded[key];
+        /*
+         * 默认是"展开"，所以没记过的章第一次点要变成"收起"。
+         * 写成 `!(folded[key] ?? true)` 而不是 `!folded[key]`：
+         * 后者在 undefined 上取反会得到 true，第一次点反而"展开"一次，看起来没反应。
+         */
+        folded[key] = !(folded[key] ?? true);
+        // 折叠本身没有副作用，点了就记（和页签落点不同，那个只记"真的开局"那次）
+        saveFoldedChapters(folded);
         paint();
         return;
       }
@@ -1948,6 +2259,25 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         // 白名单要跟着导航一起长：新加的页漏在这里，点了会掉回「战役」
         const next = t === 'levels' ? 'levels' : t === 'editor' ? 'editor' : 'battle';
         if (next === tab) return;
+        /*
+         * **进「战役」页 = 我要自己定规则，关卡清掉**（2026-12-06）。
+         *
+         * 以前这件事是关卡页顶上一张「自由对局」卡干的，那张卡已经删了。
+         * 现在只剩这一个入口，**它同时是"退出已选关卡"的唯一显式出口**——
+         * 所以要在这里清，而不是只切页。
+         *
+         * 为什么必须清而不是留着：战役页一显示关卡局的只读配置（人数"由关卡决定"、
+         * 尺寸锁死），玩家站在这儿却改不了，还得想办法回关卡页退关。
+         * 清掉之后战役页就是它本来的样子——一份能随便改的自由对局设置。
+         *
+         * 清空走 `applyLevelToConfig(config, null)`，和原来那个按钮同一条路：
+         * 关卡带进来的地图、兵力、时代都由它统一还原，不在这里手写第二份。
+         */
+        if (next === 'battle') {
+          Object.assign(config, applyLevelToConfig(config, null));
+          expDrawerOpen = false;
+          briefOpen = false;
+        }
         tab = next;
         resetScroll = true;
         paint();
@@ -2059,21 +2389,42 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
          * 原来这里只查它，于是点云端卡片永远查到 null → 被当成"自由对局"，
          * 玩家点了半天等于没选（2026-11-16 用户报的就是这个）。
          * 云端关卡去缓存里补一次；`cloud:` 前缀保证不会和本机关卡撞 id。
+         *
+         * **查不到（`picked` 为 null）只可能意味着关卡数据坏了**——2026-12-06 删掉
+         * 「自由对局」那张 `data-level=""` 卡之后，界面上再没有"点了等于取消"的按钮。
+         * 所以这里不做任何补救（不切页、不清关卡），当成没点处理，别顺手把人送走。
          */
         const picked = id
           ? (allLevels().find((l) => l.id === id) ?? cachedCloudLevels().find((l) => l.id === id) ?? null)
           : null;
+        if (!picked) return;
         Object.assign(config, applyLevelToConfig(config, picked));
         // 换了关，抽屉里「这一关锁定哪些包」已经变了，收起来重新看
         expDrawerOpen = false;
-        /*
-         * 点「自由对局」不只是清掉关卡——它同时是"我要自己定规则"的意思，
-         * 所以顺手把页面切回战役页。以前只清数据不切页，玩家点完还站在关卡页，
-         * 得自己再点一次「战役」才知道发生了什么（2026-11-17 实机反馈：
-         * "想打自由对局要点很多次"）。
-         */
-        if (!picked) tab = 'battle';
         paint();
+        /*
+         * **双击直接进简报**（2026-12-05，用户提的）。
+         *
+         * 原来选一关要点两下：点节点、再把鼠标挪到下面点「确定」。
+         * 现在第二下双击就在原地把简报打开，鼠标不用跑远。
+         *
+         * 为什么不动"单击"：单击是"选中"，玩家可能只是想看看这一关的扩展限制，
+         * 也可能选完要点「确定」。单击就跳简报会让"只是看看"变得很难。
+         */
+        /*
+         * 判"双击"**不能靠 `e.detail`**：第一次点击里我们调了 `paint()`，
+         * 整块 DOM 被换掉了，第二次点击落在**新的元素**上，
+         * 浏览器的双击计数会重置，`detail` 到不了 2。
+         * 所以自己记一笔"上一次点的是哪个节点、什么时候"，两个条件都对才算双击。
+         */
+        const now = Date.now();
+        const isDouble = picked && lastNodeClick.id === (picked.id) && now - lastNodeClick.at < 450;
+        lastNodeClick = { id: picked?.id ?? '', at: now };
+        if (isDouble) {
+          lastNodeClick = { id: '', at: 0 };
+          briefOpen = true;
+          paint();
+        }
         return;
       }
 
@@ -2352,6 +2703,46 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
         paint();
         return;
       }
+      if (act === 'reset-chapter') {
+        /*
+         * 第一次点：改成"再点一次确认"（2026-12-05 步 6）。
+         * 第二次点（4 秒内）：真的清掉这一章。
+         */
+        const chapterId = (e.target as HTMLElement).closest<HTMLElement>('[data-chapter-id]')?.dataset.chapterId ?? '';
+        if (!chapterId) return;
+        const ready = resetArmedId === chapterId && Date.now() - resetArmedAt < RESET_ARM_MS;
+        if (!ready) {
+          resetArmedId = chapterId;
+          resetArmedAt = Date.now();
+          paint();
+          /*
+           * 4 秒后自动撤销。面板重绘不会取消这个 timer（它挂在 setup 的闭包外面），
+           * 到点之后如果状态还是它，画一帧让按钮改回「重打这一章」。
+           */
+          const armedFor = chapterId;
+          setTimeout(() => {
+            if (resetArmedId !== armedFor) return;
+            if (Date.now() - resetArmedAt < RESET_ARM_MS) return;
+            resetArmedId = null;
+            paint();
+          }, RESET_ARM_MS + 50);
+          return;
+        }
+        // 确认了：清这一章的节点
+        const chapter = CHAPTERS.find((c) => c.id === chapterId);
+        resetArmedId = null;
+        if (!chapter) return;
+        try {
+          const before = readProgress(localStorage);
+          const after = clearChapter(before, chapter.nodes.map((n) => n.id));
+          if (after !== before) writeProgress(localStorage, after);
+        } catch {
+          /* 存不了就算：清不掉比清一半好，至少不会崩 */
+        }
+        resetScroll = true;
+        paint();
+        return;
+      }
       if (act === 'brief-cancel') {
         // 取消 ≠ 关掉一切：退回「关卡」栏，让玩家换一张（或什么都不选）
         briefOpen = false;
@@ -2603,5 +2994,25 @@ export function openSetupPanel(initial: MatchConfig, seed: number): Promise<Setu
     paint(true);
     document.body.appendChild(mask);
     loadCloudMaps();
+    /*
+     * 从首页「新手教程」进来时定位到那一章（2026-12-05 步 5）。
+     *
+     * **必须是"挂进 DOM 之后"**：在这之前元素还没有布局，`scrollIntoView`
+     * 什么都不会发生。用 `requestAnimationFrame` 等一帧，是因为
+     * 面板打开有入场动画，当场滚会被动画的位移算错位置。
+     */
+    if (opts.chapter) {
+      mask.ownerDocument.defaultView?.requestAnimationFrame(() => {
+        const target = mask.querySelector<HTMLElement>(`[data-chapter="${opts.chapter}"]`);
+        /*
+         * `scrollIntoView` 在**测试环境（jsdom）里不存在**——直接调会抛，
+         * 而这个异常是在 rAF 里抛的，会变成一条"页面上有个错"的噪音日志，
+         * 甚至把后面的用例带崩。所以先问一句再调。
+         */
+        if (typeof target?.scrollIntoView === 'function') {
+          target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+      });
+    }
   });
 }

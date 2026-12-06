@@ -16,8 +16,18 @@ export function createMatchReportFlow(deps: {
   watching: () => boolean;
   me: () => PlayerId;
   render: () => void;
+  /**
+   * 「回路线图」要不要给、点了做什么（2026-12-05 步 4）。
+   *
+   * 返回 `null` ＝ 这一局不显示这个按钮（自由对局没有路线图可回、输了也不回）。
+   * 判断放在 `main.ts`：那里才知道这一局打的是哪张关、赢没赢。
+   *
+   * 为什么不在这里判：这个文件只管"报告和战报卡"，让它认识章数据
+   * 等于把"路线图"这个概念拖进一个和它无关的模块。
+   */
+  chapterBack?: () => { label: string; go: () => void } | null;
 }) {
-  const { getState, getRecorder, getActionHistory, isReplaying, watching, me, render } = deps;
+  const { getState, getRecorder, getActionHistory, isReplaying, watching, me, render, chapterBack } = deps;
 
   /**
    * 「允许上传对局数据」这个开关本身。
@@ -217,8 +227,14 @@ export function createMatchReportFlow(deps: {
       toast('这局还没分出胜负，打完再来看');
       return;
     }
+    /*
+     * 「回路线图」：赢了、而且这一局是路线图上的关才给。
+     * `chapterBack` 返回 null 就不显示（自由对局、输了、教程局都会是 null）。
+     */
+    const back = chapterBack?.() ?? null;
     openBattleCard(buildBattleCard(state, me(), BUILD_VERSION), document.body, {
       onCopied: () => toast('战报文字已复制'),
+      ...(back ? { backLabel: back.label, onBack: back.go } : {}),
     });
   }
 
