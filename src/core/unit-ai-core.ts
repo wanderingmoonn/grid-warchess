@@ -40,6 +40,7 @@
  */
 
 import { EARTH } from './board.ts';
+import { earthH, earthW } from './query.ts';
 import type { UnitAiCtx, UnitAiResult } from './expansions.ts';
 import type { Action, GameState, Unit } from './types.ts';
 import { attackableTargets, canSeeTile, canSiegeAt, reachableTiles } from './rules.ts';
@@ -60,9 +61,16 @@ interface Spot {
 function spotsOf(c: UnitAiCtx): Spot[] {
   const s = c.state;
   const out: Spot[] = [];
+  /*
+   * 宽度显式取地球那张图（`earthW`），不写 `s.w`。
+   *
+   * `reachableTiles` 是"默认地球"的旧原语，多图之下写 `s.w` 会在月球上静默算错；
+   * 这里既然约定只作用于地球，就把这句话写出来，让 `lint:boards` 能看懂。
+   */
+  const width = earthW(s);
   for (const [key, cost] of reachableTiles(s, c.unit)) {
-    const x = key % s.w;
-    const y = Math.floor(key / s.w);
+    const x = key % width;
+    const y = Math.floor(key / width);
     if (x === c.unit.x && y === c.unit.y) continue;
     out.push({ x, y, cost });
   }
@@ -167,7 +175,7 @@ function unexploredStep(c: UnitAiCtx, reason: string): UnitAiResult {
       for (let dx = -2; dx <= 2; dx += 1) {
         const nx = x + dx;
         const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
+        if (nx < 0 || ny < 0 || nx >= earthW(s) || ny >= earthH(s)) continue;
         if (!canSeeTile(s, c.unit.owner, nx, ny)) dark += 1;
       }
     }
