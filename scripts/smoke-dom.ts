@@ -11541,36 +11541,48 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
   assert.equal(mainNodes, 7, `主线该画 7 个节点（2 关老关 + 5 关第 2 章），实际 ${mainNodes}`);
 
   /*
-   * **分叉真的分成两行**（2026-12-06 第 6 步）。
+   * **分叉真的分成两行**（2026-12-06，第二版）。
    *
-   * 在此之前这里是"一个从左到右的平铺列表"，`spot.row` 一处都没被用过，
-   * 于是「夺回城关」和「守住城门」被画在同一行，看起来像"先打左边再打右边"。
+   * 这里钉住三件事，都是实机截图翻车过的：
    *
-   * 断言的是**结构**（有几条轨道、各装几个节点），不是文字——
-   * 文字断言看不出"并排还是上下"。
+   *   ① **不能横向滚动**。第一版六个节点 142px 一个，852px 装不进侧栏，
+   *      卡片被切在屏幕外（截图里「他们的大本营」只剩一半）。现在卡片
+   *      96px + `flex-wrap`，宽了就换行。
+   *   ② **有一行真的缩进**（`.is-branch`），分叉靠缩进表达，
+   *      宽度怎么变都不会像画线那样错位。
+   *   ③ **不再有跨行斜线**（`.chapter-bridge` 要没有）——那玩意儿在窄面板里
+   *      画出来是两条黑边，不是线。
    */
   {
-    const tracks = [...mainBlock.querySelectorAll('.chapter-track')];
-    assert.ok(tracks.length >= 2, `主线该有至少两行轨道（分叉），实际 ${tracks.length} 行`);
-    const sizes = tracks.map((t) => t.querySelectorAll('.chapter-node').length);
+    const rows = [...mainBlock.querySelectorAll('.chapter-row')];
+    assert.ok(rows.length >= 2, `主线该分出至少两行，实际 ${rows.length} 行`);
+
+    /* ① 没有任何一层带横向滚动 */
+    for (const el of mainBlock.querySelectorAll('.chapter-row, .chapter-row-nodes, .chapter-map')) {
+      const cls = el.className;
+      assert.ok(
+        !el.classList.contains('chapter-track'),
+        `不该再有 .chapter-track（那一层带横向滚动，卡片会被切掉）：${cls}`,
+      );
+    }
+
+    /* ② 第二行起缩进，并且挂了"另一条路"的提示 */
+    const branch = mainBlock.querySelector('.chapter-row.is-branch');
+    assert.ok(branch, '该有一行是"分支"（缩进 + 提示）');
     assert.ok(
-      sizes.some((n) => n >= 2),
-      `该有一行装着分叉的两条路（≥2 个节点），实际每行 [${sizes.join(', ')}]`,
+      branch!.querySelector('.chapter-branch-tip'),
+      '分支行该有"另一条路"的提示',
     );
-    /*
-     * 分叉处要有斜线，而且**起止点对**：
-     *   · 「守住城门」在 row 1，它依赖 row 0 的「来路不明的人」（index 2），
-     *     所以那条线该从 index 2 连到 index 0。
-     *
-     * 只断言"有斜线"不够——`bridge(0,0)` 那种保底直落线也能过，
-     * 而那样等于没画出分叉。
-     */
-    const bridges = [...mainBlock.querySelectorAll('.chapter-bridge line')];
-    assert.ok(bridges.length >= 1, `分叉的行之间该有斜线，实际 ${bridges.length} 条`);
-    const starts = bridges.map((l) => l.getAttribute('x1') ?? '');
     assert.ok(
-      starts.some((x1) => x1.includes('2 * var(--node-step)')),
-      `该有一条从「来路不明的人」（第 3 个节点）分出去的斜线，实际起点：${starts.join(' / ')}`,
+      (branch!.textContent ?? '').includes('守住城门'),
+      '分支行装的是「守住城门」',
+    );
+
+    /* ③ 不再有跨行 SVG 线 */
+    assert.equal(
+      mainBlock.querySelectorAll('.chapter-bridge').length,
+      0,
+      '不该再有 .chapter-bridge（窄面板里画出来是两条黑边）',
     );
   }
   const clickable = [...mainBlock.querySelectorAll('[data-level]')];

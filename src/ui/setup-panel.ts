@@ -1761,7 +1761,69 @@ export function openSetupPanel(
         </div>`;
       };
 
-            /** 支线按 `chapter` 分卷；没写 chapter 的归到「其他」 */
+      /**
+       * 一章的路线图（2026-12-06 重做，第二版）。
+       *
+       * ── 为什么要重做 ────────────────────────────────────────────────
+       *
+       * 第一版想"一条横向链 + 跨行画斜线"，实机截图一看全乱了：
+       *   · 一期六个节点 × 142px = 852px，**面板放不下**，第一行横向溢出，
+       *     「他们的大本营」被切在屏幕外；
+       *   · 两行**各自横向滚动**，上下两行的滚动位置对不上，看起来像两张图；
+       *   · 跨行那条 SVG 斜线压根看不见（`preserveAspectRatio="none"` 配
+       *     `height: 22px` 的容器，画出来是两条黑边）。
+       *
+       * 根子上的错在**假设了面板够宽**。侧栏就是一个窄列，
+       * 想在这个宽度里画"横着排的流程图"，怎么做都会挤。
+       *
+       * ── 现在这版 ────────────────────────────────────────────────────
+       *
+       * **网格 + 缩进**，不画任何跨行连线：
+       *
+       *   · 节点按 `row` 分组，每组一个 `<div class="chapter-row">`；
+       *   · 组内用 `flex-wrap` 自动换行——**宽了就换行，永不横向滚动**；
+       *   · 第 2 行起缩进一小段，左边挂一根短竖线 + 一个"分支"小三角。
+       *     缩进本身就在说"这一行是上面分出来的"，比跨行斜线可靠得多；
+       *   · 卡片窄一点（96px），一行能放 4~5 个。
+       *
+       * 为什么不要跨行连线：面板宽度一变（窗口缩放、侧栏拖宽），
+       * 任何按像素算的斜线都会错位。缩进是**布局本身**，宽度怎么变都对。
+       */
+      const chapterMap = (
+        nodes: ReturnType<typeof viewChapter>['nodes'],
+        chapter: Chapter,
+      ): string => {
+        /* 按 row 分组；组内按 col 排（col 相同就按原顺序，保证稳定） */
+        const byRow = new Map<number, ReturnType<typeof viewChapter>['nodes']>();
+        for (const n of nodes) {
+          const r = n.spot.row;
+          const list = byRow.get(r);
+          if (list) list.push(n);
+          else byRow.set(r, [n]);
+        }
+        const rows = [...byRow.keys()].sort((a, b) => a - b);
+
+        return `<div class="chapter-map">
+          ${rows
+            .map((row, ri) => {
+              const lane = byRow.get(row)!.slice().sort((a, b) => a.spot.col - b.spot.col);
+              /*
+               * 第二行起算"分支"。挂一个小标记而不是画线：
+               * 文字能把话说清（"另一条路"），线说不清。
+               */
+              const isBranch = ri > 0;
+              return `<div class="chapter-row${isBranch ? ' is-branch' : ''}" data-row="${row}">
+                ${isBranch ? '<span class="chapter-branch-mark" aria-hidden="true"></span><span class="chapter-branch-tip">另一条路</span>' : ''}
+                <div class="chapter-row-nodes">
+                  ${lane.map((n) => chapterNode(n, chapter)).join('')}
+                </div>
+              </div>`;
+            })
+            .join('')}
+        </div>`;
+      };
+
+      /** 支线按 `chapter` 分卷；没写 chapter 的归到「其他」 */
       const sideByChapter = (() => {
         const map = new Map<string, typeof sidePresets>();
         for (const l of sidePresets) {
@@ -1803,103 +1865,7 @@ export function openSetupPanel(
          */
         const inner = chapter.empty
           ? `<div class="chapter-empty">这一章还没写完。以后会有关卡加在这里。</div>`
-          : (() => {
-              /* 按 row 分组，每组内部按 col 排（同 col 按原顺序，保证稳定） */
-              const byRow = new Map<number, typeof v.nodes>();
-              for (const n of v.nodes) {
-                const r = n.spot.row;
-                if (!byRow.has(r)) byRow.set(r, []);
-                byRow.get(r)!.push(n);
-              }
-              const rows = [...byRow.keys()].sort((a, b) => a - b);
-
-              /*
-               * ── 怎么画"行间连线"（2026-12-06 第 6 步）──────────────
-               *
-               * 试过两版：
-               *
-               * ① 只画一段竖线表示"这里分路"。看着像一根孤零零的柱子，
-               *    **看不出是从哪个节点分出去的**。
-               *
-               * ② 现在这版：**逐对画斜线**——上一个节点的右边缘 → 下一个节点的左边缘。
-               *    分叉时一个上游连两个下游，于是两条斜线从同一点散开；
-               *    汇合时两个上游连一个下游，两条斜线收拢到一点。
-               *
-               * 坐标怎么来：节点是定宽的（`--node-w`），轨道有左内边距（`--lane-pad`）。
-               * 所以第 i 个节点的中心 = `lane-pad + i * (node-w + gap/…)`。
-               * 用 CSS 变量存着，样式那边改宽度时这两边一起变，不会错位。
-               */
-              const laneOf = (row: number) => byRow.get(row)!.slice().sort((a, b) => a.spot.col - b.spot.col);
-
-              /**
-               * 上一行的第 `from` 个节点 → 这一行的第 `to` 个节点，画一条斜线。
-               *
-               * 用 SVG 而不是 CSS 梯形：梯形的斜边角度固定，而这里两端可能差很多格；
-               * SVG 一条线段，端点算准了就行，不受角度限制。
-               */
-              const bridge = (fromIdx: number, toIdx: number): string => {
-                /* 行高固定，宽度按最长那一行算（宽度由样式里的 SVG viewBox 兜住） */
-                return `<line x1="calc(var(--lane-pad) + ${fromIdx} * var(--node-step) + var(--node-w) / 2)" y1="0"
-                              x2="calc(var(--lane-pad) + ${toIdx} * var(--node-step) + var(--node-w) / 2)" y2="100%"
-                              class="chapter-bridge-line" vector-effect="non-scaling-stroke" />`;
-              };
-
-              return `<div class="chapter-map" style="--rows: ${rows.length}">
-                ${rows
-                  .map((row, ri) => {
-                    const lane = laneOf(row);
-                    /*
-                     * 这一行的每个节点，它的上游是上一行的哪几个。
-                     * 用 `requires` / `requiresAny` 判断——**真实的依赖关系**，
-                     * 不是"按数组顺序相邻"。分叉的两条路都连到上游那一个节点上。
-                     */
-                    let connector = '';
-                    if (ri > 0) {
-                      const prevLane = laneOf(rows[ri - 1]!);
-                      const idxOf = new Map<string, number>();
-                      prevLane.forEach((n, i) => idxOf.set(n.node.id, i));
-                      const lines: string[] = [];
-                      lane.forEach((down, toIdx) => {
-                        for (const upId of [...(down.node.requires ?? []), ...(down.node.requiresAny ?? [])]) {
-                          const fromIdx = idxOf.get(upId);
-                          if (fromIdx === undefined) continue;
-                          lines.push(bridge(fromIdx, toIdx));
-                        }
-                      });
-                      /*
-                       * **一条都连不上时补一根直落的线**：作者可能没写 `requires`
-                       * （一条直线时"接上一个"就够）。不补的话下面那一行会悬空，
-                       * 看起来像一张断开的图。
-                       */
-                      if (lines.length === 0) lines.push(bridge(0, 0));
-                      connector = `<svg class="chapter-bridge" aria-hidden="true" preserveAspectRatio="none">
-                        ${lines.join('')}
-                      </svg>`;
-                    }
-                    return `${connector}<div class="chapter-track" data-row="${row}">
-                      ${lane
-                        .map((n, i) => {
-                          /*
-                           * 同一层里相邻的两个节点之间连一段。
-                           *
-                           * 只有"后者真的依赖前者"才画：同一层里也可能有两个
-                           * **互不依赖**的节点并排（比如两个都得打的关），
-                           * 那种画线会比断着更误导。
-                           */
-                          const prev = i > 0 ? lane[i - 1]! : null;
-                          const linked =
-                            prev !== null &&
-                            ((n.node.requires ?? []).includes(prev.node.id) ||
-                              (n.node.requiresAny ?? []).includes(prev.node.id));
-                          const line = linked ? '<span class="chapter-link" aria-hidden="true"></span>' : '';
-                          return line + chapterNode(n, chapter);
-                        })
-                        .join('')}
-                    </div>`;
-                  })
-                  .join('')}
-              </div>`;
-            })();
+          : chapterMap(v.nodes, chapter);
         const armed = resetArmedId === chapter.id && Date.now() - resetArmedAt < RESET_ARM_MS;
         const resetRow = v.done > 0 && !chapter.empty
           ? `<div class="chapter-reset">
