@@ -797,6 +797,57 @@ line('19. 时代 / 先手被关卡钉住（不是只在面板上灰掉）');
     `期望 3，实际 ${s2.config.startEra}`);
 }
 
+/* ── 19b. 只认关卡目标（onlyGoals，2026-12-06）────────────────── */
+line('19b. onlyGoals：占城不算赢，只有目标算');
+{
+  /*
+   * 玩家反馈：「boss 关占领城市后直接赢了，不用打 boss，
+   * 关卡胜利条件没有拦住核心的胜利条件」。
+   *
+   * 引擎里 `goals` 只是**加在**通用判定之上的"提前赢"，
+   * 之后照样走"城丢光 = 出局"。B 只有一座城的关卡，占城就等于通关。
+   *
+   * `onlyGoals: true` 让 `checkWinner` 只看 goals，目标不成立就返回 null。
+   * 这一条钉住两个方向：占城不赢、目标达成才赢。
+   */
+  const bossLevel = levelById('level:main-ch2-stronghold');
+  if (!bossLevel) {
+    bad('找不到 level:main-ch2-stronghold', '注册表里没有这张关卡');
+  } else {
+    check(bossLevel.onlyGoals === true, 'boss 关开了 onlyGoals',
+      '这一关必须只认斩首——B 只有一座城，占城就会触发通用判负');
+    check((bossLevel.goals ?? []).some((g) => g.kind === 'assassinate'),
+      'boss 关的目标是斩首', 'onlyGoals 要配至少一条会成立的目标，否则这一局永远结束不了');
+
+    const build = () => createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: bossLevel }, 1);
+    /*
+     * 模拟"玩家占了城、B 的杂兵清光，但首领还站着"。
+     * 老行为下这里会判 A 赢；onlyGoals 下必须还是 null。
+     */
+    let s0 = build();
+    s0 = {
+      ...s0,
+      cities: s0.cities.map((c) => ({ ...c, owner: 'A' as const })),
+      units: s0.units.filter((u) => u.owner === 'A' || u.type === 'harbinger'),
+    };
+    const r1 = applyAction(s0, { type: 'END_TURN' } as Action);
+    if (!r1.ok) bad('占城后能结束一手', r1.reason);
+    else {
+      check(r1.state.winner === null,
+        '占城 + 首领还活着 → 不判赢',
+        `onlyGoals 没生效，占城就判了 ${r1.state.winner} 赢`);
+      /* 再把首领拿掉：这次该判 A 赢 */
+      const s1 = { ...r1.state, units: r1.state.units.filter((u) => u.type !== 'harbinger') };
+      const r2 = applyAction(s1, { type: 'END_TURN' } as Action);
+      if (!r2.ok) bad('首领死了能结束一手', r2.reason);
+      else {
+        check(r2.state.winner === 'A', '首领死了 → A 赢',
+          `期望 A，实际 ${r2.state.winner}`);
+      }
+    }
+  }
+}
+
 /* ── 20. 未登场的席位（批次 5）──────────────────────────────── */
 line('20. 未登场：第三家第 8 次行动才上场');
 {

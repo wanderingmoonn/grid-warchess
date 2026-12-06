@@ -4442,6 +4442,12 @@ function checkWinner(s: GameState): PlayerId | null {
    * 普通对局也一个字都不受影响。
    */
   const goals = s.config.level?.goals;
+  /*
+   * `onlyGoals` 写了却没写 `goals`：这一关会**永远结束不了**（下面全被跳过）。
+   * 那是作者的漏写，`lintLevel` 会报。这里按"没写 `onlyGoals`"处理，
+   * 至少这一局还能打完——宁可目标失效，也不要让人卡在一盘没有终局的棋里。
+   */
+  const onlyGoals = s.config.level?.onlyGoals === true && !!goals && goals.length > 0;
   if (goals && goals.length > 0) {
     /*
      * 分组判定（2026-11-17）：**组内 and，组间 or**。
@@ -4474,6 +4480,18 @@ function checkWinner(s: GameState): PlayerId | null {
       }
       if (allHold && seat) return seat;
     }
+    /*
+     * **只认目标**的关卡（2026-12-06）：目标都没成立时，到这里就收手，
+     * 不再往下走"城丢光 / 没兵"那套通用判负。
+     *
+     * 玩家反馈：「boss 关占领城市后直接赢了，不用打 boss」。
+     * B 只有一座城，玩家一占 `isEliminated(B)` 就成了——斩首目标形同虚设。
+     *
+     * 放在 `return` 而不是"跳过下面某一段"，是因为下面还有扩展的
+     * `checkWinner`：那些也是"和这一关的设计无关的通用规则"，
+     * 该一起关掉。作者写 `onlyGoals` 的意思就是"这一关只按我写的算"。
+     */
+    if (onlyGoals) return null;
   }
 
   // 扩展特殊胜利条件

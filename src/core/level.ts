@@ -823,8 +823,41 @@ export interface LevelDef {
    * 怎么算赢。不写＝按普通规则（把对手打光）。
    *
    * 写了就是"**提前**宣布赢"：目标达成立刻结束，不必等对手出局。
+   *
+   * ⚠️ 它**拦不住"输"**：城被占光、没兵也造不起，通用规则仍然照判。
+   * 想让一关"只能按目标结束"，还要写 `onlyGoals`。
    */
   goals?: LevelGoal[];
+  /**
+   * **这一关只按 `goals` 判胜负**，不走通用规则（2026-12-06）。
+   *
+   * ── 为什么要有 ────────────────────────────────────────────────
+   *
+   * 玩家反馈：「boss 关占领城市后直接赢了，不用打 boss，关卡胜利条件没有
+   * 拦住核心的胜利条件」。
+   *
+   * 根因在引擎的分层：`goals` 是**加在**通用判定**之上**的一层"提前赢"
+   * （`checkWinner` 里排在最前面，成立就返回），它成立之前/之后都还会
+   * 走到"城被打光就判负"那条通用规则。boss 关的 B 只有一座城，
+   * 玩家一占，`isEliminated(B)` 就成立 → A 直接赢，斩首目标根本没机会生效。
+   *
+   * 这是**故意的设计**（那条注释写着"只做提前赢，不接管怎么算输"），
+   * 对绝大多数关卡是对的：守城关城破了自然该输。
+   * 但对"boss 关"这种"**唯一目标就是斩首**"的关卡，它把设计意图盖掉了。
+   *
+   * ── 语义 ──────────────────────────────────────────────────────
+   *
+   * `onlyGoals: true` ＝ `checkWinner` **只看 `goals`**：
+   *   · 目标成立 → 那一席赢；
+   *   · 目标不成立 → 谁都不赢，**哪怕一方城全丢、一个兵都没有**（这一局继续）。
+   *
+   * 所以作者要自己保证"这关能结束"：至少得有一条目标会真的成立
+   * （或者用 `survive` 之类的过程目标兜底），否则两边会一直耗下去。
+   * `lintLevel` 会提醒这一点。
+   *
+   * 不写＝老行为，一个字都不变。
+   */
+  onlyGoals?: boolean;
   /**
    * 这一关用哪套**分步引导**（`ui/tutorial.ts` 里那套"一步一步教你做什么"的卡片）。
    *
@@ -3395,6 +3428,8 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
       ...(expansions ? { expansions: structuredClone(expansions) } : {}),
       ...(events ? { events: structuredClone(events) } : {}),
       ...(goals ? { goals: structuredClone(goals) } : {}),
+      /* `onlyGoals` 也要点名列出来，漏了的话关卡上写了、建局后就没有（见下面那段） */
+      ...(obj.onlyGoals === true ? { onlyGoals: true } : {}),
       ...(setup ? { setup: structuredClone(setup) } : {}),
       ...(units ? { units: structuredClone(units) } : {}),
       ...(banUnits ? { banUnits: [...banUnits] } : {}),
