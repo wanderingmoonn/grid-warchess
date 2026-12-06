@@ -11541,48 +11541,67 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
   assert.equal(mainNodes, 7, `主线该画 7 个节点（2 关老关 + 5 关第 2 章），实际 ${mainNodes}`);
 
   /*
-   * **分叉真的分成两行**（2026-12-06，第二版）。
+   * **分叉靠网格坐标表达**（2026-12-06，第三版）。
    *
-   * 这里钉住三件事，都是实机截图翻车过的：
+   * 前两版失败的方式不一样，但根子一样——用流式布局凑一棵树：
+   *   · 第一版平铺列表：关卡一多横向溢出，分支挤在同一行；
+   *   · 第二版 flex-wrap：换行按宽度断，同层被拆散、对不齐。
    *
-   *   ① **不能横向滚动**。第一版六个节点 142px 一个，852px 装不进侧栏，
-   *      卡片被切在屏幕外（截图里「他们的大本营」只剩一半）。现在卡片
-   *      96px + `flex-wrap`，宽了就换行。
-   *   ② **有一行真的缩进**（`.is-branch`），分叉靠缩进表达，
-   *      宽度怎么变都不会像画线那样错位。
-   *   ③ **不再有跨行斜线**（`.chapter-bridge` 要没有）——那玩意儿在窄面板里
-   *      画出来是两条黑边，不是线。
+   * 现在 `spot = {col,row}` 直接当网格坐标用。下面钉住四件事：
+   *   ① 同列的节点 `grid-column` 相同（**这就是"对齐"的定义**）；
+   *   ② 分支节点在**下面那一行**（`grid-row` 更大）；
+   *   ③ 分叉处有连线，而且连线的**起止列对得上**；
+   *   ④ 有"从这里分出去"的小圆点，挂在分叉节点上。
    */
   {
-    const rows = [...mainBlock.querySelectorAll('.chapter-row')];
-    assert.ok(rows.length >= 2, `主线该分出至少两行，实际 ${rows.length} 行`);
+    const map = mainBlock.querySelector('.chapter-map');
+    assert.ok(map, '该有 .chapter-map');
 
-    /* ① 没有任何一层带横向滚动 */
-    for (const el of mainBlock.querySelectorAll('.chapter-row, .chapter-row-nodes, .chapter-map')) {
-      const cls = el.className;
-      assert.ok(
-        !el.classList.contains('chapter-track'),
-        `不该再有 .chapter-track（那一层带横向滚动，卡片会被切掉）：${cls}`,
-      );
+    const slots = [...mainBlock.querySelectorAll('.chapter-slot')] as HTMLElement[];
+    assert.ok(slots.length >= 7, `主线该有至少 7 个格位，实际 ${slots.length}`);
+
+    /* ① 每关的列号：拿它来验"对齐"和"分支在下一行" */
+    const at = new Map<string, { col: number; row: number }>();
+    for (const slot of slots) {
+      const name = (slot.querySelector('.chapter-node b')?.textContent ?? '').trim();
+      at.set(name, {
+        col: Number(slot.style.gridColumn.split('/')[0]) || 0,
+        row: Number(slot.style.gridRow) || 0,
+      });
     }
 
-    /* ② 第二行起缩进，并且挂了"另一条路"的提示 */
-    const branch = mainBlock.querySelector('.chapter-row.is-branch');
-    assert.ok(branch, '该有一行是"分支"（缩进 + 提示）');
+    /* 「守住渡口」「别硬拼」「来路不明的人」都在第 1 行，列号递增 */
+    assert.equal(at.get('守住渡口')?.row, 1, '主线第一关该在第一行');
+    assert.equal(at.get('来路不明的人')?.col, 3, '「来路不明的人」该在第 3 列');
+    /* ★ 分叉：两条岔路在同一列、相邻两行 */
+    assert.equal(at.get('夺回城关')?.col, 4, '「夺回城关」该在第 4 列');
+    assert.equal(at.get('守住城门')?.col, 4, '「守住城门」该和「夺回城关」同列（并排的两个选择）');
+    assert.equal(at.get('夺回城关')?.row, 1, '「夺回城关」在第 1 行');
+    assert.equal(at.get('守住城门')?.row, 2, '「守住城门」在第 2 行（分支）');
+    /* 汇合：两座城回到第 1 行、第 5 列 */
+    assert.equal(at.get('两座城')?.col, 5, '「两座城」该在第 5 列');
+    assert.equal(at.get('两座城')?.row, 1, '「两座城」该在第 1 行（汇合回主线）');
+
+    /* ③ 连线：分叉处该有，而且从第 3 列连到第 4 列 */
+    const wires = [...mainBlock.querySelectorAll('.chapter-wire')] as HTMLElement[];
+    assert.ok(wires.length >= 1, `分叉处该有连线，实际 ${wires.length} 条`);
+    /*
+     * 连线现在是绝对定位的，位置写在 `left:calc(N * var(--step))` 里。
+     * 分叉那条从 col3 出发（index 2，因为 col 从 0 起），所以 left 里该有 `2 *`。
+     */
+    const forkWire = wires.find((w) => (w.style.left ?? '').startsWith('calc(2 *'));
     assert.ok(
-      branch!.querySelector('.chapter-branch-tip'),
-      '分支行该有"另一条路"的提示',
-    );
-    assert.ok(
-      (branch!.textContent ?? '').includes('守住城门'),
-      '分支行装的是「守住城门」',
+      forkWire,
+      `该有一条从第 3 列（col 2）出发的连线，实际：${wires.map((w) => w.style.left).join(' / ')}`,
     );
 
-    /* ③ 不再有跨行 SVG 线 */
-    assert.equal(
-      mainBlock.querySelectorAll('.chapter-bridge').length,
-      0,
-      '不该再有 .chapter-bridge（窄面板里画出来是两条黑边）',
+    /* ④ 分叉节点上挂圆点 */
+    const forkNode = [...mainBlock.querySelectorAll('.chapter-slot')].find(
+      (el) => (el.querySelector('.chapter-node b')?.textContent ?? '').includes('来路不明的人'),
+    );
+    assert.ok(
+      forkNode?.querySelector('.chapter-fork-dot'),
+      '「来路不明的人」是分叉点，该挂"从这里分出去"的圆点',
     );
   }
   const clickable = [...mainBlock.querySelectorAll('[data-level]')];

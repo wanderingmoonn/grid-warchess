@@ -2640,65 +2640,156 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
  */
 .chapter-field { margin-top: 6px; }
 
-/*
- * ── 一章的路线图（2026-12-06 重做，第二版）──────────────────────────
+/* ── 一章的路线图（2026-12-06 第三版：网格坐标系）──────────────────
  *
  * 结构：
- *   .chapter-map
- *     .chapter-row                 一行（按 row 分组）
- *       .chapter-branch-mark       第二行起：左边一根短竖线
- *       .chapter-branch-tip        "另一条路"四个字
- *       .chapter-row-nodes         卡片，flex-wrap
+ *   .chapter-map                 grid 容器（--cols 由渲染层给）
+ *     .chapter-wires             连线层，铺满整格
+ *       .chapter-wire            一条通道（跨 lo..hi 列、占一个行间隙）
+ *         .chapter-wire-out      出：从父节点底部往下
+ *         .chapter-wire-h        横：通道中线
+ *         .chapter-wire-in       入：落到子节点顶部
+ *     .chapter-slot              一个格位
+ *       .chapter-node            卡片
+ *       .chapter-fork-dot        "从这里分出去"的小圆点
  *
- * 第一版是"横向一条链 + 跨行 SVG 斜线"，实机全乱：六个节点 852px
- * 装不进侧栏，第一行横向溢出、卡片被切在屏幕外；两行各自横向滚动，
- * 滚动位置对不上；跨行斜线压根画不出来。
+ * 为什么是 grid：数据里本来就有 `{col, row}`。前两版用流式布局（平铺 / flex-wrap）
+ * 去凑一棵树，永远对不齐——流式布局没有"第几列"的概念。
  *
- * **根子上的错是假设面板够宽。** 现在改成网格 + 缩进：
- * 宽了就换行，永不横向滚动；分叉靠缩进表达，宽度怎么变都不会错位。
+ * 三条来自用户的要求，全部由这一版满足：
+ *   · 同列的关必须对齐      → grid-column 由数据决定
+ *   · 关卡多了要能横向滚    → 外层 overflow-x，宽度按最大 col 撑开
+ *   · 有几层分支就高几倍    → grid-auto-rows，行数自动等于最大 row+1
  */
 .chapter-map {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
+  --node-w: 100px;
+  --col-gap: 16px;
+  --row-h: 124px;
+  --gap-y: 20px;
+  /* 列步长：一格卡片的宽度 + 列间隙。连线端点全按它算 */
+  --step: calc(var(--node-w) + var(--col-gap));
 
-.chapter-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 1), var(--node-w));
+  grid-auto-rows: var(--row-h);
+  column-gap: var(--col-gap);
+  row-gap: var(--gap-y);
   /*
-   * 第二行起缩进一小段：这一点缩进本身就在说"我是从上面分出来的"。
-   * 靠布局而不是靠画线——线要按像素算坐标，缩进不需要。
+   * 横向滚动：关卡多了整片会变宽，让它滚而不是折行。
+   * 折行会把同一层拆散，那就又回到"对不齐"的老问题了。
    */
+  overflow-x: auto;
+  overflow-y: visible;
+  padding: 4px 2px 6px;
+  scrollbar-width: thin;
 }
 
-.chapter-row.is-branch {
-  margin-left: 10px;
-  padding-left: 8px;
-  border-left: 2px dashed var(--line);
+/* ── 连线层 ──────────────────────────────────────────────────────── */
+
+/*
+ * 铺满整个网格，**在卡片下面**（z-index 0 vs 卡片 1）。
+ *
+ * 为什么不把线挂在卡片上：挂卡片上就只能用 `left: 50%` 从卡片中心往下，
+ * 方向被写死成"朝右下方"。而 `2b → 上面那层的 4` 是**往上连**，
+ * 卡片挂不住这种线。
+ */
+.chapter-wires {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
 }
 
-/* "另一条路"这几个字：竖着放在左侧，不占横向 */
-.chapter-branch-tip {
-  flex: 0 0 auto;
-  align-self: center;
-  writing-mode: vertical-rl;
-  font-size: 10px;
-  line-height: 1;
-  color: var(--muted);
-  letter-spacing: 1px;
-  user-select: none;
+/*
+ * 一条通道：**绝对定位**在父节点那一行下面的缝隙里。
+ *
+ * 为什么不用 `grid-row` 占格：格子的间隙不是格子，占格会落到卡片身上
+ * （父在 row0 时 `grid-row:1` 的区间正好是 [0, 行高]，是卡片而不是缝）。
+ * 所以位置由渲染层算好 `top/left/width`，这里只负责"是个定位盒"。
+ *
+ * 位置全用 calc + 列号，**没有一处像素**，窗口怎么缩放都对。
+ */
+.chapter-wire {
+  position: absolute;
+  height: var(--gap-y);
 }
 
-/* 卡片容器：宽了就换行，**永不横向滚动** */
-.chapter-row-nodes {
+/* 出：父节点底部 → 通道中线 */
+.chapter-wire-out {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 50%;
+  background: var(--line);
+  transform: translateX(-1px);
+}
+
+/* 横：通道中线，从左端点拉到右端点（宽度 = 跨了几列 × 步长） */
+.chapter-wire-h {
+  position: absolute;
+  top: calc(50% - 1px);
+  height: 2px;
+  background: var(--line);
+}
+
+/* 入：通道中线 → 子节点顶部 */
+.chapter-wire-in {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 50%;
+  background: var(--line);
+  transform: translateX(-1px);
+}
+
+/* ── 格位 ────────────────────────────────────────────────────────── */
+.chapter-slot {
+  position: relative;
+  z-index: 1;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  flex: 1 1 auto;
-  min-width: 0;
+  /*
+   * **撑满整行**：卡片底边必须正好落在行的底边上，连线才接得上。
+   * 不撑满的话卡片只有 ~130px、行高 150px，底下空 20px，
+   * 而连线从"行底"开始画——看上去就是竖线悬在半空（2026-12-06 截图就是这个）。
+   */
+  height: 100%;
 }
+
+/*
+ * "从这里分出去"的小圆点。用户 2026-12-06：「玩家看不出来是哪一关分叉的」。
+ *
+ * ── 圆心必须精确落在竖线的起点上（2026-12-06 修过一次）────────────
+ *
+ * 第一版写的是 `bottom: -12px` + `translateX(-50%)`，两个问题：
+ *   · **纵向**：`bottom: -12px` 让圆点整体沉到卡片下方 12px，
+ *     圆心在 `-12 + 3.5 = -8.5px`，而竖线从 `0` 开始——**差 8.5px**，
+ *     看起来圆点浮在线的左上，没落在交叉点上；
+ *   · **横向**：竖线是 `left:50% + translateX(-1px)`（因为线宽 2px，要居中），
+ *     圆点是 `left:50% + translateX(-50%)`（直径 7px 居中）。
+ *     两条式子都居中于同一根轴，其实是对的——**1px 的差别来自线的宽度**，
+ *     所以圆点也要减 1px 才对得上。
+ *
+ * 现在的写法：`left: 50%` + `translateX(-50%)` 让**圆心**落在 50% 那条轴上
+ * （和竖线的中心轴同一个），`bottom: 0` + `translateY(50%)` 让**圆心**落在
+ * 卡片底边上。两个圆心重合，就成了"圆点长在线的顶端"。
+ *
+ * 注意不要再写 `calc(50% - 1px)`：`translateX(-50%)` 已经按圆点自身宽度
+ * 居中过了，再减 1px 反而会偏（验算过）。
+ */
+.chapter-fork-dot {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line);
+  /* 圆心落在 bottom 那条线上：往左挪半个宽、往下挪半个高 */
+  transform: translate(-50%, 50%);
+  z-index: 2;
+}
+
 
 .chapter-node {
   flex: 0 0 auto;
@@ -2706,9 +2797,10 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
    * 124px：名字最长的"攻下第一座城"是 6 个汉字，12px 字号大约 72px，
    * 加上左右 padding 12px 和缩略图边框，112 太挤（截图上看名字贴到了边）。
    */
-  flex: 0 0 auto;
-  /* 96px：侧栏一行能放 4~5 个。原来是 124px，六个就溢出 */
-  width: 96px;
+  flex: 1 1 auto;
+  /* 宽度由格位决定（`--node-w`），卡片自己不再定宽——它必须和网格对齐 */
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2726,7 +2818,13 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
 .chapter-node-thumb {
   display: block;
   width: 100%;
-  aspect-ratio: 1 / 1;
+  /*
+   * 从 1:1 改成 4:3（2026-12-06 用户："每个关卡卡片再方一些，现在过于长方形了"）。
+   *
+   * 缩略图是卡片里最高的一块。它要是正方形，卡片就是"一个方形 + 两行字"，
+   * 整体偏长；压扁一点之后卡片更接近方形，一行里也还能横着放下更多。
+   */
+  aspect-ratio: 4 / 3;
   border-radius: 6px;
   overflow: hidden;
   background-color: var(--panel-2);

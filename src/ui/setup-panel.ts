@@ -1762,61 +1762,136 @@ export function openSetupPanel(
       };
 
       /**
-       * 一章的路线图（2026-12-06 重做，第二版）。
+       * 一章的路线图（2026-12-06 第三版：**网格坐标系**）。
        *
-       * ── 为什么要重做 ────────────────────────────────────────────────
+       * ── 前两版为什么都不行 ──────────────────────────────────────────
        *
-       * 第一版想"一条横向链 + 跨行画斜线"，实机截图一看全乱了：
-       *   · 一期六个节点 × 142px = 852px，**面板放不下**，第一行横向溢出，
-       *     「他们的大本营」被切在屏幕外；
-       *   · 两行**各自横向滚动**，上下两行的滚动位置对不上，看起来像两张图；
-       *   · 跨行那条 SVG 斜线压根看不见（`preserveAspectRatio="none"` 配
-       *     `height: 22px` 的容器，画出来是两条黑边）。
+       * 第一版：一条横链 + 相邻 DOM 之间插箭头。关卡一多就横向溢出，
+       *         分支被画在同一行，看不出是二选一。
+       * 第二版：网格 + `flex-wrap` 换行 + 缩进。换行是按**宽度**断的，
+       *         不是按依赖断的，于是同一层被拆散、对不齐、说不出从哪分叉。
        *
-       * 根子上的错在**假设了面板够宽**。侧栏就是一个窄列，
-       * 想在这个宽度里画"横着排的流程图"，怎么做都会挤。
+       * 两版的共同错误：**想用流式布局去凑一棵树**。流式布局没有
+       * "第几列第几行"的概念，所以永远对不齐。
        *
-       * ── 现在这版 ────────────────────────────────────────────────────
+       * ── 这一版 ──────────────────────────────────────────────────────
        *
-       * **网格 + 缩进**，不画任何跨行连线：
+       * 数据里本来就有坐标（`spot = { col, row }`），之前一直没用。
+       * 现在直接当网格坐标用：
        *
-       *   · 节点按 `row` 分组，每组一个 `<div class="chapter-row">`；
-       *   · 组内用 `flex-wrap` 自动换行——**宽了就换行，永不横向滚动**；
-       *   · 第 2 行起缩进一小段，左边挂一根短竖线 + 一个"分支"小三角。
-       *     缩进本身就在说"这一行是上面分出来的"，比跨行斜线可靠得多；
-       *   · 卡片窄一点（96px），一行能放 4~5 个。
+       *   · `grid-template-columns: repeat(最大col+1, 88px)`
+       *   · 每个节点 `grid-column: col+1; grid-row: row+1`
+       *   · **列数决定宽度**（关卡多了自然变宽，外层横向滚）
+       *   · **行数决定高度**（有几层分支就高几倍）——用户要的正是这个
        *
-       * 为什么不要跨行连线：面板宽度一变（窗口缩放、侧栏拖宽），
-       * 任何按像素算的斜线都会错位。缩进是**布局本身**，宽度怎么变都对。
+       * 连线画在**独立的一层** `.chapter-wires` 里，按列坐标算位置，
+       * 不挂在卡片上——挂卡片上就只能朝右下方连线，"2b 直接连到上面的 4"
+       * 那种往上连的情形就画不出来。
+       *
+       * ── 连线公式（全部用 CSS 变量，不写像素）──────────────────────
+       *
+       * 设 `--step` = 节点宽 + 列间隙，`--node-w` = 节点宽：
+       *
+       *   · 竖段（出）：`left = col_from * step + node-w/2`，从 from 行底往下
+       *   · 横段：`left = min(两列) * step + node-w/2`，
+       *            `width = |col差| * step`（**同一个公式管跨 1 列和跨 3 列**）
+       *   · 竖段（入）：`left = col_to * step + node-w/2`
+       *
+       * 所以窗口怎么缩放都对——没有一处是硬编码像素。
+       *
+       * ── 只连相邻两层 ────────────────────────────────────────────────
+       *
+       * `|row 差| > 1` 的不画（现在也没有这种设计）。真要支持跨多层，
+       * 得考虑"绕开中间那层的卡片"，复杂度高一个量级，到时候单独做。
        */
       const chapterMap = (
         nodes: ReturnType<typeof viewChapter>['nodes'],
         chapter: Chapter,
       ): string => {
-        /* 按 row 分组；组内按 col 排（col 相同就按原顺序，保证稳定） */
-        const byRow = new Map<number, ReturnType<typeof viewChapter>['nodes']>();
-        for (const n of nodes) {
-          const r = n.spot.row;
-          const list = byRow.get(r);
-          if (list) list.push(n);
-          else byRow.set(r, [n]);
-        }
-        const rows = [...byRow.keys()].sort((a, b) => a - b);
+        const maxCol = nodes.reduce((m, n) => Math.max(m, n.spot.col), 0);
+        /*
+         * 只算列数：**高度不用算**——`grid-auto-rows` 会让行数自动等于
+         * 最大的 `row + 1`，有几层分支就自动高几倍（用户要的那条）。
+         */
+        const cols = maxCol + 1;
 
-        return `<div class="chapter-map">
-          ${rows
-            .map((row, ri) => {
-              const lane = byRow.get(row)!.slice().sort((a, b) => a.spot.col - b.spot.col);
+        /*
+         * 连线：每个节点的 `requires` / `requiresAny` 指向的父节点各连一条，
+         * 但**只连相邻两层**（见上面那段说明）。
+         *
+         * 用 `requires` 而不是"数组里前一个"：分叉处两条岔路的 `requires`
+         * 都指向同一个上游，这才能正确画出"从那一关分出来"。
+         * 没写 `requires` 的（直线推进的章）退回"前一个节点"——
+         * 和 `spotOf` 的默认行为保持一致。
+         */
+        const byId = new Map(nodes.map((n) => [n.node.id, n] as const));
+        const idxOf = new Map(nodes.map((n, i) => [n.node.id, i] as const));
+        type Seg = { fromCol: number; toCol: number; row: number };
+        const segs: Seg[] = [];
+        const seenSeg = new Set<string>();
+        for (const n of nodes) {
+          const ups = [...(n.node.requires ?? []), ...(n.node.requiresAny ?? [])];
+          /* 没写 requires：接上一个节点（和 spotOf 一条心） */
+          if (ups.length === 0 && (n.node.requires === undefined || n.node.requires.length === 0)) {
+            const i = idxOf.get(n.node.id) ?? 0;
+            const prev = i > 0 ? nodes[i - 1] : null;
+            if (prev) ups.push(prev.node.id);
+          }
+          for (const upId of ups) {
+            const up = byId.get(upId);
+            if (!up) continue;
+            /* 只连相邻两层 */
+            if (Math.abs(up.spot.row - n.spot.row) !== 1) continue;
+            const row = Math.min(up.spot.row, n.spot.row);
+            const key = `${up.spot.col}-${n.spot.col}-${row}`;
+            if (seenSeg.has(key)) continue;
+            seenSeg.add(key);
+            segs.push({ fromCol: up.spot.col, toCol: n.spot.col, row });
+          }
+        }
+
+        /*
+         * 每一段连线渲染成三截：出竖、横、入竖。
+         *
+         * 用一个 `.chapter-wire` 容器把**整条通道**框出来（从 min 列到 max 列），
+         * 里面三截各自绝对定位。这样"往上连"和"往下连"是同一段代码——
+         * 通道本身不分方向，只是竖段落在哪一行而已。
+         */
+        const wires = segs
+          .map((seg) => {
+            const lo = Math.min(seg.fromCol, seg.toCol);
+            const hi = Math.max(seg.fromCol, seg.toCol);
+            const span = hi - lo;
+            const downCol = seg.fromCol === lo ? seg.toCol : seg.fromCol;
+            /*
+             * 通道**绝对定位**，不用 grid-row 占格：格子的间隙不是格子，
+             * 占格会落到卡片身上（验算过：父在 row0 时 `grid-row:1` 的
+             * 区间是 [0,150]，正好是卡片，而不是它下面那条 20px 的缝）。
+             *
+             * 所以左上角手算：`top = row * (行高 + 间隙) + 行高`，
+             * 也就是"第 row 行的底边"，高度就是那条缝。
+             */
+            return `<div class="chapter-wire"
+              style="left:calc(${lo} * var(--step));width:calc(${span} * var(--step) + var(--node-w));
+                     top:calc(${seg.row} * (var(--row-h) + var(--gap-y)) + var(--row-h));">
+              <span class="chapter-wire-out" style="left:calc(${seg.fromCol - lo} * var(--step) + var(--node-w) / 2)"></span>
+              <span class="chapter-wire-h" style="left:calc(${seg.fromCol - lo} * var(--step) + var(--node-w) / 2);width:calc(${span} * var(--step))"></span>
+              <span class="chapter-wire-in" style="left:calc(${downCol - lo} * var(--step) + var(--node-w) / 2)"></span>
+            </div>`;
+          })
+          .join('');
+
+        return `<div class="chapter-map" style="--cols:${cols}">
+          <div class="chapter-wires" aria-hidden="true">${wires}</div>
+          ${nodes
+            .map((n) => {
               /*
-               * 第二行起算"分支"。挂一个小标记而不是画线：
-               * 文字能把话说清（"另一条路"），线说不清。
+               * 底部挂一个小圆点：明确"从这一关分出去"（用户 2026-12-06 提的：
+               * "玩家看不出来是哪一关分叉的"）。只给**有分支出去**的节点挂。
                */
-              const isBranch = ri > 0;
-              return `<div class="chapter-row${isBranch ? ' is-branch' : ''}" data-row="${row}">
-                ${isBranch ? '<span class="chapter-branch-mark" aria-hidden="true"></span><span class="chapter-branch-tip">另一条路</span>' : ''}
-                <div class="chapter-row-nodes">
-                  ${lane.map((n) => chapterNode(n, chapter)).join('')}
-                </div>
+              const hasBranch = segs.some((s) => s.row === n.spot.row && s.fromCol === n.spot.col);
+              return `<div class="chapter-slot" style="grid-column:${n.spot.col + 1};grid-row:${n.spot.row + 1}">
+                ${chapterNode(n, chapter)}${hasBranch ? '<span class="chapter-fork-dot" aria-hidden="true"></span>' : ''}
               </div>`;
             })
             .join('')}
