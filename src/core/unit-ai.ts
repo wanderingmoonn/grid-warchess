@@ -224,6 +224,13 @@ export interface UnitAiAskInput {
   rejected: ReadonlySet<string>;
   foes: Unit[];
   allies: Unit[];
+  /**
+   * 这一方看得见的格子（`y*w+x`）。开雾时用来"朝没看过的地方搜"。
+   *
+   * 不传＝空集，核心那几种行为会当成"哪儿都没看过"处理（会往雾里走）。
+   * 开雾之外的局面本来也没有"看不见的地方"，所以传不传都不影响正常对局。
+   */
+  visible?: ReadonlySet<number>;
 }
 
 /**
@@ -252,6 +259,7 @@ export function askUnitAi(input: UnitAiAskInput): { binding: UnitAiBinding; out:
       rejected: input.rejected,
       foes: input.foes,
       allies: input.allies,
+      visible: input.visible ?? new Set<number>(),
     });
   } catch (err) {
     unitAiWarn(

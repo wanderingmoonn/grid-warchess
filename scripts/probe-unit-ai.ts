@@ -252,6 +252,7 @@ console.log('\n[1.5] claim 字段契约（阶段 1）');
     try {
       const r = p.handler({
         state: probeState,
+        visible: new Set<number>(),
         unit: probeUnit,
         def,
         api: {} as never,

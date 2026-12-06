@@ -42,7 +42,7 @@
 import { EARTH } from './board.ts';
 import type { UnitAiCtx, UnitAiResult } from './expansions.ts';
 import type { Action, GameState, Unit } from './types.ts';
-import { attackableTargets, canSiegeAt, reachableTiles } from './rules.ts';
+import { attackableTargets, canSeeTile, canSiegeAt, reachableTiles } from './rules.ts';
 
 /** 一个能走到的落点，以及走过去的步数 */
 interface Spot {
@@ -101,9 +101,25 @@ function canHitCityHere(c: UnitAiCtx, spot: Spot, city: { x: number; y: number; 
 }
 
 /**
- * 敌方城，按"离我多远"排好。
+ * 敌方城，按"离我多远"排好。**只算自己看得见的**（2026-12-06 修）。
  *
- * 只看投影里**看得见**的城：`canSiegeAt` 内部也会查视野，看不见的提了也是白提。
+ * ── 为什么要这一条 ──────────────────────────────────────────────
+ *
+ * 基础规则的雾**只遮兵、不遮城**：`playerView().state.cities` 里连
+ * 从没见过的敌城都在（实测：城在 (17,17)、玩家视野边界在 (4,4) 附近，
+ * 它照样出现在 view 里）。所以第一版 `siege-runner` 是**隔雾奔城**——
+ * 它表现得很准，其实在作弊，玩家一眼能看出来。
+ *
+ * 改成按格子问 `canSeeTile`：看不见就当它不存在。
+ *
+ * ── 城"应该"不该被雾遮，是另一件事 ────────────────────────────────
+ *
+ * 用户说"城市位置不被迷雾挡住"——那是说**地形和城的位置该是已知信息**
+ * （不然玩家也没法做战略）。但我们的行为层不能假设这个，
+ * 所以两边分开处理：
+ *   · 看得见 → 直接奔城；
+ *   · 看不见 → 朝**迷雾深处**走（见 `unexploredStep`）。城主线关卡会用
+ *     `reveal` 把城点亮，于是"看不见"只在自由对局里出现。
  */
 function enemyCitiesByDistance(c: UnitAiCtx): Array<{ city: { x: number; y: number; size: number; id: string }; dist: number }> {
   const s = c.state;
@@ -111,6 +127,8 @@ function enemyCitiesByDistance(c: UnitAiCtx): Array<{ city: { x: number; y: numb
   for (const city of s.cities) {
     if (!city.owner || city.owner === c.unit.owner) continue;
     if (city.ruined) continue;
+    /* 只认看得见的那一格（城的左上角）。看不见的城当作不存在 */
+    if (!visibleAt(c, city.x, city.y)) continue;
     out.push({ city: city as never, dist: c.api.distToCity(c.unit, city as never) });
   }
   out.sort((a, b) => a.dist - b.dist || a.city.id.localeCompare(b.city.id));
@@ -118,64 +136,147 @@ function enemyCitiesByDistance(c: UnitAiCtx): Array<{ city: { x: number; y: numb
 }
 
 /**
- * 通用骨架：**能打就先打，打不着就朝目标走一步**。
+ * 这一格**现在看得见吗**。
  *
- * @param goal 这一格"离目标多近"（越小越好）。用它来挑落点。
+ * 用 `c.state`（雾图投影）问：投影已经把看不见的兵裁掉了，城的可见性
+ * 还得单独查一次格子。`canSeeTile` 是规则层唯一的口径，别自己算半径——
+ * 它有视野、地形、扩展加成三样东西在里面。
+ */
+function visibleAt(c: UnitAiCtx, x: number, y: number): boolean {
+  return canSeeTile(c.state, c.unit.owner, x, y);
+}
+
+/**
+ * **朝着迷雾深处走一步**：没有可见目标时的兜底。
+ *
+ * 用户的原话：「退化成向着城市走（城市位置不被迷雾挡住）或者向着迷雾深处
+ * 搜索前进（无城市的时候只能这样了）」。
+ *
+ * 这里做的是后者：挑一个"附近没探开的格子最多"的落点走过去。
+ * 判据用 `canSeeTile` 数一圈——**不用 `view.visible`**，因为 handler
+ * 只拿到 `state`（投影），拿不到 `PlayerView` 外层。
+ *
+ * 走不动就原地等（被围住时这是对的）。
+ */
+function unexploredStep(c: UnitAiCtx, reason: string): UnitAiResult {
+  const s = c.state;
+  /** 这一格附近有几格是黑的（越多越值得去）——半径 2 的一圈 */
+  const darkness = (x: number, y: number): number => {
+    let dark = 0;
+    for (let dy = -2; dy <= 2; dy += 1) {
+      for (let dx = -2; dx <= 2; dx += 1) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
+        if (!canSeeTile(s, c.unit.owner, nx, ny)) dark += 1;
+      }
+    }
+    return dark;
+  };
+  const here = darkness(c.unit.x, c.unit.y);
+  const moves = spotsOf(c);
+  /* 只有"走过去能多看到东西"才值得走；否则会在两个同分格之间来回横跳 */
+  const best = moves
+    .map((sp) => ({ sp, dark: darkness(sp.x, sp.y) }))
+    .sort((a, b) => b.dark - a.dark || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+  if (best && best.dark > here) {
+    return {
+      claim: {
+        actions: [{ type: 'MOVE', unitId: c.unit.id, x: best.sp.x, y: best.sp.y } as Action],
+        reason: `${reason}：这里看不到更多了，朝迷雾深处走`,
+      },
+    };
+  }
+  return { claim: { actions: [], reason: `${reason}：四顾都是黑的，原地等` } };
+}
+
+/**
+ * 通用骨架：**先朝目标移动，移动完还够得着就顺手打一下**。
+ *
+ * ── 这个顺序是 2026-12-06 改过的（用户提的）──────────────────────
+ *
+ * 第一版是"能打就先打"：站在原地能打就绝不移动。那样有个毛病——
+ * **路过的民兵会把它按在原地**，一整支兵永远到不了目标。
+ * 用户的原话："不能因为路过民兵就不朝着目标移动了，但是如果已经移动过了，
+ * 射程内还有敌兵，那还是要顺手打一下的。"
+ *
+ * 现在的纪律：
+ *
+ *   1. **先挪**：挑一个最靠目标的落点（走得到的范围内，不是一格一格挪）；
+ *   2. **挪完还够得着 → 顺手打**：那一手白打，不打白不打；
+ *   3. **已经挪不动了（本回合走过的）→ 原地打**：这是第 2 条的另一种情形，
+ *      也是"被围住时至少还在还手"。
+ *
+ * 也就是说：**移动是主，打人是附带的**。想让某个兵"能打就不走"，
+ * 别用这个骨架，自己写。
+ *
+ * @param goal 这一格"离目标多远"（越小越好）。用它挑落点。
  */
 function approach(
   c: UnitAiCtx,
   goal: (s: GameState, x: number, y: number) => number,
   reason: string,
 ): UnitAiResult {
-  /* ① 原地就能打：先削掉眼前这个人（别为了走位放过一次白打的伤害） */
-  const here = bestTarget(attackableTargets(c.state, c.unit));
-  if (here) {
-    return {
-      claim: {
-        actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: here.id } as Action],
-        reason: `${reason}：原地就能打到 ${here.type}`,
-      },
-    };
-  }
-
-  /* ② 走一步能打到：优先挑"走完之后能打到人"的落点 */
-  const spots = spotsOf(c);
-  for (const spot of spots) {
-    const hit = bestTarget(targetsFrom(c, spot));
-    if (hit) {
+  /*
+   * ① 本回合已经挪过了（被前一手挪的 / 上一轮打完的）：原地能打就打。
+   *
+   * 这时它没得选——已经走不动了，不打就是白站着。
+   */
+  if (c.unit.moved) {
+    const here = bestTarget(attackableTargets(c.state, c.unit));
+    if (here) {
       return {
         claim: {
-          actions: [
-            { type: 'MOVE', unitId: c.unit.id, x: spot.x, y: spot.y } as Action,
-            { type: 'ATTACK', unitId: c.unit.id, targetId: hit.id } as Action,
-          ],
-          reason: `${reason}：走过去打 ${hit.type}`,
+          actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: here.id } as Action],
+          reason: `${reason}：已经走过了，原地打 ${here.type}`,
         },
       };
     }
+    return { claim: { actions: [], reason: `${reason}：走过了也打不着，这一手到头` } };
   }
 
-  /* ③ 打不着：朝目标挪一步 */
+  const curScore = goal(c.state, c.unit.x, c.unit.y);
+
+  /*
+   * ② 挑最靠目标的落点。
+   *
+   * 排序：离目标近的优先；一样近时走几步少一点（省下来不亏）。
+   * **不比原地近就不挪**（防止来回横跳）。
+   */
+  const spots = spotsOf(c);
   const best = spots
     .map((sp) => ({ sp, score: goal(c.state, sp.x, sp.y) }))
     .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
-  if (best && best.score < goal(c.state, c.unit.x, c.unit.y)) {
-    return {
-      claim: {
-        actions: [{ type: 'MOVE', unitId: c.unit.id, x: best.sp.x, y: best.sp.y } as Action],
-        reason: `${reason}：朝目标挪一格`,
-      },
-    };
+
+  /* 没得挪，或者挪了没更近：原地看能不能打，打不着就站着 */
+  if (!best || best.score >= curScore) {
+    const here = bestTarget(attackableTargets(c.state, c.unit));
+    if (here) {
+      return {
+        claim: {
+          actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: here.id } as Action],
+          reason: `${reason}：到地方了，打 ${here.type}`,
+        },
+      };
+    }
+    return { claim: { actions: [], reason: `${reason}：已经没有更靠前的格子了` } };
   }
 
   /*
-   * ④ 走不动了（被堵住 / 目标就在脚下却没有可打的）。
+   * ③ 挪过去，**挪完还够得着就顺手打**。
    *
-   * 返回 `{ actions: [] }` 是"**接管了但这一回合原地不动**"，
-   * 不是"没接管"——两者在接管层里是两件事（见 `unit-ai-turn.ts` 那段注释）。
-   * 这里要的是前者：它归我管，我决定待着。
+   * 注意这里的顺序：MOVE 在前、ATTACK 在后。引擎的规矩是"先走再打"合法、
+   * "先打再走"不合法（攻击会置 `moved`）——所以必须这个顺序。
    */
-  return { claim: { actions: [], reason: `${reason}：够不着，原地等` } };
+  const after = bestTarget(targetsFrom(c, best.sp));
+  const actions: Action[] = [{ type: 'MOVE', unitId: c.unit.id, x: best.sp.x, y: best.sp.y } as Action];
+  if (after) actions.push({ type: 'ATTACK', unitId: c.unit.id, targetId: after.id } as Action);
+  return {
+    claim: {
+      actions,
+      reason: after ? `${reason}：挪过去顺手打 ${after.type}` : `${reason}：朝目标挪`,
+    },
+  };
 }
 
 /* ── 判据：离最近敌人的距离 ─────────────────────────────────────── */
@@ -211,6 +312,18 @@ function nearestCityDist(c: UnitAiCtx, x: number, y: number): number {
  * 用 `core:kiter`。
  */
 export function chaser(c: UnitAiCtx): UnitAiResult {
+  /*
+   * **一个敌人都看不见时，朝迷雾深处搜**（2026-12-06，用户提的）。
+   *
+   * 不接这一条的话它会原地站着：`nearestFoeDist` 在没敌人时返回 `Infinity`，
+   * 所有格子分一样，`approach` 判定"挪了没更近"，于是不动。
+   * 玩家看到的是"这队兵傻了"。
+   *
+   * 顺带说清一件事：`c.foes` **已经是雾里裁过的那份**（`unit-ai-turn.ts` 传给
+   * `sidesOf` 的是 `playerView(...).state`），所以这里判断"看不见"是干净的，
+   * 不是"看得见但不算"。
+   */
+  if (c.foes.length === 0) return unexploredStep(c, '看不见任何敌人');
   return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '追最近的敌人');
 }
 
@@ -224,6 +337,18 @@ export function chaser(c: UnitAiCtx): UnitAiResult {
  * 被守军吸住就永远拆不掉（那正是需要"先清外围"的地方，交给玩家/AI 判断）。
  */
 export function siegeRunner(c: UnitAiCtx): UnitAiResult {
+  /*
+   * **一座敌城都看不见时**（2026-12-06）：说明这一家已经没有城了，
+   * 或者城全在雾里。按用户定的顺序退化——先朝迷雾深处搜，
+   * 撞见城自然就会去砸。
+   *
+   * 注意城的位置**不受迷雾遮挡**（`citiesB` 一直可见），所以正常情况下
+   * 这里不会触发；只有"敌人城全打光了"才会走到这。
+   */
+  if (enemyCitiesByDistance(c).length === 0) {
+    if (c.foes.length > 0) return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '没有敌城了，转去追人');
+    return unexploredStep(c, '没有敌城，也看不见人');
+  }
   /*
    * ① 站在这里就能砸城 → 砸。
    *
@@ -241,19 +366,28 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
     }
   }
 
-  /* ② 走一步能砸 → 走过去砸 */
-  for (const spot of spotsOf(c)) {
-    for (const { city } of enemyCitiesByDistance(c)) {
-      if (!canHitCityHere(c, spot, city)) continue;
-      return {
-        claim: {
-          actions: [
-            { type: 'MOVE', unitId: c.unit.id, x: spot.x, y: spot.y } as Action,
-            { type: 'SIEGE', unitId: c.unit.id, cityId: city.id } as Action,
-          ],
-          reason: '走过去砸城',
-        },
-      };
+  /*
+   * ② 走一步能砸 → 走过去砸。
+   *
+   * **已经走过这一回合的跳过**（2026-12-06）：`reachableTiles` 在
+   * `moved` 之后仍然会给出"身前一圈"，所以不做这个判断它会去提一个
+   * 必然被拒的 MOVE（`该单位本回合已经移动过`），白丢一步。
+   * 走不动了就该接着往下试"③ 朝城推进"，或者干脆原地等。
+   */
+  if (!c.unit.moved) {
+    for (const spot of spotsOf(c)) {
+      for (const { city } of enemyCitiesByDistance(c)) {
+        if (!canHitCityHere(c, spot, city)) continue;
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: c.unit.id, x: spot.x, y: spot.y } as Action,
+              { type: 'SIEGE', unitId: c.unit.id, cityId: city.id } as Action,
+            ],
+            reason: '走过去砸城',
+          },
+        };
+      }
     }
   }
 
@@ -270,7 +404,11 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
    * 需要"先清外围再打城"的关卡，**别用这个行为**——那正是要玩家/
    * 全局 AI 判断的事（`siege-runner` 是"一根筋往前冲"）。
    */
-  const moves = spotsOf(c);
+  /*
+   * 已经走过这一回合就**不再挪**（同②：`reachableTiles` 会给出身前一圈，
+   * 提了也必被拒）。这时只剩"原地等"——它是来拆城的，拆不着就没别的事可做。
+   */
+  const moves = c.unit.moved ? [] : spotsOf(c);
   const forward = moves
     .map((sp) => ({ sp, score: nearestCityDist(c, sp.x, sp.y) }))
     .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
@@ -298,6 +436,14 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
  * 站在射程 4 的位置，下一步如果要追，也只差一步；站得太远会一直追不上。
  */
 export function kiter(c: UnitAiCtx): UnitAiResult {
+  /*
+   * **看不见任何敌人时朝迷雾深处搜**（2026-12-06）。
+   *
+   * 不加这一条它会往地图角落里退：没敌人时 `nearestFoeDist` 是 `Infinity`，
+   * 下面"往后撤"那段会把所有格子都比一遍，最后挑一个最远的角落。
+   * 那是"后退"逻辑在空局面下的错误延伸——它本来该前进搜索。
+   */
+  if (c.foes.length === 0) return unexploredStep(c, '看不见任何敌人');
   /* ① 能打：挑"打完之后离敌人最近"的位置——这样既打了又尽量贴近战线 */
   const spots = [{ x: c.unit.x, y: c.unit.y, cost: 0 }, ...spotsOf(c)];
   let best: { spot: Spot; target: Unit; foeDist: number } | null = null;
@@ -466,12 +612,24 @@ export function raider(c: UnitAiCtx): UnitAiResult {
   }
 
   /*
-   * ④ 一个经济单位都没有：退化成普通冲锋。
+   * ④ 一个经济单位都没有：**按用户定的顺序退化**（2026-12-06）——
+   *    「向着城市走（城市位置不被迷雾挡住）或向着迷雾深处搜索前进
+   *     （无城市的时候只能这样了）」。
    *
-   * 不这么做的话，经济单位一被清光，这队兵就站在那儿不动了——
-   * 玩家会以为 AI 坏了。往最近的敌人压上去至少还是在打。
+   * 三级退化，缺一级它就会在某处站住不动：
+   *   1. 有敌城 → 朝城走（城的位置不受雾挡，这条永远成立）；
+   *   2. 没敌城、但看得见敌兵 → 追人；
+   *   3. 什么都看不见 → 朝迷雾深处搜。
+   *
+   * 不这么做的话，经济单位一被清光这队兵就站着——玩家会以为 AI 坏了。
    */
-  return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '找不到经济单位，转去追人');
+  if (enemyCitiesByDistance(c).length > 0) {
+    return approach(c, (_s, x, y) => nearestCityDist(c, x, y), '没有经济单位，朝敌城去');
+  }
+  if (c.foes.length > 0) {
+    return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '没有经济单位也没城，转去追人');
+  }
+  return unexploredStep(c, '什么都没看见');
 }
 
 /* ── 注册表 ─────────────────────────────────────────────────────── */

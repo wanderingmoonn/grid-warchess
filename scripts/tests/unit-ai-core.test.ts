@@ -30,6 +30,11 @@ function scene(opts: {
   foes: Array<[string, number, number]>;
   foeCity: [number, number];
   range?: number;
+  move?: number;
+  /** 默认关雾（`fog: false`），测搜索时传 `fog: true` */
+  fog?: boolean;
+  /** 这几个兵先用掉移动力（模拟"这一手已经走过"） */
+  movedTypes?: string[];
 }) {
   const raw = {
     id: 'level:core-ai-test',
@@ -46,7 +51,7 @@ function scene(opts: {
       citiesB: [{ x: 1, y: 1 }],
     },
     seats: { count: 2, ai: ['B'] },
-    setup: { startEra: 2, firstSide: 'B', fog: false },
+    setup: { startEra: 2, firstSide: 'B', fog: opts.fog === true },
     units: {
       probe: {
         id: 'probe',
@@ -60,7 +65,8 @@ function scene(opts: {
         armor: 2,
         maxHp: 30,
         range: opts.range ?? 1,
-        vision: 8,
+        vision: opts.fog ? 3 : 8,
+        move: opts.move ?? 3,
       },
     },
     deploy: {
@@ -72,11 +78,15 @@ function scene(opts: {
   const v = validateLevel(raw);
   assert.ok(v.ok, `测试局该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
   const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: unknown }).level }, 1);
-  const view = playerView(s, 'B');
-  const probe = view.state.units.find((u: { type: string }) => u.type === 'probe');
-  const foes = view.state.units.filter((u: { owner: string }) => u.owner === 'A');
-  const allies = view.state.units.filter((u: { owner: string }) => u.owner === 'B');
-  return { s, view: view.state, probe, foes, allies, def: s.unitTypes.probe! };
+  if (opts.movedTypes) {
+    for (const u of s.units) if (opts.movedTypes.includes(u.type)) u.moved = true;
+  }
+  const pv = playerView(s, 'B');
+  const view = pv.state;
+  const probe = view.units.find((u: { type: string }) => u.type === 'probe');
+  const foes = view.units.filter((u: { owner: string }) => u.owner === 'A');
+  const allies = view.units.filter((u: { owner: string }) => u.owner === 'B');
+  return { s, view, probe, foes, allies, def: s.unitTypes.probe!, visible: new Set(pv.visible) };
 }
 
 /** 调一个 profile，拿回它的 claim */
@@ -85,6 +95,7 @@ function claimOf(name: string, sc: ReturnType<typeof scene>) {
   assert.ok(fn, `该有 ${name} 这个行为`);
   const r = fn({
     state: sc.view,
+    visible: sc.visible,
     unit: sc.probe,
     def: sc.def,
     api: abilityApi,
@@ -220,6 +231,92 @@ export function run() {
     const sc = scene({ probePos: [8, 8], foes: [['militia', 2, 2]], foeCity: [13, 13] });
     const c = claimOf('core:raider', sc);
     assert.ok(c.actions.length > 0, '没有经济单位也该动起来');
+  });
+
+  test('移动优先：不为路过民兵停下，但走完够得着就顺手打', () => {
+    /*
+     * 用户 2026-12-06 的原话：
+     * 「不能因为路过民兵就不朝着目标移动了，但是如果已经移动过了，
+     *   射程内还有敌兵，那还是要顺手打一下的。」
+     *
+     * 两个断言，缺一个这条纪律就没立住：
+     *   ① **还在走**（位置变了）—— 不被路过的兵按在原地；
+     *   ② **走完顺手打**（动作里有 ATTACK）。
+     */
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 4, 8]], foeCity: [2, 8], move: 3 });
+    for (const name of ['core:chaser', 'core:kiter', 'core:raider']) {
+      const c = claimOf(name, sc);
+      assert.equal(c.actions[0]?.type, 'MOVE', `${name} 该继续朝目标移动，实际 ${describe(c)}`);
+      assert.ok(
+        c.actions.some((a: { type: string }) => a.type === 'ATTACK'),
+        `${name} 走完够得着就该顺手打，实际 ${describe(c)}`,
+      );
+    }
+  });
+
+  test('已经走过了，射程内有人就原地打', () => {
+    /*
+     * 走不动了还提 MOVE 会被规则拒（"该单位本回合已经移动过"），
+     * 白丢一步。这时唯一的正确选择是原地开火。
+     */
+    const sc = scene({
+      probePos: [8, 8],
+      foes: [['militia', 9, 8]],
+      foeCity: [2, 8],
+      movedTypes: ['probe'],
+    });
+    for (const name of ['core:chaser', 'core:kiter', 'core:raider']) {
+      const c = claimOf(name, sc);
+      assert.ok(
+        c.actions.some((a: { type: string }) => a.type === 'ATTACK'),
+        `${name} 走过之后该原地打，实际 ${describe(c)}`,
+      );
+      assert.ok(
+        !c.actions.some((a: { type: string }) => a.type === 'MOVE'),
+        `${name} 走过之后不该再提 MOVE，实际 ${describe(c)}`,
+      );
+    }
+  });
+
+  test('开着雾、看不见任何敌人：朝迷雾深处搜，不站着发呆', () => {
+    /*
+     * 用户 2026-12-06：「视野外的信息应该不知道，然后退化成向着城市走
+     * （城市位置不被迷雾挡住）或者向着迷雾深处搜索前进（无城市的时候只能这样了）」
+     *
+     * 这一条钉的是**没城的情况**（`core:chaser` / `core:kiter` 只认人）：
+     * 看不见人时必须动起来。不动的话玩家会以为 AI 坏了。
+     *
+     * 注意 `c.foes` 本身已经是雾里裁过的那份（`unit-ai-turn.ts` 传的是
+     * `playerView(...).state`），所以这里不会"看见雾外的兵"。
+     */
+    const sc = scene({
+      probePos: [2, 2],
+      foes: [['militia', 14, 14]],
+      foeCity: [14, 1],
+      fog: true,
+    });
+    assert.equal(sc.foes.length, 0, '这个摆法下敌人该在雾外（前提没成立，用例本身失效）');
+    for (const name of ['core:chaser', 'core:kiter']) {
+      const c = claimOf(name, sc);
+      assert.ok(c.actions.length > 0, `${name} 看不见人时该朝雾里走，实际 不动`);
+      assert.equal(c.actions[0]?.type, 'MOVE', `${name} 该移动，实际 ${describe(c)}`);
+      assert.ok((c.reason ?? '').includes('迷雾') || (c.reason ?? '').includes('看不见'),
+        `${name} 的理由该说明是"看不见"，实际：${c.reason}`);
+    }
+  });
+
+  test('开着雾、看不见敌人但有城：朝城走（城的位置不受雾挡）', () => {
+    const sc = scene({
+      probePos: [2, 2],
+      foes: [['militia', 14, 14]],
+      foeCity: [12, 2],
+      fog: true,
+    });
+    for (const name of ['core:siege-runner', 'core:raider']) {
+      const c = claimOf(name, sc);
+      assert.equal(c.actions[0]?.type, 'MOVE', `${name} 该朝城走，实际 ${describe(c)}`);
+      assert.ok(c.actions[0].x! > 2, `${name} 该往城那边（东）走，实际 ${describe(c)}`);
+    }
   });
 
   test('不写 aiProfile 的兵完全不受影响（默认值纪律）', () => {
