@@ -782,6 +782,14 @@ let lastTurnPlayer: PlayerId | null = null;
  */
 let settledNotified = false;
 /**
+ * 这一局的战报卡**自动弹过没有**（2026-12-06）。
+ *
+ * 为什么要单独一个标志、不复用 `settledNotified`：那个管的是"通关记进度"，
+ * 两者触发条件不同（这个还要求 `winner === me()`）。
+ * 分开记，才不会因为改动了其中一个把另一个带坏。
+ */
+let autoCardShown = false;
+/**
  * 这一局有没有人动过（2026-12-05 步 7）。
  *
  * `false` 只代表"从建局到现在一个动作都没成功执行过"——那才是真正的新局。
@@ -1782,12 +1790,23 @@ function render(): void {
   }
 
   /*
-   * 打完了：告诉玩家产出在哪。
+   * 打完了：**自动弹战报卡**（2026-12-06 改）。
    *
-   * 光有一张卡没人知道要点——按钮在右侧面板里，而终局那一刻大家的视线在棋盘上。
-   * 只提示一次（`settledNotified`），不自动弹卡：自动弹会挡住最后一眼局面，
-   * 而"刚打完"正是最想看清残局的时候。
-   * 复盘和教程局不提示：前者不是你的对局，后者有自己的收尾。
+   * 用户原话：「每打完一关还要自己点生成战报卡然后点回到路线图太麻烦，
+   * 感觉胜利的时候直接自动生成战报卡就行了。」
+   *
+   * 原来是"只 toast 提示、不自动弹"，理由是"自动弹会挡住最后一眼残局"。
+   * 那个顾虑是真的，但**代价不对等**：
+   *   · 不弹 → 玩家得自己找到右侧面板里那个按钮（很多人根本没找到），
+   *     然后还要再点一次「回路线图」，两下都要找；
+   *   · 弹了 → 最多挡一下残局，**关掉就看得到**，而且卡上直接有「回路线图」。
+   *
+   * 所以改成自动弹。用户定的是「全改了，自动弹出就行了」，主线关和自由对局都弹。
+   *
+   * 三个不弹的情况（都和「这是不是你自己刚打完的一局」有关）：
+   *   · `replay !== null`：复盘别人的局，不是你的战果；
+   *   · 教程局：教程有自己的收尾流程，再叠一张卡会打架；
+   *   · **输了**：战报卡写的是"你这一局干了什么"，输了直接给复盘没意义。
    */
   if (state.winner && !settledNotified) {
     settledNotified = true;
@@ -1812,12 +1831,24 @@ function render(): void {
     if (replay === null && state.winner === me()) {
       recordChapterClear();
     }
-    if (replay === null && !tutorial.tutorialOn()) {
-      toast('这局打完了——右侧「战报卡」能存成图片');
+    /*
+     * 自动弹战报卡。条件判断和置标志**放在同一个 if 里**，不提前算：
+     * 提前算的话，"算出来 true 但没走到这一步"（比如以后有人在中间加了 early return）
+     * 会让 `autoCardShown` 白白置成 true —— 那一整局就再也不会弹了。
+     */
+    if (
+      state.winner === me() &&
+      replay === null &&
+      !tutorial.tutorialOn() &&
+      !autoCardShown
+    ) {
+      autoCardShown = true;
+      openBattleCardFlow();
     }
   } else if (!state.winner) {
     // 换局 / 读档 / 撤销回到中局：标志要跟着回去，否则下一局打完了不再提示
     settledNotified = false;
+    autoCardShown = false;
   }
 
   /*
