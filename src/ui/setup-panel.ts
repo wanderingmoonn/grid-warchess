@@ -1839,7 +1839,51 @@ export function openSetupPanel(
         const gapY = 20;
         const step = nodeW + gapX;
 
-        type Seg = { fromCol: number; fromRow: number; toCol: number; toRow: number };
+        /*
+         * ── 每列内部垂直均匀分布（2026-12-06，用户要求）─────────────────
+         *
+         * 原来的问题是：`row` 只是一个序号，同列的分支全往下堆，
+         * 于是**上面挤满一排、下面孤零零一个**，看着像"上面一条主路"。
+         *
+         * 用户的原话：「关卡在容器内上下居中排布」「每列均匀分布垂直居中」。
+         *
+         * 做法：每一列的节点在**全图可用高度**里等距铺开——
+         *   · 该列只有 1 个 → 落在正中（`(H-1)/2`，H=2 时就是 0.5）；
+         *   · 有 n 个 → 首尾贴边、中间等距（`i * (H-1)/(n-1)`）。
+         *
+         * 所以位置不再是整数行号，而是**带小数的行号**（0.5 行很常见）。
+         * grid 表达不了 0.5 行，所以格位改成绝对定位。
+         *
+         * 注意 `H` 用"最大行号 + 1"，跨度是 `H - 1`。第一版写成 `H`，
+         * H=2 且有 3 个节点时算出了 -0.17（越界），验算才发现。
+         */
+        const maxRowIdx = nodes.reduce((m, n) => Math.max(m, n.spot.row), 0);
+        const rowSpan = maxRowIdx; /* = H - 1 */
+        /* 先按列分组，算出每个节点最终落在哪一行（可以是小数） */
+        const byCol = new Map<number, typeof nodes>();
+        for (const n of nodes) {
+          const list = byCol.get(n.spot.col);
+          if (list) list.push(n);
+          else byCol.set(n.spot.col, [n]);
+        }
+        const placeY = new Map<string, number>();
+        for (const [, list] of byCol) {
+          /* 按数据里的 row 排，保证"视觉顺序"和作者写的一致 */
+          const sorted = [...list].sort((a, b) => a.spot.row - b.spot.row);
+          const n = sorted.length;
+          sorted.forEach((node, i) => {
+            const pos = n === 1 ? rowSpan / 2 : (i * rowSpan) / (n - 1);
+            placeY.set(node.node.id, pos);
+          });
+        }
+        /** 某节点最终落在第几行（小数） */
+        const rowAt = (id: string, fallback: number): number => placeY.get(id) ?? fallback;
+
+        /*
+         * 线段存**节点 id** 而不是行列号：行号要等"每列均匀分布"算完才知道
+         * （见上面 `placeY`），拿 id 存着、渲染时再查最省事。
+         */
+        type Seg = { fromId: string; toId: string };
         const segs: Seg[] = [];
         const seenSeg = new Set<string>();
         /*
@@ -1876,10 +1920,10 @@ export function openSetupPanel(
           for (const upId of ups) {
             const up = byId.get(upId);
             if (!up) continue;
-            const key = `${up.spot.col},${up.spot.row}->${n.spot.col},${n.spot.row}`;
+            const key = `${up.node.id}->${n.node.id}`;
             if (seenSeg.has(key)) continue;
             seenSeg.add(key);
-            segs.push({ fromCol: up.spot.col, fromRow: up.spot.row, toCol: n.spot.col, toRow: n.spot.row });
+            segs.push({ fromId: up.node.id, toId: n.node.id });
           }
         }
 
@@ -1910,14 +1954,25 @@ export function openSetupPanel(
          *     看起来就是"一条粗线分出去"，正是分叉该有的样子；
          *   · 相邻列时 `x1` 正好在两卡片中间（半个间隙处），最短最好看。
          */
-        const paths = segs.map((seg) => {
-          const y0 = seg.fromRow * (rowH + gapY) + rowH / 2;
-          const y1 = seg.toRow * (rowH + gapY) + rowH / 2;
-          const x0 = seg.fromCol * step + nodeW;
-          const x2 = seg.toCol * step;
-          const x1 = x0 + gapX / 2;
-          return { x0, y0, x1, y1, x2 };
-        });
+        /*
+         * `y` 用**均匀分布之后**的行号（可能是 0.5 这种小数），
+         * 不是数据里那个整数 `row`——否则线会连到"数据说的地方"
+         * 而不是"卡片实际在的地方"。
+         */
+        const yOfRow = (r: number): number => r * (rowH + gapY) + rowH / 2;
+        const paths = segs
+          .map((seg) => {
+            const fromNode = byId.get(seg.fromId);
+            const toNode = byId.get(seg.toId);
+            if (!fromNode || !toNode) return null;
+            const y0 = yOfRow(rowAt(seg.fromId, fromNode.spot.row));
+            const y1 = yOfRow(rowAt(seg.toId, toNode.spot.row));
+            const x0 = fromNode.spot.col * step + nodeW;
+            const x2 = toNode.spot.col * step;
+            const x1 = x0 + gapX / 2;
+            return { x0, y0, x1, y1, x2 };
+          })
+          .filter((p): p is NonNullable<typeof p> => p !== null);
 
         /*
          * 一条折线画成一整块 SVG（一格里放一条 polyline）。
@@ -1964,7 +2019,17 @@ export function openSetupPanel(
           })
           .join('');
 
-        return `<div class="chapter-map" style="--cols:${cols}">
+        /*
+         * 容器尺寸要**自己算出来**：格位全是绝对定位，撑不开父元素。
+         *   · 宽 = 最后一列的右边（`(cols-1)*step + nodeW`）
+         *   · 高 = 最后一行卡片的下边（`rowSpan*(rowH+gapY) + rowH`）
+         *
+         * 高用 `rowSpan`（= 最大行号）而不是"节点系数"：均匀分布不会超出
+         * 原始行号范围（验算过），所以这个值就是真实高度。
+         */
+        const mapW = (cols - 1) * step + nodeW;
+        const mapH = rowSpan * (rowH + gapY) + rowH;
+        return `<div class="chapter-map" style="--cols:${cols};width:${mapW}px;height:${mapH}px">
           <div class="chapter-wires" aria-hidden="true">${wires}</div>
           ${nodes
             .map((n) => {
@@ -1972,7 +2037,13 @@ export function openSetupPanel(
                * 底部挂一个小圆点：明确"从这一关分出去"（用户 2026-12-06 提的：
                * "玩家看不出来是哪一关分叉的"）。只给**有分支出去**的节点挂。
                */
-              return `<div class="chapter-slot" style="grid-column:${n.spot.col + 1};grid-row:${n.spot.row + 1}">
+              /*
+               * 绝对定位而不是 `grid-row`：均匀分布之后行号带小数（0.5），
+               * grid 表达不了。`top` 用同一套公式现算。
+               */
+              const top = rowAt(n.node.id, n.spot.row) * (rowH + gapY);
+              return `<div class="chapter-slot"
+                style="left:${n.spot.col * step}px;top:${top.toFixed(1)}px">
                 ${chapterNode(n, chapter)}
               </div>`;
             })
@@ -2393,16 +2464,64 @@ export function openSetupPanel(
         mask.querySelector('.modal')?.classList.add('no-enter');
       }
 
-      // 把滚动位置与焦点搬回重绘前的状态
-      const nextBody = mask.querySelector<HTMLElement>('.modal-body');
-      if (nextBody) {
-        nextBody.scrollTop = prevScrollTop;
-        nextBody.scrollLeft = prevScrollLeft;
+      /*
+       * 把滚动位置与焦点搬回重绘前的状态。
+       *
+       * ── 为什么要等一帧（2026-12-06，用户反复报的"点关卡滚动条弹回左边"）──
+       *
+       * 原来是 `mask.innerHTML = ...` 之后**立刻**设 `scrollLeft`。
+       * 那一刻浏览器还没做布局：新插进来的路线图 `scrollWidth` 还是 0，
+       * 于是把 `scrollLeft = 300` 夹成 0 —— 值就这么被丢掉了。
+       *
+       * 之前几轮一直没查出来，是因为 **jsdom 不做布局**：`scrollWidth`
+       * 恒为 0、`scrollLeft` 设多少读多少，测试里永远是"对的"。
+       * 只有真浏览器会夹。
+       *
+       * 修法：设两次。
+       *   · 第一次**同步**设——大多数重绘在同一个任务里就完成了布局，
+       *     这一次就够，而且不会闪；
+       *   · 第二次放进 `requestAnimationFrame`——贴图、字体这类
+       *     异步撑开宽度的东西布局完再补一次，兜住"第一帧宽度还不够"的情况。
+       *     补的时候再读一次当前值：用户可能已经自己拖动过了，
+       *     那就别把他的操作擦掉。
+       */
+      const restoreScroll = () => {
+        const body = mask.querySelector<HTMLElement>('.modal-body');
+        if (body) {
+          /*
+           * 直接写。浏览器自己会把超出的值夹到"实际能滚到的最远处"，
+           * 那是最合理的降级（内容变短了，就滚到新的底部）。
+           *
+           * 第一版在这里加了 `scrollWidth >= clientWidth + prev` 的守卫，
+           * 想"只在确实能滚那么远时才写"——但**在没做布局的环境里
+           * （jsdom）这两个值都是 0**，守卫永远不成立，位置一次都没恢复。
+           * 那就是从"可能被夹"变成了"一定不写"，更糟。
+           */
+          body.scrollLeft = prevScrollLeft;
+          body.scrollTop = prevScrollTop;
+        }
+        const pool = mask.querySelector<HTMLElement>('.pool-body');
+        if (pool) pool.scrollTop = prevPoolScroll;
+        const drawer = mask.querySelector<HTMLElement>('.exp-drawer-body');
+        if (drawer) drawer.scrollTop = prevDrawerScroll;
+      };
+      restoreScroll();
+      /*
+       * 一帧之后再补一次。用 `requestAnimationFrame` 而不是 `setTimeout`：
+       * 它保证在布局之后、绘制之前跑，写在里面的滚动位置不会闪。
+       *
+       * 补的时候**先看用户有没有自己动过**——动过就不覆盖，
+       * 否则"点完关卡马上拖滚动条"会被这次补写拉回去。
+       */
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
+      if (raf) {
+        const bodyNow = mask.querySelector<HTMLElement>('.modal-body');
+        const userLeft = bodyNow?.scrollLeft ?? 0;
+        const userMoved = Math.abs(userLeft - prevScrollLeft) > 2;
+        raf(() => {
+          if (!userMoved) restoreScroll();
+        });
       }
-      const nextPool = mask.querySelector<HTMLElement>('.pool-body');
-      if (nextPool) nextPool.scrollTop = prevPoolScroll;
-      const nextDrawer = mask.querySelector<HTMLElement>('.exp-drawer-body');
-      if (nextDrawer) nextDrawer.scrollTop = prevDrawerScroll;
       if (prevFocus) {
         mask.querySelector<HTMLElement>(prevFocus)?.focus({ preventScroll: true });
       }

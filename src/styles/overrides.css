@@ -2659,6 +2659,7 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
  *   · 有几层分支就高几倍    → grid-auto-rows，行数自动等于最大 row+1
  */
 .chapter-map {
+  /* 高度由渲染层算好写进 inline style（行数可能带小数，算不准就让内容撑） */
   --node-w: 100px;
   /* 2026-12-06 翻倍：16 → 32。原来折线和卡片挤在一起（用户说线和关卡重合了） */
   --col-gap: 32px;
@@ -2667,12 +2668,15 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
   /* 列步长：一格卡片的宽度 + 列间隙。连线端点全按它算 */
   --step: calc(var(--node-w) + var(--col-gap));
 
+  /*
+   * 改成**绝对定位的舞台**（2026-12-06）：每个格位由渲染层给 left/top。
+   *
+   * 为什么不再用 grid：每列均匀分布之后，行号会出现 0.5 这种值
+   * （该列只有 1 个节点时它居中在两行之间），grid 的行是整数格，
+   * 表达不了半行。绝对定位可以。
+   */
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(var(--cols, 1), var(--node-w));
-  grid-auto-rows: var(--row-h);
-  column-gap: var(--col-gap);
-  row-gap: var(--gap-y);
+  display: block;
   /*
    * 横向滚动：关卡多了整片会变宽，让它滚而不是折行。
    * 折行会把同一层拆散，那就又回到"对不齐"的老问题了。
@@ -2733,15 +2737,12 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
 
 /* ── 格位 ────────────────────────────────────────────────────────── */
 .chapter-slot {
-  position: relative;
+  position: absolute;
   z-index: 1;
   display: flex;
-  /*
-   * **撑满整行**：卡片底边必须正好落在行的底边上，连线才接得上。
-   * 不撑满的话卡片只有 ~130px、行高 150px，底下空 20px，
-   * 而连线从"行底"开始画——看上去就是竖线悬在半空（2026-12-06 截图就是这个）。
-   */
-  height: 100%;
+  /* 宽高固定：连线端点是按这两个值算的，不能让它被内容撑变 */
+  width: var(--node-w);
+  height: var(--row-h);
 }
 
 

@@ -11560,27 +11560,41 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
     const slots = [...mainBlock.querySelectorAll('.chapter-slot')] as HTMLElement[];
     assert.ok(slots.length >= 7, `主线该有至少 7 个格位，实际 ${slots.length}`);
 
-    /* ① 每关的列号：拿它来验"对齐"和"分支在下一行" */
-    const at = new Map<string, { col: number; row: number }>();
+    /*
+     * ① 位置：现在格位是**绝对定位**（`left/top` 是像素），不再是 `grid-row`。
+     *
+     * 为什么要改成绝对定位：每列均匀分布之后行号会出现 0.5
+     * （该列只有 1 个节点时它居中），grid 的行是整数格，表达不了半行。
+     *
+     * 验算用的常量：`--node-w` 100、`--col-gap` 32 → 步长 132；
+     * `--row-h` 124、`--gap-y` 20 → 行距 144。
+     *
+     * 主线 7 关分两"层"（rowSpan = 1）。按均匀分布：
+     *   · col3 有 2 个节点（「夺回城关」row0 +「守住城门」row1）
+     *     → 首尾贴边，落 0 和 1 → top 0 / 144
+     *   · 其他列各 1 个 → 居中 = 0.5 → top 72
+     */
+    const at = new Map<string, { col: number; top: number }>();
     for (const slot of slots) {
       const name = (slot.querySelector('.chapter-node b')?.textContent ?? '').trim();
       at.set(name, {
-        col: Number(slot.style.gridColumn.split('/')[0]) || 0,
-        row: Number(slot.style.gridRow) || 0,
+        col: parseFloat(slot.style.left || '0'),
+        top: parseFloat(slot.style.top || '0'),
       });
     }
-
-    /* 「守住渡口」「别硬拼」「来路不明的人」都在第 1 行，列号递增 */
-    assert.equal(at.get('守住渡口')?.row, 1, '主线第一关该在第一行');
-    assert.equal(at.get('来路不明的人')?.col, 3, '「来路不明的人」该在第 3 列');
-    /* ★ 分叉：两条岔路在同一列、相邻两行 */
-    assert.equal(at.get('夺回城关')?.col, 4, '「夺回城关」该在第 4 列');
-    assert.equal(at.get('守住城门')?.col, 4, '「守住城门」该和「夺回城关」同列（并排的两个选择）');
-    assert.equal(at.get('夺回城关')?.row, 1, '「夺回城关」在第 1 行');
-    assert.equal(at.get('守住城门')?.row, 2, '「守住城门」在第 2 行（分支）');
-    /* 汇合：两座城回到第 1 行、第 5 列 */
-    assert.equal(at.get('两座城')?.col, 5, '「两座城」该在第 5 列');
-    assert.equal(at.get('两座城')?.row, 1, '「两座城」该在第 1 行（汇合回主线）');
+    const STEP = 132;
+    assert.equal(at.get('守住渡口')?.col, 0, '「守住渡口」该在第 0 列');
+    assert.equal(at.get('来路不明的人')?.col, 2 * STEP, '「来路不明的人」该在第 2 列（264px）');
+    /* ★ 分叉：两条岔路在**同一列**、**上下分开** */
+    assert.equal(at.get('夺回城关')?.col, 3 * STEP, '「夺回城关」该在第 3 列（396px）');
+    assert.equal(at.get('守住城门')?.col, 3 * STEP, '「守住城门」该和「夺回城关」同列（并排的两个选择）');
+    assert.equal(at.get('夺回城关')?.top, 0, '「夺回城关」落在这一列的上端');
+    assert.equal(at.get('守住城门')?.top, 144, '「守住城门」落在这一列的下端（行距 144）');
+    /* ★ 每列均匀分布：只有 1 个节点的列居中 */
+    assert.equal(at.get('守住渡口')?.top, 72, '只有 1 个节点的列该竖直居中（0.5 行 = 72px）');
+    /* 汇合回主线：第 5 列，居中 */
+    assert.equal(at.get('两座城')?.col, 4 * STEP, '「两座城」该在第 4 列（528px）');
+    assert.equal(at.get('两座城')?.top, 72, '「两座城」居中');
 
     /* ③ 连线：分叉处该有，而且从第 3 列连到第 4 列 */
     const wires = [...mainBlock.querySelectorAll('.chapter-wire')] as HTMLElement[];
@@ -11625,18 +11639,32 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
     );
     /*
      * 两种线都该有：
-     *   · **同行直连** → 2 个点（一条直线，"一关接一关"）；
-     *   · **跨行（分叉/汇合）** → 4 个点（右中 → 拐 → 拐 → 左中）。
+     *   · **同一高度**的两关 → 2 个点（一条直线，"一关接一关"）；
+     *   · **高度不同**（分叉 / 汇合）→ 4 个点（右中 → 拐 → 拐 → 左中）。
      *
-     * 只断"有一条 4 点折线"不够——那会让同行直连退化也看不出来；
-     * 只断"有 2 点直线"也不够——那分叉就没了。两个都要。
+     * 均匀分布之后各是几条，一条一条数得清（行号：col3 的两个落 0 和 1，
+     * 其余列居中落 0.5）：
+     *
+     *   守住渡口(0.5) → 别硬拼(0.5)        直线
+     *   别硬拼(0.5)   → 来路不明的人(0.5)  直线
+     *   来路不明的人(0.5) → 夺回城关(0)     折线  ← 分叉
+     *   来路不明的人(0.5) → 守住城门(1)     折线  ← 分叉
+     *   夺回城关(0)   → 两座城(0.5)        折线  ← 汇合
+     *   守住城门(1)   → 两座城(0.5)        折线  ← 汇合
+     *   两座城(0.5)   → 他们的大本营(0.5)  直线
+     *
+     * 所以 3 条直线 + 4 条折线。
+     *
+     * ★ 注意别按"直觉"猜：均匀分布之前是 5 直线 + 2 折线，
+     *   之后变成 3 + 4——因为分支两侧的那几段都跨行了。数字变了是正常的。
      */
     const polys = [...mainBlock.querySelectorAll('.chapter-wire-line')].map(
       (p) => (p.getAttribute('points') ?? '').trim().split(/\s+/),
     );
     const count = (n: number) => polys.filter((pts) => pts.length === n).length;
-    assert.equal(count(2), 5, `同行直连该有 5 条（2 点直线），实际 ${count(2)} 条：${polys.map((p) => p.length).join(' / ')}`);
-    assert.equal(count(4), 2, `跨行该有 2 条（4 点折线：分叉 1、汇合 1），实际 ${count(4)} 条`);
+    assert.equal(count(2), 3, `直线该有 3 条，实际 ${count(2)} 条：${polys.map((p) => p.length).join(' / ')}`);
+    assert.equal(count(4), 4, `折线该有 4 条（分叉 2 + 汇合 2），实际 ${count(4)} 条`);
+    assert.equal(polys.length, 7, `一共该有 7 条线，实际 ${polys.length} 条`);
     /* 分叉小圆点按用户要求去掉了 */
     assert.equal(
       mainBlock.querySelectorAll('.chapter-fork-dot').length,
