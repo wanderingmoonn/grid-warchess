@@ -11685,6 +11685,59 @@ check('折起「支线」：那一组关消失，再点一次回来', () => {
   assert.ok(doc.querySelectorAll('[data-fold="side"] ~ .side-chapter').length > 0, '再点一次应该展开');
 });
 
+await checkAsync('章节折叠状态：关掉面板再打开，还是刚才那样', async () => {
+  /*
+   * 2026-12-06 用户提的：章节的折叠状态也该记住。
+   *
+   * 这里只验一件事，但必须验**跨面板**：在同一个面板里点开收起，靠的是闭包变量，
+   * 本来就成立；真正要看的是"关掉再开还是不是这样"。
+   *
+   * 存的是"收起来的那几章"，所以断言也看那份名单，不猜内部结构。
+   */
+  const storedFolded = (): string[] => {
+    const raw = doc.defaultView!.localStorage.getItem('warchess.setup.folded-chapters:v1');
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  };
+  const openViaHotkey = async () => {
+    doc.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'n', altKey: true, bubbles: true }));
+    for (let i = 0; i < 40 && !doc.querySelector('.start-panel'); i += 1) await wait(20);
+    return wait(20);
+  };
+  const sideSections = () => doc.querySelectorAll('[data-fold="side"] ~ .side-chapter').length;
+
+  // 清干净：上一段可能在面板里翻过
+  while (doc.querySelector('.modal-mask')) {
+    doc.querySelector<HTMLElement>('.modal-mask [data-act="cancel"]')?.click();
+    await wait(20);
+  }
+  doc.defaultView!.localStorage.removeItem('warchess.setup.folded-chapters:v1');
+
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+  assert.ok(sideSections() > 0, '刚打开时支线应该是展开的');
+  click('[data-fold="side"]');
+  assert.equal(sideSections(), 0, '点一下应该收起');
+  assert.deepEqual(storedFolded(), ['side'], `收起的章该被记账，实际 ${JSON.stringify(storedFolded())}`);
+
+  // 关掉再开：还是收着的
+  click('[data-act="cancel"]');
+  await wait(30);
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+  assert.equal(sideSections(), 0, '重新打开面板，支线应该还是收着的');
+
+  // 再展开：记录跟着更新
+  click('[data-fold="side"]');
+  assert.ok(sideSections() > 0, '再点一次应该展开');
+  assert.deepEqual(storedFolded(), [], `展开之后名单该清空，实际 ${JSON.stringify(storedFolded())}`);
+
+  // 收尾：把面板关掉再重开停在关卡栏，后面的用例照着这份状态写
+  click('[data-act="cancel"]');
+  await wait(30);
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+});
+
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {
   click('[data-tab="editor"]');
   const ids = [...doc.querySelectorAll<HTMLElement>('[data-level]')].map((el) => el.dataset.level);

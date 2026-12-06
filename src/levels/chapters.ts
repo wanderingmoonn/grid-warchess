@@ -40,7 +40,7 @@ import type { Chapter } from '../core/chapter.ts';
 const tutorial: Chapter = {
   id: 'tutorial',
   title: '新手教学',
-  brief: '从选兵到看收入，四关走完就能自己开一局。',
+  brief: '基础操作教学。',
   kind: 'tutorial',
   order: 0,
   nodes: [

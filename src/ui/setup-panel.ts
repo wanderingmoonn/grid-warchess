@@ -150,6 +150,50 @@ function saveLastTab(tab: SetupTab): void {
   }
 }
 
+/**
+ * 关卡栏里被收起来的那几章（2026-12-06）。
+ *
+ * 存的是**章 id 数组**，不是 `{章: 展开?}`。理由：
+ *   · 以后加新章，"没在名单里"就默认展开——玩家不会因为一份老记录里没它，
+ *     而看不到刚做完的那一章；
+ *   · 名单天然只有几项，写坏了也只是"多展开一章"，不丢内容。
+ *
+ * 读不懂就当一条也没收（全部展开），和上面两个偏好一个态度：宁可回到默认，
+ * 不因为一份坏数据让关卡页打不开。
+ */
+const FOLDED_KEY = 'warchess.setup.folded-chapters:v1';
+
+function loadFoldedChapters(): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  let raw: string | null | undefined;
+  try {
+    raw = tabStorage()?.getItem(FOLDED_KEY);
+  } catch {
+    return out;
+  }
+  if (!raw) return out;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return out;
+  }
+  if (!Array.isArray(parsed)) return out;
+  for (const id of parsed) {
+    if (typeof id === 'string' && id) out[id] = false;
+  }
+  return out;
+}
+
+function saveFoldedChapters(folded: Record<string, boolean>): void {
+  const shut = Object.keys(folded).filter((id) => folded[id] === false);
+  try {
+    tabStorage()?.setItem(FOLDED_KEY, JSON.stringify(shut));
+  } catch {
+    /* 存不了就这次有效，下次全展开 */
+  }
+}
+
 function loadRecordPref(): boolean | null {
   try {
     const raw = localStorage.getItem(RECORD_PREF_KEY);
@@ -495,8 +539,14 @@ export function openSetupPanel(
      * 为什么放在这里而不是用原生 `<details>`：面板每次点一下都会整块重绘，
      * `<details>` 的展开状态在重绘时会被重置（玩家点一张关，分组就自己收起来）。
      * 所以状态得和 `tab` 一样活在这个渲染闭包里。
+     *
+     * **2026-12-06 起跨次打开也记住**：关掉面板、下次再开，还是同样的展开状态。
+     * 和页签落点（`LAST_TAB_KEY`）不同，这个**点了就存**——折叠本身没有副作用，
+     * 玩家把它收起来就是在表达"这一章我现在不想看"，不存在"翻着看看"的误记问题。
+     * 存的是"收起来的那几章"而不是"展开的那几章"：以后加新章，新章默认展开，
+     * 不会因为老存档里没它而被当成收起。
      */
-    const folded: Record<string, boolean> = {};
+    const folded: Record<string, boolean> = loadFoldedChapters();
     /**
      * 这套面板是不是已经自动拉过一次云端关卡（2026-11-16）。
      *
@@ -2176,6 +2226,8 @@ export function openSetupPanel(
          * 后者在 undefined 上取反会得到 true，第一次点反而"展开"一次，看起来没反应。
          */
         folded[key] = !(folded[key] ?? true);
+        // 折叠本身没有副作用，点了就记（和页签落点不同，那个只记"真的开局"那次）
+        saveFoldedChapters(folded);
         paint();
         return;
       }
