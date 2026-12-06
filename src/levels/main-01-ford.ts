@@ -73,7 +73,28 @@ export const mainFord: LevelDef = {
   setup: { startEra: 1, firstSide: 'A' },
   deploy: {
     A: [{ type: 'militia', x: 2, y: 4 }, { type: 'archer', x: 4, y: 5 }],
-    B: [{ type: 'militia', x: 3, y: 2 }, { type: 'militia', x: 3, y: 1 }],
+    /*
+     * ── 敌方单兵 AI（2026-12-06）────────────────────────────────────
+     *
+     * 用户实机发现：「这 2 关的敌方单位疑似没有单兵 AI……不然总是发呆」。
+     *
+     * 确实如此：这两关是 2026-12-05 **从新手教程搬过来的**，教程里敌方走子
+     * 是**教程自己用定时器一步一步替它走的**（`tutorial-supply-run.ts` 那种），
+     * 所以关卡数据里从来不需要 `aiProfile`。搬到主线之后那套定时器没有了，
+     * 敌人只剩"席位级 AI"——它管的是"造兵/升级/打谁"，管不到"单个兵怎么走"，
+     * 于是兵就杵在原地。
+     *
+     * 现在按我们自己的四个通用行为配：
+     *   · 这一关是**纯遭遇战、没有城**，所以不能用 `siege-runner`
+     *     （它的目标是"最近的敌方城"，没城就无处可去）；
+     *   · 用 `core:chaser`：追最近的敌人，进射程就打，看不见就朝雾里搜。
+     *   · `aiAutonomy: 1` = 完全交给单兵 AI，席位级 AI 不再插手它的走位
+     *     （和第二章「守住城门」的写法一致）。
+     */
+    B: [
+      { type: 'militia', x: 3, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'militia', x: 3, y: 1, aiProfile: 'core:chaser', aiAutonomy: 1 },
+    ],
   },
   /*
    * 赢法照旧：把那个弓手打掉（`B` 赢的条件反过来看，就是玩家要保的）。

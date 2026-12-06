@@ -11515,7 +11515,7 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
   }
 
   /*
-   * 主线章：2026-12-05 起**真的有内容了**（从新手教程搬来的「守住渡口」和「别硬拼」）。
+   * 主线章：2026-12-05 起**真的有内容了**（从新手教程搬来的「渡口」和「别硬拼」）。
    * 原来这条断言的是"主线空着时要说明为什么"，现在改成验那两关真的画出来了。
    */
   const mainBlock = body.querySelector<HTMLElement>('[data-chapter="main"]');
@@ -11527,7 +11527,13 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
    * 没打过任何主线关时：第 1 关能点（有 `data-level`），第 2 关锁着（只有文字）。
    */
   const mainText = mainBlock.textContent ?? '';
-  assert.ok(mainText.includes('守住渡口'), '主线第 1 关应该是「守住渡口」');
+  /*
+   * 名字只有一个来源＝关卡文件的 `name`（2026-12-06）。
+   * 用户的截图里卡片写「渡口」、底部写「渡口」——那是节点 title
+   * 覆盖了关卡名。现在节点不写 title 了，两处都跟着关卡名走。
+   */
+  assert.ok(mainText.includes('渡口'), '主线第 1 关应该是「渡口」');
+  assert.ok(!mainText.includes('守住渡口'), '不该再有「守住渡口」这个旧名字');
   assert.ok(mainText.includes('别硬拼'), '主线第 2 关应该是「别硬拼」');
   assert.ok(!mainText.includes('还没写完'), '主线有内容了，不该再说"还没写完"');
   /*
@@ -11583,7 +11589,7 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
       });
     }
     const STEP = 132;
-    assert.equal(at.get('守住渡口')?.col, 0, '「守住渡口」该在第 0 列');
+    assert.equal(at.get('渡口')?.col, 0, '「渡口」该在第 0 列');
     assert.equal(at.get('来路不明的人')?.col, 2 * STEP, '「来路不明的人」该在第 2 列（264px）');
     /* ★ 分叉：两条岔路在**同一列**、**上下分开** */
     assert.equal(at.get('夺回城关')?.col, 3 * STEP, '「夺回城关」该在第 3 列（396px）');
@@ -11591,7 +11597,7 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
     assert.equal(at.get('夺回城关')?.top, 0, '「夺回城关」落在这一列的上端');
     assert.equal(at.get('守住城门')?.top, 144, '「守住城门」落在这一列的下端（行距 144）');
     /* ★ 每列均匀分布：只有 1 个节点的列居中 */
-    assert.equal(at.get('守住渡口')?.top, 72, '只有 1 个节点的列该竖直居中（0.5 行 = 72px）');
+    assert.equal(at.get('渡口')?.top, 72, '只有 1 个节点的列该竖直居中（0.5 行 = 72px）');
     /* 汇合回主线：第 5 列，居中 */
     assert.equal(at.get('两座城')?.col, 4 * STEP, '「两座城」该在第 4 列（528px）');
     assert.equal(at.get('两座城')?.top, 72, '「两座城」居中');
@@ -11609,7 +11615,7 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
      *
      * 用户 2026-12-06：「相邻有解锁关系的全都连上」。
      * 主线 7 关该有 **7 条**线，一条一条数得清：
-     *   守住渡口→别硬拼、别硬拼→来路不明的人、
+     *   渡口→别硬拼、别硬拼→来路不明的人、
      *   来路不明的人→夺回城关、来路不明的人→守住城门（**分叉 2 条**）、
      *   夺回城关→两座城、守住城门→两座城（**汇合 2 条**）、
      *   两座城→他们的大本营。
@@ -11645,7 +11651,7 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
      * 均匀分布之后各是几条，一条一条数得清（行号：col3 的两个落 0 和 1，
      * 其余列居中落 0.5）：
      *
-     *   守住渡口(0.5) → 别硬拼(0.5)        直线
+     *   渡口(0.5) → 别硬拼(0.5)        直线
      *   别硬拼(0.5)   → 来路不明的人(0.5)  直线
      *   来路不明的人(0.5) → 夺回城关(0)     折线  ← 分叉
      *   来路不明的人(0.5) → 守住城门(1)     折线  ← 分叉
@@ -11674,7 +11680,7 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
   }
   const clickable = [...mainBlock.querySelectorAll('[data-level]')];
   assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
-  assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「守住渡口」');
+  assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「渡口」');
 
   // 支线组里是那两张带卷名的关
   const sideIds = [...body.querySelectorAll<HTMLElement>('[data-fold="side"] ~ .side-chapter [data-level]')].map(

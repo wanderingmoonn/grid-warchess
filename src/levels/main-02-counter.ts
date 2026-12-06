@@ -116,9 +116,21 @@ export const mainCounter: LevelDef = {
      * 左右错开而不是并排：并排的话玩家一个 AOE/一次夹击就能同时打两个，
      * 错开之后必须分兵应付，才逼得出"两个远程兵交替退"。
      */
+    /*
+     * ── 敌方单兵 AI（2026-12-06）────────────────────────────────────
+     *
+     * 同上：这两关是从新手教程搬来的，教程里敌方走子由教程的定时器代劳，
+     * 所以关卡数据里没有 `aiProfile`。搬到主线之后敌人会**站在原地发呆**。
+     *
+     * 骠骑兵是近战冲锋兵，用 `core:chaser`：追最近的敌人。
+     * 这一关没有城，所以 `siege-runner` 用不了（它要找敌方城）。
+     *
+     * 这一关正在"别硬拼"——敌人主动冲过来，才逼得出"退"这个动作。
+     * 敌人不动的版本里，玩家可以慢慢磨，那才是"硬拼能赢"的另一半原因。
+     */
     B: [
-      { type: 'hussar', x: MAIN_COUNTER_GUARD.x, y: MAIN_COUNTER_GUARD.y },
-      { type: 'hussar', x: 6, y: 1 },
+      { type: 'hussar', x: MAIN_COUNTER_GUARD.x, y: MAIN_COUNTER_GUARD.y, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'hussar', x: 6, y: 1, aiProfile: 'core:chaser', aiAutonomy: 1 },
     ],
   },
   /*

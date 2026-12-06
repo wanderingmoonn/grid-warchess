@@ -395,6 +395,103 @@ export function run() {
   });
 
   /*
+   * ★ 关卡名字**只有一个来源**（2026-12-06）。
+   *
+   * 用户截图发现：路线图卡片写「守住渡口」、底部信息栏写「渡口」。
+   * 原因是同一个关卡有两个名字来源：
+   *   · 章节点的 `title`（`chapters.ts`）
+   *   · 关卡自己的 `name`（各关卡文件）
+   * 而界面读的是 `node.title ?? lv.name`——**节点写了 title 就用节点的**，
+   * 关卡改名之后界面上还是旧的。
+   *
+   * 规矩：**名字以关卡文件的 `name` 为准**。节点 `title` 只在
+   * "路线图上想显示更短的叫法"时才写，而且必须是有意为之。
+   *
+   * 这条用例就是防止有人图省事抄一份 title、然后两边慢慢漂开。
+   */
+  test('★ 章节点的 title 不许和关卡名打架（名字只有一个来源）', () => {
+    for (const ch of CHAPTERS) {
+      for (const node of ch.nodes) {
+        if (!node.title) continue; // 不写标题：用关卡名，这是推荐做法
+        const lv = levelById(node.levelId);
+        if (!lv) continue; // 关卡不存在由另一条用例管
+        assert.equal(
+          node.title,
+          lv.name,
+          `章「${ch.title}」节点「${node.id}」的 title 是「${node.title}」，` +
+            `但关卡名是「${lv.name}」——两个名字迟早会对不上。` +
+            `要么删掉 title（用它就跟随关卡名），要么也改关卡名。`,
+        );
+      }
+    }
+  });
+
+  /*
+   * ★ 无城席位的兵**必须配单兵 AI**（2026-12-06）。
+   *
+   * 用户实机发现：「这 2 关的敌方单位疑似没有单兵 AI……不然总是发呆」。
+   *
+   * 原因是这两关 2026-12-05 **从新手教程搬过来**：教程里敌方走子是
+   * 教程自己用定时器一步一步走的，所以关卡数据里从来不需要 `aiProfile`。
+   * 搬到主线之后那套定时器没了，敌人只剩席位级 AI——
+   * 而席位级 AI 管的是"造兵 / 升级 / 打谁"，**管不到单个兵怎么走**。
+   * 无城席位又没有产线，于是兵就杵在原地。
+   *
+   * 所以这条规矩：**`cityless` 里点名、而且由电脑操控的席位**，
+   * 它的每个兵都要写 `aiProfile`。
+   *
+   * 三个限定，缺一不可：
+   *   · `cityless`——有城的席位席位级 AI 能调度，不强行要求；
+   *   · 在 `seats.ai` 里——**玩家自己操控的席位当然不需要**（教程关的 A 席
+   *     就是玩家，第一版没排除它，用例当场红）；
+   *   · 有部署单位。
+   */
+  test('★ 无城席位的兵都配了单兵 AI（不然会发呆）', () => {
+    for (const ch of CHAPTERS) {
+      for (const node of ch.nodes) {
+        const lv = levelById(node.levelId);
+        if (!lv) continue;
+        const cityless = lv.seats?.cityless ?? [];
+        const aiSeats = lv.seats?.ai ?? [];
+        /* 玩家操控的席位不算（教程关的 A 是玩家） */
+        const must = cityless.filter((side) => aiSeats.includes(side));
+        if (must.length === 0) continue;
+        for (const side of must) {
+          const units = lv.deploy?.[side] ?? [];
+          for (const d of units) {
+            assert.ok(
+              d.aiProfile,
+              `关卡「${lv.name}」的 ${side} 席是无城席位，但部署里的 ${d.type} 没写 aiProfile——` +
+                `它没有产线，席位级 AI 也管不到走位，会站着发呆。`,
+            );
+          }
+        }
+        /*
+         * **刷兵事件里也一样**（2026-12-06 加上）。
+         *
+         * 第一版只查了开局部署，后来发现「守住城门」第二波的两个弓手、
+         * 第三波的一个民兵都没写 `aiProfile`——刷出来站着不动，
+         * 玩家看到的是"后两波敌人不还手"。
+         * 开局配了、后面漏了，是很容易犯的错。
+         */
+        for (const ev of lv.events ?? []) {
+          for (const act of ev.do) {
+            if (act.kind !== 'spawn') continue;
+            if (!must.includes(act.owner)) continue;
+            for (const u of act.units) {
+              assert.ok(
+                u.aiProfile,
+                `关卡「${lv.name}」事件「${ev.id}」刷的 ${u.type}（${act.owner} 席，无城）没写 aiProfile——` +
+                  `刷出来会站着发呆。远程兵用 core:kiter，近战用 core:chaser。`,
+              );
+            }
+          }
+        }
+      }
+    }
+  });
+
+  /*
    * 反过来：`level.ts` 登记了但**哪一章都没用**的教程关，也要报出来。
    *
    * 这种"孤儿关卡"不报错，但那之后的关卡加了却没进章，玩家永远看不到它——
