@@ -117,7 +117,7 @@ export const mainCh2Duel: LevelDef = {
    * 这一关故意不把 B 压回青铜：他们必须"抢到了一座好城"，
    * 否则这一关就变成单方面的碾压，玩家感觉不到"他们也在变强"。
    */
-  setup: { startEra: 2, firstSide: 'A', fog: false },
+  setup: { startEra: 2, firstSide: 'A' },
   /*
    * 开局 200 金。升到火器要 360（`ERAS` 表里 era 3 的 `upgradeCost`），
    * 所以其实是"开局+一回合收入"才够——**这是有意的**：
@@ -144,6 +144,17 @@ export const mainCh2Duel: LevelDef = {
       id: 'intro',
       when: { kind: 'turn', at: 1 },
       do: [
+        /*
+         * **把敌方城点亮**（2026-12-06 开雾之后加的）。
+         *
+         * 这一关的目标是"打掉他们的城"，而城在东北角——开着雾看不见它，
+         * 玩家就不知道该往哪走。`turns: -1` = 此后一直可见，
+         * 正好表达"那座城我们早就盯着了"。
+         *
+         * 注意只点亮**城及周围一圈**，不点亮整张地图：
+         * 敌方的兵力部署仍然要玩家自己用视野去探，那才是开雾的意义。
+         */
+        { kind: 'reveal', zone: { x0: 11, y0: 0, x1: 15, y1: 4 }, turns: -1 },
         {
           kind: 'card',
           title: '两座城',

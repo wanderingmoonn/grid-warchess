@@ -51,7 +51,7 @@ export const mainCh2Hold: LevelDef = {
     citiesB: [],
   },
   seats: { count: 2, cityless: ['B'], ai: ['B'] },
-  setup: { startEra: 2, firstSide: 'A', fog: false },
+  setup: { startEra: 2, firstSide: 'A' },
   deploy: {
     /* 守军：两把长枪 + 两把长弓，开局都在城门里 */
     A: [

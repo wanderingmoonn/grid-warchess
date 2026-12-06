@@ -35,6 +35,7 @@ import { levelById, playableLevels, validateLevel } from '../../src/core/level.t
 import type { LevelDef } from '../../src/core/level.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { applyAction } from '../../src/core/rules.ts';
+import { playerView } from '../../src/core/fog.ts';
 
 /** 一个最小的内存版 Storage，形状和浏览器那个一样 */
 function memStorage(seed: Record<string, string> = {}): Storage {
@@ -583,6 +584,52 @@ export function run() {
     const assault = levelById('level:main-ch2-assault')!;
     assert.equal(assault.seats?.cityEra?.B, 1, '夺回城关的敌城该压在青铜');
     assert.equal(assault.setup?.startEra, 2, '玩家该是铁器开局');
+  });
+
+  test('主线第 2 章：五关都开着战争迷雾，而且关键目标单独点亮', () => {
+    /*
+     * 2026-12-06：五关原来都写了 `fog: false`（照抄新手关，教学要同图）。
+     * 主线不是教学——**开雾才让"视野"这个属性有用**。
+     *
+     * `fog` 的语义是"不写 = 开"，所以这里断言 `!== false` 而不是 `=== true`，
+     * 免得以后有人把默认值改了还过。
+     *
+     * 顺带钉住"目标看得见"：开雾之后，攻坚/对峙/大本营这三关的城和首领
+     * 必须在第 1 手就被点亮（`reveal`），否则玩家不知道该往哪打。
+     * 用 `playerView` 真的算一遍可见格，不数事件条数——
+     * 事件写了但 `reveal` 的范围写错，数条数是发现不了的。
+     */
+    const ids = [
+      'level:main-ch2-recon',
+      'level:main-ch2-assault',
+      'level:main-ch2-hold',
+      'level:main-ch2-duel',
+      'level:main-ch2-stronghold',
+    ];
+    /* 这三关有"要打掉的目标"，必须一开始就看得见 */
+    const needVisibleTarget = new Set([
+      'level:main-ch2-assault',
+      'level:main-ch2-duel',
+      'level:main-ch2-stronghold',
+    ]);
+
+    for (const id of ids) {
+      const raw = levelById(id)!;
+      assert.notEqual(raw.setup?.fog, false, `${id} 不该关雾`);
+      const v = validateLevel(raw);
+      assert.ok(v.ok, `${id} 该过校验`);
+      const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+      assert.equal(s.fog, true, `${id} 建局之后该是开雾的`);
+      if (!needVisibleTarget.has(id)) continue;
+      const view = playerView(s, 'A');
+      const vis = new Set(view.visible);
+      const enemyCity = s.cities.find((c) => c.owner === 'B');
+      assert.ok(enemyCity, `${id} 该有敌方城`);
+      assert.ok(
+        vis.has(enemyCity.y * s.w + enemyCity.x),
+        `${id} 的敌方城该一开始就点亮（开着雾看不见目标，玩家就不知道该往哪打）`,
+      );
+    }
   });
 
   test('主线第 2 章：「两座城」升级会刷铁器骑兵，而且每个级别只刷一次', () => {

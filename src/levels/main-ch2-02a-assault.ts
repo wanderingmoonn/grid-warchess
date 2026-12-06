@@ -59,7 +59,7 @@ export const mainCh2Assault: LevelDef = {
    * `setup.startEra` 是双方共用的。不写的话 B 的城也是铁器，这一关的"科技差"就没了。
    */
   seats: { count: 2, cityless: ['A'], ai: ['B'], cityEra: { B: 1 } },
-  setup: { startEra: 2, firstSide: 'A', fog: false },
+  setup: { startEra: 2, firstSide: 'A' },
   deploy: {
     /* 玩家没有城：这一队就是全部的兵 */
     A: [
@@ -71,12 +71,22 @@ export const mainCh2Assault: LevelDef = {
       { type: 'knight', x: 1, y: 9 },
     ],
     /* 守军：民兵顶在前面，弓手在城边 */
+    /*
+     * 守军：一部分守城，一部分前出到城西南的丘陵和树林里。
+     *
+     * 2026-12-06 开雾之后改的：原来五个兵全挤在城边（x8-10, y2-5），
+     * 而城要 `reveal`，于是"开雾"等于没开——整条防线一开始就摊在眼前。
+     * 现在把两个守在城下、三个散到前面去，玩家得推上去才知道前面有几个人。
+     *
+     * 这也是这一关的难度来源：**散开的守军会逐个吃掉你分散的兵**，
+     * 逼你四五个一起压。
+     */
     B: [
       { type: 'militia', x: 8, y: 3 },
-      { type: 'militia', x: 9, y: 4 },
-      { type: 'militia', x: 8, y: 5 },
-      { type: 'archer', x: 10, y: 3 },
       { type: 'archer', x: 9, y: 2 },
+      { type: 'militia', x: 7, y: 6 },
+      { type: 'archer', x: 6, y: 8 },
+      { type: 'militia', x: 9, y: 9 },
     ],
   },
   events: [
@@ -84,6 +94,14 @@ export const mainCh2Assault: LevelDef = {
       id: 'intro',
       when: { kind: 'turn', at: 1 },
       do: [
+        /*
+         * **把城点亮**（2026-12-06 开雾之后加的）。
+         *
+         * 攻坚关的目标就是那座城，看不见就不知道往哪压。只点亮城及周围一圈，
+         * 守军的位置仍然要玩家自己探——这一关的风险本来就是"分散会被逐个吃掉"，
+         * 全都摆出来就没那个风险了。
+         */
+        { kind: 'reveal', zone: { x0: 8, y0: 0, x1: 11, y1: 4 }, turns: -1 },
         {
           kind: 'card',
           title: '夺回城关',
