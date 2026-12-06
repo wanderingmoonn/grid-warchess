@@ -137,15 +137,29 @@ export const mainCh2Stronghold: LevelDef = {
       { type: 'knight', x: 3, y: 1 },
       { type: 'knight', x: 4, y: 4 },
     ],
-    /* 守军围着城转，首领蹲在城北 */
+    /*
+     * 守军围着城转，首领蹲在城北。
+     *
+     * ── 敌方单兵 AI（2026-12-06 补）────────────────────────────────
+     * 这七个**原来一个都没挂 `aiProfile`**，等于全程站着不动——
+     * 玩家说"瞄准 boss 打就行了"，有一半原因在这里：**守军根本不来拦**。
+     *
+     * 挂法：
+     *   · 首领 `harbinger` → `core:chaser`：他本来就是"朝你走过来的那个人"。
+     *   · 近战（矛兵/民兵）→ `core:chaser`。
+     *   · 长弓 → `core:kiter-sniper`：站射程边缘、先掐玩家的远程。
+     *
+     * 首领挂了 `chaser` 之后会主动压上来，这一关就不只是"打一个木桩"了。
+     * （他要不要挪到城下、B 要不要断经济，是另一件事，见关卡设计反馈第 4 条。）
+     */
     B: [
-      { type: 'harbinger', x: 7, y: 6 },
-      { type: 'spearman', x: 9, y: 7 },
-      { type: 'spearman', x: 9, y: 8 },
-      { type: 'longbow', x: 10, y: 7 },
-      { type: 'longbow', x: 10, y: 8 },
-      { type: 'militia', x: 6, y: 9 },
-      { type: 'militia', x: 9, y: 9 },
+      { type: 'harbinger', x: 7, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'spearman', x: 9, y: 7, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'spearman', x: 9, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'longbow', x: 10, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'longbow', x: 10, y: 8, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'militia', x: 6, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'militia', x: 9, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
     ],
   },
   events: [

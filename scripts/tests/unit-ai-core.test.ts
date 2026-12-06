@@ -121,12 +121,107 @@ function describe(claim: { actions: Array<{ type: string; x?: number; y?: number
 export function run() {
   console.log('\n核心单兵行为（core:）');
 
-  test('四种行为都注册了', () => {
+  test('基础四种 + 索敌四种都注册了', () => {
+    /*
+     * 2026-12-06 加的后四种：用户提的「给单兵 ai 设计更丰富的索敌选项」。
+     * 走路和 `chaser` 一样，只有开火时"先打谁"不同。
+     */
     assert.deepEqual(
       Object.keys(CORE_UNIT_AI).sort(),
-      ['core:chaser', 'core:kiter', 'core:raider', 'core:siege-runner'],
-      '四种行为都要在表里',
+      [
+        'core:chaser',
+        'core:finisher',
+        'core:hunter',
+        'core:kiter',
+        'core:kiter-sniper',
+        'core:raider',
+        'core:siege-runner',
+        'core:sniper',
+      ],
+      '八种行为都要在表里',
     );
+  });
+
+  /*
+   * ── 索敌（2026-12-06，用户提的"更丰富的索敌选项"）───────────────
+   *
+   * 用户原话：「敌方 ai 远程兵不会打后排，我觉得可以给单兵 ai 设计一些
+   * 更丰富的索敌选项，比如先打射程远的，先打威胁大的（攻击力强），先打血少的」。
+   *
+   * **验法**：把两个敌人摆在同一片射程里，只差"打谁"。
+   * 如果走得远近不同，验出来的就不是索敌、是走路——那是另一种行为。
+   *
+   * 默认兵种表里挑三个数值清楚的：
+   *   民兵 militia  攻 13 / 血 28 / 射程 1   ← 近战，血多
+   *   弓手 archer   攻 12 / 血 20 / 射程 2   ← 远程，血少
+   *   骑士 knight   攻 17 / 血 40 / 射程 1   ← 近战，攻最高
+   */
+  test('sniper：同样够得着时先打远程，不先啃血多的近战', () => {
+    /* 弓手在 (9,8) 射程 2 够得着；民兵在 (8,9) 也够得着 */
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 8, 9], ['archer', 9, 8]], foeCity: [13, 13] });
+    const c = claimOf('core:sniper', sc);
+    assert.equal(c.actions[c.actions.length - 1].type, 'ATTACK', '该开火');
+    const hit = sc.foes.find((f: { id: string }) => f.id === (c.actions[c.actions.length - 1] as { targetId: string }).targetId);
+    assert.equal(hit?.type, 'archer', `该打弓手（远程），实际打了 ${hit?.type}`);
+  });
+
+  test('sniper：和 chaser 打的人不一样（证明索敌真的生效）', () => {
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 8, 9], ['archer', 9, 8]], foeCity: [13, 13] });
+    const pick = (name: string): string | undefined => {
+      const c = claimOf(name, sc);
+      const last = c.actions[c.actions.length - 1] as { type: string; targetId?: string };
+      return sc.foes.find((f: { id: string }) => f.id === last.targetId)?.type;
+    };
+    /*
+     * 默认（`chaser`）打**血最多的**＝民兵 28 血；
+     * `sniper` 打**远程**＝弓手。两个打同一个人，就说明索敌没接上。
+     */
+    assert.equal(pick('core:chaser'), 'militia', 'chaser 按默认规则打血最多的');
+    assert.equal(pick('core:sniper'), 'archer', 'sniper 该打远程');
+  });
+
+  test('hunter：先打攻击力最高的，**即使它血不是最多的**', () => {
+    /*
+     * 要验"按攻击排"而不是"按血量排"，两个敌人必须**血量和攻击的排序相反**：
+     *   民兵 调成 50 血 / 攻 13   ← 血最多，攻最低
+     *   骑士 40 血 / 攻 17        ← 血少，攻最高
+     * 这样 `chaser`（打血最多）会打民兵，`hunter`（打攻最高）该打骑士。
+     * 两个打同一个人，就说明 hunter 退化成 chaser 了。
+     */
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 8, 9], ['knight', 9, 8]], foeCity: [13, 13] });
+    sc.foes.find((f: { type: string }) => f.type === 'militia')!.hp = 50;
+    const pick = (name: string): string | undefined => {
+      const c = claimOf(name, sc);
+      const last = c.actions[c.actions.length - 1] as { type: string; targetId?: string };
+      return sc.foes.find((f: { id: string }) => f.id === last.targetId)?.type;
+    };
+    assert.equal(pick('core:chaser'), 'militia', '默认打血最多的（民兵 50）');
+    assert.equal(pick('core:hunter'), 'knight', 'hunter 该打攻最高的骑士（17 > 13）');
+  });
+
+  test('finisher：先打残血的', () => {
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 8, 9], ['knight', 9, 8]], foeCity: [13, 13] });
+    /* 把民兵打成残血：3 血 */
+    const weak = sc.foes.find((f: { type: string }) => f.type === 'militia');
+    assert.ok(weak);
+    weak.hp = 3;
+    const c = claimOf('core:finisher', sc);
+    const last = c.actions[c.actions.length - 1] as { type: string; targetId?: string };
+    const hit = sc.foes.find((f: { id: string }) => f.id === last.targetId);
+    assert.equal(hit?.type, 'militia', `该补掉 3 血的民兵，实际打了 ${hit?.type}`);
+  });
+
+  test('finisher 和 chaser 在同一局面下打的人不同', () => {
+    /* 血最多的＝骑士 40；残血的＝民兵 3。两个行为该各打各的 */
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 8, 9], ['knight', 9, 8]], foeCity: [13, 13] });
+    sc.foes.find((f: { type: string }) => f.type === 'militia')!.hp = 3;
+    const pick = (name: string): string | undefined => {
+      const c = claimOf(name, sc);
+      const last = c.actions[c.actions.length - 1] as { type: string; targetId?: string };
+      return sc.foes.find((f: { id: string }) => f.id === last.targetId)?.type;
+    };
+    assert.equal(pick('core:chaser'), 'knight', '默认打血最多的骑士');
+    assert.equal(pick('core:finisher'), 'militia', 'finisher 补掉残血民兵');
   });
 
   test('chaser：朝最近的敌人去，不理会城', () => {

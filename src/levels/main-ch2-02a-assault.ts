@@ -109,12 +109,31 @@ export const mainCh2Assault: LevelDef = {
      * 这也是这一关的难度来源：**散开的守军会逐个吃掉你分散的兵**，
      * 逼你四五个一起压。
      */
+    /*
+     * ── 敌方单兵 AI（2026-12-06 补）────────────────────────────────
+     *
+     * 这五个兵**原来一个都没挂 `aiProfile`**，等于 `aiAutonomy` 默认 0 ——
+     * 玩家推上去，对面站着不动。玩家反馈的"敌方远程兵不会打后排"，
+     * 在这一关的真相更简单：**它压根不开火**。
+     *
+     * 挂法：
+     *   · 近战（民兵）→ `core:chaser`，朝着最近的玩家兵走。
+     *   · 远程（弓手）→ **`core:kiter-sniper`**：站在射程边缘开火、被贴近就退，
+     *     而且**优先射玩家的远程兵**。
+     *
+     * 为什么远程用这个而不是 `core:kiter`：`kiter` 也保持射程，但它开火时
+     * 按默认规则打**血最多的**——于是玩家两个长弓手站在后面，它一箭都不给，
+     * 全打在矛兵身上。`kiter-sniper` 先把后排的掐掉。
+     *
+     * 这一关的课题是"守军会逐个吃掉你分散的兵"，所以守军**必须会打**
+     * ——原来不会动的时候，这一关的难度来源根本不存在。
+     */
     B: [
-      { type: 'militia', x: 8, y: 3 },
-      { type: 'archer', x: 9, y: 2 },
-      { type: 'militia', x: 7, y: 6 },
-      { type: 'archer', x: 6, y: 8 },
-      { type: 'militia', x: 9, y: 9 },
+      { type: 'militia', x: 8, y: 3, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'archer', x: 9, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'militia', x: 7, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'archer', x: 6, y: 8, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'militia', x: 9, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
     ],
   },
   events: [

@@ -172,11 +172,19 @@ export const mainCh2Duel: LevelDef = {
       { type: 'farmer', x: 2, y: 14 },
       { type: 'farmer', x: 5, y: 14 },
     ],
+    /*
+     * ── 敌方单兵 AI（2026-12-06 补）────────────────────────────────
+     * 同「夺回城关」：这四个**原来一个都没挂**，等于全程站着。
+     * 近战 → `core:chaser`；长弓 → `core:kiter-sniper`（保持射程 + 先打后排）。
+     *
+     * 这一关的敌方有城会自己造兵，但**开局这四个不会动**的话，
+     * 玩家前期完全没压力——难度全压在后期造出来的兵上。
+     */
     B: [
-      { type: 'spearman', x: 11, y: 2 },
-      { type: 'spearman', x: 10, y: 3 },
-      { type: 'longbow', x: 12, y: 3 },
-      { type: 'militia', x: 11, y: 4 },
+      { type: 'spearman', x: 11, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'spearman', x: 10, y: 3, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'longbow', x: 12, y: 3, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'militia', x: 11, y: 4, aiProfile: 'core:chaser', aiAutonomy: 1 },
     ],
   },
   events: [
