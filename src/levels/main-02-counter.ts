@@ -54,7 +54,14 @@ export const mainCounter: LevelDef = {
   },
   /** `ai: ['B']` 同上：主线没有教程那套定时器，敌方得是电脑 */
   seats: { count: 2, cityless: ['A', 'B'], ai: ['B'] },
-  setup: { startEra: 3, firstSide: 'A', fog: false },
+  /*
+   * **不写 `fog: false`**（2026-12-06，计划第八节第 1 条）。
+   *
+   * 之前为了让玩家「看得清」把关掉了，但副作用是**敌人也全知**：
+   * AI 的视野本来会被雾裁掉（`playerView(..., clipByVision)`），
+   * 一关雾就成透明棋。主线这一关是「别硬拼」，靠的正是"看不见对面有多少"。
+   */
+  setup: { startEra: 3, firstSide: 'A' },
   deploy: {
     A: [
       { type: 'militia', x: 2, y: 5 },
