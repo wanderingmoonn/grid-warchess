@@ -28,6 +28,7 @@ import { draftScreenHtml } from '../src/ui/draft-panel.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import type { LevelDef } from '../src/core/level.ts';
 import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
 import { unitRole } from '../src/ui/unit-insignia.ts';
 import { applyUiLayout } from '../src/ui/layout.ts';
@@ -82,8 +83,6 @@ import { createCrossingTutorialMatch } from '../src/core/tutorial-crossing-run.t
 import { BUILD_SITE } from '../src/core/tutorial-build.ts';
 import { createBuildTutorialMatch, nextBuildEnemyAction } from '../src/core/tutorial-build-run.ts';
 import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
-import { createCounterTutorialMatch, nextCounterEnemyAction } from '../src/core/tutorial-counter-run.ts';
-import { distBetweenUnits } from '../src/core/query.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
@@ -10667,7 +10666,7 @@ check('每一课的最后一步都标了 final（不然结算页会掉进"退出
    * 现在角色由 `final: true` 显式声明，不再猜 key 名。
    * 这条用例保证**以后新加一关也不会漏标**：每一课的最后一个步骤都必须有 final。
    */
-  for (const id of [1, 2, 3, 4, 5] as const) {
+  for (const id of [1, 2, 3, 4] as const) {
     const list = lessonStepsFor(id);
     assert.ok(list.length > 0, `第 ${id} 课应该有步骤`);
     const last = list[list.length - 1]!;
@@ -10890,67 +10889,55 @@ check('补给教学：先补兵和先升铁器两条路都能赢', () => {
   }
 });
 
-check('教学第四关：敌人是骠骑兵（高伤近战），近战硬拼会吃反击', () => {
+check('反击机制：近战硬拼会吃一半反击，射程外开火不吃', () => {
   /*
-   * 这一关的数值承诺（见 `tutorial-counter.ts`）：
-   *   · 民兵打骑士会吃回一半伤害 —— 所以"先手"不代表"占便宜"；
-   *   · 弩兵在射程 3 外面打不会吃反击。
-   * 两条都钉住，不然以后调平衡把反击关掉了，这一关就只剩一句空话。
+   * 这条原来挂在「别硬拼」那张教程关的建局函数上。那张关 2026-12-05 搬去主线了
+   * （`level:main-counter`），不再有 `createCounterTutorialMatch` 这个入口。
+   *
+   * 它真正要验的**不是那张关**，而是引擎的两条机制：
+   *   · 近战互打，防守方还手一半伤害（`counterAttackRatio`）；
+   *   · 射程外开火不吃反击。
+   *
+   * 所以改成**自己摆一个最小局面**：一张空平原图、一个民兵对一个骠骑兵。
+   * 这样以后谁搬关卡、谁调关卡数值，都不会把这条弄假红。
    */
-  let s = createCounterTutorialMatch();
-  assert.deepEqual(unitsOf(s, 'A').map((u) => u.type).sort(), ['archer', 'crossbow', 'militia', 'militia']);
-  assert.deepEqual(unitsOf(s, 'B').map((u) => u.type), ['hussar']);
+  const duel = (attacker: string, defender: string, gap: number): { myHpBefore: number; myHpAfter: number; foeHpBefore: number; foeHpAfter: number } => {
+    const rows = Array.from({ length: 8 }, () => '.'.repeat(8));
+    const level: LevelDef = {
+      id: 'level:test-counter-duel',
+      version: 1,
+      name: '反击测试',
+      map: { id: 'levelmap:test-counter-duel', name: '反击测试', source: 'builtin', w: 8, h: 8, rows, citiesA: [], citiesB: [] },
+      seats: { count: 2, cityless: ['A', 'B'] },
+      setup: { startEra: 3, firstSide: 'A' },
+      deploy: {
+        A: [{ type: attacker, x: 1, y: 4 }],
+        // `gap` = 两兵之间隔几格（0 = 贴着打）
+        B: [{ type: defender, x: 1 + 1 + gap, y: 4 }],
+      },
+    };
+    const st = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level, aiOpponent: false, aiAlly: false }, 7);
+    const me = st.units.find((u) => u.owner === 'A')!;
+    const foe = st.units.find((u) => u.owner === 'B')!;
+    const r = applyAction(st, { type: 'ATTACK', unitId: me.id, targetId: foe.id });
+    assert.ok(r.ok, `${attacker} 应该打得着 ${defender}`);
+    return {
+      myHpBefore: me.hp,
+      myHpAfter: r.state.units.find((u) => u.id === me.id)?.hp ?? 0,
+      foeHpBefore: foe.hp,
+      foeHpAfter: r.state.units.find((u) => u.id === foe.id)?.hp ?? 0,
+    };
+  };
 
-  // 先让骑士走到民兵身边（它自己会压上来）
-  let knight = s.units.find((u) => u.type === 'hussar')!;
-  for (let round = 0; round < 4 && distBetweenUnits(s, knight, s.units.find((u) => u.type === 'militia')!) > 1; round++) {
-    // 先交回合给对面，再让它按自己的脚本走一步（直接调敌方脚本会撞"不是它的回合"）
-    const end = applyAction(s, { type: 'END_TURN' });
-    assert.ok(end.ok);
-    s = end.state;
-    for (let i = 0; i < 10 && s.current === 'B' && !s.winner; i++) {
-      const r = applyAction(s, nextCounterEnemyAction(s));
-      assert.ok(r.ok, '敌方脚本给出的动作要合法');
-      s = r.state;
-    }
-    knight = s.units.find((u) => u.type === 'hussar')!;
-  }
+  // ① 民兵贴脸打骠骑兵：骠骑兵掉血，民兵**也**掉血（反击）
+  const melee = duel('militia', 'hussar', 0);
+  assert.ok(melee.foeHpAfter < melee.foeHpBefore, '骠骑兵要掉血');
+  assert.ok(melee.myHpAfter < melee.myHpBefore, '民兵要吃到反击伤害——"先手"不等于"占便宜"');
 
-  const adjacent = unitsOf(s, 'A').filter((u) => u.type === 'militia' && distBetweenUnits(s, knight, u) === 1);
-  assert.ok(adjacent.length, '骠骑兵要能贴上一个民兵');
-  const militia = adjacent.sort((a, b) => b.hp - a.hp)[0]!;
-  const before = { militia: militia.hp, knight: knight.hp };
-  const hit = applyAction(s, { type: 'ATTACK', unitId: militia.id, targetId: knight.id });
-  assert.ok(hit.ok, '近战攻击应当是合法动作');
-  const after = hit.state;
-  const knightAfter = after.units.find((u) => u.id === knight.id)!;
-  const militiaAfter = after.units.find((u) => u.id === militia.id);
-  assert.ok(knightAfter.hp < before.knight, '骠骑兵要掉血');
-  // 反击 13 点，2 甲吃掉 2 点：残血的民兵会直接被反死——"亏"就是这个意思
-  assert.ok(!militiaAfter || militiaAfter.hp < before.militia, '民兵要吃到反击伤害（甚至可能被反死）');
-
-  // 弩兵远程打：自己不掉血
-  let ranged = createCounterTutorialMatch();
-  const bow = unitsOf(ranged, 'A').find((u) => u.type === 'crossbow')!;
-  for (let i = 0; i < 6; i++) {
-    const target = attackableTargets(ranged, bow)[0];
-    if (target) break;
-    const r = applyAction(ranged, { type: 'END_TURN' });
-    assert.ok(r.ok);
-    ranged = r.state;
-    for (let k = 0; k < 10 && ranged.current === 'B' && !ranged.winner; k++) {
-      const m = applyAction(ranged, nextCounterEnemyAction(ranged));
-      assert.ok(m.ok);
-      ranged = m.state;
-    }
-  }
-  const bowNow = ranged.units.find((u) => u.id === bow.id)!;
-  const bowTarget = attackableTargets(ranged, bowNow)[0];
-  assert.ok(bowTarget, '弩兵最终要够得着骠骑兵');
-  const bowHp = bowNow.hp;
-  const shot = applyAction(ranged, { type: 'ATTACK', unitId: bowNow.id, targetId: bowTarget.id });
-  assert.ok(shot.ok);
-  assert.equal(shot.state.units.find((u) => u.id === bow.id)!.hp, bowHp, '射程外开火不该吃反击');
+  // ② 弩兵隔着两格打：自己一滴血不掉
+  const ranged = duel('crossbow', 'hussar', 2);
+  assert.ok(ranged.foeHpAfter < ranged.foeHpBefore, '弩兵要能打到');
+  assert.equal(ranged.myHpAfter, ranged.myHpBefore, '射程外开火不该吃反击');
 });
 
 check('教学 checkpoint：记下"从丘陵开火"这件事', () => {
@@ -11584,19 +11571,20 @@ check('从路线图选的关，认得出该挂哪套引导', () => {
   assert.ok(doc.querySelector('[data-act="confirm-level"]'), '选了关之后应该是「确定」');
 
   /*
-   * 五张教程关各自声明了 `guide`，要分别能翻成对应的课号。
+   * **四张**教程关各自声明了 `guide`，要分别能翻成对应的课号。
    * 这里直接问 `lessonOfGuide`（`main.ts` 的 `mountGuideIfNeeded` 用的就是它），
    * 不经界面——因为界面那条路会开局、拆掉舞台。
    *
-   * 2026-12-05：新增「造建筑」占了 3，「守住补给」和「别硬拼」顺延成 4 / 5。
    * 这张表就是"关卡 id → 第几课"的对照，编号一动它必须跟着动。
+   *
+   * 2026-12-05 定稿四关；「别硬拼」搬去主线第 2 关，它的 `guide` 也清空了，
+   * 所以这里不再有 `level:tutorial-counter` 这一行。
    */
   const cases: Array<[string, number]> = [
     ['level:tutorial-basics', 1],
     ['level:tutorial-crossing', 2],
     ['level:tutorial-build', 3],
     ['level:tutorial-supply', 4],
-    ['level:tutorial-counter', 5],
   ];
   for (const [id, expected] of cases) {
     const lv = levelById(id);

@@ -15,7 +15,6 @@ import { createBasicsTutorialMatch } from './core/tutorial-basics-run.ts';
 import { createCrossingTutorialMatch } from './core/tutorial-crossing-run.ts';
 import { createBuildTutorialMatch } from './core/tutorial-build-run.ts';
 import { createSupplyTutorialMatch } from './core/tutorial-supply-run.ts';
-import { createCounterTutorialMatch } from './core/tutorial-counter-run.ts';
 import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
 
 import { holdOf } from './core/carry.ts';
@@ -7282,7 +7281,6 @@ const TUTORIAL_MATCHES = {
   2: createCrossingTutorialMatch,
   3: createBuildTutorialMatch,
   4: createSupplyTutorialMatch,
-  5: createCounterTutorialMatch,
 };
 
 function startTutorial(lesson: TutorialLesson): void {

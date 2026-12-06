@@ -25,8 +25,6 @@ import { nextCrossingEnemyAction } from '../core/tutorial-crossing-run.ts';
 import { BUILD_SITE } from '../core/tutorial-build.ts';
 import { nextBuildEnemyAction } from '../core/tutorial-build-run.ts';
 import { nextSupplyEnemyAction } from '../core/tutorial-supply-run.ts';
-import { COUNTER_GUARD } from '../core/tutorial-counter.ts';
-import { nextCounterEnemyAction } from '../core/tutorial-counter-run.ts';
 import type { Action, GameState } from '../core/types.ts';
 import { parseTutorialLesson, TUTORIAL_LESSONS, type TutorialLesson } from './tutorial-lessons.ts';
 import { makeDraggable, type DraggableHandle } from './draggable.ts';
@@ -494,16 +492,16 @@ const BUILD_STEPS: Step[] = [
   {
     key: 'building-is-unit',
     title: '建筑也是单位',
-    body: () => '先把一件事说清楚：建筑也是单位。\n'
+    body: () => '建筑也是单位。\n'
       + '它站在格子上、有血有条，会被打、会被拆，和士兵一样。\n'
-      + '区别只有两个：它自己不会走动；\n'
-      + '而箭塔这种带「反应攻击」的建筑，能在敌人进入射程时自动开火，是优质防御建筑。',
+      + '区别只有一个：它自己不会走动；\n'
+      + '箭塔这种带「反应攻击」的建筑，能在敌人进入射程时自动开火，是优质防御建筑。',
   },
   {
     key: 'make-laborer',
     title: '先造个工兵',
     body: () => '所有兵都从城里造，工兵也一样。\n'
-      + '点你右下角那座城，在产兵列表里找到「奴隶」（50 金），造一个。\n'
+      + '点你右下角那座城，在产兵列表里找到「奴隶」，造一个。\n'
       + '它是会造建筑的兵。',
     markOwnCity: true,
     // 场上有工兵就算做到了
@@ -541,8 +539,7 @@ const BUILD_STEPS: Step[] = [
     key: 'tower-fires',
     title: '让塔自己打',
     body: () => '塔建好了。它不需要你指挥：敌人走进射程，它自己开火。\n'
-      + '你现在什么都不用做，按「结束回合」，看它打。\n'
-      + '（顺便注意：塔有 10 点攻击、射程 3，比民兵打得远得多。）',
+      + '你现在什么都不用做，按「结束回合」，看它打。\n',
     /*
      * ── 判"塔真的打到了人"，不是"过了一个回合"（2026-12-05 重写）──────────
      *
@@ -757,33 +754,6 @@ function tileTerrain(s: GameState, x: number, y: number): string {
 }
 
 
-/**
- * 第四关：别硬拼。
- *
- * 这一关不再分步——它就是个"看一眼、想一下、自己试"的小局面。
- * 判定只有一条：骠骑兵倒下。其余交给结算页的 checkpoint 说。
- */
-const COUNTER_STEPS: Step[] = [
-  {
-    key: 'counter',
-    title: '别硬拼',
-    body: () => hintVisible
-      ? '骠骑兵挨一下就还手一半：民兵打它 9 点，自己要吃 11 点，三刀下去先倒的是民兵。\n让两个远程兵轮流退、轮流打——它追谁，另一个就打它。'
-      : `骠骑兵正朝你压过来（它在 ${COUNTER_GUARD.x}, ${COUNTER_GUARD.y}）。\n先别让民兵上，先算算这一刀谁亏。`,
-    mark: () => hintVisible ? [COUNTER_GUARD] : [],
-    done: ({ state }) => state.winner !== null,
-    hint: true,
-  },
-  {
-    key: 'done',
-    final: true,
-    title: '打退了骠骑兵',
-    body: ({ state }) => state.winner === ME
-      ? '骠骑兵倒了。够不着你的兵才该去输出——这就是交换比。' + checkpointNote(state)
-      : '你的兵全倒了。硬拼换不过它：民兵打它 9 点，自己要吃 11 点。',
-  },
-];
-
 /** 每一关"学会了没有"的判据。空数组＝这一关只看胜负 */
 interface LessonCheck {
   key: string;
@@ -822,21 +792,6 @@ const LESSON_CHECKS: Record<TutorialLesson, LessonCheck[]> = {
   3: [],
   // 第四课「守住补给」：它教的是"收入到账后怎么花"，赢下来就等于学会了
   4: [],
-  // 第五课「别硬拼」
-  5: [
-    {
-      key: 'melee-never-into-hussar',
-      met: () => !actionLog.some((a) => a.kind === 'ATTACK' && a.targetType === 'hussar' && a.actorType !== 'crossbow' && a.actorType !== 'archer'),
-      miss: '你让近战兵去砍骠骑兵了。它挨一下就还手一半，那一刀是亏的。',
-    },
-    {
-      key: 'both-ranged-fired',
-      met: () => new Set(
-        actionLog.filter((a) => a.kind === 'ATTACK' && (a.actorType === 'archer' || a.actorType === 'crossbow')).map((a) => a.actorId),
-      ).size >= 2,
-      miss: '两个远程兵没都开过火。它追谁，另一个就该打它。',
-    },
-  ],
 };
 
 /** 赢了但没做到时，追加在结算文案后面的那段话 */
@@ -849,7 +804,7 @@ function checkpointNote(state: GameState): string {
   return '\n\n不过这一局有个地方没练到：\n· ' + missed.map((c) => c.miss).join('\n· ');
 }
 
-const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: BUILD_STEPS, 4: SUPPLY_STEPS, 5: COUNTER_STEPS };
+const LESSON_STEPS = { 1: BASICS_STEPS, 2: CROSSING_STEPS, 3: BUILD_STEPS, 4: SUPPLY_STEPS };
 
 /**
  * 把 `lesson` 收窄成课号。
@@ -907,7 +862,6 @@ export const GUIDE_TO_LESSON: Record<string, TutorialLesson> = {
   crossing: 2,
   build: 3,
   supply: 4,
-  counter: 5,
 };
 
 /** 按 `LevelDef.guide` 的名字取第几课。不认识的名字返回 undefined（＝这一关没引导） */
@@ -1210,7 +1164,6 @@ const ENEMY_ACTIONS: Partial<Record<TutorialLesson, (s: GameState) => Action>> =
   2: nextCrossingEnemyAction,
   3: nextBuildEnemyAction,
   4: nextSupplyEnemyAction,
-  5: nextCounterEnemyAction,
 };
 
 /** 输了的时候卡片标题：说清楚"没守住的是什么"，不要只说"失败" */
@@ -1218,7 +1171,6 @@ const FAIL_TITLES: Partial<Record<TutorialLesson, string>> = {
   2: '弓手阵亡',
   3: '全军覆没',
   4: '没打下来',
-  5: '全军覆没',
 };
 
 /**

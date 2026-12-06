@@ -301,17 +301,7 @@ export function run() {
    */
   test('每张教程关都至少在一章里用上了（没有孤儿关）', () => {
     const used = new Set(CHAPTERS.flatMap((c) => c.nodes.map((n) => n.levelId)));
-    /*
-     * 2026-12-05：`level:tutorial-counter` 的**内容**已经搬去主线第 2 关
-     * （`level:main-counter`），原来的新手节点删了。
-     *
-     * 这张关还在 `TUTORIAL_BY_ID` 里登记着，因为 `ui/tutorial.ts` 第 5 课
-     * 的引导还指着它（那套步骤暂时留着备查）。
-     * 等那条线彻底清掉，这个豁免一起删。
-     */
-    const movedToMain = new Set(['level:tutorial-counter']);
     for (const lv of TUTORIAL_LEVELS) {
-      if (movedToMain.has(lv.id)) continue;
       assert.ok(
         used.has(lv.id),
         `教程关「${lv.name}」(${lv.id}) 登记在 level.ts 里，但没有任何一章的节点用它`,
@@ -454,14 +444,10 @@ export function run() {
   });
 
   test('教程关各对应一个不同的节点（没有一张关进两个节点）', () => {
-    /*
-     * 2026-12-05：`level:tutorial-counter` 已经不在任何章里了（搬去主线了），
-     * 所以这里只查**还在章里**的那几张。
-     */
-    const ids = TUTORIAL_LEVELS
-      .map((lv) => nodeOfLevel(CHAPTERS, lv.id)?.node.id)
-      .filter((id): id is string => id !== undefined);
-    assert.ok(ids.length > 0, '至少要有几张教程关在章里');
+    const ids = TUTORIAL_LEVELS.map((lv) => nodeOfLevel(CHAPTERS, lv.id)?.node.id);
+    for (const [i, id] of ids.entries()) {
+      assert.ok(id, `第 ${i + 1} 张教程关应该找得到节点`);
+    }
     assert.equal(new Set(ids).size, ids.length, `不该有两张关指向同一个节点，实际：${ids.join(' / ')}`);
   });
 
