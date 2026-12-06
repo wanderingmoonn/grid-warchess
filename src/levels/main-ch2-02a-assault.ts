@@ -57,8 +57,13 @@ export const mainCh2Assault: LevelDef = {
    *
    * `cityEra` 要写在 `seats` 里（不是 `setup`）——它是"逐席的开局时代"，
    * `setup.startEra` 是双方共用的。不写的话 B 的城也是铁器，这一关的"科技差"就没了。
+   *
+   * **`noUpgrade: ['B']` 是 2026-12-06 补的，少了它这一关名不副实**：AI 的升级评分
+   * 里有一条"对手时代更高就 +26 分"（见 `ai.ts` 那段注释），玩家是铁器、敌人是青铜，
+   * 正好把它触发——敌人会攒钱把自己升上来，"抢来的城"这个设定当场失效，
+   * 玩家面对的很快就是铁器守军。
    */
-  seats: { count: 2, cityless: ['A'], ai: ['B'], cityEra: { B: 1 } },
+  seats: { count: 2, cityless: ['A'], ai: ['B'], cityEra: { B: 1 }, noUpgrade: ['B'] },
   setup: { startEra: 2, firstSide: 'A' },
   deploy: {
     /* 玩家没有城：这一队就是全部的兵 */

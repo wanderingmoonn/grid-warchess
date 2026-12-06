@@ -632,6 +632,45 @@ export function run() {
     }
   });
 
+  test('主线第 2 章：有城的敌人不许升级（抢来什么城就用什么城）', () => {
+    /*
+     * 2026-12-06。AI 的升级评分里有一条"对手时代更高就 +26"（AI 别被科技甩开），
+     * 和"他们永远升不上去"直接冲突。加了 `seats.noUpgrade` 把它挡在规则层。
+     *
+     * 这里验三件事，缺一条这个机制就不算立住：
+     *   ① 关卡数据里真有这个字段（写在 `seats` 里，写进 `setup` 是静默无效的）；
+     *   ② 轮到敌人时 `UPGRADE` 真的被拒，**理由要能区分**
+     *      （是"这座城市升不上去"，不是"钱不够"）；
+     *   ③ **玩家那一席不受影响**——设定是"他们"不升级，不是"这一关都不许升"。
+     */
+    const assault = levelById('level:main-ch2-assault')!;
+    assert.deepEqual(assault.seats?.noUpgrade, ['B'], '夺回城关该禁 B 升级');
+    const duel = levelById('level:main-ch2-duel')!;
+    assert.deepEqual(duel.seats?.noUpgrade, ['B'], '两座城该禁 B 升级（否则它会自己升到火器）');
+
+    const v = validateLevel(duel);
+    assert.ok(v.ok);
+    let s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+
+    /* 轮到 B：升级被拒，理由是"升不上去" */
+    s.current = 'B';
+    s.players.B.gold = 3000;
+    const cityB = s.cities.find((c) => c.owner === 'B')!;
+    const rB = applyAction(s, { type: 'UPGRADE', cityId: cityB.id } as never);
+    assert.equal(rB.ok, false, 'B 该升不上去');
+    assert.ok(
+      (rB as { reason?: string }).reason?.includes('升不上去'),
+      `拒绝理由该说清是"这座城升不上去"，实际：${(rB as { reason?: string }).reason}`,
+    );
+
+    /* 轮到 A：升级照常成功 */
+    s.current = 'A';
+    s.players.A.gold = 3000;
+    const cityA = s.cities.find((c) => c.owner === 'A')!;
+    const rA = applyAction(s, { type: 'UPGRADE', cityId: cityA.id } as never);
+    assert.equal(rA.ok, true, '玩家该能照常升级');
+  });
+
   test('主线第 2 章：「两座城」升级会刷铁器骑兵，而且每个级别只刷一次', () => {
     /*
      * 这一关是整章的核心机制，也是 `fired(自己, times:1)` 写法的第一个真实用例。

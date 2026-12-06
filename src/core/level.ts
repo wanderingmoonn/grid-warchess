@@ -617,6 +617,32 @@ export interface LevelSeats {
    * 这一条是整套里最省事的表达方式：不用发明"中立阵营"，只是让某一席**晚一点上班**。
    */
   hidden?: PlayerId[];
+  /**
+   * **这一席的城市不许升级时代**（2026-12-06）。
+   *
+   * 用来表达"他们抢来什么城就用什么城，自己升不上去"——主线第 2 章那伙人的
+   * 核心设定。写在这一席的任何一座城上都不许升，玩家那几家不受影响。
+   *
+   * ── 为什么必须放在规则层，而不是调 AI ────────────────────────
+   *
+   * AI 的升级评分里有一条"落后就要补课"（对手时代更高就 +26 分），
+   * 它的本意是"AI 别被科技甩开"——但和"他们永远升不上去"直接冲突。
+   * 光调 AI 参数改不掉这条（那是评分表里的一行，不是倾向）。
+   *
+   * 而单兵 AI 的接管层**明确管不到这一层**：`unit-ai-turn.ts` 的白名单挡掉了
+   * 招募 / 升级 / 结束回合，那些是席位级的决定。所以这条只能落在这里。
+   *
+   * ── 为什么不是"整关禁升级" ────────────────────────────────────
+   *
+   * 主线的设定是"**他们**不会升级"，玩家当然能升——而"升级"恰恰是第 2 章
+   * 要教的东西。所以按席位写，不按关写。
+   *
+   * ── 对 AI 没有副作用 ──────────────────────────────────────────
+   *
+   * AI 试走时拿到的是"动作被拒"，然后选下一个最好的（造兵 / 走位）。
+   * 那条路和"钱不够升不起"完全同一条，AI 天天在走，不会卡住。
+   */
+  noUpgrade?: PlayerId[];
 }
 
 /**
@@ -4550,6 +4576,25 @@ function normalizeSeats(
     if (!hidden.includes(seat)) hidden.push(seat);
   }
 
+  /*
+   * 不许升级的席位（2026-12-06）。和 `ai` / `hidden` 同一套写法：
+   * 按席位名收，写了个这一局没坐人的席位就报错——静默忽略会让作者
+   * 以为设好了，而敌人照样升级。
+   */
+  const noUpgrade: PlayerId[] = [];
+  for (const raw of Array.isArray(obj.noUpgrade) ? obj.noUpgrade : []) {
+    const seat = String(raw).toUpperCase() as PlayerId;
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`不许升级的席位「${String(raw)}」不是有效席位（只能是 A~F）`);
+      continue;
+    }
+    if (!seated.includes(seat)) {
+      errors.push(`第 ${seat} 家被写成"不许升级"，但这一关没坐这一家`);
+      continue;
+    }
+    if (!noUpgrade.includes(seat)) noUpgrade.push(seat);
+  }
+
   return {
     count: count as 2 | 3 | 4,
     ...(Object.keys(cities).length > 0 ? { cities } : {}),
@@ -4558,5 +4603,6 @@ function normalizeSeats(
     ai,
     ...(hidden.length > 0 ? { hidden } : {}),
     ...(Object.keys(cityEra).length > 0 ? { cityEra } : {}),
+    ...(noUpgrade.length > 0 ? { noUpgrade } : {}),
   };
 }

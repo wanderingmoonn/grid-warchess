@@ -7407,6 +7407,19 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
   if (!city) return { ok: false, reason: '城市不存在' };
   if (city.ruined) return { ok: false, reason: '这座城市已成废墟，入驻并重建后才能升级' };
   if (city.owner !== s.current) return { ok: false, reason: '只能升级自己的城市' };
+  /*
+   * 关卡把这一席锁在"升不上去"（`seats.noUpgrade`，2026-12-06）。
+   *
+   * 主线那伙人的设定是"抢来什么城就用什么城"：AI 的升级评分里有一条
+   * "对手时代更高就 +26"（AI 别被科技甩开），和这个设定直接冲突，
+   * 光调参数改不掉——只能在这里拒。
+   *
+   * 排在费用检查**之前**：钱不够是"再攒攒"，这一条是"这条路根本走不通"，
+   * 玩家/AI 看到的原因不一样，下一步动作也不一样（和上面路线 `blocked` 同一个道理）。
+   */
+  if (s.config.level?.seats?.noUpgrade?.includes(city.owner)) {
+    return { ok: false, reason: '这座城市升不上去' };
+  }
 
   const target = upgradeTargetOf(s, city);
   const cost = target ? target.cost : null;
