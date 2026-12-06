@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { test, assert, stats } from './support.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { validateLevel } from '../../src/core/level.ts';
+import { applyAction } from '../../src/core/rules.ts';
 import { highlightTiles, markCardSeen, clearSeenCards, nextUnseenCard } from '../../src/ui/story-card.ts';
 
 /** 内存版 localStorage（`story-card.ts` 是直接读全局的，所以得挂一个上去） */
@@ -269,6 +270,63 @@ export function run() {
     }
   });
 }
+
+  // ── 自引用的 fired：写"每个级别只触发一次"用的（2026-12-06） ──────────
+  /*
+   * 主线的"升一次时代刷一波兵"靠这个写法，所以这里钉住两件事：
+   *   ① 校验**不能**把 `fired(自己, times:1)` 当成"永远不触发"拦下来；
+   *   ② 它真的只在第一次生效，之后不再重复。
+   *
+   * 为什么这条要单独钉：校验里那条"引用了它自己"原来是一律禁止的，
+   * 2026-12-06 才放宽成"带 times>=1 才放行"。以后有人觉得"自引用很怪"
+   * 把它改回去，主线那一套就会集体失效——而且不报错，只是兵不刷了。
+   */
+  test('自引用 fired(自己, times:1)：过了校验，而且只触发一次', () => {
+    const events = [
+      { id: 'seen', when: { kind: 'cityEra', seat: 'A', value: 2 }, do: [{ kind: 'say', text: '升了' }] },
+      {
+        id: 'wave', repeat: true,
+        when: {
+          all: [
+            { kind: 'cityEra', seat: 'A', value: 2 },
+            { not: { all: [{ kind: 'fired', id: 'seen' }, { kind: 'fired', id: 'wave', times: 1 }] } },
+          ],
+        },
+        do: [{ kind: 'spawn', owner: 'B', units: [{ type: 'militia', x: 6, y: 5 }] }],
+      },
+    ];
+    const checked = validateLevel(levelWith(events));
+    assert.ok(checked.ok, `自引用 times:1 该过校验，实际：${checked.ok ? '' : checked.errors?.join(' / ')}`);
+    /*
+     * 开局时代是 1，条件还不成立；给钱让 A 升到 2，这一手就该刷。
+     * 之后再走几步不该变多——这是这条写法真正的价值：**不会每手都刷**。
+     */
+    let s = matchOf(events);
+    const waves = () => s.levelState?.counts?.wave ?? 0;
+    assert.equal(waves(), 0, '还没升级，不该刷');
+    s.players.A.gold = 5000;
+    const city = s.cities.find((c: { owner: string }) => c.owner === 'A');
+    const r = applyAction(s, { type: 'UPGRADE', cityId: city.id } as never);
+    assert.ok(r.ok, `升级该成功：${r.ok ? '' : r.reason}`);
+    s = r.state;
+    assert.equal(waves(), 1, '升到铁器那一手就该刷一波');
+    for (let i = 0; i < 4; i += 1) {
+      const rr = applyAction(s, { type: 'END_TURN' } as never);
+      if (rr.ok) s = rr.state;
+    }
+    assert.equal(waves(), 1, '之后不该再刷——这就是"每个级别只触发一次"');
+  });
+
+  test('不带 times 的自引用仍然被拦（它真的永远不会触发）', () => {
+    const checked = validateLevel(
+      levelWith([{ id: 'x', when: { kind: 'fired', id: 'x' }, do: [{ kind: 'say', text: '?' }] }]),
+    );
+    assert.ok(!checked.ok, '不带 times 的自引用该被拦');
+    assert.ok(
+      checked.ok === false && checked.errors.some((e: string) => e.includes('引用了它自己')),
+      '错误信息要点明是自引用',
+    );
+  });
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run();
