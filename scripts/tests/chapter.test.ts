@@ -395,6 +395,53 @@ export function run() {
   });
 
   /*
+   * ★ 打完一关之后，"下游唯一"才该有「下一关」按钮（2026-12-06）。
+   *
+   * 用户的要求：「弹出战报卡下面除了'回到选关'按钮之外加一个'下一关'按钮，
+   * 如果有分支的话就没有这个按钮。」
+   *
+   * 判据不是 `node.next?.length === 1` —— 大部分关根本没写 `next`
+   * （教程四关、main-1 都没有），它们的下游靠 lint 那条"不写 requires
+   * 就取上一个节点的 next"推出来。直接读 `next` 会让这些关全都没有按钮。
+   *
+   * 所以判据是**算**：假装打完这一关，看哪些节点从 locked 变成 open。
+   * 只有**恰好一个**才给按钮（0 个＝章末，≥2 个＝分叉）。
+   */
+  test('★ 打完一关后只有唯一下游才给「下一关」', () => {
+    const main = CHAPTERS.find((c) => c.id === 'main')!;
+    const cleared = new Set<string>();
+    const nextOf = (id: string): string[] => {
+      const node = main.nodes.find((n) => n.id === id)!;
+      const after = new Set(cleared);
+      after.add(node.id);
+      return main.nodes
+        .filter(
+          (n) =>
+            n.levelId &&
+            n.id !== id &&
+            nodeState(main, n, after) === 'open' &&
+            nodeState(main, n, cleared) !== 'open',
+        )
+        .map((n) => n.id);
+    };
+
+    assert.deepEqual(nextOf('main-1'), ['main-2'], 'main-1 打完只有一个下游');
+    cleared.add('main-1');
+    assert.deepEqual(nextOf('main-2'), ['main-3'], 'main-2 打完只有一个下游');
+    cleared.add('main-2');
+    /*
+     * main-3 是**分叉点**：打完点亮 main-4 和 main-5 两条 → 不给按钮。
+     * 这一条就是用户要的那个行为。
+     */
+    const fromFork = nextOf('main-3');
+    assert.equal(fromFork.length, 2, `main-3 是分叉，该点亮两个下游，实际：${fromFork.join(',')}`);
+    cleared.add('main-3');
+
+    /* 走 main-5 那条路：main-5 → main-6 唯一 */
+    assert.deepEqual(nextOf('main-5'), ['main-6'], '走另一条岔路时 main-5 也只有一个下游');
+  });
+
+  /*
    * ★ 关卡名字**只有一个来源**（2026-12-06）。
    *
    * 用户截图发现：路线图卡片写「守住渡口」、底部信息栏写「渡口」。

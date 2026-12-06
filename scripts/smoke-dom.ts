@@ -9764,8 +9764,14 @@ await checkAsync('只有动过的局，进关时才提醒"会替换"', async () 
   const body = src.slice(replaceAt, replaceAt + 900);
   assert.ok(/matchTouched\s*=\s*next\.turn\s*>\s*1/.test(body),
     '换局时要按回合数重新判断——读档回来的对局不能一律当新局');
-  // 判断必须发生在 replaceMatchState 之前，否则读到的是新局的值
-  const replaceCall = src.indexOf('replaceMatchState(createMatch(result.config');
+  /*
+   * 判断必须发生在 replaceMatchState 之前，否则读到的是新局的值。
+   *
+   * 2026-12-06：开局那一段抽进了 `launchMatch()`，`replaceMatchState` 的实参
+   * 从 `result.config` 变成了 `config`，这里跟着改匹配串。
+   * 断言的意思没变：`const replacing = matchTouched` 必须出现在它前面。
+   */
+  const replaceCall = src.indexOf('replaceMatchState(createMatch(config, seed');
   assert.ok(replaceCall > 0, '应该找得到开局时那次 replaceMatchState');
   const guard = src.slice(Math.max(0, replaceCall - 1200), replaceCall);
   assert.ok(guard.includes('const replacing = matchTouched'),

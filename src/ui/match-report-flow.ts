@@ -26,8 +26,18 @@ export function createMatchReportFlow(deps: {
    * 等于把"路线图"这个概念拖进一个和它无关的模块。
    */
   chapterBack?: () => { label: string; go: () => void } | null;
+  /**
+   * 「下一关」要不要给、点了做什么（2026-12-06）。
+   *
+   * 和 `chapterBack` 同一个道理：判断放在 `main.ts`（那里知道章数据），
+   * 这里只管把按钮画出来。
+   *
+   * 返回 `null` ＝ 不给按钮。**分叉的关、章末的关都是 `null`**——
+   * 有二选一的时候该让玩家回路线图自己挑。
+   */
+  chapterNext?: () => { label: string; go: () => void } | null;
 }) {
-  const { getState, getRecorder, getActionHistory, isReplaying, watching, me, render, chapterBack } = deps;
+  const { getState, getRecorder, getActionHistory, isReplaying, watching, me, render, chapterBack, chapterNext } = deps;
 
   /**
    * 「允许上传对局数据」这个开关本身。
@@ -232,9 +242,11 @@ export function createMatchReportFlow(deps: {
      * `chapterBack` 返回 null 就不显示（自由对局、输了、教程局都会是 null）。
      */
     const back = chapterBack?.() ?? null;
+    const next = chapterNext?.() ?? null;
     openBattleCard(buildBattleCard(state, me(), BUILD_VERSION), document.body, {
       onCopied: () => toast('战报文字已复制'),
       ...(back ? { backLabel: back.label, onBack: back.go } : {}),
+      ...(next ? { nextLabel: next.label, onNext: next.go } : {}),
     });
   }
 
