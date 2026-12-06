@@ -11530,6 +11530,15 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
   assert.ok(mainText.includes('守住渡口'), '主线第 1 关应该是「守住渡口」');
   assert.ok(mainText.includes('别硬拼'), '主线第 2 关应该是「别硬拼」');
   assert.ok(!mainText.includes('还没写完'), '主线有内容了，不该再说"还没写完"');
+  /*
+   * 第 2 章「铁器」五关（2026-12-06）。没打过任何主线关时它们全是锁着的，
+   * 所以只能验名字都在、而且**分叉的那两条路都画出来了**（不是串成一条链）。
+   */
+  for (const name of ['来路不明的人', '夺回城关', '守住城门', '两座城', '他们的大本营']) {
+    assert.ok(mainText.includes(name), `主线该画出「${name}」`);
+  }
+  const mainNodes = mainBlock.querySelectorAll('.chapter-node').length;
+  assert.equal(mainNodes, 7, `主线该画 7 个节点（2 关老关 + 5 关第 2 章），实际 ${mainNodes}`);
   const clickable = [...mainBlock.querySelectorAll('[data-level]')];
   assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
   assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「守住渡口」');

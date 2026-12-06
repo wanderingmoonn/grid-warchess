@@ -1,6 +1,7 @@
 # 第 2 章「铁器」5 关 · 设计方案（2026-12-06）
 
-> **这是设计方案，还没动代码。** 定下来再一关一关做。
+> **✅ 已做完（2026-12-06）。** 五关都已实现并接入路线图，下面的方案和实现一致；
+> 差异只有两处，记在文末「做完之后的实际改动」。
 >
 > 框架依据 → `docs/PLAN-MAIN-STORY-FRAMEWORK-2026-12-06.md`
 > 加一关动哪几处 → `docs/HANDOFF-MAIN-STORY-2026-12-06.md` 第三节
@@ -290,3 +291,50 @@ units: [{ ...首领定义, summonedOnly: true }]
 - 5 关都能从路线图进去、打完记进度；
 - 2a / 2b 走完任意一条都能进第 3 关（"或"生效）；
 - 第 3 关升级之后真的会刷兵（用回放看一遍）。
+
+---
+
+## 八、做完之后的实际改动（2026-12-06）
+
+### 8.1 五关的文件和 id
+
+| 关 | 文件 | 关卡 id | 节点 id |
+|---|---|---|---|
+| 来路不明的人 | `src/levels/main-ch2-01-recon.ts` | `level:main-ch2-recon` | `main-3` |
+| 夺回城关 | `src/levels/main-ch2-02a-assault.ts` | `level:main-ch2-assault` | `main-4` |
+| 守住城门 | `src/levels/main-ch2-02b-hold.ts` | `level:main-ch2-hold` | `main-5` |
+| 两座城 | `src/levels/main-ch2-03-duel.ts` | `level:main-ch2-duel` | `main-6` |
+| 他们的大本营 | `src/levels/main-ch2-04-stronghold.ts` | `level:main-ch2-stronghold` | `main-7` |
+
+注册在 `src/core/level.ts` 的 `LEVELS` 末尾；节点在 `src/levels/chapters.ts` 的 `main` 里。
+
+### 8.2 和原方案的两处差异
+
+**① 升级刷兵从"民兵"改成了"铁器骑兵"。** 用户 2026-12-06 定：4 个民兵太弱，
+玩家会无视。改成骑士（移动 3、攻 17），三个一起压过来是要掉兵的。
+升火器刷 3 个，升蒸汽刷 4 个。
+
+**② 第 3 关（两座城）不写 `goals`。** 原方案想借一条 `assassinate` 给顶栏一句人话，
+但那条只能写成"消灭我方农民"这种意义错的话。**宁可没有，也不写错的**——
+改成靠 `brief` 和开场卡片说清"打掉他们的城"。
+
+### 8.3 顺手修的一个校验缺口
+
+`card.highlight` 圈兵种时，校验只认全局 `UNIT_TYPES`，**不认这一关自带的兵种**
+（`level.units`）。于是第 4 关首领先登场时想圈自己，会报"没这个兵种"——
+而它明明就在同一份数据里。
+
+修法：`normalizeEvents` 加一个"这一关的兵种"参数，`normalizeDo` 深处通过
+模块级变量 `validatingLevelUnits` 读（一层层传参要改四层，不划算）。
+
+### 8.4 验证过的三件事
+
+| 验的什么 | 怎么验的 | 结果 |
+|---|---|---|
+| 5 关都能建局 | 逐关 `validateLevel` + `createMatch` | 全通过 |
+| 2a/2b 二选一 | `nodeState` 走几种通关组合 | 通任一条都能进「两座城」 |
+| 升级刷骑兵 | 真实 `UPGRADE` 动作 + 空走 | 升火器刷 3、升蒸汽刷到 7，空走不重复 |
+
+另外确认了一个**不是 bug** 的现象：城血被事件改低后，判赢要等下一手。
+原因是 `doEndTurn` 先判 winner 再跑事件。但**实机打不出来**——
+真实攻城时城血到 1 那一手就会判赢（模拟第 7 手验证过）。

@@ -32,6 +32,9 @@ import {
 import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
 import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
 import { levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
+import type { LevelDef } from '../../src/core/level.ts';
+import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
+import { applyAction } from '../../src/core/rules.ts';
 
 /** 一个最小的内存版 Storage，形状和浏览器那个一样 */
 function memStorage(seed: Record<string, string> = {}): Storage {
@@ -517,6 +520,100 @@ export function run() {
         `主线节点「${node.title}」指向的 ${node.levelId} 应该真的存在`,
       );
     }
+  });
+
+  test('主线第 2 章：攻坚和守城是二选一，打完任一条都能进「两座城」', () => {
+    /*
+     * 2026-12-06：路线图第一次用真正的分叉 + `requiresAny`（"或"）。
+     *
+     * 验三件事：
+     *   ① 只通到「来路不明的人」时，两条岔路**都能点**（不是串成一条链）；
+     *   ② 汇合的「两座城」在两条都没打时**锁着**；
+     *   ③ 通**任意一条**就能开——这才是"或"，通两条也应该开。
+     */
+    const ch = chapterById('main');
+    const node = (id: string) => ch.nodes.find((n) => n.id === id)!;
+    const base = ['main-1', 'main-2', 'main-3'];
+
+    assert.equal(nodeState(ch, node('main-4'), new Set(base)), 'open', '攻坚该能点');
+    assert.equal(nodeState(ch, node('main-5'), new Set(base)), 'open', '守城该能点（不能被串在攻坚后面）');
+    assert.equal(nodeState(ch, node('main-6'), new Set(base)), 'locked', '两条都没打，汇合点该锁着');
+
+    assert.equal(
+      nodeState(ch, node('main-6'), new Set([...base, 'main-4'])),
+      'open',
+      '只打了攻坚，也该能进两座城',
+    );
+    assert.equal(
+      nodeState(ch, node('main-6'), new Set([...base, 'main-5'])),
+      'open',
+      '只打了守城，也该能进两座城',
+    );
+    assert.equal(
+      nodeState(ch, node('main-6'), new Set([...base, 'main-4', 'main-5'])),
+      'open',
+      '两条都打，当然也开',
+    );
+  });
+
+  test('主线第 2 章：关卡都在，而且敌人是电脑、敌人不升级', () => {
+    /*
+     * 三条硬要求，都是踩过的坑：
+     *   · `seats.ai` 不写 → 敌人永远不出手（主线没有教程那套定时器）；
+     *   · 敌人"抢来的城"时代要**低于**玩家 → 用 `seats.cityEra` 按下去，
+     *     写错地方（放进 `setup`）会静默无效，这一关的科技差就没了；
+     *   · 关卡要能过校验（`validateLevel`），不然进不去。
+     */
+    const ch = chapterById('main');
+    const ch2 = ch.nodes.filter((n) => n.levelId.startsWith('level:main-ch2-'));
+    assert.equal(ch2.length, 5, `第 2 章该有 5 关，实际 ${ch2.length}`);
+
+    for (const n of ch2) {
+      const raw = levelById(n.levelId)!;
+      const v = validateLevel(raw);
+      assert.ok(v.ok, `${n.levelId} 该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+      const lv = (v as { ok: true; level: LevelDef }).level;
+      assert.ok(
+        (lv.seats?.ai ?? []).includes('B'),
+        `${n.levelId} 的敌人必须是电脑（不写 seats.ai 敌人永远不动）`,
+      );
+    }
+
+    /* 「夺回城关」的敌城压在青铜：科技差就靠这一条 */
+    const assault = levelById('level:main-ch2-assault')!;
+    assert.equal(assault.seats?.cityEra?.B, 1, '夺回城关的敌城该压在青铜');
+    assert.equal(assault.setup?.startEra, 2, '玩家该是铁器开局');
+  });
+
+  test('主线第 2 章：「两座城」升级会刷铁器骑兵，而且每个级别只刷一次', () => {
+    /*
+     * 这一关是整章的核心机制，也是 `fired(自己, times:1)` 写法的第一个真实用例。
+     * 用真实动作走一遍：升火器 → 刷 3 个骑士；空走几步不该再刷；升蒸汽 → 再刷 4 个。
+     */
+    const raw = levelById('level:main-ch2-duel')!;
+    const v = validateLevel(raw);
+    assert.ok(v.ok, `两座城该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+    let s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+    const knights = () => s.units.filter((u) => u.owner === 'B' && u.type === 'knight').length;
+    const cityA = () => s.cities.find((c) => c.owner === 'A')!;
+    const step = (a: object) => {
+      const r = applyAction(s, a as never);
+      if (r.ok) s = r.state;
+      return r.ok;
+    };
+
+    assert.equal(knights(), 0, '开局不该有骑兵');
+    s.players.A.gold = 5000;
+    step({ type: 'UPGRADE', cityId: cityA().id });
+    assert.equal(cityA().era, 3, '该升到火器');
+    assert.equal(knights(), 3, '升到火器该刷 3 个骑士');
+
+    for (let i = 0; i < 6; i += 1) step({ type: 'END_TURN' });
+    assert.equal(knights(), 3, '空走几手不该再刷——这就是"每个级别只刷一次"');
+
+    step({ type: 'UPGRADE', cityId: cityA().id });
+    assert.equal(cityA().era, 4, '该升到蒸汽');
+    assert.equal(knights(), 7, '升到蒸汽该再刷 4 个（3 + 4）');
   });
 
   /*

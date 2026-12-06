@@ -43,6 +43,12 @@ import { build as tutorialBuild } from './tutorial-build.ts';
 import { supply as tutorialSupply } from './tutorial-supply.ts';
 import { mainFord } from '../levels/main-01-ford.ts';
 import { mainCounter } from '../levels/main-02-counter.ts';
+/* 第 2 章「铁器」五关（2026-12-06）。2a / 2b 是二选一的两条岔路 */
+import { mainCh2Recon } from '../levels/main-ch2-01-recon.ts';
+import { mainCh2Assault } from '../levels/main-ch2-02a-assault.ts';
+import { mainCh2Hold } from '../levels/main-ch2-02b-hold.ts';
+import { mainCh2Duel } from '../levels/main-ch2-03-duel.ts';
+import { mainCh2Stronghold } from '../levels/main-ch2-04-stronghold.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
@@ -3064,6 +3070,12 @@ export const LEVELS: LevelDef[] = [
    */
   mainFord,
   mainCounter,
+  /* ── 第 2 章「铁器」（2026-12-06）── */
+  mainCh2Recon,
+  mainCh2Assault,
+  mainCh2Hold,
+  mainCh2Duel,
+  mainCh2Stronghold,
 ];
 
 /**
@@ -3285,10 +3297,18 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   const seats = normalizeSeats(obj.seats, map, errors);
   const expansions = normalizeExpansions(obj.expansions, errors);
   const deploy = normalizeDeploy(obj.deploy, map, seats, errors);
-  const events = normalizeEvents(obj.events, map, seats, errors);
+  /*
+   * `units` 要排在 `events` 前面（2026-12-06）。
+   *
+   * 事件里的 `card.highlight` 会圈一个兵种，校验时要去兵种表里核对。
+   * 原来只认全局 `UNIT_TYPES`，于是**关卡自带的兵种（`summonedOnly` 那种首领）
+   * 圈不了自己**——报"没这个兵种"，而它明明就在同一份数据里。
+   * 把顺序换一下、把这一关的兵种传进去，就能认了。
+   */
+  const units = normalizeLevelUnits(obj.units, errors);
+  const events = normalizeEvents(obj.events, map, seats, errors, units);
   const goals = normalizeGoals(obj.goals, map, seats, errors);
   const setup = normalizeSetup(obj.setup, seats, errors);
-  const units = normalizeLevelUnits(obj.units, errors);
   const banUnits = normalizeBanUnits(obj.banUnits, errors);
   const aiTuning = normalizeAiTuning(obj.ai, errors);
   if (errors.length > 0) return { ok: false, errors };
@@ -3484,7 +3504,35 @@ const SEAT_ORDER = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
  * 反过来，**兵种存不存在**这里查不了（要等建局时的兵种表），那一条在 `createMatch`
  * 里处理：查不到就跳过那个兵并在战报里说一声，不炸整局。
  */
+/**
+ * 正在校验的这份关卡自带的兵种（`level.units`）。
+ *
+ * 为什么用模块级变量而不是一路传参：`card.highlight` 在
+ * `normalizeEvents → normalizeDoList → normalizeDo → branch` 四层深处，
+ * 为了一个"认不认得出这个兵种"给四层都加参数不划算，而且每加一层就多一个
+ * 忘了传的地方。校验是同步、单线程、一次一份的，用完就清，没有并发风险。
+ */
+let validatingLevelUnits: Record<string, UnitTypeDef> = {};
+
 function normalizeEvents(
+  raw: unknown,
+  map: FixedMap,
+  seats: LevelSeats | undefined,
+  errors: string[],
+  /** 这一关自带的兵种（`level.units`）。卡片圈兵种时要连它们一起认 */
+  levelUnits: Record<string, UnitTypeDef> = {},
+): LevelEvent[] | undefined {
+  /* 记下来给深层的 `normalizeDo` 用；本函数返回时恢复，别影响下一份 */
+  const prevUnits = validatingLevelUnits;
+  validatingLevelUnits = levelUnits;
+  try {
+    return normalizeEventsInner(raw, map, seats, errors);
+  } finally {
+    validatingLevelUnits = prevUnits;
+  }
+}
+
+function normalizeEventsInner(
   raw: unknown,
   map: FixedMap,
   seats: LevelSeats | undefined,
@@ -4118,7 +4166,7 @@ function normalizeDo(
       const h = a.highlight as Record<string, unknown>;
       if (h.kind === 'unitType') {
         const type = String(h.type ?? '');
-        if (!UNIT_TYPES[type]) {
+        if (!UNIT_TYPES[type] && !validatingLevelUnits[type]) {
           errors.push(`事件「${id}」的卡片要圈兵种「${type}」，但没这个兵种`);
           return undefined;
         }

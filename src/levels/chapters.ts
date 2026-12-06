@@ -97,13 +97,78 @@ const tutorial: Chapter = {
 const main: Chapter = {
   id: 'main',
   title: '主线',
-  brief: '从守桥到算交换比。故事还没写，这些是第一批能打的关。',
+  brief: '一伙来路不明的人占了城，还拦着别人往下走。从守桥打到拆城。',
   kind: 'story',
   order: 1,
   nodes: [
-    // 一条直线，不写 next / requires —— 和上面新手章同一个理由
+    /*
+     * 前两关（2026-12-05）：从新手教程搬来的两场遭遇战，没写 next / requires
+     * ——一条直线时"接上一个"就够了。
+     */
     { id: 'main-1', levelId: 'level:main-ford', title: '守住渡口' },
-    { id: 'main-2', levelId: 'level:main-counter', title: '别硬拼' },
+    {
+      id: 'main-2',
+      levelId: 'level:main-counter',
+      title: '别硬拼',
+      // 后两关是二选一的两条岔路，所以这里要显式写 next
+      next: ['main-3', 'main-4'],
+    },
+
+    /*
+     * ── 第 2 章「铁器」（2026-12-06）：一次分支 ──────────────────
+     *
+     * 从 main-3（攻坚）和 main-4（守城）里**挑一条打**，打完都进 main-5。
+     * 这是路线图第一次用真正的分叉，也是 `requiresAny`（"或"）的第一个使用者。
+     *
+     * 分叉的第二条路（main-4）**必须手写 requires**：不写就会退回"上一个节点"
+     * （＝main-3），两条岔路被串成一条链，玩家以为分叉没了（`lintChapters` 查这个）。
+     */
+    {
+      id: 'main-3',
+      levelId: 'level:main-ch2-recon',
+      title: '来路不明的人',
+      next: ['main-4', 'main-5'],
+      requires: ['main-2'],
+      at: { col: 2, row: 0 },
+    },
+    {
+      id: 'main-4',
+      levelId: 'level:main-ch2-assault',
+      title: '夺回城关',
+      next: ['main-6'],
+      requires: ['main-3'],
+      at: { col: 3, row: 0 },
+    },
+    {
+      id: 'main-5',
+      levelId: 'level:main-ch2-hold',
+      title: '守住城门',
+      next: ['main-6'],
+      requires: ['main-3'],
+      at: { col: 3, row: 1 },
+    },
+    /*
+     * 汇合：main-6 只要 main-4 **或** main-5 通一个就能点。
+     *
+     * `requires: []` 必须显式写出来（不是省略）——省略会退回"上一个节点"
+     * ＝main-5，于是"必须先打过守住城门"，"或"当场失效（2026-12-06 踩过）。
+     */
+    {
+      id: 'main-6',
+      levelId: 'level:main-ch2-duel',
+      title: '两座城',
+      next: ['main-7'],
+      requires: [],
+      requiresAny: ['main-4', 'main-5'],
+      at: { col: 4, row: 0 },
+    },
+    {
+      id: 'main-7',
+      levelId: 'level:main-ch2-stronghold',
+      title: '他们的大本营',
+      requires: ['main-6'],
+      at: { col: 5, row: 0 },
+    },
   ],
 };
 
