@@ -11406,6 +11406,75 @@ check('左侧三页：关卡 / 战役 / 编辑器', () => {
   );
 });
 
+await checkAsync('记忆落点：上次从关卡栏开局，下次点「开始对局」还落在关卡栏', async () => {
+  /*
+   * 2026-12-06 用户提的：上次点开始游戏打开的是关卡栏，下次进来却还是战役栏。
+   *
+   * 这里验三件事，缺一条这个"记忆"就是假的：
+   *   ① 从关卡栏真的开出一局 → 记下来了；
+   *   ② 再开面板 → 落在关卡栏（不是战役栏）；
+   *   ③ **翻着看看就点取消不记**——不然"翻两下"会变成他的"习惯"。
+   *
+   * ── 为什么不走首页 ─────────────────────────────────────────────
+   *
+   * 走首页（"设置→回首页→开始对局"）看着更真实，但会把前面段落可能留下的
+   * 面板叠成两层：`goHome` 只是把首页盖上，没关面板。两层一叠，
+   * `[data-tab].active` 读到的是底下那一层，断言就会对着一个看不见的面板说话。
+   * 所以这里用键盘那个入口（Alt+N），它就是「新对局」按钮本身，走同一条
+   * `newGameFlow`，但不用先回首页。
+   */
+  const activeTab = () => doc.querySelector('.start-panel [data-tab].active')?.getAttribute('data-tab');
+  const stored = () => doc.defaultView!.localStorage.getItem('warchess.setup.last-tab:v1');
+  const setLastTab = (v: string) => {
+    doc.defaultView!.localStorage.setItem('warchess.setup.last-tab:v1', v);
+  };
+  /** Alt+N：「新对局」，和设置弹窗里那颗按钮同一条路，但不经过首页 */
+  const openViaHotkey = async () => {
+    doc.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'n', altKey: true, bubbles: true }));
+    for (let i = 0; i < 40 && !doc.querySelector('.start-panel'); i += 1) await wait(20);
+    return wait(20);
+  };
+
+  // 先清干净：前面段落可能留着一层没关的面板
+  while (doc.querySelector('.modal-mask')) {
+    doc.querySelector<HTMLElement>('.modal-mask [data-act="cancel"]')?.click();
+    await wait(20);
+  }
+
+  // ① 上次是战役栏、这次在关卡栏开局 → 记忆改成关卡栏
+  setLastTab('battle');
+  await openViaHotkey();
+  assert.equal(activeTab(), 'battle', '上一次是战役栏，这次就该落在战役栏');
+  assert.equal(doc.querySelectorAll('.modal-mask').length, 1, '只该有一层面板');
+  click('[data-tab="levels"]');
+  // 关卡页点「开始对局」＝一局自由配置的普通对局
+  click('[data-act="start"]');
+  await wait(150);
+  assert.equal(stored(), 'levels', '从关卡栏开局之后，落点该被记成关卡栏');
+
+  // ② 再开一次：落回关卡栏
+  await openViaHotkey();
+  assert.equal(activeTab(), 'levels', '上次从关卡栏开局，这次该落在关卡栏');
+
+  // ③ 翻着看看再取消，不改变记忆
+  click('[data-tab="battle"]');
+  click('[data-tab="levels"]');
+  click('[data-tab="battle"]');
+  click('[data-act="cancel"]');
+  await wait(30);
+  assert.equal(stored(), 'levels', '取消不该改写落点记忆');
+
+  /*
+   * 收尾：把记忆摆回战役栏，**并留一层面板开着、停在关卡栏**。
+   *
+   * 后面一整段用例都默认"面板开着、停在关卡栏"。原来这是靠上一段没关的面板，
+   * 这条用例把它关光了，得重新摆一份，否则后面一连串用例找不到关卡节点。
+   */
+  setLastTab('battle');
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+});
+
 check('「关卡」栏：按章分组（新手教学 / 主线），支线单独一组，顶上没有「自由对局」', () => {
   click('[data-tab="levels"]');
   const body = doc.querySelector('.modal-body') as HTMLElement;

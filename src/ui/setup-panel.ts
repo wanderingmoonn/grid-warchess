@@ -99,6 +99,57 @@ export function DEFAULT_SIZE_FOR_ERA(era: number): number {
  */
 const RECORD_PREF_KEY = 'warchess.setup.record';
 
+/**
+ * 上次点「开始对局」时停在哪一栏（2026-12-06）。
+ *
+ * ── 为什么要记它 ────────────────────────────────────────────────
+ *
+ * 玩家的抱怨："上次打开的是关卡栏，下次进来还是先跳到战役栏。"
+ * 这三栏用途差别很大——来打关的人每次都从关卡栏开始，来自己配一局的人
+ * 每次都从战役栏开始。固定停在战役页，等于其中一半人每次都要多点一下。
+ *
+ * ── 只记"开局"那一次，不是"点了页签就记" ─────────────────────────
+ *
+ * 玩家在面板里来回翻着看（关卡 → 战役 → 关卡）然后点了取消，
+ * 那不是他的习惯，只是这一次的路径。记它会让下次的落点变得莫名其妙。
+ * 所以**只有真的开了局才写**，在 `close({...})` 那两处。
+ *
+ * ── 存的是 `window.localStorage`，不是裸的 `localStorage`（踩过） ──
+ *
+ * 这个模块也会被打进界面冒烟测试（跑在 jsdom 里）。**jsdom 里两个是两份不同的存储**：
+ * 直接写 `localStorage` 会写到 Node 那边去，然后读回来——同一份代码自己读自己，
+ * 看着完全正常；可玩家那一侧、以及测试那一侧，读到的是各自窗口里那份。
+ * 2026-12-06 第一次写就成了这样：存进去了、读不出来，面板永远停战役页。
+ *
+ * 所以读写都从这里进。判据是 `typeof localStorage !== 'undefined'`：
+ * 浏览器和 jsdom 都满足，被判成"没有存储"的环境（比如纯 Node 里被 import）
+ * 就退回默认，不抛错。
+ */
+const LAST_TAB_KEY = 'warchess.setup.last-tab:v1';
+type SetupTab = 'battle' | 'levels' | 'editor';
+
+function tabStorage(): Storage | undefined {
+  return typeof localStorage !== 'undefined' ? localStorage : undefined;
+}
+
+function loadLastTab(): SetupTab | undefined {
+  try {
+    const raw = tabStorage()?.getItem(LAST_TAB_KEY);
+    return raw === 'levels' || raw === 'battle' || raw === 'editor' ? raw : undefined;
+  } catch {
+    /* 隐私模式读不到：退回默认的战役页 */
+    return undefined;
+  }
+}
+
+function saveLastTab(tab: SetupTab): void {
+  try {
+    tabStorage()?.setItem(LAST_TAB_KEY, tab);
+  } catch {
+    /* 写不进去就每次都停战役页，不影响能玩 */
+  }
+}
+
 function loadRecordPref(): boolean | null {
   try {
     const raw = localStorage.getItem(RECORD_PREF_KEY);
@@ -150,8 +201,10 @@ function expandPrerequisites(ids: readonly string[], forbidden: readonly string[
  * @param initial 上一次的设置
  * @param seed    这一局的种子
  * @param opts    额外选项
- *   - `tab`：打开时停在哪一页。不传＝`'battle'`（原来就是这样）。
- *     「回路线图」用它直接落到关卡页，省掉"打开再点一下关卡"那一步。
+ *   - `tab`：打开时停在哪一页。**不传就回到上次开局时那一栏**（2026-12-06），
+ *     一次都没开过局才是 `'battle'`。「回路线图」传 `'levels'` 直接落到关卡页，
+ *     这一次的落点优先于记忆，但**不覆盖**记忆（那是"这次从这个口进来"，
+ *     不是玩家的习惯）。
  */
 export function openSetupPanel(
   initial: MatchConfig,
@@ -260,6 +313,13 @@ export function openSetupPanel(
     mask.className = 'modal-mask';
 
     const close = (result: SetupResult | null) => {
+      /*
+       * 记住"从哪一栏开出来的"（2026-12-06）。
+       *
+       * 放在这里而不是点点页签就记：只有真的开了局，这一次的落点才算
+       * 玩家的习惯。翻着看两下又点了取消，不该改变下次进来停在哪。
+       */
+      if (result) saveLastTab(tab);
       alive = false;
       mask.remove();
       resolve(result);
@@ -402,23 +462,20 @@ export function openSetupPanel(
     };
 
     /**
-     * 左侧三页：关卡（打哪一关）、战役（怎么打）、地图（在哪打）。默认停在战役。
+     * 左侧三页：关卡（打哪一关）、战役（怎么打）、编辑器。
+     *
+     * 落点优先级：调用方指定的 `opts.tab` > 上次开局时那一栏 > 战役页。
+     * 关卡的落点最后那个兜底是给"啥都没记过"的新玩家的——他要的第一件事
+     * 是打一局，战役页上「开始对局」那颗最显眼。
      *
      * 关卡单独一页，而不是塞在战役页顶上：它会一直长（每加一张关卡就多一张卡），
      * 和"人数 / 对手 / 时代"这些一屏就放得下的开关不是一类东西。
      */
-    let tab: 'battle' | 'levels' | 'editor' = opts.tab ?? 'battle';
+    let tab: SetupTab = opts.tab ?? loadLastTab() ?? 'battle';
     let advancedOpen = false;
     let appliedPreset: { id: string; settings: string } | undefined;
     /*
      * 「重打这一章」的二次确认状态（2026-12-05 步 6）。
-     *
-     * 不用弹窗：弹窗要再造一层遮罩，而这个动作的后果是"清掉记录"——
-     * 让同一颗按钮改口说"再点一次确认"就够醒目的，而且不打断其它操作。
-     * 值是章 id；`resetArmedAt` 是进入待确认的**准确时刻**，超时就自动撤销
-     * （计时器比记录时刻好：面板整块重绘会把计时器的闭包冲掉，记时刻不受影响）。
-     */
-    /**
      * 上一次点了哪个关卡节点、什么时候（双击判定用，见下面的 levelBtn 分支）。
      *
      * 不用 `event.detail`：那需要两次点击落在**同一个 DOM 元素**上，
@@ -1668,19 +1725,13 @@ export function openSetupPanel(
                  })
                  .join('')}
              </div>`;
-        /*
-         * 「重打这一章」（2026-12-05 步 6，用户定的：按章清，不全清）。
-         *
-         * 三个条件才给：这一章有节点、通过关、没在清空中。
-         * **没通过的章不给**：一个"重打"按钮点下去什么都不变，只会让人以为坏了。
-         */
         const armed = resetArmedId === chapter.id && Date.now() - resetArmedAt < RESET_ARM_MS;
         const resetRow = v.done > 0 && !chapter.empty
           ? `<div class="chapter-reset">
                <button class="btn btn-sm${armed ? ' btn-danger' : ''}" type="button" data-act="reset-chapter" data-chapter-id="${esc(chapter.id)}">
-                 ${armed ? '再点一次确认' : '重打这一章'}
+                 ${armed ? '再次确认' : '重制本章'}
                </button>
-               <span class="field-hint">${armed ? '会清掉这一章的全部通关记录' : `清掉这一章的 ${v.done} 关记录，其它章不受影响`}</span>
+               <span class="field-hint">${armed ? '会清掉这一章的全部通关记录' : `清掉这一章的 ${v.done} 关记录`}</span>
              </div>`
           : '';
         return `<section class="field chapter-field" data-chapter="${esc(chapter.id)}">
@@ -1925,9 +1976,9 @@ export function openSetupPanel(
                     : `<h2>${compact ? '设置对局' : '战役'}</h2>`
                   : tab === 'levels'
                     ? `<h2>关卡</h2>
-                       <p>选择关卡。</p>`
+                       <p>选择关卡</p>`
                     : `<h2>编辑器</h2>
-                       <p>创建关卡与地图。</p>`
+                       <p>创建关卡与地图</p>`
               }
             </div>
 
