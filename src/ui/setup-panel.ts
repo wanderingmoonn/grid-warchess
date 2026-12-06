@@ -1826,7 +1826,20 @@ export function openSetupPanel(
          */
         const byId = new Map(nodes.map((n) => [n.node.id, n] as const));
         const idxOf = new Map(nodes.map((n, i) => [n.node.id, i] as const));
-        type Seg = { fromCol: number; toCol: number; row: number };
+        /*
+         * 尺寸常量：和样式里的 `--node-w / --col-gap / --row-h / --gap-y` 一一对应。
+         *
+         * 为什么要在这里也写一份：坐标要**算成具体像素**才能交给 SVG
+         * （`polyline` 的 points 不接受 calc）。两份数值必须一致，
+         * 改样式的时候别忘了这里（样式里那四行有注释指向这一段）。
+         */
+        const nodeW = 100;
+        const gapX = 16;
+        const rowH = 124;
+        const gapY = 20;
+        const step = nodeW + gapX;
+
+        type Seg = { fromCol: number; fromRow: number; toCol: number; toRow: number };
         const segs: Seg[] = [];
         const seenSeg = new Set<string>();
         for (const n of nodes) {
@@ -1842,42 +1855,81 @@ export function openSetupPanel(
             if (!up) continue;
             /* 只连相邻两层 */
             if (Math.abs(up.spot.row - n.spot.row) !== 1) continue;
-            const row = Math.min(up.spot.row, n.spot.row);
-            const key = `${up.spot.col}-${n.spot.col}-${row}`;
+            const key = `${up.spot.col},${up.spot.row}->${n.spot.col},${n.spot.row}`;
             if (seenSeg.has(key)) continue;
             seenSeg.add(key);
-            segs.push({ fromCol: up.spot.col, toCol: n.spot.col, row });
+            segs.push({ fromCol: up.spot.col, fromRow: up.spot.row, toCol: n.spot.col, toRow: n.spot.row });
           }
         }
 
         /*
-         * 每一段连线渲染成三截：出竖、横、入竖。
+         * ── 连线：从上一关的**右边中点** 折线到下一关的**左边中点** ──────
          *
-         * 用一个 `.chapter-wire` 容器把**整条通道**框出来（从 min 列到 max 列），
-         * 里面三截各自绝对定位。这样"往上连"和"往下连"是同一段代码——
-         * 通道本身不分方向，只是竖段落在哪一行而已。
+         * 用户 2026-12-06 定的规则，照着这个画：
+         *   · 不写"行间隙"那一套（那是按上下方向排的，方向就错了）；
+         *   · **每个关卡是图上的一个矩形**，连线接在它的左/右边中点上；
+         *   · 一条线 = 三段：出（右边中点往右一小段）→ 竖（在中间那条竖直通道上
+         *     上下挪到目标那一行）→ 进（往右接到目标左边中点）。
+         *
+         * 座标全部由 `col / row` 算出**（卡片尺寸固定，不需要测量 DOM）**：
+         *   · 卡片右边中点 x = col * step + node-w
+         *   · 卡片左边中点 x = col * step
+         *   · 卡片中线   y = row * (row-h + gap-y) + row-h / 2
+         *
+         * 分叉时**两条线共用同一个拐弯竖线起点的 x**（都在父节点右边外面一点），
+         * 于是它们从同一个点散开——这就是"分叉"的样子。
          */
-        const wires = segs
-          .map((seg) => {
-            const lo = Math.min(seg.fromCol, seg.toCol);
-            const hi = Math.max(seg.fromCol, seg.toCol);
-            const span = hi - lo;
-            const downCol = seg.fromCol === lo ? seg.toCol : seg.fromCol;
+        /**
+         * 一条折线的三截坐标。
+         *
+         * `x0` = 父卡片右边中点；`x1` = 中间竖直通道；`x2` = 子卡片左边中点。
+         *
+         * `x1` 取**父卡片右边 + 半个列间隙**：
+         *   · 同一个父节分出去的几条线，`x1` 完全一样 → 竖线重合成一根，
+         *     看起来就是"一条粗线分出去"，正是分叉该有的样子；
+         *   · 相邻列时 `x1` 正好在两卡片中间（半个间隙处），最短最好看。
+         */
+        const paths = segs.map((seg) => {
+          const y0 = seg.fromRow * (rowH + gapY) + rowH / 2;
+          const y1 = seg.toRow * (rowH + gapY) + rowH / 2;
+          const x0 = seg.fromCol * step + nodeW;
+          const x2 = seg.toCol * step;
+          const x1 = x0 + gapX / 2;
+          return { x0, y0, x1, y1, x2 };
+        });
+
+        /*
+         * 一条折线画成一整块 SVG（一格里放一条 polyline）。
+         *
+         * 为什么改用 SVG 而不是三个 `<span>`：
+         *   · 三段拼接容易出现 1px 缝隙（前两版就是这么露的）；
+         *   · `polyline` 一条折线天然连续，`stroke-linejoin: round` 拐角也圆润；
+         *   · 坐标只算一次，不用管什么 left/width/top 三处对齐。
+         *
+         * `overflow: visible` 让线可以画到网格外面（相邻列的线有一部分在格间）。
+         */
+        const wires = paths
+          .map((pt) => {
+            const minX = Math.min(pt.x0, pt.x1, pt.x2);
+            const minY = Math.min(pt.y0, pt.y1);
+            const w = Math.max(pt.x0, pt.x1, pt.x2) - minX;
+            const h = Math.abs(pt.y1 - pt.y0);
             /*
-             * 通道**绝对定位**，不用 grid-row 占格：格子的间隙不是格子，
-             * 占格会落到卡片身上（验算过：父在 row0 时 `grid-row:1` 的
-             * 区间是 [0,150]，正好是卡片，而不是它下面那条 20px 的缝）。
-             *
-             * 所以左上角手算：`top = row * (行高 + 间隙) + 行高`，
-             * 也就是"第 row 行的底边"，高度就是那条缝。
+             * polyline 用"相对这张 SVG 左上角"的坐标，所以要减掉 minX/minY。
+             * 给每段留 2px 余量，免得线条被 viewBox 切掉半个笔宽。
              */
-            return `<div class="chapter-wire"
-              style="left:calc(${lo} * var(--step));width:calc(${span} * var(--step) + var(--node-w));
-                     top:calc(${seg.row} * (var(--row-h) + var(--gap-y)) + var(--row-h));">
-              <span class="chapter-wire-out" style="left:calc(${seg.fromCol - lo} * var(--step) + var(--node-w) / 2)"></span>
-              <span class="chapter-wire-h" style="left:calc(${seg.fromCol - lo} * var(--step) + var(--node-w) / 2);width:calc(${span} * var(--step))"></span>
-              <span class="chapter-wire-in" style="left:calc(${downCol - lo} * var(--step) + var(--node-w) / 2)"></span>
-            </div>`;
+            const pad = 2;
+            const d = [
+              [pt.x0 - minX + pad, pt.y0 - minY + pad],
+              [pt.x1 - minX + pad, pt.y0 - minY + pad],
+              [pt.x1 - minX + pad, pt.y1 - minY + pad],
+              [pt.x2 - minX + pad, pt.y1 - minY + pad],
+            ]
+              .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
+              .join(' ');
+            return `<svg class="chapter-wire" aria-hidden="true"
+              style="left:${minX - pad}px;top:${minY - pad}px;width:${w + pad * 2}px;height:${h + pad * 2}px">
+              <polyline class="chapter-wire-line" points="${d}" /></svg>`;
           })
           .join('');
 
@@ -1889,7 +1941,9 @@ export function openSetupPanel(
                * 底部挂一个小圆点：明确"从这一关分出去"（用户 2026-12-06 提的：
                * "玩家看不出来是哪一关分叉的"）。只给**有分支出去**的节点挂。
                */
-              const hasBranch = segs.some((s) => s.row === n.spot.row && s.fromCol === n.spot.col);
+              const hasBranch = segs.some(
+                (sg) => sg.fromRow === n.spot.row && sg.fromCol === n.spot.col,
+              );
               return `<div class="chapter-slot" style="grid-column:${n.spot.col + 1};grid-row:${n.spot.row + 1}">
                 ${chapterNode(n, chapter)}${hasBranch ? '<span class="chapter-fork-dot" aria-hidden="true"></span>' : ''}
               </div>`;

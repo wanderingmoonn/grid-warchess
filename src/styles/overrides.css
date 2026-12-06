@@ -2645,13 +2645,11 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
  * 结构：
  *   .chapter-map                 grid 容器（--cols 由渲染层给）
  *     .chapter-wires             连线层，铺满整格
- *       .chapter-wire            一条通道（跨 lo..hi 列、占一个行间隙）
- *         .chapter-wire-out      出：从父节点底部往下
- *         .chapter-wire-h        横：通道中线
- *         .chapter-wire-in       入：落到子节点顶部
+ *       .chapter-wire            一条折线（SVG polyline）
+ *         .chapter-wire-line     折线本体
  *     .chapter-slot              一个格位
  *       .chapter-node            卡片
- *       .chapter-fork-dot        "从这里分出去"的小圆点
+ *       .chapter-fork-dot        "这一关往下分了"的小圆点（落在右边中点）
  *
  * 为什么是 grid：数据里本来就有 `{col, row}`。前两版用流式布局（平铺 / flex-wrap）
  * 去凑一棵树，永远对不齐——流式布局没有"第几列"的概念。
@@ -2702,45 +2700,47 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
 }
 
 /*
- * 一条通道：**绝对定位**在父节点那一行下面的缝隙里。
+ * 一条折线（2026-12-06 第四版：从父卡片**右边中点** 到子卡片**左边中点**）。
  *
- * 为什么不用 `grid-row` 占格：格子的间隙不是格子，占格会落到卡片身上
- * （父在 row0 时 `grid-row:1` 的区间正好是 [0, 行高]，是卡片而不是缝）。
- * 所以位置由渲染层算好 `top/left/width`，这里只负责"是个定位盒"。
+ * 为什么用 SVG `polyline` 而不是三块 `<span>`：
+ *   · 三块拼接容易出现 1px 缝隙——前两版"线断了"就是这么露的；
+ *   · 一条 polyline 天然连续，拐角用 `stroke-linejoin: round` 也圆润；
+ *   · 坐标只算一次（渲染层算好写进 `left/top/width/height` + points），
+ *     不用管三处对齐。
  *
- * 位置全用 calc + 列号，**没有一处像素**，窗口怎么缩放都对。
+ * 用户定的规则（原话）：「从前一个关卡的右边中点连折线到下 n 个关卡的左边中点」。
  */
 .chapter-wire {
   position: absolute;
-  height: var(--gap-y);
+  pointer-events: none;
+  overflow: visible;
+  /*
+   * 不能加 `z-index: -1`：那会让线跑到卡片**后面**，被卡片背景盖住。
+   * 也不需要设正数——`.chapter-wires` 整层是 z-index 0，卡片是 1，
+   * 线在卡片下面、但格位之间的空白里看得见，正好。
+   */
 }
 
-/* 出：父节点底部 → 通道中线 */
-.chapter-wire-out {
-  position: absolute;
-  top: 0;
-  width: 2px;
-  height: 50%;
-  background: var(--line);
-  transform: translateX(-1px);
+.chapter-wire-line {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
 }
 
-/* 横：通道中线，从左端点拉到右端点（宽度 = 跨了几列 × 步长） */
-.chapter-wire-h {
+/* 「这一关往下分了」的小圆点：落在父卡片右边中点上 */
+.chapter-fork-dot {
   position: absolute;
-  top: calc(50% - 1px);
-  height: 2px;
-  background: var(--line);
-}
-
-/* 入：通道中线 → 子节点顶部 */
-.chapter-wire-in {
-  position: absolute;
+  /* 和卡片右边中点重合 */
+  right: -3px;
   top: 50%;
-  width: 2px;
-  height: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background: var(--line);
-  transform: translateX(-1px);
+  transform: translateY(-50%);
+  z-index: 2;
 }
 
 /* ── 格位 ────────────────────────────────────────────────────────── */
@@ -2756,39 +2756,6 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
   height: 100%;
 }
 
-/*
- * "从这里分出去"的小圆点。用户 2026-12-06：「玩家看不出来是哪一关分叉的」。
- *
- * ── 圆心必须精确落在竖线的起点上（2026-12-06 修过一次）────────────
- *
- * 第一版写的是 `bottom: -12px` + `translateX(-50%)`，两个问题：
- *   · **纵向**：`bottom: -12px` 让圆点整体沉到卡片下方 12px，
- *     圆心在 `-12 + 3.5 = -8.5px`，而竖线从 `0` 开始——**差 8.5px**，
- *     看起来圆点浮在线的左上，没落在交叉点上；
- *   · **横向**：竖线是 `left:50% + translateX(-1px)`（因为线宽 2px，要居中），
- *     圆点是 `left:50% + translateX(-50%)`（直径 7px 居中）。
- *     两条式子都居中于同一根轴，其实是对的——**1px 的差别来自线的宽度**，
- *     所以圆点也要减 1px 才对得上。
- *
- * 现在的写法：`left: 50%` + `translateX(-50%)` 让**圆心**落在 50% 那条轴上
- * （和竖线的中心轴同一个），`bottom: 0` + `translateY(50%)` 让**圆心**落在
- * 卡片底边上。两个圆心重合，就成了"圆点长在线的顶端"。
- *
- * 注意不要再写 `calc(50% - 1px)`：`translateX(-50%)` 已经按圆点自身宽度
- * 居中过了，再减 1px 反而会偏（验算过）。
- */
-.chapter-fork-dot {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--line);
-  /* 圆心落在 bottom 那条线上：往左挪半个宽、往下挪半个高 */
-  transform: translate(-50%, 50%);
-  z-index: 2;
-}
 
 
 .chapter-node {

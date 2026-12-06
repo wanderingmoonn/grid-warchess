@@ -11586,14 +11586,26 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
     const wires = [...mainBlock.querySelectorAll('.chapter-wire')] as HTMLElement[];
     assert.ok(wires.length >= 1, `分叉处该有连线，实际 ${wires.length} 条`);
     /*
-     * 连线现在是绝对定位的，位置写在 `left:calc(N * var(--step))` 里。
-     * 分叉那条从 col3 出发（index 2，因为 col 从 0 起），所以 left 里该有 `2 *`。
+     * 连线现在是一条 SVG `polyline`，坐标算成了具体像素
+     * （`--node-w` 100 + `--col-gap` 16 = 步长 116）。
+     *
+     * 分叉那条从 col2 的**右边中点**出发：`left = 2*116 + 100 - 2(余量) = 330`。
+     * 断言这个具体数字，而不是"有连线"——数字不对说明坐标算错了，
+     * 而那正是前几版反复出错的地方。
      */
-    const forkWire = wires.find((w) => (w.style.left ?? '').startsWith('calc(2 *'));
+    const lefts = wires.map((w) => parseFloat(w.style.left || '0'));
     assert.ok(
-      forkWire,
-      `该有一条从第 3 列（col 2）出发的连线，实际：${wires.map((w) => w.style.left).join(' / ')}`,
+      lefts.includes(330),
+      `该有一条从 col2 右边中点出发的线（left=330），实际：${lefts.join(' / ')}`,
     );
+    /*
+     * 折线本身要有 4 个点：右中 → 拐弯 → 拐弯 → 左中。
+     * 少于 4 个点说明退化成直线了，分叉就对不上。
+     */
+    const poly = mainBlock.querySelector('.chapter-wire-line');
+    assert.ok(poly, '该有 polyline');
+    const pts = (poly!.getAttribute('points') ?? '').trim().split(/\s+/);
+    assert.equal(pts.length, 4, `折线该有 4 个点（出→竖→竖→进），实际 ${pts.length} 个：${pts.join(' ')}`);
 
     /* ④ 分叉节点上挂圆点 */
     const forkNode = [...mainBlock.querySelectorAll('.chapter-slot')].find(
