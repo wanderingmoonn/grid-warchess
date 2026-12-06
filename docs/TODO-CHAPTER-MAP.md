@@ -46,6 +46,13 @@
 
 ### 3. 老教程路径（`startTutorial` + 选关弹窗）还留着，什么时候删
 
+> **2026-12-06 更新：选关弹窗已经删了**（`openTutorialPicker`）。
+> `tutorial-counter.ts` / `tutorial-counter-run.ts` / 第 5 课整套也删了。
+> 剩下的是 `startTutorial` / `TUTORIAL_MATCHES` / `exitTutorial`，
+> 以及卡片上那颗永远不显示的「下一关」按钮。
+> **最新的现状和删除条件看 `docs/HANDOFF-MAIN-STORY-2026-12-06.md` 第五节**，
+> 下面这段是 2026-12-05 写的，只有一部分还对。
+
 **现状**：首页已经不再通向它（点「新手教程」直接去关卡页）。但代码还在，因为
 **引导层最后一步的「下一关 · xxx」按钮**还靠它（`hooks.startLesson` → `main.startTutorial`）。
 
