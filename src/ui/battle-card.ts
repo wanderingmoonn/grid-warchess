@@ -220,7 +220,6 @@ export function openBattleCard(
         <button class="bc-close" data-bc="close" type="button" title="关闭">×</button>
       </div>
       ${imgUrl ? `<img class="bc-img" alt="战报卡" src="${imgUrl}" />` : '<p class="bc-fallback"></p>'}
-      <p class="hint bc-tip">${imgUrl ? '图片只在你这台机器上生成，不会上传到任何地方。' : '这个环境画不出图片，可以先复制文字。'}</p>
       <div class="bc-actions">
         ${
           /*
