@@ -157,9 +157,9 @@ import { bindReplayFileInput } from './ui/replay-file-input.ts';
 import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation.ts';
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
-import { highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
+import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
-import { nodeOfLevel, nodeState } from './core/chapter.ts';
+import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
 import {
@@ -1950,6 +1950,25 @@ function chapterBack(): { label: string; go: () => void } | null {
 }
 
 /**
+ * 这一关赢了之后点亮谁（2026-12-06）。
+ *
+ * **`next` 不写时的默认**：紧跟在本节点后面的那个节点。
+ *
+ * 这条默认和 `requiredNodes()` 是同一个推导的两面——
+ * 那边说"我不写 requires，就等于上一个节点的 next"，
+ * 这边说"上一个节点不写 next，就等于紧跟的这个"。
+ * 两处必须一致，否则会出现"能点进去但打完不知道去哪"。
+ *
+ * （`main-1` 和教程四关都没写 `next`，全靠这条兜着。）
+ */
+function nextOfNode(chapter: Chapter, node: ChapterNode): string[] {
+  if (node.next) return node.next;
+  const i = chapter.nodes.indexOf(node);
+  const nextNode = chapter.nodes[i + 1];
+  return nextNode ? [nextNode.id] : [];
+}
+
+/**
  * 把"这一关通了"记进本机进度（2026-12-05 步 4）。
  *
  * ── 记什么 ──────────────────────────────────────────────────────
@@ -1993,14 +2012,16 @@ function recordChapterClear(): void {
  *   2. 打完这一关**只点亮一个**下游节点；
  *   3. 不在复盘 / 观战里。
  *
- * ── 为什么"只看 `node.next`"不行 ────────────────────────────────
+ * ── 判据为什么是 `next` 而不是"算解锁" ────────────────────────
  *
- * 章数据里**大部分关根本没写 `next`**（教程四关、`main-1` 都没写），
- * 它们的下游是靠 lint 那条"不写 `requires` 就取上一个节点的 `next`"推出来的。
- * 直接读 `node.next?.length === 1` 会让这些关全都**没有**下一关按钮。
+ * 试过两版都是错的，别再来一次（详见函数里那段注释）：
+ *   · 用**真实进度**算 → 重打已通关的关时，下游早就通了，算出来是空，
+ *     按钮永远不出现（用户报的"没看到有下一关"就是这个）；
+ *   · 用**上游关系**算 → 章首节点（没写 `requires`、永远 open）会混进来，
+ *     打完 `main-7` 冒出一个"下一关：渡口"。
  *
- * 所以改成**算**：假设这一关已经通关，看哪些节点从 `locked` 变成 `open`。
- * 这是唯一准确的判据——它和玩家在路线图上实际看到的解锁一致。
+ * `next` 是作者写的骨架，不受"玩家打到哪了"影响，天然没这两个毛病。
+ * 唯一要补的是**不写 `next` 时的默认**（见 `nextOfNode`）。
  *
  * ── 为什么"点亮两个"就不给 ──────────────────────────────────────
  *
@@ -2018,36 +2039,29 @@ function chapterNext(): { label: string; go: () => void } | null {
   const { chapter, node } = hit;
 
   /*
-   * **只看"新点亮的"**：打这一关之前锁着、打了之后能点的。
+   * ── 判据：**先看 `node.next`，没有再推** ────────────────────────
    *
-   * 不能只写"加了这一关之后能点的"——那会把**早就通了的关**也算进来。
-   * 实测踩过：`main-7`（章末最后一关）的下游会被算成 `main-1`
-   * （第一章第一关，没写 requires 所以永远 open），
-   * 于是最后一关打完冒出一个"下一关：渡口"。新手章 `tut-4` 也一样指回 `tut-1`。
+   * 绕了一大圈才想明白：章数据里 `next` **就是**"赢了点亮谁"。
+   * `main-3` 写的就是 `['main-4','main-5']`（分叉），`main-4` 写的是 `['main-6']`。
+   * 有作者写好的东西不用，非要去猜，是我把事情搞复杂了。
    *
-   * 所以两侧都要算：
-   *   · `before`：真的进度（不含这一关）——那些已经 open 的已经在玩了；
-   *   · `after` ：`before` + 这一关通关。
-   * 只有 `before` 里锁着、`after` 里开了的，才是"打这一关换来的"。
+   * 两个前提要先说清（这两条都是踩出来的）：
+   *
+   * ① **`next` 不写 ≠ 没有下游**。教程四关和 `main-1` 都没写 `next`，
+   *    它们的下游靠 lint 那条"不写 `requires` 就取上一个节点的 `next`"推出来。
+   *    所以不写时要补一次推导，不能直接当章末。
+   *
+   * ② **不能靠"算当前局面下哪些能点"**。想过两版都不行：
+   *    · 用真实进度算 → 重打已通关的关时下游早通了，算出来是空，按钮不出现；
+   *    · 用上游关系算 → 章首节点（没 requires、永远 open）会混进来，
+   *      打完 `main-7` 冒出一个"下一关：渡口"。
+   *    `next` 是**作者写的骨架**，不受"玩家打到哪了"影响，天然没这两个毛病。
    */
-  let before: Set<string>;
-  try {
-    before = new Set(Object.keys(readProgress(localStorage)));
-  } catch {
-    before = new Set();
-  }
-  const after = new Set(before);
-  after.add(node.id);
-  const downstream = chapter.nodes.filter(
-    (n) =>
-      n.levelId &&
-      n.id !== node.id &&
-      nodeState(chapter, n, after) === 'open' &&
-      nodeState(chapter, n, before) !== 'open',
-  );
-  /*
-   * **必须恰好一个**。0 个＝章末或下游都打过了；≥2 个＝分叉。
-   */
+  const ids = nextOfNode(chapter, node);
+  /* 恰好一个才给：0 个＝章末，≥2 个＝分叉（用户要的"有分支就不给"） */
+  const downstream = ids
+    .map((id) => chapter.nodes.find((n) => n.id === id))
+    .filter((n): n is ChapterNode => !!n?.levelId);
   if (downstream.length !== 1) return null;
   const target = downstream[0]!;
   const targetLevel = allLevels().find((l) => l.id === target.levelId);
@@ -6151,6 +6165,17 @@ function launchMatch(config: MatchConfig, seed: number): void {
   const replacing = matchTouched;
   suspendSaves(false);
   replaceMatchState(createMatch(config, seed, loadCustomUnits()));
+  /*
+   * **开新局就清掉"剧情卡看过了"的记录**（2026-12-06）。
+   *
+   * 用户报的：「打已经打过的关卡中的 card 动作又消失了」。
+   * 那个记录原来是跨局永久的（按"关卡+回合+文本"做键），
+   * 重打同一关时三样全一样 → 判定看过 → 不弹。
+   *
+   * 用户的决定：每次开新局都重弹。所以它现在的语义是
+   * "**这一局内**别重复弹同一张"——只防 render 每帧扫到同一条。
+   */
+  clearSeenCards();
   /*
    * 托管是**这一局**的临时授权，不该跟着开下一局（2026-11-18）。
    * 不清的话：玩家上一局点过一次"托管"，新开一局自己那一席仍是电脑，
