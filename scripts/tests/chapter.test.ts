@@ -395,6 +395,142 @@ export function run() {
   });
 
   /*
+   * ★ 「下一关」的判据：`node.next` 恰好一个（2026-12-06）。
+   *
+   * 用户要求：「战报卡下面除了'回到选关'按钮之外加一个'下一关'按钮，
+   * 如果有分支的话就没有这个按钮。」
+   *
+   * 判据**不是**"算当前局面下哪些节点能点"——那个试过两版都是错的：
+   *   · 按真实进度算 → 重打已通关的关时，下游早通了，算出来是空
+   *     （用户报的"没看到有下一关"就是这个）；
+   *   · 按上游关系算 → 章首节点（没写 requires、永远 open）会混进来，
+   *     打完 main-7 冒出一个"下一关：渡口"。
+   *
+   * `next` 是作者写的骨架，和"玩家打到哪了"无关，没有这两个毛病。
+   * 不写 `next` 时默认接下一个节点（和 `requiredNodes` 是同一个推导的两面）。
+   */
+  test('★ 主线每一关的「下一关」都对（唯一才给，分叉/章末不给）', () => {
+    const main = CHAPTERS.find((c) => c.id === 'main')!;
+    /** 和 main.ts 的 `nextOfNode` 同一套规则 */
+    const nextOf = (id: string): string[] => {
+      const i = main.nodes.findIndex((n) => n.id === id);
+      const node = main.nodes[i]!;
+      const ids = node.next ?? (main.nodes[i + 1] ? [main.nodes[i + 1]!.id] : []);
+      return ids.filter((x) => !!main.nodes.find((n) => n.id === x)?.levelId);
+    };
+
+    assert.deepEqual(nextOf('main-1'), ['main-2'], 'main-1 只有 main-2 一个下游');
+    /*
+     * main-2 曾经写成 `['main-3','main-4']`（旧编号留下的），
+     * 于是「下一关」被当成"分叉"不显示。这条钉住它。
+     */
+    assert.deepEqual(nextOf('main-2'), ['main-3'], 'main-2 只有 main-3 一个下游');
+    /* main-3 是真正的分叉点：两条 → 不给按钮 */
+    assert.equal(nextOf('main-3').length, 2, 'main-3 是分叉，两个下游');
+    assert.deepEqual(nextOf('main-4'), ['main-6'], 'main-4 → main-6');
+    assert.deepEqual(nextOf('main-5'), ['main-6'], 'main-5 → main-6');
+    assert.deepEqual(nextOf('main-6'), ['main-7'], 'main-6 → main-7');
+    assert.deepEqual(nextOf('main-7'), [], 'main-7 是章末');
+  });
+
+  /*
+   * ★ 关卡名字**只有一个来源**（2026-12-06）。
+   *
+   * 用户截图发现：路线图卡片写「守住渡口」、底部信息栏写「渡口」。
+   * 原因是同一个关卡有两个名字来源：
+   *   · 章节点的 `title`（`chapters.ts`）
+   *   · 关卡自己的 `name`（各关卡文件）
+   * 而界面读的是 `node.title ?? lv.name`——**节点写了 title 就用节点的**，
+   * 关卡改名之后界面上还是旧的。
+   *
+   * 规矩：**名字以关卡文件的 `name` 为准**。节点 `title` 只在
+   * "路线图上想显示更短的叫法"时才写，而且必须是有意为之。
+   *
+   * 这条用例就是防止有人图省事抄一份 title、然后两边慢慢漂开。
+   */
+  test('★ 章节点的 title 不许和关卡名打架（名字只有一个来源）', () => {
+    for (const ch of CHAPTERS) {
+      for (const node of ch.nodes) {
+        if (!node.title) continue; // 不写标题：用关卡名，这是推荐做法
+        const lv = levelById(node.levelId);
+        if (!lv) continue; // 关卡不存在由另一条用例管
+        assert.equal(
+          node.title,
+          lv.name,
+          `章「${ch.title}」节点「${node.id}」的 title 是「${node.title}」，` +
+            `但关卡名是「${lv.name}」——两个名字迟早会对不上。` +
+            `要么删掉 title（用它就跟随关卡名），要么也改关卡名。`,
+        );
+      }
+    }
+  });
+
+  /*
+   * ★ 无城席位的兵**必须配单兵 AI**（2026-12-06）。
+   *
+   * 用户实机发现：「这 2 关的敌方单位疑似没有单兵 AI……不然总是发呆」。
+   *
+   * 原因是这两关 2026-12-05 **从新手教程搬过来**：教程里敌方走子是
+   * 教程自己用定时器一步一步走的，所以关卡数据里从来不需要 `aiProfile`。
+   * 搬到主线之后那套定时器没了，敌人只剩席位级 AI——
+   * 而席位级 AI 管的是"造兵 / 升级 / 打谁"，**管不到单个兵怎么走**。
+   * 无城席位又没有产线，于是兵就杵在原地。
+   *
+   * 所以这条规矩：**`cityless` 里点名、而且由电脑操控的席位**，
+   * 它的每个兵都要写 `aiProfile`。
+   *
+   * 三个限定，缺一不可：
+   *   · `cityless`——有城的席位席位级 AI 能调度，不强行要求；
+   *   · 在 `seats.ai` 里——**玩家自己操控的席位当然不需要**（教程关的 A 席
+   *     就是玩家，第一版没排除它，用例当场红）；
+   *   · 有部署单位。
+   */
+  test('★ 无城席位的兵都配了单兵 AI（不然会发呆）', () => {
+    for (const ch of CHAPTERS) {
+      for (const node of ch.nodes) {
+        const lv = levelById(node.levelId);
+        if (!lv) continue;
+        const cityless = lv.seats?.cityless ?? [];
+        const aiSeats = lv.seats?.ai ?? [];
+        /* 玩家操控的席位不算（教程关的 A 是玩家） */
+        const must = cityless.filter((side) => aiSeats.includes(side));
+        if (must.length === 0) continue;
+        for (const side of must) {
+          const units = lv.deploy?.[side] ?? [];
+          for (const d of units) {
+            assert.ok(
+              d.aiProfile,
+              `关卡「${lv.name}」的 ${side} 席是无城席位，但部署里的 ${d.type} 没写 aiProfile——` +
+                `它没有产线，席位级 AI 也管不到走位，会站着发呆。`,
+            );
+          }
+        }
+        /*
+         * **刷兵事件里也一样**（2026-12-06 加上）。
+         *
+         * 第一版只查了开局部署，后来发现「守住城门」第二波的两个弓手、
+         * 第三波的一个民兵都没写 `aiProfile`——刷出来站着不动，
+         * 玩家看到的是"后两波敌人不还手"。
+         * 开局配了、后面漏了，是很容易犯的错。
+         */
+        for (const ev of lv.events ?? []) {
+          for (const act of ev.do) {
+            if (act.kind !== 'spawn') continue;
+            if (!must.includes(act.owner)) continue;
+            for (const u of act.units) {
+              assert.ok(
+                u.aiProfile,
+                `关卡「${lv.name}」事件「${ev.id}」刷的 ${u.type}（${act.owner} 席，无城）没写 aiProfile——` +
+                  `刷出来会站着发呆。远程兵用 core:kiter，近战用 core:chaser。`,
+              );
+            }
+          }
+        }
+      }
+    }
+  });
+
+  /*
    * 反过来：`level.ts` 登记了但**哪一章都没用**的教程关，也要报出来。
    *
    * 这种"孤儿关卡"不报错，但那之后的关卡加了却没进章，玩家永远看不到它——

@@ -1397,7 +1397,7 @@ section('3.18 帝骸渡的扩展与开局点灯');
   /* 氛围战报 */
   const dark = (lvl?.events ?? []).find((e) => e.id === 'dark-closing');
   check('有「黑暗正在笼罩」那条战报', !!dark, '');
-  const say = (dark?.do ?? []).find((a) => a.kind === 'say') as { text?: string } | undefined;
+  const say = (dark?.do ?? []).find((a) => a.kind === 'log' || a.kind === 'card') as { text?: string } | undefined;
   check('战报文案里有「黑暗正在笼罩」', (say?.text ?? '').includes('黑暗正在笼罩'), say?.text ?? '');
 }
 

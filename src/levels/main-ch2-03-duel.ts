@@ -37,19 +37,36 @@ import type { LevelDef, LevelEvent } from '../core/level.ts';
 /**
  * 一个时代的"升级惩罚"。
  *
- * @param era  触发所需的时代（A 的最高城达到这个等级时刷）
- * @param from 骑兵从哪几格刷出来（右上角，也就是敌人那一侧）
+ * @param era   触发所需的时代（A 的最高城达到这个等级时刷）
+ * @param from  骑兵从哪几格刷出来（右上角，也就是敌人那一侧）
+ * @param first 是不是**这一关第一次刷兵**
  *
  * 为什么从**敌人那一侧**来而不是从地图边缘随便找：玩家会立刻看懂
  * "他们看见你升级了，所以就来了"。从自己后方刷出来就变成"天降惩罚"。
+ *
+ * ── 第一次要用 `card` 挡住画面（2026-12-06，用户提的）──────────
+ *
+ * 用户原话：「那一关玩家最有可能遇上'升级时代的时候刷敌兵'，所以需要一个
+ * card 动作在第一次刷敌兵的时候说明这一点，不然玩家会疑惑。
+ * 用 say 动作会藏在战报里面被错过。」
+ *
+ * 这是对的：刷兵是**突发的、有代价的**，玩家事先不知道"升级会招来骑兵"，
+ * 第一波压过来时会以为是 bug 或者 AI 作弊。战报一行字根本拦不住。
+ *
+ * 所以只有**第一次**弹卡（`first: true`），后面几个时代还是 `say`——
+ * 那时候玩家已经懂了，再弹卡就是打断。
  */
-function upgradeWave(era: number, from: Array<{ x: number; y: number }>): LevelEvent[] {
+function upgradeWave(
+  era: number,
+  from: Array<{ x: number; y: number }>,
+  first = false,
+): LevelEvent[] {
   return [
     {
       id: `era${era}-seen`,
       when: { kind: 'cityEra', seat: 'A', value: era },
       // 只打记号。不能省——`say` 写空字符串也可以，但写一句更好，玩家能看到"他们注意到了"
-      do: [{ kind: 'say', text: `你们升到了新时代。远处有人开始动。` }],
+      do: [{ kind: 'card', title: '两座城', text: `你们升到了新时代。远处有人开始动。` }],
     },
     {
       id: `era${era}-wave`,
@@ -68,7 +85,20 @@ function upgradeWave(era: number, from: Array<{ x: number; y: number }>): LevelE
         ],
       },
       do: [
-        { kind: 'say', text: '一队骑兵从东北方向压过来了——他们盯上了你们的新东西。' },
+        /*
+         * 第一次弹卡解释"为什么会有敌人"；后面的时代只进战报。
+         * 卡在**刷兵之前**执行（同一个 `do` 数组按顺序跑），
+         * 所以玩家是先看到解释、再看到骑兵出现。
+         */
+        first
+          ? {
+              kind: 'card',
+              title: '两座城',
+              text:
+                '「斥候」东北方向有动静——一队骑兵。\n' +
+                '「队长」他们一直在看着。我们每升一次时代，他们就来一次。',
+            }
+          : { kind: 'card', title: '两座城', text: '一队骑兵从东北方向压过来了——他们盯上了你们的新东西。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -173,11 +203,16 @@ export const mainCh2Duel: LevelDef = {
       ],
     },
     /* 升一个时代，挨一波铁器骑兵 */
-    ...upgradeWave(3, [
-      { x: 14, y: 1 },
-      { x: 14, y: 2 },
-      { x: 13, y: 3 },
-    ]),
+    ...upgradeWave(
+      3,
+      [
+        { x: 14, y: 1 },
+        { x: 14, y: 2 },
+        { x: 13, y: 3 },
+      ],
+      /* 第一次刷兵：弹卡解释（2026-12-06） */
+      true,
+    ),
     ...upgradeWave(4, [
       { x: 15, y: 1 },
       { x: 14, y: 3 },
@@ -189,7 +224,7 @@ export const mainCh2Duel: LevelDef = {
       id: 'city-broken',
       when: { kind: 'cityHp', seat: 'B', op: '<=', value: 1 },
       do: [
-        { kind: 'say', text: '他们的城破了。这一次，城墙后面没有反扑。' },
+        { kind: 'card', title: '两座城', text: '他们的城破了。这一次，城墙后面没有反扑。' },
         { kind: 'win', seat: 'A' },
       ],
     },

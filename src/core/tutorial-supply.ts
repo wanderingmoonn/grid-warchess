@@ -4,10 +4,19 @@ export const supply: LevelDef = {
   id: 'level:tutorial-supply',
   version: 1,
   guide: 'supply',
-  name: '守住补给',
+  /*
+   * **名字跟「钱从哪来」对齐**（2026-12-06）。
+   *
+   * 2026-12-05 这一关从"守住补给"改成了教"钱从哪来"
+   * （`tutorial-lessons.ts` 第 4 课、`tutorial.ts` 的第四课都改了），
+   * 但**关卡文件里的名字没跟着改**。于是路线图卡片写「钱从哪来」
+   * （那是节点的 title）、别处写「守住补给」，同一关卡两个名字。
+   * 用户截图发现的就是这类问题。
+   */
+  name: '钱从哪来',
   map: {
     id: 'levelmap:tutorial-supply',
-    name: '守住补给',
+    name: '钱从哪来',
     source: 'builtin',
     w: 8,
     h: 10,

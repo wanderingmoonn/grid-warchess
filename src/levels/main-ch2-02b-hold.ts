@@ -73,11 +73,17 @@ export const mainCh2Hold: LevelDef = {
       { type: 'farmer', x: 2, y: 7 },
     ],
     /*
-     * 敌军开局这一波：**两个冲门的 + 两个交给 AI**（2026-12-06 混合接管）。
+     * 敌军开局这一波：**四个全接管**（2026-12-06 从"混合接管"改成全接管）。
      *
-     * 为什么不全接管：`unit-ai-turn.ts` 自己写了一条已知限制——
-     * **被接管的兵对 AI 是隐形的**，AI 算"我有几个兵能打"时看不到它们，
-     * 于是可能低估自己、做出奇怪的判断。留几个给 AI，它才还看得见战场。
+     * 原来是"两个冲门的 + 两个交给 AI"。改的理由：
+     *
+     * ① 用户定的规矩（2026-12-06）：**无城席位的兵不许发呆**，
+     *    每个兵都要配 `aiProfile`。没配的那两个会站着不动，
+     *    守城关里看着就像"敌人卡住了"。
+     * ② 原来"留几个给 AI"顾虑的那条已知限制（被接管的兵对 AI 隐形、
+     *    AI 会低估自己）**在这一关不成立**：这条限制说的是 AI 算
+     *    "我有几个兵能守这里 / 要不要造兵"时会偏，而 **B 是无城席位、
+     *    没有产线**，它不做那种判断。所以全接管没有副作用。
      *
      * 为什么冲门兵要接管：这一关原来"什么都不做也能过"（实测 40 手敌兵攒到 9 个、
      * 我方城一滴血没掉）。AI 在无城时会判断"战力不足"就不往前压，
@@ -86,8 +92,8 @@ export const mainCh2Hold: LevelDef = {
     B: [
       { type: 'militia', x: 9, y: 4, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
       { type: 'militia', x: 10, y: 5, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
-      { type: 'militia', x: 9, y: 3 },
-      { type: 'militia', x: 10, y: 4 },
+      { type: 'militia', x: 9, y: 3, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+      { type: 'militia', x: 10, y: 4, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
     ],
   },
   events: [
@@ -107,7 +113,7 @@ export const mainCh2Hold: LevelDef = {
       id: 'wave-2',
       when: { kind: 'turn', at: 6 },
       do: [
-        { kind: 'say', text: '北边又来了一拨人。' },
+        { kind: 'card', title: '守住城门', text: '北边又来了一拨人。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -133,8 +139,15 @@ export const mainCh2Hold: LevelDef = {
             { type: 'militia', x: 7, y: 0, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
             { type: 'militia', x: 11, y: 5, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
             { type: 'militia', x: 11, y: 6, aiProfile: 'core:raider', aiAutonomy: 1 },
-            { type: 'archer', x: 9, y: 0 },
-            { type: 'archer', x: 11, y: 4 },
+            /*
+             * 弓手用 `core:kiter`（保持射程边缘、被贴脸就退），不是 `chaser`：
+             * 远程兵往前顶等于自杀。
+             *
+             * **原来这两个没写 `aiProfile`**（2026-12-06 补）：刷出来之后
+             * 站着不动，玩家看到的是"后两波敌人不还手"。
+             */
+            { type: 'archer', x: 9, y: 0, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'archer', x: 11, y: 4, aiProfile: 'core:kiter', aiAutonomy: 1 },
           ],
         },
       ],
@@ -144,7 +157,7 @@ export const mainCh2Hold: LevelDef = {
       id: 'wave-3',
       when: { kind: 'turn', at: 11 },
       do: [
-        { kind: 'say', text: '最后那拨人里，有个骑马的。他们捡到了铁。' },
+        { kind: 'card', title: '守住城门', text: '最后那拨人里，有个骑马的。他们捡到了铁。' },
         {
           kind: 'spawn',
           owner: 'B',
@@ -162,7 +175,8 @@ export const mainCh2Hold: LevelDef = {
             { type: 'knight', x: 7, y: 0, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
             { type: 'militia', x: 11, y: 8, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
             { type: 'militia', x: 11, y: 10, aiProfile: 'core:raider', aiAutonomy: 1 },
-            { type: 'militia', x: 10, y: 11 },
+            /* 这个原来没写 aiProfile（2026-12-06 补）：刷出来站着不动 */
+            { type: 'militia', x: 10, y: 11, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
           ],
         },
       ],
