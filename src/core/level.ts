@@ -63,6 +63,32 @@ export interface DeployUnit {
   type: string;
   x: number;
   y: number;
+  /**
+   * **这一个兵**的单兵行为，覆盖兵种上写的那个（2026-12-06）。
+   *
+   * 用途：同一波兵要各干各的——「三个正面冲门、两个绕后偷经济」。
+   * 兵的 `type` 一样，但按兵种只能给一个行为，所以得落到单位上。
+   *
+   * ── 为什么不加字段到 `Unit`，而是塞 `custom` ────────────────────
+   *
+   * `Unit.custom` 就是"只存不读、只透传"的口袋，引擎永远不会解释它——
+   * 加一个 `Unit.aiProfile` 等于核心开始认识"AI"这个概念，
+   * 而那正是这次要避免的（核心里已经有 `aiUnitClaims` 这类运行时记录，
+   * 那些是**跑起来才有**的，这是**配置**，两件事）。
+   *
+   * 落进局面时它变成 `unit.custom.unitAiProfile`，读的地方只有 `unit-ai.ts`。
+   *
+   * 不写 = 听兵种的（`UnitTypeDef.aiProfile`）；两者都不写 = 不接管。
+   */
+  aiProfile?: string;
+  /**
+   * 这一个兵的自主分，语义同 `UnitTypeDef.aiAutonomy`（0~1，不写＝听兵种的）。
+   *
+   * **和 `aiProfile` 一起写**：只写 profile 不写这个，自主分还是兵种的那个，
+   * 而兵种可能压根没写（= 0）——那时这个覆盖就是空的，查起来很费劲。
+   * 校验会拦这种写法。
+   */
+  aiAutonomy?: number;
 }
 
 /**
@@ -3510,7 +3536,35 @@ function normUnits(
       continue;
     }
     taken.add(key);
-    units.push({ type, x, y });
+    /*
+     * 单个兵的 AI 覆盖（2026-12-06）。
+     *
+     * `aiProfile` 和 `aiAutonomy` **必须一起写**：只写 profile 的话，
+     * 自主分还是兵种那个，而兵种可能没写（= 0），于是覆盖静默无效——
+     * 那种"写了却没生效"是这个代码库里最难查的一类 bug，直接拦掉。
+     */
+    const unit: DeployUnit = { type, x, y };
+    if (u.aiProfile !== undefined) {
+      const prof = typeof u.aiProfile === 'string' ? u.aiProfile.trim() : '';
+      if (!prof) {
+        errors.push(`${label}里的「${type}」(@${x},${y}) 写了 aiProfile 但是空的`);
+        continue;
+      }
+      const auto = Number(u.aiAutonomy);
+      if (!Number.isFinite(auto) || auto <= 0 || auto > 1) {
+        errors.push(
+          `${label}里的「${type}」(@${x},${y}) 写了 aiProfile 就必须一起写 aiAutonomy（0~1），` +
+            `否则自主分是兵种那个，覆盖会静默失效`,
+        );
+        continue;
+      }
+      unit.aiProfile = prof;
+      unit.aiAutonomy = auto;
+    } else if (u.aiAutonomy !== undefined) {
+      errors.push(`${label}里的「${type}」(@${x},${y}) 只写了 aiAutonomy 没写 aiProfile：这个覆盖没有意义`);
+      continue;
+    }
+    units.push(unit);
   }
   return units;
 }

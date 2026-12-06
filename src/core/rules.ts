@@ -5119,7 +5119,21 @@ function commandBlockedBy(s: GameState, action: Action): string | null {
  *
  * 返回失败原因（null = 成功）。
  */
-function spawnFromEvent(s: GameState, owner: PlayerId, type: string, x: number, y: number): string | null {
+function spawnFromEvent(
+  s: GameState,
+  owner: PlayerId,
+  type: string,
+  x: number,
+  y: number,
+  /**
+   * 这一个兵的 AI 覆盖（2026-12-06）。
+   *
+   * 关卡事件刷的兵也常常要"各干各的"（一波骑兵里几个冲、几个绕后），
+   * 所以和开局部署（`setup.ts` 里那段）一样，把覆盖塞进 `custom`。
+   * 不传 = 听兵种的。
+   */
+  ai?: { profile?: string; autonomy?: number },
+): string | null {
   const def = s.unitTypes[type];
   if (!def) return `本局没有「${type}」这个兵种`;
   // 关卡事件只作用于地球那张图（`applyTerrainEvent` 同理），所以这里写死 EARTH
@@ -5179,6 +5193,7 @@ function spawnFromEvent(s: GameState, owner: PlayerId, type: string, x: number, 
     kills: 0,
     moved: false,
     acted: false,
+    ...(ai?.profile ? { custom: { unitAiProfile: ai.profile, unitAiAutonomy: ai.autonomy } } : {}),
   });
   return null;
 }
@@ -5494,7 +5509,7 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
   }
   if (act.kind === 'spawn') {
     for (const u of act.units) {
-      const why = spawnFromEvent(s, act.owner, u.type, u.x, u.y);
+      const why = spawnFromEvent(s, act.owner, u.type, u.x, u.y, u.aiProfile ? { profile: u.aiProfile, autonomy: u.aiAutonomy } : undefined);
       // 摆不上去就说一声：静默跳过会让作者以为"我明明写了"
       if (why) s.log.push({ turn: s.turn, player: 'A', text: `关卡刷兵：${why}（${u.type}）`, open: true, system: true });
     }

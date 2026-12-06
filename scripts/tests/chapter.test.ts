@@ -36,6 +36,7 @@ import type { LevelDef } from '../../src/core/level.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { applyAction } from '../../src/core/rules.ts';
 import { playerView } from '../../src/core/fog.ts';
+import { aiNextAction } from '../../src/core/ai-v3.ts';
 
 /** 一个最小的内存版 Storage，形状和浏览器那个一样 */
 function memStorage(seed: Record<string, string> = {}): Storage {
@@ -669,6 +670,45 @@ export function run() {
     const cityA = s.cities.find((c) => c.owner === 'A')!;
     const rA = applyAction(s, { type: 'UPGRADE', cityId: cityA.id } as never);
     assert.equal(rA.ok, true, '玩家该能照常升级');
+  });
+
+  test('主线第 2 章：「守住城门」躺平会输（这一关的整个意义）', () => {
+    /*
+     * 2026-12-06。这一关原来的样子是**玩家什么都不做也能赢**：
+     * 40 手后敌兵攒到 9 个，我方城一滴血没掉。根因是 AI 在无城时会判断
+     * "战力不足"就不往前压，而调 riskAversion / pressure 对 v3 不灵。
+     *
+     * 修法：敌人的冲门兵用 `core:siege-runner` 接管（整回合绕过 AI），
+     * 只留几个给 AI 当"眼睛"（整队接管会让 AI 看不见战场）。
+     *
+     * 这一条必须存在：它是"这一关到底有没有做出来"的唯一判据。
+     * 数字上不钉死回合数——只用"躺平必输"这一条定性事实，
+     * 具体回合随平衡调整会变（现在约 20 手）。
+     */
+    const raw = levelById('level:main-ch2-hold')!;
+    const v = validateLevel(raw);
+    assert.ok(v.ok, `守住城门该过校验：${v.ok ? '' : (v.errors as string[]).join(' / ')}`);
+    let s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+
+    /* 只让 B（电脑）走，A 一动不动 */
+    for (let guard = 0; guard < 200 && !s.winner; guard += 1) {
+      if (s.current === 'B') {
+        const rejected = new Set<string>();
+        for (let k = 0; k < 60; k += 1) {
+          const a = aiNextAction(s, undefined, rejected);
+          if (!a) break;
+          const r = applyAction(s, a as never);
+          if (r.ok) s = r.state;
+          else rejected.add(a.type);
+          if (s.winner) break;
+        }
+      }
+      if (s.winner) break;
+      const r = applyAction(s, { type: 'END_TURN' } as never);
+      if (r.ok) s = r.state;
+    }
+
+    assert.equal(s.winner, 'B', '玩家什么都不做，敌人该把城打下来——不然这一关等于没做');
   });
 
   test('主线第 2 章：「两座城」升级会刷铁器骑兵，而且每个级别只刷一次', () => {

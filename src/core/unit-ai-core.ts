@@ -258,10 +258,31 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
   }
 
   /*
-   * ③ 砸不着 → 交给通用骨架：能打人就打人（挡路的），
-   *    打不着就继续朝城走。这里复用 `approach`，判据是"离最近敌城多远"。
+   * ③ 砸不着 → **只朝城走，路上不打人**。
+   *
+   * 这一条 2026-12-06 改过，第一版是走 `approach`（能打人就打人），
+   * 实战立刻出问题：守军站在城前，冲门的兵被**吸在半路**——
+   * 一整局只有两个兵真的走到城下，城血只掉了一半。
+   *
+   * 现在的纪律：它是**来拆城的**，不是来打架的。路上有人挡着就绕，
+   * 绕不过去就顶着走（推进一格只值几分，被挡就多走两步）。
+   *
+   * 需要"先清外围再打城"的关卡，**别用这个行为**——那正是要玩家/
+   * 全局 AI 判断的事（`siege-runner` 是"一根筋往前冲"）。
    */
-  return approach(c, (_s, x, y) => nearestCityDist(c, x, y), '朝敌城推进');
+  const moves = spotsOf(c);
+  const forward = moves
+    .map((sp) => ({ sp, score: nearestCityDist(c, sp.x, sp.y) }))
+    .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+  if (forward && forward.score < nearestCityDist(c, c.unit.x, c.unit.y)) {
+    return {
+      claim: {
+        actions: [{ type: 'MOVE', unitId: c.unit.id, x: forward.sp.x, y: forward.sp.y } as Action],
+        reason: '朝敌城推进（路上不管人）',
+      },
+    };
+  }
+  return { claim: { actions: [], reason: '城就在脸上却走不动，原地等' } };
 }
 
 /**
@@ -346,32 +367,111 @@ export function kiter(c: UnitAiCtx): UnitAiResult {
 }
 
 /**
- * `core:flanker` —— 朝敌方城的**侧后方**走。
+ * `core:raider` —— **优先打经济单位**（农民、牧民、伐木工这类）。
  *
- * 用途：绕后的骑兵。它和 `siege-runner` 的区别是**走的方向**：
- * `siege-runner` 直冲城门（正面），`flanker` 绕到城的另一侧再压上来，
- * 于是两支兵从两个方向到，守军被迫分兵。
+ * 原来的 `core:flanker`（绕到城的背面）2026-12-06 被这个取代了：
+ * 用户的原话是"敌方城的背面不好划分"。确实——"背面"取决于我从哪边来，
+ * 同一支兵从东边来和从西边来，背面是两个方向；写成判据之后行为很别扭，
+ * 而且绕过去到底有什么收益也说不清。
  *
- * 判据：离"城中心对称过去的那一点"有多远。城被当做一个点，
- * 侧后方 = 从我这一侧**穿过城再往前一格**——也就是城的背面。
+ * 换成"优先打经济单位"之后意图明确得多：**你是来断他们财路的**，
+ * 不是来拆城的。抢经济在规则上有直接收益（他们少一个农民的收入），
+ * 所以这个行为对任何题材都讲得通。
  *
- * 为什么用"城的背面"而不是"城的左右"：左右两侧的判据要看地形，
- * 写起来一长串判断；而"穿过城往前"只用一个镜像点，简单且稳定。
+ * ── 判据 ────────────────────────────────────────────────────────
+ *
+ * "经济单位" = 兵种表里 `category === 'economy'` 的。核心本来就认识这个分类
+ * （农民、牧民、伐木工都挂在上面），不用另立一套标记。
+ *
+ * ── 行为 ────────────────────────────────────────────────────────
+ *
+ * 1. 打得着经济单位 → 打（**优先于普通兵**：这个行为就是来偷家的）；
+ * 2. 打不着 → 朝**最近的经济单位**走；
+ * 3. 一个经济单位都看不见 → 退化成普通冲锋（朝最近的敌人走），
+ *    免得站在地图角落发呆。
+ *
+ * 第 3 条是有意的：偷家的兵找不到经济单位时，总得干点什么；
+ * 而且"看不见"很多时候只是雾还没散，往有人的方向走自然会撞见。
  */
-export function flanker(c: UnitAiCtx): UnitAiResult {
-  const target = enemyCitiesByDistance(c)[0];
-  if (!target) return { claim: { actions: [], reason: '看不见任何敌城，原地等' } };
-  const { city } = target;
-  const cx = city.x + (city.size - 1) / 2;
-  const cy = city.y + (city.size - 1) / 2;
-  /* 城的背面那一点：从我 → 城中心 → 再往前同样远 */
-  const backX = Math.round(cx + (cx - c.unit.x));
-  const backY = Math.round(cy + (cy - c.unit.y));
-  return approach(
-    c,
-    (_s, x, y) => c.api.distance({ x, y }, { x: backX, y: backY }),
-    '绕到城的背面',
-  );
+export function raider(c: UnitAiCtx): UnitAiResult {
+  const isEco = (u: { type: string }): boolean => {
+    const d = c.api.utype(c.state, u.type);
+    return d?.category === 'economy';
+  };
+
+  /* ① 原地就能打到经济单位：先打它 */
+  const hereAll = attackableTargets(c.state, c.unit);
+  const hereEco = hereAll.filter(isEco);
+  if (hereEco.length > 0) {
+    const t = bestTarget(hereEco)!;
+    return {
+      claim: {
+        actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: t.id } as Action],
+        reason: `原地就够到经济单位 ${t.type}`,
+      },
+    };
+  }
+
+  /* ② 走一步能打到经济单位：挑"走完能打死最多经济单位"的落点 */
+  const moves = spotsOf(c);
+  let bestSpot: { spot: Spot; target: Unit } | null = null;
+  for (const spot of moves) {
+    const eco = targetsFrom(c, spot).filter(isEco);
+    if (eco.length === 0) continue;
+    const t = bestTarget(eco)!;
+    if (!bestSpot || spot.cost < bestSpot.spot.cost) bestSpot = { spot, target: t };
+  }
+  if (bestSpot) {
+    return {
+      claim: {
+        actions: [
+          { type: 'MOVE', unitId: c.unit.id, x: bestSpot.spot.x, y: bestSpot.spot.y } as Action,
+          { type: 'ATTACK', unitId: c.unit.id, targetId: bestSpot.target.id } as Action,
+        ],
+        reason: `过去打经济单位 ${bestSpot.target.type}`,
+      },
+    };
+  }
+
+  /* ③ 打不着经济单位：朝最近的经济单位走（它可能只是还没进射程） */
+  const ecoFoes = c.foes.filter(isEco);
+  if (ecoFoes.length > 0) {
+    const nearestEco = (x: number, y: number): number => {
+      let best = Infinity;
+      for (const f of ecoFoes) best = Math.min(best, c.api.distance({ x, y }, f));
+      return best;
+    };
+    /*
+     * **这里不能用 `approach`**（2026-12-06 踩过）。
+     *
+     * `approach` 的纪律是"能打就先打"，于是旁边站个民兵它就去打民兵了——
+     * 那就变成"普通冲锋"，`raider` 的意义（偷家）当场没了。
+     * 用例里就是被这一条抓住的：农民在左上、民兵在右边，它去打了民兵。
+     *
+     * 所以这里手写：**只朝经济单位走，路上谁都不理**。
+     */
+    const moves = spotsOf(c);
+    const curDist = nearestEco(c.unit.x, c.unit.y);
+    const forward = moves
+      .map((sp) => ({ sp, score: nearestEco(sp.x, sp.y) }))
+      .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+    if (forward && forward.score < curDist) {
+      return {
+        claim: {
+          actions: [{ type: 'MOVE', unitId: c.unit.id, x: forward.sp.x, y: forward.sp.y } as Action],
+          reason: '朝经济单位去（路上不管别的兵）',
+        },
+      };
+    }
+  }
+
+  /*
+   * ④ 一个经济单位都没有：退化成普通冲锋。
+   *
+   * 不这么做的话，经济单位一被清光，这队兵就站在那儿不动了——
+   * 玩家会以为 AI 坏了。往最近的敌人压上去至少还是在打。
+   */
+  return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '找不到经济单位，转去追人');
 }
 
 /* ── 注册表 ─────────────────────────────────────────────────────── */
@@ -387,7 +487,7 @@ export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResul
   'core:chaser': chaser,
   'core:siege-runner': siegeRunner,
   'core:kiter': kiter,
-  'core:flanker': flanker,
+  'core:raider': raider,
 };
 
 /** 地球这张图上的单位才会被这里的行为接管；其它图（太空/月球）暂不支持 */

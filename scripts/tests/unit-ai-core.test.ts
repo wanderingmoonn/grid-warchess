@@ -113,7 +113,7 @@ export function run() {
   test('四种行为都注册了', () => {
     assert.deepEqual(
       Object.keys(CORE_UNIT_AI).sort(),
-      ['core:chaser', 'core:flanker', 'core:kiter', 'core:siege-runner'],
+      ['core:chaser', 'core:kiter', 'core:raider', 'core:siege-runner'],
       '四种行为都要在表里',
     );
   });
@@ -186,22 +186,40 @@ export function run() {
     );
   });
 
-  test('flanker：绕到城的背面，方向和平推不一样', () => {
+  test('raider：优先打经济单位，不打近处的兵', () => {
     /*
-     * 敌人**放在远处**（不挡路）：这样验的是"它朝城的背面走"这件事本身。
+     * 这一条钉的是 `raider` 的核心：**农民比民兵该打**。
+     * 把农民放远一点、民兵放近一点，它应该朝农民去。
      *
-     * 第一版把敌人放在单位和城之间的正西，结果它走过去打人了——
-     * 那是 `approach` 的纪律（能打就先打，不该为走位放过白打的伤害），
-     * 不是 bug。想验蹓路，就得让路上没人。
-     *
-     * 不硬编具体坐标：坐标会随地形和寻路变，钉死了等于给未来埋雷；
-     * 只验"它接管了、而且朝城那边（东）走"。
+     * （`core:flanker` 2026-12-06 被这个取代了：用户说"敌方城的背面不好划分"——
+     * 确实，背面取决于我从哪边来，判据很别扭；而"偷经济"意图明确得多。）
      */
-    const sc = scene({ probePos: [4, 8], foes: [['militia', 1, 15]], foeCity: [12, 8] });
-    const c = claimOf('core:flanker', sc);
-    assert.ok(c.actions.length > 0, '该动');
+    const sc = scene({
+      probePos: [8, 8],
+      foes: [['farmer', 3, 3], ['militia', 10, 8]],
+      foeCity: [13, 13],
+    });
+    const c = claimOf('core:raider', sc);
     assert.equal(c.actions[0].type, 'MOVE');
-    assert.ok(c.actions[0].x! > 4, `该往城那边（东）走，实际 ${describe(c)}`);
+    /* 农民在左上、民兵在右边：该往左上走 */
+    const toFarmer = c.actions[0].x! < 8 || c.actions[0].y! < 8;
+    assert.ok(toFarmer, `该朝农民去（左上），实际 ${describe(c)}`);
+  });
+
+  test('raider：够得着经济单位就直接打', () => {
+    const sc = scene({ probePos: [8, 8], foes: [['farmer', 9, 8]], foeCity: [13, 13] });
+    const c = claimOf('core:raider', sc);
+    assert.equal(describe(c), '打人', `贴脸的经济单位该直接打，实际 ${describe(c)}`);
+  });
+
+  test('raider：一个经济单位都没有时退化成冲锋，不站着发呆', () => {
+    /*
+     * 没经济单位就站着不动是很糟的手感——玩家会以为 AI 坏了。
+     * 这一条钉住"退化成追人"。
+     */
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 2, 2]], foeCity: [13, 13] });
+    const c = claimOf('core:raider', sc);
+    assert.ok(c.actions.length > 0, '没有经济单位也该动起来');
   });
 
   test('不写 aiProfile 的兵完全不受影响（默认值纪律）', () => {

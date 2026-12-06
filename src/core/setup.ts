@@ -994,6 +994,16 @@ export function createMatch(
         kills: 0,
         moved: false,
         acted: false,
+        /*
+         * 单个兵的 AI 覆盖（2026-12-06）。
+         *
+         * 塞进 `custom` 而不是加一个 `Unit.aiProfile`：`custom` 是引擎
+         * "只存不读"的口袋，加具名字段等于核心开始认识"AI"这个概念。
+         * 读它的地方只有 `unit-ai.ts` 的 `unitAiOf`。
+         */
+        ...(d.aiProfile
+          ? { custom: { ...(d as { custom?: Record<string, unknown> }).custom, unitAiProfile: d.aiProfile, unitAiAutonomy: d.aiAutonomy } }
+          : {}),
       });
     }
   }

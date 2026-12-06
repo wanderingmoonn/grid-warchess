@@ -92,9 +92,21 @@ export interface UnitAiBinding {
 export function unitAiOf(s: GameState, unit: Unit): UnitAiBinding | null {
   const def = s.unitTypes[unit.type];
   if (!def) return null;
-  const id = def.aiProfile;
+  /*
+   * **单个兵的覆盖优先于兵种**（2026-12-06）。
+   *
+   * 用途：同一波兵各干各的——三个正面冲门、两个绕后偷经济。
+   * 兵的 `type` 一样，按兵种只能给一个行为，所以覆盖落在单位上
+   * （存在 `custom` 里，见 `DeployUnit.aiProfile` 那段注释）。
+   *
+   * 不写覆盖 = 听兵种的，和以前完全一样。
+   */
+  const over = unit.custom as { unitAiProfile?: unknown; unitAiAutonomy?: unknown } | undefined;
+  const overProfile = typeof over?.unitAiProfile === 'string' ? over.unitAiProfile : '';
+  const id = overProfile || def.aiProfile;
   if (!id) return null;
-  const autonomy = Math.min(1, Math.max(0, def.aiAutonomy ?? 0));
+  const rawAutonomy = overProfile ? Number(over?.unitAiAutonomy) : (def.aiAutonomy ?? 0);
+  const autonomy = Math.min(1, Math.max(0, Number.isFinite(rawAutonomy) ? rawAutonomy : 0));
   if (autonomy <= 0) return null;
   /*
    * 先查扩展注册表，再查核心自带的那几种（2026-12-06）。

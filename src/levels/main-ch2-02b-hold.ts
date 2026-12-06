@@ -59,11 +59,35 @@ export const mainCh2Hold: LevelDef = {
       { type: 'spearman', x: 3, y: 10 },
       { type: 'longbow', x: 4, y: 9 },
       { type: 'longbow', x: 4, y: 10 },
+      /*
+       * **两个农民在城外收钱**（2026-12-06 加的）。
+       *
+       * 加它们是为了让敌方的 `core:raider`（绕后偷经济）有真东西可偷：
+       * 没有经济单位时它只能退化成普通冲锋，"绕后"这个角色就没了。
+       *
+       * 摆在城外的空旷处、离城 3~4 格：玩家要分出人来护，
+       * 不护就掉一个农民的收入。这一关的收入来源不只是城，
+       * 所以偷农民是有实际代价的——这正是守城关该有的"顾不过来的感觉"。
+       */
+      { type: 'farmer', x: 5, y: 11 },
+      { type: 'farmer', x: 2, y: 7 },
     ],
-    /* 第一波已经在外面了，不刷也行——给一波初始兵，让开局就有压力 */
+    /*
+     * 敌军开局这一波：**两个冲门的 + 两个交给 AI**（2026-12-06 混合接管）。
+     *
+     * 为什么不全接管：`unit-ai-turn.ts` 自己写了一条已知限制——
+     * **被接管的兵对 AI 是隐形的**，AI 算"我有几个兵能打"时看不到它们，
+     * 于是可能低估自己、做出奇怪的判断。留几个给 AI，它才还看得见战场。
+     *
+     * 为什么冲门兵要接管：这一关原来"什么都不做也能过"（实测 40 手敌兵攒到 9 个、
+     * 我方城一滴血没掉）。AI 在无城时会判断"战力不足"就不往前压，
+     * 而调 `riskAversion` / `pressure` 对 v3 不灵（那两个旋钮是给通用对局准备的）。
+     */
     B: [
-      { type: 'militia', x: 9, y: 4 },
-      { type: 'militia', x: 10, y: 5 },
+      { type: 'militia', x: 9, y: 4, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+      { type: 'militia', x: 10, y: 5, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+      { type: 'militia', x: 9, y: 3 },
+      { type: 'militia', x: 10, y: 4 },
     ],
   },
   events: [
@@ -81,17 +105,36 @@ export const mainCh2Hold: LevelDef = {
     /* 第二波：从上面来。多一个弓手，逼玩家出城迎 */
     {
       id: 'wave-2',
-      when: { kind: 'turn', at: 9 },
+      when: { kind: 'turn', at: 6 },
       do: [
         { kind: 'say', text: '北边又来了一拨人。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'militia', x: 7, y: 1 },
-            { type: 'militia', x: 8, y: 0 },
-            { type: 'archer', x: 9, y: 1 },
-            { type: 'archer', x: 10, y: 2 },
+            /*
+             * 第二波：**三个冲门的 + 一个绕后偷经济的 + 两个交给 AI**。
+             *
+             * 绕后那个用 `core:raider`：它去找农民（这一关玩家有农民在城外
+             * 收钱），逼玩家分出人来护。这就形成"正面要顶、后面也要顾"的压力。
+             *
+             * 冲门的从两个增加到三个（2026-12-06 实测之后调的）：
+             * 两个冲门的还不够狠——玩家什么都不做也能守满 18 手、只掉 35 点血。
+             * 那一关的目标是"不出去打就会被围死"，两个做不到。
+             */
+            /*
+             * 出生点**拆成两个方向**（2026-12-06 实测之后改的）。
+             *
+             * 原来六个兵全从北边 (7~10, 0~3) 出生，于是它们在城前挤成一团、
+             * 互相挡路——一整局只有两个兵真的走到城下，城血只掉了一半。
+             * 拆成"北边 + 东北"之后，两条路各走各的，不堵。
+             */
+            { type: 'militia', x: 6, y: 0, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'militia', x: 7, y: 0, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'militia', x: 11, y: 5, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'militia', x: 11, y: 6, aiProfile: 'core:raider', aiAutonomy: 1 },
+            { type: 'archer', x: 9, y: 0 },
+            { type: 'archer', x: 11, y: 4 },
           ],
         },
       ],
@@ -99,26 +142,44 @@ export const mainCh2Hold: LevelDef = {
     /* 第三波：带一个骑士（铁器兵）——他们抢到了更好的东西 */
     {
       id: 'wave-3',
-      when: { kind: 'turn', at: 15 },
+      when: { kind: 'turn', at: 11 },
       do: [
         { kind: 'say', text: '最后那拨人里，有个骑马的。他们捡到了铁。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'knight', x: 11, y: 1 },
-            { type: 'militia', x: 10, y: 0 },
-            { type: 'militia', x: 11, y: 2 },
+            /*
+             * 第三波（最后一波）：骑士 + 两个民兵冲门，一个绕后，一个交给 AI。
+             *
+             * 骑士交给 `core:siege-runner` 而不是 AI：它是这波的矛头，
+             * 让它慢慢磨蹭的话"最后一波"就没有压力了。
+             *
+             * 冲门的从两个增加到三个（同第二波的理由）。
+             */
+            /* 第三波也拆开：两个骑士从北、两个民兵从东南 */
+            { type: 'knight', x: 6, y: 0, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'knight', x: 7, y: 0, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'militia', x: 11, y: 8, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'militia', x: 11, y: 10, aiProfile: 'core:raider', aiAutonomy: 1 },
+            { type: 'militia', x: 10, y: 11 },
           ],
         },
       ],
     },
   ],
   /*
-   * 守满 18 次行动算赢。
+   * 守满 30 次行动算赢（2026-12-06 从 18 调上来）。
    *
-   * 为什么是 18：三波分别落在 3（初始）、9、15。第三波落在第 15 手，
-   * 留给玩家 3 手去清掉它——够清两三个兵，不够清一队，正好是"最后一下要用力"。
+   * **`untilTurn` 数的是"行动次数"，不是"自己的回合"**——`s.turn` 每过一手
+   * 就 +1，敌我各算一次。所以 18 手实际只给敌人 **9 个自己的回合**，
+   * 只够砸三四次城（城 63 血，一次约 14 点）。实测：玩家什么都不做，
+   * 城血停在 28 —— 也就是**躺赢**，那和这一关的设计正好相反。
+   *
+   * 30 手 = 敌人 15 个回合，足够把城砸穿。改完重新实测：
+   * 玩家什么都不做 → 城被打下来 → 输。
+   *
+   * 波次也一起提前了（第 6 / 11 手），因为刷在 15 手的兵只剩 3 手跑不到城下。
    */
-  goals: [{ kind: 'survive', seat: 'A', untilTurn: 18 }],
+  goals: [{ kind: 'survive', seat: 'A', untilTurn: 30 }],
 };
