@@ -3492,6 +3492,24 @@ check('确实要重绘的按钮，滚动位置也会被搬回来', () => {
   );
 });
 
+/*
+ * ★ 点关卡之后，路线图的横向位置要保住（2026-12-07，用户报的）
+ *
+ * 用户原话：「现在点关卡的时候滑动条会重置位置到最左边，导致我无法双击
+ * 进入关卡，只能单击再确认。」
+ *
+ * 根因：路线图拆出 `.chapter-scroll` 之后，横向滚动的承担者从 `.modal-body`
+ * 变成了 `.chapter-scroll`，可恢复代码还在读写 `.modal-body.scrollLeft`
+ * （永远是 0）。于是每次重绘都把路线图拨回最左边——
+ * 而"双击进关"要靠第二次点击落在**同一个位置**，位置一跳就点空了。
+ *
+ * 这里验的是"重绘之后新盒子的 scrollLeft 被写回了原值"。
+ *
+ * ⚠️ jsdom 不做布局，`scrollLeft` 设多少读多少、不会夹。所以这条只能证明
+ * "恢复逻辑接上了 `.chapter-scroll`"，**证明不了真浏览器里不闪**——
+ * 真机要人看（和 `.modal-body` 那条一样，那段注释里写过）。
+ */
+
 // 把兵种全部勾回来，后面的对局才有完整兵种可造
 openPool();
 click('[data-act="unit-pool-all"]');
@@ -14312,3 +14330,25 @@ check('考卷：题号写错时退回普通开局，不抛错', () => {
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
 // 等所有异步用例执行完、输出排空后，再结束仍有浏览器定时器的测试进程。
 process.stdout.write('', () => process.exit(failed > 0 ? 1 : 0));
+
+check('点关卡之后，路线图的横向位置会被搬回来', () => {
+  /* 先切回「关卡」栏——路线图只在那页渲染 */
+  click('[data-tab="levels"]');
+  const box = doc.querySelector<HTMLElement>('.chapter-scroll');
+  assert.ok(box, '该有 .chapter-scroll');
+  box.scrollLeft = 420;
+
+  /*
+   * 点一个**关卡节点**触发重绘——这正是用户描述的场景。
+   *
+   * 用节点而不是别的按钮：点节点会重画整个面板（选中态变了），
+   * 而"双击进关"要的就是第一次点击之后位置不动，第二下才点得到。
+   */
+  const node = doc.querySelector<HTMLElement>('.chapter-node[data-level]');
+  assert.ok(node, '关卡栏里该有一个能点的节点');
+  node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+  const after = doc.querySelector<HTMLElement>('.chapter-scroll');
+  assert.ok(after, '重绘之后路线图还在');
+  assert.equal(after.scrollLeft, 420, '路线图的横向位置不该被重置到最左边');
+});

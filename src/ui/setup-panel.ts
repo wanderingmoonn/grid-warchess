@@ -662,6 +662,23 @@ export function openSetupPanel(
       // 在弹层里点「全选」这种会重绘的操作会把两百多个兵种弹回第一行。
       const prevPoolScroll = mask.querySelector<HTMLElement>('.pool-body')?.scrollTop ?? 0;
       const prevDrawerScroll = mask.querySelector<HTMLElement>('.exp-drawer-body')?.scrollTop ?? 0;
+      /*
+       * ── 路线图自己的横向滚动（2026-12-07，用户报的）────────────────────
+       *
+       * 用户原话：「现在点关卡的时候滑动条会重置位置到最左边，导致我无法双击
+       * 进入关卡，只能单击再确认。」
+       *
+       * 原因是我把路线图拆成 `.chapter-scroll`（外层负责滚）之后，
+       * **横向滚动的承担者从 `.modal-body` 变成了 `.chapter-scroll`**，
+       * 可下面 `restoreScroll` 还在读写 `.modal-body` 的 `scrollLeft`——
+       * 那个值永远是 0，所以每次重绘都把路线图拨回最左边。
+       *
+       * 这是一栏一个（主线一份、支线一份），所以按**索引**记，不按 id：
+       * 重绘之后 DOM 是新的一批，只能按下标对回去。
+       */
+      const prevChapterScroll = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].map(
+        (el) => el.scrollLeft,
+      );
       resetScroll = false;
       const prevFocusEl = document.activeElement;
       const prevFocus =
@@ -2523,6 +2540,19 @@ export function openSetupPanel(
         if (pool) pool.scrollTop = prevPoolScroll;
         const drawer = mask.querySelector<HTMLElement>('.exp-drawer-body');
         if (drawer) drawer.scrollTop = prevDrawerScroll;
+        /*
+         * 路线图的横向位置（2026-12-07）。和上面 `.modal-body` 同一个道理：
+         * 重绘之后新盒子的 `scrollWidth` 可能还没算出来，所以这里
+         * 同样靠"同步设一次 + rAF 再补一次"兜住。
+         *
+         * 按下标对回去：主线和支线各一份，顺序由渲染决定，是稳定的。
+         */
+        const boxes = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')];
+        boxes.forEach((el, i) => {
+          const want = prevChapterScroll[i];
+          if (want === undefined) return;
+          el.scrollLeft = want;
+        });
       };
       restoreScroll();
       /*
@@ -2536,7 +2566,15 @@ export function openSetupPanel(
       if (raf) {
         const bodyNow = mask.querySelector<HTMLElement>('.modal-body');
         const userLeft = bodyNow?.scrollLeft ?? 0;
-        const userMoved = Math.abs(userLeft - prevScrollLeft) > 2;
+        /*
+         * 路线图也要一起判（2026-12-07）：横向滚动的承担者现在是
+         * `.chapter-scroll`，只看 `.modal-body` 的话这个 `userMoved`
+         * 永远是 false——用户已经自己拖过路线图，这一帧还会把它拉回去。
+         */
+        const chapterMoved = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].some(
+          (el, i) => Math.abs(el.scrollLeft - (prevChapterScroll[i] ?? 0)) > 2,
+        );
+        const userMoved = Math.abs(userLeft - prevScrollLeft) > 2 || chapterMoved;
         raf(() => {
           if (!userMoved) restoreScroll();
         });
