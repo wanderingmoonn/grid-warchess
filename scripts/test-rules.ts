@@ -4537,7 +4537,7 @@ test('扩展口子：核心里不许再出现具体扩展的键名', () => {
       if (EXT_OWN_FILES.some((re) => re.test(p))) continue;
       if (e.isDirectory()) { walk(p); continue; }
       if (!e.name.endsWith('.ts')) continue;
-      for (const [i, line] of readFileSync(p, 'utf8').split('\n').entries()) {
+      for (const [i, line] of readFileSync(p, 'utf8').split(/\r?\n/).entries()) {
         const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '').replace(/^\s*\/\*.*$/, '');
         if (!code.trim()) continue;
         /* 任何 `xxx:yyy` 形式的扩展命名空间键都算 */
@@ -15190,15 +15190,15 @@ test('地形读取：核心不再"查那张全量表"，一律问地形', () => 
    * 这条用例扫源码，防止以后有人顺手又写回查表。
    */
   const files = execSync("git ls-files 'src/**/*.ts'", { cwd: process.cwd(), encoding: 'utf8' })
-    .split('\n')
+    .split(/\r?\n/)
     .filter((f) => f && !f.includes('/v4/') && !f.includes('terrain-defs.ts') && !f.includes('config.ts'));
   const bad: string[] = [];
   for (const f of files) {
     const src = readFileSync(f, 'utf8');
     for (const m of src.matchAll(/CONFIG\.(terrainCost|terrainDef|terrainName)\b(?! *[:=])/g)) {
-      const line = src.slice(0, m.index).split('\n').length;
+      const line = src.slice(0, m.index).split(/\r?\n/).length;
       // 注释里提到它不算（`config.ts` 自己的注释就是这么写的）
-      const lineText = src.split('\n')[line - 1] ?? '';
+      const lineText = src.split(/\r?\n/)[line - 1] ?? '';
       if (lineText.trimStart().startsWith('*') || lineText.trimStart().startsWith('//')) continue;
       bad.push(`${f}:${line}`);
     }
@@ -15494,7 +15494,7 @@ test('图级 custom 沙盒：扩展自己的字段存得住、核心不读它', 
   for (const f of coreFiles) {
     if (f.includes('/cultivation/')) continue; // 修真包读写 Unit.custom 是既成事实
     const src = readFileSync(f, 'utf8');
-    for (const [i, line] of src.split('\n').entries()) {
+    for (const [i, line] of src.split(/\r?\n/).entries()) {
       const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
       // 图侧常见的变量名：b / board / mb / sb / 或者直接 boards[x].custom
       const readingBoardCustom =
@@ -16037,7 +16037,7 @@ test('太空地形真的搬进了太空包：核心目录里一个名字都不�
   const hits: string[] = [];
   for (const f of coreFiles) {
     const src = readFileSync(f, 'utf8');
-    src.split('\n').forEach((line, i) => {
+    src.split(/\r?\n/).forEach((line, i) => {
       if (!/regolith|crater|'deck'|'wreck'/.test(line)) return;
       /*
        * 只认"代码或注释里点到了这个名字"。`terrain-defs.ts` 自己也不许有
@@ -21869,7 +21869,7 @@ test('代码纪律：扣血只有一个出口，绕过它要显式豁免', () =>
   const offenders: string[] = [];
   let exempted = 0;
   for (const f of files) {
-    const lines = readFileSync(f, 'utf8').split('\n');
+    const lines = readFileSync(f, 'utf8').split(/\r?\n/);
     lines.forEach((line, i) => {
       const t = line.trim();
       // 注释里提到 `u.hp -= n` 是在讲规矩，不是在扣血
@@ -24380,7 +24380,7 @@ test('技能声明：全仓都不许再用旧写法（防止旧入口被加回�
       // 定义旧入口的那两个文件当然还要写它们
       if (p.endsWith('skill-hooks.ts') || p.endsWith('skill-decl.ts')) continue;
       const src = readFileSync(p, 'utf8');
-      for (const [i, line] of src.split('\n').entries()) {
+      for (const [i, line] of src.split(/\r?\n/).entries()) {
         const code = line.replace(/^\s*\*.*$/, '').replace(/\/\/.*$/, '');
         if (/\b(registerSkillEffect|registerSkillReadyCheck|registerSkillPreview|registerSkillAi|registerSkillTargetCells)\(/.test(code)) {
           offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 70)}`);
@@ -24669,7 +24669,7 @@ test('旧存档修改器：已保证有值的字段，核心代码里不许再�
        */
       if (p.endsWith('unit-type-legacy.ts') || p.endsWith('magic-fields.ts')) continue;
       const src = readFileSync(p, 'utf8');
-      for (const [i, line] of src.split('\n').entries()) {
+      for (const [i, line] of src.split(/\r?\n/).entries()) {
         const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
         for (const field of MIGRATED_FIELDS) {
           /*
