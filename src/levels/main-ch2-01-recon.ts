@@ -70,12 +70,25 @@ export const mainCh2Recon: LevelDef = {
       { type: 'longbow', x: 1, y: 5 },
       { type: 'longbow', x: 3, y: 5 },
     ],
-    /* 青铜：三个民兵 + 一个弓手。这一关他们就是来送死的 */
+    /*
+     * 青铜：三个民兵 + 一个弓手。
+     *
+     * **单兵 AI（2026-12-06）**：这一关和「渡口」「别硬拼」是同一批从新手教程
+     * 搬来的，原来敌人的走位靠教程的定时器代劳，搬到主线之后没有那套东西了，
+     * 不配 `aiProfile` 就会站着发呆（用户实机看到的"总是发呆"就是这个）。
+     *
+     *   · 民兵是近战 → `core:chaser`（追最近的敌人）；
+     *   · 弓手是远程 → `core:kiter`（保持射程最远边缘，被贴脸就退）。
+     *     用 `chaser` 会让弓手往前顶，那是自杀。
+     *
+     * 「这一关他们就是来送死的」这句话没变：配了 AI 只是让他们**会动**，
+     * 不改变他们打不过长弓手这个事实。
+     */
     B: [
-      { type: 'militia', x: 9, y: 4 },
-      { type: 'militia', x: 9, y: 6 },
-      { type: 'militia', x: 10, y: 5 },
-      { type: 'archer', x: 10, y: 4 },
+      { type: 'militia', x: 9, y: 4, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'militia', x: 9, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'militia', x: 10, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'archer', x: 10, y: 4, aiProfile: 'core:kiter', aiAutonomy: 1 },
     ],
   },
   /*
@@ -98,7 +111,7 @@ export const mainCh2Recon: LevelDef = {
     {
       id: 'mock-1',
       when: { kind: 'turn', at: 5 },
-      do: [{ kind: 'say', text: '他们不退，也不喊。只是往前走。' }],
+      do: [{ kind: 'card', title: '来路不明的人', text: '他们不退，也不喊。只是往前走。' }],
     },
   ],
 };

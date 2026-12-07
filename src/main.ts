@@ -33,7 +33,7 @@ import {
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
 import { CITY, CONFIG, ORDER_IDLE, ORDER_UPGRADE } from './core/config.ts';
-import { levelById, validateLevel } from './core/level.ts';
+import { allLevels, applyLevelToConfig, levelById, validateLevel } from './core/level.ts';
 import { loadUserLevels } from './core/userLevels.ts';
 import {
   canRestart,
@@ -139,7 +139,7 @@ import { loadCustomUnits } from './core/customUnits.ts';
 import { createMatch, DEFAULT_CONFIG, randomSeed } from './core/setup.ts';
 import { CURRENT_VERSION, adoptRemoteState } from './core/save-migrate.ts';
 import { PLAYER_ORDER, seatsOf } from './core/types.ts';
-import type { Action, BoardId, City, CombatDefeats, GameState, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
+import type { Action, BoardId, City, CombatDefeats, GameState, MatchConfig, OrderDirective, PlayerId, Terrain, Unit } from './core/types.ts';
 import { lineBetween } from './core/grid-line.ts';
 import {
   angledBoardMarker,
@@ -157,9 +157,9 @@ import { bindReplayFileInput } from './ui/replay-file-input.ts';
 import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation.ts';
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
-import { highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
+import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
-import { nodeOfLevel } from './core/chapter.ts';
+import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
 import {
@@ -782,6 +782,14 @@ let lastTurnPlayer: PlayerId | null = null;
  */
 let settledNotified = false;
 /**
+ * 这一局的战报卡**自动弹过没有**（2026-12-06）。
+ *
+ * 为什么要单独一个标志、不复用 `settledNotified`：那个管的是"通关记进度"，
+ * 两者触发条件不同（这个还要求 `winner === me()`）。
+ * 分开记，才不会因为改动了其中一个把另一个带坏。
+ */
+let autoCardShown = false;
+/**
  * 这一局有没有人动过（2026-12-05 步 7）。
  *
  * `false` 只代表"从建局到现在一个动作都没成功执行过"——那才是真正的新局。
@@ -846,6 +854,7 @@ const {
   me,
   render,
   chapterBack,
+  chapterNext,
 });
 
 /**
@@ -1782,12 +1791,23 @@ function render(): void {
   }
 
   /*
-   * 打完了：告诉玩家产出在哪。
+   * 打完了：**自动弹战报卡**（2026-12-06 改）。
    *
-   * 光有一张卡没人知道要点——按钮在右侧面板里，而终局那一刻大家的视线在棋盘上。
-   * 只提示一次（`settledNotified`），不自动弹卡：自动弹会挡住最后一眼局面，
-   * 而"刚打完"正是最想看清残局的时候。
-   * 复盘和教程局不提示：前者不是你的对局，后者有自己的收尾。
+   * 用户原话：「每打完一关还要自己点生成战报卡然后点回到路线图太麻烦，
+   * 感觉胜利的时候直接自动生成战报卡就行了。」
+   *
+   * 原来是"只 toast 提示、不自动弹"，理由是"自动弹会挡住最后一眼残局"。
+   * 那个顾虑是真的，但**代价不对等**：
+   *   · 不弹 → 玩家得自己找到右侧面板里那个按钮（很多人根本没找到），
+   *     然后还要再点一次「回路线图」，两下都要找；
+   *   · 弹了 → 最多挡一下残局，**关掉就看得到**，而且卡上直接有「回路线图」。
+   *
+   * 所以改成自动弹。用户定的是「全改了，自动弹出就行了」，主线关和自由对局都弹。
+   *
+   * 三个不弹的情况（都和「这是不是你自己刚打完的一局」有关）：
+   *   · `replay !== null`：复盘别人的局，不是你的战果；
+   *   · 教程局：教程有自己的收尾流程，再叠一张卡会打架；
+   *   · **输了**：战报卡写的是"你这一局干了什么"，输了直接给复盘没意义。
    */
   if (state.winner && !settledNotified) {
     settledNotified = true;
@@ -1812,12 +1832,24 @@ function render(): void {
     if (replay === null && state.winner === me()) {
       recordChapterClear();
     }
-    if (replay === null && !tutorial.tutorialOn()) {
-      toast('这局打完了——右侧「战报卡」能存成图片');
+    /*
+     * 自动弹战报卡。条件判断和置标志**放在同一个 if 里**，不提前算：
+     * 提前算的话，"算出来 true 但没走到这一步"（比如以后有人在中间加了 early return）
+     * 会让 `autoCardShown` 白白置成 true —— 那一整局就再也不会弹了。
+     */
+    if (
+      state.winner === me() &&
+      replay === null &&
+      !tutorial.tutorialOn() &&
+      !autoCardShown
+    ) {
+      autoCardShown = true;
+      openBattleCardFlow();
     }
   } else if (!state.winner) {
     // 换局 / 读档 / 撤销回到中局：标志要跟着回去，否则下一局打完了不再提示
     settledNotified = false;
+    autoCardShown = false;
   }
 
   /*
@@ -1918,6 +1950,25 @@ function chapterBack(): { label: string; go: () => void } | null {
 }
 
 /**
+ * 这一关赢了之后点亮谁（2026-12-06）。
+ *
+ * **`next` 不写时的默认**：紧跟在本节点后面的那个节点。
+ *
+ * 这条默认和 `requiredNodes()` 是同一个推导的两面——
+ * 那边说"我不写 requires，就等于上一个节点的 next"，
+ * 这边说"上一个节点不写 next，就等于紧跟的这个"。
+ * 两处必须一致，否则会出现"能点进去但打完不知道去哪"。
+ *
+ * （`main-1` 和教程四关都没写 `next`，全靠这条兜着。）
+ */
+function nextOfNode(chapter: Chapter, node: ChapterNode): string[] {
+  if (node.next) return node.next;
+  const i = chapter.nodes.indexOf(node);
+  const nextNode = chapter.nodes[i + 1];
+  return nextNode ? [nextNode.id] : [];
+}
+
+/**
  * 把"这一关通了"记进本机进度（2026-12-05 步 4）。
  *
  * ── 记什么 ──────────────────────────────────────────────────────
@@ -1950,6 +2001,89 @@ function recordChapterClear(): void {
      */
   }
 }
+
+/**
+ * 「下一关」该不该出现、点了做什么（2026-12-06）。
+ *
+ * ── 什么时候给 ──────────────────────────────────────────────────
+ *
+ * 三个条件：
+ *   1. 赢了（和 `chapterBack` 一样）；
+ *   2. 打完这一关**只点亮一个**下游节点；
+ *   3. 不在复盘 / 观战里。
+ *
+ * ── 判据为什么是 `next` 而不是"算解锁" ────────────────────────
+ *
+ * 试过两版都是错的，别再来一次（详见函数里那段注释）：
+ *   · 用**真实进度**算 → 重打已通关的关时，下游早就通了，算出来是空，
+ *     按钮永远不出现（用户报的"没看到有下一关"就是这个）；
+ *   · 用**上游关系**算 → 章首节点（没写 `requires`、永远 open）会混进来，
+ *     打完 `main-7` 冒出一个"下一关：渡口"。
+ *
+ * `next` 是作者写的骨架，不受"玩家打到哪了"影响，天然没这两个毛病。
+ * 唯一要补的是**不写 `next` 时的默认**（见 `nextOfNode`）。
+ *
+ * ── 为什么"点亮两个"就不给 ──────────────────────────────────────
+ *
+ * 用户原话：「如果有分支的话就没有这个按钮。」
+ * 「下一关」这个词默认只有一条路。二选一的时候塞一个按钮，
+ * 等于替玩家做决定——那一步该他自己挑。
+ */
+function chapterNext(): { label: string; go: () => void } | null {
+  if (!state.winner || state.winner !== me()) return null;
+  if (replay !== null || watching()) return null;
+  if (tutorial.tutorialCardOnScreen()) return null;
+
+  const hit = nodeOfLevel(CHAPTERS, state.config.level?.id);
+  if (!hit) return null;
+  const { chapter, node } = hit;
+
+  /*
+   * ── 判据：**先看 `node.next`，没有再推** ────────────────────────
+   *
+   * 绕了一大圈才想明白：章数据里 `next` **就是**"赢了点亮谁"。
+   * `main-3` 写的就是 `['main-4','main-5']`（分叉），`main-4` 写的是 `['main-6']`。
+   * 有作者写好的东西不用，非要去猜，是我把事情搞复杂了。
+   *
+   * 两个前提要先说清（这两条都是踩出来的）：
+   *
+   * ① **`next` 不写 ≠ 没有下游**。教程四关和 `main-1` 都没写 `next`，
+   *    它们的下游靠 lint 那条"不写 `requires` 就取上一个节点的 `next`"推出来。
+   *    所以不写时要补一次推导，不能直接当章末。
+   *
+   * ② **不能靠"算当前局面下哪些能点"**。想过两版都不行：
+   *    · 用真实进度算 → 重打已通关的关时下游早通了，算出来是空，按钮不出现；
+   *    · 用上游关系算 → 章首节点（没 requires、永远 open）会混进来，
+   *      打完 `main-7` 冒出一个"下一关：渡口"。
+   *    `next` 是**作者写的骨架**，不受"玩家打到哪了"影响，天然没这两个毛病。
+   */
+  const ids = nextOfNode(chapter, node);
+  /* 恰好一个才给：0 个＝章末，≥2 个＝分叉（用户要的"有分支就不给"） */
+  const downstream = ids
+    .map((id) => chapter.nodes.find((n) => n.id === id))
+    .filter((n): n is ChapterNode => !!n?.levelId);
+  if (downstream.length !== 1) return null;
+  const target = downstream[0]!;
+  const targetLevel = allLevels().find((l) => l.id === target.levelId);
+  if (!targetLevel) return null;
+
+  return {
+    label: '下一关',
+    go: () => {
+      if (tutorial.tutorialOn()) tutorial.tutorialExit();
+      /*
+       * **跳过开局面板**直接开——这正是这个按钮存在的理由：
+       * 用户说"每打完一关还要自己点生成战报卡然后点回到路线图太麻烦"，
+       * 那就别再让他走一遍"选关 → 简报 → 确定"。
+       *
+       * 配置照关卡自带的算（`applyLevelToConfig`），种子重新随机：
+       * 每开一局都用同一个种子会让"重打"变成背谱。
+       */
+      launchMatch(applyLevelToConfig(state.config, targetLevel), randomSeed());
+    },
+  };
+}
+
 
 /**
  * 右下角那颗「教程」小按钮：卡片收起来时出现，点了把卡片叫回来。
@@ -6010,54 +6144,83 @@ function startSetupPanel(
      *
      * 判断必须在 `replaceMatchState` **之前**——那里面会把这个标志重新算一遍。
      */
-    const replacing = matchTouched;
-    suspendSaves(false);
-    replaceMatchState(createMatch(result.config, result.seed, loadCustomUnits()));
-    /*
-     * 托管是**这一局**的临时授权，不该跟着开下一局（2026-11-18）。
-     * 不清的话：玩家上一局点过一次"托管"，新开一局自己那一席仍是电脑，
-     * 表现就是"点了没反应、打不了"——浮层里 `aiControl.A=true` 就是这么来的。
-     */
-    state.aiControl = undefined;
-    dropHeatFlash();
-    detachRoom();
-    clearMatchCamera();
-    resetZoom();
-    clearSelection();
-    resetRecorder();
-    // 开局时勾了"结束后上传详细数据"，等于对**这一局**点了头：
-    // 结算卡上的许可框跟着勾上，但那一下「匿名上传」仍然要玩家自己点。
-    if (result.config.recordDetail === true) saveReportOptIn(true);
-    persistMatch();
-    hasRealSave = true;
-    /*
-     * 从路线图进来的一关如果声明了 `guide`，把引导挂上（2026-12-05 步 3.7）。
-     *
-     * ── 为什么以前没有 ──────────────────────────────────────────
-     *
-     * 引导层一直存在，但它只挂在 `startTutorial()` 那条路上——而那条路
-     * 是**自己造局**的（`TUTORIAL_MATCHES[lesson]()`）。玩家从首页的教程弹窗进去
-     * 才走动那条路。改成从「关卡」页的路线图进关之后，走的是这里，
-     * 于是引导就丢了——玩家看到的就是"新手关和普通关一模一样"。
-     *
-     * ── 现在怎么判断要不要挂 ────────────────────────────────────
-     *
-     * 不问"从哪进来的"，问"这一局打的是哪张关卡、它要不要引导"。
-     * 这样不管以后从哪个入口进（自由选关、调试直达、以后的主线页），
-     * 只要关卡声明了 `guide` 就会挂上，不会再有"某条路上丢了"。
-     *
-     * 不挂 `suspendSaves`：走这条路进来的局是**真的要存**的（第十一节定过：
-     * 直接覆盖当前存档）。教程原来挂起存档是因为它"临时借用一下棋盘"，
-     * 而现在这条路上，这一局就是玩家要玩的那一局。
-     */
-    mountGuideIfNeeded();
-    render();
-    focusOpeningCamera();
-    if (replacing) toast('新对局开始（原来那局在「继续上一局」里）');
-    else toast('新对局开始');
-    kickAiIfNeeded();
+    launchMatch(result.config, result.seed);
   });
 }
+
+/**
+ * **真正开一局**（2026-12-06 从 `startSetupPanel` 里抽出来的）。
+ *
+ * 原来这一段埋在"开局面板点了确定"的回调里，写得像流水账。抽出来的原因很实际：
+ * 战报卡上要加一个「下一关」按钮，它得**跳过面板**直接开下一关——
+ * 不然玩家打完一关还得再走一遍"选关 → 简报 → 确定"。
+ *
+ * 两条入口共用这一份，谁也别自己再写一遍：
+ *   · 开局面板返回 `SetupResult` → 调它；
+ *   · 战报卡点「下一关」 → 调它（配置由 `applyLevelToConfig` 现算）。
+ *
+ * 传进来的 `config` 必须是**已经算好关卡**的那份（`applyLevelToConfig` 处理过）。
+ */
+function launchMatch(config: MatchConfig, seed: number): void {
+  const replacing = matchTouched;
+  suspendSaves(false);
+  replaceMatchState(createMatch(config, seed, loadCustomUnits()));
+  /*
+   * **开新局就清掉"剧情卡看过了"的记录**（2026-12-06）。
+   *
+   * 用户报的：「打已经打过的关卡中的 card 动作又消失了」。
+   * 那个记录原来是跨局永久的（按"关卡+回合+文本"做键），
+   * 重打同一关时三样全一样 → 判定看过 → 不弹。
+   *
+   * 用户的决定：每次开新局都重弹。所以它现在的语义是
+   * "**这一局内**别重复弹同一张"——只防 render 每帧扫到同一条。
+   */
+  clearSeenCards();
+  /*
+   * 托管是**这一局**的临时授权，不该跟着开下一局（2026-11-18）。
+   * 不清的话：玩家上一局点过一次"托管"，新开一局自己那一席仍是电脑，
+   * 表现就是"点了没反应、打不了"——浮层里 `aiControl.A=true` 就是这么来的。
+   */
+  state.aiControl = undefined;
+  dropHeatFlash();
+  detachRoom();
+  clearMatchCamera();
+  resetZoom();
+  clearSelection();
+  resetRecorder();
+  // 开局时勾了"结束后上传详细数据"，等于对**这一局**点了头：
+  // 结算卡上的许可框跟着勾上，但那一下「匿名上传」仍然要玩家自己点。
+  if (config.recordDetail === true) saveReportOptIn(true);
+  persistMatch();
+  hasRealSave = true;
+  /*
+   * 从路线图进来的一关如果声明了 `guide`，把引导挂上（2026-12-05 步 3.7）。
+   *
+   * ── 为什么以前没有 ──────────────────────────────────────────
+   *
+   * 引导层一直存在，但它只挂在 `startTutorial()` 那条路上——而那条路
+   * 是**自己造局**的（`TUTORIAL_MATCHES[lesson]()`）。玩家从首页的教程弹窗进去
+   * 才走动那条路。改成从「关卡」页的路线图进关之后，走的是这里，
+   * 于是引导就丢了——玩家看到的就是"新手关和普通关一模一样"。
+   *
+   * ── 现在怎么判断要不要挂 ────────────────────────────────────
+   *
+   * 不问"从哪进来的"，问"这一局打的是哪张关卡、它要不要引导"。
+   * 这样不管以后从哪个入口进（自由选关、调试直达、以后的主线页），
+   * 只要关卡声明了 `guide` 就会挂上，不会再有"某条路上丢了"。
+   *
+   * 不挂 `suspendSaves`：走这条路进来的局是**真的要存**的（第十一节定过：
+   * 直接覆盖当前存档）。教程原来挂起存档是因为它"临时借用一下棋盘"，
+   * 而现在这条路上，这一局就是玩家要玩的那一局。
+   */
+  mountGuideIfNeeded();
+  render();
+  focusOpeningCamera();
+  if (replacing) toast('新对局开始（原来那局在「继续上一局」里）');
+  else toast('新对局开始');
+  kickAiIfNeeded();
+}
+
 
 /**
  * 这一局要不要挂分步引导（见 `LevelDef.guide`）。

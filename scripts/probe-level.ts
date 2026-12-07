@@ -70,6 +70,50 @@ for (const def of allLevels()) {
   const aOk = res.level.map.citiesA.length > 0 || cityless.has('A');
   const bOk = res.level.map.citiesB.length > 0 || cityless.has('B');
   check(aOk && bOk, `${def.id} 非无城席位各有城`);
+
+  /*
+   * ★ `assassinate` 要打的兵种，必须真的会被部署上去（2026-12-06）。
+   *
+   * 踩过：1-2「别硬拼」的敌方从骠骑兵换成骑士，`deploy` 改了、`goals` 忘了改。
+   * 结果是场上根本没有骠骑兵 → `singleGoalWinner` 里
+   * `stillThere` 恒为 false → **第一手就判玩家赢**。
+   *
+   * 引擎里那条"兵种不在 `unitTypes` 里就不算"的防护拦不住这个：
+   * 骠骑兵是注册过的兵种，`unitTypes` 里有它，只是这张关没摆。
+   *
+   * 所以在这里从**关卡数据**（deploy + 刷兵事件）里数一遍：
+   * 这个兵种到底有没有可能出现在场上。
+   */
+  const lv = res.level;
+  const deployed = new Set<string>();
+  for (const seat of Object.keys(lv.deploy ?? {}) as Array<'A' | 'B' | 'C' | 'D'>) {
+    for (const d of lv.deploy?.[seat] ?? []) deployed.add(d.type);
+  }
+  /* 刷兵事件也算——事件里刷出来的兵同样会上场 */
+  const walk = (list: unknown[]): void => {
+    for (const act of list as Array<Record<string, unknown>>) {
+      if (!act || typeof act !== 'object') continue;
+      if (act.kind === 'spawn') {
+        for (const u of (act.units as Array<{ type?: string }>) ?? []) {
+          if (u?.type) deployed.add(u.type);
+        }
+      }
+      if (Array.isArray(act.then)) walk(act.then);
+      if (Array.isArray(act.else)) walk(act.else);
+      if (Array.isArray(act.do)) walk(act.do);
+    }
+  };
+  for (const ev of lv.events ?? []) walk([ev]);
+
+  for (const goal of lv.goals ?? []) {
+    if (goal.kind !== 'assassinate' || !goal.unitType) continue;
+    check(
+      deployed.has(goal.unitType),
+      `${def.id} 斩首要打的「${goal.unitType}」确实会被部署上场`,
+      `场上永远不会有这个兵种 → 第一手就判 ${goal.winner} 赢（` +
+        `这一关实际没得打）。部署表里有：${[...deployed].join('、') || '（空）'}`,
+    );
+  }
 }
 
 /*
@@ -551,7 +595,7 @@ line('13. "走进区域"必须是"从外面走进去"');
         {
           id: 'step',
           when: { kind: 'enter', zone: { x0: 5, y0: 5, x1: 5, y1: 5 }, owner: 'A' },
-          do: [{ kind: 'say', text: '踩到了' }],
+          do: [{ kind: 'log', text: '踩到了' }],
         },
       ]) as never,
     },
@@ -584,17 +628,17 @@ line('14. 坏事件');
 {
   const mk = (events: unknown): unknown => ({ ...rear!, id: 'level:x', events });
   const cases: Array<[string, unknown]> = [
-    ['没写 id', mk([{ when: { kind: 'turn', at: 2 }, do: [{ kind: 'say', text: 'x' }] }])],
+    ['没写 id', mk([{ when: { kind: 'turn', at: 2 }, do: [{ kind: 'log', text: 'x' }] }])],
     ['id 重复', mk([
-      { id: 'a', when: { kind: 'turn', at: 2 }, do: [{ kind: 'say', text: 'x' }] },
-      { id: 'a', when: { kind: 'turn', at: 3 }, do: [{ kind: 'say', text: 'y' }] },
+      { id: 'a', when: { kind: 'turn', at: 2 }, do: [{ kind: 'log', text: 'x' }] },
+      { id: 'a', when: { kind: 'turn', at: 3 }, do: [{ kind: 'log', text: 'y' }] },
     ])],
-    ['条件不认识', mk([{ id: 'a', when: { kind: 'moonPhase' }, do: [{ kind: 'say', text: 'x' }] }])],
+    ['条件不认识', mk([{ id: 'a', when: { kind: 'moonPhase' }, do: [{ kind: 'log', text: 'x' }] }])],
     ['动作不认识', mk([{ id: 'a', when: { kind: 'turn', at: 2 }, do: [{ kind: 'explode' }] }])],
     ['区域越界', mk([{
       id: 'a',
       when: { kind: 'enter', zone: { x0: 0, y0: 0, x1: 99, y1: 99 } },
-      do: [{ kind: 'say', text: 'x' }],
+      do: [{ kind: 'log', text: 'x' }],
     }])],
     ['给不存在的席位刷兵', mk([{
       id: 'a', when: { kind: 'turn', at: 2 },
@@ -751,6 +795,57 @@ line('19. 时代 / 先手被关卡钉住（不是只在面板上灰掉）');
   const s2 = createMatch({ ...DEFAULT_CONFIG, startEra: 3, level: noSetup as never }, 4242);
   check(s2.config.startEra === 3, `关卡没写时代时不干预（${s2.config.startEra}）`,
     `期望 3，实际 ${s2.config.startEra}`);
+}
+
+/* ── 19b. 只认关卡目标（onlyGoals，2026-12-06）────────────────── */
+line('19b. onlyGoals：占城不算赢，只有目标算');
+{
+  /*
+   * 玩家反馈：「boss 关占领城市后直接赢了，不用打 boss，
+   * 关卡胜利条件没有拦住核心的胜利条件」。
+   *
+   * 引擎里 `goals` 只是**加在**通用判定之上的"提前赢"，
+   * 之后照样走"城丢光 = 出局"。B 只有一座城的关卡，占城就等于通关。
+   *
+   * `onlyGoals: true` 让 `checkWinner` 只看 goals，目标不成立就返回 null。
+   * 这一条钉住两个方向：占城不赢、目标达成才赢。
+   */
+  const bossLevel = levelById('level:main-ch2-stronghold');
+  if (!bossLevel) {
+    bad('找不到 level:main-ch2-stronghold', '注册表里没有这张关卡');
+  } else {
+    check(bossLevel.onlyGoals === true, 'boss 关开了 onlyGoals',
+      '这一关必须只认斩首——B 只有一座城，占城就会触发通用判负');
+    check((bossLevel.goals ?? []).some((g) => g.kind === 'assassinate'),
+      'boss 关的目标是斩首', 'onlyGoals 要配至少一条会成立的目标，否则这一局永远结束不了');
+
+    const build = () => createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: bossLevel }, 1);
+    /*
+     * 模拟"玩家占了城、B 的杂兵清光，但首领还站着"。
+     * 老行为下这里会判 A 赢；onlyGoals 下必须还是 null。
+     */
+    let s0 = build();
+    s0 = {
+      ...s0,
+      cities: s0.cities.map((c) => ({ ...c, owner: 'A' as const })),
+      units: s0.units.filter((u) => u.owner === 'A' || u.type === 'harbinger'),
+    };
+    const r1 = applyAction(s0, { type: 'END_TURN' } as Action);
+    if (!r1.ok) bad('占城后能结束一手', r1.reason);
+    else {
+      check(r1.state.winner === null,
+        '占城 + 首领还活着 → 不判赢',
+        `onlyGoals 没生效，占城就判了 ${r1.state.winner} 赢`);
+      /* 再把首领拿掉：这次该判 A 赢 */
+      const s1 = { ...r1.state, units: r1.state.units.filter((u) => u.type !== 'harbinger') };
+      const r2 = applyAction(s1, { type: 'END_TURN' } as Action);
+      if (!r2.ok) bad('首领死了能结束一手', r2.reason);
+      else {
+        check(r2.state.winner === 'A', '首领死了 → A 赢',
+          `期望 A，实际 ${r2.state.winner}`);
+      }
+    }
+  }
 }
 
 /* ── 20. 未登场的席位（批次 5）──────────────────────────────── */
@@ -1292,7 +1387,7 @@ line('25. 孤城：隔河白打与一夫当关都不成立');
     `两翼兵种都在本局兵种表里（${[...new Set(spots.map((u) => u.type))].join('、')}）`,
     `这些兵种本局不存在，刷不出来：${missing.join('、')}`,
   );
-  const silent = waves.filter((w) => !w.do.some((d) => d.kind === 'say')).map((w) => w.id);
+  const silent = waves.filter((w) => !w.do.some((d) => d.kind === 'log' || d.kind === 'card')).map((w) => w.id);
   check(silent.length === 0, '每一波援军都有播报', `这几波是静默的：${silent.join('、')}`);
   /*
    * 桥塌：**从关卡数据里读**时间和目标地形，不写死。
@@ -1346,7 +1441,7 @@ console.log('');
 
 {
   const base = allLevels().find((l) => l.id === 'level:probe-flat')!;
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
   const counted = validateLevel({
     ...structuredClone(base),
     id: 'level:tmp-count',
@@ -1406,7 +1501,7 @@ console.log('');
 
   // 城血条件：开局城有血，`<= 0` 不该触发
   const hpLevel = mk([
-    { id: 'gone', when: { kind: 'cityHp', seat: 'A', op: '<=', value: 0 }, do: [{ kind: 'say', text: '城没了' }] },
+    { id: 'gone', when: { kind: 'cityHp', seat: 'A', op: '<=', value: 0 }, do: [{ kind: 'log', text: '城没了' }] },
   ]);
   if (hpLevel.ok) {
     let st = createMatch({ ...DEFAULT_CONFIG, level: hpLevel.level }, 3);
@@ -1421,7 +1516,7 @@ console.log('');
 
   // 时代条件：开局城是 1 级
   const eraLevel = mk([
-    { id: 'era', when: { kind: 'cityEra', seat: 'A', value: 1 }, do: [{ kind: 'say', text: '已经是 1 级' }] },
+    { id: 'era', when: { kind: 'cityEra', seat: 'A', value: 1 }, do: [{ kind: 'log', text: '已经是 1 级' }] },
   ]);
   if (eraLevel.ok) {
     let st = createMatch({ ...DEFAULT_CONFIG, level: eraLevel.level }, 3);
@@ -1437,7 +1532,7 @@ console.log('');
 
 {
   const base = allLevels().find((l) => l.id === 'level:probe-flat')!;
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
   /*
    * 先扣光钱再判断：验证「分支条件读的是执行到这一步时的局面」。
    * 如果读的是事件触发那一刻的局面，这里就会走 then（开局有钱）。
@@ -1537,7 +1632,7 @@ console.log('');
           { kind: 'damage', zone, amount, ...extra },
         ],
       },
-      { id: 'after', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'say', text: '炸死了' }] },
+      { id: 'after', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'log', text: '炸死了' }] },
     ]);
 
   const hitOne = (lv: { ok: boolean; level?: unknown }) => {
@@ -1673,7 +1768,7 @@ console.log('');
     const v = validateLevel({ ...structuredClone(base), id: 'level:tmp-lint', name: 'lint 探针', events });
     return v.ok ? lintLevel(v.level) : [];
   };
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
 
   const missing = lintOf([{ id: 'a', when: { kind: 'fired', id: 'nope' }, do: say('x') }]);
   check(
@@ -1718,7 +1813,7 @@ console.log('');
   const withEvents = (events: unknown[]) =>
     validateLevel({ ...structuredClone(base), id: 'level:tmp-ev', name: '事件条件探针', events });
 
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
 
   const empty = withEvents([{ id: 'e1', when: { all: [] }, do: say('x') }]);
   check(!empty.ok, '空组被拦下（不能当成"恒真"）', empty.ok ? '' : empty.errors[0]?.slice(0, 40));

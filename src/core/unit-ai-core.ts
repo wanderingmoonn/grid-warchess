@@ -86,11 +86,101 @@ function targetsFrom(c: UnitAiCtx, spot: Spot): Unit[] {
   return attackableTargets(c.state, probe);
 }
 
-/** 打到各个目标里"最值"的那个（血量最高的：先削最硬的，别在残血上来回磨） */
-function bestTarget(list: Unit[]): Unit | null {
+/**
+ * 「这几个能打的目标里先打谁」的排序规则（2026-12-06）。
+ *
+ * 返回负数 = a 更该先打。
+ *
+ * **必须自带一条坐标兜底**（`a.y - b.y || a.x - b.x`）：
+ * 两个目标分一样时，没有稳定的第二排序键，`Array.sort` 的行为就不保证一致——
+ * 同一局面两次算出不同的目标，回放就对不上了。
+ */
+type TargetRank = (a: Unit, b: Unit, s: GameState) => number;
+
+/**
+ * 默认：**打血最多的**。
+ *
+ * 为什么是"最硬的"而不是"最软的"：打残血看起来很爽，但残兵的攻击力一点没少，
+ * 放着它不打、跑去补刀，等于让它的输出白打一轮。先削硬目标才是通解。
+ *
+ * 想要"先打威胁大的 / 先打后排"的，用下面那几个专门的排序（`core:hunter` 等）。
+ */
+const rankToughest: TargetRank = (a, b) => b.hp - a.hp || a.y - b.y || a.x - b.x;
+
+/**
+ * 打到各个目标里最该先打的那个。
+ *
+ * @param rank 按什么排。不传＝{@link rankToughest}（和这个文件以前的行为一模一样）。
+ */
+function bestTarget(list: Unit[], s: GameState, rank: TargetRank = rankToughest): Unit | null {
   if (list.length === 0) return null;
-  return [...list].sort((a, b) => b.hp - a.hp || a.y - b.y || a.x - b.x)[0] ?? null;
+  return [...list].sort((a, b) => rank(a, b, s) || a.y - b.y || a.x - b.x)[0] ?? null;
 }
+
+/** 查兵种数值。查不到时给一份"什么都没有"的兜底，别让 profile 因为查不到就抛错 */
+function defOf(s: GameState, u: Unit): { atk: number; range: number; hp: number; armor: number; name: string } {
+  const d = s.unitTypes[u.type];
+  return {
+    atk: d?.atk ?? 0,
+    range: d?.range ?? 1,
+    hp: d?.maxHp ?? 1,
+    armor: d?.armor ?? 0,
+    name: d?.name ?? u.type,
+  };
+}
+
+/**
+ * **先打远程**（射程 > 1 的优先），其次打残血的。
+ *
+ * 用户提的第一种：*"先打射程远的"*。
+ *
+ * 为什么这件事值得单独一条：远程兵是**输出最大、最脆**的那类。近战冲上去砍一刀
+ * 能带走它，但默认排序（打血最多的）会先去啃对面的重甲，远程兵站在后面
+ * 白白输出一整局。
+ *
+ * 同是远程时**先打血少的**：能一击带走就别打两下。
+ * 这一条不是拍脑袋——远程兵的血普遍比近战少，血量在远程之间就能当"脆不脆"用。
+ */
+const rankBackline: TargetRank = (a, b, s) => {
+  const da = defOf(s, a);
+  const db = defOf(s, b);
+  const ra = da.range > 1 ? 0 : 1;
+  const rb = db.range > 1 ? 0 : 1;
+  return ra - rb || a.hp - b.hp || a.y - b.y || a.x - b.x;
+};
+
+/**
+ * **先打威胁最大的**（攻击力最高的）。
+ *
+ * 用户提的第二种：*"先打威胁大的（攻击力强）"*。
+ *
+ * 和"打远程"的区别：远程兵可能是个射程 2、攻击 5 的弱弓手，
+ * 而对面站在面前的攻城锤攻击 40。`hunter` 打后者，`sniper` 打前者。
+ *
+ * 攻击力相同时打血少的（能带走就别留着）。
+ */
+const rankThreat: TargetRank = (a, b, s) => {
+  const da = defOf(s, a);
+  const db = defOf(s, b);
+  return db.atk - da.atk || a.hp - b.hp || a.y - b.y || a.x - b.x;
+};
+
+/**
+ * **先打残血的**（能一击带走的最好）。
+ *
+ * 用户提的第三种：*"先打血少的"*。
+ *
+ * ⚠️ **这一条单独用要小心**：它不看对方输出，见谁血少就追谁，
+ * 容易把兵变成"捡漏队"——对面主力打到你脸上了，它还在追一个残血小兵。
+ * 适合给**专门补刀**的单位（比如带穿甲/先攻的）。
+ *
+ * 血一样时打攻击高的（总得有个理由）。
+ */
+const rankWeakest: TargetRank = (a, b, s) => {
+  const da = defOf(s, a);
+  const db = defOf(s, b);
+  return a.hp - b.hp || db.atk - da.atk || a.y - b.y || a.x - b.x;
+};
 
 /**
  * 在某个落点上，这个兵能不能打到某座城。
@@ -224,6 +314,7 @@ function approach(
   c: UnitAiCtx,
   goal: (s: GameState, x: number, y: number) => number,
   reason: string,
+  rank: TargetRank = rankToughest,
 ): UnitAiResult {
   /*
    * ① 本回合已经挪过了（被前一手挪的 / 上一轮打完的）：原地能打就打。
@@ -231,7 +322,7 @@ function approach(
    * 这时它没得选——已经走不动了，不打就是白站着。
    */
   if (c.unit.moved) {
-    const here = bestTarget(attackableTargets(c.state, c.unit));
+    const here = bestTarget(attackableTargets(c.state, c.unit), c.state, rank);
     if (here) {
       return {
         claim: {
@@ -258,7 +349,7 @@ function approach(
 
   /* 没得挪，或者挪了没更近：原地看能不能打，打不着就站着 */
   if (!best || best.score >= curScore) {
-    const here = bestTarget(attackableTargets(c.state, c.unit));
+    const here = bestTarget(attackableTargets(c.state, c.unit), c.state, rank);
     if (here) {
       return {
         claim: {
@@ -276,7 +367,7 @@ function approach(
    * 注意这里的顺序：MOVE 在前、ATTACK 在后。引擎的规矩是"先走再打"合法、
    * "先打再走"不合法（攻击会置 `moved`）——所以必须这个顺序。
    */
-  const after = bestTarget(targetsFrom(c, best.sp));
+  const after = bestTarget(targetsFrom(c, best.sp), c.state, rank);
   const actions: Action[] = [{ type: 'MOVE', unitId: c.unit.id, x: best.sp.x, y: best.sp.y } as Action];
   if (after) actions.push({ type: 'ATTACK', unitId: c.unit.id, targetId: after.id } as Action);
   return {
@@ -333,6 +424,77 @@ export function chaser(c: UnitAiCtx): UnitAiResult {
    */
   if (c.foes.length === 0) return unexploredStep(c, '看不见任何敌人');
   return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '追最近的敌人');
+}
+
+/**
+ * `core:sniper` —— 朝敌人走，**开火时优先打远程兵**（其次打残血的）。
+ *
+ * 用户提的：「敌方 ai 远程兵不会打后排，我觉得可以给单兵 ai 设计一些更丰富的
+ * 索敌选项，比如先打射程远的」。
+ *
+ * ── 和 `chaser` 的唯一区别是"打谁" ──────────────────────────────
+ *
+ * 走路逻辑完全一样（追最近的敌人），只有开火那一刻换排序：
+ * 射程 > 1 的优先，互相都是远程时打血少的（能一击带走就别打两下）。
+ *
+ * 为什么远程兵该这么打：它是**输出最大、最脆**的那类。默认排序（打血最多的）
+ * 会先啃对面的重甲，而对面弓手站在后面白白输出一整局。
+ *
+ * ── 注意它不是"远程兵专用" ──────────────────────────────────────
+ *
+ * 名字叫 sniper，但近战兵挂上它也成立（"优先砍掉对面弓手"是近战的常识）。
+ * 真正决定能不能挂的是**关卡想让敌人聪明到什么程度**，不是兵种类型。
+ */
+export function sniper(c: UnitAiCtx): UnitAiResult {
+  if (c.foes.length === 0) return unexploredStep(c, '看不见任何敌人');
+  return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '追最近的敌人（优先打远程）', rankBackline);
+}
+
+/**
+ * `core:hunter` —— 朝敌人走，**开火时优先打攻击力最高的**。
+ *
+ * 用户提的：「先打威胁大的（攻击力强）」。
+ *
+ * 和 `sniper` 的分工：
+ *   · `sniper` 认**射程**——专门去掐对面后排；
+ *   · `hunter` 认**攻击力**——不管远近，先干掉输出最狠的那个
+ *     （攻城锤、重骑兵、怪物 boss 的随从）。
+ *
+ * 什么时候用 `hunter` 而不是 `chaser`：对面阵容里有一个"不打掉就输"的
+ * 高攻击单位时。`chaser` 会追最近的那个小兵，放着它不管。
+ */
+export function hunter(c: UnitAiCtx): UnitAiResult {
+  if (c.foes.length === 0) return unexploredStep(c, '看不见任何敌人');
+  return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '追最近的敌人（优先打高攻）', rankThreat);
+}
+
+/**
+ * `core:finisher` —— 朝敌人走，**开火时优先打残血的**。
+ *
+ * 用户提的：「先打血少的」。
+ *
+ * ⚠️ 这一条**独用要小心**：它不看对方输出，见谁血少追谁，
+ * 容易把兵变成"捡漏队"——对面主力打到脸上了，它还在追一个残血小兵。
+ *
+ * 适合给**专门补刀**的单位：行动力高、先攻、穿甲的刺客类。
+ * 或者给"清残局"的追兵（如关卡末尾的收尾部队），那时对面已经没有主力。
+ */
+export function finisher(c: UnitAiCtx): UnitAiResult {
+  if (c.foes.length === 0) return unexploredStep(c, '看不见任何敌人');
+  return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '追最近的敌人（优先打残血）', rankWeakest);
+}
+
+/**
+ * `core:kiter-sniper` —— 保持射程的开火兵，**优先打远程**。
+ *
+ * 把 `kiter`（射程边缘开火、被贴近就退）和 `sniper`（先打后排）合起来。
+ * 这是**远程兵最该有的样子**：自己站在后面，专掐对面躲在后面的。
+ *
+ * 用户反馈的场景正是这个：「敌方 ai 远程兵不会打后排」——
+ * 敌人自己的弓手也该优先射玩家的弓手。
+ */
+export function kiterSniper(c: UnitAiCtx): UnitAiResult {
+  return kiterWith(c, rankBackline);
 }
 
 /**
@@ -444,6 +606,11 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
  * 站在射程 4 的位置，下一步如果要追，也只差一步；站得太远会一直追不上。
  */
 export function kiter(c: UnitAiCtx): UnitAiResult {
+  return kiterWith(c, rankToughest);
+}
+
+/** `kiter` 的本体。`rank` 决定"射程边缘开火时先打谁" */
+function kiterWith(c: UnitAiCtx, rank: TargetRank): UnitAiResult {
   /*
    * **看不见任何敌人时朝迷雾深处搜**（2026-12-06）。
    *
@@ -456,7 +623,7 @@ export function kiter(c: UnitAiCtx): UnitAiResult {
   const spots = [{ x: c.unit.x, y: c.unit.y, cost: 0 }, ...spotsOf(c)];
   let best: { spot: Spot; target: Unit; foeDist: number } | null = null;
   for (const spot of spots) {
-    const hit = bestTarget(targetsFrom(c, spot));
+    const hit = bestTarget(targetsFrom(c, spot), c.state, rank);
     if (!hit) continue;
     const foeDist = nearestFoeDist(c, spot.x, spot.y);
     if (
@@ -557,7 +724,7 @@ export function raider(c: UnitAiCtx): UnitAiResult {
   const hereAll = attackableTargets(c.state, c.unit);
   const hereEco = hereAll.filter(isEco);
   if (hereEco.length > 0) {
-    const t = bestTarget(hereEco)!;
+    const t = bestTarget(hereEco, c.state)!;
     return {
       claim: {
         actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: t.id } as Action],
@@ -572,7 +739,7 @@ export function raider(c: UnitAiCtx): UnitAiResult {
   for (const spot of moves) {
     const eco = targetsFrom(c, spot).filter(isEco);
     if (eco.length === 0) continue;
-    const t = bestTarget(eco)!;
+    const t = bestTarget(eco, c.state)!;
     if (!bestSpot || spot.cost < bestSpot.spot.cost) bestSpot = { spot, target: t };
   }
   if (bestSpot) {
@@ -650,10 +817,20 @@ export function raider(c: UnitAiCtx): UnitAiResult {
  * 不该进这里——这层的标准是"和题材无关的通用意图"。
  */
 export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResult>> = {
+  /* 通用（不看对方是什么兵，只认最近的/最近的城） */
   'core:chaser': chaser,
   'core:siege-runner': siegeRunner,
   'core:kiter': kiter,
   'core:raider': raider,
+  /*
+   * 按价值索敌（2026-12-06，用户提的"更丰富的索敌选项"）。
+   * 走路和 `chaser` 一样，只有"开火时先打谁"不同。
+   */
+  'core:sniper': sniper,
+  'core:hunter': hunter,
+  'core:finisher': finisher,
+  /** `kiter` 的射程意识 + `sniper` 的索敌：远程兵最该有的样子 */
+  'core:kiter-sniper': kiterSniper,
 };
 
 /** 地球这张图上的单位才会被这里的行为接管；其它图（太空/月球）暂不支持 */

@@ -46,8 +46,8 @@ const tutorial: Chapter = {
   nodes: [
     // 每关都不写 next / requires：一条直线时，"接上一个"就够了，
     // 写出来只是噪音（`requiredNodes` 的默认行为就管这个）。
-    { id: 'tut-1', levelId: 'level:tutorial-basics', title: '攻下第一座城' },
-    { id: 'tut-2', levelId: 'level:tutorial-crossing', title: '地形和远程兵' },
+    { id: 'tut-1', levelId: 'level:tutorial-basics', title: '攻下第一座城', num: '0-1' },
+    { id: 'tut-2', levelId: 'level:tutorial-crossing', title: '地形和远程兵', num: '0-2' },
     /*
      * 2026-12-05 新增「造建筑」。
      *
@@ -62,7 +62,7 @@ const tutorial: Chapter = {
      * 而且错位只影响开发期，玩家手上的版本还没发。
      * （真要修就得给节点加 `legacyIds` 做别名，那是等这几关定稿之后的事。）
      */
-    { id: 'tut-3', levelId: 'level:tutorial-build', title: '造建筑' },
+    { id: 'tut-3', levelId: 'level:tutorial-build', title: '造建筑', num: '0-3' },
     /*
      * 第 4 关 2026-12-05 从「守住补给」改成「钱从哪来」。
      *
@@ -73,7 +73,7 @@ const tutorial: Chapter = {
      * 原「别硬拼」那个 tut-5 节点删了：那张关已经搬去主线第 2 关，
      * 留着就是同一张关卡在两章里各出现一次。
      */
-    { id: 'tut-4', levelId: 'level:tutorial-supply', title: '钱从哪来' },
+    { id: 'tut-4', levelId: 'level:tutorial-supply', title: '钱从哪来', num: '0-4' },
   ],
 };
 
@@ -105,28 +105,59 @@ const main: Chapter = {
      * 前两关（2026-12-05）：从新手教程搬来的两场遭遇战，没写 next / requires
      * ——一条直线时"接上一个"就够了。
      */
-    { id: 'main-1', levelId: 'level:main-ford', title: '守住渡口' },
+    /*
+     * **不写 `title`**：名字就用关卡自己的 `name`（现在是「渡口」）。
+     *
+     * 2026-12-06 用户截图发现：卡片上写「守住渡口」、底部写「渡口」——
+     * 因为这行 `title` 覆盖了关卡名。同一个关卡有**两个名字**，
+     * 迟早对不上（这次就是改了关卡名、忘了改这里）。
+     *
+     * 规矩：**关卡名字只有一个来源 = 关卡文件的 `name`。**
+     * `title` 只在"路线图上想显示比关卡名更短的叫法"时才写，
+     * 而且必须是有意为之，不能是随手抄一份。
+     */
+    { id: 'main-1', levelId: 'level:main-ford', num: '1-1' },
     {
       id: 'main-2',
       levelId: 'level:main-counter',
       title: '别硬拼',
-      // 后两关是二选一的两条岔路，所以这里要显式写 next
-      next: ['main-3', 'main-4'],
+      num: '1-2',
+      /*
+       * 原来写的是 `['main-3', 'main-4']` —— 那是**旧编号**留下的：
+       * 那时 main-3/main-4 才是一对分叉。现在分叉点在 main-3 之后
+       * （main-4 和 main-5 二选一，见下面那条注释），
+       * 所以 main-2 之后只有 **main-3** 一个。
+       *
+       * 写错的表现：战报卡上的「下一关」不出现（下游算出来是 2 个，
+       * 被当成"分叉"）。2026-12-06 查出来的。
+       */
+      next: ['main-3'],
     },
 
     /*
      * ── 第 2 章「铁器」（2026-12-06）：一次分支 ──────────────────
      *
-     * 从 main-3（攻坚）和 main-4（守城）里**挑一条打**，打完都进 main-5。
+     * 从 **main-4（2-2a 夺回城关）** 和 **main-5（2-2b 守住城门）** 里挑一条打，
+     * 打完都进 main-6（2-3 两座城）。
      * 这是路线图第一次用真正的分叉，也是 `requiresAny`（"或"）的第一个使用者。
      *
-     * 分叉的第二条路（main-4）**必须手写 requires**：不写就会退回"上一个节点"
-     * （＝main-3），两条岔路被串成一条链，玩家以为分叉没了（`lintChapters` 查这个）。
+     * 分叉的第二条路（main-5）**必须手写 requires**：不写就会退回"上一个节点"
+     * （＝main-4），两条岔路被串成一条链，玩家以为分叉没了（`lintChapters` 查这个）。
+     *
+     * ── 2026-12-06 更正：这段原来写的是"main-3 / main-4" ──────────
+     *
+     * 那是**旧编号**：当时 main-3 是攻坚、main-4 是守城。
+     * 后来前面插进了「来路不明的人」，编号整体后移一格，
+     * 岔路变成 main-4 / main-5 ——但这段注释没跟着改，
+     * 读代码的人会以为岔路在 main-3，找不到。
+     *
+     * 顺带：`num` 是从这里开始出现的，给玩家认路用（`1-1`、`2-2a` 这种）。
      */
     {
       id: 'main-3',
       levelId: 'level:main-ch2-recon',
       title: '来路不明的人',
+      num: '2-1',
       next: ['main-4', 'main-5'],
       requires: ['main-2'],
       at: { col: 2, row: 0 },
@@ -135,6 +166,7 @@ const main: Chapter = {
       id: 'main-4',
       levelId: 'level:main-ch2-assault',
       title: '夺回城关',
+      num: '2-2a',
       next: ['main-6'],
       requires: ['main-3'],
       at: { col: 3, row: 0 },
@@ -143,6 +175,7 @@ const main: Chapter = {
       id: 'main-5',
       levelId: 'level:main-ch2-hold',
       title: '守住城门',
+      num: '2-2b',
       next: ['main-6'],
       requires: ['main-3'],
       at: { col: 3, row: 1 },
@@ -157,6 +190,7 @@ const main: Chapter = {
       id: 'main-6',
       levelId: 'level:main-ch2-duel',
       title: '两座城',
+      num: '2-3',
       next: ['main-7'],
       requires: [],
       requiresAny: ['main-4', 'main-5'],
@@ -166,6 +200,7 @@ const main: Chapter = {
       id: 'main-7',
       levelId: 'level:main-ch2-stronghold',
       title: '他们的大本营',
+      num: '2-4',
       requires: ['main-6'],
       at: { col: 5, row: 0 },
     },

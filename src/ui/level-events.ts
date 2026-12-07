@@ -41,7 +41,14 @@ const STRATEGY_NAME: Record<string, string> = {
   hold: '固守（守住不出）',
 };
 const DO_KIND_NAME: Record<string, string> = {
-  say: '播报一句话',
+  /*
+   * `say` 已删（2026-12-06）。两个替代品：
+   *   · `card`——剧情，**挡住画面**，玩家必须点继续；
+   *   · `log` ——播报，只进战报，不挡屏。
+   * 名字直接说清了挡不挡，作者不用猜。
+   */
+  card: '弹一张卡（剧情）',
+  log: '只写进战报（不挡屏）',
   spawn: '刷一批兵',
   doctrine: '换这一家的打法',
   deploy: '让某一家登场',
@@ -251,10 +258,15 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (kind === 'gold') return { kind: 'gold', seat: seats[0] ?? 'A', amount: 100 };
     if (kind === 'win') return { kind: 'win', seat: seats[0] ?? 'A' };
     if (kind === 'branch') {
-      return { kind: 'branch', when: { kind: 'turn', at: 5 }, then: [{ kind: 'say', text: '满足时' }] };
+      return { kind: 'branch', when: { kind: 'turn', at: 5 }, then: [{ kind: 'log', text: '满足时' }] };
     }
     if (kind === 'damage') return { kind: 'damage', zone: centerZone(2), amount: 5 };
-    return { kind: 'say', text: '这一关发生了点事。' };
+    /*
+     * 默认给 `card` 而不是 `log`：作者新建一个动作时，多数是想说**剧情**。
+     * 想知道"选错了会怎样"的人，看到它挡屏就会立刻换成 log——
+     * 反过来（默认 log、玩家漏掉剧情）是不会被发现的。
+     */
+    return { kind: 'card', text: '这一关发生了点事。' };
   };
 
   const seatOptions = (cur: PlayerId | undefined, allowAny = false): string =>
@@ -491,8 +503,14 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       .map(([k, n]) => `<option value="${k}" ${act.kind === k ? 'selected' : ''}>${esc(n)}</option>`)
       .join('')}</select>`;
 
-    if (act.kind === 'say') {
-      return `${kindSel}<input class="level-say-input" data-say="${key}" value="${esc(act.text)}" placeholder="战报里会写这一句（双方都看得到）">`;
+    if (act.kind === 'log') {
+      return `${kindSel}<input class="level-say-input" data-do-text="${key}" value="${esc(act.text)}" placeholder="只进战报，玩家很可能看不到——剧情请用「弹一张卡」">`;
+    }
+    if (act.kind === 'card') {
+      return (
+        `${kindSel}<input class="level-say-input" data-do-title="${key}" value="${esc(act.title ?? '')}" placeholder="卡上的标题（可以不填）">` +
+        `<input class="level-say-input" data-do-text="${key}" value="${esc(act.text)}" placeholder="剧情正文（block 里可以换行）">`
+      );
     }
     if (act.kind === 'spawn') {
       const chips =
@@ -639,7 +657,8 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     const chips: string[] = [];
     const details: string[] = [];
     for (const act of ev.do) {
-      if (act.kind === 'say') chips.push('播报');
+      if (act.kind === 'log') chips.push('战报');
+      if (act.kind === 'card') chips.push('卡片');
       else if (act.kind === 'spawn') {
         chips.push(`刷兵 ${act.units.length}`);
         const where = act.units.slice(0, 3).map((u) => `(${u.x},${u.y})`).join(' ');
@@ -894,7 +913,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (ev.do.length === 0) out.push(`${tag}：一个动作都没有`);
       for (const [j, act] of ev.do.entries()) {
         const at = `${tag} 第 ${j + 1} 个动作`;
-        if (act.kind === 'say' && act.text.trim().length === 0) {
+        if ((act.kind === 'log' || act.kind === 'card') && act.text.trim().length === 0) {
           out.push(`${at}：播报是空的（玩家会看到一行空白）`);
         }
         if (act.kind === 'terrain') {
@@ -1017,10 +1036,16 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       }
       return;
     }
-    const say = el.getAttribute('data-say');
-    if (say) {
-      const act = doNode(say.split(':')[0]!);
-      if (act && act.kind === 'say') act.text = (el as HTMLInputElement).value;
+    const doText = el.getAttribute('data-do-text');
+    if (doText) {
+      const act = doNode(doText.split(':')[0]!);
+      if (act && (act.kind === 'log' || act.kind === 'card')) act.text = (el as HTMLInputElement).value;
+      return;
+    }
+    const doTitle = el.getAttribute('data-do-title');
+    if (doTitle) {
+      const act = doNode(doTitle.split(':')[0]!);
+      if (act && act.kind === 'card') act.title = (el as HTMLInputElement).value;
       return;
     }
     const rvTurns = el.getAttribute('data-reveal-turns');
@@ -1351,7 +1376,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       const node = slot ? slot.list[slot.idx] : undefined;
       if (node && node.kind === 'branch') {
         const list = raw.slice(cut + 1) === 'else' ? (node.else ??= []) : node.then;
-        list.push({ kind: 'say', text: '' });
+        list.push({ kind: 'card', text: '' });
       }
       renderAll();
       return;
@@ -1360,7 +1385,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (doAddElse) {
       const slot = doIndex.get(doAddElse.dataset.doAddElse ?? '');
       const node = slot ? slot.list[slot.idx] : undefined;
-      if (node && node.kind === 'branch' && !node.else) node.else = [{ kind: 'say', text: '' }];
+      if (node && node.kind === 'branch' && !node.else) node.else = [{ kind: 'card', text: '' }];
       renderAll();
       return;
     }
@@ -1409,7 +1434,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     }
 
     if (act === 'add-event') {
-      events = [...events, { id: nextId(), when: defaultWhen('turn'), do: [defaultDo('say')] }];
+      events = [...events, { id: nextId(), when: defaultWhen('turn'), do: [defaultDo('card')] }];
       renderAll();
       return;
     }
@@ -1453,7 +1478,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         id: '',
         when: { kind: 'turn', at: 10 },
         do: [
-          { kind: 'say', text: '桥被炸断了。' },
+          { kind: 'log', text: '桥被炸断了。' },
           { kind: 'terrain', zone: centerZone(2), to: 'deep' },
         ],
       }),
@@ -1466,7 +1491,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         when: { kind: 'turn', at: 8 },
         // 落点默认给地图**边缘**：直接刷在玩家腹地，玩家的第一反应是"AI 在耍赖"
         do: [
-          { kind: 'say', text: '远处来了援军。' },
+          { kind: 'log', text: '远处来了援军。' },
           { kind: 'spawn', owner: seats[1] ?? 'B', units: [{ type: firstCombat, x: 0, y: 0 }] },
         ],
       }),
@@ -1478,7 +1503,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         id: '',
         when: { kind: 'turn', at: 8 },
         do: [
-          { kind: 'say', text: '第三方进场了。' },
+          { kind: 'log', text: '第三方进场了。' },
           { kind: 'deploy', seat: seats.find((s) => hiddenSeats.has(s)) ?? seats[seats.length - 1] ?? 'C' },
         ],
       }),
@@ -1499,7 +1524,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         id: '',
         when: { kind: 'turn', at: 12 },
         do: [
-          { kind: 'say', text: '地面塌了一片。' },
+          { kind: 'log', text: '地面塌了一片。' },
           { kind: 'terrain', zone: centerZone(2), to: 'water', only: ['plain'] },
         ],
       }),

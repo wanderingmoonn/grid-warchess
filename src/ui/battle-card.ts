@@ -190,6 +190,22 @@ export interface BattleCardHooks {
   backLabel?: string;
   /** 点「回路线图」。调用方负责关面板、开关卡页 */
   onBack?: () => void;
+  /**
+   * 「下一关」的标签（2026-12-06）。
+   *
+   * **只有"这一关打完、下游唯一确定"时才传。**
+   *
+   * 用户的原话：「弹出战报卡下面除了'回到选关'按钮之外加一个'下一关'按钮，
+   * 如果有分支的话就没有这个按钮。」
+   *
+   * 为什么分叉就不给：「下一关」这个词默认了**只有一条路**。
+   * 有二选一的时候该回路线图让玩家自己挑，塞一个"下一关"等于替他做决定。
+   *
+   * 和 `backLabel` 一样，判不算得由调用方决定——这张卡只负责画。
+   */
+  nextLabel?: string;
+  /** 点「下一关」。调用方负责关面板、直接开下一关 */
+  onNext?: () => void;
 }
 
 /**
@@ -208,6 +224,14 @@ export function openBattleCard(
     | (Navigator & { share?: (d: ShareData) => Promise<void>; canShare?: (d: ShareData) => boolean })
     | undefined;
   const canShare = typeof nav?.share === 'function';
+  /*
+   * 「主色只给一个」：三个按钮（存图 / 回路线图 / 下一关）里，
+   * 优先级 下一关 > 回路线图 > 存图。并排三个主色玩家看不出该点哪个。
+   */
+  const hasPrimary = !!(hooks.nextLabel && hooks.onNext) || !!(hooks.backLabel && hooks.onBack);
+  /** 按钮文字要转义：`backLabel` / `nextLabel` 是调用方传进来的字符串 */
+  const esc = (t: string): string =>
+    t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]!);
   const layer = doc.createElement('div');
   layer.className = 'bc-mask';
   const canvas = drawBattleCard(data, doc);
@@ -228,11 +252,12 @@ export function openBattleCard(
            * 两个主色按钮并排，玩家看不出该点哪个。而打完一局的下一步
            * 是回路线图看下一关亮没亮，存图是次要动作。
            */
-          imgUrl ? `<button class="btn btn-sm ${hooks.backLabel && hooks.onBack ? '' : 'btn-primary'}" data-bc="save" type="button">存成图片</button>` : ''
+          imgUrl ? `<button class="btn btn-sm ${hasPrimary ? '' : 'btn-primary'}" data-bc="save" type="button">存成图片</button>` : ''
         }
         ${canShare ? '<button class="btn btn-sm" data-bc="share" type="button">分享</button>' : ''}
         <button class="btn btn-sm" data-bc="copy" type="button">复制文字</button>
-        ${hooks.backLabel && hooks.onBack ? `<button class="btn btn-sm btn-primary" data-bc="back" type="button">${hooks.backLabel.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]!)}</button>` : ''}
+        ${hooks.backLabel && hooks.onBack ? `<button class="btn btn-sm ${hooks.nextLabel && hooks.onNext ? '' : 'btn-primary'}" data-bc="back" type="button">${esc(hooks.backLabel)}</button>` : ''}
+        ${hooks.nextLabel && hooks.onNext ? `<button class="btn btn-sm btn-primary" data-bc="next" type="button">${esc(hooks.nextLabel)}</button>` : ''}
         <button class="btn btn-sm" data-bc="close" type="button">关闭</button>
       </div>
     </div>
@@ -263,6 +288,7 @@ export function openBattleCard(
      * 反过来的话新开的面板会被这张卡的遮罩压在下面，看着像"点了没反应"。
      */
     if (act === 'back' && hooks.onBack) { close(); hooks.onBack(); return; }
+    if (act === 'next' && hooks.onNext) { close(); hooks.onNext(); return; }
     if (act === 'save' && imgUrl) {
       const a = doc.createElement('a');
       a.href = imgUrl;

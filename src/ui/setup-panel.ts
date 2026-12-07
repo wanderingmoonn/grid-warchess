@@ -1658,25 +1658,21 @@ export function openSetupPanel(
       const levelOf = (id: string) => levelById(id);
 
       /**
-       * 缩略图角上标一句"什么规模"。
+       * 缩略图角上的**关卡编号**（2026-12-06 取代原来那句"几家 · 没城 · 固定开局"）。
        *
-       * 为什么要它：缩略图只画地形和城，**不画兵**。第 2、3、4 关是
-       * 8×8 全平原、有的连城都没有，缩略图就是一片空白（截图上看就是个空格子）。
-       * 三张卡片长得一模一样，玩家只能靠名字分辨。
+       * ── 为什么把那句换掉 ──────────────────────────────────────────
        *
-       * 补一句"几家 · 有没有城 · 固定开局"，比硬往缩略图里塞兵点靠谱——
-       * 那要改 `mapThumbSvg`，而它别处也在用（地图库、上传预览），
-       * 不该为了这一处动。
+       * 用户："'几家 · 有没有城 · 固定开局'的东西不需要了，有任务简报这个东西，
+       * 这些文字光造成污染，可以去掉了，然后可以把编号放这里。"
+       *
+       * 对。那三个信息在简报里都有，而且更具体；挤在 124px 的卡片角上
+       * 只会把缩略图糊掉。它当初存在的理由只是"三张空地图长得一样"，
+       * 而编号**更直接地**解决了那个问题——还能看出先后和章属。
+       *
+       * 编号写在章数据里（`ChapterNode.num`），不写就不显示这一格。
        */
-      const deployBadge = (lv: LevelDef): string => {
-        const seats = lv.seats?.count ?? 2;
-        const cityless = lv.seats?.cityless ?? [];
-        const noCity = cityless.length >= seats ? '无城' : cityless.length > 0 ? '一方无城' : '';
-        const label = [seats > 2 ? `${seats} 家` : '', noCity, lv.deploy ? '固定开局' : '']
-          .filter(Boolean)
-          .join(' · ');
-        return label ? `<span class="chapter-node-badge">${esc(label)}</span>` : '';
-      };
+      const numBadge = (node: ChapterNode): string =>
+        node.num ? `<span class="chapter-node-badge">${esc(node.num)}</span>` : '';
 
       /**
        * 一个节点画成什么样。
@@ -1710,7 +1706,7 @@ export function openSetupPanel(
           if (!bits.length) bits.push('已通关');
           return `<button type="button" class="chapter-node is-done" data-level="${esc(lv.id)}" title="${esc(lv.brief ?? '')}">
             <span class="chapter-node-thumb">
-              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}
             </span>
             <b>${name}</b>
             <i>✓ ${esc(bits.join(' · '))}</i>
@@ -1719,7 +1715,7 @@ export function openSetupPanel(
         if (view.state === 'open') {
           return `<button type="button" class="chapter-node is-open ${config.level?.id === lv.id ? 'active' : ''}" data-level="${esc(lv.id)}" title="${esc(lv.brief ?? '')}">
             <span class="chapter-node-thumb">
-              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}
             </span>
             <b>${name}</b>
             <i>点这里开始</i>
@@ -1746,7 +1742,7 @@ export function openSetupPanel(
         if (pickFrom.length > 0) {
           return `<div class="chapter-node is-locked" title="这几关打通任意一关就行：${esc(pickFrom.join(' 或 '))}">
             <span class="chapter-node-thumb">
-              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}
             </span>
             <b>${name}</b>
             <i>${pickFrom.length > 1 ? `${pickFrom.length} 条路挑一条` : '先走另一条路'}</i>
@@ -1754,7 +1750,7 @@ export function openSetupPanel(
         }
         return `<div class="chapter-node is-locked" title="还差：${esc(need.join('、'))}">
           <span class="chapter-node-thumb">
-            ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${deployBadge(lv)}
+            ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}
           </span>
           <b>${name}</b>
           <i>${need.length > 1 ? `还差 ${need.length} 关` : need.length ? '先通关上一关' : '未解锁'}</i>

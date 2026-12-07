@@ -333,7 +333,12 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   /* ---- 事件 ---- */
   for (const ev of level.events ?? []) {
     const acts = flattenDo(ev.do);
-    const hasSay = acts.some((a) => a.kind === 'say');
+    /*
+     * 改地形的提示算"说过话了"（2026-12-06）：`log` 和 `card` 都算。
+     * 原来只认 `say`，`say` 删掉之后这里会永远 false，
+     * 于是"改了地形却没提示"的警告会对**每一处**改地形都报一次。
+     */
+    const hasSay = acts.some((a) => a.kind === 'log' || a.kind === 'card');
     for (const act of acts) {
       if (act.kind === 'spawn') {
         const label = `事件「${ev.id}」刷兵`;
@@ -370,6 +375,17 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   }
 
   /* ---- 胜负 ---- */
+  /*
+   * `onlyGoals` 会把"城丢光 / 没兵"那套通用判负整个关掉（2026-12-06）。
+   * 所以它**必须配至少一条目标**，否则这一局永远结束不了——
+   * 玩家会把兵打完、城占光，界面还是一动不动。
+   */
+  if (level.onlyGoals === true && (level.goals ?? []).length === 0) {
+    out.push({
+      severity: 'error',
+      text: '开了「只按目标判胜负」，但一条目标都没写——这一局永远结束不了。要么写一条目标，要么关掉这个开关。',
+    });
+  }
   for (const goal of level.goals ?? []) {
     /*
      * 护送：点亮区域必须和终点**完全一致**。

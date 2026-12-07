@@ -128,9 +128,35 @@ export function run() {
     });
   });
 
+  test('★ 重打同一关时剧情卡要重新弹（2026-12-06）', () => {
+    /*
+     * 用户报的：「打已经打过的关卡中的 card 动作又消失了，没有 card 出来。」
+     *
+     * 原因是"看过就不弹"的记录是**跨局永久**的：它按"关卡+回合+文本"做键，
+     * 重打同一关时三样全一样 → 判定看过 → 不弹。
+     *
+     * 用户的决定：「每次开新局都重弹」。所以 `clearSeenCards()` 的语义
+     * 现在是"**这一局内**别重复弹同一张"——只防 render 每帧扫到同一条。
+     * `launchMatch()` 里每次开新局都会调它。
+     */
+    withFakeStorage(() => {
+      const build = () =>
+        matchOf([{ id: 'c1', when: { kind: 'turn', at: 1 }, do: [{ kind: 'card', text: '城中心站着一个人。' }] }]);
+
+      const first = nextUnseenCard(build());
+      assert.ok(first, '第一局该弹');
+      markCardSeen(first.key);
+      assert.equal(nextUnseenCard(build()), null, '同一局里不该重复弹——它防的是 render 每帧扫到');
+
+      /* 开新局：`launchMatch` 会调这个 */
+      clearSeenCards();
+      assert.ok(nextUnseenCard(build()), '重打同一关必须重新弹');
+    });
+  });
+
   test('只挑带 card 标记的，普通 say 不会弹', () => {
     withFakeStorage(() => {
-      const cur = matchOf([{ id: 's1', when: { kind: 'turn', at: 1 }, do: [{ kind: 'say', text: '这只是一行战报' }] }]);
+      const cur = matchOf([{ id: 's1', when: { kind: 'turn', at: 1 }, do: [{ kind: 'log', text: '这只是一行战报' }] }]);
       assert.ok(cur.log.some((e) => e.text === '这只是一行战报'), 'say 应该进战报');
       assert.equal(nextUnseenCard(cur), null, 'say 不该弹卡');
     });
@@ -216,8 +242,15 @@ export function run() {
      */
     const at = src.indexOf('function recordChapterClear');
     assert.ok(at > 0, '应该还有 recordChapterClear');
-    // 往回调 60 行找调用点
-    const callArea = src.slice(Math.max(0, at - 4000), at);
+    /*
+     * 往回调一段找调用点。
+     *
+     * 窗口从 4000 放宽到 12000（2026-12-06）：`recordChapterClear` 前面
+     * 又插了几个函数（`nextOfNode` 等），4000 字符已经不够。
+     * **这类"按字符距离找"的断言本来就脆**，但改成 AST 分析不值当——
+     * 放宽窗口 + 断言"找得到"就够拦住"条件被改坏"。
+     */
+    const callArea = src.slice(Math.max(0, at - 12000), at);
     assert.ok(callArea.includes('recordChapterClear()'), '应该找得到调用');
     assert.ok(!/!tutorial\.tutorialOn\(\)\s*&&\s*state\.winner/.test(callArea),
       '记进度的条件里不该再有 `!tutorial.tutorialOn()`——那会把带引导的关全跳过');
@@ -318,7 +351,7 @@ export function run() {
    */
   test('自引用 fired(自己, times:1)：过了校验，而且只触发一次', () => {
     const events = [
-      { id: 'seen', when: { kind: 'cityEra', seat: 'A', value: 2 }, do: [{ kind: 'say', text: '升了' }] },
+      { id: 'seen', when: { kind: 'cityEra', seat: 'A', value: 2 }, do: [{ kind: 'log', text: '升了' }] },
       {
         id: 'wave', repeat: true,
         when: {
@@ -354,7 +387,7 @@ export function run() {
 
   test('不带 times 的自引用仍然被拦（它真的永远不会触发）', () => {
     const checked = validateLevel(
-      levelWith([{ id: 'x', when: { kind: 'fired', id: 'x' }, do: [{ kind: 'say', text: '?' }] }]),
+      levelWith([{ id: 'x', when: { kind: 'fired', id: 'x' }, do: [{ kind: 'log', text: '?' }] }]),
     );
     assert.ok(!checked.ok, '不带 times 的自引用该被拦');
     assert.ok(
