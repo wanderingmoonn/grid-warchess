@@ -28,6 +28,7 @@ import { draftScreenHtml } from '../src/ui/draft-panel.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import { CHAPTERS } from '../src/levels/chapters.ts';
 import type { LevelDef } from '../src/core/level.ts';
 import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
 import { unitRole } from '../src/ui/unit-insignia.ts';
@@ -11549,8 +11550,25 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
   for (const name of ['来路不明的人', '夺回城关', '守住城门', '两座城', '他们的大本营']) {
     assert.ok(mainText.includes(name), `主线该画出「${name}」`);
   }
+  /*
+   * 第 3 章「火器」（2026-12-07）：现在只做了第 1 关。
+   */
+  assert.ok(mainText.includes('火器相遇'), '主线该画出「火器相遇」（第 3 章第 1 关）');
+
   const mainNodes = mainBlock.querySelectorAll('.chapter-node').length;
-  assert.equal(mainNodes, 7, `主线该画 7 个节点（2 关老关 + 5 关第 2 章），实际 ${mainNodes}`);
+  /*
+   * 2026-12-07 改成和章数据对账，不再写死 7。
+   *
+   * 原来钉的是 "2 关老关 + 5 关第 2 章 = 7"，第 3 章加了第 1 关之后变 8，
+   * 这条就红了。**写死数字等于每加一关都要来改一次**——而它真正要盯的
+   * 是"章里每一个节点都画出来了"，不是"一共 7 个"。
+   */
+  const mainChapter = CHAPTERS.find((c) => c.id === 'main')!;
+  assert.equal(
+    mainNodes,
+    mainChapter.nodes.length,
+    `主线节点数要和章数据一致（章里有 ${mainChapter.nodes.length} 个），实际画了 ${mainNodes}`,
+  );
 
   /*
    * **分叉靠网格坐标表达**（2026-12-06，第三版）。
@@ -11633,7 +11651,16 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
      *   差 0。这条断言就是为了钉住"别再退回去"。
      */
     const lefts = wires.map((w) => parseFloat(w.style.left || '0'));
-    assert.equal(wires.length, 7, `主线该有 7 条线（含分叉 2 条 + 汇合 2 条），实际 ${wires.length} 条：${lefts.join(' / ')}`);
+    /*
+     * 8 条 = 原来 7 条（渡口→…→他们的大本营）+ 他们的大本营→火器相遇。
+     *
+     * 2026-12-07 加了第 3 章第 1 关，节点 7 → 8、连线 7 → 8（直线推进多一段）。
+     * 这一条真正要钉的是**"相邻有解锁关系就都连上"**（尤其分叉 2 条 + 汇合 2 条），
+     * 所以数字要和章节点数对得上：`nodes - 1 + 分叉多出来的`。现在章里还没写
+     * 第 3 章的分叉（3-2a/3-2b 没做），所以就是 8 个节点 8 条线。
+     * **加 3-2a/3-2b 时，这里要 +2**（分叉 1 条 + 汇合 1 条之外还要接上回）。
+     */
+    assert.equal(wires.length, 8, `主线该有 8 条线（含分叉 2 条 + 汇合 2 条），实际 ${wires.length} 条：${lefts.join(' / ')}`);
     for (const [col, expect] of [[0, 98], [1, 230], [2, 362]] as const) {
       assert.ok(
         lefts.includes(expect),
@@ -11674,9 +11701,14 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
       (p) => (p.getAttribute('points') ?? '').trim().split(/\s+/),
     );
     const count = (n: number) => polys.filter((pts) => pts.length === n).length;
-    assert.equal(count(2), 3, `直线该有 3 条，实际 ${count(2)} 条：${polys.map((p) => p.length).join(' / ')}`);
+    /*
+     * 2026-12-07：第 3 章第 1 关（火器相遇）接在「他们的大本营」后面，
+     * col 6 → col 6、row 相同，是**直线**。所以直线 3 → 4、总数 7 → 8。
+     * 折线仍然是 4 条（第 3 章的分叉还没做，做了会再加 2 条）。
+     */
+    assert.equal(count(2), 4, `直线该有 4 条，实际 ${count(2)} 条：${polys.map((p) => p.length).join(' / ')}`);
     assert.equal(count(4), 4, `折线该有 4 条（分叉 2 + 汇合 2），实际 ${count(4)} 条`);
-    assert.equal(polys.length, 7, `一共该有 7 条线，实际 ${polys.length} 条`);
+    assert.equal(polys.length, 8, `一共该有 8 条线，实际 ${polys.length} 条`);
     /* 分叉小圆点按用户要求去掉了 */
     assert.equal(
       mainBlock.querySelectorAll('.chapter-fork-dot').length,
