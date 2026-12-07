@@ -2218,6 +2218,18 @@ type StandOptions = {
   ignoreUnits?: boolean;
   /** 挪动已有单位时，用它的实际占地，并从同层占位里豁免自身。 */
   moving?: Unit;
+  /**
+   * **这个单位是来架桥的**（2026-12-07）。
+   *
+   * 桥（`def.bridges`）是陆军，正常情况下站不到水上——可它要架的地方就是水。
+   * 建造流程里那条路是 `layUnitBridge` 自己处理的，**关卡部署走的是
+   * `canStandAt`**，所以必须在这里开一个口子，否则"开局摆一座桥"永远摆不上
+   * （表现是战报里一句"木桥在 (6,3) 站不住，已跳过"，桥面压根不存在）。
+   *
+   * 只放行"水面这一档"，不放行山、不放行越界：
+   * 桥架在水上，不该能架在山顶上。
+   */
+  bridging?: boolean;
 };
 
 /** 单格站位判定。桥面可供驻扎，桥上的其他同层单位照常占位。 */
@@ -2233,7 +2245,16 @@ function tileStandsOk(
   const tile = tileAtOn(s, board, x, y);
   if (!tile || (opts.avoidCityId && tile.cityId === opts.avoidCityId)) return false;
   if (!airLayer(def) && !terrainWalkableOn(def, tile, footprint)) {
-    return false;
+    /*
+     * 架桥的例外（2026-12-07）：桥只能架在**水面**上，不能架在山顶。
+     *
+     * `def.buildOn` 就是"这个建筑能盖在哪"（桥写的是 `['water','marsh']`），
+     * 用它当判据而不是写死 'water'：石桥以后能架沼泽的话，
+     * 改兵种表就够，不用回来改这条。
+     */
+    if (!(opts.bridging && def.bridges && def.buildOn?.includes(tile.terrain))) {
+      return false;
+    }
   }
   if (tile.cityId) {
     const city = cityById(s, tile.cityId);

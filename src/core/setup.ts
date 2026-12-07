@@ -1,4 +1,4 @@
-import { migrateBridges, surfaceTerrain } from './bridges.ts';
+import { layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 /**
  * 开局：把一份对局配置变成一局具体的游戏。
  *
@@ -976,7 +976,14 @@ export function createMatch(
         });
         continue;
       }
-      if (!canStandAt(state, d.x, d.y, d.type)) {
+      /*
+       * `bridging: !!d.built`（2026-12-07）：开关卡部署里的桥时放行水面。
+       *
+       * 桥是陆军，站不到水上；但"开局摆一座桥"要放的就是水上那一格。
+       * 判据跟着 `built` 走：**只有明说"这是成品桥"的那一刻才放行**，
+       * 别的场合它们照样不能站水——不然普通摆兵也能把桥塞进河里。
+       */
+      if (!canStandAt(state, d.x, d.y, d.type, d.built ? { bridging: true } : {})) {
         state.log.push({
           turn: 1,
           player: p,
@@ -995,6 +1002,18 @@ export function createMatch(
         moved: false,
         acted: false,
         /*
+         * `built: true` = 开局就是**成品**，不是工地（2026-12-07）。
+         *
+         * 桥这个兵种本身没有 `buildNeed`（不是工地），但它**站在水上**这件事
+         * 需要一个"已经架好了"的状态来表达——见下面部署完之后的
+         * `layUnitBridge` + `settleCompletedBridges` 那一段。
+         *
+         * 这里清掉 `buildLeft` 是给**将来**带建造回合的建筑用的：
+         * 那些兵种如果也想开局就在，写 `built: true` 就能跳过工期。
+         * 现在只对桥有意义。
+         */
+        ...(d.built ? { buildLeft: 0, buildDone: 0, buildNeed: 0 } : {}),
+        /*
          * 单个兵的 AI 覆盖（2026-12-06）。
          *
          * 塞进 `custom` 而不是加一个 `Unit.aiProfile`：`custom` 是引擎
@@ -1007,6 +1026,42 @@ export function createMatch(
       });
     }
   }
+
+  /*
+   * ── 关卡部署的桥：铺桥面 + 落定（2026-12-07）────────────────────────
+   *
+   * 用户原话：「关卡初始送的"地形桥"是拆不掉的，但是工人造出来的桥可以，
+   * 得想办法能让关卡开局走正常的建造路径生成某一方的桥……顺带把初始生成
+   * 某一方的桥和初始生成无敌地形桥收口成一种动作，免得后面来的人重蹈覆辙。」
+   *
+   * ── 为什么这里必须补两步 ────────────────────────────────────────
+   *
+   * `migrateBridges` 在建局**很早**就跑了（上面第 951 行），它会给当时场上的
+   * 桥单位铺面。可**关卡部署发生在那之后**，新摆上去的桥单位没人管：
+   *   · 格子还是水，`bridge` 字段没有 → `surfaceTerrain` 返回 `water`
+   *     → 兵走不上去，玩家看到的就是"桥不存在"；
+   *   · `settleCompletedBridges` 也跳过它（`bridgeSupportedBy` 要求格子
+   *     上已经有 `source: 'unit'` 的桥面）。
+   *
+   * 所以顺序必须是：**先 `layUnitBridge` 铺面 → 再 `settleCompletedBridges`
+   * 落定成 `source: 'built'`**。落定之后它才：
+   *   · 是走得了的桥面；
+   *   · **能被兵拆掉**（`bridgeCombatTarget` 只认 `source: 'built'`）。
+   *
+   * 注意 `settleCompletedBridges` 会把桥单位**从 `units` 里移走**
+   * （它变成格子上的一个静态设施）。这是对的：桥不该占一个兵位。
+   *
+   * 和地图上的 `=` 的区别：那个是 `source: 'map'`，**永远拆不掉**。
+   * 要"能拆的桥"只能用这条路径（`deploy` 里写 `built: true`）。
+   */
+  for (const p of seats) {
+    for (const d of levelDeploy[p] ?? []) {
+      if (!d.built) continue;
+      const u = state.units.find((x) => x.owner === p && x.x === d.x && x.y === d.y && x.type === d.type);
+      if (u) layUnitBridge(state, u);
+    }
+  }
+  settleCompletedBridges(state);
 
   /*
    * 无城席位：开局先说一句。

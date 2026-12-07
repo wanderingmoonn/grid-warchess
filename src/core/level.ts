@@ -51,6 +51,7 @@ import { mainCh2Duel } from '../levels/main-ch2-03-duel.ts';
 import { mainCh2Stronghold } from '../levels/main-ch2-04-stronghold.ts';
 import { mainCh3FirstContact } from '../levels/main-ch3-01-contact.ts';
 import { mainCh3Assault } from '../levels/main-ch3-02a-assault.ts';
+import { mainCh3HoldBridge } from '../levels/main-ch3-02b-hold-bridge.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
@@ -91,6 +92,40 @@ export interface DeployUnit {
    * 校验会拦这种写法。
    */
   aiAutonomy?: number;
+  /**
+   * **开局就当作"已经建好了"**（2026-12-07）。
+   *
+   * 原本只有一种"开局在场上"的建筑：建造单位动手之前的样子——带 `buildNeed`
+   * / `buildLeft` 的**工地**。工地不能开火、不能产兵，`settleCompletedBridges`
+   * 也会跳过它，所以**桥面永远铺不上**。
+   *
+   * 写 `built: true` 表示"这不是工地，是成品"：
+   *   · `underConstruction()` 对它返回 false（把 `buildNeed` / `buildLeft` 清掉）；
+   *   · 桥单位因此会走 `settleCompletedBridges` → 桥面落成 **`source: 'built'`**，
+   *     **也就是可以被兵拆掉的那一种**（`bridgeCombatTarget` 只认这个）。
+   *
+   * ── 为什么要有这个开关（用户 2026-12-07 定的）──────────────────────
+   *
+   * 用户原话：「关卡初始送的"地形桥"是拆不掉的，但是工人造出来的桥可以，
+   * 得想办法能让关卡开局走正常的建造路径生成某一方的桥，而不是像现在那样
+   * 只能生成无敌桥，顺带把初始生成某一方的桥和初始生成无敌地形桥收口成
+   * 一种动作，免得后面来的人重蹈覆辙。」
+   *
+   * 以前的两种写法是**两套东西**，而且很容易搞错：
+   *
+   *   | 写法 | 结果 |
+   *   |---|---|
+   *   | 地图 `rows` 里画 `=` | `{ source: 'map' }`——**无敌，打不掉** |
+   *   | `deploy` 里摆 `type: 'bridge'` | 带 `buildNeed` 的工地，**桥面铺不上，还会挡住寻路** |
+   *
+   * 两种都不对，但都很像"我要一座桥"。现在收成一句：
+   * **`deploy` 里写 `{ type: 'bridge', ..., built: true }`** ——
+   * 这就是"这一方开局有一座自己的、能拆的桥"。
+   *
+   * ⚠️ 地图上的 `=` 仍然是"无敌地形桥"（那是给"过路"用的，不是给"战术目标"用的），
+   * 它和这个是两件事，别混。要**能拆的**就用这个。
+   */
+  built?: boolean;
 }
 
 /**
@@ -3181,6 +3216,7 @@ export const LEVELS: LevelDef[] = [
   /* ── 第 3 章「火器」（2026-12-07）── */
   mainCh3FirstContact,
   mainCh3Assault,
+  mainCh3HoldBridge,
 ];
 
 /**
@@ -3599,6 +3635,17 @@ function normUnits(
      * 那种"写了却没生效"是这个代码库里最难查的一类 bug，直接拦掉。
      */
     const unit: DeployUnit = { type, x, y };
+    /*
+     * `built` 必须在这里抄一遍（2026-12-07）。
+     *
+     * ⚠️ **这个函数是白名单**：它只把认识的字段放进 `unit`，
+     * 关卡文件里写了别的字段会被**静默丢掉**（不报错）。
+     * 我第一次加 `built` 就是这样：关卡里写了，`validateLevel` 之后没了，
+     * 表现是"桥还是摆不上、也不报错"——和 2026-12-06 那次加字段踩的是同一个坑。
+     *
+     * 以后往 `DeployUnit` 加字段，除了改 interface，**必须回来改这里**。
+     */
+    if (u.built === true) unit.built = true;
     if (u.aiProfile !== undefined) {
       const prof = typeof u.aiProfile === 'string' ? u.aiProfile.trim() : '';
       if (!prof) {
