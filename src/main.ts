@@ -18,7 +18,7 @@ import { createSupplyTutorialMatch } from './core/tutorial-supply-run.ts';
 import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
 
 import { holdOf } from './core/carry.ts';
-import { bridgeCombatTarget } from './core/bridges.ts';
+import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, expansionById } from './core/expansions.ts';
@@ -172,6 +172,7 @@ import type { BoardUi } from './ui/board.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
 import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
+import { tileAt } from './core/query.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
 import { starLayout } from './ui/star-layout.ts';
@@ -4175,6 +4176,33 @@ function onBoardClick(e: Event): void {
     // 敌桥既能走又能打，两种点法差一个 Shift——不说一句，玩家会以为"打不了"
     if (bridgeWalk.owner !== me()) toast('走上桥面了。想拆这座桥：按住 Shift 点它');
     return;
+  }
+
+  /*
+   * ── 点到一座**拆不掉的桥**时说清楚为什么（2026-12-07）──────────────
+   *
+   * 用户实机报：「现在的桥还是地形桥，也拆不掉。」
+   *
+   * 其实那一刻他说的是两件事：地图自带的桥（`source: 'map'`）真的拆不掉，
+   * 而"拆不掉"这件事**界面上一句解释都没有**——玩家只会以为是 bug 或者
+   * 自己不会操作。
+   *
+   * 桥有两种，能力完全不同：
+   *   · `{ source: 'map' }`    地图画的 `=`。**没有耐久、没有单位、打不掉**，
+   *    它是"地形"，不是"设施"；
+   *   · `{ source: 'built' }`  造出来的。有血、能被攻击。
+   *
+   * 玩家分不出这两种（长得一模一样、也没有任何标记），所以必须用一句话说清。
+   * 位置放在"走上桥面"之后：能走上去的桥优先是"走过去"，
+   * 走不上去的时候才可能是在琢磨"这桥能不能拆"。
+   */
+  if (coords && myTurn() && !watching()) {
+    const tileHere = tileAt(state, coords.x, coords.y);
+    const br = bridgeAt(tileHere);
+    if (br?.source === 'map') {
+      toast('这是地图上原有的桥，拆不掉。只有建造出来的桥能拆。');
+      return;
+    }
   }
 
   // 只读查看：点敌方单位出属性卡——不看轮到谁，也不看是不是指挥官模式。
