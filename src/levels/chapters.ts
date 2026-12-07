@@ -211,15 +211,16 @@ const main: Chapter = {
      * 形状照第 2 章：野战 → 分支（两种战型）→ 汇合 → 收尾。
      * 编号从 main-8 起（main-7 是第 2 章最后一关）。
      *
-     * **现在只写了第 1 关。** 后面四关按
-     * `docs/DESIGN-MAIN-CH3-GUNPOWDER-2026-12-07.md` 的进度表一关一关加：
-     *   main-9  3-2a 正面难破    main-10 3-2b 断桥（和 main-9 二选一）
-     *   main-11 3-3  两座城      main-12 3-4  追
+     * 进度（按 `docs/DESIGN-MAIN-CH3-GUNPOWDER-2026-12-07.md` 第〇节）：
+     *   main-8   3-1  火器相遇 ✅
+     *   main-9   3-2a 正面难破 ✅
+     *   main-10  3-2b 断桥      ⬜
+     *   main-11  3-3  两座城    ⬜
+     *   main-12  3-4  追        ⬜
      *
-     * ⚠️ **现在故意不写 `next`。** `lintChapters` 会查"next 指向的节点存不存在"，
-     * 所以不能提前写 `next: ['main-9','main-10']` —— 那两个节点还没建。
-     * 等 3-2a / 3-2b 做完，再在这一行补上 `next: ['main-9', 'main-10']`。
-     * 现在的副作用只有一个：打完 3-1 之后「下一关」按钮不出现（章末的行为）。
+     * ⚠️ **`next` 只写已经建好了的节点。** `lintChapters` 会查
+     * "next 指向的节点存不存在"，所以 3-1 现在只接 `main-9`（3-2b 还没建）。
+     * 等 3-2b 做完，把 3-1 改成 `next: ['main-9', 'main-10']`（分叉）。
      *
      * **不写 `title`**：名字只有一个来源 = 关卡文件的 `name`
      * （2026-12-06 踩过：卡片写「守住渡口」、底部写「渡口」）。
@@ -229,7 +230,15 @@ const main: Chapter = {
       levelId: 'level:main-ch3-contact',
       num: '3-1',
       requires: ['main-7'],
+      next: ['main-9'],
       at: { col: 6, row: 0 },
+    },
+    {
+      id: 'main-9',
+      levelId: 'level:main-ch3-assault',
+      num: '3-2a',
+      requires: ['main-8'],
+      at: { col: 7, row: 0 },
     },
   ],
 };

@@ -50,6 +50,7 @@ import { mainCh2Hold } from '../levels/main-ch2-02b-hold.ts';
 import { mainCh2Duel } from '../levels/main-ch2-03-duel.ts';
 import { mainCh2Stronghold } from '../levels/main-ch2-04-stronghold.ts';
 import { mainCh3FirstContact } from '../levels/main-ch3-01-contact.ts';
+import { mainCh3Assault } from '../levels/main-ch3-02a-assault.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
@@ -3179,6 +3180,7 @@ export const LEVELS: LevelDef[] = [
   mainCh2Stronghold,
   /* ── 第 3 章「火器」（2026-12-07）── */
   mainCh3FirstContact,
+  mainCh3Assault,
 ];
 
 /**

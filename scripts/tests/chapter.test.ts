@@ -431,16 +431,21 @@ export function run() {
     assert.deepEqual(nextOf('main-5'), ['main-6'], 'main-5 → main-6');
     assert.deepEqual(nextOf('main-6'), ['main-7'], 'main-6 → main-7');
     /*
-     * 2026-12-07：第 3 章第 1 关（main-8）加了进来，章末从 main-7 挪到 main-8。
+     * 2026-12-07：第 3 章正在一关一关加，章末跟着往后挪。
      *
-     * main-7 仍然只接 main-8 一个下游（**但按钮不该出现**——它在 main-8 之前，
-     * 打完它「下一关」是 main-8，这是对的，玩家确实要接着打 3-1）。
-     * 真正的章末是 main-8：它暂时**故意不写 next**（3-2a / 3-2b 还没建，
-     * 写了 lintChapters 会报"指向不存在的节点"），所以这里是空。
-     * 等 3-2a / 3-2b 加完，这一行要改成 `nextOf('main-8').length === 2`。
+     *   3-1（main-8）写完 → 章末从 main-7 挪到 main-8
+     *   3-2a（main-9）写完 → 章末挪到 main-9
+     *
+     * `main-8` 现在写的是 `next: ['main-9']`（只有一个下游，所以「下一关」会给）。
+     * 等 **3-2b（main-10）也建好**，要改成 `next: ['main-9','main-10']`
+     * ——那时它变成分叉，这里应该断言 `nextOf('main-8').length === 2`，
+     * 「下一关」按钮消失（用户要的"有分支就不给"）。
+     *
+     * 章末（没写 next、且是最后一个节点）永远返回空。
      */
     assert.deepEqual(nextOf('main-7'), ['main-8'], 'main-7 → main-8（第 3 章第一关）');
-    assert.deepEqual(nextOf('main-8'), [], 'main-8 暂时是章末（3-2a/3-2b 做完再改）');
+    assert.deepEqual(nextOf('main-8'), ['main-9'], 'main-8 → main-9（3-2a）');
+    assert.deepEqual(nextOf('main-9'), [], 'main-9 暂时是章末（3-2b 做完再改）');
   });
 
   /*

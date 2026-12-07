@@ -11665,15 +11665,24 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
      *
      * 用户报：「没法直接在路线图上看到 3-1，我怀疑是超出视野外没有滑动条导致的。」
      *
-     * 这里能验的只有**宽度算得对不对**（`--step` 132 × 6 + 100 = 892）。
+     * 这里能验的只有**宽度算得对不对**。
+     * 宽度 = (最大列号 × 132) + 100，**按章数据现算**——写死 892 的话
+     * 每加一关都要回来改一次（2026-12-07 加 3-2a 时就这么红了一次）。
      * "有没有滚动条"是浏览器布局行为，jsdom 量不出来——但宽度对了、
      * 而且滚动归外层 `.chapter-scroll` 管（见上面那条），两者合起来才是"看得到"。
      */
     assert.equal(at.get('火器相遇')?.col, 6 * STEP, '「火器相遇」该在第 6 列（792px）');
+    const maxCol = Math.max(...mainChapter.nodes.map((n) => {
+      const slot = [...mainBlock.querySelectorAll<HTMLElement>('.chapter-slot')].find(
+        (el) => (el.querySelector('.chapter-node b')?.textContent ?? '').trim()
+          === (levelById(n.levelId ?? '')?.name ?? ''),
+      );
+      return slot ? parseFloat(slot.style.left || '0') / STEP : 0;
+    }));
     assert.equal(
       mapEl.style.width,
-      `${6 * STEP + 100}px`,
-      `路线图容器宽度该是 892px（最后一列右边），实际 ${mapEl.style.width}`,
+      `${maxCol * STEP + 100}px`,
+      `路线图容器宽度该是 (最大列 ${maxCol} × 132 + 100)，实际 ${mapEl.style.width}`,
     );
 
     /* ③ 连线：分叉处该有，而且从第 3 列连到第 4 列 */
@@ -11702,15 +11711,16 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
      */
     const lefts = wires.map((w) => parseFloat(w.style.left || '0'));
     /*
-     * 8 条 = 原来 7 条（渡口→…→他们的大本营）+ 他们的大本营→火器相遇。
+     * 连线数 = 每个节点到它下游（`next`）的边数之和，**按章数据现算**。
      *
-     * 2026-12-07 加了第 3 章第 1 关，节点 7 → 8、连线 7 → 8（直线推进多一段）。
-     * 这一条真正要钉的是**"相邻有解锁关系就都连上"**（尤其分叉 2 条 + 汇合 2 条），
-     * 所以数字要和章节点数对得上：`nodes - 1 + 分叉多出来的`。现在章里还没写
-     * 第 3 章的分叉（3-2a/3-2b 没做），所以就是 8 个节点 8 条线。
-     * **加 3-2a/3-2b 时，这里要 +2**（分叉 1 条 + 汇合 1 条之外还要接上回）。
+     * 这一条要钉的是**"相邻有解锁关系就都连上"**（外加分叉 2 条 + 汇合 2 条），
+     * 不是"一共几条"。写死数字的话每加一关都要回来改（2026-12-07 连红两次）。
      */
-    assert.equal(wires.length, 8, `主线该有 8 条线（含分叉 2 条 + 汇合 2 条），实际 ${wires.length} 条：${lefts.join(' / ')}`);
+    const wantWires = mainChapter.nodes.reduce((sum, n, i) => {
+      const next = n.next ?? (mainChapter.nodes[i + 1] ? [mainChapter.nodes[i + 1]!.id] : []);
+      return sum + next.length;
+    }, 0);
+    assert.equal(wires.length, wantWires, `主线该有 ${wantWires} 条线，实际 ${wires.length} 条：${lefts.join(' / ')}`);
     for (const [col, expect] of [[0, 98], [1, 230], [2, 362]] as const) {
       assert.ok(
         lefts.includes(expect),
@@ -11752,13 +11762,17 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
     );
     const count = (n: number) => polys.filter((pts) => pts.length === n).length;
     /*
-     * 2026-12-07：第 3 章第 1 关（火器相遇）接在「他们的大本营」后面，
-     * col 6 → col 6、row 相同，是**直线**。所以直线 3 → 4、总数 7 → 8。
-     * 折线仍然是 4 条（第 3 章的分叉还没做，做了会再加 2 条）。
+     * 折线只出现在**分叉 / 汇合**（第 2 章那 4 条）。第 3 章的 3-1 → 3-2a
+     * 是同行走直线，所以折线仍是 4 条。
+     *
+     * 直线数 = 总数 - 折线数，**不写死**（加关时直线会一直涨）。
      */
-    assert.equal(count(2), 4, `直线该有 4 条，实际 ${count(2)} 条：${polys.map((p) => p.length).join(' / ')}`);
-    assert.equal(count(4), 4, `折线该有 4 条（分叉 2 + 汇合 2），实际 ${count(4)} 条`);
-    assert.equal(polys.length, 8, `一共该有 8 条线，实际 ${polys.length} 条`);
+    assert.equal(count(4), 4, `折线该有 4 条（第 2 章分叉 2 + 汇合 2），实际 ${count(4)} 条：${polys.map((p) => p.length).join(' / ')}`);
+    assert.equal(
+      count(2),
+      polys.length - count(4),
+      `直线数该等于总数减折线，实际 直线 ${count(2)} / 总 ${polys.length} / 折线 ${count(4)}`,
+    );
     /* 分叉小圆点按用户要求去掉了 */
     assert.equal(
       mainBlock.querySelectorAll('.chapter-fork-dot').length,
