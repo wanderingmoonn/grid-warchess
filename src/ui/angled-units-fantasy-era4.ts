@@ -365,91 +365,178 @@ function paintTwoHeadGiant(ctx: CanvasRenderingContext2D, pal: TeamClothPalette,
 
 /* =========================================================================
    6. 海妖（siren · 200 金 · 水军 / 射程 3 / 拖入深海）
-   破浪人鱼妖姬（水上波纹无陆环）：珠光碧鳞人鱼尾 + 飘逸海紫长发珊瑚冠 + 涡流潮汐双臂牵引波环
+   精致破浪人鱼妖姬（水上双层涟漪无陆环）：
+   无缝 S 形腰尾衔接 + 渐变碧鳞鱼尾与珍珠鳞纹 + 透纱腰鳍与脉络双瓣大尾鳍 + 珊瑚金冠海紫长发 + 唤潮涡流
    ========================================================================= */
 function paintSiren(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
-  const tailLit = opts.dim ? '#9eb8b8' : '#6be3d4';
-  const tailMid = opts.dim ? '#749094' : '#2ea3a8';
-  const tailDark = opts.dim ? '#4c6266' : '#1b5f6e';
-  const hairCol = opts.dim ? '#6a607a' : '#4a2b73';
-  const waveCol = opts.dim ? '#b6cdd6' : '#a8f2ff';
+  const tailLit = opts.dim ? '#9eb8b8' : '#72f0e0';
+  const tailMid = opts.dim ? '#749094' : '#26a6ad';
+  const tailDark = opts.dim ? '#4c6266' : '#135466';
+  const hairCol = opts.dim ? '#6a607a' : '#4a2878';
+  const hairLit = opts.dim ? '#857b99' : '#7348ab';
+  const waveCol = opts.dim ? '#b6cdd6' : '#aef4ff';
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  // 水面涟漪与浪花（水上单位不画陆地圆环）
+  // 1. 水面双层涟漪与轻涌水雾（水上单位不画陆地圆环）
   ctx.beginPath();
-  ctx.ellipse(0, 1.4, 13.8, 4.4, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(54, 152, 186, 0.28)';
+  ctx.ellipse(-1.4, 1.4, 14.8, 4.6, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(42, 148, 184, 0.26)';
   ctx.fill();
   ctx.strokeStyle = waveCol;
-  ctx.lineWidth = 0.9;
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(-1.0, 1.4, 9.8, 2.8, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(174, 244, 255, 0.55)';
+  ctx.lineWidth = 0.65;
   ctx.stroke();
 
-  // 优雅弯曲的碧蓝珠光人鱼长尾与半透明扇形尾鳍
+  // 2. 飘逸海紫波浪长发（后层大卷发，柔美层次感）
   ctx.beginPath();
-  ctx.moveTo(-2.4, -9.8);
-  ctx.quadraticCurveTo(-8.8, -6.4, -10.8, -1.0);
-  ctx.quadraticCurveTo(-5.8, 2.2, 2.8, 1.2);
-  ctx.quadraticCurveTo(6.4, -0.4, 3.2, -3.2);
-  ctx.quadraticCurveTo(-1.8, -2.6, -4.2, -4.4);
-  ctx.quadraticCurveTo(-2.6, -7.2, 2.4, -9.6);
-  ctx.closePath();
-  ctx.fillStyle = tailMid;
-  ctx.fill();
-  ctx.strokeStyle = tailDark;
-  ctx.lineWidth = 0.62;
-  ctx.stroke();
-  // 舒展双瓣人鱼大尾鳍
-  poly(ctx, [[-10.4, -1.2], [-15.8, -5.2], [-14.2, -0.4], [-16.0, 2.8], [-10.0, 0.4]], tailLit, m.edge, 0.48);
-  poly(ctx, [[-10.2, -1.0], [-14.0, -3.4], [-12.8, -0.4], [-10.0, 0.0]], pal.lit);
-
-  // 飘逸海紫波浪长发（后层）
-  ctx.beginPath();
-  ctx.moveTo(-1.8, -18.8);
-  ctx.quadraticCurveTo(-6.8, -16.6, -8.2, -11.0);
-  ctx.quadraticCurveTo(-5.6, -10.0, -6.4, -7.6);
-  ctx.quadraticCurveTo(-2.6, -10.2, -1.6, -15.2);
+  ctx.moveTo(-1.2, -19.2);
+  ctx.bezierCurveTo(-6.6, -18.4, -8.8, -13.6, -7.8, -9.2);
+  ctx.quadraticCurveTo(-5.8, -8.8, -6.2, -6.6);
+  ctx.quadraticCurveTo(-3.0, -8.4, -2.0, -12.6);
+  ctx.quadraticCurveTo(-1.2, -15.4, 1.0, -17.6);
   ctx.closePath();
   ctx.fillStyle = hairCol;
   ctx.fill();
   ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.46;
+  ctx.lineWidth = 0.44;
+  ctx.stroke();
+  // 发丝高光波浪
+  ctx.beginPath();
+  ctx.moveTo(-2.4, -17.8);
+  ctx.quadraticCurveTo(-6.4, -15.2, -6.0, -10.8);
+  ctx.strokeStyle = hairLit;
+  ctx.lineWidth = 0.7;
   ctx.stroke();
 
-  // 优雅女性上身 + 阵营贝壳丝缎胸衣与腰鳍
-  poly(ctx, [[-2.6, -10.8], [2.6, -10.6], [4.0, -7.8], [0.0, -8.8], [-4.0, -7.8]], pal.mid, m.edge, 0.46);
-  poly(ctx, [[-2.4, -15.8], [2.4, -15.6], [1.9, -10.2], [-2.0, -10.4]], m.skinLit, m.edge, 0.48);
-  poly(ctx, [[-2.4, -15.2], [2.4, -15.0], [2.0, -12.4], [0.0, -11.6], [-2.1, -12.6]], pal.mid, m.goldLit, 0.46);
-  poly(ctx, [[-2.2, -15.0], [0.0, -15.0], [0.0, -11.8], [-2.0, -12.7]], pal.lit);
-
-  // 纤细脖颈 + 精致面庞 + 珊瑚珍珠王冠
-  const hx = 0.2;
-  const hy = -18.2;
-  poly(ctx, [[hx - 0.7, -17.0], [hx + 0.7, -17.0], [hx + 0.8, -15.4], [hx - 0.8, -15.4]], m.skinShade);
-  poly(ctx, [
-    [hx - 1.5, hy - 1.4], [hx + 1.5, hy - 1.4], [hx + 1.6, hy + 0.3],
-    [hx + 0.7, hy + 1.7], [hx - 0.7, hy + 1.7], [hx - 1.6, hy + 0.3],
-  ], m.skinLit, m.edge, 0.46);
-  poly(ctx, [[hx - 1.8, hy - 0.8], [hx - 1.6, hy - 2.6], [hx + 0.4, hy - 3.0], [hx + 1.8, hy - 1.6], [hx + 1.6, hy - 0.8]], hairCol, m.edge, 0.44);
-  // 珊瑚冠枝
-  strokeSeg(ctx, hx - 1.2, hy - 2.2, hx - 2.8, hy - 4.6, pal.lit, 0.9);
-  strokeSeg(ctx, hx, hy - 2.6, hx, hy - 5.2, m.goldLit, 0.95);
-  strokeSeg(ctx, hx + 1.2, hy - 2.2, hx + 2.8, hy - 4.6, pal.lit, 0.9);
-
-  // 优雅双臂扬起唤潮 + 拖人入海的螺旋水涡光环
-  poly(ctx, [[-2.2, -15.2], [-3.4, -14.8], [-6.2, -13.0], [-5.2, -12.0]], m.skinLit, m.edge, 0.44);
-  poly(ctx, [[2.0, -15.2], [3.2, -14.8], [6.8, -13.8], [6.0, -12.6]], m.skinLit, m.edge, 0.44);
-  // 潮汐涡环光效（点题 drag-to-sea）
+  // 3. 舒展透纱脉络双瓣人鱼大尾鳍（画于尾柄末端 -11.4, -2.8）
+  const finGrad = ctx.createLinearGradient(-10.8, -2.6, -18.2, -4.6);
+  finGrad.addColorStop(0, tailLit);
+  finGrad.addColorStop(0.55, pal.lit);
+  finGrad.addColorStop(1, 'rgba(174, 244, 255, 0.85)');
   ctx.beginPath();
-  ctx.ellipse(9.4, -13.6, 3.6, 2.0, -0.25, 0, Math.PI * 2);
-  ctx.strokeStyle = waveCol;
-  ctx.lineWidth = 1.15;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(9.4, -13.6, 1.3, 0, Math.PI * 2);
-  ctx.fillStyle = tailLit;
+  ctx.moveTo(-10.8, -2.8);
+  ctx.quadraticCurveTo(-14.6, -7.6, -18.0, -7.2);
+  ctx.quadraticCurveTo(-15.6, -3.6, -14.2, -2.0);
+  ctx.quadraticCurveTo(-16.2, 0.0, -17.2, 2.4);
+  ctx.quadraticCurveTo(-13.4, 1.8, -10.4, -1.2);
+  ctx.closePath();
+  ctx.fillStyle = finGrad;
   ctx.fill();
+  ctx.strokeStyle = tailDark;
+  ctx.lineWidth = 0.5;
+  ctx.stroke();
+  // 精致尾鳍放射鳍条
+  strokeSeg(ctx, -11.0, -2.4, -16.8, -6.4, '#e6ffff', 0.42);
+  strokeSeg(ctx, -11.0, -2.2, -15.0, -3.4, '#e6ffff', 0.36);
+  strokeSeg(ctx, -10.8, -1.8, -16.2, 1.4, '#e6ffff', 0.42);
+
+  // 4. 无缝衔接腰部的优雅 S 形碧鳞人鱼长尾（从腰线 -2.1,-10.6 .. 2.3,-10.6 平滑过渡，零错位！）
+  const tailGrad = ctx.createLinearGradient(3.6, -10.6, -11.2, 1.4);
+  tailGrad.addColorStop(0, tailLit);
+  tailGrad.addColorStop(0.45, tailMid);
+  tailGrad.addColorStop(1, tailDark);
+  ctx.beginPath();
+  ctx.moveTo(-2.1, -10.6);
+  ctx.bezierCurveTo(-2.8, -7.2, 1.2, -5.2, 1.6, -3.2);
+  ctx.bezierCurveTo(1.8, -1.6, -4.4, -0.6, -10.8, -2.8);
+  ctx.lineTo(-10.4, -1.2);
+  ctx.bezierCurveTo(-4.8, 2.4, 4.6, 2.0, 5.4, -2.4);
+  ctx.bezierCurveTo(6.0, -5.8, 3.4, -8.2, 2.3, -10.6);
+  ctx.closePath();
+  ctx.fillStyle = tailGrad;
+  ctx.fill();
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 0.56;
+  ctx.stroke();
+
+  // 细腻珠光鱼鳞弧纹高光
+  ctx.strokeStyle = 'rgba(218, 255, 252, 0.72)';
+  ctx.lineWidth = 0.46;
+  for (const [sx, sy, r] of [
+    [2.6, -7.4, 1.2],
+    [3.4, -4.6, 1.3],
+    [1.8, -1.4, 1.35],
+    [-1.4, -0.2, 1.25],
+    [-4.8, -0.2, 1.15],
+    [-7.8, -1.0, 1.0],
+  ] as const) {
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, -0.5, 1.3);
+    ctx.stroke();
+  }
+
+  // 破浪白色水花贴绕鱼尾下缘
+  ctx.beginPath();
+  ctx.moveTo(-7.6, 0.8);
+  ctx.quadraticCurveTo(-3.2, 2.6, 2.2, 1.8);
+  ctx.quadraticCurveTo(5.6, 1.0, 6.6, -0.6);
+  ctx.strokeStyle = '#e8fcff';
+  ctx.lineWidth = 0.95;
+  ctx.stroke();
+
+  // 5. 柔美上身 + 鎏金贝壳胸衣 + 透纱腰鳍（优雅包裹腰尾衔接处！）
+  poly(ctx, [[-2.3, -15.8], [2.3, -15.6], [2.1, -10.5], [-2.1, -10.6]], m.skinLit, m.edge, 0.46);
+  // 阵营鎏金贝壳抹胸
+  poly(ctx, [[-2.3, -15.2], [0.0, -14.4], [2.3, -15.0], [2.0, -12.8], [0.0, -12.0], [-2.0, -12.8]], pal.mid, m.goldLit, 0.48);
+  poly(ctx, [[-2.1, -15.0], [0.0, -14.4], [0.0, -12.2], [-1.9, -12.9]], pal.lit);
+  // 左右精致透纱腰鳍 + 珍珠金腰带
+  poly(ctx, [[-2.1, -10.8], [-5.2, -9.2], [-3.8, -7.4], [-1.6, -9.4]], pal.lit, m.goldLit, 0.4);
+  poly(ctx, [[2.2, -10.8], [5.4, -8.8], [4.0, -7.0], [1.8, -9.4]], pal.mid, m.goldLit, 0.4);
+  poly(ctx, [[-2.3, -11.0], [2.3, -10.8], [2.4, -9.8], [0.0, -9.2], [-2.4, -9.8]], m.goldLit, m.edge, 0.4);
+
+  // 6. 纤细脖颈 + 精致面庞 + 珊瑚珍珠鎏金冠 + 垂肩前发
+  const hx = 0.2;
+  const hy = -18.4;
+  poly(ctx, [[hx - 0.65, -17.0], [hx + 0.65, -17.0], [hx + 0.75, -15.4], [hx - 0.75, -15.4]], m.skinShade);
+  poly(ctx, [
+    [hx - 1.45, hy - 1.4], [hx + 1.45, hy - 1.4], [hx + 1.55, hy + 0.3],
+    [hx + 0.65, hy + 1.7], [hx - 0.65, hy + 1.7], [hx - 1.55, hy + 0.3],
+  ], m.skinLit, m.edge, 0.44);
+  // 刘海与垂肩紫发
+  poly(ctx, [
+    [hx - 1.8, hy - 0.6], [hx - 1.7, hy - 2.6], [hx + 0.3, hy - 3.0],
+    [hx + 1.8, hy - 1.6], [hx + 1.6, hy - 0.6], [hx + 0.4, hy - 1.4],
+  ], hairCol, m.edge, 0.42);
+  // 珊瑚金冠与中央海珠
+  strokeSeg(ctx, hx - 1.2, hy - 2.4, hx - 2.6, hy - 4.8, pal.lit, 0.85);
+  strokeSeg(ctx, hx, hy - 2.7, hx, hy - 5.4, m.goldLit, 0.92);
+  strokeSeg(ctx, hx + 1.2, hy - 2.4, hx + 2.6, hy - 4.8, pal.lit, 0.85);
+  ctx.beginPath();
+  ctx.arc(hx, hy - 2.6, 0.72, 0, Math.PI * 2);
+  ctx.fillStyle = '#d8ffff';
+  ctx.fill();
+
+  // 7. 优雅双臂扬起唤潮 + 多层旋转海潮魔环与飞溅水珠（点题 drag-to-sea）
+  poly(ctx, [[-2.2, -15.2], [-3.4, -14.8], [-5.8, -12.6], [-4.8, -11.6]], m.skinLit, m.edge, 0.42);
+  poly(ctx, [[2.0, -15.2], [3.2, -14.8], [6.4, -14.0], [5.8, -12.8]], m.skinLit, m.edge, 0.42);
+  // 双层螺旋潮汐光环
+  ctx.beginPath();
+  ctx.ellipse(9.4, -14.0, 3.8, 2.2, -0.28, 0, Math.PI * 2);
+  ctx.strokeStyle = waveCol;
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(9.4, -14.0, 2.1, 1.15, 0.35, 0, Math.PI * 2);
+  ctx.strokeStyle = tailLit;
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(9.4, -14.0, 0.9, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  // 悬浮水珠微光
+  ctx.fillStyle = waveCol;
+  for (const [dx, dy, dr] of [[6.2, -16.8, 0.55], [12.8, -15.8, 0.65], [11.6, -11.2, 0.5]] as const) {
+    ctx.beginPath();
+    ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.restore();
 }
@@ -621,346 +708,679 @@ function paintVampire(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 
 /* =========================================================================
    9. 机关傀儡（clockwork-golem · 245 金 · 9甲 / 机械 / 盾墙）
-   黄铜锻铁蒸汽机关魔像：胸口发光齿轮核心 + 对称双烟囱铜肩 + 独眼暖镜 + 蒸汽重锤与铆钉铁盾
+   西幻奥术发条魔像（矮人/圣殿齿轮重铠风格，告别现代方块机器人！）：
+   背后旋转古铜巨齿轮日轮 + 哥特棱面古铜重胸甲与镂空奥术齿轮炉心 + 矮人假面冠盔 + 齿轮重钉锤与哥特纹章塔盾
    ========================================================================= */
+function drawClockworkCog(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rOuter: number,
+  rInner: number,
+  teeth: number,
+  fill: string,
+  edge: string,
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < teeth * 2; i++) {
+    const ang = (i * Math.PI) / teeth;
+    const r = i % 2 === 0 ? rOuter : rInner;
+    const px = cx + Math.cos(ang) * r;
+    const py = cy + Math.sin(ang) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 0.45;
+  ctx.stroke();
+}
+
 function paintClockworkGolem(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
-  const coreGlow = opts.dim ? '#b5d0d4' : '#64f0ff';
+  const bronzeLit = opts.dim ? '#c2b08d' : '#dfb668';
+  const bronzeMid = opts.dim ? '#9c8b6d' : '#b5873e';
+  const bronzeDark = opts.dim ? '#6e624e' : '#735121';
+  const runeCore = opts.dim ? '#b5d0d4' : '#6cf2ff';
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 1.2, 1.0, 9.6, 3.6);
+  drawGroundShadow(ctx, 1.0, 1.1, 9.8, 3.6, 0.34);
 
-  // 对称双铜蒸汽排气烟囱（肩背矗立）
-  poly(ctx, [[-5.6, -18.6], [-3.8, -18.6], [-4.0, -24.4], [-5.8, -24.4]], m.goldMid, m.edge, 0.48);
-  poly(ctx, [[3.8, -18.6], [5.6, -18.6], [5.8, -24.4], [4.0, -24.4]], m.goldMid, m.edge, 0.48);
-  ctx.fillStyle = 'rgba(240, 246, 250, 0.55)';
+  // 1. 背后高耸的西幻圣殿古铜巨齿轮日轮（一眼拉满西幻发条魔像辨识度！）
+  drawClockworkCog(ctx, 0.0, -20.2, 7.6, 5.9, 10, bronzeMid, m.edge);
   ctx.beginPath();
-  ctx.arc(-5.0, -25.6, 1.4, 0, Math.PI * 2);
-  ctx.arc(5.0, -25.6, 1.4, 0, Math.PI * 2);
+  ctx.arc(0.0, -20.2, 4.1, 0, Math.PI * 2);
+  ctx.fillStyle = '#241e18';
   ctx.fill();
-
-  // 粗壮活塞铁腿与厚铜足
-  poly(ctx, [[-4.8, -9.8], [-1.2, -9.8], [-1.8, -0.4], [-5.2, -0.4]], m.steelShade, m.edge, 0.56);
-  poly(ctx, [[1.2, -9.8], [4.8, -9.6], [5.2, -0.2], [1.8, -0.2]], m.steelMid, m.edge, 0.56);
-  poly(ctx, [[-5.6, -2.4], [-1.4, -2.4], [-1.4, 0.8], [-5.8, 0.8]], m.goldMid, m.edge, 0.48);
-  poly(ctx, [[1.4, -2.4], [5.6, -2.4], [5.8, 0.9], [1.4, 0.9]], m.goldLit, m.edge, 0.48);
-
-  // 铆钉黄铜锻铁厚实方躯 + 阵营护腰板 + 发光机关齿轮核心
-  poly(ctx, [[-5.2, -10.8], [5.2, -10.6], [5.6, -7.2], [-5.4, -7.4]], pal.mid, m.goldLit, 0.52);
-  poly(ctx, [[-5.8, -19.2], [5.8, -19.0], [5.2, -10.2], [-5.4, -10.4]], m.goldMid, m.edge, 0.62);
-  poly(ctx, [[-5.4, -19.0], [0.4, -18.9], [0.2, -10.4], [-5.1, -10.5]], m.goldLit);
-  // 胸口齿轮发光炉心
-  ctx.beginPath();
-  ctx.arc(0.0, -14.8, 3.0, 0, Math.PI * 2);
-  ctx.fillStyle = m.ironDark;
-  ctx.fill();
-  ctx.strokeStyle = m.steelLit;
-  ctx.lineWidth = 0.85;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0.0, -14.8, 1.7, 0, Math.PI * 2);
-  ctx.fillStyle = coreGlow;
-  ctx.fill();
-
-  // 实心机械颈环 + 铆钉圆顶铁头与独眼琥珀镜片
-  poly(ctx, [[-2.0, -20.0], [2.0, -20.0], [2.2, -18.6], [-2.2, -18.6]], m.ironDark);
-  poly(ctx, [[-2.6, -23.0], [2.6, -23.0], [3.0, -19.6], [-3.0, -19.6]], m.steelMid, m.edge, 0.56);
-  ctx.beginPath();
-  ctx.arc(0.4, -21.2, 1.2, 0, Math.PI * 2);
-  ctx.fillStyle = m.goldLit;
-  ctx.fill();
-  ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.42;
+  ctx.strokeStyle = bronzeLit;
+  ctx.lineWidth = 0.6;
   ctx.stroke();
 
-  // 右机械重锤拳臂 + 左机械铆钉盾臂
-  poly(ctx, [[4.8, -18.0], [7.2, -17.6], [9.2, -10.6], [6.4, -10.0]], m.steelLit, m.edge, 0.54);
-  poly(ctx, [[5.8, -11.4], [10.4, -11.0], [10.0, -7.2], [5.6, -7.6]], m.goldLit, m.edge, 0.54);
+  // 2. 厚重哥特铰接胫甲双腿 + 尖棱护膝 + 古铜重靴
+  poly(ctx, [[-4.6, -10.2], [-1.2, -10.2], [-1.8, -0.4], [-5.2, -0.4]], bronzeDark, m.edge, 0.56);
+  poly(ctx, [[1.2, -10.2], [4.6, -10.0], [5.2, -0.2], [1.8, -0.2]], bronzeMid, m.edge, 0.56);
+  // 尖顶哥特护膝
+  poly(ctx, [[-3.4, -7.2], [-1.8, -5.6], [-3.4, -3.6], [-5.0, -5.6]], bronzeLit, m.edge, 0.44);
+  poly(ctx, [[3.4, -7.2], [5.0, -5.4], [3.4, -3.4], [1.8, -5.4]], bronzeLit, m.edge, 0.44);
+  // 重装铜足
+  poly(ctx, [[-5.6, -2.0], [-1.4, -2.0], [-1.2, 1.0], [-5.8, 1.0]], m.ironDark, bronzeLit, 0.48);
+  poly(ctx, [[1.4, -2.0], [5.6, -2.0], [5.8, 1.0], [1.2, 1.0]], m.steelMid, bronzeLit, 0.48);
 
-  poly(ctx, [[-7.4, -17.8], [-5.0, -17.6], [-6.2, -11.0], [-8.6, -11.6]], m.steelShade, m.edge, 0.54);
-  poly(ctx, [[-9.6, -16.0], [-4.8, -15.8], [-5.2, -7.2], [-9.4, -7.6]], m.steelMid, m.goldLit, 0.82);
-  poly(ctx, [[-8.6, -14.4], [-5.8, -14.2], [-6.0, -8.8], [-8.4, -9.0]], pal.mid);
+  // 3. 阵营鎏金哥特裙甲（垂落于收窄的发条腰部下方）
+  poly(ctx, [[-4.4, -11.2], [4.4, -11.0], [5.2, -6.4], [0.0, -5.2], [-5.2, -6.4]], pal.mid, bronzeLit, 0.56);
+  poly(ctx, [[-4.0, -11.0], [0.0, -10.9], [0.0, -5.4], [-4.8, -6.6]], pal.lit);
+
+  // 4. 倒梯形雕塑感哥特古铜胸甲（宽肩收腰，非方盒！）+ 拱窗露齿奥术发条炉心
+  poly(ctx, [
+    [-6.6, -19.8], [0.0, -21.2], [6.6, -19.6], [4.6, -10.4], [-4.6, -10.6],
+  ], bronzeMid, m.edge, 0.64);
+  poly(ctx, [
+    [-6.2, -19.5], [0.0, -20.8], [0.2, -10.6], [-4.3, -10.7],
+  ], bronzeLit);
+  // 哥特尖拱胸窗与咬合发光奥术齿轮炉心
+  poly(ctx, [[-2.8, -16.8], [0.0, -19.0], [2.8, -16.8], [2.4, -12.2], [-2.4, -12.2]], '#1e1915', bronzeLit, 0.62);
+  drawClockworkCog(ctx, 0.0, -15.2, 2.2, 1.6, 7, bronzeLit, m.edge);
+  ctx.beginPath();
+  ctx.arc(0.0, -15.2, 1.15, 0, Math.PI * 2);
+  ctx.fillStyle = runeCore;
+  ctx.fill();
+  // 雕塑翼棱重肩甲（西幻魔像厚重气场）
+  poly(ctx, [[-8.4, -19.6], [-4.0, -21.2], [-3.8, -16.2], [-7.8, -16.6]], bronzeLit, m.edge, 0.54);
+  poly(ctx, [[4.0, -21.0], [8.4, -19.4], [7.8, -16.4], [3.8, -16.2]], bronzeMid, m.edge, 0.54);
+
+  // 5. 矮人/圣殿假面古铜冠盔（尖脊冠 + 幽蓝符文目缝 + 铜纹须甲）
+  poly(ctx, [[-1.8, -21.4], [1.8, -21.4], [2.2, -20.0], [-2.2, -20.0]], bronzeDark);
+  poly(ctx, [
+    [-2.4, -23.8], [0.0, -26.0], [2.4, -23.8], [2.6, -20.8], [0.0, -19.4], [-2.6, -20.8],
+  ], bronzeLit, m.edge, 0.56);
+  // 符文发光眼缝与青铜胡须面甲纹
+  ctx.fillStyle = runeCore;
+  ctx.fillRect(-1.5, -22.6, 3.0, 0.8);
+  strokeSeg(ctx, -1.0, -21.2, -0.6, -19.8, bronzeDark, 0.55);
+  strokeSeg(ctx, 0.0, -21.2, 0.0, -19.6, bronzeDark, 0.55);
+  strokeSeg(ctx, 1.0, -21.2, 0.6, -19.8, bronzeDark, 0.55);
+
+  // 6. 右臂：齿轮肘关节 + 哥特棱瓣古铜重钉锤；左臂：尖底哥特纹章塔盾
+  poly(ctx, [[5.4, -18.2], [7.8, -17.6], [9.6, -11.4], [6.8, -10.8]], bronzeMid, m.edge, 0.52);
+  drawClockworkCog(ctx, 7.6, -14.6, 1.8, 1.3, 6, bronzeLit, m.edge);
+  // 古铜重战锤
+  strokeSeg(ctx, 8.2, -11.2, 11.4, -22.4, m.ironDark, 1.8);
+  poly(ctx, [[9.0, -22.6], [11.8, -25.4], [14.4, -22.0], [11.4, -19.4]], bronzeLit, m.edge, 0.52);
+  poly(ctx, [[10.4, -22.4], [11.8, -23.8], [13.0, -22.2], [11.6, -20.8]], runeCore);
+
+  // 左侧尖底哥特圣殿重盾（嵌入阵营珐琅与金齿轮徽）
+  poly(ctx, [[-8.0, -17.6], [-5.4, -17.4], [-6.6, -11.2], [-8.8, -11.8]], bronzeDark, m.edge, 0.5);
+  poly(ctx, [[-10.4, -16.8], [-4.8, -16.6], [-5.2, -9.2], [-7.6, -5.6], [-10.0, -9.4]], bronzeMid, bronzeLit, 0.85);
+  poly(ctx, [[-9.4, -15.4], [-5.8, -15.2], [-6.2, -9.6], [-7.6, -7.2], [-9.0, -9.8]], pal.mid);
+  drawClockworkCog(ctx, -7.6, -11.8, 1.65, 1.15, 6, bronzeLit, m.edge);
 
   ctx.restore();
 }
 
 /* =========================================================================
    10. 九头蛇（hydra · 360 金 · 115血 / 强再生 / 攻城大师）
-   沼泽多头九头蛇巨兽：四足碧绿厚鳞龙躯 + 阵营铁刺颈环 + 对称扇形昂起五条蛇龙颈与凶悍五首
+   远古沼泽多头凶兽（彻底告别椭圆身与直棍颈！）：
+   前高后低肌肉伏击巨躯 + 叠层背棘与阵营肩颈鳞甲 + 四只屈膝利爪强腿 + 甩卷长棘尾 + 5 条高低错落 S 形狂舞噬咬蛇龙首
    ========================================================================= */
+function drawHydraHead(
+  ctx: CanvasRenderingContext2D,
+  bx: number,
+  by: number,
+  c1x: number,
+  c1y: number,
+  c2x: number,
+  c2y: number,
+  hx: number,
+  hy: number,
+  dir: -1 | 1,
+  neckCol: string,
+  bellyCol: string,
+  frillCol: string,
+  eyeCol: string,
+  edge: string,
+): void {
+  // 1. 粗壮有机 S 形蛇颈（主颈 + 内侧腹鳞高光）
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.bezierCurveTo(c1x, c1y, c2x, c2y, hx, hy);
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 3.6;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.strokeStyle = neckCol;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // 颈腹浅黄鳞纹
+  ctx.beginPath();
+  ctx.moveTo(bx + dir * 0.6, by + 0.5);
+  ctx.bezierCurveTo(c1x + dir * 0.5, c1y + 0.5, c2x + dir * 0.4, c2y + 0.4, hx + dir * 0.2, hy + 0.6);
+  ctx.strokeStyle = bellyCol;
+  ctx.lineWidth = 0.72;
+  ctx.stroke();
+
+  // 2. 脑后阵营尖棘颈鳍（张开威慑！）
+  poly(
+    ctx,
+    [
+      [hx - dir * 1.2, hy - 1.4],
+      [hx - dir * 4.2, hy - 3.8],
+      [hx - dir * 2.4, hy - 0.8],
+      [hx - dir * 4.0, hy + 0.6],
+      [hx - dir * 1.0, hy + 0.8],
+    ],
+    frillCol,
+    edge,
+    0.36,
+  );
+
+  // 3. 凶悍棱角毒龙上颌 + 大张咆哮下颌 + 白森森獠牙 + 分叉红信
+  poly(
+    ctx,
+    [
+      [hx - dir * 1.8, hy - 1.6],
+      [hx + dir * 1.6, hy - 2.2],
+      [hx + dir * 4.8, hy - 0.4],
+      [hx + dir * 3.8, hy + 0.8],
+      [hx - dir * 1.0, hy + 0.4],
+    ],
+    neckCol,
+    edge,
+    0.46,
+  );
+  poly(
+    ctx,
+    [
+      [hx - dir * 0.8, hy + 0.4],
+      [hx + dir * 3.8, hy + 1.8],
+      [hx + dir * 2.6, hy + 2.7],
+      [hx - dir * 1.4, hy + 1.5],
+    ],
+    edge,
+    edge,
+    0.34,
+  );
+  // 白獠牙
+  poly(ctx, [[hx + dir * 2.2, hy + 0.4], [hx + dir * 2.8, hy + 1.6], [hx + dir * 3.2, hy + 0.4]], '#ffffff');
+  // 吐出分叉猩红蛇信
+  strokeSeg(ctx, hx + dir * 3.6, hy + 1.0, hx + dir * 5.8, hy + 1.5, '#ff3a3a', 0.55);
+  strokeSeg(ctx, hx + dir * 5.6, hy + 1.4, hx + dir * 6.8, hy + 0.8, '#ff3a3a', 0.45);
+  strokeSeg(ctx, hx + dir * 5.6, hy + 1.5, hx + dir * 6.7, hy + 2.2, '#ff3a3a', 0.45);
+  // 凶狠金眸
+  poly(ctx, [[hx + dir * 0.6, hy - 1.2], [hx + dir * 2.1, hy - 0.8], [hx + dir * 1.2, hy - 0.3]], eyeCol);
+}
+
 function paintHydra(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
-  const hLit = opts.dim ? '#96ab9b' : '#58b37b';
-  const hMid = opts.dim ? '#718576' : '#318556';
-  const hDark = opts.dim ? '#4a594e' : '#1b5437';
-  const belly = opts.dim ? '#c2bc9e' : '#dcd299';
-  const eyeGold = opts.dim ? '#d1c18e' : '#ffe14c';
+  const hLit = opts.dim ? '#96ab9b' : '#52b878';
+  const hMid = opts.dim ? '#718576' : '#2a8552';
+  const hDark = opts.dim ? '#4a594e' : '#164d30';
+  const belly = opts.dim ? '#c2bc9e' : '#dfd494';
+  const eyeGold = opts.dim ? '#d1c18e' : '#ffe44d';
+  const clawCol = opts.dim ? '#c2baa6' : '#ebe2c8';
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 0.8, 1.4, 13.6, 5.0, 0.35);
+  drawGroundShadow(ctx, 0.4, 1.6, 14.8, 5.2, 0.36);
 
-  // 粗长卷尾
+  // 1. 远侧两条蛇颈（后景深度，错落盘绕）
+  drawHydraHead(ctx, -2.0, -11.6, -8.8, -14.8, -6.2, -22.0, -10.8, -24.8, -1, hDark, belly, pal.shade, eyeGold, m.edge);
+  drawHydraHead(ctx, 4.2, -12.8, 7.6, -18.8, 12.6, -20.2, 13.6, -24.4, 1, hMid, belly, pal.mid, eyeGold, m.edge);
+
+  // 2. 粗长甩卷锯齿鳄龙尾（S 形猛甩上扬，充满动感！）
   ctx.beginPath();
-  ctx.moveTo(-8.2, -7.2);
-  ctx.quadraticCurveTo(-15.6, -6.2, -16.8, -1.2);
-  ctx.quadraticCurveTo(-13.8, 0.2, -8.4, -4.2);
+  ctx.moveTo(-7.6, -8.8);
+  ctx.quadraticCurveTo(-15.6, -3.4, -20.6, -7.0);
+  ctx.quadraticCurveTo(-23.0, -9.2, -21.2, -13.0);
+  ctx.quadraticCurveTo(-19.2, -9.4, -15.4, -7.8);
+  ctx.quadraticCurveTo(-11.4, -6.6, -6.4, -10.6);
   ctx.closePath();
   ctx.fillStyle = hDark;
   ctx.fill();
   ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.56;
+  ctx.lineWidth = 0.58;
   ctx.stroke();
-
-  // 远侧前后双粗鳞腿
-  poly(ctx, [[-7.6, -5.8], [-4.8, -5.8], [-6.6, -0.4], [-8.8, -0.6]], hDark, m.edge, 0.52);
-  poly(ctx, [[3.8, -5.8], [6.6, -5.8], [8.6, -0.8], [6.2, -0.4]], hDark, m.edge, 0.52);
-
-  // 厚重饱满鳞甲巨躯 + 淡黄腹甲 + 阵营战甲鞍带
-  ctx.beginPath();
-  ctx.ellipse(-0.6, -7.4, 9.6, 5.4, -0.06, 0, Math.PI * 2);
-  ctx.fillStyle = hMid;
-  ctx.fill();
-  ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.64;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.ellipse(-0.4, -5.4, 7.6, 2.4, -0.04, 0, Math.PI);
-  ctx.fillStyle = belly;
-  ctx.fill();
-  // 阵营铁刺胸背鞍带（醒目敌我辨识）
-  poly(ctx, [[-5.0, -12.4], [3.6, -12.2], [3.2, -6.6], [-5.2, -6.8]], pal.mid, m.goldLit, 0.54);
-  poly(ctx, [[-4.6, -12.2], [-0.4, -12.1], [-0.6, -6.8], [-4.8, -6.9]], pal.lit);
-
-  // 近侧前后强健爪腿
-  poly(ctx, [[-6.0, -5.4], [-3.2, -5.4], [-4.4, 1.2], [-6.8, 1.2]], hLit, m.edge, 0.54);
-  poly(ctx, [[4.6, -5.4], [7.4, -5.4], [8.8, 1.2], [6.2, 1.2]], hLit, m.edge, 0.54);
-
-  // 对称扇形昂起的 5 条蛇龙长颈与凶悍角首（从后到前层次绘制，一眼辨识九头蛇！）
-  const heads: ReadonlyArray<{ bx: number; by: number; cx: number; cy: number; hx: number; hy: number; col: string; dir: number }> = [
-    { bx: -1.4, by: -11.2, cx: -7.8, cy: -17.4, hx: -11.4, hy: -21.8, col: hDark, dir: -1 },
-    { bx: 0.4, by: -11.6, cx: -3.4, cy: -19.8, hx: -5.4, hy: -25.4, col: hMid, dir: -0.6 },
-    { bx: 2.0, by: -11.8, cx: 2.2, cy: -21.6, hx: 1.6, hy: -27.8, col: hLit, dir: 0.2 },
-    { bx: 3.6, by: -11.4, cx: 7.4, cy: -19.8, hx: 8.6, hy: -25.0, col: hMid, dir: 0.8 },
-    { bx: 5.0, by: -10.8, cx: 10.6, cy: -16.8, hx: 13.6, hy: -20.4, col: hLit, dir: 1 },
-  ];
-
-  for (const h of heads) {
-    ctx.beginPath();
-    ctx.moveTo(h.bx, h.by);
-    ctx.quadraticCurveTo(h.cx, h.cy, h.hx, h.hy);
-    ctx.strokeStyle = m.edge;
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.stroke();
-    ctx.strokeStyle = h.col;
-    ctx.lineWidth = 2.05;
-    ctx.stroke();
-
-    // 凶悍蛇龙首 + 颈鳍 + 亮金竖瞳
-    const sgn = h.dir >= 0 ? 1 : -1;
-    poly(ctx, [
-      [h.hx - sgn * 1.6, h.hy - 1.4],
-      [h.hx + sgn * 1.2, h.hy - 1.8],
-      [h.hx + sgn * 3.8, h.hy - 0.2],
-      [h.hx + sgn * 2.6, h.hy + 1.4],
-      [h.hx - sgn * 1.4, h.hy + 1.2],
-    ], h.col, m.edge, 0.48);
-    // 脑后阵营小棘鳍
-    poly(ctx, [[h.hx - sgn * 1.0, h.hy - 1.4], [h.hx - sgn * 3.2, h.hy - 3.2], [h.hx - sgn * 1.4, h.hy + 0.2]], pal.lit);
-    ctx.fillStyle = eyeGold;
-    ctx.fillRect(h.hx + sgn * 0.8 - 0.35, h.hy - 0.8, 0.8, 0.55);
+  for (const [sx, sy] of [[-12.0, -6.8], [-16.2, -6.6], [-19.8, -8.4]] as const) {
+    poly(ctx, [[sx, sy], [sx - 1.8, sy - 2.4], [sx + 1.0, sy - 0.6]], pal.mid, m.edge, 0.34);
   }
+
+  // 3. 远侧屈膝扑击后爪与前爪
+  poly(ctx, [[-8.6, -7.2], [-5.2, -6.8], [-7.4, -2.8], [-10.2, -0.4], [-11.8, -1.0], [-9.2, -4.4]], hDark, m.edge, 0.5);
+  poly(ctx, [[4.0, -8.0], [7.2, -7.4], [10.4, -3.6], [11.8, -0.4], [9.6, -0.2], [8.0, -3.4], [5.2, -5.2]], hDark, m.edge, 0.5);
+
+  // 4. 前高后低的肌肉伏击巨兽身躯（雕塑多边形块面，彻底告别椭圆！）
+  poly(ctx, [
+    [-9.2, -9.6], [-4.2, -13.2], [3.6, -14.2], [7.8, -11.4],
+    [7.4, -6.2], [2.4, -4.8], [-6.4, -5.4], [-9.6, -7.2],
+  ], hMid, m.edge, 0.68);
+  // 受光肩背厚鳞块面
+  poly(ctx, [
+    [-8.6, -9.4], [-4.0, -12.8], [3.4, -13.6], [6.6, -11.2], [4.2, -8.6], [-7.6, -7.8],
+  ], hLit);
+  // 淡黄分节鳄腹鳞
+  poly(ctx, [[-5.6, -6.8], [5.8, -7.0], [5.2, -5.2], [-5.2, -5.4]], belly);
+  strokeSeg(ctx, -2.2, -6.8, -2.0, -5.4, hDark, 0.5);
+  strokeSeg(ctx, 1.4, -6.8, 1.6, -5.2, hDark, 0.5);
+  // 阵营战纹背脊鳞棘（自然融入兽躯，非马鞍！）
+  poly(ctx, [[-5.6, -12.2], [-2.2, -14.8], [1.2, -13.6], [-2.0, -10.4]], pal.mid, m.goldLit, 0.52);
+  poly(ctx, [[0.8, -13.8], [4.6, -14.6], [6.2, -11.6], [2.0, -10.8]], pal.lit, m.goldLit, 0.52);
+
+  // 5. 近侧屈膝肌肉巨腿与张开利爪（抓地蓄势扑击！）
+  poly(ctx, [[-7.4, -8.0], [-3.2, -7.2], [-4.2, -3.2], [-6.8, 1.2], [-9.4, 1.0], [-6.6, -3.2], [-8.4, -5.4]], hLit, m.edge, 0.56);
+  poly(ctx, [[3.2, -8.6], [7.2, -7.8], [9.6, -3.2], [8.8, 1.4], [6.2, 1.4], [6.8, -2.8], [3.6, -5.2]], hLit, m.edge, 0.56);
+  // 前后足尖利骨爪
+  for (const [cx, cy] of [[-7.8, 1.2], [-6.2, 1.4], [7.4, 1.4], [9.0, 1.2]] as const) {
+    poly(ctx, [[cx, cy - 0.5], [cx + 2.2, cy + 0.6], [cx - 0.4, cy + 0.8]], clawCol, m.edge, 0.34);
+  }
+
+  // 6. 前景三条错落狂舞的 S 形蛇龙首（中主首高昂 + 左前低扑 + 右前贴地突咬！）
+  drawHydraHead(ctx, -1.2, -12.0, -7.2, -12.6, -10.8, -15.2, -13.0, -16.8, -1, hMid, belly, pal.lit, eyeGold, m.edge);
+  drawHydraHead(ctx, 1.8, -13.4, -3.2, -20.4, 5.4, -24.4, 1.6, -29.8, 1, hLit, belly, pal.lit, eyeGold, m.edge);
+  drawHydraHead(ctx, 5.6, -10.8, 9.8, -14.8, 12.6, -12.6, 15.6, -15.4, 1, hLit, belly, pal.lit, eyeGold, m.edge);
 
   ctx.restore();
 }
 
 /* =========================================================================
    11. 不死鸟（phoenix · 480 金 · 时代 4 英雄 · 空 / 重生 / 烈焰俯冲）
-   璀璨浴火神鸟：左右严格对称展翼多层火焰金羽 + 三条炽焰长尾羽 + 皇冠火凤首 + 地面暖焰飞影
+   凌空斜掠传说神鸟凤凰（精修版）：
+   - 透视严格成对的舒展弧形烈焰双翼（双翼共享同构弧线与 5 根流线弯曲飞羽，远翼高扬于背上方且完全让开头首）
+   - 纤细优雅 S 形天鹅/神隼长颈 + 锐利鹰首钩喙 + 顺风后掠的流线火焰凤冠
+   - 雕塑羽毛腿与勾弯金色猛禽双利爪（描边实心，告别草率线条）
+   - 三道翻飞流火长尾翎与余烬星火
    ========================================================================= */
-function drawPhoenixWing(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, m: FantasyEra2Mat, side: -1 | 1): void {
-  const s = side === -1 ? 1.0 : 0.94;
-  const ox = side * 2.2;
-  const oy = -15.4;
-  const ax = side * 7.8 * s;
-  const ay = -23.6;
-  const tx = side * 20.6 * s;
-  const ty = -25.8;
+function drawSoaringPhoenixWing(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  m: FantasyEra2Mat,
+  opts: {
+    ox: number;
+    oy: number;
+    scaleX: number;
+    scaleY: number;
+    rot: number;
+    far: boolean;
+    f0: string;
+    f1: string;
+    f2: string;
+    f3: string;
+  },
+): void {
+  const { ox, oy, scaleX, scaleY, rot, far, f0, f1, f2, f3 } = opts;
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.rotate(rot);
+  ctx.scale(scaleX, scaleY);
 
-  const grad = ctx.createLinearGradient(ox, oy, tx, ty);
-  grad.addColorStop(0, '#fff49c');
-  grad.addColorStop(0.45, '#ff9824');
-  grad.addColorStop(1, '#d92f1a');
+  // 同构神鸟流线翼型：光滑弓形翼前缘 + 5 根柔和后掠弯曲飞羽（告别生硬锯齿！）
+  const grad = ctx.createLinearGradient(0, 0, -24, -14);
+  grad.addColorStop(0, far ? f1 : f0);
+  grad.addColorStop(0.35, far ? f2 : f1);
+  grad.addColorStop(0.72, f2);
+  grad.addColorStop(1, f3);
 
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.quadraticCurveTo(side * 4.2 * s, -21.6, ax, ay);
-  ctx.quadraticCurveTo(side * 14.0 * s, -27.2, tx, ty);
-  // 5 瓣飘逸炽焰飞羽梢
-  ctx.lineTo(side * 17.6 * s, -21.4);
-  ctx.lineTo(side * 19.2 * s, -20.6);
-  ctx.lineTo(side * 15.0 * s, -17.4);
-  ctx.lineTo(side * 16.4 * s, -16.6);
-  ctx.lineTo(side * 11.4 * s, -14.0);
-  ctx.lineTo(side * 12.2 * s, -13.2);
-  ctx.lineTo(side * 7.2 * s, -11.6);
-  ctx.quadraticCurveTo(ox + side * 1.8 * s, oy + 1.0, ox, oy + 1.6);
+  ctx.moveTo(0, 0);
+  // 舒展优雅的弓形翼骨前缘
+  ctx.bezierCurveTo(-5.5, -10.5, -14.0, -16.5, -24.5, -14.8);
+  // 5 根修长流线弯曲初级飞羽
+  ctx.quadraticCurveTo(-22.2, -11.4, -17.8, -10.4);
+  ctx.quadraticCurveTo(-21.2, -9.2, -23.0, -7.0);
+  ctx.quadraticCurveTo(-19.2, -5.6, -15.2, -5.8);
+  ctx.quadraticCurveTo(-18.2, -4.0, -19.2, -1.8);
+  ctx.quadraticCurveTo(-15.2, -1.4, -11.8, -2.4);
+  ctx.quadraticCurveTo(-14.0, -0.4, -14.2, 1.4);
+  ctx.quadraticCurveTo(-9.6, 1.4, -6.2, 0.2);
+  ctx.quadraticCurveTo(-3.2, 1.4, -0.4, 1.6);
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
   ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.5;
+  ctx.lineWidth = far ? 0.56 : 0.52;
   ctx.stroke();
 
-  // 内层亮金覆羽与阵营肩羽
+  // 中层流金次级覆羽（顺翼弧柔和贴合）
   ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.quadraticCurveTo(side * 7.2 * s, -22.2, side * 14.8 * s, -23.4);
-  ctx.quadraticCurveTo(side * 9.0 * s, -17.8, ox, oy + 1.2);
+  ctx.moveTo(-0.4, -0.2);
+  ctx.bezierCurveTo(-5.8, -8.8, -13.0, -12.6, -18.8, -11.4);
+  ctx.quadraticCurveTo(-14.0, -6.4, -10.2, -5.0);
+  ctx.quadraticCurveTo(-11.4, -2.6, -7.2, -2.0);
+  ctx.quadraticCurveTo(-3.6, -0.2, -0.4, 1.0);
   ctx.closePath();
-  ctx.fillStyle = side === -1 ? '#ffe875' : '#ffb838';
+  ctx.fillStyle = far ? f2 : f1;
   ctx.fill();
-  strokeSeg(ctx, ox + side * 0.6, oy - 0.6, ax, ay + 0.6, pal.lit, 1.0);
+
+  // 翼肩阵营色饰羽（高贵且自然标识阵营）
+  ctx.beginPath();
+  ctx.moveTo(-0.2, -0.4);
+  ctx.quadraticCurveTo(-4.8, -6.6, -11.4, -9.4);
+  ctx.quadraticCurveTo(-7.2, -4.6, -0.6, 0.6);
+  ctx.closePath();
+  ctx.fillStyle = far ? pal.mid : pal.lit;
+  ctx.fill();
+
+  // 翼前缘炽白流光羽脊
+  ctx.beginPath();
+  ctx.moveTo(-0.6, -0.6);
+  ctx.quadraticCurveTo(-8.5, -11.8, -21.8, -14.2);
+  ctx.strokeStyle = far ? f1 : f0;
+  ctx.lineWidth = 0.72;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawPhoenixTalon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  goldLit: string,
+  goldMid: string,
+  edge: string,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  // 紧收的小段猛禽羽腿与跗跖
+  poly(ctx, [[-1.0, -1.6], [1.2, -1.4], [1.6, 0.6], [-0.4, 0.8]], goldMid, edge, 0.42);
+  // 三根收束勾弯的实体金色猛禽利爪（前二后一）
+  poly(ctx, [[0.8, 0.2], [3.2, -0.2], [3.6, 1.0], [2.4, 0.7], [0.8, 1.1]], goldLit, edge, 0.36);
+  poly(ctx, [[0.4, 0.6], [2.4, 1.6], [2.0, 2.7], [1.2, 1.8], [-0.2, 1.2]], goldLit, edge, 0.36);
+  poly(ctx, [[-0.2, 0.5], [-1.8, 1.5], [-1.4, 2.5], [-0.6, 1.5], [0.4, 1.0]], goldMid, edge, 0.36);
+  ctx.restore();
 }
 
 function paintPhoenix(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
-  const f1 = opts.dim ? '#e0d2a8' : '#fff59c';
-  const f2 = opts.dim ? '#c29e74' : '#ff9624';
-  const f3 = opts.dim ? '#966858' : '#d6301a';
+  const f0 = opts.dim ? '#f0e8c8' : '#fffce0';
+  const f1 = opts.dim ? '#e0d2a8' : '#ffea6b';
+  const f2 = opts.dim ? '#c29e74' : '#ff8618';
+  const f3 = opts.dim ? '#966858' : '#d42412';
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  const sy = opts.airborne ? 10.2 : 1.0;
-  drawGroundShadow(ctx, 0.8, sy, 11.6, 3.8, opts.airborne ? 0.22 : 0.34);
-
-  // 浴火淡金神光外晕
-  ctx.beginPath();
-  ctx.arc(0, -15.6, 10.5, 0, Math.PI * 2);
-  ctx.fillStyle = opts.dim ? 'rgba(210, 185, 130, 0.16)' : 'rgba(255, 174, 52, 0.22)';
-  ctx.fill();
-
-  // 1. 飘逸三条炽焰凤凰长尾羽（下垂飘舞）
-  for (const [dx, len, col] of [[-2.6, 11.2, f3], [0.0, 13.4, f2], [2.6, 11.2, f3]] as const) {
+  const sy = opts.airborne ? 10.4 : 1.2;
+  drawGroundShadow(ctx, 0.4, sy, 13.8, 4.4, opts.airborne ? 0.24 : 0.36);
+  if (opts.airborne) {
     ctx.beginPath();
-    ctx.moveTo(dx * 0.5, -10.0);
-    ctx.quadraticCurveTo(dx * 2.0, -5.2, dx * 1.4, -10.0 + len);
-    ctx.quadraticCurveTo(dx * 0.4, -5.0, dx * 0.2, -10.0);
-    ctx.closePath();
-    ctx.fillStyle = col;
-    ctx.fill();
-    ctx.strokeStyle = f1;
-    ctx.lineWidth = 0.45;
+    ctx.ellipse(0.4, sy, 12.4, 3.8, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = opts.dim ? 'rgba(210, 175, 110, 0.3)' : 'rgba(255, 152, 36, 0.48)';
+    ctx.lineWidth = 0.85;
     ctx.stroke();
   }
 
-  // 2. 背后左右严格对称的宏伟炽焰神鸟双翼
-  drawPhoenixWing(ctx, pal, m, 1);
-  drawPhoenixWing(ctx, pal, m, -1);
+  // 1. 远侧高扬飞翼（与近翼严格同构！向背上方优雅扬起，完全让开前方凤首与冠羽）
+  drawSoaringPhoenixWing(ctx, pal, m, {
+    ox: 1.6,
+    oy: -16.8,
+    scaleX: 0.86,
+    scaleY: 0.92,
+    rot: 0.72,
+    far: true,
+    f0,
+    f1,
+    f2,
+    f3,
+  });
 
-  // 3. 修长优雅火凤胸躯 + 阵营金纹胸徽 + 金爪
-  const bodyGrad = ctx.createLinearGradient(0, -21, 0, -9);
-  bodyGrad.addColorStop(0, f1);
-  bodyGrad.addColorStop(0.55, f2);
-  bodyGrad.addColorStop(1, f3);
+  // 2. 飘逸超长 S 形流火凤尾翎（三条修长火缎带自尾根顺风卷舞）
+  const drawTailStreamer = (
+    c1x: number,
+    c1y: number,
+    c2x: number,
+    c2y: number,
+    tx: number,
+    ty: number,
+    w: number,
+    col: string,
+  ) => {
+    ctx.beginPath();
+    ctx.moveTo(-6.2, -10.8);
+    ctx.bezierCurveTo(c1x, c1y - w, c2x, c2y - w * 0.65, tx, ty);
+    ctx.bezierCurveTo(c2x + 0.7, c2y + w * 0.8, c1x + 0.7, c1y + w, -5.0, -9.4);
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.fill();
+    ctx.strokeStyle = f0;
+    ctx.lineWidth = 0.4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(tx, ty, 1.0, 0, Math.PI * 2);
+    ctx.fillStyle = f0;
+    ctx.fill();
+  };
+  drawTailStreamer(-12.6, -8.0, -17.6, -13.6, -23.4, -10.4, 1.25, f3);
+  drawTailStreamer(-12.2, -5.6, -18.2, -8.6, -22.6, -3.2, 1.35, f2);
+  drawTailStreamer(-10.2, -4.4, -13.4, -1.6, -17.6, 0.8, 1.1, f1);
+
+  // 3. 远侧紧收金色猛禽利爪
+  drawPhoenixTalon(ctx, 1.4, -9.2, 0.88, m.goldLit, m.goldMid, m.edge);
+
+  // 4. 流线型 3/4 斜飞神鸟凤躯（修长收束、前挺胸脯、后收尾根）
+  const bodyGrad = ctx.createLinearGradient(-6.8, -10.0, 6.8, -18.6);
+  bodyGrad.addColorStop(0, f3);
+  bodyGrad.addColorStop(0.42, f2);
+  bodyGrad.addColorStop(1, f1);
   ctx.beginPath();
-  ctx.ellipse(0.0, -14.6, 3.4, 5.4, 0, 0, Math.PI * 2);
+  ctx.moveTo(-6.8, -10.4);
+  ctx.bezierCurveTo(-3.4, -16.8, 2.2, -18.8, 5.8, -17.4);
+  ctx.bezierCurveTo(8.2, -16.4, 7.6, -12.8, 4.6, -10.8);
+  ctx.bezierCurveTo(1.2, -9.0, -3.2, -9.6, -6.8, -10.4);
+  ctx.closePath();
   ctx.fillStyle = bodyGrad;
   ctx.fill();
   ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.52;
+  ctx.lineWidth = 0.54;
   ctx.stroke();
-  // 胸口阵营宝石纹章
-  poly(ctx, [[0.0, -17.0], [2.0, -14.6], [0.0, -12.2], [-2.0, -14.6]], pal.mid, m.goldLit, 0.5);
-  // 双金爪
-  strokeSeg(ctx, -1.4, -10.0, -2.4, -7.8, m.goldLit, 0.85);
-  strokeSeg(ctx, 1.4, -10.0, 2.4, -7.8, m.goldLit, 0.85);
 
-  // 4. 高昂凤首 + 璀璨三翎黄金凤冠
-  const hx = 0.2;
-  const hy = -21.2;
-  poly(ctx, [[-1.3, -19.6], [1.3, -19.6], [1.5, -17.8], [-1.5, -17.8]], f2);
+  // 优雅贴合胸线的阵营色凤胸饰羽（弧形羽毛纹，非方块贴片）
   ctx.beginPath();
-  ctx.arc(hx, hy, 2.2, 0, Math.PI * 2);
+  ctx.moveTo(1.4, -16.8);
+  ctx.quadraticCurveTo(5.8, -16.6, 6.2, -13.2);
+  ctx.quadraticCurveTo(3.2, -11.4, 0.2, -13.0);
+  ctx.quadraticCurveTo(1.4, -14.8, 1.4, -16.8);
+  ctx.closePath();
+  ctx.fillStyle = pal.mid;
+  ctx.fill();
+  ctx.strokeStyle = f1;
+  ctx.lineWidth = 0.45;
+  ctx.stroke();
+  poly(ctx, [[2.2, -16.0], [5.2, -15.4], [3.6, -13.0]], pal.lit);
+
+  // 近侧立体金色猛禽利爪（从腹下羽毛收束探出）
+  drawPhoenixTalon(ctx, -1.0, -8.8, 1.0, m.goldLit, m.goldMid, m.edge);
+
+  // 5. 纤细修长的 S 形神鸟优雅长颈（收细至 1.6~2.1 宽，彻底告别粗鹅颈！）
+  ctx.beginPath();
+  ctx.moveTo(4.0, -17.2);
+  ctx.bezierCurveTo(4.4, -20.8, 7.6, -23.4, 9.8, -24.4);
+  ctx.lineTo(10.8, -23.0);
+  ctx.bezierCurveTo(8.8, -21.4, 6.8, -19.0, 6.2, -15.6);
+  ctx.closePath();
   ctx.fillStyle = f1;
   ctx.fill();
   ctx.strokeStyle = m.edge;
   ctx.lineWidth = 0.48;
   ctx.stroke();
-  // 锐利金喙与三根飘逸冠羽
-  poly(ctx, [[hx + 1.4, hy - 0.6], [hx + 4.4, hy + 0.2], [hx + 1.4, hy + 0.9]], m.goldLit, m.edge, 0.42);
-  strokeSeg(ctx, hx - 0.8, hy - 2.0, hx - 4.0, hy - 5.2, f2, 1.15);
-  strokeSeg(ctx, hx, hy - 2.2, hx - 1.2, hy - 6.4, f1, 1.15);
-  strokeSeg(ctx, hx + 0.8, hy - 2.0, hx + 2.2, hy - 5.6, f3, 1.05);
+
+  // 6. 俊逸锐利的猛禽凤首 + 弧形流火长凤冠（迎风顺掠的火焰长翎，极帅！）
+  // 流线后掠的三道火焰凤冠翎（先画于头后缘）
+  ctx.beginPath();
+  ctx.moveTo(9.4, -25.4);
+  ctx.bezierCurveTo(6.4, -29.2, 2.2, -30.4, -1.8, -28.8);
+  ctx.quadraticCurveTo(2.4, -27.8, 8.2, -24.2);
+  ctx.closePath();
+  ctx.fillStyle = f3;
+  ctx.fill();
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 0.36;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(10.0, -25.4);
+  ctx.bezierCurveTo(7.4, -28.4, 4.0, -29.0, 1.0, -27.4);
+  ctx.quadraticCurveTo(4.4, -26.8, 9.0, -24.4);
+  ctx.closePath();
+  ctx.fillStyle = f1;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(9.0, -24.6);
+  ctx.quadraticCurveTo(5.4, -26.2, 2.6, -25.2);
+  ctx.quadraticCurveTo(5.6, -24.6, 8.6, -23.6);
+  ctx.closePath();
+  ctx.fillStyle = f2;
+  ctx.fill();
+
+  // 精致流线猛禽凤首（棱角眉脊 + 弯钩金喙）
+  ctx.beginPath();
+  ctx.moveTo(8.4, -24.2);
+  ctx.quadraticCurveTo(9.4, -26.2, 12.2, -25.6);
+  ctx.lineTo(13.2, -24.2);
+  ctx.quadraticCurveTo(11.6, -22.6, 9.2, -22.8);
+  ctx.closePath();
+  ctx.fillStyle = f0;
+  ctx.fill();
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 0.44;
+  ctx.stroke();
+  // 锋利下弯黄金鹰喙
+  ctx.beginPath();
+  ctx.moveTo(12.2, -25.2);
+  ctx.quadraticCurveTo(15.2, -24.6, 16.4, -22.6);
+  ctx.quadraticCurveTo(14.4, -23.0, 12.2, -23.2);
+  ctx.closePath();
+  ctx.fillStyle = m.goldLit;
+  ctx.fill();
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 0.4;
+  ctx.stroke();
+  // 凌厉火凤凤目（深红眼线 + 炽金瞳孔）
+  poly(ctx, [[10.2, -24.8], [12.0, -24.5], [11.0, -23.9]], '#b81d0e');
+  ctx.fillStyle = f0;
+  ctx.fillRect(10.8, -24.6, 0.65, 0.42);
+
+  // 7. 近侧宏大斜掠主飞翼（与远翼严格同构，舒展大弧线 + 5 根流线弯曲飞羽！）
+  drawSoaringPhoenixWing(ctx, pal, m, {
+    ox: -0.2,
+    oy: -15.2,
+    scaleX: 1.05,
+    scaleY: 1.05,
+    rot: 0.08,
+    far: false,
+    f0,
+    f1,
+    f2,
+    f3,
+  });
+
+  // 8. 飞掠轨迹散落的炽金余烬火星
+  ctx.fillStyle = f0;
+  for (const [ex, ey, er] of [[-18.6, -27.2, 0.72], [-22.4, -14.2, 0.62], [11.2, -32.6, 0.68], [-9.4, -3.2, 0.58]] as const) {
+    ctx.beginPath();
+    ctx.arc(ex, ey, er, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.restore();
 }
 
 /* =========================================================================
    12. 刺客大师（assassin-master · 430 金 · 时代 4 英雄 · 收割 / 隐匿）
-   暗影宗师英雄：黑银叠层刺客大衣 + 双尾飘飞阵营围巾 + 银金半面具兜帽 + 双持寒光月牙影刃
+   极具动感的低伏影袭宗师英雄（彻底告别呆立 A 字姿势！）：
+   极低前倾冲刺伏击姿 + 蹬地急掠双腿与暗影残影气浪 + 狂风横卷双尾猩红长围巾 + 低压银面兜帽 + 前手弧光月牙斩刃 + 后手反握影匕
    ========================================================================= */
 function paintAssassinMaster(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getEra2FantasyMat(opts.dim);
-  const bladeGlow = opts.dim ? '#b6cdd6' : '#aef2ff';
+  const bladeGlow = opts.dim ? '#b6cdd6' : '#8ef4ff';
+  const shadowWisp = opts.dim ? 'rgba(95, 115, 130, 0.28)' : 'rgba(62, 198, 232, 0.30)';
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 1.2, 0.8, 7.6, 2.6, 0.32);
+  drawGroundShadow(ctx, -0.4, 1.0, 10.6, 3.0, 0.34);
 
-  // 脚下暗影雾环（呼应隐匿英雄气质）
+  // 1. 疾影步暗影残影气浪（拖曳于身后，烘托英雄级隐匿疾袭速度感！）
   ctx.beginPath();
-  ctx.ellipse(0.4, 0.6, 8.2, 2.5, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = opts.dim ? 'rgba(95, 110, 125, 0.45)' : 'rgba(130, 175, 225, 0.58)';
-  ctx.lineWidth = 0.8;
-  ctx.stroke();
+  ctx.moveTo(-2.0, -14.0);
+  ctx.quadraticCurveTo(-12.0, -13.6, -18.8, -8.8);
+  ctx.quadraticCurveTo(-13.2, -7.6, -16.8, -3.8);
+  ctx.quadraticCurveTo(-8.8, -5.6, -1.6, -7.8);
+  ctx.closePath();
+  ctx.fillStyle = shadowWisp;
+  ctx.fill();
 
-  // 双尾飞扬阵营长围巾（比普通刺客更飘逸修长！）
+  // 2. 迎风水平狂卷的英雄阵营双尾长围巾与撕裂暗影披风
   ctx.beginPath();
-  ctx.moveTo(-1.0, -17.2);
-  ctx.quadraticCurveTo(-7.2, -20.2, -13.2, -16.4);
-  ctx.quadraticCurveTo(-9.8, -14.8, -12.0, -12.4);
-  ctx.quadraticCurveTo(-6.6, -14.4, -1.2, -14.6);
+  ctx.moveTo(2.4, -15.4);
+  ctx.quadraticCurveTo(-6.2, -18.6, -16.8, -15.4);
+  ctx.quadraticCurveTo(-12.2, -13.4, -15.4, -10.8);
+  ctx.quadraticCurveTo(-6.6, -12.8, 0.6, -12.6);
   ctx.closePath();
   ctx.fillStyle = pal.mid;
   ctx.fill();
   ctx.strokeStyle = m.goldLit;
-  ctx.lineWidth = 0.48;
+  ctx.lineWidth = 0.5;
+  ctx.stroke();
+  // 围巾亮面折带
+  ctx.beginPath();
+  ctx.moveTo(1.8, -15.0);
+  ctx.quadraticCurveTo(-5.8, -17.4, -13.6, -15.0);
+  ctx.strokeStyle = pal.lit;
+  ctx.lineWidth = 0.9;
   ctx.stroke();
 
-  // 疾掠双腿（实心连至风衣下摆 -10.4）
-  poly(ctx, [[-2.6, -10.4], [-0.4, -10.4], [-5.2, -0.4], [-6.8, -0.8]], m.ironDark, m.edge, 0.54);
-  poly(ctx, [[0.2, -10.2], [2.6, -10.0], [5.4, -0.2], [3.2, -0.2]], m.steelShade, m.edge, 0.54);
+  // 3. 爆发蹬地急掠双腿（后腿大力向后蹬伸、前膝深屈蓄势前冲！）
+  // 后蹬腿
+  poly(ctx, [[-3.6, -9.8], [-1.0, -9.2], [-6.8, -4.4], [-11.2, -1.2], [-12.6, -2.4], [-8.4, -6.2]], m.ironDark, m.edge, 0.54);
+  // 前弓步深屈腿
+  poly(ctx, [[-0.6, -9.6], [2.4, -9.0], [5.8, -5.4], [5.4, 0.2], [2.8, 0.2], [3.0, -4.8], [-0.4, -6.8]], m.steelShade, m.edge, 0.54);
+  poly(ctx, [[3.4, -5.8], [5.8, -5.4], [5.2, -3.2], [3.0, -3.8]], m.goldLit);
 
-  // 黑银鎏金长摆大衣与修身胸铠
-  const lean = 1.4;
-  poly(ctx, [[-3.4, -10.8], [3.2, -10.4], [4.2, -4.4], [-4.6, -5.0]], '#1b1e24', m.goldMid, 0.52);
-  poly(ctx, [[-3.0 + lean, -17.2], [3.0 + lean, -16.6], [2.8, -9.8], [-3.0, -10.0]], '#22262e', m.edge, 0.58);
-  poly(ctx, [[-2.6 + lean, -16.8], [0.4 + lean, -16.6], [0.2, -10.0], [-2.7, -10.1]], m.steelShade);
-  poly(ctx, [[-2.8, -10.8], [2.8, -10.5], [2.8, -9.4], [-2.8, -9.7]], pal.lit);
-  // 鎏金对称轻肩甲
-  poly(ctx, [[-4.0 + lean, -17.2], [-1.2 + lean, -17.4], [-1.4 + lean, -15.0], [-4.0 + lean, -15.2]], m.steelLit, m.goldLit, 0.46);
-  poly(ctx, [[1.2 + lean, -17.0], [4.0 + lean, -16.6], [3.8 + lean, -14.6], [1.2 + lean, -14.8]], m.steelMid, m.goldLit, 0.46);
-
-  // 实心高领 + 银金半面具刺客宗师尖兜帽 + 寒冰双目
-  const hx = lean + 0.5;
-  const hy = -19.2;
-  drawFaceNeck(ctx, m, hx, hy);
-  poly(ctx, [[hx - 1.8, hy - 0.2], [hx + 1.8, hy - 0.2], [hx + 1.5, hy + 2.0], [hx - 1.5, hy + 2.0]], m.steelLit, m.edge, 0.44);
+  // 4. 向前飞扬的暗金风衣燕尾下摆 + 极低前倾冲刺胸甲
+  poly(ctx, [[-4.2, -10.2], [1.4, -9.2], [-3.2, -4.4], [-10.6, -6.4]], '#181b21', m.goldMid, 0.52);
   poly(ctx, [
-    [hx - 2.8, hy + 0.8], [hx - 2.6, hy - 2.8], [hx + 0.3, hy - 4.0], [hx + 2.4, hy - 1.8], [hx + 2.0, hy - 0.4], [hx - 1.2, hy - 0.6],
-  ], '#1b1e24', m.goldLit, 0.52);
-  ctx.fillStyle = bladeGlow;
-  ctx.fillRect(hx - 0.6, hy - 0.4, 0.8, 0.5);
-  ctx.fillRect(hx + 0.6, hy - 0.4, 0.8, 0.5);
+    [-2.4, -13.4], [4.6, -15.6], [6.4, -11.6], [1.2, -8.4], [-3.2, -9.4],
+  ], '#222730', m.edge, 0.58);
+  poly(ctx, [[-1.8, -13.0], [4.2, -15.0], [4.4, -12.2], [-1.6, -10.2]], m.steelShade);
+  // 阵营斜挎战带与金扣
+  poly(ctx, [[-2.4, -10.4], [2.8, -9.2], [2.4, -8.0], [-2.8, -9.2]], pal.lit);
+  // 流线锐利鎏金轻肩铠
+  poly(ctx, [[-0.6, -15.2], [3.6, -16.6], [4.4, -14.2], [0.2, -13.0]], m.steelLit, m.goldLit, 0.48);
 
-  // 双臂交叉反握寒光月牙影刃（长刃流光）
-  poly(ctx, [[1.8 + lean, -15.8], [3.4 + lean, -15.2], [6.4, -13.0], [5.2, -11.8]], m.steelMid, m.edge, 0.48);
-  poly(ctx, [[5.4, -12.8], [14.4, -17.6], [12.4, -14.4], [5.8, -11.6]], bladeGlow, m.edge, 0.48);
-  poly(ctx, [[-3.0 + lean, -15.4], [-1.4 + lean, -15.2], [-4.8, -11.8], [-6.0, -12.8]], m.steelShade, m.edge, 0.48);
-  poly(ctx, [[-5.2, -12.6], [-13.4, -9.2], [-10.8, -7.8], [-4.6, -11.4]], bladeGlow, m.edge, 0.48);
+  // 5. 后臂向后反握寒光影匕（蓄力待发）
+  poly(ctx, [[-1.6, -12.6], [0.2, -12.2], [-4.8, -9.6], [-6.0, -10.8]], m.steelShade, m.edge, 0.46);
+  poly(ctx, [[-5.2, -10.6], [-12.8, -7.8], [-10.2, -6.4], [-4.4, -9.4]], bladeGlow, m.edge, 0.46);
+
+  // 6. 低伏压低的深尖兜帽 + 银面幻影面罩 + 凌厉寒芒双目
+  const hx = 5.4;
+  const hy = -16.6;
+  poly(ctx, [[hx - 1.6, hy + 1.2], [hx + 1.0, hy + 1.4], [hx + 0.6, hy + 2.8], [hx - 2.0, hy + 2.2]], '#181b21');
+  poly(ctx, [[hx - 1.6, hy - 0.6], [hx + 1.9, hy - 0.6], [hx + 1.6, hy + 1.8], [hx - 1.4, hy + 1.8]], m.steelLit, m.edge, 0.44);
+  poly(ctx, [
+    [hx - 3.0, hy + 0.6], [hx - 2.6, hy - 2.8], [hx + 0.4, hy - 3.8],
+    [hx + 2.6, hy - 1.6], [hx + 2.2, hy - 0.2], [hx - 0.8, hy - 0.6],
+  ], '#181b21', m.goldLit, 0.54);
+  // 寒冰发光眼锋
+  ctx.fillStyle = bladeGlow;
+  ctx.fillRect(hx + 0.1, hy - 0.3, 1.3, 0.55);
+
+  // 7. 前臂低掠前斩的弧形月牙影刃 + 耀眼半月青银斩击刀光！
+  poly(ctx, [[3.4, -14.0], [5.2, -13.2], [8.8, -10.6], [7.2, -9.4]], m.steelLit, m.edge, 0.48);
+  // 斩击残影月弧刀光
+  ctx.beginPath();
+  ctx.moveTo(8.2, -17.6);
+  ctx.quadraticCurveTo(18.6, -15.8, 17.8, -6.8);
+  ctx.quadraticCurveTo(16.2, -13.6, 8.2, -15.4);
+  ctx.closePath();
+  ctx.fillStyle = opts.dim ? 'rgba(182, 205, 214, 0.42)' : 'rgba(142, 244, 255, 0.56)';
+  ctx.fill();
+  // 寒光长弯月牙影刃本体
+  poly(ctx, [[7.4, -10.8], [16.8, -14.8], [14.8, -11.4], [7.8, -9.4]], bladeGlow, m.edge, 0.5);
+  strokeSeg(ctx, 8.0, -10.4, 15.8, -14.0, '#ffffff', 0.6);
 
   ctx.restore();
 }
