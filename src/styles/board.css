@@ -194,9 +194,99 @@
   cursor: pointer;
 }
 
-.board.has-board-canvas > :not(.angled-board, .combat-cues) {
+
+/*
+ * 画布模式之下，只有这几样东西允许留在棋盘上。
+ * `.board-compass` 是指北针（2026-12-07 加的）——**忘了加进这个列表就会
+ * 被 `display:none` 吃掉**，而且看起来像"根本没生效"。
+ */
+.board.has-board-canvas > :not(.angled-board, .combat-cues, .board-compass) {
   display: none;
 }
+
+/* ── 指北针（2026-12-07）──────────────────────────────────────────
+ *
+ * 用户要求：「在地图左边搞个那些地图常见的箭头随着地图旋转指向北方。」
+ *
+ * 贴在棋盘左侧、靠竖直居中。**`pointer-events: none`**：它只是指示，
+ * 不能挡住棋盘的点击（棋盘整块是可点的，挡一下会让人以为点歪了）。
+ */
+.board-compass {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  margin-top: -20px;
+  pointer-events: none;
+  z-index: 3;
+  /* 半透明深底 + 细边，压在浅色地形上也看得清 */
+  background: color-mix(in srgb, var(--bg-2) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 22%);
+  backdrop-filter: blur(2px);
+}
+
+/* 转的就是这一层：指针和字母一起转，N 永远指向真北 */
+.board-compass-rose {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  /* 转动跟手，但不要有拖尾——这是个读数，不是动画 */
+  transition: transform 0.12s linear;
+}
+
+/*
+ * 指针：一个朝上的三角。用 `clip-path` 而不是 border 三角，
+ * 因为要在里面留一格深色"尾部"，看得出它的朝向。
+ */
+.board-compass-needle {
+  position: absolute;
+  left: 50%;
+  top: 5px;
+  width: 6px;
+  height: 16px;
+  margin-left: -3px;
+  background: linear-gradient(
+    to bottom,
+    var(--danger, #d4553f) 0 58%,
+    color-mix(in srgb, var(--text-2) 60%, transparent) 58% 100%
+  );
+  clip-path: polygon(50% 0, 100% 62%, 50% 100%, 0 62%);
+}
+
+/* 字母 N 贴在指针正下方，跟着一起转 */
+.board-compass-n {
+  position: absolute;
+  left: 50%;
+  top: 23px;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-2);
+  letter-spacing: 0.02em;
+}
+
+/* 棋盘太小时（手机竖屏）藏掉，40px 的圆会盖住棋格 */
+@media (max-width: 640px) {
+  .board-compass {
+    width: 32px;
+    height: 32px;
+    margin-top: -16px;
+    left: 4px;
+  }
+  .board-compass-needle {
+    top: 4px;
+    height: 13px;
+  }
+  .board-compass-n {
+    top: 18px;
+    font-size: 9px;
+  }
+}
+
 
 .angled-board {
   position: absolute;

@@ -96,6 +96,7 @@ import { sampleTerrainElevation, terrainElevation } from '../src/ui/terrain-elev
 import { mountainCrests } from '../src/ui/mountain-crest.ts';
 import { createBoardTactics } from '../src/ui/board-tactics.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
+import { compassDeg } from '../src/ui/board.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
 import { hasStarRows, starRows } from '../src/ui/star-panel.ts';
 import { starLayout } from '../src/ui/star-layout.ts';
@@ -12386,6 +12387,39 @@ check('正俯视正交投影：矩形格宽一致，深度和地势不改变平�
   assert.deepEqual(p(8, 40, 46), [m.w, m.h, 1]);
   assert.deepEqual(p(2, 3, 0), p(2, 3, 35));
   assert.equal(m.w / 8, m.h / 40);
+  /*
+   * ★ 指北针的转角（2026-12-07 加的功能）
+   *
+   * 用户要求：「在地图左边搞个那些地图常见的箭头随着地图旋转指向北方。」
+   *
+   * **这条不是测我自己的公式**——它用真投影 `projectRaw` 把世界北方向
+   * 投到屏幕上，再和 `compassDeg` 的结果比。两边都写错才可能"通过"，
+   * 所以它钉得住符号。
+   */
+  assert.equal(compassDeg(0), 0, 'yaw=0 时指针朝上（相机在正南看北）');
+  assert.equal(compassDeg(Math.PI / 2), 90, 'yaw=90° 时指针指向右');
+  assert.equal(compassDeg(Math.PI), 180, 'yaw=180° 时指针指向下');
+  assert.equal(compassDeg((3 * Math.PI) / 2), 270, 'yaw=270° 时指针指向左');
+  assert.equal(compassDeg(-Math.PI / 2), 270, '负角度要归一到 0~360');
+
+  /*
+   * 用真投影核对：世界"北"= −y 方向，投到屏幕上应该指向 `compassDeg` 那个角。
+   * 屏幕方向角规定：0°=右、90°=下（canvas 的写法，和 CSS 的 0°=上差 90°）。
+   */
+  for (const yaw of [0, Math.PI / 4, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    /* 世界北：从 (cx,cy) 走到 (cx, cy-1)，只看方向 */
+    const [rx, ry] = projectRaw(0, -1, 0, 0, 0, cosY, sinY, 1, 0.1, Infinity);
+    /* 屏幕坐标 (rx, ry)；canvas 角度 0=右 90=下 */
+    const canvasDeg = ((Math.atan2(ry, rx) * 180) / Math.PI + 360) % 360;
+    /* CSS 角度 0=上，等于 canvas 的 -90；所以 cssDeg = canvasDeg + 90 */
+    const cssDeg = (canvasDeg + 90) % 360;
+    const expect = compassDeg(yaw);
+    const diff = Math.min(Math.abs(cssDeg - expect), 360 - Math.abs(cssDeg - expect));
+    assert.ok(diff < 0.01, `yaw=${((yaw * 180) / Math.PI).toFixed(0)}° 时指北针该转 ${expect}°，投影算出来是 ${cssDeg}°`);
+  }
+
   assert.equal(angledCenterCellWidth(m), m.w / 8);
 });
 

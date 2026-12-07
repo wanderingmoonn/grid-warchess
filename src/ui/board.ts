@@ -174,6 +174,71 @@ let angledFactory: typeof createAngledBoard | undefined;
 let angledLoad: Promise<void> | undefined;
 let canvasUnavailable = false;
 
+/**
+ * ── 指北针（2026-12-07，用户提的）──────────────────────────────────
+ *
+ * 用户原话：「我们来给本体做一个小功能，就是指南针（指北针），刚才讨论的时候
+ * 涉及了东南西北，但是这只有在正视图时才能分辨，俯视图可以旋转的时候就乱了，
+ * 在地图左边搞个那些地图常见的箭头随着地图旋转指向北方。」
+ *
+ * ── 北在屏幕上朝哪（推导过，别凭感觉改）───────────────────────────
+ *
+ * `angled-camera.ts` 的 `projectRaw`：
+ *
+ *     rx = (dx·cosY − dy·sinY)     // 屏幕 x
+ *     ry = (dx·sinY + dy·cosY)     // 影响屏幕纵向
+ *
+ * 世界"北"是 **−y 方向**（`dx=0, dy=−1`），代进去得屏幕方向 `(sinY, −cosY)`。
+ *
+ *   | yaw | 北指向 |
+ *   |---|---|
+ *   | 0° | 屏幕正上 ✅（相机在正南看北，符合直觉）|
+ *   | 45° | 右上 |
+ *   | 90° | 右 |
+ *   | 180° | 下 |
+ *
+ * 所以**指针的 CSS 旋转角就等于 `camera.yaw`**（`rotate(0)` 时指针朝上）。
+ * 正俯视时 `yaw` 固定 0，指针朝上——那时地图本来就不转，是对的。
+ *
+ * 只在斜视（`topDown === false`）时显示：正视图（斜俯视）才需要它，
+ * 2D 平面视图没有旋转，加了反而是噪音。
+ */
+/**
+ * 相机水平角 → 指北针该转多少度（CSS `rotate()` 的角度，0 = 指针朝上）。
+ *
+ * **抽成导出函数是为了能单测**：jsdom 造不出 canvas，指针画不出来，
+ * 但"转多少度"是这个功能里唯一会算错的地方，必须能钉住。
+ *
+ * 结论就是 `yaw` 本身（弧度转角度）——推导见上面 `updateCompass` 的注释。
+ * 写成函数而不是内联，是怕以后有人"顺手"加个负号。
+ */
+export function compassDeg(yaw: number): number {
+  const deg = (yaw * 180) / Math.PI;
+  return ((deg % 360) + 360) % 360;
+}
+
+function updateCompass(board: HTMLElement, camera: AngledCamera): void {
+  let el = board.querySelector<HTMLElement>('.board-compass');
+  if (camera.topDown) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = board.ownerDocument.createElement('div');
+    el.className = 'board-compass';
+    el.setAttribute('aria-hidden', 'true');
+    /*
+     * 结构：外圈 + 指针 + 字母 N。
+     * 指针和字母**一起转**——只转指针的话，"N"会留在原地，
+     * 指针转到哪都看不出哪边是北。
+     */
+    el.innerHTML = '<div class="board-compass-rose"><span class="board-compass-n">N</span><i class="board-compass-needle"></i></div>';
+    board.append(el);
+  }
+  const rose = el.querySelector<HTMLElement>('.board-compass-rose');
+  if (rose) rose.style.transform = `rotate(${compassDeg(camera.yaw).toFixed(2)}deg)`;
+}
+
 /** 同一个画布支持正俯视和斜俯视投影。 */
 export function renderActiveBoard(
   board: HTMLElement,
@@ -226,6 +291,7 @@ export function renderActiveBoard(
       board.classList.toggle('big', grid.w * grid.h >= 1024);
       board.classList.toggle('blackout', view.terrainHidden);
       renderer.draw(view, ui, camera, terrainRelief ?? null);
+      updateCompass(board, camera);
       return;
     }
   }
