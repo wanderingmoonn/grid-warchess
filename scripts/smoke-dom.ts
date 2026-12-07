@@ -96,7 +96,7 @@ import { sampleTerrainElevation, terrainElevation } from '../src/ui/terrain-elev
 import { mountainCrests } from '../src/ui/mountain-crest.ts';
 import { createBoardTactics } from '../src/ui/board-tactics.ts';
 import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
-import { compassDeg } from '../src/ui/board.ts';
+import { compassDeg, updateCompass as updateCompassForTest } from '../src/ui/board.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
 import { hasStarRows, starRows } from '../src/ui/star-panel.ts';
 import { starLayout } from '../src/ui/star-layout.ts';
@@ -12379,6 +12379,69 @@ check('战术提示共用玩家视图的寻路结果，换视图后重新计算'
   assert.equal(tactics(secondView, moved, 'moon'), null);
 });
 
+check('指北针：转视角时立刻刷新（不是等点地图才更新）', () => {
+  /*
+   * ★ **转视角必须刷新指北针**（2026-12-07 用户报的）
+   *
+   * 用户原话：「指北针不会跟着旋转，旋转结束后只有在点击地图的时候才更新方向，
+   * 应该是更新时间有误。」
+   *
+   * 根因：旋转走 `setAngledBoardCamera`，它**不经过 `renderActiveBoard`**，
+   * 而指南针原来只在那边更新。这条用例钉的是**入口覆盖**。
+   *
+   * jsdom 没有 canvas，验不了"画出来的样子"，但能验"刷新函数改到了 DOM"。
+   */
+  /*
+   * 用 `window.document` 而不是全局 `document`：
+   * 这个套件的其余部分跑在 node 环境里（没有全局 document），
+   * jsdom 只在 `window` 上。用错了会报 "document is not defined"。
+   */
+  const host = window.document.createElement('div');
+  host.className = 'board has-board-canvas';
+  window.document.body.append(host);
+  try {
+    /* 斜视、yaw=0：应该挂上圆盘，指针朝上 */
+    updateCompassForTest(host, { ...DEFAULT_ANGLED_CAMERA, yaw: 0, topDown: false });
+    const rose = host.querySelector<HTMLElement>('.board-compass-rose');
+    assert.ok(rose, '斜视时该挂上指北针');
+    assert.ok(rose!.style.transform.includes('rotate(0'), `yaw=0 时指针该朝上，实际 ${rose!.style.transform}`);
+    /* 只改相机、不点地图：指针就得跟过去 */
+    updateCompassForTest(host, { ...DEFAULT_ANGLED_CAMERA, yaw: Math.PI / 2, topDown: false });
+    assert.ok(
+      host.querySelector<HTMLElement>('.board-compass-rose')!.style.transform.includes('rotate(90'),
+      '转 90° 之后指针该转到 90°（不能等下一帧渲染）',
+    );
+    /* 切回正俯视：圆盘该被移除 */
+    updateCompassForTest(host, { ...TOP_DOWN_CAMERA, yaw: 0, topDown: true });
+    assert.equal(host.querySelector('.board-compass'), null, '正俯视时不该有指北针');
+  } finally {
+    host.remove();
+  }
+
+  /*
+   * ── 源码断言：**每个能改相机的入口都要刷新指北针** ──────────────
+   *
+   * 上面那段只能验"刷新函数本身好使"，验不到"旋转时有没有调它"——
+   * 我试过把调用删掉，上面那段照样绿。而用户报的 bug 恰恰就在**调用**上
+   * （旋转走 `setAngledBoardCamera`，绕过了 `renderActiveBoard`）。
+   *
+   * jsdom 里 `angledBoards` 造不出来（要真 canvas），没法真调，
+   * 所以退回源码断言：这三个函数体里必须出现 `updateCompass`。
+   * 这在这个套件里是有先例的（`main.ts` 的护栏也这么写）。
+   */
+  const boardSrc = readFileSync(new URL('../src/ui/board.ts', import.meta.url), 'utf8');
+  for (const fnName of ['renderActiveBoard', 'setAngledBoardCamera', 'resetAngledBoardCamera']) {
+    const start = boardSrc.indexOf(`export function ${fnName}(`);
+    assert.ok(start >= 0, `找不到 ${fnName}`);
+    /* 函数体到下一个同缩进的 `}` 为止——够用了，这几个函数都很短 */
+    const body = boardSrc.slice(start, boardSrc.indexOf('\n}', start) + 2);
+    assert.ok(
+      body.includes('updateCompass('),
+      `${fnName} 里必须调 updateCompass：能改相机的地方都要刷新指北针，漏一个就是"转完不跟手"`,
+    );
+  }
+});
+
 check('正俯视正交投影：矩形格宽一致，深度和地势不改变平面坐标', () => {
   const m = computePerspectiveMetrics(8, 40, TOP_DOWN_CAMERA);
   const p = (x: number, y: number, z: number) =>
@@ -12401,6 +12464,8 @@ check('正俯视正交投影：矩形格宽一致，深度和地势不改变平�
   assert.equal(compassDeg(Math.PI), 180, 'yaw=180° 时指针指向下');
   assert.equal(compassDeg((3 * Math.PI) / 2), 270, 'yaw=270° 时指针指向左');
   assert.equal(compassDeg(-Math.PI / 2), 270, '负角度要归一到 0~360');
+
+
 
   /*
    * 用真投影核对：世界"北"= −y 方向，投到屏幕上应该指向 `compassDeg` 那个角。

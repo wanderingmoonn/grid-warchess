@@ -217,7 +217,7 @@ export function compassDeg(yaw: number): number {
   return ((deg % 360) + 360) % 360;
 }
 
-function updateCompass(board: HTMLElement, camera: AngledCamera): void {
+export function updateCompass(board: HTMLElement, camera: AngledCamera): void {
   let el = board.querySelector<HTMLElement>('.board-compass');
   if (camera.topDown) {
     el?.remove();
@@ -316,11 +316,30 @@ export function setAngledBoardCamera(
   board: HTMLElement,
   camera: Partial<AngledCamera>,
 ): AngledCamera | null {
-  return angledBoards.get(board)?.setCamera(camera) ?? null;
+  const next = angledBoards.get(board)?.setCamera(camera) ?? null;
+  /*
+   * ⚠️ **旋转视角不走 `renderActiveBoard`**（2026-12-07 用户报的）。
+   *
+   * 用户原话：「指北针不会跟着旋转，旋转结束后只有在点击地图的时候才更新方向，
+   * 应该是更新时间有误。」
+   *
+   * 完全正确。`setCamera` 是**单独一条路**：它改相机、让画布重绘，
+   * 但**不经过 `renderActiveBoard`**。而指南针原来只在那边更新，
+   * 于是"转完不跟手，点了地图（那才走完整渲染）才跳一下"。
+   *
+   * 所以凡是"能改相机"的入口，都得顺手刷新一次指南针。
+   * 现在有三处：`renderActiveBoard`、这里、`resetAngledBoardCamera`。
+   * 新增入口时别忘了——漏掉的表现就是"某个操作之后方向不对"。
+   */
+  if (next) updateCompass(board, next);
+  return next;
 }
 
 export function resetAngledBoardCamera(board: HTMLElement): AngledCamera | null {
-  return angledBoards.get(board)?.resetCamera() ?? null;
+  const next = angledBoards.get(board)?.resetCamera() ?? null;
+  /* 复位也会改相机——同 `setAngledBoardCamera` 的理由，必须一起刷 */
+  if (next) updateCompass(board, next);
+  return next;
 }
 
 export function isDefaultAngledCamera(board: HTMLElement): boolean {
