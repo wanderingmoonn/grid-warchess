@@ -2025,7 +2025,30 @@ export function openSetupPanel(
          */
         const mapW = (cols - 1) * step + nodeW;
         const mapH = rowSpan * (rowH + gapY) + rowH;
-        return `<div class="chapter-map" style="--cols:${cols};width:${mapW}px;height:${mapH}px">
+        /*
+         * ── 外面多包一层 `.chapter-scroll`（2026-12-07，用户报的）────────
+         *
+         * 用户原话：「没法直接在路线图上看到 3-1，我怀疑是超出视野外没有滑动条
+         * 导致的。」说得对。
+         *
+         * 原来只有 `.chapter-map` 一层，它同时干两件事：
+         *   ① 内容舞台（宽 892px，为了让第 6 列排得下）；
+         *   ② 滚动容器（`overflow-x: auto`）。
+         *
+         * **一个盒子干不了这两件事。** `overflow-x: auto` 要生效，前提是盒子
+         * 自己被父容器限制住；可它的宽度是 inline 写死的 892px，
+         * 于是它永远 892px、永远"装得下自己"——滚动条永远不会出现，
+         * 结果就是整个盒子撑破面板、右边那几列被父容器的 `overflow: hidden`
+         * 裁掉。**玩家看不到第 3 章，也看不到滚动条。**
+         *
+         * 现在拆成两层，各干一件事：
+         *   · `.chapter-scroll`（外层，宽 100%）负责滚动；
+         *   · `.chapter-map`（内层，inline 892px）只负责摆。
+         *
+         * 样式见 `styles/overrides.css` 的 `.chapter-scroll`。
+         */
+        return `<div class="chapter-scroll">
+        <div class="chapter-map" style="--cols:${cols};width:${mapW}px;height:${mapH}px">
           <div class="chapter-wires" aria-hidden="true">${wires}</div>
           ${nodes
             .map((n) => {
@@ -2044,7 +2067,7 @@ export function openSetupPanel(
               </div>`;
             })
             .join('')}
-        </div>`;
+        </div></div>`;
       };
 
       /** 支线按 `chapter` 分卷；没写 chapter 的归到「其他」 */

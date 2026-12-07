@@ -11626,6 +11626,38 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
     assert.equal(at.get('两座城')?.col, 4 * STEP, '「两座城」该在第 4 列（528px）');
     assert.equal(at.get('两座城')?.top, 72, '「两座城」居中');
 
+    /*
+     * ★ 外层滚动容器（2026-12-07）：`.chapter-scroll > .chapter-map`。
+     *
+     * 用户报「路线图上看不到 3-1，怀疑没有滑动条」。根因是 `.chapter-map`
+     * 一层同时当"内容舞台"（inline 892px）和"滚动容器"——滚动永远不生效。
+     * 拆成两层之后，**这两层缺一不可**：
+     *   · 没有 `.chapter-scroll` → 宽盒子撑破面板，右边几列被裁掉；
+     *   · 没有内层固定宽度 → 格位绝对定位失去参照，全挤在一起。
+     */
+    const mapEl = map as HTMLElement;
+    const scrollBox = mapEl.parentElement;
+    assert.equal(
+      scrollBox?.className,
+      'chapter-scroll',
+      `.chapter-map 外面该包一层 .chapter-scroll（现在外层是「${scrollBox?.className}」）`,
+    );
+    /*
+     * ★ 第 3 章第 1 关在**第 6 列**，容器要够宽（2026-12-07）。
+     *
+     * 用户报：「没法直接在路线图上看到 3-1，我怀疑是超出视野外没有滑动条导致的。」
+     *
+     * 这里能验的只有**宽度算得对不对**（`--step` 132 × 6 + 100 = 892）。
+     * "有没有滚动条"是浏览器布局行为，jsdom 量不出来——但宽度对了、
+     * 而且滚动归外层 `.chapter-scroll` 管（见上面那条），两者合起来才是"看得到"。
+     */
+    assert.equal(at.get('火器相遇')?.col, 6 * STEP, '「火器相遇」该在第 6 列（792px）');
+    assert.equal(
+      mapEl.style.width,
+      `${6 * STEP + 100}px`,
+      `路线图容器宽度该是 892px（最后一列右边），实际 ${mapEl.style.width}`,
+    );
+
     /* ③ 连线：分叉处该有，而且从第 3 列连到第 4 列 */
     const wires = [...mainBlock.querySelectorAll('.chapter-wire')] as HTMLElement[];
     assert.ok(wires.length >= 1, `分叉处该有连线，实际 ${wires.length} 条`);

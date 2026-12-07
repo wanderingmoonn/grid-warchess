@@ -2658,6 +2658,32 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
  *   · 关卡多了要能横向滚    → 外层 overflow-x，宽度按最大 col 撑开
  *   · 有几层分支就高几倍    → grid-auto-rows，行数自动等于最大 row+1
  */
+/*
+ * ── 滚动容器（2026-12-07 拆出来的）─────────────────────────────────
+ *
+ * 用户报：「没法直接在路线图上看到 3-1，我怀疑是超出视野外没有滑动条导致的。」
+ *
+ * 原来 `.chapter-map` 一层干两件事：摆内容 + 滚动。**一个盒子干不了。**
+ * `overflow-x: auto` 生效的前提是盒子被父容器限制住，而它的宽度是 inline
+ * 写死的 892px——它永远"装得下自己"，滚动条永远不出现，整个盒子撑出去被
+ * 父面板的 `overflow: hidden` 裁掉。第 3 章那几列就这么没了。
+ *
+ * 现在外层负责滚、内层负责摆：
+ *   · `.chapter-scroll`：宽 100%、`overflow-x: auto`、固定高度（内层给了高度）；
+ *   · `.chapter-map`：只用 inline 的 width/height 摆格位，不再自己滚。
+ *
+ * `overflow-y: hidden` 是有意的：内层高度就是内容高度，不需要竖向滚。
+ */
+.chapter-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  /* 滚动时的回弹/惯性在触屏上更像原生列表 */
+  -webkit-overflow-scrolling: touch;
+}
+
 .chapter-map {
   /* 高度由渲染层算好写进 inline style（行数可能带小数，算不准就让内容撑） */
   --node-w: 100px;
@@ -2678,13 +2704,15 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
   position: relative;
   display: block;
   /*
-   * 横向滚动：关卡多了整片会变宽，让它滚而不是折行。
-   * 折行会把同一层拆散，那就又回到"对不齐"的老问题了。
+   * **这里不再负责滚动**（2026-12-07 交给外面的 `.chapter-scroll`）。
+   *
+   * 留着它反而是 bug：inline 写死的宽度让它"永远装得下自己"，
+   * 滚动条永远不出现，整个盒子撑破面板。见 `.chapter-scroll` 那段注释。
+   *
+   * 不折行仍然是要求：折行会把同一层拆散，回到"对不齐"的老问题。
    */
-  overflow-x: auto;
-  overflow-y: visible;
+  flex: none;
   padding: 4px 2px 6px;
-  scrollbar-width: thin;
 }
 
 /* ── 连线层 ──────────────────────────────────────────────────────── */
