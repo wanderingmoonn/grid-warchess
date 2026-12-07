@@ -13,10 +13,15 @@ import type { PlayerId } from '../core/types.ts';
 import { ERA1_UNIT_SPECS } from './angled-units-era1.ts';
 import { ERA1_MOD_UNIT_SPECS } from './angled-units-era1-mod.ts';
 import { ERA2_UNIT_SPECS } from './angled-units-era2.ts';
+import { ERA2_MOD_UNIT_SPECS } from './angled-units-era2-mod.ts';
 import { ERA3_UNIT_SPECS } from './angled-units-era3.ts';
+import { ERA3_MOD_UNIT_SPECS } from './angled-units-era3-mod.ts';
 import { ERA4_UNIT_SPECS } from './angled-units-era4.ts';
+import { ERA4_MOD_UNIT_SPECS } from './angled-units-era4-mod.ts';
 import { ERA5_UNIT_SPECS } from './angled-units-era5.ts';
+import { ERA5_MOD_UNIT_SPECS } from './angled-units-era5-mod.ts';
 import { ERA6_UNIT_SPECS } from './angled-units-era6.ts';
+import { ERA6_MOD_UNIT_SPECS } from './angled-units-era6-mod.ts';
 import { ERA7_UNIT_SPECS } from './angled-units-era7.ts';
 import { SPACE_UNIT_SPECS } from './angled-units-space.ts';
 import { FANTASY_UNIT_SPECS } from './angled-units-fantasy.ts';
@@ -137,10 +142,15 @@ const BUILTIN_UNIT_SPECS = {
   ...ERA1_UNIT_SPECS,
   ...ERA1_MOD_UNIT_SPECS,
   ...ERA2_UNIT_SPECS,
+  ...ERA2_MOD_UNIT_SPECS,
   ...ERA3_UNIT_SPECS,
+  ...ERA3_MOD_UNIT_SPECS,
   ...ERA4_UNIT_SPECS,
+  ...ERA4_MOD_UNIT_SPECS,
   ...ERA5_UNIT_SPECS,
+  ...ERA5_MOD_UNIT_SPECS,
   ...ERA6_UNIT_SPECS,
+  ...ERA6_MOD_UNIT_SPECS,
   ...ERA7_UNIT_SPECS,
   ...SPACE_UNIT_SPECS,
   ...SDEX_MECHA_FRAME_SPECS,

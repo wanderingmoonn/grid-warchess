@@ -2027,164 +2027,96 @@ export function paintBronzeRam(
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  // 整体投影（车 + 棚）
-  shadow(ctx, 1.0, 1.6, 13.0, 4.2);
+  // 整体投影（车 + 坡顶棚）
+  shadow(ctx, 1.2, 1.6, 13.8, 4.4);
 
-  // ============ ① 车轮 ============
-  // 侧视看到两个：后轮（左）和前轮（右）
-  /*
-   * 车轮要**露在车架外面**才看得见。原来把轮心放在 -4.6（车架下沿 -8.4 之下太多），
-   * 大半个轮子被车架和撞木盖住，只剩脚下一小段弧。
-   * 现在轮心放到 -3.4、半径 6.2，轮子有一半以上露在车架下方。
-   */
-  bronzeWheel(ctx, m, -7.8, -3.4, 6.2, 0.60, opts.dim === true);
-  bronzeWheel(ctx, m, 7.4, -3.4, 6.2, 0.60, opts.dim === true);
+  // ============ ① 远侧车架柱与远侧后前轮（营造真实立体车厢深度） ============
+  bronzeWheel(ctx, m, -8.8, -4.2, 4.6, 0.56, opts.dim === true);
+  bronzeWheel(ctx, m, 6.2, -4.2, 4.6, 0.56, opts.dim === true);
 
-  // ============ ② 车架（两侧纵梁 + 横撑） ============
-  // 下纵梁：一条贯穿前后的粗木
-  poly(ctx, [
-    [-11.6, -9.6], [12.0, -9.6], [12.0, -7.0], [-11.6, -7.0],
-  ], m.woodDark, m.edge, 0.7);
-  poly(ctx, [
-    [-11.4, -9.4], [11.8, -9.4], [11.8, -8.2], [-11.4, -8.2],
-  ], m.woodMid);
-  // 竖立柱（4 根，撑起顶棚）
-  for (const px of [-9.4, -3.0, 3.4, 9.8]) {
-    poly(ctx, [
-      [px - 1.2, -9.6], [px + 1.2, -9.6], [px + 1.2, -20.4], [px - 1.2, -20.4],
-    ], m.woodDark, m.edge, 0.55);
-    // 受光的一侧
-    poly(ctx, [
-      [px - 1.1, -9.6], [px - 0.2, -9.6], [px - 0.2, -20.2], [px - 1.1, -20.2],
-    ], m.woodLit);
+  // 内部暗影木框（让悬吊撞木与吊绳在坡顶棚下清晰可见！）
+  poly(ctx, [[-10.4, -14.0], [10.4, -14.0], [10.4, -5.8], [-10.4, -5.8]], '#261d14');
+
+  // ============ ② 中位悬吊粗撞木 + 吊绳 + 羊角青铜重撞头（不再贴地！） ============
+  const ramBack = -11.4;
+  const ramTip = 12.2;
+  const ramY = -9.4;
+
+  // 两根紧绷悬吊皮绳（自顶梁垂挂至撞木）
+  for (const rx of [-5.0, 4.4]) {
+    strokeSeg(ctx, rx, -15.6, rx + 0.4, ramY - 1.8, m.leatherDark, 1.35);
+    strokeSeg(ctx, rx + 0.2, -15.6, rx + 0.6, ramY - 1.8, m.leatherLit, 0.55);
   }
-  // 斜撑（两个前立柱各一根，做到"加固"的感觉）
-  strokeSeg(ctx, 9.8, -9.4, 6.0, -13.4, m.woodDark, 1.2);
-  strokeSeg(ctx, -9.4, -9.4, -5.8, -13.4, m.woodDark, 1.2);
 
-  // ============ ③ 撞木（吊在车架下，前端包铜） ============
-  /*
-   * 撞木本体 + 铜头。
-   *
-   * 用户 2026-12-05："槌不够大，远处看着不明显。"
-   * 原来撞木只有 2.4 像素粗、铜头才 3.6 像素长 —— 在棋盘上（一格 20 像素）
-   * 根本认不出是个"槌"，看着像根细棍。
-   *
-   * 现在：撞木加粗到 4.4（描边 6.0），铜头放大到约 9×8.6 的楔形锤头。
-   * **攻城槌的识别全靠这一块铜**，它必须足够大、足够亮。
-   */
-  const ramBack = -5.0;   // 尾端藏在车架里，不从车尾穿出
-  const ramTip = 12.6;
-  const ramY = -6.4;
+  // 粗壮橡木撞木本体
+  strokeSeg(ctx, ramBack, ramY, ramTip, ramY + 0.2, m.edge, 5.4);
+  strokeSeg(ctx, ramBack, ramY, ramTip, ramY + 0.2, m.woodMid, 3.8);
+  strokeSeg(ctx, ramBack + 0.6, ramY - 1.4, ramTip - 0.4, ramY - 1.2, m.woodLit, 1.05);
+  strokeSeg(ctx, ramBack + 0.6, ramY + 1.6, ramTip - 0.4, ramY + 1.8, m.woodDark, 0.9);
+  // 撞木铜箍
+  for (const bx of [ramTip - 2.6, ramTip - 6.0, -4.8]) {
+    poly(ctx, [[bx - 0.8, ramY - 2.4], [bx + 0.8, ramY - 2.4], [bx + 0.8, ramY + 2.6], [bx - 0.8, ramY + 2.6]], m.bronzeMid, m.edge, 0.42);
+  }
 
-  // 撞木：粗木杆（先画深色描边，再压亮色）
-  strokeSeg(ctx, ramBack, ramY, ramTip, ramY + 0.3, m.edge, 6.0);
-  strokeSeg(ctx, ramBack, ramY, ramTip, ramY + 0.3, m.woodMid, 4.4);
-  // 受光上缘
-  strokeSeg(ctx, ramBack + 0.6, ramY - 1.9, ramTip - 0.4, ramY - 1.6, m.woodLit, 1.1);
-  // 背光下缘
-  strokeSeg(ctx, ramBack + 0.6, ramY + 2.2, ramTip - 0.4, ramY + 2.5, m.woodDark, 1.0);
-
-  // ---- 铜头：一个大楔形锤头 ----
+  // 醒目雕塑感青铜羊首/楔形重撞头（宽大受光，在 2.1× 棋盘上一眼辨识！）
   const hx = ramTip;
-  // 锤头主体（比原来大近一倍：宽 9、高 8）
   poly(ctx, [
-    [hx - 1.2, ramY - 4.2], [hx + 4.6, ramY - 3.0], [hx + 7.4, ramY + 0.4],
-    [hx + 4.8, ramY + 4.0], [hx - 1.2, ramY + 4.4],
-  ], m.bronzeMid, m.edge, 0.9);
-  // 锤头受光的上面
+    [hx - 1.0, ramY - 3.8], [hx + 4.8, ramY - 2.8], [hx + 7.6, ramY + 0.2],
+    [hx + 5.0, ramY + 3.4], [hx - 1.0, ramY + 3.8],
+  ], m.bronzeMid, m.edge, 0.85);
   poly(ctx, [
-    [hx - 0.8, ramY - 3.8], [hx + 4.4, ramY - 2.7], [hx + 6.2, ramY + 0.2],
-    [hx + 3.6, ramY - 0.4], [hx - 0.6, ramY - 1.6],
+    [hx - 0.6, ramY - 3.4], [hx + 4.6, ramY - 2.4], [hx + 6.8, ramY + 0.1],
+    [hx + 3.2, ramY - 0.2], [hx - 0.6, ramY - 1.2],
   ], m.bronzeLit);
-  // 锤头背光的下面
   poly(ctx, [
-    [hx - 1.0, ramY + 1.4], [hx + 4.6, ramY + 1.8], [hx + 4.4, ramY + 3.7], [hx - 1.0, ramY + 4.1],
+    [hx - 0.8, ramY + 1.2], [hx + 4.8, ramY + 1.6], [hx + 4.6, ramY + 3.1], [hx - 0.8, ramY + 3.5],
   ], m.bronzeShade);
-  // 尖端的高光（让锤尖"亮"出来）
-  poly(ctx, [
-    [hx + 5.6, ramY - 0.6], [hx + 7.4, ramY + 0.4], [hx + 5.8, ramY + 2.4],
-  ], m.bronzeLit);
+  // 卷曲青铜羊角装饰（古典攻城槌灵魂特征！）
+  ctx.beginPath();
+  ctx.arc(hx + 1.4, ramY - 1.4, 2.2, -2.5, 0.8);
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.strokeStyle = m.bronzeLit;
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
 
-  // 铜箍（三道，横跨撞木；收窄一点，别喧宾夺主）
-  for (const bx of [hx - 2.4, hx - 5.0]) {
-    poly(ctx, [
-      [bx - 0.9, ramY - 3.0], [bx + 0.9, ramY - 3.0], [bx + 0.9, ramY + 3.4], [bx - 0.9, ramY + 3.4],
-    ], m.bronzeShade, m.edge, 0.45);
+  // ============ ③ 前侧木质底盘纵梁与立柱 ============
+  poly(ctx, [[-11.2, -6.6], [11.2, -6.6], [11.2, -4.4], [-11.2, -4.4]], m.woodDark, m.edge, 0.65);
+  poly(ctx, [[-11.0, -6.4], [11.0, -6.4], [11.0, -5.4], [-11.0, -5.4]], m.woodLit);
+  for (const px of [-9.4, 0.0, 9.4]) {
+    poly(ctx, [[px - 1.0, -14.2], [px + 1.0, -14.2], [px + 1.0, -5.4], [px - 1.0, -5.4]], m.woodMid, m.edge, 0.5);
+    poly(ctx, [[px - 0.8, -14.0], [px, -14.0], [px, -5.6], [px - 0.8, -5.6]], m.woodLit);
   }
+  // 近侧双大木轮（稳稳坐落在底盘下）
+  bronzeWheel(ctx, m, -7.2, -3.4, 5.2, 0.60, opts.dim === true);
+  bronzeWheel(ctx, m, 7.6, -3.4, 5.2, 0.60, opts.dim === true);
 
-  // ============ ④ 吊绳（两根，从车架垂到撞木） ============
-  for (const rx of [-5.2, 4.2]) {
-    strokeSeg(ctx, rx, -8.4, rx + 0.3, ramY - 1.4, m.leatherDark, 1.2);
-    strokeSeg(ctx, rx + 0.2, -8.4, rx + 0.5, ramY - 1.4, m.leatherMid, 0.5);
-    // 绳结
-    poly(ctx, [
-      [rx - 0.9, ramY - 2.3], [rx + 1.2, ramY - 2.3], [rx + 1.2, ramY - 1.2], [rx - 0.9, ramY - 1.2],
-    ], m.leatherMid, m.edge, 0.4);
-  }
+  // ============ ④ 经典人字斜坡顶棚（防火生皮 + 木梁 + 阵营檐布） ============
+  // 后坡顶（露出三角形山墙纵深）
+  poly(ctx, [[-11.6, -13.6], [-8.4, -22.2], [9.2, -22.2], [11.8, -13.6]], m.thatchMid, m.edge, 0.72);
+  // 受光前坡面
+  poly(ctx, [[-11.2, -13.8], [-8.2, -21.8], [8.8, -21.8], [9.6, -13.8]], m.thatchLit);
+  // 坡顶脊梁粗木
+  poly(ctx, [[-9.2, -22.8], [9.8, -22.8], [9.6, -21.2], [-9.0, -21.2]], m.woodDark, m.edge, 0.55);
+  poly(ctx, [[-8.8, -22.5], [9.4, -22.5], [9.3, -21.8], [-8.7, -21.8]], m.woodLit);
+  // 坡顶披挂防火湿兽皮与横向木肋
+  poly(ctx, [[-6.8, -21.2], [5.8, -21.2], [7.0, -15.6], [-7.8, -15.6]], m.leatherMid, m.edge, 0.48);
+  poly(ctx, [[-6.5, -21.0], [-0.4, -21.0], [-0.8, -15.8], [-7.4, -15.8]], m.leatherLit);
+  strokeSeg(ctx, -10.4, -17.6, 10.6, -17.6, m.woodDark, 0.72);
+  // 棚檐厚木条
+  poly(ctx, [[-11.8, -14.4], [12.0, -14.4], [12.0, -13.0], [-11.8, -13.0]], m.woodDark, m.edge, 0.52);
 
-  // ============ ⑤ 顶棚（盖住整个车架） ============
-  /*
-   * 顶棚最后画，把撞木、吊绳的上半截全盖住 —— 观者只看到撞木从棚下伸出来，
-   * 这才是"撞木挂在棚子里面"。
-   */
-  const roofTop = -21.6;
-  const roofL = -12.0;
-  const roofR = 12.4;
-  // 棚顶主体（微微拱起）
-  // 棚侧面（厚度）：先画一块深色侧壁，给棚"体积"
-  poly(ctx, [
-    [roofL + 0.6, -17.6], [roofL + 2.4, roofTop + 1.2], [roofR - 2.2, roofTop + 0.8], [roofR - 0.6, -17.0],
-    [roofR - 1.4, -9.8], [roofL + 1.4, -10.2],
-  ], m.woodDark, m.edge, 0.7);
-  // 棚顶主体（微微拱起）
-  poly(ctx, [
-    [roofL, -17.4], [roofL + 2.2, roofTop], [roofR - 2.0, roofTop - 0.4], [roofR, -16.8],
-    [roofR - 1.0, -14.2], [roofL + 1.0, -14.6],
-  ], m.thatchMid, m.edge, 0.72);
-  // 受光面
-  poly(ctx, [
-    [roofL + 0.4, -17.4], [roofL + 2.4, roofTop + 0.4], [roofR - 2.4, roofTop],
-    [roofR - 2.6, -16.0], [roofL + 0.6, -16.4],
-  ], m.thatchLit);
-  // 背光面（右下）
-  poly(ctx, [
-    [roofR - 2.4, roofTop], [roofR - 0.2, -16.9], [roofR - 1.2, -14.3], [roofR - 3.0, -15.6],
-  ], m.thatchShade);
-  // 木板骨架（横向木条，暗示"木板棚"）
-  for (const ly of [-17.2, -15.8]) {
-    strokeSeg(ctx, roofL + 1.6, ly, roofR - 1.2, ly - 0.4, m.woodDark, 0.7);
-  }
-  // 棚檐（前沿的厚木边）
-  poly(ctx, [
-    [roofL + 0.8, -14.6], [roofR - 0.8, -14.2], [roofR - 0.8, -13.2], [roofL + 0.8, -13.6],
-  ], m.woodDark, m.edge, 0.55);
-  // 棚顶湿兽皮（攻城槌防火油的典型做法：顶部铺一层生皮）
-  poly(ctx, [
-    [roofL + 3.4, roofTop + 1.2], [roofR - 3.4, roofTop + 0.8],
-    [roofR - 4.2, -17.0], [roofL + 4.2, -17.4],
-  ], m.leatherMid, m.edge, 0.45);
-  poly(ctx, [
-    [roofL + 3.6, roofTop + 1.4], [roofL + 8.0, roofTop + 1.2],
-    [roofL + 8.0, -17.2], [roofL + 4.2, -17.2],
-  ], m.leatherLit);
-
-  // ============ ⑥ 阵营布条（挂在棚檐下） ============
+  // 棚檐阵营战旗饰带
   for (let i = 0; i < 4; i++) {
-    const x = -8.0 + i * 5.2;
-    poly(ctx, [
-      [x, -13.6], [x + 3.6, -13.4], [x + 3.2, -11.0], [x + 0.8, -11.6],
-    ], pal.mid, m.edge, 0.42);
-    poly(ctx, [
-      [x + 0.3, -13.3], [x + 1.8, -13.2], [x + 1.6, -11.2], [x + 0.6, -11.6],
-    ], pal.lit);
+    const x = -8.4 + i * 5.0;
+    poly(ctx, [[x, -13.2], [x + 3.6, -13.2], [x + 3.0, -10.8], [x + 0.6, -11.2]], pal.mid, m.edge, 0.4);
+    poly(ctx, [[x + 0.2, -13.0], [x + 1.8, -13.0], [x + 1.5, -11.0], [x + 0.6, -11.2]], pal.lit);
   }
 
-  // ============ ⑦ 尾部推杠（两个人从后面推的把手） ============
-  strokeSeg(ctx, -11.4, -7.0, -16.4, -10.4, m.edge, 2.0);
-  strokeSeg(ctx, -11.4, -7.0, -16.4, -10.4, m.woodLit, 1.2);
-  // 推杠末端的横档
-  strokeSeg(ctx, -16.8, -11.6, -15.6, -9.2, m.woodDark, 1.4);
+  // 尾部推杠
+  strokeSeg(ctx, -11.0, -6.0, -15.8, -9.6, m.edge, 1.9);
+  strokeSeg(ctx, -11.0, -6.0, -15.8, -9.6, m.woodLit, 1.15);
 
   ctx.restore();
 }
@@ -2517,36 +2449,62 @@ export function paintBronzeAxeman(
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  p.shadow(ctx, 2.0, 0.8, 5.0, 2.1);
-  // 站姿：两腿大幅分开，重心低 —— 挥斧要靠腰腿
-  p.legs(ctx, 1.25);
-  // 上身侧转前倾，露出"随时要抡"的张力
-  p.torso(ctx, pal, { lean: 0.62, shoulder: 0.45, sash: true, belt: true });
-  p.head(ctx, pal, { lean: 0.3, wear: 'headband' });
+  p.shadow(ctx, 1.8, 0.8, 5.4, 2.1);
+  // 宽步重心低、双手蓄力前劈的悍勇战姿（彻底告别斧柄挡脸竖成棒棒糖！）
+  p.legs(ctx, 1.22);
+  p.torso(ctx, pal, { lean: 0.52, shoulder: 0.32, sash: true, belt: true });
+  p.head(ctx, pal, { lean: 0.42, wear: 'headband' });
+  // 飘扬的脑后阵营头巾尾（增添挥斧动感）
+  poly(ctx, [[-1.6, -18.8], [-6.0, -18.0], [-4.8, -16.4], [-1.4, -17.4]], pal.mid, m.edge, 0.42);
 
-  /*
-   * 斧：**高举过头，宽刃朝天**
-   * 举过头顶是战斧最典型的剪影（剑不会这么举），而且刃面横向展开，
-   * 在一堆竖着的长矛里非常显眼。
-   */
-  const hx = 1.6;
-  const hy = -15.0;
-  // 举斧的手（从肩往右上抬）
-  p.armTo(ctx, 2.4, -14.0, hx, hy);
-  // 斧柄从手下方向右上，刃在柄端
-  p.axe(ctx, hx, hy, -1.18, 15.5);
-  // 另一手（空着，往前伸，保持平衡）
-  p.armTo(ctx, -2.4, -14.2, 3.2, -11.0, true);
-  p.grip(ctx, 3.2, -11.0, 0.9, 0.3);
-
-  // 斜挎的皮肩带（轻装的身份标记）
+  // 斜挎皮带与护小腿绑腿
   poly(ctx, [
-    [-3.4, -13.4], [2.8, -14.6], [3.2, -13.0], [-3.0, -11.8],
-  ], m.leatherDark, m.edge, 0.5);
-
-  // 绑腿（战斧手跑得快、要护小腿）
-  p.armor(ctx, 'greaves', 0.6, -4.4, 2.8);
+    [-2.8, -13.6], [2.6, -14.8], [3.0, -13.2], [-2.4, -12.0],
+  ], m.leatherDark, m.edge, 0.48);
+  p.armor(ctx, 'greaves', 0.8, -4.4, 2.8);
   p.armor(ctx, 'greaves', -1.8, -4.2, 2.6);
+
+  // ① 先画双手长柄宽月牙青铜战斧（斜举于身前右侧，完全让开头面，2.1× 下宽斧刃清晰凌厉！）
+  const bx0 = -3.4;
+  const by0 = -8.6;
+  const bx1 = 9.4;
+  const by1 = -20.8;
+  strokeSeg(ctx, bx0, by0, bx1, by1, m.edge, 2.3);
+  strokeSeg(ctx, bx0, by0, bx1, by1, m.woodLit, 1.3);
+  // 斧柄尾铜箍
+  poly(ctx, [[bx0 - 0.8, by0 - 0.8], [bx0 + 0.8, by0 - 0.6], [bx0 + 0.6, by0 + 0.8], [bx0 - 1.0, by0 + 0.6]], m.bronzeMid, m.edge, 0.35);
+
+  // 宽大弯弧双翼/单刃青铜大斧头（位于斧柄右上端，刃口朝前下方劈出！）
+  const ax = 7.8;
+  const ay = -19.2;
+  ctx.beginPath();
+  ctx.moveTo(ax - 1.2, ay - 1.0);
+  ctx.lineTo(ax + 1.8, ay - 3.2);
+  ctx.quadraticCurveTo(ax + 6.4, ay - 0.4, ax + 5.2, ay + 5.4);
+  ctx.lineTo(ax + 1.2, ay + 1.8);
+  ctx.closePath();
+  ctx.fillStyle = m.bronzeMid;
+  ctx.fill();
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 0.62;
+  ctx.stroke();
+  // 亮铜弧形锋刃高光带
+  ctx.beginPath();
+  ctx.moveTo(ax + 1.4, ay - 2.6);
+  ctx.quadraticCurveTo(ax + 5.6, ay - 0.2, ax + 4.7, ay + 4.6);
+  ctx.lineTo(ax + 3.2, ay + 3.2);
+  ctx.quadraticCurveTo(ax + 3.8, ay + 0.2, ax + 0.8, ay - 1.8);
+  ctx.closePath();
+  ctx.fillStyle = m.bronzeLit;
+  ctx.fill();
+  // 斧背小尖刺
+  poly(ctx, [[ax - 0.8, ay - 0.8], [ax - 3.0, ay - 3.2], [ax + 0.4, ay - 1.8]], m.bronzeShade, m.edge, 0.42);
+
+  // ② 再画双手实握斧柄（手压在柄上！）
+  p.armTo(ctx, -2.0, -14.2, 0.6, -11.8, true);
+  p.grip(ctx, 0.6, -11.8, 1.0, -0.75);
+  p.armTo(ctx, 2.2, -13.8, 4.6, -15.8);
+  p.grip(ctx, 4.6, -15.8, 1.05, -0.75);
 
   ctx.restore();
 }
@@ -2612,6 +2570,291 @@ export function paintBronzeSwordsman(
   p.armor(ctx, 'pauldron', 1.2, -12.0, 3.2);
   p.armor(ctx, 'greaves', 0.6, -4.6, 2.8);
   p.armor(ctx, 'greaves', -1.6, -4.4, 2.6);
+
+  ctx.restore();
+}
+
+/* ================================================================== */
+/* 22. 轻盾兵 / 努比亚弓手（1-6）                                      */
+/* ================================================================== */
+
+/**
+ * 轻盾兵（anc_skirmisher · 32 金 · 4甲 / 10攻 / 移速 2）：
+ * 双人盾阵步兵，大面积青铜包边圆盾护于身前 + 短青铜刺矛，与青铜剑士（单人高举长剑）清晰区分。
+ */
+export function paintBronzeSkirmisher(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const p = bronzeParts(m);
+
+  unitPair(ctx, opts, (posture) => {
+    const front = posture.rank === 'front';
+    p.shadow(ctx, 1.8, 0.6, 4.9, 2.0);
+    p.legs(ctx, front ? 0.95 : 0.8);
+    p.torso(ctx, pal, { lean: front ? 0.32 : 0.18, shoulder: -0.15, sash: true, belt: true });
+    p.head(ctx, pal, { lean: front ? 0.32 : 0.18, wear: front ? 'cap' : 'headband' });
+
+    // 右手持青铜短刺矛（低平前指，突出「盾为主、短矛为辅」）
+    if (front) {
+      p.spear(ctx, -1.6, -11.4, 9.6, -12.6, 0.95, 3.0);
+      p.armTo(ctx, 2.2, -13.6, 4.4, -12.0);
+      p.grip(ctx, 4.4, -12.0, 1.0, 0.1);
+    } else {
+      p.spear(ctx, 1.0, -4.2, 6.2, -19.2, 0.9, 2.8);
+      p.armTo(ctx, 2.0, -13.6, 3.6, -11.6);
+      p.grip(ctx, 3.6, -11.6, 0.95, -0.2);
+    }
+
+    // 左手大圆青铜边盾（高甲 4 的核心视觉辨识！）
+    p.armTo(ctx, -2.2, -13.8, -0.4, -10.8, true);
+    p.shield(ctx, pal, front ? 1.8 : 0.6, -10.4, front ? 5.6 : 5.0, 'round', 'chevron');
+    ctx.beginPath();
+    ctx.arc(front ? 1.8 : 0.6, -10.4, 1.15, 0, Math.PI * 2);
+    ctx.fillStyle = m.bronzeLit;
+    ctx.fill();
+    ctx.strokeStyle = m.edge;
+    ctx.lineWidth = 0.45;
+    ctx.stroke();
+
+    p.armor(ctx, 'greaves', 0.5, -4.4, 2.6);
+  });
+}
+
+/**
+ * 努比亚弓手（anc_nubian · 38 金 · 0甲 / 9攻 / 射程 4 / 移速 3 / stealth）：
+ * 双人精锐隐匿长弓手：前排半跪潜伏拉满高大反曲长弓、背负箭囊与沙漠头巾，与普通弓手拉开姿态与弓长。
+ */
+export function paintBronzeNubianArcher(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const p = bronzeParts(m);
+
+  unitPair(ctx, opts, (posture) => {
+    const front = posture.rank === 'front';
+    p.shadow(ctx, 1.8, 0.6, 4.7, 2.0);
+    // 前排半跪潜伏射击（呼应 stealth 隐匿与射程 4 狙击！）
+    p.legs(ctx, front ? 1.0 : 0.85, front);
+    p.quiver(ctx, front ? 0.52 : 0.28, 1.05);
+    p.torso(ctx, pal, {
+      lean: front ? 0.52 : 0.26,
+      shoulder: front ? -0.25 : 0.1,
+      cloth: m.leatherMid,
+      clothLit: m.leatherLit,
+      clothShade: m.leatherDark,
+      sash: true,
+      belt: true,
+    });
+    p.head(ctx, pal, { lean: front ? 0.52 : 0.26, wear: 'headband' });
+    // 努比亚特色双羽毛头饰
+    const headY = front ? -18.2 : -18.6;
+    strokeSeg(ctx, -0.6, headY - 1.2, -3.4, headY - 4.4, pal.lit, 1.0);
+    strokeSeg(ctx, 0.4, headY - 1.4, -1.6, headY - 5.0, m.hempLit, 0.85);
+
+    if (front) {
+      // 满弓远射（大反曲长弓）
+      p.armTo(ctx, -2.0, -13.8, -0.8, -13.2, true);
+      p.bow(ctx, 6.2, -13.2, -0.4, -13.2, 1.18);
+      p.armTo(ctx, 2.0, -13.6, 6.2, -13.2);
+      p.grip(ctx, 6.2, -13.2, 0.95, 0.0);
+    } else {
+      // 后排持长弓待命
+      p.bow(ctx, 5.2, -13.4, 2.8, -12.6, 1.12);
+      p.armTo(ctx, 2.0, -13.8, 5.2, -13.4);
+      p.grip(ctx, 5.2, -13.4, 0.9, 0.0);
+      p.armTo(ctx, -2.0, -14.0, 1.6, -12.2, true);
+    }
+  });
+}
+
+/* ================================================================== */
+/* 23. 工匠（1-7）                                                     */
+/* ================================================================== */
+
+/**
+ * 工匠（anc_engineer · 55 金 · 2甲 / 5攻 / 移速 2 · 经济建造单位）：
+ * 单人青铜大匠：皮工围裙 + 右手举重铜木锤 + 左手握木工矩尺与工具箱，一眼辨识建造定位。
+ */
+export function paintBronzeEngineer(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const p = bronzeParts(m);
+
+  ctx.save();
+  ctx.scale(opts.facing, 1);
+
+  p.shadow(ctx, 1.4, 0.8, 6.2, 2.3);
+
+  // 脚边原木料与青铜工具箱（立刻和战斗兵种拉开剪影！）
+  poly(ctx, [[-8.6, -4.2], [-3.2, -4.2], [-2.8, 0.4], [-8.8, 0.4]], m.woodMid, m.edge, 0.55);
+  poly(ctx, [[-8.4, -4.0], [-5.4, -4.0], [-5.4, 0.2], [-8.6, 0.2]], m.woodLit);
+  poly(ctx, [[-8.8, -4.6], [-3.0, -4.6], [-3.0, -3.4], [-8.8, -3.4]], m.bronzeMid, m.edge, 0.45);
+  // 工具箱上阵营布带
+  poly(ctx, [[-6.8, -3.4], [-5.0, -3.4], [-5.0, 0.2], [-6.8, 0.2]], pal.mid);
+
+  // 工匠本体
+  p.legs(ctx, 0.85);
+  p.torso(ctx, pal, {
+    lean: 0.22,
+    cloth: m.hempMid,
+    clothLit: m.hempLit,
+    clothShade: m.leatherDark,
+    sash: true,
+    belt: true,
+  });
+  // 匠人厚皮围裙（覆盖胸腹下垂至膝）
+  poly(ctx, [[-2.4, -14.2], [2.4, -14.2], [2.8, -6.2], [-2.6, -6.2]], m.leatherMid, m.edge, 0.48);
+  poly(ctx, [[-2.2, -14.0], [0.2, -14.0], [0.0, -6.4], [-2.4, -6.4]], m.leatherLit);
+
+  p.head(ctx, pal, { lean: 0.22, wear: 'headband' });
+
+  // 右手高举大号青铜包头木锤（核心身份道具！）
+  const hx = 4.6;
+  const hy = -13.6;
+  strokeSeg(ctx, hx - 0.8, hy + 2.6, hx + 2.4, hy - 7.4, m.edge, 2.0);
+  strokeSeg(ctx, hx - 0.8, hy + 2.6, hx + 2.4, hy - 7.4, m.woodLit, 1.15);
+  // 粗实青铜锤头
+  poly(ctx, [
+    [hx - 0.6, hy - 9.2], [hx + 5.8, hy - 7.0], [hx + 4.8, hy - 4.0], [hx - 1.6, hy - 6.2],
+  ], m.bronzeMid, m.edge, 0.6);
+  poly(ctx, [
+    [hx - 0.4, hy - 8.9], [hx + 5.4, hy - 6.9], [hx + 4.9, hy - 5.4], [hx - 0.9, hy - 7.4],
+  ], m.bronzeLit);
+  p.armTo(ctx, 2.2, -13.8, hx, hy);
+  p.grip(ctx, hx, hy, 1.05, -0.3);
+
+  // 左手提木工 L 形角尺与青铜凿
+  p.armTo(ctx, -2.2, -13.8, -3.6, -10.2, true);
+  p.grip(ctx, -3.6, -10.2, 0.95, 0.2);
+  strokeSeg(ctx, -3.6, -10.2, -7.8, -10.2, m.bronzeLit, 1.25);
+  strokeSeg(ctx, -3.6, -10.2, -3.6, -6.2, m.bronzeLit, 1.25);
+
+  ctx.restore();
+}
+
+/* ================================================================== */
+/* 24. 工事：栅栏 / 夯土城墙（1-8，瞭望塔已在第 20 节）                 */
+/* ================================================================== */
+
+/**
+ * 栅栏（anc_palisade · 40 金 · 3甲 / 建筑）：
+ * 削尖原木排栅防线 + 两道横梁绳缚 + 斜插拒马尖桩 + 阵营小旗，底座宽实。
+ */
+export function paintBronzePalisade(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  ctx.save();
+  ctx.scale(opts.facing, 1);
+
+  // 东南投影
+  poly(ctx, [[-11.2, 1.2], [11.6, 0.4], [14.6, 3.8], [-8.4, 4.4]], 'rgba(26, 21, 15, 0.30)');
+
+  // 夯土防堤底基
+  poly(ctx, [[-12.2, 1.6], [-9.4, -2.4], [9.6, -2.4], [12.4, 1.6], [0.0, 3.4]], m.stoneShade, m.edge, 0.58);
+  poly(ctx, [[-11.6, 1.4], [-9.2, -2.2], [0.0, -2.2], [0.0, 3.0]], m.stoneMid);
+
+  // 七根高低错落的削尖原木桩
+  const posts = [-9.6, -6.4, -3.2, 0.0, 3.2, 6.4, 9.6];
+  const heights = [15.4, 17.6, 16.4, 18.6, 16.8, 17.4, 15.2];
+  posts.forEach((px, i) => {
+    const topY = -heights[i]!;
+    poly(ctx, [
+      [px - 1.5, 0.6], [px - 1.5, topY + 3.2], [px, topY], [px + 1.5, topY + 3.2], [px + 1.5, 0.6],
+    ], m.woodMid, m.edge, 0.56);
+    poly(ctx, [
+      [px - 1.3, 0.4], [px - 1.3, topY + 3.2], [px, topY + 0.4], [px, 0.4],
+    ], m.woodLit);
+    // 削尖木茬亮面
+    poly(ctx, [[px - 1.1, topY + 3.0], [px, topY + 0.5], [px + 0.8, topY + 2.8]], m.hempLit);
+  });
+
+  // 两道横木横梁 + 绑扎皮绳结
+  for (const by of [-10.8, -4.6]) {
+    poly(ctx, [[-11.4, by - 1.1], [11.4, by - 1.1], [11.4, by + 1.0], [-11.4, by + 1.0]], m.woodDark, m.edge, 0.55);
+    poly(ctx, [[-11.2, by - 0.9], [11.2, by - 0.9], [11.2, by - 0.1], [-11.2, by - 0.1]], m.woodLit);
+    for (const lx of [-6.4, 0.0, 6.4]) {
+      strokeSeg(ctx, lx - 1.4, by - 1.4, lx + 1.4, by + 1.4, m.leatherLit, 0.85);
+      strokeSeg(ctx, lx + 1.4, by - 1.4, lx - 1.4, by + 1.4, m.leatherLit, 0.85);
+    }
+  }
+
+  // 前倾拒马尖木桩（三根朝前下方突出，强化防御工事感）
+  for (const sx of [-6.6, 0.0, 6.6]) {
+    strokeSeg(ctx, sx - 0.6, -4.0, sx + 2.8, 2.2, m.edge, 2.2);
+    strokeSeg(ctx, sx - 0.6, -4.0, sx + 2.8, 2.2, m.woodLit, 1.25);
+  }
+
+  // 中央主桩挂阵营战旗（速判归属）
+  strokeSeg(ctx, 0.0, -18.0, 0.0, -24.4, m.edge, 1.6);
+  strokeSeg(ctx, 0.0, -18.0, 0.0, -24.4, m.bronzeLit, 0.85);
+  poly(ctx, [[0.4, -24.0], [6.8, -22.6], [5.4, -20.8], [7.0, -19.2], [0.4, -19.8]], pal.mid, m.edge, 0.45);
+  poly(ctx, [[0.6, -23.7], [4.6, -22.7], [4.0, -20.0], [0.6, -20.0]], pal.lit);
+
+  ctx.restore();
+}
+
+/**
+ * 夯土城墙（anc_rammed_wall · 70 金 · 5甲 / 建筑）：
+ * 古典厚重层压夯土墙体（显著厚实于栅栏）：倾斜梯形墙面 + 水平分层夯土纹理 + 穿墙木骨端头 + 顶部垛口与阵营挂旗。
+ */
+export function paintBronzeRammedWall(
+  ctx: CanvasRenderingContext2D,
+  pal: TeamClothPalette,
+  opts: AngledUnitPaintOpts,
+): void {
+  const m = bronzeMat(opts.dim === true);
+  const earthLit = opts.dim ? '#b3a996' : '#cfb98e';
+  const earthMid = opts.dim ? '#948b7c' : '#b2986b';
+  const earthDark = opts.dim ? '#6e685d' : '#856e49';
+  ctx.save();
+  ctx.scale(opts.facing, 1);
+
+  // 东南投影
+  poly(ctx, [[-12.2, 1.4], [12.4, 0.6], [16.4, 4.4], [-8.8, 4.8]], 'rgba(26, 21, 15, 0.34)');
+
+  // 1. 厚重收分夯土墙体（正面 + 顶面走道 + 侧面厚度）
+  // 侧面暗面（右斜厚墙）
+  poly(ctx, [[9.6, -15.4], [12.6, -17.6], [13.2, 0.6], [10.6, 2.2]], earthDark, m.edge, 0.65);
+  // 墙顶走道（受光）
+  poly(ctx, [[-10.2, -15.4], [-7.4, -17.8], [12.6, -17.6], [9.6, -15.4]], earthLit, m.edge, 0.6);
+  // 正面梯形主墙（下宽上收，夯土城墙典型特征）
+  poly(ctx, [[-11.8, 2.2], [-10.2, -15.4], [9.6, -15.4], [10.8, 2.2]], earthMid, m.edge, 0.72);
+  // 西北受光左半墙面
+  poly(ctx, [[-11.4, 1.9], [-9.9, -15.1], [-0.4, -15.1], [-0.8, 1.9]], earthLit);
+
+  // 2. 水平分层夯土层理与穿墙木骨端头（一眼看出是「夯土」不是石砖！）
+  for (const ly of [-12.0, -8.6, -5.2, -1.8]) {
+    strokeSeg(ctx, -10.6, ly, 9.8, ly, earthDark, 0.75);
+  }
+  // 夯土版筑留下的圆木拉筋端头
+  for (const [bx, by] of [[-7.2, -10.2], [-2.4, -10.2], [3.2, -10.2], [7.2, -10.2], [-6.8, -3.4], [6.6, -3.4]] as const) {
+    poly(ctx, [[bx - 0.8, by - 0.8], [bx + 0.8, by - 0.8], [bx + 0.8, by + 0.8], [bx - 0.8, by + 0.8]], m.woodDark, m.edge, 0.36);
+  }
+  // 墙脚石块防冲刷护基
+  poly(ctx, [[-12.2, 2.4], [-11.8, -0.8], [10.8, -0.8], [11.2, 2.4]], m.stoneMid, m.edge, 0.55);
+  poly(ctx, [[-12.0, 2.2], [-11.6, -0.6], [-0.6, -0.6], [-0.8, 2.2]], m.stoneLit);
+
+  // 3. 顶部三座夯土厚垛口（锯齿城堞剪影）
+  for (const mx of [-8.8, -1.6, 5.4]) {
+    poly(ctx, [[mx, -15.4], [mx + 0.4, -20.2], [mx + 4.4, -20.2], [mx + 4.8, -15.4]], earthLit, m.edge, 0.58);
+    poly(ctx, [[mx + 3.2, -20.0], [mx + 4.4, -20.0], [mx + 4.7, -15.6], [mx + 3.4, -15.6]], earthMid);
+  }
+
+  // 4. 墙面中央垂挂大型阵营战旗（青铜横杆 + 双尾锦旗）
+  strokeSeg(ctx, -3.4, -14.8, 3.0, -14.8, m.bronzeLit, 1.35);
+  poly(ctx, [[-2.8, -14.4], [2.4, -14.4], [2.4, -4.4], [-0.2, -6.2], [-2.8, -4.4]], pal.mid, m.edge, 0.48);
+  poly(ctx, [[-2.5, -14.2], [-0.2, -14.2], [-0.2, -6.0], [-2.5, -4.8]], pal.lit);
 
   ctx.restore();
 }
