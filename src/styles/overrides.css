@@ -2682,6 +2682,29 @@ html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .rec
   scrollbar-width: thin;
   /* 滚动时的回弹/惯性在触屏上更像原生列表 */
   -webkit-overflow-scrolling: touch;
+  /*
+   * 空白处可以按住拖动（2026-12-07，用户提的："玩家习惯直接鼠标拖动空白处"）。
+   * `grab` 手型是唯一能让人自己发现这个操作的提示——没有它，
+   * 玩家只会去够那根细滚动条。
+   *
+   * ⚠️ 卡片上不能是 `grab`：那里是"点选关卡"，`default` 更符合直觉。
+   * 见下面 `.chapter-node` 的免责声明。
+   */
+  cursor: grab;
+  /* 拖动时不要选中文字 */
+  user-select: none;
+}
+
+.chapter-scroll.is-dragging {
+  cursor: grabbing;
+}
+
+/*
+ * 卡片仍然用普通指针：按住卡片是"选关"，不是拖动。
+ * `touch-action` 保持默认，让触屏的滚动和点按都照常工作。
+ */
+.chapter-scroll .chapter-node {
+  cursor: pointer;
 }
 
 .chapter-map {

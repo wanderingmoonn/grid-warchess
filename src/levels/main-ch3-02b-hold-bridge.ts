@@ -104,34 +104,41 @@ export const mainCh3HoldBridge: LevelDef = {
     w: 18,
     h: 14,
     /*
-     * 竖河在 x=9，**贯穿全部 14 行**——这是第一版最大的错误：
-     * 河只画了 y=6~9 四行，上下都是通的，敌人从上面或下面绕过去就行了。
-     * 用户实机原话：「这一关的河根本没拦住，桥没用，可以绕开。」
+     * **河宽 3 列（x=8,9,10），贯穿全部 14 行，桥只有 1 格（9,7）。**
      *
-     * x=9 是算过的：
-     *   · 我方城在 (11,6)，敌方城在 (2,6)，**两城中心隔 9 格**
-     *     （第一版只隔 7 格，一波就能打穿对方城——见下面 `cities` 的注释）；
-     *   · 河两侧各留 9 / 8 格，足够火枪兵（射程 4）隔着河对射。
+     * ── 三次修改的来龙去脉（每次都是实机报出来的）──────────────────
+     *
+     * ① 第一版河只画 y=6~9 四行，上下都是通的平原。
+     *    用户原话：「这一关的河根本没拦住，桥没用，可以绕开。」
+     *    → **河必须贯穿全部行**。
+     *
+     * ② 河只有 1 列宽时，火枪兵射程 4、隔着河照样对射，"河"等于不存在。
+     *
+     * ③ 桥 3 格长时，我方堵住东岸出口就够了，**根本不用站到桥上**——
+     *    于是"桥被砸"从来不发生，拆桥没意义。
+     *    用户定的方案：「桥缩到 1 格。」现在桥口只有一个位置，
+     *    谁站上去谁就被对岸的远程一起照顾，**守桥变成"每回合烧一个人"**。
+     *    这时"要不要拆桥"才真的是个问题。
      *
      * **桥不画在这个 rows 里**。rows 里画 `=` 会变成
-     * `{ source: 'map' }` 的无敌桥（打不掉），见下面 `deploy` 的注释。
-     * 这里 x=9 全是水，桥由 deploy 摆（`built: true`）。
+     * `{ source: 'map' }` 的无敌桥（打不掉）——这一关的桥必须是能拆的，
+     * 由 `deploy` 摆（`built: true`），见下面那节注释。
      */
     rows: [
-      '.........~........',
-      '.........~........',
-      '.........~........',
-      '.........~........',
-      '...h.....~........',
-      '.........~........',
-      '.........~........',
-      '.........~........',
-      '.........~........',
-      '.........~........',
-      '.........~........',
-      '.........~........',
-      '........hh........',
-      '.........~........',
+      '........~~~.......',
+      '........~~~.......',
+      '........~~~.......',
+      '........~~~.......',
+      '...h....~~~.......',
+      '........~~~.......',
+      '........~~~.......',
+      '........~~~.......',
+      '........~~~.......',
+      '........~~~.......',
+      '........~~~.......',
+      '........~~~.......',
+      '.......hhh........',
+      '........~~~.......',
     ],
     /*
      * 我方城在东岸 (11,6)，敌方城在西岸 (2,6)，**两城中心隔 9 格**。
@@ -153,8 +160,8 @@ export const mainCh3HoldBridge: LevelDef = {
      *
      * 现在 (11,6)：城占 (11,6)~(12,7)，离河 2 格，火枪兵能站在城的东侧。
      */
-    citiesA: [{ x: 11, y: 6 }],
-    citiesB: [{ x: 2, y: 6 }],
+    citiesA: [{ x: 13, y: 10 }],
+    citiesB: [{ x: 2, y: 10 }],
   },
   /*
    * 双方都有城 —— 这一关是"我自己有产线"，和第 2 章 2b 一样。
@@ -175,31 +182,49 @@ export const mainCh3HoldBridge: LevelDef = {
      * 这就是"守桥"这个解法的标准阵型，玩家一眼能看懂。
      */
     A: [
-      /* 桥：3 格，`built: true` —— 这是唯一能拆的写法 */
-      { type: 'bridge', x: 9, y: 6, built: true },
+      /*
+       * 桥：**只有 1 格**，(9,7)。
+       *
+       * `built: true` 是唯一能拆的写法，而且**单位会留在场上**
+       * （见 `setup.ts` 那段注释）——所以棋盘上能看见一座桥，
+       * 点它能看耐久，也能用「拆除」把它拆掉。
+       */
       { type: 'bridge', x: 9, y: 7, built: true },
-      { type: 'bridge', x: 9, y: 8, built: true },
-      /* 戟兵堵桥东口两侧（桥口在 y=7，两侧 y=6 / y=8） */
-      { type: 'halberdier', x: 10, y: 6 },
-      { type: 'halberdier', x: 10, y: 8 },
-      /* 火枪兵在桥后 2~3 格，射程 4，能打到桥上 */
-      { type: 'musketeer', x: 11, y: 7 },
+      /*
+       * 守军。
+       *
+       * 桥只有一格，所以"守桥"只有两种站法：
+       *   · 站**桥上**（9,7）——顶在最前面，每回合被对面远程集火；
+       *   · 站**桥东口**（10,7）——离桥一格，稍微安全一点，但敌人过来就贴脸。
+       *
+       * 两个戟兵摆在桥东口的上下两格 (11,6)(11,8)，中间 (11,7) 空着——
+       * 玩家会自然发现"每回合换一个人顶上去"是唯一撑得住的打法。
+       *
+       * （第一版写的是 (10,6)(10,8)，站不住：河宽 3 列，x=10 还是水。）
+       */
+      { type: 'halberdier', x: 11, y: 6 },
+      { type: 'halberdier', x: 11, y: 8 },
+      /* 火枪兵在桥东 2~3 格，能打到桥上，也不至于被隔河先手 */
       { type: 'musketeer', x: 12, y: 7 },
-      { type: 'musketeer', x: 11, y: 5 },
+      { type: 'musketeer', x: 13, y: 6 },
+      { type: 'musketeer', x: 13, y: 8 },
       /* 臼炮：拆桥那把锤子。摆城边，跑得慢但安全 */
-      { type: 'mortar', x: 13, y: 8 },
+      { type: 'mortar', x: 14, y: 7 },
     ],
     /*
      * 敌方：先头部队在西岸桥口。
      *
-     * 不挂 `aiProfile` 的那些会听全局 AI（守/攻/经营）；
-     * 挂了的按单兵行为走。这一关敌人是**攻方**，所以基本都该往桥冲。
+     * 桥只有一格，所以敌人也只能一个一个上——**这正是"守桥"能成立的原因**。
+     * 但他们的远程能隔着河打到桥面，所以守着的人一直在挨打。
      */
     B: [
-      { type: 'halberdier', x: 8, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'halberdier', x: 8, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'musketeer', x: 7, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-      { type: 'musketeer', x: 7, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'halberdier', x: 7, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'halberdier', x: 7, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'musketeer', x: 6, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'musketeer', x: 6, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'musketeer', x: 6, y: 9, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      /* 先头就带一个骠骑兵：第一波压力不能等后面几手才来 */
+      { type: 'hussar', x: 5, y: 7, aiProfile: 'core:chaser', aiAutonomy: 1 },
     ],
   },
   /*
@@ -237,17 +262,39 @@ export const mainCh3HoldBridge: LevelDef = {
      *
      * 刷在 x=0~1（地图西边缘），不是桥头——玩家有 5~6 手时间反应。
      */
+    /*
+     * ── 刷兵（2026-12-07 加强过，第一版太软）────────────────────────
+     *
+     * 用户实机原话：「加强刷兵强度，现在就算不过河也能轻松守住，
+     * 根本没有拆桥和守桥的决策点。」
+     *
+     * 第一版的问题实测出来了：三波（第 6/10 手）下去，
+     * 14 手结束时**我方只掉 3 个兵**（9→6），敌人堆到 14 个但根本过不来——
+     * 因为桥只能站一个，他们一个个上来送。
+     *
+     * 加强的思路不是"刷更多兵站在对岸"，那只会让他们排队送死。
+     * 真正有用的是**换能压制桥面的东西**：
+     *
+     *   · **臼炮**（攻 30、溅射 4 格）：隔着河也能砸桥上的人。
+     *     溅射会连带打到桥两侧，桥上那个扛不住。
+     *   · **骠骑兵**（移 4）：冲到桥上一个回合就能咬到后排。
+     *   · 数量上去，逼玩家**要么一直换人填桥**（掉兵），
+     *     要么**把桥拆了**（放弃过河）。
+     *
+     * 这就是决策点：撑得住就一直填人，撑不住就砸桥。
+     */
     {
       id: 'wave-1',
-      when: { kind: 'turn', at: 6, op: '>=' },
+      when: { kind: 'turn', at: 4, op: '>=' },
       do: [
         { kind: 'log', text: '西岸又来了一队人。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'musketeer', x: 0, y: 6, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-            { type: 'musketeer', x: 0, y: 8, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'musketeer', x: 0, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'musketeer', x: 0, y: 9, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'musketeer', x: 0, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
             { type: 'halberdier', x: 1, y: 7, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
@@ -255,16 +302,66 @@ export const mainCh3HoldBridge: LevelDef = {
     },
     {
       id: 'wave-2',
-      when: { kind: 'turn', at: 10, op: '>=' },
+      when: { kind: 'turn', at: 7, op: '>=' },
       do: [
         { kind: 'log', text: '这次来的是骑马的人。他们冲得比走路快得多。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'hussar', x: 0, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'hussar', x: 0, y: 9, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'hussar', x: 0, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'hussar', x: 0, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
             { type: 'musketeer', x: 1, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'musketeer', x: 1, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第三波是**臼炮**——这一波才是真正的压力。
+     *
+     * 它攻 30、射程 4、溅射，隔河就能砸桥上的人。玩家第一次遇到"我在桥上
+     * 站得再稳也没用"是这一刻。这时候两个选择才真的摆上台面：
+     * 换更厚的兵去顶（戟兵甲 5），或者干脆把桥砸了。
+     */
+    {
+      id: 'wave-3',
+      when: { kind: 'turn', at: 10, op: '>=' },
+      do: [
+        { kind: 'log', text: '他们推了一门炮过来。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+            { type: 'mortar', x: 0, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'halberdier', x: 1, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'halberdier', x: 1, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第四波：**第二门臼炮**（第 12 手）。
+     *
+     * 一门炮的时候玩家还能靠"换更厚的兵"顶住；两门炮一起砸，
+     * 桥上站谁都撑不住一回合——这时候"继续守"才真的是在拿兵换时间，
+     * 而"拆桥"才真正变成划得来的选择。
+     *
+     * 实测（2026-12-07）：只有一波到第 10 手才来一门炮时，
+     * 纯守 14 手下来还剩 2~3 个兵，玩家不会觉得需要拆桥。
+     */
+    {
+      id: 'wave-4',
+      when: { kind: 'turn', at: 12, op: '>=' },
+      do: [
+        { kind: 'log', text: '第二门炮也推上来了。他们打算把桥整个犁一遍。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+            { type: 'mortar', x: 0, y: 6, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'musketeer', x: 1, y: 9, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            { type: 'hussar', x: 1, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],

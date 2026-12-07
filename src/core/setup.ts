@@ -1,4 +1,4 @@
-import { layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
+import { layUnitBridge, migrateBridges, stampBuiltDeck, surfaceTerrain } from './bridges.ts';
 /**
  * 开局：把一份对局配置变成一局具体的游戏。
  *
@@ -1028,40 +1028,53 @@ export function createMatch(
   }
 
   /*
-   * ── 关卡部署的桥：铺桥面 + 落定（2026-12-07）────────────────────────
+   * ── 关卡部署的桥：只**铺桥面**，不落定（2026-12-07，用户定的）──────────
    *
-   * 用户原话：「关卡初始送的"地形桥"是拆不掉的，但是工人造出来的桥可以，
-   * 得想办法能让关卡开局走正常的建造路径生成某一方的桥……顺带把初始生成
-   * 某一方的桥和初始生成无敌地形桥收口成一种动作，免得后面来的人重蹈覆辙。」
+   * 用户原话：「这个操作可以生成不可破坏的地形桥，也可以走建造流程造某一个
+   * 阵营的单位桥，这个单位桥会附带把脚下的格子变成地形桥，但是此时这种桥
+   * 是能拆的。现在的状态就是造出一种能拆的地形桥，和玩家习惯不同，需要改。」
    *
-   * ── 为什么这里必须补两步 ────────────────────────────────────────
+   * ── 以前这里做错了什么 ──────────────────────────────────────────
    *
-   * `migrateBridges` 在建局**很早**就跑了（上面第 951 行），它会给当时场上的
-   * 桥单位铺面。可**关卡部署发生在那之后**，新摆上去的桥单位没人管：
-   *   · 格子还是水，`bridge` 字段没有 → `surfaceTerrain` 返回 `water`
-   *     → 兵走不上去，玩家看到的就是"桥不存在"；
-   *   · `settleCompletedBridges` 也跳过它（`bridgeSupportedBy` 要求格子
-   *     上已经有 `source: 'unit'` 的桥面）。
+   * 上一版调了 `settleCompletedBridges`，它会把桥单位**从 `units` 里移走**，
+   * 只在格子上留一条 `{ source: 'built', id, hp }` 记录。
+   * 结果桥变成"一格贴着标签的水"——**看不见、点不到、也不知道是谁的**。
+   * 玩家习惯的桥是"那儿站着一座桥"，不是"那一格有个隐形的血条"。
    *
-   * 所以顺序必须是：**先 `layUnitBridge` 铺面 → 再 `settleCompletedBridges`
-   * 落定成 `source: 'built'`**。落定之后它才：
-   *   · 是走得了的桥面；
-   *   · **能被兵拆掉**（`bridgeCombatTarget` 只认 `source: 'built'`）。
+   * ── 现在只铺面，单位留着 ────────────────────────────────────────
    *
-   * 注意 `settleCompletedBridges` 会把桥单位**从 `units` 里移走**
-   * （它变成格子上的一个静态设施）。这是对的：桥不该占一个兵位。
+   * `layUnitBridge` 做两件事：把格子铺成桥面（`source: 'unit'`）、
+   * 让这座桥归这个单位所有。单位仍然在 `units` 里，所以：
+   *   · **看得见**：棋盘上有一枚桥的棋子；
+   *   · **点得到**：点它出属性卡，显示谁造的、还剩多少耐久；
+   *   · **打得掉**：`bridgeSupportedBy` 认 `source: 'unit'`，
+   *     攻击它走 `bridgeCombatTarget` 那条路（需要 `source: 'built'`，
+   *     所以下面还要把这条 `unit` 记录升级成带耐久的形态——见 `asBuiltBridge`）；
+   *   · **能通行**：验过——兵既能站上桥格，也能穿过它到对岸。
    *
-   * 和地图上的 `=` 的区别：那个是 `source: 'map'`，**永远拆不掉**。
-   * 要"能拆的桥"只能用这条路径（`deploy` 里写 `built: true`）。
+   * ⚠️ **别再调 `settleCompletedBridges`**。那一句就是"桥单位消失"的来源，
+   * 也是 2026-12-07 用户说"和玩家习惯不同"的那件事。
    */
   for (const p of seats) {
     for (const d of levelDeploy[p] ?? []) {
       if (!d.built) continue;
       const u = state.units.find((x) => x.owner === p && x.x === d.x && x.y === d.y && x.type === d.type);
-      if (u) layUnitBridge(state, u);
+      if (!u) continue;
+      layUnitBridge(state, u);
+      /*
+       * 再把它升级成"带耐久、能被攻击"的形态 —— **但单位留着**。
+       *
+       * 两种来源的区别（`bridges.ts` 写得死）：
+       *   · `source: 'unit'` —— 只"架在那里"，`bridgeCombatTarget` **不认**，打不掉；
+       *   · `source: 'built'` —— 有 id/hp/maxHp/armor，能被攻击。
+       * 而"单位消失"是 `settleCompletedBridges` 干的，**和这两者无关**。
+       *
+       * 所以要的是：格子记成 `built`（能打）+ 单位不删（看得见）。
+       * `stampBuiltDeck` 就是干这一件事的。
+       */
+      stampBuiltDeck(state, u);
     }
   }
-  settleCompletedBridges(state);
 
   /*
    * 无城席位：开局先说一句。

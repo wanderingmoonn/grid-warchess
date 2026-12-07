@@ -158,7 +158,7 @@ import { seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
-import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
+import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { canSeeTileOn, registerVisionSources } from './query.ts';
@@ -8140,6 +8140,21 @@ function doDisband(s: GameState, unitId: string): ActionResult {
     // 说清楚为什么一分钱没有，否则玩家会以为是 bug
     pushLog(s, u.owner, `遣散残破的「${def.name}」，不回收金币`);
   }
+  /*
+   * ── 拆掉的是桥：桥面得跟着塌（2026-12-07，用户报的）────────────────
+   *
+   * 用户实机报「桥拆不掉」。查下来有两层：
+   *
+   *   ① 桥**归玩家所有**，所以 `ATTACK` 那条路走不通（`不能攻击友军`）——
+   *      这是对的，玩家不该拿枪打自家桥；
+   *   ② 但走「拆除」这条路**能拆**……只是拆完**桥面还在**
+   *      （`bridge` 记录没清），于是"桥没了但人照样过河"。
+   *
+   * ②是真 bug：`removeUnitBridge` 只有单位还活着时才管用，这里单位刚被删掉。
+   * 所以先清桥面，再删单位。**顺序不能反**——`removeUnitBridge` 要按
+   * `bridge.unitId` 找那一格。
+   */
+  if (utype(s, u.type).bridges) removeUnitBridge(s, u);
   s.units = s.units.filter((x) => x.id !== unitId);
   return { ok: true, state: s };
 }

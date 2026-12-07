@@ -2584,6 +2584,74 @@ export function openSetupPanel(
       }
     };
 
+    /*
+     * ── 按住空白处拖动路线图（2026-12-07，用户提的）────────────────────
+     *
+     * 用户原话：「关卡路线图现在还靠滑动条拖动，也不符合玩家习惯，
+     * 玩家习惯直接鼠标拖动空白处来拖动路线图。」
+     *
+     * ── 三个必须注意的点 ──────────────────────────────────────────
+     *
+     * ① **只有按在空白处才拖。** 按在关卡卡片上要照常"选关"，
+     *    如果那里也开始拖，点关卡的手感会变成"拖一下就没了"。
+     *    判据是 `e.target.closest('.chapter-node')`——卡片和它的子元素都算。
+     *
+     * ② **只拖横向**（路线图是横向滚的，竖向没内容）。
+     *
+     * ③ **拖过之后要吃掉那一次 click。** 拖动结束时鼠标一定停在某处，
+     *    浏览器会补一个 click；不拦的话"拖动 → 松手"会顺手选中一个关卡，
+     *    玩家会觉得"我只是想看看右边"。
+     *
+     * `pointerdown` 而不是 `mousedown`：触屏和手写笔走同一套。
+     */
+    mask.addEventListener('pointerdown', (e) => {
+      const box = (e.target as HTMLElement | null)?.closest<HTMLElement>('.chapter-scroll');
+      if (!box) return;
+      /* 按在关卡卡片上 → 那是"选关"，不是拖动 */
+      if ((e.target as HTMLElement | null)?.closest('.chapter-node')) return;
+      if (e.button !== 0) return;
+      /*
+       * 内容没超出容器时不需要拖（也不该吃掉点击）。
+       * 用 `scrollWidth > clientWidth + 1` 判：浮点宽度会有零点几的误差。
+       */
+      if (box.scrollWidth <= box.clientWidth + 1) return;
+
+      const startX = e.clientX;
+      const startLeft = box.scrollLeft;
+      let dragging = false;
+      box.classList.add('is-dragging');
+
+      const move = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX;
+        /* 走够 4px 才算拖——不然"手抖一下"会把点击变成拖动 */
+        if (!dragging && Math.abs(dx) < 4) return;
+        dragging = true;
+        box.scrollLeft = startLeft - dx;
+      };
+      const up = () => {
+        box.classList.remove('is-dragging');
+        box.removeEventListener('pointermove', move);
+        box.removeEventListener('pointerup', up);
+        box.removeEventListener('pointercancel', up);
+        if (!dragging) return;
+        /*
+         * 吃掉紧接着的那次 click。`{ capture: true, once: true }`：
+         * 捕获阶段先于卡片自己的 click 处理，一次就够。
+         */
+        const eat = (ev: MouseEvent) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+        };
+        mask.addEventListener('click', eat, { capture: true, once: true });
+        /* 万一这次没有 click（比如松手在窗口外），下一帧把监听撤掉，别留后患 */
+        setTimeout(() => mask.removeEventListener('click', eat, { capture: true } as EventListenerOptions), 0);
+        dragging = false;
+      };
+      box.addEventListener('pointermove', move);
+      box.addEventListener('pointerup', up);
+      box.addEventListener('pointercancel', up);
+    });
+
     mask.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
       const preset = target.closest<HTMLElement>('[data-preset]')?.dataset.preset;

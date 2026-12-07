@@ -47,11 +47,64 @@ export function layUnitBridge(s: GameState, unit: Unit): void {
   setBoardTile(boardOf(s, id), idxOn(s, id, unit.x, unit.y), { ...tile, bridge: { source: 'unit', unitId: unit.id } });
 }
 
+/**
+ * 把"这格上有一座单位撑着的桥"升级成**带耐久的可攻击形态**，但**不删单位**。
+ *
+ * ── 为什么需要它（2026-12-07，用户定的）─────────────────────────────
+ *
+ * 用户原话：「……也可以走建造流程造某一个阵营的单位桥，这个单位桥会附带把
+ * 脚下的格子变成地形桥，但是此时这种桥是能拆的。现在的状态就是造出一种
+ * 能拆的地形桥，和玩家习惯不同，需要改。」
+ *
+ * 引擎里桥有两种数据形态，差别很关键：
+ *
+ *   | `source` | 由谁产生 | 能被攻击吗 | 单位还在吗 |
+ *   |---|---|---|---|
+ *   | `'unit'`  | `layUnitBridge`（工兵架桥、**开局摆桥**） | **不能** | 在 |
+ *   | `'built'` | `settleCompletedBridges`（完工落定） | **能** | 不在了 |
+ *
+ * 以前开局摆桥走的是 `settleCompletedBridges`，于是桥变成"一格贴着标签的水"：
+ * 单位没了，棋盘上**看不见一枚桥**，玩家只知道那格有个隐形血条。
+ * 而玩家习惯的桥是"那儿站着一座桥，我能点它、打它"。
+ *
+ * 这个函数把两者拼起来：**格子记成 `built`（能打），单位留着（看得见）**。
+ *
+ * ⚠️ 它**不**调 `settleCompletedBridges`——那一句就是"单位消失"的来源。
+ */
+export function stampBuiltDeck(s: GameState, unit: Unit): void {
+  const def = s.unitTypes[unit.type];
+  const board = boardIdOf(unit);
+  if (!def?.bridges || unit.hp <= 0 || !hasBoard(s, board)) return;
+  const tile = tileAtOn(s, board, unit.x, unit.y);
+  /* 只在**这座单位撑着的桥面**上写：别人的桥、地图桥都不许覆盖 */
+  if (!tile || tile.bridge?.source !== 'unit' || tile.bridge.unitId !== unit.id) return;
+  setBoardTile(boardOf(s, board), idxOn(s, board, unit.x, unit.y), {
+    ...tile,
+    bridge: {
+      source: 'built', id: unit.id, type: unit.type, hp: unit.hp,
+      maxHp: def.maxHp + (unit.maxHpBonus ?? 0), armor: def.armor + (unit.armorBonus ?? 0),
+    },
+  });
+}
+
 export function removeUnitBridge(s: GameState, unit: Unit): void {
   const id = boardIdOf(unit);
   if (!hasBoard(s, id)) return;
   const tile = tileAtOn(s, id, unit.x, unit.y);
-  if (tile?.bridge?.source !== 'unit' || tile.bridge.unitId !== unit.id) return;
+  /*
+   * ── 两种 `source` 都要认（2026-12-07）──────────────────────────
+   *
+   *   · `'unit'`  —— `layUnitBridge` 刚铺上去的样子，字段是 **`unitId`**；
+   *   · `'built'` —— 完工落定 / `stampBuiltDeck` 升过级的，字段是 **`id`**。
+   *
+   * **这两个字段名不一样**，只看一个就会漏（我第一次就踩了：
+   * 找 `unitId`，可 `built` 记录里叫 `id`，于是永远不匹配，
+   * 拆除自己的桥之后桥面还在，人能照样过河）。
+   */
+  const b = tile?.bridge;
+  if (!b) return;
+  const ownerId = b.source === 'unit' ? b.unitId : b.source === 'built' ? b.id : undefined;
+  if (ownerId !== unit.id) return;
   const next = { ...tile };
   delete next.bridge;
   setBoardTile(boardOf(s, id), idxOn(s, id, unit.x, unit.y), next);
