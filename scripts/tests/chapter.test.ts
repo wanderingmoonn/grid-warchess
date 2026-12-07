@@ -31,7 +31,7 @@ import {
 } from '../../src/storage/chapter-progress.ts';
 import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
 import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
-import { levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
+import { allLevels, levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
 import type { LevelDef } from '../../src/core/level.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { applyAction, isEliminated } from '../../src/core/rules.ts';
@@ -441,6 +441,51 @@ export function run() {
      */
     assert.deepEqual(nextOf('main-7'), ['main-8'], 'main-7 → main-8（第 3 章第一关）');
     assert.deepEqual(nextOf('main-8'), [], 'main-8 暂时是章末（3-2a/3-2b 做完再改）');
+  });
+
+  /*
+   * ★ 打完 2-4 之后，「下一关」真的能指向 3-1（2026-12-07）。
+   *
+   * ── 为什么要单独一条 ────────────────────────────────────────────
+   *
+   * 用户实机报：「我实机测试的时候没看到 2-4 关的下一关有 3-1 关。」
+   *
+   * 查过之后，数据链路是对的（`main-7` 不写 `next` → 取章里下一个节点 =
+   * `main-8`，恰好一个下游）。但那只是**数据**对，上面那条用例也只验了数据。
+   * 真正决定按钮出不出现的是 `main.ts` 的 `chapterNext()`，而
+   * **界面测试里一条都没覆盖它**——所以就算它坏了，也不会有人发现。
+   *
+   * 这一条把 `chapterNext()` 的判据链路原样重跑一遍（和 `main.ts` 同一个算法），
+   * 钉住三件事：
+   *   ① `nodeOfLevel` 按关卡 id 找得到 `main-7`；
+   *   ② `nextOfNode` 推出恰好一个下游；
+   *   ③ 那个下游的关卡在 `allLevels()` 里查得到（查不到也会返回 null）。
+   *
+   * **加新的一关时如果忘了接 `next`，这条会红。**
+   */
+  test('★ 打完「他们的大本营」之后，「下一关」指向「火器相遇」', () => {
+    const main = CHAPTERS.find((c) => c.id === 'main')!;
+    const hit = nodeOfLevel(CHAPTERS, 'level:main-ch2-stronghold');
+    assert.ok(hit, '按关卡 id 反查得到 2-4 的节点');
+    assert.equal(hit!.node.id, 'main-7', '2-4 的节点是 main-7');
+
+    /* 和 main.ts 的 `nextOfNode` 一字不差 */
+    const node = hit!.node;
+    const ids = node.next ?? (() => {
+      const i = main.nodes.indexOf(node);
+      const nx = main.nodes[i + 1];
+      return nx ? [nx.id] : [];
+    })();
+    const downstream = ids
+      .map((id) => main.nodes.find((n) => n.id === id))
+      .filter((n): n is NonNullable<typeof n> => !!n?.levelId);
+
+    assert.equal(downstream.length, 1, '2-4 只接一个下游（才给「下一关」按钮）');
+    const target = downstream[0]!;
+    assert.equal(target.id, 'main-8', '下游是 main-8');
+    const lv = allLevels().find((l) => l.id === target.levelId);
+    assert.ok(lv, `下游关卡 ${target.levelId} 在关卡表里查得到`);
+    assert.equal(lv!.name, '火器相遇', '下游是「火器相遇」');
   });
 
   /*
