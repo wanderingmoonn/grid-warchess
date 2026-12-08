@@ -1101,6 +1101,38 @@ export function run() {
    * `nodeOfLevel`（2026-12-05 步 4）：打完一关之后要知道"这关在路线图上是哪个节点"。
    * 找不到就是要"这一局不记进度"的信号（自由对局、示例关、自制关）。
    */
+  test('★ 没有任何节点"自己当自己的前置"（不写 requires 时会踩）', () => {
+    /*
+     * 2026-12-08 用户报：「明明之前的关卡都通关了，下面的这一关还是解不开」——
+     * 3-2a、3-2b 都显示 ✓，3-3 仍然写"先通关上一关"。
+     *
+     * 根因在 `requiredNodes` 的默认规则：
+     *
+     *     return prev.next ?? [prev.id]
+     *
+     * main-11（3-3）没写 `requires`，上一个节点 main-10 的 `next` 是
+     * `['main-11']` —— 于是 **main-11 的前置变成了它自己**，永远锁死。
+     *
+     * 这是同一个坑的第二个入口：`chapter.ts` 的注释里记着第一版写了
+     * `[node.id]` 的那个。**写 `requiresAny` 时一定要同时写 `requires`**，
+     * 否则"或"那组根本没机会被判定——"与"那条先把它锁死了。
+     *
+     * 这条用例对所有章、所有节点扫一遍，不管是谁以后又忘了写。
+     */
+    for (const chapterId of ['tutorial', 'main']) {
+      const chapter = chapterById(chapterId);
+      assert.ok(chapter, `找不到章节 ${chapterId}`);
+      for (const node of chapter!.nodes) {
+        const need = requiredNodes(chapter!, node);
+        assert.ok(
+          !need.includes(node.id),
+          `节点 ${node.id}（${node.num ?? node.id}）的前置里包含它自己 —— 这会让它永远锁死。` +
+          `多半是"写了 requiresAny 但没写 requires"（不写时默认取上一个节点的 next）。`,
+        );
+      }
+    }
+  });
+
   test('按关卡 id 找得到它在路线图上的节点', () => {
     const hit = nodeOfLevel(CHAPTERS, 'level:tutorial-crossing');
     assert.ok(hit, '守住渡口应该找得到一个节点');

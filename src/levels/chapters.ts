@@ -266,6 +266,21 @@ const main: Chapter = {
       id: 'main-11',
       levelId: 'level:main-ch3-two-cities',
       num: '3-3',
+      /*
+       * ⚠️ **`requires: []` 必须显式写**（2026-12-08 用户报"下面这关还是解不开"）。
+       *
+       * 不写的话会走 `requiredNodes` 的默认规则：
+       *   `return prev.next ?? [prev.id]`
+       * 上一个节点是 main-10（3-2b），而它的 `next` 是 `['main-11']` ——
+       * 于是 main-11 的前置变成了**它自己**，永远锁死。
+       *
+       * 这正是 `chapter.ts` 注释里那个老坑（"第一版写成了 [node.id]，
+       * 自己当中自己的前置"）的另一个入口：**写 `requiresAny` 时一定要同时写 `requires`**，
+       * 否则"或"那组根本没机会被判定——`requires` 那条"与"先把你锁死了。
+       *
+       * 实测现象：3-2a、3-2b 都显示 ✓，3-3 仍然写"先通关上一关"。
+       */
+      requires: [],
       /* 两条岔路汇合："或"——打完任意一条就开 */
       requiresAny: ['main-9', 'main-10'],
       at: { col: 8, row: 0 },
