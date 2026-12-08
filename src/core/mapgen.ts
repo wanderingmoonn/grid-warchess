@@ -320,7 +320,7 @@ type Pos = { x: number; y: number };
  * `era` 是逐城时代（2026-12-08）：不写＝跟全局 `startEra`。
  * **必须原样带出去**（`layoutFromRows` 是原样返回这两个数组的）。
  */
-export type MapPointLike = { x: number; y: number; era?: number; hp?: number };
+export type MapPointLike = { x: number; y: number; era?: number };
 
 /** 线性同余，只要确定性，不要质量 */
 function makeRng(seed: number): () => number {

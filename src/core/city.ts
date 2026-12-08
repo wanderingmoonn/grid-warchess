@@ -34,25 +34,10 @@ export function cityTiles(city: Pick<City, 'x' | 'y' | 'size'>): Array<{ x: numb
 /** 落下固定单位，并把城址的每一格指向同一个 ID。 */
 export function placeCityUnit(
   board: Pick<BoardGrid, 'w' | 'tiles'>,
-  site: Pick<City, 'id' | 'owner' | 'x' | 'y' | 'size' | 'era'> & { maxHp?: number; hp?: number },
+  site: Pick<City, 'id' | 'owner' | 'x' | 'y' | 'size' | 'era'>,
 ): City {
   const { cityMaxHp, cityArmor } = eraDef(site.era);
-  /*
-   * ⚠️ **顺序有讲究**（2026-12-08）：先把 `site` 铺开、再写默认血量，
-   * 但**传入的 `maxHp` 要盖住默认值**——否则关卡里写的"这座城特别硬"会被
-   * 这一行的 `cityMaxHp` 冲掉，表现是"写了不生效"。
-   *
-   * 用户反馈 3-3「光用开局的兵冲击时代3的城市就赢了」，用逐城血量调平衡，
-   * 第一次写成 `{ ...site, hp: cityMaxHp, ... }` —— 传入的 hp 被吃掉了。
-   */
-  const maxHp = site.maxHp ?? cityMaxHp;
-  const city: City = {
-    ...site,
-    kind: 'city',
-    hp: site.hp ?? maxHp,
-    maxHp,
-    armor: cityArmor,
-  };
+  const city: City = { ...site, kind: 'city', hp: cityMaxHp, maxHp: cityMaxHp, armor: cityArmor };
   for (const { x, y } of cityTiles(city)) {
     const index = y * board.w + x;
     const tile = board.tiles[index];
