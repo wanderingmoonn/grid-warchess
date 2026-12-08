@@ -881,6 +881,58 @@ export function flee(c: UnitAiCtx): UnitAiResult {
 }
 
 /**
+ * `core:flee-east` —— **只往东边跑，不看敌人在哪**（2026-12-08 加）。
+ *
+ * 用途：3-4「追」的头目。用户原话：
+ * 「一旦视野里有敌人或者挨打了就往东边跑。」
+ *
+ * ── 和 `flee` 的区别（这就是加它的理由）────────────────────────
+ *
+ * | | 往哪跑 |
+ * |---|---|
+ * | `flee` | **离最近敌人最远**的方向 —— 敌人在哪决定了他往哪 |
+ * | **`flee-east`** | **东边**。你从南边压、从北边堵、从东边截，他都往东 |
+ *
+ * 用 `flee` 的问题：玩家只要"从东边压过去"，他就掉头往西跑，
+ * **追的人反而被他带着跑圈**。3-4 就吃过这个亏。
+ *
+ * 换成固定方向之后，**玩家能预判了** —— 这才是"追"：
+ * 你知道他要往哪去，所以你能**跑到他前面堵**，而不是跟在屁股后面。
+ *
+ * ── "什么时候开始跑" 不归它管 ──────────────────────────────────
+ *
+ * 这个 profile 只回答**"跑的时候往哪跑"**，不回答"什么时候开始跑"。
+ * 后者交给关卡（开局就挂着它，等于"一直在跑"）——
+ * 两件事混在一起写，以后想调"什么时候开始"就得改 AI。
+ *
+ * ── 怎么走 ────────────────────────────────────────────────────
+ *
+ * 每一步挑 **x 最大**（最靠东）的落点；同 x 时挑离现在最近、y 最接近的
+ * （避免南北乱蹦）。**必须比现在更靠东才动**，否则原地等——那说明被堵死了。
+ */
+export function fleeEast(c: UnitAiCtx): UnitAiResult {
+  const best = spotsOf(c)
+    .map((sp) => ({ sp, score: sp.x }))
+    .sort((a, b) => b.score - a.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y)[0];
+  if (best && best.sp.x > c.unit.x) {
+    return {
+      claim: {
+        actions: [{ type: 'MOVE', unitId: c.unit.id, x: best.sp.x, y: best.sp.y } as Action],
+        reason: '往东边走',
+      },
+    };
+  }
+  /*
+   * 东边被堵死了（走到头了，或者被兵挡着）。
+   *
+   * 这种情况下**不往别的方向乱跑**——原地等，让玩家打完。
+   * 跑到西边会让"堵路"这件事失去意义（玩家辛苦堵住东边，
+   * 结果他自己跑回去了）。
+   */
+  return { claim: { actions: [], reason: '东边堵死了' } };
+}
+
+/**
  * `core:kiter` —— 保持射程的最远边缘，被贴脸就退。
  *
  * 用途：弓手、火炮。和 `chaser` 是镜像：
@@ -1118,6 +1170,7 @@ export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResul
   'core:sniper': sniper,
   'core:hunter': hunter,
   'core:finisher': finisher,
+  'core:flee-east': fleeEast,
   /** `kiter` 的射程意识 + `sniper` 的索敌：远程兵最该有的样子 */
   'core:kiter-sniper': kiterSniper,
 };

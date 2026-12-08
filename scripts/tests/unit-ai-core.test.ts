@@ -139,6 +139,7 @@ export function run() {
         'core:chaser',
         'core:finisher',
         'core:flee',
+        'core:flee-east',
         'core:hunter',
         'core:kiter',
         'core:kiter-sniper',
@@ -148,7 +149,7 @@ export function run() {
         'core:siege-runner',
         'core:sniper',
       ],
-      '十种行为都要在表里（2026-12-08 加了 marcher 和 flee）',
+      '十一种行为都要在表里（2026-12-08 加了 marcher / flee / flee-east）',
     );
   });
 
@@ -398,6 +399,45 @@ export function run() {
       `kiter 该往敌人那边（北）压，实际走到 y=${kiterOut.actions[0]!.y}` +
       ' —— 两个行为在这一条上必须有差别，否则 flee 没有存在的理由',
     );
+  });
+
+  test('★ flee-east：敌人在西边时也**只往东**，不像 flee 那样被敌人牵着走', () => {
+    /*
+     * 2026-12-08 用户提的（原话）：
+     * 「一旦视野里有敌人或者挨打了就往东边跑。」
+     *
+     * 为什么要单独的 profile：`flee` 是"离最近敌人最远"。
+     * 玩家从东边压过去，`flee` 就让头目掉头往西跑——**带着玩家跑圈**，
+     * 堵路变成猜谜。固定往东之后玩家能预判，"卡走位"才成立。
+     *
+     * 局面：兵在正中 (8,8)，敌人在**东边** (11,8)。
+     * `flee` 会往西跑（远离敌人），`flee-east` **依然往东**（撞着敌人也往东）。
+     */
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 11, 8]], foeCity: [1, 13] });
+    const east = claimOf('core:flee-east', sc);
+    assert.equal(east.actions[0]?.type, 'MOVE', `该往东走，实际 ${describe(east)}`);
+    /*
+     * **核心断言：敌人在东边，它依然往东**。
+     *
+     * 这就是和 `flee` 的分界 —— `flee` 会躲，`flee-east` 不会。
+     * （`flee` 在这一局面下可能原地不动、可能往西，都算"躲"；
+     *  但 `flee-east` **只能往东**，这是它的全部意义。）
+     */
+    assert.ok(
+      east.actions[0]!.x! > 8,
+      `flee-east 该往东（x>8），敌人在东边也一样，实际 x=${east.actions[0]!.x}`,
+    );
+  });
+
+  test('flee-east：东边堵死时**原地等**，不往西跑回去', () => {
+    /*
+     * 走到地图东端（或者被兵堵住）时，**不许掉头**。
+     * 掉头会让"堵路"失去意义：玩家辛苦堵住东边，他自己跑回去了。
+     * 场景：兵贴在地图最右一列（x=15，scene 是 16 宽）。
+     */
+    const sc = scene({ probePos: [15, 8], foes: [['militia', 12, 8]], foeCity: [1, 13] });
+    const c = claimOf('core:flee-east', sc);
+    assert.equal(c.actions.length, 0, `东边到头了就该原地等，实际 ${describe(c)}`);
   });
 
   test('flee：看不见敌人时**原地不动**，不往雾里瞎逛', () => {
