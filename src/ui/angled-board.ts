@@ -83,6 +83,43 @@ function contains(face: Face, box: FaceBounds, x: number, y: number): boolean {
  * （城市是按锚点整块绘制的，不会只画可见的那几格）。完全没露面的城不算，
  * 否则等于用这条把视野外的信息漏出去。
  */
+/**
+ * 城市锚点：这座城**最后**被画到的那一格。
+ *
+ * 城体只画一次（整块 2×2），画在锚点那一格轮到的时候。所以锚点必须是四个格子里
+ * 绘制顺序最靠后的——否则城体先画，后面几格的地形（和迷雾罩）会盖上去，
+ * 表现就是"城只有一格看得见，其余三格是空地/暗块"。
+ *
+ * ── 为什么原来会错（2026-12-08 用户报：他们的大本营，正俯视）──────────
+ * 原来选的是"离相机最近"，而正俯视把相机钉在棋盘中心 (8,8)。那一关的城就在
+ * (7,7)，四个城格到相机的距离**完全相等**（都是 0.500）。格子按距离降序排
+ * （远的先画），`Array.sort` 又是稳定排序，平局时保持行优先顺序——于是"最近"
+ * 落到 (7,7)，它是四格里**最先**画的那一个。城体画在它上面，剩下三格随后各刷
+ * 一遍地形，城就被切得只剩一格。
+ *
+ * 修法：距离打平时取行优先顺序里最靠后的那一格（y 大优先、再比 x），
+ * 正好就是"最后画"的那一格。距离不同时行为完全不变。
+ */
+export function pickCityAnchor(
+  tiles: ReadonlyArray<{ x: number; y: number }>,
+  distSq: (x: number, y: number) => number,
+): { x: number; y: number } {
+  const EPS = 1e-9;
+  let anchor = tiles[0] ?? { x: 0, y: 0 };
+  let best = distSq(anchor.x + 0.5, anchor.y + 0.5);
+  for (const t of tiles) {
+    const d = distSq(t.x + 0.5, t.y + 0.5);
+    const closer = d < best - EPS;
+    const tiedLater = Math.abs(d - best) <= EPS
+      && (t.y > anchor.y || (t.y === anchor.y && t.x > anchor.x));
+    if (closer || tiedLater) {
+      best = Math.min(best, d);
+      anchor = t;
+    }
+  }
+  return anchor;
+}
+
 export function cityCellsDrawnInFog(
   cities: readonly City[],
   rememberedCities: ReadonlyMap<string, unknown>,
@@ -4467,15 +4504,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const memory = known ? undefined : view.rememberedCities.get(city.id);
       if (!known && !memory) continue;
       const rendered = memory ? { ...city, owner: memory.owner, era: memory.era, ruined: memory.ruined, statsKnown: false as const } : city;
-      let anchor = { x: city.x, y: city.y };
-      let bestDist = Infinity;
-      for (const ct of cityTiles(city)) {
-        const d = camDistSq(ct.x + 0.5, ct.y + 0.5);
-        if (d < bestDist) {
-          bestDist = d;
-          anchor = ct;
-        }
-      }
+      /*
+       * 锚点 = 这座城**最后**被画到的那一格。
+       *
+       * 城体只画一次（整块 2×2），画在锚点那一格轮到的时候。所以锚点必须是
+       * 四个格子里绘制顺序最靠后的——否则城体先画，后面几格的地形（和迷雾罩）
+       * 会盖上去，表现就是"城只有一格看得见，其余三格是空地/暗块"。
+       *
+       * ── 为什么原来会错（2026-12-08 用户报：他们的大本营，正俯视）──────
+       * 原来选的是"离相机最近"，而正俯视把相机钉在棋盘中心 (8,8)。这一关的城
+       * 就在 (7,7)，四个城格到相机的距离**完全相等**（都是 0.500）。`sort` 是稳定
+       * 排序，平局时保持行优先顺序，于是"最近"落到 (7,7)——它是四格里**最先**画的
+       * 那一个。城体画在它上面，剩下三格随后各刷一遍地形，城就被切成了一格。
+       *
+       * 修法：距离相同的时候，取行优先顺序里最靠后的那一格（y 大优先、再比 x），
+       * 正好等于"最后画"的那一格。距离不同时行为不变。
+       */
+      const anchor = pickCityAnchor(cityTiles(city), camDistSq);
       cities.set(anchor.y * grid.w + anchor.x, rendered);
     }
     const units = new Map<number, Unit[]>();

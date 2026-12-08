@@ -25,7 +25,7 @@ import { UNIT_TYPES } from '../src/core/config.ts';
 import { playerView } from '../src/core/fog.ts';
 import { EXPANSIONS, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
 import { draftScreenHtml } from '../src/ui/draft-panel.ts';
-import { cityCellsDrawnInFog } from '../src/ui/angled-board.ts';
+import { cityCellsDrawnInFog, pickCityAnchor } from '../src/ui/angled-board.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
@@ -9827,6 +9827,38 @@ await checkAsync('只有动过的局，进关时才提醒"会替换"', async () 
  * 这条只做结构断言：提示必须出现在第 4 段之后。真正的走子逻辑在规则层
  * 已经有用例（桥格 blocked=false、MOVE 成功），这里守的是**分支顺序**。
  */
+check('城市锚点必须是"最后画"的那一格（否则正俯视下城只剩一格）', () => {
+  /*
+   * 2026-12-08 用户报：关卡「他们的大本营」正俯视时，城市只有开局能看到的那一格亮，
+   * 其余三格是空地。
+   *
+   * 根因：城体只画一次，画在锚点格轮到的时候；锚点选的是"离相机最近"。正俯视把
+   * 相机钉在棋盘中心 (8,8)，而那关的城正好在 (7,7)——四个城格到相机的距离**完全
+   * 相等**（都是 0.500）。格子按距离降序排（远的先画）且 sort 稳定，平局保持行优先，
+   * 于是"最近"落到 (7,7)，它其实是四格里最先画的；后面三格再把地形刷上去，城就
+   * 被切成一格。
+   *
+   * 这条钉住：距离打平时，锚点必须是行优先顺序里最后的那一格。
+   */
+  const tiles = [{ x: 7, y: 7 }, { x: 8, y: 7 }, { x: 7, y: 8 }, { x: 8, y: 8 }];
+  const equal = (_x: number, _y: number): number => 0.5; // 城在棋盘正中时的真实距离平方
+  const anchor = pickCityAnchor(tiles, equal);
+  assert.deepEqual(anchor, { x: 8, y: 8 }, '平局时要选最后画的那一格（右下），不是最先画的左上');
+
+  // 距离不同时保持老行为：取最近的那一格
+  const dist = (x: number, y: number) => (x - 3) ** 2 + (y - 4) ** 2;
+  assert.deepEqual(pickCityAnchor(tiles, dist), { x: 7, y: 7 }, '距离不同时仍然取最近的格子');
+
+  /*
+   * 再验一次"最后画"这个语义本身：按绘制顺序（距离降序、稳定）排一遍，
+   * 锚点必须是四格里的最后一个。
+   */
+  const order = tiles
+    .map((t, i) => ({ t, i, d: equal(t.x + 0.5, t.y + 0.5) }))
+    .sort((a, b) => b.d - a.d || a.i - b.i);
+  assert.deepEqual(order[order.length - 1]!.t, anchor, '锚点应该正好是绘制顺序的最后一格');
+});
+
 check('迷雾：会画出来的城市格不立暗幕（否则城角整块变空白）', () => {
   /*
    * 2026-12-08 用户报："敌方城市右下角整一个空白"。
