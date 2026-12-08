@@ -423,6 +423,7 @@ export function createMatch(
     x: Math.max(0, Math.min(Math.max(0, (fixedMap?.w ?? 0) - citySize), c.x)),
     y: Math.max(0, Math.min(Math.max(0, (fixedMap?.h ?? 0) - citySize), c.y)),
     ...(c.era !== undefined ? { era: c.era } : {}),
+    ...(c.hp !== undefined ? { hp: c.hp } : {}),
   });
   /*
    * 多席位能不能用这张固定地图。
@@ -595,7 +596,11 @@ export function createMatch(
    *   `MapPoint.era`  >  `seats.cityEra[owner]`  >  `setup.startEra`
    * 越具体的越优先——同一张图上两座城时代不同是可以的（3-3 就是这么用的）。
    */
-  const placeCity = (owner: PlayerId, left: number, top: number, eraOverride?: number) => {
+  /*
+   * `hpOverride`：**这一座城**的血量上限（2026-12-08）。
+   * 来源是地图里的 `citiesA/citiesB[].hp`；不写就按时代走。
+   */
+  const placeCity = (owner: PlayerId, left: number, top: number, eraOverride?: number, hpOverride?: number) => {
     const id = `c${citySeq++}`;
     /*
      * 这一座城自己的时代。
@@ -618,6 +623,7 @@ export function createMatch(
       size: citySize,
       owner,
       era: cityEra,
+      ...(hpOverride !== undefined ? { maxHp: hpOverride, hp: hpOverride } : {}),
     }));
   };
 
@@ -703,7 +709,7 @@ export function createMatch(
     if (hiddenSeatList.includes(p)) continue;
     // 无城席位：本来就不该有城，直接跳过
     if (citylessList.includes(p)) continue;
-    for (const c of layoutCities[p]) placeCity(p, c.x, c.y, c.era);
+    for (const c of layoutCities[p]) placeCity(p, c.x, c.y, c.era, c.hp);
   }
 
   // ---- 单位 ----

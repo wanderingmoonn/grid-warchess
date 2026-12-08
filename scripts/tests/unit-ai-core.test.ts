@@ -35,6 +35,13 @@ function scene(opts: {
   fog?: boolean;
   /** 这几个兵先用掉移动力（模拟"这一手已经走过"） */
   movedTypes?: string[];
+  /**
+   * 自定义地形行（2026-12-08 加）。
+   *
+   * 不传就是全平地。测"绕河""翻山"这类**寻路**行为时必须传——
+   * 全平地上"直线距离"和"实际步数"永远一致，测不出两者差别。
+   */
+  rows?: string[];
 }) {
   const raw = {
     id: 'level:core-ai-test',
@@ -46,7 +53,7 @@ function scene(opts: {
       source: 'builtin',
       w: 16,
       h: 16,
-      rows: Array(16).fill('................'),
+      rows: opts.rows ?? Array(16).fill('................'),
       citiesA: [{ x: opts.foeCity[0], y: opts.foeCity[1] }],
       citiesB: [{ x: 1, y: 1 }],
     },
@@ -134,11 +141,13 @@ export function run() {
         'core:hunter',
         'core:kiter',
         'core:kiter-sniper',
+        /* 2026-12-08：用户要的"会主动推进"的版本（字母序在 kiter-sniper 之后） */
+        'core:marcher',
         'core:raider',
         'core:siege-runner',
         'core:sniper',
       ],
-      '八种行为都要在表里',
+      '九种行为都要在表里（2026-12-08 加了 marcher）',
     );
   });
 
@@ -266,6 +275,94 @@ export function run() {
     assert.ok(
       c.actions.some((a: { type: string }) => a.type === 'SIEGE'),
       `够得着城就该砸城，实际 ${describe(c)}`,
+    );
+  });
+
+  test('★ siege-runner 会**寻路绕河**，不是直线撞墙', () => {
+    /*
+     * 用户 2026-12-08 报的（原话）：「`core:siege-runner` 不会绕渡口的问题
+     * 是这个单兵 ai 行为的问题，应该改成寻路而不是直线。」
+     *
+     * 原来是 `nearestCityDist`（曼哈顿直线）——兵站在河对岸时，
+     * 直线距离在缩短，但它**一步也走不了**（前面全是水）。
+     *
+     * 局面：一道横河 y=8 把地图切成两半，**只在 x=1 和 x=14 有两个渡口**。
+     * 兵在河**南** (8,10)，城在河**北** (8,6)，正对着——直线最近，但过不去。
+     * 正确的走法：**往左或往右挪到渡口**。
+     *
+     * 如果还在用直线距离，它会挑一个"离城更近"的落点（可能原地不动，
+     * 因为前面全是水）；用了寻路，它**一定横着走**（x 方向变化）。
+     */
+    /*
+     * 地图 16×16：
+     *   · y=7,8,9 三行全是河 `~`；
+     *   · 渡口在 **(2,8)** 和 **(13,8)**（各一格浅滩 `s`）；
+     *   · 兵在河南 (8,11)，城在河北 (8,5)——**同一列，正对着**。
+     */
+    /*
+     * ⚠️ **渡口要把整条河道打通**（2026-12-08 踩的）。
+     *
+     * 第一版只在 y=8 那一行放了 `s`，上下两行（y=7、y=9）还是水——
+     * 那个渡口**根本不通**，整片南岸连不到北岸，步数场只算出 112/256 格。
+     * 兵查不到步数，`here=Infinity`、`forward=none`，于是一步不走。
+     *
+     * 现在三行都是浅滩，真正从北岸通到南岸。
+     */
+    const rows: string[] = [];
+    for (let y = 0; y < 16; y += 1) {
+      if (y === 7 || y === 8 || y === 9) {
+        const arr = '~'.repeat(16).split('');
+        arr[2] = 's';
+        arr[13] = 's';
+        rows.push(arr.join(''));
+      } else {
+        rows.push('................');
+      }
+    }
+    const sc = scene({ probePos: [8, 11], foes: [], foeCity: [8, 5], rows });
+    const c = claimOf('core:siege-runner', sc);
+    const act = c.actions[0];
+    assert.equal(act?.type, 'MOVE', `该走一步（往渡口去），实际 ${describe(c)}`);
+    /*
+     * **横着走**才是对的。兵在 x=8、城也在 x=8 那一列——
+     * 直线想法是"沿这一列往上顶"，但那一列是水；寻路会往渡口那边拐，
+     * 所以 x 一定要变。
+     */
+    assert.notEqual(
+      act.x,
+      8,
+      `该往渡口那边横着走（x≠8），实际走到 x=${act.x}（说明还在按直线距离挑落点）`,
+    );
+  });
+
+  test('★ marcher：看不见敌人也**主动朝敌方老城推进**', () => {
+    /*
+     * 用户 2026-12-08 提的（原话）：「`core:chaser` 不会主动推进，
+     * 那就选一个或者新建一个可以往迷雾深处搜索前进的版本。」
+     *
+     * `chaser` 的毛病：附近看不见人就**原地站着**（它只在"走过去能多看到
+     * 东西"时才挪）。实测 3-3 里 4 个骠骑摆在中部，50 手一步没动。
+     *
+     * 局面：开雾、视野 3、**场上一个敌人都没有**，敌城在正北。
+     * `marcher` 应该仍然往北走——它不需要看见敌人。
+     */
+    const sc = scene({ probePos: [8, 13], foes: [], foeCity: [8, 1], fog: true });
+    const c = claimOf('core:marcher', sc);
+    const act = c.actions[0];
+    assert.equal(act.type, 'MOVE', `该朝敌城走，实际 ${describe(c)}`);
+    assert.ok(
+      act.y! < 13,
+      `该往北（朝敌城）走，实际走到 y=${act.y}（和出发的 13 比没前进）`,
+    );
+  });
+
+  test('marcher：身边有敌人就先打（推进不等于无视）', () => {
+    /* 有能打的时候不许当没看见——那会变成"眼瞎往前冲" */
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 9, 8]], foeCity: [8, 1] });
+    const c = claimOf('core:marcher', sc);
+    assert.ok(
+      c.actions.some((a: { type: string }) => a.type === 'ATTACK'),
+      `身边有人该先打，实际 ${describe(c)}`,
     );
   });
 

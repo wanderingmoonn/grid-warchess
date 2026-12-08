@@ -40,10 +40,10 @@
  */
 
 import { EARTH } from './board.ts';
-import { earthH, earthW } from './query.ts';
+import { earthH, earthW, tileAt } from './query.ts';
 import type { UnitAiCtx, UnitAiResult } from './expansions.ts';
 import type { Action, GameState, Unit } from './types.ts';
-import { attackableTargets, canSeeTile, canSiegeAt, reachableTiles } from './rules.ts';
+import { attackableTargets, canSeeTile, canSiegeAt, footprintOf, reachableTiles, terrainWalkableOn } from './rules.ts';
 
 /** 一个能走到的落点，以及走过去的步数 */
 interface Spot {
@@ -389,6 +389,120 @@ function nearestFoeDist(c: UnitAiCtx, x: number, y: number): number {
   return best;
 }
 
+/**
+ * ── 「走几步能到城」的步数场（2026-12-08 加）────────────────────────
+ *
+ * 用户报的问题（原话）：「`core:siege-runner` 不会绕渡口的问题是这个单兵 ai
+ * 行为的问题，应该改成寻路而不是直线。」
+ *
+ * 完全正确。原来 `siegeRunner` 的"朝城推进"用的是 `nearestCityDist` ——
+ * 那就是**曼哈顿直线距离**，它不知道河、山、湖的存在。于是：
+ *
+ *   · 兵站在河对岸，直线距离在缩短，但它**一步也走不了**（前面全是水）；
+ *   · 实测摆在中部的骠骑/臼炮，50 手一步没挪。
+ *
+ * 现在改成真正的寻路：**从城往外做 BFS**，按"这个兵种能不能站上去"筛格子，
+ * 得到「每一格走几步能到城」。推进时选步数最小的那格——**它自然会走渡口**。
+ *
+ * ── 为什么从城出发，而不是从兵出发 ──────────────────────────────
+ *
+ * 兵只走 `move` 步，从兵出发只能看到一小圈，看不到"过了河之后怎么走"。
+ * 从城出发一次算出全图，多个兵可以共用（按兵种缓存）。
+ *
+ * ── 代价 ────────────────────────────────────────────────────────
+ *
+ * 一格一次，O(格子数)，一个兵种算一次。单兵 AI 每回合最多问几个兵，
+ * 地图最大 64×64 = 4096 格，可以接受。**缓存**在同一回合内复用。
+ *
+ * `cache` 按 `兵种 id` 存；传一个 Map 进来就能跨兵复用。
+ */
+function stepsToCityField(
+  c: UnitAiCtx,
+  city: { id: string; x: number; y: number; size?: number },
+  cache?: Map<string, Map<number, number>>,
+): Map<number, number> {
+  const key = `${city.id}:${c.unit.type}`;
+  const hit = cache?.get(key);
+  if (hit) return hit;
+  const s = c.state;
+  const width = earthW(s);
+  const def = c.def;
+  /*
+   * 起点是城的**外围一圈**（城是 2×2，本身不能站人）。
+   * 从城的每个格子出发，但只有当那格"兵能站上去"时才当起点——
+   * 城格本身 `terrainWalkableOn` 会返回 false（city 地形不可走），
+   * 所以起点要取城的**相邻格**。
+   */
+  const out = new Map<number, number>();
+  const queue: Array<[number, number, number]> = [];
+  const size = city.size ?? 2;
+  for (let dy = 0; dy < size; dy += 1) {
+    for (let dx = 0; dx < size; dx += 1) {
+      /* 城里格 + 四周一格都当"能到"——站到城边就能砸 */
+      const ring: Array<[number, number]> = [
+        [city.x + dx, city.y + dy],
+        [city.x + dx - 1, city.y + dy],
+        [city.x + dx + 1, city.y + dy],
+        [city.x + dx, city.y + dy - 1],
+        [city.x + dx, city.y + dy + 1],
+      ];
+      for (const [x, y] of ring) {
+        if (x < 0 || y < 0 || x >= width || y >= earthH(s)) continue;
+        const k = y * width + x;
+        if (out.has(k)) continue;
+        /*
+         * ⚠️ **起点也要过可通行检查**（2026-12-08 踩的）。
+         *
+         * 城的外围一圈里可能有水/山（城贴着河、或者城角上有山）。
+         * 第一版没筛，把 (8,7)（河格）也当成"步数 0"的起点，
+         * 于是河对岸被整片"免费"连通——兵在 (8,11) 直接查到"到城 0 步"，
+         * 判 `forward.score < here` 永远不成立，**一步都不走**。
+         *
+         * 城格本身（`city` 地形）也不可通行，所以这里只把**能站上去**的
+         * 格子当真实起点；站不上去的靠 BFS 从别的起点绕过来。
+         */
+        const tile = tileAt(s, x, y);
+        if (!tile) continue;
+        if (!terrainWalkableOn(def, tile, footprintOf(s, c.unit))) continue;
+        out.set(k, 0);
+        queue.push([x, y, 0]);
+      }
+    }
+  }
+  /*
+   * 4 邻 BFS。**每格代价都按 1 算**（不看地形减速）——
+   * 这里只回答"走得过去吗"，不是精确步数。地形减速由 `reachableTiles`
+   * 在实际移动时算，两边职责不同。
+   */
+  for (let head = 0; head < queue.length; head += 1) {
+    const [x, y, d] = queue[head]!;
+    for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] as const) {
+      if (nx < 0 || ny < 0 || nx >= width || ny >= earthH(s)) continue;
+      const k = ny * width + nx;
+      if (out.has(k)) continue;
+      const tile = tileAt(s, nx, ny);
+      if (!tile) continue;
+      if (!terrainWalkableOn(def, tile, footprintOf(s, c.unit))) continue;
+      out.set(k, d + 1);
+      queue.push([nx, ny, d + 1]);
+    }
+  }
+  /* 没算到的格子（被水/山隔死）留空——查的时候当 Infinity */
+  cache?.set(key, out);
+  return out;
+}
+
+/** 查某格"走几步到这座城"；查不到（走不过去）返回 Infinity */
+function stepsToCityAt(
+  c: UnitAiCtx,
+  field: Map<number, number>,
+  x: number,
+  y: number,
+): number {
+  const k = y * earthW(c.state) + x;
+  return field.get(k) ?? Infinity;
+}
+
 function nearestCityDist(c: UnitAiCtx, x: number, y: number): number {
   let best = Infinity;
   for (const { city } of enemyCitiesByDistance(c)) {
@@ -424,6 +538,90 @@ export function chaser(c: UnitAiCtx): UnitAiResult {
    */
   if (c.foes.length === 0) return unexploredStep(c, '看不见任何敌人');
   return approach(c, (_s, x, y) => nearestFoeDist(c, x, y), '追最近的敌人');
+}
+
+/**
+ * `core:marcher` —— **朝敌方老家推进的行军兵**（2026-12-08 加）。
+ *
+ * 用户原话：「`core:chaser` 不会主动推进，那就选一个或者新建一个
+ * 可以往迷雾深处搜索前进的版本。」
+ *
+ * ── 和另外两个的区别 ────────────────────────────────────────────
+ *
+ * | profile | 看得见敌人时 | 看不见敌人时 |
+ * |---|---|---|
+ * | `chaser` | 追最近的敌人 | **只在"走过去能看到新东西"时才动** |
+ * | `siege-runner` | 不管人，直奔城 | 同上 |
+ * | **`marcher`（新）** | **先打，再继续走** | **朝敌方最近的城走**（用寻路） |
+ *
+ * ── 为什么需要它 ────────────────────────────────────────────────
+ *
+ * `chaser` 在迷雾里经常一步不动：`unexploredStep` 判的是"走过去附近黑格
+ * 会不会变多"，而一队兵走过的区域已经亮了，于是它们**停在原地**。
+ * 实测：3-3 里 4 个骠骑摆在中部，50 手一步没挪——
+ * 因为视野里没有我方单位，而它们又不会主动朝我们这边来。
+ *
+ * `marcher` 的规则很直接：**有能打的就打，没有就朝敌方城走一步**。
+ * 城的位置不受迷雾影响（`citiesB` 一直可见），所以"朝哪走"永远有答案。
+ * 走法用 `stepsToCityField` 的**寻路步数**，会自己绕渡口、绕山。
+ *
+ * 一句话：**它是一条会自己走过来的敌人**，而不是一根钉在原地的木桩。
+ */
+export function marcher(c: UnitAiCtx): UnitAiResult {
+  /* ① 身边有能打的 → 打（和 chaser 同样的选择逻辑） */
+  const attackable = attackableTargets(c.state, c.unit);
+  if (attackable.length > 0) {
+    return {
+      claim: {
+        actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: attackable[0]!.id } as Action],
+        reason: '推进途中遇到能打的',
+      },
+    };
+  }
+  /* ② 走得过去就能打 → 走过去打 */
+  if (!c.unit.moved) {
+    for (const sp of spotsOf(c)) {
+      const probe: Unit = { ...c.unit, x: sp.x, y: sp.y };
+      const ts = attackableTargets(c.state, probe);
+      if (ts.length > 0) {
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: c.unit.id, x: sp.x, y: sp.y } as Action,
+              { type: 'ATTACK', unitId: c.unit.id, targetId: ts[0]!.id } as Action,
+            ],
+            reason: '走过去打',
+          },
+        };
+      }
+    }
+  }
+  /* ③ 没得打 → 朝敌方最近的城走（寻路，会绕渡口）*/
+  const cities = enemyCitiesByDistance(c);
+  if (cities.length > 0 && !c.unit.moved) {
+    const cache = new Map<string, Map<number, number>>();
+    const fields = cities.map(({ city }) => ({ city, field: stepsToCityField(c, city, cache) }));
+    const bestSteps = (x: number, y: number): number => {
+      let best = Infinity;
+      for (const { field } of fields) best = Math.min(best, stepsToCityAt(c, field, x, y));
+      return best;
+    };
+    const here = bestSteps(c.unit.x, c.unit.y);
+    const forward = spotsOf(c)
+      .map((sp) => ({ sp, score: bestSteps(sp.x, sp.y) }))
+      .filter((v) => Number.isFinite(v.score))
+      .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+    if (forward && forward.score < here) {
+      return {
+        claim: {
+          actions: [{ type: 'MOVE', unitId: c.unit.id, x: forward.sp.x, y: forward.sp.y } as Action],
+          reason: '朝敌方老家推进',
+        },
+      };
+    }
+  }
+  /* ④ 实在走不动 → 退回"朝迷雾深处搜" */
+  return unexploredStep(c, '没有可打的，也走不动');
 }
 
 /**
@@ -579,10 +777,44 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
    * 提了也必被拒）。这时只剩"原地等"——它是来拆城的，拆不着就没别的事可做。
    */
   const moves = c.unit.moved ? [] : spotsOf(c);
+  /*
+   * ── 用**寻路步数**推进，不用直线距离（2026-12-08 改）──────────────
+   *
+   * 用户报：「`core:siege-runner` 不会绕渡口的问题是这个单兵 ai 行为的问题，
+   * 应该改成寻路而不是直线。」
+   *
+   * 原来是 `nearestCityDist`（曼哈顿直线）——兵站在河对岸时，
+   * 直线距离在缩短，但它**一步也走不了**（前面全是水），实测 50 手不动。
+   *
+   * 现在对每座敌城建一张"走几步能到"的步数场（从城往外 BFS，
+   * 只走这个兵种站得住的格子），推进时挑步数最小的落点——
+   * **它会自己绕到渡口去**。
+   *
+   * 走不到（步数是 Infinity）的落点直接排除：那是被水/山隔死的区域，
+   * 走过去只会更远。
+   */
+  const cache = new Map<string, Map<number, number>>();
+  const fields = enemyCitiesByDistance(c).map(({ city }) => ({
+    city,
+    field: stepsToCityField(c, city, cache),
+  }));
+  const bestSteps = (x: number, y: number): number => {
+    let best = Infinity;
+    for (const { field } of fields) best = Math.min(best, stepsToCityAt(c, field, x, y));
+    return best;
+  };
+  const here = bestSteps(c.unit.x, c.unit.y);
   const forward = moves
-    .map((sp) => ({ sp, score: nearestCityDist(c, sp.x, sp.y) }))
+    .map((sp) => ({ sp, score: bestSteps(sp.x, sp.y) }))
+    .filter((v) => Number.isFinite(v.score))
     .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
-  if (forward && forward.score < nearestCityDist(c, c.unit.x, c.unit.y)) {
+  /*
+   * `here` 可能是 Infinity（自己站在一个和城不连通的区块里，比如渡口被堵死）。
+   * 那种情况下任何能走的格子都比"这里"好，但**不要去追 Infinity**——
+   * 挑一个有限步数最小的就是最有希望的。所以判据写 `score < here` 只在
+   * `here` 有限时生效；`here` 是 Infinity 时直接取最优有限落点。
+   */
+  if (forward && forward.score < here) {
     return {
       claim: {
         actions: [{ type: 'MOVE', unitId: c.unit.id, x: forward.sp.x, y: forward.sp.y } as Action],
@@ -819,6 +1051,7 @@ export function raider(c: UnitAiCtx): UnitAiResult {
 export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResult>> = {
   /* 通用（不看对方是什么兵，只认最近的/最近的城） */
   'core:chaser': chaser,
+  'core:marcher': marcher,
   'core:siege-runner': siegeRunner,
   'core:kiter': kiter,
   'core:raider': raider,

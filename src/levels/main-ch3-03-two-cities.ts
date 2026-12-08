@@ -136,25 +136,35 @@ export const mainCh3TwoCities: LevelDef = {
       '.........^^.............',
       '.........^^.............',
       '.........^^........hhh..',
-      '......hhhhhh.......hhh..',
+      '...................hhh..',
       '......hhhhhh............',
-      '...........hhh..........',
-      '................~~~.....',
-      '................~~~.....',
-      '................s~~.....',
-      '................~~~.....',
+      '......hhhhhh............',
+      '........................',
+      '........................',
+      '........................',
+      '~~~~~~ss~~~~~~~~ss~~~~~~',
+      '~~~~~~ss~~~~~~~~ss~~~~~~',
+      '~~~~~~ss~~~~~~~~ss~~~~~~',
       '.................fffff..',
-      '.................fffff..',
       'ff...............fffff..',
       'ff...............fffff..',
       'ff...............fffff..',
-      'ff..............~~~s~~..',
+      'ff...............fffff..',
       'ff......................',
       '........................',
       '........................',
-      '........................',
     ],
-    citiesA: [{ x: 2, y: 16 }],
+    /*
+     * 我方城也加厚（2026-12-08）。
+     *
+     * 寻路修好之后，敌方那两门臼炮**真的能跨河过来**（一击 52 点），
+     * 81 血两下就破——实测第 18 手就到城下、第 24 手城没。
+     * 守城战至少得撑得住几轮，所以给 140 血（约三轮炮击）。
+     *
+     * 注意这**不是**把它变成无敌：敌军只要持续砸，还是会破。
+     * 加血只是让"你来得及回防"。
+     */
+    citiesA: [{ x: 2, y: 16, hp: 140 }],
     /*
      * 两座敌城**时代不同**，而且**摆在地图的两个角**（2026-12-08 第二次调整）：
      *   · (16,1)  时代 3 火器大军——**正北**，我方斜着往北就是；
@@ -167,7 +177,27 @@ export const mainCh3TwoCities: LevelDef = {
      * 写在城位上（`MapPoint.era`），不是写在 `seats.cityEra`——
      * 后者管的是"整席"，改两座都会变。
      */
-    citiesB: [{ x: 10, y: 1, era: 3 }, { x: 19, y: 12, era: 2 }],
+    /*
+     * ── 时代3城的血量调高了（2026-12-08）────────────────────────────
+     *
+     * 用户反馈：「光用开局的兵冲击时代3的城市就赢了，还是太简单。」
+     *
+     * 算过：时代 3 的攻城火力是——火枪 25 攻（**破甲**，打 8 甲的城一分不减）、
+     * 臼炮 30 攻（**破城 ×2**，打城约 44 点）。四个兵挤在城下，一轮就是 100+ 点，
+     * **81 血一轮就破**。
+     *
+     * 全局改 `ERAS[3].cityMaxHp` 会波及所有对局，所以用逐城覆盖 `hp`：
+     * 时代3城 **180 血**（两轮多），经济城保持 63（它本来就该好打，
+     * 而且它是"钱袋子"不是"堡垒"，难打就不符合设定了）。
+     *
+     * 180 是这么定的：开局 9 个兵里有 4 个能砸城，全压上去一轮约 100 点，
+     * **至少要两轮**；加上守军两门炮会先开火，实际得三到四轮。
+     * 那段时间足够敌方北岸的大军压到你家门口——"只顾冲城"就守不住家。
+     */
+    citiesB: [
+      { x: 10, y: 1, era: 3, hp: 180 },
+      { x: 19, y: 13, era: 2, hp: 63 },
+    ],
   },
   seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
   /*
@@ -270,12 +300,56 @@ export const mainCh3TwoCities: LevelDef = {
        * 现在整体往北拉 5~6 格，让敌军走 4~6 手才到，
        * 留给玩家的是"**前 4 手做决定**"的时间。
        */
-      { type: 'hussar', x: 8, y: 3, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'hussar', x: 11, y: 4, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'halberdier', x: 9, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'halberdier', x: 12, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'musketeer', x: 10, y: 6, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-      { type: 'musketeer', x: 13, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      /*
+       * ── 用 `core:marcher`（2026-12-08 新加的行为）──────────────────
+       *
+       * 用户原话：「`core:chaser` 不会主动推进，那就选一个或者新建一个
+       * 可以往迷雾深处搜索前进的版本。」
+       *
+       * `chaser` 的毛病：附近看不见人就**原地站着**（它只在"走过去能多看到
+       * 东西"时才挪，而走过的区域已经亮了）。实测 50 手一步不动。
+       *
+       * `marcher` 是"有能打的就打，没得打就朝敌方城走一步"，
+       * 而且走的是**寻路步数**——它会自己找渡口。
+       */
+      { type: 'hussar', x: 8, y: 1, aiProfile: 'core:marcher', aiAutonomy: 1 },
+      { type: 'hussar', x: 12, y: 1, aiProfile: 'core:marcher', aiAutonomy: 1 },
+      { type: 'halberdier', x: 9, y: 2, aiProfile: 'core:marcher', aiAutonomy: 1 },
+      { type: 'halberdier', x: 13, y: 2, aiProfile: 'core:marcher', aiAutonomy: 1 },
+      { type: 'musketeer', x: 11, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'musketeer', x: 14, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      /*
+       * ── 时代3城的**贴身守军**（2026-12-08 加）──────────────────────
+       *
+       * 用户反馈：「光用开局的兵冲击时代3的城市就赢了，还是太简单。」
+       *
+       * 原因是：**城自己不会打我**（城没有攻击力，只能挨），
+       * 而北岸那支大军是"往外推"的，你绕过去直插城下，它们来不及回防。
+       *
+       * 这两门炮挂在 `core:kiter-sniper`：**射程内有人就打，不乱跑**。
+       * 摆得离城很近（城在 (10,1)，占 (10,1)~(11,2)），
+       * 你一靠近城它们就开火——**冲城必须先处理它们**。
+       *
+       * 为什么是炮而不是戟兵：炮射程 4、站城边打，你挤在城下就被平射；
+       * 而且炮血薄（28），打掉是"可以做到但有代价"。
+       */
+      { type: 'mortar', x: 9, y: 3, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'mortar', x: 12, y: 3, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'halberdier', x: 9, y: 4, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'halberdier', x: 12, y: 4, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      /*
+       * 再加两个火枪（2026-12-08 第二次加固）。
+       *
+       * 加完上面那四个之后实测「无脑冲城」：
+       *   · 24 手输（没冲成），但**时代3城血只剩 25/81** —— 差一点点就成了。
+       * 也就是说四个守军还不够，玩家挤在城下四个兵同时砸，两轮就能破。
+       *
+       * 这两个火枪射程 4，正好覆盖城的四周——**站在城下就会被平射**。
+       * 要冲城，先得清掉守军；要清守军，就得多花 3~4 手。
+       * 这 3~4 手正是"敌方大军压上来"的窗口。
+       */
+      { type: 'musketeer', x: 11, y: 3, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'musketeer', x: 10, y: 4, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
       /*
        * ── 一门**冲着城来的**臼炮（2026-12-08 加的）────────────────────
        *
@@ -290,8 +364,13 @@ export const mainCh3TwoCities: LevelDef = {
        * 两门炮（不是一门）：一门太慢，玩家拆掉它就没事了。
        * 两门同时推，你得分兵或者用炮台。
        */
-      { type: 'mortar', x: 7, y: 6, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
-      { type: 'mortar', x: 9, y: 7, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+      /*
+       * 两门炮放在**北岸**（河的另一边）：它们必须自己渡河过来。
+       * 寻路修好之前这是不可能的（实测 50 手一步不动）；
+       * 现在 `siege-runner` 用 BFS 步数场，会绕到西渡口再过来。
+       */
+      { type: 'mortar', x: 10, y: 5, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+      { type: 'mortar', x: 12, y: 6, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
       /*
        * ── 时代 2 经济城（东南森林）的伐木工 ──────────────────────────
        *
@@ -303,14 +382,14 @@ export const mainCh3TwoCities: LevelDef = {
        *
        * 摆在城周围 2~3 格，都在 `f` 上。
        */
-      { type: 'lumberjack', x: 18, y: 11 },
+      { type: 'lumberjack', x: 18, y: 12 },
       { type: 'lumberjack', x: 21, y: 12 },
-      { type: 'lumberjack', x: 18, y: 14 },
-      { type: 'lumberjack', x: 21, y: 14 },
-      { type: 'miller', x: 20, y: 11 },
+      { type: 'lumberjack', x: 18, y: 15 },
+      { type: 'lumberjack', x: 21, y: 15 },
+      { type: 'miller', x: 20, y: 12 },
       /* 经济城自己带一点守军，别让玩家两个兵就端了 */
-      { type: 'spearman', x: 19, y: 14, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'longbow', x: 21, y: 13, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'spearman', x: 19, y: 15, aiProfile: 'core:marcher', aiAutonomy: 1 },
+      { type: 'longbow', x: 21, y: 14, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
     ],
   },
   /*

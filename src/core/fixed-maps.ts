@@ -87,6 +87,23 @@ export interface MapPoint {
    * 两者都有时**以这里为准**（更具体的那条说了算）。
    */
   era?: number;
+  /**
+   * **这一座城自己的血量上限**（2026-12-08 加的，可选）。
+   *
+   * 不写＝按时代走（`ERAS[era].cityMaxHp`，时代 3 是 81）。
+   *
+   * ── 为什么需要它 ────────────────────────────────────────────────
+   *
+   * 用户反馈 3-3「光用开局的兵冲击时代3的城市就赢了，还是太简单」。
+   * 算下来发现：时代 3 攻城火力太猛——火枪 25 攻（破甲）、臼炮 30 攻（破城 ×2
+   * 约 44 点），**四个兵挤在城下一轮就是 100+ 点**，81 血的城一轮就破。
+   *
+   * 全局改 `ERAS[3].cityMaxHp` 会波及所有对局，不能动。所以给关卡一个
+   * 逐城的覆盖口：**"这一座特别硬"**是关卡设计，不是平衡改动。
+   *
+   * 只收 1~9999 的整数；写别的当没写。
+   */
+  hp?: number;
 }
 
 /**
@@ -204,6 +221,9 @@ export function validateFixedMap(
          */
         const era = Math.round(Number(src?.era));
         if (Number.isFinite(era) && era >= 1 && era <= 8) point.era = era;
+        /* 逐城血量上限，同 `era`：白名单，写了就得在这里接住 */
+        const hp = Math.round(Number(src?.hp));
+        if (Number.isFinite(hp) && hp >= 1 && hp <= 9999) point.hp = hp;
         return point;
       })
       .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
