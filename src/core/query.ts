@@ -311,6 +311,20 @@ export function registerVisionSources(
 }
 
 /**
+ * 视野半径判定：**曼哈顿距离**。
+ *
+ * 本作所有"几格"的口径都是曼哈顿（移动、攻击、威胁圈），视野原来写成
+ * `dx*dx + dy*dy <= r*r`——那是欧氏圆，斜角方向会比走得到的距离更远
+ * （视野 3 时 (2,2) 曼哈顿是 4，圆判定 2.83 仍算看得见），两边口径不一致。
+ *
+ * 2026-12-08 统一到这一处：`visibleTilesOn`、`canSeeTile`、`inNaturalVision`
+ * 都只调这里，改口径不用再改三遍。
+ */
+export function inVisionRange(dx: number, dy: number, r: number): boolean {
+  return Math.abs(dx) + Math.abs(dy) <= r;
+}
+
+/**
  * 这一格在不在"某一方自己的视野"里（不含点亮、侦察、额外视野那三层）。
  *
  * 只看圆形视野：单位与城市各给一个圆。这一条被 `canSeeTile` 和
@@ -321,9 +335,7 @@ export function inNaturalVision(s: GameState, p: PlayerId, board: BoardId, x: nu
   let lit = false;
   visionSourceWalker(s, p, (v) => {
     if (lit || v.board !== board) return;
-    const dx = x - v.x;
-    const dy = y - v.y;
-    if (dx * dx + dy * dy <= v.r * v.r) lit = true;
+    if (inVisionRange(x - v.x, y - v.y, v.r)) lit = true;
   });
   return lit;
 }

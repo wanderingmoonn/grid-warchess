@@ -161,7 +161,7 @@ import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
-import { canSeeTileOn, registerVisionSources } from './query.ts';
+import { canSeeTileOn, inVisionRange, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -9235,7 +9235,7 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
     if (b !== id) return;
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
-        if (dx * dx + dy * dy > r * r) continue;
+        if (!inVisionRange(dx, dy, r)) continue;
         const x = cx + dx;
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
@@ -9327,9 +9327,7 @@ export function tileVisibleTo(
   forEachVisionSource(s, p, (b, cx, cy, r) => {
     if (lit) return;
     if (b !== id) return;
-    const dx = x - cx;
-    const dy = y - cy;
-    if (dx * dx + dy * dy <= r * r) lit = true;
+    if (inVisionRange(x - cx, y - cy, r)) lit = true;
   });
   if (lit) return true;
   // 额外视野只有地球的索引，别的图直接跳过

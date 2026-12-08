@@ -23303,6 +23303,35 @@ test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
   assert.equal(r.state.units.find((u) => u.id === far.id)!.hp, farHp, '半径外不挨');
 });
 
+test('视野用曼哈顿距离：斜角不再"多看一眼"', () => {
+  /*
+   * 2026-12-08 用户指出：本作的"几格"一律是曼哈顿，视野却写成了欧氏圆。
+   * 后果是视野 2 的兵在 (x,y) 时，(x+1,y+1) 斜角（曼哈顿 2）看得见，
+   * 而 (x+2,y)（曼哈顿 2）也看得见——但斜角按"走几格"是 2 格，看着像
+   * 隔着墙看穿了一格。统一成曼哈顿之后，两者都算 2 格，形状是菱形。
+   */
+  const s = fresh({ fog: true });
+  const u = s.units.find((x) => x.owner === 'A')!;
+  s.unitTypes[u.type]!.vision = 2;
+  u.x = 8;
+  u.y = 8;
+  // 其它单位挪远，别来抢视野
+  let k = 0;
+  for (const other of s.units) {
+    if (other.id === u.id) continue;
+    other.x = 1 + (k % 2);
+    other.y = 1 + Math.floor(k / 2);
+    k += 1;
+  }
+
+  const seen = (x: number, y: number) => visibleTilesOn(s, 'A').has(y * s.w + x);
+  assert.equal(seen(10, 8), true, '正东 2 格：看得见');
+  assert.equal(seen(8, 10), true, '正南 2 格：看得见');
+  assert.equal(seen(9, 9), true, '斜 1 格（曼哈顿 2）：看得见');
+  assert.equal(seen(10, 10), false, '斜 2 格（曼哈顿 4）：看不见——欧氏圆会错判成看得见');
+  assert.equal(seen(9, 10), false, '曼哈顿 3：看不见');
+});
+
 test('视野按图分开：月球上的眼睛不点亮地球，也不丢敌人', () => {
   /*
    * 多图之后最容易犯的错是"拿一个全局可见集套所有图"：
@@ -23321,7 +23350,12 @@ test('视野按图分开：月球上的眼睛不点亮地球，也不丢敌人',
     },
   };
   const template = s.units.find((u) => u.owner === 'A')!;
-  s.unitTypes[template.type]!.vision = 3; // 3×3 小图上刚好覆盖全图
+  /*
+   * 视野 4：3×3 小图上从 (0,0) 到对角 (2,2) 是**曼哈顿 4**。
+   * 2026-12-08 之前视野用欧氏圆，3 就够（2.83）；统一到曼哈顿之后要 4。
+   * 这里要测的是"按图分开"，跟视野形状无关，所以跟着改数字即可。
+   */
+  s.unitTypes[template.type]!.vision = 4;
 
   const foe: Unit = { ...template, id: 'moon-foe', owner: 'B', x: 2, y: 2, board: 'moon' };
   s.units.push(foe);
