@@ -303,6 +303,20 @@ export const mainCh3Chase: LevelDef = {
       { type: 'mortar', x: 9, y: 7 },
       { type: 'mortar', x: 9, y: 11 },
       { type: 'mortar', x: 9, y: 12 },
+      /*
+       * ── 两个戟兵：守 1 号缺口（我方背后）────────────────────────
+       *
+       * 用户原话：「开局时最左边的南北缺口就各放2个敌方骠骑兵，
+       * 我方各放一个戟兵对峙。」
+       *
+       * 1 号缺口在 x=0~1（地图最西边），而敌方骠骑从 y=0 / y=18 刷出。
+       * 戟兵摆在**缺口内侧的 y=3 / y=15**，正好堵在他们往中间冲的路上。
+       *
+       * 这两个兵离主力（x=9~16）很远 —— 这是故意的：
+       * **你一边往东追头目，一边背后有人压上来，必须分兵。**
+       */
+      { type: 'halberdier', x: 0, y: 3 },
+      { type: 'halberdier', x: 0, y: 15 },
     ],
     /*
      * ══════════════════════════════════════════════════════════
@@ -325,6 +339,20 @@ export const mainCh3Chase: LevelDef = {
        */
       { type: 'halberdier', x: 16, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
       { type: 'halberdier', x: 16, y: 10, aiProfile: 'core:chaser', aiAutonomy: 1 },
+
+      /*
+       * ── 1 号缺口外侧：南北各 2 个骠骑（开局就压上来的）───────────
+       *
+       * 用户原话：「开局时最左边的南北缺口就各放2个敌方骠骑兵，
+       * 我方各放一个戟兵对峙。」
+       *
+       * 刷在缺口的**最外沿**（y=0 / y=18），他们要先穿过缺口
+       * 才能进场 —— 玩家能看见一队骑兵从山梁缝里压下来。
+       */
+      { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'hussar', x: 0, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'hussar', x: 1, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
     ],
   },
   onlyGoals: true,
@@ -454,103 +482,113 @@ export const mainCh3Chase: LevelDef = {
      *
      * 轮换：骠骑/火枪/戟兵 → 火枪/戟兵/臼炮 → 臼炮/骠骑/火枪 → 循环
      */
-    /* 第 2 手：骠骑×2 火枪×2 戟兵×2 */
-    {
-      id: 'wave-2',
-      when: { kind: 'turn', at: 2 },
-      do: [
-        { kind: 'log', text: '山梁缝里又下来人了。' },
-        { kind: 'spawn', owner: 'B', units: [
-        { type: 'hussar', x: 20, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 20, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        ] },
-      ],
-    },
-    /* 第 3 手：火枪×2 戟兵×2 臼炮×2 */
+    /*
+     * ══════════════════════════════════════════════════════════════
+     * **刷兵节奏**（2026-12-08 第六轮，用户指定的循环）
+     * ══════════════════════════════════════════════════════════════
+     *
+     * 用户原话：「把从左到右4对缺口标记为1-4号的话，第一次1-2号4处
+     * 各刷2个骠骑兵，第二次2号各刷1火枪兵，第三次3号刷各刷1炮，然后循环。」
+     *
+     * 缺口位置（山脉 7/7/7 三段，段间空 3 格）：
+     *
+     * | 号 | x | 在哪 |
+     * |---|---|---|
+     * | 1号 | 0~1   | **我方背后**（最西边） |
+     * | 2号 | 9~11  | 我方火枪/炮所在（x=9） |
+     * | 3号 | 19~21 | 头目东侧 |
+     * | 4号 | 29~31 | 东边界旁边（本次没用到） |
+     *
+     * ── 三手一循环 ──────────────────────────────────────────────
+     *
+     * | 手 | 刷什么 |
+     * |---|---|
+     * | 第 1 步 | **1号 + 2号，共 4 处，各 2 个骠骑** |
+     * | 第 2 步 | **2号 南北各 1 个火枪** |
+     * | 第 3 步 | **3号 南北各 1 个臼炮** |
+     * | 然后回到第 1 步 |
+     *
+     * 第 3 手开始，每手一条，写死到第 20 手（够打到任何结局）。
+     *
+     * ── 为什么 1号在我方背后 ──────────────────────────────────────
+     *
+     * 1号是地图最西边，我方主力在 x=9~16。
+     * 所以每轮第一步，**有一队骠骑从你背后压上来** ——
+     * 你正往东追头目，回头一看家里来人了。这就是"被淹没"的压力。
+     */
+    /* 第 3 手：1号 + 2号 共 4 处各刷 2 个骠骑 */
     {
       id: 'wave-3',
       when: { kind: 'turn', at: 3 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'musketeer', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 20, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 10, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'mortar', x: 30, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'mortar', x: 30, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 4 手：臼炮×2 骠骑×2 火枪×2 */
+    /* 第 4 手：2号 南北各刷 1 个火枪 */
     {
       id: 'wave-4',
       when: { kind: 'turn', at: 4 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'mortar', x: 20, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'hussar', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 10, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'musketeer', x: 30, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 30, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 10, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 5 手：骠骑×2 火枪×2 戟兵×2 */
+    /* 第 5 手：3号 南北各刷 1 个炮 */
     {
       id: 'wave-5',
       when: { kind: 'turn', at: 5 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'hussar', x: 20, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 20, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 20, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 6 手：骠骑×2 火枪×2 戟兵×2 */
+    /* 第 6 手：1号 + 2号 共 4 处各刷 2 个骠骑 */
     {
       id: 'wave-6',
       when: { kind: 'turn', at: 6 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'hussar', x: 20, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 20, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 7 手：火枪×2 戟兵×2 臼炮×2 */
+    /* 第 7 手：2号 南北各刷 1 个火枪 */
     {
       id: 'wave-7',
       when: { kind: 'turn', at: 7 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'musketeer', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 20, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 10, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'mortar', x: 30, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'mortar', x: 30, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 10, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 8 手：臼炮×2 骠骑×2 火枪×2 */
+    /* 第 8 手：3号 南北各刷 1 个炮 */
     {
       id: 'wave-8',
       when: { kind: 'turn', at: 8 },
@@ -558,139 +596,175 @@ export const mainCh3Chase: LevelDef = {
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
         { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'mortar', x: 20, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'hussar', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 10, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'musketeer', x: 30, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 30, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 20, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 9 手：骠骑×2 火枪×2 戟兵×2 */
+    /* 第 9 手：1号 + 2号 共 4 处各刷 2 个骠骑 */
     {
       id: 'wave-9',
       when: { kind: 'turn', at: 9 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'hussar', x: 20, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 20, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 10 手：骠骑×2 火枪×2 戟兵×2 */
+    /* 第 10 手：2号 南北各刷 1 个火枪 */
     {
       id: 'wave-10',
       when: { kind: 'turn', at: 10 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'hussar', x: 20, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 20, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'musketeer', x: 10, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 11 手：火枪×2 戟兵×2 臼炮×2 */
+    /* 第 11 手：3号 南北各刷 1 个炮 */
     {
       id: 'wave-11',
       when: { kind: 'turn', at: 11 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'musketeer', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 20, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 10, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'mortar', x: 30, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'mortar', x: 30, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 20, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 12 手：臼炮×2 骠骑×2 火枪×2 */
+    /* 第 12 手：1号 + 2号 共 4 处各刷 2 个骠骑 */
     {
       id: 'wave-12',
       when: { kind: 'turn', at: 12 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'mortar', x: 20, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'hussar', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 10, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'musketeer', x: 30, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 30, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 13 手：骠骑×2 火枪×2 戟兵×2 */
+    /* 第 13 手：2号 南北各刷 1 个火枪 */
     {
       id: 'wave-13',
       when: { kind: 'turn', at: 13 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'hussar', x: 20, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 20, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'musketeer', x: 10, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 14 手：骠骑×2 火枪×2 戟兵×2 */
+    /* 第 14 手：3号 南北各刷 1 个炮 */
     {
       id: 'wave-14',
       when: { kind: 'turn', at: 14 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'hussar', x: 20, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 20, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 10, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 30, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 20, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 15 手：火枪×2 戟兵×2 臼炮×2 */
+    /* 第 15 手：1号 + 2号 共 4 处各刷 2 个骠骑 */
     {
       id: 'wave-15',
       when: { kind: 'turn', at: 15 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
-        { type: 'musketeer', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 20, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'halberdier', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'halberdier', x: 10, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'mortar', x: 30, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'mortar', x: 30, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
         ] },
       ],
     },
-    /* 第 16 手：臼炮×2 骠骑×2 火枪×2 */
+    /* 第 16 手：2号 南北各刷 1 个火枪 */
     {
       id: 'wave-16',
       when: { kind: 'turn', at: 16 },
       do: [
         { kind: 'log', text: '山梁缝里又下来人了。' },
         { kind: 'spawn', owner: 'B', units: [
+        { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 10, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        ] },
+      ],
+    },
+    /* 第 17 手：3号 南北各刷 1 个炮 */
+    {
+      id: 'wave-17',
+      when: { kind: 'turn', at: 17 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'spawn', owner: 'B', units: [
         { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'mortar', x: 20, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 20, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        ] },
+      ],
+    },
+    /* 第 18 手：1号 + 2号 共 4 处各刷 2 个骠骑 */
+    {
+      id: 'wave-18',
+      when: { kind: 'turn', at: 18 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'spawn', owner: 'B', units: [
+        { type: 'hussar', x: 0, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 0, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 1, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
         { type: 'hussar', x: 10, y: 0, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'hussar', x: 10, y: 17, aiProfile: 'core:chaser', aiAutonomy: 1 },
-        { type: 'musketeer', x: 30, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-        { type: 'musketeer', x: 30, y: 17, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 10, y: 18, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        ] },
+      ],
+    },
+    /* 第 19 手：2号 南北各刷 1 个火枪 */
+    {
+      id: 'wave-19',
+      when: { kind: 'turn', at: 19 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'spawn', owner: 'B', units: [
+        { type: 'musketeer', x: 10, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 10, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        ] },
+      ],
+    },
+    /* 第 20 手：3号 南北各刷 1 个炮 */
+    {
+      id: 'wave-20',
+      when: { kind: 'turn', at: 20 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        { kind: 'spawn', owner: 'B', units: [
+        { type: 'mortar', x: 20, y: 0, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 20, y: 18, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
         ] },
       ],
     },
