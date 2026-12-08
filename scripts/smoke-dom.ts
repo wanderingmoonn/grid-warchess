@@ -25,6 +25,7 @@ import { UNIT_TYPES } from '../src/core/config.ts';
 import { playerView } from '../src/core/fog.ts';
 import { EXPANSIONS, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
 import { draftScreenHtml } from '../src/ui/draft-panel.ts';
+import { cityCellsDrawnInFog } from '../src/ui/angled-board.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
@@ -9796,6 +9797,62 @@ await checkAsync('只有动过的局，进关时才提醒"会替换"', async () 
   const guard = src.slice(Math.max(0, replaceCall - 1200), replaceCall);
   assert.ok(guard.includes('const replacing = matchTouched'),
     '要在 replaceMatchState **之前**读 matchTouched，之后读到的已经被重置了');
+});
+
+
+/*
+ * 「点地图桥走不上去」的回归闸（2026-12-08）。
+ *
+ * 普通点击走的是 `4) 可达格 → 移动` 那一段；前面两个 MOVE 分支都要 `wantMove`
+ * （按住 Alt / 锁定强制移动）才进得去。而 12-07 加的"地图桥拆不掉"提示
+ * 排在了第 4 段**之前**，于是点地图桥先弹提示并 return，永远走不上桥。
+ *
+ * 这条只做结构断言：提示必须出现在第 4 段之后。真正的走子逻辑在规则层
+ * 已经有用例（桥格 blocked=false、MOVE 成功），这里守的是**分支顺序**。
+ */
+check('迷雾：会画出来的城市格不立暗幕（否则城角整块变空白）', () => {
+  /*
+   * 2026-12-08 用户报："敌方城市右下角整一个空白"。
+   *
+   * 原因是迷雾给每个"看不见也没记忆"的格子立一块 15~46 高的暗幕，
+   * 而敌方城靠镜头那一角经常看不见——城体整块画着，那一格却被幕压住。
+   *
+   * 这条守的是判据本身：只要这座城露过面，它的**全部**格都要进豁免集
+   * （城市是按锚点整块绘制的，不会只画可见的那几格）。
+   */
+  const city = { id: 'c1', x: 3, y: 4, size: 2 } as never;
+  const w = 10;
+  const cell = (x: number, y: number) => y * w + x;
+
+  // 只看得见左上角一格
+  const partial = cityCellsDrawnInFog([city], new Map(), new Set([cell(3, 4)]), w, true);
+  assert.equal(partial.size, 4, '露过一角的城，四格都要豁免暗幕');
+  assert.ok(partial.has(cell(4, 5)), '右下角（SE）必须在里面——它就是被幕盖住的那一格');
+
+  // 一格都看不见、也没有记忆
+  const hidden = cityCellsDrawnInFog([city], new Map(), new Set(), w, true);
+  assert.equal(hidden.size, 0, '完全没露面的城不能豁免，否则等于漏视野');
+
+  // 有记忆（去过一次）
+  const remembered = cityCellsDrawnInFog([city], new Map([['c1', {}]]), new Set(), w, true);
+  assert.equal(remembered.size, 4, '有记忆的城按记忆态画，也不立幕');
+
+  // 没开"迷雾遮地形"（普通迷雾只压暗，不立幕）
+  const plain = cityCellsDrawnInFog([city], new Map(), new Set(), w, false);
+  assert.equal(plain.size, 4, '没有 terrainHidden 时所有城格都不该被幕处理');
+});
+
+check('桥提示排在"可达格→移动"之后（否则点地图桥走不上去）', () => {
+  const src = readFileSync('src/main.ts', 'utf8');
+  const hint = src.indexOf('这是地图上原有的桥');
+  const moveBranch = src.indexOf('// 4) 可达格 → 移动');
+  assert.ok(hint > 0, '应该还有"地图桥拆不掉"的提示');
+  assert.ok(moveBranch > 0, '应该还有"4) 可达格 → 移动"这一段');
+  assert.ok(
+    hint > moveBranch,
+    '桥提示必须排在"可达格→移动"之后：排在前面会把点桥的走子拦掉，' +
+      '表现就是"建造的桥能走、地图桥走不上去"',
+  );
 });
 
 await checkAsync('开局窗口的「取消」回主界面，不动原来那局', async () => {

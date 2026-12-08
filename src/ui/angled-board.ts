@@ -72,6 +72,34 @@ function contains(face: Face, box: FaceBounds, x: number, y: number): boolean {
   return true;
 }
 
+/**
+ * 迷雾下"会被画出来"的城市格（2026-12-08）。
+ *
+ * 用途只有一个：这些格子**不立暗幕**。否则敌方城市靠镜头那一角（右下）
+ * 没被看见时，城体照样整块画出来，却被一块 40+ 高的幕压住——
+ * 观感是"城市缺了一角，纯空白"，玩家会当成渲染坏了。
+ *
+ * 判据是**整座城**露不露面：任一格可见、或有记忆，就认为城体会被画出来
+ * （城市是按锚点整块绘制的，不会只画可见的那几格）。完全没露面的城不算，
+ * 否则等于用这条把视野外的信息漏出去。
+ */
+export function cityCellsDrawnInFog(
+  cities: readonly City[],
+  rememberedCities: ReadonlyMap<string, unknown>,
+  visible: ReadonlySet<number>,
+  boardW: number,
+  terrainHidden: boolean,
+): Set<number> {
+  const cells = new Set<number>();
+  for (const city of cities) {
+    const seen = !terrainHidden || rememberedCities.has(city.id)
+      || cityTiles(city).some(({ x, y }) => visible.has(y * boardW + x));
+    if (!seen) continue;
+    for (const t of cityTiles(city)) cells.add(t.y * boardW + t.x);
+  }
+  return cells;
+}
+
 export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = true } = {}) {
   if (typeof canvas.ownerDocument.defaultView?.CanvasRenderingContext2D !== 'function') return null;
   const context = canvas.getContext('2d');
@@ -4339,6 +4367,20 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     const visible = new Set(view.visible);
 
+    /*
+     * **会被画出来的城市格，不立暗幕**（2026-12-08 修）。
+     *
+     * 迷雾遮地形时，每一个"看不见、也没记忆"的格子都会立一块 15~46 高的幕。
+     * 敌方城市靠镜头那一角（右下）经常正好看不见，可城体是按锚点整块画的——
+     * 于是那一格上又压了一块几乎不透明的幕，观感就是"城市缺了一角，纯空白"。
+     *
+     * 判据只看这座城本身露不露面：任一格可见、或有记忆，就算"会被画出来"。
+     * 完全没露过面的城照旧立幕——不能靠这条把视野外的信息漏出去。
+     */
+    const drawnCityCells = cityCellsDrawnInFog(
+      state.cities, view.rememberedCities, visible, grid.w, view.terrainHidden,
+    );
+
     // 预计算浓雾蔽野未知格的「暗幕高墙」高度与前沿防遮挡半透明度（两级缓降，避免前景高墙挡住身后棋子）
     blackoutHeights = new Map<number, number>();
     const blackoutAlphas = new Map<number, number>();
@@ -4349,6 +4391,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         for (let x = 0; x < grid.w; x++) {
           const idxCell = y * grid.w + x;
           if (visible.has(idxCell) || view.rememberedTiles.has(idxCell)) continue;
+          if (drawnCityCells.has(idxCell)) continue;
           let nearExplored = false;
           let frontOfVisible = false;
           const myFwd = camForward(x + 0.5, y + 0.5);
