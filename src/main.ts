@@ -172,7 +172,6 @@ import type { BoardUi } from './ui/board.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
 import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
-import { tileAt } from './core/query.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
 import { starLayout } from './ui/star-layout.ts';
@@ -4178,33 +4177,6 @@ function onBoardClick(e: Event): void {
     return;
   }
 
-  /*
-   * ── 点到一座**拆不掉的桥**时说清楚为什么（2026-12-07）──────────────
-   *
-   * 用户实机报：「现在的桥还是地形桥，也拆不掉。」
-   *
-   * 其实那一刻他说的是两件事：地图自带的桥（`source: 'map'`）真的拆不掉，
-   * 而"拆不掉"这件事**界面上一句解释都没有**——玩家只会以为是 bug 或者
-   * 自己不会操作。
-   *
-   * 桥有两种，能力完全不同：
-   *   · `{ source: 'map' }`    地图画的 `=`。**没有耐久、没有单位、打不掉**，
-   *    它是"地形"，不是"设施"；
-   *   · `{ source: 'built' }`  造出来的。有血、能被攻击。
-   *
-   * 玩家分不出这两种（长得一模一样、也没有任何标记），所以必须用一句话说清。
-   * 位置放在"走上桥面"之后：能走上去的桥优先是"走过去"，
-   * 走不上去的时候才可能是在琢磨"这桥能不能拆"。
-   */
-  if (coords && myTurn() && !watching()) {
-    const tileHere = tileAt(state, coords.x, coords.y);
-    const br = bridgeAt(tileHere);
-    if (br?.source === 'map') {
-      toast('这是地图上原有的桥，拆不掉。只有建造出来的桥能拆。');
-      return;
-    }
-  }
-
   // 只读查看：点敌方单位出属性卡——不看轮到谁，也不看是不是指挥官模式。
   //
   // 扩展包把兵种从 49 个堆到 118 个之后，"对面这个是什么、射程几格、护甲多少"
@@ -4455,6 +4427,35 @@ function onBoardClick(e: Event): void {
   if (city) {
     selectCity(city.id);
     return;
+  }
+
+  /*
+   * ── 点到一座**拆不掉的桥**时说清楚为什么（2026-12-07）──────────────
+   *
+   * 用户实机报：「现在的桥还是地形桥，也拆不掉。」
+   *
+   * 其实那一刻他说的是两件事：地图自带的桥（`source: 'map'`）真的拆不掉，
+   * 而"拆不掉"这件事**界面上一句解释都没有**——玩家只会以为是 bug 或者
+   * 自己不会操作。
+   *
+   * 桥有两种，能力完全不同：
+   *   · `{ source: 'map' }`    地图画的 `=`。**没有耐久、没有单位、打不掉**，
+   *    它是"地形"，不是"设施"；
+   *   · `{ source: 'built' }`  造出来的。有血、能被攻击。
+   *
+   * 玩家分不出这两种（长得一模一样、也没有任何标记），所以必须用一句话说清。
+   * **必须排在"4) 可达格 → 移动"之后**（2026-12-08 修）：普通点击走的是第 4 段，
+   * 前面两个 MOVE 分支都要 `wantMove`（按住 Alt / 锁定强制移动）才进得去。
+   * 这段原先排在第 4 段之前，于是点地图桥先弹提示并 return，
+   * 玩家永远走不上桥——"建造的桥能走、地图桥不能走"就是这么来的。
+   */
+  if (coords && myTurn() && !watching()) {
+    const tileHere = tileAtOn(state, activeBoardId, coords.x, coords.y);
+    const br = bridgeAt(tileHere);
+    if (br?.source === 'map') {
+      toast('这是地图上原有的桥，拆不掉。只有建造出来的桥能拆。');
+      return;
+    }
   }
 
   // 6) 点空地 → 看看这块地是什么
