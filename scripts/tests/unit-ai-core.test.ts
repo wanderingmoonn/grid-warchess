@@ -140,6 +140,7 @@ export function run() {
         'core:finisher',
         'core:flee',
         'core:flee-east',
+        'core:flee-east-sniper',
         'core:hunter',
         'core:kiter',
         'core:kiter-sniper',
@@ -149,7 +150,7 @@ export function run() {
         'core:siege-runner',
         'core:sniper',
       ],
-      '十一种行为都要在表里（2026-12-08 加了 marcher / flee / flee-east）',
+      '十二种行为都要在表里（2026-12-08 加了 marcher / flee / flee-east / -sniper）',
     );
   });
 
@@ -427,6 +428,52 @@ export function run() {
       east.actions[0]!.x! > 8,
       `flee-east 该往东（x>8），敌人在东边也一样，实际 x=${east.actions[0]!.x}`,
     );
+  });
+
+  test('★ flee-east-sniper：射程内有人就**先打最东边的**，打完再跑', () => {
+    /*
+     * 2026-12-08 用户提的：「把头目射程调到2，攻击力增强，攻击次数+1，
+     * 优先攻击东边的敌人。」
+     *
+     * 为什么"优先东边"：头目往东跑，**西边的人是追他的、东边的人才挡路**。
+     * 如果挑最近的（通常是屁股后面的追兵），他就会一路回头打、一步也走不了。
+     *
+     * 局面：兵在 (8,8)，射程 2。
+     * 西边 (7,8) 有个民兵（距离 1，更近），东边 (10,8) 有个民兵（距离 2）。
+     * `flee-east-sniper` 必须打东边那个。
+     */
+    const sc = scene({
+      probePos: [8, 8],
+      range: 2,
+      foes: [
+        ['militia', 7, 8],
+        ['militia', 10, 8],
+      ],
+      foeCity: [1, 13],
+    });
+    const c = claimOf('core:flee-east-sniper', sc);
+    assert.equal(c.actions[0]?.type, 'ATTACK', `该开火，实际 ${describe(c)}`);
+    /*
+     * 断言打的是**东边**那只。scene 里两只都是 militia，只能靠 id 区分——
+     * 拿 id 去对坐标。
+     */
+    const targetId = (c.actions[0] as { targetId?: string }).targetId;
+    const tgt = sc.view.units.find((u: { id: string }) => u.id === targetId) as
+      | { x: number; y: number }
+      | undefined;
+    assert.ok(tgt, `打得着才对，实际 targetId=${String(targetId)}`);
+    assert.equal(tgt!.x, 10, `该打东边 (10,8) 那只，实际打到 x=${tgt!.x}`);
+  });
+
+  test('flee-east-sniper：射程内没人就**往东跑**（和 flee-east 一样）', () => {
+    /*
+     * 这一条是"打完继续走"：射程里空着不该原地站着。
+     * 场面里放一只**够不着**的敌人（距离 4 > 射程 2）。
+     */
+    const sc = scene({ probePos: [8, 8], range: 2, foes: [['militia', 12, 8]], foeCity: [1, 13] });
+    const c = claimOf('core:flee-east-sniper', sc);
+    assert.equal(c.actions[0]?.type, 'MOVE', `该往东走，实际 ${describe(c)}`);
+    assert.ok(c.actions[0]!.x! > 8, `该往东（x>8），实际 x=${c.actions[0]!.x}`);
   });
 
   test('flee-east：东边堵死时**原地等**，不往西跑回去', () => {

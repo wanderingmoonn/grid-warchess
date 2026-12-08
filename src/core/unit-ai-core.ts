@@ -960,6 +960,49 @@ export function fleeEast(c: UnitAiCtx): UnitAiResult {
 }
 
 /**
+ * `core:flee-east-sniper` —— **一路往东跑，射程内有人就先打（优先打东边的）**。
+ *
+ * 用途：3-4「追」的头目。用户 2026-12-08 原话：
+ * 「把头目射程调到2，攻击力增强，攻击次数+1，优先攻击东边的敌人。」
+ *
+ * ── 和 `flee-east` 的区别 ──────────────────────────────────────
+ *
+ * | | 射程内有人时 |
+ * |---|---|
+ * | `flee-east` | **只跑不打**（逃跑的人不该停下来打架） |
+ * | **`flee-east-sniper`** | **先开枪，打完再跑** |
+ *
+ * ── "优先攻击东边的敌人"怎么算 ──────────────────────────────────
+ *
+ * 射程内的敌人里挑 **x 最大**的那个（最靠东）。
+ * 为什么是这个口径：头目往东跑，**他背后（西边）的人是追他的**，
+ * 前面（东边）的人才挡路。所以先清前面，路才走得通。
+ *
+ * 反过来说：如果它挑"最近的人"打，就会一直回头打追兵，
+ * 一步也走不了 —— 那这个兵种就变成"原地挨打"了。
+ *
+ * ── 走位 ──────────────────────────────────────────────────────
+ *
+ * 打完之后（或者射程内没人）按 `flee-east` 的规则往东走：
+ * 同一行优先，不同行只在同行堵死时才横移。
+ */
+export function fleeEastSniper(c: UnitAiCtx): UnitAiResult {
+  /* ① 射程内有人 → 打最靠东的那个 */
+  const inRange = attackableTargets(c.state, c.unit);
+  if (inRange.length > 0) {
+    const eastmost = inRange.reduce((a, b) => (b.x > a.x ? b : a));
+    return {
+      claim: {
+        actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: eastmost.id } as Action],
+        reason: `先打东边的 ${eastmost.type}`,
+      },
+    };
+  }
+  /* ② 没人可打 → 往东跑（和 fleeEast 完全一样的规则） */
+  return fleeEast(c);
+}
+
+/**
  * `core:kiter` —— 保持射程的最远边缘，被贴脸就退。
  *
  * 用途：弓手、火炮。和 `chaser` 是镜像：
@@ -1198,6 +1241,7 @@ export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResul
   'core:hunter': hunter,
   'core:finisher': finisher,
   'core:flee-east': fleeEast,
+  'core:flee-east-sniper': fleeEastSniper,
   /** `kiter` 的射程意识 + `sniper` 的索敌：远程兵最该有的样子 */
   'core:kiter-sniper': kiterSniper,
 };
