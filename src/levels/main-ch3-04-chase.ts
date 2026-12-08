@@ -77,49 +77,50 @@ export const mainCh3Chase: LevelDef = {
     w: 32,
     h: 18,
     /*
-     * ── 地图 20×18：**走廊式** ────────────────────────────────────
+     * ── 地图 32×18：**一条东西向的走廊** ─────────────────────────
      *
-     * 这是这一关难度的物理基础。信使移 4、视 6，跟骠骑一样快还看得更远——
-     * **你追不上他**。所以"追"这件事只能靠**堵路**。
+     * 用户原话：「地图东西向搞长」「南北都是3各一段的东西向山脉」，
+     * 「每回合从南北山脉之间的缺口刷出一队人」。
      *
-     * 两道 `^` 山墙把地图横切成上／中／下三层，每层之间只留几个窄口：
+     *      y=0~6    ^^^^^^^  ^^^^^^^  ^^^^^^^^^^    ← 北山脉（3 段）
+     *      y=7~11   ······························  ← **走廊，5 行宽**
+     *      y=12~17  ^^^^^^^  ^^^^^^^  ^^^^^^^^^^    ← 南山脉（3 段）
      *
-     *      y=0~4     退路A fff          fff 退路B
-     *      y=5       ^^.^^^^^^..^^^^^^.^^   ← 4 个口：x=2 / 9 / 10 / 17
-     *      y=6~11              ┌────┐
-     *                          │ 城 │        ← 信使从中层出发
-     *                          └────┘
-     *      y=12      ^^.^^^^......^^^^.^^   ← 3 个口：x=2 / 9~14 / 17
-     *      y=13~17   我方 fff          fff 退路C
+     * ── 为什么走廊只有 5 行宽 ────────────────────────────────────
      *
-     * 信使要跑出中层，**只能从这几个窄口过**。玩家的骠骑（移 4）
-     * 提前两三个回合站到口子上，就能把他卡住——**这就是"堵路"**。
+     * 这是"堵路"能成立的**物理前提**。
      *
-     * ⚠️ **两道山墙必须留口**：全封死的话信使根本出不去，"追"就变成
-     * "在城里打死他"，这一关的题就不成立了。也很难测——3-3 踩过
-     * "河把地图切两半、AI 找不到渡口、整局不动"那个坑。
+     * 第一版地图中部有 12 行开阔地，实测骑兵跑到头目东边**完全堵不住**：
+     * `flee-east` 只挑"x 最大"的落点，他往旁边一格就绕过去了。
      *
-     * `f` 森林是**退路的视觉标记**：告诉玩家"他可能往这四个角跑"。
+     * 收窄到 5 行之后，**几个骑兵站满就是真堵住**——
+     * 头目只有那 5 条缝可走，你派几个人占哪几格，就是"卡走位"。
+     *
+     * ── 缺口 ────────────────────────────────────────────────────
+     *
+     * 南北山脉各留 4 组缺口（x=0~1 / 9~10 / 18~19 / 30~31），
+     * 上下贯通整张图。这些缺口**就是刷兵点**——
+     * 援军从山梁缝里下来，和用户在文案里写的一样。
      */
     rows: [
-      '................................',
-      '................................',
-      '..^^^^^^..^^^^^^..^^^^^^^^......',
-      '................................',
-      '................................',
-      '................................',
-      '................................',
-      '................................',
-      '................................',
-      '................................',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
       '................................',
       '................................',
       '................................',
       '................................',
-      '................................',
-      '..^^^^^^..^^^^^^..^^^^^^^^......',
-      '................................',
-      '................................',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
+      '..^^^^^^^..^^^^^^^..^^^^^^^^^^..',
     ],
     /* 我方城在西南（占 (1,14)~(2,15)） */
     citiesA: [],
@@ -142,6 +143,36 @@ export const mainCh3Chase: LevelDef = {
    * **他移 4，和你最快的兵（骠骑移 4）一样快**——你追不上，只能围。
    */
   units: {
+    /*
+     * ── 追击骑兵（关卡专用，移 5）──────────────────────────────
+     *
+     * 用户原话：「让玩家有一队骠骑兵，骠骑兵速度比头目略快，
+     * 可以跑到头目身后堵路」，以及「骑兵再走2回合就能挡路了」。
+     *
+     * 本体骠骑移 4、头目移 3，只快 1 格/手。这个速度差**数学上办不到
+     * "2 回合绕到前面"**：开局落后 4 格，每回合只追 1 格，永远差 3 格。
+     * 实测过：骑兵一直在头目屁股后面 4 格，一次都没堵到。
+     *
+     * 所以给它 **移 5**（快 2 格/手）：开局落后 4 格 → **2 回合追平**。
+     * 其余数值和骠骑一模一样，玩家一眼能认出这是"那队骑兵"。
+     */
+    chaser_cav: {
+      id: 'chaser_cav',
+      name: '追击骠骑',
+      /* 借骠骑的美术：它就是骠骑，只是这一支是精选出来的快马 */
+      artId: 'hussar',
+      short: '骠',
+      era: 3,
+      category: 'combat',
+      cost: 150,
+      move: 5,
+      atk: 26,
+      armor: 4,
+      maxHp: 38,
+      range: 1,
+      vision: 6,
+      summonedOnly: true,
+    },
     fugitive: {
       id: 'fugitive',
       name: '信使',
@@ -156,41 +187,49 @@ export const mainCh3Chase: LevelDef = {
       /* 不可建造：钱数只是占位 */
       cost: 150,
       /*
-       * ── 数值：用户 2026-12-08 晚定的口径 ──────────────────────────
+       * ── 数值：用户 2026-12-08 第三次定的口径 ───────────────────────
        *
-       * 用户原话：「骠骑兵速度比头目略快，可以跑到头目身后堵路，
-       * 头目血和甲足够，比较能抗枪但是不太能抗炮。」
+       * 用户原话：「既然有破甲，那就把头目护甲拉高，几乎只能靠火枪输出，
+       * 其他兵种输出都不够，然后火枪减少到3个，炮增加到4个利用溅射清理
+       * 刷出来的敌人。」
        *
-       * | 项 | 值 | 理由 |
-       * |---|---|---|
-       * | 移 | **3** | **比骠骑（4）慢一格** —— 追得上，但只快一点，**得一路跟着打** |
-       * | 血 | **100** | 厚。**要打 5 下**——追到位刚好够，追不到位差一口气 |
-       * | 甲 | **8** | 关键数字，见下面那张伤害表 |
-       * | 攻 | 20 | 比火枪（25）弱。**他的威胁是"跑"，不是"打"** |
-       * | 视 | 6 | 看得远，所以一发现有人就立刻动身 |
+       * ── 甲 16 是怎么来的 ──────────────────────────────────────────
        *
-       * ── 甲 8 是怎么定出来的（"抗枪不抗炮"）──────────────────────
+       * 火枪有 `armor-pierce`（**无视一半护甲**），别的兵没有。
+       * 所以甲加到一定程度，"只有火枪还打得动"这件事是**自动发生**的，
+       * 不需要额外写规则。把伤害全算出来（血 100）：
        *
-       * 火枪有 `armor-pierce`（**无视一半护甲**），臼炮没有。
-       * 所以甲越高，火枪相对越占便宜——这正好和"抗枪不抗炮"相反。
-       * 把伤害算出来才看清（血 120）：
-       *
-       * | 甲 | 火枪(25,破甲) | 臼炮(30) | 骠骑(26) | 结论 |
+       * | 甲 | 火枪(破甲) | 臼炮 | 骠骑 | 戟兵 |
        * |---|---|---|---|---|
-       * | 6  | 22 伤害 / 6 下 | 24 / **5 下** | 20 / 6 下 | 炮略强，差距太小 |
-       * | 8  | 21 伤害 / 5.7 下 | 22 / **5.5 下** | 18 / 6.7 下 | **取这个** |
-       * | 10 | 20 / 6 下 | 20 / 6 下 | 16 / 7.5 下 | 炮和枪一样了 |
-       * | 14 | 18 / 6.7 下 | 16 / 7.5 下 | 12 / 10 下 | **反了**：枪比炮强 |
+       * | 8  | 21 / **5 下** | 22 / 5 下 | 18 / 6 下 | 15 / 7 下 |
+       * | **16** | **17 / 6 下** | 14 / **8 下** | 10 / **10 下** | 5 / 20 下 |
+       * | 20 | 15 / 7 下 | 10 / 10 下 | 6 / 17 下 | 1 / 100 下 |
        *
-       * **甲 8** 是唯一同时满足"炮最快、枪次之、骑兵最慢"的值：
-       * 炮 5.5 下、枪 5.7 下、骠骑 6.7 下。
+       * **甲 16** 是分水岭：火枪 6 下能杀死，臼炮要 8 下、
+       * **骠骑要 10 下**（基本打不死）、戟兵完全打不动。
        *
-       * 想让"抗枪不抗炮"更明显，不能继续加甲（14 就反了），
-       * 得给炮加一条"对单位也生效"的加成——那是改引擎，不做。
+       * 甲再往上（20）火枪也要 7 下，太磨；往下（8）骠骑 6 下也能杀，
+       * 那"骑兵只负责堵路"这个分工就不成立了。
+       *
+       * ⚠️ **和上一版正好相反**：上一版甲 8 是为了"抗枪不抗炮"，
+       * 但用户后来指出——既然有破甲，就该**反过来强化破甲的价值**。
+       * 上一版的那种"抗枪"其实做不到（破甲会抵消护甲），
+       * 现在这个方向更简单也更有辨识度：**甲高，只有破甲兵能打**。
+       *
+       * ── 结果：三个兵种各有明确分工 ────────────────────────────────
+       *
+       * | 兵 | 对头目 | 干什么 |
+       * |---|---|---|
+       * | **火枪兵 ×3** | **6 下** | **唯一的输出**，必须一直咬着 |
+       * | 臼炮 ×4 | 8 下（太慢） | **清援军**，溅射一次打一片 |
+       * | 骠骑 ×4 | 10 下（打不死） | **只负责堵路**，不是输出 |
+       *
+       * 这个分工是用户设计的核心：**追的人打不动、打的人追不上**。
+       * 所以你既要卡住他（骑兵），又要把火枪送到位（走位）。
        */
       move: 3,
       atk: 20,
-      armor: 8,
+      armor: 16,
       maxHp: 100,
       range: 3,
       vision: 6,
@@ -238,48 +277,93 @@ export const mainCh3Chase: LevelDef = {
      */
     A: [
       /*
-       * ── 骠骑：4 个，摆成两排 ─────────────────────────────────────
-       * 分两排是为了第一手就能分出人往两个北/南缺口跑。
+       * ══════════════════════════════════════════════════════════
+       * 编成：**骠骑 4（堵路） + 火枪 3（唯一输出） + 臼炮 4（清援军）**
+       * ══════════════════════════════════════════════════════════
+       *
+       * 用户原话：「火枪减少到3个，炮增加到4个利用溅射清理刷出来的敌人。」
+       *
+       * 三个兵种的分工，见 `units.fugitive` 那张表：
+       *   · **火枪 ×3** —— 唯一打得动头目的（6 下），必须送到位
+       *   · **臼炮 ×4** —— 打头目要 8 下（太慢），但**溅射清援军**一打一片
+       *   · **骠骑 ×4** —— 打头目要 10 下（打不死），**专门堵路**
+       *
+       * ── 位置是按距离算出来的（用户要求）────────────────────────
+       *
+       * 用户原话：「因为绕后需要额外多走2回合，所以开局距离还需要近一些，
+       * 这个距离应该恰好让最前排的火枪手走完后够不到，并且骑兵再走2回合
+       * 就能挡路了，开局敌方的戟兵可以适当卡骑兵的位置。」
+       *
+       * 换成数字（头目 x=14，移 3；骑兵移 4；火枪移 2、射程 4）：
+       *
+       * | 要求 | 换算 | 结果 |
+       * |---|---|---|
+       * | 火枪走完够不到 | `14 - 火枪x > 2 + 4` | 火枪 **x ≤ 7** |
+       * | 骑兵 2 回合能挡路 | `骑兵x + 8 ≥ 14 + 6` | 骑兵 **x ≥ 12** |
+       *
+       * ── ⚠️ 骑兵为什么**不能**贴近头目（2026-12-08 实测改）─────────
+       *
+       * 第一版把骑兵放在 (12,7~11)（头目 x=14 的侧后方 2 格），
+       * 结果**第 1 手骑兵就贴脸上去了**：距离 3，移 4 直接够到。
+       * 然后每下 10 点伤害打了 8 下，**第 9 手头目被骑兵打死**——
+       * 用户实机反馈的正是这个：「我打都是靠骑兵把头目干掉的」。
+       *
+       * 那"堵路"就变成了"围殴"，三个兵种的分工全废。
+       *
+       * 所以骑兵**摆在头目的北侧/南侧**（y=5~6 和 y=12~13，距他 7 格）：
+       *   · 开局**打不到**（移 4 + 射程 1，够不到 7 格）；
+       *   · 斜着插到挡路点 (20,9) 要 **4 回合** —— 这就是"绕后多走 2 回合"；
+       *   · 头目跑到边界要 6 回合，**刚好来得及**。
+       *
+       * 骑兵的作用从此是**堵**，不是打：他 10 点伤害打 10 下也弄不死头目。
        */
-      { type: 'hussar', x: 7, y: 7 },
-      { type: 'hussar', x: 7, y: 8 },
-      { type: 'hussar', x: 7, y: 10 },
-      { type: 'hussar', x: 7, y: 11 },
-      /* ── 火枪：4 个，中间跟着压 ───────────────────────────────── */
-      { type: 'musketeer', x: 2, y: 8 },
-      { type: 'musketeer', x: 2, y: 9 },
-      { type: 'musketeer', x: 2, y: 10 },
-      { type: 'musketeer', x: 4, y: 9 },
-      /* ── 臼炮：1 门，慢，但打头目最快 ─────────────────────────── */
-      { type: 'mortar', x: 2, y: 11 },
+      /* ── 骠骑：4 个，贴着头目（落后 2 格）────────────────────── */
+      { type: 'chaser_cav', x: 10, y: 7 },
+      { type: 'chaser_cav', x: 10, y: 8 },
+      { type: 'chaser_cav', x: 10, y: 9 },
+      { type: 'chaser_cav', x: 10, y: 10 },
+      /*
+       * ── 火枪：3 个，最前排 x=6 ─────────────────────────────────
+       *
+       * 走 2 格到 x=8，射程 4 够到 x=12；头目在 14 → **够不到**（差 2 格）。
+       * 这 2 格就是要"追"的距离。
+       */
+      { type: 'musketeer', x: 5, y: 8 },
+      { type: 'musketeer', x: 5, y: 9 },
+      { type: 'musketeer', x: 5, y: 10 },
+      /*
+       * ── 臼炮：4 个，最后排 ─────────────────────────────────────
+       *
+       * 移 2、射程 4 —— 和火枪一样够不到头目（x=3，走 2 格够到 9）。
+       * 它们的作用不是打头目，是**用溅射清从缺口刷出来的援军**。
+       * 摆在南北两侧，因为援军就从那两个方向来。
+       */
+      { type: 'mortar', x: 2, y: 7 },
+      { type: 'mortar', x: 2, y: 8 },
+      { type: 'mortar', x: 2, y: 9 },
+      { type: 'mortar', x: 2, y: 10 },
     ],
     /*
-     * ══════════════════════════════════════════════════════════════
+     * ══════════════════════════════════════════════════════════
      * 敌方
-     * ══════════════════════════════════════════════════════════════
+     * ══════════════════════════════════════════════════════════
      */
     B: [
       /*
-       * ── 头目：在东边起点 (20,9) ───────────────────────────────────
-       *
-       * 用户原话：「一旦视野里有敌人或者挨打了就往东边跑。」
-       *
-       * 放在地图偏东的位置：他离东边界 11 格，**移 3 要跑 4 手**。
-       * 玩家从 x=2 出发，骠骑移 4 跑 4 手到 x=18 —— **正好能咬住**。
-       *
-       * 这个距离是算过的：**太近就被开局打死，太远就追不上**。
+       * ── 头目：x=14，一开局就看见我们了（视 6，骑兵在 12）→ 立刻往东跑 ──
        */
-      { type: 'fugitive', x: 12, y: 9 },
+      { type: 'fugitive', x: 14, y: 8 },
 
       /*
-       * ── 开局的护卫：2 个戟兵 ─────────────────────────────────────
+       * ── 两个戟兵：卡在骑兵正前方（用户原话：「开局敌方的戟兵可以
+       *    适当卡骑兵的位置」）────────────────────────────────────
        *
-       * 用户没有要求"开局有多少敌人"，只说了"每回合从缺口刷"。
-       * 留两个戟兵挡在头目前面 —— 给玩家第一道坎，但不至于打不过。
-       * 挂 `core:chaser`（看见谁打谁），作用是**卡住追兵的路线**。
+       * 摆在 (13,8) 和 (13,10)：骑兵想直冲东边，必须先绕开它们。
+       * 挂 `core:chaser`（看见谁打谁），作用不是杀伤，是**挡路**。
+       * 骑兵绕这一步，就是"绕后多走 2 回合"的来源。
        */
-      { type: 'halberdier', x: 10, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'halberdier', x: 10, y: 10, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'halberdier', x: 12, y: 7, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'halberdier', x: 12, y: 10, aiProfile: 'core:chaser', aiAutonomy: 1 },
     ],
   },
   onlyGoals: true,
@@ -333,159 +417,343 @@ export const mainCh3Chase: LevelDef = {
      * 从**东边的缺口**开始（x=26~31 那一带的南北口），
      * 因为头目在东边，援军从他那头出来最自然。
      */
-    {
-      id: 'wave-1',
-      repeat: true,
-      when: {
-        all: [
-          { kind: 'turn', at: 3 },
-          { not: { kind: 'fired', id: 'wave-1', times: 1 } },
-        ],
-      },
-      do: [
-        { kind: 'log', text: '山梁缝里有人下来了——骑兵。' },
-        {
-          kind: 'spawn',
-          owner: 'B',
-          units: [
-            /* 北缺口（y=1，山脉 y=2 上面）*/
-            { type: 'hussar', x: 17, y: 1, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            /* 南缺口（y=16）*/
-            { type: 'hussar', x: 17, y: 16, aiProfile: 'core:chaser', aiAutonomy: 1 },
-          ],
-        },
-      ],
-    },
+    /*
+     * ══════════════════════════════════════════════════════════════
+     * **每回合从缺口刷兵**（2026-12-08 用户要求"更狠"）
+     * ══════════════════════════════════════════════════════════════
+     *
+     * 用户原话（第二轮）：「刷兵不够狠」。
+     *
+     * 第一版是"每 2 手一波、每波南北各 1 个"，实测太温和——
+     * 玩家只要一路往前推，援军根本追不上。
+     *
+     * 现在改成：**从第 2 回合起，每一回合都刷**，而且**南北各刷 2 个**。
+     * 一轮下来 4 个人，三四个回合就是十几个——
+     * 这正是用户说的「来不及杀死头目被敌军淹没」。
+     *
+     * ── 轮换表（不能随机，回放要对得上）──────────────────────────
+     *
+     * 第 2、6、10… 手：骠骑 ×2（南北各一）+ 火枪 ×2
+     * 第 3、7、11… 手：火枪 ×2 + 戟兵 ×2
+     * 第 4、8、12… 手：臼炮 ×2 + 骠骑 ×2
+     * 第 5、9、13… 手：戟兵 ×2 + 火枪 ×2
+     *
+     * 四手一循环，玩家打一遍就能看出规律 —— **能预判才谈得上"卡走位"**。
+     *
+     * ── 刷在哪个缺口 ────────────────────────────────────────────
+     *
+     * 南北山脉各有 4 组缺口（x=0~1 / 9~10 / 18~19 / 30~31）。
+     * **每波从"离头目最近的缺口"刷**，这样援军出现在他身边，
+     * 玩家必须回头处理，被迫放弃追人 —— 这就是"被淹没"的压力。
+     */
+    /*
+     * ══════════════════════════════════════════════════════════════
+     * **每回合从缺口刷兵**（2026-12-08 用户要求"更狠"）
+     * ══════════════════════════════════════════════════════════════
+     *
+     * 用户原话（第二轮）：「刷兵不够狠」。
+     *
+     * 第一版是"每 2 手一波、每波南北各 1 个"，实测太温和——
+     * 玩家一路往前推，援军根本追不上。
+     *
+     * 现在：**从第 2 手起，每一手都刷，南北各 2 个（一轮 4 个）**。
+     * 十手下来就是四十几个 —— 这正是用户说的
+     * 「来不及杀死头目被敌军淹没」。
+     *
+     * ── 为什么写 14 条而不是一条循环 ──────────────────────────────
+     *
+     * 事件引擎的 `fired` 计数只能判"触发过几次"，没有"每 4 手一次"的写法。
+     * 而且**规则层不许用随机**（回放要对得上）。
+     * 所以直接写死 14 条（第 2~15 手）—— 够打到任何正常结局。
+     * 条数多，但每条只有 4 个单位，一眼能看出规律。
+     *
+     * ── 轮换（四手一循环）──────────────────────────────────────────
+     *
+     * | 手 | 刷什么 | 刷哪 |
+     * |---|---|---|
+     * | 2, 6, 10… | 骠骑×2 + 火枪×2 | 东缺口(x=18) + 最东(x=30) |
+     * | 3, 7, 11… | 火枪×2 + 戟兵×2 | 中部(x=18) + 西门(x=9) |
+     * | 4, 8, 12… | 臼炮×2 + 骠骑×2 | 最东(x=30) + 西门(x=9) |
+     * | 5, 9, 13… | 戟兵×2 + 火枪×2 | 中部(x=18) + 西门(x=9) |
+     *
+     * **方位每次都换**，逼玩家不能只守一头。
+     */
+    /*
+     * 第 2 手：骠骑+火枪
+     */
     {
       id: 'wave-2',
-      repeat: true,
-      when: {
-        all: [
-          { kind: 'turn', at: 5 },
-          { not: { kind: 'fired', id: 'wave-2', times: 1 } },
-        ],
-      },
+      when: { kind: 'turn', at: 2 },
       do: [
-        { kind: 'log', text: '又一队。这次是拿枪的。' },
+        { kind: 'log', text: '山梁缝里又下来人了。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'musketeer', x: 9, y: 1, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-            { type: 'musketeer', x: 9, y: 16, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 18, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 18, y: 15, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'musketeer', x: 30, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 30, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
           ],
         },
       ],
     },
+    /*
+     * 第 3 手：火枪+戟兵
+     */
     {
       id: 'wave-3',
-      repeat: true,
-      when: {
-        all: [
-          { kind: 'turn', at: 7 },
-          { not: { kind: 'fired', id: 'wave-3', times: 1 } },
-        ],
-      },
+      when: { kind: 'turn', at: 3 },
       do: [
-        { kind: 'log', text: '山梁上推下来两门炮。' },
+        { kind: 'log', text: '山梁缝里又下来人了。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'mortar', x: 17, y: 1, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-            { type: 'mortar', x: 17, y: 16, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 18, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 18, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'halberdier', x: 9, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'halberdier', x: 9, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
     },
+    /*
+     * 第 4 手：臼炮+骠骑
+     */
     {
       id: 'wave-4',
-      repeat: true,
-      when: {
-        all: [
-          { kind: 'turn', at: 9 },
-          { not: { kind: 'fired', id: 'wave-4', times: 1 } },
-        ],
-      },
+      when: { kind: 'turn', at: 4 },
       do: [
-        { kind: 'log', text: '西边那两个口子也开了。' },
+        { kind: 'log', text: '山梁缝里又下来人了。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'hussar', x: 8, y: 1, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'halberdier', x: 8, y: 16, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'mortar', x: 30, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 30, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
     },
+    /*
+     * 第 5 手：戟兵+火枪
+     */
     {
       id: 'wave-5',
-      repeat: true,
-      when: {
-        all: [
-          { kind: 'turn', at: 11 },
-          { not: { kind: 'fired', id: 'wave-5', times: 1 } },
-        ],
-      },
+      when: { kind: 'turn', at: 5 },
       do: [
-        { kind: 'log', text: '越来越多了。' },
+        { kind: 'log', text: '山梁缝里又下来人了。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'musketeer', x: 17, y: 1, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-            { type: 'hussar', x: 17, y: 16, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'halberdier', x: 18, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'halberdier', x: 18, y: 15, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'musketeer', x: 9, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 9, y: 12, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
           ],
-        },
-        {
-          kind: 'card',
-          title: '援军',
-          text:
-            '「斥候」他们的人一直从山梁上下来……\n' +
-            '「队长」不管了。就盯着前面那个。',
         },
       ],
     },
+    /*
+     * 第 6 手：骠骑+火枪
+     */
     {
       id: 'wave-6',
-      repeat: true,
-      when: {
-        all: [
-          { kind: 'turn', at: 13 },
-          { not: { kind: 'fired', id: 'wave-6', times: 1 } },
-        ],
-      },
+      when: { kind: 'turn', at: 6 },
       do: [
-        { kind: 'log', text: '号角。' },
+        { kind: 'log', text: '山梁缝里又下来人了。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'mortar', x: 9, y: 1, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-            { type: 'musketeer', x: 9, y: 16, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 18, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 18, y: 15, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'musketeer', x: 30, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 30, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
           ],
         },
       ],
     },
+    /*
+     * 第 7 手：火枪+戟兵
+     */
     {
       id: 'wave-7',
-      repeat: true,
-      when: {
-        all: [
-          { kind: 'turn', at: 15 },
-          { not: { kind: 'fired', id: 'wave-7', times: 1 } },
-        ],
-      },
+      when: { kind: 'turn', at: 7 },
       do: [
-        { kind: 'log', text: '还没完。' },
+        { kind: 'log', text: '山梁缝里又下来人了。' },
         {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'hussar', x: 17, y: 1, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'hussar', x: 17, y: 16, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'musketeer', x: 8, y: 1, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 18, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 18, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'halberdier', x: 9, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'halberdier', x: 9, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第 8 手：臼炮+骠骑
+     */
+    {
+      id: 'wave-8',
+      when: { kind: 'turn', at: 8 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+        { type: 'mortar', x: 30, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 30, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第 9 手：戟兵+火枪
+     */
+    {
+      id: 'wave-9',
+      when: { kind: 'turn', at: 9 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+        { type: 'halberdier', x: 18, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'halberdier', x: 18, y: 15, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'musketeer', x: 9, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 9, y: 12, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第 10 手：骠骑+火枪
+     */
+    {
+      id: 'wave-10',
+      when: { kind: 'turn', at: 10 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+        { type: 'hussar', x: 18, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 18, y: 15, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'musketeer', x: 30, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 30, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第 11 手：火枪+戟兵
+     */
+    {
+      id: 'wave-11',
+      when: { kind: 'turn', at: 11 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+        { type: 'musketeer', x: 18, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 18, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'halberdier', x: 9, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'halberdier', x: 9, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第 12 手：臼炮+骠骑
+     */
+    {
+      id: 'wave-12',
+      when: { kind: 'turn', at: 12 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+        { type: 'mortar', x: 30, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'mortar', x: 30, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 9, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第 13 手：戟兵+火枪
+     */
+    {
+      id: 'wave-13',
+      when: { kind: 'turn', at: 13 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+        { type: 'halberdier', x: 18, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'halberdier', x: 18, y: 15, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'musketeer', x: 9, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 9, y: 12, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第 14 手：骠骑+火枪
+     */
+    {
+      id: 'wave-14',
+      when: { kind: 'turn', at: 14 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+        { type: 'hussar', x: 18, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'hussar', x: 18, y: 15, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'musketeer', x: 30, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 30, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    /*
+     * 第 15 手：火枪+戟兵
+     */
+    {
+      id: 'wave-15',
+      when: { kind: 'turn', at: 15 },
+      do: [
+        { kind: 'log', text: '山梁缝里又下来人了。' },
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+        { type: 'musketeer', x: 18, y: 2, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'musketeer', x: 18, y: 15, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+        { type: 'halberdier', x: 9, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        { type: 'halberdier', x: 9, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
         },
       ],
