@@ -140,7 +140,6 @@ export function run() {
         'core:finisher',
         'core:flee',
         'core:flee-east',
-        'core:flee-east-sniper',
         'core:hunter',
         'core:kiter',
         'core:kiter-sniper',
@@ -150,7 +149,7 @@ export function run() {
         'core:siege-runner',
         'core:sniper',
       ],
-      '十二种行为都要在表里（2026-12-08 加了 marcher / flee / flee-east / -sniper）',
+      '十一种行为都要在表里（2026-12-08 加了 marcher / flee / flee-east）',
     );
   });
 
@@ -430,7 +429,7 @@ export function run() {
     );
   });
 
-  test('★ flee-east-sniper：射程内有人就**先打最东边的**，打完再跑', () => {
+  test('★ flee-east：射程内有人就**先打最东边的**，打完再跑', () => {
     /*
      * 2026-12-08 用户提的：「把头目射程调到2，攻击力增强，攻击次数+1，
      * 优先攻击东边的敌人。」
@@ -451,7 +450,7 @@ export function run() {
       ],
       foeCity: [1, 13],
     });
-    const c = claimOf('core:flee-east-sniper', sc);
+    const c = claimOf('core:flee-east', sc);
     assert.equal(c.actions[0]?.type, 'ATTACK', `该开火，实际 ${describe(c)}`);
     /*
      * 断言打的是**东边**那只。scene 里两只都是 militia，只能靠 id 区分——
@@ -465,13 +464,13 @@ export function run() {
     assert.equal(tgt!.x, 10, `该打东边 (10,8) 那只，实际打到 x=${tgt!.x}`);
   });
 
-  test('flee-east-sniper：射程内没人就**往东跑**（和 flee-east 一样）', () => {
+  test('flee-east：射程内没人就**往东跑**', () => {
     /*
      * 这一条是"打完继续走"：射程里空着不该原地站着。
      * 场面里放一只**够不着**的敌人（距离 4 > 射程 2）。
      */
     const sc = scene({ probePos: [8, 8], range: 2, foes: [['militia', 12, 8]], foeCity: [1, 13] });
-    const c = claimOf('core:flee-east-sniper', sc);
+    const c = claimOf('core:flee-east', sc);
     assert.equal(c.actions[0]?.type, 'MOVE', `该往东走，实际 ${describe(c)}`);
     assert.ok(c.actions[0]!.x! > 8, `该往东（x>8），实际 x=${c.actions[0]!.x}`);
   });

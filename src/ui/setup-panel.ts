@@ -186,6 +186,50 @@ function saveLastTab(tab: SetupTab): void {
  */
 const LEVELS_SCROLL_KEY = 'warchess.setup.levels-scroll:v1';
 
+/**
+ * 关卡路线图的**横向**滚动位置（2026-12-08，用户第二次报）。
+ *
+ * 用户原话：「我说路线图记住位置是指左右滑动条，不是外面那个大的滑动条，
+ * 虽然外面也需要记忆就是了，但是现在里面依旧没有记忆。」
+ *
+ * ── 为什么上一次没修到 ──────────────────────────────────────────
+ *
+ * 我以为"滑到底"是竖向的（关卡越加越多，一条主线拉得老长），
+ * 于是加了 `LEVELS_SCROLL_KEY` 管 `.modal-body` 的 `scrollTop`。
+ * **但用户说的是 `.chapter-scroll` 的左右条** —— 那才是"路线图"本身，
+ * 一条主线横着排开十几关，每次重开都拨回第 1 关。
+ *
+ * 那个位置在面板里其实**有恢复逻辑**（`prevChapterScroll`），
+ * 但和 `prevScrollTop` 一样：只活在**同一次打开**的内存里。
+ * 关掉面板再打开是另一个实例，读出来是 0 —— 所以"里面依旧没有记忆"。
+ *
+ * ── 存法 ───────────────────────────────────────────────────────
+ *
+ * 按**栏目下标**存（主线一份、支线一份），和面板里那套对得上。
+ * 存成 JSON 数组，读坏了就当空（全部回到最左），不因为一份数据打不开关卡页。
+ */
+const CHAPTER_SCROLL_KEY = 'warchess.setup.chapter-scroll:v1';
+
+export function loadChapterScroll(): number[] {
+  try {
+    const raw = tabStorage()?.getItem(CHAPTER_SCROLL_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0));
+  } catch {
+    return [];
+  }
+}
+
+export function saveChapterScroll(list: number[]): void {
+  try {
+    tabStorage()?.setItem(CHAPTER_SCROLL_KEY, JSON.stringify(list.map((v) => Math.max(0, Math.round(v)))));
+  } catch {
+    /* 写不进去就每次回到最左，不影响能玩 */
+  }
+}
+
 function loadLevelsScroll(): number {
   try {
     const raw = tabStorage()?.getItem(LEVELS_SCROLL_KEY);
@@ -734,8 +778,22 @@ export function openSetupPanel(
        * 这是一栏一个（主线一份、支线一份），所以按**索引**记，不按 id：
        * 重绘之后 DOM 是新的一批，只能按下标对回去。
        */
-      const prevChapterScroll = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].map(
+      /*
+       * ── 从存储补一份（2026-12-08 第二次修）────────────────────────
+       *
+       * 上面那行读的是**当前实例**的内存值。可是"关面板 → 打一局 → 重开"
+       * 是另一个实例，读出来全是 0 —— 所以用户说"里面依旧没有记忆"。
+       *
+       * 规则：**内存里有值就用内存的**（同一次打开里重绘，那是最新的）；
+       * 内存是 0 才去存储里找。这样既不会把用户刚拖到的位置覆盖掉，
+       * 也能跨次记住。
+       */
+      const liveChapterScroll = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].map(
         (el) => el.scrollLeft,
+      );
+      const storedChapterScroll = loadChapterScroll();
+      const prevChapterScroll = liveChapterScroll.map(
+        (v, i) => v || storedChapterScroll[i] || 0,
       );
       resetScroll = false;
       const prevFocusEl = document.activeElement;
@@ -2631,6 +2689,25 @@ export function openSetupPanel(
           bodyEl.addEventListener('scroll', () => saveLevelsScroll(bodyEl.scrollTop), {
             passive: true,
           });
+        }
+        /*
+         * 路线图的**左右**滚动条也要存（用户第二次报的那个）。
+         *
+         * 一栏一个（主线一份、支线一份），所以按下标拼成数组存。
+         * 每次滚动都把**全部**栏的下标写一遍 —— 只写当前这一栏的话，
+         * 另一栏上次的位置会被这一栏覆盖成 0。
+         */
+        for (const box of mask.querySelectorAll<HTMLElement>('.chapter-scroll')) {
+          box.addEventListener(
+            'scroll',
+            () => {
+              const all = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].map(
+                (el) => el.scrollLeft,
+              );
+              saveChapterScroll(all);
+            },
+            { passive: true },
+          );
         }
       }
       /*

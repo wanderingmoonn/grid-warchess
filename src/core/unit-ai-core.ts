@@ -912,7 +912,37 @@ export function flee(c: UnitAiCtx): UnitAiResult {
  */
 export function fleeEast(c: UnitAiCtx): UnitAiResult {
   /*
-   * **优先沿当前 y 一直往东**，不做无谓的横移。
+   * ① **射程内有人先开枪，打完再跑**（2026-12-08 并进来的）。
+   *
+   * 原本这是个单独的 profile（`core:flee-east-sniper`），
+   * 用户看过之后说：「不要写成新AI，本来一直往东跑就只有这里能用上，
+   * 就不要增加负担了，往东跑的单兵ai逻辑只需要一个。」
+   *
+   * 说得对 —— "往东跑"这个语义只服务这一关，拆成两个 profile 只是
+   * 多一个要注册、要写用例、要记名字的东西，没有任何额外能力。
+   * 现在合成一个：**能打就打，打不着就往东跑**。
+   *
+   * ── 为什么优先打"最东边"的 ────────────────────────────────────
+   *
+   * 他往东跑：**西边是追兵，东边才是挡路的**。
+   * 如果挑最近的打（通常是屁股后面追上来的人），就会一路回头、
+   * 一步也走不了 —— 那不是"跑"，是"原地挨打"。
+   *
+   * 打完这一发，下面接着走位 —— 所以"边打边跑"是同一次调用里完成的，
+   * 不是"这一手只顾打、下一手才走"。
+   */
+  const inRange = attackableTargets(c.state, c.unit);
+  if (inRange.length > 0) {
+    const eastmost = inRange.reduce((a, b) => (b.x > a.x ? b : a));
+    return {
+      claim: {
+        actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: eastmost.id } as Action],
+        reason: `先打东边的 ${eastmost.type}`,
+      },
+    };
+  }
+  /*
+   * ② **优先沿当前 y 一直往东**，不做无谓的横移。
    *
    * ── 为什么要加这一条（2026-12-08 实测）─────────────────────────
    *
@@ -957,49 +987,6 @@ export function fleeEast(c: UnitAiCtx): UnitAiResult {
    * **原地等，不往西跑** —— 那会让"堵路"失去意义。
    */
   return { claim: { actions: [], reason: '东边堵死了' } };
-}
-
-/**
- * `core:flee-east-sniper` —— **一路往东跑，射程内有人就先打（优先打东边的）**。
- *
- * 用途：3-4「追」的头目。用户 2026-12-08 原话：
- * 「把头目射程调到2，攻击力增强，攻击次数+1，优先攻击东边的敌人。」
- *
- * ── 和 `flee-east` 的区别 ──────────────────────────────────────
- *
- * | | 射程内有人时 |
- * |---|---|
- * | `flee-east` | **只跑不打**（逃跑的人不该停下来打架） |
- * | **`flee-east-sniper`** | **先开枪，打完再跑** |
- *
- * ── "优先攻击东边的敌人"怎么算 ──────────────────────────────────
- *
- * 射程内的敌人里挑 **x 最大**的那个（最靠东）。
- * 为什么是这个口径：头目往东跑，**他背后（西边）的人是追他的**，
- * 前面（东边）的人才挡路。所以先清前面，路才走得通。
- *
- * 反过来说：如果它挑"最近的人"打，就会一直回头打追兵，
- * 一步也走不了 —— 那这个兵种就变成"原地挨打"了。
- *
- * ── 走位 ──────────────────────────────────────────────────────
- *
- * 打完之后（或者射程内没人）按 `flee-east` 的规则往东走：
- * 同一行优先，不同行只在同行堵死时才横移。
- */
-export function fleeEastSniper(c: UnitAiCtx): UnitAiResult {
-  /* ① 射程内有人 → 打最靠东的那个 */
-  const inRange = attackableTargets(c.state, c.unit);
-  if (inRange.length > 0) {
-    const eastmost = inRange.reduce((a, b) => (b.x > a.x ? b : a));
-    return {
-      claim: {
-        actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: eastmost.id } as Action],
-        reason: `先打东边的 ${eastmost.type}`,
-      },
-    };
-  }
-  /* ② 没人可打 → 往东跑（和 fleeEast 完全一样的规则） */
-  return fleeEast(c);
 }
 
 /**
@@ -1241,7 +1228,6 @@ export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResul
   'core:hunter': hunter,
   'core:finisher': finisher,
   'core:flee-east': fleeEast,
-  'core:flee-east-sniper': fleeEastSniper,
   /** `kiter` 的射程意识 + `sniper` 的索敌：远程兵最该有的样子 */
   'core:kiter-sniper': kiterSniper,
 };
