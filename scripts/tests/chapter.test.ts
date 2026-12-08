@@ -936,6 +936,67 @@ export function run() {
     assert.equal(final.winner, 'A', '时代最高那座被打掉之后该判 A 赢');
   });
 
+  test('takeCity + capture：打塌不算赢，必须占领', () => {
+    /*
+     * 2026-12-08 用户要的（原话）：「把胜利改成占领城市，光打掉城市还是太简单了。」
+     *
+     * 三种结局要分清：
+     *   ① 城还在对方手里            → 没赢
+     *   ② 城被打成废墟（owner=null）→ **没赢**（这是 `capture: true` 的区别）
+     *   ③ 城归我了（owner=me）      → 赢
+     *
+     * 第②条是这条用例的核心：默认 `takeCity` 打塌就算赢，
+     * 加了 `capture` 之后**必须真的占下来**。
+     */
+    const lv = {
+      id: 'test:capture', version: 1, name: '占领',
+      map: {
+        id: 'testmap:capture', name: 'x', source: 'builtin', w: 16, h: 14,
+        rows: Array(14).fill('................'),
+        citiesA: [{ x: 2, y: 2 }],
+        citiesB: [{ x: 11, y: 2 }],
+      },
+      seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
+      setup: { startEra: 3, firstSide: 'A' },
+      deploy: {
+        A: [{ type: 'musketeer', x: 5, y: 5 }],
+        B: [{ type: 'halberdier', x: 12, y: 12 }],
+      },
+      /* `onlyGoals`：不写的话"B 的城塌了"会被通用判负当成赢，`capture` 白写 */
+      onlyGoals: true,
+      goals: [{ kind: 'takeCity', seat: 'A', target: 'B', which: 'strongest', capture: true }],
+    } as unknown as LevelDef;
+
+    const v = validateLevel(lv);
+    assert.ok(v.ok, `capture 该过校验：${JSON.stringify((v as { errors?: string[] }).errors)}`);
+    const built = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+    const target = built.cities.find((c) => c.owner === 'B')!;
+
+    /* ① 城还在对方手里 → 不许判赢 */
+    let after = applyAction({ ...built, current: 'A', winner: null }, { type: 'END_TURN' } as never);
+    assert.notEqual((after.ok ? after.state : built).winner, 'A', '城还在对方手里时不该判赢');
+
+    /* ② 打塌（变废墟、owner=null）→ **还是不许赢** */
+    target.ruined = true;
+    target.hp = 0;
+    (target as { owner: PlayerId | null }).owner = null;
+    (target as { formerOwner?: PlayerId }).formerOwner = 'B';
+    const razed = { ...built, current: 'A' as const, winner: null as PlayerId | null };
+    after = applyAction(razed, { type: 'END_TURN' } as never);
+    assert.notEqual(
+      (after.ok ? after.state : razed).winner,
+      'A',
+      'capture 模式下，打塌不算赢——必须真的占领',
+    );
+
+    /* ③ 归我了 → 赢 */
+    (target as { owner: PlayerId | null }).owner = 'A';
+    (target as { ruined?: boolean }).ruined = false;
+    const owned = { ...built, current: 'A' as const, winner: null as PlayerId | null };
+    after = applyAction(owned, { type: 'END_TURN' } as never);
+    assert.equal((after.ok ? after.state : owned).winner, 'A', '占领之后该判赢');
+  });
+
   test('主线第 2 章：有城的敌人不许升级（抢来什么城就用什么城）', () => {
     /*
      * 2026-12-06。AI 的升级评分里有一条"对手时代更高就 +26"（AI 别被科技甩开），

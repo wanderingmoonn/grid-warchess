@@ -578,6 +578,18 @@ export type LevelGoal =
       /** 谁的城要被打掉。不写＝除 `seat` 以外的所有席位都要清空（多人局用） */
       target?: PlayerId;
       which?: 'all' | 'strongest' | 'weakest';
+      /**
+       * **必须占领才算赢**（`true`），打塌不算（2026-12-08 用户要的）。
+       *
+       * 用户原话：「把胜利改成占领城市，光打掉城市还是太简单了。」
+       *
+       * 不写（`false`）＝老行为：打成废墟 **或** 被占了，都算赢。
+       *
+       * 写 `true` 之后判据变成"**这座城已经归 `seat` 了**"——
+       * 玩家得先破城、再派兵进去、付重建金。多出来的那一步正好卡在
+       * 城防射程里（3-3 的炮台就等着这个时机）。
+       */
+      capture?: boolean;
       label?: string;
       group?: number;
     };
@@ -625,9 +637,10 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
     const which = goal.which === 'strongest' ? '最强的' : goal.which === 'weakest' ? '最弱的' : '';
     const what = goal.label ? `「${goal.label}」` : `${which}那座城`;
     if (me && goal.seat === me) {
+      const verb = goal.capture ? '占领' : '打下';
       return goal.target
-        ? `打下对方的${what}`
-        : `打下对手的${what}`;
+        ? `${verb}对方的${what}`
+        : `${verb}对手的${what}`;
     }
     if (me && goal.target === me) return `保住${what}（丢了就输）`;
     return `对方要打下${what}`;
@@ -4314,6 +4327,7 @@ function normalizeGoals(
         seat,
         ...(target ? { target } : {}),
         ...(which && which !== 'all' ? { which } : {}),
+        ...(g.capture === true ? { capture: true } : {}),
         ...(label ? { label } : {}),
         ...groupOf(g.group, '打下某座城', errors),
       });

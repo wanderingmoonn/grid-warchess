@@ -4452,6 +4452,38 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     if (theirCities.length === 0) return null;
     /* 还"属于他们、没塌"的才算守着 */
     const held = theirCities.filter((c) => c.owner !== null && !c.ruined && targets.includes(c.owner));
+    /*
+     * ── `capture: true`：**必须占领，打塌不算**（2026-12-08 用户要的）──
+     *
+     * 用户原话：「把胜利改成占领城市，光打掉城市还是太简单了。」
+     *
+     * 差别很大：把城打成废墟只要"对城造成足够伤害"，而**占领**要在城血归零
+     * 之后派兵进城、付重建金（`doRebuild`）。多了两步，而且占领的时候
+     * 你的兵就站在城边上——**那是炮台射程里最危险的位置**。
+     *
+     * 判据：这几座盯住的城里，**有一座已经归 `goal.seat` 了**就算赢。
+     * 注意"归我"要看 `owner === goal.seat`，`ruined` 的废墟**不算**
+     * （废墟要花钱重建才算真正占领，那一步必须走）。
+     */
+    if (goal.capture === true) {
+      /*
+       * 挑"盯哪一座"的逻辑和下面的 `watched` 一样（`which` 在全集里挑），
+       * 但这里**必须在 `held` 判空之前**——`held` 空了就 return 赢，
+       * 那会让"打塌"直接过关，`capture` 就白写了（2026-12-08 踩的）。
+       */
+      let capWatched = theirCities;
+      if (goal.which === 'strongest' || goal.which === 'weakest') {
+        const pick = goal.which === 'strongest'
+          ? Math.max(...theirCities.map((c) => c.era))
+          : Math.min(...theirCities.map((c) => c.era));
+        capWatched = theirCities.filter((c) => c.era === pick).slice(0, 1);
+      }
+      const captured = capWatched.some((c) =>
+        s.cities.some((x) => x.id === c.id && x.owner === goal.seat && !x.ruined),
+      );
+      return captured ? goal.seat : null;
+    }
+
     if (held.length === 0) {
       /*
        * 一座都没了 = 全打掉了。这时 `which` 该盯哪一座？
@@ -4590,7 +4622,39 @@ function checkWinner(s: GameState): PlayerId | null {
      * `checkWinner`：那些也是"和这一关的设计无关的通用规则"，
      * 该一起关掉。作者写 `onlyGoals` 的意思就是"这一关只按我写的算"。
      */
-    if (onlyGoals) return null;
+    /*
+     * **`onlyGoals` 只关"我能赢"，不关"我会输"**（2026-12-08 改）。
+     *
+     * 原来这里是 `if (onlyGoals) return null` —— 干净利落，但它有个副作用：
+     * **目标方被打光也判不出输**。3-3 实测：玩家什么都不做，敌方把城打没了，
+     * 这一局**永远不结束**（跑到 999 手都没赢家）。2-4 那关没暴露这个问题，
+     * 只因为它的目标（打死首领）迟早会成立。
+     *
+     * 现在的口径：
+     *   · 关卡目标成立  → 判赢（上面那几组已经处理过）；
+     *   · 目标**没**成立，但目标方已经出局 → **判对手赢**（这是失败条件，必须留）；
+     *   · 对手出局、目标方还活着 → **不判赢**（这就是 `onlyGoals` 的本意）。
+     *
+     * 换句话说：`onlyGoals` 只管"别让对手出局变成我的胜利"，
+     * "我出局＝我输"这条通用规则照样生效。
+     */
+    if (onlyGoals) {
+      const goalSeats = new Set<PlayerId>();
+      for (const g of goals) {
+        if (g.kind === 'takeCity' || g.kind === 'gold' || g.kind === 'escort' || g.kind === 'survive') {
+          goalSeats.add(g.seat);
+        }
+      }
+      const mine = [...goalSeats];
+      const myAlive = mine.some((p) => !isEliminated(s, p));
+      /* 目标方全灭 → 输。不写这条的话这一局永远收不了场 */
+      if (!myAlive && mine.length > 0) {
+        const others = seatsOf(s).filter((p) => !goalSeats.has(p) && !isEliminated(s, p));
+        if (others.length === 1) return others[0]!;
+      }
+      /* 目标方还活着 → 只认目标，不看别人出没出局 */
+      return null;
+    }
   }
 
   // 扩展特殊胜利条件
