@@ -22,6 +22,7 @@ const KIND_NAME: Record<string, string> = {
   escort: '把兵送到某处',
   assassinate: '消灭某个目标',
   gold: '攒到指定金币',
+  takeCity: '打下某座城',
 };
 
 export interface LevelGoalsOptions {
@@ -124,6 +125,9 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       };
     }
     if (kind === 'gold') return { kind: 'gold', seat: seats[0] ?? 'A', amount: 300 };
+    if (kind === 'takeCity') {
+      return { kind: 'takeCity', seat: seats[0] ?? 'A', target: seats[1] ?? 'B', which: 'strongest' };
+    }
     return { kind: 'survive', seat: seats[0] ?? 'A', untilTurn: 20 };
   };
 
@@ -160,6 +164,23 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
           手上攒到
           <input type="number" class="level-mini-num" min="1" max="99999" data-amount="${i}" value="${g.amount}">
           金币<span class="field-hint">（看的是当前钱包，花钱会把它推远）</span>
+        </span>`;
+    } else if (g.kind === 'takeCity') {
+      /*
+       * 打下某座城（2026-12-08）。编辑器里只让选"谁打谁、打哪座"，
+       * 具体是哪座城由地图上的城位和时代决定——不在这一行里画。
+       */
+      body = `<span class="level-when-arg">
+          <select class="level-mini-select" data-seat="${i}">${seatOpts(g.seat)}</select>
+          打下
+          <select class="level-mini-select" data-target="${i}">${seatOpts(g.target ?? g.seat)}</select>
+          的
+          <select class="level-mini-select" data-which="${i}">
+            <option value="strongest"${g.which === 'strongest' || !g.which ? ' selected' : ''}>时代最高那座</option>
+            <option value="weakest"${g.which === 'weakest' ? ' selected' : ''}>时代最低那座</option>
+            <option value="all"${g.which === 'all' ? ' selected' : ''}>全部（清零才算赢）</option>
+          </select>
+          <span class="field-hint">（城塌了或被占了都算）</span>
         </span>`;
     } else {
       body = `<span class="level-when-arg">
@@ -329,7 +350,28 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
     const seat = el.getAttribute('data-seat');
     if (seat !== null) {
       const g = goals[Number(seat)];
-      if (g && (g.kind === 'survive' || g.kind === 'escort' || g.kind === 'gold')) g.seat = val as PlayerId;
+      if (g && (g.kind === 'survive' || g.kind === 'escort' || g.kind === 'gold' || g.kind === 'takeCity')) {
+        g.seat = val as PlayerId;
+      }
+      renderList();
+      return;
+    }
+    /* 打下某座城：目标方 */
+    const target = el.getAttribute('data-target');
+    if (target !== null) {
+      const g = goals[Number(target)];
+      if (g && g.kind === 'takeCity') g.target = val as PlayerId;
+      renderList();
+      return;
+    }
+    /* 打下某座城：打哪一座（时代最高 / 最低 / 全部）*/
+    const which = el.getAttribute('data-which');
+    if (which !== null) {
+      const g = goals[Number(which)];
+      if (g && g.kind === 'takeCity') {
+        if (val === 'strongest' || val === 'weakest' || val === 'all') g.which = val;
+        else delete g.which;
+      }
       renderList();
       return;
     }

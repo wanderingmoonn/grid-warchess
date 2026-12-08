@@ -67,6 +67,26 @@ export interface FixedMap {
 export interface MapPoint {
   x: number;
   y: number;
+  /**
+   * **这一座城自己的时代**（2026-12-08 加的，可选）。
+   *
+   * 不写＝跟着 `setup.startEra`（老地图全是这种，一个字都不用改）。
+   *
+   * ── 为什么需要它 ────────────────────────────────────────────────
+   *
+   * 城的 `era` 本来就是逐城独立的（收入、可造兵种、升级都读它），
+   * 但**建局时所有城被统一写成同一个数**，所以"一关里两座敌城时代不同"
+   * 写不出来。
+   *
+   * 用户 2026-12-08 写 3-3 时要求：「敌方的 2 个城市也不一定全是时代 3 的城市，
+   * 可以一个时代 3 一个时代 2」——一座火器大军城、一座铁器经济城。
+   * 这不是"随便设个数"，而是那一关的核心结构：**两座城的威胁程度天然不同**，
+   * 玩家一眼能看出哪座是钱袋子、哪座是要命的。
+   *
+   * `seats.cityEra` 管的是"整席"，这里管的是"这一座"，粒度更细。
+   * 两者都有时**以这里为准**（更具体的那条说了算）。
+   */
+  era?: number;
 }
 
 /**
@@ -165,7 +185,27 @@ export function validateFixedMap(
   const norm = (list: unknown): MapPoint[] => {
     if (!Array.isArray(list)) return [];
     return list
-      .map((p) => ({ x: Math.round(Number((p as MapPoint)?.x)), y: Math.round(Number((p as MapPoint)?.y)) }))
+      .map((p) => {
+        /*
+         * ⚠️ **这里是白名单**：只把认识的字段放进结果，别的会被静默丢掉
+         * （2026-12-07 加 `DeployUnit.built` 时踩过同一个坑）。
+         * 加 `MapPoint` 字段时**必须回来改这里**，否则地图上写了也不生效，
+         * 而且不报错——表现是"我明明写了"。
+         */
+        const src = p as MapPoint;
+        const point: MapPoint = {
+          x: Math.round(Number(src?.x)),
+          y: Math.round(Number(src?.y)),
+        };
+        /*
+         * 逐城时代（2026-12-08）。只收 1~8 的整数：
+         * 写 0、写 `'abc'`、写 99 都当没写（跟着全局 `startEra` 走），
+         * 而不是硬塞一个荒唐数字进去——城的 `era` 会被收入、可造兵种读到。
+         */
+        const era = Math.round(Number(src?.era));
+        if (Number.isFinite(era) && era >= 1 && era <= 8) point.era = era;
+        return point;
+      })
       .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
   };
   const citiesA = norm(obj.citiesA);

@@ -20,7 +20,7 @@ import {
 import { createDraft } from './draft.ts';
 import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
-import { validateFixedMap } from './fixed-maps.ts';
+import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
@@ -412,9 +412,17 @@ export function createMatch(
    * 拒绝整张图：图本身没毛病，是这一局的城更大。
    */
   const fixedMap = fixed && fixed.ok ? fixed.map : null;
-  const clampCityInto = (c: { x: number; y: number }): { x: number; y: number } => ({
+  /*
+   * 把城位夹进地图内。
+   *
+   * ⚠️ **必须把 `era` 一起带过去**（2026-12-08）。这个函数原来只返回 `{x,y}`，
+   * 于是 `MapPoint.era` 在这里被悄悄丢掉——3-3 的"两座敌城一个时代 3
+   * 一个时代 2"写了也不生效，两座都是 3，而且不报错。
+   */
+  const clampCityInto = (c: MapPoint): MapPoint => ({
     x: Math.max(0, Math.min(Math.max(0, (fixedMap?.w ?? 0) - citySize), c.x)),
     y: Math.max(0, Math.min(Math.max(0, (fixedMap?.h ?? 0) - citySize), c.y)),
+    ...(c.era !== undefined ? { era: c.era } : {}),
   });
   /*
    * 多席位能不能用这张固定地图。
@@ -580,7 +588,14 @@ export function createMatch(
     Math.min(eraCeilingFor(expansionIds), level?.setup?.startEra ?? config.startEra),
   );
 
-  const placeCity = (owner: PlayerId, left: number, top: number) => {
+  /*
+   * `eraOverride`：**这一座城**自己的时代（2026-12-08）。
+   *
+   * 来源是地图里的 `citiesA/citiesB[].era`。优先级：
+   *   `MapPoint.era`  >  `seats.cityEra[owner]`  >  `setup.startEra`
+   * 越具体的越优先——同一张图上两座城时代不同是可以的（3-3 就是这么用的）。
+   */
+  const placeCity = (owner: PlayerId, left: number, top: number, eraOverride?: number) => {
     const id = `c${citySeq++}`;
     /*
      * 这一座城自己的时代。
@@ -591,7 +606,10 @@ export function createMatch(
      */
     const cityEra = Math.max(
       1,
-      Math.min(eraCeilingFor(expansionIds), level?.seats?.cityEra?.[owner] ?? startEra),
+      Math.min(
+        eraCeilingFor(expansionIds),
+        eraOverride ?? level?.seats?.cityEra?.[owner] ?? startEra,
+      ),
     );
     cities.push(placeCityUnit({ w, tiles }, {
       id,
@@ -647,7 +665,7 @@ export function createMatch(
     return 'A';
   })();
   /** 布局里某一家分到的城位（两家局只有 A/B，三家四家才多出来） */
-  const layoutCities: Record<PlayerId, Array<{ x: number; y: number }>> = {
+  const layoutCities: Record<PlayerId, MapPoint[]> = {
     A: layout.citiesA,
     B: layout.citiesB,
     C: layout.citiesC ?? [],
@@ -685,7 +703,7 @@ export function createMatch(
     if (hiddenSeatList.includes(p)) continue;
     // 无城席位：本来就不该有城，直接跳过
     if (citylessList.includes(p)) continue;
-    for (const c of layoutCities[p]) placeCity(p, c.x, c.y);
+    for (const c of layoutCities[p]) placeCity(p, c.x, c.y, c.era);
   }
 
   // ---- 单位 ----

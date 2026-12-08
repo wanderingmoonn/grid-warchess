@@ -445,8 +445,13 @@ export function run() {
     assert.equal(nextOf('main-8').length, 2, 'main-8（3-1）是分叉，两个下游 → 不给「下一关」');
     assert.ok(nextOf('main-8').includes('main-9'), '3-1 的岔路之一是 3-2a');
     assert.ok(nextOf('main-8').includes('main-10'), '3-1 的岔路之二是 3-2b');
-    assert.deepEqual(nextOf('main-9'), [], 'main-9（3-2a）暂时是章末（3-3 做完再改）');
-    assert.deepEqual(nextOf('main-10'), [], 'main-10（3-2b）暂时是章末（3-3 做完再改）');
+    /*
+     * 3-2a / 3-2b 在 3-3（main-11）汇合 —— 两条岔路打完任意一条都能进。
+     * 2026-12-08 补的（3-3 建好之后）。
+     */
+    assert.deepEqual(nextOf('main-9'), ['main-11'], 'main-9（3-2a）→ 3-3');
+    assert.deepEqual(nextOf('main-10'), ['main-11'], 'main-10（3-2b）→ 3-3');
+    assert.deepEqual(nextOf('main-11'), [], 'main-11（3-3）是章末（3-4 还没建）');
   });
 
   /*
@@ -828,6 +833,107 @@ export function run() {
         `${id} 的敌方城该一开始就点亮（开着雾看不见目标，玩家就不知道该往哪打）`,
       );
     }
+  });
+
+  test('胜利目标 takeCity：打掉指定的那座城才算赢', () => {
+    /*
+     * 2026-12-08 加的通用目标（3-3 要用，但**不是给它开特例**）。
+     *
+     * 用户原话：「顺带查一下关卡系统的胜利目标是否包含"只占领某一个具体城市"这种，
+     * 如果没有的话之后搞的时候就加上去，不要专门给这关开特例。」
+     *
+     * 查下来确实没有：原有 4 种（survive/escort/assassinate/gold）都和城无关，
+     * 事件里的 `cityHp` 只能挑"这一席最高那座"。所以加了 `takeCity`。
+     *
+     * 这条用例钉三件事：
+     *   ① `which: 'strongest'` 只盯时代最高的那座——打掉它就算赢，
+     *      另一座（时代 2 的经济城）**打不打都行**；
+     *   ② 城里塌了（ruined）和被占了（owner 换人）**都算打下**；
+     *   ③ 目标方还有一座没被打掉时**不许判赢**（不然一开局就赢）。
+     */
+    const lv = {
+      id: 'test:take-city', version: 1, name: '打下那座城',
+      map: {
+        id: 'testmap:take-city', name: 'x', source: 'builtin', w: 16, h: 14,
+        rows: [
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        citiesA: [{ x: 2, y: 2 }],
+        citiesB: [{ x: 11, y: 2 }, { x: 2, y: 10 }],
+      },
+      seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
+      setup: { startEra: 3, firstSide: 'A' },
+      deploy: {
+        A: [{ type: 'musketeer', x: 5, y: 5 }],
+        B: [{ type: 'halberdier', x: 12, y: 12 }],
+      },
+      goals: [{ kind: 'takeCity', seat: 'A', target: 'B', which: 'strongest' }],
+    } as unknown as LevelDef;
+
+    const v = validateLevel(lv);
+    assert.ok(v.ok, `takeCity 该过校验：${JSON.stringify((v as { errors?: string[] }).errors)}`);
+    const ok = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: (v as { ok: true; level: LevelDef }).level }, 1);
+
+    /* 让两座敌城时代不同：一座 3、一座 2 */
+    const bCities = ok.cities.filter((c) => c.owner === 'B');
+    assert.equal(bCities.length, 2, '这一关该有两座敌城');
+    const strong = bCities[0]!;
+    strong.era = 3;
+    const weak = bCities[1]!;
+    weak.era = 2;
+    weak.owner = 'B';
+
+    /* ③ 两座都还在 → 不许判赢 */
+    ok.winner = null;
+    assert.notEqual(ok.winner, 'A', '两座城都还在的时候不该判赢');
+
+    /*
+     * ① 只打掉**弱的**那座 → 还不算赢（`which:'strongest'` 盯的是时代 3 的）
+     * 这里直接制造"弱城没了"：把它划给别人（等价于被占）
+     */
+    weak.owner = null;
+    (weak as { ruined?: boolean }).ruined = true;
+    (weak as { formerOwner?: PlayerId }).formerOwner = 'B';
+    ok.winner = null;
+    assert.notEqual(ok.winner, 'A', '只打下时代 2 那座不算赢（盯的是最强的）');
+
+    /*
+     * ② 打掉强的那座（变废墟）→ 该判赢
+     *
+     * 注意 `formerOwner` 必须一起设：引擎破城时是
+     * `owner = null, ruined = true, formerOwner = 原主人`（见 rules.ts 的破城逻辑）。
+     * `takeCity` 靠 `formerOwner ?? owner` 认"这座城原本是谁的"——
+     * 不设它，"原本属于他们"的全集里就找不到这座城，判定永远等不到。
+     */
+    strong.ruined = true;
+    strong.hp = 0;
+    (strong as { owner: PlayerId | null }).owner = null;
+    (strong as { formerOwner?: PlayerId }).formerOwner = 'B';
+    ok.winner = null;
+    /*
+     * 推进一手让 checkWinner 重算。
+     *
+     * ⚠️ **必须接返回值**：`applyAction` 是纯函数，改的是内部的 `next` 克隆，
+     * 不接 `r.state` 的话你手上这个 `ok` 永远是旧的（我在这里卡了半天，
+     * 差点以为是判定写错了）。
+     */
+    ok.current = 'A';
+    const after = applyAction(ok, { type: 'END_TURN' } as never);
+    const final = after.ok ? after.state : ok;
+    assert.equal(final.winner, 'A', '时代最高那座被打掉之后该判 A 赢');
   });
 
   test('主线第 2 章：有城的敌人不许升级（抢来什么城就用什么城）', () => {

@@ -220,8 +220,8 @@ export interface MapLayout {
   w: number;
   h: number;
   rows: string[];
-  citiesA: Array<{ x: number; y: number }>;
-  citiesB: Array<{ x: number; y: number }>;
+  citiesA: MapPointLike[];
+  citiesB: MapPointLike[];
   /**
    * 第三、第四家的城位。只有三人/四人局才有内容。
    *
@@ -311,6 +311,16 @@ export function terrainCharOf(t: Terrain): string {
 export const MAP_TERRAIN_CHARS: string = [...new Set(Object.values(CHAR))].join('');
 
 type Pos = { x: number; y: number };
+
+/**
+ * 城位。和 `fixed-maps.ts` 的 `MapPoint` 同形，但**故意不 import**——
+ * `fixed-maps.ts` 已经 import 了本文件（`MAP_TERRAIN_CHARS`），
+ * 反过来再 import 就成环了。
+ *
+ * `era` 是逐城时代（2026-12-08）：不写＝跟全局 `startEra`。
+ * **必须原样带出去**（`layoutFromRows` 是原样返回这两个数组的）。
+ */
+export type MapPointLike = { x: number; y: number; era?: number };
 
 /** 线性同余，只要确定性，不要质量 */
 function makeRng(seed: number): () => number {
@@ -1794,11 +1804,17 @@ function spawnsAround(
  */
 export function layoutFromRows(
   rows: string[],
-  citiesA: Pos[],
-  citiesB: Pos[],
+  /*
+   * ⚠️ 两个城位数组是**原样返回**的（见函数尾的 `citiesA, citiesB`），
+   * 所以类型必须是 `MapPoint[]` 而不是 `Pos[]`——`MapPoint` 多带一个
+   * `era`（逐城时代，2026-12-08）。用 `Pos[]` 会在类型上把 `era` 抹掉，
+   * 调用方传进来也白传。
+   */
+  citiesA: MapPointLike[],
+  citiesB: MapPointLike[],
   unitPool: string[] = [],
   citySize = 2,
-  extraCities: Partial<Record<'C' | 'D' | 'E' | 'F', Pos[]>> = {},
+  extraCities: Partial<Record<'C' | 'D' | 'E' | 'F', MapPointLike[]>> = {},
 ): MapLayout {
   const h = rows.length;
   const w = rows[0]?.length ?? 0;

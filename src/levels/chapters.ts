@@ -215,16 +215,17 @@ const main: Chapter = {
      *   main-8   3-1  火器相遇 ✅
      *   main-9   3-2a 正面难破 ✅
      *   main-10  3-2b 断桥      ✅
-     *   main-11  3-3  两座城    ⬜
+     *   main-11  3-3  两座城    ✅
      *   main-12  3-4  追        ⬜
      *
      * **3-1 现在是真正的分叉点**（`next: ['main-9', 'main-10']`）——
      * 两条路二选一，所以打完 3-1**不给「下一关」按钮**，
      * 回路线图自己挑（用户 2026-12-06 的要求："有分支的话就没有这个按钮"）。
      *
-     * ⚠️ **`next` 只写已经建好了的节点。** `lintChapters` 会查
-     * "next 指向的节点存不存在"。3-3（main-11）还没建，所以 3-2a / 3-2b
-     * 现在都写 **`next: []`**（明确"没有下游"）；等 3-3 建好再改成 `['main-11']`。
+     * ⚠️ **3-2a / 3-2b 现在都接到 3-3（main-11）** —— 两条岔路在 3-3 汇合。
+     *
+     * `requiresAny`（"或"）的用法和第 2 章的 2-2a/2-2b 一样：
+     * 打完任意一条就能进 3-3，不用两条都打。
      *
      * ── 为什么必须写空数组而不是"不写"（2026-12-07 踩的）──────────
      *
@@ -250,7 +251,7 @@ const main: Chapter = {
       levelId: 'level:main-ch3-assault',
       num: '3-2a',
       requires: ['main-8'],
-      next: [],
+      next: ['main-11'],
       at: { col: 7, row: 0 },
     },
     {
@@ -258,8 +259,16 @@ const main: Chapter = {
       levelId: 'level:main-ch3-hold-bridge',
       num: '3-2b',
       requires: ['main-8'],
-      next: [],
+      next: ['main-11'],
       at: { col: 7, row: 1 },
+    },
+    {
+      id: 'main-11',
+      levelId: 'level:main-ch3-two-cities',
+      num: '3-3',
+      /* 两条岔路汇合："或"——打完任意一条就开 */
+      requiresAny: ['main-9', 'main-10'],
+      at: { col: 8, row: 0 },
     },
   ],
 };

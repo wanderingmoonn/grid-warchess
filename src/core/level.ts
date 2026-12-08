@@ -52,6 +52,7 @@ import { mainCh2Stronghold } from '../levels/main-ch2-04-stronghold.ts';
 import { mainCh3FirstContact } from '../levels/main-ch3-01-contact.ts';
 import { mainCh3Assault } from '../levels/main-ch3-02a-assault.ts';
 import { mainCh3HoldBridge } from '../levels/main-ch3-02b-hold-bridge.ts';
+import { mainCh3TwoCities } from '../levels/main-ch3-03-two-cities.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
@@ -533,7 +534,53 @@ export type LevelGoal =
    * 读的是**当前**金币（不是累计收入）——所以花钱会把它推远，作者想让它成立，
    * 就得保证这一关的金矿/收入撑得起这个数（或者由 `gold` 事件往里面注钱）。
    */
-  | { kind: 'gold'; seat: PlayerId; amount: number; group?: number };
+  | { kind: 'gold'; seat: PlayerId; amount: number; group?: number }
+  /**
+   * 打掉（或占领）**指定的某座城**算赢（2026-12-08 加的）。
+   *
+   * ── 为什么要有这一种 ────────────────────────────────────────────
+   *
+   * 用户 2026-12-08 写 3-3 时的要求：「打下时代 3 的那个城市就够了」。
+   * 可原来的四种目标都做不到"指定某座城"：
+   *
+   *   | 目标 | 能表达什么 | 差在哪 |
+   *   |---|---|---|
+   *   | `survive` | 守时间 | 和城无关 |
+   *   | `escort` / `assassinate` / `gold` | 兵/钱 | 和城无关 |
+   *   | 事件 `cityHp` | **这一席最高的那座城** | **只能挑最高的，指定不了具体哪座** |
+   *
+   * 于是"两座敌城、打下其中特定的那座就算赢"写不出来。
+   *
+   * 用户明确：**「不要专门给这关开特例」**——所以这是一个**通用目标**，
+   * 以后任何"打下某某的城"的关卡都能用，不是 3-3 私有。
+   *
+   * ── 怎么算"打下" ────────────────────────────────────────────────
+   *
+   * **城不再是 `owner` 的**：要么被打成废墟（`ruined`，`owner` 变 null），
+   * 要么被占了（`owner` 换成别人）。两种情况都算。
+   *
+   * 判据写的是"**没有任何一座还属于 `owner`**"，不是"某座坐标的城 hp>0"。
+   * 理由：坐标会被 `validateFixedMap` 悄悄挪（城压在河上就会挪，2026-12-07 踩过），
+   * 而死死的 id 又会随关卡编辑变。按"归属"判，作者不用关心它最后落在哪。
+   *
+   * ── `which`：对方有多座城时挑哪座 ──────────────────────────────
+   *
+   *   · 不写（`'all'`）  → 对方**所有**城都要没（对方只有一座时就是它）
+   *   · `'strongest'`    → 只看对方**时代最高**的那座（同级取先列出的）
+   *   · `'weakest'`      → 只看对方时代最低的那座
+   *
+   * 3-3 用的是 `'strongest'`：敌方有时代 3 和时代 2 两座城，
+   * 打下那座位高的就算赢，森林里那座经济城**打不打都行**。
+   */
+  | {
+      kind: 'takeCity';
+      seat: PlayerId;
+      /** 谁的城要被打掉。不写＝除 `seat` 以外的所有席位都要清空（多人局用） */
+      target?: PlayerId;
+      which?: 'all' | 'strongest' | 'weakest';
+      label?: string;
+      group?: number;
+    };
 
 /**
  * 胜利条件的人话版本。顶栏、选关页、开局战报都用它，免得三处各写一遍措辞。
@@ -567,6 +614,23 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
         : '一个兵';
     if (me && goal.seat !== me) return `别让${who}走到 ${at}`;
     return `把${who}送到 ${at}`;
+  }
+  if (goal.kind === 'takeCity') {
+    /*
+     * 人话：从"我要打谁家的哪座城"和"别人要打我的城"两个角度说。
+     *
+     * 3-3 用的就是这一条（敌方有两座城，打下时代 3 那座算赢），
+     * 所以措辞要能说清"哪一座"，而不是笼统一句"打下对方一座城"。
+     */
+    const which = goal.which === 'strongest' ? '最强的' : goal.which === 'weakest' ? '最弱的' : '';
+    const what = goal.label ? `「${goal.label}」` : `${which}那座城`;
+    if (me && goal.seat === me) {
+      return goal.target
+        ? `打下对方的${what}`
+        : `打下对手的${what}`;
+    }
+    if (me && goal.target === me) return `保住${what}（丢了就输）`;
+    return `对方要打下${what}`;
   }
   /*
    * `label` 是**目标所有者自己起的名字**（第二关写的是"我方弓手"）。
@@ -3217,6 +3281,7 @@ export const LEVELS: LevelDef[] = [
   mainCh3FirstContact,
   mainCh3Assault,
   mainCh3HoldBridge,
+  mainCh3TwoCities,
 ];
 
 /**
@@ -4222,6 +4287,35 @@ function normalizeGoals(
         ...(unitType ? { unitType } : {}),
         ...(label ? { label } : {}),
         ...groupOf(g.group, '斩首', errors),
+      });
+      continue;
+    }
+
+    if (kind === 'takeCity') {
+      const seat = seatOf(g.seat, '胜利条件「打下某座城」的获胜方');
+      if (!seat) continue;
+      const target = typeof g.target === 'string' ? seatOf(g.target, '胜利条件「打下某座城」的目标方') : undefined;
+      if (g.target !== undefined && !target) continue;
+      if (target === seat) {
+        errors.push('胜利条件「打下某座城」的获胜方和目标方是同一家');
+        continue;
+      }
+      const rawWhich = typeof g.which === 'string' ? g.which.trim() : '';
+      const which = rawWhich === 'strongest' || rawWhich === 'weakest' || rawWhich === 'all'
+        ? rawWhich
+        : undefined;
+      if (rawWhich && !which) {
+        errors.push(`胜利条件「打下某座城」的 which 只能写 all / strongest / weakest（现在「${rawWhich}」）`);
+        continue;
+      }
+      const label = typeof g.label === 'string' && g.label.trim() ? g.label.trim().slice(0, 12) : undefined;
+      out.push({
+        kind: 'takeCity',
+        seat,
+        ...(target ? { target } : {}),
+        ...(which && which !== 'all' ? { which } : {}),
+        ...(label ? { label } : {}),
+        ...groupOf(g.group, '打下某座城', errors),
       });
       continue;
     }

@@ -4411,6 +4411,84 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     );
     return arrived ? goal.seat : null;
   }
+  if (goal.kind === 'takeCity') {
+    /*
+     * 打掉（或占掉）**指定的某座城**算赢（2026-12-08 加的，用户提的）。
+     *
+     * ── 为什么按"归属"判，不按"坐标上的城 hp" ──────────────────────
+     *
+     * 作者写的坐标**会被 `validateFixedMap` 悄悄挪**（城压在河上就挪，
+     * 2026-12-07 踩过：桥的两格永远铺不上，查了半天是城压住了）；而城 id
+     * 又会随关卡编辑变。所以只看"这座城还属不属于目标方"，作者不用关心
+     * 它最后落在哪。
+     *
+     * "打下"包含两种结局，都算：
+     *   · 被打成废墟 —— `ruined` 且 `owner` 变 null（破城 ≠ 易主）；
+     *   · 被占了     —— `owner` 换成别人。
+     *
+     * ── `which` ─────────────────────────────────────────────────────
+     *
+     * 对方有多座城时挑哪座。3-3 用 `'strongest'`：敌方有时代 3 和时代 2
+     * 两座城，打下时代 3 那座就赢，森林里那座经济城打不打都行。
+     *
+     * 取"时代最高"时用 `Math.max`，同级取**先列出的那座**——顺序稳定，
+     * 不会因为数组顺序抖一下就换目标。
+     */
+    const targets = goal.target ? [goal.target] : seatsOf(s).filter((p) => p !== goal.seat);
+    /*
+     * ⚠️ **别只收 `owner !== null` 的城**（2026-12-08 踩的）。
+     *
+     * 第一版写的是 `s.cities.filter(c => c.owner !== null && targets.includes(c.owner))`，
+     * 看着很自然，但它有个致命的副作用：**城全被打掉之后这个列表就空了**，
+     * 于是 `theirs.length === 0` 直接 `return null`——**赢了反而判不出来**。
+     *
+     * 城被打掉时会 `owner = null, ruined = true`，废墟上还记着 `formerOwner`。
+     * 所以要按 **`formerOwner ?? owner`** 认"这座城原本是谁的"。
+     */
+    const theirCities = s.cities.filter((c) => {
+      const who = c.formerOwner ?? c.owner;
+      return who !== null && who !== undefined && targets.includes(who);
+    });
+    if (theirCities.length === 0) return null;
+    /* 还"属于他们、没塌"的才算守着 */
+    const held = theirCities.filter((c) => c.owner !== null && !c.ruined && targets.includes(c.owner));
+    if (held.length === 0) {
+      /*
+       * 一座都没了 = 全打掉了。这时 `which` 该盯哪一座？
+       * 已经没得挑了，直接判赢（作者要的就是"这些城都没了"）。
+       */
+      return goal.seat;
+    }
+    /*
+     * ⚠️ **挑"哪一座"要在 `theirCities`（原本属于他们的全部城）里挑，
+     * 不能只在 `held`（还没被打掉的）里挑**（2026-12-08 踩的）。
+     *
+     * 第一版图省事，在 `held` 里取 `Math.max(era)`。结果：3-3 里时代 3 那座
+     * 一被打掉，它就从 `held` 里消失了，于是"最强的那座"变成了**时代 2 那座**——
+     * 判定盯着的目标对象被自己打掉之后**自动换人**，永远判不出赢。
+     *
+     * 正确做法：`which` 定义的是"**盯住哪一座**"，是**固定的**，
+     * 打掉之后它就没了 —— 那才叫赢。所以在全集里挑好，再看它还在不在。
+     */
+    let watched = held;
+    if (goal.which === 'strongest' || goal.which === 'weakest') {
+      const pick = goal.which === 'strongest'
+        ? Math.max(...theirCities.map((c) => c.era))
+        : Math.min(...theirCities.map((c) => c.era));
+      /* 同级只取第一座：`filter` 保留原顺序，结果稳定 */
+      watched = theirCities.filter((c) => c.era === pick).slice(0, 1);
+    }
+    /*
+     * 挑出错现在这座之后，看它还在不在。
+     *
+     * 注意"在"的判据要**重新查一遍**（`s.cities.some`），不能用上面 `held` 里那份
+     * 快照——`held` 是这一瞬间筛的，同一帧里城可能已经变了。
+     */
+    const stillHolding = watched.some((c) =>
+      s.cities.some((x) => x.id === c.id && x.owner !== null && x.owner === c.owner && !x.ruined));
+    return stillHolding ? null : goal.seat;
+  }
+
   // assassinate：被斩那一方场上已经没有这个兵种的兵了
   /*
    * 先确认这个兵种在本局**存在**。
