@@ -826,6 +826,61 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
 }
 
 /**
+ * `core:flee` —— **一直往外逃，不主动接战**（2026-12-08 加）。
+ *
+ * 用途：护送关里的目标、一定要跑掉的传令兵、惊弓之鸟。
+ *
+ * ── 和 `kiter` 的区别（这条区别就是加它的理由）──────────────
+ *
+ * | | 敌人比射程远时 | 敌人在射程内时 |
+ * |---|---|---|
+ * | `kiter` | **往前压到射程内**（它是要打架的） | 退到射程边缘 |
+ * | **`flee`** | **往反方向跑** | **往反方向跑** |
+ *
+ * 2026-12-08 写 3-4「追」时踩的：给信使挂 `kiter`，指望他"被贴脸就退"。
+ * 实际他**一路往前压**——因为我们的兵在 12 格外，"太远了，往前压到射程内"
+ * 那条分支先命中，他就朝我们家跑，**第 6 手自己送到包围圈里**。
+ * 那不是逃跑，是自杀式冲锋。
+ *
+ * ── 怎么算"往外逃"──────────────────────────────────────────────
+ *
+ * 每一步都挑**离最近敌人最远**的落点，并且**必须比现在更远**才动。
+ * 这样他会在两个同分的格子之间停住，而不是来回横跳。
+ *
+ * 逃到地图角上、四面都是敌人时，他会原地等——那是"被围住了"，
+ * 不是 bug。围住他就该打得死。
+ */
+export function flee(c: UnitAiCtx): UnitAiResult {
+  /*
+   * 看不见敌人时**不要乱跑**：原地等。
+   *
+   * 这条和 `chaser` / `kiter` 的"往迷雾里搜"相反——那些是进攻方，
+   * 该主动找目标；`flee` 是逃跑方，**没威胁就待着**才对。
+   * 而且原地等能避免他在雾里乱逛，跑进玩家的包围圈。
+   */
+  if (c.foes.length === 0) {
+    return { claim: { actions: [], reason: '看不见威胁，先不动' } };
+  }
+  const here = nearestFoeDist(c, c.unit.x, c.unit.y);
+  /*
+   * 被完全围住时（`here` 很小）也照样挑最远的落点——能退一步是一步。
+   * 但不主动开火：逃跑的人不该停下来打。
+   */
+  const best = spotsOf(c)
+    .map((sp) => ({ sp, score: nearestFoeDist(c, sp.x, sp.y) }))
+    .sort((a, b) => b.score - a.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+  if (best && best.score > here) {
+    return {
+      claim: {
+        actions: [{ type: 'MOVE', unitId: c.unit.id, x: best.sp.x, y: best.sp.y } as Action],
+        reason: '离最近的人太近，往远处退',
+      },
+    };
+  }
+  return { claim: { actions: [], reason: '退无可退，原地等' } };
+}
+
+/**
  * `core:kiter` —— 保持射程的最远边缘，被贴脸就退。
  *
  * 用途：弓手、火炮。和 `chaser` 是镜像：
@@ -1051,6 +1106,7 @@ export function raider(c: UnitAiCtx): UnitAiResult {
 export const CORE_UNIT_AI: Readonly<Record<string, (c: UnitAiCtx) => UnitAiResult>> = {
   /* 通用（不看对方是什么兵，只认最近的/最近的城） */
   'core:chaser': chaser,
+  'core:flee': flee,
   'core:marcher': marcher,
   'core:siege-runner': siegeRunner,
   'core:kiter': kiter,

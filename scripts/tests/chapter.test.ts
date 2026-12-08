@@ -451,7 +451,8 @@ export function run() {
      */
     assert.deepEqual(nextOf('main-9'), ['main-11'], 'main-9（3-2a）→ 3-3');
     assert.deepEqual(nextOf('main-10'), ['main-11'], 'main-10（3-2b）→ 3-3');
-    assert.deepEqual(nextOf('main-11'), [], 'main-11（3-3）是章末（3-4 还没建）');
+    assert.deepEqual(nextOf('main-11'), ['main-12'], 'main-11（3-3）→ 3-4');
+    assert.deepEqual(nextOf('main-12'), [], 'main-12（3-4）是章末');
   });
 
   /*

@@ -138,6 +138,7 @@ export function run() {
       [
         'core:chaser',
         'core:finisher',
+        'core:flee',
         'core:hunter',
         'core:kiter',
         'core:kiter-sniper',
@@ -147,7 +148,7 @@ export function run() {
         'core:siege-runner',
         'core:sniper',
       ],
-      '九种行为都要在表里（2026-12-08 加了 marcher）',
+      '十种行为都要在表里（2026-12-08 加了 marcher 和 flee）',
     );
   });
 
@@ -354,6 +355,59 @@ export function run() {
       act.y! < 13,
       `该往北（朝敌城）走，实际走到 y=${act.y}（和出发的 13 比没前进）`,
     );
+  });
+
+  test('★ flee：敌人在射程外时也**往后跑**，不像 kiter 那样往前压', () => {
+    /*
+     * 2026-12-08 写 3-4「追」时踩的：
+     * 给"要逃跑的信使"挂 `core:kiter`，指望他"被贴脸就退"。
+     * 实际他**一路往前压**——因为 `kiter` 在"敌人比射程远"时走的是
+     * "太远了，往前压到射程内"那条分支，**朝敌人跑**。
+     * 实测信使第 6 手自己撞进包围圈被打死。
+     *
+     * 这条用例把区别钉死：同样一个"敌人很远"的局面，
+     * `kiter` 往敌人那边走，`flee` 往反方向走。
+     */
+    const sc = scene({ probePos: [8, 8], foes: [['militia', 8, 5]], foeCity: [1, 13] });
+    const fleeOut = claimOf('core:flee', sc);
+    const kiterOut = claimOf('core:kiter', sc);
+    assert.equal(fleeOut.actions[0]?.type, 'MOVE', `flee 该跑，实际 ${describe(fleeOut)}`);
+    /*
+     * 敌人在正北（y=5）、兵在 (8,8)，距离 3。
+     * flee 该往**南**（y 变大）；kiter 该往北（y 变小）。
+     *
+     * ⚠️ **距离要选在"一回合内能拉开"的范围**（移动力 3）：
+     * 第一版把敌人放在 (8,3)（距离 5），flee 找不到"比现在更远"的落点，
+     * 就原地不动了——那是对的（防止来回横跳），但测不出差别。
+     */
+    /*
+     * **判据用"离敌人的距离变没变大"，不要写死方向**。
+     *
+     * 敌人正北、兵在正中时，"往南"和"往西/东"都能拉开距离——
+     * 具体挑哪个由 `sort` 的坐标兜底决定（这里它挑了往西）。
+     * 第一版断言写死 `y > 8`，于是明明行为对了却报红。
+     */
+    const fleeTo = fleeOut.actions[0]!;
+    const distAfter = Math.abs(fleeTo.x! - 8) + Math.abs(fleeTo.y! - 5);
+    assert.ok(
+      distAfter > 3,
+      `flee 该离敌人更远（现在 3，走完应该更大），实际走到 (${fleeTo.x},${fleeTo.y}) 距离 ${distAfter}`,
+    );
+    assert.ok(
+      kiterOut.actions[0]!.y! < 8,
+      `kiter 该往敌人那边（北）压，实际走到 y=${kiterOut.actions[0]!.y}` +
+      ' —— 两个行为在这一条上必须有差别，否则 flee 没有存在的理由',
+    );
+  });
+
+  test('flee：看不见敌人时**原地不动**，不往雾里瞎逛', () => {
+    /*
+     * 和 `chaser` / `kiter` 相反：那些是进攻方，该主动搜索；
+     * `flee` 是逃跑方，**没威胁就待着**。乱逛只会跑进玩家的包围圈。
+     */
+    const sc = scene({ probePos: [8, 8], foes: [], foeCity: [1, 13], fog: true });
+    const c = claimOf('core:flee', sc);
+    assert.equal(c.actions.length, 0, `看不见威胁就不该动，实际 ${describe(c)}`);
   });
 
   test('marcher：身边有敌人就先打（推进不等于无视）', () => {
