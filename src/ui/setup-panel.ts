@@ -161,6 +161,93 @@ function saveLastTab(tab: SetupTab): void {
  * 读不懂就当一条也没收（全部展开），和上面两个偏好一个态度：宁可回到默认，
  * 不因为一份坏数据让关卡页打不开。
  */
+/**
+ * 关卡栏上次滚到哪（2026-12-08，用户报的）。
+ *
+ * 用户原话：「路线图不会记忆上次进来的位置，导致我每次都要滑到底。」
+ *
+ * ── 和上面 `LAST_TAB_KEY` 的区别 ────────────────────────────────
+ *
+ * `LAST_TAB_KEY` 记的是"停在哪一栏"（战役/关卡/编辑）。
+ * 这里记的是**进了关卡栏之后，竖向滚到第几像素** ——
+ * 关卡越加越多，一条主线拉得老长，每次重新打开都从头滑到底。
+ *
+ * ── 为什么不复用面板里那套 `prevScrollTop` ────────────────────────
+ *
+ * 那个只在**同一次打开**里有效：面板是整块 `innerHTML` 换掉的，
+ * 所以能在重绘前记、重绘后搬回去。可关掉面板再打开是**另一个实例**，
+ * 内存里什么都没有 —— 必须落到 localStorage 上。
+ *
+ * ── 只存纵向 ─────────────────────────────────────────────────────
+ *
+ * 横向（`.chapter-scroll` 的 `scrollLeft`）由上面那套当场恢复，
+ * 而且章节路线图本来就是"从左往右一关一关走"，回到最左边是对的。
+ * 竖向才是"每次都要滑到底"的那个。
+ */
+const LEVELS_SCROLL_KEY = 'warchess.setup.levels-scroll:v1';
+
+/**
+ * 关卡路线图的**横向**滚动位置（2026-12-08，用户第二次报）。
+ *
+ * 用户原话：「我说路线图记住位置是指左右滑动条，不是外面那个大的滑动条，
+ * 虽然外面也需要记忆就是了，但是现在里面依旧没有记忆。」
+ *
+ * ── 为什么上一次没修到 ──────────────────────────────────────────
+ *
+ * 我以为"滑到底"是竖向的（关卡越加越多，一条主线拉得老长），
+ * 于是加了 `LEVELS_SCROLL_KEY` 管 `.modal-body` 的 `scrollTop`。
+ * **但用户说的是 `.chapter-scroll` 的左右条** —— 那才是"路线图"本身，
+ * 一条主线横着排开十几关，每次重开都拨回第 1 关。
+ *
+ * 那个位置在面板里其实**有恢复逻辑**（`prevChapterScroll`），
+ * 但和 `prevScrollTop` 一样：只活在**同一次打开**的内存里。
+ * 关掉面板再打开是另一个实例，读出来是 0 —— 所以"里面依旧没有记忆"。
+ *
+ * ── 存法 ───────────────────────────────────────────────────────
+ *
+ * 按**栏目下标**存（主线一份、支线一份），和面板里那套对得上。
+ * 存成 JSON 数组，读坏了就当空（全部回到最左），不因为一份数据打不开关卡页。
+ */
+const CHAPTER_SCROLL_KEY = 'warchess.setup.chapter-scroll:v1';
+
+export function loadChapterScroll(): number[] {
+  try {
+    const raw = tabStorage()?.getItem(CHAPTER_SCROLL_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0));
+  } catch {
+    return [];
+  }
+}
+
+export function saveChapterScroll(list: number[]): void {
+  try {
+    tabStorage()?.setItem(CHAPTER_SCROLL_KEY, JSON.stringify(list.map((v) => Math.max(0, Math.round(v)))));
+  } catch {
+    /* 写不进去就每次回到最左，不影响能玩 */
+  }
+}
+
+function loadLevelsScroll(): number {
+  try {
+    const raw = tabStorage()?.getItem(LEVELS_SCROLL_KEY);
+    const n = raw ? Number(raw) : NaN;
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveLevelsScroll(top: number): void {
+  try {
+    tabStorage()?.setItem(LEVELS_SCROLL_KEY, String(Math.max(0, Math.round(top))));
+  } catch {
+    /* 写不进去就每次从头开始，不影响能玩 */
+  }
+}
+
 const FOLDED_KEY = 'warchess.setup.folded-chapters:v1';
 
 function loadFoldedChapters(): Record<string, boolean> {
@@ -656,7 +743,22 @@ export function openSetupPanel(
       // 点一个兵种就"弹回顶部"就是这么来的——所以先把两者记下来，画完再搬回去。
       const prevBody = mask.querySelector<HTMLElement>('.modal-body');
       // 换页时把滚动条拨回顶部：留在上一页的位置会让人以为"点错了、没反应"
-      const prevScrollTop = resetScroll ? 0 : (prevBody?.scrollTop ?? 0);
+      /*
+       * ── 关卡页要多做一件事：从 localStorage 读上次的位置（2026-12-08）──
+       *
+       * `prevBody` 读的是**当前这个面板实例**的内存值。可"关掉面板 →
+       * 打一局 → 再打开"是**另一个实例**，这里读出来是 0，
+       * 玩家每次都得从最上面滑到底（用户原话）。
+       *
+       * 所以：**在关卡页、且不是刚换页**的时候，
+       * 如果内存里没有（=0，也就是刚打开），就用存下来的那份。
+       *
+       * 只看关卡页（`tab === 'levels'`）：战役页的滚动位置和关卡页无关，
+       * 拿关卡的位置去滚战役页，等于把人扔到一半的地方。
+       */
+      const prevScrollTop = resetScroll
+        ? 0
+        : (prevBody?.scrollTop ?? 0) || (tab === 'levels' ? loadLevelsScroll() : 0);
       const prevScrollLeft = resetScroll ? 0 : (prevBody?.scrollLeft ?? 0);
       // 兵种池弹层有自己的滚动区，而且它盖在上面——不单独记一份的话，
       // 在弹层里点「全选」这种会重绘的操作会把两百多个兵种弹回第一行。
@@ -676,8 +778,22 @@ export function openSetupPanel(
        * 这是一栏一个（主线一份、支线一份），所以按**索引**记，不按 id：
        * 重绘之后 DOM 是新的一批，只能按下标对回去。
        */
-      const prevChapterScroll = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].map(
+      /*
+       * ── 从存储补一份（2026-12-08 第二次修）────────────────────────
+       *
+       * 上面那行读的是**当前实例**的内存值。可是"关面板 → 打一局 → 重开"
+       * 是另一个实例，读出来全是 0 —— 所以用户说"里面依旧没有记忆"。
+       *
+       * 规则：**内存里有值就用内存的**（同一次打开里重绘，那是最新的）；
+       * 内存是 0 才去存储里找。这样既不会把用户刚拖到的位置覆盖掉，
+       * 也能跨次记住。
+       */
+      const liveChapterScroll = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].map(
         (el) => el.scrollLeft,
+      );
+      const storedChapterScroll = loadChapterScroll();
+      const prevChapterScroll = liveChapterScroll.map(
+        (v, i) => v || storedChapterScroll[i] || 0,
       );
       resetScroll = false;
       const prevFocusEl = document.activeElement;
@@ -2555,6 +2671,45 @@ export function openSetupPanel(
         });
       };
       restoreScroll();
+      /*
+       * ── 关卡页滚动时，把位置存下来（2026-12-08）─────────────────
+       *
+       * 用户原话：「路线图不会记忆上次进来的位置，导致我每次都要滑到底。」
+       *
+       * 上面 `restoreScroll` 只解决"同一次打开里重绘不跳"。
+       * 要跨"关面板 → 重开"还记得，就得在**用户滚动的时候**存一份。
+       *
+       * 只存关卡页：战役页的滚动位置没意义（内容就一屏），
+       * 存了反而会和关卡页抢同一个键。
+       */
+      if (tab === 'levels') {
+        const bodyEl = mask.querySelector<HTMLElement>('.modal-body');
+        if (bodyEl) {
+          /* passive：纯记录，不阻止默认滚动，不影响手感 */
+          bodyEl.addEventListener('scroll', () => saveLevelsScroll(bodyEl.scrollTop), {
+            passive: true,
+          });
+        }
+        /*
+         * 路线图的**左右**滚动条也要存（用户第二次报的那个）。
+         *
+         * 一栏一个（主线一份、支线一份），所以按下标拼成数组存。
+         * 每次滚动都把**全部**栏的下标写一遍 —— 只写当前这一栏的话，
+         * 另一栏上次的位置会被这一栏覆盖成 0。
+         */
+        for (const box of mask.querySelectorAll<HTMLElement>('.chapter-scroll')) {
+          box.addEventListener(
+            'scroll',
+            () => {
+              const all = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].map(
+                (el) => el.scrollLeft,
+              );
+              saveChapterScroll(all);
+            },
+            { passive: true },
+          );
+        }
+      }
       /*
        * 一帧之后再补一次。用 `requestAnimationFrame` 而不是 `setTimeout`：
        * 它保证在布局之后、绘制之前跑，写在里面的滚动位置不会闪。

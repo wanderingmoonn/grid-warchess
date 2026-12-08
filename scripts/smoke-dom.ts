@@ -32,6 +32,7 @@ import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
 import type { LevelDef } from '../src/core/level.ts';
 import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
+import { loadChapterScroll, saveChapterScroll } from '../src/ui/setup-panel.ts';
 import { unitRole } from '../src/ui/unit-insignia.ts';
 import { applyUiLayout } from '../src/ui/layout.ts';
 import { copyText, showManualCopy } from '../src/ui/clipboard.ts';
@@ -168,6 +169,22 @@ class FakeResizeObserver {
 (window as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeResizeObserver;
 
 window.eval(code);
+
+/*
+ * ── 把 `localStorage` 摆到全局（2026-12-08 加）────────────────────
+ *
+ * `src/ui/setup-panel.ts` 里的 `tabStorage()` 读的是**裸的 `localStorage`**
+ * （`typeof localStorage !== 'undefined' ? localStorage : undefined`）——
+ * 在浏览器里那是 `window.localStorage` 的别名，直接能用。
+ *
+ * 但 jsdom 里不是：Node 进程的全局作用域**没有** `localStorage`，
+ * 只有 `window.localStorage`。所以面板在这个测试环境里读到的永远是
+ * `undefined`，所有偏好都存不进去 —— 用户报的"路线图不记位置"
+ * 在这里根本测不出来（存是空操作，读也是空）。
+ *
+ * 补这一行之后，"存进去能不能读回来"才是真的在测。
+ */
+(globalThis as unknown as { localStorage: Storage }).localStorage = window.localStorage;
 
 const doc = window.document;
 let passed = 0;
@@ -14508,6 +14525,42 @@ check('考卷：题号写错时退回普通开局，不抛错', () => {
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
 // 等所有异步用例执行完、输出排空后，再结束仍有浏览器定时器的测试进程。
 process.stdout.write('', () => process.exit(failed > 0 ? 1 : 0));
+
+check('路线图的横向位置会**跨次打开**记住（2026-12-08 用户第二次报）', () => {
+  /*
+   * 用户原话：「我说路线图记住位置是指左右滑动条，不是外面那个大的滑动条，
+   * 虽然外面也需要记忆就是了，但是现在里面依旧没有记忆。」
+   *
+   * 上面那条测的是**同一次打开里重绘不跳**（内存里搬回去）。
+   * 这条测的是**关掉面板再打开**——那是另一个实例，内存里什么都没有，
+   * 只能靠 localStorage。
+   *
+   * 这里直接测存取那一对函数：面板实例的生命周期在 jsdom 里不好复刻
+   * （要开、关、再开一遍，还得等 Promise 解析完），而真正会出错的
+   * 是"存进去读不出来"这种事 —— 那就精确测这一段。
+   */
+  const key = 'warchess.setup.chapter-scroll:v1';
+  window.localStorage.removeItem(key);
+  assert.deepEqual(loadChapterScroll(), [], '没存过时该是空数组');
+
+  saveChapterScroll([420, 0]);
+  assert.deepEqual(loadChapterScroll(), [420, 0], '存进去要能原样读回来');
+  assert.equal(
+    window.localStorage.getItem(key),
+    '[420,0]',
+    '存的该是 JSON 数组——按栏目下标对，主线一份支线一份',
+  );
+
+  saveChapterScroll([1280, 640]);
+  assert.deepEqual(loadChapterScroll(), [1280, 640], '覆盖写也要对');
+
+  /* 坏数据不能把关卡页弄打不开：读不回来就当没存过（回到最左） */
+  window.localStorage.setItem(key, 'not-json{{{');
+  assert.deepEqual(loadChapterScroll(), [], '坏数据该退回空数组，不该抛错');
+  window.localStorage.setItem(key, '{"a":1}');
+  assert.deepEqual(loadChapterScroll(), [], '不是数组也要退回空');
+  window.localStorage.removeItem(key);
+});
 
 check('点关卡之后，路线图的横向位置会被搬回来', () => {
   /* 先切回「关卡」栏——路线图只在那页渲染 */

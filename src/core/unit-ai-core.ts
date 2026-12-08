@@ -911,23 +911,80 @@ export function flee(c: UnitAiCtx): UnitAiResult {
  * （避免南北乱蹦）。**必须比现在更靠东才动**，否则原地等——那说明被堵死了。
  */
 export function fleeEast(c: UnitAiCtx): UnitAiResult {
-  const best = spotsOf(c)
+  /*
+   * ① **射程内有人先开枪，打完再跑**（2026-12-08 并进来的）。
+   *
+   * 原本这是个单独的 profile（`core:flee-east-sniper`），
+   * 用户看过之后说：「不要写成新AI，本来一直往东跑就只有这里能用上，
+   * 就不要增加负担了，往东跑的单兵ai逻辑只需要一个。」
+   *
+   * 说得对 —— "往东跑"这个语义只服务这一关，拆成两个 profile 只是
+   * 多一个要注册、要写用例、要记名字的东西，没有任何额外能力。
+   * 现在合成一个：**能打就打，打不着就往东跑**。
+   *
+   * ── 为什么优先打"最东边"的 ────────────────────────────────────
+   *
+   * 他往东跑：**西边是追兵，东边才是挡路的**。
+   * 如果挑最近的打（通常是屁股后面追上来的人），就会一路回头、
+   * 一步也走不了 —— 那不是"跑"，是"原地挨打"。
+   *
+   * 打完这一发，下面接着走位 —— 所以"边打边跑"是同一次调用里完成的，
+   * 不是"这一手只顾打、下一手才走"。
+   */
+  const inRange = attackableTargets(c.state, c.unit);
+  if (inRange.length > 0) {
+    const eastmost = inRange.reduce((a, b) => (b.x > a.x ? b : a));
+    return {
+      claim: {
+        actions: [{ type: 'ATTACK', unitId: c.unit.id, targetId: eastmost.id } as Action],
+        reason: `先打东边的 ${eastmost.type}`,
+      },
+    };
+  }
+  /*
+   * ② **优先沿当前 y 一直往东**，不做无谓的横移。
+   *
+   * ── 为什么要加这一条（2026-12-08 实测）─────────────────────────
+   *
+   * 原来只挑"x 最大"的落点，看起来没问题，实际**堵不住**：
+   * 兵挡在他正东边时，他会横移一格再往东，**照样绕过去**。
+   * 玩家把 4 个骑兵铺满一列（走廊 4 行宽）也拦不住。
+   *
+   * 现在改成两段：
+   *   ① 先看**同一条 y** 上有没有能往东走的格子 —— 有就走，**绝不横移**；
+   *   ② 同一行彻底堵死了，才退而求其次挑"x 最大"的格子（绕路）。
+   *
+   * 效果：**铺满一列就能真的卡住他** —— 这正是"卡走位"的前提。
+   * 如果 ② 也走不动，就原地等（让玩家打完）。
+   */
+  const spots = spotsOf(c);
+  /* ① 同一行优先 */
+  const sameRow = spots
+    .filter((sp) => sp.y === c.unit.y && sp.x > c.unit.x)
+    .sort((a, b) => b.x - a.x || a.cost - b.cost)[0];
+  if (sameRow) {
+    return {
+      claim: {
+        actions: [{ type: 'MOVE', unitId: c.unit.id, x: sameRow.x, y: sameRow.y } as Action],
+        reason: '沿这一行往东',
+      },
+    };
+  }
+  /* ② 这一行堵死了，才考虑横移绕路 */
+  const best = spots
     .map((sp) => ({ sp, score: sp.x }))
     .sort((a, b) => b.score - a.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y)[0];
   if (best && best.sp.x > c.unit.x) {
     return {
       claim: {
         actions: [{ type: 'MOVE', unitId: c.unit.id, x: best.sp.x, y: best.sp.y } as Action],
-        reason: '往东边走',
+        reason: '这一行走不通，绕一下',
       },
     };
   }
   /*
-   * 东边被堵死了（走到头了，或者被兵挡着）。
-   *
-   * 这种情况下**不往别的方向乱跑**——原地等，让玩家打完。
-   * 跑到西边会让"堵路"这件事失去意义（玩家辛苦堵住东边，
-   * 结果他自己跑回去了）。
+   * 东边彻底堵死了（走到头，或者整片都满了）。
+   * **原地等，不往西跑** —— 那会让"堵路"失去意义。
    */
   return { claim: { actions: [], reason: '东边堵死了' } };
 }
