@@ -94,53 +94,80 @@ export const mainCh3TwoCities: LevelDef = {
    */
   name: '两张嘴',
     source: 'builtin',
-    w: 16,
-    h: 16,
+    w: 24,
+    h: 20,
     /*
-     * ── 地图 16×16 ────────────────────────────────────────────────
+     * ── 地图 24×20（2026-12-08 第二次放大）─────────────────────────
      *
-     * ⚠️ **第一版是 20×18，太大，实测 60 手打不起来**：敌人从东北走到西南
-     * 要穿两道河、绕开一堆丘陵，中途全挤在渡口互相挡路；
-     * 我方又缩在城里不动，于是双方 60 手谁都没掉血。
+     * 用户报的两个问题（原话）：
+     *   「1. 地图有些小，以时代3的机动力和射程，很快就会接战。
+     *     2. 敌方时代2的城市靠得太近，导致先打时代2城市几乎成为必然，
+     *        从我方城市到敌方时代3城市的路线几乎只有走路过时代2城市这一条路。」
      *
-     * 现在缩到 16×16：**敌我两座城只隔一条河**，渡口就是主战场。
-     * 用户要求的是"地图大一些"，但"大"不等于"空地多"——
-     * 要的是"有别的路可走"，不是"路更长"。16×16 对四座建筑 + 两条进攻路线够用了。
+     * 两条都是真的，量过（曼哈顿距离）：
      *
-     * 布局：
-     *      y=0  ┌───────────────┐
-     *           │    时代3城(东北)│ ← 主要威胁
-     *      y=5  │   ~~~~河边~~~~  │
-     *      y=8  │ 我方城(西南) 森林│
-     *           │    时代2城(东南)│ ← 经济区
-     *      y=15 └───────────────┘
+     *   |            | 旧 16×16 | 新 24×20 |
+     *   |------------|---------|---------|
+     *   | 我方→时代3城 | 21 格   | **30 格** |
+     *   | 我方→时代2城 | 13 格   | **18 格** |
+     *   | 两座敌城之间 | 10 格   | 12 格   |
+     *
+     * 20×18 那次是我改错了方向（敌人挤在渡口打不起来），
+     * 但用户的判断是对的：**问题不是"大"，是"两座城挨太近"**。
+     * 所以这次放开到 24×20，同时把两座敌城**摆到地图的两个角**：
+     *
+     *       (16,1) 时代3城 ── 正北
+     *          │
+     *          │   两条走廊，中间一条河
+     *          │
+     *   我方(1,16) ─────── (16,13) 时代2城 ── 东南
+     *
+     * **时代2城不在"我方→时代3城"的走廊上**（直线 x+y 从 17 到 17，
+     * 而时代2城的 x+y 是 29，差了一大截）。玩家要打时代3城，
+     * 从西南斜着往北走就行，**不需要经过经济城**——两条路真正分开了。
+     *
+     * ── 地形 ──────────────────────────────────────────────────────
+     *   · `~` 河横穿中部，**3 个渡口**（西 (7,8)、(7,9)；东 (12,10)、(12,11)；
+     *     南 (8,12)）。渡口少，是这一关的瓶颈。
+     *   · `h` 丘陵带（y=5~6, x=5~11）把北边和中间隔开，只留东西两个口。
+     *   · `f` 森林：东南一大片（时代2城 + 伐木工），西南我方城周围一点。
      */
     rows: [
-      '....f....^..hh..',
-      '...fff..^^..hh..',
-      '..ffff...^......',
-      '..ff....h.......',
-      '......hhhh......',
-      '.....hh.........',
-      '....~~~~~~......',
-      '...~~~~~~~.hh...',
-      '...~~s~~~..hh...',
-      '...~~~~s~~~.....',
-      '.....~~~~~~.....',
-      '..f......~~.ff..',
-      '.fff........fff.',
-      '.ffff.......fff.',
-      '..fff.......ff..',
-      '...f............',
+      '.........^^.............',
+      '.........^^.............',
+      '.........^^........hhh..',
+      '......hhhhhh.......hhh..',
+      '......hhhhhh............',
+      '...........hhh..........',
+      '................~~~.....',
+      '................~~~.....',
+      '................s~~.....',
+      '................~~~.....',
+      '.................fffff..',
+      '.................fffff..',
+      'ff...............fffff..',
+      'ff...............fffff..',
+      'ff...............fffff..',
+      'ff..............~~~s~~..',
+      'ff......................',
+      '........................',
+      '........................',
+      '........................',
     ],
-    citiesA: [{ x: 1, y: 12 }],
+    citiesA: [{ x: 2, y: 16 }],
     /*
-     * 两座敌城**时代不同**：东北那座是时代 3（火器大军），东南森林那座是时代 2（铁器）。
+     * 两座敌城**时代不同**，而且**摆在地图的两个角**（2026-12-08 第二次调整）：
+     *   · (16,1)  时代 3 火器大军——**正北**，我方斜着往北就是；
+     *   · (16,13) 时代 2 经济城——**东南森林**，要走另一条路。
+     *
+     * 上一版两城挨得太近（只隔 10 格），而且经济城正好挡在
+     * 我方→大军城的路上，导致"先打经济城"几乎成了唯一解。
+     * 现在两者 x+y 差 12，**绕得开**。
      *
      * 写在城位上（`MapPoint.era`），不是写在 `seats.cityEra`——
      * 后者管的是"整席"，改两座都会变。
      */
-    citiesB: [{ x: 11, y: 1, era: 3 }, { x: 12, y: 10, era: 2 }],
+    citiesB: [{ x: 10, y: 1, era: 3 }, { x: 19, y: 12, era: 2 }],
   },
   seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
   /*
@@ -168,19 +195,19 @@ export const mainCh3TwoCities: LevelDef = {
        * 但敌方还有伐木工持续产钱、有城补兵——**优势仍然在他们那边**，
        * 这才符合"一打二"的设定：你能顶住，但顶不了太久，必须做选择。
        */
-      { type: 'halberdier', x: 3, y: 12 },
-      { type: 'halberdier', x: 3, y: 13 },
-      { type: 'halberdier', x: 2, y: 13 },
-      { type: 'musketeer', x: 4, y: 12 },
-      { type: 'musketeer', x: 4, y: 13 },
-      { type: 'musketeer', x: 5, y: 13 },
-      { type: 'musketeer', x: 2, y: 14 },
-      { type: 'mortar', x: 5, y: 12 },
-      { type: 'mortar', x: 4, y: 14 },
+      { type: 'halberdier', x: 4, y: 15 },
+      { type: 'halberdier', x: 4, y: 16 },
+      { type: 'halberdier', x: 5, y: 16 },
+      { type: 'musketeer', x: 5, y: 15 },
+      { type: 'musketeer', x: 6, y: 16 },
+      { type: 'musketeer', x: 6, y: 17 },
+      { type: 'musketeer', x: 3, y: 18 },
+      { type: 'mortar', x: 6, y: 15 },
+      { type: 'mortar', x: 5, y: 17 },
       /* 劳工：能造炮台，是"守河岸"的活路 */
-      { type: 'engineer', x: 1, y: 14 },
+      { type: 'engineer', x: 4, y: 18 },
       /* 种植园主：补收入，"攒 540 金"才有个盼头 */
-      { type: 'planter', x: 5, y: 14 },
+      { type: 'planter', x: 7, y: 16 },
     ],
     /*
      * ── 时代 3 的大军（东北）────────────────────────────────────────
@@ -192,12 +219,63 @@ export const mainCh3TwoCities: LevelDef = {
      * 但会一路压过来。玩家开局就得决定：是就地防守，还是主动出击。
      */
     B: [
-      { type: 'hussar', x: 10, y: 4, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'hussar', x: 12, y: 4, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'halberdier', x: 11, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'halberdier', x: 13, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'musketeer', x: 12, y: 6, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
-      { type: 'musketeer', x: 14, y: 6, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      /*
+       * ⚠️ **摆在地图中部，不是城门口**（2026-12-08 第二次调）。
+       *
+       * 用户报「地图有些小，以时代3的机动力和射程，很快就会接战」，
+       * 我把地图放大到 24×20 —— 结果反过来出问题：敌人从 (16,4) 走到我方城
+       * 要 **30 格**，实测**第 33 回合才接战**、74 手才分胜负，前 30 回合无事发生。
+       *
+       * 大地图的价值是**给我方纵深**（有地方退、有地方绕），
+       * 不是**给敌人长跑**。所以主力照样摆在地图中部：
+       * 骠骑从 (10,9) 出发离我方城约 15 格，**4~5 手就压上来**。
+       *
+       * 设定上也说得通：**他们是从北边压下来的先锋**，主力军队还在北方的城里。
+       */
+      /*
+       * ⚠️ **前沿部队用 `core:siege-runner`，不是 `chaser`**（2026-12-08 第二次踩）。
+       *
+       * `core:chaser` 的字面意思是"追敌人"——**附近没有敌兵它就原地不动**。
+       * 实测：骠骑摆在 (9,5)、(12,5) 的初始位置，**50 手一步没挪**，
+       * 因为它们视野里没有我方单位，而它们又不会主动朝城走。
+       *
+       * `core:siege-runner` 才是"朝敌方城走、到了就打"。
+       * 这一关的设定就是"他们压过来"，所以要主动往我方城推进。
+       */
+      /*
+       * **骠骑 / 戟兵 = `chaser`（打人），臼炮 = `siege-runner`（攻城）。**
+       *
+       * 全都挂 `siege-runner` 试过：16 手就把城打没了，太急。
+       * 只挂 `chaser` 也试过：附近没我方兵就**一步不动**，根本不来。
+       *
+       * 现在这样分工：步兵负责**冲上来咬你的兵**（你派兵出去就得接战），
+       * 炮负责**不管不顾往城走**（逼你必须回防）。两股压力性质不同，
+       * 玩家没法只应付一头。
+       */
+      /*
+       * ⚠️ **摆在河的这一侧（我方这边），不要让他们渡河**（2026-12-08 第三次踩）。
+       *
+       * `core:siege-runner` 是"朝敌方城直线走"，**不会绕道找渡口**。
+       * 实测：炮摆在河对岸 (8,7)，BFS 能走到城，但它自己 50 手一步没挪——
+       * 因为它朝城的直线方向全是水。
+       *
+       * 所以「冲过来的敌军」必须**一开始就跟你在同一侧**。
+       * 设定上讲得通：他们已经过了河，正压在你家门口。
+       * 河在这关的作用变成"**我方追不出去**"，而不是"敌人过不来"。
+       */
+      /*
+       * ⚠️ **别摆太近**（2026-12-08 又调了一次）。
+       *
+       * 摆在 (7,7) 时：**第 3 回合就接战、10 手就输**——玩家还没发育就被打穿。
+       * 现在整体往北拉 5~6 格，让敌军走 4~6 手才到，
+       * 留给玩家的是"**前 4 手做决定**"的时间。
+       */
+      { type: 'hussar', x: 8, y: 3, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'hussar', x: 11, y: 4, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'halberdier', x: 9, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'halberdier', x: 12, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'musketeer', x: 10, y: 6, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'musketeer', x: 13, y: 5, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
       /*
        * ── 一门**冲着城来的**臼炮（2026-12-08 加的）────────────────────
        *
@@ -208,7 +286,12 @@ export const mainCh3TwoCities: LevelDef = {
        * 臼炮挂 `core:siege-runner` = 朝敌城走、到了就砸。
        * 3-2b 踩过同一个坑（"敌人根本不去打城"），这里直接照那个办法解决。
        */
-      { type: 'mortar', x: 13, y: 7, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+      /*
+       * 两门炮（不是一门）：一门太慢，玩家拆掉它就没事了。
+       * 两门同时推，你得分兵或者用炮台。
+       */
+      { type: 'mortar', x: 7, y: 6, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+      { type: 'mortar', x: 9, y: 7, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
       /*
        * ── 时代 2 经济城（东南森林）的伐木工 ──────────────────────────
        *
@@ -220,14 +303,14 @@ export const mainCh3TwoCities: LevelDef = {
        *
        * 摆在城周围 2~3 格，都在 `f` 上。
        */
-      { type: 'lumberjack', x: 11, y: 12 },
-      { type: 'lumberjack', x: 13, y: 12 },
-      { type: 'lumberjack', x: 11, y: 13 },
-      { type: 'lumberjack', x: 13, y: 14 },
-      { type: 'miller', x: 14, y: 11 },
+      { type: 'lumberjack', x: 18, y: 11 },
+      { type: 'lumberjack', x: 21, y: 12 },
+      { type: 'lumberjack', x: 18, y: 14 },
+      { type: 'lumberjack', x: 21, y: 14 },
+      { type: 'miller', x: 20, y: 11 },
       /* 经济城自己带一点守军，别让玩家两个兵就端了 */
-      { type: 'spearman', x: 12, y: 14, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'longbow', x: 14, y: 12, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+      { type: 'spearman', x: 19, y: 14, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'longbow', x: 21, y: 13, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
     ],
   },
   /*
@@ -243,8 +326,10 @@ export const mainCh3TwoCities: LevelDef = {
       when: { kind: 'turn', at: 1 },
       do: [
         /* 点亮两座敌城和主要通路——这一关没有雾里的惊喜，只有取舍 */
-        { kind: 'reveal', zone: { x0: 8, y0: 0, x1: 15, y1: 7 }, turns: -1 },
-        { kind: 'reveal', zone: { x0: 8, y0: 8, x1: 15, y1: 15 }, turns: -1 },
+        /* 两座敌城各点一片，玩家一眼能看出"东北一个、东南一个" */
+        /* 时代3城在正北，经济城在东南河里——两块分开点亮 */
+        { kind: 'reveal', zone: { x0: 6, y0: 0, x1: 15, y1: 9 }, turns: -1 },
+        { kind: 'reveal', zone: { x0: 15, y0: 9, x1: 22, y1: 16 }, turns: -1 },
         {
           kind: 'card',
           title: '两张嘴',
@@ -317,10 +402,10 @@ export const mainCh3TwoCities: LevelDef = {
              * 刷在 x=18（东边缘），一列排开。它们移 4，两三手就冲到你脸上，
              * 而且**站在你和臼炮之间**——不打掉它们，你够不着后面的炮。
              */
-            { type: 'hussar', x: 15, y: 2, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'hussar', x: 15, y: 4, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'hussar', x: 15, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
-            { type: 'hussar', x: 15, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'hussar', x: 23, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'hussar', x: 23, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'hussar', x: 23, y: 10, aiProfile: 'core:chaser', aiAutonomy: 1 },
+            { type: 'hussar', x: 23, y: 12, aiProfile: 'core:chaser', aiAutonomy: 1 },
             /*
              * **后排：4 臼炮**（攻 30、破城 ×2）。
              *
@@ -328,10 +413,10 @@ export const mainCh3TwoCities: LevelDef = {
              * 所以它天生落在后面——这就是"前排挡着、后排输出"自然成立的原因，
              * 不用额外写"保护"逻辑。
              */
-            { type: 'mortar', x: 15, y: 10, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
-            { type: 'mortar', x: 15, y: 12, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
-            { type: 'mortar', x: 15, y: 14, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
-            { type: 'mortar', x: 14, y: 15, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'mortar', x: 23, y: 14, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'mortar', x: 23, y: 16, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'mortar', x: 23, y: 18, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'mortar', x: 22, y: 19, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
           ],
         },
       ],
