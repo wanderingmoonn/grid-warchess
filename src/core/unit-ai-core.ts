@@ -40,7 +40,7 @@
  */
 
 import { EARTH } from './board.ts';
-import { earthH, earthW, tileAt } from './query.ts';
+import { earthH, earthW, tileAtOn } from './query.ts';
 import type { UnitAiCtx, UnitAiResult } from './expansions.ts';
 import type { Action, GameState, Unit } from './types.ts';
 import { attackableTargets, canSeeTile, canSiegeAt, footprintOf, reachableTiles, terrainWalkableOn } from './rules.ts';
@@ -461,7 +461,7 @@ function stepsToCityField(
          * 城格本身（`city` 地形）也不可通行，所以这里只把**能站上去**的
          * 格子当真实起点；站不上去的靠 BFS 从别的起点绕过来。
          */
-        const tile = tileAt(s, x, y);
+        const tile = tileAtOn(s, EARTH, x, y);
         if (!tile) continue;
         if (!terrainWalkableOn(def, tile, footprintOf(s, c.unit))) continue;
         out.set(k, 0);
@@ -480,7 +480,7 @@ function stepsToCityField(
       if (nx < 0 || ny < 0 || nx >= width || ny >= earthH(s)) continue;
       const k = ny * width + nx;
       if (out.has(k)) continue;
-      const tile = tileAt(s, nx, ny);
+      const tile = tileAtOn(s, EARTH, nx, ny);
       if (!tile) continue;
       if (!terrainWalkableOn(def, tile, footprintOf(s, c.unit))) continue;
       out.set(k, d + 1);

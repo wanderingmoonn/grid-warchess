@@ -172,7 +172,6 @@ import type { BoardUi } from './ui/board.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
 import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
-import { tileAt } from './core/query.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
 import { starLayout } from './ui/star-layout.ts';
@@ -4197,7 +4196,7 @@ function onBoardClick(e: Event): void {
    * 走不上去的时候才可能是在琢磨"这桥能不能拆"。
    */
   if (coords && myTurn() && !watching()) {
-    const tileHere = tileAt(state, coords.x, coords.y);
+    const tileHere = tileAtOn(state, activeBoardId, coords.x, coords.y);
     const br = bridgeAt(tileHere);
     if (br?.source === 'map') {
       toast('这是地图上原有的桥，拆不掉。只有建造出来的桥能拆。');
