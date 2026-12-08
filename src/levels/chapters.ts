@@ -215,7 +215,8 @@ const main: Chapter = {
      *   main-8   3-1  火器相遇 ✅
      *   main-9   3-2a 正面难破 ✅
      *   main-10  3-2b 断桥      ✅
-     *   main-11  3-3  两座城    ✅
+     *   main-11  3-3  两张嘴    ✅
+     *   main-12  3-4  追        ✅
      *   main-12  3-4  追        ⬜
      *
      * **3-1 现在是真正的分叉点**（`next: ['main-9', 'main-10']`）——
@@ -283,7 +284,26 @@ const main: Chapter = {
       requires: [],
       /* 两条岔路汇合："或"——打完任意一条就开 */
       requiresAny: ['main-9', 'main-10'],
+      next: ['main-12'],
       at: { col: 8, row: 0 },
+    },
+    {
+      id: 'main-12',
+      levelId: 'level:main-ch3-chase',
+      num: '3-4',
+      /*
+       * 章末：只接 3-3。
+       *
+       * ⚠️ **`requires` 一定要写，别省**（2026-12-08 踩过）：
+       * 不写的话 `requiredNodes` 会取"上一个节点的 `next`"，
+       * 而 main-11 的 `next` 现在是 `undefined`，于是退化成 `[prev.id]`
+       * 正好等于 `['main-11']` —— 这次侥幸对了，但**语义是碰巧**。
+       * 上一个节点一旦补了 `next: ['main-12']`，这里就会变成
+       * **自己是自己的前置**，永远锁死（3-3 报"解不开"就是那个坑）。
+       * 所以显式写死。
+       */
+      requires: ['main-11'],
+      at: { col: 9, row: 0 },
     },
   ],
 };

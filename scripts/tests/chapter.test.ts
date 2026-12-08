@@ -33,6 +33,7 @@ import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
 import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
 import { allLevels, levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
 import type { LevelDef } from '../../src/core/level.ts';
+import { UNIT_TYPES } from '../../src/core/config.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { applyAction, isEliminated } from '../../src/core/rules.ts';
 import { playerView } from '../../src/core/fog.ts';
@@ -451,7 +452,8 @@ export function run() {
      */
     assert.deepEqual(nextOf('main-9'), ['main-11'], 'main-9（3-2a）→ 3-3');
     assert.deepEqual(nextOf('main-10'), ['main-11'], 'main-10（3-2b）→ 3-3');
-    assert.deepEqual(nextOf('main-11'), [], 'main-11（3-3）是章末（3-4 还没建）');
+    assert.deepEqual(nextOf('main-11'), ['main-12'], 'main-11（3-3）→ 3-4');
+    assert.deepEqual(nextOf('main-12'), [], 'main-12（3-4）是章末');
   });
 
   /*
@@ -564,10 +566,31 @@ export function run() {
         for (const side of must) {
           const units = lv.deploy?.[side] ?? [];
           for (const d of units) {
+            /*
+             * **两种写法都算**（2026-12-08 补）：
+             *   · 部署里写 `aiProfile`（覆盖这一只）；
+             *   · 兵种里写 `aiProfile`（`units.xxx.aiProfile`，这一种的所有兵都听）。
+             *
+             * 3-4「追」的信使是写在兵种上的——它的行为属于"这个兵种是什么"，
+             * 不是"这一只特别"，写在兵种上更对。原来的判据只认部署，
+             * 于是明明会跑的兵被判成"会发呆"。
+             *
+             * **建筑不用写**：炮台这类有 `autoAttack` 的靠反应射击开火，
+             * 不挂 AI 也打人（3-3 的注释里记着这条）。
+             */
+            /*
+             * 兵种级 `aiProfile` 和 `autoAttack` 都可能写在**关卡自带的 `units`** 里
+             * （比如 `fugitive`），也可能写在**本体兵种表**里（比如 `battery`）。
+             * 两处都要查——只查关卡那份会把本体兵种当成"没配置"。
+             */
+            const lvDef = lv.units?.[d.type] as { aiProfile?: string; autoAttack?: boolean } | undefined;
+            const coreDef = UNIT_TYPES[d.type] as { aiProfile?: string; autoAttack?: boolean } | undefined;
+            const def = lvDef ?? coreDef;
+            if (def?.autoAttack || coreDef?.autoAttack) continue;
             assert.ok(
-              d.aiProfile,
-              `关卡「${lv.name}」的 ${side} 席是无城席位，但部署里的 ${d.type} 没写 aiProfile——` +
-                `它没有产线，席位级 AI 也管不到走位，会站着发呆。`,
+              d.aiProfile || def?.aiProfile,
+              `关卡「${lv.name}」的 ${side} 席是无城席位，但部署里的 ${d.type} 没写 aiProfile` +
+                `（兵种上也没有）——它没有产线，席位级 AI 也管不到走位，会站着发呆。`,
             );
           }
         }
