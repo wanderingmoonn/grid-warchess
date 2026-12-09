@@ -3065,19 +3065,42 @@ export function buildWorld(s: GameState, me: PlayerId): World {
           (d) => d.category === 'economy' && (d.era ?? 1) <= (city.era ?? 1),
         );
         if (defs.length === 0) continue;
-        /* 每个兵种一张"走过去要几步"的表（穿林 / 移动力都算进去） */
+        /*
+         * 每个兵种一张"走过去要几步"的表（穿林 / 移动力都算进去）。
+         *
+         * **v5 改动（第 6 步）：`through: 'units'`——步数按"穿自己人"算。**
+         *
+         * 以前这张场不算人（`through` 缺省 `none`），于是"算出来 3 步能到"的岗，
+         * 真走的时候被自己人挡住，只好改道。实测：16×16 一局里 63 个候选岗有
+         * 19 个是"不算人可达、穿了人不可达"——**算出来的路根本走不通**。
+         *
+         * 为什么穿人而不是"避人"：经济兵是一队人挨着走，前面的人会让开
+         * （规则层允许穿过自己人、但不能停在自己人身上）。所以"穿过去要几步"
+         * 才是真答案，"一个人都不碰"会算出没人走得到的空岗。
+         */
         const walk = new Map<string, Float64Array>();
         for (const d of defs) {
           const forestWalk = (d.abilities ?? []).includes('forest-walk');
           walk.set(
             d.id,
-            fieldOf(s, [city.y * boardOf(s, EARTH).w + city.x], {
-              costOf: (t) => (t === 'forest' && !forestWalk ? 2 : 1),
-            }).dist,
+            reachField({ cells: [city.y * boardOf(s, EARTH).w + city.x] }, null, reachGraph(s, {
+              unit: d,
+              through: 'units',
+              ally: me,
+              cost: (t: string) => (t === 'forest' && !forestWalk ? 2 : 1),
+            })).d,
           );
         }
 
         for (let k = 0; k < boardOf(s, EARTH).w * boardOf(s, EARTH).h; k++) {
+          /*
+           * ⚠️ **`keep` / `nearBridge` 是"别停在这里"，不是"走不过这里"。**
+           *
+           * 所以它们只能当**候选岗的筛选条件**，不能塞进 `exclude` 当墙：
+           * 实测把 `keepClear` 当墙，城会被自己那一圈"必须空出来"的格围死
+           * （16×16 一局：从城出发可达格 87 → 4，候选岗 63 → 0）。
+           * 那一圈格本来就是要空着的，但**经过**它们完全合法。
+           */
           if (seen.has(k) || keep.has(k) || nearBridge.has(k)) continue;
           const t = surfaceTerrain(boardOf(s, EARTH).tiles[k]);
           if (!t || !passable(t)) continue;
