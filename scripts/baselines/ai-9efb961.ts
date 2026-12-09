@@ -1,4 +1,52 @@
 /**
+ * AI 对手 —— **v1 冻结基线**。
+ *
+ * ── 2026-12-09 换过内容（V5-0b）──────────────────────────────
+ *
+ * 这份文件原来是 `9efb961` 那一版的拷贝。它在技能重构（C 线）之后**加载就崩**：
+ * 顶部 `import { SKILL_AI_HINTS } from skill-hooks.ts`，而那个符号已经删了。
+ * 后果是 `npm run exams:all` 整批跑不起来、所有 `--me-ai v1` 都报语法错。
+ *
+ * 用户 2026-12-09 定：**"基线到时候用最新版本跑一遍"**。所以这里换成了
+ * `cf4eac08` 那一版 `src/core/ai.ts` 的原样拷贝（只把 `./xxx` 改成 `../../src/core/xxx`）。
+ *
+ * ── 这意味着什么，要写清楚 ────────────────────────────────────
+ *
+ * 1. **题库里"v1"的读数换参照物了。** 2026-12-09 之前存下来的 v1 列不能直接和
+ *    之后的比。要看历史，回去看 `.tmp/exam-matrix.json` 的旧存档。
+ * 2. **文件名没改。** 全仓有 15 个脚本按 `ai-9efb961.ts` 这个名字引用它
+ *    （`bench-queue` / `diff-brains` / `make-replay` / 各种 probe）。改文件名要同时
+ *    改 15 处，而"名字里的哈希"只是标记、不承载语义，改了反而丢掉"哪份快照跑出来的数"
+ *    这条线索。所以保留旧名字，只在本注释和 `scripts/lib/exam-list.ts` 说明它装的是哪一版。
+ *
+ *    想要"每一版基线一个文件"的话，`ai-cf4eac0.ts` 已经另存了一份；
+ *    但**不要让那 15 个引用点指过去**——那会同时把历史对照弄丢。
+ *
+ * ── 以下是原文件头，一字未改 ──────────────────────────────────
+ *
+ * AI 对手。
+ *
+ * 战棋的状态空间大到别想全搜索：16×16、二十几个单位、每个单位十几种走法，
+ * 一层的分支就是天文数字。所以这里用的是"一步前瞻 + 启发式打分"：
+ * 把当前所有能做的动作列出来，各打一个分，挑最高的做，然后重新评估。
+ *
+ * 四条约束：
+ *   1. 不看全图。AI 只吃 playerView 的结果，跟玩家一样受迷雾限制，
+ *      否则它就是在作弊，你测出来的平衡也是假的。
+ *   2. 确定性。整个决策过程不碰 Math.random：随机性由 (seed, 回合, 步数) 派生，
+ *      所以同一局面永远同样应对，存档/回放/双 AI 观战都稳定；
+ *      但每回合的值都不同，它不会永远只有一种打法。
+ *   3. 有自己的偏好。推进欲望、兵种口味都从开局种子长出来，
+ *      同一局里稳定，不同局之间不一样。
+ *   4. 不做伤害玩家的特殊照顾。它就是一个贪心的、会算账的对手。
+ */
+
+import { bridgeAt, bridgePositions, surfaceTerrain } from '../../src/core/bridges.ts';
+import { terrainDefOf } from '../../src/core/terrain-defs.ts';
+import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from '../../src/core/magic-fields.ts';
+import { boardIdOf, boardOf, EARTH } from '../../src/core/board.ts';
+import { idxOn, xyOn, inBoundsOn, tileAtOn } from '../../src/core/query.ts';
+/**
  * AI 对手。
  *
  * 战棋的状态空间大到别想全搜索：16×16、二十几个单位、每个单位十几种走法，
@@ -31,6 +79,7 @@ import {
   armySize,
   applyAction,
   attackableTargets,
+  bridgeAttackAt,
   buildSiteError,
   canAttack,
   cityAt,
@@ -40,7 +89,7 @@ import {
   canStrike,
   computeDamage,
   crossesWater,
-  terrainWalkable,
+  terrainWalkableOn,
   damageToCity,
   disbandRefundOf,
   distance,
@@ -48,9 +97,7 @@ import {
   eggSpots,
   effectiveRangeAgainst,
   heroBlocked,
-  heroSkillsOf,
-  idx,
-  inBounds,
+  activeSkillsOf,
   incomeOf,
   incomeResOf,
   ordersOf,
@@ -58,6 +105,7 @@ import {
   airLayer,
   previewAttack,
   reachableTiles,
+  rebuildActionFor,
   rebuildCost,
   recruitCost,
   recruitPriceOf,
@@ -66,21 +114,31 @@ import {
   siegeTargets,
   stepCostBetween,
   produceAt,
-  tileAt,
   underConstruction,
-  unitAt,
   unitYield,
   unitsOf,
+  unitAtOn,
   upgradeCostOf,
   utype,
-  xyOf,
-  isAirborne,
-  strikeDistance,
   sameTeam,
 } from '../../src/core/rules.ts';
-import { MODULES, canMount, energyReport, offlineModules, weaponsOf } from '../../src/core/armor.ts';
+import {
+  ARMOR_DOCK_GOAL,
+  ARMOR_FRAME_GOAL,
+  ARMOR_POWER_GOAL,
+  ARMOR_SUPPORT_BUILDINGS,
+  armorBuilderRecruitBonus,
+  armorFrameScore,
+  armorMountCandidate,
+  armorMoveScore,
+  armorRecruitBlock,
+  bestWeaponFor,
+} from '../../src/core/armor-ai.ts';
+import { cityWorksRecruitBonus } from '../../src/core/city-works.ts';
+import { royalComboBonus } from '../../src/core/fantasy/ai.ts';
 import { canUseType, eraWindowOk } from '../../src/core/draft.ts';
 import { isArmed, orderDirectiveOf } from '../../src/core/rules.ts';
+import { neutralFacilities } from '../../src/core/city.ts';
 import { GOLD, canPay, payRes, resOf } from '../../src/core/resources.ts';
 import type { ResourceCost } from '../../src/core/resources.ts';
 import { economicYield, tacticalMap, unitValue } from '../../src/core/ai-tactics.ts';
@@ -93,11 +151,10 @@ import type { Action, AiFocus, AiIntent, City, GameState, PlayerId, ProduceSourc
 import type { AiBudget } from '../../src/core/ai-meta.ts';
 import { NULL_STRATEGIST } from '../../src/core/ai-strategist.ts';
 import type { Strategist } from '../../src/core/ai-strategist.ts';
-import { DEFAULT_BUDGET, aiLevelOf, isAiSide } from '../../src/core/ai-meta.ts';
-import { UNIT_AI_MUST_SCORE, unitAiActionProblem, unitAiOf, unitAiWarn } from '../../src/core/unit-ai.ts';
-import type { UnitAiBinding } from '../../src/core/unit-ai.ts';
-import type { UnitAiResult } from '../../src/core/expansions.ts';
-import { SKILL_AI_HINTS } from '../../src/core/skill-hooks.ts';
+import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from '../../src/core/ai-meta.ts';
+import { unitAiAddsOf, unitAiWarn } from '../../src/core/unit-ai.ts';
+import { claimedIdleIds, nextClaimedAction, primeUnitClaims } from '../../src/core/unit-ai-turn.ts';
+import { skillDeclOf } from '../../src/core/skill-decl.ts';
 import {
   COMMIT_BUILD_BONUS,
   allAiGoals,
@@ -142,8 +199,6 @@ interface Candidate {
    */
   ignoreRisk?: boolean;
 }
-
-export function aiActionKey(action: Action): string { return JSON.stringify(action); }
 
 /* ---------------- 随机性：从状态派生，不碰 Math.random ---------------- */
 
@@ -551,7 +606,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
     }
     // 连敌人都没看见（迷雾里）：按"到战场中央的距离"算，至少不是无穷远
     if (!Number.isFinite(focusDist)) {
-      const c = { x: Math.floor((s.w - 1) / 2), y: Math.floor((s.h - 1) / 2) };
+      const c = { x: Math.floor((boardOf(s, EARTH).w - 1) / 2), y: Math.floor((boardOf(s, EARTH).h - 1) / 2) };
       for (const u of myCombat) focusDist = Math.min(focusDist, distance(u, c));
     }
   } else {
@@ -778,7 +833,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
   // 留出一个回合给新生产者离开产兵格，避免一次正常采购就反向增援危城。
   const withdrawal = doom ? myCities.find(c => c.id===doom.id) : sacrifice?.city;
   const fallback = myCities.filter(c => c.id!==withdrawal?.id).find(c =>
-    foeCombat.every(u => distToCity(u,c)>effectiveRangeAgainst(s,u,tileAt(s,c.x,c.y))+2));
+    foeCombat.every(u => distToCity(u,c)>effectiveRangeAgainst(s,u,tileAtOn(s, EARTH,c.x,c.y))+2));
   const localPower = (us: Unit[], city: City) => us.filter(u => distToCity(u,city)<=5)
     .reduce((n,u) => n+unitValue(s,u)*u.hp/Math.max(1,def(u).maxHp),0);
   const doomedObject = myCities.find(c => c.id===doom?.id);
@@ -789,7 +844,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
     cities: s.cities.map(c => c.id === withdrawal.id ? { ...c, ruined: true } : c),
     // 已暴露在敌军附近的生产者不计入可保障收入。
     units: s.units.filter(u => u.owner !== me || economicYield(def(u)) === 0 ||
-      foeCombat.every(e => distance(u,e) > effectiveRangeAgainst(s,e,tileAt(s,u.x,u.y))+2)),
+      foeCombat.every(e => distance(u,e) > effectiveRangeAgainst(s,e,tileAtOn(s, EARTH,u.x,u.y))+2)),
   } : s;
   const retainedIncome = incomeResOf(retainedState,me);
   const canFund = (cost: ResourceCost) => Object.entries(cost).every(([id,n]) =>
@@ -864,7 +919,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
 
 /** 经济单位站在 (x,y) 能赚多少 */
 function incomeAt(s: GameState, def: UnitTypeDef, x: number, y: number): number {
-  const tile = s.tiles[y * s.w + x];
+  const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
   if (!tile) return 0;
 
   let income = def.incomeByTerrain?.[tile.terrain] ?? def.income ?? 0;
@@ -872,8 +927,8 @@ function incomeAt(s: GameState, def: UnitTypeDef, x: number, y: number): number 
     const nearWater = DIRS.some(([dx, dy]) => {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(s, nx, ny)) return false;
-      return s.tiles[ny * s.w + nx]?.terrain === 'water';
+      if (!inBoundsOn(s, EARTH, nx, ny)) return false;
+      return boardOf(s, EARTH).tiles[ny * boardOf(s, EARTH).w + nx]?.terrain === 'water';
     });
     if (nearWater) income += CONFIG.riverTradeBonus;
   }
@@ -896,7 +951,7 @@ function inDanger(s: GameState, owner: PlayerId, x: number, y: number): boolean 
     const def = utype(s, e.type);
     if (distance(e, target) <= def.range) return true;
     for (const i of reachableTiles(s, e).keys()) {
-      if (distance(xyOf(s, i), target) <= def.range) return true;
+      if (distance(xyOn(s, EARTH, i), target) <= def.range) return true;
     }
   }
   return false;
@@ -911,10 +966,10 @@ function inDanger(s: GameState, owner: PlayerId, x: number, y: number): boolean 
  */
 function roughShare(s: GameState): number {
   let rough = 0;
-  for (const t of s.tiles) {
+  for (const t of boardOf(s, EARTH).tiles) {
     if (t.terrain === 'forest' || t.terrain === 'hill') rough += 1;
   }
-  return s.tiles.length > 0 ? rough / s.tiles.length : 0;
+  return boardOf(s, EARTH).tiles.length > 0 ? rough / boardOf(s, EARTH).tiles.length : 0;
 }
 
 /**
@@ -935,8 +990,8 @@ function roughShare(s: GameState): number {
  */
 function waterShare(s: GameState): number {
   let wet = 0;
-  for (const t of s.tiles) if (t.terrain === 'water') wet += 1;
-  return s.tiles.length > 0 ? wet / s.tiles.length : 0;
+  for (const t of boardOf(s, EARTH).tiles) if (t.terrain === 'water') wet += 1;
+  return boardOf(s, EARTH).tiles.length > 0 ? wet / boardOf(s, EARTH).tiles.length : 0;
 }
 
 /** 水域低于这个比例就别造水军了（实测开阔/山岭图都在 2~7%，河图在 15~31%） */
@@ -995,23 +1050,23 @@ function escapeRoutes(
   for (const [dx, dy] of DIRS) {
     const nx = x + dx;
     const ny = y + dy;
-    if (!inBounds(s, nx, ny)) continue;
-    const tile = s.tiles[ny * s.w + nx];
+    if (!inBoundsOn(s, EARTH, nx, ny)) continue;
+    const tile = boardOf(s, EARTH).tiles[ny * boardOf(s, EARTH).w + nx];
     if (!tile) continue;
     /*
      * 判据不能再写 `passable()`：那是"陆军能不能走"。
      *
-     * 这一句以前是 `!passable(tile.terrain) → 跳过`，于是水军的四邻全是水时
+     * 这一句以前是 `!passable(surfaceTerrain(tile)) → 跳过`，于是水军的四邻全是水时
      * 它被判成"出不了城门"——一条船在开阔水面上没有一格"出口"，
      * 而这整段判断跟它能不能动毫无关系。飞行兵同理。
      */
-    if (def && !terrainWalkable(def, tile.terrain)) continue;
-    if (!def && !passable(tile.terrain)) continue;
+    if (def && !terrainWalkableOn(def, tile)) continue;
+    if (!def && !passable(surfaceTerrain(tile))) continue;
     if (excludeCityId && tile.cityId === excludeCityId) continue;
     // 别的地方可能站着人，但那是暂时的；地形才是永久性的墙。
     // 出城要按"从城里往外走"的真实价算：往高处走还要加爬坡费。
-    const from = s.tiles[y * s.w + x]?.terrain ?? null;
-    const step = waterUnit || walker ? 1 : stepCostBetween(s, from, tile.terrain);
+    const from = surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) ?? null;
+    const step = waterUnit || walker ? 1 : stepCostBetween(s, from, surfaceTerrain(tile));
     if (step <= move) open += 1;
   }
   return open;
@@ -1068,7 +1123,7 @@ function enemyThreatAt(
     // 只按 atk 估的话，法师在 AI 眼里是个"7 攻的废物"——它会心安理得地
     // 把兵停在法师脸上，然后被那 18 点魔攻（还不吃护甲）一炮带走。
     // 魔法段不吃护甲，所以这里不减那 2 点：它对重甲单位也照打。
-    dmg += Math.max(0, def.atk - 2) + (def.magicAtk ?? 0);
+    dmg += Math.max(0, def.atk - 2) + (magicAtkOfDef(def));
   }
   return { n, dmg };
 }
@@ -1110,7 +1165,7 @@ function nearestCityGap(
  *      一分不给。"不需要死守、也不打算进攻"的时候还去拆桥，
  *      等于替对面把路修好了——反正桥是双向的，我打下来的桥我也要过。
  */
-function scoreBridgeAttack(s: GameState, attacker: Unit, bridge: Unit, all: Fields): number {
+function scoreBridgeAttack(s: GameState, attacker: Unit, bridge: { x: number; y: number }, all: Fields): number {
   const at = { x: bridge.x, y: bridge.y };
   const me = attacker.owner;
   const mine = nearestCityGap(s, me, at, all.mood.abandonedCityId);
@@ -1332,13 +1387,13 @@ export function fieldFromSeeds(
   seeds: Array<{ x: number; y: number }>,
   mode: 'land' | 'advance' | 'water' | 'air' = 'land',
 ): number[] {
-  const size = s.w * s.h;
+  const size = boardOf(s, EARTH).w * boardOf(s, EARTH).h;
   const dist: number[] = new Array(size).fill(Infinity);
   const queue: Array<{ i: number; cost: number }> = [];
 
   for (const t of seeds) {
-    if (!inBounds(s, t.x, t.y)) continue;
-    const i = idx(s, t.x, t.y);
+    if (!inBoundsOn(s, EARTH, t.x, t.y)) continue;
+    const i = idxOn(s, EARTH, t.x, t.y);
     dist[i] = 0;
     queue.push({ i, cost: 0 });
   }
@@ -1352,12 +1407,12 @@ export function fieldFromSeeds(
     const cur = queue.splice(pick, 1)[0];
     if (!cur || cur.cost > (dist[cur.i] ?? Infinity)) continue;
 
-    const { x, y } = xyOf(s, cur.i);
+    const { x, y } = xyOn(s, EARTH, cur.i);
     for (const [dx, dy] of DIRS) {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(s, nx, ny)) continue;
-      const tile = s.tiles[ny * s.w + nx];
+      if (!inBoundsOn(s, EARTH, nx, ny)) continue;
+      const tile = boardOf(s, EARTH).tiles[ny * boardOf(s, EARTH).w + nx];
       if (!tile) continue;
 
       if (mode === 'air') {
@@ -1377,24 +1432,24 @@ export function fieldFromSeeds(
         if (!navigable(tile.terrain)) continue;
       } else if (mode === 'land') {
         // 严格旱路：水面和高山一样是墙
-        if (!passable(tile.terrain)) continue;
-      } else if (!passable(tile.terrain) && tile.terrain !== 'water') {
+        if (!passable(surfaceTerrain(tile))) continue;
+      } else if (!passable(surfaceTerrain(tile)) && surfaceTerrain(tile) !== 'water') {
         // 涉水估算：过不去的地形（山、火山）仍然是墙，水给"很贵但有限"的价
         continue;
       }
 
       // 反向搜索必须使用“邻格走向当前格”的价；平均上下坡费用会低估爬坡。
-      const fromT = s.tiles[cur.i]?.terrain ?? 'plain';
-      const backCost = stepCostBetween(s, tile.terrain, fromT);
+      const fromT = surfaceTerrain(boardOf(s, EARTH).tiles[cur.i]) ?? 'plain';
+      const backCost = stepCostBetween(s, surfaceTerrain(tile), fromT);
       const cost =
         cur.cost +
         (mode === 'water' || mode === 'air'
           ? 1
-          : tile.terrain === 'water'
+          : surfaceTerrain(tile) === 'water'
             ? WADE_COST
             : backCost);
 
-      const ni = ny * s.w + nx;
+      const ni = ny * boardOf(s, EARTH).w + nx;
       if (cost < (dist[ni] ?? Infinity)) {
         dist[ni] = cost;
         queue.push({ i: ni, cost });
@@ -1466,7 +1521,7 @@ function distanceFields(
        * 永远碰不到面（实测两边各守一个角，五百多步没动）。
        * 只给中央，双方才会往同一处靠，也就在那里撞上。
        */
-      const seeds = [{ x: Math.floor((s.w - 1) / 2), y: Math.floor((s.h - 1) / 2) }];
+      const seeds = [{ x: Math.floor((boardOf(s, EARTH).w - 1) / 2), y: Math.floor((boardOf(s, EARTH).h - 1) / 2) }];
       out.set(VIRTUAL_FOE_FIELD, fieldFromSeeds(s, seeds, mode));
     }
   }
@@ -1512,17 +1567,17 @@ function frontLineRef(
  * 不把自己算进去（否则一个兵站在哪儿哪儿就"挤"），所以每次只在 8 邻格上记一笔。
  */
 function crowdField(s: GameState, owner: PlayerId): Uint8Array {
-  const out = new Uint8Array(s.w * s.h);
+  const out = new Uint8Array(boardOf(s, EARTH).w * boardOf(s, EARTH).h);
   for (const u of unitsOf(s, owner)) {
     if (utype(s, u.type).category !== 'combat') continue;
     for (let dy = -1; dy <= 1; dy += 1) {
       const y = u.y + dy;
-      if (y < 0 || y >= s.h) continue;
+      if (y < 0 || y >= boardOf(s, EARTH).h) continue;
       for (let dx = -1; dx <= 1; dx += 1) {
         if (dx === 0 && dy === 0) continue;
         const x = u.x + dx;
-        if (x < 0 || x >= s.w) continue;
-        out[y * s.w + x] += 1;
+        if (x < 0 || x >= boardOf(s, EARTH).w) continue;
+        out[y * boardOf(s, EARTH).w + x] += 1;
       }
     }
   }
@@ -1720,7 +1775,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
   const queue: number[] = [];
   for (const u of unitsOf(s, owner)) {
     if (utype(s, u.type).domain === 'water') continue;
-    const i = u.y * s.w + u.x;
+    const i = u.y * boardOf(s, EARTH).w + u.x;
     if (seen.has(i)) continue;
     seen.add(i);
     queue.push(i);
@@ -1728,18 +1783,18 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
 
   while (queue.length > 0) {
     const i = queue.pop() as number;
-    const x = i % s.w;
-    const y = Math.floor(i / s.w);
+    const x = i % boardOf(s, EARTH).w;
+    const y = Math.floor(i / boardOf(s, EARTH).w);
     if (foe.some((c) => distToCity({ x, y }, c) <= 1)) return true;
 
     for (const [dx, dy] of DIRS) {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(s, nx, ny)) continue;
-      const j = ny * s.w + nx;
+      if (!inBoundsOn(s, EARTH, nx, ny)) continue;
+      const j = ny * boardOf(s, EARTH).w + nx;
       if (seen.has(j)) continue;
-      const t = s.tiles[j];
-      if (!t || !passable(t.terrain)) continue;
+      const t = boardOf(s, EARTH).tiles[j];
+      if (!t || !passable(surfaceTerrain(t))) continue;
       // 敌城格不可通行，但"摸到它旁边"上面已经判过了
       if (t.cityId) {
         const c = cityById(s, t.cityId);
@@ -1765,10 +1820,10 @@ function bestBridgeSite(s: GameState, owner: PlayerId, wade: Map<string, number[
   let best: { x: number; y: number } | null = null;
   let bestScore = -Infinity;
 
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      if (s.tiles[y * s.w + x]?.terrain !== 'water') continue;
-      if (unitAt(s, x, y)) continue;
+  for (let y = 0; y < boardOf(s, EARTH).h; y++) {
+    for (let x = 0; x < boardOf(s, EARTH).w; x++) {
+      if (surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) !== 'water') continue;
+      if (unitAtOn(s, EARTH, x, y)) continue;
 
       const gap = bridgeGap(s, x, y, wade);
       if (!gap) continue;
@@ -1786,8 +1841,8 @@ function bestBridgeSite(s: GameState, owner: PlayerId, wade: Map<string, number[
       // chain 只认"顺着同一条直线往外接"：挨着自己桥面还不够，那一座必须正好
       // 挡在近岸和自己的中间。否则一排横着铺也是"相邻"，AI 会把一条路修成
       // 三格宽的广场（实测里真干过：先横着铺三格，再往上铺两格，河心就停住了）。
-      const back = unitAt(s, x - gap.dir[0], y - gap.dir[1]);
-      const chain = back && back.owner === owner && utype(s, back.type).bridges ? 1 : 0;
+      const back = tileAtOn(s, EARTH, x - gap.dir[0], y - gap.dir[1]);
+      const chain = bridgeAt(back) ? 1 : 0;
 
       // 窄优先（少铺几座桥）、离自己人近优先、对岸离敌方城市近优先
       const score = gap.steps * -9 - near * 1.1 - gap.farDist * 0.5 + chain * 30;
@@ -1821,19 +1876,19 @@ function bridgeGap(
 
   for (const [dx, dy] of DIRS) {
     // 身后得是陆地或已经架好的桥，否则这桥不通向任何地方
-    if (!inBounds(s, x - dx, y - dy)) continue;
-    const back = s.tiles[(y - dy) * s.w + (x - dx)];
-    if (!back || !passable(back.terrain)) continue;
+    if (!inBoundsOn(s, EARTH, x - dx, y - dy)) continue;
+    const back = boardOf(s, EARTH).tiles[(y - dy) * boardOf(s, EARTH).w + (x - dx)];
+    if (!back || !passable(surfaceTerrain(back))) continue;
 
     let steps = 0;
     let cx = x;
     let cy = y;
     let far: { x: number; y: number } | null = null;
     for (let k = 0; k < 4; k++) {
-      if (!inBounds(s, cx, cy)) break;
-      const t = s.tiles[cy * s.w + cx];
+      if (!inBoundsOn(s, EARTH, cx, cy)) break;
+      const t = boardOf(s, EARTH).tiles[cy * boardOf(s, EARTH).w + cx];
       if (!t) break;
-      if (passable(t.terrain)) {
+      if (passable(surfaceTerrain(t))) {
         far = { x: cx, y: cy };
         break;
       }
@@ -1847,7 +1902,7 @@ function bridgeGap(
 
     let farDist = Infinity;
     for (const field of wade.values()) {
-      const d = field[far.y * s.w + far.x];
+      const d = field[far.y * boardOf(s, EARTH).w + far.x];
       if (d !== undefined && d < farDist) farDist = d;
     }
     if (!Number.isFinite(farDist)) continue;
@@ -1909,7 +1964,7 @@ function advanceDistance(
   const hasFoeCity = s.cities.some((c) => c.owner !== owner);
   if (!hasFoeCity) {
     const field = fields.get(VIRTUAL_FOE_FIELD);
-    const d = field?.[y * s.w + x];
+    const d = field?.[y * boardOf(s, EARTH).w + x];
     if (d !== undefined && Number.isFinite(d)) return d * 0.32;
     // 连敌人都没有（理论上只剩自己）：退回曼哈顿距离，好歹给个方向
     let near = Infinity;
@@ -1921,7 +1976,7 @@ function advanceDistance(
   for (const c of s.cities) {
     if (c.owner === owner) continue;
     const field = fields.get(c.id);
-    const d = field?.[y * s.w + x];
+    const d = field?.[y * boardOf(s, EARTH).w + x];
     if (d === undefined || !Number.isFinite(d)) continue;
     // 主攻方向权重压得很低：同一个位置，往那座城走"近得多"。
     // 0.32 是量出来的（见上面的注释）：0.5 太松、全军各扑一座城，
@@ -1972,7 +2027,7 @@ export function cityThreatUrgency(s: GameState, enemy: Unit, owner: PlayerId): n
   const cities = citiesOf(s,owner).filter(c => !c.ruined);
   let urgency = 0;
   for (const city of cities) {
-    const range = effectiveRangeAgainst(s,enemy,tileAt(s,city.x,city.y));
+    const range = effectiveRangeAgainst(s,enemy,tileAtOn(s, EARTH,city.x,city.y));
     const d = distToCity(enemy,city);
     if (d>range+2) continue;
     const damage = damageToCity(enemy,city,s);
@@ -2003,7 +2058,7 @@ function nearestEnemyPort(
       for (let dx = -1; dx <= c.size && !hasPort; dx += 1) {
         const inside = dx >= 0 && dx < c.size && dy >= 0 && dy < c.size;
         if (inside) continue;
-        const t = s.tiles[(c.y + dy) * s.w + (c.x + dx)];
+        const t = boardOf(s, EARTH).tiles[(c.y + dy) * boardOf(s, EARTH).w + (c.x + dx)];
         if (t && navigable(t.terrain)) hasPort = true;
       }
     }
@@ -2032,7 +2087,7 @@ function blockadeCount(s: GameState, at: { x: number; y: number }, owner: Player
 /**
  * 这块地**对这个兵**值多少护甲。
  *
- * 和以前那句 `CONFIG.terrainDef[terrain] * k` 的区别是主语：
+ * 和以前那句 `封地防御 × k` 的区别是主语：
  * 老写法问的是"丘陵值多少"，新写法问的是"树人站丘陵值多少"。
  * 后者 = 地形本身的掩体 + 这个兵种自己的地形加成（林地之主 +3）。
  *
@@ -2041,7 +2096,7 @@ function blockadeCount(s: GameState, at: { x: number; y: number }, owner: Player
  */
 function tileDefenseValue(def: UnitTypeDef, terrain: Terrain): number {
   if (airLayer(def)) return 0;
-  return (CONFIG.terrainDef[terrain] ?? 0) + (terrainArmorOf(def).get(terrain) ?? 0);
+  return terrainDefOf(terrain) + (terrainArmorOf(def).get(terrain) ?? 0);
 }
 
 /**
@@ -2064,9 +2119,9 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   const def = utype(s, unit.type);
   if (def.category !== 'combat' || def.domain === 'water') return -Infinity;
   if (all.commit) return -Infinity;
-  const tile = tileAt(s, unit.x, unit.y);
+  const tile = tileAtOn(s, EARTH, unit.x, unit.y);
   if (!tile) return -Infinity;
-  const guard = tileDefenseValue(def, tile.terrain);
+  const guard = tileDefenseValue(def, surfaceTerrain(tile));
   if (guard < 2) return -Infinity;
   if (def.move > 2 || def.range > 1 || def.armor < 5) return -Infinity;
   const exposure = all.tactical.exposure(unit);
@@ -2075,8 +2130,8 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   if (!foe.some((e) => distance(e, unit) <= 4)) return -Infinity;
   let open = 0;
   for (const [dx, dy] of DIRS) {
-    const t = tileAt(s, unit.x + dx, unit.y + dy);
-    if (t && passable(t.terrain)) open += 1;
+    const t = tileAtOn(s, EARTH, unit.x + dx, unit.y + dy);
+    if (t && passable(surfaceTerrain(t))) open += 1;
   }
   const choke = open <= 2 ? 1.7 : open <= 3 ? 1.25 : 0.7;
   const adjacent = foe.some((e) => distance(e, unit) <= 1);
@@ -2181,7 +2236,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
    * 老写法是全兵种共用一个数，于是"树人站丘陵（6 甲 +3 林地之主 +2 丘陵 = 9 甲）"
    * 和"民兵站丘陵（2+2）"在决策层是同一个分数——AI 自然学不会把树人放进林子里。
    */
-  score += tileDefenseValue(def, tileAt(s, x, y)!.terrain) * 1.5 - 1;
+  score += tileDefenseValue(def, surfaceTerrain(tileAtOn(s, EARTH, x, y)!)) * 1.5 - 1;
 
   /*
    * ── 间隔：别挨着站 ──
@@ -2191,7 +2246,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
    * 挤在一起还会互相挡路：能打到人的格子被自己人占了。
    */
   if (def.category === 'combat' && all.foeSplash > 0) {
-    const crowd = all.crowd[y * s.w + x] ?? 0;
+    const crowd = all.crowd[y * boardOf(s, EARTH).w + x] ?? 0;
     if (crowd > 0) score -= crowd * 3;
   }
   let nextAttack = 0, nowAttack = 0;
@@ -2250,7 +2305,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
   if (all.needBridge && all.bridgeSite) score += (distance(unit,all.bridgeSite)-distance(moved,all.bridgeSite))*4;
   for (const city of s.cities) {
     if (!city.ruined || city.id === all.mood.abandonedCityId) continue;
-    const affordable = s.players[unit.owner].gold >= rebuildCost(city);
+    const affordable = s.players[unit.owner].gold >= rebuildCost(city, s.config.freeRebuild === true);
     const a = distToCity(unit,city), b = distToCity(moved,city);
     score += (a-b)*(affordable ? 35 : 4);
     if (b===0) score += affordable ? (city.owner===unit.owner ? 150 : 220) : -200;
@@ -2339,7 +2394,7 @@ function scoreMoveInner(
   traits: AiTraits,
 ): number {
   const def = utype(s, unit.type);
-  const tile = s.tiles[y * s.w + x];
+  const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
   if (!tile) return -999;
   if (aiLevelOf(s) !== 'basic' && def.category !== 'builder' && !s.config.godMode) {
     return tacticalMoveScore(s, unit, x, y, all, traits);
@@ -2471,7 +2526,7 @@ function scoreMoveInner(
   }
 
   // 站高地：按"这个兵站上去能多多少甲"算（空中单位在 tileDefenseValue 里已是 0）
-  score += tileDefenseValue(utype(s, unit.type), tile.terrain) * 2;
+  score += tileDefenseValue(utype(s, unit.type), surfaceTerrain(tile)) * 2;
 
   // 挪过去就能打到人 → 很值（这就是"接敌"的全部意义）。
   // 已经接上火的就不再给这份奖励，否则"往敌人方向平移一格"永远比开火划算。
@@ -2500,8 +2555,8 @@ function scoreMoveInner(
     // 已经决定放弃的城不往回搬：弃城的全部意义就是"别在这儿花钱、别在这儿死人"，
     // 重建它等于把这几个回合攒的东西又埋回去。
     if (rc.id === all.mood.abandonedCityId) continue;
-    const affordable = s.players[unit.owner].gold >= rebuildCost(rc);
-    const perTile = affordable ? 35 : rc.owner === unit.owner ? 8 : 10;
+    const affordable = s.players[unit.owner].gold >= rebuildCost(rc, s.config.freeRebuild === true);
+    const perTile = affordable ? 35 : (rc.formerOwner ?? rc.owner) === unit.owner ? 8 : 10;
     const before = distToCity(unit, rc);
     const after = distToCity({ x, y }, rc);
     if (before > 0) score += (before - after) * perTile;
@@ -2516,7 +2571,7 @@ function scoreMoveInner(
   // 给的分比"破城"（260）略低：破城是打赢，接管是收尾；但比任何野战都高得多，
   // 因为废墟不收，前面那几十回合全是白打。自己的废墟同理——那是产线断了，得赶紧修。
   const destCity = cityAt(s, x, y);
-  if (destCity?.ruined) {
+  if (!neutralFacilities(s.config) && destCity?.ruined) {
     const price = rebuildCost(destCity);
     if (s.players[unit.owner].gold >= price) score += destCity.owner === unit.owner ? 150 : 220;
     // 钱不够就**别走进去**：doMove 会拒绝，AI 这一回合就卡死在这一步上
@@ -2733,67 +2788,11 @@ export function rosterRoleOf(def: UnitTypeDef): RosterRole {
   if (!def.hero && ab.includes('siege-master')) return 'siege';
   // 能打的支援兵（天使 42 攻、矮人王 34 攻）算前排：它们本职是站在线上，
   // 光环只是顺带。自己打不动的（牧师、巫医、召唤师）才算支援。
-  const brawler = (def.atk ?? 0) >= 20 || (def.magicAtk ?? 0) >= 16;
+  const brawler = (def.atk ?? 0) >= 20 || (magicAtkOfDef(def)) >= 16;
   if (!brawler && ab.some((a) => SUPPORT_ABILITIES.includes(a))) return 'support';
   if (def.range >= 3) return 'ranged';
   if ((def.armor ?? 0) >= 5 || (def.maxHp ?? 0) >= 65 || ab.includes('shield-wall')) return 'tank';
   return 'melee';
-}
-
-/**
- * 「国王 + 精英骑兵」的采购配合：王命每回合把身边的精英骑兵晋成皇家骑兵。
- *
- * 这是这个包里少有的明确 A+B 组合，但采购评分一直是"单卡 argmax"：
- * 它不知道买了骑兵会白得一次换装，也不知道买了国王得有人给他晋。
- * 实测 200 局选卡里这两张从没落在同一方，所以这条配合在线上**从未被用过**。
- *
- * 为什么判据写死兵种 id、而不是去读「王命」的钩子：钩子里没有"我强化谁"这种
- * 声明（它拿到全场的单位自己筛），在 AI 里重读一遍等于把规则抄第二份。
- * 代价是改 id 要回来改这里——所以开头先用 s.unitTypes 的存在性做闸门：
- * 没开这个包 / 这局没有这两个兵种时，整条一分不加。
- *
- * 分值怎么定的：
- *   · 有国王之后的精英骑兵 +24（一匹 125 金的骑兵白换一匹皇家骑兵，
- *     比同价位的任何加成都大，但还没大到能压过"缺前排"这类结构性缺口）；
- *   · 国王自己 +20/+12（按已有骑兵数），因为它的价值有一半在王命上；
- *   · 两边都没到位时给 6~8 分的"起手费"，否则会卡在互相等待的死锁里：
- *     没国王就不买骑兵、没骑兵就不买国王。
- */
-function royalComboBonus(
-  s: GameState,
-  me: PlayerId,
-  d: UnitTypeDef,
-  mine: readonly Unit[],
-  src: { x: number; y: number },
-): number {
-  const KING = 'royal-king';
-  const CAV = 'elite-cavalry';
-  if (d.id !== KING && d.id !== CAV) return 0;
-  if (!s.unitTypes[KING] || !s.unitTypes[CAV]) return 0;
-
-  let kings = 0;
-  let cavs = 0;
-  // 国王得在产兵点附近才值得买骑兵：王命只管自己半径 2 内的骑兵。
-  // 从地图另一头的城买出来的骑兵，走不到国王身边就不会晋升——
-  // 那不是"配合"，那是花 125 金买一匹没人管的轻骑。
-  let kingNear = false;
-  for (const u of mine) {
-    if (u.type === KING) {
-      kings += 1;
-      if (Math.max(Math.abs(u.x - src.x), Math.abs(u.y - src.y)) <= 4) kingNear = true;
-    } else if (u.type === CAV) cavs += 1;
-  }
-  if (d.id === CAV) {
-        // 80 这个数是量出来的，不是拍的：36 的时候它一次都没买过（同期它在买火枪兵、
-    // 臼炮、凤凰），80 之后 20 回合买了 2 匹，而且这两匹在两个回合内都被王命
-    // 晋成了皇家骑兵——正好是"量产、但不到刷屏"的那个量级。
-    if (kings > 0 && kingNear) return 80;
-    if (kings === 0 && canUseType(s, me, KING)) return 8;
-    return 0;
-  }
-  if (cavs >= 2) return 20;
-  if (cavs === 1) return 12;
-  return canUseType(s, me, CAV) ? 6 : 0;
 }
 
 export interface RosterShare {
@@ -2893,8 +2892,8 @@ function buildSpots(
       if (dx === 0 && dy === 0) continue;
       const x = unit.x + dx;
       const y = unit.y + dy;
-      if (!inBounds(s, x, y)) continue;
-      const tile = s.tiles[y * s.w + x];
+      if (!inBoundsOn(s, EARTH, x, y)) continue;
+      const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
       if (!tile) continue;
       if (buildSiteError(s, def, unit, x, y)) continue;
       out.push({ x, y, terrain: tile.terrain });
@@ -2956,15 +2955,16 @@ function goalCtxOf(
  * `aiFocus` 里——它们本来就是同一个问题的两半，分开存的时候两处各搬一次
  * （雾图副本 → 真状态），漏一处就是"攒到一半忘了"。
  *
- * 老存档里只有 `aiIntent` / `aiCommit`：读的时候回落，写的时候只写 `aiFocus`。
+ * 老存档里只有 `aiIntent` / `aiCommit`：2026-12-04 起由迁移器并进 `aiFocus`，
+ * 这里不再回落（见下面 `focusOf`）。
  */
 function focusOf(s: GameState, me: PlayerId): AiFocus {
-  const f = s.aiFocus?.[me];
-  if (f) return f;
-  return {
-    save: s.aiIntent?.[me] ?? null,
-    chain: s.aiCommit?.[me] ?? null,
-  };
+  /*
+   * 2026-12-04：老存档的 `aiIntent` / `aiCommit` 由迁移器并进 `aiFocus`
+   * （`save-migrate.ts` 的 `mergeAiFocus`），读档那一刻就并完了。
+   * 这里不再回落——**两套记忆并存正是"攒到一半忘了"的来源**。
+   */
+  return s.aiFocus?.[me] ?? {};
 }
 
 function setFocus(s: GameState, me: PlayerId, f: AiFocus | null): void {
@@ -2972,20 +2972,11 @@ function setFocus(s: GameState, me: PlayerId, f: AiFocus | null): void {
    * 不比较"有没有变就跳过写"：`cost` / `since` / `seen` 每回合都会刷新，
    * 漏写它们会让 `INTENT_TURNS` 的新鲜度判断走偏（实测指纹会变）。
    * 一次对象分配换"行为和搬迁前逐字一致"，值。
+   *
+   * 2026-12-04：以前这里还要顺手清掉 `aiIntent` / `aiCommit` 两个旧字段；
+   * 现在那两个字段读档时就被迁移器清掉了，这里不用再管。
    */
-  const bag = { ...(s.aiFocus ?? {}), [me]: f ?? {} };
-  s.aiFocus = bag;
-  // 旧字段随之清掉，免得"新的写了、旧的还在"两套记忆打架
-  if (s.aiIntent?.[me]) {
-    const b = { ...s.aiIntent };
-    delete b[me];
-    s.aiIntent = b;
-  }
-  if (s.aiCommit?.[me]) {
-    const b = { ...s.aiCommit };
-    delete b[me];
-    s.aiCommit = b;
-  }
+  s.aiFocus = { ...(s.aiFocus ?? {}), [me]: f ?? {} };
 }
 
 /**
@@ -3148,7 +3139,7 @@ function strikeWalkTurns(view: GameState, me: PlayerId, fields: Map<string, numb
   if (mine.length === 0 || fields.size === 0) return Infinity;
   const per: number[] = [];
   for (const u of mine) {
-    const idx = u.y * view.w + u.x;
+    const idx = idxOn(view, EARTH, u.x, u.y);
     let best = Infinity;
     for (const f of fields.values()) {
       const d = f[idx];
@@ -3258,125 +3249,6 @@ const NAVY_GOAL: AiGoal = {
 };
 
 registerCoreGoal(NAVY_GOAL);
-/**
- * 「装甲」：两段前置——先有电，再有坞。
- *
- * 分数与判据逐字照搬自 `armorSupportNudge`（2026-11-20 迁移）。原来那一段
- * 写在 `rawBuildScore` 的一个特判分支里，注释记着它为什么必须早于所有 −999：
- * 电站/坞不产兵、不产钱、不是桥，会掉进"工事/塔"那条线，而那条线要求
- * 离敌人 7 格内——老家后院的电站永远拿不到分，于是"没电 → 素体断电 →
- * 采购被挡 → 更不会盖电站"是一个死结。
- *
- * 迁移之后这个死结由**段内顺序**表达：第一段没完成时，电站就是当前那一步，
- * 排在所有 −999 之前；建好电站才轮到坞。
- */
-const ARMOR_VALUE = (c: AiGoalCtx): number => {
-  // 一台素体都没有、也还没到第 7 代：别把钱砸在基建上
-  const frames = c.count((d) => d.armorFrame === true);
-  return frames > 0 || c.era >= 7 ? 1 : 0;
-};
-
-/**
- * 电：没有任何电站时最急（70），已经有了但余电不足 40 时还值 40，其余不建。
- *
- * 注意电站和坞是**两条并行支线**，不是先后置。第一版把它们写成同一个目标的
- * 两段（先电后坞），实测坞从 4 座掉到 1 座——因为"余电不足"会让第一段长期
- * 不算完成，第二段永远排不上。而旧代码里两者各查各的条件，本来就是并行的。
- * 顺序链留给修真（宗门→藏经阁→研发，那是真的硬前置）。
- */
-const ARMOR_POWER_GOAL: AiGoal = {
-  id: 'armor-power',
-  value: ARMOR_VALUE,
-  steps: [
-    {
-      id: 'plant',
-      done: (c) =>
-        c.count((d) => (d.armorPower ?? 0) > 0) > 0 &&
-        energyReport(c.state, c.me).headroom >= 40,
-      claimsBuild: (d) => (d.armorPower ?? 0) > 0,
-      // 最便宜的那一档电站要多少钱：钱不够时进"攒钱"那张表
-      cost: (c) => {
-        const plants = Object.values(c.state.unitTypes).filter((d) => (d.armorPower ?? 0) > 0);
-        return plants.length > 0 ? Math.min(...plants.map((d) => d.cost ?? 0)) : 0;
-      },
-      saveScore: 10,
-      buildScore: (c, _buildId, spot, def) => {
-        const plants = c.count((d) => (d.armorPower ?? 0) > 0);
-        const need = plants === 0 ? 70 : energyReport(c.state, c.me).headroom < 40 ? 40 : -25;
-        if (need <= 0) return null;
-        return 40 + need - (c.inDanger(spot.x, spot.y) ? 30 : 0) - def.cost * 0.01;
-      },
-    },
-  ],
-};
-
-/** 坞：一座起步；素体多起来（每三台一座）再要第二座 */
-const ARMOR_DOCK_GOAL: AiGoal = {
-  id: 'armor-dock',
-  value: ARMOR_VALUE,
-  steps: [
-    {
-      id: 'dock',
-      done: (c) => {
-        const frames = c.count((d) => d.armorFrame === true);
-        return c.count(isArmorDockDef) >= Math.max(1, Math.floor(frames / 3));
-      },
-      claimsBuild: isArmorDockDef,
-      buildScore: (c, _buildId, spot, def) => {
-        const frames = c.count((d) => d.armorFrame === true);
-        const docks = c.count(isArmorDockDef);
-        const need = docks === 0 ? (frames > 0 ? 65 : 35) : 10;
-        if (need <= 0) return null;
-        return 40 + need - (c.inDanger(spot.x, spot.y) ? 30 : 0) - def.cost * 0.01;
-      },
-    },
-  ],
-};
-
-
-/**
- * 素体：这条链真正花钱、也真正打仗的一环。
- *
- * 原来是断的——电站盖了、坞盖了，**素体一台都不买**，于是整条链没有任何产出。
- * 原因很实在：素体面板 atk 只有 12~34（那只是撞击），按常规估值永远排不过
- * 同代步兵；而它的价值在"装上一门炮之后"，那件事采购评分看不见。
- *
- * 这里不做定价，只表达一句话："这条链需要它"。加 30 分是采购基准（50~70）
- * 的半档——够把素体从"排第五"抬到"排第一"，不够让更该买的东西翻盘。
- */
-const ARMOR_FRAME_GOAL: AiGoal = {
-  id: 'armor-frame',
-  /*
-   * **有电有坞才要素体**（2026-11-20 实测）：和采购里那两道门（没电 / 没坞可装）
-   * 同一个判据。不加这一条会死锁——目标是按注册顺序抢并列的，素体排在电/坞
-   * 前面就会一直"攒一台装不了炮的素体"，而电和坞永远排不上（实测 40 回合
-   * 一台电站都没建，坞建了又被拆，素体 0）。
-   *
-   * 这条也让"顺序"回到了它该在的地方：素体是这条链的产出，不是起点。
-   */
-  value: (c) => {
-    if (c.era < 7) return 0;
-    const hasPower = c.count((d) => (d.armorPower ?? 0) > 0) > 0;
-    const hasDock = c.count(isArmorDockDef) > 0;
-    return hasPower && hasDock ? 1 : 0;
-  },
-  steps: [
-    {
-      id: 'frames',
-      // 两台起：一台装不了"多兵种配合"，两台才谈得上编成
-      done: (c) => c.count((d) => d.armorFrame === true) >= 2,
-      claimsUnit: (d) => d.armorFrame === true,
-      unitScore: 30,
-      // 最便宜的那台素体要多少钱
-      cost: (c) => {
-        const frames = Object.values(c.state.unitTypes).filter((d) => d.armorFrame === true);
-        return frames.length > 0 ? Math.min(...frames.map((d) => d.cost ?? 0)) : 0;
-      },
-      saveScore: 12,
-    },
-  ],
-};
-
 registerCoreGoal(ARMOR_FRAME_GOAL);
 
 /* ══════════════════════════════════════════════════════════════════
@@ -3576,8 +3448,7 @@ function rawBuildScore(
     // 剩下的回合全花在岸边来回走。所以改成"就近数"：同一条河段上
     // 桥堆到 4 座才算铺够，而紧挨着自己桥面的那一格额外加 26 分，
     // 保证这三格是一条线铺过去的，不是沿河一排戳出来的。
-    let near = 0;
-    let chain = 0;
+    let near = bridgePositions(s, boardIdOf(unit)).filter((p) => p.bridge.source !== 'unit' && distance(p, spot) <= 7).length;
     for (const b of unitsOf(s, unit.owner)) {
       if (!utype(s, b.type).bridges) continue;
       if (distance(b, spot) > 7) continue;
@@ -3585,8 +3456,8 @@ function rawBuildScore(
     }
     // 顺着同一条直线往外接的那一格不算"铺够了"：那是在把这条通道做完，
     // 不是在沿河刷桥。上一条硬上限如果不放这一格，三格宽的河永远差最后一块。
-    const back = unitAt(s, spot.x - gap.dir[0], spot.y - gap.dir[1]);
-    if (back && back.owner === unit.owner && utype(s, back.type).bridges) chain = 1;
+    const back = tileAtOn(s, EARTH, spot.x - gap.dir[0], spot.y - gap.dir[1]);
+    const chain = bridgeAt(back) ? 1 : 0;
     if (near >= 5 && !chain) return -999;
 
     /*
@@ -3758,128 +3629,6 @@ function rawBuildScore(
  * 过河阶段（河把两家隔开、桥还没铺通）时，能架桥的工程队要先去架桥——
  * 否则它会在家门口盖磨坊盖到天荒地老，而对岸一兵一卒都过不去。
  */
-/* ---------------------------------------------------------------------------
- * 装甲（时代 7 / 8）：AI 至少要会三件事——盖电站、买素体、给素体装炮
- *
- * 在这之前 AI 对这套东西一无所知，后果是"装甲时代"的包里它一台素体都不造：
- * 素体面板 atk 只有 12~34（那只是撞击），在采购评分里永远排在火枪兵后面。
- * 而且"造了也没用"：没电站 → 模块全断电；没坞 → 一件都装不上。
- * 三段一起补，缺一段这套内容在 AI 手里就是空的。
- * ------------------------------------------------------------------------ */
-
-/** 装甲基建。它们既不产兵也不产钱，普通建造评分永远排不上 */
-const ARMOR_SUPPORT_BUILDINGS = new Set(['armor_coal', 'armor_fusion', 'armor_dock', 'armor_yard']);
-
-/** 装配坞（含升级档）：装甲基建里"不是电站"的那一半 */
-function isArmorDockDef(d: UnitTypeDef): boolean {
-  return ARMOR_SUPPORT_BUILDINGS.has(d.id) && (d.armorPower ?? 0) <= 0;
-}
-
-
-/**
- * 一台素体"装完之后"值多少分。
- *
- * 用老尺子的形状（每回合伤害 × √耐久）去和坦克比：坦克是 `78 × √260`。
- * 直接拿素体的 atk 去比是没意义的——那只是撞击，真正打的在武器里。
- */
-function armorFrameScore(s: GameState, me: PlayerId, d: UnitTypeDef): number {
-  const gold = s.players[me].gold;
-  let best = 0;
-  for (const m of Object.values(MODULES)) {
-    if (!m.weapon) continue;
-    if (m.frames && !m.frames.includes(d.id)) continue;
-    if (m.excludeFrames?.includes(d.id)) continue;
-    // 买不起的武器不算：否则 AI 会按"装着轨道炮的塔"去估值，然后买回来一台空壳
-    if (m.cost > gold) continue;
-    const perTurn = (m.weapon.damage * (m.weapon.shots ?? 1)) / (1 + (m.weapon.reload ?? 0));
-    const power = perTurn * Math.sqrt(d.maxHp + (d.armor ?? 0) * 4);
-    if (power > best) best = power;
-  }
-  const tank = 78 * Math.sqrt(260);
-  return Math.min(34, (best / tank) * 46);
-}
-
-/** 最近的己方装配坞（含总厂） */
-function nearestOwnDock(s: GameState, me: PlayerId, from: { x: number; y: number }): Unit | null {
-  let best: Unit | null = null;
-  let bestD = Infinity;
-  for (const u of s.units) {
-    if (u.owner !== me || u.hp <= 0) continue;
-    if (u.type !== 'armor_dock' && u.type !== 'armor_yard') continue;
-    const d = Math.max(Math.abs(u.x - from.x), Math.abs(u.y - from.y));
-    if (d < bestD) {
-      bestD = d;
-      best = u;
-    }
-  }
-  return best;
-}
-
-/** 这台素体现在最该装哪一件（null = 先不装） */
-function bestModuleToMount(s: GameState, u: Unit): string | null {
-  const def = utype(s, u.type);
-  if (!def.armorFrame) return null;
-  const armed = weaponsOf(u).length > 0;
-  // 已经能打了：只有手头很宽裕才继续往上堆，别把回合都花在装配上
-  if (armed && s.players[u.owner].gold < 700) return null;
-  let best: { id: string; v: number } | null = null;
-  for (const m of Object.values(MODULES)) {
-    if (!canMount(s, u, m.id).ok) continue;
-    const v = moduleValueForArmor(m);
-    if (v <= 0) continue;
-    if (!best || v > best.v) best = { id: m.id, v };
-  }
-  return best ? best.id : null;
-}
-
-/** 一件模块大致值多少：只用来排序，不进任何公式 */
-function moduleValueForArmor(m: (typeof MODULES)[string]): number {
-  if (m.weapon) {
-    const perTurn = (m.weapon.damage * (m.weapon.shots ?? 1)) / (1 + (m.weapon.reload ?? 0));
-    return (
-      perTurn +
-      (m.weapon.pierce ? 12 : 0) +
-      (m.weapon.range >= 6 ? 8 : 0) +
-      (m.weapon.splash ? 6 : 0)
-    );
-  }
-  if (m.extraHp) return m.extraHp * 0.35 + (m.armor ?? 0) * 2;
-  if (m.armor) return m.armor * 3;
-  if (m.summon) return 16;
-  if (m.aura) return 14;
-  if (m.rangeBonus) return 12;
-  if (m.power) return 10;
-  if (m.charges) return 6 + m.charges * 2;
-  if (m.move || m.moveIdle) return 7;
-  if (m.steady) return 6;
-  return 0;
-}
-
-/**
- * 这一发该用哪件武器：按"扣完甲之后每回合能打多少"挑。
- *
- * 不挑的话 `resolveArmorWeapon` 会退到"第一件能开火的"，于是装了防空炮
- * 又装加农的装甲会拿防空炮去打地面目标——动作被规则层拒掉，
- * 而 AI 的调度器遇到非法动作会中断整回合。
- */
-function bestWeaponFor(s: GameState, u: Unit, target: Unit): string | null {
-  const off = offlineModules(s, u);
-  const air = isAirborne(s, target);
-  const armor = utype(s, target.type).armor;
-  const dist = strikeDistance(s, u, target);
-  let best: { id: string; v: number } | null = null;
-  for (const x of weaponsOf(u)) {
-    if (off.has(x.id)) continue;
-    const t = x.w.targets ?? 'both';
-    if (t !== 'both' && (t === 'air') !== air) continue;
-    if (dist > x.w.range) continue;
-    const eff = x.w.pierce ? Math.floor(armor / 2) : armor;
-    const per = Math.max(0, x.w.damage - eff) * (x.w.shots ?? 1);
-    if (!best || per > best.v) best = { id: x.id, v: per };
-  }
-  return best ? best.id : null;
-}
-
 function scoreBuild(
   s: GameState,
   unit: Unit,
@@ -3926,77 +3675,13 @@ function scoreBuild(
   return raw;
 }
 
-/**
- * 把扩展的回答接进候选表。
+/*
+ * 单兵 AI 的接线已经**收进 `unit-ai.ts`**（2026-12-01）。
  *
- * 三件事：调 handler、校验它提的动作、把分换算成"自主分 × 局部分"。
- * 注意这里**不排序、不插队**——加进去之后就交给后面那四道门（推演削分、
- * 分数≤0、随机带宽）统一处理。单兵 AI 不该有"后门"。
- *
- * 三层防御：
- *   · handler 抛错 → 记一次，按"没意见"处理（一个写坏的扩展不能把整局打死）；
- *   · 提了不该提的动作（替别的兵做主 / 招募 / 结束回合）→ 丢掉并告警；
- *   · 提了被规则拒过的动作 → 直接跳过（`rejected` 已经告诉我们了）。
+ * 以前这里有一份 `unitAiCandidates` 的副本，`ai.ts` 里还有一份一模一样的，
+ * v4 一份都没有——于是单兵 AI 的接线随核心 AI 版本而变，加一个新版本就要抄第三份。
+ * 现在统一走 `unitAiAddsOf` / `unitAiClaimsOf`，**加新版本不用改任何扩展**。
  */
-function unitAiCandidates(
-  view: GameState,
-  unit: Unit,
-  own: Candidate[],
-  rejected: ReadonlySet<string>,
-  ai: UnitAiBinding,
-  foes: Unit[],
-  allies: Unit[],
-): Candidate[] {
-  const def = utype(view, unit.type);
-  let out: UnitAiResult;
-  try {
-    out = ai.profile.handler({
-      state: view,
-      unit,
-      def,
-      api: abilityApi,
-      candidates: own.map((c) => ({ action: c.action, score: c.score })),
-      rejected,
-      foes,
-      allies,
-    });
-  } catch (err) {
-    unitAiWarn(
-      `crash:${ai.profile.id}`,
-      `[unit-ai] profile「${ai.profile.id}」抛错了，这一步按"没意见"处理：${String(err)}`,
-    );
-    return [];
-  }
-  const list: Candidate[] = [];
-  const take = (action: Action, score: number, ignoreRisk?: boolean): void => {
-    const problem = unitAiActionProblem(action, unit.id);
-    if (problem) {
-      unitAiWarn(
-        `bad:${ai.profile.id}:${problem}`,
-        `[unit-ai] profile「${ai.profile.id}」提了不能执行的动作，已丢弃：${problem}`,
-      );
-      return;
-    }
-    if (!Number.isFinite(score)) {
-      unitAiWarn(
-        `nan:${ai.profile.id}`,
-        `[unit-ai] profile「${ai.profile.id}」给了一个非数字的分（${String(score)}），已丢弃。`,
-      );
-      return;
-    }
-    if (rejected.has(aiActionKey(action))) return;
-    list.push({ action, score, ignoreRisk });
-  };
-  for (const c of out.add ?? []) take(c.action, c.score * ai.autonomy, c.ignoreRisk);
-  /*
-   * `must` 不打折、也不吃推演那一刀。
-   *
-   * 不打折是因为它表达的不是"我偏好"，而是"剧本要求"；不吃刀是因为
-   * "对面下一回合能打多疼"不该否决一段剧情——那会让作者写的流程时灵时不灵。
-   */
-  if (out.must) take(out.must.action, UNIT_AI_MUST_SCORE, true);
-  return list;
-}
 
 /**
  * "走到能盖这个建筑的位置"——产业链目标的选址推手（T11）。
@@ -4048,11 +3733,11 @@ function goalApproachCandidate(
       for (let dx = -R; dx <= R; dx += 1) {
         const x = a.x + dx;
         const y = a.y + dy;
-        if (!inBounds(s, x, y)) continue;
-        const key = y * s.w + x;
+        if (!inBoundsOn(s, EARTH, x, y)) continue;
+        const key = y * boardOf(s, EARTH).w + x;
         if (seen.has(key)) continue;
         seen.add(key);
-        const tile = s.tiles[key];
+        const tile = boardOf(s, EARTH).tiles[key];
         if (!tile) continue;
         /*
          * **先问规则层这一格能不能建**。
@@ -4095,8 +3780,8 @@ function goalApproachCandidate(
   let nearestDist = Infinity;
   const target = { x: best.x, y: best.y };
   for (const [k] of reach) {
-    const x = k % s.w;
-    const y = Math.floor(k / s.w);
+    const x = k % boardOf(s, EARTH).w;
+    const y = Math.floor(k / boardOf(s, EARTH).w);
     const d = distance({ x, y }, target);
     if (d < nearestDist) {
       nearestDist = d;
@@ -4125,6 +3810,11 @@ function unitCandidates(
   rejected: ReadonlySet<string>,
 ): Candidate[] {
   const out: Candidate[] = [];
+  /*
+   * 被接管、且这一手没有动作可做的兵（`claim: []`，比如仙帝在沉眠地歇着）
+   * **一条候选都不给它**。不挡的话，扩展说"你待着"，AI 转头就派它去打人。
+   */
+  if (claimedIdleIds(s).has(unit.id)) return out;
   const def = utype(s, unit.type);
 
   // 施工中的工地不能开火、不能围城、不能造东西（规则层会拒），
@@ -4141,26 +3831,22 @@ function unitCandidates(
         score: scoreAttack(s, unit, t, all),
       });
     }
+    for (const site of bridgePositions(s, boardIdOf(unit))) {
+      if (site.bridge.source !== 'built') continue;
+      const score = scoreBridgeAttack(s, unit, site, all);
+      if (score <= 0) continue;
+      const action = bridgeAttackAt(s, unit, site.x, site.y);
+      if (action) out.push({ action, score });
+    }
     for (const c of siegeTargets(s, unit)) {
       out.push({
         action: { type: 'SIEGE', unitId: unit.id, cityId: c.id },
         score: scoreSiege(s, unit, c, all.focusCityId, all.mood, all.foeEcon),
       });
     }
-    /*
-     * 装甲装配：贴着坞、有空槽、有钱有电，就装最值的那一件。
-     *
-     * 评分故意压得比"开火"低一点，但**空壳素体**（一件武器都没有）例外：
-     * 它现在只会撞击，装炮就是它这一回合唯一有意义的动作。
-     */
     if (def.armorFrame) {
-      const mod = bestModuleToMount(s, unit);
-      if (mod) {
-        out.push({
-          action: { type: 'MOUNT', unitId: unit.id, moduleId: mod },
-          score: weaponsOf(unit).length === 0 ? 150 : 62,
-        });
-      }
+      const mount = armorMountCandidate(s, unit);
+      if (mount) out.push(mount);
     }
     if (def.builds && def.builds.length > 0) {
       for (const buildId of def.builds) {
@@ -4200,31 +3886,15 @@ function unitCandidates(
     const me = s.current;
     let best: Candidate | null = null;
     for (const i of reachableTiles(s, unit).keys()) {
-      const { x, y } = xyOf(s, i);
+      const { x, y } = xyOn(s, EARTH, i);
       if (rejected.has(aiActionKey({ type:'MOVE',unitId:unit.id,x,y }))) continue;
       // 空地废墟走进去要付重建费。掏不起就换个落点——
       // rules 的 doMove 会拒绝，AI 提出来又是一次整回合中断。
       const destCity = cityAt(s, x, y);
-      if (destCity?.ruined && s.players[me].gold < rebuildCost(destCity)) continue;
+      if (!neutralFacilities(s.config) && destCity?.ruined &&
+          s.players[me].gold < rebuildCost(destCity, s.config.freeRebuild === true)) continue;
       let score = scoreMove(s, unit, x, y, all, traits);
-      /*
-       * 空壳素体走向装配坞。
-       *
-       * 装配要求"贴着坞"，而 AI 的走位评分只知道"往前线压、别贴着敌人"，
-       * 没有任何一条会把它往自家坞带。结果是：素体造出来了、模块买得起、
-       * 坞就在后方——三件事齐了，就是永远装不上，一台平台到死只会撞击。
-       */
-      if (def.armorFrame && weaponsOf(unit).length === 0) {
-        const dock = nearestOwnDock(s, me, unit);
-        if (dock) {
-          const before = Math.max(Math.abs(unit.x - dock.x), Math.abs(unit.y - dock.y));
-          const after = Math.max(Math.abs(x - dock.x), Math.abs(y - dock.y));
-          // 每靠近一格给 120：退回去通常要吃走位评分的大额扣分（-200 上下），
-          // 定额加成压不住，按步数给才追得平。
-          if (after < before) score += (before - after) * 120;
-          if (after <= 1) score += 80;
-        }
-      }
+      if (def.armorFrame) score = armorMoveScore(s, me, unit, x, y, score);
       if (!best || score > best.score) {
         best = { action: { type: 'MOVE', unitId: unit.id, x, y }, score };
       }
@@ -4300,10 +3970,10 @@ function navalTransferCandidates(s: GameState, unit: Unit, all: Fields): Candida
     for (const [dx, dy] of DIRS) {
       const x = unit.x + dx;
       const y = unit.y + dy;
-      if (!inBounds(s, x, y)) continue;
-      if (unitAt(s, x, y)) continue;
-      const tile = s.tiles[y * s.w + x];
-      if (!tile || !passable(tile.terrain)) continue;
+      if (!inBoundsOn(s, EARTH, x, y)) continue;
+      if (unitAtOn(s, EARTH, x, y)) continue;
+      const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
+      if (!tile || !passable(surfaceTerrain(tile))) continue;
       const side = enemySideScore(s, me, x, y);
       if (side <= 0) continue;
       for (const c of cargo) {
@@ -4386,7 +4056,7 @@ interface RecruitSource {
  * ⚠️ "AI 不会放某个技能"不要在这里加 case——用 `registerSkillAi`
  * （见 `src/core/skill-hooks.ts` 的说明）。这里的 switch 是历史遗留。
  */
-function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
+function skillCandidate(view: GameState, u: Unit): Candidate | null {
   const def = utype(view, u.type);
   const skills = def.skills ?? [];
   if (skills.length === 0) return null;
@@ -4397,10 +4067,10 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
   const hpRatio = u.hp / def.maxHp;
 
   for (const k of skills) {
-    // 能不能开读 heroSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
+    // 能不能开读 activeSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
     // 只认冷却会让 AI 以为它永远"不能用"（skillCd 一直是空的），
     // 于是整局一次都不藏。
-    const state = heroSkillsOf(view, u).find((x) => x.def.id === k.id);
+    const state = activeSkillsOf(view, u).find((x) => x.def.id === k.id);
     if (!state?.ready) continue;
 
     /*
@@ -4412,7 +4082,11 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
      * 返回值三种：null = 现在不放；数字 = 值几分；`{score,x,y}` = 值几分并指定落点。
      * 一个提示抛错不该把整局打死——记一次，按"不放"处理。
      */
-    const hint = SKILL_AI_HINTS[k.effect];
+    /*
+     * 2026-12-04（C-5）：按技能 id 查，不再按效果名。
+     * 修真那 90 条法术的 effect 写在数据行里，按 id 才能每条各自挂 AI 提示。
+     */
+    const hint = skillDeclOf(k.id)?.ai;
     if (hint) {
       let r: ReturnType<typeof hint> = null;
       try {
@@ -4481,14 +4155,14 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
         break;
       }
       case 'cycle': {
-        const cyc = def.cycle ?? [];
+        const cyc = cycleOfDef(def);
         if (cyc.length === 0) break;
-        const cur = u.element ?? cyc[0]!;
+        const cur = elementOfUnitIn(u) ?? cyc[0]!;
         const next = cyc[(cyc.indexOf(cur) + 1) % cyc.length]!;
         const near = foes.filter((f) => distance(f, u) <= def.range + 1);
         if (near.length === 0) break;
         // 切到的属性正好克对面的弱点，这一轮就更值得
-        const weak = near.some((f) => (utype(view, f.type).weak?.[next] ?? 1) > 1);
+        const weak = near.some((f) => (weakOfDef(utype(view, f.type))[next] ?? 1) > 1);
         score = weak ? 40 : 22;
         break;
       }
@@ -4541,10 +4215,10 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
         for (const [dx, dy] of DIRS) {
           const nx = u.x + dx;
           const ny = u.y + dy;
-          const t = view.tiles[ny * view.w + nx];
+          const t = tileAtOn(view, EARTH, nx, ny);
           if (!t) continue;
           if (view.units.some((v) => v.x === nx && v.y === ny)) continue;
-          if (t.terrain === 'water' || t.terrain === 'mountain') continue;
+          if (surfaceTerrain(t) === 'water' || surfaceTerrain(t) === 'mountain') continue;
           free += 1;
         }
         if (free < 4) break;
@@ -4581,10 +4255,10 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
         const open = DIRS.some(([dx, dy]) => {
           const nx = u.x + dx;
           const ny = u.y + dy;
-          const t = view.tiles[ny * view.w + nx];
+          const t = tileAtOn(view, EARTH, nx, ny);
           if (!t) return false;
           if (view.units.some((v) => v.x === nx && v.y === ny)) return false;
-          return t.terrain !== 'water' && t.terrain !== 'mountain';
+          return surfaceTerrain(t) !== 'water' && surfaceTerrain(t) !== 'mountain';
         });
         if (!open) break;
         score = 24 + Math.min(20, best / 25);
@@ -5012,7 +4686,7 @@ function threatLevelOf(s: GameState, me: PlayerId, foe: Unit[], mood: AiMood): n
   const powerOf = (us: readonly Unit[]): number =>
     us.reduce((n, u) => {
       const d = utype(s, u.type);
-      return n + Math.max(d.atk ?? 0, d.magicAtk ?? 0) * (d.burst ?? 1);
+      return n + Math.max(d.atk ?? 0, magicAtkOfDef(d)) * (d.burst ?? 1);
     }, 0);
   let worst = 0;
   for (const c of cities) {
@@ -5054,7 +4728,7 @@ function isUrgentNow(
       (u) =>
         utype(s, u.type).category !== 'combat' ||
         distToCity(u, myCities[0]!) >
-          effectiveRangeAgainst(s, u, tileAt(s, myCities[0]!.x, myCities[0]!.y)) + 2,
+          effectiveRangeAgainst(s, u, tileAtOn(s, EARTH, myCities[0]!.x, myCities[0]!.y)) + 2,
     );
   return (army < 3 && !developingRear && !mood.abandonedCityId) || threaten;
 }
@@ -5090,7 +4764,7 @@ function buildPlan(
   // 后方受威胁、经济基础不足或局势不再适合发展时，自然恢复常规防守/进攻。
   const developingRear = myCities.length === 1 && mood.weight.boom >= ABANDON_AT &&
     mood.metrics.earners >= 2 && foe.every(u =>
-      utype(s,u.type).category !== 'combat' || distToCity(u,myCities[0]!) > effectiveRangeAgainst(s,u,tileAt(s,myCities[0]!.x,myCities[0]!.y))+2);
+      utype(s,u.type).category !== 'combat' || distToCity(u,myCities[0]!) > effectiveRangeAgainst(s,u,tileAtOn(s, EARTH,myCities[0]!.x,myCities[0]!.y))+2);
   const urgent = isUrgentNow(s, me, my, foe, mood);
   const threatNow = threatLevelOf(s, me, foe, mood);
 
@@ -5101,8 +4775,8 @@ function buildPlan(
   // 之间还隔着一笔巨款——而这笔钱如果每回合都被拿去补兵，就永远攒不出来。
   // 实测 80 局里三成打到回合上限，一半以上是"城都砸烂了，两边谁都掏不起重建费"。
   // 所以这一条不是"更聪明的经济"，是把平局变成胜局的那一步。
-  const foeCities = s.cities.filter((c) => !c.ruined && c.owner !== me);
-  const foeRuins = s.cities.filter((c) => c.ruined && c.owner !== me);
+  const foeCities = s.cities.filter((c) => !c.ruined && (c.formerOwner ?? c.owner) !== me);
+  const foeRuins = s.cities.filter((c) => c.ruined && (c.formerOwner ?? c.owner) !== me);
   // 对面只剩这一座（还成了废墟）：收回来就直接结束对局，这时候攒多久都值得
   const winningReclaim = foeRuins.length > 0 && foeCities.length <= 1;
 
@@ -5232,7 +4906,7 @@ function buildPlan(
     const bestPerGold = makeablePool.reduce((m, d) => Math.max(m, perGoldOf(d)), 0);
     const foeEra = Math.max(
       0,
-      ...s.cities.filter((c) => !c.ruined && c.owner !== me).map((c) => c.era),
+      ...s.cities.filter((c) => !c.ruined && (c.formerOwner ?? c.owner) !== me).map((c) => c.era),
     );
 
     const goals: SaveGoal[] = [];
@@ -5347,7 +5021,7 @@ function buildPlan(
      * "攒英雄"和"攒宗门"能直接比大小，不需要再写一段"谁优先"的 if。
      * 分怎么来由扩展给（`saveScore`），核心不替它定价。
      */
-    const commit = s.aiCommit?.[me] ?? null;
+    const commit = focusOf(s, me).chain ?? null;
     if (commit) {
       const live = goalStepsInPlay(goalCtxOf(s, me, eraNowOf(s), urgent, threatNow, commit));
       const cur = live.find(
@@ -5655,7 +5329,7 @@ export const aiTrace = {
 const OLD_RULER =
   (typeof process === 'undefined' ? '' : process.env.WB_RULER) !== 'new';
 const oldPower = (d: UnitTypeDef): number =>
-  (d.atk + (d.magicAtk ?? 0) * 1.2) *
+  (d.atk + (magicAtkOfDef(d)) * 1.2) *
   Math.sqrt(d.maxHp) *
   (1 + Math.min(4, Math.max(0, (d.range ?? 1) - 1)) * 0.45);
 const oldEfficiency = (d: UnitTypeDef, price: number): number =>
@@ -5737,7 +5411,7 @@ function recruitCandidate(
    * 产业链目标的读数：整次采购算一遍，别跟着每个兵种重算
    * （`goalStepsInPlay` 会问每个目标的价值，海军那条还要查水域）。
    */
-  const goalCtx = goalCtxOf(s, me, eraNowOf(s), plan.urgent, plan.threat, s.aiCommit?.[me] ?? null);
+  const goalCtx = goalCtxOf(s, me, eraNowOf(s), plan.urgent, plan.threat, focusOf(s, me).chain ?? null);
   /*
    * 这个产兵点的"规则层身份"。
    *
@@ -5808,10 +5482,10 @@ function recruitCandidate(
 
     const out: Array<{ x: number; y: number }> = [];
     for (const cell of cells) {
-      const tile = tileAt(s, cell.x, cell.y);
+      const tile = tileAtOn(s, EARTH, cell.x, cell.y);
       if (!tile) continue;
-      if (!terrainWalkable(def, tile.terrain)) continue;
-      if (unitAt(s, cell.x, cell.y)) continue;
+      if (!terrainWalkableOn(def, tile)) continue;
+      if (unitAtOn(s, EARTH, cell.x, cell.y)) continue;
       out.push(cell);
     }
     slotCache.set(def.id, out);
@@ -6005,18 +5679,9 @@ function recruitCandidate(
      * 连它自己的基础耗能都供不上，就别买了。
      */
     if (d.armorFrame) {
-      if (energyReport(s, me).headroom < (d.draw ?? 0)) {
-        deny('没电', d.id);
-        continue;
-      }
-      // 没有坞 = 没有任何办法把它装上炮：一台 420~820 金的平台只剩撞击，
-      // 比同等造价的步兵差一档。所以坞先到、素体后买。
-      const docked = s.units.some(
-        (u) =>
-          u.owner === me && u.hp > 0 && (u.type === 'armor_dock' || u.type === 'armor_yard'),
-      );
-      if (!docked) {
-        deny('没坞可装', d.id);
+      const reason = armorRecruitBlock(s, me, d);
+      if (reason) {
+        deny(reason, d.id);
         continue;
       }
     }
@@ -6121,7 +5786,7 @@ function recruitCandidate(
       // 打分一直只认 d.atk，于是法师在 52 个候选里排第 42 名：它把一半的伤害
       // 搬进了 magicAtk，而那笔钱 AI 不认。结果是"法师在表里、在规则里、
       // 就是不在战场上"。真把攻击力调到 20 才能进前十——那它就不是法师了。
-      const magic = d.magicAtk ?? 0;
+      const magic = magicAtkOfDef(d);
       if (magic > 0) score += Math.min(9, magic * 0.5);
 
       // 英雄：军中有一定规模、且买完还剩点余钱时才买。
@@ -6202,21 +5867,11 @@ function recruitCandidate(
       if (earners >= 1) score -= 14 * w.rush;
       if (plan.urgent) score -= 35;
       if (mood?.abandonedCityId && earners<targetEarners) score += 35;
-      if (s.config.expansionIds.includes('city-works') && earners<targetEarners &&
-          ((s.players[me].res?.food??0)<120 || (s.players[me].res?.material??0)<100)) score+=30;
+      score += cityWorksRecruitBonus(s, me, earners, targetEarners);
     }
     if (d.category === 'builder') {
       score += builders < 1 ? 24 : builders < 2 ? 4 : -12;
-      /*
-       * 装甲基建只有「工程机组」盖得了（它的 `builds` 里才有电站/坞）。
-       * 不单独给这一条，AI 会一直用前六代那个工兵：它的 builds 里没有这些东西，
-       * 于是"想盖电站"这件事**连候选都不会出现**——采购、建造两边都看着正常，
-       * 就是电站永远不出现。
-       */
-      if ((d.builds ?? []).some((b) => ARMOR_SUPPORT_BUILDINGS.has(b))) {
-        const hasArmorBuilder = myUnits.some((u) => u.type === d.id);
-        if (eraNowOf(s) >= 7 && !hasArmorBuilder) score += 45;
-      }
+      score += armorBuilderRecruitBonus(d, myUnits, () => eraNowOf(s));
       // 弃城期要靠工事把留守的那座城撑住，工程队值钱
       score += 8 * w.boom;
       if (plan.urgent) score -= 22;
@@ -6237,7 +5892,7 @@ function recruitCandidate(
     if (src.kind === 'camp') score += 6;
 
     // 配合：国王 + 精英骑兵（见 royalComboBonus）
-    if (d.category === 'combat') score += royalComboBonus(s, me, d, myUnits, src);
+    if (d.category === 'combat') score += royalComboBonus(s, me, d, myUnits, src, canUseType);
 
     /*
      * 产业链目标认领的兵种：为了这条链，这个兵值得优先买。
@@ -6315,7 +5970,7 @@ export function flankSplit(
   const army = unitsOf(s, me).filter((u) => utype(s, u.type).category === 'combat');
   if (army.length < 6) return none;
 
-  const others = s.cities.filter((c) => !c.ruined && c.owner !== me && c.id !== focusCityId);
+  const others = s.cities.filter((c) => !c.ruined && (c.formerOwner ?? c.owner) !== me && c.id !== focusCityId);
   if (others.length === 0) return none;
   // 佯攻目标：离主攻方向最远的那座（两翼要真的分开，隔壁那座不算另一翼）
   const far = others.sort(
@@ -6334,7 +5989,7 @@ export function flankSplit(
       return d.domain !== 'water' && !airLayer(d);
     })
     .map((u) => {
-      const i = u.y * s.w + u.x;
+      const i = u.y * boardOf(s, EARTH).w + u.x;
       const toFar = farField[i] ?? Infinity;
       const toMain = mainField[i] ?? Infinity;
       return { id: u.id, gap: toMain - toFar, ok: Number.isFinite(toMain) && Number.isFinite(toFar) };
@@ -6457,7 +6112,13 @@ function swapOutCandidate(
 }
 
 function upgradeCandidate(s: GameState, city: City, mood?: AiMood, plan?: AiPlan): Candidate | null {
+  if (!city.owner) return null;
   if (city.id === mood?.abandonedCityId) return null;
+  // 废墟不能升级（规则层也拦，见 doUpgrade）：这里先剔掉，免得 AI 把一次决策
+  // 花在一个必被拒绝的动作上——跑批时被拒动作要顺延，等于白丢一步。
+  if (city.ruined) return null;
+  /* 关卡把这一席锁在"升不上去"（`seats.noUpgrade`，2026-12-06）。和 v3 同一处 */
+  if (s.config.level?.seats?.noUpgrade?.includes(city.owner)) return null;
   const cost = upgradeCostOf(s, city);
   if (cost === null) return null;
   const gold = s.players[s.current].gold;
@@ -6535,12 +6196,12 @@ function ghostSpot(s: GameState): { x: number; y: number } {
     if (!isProducer(utype(s, u.type))) continue;
     for (const [dx, dy] of DIRS) blocked.add(`${u.x + dx},${u.y + dy}`);
   }
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const t = tileAt(s, x, y);
-      if (!t || !passable(t.terrain)) continue;
+  for (let y = 0; y < boardOf(s, EARTH).h; y++) {
+    for (let x = 0; x < boardOf(s, EARTH).w; x++) {
+      const t = tileAtOn(s, EARTH, x, y);
+      if (!t || !passable(surfaceTerrain(t))) continue;
       if (blocked.has(`${x},${y}`)) continue;
-      if (unitAt(s, x, y)) continue;
+      if (unitAtOn(s, EARTH, x, y)) continue;
       return { x, y };
     }
   }
@@ -6579,12 +6240,14 @@ export function planOrders(s: GameState, player: PlayerId = s.current): string[]
     current: player,
     cities: s.cities.map((c) => ({ ...c })),
     units: [...s.units],
-    // 四个席位都拷一份：AI 只在两人局出场，但 GameState 的字段是四键的
+    // 六个席位都拷一份：GameState 的字段是六键的，少一个键 `players[p]` 就是 undefined
     players: {
       A: { ...s.players.A },
       B: { ...s.players.B },
       C: { ...s.players.C },
       D: { ...s.players.D },
+      E: { ...s.players.E },
+      F: { ...s.players.F },
     },
     unlocked: unlockedCopy,
   };
@@ -6915,7 +6578,7 @@ function outputFrom(s: GameState, shooters: Unit[], targets: Unit[]): number {
   for (const e of shooters) {
     if (underConstruction(e)) continue;
     const ed = utype(s, e.type);
-    if ((ed.atk + (ed.magicAtk ?? 0)) <= 0) continue;
+    if ((ed.atk + (magicAtkOfDef(ed))) <= 0) continue;
     const shooter = { ...e, moved: false, acted: false };
     let hit = 0;
     for (const t of mine) {
@@ -6973,8 +6636,14 @@ function aiNextActionCoreInner(
    */
 
   const me = s.current;
-  // 关键：只看自己看得见的东西，跟玩家同等信息
-  const view = playerView(s, me).state;
+  /*
+   * 关键：只看自己看得见的东西，跟玩家同等信息。
+   *
+   * `clipByVision` 必须给：否则玩家一按"看全图"（`s.fog = false`），
+   * AI 也跟着全知，能打到视野外的单位。默认恒为真，
+   * 只有 `config.aiVision === false` 的调试局才让它全知。
+   */
+  const view = playerView(s, me, false, s.config.aiVision !== false).state;
 
   /**
    * 指挥官模式：产线和升级都由序列决定，所以调用方给的 maxRecruit / maxUpgrade
@@ -7118,6 +6787,14 @@ function aiNextActionCoreInner(
   // 本回合的计划：攒不攒钱、收不收缩。采购和走位都要看它，
   // 所以在这里算一次，整回合共用（和 traits 一样）。
   const plan = buildPlan(view, me, unitsOf(view, me), foeUnits, mood);
+  const hasCity = citiesOf(view, me).some((city) => !city.ruined);
+  for (const city of view.cities) {
+    const action = rebuildActionFor(view, city);
+    if (!action || rejected.has(aiActionKey(action))) continue;
+    if (!hasCity) return action;
+    if (city.id === mood.abandonedCityId || cityTiles(city).some(({ x, y }) => inDanger(view, me, x, y))) continue;
+    candidates.push({ action, score: city.formerOwner === me ? 150 : 220 });
+  }
   if (aiTrace.on && fields.flank.size > 0) aiTrace.flankUnits += fields.flank.size;
   /*
    * 把"在攒什么"搬回真状态。
@@ -7151,7 +6828,7 @@ function aiNextActionCoreInner(
     fields.commit = true;
     fields.guardCityId = null;
     const soft = view.cities
-      .filter((c) => !c.ruined && c.owner !== me)
+      .filter((c) => !c.ruined && (c.formerOwner ?? c.owner) !== me)
       .sort((a, b) => a.hp - b.hp || a.id.localeCompare(b.id))[0];
     if (soft) fields.focusCityId = soft.id;
   }
@@ -7210,17 +6887,30 @@ function aiNextActionCoreInner(
   const myUnitsNow = unitsOf(view, me);
   for (const u of myUnitsNow) {
     const own = unitCandidates(view, u, fields, traits, rejected);
-    candidates.push(...own);
-    const skill = heroSkillCandidate(view, u);
-    if (skill) candidates.push({ ...skill, score:skill.score+300 });
+    const skill = skillCandidate(view, u);
+
     /*
-     * 单兵 AI：问一句"这个兵自己打算干什么"。
+     * 单兵 AI 的"加分插话"（`add` / `must`）。
      *
-     * 只有兵种写了 `aiProfile` 且自主分 > 0 才会走到这里（`unitAiOf` 连表都不查），
-     * 所以现有对局的行为**一个字节都不变**——这是这一层能合进主线的唯一前提。
+     * 只有兵种写了 `aiProfile` 且自主分 > 0 才会真的问到（闸门内部先查表），
+     * 所以现有对局的行为**一个字节都不变**。
+     *
+     * **接管（`claim`）不在这里**：它在 `unit-ai-turn.ts`，
+     * 由入口在调本函数**之前**处理完，被接管的兵压根不会进到这个循环
+     * （2026-12-01 修订：接管层必须在 AI 之上，否则每来一个新 AI 都要打补丁）。
      */
-    const unitAi = unitAiOf(view, u);
-    if (unitAi) candidates.push(...unitAiCandidates(view, u, own, rejected, unitAi, foeUnits, myUnitsNow));
+    candidates.push(...own);
+    if (skill) candidates.push({ ...skill, score:skill.score+300 });
+    candidates.push(...unitAiAddsOf({
+      view,
+      unit: u,
+      def: utype(view, u.type),
+      api: abilityApi,
+      own,
+      rejected,
+      foes: foeUnits,
+      allies: myUnitsNow,
+    }));
   }
 
   /*
@@ -7381,7 +7071,7 @@ function aiNextActionCoreInner(
     if (a.type !== 'MOVE') return true;
     const u = s.units.find((x) => x.id === a.unitId);
     if (!u) return false;
-    return reachableTiles(s, u).has(a.y * s.w + a.x);
+    return reachableTiles(s, u).has(a.y * boardOf(s, EARTH).w + a.x);
   };
 
   /*
@@ -7519,7 +7209,7 @@ function isOffensive(s: GameState, me: PlayerId, a: Action): boolean {
   const myCities = citiesOf(s, me).filter((c) => !c.ruined);
   if (myCities.length === 0) return false;
   const nearHome = (x: number, y: number): boolean =>
-    myCities.some((c) => Math.hypot(c.x - x, c.y - y) <= HOLD_RADIUS);
+    myCities.some((c) => Math.abs(c.x - x) + Math.abs(c.y - y) <= HOLD_RADIUS);
   if (a.type === 'MOVE') return !nearHome(a.x, a.y);
   if (a.type === 'ATTACK') {
     const t = s.units.find((u) => u.id === a.targetId);
@@ -7564,15 +7254,24 @@ function pressureAdvance(s: GameState): Action | null {
 
   /** 找"还能动、且这一步真的更接近敌城"的单位里最靠前的那一个 */
   let picked: { action: Action; gain: number } | null = null;
+  /*
+   * **被接管的兵不督战**（2026-12-01）。
+   *
+   * 督战是"没城时推着所有兵往敌城走"的兜底，它**直接遍历单位派 MOVE**，
+   * 不经过候选表——所以 `unitCandidates` 里那道拦截挡不住它。
+   * 实测：一局无城的 C 席，骸骨明明已经被接管了，还是被督战推着走了 4 格。
+   */
+  const idle = claimedIdleIds(s);
   for (const u of unitsOf(s, me)) {
     if (u.moved || u.acted) continue;
+    if (idle.has(u.id)) continue;
     const cat = utype(s, u.type).category;
     if (cat === 'economy' || cat === 'builder') continue;
     const now = nearest(u.x, u.y);
     const reach = reachableTiles(s, u);
     for (const i of reach.keys()) {
-      const x = i % s.w;
-      const y = Math.floor(i / s.w);
+      const x = i % boardOf(s, EARTH).w;
+      const y = Math.floor(i / boardOf(s, EARTH).w);
       const d = nearest(x, y);
       if (d >= now) continue;
       const gain = now - d;
@@ -7595,6 +7294,18 @@ export function aiNextAction(
    */
   strategist: Strategist = NULL_STRATEGIST,
 ): Action | null {
+  /*
+   * **接管层优先**（2026-12-01）。被扩展接管的兵在这一行就处理完了，
+   * 下面整套 AI（打分 / 推演 / 采购）**根本看不到它**。
+   *
+   * 放在所有 AI 版本的入口第一行，是为了让"接管"高于 AI：
+   * 换新 AI、甚至换空壳，接管的兵照样动。这是这一层存在的全部理由。
+   */
+  /* 接管层优先：先把接管表填满（AI 要靠它剔掉被接管的兵），再问有没有动作 */
+  const claimed = nextClaimedAction(s, rejected);
+  if (claimed) return claimed;
+  primeUnitClaims(s);
+
   const me = s.current;
   if (orderDirectiveOf(s, me).strategy !== 'hold') {
     const a = aiNextActionCore(s, budget, rejected, depth, strategist);
@@ -7623,6 +7334,7 @@ export function aiNextAction(
 export {
   AI_MAX_STEPS,
   DEFAULT_BUDGET,
+  aiActionKey,
   aiLevelOf,
   aiLevelLabel,
   isAiSide,

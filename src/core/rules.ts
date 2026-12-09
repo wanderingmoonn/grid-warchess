@@ -3280,7 +3280,17 @@ export function reachableTiles(s: GameState, unit: Unit): Map<number, number> {
   return searchMovement(s, unit);
 }
 
-function searchMovement(s0: GameState, unit: Unit, previous?: Map<number, number>): Map<number, number> {
+/**
+ * **这一回合内走得到哪些格**（key = 格号，value = 要几步）。
+ *
+ * `export`：v5 的"一回合一层"距离场要用它（`core/v5/reach.ts` 的
+ * `graph({ move })`）。规则层自己也在用——**这是同一把尺子**，
+ * 所以距离场算出来的"能到哪"和引擎真正允许的"能到哪"不会有两个答案。
+ *
+ * 预算来自 `movePower(s, unit)`，所以 `unit` 必须是**真实的单位对象**
+ * （它要读类型、位置、状态、能力）。建图时要给每个格造一个临时单位。
+ */
+export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number, number>): Map<number, number> {
   if (unit.stranded) return new Map();
   /*
    * 按**单位所在的那张图**算：月球上的兵不能用地球的地形和宽度寻路。

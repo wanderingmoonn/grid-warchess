@@ -1,0 +1,354 @@
+/**
+ * **处置层**（海量判断）：给每个兵列候选动作、打分、选最高的。
+ *
+ * 方案：`docs/PLAN-V5-SKELETON-2026-12-09.md`。
+ *
+ * ── 这一层和上一版的区别（**本质变化**）────────────────────
+ *
+ * | | 上一版 | 这一版 |
+ * |---|---|---|
+ * | 循环维度 | **按线**（每条线挑一个兵） | **按兵**（每个兵都轮到） |
+ * | 30 个兵 | 只派 2 个 | **30 个都过一遍** |
+ * | 怎么挑 | 硬规则（"最近的""血最少的"） | **打分，选最高的** |
+ * | 分数 | 没有 | **换算成金币**（`values.ts`） |
+ * | 谁决定"干什么" | 线清单 | **线清单只圈范围，具体走哪格由分数定** |
+ *
+ * 这就是 v5 原设计说的"**把稀缺判断和海量判断分开**"：
+ *
+ *   · 稀缺（`tasklines.ts`）：几条线，圈定"这个兵该往哪个方向使劲"；
+ *   · 海量（这里）：每个兵在圈内列候选、打分、挑一个。
+ *
+ * ── 三道锁（`PLAN-V5` §6.1）──────────────────────────────
+ *
+ * | 锁 | 在这里怎么体现 |
+ * |---|---|
+ * | **盒子** | 一个兵的候选**只从他的线允许的动作里来**（`candidatesOf` + `lineOf`） |
+ * | **可数因子** | 每个候选的分数 = 几个"金币"加起来（`scoreOf`），换算率在 `values.ts` |
+ * | **按线分权重** | `weightsOf(line)`：不同线看重的因子权重不同 |
+ *
+ * ── 第一版故意笨 ────────────────────────────────────────────
+ *
+ * 只做三个因子：**离目标更近 / 打掉价值**（"不动"= 0 分参与比较）。
+ * 不做：阵型、包抄、集火、"下一手会不会被困"、挨打风险。
+ *
+ * 按 `PLAN-V4` 第七条：**头几周它看起来比 v1 还蠢，这是架构的成本。**
+ */
+import type { Action, City, GameState, PlayerId, Unit } from '../types.ts';
+import type { TaskLine } from './tasklines.ts';
+import { graph, field } from './reach.ts';
+import { attackableTargets, canSiegeAt, reachableTiles, previewAttack, utype } from '../rules.ts';
+import { unitWorthOfType } from './world.ts';
+import { boardOf, EARTH } from '../board.ts';
+import { GOLD_PER_TURN, GOLD_PER_DAMAGE, GOLD_FOR_IDLE } from './values.ts';
+
+/** 这一步做了什么（进日志，出问题第一眼看这个） */
+export interface StepLog {
+  /** 哪条线派的 */
+  lineId: string;
+  unitId: string;
+  /** 做了什么事 */
+  what: 'attack' | 'siege' | 'move' | 'idle';
+  /** **这一手得了几分**（单位是金）。任何"为什么这么走"的问题先看这个数 */
+  score: number;
+  /** 一句话说清分数怎么来的 */
+  why: string;
+}
+
+export interface ActResult {
+  actions: Action[];
+  logs: StepLog[];
+}
+
+export interface ActInput {
+  s: GameState;
+  me: PlayerId;
+  lines: readonly TaskLine[];
+}
+
+/* ══════════════════════════════════════════════════════════════
+ * 一、候选（第一把锁：盒子）
+ * ══════════════════════════════════════════════════════════════ */
+
+/** 一个候选动作（还没变成 `Action`，先带着分数的原料） */
+type Candidate =
+  | { kind: 'attack'; target: Unit }
+  | { kind: 'siege'; city: City }
+  | { kind: 'move'; x: number; y: number };
+
+/**
+ * **这个兵在"这条线允许的范围"里有哪些候选动作**。
+ *
+ * ── 盒子怎么圈 ──────────────────────────────────────────────
+ *
+ * 盒子是**"这个兵只许干这些"**，不是"这些动作有多好"。
+ *
+ *   · `push:<敌城>` → 打（射程内能打到的一切）+ 走（往那座城方向）
+ *   · `defend:<我的城>` → 打 + 走（往自己城方向）
+ *   · `develop` → 这一版**空**（不做经济兵、不做造兵）
+ *
+ * ⚠️ **不许跨线**：`push:c3` 的兵不会出现"回防 c1"的候选。
+ * 这是 v3 缺的一条——它的分数会把守城的兵拉去攻城（那边分高）。
+ */
+function candidatesOf(s: GameState, me: PlayerId, u: Unit): Candidate[] {
+  const out: Candidate[] = [];
+  const w = boardOf(s, EARTH).w;
+
+  /* ── 打：射程内的敌人 ── */
+  for (const foe of attackableTargets(s, u)) out.push({ kind: 'attack', target: foe });
+
+  /* ── 打：射程内能打到的敌城 ── */
+  for (const c of s.cities) {
+    if (c.owner === me || c.ruined) continue;
+    if (canSiegeAnywhere(s, u, c)) out.push({ kind: 'siege', city: c });
+  }
+
+  /* ── 走：这一手能到的每个**空格** ── */
+  /*
+   * ⚠️ 必须问引擎（`reachableTiles`）。一格一层的图**不知道这个兵的移动力**
+   * （森林 2 步、移动力 1 进不去），探针抓到过"目标格不可达"。
+   *
+   * ⚠️ 只挑空格：有人的格引擎不让停（探针也抓到过）。
+   */
+  const reach = reachableTiles(s, u);
+  for (const k of reach.keys()) {
+    if (k === u.y * w + u.x) continue;
+    const x = k % w;
+    const y = (k - x) / w;
+    if (s.units.some((o) => o.x === x && o.y === y)) continue;
+    out.push({ kind: 'move', x, y });
+  }
+
+  return out;
+}
+
+/** 这个兵能不能打到这座城的任意一格 */
+function canSiegeAnywhere(s: GameState, u: Unit, c: City): boolean {
+  const sz = c.size ?? 2;
+  for (let dy = 0; dy < sz; dy++) {
+    for (let dx = 0; dx < sz; dx++) {
+      if (canSiegeAt(s, u, c, c.x + dx, c.y + dy)) return true;
+    }
+  }
+  return false;
+}
+
+/* ══════════════════════════════════════════════════════════════
+ * 二、打分（第二、三把锁：可数因子 + 按线分权重）
+ * ══════════════════════════════════════════════════════════════ */
+
+/**
+ * **每条线看重什么**（第三把锁）。
+ *
+ * 三行 × 两个因子。**只有这里能写"哪条线更看重什么"**，别处不许再判断。
+ *
+ * 数字的含义：每 1 单位的好处，值几个基准价。
+ * 基准价在 `values.ts`（一手 8 金、1 血 0.5 金）。
+ */
+interface Weights {
+  /** "离目标近一手"值几个基准价（`GOLD_PER_TURN`） */
+  approach: number;
+  /** "打掉 1 点血"值几个基准价（`GOLD_PER_DAMAGE`） */
+  damage: number;
+}
+
+function weightsOf(line: TaskLine): Weights {
+  switch (line.kind) {
+    case 'push':
+      /*
+       * 攻城：**推进最重要**。打人也有用（清路），但不如往前走。
+       * 依据：攻城线的目标是"到城下"，所以"离城近一手"是主轴；
+       * 打人只是顺路，值 0.8 而不是 1.5。
+       */
+      return { approach: 1.0, damage: 0.8 };
+    case 'defend':
+      /*
+       * 守城：**打人最重要**——守不是站着挨打，是把打上门的人打掉
+       * （`D-1-01` 的判据就写着这句）。推进只值一半：守城的兵离城近就够。
+       */
+      return { approach: 0.5, damage: 1.5 };
+    case 'develop':
+      /* 这一版 `develop` 不派战斗兵，走不进这里 */
+      return { approach: 0, damage: 0 };
+  }
+}
+
+/**
+ * **一个候选值多少金**。
+ *
+ * 每一项都乘了一个 `GOLD_*` 常数，所以结果**有单位**：
+ * "这一步值 12 金"这句话是可以被反驳的（"你觉得省一手值 8 金吗？"）。
+ * 这就是 v3 缺的东西——它的"220"没人能反驳。
+ */
+function scoreOf(s: GameState, u: Unit, cand: Candidate, line: TaskLine, w: number): { score: number; why: string } {
+  const weights = weightsOf(line);
+
+  if (cand.kind === 'attack') {
+    const dmg = previewAttack(s, u, cand.target).toDefender;
+    /*
+     * 打掉的价值 = 打掉多少血 × "这个目标每点血值多少金"
+     *
+     * 每点血的金价 **从身价推**，不拍：
+     *   民兵身价 45、40 血 → 1.1 金/血；长枪兵 80/60 → 1.3 金/血。
+     */
+    const def = utype(s, cand.target.type);
+    const perHp = unitWorthOfType(s, cand.target.type) / Math.max(1, def.maxHp ?? 1);
+    const score = dmg * perHp * weights.damage * GOLD_PER_DAMAGE;
+    return {
+      score,
+      why: `打 ${cand.target.type}：${dmg} 伤 × ${perHp.toFixed(2)} 金/血 × 权重 ${weights.damage} × ${GOLD_PER_DAMAGE}`,
+    };
+  }
+
+  if (cand.kind === 'siege') {
+    /*
+     * 攻城：城的血没有身价可以摊（城不是兵），所以用"1 点城血 = 1 点兵血的钱"。
+     * 城的血是赢的条件，比兵血值钱，所以不打折。
+     */
+    const dmg = 10; /* 粗估：一次攻城约 10 伤（不精确，靠题库调） */
+    const score = dmg * weights.damage * GOLD_PER_DAMAGE;
+    return { score, why: `攻城 ${cand.city.id}：约 ${dmg} 伤 × 权重 ${weights.damage} × ${GOLD_PER_DAMAGE}` };
+  }
+
+  /* ── 走：比"离目标近了多少手" ── */
+  const g = graph(s, { unit: utype(s, u.type) });
+  const targetKeys = cityCells(line.target, w);
+  const from = u.y * w + u.x;
+  const to = cand.y * w + cand.x;
+  const f = field({ cells: [from] }, { cells: targetKeys }, g);
+  const nowInT = f.inT![from] ?? Infinity;
+  const thenInT = f.inT![to] ?? Infinity;
+  if (!Number.isFinite(thenInT)) {
+    /* 走不到目标那一侧：给个负分，让它输给"不动" */
+    return { score: -1, why: `走 (${cand.x},${cand.y})：那条路到不了目标` };
+  }
+  /*
+   * ⚠️ `inT` 的单位是**步**（一格一层），不是回合。
+   * 折成回合要除移动力——V5-1 第 7 步就是在这里栽过。
+   */
+  const move = Math.max(1, utype(s, u.type).move ?? 2);
+  const gainedSteps = nowInT - thenInT;
+  const gainedTurns = gainedSteps / move;
+  const score = gainedTurns * weights.approach * GOLD_PER_TURN;
+  return {
+    score,
+    why: `走 (${cand.x},${cand.y})：离目标近 ${gainedSteps} 步 ≈ ${gainedTurns.toFixed(1)} 手 × 权重 ${weights.approach} × ${GOLD_PER_TURN}`,
+  };
+}
+
+/** 一座城占的所有格号 */
+function cityCells(city: City, w: number): number[] {
+  const sz = city.size ?? 2;
+  const out: number[] = [];
+  for (let dy = 0; dy < sz; dy++) for (let dx = 0; dx < sz; dx++) out.push((city.y + dy) * w + (city.x + dx));
+  return out;
+}
+
+/* ══════════════════════════════════════════════════════════════
+ * 三、归属（资源层的雏形）
+ * ══════════════════════════════════════════════════════════════ */
+
+/**
+ * **这个兵归哪条线**。
+ *
+ * 这一版是最朴素的：**离哪条线的目标最近就归哪条**。
+ * 真正的分法（按缺口、按优先级砍）是 V5-3 的事。
+ *
+ * 但形状是对的：**归属先定，再算动作**。v3 缺的就是这一步——
+ * 它的分数直接决定了兵去哪，没有"归属"这个概念。
+ */
+function lineOf(u: Unit, lines: readonly TaskLine[], w: number): TaskLine | undefined {
+  let best: TaskLine | undefined;
+  let bestD = Infinity;
+  for (const l of lines) {
+    if (l.kind === 'develop') continue; /* 这一版不派兵 */
+    const d = cityCells(l.target, w).reduce(
+      (m, k) => Math.min(m, Math.abs((k % w) - u.x) + Math.abs(Math.floor(k / w) - u.y)),
+      Infinity,
+    );
+    if (d < bestD) {
+      bestD = d;
+      best = l;
+    }
+  }
+  return best;
+}
+
+/* ══════════════════════════════════════════════════════════════
+ * 四、主循环：**按兵**
+ * ══════════════════════════════════════════════════════════════ */
+
+/**
+ * **这一手要做什么**。
+ *
+ * **按兵循环**：每个战斗兵过一遍——定归属、列候选、打分、挑最高的。
+ *
+ * 和上一版最本质的区别：上一版按线循环（每条线只挑一个兵），
+ * 实测 `S-002` 有 30 个战斗兵只派了 2 个。这一版每个兵都轮到。
+ */
+export function act({ s, me, lines }: ActInput): ActResult {
+  const actions: Action[] = [];
+  const logs: StepLog[] = [];
+  const w = boardOf(s, EARTH).w;
+
+  /*
+   * 这一手已经被预定的格。
+   *
+   * 为什么要有它：两个兵可能挑中**同一格**（探针抓到过）。引擎只认提交时的局面，
+   * 后提交的那个会被拒"目标格不可达"——整手作废。
+   * 这一版是"先到先得"，真正的分法是 V5-3 的事。
+   */
+  const claimed = new Set<number>();
+
+  /* 只挑这一手还没动过的兵（`moved` / `acted` 都是引擎的硬拒条件） */
+  const mine = s.units.filter(
+    (u) => u.owner === me && utype(s, u.type).category === 'combat' && !u.moved && !u.acted,
+  );
+
+  for (const u of mine) {
+    const line = lineOf(u, lines, w);
+    if (!line) {
+      logs.push({ lineId: '-', unitId: u.id, what: 'idle', score: GOLD_FOR_IDLE, why: '没有归属的线' });
+      continue;
+    }
+
+    /* ① 列候选（盒子） */
+    const cands = candidatesOf(s, me, u).filter((c) => !(c.kind === 'move' && claimed.has(c.y * w + c.x)));
+    /* ② 打分 */
+    const scored = cands.map((c) => ({ c, ...scoreOf(s, u, c, line, w) }));
+    /* ③ 选最高的——**"不动"（0 分）也参与比较** */
+    scored.sort((a, b) => b.score - a.score);
+    const pick = scored[0];
+    if (!pick || pick.score <= GOLD_FOR_IDLE) {
+      logs.push({
+        lineId: line.id,
+        unitId: u.id,
+        what: 'idle',
+        score: GOLD_FOR_IDLE,
+        why: `最好的候选只得 ${pick ? pick.score.toFixed(1) : 0} 金，不如不动`,
+      });
+      continue;
+    }
+
+    const c = pick.c;
+    if (c.kind === 'attack') {
+      actions.push({ type: 'ATTACK', unitId: u.id, targetId: c.target.id });
+      /*
+       * ⚠️ 攻击同时把 `moved` 置真（引擎规则），所以打过之后不能再走。
+       * 这条在项目记忆里写着，但第一版还是漏了，靠探针抓出来。
+       */
+      logs.push({ lineId: line.id, unitId: u.id, what: 'attack', score: pick.score, why: pick.why });
+      continue;
+    }
+    if (c.kind === 'siege') {
+      actions.push({ type: 'SIEGE', unitId: u.id, cityId: c.city.id });
+      logs.push({ lineId: line.id, unitId: u.id, what: 'siege', score: pick.score, why: pick.why });
+      continue;
+    }
+
+    actions.push({ type: 'MOVE', unitId: u.id, x: c.x, y: c.y });
+    claimed.add(c.y * w + c.x);
+    logs.push({ lineId: line.id, unitId: u.id, what: 'move', score: pick.score, why: pick.why });
+  }
+
+  return { actions, logs };
+}

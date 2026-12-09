@@ -28,8 +28,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { applyAction, unitYieldAt, utype } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
-import type { GameState, PlayerId } from '../src/core/types.ts';
+import type { Action, GameState, PlayerId } from '../src/core/types.ts';
 import { squadDuel, unitWorthOfType } from '../src/core/v4/world.ts';
+import { createLedger } from './lib/ledger.ts';
 
 const argOf = (name: string, fallback = ''): string => {
   const i = process.argv.indexOf(`--${name}`);
@@ -104,6 +105,13 @@ type Criterion = {
   domain?: string;
   /** 为什么有这一条（写给人看，判分时会一起打印） */
   note?: string;
+  /* ── V5-0 甲类判据专用（读逐手账本，见 `scripts/lib/ledger.ts`）── */
+  /** `reachedWithin` 用：不晚于第几手（缺省 = `in`） */
+  by?: number;
+  /** `recruitedBetween` / `recruitedEvery` 用：从第几手开始数 */
+  from?: number;
+  /** `recruitedEvery` 用：每几手一段 */
+  every?: number;
 };
 const criteria = JSON.parse(readFileSync(critPath, 'utf8')) as {
   me: PlayerId;
@@ -160,10 +168,29 @@ let foeAi: AiFn | null = null;
 async function loadAi(kind: string, who: string): Promise<AiFn | null> {
   if (kind === 'none') return null;
   if (kind === 'v3') return ((await import('../src/core/ai-v3.ts')) as { aiNextAction: AiFn }).aiNextAction;
+  /*
+   * `v1` = **冻结的基线快照**，不是 `src/core/ai.ts` 的当前版。
+   *
+   * 为什么必须冻结：题库的护栏之一是"v1 绿而 v4 红 = 退步"。
+   * 如果 `v1` 跟着 `src/core/ai.ts` 走，那这条护栏每改一次 v1 就换一次参照物，
+   * 历史结论全部作废。
+   *
+   * ⚠️ 2026-12-09（V5-0b）：这份快照**文件内容**换成了 `cf4eac08` 那一版的拷贝
+   * （旧内容引用了已删的 `SKILL_AI_HINTS`，整个加载就崩）。文件名刻意保留，
+   * 因为全仓 15 个脚本按这个名字引用它。详见该文件头部注释。
+   */
   if (kind === 'v1') return ((await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href)) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'auto') return ((await import('../src/core/ai.ts')) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'v4') return ((await import('../src/core/v4/ai-v4.ts')) as { aiNextAction: AiFn }).aiNextAction;
-  throw new Error(`${who} 不认识这个答题者：${kind}（只有 v4/v3/v1/auto/none）`);
+  /*
+   * `v5` = **V5-2 的新架构**（任务线层 + 最小处置层）。
+   *
+   * ⚠️ 2026-12-09 的 v5 还**不会造兵**，也不会给经济兵配岗。
+   * 所以它的红绿**不能和 v4 直接比"谁强"**——要看的是
+   * "新架构有没有更高的上限"，不是"现在够不够用"。
+   */
+  if (kind === 'v5') return ((await import('../src/core/v5/ai-v5.ts')) as { aiNextAction: AiFn }).aiNextAction;
+  throw new Error(`${who} 不认识这个答题者：${kind}（只有 v5/v4/v3/v1/auto/none）`);
 }
 
 /** 人手答案：按回合分组，`{ "turns": [[{...}, {...}], [{...}]] }` */
@@ -196,6 +223,12 @@ type Stat = {
    * 兵种已经记在 `mine[].type` 里，但算对战还需要"护甲 / burst / 攻"这些设计数据，
    * 那是按兵种 id 去 `unitTypes` 查的——直接带上局面最省事。
    * 它只是判分脚本的中间量，不进存档、不进回放。
+   *
+   * ⚠️ **2026-12-09（V5-0）改了：这里存的是拷贝，不再是 `s` 本身。**
+   * 原来存的是那个 `GameState` 对象，而它在下一手就被 `applyAction` 换掉了——
+   * 于是"到第 18 手时"的判据读到的是**终局**。旧题没暴露，是因为它们只读
+   * `Stat` 里那些当场算好的数，从没碰过 `source`。v5 的甲类判据要读逐手局面，
+   * 这个洞必须先堵。
    */
   source?: GameState;
   /**
@@ -271,7 +304,8 @@ function capture(s: GameState): void {
     count,
     mine,
     recruited: meRecruits,
-    source: s,
+    /* V5-0：存拷贝。存 `s` 的话下一手就被换掉，判据那一刻读到的是终局 */
+    source: structuredClone(s),
     blindAttacks,
     econYield: s.units
       .filter((u) => u.owner === ME && utype(s, u.type).category === 'economy')
@@ -321,6 +355,8 @@ function aiTurn(s: GameState, ai: AiFn | null): GameState {
       const a = ai(cur, budget, rejected);
       if (!a) break;
       const r = applyAction(cur, a);
+      /* V5-0：每一步动作都进账本（被拒的也进——"想做什么"是判承诺的另一半） */
+      led.action(a, cur.current, cur.turn, r.ok ? { ok: true } : { ok: false, reason: r.reason });
       if (!r.ok) {
         /*
          * **记一笔"我方对着看不见的目标开火"**（2026-11-27）。
@@ -360,6 +396,8 @@ function answerTurn(s: GameState, acts: Array<Record<string, unknown>>): GameSta
   let cur = s;
   for (const a of acts) {
     const r = applyAction(cur, a as never);
+    /* V5-0：人手的动作也进账本，口径和 AI 一样（否则"人的承诺"读不出来） */
+    led.action(a as unknown as Action, cur.current, cur.turn, r.ok ? { ok: true } : { ok: false, reason: r.reason });
     if (!r.ok) {
       console.log(`  ⚠️ 答案里的这个动作被引擎拒了：${JSON.stringify(a)}（${r.reason ?? ''}）`);
       continue;
@@ -375,6 +413,12 @@ function answerTurn(s: GameState, acts: Array<Record<string, unknown>>): GameSta
 
 /* ── 跑 ─────────────────────────────────────────────────────── */
 let s = structuredClone(s0);
+/*
+ * **逐手账本**（V5-0，2026-12-09）：记每一手做了什么、局面是什么、
+ * 以及从里面推出来的可数事实（谁第几手造的、第几手到的）。
+ * 见 `scripts/lib/ledger.ts` 顶部与 `docs/PLAN-V5-2026-12-09.md` §5。
+ */
+const led = createLedger(s, ME);
 capture(s);
 const cap = START + window;
 let meTurnIdx = 0;
@@ -405,6 +449,7 @@ while (!s.winner && s.turn < cap) {
     s = aiTurn(s, who === ME ? meAi : foeAi);
   }
   capture(s);
+  led.push(s, who);
   if (VERBOSE) {
     const st = record.get(s.turn)!;
     console.log(
@@ -416,6 +461,22 @@ while (!s.winner && s.turn < cap) {
 }
 
 /* ── 判 ─────────────────────────────────────────────────────── */
+/**
+ * 按兵种 id 查它属于哪一类（`economy` / `combat` / `builder`）。
+ *
+ * 为什么不用 `utype(s, id).category`：账本里的动作可能指向**这一局还没有**的兵种
+ * （AI 想造但被拒了），而 `utype` 要的是一个真实局面。这里只查静态表就够了。
+ * 查不到返回空串——判据据此当成"不是这一类"，不抛错。
+ */
+function categoryOfType(typeId: string): string {
+  if (!typeId) return '';
+  try {
+    return utype(s0, typeId).category ?? '';
+  } catch {
+    return '';
+  }
+}
+
 function evalOne(c: Criterion, st: Stat | undefined, fin: GameState): { ok: boolean | null; got: string } {
   if (!st) return { ok: null, got: '没有这一手的记录（判据写在了窗口外？）' };
   const cityOf = (id?: string) => (id ? st.city[id] : undefined);
@@ -630,6 +691,113 @@ function evalOne(c: Criterion, st: Stat | undefined, fin: GameState): { ok: bool
       const lowOk = c.min === undefined || n >= c.min;
       const highOk = c.max === undefined || n <= c.max;
       return { ok: lowOk && highOk, got: `${want} 类战斗兵 ${n} 个` };
+    }
+    /* ── V5-0 甲类判据：读"跨回合发生的事"，不是"第 N 手是什么样子" ──
+     *
+     * 下面这几条都读 `led`（逐手账本，`scripts/lib/ledger.ts`）。
+     * 它们的共同点：**只靠一张快照写不出来**。这正是 v5 要解决的那类承诺。
+     * `in` 对它们的意思是"到第 N 手为止"，不是"第 N 手那一刻"。
+     */
+    /**
+     * **第 N 手之前，我方有 ≥ min 个人到过 (x,y) 半径 r 内。**
+     *
+     * 为什么不能用 `unitsNear` 代替：那条只数"第 N 手那一刻还活着几个"。
+     * 兵冲到了、打完了、死回去了——`unitsNear` 读出来是 0，"有没有出门去打"读不出来。
+     * `unitsNear` 的 `ever: true` 能补一半，但它记的是**每手快照的最大值**，
+     * 回答不了"第几手到的"（判"该出门了"要的就是这个时间）。
+     */
+    case 'reachedBy': {
+      const x = c.x ?? 0;
+      const y = c.y ?? 1;
+      const r = c.r ?? 1;
+      const before = c.in;
+      /* 到过的人：谁的 reach 记录在 before 之前 */
+      const hit = [...led.ledger.facts.birth.keys()].filter((uid) => {
+        const b = led.ledger.facts.birth.get(uid);
+        if (!b || b.by !== ME) return false;
+        const at = led.reachOf(uid, x, y, r);
+        return !!at && at.step <= before;
+      });
+      const firstStep = Math.min(...hit.map((uid) => led.reachOf(uid, x, y, r)!.step), Infinity);
+      const n = hit.length;
+      return {
+        ok: c.min === undefined || n >= c.min,
+        got:
+          n === 0
+            ? `到第 ${before} 手 (${x},${y}) 半径 ${r} 内一个我方兵都没到过`
+            : `到第 ${before} 手 ${n} 个兵到过 (${x},${y}) 半径 ${r}（第一次在第 ${firstStep} 手）`,
+      };
+    }
+    /**
+     * **第 N 手之前，第一个人到 (x,y) 半径 r 内不晚于第 `by` 手。**
+     *
+     * 这是"该出门了"最直接的判据：不问买了什么兵，只问"出门了没有、几步出的门"。
+     * `by` 缺省 = `in`。
+     */
+    case 'reachedWithin': {
+      const x = c.x ?? 0;
+      const y = c.y ?? 1;
+      const r = c.r ?? 1;
+      const by = c.by ?? c.in;
+      let best = Infinity;
+      for (const [uid, b] of led.ledger.facts.birth) {
+        if (b.by !== ME) continue;
+        const at = led.reachOf(uid, x, y, r);
+        if (at && at.step < best) best = at.step;
+      }
+      const ok = best <= by;
+      return {
+        ok,
+        got: best === Infinity ? `第 ${by} 手之前没有人到过 (${x},${y})` : `第 ${best} 手第一次到 (${x},${y})（要求 ≤ ${by}）`,
+      };
+    }
+    /**
+     * **我方的兵累计"造了几个"按手分窗口数**：第 `from` 手到第 `in` 手之间造了几个。
+     *
+     * 和 `recruited`（全程累加）的区别：这条能问"**后半段**还在不在造"。
+     * 用户点名的"一边发展一边打"，判的就是"打起来之后经济兵还在不在造"。
+     */
+    case 'recruitedBetween': {
+      const from = c.from ?? 0;
+      const to = c.in;
+      const types = led.ledger.actions.filter(
+        (a) =>
+          a.ok &&
+          a.type === 'RECRUIT' &&
+          a.who === ME &&
+          a.step > from &&
+          a.step <= to &&
+          (!c.category || (c.category && categoryOfType(a.detail.unitType ?? '') === c.category)),
+      );
+      const n = types.length;
+      return { ok: c.min === undefined || n >= c.min, got: `第 ${from}~${to} 手造了 ${n} 个` };
+    }
+    /**
+     * **每一段窗口里都至少造了 `min` 个某类兵**（防"开头造一阵、后面饿死"）。
+     *
+     * `every`: [3, 6] = 每 3 手一段，每段至少 `min` 个。这是"没停过"的可数写法，
+     * 也是"一边打一边造经济"唯一的判据——只看总量会被开头那一段刷过去。
+     */
+    case 'recruitedEvery': {
+      const every = c.every ?? 5;
+      const need = c.min ?? 1;
+      const cat = c.category;
+      if (!cat) return { ok: null, got: 'recruitedEvery 必须写 category' };
+      const segs: Array<{ from: number; to: number; n: number }> = [];
+      for (let from = 0; from < c.in; from += every) {
+        const to = Math.min(c.in, from + every);
+        const n = led.ledger.actions.filter(
+          (a) =>
+            a.ok && a.type === 'RECRUIT' && a.who === ME && a.step > from && a.step <= to &&
+            categoryOfType(a.detail.unitType ?? '') === cat,
+        ).length;
+        segs.push({ from, to, n });
+      }
+      const bad = segs.filter((x) => x.n < need);
+      return {
+        ok: bad.length === 0,
+        got: segs.map((x) => `${x.from + 1}~${x.to}:${x.n}`).join(' ') + (bad.length ? `（${bad.length} 段不够 ${need}）` : ''),
+      };
     }
     default:
       return { ok: null, got: `不认识的判据 ${c.kind}` };
