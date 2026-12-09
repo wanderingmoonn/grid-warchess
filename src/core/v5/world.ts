@@ -1,4 +1,4 @@
-import { bridgeSupportedBy, surfaceTerrain } from '../bridges.ts';
+import { surfaceTerrain } from '../bridges.ts';
 /**
  * **v5 的事实层**：只回答"是多少"，不做任何"该不该"。
  *
@@ -64,7 +64,6 @@ import {
 } from '../rules.ts';
 import type { City, GameState, PlayerId, Unit, UnitTypeDef } from '../types.ts';
 import { geometricNeeds, keepClearOf, type Need } from './needs.ts';
-import { v5Env } from './env.ts';
 
 /**
  * **身价 = 相对战力**：对一组参照兵算"打得出多少",取平均。
@@ -96,20 +95,14 @@ import { v5Env } from './env.ts';
  *
  * 为什么还放在服务层：三层同时读它（守城、升级阶梯、采购、分兵额度），它是事实不是投影。
  */
-/* 回退开关：`V5_WORTH=old` 把身价整条链切回旧公式。只为回退对照保留。 */
-/* 调试开关统一走 `v5Env`（`env.ts`）：浏览器里没有 `process`，它内部做了判空，
-   界面读到 `undefined` 就当关着，不影响决策。 */
-const useOld = (): boolean => v5Env('V5_WORTH') === 'old';
-
+/**
+ * **身价**：这个兵种值多少战力（`b1PerCellOfType`）。
+ *
+ * 旧公式（`攻 + 血 + 射程×4`）已删——它分不出强弱（1 代民兵/戈兵/弓手同分 45，
+ * 真打是弓手 3:0:0 全胜）。v5 不复刻一个已知更差的公式。
+ */
 export function unitWorthOfType(s: GameState, typeId: string): number {
-  /* B1 是默认；`V5_WORTH=old` 切回旧公式。 */
-  if (!useOld()) return b1PerCellOfType(s, typeId);
-  const era = utype(s, typeId).era ?? 1;
-  const vals = worthRefs(s, era).map((r) => combatPower(s, typeId, r));
-  if (vals.length === 0) return 0;
-  /* 取**最小**（对最难缠的那个参照能打出多少）。加了集火项之后 min 不再"把远程拖死"
-     （之前那个副作用是因为远程对着自己算没有白打回合），拟合也选了 min。 */
-  return Math.min(...vals);
+  return b1PerCellOfType(s, typeId);
 }
 
 /*
@@ -207,8 +200,8 @@ export function b1PerCellOfType(s: GameState, typeId: string): number {
 /**
  * **提前量：敌人最多提前几手，才值得现在就召回**。
  *
- * 数字是"还来得及"的最小值：`D-3-01` 的敌人 1~2 手后就开打，提前一手动还能在城外接住；
- * 再远（`S-011` 5 手、`S-013` 5~6 手）就不是"来不及"，而是"还没轮到它"——那时候召回
+ * 数字是"还来得及"的最小值：敌人 1~2 手后就开打时，提前一手动还能在城外接住；
+ * 再远（5~6 手）就不是"来不及"，而是"还没轮到它"——那时候召回
  * 等于用眼前的战术动作去赌 5 手后的事，实测两道都丢城。
  */
 const EARLY_LEAD = 3;
@@ -282,27 +275,6 @@ function firingSlots(range: number, n: number, width: number): number {
   return Math.max(0, Math.min(n, cap, rowsUsed * width));
 }
 
-/** 这一代当参照的兵种：最贵 / 最厚 / 射程最远（都按设计数据挑，不做战力排序，所以不会循环） */
-const refsCache = new Map<number, string[]>();
-function worthRefs(s: GameState, era: number): string[] {
-  const hit = refsCache.get(era);
-  if (hit) return hit;
-  const ids = Object.values(s.unitTypes)
-    .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === era)
-    .map((d) => d.id);
-  if (ids.length === 0) return [];
-  const pick = (key: (t: string) => number): string =>
-    [...ids].sort((a, b) => key(b) - key(a) || (a < b ? -1 : 1))[0]!;
-  const out = [
-    ...new Set([
-      pick((t) => utype(s, t).cost ?? 0),
-      pick((t) => utype(s, t).maxHp ?? 0),
-      pick((t) => utype(s, t).range ?? 1),
-    ]),
-  ];
-  refsCache.set(era, out);
-  return out;
-}
 
 /** 某兵种对某参照兵的"每回合伤害"（带护甲/破甲/多段） */
 export function b1TraceRow(s: GameState, type: string, ref: string): {
@@ -650,7 +622,7 @@ export function squadDuel(
      * `focus × 敌人数` 的意思是"全场能站几个人打"，但**`min(我人数, …)` 之后
      * 只要 `focus × 敌人数 ≥ 我人数`，槽位就等于"全员开火"**——集火上限完全失效。
      *
-     * 实测症状（`S-012`）：10 个弩兵打 3 个装甲车，`focus(3)×3 = 27 > 10`，
+     * 典型症状：10 个弩兵打 3 个装甲车，`focus(3)×3 = 27 > 10`，
      * 于是 10 人全开火 → 一轮 `10 × 17 = 170` 伤害 → **1 轮清完 3 个装甲车**。
      * 同配置 3 装甲车打 3 装甲车，也变成"我方剩 2、敌方全灭"（不该一边倒）。
      *
@@ -723,7 +695,7 @@ export function squadDuel(
      *
      * 上面那条"按血量比例结算"修好了取整，但**漏了一件事**：一个目标挨满了就该换下一个。
      *
-     * 实测 `S-012`：10 个弩兵打 3 个装甲车，一轮伤害 `8 × 17 = 136`，
+     * 典型：10 个弩兵打 3 个装甲车，一轮伤害 `8 × 17 = 136`，
      * 而 3 个装甲车总血 **162** → 只打掉 0.84 个 → 还剩 2.16 个 → 下一轮又是 136 伤……
      * **等于"3 个满血目标"永远凑在脸上**，10 个弩兵要 2 轮才结束，于是"剩 4.75 个弩兵"，
      * 比 6 个火枪兵（1 轮清完）还好看——这就是文档 1a 记的那个偏差。
@@ -996,7 +968,7 @@ export interface World {
    *
    * 单独列出来，是因为"敌城"和"敌城的废墟"要办的事完全不同：
    * 前者是打掉，后者是塞钱 + 走进去。混在 `foeCities` 里会让"城血 0"被当成"打完了"——
-   * S-001 就是这么卡的：城打空之后还在 press，继续造兵，把 248 金花光，永远接管不了。
+   * 典型卡法：城打空之后还在 press，继续造兵，把钱花光，永远接管不了。
    */
   ruins: City[];
   /** 接管一座废墟要多少钱（引擎的 `rebuildCost`，纯函数，不拍数） */
@@ -1036,22 +1008,6 @@ export interface World {
   keepClear: number[];
   /** 从某格到某格要走几回合；走不到 = Infinity */
   marchTurns(from: { x: number; y: number }, to: { x: number; y: number }): number;
-  /**
-   * 按**指定的移动力**算几回合（`marchTurns` 固定按我方战斗兵的中位速度）。
-   *
-   * 为什么需要：整队行军的速度**不是中位数，是最慢的那个**——快的必须等慢的，
-   * 慢的不会因为队里有骑兵就变快。C1 第一版用 `marchTurns` 给全队算，队里
-   * 每个人都得同一个数，`Math.max(最慢)` 就是空转。
-   */
-  marchTurnsOf(from: { x: number; y: number }, to: { x: number; y: number }, move: number): number;
-  /**
-   * 从 `p` 出发的**真实回合数距离场**（引擎的 BFS，带缓存）。
-   *
-   * 为什么需要它：`stepToward` 原来按直线距离挑落点，遇到河就全错——
-   * 直线距离说"往东一格更近"，可东边是水，得绕桥（S-005 过河 4→1 就是这么掉的）。
-   * 引擎本来就算得出真实步数，用它挑落点最省事，也不会再和规则脱节。
-   */
-  turnsFrom(p: { x: number; y: number }): Float64Array;
   /* ── 预警───────────────────────────
    *
    * 四件东西，**一处回答**：等时线、`T_def`、预警点、覆盖。
@@ -1096,7 +1052,7 @@ export interface World {
    *
    * 为什么不能用 `turnsFrom`：那是**回合数**（兵一回合走 2 格），一格范围内的
    * 十几格全是同一个值，`stepToward` 的"更近"就分不出大小，选点变成随机
-   * （S-011 实测：全队漂到西北角）。
+   * （典型：全队漂到地图角落）。
    */
   stepsFrom(p: { x: number; y: number }): Float64Array;
   /** 城的角色（同一份缓存） */
@@ -1122,7 +1078,7 @@ export interface World {
    *
    * 走不到 → 说明"必须过桥"，那就得给修桥留钱：实战里桥被打塌、反复重修是常事，
    * 而 以前会把钱在"打得顺"的那几手全变成兵，桥一塌一分钱都拿不出来
-   * （`P-2-03` 实测：900 金在桥通后的 10 手里造了 8 个兵，桥被打掉后修不起）。
+   * （典型：900 金在桥通后的 10 手里造了 8 个兵，桥被打掉后修不起）。
    */
   needsBridge(city: City): boolean;
   /**
@@ -1179,7 +1135,7 @@ export interface World {
    * `developLeft().left` 算的是"**我的兵走到敌城要几手**"，
    * 但它被当成"**我还能发展几手**"用在了升级 / 攒钱 / 威胁判断里。
    *
-   * 实测（`E-2-01`）：`left = 9`（17 步 ÷ 2 速），而当时**敌兵 0、城角色 `home`**。
+   * 典型：`left = 9`（17 步 ÷ 2 速），而当时**敌兵 0、城角色 `home`**。
    * 9 手一点都不紧迫，`eraTarget` 却判"9 手里升级不划算" → 不升级 →
    * 城停在 2 代 → 只能造 1 代经济兵 → 经济永远追不上人（四十五）。
    *
@@ -1226,7 +1182,7 @@ export interface World {
    * > 另一方面就是**在这种紧急情况下产兵格有限，来不及造出足够多的兵**。
    *
    * `squadDuel` 只回答"n 个 X 打 m 个 Y 谁赢"，**不管这 n 个 X 造不造得出来**。
-   * 实测 `S-012`：**一回合最多造 3 个兵**（2×2 的城，4 格里有 1 格被占就走了 3 个）。
+   * 实测：**一回合最多造 3 个兵**（2×2 的城，4 格里有 1 格被占就只剩 3 个）。
    *
    * 所以"10 个弩兵"是个假选项——最快 4 回合才凑齐，那时城已经掉了。
    *
@@ -1317,7 +1273,7 @@ export interface World {
    *
    * ── 为什么不是"每回合挑一个最肥的"（原来 `econPost()` 的写法）──
    *
-   * 那样有三个死穴，S-015 全踩了：
+   * 那样有三个死穴（都在小图上踩过）：
    *   ① **在途不算占格**：候选只排除"此刻有人站着"的格，新兵出生在城里、旧兵还在路上，
    *      于是同一格森林连着 4 手都被判成"空闲且最肥"，连续造出 5 个伐木工；
    *   ② **没排除 `keepClear`**：城圈里那 2 格森林永远不许站、也永远不会被占，
@@ -1355,16 +1311,6 @@ export interface World {
    * **老形状**的通用入口（`dist` / `prev`）。逐步淘汰，新代码用 `reach()`。
    */
   field(sources: number[], opt?: FieldOpt): { dist: Float64Array; prev: Int32Array };
-  /**
-   * 从 `p` 朝 `toward` 走，**横向能并排站几格**（走廊宽度）。
-   *
-   * 一侧一格算起，连续可站（可通行、无敌人）才计数；撞到山/水/敌人就停。
-   * 桥/窄道上是 1，开阔地能到 5~9。
-   *
-   * 为什么要有它：同一个"横向展开"，开阔地是对的，窄道是灾难——
-   * S-005 在桥上试过展开，过河从 4 掉到 0。宽度是地形的事实，不该由打分层猜。
-   */
-  corridorWidth(p: { x: number; y: number }, toward: { x: number; y: number }): number;
 }
 
 /*
@@ -1462,86 +1408,6 @@ interface FieldOpt {
   unit?: UnitTypeDef;
 }
 
-/**
- * ⚠️ **v5 里这个函数已经没有调用者了**（V5-1 第 4 步：全部改走 `fieldOf`）。
- *
- * 留着它是**参照实现**：`scripts/probe-reach-equivalent.ts` 拿它和
- * `core/v5/reach.ts` 对拍。删了就没有参照了。
- *
- * `export` 是为了让对拍脚本能直接 import，不用绕 `buildWorld()`。
- */
-export function distanceField(
-  s: GameState,
-  sources: number[],
-  opt: FieldOpt = {},
-): { dist: Float64Array; prev: Int32Array } {
-  const n = boardOf(s, EARTH).w * boardOf(s, EARTH).h;
-  const dist = new Float64Array(n).fill(Infinity);
-  const prev = new Int32Array(n).fill(-1);
-  const perTurn = Math.max(1, opt.perTurn ?? 1);
-  const costOf = opt.costOf ?? ((): number => 1);
-  const through = opt.through ?? 'none';
-  /* 边代价只有 1 / 2 两种 → 三个桶够用；桶内先进先出，保证 prev 的写入顺序稳定 */
-  const K = 3;
-  const buckets: number[][] = [[], [], []];
-  const head = [0, 0, 0];
-  const maxDist = opt.maxDist ?? Infinity;
-
-  /* 播种：所有起点同时当种子 */
-  for (const src of sources) {
-    if (src < 0 || src >= n) continue;
-    if (Number.isFinite(dist[src])) continue;
-    dist[src] = 0;
-    buckets[0]!.push(src);
-  }
-
-  /* d 就是"当前在处理的距离"，从 0 一路往上扫 */
-  for (let d = 0; ; d++) {
-    let any = false;
-    for (let i = 0; i < K; i++) if (head[i]! < buckets[i]!.length) any = true;
-    if (!any) break;
-    const bi = d % K;
-    const bucket = buckets[bi]!;
-    while (head[bi]! < bucket.length) {
-      const k = bucket[head[bi]++]!;
-      if (dist[k] !== d) continue; /* 过期记录：这一格已被更短的路重写过 */
-      if (d >= maxDist) continue; /* 只算这么远，再往外不扩 */
-      const x = k % boardOf(s, EARTH).w;
-      const y = (k - x) / boardOf(s, EARTH).w;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= boardOf(s, EARTH).w || ny >= boardOf(s, EARTH).h) continue;
-        const nk = ny * boardOf(s, EARTH).w + nx;
-        if (Number.isFinite(dist[nk])) continue;
-        const t = surfaceTerrain(boardOf(s, EARTH).tiles[nk]);
-        if (!t || !passable(t)) continue;
-        /* 波与单位的关系（见 `through`） */
-        if (through !== 'none') {
-          const occ = s.units.find((u) => u.y * boardOf(s, EARTH).w + u.x === nk && !bridgeSupportedBy(boardOf(s, EARTH).tiles[nk], u));
-          if (occ) {
-            const ally = opt.ally ?? s.current;
-            if (occ.owner !== ally) continue; /* 敌人一律挡死 */
-            if (through === 'empty') continue; /* 正着用：只走空格 */
-            /* `units`：自己人可以穿，算一步（他得先让开） */
-          }
-        }
-        const nd = d + costOf(t);
-        if (nd < dist[nk]!) {
-          dist[nk] = nd;
-          prev[nk] = k;
-          buckets[nd % K]!.push(nk);
-        }
-      }
-    }
-  }
-
-  /* 步 → 回合（走不满一回合也算一回合） */
-  if (perTurn !== 1) {
-    for (let i = 0; i < n; i++) if (Number.isFinite(dist[i])) dist[i] = Math.ceil(dist[i]! / perTurn);
-  }
-  return { dist, prev };
-}
 
 /**
  * **v5 内部统一入口**（V5-1 第 4 步）：所有"要一张场"的地方都走它。
@@ -1778,7 +1644,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      *
      * **"被威胁"现在按敌军的回合数判，不再按"离敌城几格"判。**
      * 原来那句写的是"离敌人近、且敌人有兵能到"，但代码只看敌城——
-     * 敌军贴脸、敌城却在十格外的局面会被判成"安全"（S-013：两座城都判 safe，
+     * 敌军贴脸、敌城却在十格外时会被判成"安全"（典型：两座城都判 safe，
      * 于是一个守军都不派，丢城是"没人守"而不是"打输了"）。
      *
      * 阈值 1 = "敌人下一手就能站到城下"。再早不做反应，是因为早一步的判断只能靠猜；
@@ -1804,9 +1670,9 @@ export function buildWorld(s: GameState, me: PlayerId): World {
    *
    * 三条历史结论跟着搬走了，别在原处再写一遍：
    *   · 几何算而不用 `recruitSpawnCells`——那个函数只返回**空着的**落点，
-   *     "占满"这个状态它会返回空数组，于是最需要清人的时候一个关键格都找不到（S-009）；
+   *     "占满"这个状态它会返回空数组，于是最需要清人的时候一个关键格都找不到；
    *   · 挨打时（`foeEta <= 1`）城格可以站（+3 护甲），外圈照旧不许停（出城通道）；
-   *   · 城格 + 外一圈都保（只保城格会让 S-001 从胜变平）。
+   *   · 城格 + 外一圈都保（只保城格会让能赢的局变成平局）。
    */
   const needs = geometricNeeds(s, cities);
   const keepClear = keepClearOf(needs);
@@ -1859,10 +1725,10 @@ export function buildWorld(s: GameState, me: PlayerId): World {
    *     第 k 回合第一次开火  ⟺  ceil((到城步数 − 它的射程) ÷ 它的移动力)，最小 1
    *
    * 为什么不是"先走一轮、下一轮才打"：引擎允许**走完再打**（同一回合移动 + 攻击），
-   * 所以它这一回合就能补上 `move` 步、当回合开火。P-1-03 就是按这个口径手算的
+   * 所以它这一回合就能补上 `move` 步、当回合开火。这题就是按这个口径手算的
    * （戟兵离城 3 格、射程 2、移动 2 → 第 1 回合就砸 15）。
    *
-   * `burst`（一回合多段）必须乘进去——漏了它，装甲车会被当成一半的伤害（P-1-04 踩过）。
+   * `burst`（一回合多段）必须乘进去——漏了它，装甲车会被当成一半的伤害。
    */
   const cityStand = (city: City): CityStand => {
     const tiles = cityTiles(city);
@@ -2159,8 +2025,8 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      *
      * ── 上一版为什么回退 ────────────────────────────
      *
-     * 上一版返回 `r.mine / n`（每个兵摊到"打剩多少"）。`S-012` 上很准，
-     * 但 `E-2-03` 这种**我方明显占优**的局面全面失效：
+     * 上一版返回 `r.mine / n`（每个兵摊到"打剩多少"）。我方势均力敌时很准，
+     * 但**我方明显占优**的局面全面失效：
      *
      *     4000 金、1 代城、敌兵只有 2 个长枪兵
      *     3 手造 12 个兵，打 2 个长枪兵**全部无伤**
@@ -2210,7 +2076,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      * **参照必须是"一个固定的、当前造得起的兵种"，不能是"自己"**。
      *
      * 第一版用 `ref = costOf(unitTypeId)` 起手，于是**每个兵都拿自己当参照 → 恒等于 1**。
-     * `E-2-03` 开局场上没有现役兵，7 个兵种读出来全是 1.000，等于这个函数没做事。
+     * 开局场上没有现役兵时，7 个兵种读出来全是 1.000，等于这个函数没做事。
      *
      * 改成：参照 = **当前城代造得起的、旧身价最高的那个兵种**（和升级比价同一把尺子的口径），
      * 然后所有兵种都跟**同一个参照**比。这样才有可比性。
@@ -2458,7 +2324,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      *
      * 第一版只给我方分了"在场 / 能回"，敌方仍然只按窗口求和——于是出现
      * "来犯 0、在场 0"这种比较，`0 > 0` 不成立，判据反而把一座**暂时没人打**的城
-     * 判成"需要增援"（`T-2-01` 实测：敌人还在 10 手外，第 3 手就被召回守城，
+     * 判成"需要增援"（典型：敌人还在 10 手外，第 3 手就被召回守城，
      * 接管废墟的事被顶掉，五道题一起翻红）。
      *
      * 现在两边都分成 `here`（1 手内能到）和 `coming`（1 手以外、窗口内能到）：
@@ -2501,7 +2367,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     /*
      * **提前看见威胁：判据是"回不来得及"，不是"敌人多近"**。
      *
-     * 只按"门口有没有人"判，就永远等挨了第一下才动（`D-3-01`：敌人从 2~3 手外走过来，
+     * 只按"门口有没有人"判，就永远等挨了第一下才动（典型：敌人从 2~3 手外走过来，
      * 它打到第 9 手才发现城要塌）。
      * 但也不能按"敌人多近"判——那样前线接敌、家里 5~6 手外路过一支敌人也会被算进来。
      *
@@ -2512,7 +2378,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      * 另加两个地板，都是实测出来的：
      *   · 门口已经有人（`foe.here > 0`）→ 走老口径，别抢"当下该不该打"的判断；
      *   · 城里已经有守军（`onSiteWorth > 0`）→ 提前把外面前锋拽回来是拿战术动作换安全感
-     *     （`X-2-01` 实测：把自己那一步"合击"顶掉了）。
+     *     （典型：把自己那一步"合击"顶掉了）。
      */
     const etas = myCombat
       .filter((u) => !skip?.has(u.id))
@@ -2524,7 +2390,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      *
      * `earliestEta >= firstAt` 只回答"谁先到"，回答不了"它到得了吗"：
      * 敌人正被我方围在城外的空地上打，它根本没有余力走过去拆城，
-     * 这时候把围攻的人拽回城，等于**拿一次合击换一份安全感**（`X-2-01` 就是这么翻红的：
+     * 这时候把围攻的人拽回城，等于**拿一次合击换一份安全感**（典型：
      * 那一手"补一刀就收"被提前召回顶掉）。
      *
      * 判据是几何的、能数的：离城最近的那个敌人，身边一格内有没有我的人。
@@ -2540,7 +2406,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
      * **敌人得落在这个窗口里**才算"马上要开打"。
      *
      * `firstAt` 是"第几手开始挨打"，可以远在窗口之外（那说明这座城市眼下根本没有
-     * 威胁，只是迟早会被路过）。不设这道闸，`S-011`/`S-013` 那种"敌人 5~6 手外"的
+     * 威胁，只是迟早会被路过）。不设这道闸，"敌人 5~6 手外"的
      * 开局就会被判成"来不及"，全军提前回城（这两道实测翻红）。
      */
     const soon =
@@ -2756,7 +2622,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
    * **能同时打到这座城的格数**（W3 上限）：到任一城格的步数 ≤ 我方射程、能站人、不是城格。
    *
    * 为什么要它：一批送多少人，除了"送得到多少"（到货率 × 期限），还受"站得开几个"限制。
-   * 40 步的大图上把 28 个人编成一批，多出来的只是排队——S-002 实测过"送 25 个只有 6 个能展开"。
+   * 40 步的大图上把 28 个人编成一批，多出来的只是排队——实测"送 25 个只有 6 个能展开"。
    */
   const seatCache = new Map<string, number>();
   const siegeSeats = (city: City): number => {
@@ -2980,14 +2846,6 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     foeCombat,
     needs,
     keepClear: [...new Set(keepClear)],
-    /*
-     * `turnsFrom` 保持**中位移动力**口径（`move`）：它是"这一带离我多远"的
-     * 粗糙刻度，读者是预警点和覆盖圈，不需要按兵区分。
-     * 按兵区分的是 `marchTurns(u, city)`。
-     */
-    turnsFrom(p) {
-      return marchFrom(p, move);
-    },
     stepsFrom(p) {
       return stepFrom(p);
     },
@@ -3028,12 +2886,6 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       }
       return best;
     },
-    marchTurnsOf(from, to, move) {
-      if (from.x === to.x && from.y === to.y) return 0;
-      const steps = stepFrom(from)[idxOn(s, EARTH, to.x, to.y)] ?? Infinity;
-      if (!Number.isFinite(steps)) return Infinity;
-      return Math.ceil(steps / Math.max(1, move));
-    },
     foeEta(p) {
       return foeEtaAt(p);
     },
@@ -3062,29 +2914,6 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     contacts(ids, city) {
       const split = contactSplit(ids, city);
       return [...split.front, ...split.engaged];
-    },
-    corridorWidth(p, toward) {
-      const dx = Math.sign(toward.x - p.x);
-      const dy = Math.sign(toward.y - p.y);
-      /* 法向：把"朝目标"的向量转 90° */
-      const nx = -dy;
-      const ny = dx;
-      if (nx === 0 && ny === 0) return 1;
-      const walkable = (x: number, y: number): boolean => {
-        if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) return false;
-        const t = surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]);
-        if (!t || !passable(t)) return false;
-        const occ = s.units.find((u) => u.x === x && u.y === y && !bridgeSupportedBy(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x], u));
-        return !occ || occ.owner === me;
-      };
-      let w = 1;
-      for (const sgn of [1, -1] as const) {
-        for (let i = 1; i <= 4; i++) {
-          if (!walkable(p.x + nx * sgn * i, p.y + ny * sgn * i)) break;
-          w += 1;
-        }
-      }
-      return w;
     },
     /*
      * 废墟：只在**看得见**的城里找（`s` 已经是玩家视角裁过的 state）。
@@ -3128,7 +2957,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
       const keep = new Set(keepClear);
       /*
        * 桥口的八邻域也排除（沿用 `bestYieldStep` 的口径）：过道边上也是过道。
-       * 只对**桥**成立——城格那一圈不能一起排掉（S-015 那两格可用的森林贴着城墙，
+       * 只对**桥**成立——城格那一圈不能一起排掉（那两格可用的森林贴着城墙，
        * 一刀切会把它们也排掉，三个伐木工又只能站平原产 3）。
        */
       const nearBridge = new Set<number>();
@@ -3194,7 +3023,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
            * **自家经济兵站着的格，仍然算候选。**
            *
            * 全排除会出事：兵一站上自己的岗，那格就从表里消失 → 配对整体错位 →
-           * 下一手它被判"没岗"、别人被顶到远处，来回挪（实测 S-015：两个伐木工
+           * 下一手它被判"没岗"、别人被顶到远处，来回挪（实测：两个伐木工
            * 在 (4,6)/(4,7) 之间每手互换）。
            * 敌人和平民以外的自家单位（战斗兵）仍然排除——那种格是真的站不上。
            */
