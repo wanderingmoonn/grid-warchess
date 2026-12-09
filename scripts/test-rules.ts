@@ -20806,6 +20806,44 @@ test('每座城在建局时都写死 originOwner（防止以后新增建城路�
   }
 });
 
+test('「追」的两条困难要求：信使后撤两格 / 护卫戟兵回来', () => {
+  /*
+   * 2026-12-09 用户定：
+   *   · 「金蝉脱壳」——敌方信使初始位置向右两格（追击距离更长）；
+   *   · 「鞍前马后」——普通模式删掉的信使护卫（两个戟兵）加回来。
+   *
+   * 两条都只动敌方（`shiftEnemyUnits` / `extraEnemyUnits` 只看非玩家席位）。
+   */
+  const level = levelById('level:main-ch3-chase')!;
+  const fugitiveOf = (st: typeof normal) => st.units.filter((u) => u.owner === 'B' && u.type === 'fugitive');
+  const guardsOf = (st: typeof normal) =>
+    st.units.filter((u) => u.owner === 'B' && u.type === 'halberdier' && u.y !== 3 && u.y !== 15);
+
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 71);
+  assert.equal(fugitiveOf(normal).length, 1, '一个信使');
+  assert.equal(fugitiveOf(normal)[0]!.x, 16, '普通模式信使在 x=16');
+  assert.equal(guardsOf(normal).length, 0, '普通模式没有信使护卫');
+
+  const slip = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['chase-slip'] }, 71);
+  assert.equal(fugitiveOf(slip)[0]!.x, 18, '金蝉脱壳：信使后撤两格到 x=18');
+
+  const guard = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['chase-guard'] }, 71);
+  const gs = guardsOf(guard);
+  assert.equal(gs.length, 2, '鞍前马后：两个护卫回来');
+  assert.deepEqual(
+    gs.map((u) => [u.x, u.y]).sort(),
+    [[16, 10], [16, 8]],
+    '回到原来那两个位置',
+  );
+  assert.ok(gs.every((u) => u.custom?.unitAiProfile === 'core:chaser'), '护卫仍挂原来的单兵 AI');
+
+  const titles = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('金蝉脱壳'), '应该有一条「金蝉脱壳」');
+  assert.ok(titles.includes('鞍前马后'), '应该有一条「鞍前马后」');
+  assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
+  assert.ok(!titles.includes('速战速决'), '「速战速决」已经被替换掉了');
+});
+
 test('「铁索横江」：普通 1 艘开局炮艇 + 升级 2 艘；勾上之后 3 艘 + 升级 4 艘', () => {
   /*
    * 2026-12-09 用户定：两张嘴普通模式只留中间那艘，另外两艘挪进「铁索横江」；

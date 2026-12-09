@@ -58,7 +58,22 @@ export interface LevelChallengeModifier {
    * 走的是和 `deploy` 一样的落位判定：站不住会跳过并写战报。
    * 兵种可以引用户外/关卡自定义兵种（关卡 `units` 里定义的）。
    */
-  extraEnemyUnits?: Array<{ type: string; x: number; y: number }>;
+  extraEnemyUnits?: Array<{
+    type: string;
+    x: number;
+    y: number;
+    /** 单兵 AI（和 `deploy` 里那两个字段同义） */
+    aiProfile?: string;
+    aiAutonomy?: number;
+  }>;
+  /**
+   * 开局把**敌方某种兵整体挪一段**（2026-12-09）。
+   *
+   * 用来写"敌方信使初始距离更远"这类要求：不改 `deploy` 里的原坐标，
+   * 只在勾选困难时把场上的兵往一个方向推。落点站不住就**保留原位**并写战报，
+   * 不会把人塞进水里或者塞到别人身上。
+   */
+  shiftEnemyUnits?: Array<{ type: string; dx?: number; dy?: number }>;
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -495,12 +510,35 @@ export function validateLevelChallenges(
         ...(Array.isArray(m.extraEnemyUnits)
           ? {
               extraEnemyUnits: (m.extraEnemyUnits as unknown[])
-                .filter((r): r is { type: string; x: number; y: number } => {
+                .filter((r): r is {
+                  type: string; x: number; y: number; aiProfile?: string; aiAutonomy?: number;
+                } => {
                   const o = r as { type?: unknown; x?: unknown; y?: unknown } | null;
                   return !!o && typeof o.type === 'string' && o.type.length > 0
                     && typeof o.x === 'number' && typeof o.y === 'number';
                 })
-                .map((r) => ({ type: r.type, x: Math.round(r.x), y: Math.round(r.y) })),
+                .map((r) => ({
+                  type: r.type,
+                  x: Math.round(r.x),
+                  y: Math.round(r.y),
+                  ...(typeof r.aiProfile === 'string' && r.aiProfile ? { aiProfile: r.aiProfile } : {}),
+                  ...(typeof r.aiAutonomy === 'number' ? { aiAutonomy: r.aiAutonomy } : {}),
+                })),
+            }
+          : {}),
+        ...(Array.isArray(m.shiftEnemyUnits)
+          ? {
+              shiftEnemyUnits: (m.shiftEnemyUnits as unknown[])
+                .filter((r): r is { type: string; dx?: number; dy?: number } => {
+                  const o = r as { type?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0;
+                })
+                .map((r) => ({
+                  type: r.type,
+                  ...(typeof r.dx === 'number' ? { dx: Math.round(r.dx) } : {}),
+                  ...(typeof r.dy === 'number' ? { dy: Math.round(r.dy) } : {}),
+                }))
+                .filter((r) => (r.dx ?? 0) !== 0 || (r.dy ?? 0) !== 0),
             }
           : {}),
         ...(Array.isArray(m.removePlayerUnits)

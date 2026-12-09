@@ -1373,7 +1373,37 @@ export function createMatch(
             kills: 0,
             moved: false,
             acted: false,
+            /* 和 `deploy` 同一个 `custom` 口袋：unit-ai.ts 的 unitAiOf 读它 */
+            ...(e.aiProfile
+              ? { custom: { unitAiProfile: e.aiProfile, unitAiAutonomy: e.aiAutonomy } }
+              : {}),
           });
+        }
+      }
+    }
+    /*
+     * `shiftEnemyUnits`：把敌方某种兵整体挪一段（"敌方信使跑得更远"这类）。
+     *
+     * 放在额外敌军之后：先把护卫摆好，再整体推——顺序反了的话，
+     * 推过去的落点可能正好压上刚补的那个兵。
+     * 落点站不住就保留原位并写战报，宁可"没加成"也不要塞进水里。
+     */
+    for (const c of activeChallenges) {
+      for (const sh of c.modifier?.shiftEnemyUnits ?? []) {
+        for (const u of state.units) {
+          if (u.type !== sh.type || isPlayerSeatInChallenge(state, u.owner)) continue;
+          const nx = u.x + (sh.dx ?? 0);
+          const ny = u.y + (sh.dy ?? 0);
+          if (!canStandAt(state, nx, ny, u.type, { moving: u })) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：${state.unitTypes[u.type]?.name ?? sh.type} 挪不到 (${nx}, ${ny})，保持原位`,
+            });
+            continue;
+          }
+          u.x = nx;
+          u.y = ny;
         }
       }
     }
