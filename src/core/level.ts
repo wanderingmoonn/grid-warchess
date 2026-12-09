@@ -205,7 +205,15 @@ export type LevelWhenLeaf =
    */
   | { kind: 'cityHp'; seat: PlayerId; op?: TurnOp; value: number }
   /** 这一席手上的金币。`op` 默认 `>=` */
-  | { kind: 'gold'; seat: PlayerId; op?: TurnOp; value: number };
+  | { kind: 'gold'; seat: PlayerId; op?: TurnOp; value: number }
+  /**
+   * 这一局勾选了某条**困难要求**（2026-12-09）。
+   *
+   * 用来把"只有困难模式才出现的东西"写进关卡：比如「断桥」的臼炮增援，
+   * 普通模式不该来，勾了「砲石飞空」才刷。普通对局里 `levelChallenges` 为空，
+   * 这条条件恒为 false——不会影响任何没勾困难的对局。
+   */
+  | { kind: 'challenge'; id: string };
 
 /**
  * 事件条件：叶子，或者一棵组合树。
@@ -3949,6 +3957,15 @@ function normalizeWhen(
     const out = { kind, seat, value } as { kind: typeof kind; seat: PlayerId; value: number; op?: TurnOp };
     if (rawOp !== '>=') out.op = rawOp as TurnOp;
     return out;
+  }
+
+  if (kind === 'challenge') {
+    const ref = typeof w.id === 'string' ? w.id.trim() : '';
+    if (!ref) {
+      errors.push(`事件「${id}」的「困难要求」条件没写 id`);
+      return undefined;
+    }
+    return { kind: 'challenge', id: ref };
   }
 
   if (kind === 'fired') {

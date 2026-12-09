@@ -26,6 +26,7 @@ import {
   activeChallengesOf,
   applyChallengeUnitBuff,
   challengeEnemyBuffs,
+  challengeUnitRemovals,
   challengePlayerLimits,
   isPlayerSeatInChallenge,
 } from './level-challenges.ts';
@@ -1275,6 +1276,30 @@ export function createMatch(
         }
       } else if (enemyBuffs.goldBonus > 0 && state.cities.some((c) => c.owner === p && !c.ruined)) {
         state.players[p].gold += enemyBuffs.goldBonus;
+      }
+    }
+    /*
+     * 「兵微将寡」这类要求：**从玩家手里抽掉开局兵**（2026-12-09）。
+     *
+     * 只动玩家席位；从后往前抽，等于"部署列表里排在后面的先走"。
+     * 抽掉的写一句战报——玩家少了一个兵，得知道是困难要求拿走的，
+     * 而不是以为自己看错了。
+     */
+    for (const { type: goneType, count } of challengeUnitRemovals(state)) {
+      let left = count;
+      for (let i = state.units.length - 1; i >= 0 && left > 0; i -= 1) {
+        const u = state.units[i]!;
+        if (u.type !== goneType || !isPlayerSeatInChallenge(state, u.owner)) continue;
+        state.units.splice(i, 1);
+        left -= 1;
+      }
+      if (left < count) {
+        const name = state.unitTypes[goneType]?.name ?? goneType;
+        state.log.push({
+          turn: 1,
+          player: firstSeat,
+          text: `困难要求：开局少一名${name}`,
+        });
       }
     }
     for (const u of state.units) applyChallengeUnitBuff(state, u);

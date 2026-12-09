@@ -330,6 +330,38 @@ export const mainCh3HoldBridge: LevelDef = {
    * 别直接写 N——那是老坑（2b 也踩过，18 手只够敌人 9 个回合，躺赢）。
    */
   goals: [{ kind: 'survive', seat: 'A', untilTurn: 30 }],
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   * 普通模式**不再有臼炮增援**：四门炮（第 10 手 (0,7)、第 12 手 (8,13)+(0,8)、
+   * 第 12 手 (0,6)）全部挪进「砲石飞空」这一条。
+   * 另外两星沿用自动兜底给守城关的那两条（城池不失 / 精兵少损）。
+   *
+   * 为什么把炮整个摘掉而不是削弱：用户原话是"删去所有敌方臼炮增援的出现"。
+   * 炮是这一关"守桥 vs 拆桥"这条选择题的压力来源；普通模式先让玩家
+   * 在没有炮的情况下把桥守住，困难模式再把炮放回来——那时玩家已经
+   * 知道桥该怎么用了。
+   */
+  challenges: [
+    {
+      id: 'hold-wall',
+      title: '城池不失',
+      desc: '守住全部我方城池，全程没有城池沦陷',
+      check: { kind: 'noCityLost' },
+    },
+    {
+      id: 'hold-losses',
+      title: '精兵少损',
+      desc: '通关时我方阵亡单位不超过 2 个',
+      check: { kind: 'maxLosses', max: 2 },
+    },
+    {
+      id: 'hold-mortar',
+      title: '砲石飞空',
+      desc: '敌方的臼炮增援照常出现（普通模式没有炮）',
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   events: [
     {
       id: 'intro',
@@ -428,7 +460,7 @@ export const mainCh3HoldBridge: LevelDef = {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'mortar', x: 0, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            /* 臼炮挪到下面的 `wave-3-mortar`，只在「砲石飞空」里出现 */
             { type: 'halberdier', x: 1, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
             { type: 'halberdier', x: 1, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
@@ -500,8 +532,7 @@ export const mainCh3HoldBridge: LevelDef = {
              * 南边缘 (8,13) 到河岸只有 3 格，走两三手就到了——
              * 压力来得快，玩家也来得及反应（我方火枪射程 4 能覆盖河岸）。
              */
-            { type: 'mortar', x: 8, y: 13, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
-            { type: 'mortar', x: 0, y: 8, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            /* 两门臼炮挪到 `wave-early-mortar`，只在「砲石飞空」里出现 */
             { type: 'halberdier', x: 1, y: 6, aiProfile: 'core:chaser', aiAutonomy: 1 },
             { type: 'halberdier', x: 1, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
@@ -527,7 +558,7 @@ export const mainCh3HoldBridge: LevelDef = {
           kind: 'spawn',
           owner: 'B',
           units: [
-            { type: 'mortar', x: 0, y: 6, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+            /* 臼炮挪到 `wave-4-mortar`，只在「砲石飞空」里出现 */
             { type: 'musketeer', x: 1, y: 9, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
             { type: 'hussar', x: 1, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
           ],
@@ -552,6 +583,52 @@ export const mainCh3HoldBridge: LevelDef = {
      * 而"城被占领"是玩家/敌人**走进废墟重建**时自然发生的，不需要事件。
      * 加了那条事件反而把"城垮了还能反打"这个正当玩法掐死了。
      */
+    /*
+     * ── 臼炮增援：只在「砲石飞空」勾上时出现 ────────────────────────
+     *
+     * 三波炮和它们各自的刷兵波**同一手**出场，位置、兵种、AI 都不变——
+     * 只是多了一道 `challenge` 条件。普通模式（没勾困难）这三条恒不成立，
+     * 于是"炮"从这一关正常流程里彻底消失。
+     *
+     * 拆成独立事件而不是给原波次加条件，是因为炮的护送兵（戟兵/火枪/骠骑）
+     * 普通模式**还要来**：只摘炮，不摘整波。
+     */
+    {
+      id: 'wave-3-mortar',
+      when: { all: [{ kind: 'turn', at: 10, op: '>=' }, { kind: 'challenge', id: 'hold-mortar' }] },
+      do: [
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [{ type: 'mortar', x: 0, y: 7, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 }],
+        },
+      ],
+    },
+    {
+      id: 'wave-early-mortar',
+      when: { all: [{ kind: 'turn', at: 12, op: '>=' }, { kind: 'challenge', id: 'hold-mortar' }] },
+      do: [
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+            { type: 'mortar', x: 8, y: 13, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
+            { type: 'mortar', x: 0, y: 8, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'wave-4-mortar',
+      when: { all: [{ kind: 'turn', at: 12, op: '>=' }, { kind: 'challenge', id: 'hold-mortar' }] },
+      do: [
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [{ type: 'mortar', x: 0, y: 6, aiProfile: 'core:kiter-sniper', aiAutonomy: 1 }],
+        },
+      ],
+    },
     /* 撑到第 14 次行动，事件判赢（`survive` 那个 goal 也会自己判，这里是让剧情收个尾） */
     {
       id: 'held',

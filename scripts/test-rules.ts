@@ -20641,6 +20641,58 @@ test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有
   assert.equal(s.players.F!.name, '青方');
 });
 
+test('困难要求「兵微将寡」：普通三个弓手，勾上之后抽掉一个', () => {
+  /*
+   * 2026-12-09 用户要求：给「别硬拼」普通模式多一个己方弓手；困难项
+   * 「重甲冲锋」改成「兵微将寡」——把多给的那个弓手收回去。
+   */
+  const level = levelById('level:main-counter')!;
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 7);
+  const archers = (s: typeof normal) => s.units.filter((u) => u.owner === 'A' && u.type === 'archer').length;
+  assert.equal(archers(normal), 3, '普通模式应该有 3 个弓手');
+
+  const thin = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['counter-thin'] }, 7);
+  assert.equal(archers(thin), 2, '勾了「兵微将寡」之后只剩 2 个');
+  assert.ok(
+    thin.log.some((l) => l.text.includes('开局少一名')),
+    '战报里要说一句少了个兵，玩家才不会以为是自己看错了',
+  );
+
+  // 旧的那条（重甲冲锋）不该再出现在选项里
+  const ids = (level.challenges ?? []).map((c) => c.id);
+  assert.ok(!ids.includes('counter-heavy'), '「重甲冲锋」已经被替换掉了');
+  assert.ok(ids.includes('counter-thin'), '应该有一条「兵微将寡」');
+});
+
+test('困难要求「砲石飞空」：臼炮增援普通模式不来，勾上才来', () => {
+  /*
+   * 2026-12-09 用户要求：「断桥」普通模式删去所有敌方臼炮增援，改成一个困难项。
+   *
+   * 四门炮分别在第 10（1 门）/ 12（2 门）/ 12（1 门）手跟着刷兵波出场。
+   * 这条跑满 12 手，数**敌方**场上的臼炮：普通模式 0 门（敌开局没有炮，
+   * 我方的拆桥炮不算），勾上「砲石飞空」之后 4 门。
+   */
+  const level = levelById('level:main-ch3-hold-bridge')!;
+  const runTo12 = (withChallenge: boolean) => {
+    let s = createMatch(
+      { ...DEFAULT_CONFIG, level, ...(withChallenge ? { levelChallenges: ['hold-mortar'] } : {}) },
+      21,
+    );
+    for (let i = 0; i < 40 && !s.winner && s.turn < 13; i += 1) {
+      const r = applyAction(s, { type: 'END_TURN' });
+      if (!r.ok) break;
+      s = r.state;
+    }
+    return s.units.filter((u) => u.owner === 'B' && u.type === 'mortar').length;
+  };
+
+  assert.equal(runTo12(false), 0, '普通模式：敌方一门炮都不来（增援全被摘掉）');
+  assert.equal(runTo12(true), 4, '勾上「砲石飞空」：1 + 2 + 1，共四门增援');
+
+  const ids = (level.challenges ?? []).map((c) => c.id);
+  assert.ok(ids.includes('hold-mortar'), '应该有一条「砲石飞空」');
+});
+
 test('每座城在建局时都写死 originOwner（防止以后新增建城路径漏掉）', () => {
   /*
    * `originOwner` 是"原本是谁的"唯一可靠来源。它必须在**建城那一刻**写下来：

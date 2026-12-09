@@ -35,6 +35,14 @@ export interface LevelChallengeModifier {
   forceFog?: boolean;
   /** 禁止玩家额外生产指定兵种 id */
   banUnits?: string[];
+  /**
+   * 开局**从玩家手里拿掉**若干单位（2026-12-09）。
+   *
+   * 用来表达"兵微将寡"这类要求：普通模式多给一个兵，选上这条就抽掉它。
+   * 只动玩家席位（`isPlayerSeatInChallenge`），敌方部署不受影响；
+   * 按兵种计数，从后往前抽（部署列表里排在后面的先走）。
+   */
+  removePlayerUnits?: Array<{ type: string; count?: number }>;
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -257,6 +265,24 @@ export function challengePlayerLimits(state: GameState): {
   return { goldPct, forbidUpgrade, forceFog, banUnits: [...banned] };
 }
 
+/** 汇总当前激活挑战要"拿掉"的玩家单位（按兵种累加，同兵种取最大值） */
+export function challengeUnitRemovals(state: GameState): Array<{ type: string; count: number }> {
+  if (!state.config.levelChallenges?.length) return [];
+  const want = new Map<string, number>();
+  for (const c of activeChallengesOf(state)) {
+    for (const r of c.modifier?.removePlayerUnits ?? []) {
+      if (!r.type) continue;
+      want.set(r.type, Math.max(want.get(r.type) ?? 0, Math.max(1, r.count ?? 1)));
+    }
+  }
+  return [...want].map(([type, count]) => ({ type, count }));
+}
+
+/** 这一局有没有勾选某条困难要求（事件条件 `challenge` 用） */
+export function isChallengeActive(state: GameState, id: string): boolean {
+  return state.config.levelChallenges?.includes(id) === true;
+}
+
 /** 某席位当前是否因困难挑战而被禁止升级时代 */
 export function isChallengeUpgradeForbidden(state: GameState, seat: PlayerId): boolean {
   if (!state.config.levelChallenges?.length) return false;
@@ -435,6 +461,19 @@ export function validateLevelChallenges(
         ...(m.forbidUpgrade === true ? { forbidUpgrade: true } : {}),
         ...(m.forceFog === true ? { forceFog: true } : {}),
         ...(Array.isArray(m.banUnits) ? { banUnits: m.banUnits.filter((x): x is string => typeof x === 'string') } : {}),
+        ...(Array.isArray(m.removePlayerUnits)
+          ? {
+              removePlayerUnits: (m.removePlayerUnits as unknown[])
+                .filter((r): r is { type: string; count?: number } => {
+                  const o = r as { type?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0;
+                })
+                .map((r) => ({
+                  type: r.type,
+                  ...(typeof r.count === 'number' && Number.isFinite(r.count) ? { count: Math.max(1, Math.round(r.count)) } : {}),
+                })),
+            }
+          : {}),
       };
     }
     if (o.check && typeof o.check === 'object') {

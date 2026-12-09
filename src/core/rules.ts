@@ -5637,6 +5637,10 @@ function eventMatches(
     return cmpNum(n, when.op, when.times);
   }
 
+  /* 困难要求是否勾选：普通对局没有 `levelChallenges`，恒为 false */
+  if (when.kind === 'challenge') {
+    return cur.config.levelChallenges?.includes(when.id) === true;
+  }
   if (when.kind === 'turn') {
     /*
      * 用 `>=` 而不是 `===`。
