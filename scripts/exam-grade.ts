@@ -168,6 +168,17 @@ let foeAi: AiFn | null = null;
 async function loadAi(kind: string, who: string): Promise<AiFn | null> {
   if (kind === 'none') return null;
   if (kind === 'v3') return ((await import('../src/core/ai-v3.ts')) as { aiNextAction: AiFn }).aiNextAction;
+  /*
+   * `v1` = **冻结的基线快照**，不是 `src/core/ai.ts` 的当前版。
+   *
+   * 为什么必须冻结：题库的护栏之一是"v1 绿而 v4 红 = 退步"。
+   * 如果 `v1` 跟着 `src/core/ai.ts` 走，那这条护栏每改一次 v1 就换一次参照物，
+   * 历史结论全部作废。
+   *
+   * ⚠️ 2026-12-09（V5-0b）：这份快照**文件内容**换成了 `cf4eac08` 那一版的拷贝
+   * （旧内容引用了已删的 `SKILL_AI_HINTS`，整个加载就崩）。文件名刻意保留，
+   * 因为全仓 15 个脚本按这个名字引用它。详见该文件头部注释。
+   */
   if (kind === 'v1') return ((await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href)) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'auto') return ((await import('../src/core/ai.ts')) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'v4') return ((await import('../src/core/v4/ai-v4.ts')) as { aiNextAction: AiFn }).aiNextAction;
