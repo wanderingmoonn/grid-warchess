@@ -979,6 +979,38 @@ export function createMatch(
   };
 
   migrateBridges(state);
+  /*
+   * ── 关卡目标"盯住哪座城"在建局时定死（2026-12-09）────────────────
+   *
+   * `which: 'strongest'` 指的是**开局时**最强的那座。如果每帧重算，
+   * 玩家占领它之后一升级，它就又成了"最强"——目标换成自己刚占的城，
+   * 直接判赢（3-3「两张嘴」占领森岭后升级就踩了这个）。
+   *
+   * 只处理 `takeCity` 且写了 `which` 的；其余目标跟"某座城"无关。
+   */
+  {
+    const goals = state.config.level?.goals ?? [];
+    const pinned: Record<string, string> = {};
+    goals.forEach((g, i) => {
+      if (g.kind !== 'takeCity') return;
+      if (g.which !== 'strongest' && g.which !== 'weakest') return;
+      const targets = g.target ? [g.target] : seats.filter((p) => p !== g.seat);
+      const pool = state.cities.filter((c) => {
+        const who = c.originOwner ?? c.formerOwner ?? c.owner;
+        return who !== null && who !== undefined && targets.includes(who);
+      });
+      if (pool.length === 0) return;
+      const era = g.which === 'strongest'
+        ? Math.max(...pool.map((c) => c.era))
+        : Math.min(...pool.map((c) => c.era));
+      const pick = pool.filter((c) => c.era === era)[0];
+      if (pick) pinned[`goal:${i}`] = pick.id;
+    });
+    if (Object.keys(pinned).length > 0) {
+      state.levelState ??= { fired: [] };
+      state.levelState.watchedCities = { ...(state.levelState.watchedCities ?? {}), ...pinned };
+    }
+  }
 
   /*
    * 关卡点名的开局兵（`LevelDef.deploy`）。

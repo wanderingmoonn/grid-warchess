@@ -4417,6 +4417,33 @@ function fireKilled(s: GameState, victim: Unit, killer: Unit | undefined): void 
  * 只回答"谁赢"，不回答"谁输"——失败照旧走原来的出局判定（城丢光、没兵又造不起）。
  * 这是批次 4 敢动这块地基的原因：**只加"提前宣布赢"，不改任何原有判定**。
  */
+/**
+ * 这个目标"盯住"的那座城（建局快照）。
+ *
+ * 键是目标在 `level.goals` 里的下标——目标对象本身在每次 `checkWinner` 里
+ * 都是同一份（`config.level.goals`），所以下标是稳定的。
+ */
+function watchedCityOf(s: GameState, goal: import('./level.ts').LevelGoal): City | undefined {
+  const goals = s.config.level?.goals;
+  if (!goals) return undefined;
+  const i = goals.indexOf(goal);
+  if (i < 0) return undefined;
+  const id = s.levelState?.watchedCities?.[`goal:${i}`];
+  return id ? s.cities.find((c) => c.id === id) : undefined;
+}
+
+/** 没有快照时的兜底：按 `which` 当场挑一座（同级取先列出的那座，结果稳定） */
+function pickByWhich(
+  pool: City[],
+  goal: Extract<import('./level.ts').LevelGoal, { kind: 'takeCity' }>,
+): City[] {
+  if (goal.which !== 'strongest' && goal.which !== 'weakest') return pool;
+  const era = goal.which === 'strongest'
+    ? Math.max(...pool.map((c) => c.era))
+    : Math.min(...pool.map((c) => c.era));
+  return pool.filter((c) => c.era === era).slice(0, 1);
+}
+
 function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
   if (goal.kind === 'survive') {
     // 还没到点
@@ -4506,17 +4533,15 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
        * 判据：**盯住的那座城现在归 `goal.seat`**（`ruined` 的废墟不算——
        * 废墟要花钱重建才算真正占领，那一步必须走）。
        *
-       * "盯住哪座"在 `theirCities` 里按 `which` 挑；因为 `theirCities` 按
-       * `originOwner` 认（永不清除），占领之后那座城仍然在候选里，
-       * 不会像以前那样换成"另一座还活着的城"（2026-12-09 修，3-3 两张嘴）。
+       * "盯住哪座"取**建局时的快照**（`levelState.watchedCities`）。
+       * 不能每帧按 `which` 重算：玩家占领那座城之后再一升级，它就成了
+       * "最强的那座"，目标当场换成自己刚占下的城，立刻判赢
+       * （3-3「两张嘴」占领森岭后升级，就是这么赢的）。
+       *
+       * 没有快照时（老存档 / 非关卡对局）回退到当场挑一次。
        */
-      let watched = theirCities;
-      if (goal.which === 'strongest' || goal.which === 'weakest') {
-        const era = goal.which === 'strongest'
-          ? Math.max(...theirCities.map((c) => c.era))
-          : Math.min(...theirCities.map((c) => c.era));
-        watched = theirCities.filter((c) => c.era === era).slice(0, 1);
-      }
+      const pinned = watchedCityOf(s, goal);
+      const watched = pinned ? [pinned] : pickByWhich(theirCities, goal);
       const captured = watched.some((c) => c.owner === goal.seat && !c.ruined);
       return captured && goal.seat ? goal.seat : null;
     }
@@ -4541,14 +4566,12 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
      * 正确做法：`which` 定义的是"**盯住哪一座**"，是**固定的**，
      * 打掉之后它就没了 —— 那才叫赢。所以在全集里挑好，再看它还在不在。
      */
-    let watched = held;
-    if (goal.which === 'strongest' || goal.which === 'weakest') {
-      const pick = goal.which === 'strongest'
-        ? Math.max(...theirCities.map((c) => c.era))
-        : Math.min(...theirCities.map((c) => c.era));
-      /* 同级只取第一座：`filter` 保留原顺序，结果稳定 */
-      watched = theirCities.filter((c) => c.era === pick).slice(0, 1);
-    }
+    /*
+     * 盯住的那座城：优先建局快照，没有就当场挑一次（老存档 / 非关卡对局）。
+     * 快照的理由和上面 `capture` 那段一样——`"最强"是开局的事实，不是每帧的事实`。
+     */
+    const pinnedNow = watchedCityOf(s, goal);
+    const watched = pinnedNow ? [pinnedNow] : pickByWhich(held.length > 0 ? held : theirCities, goal);
     /*
      * 挑出错现在这座之后，看它还在不在。
      *

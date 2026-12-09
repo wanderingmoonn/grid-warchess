@@ -20806,6 +20806,47 @@ test('每座城在建局时都写死 originOwner（防止以后新增建城路�
   }
 });
 
+test('takeCity(strongest) 盯的是**开局**最强那座：占了它再升级也不能把目标换过去', () => {
+  /*
+   * 2026-12-09 用户报：3-3「两张嘴」占领森林那座（时代 2）就会获胜。
+   *
+   * 根因不是"哪座城"，而是"目标每帧重算"：`which: 'strongest'` 原来每次
+   * 判定都按当前 `era` 挑一遍。玩家占领森岭后把它升到时代 4，它就成了
+   * "最强的那座"——目标当场换成自己刚占下的城，立刻结算胜利。
+   *
+   * 修法：建局那一刻把目标城钉进 `levelState.watchedCities`，之后只认它。
+   */
+  const level = levelById('level:main-ch3-two-cities')!;
+  const s0 = createMatch({ ...DEFAULT_CONFIG, level }, 11);
+  const north = s0.cities.find((c) => c.originOwner === 'B' && c.era === 3)!;
+  const forest = s0.cities.find((c) => c.originOwner === 'B' && c.era === 2)!;
+
+  assert.equal(
+    s0.levelState?.watchedCities?.['goal:0'],
+    north.id,
+    '建局快照应该钉住开局最强的那座（时代 3 的北城）',
+  );
+
+  // ① 占领森岭并把它升到时代 4：不该判赢
+  const capturedForest = structuredClone(s0);
+  const f = capturedForest.cities.find((c) => c.id === forest.id)!;
+  f.owner = 'A';
+  f.ruined = false;
+  delete f.formerOwner;
+  f.era = 4;
+  const r1 = applyAction(capturedForest, { type: 'END_TURN' });
+  assert.equal(r1.ok ? r1.state.winner : 'x', null, '占了森岭又升级，也不能算赢（目标不是它）');
+
+  // ② 占领钉住的那座：判赢
+  const capturedNorth = structuredClone(s0);
+  const n = capturedNorth.cities.find((c) => c.id === north.id)!;
+  n.owner = 'A';
+  n.ruined = false;
+  delete n.formerOwner;
+  const r2 = applyAction(capturedNorth, { type: 'END_TURN' });
+  assert.equal(r2.ok ? r2.state.winner : 'x', 'A', '占了开局最强那座才算赢');
+});
+
 test('takeCity(capture)：占领后判赢，且"原主"不因 formerOwner 被清而丢失', () => {
   /*
    * 2026-12-09 用户报：3-3「两张嘴」占领时代 3 的城之后**不结算胜利**。
