@@ -38,10 +38,10 @@ import type { TaskLine } from './tasklines.ts';
 import { graph, field } from './reach.ts';
 import { attackableTargets, canSiegeAt, reachableTiles, previewAttack, utype } from '../rules.ts';
 import { citiesOf, unitYield } from '../rules.ts';
-import { cityWorth, clashTurns } from './value.ts';
+import { cityWorth, clashTurns, goldPerTurnOf } from './value.ts';
 import { buildWorld } from './world.ts';
 import { boardOf, EARTH } from '../board.ts';
-import { GOLD_PER_TURN, GOLD_FOR_IDLE } from './values.ts';
+import { GOLD_FOR_IDLE } from './values.ts';
 
 /** 这一步做了什么（进日志，出问题第一眼看这个） */
 export interface StepLog {
@@ -162,6 +162,7 @@ function scoreOf(
   line: TaskLine,
   w: number,
   clash: number,
+  goldPerTurn: number,
 ): { score: number; why: string } {
   /*
    * ════ V5 价值函数：**局面价值的差分**（2026-12-09 23:09 起）════
@@ -258,10 +259,16 @@ function scoreOf(
   const gainedSteps = nowInT - thenInT;
   const gainedTurns = gainedSteps / move;
   /* 走位只算"省了几手 × 每手收入"——这里保留原来的换算，等 V 里加"位置价值"再换 */
-  const score = gainedTurns * GOLD_PER_TURN;
+  /*
+   * **省一手 = 省下这一手的收入**（`goldPerTurn` 是引擎算的真实收入）。
+   *
+   * 之前这里写死 8 金/手，而实测开局是 105 金/手——**差 13 倍**，
+   * 导致"走一格"的价值被严重低估。
+   */
+  const score = gainedTurns * goldPerTurn;
   return {
     score,
-    why: `走 (${cand.x},${cand.y})：离目标近 ${gainedSteps} 步 ≈ ${gainedTurns.toFixed(1)} 手 × ${GOLD_PER_TURN} 金/手`,
+    why: `走 (${cand.x},${cand.y})：离目标近 ${gainedSteps} 步 ≈ ${gainedTurns.toFixed(1)} 手 × ${goldPerTurn} 金/手（当前收入）`,
   };
 }
 
@@ -348,9 +355,11 @@ export function act({ s, me, lines }: ActInput): ActResult {
    * 分数就不可比了。
    */
   const clash = clashTurns(s, me, buildWorld(s, me));
+  /* 一手值多少金 —— 也是**一手算一次**，所有兵共用 */
+  const goldPerTurn = goldPerTurnOf(s, me);
 
   for (const u of mine) {
-    const r = planOneUnit({ s, me, u, lines, w, claimed, clash });
+    const r = planOneUnit({ s, me, u, lines, w, claimed, clash, goldPerTurn });
     if (r.action) {
       actions.push(r.action);
       /* 走过/打过之后，这一格就归它了，别人不能再挑 */
@@ -374,6 +383,8 @@ export interface OneUnitInput {
   w: number;
   /** 这一手已经被别人挑走的格 */
   claimed: ReadonlySet<number>;
+  /** **一手值多少金**（引擎算的真实收入，所有人共用） */
+  goldPerTurn: number;
   /**
    * **两军最快几手相遇**——`Δgrowth` 的乘数。
    *
@@ -400,7 +411,7 @@ export interface OneUnitResult {
  *
  * **行为完全不变**（只是搬代码），所以 40 题数字应该一格不动。
  */
-export function planOneUnit({ s, me, u, lines, w, claimed, clash }: OneUnitInput): OneUnitResult {
+export function planOneUnit({ s, me, u, lines, w, claimed, clash, goldPerTurn }: OneUnitInput): OneUnitResult {
   /* ── 第 1 步：定归属 ── */
   const line = lineOf(u, lines, w);
   if (!line) {
@@ -425,7 +436,7 @@ export function planOneUnit({ s, me, u, lines, w, claimed, clash }: OneUnitInput
   const cands = candidatesOf(s, me, u).filter((c) => !(c.kind === 'move' && claimed.has(c.y * w + c.x)));
 
   /* ── 第 3 步：打分 ── */
-  const scored = cands.map((c) => ({ c, ...scoreOf(s, u, c, line, w, clash) }));
+  const scored = cands.map((c) => ({ c, ...scoreOf(s, u, c, line, w, clash, goldPerTurn) }));
 
   /* ── 第 4 步：选最高的（"不动"= 0 分也参与比较）── */
   let pick: { c: Candidate; score: number; why: string } | undefined;

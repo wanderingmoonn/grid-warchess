@@ -41,7 +41,7 @@
  */
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import type { World } from './world.ts';
-import { citiesOf, utype, unitYield } from '../rules.ts';
+import { citiesOf, utype, unitYield, incomeResOf } from '../rules.ts';
 
 /**
  * **V 的四个分量**。
@@ -123,18 +123,20 @@ function unitValueOf(s: GameState, u: Unit): number {
  * 所以"成长"是游戏里真实存在的一类价值，不是我们发明的概念。
  */
 function growthOf(s: GameState, u: Unit): number {
+  const def = utype(s, u.type);
   /* ① 经济产出：直接读引擎算出来的每手产出 */
   const yieldGold = unitYield(s, u).gold ?? 0;
 
-  /* ② 可成长：这一版没有可读的"成长速度"字段，先按 0 */
   /*
-   * ⚠️ 这里留了口子。等扩展包真的要接"可成长单位"时，
-   * 应该在这里读它的成长字段（比如 `def.growth?.atkPerTurn`），
-   * 换算成"每手多值多少金"。
+   * ② 可成长：读 `def.goldGrowth`（单位已是"金/手"）。
    *
-   * **不要在这里塞一个估算**——没有数据就是 0，不要拍。
+   * **v5 不认识任何具体单位**——它只认这一个字段。
+   * 那个单位是靠练级、觉醒还是孵化变强，是扩展包自己的事，
+   * 由扩展包把这个数算好填进来。原版所有兵种不填（= 0）。
+   *
+   * ⚠️ **这里不许有估算**：没有数据就是 0。拍了就又会变成"没人能反驳的数"。
    */
-  const growthGold = 0;
+  const growthGold = (def.goldGrowth ?? 0);
 
   return yieldGold + growthGold;
 }
@@ -277,4 +279,36 @@ export function cityWorth(cityCountBefore: number, cityCountAfter: number): numb
   if (cityCountAfter < cityCountBefore) return -goldPerCity(cityCountBefore);
   if (cityCountAfter > cityCountBefore) return goldPerCity(cityCountAfter);
   return 0;
+}
+
+/**
+ * **一手值多少金** = 这一手能收多少金。
+ *
+ * ── 为什么不能写死 ──────────────────────────────────────────
+ *
+ * 我第一版拍了个 `8`（"3~4 个经济兵产 3 金/回合"），**漏了城自己的收入**。
+ * 实测开局每手 **105 金**（两座城 × 50 + 兵产的那点）——**差了 13 倍**。
+ *
+ * 差 13 倍意味着"走一格省半手"这件事被严重低估，走位判断全歪。
+ *
+ * ── 为什么用 `incomeResOf` ──────────────────────────────────
+ *
+ * 它是**引擎自己算收入用的那个函数**（注释写着"估算和真实结算必须同源"）。
+ * 用它，AI 看到的收入和真实扣钱永远一致。
+ *
+ * ── 为什么取"前面几手"的平均而不是当前一手 ────────────────
+ *
+ * 如果这一手刚好没有经济兵上岗、收入比平时低，那"省一手"就会被低估。
+ * 不过这一版先**直接用当前收入**——简单，而且收入本身不会一跳一跳
+ * （经济兵上岗是逐渐的，不是每手翻倍）。
+ * 以后如果发现"收入波动导致走位抖"，再改成几手平均。
+ */
+export function goldPerTurnOf(s: GameState, me: PlayerId): number {
+  const g = incomeResOf(s, me).gold ?? 0;
+  /*
+   * 下限 1：`noIncome` 模式（肉鸽）里收入是 0，这时候"省一手"不该是 0 分
+   * （否则所有走位都得 0 分，AI 完全不动机）。
+   * 给 1 是个"地板"，不是拍的收益——它的作用是"别让 0 把走位分全压平"。
+   */
+  return Math.max(1, g);
 }
