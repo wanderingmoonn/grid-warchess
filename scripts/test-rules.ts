@@ -406,6 +406,7 @@ import { canSeeTile } from '../src/core/rules.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { levelById } from '../src/core/level.ts';
+import { unitStatVariant } from '../src/core/unit-variant.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
 // 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
 import { isImmuneToStatus } from '../src/core/rules.ts';
@@ -20639,6 +20640,34 @@ test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有
   // 六席的默认名跟着颜色走（紫、青）
   assert.equal(s.players.E!.name, '紫方');
   assert.equal(s.players.F!.name, '青方');
+});
+
+test('兵种变体只有一份实现：lv / rg / #g 三种 id 各守原格式', () => {
+  /*
+   * 2026-12-09 把三处"克隆兵种加数值"统一到 `core/unit-variant.ts`：
+   *   关卡困难要求（lv:）、肉鸽我军加成（rg:）、装备（#g:）。
+   *
+   * 统一的前提是**不改各自的 id 格式**——rg: 和 #g: 会被存档、回放、撤离结算
+   * 引用。这条用例把它们钉死：以后谁再动这份实现，格式变了会当场红。
+   */
+  const s = fresh();
+  const types = { ...s.unitTypes };
+  const baseRange = types.militia!.range;
+
+  // 关卡这一侧：默认前缀 lv:，原型不动
+  const lv = unitStatVariant(types, 'militia', { range: 1, vision: 1 });
+  assert.ok(lv.startsWith('lv:militia@1@1'), `关卡的变体 id 格式不对：${lv}`);
+  assert.equal(types[lv]!.range, baseRange + 1, '变体拿到 +1 射程');
+  assert.equal(types.militia!.range, baseRange, '原型一个字不能动');
+
+  // 肉鸽这一侧：显式给 id，保持 rg:兵种@攻@移@甲@血
+  const rg = unitStatVariant(types, 'militia', { atk: 2, move: 1 }, { id: 'rg:militia@2@1@0@0' });
+  assert.equal(rg, 'rg:militia@2@1@0@0', '肉鸽的 id 格式必须原样');
+
+  // 装备这一侧：id 是 兵种#g:装备，名字带装备
+  const gear = registerGearVariant(types, 'militia', ['sword']);
+  assert.equal(gear, 'militia#g:sword', '装备的派生 id 必须原样');
+  assert.ok(types[gear]!.name.includes('剑'), '名字要带上装备，面板才看得出来');
 });
 
 test('困难要求「百步穿杨」：敌方弓手 +1、射程与视野各 +1（且不污染别的对局）', () => {
