@@ -124,7 +124,8 @@ export interface Field {
 import { passable, navigable } from '../config.ts';
 import { surfaceTerrain, bridgeSupportedBy } from '../bridges.ts';
 import { boardOf, EARTH } from '../board.ts';
-import { terrainWalkable } from '../rules.ts';
+import { airLayer, terrainWalkable } from '../rules.ts';
+import { isActiveCity, sameTeam } from '../query.ts';
 
 /**
  * 造一张可通行节点图。
@@ -158,9 +159,35 @@ export function graph(s: GameState, opts: GraphOpts = {}): Reach {
     if (!tile) return null;
     const t = surfaceTerrain(tile);
     if (t === undefined) return null;
-    /* 谁能走：按兵种（地形通行）> 按大类（陆地/水面） */
-    const ok = opts.unit ? terrainWalkable(opts.unit, t) : walk === 'water' ? navigable(t) : walk === 'all' ? true : passable(t);
-    if (!ok) return null;
+    /*
+     * **谁能走**。三层判断，和规则层 `searchMovement` 的 `terrainOk` 对齐：
+     *
+     *   ① 飞行（`airLayer`）：**地形一律不管**，唯一挡它的是敌方城市（防空）。
+     *      —— 这一条 v4 从来没有，因为 v4 只有一个 `passable`。
+     *      规则层的注释写得很清楚（`rules.ts:3316`）：河、深水、高山、火山都从上面过。
+     *   ② 给了 `unit`：按兵种判（`terrainWalkable`，认 domain / crossesWater）。
+     *   ③ 只给大类：陆地 / 水面 / 全部。
+     *
+     * 为什么必须把 ① 单独拎出来：`terrainWalkable` 回答的是"这一格地形能不能进"，
+     * 而飞行兵的问题不是"地形能不能进"，是"**这一层根本不管地形**"。
+     * 混在一起会让飞行兵被判成"能游泳"（`crossesWater` 让水面为真），
+     * 于是它会停在河心——规则层不允许（只有掠水的兵能贴水，但那是另一回事）。
+     */
+    const flying = opts.unit ? airLayer(opts.unit) : false;
+    if (flying) {
+      /* 敌方城市挡（防空）；自己的城、废墟、野外都不挡 */
+      const city = tile.cityId ? s.cities.find((c) => c.id === tile.cityId) : undefined;
+      if (city && isActiveCity(city) && !sameTeam(s, city.owner, ally)) return null;
+    } else {
+      const ok = opts.unit
+        ? terrainWalkable(opts.unit, t)
+        : walk === 'water'
+          ? navigable(t)
+          : walk === 'all'
+            ? true
+            : passable(t);
+      if (!ok) return null;
+    }
     /* 单位占位（`through` 见 `GraphOpts` 的注释） */
     if (through !== 'none') {
       const occ = s.units.find((u) => u.y * w + u.x === k && !bridgeSupportedBy(tile, u));
