@@ -22,6 +22,12 @@
  */
 
 import type { LevelDef } from '../core/level.ts';
+/*
+ * 「无声者」的兵种定义写在 2-4「他们的大本营」里。
+ * 这一关的困难要求「天地双雄」要再放一位，所以直接借那一份——
+ * 两关写两份的话，以后调数值一定会漏一份。
+ */
+import { mainCh2Stronghold } from './main-ch2-04-stronghold.ts';
 
 export const mainCh2Assault: LevelDef = {
   id: 'level:main-ch2-assault',
@@ -116,6 +122,41 @@ export const mainCh2Assault: LevelDef = {
       { type: 'archer', x: 6, y: 8 },
       { type: 'militia', x: 9, y: 9 },
     ],
+  },
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   * 第二星从"零损通关"改成「天地双雄」：敌方**额外出现一位无声者**。
+   *
+   * 为什么比"零损"更像一条挑战：零损是"打得好"，天地双雄是"多一个必须
+   * 花兵力处理的目标"。这一关玩家没有城、兵死一个少一个，多一个 70 血 / 8 甲
+   * 的首领，等于逼玩家在"先清外围"和"直接冲城"之间重新分配。
+   */
+  challenges: [
+    {
+      id: 'assault-fast',
+      title: '速战速决',
+      desc: '在 24 次行动内取胜',
+      check: { kind: 'maxTurns', max: 24 },
+    },
+    {
+      id: 'assault-twins',
+      title: '天地双雄',
+      desc: '敌军额外出现一位无声者',
+      modifier: { extraEnemyUnits: [{ type: 'harbinger', x: 8, y: 2 }] },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'assault-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
+  /* 借 2-4 的「无声者」定义（见文件头的 import） */
+  units: {
+    harbinger: mainCh2Stronghold.units!.harbinger,
   },
   events: [
     {

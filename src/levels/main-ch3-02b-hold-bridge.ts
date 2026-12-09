@@ -358,7 +358,7 @@ export const mainCh3HoldBridge: LevelDef = {
     {
       id: 'hold-mortar',
       title: '砲石飞空',
-      desc: '敌方的臼炮增援照常出现（普通模式没有炮）',
+      desc: '敌方出现臼炮增援',
       check: { kind: 'clearWithModifier' },
     },
   ],

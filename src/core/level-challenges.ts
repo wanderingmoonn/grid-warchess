@@ -43,6 +43,22 @@ export interface LevelChallengeModifier {
    * 按兵种计数，从后往前抽（部署列表里排在后面的先走）。
    */
   removePlayerUnits?: Array<{ type: string; count?: number }>;
+  /**
+   * 敌方某种兵的**射程 / 视野**加成（2026-12-09）。
+   *
+   * 注意口径：改的是**本局该兵种的定义**（`state.unitTypes[type]`），不是逐单位。
+   * 射程/视野在引擎里只有兵种一级（没有逐单位覆盖），所以这里只能这么写。
+   * 因此作者要保证**玩家不会用同一个兵种**——否则玩家也会被加强。
+   * 「来路不明的人」是安全的：玩家用长弓，敌人用弓手。
+   */
+  enemyTypeStats?: Array<{ type: string; range?: number; vision?: number }>;
+  /**
+   * 开局在地图上**额外给敌方摆几个兵**（2026-12-09）。
+   *
+   * 走的是和 `deploy` 一样的落位判定：站不住会跳过并写战报。
+   * 兵种可以引用户外/关卡自定义兵种（关卡 `units` 里定义的）。
+   */
+  extraEnemyUnits?: Array<{ type: string; x: number; y: number }>;
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -461,6 +477,32 @@ export function validateLevelChallenges(
         ...(m.forbidUpgrade === true ? { forbidUpgrade: true } : {}),
         ...(m.forceFog === true ? { forceFog: true } : {}),
         ...(Array.isArray(m.banUnits) ? { banUnits: m.banUnits.filter((x): x is string => typeof x === 'string') } : {}),
+        ...(Array.isArray(m.enemyTypeStats)
+          ? {
+              enemyTypeStats: (m.enemyTypeStats as unknown[])
+                .filter((r): r is { type: string; range?: number; vision?: number } => {
+                  const o = r as { type?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0;
+                })
+                .map((r) => ({
+                  type: r.type,
+                  ...(typeof r.range === 'number' && Number.isFinite(r.range) ? { range: Math.round(r.range) } : {}),
+                  ...(typeof r.vision === 'number' && Number.isFinite(r.vision) ? { vision: Math.round(r.vision) } : {}),
+                }))
+                .filter((r) => r.range !== undefined || r.vision !== undefined),
+            }
+          : {}),
+        ...(Array.isArray(m.extraEnemyUnits)
+          ? {
+              extraEnemyUnits: (m.extraEnemyUnits as unknown[])
+                .filter((r): r is { type: string; x: number; y: number } => {
+                  const o = r as { type?: unknown; x?: unknown; y?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0
+                    && typeof o.x === 'number' && typeof o.y === 'number';
+                })
+                .map((r) => ({ type: r.type, x: Math.round(r.x), y: Math.round(r.y) })),
+            }
+          : {}),
         ...(Array.isArray(m.removePlayerUnits)
           ? {
               removePlayerUnits: (m.removePlayerUnits as unknown[])

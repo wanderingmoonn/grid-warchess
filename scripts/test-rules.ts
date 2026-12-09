@@ -20641,6 +20641,50 @@ test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有
   assert.equal(s.players.F!.name, '青方');
 });
 
+test('困难要求「百步穿杨」：敌方弓手 +1、射程与视野各 +1（且不污染别的对局）', () => {
+  /*
+   * 2026-12-09 用户要求：「来路不明的人」的「速战速决」换成「百步穿杨」。
+   *
+   * 射程/视野在引擎里只有兵种一级，所以这条修饰改的是**本局**的兵种定义。
+   * 这里同时钉住"别的对局不受影响"——那是最容易踩的坑（同一进程里
+   * AI 试走、平衡跑批都共用 `UNIT_TYPES`）。
+   */
+  const level = levelById('level:main-ch2-recon')!;
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 33);
+  const baseRange = normal.unitTypes.archer!.range;
+  const baseVision = normal.unitTypes.archer!.vision;
+  assert.equal(normal.units.filter((u) => u.owner === 'B' && u.type === 'archer').length, 1, '普通模式敌方 1 个弓手');
+
+  const eyed = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['recon-eye'] }, 33);
+  assert.equal(eyed.units.filter((u) => u.owner === 'B' && u.type === 'archer').length, 2, '勾上之后敌方 2 个弓手');
+  assert.equal(eyed.unitTypes.archer!.range, baseRange + 1, '射程 +1');
+  assert.equal(eyed.unitTypes.archer!.vision, baseVision + 1, '视野 +1');
+
+  // 开完这一局，再开一局普通局：定义必须回到原样
+  const again = createMatch({ ...DEFAULT_CONFIG, level }, 33);
+  assert.equal(again.unitTypes.archer!.range, baseRange, '兵种定义不能泄漏到别的对局');
+  assert.equal(again.unitTypes.archer!.vision, baseVision, '兵种定义不能泄漏到别的对局');
+
+  const ids = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(ids.includes('百步穿杨'), '应该有一条「百步穿杨」');
+  assert.ok(!ids.includes('速战速决'), '「速战速决」已经被替换掉了');
+});
+
+test('困难要求「天地双雄」：敌方额外出现一位无声者', () => {
+  const level = levelById('level:main-ch2-assault')!;
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 44);
+  assert.equal(normal.units.filter((u) => u.owner === 'B' && u.type === 'harbinger').length, 0, '普通模式没有无声者');
+
+  const twins = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['assault-twins'] }, 44);
+  const mine = twins.units.filter((u) => u.owner === 'B' && u.type === 'harbinger');
+  assert.equal(mine.length, 1, '勾上之后敌方多一位无声者');
+  assert.equal(twins.unitTypes.harbinger?.name, '无声者', '借的是 2-4 那份定义');
+
+  const titles = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('天地双雄'), '应该有一条「天地双雄」');
+  assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
+});
+
 test('困难要求「兵微将寡」：普通三个弓手，勾上之后抽掉一个', () => {
   /*
    * 2026-12-09 用户要求：给「别硬拼」普通模式多一个己方弓手；困难项
@@ -20691,6 +20735,9 @@ test('困难要求「砲石飞空」：臼炮增援普通模式不来，勾上�
 
   const ids = (level.challenges ?? []).map((c) => c.id);
   assert.ok(ids.includes('hold-mortar'), '应该有一条「砲石飞空」');
+  const mortar = (level.challenges ?? []).find((c) => c.id === 'hold-mortar')!;
+  assert.equal(mortar.title, '砲石飞空', '标题不变');
+  assert.equal(mortar.desc, '敌方出现臼炮增援', '文案要短，别把"普通模式没有炮"写进勾选卡');
 });
 
 test('每座城在建局时都写死 originOwner（防止以后新增建城路径漏掉）', () => {

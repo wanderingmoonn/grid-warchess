@@ -1302,6 +1302,63 @@ export function createMatch(
         });
       }
     }
+    /*
+     * ── 困难要求：敌方兵种加成 / 额外敌军（2026-12-09）────────────────
+     *
+     * `enemyTypeStats` 改的是**本局**的兵种定义。必须**换成一个新对象**再改：
+     * `state.unitTypes` 里的值可能直接引用全局 `UNIT_TYPES`，
+     * 就地改会污染同进程里其它对局（AI 试走、平衡跑批都在同一进程）。
+     */
+    for (const c of activeChallenges) {
+      for (const st of c.modifier?.enemyTypeStats ?? []) {
+        const def = state.unitTypes[st.type];
+        if (!def) continue;
+        const next = { ...def };
+        if (typeof st.range === 'number') next.range = Math.max(1, next.range + st.range);
+        if (typeof st.vision === 'number') next.vision = Math.max(1, next.vision + st.vision);
+        state.unitTypes[st.type] = next;
+      }
+    }
+    /*
+     * `extraEnemyUnits`：往敌方席位额外摆兵。落位判据和 `deploy` 完全一致
+     * （站不住就跳过并写战报），AI 覆盖也走同一个 `custom` 口袋。
+     */
+    {
+      const foeSeat = seats.find((p) => !isPlayerSeatInChallenge(state, p));
+      for (const c of activeChallenges) {
+        for (const e of c.modifier?.extraEnemyUnits ?? []) {
+          const def = state.unitTypes[e.type];
+          const owner = foeSeat;
+          if (!def || !owner) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：额外敌军「${e.type}」这一局放不上（兵种不存在或没有敌方席位）`,
+            });
+            continue;
+          }
+          if (!canStandAt(state, e.x, e.y, e.type)) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：${def.name} 在 (${e.x}, ${e.y}) 站不住，已跳过`,
+            });
+            continue;
+          }
+          state.units.push({
+            id: `u${state.nextUnitSeq++}`,
+            type: def.id,
+            owner,
+            x: e.x,
+            y: e.y,
+            hp: def.maxHp,
+            kills: 0,
+            moved: false,
+            acted: false,
+          });
+        }
+      }
+    }
     for (const u of state.units) applyChallengeUnitBuff(state, u);
     state.log.push({
       turn: 1,
