@@ -3089,8 +3089,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    * - 石桥（stone / bridge2）：洁净冷灰花岗岩砌石道 + 实心石护墙 + 四角/桥中石柱
    * - 钢桥（steel / bridge3）：深灰柏油车道 + 亮黄虚线中线 + 双侧高耸 3D 钢铁桁架（Warren Truss）
    */
+  /*
+   * 桥面装饰按**当前这张图**取格（`grid.tiles`），不写 `state.tiles`。
+   *
+   * `state.tiles` 是"默认地球"的别名；切到月球/空间站时读它会把地球的桥
+   * 画到别人家的图上——多图护栏就是拦这个的（2026-12-09 合并时红的）。
+   */
   function paintBridgeArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
-    const tile = state.tiles[y * grid.w + x];
+    const tile = grid.tiles[y * grid.w + x];
     const kind = bridgeVisualKind(tile, state);
     const dmg = bridgeDamageRatio(tile);
 
@@ -3110,7 +3116,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const neighborSameKind = (dx: number, dy: number): boolean => {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) return false;
-      const nt = state.tiles[ny * grid.w + nx];
+      const nt = grid.tiles[ny * grid.w + nx];
       return nt?.terrain === 'bridge' && bridgeVisualKind(nt, state) === kind;
     };
     const prevSame = spanAlongX ? neighborSameKind(-1, 0) : neighborSameKind(0, -1);
@@ -3846,7 +3852,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       if (paintElevationSide(ctx, x, y, terrain, neighbor, side, opposite, elevation, lower, surface?.levels, lowerLevels, dark)) continue;
       if (elevation <= lower || paintHillSkirt(ctx, x, y, lower, side, mesh, dark)) continue;
       const [a, , b] = ELEVATION_EDGES[side];
-      const bKind = terrain === 'bridge' ? bridgeVisualKind(state.tiles[y * grid.w + x], state) : undefined;
+      const bKind = terrain === 'bridge' ? bridgeVisualKind(grid.tiles[y * grid.w + x], state) : undefined;
       const points = paintCliffFace(ctx, terrain,
         x + (a % 3) / 2, y + Math.floor(a / 3) / 2, x + (b % 3) / 2, y + Math.floor(b / 3) / 2,
         elevation, lower, side, neighbor, dark, slopeOn(side), bKind);
