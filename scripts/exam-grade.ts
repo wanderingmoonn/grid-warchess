@@ -182,7 +182,15 @@ async function loadAi(kind: string, who: string): Promise<AiFn | null> {
   if (kind === 'v1') return ((await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href)) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'auto') return ((await import('../src/core/ai.ts')) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'v4') return ((await import('../src/core/v4/ai-v4.ts')) as { aiNextAction: AiFn }).aiNextAction;
-  throw new Error(`${who} 不认识这个答题者：${kind}（只有 v4/v3/v1/auto/none）`);
+  /*
+   * `v5` = **V5-2 的新架构**（任务线层 + 最小处置层）。
+   *
+   * ⚠️ 2026-12-09 的 v5 还**不会造兵**，也不会给经济兵配岗。
+   * 所以它的红绿**不能和 v4 直接比"谁强"**——要看的是
+   * "新架构有没有更高的上限"，不是"现在够不够用"。
+   */
+  if (kind === 'v5') return ((await import('../src/core/v5/ai-v5.ts')) as { aiNextAction: AiFn }).aiNextAction;
+  throw new Error(`${who} 不认识这个答题者：${kind}（只有 v5/v4/v3/v1/auto/none）`);
 }
 
 /** 人手答案：按回合分组，`{ "turns": [[{...}, {...}], [{...}]] }` */

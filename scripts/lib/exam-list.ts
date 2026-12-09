@@ -48,4 +48,11 @@ export const ACTIVE = [
 ] as const;
 
 /** 答题者：空壳 / v1 / v3 / v4 */
-export const BRAINS = ['none', 'v1', 'v3', 'v4'] as const;
+export const BRAINS = ['none', 'v1', 'v3', 'v4', 'v5'] as const;
+/*
+ * `v5` 是 2026-12-09 新加的一列（V5-2 的第一版）。
+ *
+ * ⚠️ **它的红绿不能当"v5 比 v4 差"的证据**：v5 还不会造兵、
+ * 也不给经济兵配岗，所以经济类题必红。它这一列的意义是**基线**——
+ * 以后每接一块能力，看这一列怎么动。
+ */
