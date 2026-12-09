@@ -14615,3 +14615,76 @@ check('点关卡之后，路线图的横向位置会被搬回来', () => {
   assert.ok(after, '重绘之后路线图还在');
   assert.equal(after.scrollLeft, 420, '路线图的横向位置不该被重置到最左边');
 });
+
+check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 0~3 项星级要求并联动星标与开始按钮', () => {
+  const progKey = 'warchess:chapter-progress:v1';
+  const prevRaw = window.localStorage.getItem(progKey);
+  try {
+    // 1. 未通关状态：主线第 1 关「渡口」进简报应显示锁定提示，不可选困难项
+    window.localStorage.removeItem(progKey);
+    click('[data-tab="levels"]');
+    const fordOpen = doc.querySelector<HTMLElement>('[data-chapter="main"] .chapter-node[data-level="level:main-ford"]');
+    assert.ok(fordOpen, '主线第 1 关「渡口」应在路线图上可见');
+    fordOpen.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    click('[data-act="confirm-level"]');
+    assert.ok(doc.querySelector('[data-hard-mode="locked"]'), '未通关前简报应显示困难模式锁定提示');
+    assert.equal(doc.querySelectorAll('[data-challenge-id]').length, 0, '未通关前不应出现可勾选困难项');
+    const startNormal = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
+    assert.equal(startNormal?.textContent?.trim(), '开始对局', '未选困难挑战时按钮为「开始对局」');
+    click('[data-act="brief-cancel"]');
+
+    // 2. 已通关且已拿 1 颗星：路线图出现星标，简报解锁 3 项勾选卡并支持全选/反选
+    window.localStorage.setItem(
+      progKey,
+      JSON.stringify({
+        'main-1': { cleared: true, at: 1000, turns: 8, myLosses: 0, stars: ['ford-fast'] },
+      }),
+    );
+    // 切页再切回触发重绘读取最新进度
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    const fordDone = doc.querySelector<HTMLElement>('[data-chapter="main"] .chapter-node.is-done[data-level="level:main-ford"]');
+    assert.ok(fordDone, '写入通关记录后「渡口」应显示为已通关节点');
+    const litStars = fordDone.querySelectorAll('.chapter-node-stars .star.on').length;
+    assert.equal(litStars, 1, '已获 1 星时缩略图星标应点亮 1 颗');
+    const headText = doc.querySelector('[data-chapter="main"] .lvl-fold')?.textContent ?? '';
+    assert.ok(headText.includes('★ 1/'), `章标题应汇总星数，实际：${headText}`);
+
+    fordDone.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    click('[data-act="confirm-level"]');
+    assert.ok(doc.querySelector('[data-hard-mode="open"]'), '通关后再次进入简报应解锁困难模式');
+    const cards = [...doc.querySelectorAll<HTMLElement>('[data-challenge-id]')];
+    assert.equal(cards.length, 3, '简报应展示 3 项困难通关要求');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-earned').length, 1, '已获星项应带 is-earned 标记');
+
+    // 勾选前两项
+    click('[data-challenge-id="ford-fast"]');
+    click('[data-challenge-id="ford-elite"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length, 2, '勾选两项后应有 2 张选中卡');
+    assert.equal(
+      doc.querySelector('[data-challenge-id="ford-elite"]')?.getAttribute('aria-checked'),
+      'true',
+      '选中卡应设 aria-checked="true"',
+    );
+    const start2 = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
+    assert.equal(start2?.textContent?.trim(), '开始困难挑战（★×2）', '勾选 2 项时开始按钮应显示 ★×2');
+
+    // 一键全选 3 星 / 再次点击取消全选
+    click('[data-act="challenge-all"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length, 3, '全选后应选中全部 3 项');
+    assert.equal(
+      doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]')?.textContent?.trim(),
+      '开始困难挑战（★×3）',
+    );
+    click('[data-act="challenge-all"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length, 0, '取消全选后应回到 0 项');
+    assert.equal(
+      doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]')?.textContent?.trim(),
+      '开始对局',
+    );
+    click('[data-act="brief-cancel"]');
+  } finally {
+    if (prevRaw === null) window.localStorage.removeItem(progKey);
+    else window.localStorage.setItem(progKey, prevRaw);
+  }
+});

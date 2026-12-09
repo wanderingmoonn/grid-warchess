@@ -50,14 +50,16 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   const canvas = doc.createElement('canvas');
   const g = canvas.getContext?.('2d');
   if (!g) return null;
+  const hasChallenges = (d.challenges?.length ?? 0) > 0;
+  const cardH = hasChallenges ? 636 : H;
   canvas.width = W;
-  canvas.height = H;
+  canvas.height = cardH;
 
   // 底：和游戏同一个米色，圆角 + 细边
   g.fillStyle = '#f2efe8';
-  g.fillRect(0, 0, W, H);
+  g.fillRect(0, 0, W, cardH);
   g.fillStyle = '#ffffff';
-  roundRect(g, 24, 24, W - 48, H - 48, 18);
+  roundRect(g, 24, 24, W - 48, cardH - 48, 18);
   g.fill();
   g.strokeStyle = '#ded8cc';
   g.lineWidth = 2;
@@ -151,6 +153,33 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
     g.fillText(`${prefix}${rest}`, pad, y);
   });
 
+  // 困难模式星级结算（仅本局勾选了困难挑战时出现）
+  if (hasChallenges && d.challenges) {
+    const chals = d.challenges.slice(0, 3);
+    const passed = chals.filter((c) => c.status === 'pass').length;
+    const boxY = 456;
+    const boxH = 74;
+    g.fillStyle = '#fbf7ea';
+    roundRect(g, pad, boxY, innerW, boxH, 12);
+    g.fill();
+    g.strokeStyle = '#e0c78d';
+    g.lineWidth = 1.5;
+    g.stroke();
+
+    g.fillStyle = '#a8761a';
+    g.font = '700 14px system-ui, "Microsoft YaHei", sans-serif';
+    g.fillText(`★ 困难挑战结算 · 达成 ${passed}/${chals.length} ★`, pad + 16, boxY + 13);
+
+    const colW = (innerW - 32) / chals.length;
+    g.font = '600 15px system-ui, "Microsoft YaHei", sans-serif';
+    chals.forEach((c, idx) => {
+      const ok = c.status === 'pass';
+      g.fillStyle = ok ? '#3f7a54' : '#8b8378';
+      const label = `${ok ? '★' : '☆'} ${c.title}`;
+      g.fillText(fitText(g, label, colW - 8), pad + 16 + idx * colW, boxY + 41);
+    });
+  }
+
   // 页脚：双方比分 + 种子
   g.fillStyle = '#9a9287';
   g.font = '500 14px system-ui, "Microsoft YaHei", sans-serif';
@@ -168,9 +197,9 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
       innerW,
     ),
     pad,
-    H - 90,
+    cardH - 90,
   );
-  g.fillText(fitText(g, `${d.board} · 种子 ${d.seed} · v${d.build}`, innerW), pad, H - 66);
+  g.fillText(fitText(g, `${d.board} · 种子 ${d.seed} · v${d.build}`, innerW), pad, cardH - 66);
 
   return canvas;
 }

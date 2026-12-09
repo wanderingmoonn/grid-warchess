@@ -1703,6 +1703,8 @@ export interface MatchConfig {
    * 老存档没有这个字段，读出来是 undefined，语义正好等于"普通对局"。
    */
   level?: import('./level.ts').LevelDef;
+  /** 关卡困难模式中已勾选的挑战 id 列表（0~3 项，每达成一项得 1 颗星） */
+  levelChallenges?: string[];
   /**
    * 城市边长（占 size × size 格），缺省 2。
    *
@@ -3247,6 +3249,12 @@ export interface GameState {
    * 扩展只读不写。旧存档没有这个字段，读出来是 undefined，语义等于"还没统计"。
    */
   killTally?: Partial<Record<PlayerId, Record<string, number>>>;
+  /** 每方累计阵亡的非建筑单位数（给关卡困难模式「少损/零损」与结算记录用） */
+  lossTally?: Partial<Record<PlayerId, number>>;
+  /** 本局曾失守城池的席位列表（给困难模式「城池不失」判据用） */
+  cityLostSeats?: PlayerId[];
+  /** 本局曾升级过城市时代的席位列表（给困难模式「不升时代」判据用） */
+  upgradedSeats?: PlayerId[];
   /**
    * 留在格子上的东西（水雷、地雷、火场……）。见 `Mark` 与 core/marks.ts。
    *

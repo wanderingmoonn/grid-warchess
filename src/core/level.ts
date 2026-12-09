@@ -57,6 +57,8 @@ import { mainCh3Chase } from '../levels/main-ch3-04-chase.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
+import { validateLevelChallenges, type LevelChallenge } from './level-challenges.ts';
+export type { LevelChallenge, LevelChallengeCheck, LevelChallengeModifier } from './level-challenges.ts';
 
 /**
  * 关卡规定的一个开局兵。
@@ -913,6 +915,11 @@ export interface LevelDef {
   banUnits?: string[];
   /** 这一关专属的 AI 参数（见 `LevelAiTuning`）。不写＝用默认 AI */
   ai?: LevelAiTuning;
+  /**
+   * 困难模式挑战列表（最多 3 项，每项对应 1 颗星）。
+   * 通关本关后再次进入可自由勾选 0~3 项；不写则由 `resolveLevelChallenges` 按关卡特征自动生成 3 项。
+   */
+  challenges?: LevelChallenge[];
   /**
    * 每席开局的兵。**没写的席位照旧按规则自动撒**（这是"加字段不改变老行为"的写法：
    * 关卡没提这件事，就等于这件事不存在）。
@@ -3447,11 +3454,12 @@ export function levelById(id: string | null | undefined): LevelDef | null {
  * 谁也说不清最后用的是哪一份。
  */
 export function applyLevelToConfig(base: MatchConfig, level: LevelDef | null): MatchConfig {
-  if (!level) return { ...base, level: undefined };
+  if (!level) return { ...base, level: undefined, levelChallenges: undefined };
   const s = level.setup;
   return {
     ...base,
     level,
+    levelChallenges: undefined,
     fixedMap: undefined,
     /*
      * 关卡是"照着打的一局"，不是沙盒也不是观战：
@@ -3532,6 +3540,9 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   const setup = normalizeSetup(obj.setup, seats, errors);
   const banUnits = normalizeBanUnits(obj.banUnits, errors);
   const aiTuning = normalizeAiTuning(obj.ai, errors);
+  const checkedChallenges = validateLevelChallenges(obj.challenges);
+  if (!checkedChallenges.ok) errors.push(checkedChallenges.error);
+  const challenges = checkedChallenges.ok && checkedChallenges.challenges.length > 0 ? checkedChallenges.challenges : undefined;
   if (errors.length > 0) return { ok: false, errors };
 
   return {
@@ -3556,6 +3567,7 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
       ...(banUnits ? { banUnits: [...banUnits] } : {}),
       ...(obj.story === true ? { story: true } : {}),
       ...(aiTuning ? { ai: aiTuning } : {}),
+      ...(challenges ? { challenges: structuredClone(challenges) } : {}),
       /*
        * `guide` 必须在这里显式列出（2026-12-05 步 3.7）。
        *

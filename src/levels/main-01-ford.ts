@@ -103,6 +103,27 @@ export const mainFord: LevelDef = {
    * 意思是"弓手没了，B 赢"。所以玩家要做的正好相反：**保住弓手、打完敌人**。
    */
   goals: [{ kind: 'assassinate', winner: 'B', loser: 'A', unitType: 'archer', label: '我方弓手' }],
+  challenges: [
+    {
+      id: 'ford-fast',
+      title: '速克渡口',
+      desc: '在 10 次行动内击败全部敌军',
+      check: { kind: 'maxTurns', max: 10 },
+    },
+    {
+      id: 'ford-no-loss',
+      title: '全员生还',
+      desc: '通关时我方没有任何单位阵亡',
+      check: { kind: 'maxLosses', max: 0 },
+    },
+    {
+      id: 'ford-elite',
+      title: '铁甲渡河',
+      desc: '敌军全员生命 +30%、攻击 +15%',
+      modifier: { enemyHpPct: 30, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   /*
    * ── 剧情（2026-12-06，用户口述）────────────────────────────────
    *

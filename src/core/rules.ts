@@ -28,6 +28,12 @@ import {
   runStaged,
 } from './ability-hooks.ts';
 import type { TurnEndCtx } from './ability-hooks.ts';
+import {
+  applyChallengeUnitBuff,
+  challengeEnemyAtkPct,
+  isChallengeUnitBanned,
+  isChallengeUpgradeForbidden,
+} from './level-challenges.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
 import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
@@ -1858,6 +1864,8 @@ export function attackPowerNow(s: GameState, attacker: Unit): number {
    */
   const atkPct = allyAtkPctOf(s, attacker);
   if (atkPct) atkNow = Math.round(atkNow * (1 + atkPct.value));
+  const chalAtkPct = challengeEnemyAtkPct(s, attacker.owner);
+  if (chalAtkPct > 0) atkNow = Math.round(atkNow * (1 + chalAtkPct / 100));
   for (const [key, val] of orderedStatuses(attacker.status)) {
     if (isImmuneToStatus(s, attacker, key)) continue;
     const sdef = STATUS_REGISTRY[key];
@@ -2627,6 +2635,14 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     atk = Math.round(atk * (1 + atkPctSrc.value));
     if (atk !== before) {
       atkItems.push({ label: atkPctSrc.label, delta: atk - before });
+    }
+  }
+  const chalAtkPct = challengeEnemyAtkPct(s, u.owner);
+  if (chalAtkPct > 0) {
+    const before = atk;
+    atk = Math.round(atk * (1 + chalAtkPct / 100));
+    if (atk !== before) {
+      atkItems.push({ label: '困难模式', delta: atk - before });
     }
   }
   // 老兵不死：击杀数只在扩展开启时增长，kills > 0 就说明加成真实存在
@@ -4263,6 +4279,10 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
   if (s.drops) s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
 
   s.units = s.units.filter((u) => u.id !== victim.id);
+  if (utype(s, victim.type).category !== 'building') {
+    const losses = (s.lossTally ??= {});
+    losses[victim.owner] = (losses[victim.owner] ?? 0) + 1;
+  }
   /*
    * 战报给谁看：有凶手就写给凶手那边；没有凶手（毒死、烧死、坐化、
    * 反击同归于尽）就写给它自己——棋盘上血条归零是公开信息，
@@ -5416,7 +5436,7 @@ function spawnFromEvent(
     if (!found) return '这一格站不住，附近两格也没有空位';
   }
 
-  s.units.push({
+  const spawned: Unit = {
     id: `u${s.nextUnitSeq++}`,
     type: def.id,
     owner,
@@ -5427,7 +5447,9 @@ function spawnFromEvent(
     moved: false,
     acted: false,
     ...(ai?.profile ? { custom: { unitAiProfile: ai.profile, unitAiAutonomy: ai.autonomy } } : {}),
-  });
+  };
+  applyChallengeUnitBuff(s, spawned);
+  s.units.push(spawned);
   return null;
 }
 
@@ -6819,6 +6841,9 @@ export function destroyCity(
   Object.assign(city, { ruined: true });
   city.hp = 0;
   city.capturedTurn = s.turn;
+  if (prevOwner && !(s.cityLostSeats ?? []).includes(prevOwner)) {
+    (s.cityLostSeats ??= []).push(prevOwner);
+  }
   if (neutralFacilities(s.config)) {
     Object.assign(city, { owner: null, formerOwner: prevOwner });
   }
@@ -7673,6 +7698,9 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
   if (s.config.level?.seats?.noUpgrade?.includes(city.owner)) {
     return { ok: false, reason: '这座城市升不上去' };
   }
+  if (isChallengeUpgradeForbidden(s, city.owner)) {
+    return { ok: false, reason: '困难模式挑战禁止升级时代' };
+  }
 
   const target = upgradeTargetOf(s, city);
   const cost = target ? target.cost : null;
@@ -7703,6 +7731,9 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
 
   player.gold -= cost;
   city.era = target!.edge.to;
+  if (city.owner && !(s.upgradedSeats ?? []).includes(city.owner)) {
+    (s.upgradedSeats ??= []).push(city.owner);
+  }
 
   const hpGain = to.cityMaxHp - from.cityMaxHp;
   city.maxHp += hpGain;
@@ -7855,6 +7886,9 @@ export function produceAt(
    */
   if (s.config.level?.banUnits?.includes(target.id)) {
     return { ok: false, reason: `这一关禁用「${target.name}」` };
+  }
+  if (isChallengeUnitBanned(s, owner, target.id)) {
+    return { ok: false, reason: `困难模式挑战禁用「${target.name}」` };
   }
   if (!canUseType(s, owner, target.id)) {
     return { ok: false, reason: `${target.name} 不在本局选用的名单里` };
@@ -8030,6 +8064,7 @@ function doRecruit(
   // 新兵也可能直接落在雷上：这一格如果被人布过东西，照样触发。
   // 不这么做的后果很具体：把城门口铺满雷，就能让对面永远造不出水军。
   const fresh = s.units[s.units.length - 1];
+  if (fresh) applyChallengeUnitBuff(s, fresh);
   if (fresh && fresh.type === def.id && marksOf(s).length > 0) {
     enterTile(s, fresh, markApi(s));
     if (fresh.hp <= 0) sweepDead(s);

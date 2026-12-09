@@ -10,6 +10,7 @@
  */
 import { earthW, earthH } from './query.ts';
 import { citiesOf, cityName, sameTeam, teamOf, unitsOf, utype } from './rules.ts';
+import { evaluateChallenges, type ChallengeEvalStatus } from './level-challenges.ts';
 import { seatsOf } from './types.ts';
 import type { GameState, PlayerId } from './types.ts';
 
@@ -21,6 +22,13 @@ export interface BattleCardSide {
   /** 终局总血量：一万个残血兵和一队满血兵不是一回事 */
   hp: number;
   era: number;
+}
+
+export interface BattleCardChallenge {
+  id: string;
+  title: string;
+  status: ChallengeEvalStatus;
+  progressText?: string;
 }
 
 export interface BattleCardData {
@@ -41,6 +49,8 @@ export interface BattleCardData {
   sides: BattleCardSide[];
   seed: number;
   build: string;
+  /** 关卡困难模式的挑战结算（仅当本局勾选了困难挑战时存在） */
+  challenges?: BattleCardChallenge[];
 }
 
 const sideStats = (s: GameState, p: PlayerId): BattleCardSide => {
@@ -199,6 +209,12 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string): Batt
   const foeUnits = theirs.reduce((n, x) => n + x.units, 0);
   steps.push(`第 ${s.turn} 回合定局：${mine.units} 兵对 ${foeUnits} 兵，血量 ${mine.hp} 对 ${theirs.reduce((n, x) => n + x.hp, 0)}`);
 
+  const evals = evaluateChallenges(s, me);
+  const challenges: BattleCardChallenge[] | undefined =
+    evals.length > 0
+      ? evals.map(({ id, title, status, progressText }) => ({ id, title, status, progressText }))
+      : undefined;
+
   return {
     winner: s.winner,
     me,
@@ -212,6 +228,7 @@ export function buildBattleCard(s: GameState, me: PlayerId, build: string): Batt
     sides: [mine, ...theirs],
     seed: s.seed,
     build,
+    ...(challenges ? { challenges } : {}),
   };
 }
 
@@ -224,9 +241,17 @@ export function battleCardText(d: BattleCardData): string {
       ? `胜利 · 第 ${d.winTurn ?? d.turns} 回合破城`
       : `失败 · 撑到第 ${d.turns} 回合`
     : `平局 · 打了 ${d.turns} 回合`;
+  const chalLine =
+    d.challenges && d.challenges.length > 0
+      ? `困难挑战（★ ${d.challenges.filter((c) => c.status === 'pass').length}/${d.challenges.length}）：` +
+        d.challenges
+          .map((c) => `${c.status === 'pass' ? '★' : '☆'}${c.title}${c.progressText ? `(${c.progressText})` : ''}`)
+          .join(' · ')
+      : null;
   const lines = [
     `【战报】${head}`,
     `${d.board} · 种子 ${d.seed} · v${d.build}`,
+    ...(chalLine ? [chalLine] : []),
     d.mvp ? `MVP：${d.mvp.name}（击杀 ${d.mvp.kills}）` : 'MVP：这一局没有击杀',
     ...d.steps.map((x) => `· ${x}`),
     d.sides.map((x) => `${x.name} ${x.units} 兵 / ${x.cities} 城 / 时代 ${x.era}`).join('　'),

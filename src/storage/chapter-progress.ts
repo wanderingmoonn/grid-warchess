@@ -34,6 +34,8 @@ export interface NodeRecord {
   turns?: number;
   /** 自己死了几个兵 */
   myLosses?: number;
+  /** 困难模式已达成的挑战 id 列表（每项 1 颗星，跨多次挑战累计取并集，最多 3 颗） */
+  stars?: string[];
 }
 
 /** 全部进度：节点 id → 记录 */
@@ -82,6 +84,10 @@ function asRecord(value: unknown): NodeRecord | null {
   const out: NodeRecord = { cleared: true, at };
   if (typeof v.turns === 'number' && Number.isFinite(v.turns)) out.turns = v.turns;
   if (typeof v.myLosses === 'number' && Number.isFinite(v.myLosses)) out.myLosses = v.myLosses;
+  if (Array.isArray(v.stars)) {
+    const clean = [...new Set(v.stars.filter((s): s is string => typeof s === 'string' && s.trim().length > 0))].slice(0, 3);
+    if (clean.length > 0) out.stars = clean;
+  }
   return out;
 }
 
@@ -107,13 +113,27 @@ export function writeProgress(storage: Storage, progress: ChapterProgress, key =
 export function markCleared(
   progress: ChapterProgress,
   nodeId: string,
-  score: { turns?: number; myLosses?: number } = {},
+  score: { turns?: number; myLosses?: number; earnedStars?: readonly string[] } = {},
   now = Date.now(),
 ): ChapterProgress {
+  const prev = progress[nodeId];
   const rec: NodeRecord = { cleared: true, at: now };
   if (typeof score.turns === 'number') rec.turns = score.turns;
   if (typeof score.myLosses === 'number') rec.myLosses = score.myLosses;
+  // 困难模式星级累计取并集：普通模式重打不会清掉已点亮的星
+  const mergedStars = [...new Set([...(prev?.stars ?? []), ...(score.earnedStars ?? [])])].slice(0, 3);
+  if (mergedStars.length > 0) rec.stars = mergedStars;
   return { ...progress, [nodeId]: rec };
+}
+
+/** 查某节点已点亮的困难挑战 id 集合 */
+export function earnedStarsOf(progress: ChapterProgress, nodeId: string): Set<string> {
+  return new Set(progress[nodeId]?.stars ?? []);
+}
+
+/** 查某节点记录的星数（0~3） */
+export function starCountOf(record: NodeRecord | null | undefined): number {
+  return Math.min(3, record?.stars?.length ?? 0);
 }
 
 /** 已通关的节点 id 集合。`nodeState` 之类吃的是这个，不是整份进度 */

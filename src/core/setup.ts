@@ -22,6 +22,13 @@ import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
+import {
+  activeChallengesOf,
+  applyChallengeUnitBuff,
+  challengeEnemyBuffs,
+  challengePlayerLimits,
+  isPlayerSeatInChallenge,
+} from './level-challenges.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
@@ -923,6 +930,9 @@ export function createMatch(
        * 普通对局**，玩家只会觉得"这关怎么什么都没有"。
        */
       ...(checkedLevel && checkedLevel.ok ? { level: checkedLevel.level } : {}),
+      ...(checkedLevel && checkedLevel.ok && config.levelChallenges?.length
+        ? { levelChallenges: [...new Set(config.levelChallenges)] }
+        : {}),
     },
     unitTypes,
     turn: 1,
@@ -1250,6 +1260,29 @@ export function createMatch(
       const want = wantGold[p];
       if (want !== undefined) state.players[p].gold = want;
     }
+  }
+
+  // 关卡困难模式修饰（仅当玩家勾选 1~3 项困难挑战时生效；未选则零改动）
+  const activeChallenges = activeChallengesOf(state);
+  if (activeChallenges.length > 0) {
+    const limits = challengePlayerLimits(state);
+    const enemyBuffs = challengeEnemyBuffs(state);
+    if (limits.forceFog) state.fog = true;
+    for (const p of seats) {
+      if (isPlayerSeatInChallenge(state, p)) {
+        if (limits.goldPct < 100) {
+          state.players[p].gold = Math.max(0, Math.floor((state.players[p].gold * limits.goldPct) / 100));
+        }
+      } else if (enemyBuffs.goldBonus > 0 && state.cities.some((c) => c.owner === p && !c.ruined)) {
+        state.players[p].gold += enemyBuffs.goldBonus;
+      }
+    }
+    for (const u of state.units) applyChallengeUnitBuff(state, u);
+    state.log.push({
+      turn: 1,
+      player: firstSeat,
+      text: `困难模式已激活（★×${activeChallenges.length}）：${activeChallenges.map((c) => c.title).join('、')}`,
+    });
   }
 
   refreshMemory(state);

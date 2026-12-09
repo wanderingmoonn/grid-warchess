@@ -177,6 +177,27 @@ export const mainCounter: LevelDef = {
    * 所以这个 bug 藏了一阵没人发现。**换关卡里的兵种时，`goals` 要一起查。**
    */
   goals: [{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'knight', label: '骑士' }],
+  challenges: [
+    {
+      id: 'counter-fast',
+      title: '速破铁骑',
+      desc: '在 14 次行动内击溃全部骑士',
+      check: { kind: 'maxTurns', max: 14 },
+    },
+    {
+      id: 'counter-low-loss',
+      title: '精准拉扯',
+      desc: '通关时我方阵亡单位不超过 1 个',
+      check: { kind: 'maxLosses', max: 1 },
+    },
+    {
+      id: 'counter-heavy',
+      title: '重甲冲锋',
+      desc: '敌军全员生命 +25%、护甲 +1',
+      modifier: { enemyHpPct: 25, enemyArmorBonus: 1 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   /*
    * ── 剧情（2026-12-06，用户口述）────────────────────────────────
    *
