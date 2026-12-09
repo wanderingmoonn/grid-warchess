@@ -3129,3 +3129,43 @@ export function buildWorld(s: GameState, me: PlayerId): World {
   };
   return world;
 }
+
+/* ══════════════════════════════════════════════════════════════
+ * 兵力需求：纯算数，不是判断（V5-2 第 1 步）
+ * ══════════════════════════════════════════════════════════════ */
+
+/**
+ * **打死场上最厚的那一个敌人，要几个人**。
+ *
+ * ── 为什么要放在事实层 ────────────────────────────────────
+ *
+ * 它是**纯算数**：敌人最厚的血 ÷ 我方最强单发，向上取整。
+ * 同样的局面永远同一个答案，和"该不该打"无关。
+ * 但它原来长在 `decide.ts` 的 if 堆里，和"要不要开这条线"混在一起——
+ * 这就是 V5-2 要分开的第一处。
+ *
+ * ── 这条口径有三个可疑的地方（**这一步不改**）────────────
+ *
+ * 1. 它看的是**全局敌人**，不是"这座城的守军"；
+ * 2. 它用**最强单发**（`max` 单发伤害），不是"全队一轮合击"；
+ * 3. 场上没有敌人时返回硬编码的 **2**。
+ *
+ * 三条都值得改，但那是改行为。**第 1 步只搬家**，改了会两个影响叠在一起、分不清。
+ * 要改的时候一起改，并且单独验。
+ *
+ * ── 为什么不是"一座城的守军" ──────────────────────────────
+ *
+ * 因为 `searchMovement` 之外，"哪几个敌人算这座城的守军"本身是个判断
+ * （按距离筛会漏掉隔河的守军，见 `batchMen` 的注释）。所以这里保持"全场最厚的"，
+ * 把"该打哪座城"留给调用方。
+ */
+export function killOneNeed(s: GameState, me: PlayerId): number {
+  const guards = s.units.filter((u) => u.owner !== me && utype(s, u.type).category !== 'economy');
+  const hardest = guards.reduce<Unit | undefined>((best, u) => (!best || u.hp > best.hp ? u : best), undefined);
+  const dmg = hardest
+    ? s.units
+        .filter((u) => u.owner === me && utype(s, u.type).category === 'combat')
+        .reduce((n, u) => Math.max(n, previewAttack(s, u, hardest).toDefender), 0)
+    : 0;
+  return hardest && dmg > 0 ? Math.ceil(hardest.hp / dmg) : 2;
+}
