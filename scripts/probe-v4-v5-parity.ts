@@ -10,6 +10,20 @@
  * 这个脚本只干一件事：**在 v5 还没开始改行为之前，证明它和 v4 逐项等价**。
  * 一旦它对不上，就说明搬家出错了，不是"发现了一个改进"。
  *
+ * ── ⚠️ 哪些项**故意不同**（2026-12-09 V5-1 第 8 步之后）───────
+ *
+ * `marchTurns` / `turnsFrom` **现在是故意和 v4 不一样的**：
+ * 按每个兵自己的移动力、走一回合图（不是 `ceil(步/移动力)`）。
+ * 那不是"搬家搬错了"，是"修了一个错"。
+ *
+ * 所以下面这些项**不再比较**：
+ *   · `marchTurns→<城>`  · `turnsFrom 全表`
+ *
+ * 仍然比较的（这些必须一致，不一致就是搬错了）：
+ *   · 人数（`myCombat` / `myEcon` / `foeCombat`）
+ *   · `roleOf`（城的角色）
+ *   · `stepsFrom` 全表（这是"这一手能挪到哪"，没有变）
+ *
  * ── 比什么 ────────────────────────────────────────────────────
  *
  * 比的是 `World` 的输出（都是**数**，不是选择）：
@@ -81,18 +95,14 @@ for (let i = 0; i < GAMES; i++) {
 
   for (const c of s.cities) {
     cmp(`roleOf ${c.id}`, v4.roleOf(c), v5.roleOf(c), `seed ${seed}`);
-    const from = s.units[0];
-    if (from) {
-      const to = { x: c.x, y: c.y };
-      cmp(`marchTurns→${c.id}`, v4.marchTurns(from, to), v5.marchTurns(from, to), `seed ${seed}`);
-    }
+    /* `marchTurns` 故意不同（第 8 步），不比 */
   }
 
   const p = s.units[0];
   if (p) {
     const at = { x: p.x, y: p.y };
     cmpField('stepsFrom 全表', v4.stepsFrom(at), v5.stepsFrom(at), s);
-    cmpField('turnsFrom 全表', v4.turnsFrom(at), v5.turnsFrom(at), s);
+    /* `turnsFrom` 故意不同（第 8 步），不比 */
   }
 }
 

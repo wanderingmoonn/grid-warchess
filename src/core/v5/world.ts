@@ -1651,12 +1651,60 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     (c) => fieldOf(s, [c.y * boardOf(s, EARTH).w + c.x], { perTurn: foeMove }).dist,
   );
 
+  /*
+   * ════ 行军回合：按**这个兵自己的移动力**算（v5 第 8 步）════
+   *
+   * 以前所有兵共用一张场（`move` = 我方战斗兵的**中位**移动力），
+   * 于是步兵、骑兵、炮兵的"几回合到"是同一个数。实测：
+   *
+   *   scout（移动力 4）老口径 5 回合 → 按自己算 **3 回合**
+   *   militia（移动力 2）老口径 7 回合 → 按自己算 8 回合（老口径偏乐观）
+   *
+   * 而且老的折算是 `ceil(步数 / 移动力)`，**假设每回合都能走满**。
+   * 森林/丘陵每格 2 步，走完预算就没了，剩下的浪费——实测 76~82% 的格子
+   * 这个折算会算错，最多少算 17 回合。
+   *
+   * ── 两张图，别混 ──────────────────────────────────────────
+   *
+   *   · **行军**（这里）：回答"走到那儿要几回合"，**不看此刻谁站在哪**
+   *     （路上的人会动、会死）。所以 `through` 必须是 `none`。
+   *   · **走位**（`stepsFrom` / `fieldOf`）：回答"这一手能挪到哪"，要算占位。
+   *
+   * ── 为什么缓存的是"起点 + 移动力"而不是"兵种" ─────────────
+   *
+   * 同一兵种、同一移动力的人从不同起点出发要不同的表；而从**同一个起点**
+   * 出发、移动力相同的不同兵种，答案是一样的。所以键取 `起点 + 移动力`。
+   */
   const marchCache = new Map<string, Float64Array>();
-  const marchFrom = (p: { x: number; y: number }): Float64Array => {
-    const key = `${p.x},${p.y}`;
+  /**
+   * 一回合图（按移动力缓存）：`moveOf` 相同就复用同一张图。
+   *
+   * **建图比查贵**（16×16 约 5ms，查 0.1ms），所以图单独缓存，
+   * 不跟着"起点"一起缓存。
+   */
+  const turnGraphCache = new Map<number, ReturnType<typeof reachGraph>>();
+  const turnGraphOf = (moveOf: number): ReturnType<typeof reachGraph> => {
+    const m = Math.max(1, moveOf);
+    let g = turnGraphCache.get(m);
+    if (!g) {
+      g = reachGraph(s, { move: m });
+      turnGraphCache.set(m, g);
+    }
+    return g;
+  };
+
+  /**
+   * **行军回合场**：从 p 出发，按移动力 `moveOf`，每格存"要几回合"。
+   *
+   * 走**一回合图**（不是 `ceil(步/move)`）：森林/丘陵每格 2 步，
+   * 走完预算就没了，剩下的浪费——`ceil` 会系统性少算（实测 76~82% 的格）。
+   */
+  const marchFrom = (p: { x: number; y: number }, moveOf: number): Float64Array => {
+    const key = `${p.x},${p.y}@${moveOf}`;
     const hit = marchCache.get(key);
     if (hit) return hit;
-    const t = fieldOf(s, [p.y * boardOf(s, EARTH).w + p.x], { perTurn: move }).dist;
+    const g = turnGraphOf(moveOf);
+    const t = reachField({ cells: [p.y * boardOf(s, EARTH).w + p.x] }, null, g).d;
     marchCache.set(key, t);
     return t;
   };
@@ -2585,7 +2633,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     const outs: Array<{ w: number; t: number }> = [];
     for (const u of myCombat) {
       const w = unitWorth(s, u);
-      const back = marchFrom(u)[idxOn(s, EARTH, city.x, city.y)] ?? Infinity;
+      const back = marchFrom(u, Math.max(1, effectiveStats(s, u).move ?? 2))[idxOn(s, EARTH, city.x, city.y)] ?? Infinity;
       needWorth += w;
       if (back <= 1) homeWorth += w; /* 一手能回城的，算"在家" */
       else outs.push({ w, t: back });
@@ -2932,15 +2980,53 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     foeCombat,
     needs,
     keepClear: [...new Set(keepClear)],
+    /*
+     * `turnsFrom` 保持**中位移动力**口径（`move`）：它是"这一带离我多远"的
+     * 粗糙刻度，读者是预警点和覆盖圈，不需要按兵区分。
+     * 按兵区分的是 `marchTurns(u, city)`。
+     */
     turnsFrom(p) {
-      return marchFrom(p);
+      return marchFrom(p, move);
     },
     stepsFrom(p) {
       return stepFrom(p);
     },
+    /**
+     * **这个兵走到那座城要几回合**。
+     *
+     * v5 第 8 步起**按它自己的移动力**算（以前所有兵共用中位速度）。
+     * `from` 是 `Unit` 时取它的实际移动力；传坐标时退回中位口径。
+     */
     marchTurns(from, to) {
       if (from.x === to.x && from.y === to.y) return 0;
-      return marchFrom(from)[idxOn(s, EARTH, to.x, to.y)] ?? Infinity;
+      const moveOf = 'type' in from ? Math.max(1, effectiveStats(s, from as Unit).move ?? 2) : move;
+      const f = marchFrom(from, moveOf);
+      const direct = f[idxOn(s, EARTH, to.x, to.y)] ?? Infinity;
+      if (Number.isFinite(direct)) return direct;
+      /*
+       * **走到城门口也算到**（v5 第 8 步）。
+       *
+       * `searchMovement` 不许站进敌城（敌方建筑不能停），所以一回合图里
+       * 城的 2×2 是**孤岛**——"走到城的锚点"永远是 `Infinity`。
+       * 而行军的真实目标是"摸到城墙边"，也就是城的**外一圈**。
+       *
+       * 老的 `marchTurns` 能给出数，是因为它用只算地形的场（能穿城），
+       * 那个数偏小（相当于"穿墙站进去"）。所以这里改成取外一圈的最小值。
+       */
+      const city = s.cities.find((c) => c.x === to.x && c.y === to.y);
+      if (!city) return Infinity;
+      const sz = city.size ?? 2;
+      let best = Infinity;
+      for (let y = city.y - 1; y <= city.y + sz; y++) {
+        for (let x = city.x - 1; x <= city.x + sz; x++) {
+          if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+          /* 只取外圈，城自己那几格不参与 */
+          if (x >= city.x && x < city.x + sz && y >= city.y && y < city.y + sz) continue;
+          const v = f[y * boardOf(s, EARTH).w + x] ?? Infinity;
+          if (v < best) best = v;
+        }
+      }
+      return best;
     },
     marchTurnsOf(from, to, move) {
       if (from.x === to.x && from.y === to.y) return 0;

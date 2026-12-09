@@ -376,6 +376,31 @@ function turnGraph(s: GameState, opts: GraphOpts, move: number): Reach {
   const through = opts.through ?? 'none';
   const excluded = new Set(opts.exclude ?? []);
   const unitDef = opts.unit;
+  /*
+   * ⚠️ **`through` 一回合图里只能取 `'none'`。**
+   *
+   * "行军几回合"问的是"这支部队走过去要多久"，路上的人（敌我）都会动、
+   * 都会死，不该按**此刻**的占位去算。实测反例：敌城周围站着 4 个敌方单位，
+   * 按"敌军挡路"算，从我方阵地到敌城是 `Infinity`（被围死），
+   * 而实际行军 7 回合——那个 `Infinity` 是错的。
+   *
+   * 要算"这一手能不能钻过去"（让位、换岗），用一格一层的图 + `through:'units'`。
+   */
+  if (through !== 'none') {
+    throw new Error('reach.graph: 一回合图不支持 through（行军不看占位；要钻过去请用一格一层）');
+  }
+
+  /*
+   * **城格单独算**：`surfaceTerrain` 对一格城格给的是地形，但地形本身
+   * （city / 被城的 2×2 覆盖）不一定 `passable`。而搜索规则里"站进城里"是
+   * 由 `searchMovement` 的 `terrainOk` 和 `blockedAnchor` 联合判的，
+   * 不是 `passable`。
+   *
+   * 不单独处理会出现：整座城在图里是**孤岛**（实测：城格一条边都没有，
+   * 于是"从 A 地到敌城"永远 Infinity，而老的 `marchTurns` 算出 7）。
+   */
+  const cityCell = new Uint8Array(n);
+  for (const c of s.cities) for (const k of tilesOfCity(c, w, h)) cityCell[k] = 1;
 
   /* 地形能不能进（这一层和一格一层的图同口径） */
   const terrainOkAt = (k: number): boolean => {
@@ -384,6 +409,8 @@ function turnGraph(s: GameState, opts: GraphOpts, move: number): Reach {
     if (!tile) return false;
     const t = surfaceTerrain(tile);
     if (t === undefined) return false;
+    /* 城格：地形通行性交给引擎（`searchMovement` 自己会判城能不能进） */
+    if (cityCell[k]) return true;
     if (unitDef) {
       if (airLayer(unitDef)) {
         const city = tile.cityId ? s.cities.find((c) => c.id === tile.cityId) : undefined;
@@ -419,12 +446,22 @@ function turnGraph(s: GameState, opts: GraphOpts, move: number): Reach {
    * 临时兵种挂进去——因为它只读 `movePower` 和地形规则，这正是我们要的。
    */
   const probeTypeId = unitDef?.id ?? '__probe__';
-  let probeState = s;
+  /*
+   * **要传给 `searchMovement` 的一份"干净局面"**：
+   *
+   *   · `units` 清空 —— 行军不算"此刻谁站在哪"（见上面 `through` 的说明）；
+   *   · 缺 `unit` 时补一个移动力 = move 的临时兵种。
+   *
+   * 清空单位是安全的：`searchMovement` 只看 `s.units` 判"这格被谁占着"，
+   * 而我们要的正是"只看地形"的那份答案。
+   */
+  const cleanUnits = s.units.filter(() => false);
+  let probeState: GameState = s.units.length > 0 ? { ...s, units: cleanUnits } : s;
   if (!unitDef || !s.unitTypes[probeTypeId]) {
     probeState = {
-      ...s,
+      ...probeState,
       unitTypes: {
-        ...s.unitTypes,
+        ...probeState.unitTypes,
         [probeTypeId]: {
           id: probeTypeId,
           name: probeTypeId,
