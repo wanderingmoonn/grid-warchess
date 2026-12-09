@@ -46,8 +46,18 @@ export interface StepLog {
   /** 哪条线派的 */
   lineId: string;
   unitId: string;
-  /** 做了什么事 */
-  what: 'attack' | 'siege' | 'move' | 'idle';
+  /**
+   * 做了什么事。
+   *
+   * ⚠️ **`idle` 必须分两种**（2026-12-09 21:15 修）：
+   *
+   *   · `idle-scored` —— **算过了**，所有候选都不如"不动"（不划算）；
+   *   · `idle-no-line` —— **没算成**，这个兵没有归属的线（没地方可去）。
+   *
+   * 混成一种的后果：看日志时分不清"它想过但不想动"和"它根本没想"。
+   * 这两件事在排查时完全不同——前者是分数问题，后者是线清单问题。
+   */
+  what: 'attack' | 'siege' | 'move' | 'idle-scored' | 'idle-no-line';
   /** **这一手得了几分**（单位是金）。任何"为什么这么走"的问题先看这个数 */
   score: number;
   /** 一句话说清分数怎么来的 */
@@ -305,50 +315,122 @@ export function act({ s, me, lines }: ActInput): ActResult {
   );
 
   for (const u of mine) {
-    const line = lineOf(u, lines, w);
-    if (!line) {
-      logs.push({ lineId: '-', unitId: u.id, what: 'idle', score: GOLD_FOR_IDLE, why: '没有归属的线' });
-      continue;
+    const r = planOneUnit({ s, me, u, lines, w, claimed });
+    if (r.action) {
+      actions.push(r.action);
+      /* 走过/打过之后，这一格就归它了，别人不能再挑 */
+      if (r.action.type === 'MOVE') claimed.add(r.action.y * w + r.action.x);
     }
-
-    /* ① 列候选（盒子） */
-    const cands = candidatesOf(s, me, u).filter((c) => !(c.kind === 'move' && claimed.has(c.y * w + c.x)));
-    /* ② 打分 */
-    const scored = cands.map((c) => ({ c, ...scoreOf(s, u, c, line, w) }));
-    /* ③ 选最高的——**"不动"（0 分）也参与比较** */
-    scored.sort((a, b) => b.score - a.score);
-    const pick = scored[0];
-    if (!pick || pick.score <= GOLD_FOR_IDLE) {
-      logs.push({
-        lineId: line.id,
-        unitId: u.id,
-        what: 'idle',
-        score: GOLD_FOR_IDLE,
-        why: `最好的候选只得 ${pick ? pick.score.toFixed(1) : 0} 金，不如不动`,
-      });
-      continue;
-    }
-
-    const c = pick.c;
-    if (c.kind === 'attack') {
-      actions.push({ type: 'ATTACK', unitId: u.id, targetId: c.target.id });
-      /*
-       * ⚠️ 攻击同时把 `moved` 置真（引擎规则），所以打过之后不能再走。
-       * 这条在项目记忆里写着，但第一版还是漏了，靠探针抓出来。
-       */
-      logs.push({ lineId: line.id, unitId: u.id, what: 'attack', score: pick.score, why: pick.why });
-      continue;
-    }
-    if (c.kind === 'siege') {
-      actions.push({ type: 'SIEGE', unitId: u.id, cityId: c.city.id });
-      logs.push({ lineId: line.id, unitId: u.id, what: 'siege', score: pick.score, why: pick.why });
-      continue;
-    }
-
-    actions.push({ type: 'MOVE', unitId: u.id, x: c.x, y: c.y });
-    claimed.add(c.y * w + c.x);
-    logs.push({ lineId: line.id, unitId: u.id, what: 'move', score: pick.score, why: pick.why });
+    logs.push(r.log);
   }
 
   return { actions, logs };
+}
+
+/* ══════════════════════════════════════════════════════════════
+ * 五、一个兵怎么挑活（**把"候选循环"从"按兵循环"里分出来**）
+ * ══════════════════════════════════════════════════════════════ */
+
+export interface OneUnitInput {
+  s: GameState;
+  me: PlayerId;
+  u: Unit;
+  lines: readonly TaskLine[];
+  w: number;
+  /** 这一手已经被别人挑走的格 */
+  claimed: ReadonlySet<number>;
+}
+
+export interface OneUnitResult {
+  /** 要做的动作（`null` = 不动） */
+  action: Action | null;
+  log: StepLog;
+}
+
+/**
+ * **一个兵这一手干什么**。
+ *
+ * 之前这段代码和外层"按兵循环"写在一起，两层循环纠缠，读的时候分不清
+ * 哪一句是"对每个兵"、哪一句是"对这个兵的每个候选"。现在拆开：
+ *
+ *   · 外层（`act`）：只负责"对每个兵调用 `planOneUnit`"；
+ *   · 这里：只负责"这一个兵的候选 → 打分 → 挑一个"。
+ *
+ * **行为完全不变**（只是搬代码），所以 40 题数字应该一格不动。
+ */
+export function planOneUnit({ s, me, u, lines, w, claimed }: OneUnitInput): OneUnitResult {
+  /* ── 第 1 步：定归属 ── */
+  const line = lineOf(u, lines, w);
+  if (!line) {
+    /*
+     * ⚠️ 这是 `idle-no-line`：**没算**。
+     * 原因通常是"场上没有可攻的敌城、也没有需要守的城"，
+     * 或者线清单里只有 `develop`（这一版不派战斗兵）。
+     */
+    return {
+      action: null,
+      log: {
+        lineId: '-',
+        unitId: u.id,
+        what: 'idle-no-line',
+        score: 0,
+        why: '没有归属的线（没有可攻的敌城 / 可守的城）',
+      },
+    };
+  }
+
+  /* ── 第 2 步：列候选（盒子：只从这条线允许的范围里来）── */
+  const cands = candidatesOf(s, me, u).filter((c) => !(c.kind === 'move' && claimed.has(c.y * w + c.x)));
+
+  /* ── 第 3 步：打分 ── */
+  const scored = cands.map((c) => ({ c, ...scoreOf(s, u, c, line, w) }));
+
+  /* ── 第 4 步：选最高的（"不动"= 0 分也参与比较）── */
+  let pick: { c: Candidate; score: number; why: string } | undefined;
+  for (const x of scored) if (!pick || x.score > pick.score) pick = x;
+
+  if (!pick || pick.score <= GOLD_FOR_IDLE) {
+    /*
+     * ⚠️ 这是 `idle-scored`：**算过了**，只是不划算。
+     * `cands.length` 写进日志，一眼能看出"这个兵手上有几个选择"。
+     */
+    return {
+      action: null,
+      log: {
+        lineId: line.id,
+        unitId: u.id,
+        what: 'idle-scored',
+        score: pick ? pick.score : 0,
+        why:
+          cands.length === 0
+            ? `算过了：${line.id} 这条线里，它一个候选都没有（打不到、也走不了）`
+            : pick!.score < 0
+              ? `算过了：${cands.length} 个候选全都不划算（最好的 ${pick!.score.toFixed(1)} 金 < 0）`
+              : `算过了：${cands.length} 个候选都拿不到好处（最好的 ${pick!.score.toFixed(1)} 金 = 0）`,
+
+      },
+    };
+  }
+
+  const c = pick.c;
+  if (c.kind === 'attack') {
+    /*
+     * ⚠️ 攻击同时把 `moved` 置真（引擎规则），所以打过之后不能再走。
+     * 这条项目记忆里写着，第一版还是漏了，靠探针抓出来。
+     */
+    return {
+      action: { type: 'ATTACK', unitId: u.id, targetId: c.target.id },
+      log: { lineId: line.id, unitId: u.id, what: 'attack', score: pick.score, why: pick.why },
+    };
+  }
+  if (c.kind === 'siege') {
+    return {
+      action: { type: 'SIEGE', unitId: u.id, cityId: c.city.id },
+      log: { lineId: line.id, unitId: u.id, what: 'siege', score: pick.score, why: pick.why },
+    };
+  }
+  return {
+    action: { type: 'MOVE', unitId: u.id, x: c.x, y: c.y },
+    log: { lineId: line.id, unitId: u.id, what: 'move', score: pick.score, why: pick.why },
+  };
 }

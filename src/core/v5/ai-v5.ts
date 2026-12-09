@@ -54,7 +54,55 @@ import { act } from './act.ts';
 const planByState = new WeakMap<object, Action[]>();
 /** 上一手用的是哪个局面（用来判断"要不要重算"） */
 let lastState: object | null = null;
+/** 上一手算的是哪一手的计划（`"<玩家>:<手数>"`） */
 let lastPlanKey = '';
+
+/**
+ * **保证"这一手已经有计划"**——没有就现算一份。
+ *
+ * ⚠️ 这个函数的存在感很重要，之前它藏在主函数的 if 里，看代码时
+ * 以为"每个动作都现算一遍"。实际上：
+ *
+ *   · **一手只算一次**（第一次被问时算），之后从队列里取；
+ *   · 新的手 / 换了局面对象才重算。
+ *
+ * ── 为什么要"一手算一次"而不是"一个动作算一次" ─────────────
+ *
+ * 引擎是**一个动作问一次**。如果每次都重算：
+ *
+ *   ① 慢（每手要建好几张距离场）；
+ *   ② **同一个兵会被反复派去同一格**——重算时局面已经变了，
+ *      "离目标最近的兵"换了人。v4 在这个坑里踩出过 **4054 次**
+ *      "该单位本回合已经移动过"。
+ *
+ * 所以：算一次，排队，一个一个交。
+ *
+ * ── 怎么判断"要不要重算" ────────────────────────────────────
+ *
+ * 引擎给的 `s` 是**同一个对象**、内容在变（动作结算后原地更新），
+ * 所以不能靠"对象是不是新的"判断。用两个信号：
+ *
+ *   ① 换了局面对象（联机 / 回放里可能同时有几个）；
+ *   ② `s.turn` 变了 → 新的一手。
+ *
+ * 队列里剩下的动作**在当前局面下是否还对得上**（那个兵还活着吗）
+ * 这一版不查——出问题了再说。
+ */
+function ensurePlan(s: GameState, me: string): Action[] {
+  const turnKey = `${me}:${s.turn}`;
+  let queue = planByState.get(s as object);
+  if (queue && lastState === (s as object) && lastPlanKey === turnKey) return queue;
+
+  /* 现算一份 */
+  const world = buildWorld(s, me as never);
+  const lines = makeLines({ s, world });
+  const { actions } = act({ s, me: me as never, lines });
+  queue = actions;
+  planByState.set(s as object, queue);
+  lastState = s as object;
+  lastPlanKey = turnKey;
+  return queue;
+}
 
 export function aiNextActionV5(
   s: GameState,
@@ -71,30 +119,8 @@ export function aiNextActionV5(
 
   const me = s.current;
 
-  /*
-   * ⚠️ **队列的生命周期**：
-   *
-   * 引擎给我们的 `s` 是**同一个对象**、内容在变（动作结算后原地更新），
-   * 所以不能靠"对象是不是新的"来判断要不要重算。
-   *
-   * 用两个信号：
-   *   ① `s.turn` 变了 → 新的一手，必须重算；
-   *   ② 队列里剩下的动作**在当前局面下还对得上**（比如那个兵还在、还活着）。
-   *
-   * 这里先只做 ①（最简单、也最不容易错）。②的细节等出问题再加。
-   */
-  const turnKey = `${me}:${s.turn}`;
-  let queue = planByState.get(s as object);
-  if (!queue || lastState !== (s as object) || lastPlanKey !== turnKey) {
-    /* 重新规划这一手 */
-    const world = buildWorld(s, me);
-    const lines = makeLines({ s, world });
-    const { actions } = act({ s, me, lines });
-    queue = actions;
-    planByState.set(s as object, queue);
-    lastState = s as object;
-    lastPlanKey = turnKey;
-  }
+  /* 这一手的计划（没有就现算一份；**一手只算一次**） */
+  const queue = ensurePlan(s, me);
 
   /*
    * 从队列里取第一个**没被拒过**的动作。
