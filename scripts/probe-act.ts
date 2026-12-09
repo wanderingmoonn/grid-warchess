@@ -20,7 +20,7 @@
  *   ... --size 16 --seed 500 --turns 10
  */
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { applyAction } from '../src/core/rules.ts';
+import { applyAction, utype } from '../src/core/rules.ts';
 import { buildWorld } from '../src/core/v5/world.ts';
 import { makeLines } from '../src/core/v5/tasklines.ts';
 import { act } from '../src/core/v5/act.ts';
@@ -54,8 +54,18 @@ for (let turn = 0; turn < TURNS; turn++) {
   linesSeen += lines.length;
 
   const { actions, logs } = act({ s, me: ME, lines });
-  if (actions.length !== logs.length) {
-    bad.push(`第 ${s.turn} 手：${actions.length} 个动作但 ${logs.length} 条日志（对不上）`);
+  /*
+   * 日志现在**比动作多**是正常的：每个兵都要有交代（含"不动"）。
+   * 真正要对得上的是"每个动作都有一条对应日志"。
+   */
+  const actedLogs = logs.filter((l) => l.what !== 'idle').length;
+  if (actedLogs !== actions.length) {
+    bad.push(`第 ${s.turn} 手：${actions.length} 个动作但 ${actedLogs} 条"动过"日志（对不上）`);
+  }
+  /* 每个战斗兵都该有一条交代 */
+  const combatN = s.units.filter((u) => u.owner === ME && utype(s, u.type).category === 'combat' && !u.moved).length;
+  if (logs.length !== combatN) {
+    bad.push(`第 ${s.turn} 手：${combatN} 个待动兵，但只有 ${logs.length} 条交代`);
   }
   actionsSeen += actions.length;
 
