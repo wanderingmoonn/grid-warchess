@@ -971,7 +971,19 @@ export interface BoardPiece {
 /** 城市是能受击的固定单位，废墟继续使用原有 ID 和占地。 */
 export interface City extends BoardPiece {
   kind: 'city';
-  /** 原主用于战报和失城后的返场资格。 */
+  /**
+   * 原主：**建局时是谁的，之后永不变**（2026-12-09）。
+   *
+   * 和 `formerOwner` 的区别在于生命周期：`formerOwner` 只记"上一任"，
+   * 城被占领（`finishCityRebuild`）时会被删掉——因为占领之后"上一任"这个词
+   * 就没意义了。可"这座城本来是 B 的"这件事，对关卡目标、统计、战报来说一直有意义。
+   *
+   * 3-3「两张嘴」就是被这条坑掉的：占领时代 3 那座城之后 `formerOwner` 没了，
+   * 它从"B 的城"里消失，`which: 'strongest'` 改盯另一座，目标自己换人，
+   * 永远判不出赢。**凡是要问"原本是谁的"，都读这里，不要读 `formerOwner`。**
+   */
+  originOwner?: PlayerId | null;
+  /** 上一任（被打成废墟时记着，占领后删除）。战报与返场资格用。 */
   formerOwner?: PlayerId;
   /** 城市方形占地边长。 */
   size: number;

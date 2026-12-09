@@ -4475,11 +4475,17 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
      * 城被打掉时会 `owner = null, ruined = true`，废墟上还记着 `formerOwner`。
      * 所以要按 **`formerOwner ?? owner`** 认"这座城原本是谁的"。
      */
+    /*
+     * **"原本是谁的"只读 `originOwner`**（2026-12-09 起）。
+     *
+     * `formerOwner` 是"上一任"，城被占领时会被删掉——用它认原主，占完这座城
+     * 它就从候选里消失，`which: 'strongest'` 改盯另一座，目标自己换人。
+     * `originOwner` 建局时写死、之后不动，所以占领、打塌、易主都还在候选里。
+     */
     const theirCities = s.cities.filter((c) => {
-      const who = c.formerOwner ?? c.owner;
+      const who = c.originOwner ?? c.formerOwner ?? c.owner;
       return who !== null && who !== undefined && targets.includes(who);
     });
-    if (theirCities.length === 0) return null;
     /* 还"属于他们、没塌"的才算守着 */
     const held = theirCities.filter((c) => c.owner !== null && !c.ruined && targets.includes(c.owner));
     /*
@@ -4497,22 +4503,25 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
      */
     if (goal.capture === true) {
       /*
-       * 挑"盯哪一座"的逻辑和下面的 `watched` 一样（`which` 在全集里挑），
-       * 但这里**必须在 `held` 判空之前**——`held` 空了就 return 赢，
-       * 那会让"打塌"直接过关，`capture` 就白写了（2026-12-08 踩的）。
+       * 判据：**盯住的那座城现在归 `goal.seat`**（`ruined` 的废墟不算——
+       * 废墟要花钱重建才算真正占领，那一步必须走）。
+       *
+       * "盯住哪座"在 `theirCities` 里按 `which` 挑；因为 `theirCities` 按
+       * `originOwner` 认（永不清除），占领之后那座城仍然在候选里，
+       * 不会像以前那样换成"另一座还活着的城"（2026-12-09 修，3-3 两张嘴）。
        */
-      let capWatched = theirCities;
+      let watched = theirCities;
       if (goal.which === 'strongest' || goal.which === 'weakest') {
-        const pick = goal.which === 'strongest'
+        const era = goal.which === 'strongest'
           ? Math.max(...theirCities.map((c) => c.era))
           : Math.min(...theirCities.map((c) => c.era));
-        capWatched = theirCities.filter((c) => c.era === pick).slice(0, 1);
+        watched = theirCities.filter((c) => c.era === era).slice(0, 1);
       }
-      const captured = capWatched.some((c) =>
-        s.cities.some((x) => x.id === c.id && x.owner === goal.seat && !x.ruined),
-      );
-      return captured ? goal.seat : null;
+      const captured = watched.some((c) => c.owner === goal.seat && !c.ruined);
+      return captured && goal.seat ? goal.seat : null;
     }
+
+    if (theirCities.length === 0) return null;
 
     if (held.length === 0) {
       /*

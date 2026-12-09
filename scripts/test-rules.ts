@@ -20641,6 +20641,90 @@ test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有
   assert.equal(s.players.F!.name, '青方');
 });
 
+test('每座城在建局时都写死 originOwner（防止以后新增建城路径漏掉）', () => {
+  /*
+   * `originOwner` 是"原本是谁的"唯一可靠来源。它必须在**建城那一刻**写下来：
+   * 之后 `formerOwner` 会被占领清掉、`owner` 会变，只有它不动。
+   *
+   * 这条不是测 3-3，是防止以后有人写新的建城路径（编辑器、沙盒、星球定居点）
+   * 忘了带上这个字段——那种漏写不会报错，只会在几个月后变成"某关判不出胜负"。
+   */
+  const s = fresh();
+  assert.ok(s.cities.length > 0, '默认局应该有城');
+  for (const c of s.cities) {
+    assert.ok(c.originOwner !== undefined, `城 ${c.id} 建局时没写 originOwner`);
+  }
+});
+
+test('takeCity(capture)：占领后判赢，且"原主"不因 formerOwner 被清而丢失', () => {
+  /*
+   * 2026-12-09 用户报：3-3「两张嘴」占领时代 3 的城之后**不结算胜利**。
+   *
+   * 根因：占领走 `finishCityRebuild`，它 `delete formerOwner`；而 takeCity 原来靠
+   * `formerOwner ?? owner` 认"这座城原本是谁的"。于是被占的城从"B 的城"里消失，
+   * `which: 'strongest'` 改盯另一座还活着的城——目标对象自己换人，永远判不出赢。
+   *
+   * 根上的修法：城市加 `originOwner`（建局时写死、之后永不清除），
+   * 凡是要问"原本是谁的"都读它。这条用例钉三件事：
+   *   1. 建局时 originOwner = 原主；
+   *   2. 占领（owner 换人 + formerOwner 被删）之后仍然判赢；
+   *   3. 只打塌（owner=null、ruined）不算占领，不判赢。
+   */
+  const level = {
+    id: 'test:two-cities',
+    version: 1,
+    name: '两张嘴（测试）',
+    map: {
+      id: 'testmap:two-cities',
+      name: '两张嘴（测试）',
+      source: 'builtin' as const,
+      w: 16,
+      h: 16,
+      rows: Array.from({ length: 16 }, () => '.'.repeat(16)),
+      citiesA: [{ x: 2, y: 2 }],
+      citiesB: [{ x: 11, y: 11 }, { x: 12, y: 3 }],
+    },
+    seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
+    setup: { startEra: 2 },
+    onlyGoals: true,
+    goals: [{ kind: 'takeCity', seat: 'A', target: 'B', which: 'strongest', capture: true, label: '那座大军城' }],
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 11);
+  const theirs = s.cities.filter((c) => c.originOwner === 'B');
+  assert.equal(theirs.length, 2, 'B 应该有两座城，且 originOwner 都是 B');
+  // 让其中一座时代更高——`strongest` 盯的就是它
+  theirs[0]!.era = 3;
+  theirs[1]!.era = 2;
+  const target = theirs[0]!;
+
+  /*
+   * 打塌：owner 置空、ruined、formerOwner 记着 B。originOwner 仍是 B。
+   * 这时目标没达成，不能判赢（capture 的意义就在这里）。
+   */
+  const razed = structuredClone(s);
+  const r0 = razed.cities.find((c) => c.id === target.id)!;
+  r0.owner = null;
+  r0.ruined = true;
+  r0.formerOwner = 'B';
+  assert.equal(r0.originOwner, 'B', '打塌之后 originOwner 不能变');
+  const afterRaze = applyAction(razed, { type: 'END_TURN' });
+  assert.equal(afterRaze.ok ? afterRaze.state.winner : 'x', null, '只打塌不占领，不该判赢');
+
+  /*
+   * 占领：照 finishCityRebuild 的做法（owner 换人、ruined 清掉、formerOwner 删掉）。
+   * originOwner 必须还在——这正是判赢的依据。
+   */
+  const captured = structuredClone(s);
+  const c = captured.cities.find((x) => x.id === target.id)!;
+  c.owner = 'A';
+  c.ruined = false;
+  delete c.formerOwner;
+  assert.equal(c.originOwner, 'B', '占领之后 originOwner 仍然记得它原本是 B 的');
+  const after = applyAction(captured, { type: 'END_TURN' });
+  assert.ok(after.ok, '结束回合应该成功');
+  assert.equal(after.state.winner, 'A', '占领盯住的那座城就该判赢（另一座还在也一样）');
+});
+
 test('六人局没有城位时明确报错，不静默退回四人图', () => {
   assert.throws(
     () => createMatch({ ...DEFAULT_CONFIG, playerCount: 6 }, 12),
