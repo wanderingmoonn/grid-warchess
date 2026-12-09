@@ -32,7 +32,7 @@ const ME = argOf('me', 'A') as PlayerId;
 
 const s = createMatch({ ...DEFAULT_CONFIG, width: SIZE, height: SIZE } as never, SEED);
 const world = buildWorld(s, ME);
-const lines = makeLines({ s, world, me: ME });
+const lines = makeLines({ s, world });
 
 console.log(`\n=== 线清单（${SIZE}×${SIZE} seed ${SEED}，我方 ${ME}）===`);
 console.log(`第 ${s.turn} 手 · 我方城 ${world.myCities.length} 座 · 敌城 ${world.foeCities.length} 座 · 我方战斗兵 ${world.myCombat.length} 个\n`);
@@ -45,8 +45,7 @@ const kindCount = { defend: 0, push: 0, develop: 0 };
 for (const l of lines) {
   kindCount[l.kind]++;
   console.log(
-    `  [${String(l.priority)}] ${l.kind.padEnd(8)} → ${l.target.id.padEnd(4)}  want=${String(l.want).padStart(2)}  ` +
-      `管到第 ${l.untilTurn} 手`,
+    `  [${String(l.priority)}] ${l.kind.padEnd(8)} → ${l.target.id.padEnd(4)}  管到第 ${l.untilTurn} 手`,
   );
 }
 
@@ -60,10 +59,6 @@ const problems: string[] = [];
 const ids = new Set(lines.map((l) => l.id));
 if (ids.size !== lines.length) problems.push(`id 有重复（${lines.length} 条线只有 ${ids.size} 个 id）`);
 
-/* ② want 必须 > 0 */
-const zeroWant = lines.filter((l) => !(l.want > 0));
-if (zeroWant.length > 0) problems.push(`有 ${zeroWant.length} 条线 want ≤ 0`);
-
 /* ③ 优先级必须是守 > 攻 > 发展（固定顺序） */
 for (const l of lines) {
   const expect = { defend: 0, push: 1, develop: 2 }[l.kind];
@@ -76,5 +71,5 @@ if (problems.length > 0) {
   for (const p of problems) console.log('  · ' + p);
   process.exit(1);
 } else {
-  console.log('✅ 三个检查都过：id 唯一、want > 0、优先级是守 > 攻 > 发展');
+  console.log('✅ 检查都过：id 唯一、优先级是守 > 攻 > 发展');
 }

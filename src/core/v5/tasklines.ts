@@ -30,8 +30,8 @@
  *   · **不分配配额**——只交清单，处置层自己决定派谁（这一版是实验）；
  *   · **优先级用固定顺序**——以后要改成算出来的，所以只允许出现在一个函数里。
  */
-import type { City, GameState, PlayerId } from '../types.ts';
-import { killOneNeed, type World } from './world.ts';
+import type { City, GameState } from '../types.ts';
+import type { World } from './world.ts';
 
 /** 任务线的种类。**没有 `harass`**——用户 14:14 决定这一版先不做。 */
 export type LineKind = 'develop' | 'push' | 'defend';
@@ -50,13 +50,20 @@ export interface TaskLine {
   readonly kind: LineKind;
   /** 哪座城。`develop` 也指定一座（升级是按城记的） */
   readonly target: City;
-  /**
-   * **这条线想要几个人**。
+  /*
+   * ⚠️ **这里没有 `want`**（2026-12-09 14:28 用户定：want 丢到处置层）。
    *
-   * 注意是"想要"，不是"分到"。这一版不分配配额（用户 14:14 定），
-   * 所以 `want` 只是交给处置层的一个数，它想怎么派是它的事。
+   * 原来有个 `want: number`（"这条线想要几个人"），但三种线的含义根本不一样：
+   *   · `push` 要的是"打下这座城要几个人"（未来）；
+   *   · `defend` 要的是"组织守军还要几手"（还是个手数，不是人数）；
+   *   · `develop` 要的是"该招几个经济兵"——**这个数人根本不这么想**。
+   *
+   * 用户原话："人来决策不会限制自己的经济兵上限的，如果可能会把'安全区'内的
+   * 格子尽可能用上……显然没有任何一个ai会算哪些格子是安全的。"
+   *
+   * 所以"要几个人"不是一条线该记的事，它取决于**当下有多少钱、多少兵、
+   * 多少格**——那是处置层每一手现算的（海量判断）。
    */
-  readonly want: number;
   /** 第几手立起来的 */
   readonly since: number;
   /** 管到第几手。**到点就重算，不许"一直有效"** */
@@ -108,7 +115,6 @@ const LINE_SPAN: Record<LineKind, number> = {
 export interface MakeLinesInput {
   s: GameState;
   world: World;
-  me: PlayerId;
 }
 
 /**
@@ -132,7 +138,7 @@ export interface MakeLinesInput {
  *   · "这条路在赚还是亏"（`lineLedger`）——它要读跨手账本，属于资源层（V5-3）；
  *   · "两座城同时被压先救哪座"——资源层的事，这里两条 `defend` 都开出来。
  */
-export function makeLines({ s, world, me }: MakeLinesInput): TaskLine[] {
+export function makeLines({ s, world }: MakeLinesInput): TaskLine[] {
   const lines: TaskLine[] = [];
   const until = (kind: LineKind): number => s.turn + LINE_SPAN[kind];
 
@@ -146,14 +152,12 @@ export function makeLines({ s, world, me }: MakeLinesInput): TaskLine[] {
    */
   const spots = world.econSpots();
   for (const city of world.myCities) {
-    const want = spots.filter((sp) => sp.cityId === city.id).length;
     /* 一个岗都没有也不开线——开出来只会占着"发展"这个名字 */
-    if (want <= 0) continue;
+    if (!spots.some((sp) => sp.cityId === city.id)) continue;
     lines.push({
       id: `develop:${city.id}`,
       kind: 'develop',
       target: city,
-      want,
       since: s.turn,
       untilTurn: until('develop'),
       priority: priorityOf('develop'),
@@ -184,12 +188,10 @@ export function makeLines({ s, world, me }: MakeLinesInput): TaskLine[] {
      * **这个折法是可疑的**，但它只是线清单的一个"想要"数，
      * 不分配配额时不会直接决定派几个人。等 V5-3 有了资源层再一起改。
      */
-    const want = Math.max(1, Number.isFinite(world.alertNeed(city)) ? world.alertNeed(city) : 1);
     lines.push({
       id: `defend:${city.id}`,
       kind: 'defend',
       target: city,
-      want,
       since: s.turn,
       untilTurn: until('defend'),
       priority: priorityOf('defend'),
@@ -208,13 +210,11 @@ export function makeLines({ s, world, me }: MakeLinesInput): TaskLine[] {
    * 它是"要几个人"，不是"攒到几个才出发"——这一版不分配配额。
    */
   if (world.myCombat.length >= 1) {
-    const need = killOneNeed(s, me);
     for (const foe of world.foeCities) {
       lines.push({
         id: `push:${foe.id}`,
         kind: 'push',
         target: foe,
-        want: need,
         since: s.turn,
         untilTurn: until('push'),
         priority: priorityOf('push'),
