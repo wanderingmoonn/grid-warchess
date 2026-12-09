@@ -1,6 +1,7 @@
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
+import { bridgeDisplayName } from './bridge-style.ts';
 /**
  * 侧栏面板。
  *
@@ -1500,6 +1501,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
 
       const info = TERRAIN_INFO[terrain];
       const bridge = seen ? bridgeAt(tile) : undefined;
+      const bridgeLabel = terrain === 'bridge' ? bridgeDisplayName(tile, s) : undefined;
+      const titleName = bridgeLabel && bridgeLabel !== info.name ? `${info.name}（${bridgeLabel}）` : info.name;
       const lines = describeTerrain(terrain, s);
       /*
        * 这张图的**环境**（外空之类）：和地形无关，整张图都这样。
@@ -1544,7 +1547,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="unit-head">
           <div class="unit-chip" style="border-radius:8px;background:#8b8477">地</div>
           <div>
-            <div class="unit-title">${info.name}</div>
+            <div class="unit-title">${titleName}</div>
             <div class="unit-sub">坐标 ${coord}${
               fromMemory ? ' · 记忆里的地形（可能有变）' : ''
             }</div>
@@ -1553,7 +1556,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="stat-grid stat-grid-tile">
           <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}进入消耗</span><b>${info.cost}</b></div>
           <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}防御加成</span><b>${info.defense}</b></div>
-          ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久</b></div>` : ''}
+          ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久 · 甲 ${bridge.armor}</b></div>` : ''}
           ${
             attrsLine
               ? `<div class="info-row stat-wide"><span class="stat-lbl">条件</span><b>${escapeHtml(attrsLine)}</b></div>`

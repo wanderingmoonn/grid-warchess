@@ -2,6 +2,7 @@ import { boardOf } from '../core/board.ts';
 import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
+import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './bridge-style.ts';
 import { cityTiles, isAirborne } from '../core/rules.ts';
 import { offlineModules } from '../core/armor.ts';
 import type { PlayerView } from '../core/fog.ts';
@@ -1316,8 +1317,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const FACE_COLORS_NONE: readonly [string, string, string] = ['#695c4d', '#81745e', '#534638'];
   const FACE_COLORS_SHALLOW: readonly [string, string, string] = ['#749cab', '#86abb4', '#658999'];
 
-  function faceColors(terrain: Terrain, neighbor: Terrain | undefined): readonly [string, string, string] {
+  const BRIDGE_FACE_COLORS: Record<BridgeVisualKind, readonly [string, string, string]> = {
+    map: ['#827762', '#9c9079', '#5a5243'],
+    wood: ['#8a6335', '#a67d4a', '#583d1e'],
+    stone: ['#86909a', '#a3acb4', '#56606a'],
+    steel: ['#46505a', '#5a6672', '#262e36'],
+  };
+
+  function faceColors(terrain: Terrain, neighbor: Terrain | undefined, bridgeKind?: BridgeVisualKind): readonly [string, string, string] {
     if (!neighbor) return FACE_COLORS_NONE;
+    if (terrain === 'bridge' && bridgeKind) return BRIDGE_FACE_COLORS[bridgeKind];
     if (terrain === 'shallow' && neighbor === 'water') return FACE_COLORS_SHALLOW;
     if ((terrain === 'plain' || terrain === 'forest') && isWaterTerrain(neighbor)) {
       return FACE_COLORS_WATER;
@@ -1342,8 +1351,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     neighbor: Terrain | undefined,
     dark: boolean,
     softenFoot = false,
+    bridgeKind?: BridgeVisualKind,
   ): Point[] {
-    const [eastFill, southFill, edge] = faceColors(terrain, neighbor);
+    const [eastFill, southFill, edge] = faceColors(terrain, neighbor, bridgeKind);
     const coolSide = side === 'east' || side === 'west';
     const baseFill = coolSide ? eastFill : southFill;
     const points: Point[] = [
@@ -1370,7 +1380,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
      * 真正读表推迟到**绘制的那一刻**，那时表早就初始化完了。
      */
     faceSectionTable()[terrain]?.({
-      ctx, terrain, x0, y0, x1, y1, topZ, botZ, side, neighbor, softenFoot,
+      ctx, terrain, x0, y0, x1, y1, topZ, botZ, side, neighbor, softenFoot, bridgeKind,
     });
 
     // 重描外框确保折线干脆（原来在链子后面，搬家时跟丢了这一段）
@@ -1401,6 +1411,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     neighbor: Terrain | undefined;
     /** 陡坡的"脚"要不要软化（由斜率决定） */
     softenFoot?: boolean;
+    /** 桥梁视觉分型：地形古桥 / 木桥 / 石桥 / 钢桥 */
+    bridgeKind?: BridgeVisualKind;
   }
 
   /**
@@ -1545,32 +1557,95 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         const my1 = y0 + (y1 - y0) * 0.52;
         strokeLine(ctx, project(mx0, my0, topZ - 1), project(mx1, my1, botZ + 2), '#37414c77', 0.85);
       } else if (terrain === 'bridge') {
-        // 木桥侧面：上层木梁 + 下方双木桩桥墩与桥下暗影
-        const beamZ = Math.max(botZ, topZ - 1.7);
-        polygon(ctx, [
-          project(x0, y0, topZ),
-          project(x1, y1, topZ),
-          project(x1, y1, beamZ),
-          project(x0, y0, beamZ),
-        ], side === 'east' ? '#8c693e' : '#a78251');
-        polygon(ctx, [
-          project(x0, y0, beamZ),
-          project(x1, y1, beamZ),
-          project(x1, y1, botZ),
-          project(x0, y0, botZ),
-        ], isWaterTerrain(neighbor) ? '#3c5e74aa' : '#5b452a');
-        // 两根木桩桥墩
-        for (const f of [0.22, 0.78]) {
-          const px0 = x0 + (x1 - x0) * (f - 0.08);
-          const py0 = y0 + (y1 - y0) * (f - 0.08);
-          const px1 = x0 + (x1 - x0) * (f + 0.08);
-          const py1 = y0 + (y1 - y0) * (f + 0.08);
-          polygon(ctx, [
-            project(px0, py0, beamZ),
-            project(px1, py1, beamZ),
-            project(px1, py1, botZ),
-            project(px0, py0, botZ),
-          ], side === 'east' ? '#6d502e' : '#85643c');
+        const kind = c.bridgeKind ?? 'map';
+        const overSpan = !neighbor || isWaterTerrain(neighbor) || neighbor === 'marsh' || drop >= 3.4;
+        const lerpPt = (f: number, z: number): Point =>
+          project(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, z);
+        if (kind === 'steel') {
+          // 钢桥侧面：铆接深钢工字大梁 + 桥下暗水洞 + 两座厚实暖灰混凝土桥墩
+          const beamZ = Math.max(botZ, topZ - 1.9);
+          polygon(ctx, [lerpPt(0, topZ), lerpPt(1, topZ), lerpPt(1, beamZ), lerpPt(0, beamZ)],
+            coolSide ? '#4b5661' : '#5e6b78');
+          strokeLine(ctx, lerpPt(0.02, topZ - 0.35), lerpPt(0.98, topZ - 0.35), '#a5b3bfaa', 0.85);
+          strokeLine(ctx, lerpPt(0.02, beamZ + 0.35), lerpPt(0.98, beamZ + 0.35), '#252d34aa', 0.85);
+          if (overSpan) {
+            polygon(ctx, [lerpPt(0, beamZ), lerpPt(1, beamZ), lerpPt(1, botZ), lerpPt(0, botZ)],
+              isWaterTerrain(neighbor) ? '#264457b8' : '#3a424a');
+            for (const f of [0.24, 0.76]) {
+              polygon(ctx, [
+                lerpPt(f - 0.11, beamZ), lerpPt(f + 0.11, beamZ),
+                lerpPt(f + 0.13, botZ), lerpPt(f - 0.13, botZ),
+              ], coolSide ? '#938d80' : '#b4aea0', '#5a564d88', 0.55);
+              polygon(ctx, [
+                lerpPt(f - 0.13, beamZ + 0.1), lerpPt(f + 0.13, beamZ + 0.1),
+                lerpPt(f + 0.12, Math.max(botZ, beamZ - 0.8)), lerpPt(f - 0.12, Math.max(botZ, beamZ - 0.8)),
+              ], coolSide ? '#aaa498' : '#c7c1b3');
+            }
+          }
+        } else if (kind === 'stone') {
+          // 石桥侧面：冷灰花岗岩双孔半圆石拱桥 + 浅色拱券石边 + 中央分水石墩
+          const capZ = Math.max(botZ, topZ - 1.0);
+          polygon(ctx, [lerpPt(0, topZ), lerpPt(1, topZ), lerpPt(1, capZ), lerpPt(0, capZ)],
+            coolSide ? '#b9c2ca' : '#d2dae1');
+          polygon(ctx, [lerpPt(0, capZ), lerpPt(1, capZ), lerpPt(1, botZ), lerpPt(0, botZ)],
+            coolSide ? '#88929c' : '#a1abb4');
+          strokeLine(ctx, lerpPt(0, capZ), lerpPt(1, capZ), '#58626c77', 0.75);
+          // 临水/沼泽侧绘制两个清晰半圆石拱洞；接陆桥头保持实心石台
+          if (overSpan) {
+            const archTopZ = Math.min(capZ - 0.35, botZ + drop * 0.64);
+            for (const cf of [0.27, 0.73]) {
+              const r = 0.16;
+              const archPts: Point[] = [];
+              const steps = 6;
+              for (let k = 0; k <= steps; k++) {
+                const ang = Math.PI - (k / steps) * Math.PI;
+                const ff = cf + Math.cos(ang) * r;
+                const zz = botZ + Math.sin(ang) * (archTopZ - botZ);
+                archPts.push(lerpPt(ff, zz));
+              }
+              polygon(ctx, archPts, isWaterTerrain(neighbor) ? '#223d4fd6' : '#4a535c', '#dde3e8cc', 0.8);
+            }
+          }
+        } else if (kind === 'wood') {
+          // 木桥侧面：暖金原木托梁 + 三根细木桩桥墩 + 交叉斜撑木杠
+          const beamZ = Math.max(botZ, topZ - 1.5);
+          polygon(ctx, [lerpPt(0, topZ), lerpPt(1, topZ), lerpPt(1, beamZ), lerpPt(0, beamZ)],
+            coolSide ? '#8e6637' : '#ac824c');
+          if (overSpan) {
+            polygon(ctx, [lerpPt(0, beamZ), lerpPt(1, beamZ), lerpPt(1, botZ), lerpPt(0, botZ)],
+              isWaterTerrain(neighbor) ? '#32556cb0' : '#584126');
+            // 交叉木斜撑
+            strokeLine(ctx, lerpPt(0.18, beamZ), lerpPt(0.50, botZ + 0.3), '#6c4b27cc', 0.9);
+            strokeLine(ctx, lerpPt(0.50, beamZ), lerpPt(0.18, botZ + 0.3), '#6c4b27cc', 0.9);
+            strokeLine(ctx, lerpPt(0.50, beamZ), lerpPt(0.82, botZ + 0.3), '#6c4b27cc', 0.9);
+            strokeLine(ctx, lerpPt(0.82, beamZ), lerpPt(0.50, botZ + 0.3), '#6c4b27cc', 0.9);
+            for (const f of [0.18, 0.50, 0.82]) {
+              polygon(ctx, [
+                lerpPt(f - 0.06, beamZ), lerpPt(f + 0.06, beamZ),
+                lerpPt(f + 0.065, botZ), lerpPt(f - 0.065, botZ),
+              ], coolSide ? '#6c4c28' : '#856035');
+            }
+          }
+        } else {
+          // 地形古桥侧面：厚实暖砂岩古石墙 + 单个宽低石拱洞阴影 + 水线青苔
+          const capZ = Math.max(botZ, topZ - 1.1);
+          polygon(ctx, [lerpPt(0, topZ), lerpPt(1, topZ), lerpPt(1, capZ), lerpPt(0, capZ)],
+            coolSide ? '#9b9079' : '#b2a68e');
+          polygon(ctx, [lerpPt(0, capZ), lerpPt(1, capZ), lerpPt(1, botZ), lerpPt(0, botZ)],
+            coolSide ? '#7c725e' : '#928771');
+          if (overSpan) {
+            const archTopZ = Math.min(capZ - 0.4, botZ + drop * 0.56);
+            const archPts: Point[] = [];
+            for (let k = 0; k <= 8; k++) {
+              const ang = Math.PI - (k / 8) * Math.PI;
+              archPts.push(lerpPt(0.5 + Math.cos(ang) * 0.30, botZ + Math.sin(ang) * (archTopZ - botZ)));
+            }
+            polygon(ctx, archPts, isWaterTerrain(neighbor) ? '#2f4c5ec8' : '#52493b', '#c6bc9f88', 0.75);
+            // 两侧石墩底部微弱苔藓带
+            const mossZ = Math.min(capZ, botZ + drop * 0.24);
+            polygon(ctx, [lerpPt(0.02, mossZ), lerpPt(0.20, mossZ), lerpPt(0.20, botZ), lerpPt(0.02, botZ)], '#6b775466');
+            polygon(ctx, [lerpPt(0.80, mossZ), lerpPt(0.98, mossZ), lerpPt(0.98, botZ), lerpPt(0.80, botZ)], '#6b775466');
+          }
         }
     }
   }
@@ -3008,44 +3083,238 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   }
 
   /**
-   * 桥梁顶面建模（与正俯视木桥协调）：
-   * 自动判断桥梁通行方向（东西或南北），绘制木板横缝、迎光木纹高光与双侧护栏。
+   * 桥梁顶面与上部结构建模（四类桥严格区分）：
+   * - 地形古桥（map）：暖砂岩古石板路 + 青苔路肩 + 低矮风化石护墩
+   * - 木桥（wood / bridge）：暖金原木横板 + 车辙纵梁 + 抬高细柱原木栏杆
+   * - 石桥（stone / bridge2）：洁净冷灰花岗岩砌石道 + 实心石护墙 + 四角/桥中石柱
+   * - 钢桥（steel / bridge3）：深灰柏油车道 + 亮黄虚线中线 + 双侧高耸 3D 钢铁桁架（Warren Truss）
    */
   function paintBridgeArt(ctx: CanvasRenderingContext2D, x: number, y: number, elevation: number, state: GameState): void {
-    const pt = (u: number, v: number, dz = 0): Point => project(x + u, y + v, elevation + dz);
-    polygon(ctx, rhombus(x, y, 1, elevation), '#c4a272', '#6e523055');
+    const tile = state.tiles[y * grid.w + x];
+    const kind = bridgeVisualKind(tile, state);
+    const dmg = bridgeDamageRatio(tile);
 
-    // 判断桥面延伸方向：若东西方向接陆地/桥，则东西通行（木板沿南北铺设）
-    const ewConn = !isWaterTerrain(at(state, x - 1, y)) && at(state, x - 1, y) !== undefined
-      || !isWaterTerrain(at(state, x + 1, y)) && at(state, x + 1, y) !== undefined;
-    const nsConn = !isWaterTerrain(at(state, x, y - 1)) && at(state, x, y - 1) !== undefined
-      || !isWaterTerrain(at(state, x, y + 1)) && at(state, x, y + 1) !== undefined;
-    const spanAlongX = ewConn || !nsConn;
+    // 按东西 / 南北非水邻格数量判定通行方向，确保长桥与河岸接续自然
+    const isSolid = (nx: number, ny: number): boolean => {
+      const nt = at(state, nx, ny);
+      return nt !== undefined && !isWaterTerrain(nt);
+    };
+    const ewScore = (isSolid(x - 1, y) ? 1 : 0) + (isSolid(x + 1, y) ? 1 : 0);
+    const nsScore = (isSolid(x, y - 1) ? 1 : 0) + (isSolid(x, y + 1) ? 1 : 0);
+    const spanAlongX = ewScore >= nsScore;
 
-    if (spanAlongX) {
-      // 东西向桥：桥板横缝沿 v 方向
-      for (let i = 1; i <= 5; i++) {
-        const u = i / 6;
-        strokeLine(ctx, pt(u, 0.08, 0), pt(u, 0.92, 0), '#7c5d365a', 0.85);
-        strokeLine(ctx, pt(u - 0.03, 0.12, 0), pt(u - 0.03, 0.88, 0), '#e2c99e44', 0.65);
+    // 规范化桥面坐标：s 沿通行方向 [0, 1]，t 沿桥宽方向 [0, 1]
+    const bp = (s: number, t: number, dz = 0): Point =>
+      spanAlongX ? project(x + s, y + t, elevation + dz) : project(x + t, y + s, elevation + dz);
+
+    const neighborSameKind = (dx: number, dy: number): boolean => {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || nx >= grid.w || ny < 0 || ny >= grid.h) return false;
+      const nt = state.tiles[ny * grid.w + nx];
+      return nt?.terrain === 'bridge' && bridgeVisualKind(nt, state) === kind;
+    };
+    const prevSame = spanAlongX ? neighborSameKind(-1, 0) : neighborSameKind(0, -1);
+    const nextSame = spanAlongX ? neighborSameKind(1, 0) : neighborSameKind(0, 1);
+
+    // 判断两侧护栏谁在远端、谁在近端（适配任意相机偏航角 yaw）
+    const nearFirst = bp(0.5, 0.06, 0)[1] > bp(0.5, 0.94, 0)[1];
+    const sideOrder: readonly [number, number] = nearFirst ? [0.94, 0.06] : [0.06, 0.94];
+    const bandOrder: readonly (readonly [number, number, boolean])[] = nearFirst
+      ? [[0.87, 0.98, false], [0.02, 0.13, true]]
+      : [[0.02, 0.13, true], [0.87, 0.98, false]];
+
+    if (kind === 'steel') {
+      // ── 4. 钢桥（bridge3 · 时代 5）：深灰柏油车道 + 亮黄虚线中线 + 立体亮银钢铁桁架 ──
+      polygon(ctx, rhombus(x, y, 1, elevation), '#4c545d', '#242c3488');
+      // 两侧钢质人行边梁与端头伸缩缝
+      polygon(ctx, [bp(0, 0.02, 0), bp(1, 0.02, 0), bp(1, 0.16, 0), bp(0, 0.16, 0)], '#84929e', '#323c4666', 0.6);
+      polygon(ctx, [bp(0, 0.84, 0), bp(1, 0.84, 0), bp(1, 0.98, 0), bp(0, 0.98, 0)], '#707d88', '#323c4666', 0.6);
+      if (!prevSame) strokeLine(ctx, bp(0.03, 0.15, 0), bp(0.03, 0.85, 0), '#aebbc6aa', 1.1);
+      if (!nextSame) strokeLine(ctx, bp(0.97, 0.15, 0), bp(0.97, 0.85, 0), '#aebbc6aa', 1.1);
+      // 醒目工程黄车道虚线中线（顶视与斜俯视皆一秒辨识现代钢桥！）
+      for (const [s0, s1] of [[0.08, 0.28], [0.40, 0.60], [0.72, 0.92]] as const) {
+        strokeLine(ctx, bp(s0, 0.50, 0.05), bp(s1, 0.50, 0.05), '#ebc14b', cam.topDown ? 1.8 : 1.5);
       }
-      // 北侧与南侧木护栏
-      polygon(ctx, [pt(0, 0.02, 0), pt(1, 0.02, 0), pt(1, 0.13, 0), pt(0, 0.13, 0)], '#9b7849');
-      strokeLine(ctx, pt(0, 0.04, 0.7), pt(1, 0.04, 0.7), '#e5cca0', 1.15);
-      polygon(ctx, [pt(0, 0.87, 0), pt(1, 0.87, 0), pt(1, 0.98, 0), pt(0, 0.98, 0)], '#87663b');
-      strokeLine(ctx, pt(0, 0.90, 0.7), pt(1, 0.90, 0.7), '#d5b787', 1.05);
+
+      const drawTrussFlank = (tPos: number, lit: boolean) => {
+        const H = cam.topDown ? 0 : 4.2;
+        const metal = lit ? '#cad5de' : '#96a4b0';
+        const darkLine = '#262e36';
+        if (cam.topDown) {
+          // 正俯视：粗实蓝银钢桁上弦带 + 节点钢铆刻度
+          const t0 = tPos < 0.5 ? 0.03 : 0.87;
+          const t1 = tPos < 0.5 ? 0.13 : 0.97;
+          polygon(ctx, [bp(0, t0, 0), bp(1, t0, 0), bp(1, t1, 0), bp(0, t1, 0)], metal, darkLine, 0.85);
+          for (const s of [0.16, 0.38, 0.62, 0.84]) {
+            strokeLine(ctx, bp(s, t0, 0), bp(s, t1, 0), '#47535e', 0.9);
+          }
+          return;
+        }
+        // 斜俯视 3D Warren 立体钢铁桁架（下弦 + 上弦 + 锯齿斜腹杆）
+        const sStart = prevSame ? 0.0 : 0.06;
+        const sEnd = nextSame ? 1.0 : 0.94;
+        strokeLine(ctx, bp(0, tPos, 0.35), bp(1, tPos, 0.35), darkLine, 2.2);
+        strokeLine(ctx, bp(0, tPos, 0.35), bp(1, tPos, 0.35), metal, 1.2);
+        strokeLine(ctx, bp(sStart, tPos, H), bp(sEnd, tPos, H), darkLine, 2.3);
+        strokeLine(ctx, bp(sStart, tPos, H), bp(sEnd, tPos, H), lit ? '#dde6ee' : metal, 1.3);
+        // 3 组 Warren 三角斜腹杆
+        const segs = 3;
+        for (let i = 0; i < segs; i++) {
+          const sa = sStart + ((sEnd - sStart) * i) / segs;
+          const sb = sStart + ((sEnd - sStart) * (i + 1)) / segs;
+          const sm = (sa + sb) * 0.5;
+          strokeLine(ctx, bp(sa, tPos, 0.35), bp(sm, tPos, H), darkLine, 1.9);
+          strokeLine(ctx, bp(sa, tPos, 0.35), bp(sm, tPos, H), metal, 1.05);
+          strokeLine(ctx, bp(sm, tPos, H), bp(sb, tPos, 0.35), darkLine, 1.9);
+          strokeLine(ctx, bp(sm, tPos, H), bp(sb, tPos, 0.35), metal, 1.05);
+        }
+        // 端头竖柱
+        if (!prevSame) {
+          strokeLine(ctx, bp(sStart, tPos, 0.35), bp(sStart, tPos, H), darkLine, 2.0);
+          strokeLine(ctx, bp(sStart, tPos, 0.35), bp(sStart, tPos, H), metal, 1.1);
+        }
+        if (!nextSame) {
+          strokeLine(ctx, bp(sEnd, tPos, 0.35), bp(sEnd, tPos, H), darkLine, 2.0);
+          strokeLine(ctx, bp(sEnd, tPos, 0.35), bp(sEnd, tPos, H), metal, 1.1);
+        }
+      };
+
+      // 先画远侧桁架 → 端头龙门顶横梁（留空中央不遮单位）→ 近侧桁架
+      drawTrussFlank(sideOrder[0], sideOrder[0] < 0.5);
+      const portalH = cam.topDown ? 0 : 4.2;
+      if (!prevSame) {
+        strokeLine(ctx, bp(0.06, 0.06, portalH), bp(0.06, 0.94, portalH), '#262e36cc', cam.topDown ? 1.8 : 1.7);
+        strokeLine(ctx, bp(0.06, 0.06, portalH), bp(0.06, 0.94, portalH), '#cad5decc', 0.95);
+      }
+      if (!nextSame) {
+        strokeLine(ctx, bp(0.94, 0.06, portalH), bp(0.94, 0.94, portalH), '#262e36cc', cam.topDown ? 1.8 : 1.7);
+        strokeLine(ctx, bp(0.94, 0.06, portalH), bp(0.94, 0.94, portalH), '#cad5decc', 0.95);
+      }
+      drawTrussFlank(sideOrder[1], sideOrder[1] < 0.5);
+    } else if (kind === 'stone') {
+      // ── 3. 石桥（bridge2 · 时代 3）：洁净冷灰花岗岩石板道 + 实心石护墙与雕花桥头石柱 ──
+      polygon(ctx, rhombus(x, y, 1, elevation), '#cbd2d8', '#5e687266');
+      // 浅色中轴石道带 + 规整石砖横纵砌缝
+      polygon(ctx, [bp(0, 0.34, 0), bp(1, 0.34, 0), bp(1, 0.66, 0), bp(0, 0.66, 0)], '#dde3e888');
+      for (let i = 1; i <= 4; i++) {
+        const s = i / 5;
+        strokeLine(ctx, bp(s, 0.14, 0), bp(s, 0.86, 0), '#7a859066', 0.78);
+        // 错缝纵缝体现整齐条石砌筑
+        const tMid = i % 2 === 0 ? 0.36 : 0.64;
+        strokeLine(ctx, bp(s - 0.2, tMid, 0), bp(s, tMid, 0), '#7a859044', 0.65);
+      }
+      // 两侧厚实花岗岩实心护墙 + 桥头/桥中方柱
+      const wallH = cam.topDown ? 0 : 1.55;
+      const postH = cam.topDown ? 0 : 2.15;
+      for (const [t0, t1, lit] of bandOrder) {
+        const tm = (t0 + t1) * 0.5;
+        // 护墙立面与顶盖
+        if (!cam.topDown) {
+          polygon(ctx, [bp(0, t1, 0), bp(1, t1, 0), bp(1, t1, wallH), bp(0, t1, wallH)],
+            lit ? '#a3acb5' : '#858f99', '#555f6966', 0.55);
+          polygon(ctx, [bp(0, t0, 0), bp(1, t0, 0), bp(1, t0, wallH), bp(0, t0, wallH)],
+            lit ? '#939da7' : '#7b8590');
+        }
+        polygon(ctx, [bp(0, t0, wallH), bp(1, t0, wallH), bp(1, t1, wallH), bp(0, t1, wallH)],
+          lit ? '#e7ecf0' : '#d2d9e0', '#5a657077', 0.7);
+        // 桥头与桥中方正花岗岩石柱
+        const posts = [
+          ...(!prevSame ? [0.08] : []),
+          0.50,
+          ...(!nextSame ? [0.92] : []),
+        ];
+        for (const ps of posts) {
+          const half = 0.065;
+          if (!cam.topDown) {
+            polygon(ctx, [
+              bp(ps - half, tm + 0.065, 0), bp(ps + half, tm + 0.065, 0),
+              bp(ps + half, tm + 0.065, postH), bp(ps - half, tm + 0.065, postH),
+            ], lit ? '#adb6bf' : '#8c96a0', '#4d566077', 0.5);
+          }
+          polygon(ctx, [
+            bp(ps - half, tm - 0.065, postH), bp(ps + half, tm - 0.065, postH),
+            bp(ps + half, tm + 0.065, postH), bp(ps - half, tm + 0.065, postH),
+          ], '#f2f5f8', '#525c6688', 0.65);
+        }
+      }
+    } else if (kind === 'wood') {
+      // ── 2. 木桥（bridge · 时代 1）：鲜明暖金原木横板 + 双车辙纵梁 + 细柱高木栏杆 ──
+      polygon(ctx, rhombus(x, y, 1, elevation), '#caa067', '#6d4c2566');
+      // 6 块明显木板横缝与木纹交替亮暗
+      for (let i = 1; i <= 5; i++) {
+        const s = i / 6;
+        strokeLine(ctx, bp(s, 0.08, 0), bp(s, 0.92, 0), '#6e4c2688', 0.95);
+        strokeLine(ctx, bp(s - 0.03, 0.12, 0), bp(s - 0.03, 0.88, 0), '#ead0a25a', 0.7);
+      }
+      // 两条纵贯木车辙跑板（增强手工原木桥辨识度）
+      polygon(ctx, [bp(0, 0.24, 0.04), bp(1, 0.24, 0.04), bp(1, 0.34, 0.04), bp(0, 0.34, 0.04)], '#b2854b88');
+      polygon(ctx, [bp(0, 0.66, 0.04), bp(1, 0.66, 0.04), bp(1, 0.76, 0.04), bp(0, 0.76, 0.04)], '#b2854b88');
+
+      // 两侧细柱原木栏杆（明显比石桥/地形桥轻巧镂空）
+      const railH = cam.topDown ? 0 : 1.75;
+      for (const [t0, t1, lit] of bandOrder) {
+        const tm = (t0 + t1) * 0.5;
+        // 桥侧压边木梁
+        polygon(ctx, [bp(0, t0, 0), bp(1, t0, 0), bp(1, t1, 0), bp(0, t1, 0)],
+          lit ? '#9d7440' : '#855f30', '#583d1c66', 0.55);
+        if (!cam.topDown) {
+          // 4 根垂直木柱 + 抬高木扶手与中横杠
+          for (const ps of [0.10, 0.37, 0.63, 0.90]) {
+            strokeLine(ctx, bp(ps, tm, 0.1), bp(ps, tm, railH), '#5c3f1d', 1.6);
+            strokeLine(ctx, bp(ps, tm, 0.1), bp(ps, tm, railH), lit ? '#b88b52' : '#966d3b', 0.9);
+          }
+          strokeLine(ctx, bp(0, tm, railH * 0.52), bp(1, tm, railH * 0.52), lit ? '#ba8f57' : '#9a7140', 0.85);
+          strokeLine(ctx, bp(0, tm, railH), bp(1, tm, railH), '#583d1c', 1.85);
+          strokeLine(ctx, bp(0, tm, railH), bp(1, tm, railH), lit ? '#edd2a3' : '#d6b47e', 1.15);
+        } else {
+          // 正俯视：顶面木扶手条 + 柱顶圆点
+          strokeLine(ctx, bp(0, tm, 0), bp(1, tm, 0), lit ? '#ecd2a2' : '#d3b07a', 1.3);
+          for (const ps of [0.12, 0.50, 0.88]) {
+            const [px, py] = bp(ps, tm, 0);
+            ctx.beginPath();
+            ctx.arc(px, py, 1.35, 0, Math.PI * 2);
+            ctx.fillStyle = '#7b562b';
+            ctx.fill();
+          }
+        }
+      }
     } else {
-      // 南北向桥：桥板横缝沿 u 方向
-      for (let i = 1; i <= 5; i++) {
-        const v = i / 6;
-        strokeLine(ctx, pt(0.08, v, 0), pt(0.92, v, 0), '#7c5d365a', 0.85);
-        strokeLine(ctx, pt(0.12, v - 0.03, 0), pt(0.88, v - 0.03, 0), '#e2c99e44', 0.65);
+      // ── 1. 地形古桥（map）：暖砂岩古道石板 + 青苔路肩 + 低矮风化石墩（永久地形桥！） ──
+      polygon(ctx, rhombus(x, y, 1, elevation), '#b8ac94', '#6e655366');
+      // 两侧微带青苔的古道土石路肩
+      polygon(ctx, [bp(0, 0.02, 0), bp(1, 0.02, 0), bp(1, 0.15, 0), bp(0, 0.15, 0)], '#8e886f88');
+      polygon(ctx, [bp(0, 0.85, 0), bp(1, 0.85, 0), bp(1, 0.98, 0), bp(0, 0.98, 0)], '#7e786188');
+      // 暖砂岩古石板不规则铺面（区别于木板平行密缝与石桥冷灰规整条石）
+      polygon(ctx, [bp(0.08, 0.22, 0), bp(0.46, 0.20, 0), bp(0.44, 0.52, 0), bp(0.10, 0.50, 0)], '#c8bda577');
+      polygon(ctx, [bp(0.52, 0.46, 0), bp(0.90, 0.44, 0), bp(0.88, 0.78, 0), bp(0.50, 0.80, 0)], '#c4b89f77');
+      for (const s of [0.28, 0.54, 0.78]) {
+        strokeLine(ctx, bp(s, 0.16, 0), bp(s + (s === 0.54 ? -0.04 : 0.03), 0.84, 0), '#7a705c5a', 0.8);
       }
-      // 西侧与东侧木护栏
-      polygon(ctx, [pt(0.02, 0, 0), pt(0.13, 0, 0), pt(0.13, 1, 0), pt(0.02, 1, 0)], '#9b7849');
-      strokeLine(ctx, pt(0.04, 0, 0.7), pt(0.04, 1, 0.7), '#e5cca0', 1.15);
-      polygon(ctx, [pt(0.87, 0, 0), pt(0.98, 0, 0), pt(0.98, 1, 0), pt(0.87, 1, 0)], '#87663b');
-      strokeLine(ctx, pt(0.90, 0, 0.7), pt(0.90, 1, 0.7), '#d5b787', 1.05);
+      strokeLine(ctx, bp(0.10, 0.50, 0), bp(0.90, 0.48, 0), '#7a705c44', 0.7);
+      // 低矮圆钝的风化古石护墩（每侧 3 块分立短石墩，区别于连续石护墙与木栏杆）
+      const curbH = cam.topDown ? 0 : 0.75;
+      for (const [t0, t1, lit] of bandOrder) {
+        for (const [s0, s1] of [[0.06, 0.26], [0.40, 0.60], [0.74, 0.94]] as const) {
+          if (!cam.topDown) {
+            polygon(ctx, [bp(s0, t1, 0), bp(s1, t1, 0), bp(s1, t1, curbH), bp(s0, t1, curbH)],
+              lit ? '#928873' : '#7b725f', '#5a524366', 0.45);
+          }
+          polygon(ctx, [bp(s0, t0, curbH), bp(s1, t0, curbH), bp(s1, t1, curbH), bp(s0, t1, curbH)],
+            lit ? '#cec4af' : '#b7ad98', '#62594977', 0.55);
+        }
+      }
+    }
+
+    // 建造桥受损视觉反馈（裂纹与局部破损，耐久越低越明显）
+    if (dmg > 0.12) {
+      const crackColor = kind === 'steel' ? '#1c2228cc' : '#3a2c1ecc';
+      strokeLine(ctx, bp(0.24, 0.26, 0.08), bp(0.46, 0.48, 0.08), crackColor, 1.05);
+      strokeLine(ctx, bp(0.46, 0.48, 0.08), bp(0.60, 0.38, 0.08), crackColor, 0.95);
+      if (dmg > 0.45) {
+        strokeLine(ctx, bp(0.46, 0.48, 0.08), bp(0.74, 0.70, 0.08), crackColor, 1.15);
+        polygon(ctx, [bp(0.38, 0.52, 0.06), bp(0.56, 0.48, 0.06), bp(0.52, 0.66, 0.06), bp(0.34, 0.62, 0.06)],
+          'rgba(32, 26, 20, 0.36)');
+      }
     }
   }
 
@@ -3577,9 +3846,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       if (paintElevationSide(ctx, x, y, terrain, neighbor, side, opposite, elevation, lower, surface?.levels, lowerLevels, dark)) continue;
       if (elevation <= lower || paintHillSkirt(ctx, x, y, lower, side, mesh, dark)) continue;
       const [a, , b] = ELEVATION_EDGES[side];
+      const bKind = terrain === 'bridge' ? bridgeVisualKind(state.tiles[y * grid.w + x], state) : undefined;
       const points = paintCliffFace(ctx, terrain,
         x + (a % 3) / 2, y + Math.floor(a / 3) / 2, x + (b % 3) / 2, y + Math.floor(b / 3) / 2,
-        elevation, lower, side, neighbor, dark, slopeOn(side));
+        elevation, lower, side, neighbor, dark, slopeOn(side), bKind);
       faces.push({ cell: { x, y }, points });
     }
 
@@ -3916,11 +4186,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     ui: BoardUi | undefined,
   ): string {
     const state = view.state;
-    const ground = terrain.tiles.map((tile, i) => [
-      tile.terrain,
-      tile.terrain === 'bridge' ? bedAt(i) : '',
-      !state.fog || visible.has(i) ? 1 : view.terrainHidden && view.rememberedTiles.has(i) ? 2 : 0,
-    ].join('/')).join(',');
+    const ground = terrain.tiles.map((tile, i) => {
+      const dmg = tile.terrain === 'bridge' ? bridgeDamageRatio(tile) : 0;
+      const bKey = tile.terrain === 'bridge'
+        ? `${bedAt(i)}:${bridgeVisualKind(tile, terrain)}:${dmg > 0.45 ? 2 : dmg > 0.12 ? 1 : 0}`
+        : '';
+      return [
+        tile.terrain,
+        bKey,
+        !state.fog || visible.has(i) ? 1 : view.terrainHidden && view.rememberedTiles.has(i) ? 2 : 0,
+      ].join('/');
+    }).join(',');
     return JSON.stringify([
       grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me, waterGridInStatic,
       ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests,
