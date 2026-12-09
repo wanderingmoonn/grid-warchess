@@ -20806,6 +20806,43 @@ test('每座城在建局时都写死 originOwner（防止以后新增建城路�
   }
 });
 
+test('「铁索横江」：普通 1 艘开局炮艇 + 升级 2 艘；勾上之后 3 艘 + 升级 4 艘', () => {
+  /*
+   * 2026-12-09 用户定：两张嘴普通模式只留中间那艘，另外两艘挪进「铁索横江」；
+   * 升级时代那波炮艇普通 2 艘、困难 4 艘。
+   *
+   * 这里跑满几手，把"开局"和"升到时代 4 之后"两个时点的敌方炮艇数都数一遍。
+   */
+  const level = levelById('level:main-ch3-two-cities')!;
+  const boats = (st: typeof normal) => st.units.filter((u) => u.owner === 'B' && u.type === 'gunboat').length;
+
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 61);
+  assert.equal(boats(normal), 1, '普通模式开局只有中间那艘');
+
+  const chain = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['twocities-chain'] }, 61);
+  assert.equal(boats(chain), 3, '铁索横江：开局 1 + 补放的 2 艘');
+
+  // 把 A 的城推到时代 4，跑几手让升级事件触发
+  const toEra4 = (start: typeof normal) => {
+    let st = structuredClone(start);
+    const city = st.cities.find((c) => c.owner === 'A')!;
+    city.era = 4;
+    for (let i = 0; i < 6 && !st.winner; i += 1) {
+      const r = applyAction(st, { type: 'END_TURN' });
+      if (!r.ok) break;
+      st = r.state;
+    }
+    return st;
+  };
+
+  assert.equal(boats(toEra4(normal)), 3, '普通模式：开局 1 + 升级那波 2');
+  assert.equal(boats(toEra4(chain)), 7, '铁索横江：开局 3 + 升级那波 4');
+
+  const titles = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('铁索横江'), '应该有一条「铁索横江」');
+  assert.ok(!titles.includes('精兵少损'), '「精兵少损」已经被替换掉了');
+});
+
 test('takeCity(strongest) 盯的是**开局**最强那座：占了它再升级也不能把目标换过去', () => {
   /*
    * 2026-12-09 用户报：3-3「两张嘴」占领森林那座（时代 2）就会获胜。
