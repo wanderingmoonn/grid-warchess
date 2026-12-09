@@ -20656,9 +20656,20 @@ test('困难要求「百步穿杨」：敌方弓手 +1、射程与视野各 +1�
   assert.equal(normal.units.filter((u) => u.owner === 'B' && u.type === 'archer').length, 1, '普通模式敌方 1 个弓手');
 
   const eyed = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['recon-eye'] }, 33);
-  assert.equal(eyed.units.filter((u) => u.owner === 'B' && u.type === 'archer').length, 2, '勾上之后敌方 2 个弓手');
-  assert.equal(eyed.unitTypes.archer!.range, baseRange + 1, '射程 +1');
-  assert.equal(eyed.unitTypes.archer!.vision, baseVision + 1, '视野 +1');
+  /*
+   * 走的是**逐单位变体**：敌方那两个弓手被换成 `lv:archer@…`，
+   * `archer` 那份原定义一个字没动——所以玩家就算有同兵种也不受影响。
+   */
+  const enemyArchers = eyed.units.filter((u) => u.owner === 'B' && u.type.startsWith('lv:archer'));
+  assert.equal(enemyArchers.length, 2, '勾上之后敌方 2 个（含额外那个）弓手，且都是变体');
+  for (const u of enemyArchers) {
+    const def = eyed.unitTypes[u.type]!;
+    assert.equal(def.range, baseRange + 1, '射程 +1');
+    assert.equal(def.vision, baseVision + 1, '视野 +1');
+    assert.equal(def.artId ?? def.id, 'archer', '变体只改数值，外观仍借用弓手');
+  }
+  assert.equal(eyed.unitTypes.archer!.range, baseRange, '原兵种定义不能被改（否则玩家同兵种也会被加强）');
+  assert.equal(eyed.unitTypes.archer!.vision, baseVision, '原兵种定义不能被改');
 
   // 开完这一局，再开一局普通局：定义必须回到原样
   const again = createMatch({ ...DEFAULT_CONFIG, level }, 33);

@@ -31,6 +31,7 @@ import {
   isPlayerSeatInChallenge,
 } from './level-challenges.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
+import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
@@ -1303,25 +1304,10 @@ export function createMatch(
       }
     }
     /*
-     * ── 困难要求：敌方兵种加成 / 额外敌军（2026-12-09）────────────────
+     * ── 困难要求：额外敌军 / 敌方兵种加成（2026-12-09）────────────────
      *
-     * `enemyTypeStats` 改的是**本局**的兵种定义。必须**换成一个新对象**再改：
-     * `state.unitTypes` 里的值可能直接引用全局 `UNIT_TYPES`，
-     * 就地改会污染同进程里其它对局（AI 试走、平衡跑批都在同一进程）。
-     */
-    for (const c of activeChallenges) {
-      for (const st of c.modifier?.enemyTypeStats ?? []) {
-        const def = state.unitTypes[st.type];
-        if (!def) continue;
-        const next = { ...def };
-        if (typeof st.range === 'number') next.range = Math.max(1, next.range + st.range);
-        if (typeof st.vision === 'number') next.vision = Math.max(1, next.vision + st.vision);
-        state.unitTypes[st.type] = next;
-      }
-    }
-    /*
-     * `extraEnemyUnits`：往敌方席位额外摆兵。落位判据和 `deploy` 完全一致
-     * （站不住就跳过并写战报），AI 覆盖也走同一个 `custom` 口袋。
+     * 顺序：**先摆额外的兵，再套变体**——额外那一个也要吃到射程/视野加成，
+     * 不然"多一个弓手"和"弓手更强"这两条在同一个挑战里就对不上。
      */
     {
       const foeSeat = seats.find((p) => !isPlayerSeatInChallenge(state, p));
@@ -1357,6 +1343,23 @@ export function createMatch(
             acted: false,
           });
         }
+      }
+    }
+    /*
+     * `enemyTypeStats` 走**逐单位变体**，不改 `unitTypes` 里那份原定义。
+     *
+     * 上一版是直接改本局兵种表：写法简单，但只要玩家和敌人用同一个兵种，
+     * 玩家也会被加射程/视野（"急行靴给敌人也加了"那类担心正是这个形状）。
+     * 现在只有**敌方席位**的兵被换成变体 id，原兵种一个字没动。
+     */
+    for (const c of activeChallenges) {
+      for (const st of c.modifier?.enemyTypeStats ?? []) {
+        const plus = {
+          ...(typeof st.range === 'number' ? { range: st.range } : {}),
+          ...(typeof st.vision === 'number' ? { vision: st.vision } : {}),
+        };
+        if (plus.range === undefined && plus.vision === undefined) continue;
+        applyVariantToSeat(state, (owner) => !isPlayerSeatInChallenge(state, owner as PlayerId), st.type, plus);
       }
     }
     for (const u of state.units) applyChallengeUnitBuff(state, u);
