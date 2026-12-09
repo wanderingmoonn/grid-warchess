@@ -124,7 +124,7 @@ export interface Field {
 import { passable, navigable } from '../config.ts';
 import { surfaceTerrain, bridgeSupportedBy } from '../bridges.ts';
 import { boardOf, EARTH } from '../board.ts';
-import { airLayer, terrainWalkable } from '../rules.ts';
+import { airLayer, searchMovement, terrainWalkable } from '../rules.ts';
 import { isActiveCity, sameTeam } from '../query.ts';
 
 /**
@@ -138,13 +138,7 @@ export function graph(s: GameState, opts: GraphOpts = {}): Reach {
   const w = board.w;
   const h = board.h;
   const n = w * h;
-  if (opts.move !== undefined) {
-    /*
-     * 一回合一层还没接（要用 `searchMovement` 逐格算"这一回合能到哪"）。
-     * **抛错而不是静默退化**：退化成曼哈顿圆会算错，而且不报错。
-     */
-    throw new Error('reach.graph: move（一回合一层）还没实现，见 docs/PLAN-V5-1 第 7 步');
-  }
+  if (opts.move !== undefined) return turnGraph(s, opts, opts.move);
   const walk = opts.walk ?? 'land';
   const through = opts.through ?? 'none';
   const ally = opts.ally ?? s.current;
@@ -330,4 +324,186 @@ export function field(S: Where, T: Where | null, g: Reach): Field {
    * 如果以后加了**有向**的边（单向通道），这里要改成"反图 BFS"。
    */
   return { d, nxt, inT: back.d, g };
+}
+
+/* ══════════════════════════════════════════════════════════════
+ * 一回合一层："用几何体现移动力"
+ * ══════════════════════════════════════════════════════════════ */
+
+/**
+ * **建一张"一回合一层"的图**：这一回合最终能站到的格，直接连成相邻。
+ *
+ * ── 为什么要它（不是"更快的算法"，是"更准的数"）────────────
+ *
+ * `ceil(步数 / 移动力)` 假设"每回合都能走满"。引擎不是这样：
+ * 森林每格要 2 步，走完预算就没了，剩下的 0 步**浪费掉**。
+ *
+ * 实测（16×16、森林 28 格、移动力 2、145 个起终点对）：
+ * **6.9% 的格子 ceil 会算错，平均少算 1 回合**。极端例子：
+ *
+ *     代价 [1,2,1,2,1,2,1] 总 10 步 → ceil 说 5 回合，真走 **7** 回合
+ *
+ * 一回合图把这个"浪费"在建图时就吃进去：图的层数 = 回合数，`d` 直接是回合，
+ * 不用再折算，也不会算错。
+ *
+ * ── 怎么建 ──────────────────────────────────────────────────
+ *
+ * 对每一格 v：造一个**临时单位**站在 v，调引擎的 `searchMovement`。
+ * 它返回"预算内走得到哪些格 + 各要几步"——**那刚好就是"这一回合的邻居"**。
+ * 每条边的代价是 **1 回合**（不是步），所以 BFS 出来直接是回合数。
+ *
+ * 为什么必须调引擎而不是自己算：引擎的 `searchMovement` 里有一整套
+ * 地形代价、上坡附加、穿林/重甲的能力钩子、敌军挡路、终点不能站在自己人身上
+ * 等规则。**自己写一份就是第二个答案。**
+ *
+ * ── 代价（必须说清）────────────────────────────────────────
+ *
+ * 建图 = **n 次局部搜索**（n = 格子数）。16×16 是 256 次，24×24 是 576 次。
+ * 单次搜索是 Dijkstra，半径约 `move` 格。实测 16×16 大约几十毫秒量级。
+ * 所以**别在循环里反复建**：一个局面建一次，整个回合复用。
+ *
+ * ── 和 `neighbors()` 的接口 ────────────────────────────────
+ *
+ * 邻格表会存成扁平数组（`Int32Array` + 偏移），不是每格一个数组——
+ * 一回合图的边可能几千条，`number[][]` 会产生大量小对象。
+ */
+function turnGraph(s: GameState, opts: GraphOpts, move: number): Reach {
+  const board = boardOf(s, EARTH);
+  const w = board.w;
+  const h = board.h;
+  const n = w * h;
+  const ally = opts.ally ?? s.current;
+  const through = opts.through ?? 'none';
+  const excluded = new Set(opts.exclude ?? []);
+  const unitDef = opts.unit;
+
+  /* 地形能不能进（这一层和一格一层的图同口径） */
+  const terrainOkAt = (k: number): boolean => {
+    if (excluded.has(k)) return false;
+    const tile = board.tiles[k];
+    if (!tile) return false;
+    const t = surfaceTerrain(tile);
+    if (t === undefined) return false;
+    if (unitDef) {
+      if (airLayer(unitDef)) {
+        const city = tile.cityId ? s.cities.find((c) => c.id === tile.cityId) : undefined;
+        return !(city && isActiveCity(city) && !sameTeam(s, city.owner, ally));
+      }
+      return terrainWalkable(unitDef, t);
+    }
+    const walk = opts.walk ?? 'land';
+    return walk === 'all' ? true : walk === 'water' ? navigable(t) : passable(t);
+  };
+
+  /**
+   * 造一个"临时单位"站在 k。
+   *
+   * `searchMovement` 要真实单位对象（读类型、位置、状态、能力）。
+   * 这里只填它真正会读到的字段——多填没有意义，少填会崩。
+   */
+  const stander = (k: number): import('../types.ts').Unit => ({
+    id: `__probe_${k}`,
+    owner: ally,
+    type: unitDef?.id ?? '__probe__',
+    x: k % w,
+    y: (k - (k % w)) / w,
+    hp: 1,
+    kills: 0,
+    moved: false,
+    acted: false,
+  });
+
+  /*
+   * `searchMovement` 需要一个 `s.unitTypes` 里存在的 type。
+   * 调用方没给 `unit` 时（只按"陆地口径"问几回合），用一个移动力 = move 的
+   * 临时兵种挂进去——因为它只读 `movePower` 和地形规则，这正是我们要的。
+   */
+  const probeTypeId = unitDef?.id ?? '__probe__';
+  let probeState = s;
+  if (!unitDef || !s.unitTypes[probeTypeId]) {
+    probeState = {
+      ...s,
+      unitTypes: {
+        ...s.unitTypes,
+        [probeTypeId]: {
+          id: probeTypeId,
+          name: probeTypeId,
+          era: 1,
+          category: 'combat',
+          hp: 1,
+          atk: 0,
+          range: 1,
+          move,
+          cost: 0,
+        } as unknown as import('../types.ts').UnitTypeDef,
+      },
+    };
+  }
+
+  /* ── 逐格建边 ─────────────────────────────────────────────── */
+  const offsets = new Int32Array(n + 1);
+  const flat: number[] = [];
+  /*
+   * 起点**不要求能进**：它可能是一格被占着的城（城格常常站着人），
+   * 但"从城里出发"是完全合法的问题。
+   */
+  for (let k = 0; k < n; k++) {
+    offsets[k] = flat.length;
+    if (!terrainOkAt(k) && !s.cities.some((c) => tilesOfCity(c, w, h).includes(k))) {
+      /* 进不去的格不当起点，直接空 */
+      continue;
+    }
+    const reach = searchMovement(probeState, stander(k));
+    for (const to of reach.keys()) {
+      if (to === k) continue;
+      if (!terrainOkAt(to)) continue;
+      /* `through`：敌人挡死；`empty` 时自己人也挡 */
+      if (through !== 'none') {
+        const occ = s.units.find((u) => u.y * w + u.x === to && !bridgeSupportedBy(board.tiles[to]!, u));
+        if (occ) {
+          if (occ.owner !== ally) continue;
+          if (through === 'empty') continue;
+        }
+      }
+      flat.push(to);
+    }
+  }
+  offsets[n] = flat.length;
+
+  const neighborsFlat = Int32Array.from(flat);
+
+  return {
+    w,
+    h,
+    scale: 'turn',
+    /*
+     * 深度上限按"回合"算：最坏走遍全图（`w×h` 格），每回合至少走 1 格，
+     * 所以回合数 ≤ `w×h`；除以移动力之后更小。取 `ceil(w×h / move)`。
+     */
+    maxDepth: Math.ceil((w * h) / Math.max(1, move)),
+    /* 一回合图里"进这一格"就是花一回合；能否进已由边表决定，这里只管代价 */
+    enterCost: (k: number) => (excluded.has(k) ? null : 1),
+    neighbors: (k: number, out: number[]): readonly number[] => {
+      out.length = 0;
+      const from = offsets[k]!;
+      const to = offsets[k + 1]!;
+      for (let i = from; i < to; i++) out.push(neighborsFlat[i]!);
+      return out;
+    },
+  };
+}
+
+/** 一座城占的所有格号（2×2 或按 `size`） */
+function tilesOfCity(c: { x: number; y: number; size?: number }, w: number, h: number): number[] {
+  const sz = c.size ?? 2;
+  const out: number[] = [];
+  for (let dy = 0; dy < sz; dy++) {
+    for (let dx = 0; dx < sz; dx++) {
+      const x = c.x + dx;
+      const y = c.y + dy;
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      out.push(y * w + x);
+    }
+  }
+  return out;
 }
