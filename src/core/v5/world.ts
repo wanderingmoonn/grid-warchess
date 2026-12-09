@@ -2973,8 +2973,26 @@ export function buildWorld(s: GameState, me: PlayerId): World {
         }
       }
 
-      const out: EconSpot[] = [];
-      const seen = new Set<number>();
+      /*
+       * ════ v5 修 bug（2026-12-09 14:30）════
+       *
+       * **以前每格只归"先扫到的那座城"**，不是"最近的那座城"。
+       *
+       * 原来的写法是 `const seen = new Set()` 在最外层、`if (seen.has(k)) continue`
+       * 在内层循环里：第一座城扫过全图、把所有走得到的格都标进 `seen`，
+       * 于是**第二座城一格都拿不到**。
+       *
+       * 实测（16×16，两座城 c1@(6,9) / c2@(9,9)）：
+       * `econSpots()` 返回 79 个岗，**全部 cityId = c1，c2 是 0 个**——
+       * 连 (9,0)、(9,2) 这种离 c2 更近的格也判给了 c1。
+       *
+       * `seen` 的意图是对的（每格只该出现一次），但"先到先得"是错的。
+       * 现在改成**每格留"走过去最快的那个城"**：见 `bestByCell`。
+       *
+       * ⚠️ 这个改动会改变 `econSpots()` 的输出，而它是经济兵配岗的输入。
+       * 所以要单独验（`probe-econ-spots` + 40 题）。
+       */
+      const bestByCell = new Map<number, EconSpot>();
       for (const city of myCities) {
         const defs = Object.values(s.unitTypes).filter(
           (d) => d.category === 'economy' && (d.era ?? 1) <= (city.era ?? 1),
@@ -3016,7 +3034,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
            * （16×16 一局：从城出发可达格 87 → 4，候选岗 63 → 0）。
            * 那一圈格本来就是要空着的，但**经过**它们完全合法。
            */
-          if (seen.has(k) || keep.has(k) || nearBridge.has(k)) continue;
+          if (keep.has(k) || nearBridge.has(k)) continue;
           const t = surfaceTerrain(boardOf(s, EARTH).tiles[k]);
           if (!t || !passable(t)) continue;
           /*
@@ -3068,12 +3086,24 @@ export function buildWorld(s: GameState, me: PlayerId): World {
               cityId: city.id,
             };
           }
-          if (best) {
-            seen.add(k);
-            out.push(best);
+          if (!best) continue;
+          /*
+           * **每格只归"走过去最快"的那座城**。
+           *
+           * `turns` 是按这座城的兵种和地形算出来的，所以它是可比的：
+           * 同一个格，从 c1 走 6 回合、从 c2 走 2 回合 → 归 c2。
+           *
+           * 相等时按城 id 定序（`c1` 在前），保证同一局面每次结果一样。
+           */
+          const prev = bestByCell.get(k);
+          if (prev && (prev.turns < best.turns || (prev.turns === best.turns && prev.cityId <= best.cityId))) {
+            continue;
           }
+          bestByCell.set(k, best);
         }
       }
+      /* 输出顺序按格号，保证同一局面每次一样 */
+      const out = [...bestByCell.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
       spotCache = out;
       return out;
     },
