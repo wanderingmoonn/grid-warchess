@@ -318,6 +318,40 @@ export const mainCh2Stronghold: LevelDef = {
     { kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'harbinger', label: '无声者' },
   ],
   /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   * 第二星「天地双雄」：敌军**额外再出现一位无声者**，摆在 (7,11)，
+   * 就在原来那位 (7,10) 身后一格——两个一起压上来。
+   *
+   * 这一条正好接住本关的斩首目标：`goals` 是"消灭对方全部无声者"，
+   * 多一位就从"找一个"变成"要同时对付两个"。
+   *
+   * 另外两星沿用自动兜底给这一关的（速战速决 32 手 / 精锐敌军）；
+   * 原来的第二星是"零损通关"，被「天地双雄」替换掉了。
+   */
+  challenges: [
+    {
+      id: 'stronghold-fast',
+      title: '速战速决',
+      desc: '在 32 次行动内取胜',
+      check: { kind: 'maxTurns', max: 32 },
+    },
+    {
+      id: 'stronghold-twins',
+      title: '天地双雄',
+      desc: '敌军额外出现一位无声者',
+      modifier: { extraEnemyUnits: [{ type: 'harbinger', x: 7, y: 11 }] },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'stronghold-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
+  /*
    * ── **只认斩首，不认"城丢光"**（2026-12-06，玩家反馈）──────────
    *
    * 玩家原话：「boss 关占领城市后直接赢了，不用打 boss，

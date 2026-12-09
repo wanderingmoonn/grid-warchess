@@ -20710,19 +20710,30 @@ test('困难要求「百步穿杨」：敌方弓手 +1、射程与视野各 +1�
   assert.ok(!ids.includes('速战速决'), '「速战速决」已经被替换掉了');
 });
 
-test('困难要求「天地双雄」：敌方额外出现一位无声者', () => {
-  const level = levelById('level:main-ch2-assault')!;
+test('困难要求「天地双雄」：大本营的敌军额外出现一位无声者', () => {
+  const level = levelById('level:main-ch2-stronghold')!;
   const normal = createMatch({ ...DEFAULT_CONFIG, level }, 44);
-  assert.equal(normal.units.filter((u) => u.owner === 'B' && u.type === 'harbinger').length, 0, '普通模式没有无声者');
+  assert.equal(
+    normal.units.filter((u) => u.owner === 'B' && u.type === 'harbinger').length,
+    1,
+    '普通模式只有原来那位无声者',
+  );
 
-  const twins = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['assault-twins'] }, 44);
+  const twins = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['stronghold-twins'] }, 44);
   const mine = twins.units.filter((u) => u.owner === 'B' && u.type === 'harbinger');
-  assert.equal(mine.length, 1, '勾上之后敌方多一位无声者');
-  assert.equal(twins.unitTypes.harbinger?.name, '无声者', '借的是 2-4 那份定义');
+  assert.equal(mine.length, 2, '勾上之后敌方两位无声者');
+  assert.ok(mine.some((u) => u.x === 7 && u.y === 11), '新那位摆在 (7,11)，原首领身后');
 
   const titles = (level.challenges ?? []).map((c) => c.title);
   assert.ok(titles.includes('天地双雄'), '应该有一条「天地双雄」');
   assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
+
+  /*
+   * 顺带守住"别改错关卡"：这条困难要求只该在「他们的大本营」上。
+   * 「夺回城关」保持自动兜底（没有手写 challenges），免得哪天又放错。
+   */
+  const assault = levelById('level:main-ch2-assault')!;
+  assert.equal(assault.challenges, undefined, '「夺回城关」不该有手写困难项');
 });
 
 test('困难要求「兵微将寡」：普通三个弓手，勾上之后抽掉一个', () => {
