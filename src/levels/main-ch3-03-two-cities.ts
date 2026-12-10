@@ -482,8 +482,8 @@ export const mainCh3TwoCities: LevelDef = {
     {
       id: 'twocities-fast',
       title: '速战速决',
-      desc: '在 36 次行动内取胜',
-      check: { kind: 'maxTurns', max: 36 },
+      desc: '在 60 次行动内取胜',
+      check: { kind: 'maxTurns', max: 60 },
     },
     {
       id: 'twocities-chain',
@@ -498,11 +498,11 @@ export const mainCh3TwoCities: LevelDef = {
       check: { kind: 'clearWithModifier' },
     },
     {
-      id: 'twocities-iron',
-      title: '铁壁强敌',
-      desc: '敌军全员生命 +25%、攻击 +15%，且不升级时代获胜',
-      modifier: { enemyHpPct: 25, enemyAtkPct: 15, forbidUpgrade: true },
-      check: { kind: 'noUpgrade' },
+      id: 'twocities-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
     },
   ],
   onlyGoals: true,

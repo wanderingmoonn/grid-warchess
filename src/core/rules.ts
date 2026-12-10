@@ -5669,6 +5669,10 @@ function eventMatches(
     return cmpNum(n, when.op, when.times);
   }
 
+  /* 局势：这一方场上已经一个这种兵都不剩（"最后一个人倒下"用它） */
+  if (when.kind === 'noUnits') {
+    return !cur.units.some((u) => u.owner === when.owner && u.type === when.type && u.hp > 0);
+  }
   /* 困难要求是否勾选：普通对局没有 `levelChallenges`，恒为 false */
   if (when.kind === 'challenge') {
     return cur.config.levelChallenges?.includes(when.id) === true;

@@ -303,10 +303,26 @@ export const mainCh2Stronghold: LevelDef = {
      * 守军本来就在首领前面（三层挡着），而首领移动 1、追不上人——
      * 玩家想直接扑他，路上要吃三层守军的打。
      */
-    /* 首领被杀 → 这一章结束 */
+    /*
+     * 首领被杀 → 这一章结束。
+     *
+     * **必须同时要求"场上一个无声者都不剩"**（2026-12-10 修）。
+     *
+     * 原来只写 `unitDied(harbinger)`：普通模式只有一位首领，看不出问题；
+     * 困难要求「天地双雄」多放了一位，于是**杀掉第一个就判赢了**——
+     * 第二条命形同虚设。
+     *
+     * `unitDied` 是"有人死了"（边沿），`noUnits` 是"现在一个不剩"（局势），
+     * 两个一起用才等于"最后一位倒下了"。
+     */
     {
       id: 'harbinger-down',
-      when: { kind: 'unitDied', owner: 'B', type: 'harbinger' },
+      when: {
+        all: [
+          { kind: 'unitDied', owner: 'B', type: 'harbinger' },
+          { kind: 'noUnits', owner: 'B', type: 'harbinger' },
+        ],
+      },
       do: [
         { kind: 'card', title: '他们的大本营', text: '那个东西倒下去的时候没有声音。周围的兵立刻散了，像断了线。' },
         { kind: 'win', seat: 'A' },

@@ -213,7 +213,16 @@ export type LevelWhenLeaf =
    * 普通模式不该来，勾了「砲石飞空」才刷。普通对局里 `levelChallenges` 为空，
    * 这条条件恒为 false——不会影响任何没勾困难的对局。
    */
-  | { kind: 'challenge'; id: string };
+  | { kind: 'challenge'; id: string }
+  /**
+   * 某方场上**已经没有**这种兵了（2026-12-10）。
+   *
+   * 和 `unitDied` 互补：那个是"有人死了"（边沿），这个是"现在一个都不剩"
+   * （局势）。判"最后一个人倒下"这类收尾必须用它——
+   * 只看 `unitDied` 的话，困难模式里多放一个同型兵，**死第一个就触发**了
+   * （2-4 大本营「天地双雄」踩的就是这个）。
+   */
+  | { kind: 'noUnits'; owner: PlayerId; type: string };
 
 /**
  * 事件条件：叶子，或者一棵组合树。
@@ -3957,6 +3966,20 @@ function normalizeWhen(
     const out = { kind, seat, value } as { kind: typeof kind; seat: PlayerId; value: number; op?: TurnOp };
     if (rawOp !== '>=') out.op = rawOp as TurnOp;
     return out;
+  }
+
+  if (kind === 'noUnits') {
+    const seat = ownerOf(w.owner);
+    if (!seat) {
+      errors.push(`事件「${id}」的「已无此兵」条件要写是哪一家（owner）`);
+      return undefined;
+    }
+    const ref = typeof w.type === 'string' ? w.type.trim() : '';
+    if (!ref) {
+      errors.push(`事件「${id}」的「已无此兵」条件没写兵种（type）`);
+      return undefined;
+    }
+    return { kind: 'noUnits', owner: seat, type: ref };
   }
 
   if (kind === 'challenge') {

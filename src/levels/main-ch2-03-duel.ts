@@ -192,8 +192,8 @@ export const mainCh2Duel: LevelDef = {
     {
       id: 'duel-fast',
       title: '速战速决',
-      desc: '在 32 次行动内取胜',
-      check: { kind: 'maxTurns', max: 32 },
+      desc: '在 35 次行动内取胜',
+      check: { kind: 'maxTurns', max: 35 },
     },
     {
       id: 'duel-cap',

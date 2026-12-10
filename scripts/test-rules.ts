@@ -20845,6 +20845,69 @@ test('「追」的两条困难要求：信使后撤两格 / 护卫戟兵回来',
   assert.ok(!titles.includes('速战速决'), '「速战速决」已经被替换掉了');
 });
 
+test('「天地双雄」下必须两个无声者都倒下才判赢', () => {
+  /*
+   * 2026-12-10 用户报：开启「天地双雄」之后，杀掉**一个**无声者就赢了。
+   *
+   * 根因：判赢用的是一条事件 `unitDied(harbinger)`——它只问"有没有人死"，
+   * 不问"是不是最后一个"。普通模式只有一位首领，看不出问题；
+   * 多放一位之后，第一条命倒下就触发。
+   *
+   * 修法：条件里加 `noUnits(owner B, type harbinger)`——
+   * "有人死了"（边沿）且"场上一个不剩"（局势），两个一起才是"最后一位倒下"。
+   */
+  const level = levelById('level:main-ch2-stronghold')!;
+  const s0 = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['stronghold-twins'] }, 91);
+  const bosses = s0.units.filter((u) => u.owner === 'B' && u.type === 'harbinger');
+  assert.equal(bosses.length, 2, '困难模式两位无声者');
+
+  // 杀掉第一个：事件不该判赢，目标（消灭全部）也没成立
+  const prev = structuredClone(s0);
+  const cur = structuredClone(s0);
+  cur.units = cur.units.filter((u) => u.id !== bosses[0]!.id);
+  runLevelEvents(prev, cur);
+  /* 事件的 `win` 写的是 `levelState.decided`（winner 由下一次 checkWinner 落实） */
+  assert.equal(cur.levelState?.decided ?? null, null, '只杀一个不许判赢');
+  assert.equal(
+    cur.units.filter((u) => u.owner === 'B' && u.type === 'harbinger').length,
+    1,
+    '还该剩一位',
+  );
+
+  // 再杀第二个：这时候才该赢
+  const prev2 = structuredClone(cur);
+  const cur2 = structuredClone(cur);
+  cur2.units = cur2.units.filter((u) => u.id !== bosses[1]!.id);
+  runLevelEvents(prev2, cur2);
+  assert.equal(cur2.levelState?.decided, 'A', '两个都倒下才判赢');
+
+  // 普通模式只有一位：杀掉它仍然立刻判赢（不能把普通关修坏）
+  const solo = createMatch({ ...DEFAULT_CONFIG, level }, 91);
+  const soloBoss = solo.units.find((u) => u.owner === 'B' && u.type === 'harbinger')!;
+  const prev3 = structuredClone(solo);
+  const cur3 = structuredClone(solo);
+  cur3.units = cur3.units.filter((u) => u.id !== soloBoss.id);
+  runLevelEvents(prev3, cur3);
+  assert.equal(cur3.levelState?.decided, 'A', '普通模式杀掉唯一那位仍然是立刻赢');
+});
+
+test('两座城 35 步 / 两张嘴 60 步 + 精锐敌军', () => {
+  const duel = levelById('level:main-ch2-duel')!;
+  const duelFast = (duel.challenges ?? []).find((c) => c.id === 'duel-fast')!;
+  assert.deepEqual(duelFast.check, { kind: 'maxTurns', max: 35 }, '两座城改成 35 步');
+
+  const two = levelById('level:main-ch3-two-cities')!;
+  const twoFast = (two.challenges ?? []).find((c) => c.id === 'twocities-fast')!;
+  assert.deepEqual(twoFast.check, { kind: 'maxTurns', max: 60 }, '两张嘴改成 60 步');
+
+  const titles = (two.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('精锐敌军'), '铁壁强敌换成精锐敌军');
+  assert.ok(!titles.includes('铁壁强敌'), '不该再有铁壁强敌');
+  const elite = (two.challenges ?? []).find((c) => c.id === 'twocities-elite')!;
+  assert.equal(elite.modifier?.forbidUpgrade, undefined, '精锐敌军不禁升级');
+  assert.equal(elite.modifier?.enemyHpPct, 25, '仍 +25% 血');
+});
+
 test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流血漂橹 + 前呼后拥', () => {
   /*
    * 2026-12-09/10 用户定的四条：
