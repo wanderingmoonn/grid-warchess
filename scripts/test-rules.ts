@@ -407,6 +407,7 @@ import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.t
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { levelById } from '../src/core/level.ts';
 import { unitStatVariant } from '../src/core/unit-variant.ts';
+import { challengePlayerUnitCap, evaluateChallenges } from '../src/core/level-challenges.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
 // 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
 import { isImmuneToStatus } from '../src/core/rules.ts';
@@ -20842,6 +20843,76 @@ test('「追」的两条困难要求：信使后撤两格 / 护卫戟兵回来',
   assert.ok(titles.includes('鞍前马后'), '应该有一条「鞍前马后」');
   assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
   assert.ok(!titles.includes('速战速决'), '「速战速决」已经被替换掉了');
+});
+
+test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流血漂橹 + 前呼后拥', () => {
+  /*
+   * 2026-12-09/10 用户定的四条：
+   *   1. 守住城门 精兵少损 → 司农仰屋（开局金币减半）；
+   *   2. 两座城   精兵少损 → 三千越甲（同时最多 15 个己方单位）；
+   *   3. 火器相遇 零损通过 → 搏杀不懈（戟兵击杀最多），并在两个戟兵中间追加一个；
+   *   4. 正面难破 零损通关 → 流血漂橹（两回合内三杀）、速战速决 → 前呼后拥（护臼炮）。
+   */
+  // 1) 司农仰屋：金币减半
+  const hold = levelById('level:main-ch2-hold')!;
+  const holdNormal = createMatch({ ...DEFAULT_CONFIG, level: hold }, 81);
+  const holdPoor = createMatch({ ...DEFAULT_CONFIG, level: hold, levelChallenges: ['hold-poor'] }, 81);
+  assert.equal(holdPoor.players.A.gold, Math.floor(holdNormal.players.A.gold / 2), '司农仰屋：开局金币减半');
+
+  // 2) 三千越甲：单位上限 15，造第 16 个被拒
+  const duel = levelById('level:main-ch2-duel')!;
+  const cap = createMatch({ ...DEFAULT_CONFIG, level: duel, levelChallenges: ['duel-cap'] }, 82);
+  assert.equal(challengePlayerUnitCap(cap), 15, '上限应该是 15');
+  const militiaDef = cap.unitTypes.militia!;
+  while (cap.units.filter((u) => u.owner === 'A' && u.hp > 0).length < 15) {
+    cap.units.push({
+      id: `pad-${cap.units.length}`,
+      type: 'militia', owner: 'A', x: 1, y: 1, hp: militiaDef.maxHp, kills: 0, moved: false, acted: false,
+    });
+  }
+  const cityA = cap.cities.find((c) => c.owner === 'A')!;
+  const blocked = produceAt(cap, { kind: 'city', city: cityA }, militiaDef);
+  assert.equal(blocked.ok, false, '满 15 个之后不能再造');
+  assert.ok(!blocked.ok && blocked.reason.includes('15'), '理由要说清上限');
+
+  // 3) 搏杀不懈：戟兵是击杀最多的兵种；并确认中间那个戟兵在
+  const contact = levelById('level:main-ch3-contact')!;
+  const contactNormal = createMatch({ ...DEFAULT_CONFIG, level: contact }, 83);
+  const myHalberdiers = contactNormal.units.filter((u) => u.owner === 'A' && u.type === 'halberdier');
+  assert.equal(myHalberdiers.length, 3, '我方三个戟兵');
+  assert.ok(myHalberdiers.some((u) => u.x === 6 && u.y === 7), '中间那个在 (6,7)');
+
+  const mvp = createMatch({ ...DEFAULT_CONFIG, level: contact, levelChallenges: ['contact-mvp'] }, 83);
+  mvp.winner = 'A';
+  mvp.killTally = { A: { halberdier: 5, rifleman: 2 } };
+  assert.equal(evaluateChallenges(mvp, 'A')[0]!.status, 'pass', '戟兵 5 杀最高 → 达成');
+  const mvpFail = structuredClone(mvp);
+  mvpFail.killTally = { A: { halberdier: 2, rifleman: 6 } };
+  assert.equal(evaluateChallenges(mvpFail, 'A')[0]!.status, 'fail', '枪兵杀得更多 → 不达成');
+
+  // 4) 流血漂橹（连杀窗口）与 前呼后拥（臼炮未损）
+  const assault = levelById('level:main-ch3-assault')!;
+  const bl = createMatch({ ...DEFAULT_CONFIG, level: assault, levelChallenges: ['assault-bloodbath'] }, 84);
+  bl.winner = 'A';
+  bl.killTurns = { A: [3, 4, 5] };
+  assert.equal(evaluateChallenges(bl, 'A')[0]!.status, 'pass', '连续三手三杀 → 达成');
+  const blSlow = structuredClone(bl);
+  blSlow.killTurns = { A: [3, 8, 13] };
+  assert.equal(evaluateChallenges(blSlow, 'A')[0]!.status, 'fail', '分散在三次 → 不达成');
+
+  const screen = createMatch({ ...DEFAULT_CONFIG, level: assault, levelChallenges: ['assault-screen'] }, 84);
+  screen.winner = 'A';
+  assert.equal(evaluateChallenges(screen, 'A')[0]!.status, 'pass', '臼炮未损 → 达成');
+  const screenLost = structuredClone(screen);
+  screenLost.lossByType = { A: { mortar: 1 } };
+  assert.equal(evaluateChallenges(screenLost, 'A')[0]!.status, 'fail', '臼炮死了一个 → 不达成');
+
+  // 四条旧星都该消失
+  assert.ok(!(hold.challenges ?? []).some((c) => c.title === '精兵少损'), '守住城门不该再有精兵少损');
+  assert.ok(!(duel.challenges ?? []).some((c) => c.title === '精兵少损'), '两座城不该再有精兵少损');
+  assert.ok(!(contact.challenges ?? []).some((c) => c.title === '零损通关'), '火器相遇不该再有零损通关');
+  const assaultTitles = (assault.challenges ?? []).map((c) => c.title);
+  assert.ok(!assaultTitles.includes('零损通关') && !assaultTitles.includes('速战速决'), '正面难破两颗旧星都换掉');
 });
 
 test('「铁索横江」：普通 1 艘开局炮艇 + 升级 2 艘；勾上之后 3 艘 + 升级 4 艘', () => {

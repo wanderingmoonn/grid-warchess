@@ -74,6 +74,13 @@ export interface LevelChallengeModifier {
    * 不会把人塞进水里或者塞到别人身上。
    */
   shiftEnemyUnits?: Array<{ type: string; dx?: number; dy?: number }>;
+  /**
+   * 玩家**同时拥有的非建筑单位上限**（2026-12-09，「三千越甲」用）。
+   *
+   * 超过就不再允许生产（城市产兵直接拒），已有单位不受影响——
+   * 这条改的是"养得起多少人"，不是"抹掉你的人"。
+   */
+  maxPlayerUnits?: number;
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -92,6 +99,23 @@ export type LevelChallengeCheck =
   | { kind: 'noUpgrade' }
   /** 仅需勾选对应增难修饰并获胜即可得星（不写 check 时的默认行为） */
   | { kind: 'clearWithModifier' }
+  /**
+   * 我方**击杀数最多的兵种**必须是 `type`（2026-12-09，等效 MVP）。
+   *
+   * 读的是 `killTally`（按兵种累计），所以死掉的兵的人头也算——
+   * "戟兵打得最凶"不该因为那个戟兵最后阵亡就失效。
+   * 并列也算达成：只要最高击杀数被这个兵种拿到即可；全员 0 杀时算失败。
+   */
+  | { kind: 'topKillerType'; type: string }
+  /**
+   * 在 `withinTurns` 个行动序号之内击杀至少 `count` 个敌军（2026-12-09）。
+   *
+   * "两回合内杀掉三个"这类节奏要求。**注意口径是行动序号**：
+   * 双方各走一次算 2，所以"两回合"通常写 4。
+   */
+  | { kind: 'killWindow'; count: number; withinTurns: number }
+  /** 我方**该兵种零阵亡**（2026-12-09，「保护臼炮」这类要求） */
+  | { kind: 'noLossOfType'; type: string }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
   | { kind: 'custom'; id: string };
 
@@ -314,6 +338,17 @@ export function isChallengeActive(state: GameState, id: string): boolean {
   return state.config.levelChallenges?.includes(id) === true;
 }
 
+/** 当前挑战给玩家方的**单位上限**（0 = 不限制） */
+export function challengePlayerUnitCap(state: GameState): number {
+  if (!state.config.levelChallenges?.length) return 0;
+  let cap = 0;
+  for (const c of activeChallengesOf(state)) {
+    const n = c.modifier?.maxPlayerUnits;
+    if (typeof n === 'number' && n > 0) cap = cap === 0 ? n : Math.min(cap, n);
+  }
+  return cap;
+}
+
 /** 某席位当前是否因困难挑战而被禁止升级时代 */
 export function isChallengeUpgradeForbidden(state: GameState, seat: PlayerId): boolean {
   if (!state.config.levelChallenges?.length) return false;
@@ -441,6 +476,54 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       return { id: c.id, title: c.title, desc: c.desc, status, progressText: `${gold}/${check.min} 金` };
     }
 
+    if (check.kind === 'topKillerType') {
+      /*
+       * 等效 MVP：我方**击杀数最多的兵种**必须是它。
+       * 并列也算（两个戟兵都是 5 杀，最高确实是戟兵），全员 0 杀算失败。
+       */
+      const tally = state.killTally?.[me] ?? {};
+      const best = Math.max(0, ...Object.values(tally));
+      const mine = tally[check.type] ?? 0;
+      const ok = best > 0 && mine === best;
+      const name = state.unitTypes[check.type]?.name ?? check.type;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `${name} ${mine} 杀 / 最高 ${best}`,
+      };
+    }
+
+    if (check.kind === 'killWindow') {
+      /*
+       * 节奏要求：任意一段「行动序号跨度 < withinTurns」的窗口里，击杀数 ≥ count。
+       * 注意跨度是**不含**的上界：withinTurns = 4 表示第 t 手到第 t+3 手。
+       */
+      const turns = [...(state.killTurns?.[me] ?? [])].sort((a, b) => a - b);
+      let most = 0;
+      for (let i = 0; i < turns.length; i += 1) {
+        let n = 0;
+        for (let j = i; j < turns.length && turns[j]! - turns[i]! < check.withinTurns; j += 1) n += 1;
+        if (n > most) most = n;
+      }
+      const ok = most >= check.count;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `窗口内最多 ${most}/${check.count} 杀`,
+      };
+    }
+
+    if (check.kind === 'noLossOfType') {
+      const lost2 = state.lossByType?.[me]?.[check.type] ?? 0;
+      const ok = lost2 === 0;
+      const name = state.unitTypes[check.type]?.name ?? check.type;
+      const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: ok ? `${name}未损` : `${name}已损 ${lost2}`,
+      };
+    }
+
     // clearWithModifier：勾选增难修饰并获胜即得星
     return {
       id: c.id,
@@ -492,6 +575,9 @@ export function validateLevelChallenges(
         ...(m.forbidUpgrade === true ? { forbidUpgrade: true } : {}),
         ...(m.forceFog === true ? { forceFog: true } : {}),
         ...(Array.isArray(m.banUnits) ? { banUnits: m.banUnits.filter((x): x is string => typeof x === 'string') } : {}),
+        ...(typeof m.maxPlayerUnits === 'number' && Number.isFinite(m.maxPlayerUnits)
+          ? { maxPlayerUnits: Math.max(1, Math.round(m.maxPlayerUnits)) }
+          : {}),
         ...(Array.isArray(m.enemyTypeStats)
           ? {
               enemyTypeStats: (m.enemyTypeStats as unknown[])

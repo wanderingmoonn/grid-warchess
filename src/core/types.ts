@@ -3275,6 +3275,20 @@ export interface GameState {
   killTally?: Partial<Record<PlayerId, Record<string, number>>>;
   /** 每方累计阵亡的非建筑单位数（给关卡困难模式「少损/零损」与结算记录用） */
   lossTally?: Partial<Record<PlayerId, number>>;
+  /**
+   * 每方**按兵种**累计阵亡数（2026-12-09）。
+   *
+   * `lossTally` 只数总数，回答不了"我的臼炮有没有死过"这种问题
+   * （困难要求「前呼后拥」就是这一条）。和 `lossTally` 一样在 `killUnit` 里记。
+   */
+  lossByType?: Partial<Record<PlayerId, Record<string, number>>>;
+  /**
+   * 每方**击杀发生的行动序号**（2026-12-09）。
+   *
+   * `killTally` 只记总数，判不了"两回合内连杀三个"这种**节奏**要求。
+   * 在 `creditKill` 里记 `s.turn`，读数时按窗口滑一遍。
+   */
+  killTurns?: Partial<Record<PlayerId, number[]>>;
   /** 本局曾失守城池的席位列表（给困难模式「城池不失」判据用） */
   cityLostSeats?: PlayerId[];
   /** 本局曾升级过城市时代的席位列表（给困难模式「不升时代」判据用） */

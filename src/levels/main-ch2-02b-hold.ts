@@ -96,6 +96,36 @@ export const mainCh2Hold: LevelDef = {
       { type: 'militia', x: 10, y: 4, aiProfile: 'core:siege-runner', aiAutonomy: 1 },
     ],
   },
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   * 第二星「司农仰屋」：开局金币减半。原来是"精兵少损"（阵亡 ≤2）。
+   *
+   * 这一关是守城：金币 = 补员速度。减半之后"能不能撑住这一波"从战术问题
+   * 变成预算问题，正好压在这一关的痛点上。
+   */
+  challenges: [
+    {
+      id: 'hold-wall',
+      title: '城池不失',
+      desc: '守住全部我方城池，全程没有城池沦陷',
+      check: { kind: 'noCityLost' },
+    },
+    {
+      id: 'hold-poor',
+      title: '司农仰屋',
+      desc: '开局金币减半',
+      modifier: { playerGoldPct: 50 },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'hold-iron',
+      title: '铁壁强敌',
+      desc: '敌军全员生命 +25%、攻击 +15%，且不升级时代获胜',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15, forbidUpgrade: true },
+      check: { kind: 'noUpgrade' },
+    },
+  ],
   events: [
     {
       id: 'intro',

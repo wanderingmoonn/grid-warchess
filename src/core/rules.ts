@@ -30,6 +30,8 @@ import {
 import type { TurnEndCtx } from './ability-hooks.ts';
 import {
   applyChallengeUnitBuff,
+  challengePlayerUnitCap,
+  isPlayerSeatInChallenge,
   challengeEnemyAtkPct,
   isChallengeUnitBanned,
   isChallengeUpgradeForbidden,
@@ -4250,6 +4252,9 @@ function creditKill(s: GameState, killer: Unit): void {
   const tally = (s.killTally ??= {});
   const side = (tally[killer.owner] ??= {});
   side[killer.type] = (side[killer.type] ?? 0) + 1;
+  /* 击杀发生的行动序号：困难要求「流血漂橹」按窗口判连杀 */
+  const turns = (s.killTurns ??= {});
+  (turns[killer.owner] ??= []).push(s.turn);
 }
 
 /**
@@ -4292,6 +4297,10 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
   if (utype(s, victim.type).category !== 'building') {
     const losses = (s.lossTally ??= {});
     losses[victim.owner] = (losses[victim.owner] ?? 0) + 1;
+    /* 按兵种也记一笔：困难要求「前呼后拥」要问"臼炮死没死过" */
+    const byType = (s.lossByType ??= {});
+    const side = (byType[victim.owner] ??= {});
+    side[victim.type] = (side[victim.type] ?? 0) + 1;
   }
   /*
    * 战报给谁看：有凶手就写给凶手那边；没有凶手（毒死、烧死、坐化、
@@ -7935,6 +7944,24 @@ export function produceAt(
   }
   if (isChallengeUnitBanned(s, owner, target.id)) {
     return { ok: false, reason: `困难模式挑战禁用「${target.name}」` };
+  }
+  /*
+   * 困难要求「三千越甲」这类：玩家同时拥有的作战单位有上限（2026-12-09）。
+   *
+   * 卡在 `produceAt` 而不是界面：AI、城市产线、快捷键全都走这里，
+   * 只挡界面的话，AI 照样能造满，玩家一按快捷键也绕过去了。
+   * 建筑不算——墙和塔是"地皮"，不是"人头"。
+   */
+  {
+    const cap = challengePlayerUnitCap(s);
+    if (cap > 0 && isPlayerSeatInChallenge(s, owner)) {
+      const have = s.units.filter(
+        (u) => u.owner === owner && u.hp > 0 && utype(s, u.type).category !== 'building',
+      ).length;
+      if (have >= cap) {
+        return { ok: false, reason: `困难模式：同时最多 ${cap} 个作战单位` };
+      }
+    }
   }
   if (!canUseType(s, owner, target.id)) {
     return { ok: false, reason: `${target.name} 不在本局选用的名单里` };

@@ -179,6 +179,37 @@ export const mainCh2Duel: LevelDef = {
       { type: 'militia', x: 11, y: 4 },
     ],
   },
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   * 第二星「三千越甲」：同时最多 15 个己方作战单位（原来是"精兵少损"）。
+   *
+   * 这一关的解法本来就是"升时代吃一波、再造兵"，上限把"堆数量"这条
+   * 便宜路封了——你必须用更少的人打，而不是拿人命填。
+   * 上限卡在 `produceAt`，AI 和快捷键都绕不过去。
+   */
+  challenges: [
+    {
+      id: 'duel-fast',
+      title: '速战速决',
+      desc: '在 32 次行动内取胜',
+      check: { kind: 'maxTurns', max: 32 },
+    },
+    {
+      id: 'duel-cap',
+      title: '三千越甲',
+      desc: '同时最多拥有 15 个己方单位',
+      modifier: { maxPlayerUnits: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'duel-iron',
+      title: '铁壁强敌',
+      desc: '敌军全员生命 +25%、攻击 +15%，且不升级时代获胜',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15, forbidUpgrade: true },
+      check: { kind: 'noUpgrade' },
+    },
+  ],
   events: [
     {
       id: 'intro',
