@@ -149,14 +149,28 @@ function fight(seed: number, a: StdUnit, b: StdUnit, gap: number, n: number): Du
   s = { ...s, units: s.units.filter((u) => s.unitTypes[u.type]?.category === 'building') };
 
   const cx = mid;
-  for (const [owner, type, dir] of [
-    ['A', a.id, -1],
-    ['B', b.id, 1],
-  ] as Array<[PlayerId, string, number]>) {
+  /*
+   * **`gap` = 两军最近处的曼哈顿格数**（2026-12-10 修正）。
+   *
+   * ⚠️ 原来写的是 `cx + dir * (Math.ceil(gap/2) + col)`，`gap=1` 时
+   * `ceil(1/2)=1`，两边各退 1 格 → **实际最近间距是 2，不是 1**。
+   * 后果：所谓"贴脸套"根本不是贴脸，射程 1 的兵开局够不着，
+   * **每一个兵都得先走一步才能打**。而"走一步"在我当时的交替逻辑里
+   * 会换边——于是所有结论都被"谁先走"污染了。
+   *
+   * 现在的摆法：A 的最近一列放在中线左侧 `floor(gap/2)` 格，
+   * B 放在右侧 `gap - floor(gap/2)` 格，保证 `gap=1` 时正好相邻（A 在 x, B 在 x+1）。
+   */
+  const aNear = cx - Math.floor(gap / 2);
+  const bNear = cx + (gap - Math.floor(gap / 2));
+  for (const [owner, type, near, dir] of [
+    ['A', a.id, aNear, -1],
+    ['B', b.id, bNear, 1],
+  ] as Array<[PlayerId, string, number, number]>) {
     for (let i = 0; i < n; i++) {
       const col = Math.floor(i / 2);
       const row = i % 2;
-      const x = cx + dir * (Math.ceil(gap / 2) + col);
+      const x = near + dir * col;
       const y = mid + row;
       s.units.push({
         id: `${owner}-${i}`,
@@ -223,30 +237,57 @@ function fight(seed: number, a: StdUnit, b: StdUnit, gap: number, n: number): Du
       return !!live && live.hp > 0 && (!live.acted || (live.attacksLeft ?? 0) > 0);
     });
 
+  /*
+   * ⚠️ **"轮到谁"必须按"这个兵这一回合的手打完没有"来切，不能按交替次数切**
+   * （2026-12-10 修正）。
+   *
+   * 之前写的是 `guard % 2 === 0 ? 'A' : 'B'`——**每执行一个动作就换边**。
+   * 于是多段兵（`burst = 4`）打一发就被换走，`attacksLeft` 剩 3 点却要等
+   * 中间隔了好几个对手动作才轮到它再打。这**不是引擎的规则**
+   * （引擎里一个兵把 4 发打完才 `acted`），是脚本自己发明的一条规则。
+   *
+   * 后果很具体：`20×4` 那个"重输出"档在表里**打不过 `25×1` 更打不过 `13×1`**，
+   * 看起来像"多段没用"，其实是**脚本把它的 4 发拆散了**，每发之间都挨了对方一轮。
+   *
+   * 现在的切法：
+   *
+   * ```
+   * 每轮挑"这一方还有没打完的兵" → 打一发
+   *   · 它还有剩余攻击次数 → 仍然轮到这一方（接着打同一个兵）
+   *   · 它打完了            → 换边
+   * ```
+   *
+   * 这才和引擎一致：**一个兵在自己的回合里把发数打完，然后才轮到下一个兵**。
+   * 也正因为如此，"照镜子"才能真的打平——双方用的是同一套规矩。
+   */
+  let side: PlayerId = 'A';
   for (let turn = 0; turn < 200 && !s.winner; turn++) {
-    /* 交替占位：A → B → A → B …… 直到两边都没人能动了 */
     for (let guard = 0; guard < 4000; guard++) {
       if (s.winner) break;
       if (combat('A').length === 0 || combat('B').length === 0) break;
-      const who: PlayerId = guard % 2 === 0 ? 'A' : 'B';
-      const other: PlayerId = who === 'A' ? 'B' : 'A';
       if (!canMove('A') && !canMove('B')) break;
+
       /*
-       * 轮到的一方如果没人能动，**跳过它**（不是空转一整轮）——
-       * 否则一方打光了兵、另一方还有残兵能动，就会一直空转到 guard 上限。
+       * 轮到 `side`；如果它没人能动，就换边。**两边都不能动才结束这一手。**
        */
-      if (!canMove(who)) {
-        if (!canMove(other)) break;
-        continue;
-      }
+      let who = side;
+      if (!canMove(who)) who = who === 'A' ? 'B' : 'A';
+      if (!canMove(who)) break;
+      const other: PlayerId = who === 'A' ? 'B' : 'A';
 
       const me = combat(who).find((x) => {
         const live = s.units.find((y: Unit) => y.id === x.id);
         return !!live && live.hp > 0 && (!live.acted || (live.attacksLeft ?? 0) > 0);
       });
-      if (!me) continue;
+      if (!me) {
+        side = other;
+        continue;
+      }
       const live = s.units.find((x) => x.id === me.id)!;
-      if (!live || live.hp <= 0) continue;
+      if (!live || live.hp <= 0) {
+        side = other;
+        continue;
+      }
       const foes = combat(other);
       if (foes.length === 0) break;
 
@@ -257,6 +298,13 @@ function fight(seed: number, a: StdUnit, b: StdUnit, gap: number, n: number): Du
         const r = applyAction(s, { type: 'ATTACK', unitId: live.id, targetId: t.id });
         if (r.ok) {
           s = r.state;
+          /*
+           * **这个兵还有剩余攻击次数 → 仍然轮到它这一方**（按引擎：发数打完才结束）。
+           * 打完了 / 已被置 acted → 换边。
+           */
+          const after = s.units.find((x: Unit) => x.id === live.id);
+          const stillHasShots = !!after && !after.acted && (after.attacksLeft ?? 0) > 0;
+          side = stillHasShots ? who : other;
           continue;
         }
       }
@@ -279,16 +327,20 @@ function fight(seed: number, a: StdUnit, b: StdUnit, gap: number, n: number): Du
         const r = applyAction(s, { type: 'MOVE', unitId: live.id, x: best.x, y: best.y });
         if (r.ok) {
           s = r.state;
+          /* 走完还能打（引擎：移动只置 `moved`）→ 还是它这一方，下一步它会打 */
+          side = who;
           continue;
         }
       }
-      /* 走不动也打不到：这一手就结束 */
+      /* 走不动也打不到：这个兵这一手就结束了 */
       const idx = s.units.findIndex((x) => x.id === live.id);
       if (idx >= 0) s.units[idx] = { ...s.units[idx]!, moved: true, acted: true } as never;
+      side = other;
     }
     if (!s.winner) {
       const r = applyAction(s, { type: 'END_TURN' });
       if (r.ok) s = r.state;
+      side = 'A';
     }
     if (combat('A').length === 0 || combat('B').length === 0) break;
   }
