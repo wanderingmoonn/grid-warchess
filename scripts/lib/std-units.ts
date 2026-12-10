@@ -1,5 +1,5 @@
 /**
- * **标准兵种表**（战力评级专用，2026-12-10 立）。
+ * **标准兵种表**（战力评级专用，2026-12-10 立，20:21 用户重定为 4 维）。
  *
  * ── 它是干什么的 ────────────────────────────────────────────
  *
@@ -9,166 +9,151 @@
  * 但真实兵种**不干净**——它们带破甲、溅射、飞行、光环……测出来的差异
  * 分不清是"属性"造成的还是"能力"造成的。
  *
- * 所以这里配一批**只有 8 个基础属性、能力全空**的标准兵种，专门用来量"属性→战力"。
+ * 所以这里配一批**只有基础属性、能力全空**的标准兵种，专门用来量"属性→战力"。
  *
  * ⚠️ **这个文件不进 `src/core/`，也不被任何真实对局读取。**
  * 它只被测试脚本读，所以它的存在不影响玩家、不进存档。
  *
- * ── 为什么是 4 维、不是 8 个属性各自一维 ──────────────────
+ * ── 4 维（2026-12-10 20:21 用户重定）──────────────────────
  *
- * 8 个属性里有两对**必然耦合**，分开算就是重复计：
+ * | 维度 | 是什么 | 3 档 |
+ * |---|---|---|
+ * | **生命 `hp`** | 血量 | 薄 / 中 / 厚 |
+ * | **护甲 `armor`** | 每段减免 | 薄 / 中 / 厚 |
+ * | **攻击 `atk`** | 单段伤害 | 轻 / 中 / 重 |
+ * | **次数 `burst`** | 一回合几下 | 1 / 2 / 4 |
  *
- *   · 生命 × 护甲   → 都只影响"能活多久"
- *   · 攻击 × 攻击次数 → 都只影响"一轮打多少"
+ * ── 为什么这四个各自独立，不许像上一版那样两两合并 ───────────
  *
- * 剩下的才是独立维度。所以 8 个属性归成 4 维：
+ * 上一版把「生命 × 护甲」合成"耐久"、「攻击 × 次数」合成"输出"。
+ * 那等于**提前把两对属性绑死**，于是：
  *
- * | 维度 | 由什么合成 | 档数 | 它回答什么 |
- * |---|---|---|---|
- * | 耐久 `dur` | 生命 + 护甲 | 3 | 能扛多久 |
- * | 输出 `out` | 攻击 + 攻击次数（各段分别扣甲） | 3 | 打人多疼 |
- * | 射程 `range` | 射程 | 3 | 1v1 是先手开关；**多对多时是"能被几个人集火"的上限** |
- * | 机动 `move` | 移动力 | 2 | 能不能挑在什么条件下开打 |
+ *   · 看不出"血多甲薄"和"血少甲厚"的区别；
+ *   · 更看不出**"同样总伤、单段粗 vs 段数多"的区别**——
+ *     25×4（总伤 100）打 10 甲只剩 `4×(25−10)=60`，
+ *     100×1 打 10 甲还有 `100−10=90`。**这 30 点差是护甲和多段的交互，不是总伤能表达的。**
  *
- * 视野和溅射**不进单兵维度**：
- *   · 视野是**队级**的（一个兵看得远不算本事，全队知道才行）；
- *   · 溅射是**人多时才生效**的修饰（打单个目标时等于 0）。
+ * 这正是用户 2026-12-10 指出的："护甲一高，低伤害的多段攻击就容易败，
+ * 这不是仅靠血量乘护甲能计算出来的东西。"
  *
- * ── 档位的值从哪来（全部对标本体 1~5 代真实兵种，没有一个圆整数）──
+ * ── 射程和机动不在这一版 ────────────────────────────────────
  *
- * | 维度 | 低 | 中 | 高 | 对标 |
+ * 用户 2026-12-10 20:21："射程与机动的事情先不考虑，我觉得这 2 个数字
+ * **应该在战力场里面才会用上**，贴脸部分就不管了。"
+ *
+ * 所以这里的兵**射程一律 1、移动力一律 2**（不参与比较）。
+ * 射程/机动的价值要靠"战力场"（空间分布）去量，不是这里。
+ *
+ * ── 档位的值从哪来（全部对标本体 1~5 代真实兵种）────────────
+ *
+ * | 维度 | 薄/轻 | 中 | 厚/重 | 对标 |
  * |---|---|---|---|---|
- * | 耐久 | 22 血 1 甲 | 36 血 3 甲 | 102 血 13 甲 | 弓手 → 火枪兵 → 坦克 |
- * | 输出 | 13×1 | 25×1 | **20×4** | 民兵 → 火枪兵 → 重机枪（**多段代表**） |
- * | 射程 | 1 | 3 | **7** | 近战 → 弓/弩 → 炮兵（本体最高） |
- * | 机动 | 2 | — | **5** | 步兵 → 装甲车（本体最高） |
+ * | 生命 | 22 | 40 | 102 | 弓手 → 骑士 → 坦克 |
+ * | 护甲 | 1 | 3 | 13 | 弓手/长枪 → 火枪 → 坦克 |
+ * | 攻击 | 13 | 25 | 65 | 民兵 → 火枪 → 坦克 |
+ * | 次数 | 1 | 2 | 4 | 单段 → 装甲车 → 重机枪 |
  *
- * 「重输出」特意选**低攻多段（20×4）**而不是坦克的高攻单段（65×1）：
- * 单段高攻已经由「中输出 25×1」在测了，多一个"段数"维度才测得出
- * "同一个 80 伤害，一段打和四段打，对厚甲差 4 倍减免"这件事。
+ * **护甲低档取 1 不取 0**（用户 2026-12-10 定）：本体没有 0 甲的战斗兵，
+ * 取 0 是虚构值。名字叫"薄甲"而不是"无甲"。
  *
- * ── 组合数是 3×3×3×2 = 54 ────────────────────────────────
+ * ── 组合数是 3×3×3×3 = 81 ─────────────────────────────────
  *
- * ⚠️ **要接受一件事**：本体兵种里这 4 维是相关的（炮兵射程 7 但移动 2，
- * 装甲车移动 5 但射程 4），所以 54 个组合里**大部分是本体不存在的兵**
- * （比如"厚甲 + 远火 + 快移"）。**这正是标准兵种该干的**——它测的是
- * "如果存在这种兵，会强多少"。其中有些会算出极端值（薄甲远火快移 = 风筝怪），
- * **那是真的，不是 bug**，它就是我们想知道的"射程和机动的天花板"。
+ * ⚠️ **要接受一件事**：这 4 维在真实兵种里是相关的（坦克又厚又硬又疼，
+ * 民兵又薄又轻），所以 81 个组合里**大部分是本体不存在的兵**
+ * （比如"厚血 + 薄甲 + 重攻 + 1 次"）。**这正是标准兵种该干的**——
+ * 它测的是"如果存在这种兵，会强多少"，用来分离各维的独立效应。
  *
  * ── id 就是坐标 ────────────────────────────────────────────
  *
- * `std-<dur>-<out>-r<射程>-m<机动>`，例如 `std-hi-lo-r7-m5` = 厚甲·轻输出·射程 7·移动 5。
- * 出结果时不用再查表就知道它是哪一维在起作用——**这是硬要求**，
- * 否则结果表里写"兵 17"，过两天就没人知道它是什么了。
+ * `std-hp<生命>-ar<护甲>-at<攻击>-b<次数>`，例如 `std-hp102-ar1-at65-b1`
+ * = 102 血 · 1 甲 · 65 攻 · 1 次。
+ * 出结果时不用再查表就知道它是哪一维在起作用——**这是硬要求**。
  */
 
 /** 一维的档位名 */
-export type DurTier = 'lo' | 'md' | 'hi';
-export type OutTier = 'lo' | 'md' | 'hi';
+export type Tier = 'lo' | 'md' | 'hi';
 
-/** 一个标准兵种（只有 8 个基础属性里有意义的那些，能力全空） */
+/** 一个标准兵种（只有基础属性，能力全空，射程 1、移 2） */
 export interface StdUnit {
-  /** `std-<dur>-<out>-r<range>-m<move>` */
+  /** `std-hp<hp>-ar<armor>-at<atk>-b<burst>` */
   id: string;
-  /** 耐久档：薄 / 中 / 厚 */
-  dur: DurTier;
-  /** 输出档：轻 / 中 / 重（重 = 多段） */
-  out: OutTier;
-  /** 射程档：1 / 3 / 7 */
-  range: 1 | 3 | 7;
-  /** 机动档：2 / 5 */
-  move: 2 | 5;
-  /** 生命（来自 `dur` 档） */
+  /** 生命档 */
+  hpT: Tier;
+  /** 护甲档 */
+  arT: Tier;
+  /** 攻击档 */
+  atT: Tier;
+  /** 次数档 */
+  bT: Tier;
+  /** 生命 */
   hp: number;
-  /** 护甲（来自 `dur` 档） */
+  /** 护甲 */
   armor: number;
-  /** 单次攻击（来自 `out` 档） */
+  /** 单段攻击 */
   atk: number;
-  /** 一回合几次攻击（「重」= 4 段） */
+  /** 一回合几次攻击 */
   burst: number;
 }
 
-/** 耐久档 → 生命/护甲 */
-export const DUR_SPEC: Record<DurTier, { hp: number; armor: number; note: string }> = {
-  lo: { hp: 22, armor: 1, note: '薄甲·对标弓手 archer(22血1甲)' },
-  md: { hp: 36, armor: 3, note: '中甲·对标火枪兵 musketeer(36血3甲)' },
-  hi: { hp: 102, armor: 13, note: '厚甲·对标坦克 tank(102血13甲)' },
+/** 生命档 → 血量 */
+export const HP_SPEC: Record<Tier, { hp: number; note: string }> = {
+  lo: { hp: 22, note: '薄血·对标弓手 archer(22)' },
+  md: { hp: 40, note: '中血·对标骑士 knight(40)' },
+  hi: { hp: 102, note: '厚血·对标坦克 tank(102)' },
 };
 
-/** 输出档 → 攻击/次数 */
-export const OUT_SPEC: Record<OutTier, { atk: number; burst: number; note: string }> = {
-  lo: { atk: 13, burst: 1, note: '轻输出·对标民兵 militia(13×1)' },
-  md: { atk: 25, burst: 1, note: '中输出·对标火枪兵 musketeer(25×1)' },
-  hi: { atk: 20, burst: 4, note: '重输出·对标重机枪 hmg(20×4，多段代表)' },
+/** 护甲档 → 护甲 */
+export const AR_SPEC: Record<Tier, { armor: number; note: string }> = {
+  lo: { armor: 1, note: '薄甲·对标弓手/长枪(1)' },
+  md: { armor: 3, note: '中甲·对标火枪兵 musketeer(3)' },
+  hi: { armor: 13, note: '厚甲·对标坦克 tank(13)' },
 };
 
-/** 射程档 */
-export const RANGE_TIERS: ReadonlyArray<1 | 3 | 7> = [1, 3, 7];
-/** 机动档 */
-export const MOVE_TIERS: ReadonlyArray<2 | 5> = [2, 5];
+/** 攻击档 → 单段伤害 */
+export const AT_SPEC: Record<Tier, { atk: number; note: string }> = {
+  lo: { atk: 13, note: '轻攻·对标民兵 militia(13)' },
+  md: { atk: 25, note: '中攻·对标火枪兵 musketeer(25)' },
+  hi: { atk: 65, note: '重攻·对标坦克 tank(65)' },
+};
+
+/** 次数档 → 一回合几次 */
+export const B_SPEC: Record<Tier, { burst: number; note: string }> = {
+  lo: { burst: 1, note: '单段' },
+  md: { burst: 2, note: '两段·对标装甲车 armoredcar(2)' },
+  hi: { burst: 4, note: '四段·对标重机枪 hmg(4)' },
+};
+
+const TIERS: readonly Tier[] = ['lo', 'md', 'hi'];
 
 /**
- * **54 个标准兵种**（3 耐久 × 3 输出 × 3 射程 × 2 机动）。
+ * **81 个标准兵种**（3 生命 × 3 护甲 × 3 攻击 × 3 次数）。
  *
- * 顺序固定：先耐久、再输出、再射程、再机动——按 `std-units.ts` 的生成循环展开，
- * 这样"同一输出档里相邻两个只差机动/射程"，扫一眼就知道哪一维动过。
+ * 顺序固定：生命 → 护甲 → 攻击 → 次数。
+ * 这样"相邻几个只差最后一维"，扫一眼就知道哪一维动过。
  */
-export const STD_UNITS: ReadonlyArray<StdUnit> = [
-  { id: 'std-lo-lo-r1-m2', dur: 'lo', out: 'lo', range: 1, move: 2, hp: 22, armor: 1, atk: 13, burst: 1 },
-  { id: 'std-lo-lo-r1-m5', dur: 'lo', out: 'lo', range: 1, move: 5, hp: 22, armor: 1, atk: 13, burst: 1 },
-  { id: 'std-lo-lo-r3-m2', dur: 'lo', out: 'lo', range: 3, move: 2, hp: 22, armor: 1, atk: 13, burst: 1 },
-  { id: 'std-lo-lo-r3-m5', dur: 'lo', out: 'lo', range: 3, move: 5, hp: 22, armor: 1, atk: 13, burst: 1 },
-  { id: 'std-lo-lo-r7-m2', dur: 'lo', out: 'lo', range: 7, move: 2, hp: 22, armor: 1, atk: 13, burst: 1 },
-  { id: 'std-lo-lo-r7-m5', dur: 'lo', out: 'lo', range: 7, move: 5, hp: 22, armor: 1, atk: 13, burst: 1 },
-  { id: 'std-lo-md-r1-m2', dur: 'lo', out: 'md', range: 1, move: 2, hp: 22, armor: 1, atk: 25, burst: 1 },
-  { id: 'std-lo-md-r1-m5', dur: 'lo', out: 'md', range: 1, move: 5, hp: 22, armor: 1, atk: 25, burst: 1 },
-  { id: 'std-lo-md-r3-m2', dur: 'lo', out: 'md', range: 3, move: 2, hp: 22, armor: 1, atk: 25, burst: 1 },
-  { id: 'std-lo-md-r3-m5', dur: 'lo', out: 'md', range: 3, move: 5, hp: 22, armor: 1, atk: 25, burst: 1 },
-  { id: 'std-lo-md-r7-m2', dur: 'lo', out: 'md', range: 7, move: 2, hp: 22, armor: 1, atk: 25, burst: 1 },
-  { id: 'std-lo-md-r7-m5', dur: 'lo', out: 'md', range: 7, move: 5, hp: 22, armor: 1, atk: 25, burst: 1 },
-  { id: 'std-lo-hi-r1-m2', dur: 'lo', out: 'hi', range: 1, move: 2, hp: 22, armor: 1, atk: 20, burst: 4 },
-  { id: 'std-lo-hi-r1-m5', dur: 'lo', out: 'hi', range: 1, move: 5, hp: 22, armor: 1, atk: 20, burst: 4 },
-  { id: 'std-lo-hi-r3-m2', dur: 'lo', out: 'hi', range: 3, move: 2, hp: 22, armor: 1, atk: 20, burst: 4 },
-  { id: 'std-lo-hi-r3-m5', dur: 'lo', out: 'hi', range: 3, move: 5, hp: 22, armor: 1, atk: 20, burst: 4 },
-  { id: 'std-lo-hi-r7-m2', dur: 'lo', out: 'hi', range: 7, move: 2, hp: 22, armor: 1, atk: 20, burst: 4 },
-  { id: 'std-lo-hi-r7-m5', dur: 'lo', out: 'hi', range: 7, move: 5, hp: 22, armor: 1, atk: 20, burst: 4 },
-  { id: 'std-md-lo-r1-m2', dur: 'md', out: 'lo', range: 1, move: 2, hp: 36, armor: 3, atk: 13, burst: 1 },
-  { id: 'std-md-lo-r1-m5', dur: 'md', out: 'lo', range: 1, move: 5, hp: 36, armor: 3, atk: 13, burst: 1 },
-  { id: 'std-md-lo-r3-m2', dur: 'md', out: 'lo', range: 3, move: 2, hp: 36, armor: 3, atk: 13, burst: 1 },
-  { id: 'std-md-lo-r3-m5', dur: 'md', out: 'lo', range: 3, move: 5, hp: 36, armor: 3, atk: 13, burst: 1 },
-  { id: 'std-md-lo-r7-m2', dur: 'md', out: 'lo', range: 7, move: 2, hp: 36, armor: 3, atk: 13, burst: 1 },
-  { id: 'std-md-lo-r7-m5', dur: 'md', out: 'lo', range: 7, move: 5, hp: 36, armor: 3, atk: 13, burst: 1 },
-  { id: 'std-md-md-r1-m2', dur: 'md', out: 'md', range: 1, move: 2, hp: 36, armor: 3, atk: 25, burst: 1 },
-  { id: 'std-md-md-r1-m5', dur: 'md', out: 'md', range: 1, move: 5, hp: 36, armor: 3, atk: 25, burst: 1 },
-  { id: 'std-md-md-r3-m2', dur: 'md', out: 'md', range: 3, move: 2, hp: 36, armor: 3, atk: 25, burst: 1 },
-  { id: 'std-md-md-r3-m5', dur: 'md', out: 'md', range: 3, move: 5, hp: 36, armor: 3, atk: 25, burst: 1 },
-  { id: 'std-md-md-r7-m2', dur: 'md', out: 'md', range: 7, move: 2, hp: 36, armor: 3, atk: 25, burst: 1 },
-  { id: 'std-md-md-r7-m5', dur: 'md', out: 'md', range: 7, move: 5, hp: 36, armor: 3, atk: 25, burst: 1 },
-  { id: 'std-md-hi-r1-m2', dur: 'md', out: 'hi', range: 1, move: 2, hp: 36, armor: 3, atk: 20, burst: 4 },
-  { id: 'std-md-hi-r1-m5', dur: 'md', out: 'hi', range: 1, move: 5, hp: 36, armor: 3, atk: 20, burst: 4 },
-  { id: 'std-md-hi-r3-m2', dur: 'md', out: 'hi', range: 3, move: 2, hp: 36, armor: 3, atk: 20, burst: 4 },
-  { id: 'std-md-hi-r3-m5', dur: 'md', out: 'hi', range: 3, move: 5, hp: 36, armor: 3, atk: 20, burst: 4 },
-  { id: 'std-md-hi-r7-m2', dur: 'md', out: 'hi', range: 7, move: 2, hp: 36, armor: 3, atk: 20, burst: 4 },
-  { id: 'std-md-hi-r7-m5', dur: 'md', out: 'hi', range: 7, move: 5, hp: 36, armor: 3, atk: 20, burst: 4 },
-  { id: 'std-hi-lo-r1-m2', dur: 'hi', out: 'lo', range: 1, move: 2, hp: 102, armor: 13, atk: 13, burst: 1 },
-  { id: 'std-hi-lo-r1-m5', dur: 'hi', out: 'lo', range: 1, move: 5, hp: 102, armor: 13, atk: 13, burst: 1 },
-  { id: 'std-hi-lo-r3-m2', dur: 'hi', out: 'lo', range: 3, move: 2, hp: 102, armor: 13, atk: 13, burst: 1 },
-  { id: 'std-hi-lo-r3-m5', dur: 'hi', out: 'lo', range: 3, move: 5, hp: 102, armor: 13, atk: 13, burst: 1 },
-  { id: 'std-hi-lo-r7-m2', dur: 'hi', out: 'lo', range: 7, move: 2, hp: 102, armor: 13, atk: 13, burst: 1 },
-  { id: 'std-hi-lo-r7-m5', dur: 'hi', out: 'lo', range: 7, move: 5, hp: 102, armor: 13, atk: 13, burst: 1 },
-  { id: 'std-hi-md-r1-m2', dur: 'hi', out: 'md', range: 1, move: 2, hp: 102, armor: 13, atk: 25, burst: 1 },
-  { id: 'std-hi-md-r1-m5', dur: 'hi', out: 'md', range: 1, move: 5, hp: 102, armor: 13, atk: 25, burst: 1 },
-  { id: 'std-hi-md-r3-m2', dur: 'hi', out: 'md', range: 3, move: 2, hp: 102, armor: 13, atk: 25, burst: 1 },
-  { id: 'std-hi-md-r3-m5', dur: 'hi', out: 'md', range: 3, move: 5, hp: 102, armor: 13, atk: 25, burst: 1 },
-  { id: 'std-hi-md-r7-m2', dur: 'hi', out: 'md', range: 7, move: 2, hp: 102, armor: 13, atk: 25, burst: 1 },
-  { id: 'std-hi-md-r7-m5', dur: 'hi', out: 'md', range: 7, move: 5, hp: 102, armor: 13, atk: 25, burst: 1 },
-  { id: 'std-hi-hi-r1-m2', dur: 'hi', out: 'hi', range: 1, move: 2, hp: 102, armor: 13, atk: 20, burst: 4 },
-  { id: 'std-hi-hi-r1-m5', dur: 'hi', out: 'hi', range: 1, move: 5, hp: 102, armor: 13, atk: 20, burst: 4 },
-  { id: 'std-hi-hi-r3-m2', dur: 'hi', out: 'hi', range: 3, move: 2, hp: 102, armor: 13, atk: 20, burst: 4 },
-  { id: 'std-hi-hi-r3-m5', dur: 'hi', out: 'hi', range: 3, move: 5, hp: 102, armor: 13, atk: 20, burst: 4 },
-  { id: 'std-hi-hi-r7-m2', dur: 'hi', out: 'hi', range: 7, move: 2, hp: 102, armor: 13, atk: 20, burst: 4 },
-  { id: 'std-hi-hi-r7-m5', dur: 'hi', out: 'hi', range: 7, move: 5, hp: 102, armor: 13, atk: 20, burst: 4 },
-];
+export const STD_UNITS: ReadonlyArray<StdUnit> = (() => {
+  const out: StdUnit[] = [];
+  for (const hpT of TIERS) {
+    for (const arT of TIERS) {
+      for (const atT of TIERS) {
+        for (const bT of TIERS) {
+          out.push({
+            id: `std-hp${HP_SPEC[hpT].hp}-ar${AR_SPEC[arT].armor}-at${AT_SPEC[atT].atk}-b${B_SPEC[bT].burst}`,
+            hpT,
+            arT,
+            atT,
+            bT,
+            hp: HP_SPEC[hpT].hp,
+            armor: AR_SPEC[arT].armor,
+            atk: AT_SPEC[atT].atk,
+            burst: B_SPEC[bT].burst,
+          });
+        }
+      }
+    }
+  }
+  return out;
+})();
 
 /** 按 id 取一个标准兵种 */
 export function stdUnit(id: string): StdUnit {
@@ -178,21 +163,17 @@ export function stdUnit(id: string): StdUnit {
 }
 
 /**
- * **贴脸套**要用的 9 个兵：只动耐久 × 输出，射程和机动锁死（射程 1、机动 2）。
+ * **分组**：按某一维固定，其余三维变化——这样每组只回答"这一维怎么影响结果"。
  *
- * 为什么锁射程 1：贴脸时双方距离就是 1 格，射程 1 也够得着，
- * 这样"射程"这一维对结果**完全没有影响**，测出来的差异只能来自耐久和输出。
+ *   · `byHp(tier)`    —— 固定生命，看 护甲 × 攻击 × 次数
+ *   · `byArmor(tier)` —— 固定护甲
+ *   · `byAtk(tier)`   —— 固定攻击
+ *   · `byBurst(tier)` —— 固定次数
  */
-export const FACE_UNITS: ReadonlyArray<StdUnit> = STD_UNITS.filter(
-  (u) => u.range === 1 && u.move === 2,
-);
+export const byHp = (t: Tier): StdUnit[] => STD_UNITS.filter((u) => u.hpT === t);
+export const byArmor = (t: Tier): StdUnit[] => STD_UNITS.filter((u) => u.arT === t);
+export const byAtk = (t: Tier): StdUnit[] => STD_UNITS.filter((u) => u.atT === t);
+export const byBurst = (t: Tier): StdUnit[] => STD_UNITS.filter((u) => u.bT === t);
 
-/**
- * **有距离套**要用的 6 个兵：耐久和输出锁在中档，只动射程 × 机动。
- *
- * 为什么锁中档：中档是本体最常见的值（火枪兵就是中耐久 + 中输出），
- * 用它当"底盘"，射程和机动的效果不会跟极端值搅在一起。
- */
-export const RANGED_UNITS: ReadonlyArray<StdUnit> = STD_UNITS.filter(
-  (u) => u.dur === 'md' && u.out === 'md',
-);
+/** 一维的显示名（出表用） */
+export const TIER_LABEL: Record<Tier, string> = { lo: '低', md: '中', hi: '高' };
