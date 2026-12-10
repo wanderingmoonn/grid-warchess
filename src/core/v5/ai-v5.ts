@@ -44,6 +44,7 @@ import { DEFAULT_BUDGET } from '../ai-meta.ts';
 import { buildWorld } from './world.ts';
 import { makeLines } from './tasklines.ts';
 import { act } from './act.ts';
+import { planRecruit } from './recruit.ts';
 
 /**
  * 一手算出来的动作队列（按提交顺序）。
@@ -93,11 +94,21 @@ function ensurePlan(s: GameState, me: string): Action[] {
   let queue = planByState.get(s as object);
   if (queue && lastState === (s as object) && lastPlanKey === turnKey) return queue;
 
-  /* 现算一份 */
   const world = buildWorld(s, me as never);
   const lines = makeLines({ s, world });
+
+  /*
+   * **先造兵，再走打**。
+   *
+   * 为什么造兵排在前面：造兵花的是"这一手开始时的钱"，
+   * 而且新兵这一手就站在城里（不能动）。如果排在走打之后，
+   * 会出现"先算好了谁去哪，结果造出来的兵占了格子"的冲突。
+   *
+   * ⚠️ 顺序不是最优，只是"不冲突"。真正的先后是"如何花钱"那个待办问题。
+   */
+  const recruit = planRecruit({ s, me: me as never, world });
   const { actions } = act({ s, me: me as never, lines });
-  queue = actions;
+  queue = [...recruit.actions, ...actions];
   planByState.set(s as object, queue);
   lastState = s as object;
   lastPlanKey = turnKey;
