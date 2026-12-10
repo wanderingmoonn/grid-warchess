@@ -72,7 +72,7 @@ const argOf = (name: string, dflt: string): string => {
   return i >= 0 && process.argv[i + 1] ? (process.argv[i + 1] as string) : dflt;
 };
 const BOARD = 20;
-const MAX_TURNS = 60;
+const MAX_TURNS = 200;
 
 /** 把一个标准兵种翻译成引擎认的 `UnitTypeDef`（能力一个都不挂——这就是"干净"） */
 function toDef(u: StdUnit): UnitTypeDef {
@@ -257,45 +257,45 @@ function fight(seed: number, a: StdUnit, b: StdUnit, mirror = false): DuelResult
 }
 
 /**
- * **正反两向各打一次取平均**——抵消"谁是先手"。
+ * **一对兵打一场，正反各一次取平均**——抵消"谁是先手"。
  *
- * 1v1 的先手优势比 6v6 小：对方活下来会反击（反击次数 = 它的 `burst`），
- * 所以先手打完不等于白赚。但它不是 0，所以要平均掉。
+ * 用户 2026-12-10 20:30 定：**81×80 场就够，对调阵营已经算在里面，不用再乘 2。**
+ *
+ * 这一版把种子数降到 1（每个方向一场）：1v1 的局面没有随机性
+ * （纯平原、相邻、无技能、无雾），换种子结果一模一样，多跑只是浪费时间。
+ * 所以每对兵 = 正向 1 场 + 反向 1 场 = **2 场**，81×80/2 对 × 2 场 = **6480 场**。
+ *
+ * 结果只有三档：
+ *   · `a > b` → 行方赢
+ *   · `a < b` → 列方赢
+ *   · `a === b` → 平（要么都活（僵）、要么都死（殉））
  */
 function avg(a: StdUnit, b: StdUnit): { a: number; b: number } {
-  const SEEDS = 3;
-  let sa = 0;
-  let sb = 0;
-  for (let i = 0; i < SEEDS; i++) {
-    const seed = 101 + i * 37;
-    const f = fight(seed, a, b);
-    sa += f.aLeft;
-    sb += f.bLeft;
-    const r = fight(seed, b, a);
-    sa += r.bLeft;
-    sb += r.aLeft;
-  }
-  const k = SEEDS * 2;
-  return { a: sa / k, b: sb / k };
+  const seed = 101;
+  const f = fight(seed, a, b);
+  const r = fight(seed, b, a);
+  return { a: (f.aLeft + r.bLeft) / 2, b: (f.bLeft + r.aLeft) / 2 };
 }
 
-/** 一格怎么显示 */
+/**
+ * 一格怎么显示。
+ *
+ * 1v1 打完只有四种结局，取平均后只有：
+ *   · `赢`   行方赢（1/0 或 0.5/0 混不出这种，就是净赢）
+ *   · `输`   列方赢
+ *   · `平`   两边各赢一半（先手即胜，实力相当）
+ *   · `僵`   两边都没死（打不动）
+ *   · `殉`   两边都死（同归于尽）
+ */
 function cell(v: { a: number; b: number }): string {
-  /*
-   * 1v1 只有四种真结局，加上"多个种子平均"可能出现 0.5。
-   *
-   * ⚠️ **小数不能四舍五入再判**（2026-12-10 踩到）：`0.5 / 0.5` 是
-   * "正反各赢一半"，说明**双方谁先手谁赢、实力相当**；如果先 round 再比，
-   * 会变成 `1/1`→"僵"或 `0/0`→"殉"，把"平手"说成"双方都没死"或"同归于尽"，
-   * 结论完全不同。所以小数一律原样显示。
-   */
-  if (Math.abs(v.a - v.b) < 1e-9) {
-    const r = Math.round(v.a * 100) / 100;
-    if (r === 1) return '僵';
-    if (r === 0) return '殉';
-    return `${r.toFixed(2)}/${r.toFixed(2)}`; /* 0.5 = 各赢一半 */
+  const a = Math.round(v.a * 100) / 100;
+  const b = Math.round(v.b * 100) / 100;
+  if (a === b) {
+    if (a === 1) return '僵';
+    if (a === 0) return '殉';
+    return '平';
   }
-  return v.a > v.b ? '赢' : '输';
+  return a > b ? '赢' : '输';
 }
 
 /**
@@ -334,7 +334,7 @@ function table(title: string, rows: readonly StdUnit[], cols: readonly StdUnit[]
   }
 }
 
-const set = argOf('set', 'all');
+const set = argOf('set', 'full');
 
 console.log(`标准兵种 1v1：共 ${STD_UNITS.length} 个兵，地图 ${BOARD}×${BOARD}，上限 ${MAX_TURNS} 手`);
 
@@ -363,19 +363,72 @@ if (set === 'all' || set === 'burst') {
   }
 }
 
-if (set === 'all' || set === 'core') {
+if (set === 'full' || set === 'all') {
   /*
-   * **主表**：固定生命 = 102（厚血），护甲 × 攻击 × 次数 全 27 个两两对打。
-   * 81 个兵全两两对打是 6561 对，太慢；厚血这组最能看出"打不打得动"。
-   * 要另外两组改 `u.hpT === 'lo'` / `'md'`。
+   * **全表：81 × 81，跳过主对角线**（用户 2026-12-10 20:30 定）。
+   *
+   * 每对兵只打一次（正反已平均在里面），所以是 81×80/2 = 3240 对，
+   * 每对 2 场 = 6480 场。跳过对角线 = 不打"自己打自己"。
+   *
+   * 输出成三块，避免 81 列挤在一行看不清：
+   *
+   *   1. **每行汇总**：这个兵赢几场 / 输几场 / 平几场 —— 一眼看出谁是强者
+   *   2. **赢的对手清单**（只列赢的那几个 id 缩写）—— 看出它赢在哪
+   *   3. **完整 81×81 矩阵**（写到 `.tmp/std-matrix.txt`，终端只打汇总）
+   *
+   * 缩写：`hp22/ar1/at13/b1` → `22-1-13-1`，四段分别是 生命-护甲-攻击-次数。
    */
-  console.log('\n（主表：固定生命 = 102，护甲 × 攻击 × 次数，27 个两两对打）');
-  const g = STD_UNITS.filter((u) => u.hpT === 'hi');
-  const short = (u: StdUnit): string => `ar${u.armor}/at${u.atk}/b${u.burst}`;
-  console.log([''.padEnd(16), ...g.map((c) => short(c).padStart(9))].join(''));
-  for (const r of g) {
-    const cells = g.map((c) => cell(avg(r, c)).padStart(9));
-    console.log([short(r).padEnd(16), ...cells].join(''));
+  const G = STD_UNITS;
+  const short = (u: StdUnit): string => `${u.hp}-${u.armor}-${u.atk}-${u.burst}`;
+
+  /* 先算一遍矩阵（每对只算一次，上三角；下三角取反） */
+  const M: string[][] = G.map(() => new Array(G.length).fill(''));
+  const W = new Array(G.length).fill(0);
+  const L = new Array(G.length).fill(0);
+  const P = new Array(G.length).fill(0);
+  for (let i = 0; i < G.length; i++) {
+    M[i]![i] = '·';
+    for (let j = i + 1; j < G.length; j++) {
+      const c = cell(avg(G[i]!, G[j]!));
+      M[i]![j] = c;
+      /* 反向格：赢变输、输变赢，平/僵/殉不变 */
+      M[j]![i] = c === '赢' ? '输' : c === '输' ? '赢' : c;
+      if (c === '赢') {
+        W[i]!++;
+        L[j]!++;
+      } else if (c === '输') {
+        L[i]!++;
+        W[j]!++;
+      } else {
+        P[i]!++;
+        P[j]!++;
+      }
+    }
+  }
+
+  console.log('\n══ 每行汇总（按赢的场数排序，共 80 场）══');
+  console.log(['兵（生命-护甲-攻击-次数）'.padEnd(24), '赢'.padStart(4), '输'.padStart(4), '平'.padStart(4)].join(''));
+  const order = G.map((u, i) => ({ u, i })).sort((a, b) => W[b.i]! - W[a.i]!);
+  for (const { u, i } of order) {
+    console.log([short(u).padEnd(24), String(W[i]).padStart(4), String(L[i]).padStart(4), String(P[i]).padStart(4)].join(''));
+  }
+
+  /* 完整矩阵写到文件，终端只打前 9 个兵做样张 */
+  const lines: string[] = [];
+  lines.push([''.padEnd(16), ...G.map((c) => short(c).padStart(13))].join(''));
+  for (let i = 0; i < G.length; i++) {
+    lines.push([short(G[i]!).padEnd(16), ...M[i]!.map((c) => c.padStart(13))].join(''));
+  }
+  const fs = await import('node:fs');
+  fs.writeFileSync('.tmp/std-matrix.txt', lines.join('\n'), 'utf8');
+  console.log('\n（完整 81×81 矩阵已写入 .tmp/std-matrix.txt）');
+
+  /* 终端给一张"厚血 102"的 27×27 样张，够看规律 */
+  console.log('\n══ 样张：生命=102 那 27 个（行赢列输，· 是同一个）══');
+  const idx = G.map((u, i) => ({ u, i })).filter((x) => x.u.hpT === 'hi');
+  console.log([''.padEnd(16), ...idx.map((x) => short(x.u).padStart(9))].join(''));
+  for (const r of idx) {
+    console.log([short(r.u).padEnd(16), ...idx.map((c) => M[r.i]![c.i]!.padStart(9))].join(''));
   }
 }
 
