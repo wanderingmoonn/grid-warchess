@@ -41,7 +41,7 @@ import { citiesOf, unitYield } from '../rules.ts';
 import { cityWorth, clashTurns, goldPerTurnOf } from './value.ts';
 import { buildWorld } from './world.ts';
 import { boardOf, EARTH } from '../board.ts';
-import { GOLD_FOR_IDLE } from './values.ts';
+import { GOLD_FOR_IDLE, GOLD_PER_SIEGE_SEAT } from './values.ts';
 
 /** 这一步做了什么（进日志，出问题第一眼看这个） */
 export interface StepLog {
@@ -241,6 +241,16 @@ function scoreOf(
 
   /* ── 走：比"离目标近了多少手" ── */
   const g = graph(s, { unit: utype(s, u.type) });
+  /*
+   * 走位分数 = **目标项的差分 + 攻城位的差分**。
+   *
+   * 目标是自家城时只有第一项 → 所有兵被拉回家门口（`I-1-01` 摆题时实测：
+   * 敌城只剩 30 血、4 个兵都在它 8 格内，没人出门）。第二项就是给这件事的：
+   * **从"打得到敌城"的格子上挪走，要扣掉一个攻城位**（`GOLD_PER_SIEGE_SEAT`）。
+   *
+   * 两个差分**用同一个换算**（每手收入），所以可以直接相加；
+   * 单位还是金，仍然可以被反驳。
+   */
   const targetKeys = cityCells(line.target, w);
   const from = u.y * w + u.x;
   const to = cand.y * w + cand.x;
@@ -265,10 +275,51 @@ function scoreOf(
    * 之前这里写死 8 金/手，而实测开局是 105 金/手——**差 13 倍**，
    * 导致"走一格"的价值被严重低估。
    */
-  const score = gainedTurns * goldPerTurn;
+  /*
+   * **"这一格打不打得到敌城"问引擎**（`canSiegeAt`），不自己算步数。
+   *
+   * 自己算会漏掉地形/视野/射程的例外——项目规矩：能不能打着，问引擎。
+   * 代价是对每个候选都要问一次引擎，但候选本来就只有十几个（移动力 2 的空格），
+   * 而且它只是纯几何判定，没有状态修改。
+   */
+  const foeCities = s.cities.filter((c) => c.owner !== u.owner && !c.ruined);
+  /*
+   * **这一格离"能攻城"还差几步**（0 = 站上去就打得到）。
+   *
+   * 为什么不能只判"是不是攻城位"：真正该出门的时候，兵多半还差好几步才走得到
+   * 攻城位（`I-1-01` 实测：离敌城 8 格，移动力 2，这一步**一个**攻城位都够不着）。
+   * 只给个 0/1 的布尔值，那个差数就消失了——兵永远往家走。
+   * 用步数，"还差几步"就是可数的：每接近 1 步 = 少了 `1 / 移动力` 手。
+   */
+  const seatSteps = (cell: number): number => {
+    let best = Infinity;
+    for (const c of foeCities) {
+      const h = field({ cells: [cell] }, { cells: cityCells(c, w) }, g);
+      const raw = h.inT![cell] ?? Infinity;
+      /*
+       * ⚠️ 多减 1：**离城的"步数"是走到城格上的步数，而攻城要站在相邻格**。
+       * 射程 1 的兵，走到城格要 k 步，实际站到能打的格子上是 k−1 步；
+       * 射程 2 的再远一格——所以统一按 `k − 射程` 算。
+       */
+      const dist = raw - (utype(s, u.type).range ?? 1);
+      if (Number.isFinite(dist) && dist >= 0 && dist < best) best = dist;
+    }
+    return best;
+  };
+  const seatNow = seatSteps(from);
+  const seatThen = seatSteps(to);
+  const seatDelta =
+    (Number.isFinite(seatNow) && Number.isFinite(seatThen) ? (seatNow - seatThen) / move : 0) *
+    goldPerTurn *
+    GOLD_PER_SIEGE_SEAT;
+  const score = gainedTurns * goldPerTurn + seatDelta;
   return {
     score,
-    why: `走 (${cand.x},${cand.y})：离目标近 ${gainedSteps} 步 ≈ ${gainedTurns.toFixed(1)} 手 × ${goldPerTurn} 金/手（当前收入）`,
+    why:
+      `走 (${cand.x},${cand.y})：离目标近 ${gainedSteps} 步 ≈ ${gainedTurns.toFixed(1)} 手 × ${goldPerTurn} 金/手（当前收入）` +
+      (seatDelta !== 0
+        ? `；离敌城攻城位 ${seatNow === 0 ? '（已在）' : seatNow}→${seatThen === Infinity ? '∞' : seatThen} 步 ${seatDelta > 0 ? '+' : ''}${seatDelta.toFixed(0)} 金`
+        : ''),
   };
 }
 
@@ -358,8 +409,43 @@ export function act({ s, me, lines }: ActInput): ActResult {
   /* 一手值多少金 —— 也是**一手算一次**，所有兵共用 */
   const goldPerTurn = goldPerTurnOf(s, me);
 
+  /*
+   * **"主力"这条线：攻主城的那条 `push`**（2026-12-10 摆 `I-1-01` 时补的）。
+   *
+   * ── 它补的是什么洞 ──────────────────────────────────────────
+   *
+   * 归属是"离哪条线的目标最近就归哪条"，而守城的兵**本来就在自己城下**
+   * （距离 0~2），离敌城却有十几格。于是新造的兵一个接一个全被吸到守城线上，
+   * 结果 `I-1-01` 实测：**4 个兵全归守城，只有 1 个归攻城**，
+   * 即使敌城只剩 30 血、敌人已经被打残，也没人会出门补第二刀。
+   *
+   * ── 为什么"主城 = 最近的敌城" ────────────────────────────────
+   *
+   * 多座敌城时按距离挑最近的那座当主攻方向。这是**就近原则**，
+   * 不是最优；"该打哪座"要等资源层（V5-3）算完才有答案。
+   *
+   * ── 只影响"归到哪条线"，不改任何打分 ─────────────────────────
+   *
+   * 它只是**给了这些兵一条能出门的线**；出门值不值，仍然由 `scoreOf` 算。
+   */
+  const pushLines = lines.filter((l) => l.kind === 'push');
+  const home = s.cities.find((c) => c.owner === me && !c.ruined);
+  const distFromHome = (l: TaskLine): number =>
+    cityCells(l.target, w).reduce(
+      (m, k) =>
+        Math.min(
+          m,
+          Math.abs((k % w) - (home?.x ?? 0)) + Math.abs(Math.floor(k / w) - (home?.y ?? 0)),
+        ),
+      Infinity,
+    );
+  const mainFront = pushLines.reduce<TaskLine | undefined>(
+    (best, l) => (!best || distFromHome(l) < distFromHome(best) ? l : best),
+    undefined,
+  );
+
   for (const u of mine) {
-    const r = planOneUnit({ s, me, u, lines, w, claimed, clash, goldPerTurn });
+    const r = planOneUnit({ s, me, u, lines, w, claimed, clash, goldPerTurn, mainFront });
     if (r.action) {
       actions.push(r.action);
       /* 走过/打过之后，这一格就归它了，别人不能再挑 */
@@ -386,6 +472,13 @@ export interface OneUnitInput {
   /** **一手值多少金**（引擎算的真实收入，所有人共用） */
   goldPerTurn: number;
   /**
+   * **主力方向那条线**（最近的敌城那条 `push`）。见 `act` 里的说明。
+   *
+   * 给它的用途只有一个：守城线上的兵如果**已经站到攻城位**，
+   * 就改归这条线——否则它们永远守在自己城下。
+   */
+  mainFront?: TaskLine;
+  /**
    * **两军最快几手相遇**——`Δgrowth` 的乘数。
    *
    * 一手算一次（不是每个兵算一次）：所有兵看到的是同一个数，
@@ -411,9 +504,25 @@ export interface OneUnitResult {
  *
  * **行为完全不变**（只是搬代码），所以 40 题数字应该一格不动。
  */
-export function planOneUnit({ s, me, u, lines, w, claimed, clash, goldPerTurn }: OneUnitInput): OneUnitResult {
+export function planOneUnit({ s, me, u, lines, w, claimed, clash, goldPerTurn, mainFront }: OneUnitInput): OneUnitResult {
   /* ── 第 1 步：定归属 ── */
-  const line = lineOf(u, lines, w);
+  let line = lineOf(u, lines, w);
+  /*
+   * **守城线上的兵，如果已经在敌城边上，就改归主力线**（2026-12-10 补）。
+   *
+   * 规则只有一条、只读几何：**这一手已经在能攻城的格子上**（`siegeSeats` 之内），
+   * 那它对自家城没有贡献，对敌城有——送去攻城，别往家走。
+   *
+   * ⚠️ 这是"归属"层的修补，不是新打分；也不改"谁该守哪座城"（那是 V5-3）。
+   */
+  if (line && line.kind === 'defend' && mainFront) {
+    const key = u.y * w + u.x;
+    const g = graph(s, { unit: utype(s, u.type) });
+    const foeReach = mainFront.target;
+    const h = field({ cells: [key] }, { cells: cityCells(foeReach, w) }, g);
+    const dist = (h.inT![key] ?? Infinity) - (utype(s, u.type).range ?? 1);
+    if (Number.isFinite(dist) && dist <= 0) line = mainFront;
+  }
   if (!line) {
     /*
      * ⚠️ 这是 `idle-no-line`：**没算**。

@@ -58,7 +58,7 @@ for (let turn = 0; turn < TURNS; turn++) {
    * 日志现在**比动作多**是正常的：每个兵都要有交代（含"不动"）。
    * 真正要对得上的是"每个动作都有一条对应日志"。
    */
-  const actedLogs = logs.filter((l) => l.what !== 'idle').length;
+  const actedLogs = logs.filter((l) => l.what !== 'idle-scored' && l.what !== 'idle-no-line').length;
   if (actedLogs !== actions.length) {
     bad.push(`第 ${s.turn} 手：${actions.length} 个动作但 ${actedLogs} 条"动过"日志（对不上）`);
   }
