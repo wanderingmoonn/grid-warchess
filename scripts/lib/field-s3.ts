@@ -1,5 +1,5 @@
 /**
- * **S3：棋盘上一堆散兵，怎么记账**（2026-12-11 立，S3 第一步）。
+ * **S3：棋盘上一堆散兵，怎么记账**（2026-12-11；S3-b 起记的是"掉的血"）。
  *
  *   node --experimental-strip-types scripts/lib/field-s3.ts     ← 自检，打一张小棋盘
  *
@@ -7,111 +7,171 @@
  *
  * **不求和，只往格子上记账。** 没有"这支队伍多少战力"这个数。
  *
- *   投送[g]  = 我这一回合能打到 g 上的火力        （我压着谁）
- *   承受[g]  = 我站在 g 上这一回合会挨多少         （谁压着我）
- *   势头[g]  = 投送[g] − 承受[g]
+ *   send[g] = 我站在 g 上，这一回合能打掉别人多少血   （我压着谁）
+ *   take[g] = 我站在 g 上，这一回合会掉多少血         （谁压着我）
+ *   势头[g] = send[g] − take[g]
  *
- * ── 为什么是两本账、而不是一个"这格多好"的数 ────────────────────
+ * 两边**都是血**（S3-b 改的）。S3-a 记的是"火力"，不减甲，那时 65 攻打 13 甲
+ * 和打 1 甲在账上一模一样——这是错的。
  *
- * 投送是"打别人的血"，承受是"自己流血的量"。**两个不同人的血不能相减**，
- * 所以只有"势头"才做减法，而且它是**每格一个数**，不是全盘一个结论。
+ * ── 为什么必须两本账 ──────────────────────────────────────────
  *
- * ── 一个兵的火力怎么铺到格上（射程 / 溅射在这里）────────────────
+ * "打别人掉的血"和"自己掉的血"是**两个人的血**，不能合成一个"这格多好"的数。
+ * 只有"势头"才做减法，而且它是**每格一个数**，不是全盘一个结论。
  *
- * ```
- * 对每一个敌方目标（或空格）：
- *   在射程内  →  这一枪能打过去
- *   一发不只落在目标格，还按溅射半径铺到旁边的格（(2r+1)² 个）
- * ```
+ * ── 减甲从哪来（不许自己写 `攻 − 甲`）─────────────────────────
  *
- * **射程和溅射都不在 S1 里，就是在这里生效的**——它们是"往哪些格发"，
- * 不是"有多少火力"。
+ * 用引擎的 `computeDamage`（纯函数、不改状态），传一个**假防守方**：
+ * 坐标就在那一格（决定地形掩护和距离折扣），甲按"这一格站着的东西"给。
+ * **减甲、破甲、地形、扩展修正全在里面**，我们一点都不复制规则。
  *
- * ── `n`（攻击次数）怎么花：投送取上限，承受取最坏 ─────────────────
+ * ── 空格怎么算：当成"站着一个标准兵"（用户 2026-12-11 定）────────
  *
- * 用户 2026-12-11 14:22：`n` 既是输出倍数，也是投送宽度（可以分打多个目标）。
- * 14:24：偏乐观/偏悲观是战斗风格，以后调，现在先按"投送取能花的上限"。
+ * 常量 `STD_ARMOR = 3`（81 个标准兵里中间那一档的甲）。
+ * 空格没有皮，所以只能按"要是有人站这"来算，**这是唯一的外部参照，而且是常数**。
  *
- * | 账本 | `n` 怎么算 | 为什么 |
- * |---|---|---|
- * | **投送** | 能怎么花就怎么花：n 枪可以全打一格，也可以分打 n 格 | 这是"我的选择"，问的是潜力 |
- * | **承受** | 敌人一定**集中打我最薄的那个** | 这是"对方的选择"，问的是最坏 |
+ * ── `n`（攻击次数）怎么花 ─────────────────────────────────────
  *
- * ⚠️ 两边**不许共用一个函数**——一个是上限、一个是下界，
- * 混用会让"势头"整体偏一侧，而且不会报错。
+ * 用户 14:22：`n` 既是输出倍数，也是投送宽度（可以分打多个目标）。
+ * 14:24：偏乐观/偏悲观是战斗风格，以后调，**现在按"投送取上限"**。
  *
- * ── ⚠️ 这一版刻意不做的三件事（别以为忘了）──────────────────
+ * | 账本 | `n` 怎么算 |
+ * |---|---|
+ * | **send** | 取上限：n 枪都打在"掉血最多"的那个目标上 |
+ * | **take** | 取下界：敌人一定集中打我最薄的那个 |
  *
- * 1. **不减护甲**。`投送` 记的是"火力本身"，不是"打掉多少血"。
- *    理由：减甲要指定"打谁"，而 S3 现在是"我先给你多少威胁"，
- *    具体打在谁身上、被谁的甲吃掉多少，是**下一步（两个兵相遇）**的事。
- *    这样做的好处是：空格和敌人**用同一套算法**（空格只是"没人接"），
- *    以后接 S2 时只要把"火力"换成"实际掉的血"，不动结构。
- * 2. **不算视野**（默认全看得见）。视野缺口已知，等它接进来再加。
- * 3. **不算移动力**（S4）。
+ * ── 这一版还没做的 ────────────────────────────────────────────
+ *
+ * 1. **视野**：默认全看得见。
+ * 2. **移动力**：S4。
+ * 3. **反击**：只算"我主动打别人"，没算"我打它时它反手砍我"——那是两兵相遇（S2）。
+ * 4. **溅射的精确口径**：现在按"主目标伤害 × 0.5 再减自己的甲"，
+ *    引擎是"再算一遍完整伤害 × 0.5"，能力/真伤部分我们没跟。标准兵（能力全空）
+ *    下两者一致，接了能力兵种才会差。
  */
 
 import type { GameState, PlayerId, Unit } from '../../src/core/types.ts';
-import { utype } from '../../src/core/rules.ts';
+import { computeDamage, utype } from '../../src/core/rules.ts';
 import { powerS1, type PowerS1 } from './power-s1.ts';
+
+/** **标准护甲**：空格按"站着一个标准兵"算（81 个标准兵中间那档的甲） */
+export const STD_ARMOR = 3;
+
+/** 引擎里溅射的折扣（`src/core/config.ts` 的 `splashRatio`） */
+const SPLASH_RATIO = 0.5;
 
 /* ──────────────────────────────────────────────────────────────
  * 类型
  * ────────────────────────────────────────────────────────────── */
 
-/** 棋盘上的一块地：坐标 + 这一回合的两本账 */
 export interface FieldCell {
   x: number;
   y: number;
-  /** 我这一回合能打到这格的火力（敌方站这就吃这么多，空格也算"打得过去"） */
+  /** 我站在这格，打到别人能掉多少血（取最划算的那个目标；没人可打就看标准兵） */
   send: number;
-  /** 我（或我的兵）站在这格时，这一回合会挨多少 */
+  /** 我站在这格，会被打掉多少血 */
   take: number;
-  /** 势头 = send − take（负 = 这格吃亏） */
+  /** 势头 = send − take */
   momentum: number;
 }
 
-/** 一把账：所有我方能打到 / 站着的格 */
 export interface FieldResult {
-  /** 以 `y * w + x` 为键 */
   cells: Map<number, FieldCell>;
   w: number;
   h: number;
-  /** 这一方所有兵的 S1 四元数（调试用） */
   powers: Map<string, PowerS1>;
 }
 
 /* ──────────────────────────────────────────────────────────────
- * 几何
+ * 引擎外套：让 computeDamage 能算
  * ────────────────────────────────────────────────────────────── */
 
 /**
- * 一个兵这一回合的"火力"和"能覆盖的格"。
- *
- * 返回的每个 `{x, y, dmg}` 是"这一格会被这一兵打这么疼"。
- *
- * **溅射**：主目标格拿全额，周围半径 `splash` 格内的格拿 `splashRatio`（引擎 50%）。
- * 引擎的溅射是"伤害 × 0.5 再各自减甲"（`src/core/config.ts` 的 `splashRatio`），
- * 这里先只取 0.5，不减甲（理由见文件头）。
+ * **假防守方**：只提供三件事——**位置**（地形掩护、距离折扣）、**护甲**、**所属方**。
+ * 不给血量（掉多少血由 `computeDamage` 返回）。
  */
-const SPLASH_RATIO = 0.5;
+function dummyAt(owner: PlayerId, x: number, y: number, armor: number): Unit {
+  return {
+    id: `__dummy-${x}-${y}`,
+    owner,
+    type: '__dummy',
+    x,
+    y,
+    hp: 9999,
+    armorBonus: armor,
+    moved: false,
+    acted: false,
+  } as unknown as Unit;
+}
 
-function footprintOf(s: GameState, u: Unit): Array<{ x: number; y: number; dmg: number }> {
-  const def = utype(s, u.type);
-  const p = powerS1({ maxHp: def.maxHp ?? 1, armor: def.armor ?? 0, atk: def.atk ?? 0, burst: def.burst });
+/**
+ * 把 `__dummy` 兵种定义塞进局面（甲设 0，实际护甲全走 `armorBonus`，
+ * 这样同一份定义能当任意甲用）。
+ *
+ * 缓存按原局面对象记，**不改原局面**。
+ */
+const dummyCache = new WeakMap<GameState, GameState>();
+function withDummyType(s: GameState): GameState {
+  const hit = dummyCache.get(s);
+  if (hit) return hit;
+  const out: GameState = {
+    ...s,
+    unitTypes: {
+      ...s.unitTypes,
+      __dummy: {
+        id: '__dummy',
+        name: '__dummy',
+        era: 1,
+        category: 'combat',
+        domain: 'land',
+        maxHp: 9999,
+        armor: 0,
+        atk: 0,
+        burst: 1,
+        range: 1,
+        move: 0,
+        vision: 0,
+        cost: 0,
+      } as never,
+    },
+  };
+  dummyCache.set(s, out);
+  return out;
+}
+
+/* ──────────────────────────────────────────────────────────────
+ * 一个人打到哪些格、每格掉多少血
+ * ────────────────────────────────────────────────────────────── */
+
+/**
+ * @param armorAt 每格站着的东西的甲（空格给 `STD_ARMOR`）
+ */
+function strikeGrid(
+  s: GameState,
+  attacker: Unit,
+  armorAt: (x: number, y: number) => number,
+): Map<number, number> {
+  const def = utype(s, attacker.type);
   const range = Math.max(0, def.range ?? 1);
   const splash = Math.max(0, Math.floor(def.splash ?? 0));
-  const out: Array<{ x: number; y: number; dmg: number }> = [];
+  const out = new Map<number, number>();
+  const add = (x: number, y: number, v: number): void => {
+    if (v <= 0) return;
+    const k = y * s.w + x;
+    out.set(k, (out.get(k) ?? 0) + v);
+  };
 
-  /* 主目标：射程内（曼哈顿距离 ≤ range）。同格（距离 0）也算——引擎同格打得着。 */
   for (let dy = -range; dy <= range; dy++) {
     for (let dx = -range; dx <= range; dx++) {
       if (Math.abs(dx) + Math.abs(dy) > range) continue;
-      const x = u.x + dx;
-      const y = u.y + dy;
+      const x = attacker.x + dx;
+      const y = attacker.y + dy;
       if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-      out.push({ x, y, dmg: p.hit });
-      /* 溅射：以主目标为中心再铺 splash 格 */
+
+      /* 主目标：全额，减它自己的甲 */
+      add(x, y, computeDamage(s, attacker, dummyAt('B', x, y, armorAt(x, y))));
+
+      /* 溅射：以主目标为中心铺 splash 格，吃 50%，**各自减自己的甲** */
       if (splash > 0) {
         for (let sy = -splash; sy <= splash; sy++) {
           for (let sx = -splash; sx <= splash; sx++) {
@@ -120,7 +180,8 @@ function footprintOf(s: GameState, u: Unit): Array<{ x: number; y: number; dmg: 
             const xx = x + sx;
             const yy = y + sy;
             if (xx < 0 || yy < 0 || xx >= s.w || yy >= s.h) continue;
-            out.push({ x: xx, y: yy, dmg: p.hit * SPLASH_RATIO });
+            const raw = computeDamage(s, attacker, dummyAt('B', xx, yy, 0));
+            add(xx, yy, Math.max(0, Math.round(raw * SPLASH_RATIO) - armorAt(xx, yy)));
           }
         }
       }
@@ -133,21 +194,20 @@ function footprintOf(s: GameState, u: Unit): Array<{ x: number; y: number; dmg: 
  * 一本账
  * ────────────────────────────────────────────────────────────── */
 
-/**
- * **算一方的两本账**。
- *
- * `me` 是"谁在记账"。返回里：
- *   · `send`：`me` 的兵往每格投送多少火力；
- *   · `take`：`me` 的兵站在某格时，**对面**能往那格投送多少（= 敌方对那格的 send）。
- *
- * 所以"承受"就是"敌人的投送"——**同一件事，只是换个视角看**。
- * 这让两本账的算法完全一致，只是取哪一方的问题。
- */
+/** 一个"目标"：可能是具体的兵，也可能是"空格上的标准兵" */
+interface Target {
+  key: string;
+  x: number;
+  y: number;
+  armor: number;
+}
+
 export function fieldOf(s: GameState, me: PlayerId): FieldResult {
+  const sd = withDummyType(s);
   const cells = new Map<number, FieldCell>();
   const powers = new Map<string, PowerS1>();
   const cellOf = (x: number, y: number): FieldCell => {
-    const k = y * s.w + x;
+    const k = y * sd.w + x;
     let c = cells.get(k);
     if (!c) {
       c = { x, y, send: 0, take: 0, momentum: 0 };
@@ -156,36 +216,145 @@ export function fieldOf(s: GameState, me: PlayerId): FieldResult {
     return c;
   };
 
-  const ally = s.units.filter((u) => u.owner === me && u.hp > 0);
-  const foe = s.units.filter((u) => u.owner !== me && u.hp > 0);
+  const ally = sd.units.filter((u) => u.owner === me && u.hp > 0);
+  const foe = sd.units.filter((u) => u.owner !== me && u.hp > 0);
+  const occupantAt = new Map<number, Unit>();
+  for (const u of sd.units) if (u.hp > 0) occupantAt.set(u.y * sd.w + u.x, u);
 
-  /* ① 我方投送 */
-  for (const u of ally) {
-    const def = utype(s, u.type);
-    powers.set(u.id, powerS1({ maxHp: def.maxHp ?? 1, armor: def.armor ?? 0, atk: def.atk ?? 0, burst: def.burst }));
-    for (const f of footprintOf(s, u)) cellOf(f.x, f.y).send += f.dmg;
+  /**
+   * **一方打到哪些格、每格打掉多少血**，按"目标"分开记。
+   *
+   * 返回：格 index → （目标 key → 掉血）
+   */
+  const fireOf = (side: PlayerId): Map<number, Map<string, number>> => {
+    const out = new Map<number, Map<string, number>>();
+    const mine = side === me ? ally : foe;
+    const theirs = side === me ? foe : ally;
+
+    /* 目标表：对手的具体兵 + "空格上的标准兵"（key 用坐标，保证唯一） */
+    /*
+     * ⚠️ **`std` 档必须放在最前面**，而且后面同坐标的具体兵要"顶替"它。
+     *
+     * 原因：`send` 是"取最划算的目标"，`Math.max` 天然偏向**甲更薄**的那个。
+     * 若 `std`（甲 3）和"13 甲的厚兵"同格并存，`max` 永远选 `std`——
+     * 于是打厚甲的价值被抹平（实测：65 打 13 甲在账上是 62 而不是 52）。
+     * 所以：**一格上站着具体的兵，就用它的甲，`std` 只在真空格上说话。**
+     */
+    const targets: Target[] = [
+      { key: 'std', x: -1, y: -1, armor: STD_ARMOR }, /* 最先算，后面可被顶替 */
+      ...theirs.map((t) => ({
+        key: `u:${t.id}`,
+        x: t.x,
+        y: t.y,
+        armor: (utype(sd, t.type).armor ?? 0) + (t.armorBonus ?? 0),
+      })),
+    ];
+
+    for (const shooter of mine) {
+      const def = utype(sd, shooter.type);
+      powers.set(shooter.id, powerS1({
+        maxHp: def.maxHp ?? 1,
+        armor: def.armor ?? 0,
+        atk: def.atk ?? 0,
+        burst: def.burst,
+      }));
+      const n = Math.max(1, def.burst ?? 1);
+
+      for (const tg of targets) {
+        /*
+         * `armorAt` 决定"这一格站着的东西有几甲"。
+         *   · 具体兵那一档：只有它自己那格用它自己的甲，其余格一律标准甲
+         *     （其余格只是"溅射余波飞过去"，不该掺它的甲）；
+         *   · `std` 那一档：全用标准甲（它的用途就是"衡量这格的威胁"，
+         *     和站在那儿的是谁无关）。
+         * ⚠️ 别在这里做"按 occupant 覆盖"——那样 `std` 档会被兵自己的甲污染，
+         *    而 `std` 档正是"空格值多少"的唯一来源。
+         */
+        const armorAt = (x: number, y: number): number =>
+          tg.key !== 'std' && x === tg.x && y === tg.y ? tg.armor : STD_ARMOR;
+        const grid = strikeGrid(sd, shooter, armorAt);
+        if (tg.key === 'std') {
+          /*
+           * `std` 档要**覆盖每一格**，包括站着兵的格——它回答的是
+           * "这一格要是有个标准兵，会掉多少"，和"现在站着谁"无关。
+           * ⚠️ 别在这里 `if (occupantAt.get(k)) continue`：
+           * 那样空格值会被"兵站的格"挖出洞（V1/V2 就是这么红的）。
+           */
+          for (const [k, v] of grid) {
+            /*
+             * 这一格站着对手的兵？→ 它的 `std` 值不要了，稍后具体兵那档会顶替它。
+             * （`std` 只回答"真空格值多少"。）
+             */
+            const occ = occupantAt.get(k);
+            if (occ && occ.owner !== side) continue;
+            const m = out.get(k) ?? new Map<string, number>();
+            m.set('std', (m.get('std') ?? 0) + v * n);
+            out.set(k, m);
+          }
+          continue;
+        }
+        /* 具体兵：只记它站的那一格 */
+        const k = tg.y * sd.w + tg.x;
+        const v = grid.get(k) ?? 0;
+        if (v <= 0) continue;
+        const m = out.get(k) ?? new Map<string, number>();
+        m.set(tg.key, (m.get(tg.key) ?? 0) + v * n); /* n 枪都打同一目标 = 上限 */
+        out.set(k, m);
+      }
+    }
+    return out;
+  };
+
+  const myFire = fireOf(me);
+  const foeFire = fireOf(me === 'A' ? 'B' : 'A');
+
+  /* 所有出现过的格都建出来 */
+  for (const k of myFire.keys()) cellOf(k % sd.w, Math.floor(k / sd.w));
+  for (const k of foeFire.keys()) cellOf(k % sd.w, Math.floor(k / sd.w));
+
+  /* send：我站这格，能打到的最划算那一下（没敌人可打就按标准兵） */
+  for (const [k, m] of myFire) {
+    const c = cellOf(k % sd.w, Math.floor(k / sd.w));
+    let best = 0;
+    for (const v of m.values()) best = Math.max(best, v);
+    c.send = best;
   }
 
-  /* ② 我方承受 = 敌方投送（同一套算法，换个 owner） */
-  for (const u of foe) {
-    for (const f of footprintOf(s, u)) cellOf(f.x, f.y).take += f.dmg;
+  /* take：敌方对"站在这格的东西"能打掉多少 */
+  for (const [k, m] of foeFire) {
+    const x = k % sd.w;
+    const y = (k - x) / sd.w;
+    const c = cellOf(x, y);
+    const occ = occupantAt.get(k);
+    if (occ && occ.owner === me) {
+      /* 我的兵站这：敌方对它最狠的那一下 */
+      c.take = Math.max(0, m.get(`u:${occ.id}`) ?? 0);
+    } else if (!occ) {
+      /* 空格：按"站着一个标准兵" */
+      c.take = m.get('std') ?? 0;
+    } else {
+      /*
+       * 站着敌人（或盟友）自己人：那一格我现在站不进去，
+       * 但"我要是在那儿"的承受还是该有数——按标准兵算。
+       * 这样打印出来的账本没有莫名其妙的 0 洞。
+       */
+      c.take = m.get('std') ?? 0;
+    }
   }
 
-  /* ③ 势头 */
   for (const c of cells.values()) c.momentum = c.send - c.take;
-  return { cells, w: s.w, h: s.h, powers };
+  return { cells, w: sd.w, h: sd.h, powers };
 }
 
 /* ──────────────────────────────────────────────────────────────
- * 打印（自检 / 人看）
+ * 打印
  * ────────────────────────────────────────────────────────────── */
 
-/** 把一张账打成方阵，`send/take` 两行并排，`momentum` 单独一张 */
 export function printField(f: FieldResult, title: string): void {
   const pad = (v: number): string => (v === 0 ? '  ·' : String(Math.round(v)).padStart(3));
   for (const [name, pick] of [
-    ['投送（我打到这格的火力）', (c: FieldCell): number => c.send],
-    ['承受（站这格会挨多少）', (c: FieldCell): number => c.take],
+    ['投送（站这格，我打到别人掉多少血）', (c: FieldCell): number => c.send],
+    ['承受（站这格，我自己会掉多少血）', (c: FieldCell): number => c.take],
     ['势头（投送 − 承受）', (c: FieldCell): number => c.momentum],
   ] as const) {
     console.log(`\n${title} · ${name}`);
