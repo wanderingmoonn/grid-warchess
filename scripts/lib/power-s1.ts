@@ -194,7 +194,8 @@ export function duelWinner(me: PowerS1, myN: number, foe: PowerS1, foeN: number)
  * 自检：只在直接跑这个文件时执行
  * ────────────────────────────────────────────────────────────── */
 
-if (process.argv[1] && process.argv[1].endsWith('power-s1.ts')) {
+/* 只在「直接跑这个文件」时自检。**`process` 在浏览器里不存在**，而 main.ts 会 import 这个文件，所以必须先判存在。 */
+if (typeof process !== 'undefined' && process.argv[1] && process.argv[1].endsWith('power-s1.ts')) {
   const mk = (hp: number, ar: number, atk: number, n: number) => ({
     p: powerS1({ maxHp: hp, armor: ar, atk }),
     n,

@@ -427,7 +427,9 @@ async function clickCellAt(x: number, y: number, cols: number, rows: number): Pr
 
 const theme =
   (ARGS.includes('modern') ? '&ui=modern' : '') +
-  (ARGS.includes('reduced') ? '&motion=reduced' : '');
+  (ARGS.includes('reduced') ? '&motion=reduced' : '') +
+  /* `momentum`：打开"每格画势头"的调试层（2026-12-11，战力评价那条线的验证工具） */
+  (ARGS.includes('momentum') ? '&momentum=1' : '');
 const tag =
   (ARGS.includes('modern') ? 'modern' : 'legacy') +
   (MOBILE ? '-m' : '') +
@@ -862,6 +864,44 @@ if (ARGS.includes('angled')) {
     scene.tiles = big.tiles;
     scene.w = big.w;
     scene.h = big.h;
+  }
+  /*
+   * **`momentum` 这一档要先摆一局对峙的兵**（2026-12-11）。
+   *
+   * 默认场景是"双方各一座城 + 一个工人"，没有战斗兵——`fieldMomentum` 找不到
+   * "我方第一个战斗兵"就整张图不画，截出来是空的。
+   * 这里在中间摆两小队（我方 3 个火枪、敌方 3 个民兵），射程 1、隔 2 格，
+   * 让势头场自然形成一个"贴脸吃亏、拉开占优"的形状。
+   */
+  if (ARGS.includes('momentum')) {
+    const { playerView: pv } = await import('../src/core/fog.ts');
+    void pv;
+    const mkUnit = (id: string, type: string, owner: string, x: number, y: number): unknown => ({
+      id, type, owner, x, y, hp: scene.unitTypes[type]?.maxHp ?? 10, moved: false, acted: false, kills: 0,
+    });
+    const mid = Math.floor(scene.w / 2);
+    const midY = Math.floor(scene.h / 2);
+    /*
+     * ⚠️ **兵种射程要够大，才看得见"场"的形状**。
+     * 火枪/民兵射程 1，只压得住贴身那 5 格，截出来是零星几个数——
+     * 那不是 bug，是数据本身的样子。这里临时把射程改成 4（**只改存档里的这份**，
+     * 不动 `config.ts`），才能看出"内圈吃亏、外圈占优"的层次。
+     */
+    const wideRange = (type: string): void => {
+      const def = scene.unitTypes[type];
+      if (def) def.range = 4;
+    };
+    wideRange('musketeer');
+    wideRange('militia');
+    scene.units = [
+      ...scene.units,
+      mkUnit('mom-a1', 'musketeer', 'A', mid - 3, midY),
+      mkUnit('mom-a2', 'musketeer', 'A', mid - 3, midY + 1),
+      mkUnit('mom-a3', 'militia', 'A', mid - 2, midY),
+      mkUnit('mom-b1', 'militia', 'B', mid + 2, midY),
+      mkUnit('mom-b2', 'militia', 'B', mid + 2, midY + 1),
+      mkUnit('mom-b3', 'militia', 'B', mid + 3, midY),
+    ] as never;
   }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);

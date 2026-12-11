@@ -219,7 +219,8 @@ export function momentum(me: Side, foe: Side): number {
  * 自检
  * ────────────────────────────────────────────────────────────── */
 
-if (process.argv[1] && process.argv[1].endsWith('momentum.ts')) {
+/* 只在「直接跑这个文件」时自检。**`process` 在浏览器里不存在**，而 main.ts 会 import 这个文件，所以必须先判存在（smoke-dom 就是这么炸的）。 */
+if (typeof process !== 'undefined' && process.argv[1] && process.argv[1].endsWith('momentum.ts')) {
   const S = (H: number, D: number, A: number, N: number): Side => ({ H, D, A, N });
   const show = (label: string, me: Side, foe: Side): void => {
     const f = oneRound(me, foe, 'me');

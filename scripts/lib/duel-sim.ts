@@ -222,7 +222,8 @@ export function duel(a: Combatant, b: Combatant): -1 | 0 | 1 {
  * 自检
  * ────────────────────────────────────────────────────────────── */
 
-if (process.argv[1] && process.argv[1].endsWith('duel-sim.ts')) {
+/* 只在「直接跑这个文件」时自检。**`process` 在浏览器里不存在**，而 main.ts 会 import 这个文件，所以必须先判存在（smoke-dom 就是这么炸的）。 */
+if (typeof process !== 'undefined' && process.argv[1] && process.argv[1].endsWith('duel-sim.ts')) {
   const mk = (H: number, D: number, A: number, N: number): Combatant => ({ H, D, A, N });
   const show = (label: string, a: Combatant, b: Combatant): void => {
     const f = simulate(a, b, 'a');
