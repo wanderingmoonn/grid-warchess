@@ -44,6 +44,7 @@ import {
   doEvolve,
   isMusouPlayer,
   musouAllowsProduce,
+  musouCityHealPct,
   musouKillReward,
 } from './musou/rules.ts';
 import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
@@ -5347,7 +5348,38 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
   }
 }
 
+/**
+ * 无双模式：站在自己城里的单位，回合开始回一点血（2026-12-11）。
+ *
+ * 放在 `resetUnitsFor` 里，是因为它就是"这一家新回合开始"的唯一入口
+ * （正常交接和认输让位都走它）。另开一个循环会漏掉后者。
+ *
+ * 只治**兵**：建筑和墙不需要回血，城市本身也不是这个接口管的。
+ */
+function musouCityHeal(s: GameState, p: PlayerId): void {
+  const pct = musouCityHealPct(s);
+  if (pct <= 0 || !isMusouPlayer(s, p)) return;
+  for (const u of s.units) {
+    if (u.owner !== p) continue;
+    const def = utype(s, u.type);
+    if (def.category === 'building') continue;
+    /* "在自己城里" = 站在自己没塌的城的格子上（城是 2×2，用距离 0 判） */
+    const home = s.cities.some(
+      (c) => c.owner === p && !c.ruined && boardIdOf(c) === boardIdOf(u) && distToCity(u, c) === 0,
+    );
+    if (!home) continue;
+    const cap = maxHpOf(s, u);
+    if (u.hp >= cap) continue;
+    const heal = Math.max(1, Math.round((cap * pct) / 100));
+    const before = u.hp;
+    u.hp = Math.min(cap, u.hp + heal);
+    if (u.hp > before) pushLog(s, p, `${def.name} 在城中休整，回复 ${u.hp - before} 点生命`);
+  }
+}
+
 function resetUnitsFor(s: GameState, p: PlayerId): void {
+  /* 先回血再重置行动：回血不该消耗任何行动力 */
+  musouCityHeal(s, p);
   for (const u of s.units) {
     if (u.owner === p) {
       u.moved = false;

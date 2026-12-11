@@ -138,6 +138,15 @@ export function doEvolve(state: GameState, unitId: string, toType: string): Acti
   return { ok: true, state };
 }
 
+/** 城里的回血比例（缺省 15%） */
+export function musouCityHealPct(state: GameState): number {
+  const cfg = musouOf(state);
+  if (!cfg) return 0;
+  const pct = cfg.cityHealPct;
+  if (typeof pct === 'number' && Number.isFinite(pct)) return Math.max(0, pct);
+  return 15;
+}
+
 /** 击杀奖励：写死就用写死的，没写按被杀单位造价的 30%（至少 5 金） */
 export function musouKillReward(state: GameState, victim: Unit): number {
   const cfg = musouOf(state);

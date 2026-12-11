@@ -47,6 +47,7 @@ export const myMusouLevel: LevelDef = {
 | `costTable` | 按两个兵种造价差，至少 10 | 键是 `from>to`，例如 `militia>spearman` |
 | `free` | `false` | 进化不要钱（调试 / 纯剧情） |
 | `allowProduce` | `false` | 写成 `true` 就退回普通产兵，只是多了进化 |
+| `cityHealPct` | `15` | 站在自己城里时，**每次轮到你回合开始**回复最大生命的百分比；写 0 关掉 |
 
 ## 三条约束落在哪
 
@@ -55,6 +56,7 @@ export const myMusouLevel: LevelDef = {
 | 不能生产 | `rules.ts` 的 `produceAt` | 引擎唯一的产兵入口；挡界面的话 AI 和快捷键照样能造 |
 | 击杀给钱 | `rules.ts` 的 `fireKilled` | 唯一同时知道"凶手"和"死者"的地方 |
 | 进化换兵种 | `core/unit-transform.ts` | 和孵化、晋升共用一份，血量按比例带过去 |
+| 城里回血 | `rules.ts` 的 `resetUnitsFor` | "这一家新回合开始"的唯一入口（正常交接和认输让位都走它） |
 
 进化**不占行动**（不写 `moved` / `acted`）：它是"花钱变强"，
 和升级城市同一类；代价由金币承担。
@@ -78,6 +80,15 @@ node --experimental-strip-types scripts/build-musou-chains.ts
 3. **敌人的钱要断**：敌方 AI 仍然能产兵/升级，关卡给自己留好节奏（`noUpgrade`、`gold` 都能用）。
 4. **敌我兵种要能对上进化链**：玩家开局兵种必须在 `chains.ts` 里有出边（民兵、弓手、斥候、骑士、戈兵、长枪、火枪……都在）。
 5. **AI 不会进化**：无双模式的"进化"只对玩家席位开放（`isMusouPlayer`）。敌人靠关卡自己的 `deploy` 和事件刷兵。
+
+## 回血的口径
+
+- **回合开始**结算，不是"进门就回"：进门就回等于白送一个瞬发血包，
+  玩家会拿"回城→再出门"刷治疗。
+- 站在**自己那座没塌的城的格子上**才算（城是 2×2，判距离 0）。
+- 按**最大生命**的百分比（缺省 15%），所以兵进化之后治疗量自动跟着涨——
+  和进化的"血量按比例带过去"是同一套口径。
+- 只有兵吃这条，建筑不回血。
 
 ## 还没做的
 

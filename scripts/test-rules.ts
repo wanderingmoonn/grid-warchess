@@ -20872,7 +20872,7 @@ test('无双模式：不能产兵、杀人给钱、花钱沿进化链升级', ()
     setup: { startEra: 2 },
     musou: {},
     deploy: {
-      A: [{ type: 'militia', x: 2, y: 5 }],
+      A: [{ type: 'militia', x: 2, y: 5 }, { type: 'archer', x: 4, y: 5 }],
       B: [{ type: 'militia', x: 6, y: 5 }],
     },
   };
@@ -20930,6 +20930,37 @@ test('无双模式：不能产兵、杀人给钱、花钱沿进化链升级', ()
     gold0 + musouKillReward(s2, foe),
     '击杀奖励按被杀手造价折算',
   );
+
+  // ⑤ 站在自己城里的兵，回合开始回 15% 血
+  const heal = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 102);
+  const home = heal.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  const away = heal.units.find((u) => u.owner === 'A' && u.type === 'archer')!;
+  const ownCity = heal.cities.find((c) => c.owner === 'A')!;
+  /* 一个挪到城里、一个留在城外，都压成一血 */
+  home.x = ownCity.x;
+  home.y = ownCity.y;
+  home.hp = 1;
+  away.hp = 1;
+  const maxHome = maxHpOf(heal, home);
+  const expectHeal = Math.max(1, Math.round(maxHome * 0.15));
+  /* 走一圈回到 A：A 结束 → B 结束 → A 的新回合开始 */
+  const t1 = applyAction(heal, { type: 'END_TURN' });
+  assert.ok(t1.ok, 'A 结束回合');
+  const t2 = applyAction(t1.state, { type: 'END_TURN' });
+  assert.ok(t2.ok, 'B 结束回合');
+  const healedHome = t2.state.units.find((u) => u.id === home.id)!;
+  const healedAway = t2.state.units.find((u) => u.id === away.id)!;
+  assert.equal(healedHome.hp, 1 + expectHeal, `城里每回合回 ${expectHeal} 点（15%）`);
+  assert.equal(healedAway.hp, 1, '城外的兵不回血');
+
+  // ⑥ 回血不会超过上限
+  const capped = structuredClone(t2.state);
+  const c2 = capped.units.find((u) => u.id === home.id)!;
+  c2.hp = maxHpOf(capped, c2) - 1;
+  const t3 = applyAction(capped, { type: 'END_TURN' });
+  const t4 = applyAction(t3.state, { type: 'END_TURN' });
+  const cappedUnit = t4.state.units.find((u) => u.id === home.id)!;
+  assert.equal(cappedUnit.hp, maxHpOf(t4.state, cappedUnit), '回血要夹在上限内');
 
   // ⑤ 普通关卡不触发
   const plain = createMatch({ ...DEFAULT_CONFIG }, 101);
