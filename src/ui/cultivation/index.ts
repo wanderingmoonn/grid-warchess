@@ -1,0 +1,75 @@
+/**
+ * 修真扩展的兵种美术登记表。
+ *
+ * 走的是 `registerAngledUnitArt`（运行时可注册），**不塞进核心的
+ * `BUILTIN_UNIT_SPECS`**——核心不该认识修真扩展的兵种 id。
+ *
+ * 谁调用：`main.ts` 启动时 import 一次本文件即可（模块加载时自注册）。
+ * 这个模式和 `src/prototypes/militia-styles-art.ts` 一致。
+ *
+ * 尺寸口径（`ringRx / ringRy / hitTop`）照铁器时代的步兵：
+ *   单人步兵 10.2 / 4.4 / 24 ~ 26
+ * 修士比普通步兵高一档（有发髻），给 hitTop 27。
+ */
+import type { AngledUnitPainter } from '../angled-units.ts';
+import { registerAngledUnitArt } from '../angled-units.ts';
+import {
+  paintQiCultivator, paintSwordCultivator, paintFistCultivator,
+  paintBloodCultivator, paintSoulCultivator,
+} from './cultivators.ts';
+
+interface Spec {
+  paint: AngledUnitPainter;
+  ringRx: number;
+  ringRy: number;
+  hitTop: number;
+  barY?: number;
+}
+
+/**
+ * 兵种 id → 画法。
+ *
+ * id 必须和 `src/core/cultivation/identity.ts` 的 `UNIT_IDS` 完全一致
+ * （那边是唯一来源，这里只是美术侧的对照表）。
+ */
+const CULTIVATOR_SPECS: Readonly<Record<string, Spec>> = {
+  'qi-cultivator': { paint: paintQiCultivator as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 27 },
+  'sword-cultivator': { paint: paintSwordCultivator as unknown as AngledUnitPainter, ringRx: 10.4, ringRy: 4.5, hitTop: 28 },
+  'body-cultivator': { paint: paintFistCultivator as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
+  'blood-cultivator': { paint: paintBloodCultivator as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 27 },
+  'soul-cultivator': { paint: paintSoulCultivator as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 27 },
+};
+
+let registered = false;
+
+/**
+ * 注册全部修士美术。重复调用是安全的（`registerAngledUnitArt` 覆盖写）。
+ */
+export function registerCultivationArt(): void {
+  if (registered) return;
+  registered = true;
+  for (const [id, spec] of Object.entries(CULTIVATOR_SPECS)) {
+    registerAngledUnitArt(id, (ctx, opts) => {
+      const paint = spec.paint as unknown as (
+        c: CanvasRenderingContext2D, o: typeof opts,
+      ) => void;
+      paint(ctx, opts);
+      // 命中框：给一个盖住身体的四边形即可（战棋靠格心判定，不靠精确轮廓）
+      const w = spec.ringRx * 0.55;
+      return [[-w, -spec.hitTop], [w, -spec.hitTop], [w, 0], [-w, 0]];
+    });
+  }
+}
+
+/** 这个 id 有没有修真美术。给调试/预览页用。 */
+export function hasCultivationArt(id: string): boolean {
+  return Object.hasOwn(CULTIVATOR_SPECS, id);
+}
+
+/*
+ * 这里**故意不在模块末尾自动调用 `registerCultivationArt()`**。
+ *
+ * 靠副作用注册看起来很省事，但打包器会把"只被 import、导出一个都没用到"的
+ * 模块当成没有可观察副作用而整段删掉（2026-12-11 栽过：构建通过、类型通过、
+ * 运行时一个修士都不画）。所以由 `src/ui/board.ts` 显式调用。
+ */

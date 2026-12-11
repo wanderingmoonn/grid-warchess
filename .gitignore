@@ -70,3 +70,4 @@ _publish.zip
 server/data/
 # 长局回放（本地产物，别提交）
 replays/
+*.miora

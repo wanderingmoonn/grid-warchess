@@ -55,6 +55,20 @@ export interface AngledUnitPaintOpts {
   offlineModules?: ReadonlySet<string>;
   /** 占格边长（默认 1，「塔」等重型平台为 2） */
   footprint?: number;
+  /**
+   * 这个单位的原始对象，**核心不读、不解释、只透传**。
+   *
+   * 用途：扩展自己的画笔要读扩展自己的数据（修真读 `custom.rank` 境界、
+   * 黑暗动乱读它的族系标记）。核心不必认识这些字段——所以这里给的是
+   * `unknown` 而不是展开成一堆具名字段。
+   *
+   * 为什么不加 `rank?: number`：`types.ts` 的约定写明「只有一个扩展会填的
+   * 字段不该在核心类型里开成具名」。装机甲那次就是反例（`Unit.modules`
+   * 现在明晃晃躺在核心类型里）。以后再加扩展也不用改这里。
+   *
+   * 画笔侧用法：`const u = opts.unit as MyExtensionUnit | undefined`。
+   */
+  unit?: unknown;
 }
 
 export interface TeamClothPalette {
@@ -168,6 +182,22 @@ export function registerAngledUnitArt(typeId: string, painter: AngledUnitPainter
 
 export function hasAngledUnitArt(typeId: string): boolean {
   return SUPPORTED_UNIT_ART.has(typeId) || Object.hasOwn(BUILTIN_UNIT_SPECS, typeId) || customPainters.has(typeId);
+}
+
+/*
+ * 调试钩子：地址栏加 `?artdebug=1`，然后控制台 `__artProbe()`
+ * 会列出「已注册但没画出来的兵种」和「棋盘上有、却没有美术的兵种」。
+ *
+ * 存在的理由：2026-12-11 接修真美术时，兵在存档里、画布也正常，
+ * 但一个都画不出来——分辨不出是"没注册"还是"注册了但渲染跳过"。
+ * 这个钩子把那种情况一眼分开。
+ */
+if (typeof window !== 'undefined' && new URLSearchParams(location.search).has('artdebug')) {
+  (window as unknown as { __artProbe: () => unknown }).__artProbe = () => ({
+    builtin: Object.keys(BUILTIN_UNIT_SPECS).length,
+    custom: [...customPainters.keys()],
+    has: (id: string) => hasAngledUnitArt(id),
+  });
 }
 
 function poly(

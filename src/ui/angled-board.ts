@@ -4030,6 +4030,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         modules: unit.modules,
         offlineModules: unit.modules?.length ? offlineModules(state, unit) : undefined,
         footprint: def.footprint,
+        // 扩展画笔要读自己的数据（修真读境界），核心不解释——只把对象递过去
+        unit,
       });
       if (trackHit) faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly });
       return;

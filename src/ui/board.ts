@@ -263,7 +263,20 @@ export function renderActiveBoard(
   if (!canvasUnavailable && !unsupportedBoards.has(board) &&
       typeof board.ownerDocument.defaultView?.CanvasRenderingContext2D === 'function') {
     if (!angledFactory) {
-      angledLoad ??= import('./angled-board.ts').then((mod) => {
+      angledLoad ??= import('./angled-board.ts').then(async (mod) => {
+        /*
+         * 扩展自己的兵种美术在这里注册（`registerAngledUnitArt` 是运行时的表，
+         * 核心的 BUILTIN_UNIT_SPECS 不认识扩展兵种）。
+         *
+         * ⚠️ **必须显式调用 `registerCultivationArt()`，不能只 import 模块靠副作用。**
+         * 只 `await import(...)` 而不碰任何导出，打包器会把这个模块判成
+         * "没有可观察的副作用"整段删掉——构建能过、类型能过、运行时一个修士都不画。
+         * （2026-12-11 在这上面白跑了三轮截图。）
+         *
+         * 放在棋盘加载之后、和棋盘同一批懒加载：没开修真包的对局不需要这几十 KB。
+         */
+        const { registerCultivationArt } = await import('./cultivation/index.ts');
+        registerCultivationArt();
         angledFactory = mod.createAngledBoard;
       }).catch((error) => {
         canvasUnavailable = true;

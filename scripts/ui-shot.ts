@@ -903,6 +903,52 @@ if (ARGS.includes('angled')) {
       mkUnit('mom-b3', 'militia', 'B', mid + 3, midY),
     ] as never;
   }
+  /*
+   * `cultivation` 这一档：把五种修士放进真实棋盘（2026-12-11）。
+   *
+   * 为什么必须实机拍：修士美术初版在平面预览页里看着还行，放到斜俯视棋盘上
+   * 才发现比例和朝向都不对——预览页是 2D 平面，游戏是 3D 斜俯视，
+   * **只靠平面预览判断体态是不可靠的**。这一档专门给美术用。
+   *
+   * 五个人排两排：前排凡胎（0 级），后排登仙（8 级），一眼看出境界差异。
+   */
+  if (ARGS.includes('cultivation')) {
+    const { createMatch: makeCult } = await import('../src/core/setup.ts');
+    const cult = makeCult({ ...DEFAULT_CONFIG, expansionIds: ['cultivation'] }, 20261211);
+    cult.fog = false;
+    cult.current = 'A';
+    scene.units = cult.units;
+    scene.cities = cult.cities;
+    scene.tiles = cult.tiles;
+    scene.w = cult.w;
+    scene.h = cult.h;
+    scene.unitTypes = cult.unitTypes;
+    const add = (id: string, type: string, x: number, y: number, rank: number): unknown => ({
+      id, type, owner: 'A', x, y,
+      hp: scene.unitTypes[type]?.maxHp ?? 20,
+      moved: false, acted: false, kills: 0,
+      custom: { rank, exp: 0 },
+    });
+    const ids = ['qi-cultivator', 'sword-cultivator', 'body-cultivator', 'blood-cultivator', 'soul-cultivator'];
+    /*
+     * ⚠️ 坐标**绝不能放在图的最下两行**（y=10/11）。
+     * 斜俯视的画布是从上往下压扁的，最下两行正好落在视野边缘、被裁掉——
+     * 数据在、`drawUnit` 也被调用了，但屏幕上就是没有。
+     * （2026-12-11 在这上面白查了三轮：先怀疑注册、再怀疑存档，最后是坐标。）
+     *
+     * 这里用地图正中的空地：4~9 行、5~9 列（12×12 图，中间那块是 plain）。
+     */
+    const baseX = 5, baseY = 4;
+    scene.units = [
+      ...scene.units,
+      // 前排：凡胎 0 级
+      ...ids.map((t, i) => add(`cult-0-${i}`, t, baseX + i, baseY, 0)),
+      // 后排：登仙 8 级
+      ...ids.map((t, i) => add(`cult-8-${i}`, t, baseX + i, baseY + 1, 8)),
+    ] as never;
+    // 拍完要能数：这 10 个人必须都在
+    console.log('[cultivation] 摆了', ids.length * 2, '个修士 @', baseX, baseY, '/', baseX, baseY + 1);
+  }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);
   await goto(BASE + '?loadSave=1&view=angled' + theme);
