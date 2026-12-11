@@ -40,6 +40,7 @@ import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
 import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
 import { transformUnitType } from './unit-transform.ts';
+import { baseUnitType } from './unit-variant.ts';
 import {
   doEvolve,
   isMusouPlayer,
@@ -4273,7 +4274,9 @@ function creditKill(s: GameState, killer: Unit): void {
   killer.kills = (killer.kills ?? 0) + 1;
   const tally = (s.killTally ??= {});
   const side = (tally[killer.owner] ??= {});
-  side[killer.type] = (side[killer.type] ?? 0) + 1;
+  /* 按**原始兵种**记：装备/肉鸽/困难要求生成的变体不该各记一笔 */
+  const killerType = baseUnitType(killer.type);
+  side[killerType] = (side[killerType] ?? 0) + 1;
   /* 击杀发生的行动序号：困难要求「流血漂橹」按窗口判连杀 */
   const turns = (s.killTurns ??= {});
   (turns[killer.owner] ??= []).push(s.turn);
@@ -4322,7 +4325,8 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
     /* 按兵种也记一笔：困难要求「前呼后拥」要问"臼炮死没死过" */
     const byType = (s.lossByType ??= {});
     const side = (byType[victim.owner] ??= {});
-    side[victim.type] = (side[victim.type] ?? 0) + 1;
+    const victimType = baseUnitType(victim.type);
+    side[victimType] = (side[victimType] ?? 0) + 1;
   }
   /*
    * 战报给谁看：有凶手就写给凶手那边；没有凶手（毒死、烧死、坐化、
@@ -4494,7 +4498,7 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     const arrived = s.units.some(
       (u) =>
         u.owner === goal.seat &&
-        (!goal.unitType || u.type === goal.unitType) &&
+        (!goal.unitType || baseUnitType(u.type) === goal.unitType) &&
         u.x >= goal.zone.x0 &&
         u.x <= goal.zone.x1 &&
         u.y >= goal.zone.y0 &&
@@ -4627,7 +4631,7 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
    */
   if (goal.unitType && !s.unitTypes[goal.unitType]) return null;
   const stillThere = s.units.some(
-    (u) => u.owner === goal.loser && (!goal.unitType || u.type === goal.unitType),
+    (u) => u.owner === goal.loser && (!goal.unitType || baseUnitType(u.type) === goal.unitType),
   );
   return stillThere ? null : goal.winner;
 }
@@ -5727,7 +5731,9 @@ function eventMatches(
 
   /* 局势：这一方场上已经一个这种兵都不剩（"最后一个人倒下"用它） */
   if (when.kind === 'noUnits') {
-    return !cur.units.some((u) => u.owner === when.owner && u.type === when.type && u.hp > 0);
+    return !cur.units.some(
+      (u) => u.owner === when.owner && baseUnitType(u.type) === when.type && u.hp > 0,
+    );
   }
   /* 困难要求是否勾选：普通对局没有 `levelChallenges`，恒为 false */
   if (when.kind === 'challenge') {
@@ -5745,7 +5751,9 @@ function eventMatches(
   }
   if (when.kind === 'unitDied') {
     return died.some(
-      (u) => (!when.owner || u.owner === when.owner) && (!when.type || u.type === when.type),
+      (u) =>
+        (!when.owner || u.owner === when.owner) &&
+        (!when.type || baseUnitType(u.type) === when.type),
     );
   }
   /*

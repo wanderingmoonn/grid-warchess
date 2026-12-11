@@ -406,7 +406,7 @@ import { canSeeTile } from '../src/core/rules.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { levelById } from '../src/core/level.ts';
-import { unitStatVariant } from '../src/core/unit-variant.ts';
+import { baseUnitType, unitStatVariant } from '../src/core/unit-variant.ts';
 import { challengePlayerUnitCap, evaluateChallenges } from '../src/core/level-challenges.ts';
 import { evolutionsFrom, isMusou, musouKillReward } from '../src/core/musou/rules.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
@@ -20670,6 +20670,34 @@ test('兵种变体只有一份实现：lv / rg / #g 三种 id 各守原格式', 
   const gear = registerGearVariant(types, 'militia', ['sword']);
   assert.equal(gear, 'militia#g:sword', '装备的派生 id 必须原样');
   assert.ok(types[gear]!.name.includes('剑'), '名字要带上装备，面板才看得出来');
+});
+
+test('变体兵种不能让斩首目标"开局就赢"（百步穿杨踩过的坑）', () => {
+  /*
+   * 2026-12-11 用户报：勾上「百步穿杨」进关直接结算胜利。
+   *
+   * 根因：困难要求把敌方弓手换成了变体 id（`lv:archer@1@1@…`），
+   * 而斩首目标按 `u.type === 'archer'` 找敌人——场上一个也匹配不上，
+   * 于是"敌方弓手已经全灭"成立，第一手就判赢。
+   *
+   * 修法：凡是要和作者写的兵种 id 比对的地方，先 `baseUnitType()` 剥回原兵种。
+   */
+  const level = levelById('level:main-ch2-recon')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['recon-eye'] }, 33);
+
+  const foeArchers = s.units.filter((u) => u.owner === 'B' && u.type.startsWith('lv:archer'));
+  assert.equal(foeArchers.length, 2, '敌方弓手都是变体');
+  assert.equal(baseUnitType(foeArchers[0]!.type), 'archer', '剥壳之后还是弓手');
+
+  const r = applyAction(s, { type: 'END_TURN' });
+  assert.ok(r.ok, '结束回合应该成功');
+  assert.equal(r.state.winner ?? null, null, '第一手不该判赢');
+
+  /* 把两个弓手真的拿掉，这时候才该赢 */
+  const cleared = structuredClone(r.state);
+  cleared.units = cleared.units.filter((u) => !(u.owner === 'B' && u.type.startsWith('lv:archer')));
+  const r2 = applyAction(cleared, { type: 'END_TURN' });
+  assert.equal(r2.ok ? r2.state.winner : 'x', 'A', '弓手全灭才判赢');
 });
 
 test('困难要求「百步穿杨」：敌方弓手 +1、射程与视野各 +1（且不污染别的对局）', () => {
