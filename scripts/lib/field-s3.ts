@@ -263,11 +263,11 @@ export function fieldOf(s: GameState, me: PlayerId): FieldResult {
 
     for (const shooter of mine) {
       const def = utype(sd, shooter.type);
+      /* ⚠️ S1 第 3 版起 `burst` 不在矢量里了（用户 15:44），它在外面单独乘 */
       powers.set(shooter.id, powerS1({
         maxHp: def.maxHp ?? 1,
         armor: def.armor ?? 0,
         atk: def.atk ?? 0,
-        burst: def.burst,
       }));
       const n = Math.max(1, def.burst ?? 1);
 
