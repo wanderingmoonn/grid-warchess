@@ -67,7 +67,25 @@ interface GShape {
   note: string;
   /** 两个都有限时，我这边分多少 */
   share: (t1: number, t2: number) => number;
+  /**
+   * **回合数怎么取整**（2026-12-11 16:18 用户："毕竟需要 9.1 回合就是需要 10 回合"）。
+   *
+   * `none` = 不取（原来那样，用小数）
+   * `ceil` = 向上取整（"数到几才能结束"）
+   * `floor` / `round` = 对照
+   */
+  round?: 'none' | 'ceil' | 'floor' | 'round';
 }
+
+const ROUND = (t: number, mode: GShape['round']): number => {
+  if (!Number.isFinite(t)) return t;
+  switch (mode) {
+    case 'ceil': return Math.ceil(t);
+    case 'floor': return Math.floor(t);
+    case 'round': return Math.round(t);
+    default: return t;
+  }
+};
 
 const SHAPES: GShape[] = [
   {
@@ -226,6 +244,97 @@ const SHAPES: GShape[] = [
     share: (t1, t2) =>
       1 / (1 + Math.exp((-2 * (t2 - t1)) / Math.max(1e-9, Math.sqrt(t1 * t2)))),
   },
+  /* ── 取整系列（用户 16:18）：把"9.1 回合"变成"10 回合" ── */
+  {
+    name: 'ceil-ratio',
+    note: '向上取整 + 原来的比值 g',
+    round: 'ceil',
+    share: (t1, t2) => t2 / (t1 + t2),
+  },
+  {
+    name: 'ceil-rel-k2',
+    note: '向上取整 + rel-k2（上一轮最好的那个形状）',
+    round: 'ceil',
+    share: (t1, t2) => {
+      const d = (t2 - t1) / (t1 + t2);
+      return 1 / (1 + Math.exp(-2 * Math.sqrt(Math.abs(d)) * Math.sign(d)));
+    },
+  },
+  {
+    name: 'ceil-ratio-k8',
+    note: '向上取整 + 陡一点的比值（k=8 的 log 版）',
+    round: 'ceil',
+    share: (t1, t2) => {
+      const r = Math.log(Math.max(1e-9, t2) / Math.max(1e-9, t1));
+      return 1 / (1 + Math.exp(-8 * r));
+    },
+  },
+  {
+    name: 'ceil-hard',
+    note: '向上取整 + 硬判（数完回合谁小谁全拿）',
+    round: 'ceil',
+    share: (t1, t2) => (t2 > t1 ? 1 : t2 < t1 ? 0 : 0.5),
+  },
+  {
+    name: 'floor-ratio',
+    note: '向下取整（对照，多数情况会错）',
+    round: 'floor',
+    share: (t1, t2) => t2 / (t1 + t2),
+  },
+  {
+    name: 'round-ratio',
+    note: '四舍五入（对照）',
+    round: 'round',
+    share: (t1, t2) => t2 / (t1 + t2),
+  },
+  {
+    name: 'ceil-floor-k8',
+    note: '向下取整 + 较陡（log k=8）',
+    round: 'floor',
+    share: (t1, t2) => {
+      const r = Math.log(Math.max(1e-9, t2) / Math.max(1e-9, t1));
+      return 1 / (1 + Math.exp(-8 * r));
+    },
+  },
+  {
+    name: 'ceil-floor-rel-k2',
+    note: '向下取整 + rel-k2',
+    round: 'floor',
+    share: (t1, t2) => {
+      const d = (t2 - t1) / (t1 + t2);
+      return 1 / (1 + Math.exp(-2 * Math.sqrt(Math.abs(d)) * Math.sign(d)));
+    },
+  },
+  {
+    name: 'ceil-floor-k16',
+    note: '向下取整 + 很陡（log k=16）',
+    round: 'floor',
+    share: (t1, t2) => {
+      const r = Math.log(Math.max(1e-9, t2) / Math.max(1e-9, t1));
+      return 1 / (1 + Math.exp(-16 * r));
+    },
+  },
+  {
+    name: 'floor-max1',
+    note: '向下取整但最少 1（避免 0.x 回合被取成 0）',
+    round: 'floor',
+    share: (t1, t2) => {
+      const a = Math.max(1, t1);
+      const b = Math.max(1, t2);
+      return b / (a + b);
+    },
+  },
+  {
+    name: 'ceil-max1',
+    note: '向上取整但最少 1',
+    round: 'ceil',
+    share: (t1, t2) => {
+      const a = Math.max(1, t1);
+      const b = Math.max(1, t2);
+      return b / (a + b);
+    },
+  },
+  /* ⚠️ 下面几条「floor 类」的 88% 一致率是假象，见文件末尾的诊断 ── */
   {
     name: 'hard',
     note: '硬判：t2 > t1 就是 1，否则 0（极端对照，看上限在哪）',
@@ -247,7 +356,10 @@ function momentum(shape: GShape, me: PowerS1, myN: number, foe: PowerS1, foeN: n
 
   const i1 = !Number.isFinite(t1);
   const i2 = !Number.isFinite(t2);
-  const g = i1 && i2 ? 0.5 : i1 ? 0 : i2 ? 1 : shape.share(t1, t2);
+  /* 取整发生在"进 g 之前"——引擎里是先数到第几回合才结束，再比谁小 */
+  const r1 = ROUND(t1, shape.round);
+  const r2 = ROUND(t2, shape.round);
+  const g = i1 && i2 ? 0.5 : i1 ? 0 : i2 ? 1 : shape.share(r1, r2);
   return myPierce * g - itsPierce * (1 - g);
 }
 
@@ -336,7 +448,20 @@ for (const s of SHAPES) console.log(`  ${s.name.padEnd(14)} ${s.note}`);
  * 诊断：`rel-k2` 下的 10 个失败环，到底断在哪一类
  * ────────────────────────────────────────────────────────────── */
 
-const diag = SHAPES.find((s) => s.name === 'rel-k2')!;
+/*
+ * ⚠️ **先看这条**：`floor-*` 的"一致率 88%"是假象。
+ *
+ * 引擎判平 779 格，其中大量是"双方都 ≤1 回合，谁先手谁赢"。
+ * 向下取整把它们全压成 1 回合（判平），**正好和引擎的"平"对上**，
+ * 所以一致率虚高。但代价是**换 20 个环**（21/34 vs 24/34）——
+ * 这是典型的"指标好看、实际更差"。
+ *
+ * 结论：**取整方向不该由一致率定**，要看"引擎说平的那批"到底该不该判平。
+ * 那需要"谁先手"的信息，而那是 S3 的事（位置），不是 S1。
+ */
+
+const diagName = process.argv.includes('--diag') ? process.argv[process.argv.indexOf('--diag') + 1] ?? 'rel-k2' : 'rel-k2';
+const diag = SHAPES.find((s) => s.name === diagName)!;
 const failHurt = HURT_X10.filter(
   (r) =>
     !(
@@ -345,7 +470,7 @@ const failHurt = HURT_X10.filter(
       winner(diag, PW10[r[2]]!, BN[r[2]]!, PW10[r[0]]!, BN[r[0]]!) === 1
     ),
 );
-console.log(`\nrel-k2 下失败的 ${failHurt.length} 个环（每条边都"三方都打得动"）：`);
+console.log(`\n${diagName} 下失败的 ${failHurt.length} 个环（每条边都"三方都打得动"）：`);
 const kinds = new Map<string, number>();
 for (const r of failHurt) {
   const sh = (x: number): string => `${STD_UNITS[x]!.hp}-${STD_UNITS[x]!.armor}-${STD_UNITS[x]!.atk}-${STD_UNITS[x]!.burst}`;
