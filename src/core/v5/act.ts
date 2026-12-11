@@ -41,7 +41,8 @@ import { citiesOf, unitYield } from '../rules.ts';
 import { cityWorth, clashTurns, goldPerTurnOf } from './value.ts';
 import { buildWorld } from './world.ts';
 import { boardOf, EARTH } from '../board.ts';
-import { GOLD_FOR_IDLE, GOLD_PER_SIEGE_SEAT } from './values.ts';
+import { GOLD_FOR_IDLE, GOLD_PER_SIEGE_SEAT, GOLD_PER_FINISH, KILL_TOPS_ALL } from './values.ts';
+import { tradeBonus, killsTarget } from './trade.ts';
 
 /** 这一步做了什么（进日志，出问题第一眼看这个） */
 export interface StepLog {
@@ -204,12 +205,45 @@ function scoreOf(
      */
     const dGrowth = killed ? -growthContribution(s, cand.target) : 0;
 
-    const score = dArmyFinal + dGrowth * clash;
+    /*
+     * **残血优先** = "这一下打掉它多少比例的剩余血" × 一个身价尺度。
+     *
+     * 为什么用比例不用绝对值：一样是 16 伤，打 20 血的兵它是"去掉八成"，
+     * 打 40 血的兵只是"去掉四成"——前者的收人概率高得多。
+     * 为什么乘 `tgtDef.cost`：比例本身是 0~1 的数，乘上身价才和其它项同一个单位（金）。
+     */
+    /* `killsTarget` 只用于确认"这一下真能收掉"时给满额（和 `killed` 同一处判定，避免两套口径打架） */
+    const hitRatio =
+      (killsTarget(s, u, cand.target) ? 1 : Math.min(atk.toDefender, cand.target.hp) / Math.max(1, cand.target.hp));
+    const finishBonus = hitRatio * (tgtDef.cost ?? 0) * GOLD_PER_FINISH;
+    const trade = tradeBonus(s, u, cand.target);
+    /*
+     * ════ **能收掉就压倒一切**（2026-12-11 21:48，治 `X-1-01`/`X-1-02`）════
+     *
+     * 两条弯路都试过了：单加"残血优先"（`GOLD_PER_FINISH`）能让人**先打**残血的，
+     * 但压不住"两个人各打各的"——因为那两个残血目标的分数**本来就差不多**，
+     * 谁先去打谁，是撞格先到先得（`claimed`）决定的。
+     *
+     * 原来"打死"和"打伤"只差一个 `dGrowth`（尸体的产出），对大多数兵是 0，
+     * 所以"打得死"和"打不死"的分数几乎一样。但这两件事在**能不能收人**上是天壤之别：
+     * 收掉一个，对方下一回合就少一个人开火。这个差**不是可数的金币**，是结构差。
+     *
+     * 所以：**这一下真能收掉 → 分数直接加一个固定的大数**（不是乘、不是权重），
+     * 让它必然盖过任何"打伤"。`KILL_TOPS_ALL`。
+     *
+     * ⚠️ 这不是"没优势就不打"，也不是把"集火"写死：它只说"能收人，就先收"。
+     * 收不了的情况下，"打谁"仍然由残血优先 + 势头 + 账面净值一起说。
+     */
+    const canKill = killsTarget(s, u, cand.target);
+    const score = dArmyFinal + dGrowth * clash + trade + finishBonus + (canKill ? KILL_TOPS_ALL : 0);
     return {
       score,
       why: `打 ${cand.target.type}：${killed ? '打死' : `${atk.toDefender} 伤`} 赚 ${gain.toFixed(0)} 金` +
         `，自己挨 ${atk.toAttacker.toFixed(0)} 伤 亏 ${loss.toFixed(0)} 金` +
-        (killed ? `，它的产出 ${Math.abs(dGrowth).toFixed(0)} 金/手 × 交火 ${clash} 手` : ''),
+        (killed ? `，它的产出 ${Math.abs(dGrowth).toFixed(0)} 金/手 × 交火 ${clash} 手` : '') +
+        `，残血优先 ${finishBonus >= 0 ? '+' : ''}${finishBonus.toFixed(1)} 金` +
+        `，这一回合换得${trade >= 0 ? '划算' : '吃亏'} ${trade >= 0 ? '+' : ''}${trade.toFixed(1)} 金` +
+        (canKill ? `，**这一下能收掉** +${KILL_TOPS_ALL}` : ''),
     };
   }
 
@@ -454,7 +488,83 @@ export function act({ s, me, lines }: ActInput): ActResult {
     logs.push(r.log);
   }
 
+  /*
+   * ════ **接力：这两个人一起打死，才算打死**（2026-12-11 21:48）════
+   *
+   * 用户 21:48 的硬约束是"**不能因为没有优势就不打**"，另一层意思是
+   * "**不能因为一个人打不死就不打**"。`X-1-01` 那道题的答案就是这个：
+   * 两个弩兵各 16 伤，一个残血兵 30 血——**单看谁都不够，合起来才够**。
+   *
+   * ── 为什么放到循环**之后**做，而不是在打分里 ──────────────────
+   *
+   * 打分是**一个人一个人**算的，看不到"别人这一手已经打了它"。要塞进打分，
+   * 就得让每个兵知道别人打哪儿——那是把"多目标取舍"搬进处置层，
+   * 而用户 15:44 明确说过**那是 AI 的事，不是尺子的事**。
+   *
+   * 所以这一层只做一件事：**几个攻击动作指着同一个目标、伤害加起来够它死 →
+   * 让他们都打它。** 不改任何人的分数，只改目标。
+   *
+   * ⚠️ 只在"合起来能收掉"时触发；收不掉就各打各的（用户那条约束）。
+   */
+  for (const [unitId, targetId] of focusFireTargets(s, actions)) {
+    const i = actions.findIndex((a) => a.type === 'ATTACK' && a.unitId === unitId);
+    if (i < 0) continue;
+    const a = actions[i]!;
+    if (a.type === 'ATTACK' && a.targetId !== targetId) actions[i] = { ...a, targetId };
+  }
+
   return { actions, logs };
+}
+
+/**
+ * **谁该跟谁一起打同一个目标**（`unitId → targetId`）。
+ *
+ * 这个函数的全部判据只有一条：**几个人这一手打的血加起来 ≥ 目标的血**。
+ * 没有任何权重、没有任何"该不该集火"的风格选择——那是 `PLAN-V5` 里
+ * 留给 AI 的部分，不是尺子的部分。
+ *
+ * 返回空 Map = 这一手没有"合起来才够"的目标，照各打各的。
+ *
+ * ── 一个要注意的地方 ─────────────────────────────────────────
+ *
+ * `X-1-01`/`X-1-02` 里两个人**够不着同一个目标**（一个射程 3 只够到 20 血那个，
+ * 另一个只够到 30 血那个）。这种情况**合不起来**，这里什么也不做——
+ * 那不是这一层能解决的问题，属于"换位置"（走位）。
+ * 真要收人，得先有人走一格；那是打分和 `claimed` 的事。
+ */
+function focusFireTargets(s: GameState, actions: readonly Action[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const atks = actions.filter(
+    (a): a is Extract<Action, { type: 'ATTACK' }> => a.type === 'ATTACK' && !!a.targetId,
+  );
+  if (atks.length < 2) return out;
+
+  /* 按目标分组，看每个目标身上压着几发、一共能打掉多少 */
+  const byTarget = new Map<string, Extract<Action, { type: 'ATTACK' }>[]>();
+  for (const a of atks) {
+    const list = byTarget.get(a.targetId) ?? [];
+    list.push(a);
+    byTarget.set(a.targetId, list);
+  }
+
+  for (const [targetId, list] of byTarget) {
+    if (list.length < 2) continue;
+    const target = s.units.find((u) => u.id === targetId);
+    if (!target) continue;
+    /* 一个人打一发：用引擎的预览算（减甲/破甲全在，不会和真实结算分叉） */
+    let total = 0;
+    const shooters: string[] = [];
+    for (const a of list) {
+      const u = s.units.find((x) => x.id === a.unitId);
+      if (!u) continue;
+      total += previewAttack(s, u, target).toDefender;
+      shooters.push(u.id);
+      if (total >= target.hp) break;
+    }
+    if (total < target.hp) continue; /* 合起来也打不死 → 不管 */
+    for (const id of shooters) out.set(id, targetId);
+  }
+  return out;
 }
 
 /* ══════════════════════════════════════════════════════════════
