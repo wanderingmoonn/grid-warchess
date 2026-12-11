@@ -170,6 +170,7 @@ import {
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
+import { fieldMomentum, sideOf } from '../scripts/lib/field-momentum.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
 import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
@@ -518,6 +519,17 @@ let hasRealSave = bootSave !== null;
  * 只在显式带参数时生效，线上行为不变。
  */
 const forceLoadSave = new URLSearchParams(location.search).get('loadSave') === '1';
+
+/**
+ * **调试模式：每格画出"势头"**（2026-12-11，战力评价那条线的验证工具）。
+ *
+ * 开关：地址栏带 `?momentum=1`。**默认关闭**——它不是游戏规则，
+ * 是给"这套算法符不符合人的直觉"这件事看的。
+ *
+ * 它读的是 `scripts/lib/field-momentum.ts`（不在 `src/` 里，跟引擎无关的算法），
+ * 只往 `BoardUi.momentum` 塞一张表，渲染层照着染色 + 写百分数。
+ */
+const SHOW_MOMENTUM = new URLSearchParams(location.search).get('momentum') === '1';
 
 /*
  * `?exam=<题号>`：**按题号直达一个出题局面**（2026-11-23）。
@@ -1592,6 +1604,31 @@ function render(): void {
     if (out.size > 0) heatFlashView = out;
   }
 
+  /*
+   * ── 调试层：这一帧的势头表（`?momentum=1` 才不为空）──────────────
+   *
+   * 主体（"我"）取：
+   *   ① 选中且是我方战斗兵 → 用它自己的三个数；
+   *   ② 否则我方第一个战斗兵。
+   *
+   * **只对我方视角算**：观战/回放不算（那是别人的局，没有"我占多少便宜"）。
+   * 结果按"当前这张图"的格号给——`fieldMomentum` 吃的是 `state` 的宽高，
+   * 多图时它会算错行的位置，所以只在**单图/地球**上用。
+   */
+  let momentumView: Map<number, number> | undefined;
+  if (SHOW_MOMENTUM && !replay && !spectating()) {
+    const mine = state.units.filter((u) => u.owner === me() && u.hp > 0);
+    const picked = mine.find((u) => u.id === selectedUnitId()) ?? mine[0];
+    if (picked) {
+      const f = fieldMomentum(state, me(), sideOf(state, picked));
+      const out = new Map<number, number>();
+      for (const [k, c] of f.cells) {
+        if (seenNow.has(k)) out.set(k, c.momentum);
+      }
+      if (out.size > 0) momentumView = out;
+    }
+  }
+
   // 这一帧要抖谁、谁的血条要演残留：**只认上一个动作里真掉血的单位**
   const hpDrops = new Map(pendingDrops);
   pendingDrops.clear();
@@ -1617,6 +1654,12 @@ function render(): void {
       boardViews.find((entry) => entry.id === activeBoardViewId())),
     heatFlash: heatFlashView,
     flashSeq: heatFlash?.seq ?? 0,
+    /*
+     * 调试层：每格的势头。只在我方有单位时算——没有"我"就没有"我占多少便宜"。
+     * 用**选中的那个兵**当主体（它的血、攻、甲），这样"站哪好"就是在问它。
+     * 没选中就用**我方第一个战斗兵**，免得什么都不选时整张图是空的。
+     */
+    momentum: momentumView,
     movePath: pendingMovePath ?? undefined,
     incomeHints: reach.length && tactics ? tactics.incomeHints() : undefined,
     impacts,

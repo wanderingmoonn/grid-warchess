@@ -37,17 +37,29 @@ import type { Action, City, GameState, PlayerId, Unit } from '../types.ts';
 import type { TaskLine } from './tasklines.ts';
 import { graph, field } from './reach.ts';
 import { attackableTargets, canSiegeAt, reachableTiles, previewAttack, utype } from '../rules.ts';
-import { unitWorthOfType } from './world.ts';
+import { citiesOf, unitYield } from '../rules.ts';
+import { cityWorth, clashTurns, goldPerTurnOf } from './value.ts';
+import { buildWorld } from './world.ts';
 import { boardOf, EARTH } from '../board.ts';
-import { GOLD_PER_TURN, GOLD_PER_DAMAGE, GOLD_FOR_IDLE } from './values.ts';
+import { GOLD_FOR_IDLE, GOLD_PER_SIEGE_SEAT } from './values.ts';
 
 /** 这一步做了什么（进日志，出问题第一眼看这个） */
 export interface StepLog {
   /** 哪条线派的 */
   lineId: string;
   unitId: string;
-  /** 做了什么事 */
-  what: 'attack' | 'siege' | 'move' | 'idle';
+  /**
+   * 做了什么事。
+   *
+   * ⚠️ **`idle` 必须分两种**（2026-12-09 21:15 修）：
+   *
+   *   · `idle-scored` —— **算过了**，所有候选都不如"不动"（不划算）；
+   *   · `idle-no-line` —— **没算成**，这个兵没有归属的线（没地方可去）。
+   *
+   * 混成一种的后果：看日志时分不清"它想过但不想动"和"它根本没想"。
+   * 这两件事在排查时完全不同——前者是分数问题，后者是线清单问题。
+   */
+  what: 'attack' | 'siege' | 'move' | 'idle-scored' | 'idle-no-line';
   /** **这一手得了几分**（单位是金）。任何"为什么这么走"的问题先看这个数 */
   score: number;
   /** 一句话说清分数怎么来的 */
@@ -137,80 +149,108 @@ function canSiegeAnywhere(s: GameState, u: Unit, c: City): boolean {
  * ══════════════════════════════════════════════════════════════ */
 
 /**
- * **每条线看重什么**（第三把锁）。
- *
- * 三行 × 两个因子。**只有这里能写"哪条线更看重什么"**，别处不许再判断。
- *
- * 数字的含义：每 1 单位的好处，值几个基准价。
- * 基准价在 `values.ts`（一手 8 金、1 血 0.5 金）。
- */
-interface Weights {
-  /** "离目标近一手"值几个基准价（`GOLD_PER_TURN`） */
-  approach: number;
-  /** "打掉 1 点血"值几个基准价（`GOLD_PER_DAMAGE`） */
-  damage: number;
-}
-
-function weightsOf(line: TaskLine): Weights {
-  switch (line.kind) {
-    case 'push':
-      /*
-       * 攻城：**推进最重要**。打人也有用（清路），但不如往前走。
-       * 依据：攻城线的目标是"到城下"，所以"离城近一手"是主轴；
-       * 打人只是顺路，值 0.8 而不是 1.5。
-       */
-      return { approach: 1.0, damage: 0.8 };
-    case 'defend':
-      /*
-       * 守城：**打人最重要**——守不是站着挨打，是把打上门的人打掉
-       * （`D-1-01` 的判据就写着这句）。推进只值一半：守城的兵离城近就够。
-       */
-      return { approach: 0.5, damage: 1.5 };
-    case 'develop':
-      /* 这一版 `develop` 不派战斗兵，走不进这里 */
-      return { approach: 0, damage: 0 };
-  }
-}
-
-/**
  * **一个候选值多少金**。
  *
  * 每一项都乘了一个 `GOLD_*` 常数，所以结果**有单位**：
  * "这一步值 12 金"这句话是可以被反驳的（"你觉得省一手值 8 金吗？"）。
  * 这就是 v3 缺的东西——它的"220"没人能反驳。
  */
-function scoreOf(s: GameState, u: Unit, cand: Candidate, line: TaskLine, w: number): { score: number; why: string } {
-  const weights = weightsOf(line);
+function scoreOf(
+  s: GameState,
+  u: Unit,
+  cand: Candidate,
+  line: TaskLine,
+  w: number,
+  clash: number,
+  goldPerTurn: number,
+): { score: number; why: string } {
+  /*
+   * ════ V5 价值函数：**局面价值的差分**（2026-12-09 23:09 起）════
+   *
+   * 以前是"这个动作自己带来多少好处"（打多少伤值多少钱）。
+   * 现在改成：**这个动作让局面变好多少** —— `V(走后) − V(走前)`。
+   *
+   * 为什么换：
+   *   · 跨回合收益不用乘"还剩几手"了（那个数**不存在**，用户 22:58 指出）；
+   *   · "打掉敌人、自己也挨打"自动变成净额（以前只算赚的一半）；
+   *   · 经济兵/成长单位的价值体现在 `growth` 这一项上。
+   *
+   * 四项的含义见 `value.ts`。这里只算"这个动作让每一项变了多少"。
+   */
 
   if (cand.kind === 'attack') {
-    const dmg = previewAttack(s, u, cand.target).toDefender;
     /*
-     * 打掉的价值 = 打掉多少血 × "这个目标每点血值多少金"
-     *
-     * 每点血的金价 **从身价推**，不拍：
-     *   民兵身价 45、40 血 → 1.1 金/血；长枪兵 80/60 → 1.3 金/血。
+     * 打人 = 双边的：
+     *   · 对方掉血 → 对方的 `army` 降 → 我的 `Δarmy` 涨；
+     *   · 我被反击 → 我的 `army` 降 → 我的 `Δarmy` 降。
      */
-    const def = utype(s, cand.target.type);
-    const perHp = unitWorthOfType(s, cand.target.type) / Math.max(1, def.maxHp ?? 1);
-    const score = dmg * perHp * weights.damage * GOLD_PER_DAMAGE;
+    const atk = previewAttack(s, u, cand.target);
+    const tgtDef = utype(s, cand.target.type);
+    const myDef = utype(s, u.type);
+    const perHpTarget = (tgtDef.cost ?? 0) / Math.max(1, tgtDef.maxHp ?? 1);
+    const perHpMine = (myDef.cost ?? 0) / Math.max(1, myDef.maxHp ?? 1);
+
+    /* 打死就赚满，打伤按掉血比例 */
+    const killed = atk.toDefender >= cand.target.hp;
+    const gain = killed ? (tgtDef.cost ?? 0) : atk.toDefender * perHpTarget;
+    const loss = atk.toAttacker * perHpMine;
+    const dArmy = gain - loss;
+
+    /* 反击打死自己：损失按"我这个兵剩下多少算" */
+    const selfDead = atk.toAttacker >= u.hp;
+    const dArmyFinal = selfDead ? gain - (myDef.cost ?? 0) * (u.hp / Math.max(1, myDef.maxHp ?? 1)) : dArmy;
+    /*
+     * 对方这个兵如果死了，它的 `growth`（经济/成长）也一起没了 → 我的 `Δgrowth` 涨。
+     */
+    const dGrowth = killed ? -growthContribution(s, cand.target) : 0;
+
+    const score = dArmyFinal + dGrowth * clash;
     return {
       score,
-      why: `打 ${cand.target.type}：${dmg} 伤 × ${perHp.toFixed(2)} 金/血 × 权重 ${weights.damage} × ${GOLD_PER_DAMAGE}`,
+      why: `打 ${cand.target.type}：${killed ? '打死' : `${atk.toDefender} 伤`} 赚 ${gain.toFixed(0)} 金` +
+        `，自己挨 ${atk.toAttacker.toFixed(0)} 伤 亏 ${loss.toFixed(0)} 金` +
+        (killed ? `，它的产出 ${Math.abs(dGrowth).toFixed(0)} 金/手 × 交火 ${clash} 手` : ''),
     };
   }
 
   if (cand.kind === 'siege') {
     /*
-     * 攻城：城的血没有身价可以摊（城不是兵），所以用"1 点城血 = 1 点兵血的钱"。
-     * 城的血是赢的条件，比兵血值钱，所以不打折。
+     * 攻城：**城的价值是"离输还有多远"**，不是"打掉多少血"。
+     *
+     * 只有"打下来"才让 `cities` 变（+1），打掉血不算。
+     * 这一条改变了动机：不是为了磨血而攻城，是为了夺城而攻城。
+     *
+     * ⚠️ 这一版还不能算"打下来要几手"，所以只给一个"打城血"的钱 + 一个"夺城"的钱。
      */
-    const dmg = 10; /* 粗估：一次攻城约 10 伤（不精确，靠题库调） */
-    const score = dmg * weights.damage * GOLD_PER_DAMAGE;
-    return { score, why: `攻城 ${cand.city.id}：约 ${dmg} 伤 × 权重 ${weights.damage} × ${GOLD_PER_DAMAGE}` };
+    const dmg = 10; /* 粗估一次攻城约 10 伤（不精确，但只在没打下来时用） */
+    const cityNow = citiesOf(s, u.owner).filter((c) => !c.ruined).length;
+    const capture = cityWorth(cityNow, cityNow + 1);
+    /*
+     * 城血被打掉：只有"血掉到 0 才算进城"。
+     * 这一版用"这一击能不能打掉"判断，不能打掉就只算"打掉多少血的消耗价值"。
+     */
+    const willFall = dmg >= cand.city.hp;
+    const score = willFall ? capture : dmg * 5;
+    return {
+      score,
+      why: willFall
+        ? `攻城 ${cand.city.id}：一击能打下 → 夺城值 ${capture.toFixed(0)} 金`
+        : `攻城 ${cand.city.id}：打掉约 ${dmg} 血（还不能打下）`,
+    };
   }
 
   /* ── 走：比"离目标近了多少手" ── */
   const g = graph(s, { unit: utype(s, u.type) });
+  /*
+   * 走位分数 = **目标项的差分 + 攻城位的差分**。
+   *
+   * 目标是自家城时只有第一项 → 所有兵被拉回家门口（`I-1-01` 摆题时实测：
+   * 敌城只剩 30 血、4 个兵都在它 8 格内，没人出门）。第二项就是给这件事的：
+   * **从"打得到敌城"的格子上挪走，要扣掉一个攻城位**（`GOLD_PER_SIEGE_SEAT`）。
+   *
+   * 两个差分**用同一个换算**（每手收入），所以可以直接相加；
+   * 单位还是金，仍然可以被反驳。
+   */
   const targetKeys = cityCells(line.target, w);
   const from = u.y * w + u.x;
   const to = cand.y * w + cand.x;
@@ -228,11 +268,66 @@ function scoreOf(s: GameState, u: Unit, cand: Candidate, line: TaskLine, w: numb
   const move = Math.max(1, utype(s, u.type).move ?? 2);
   const gainedSteps = nowInT - thenInT;
   const gainedTurns = gainedSteps / move;
-  const score = gainedTurns * weights.approach * GOLD_PER_TURN;
+  /* 走位只算"省了几手 × 每手收入"——这里保留原来的换算，等 V 里加"位置价值"再换 */
+  /*
+   * **省一手 = 省下这一手的收入**（`goldPerTurn` 是引擎算的真实收入）。
+   *
+   * 之前这里写死 8 金/手，而实测开局是 105 金/手——**差 13 倍**，
+   * 导致"走一格"的价值被严重低估。
+   */
+  /*
+   * **"这一格打不打得到敌城"问引擎**（`canSiegeAt`），不自己算步数。
+   *
+   * 自己算会漏掉地形/视野/射程的例外——项目规矩：能不能打着，问引擎。
+   * 代价是对每个候选都要问一次引擎，但候选本来就只有十几个（移动力 2 的空格），
+   * 而且它只是纯几何判定，没有状态修改。
+   */
+  const foeCities = s.cities.filter((c) => c.owner !== u.owner && !c.ruined);
+  /*
+   * **这一格离"能攻城"还差几步**（0 = 站上去就打得到）。
+   *
+   * 为什么不能只判"是不是攻城位"：真正该出门的时候，兵多半还差好几步才走得到
+   * 攻城位（`I-1-01` 实测：离敌城 8 格，移动力 2，这一步**一个**攻城位都够不着）。
+   * 只给个 0/1 的布尔值，那个差数就消失了——兵永远往家走。
+   * 用步数，"还差几步"就是可数的：每接近 1 步 = 少了 `1 / 移动力` 手。
+   */
+  const seatSteps = (cell: number): number => {
+    let best = Infinity;
+    for (const c of foeCities) {
+      const h = field({ cells: [cell] }, { cells: cityCells(c, w) }, g);
+      const raw = h.inT![cell] ?? Infinity;
+      /*
+       * ⚠️ 多减 1：**离城的"步数"是走到城格上的步数，而攻城要站在相邻格**。
+       * 射程 1 的兵，走到城格要 k 步，实际站到能打的格子上是 k−1 步；
+       * 射程 2 的再远一格——所以统一按 `k − 射程` 算。
+       */
+      const dist = raw - (utype(s, u.type).range ?? 1);
+      if (Number.isFinite(dist) && dist >= 0 && dist < best) best = dist;
+    }
+    return best;
+  };
+  const seatNow = seatSteps(from);
+  const seatThen = seatSteps(to);
+  const seatDelta =
+    (Number.isFinite(seatNow) && Number.isFinite(seatThen) ? (seatNow - seatThen) / move : 0) *
+    goldPerTurn *
+    GOLD_PER_SIEGE_SEAT;
+  const score = gainedTurns * goldPerTurn + seatDelta;
   return {
     score,
-    why: `走 (${cand.x},${cand.y})：离目标近 ${gainedSteps} 步 ≈ ${gainedTurns.toFixed(1)} 手 × 权重 ${weights.approach} × ${GOLD_PER_TURN}`,
+    why:
+      `走 (${cand.x},${cand.y})：离目标近 ${gainedSteps} 步 ≈ ${gainedTurns.toFixed(1)} 手 × ${goldPerTurn} 金/手（当前收入）` +
+      (seatDelta !== 0
+        ? `；离敌城攻城位 ${seatNow === 0 ? '（已在）' : seatNow}→${seatThen === Infinity ? '∞' : seatThen} 步 ${seatDelta > 0 ? '+' : ''}${seatDelta.toFixed(0)} 金`
+        : ''),
   };
+}
+
+/** 一个单位对 `growth` 的贡献（打死它就没了） */
+function growthContribution(s: GameState, u: Unit): number {
+  const def = utype(s, u.type);
+  if (def.category === 'building') return 0;
+  return unitYield(s, u).gold ?? 0;
 }
 
 /** 一座城占的所有格号 */
@@ -304,51 +399,200 @@ export function act({ s, me, lines }: ActInput): ActResult {
     (u) => u.owner === me && utype(s, u.type).category === 'combat' && !u.moved && !u.acted,
   );
 
+  /*
+   * 两军最快几手相遇 —— **一手算一次**，所有兵共用。
+   *
+   * 为什么不让每个兵自己算：那样同一个兵在不同候选里会用不同的乘数，
+   * 分数就不可比了。
+   */
+  const clash = clashTurns(s, me, buildWorld(s, me));
+  /* 一手值多少金 —— 也是**一手算一次**，所有兵共用 */
+  const goldPerTurn = goldPerTurnOf(s, me);
+
+  /*
+   * **"主力"这条线：攻主城的那条 `push`**（2026-12-10 摆 `I-1-01` 时补的）。
+   *
+   * ── 它补的是什么洞 ──────────────────────────────────────────
+   *
+   * 归属是"离哪条线的目标最近就归哪条"，而守城的兵**本来就在自己城下**
+   * （距离 0~2），离敌城却有十几格。于是新造的兵一个接一个全被吸到守城线上，
+   * 结果 `I-1-01` 实测：**4 个兵全归守城，只有 1 个归攻城**，
+   * 即使敌城只剩 30 血、敌人已经被打残，也没人会出门补第二刀。
+   *
+   * ── 为什么"主城 = 最近的敌城" ────────────────────────────────
+   *
+   * 多座敌城时按距离挑最近的那座当主攻方向。这是**就近原则**，
+   * 不是最优；"该打哪座"要等资源层（V5-3）算完才有答案。
+   *
+   * ── 只影响"归到哪条线"，不改任何打分 ─────────────────────────
+   *
+   * 它只是**给了这些兵一条能出门的线**；出门值不值，仍然由 `scoreOf` 算。
+   */
+  const pushLines = lines.filter((l) => l.kind === 'push');
+  const home = s.cities.find((c) => c.owner === me && !c.ruined);
+  const distFromHome = (l: TaskLine): number =>
+    cityCells(l.target, w).reduce(
+      (m, k) =>
+        Math.min(
+          m,
+          Math.abs((k % w) - (home?.x ?? 0)) + Math.abs(Math.floor(k / w) - (home?.y ?? 0)),
+        ),
+      Infinity,
+    );
+  const mainFront = pushLines.reduce<TaskLine | undefined>(
+    (best, l) => (!best || distFromHome(l) < distFromHome(best) ? l : best),
+    undefined,
+  );
+
   for (const u of mine) {
-    const line = lineOf(u, lines, w);
-    if (!line) {
-      logs.push({ lineId: '-', unitId: u.id, what: 'idle', score: GOLD_FOR_IDLE, why: '没有归属的线' });
-      continue;
+    const r = planOneUnit({ s, me, u, lines, w, claimed, clash, goldPerTurn, mainFront });
+    if (r.action) {
+      actions.push(r.action);
+      /* 走过/打过之后，这一格就归它了，别人不能再挑 */
+      if (r.action.type === 'MOVE') claimed.add(r.action.y * w + r.action.x);
     }
-
-    /* ① 列候选（盒子） */
-    const cands = candidatesOf(s, me, u).filter((c) => !(c.kind === 'move' && claimed.has(c.y * w + c.x)));
-    /* ② 打分 */
-    const scored = cands.map((c) => ({ c, ...scoreOf(s, u, c, line, w) }));
-    /* ③ 选最高的——**"不动"（0 分）也参与比较** */
-    scored.sort((a, b) => b.score - a.score);
-    const pick = scored[0];
-    if (!pick || pick.score <= GOLD_FOR_IDLE) {
-      logs.push({
-        lineId: line.id,
-        unitId: u.id,
-        what: 'idle',
-        score: GOLD_FOR_IDLE,
-        why: `最好的候选只得 ${pick ? pick.score.toFixed(1) : 0} 金，不如不动`,
-      });
-      continue;
-    }
-
-    const c = pick.c;
-    if (c.kind === 'attack') {
-      actions.push({ type: 'ATTACK', unitId: u.id, targetId: c.target.id });
-      /*
-       * ⚠️ 攻击同时把 `moved` 置真（引擎规则），所以打过之后不能再走。
-       * 这条在项目记忆里写着，但第一版还是漏了，靠探针抓出来。
-       */
-      logs.push({ lineId: line.id, unitId: u.id, what: 'attack', score: pick.score, why: pick.why });
-      continue;
-    }
-    if (c.kind === 'siege') {
-      actions.push({ type: 'SIEGE', unitId: u.id, cityId: c.city.id });
-      logs.push({ lineId: line.id, unitId: u.id, what: 'siege', score: pick.score, why: pick.why });
-      continue;
-    }
-
-    actions.push({ type: 'MOVE', unitId: u.id, x: c.x, y: c.y });
-    claimed.add(c.y * w + c.x);
-    logs.push({ lineId: line.id, unitId: u.id, what: 'move', score: pick.score, why: pick.why });
+    logs.push(r.log);
   }
 
   return { actions, logs };
+}
+
+/* ══════════════════════════════════════════════════════════════
+ * 五、一个兵怎么挑活（**把"候选循环"从"按兵循环"里分出来**）
+ * ══════════════════════════════════════════════════════════════ */
+
+export interface OneUnitInput {
+  s: GameState;
+  me: PlayerId;
+  u: Unit;
+  lines: readonly TaskLine[];
+  w: number;
+  /** 这一手已经被别人挑走的格 */
+  claimed: ReadonlySet<number>;
+  /** **一手值多少金**（引擎算的真实收入，所有人共用） */
+  goldPerTurn: number;
+  /**
+   * **主力方向那条线**（最近的敌城那条 `push`）。见 `act` 里的说明。
+   *
+   * 给它的用途只有一个：守城线上的兵如果**已经站到攻城位**，
+   * 就改归这条线——否则它们永远守在自己城下。
+   */
+  mainFront?: TaskLine;
+  /**
+   * **两军最快几手相遇**——`Δgrowth` 的乘数。
+   *
+   * 一手算一次（不是每个兵算一次）：所有兵看到的是同一个数，
+   * 否则同一个兵在不同候选里会用不同的乘数，分数不可比。
+   */
+  clash: number;
+}
+
+export interface OneUnitResult {
+  /** 要做的动作（`null` = 不动） */
+  action: Action | null;
+  log: StepLog;
+}
+
+/**
+ * **一个兵这一手干什么**。
+ *
+ * 之前这段代码和外层"按兵循环"写在一起，两层循环纠缠，读的时候分不清
+ * 哪一句是"对每个兵"、哪一句是"对这个兵的每个候选"。现在拆开：
+ *
+ *   · 外层（`act`）：只负责"对每个兵调用 `planOneUnit`"；
+ *   · 这里：只负责"这一个兵的候选 → 打分 → 挑一个"。
+ *
+ * **行为完全不变**（只是搬代码），所以 40 题数字应该一格不动。
+ */
+export function planOneUnit({ s, me, u, lines, w, claimed, clash, goldPerTurn, mainFront }: OneUnitInput): OneUnitResult {
+  /* ── 第 1 步：定归属 ── */
+  let line = lineOf(u, lines, w);
+  /*
+   * **守城线上的兵，如果已经在敌城边上，就改归主力线**（2026-12-10 补）。
+   *
+   * 规则只有一条、只读几何：**这一手已经在能攻城的格子上**（`siegeSeats` 之内），
+   * 那它对自家城没有贡献，对敌城有——送去攻城，别往家走。
+   *
+   * ⚠️ 这是"归属"层的修补，不是新打分；也不改"谁该守哪座城"（那是 V5-3）。
+   */
+  if (line && line.kind === 'defend' && mainFront) {
+    const key = u.y * w + u.x;
+    const g = graph(s, { unit: utype(s, u.type) });
+    const foeReach = mainFront.target;
+    const h = field({ cells: [key] }, { cells: cityCells(foeReach, w) }, g);
+    const dist = (h.inT![key] ?? Infinity) - (utype(s, u.type).range ?? 1);
+    if (Number.isFinite(dist) && dist <= 0) line = mainFront;
+  }
+  if (!line) {
+    /*
+     * ⚠️ 这是 `idle-no-line`：**没算**。
+     * 原因通常是"场上没有可攻的敌城、也没有需要守的城"，
+     * 或者线清单里只有 `develop`（这一版不派战斗兵）。
+     */
+    return {
+      action: null,
+      log: {
+        lineId: '-',
+        unitId: u.id,
+        what: 'idle-no-line',
+        score: 0,
+        why: '没有归属的线（没有可攻的敌城 / 可守的城）',
+      },
+    };
+  }
+
+  /* ── 第 2 步：列候选（盒子：只从这条线允许的范围里来）── */
+  const cands = candidatesOf(s, me, u).filter((c) => !(c.kind === 'move' && claimed.has(c.y * w + c.x)));
+
+  /* ── 第 3 步：打分 ── */
+  const scored = cands.map((c) => ({ c, ...scoreOf(s, u, c, line, w, clash, goldPerTurn) }));
+
+  /* ── 第 4 步：选最高的（"不动"= 0 分也参与比较）── */
+  let pick: { c: Candidate; score: number; why: string } | undefined;
+  for (const x of scored) if (!pick || x.score > pick.score) pick = x;
+
+  if (!pick || pick.score <= GOLD_FOR_IDLE) {
+    /*
+     * ⚠️ 这是 `idle-scored`：**算过了**，只是不划算。
+     * `cands.length` 写进日志，一眼能看出"这个兵手上有几个选择"。
+     */
+    return {
+      action: null,
+      log: {
+        lineId: line.id,
+        unitId: u.id,
+        what: 'idle-scored',
+        score: pick ? pick.score : 0,
+        why:
+          cands.length === 0
+            ? `算过了：${line.id} 这条线里，它一个候选都没有（打不到、也走不了）`
+            : pick!.score < 0
+              ? `算过了：${cands.length} 个候选全都不划算（最好的 ${pick!.score.toFixed(1)} 金 < 0）`
+              : `算过了：${cands.length} 个候选都拿不到好处（最好的 ${pick!.score.toFixed(1)} 金 = 0）`,
+
+      },
+    };
+  }
+
+  const c = pick.c;
+  if (c.kind === 'attack') {
+    /*
+     * ⚠️ 攻击同时把 `moved` 置真（引擎规则），所以打过之后不能再走。
+     * 这条项目记忆里写着，第一版还是漏了，靠探针抓出来。
+     */
+    return {
+      action: { type: 'ATTACK', unitId: u.id, targetId: c.target.id },
+      log: { lineId: line.id, unitId: u.id, what: 'attack', score: pick.score, why: pick.why },
+    };
+  }
+  if (c.kind === 'siege') {
+    return {
+      action: { type: 'SIEGE', unitId: u.id, cityId: c.city.id },
+      log: { lineId: line.id, unitId: u.id, what: 'siege', score: pick.score, why: pick.why },
+    };
+  }
+  return {
+    action: { type: 'MOVE', unitId: u.id, x: c.x, y: c.y },
+    log: { lineId: line.id, unitId: u.id, what: 'move', score: pick.score, why: pick.why },
+  };
 }

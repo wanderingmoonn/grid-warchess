@@ -64,9 +64,14 @@ async function loadAi(kind: string): Promise<AiFn | null> {
   if (kind === 'none') return null;
   if (kind === 'v3') return ((await import('../src/core/ai-v3.ts')) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'v4') return ((await import('../src/core/v4/ai-v4.ts')) as { aiNextAction: AiFn }).aiNextAction;
+  /*
+   * `v5`（2026-12-10 加）：写甲类题要先探 v5 自己，而以前这里只认 v4/v3/v1。
+   * 名字和 `exam-grade.ts` 里的一致——两边读同一本账，数才对得上。
+   */
+  if (kind === 'v5') return ((await import('../src/core/v5/ai-v5.ts')) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'auto') return ((await import('../src/core/ai.ts')) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'v1') return ((await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href)) as { aiNextAction: AiFn }).aiNextAction;
-  throw new Error(`不认识这个答题者：${kind}`);
+  throw new Error(`不认识这个答题者：${kind}（只有 v5/v4/v3/v1/auto/none）`);
 }
 
 const DIR = resolve(EXAM);
