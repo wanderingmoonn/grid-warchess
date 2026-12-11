@@ -186,12 +186,12 @@ function fight(seed: number, a: StdUnit, b: StdUnit, mirror = false): DuelResult
         );
       if (!canAct('A') && !canAct('B')) break;
 
-      let who = side;
+      let who: PlayerId = side;
       if (!canAct(who)) who = who === 'A' ? 'B' : 'A';
       if (!canAct(who)) break;
       const other: PlayerId = who === 'A' ? 'B' : 'A';
 
-      const me = s.units.find(
+      const me: (typeof s.units)[number] | undefined = s.units.find(
         (u) =>
           u.owner === who &&
           s.unitTypes[u.type]?.category === 'combat' &&
@@ -210,8 +210,8 @@ function fight(seed: number, a: StdUnit, b: StdUnit, mirror = false): DuelResult
         const r = applyAction(s, { type: 'ATTACK', unitId: me.id, targetId: t.id });
         if (r.ok) {
           s = r.state;
-          const after = s.units.find((u) => u.id === me.id);
-          const stillHasShots = !!after && !after.acted && (after.attacksLeft ?? 0) > 0;
+          const after: (typeof s.units)[number] | undefined = s.units.find((u) => u.id === me.id);
+          const stillHasShots: boolean = !!after && !after.acted && (after.attacksLeft ?? 0) > 0;
           side = stillHasShots ? who : other;
           continue;
         }
