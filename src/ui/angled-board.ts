@@ -4283,44 +4283,31 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     /*
      * ── 调试层：每格的"势头"（2026-12-11，战力评价那条线的验证工具）────
      *
-     * **只在地形可以染色的格子上画**（`cellSurfaces` 里有的），而且**单独一遍**，
-     * 不塞进上面那个 `highlighted` 循环——那一圈只在"有高亮"时才跑，
-     * 平时是空的，塞进去等于平时不画。
+     * **只画数字，不染色**（用户 2026-12-11 20:34："颜色不用了，反正是个调试模式，
+     * 不用太在乎 ui，有个数字就行"）。
      *
-     * 画法：
-     *   · 正值（我占便宜）用蓝绿底；
-     *   · 负值（我吃亏）用红底；
-     *   · 色深 = 绝对值。**格子中心写一个百分数**，方便人眼对。
+     * 数字是**原始值**，不乘 100、不夹区间——所以可能很大（多兵集火叠到几十）
+     * 也可能很负。看到的就是公式算出来的那个数。
      *
-     * ⚠️ 这一层是给人看的，**不是规则**。别让它影响任何判定。
+     * 单独一遍，不塞进上面那个 `highlighted` 循环：那一圈只在"有高亮"时才跑。
      */
     if (ui.momentum && ui.momentum.size > 0) {
       for (const [i, v] of ui.momentum) {
         const at = cellSurfaces.get(i);
         if (!at) continue;
         if (visible && !visible.has(i)) continue; /* 看不见的格不画 */
-        /*
-         * `margin` 给 0：这个 overlay 只画**格子内部**（底色 + 中间的字），
-         * 字宽不超过 3 个字符，出不了格子。给大了会和隔壁格抢遮挡层，
-         * 结果隔一格缺一块——试过 8，就是这个症状。
-         */
         overlay(at, 0, (ctx) => {
-          const mag = Math.min(1, Math.abs(v));
-          /* 底色调淡：0.10 ~ 0.42，太大的话会盖住地形纹理 */
-          const alpha = 0.10 + mag * 0.32;
-          const rgb = v >= 0 ? '46,120,180' : '190,55,35';
-          polygon(ctx, at.points, `rgba(${rgb},${alpha})`);
-          if (mag < 0.02) return; /* 接近 0 的格只留底色，不写字，免得满屏 0% */
           const [hx, hy] = project(at.x + 0.5, at.y + 0.5, at.z + 0.5);
-          const text = `${v > 0 ? '+' : ''}${Math.round(v * 100)}`;
-          ctx.font = 'bold 9px system-ui, sans-serif';
+          /* 两位小数：原始值可能是 0.83 这种，全舍入会看不清差别 */
+          const text = Math.abs(v) < 0.01 ? '0' : v.toFixed(2);
+          ctx.font = 'bold 9px ui-monospace, monospace';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          /* 描一圈浅色，压在深浅不一的地形上才读得出 */
-          ctx.lineWidth = 2.4;
-          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          /* 白描边 + 深色字：压在深浅不一的地形上都读得出 */
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
           ctx.strokeText(text, hx, hy);
-          ctx.fillStyle = v >= 0 ? '#1d4d75' : '#7d2418';
+          ctx.fillStyle = v >= 0 ? '#123a5c' : '#8a2114';
           ctx.fillText(text, hx, hy);
         });
       }

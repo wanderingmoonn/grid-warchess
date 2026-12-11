@@ -51,6 +51,14 @@ import { powerS1 } from './power-s1.ts';
 import { oneRound, type Side } from './momentum.ts';
 import { VOID_SIDE } from './field-momentum.ts';
 
+/**
+ * 溅射比例的兜底值：引擎 `CONFIG.splashRatio = 0.5`。
+ *
+ * ⚠️ **只在单位没有 `custom.splashRatio` 时用**。扩展包正是通过 `custom` 改这个值的，
+ * 所以不许直接把 0.5 写进算式（和"减甲不许自己写 攻−甲"是同一个道理）。
+ */
+const SPLASH_RATIO_FALLBACK = 0.5;
+
 /** 一格的两本账 */
 export interface CellTwo {
   x: number;
@@ -140,6 +148,19 @@ export function fieldTwo(s: GameState, me: PlayerId): FieldTwo {
      * **不要在这里减目标的甲**——分摊说的是"这个兵有多少火力"，
      * 减甲是"打在谁身上"的事，留给下面按目标算。
      */
+    /*
+     * **溅射**（用户 2026-12-11 21:04 / 21:06）：
+     *   · 溅射让**总伤害变大**，人越多加得越多 → **额外加，不占分摊额度**；
+     *   · **不能打空格来溅射** → 主目标必须是真敌人，周围也必须是真敌人；
+     *   · 半径和比例**都从单位上读**，不许写成常量（扩展包会改）。
+     */
+    const def = utype(s, u.type);
+    const splash = Math.max(0, Math.floor(def.splash ?? 0));
+    /* 比例：引擎 `splashRatioOf` 先读 `u.custom.splashRatio`，再回落 CONFIG */
+    const customRatio = (u.custom as { splashRatio?: number } | undefined)?.splashRatio;
+    const ratio = typeof customRatio === 'number' && customRatio > 0
+      ? customRatio
+      : SPLASH_RATIO_FALLBACK;
     return {
       u,
       side,
@@ -148,6 +169,8 @@ export function fieldTwo(s: GameState, me: PlayerId): FieldTwo {
       /* 总火力 = 单发 × N，均分到覆盖的格上 */
       perCell: (side.A * Math.max(1, side.N)) / Math.max(1, cover),
       perShot: side.A,
+      splash,
+      ratio,
     };
   });
 
@@ -171,9 +194,16 @@ export function fieldTwo(s: GameState, me: PlayerId): FieldTwo {
          *
          * `perCell` 是"总火力 ÷ 覆盖格数"；但如果目标能被打死，
          * 摊过来的火力在实战里通常还有富余——这里按"分到的火力"直接除目标血量，
-         * 上限夹在目标血量上（**过量打击不算更多**，那是浪费）。
+         * ⚠️ **不夹到目标血量**（用户 2026-12-11 20:34："都不用夹"）。
+         *
+         * 以前写 `min(目标血, 分到的火力)`，意思是"打 1 血的空格，10 点火力只算 1 点"。
+         * 但那让**每一格都顶在 1.0**，`+100` 满屏——看不出"多兵集火有多厚"。
+         * 现在照实记：分到多少就是多少，**"过量"也是真实的厚度**。
+         *
+         * 代价：空格只有 1 血，所以"打空处"的数会很夸张（10 点 → 10 倍）。
+         * 这正是用户要的：**调试模式要看真实厚度，不看好看的数**。
          */
-        const dealt = Math.min(target.H, sp.perCell);
+        const dealt = sp.perCell;
         if (dealt <= 0) continue;
 
         /*
@@ -192,6 +222,39 @@ export function fieldTwo(s: GameState, me: PlayerId): FieldTwo {
         out += dealt;
         rawBack += counterOnly;
         shares.push({ share: dealt, back: counterOnly });
+
+        /*
+         * ── 溅射：只在本格是**真敌人**时发生 ──────────────────────────
+         *
+         * 用户 2026-12-11 21:04："因为不能通过打空格来溅射，或许需不需要算
+         * 溅射格子需要看有没有敌人，没有敌人的时候退化成没有溅射半径。"
+         *
+         * 所以：
+         *   · 本格（主目标）必须是真敌人；
+         *   · 周围半径 `splash`（**菱形**，和引擎 `strikeCoverCells` 一致）里
+         *     **每一个真敌人**额外吃一份 `perCell × ratio`；
+         *   · 空格一个都不加。
+         *
+         * ⚠️ **额外加，不占分摊额度**——溅射确实让总伤害变大，
+         * 而且人越多加得越多。第一版我写成"占用"，那是把溅射的价值抹掉了。
+         */
+        if (occupant && sp.splash > 0) {
+          for (const other of foes) {
+            if (other.id === occupant.u.id) continue; /* 主目标已经拿全额了 */
+            const d = Math.abs(other.x - x) + Math.abs(other.y - y);
+            if (d === 0 || d > sp.splash) continue;
+            /*
+             * 溅射那一下是"再算一遍完整伤害再打折"，所以各自减自己的甲。
+             * 这里没有按目标逐兵算甲（那要 81×81），用一个近似：
+             * 从 `perCell` 里扣掉"目标和主目标的甲的差"。
+             * **这一步是近似，不是引擎原样**——要精确得按目标逐个问引擎。
+             */
+            const itsArmor = (utype(s, other.type).armor ?? 0) + (other.armorBonus ?? 0);
+            const mainArmor = (utype(s, occupant.u.type).armor ?? 0) + (occupant.u.armorBonus ?? 0);
+            const adj = Math.max(0, sp.perCell - Math.max(0, itsArmor - mainArmor));
+            out += adj * sp.ratio;
+          }
+        }
       }
 
       /*
@@ -226,7 +289,11 @@ export function fieldTwo(s: GameState, me: PlayerId): FieldTwo {
         out,
         back,
         targetHp: target.H,
-        momentum: Math.max(-1, Math.min(1, adv - risk)),
+        /*
+         * ⚠️ **不夹 −1~1**（用户 2026-12-11 20:34："不要夹到-1到1了"）。
+         * 它可以很大（多兵集火会叠到几十），也可以很负。
+         */
+        momentum: adv - risk,
       });
     }
   }

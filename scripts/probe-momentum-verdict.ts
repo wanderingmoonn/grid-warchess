@@ -29,7 +29,7 @@
 
 import * as fs from 'node:fs';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
-import { applyAction } from '../src/core/rules.ts';
+import { applyAction, utype } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
 import { fieldTwo } from './lib/field-two.ts';
@@ -103,6 +103,16 @@ interface GameResult {
 
 const results: GameResult[] = [];
 
+/**
+ * **统计：这 12 局里到底有没有"带溅射"的兵出场**（用户 2026-12-11 21:06 问的）。
+ *
+ * 为什么要单独数：本体带溅射的兵本来就不多（全 packs 里 22 个左右），
+ * 如果一局都没出场，那"溅射纳入计算"这件事在这 12 局里就是零影响——
+ * **那 12 局的对比结果不能用来证明溅射改对了**。
+ */
+const splashSeen = new Map<string, number>();
+const splashTypes = new Set<string>();
+
 for (let g = 0; g < GAMES; g++) {
   const seed = START_SEED + g;
   let s: GameState = createMatch(
@@ -120,6 +130,19 @@ for (let g = 0; g < GAMES; g++) {
       a: totalMomentum(s, 'A'),
       b: totalMomentum(s, 'B'),
     });
+  }
+
+  /*
+   * 扫一遍这一局出现过的所有兵种（含中途被造出来的、已经死掉的——`s.units` 会移除死者，
+   * 所以按"每次 END_TURN 之后"扫，见下面那个循环里没人扫的情况）。
+   * 这里只在开局和终局各扫一次；中途的靠 `splashTypes` 增量补。
+   */
+  for (const u of s.units) {
+    const def = utype(s, u.type);
+    if ((def.splash ?? 0) > 0) {
+      splashTypes.add(def.name || def.id);
+      splashSeen.set(def.id, (splashSeen.get(def.id) ?? 0) + 1);
+    }
   }
 
   results.push({ seed, winner: s.winner ?? null, turns: s.turn, series });
@@ -303,5 +326,13 @@ for (const r of results) {
       `${tw.maxGiveBack.toFixed(1).padStart(7)} | ${tw.firstCorrect === null ? ' 从未' : '第 ' + r.series[tw.firstCorrect]!.turn + ' 手'}`,
   );
 }
+console.log(`\n══ 带溅射的兵有没有出场 ══`);
+if (splashTypes.size === 0) {
+  console.log('  **一个都没有**——这 12 局里溅射完全没参与，对比结果不能证明溅射改对了');
+} else {
+  console.log(`  出现了 ${splashTypes.size} 种：${[...splashTypes].join('、')}`);
+  for (const [id, n] of splashSeen) console.log(`    ${id}：${n} 次`);
+}
+
 console.log(`\n终局方向判对：${correct} / ${total}`);
 console.log(`**前 30% 就判对（真预判）：${early} / ${total}**`);

@@ -169,7 +169,7 @@ import {
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
-import { fieldMomentum, sideOf } from '../scripts/lib/field-momentum.ts';
+import { fieldTwo } from '../scripts/lib/field-two.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
 import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
@@ -1616,16 +1616,25 @@ function render(): void {
    */
   let momentumView: Map<number, number> | undefined;
   if (SHOW_MOMENTUM && !replay && !spectating()) {
-    const mine = state.units.filter((u) => u.owner === me() && u.hp > 0);
-    const picked = mine.find((u) => u.id === selectedUnitId()) ?? mine[0];
-    if (picked) {
-      const f = fieldMomentum(state, me(), sideOf(state, picked));
-      const out = new Map<number, number>();
-      for (const [k, c] of f.cells) {
-        if (seenNow.has(k)) out.set(k, c.momentum);
-      }
-      if (out.size > 0) momentumView = out;
+    /*
+     * **用 `fieldTwo`（两张整图相减）**，不再用"一个兵一张图"。
+     *
+     * 原因（用户 2026-12-11 18:53）：战场上是多对多，单兵那张图回答不了
+     * "这一片谁占优"。`fieldTwo` 是"我方一张、敌方一张，对应格相减"，
+     * 所以画出来的是**整场的势力图**，不再是"我这个兵站这能怎样"。
+     *
+     * 每格的值 = 我方势头 − 敌方势头。正 = 我方在这片占优。
+     */
+    const mine = fieldTwo(state, me());
+    const theirs = fieldTwo(state, me() === 'A' ? 'B' : 'A');
+    const out = new Map<number, number>();
+    for (const [k, c] of mine.cells) {
+      if (!seenNow.has(k)) continue;
+      const other = theirs.cells.get(k)?.momentum ?? 0;
+      /* 不夹 −1~1（用户 20:34），照实给 */
+      out.set(k, c.momentum - other);
     }
+    if (out.size > 0) momentumView = out;
   }
 
   // 这一帧要抖谁、谁的血条要演残留：**只认上一个动作里真掉血的单位**
