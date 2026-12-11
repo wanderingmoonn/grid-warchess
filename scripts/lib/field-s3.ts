@@ -25,10 +25,16 @@
  * 坐标就在那一格（决定地形掩护和距离折扣），甲按"这一格站着的东西"给。
  * **减甲、破甲、地形、扩展修正全在里面**，我们一点都不复制规则。
  *
- * ── 空格怎么算：当成"站着一个标准兵"（用户 2026-12-11 定）────────
+ * ── 空格怎么算：当成"0 攻 / 0 甲 / 1 血"的兵（用户 2026-12-11 14:43 定）──
  *
- * 常量 `STD_ARMOR = 3`（81 个标准兵里中间那一档的甲）。
- * 空格没有皮，所以只能按"要是有人站这"来算，**这是唯一的外部参照，而且是常数**。
+ * 为什么是这个而不是"标准兵"：**这样空格几乎退化回单兵矢量本身**。
+ *
+ *   · 甲 0 → 我打到空格的数 = 我的一击伤害 × 次数，**不减任何东西**；
+ *   · 1 血 → "这一格上还剩多少条命"是有限的，不会变成无穷；
+ *   · 0 攻 → 空格不会反过来打我（`take` 自然为 0）。
+ *
+ * 上一版用的是"标准兵（甲 3）"，那等于每格都替我扣掉 3 点伤害，
+ * 不是退化、是又加了一个外部参照。现在这个常数 `VOID_UNIT` 就是"什么都不挡"。
  *
  * ── `n`（攻击次数）怎么花 ─────────────────────────────────────
  *
@@ -54,8 +60,13 @@ import type { GameState, PlayerId, Unit } from '../../src/core/types.ts';
 import { computeDamage, utype } from '../../src/core/rules.ts';
 import { powerS1, type PowerS1 } from './power-s1.ts';
 
-/** **标准护甲**：空格按"站着一个标准兵"算（81 个标准兵中间那档的甲） */
-export const STD_ARMOR = 3;
+/**
+ * **空格的样子**：0 攻 / 0 甲 / 1 血（用户 2026-12-11 14:43 定）。
+ *
+ * 它是"什么都不挡、也不还手"的一格，于是账本能退化回单兵矢量：
+ * 打空格的数就等于我自己的伤害，不减任何东西。
+ */
+export const VOID_UNIT = { atk: 0, armor: 0, hp: 1 } as const;
 
 /** 引擎里溅射的折扣（`src/core/config.ts` 的 `splashRatio`） */
 const SPLASH_RATIO = 0.5;
@@ -144,7 +155,7 @@ function withDummyType(s: GameState): GameState {
  * ────────────────────────────────────────────────────────────── */
 
 /**
- * @param armorAt 每格站着的东西的甲（空格给 `STD_ARMOR`）
+ * @param armorAt 每格站着的东西的甲（空格给 `VOID_UNIT.armor` = 0）
  */
 function strikeGrid(
   s: GameState,
@@ -241,7 +252,7 @@ export function fieldOf(s: GameState, me: PlayerId): FieldResult {
      * 所以：**一格上站着具体的兵，就用它的甲，`std` 只在真空格上说话。**
      */
     const targets: Target[] = [
-      { key: 'std', x: -1, y: -1, armor: STD_ARMOR }, /* 最先算，后面可被顶替 */
+      { key: 'void', x: -1, y: -1, armor: VOID_UNIT.armor }, /* 最先算，后面可被顶替 */
       ...theirs.map((t) => ({
         key: `u:${t.id}`,
         x: t.x,
@@ -265,20 +276,20 @@ export function fieldOf(s: GameState, me: PlayerId): FieldResult {
          * `armorAt` 决定"这一格站着的东西有几甲"。
          *   · 具体兵那一档：只有它自己那格用它自己的甲，其余格一律标准甲
          *     （其余格只是"溅射余波飞过去"，不该掺它的甲）；
-         *   · `std` 那一档：全用标准甲（它的用途就是"衡量这格的威胁"，
+         *   · `void` 那一档：全用 0 甲（它的用途就是"什么都不挡"），
          *     和站在那儿的是谁无关）。
-         * ⚠️ 别在这里做"按 occupant 覆盖"——那样 `std` 档会被兵自己的甲污染，
-         *    而 `std` 档正是"空格值多少"的唯一来源。
+         * ⚠️ 别在这里做"按 occupant 覆盖"——那样 `void` 档会被兵自己的甲污染，
+         *    而 `void` 档正是"空格值多少"的唯一来源。
          */
         const armorAt = (x: number, y: number): number =>
-          tg.key !== 'std' && x === tg.x && y === tg.y ? tg.armor : STD_ARMOR;
+          tg.key !== 'void' && x === tg.x && y === tg.y ? tg.armor : VOID_UNIT.armor;
         const grid = strikeGrid(sd, shooter, armorAt);
-        if (tg.key === 'std') {
+        if (tg.key === 'void') {
           /*
-           * `std` 档要**覆盖每一格**，包括站着兵的格——它回答的是
-           * "这一格要是有个标准兵，会掉多少"，和"现在站着谁"无关。
+           * `void` 档要**覆盖每一格**，包括站着兵的格——它回答的是
+           * "这一格要是空的，我会打多少"，和"现在站着谁"无关。
            * ⚠️ 别在这里 `if (occupantAt.get(k)) continue`：
-           * 那样空格值会被"兵站的格"挖出洞（V1/V2 就是这么红的）。
+           * 那样这档会被"兵站的格"挖出洞（V1/V2 就是这么红的）。
            */
           for (const [k, v] of grid) {
             /*
@@ -288,7 +299,7 @@ export function fieldOf(s: GameState, me: PlayerId): FieldResult {
             const occ = occupantAt.get(k);
             if (occ && occ.owner !== side) continue;
             const m = out.get(k) ?? new Map<string, number>();
-            m.set('std', (m.get('std') ?? 0) + v * n);
+            m.set('void', (m.get('void') ?? 0) + v * n);
             out.set(k, m);
           }
           continue;
@@ -312,7 +323,7 @@ export function fieldOf(s: GameState, me: PlayerId): FieldResult {
   for (const k of myFire.keys()) cellOf(k % sd.w, Math.floor(k / sd.w));
   for (const k of foeFire.keys()) cellOf(k % sd.w, Math.floor(k / sd.w));
 
-  /* send：我站这格，能打到的最划算那一下（没敌人可打就按标准兵） */
+  /* send：我站这格，能打到的最划算那一下（没敌人可打就按空格算 = 我的伤害本身） */
   for (const [k, m] of myFire) {
     const c = cellOf(k % sd.w, Math.floor(k / sd.w));
     let best = 0;
@@ -330,15 +341,15 @@ export function fieldOf(s: GameState, me: PlayerId): FieldResult {
       /* 我的兵站这：敌方对它最狠的那一下 */
       c.take = Math.max(0, m.get(`u:${occ.id}`) ?? 0);
     } else if (!occ) {
-      /* 空格：按"站着一个标准兵" */
-      c.take = m.get('std') ?? 0;
+      /* 空格：按"站着一个 0 攻的兵"——它不还手，所以是 0 */
+      c.take = m.get('void') ?? 0;
     } else {
       /*
        * 站着敌人（或盟友）自己人：那一格我现在站不进去，
        * 但"我要是在那儿"的承受还是该有数——按标准兵算。
        * 这样打印出来的账本没有莫名其妙的 0 洞。
        */
-      c.take = m.get('std') ?? 0;
+      c.take = m.get('void') ?? 0;
     }
   }
 

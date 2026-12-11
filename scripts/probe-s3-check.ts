@@ -19,7 +19,7 @@
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { utype } from '../src/core/rules.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from '../src/core/types.ts';
-import { fieldOf, STD_ARMOR } from './lib/field-s3.ts';
+import { fieldOf } from './lib/field-s3.ts';
 
 const BOARD = 12;
 
@@ -86,7 +86,7 @@ const check = (name: string, ok: boolean, detail = ''): void => {
 
 /* ── V1：一个兵，自身格投送 = 一发打标准甲 ─────────────────── */
 
-console.log(`V1 场上只有一个兵时，那格投送 = 打标准甲的伤害 × 攻击次数（甲 ${STD_ARMOR}）`);
+console.log(`V1 场上只有一个兵时，那格投送 = 自己的伤害 × 攻击次数（空格 0 甲，不减）`);
 for (const burst of [1, 2, 4]) {
   const def = mkDef('t1', { maxHp: 40, armor: 3, atk: 25, burst, range: 1 });
   const s = emptyBoard({ t1: def });
@@ -94,13 +94,10 @@ for (const burst of [1, 2, 4]) {
   const f = fieldOf(s, 'A');
   const c = f.cells.get(5 * BOARD + 5);
   /*
-   * 25 攻打标准甲 3 → 22，**× n**。
-   *
-   * ⚠️ 这里我一开始以为"同一个兵不会把 4 发全打在自己格上"，所以只算一发。
-   * **不对**：空格那一格的投送回答的问题是"**这一格要是有个敌人**，我会打它多少"——
-   * 那当然可以用满 n 发。用户 14:22 定的"n 是预算、可以集中"正是这个意思。
+   * 空格 = 0 甲 → 25 攻打上去**不减**，就是 25，再 **× n**。
+   * 这正是"退化回单兵矢量"的样子：账上的数就等于这个兵自己的火力。
    */
-  check(`burst=${burst}：自身格投送 = ${22 * burst}`, !!c && c.send === 22 * burst, `实际 ${c?.send}`);
+  check(`burst=${burst}：自身格投送 = ${25 * burst}`, !!c && c.send === 25 * burst, `实际 ${c?.send}`);
 }
 
 /* ── V2：射程决定压几格 ─────────────────────────────────────── */
@@ -121,16 +118,16 @@ for (const [range, want] of [
 
 /* ── V3：溅射外圈 = 50% 再减甲 ─────────────────────────────── */
 
-console.log('\nV3 溅射半径 1：外圈 = 无甲伤害 × 0.5 − 标准甲');
+console.log('\nV3 溅射半径 1：外圈 = 伤害 × 0.5（空格 0 甲，不减）');
 {
   const def = mkDef('t3', { maxHp: 40, armor: 3, atk: 25, range: 1, splash: 1 });
   const s = emptyBoard({ t3: def });
   put(s, 'U', 'A', 't3', 6, 6);
   const f = fieldOf(s, 'A');
   const at = (x: number, y: number): number => f.cells.get(y * BOARD + x)?.send ?? 0;
-  /* 主目标打标准甲：25 − 3 = 22；溅射外圈：round(25 × 0.5) = 13，再减 3 = 10 */
-  check('距离 2 的正下方（6,8）= 10', at(6, 8) === 10, `实际 ${at(6, 8)}`);
-  check('距离 2 的正上方（6,4）= 10', at(6, 4) === 10, `实际 ${at(6, 4)}`);
+  /* 主目标（空格）= 25；溅射外圈 = round(25 × 0.5) = 13，0 甲不减 */
+  check('距离 2 的正下方（6,8）= 13', at(6, 8) === 13, `实际 ${at(6, 8)}`);
+  check('距离 2 的正上方（6,4）= 13', at(6, 4) === 13, `实际 ${at(6, 4)}`);
   check('距离 3（6,9）打不到 → 0', at(6, 9) === 0, `实际 ${at(6, 9)}`);
 }
 
@@ -145,7 +142,13 @@ console.log('\nV4 敌方照同一套算法记账（承受 = 敌方的投送）')
   const f = fieldOf(s, 'A');
   const myCell = f.cells.get(6 * BOARD + 4);
   check('我的格：承受 = 22（25 攻 − 我 3 甲）', !!myCell && myCell.take === 22, `实际 ${myCell?.take}`);
-  check('我的格：投送 = 22（我也在打它）', !!myCell && myCell.send === 22, `实际 ${myCell?.send}`);
+  /*
+   * ⚠️ 这里有个必须接受的**偏高**：`send` 是"站这格能打到多少"，
+   * 而这一条我按"空格（0 甲）"记——所以即使那格上真站着一个 3 甲的兵，
+   * `send` 也是 25（他自己的甲 3 不是我要打的目标）。
+   * 要说"我打它掉多少"，看**它那格**的 `send`（V5 验的就是那个）。
+   */
+  check('我的格：投送 = 25（空格口径，不减甲）', !!myCell && myCell.send === 25, `实际 ${myCell?.send}`);
 }
 
 {
@@ -181,6 +184,19 @@ console.log('\nV5 减甲生效：同样的攻，打厚甲掉得少');
   check('打 1 甲 = 64', v1 === 64, `实际 ${v1}`);
   check('打 13 甲 = 52', v2 === 52, `实际 ${v2}`);
   check('打薄甲 > 打厚甲（减甲真的生效了）', v1 > v2, `${v1} vs ${v2}`);
+}
+
+/* ── V6：空格不还手（承受 = 0），且帐上就是"我自己" ────────── */
+
+console.log('\nV6 空格：承受 0（0 攻不还手），投送 = 自己的伤害（退化回单矢量）');
+{
+  const def = mkDef('t6', { maxHp: 40, armor: 3, atk: 25, burst: 3, range: 1 });
+  const s = emptyBoard({ t6: def });
+  put(s, 'A-1', 'A', 't6', 5, 5);
+  const f = fieldOf(s, 'A');
+  const mine = f.cells.get(5 * BOARD + 5);
+  check('我方兵那格：承受 = 0（没人打得到）', !!mine && mine.take === 0, `实际 ${mine?.take}`);
+  check('我方兵那格：投送 = 25 × 3 = 75（空格 0 甲）', !!mine && mine.send === 75, `实际 ${mine?.send}`);
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}`);
