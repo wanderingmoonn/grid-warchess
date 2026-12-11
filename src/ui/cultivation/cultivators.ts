@@ -138,7 +138,7 @@ function paintCultivator(
   if (bare) {
     drawBareBody(ctx, tier, lift, waistY, top, air);
   } else {
-    drawRobedBody(ctx, robe, edge, { air, tier, ghost, hemY, top, lean: LEAN });
+    drawRobedBody(ctx, robe, edge, { air, tier, ghost, top, lean: LEAN });
   }
 
   /* ④ 头 + 道冠 */

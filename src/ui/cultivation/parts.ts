@@ -246,196 +246,144 @@ export function drawRobedBody(
   ctx: CanvasRenderingContext2D,
   robe: string,
   edge: string,
-  opts: { air: boolean; tier: RankTier; ghost: boolean; hemY: number; top: number; lean: number },
+  opts: { air: boolean; tier: RankTier; ghost: boolean; top: number; lean: number },
 ): void {
-  const { air, tier, ghost, hemY, top, lean } = opts;
+  const { air, tier, ghost, top, lean } = opts;
   const mid = shade(robe, -0.10);
   const lit = shade(robe, 0.14);
   const dark = shade(robe, -0.30);
   const stroke = ghost ? '#7d97a4' : edge;
 
-  const waistY = BODY.waist - (air ? 5.4 : 0);
+  const lift = air ? 5.4 : 0;
+  const waistY = BODY.waist - lift;
+  const hemTop = BODY.hemTop - lift;
+  const hemBot = BODY.hemBot - lift;
+
   /*
-   * 上身比例**照标准兵种**（铁器 `paintIronManAtArms`）：
-   *   胸甲上沿 ±3.4、腰 ±3.0 → 差得不多，但**肩甲横跨 ±4.8**，所以轮廓是倒三角。
-   * 第一版我给了肩 2.75 / 腰 1.55，肩只比腰宽 1.2 而且总宽太窄，
-   * 远看就是一根柱子（2026-12-11 用户："下身对了，上身不对"）。
-   * 现在：肩 ±3.7、腰 ±1.9，肩接近腰的两倍，"肩宽腰细"才立得住。
-   * 段越高肩越窄一点点（仙气），但不低于 3.4。
+   * ═══ 两段式：这套袍子是全仓库所有带身体的衣服的共同结构 ═══
+   *
+   * 参照（都在 src/ui/）：
+   *   · era2.ts 的 drawLongbowSoldier —— 长摆纹章战袍
+   *   · era2.ts 的札甲兵          —— 下裙 + 胸甲
+   *   · era2-mod.ts 的剑士        —— 链甲下摆 + 战袍罩衣
+   *
+   *     ① 下摆  -9.8 → -6.2   短，只到胯下（**腿必须露出来**）
+   *     ② 上身  -15.4 → -9.6   独立的衣服块
+   *     ③ 腰带  -10.2 → -9.2   横条，压在两段接缝上
+   *
+   * 2026-12-12 之前我画的是一整块从肩拖到 -6.2 的梯形——**没有分段就没有体态**，
+   * 袍子把腿和腰全糊住了，用户说袍子遮住了体态。分段之后，腰线自然出现。
+   *
+   * 每段都画两块：底块 + 受光块（左上一道斜边）。这是布料而不是色块的最小配方。
    */
-  const shHalf = Math.max(3.4, 3.75 / tier.h);
-  const waistHalf = 1.9 / tier.h;
-  const hemHalf = (air ? 4.9 : 4.6) * tier.h;
-  /** 肩甲的半宽，比袍身再宽一圈（倒三角的关键） */
-  const padHalf = shHalf + 0.85;
+  const shHalf = Math.max(3.2, 3.35 / tier.h);
+  const waistHalf = 2.35;
+  const hemHalf = 2.85 * tier.h;      // 下摆比腰略宽，但不夸张（夸张就成裙子）
+  const padHalf = shHalf + 0.8;
 
   if (ghost) ctx.globalAlpha *= 0.80;
 
-  /* ② 后摆：往左后拖一截（侧面的"风"，也是朝向线索） */
+  /* ─── ① 下摆（胯下那一段）─── */
+  poly(ctx, [
+    [-waistHalf, hemTop], [waistHalf * 0.95, hemTop],
+    [hemHalf, hemBot], [-hemHalf, hemBot - 0.2],
+  ], mid, stroke, 0.6);
+  // 受光块（左上）
+  poly(ctx, [
+    [-waistHalf + 0.15, hemTop - 0.15], [-0.2, hemTop - 0.15],
+    [-0.3, hemBot - 0.2], [-hemHalf + 0.45, hemBot - 0.35],
+  ], lit);
+  // 背光块（右下）
+  poly(ctx, [
+    [0.9, hemTop - 0.1], [waistHalf * 0.9, hemTop - 0.1],
+    [hemHalf - 0.15, hemBot - 0.2], [0.6, hemBot - 0.25],
+  ], dark);
+  // 下摆开衩：中间一道竖缝（长袍走路时的开衩，是布的标志）
   if (!air) {
-    poly(ctx, [
-      [-waistHalf - 0.2, waistY + 1.0], [-2.6, waistY + 3.8],
-      [-4.6, hemY + 1.6], [-3.2, hemY + 2.6], [-1.8, waistY + 3.4],
-    ], dark, stroke, 0.46);
+    seg(ctx, 0.1, hemTop + 0.4, 0.25, hemBot - 0.1, shade(robe, -0.42), 0.5);
   }
 
-  /*
-   * ③ 袍身：宽肩 → 收腰 → 下摆外撇。
-   *
-   * ── 「穿在身上」而不是「贴上去的纸片」──────────────────────────────
-   * 用户 2026-12-12：「看上去还是向折叠的纸片，服饰像是仿射变换贴到骨架上」。
-   * 看原版步兵（`angled-units.ts` 的 `drawLevySoldier`）就明白差在哪：
-   *
-   *   它每一层都是 **底色一块 + 受光块 + 背光块**，而且
-   *   **亮暗两块的边界是斜的**（从肩斜到腰），不是竖直平行的。
-   *   那条斜边界就是「衣褶转折线」——平面靠它读成体积。
-   *
-   * 我第一版只做「一块底 + 左亮右暗」，边界是竖的，所以像纸片。
-   * 现在照它做：底色 → 左侧斜折受光 → 右侧斜折背光 → 再加三道斜褶。
-   * 褶子不用多，两道就够（一格 20px，多了糊）。
-   */
-
-  /* 3.1 底色（整块） */
+  /* ─── ② 上身（腰以上）─── */
   poly(ctx, [
-    [-shHalf + lean * 0.5, top + 1.0],     // 后肩（低、靠后）
-    [shHalf + lean, top - 0.6],            // 前肩（高）
-    [1.9, waistY - 1.2],
-    [waistHalf, waistY],                   // 最细处
-    [2.4, waistY + 2.2],
-    [hemHalf, hemY + 0.4],
-    [-hemHalf + 0.5, hemY + 1.6],
-    [-2.2, waistY + 2.0],
-    [-waistHalf, waistY],
-    [-1.9 + lean * 0.5, waistY - 1.2],
-  ], mid, stroke, 0.58);
-
-  /* 3.2 左侧受光面：边界是**斜的**（肩点 → 腰点），不是竖直 */
+    [-shHalf + lean * 0.5, top + 0.2],       // 后肩
+    [shHalf + lean, top - 0.4],              // 前肩（略高）
+    [waistHalf * 0.92 + lean * 0.35, waistY - 0.2],
+    [-waistHalf * 0.92 + lean * 0.35, waistY - 0.2],
+  ], mid, stroke, 0.62);
+  // 受光块：**边界是斜的**（从肩斜到腰），这条斜线就是衣褶
   poly(ctx, [
-    [-shHalf + lean * 0.5, top + 0.8],          // 后肩
-    [-0.5 + lean * 0.75, top - 0.5],            // 前胸中线偏左（比肩更靠前）
-    [-0.35, waistY + 0.6],                      // 斜着收到腰
-    [-2.0, waistY + 1.6],                       // 顺着腰往下
-    [-hemHalf + 0.6, hemY + 1.4],               // 下摆左角
+    [-shHalf + lean * 0.5, top + 0.1], [-0.3 + lean * 0.8, top - 0.3],
+    [-0.15 + lean * 0.4, waistY - 0.35], [-waistHalf * 0.9 + lean * 0.35, waistY - 0.35],
   ], lit);
-
-  /* 3.3 右侧背光面：边界也是斜的（前肩 → 前腰 → 下摆右角） */
+  // 背光块（右肋）
   poly(ctx, [
-    [0.7 + lean, top - 0.3],
-    [shHalf + lean, top - 0.5],
-    [1.85, waistY - 0.9],
-    [waistHalf, waistY],
-    [2.35, waistY + 2.0],
-    [hemHalf, hemY + 0.3],
-    [1.3, hemY + 0.5],                          // 斜着回到下摆内侧
+    [0.9 + lean, top - 0.15], [shHalf + lean, top - 0.35],
+    [waistHalf * 0.9 + lean * 0.35, waistY - 0.3], [1.3 + lean * 0.5, waistY - 0.3],
   ], dark);
 
-  /* 3.4 衣褶：两道斜线，暗示袍子有厚度（不画则平面） */
-  seg(ctx,
-    shHalf * 0.45 + lean, top + 1.0,
-    1.05, waistY + 1.4,
-    shade(robe, -0.24), 0.42);
-  seg(ctx,
-    -1.4 + lean * 0.6, top + 2.2,
-    -0.9, waistY + 2.6,
-    shade(robe, -0.16), 0.36);
-  /* 下摆的一道横折（袍摆在膝上翻一层，立刻有"布"的感觉） */
-  seg(ctx,
-    -hemHalf + 0.7, hemY - 1.6,
-    hemHalf - 0.2, hemY - 2.0,
-    shade(robe, -0.30), 0.5);
-
-  /*
-   * 3.5 下摆内侧翻边：底摆不是一条线，是**一层布折过来的厚度**。
-   * 画一条比底摆深一档的窄条压在底边上方，下摆立刻从"剪影"变成"布料"。
-   * （建筑/船体的檐口就是这么做的，见 era2.ts 的飞檐：底色 + tileLit + tileShade 三层。）
-   */
+  /* ─── ②·五 肩：一片压在肩上的斜块（倒三角的来源）─── */
   poly(ctx, [
-    [-hemHalf + 0.6, hemY + 1.5], [hemHalf - 0.1, hemY + 0.3],
-    [hemHalf - 0.4, hemY - 1.2], [-hemHalf + 1.0, hemY + 0.2],
-  ], shade(robe, -0.34));
-  /* 底边最下沿的一条更深的边，模拟布料的投影厚度 */
-  seg(ctx, -hemHalf + 0.9, hemY + 1.2, hemHalf - 0.35, hemY - 0.1, shade(robe, -0.5), 0.6);
-
-  /*
-   * ③·五 肩部块面（倒三角的来源）
-   *
-   * 照铁器 `ipoly([[-4.8,-17.2],[-1.6,-17.2],[-1.8,-14.4],[-4.6,-14.8]])` 那种
-   * "一片压在肩上的斜块"。没有这一块，袍子再宽也只是一个桶。
-   * 后肩一片、前肩一片，前肩那片更大（透视近大远小）。
-   */
-  // 后肩（左）
-  poly(ctx, [
-    [-padHalf + lean * 0.5, top + 0.2], [-shHalf * 0.4 + lean * 0.5, top + 0.4],
-    [-shHalf * 0.45, top + 3.2], [-padHalf + lean * 0.5 + 0.2, top + 3.6],
+    [-padHalf + lean * 0.5, top + 0.3], [-shHalf * 0.3 + lean * 0.5, top + 0.1],
+    [-shHalf * 0.35, top + 2.4], [-padHalf + lean * 0.5 + 0.15, top + 2.8],
   ], dark, stroke, 0.44);
-  // 前肩（右，更大）
   poly(ctx, [
-    [shHalf * 0.35 + lean, top - 0.9], [padHalf + lean, top - 1.4],
-    [padHalf + lean - 0.15, top + 2.6], [shHalf * 0.4 + lean, top + 2.8],
+    [shHalf * 0.3 + lean, top - 0.5], [padHalf + lean, top - 0.1],
+    [padHalf + lean - 0.1, top + 2.2], [shHalf * 0.35 + lean, top + 2.4],
   ], mid, stroke, 0.46);
-  // 前肩的受光边
   poly(ctx, [
-    [shHalf * 0.4 + lean, top - 0.7], [padHalf + lean - 0.2, top - 1.2],
-    [padHalf + lean - 0.35, top + 0.4], [shHalf * 0.45 + lean, top + 0.5],
+    [shHalf * 0.35 + lean, top - 0.35], [padHalf + lean - 0.15, top + 0.05],
+    [padHalf + lean - 0.3, top + 1.0], [shHalf * 0.4 + lean, top + 1.1],
   ], lit);
 
-  /* 交领右衽：从后颈斜下到前腰（斜着才像侧身） */
+  /* ─── ③ 交领右衽：从后颈斜下到前腰 ─── */
   poly(ctx, [
-    [-1.4 + lean * 0.5, top + 1.4], [0.8 + lean, top],
-    [1.65, waistY + 1.0], [0.1, waistY + 1.2],
+    [-1.2 + lean * 0.5, top + 0.4], [0.7 + lean, top - 0.1],
+    [1.3, waistY - 0.5], [-0.1, waistY - 0.45],
   ], lit, stroke, 0.38);
-  seg(ctx, -1.4 + lean * 0.5, top + 1.6, 1.45, waistY + 1.0, shade(robe, -0.45), 0.85);
+  seg(ctx, -1.2 + lean * 0.5, top + 0.55, 1.15, waistY - 0.5, shade(robe, -0.45), 0.85);
 
-  /* 腰带：把腰扎出来 */
+  /* ─── ④ 腰带：压在两段接缝上 ─── */
   poly(ctx, [
-    [-waistHalf - 0.3, waistY - 0.6], [waistHalf + 0.3, waistY - 0.6],
-    [waistHalf + 0.2, waistY + 1.0], [-waistHalf - 0.2, waistY + 1.0],
-  ], shade(robe, -0.38), stroke, 0.45);
-  /* 带结 + 两条往侧后飘的带子 */
+    [-waistHalf - 0.2, hemTop + 0.15], [waistHalf + 0.05, hemTop + 0.15],
+    [waistHalf + 0.05, hemTop + 1.15], [-waistHalf - 0.2, hemTop + 1.15],
+  ], shade(robe, -0.40), stroke, 0.44);
+  // 带结 + 一条垂下的带子
   poly(ctx, [
-    [-0.75, waistY + 0.8], [0.45, waistY + 0.8],
-    [0.1, waistY + 2.0], [-0.5, waistY + 1.9],
+    [-0.7, hemTop + 1.0], [0.4, hemTop + 1.0],
+    [0.1, hemTop + 2.3], [-0.5, hemTop + 2.2],
   ], '#d6b45e', stroke, 0.38);
-  poly(ctx, [[-0.55, waistY + 1.9], [-0.2, waistY + 1.9], [-1.3, hemY - 0.4], [-1.9, hemY]], shade(robe, -0.16));
-  poly(ctx, [[0.0, waistY + 1.9], [0.35, waistY + 1.8], [0.15, hemY - 0.2], [-0.4, hemY + 0.2]], shade(robe, -0.30));
+  poly(ctx, [[-0.45, hemTop + 2.2], [-0.1, hemTop + 2.2], [-0.7, hemBot + 0.3], [-1.2, hemBot + 0.6]], shade(robe, -0.18));
 
-  /*
-   * ④ 广袖：**只到腰，不垂到胯**。
-   *
-   * 第一版广袖从肩一路拖到胯下，把整个上半身的宽度填平了——
-   * 肩宽和腰宽的对比被吃掉，人看着还是一个桶（2026-12-11 实机看出来的）。
-   * 现在袖子在腰线附近收住，留出"腰"这段最窄的轮廓。
-   */
-  // 后袖（左，露出一角，往左后拖）
+  /* ─── ⑤ 广袖：上缘受光 / 下缘背光 / 袖口翻边 ─── */
+  // 后袖（左，露出一角）
   poly(ctx, [
-    [-padHalf + lean * 0.5, top + 0.4], [-padHalf * 0.45 + lean * 0.5, top + 0.8],
-    [-2.4, waistY - 1.4], [-3.3, waistY - 0.6], [-3.0, waistY - 2.6],
+    [-padHalf + lean * 0.5, top + 0.4], [-shHalf * 0.35 + lean * 0.5, top + 0.6],
+    [-2.1, waistY + 0.6], [-2.9, waistY + 1.4], [-2.7, waistY - 0.3],
   ], dark, stroke, 0.48);
-
-  // 前袖（右，往右前伸，在腰线收住）
-  // 逐层：底色 → 上缘受光 → 下缘背光 → 袖口翻边。分层才有厚度。
+  // 前袖
+  const sleeveX = padHalf + lean + 0.9;
+  const sleeveY = waistY + 0.6;
   poly(ctx, [
-    [padHalf + lean, top - 1.2], [padHalf * 0.5 + lean, top - 0.8],
-    [2.2, waistY - 1.8], [4.3, waistY - 0.4], [4.6, waistY - 2.6],
+    [padHalf + lean, top - 0.1], [shHalf * 0.45 + lean, top + 0.1],
+    [2.0, waistY - 0.6], [sleeveX, sleeveY], [sleeveX + 0.2, sleeveY - 2.1],
   ], mid, stroke, 0.5);
-  /* 袖子上缘受光（肩到袖口的一条窄边） */
   poly(ctx, [
-    [padHalf + lean - 0.15, top - 1.0], [padHalf * 0.55 + lean, top - 0.6],
-    [2.4, waistY - 1.9], [4.35, waistY - 0.9], [4.55, waistY - 2.3],
+    [padHalf + lean - 0.15, top + 0.1], [shHalf * 0.5 + lean, top + 0.3],
+    [2.2, waistY - 0.7], [sleeveX - 0.1, sleeveY - 0.3],
   ], lit);
-  /* 袖子下缘背光（袖底暗，因为光从西北来） */
   poly(ctx, [
-    [2.3, waistY - 1.7], [4.25, waistY - 0.3],
-    [4.4, waistY - 1.0], [2.4, waistY - 2.1],
+    [2.1, waistY - 0.4], [sleeveX - 0.05, sleeveY + 0.1],
+    [sleeveX + 0.1, sleeveY - 1.0], [2.2, waistY - 1.1],
   ], shade(robe, -0.36));
-  /* 袖口翻边：一小段深色，暗示袖口是有厚度的（画了这个就不像纸片） */
+  // 袖口翻边（画了这个就不像纸片）
   poly(ctx, [
-    [4.2, waistY - 0.3], [4.62, waistY - 2.5],
-    [4.3, waistY - 3.0], [3.95, waistY - 0.7],
+    [sleeveX - 0.1, sleeveY + 0.15], [sleeveX + 0.22, sleeveY - 2.05],
+    [sleeveX - 0.05, sleeveY - 2.5], [sleeveX - 0.38, sleeveY - 0.3],
   ], shade(robe, -0.48), stroke, 0.4);
 
   if (ghost) ctx.globalAlpha /= 0.80;
 }
+
 
 /* ───────────────────────────── 道冠 ───────────────────────────── */
 
