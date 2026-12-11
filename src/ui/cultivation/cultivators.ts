@@ -60,6 +60,8 @@ function paintCultivator(
   opts: AngledUnitPaintOpts,
   key: keyof typeof ROBES,
   hand: (c: CanvasRenderingContext2D, y: { chest: number; waist: number; hip: number }) => void,
+  /** 画在人**背后**的东西（血雾、光晕），在腿之前调用 */
+  back?: (c: CanvasRenderingContext2D, y: { chest: number; waist: number; hip: number }) => void,
   bare = false,
 ): void {
   const rank = rankOf(opts);
@@ -123,6 +125,9 @@ function paintCultivator(
 
   const mid = shade(robe, -0.10);
   const lite = shade(robe, 0.14);
+
+  /* ①·五 背后的东西（血雾等）。必须画在身体之前，否则会盖住衣服变成"袍子发紫" */
+  back?.(ctx, { chest: top + 4.2, waist: waistY, hip: hipY });
 
   /* ② 腿 */
   if (air) {
@@ -207,55 +212,118 @@ function drawBareBody(
 
 /* ═══════════════════════════ 五个流派 ═══════════════════════════ */
 
-/** 炼气士：单手托一团灵气，伸到轮廓外（最朴素的修士） */
+/** 炼气士：伸出一条手臂，手掌端着一团灵气（球离身体要有一臂的距离） */
 export function paintQiCultivator(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   paintCultivator(ctx, opts, 'qi', (c, y) => {
-    const ox = 5.2, oy = y.chest + 1.6;
-    // 托掌
-    poly(c, [[3.3, oy + 1.0], [4.9, oy + 0.3], [5.3, oy + 2.0], [3.4, oy + 2.4]], SKIN_LIT, EDGE, 0.42);
-    // 气团
+    /*
+     * 2026-12-12 用户：'光球不要距离身体太近，伸出一只手端着光球就行了'。
+     * 原来球在 x=5.2、袖口在 4.3，贴着袖子长在身上；而且只有一块'托掌'，
+     * 没有手臂。现在补一条从肩到掌的完整手臂，球推到 x=6.6（离肩接近两个身位）。
+     */
+    const shoulderX = 2.6;              // 肩关节
+    const shoulderY = y.chest - 1.2;
+    const elbowX = 4.4;
+    const elbowY = y.chest + 2.4;
+    const palmX = 5.9;
+    const palmY = y.chest + 1.4;
+    const ballX = 6.7;                  // 气团中心（掌外侧）
+    const ballY = palmY - 0.6;
+
+    /* 大臂：肩 → 肘（上臂往下斜） */
+    poly(c, [
+      [shoulderX, shoulderY], [shoulderX + 1.3, shoulderY + 0.4],
+      [elbowX + 0.5, elbowY - 0.6], [elbowX - 0.75, elbowY - 0.9],
+    ], SKIN_LIT, EDGE, 0.44);
+    /* 小臂：肘 → 掌（往前伸，抬起） */
+    poly(c, [
+      [elbowX - 0.6, elbowY - 0.9], [elbowX + 0.55, elbowY - 0.5],
+      [palmX + 0.3, palmY + 0.8], [palmX - 0.6, palmY + 1.1],
+    ], SKIN_LIT, EDGE, 0.44);
+    /* 小臂的背光面（下沿） */
+    poly(c, [
+      [elbowX - 0.5, elbowY - 0.85], [elbowX + 0.4, elbowY - 0.5],
+      [palmX + 0.1, palmY + 0.95], [palmX - 0.5, palmY + 1.0],
+    ], SKIN_SHADE);
+    /* 手掌：摊开托着球 */
+    poly(c, [
+      [palmX - 0.7, palmY + 0.6], [palmX + 0.7, palmY + 0.2],
+      [palmX + 0.9, palmY - 0.9], [palmX - 0.5, palmY - 0.6],
+    ], SKIN_LIT, EDGE, 0.42);
+
+    /* 气团（在掌上方外侧，不碰袖口） */
     c.beginPath();
-    c.arc(ox, oy, 1.95, 0, Math.PI * 2);
+    c.arc(ballX, ballY, 1.9, 0, Math.PI * 2);
     c.fillStyle = '#7fa8c9';
     c.fill();
     c.strokeStyle = shade('#7fa8c9', -0.34);
     c.lineWidth = 0.55;
     c.stroke();
+    /* 高光 */
     c.beginPath();
-    c.arc(ox - 0.2, oy - 0.3, 0.9, 0, Math.PI * 2);
-    c.fillStyle = 'rgba(255,255,255,0.7)';
+    c.arc(ballX - 0.4, ballY - 0.5, 0.85, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(255,255,255,0.72)';
     c.fill();
-    // 绕着的灵气颗粒
-    c.fillStyle = shade('#7fa8c9', 0.2);
-    c.beginPath(); c.arc(ox + 2.2, oy - 1.7, 0.42, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.arc(ox - 1.9, oy - 2.0, 0.35, 0, Math.PI * 2); c.fill();
+    /* 绕着转的灵气颗粒（拉大半径，看得出是'悬在外面'） */
+    c.fillStyle = shade('#7fa8c9', 0.22);
+    c.beginPath(); c.arc(ballX + 2.1, ballY - 1.9, 0.4, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.arc(ballX - 2.0, ballY - 2.1, 0.34, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.arc(ballX + 1.3, ballY + 1.9, 0.3, 0, Math.PI * 2); c.fill();
   });
 }
 
-/** 剑修：长剑斜背身后，剑柄从后肩探出（不拿手上） */
+/** 剑修：长剑斜背在身后，柄从后肩探出，剑尖高过头顶（不拿手上） */
 export function paintSwordCultivator(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  /*
+   * 剑画在**人背后**（back 钩子）：先画剑，再画身体，袍子会盖住剑的中段，
+   * 只露出后肩的柄和头侧的剑尖——这才像'背着'，而不是'贴在胸前'。
+   */
   paintCultivator(ctx, opts, 'sword', (c, y) => {
-    const top = y.chest - 4.2;
-    // 剑鞘：斜背，从后肩到前腰
+    // 前手：握剑柄的右手（露在身体前侧，让人看得出剑是被手扶着的）
     poly(c, [
-      [-3.0, top + 1.0], [-2.4, top - 0.3], [3.2, top - 8.4], [3.8, top - 7.8], [-2.3, top + 0.4],
+      [2.2, y.chest - 0.6], [3.3, y.chest - 0.1],
+      [3.0, y.chest + 1.6], [2.0, y.chest + 1.2],
+    ], SKIN_LIT, EDGE, 0.42);
+  }, (c, y) => {
+    const sh = y.chest - 4.2;   // = 肩线
+    /*
+     * 剑鞘：从后腰（左下）斜到右肩后方（右上）。
+     * 起点 -14.4 在背后、终点 -23.8 高过头顶——剑尖高过头是对的，
+     * 但不要顶到格子上沿（hitTop 28）。
+     */
+    poly(c, [
+      [-3.0, sh + 1.0], [-2.4, sh - 0.3],
+      [2.9, sh - 7.6], [3.5, sh - 7.0], [-2.3, sh + 0.4],
     ], '#7d8b99', '#4e5a66', 0.46);
-    // 露出的剑刃（后上方那截）
+    /* 鞘上的两道箍（细节，实机看不清但放大时有质感） */
+    seg(c, -1.4, sh - 1.6, -0.9, sh - 1.5, '#5e6a76', 0.7);
+    seg(c, 0.9, sh - 4.6, 1.4, sh - 4.5, '#5e6a76', 0.7);
+    /* 露出的剑刃（后上方那截，高过头顶） */
     poly(c, [
-      [2.9, top - 8.0], [3.7, top - 8.6], [5.2, top - 11.2], [4.5, top - 11.6], [2.7, top - 8.4],
+      [2.7, sh - 7.2], [3.4, sh - 7.8],
+      [4.9, sh - 10.2], [4.2, sh - 10.6], [2.5, sh - 7.6],
     ], '#e4edf5', '#8fa0b2', 0.44);
-    // 剑柄（后肩外侧，伸出轮廓）
+    /* 剑刃的脊线 */
+    seg(c, 2.8, sh - 7.5, 4.5, sh - 10.3, '#aabccd', 0.3);
+    /* 剑格（横在剑刃与柄之间） */
     poly(c, [
-      [-3.4, top + 1.6], [-2.7, top + 0.4], [-4.5, top - 1.8], [-5.1, top - 1.0], [-3.6, top + 1.0],
+      [2.5, sh - 7.9], [3.6, sh - 8.3], [3.8, sh - 7.6], [2.7, sh - 7.2],
+    ], '#c9a35a', '#8b6f3c', 0.38);
+    /* 剑柄：从后肩往左下伸，末端露在肩后轮廓外 */
+    poly(c, [
+      [-3.3, sh + 1.5], [-2.6, sh + 0.4],
+      [-4.3, sh - 1.4], [-4.9, sh - 0.7], [-3.5, sh + 0.9],
     ], '#8b6f3c', '#5e4a26', 0.44);
+    /* 缠绕的绳（柄的纹理） */
+    seg(c, -3.0, sh + 0.9, -3.8, sh + 0.0, '#d6b45e', 0.35);
+    seg(c, -3.4, sh + 0.4, -4.2, sh - 0.5, '#d6b45e', 0.35);
+    /* 剑首圆头 */
     c.beginPath();
-    c.arc(-4.9, top - 1.4, 0.8, 0, Math.PI * 2);
+    c.arc(-4.7, sh - 1.1, 0.78, 0, Math.PI * 2);
     c.fillStyle = '#c9a35a';
     c.fill();
     c.strokeStyle = '#5e4a26';
     c.lineWidth = 0.4;
     c.stroke();
-    seg(c, -2.9, top + 0.8, 2.7, top - 8.0, '#9aa9b7', 0.36);
   });
 }
 
@@ -286,46 +354,113 @@ export function paintFistCultivator(ctx: CanvasRenderingContext2D, opts: AngledU
     c.strokeStyle = EDGE;
     c.lineWidth = 0.42;
     c.stroke();
-  }, true);
+  }, undefined, true);
 }
 
-/** 魔修：暗红袍，掌心悬一点血光，周身血雾 */
+/** 魔修：暗红袍，周身血雾从背后涌出，掌心一点血光 */
 export function paintBloodCultivator(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   paintCultivator(ctx, opts, 'blood', (c, y) => {
-    // 掌心血光（伸到轮廓外）
+    /* 掌心血光：往前伸，和炼气士同一个手法（有手臂才有'施法'感） */
+    const palmX = 5.4;
+    const palmY = y.chest + 2.0;
+    poly(c, [
+      [2.4, y.chest - 1.0], [3.6, y.chest - 0.4],
+      [palmX + 0.3, palmY + 0.6], [palmX - 0.5, palmY + 1.0],
+    ], SKIN_LIT, EDGE, 0.44);
+    poly(c, [
+      [2.6, y.chest - 0.85], [3.55, y.chest - 0.35],
+      [palmX + 0.1, palmY + 0.75], [palmX - 0.35, palmY + 0.95],
+    ], SKIN_SHADE);
+    /* 血光团 */
     c.beginPath();
-    c.arc(4.9, y.chest + 1.8, 1.25, 0, Math.PI * 2);
-    c.fillStyle = 'rgba(210,70,80,0.85)';
+    c.arc(palmX + 0.5, palmY, 1.15, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(232, 74, 86, 0.92)';
     c.fill();
-    c.strokeStyle = 'rgba(150,40,55,0.9)';
-    c.lineWidth = 0.4;
+    c.strokeStyle = 'rgba(120, 24, 36, 0.95)';
+    c.lineWidth = 0.45;
     c.stroke();
-    // 血雾包身
+    c.beginPath();
+    c.arc(palmX + 0.3, palmY - 0.25, 0.45, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(255, 190, 190, 0.75)';
+    c.fill();
+  }, (c, y) => {
+    /*
+     * 血雾：画在**人背后**。
+     *
+     * 2026-12-12 用户：'魔修的血雾我现在看不出来'。
+     * 原因有两个，都在这段里修掉了：
+     *   ① 原来画在最后（盖在袍子上），alpha 只有 0.15，等于给袍子蒙一层灰；
+     *   ② 颜色和袍色（#8e3040）几乎一样，同色叠加看不见。
+     * 现在放到背后层、换亮一档的红（#d4535f），从袍子边缘透出来才像'雾包着人'。
+     */
     for (let i = 0; i < 3; i++) {
-      c.fillStyle = `rgba(150,40,55,${0.15 - i * 0.045})`;
+      c.fillStyle = `rgba(212, 83, 95, ${0.30 - i * 0.08})`;
       c.beginPath();
-      c.ellipse(0.5, y.chest + 1.0, 5.0 - i * 0.85, 3.6 - i * 0.7, 0.04, 0, Math.PI * 2);
+      c.ellipse(
+        0.4 - i * 0.5, y.chest + 1.2 + i * 0.6,
+        6.2 - i * 1.1, 4.6 - i * 0.9,
+        0.05, 0, Math.PI * 2,
+      );
+      c.fill();
+    }
+    /* 雾里飘的两缕（往上散） */
+    for (let i = 0; i < 2; i++) {
+      c.fillStyle = 'rgba(212, 83, 95, 0.14)';
+      c.beginPath();
+      c.ellipse(-2.6 - i * 1.1, y.chest - 1.5 - i * 1.2, 2.4 - i * 0.5, 1.5, -0.3, 0, Math.PI * 2);
       c.fill();
     }
   });
 }
 
-/** 魂修：半透明广袖，魂珠悬在身前（浮着，不拿手上） */
+/** 魂修：半透明广袖，魂珠悬在袖外（要有手臂，不然看着少一只胳膊） */
 export function paintSoulCultivator(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   paintCultivator(ctx, opts, 'soul', (c, y) => {
+    /*
+     * 2026-12-12 用户：'魂修看上去好像少了一只手'。
+     * 原来只画了一颗珠子 + 两个小点，没有任何手臂；加上广袖本身是半透明的，
+     * 袖子下面就是空的，读起来就是缺胳膊。现在补一条完整手臂托着魂珠。
+     */
+    const shoulderX = 2.4;
+    const shoulderY = y.chest - 1.0;
+    const palmX = 5.2;
+    const palmY = y.chest + 1.8;
+
+    /* 手臂：肩 → 掌（半透明，因为魂修整个人是虚的） */
+    c.globalAlpha *= 0.88;
+    poly(c, [
+      [shoulderX, shoulderY], [shoulderX + 1.1, shoulderY + 0.6],
+      [palmX + 0.2, palmY + 0.8], [palmX - 0.7, palmY + 1.1],
+    ], '#b9cfdb', '#8fb3c4', 0.42);
+    /* 手臂下沿的阴影 */
+    poly(c, [
+      [shoulderX + 0.2, shoulderY + 0.4], [shoulderX + 1.0, shoulderY + 0.7],
+      [palmX + 0.0, palmY + 0.9], [palmX - 0.55, palmY + 1.05],
+    ], '#8fb3c4');
+    /* 手掌：托着珠 */
+    poly(c, [
+      [palmX - 0.6, palmY + 0.7], [palmX + 0.5, palmY + 0.3],
+      [palmX + 0.7, palmY - 0.7], [palmX - 0.45, palmY - 0.5],
+    ], '#c8dde6', '#8fb3c4', 0.4);
+    c.globalAlpha /= 0.88;
+
+    /* 魂珠：悬在掌上方 */
     c.beginPath();
-    c.arc(4.4, y.chest + 1.6, 1.05, 0, Math.PI * 2);
+    c.arc(palmX + 0.2, palmY - 1.3, 1.05, 0, Math.PI * 2);
     c.fillStyle = '#d4e8f0';
     c.fill();
     c.strokeStyle = '#8fb3c4';
     c.lineWidth = 0.45;
     c.stroke();
-    c.fillStyle = 'rgba(212,232,240,0.5)';
+    /* 珠子里的光核 */
     c.beginPath();
-    c.arc(3.0, y.chest + 0.2, 0.48, 0, Math.PI * 2);
+    c.arc(palmX + 0.05, palmY - 1.5, 0.42, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(255,255,255,0.8)';
     c.fill();
-    c.beginPath();
-    c.arc(5.4, y.chest + 3.0, 0.4, 0, Math.PI * 2);
-    c.fill();
+    /* 散开的魂气（几粒小光点，围着珠子） */
+    c.fillStyle = 'rgba(200,221,230,0.55)';
+    c.beginPath(); c.arc(3.4, palmY - 2.4, 0.42, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.arc(palmX + 2.0, palmY - 2.6, 0.34, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.arc(palmX + 2.3, palmY + 0.6, 0.3, 0, Math.PI * 2); c.fill();
   });
 }
