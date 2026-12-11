@@ -85,15 +85,19 @@ export function shade(hex: string, k: number): string {
  * 全部照 drawIronLegs 的读数。名字用中文注释，方便下一个人搜。
  */
 export const BODY = {
-  foot: 0.0,        // 脚底
-  knee: -3.2,       // 膝
-  hip: -9.8,        // 腿根（胯）
-  waist: -10.4,     // 腰最细处
-  chest: -16.8,     // 胸 / 肩线
-  headY: -19.0,     // 头中心
-  hipHalf: 2.6,     // 胯半宽
-  footHalf: 3.8,    // 脚半宽（外八跨步的落点）
-  headHalf: 1.6,    // 头半宽
+  foot: 0.0,            // 脚底
+  knee: -2.6,           // 膝
+  hip: -7.8,            // 腿根（胯）
+  waist: -9.4,          // 腰
+  hemTop: -9.8,         // 下摆上沿
+  hemBot: -6.2,         // 下摆下沿
+  chest: -15.4,         // 肩线 / 胸
+  shoulderEdge: -15.5,  // 肩衬上沿
+  shoulderBottom: -14.0,// 肩衬下沿
+  headY: -17.9,         // 头中心
+  hipHalf: 2.2,         // 胯半宽
+  footHalf: 3.2,        // 脚半宽
+  headHalf: 1.6,        // 头半宽
 } as const;
 
 
@@ -187,7 +191,11 @@ export function drawDanglingLegs(
 
 /* ───────────────────────────── 头 ───────────────────────────── */
 
-/** 头：照抄 `drawIronFace`（实心脖子 + 六边形脸 + 右侧暗面）。hx/hy 是头中心。 */
+/**
+ * 头：照抄 `drawHumanHead`（fantasy-era2a.ts）。实心脖子 + 六边形脸 + 右侧暗面。
+ * @param hx 头中心 x（前倾时由调用方平移）
+ * @param hy 头中心 y
+ */
 export function drawHead(
   ctx: CanvasRenderingContext2D,
   hx: number,
@@ -197,32 +205,29 @@ export function drawHead(
   edge: string,
 ): void {
   /*
-   * 脖子要**明显露出**一段（从下颌到肩）。
-   * 第一版脖子只有 1.4 高，头直接坐在肩上，实机看着像"没有脖子"。
-   * 现在给 2.2，并且在脖子两侧各留一条暗边（有阴影才有体积）。
+   * 脸：比例照 `drawHumanHead`（fantasy-era2a.ts）
+   *   脸  hy-1.3（额头）→ hy+2.0（下巴），高 3.3，宽 -1.7 ~ 1.6
+   *   脖 hy+1.2 → hy+2.8
+   * **脸的上下轮廓不要改**——改了就和旁边所有兵的脸不在一个水平线上。
    */
+  // 脖子
   poly(ctx, [
-    [hx - 0.95, hy + 1.0], [hx + 0.95, hy + 1.0],
-    [hx + 1.05, hy + 3.2], [hx - 1.05, hy + 3.2],
+    [hx - 0.9, hy + 1.2], [hx + 0.9, hy + 1.2],
+    [hx + 1.0, hy + 2.8], [hx - 1.0, hy + 2.8],
   ], skinShade);
-  // 脖子左侧受光
+  // 六边形脸
   poly(ctx, [
-    [hx - 0.85, hy + 1.1], [hx - 0.1, hy + 1.1],
-    [hx - 0.1, hy + 3.1], [hx - 0.95, hy + 3.1],
-  ], skinLit);
-  // 六边形脸（比第一版大一档，实机才看得清）
-  poly(ctx, [
-    [hx - 1.75, hy - 1.6], [hx + 1.75, hy - 1.6], [hx + 1.85, hy + 0.5],
-    [hx + 0.8, hy + 2.1], [hx - 0.8, hy + 2.1], [hx - 1.85, hy + 0.5],
-  ], skinLit, edge, 0.46);
+    [hx - 1.6, hy - 1.3], [hx + 1.5, hy - 1.3], [hx + 1.8, hy + 0.5],
+    [hx + 0.9, hy + 2.0], [hx - 1.1, hy + 2.0], [hx - 1.7, hy + 0.5],
+  ], skinLit, edge, 0.54);
   // 右侧暗面
   poly(ctx, [
-    [hx + 0.3, hy - 1.4], [hx + 1.65, hy - 1.4],
-    [hx + 1.8, hy + 0.5], [hx + 0.8, hy + 2.0], [hx + 0.15, hy + 2.0],
+    [hx + 0.2, hy - 1.1], [hx + 1.4, hy - 1.1],
+    [hx + 1.6, hy + 0.5], [hx + 0.8, hy + 1.8], [hx + 0.1, hy + 1.8],
   ], skinShade);
   // 眼（一小道，实机上才读得出"有脸"）
   ctx.fillStyle = edge;
-  ctx.fillRect(hx + 0.85, hy - 0.1, 0.75, 0.62);
+  ctx.fillRect(hx + 0.55, hy + 0.05, 0.6, 0.5);
 }
 
 /* ───────────────────────────── 一层工具 ───────────────────────────── */
@@ -457,14 +462,23 @@ export function drawCrown(
   const hair = shade(robe, -0.52);
   const hairLit = shade(robe, -0.40);
 
-  /* ① 头顶和后脑的头发（所有段都画，这是"不是秃子"的底线） */
+  /*
+   * ① 头顶的头发：**只盖额头以上**（`hy-1.3` 是发际线）。
+   *
+   * 用户 2026-12-12：「头发太多面部太少」。当时头发从 hy-2.2 一路压到 hy+0.6，
+   * 脸只剩一条缝。参照剑士的头盔——它只盖到 hy-0.8，脸的下半部整个露出来。
+   * 这里发际线定在 hy-1.3（正好是脸的额头线），脸 3.3 的高度全部保留。
+   */
   poly(ctx, [
-    [hx - 2.1, hy - 2.2], [hx - 0.2, hy - 3.0], [hx + 1.7, hy - 2.2],
-    [hx + 2.0, hy - 1.3], [hx + 1.7, hy + 0.4], [hx - 2.3, hy + 0.6],
+    [hx - 1.85, hy - 1.15],      // 左鬓角（贴着脸的侧沿）
+    [hx - 1.55, hy - 2.55],      // 左额角往上
+    [hx - 0.1, hy - 3.15],       // 头顶
+    [hx + 1.4, hy - 2.6],        // 右额角
+    [hx + 1.75, hy - 1.15],      // 右鬓角
   ], hair, edge, 0.46);
   /* 头顶受光的一小块（有高光才看得出是头发，不是一顶黑帽） */
   poly(ctx, [
-    [hx - 1.3, hy - 2.4], [hx - 0.1, hy - 2.85], [hx + 0.7, hy - 2.2], [hx - 1.0, hy - 1.85],
+    [hx - 1.1, hy - 2.3], [hx - 0.1, hy - 2.85], [hx + 0.8, hy - 2.35], [hx - 0.75, hy - 1.95],
   ], hairLit);
 
   if (crown === 0) {

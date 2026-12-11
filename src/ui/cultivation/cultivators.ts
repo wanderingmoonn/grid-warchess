@@ -23,8 +23,8 @@ import {
   drawCrown, drawRankAura, rankOf, tierOf,
 } from './parts.ts';
 
-/** 上身前倾量：和 parts.ts 保持一致 */
-const LEAN = 2.2;
+/** 上身前倾量：和 parts.ts 保持一致（剑士 0.6 / 牧师 0，取 0.5 站得直） */
+const LEAN = 0.5;
 /** 御空时整人上浮多少 */
 const LIFT = 5.4;
 
@@ -111,7 +111,7 @@ function paintCultivator(
   const waistY = BODY.waist - lift;
   const hipY = BODY.hip - lift;
   const headY = BODY.headY - lift;
-  const hemY = hipY + 2.6;   // 袍摆末端（腰下两格半）
+  const hemY = BODY.hemBot - lift;   // 下摆下沿（照剑士 -6.2）
 
   /* ① 投影：御空的影子由引擎在脚下 10.2 处画，这里只管落地时 */
   if (!air && !ghost) {
