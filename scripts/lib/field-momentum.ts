@@ -154,7 +154,11 @@ export function fieldMomentum(s: GameState, me: PlayerId, subject: Side): FieldM
         adv = 0;
       }
       const risk = taken / Math.max(1, subject.H);
-      const momentum = Math.max(-1, Math.min(1, adv - risk));
+      /*
+       * ⚠️ **不夹 −1~1**（用户 2026-12-11 20:34 / 21:48）。和 `field-two.ts` 同一口径：
+       * 多兵集火、分母小的时候它本来就该大于 1；夹平会抹掉"被两倍火力压着"这件事。
+       */
+      const momentum = adv - risk;
       cells.set(y * s.w + x, { x, y, bestDealt, bestTarget, taken, momentum });
     }
   }
