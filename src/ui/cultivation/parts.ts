@@ -274,7 +274,23 @@ export function drawRobedBody(
     ], dark, stroke, 0.46);
   }
 
-  /* ③ 袍身：宽肩 → 收腰 → 下摆外撇 */
+  /*
+   * ③ 袍身：宽肩 → 收腰 → 下摆外撇。
+   *
+   * ── 「穿在身上」而不是「贴上去的纸片」──────────────────────────────
+   * 用户 2026-12-12：「看上去还是向折叠的纸片，服饰像是仿射变换贴到骨架上」。
+   * 看原版步兵（`angled-units.ts` 的 `drawLevySoldier`）就明白差在哪：
+   *
+   *   它每一层都是 **底色一块 + 受光块 + 背光块**，而且
+   *   **亮暗两块的边界是斜的**（从肩斜到腰），不是竖直平行的。
+   *   那条斜边界就是「衣褶转折线」——平面靠它读成体积。
+   *
+   * 我第一版只做「一块底 + 左亮右暗」，边界是竖的，所以像纸片。
+   * 现在照它做：底色 → 左侧斜折受光 → 右侧斜折背光 → 再加三道斜褶。
+   * 褶子不用多，两道就够（一格 20px，多了糊）。
+   */
+
+  /* 3.1 底色（整块） */
   poly(ctx, [
     [-shHalf + lean * 0.5, top + 1.0],     // 后肩（低、靠后）
     [shHalf + lean, top - 0.6],            // 前肩（高）
@@ -287,17 +303,53 @@ export function drawRobedBody(
     [-waistHalf, waistY],
     [-1.9 + lean * 0.5, waistY - 1.2],
   ], mid, stroke, 0.58);
-  /* 受光面（左上） */
+
+  /* 3.2 左侧受光面：边界是**斜的**（肩点 → 腰点），不是竖直 */
   poly(ctx, [
-    [-shHalf + lean * 0.5, top + 0.8], [-0.8 + lean * 0.8, top - 0.4],
-    [-0.4, waistY], [-1.0, waistY + 1.8], [-hemHalf + 0.8, hemY + 1.4],
+    [-shHalf + lean * 0.5, top + 0.8],          // 后肩
+    [-0.5 + lean * 0.75, top - 0.5],            // 前胸中线偏左（比肩更靠前）
+    [-0.35, waistY + 0.6],                      // 斜着收到腰
+    [-2.0, waistY + 1.6],                       // 顺着腰往下
+    [-hemHalf + 0.6, hemY + 1.4],               // 下摆左角
   ], lit);
-  /* 暗面（右下） */
+
+  /* 3.3 右侧背光面：边界也是斜的（前肩 → 前腰 → 下摆右角） */
   poly(ctx, [
-    [1.0 + lean, top - 0.2], [shHalf + lean, top - 0.4],
-    [1.9, waistY - 0.8], [waistHalf, waistY],
-    [2.4, waistY + 2.0], [hemHalf, hemY + 0.2],
+    [0.7 + lean, top - 0.3],
+    [shHalf + lean, top - 0.5],
+    [1.85, waistY - 0.9],
+    [waistHalf, waistY],
+    [2.35, waistY + 2.0],
+    [hemHalf, hemY + 0.3],
+    [1.3, hemY + 0.5],                          // 斜着回到下摆内侧
   ], dark);
+
+  /* 3.4 衣褶：两道斜线，暗示袍子有厚度（不画则平面） */
+  seg(ctx,
+    shHalf * 0.45 + lean, top + 1.0,
+    1.05, waistY + 1.4,
+    shade(robe, -0.24), 0.42);
+  seg(ctx,
+    -1.4 + lean * 0.6, top + 2.2,
+    -0.9, waistY + 2.6,
+    shade(robe, -0.16), 0.36);
+  /* 下摆的一道横折（袍摆在膝上翻一层，立刻有"布"的感觉） */
+  seg(ctx,
+    -hemHalf + 0.7, hemY - 1.6,
+    hemHalf - 0.2, hemY - 2.0,
+    shade(robe, -0.30), 0.5);
+
+  /*
+   * 3.5 下摆内侧翻边：底摆不是一条线，是**一层布折过来的厚度**。
+   * 画一条比底摆深一档的窄条压在底边上方，下摆立刻从"剪影"变成"布料"。
+   * （建筑/船体的檐口就是这么做的，见 era2.ts 的飞檐：底色 + tileLit + tileShade 三层。）
+   */
+  poly(ctx, [
+    [-hemHalf + 0.6, hemY + 1.5], [hemHalf - 0.1, hemY + 0.3],
+    [hemHalf - 0.4, hemY - 1.2], [-hemHalf + 1.0, hemY + 0.2],
+  ], shade(robe, -0.34));
+  /* 底边最下沿的一条更深的边，模拟布料的投影厚度 */
+  seg(ctx, -hemHalf + 0.9, hemY + 1.2, hemHalf - 0.35, hemY - 0.1, shade(robe, -0.5), 0.6);
 
   /*
    * ③·五 肩部块面（倒三角的来源）
@@ -354,16 +406,28 @@ export function drawRobedBody(
     [-padHalf + lean * 0.5, top + 0.4], [-padHalf * 0.45 + lean * 0.5, top + 0.8],
     [-2.4, waistY - 1.4], [-3.3, waistY - 0.6], [-3.0, waistY - 2.6],
   ], dark, stroke, 0.48);
+
   // 前袖（右，往右前伸，在腰线收住）
+  // 逐层：底色 → 上缘受光 → 下缘背光 → 袖口翻边。分层才有厚度。
   poly(ctx, [
     [padHalf + lean, top - 1.2], [padHalf * 0.5 + lean, top - 0.8],
     [2.2, waistY - 1.8], [4.3, waistY - 0.4], [4.6, waistY - 2.6],
   ], mid, stroke, 0.5);
+  /* 袖子上缘受光（肩到袖口的一条窄边） */
   poly(ctx, [
-    [padHalf + lean - 0.3, top - 1.0], [padHalf * 0.55 + lean, top - 0.6],
-    [2.4, waistY - 1.8], [4.1, waistY - 0.6],
+    [padHalf + lean - 0.15, top - 1.0], [padHalf * 0.55 + lean, top - 0.6],
+    [2.4, waistY - 1.9], [4.35, waistY - 0.9], [4.55, waistY - 2.3],
   ], lit);
-  seg(ctx, 4.3, waistY - 0.4, 4.6, waistY - 2.6, shade(robe, -0.45), 0.7);
+  /* 袖子下缘背光（袖底暗，因为光从西北来） */
+  poly(ctx, [
+    [2.3, waistY - 1.7], [4.25, waistY - 0.3],
+    [4.4, waistY - 1.0], [2.4, waistY - 2.1],
+  ], shade(robe, -0.36));
+  /* 袖口翻边：一小段深色，暗示袖口是有厚度的（画了这个就不像纸片） */
+  poly(ctx, [
+    [4.2, waistY - 0.3], [4.62, waistY - 2.5],
+    [4.3, waistY - 3.0], [3.95, waistY - 0.7],
+  ], shade(robe, -0.48), stroke, 0.4);
 
   if (ghost) ctx.globalAlpha /= 0.80;
 }
