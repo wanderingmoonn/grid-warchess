@@ -408,6 +408,7 @@ import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { levelById } from '../src/core/level.ts';
 import { unitStatVariant } from '../src/core/unit-variant.ts';
 import { challengePlayerUnitCap, evaluateChallenges } from '../src/core/level-challenges.ts';
+import { evolutionsFrom, isMusou, musouKillReward } from '../src/core/musou/rules.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
 // 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
 import { isImmuneToStatus } from '../src/core/rules.ts';
@@ -20843,6 +20844,97 @@ test('「追」的两条困难要求：信使后撤两格 / 护卫戟兵回来',
   assert.ok(titles.includes('鞍前马后'), '应该有一条「鞍前马后」');
   assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
   assert.ok(!titles.includes('速战速决'), '「速战速决」已经被替换掉了');
+});
+
+test('无双模式：不能产兵、杀人给钱、花钱沿进化链升级', () => {
+  /*
+   * 2026-12-11 新模式的四条硬规则：
+   *   1. 有己方城，但**不产兵**（卡在 produceAt，AI/快捷键都绕不过）；
+   *   2. 击杀敌方单位**给钱**（按造价 30%，至少 5）；
+   *   3. 花钱可以沿进化链升级（兵种变了、血按比例带过去、不占行动）；
+   *   4. 没写 musou 的普通关卡，这些逻辑一行都不跑。
+   */
+  const level = {
+    id: 'test:musou',
+    version: 1,
+    name: '无双测试',
+    map: {
+      id: 'testmap:musou',
+      name: '无双测试',
+      source: 'builtin' as const,
+      w: 12,
+      h: 12,
+      rows: Array.from({ length: 12 }, () => '.'.repeat(12)),
+      citiesA: [{ x: 2, y: 2 }],
+      citiesB: [{ x: 9, y: 9 }],
+    },
+    seats: { count: 2, ai: ['B'] },
+    setup: { startEra: 2 },
+    musou: {},
+    deploy: {
+      A: [{ type: 'militia', x: 2, y: 5 }],
+      B: [{ type: 'militia', x: 6, y: 5 }],
+    },
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 101);
+  assert.equal(isMusou(s), true, '这局是无双模式');
+
+  // ① 产兵被拒（玩家侧），敌方照常
+  const cityA = s.cities.find((c) => c.owner === 'A')!;
+  const cityB = s.cities.find((c) => c.owner === 'B')!;
+  const blocked = produceAt(s, { kind: 'city', city: cityA }, s.unitTypes.militia!);
+  assert.equal(blocked.ok, false, '无双模式不能从城里造兵');
+  assert.ok(!blocked.ok && blocked.reason.includes('无双'), '理由要说清是无双模式');
+  assert.equal(produceAt(s, { kind: 'city', city: cityB }, s.unitTypes.militia!).ok, true, '敌方 AI 不受影响');
+
+  // ② 进化列表：民兵至少能升长枪兵，价钱是造价差
+  const mil = s.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  const opts = evolutionsFrom(s, mil);
+  const spear = opts.find((o) => o.to === 'spearman');
+  assert.ok(spear, '民兵应该能升长枪兵');
+  assert.equal(spear!.cost, Math.max(10, s.unitTypes.spearman!.cost - s.unitTypes.militia!.cost), '价钱按造价差');
+
+  // ③ 花钱升级：扣钱、换兵种、血按比例、不占行动
+  s.players.A.gold = 500;
+  mil.hp = Math.round(s.unitTypes.militia!.maxHp / 2);
+  const beforeHpRatio = mil.hp / s.unitTypes.militia!.maxHp;
+  const goldBefore = s.players.A.gold;
+  const r = applyAction(s, { type: 'EVOLVE', unitId: mil.id, toType: 'spearman' });
+  assert.ok(r.ok, '进化应该成功');
+  const after = r.state;
+  const up = after.units.find((u) => u.id === mil.id)!;
+  assert.equal(up.type, 'spearman', '兵种换了');
+  assert.equal(after.players.A.gold, goldBefore - spear!.cost, '按价扣钱');
+  assert.ok(
+    Math.abs(up.hp / after.unitTypes.spearman!.maxHp - beforeHpRatio) < 0.05,
+    '血量按比例带过去（残血不能变满血）',
+  );
+  assert.equal(up.acted, false, '进化不占行动');
+
+  // ④ 击杀给钱：把对面打成一血，一刀带走
+  const s2 = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 101);
+  const mine = s2.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  const foe = s2.units.find((u) => u.owner === 'B' && u.type === 'militia')!;
+  /* 攻击要贴身：把人挪到相邻格，再把对面压成一血、攻击力拉满 */
+  mine.x = foe.x - 1;
+  mine.y = foe.y;
+  foe.hp = 1;
+  mine.moved = false;
+  mine.acted = false;
+  s2.unitTypes.militia = { ...s2.unitTypes.militia!, atk: 99 };
+  const gold0 = s2.players.A.gold;
+  const fight = applyAction(s2, { type: 'ATTACK', unitId: mine.id, targetId: foe.id });
+  assert.ok(fight.ok, '攻击应该成功');
+  assert.equal(
+    fight.state.players.A.gold,
+    gold0 + musouKillReward(s2, foe),
+    '击杀奖励按被杀手造价折算',
+  );
+
+  // ⑤ 普通关卡不触发
+  const plain = createMatch({ ...DEFAULT_CONFIG }, 101);
+  assert.equal(isMusou(plain), false, '没有 musou 字段就不是无双模式');
+  assert.equal(evolutionsFrom(plain, plain.units.find((u) => u.owner === 'A')!).length, 0, '普通局没有进化选项');
 });
 
 test('「天地双雄」下必须两个无声者都倒下才判赢', () => {

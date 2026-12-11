@@ -39,6 +39,13 @@ import {
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
 import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
+import { transformUnitType } from './unit-transform.ts';
+import {
+  doEvolve,
+  isMusouPlayer,
+  musouAllowsProduce,
+  musouKillReward,
+} from './musou/rules.ts';
 import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
 import type {
   AbilityHooks,
@@ -4247,6 +4254,20 @@ function loseCargo(s: GameState, dead: Unit): void {
  * 不记在人头账上——它们没法归到某个兵种，硬塞给对面会让 MVP 变成
  * "谁清小兵清得多"。那些伤害由 timeline 的差分统计去管。
  */
+/**
+ * 无双模式的击杀奖励（2026-12-11）。
+ *
+ * 放在 `fireKilled` 而不是 `creditKill`：后者只拿到凶手，拿不到"死的是谁"，
+ * 而奖励要按被杀单位的造价算。`fireKilled` 是唯一同时知道两边的地方。
+ */
+function musouRewardOnKill(s: GameState, killer: Unit, victim: Unit): void {
+  if (!isMusouPlayer(s, killer.owner)) return;
+  const reward = musouKillReward(s, victim);
+  if (reward <= 0) return;
+  s.players[killer.owner].gold += reward;
+  pushLog(s, killer.owner, `击杀奖励 +${reward} 金`, true);
+}
+
 function creditKill(s: GameState, killer: Unit): void {
   killer.kills = (killer.kills ?? 0) + 1;
   const tally = (s.killTally ??= {});
@@ -4375,7 +4396,10 @@ function fireKilled(s: GameState, victim: Unit, killer: Unit | undefined): void 
   // 为什么不放在各扩展里各记一遍：以前只有「老兵不死」写 `kills`，
   // 于是没开那个包的对局所有击杀数都是 0，战报卡的 MVP 永远是空的。
   // 击杀是**事实**，不是那个扩展的属性，所以归规则层管。
-  if (killer) creditKill(s, killer);
+  if (killer) {
+    creditKill(s, killer);
+    musouRewardOnKill(s, killer, victim);
+  }
   // 没有凶手（毒死、烧死、桥塌）时，两人局记在对面头上；三人以上没有"对面"
   // 这回事，就记在自己头上——宁可少给一份击杀奖励，也不能凭空发给出局的人。
   const killerOwner = killer
@@ -6170,6 +6194,17 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
         return doMove(next, action.unitId, action.x, action.y);
       case 'REBUILD':
         return doRebuild(next, action.unitId, action.cityId);
+      case 'EVOLVE': {
+        /* 无双模式：花钱沿进化链升级。日志在这里写，musou 模块只管改状态 */
+        const before = next.units.find((u) => u.id === action.unitId);
+        const fromType = before?.type;
+        const evolved = doEvolve(next, action.unitId, action.toType);
+        if (evolved.ok && fromType) {
+          const toName = next.unitTypes[action.toType]?.name ?? action.toType;
+          pushLog(next, by, `${utype(next, fromType).name} 进化成了 ${toName}`, true);
+        }
+        return evolved;
+      }
       case 'ATTACK':
       case 'SIEGE': {
         /*
@@ -7950,6 +7985,15 @@ export function produceAt(
     return { ok: false, reason: `困难模式挑战禁用「${target.name}」` };
   }
   /*
+   * 无双模式：玩家那座城**不产兵**（2026-12-11）。
+   *
+   * 卡在 `produceAt` 是唯一正确的位置——AI、军营、快捷键、界面候选人
+   * 全都从这里过；只挡界面等于没挡。
+   */
+  if (!musouAllowsProduce(s) && isMusouPlayer(s, owner)) {
+    return { ok: false, reason: '无双模式不能生产单位：靠击杀换钱、沿进化链升级' };
+  }
+  /*
    * 困难要求「三千越甲」这类：玩家同时拥有的作战单位有上限（2026-12-09）。
    *
    * 卡在 `produceAt` 而不是界面：AI、城市产线、快捷键全都走这里，
@@ -9003,13 +9047,10 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
         u.hatchLeft = left;
       } else {
         const from = utype(s, u.type);
-        const to = s.unitTypes[hatch.into];
-        if (to) {
-          const ratio = from.maxHp > 0 ? Math.min(1, u.hp / from.maxHp) : 1;
-          u.type = hatch.into;
-          u.hp = Math.max(1, Math.round(to.maxHp * ratio));
+        /* 换兵种 + 按比例带血：统一走 core/unit-transform.ts */
+        if (transformUnitType(s, u, hatch.into)) {
           delete u.hatchLeft;
-          pushLog(s, p, `${from.name} 孵化成了 ${to.name}`, true);
+          pushLog(s, p, `${from.name} 孵化成了 ${utype(s, u.type).name}`, true);
         }
       }
     }

@@ -1,0 +1,166 @@
+/**
+ * 无双模式的规则（2026-12-11）。
+ *
+ * ── 三条约束怎么落地的 ──────────────────────────────────────────
+ *
+ * 1. **场上有一个己方城市 / 不能生产单位**：城市由关卡自己摆（`map.citiesA`）。
+ *    "不能生产"没有另写一套产兵逻辑，而是**在 `produceAt` 里挡一道**——
+ *    那是引擎唯一的产兵入口（城市、军营、AI、快捷键全走它）。
+ *    把限制复制到界面上，AI 和快捷键立刻就能绕过去。
+ *
+ * 2. **开局给初始兵**：沿用关卡的 `deploy`，不新增字段。
+ *
+ * 3. **击杀拿钱**：记在 `fireKilled` 里（唯一知道"谁杀了谁"的地方），
+ *    金额读 `musouKillReward`。没有另开一套击杀监听。
+ *
+ * ── 进化本身 ────────────────────────────────────────────────────
+ *
+ * 边表是脚本从设计文档生成的（`musou/chains.ts`），这里只做三件事：
+ * 按**本局兵种表**裁剪（没开的扩展包不出现）、算钱、换兵种。
+ * 换兵种复用 `core/unit-transform.ts`——和孵化、晋升是同一份实现，
+ * 血量按比例带过去。
+ */
+
+import type { ActionResult, GameState, PlayerId, Unit } from '../types.ts';
+import { EVOLUTION_EDGES } from './chains.ts';
+import type { MusouConfig } from './types.ts';
+import { transformUnitType } from '../unit-transform.ts';
+import { primaryPlayerSeatOfLevel } from '../level-challenges.ts';
+
+/** 这一局的无双配置；没写＝不是无双模式（所有函数据此短路） */
+export function musouOf(state: GameState): MusouConfig | undefined {
+  return state.config.level?.musou;
+}
+
+export function isMusou(state: GameState): boolean {
+  return musouOf(state) !== undefined;
+}
+
+/** 无双模式下能不能产兵（缺省不能） */
+export function musouAllowsProduce(state: GameState): boolean {
+  const cfg = musouOf(state);
+  if (!cfg) return true;
+  return cfg.allowProduce === true;
+}
+
+/** 一条可选项：进化到哪里、叫什么、多少钱、现在买不买得起 */
+export interface EvolutionOption {
+  to: string;
+  name: string;
+  cost: number;
+  affordable: boolean;
+}
+
+/**
+ * 这个单位现在能进化到哪些兵种。
+ *
+ * **按本局兵种表裁剪**：边表里写的是全库（本体 + 所有扩展），
+ * 一局只开几个包，查不到 `state.unitTypes[to]` 的分支直接不出现。
+ * 这就是"不开扩展只见本体链、开了立刻长出新分支"的实现，不需要重新生成表。
+ */
+export function evolutionsFrom(state: GameState, unit: Unit): EvolutionOption[] {
+  if (!isMusou(state) || !unit || unit.hp <= 0) return [];
+  const gold = state.players[unit.owner]?.gold ?? 0;
+  const seen = new Set<string>();
+  const out: EvolutionOption[] = [];
+  for (const e of EVOLUTION_EDGES) {
+    if (e.from !== unit.type) continue;
+    const def = state.unitTypes[e.to];
+    if (!def || seen.has(e.to)) continue;
+    /* 建筑不参与：进化是"兵"的事，墙和塔由建造单位解决 */
+    if (def.category === 'building') continue;
+    seen.add(e.to);
+    const cost = evolveCost(state, e.from, e.to);
+    out.push({ to: e.to, name: def.name, cost, affordable: cost <= gold });
+  }
+  /* 便宜的在前：玩家点开就要看到"现在能买什么" */
+  return out.sort((a, b) => a.cost - b.cost);
+}
+
+/** 这条进化要多少钱：先看关卡的定价表，再退回"两个兵种的造价差" */
+export function evolveCost(state: GameState, from: string, to: string): number {
+  const cfg = musouOf(state);
+  if (cfg?.free) return 0;
+  const fixed = cfg?.costTable?.[`${from}>${to}`];
+  if (typeof fixed === 'number' && Number.isFinite(fixed)) return Math.max(0, Math.round(fixed));
+  const a = state.unitTypes[from]?.cost ?? 0;
+  const b = state.unitTypes[to]?.cost ?? 0;
+  /*
+   * 差价下限 10：同级蜕变（小史莱姆 → 史莱姆这种）差价可能是 0 甚至负数，
+   * 免费进化会让"反复横跳"变成绕开费用的手段，所以兜一个底价。
+   */
+  return Math.max(10, Math.round(b - a));
+}
+
+/** 能不能进化：把"为什么不行"说清楚，界面和 AI 共用 */
+export function canEvolve(
+  state: GameState,
+  unit: Unit | undefined,
+  toType: string,
+): { ok: true } | { ok: false; reason: string } {
+  if (!isMusou(state)) return { ok: false, reason: '这一局不是无双模式' };
+  if (!unit || unit.hp <= 0) return { ok: false, reason: '单位不存在' };
+  const to = state.unitTypes[toType];
+  if (!to) return { ok: false, reason: '本局没有这个兵种' };
+  if (to.category === 'building') return { ok: false, reason: '建筑不能进化' };
+  if (unit.type === toType) return { ok: false, reason: '已经是这个兵种了' };
+  const exists = EVOLUTION_EDGES.some((e) => e.from === unit.type && e.to === toType);
+  if (!exists) return { ok: false, reason: `「${utypeName(state, unit.type)}」进化不到「${to.name}」` };
+  const cost = evolveCost(state, unit.type, toType);
+  const gold = state.players[unit.owner]?.gold ?? 0;
+  if (gold < cost) return { ok: false, reason: `金币不足（需要 ${cost}）` };
+  return { ok: true };
+}
+
+/**
+ * 执行进化：扣钱、换兵种。
+ *
+ * **不消耗行动**（不写 `moved` / `acted`）：这是"花钱变强"，和升级城市同一类，
+ * 不是"这一步做了什么"。代价已经由金币承担了；再占掉一次行动，
+ * 会让"刚要打就进化"变成惩罚，和这一模式"越杀越强"的节奏相反。
+ *
+ * 日志由调用方（`rules.ts` 的动作分发）写——这里只改状态，保持模块无环。
+ */
+export function doEvolve(state: GameState, unitId: string, toType: string): ActionResult {
+  const unit = state.units.find((u) => u.id === unitId);
+  const check = canEvolve(state, unit, toType);
+  if (!check.ok) return check;
+
+  const fromType = unit!.type;
+  const cost = evolveCost(state, fromType, toType);
+  if (cost > 0) state.players[unit!.owner].gold -= cost;
+
+  /* 换兵种 + 按比例带血：同一份实现（孵化 / 晋升 / 进化共用） */
+  if (!transformUnitType(state, unit!, toType)) {
+    if (cost > 0) state.players[unit!.owner].gold += cost;
+    return { ok: false, reason: '换型失败（目标兵种不在本局）' };
+  }
+  return { ok: true, state };
+}
+
+/** 击杀奖励：写死就用写死的，没写按被杀单位造价的 30%（至少 5 金） */
+export function musouKillReward(state: GameState, victim: Unit): number {
+  const cfg = musouOf(state);
+  if (!cfg) return 0;
+  if (typeof cfg.goldPerKill === 'number' && Number.isFinite(cfg.goldPerKill)) {
+    return Math.max(0, Math.round(cfg.goldPerKill));
+  }
+  const cost = state.unitTypes[victim.type]?.cost ?? 0;
+  return Math.max(5, Math.round(cost * 0.3));
+}
+
+/** 这个席位是不是"无双模式里那个玩家"（只有他能进化、能不产兵） */
+export function isMusouPlayer(state: GameState, seat: PlayerId): boolean {
+  const level = state.config.level;
+  if (!level?.musou) return false;
+  /*
+   * 复用困难模式那一套"主席位"判定（`primaryPlayerSeatOfLevel`）：
+   * 它已经处理了"谁是 AI、哪一席是队友、隐藏席位怎么算"。
+   * 自己再写一份启发式，迟早和关卡面板显示的那个"你"对不上。
+   */
+  return seat === primaryPlayerSeatOfLevel(level);
+}
+
+function utypeName(state: GameState, type: string): string {
+  return state.unitTypes[type]?.name ?? type;
+}

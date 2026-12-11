@@ -4996,6 +4996,13 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'evolve': {
+      const { unit: evolveUnit, to: toType } = el.dataset;
+      if (evolveUnit && toType) dispatch({ type: 'EVOLVE', unitId: evolveUnit, toType });
+      render();
+      return;
+    }
+
     case 'rebuild-city': {
       const { unit, city } = el.dataset;
       if (unit && city) dispatch({ type: 'REBUILD', unitId: unit, cityId: city });

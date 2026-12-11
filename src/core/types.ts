@@ -3412,6 +3412,12 @@ type ActionBase =
   /** 装甲拆卸：不花回合，退一半金币 */
   | { type: 'UNMOUNT'; unitId: string; moduleId: string }
   /**
+   * 无双模式：花钱把一个单位顺着进化链推上去（2026-12-11）。
+   *
+   * **不占行动**——它是"花钱变强"，和升级城市同一类；代价由金币承担。
+   */
+  | { type: 'EVOLVE'; unitId: string; toType: string }
+  /**
    * 用一件设备（装备在 `device` 槽里的主动道具）。
    *
    * 目标语义按模块自己声明：要选点的传 `x`/`y`（弹射钩索的落点）或

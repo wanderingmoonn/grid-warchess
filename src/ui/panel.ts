@@ -22,6 +22,7 @@ import {
   passable,
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
+import { evolutionsFrom } from '../core/musou/rules.ts';
 import {
   buildListOf,
   groupBuilds,
@@ -1863,6 +1864,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         .join('')}</div>
       ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
       ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
+      ${mine && myTurn ? evolveButtons(s, selectedUnit) : ''}
       ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
         aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
         ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : readyToAttack && input.combatTargetCount === 0 ? '无可攻击目标' : '攻击预览'}</span></button>` : ''}
@@ -2079,6 +2081,29 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
     }
     </details>
   `;
+}
+
+/**
+ * 无双模式的进化按钮（2026-12-11）。
+ *
+ * 只列**本局真的存在**的分支（`evolutionsFrom` 已经按兵种表裁过），
+ * 买不起的按钮置灰并写明"金币不足"，而不是藏起来——玩家要知道
+ * "再杀几个人就能升这个"。
+ */
+function evolveButtons(s: GameState, unit: Unit): string {
+  const options = evolutionsFrom(s, unit);
+  if (options.length === 0) return '';
+  return `<div class="evolve-block" style="margin-top:10px">
+    <div class="hint" style="margin:0 0 6px">进化（花钱，不占行动）</div>
+    ${options
+      .map(
+        (o) => `<button class="btn btn-sm btn-block" data-act="evolve"
+      data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${
+          o.affordable ? '' : ' disabled title="金币不足"'
+        }>${escapeHtml(o.name)} · ${o.cost} 金</button>`,
+      )
+      .join('')}
+  </div>`;
 }
 
 function rebuildButton(s: GameState, unit: Unit, site?: City): string {

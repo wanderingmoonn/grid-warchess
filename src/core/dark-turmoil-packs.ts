@@ -33,6 +33,7 @@ import { DAMAGE_STAGE, HIT_STAGE, STRIKE_STAGE, TURN_START } from './ability-hoo
 import type { AbilityApi } from './ability-hooks.ts';
 import type { AbilityDef } from './abilities.ts';
 import type { Action, BoardId, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import { transformUnitType } from './unit-transform.ts';
 import { addSkillPart } from './skill-decl.ts';
 import { boardIdOf } from './board.ts';
 import { registerStatus, claimStatuses } from './statuses.ts';
@@ -1840,11 +1841,11 @@ function spawnAt(
  * 变形等于白送一堆血，白白让玩家占了便宜、也说不通。
  */
 function transform(u: Unit, type: string, state: GameState): void {
-  const oldMax = state.unitTypes[u.type]?.maxHp ?? 1;
-  const ratio = oldMax > 0 ? Math.max(0, Math.min(1, u.hp / oldMax)) : 0;
-  u.type = type;
-  const newMax = state.unitTypes[type]?.maxHp ?? u.hp;
-  u.hp = Math.max(1, Math.round(newMax * ratio));
+  /*
+   * 换兵种的实现统一在 `core/unit-transform.ts`（2026-12-11）。
+   * 这里保留这个薄壳，是因为本文件里十几处都在叫它，改名没必要。
+   */
+  transformUnitType(state, u, type);
 }
 
 /** 身边（曼哈顿 1 格）某类活着的单位 */

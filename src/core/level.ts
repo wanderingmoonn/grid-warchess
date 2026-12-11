@@ -29,6 +29,7 @@
 import { validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
 import { expansionById } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
+import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
@@ -930,6 +931,16 @@ export interface LevelDef {
    * 已经在场上的兵也不会被删（读档、或者禁用是后来才加的）。
    */
   banUnits?: string[];
+  /**
+   * **无双模式**（2026-12-11）：有城但造不了兵，靠击杀换钱、沿进化链升级。
+   *
+   * 写一个空对象 `musou: {}` 就是"按默认规则开无双"；细则（每杀人给多少钱、
+   * 单条进化多少钱）在对象里覆盖。不写＝普通关卡，一行相关逻辑都不会跑。
+   *
+   * 关卡要自己负责：摆一座己方城（`map.citiesA`）、给开局兵（`deploy`）、
+   * 以及把敌人放够——这些都不是新机制，是普通关卡字段。
+   */
+  musou?: MusouConfig;
   /** 这一关专属的 AI 参数（见 `LevelAiTuning`）。不写＝用默认 AI */
   ai?: LevelAiTuning;
   /**
@@ -3585,6 +3596,11 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
       ...(obj.story === true ? { story: true } : {}),
       ...(aiTuning ? { ai: aiTuning } : {}),
       ...(challenges ? { challenges: structuredClone(challenges) } : {}),
+      /*
+       * `musou` 必须显式列出：这个函数是白名单，漏写＝关卡上写了、建局后没有
+       * （2026-12-05 `guide` 就栽在这，见下面那段注释）。
+       */
+      ...(obj.musou && typeof obj.musou === 'object' ? { musou: structuredClone(obj.musou) as MusouConfig } : {}),
       /*
        * `guide` 必须在这里显式列出（2026-12-05 步 3.7）。
        *
