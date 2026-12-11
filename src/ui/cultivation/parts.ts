@@ -196,21 +196,33 @@ export function drawHead(
   skinShade: string,
   edge: string,
 ): void {
-  // 实心脖颈（严禁浮空头）
+  /*
+   * 脖子要**明显露出**一段（从下颌到肩）。
+   * 第一版脖子只有 1.4 高，头直接坐在肩上，实机看着像"没有脖子"。
+   * 现在给 2.2，并且在脖子两侧各留一条暗边（有阴影才有体积）。
+   */
   poly(ctx, [
-    [hx - 0.8, hy + 1.2], [hx + 0.8, hy + 1.2],
-    [hx + 0.9, hy + 2.6], [hx - 0.9, hy + 2.6],
+    [hx - 0.95, hy + 1.0], [hx + 0.95, hy + 1.0],
+    [hx + 1.05, hy + 3.2], [hx - 1.05, hy + 3.2],
   ], skinShade);
-  // 六边形脸
+  // 脖子左侧受光
   poly(ctx, [
-    [hx - 1.5, hy - 1.4], [hx + 1.5, hy - 1.4], [hx + 1.6, hy + 0.4],
-    [hx + 0.7, hy + 1.8], [hx - 0.7, hy + 1.8], [hx - 1.6, hy + 0.4],
+    [hx - 0.85, hy + 1.1], [hx - 0.1, hy + 1.1],
+    [hx - 0.1, hy + 3.1], [hx - 0.95, hy + 3.1],
+  ], skinLit);
+  // 六边形脸（比第一版大一档，实机才看得清）
+  poly(ctx, [
+    [hx - 1.75, hy - 1.6], [hx + 1.75, hy - 1.6], [hx + 1.85, hy + 0.5],
+    [hx + 0.8, hy + 2.1], [hx - 0.8, hy + 2.1], [hx - 1.85, hy + 0.5],
   ], skinLit, edge, 0.46);
   // 右侧暗面
   poly(ctx, [
-    [hx + 0.2, hy - 1.2], [hx + 1.4, hy - 1.2],
-    [hx + 1.55, hy + 0.4], [hx + 0.7, hy + 1.7], [hx + 0.1, hy + 1.7],
+    [hx + 0.3, hy - 1.4], [hx + 1.65, hy - 1.4],
+    [hx + 1.8, hy + 0.5], [hx + 0.8, hy + 2.0], [hx + 0.15, hy + 2.0],
   ], skinShade);
+  // 眼（一小道，实机上才读得出"有脸"）
+  ctx.fillStyle = edge;
+  ctx.fillRect(hx + 0.85, hy - 0.1, 0.75, 0.62);
 }
 
 /* ───────────────────────────── 一层工具 ───────────────────────────── */
@@ -238,10 +250,19 @@ export function drawRobedBody(
   const stroke = ghost ? '#7d97a4' : edge;
 
   const waistY = BODY.waist - (air ? 5.4 : 0);
-  // 段越高，袍子越窄越高（"仙气"来自体量，不是花纹）
-  const shHalf = 2.75 / tier.h;
-  const waistHalf = 1.55 / tier.h;
+  /*
+   * 上身比例**照标准兵种**（铁器 `paintIronManAtArms`）：
+   *   胸甲上沿 ±3.4、腰 ±3.0 → 差得不多，但**肩甲横跨 ±4.8**，所以轮廓是倒三角。
+   * 第一版我给了肩 2.75 / 腰 1.55，肩只比腰宽 1.2 而且总宽太窄，
+   * 远看就是一根柱子（2026-12-11 用户："下身对了，上身不对"）。
+   * 现在：肩 ±3.7、腰 ±1.9，肩接近腰的两倍，"肩宽腰细"才立得住。
+   * 段越高肩越窄一点点（仙气），但不低于 3.4。
+   */
+  const shHalf = Math.max(3.4, 3.75 / tier.h);
+  const waistHalf = 1.9 / tier.h;
   const hemHalf = (air ? 4.9 : 4.6) * tier.h;
+  /** 肩甲的半宽，比袍身再宽一圈（倒三角的关键） */
+  const padHalf = shHalf + 0.85;
 
   if (ghost) ctx.globalAlpha *= 0.80;
 
@@ -253,30 +274,53 @@ export function drawRobedBody(
     ], dark, stroke, 0.46);
   }
 
-  /* ③ 袍身：后肩低 → 前肩高 → 收腰 → 下摆外撇 */
+  /* ③ 袍身：宽肩 → 收腰 → 下摆外撇 */
   poly(ctx, [
-    [-shHalf + lean * 0.5, top + 1.2],     // 后肩（低、靠后）
-    [shHalf + lean, top - 0.4],            // 前肩（高）
-    [1.85, waistY - 1.0],
+    [-shHalf + lean * 0.5, top + 1.0],     // 后肩（低、靠后）
+    [shHalf + lean, top - 0.6],            // 前肩（高）
+    [1.9, waistY - 1.2],
     [waistHalf, waistY],                   // 最细处
-    [2.3, waistY + 2.2],
+    [2.4, waistY + 2.2],
     [hemHalf, hemY + 0.4],
     [-hemHalf + 0.5, hemY + 1.6],
-    [-2.1, waistY + 2.0],
+    [-2.2, waistY + 2.0],
     [-waistHalf, waistY],
-    [-1.85 + lean * 0.5, waistY - 1.0],
+    [-1.9 + lean * 0.5, waistY - 1.2],
   ], mid, stroke, 0.58);
   /* 受光面（左上） */
   poly(ctx, [
-    [-shHalf + lean * 0.5, top + 1.0], [-0.8 + lean * 0.8, top - 0.2],
+    [-shHalf + lean * 0.5, top + 0.8], [-0.8 + lean * 0.8, top - 0.4],
     [-0.4, waistY], [-1.0, waistY + 1.8], [-hemHalf + 0.8, hemY + 1.4],
   ], lit);
   /* 暗面（右下） */
   poly(ctx, [
-    [1.0 + lean, top], [shHalf + lean, top - 0.2],
-    [1.85, waistY - 0.6], [waistHalf, waistY],
-    [2.3, waistY + 2.0], [hemHalf, hemY + 0.2],
+    [1.0 + lean, top - 0.2], [shHalf + lean, top - 0.4],
+    [1.9, waistY - 0.8], [waistHalf, waistY],
+    [2.4, waistY + 2.0], [hemHalf, hemY + 0.2],
   ], dark);
+
+  /*
+   * ③·五 肩部块面（倒三角的来源）
+   *
+   * 照铁器 `ipoly([[-4.8,-17.2],[-1.6,-17.2],[-1.8,-14.4],[-4.6,-14.8]])` 那种
+   * "一片压在肩上的斜块"。没有这一块，袍子再宽也只是一个桶。
+   * 后肩一片、前肩一片，前肩那片更大（透视近大远小）。
+   */
+  // 后肩（左）
+  poly(ctx, [
+    [-padHalf + lean * 0.5, top + 0.2], [-shHalf * 0.4 + lean * 0.5, top + 0.4],
+    [-shHalf * 0.45, top + 3.2], [-padHalf + lean * 0.5 + 0.2, top + 3.6],
+  ], dark, stroke, 0.44);
+  // 前肩（右，更大）
+  poly(ctx, [
+    [shHalf * 0.35 + lean, top - 0.9], [padHalf + lean, top - 1.4],
+    [padHalf + lean - 0.15, top + 2.6], [shHalf * 0.4 + lean, top + 2.8],
+  ], mid, stroke, 0.46);
+  // 前肩的受光边
+  poly(ctx, [
+    [shHalf * 0.4 + lean, top - 0.7], [padHalf + lean - 0.2, top - 1.2],
+    [padHalf + lean - 0.35, top + 0.4], [shHalf * 0.45 + lean, top + 0.5],
+  ], lit);
 
   /* 交领右衽：从后颈斜下到前腰（斜着才像侧身） */
   poly(ctx, [
@@ -298,20 +342,28 @@ export function drawRobedBody(
   poly(ctx, [[-0.55, waistY + 1.9], [-0.2, waistY + 1.9], [-1.3, hemY - 0.4], [-1.9, hemY]], shade(robe, -0.16));
   poly(ctx, [[0.0, waistY + 1.9], [0.35, waistY + 1.8], [0.15, hemY - 0.2], [-0.4, hemY + 0.2]], shade(robe, -0.30));
 
-  /* ④ 广袖：后袖往左后拖，前袖往右前伸（一前一后） */
+  /*
+   * ④ 广袖：**只到腰，不垂到胯**。
+   *
+   * 第一版广袖从肩一路拖到胯下，把整个上半身的宽度填平了——
+   * 肩宽和腰宽的对比被吃掉，人看着还是一个桶（2026-12-11 实机看出来的）。
+   * 现在袖子在腰线附近收住，留出"腰"这段最窄的轮廓。
+   */
+  // 后袖（左，露出一角，往左后拖）
   poly(ctx, [
-    [-shHalf + lean * 0.5, top + 1.4], [-1.4 + lean * 0.5, top + 1.6],
-    [-2.5, waistY + 1.6], [-3.9, waistY + 2.4], [-3.3, waistY + 0.6],
+    [-padHalf + lean * 0.5, top + 0.4], [-padHalf * 0.45 + lean * 0.5, top + 0.8],
+    [-2.4, waistY - 1.4], [-3.3, waistY - 0.6], [-3.0, waistY - 2.6],
   ], dark, stroke, 0.48);
+  // 前袖（右，往右前伸，在腰线收住）
   poly(ctx, [
-    [shHalf + lean, top], [1.55 + lean, top + 0.2],
-    [2.3, waistY - 0.2], [4.4, waistY + 1.4], [4.8, waistY - 0.8],
+    [padHalf + lean, top - 1.2], [padHalf * 0.5 + lean, top - 0.8],
+    [2.2, waistY - 1.8], [4.3, waistY - 0.4], [4.6, waistY - 2.6],
   ], mid, stroke, 0.5);
   poly(ctx, [
-    [shHalf + lean - 0.4, top + 0.4], [1.95 + lean, top + 0.6],
-    [2.5, waistY - 0.2], [4.2, waistY + 1.2],
+    [padHalf + lean - 0.3, top - 1.0], [padHalf * 0.55 + lean, top - 0.6],
+    [2.4, waistY - 1.8], [4.1, waistY - 0.6],
   ], lit);
-  seg(ctx, 4.4, waistY + 1.2, 4.8, waistY - 0.8, shade(robe, -0.45), 0.7);
+  seg(ctx, 4.3, waistY - 0.4, 4.6, waistY - 2.6, shade(robe, -0.45), 0.7);
 
   if (ghost) ctx.globalAlpha /= 0.80;
 }
@@ -321,7 +373,14 @@ export function drawRobedBody(
 /**
  * 头发 + 道髻。**不戴帽**——这是和牧师（软帽）、女巫（尖帽）最大的区别。
  *
- * @param crown 0 只有头发 / 1 加发髻 / 2 加发髻和飘带
+ * ⚠️ `crown === 0` **不是光头**。凡人也是束发的，只是没有发髻和簪子。
+ * 第一版这里直接 `return`，结果 0 级修士一个个像和尚（2026-12-11 用户指出）。
+ * 现在三档都画完整头发，区别只在"有没有髻、有没有飘带"：
+ *   0 凡人  → 头发披到肩（还没束起来）
+ *   1 入门起 → 束成髻 + 金簪
+ *   2 超凡起 → 髻 + 两条飘带
+ *
+ * @param crown 0 / 1 / 2，见上
  */
 export function drawCrown(
   ctx: CanvasRenderingContext2D,
@@ -332,32 +391,57 @@ export function drawCrown(
   crown: 0 | 1 | 2,
 ): void {
   const hair = shade(robe, -0.52);
-  // 后脑头发（侧身看得到后脑，所以这块要够大）
-  poly(ctx, [
-    [hx - 2.2, hy + 0.4], [hx - 2.4, hy - 1.6], [hx - 0.6, hy - 2.4],
-    [hx + 1.4, hy - 1.8], [hx + 1.9, hy - 0.6], [hx + 1.6, hy + 0.4], [hx - 2.0, hy + 0.6],
-  ], hair, edge, 0.46);
-  // 额头露出来
-  poly(ctx, [
-    [hx - 0.6, hy - 2.2], [hx + 1.3, hy - 1.7],
-    [hx + 1.6, hy - 1.0], [hx - 0.7, hy - 1.2],
-  ], '#e6c09a');
-  if (crown === 0) return;
+  const hairLit = shade(robe, -0.40);
 
-  // 发髻 + 金簪
-  const bunY = hy - 2.9;
+  /* ① 头顶和后脑的头发（所有段都画，这是"不是秃子"的底线） */
+  poly(ctx, [
+    [hx - 2.1, hy - 2.2], [hx - 0.2, hy - 3.0], [hx + 1.7, hy - 2.2],
+    [hx + 2.0, hy - 1.3], [hx + 1.7, hy + 0.4], [hx - 2.3, hy + 0.6],
+  ], hair, edge, 0.46);
+  /* 头顶受光的一小块（有高光才看得出是头发，不是一顶黑帽） */
+  poly(ctx, [
+    [hx - 1.3, hy - 2.4], [hx - 0.1, hy - 2.85], [hx + 0.7, hy - 2.2], [hx - 1.0, hy - 1.85],
+  ], hairLit);
+
+  if (crown === 0) {
+    /* 凡人：头发还没束，从脑后披到肩上（这样 0 级也有"头发"的轮廓） */
+    poly(ctx, [
+      [hx - 2.1, hy - 1.0], [hx - 1.4, hy - 1.0],
+      [hx - 2.4, hy + 3.6], [hx - 3.2, hy + 3.0],
+    ], hair, edge, 0.4);
+    poly(ctx, [
+      [hx - 2.0, hy - 0.6], [hx - 1.5, hy - 0.6],
+      [hx - 2.9, hy + 2.4], [hx - 3.5, hy + 1.9],
+    ], hairLit);
+    return;
+  }
+
+  /* ② 发髻：束到头顶（入门起） */
+  const bunY = hy - 3.0;
   const bunR = crown === 2 ? 1.05 : 0.88;
   ctx.beginPath();
-  ctx.arc(hx - 0.45, bunY, bunR, 0, Math.PI * 2);
+  ctx.arc(hx - 0.35, bunY, bunR, 0, Math.PI * 2);
   ctx.fillStyle = hair;
   ctx.fill();
   ctx.strokeStyle = edge;
   ctx.lineWidth = 0.4;
   ctx.stroke();
-  seg(ctx, hx - 2.0, bunY + 0.3, hx + 1.1, bunY - 0.3, '#d6b45e', 0.5);
+  /* 束发的带子 */
+  poly(ctx, [
+    [hx - 1.3, hy - 2.2], [hx + 0.6, hy - 2.2],
+    [hx + 0.5, hy - 1.7], [hx - 1.2, hy - 1.7],
+  ], shade(robe, -0.2));
+  /* 金簪横插 */
+  seg(ctx, hx - 1.9, bunY + 0.3, hx + 1.0, bunY - 0.3, '#d6b45e', 0.5);
+
+  /* ③ 垂到肩的散发（两档都有，让侧面轮廓不像光溜溜的球） */
+  poly(ctx, [
+    [hx - 1.9, hy - 1.2], [hx - 1.35, hy - 1.2],
+    [hx - 2.3, hy + 2.6], [hx - 2.9, hy + 2.1],
+  ], hair);
 
   if (crown === 2) {
-    // 发带往脑后飘（仙侠的辨识符号）。别挂在脸两侧——会看成两个头。
+    /* ④ 飘带：往脑后拖（仙侠的辨识符号）。别挂在脸两侧——会看成两个头。 */
     poly(ctx, [
       [hx - 1.75, hy - 1.4], [hx - 1.25, hy - 1.2],
       [hx - 2.7, hy + 3.2], [hx - 3.4, hy + 2.8],

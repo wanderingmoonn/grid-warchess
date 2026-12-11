@@ -172,22 +172,22 @@ function drawBareBody(
   top: number,
   air: boolean,
 ): void {
-  const shHalf = 2.9 / tier.h + 0.25;   // 体修肩最宽
+  const shHalf = Math.max(3.9, 4.15 / tier.h);   // 体修肩最宽（比袍子兵再宽一档，练的就是身体）
   void air;
   // 侧身轮廓：后肩低 → 后颈 → 前肩高 → 前胸凸 → 收腹 → 后腰
   poly(ctx, [
     [-shHalf + LEAN * 0.55, top + 1.6],   // 后肩
     [0.2 + LEAN * 0.8, top - 0.8],        // 后颈
     [shHalf + LEAN, top + 0.6],           // 前肩
-    [2.3 + LEAN, top + 3.6],              // 前胸（外凸）
-    [1.4, waistY - 0.8],                  // 前腰
-    [-1.8, waistY - 0.8],                 // 后腰
+    [3.0 + LEAN, top + 3.6],              // 前胸（外凸）
+    [2.0, waistY - 0.8],                  // 前腰
+    [-2.2, waistY - 0.8],                 // 后腰
     [-2.0 + LEAN * 0.55, top + 4.8],      // 后背
   ], SKIN_LIT, EDGE, 0.5);
   // 前胸暗面（背光侧）
   poly(ctx, [
-    [shHalf + LEAN, top + 0.6], [2.3 + LEAN, top + 3.6],
-    [1.4, waistY - 0.8], [0.8 + LEAN, top + 1.4],
+    [shHalf + LEAN, top + 0.6], [3.0 + LEAN, top + 3.6],
+    [2.0, waistY - 0.8], [0.8 + LEAN, top + 1.4],
   ], SKIN_SHADE);
   // 胸肌下沿
   seg(ctx, -1.8 + LEAN * 0.5, top + 4.0, 1.9 + LEAN * 0.8, top + 3.4, shade(SKIN_LIT, -0.26), 0.42);
