@@ -82,6 +82,21 @@ export interface FieldTwo {
 const manhattan = (ax: number, ay: number, bx: number, by: number): number =>
   Math.abs(ax - bx) + Math.abs(ay - by);
 
+/**
+ * **"这一下打过去时，对方实际有几甲"**。
+ *
+ * 不接能力时 = 兵种甲 + `armorBonus`（就是引擎的 `ownArmorOf` 那两步）。
+ * 接了能力（`mods.armorOf`）就交给它——**破甲、无视护甲都在那里面实现**。
+ *
+ * 为什么做成一个函数而不是到处写 `utype(...).armor + armorBonus`：
+ * 那样以后接破甲要改十几处，而且必漏。
+ */
+function armorRaw(s: TaggedState, attacker: Unit, target: Unit | null): number {
+  const base = target ? (utype(s, target.type).armor ?? 0) + (target.armorBonus ?? 0) : 0;
+  const fn = s.__momentumMods?.armorOf;
+  return fn ? Math.max(0, fn(attacker, target, base)) : base;
+}
+
 /** 从引擎单位取"三个数 + 段数" */
 export function sideOfUnit(s: GameState, u: Unit): Side {
   const def = utype(s, u.type);
@@ -94,7 +109,17 @@ export function sideOfUnit(s: GameState, u: Unit): Side {
  *
  * `me` 是谁；表里每个值都是"`me` 站到那格"的读数。
  */
-export function fieldTwo(s: GameState, me: PlayerId): FieldTwo {
+/**
+ * **特殊能力的修正入口**（由 `momentum-api.ts` 的 `fieldTwoWith` 挂在 `s` 上带进来）。
+ *
+ * ⚠️ **这里只问"有没有人要改这个数"，不问"你是哪条能力"**——
+ * 和引擎 `rules.ts` 同一个分层原则。要加破甲、真伤、无视护甲，
+ * 都在 `MomentumMods` 里写，不要往这里塞 `if (hasAbility('破甲'))`。
+ */
+type TaggedState = GameState & { __momentumMods?: import('./momentum-api.ts').MomentumMods };
+
+export function fieldTwo(sRaw: GameState, me: PlayerId): FieldTwo {
+  const s = sRaw as TaggedState;
   const cells = new Map<number, CellTwo>();
   const mine = s.units.filter((u) => u.owner === me && u.hp > 0);
   const foes = s.units.filter((u) => u.owner !== me && u.hp > 0);
@@ -203,7 +228,19 @@ export function fieldTwo(s: GameState, me: PlayerId): FieldTwo {
          * 代价：空格只有 1 血，所以"打空处"的数会很夸张（10 点 → 10 倍）。
          * 这正是用户要的：**调试模式要看真实厚度，不看好看的数**。
          */
-        const dealt = sp.perCell;
+        /*
+         * **把目标的甲算进来**（这一版之前漏了）。
+         *
+         * `perCell` 是"打无甲的伤害"，但实战里要减掉目标的甲：
+         *   实际 = max(0, 单发 − 目标甲) × N ÷ 覆盖格数
+         *
+         * 用户的 21:11 要求"留接口给破甲"，所以这一处走的 `armorRaw()`——
+         * **破甲 / 无视护甲只要写进 `MomentumMods.armorOf`，这里立刻生效**。
+         *
+         * ⚠️ 空格（假目标 1 血 0 甲）照样走这条路：`armorRaw` 传 `null` → 甲 0 → 不减。
+         */
+        const tgtArmor = armorRaw(s, u, occupant ? occupant.u : null);
+        const dealt = Math.max(0, side.A - tgtArmor) * Math.max(1, side.N) / sp.cover;
         if (dealt <= 0) continue;
 
         /*
@@ -249,8 +286,8 @@ export function fieldTwo(s: GameState, me: PlayerId): FieldTwo {
              * 从 `perCell` 里扣掉"目标和主目标的甲的差"。
              * **这一步是近似，不是引擎原样**——要精确得按目标逐个问引擎。
              */
-            const itsArmor = (utype(s, other.type).armor ?? 0) + (other.armorBonus ?? 0);
-            const mainArmor = (utype(s, occupant.u.type).armor ?? 0) + (occupant.u.armorBonus ?? 0);
+            const itsArmor = armorRaw(s, sp.u, other);
+            const mainArmor = armorRaw(s, sp.u, occupant.u);
             const adj = Math.max(0, sp.perCell - Math.max(0, itsArmor - mainArmor));
             out += adj * sp.ratio;
           }
