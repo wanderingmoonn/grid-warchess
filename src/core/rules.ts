@@ -28,9 +28,25 @@ import {
   runStaged,
 } from './ability-hooks.ts';
 import type { TurnEndCtx } from './ability-hooks.ts';
+import {
+  applyChallengeUnitBuff,
+  challengePlayerUnitCap,
+  isPlayerSeatInChallenge,
+  challengeEnemyAtkPct,
+  isChallengeUnitBanned,
+  isChallengeUpgradeForbidden,
+} from './level-challenges.ts';
 import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
 import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
+import { transformUnitType } from './unit-transform.ts';
+import {
+  doEvolve,
+  isMusouPlayer,
+  musouAllowsProduce,
+  musouCityHealPct,
+  musouKillReward,
+} from './musou/rules.ts';
 import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
 import type {
   AbilityHooks,
@@ -161,7 +177,7 @@ import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
-import { canSeeTileOn, registerVisionSources } from './query.ts';
+import { canSeeTileOn, inVisionRange, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
 import { reconCellsOn } from './recon.ts';
@@ -1858,6 +1874,8 @@ export function attackPowerNow(s: GameState, attacker: Unit): number {
    */
   const atkPct = allyAtkPctOf(s, attacker);
   if (atkPct) atkNow = Math.round(atkNow * (1 + atkPct.value));
+  const chalAtkPct = challengeEnemyAtkPct(s, attacker.owner);
+  if (chalAtkPct > 0) atkNow = Math.round(atkNow * (1 + chalAtkPct / 100));
   for (const [key, val] of orderedStatuses(attacker.status)) {
     if (isImmuneToStatus(s, attacker, key)) continue;
     const sdef = STATUS_REGISTRY[key];
@@ -2627,6 +2645,14 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
     atk = Math.round(atk * (1 + atkPctSrc.value));
     if (atk !== before) {
       atkItems.push({ label: atkPctSrc.label, delta: atk - before });
+    }
+  }
+  const chalAtkPct = challengeEnemyAtkPct(s, u.owner);
+  if (chalAtkPct > 0) {
+    const before = atk;
+    atk = Math.round(atk * (1 + chalAtkPct / 100));
+    if (atk !== before) {
+      atkItems.push({ label: '困难模式', delta: atk - before });
     }
   }
   // 老兵不死：击杀数只在扩展开启时增长，kills > 0 就说明加成真实存在
@@ -4229,11 +4255,28 @@ function loseCargo(s: GameState, dead: Unit): void {
  * 不记在人头账上——它们没法归到某个兵种，硬塞给对面会让 MVP 变成
  * "谁清小兵清得多"。那些伤害由 timeline 的差分统计去管。
  */
+/**
+ * 无双模式的击杀奖励（2026-12-11）。
+ *
+ * 放在 `fireKilled` 而不是 `creditKill`：后者只拿到凶手，拿不到"死的是谁"，
+ * 而奖励要按被杀单位的造价算。`fireKilled` 是唯一同时知道两边的地方。
+ */
+function musouRewardOnKill(s: GameState, killer: Unit, victim: Unit): void {
+  if (!isMusouPlayer(s, killer.owner)) return;
+  const reward = musouKillReward(s, victim);
+  if (reward <= 0) return;
+  s.players[killer.owner].gold += reward;
+  pushLog(s, killer.owner, `击杀奖励 +${reward} 金`, true);
+}
+
 function creditKill(s: GameState, killer: Unit): void {
   killer.kills = (killer.kills ?? 0) + 1;
   const tally = (s.killTally ??= {});
   const side = (tally[killer.owner] ??= {});
   side[killer.type] = (side[killer.type] ?? 0) + 1;
+  /* 击杀发生的行动序号：困难要求「流血漂橹」按窗口判连杀 */
+  const turns = (s.killTurns ??= {});
+  (turns[killer.owner] ??= []).push(s.turn);
 }
 
 /**
@@ -4273,6 +4316,14 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
   if (s.drops) s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
 
   s.units = s.units.filter((u) => u.id !== victim.id);
+  if (utype(s, victim.type).category !== 'building') {
+    const losses = (s.lossTally ??= {});
+    losses[victim.owner] = (losses[victim.owner] ?? 0) + 1;
+    /* 按兵种也记一笔：困难要求「前呼后拥」要问"臼炮死没死过" */
+    const byType = (s.lossByType ??= {});
+    const side = (byType[victim.owner] ??= {});
+    side[victim.type] = (side[victim.type] ?? 0) + 1;
+  }
   /*
    * 战报给谁看：有凶手就写给凶手那边；没有凶手（毒死、烧死、坐化、
    * 反击同归于尽）就写给它自己——棋盘上血条归零是公开信息，
@@ -4346,7 +4397,10 @@ function fireKilled(s: GameState, victim: Unit, killer: Unit | undefined): void 
   // 为什么不放在各扩展里各记一遍：以前只有「老兵不死」写 `kills`，
   // 于是没开那个包的对局所有击杀数都是 0，战报卡的 MVP 永远是空的。
   // 击杀是**事实**，不是那个扩展的属性，所以归规则层管。
-  if (killer) creditKill(s, killer);
+  if (killer) {
+    creditKill(s, killer);
+    musouRewardOnKill(s, killer, victim);
+  }
   // 没有凶手（毒死、烧死、桥塌）时，两人局记在对面头上；三人以上没有"对面"
   // 这回事，就记在自己头上——宁可少给一份击杀奖励，也不能凭空发给出局的人。
   const killerOwner = killer
@@ -4397,6 +4451,33 @@ function fireKilled(s: GameState, victim: Unit, killer: Unit | undefined): void 
  * 只回答"谁赢"，不回答"谁输"——失败照旧走原来的出局判定（城丢光、没兵又造不起）。
  * 这是批次 4 敢动这块地基的原因：**只加"提前宣布赢"，不改任何原有判定**。
  */
+/**
+ * 这个目标"盯住"的那座城（建局快照）。
+ *
+ * 键是目标在 `level.goals` 里的下标——目标对象本身在每次 `checkWinner` 里
+ * 都是同一份（`config.level.goals`），所以下标是稳定的。
+ */
+function watchedCityOf(s: GameState, goal: import('./level.ts').LevelGoal): City | undefined {
+  const goals = s.config.level?.goals;
+  if (!goals) return undefined;
+  const i = goals.indexOf(goal);
+  if (i < 0) return undefined;
+  const id = s.levelState?.watchedCities?.[`goal:${i}`];
+  return id ? s.cities.find((c) => c.id === id) : undefined;
+}
+
+/** 没有快照时的兜底：按 `which` 当场挑一座（同级取先列出的那座，结果稳定） */
+function pickByWhich(
+  pool: City[],
+  goal: Extract<import('./level.ts').LevelGoal, { kind: 'takeCity' }>,
+): City[] {
+  if (goal.which !== 'strongest' && goal.which !== 'weakest') return pool;
+  const era = goal.which === 'strongest'
+    ? Math.max(...pool.map((c) => c.era))
+    : Math.min(...pool.map((c) => c.era));
+  return pool.filter((c) => c.era === era).slice(0, 1);
+}
+
 function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
   if (goal.kind === 'survive') {
     // 还没到点
@@ -4455,11 +4536,17 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
      * 城被打掉时会 `owner = null, ruined = true`，废墟上还记着 `formerOwner`。
      * 所以要按 **`formerOwner ?? owner`** 认"这座城原本是谁的"。
      */
+    /*
+     * **"原本是谁的"只读 `originOwner`**（2026-12-09 起）。
+     *
+     * `formerOwner` 是"上一任"，城被占领时会被删掉——用它认原主，占完这座城
+     * 它就从候选里消失，`which: 'strongest'` 改盯另一座，目标自己换人。
+     * `originOwner` 建局时写死、之后不动，所以占领、打塌、易主都还在候选里。
+     */
     const theirCities = s.cities.filter((c) => {
-      const who = c.formerOwner ?? c.owner;
+      const who = c.originOwner ?? c.formerOwner ?? c.owner;
       return who !== null && who !== undefined && targets.includes(who);
     });
-    if (theirCities.length === 0) return null;
     /* 还"属于他们、没塌"的才算守着 */
     const held = theirCities.filter((c) => c.owner !== null && !c.ruined && targets.includes(c.owner));
     /*
@@ -4477,22 +4564,23 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
      */
     if (goal.capture === true) {
       /*
-       * 挑"盯哪一座"的逻辑和下面的 `watched` 一样（`which` 在全集里挑），
-       * 但这里**必须在 `held` 判空之前**——`held` 空了就 return 赢，
-       * 那会让"打塌"直接过关，`capture` 就白写了（2026-12-08 踩的）。
+       * 判据：**盯住的那座城现在归 `goal.seat`**（`ruined` 的废墟不算——
+       * 废墟要花钱重建才算真正占领，那一步必须走）。
+       *
+       * "盯住哪座"取**建局时的快照**（`levelState.watchedCities`）。
+       * 不能每帧按 `which` 重算：玩家占领那座城之后再一升级，它就成了
+       * "最强的那座"，目标当场换成自己刚占下的城，立刻判赢
+       * （3-3「两张嘴」占领森岭后升级，就是这么赢的）。
+       *
+       * 没有快照时（老存档 / 非关卡对局）回退到当场挑一次。
        */
-      let capWatched = theirCities;
-      if (goal.which === 'strongest' || goal.which === 'weakest') {
-        const pick = goal.which === 'strongest'
-          ? Math.max(...theirCities.map((c) => c.era))
-          : Math.min(...theirCities.map((c) => c.era));
-        capWatched = theirCities.filter((c) => c.era === pick).slice(0, 1);
-      }
-      const captured = capWatched.some((c) =>
-        s.cities.some((x) => x.id === c.id && x.owner === goal.seat && !x.ruined),
-      );
-      return captured ? goal.seat : null;
+      const pinned = watchedCityOf(s, goal);
+      const watched = pinned ? [pinned] : pickByWhich(theirCities, goal);
+      const captured = watched.some((c) => c.owner === goal.seat && !c.ruined);
+      return captured && goal.seat ? goal.seat : null;
     }
+
+    if (theirCities.length === 0) return null;
 
     if (held.length === 0) {
       /*
@@ -4512,14 +4600,12 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
      * 正确做法：`which` 定义的是"**盯住哪一座**"，是**固定的**，
      * 打掉之后它就没了 —— 那才叫赢。所以在全集里挑好，再看它还在不在。
      */
-    let watched = held;
-    if (goal.which === 'strongest' || goal.which === 'weakest') {
-      const pick = goal.which === 'strongest'
-        ? Math.max(...theirCities.map((c) => c.era))
-        : Math.min(...theirCities.map((c) => c.era));
-      /* 同级只取第一座：`filter` 保留原顺序，结果稳定 */
-      watched = theirCities.filter((c) => c.era === pick).slice(0, 1);
-    }
+    /*
+     * 盯住的那座城：优先建局快照，没有就当场挑一次（老存档 / 非关卡对局）。
+     * 快照的理由和上面 `capture` 那段一样——`"最强"是开局的事实，不是每帧的事实`。
+     */
+    const pinnedNow = watchedCityOf(s, goal);
+    const watched = pinnedNow ? [pinnedNow] : pickByWhich(held.length > 0 ? held : theirCities, goal);
     /*
      * 挑出错现在这座之后，看它还在不在。
      *
@@ -5262,7 +5348,38 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
   }
 }
 
+/**
+ * 无双模式：站在自己城里的单位，回合开始回一点血（2026-12-11）。
+ *
+ * 放在 `resetUnitsFor` 里，是因为它就是"这一家新回合开始"的唯一入口
+ * （正常交接和认输让位都走它）。另开一个循环会漏掉后者。
+ *
+ * 只治**兵**：建筑和墙不需要回血，城市本身也不是这个接口管的。
+ */
+function musouCityHeal(s: GameState, p: PlayerId): void {
+  const pct = musouCityHealPct(s);
+  if (pct <= 0 || !isMusouPlayer(s, p)) return;
+  for (const u of s.units) {
+    if (u.owner !== p) continue;
+    const def = utype(s, u.type);
+    if (def.category === 'building') continue;
+    /* "在自己城里" = 站在自己没塌的城的格子上（城是 2×2，用距离 0 判） */
+    const home = s.cities.some(
+      (c) => c.owner === p && !c.ruined && boardIdOf(c) === boardIdOf(u) && distToCity(u, c) === 0,
+    );
+    if (!home) continue;
+    const cap = maxHpOf(s, u);
+    if (u.hp >= cap) continue;
+    const heal = Math.max(1, Math.round((cap * pct) / 100));
+    const before = u.hp;
+    u.hp = Math.min(cap, u.hp + heal);
+    if (u.hp > before) pushLog(s, p, `${def.name} 在城中休整，回复 ${u.hp - before} 点生命`);
+  }
+}
+
 function resetUnitsFor(s: GameState, p: PlayerId): void {
+  /* 先回血再重置行动：回血不该消耗任何行动力 */
+  musouCityHeal(s, p);
   for (const u of s.units) {
     if (u.owner === p) {
       u.moved = false;
@@ -5426,7 +5543,7 @@ function spawnFromEvent(
     if (!found) return '这一格站不住，附近两格也没有空位';
   }
 
-  s.units.push({
+  const spawned: Unit = {
     id: `u${s.nextUnitSeq++}`,
     type: def.id,
     owner,
@@ -5437,7 +5554,9 @@ function spawnFromEvent(
     moved: false,
     acted: false,
     ...(ai?.profile ? { custom: { unitAiProfile: ai.profile, unitAiAutonomy: ai.autonomy } } : {}),
-  });
+  };
+  applyChallengeUnitBuff(s, spawned);
+  s.units.push(spawned);
   return null;
 }
 
@@ -5606,6 +5725,14 @@ function eventMatches(
     return cmpNum(n, when.op, when.times);
   }
 
+  /* 局势：这一方场上已经一个这种兵都不剩（"最后一个人倒下"用它） */
+  if (when.kind === 'noUnits') {
+    return !cur.units.some((u) => u.owner === when.owner && u.type === when.type && u.hp > 0);
+  }
+  /* 困难要求是否勾选：普通对局没有 `levelChallenges`，恒为 false */
+  if (when.kind === 'challenge') {
+    return cur.config.levelChallenges?.includes(when.id) === true;
+  }
   if (when.kind === 'turn') {
     /*
      * 用 `>=` 而不是 `===`。
@@ -6099,6 +6226,17 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
         return doMove(next, action.unitId, action.x, action.y);
       case 'REBUILD':
         return doRebuild(next, action.unitId, action.cityId);
+      case 'EVOLVE': {
+        /* 无双模式：花钱沿进化链升级。日志在这里写，musou 模块只管改状态 */
+        const before = next.units.find((u) => u.id === action.unitId);
+        const fromType = before?.type;
+        const evolved = doEvolve(next, action.unitId, action.toType);
+        if (evolved.ok && fromType) {
+          const toName = next.unitTypes[action.toType]?.name ?? action.toType;
+          pushLog(next, by, `${utype(next, fromType).name} 进化成了 ${toName}`, true);
+        }
+        return evolved;
+      }
       case 'ATTACK':
       case 'SIEGE': {
         /*
@@ -6829,6 +6967,9 @@ export function destroyCity(
   Object.assign(city, { ruined: true });
   city.hp = 0;
   city.capturedTurn = s.turn;
+  if (prevOwner && !(s.cityLostSeats ?? []).includes(prevOwner)) {
+    (s.cityLostSeats ??= []).push(prevOwner);
+  }
   if (neutralFacilities(s.config)) {
     Object.assign(city, { owner: null, formerOwner: prevOwner });
   }
@@ -7683,6 +7824,9 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
   if (s.config.level?.seats?.noUpgrade?.includes(city.owner)) {
     return { ok: false, reason: '这座城市升不上去' };
   }
+  if (isChallengeUpgradeForbidden(s, city.owner)) {
+    return { ok: false, reason: '困难模式挑战禁止升级时代' };
+  }
 
   const target = upgradeTargetOf(s, city);
   const cost = target ? target.cost : null;
@@ -7713,6 +7857,9 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
 
   player.gold -= cost;
   city.era = target!.edge.to;
+  if (city.owner && !(s.upgradedSeats ?? []).includes(city.owner)) {
+    (s.upgradedSeats ??= []).push(city.owner);
+  }
 
   const hpGain = to.cityMaxHp - from.cityMaxHp;
   city.maxHp += hpGain;
@@ -7865,6 +8012,36 @@ export function produceAt(
    */
   if (s.config.level?.banUnits?.includes(target.id)) {
     return { ok: false, reason: `这一关禁用「${target.name}」` };
+  }
+  if (isChallengeUnitBanned(s, owner, target.id)) {
+    return { ok: false, reason: `困难模式挑战禁用「${target.name}」` };
+  }
+  /*
+   * 无双模式：玩家那座城**不产兵**（2026-12-11）。
+   *
+   * 卡在 `produceAt` 是唯一正确的位置——AI、军营、快捷键、界面候选人
+   * 全都从这里过；只挡界面等于没挡。
+   */
+  if (!musouAllowsProduce(s) && isMusouPlayer(s, owner)) {
+    return { ok: false, reason: '无双模式不能生产单位：靠击杀换钱、沿进化链升级' };
+  }
+  /*
+   * 困难要求「三千越甲」这类：玩家同时拥有的作战单位有上限（2026-12-09）。
+   *
+   * 卡在 `produceAt` 而不是界面：AI、城市产线、快捷键全都走这里，
+   * 只挡界面的话，AI 照样能造满，玩家一按快捷键也绕过去了。
+   * 建筑不算——墙和塔是"地皮"，不是"人头"。
+   */
+  {
+    const cap = challengePlayerUnitCap(s);
+    if (cap > 0 && isPlayerSeatInChallenge(s, owner)) {
+      const have = s.units.filter(
+        (u) => u.owner === owner && u.hp > 0 && utype(s, u.type).category !== 'building',
+      ).length;
+      if (have >= cap) {
+        return { ok: false, reason: `困难模式：同时最多 ${cap} 个作战单位` };
+      }
+    }
   }
   if (!canUseType(s, owner, target.id)) {
     return { ok: false, reason: `${target.name} 不在本局选用的名单里` };
@@ -8040,6 +8217,7 @@ function doRecruit(
   // 新兵也可能直接落在雷上：这一格如果被人布过东西，照样触发。
   // 不这么做的后果很具体：把城门口铺满雷，就能让对面永远造不出水军。
   const fresh = s.units[s.units.length - 1];
+  if (fresh) applyChallengeUnitBuff(s, fresh);
   if (fresh && fresh.type === def.id && marksOf(s).length > 0) {
     enterTile(s, fresh, markApi(s));
     if (fresh.hp <= 0) sweepDead(s);
@@ -8901,13 +9079,10 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
         u.hatchLeft = left;
       } else {
         const from = utype(s, u.type);
-        const to = s.unitTypes[hatch.into];
-        if (to) {
-          const ratio = from.maxHp > 0 ? Math.min(1, u.hp / from.maxHp) : 1;
-          u.type = hatch.into;
-          u.hp = Math.max(1, Math.round(to.maxHp * ratio));
+        /* 换兵种 + 按比例带血：统一走 core/unit-transform.ts */
+        if (transformUnitType(s, u, hatch.into)) {
           delete u.hatchLeft;
-          pushLog(s, p, `${from.name} 孵化成了 ${to.name}`, true);
+          pushLog(s, p, `${from.name} 孵化成了 ${utype(s, u.type).name}`, true);
         }
       }
     }
@@ -9245,7 +9420,7 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
     if (b !== id) return;
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
-        if (dx * dx + dy * dy > r * r) continue;
+        if (!inVisionRange(dx, dy, r)) continue;
         const x = cx + dx;
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
@@ -9337,9 +9512,7 @@ export function tileVisibleTo(
   forEachVisionSource(s, p, (b, cx, cy, r) => {
     if (lit) return;
     if (b !== id) return;
-    const dx = x - cx;
-    const dy = y - cy;
-    if (dx * dx + dy * dy <= r * r) lit = true;
+    if (inVisionRange(x - cx, y - cy, r)) lit = true;
   });
   if (lit) return true;
   // 额外视野只有地球的索引，别的图直接跳过

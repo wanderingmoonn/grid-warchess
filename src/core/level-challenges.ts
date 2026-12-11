@@ -1,0 +1,651 @@
+/**
+ * 关卡模式「困难模式 / 三星挑战」接口与纯规则评估模块。
+ *
+ * ── 设计原则 ──────────────────────────────────────────────────────
+ *
+ * 1. **通关后解锁**：玩家首次通关任意关卡后，再次进入该关的任务简报时可勾选 0~3 项困难要求；
+ *    每达成 1 项要求获得 1 颗星（最多 3 星），跨多次挑战累计取并集，永不回退。
+ * 2. **显式接口 + 自动兜底**：
+ *    - 关卡作者可在 `LevelDef.challenges` 上声明最多 3 项定制挑战（修饰规则 + 通关判据）；
+ *    - 未显式编写 `challenges` 的既有/自制关卡，由 `resolveLevelChallenges(level)` 按该关
+ *      特征（是否有城、是否守城时限、地图规模）自动生成 3 项合理、可玩的困难挑战，
+ *      确保每一张已通关关卡都能立刻体验困难模式。
+ * 3. **零侵入普通对局**：未选择困难挑战（`config.levelChallenges` 为空）时，
+ *    所有修饰钩子立即短路，普通对局、旧存档与全部 AI 探针行为零变化。
+ */
+
+import type { LevelDef } from './level.ts';
+import type { GameState, MatchConfig, PlayerId, Unit } from './types.ts';
+
+/** 困难模式生效的规则增难修饰（可选：开局与战斗实时生效） */
+export interface LevelChallengeModifier {
+  /** 敌方非建筑单位生命加成百分比（如 25 表示 +25% 血量） */
+  enemyHpPct?: number;
+  /** 敌方单位攻击加成百分比（如 15 表示 +15% 攻击） */
+  enemyAtkPct?: number;
+  /** 敌方非建筑单位护甲固定加成（如 1 表示 +1 甲） */
+  enemyArmorBonus?: number;
+  /** 敌方开局额外金币（仅对有城席位生效） */
+  enemyGoldBonus?: number;
+  /** 玩家开局金币比例（百分比，如 50 表示开局金币减半） */
+  playerGoldPct?: number;
+  /** 禁止玩家升级城市时代 */
+  forbidUpgrade?: boolean;
+  /** 强制开启战争迷雾（覆盖关卡原本的 fog: false） */
+  forceFog?: boolean;
+  /** 禁止玩家额外生产指定兵种 id */
+  banUnits?: string[];
+  /**
+   * 开局**从玩家手里拿掉**若干单位（2026-12-09）。
+   *
+   * 用来表达"兵微将寡"这类要求：普通模式多给一个兵，选上这条就抽掉它。
+   * 只动玩家席位（`isPlayerSeatInChallenge`），敌方部署不受影响；
+   * 按兵种计数，从后往前抽（部署列表里排在后面的先走）。
+   */
+  removePlayerUnits?: Array<{ type: string; count?: number }>;
+  /**
+   * 敌方某种兵的**射程 / 视野**加成（2026-12-09）。
+   *
+   * 注意口径：改的是**本局该兵种的定义**（`state.unitTypes[type]`），不是逐单位。
+   * 射程/视野在引擎里只有兵种一级（没有逐单位覆盖），所以这里只能这么写。
+   * 因此作者要保证**玩家不会用同一个兵种**——否则玩家也会被加强。
+   * 「来路不明的人」是安全的：玩家用长弓，敌人用弓手。
+   */
+  enemyTypeStats?: Array<{ type: string; range?: number; vision?: number }>;
+  /**
+   * 开局在地图上**额外给敌方摆几个兵**（2026-12-09）。
+   *
+   * 走的是和 `deploy` 一样的落位判定：站不住会跳过并写战报。
+   * 兵种可以引用户外/关卡自定义兵种（关卡 `units` 里定义的）。
+   */
+  extraEnemyUnits?: Array<{
+    type: string;
+    x: number;
+    y: number;
+    /** 单兵 AI（和 `deploy` 里那两个字段同义） */
+    aiProfile?: string;
+    aiAutonomy?: number;
+  }>;
+  /**
+   * 开局把**敌方某种兵整体挪一段**（2026-12-09）。
+   *
+   * 用来写"敌方信使初始距离更远"这类要求：不改 `deploy` 里的原坐标，
+   * 只在勾选困难时把场上的兵往一个方向推。落点站不住就**保留原位**并写战报，
+   * 不会把人塞进水里或者塞到别人身上。
+   */
+  shiftEnemyUnits?: Array<{ type: string; dx?: number; dy?: number }>;
+  /**
+   * 玩家**同时拥有的非建筑单位上限**（2026-12-09，「三千越甲」用）。
+   *
+   * 超过就不再允许生产（城市产兵直接拒），已有单位不受影响——
+   * 这条改的是"养得起多少人"，不是"抹掉你的人"。
+   */
+  maxPlayerUnits?: number;
+}
+
+/** 困难模式通关时的星级判定条件 */
+export type LevelChallengeCheck =
+  /** 在第 `max` 次行动内取得胜利（`state.turn <= max`） */
+  | { kind: 'maxTurns'; max: number }
+  /** 我方阵亡非建筑单位不超过 `max` 个（`0` 即零损通关） */
+  | { kind: 'maxLosses'; max: number }
+  /** 我方城池全程未失守（没有被攻破/变废墟） */
+  | { kind: 'noCityLost' }
+  /** 通关时我方至少存活 `min` 个非建筑单位 */
+  | { kind: 'minAlive'; min: number }
+  /** 通关时我方手上至少剩余 `min` 金币 */
+  | { kind: 'minGold'; min: number }
+  /** 全程未升级城市时代 */
+  | { kind: 'noUpgrade' }
+  /** 仅需勾选对应增难修饰并获胜即可得星（不写 check 时的默认行为） */
+  | { kind: 'clearWithModifier' }
+  /**
+   * 我方**击杀数最多的兵种**必须是 `type`（2026-12-09，等效 MVP）。
+   *
+   * 读的是 `killTally`（按兵种累计），所以死掉的兵的人头也算——
+   * "戟兵打得最凶"不该因为那个戟兵最后阵亡就失效。
+   * 并列也算达成：只要最高击杀数被这个兵种拿到即可；全员 0 杀时算失败。
+   */
+  | { kind: 'topKillerType'; type: string }
+  /**
+   * 在 `withinTurns` 个行动序号之内击杀至少 `count` 个敌军（2026-12-09）。
+   *
+   * "两回合内杀掉三个"这类节奏要求。**注意口径是行动序号**：
+   * 双方各走一次算 2，所以"两回合"通常写 4。
+   */
+  | { kind: 'killWindow'; count: number; withinTurns: number }
+  /** 我方**该兵种零阵亡**（2026-12-09，「保护臼炮」这类要求） */
+  | { kind: 'noLossOfType'; type: string }
+  /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
+  | { kind: 'custom'; id: string };
+
+/** 单条困难通关要求（1 项 = 1 颗星，每关最多 3 项） */
+export interface LevelChallenge {
+  /** 关卡内唯一标识（如 'fast' / 'low-loss' / 'iron-foe'），用于进度持久化 */
+  id: string;
+  /** 简短标题（4~8 字） */
+  title: string;
+  /** 一句话说明，展示在简报勾选卡与悬停提示 */
+  desc: string;
+  /** 可选：本项带来的实时增难修饰 */
+  modifier?: LevelChallengeModifier;
+  /** 可选：通关判据，缺省按 `clearWithModifier` 处理 */
+  check?: LevelChallengeCheck;
+}
+
+export type ChallengeEvalStatus = 'pending' | 'pass' | 'fail';
+
+export interface ChallengeEvalResult {
+  id: string;
+  title: string;
+  desc: string;
+  status: ChallengeEvalStatus;
+  /** 对局中或结算时的简短状态读数（如 "剩 6 步" / "已损 0/1"） */
+  progressText?: string;
+}
+
+export type CustomChallengeEvaluator = (
+  state: GameState,
+  me: PlayerId,
+  challenge: LevelChallenge,
+) => { status: ChallengeEvalStatus; progressText?: string };
+
+const customEvaluators = new Map<string, CustomChallengeEvaluator>();
+
+/** 注册自定义困难挑战判定器（给扩展包或特殊关卡留出零侵入接口） */
+export function registerChallengeEvaluator(id: string, fn: CustomChallengeEvaluator): void {
+  customEvaluators.set(id, fn);
+}
+
+/** 一关最多允许的困难挑战数（对应 3 颗星） */
+export const MAX_LEVEL_CHALLENGES = 3;
+
+/** 推算关卡里玩家操作的主席位（第一个非 AI 席位，默认 'A'） */
+export function primaryPlayerSeatOfLevel(level: LevelDef): PlayerId {
+  const count = level.seats?.count ?? 2;
+  const seats: PlayerId[] = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, count);
+  const ai = new Set(level.seats?.ai ?? []);
+  return seats.find((p) => !ai.has(p)) ?? 'A';
+}
+
+/** 推算该关玩家是否拥有城市 */
+function playerHasCityInLevel(level: LevelDef, seat: PlayerId): boolean {
+  if (level.seats?.cityless?.includes(seat)) return false;
+  if (seat === 'A') return level.map.citiesA.length > 0;
+  if (seat === 'B') return level.map.citiesB.length > 0;
+  return (level.seats?.cities?.[seat as 'C' | 'D']?.length ?? 0) > 0;
+}
+
+/**
+ * 为没有手写 `challenges` 的关卡生成 3 项适配该关结构的默认困难要求，
+ * 确保任意已通关关卡再次进入时都有完整可用的三星挑战体验。
+ */
+export function defaultChallengesForLevel(level: LevelDef): LevelChallenge[] {
+  const me = primaryPlayerSeatOfLevel(level);
+  const hasCity = playerHasCityInLevel(level, me);
+  const surviveGoal = (level.goals ?? []).find((g) => g.kind === 'survive' && g.seat === me);
+  const mapSpan = Math.max(level.map.w, level.map.h);
+
+  // 第 1 星：节奏/防线要求（守城关改考防线完好或高存活，普通关考限步速胜）
+  const c1: LevelChallenge = surviveGoal
+    ? hasCity
+      ? {
+          id: 'def-hold',
+          title: '城池不失',
+          desc: '守住全部我方城池，全程没有城池沦陷',
+          check: { kind: 'noCityLost' },
+        }
+      : {
+          id: 'def-alive',
+          title: '全员坚守',
+          desc: '通关时我方至少保留 2 个作战单位',
+          check: { kind: 'minAlive', min: 2 },
+        }
+    : {
+        id: 'def-fast',
+        title: '速战速决',
+        desc: `在 ${Math.max(12, Math.min(36, mapSpan * 2))} 次行动内取得胜利`,
+        check: { kind: 'maxTurns', max: Math.max(12, Math.min(36, mapSpan * 2)) },
+      };
+
+  // 第 2 星：战损控制（无城遭遇战考零损，有城战役考阵亡不超过 2）
+  const maxLoss = hasCity ? 2 : 0;
+  const c2: LevelChallenge = {
+    id: 'def-losses',
+    title: maxLoss === 0 ? '零损通关' : '精兵少损',
+    desc: maxLoss === 0 ? '通关时我方没有任何单位阵亡' : `通关时我方阵亡单位不超过 ${maxLoss} 个`,
+    check: { kind: 'maxLosses', max: maxLoss },
+  };
+
+  // 第 3 星：硬核增难修饰（有城关禁升时代或强敌，无城关强敌增血增攻）
+  const c3: LevelChallenge = hasCity && (level.setup?.startEra ?? 1) < 5
+    ? {
+        id: 'def-iron-foe',
+        title: '铁壁强敌',
+        desc: '敌军全员生命 +25%、攻击 +15%，且不升级时代获胜',
+        modifier: { enemyHpPct: 25, enemyAtkPct: 15, forbidUpgrade: true },
+        check: { kind: 'noUpgrade' },
+      }
+    : {
+        id: 'def-elite-foe',
+        title: '精锐敌军',
+        desc: '敌军全员生命 +25%、攻击 +15%',
+        modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+        check: { kind: 'clearWithModifier' },
+      };
+
+  return [c1, c2, c3];
+}
+
+/** 获取某张关卡可用的 3 项困难挑战（优先使用关卡手写配置，否则走自动适配默认集） */
+export function resolveLevelChallenges(level: LevelDef | null | undefined): LevelChallenge[] {
+  if (!level) return [];
+  const authored = level.challenges;
+  if (authored && authored.length > 0) {
+    return authored.slice(0, MAX_LEVEL_CHALLENGES);
+  }
+  return defaultChallengesForLevel(level);
+}
+
+/** 从 MatchConfig 取出当前对局已激活的困难挑战列表 */
+export function activeChallengesOfConfig(config: MatchConfig): LevelChallenge[] {
+  const ids = config.levelChallenges;
+  if (!config.level || !ids || ids.length === 0) return [];
+  const all = resolveLevelChallenges(config.level);
+  const picked = new Set(ids);
+  return all.filter((c) => picked.has(c.id));
+}
+
+/** 从 GameState 取出当前对局已激活的困难挑战列表 */
+export function activeChallengesOf(state: GameState): LevelChallenge[] {
+  return activeChallengesOfConfig(state.config);
+}
+
+/** 判断某席位是否是困难模式里的“玩家方”（未托管或与主席位同队） */
+export function isPlayerSeatInChallenge(state: GameState, seat: PlayerId): boolean {
+  const level = state.config.level;
+  if (!level) return seat === 'A';
+  const primary = primaryPlayerSeatOfLevel(level);
+  if (seat === primary) return true;
+  const teams = level.seats?.teams;
+  if (teams) {
+    const grp = teams.find((t) => t.includes(primary));
+    if (grp) return grp.includes(seat);
+  }
+  const ai = new Set(state.config.aiSeats ?? level.seats?.ai ?? []);
+  return !ai.has(seat);
+}
+
+/** 汇总当前激活挑战对敌军的属性增幅 */
+export function challengeEnemyBuffs(state: GameState): {
+  hpPct: number;
+  atkPct: number;
+  armorBonus: number;
+  goldBonus: number;
+} {
+  let hpPct = 0;
+  let atkPct = 0;
+  let armorBonus = 0;
+  let goldBonus = 0;
+  for (const c of activeChallengesOf(state)) {
+    const m = c.modifier;
+    if (!m) continue;
+    if (m.enemyHpPct) hpPct += m.enemyHpPct;
+    if (m.enemyAtkPct) atkPct += m.enemyAtkPct;
+    if (m.enemyArmorBonus) armorBonus += m.enemyArmorBonus;
+    if (m.enemyGoldBonus) goldBonus += m.enemyGoldBonus;
+  }
+  return { hpPct, atkPct, armorBonus, goldBonus };
+}
+
+/** 汇总当前激活挑战对玩家方的限制修饰 */
+export function challengePlayerLimits(state: GameState): {
+  goldPct: number;
+  forbidUpgrade: boolean;
+  forceFog: boolean;
+  banUnits: string[];
+} {
+  let goldPct = 100;
+  let forbidUpgrade = false;
+  let forceFog = false;
+  const banned = new Set<string>();
+  for (const c of activeChallengesOf(state)) {
+    const m = c.modifier;
+    if (!m) continue;
+    if (m.playerGoldPct !== undefined) goldPct = Math.min(goldPct, m.playerGoldPct);
+    if (m.forbidUpgrade) forbidUpgrade = true;
+    if (m.forceFog) forceFog = true;
+    for (const id of m.banUnits ?? []) banned.add(id);
+  }
+  return { goldPct, forbidUpgrade, forceFog, banUnits: [...banned] };
+}
+
+/** 汇总当前激活挑战要"拿掉"的玩家单位（按兵种累加，同兵种取最大值） */
+export function challengeUnitRemovals(state: GameState): Array<{ type: string; count: number }> {
+  if (!state.config.levelChallenges?.length) return [];
+  const want = new Map<string, number>();
+  for (const c of activeChallengesOf(state)) {
+    for (const r of c.modifier?.removePlayerUnits ?? []) {
+      if (!r.type) continue;
+      want.set(r.type, Math.max(want.get(r.type) ?? 0, Math.max(1, r.count ?? 1)));
+    }
+  }
+  return [...want].map(([type, count]) => ({ type, count }));
+}
+
+/** 这一局有没有勾选某条困难要求（事件条件 `challenge` 用） */
+export function isChallengeActive(state: GameState, id: string): boolean {
+  return state.config.levelChallenges?.includes(id) === true;
+}
+
+/** 当前挑战给玩家方的**单位上限**（0 = 不限制） */
+export function challengePlayerUnitCap(state: GameState): number {
+  if (!state.config.levelChallenges?.length) return 0;
+  let cap = 0;
+  for (const c of activeChallengesOf(state)) {
+    const n = c.modifier?.maxPlayerUnits;
+    if (typeof n === 'number' && n > 0) cap = cap === 0 ? n : Math.min(cap, n);
+  }
+  return cap;
+}
+
+/** 某席位当前是否因困难挑战而被禁止升级时代 */
+export function isChallengeUpgradeForbidden(state: GameState, seat: PlayerId): boolean {
+  if (!state.config.levelChallenges?.length) return false;
+  if (!isPlayerSeatInChallenge(state, seat)) return false;
+  return challengePlayerLimits(state).forbidUpgrade;
+}
+
+/** 某席位生产某兵种是否被困难挑战禁用 */
+export function isChallengeUnitBanned(state: GameState, seat: PlayerId, typeId: string): boolean {
+  if (!state.config.levelChallenges?.length) return false;
+  if (!isPlayerSeatInChallenge(state, seat)) return false;
+  return challengePlayerLimits(state).banUnits.includes(typeId);
+}
+
+/** 某席位单位享有的困难模式敌军攻击百分比加成（返回 0 表示无加成） */
+export function challengeEnemyAtkPct(state: GameState, seat: PlayerId): number {
+  if (!state.config.levelChallenges?.length) return 0;
+  if (isPlayerSeatInChallenge(state, seat)) return 0;
+  return challengeEnemyBuffs(state).atkPct;
+}
+
+/**
+ * 为敌方非建筑单位施加困难模式生命/护甲加成（幂等：打标 `_challengeBuffed` 防重复叠加）。
+ * 适用于开局部署、城市产兵与事件刷兵。
+ */
+export function applyChallengeUnitBuff(state: GameState, unit: Unit): void {
+  if (!state.config.levelChallenges?.length) return;
+  if (isPlayerSeatInChallenge(state, unit.owner)) return;
+  const def = state.unitTypes[unit.type];
+  if (!def || def.category === 'building') return;
+  if (unit.custom?._challengeBuffed) return;
+  const { hpPct, armorBonus } = challengeEnemyBuffs(state);
+  if (hpPct <= 0 && armorBonus <= 0) return;
+
+  if (hpPct > 0) {
+    const baseMax = def.maxHp + (unit.maxHpBonus ?? 0);
+    const extra = Math.max(1, Math.round((baseMax * hpPct) / 100));
+    unit.maxHpBonus = (unit.maxHpBonus ?? 0) + extra;
+    unit.hp += extra;
+  }
+  if (armorBonus > 0) {
+    unit.armorBonus = (unit.armorBonus ?? 0) + armorBonus;
+  }
+  unit.custom = { ...(unit.custom ?? {}), _challengeBuffed: true };
+}
+
+/** 简短概括一条挑战的修饰标签（给 UI 徽章用） */
+export function challengeModifierTags(c: LevelChallenge): string[] {
+  const m = c.modifier;
+  if (!m) return [];
+  const tags: string[] = [];
+  if (m.enemyHpPct) tags.push(`敌血 +${m.enemyHpPct}%`);
+  if (m.enemyAtkPct) tags.push(`敌攻 +${m.enemyAtkPct}%`);
+  if (m.enemyArmorBonus) tags.push(`敌甲 +${m.enemyArmorBonus}`);
+  if (m.enemyGoldBonus) tags.push(`敌金 +${m.enemyGoldBonus}`);
+  if (m.playerGoldPct !== undefined && m.playerGoldPct < 100) tags.push(`开局金 ${m.playerGoldPct}%`);
+  if (m.forbidUpgrade) tags.push('禁升时代');
+  if (m.forceFog) tags.push('强制迷雾');
+  if (m.banUnits?.length) tags.push(`禁造 ${m.banUnits.length} 兵种`);
+  return tags;
+}
+
+/** 实时与终局评估当前所有已勾选的困难挑战 */
+export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEvalResult[] {
+  const active = activeChallengesOf(state);
+  if (active.length === 0) return [];
+  const won = state.winner === me;
+  const lost = state.winner !== null && state.winner !== me;
+  const losses = state.lossTally?.[me] ?? 0;
+
+  return active.map((c) => {
+    const check = c.check ?? { kind: 'clearWithModifier' };
+
+    if (check.kind === 'custom') {
+      const fn = customEvaluators.get(check.id);
+      if (fn) {
+        const res = fn(state, me, c);
+        return { id: c.id, title: c.title, desc: c.desc, status: res.status, progressText: res.progressText };
+      }
+      return { id: c.id, title: c.title, desc: c.desc, status: won ? 'pass' : lost ? 'fail' : 'pending' };
+    }
+
+    if (check.kind === 'maxTurns') {
+      const ok = state.turn <= check.max;
+      const left = Math.max(0, check.max - state.turn);
+      const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
+      const progressText = ok
+        ? (won ? `${state.turn}/${check.max} 步` : `剩 ${left} 步`)
+        : `超步 (${state.turn}/${check.max})`;
+      return { id: c.id, title: c.title, desc: c.desc, status, progressText };
+    }
+
+    if (check.kind === 'maxLosses') {
+      const ok = losses <= check.max;
+      const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
+      const progressText = `已损 ${losses}/${check.max}`;
+      return { id: c.id, title: c.title, desc: c.desc, status, progressText };
+    }
+
+    if (check.kind === 'noCityLost') {
+      const lostCity = (state.cityLostSeats ?? []).includes(me);
+      const status: ChallengeEvalStatus = lostCity || lost ? 'fail' : won ? 'pass' : 'pending';
+      return { id: c.id, title: c.title, desc: c.desc, status, progressText: lostCity ? '城池已失' : '城池完好' };
+    }
+
+    if (check.kind === 'noUpgrade') {
+      const upgraded = (state.upgradedSeats ?? []).includes(me);
+      const status: ChallengeEvalStatus = upgraded || lost ? 'fail' : won ? 'pass' : 'pending';
+      return { id: c.id, title: c.title, desc: c.desc, status, progressText: upgraded ? '已升级' : '未升级' };
+    }
+
+    if (check.kind === 'minAlive') {
+      const alive = state.units.filter(
+        (u) => u.owner === me && u.hp > 0 && state.unitTypes[u.type]?.category !== 'building',
+      ).length;
+      const ok = alive >= check.min;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      return { id: c.id, title: c.title, desc: c.desc, status, progressText: `存活 ${alive}/${check.min}` };
+    }
+
+    if (check.kind === 'minGold') {
+      const gold = state.players[me]?.gold ?? 0;
+      const ok = gold >= check.min;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      return { id: c.id, title: c.title, desc: c.desc, status, progressText: `${gold}/${check.min} 金` };
+    }
+
+    if (check.kind === 'topKillerType') {
+      /*
+       * 等效 MVP：我方**击杀数最多的兵种**必须是它。
+       * 并列也算（两个戟兵都是 5 杀，最高确实是戟兵），全员 0 杀算失败。
+       */
+      const tally = state.killTally?.[me] ?? {};
+      const best = Math.max(0, ...Object.values(tally));
+      const mine = tally[check.type] ?? 0;
+      const ok = best > 0 && mine === best;
+      const name = state.unitTypes[check.type]?.name ?? check.type;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `${name} ${mine} 杀 / 最高 ${best}`,
+      };
+    }
+
+    if (check.kind === 'killWindow') {
+      /*
+       * 节奏要求：任意一段「行动序号跨度 < withinTurns」的窗口里，击杀数 ≥ count。
+       * 注意跨度是**不含**的上界：withinTurns = 4 表示第 t 手到第 t+3 手。
+       */
+      const turns = [...(state.killTurns?.[me] ?? [])].sort((a, b) => a - b);
+      let most = 0;
+      for (let i = 0; i < turns.length; i += 1) {
+        let n = 0;
+        for (let j = i; j < turns.length && turns[j]! - turns[i]! < check.withinTurns; j += 1) n += 1;
+        if (n > most) most = n;
+      }
+      const ok = most >= check.count;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `窗口内最多 ${most}/${check.count} 杀`,
+      };
+    }
+
+    if (check.kind === 'noLossOfType') {
+      const lost2 = state.lossByType?.[me]?.[check.type] ?? 0;
+      const ok = lost2 === 0;
+      const name = state.unitTypes[check.type]?.name ?? check.type;
+      const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: ok ? `${name}未损` : `${name}已损 ${lost2}`,
+      };
+    }
+
+    // clearWithModifier：勾选增难修饰并获胜即得星
+    return {
+      id: c.id,
+      title: c.title,
+      desc: c.desc,
+      status: won ? 'pass' : lost ? 'fail' : 'pending',
+      progressText: won ? '已达成' : undefined,
+    };
+  });
+}
+
+/** 获胜后返回本次新/实达成的所有挑战 id（每项 = 1 颗星） */
+export function earnedChallengeIds(state: GameState, me: PlayerId): string[] {
+  if (state.winner !== me) return [];
+  return evaluateChallenges(state, me)
+    .filter((r) => r.status === 'pass')
+    .map((r) => r.id);
+}
+
+/** 校验并深拷贝 `LevelDef.challenges`（供 `validateLevel` 调用） */
+export function validateLevelChallenges(
+  raw: unknown,
+): { ok: true; challenges: LevelChallenge[] } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, challenges: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: 'challenges 必须是数组' };
+  if (raw.length > MAX_LEVEL_CHALLENGES) {
+    return { ok: false, error: `challenges 最多只能写 ${MAX_LEVEL_CHALLENGES} 项（对应 3 颗星）` };
+  }
+  const seen = new Set<string>();
+  const out: LevelChallenge[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') return { ok: false, error: `challenges[${i}] 必须是对象` };
+    const o = item as Record<string, unknown>;
+    if (typeof o.id !== 'string' || !o.id.trim()) return { ok: false, error: `challenges[${i}].id 不能为空` };
+    if (seen.has(o.id)) return { ok: false, error: `challenges 出现重复 id：${o.id}` };
+    seen.add(o.id);
+    if (typeof o.title !== 'string' || !o.title.trim()) return { ok: false, error: `challenges[${i}].title 不能为空` };
+    if (typeof o.desc !== 'string' || !o.desc.trim()) return { ok: false, error: `challenges[${i}].desc 不能为空` };
+    const clone: LevelChallenge = { id: o.id.trim(), title: o.title.trim(), desc: o.desc.trim() };
+    if (o.modifier && typeof o.modifier === 'object') {
+      const m = o.modifier as LevelChallengeModifier;
+      clone.modifier = {
+        ...(typeof m.enemyHpPct === 'number' && Number.isFinite(m.enemyHpPct) ? { enemyHpPct: m.enemyHpPct } : {}),
+        ...(typeof m.enemyAtkPct === 'number' && Number.isFinite(m.enemyAtkPct) ? { enemyAtkPct: m.enemyAtkPct } : {}),
+        ...(typeof m.enemyArmorBonus === 'number' && Number.isFinite(m.enemyArmorBonus) ? { enemyArmorBonus: m.enemyArmorBonus } : {}),
+        ...(typeof m.enemyGoldBonus === 'number' && Number.isFinite(m.enemyGoldBonus) ? { enemyGoldBonus: m.enemyGoldBonus } : {}),
+        ...(typeof m.playerGoldPct === 'number' && Number.isFinite(m.playerGoldPct) ? { playerGoldPct: m.playerGoldPct } : {}),
+        ...(m.forbidUpgrade === true ? { forbidUpgrade: true } : {}),
+        ...(m.forceFog === true ? { forceFog: true } : {}),
+        ...(Array.isArray(m.banUnits) ? { banUnits: m.banUnits.filter((x): x is string => typeof x === 'string') } : {}),
+        ...(typeof m.maxPlayerUnits === 'number' && Number.isFinite(m.maxPlayerUnits)
+          ? { maxPlayerUnits: Math.max(1, Math.round(m.maxPlayerUnits)) }
+          : {}),
+        ...(Array.isArray(m.enemyTypeStats)
+          ? {
+              enemyTypeStats: (m.enemyTypeStats as unknown[])
+                .filter((r): r is { type: string; range?: number; vision?: number } => {
+                  const o = r as { type?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0;
+                })
+                .map((r) => ({
+                  type: r.type,
+                  ...(typeof r.range === 'number' && Number.isFinite(r.range) ? { range: Math.round(r.range) } : {}),
+                  ...(typeof r.vision === 'number' && Number.isFinite(r.vision) ? { vision: Math.round(r.vision) } : {}),
+                }))
+                .filter((r) => r.range !== undefined || r.vision !== undefined),
+            }
+          : {}),
+        ...(Array.isArray(m.extraEnemyUnits)
+          ? {
+              extraEnemyUnits: (m.extraEnemyUnits as unknown[])
+                .filter((r): r is {
+                  type: string; x: number; y: number; aiProfile?: string; aiAutonomy?: number;
+                } => {
+                  const o = r as { type?: unknown; x?: unknown; y?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0
+                    && typeof o.x === 'number' && typeof o.y === 'number';
+                })
+                .map((r) => ({
+                  type: r.type,
+                  x: Math.round(r.x),
+                  y: Math.round(r.y),
+                  ...(typeof r.aiProfile === 'string' && r.aiProfile ? { aiProfile: r.aiProfile } : {}),
+                  ...(typeof r.aiAutonomy === 'number' ? { aiAutonomy: r.aiAutonomy } : {}),
+                })),
+            }
+          : {}),
+        ...(Array.isArray(m.shiftEnemyUnits)
+          ? {
+              shiftEnemyUnits: (m.shiftEnemyUnits as unknown[])
+                .filter((r): r is { type: string; dx?: number; dy?: number } => {
+                  const o = r as { type?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0;
+                })
+                .map((r) => ({
+                  type: r.type,
+                  ...(typeof r.dx === 'number' ? { dx: Math.round(r.dx) } : {}),
+                  ...(typeof r.dy === 'number' ? { dy: Math.round(r.dy) } : {}),
+                }))
+                .filter((r) => (r.dx ?? 0) !== 0 || (r.dy ?? 0) !== 0),
+            }
+          : {}),
+        ...(Array.isArray(m.removePlayerUnits)
+          ? {
+              removePlayerUnits: (m.removePlayerUnits as unknown[])
+                .filter((r): r is { type: string; count?: number } => {
+                  const o = r as { type?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0;
+                })
+                .map((r) => ({
+                  type: r.type,
+                  ...(typeof r.count === 'number' && Number.isFinite(r.count) ? { count: Math.max(1, Math.round(r.count)) } : {}),
+                })),
+            }
+          : {}),
+      };
+    }
+    if (o.check && typeof o.check === 'object') {
+      clone.check = structuredClone(o.check as LevelChallengeCheck);
+    }
+    out.push(clone);
+  }
+  return { ok: true, challenges: out };
+}

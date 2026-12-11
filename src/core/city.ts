@@ -37,7 +37,11 @@ export function placeCityUnit(
   site: Pick<City, 'id' | 'owner' | 'x' | 'y' | 'size' | 'era'>,
 ): City {
   const { cityMaxHp, cityArmor } = eraDef(site.era);
-  const city: City = { ...site, kind: 'city', hp: cityMaxHp, maxHp: cityMaxHp, armor: cityArmor };
+  const city: City = {
+    ...site, kind: 'city', hp: cityMaxHp, maxHp: cityMaxHp, armor: cityArmor,
+    /* 建局时的归属记死：之后被占、被炸都改它 */
+    originOwner: site.owner ?? null,
+  };
   for (const { x, y } of cityTiles(city)) {
     const index = y * board.w + x;
     const tile = board.tiles[index];

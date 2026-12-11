@@ -52,6 +52,7 @@ import type { MarkKindDef } from '../marks.ts';
 import { registerStatus, claimStatuses, purgeDebuffs } from '../statuses.ts';
 import { addSkillPart } from '../skill-decl.ts';
 import type { GameState, Unit, UnitTypeDef } from '../types.ts';
+import { transformUnitType } from '../unit-transform.ts';
 
 /* ==========================================================================
  * 一、这个包自己的两条持续状态（中毒 / 灼烧）
@@ -337,17 +338,13 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             // 新兵种直接从兵种表里取：把它写死在能力里，等于以后改 id 要改两处
             const upgraded = 'royal-cavalry';
             if (!c.state.unitTypes[upgraded]) return;
-            const to = c.api.utype(c.state, upgraded);
             let n = 0;
             for (const t of c.state.units) {
               if (t.owner !== c.self.owner || t.type !== 'elite-cavalry' || t.hp <= 0) continue;
               if (c.api.distance(t, c.self) > 2) continue;
-              const from = c.api.utype(c.state, t.type);
               // 按**比例**换血：一个残血的精英骑兵不该换出一匹满血皇家骑兵，
-              // 否则"先打残再晋升"就成了白送的补血手段。
-              const ratio = from.maxHp > 0 ? Math.min(1, t.hp / from.maxHp) : 1;
-              t.type = upgraded;
-              t.hp = Math.max(1, Math.round(to.maxHp * ratio));
+              // 否则"先打残再晋升"就成了白送的补血手段。实现见 core/unit-transform.ts。
+              transformUnitType(c.state, t, upgraded);
               // 不写 moved/acted：晋升发生在自己的回合开始，这两个标记刚被重置过。
               // 在这里把它们置 true，等于"被国王看中的骑兵这一回合原地罚站"。
               n += 1;

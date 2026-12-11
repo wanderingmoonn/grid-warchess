@@ -22,7 +22,16 @@ import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
+import {
+  activeChallengesOf,
+  applyChallengeUnitBuff,
+  challengeEnemyBuffs,
+  challengeUnitRemovals,
+  challengePlayerLimits,
+  isPlayerSeatInChallenge,
+} from './level-challenges.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
+import { applyVariantToSeat } from './unit-variant.ts';
 import { CURRENT_VERSION } from './save-migrate.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
@@ -923,6 +932,9 @@ export function createMatch(
        * 普通对局**，玩家只会觉得"这关怎么什么都没有"。
        */
       ...(checkedLevel && checkedLevel.ok ? { level: checkedLevel.level } : {}),
+      ...(checkedLevel && checkedLevel.ok && config.levelChallenges?.length
+        ? { levelChallenges: [...new Set(config.levelChallenges)] }
+        : {}),
     },
     unitTypes,
     turn: 1,
@@ -967,6 +979,38 @@ export function createMatch(
   };
 
   migrateBridges(state);
+  /*
+   * ── 关卡目标"盯住哪座城"在建局时定死（2026-12-09）────────────────
+   *
+   * `which: 'strongest'` 指的是**开局时**最强的那座。如果每帧重算，
+   * 玩家占领它之后一升级，它就又成了"最强"——目标换成自己刚占的城，
+   * 直接判赢（3-3「两张嘴」占领森岭后升级就踩了这个）。
+   *
+   * 只处理 `takeCity` 且写了 `which` 的；其余目标跟"某座城"无关。
+   */
+  {
+    const goals = state.config.level?.goals ?? [];
+    const pinned: Record<string, string> = {};
+    goals.forEach((g, i) => {
+      if (g.kind !== 'takeCity') return;
+      if (g.which !== 'strongest' && g.which !== 'weakest') return;
+      const targets = g.target ? [g.target] : seats.filter((p) => p !== g.seat);
+      const pool = state.cities.filter((c) => {
+        const who = c.originOwner ?? c.formerOwner ?? c.owner;
+        return who !== null && who !== undefined && targets.includes(who);
+      });
+      if (pool.length === 0) return;
+      const era = g.which === 'strongest'
+        ? Math.max(...pool.map((c) => c.era))
+        : Math.min(...pool.map((c) => c.era));
+      const pick = pool.filter((c) => c.era === era)[0];
+      if (pick) pinned[`goal:${i}`] = pick.id;
+    });
+    if (Object.keys(pinned).length > 0) {
+      state.levelState ??= { fired: [] };
+      state.levelState.watchedCities = { ...(state.levelState.watchedCities ?? {}), ...pinned };
+    }
+  }
 
   /*
    * 关卡点名的开局兵（`LevelDef.deploy`）。
@@ -1250,6 +1294,142 @@ export function createMatch(
       const want = wantGold[p];
       if (want !== undefined) state.players[p].gold = want;
     }
+  }
+
+  // 关卡困难模式修饰（仅当玩家勾选 1~3 项困难挑战时生效；未选则零改动）
+  const activeChallenges = activeChallengesOf(state);
+  if (activeChallenges.length > 0) {
+    const limits = challengePlayerLimits(state);
+    const enemyBuffs = challengeEnemyBuffs(state);
+    if (limits.forceFog) state.fog = true;
+    for (const p of seats) {
+      if (isPlayerSeatInChallenge(state, p)) {
+        if (limits.goldPct < 100) {
+          state.players[p].gold = Math.max(0, Math.floor((state.players[p].gold * limits.goldPct) / 100));
+        }
+      } else if (enemyBuffs.goldBonus > 0 && state.cities.some((c) => c.owner === p && !c.ruined)) {
+        state.players[p].gold += enemyBuffs.goldBonus;
+      }
+    }
+    /*
+     * 「兵微将寡」这类要求：**从玩家手里抽掉开局兵**（2026-12-09）。
+     *
+     * 只动玩家席位；从后往前抽，等于"部署列表里排在后面的先走"。
+     * 抽掉的写一句战报——玩家少了一个兵，得知道是困难要求拿走的，
+     * 而不是以为自己看错了。
+     */
+    for (const { type: goneType, count } of challengeUnitRemovals(state)) {
+      let left = count;
+      for (let i = state.units.length - 1; i >= 0 && left > 0; i -= 1) {
+        const u = state.units[i]!;
+        if (u.type !== goneType || !isPlayerSeatInChallenge(state, u.owner)) continue;
+        state.units.splice(i, 1);
+        left -= 1;
+      }
+      if (left < count) {
+        const name = state.unitTypes[goneType]?.name ?? goneType;
+        state.log.push({
+          turn: 1,
+          player: firstSeat,
+          text: `困难要求：开局少一名${name}`,
+        });
+      }
+    }
+    /*
+     * ── 困难要求：额外敌军 / 敌方兵种加成（2026-12-09）────────────────
+     *
+     * 顺序：**先摆额外的兵，再套变体**——额外那一个也要吃到射程/视野加成，
+     * 不然"多一个弓手"和"弓手更强"这两条在同一个挑战里就对不上。
+     */
+    {
+      const foeSeat = seats.find((p) => !isPlayerSeatInChallenge(state, p));
+      for (const c of activeChallenges) {
+        for (const e of c.modifier?.extraEnemyUnits ?? []) {
+          const def = state.unitTypes[e.type];
+          const owner = foeSeat;
+          if (!def || !owner) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：额外敌军「${e.type}」这一局放不上（兵种不存在或没有敌方席位）`,
+            });
+            continue;
+          }
+          if (!canStandAt(state, e.x, e.y, e.type)) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：${def.name} 在 (${e.x}, ${e.y}) 站不住，已跳过`,
+            });
+            continue;
+          }
+          state.units.push({
+            id: `u${state.nextUnitSeq++}`,
+            type: def.id,
+            owner,
+            x: e.x,
+            y: e.y,
+            hp: def.maxHp,
+            kills: 0,
+            moved: false,
+            acted: false,
+            /* 和 `deploy` 同一个 `custom` 口袋：unit-ai.ts 的 unitAiOf 读它 */
+            ...(e.aiProfile
+              ? { custom: { unitAiProfile: e.aiProfile, unitAiAutonomy: e.aiAutonomy } }
+              : {}),
+          });
+        }
+      }
+    }
+    /*
+     * `shiftEnemyUnits`：把敌方某种兵整体挪一段（"敌方信使跑得更远"这类）。
+     *
+     * 放在额外敌军之后：先把护卫摆好，再整体推——顺序反了的话，
+     * 推过去的落点可能正好压上刚补的那个兵。
+     * 落点站不住就保留原位并写战报，宁可"没加成"也不要塞进水里。
+     */
+    for (const c of activeChallenges) {
+      for (const sh of c.modifier?.shiftEnemyUnits ?? []) {
+        for (const u of state.units) {
+          if (u.type !== sh.type || isPlayerSeatInChallenge(state, u.owner)) continue;
+          const nx = u.x + (sh.dx ?? 0);
+          const ny = u.y + (sh.dy ?? 0);
+          if (!canStandAt(state, nx, ny, u.type, { moving: u })) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：${state.unitTypes[u.type]?.name ?? sh.type} 挪不到 (${nx}, ${ny})，保持原位`,
+            });
+            continue;
+          }
+          u.x = nx;
+          u.y = ny;
+        }
+      }
+    }
+    /*
+     * `enemyTypeStats` 走**逐单位变体**，不改 `unitTypes` 里那份原定义。
+     *
+     * 上一版是直接改本局兵种表：写法简单，但只要玩家和敌人用同一个兵种，
+     * 玩家也会被加射程/视野（"急行靴给敌人也加了"那类担心正是这个形状）。
+     * 现在只有**敌方席位**的兵被换成变体 id，原兵种一个字没动。
+     */
+    for (const c of activeChallenges) {
+      for (const st of c.modifier?.enemyTypeStats ?? []) {
+        const plus = {
+          ...(typeof st.range === 'number' ? { range: st.range } : {}),
+          ...(typeof st.vision === 'number' ? { vision: st.vision } : {}),
+        };
+        if (plus.range === undefined && plus.vision === undefined) continue;
+        applyVariantToSeat(state, (owner) => !isPlayerSeatInChallenge(state, owner as PlayerId), st.type, plus);
+      }
+    }
+    for (const u of state.units) applyChallengeUnitBuff(state, u);
+    state.log.push({
+      turn: 1,
+      player: firstSeat,
+      text: `困难模式已激活（★×${activeChallenges.length}）：${activeChallenges.map((c) => c.title).join('、')}`,
+    });
   }
 
   refreshMemory(state);

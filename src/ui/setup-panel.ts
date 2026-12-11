@@ -52,8 +52,21 @@ import {
   sideLevels,
   type LevelDef,
 } from '../core/level.ts';
-import { viewChapter, titleOfNode, type Chapter, type ChapterNode, type NodeState } from '../core/chapter.ts';
-import { clearChapter, clearedSet, readProgress, writeProgress } from '../storage/chapter-progress.ts';
+import { viewChapter, titleOfNode, nodeOfLevel, type Chapter, type ChapterNode, type NodeState } from '../core/chapter.ts';
+import {
+  MAX_LEVEL_CHALLENGES,
+  activeChallengesOfConfig,
+  challengeModifierTags,
+  resolveLevelChallenges,
+} from '../core/level-challenges.ts';
+import {
+  clearChapter,
+  clearedSet,
+  earnedStarsOf,
+  readProgress,
+  starCountOf,
+  writeProgress,
+} from '../storage/chapter-progress.ts';
 import { CHAPTERS } from '../levels/chapters.ts';
 import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from '../core/userLevels.ts';
 import { cachedCloudLevels, listSharedLevels } from '../net/levels.ts';
@@ -588,6 +601,7 @@ export function openSetupPanel(
       if (d.symmetry) return `[data-symmetry="${d.symmetry}"]`;
       if (d.ailevel) return `[data-ailevel="${d.ailevel}"]`;
       if (d.ai !== undefined) return `[data-ai="${d.ai}"]`;
+      if (d.challengeId) return `[data-challenge-id="${d.challengeId}"]`;
       if (d.act) return `[data-act="${d.act}"]`;
       return null;
     };
@@ -764,6 +778,7 @@ export function openSetupPanel(
       // 在弹层里点「全选」这种会重绘的操作会把两百多个兵种弹回第一行。
       const prevPoolScroll = mask.querySelector<HTMLElement>('.pool-body')?.scrollTop ?? 0;
       const prevDrawerScroll = mask.querySelector<HTMLElement>('.exp-drawer-body')?.scrollTop ?? 0;
+      const prevPickerScroll = mask.querySelector<HTMLElement>('.picker-body')?.scrollTop ?? 0;
       /*
        * ── 路线图自己的横向滚动（2026-12-07，用户报的）────────────────────
        *
@@ -1504,6 +1519,27 @@ export function openSetupPanel(
             </details>`;
 
       /*
+       * 进度读一次，本页所有章、支线与简报困难模式共用。
+       *
+       * `localStorage` 在隐私模式下 `getItem` 会抛——`readProgress` 自己吞了，
+       * 返回空对象，表现是"节点全灰、第一关能点"，也就是从头开始，不会崩。
+       */
+      const progress = readProgress(localStorage);
+      const cleared = clearedSet(progress);
+      /** 主线/教学关走节点 id，其余支线/自定义关走关卡 id */
+      const progressKeyOfLevel = (levelId: string): string =>
+        nodeOfLevel(CHAPTERS, levelId)?.node.id ?? levelId;
+      /** 缩略图右下角的 3 星徽章（只贴在缩略图内，不改变卡片尺寸，确保路线图 SVG 连线零偏移） */
+      const starsBadge = (count: number, total = MAX_LEVEL_CHALLENGES): string => {
+        const clamped = Math.max(0, Math.min(total, count));
+        const icons = Array.from(
+          { length: total },
+          (_, i) => `<span class="star${i < clamped ? ' on' : ''}">★</span>`,
+        ).join('');
+        return `<span class="chapter-node-stars${clamped >= total ? ' is-full' : ''}" aria-label="困难星级 ${clamped}/${total}" title="困难挑战已获 ${clamped}/${total} ★">${icons}</span>`;
+      };
+
+      /*
        * 关卡页：打哪一关。
        *
        * 为什么单独一页而不是塞在战役页顶上：它会一直长——每加一张关卡就多一张卡，
@@ -1514,8 +1550,9 @@ export function openSetupPanel(
         const n = l.seats?.count ?? 2;
         const ai = l.seats?.ai ?? [];
         const who = ai.length === 0 ? '全真人' : `${ai.map((p) => seatLabel[p] ?? p).join('、')}电脑`;
+        const rec = progress[progressKeyOfLevel(l.id)];
         return `<button type="button" class="map-card ${config.level?.id === l.id ? 'active' : ''}" data-level="${esc(l.id)}" title="${esc(l.brief ?? '')}">
-           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}</span>
+           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}${rec?.cleared ? starsBadge(starCountOf(rec)) : ''}</span>
            <b>${esc(l.name)}</b>
            <i>${n} 家 · ${who}</i>
          </button>`;
@@ -1775,15 +1812,6 @@ export function openSetupPanel(
         </button>`;
 
       /*
-       * 进度读一次，本页所有章共用。
-       *
-       * `localStorage` 在隐私模式下 `getItem` 会抛——`readProgress` 自己吞了，
-       * 返回空对象，表现是"节点全灰、第一关能点"，也就是从头开始，不会崩。
-       */
-      const progress = readProgress(localStorage);
-      const cleared = clearedSet(progress);
-
-      /*
        * 关卡 id → 关卡对象。路线图要拿每张关的名字和缩略图，
        * 走 `levelById()` 而不是自己拼一张表：那个函数保证"内置优先、后玩家"，
        * 自己拼容易在重名时拿错一张。
@@ -1837,9 +1865,10 @@ export function openSetupPanel(
           if (typeof rec?.turns === 'number') bits.push(`${rec.turns} 回合`);
           if (typeof rec?.myLosses === 'number') bits.push(`损 ${rec.myLosses}`);
           if (!bits.length) bits.push('已通关');
-          return `<button type="button" class="chapter-node is-done" data-level="${esc(lv.id)}" title="${esc(lv.brief ?? '')}">
+          const stars = starCountOf(rec);
+          return `<button type="button" class="chapter-node is-done ${config.level?.id === lv.id ? 'active' : ''}" data-level="${esc(lv.id)}" title="${esc(lv.brief ?? '')}${stars > 0 ? `（困难星级 ${stars}/${MAX_LEVEL_CHALLENGES} ★）` : ''}">
             <span class="chapter-node-thumb">
-              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}${starsBadge(stars)}
             </span>
             <b>${name}</b>
             <i>✓ ${esc(bits.join(' · '))}</i>
@@ -2255,8 +2284,13 @@ export function openSetupPanel(
                <span class="field-hint">${armed ? '会清掉这一章的全部通关记录' : `清掉这一章的 ${v.done} 关记录`}</span>
              </div>`
           : '';
+        const chapterStars = v.nodes.reduce((sum, n) => sum + starCountOf(progress[n.node.id]), 0);
+        const chapterMaxStars = v.total * MAX_LEVEL_CHALLENGES;
+        const chapterExtra = chapter.empty
+          ? ''
+          : ` · ${v.done}/${v.total} 关${v.done > 0 ? ` · ★ ${chapterStars}/${chapterMaxStars}` : ''}`;
         return `<section class="field chapter-field" data-chapter="${esc(chapter.id)}">
-          ${foldHead(chapter.id, chapter.title, chapter.brief ?? hint, chapter.empty ? '' : ` · ${v.done}/${v.total} 关`)}
+          ${foldHead(chapter.id, chapter.title, chapter.brief ?? hint, chapterExtra)}
           ${open ? inner : ''}
           ${open ? resetRow : ''}
         </section>`;
@@ -2347,6 +2381,94 @@ export function openSetupPanel(
         .filter(Boolean)
         .join(' · ');
 
+      const hardModeSection = (() => {
+        const lv = config.level;
+        if (!lv) return '';
+        const lvChallenges = resolveLevelChallenges(lv);
+        if (lvChallenges.length === 0) return '';
+        const lvKey = progressKeyOfLevel(lv.id);
+        const lvCleared = Boolean(progress[lvKey]?.cleared);
+        if (!lvCleared) {
+          return `
+            <section class="field level-hard-box is-locked" data-hard-mode="locked">
+              <div class="level-hard-head">
+                <div class="level-hard-title">
+                  <span class="level-hard-stars" aria-hidden="true">☆☆☆</span>
+                  <b>困难模式</b>
+                  <span class="level-hard-pill">通关本关后解锁</span>
+                </div>
+              </div>
+              <div class="field-hint">首次通关后再次进入，可自由勾选 3 项困难通关要求；每达成 1 项点亮 1 颗星（共 ${lvChallenges.length} ★）。</div>
+            </section>`;
+        }
+        const earned = earnedStarsOf(progress, lvKey);
+        const selected = new Set(config.levelChallenges ?? []);
+        const validSelected = lvChallenges.filter((c) => selected.has(c.id));
+        const newStarCount = validSelected.filter((c) => !earned.has(c.id)).length;
+        const allSelected = validSelected.length === lvChallenges.length;
+        const headStars = lvChallenges
+          .map((c) => {
+            const lit = earned.has(c.id);
+            const active = selected.has(c.id);
+            return `<span class="star${lit ? ' on' : ''}${active && !lit ? ' picking' : ''}">★</span>`;
+          })
+          .join('');
+        const cards = lvChallenges
+          .map((c) => {
+            const isSel = selected.has(c.id);
+            const isEarned = earned.has(c.id);
+            const tags = challengeModifierTags(c);
+            const stateBadge = isEarned
+              ? `<span class="challenge-badge is-earned">${isSel ? '已获星 · 复挑中' : '已获星 ★'}</span>`
+              : isSel
+                ? `<span class="challenge-badge is-pick">本次挑战 +1 ★</span>`
+                : `<span class="challenge-badge">1 ★</span>`;
+            return `<button
+              type="button"
+              class="challenge-card${isSel ? ' is-selected' : ''}${isEarned ? ' is-earned' : ''}"
+              role="checkbox"
+              aria-checked="${isSel ? 'true' : 'false'}"
+              data-challenge-id="${esc(c.id)}"
+            >
+              <span class="challenge-check" aria-hidden="true">
+                <span class="challenge-star${isEarned ? ' is-earned' : isSel ? ' is-pick' : ''}">★</span>
+                <span class="challenge-tick">${isSel ? '✓' : ''}</span>
+              </span>
+              <span class="challenge-body">
+                <span class="challenge-top">
+                  <b>${esc(c.title)}</b>
+                  ${stateBadge}
+                </span>
+                <span class="challenge-desc">${esc(c.desc)}</span>
+                ${
+                  tags.length > 0
+                    ? `<span class="challenge-tags">${tags.map((t) => `<i class="challenge-tag">${esc(t)}</i>`).join('')}</span>`
+                    : ''
+                }
+              </span>
+            </button>`;
+          })
+          .join('');
+        return `
+            <section class="field level-hard-box is-open" data-hard-mode="open">
+              <div class="level-hard-head">
+                <div class="level-hard-title">
+                  <span class="level-hard-stars" aria-label="已获 ${earned.size}/${lvChallenges.length} 星">${headStars}</span>
+                  <b>困难模式</b>
+                  <span class="level-hard-count">已获 ${earned.size}/${lvChallenges.length} ★</span>
+                  ${
+                    validSelected.length > 0
+                      ? `<span class="level-hard-pick">已选 ${validSelected.length} 项${newStarCount > 0 ? `（可新亮 +${newStarCount} ★）` : ''}</span>`
+                      : ''
+                  }
+                </div>
+                <button type="button" class="btn btn-sm" data-act="challenge-all">${allSelected ? '取消全选' : '全选 3 星'}</button>
+              </div>
+              <div class="field-hint">可勾选 0~3 项困难通关要求叠加生效；每达成 1 项点亮 1 颗星，已获星级永久保留。</div>
+              <div class="challenge-list">${cards}</div>
+            </section>`;
+      })();
+
       const briefingView = `
             <section class="field level-brief">
               <div class="level-brief-name">${esc(config.level?.name ?? '')}</div>
@@ -2367,6 +2489,8 @@ export function openSetupPanel(
             </section>`
                 : ''
             }
+
+            ${hardModeSection}
 
             <section class="field">
               <div class="field-label">双方开局</div>
@@ -2577,7 +2701,10 @@ export function openSetupPanel(
                      <div class="picker-body">${briefingView}</div>
                      <div class="picker-foot">
                        <button class="btn" data-act="brief-cancel">取消</button>
-                       <button class="btn btn-primary" data-act="start">开始对局</button>
+                       <button class="btn btn-primary" data-act="start">${(() => {
+                         const n = activeChallengesOfConfig(config).length;
+                         return n > 0 ? `开始困难挑战（★×${n}）` : '开始对局';
+                       })()}</button>
                      </div>
                    </div>
                  </div>`
@@ -2656,6 +2783,8 @@ export function openSetupPanel(
         if (pool) pool.scrollTop = prevPoolScroll;
         const drawer = mask.querySelector<HTMLElement>('.exp-drawer-body');
         if (drawer) drawer.scrollTop = prevDrawerScroll;
+        const picker = mask.querySelector<HTMLElement>('.picker-body');
+        if (picker) picker.scrollTop = prevPickerScroll;
         /*
          * 路线图的横向位置（2026-12-07）。和上面 `.modal-body` 同一个道理：
          * 重绘之后新盒子的 `scrollWidth` 可能还没算出来，所以这里
@@ -3008,6 +3137,24 @@ export function openSetupPanel(
         return;
       }
 
+      // 困难模式：勾选/取消单项挑战（仅已通关关卡生效）
+      const chalBtn = target.closest<HTMLElement>('[data-challenge-id]');
+      if (chalBtn?.dataset.challengeId && config.level) {
+        const lvKey = nodeOfLevel(CHAPTERS, config.level.id)?.node.id ?? config.level.id;
+        const curProg = readProgress(localStorage);
+        if (curProg[lvKey]?.cleared) {
+          const all = resolveLevelChallenges(config.level);
+          const id = chalBtn.dataset.challengeId;
+          const set = new Set(config.levelChallenges ?? []);
+          if (set.has(id)) set.delete(id);
+          else set.add(id);
+          const next = all.map((c) => c.id).filter((cid) => set.has(cid));
+          config.levelChallenges = next.length > 0 ? next : undefined;
+          paint();
+        }
+        return;
+      }
+
       const levelBtn = target.closest<HTMLElement>('[data-level]');
       if (levelBtn) {
         const id = levelBtn.dataset.level ?? '';
@@ -3087,6 +3234,7 @@ export function openSetupPanel(
          * 这也正好是玩家想做的事：他要自己调，那就不该还在关卡里。
          */
         config.level = undefined;
+        config.levelChallenges = undefined;
         if ((config.playerCount ?? 2) > 2) {
           config.aiOpponent = false;
           config.aiAlly = false;
@@ -3368,6 +3516,18 @@ export function openSetupPanel(
         }
         resetScroll = true;
         paint();
+        return;
+      }
+      if (act === 'challenge-all' && config.level) {
+        const lvKey = nodeOfLevel(CHAPTERS, config.level.id)?.node.id ?? config.level.id;
+        const curProg = readProgress(localStorage);
+        if (curProg[lvKey]?.cleared) {
+          const all = resolveLevelChallenges(config.level);
+          const cur = new Set(config.levelChallenges ?? []);
+          const allOn = all.length > 0 && all.every((c) => cur.has(c.id));
+          config.levelChallenges = allOn ? undefined : all.map((c) => c.id);
+          paint();
+        }
         return;
       }
       if (act === 'brief-cancel') {

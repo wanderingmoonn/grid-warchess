@@ -996,7 +996,19 @@ export interface BoardPiece {
 /** 城市是能受击的固定单位，废墟继续使用原有 ID 和占地。 */
 export interface City extends BoardPiece {
   kind: 'city';
-  /** 原主用于战报和失城后的返场资格。 */
+  /**
+   * 原主：**建局时是谁的，之后永不变**（2026-12-09）。
+   *
+   * 和 `formerOwner` 的区别在于生命周期：`formerOwner` 只记"上一任"，
+   * 城被占领（`finishCityRebuild`）时会被删掉——因为占领之后"上一任"这个词
+   * 就没意义了。可"这座城本来是 B 的"这件事，对关卡目标、统计、战报来说一直有意义。
+   *
+   * 3-3「两张嘴」就是被这条坑掉的：占领时代 3 那座城之后 `formerOwner` 没了，
+   * 它从"B 的城"里消失，`which: 'strongest'` 改盯另一座，目标自己换人，
+   * 永远判不出赢。**凡是要问"原本是谁的"，都读这里，不要读 `formerOwner`。**
+   */
+  originOwner?: PlayerId | null;
+  /** 上一任（被打成废墟时记着，占领后删除）。战报与返场资格用。 */
   formerOwner?: PlayerId;
   /** 城市方形占地边长。 */
   size: number;
@@ -1728,6 +1740,8 @@ export interface MatchConfig {
    * 老存档没有这个字段，读出来是 undefined，语义正好等于"普通对局"。
    */
   level?: import('./level.ts').LevelDef;
+  /** 关卡困难模式中已勾选的挑战 id 列表（0~3 项，每达成一项得 1 颗星） */
+  levelChallenges?: string[];
   /**
    * 城市边长（占 size × size 格），缺省 2。
    *
@@ -3096,6 +3110,18 @@ export interface GameState {
      */
     hidden?: PlayerId[];
     /**
+     * 关卡目标"盯住哪座城"的**建局快照**（2026-12-09）。
+     *
+     * 键是目标在 `level.goals` 里的下标（`goal:0`），值是城 id。
+     * 必须在**建局那一刻**算好：`which: 'strongest'` 说的是"开局最强的那座"，
+     * 不是"现在最强的那座"。不钉死的话，玩家占领那座城之后把它升级，
+     * 它就成了"最强"——目标当场换成自己刚占的城，直接判赢
+     * （3-3「两张嘴」占领森岭后升级，立刻就结算了）。
+     *
+     * 和 `decided` 一样必须放在局面里：AI 试走跑的是同一套判定。
+     */
+    watchedCities?: Record<string, string>;
+    /**
      * 刚刚被改过的地形。
      *
      * `seq` 每次改动 +1，界面靠它判断"这一手地形变了"，把那些格子闪一下。
@@ -3272,6 +3298,26 @@ export interface GameState {
    * 扩展只读不写。旧存档没有这个字段，读出来是 undefined，语义等于"还没统计"。
    */
   killTally?: Partial<Record<PlayerId, Record<string, number>>>;
+  /** 每方累计阵亡的非建筑单位数（给关卡困难模式「少损/零损」与结算记录用） */
+  lossTally?: Partial<Record<PlayerId, number>>;
+  /**
+   * 每方**按兵种**累计阵亡数（2026-12-09）。
+   *
+   * `lossTally` 只数总数，回答不了"我的臼炮有没有死过"这种问题
+   * （困难要求「前呼后拥」就是这一条）。和 `lossTally` 一样在 `killUnit` 里记。
+   */
+  lossByType?: Partial<Record<PlayerId, Record<string, number>>>;
+  /**
+   * 每方**击杀发生的行动序号**（2026-12-09）。
+   *
+   * `killTally` 只记总数，判不了"两回合内连杀三个"这种**节奏**要求。
+   * 在 `creditKill` 里记 `s.turn`，读数时按窗口滑一遍。
+   */
+  killTurns?: Partial<Record<PlayerId, number[]>>;
+  /** 本局曾失守城池的席位列表（给困难模式「城池不失」判据用） */
+  cityLostSeats?: PlayerId[];
+  /** 本局曾升级过城市时代的席位列表（给困难模式「不升时代」判据用） */
+  upgradedSeats?: PlayerId[];
   /**
    * 留在格子上的东西（水雷、地雷、火场……）。见 `Mark` 与 core/marks.ts。
    *
@@ -3390,6 +3436,12 @@ type ActionBase =
   | { type: 'MOUNT'; unitId: string; moduleId: string }
   /** 装甲拆卸：不花回合，退一半金币 */
   | { type: 'UNMOUNT'; unitId: string; moduleId: string }
+  /**
+   * 无双模式：花钱把一个单位顺着进化链推上去（2026-12-11）。
+   *
+   * **不占行动**——它是"花钱变强"，和升级城市同一类；代价由金币承担。
+   */
+  | { type: 'EVOLVE'; unitId: string; toType: string }
   /**
    * 用一件设备（装备在 `device` 槽里的主动道具）。
    *

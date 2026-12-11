@@ -96,6 +96,41 @@ export const mainCh2Recon: LevelDef = {
    * 这里那条斩首只是让顶栏有一句人话（敌方长弓是最后一个倒下的大概率对象）。
    */
   goals: [{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'archer', label: '敌军弓手' }],
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   * 第一星从"速战速决"改成「百步穿杨」：敌方弓手**多一个、射程 +1、视野 +1**。
+   *
+   * 这一关的目标本来就是"把敌军弓手清掉"，所以加弓手是直接加在目标上的压力；
+   * 射程 +1 让它们在河对岸就能点到人，视野 +1 让它们更早发现玩家——两样都是
+   * "你去摸它就得先挨一轮"。玩家这边用的是长弓（`longbow`），
+   * 和敌人的 `archer` 不是同一个兵种，所以兵种级加成不会误伤玩家。
+   */
+  challenges: [
+    {
+      id: 'recon-eye',
+      title: '百步穿杨',
+      desc: '敌方弓手数量 +1，射程与视野各 +1',
+      modifier: {
+        enemyTypeStats: [{ type: 'archer', range: 1, vision: 1 }],
+        extraEnemyUnits: [{ type: 'archer', x: 10, y: 6 }],
+      },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'recon-no-loss',
+      title: '零损通关',
+      desc: '通关时我方没有任何单位阵亡',
+      check: { kind: 'maxLosses', max: 0 },
+    },
+    {
+      id: 'recon-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   events: [
     {
       id: 'intro',

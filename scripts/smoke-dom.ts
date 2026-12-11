@@ -25,7 +25,7 @@ import { UNIT_TYPES } from '../src/core/config.ts';
 import { playerView } from '../src/core/fog.ts';
 import { EXPANSIONS, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
 import { draftScreenHtml } from '../src/ui/draft-panel.ts';
-import { cityCellsDrawnInFog } from '../src/ui/angled-board.ts';
+import { cityCellsDrawnInFog, pickCityAnchor } from '../src/ui/angled-board.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
@@ -9827,6 +9827,38 @@ await checkAsync('只有动过的局，进关时才提醒"会替换"', async () 
  * 这条只做结构断言：提示必须出现在第 4 段之后。真正的走子逻辑在规则层
  * 已经有用例（桥格 blocked=false、MOVE 成功），这里守的是**分支顺序**。
  */
+check('城市锚点必须是"最后画"的那一格（否则正俯视下城只剩一格）', () => {
+  /*
+   * 2026-12-08 用户报：关卡「他们的大本营」正俯视时，城市只有开局能看到的那一格亮，
+   * 其余三格是空地。
+   *
+   * 根因：城体只画一次，画在锚点格轮到的时候；锚点选的是"离相机最近"。正俯视把
+   * 相机钉在棋盘中心 (8,8)，而那关的城正好在 (7,7)——四个城格到相机的距离**完全
+   * 相等**（都是 0.500）。格子按距离降序排（远的先画）且 sort 稳定，平局保持行优先，
+   * 于是"最近"落到 (7,7)，它其实是四格里最先画的；后面三格再把地形刷上去，城就
+   * 被切成一格。
+   *
+   * 这条钉住：距离打平时，锚点必须是行优先顺序里最后的那一格。
+   */
+  const tiles = [{ x: 7, y: 7 }, { x: 8, y: 7 }, { x: 7, y: 8 }, { x: 8, y: 8 }];
+  const equal = (_x: number, _y: number): number => 0.5; // 城在棋盘正中时的真实距离平方
+  const anchor = pickCityAnchor(tiles, equal);
+  assert.deepEqual(anchor, { x: 8, y: 8 }, '平局时要选最后画的那一格（右下），不是最先画的左上');
+
+  // 距离不同时保持老行为：取最近的那一格
+  const dist = (x: number, y: number) => (x - 3) ** 2 + (y - 4) ** 2;
+  assert.deepEqual(pickCityAnchor(tiles, dist), { x: 7, y: 7 }, '距离不同时仍然取最近的格子');
+
+  /*
+   * 再验一次"最后画"这个语义本身：按绘制顺序（距离降序、稳定）排一遍，
+   * 锚点必须是四格里的最后一个。
+   */
+  const order = tiles
+    .map((t, i) => ({ t, i, d: equal(t.x + 0.5, t.y + 0.5) }))
+    .sort((a, b) => b.d - a.d || a.i - b.i);
+  assert.deepEqual(order[order.length - 1]!.t, anchor, '锚点应该正好是绘制顺序的最后一格');
+});
+
 check('迷雾：会画出来的城市格不立暗幕（否则城角整块变空白）', () => {
   /*
    * 2026-12-08 用户报："敌方城市右下角整一个空白"。
@@ -14582,4 +14614,77 @@ check('点关卡之后，路线图的横向位置会被搬回来', () => {
   const after = doc.querySelector<HTMLElement>('.chapter-scroll');
   assert.ok(after, '重绘之后路线图还在');
   assert.equal(after.scrollLeft, 420, '路线图的横向位置不该被重置到最左边');
+});
+
+check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 0~3 项星级要求并联动星标与开始按钮', () => {
+  const progKey = 'warchess:chapter-progress:v1';
+  const prevRaw = window.localStorage.getItem(progKey);
+  try {
+    // 1. 未通关状态：主线第 1 关「渡口」进简报应显示锁定提示，不可选困难项
+    window.localStorage.removeItem(progKey);
+    click('[data-tab="levels"]');
+    const fordOpen = doc.querySelector<HTMLElement>('[data-chapter="main"] .chapter-node[data-level="level:main-ford"]');
+    assert.ok(fordOpen, '主线第 1 关「渡口」应在路线图上可见');
+    fordOpen.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    click('[data-act="confirm-level"]');
+    assert.ok(doc.querySelector('[data-hard-mode="locked"]'), '未通关前简报应显示困难模式锁定提示');
+    assert.equal(doc.querySelectorAll('[data-challenge-id]').length, 0, '未通关前不应出现可勾选困难项');
+    const startNormal = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
+    assert.equal(startNormal?.textContent?.trim(), '开始对局', '未选困难挑战时按钮为「开始对局」');
+    click('[data-act="brief-cancel"]');
+
+    // 2. 已通关且已拿 1 颗星：路线图出现星标，简报解锁 3 项勾选卡并支持全选/反选
+    window.localStorage.setItem(
+      progKey,
+      JSON.stringify({
+        'main-1': { cleared: true, at: 1000, turns: 8, myLosses: 0, stars: ['ford-fast'] },
+      }),
+    );
+    // 切页再切回触发重绘读取最新进度
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    const fordDone = doc.querySelector<HTMLElement>('[data-chapter="main"] .chapter-node.is-done[data-level="level:main-ford"]');
+    assert.ok(fordDone, '写入通关记录后「渡口」应显示为已通关节点');
+    const litStars = fordDone.querySelectorAll('.chapter-node-stars .star.on').length;
+    assert.equal(litStars, 1, '已获 1 星时缩略图星标应点亮 1 颗');
+    const headText = doc.querySelector('[data-chapter="main"] .lvl-fold')?.textContent ?? '';
+    assert.ok(headText.includes('★ 1/'), `章标题应汇总星数，实际：${headText}`);
+
+    fordDone.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    click('[data-act="confirm-level"]');
+    assert.ok(doc.querySelector('[data-hard-mode="open"]'), '通关后再次进入简报应解锁困难模式');
+    const cards = [...doc.querySelectorAll<HTMLElement>('[data-challenge-id]')];
+    assert.equal(cards.length, 3, '简报应展示 3 项困难通关要求');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-earned').length, 1, '已获星项应带 is-earned 标记');
+
+    // 勾选前两项
+    click('[data-challenge-id="ford-fast"]');
+    click('[data-challenge-id="ford-elite"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length, 2, '勾选两项后应有 2 张选中卡');
+    assert.equal(
+      doc.querySelector('[data-challenge-id="ford-elite"]')?.getAttribute('aria-checked'),
+      'true',
+      '选中卡应设 aria-checked="true"',
+    );
+    const start2 = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
+    assert.equal(start2?.textContent?.trim(), '开始困难挑战（★×2）', '勾选 2 项时开始按钮应显示 ★×2');
+
+    // 一键全选 3 星 / 再次点击取消全选
+    click('[data-act="challenge-all"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length, 3, '全选后应选中全部 3 项');
+    assert.equal(
+      doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]')?.textContent?.trim(),
+      '开始困难挑战（★×3）',
+    );
+    click('[data-act="challenge-all"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length, 0, '取消全选后应回到 0 项');
+    assert.equal(
+      doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]')?.textContent?.trim(),
+      '开始对局',
+    );
+    click('[data-act="brief-cancel"]');
+  } finally {
+    if (prevRaw === null) window.localStorage.removeItem(progKey);
+    else window.localStorage.setItem(progKey, prevRaw);
+  }
 });

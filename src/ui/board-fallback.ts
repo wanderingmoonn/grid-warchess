@@ -1,4 +1,5 @@
 import { surfaceTerrain } from '../core/bridges.ts';
+import { bridgeVisualKind } from './bridge-style.ts';
 import { boardOf } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { unitStatBits } from '../core/info.ts';
@@ -148,9 +149,10 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
     const unknown = terrainHidden && out && memory === undefined;
     const tile = grid.tiles[i];
     const kind = unknown ? undefined : memory ?? (tile ? surfaceTerrain(tile) : 'plain');
+    const bridgeCls = kind === 'bridge' ? 'bridge-' + bridgeVisualKind(tile, state) : '';
     const owner = !unknown ? cityOwners.get(i) : undefined;
     node.className = [
-      'tile', kind ? 't-' + kind : 'unknown', out ? 'out' : '', memory ? 'remembered' : '',
+      'tile', kind ? 't-' + kind : 'unknown', bridgeCls, out ? 'out' : '', memory ? 'remembered' : '',
       owner ? 'own-' + owner : '', reach.has(i) ? 'reach' : '', threat.has(i) && !reach.has(i) ? 'threat' : '',
       aim.has(i) ? 'aim' : '', place.has(i) ? 'placeable' : '', skill.has(i) ? 'skill-threat' : '',
       tutorial.has(i) ? 'tut-ring' : '', marquee.has(i) ? 'god-sel' : '',

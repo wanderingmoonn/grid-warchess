@@ -280,6 +280,36 @@ export const mainCh3Assault: LevelDef = {
    * ⚠️ 别加一条 `assassinate` 来"凑个数"：它要求那个兵种是
    * "造不出来、这一关独有"的，而这一关的守军都能造——写上去永远不会成立。
    */
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   *   · 第一星「前呼后拥」：**臼炮一个都不能死**（原来是"速战速决"）。
+   *     这一关的臼炮是隔河拆城的主力，丢了它就得拿人往上填。
+   *   · 第二星「流血漂橹」：**两回合内击杀三名敌军**（原来是"零损通关"）。
+   *     口径按行动序号：双方各走一次算 2，"两回合"= 4 个行动序号。
+   *   · 第三星沿用兜底的「精锐敌军」。
+   */
+  challenges: [
+    {
+      id: 'assault-screen',
+      title: '前呼后拥',
+      desc: '保护臼炮不被击杀',
+      check: { kind: 'noLossOfType', type: 'mortar' },
+    },
+    {
+      id: 'assault-bloodbath',
+      title: '流血漂橹',
+      desc: '两回合内击杀三名敌军单位',
+      check: { kind: 'killWindow', count: 3, withinTurns: 4 },
+    },
+    {
+      id: 'assault-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   events: [
     {
       id: 'intro',

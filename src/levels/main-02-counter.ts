@@ -106,12 +106,18 @@ export const mainCounter: LevelDef = {
    */
   setup: { startEra: 1, firstSide: 'A' },
   deploy: {
-    /* 时代 1 的兵：民兵 ×2 + 弓手 ×2（原来还带一个弩兵，弩兵是时代 2，去掉） */
+    /*
+     * 时代 1 的兵：民兵 ×2 + 弓手 ×3（原来还带一个弩兵，弩兵是时代 2，去掉）。
+     *
+     * 第三个弓手是 2026-12-09 用户要的：普通模式多给一个，让"轮流退、轮流打"
+     * 有本钱练；困难要求「兵微将寡」再把它抽走，回到两个远程的紧日子。
+     */
     A: [
       { type: 'militia', x: 2, y: 5 },
       { type: 'militia', x: 4, y: 5 },
       { type: 'archer', x: 3, y: 6 },
       { type: 'archer', x: 5, y: 6 },
+      { type: 'archer', x: 4, y: 7 },
     ],
     /*
      * **两个骠骑兵**（2026-12-06 用户要求："我打第二关直接硬拼都能赢"）。
@@ -177,6 +183,34 @@ export const mainCounter: LevelDef = {
    * 所以这个 bug 藏了一阵没人发现。**换关卡里的兵种时，`goals` 要一起查。**
    */
   goals: [{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'knight', label: '骑士' }],
+  challenges: [
+    {
+      id: 'counter-fast',
+      title: '速破铁骑',
+      desc: '在 14 次行动内击溃全部骑士',
+      check: { kind: 'maxTurns', max: 14 },
+    },
+    {
+      id: 'counter-low-loss',
+      title: '精准拉扯',
+      desc: '通关时我方阵亡单位不超过 1 个',
+      check: { kind: 'maxLosses', max: 1 },
+    },
+    /*
+     * 「兵微将寡」（2026-12-09 用户要的，替换原来的「重甲冲锋」）。
+     *
+     * 原来的思路是给敌人加血加甲；用户改成**从自己身上减**：普通模式多给的那
+     * 第三个弓手，在这条要求里被抽走。同一个难度目标，但手感完全不同——
+     * 加敌是"数值更硬"，减自己是"容错更低"，而这一关教的正是容错。
+     */
+    {
+      id: 'counter-thin',
+      title: '兵微将寡',
+      desc: '开局少一名己方弓手',
+      modifier: { removePlayerUnits: [{ type: 'archer', count: 1 }] },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   /*
    * ── 剧情（2026-12-06，用户口述）────────────────────────────────
    *

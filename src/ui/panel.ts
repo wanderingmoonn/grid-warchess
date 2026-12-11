@@ -1,6 +1,7 @@
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
+import { bridgeDisplayName } from './bridge-style.ts';
 /**
  * 侧栏面板。
  *
@@ -21,6 +22,7 @@ import {
   passable,
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
+import { evolutionsFrom } from '../core/musou/rules.ts';
 import {
   buildListOf,
   groupBuilds,
@@ -1500,6 +1502,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
 
       const info = TERRAIN_INFO[terrain];
       const bridge = seen ? bridgeAt(tile) : undefined;
+      const bridgeLabel = terrain === 'bridge' ? bridgeDisplayName(tile, s) : undefined;
+      const titleName = bridgeLabel && bridgeLabel !== info.name ? `${info.name}（${bridgeLabel}）` : info.name;
       const lines = describeTerrain(terrain, s);
       /*
        * 这张图的**环境**（外空之类）：和地形无关，整张图都这样。
@@ -1544,7 +1548,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="unit-head">
           <div class="unit-chip" style="border-radius:8px;background:#8b8477">地</div>
           <div>
-            <div class="unit-title">${info.name}</div>
+            <div class="unit-title">${titleName}</div>
             <div class="unit-sub">坐标 ${coord}${
               fromMemory ? ' · 记忆里的地形（可能有变）' : ''
             }</div>
@@ -1553,7 +1557,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="stat-grid stat-grid-tile">
           <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}进入消耗</span><b>${info.cost}</b></div>
           <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}防御加成</span><b>${info.defense}</b></div>
-          ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久</b></div>` : ''}
+          ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久 · 甲 ${bridge.armor}</b></div>` : ''}
           ${
             attrsLine
               ? `<div class="info-row stat-wide"><span class="stat-lbl">条件</span><b>${escapeHtml(attrsLine)}</b></div>`
@@ -1860,6 +1864,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         .join('')}</div>
       ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
       ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
+      ${mine && myTurn ? evolveButtons(s, selectedUnit) : ''}
       ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
         aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
         ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : readyToAttack && input.combatTargetCount === 0 ? '无可攻击目标' : '攻击预览'}</span></button>` : ''}
@@ -2076,6 +2081,29 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
     }
     </details>
   `;
+}
+
+/**
+ * 无双模式的进化按钮（2026-12-11）。
+ *
+ * 只列**本局真的存在**的分支（`evolutionsFrom` 已经按兵种表裁过），
+ * 买不起的按钮置灰并写明"金币不足"，而不是藏起来——玩家要知道
+ * "再杀几个人就能升这个"。
+ */
+function evolveButtons(s: GameState, unit: Unit): string {
+  const options = evolutionsFrom(s, unit);
+  if (options.length === 0) return '';
+  return `<div class="evolve-block" style="margin-top:10px">
+    <div class="hint" style="margin:0 0 6px">进化（花钱，不占行动）</div>
+    ${options
+      .map(
+        (o) => `<button class="btn btn-sm btn-block" data-act="evolve"
+      data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${
+          o.affordable ? '' : ' disabled title="金币不足"'
+        }>${escapeHtml(o.name)} · ${o.cost} 金</button>`,
+      )
+      .join('')}
+  </div>`;
 }
 
 function rebuildButton(s: GameState, unit: Unit, site?: City): string {

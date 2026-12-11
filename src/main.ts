@@ -158,7 +158,8 @@ import { boardAngleControlsHtml, createBoardRotation } from './ui/board-rotation
 import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
-import { markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
+import { earnedChallengeIds } from './core/level-challenges.ts';
+import { earnedStarsOf, markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
@@ -2039,13 +2040,27 @@ function nextOfNode(chapter: Chapter, node: ChapterNode): string[] {
  */
 function recordChapterClear(): void {
   const levelId = state.config.level?.id;
+  if (!levelId) return;
   const hit = nodeOfLevel(CHAPTERS, levelId);
-  if (!hit) return;
+  const progressKey = hit ? hit.node.id : levelId;
+  const seat = me();
+  const myLosses = state.lossTally?.[seat] ?? 0;
+  const earned = earnedChallengeIds(state, seat);
   try {
     const before = readProgress(localStorage);
-    const after = markCleared(before, hit.node.id, { turns: state.turn });
+    const prevStars = earnedStarsOf(before, progressKey);
+    const newlyLit = earned.filter((id) => !prevStars.has(id));
+    const after = markCleared(before, progressKey, {
+      turns: state.turn,
+      myLosses,
+      earnedStars: earned,
+    });
     if (after === before) return;
     writeProgress(localStorage, after);
+    if (newlyLit.length > 0) {
+      const totalStars = after[progressKey]?.stars?.length ?? newlyLit.length;
+      toast(`困难挑战达成！新点亮 ${newlyLit.length} 颗星（本关 ${totalStars}/3 ★）`);
+    }
   } catch {
     /*
      * 隐私模式下 localStorage 会抛。**不提示玩家**：进度记不上不是他做错了什么，
@@ -5029,6 +5044,13 @@ function handleAction(act: string, el: HTMLElement): void {
       boardOperation.unloadPlan = same ? null : { unitId: ferry.id, cargoId };
       boardOperation.loadPlan = null;
       if (boardOperation.unloadPlan) toast('点船边一格空地，把它放下');
+      render();
+      return;
+    }
+
+    case 'evolve': {
+      const { unit: evolveUnit, to: toType } = el.dataset;
+      if (evolveUnit && toType) dispatch({ type: 'EVOLVE', unitId: evolveUnit, toType });
       render();
       return;
     }

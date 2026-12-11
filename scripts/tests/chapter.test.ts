@@ -24,18 +24,28 @@ import {
   clearChapter,
   clearedSet,
   clearProgressStorage,
+  earnedStarsOf,
   markCleared,
   PROGRESS_KEY,
   readProgress,
+  starCountOf,
   writeProgress,
 } from '../../src/storage/chapter-progress.ts';
 import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
 import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
-import { allLevels, levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
+import { allLevels, applyLevelToConfig, levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
 import type { LevelDef } from '../../src/core/level.ts';
+import {
+  MAX_LEVEL_CHALLENGES,
+  earnedChallengeIds,
+  evaluateChallenges,
+  resolveLevelChallenges,
+} from '../../src/core/level-challenges.ts';
+import { buildBattleCard, battleCardText } from '../../src/core/battle-card.ts';
+import { levelGoalLine } from '../../src/ui/level-goal-line.ts';
 import { UNIT_TYPES } from '../../src/core/config.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
-import { applyAction, isEliminated } from '../../src/core/rules.ts';
+import { applyAction, effectiveStats, isEliminated } from '../../src/core/rules.ts';
 import { playerView } from '../../src/core/fog.ts';
 import { aiNextAction } from '../../src/core/ai-v3.ts';
 
@@ -1312,6 +1322,169 @@ export function run() {
     const b = levelById(TUTORIAL_LEVELS[0]!.id);
     assert.ok(a && b, '两次都应该查得到');
     assert.equal(a, b, '同一张关不该每次查询都造个新对象');
+  });
+
+  // ── 关卡困难模式 / 三星挑战接口 ─────────────────────────────────
+  test('困难模式：手写 challenges 生效，未写 challenges 的关卡自动适配 3 项', () => {
+    const ford = levelById('level:main-ford')!;
+    const fordC = resolveLevelChallenges(ford);
+    assert.equal(fordC.length, MAX_LEVEL_CHALLENGES, '渡口应返回 3 项困难挑战');
+    assert.deepEqual(
+      fordC.map((c) => c.id),
+      ['ford-fast', 'ford-no-loss', 'ford-elite'],
+      '手写 challenges 应按原序保留',
+    );
+
+    const tut1 = levelById(TUTORIAL_LEVELS[0]!.id)!;
+    const tutC = resolveLevelChallenges(tut1);
+    assert.equal(tutC.length, MAX_LEVEL_CHALLENGES, '未手写 challenges 的关卡应自动生成 3 项');
+    assert.equal(new Set(tutC.map((c) => c.id)).size, 3, '默认 3 项 id 应互不重复');
+  });
+
+  test('困难模式：validateLevel 校验 challenges 上限与重复 id，合法时完整保留', () => {
+    const ford = levelById('level:main-ford')!;
+    const ok = validateLevel(ford);
+    assert.ok(ok.ok, '带 3 项合法 challenges 的关卡应通过校验');
+    if (ok.ok) {
+      assert.equal(ok.level.challenges?.length, 3, '校验白名单不能丢弃 challenges');
+    }
+
+    const tooMany: LevelDef = {
+      ...ford,
+      challenges: [
+        ...(ford.challenges ?? []),
+        { id: 'extra-4', title: '第四项', desc: '超上限' },
+      ],
+    };
+    const rTooMany = validateLevel(tooMany);
+    assert.equal(rTooMany.ok, false, '超过 3 项挑战必须被拦');
+
+    const dupId: LevelDef = {
+      ...ford,
+      challenges: [
+        { id: 'same', title: '甲', desc: '说明' },
+        { id: 'same', title: '乙', desc: '说明' },
+      ],
+    };
+    const rDup = validateLevel(dupId);
+    assert.equal(rDup.ok, false, '重复 id 必须被拦');
+  });
+
+  test('困难模式：勾选增难修饰仅在困难局生效，不污染普通局', () => {
+    const ford = levelById('level:main-ford')!;
+    const baseCfg = applyLevelToConfig(DEFAULT_CONFIG, ford);
+    const normal = createMatch(baseCfg, 42);
+    const hard = createMatch({ ...baseCfg, levelChallenges: ['ford-elite'] }, 42);
+
+    const normEnemy = normal.units.find((u) => u.owner === 'B')!;
+    const hardEnemy = hard.units.find((u) => u.owner === 'B')!;
+    const normAlly = normal.units.find((u) => u.owner === 'A')!;
+    const hardAlly = hard.units.find((u) => u.owner === 'A')!;
+
+    assert.ok(hardEnemy.hp > normEnemy.hp, `困难模式应提升敌军血量（${normEnemy.hp} → ${hardEnemy.hp}）`);
+    assert.equal(hardAlly.hp, normAlly.hp, '敌军增幅不应加到我方身上');
+
+    const normAtk = effectiveStats(normal, normEnemy).atk;
+    const hardAtk = effectiveStats(hard, hardEnemy).atk;
+    assert.ok(hardAtk > normAtk, `困难模式应提升敌军攻击（${normAtk} → ${hardAtk}）`);
+    assert.equal(
+      effectiveStats(hard, hardAlly).atk,
+      effectiveStats(normal, normAlly).atk,
+      '我方攻击不受敌军增幅影响',
+    );
+  });
+
+  test('困难模式：禁升时代 / 强制迷雾 / 减金修饰与通关星级判定准确', () => {
+    const cityLevel: LevelDef = {
+      id: 'level:test-hard-city',
+      version: 1,
+      name: '测试城关',
+      brief: '测试用',
+      map: {
+        id: 'levelmap:test-hard-city',
+        name: '测试城关',
+        source: 'builtin',
+        w: 8,
+        h: 8,
+        rows: Array(8).fill('........'),
+        citiesA: [{ x: 1, y: 1, name: '我城' }],
+        citiesB: [{ x: 6, y: 6, name: '敌城' }],
+      },
+      seats: { count: 2, ai: ['B'] },
+      setup: { startEra: 1, fog: false, firstSide: 'A' },
+      challenges: [
+        {
+          id: 'c-fast',
+          title: '速胜',
+          desc: '8 步内取胜',
+          modifier: { playerGoldPct: 50, forceFog: true },
+          check: { kind: 'maxTurns', max: 8 },
+        },
+        {
+          id: 'c-noloss',
+          title: '零损',
+          desc: '不阵亡任何单位',
+          check: { kind: 'maxLosses', max: 0 },
+        },
+        {
+          id: 'c-noup',
+          title: '禁升时代',
+          desc: '全程不升级时代',
+          modifier: { forbidUpgrade: true },
+          check: { kind: 'noUpgrade' },
+        },
+      ],
+    };
+    const cfg = applyLevelToConfig(DEFAULT_CONFIG, cityLevel);
+    const normal = createMatch(cfg, 7);
+    const hard = createMatch(
+      { ...cfg, levelChallenges: ['c-fast', 'c-noloss', 'c-noup'] },
+      7,
+    );
+
+    assert.equal(normal.fog, false, '普通局沿用关卡 fog: false');
+    assert.equal(hard.fog, true, 'forceFog 应强制开启迷雾');
+    assert.ok(hard.players.A.gold < normal.players.A.gold, 'playerGoldPct: 50 应减半开局金币');
+
+    // 给够钱后尝试升级城市时代，应被 forbidUpgrade 拦截
+    hard.players.A.gold = 9999;
+    const myCity = hard.cities.find((c) => c.owner === 'A')!;
+    const upRes = applyAction(hard, { type: 'UPGRADE', cityId: myCity.id });
+    assert.equal(upRes.ok, false, 'forbidUpgrade 开启时升级时代应被拒绝');
+
+    // 模拟第 6 步胜利且阵亡 1 个单位：c-fast 和 c-noup 通过，c-noloss 失败
+    hard.turn = 6;
+    hard.lossTally = { A: 1 };
+    hard.winner = 'A';
+    const evals = evaluateChallenges(hard, 'A');
+    assert.equal(evals.length, 3);
+    assert.equal(evals[0]!.status, 'pass', '6 <= 8 速胜应达成');
+    assert.equal(evals[1]!.status, 'fail', '阵亡 1 > 0 零损应失败');
+    assert.equal(evals[2]!.status, 'pass', '未升级时代应达成');
+    assert.deepEqual(earnedChallengeIds(hard, 'A'), ['c-fast', 'c-noup']);
+
+    // 顶栏目标行 & 战报卡文案均带困难信息
+    const goalStr = levelGoalLine(hard, 'A');
+    assert.ok(goalStr.includes('困难：') && goalStr.includes('★速胜') && goalStr.includes('✗零损'), `顶栏应含困难状态，实际：${goalStr}`);
+    const card = buildBattleCard(hard, 'A', '0.9.162');
+    assert.equal(card.challenges?.length, 3, '战报卡应携带困难挑战结算');
+    const txt = battleCardText(card);
+    assert.ok(txt.includes('困难挑战（★ 2/3）'), `战报文字应含星级汇总，实际：${txt}`);
+  });
+
+  test('困难模式：进度星级跨次挑战累计并集、重打普通模式永不清空已获星', () => {
+    const st = memStorage();
+    let p = markCleared({}, 'main-1', { turns: 9, myLosses: 0, earnedStars: ['ford-fast'] }, 100);
+    assert.equal(starCountOf(p['main-1']), 1);
+    p = markCleared(p, 'main-1', { turns: 12, myLosses: 0, earnedStars: ['ford-no-loss', 'ford-elite'] }, 200);
+    assert.equal(starCountOf(p['main-1']), 3, '两次分别完成的挑战应并集累计到 3 星');
+    p = markCleared(p, 'main-1', { turns: 15, myLosses: 1, earnedStars: [] }, 300);
+    assert.equal(starCountOf(p['main-1']), 3, '再打普通模式不带星也不能抹掉历史已获 3 星');
+
+    writeProgress(st, p);
+    const back = readProgress(st);
+    const earned = earnedStarsOf(back, 'main-1');
+    assert.deepEqual([...earned].sort(), ['ford-elite', 'ford-fast', 'ford-no-loss']);
   });
 }
 

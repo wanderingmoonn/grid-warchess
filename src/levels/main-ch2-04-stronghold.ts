@@ -303,10 +303,26 @@ export const mainCh2Stronghold: LevelDef = {
      * 守军本来就在首领前面（三层挡着），而首领移动 1、追不上人——
      * 玩家想直接扑他，路上要吃三层守军的打。
      */
-    /* 首领被杀 → 这一章结束 */
+    /*
+     * 首领被杀 → 这一章结束。
+     *
+     * **必须同时要求"场上一个无声者都不剩"**（2026-12-10 修）。
+     *
+     * 原来只写 `unitDied(harbinger)`：普通模式只有一位首领，看不出问题；
+     * 困难要求「天地双雄」多放了一位，于是**杀掉第一个就判赢了**——
+     * 第二条命形同虚设。
+     *
+     * `unitDied` 是"有人死了"（边沿），`noUnits` 是"现在一个不剩"（局势），
+     * 两个一起用才等于"最后一位倒下了"。
+     */
     {
       id: 'harbinger-down',
-      when: { kind: 'unitDied', owner: 'B', type: 'harbinger' },
+      when: {
+        all: [
+          { kind: 'unitDied', owner: 'B', type: 'harbinger' },
+          { kind: 'noUnits', owner: 'B', type: 'harbinger' },
+        ],
+      },
       do: [
         { kind: 'card', title: '他们的大本营', text: '那个东西倒下去的时候没有声音。周围的兵立刻散了，像断了线。' },
         { kind: 'win', seat: 'A' },
@@ -316,6 +332,40 @@ export const mainCh2Stronghold: LevelDef = {
   goals: [
     /* 显示用：顶栏说清"打谁"。真判赢的是上面那条 unitDied 事件 */
     { kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'harbinger', label: '无声者' },
+  ],
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   * 第二星「天地双雄」：敌军**额外再出现一位无声者**，摆在 (7,11)，
+   * 就在原来那位 (7,10) 身后一格——两个一起压上来。
+   *
+   * 这一条正好接住本关的斩首目标：`goals` 是"消灭对方全部无声者"，
+   * 多一位就从"找一个"变成"要同时对付两个"。
+   *
+   * 另外两星沿用自动兜底给这一关的（速战速决 32 手 / 精锐敌军）；
+   * 原来的第二星是"零损通关"，被「天地双雄」替换掉了。
+   */
+  challenges: [
+    {
+      id: 'stronghold-fast',
+      title: '速战速决',
+      desc: '在 32 次行动内取胜',
+      check: { kind: 'maxTurns', max: 32 },
+    },
+    {
+      id: 'stronghold-twins',
+      title: '天地双雄',
+      desc: '敌军额外出现一位无声者',
+      modifier: { extraEnemyUnits: [{ type: 'harbinger', x: 7, y: 11 }] },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'stronghold-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
   ],
   /*
    * ── **只认斩首，不认"城丢光"**（2026-12-06，玩家反馈）──────────

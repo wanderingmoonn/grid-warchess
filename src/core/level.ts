@@ -29,6 +29,7 @@
 import { validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
 import { expansionById } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
+import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
@@ -57,6 +58,8 @@ import { mainCh3Chase } from '../levels/main-ch3-04-chase.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, Terrain, UnitTypeDef } from './types.ts';
+import { validateLevelChallenges, type LevelChallenge } from './level-challenges.ts';
+export type { LevelChallenge, LevelChallengeCheck, LevelChallengeModifier } from './level-challenges.ts';
 
 /**
  * 关卡规定的一个开局兵。
@@ -203,7 +206,24 @@ export type LevelWhenLeaf =
    */
   | { kind: 'cityHp'; seat: PlayerId; op?: TurnOp; value: number }
   /** 这一席手上的金币。`op` 默认 `>=` */
-  | { kind: 'gold'; seat: PlayerId; op?: TurnOp; value: number };
+  | { kind: 'gold'; seat: PlayerId; op?: TurnOp; value: number }
+  /**
+   * 这一局勾选了某条**困难要求**（2026-12-09）。
+   *
+   * 用来把"只有困难模式才出现的东西"写进关卡：比如「断桥」的臼炮增援，
+   * 普通模式不该来，勾了「砲石飞空」才刷。普通对局里 `levelChallenges` 为空，
+   * 这条条件恒为 false——不会影响任何没勾困难的对局。
+   */
+  | { kind: 'challenge'; id: string }
+  /**
+   * 某方场上**已经没有**这种兵了（2026-12-10）。
+   *
+   * 和 `unitDied` 互补：那个是"有人死了"（边沿），这个是"现在一个都不剩"
+   * （局势）。判"最后一个人倒下"这类收尾必须用它——
+   * 只看 `unitDied` 的话，困难模式里多放一个同型兵，**死第一个就触发**了
+   * （2-4 大本营「天地双雄」踩的就是这个）。
+   */
+  | { kind: 'noUnits'; owner: PlayerId; type: string };
 
 /**
  * 事件条件：叶子，或者一棵组合树。
@@ -911,8 +931,23 @@ export interface LevelDef {
    * 已经在场上的兵也不会被删（读档、或者禁用是后来才加的）。
    */
   banUnits?: string[];
+  /**
+   * **无双模式**（2026-12-11）：有城但造不了兵，靠击杀换钱、沿进化链升级。
+   *
+   * 写一个空对象 `musou: {}` 就是"按默认规则开无双"；细则（每杀人给多少钱、
+   * 单条进化多少钱）在对象里覆盖。不写＝普通关卡，一行相关逻辑都不会跑。
+   *
+   * 关卡要自己负责：摆一座己方城（`map.citiesA`）、给开局兵（`deploy`）、
+   * 以及把敌人放够——这些都不是新机制，是普通关卡字段。
+   */
+  musou?: MusouConfig;
   /** 这一关专属的 AI 参数（见 `LevelAiTuning`）。不写＝用默认 AI */
   ai?: LevelAiTuning;
+  /**
+   * 困难模式挑战列表（最多 3 项，每项对应 1 颗星）。
+   * 通关本关后再次进入可自由勾选 0~3 项；不写则由 `resolveLevelChallenges` 按关卡特征自动生成 3 项。
+   */
+  challenges?: LevelChallenge[];
   /**
    * 每席开局的兵。**没写的席位照旧按规则自动撒**（这是"加字段不改变老行为"的写法：
    * 关卡没提这件事，就等于这件事不存在）。
@@ -3447,11 +3482,12 @@ export function levelById(id: string | null | undefined): LevelDef | null {
  * 谁也说不清最后用的是哪一份。
  */
 export function applyLevelToConfig(base: MatchConfig, level: LevelDef | null): MatchConfig {
-  if (!level) return { ...base, level: undefined };
+  if (!level) return { ...base, level: undefined, levelChallenges: undefined };
   const s = level.setup;
   return {
     ...base,
     level,
+    levelChallenges: undefined,
     fixedMap: undefined,
     /*
      * 关卡是"照着打的一局"，不是沙盒也不是观战：
@@ -3532,6 +3568,9 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   const setup = normalizeSetup(obj.setup, seats, errors);
   const banUnits = normalizeBanUnits(obj.banUnits, errors);
   const aiTuning = normalizeAiTuning(obj.ai, errors);
+  const checkedChallenges = validateLevelChallenges(obj.challenges);
+  if (!checkedChallenges.ok) errors.push(checkedChallenges.error);
+  const challenges = checkedChallenges.ok && checkedChallenges.challenges.length > 0 ? checkedChallenges.challenges : undefined;
   if (errors.length > 0) return { ok: false, errors };
 
   return {
@@ -3556,6 +3595,12 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
       ...(banUnits ? { banUnits: [...banUnits] } : {}),
       ...(obj.story === true ? { story: true } : {}),
       ...(aiTuning ? { ai: aiTuning } : {}),
+      ...(challenges ? { challenges: structuredClone(challenges) } : {}),
+      /*
+       * `musou` 必须显式列出：这个函数是白名单，漏写＝关卡上写了、建局后没有
+       * （2026-12-05 `guide` 就栽在这，见下面那段注释）。
+       */
+      ...(obj.musou && typeof obj.musou === 'object' ? { musou: structuredClone(obj.musou) as MusouConfig } : {}),
       /*
        * `guide` 必须在这里显式列出（2026-12-05 步 3.7）。
        *
@@ -3937,6 +3982,29 @@ function normalizeWhen(
     const out = { kind, seat, value } as { kind: typeof kind; seat: PlayerId; value: number; op?: TurnOp };
     if (rawOp !== '>=') out.op = rawOp as TurnOp;
     return out;
+  }
+
+  if (kind === 'noUnits') {
+    const seat = ownerOf(w.owner);
+    if (!seat) {
+      errors.push(`事件「${id}」的「已无此兵」条件要写是哪一家（owner）`);
+      return undefined;
+    }
+    const ref = typeof w.type === 'string' ? w.type.trim() : '';
+    if (!ref) {
+      errors.push(`事件「${id}」的「已无此兵」条件没写兵种（type）`);
+      return undefined;
+    }
+    return { kind: 'noUnits', owner: seat, type: ref };
+  }
+
+  if (kind === 'challenge') {
+    const ref = typeof w.id === 'string' ? w.id.trim() : '';
+    if (!ref) {
+      errors.push(`事件「${id}」的「困难要求」条件没写 id`);
+      return undefined;
+    }
+    return { kind: 'challenge', id: ref };
   }
 
   if (kind === 'fired') {

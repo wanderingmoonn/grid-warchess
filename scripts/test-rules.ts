@@ -406,6 +406,9 @@ import { canSeeTile } from '../src/core/rules.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { levelById } from '../src/core/level.ts';
+import { unitStatVariant } from '../src/core/unit-variant.ts';
+import { challengePlayerUnitCap, evaluateChallenges } from '../src/core/level-challenges.ts';
+import { evolutionsFrom, isMusou, musouKillReward } from '../src/core/musou/rules.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
 // 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
 import { isImmuneToStatus } from '../src/core/rules.ts';
@@ -20641,6 +20644,610 @@ test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有
   assert.equal(s.players.F!.name, '青方');
 });
 
+test('兵种变体只有一份实现：lv / rg / #g 三种 id 各守原格式', () => {
+  /*
+   * 2026-12-09 把三处"克隆兵种加数值"统一到 `core/unit-variant.ts`：
+   *   关卡困难要求（lv:）、肉鸽我军加成（rg:）、装备（#g:）。
+   *
+   * 统一的前提是**不改各自的 id 格式**——rg: 和 #g: 会被存档、回放、撤离结算
+   * 引用。这条用例把它们钉死：以后谁再动这份实现，格式变了会当场红。
+   */
+  const s = fresh();
+  const types = { ...s.unitTypes };
+  const baseRange = types.militia!.range;
+
+  // 关卡这一侧：默认前缀 lv:，原型不动
+  const lv = unitStatVariant(types, 'militia', { range: 1, vision: 1 });
+  assert.ok(lv.startsWith('lv:militia@1@1'), `关卡的变体 id 格式不对：${lv}`);
+  assert.equal(types[lv]!.range, baseRange + 1, '变体拿到 +1 射程');
+  assert.equal(types.militia!.range, baseRange, '原型一个字不能动');
+
+  // 肉鸽这一侧：显式给 id，保持 rg:兵种@攻@移@甲@血
+  const rg = unitStatVariant(types, 'militia', { atk: 2, move: 1 }, { id: 'rg:militia@2@1@0@0' });
+  assert.equal(rg, 'rg:militia@2@1@0@0', '肉鸽的 id 格式必须原样');
+
+  // 装备这一侧：id 是 兵种#g:装备，名字带装备
+  const gear = registerGearVariant(types, 'militia', ['sword']);
+  assert.equal(gear, 'militia#g:sword', '装备的派生 id 必须原样');
+  assert.ok(types[gear]!.name.includes('剑'), '名字要带上装备，面板才看得出来');
+});
+
+test('困难要求「百步穿杨」：敌方弓手 +1、射程与视野各 +1（且不污染别的对局）', () => {
+  /*
+   * 2026-12-09 用户要求：「来路不明的人」的「速战速决」换成「百步穿杨」。
+   *
+   * 射程/视野在引擎里只有兵种一级，所以这条修饰改的是**本局**的兵种定义。
+   * 这里同时钉住"别的对局不受影响"——那是最容易踩的坑（同一进程里
+   * AI 试走、平衡跑批都共用 `UNIT_TYPES`）。
+   */
+  const level = levelById('level:main-ch2-recon')!;
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 33);
+  const baseRange = normal.unitTypes.archer!.range;
+  const baseVision = normal.unitTypes.archer!.vision;
+  assert.equal(normal.units.filter((u) => u.owner === 'B' && u.type === 'archer').length, 1, '普通模式敌方 1 个弓手');
+
+  const eyed = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['recon-eye'] }, 33);
+  /*
+   * 走的是**逐单位变体**：敌方那两个弓手被换成 `lv:archer@…`，
+   * `archer` 那份原定义一个字没动——所以玩家就算有同兵种也不受影响。
+   */
+  const enemyArchers = eyed.units.filter((u) => u.owner === 'B' && u.type.startsWith('lv:archer'));
+  assert.equal(enemyArchers.length, 2, '勾上之后敌方 2 个（含额外那个）弓手，且都是变体');
+  for (const u of enemyArchers) {
+    const def = eyed.unitTypes[u.type]!;
+    assert.equal(def.range, baseRange + 1, '射程 +1');
+    assert.equal(def.vision, baseVision + 1, '视野 +1');
+    assert.equal(def.artId ?? def.id, 'archer', '变体只改数值，外观仍借用弓手');
+  }
+  assert.equal(eyed.unitTypes.archer!.range, baseRange, '原兵种定义不能被改（否则玩家同兵种也会被加强）');
+  assert.equal(eyed.unitTypes.archer!.vision, baseVision, '原兵种定义不能被改');
+
+  // 开完这一局，再开一局普通局：定义必须回到原样
+  const again = createMatch({ ...DEFAULT_CONFIG, level }, 33);
+  assert.equal(again.unitTypes.archer!.range, baseRange, '兵种定义不能泄漏到别的对局');
+  assert.equal(again.unitTypes.archer!.vision, baseVision, '兵种定义不能泄漏到别的对局');
+
+  const ids = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(ids.includes('百步穿杨'), '应该有一条「百步穿杨」');
+  assert.ok(!ids.includes('速战速决'), '「速战速决」已经被替换掉了');
+});
+
+test('困难要求「天地双雄」：大本营的敌军额外出现一位无声者', () => {
+  const level = levelById('level:main-ch2-stronghold')!;
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 44);
+  assert.equal(
+    normal.units.filter((u) => u.owner === 'B' && u.type === 'harbinger').length,
+    1,
+    '普通模式只有原来那位无声者',
+  );
+
+  const twins = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['stronghold-twins'] }, 44);
+  const mine = twins.units.filter((u) => u.owner === 'B' && u.type === 'harbinger');
+  assert.equal(mine.length, 2, '勾上之后敌方两位无声者');
+  assert.ok(mine.some((u) => u.x === 7 && u.y === 11), '新那位摆在 (7,11)，原首领身后');
+
+  const titles = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('天地双雄'), '应该有一条「天地双雄」');
+  assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
+
+  /*
+   * 顺带守住"别改错关卡"：这条困难要求只该在「他们的大本营」上。
+   * 「夺回城关」保持自动兜底（没有手写 challenges），免得哪天又放错。
+   */
+  const assault = levelById('level:main-ch2-assault')!;
+  assert.equal(assault.challenges, undefined, '「夺回城关」不该有手写困难项');
+});
+
+test('困难要求「兵微将寡」：普通三个弓手，勾上之后抽掉一个', () => {
+  /*
+   * 2026-12-09 用户要求：给「别硬拼」普通模式多一个己方弓手；困难项
+   * 「重甲冲锋」改成「兵微将寡」——把多给的那个弓手收回去。
+   */
+  const level = levelById('level:main-counter')!;
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 7);
+  const archers = (s: typeof normal) => s.units.filter((u) => u.owner === 'A' && u.type === 'archer').length;
+  assert.equal(archers(normal), 3, '普通模式应该有 3 个弓手');
+
+  const thin = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['counter-thin'] }, 7);
+  assert.equal(archers(thin), 2, '勾了「兵微将寡」之后只剩 2 个');
+  assert.ok(
+    thin.log.some((l) => l.text.includes('开局少一名')),
+    '战报里要说一句少了个兵，玩家才不会以为是自己看错了',
+  );
+
+  // 旧的那条（重甲冲锋）不该再出现在选项里
+  const ids = (level.challenges ?? []).map((c) => c.id);
+  assert.ok(!ids.includes('counter-heavy'), '「重甲冲锋」已经被替换掉了');
+  assert.ok(ids.includes('counter-thin'), '应该有一条「兵微将寡」');
+});
+
+test('困难要求「砲石飞空」：臼炮增援普通模式不来，勾上才来', () => {
+  /*
+   * 2026-12-09 用户要求：「断桥」普通模式删去所有敌方臼炮增援，改成一个困难项。
+   *
+   * 四门炮分别在第 10（1 门）/ 12（2 门）/ 12（1 门）手跟着刷兵波出场。
+   * 这条跑满 12 手，数**敌方**场上的臼炮：普通模式 0 门（敌开局没有炮，
+   * 我方的拆桥炮不算），勾上「砲石飞空」之后 4 门。
+   */
+  const level = levelById('level:main-ch3-hold-bridge')!;
+  const runTo12 = (withChallenge: boolean) => {
+    let s = createMatch(
+      { ...DEFAULT_CONFIG, level, ...(withChallenge ? { levelChallenges: ['hold-mortar'] } : {}) },
+      21,
+    );
+    for (let i = 0; i < 40 && !s.winner && s.turn < 13; i += 1) {
+      const r = applyAction(s, { type: 'END_TURN' });
+      if (!r.ok) break;
+      s = r.state;
+    }
+    return s.units.filter((u) => u.owner === 'B' && u.type === 'mortar').length;
+  };
+
+  assert.equal(runTo12(false), 0, '普通模式：敌方一门炮都不来（增援全被摘掉）');
+  assert.equal(runTo12(true), 4, '勾上「砲石飞空」：1 + 2 + 1，共四门增援');
+
+  const ids = (level.challenges ?? []).map((c) => c.id);
+  assert.ok(ids.includes('hold-mortar'), '应该有一条「砲石飞空」');
+  const mortar = (level.challenges ?? []).find((c) => c.id === 'hold-mortar')!;
+  assert.equal(mortar.title, '砲石飞空', '标题不变');
+  assert.equal(mortar.desc, '敌方出现臼炮增援', '文案要短，别把"普通模式没有炮"写进勾选卡');
+});
+
+test('每座城在建局时都写死 originOwner（防止以后新增建城路径漏掉）', () => {
+  /*
+   * `originOwner` 是"原本是谁的"唯一可靠来源。它必须在**建城那一刻**写下来：
+   * 之后 `formerOwner` 会被占领清掉、`owner` 会变，只有它不动。
+   *
+   * 这条不是测 3-3，是防止以后有人写新的建城路径（编辑器、沙盒、星球定居点）
+   * 忘了带上这个字段——那种漏写不会报错，只会在几个月后变成"某关判不出胜负"。
+   */
+  const s = fresh();
+  assert.ok(s.cities.length > 0, '默认局应该有城');
+  for (const c of s.cities) {
+    assert.ok(c.originOwner !== undefined, `城 ${c.id} 建局时没写 originOwner`);
+  }
+});
+
+test('「追」的两条困难要求：信使后撤两格 / 护卫戟兵回来', () => {
+  /*
+   * 2026-12-09 用户定：
+   *   · 「金蝉脱壳」——敌方信使初始位置向右两格（追击距离更长）；
+   *   · 「鞍前马后」——普通模式删掉的信使护卫（两个戟兵）加回来。
+   *
+   * 两条都只动敌方（`shiftEnemyUnits` / `extraEnemyUnits` 只看非玩家席位）。
+   */
+  const level = levelById('level:main-ch3-chase')!;
+  const fugitiveOf = (st: typeof normal) => st.units.filter((u) => u.owner === 'B' && u.type === 'fugitive');
+  const guardsOf = (st: typeof normal) =>
+    st.units.filter((u) => u.owner === 'B' && u.type === 'halberdier' && u.y !== 3 && u.y !== 15);
+
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 71);
+  assert.equal(fugitiveOf(normal).length, 1, '一个信使');
+  assert.equal(fugitiveOf(normal)[0]!.x, 16, '普通模式信使在 x=16');
+  assert.equal(guardsOf(normal).length, 0, '普通模式没有信使护卫');
+
+  const slip = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['chase-slip'] }, 71);
+  assert.equal(fugitiveOf(slip)[0]!.x, 18, '金蝉脱壳：信使后撤两格到 x=18');
+
+  const guard = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['chase-guard'] }, 71);
+  const gs = guardsOf(guard);
+  assert.equal(gs.length, 2, '鞍前马后：两个护卫回来');
+  assert.deepEqual(
+    gs.map((u) => [u.x, u.y]).sort(),
+    [[16, 10], [16, 8]],
+    '回到原来那两个位置',
+  );
+  assert.ok(gs.every((u) => u.custom?.unitAiProfile === 'core:chaser'), '护卫仍挂原来的单兵 AI');
+
+  const titles = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('金蝉脱壳'), '应该有一条「金蝉脱壳」');
+  assert.ok(titles.includes('鞍前马后'), '应该有一条「鞍前马后」');
+  assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
+  assert.ok(!titles.includes('速战速决'), '「速战速决」已经被替换掉了');
+});
+
+test('无双模式：不能产兵、杀人给钱、花钱沿进化链升级', () => {
+  /*
+   * 2026-12-11 新模式的四条硬规则：
+   *   1. 有己方城，但**不产兵**（卡在 produceAt，AI/快捷键都绕不过）；
+   *   2. 击杀敌方单位**给钱**（按造价 30%，至少 5）；
+   *   3. 花钱可以沿进化链升级（兵种变了、血按比例带过去、不占行动）；
+   *   4. 没写 musou 的普通关卡，这些逻辑一行都不跑。
+   */
+  const level = {
+    id: 'test:musou',
+    version: 1,
+    name: '无双测试',
+    map: {
+      id: 'testmap:musou',
+      name: '无双测试',
+      source: 'builtin' as const,
+      w: 12,
+      h: 12,
+      rows: Array.from({ length: 12 }, () => '.'.repeat(12)),
+      citiesA: [{ x: 2, y: 2 }],
+      citiesB: [{ x: 9, y: 9 }],
+    },
+    seats: { count: 2, ai: ['B'] },
+    setup: { startEra: 2 },
+    musou: {},
+    deploy: {
+      A: [{ type: 'militia', x: 2, y: 5 }, { type: 'archer', x: 4, y: 5 }],
+      B: [{ type: 'militia', x: 6, y: 5 }],
+    },
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 101);
+  assert.equal(isMusou(s), true, '这局是无双模式');
+
+  // ① 产兵被拒（玩家侧），敌方照常
+  const cityA = s.cities.find((c) => c.owner === 'A')!;
+  const cityB = s.cities.find((c) => c.owner === 'B')!;
+  const blocked = produceAt(s, { kind: 'city', city: cityA }, s.unitTypes.militia!);
+  assert.equal(blocked.ok, false, '无双模式不能从城里造兵');
+  assert.ok(!blocked.ok && blocked.reason.includes('无双'), '理由要说清是无双模式');
+  assert.equal(produceAt(s, { kind: 'city', city: cityB }, s.unitTypes.militia!).ok, true, '敌方 AI 不受影响');
+
+  // ② 进化列表：民兵至少能升长枪兵，价钱是造价差
+  const mil = s.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  const opts = evolutionsFrom(s, mil);
+  const spear = opts.find((o) => o.to === 'spearman');
+  assert.ok(spear, '民兵应该能升长枪兵');
+  assert.equal(spear!.cost, Math.max(10, s.unitTypes.spearman!.cost - s.unitTypes.militia!.cost), '价钱按造价差');
+
+  // ③ 花钱升级：扣钱、换兵种、血按比例、不占行动
+  s.players.A.gold = 500;
+  mil.hp = Math.round(s.unitTypes.militia!.maxHp / 2);
+  const beforeHpRatio = mil.hp / s.unitTypes.militia!.maxHp;
+  const goldBefore = s.players.A.gold;
+  const r = applyAction(s, { type: 'EVOLVE', unitId: mil.id, toType: 'spearman' });
+  assert.ok(r.ok, '进化应该成功');
+  const after = r.state;
+  const up = after.units.find((u) => u.id === mil.id)!;
+  assert.equal(up.type, 'spearman', '兵种换了');
+  assert.equal(after.players.A.gold, goldBefore - spear!.cost, '按价扣钱');
+  assert.ok(
+    Math.abs(up.hp / after.unitTypes.spearman!.maxHp - beforeHpRatio) < 0.05,
+    '血量按比例带过去（残血不能变满血）',
+  );
+  assert.equal(up.acted, false, '进化不占行动');
+
+  // ④ 击杀给钱：把对面打成一血，一刀带走
+  const s2 = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 101);
+  const mine = s2.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  const foe = s2.units.find((u) => u.owner === 'B' && u.type === 'militia')!;
+  /* 攻击要贴身：把人挪到相邻格，再把对面压成一血、攻击力拉满 */
+  mine.x = foe.x - 1;
+  mine.y = foe.y;
+  foe.hp = 1;
+  mine.moved = false;
+  mine.acted = false;
+  s2.unitTypes.militia = { ...s2.unitTypes.militia!, atk: 99 };
+  const gold0 = s2.players.A.gold;
+  const fight = applyAction(s2, { type: 'ATTACK', unitId: mine.id, targetId: foe.id });
+  assert.ok(fight.ok, '攻击应该成功');
+  assert.equal(
+    fight.state.players.A.gold,
+    gold0 + musouKillReward(s2, foe),
+    '击杀奖励按被杀手造价折算',
+  );
+
+  // ⑤ 站在自己城里的兵，回合开始回 15% 血
+  const heal = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 102);
+  const home = heal.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  const away = heal.units.find((u) => u.owner === 'A' && u.type === 'archer')!;
+  const ownCity = heal.cities.find((c) => c.owner === 'A')!;
+  /* 一个挪到城里、一个留在城外，都压成一血 */
+  home.x = ownCity.x;
+  home.y = ownCity.y;
+  home.hp = 1;
+  away.hp = 1;
+  const maxHome = maxHpOf(heal, home);
+  const expectHeal = Math.max(1, Math.round(maxHome * 0.15));
+  /* 走一圈回到 A：A 结束 → B 结束 → A 的新回合开始 */
+  const t1 = applyAction(heal, { type: 'END_TURN' });
+  assert.ok(t1.ok, 'A 结束回合');
+  const t2 = applyAction(t1.state, { type: 'END_TURN' });
+  assert.ok(t2.ok, 'B 结束回合');
+  const healedHome = t2.state.units.find((u) => u.id === home.id)!;
+  const healedAway = t2.state.units.find((u) => u.id === away.id)!;
+  assert.equal(healedHome.hp, 1 + expectHeal, `城里每回合回 ${expectHeal} 点（15%）`);
+  assert.equal(healedAway.hp, 1, '城外的兵不回血');
+
+  // ⑥ 回血不会超过上限
+  const capped = structuredClone(t2.state);
+  const c2 = capped.units.find((u) => u.id === home.id)!;
+  c2.hp = maxHpOf(capped, c2) - 1;
+  const t3 = applyAction(capped, { type: 'END_TURN' });
+  const t4 = applyAction(t3.state, { type: 'END_TURN' });
+  const cappedUnit = t4.state.units.find((u) => u.id === home.id)!;
+  assert.equal(cappedUnit.hp, maxHpOf(t4.state, cappedUnit), '回血要夹在上限内');
+
+  // ⑤ 普通关卡不触发
+  const plain = createMatch({ ...DEFAULT_CONFIG }, 101);
+  assert.equal(isMusou(plain), false, '没有 musou 字段就不是无双模式');
+  assert.equal(evolutionsFrom(plain, plain.units.find((u) => u.owner === 'A')!).length, 0, '普通局没有进化选项');
+});
+
+test('「天地双雄」下必须两个无声者都倒下才判赢', () => {
+  /*
+   * 2026-12-10 用户报：开启「天地双雄」之后，杀掉**一个**无声者就赢了。
+   *
+   * 根因：判赢用的是一条事件 `unitDied(harbinger)`——它只问"有没有人死"，
+   * 不问"是不是最后一个"。普通模式只有一位首领，看不出问题；
+   * 多放一位之后，第一条命倒下就触发。
+   *
+   * 修法：条件里加 `noUnits(owner B, type harbinger)`——
+   * "有人死了"（边沿）且"场上一个不剩"（局势），两个一起才是"最后一位倒下"。
+   */
+  const level = levelById('level:main-ch2-stronghold')!;
+  const s0 = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['stronghold-twins'] }, 91);
+  const bosses = s0.units.filter((u) => u.owner === 'B' && u.type === 'harbinger');
+  assert.equal(bosses.length, 2, '困难模式两位无声者');
+
+  // 杀掉第一个：事件不该判赢，目标（消灭全部）也没成立
+  const prev = structuredClone(s0);
+  const cur = structuredClone(s0);
+  cur.units = cur.units.filter((u) => u.id !== bosses[0]!.id);
+  runLevelEvents(prev, cur);
+  /* 事件的 `win` 写的是 `levelState.decided`（winner 由下一次 checkWinner 落实） */
+  assert.equal(cur.levelState?.decided ?? null, null, '只杀一个不许判赢');
+  assert.equal(
+    cur.units.filter((u) => u.owner === 'B' && u.type === 'harbinger').length,
+    1,
+    '还该剩一位',
+  );
+
+  // 再杀第二个：这时候才该赢
+  const prev2 = structuredClone(cur);
+  const cur2 = structuredClone(cur);
+  cur2.units = cur2.units.filter((u) => u.id !== bosses[1]!.id);
+  runLevelEvents(prev2, cur2);
+  assert.equal(cur2.levelState?.decided, 'A', '两个都倒下才判赢');
+
+  // 普通模式只有一位：杀掉它仍然立刻判赢（不能把普通关修坏）
+  const solo = createMatch({ ...DEFAULT_CONFIG, level }, 91);
+  const soloBoss = solo.units.find((u) => u.owner === 'B' && u.type === 'harbinger')!;
+  const prev3 = structuredClone(solo);
+  const cur3 = structuredClone(solo);
+  cur3.units = cur3.units.filter((u) => u.id !== soloBoss.id);
+  runLevelEvents(prev3, cur3);
+  assert.equal(cur3.levelState?.decided, 'A', '普通模式杀掉唯一那位仍然是立刻赢');
+});
+
+test('两座城 35 步 / 两张嘴 60 步 + 精锐敌军', () => {
+  const duel = levelById('level:main-ch2-duel')!;
+  const duelFast = (duel.challenges ?? []).find((c) => c.id === 'duel-fast')!;
+  assert.deepEqual(duelFast.check, { kind: 'maxTurns', max: 35 }, '两座城改成 35 步');
+
+  const two = levelById('level:main-ch3-two-cities')!;
+  const twoFast = (two.challenges ?? []).find((c) => c.id === 'twocities-fast')!;
+  assert.deepEqual(twoFast.check, { kind: 'maxTurns', max: 60 }, '两张嘴改成 60 步');
+
+  const titles = (two.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('精锐敌军'), '铁壁强敌换成精锐敌军');
+  assert.ok(!titles.includes('铁壁强敌'), '不该再有铁壁强敌');
+  const elite = (two.challenges ?? []).find((c) => c.id === 'twocities-elite')!;
+  assert.equal(elite.modifier?.forbidUpgrade, undefined, '精锐敌军不禁升级');
+  assert.equal(elite.modifier?.enemyHpPct, 25, '仍 +25% 血');
+});
+
+test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流血漂橹 + 前呼后拥', () => {
+  /*
+   * 2026-12-09/10 用户定的四条：
+   *   1. 守住城门 精兵少损 → 司农仰屋（开局金币减半）；
+   *   2. 两座城   精兵少损 → 三千越甲（同时最多 15 个己方单位）；
+   *   3. 火器相遇 零损通过 → 搏杀不懈（戟兵击杀最多），并在两个戟兵中间追加一个；
+   *   4. 正面难破 零损通关 → 流血漂橹（两回合内三杀）、速战速决 → 前呼后拥（护臼炮）。
+   */
+  // 1) 司农仰屋：金币减半
+  const hold = levelById('level:main-ch2-hold')!;
+  const holdNormal = createMatch({ ...DEFAULT_CONFIG, level: hold }, 81);
+  const holdPoor = createMatch({ ...DEFAULT_CONFIG, level: hold, levelChallenges: ['hold-poor'] }, 81);
+  assert.equal(holdPoor.players.A.gold, Math.floor(holdNormal.players.A.gold / 2), '司农仰屋：开局金币减半');
+
+  // 2) 三千越甲：单位上限 15，造第 16 个被拒
+  const duel = levelById('level:main-ch2-duel')!;
+  const cap = createMatch({ ...DEFAULT_CONFIG, level: duel, levelChallenges: ['duel-cap'] }, 82);
+  assert.equal(challengePlayerUnitCap(cap), 15, '上限应该是 15');
+  const militiaDef = cap.unitTypes.militia!;
+  while (cap.units.filter((u) => u.owner === 'A' && u.hp > 0).length < 15) {
+    cap.units.push({
+      id: `pad-${cap.units.length}`,
+      type: 'militia', owner: 'A', x: 1, y: 1, hp: militiaDef.maxHp, kills: 0, moved: false, acted: false,
+    });
+  }
+  const cityA = cap.cities.find((c) => c.owner === 'A')!;
+  const blocked = produceAt(cap, { kind: 'city', city: cityA }, militiaDef);
+  assert.equal(blocked.ok, false, '满 15 个之后不能再造');
+  assert.ok(!blocked.ok && blocked.reason.includes('15'), '理由要说清上限');
+
+  // 3) 搏杀不懈：戟兵是击杀最多的兵种；并确认中间那个戟兵在
+  const contact = levelById('level:main-ch3-contact')!;
+  const contactNormal = createMatch({ ...DEFAULT_CONFIG, level: contact }, 83);
+  const myHalberdiers = contactNormal.units.filter((u) => u.owner === 'A' && u.type === 'halberdier');
+  assert.equal(myHalberdiers.length, 3, '我方三个戟兵');
+  assert.ok(myHalberdiers.some((u) => u.x === 6 && u.y === 7), '中间那个在 (6,7)');
+
+  const mvp = createMatch({ ...DEFAULT_CONFIG, level: contact, levelChallenges: ['contact-mvp'] }, 83);
+  mvp.winner = 'A';
+  mvp.killTally = { A: { halberdier: 5, rifleman: 2 } };
+  assert.equal(evaluateChallenges(mvp, 'A')[0]!.status, 'pass', '戟兵 5 杀最高 → 达成');
+  const mvpFail = structuredClone(mvp);
+  mvpFail.killTally = { A: { halberdier: 2, rifleman: 6 } };
+  assert.equal(evaluateChallenges(mvpFail, 'A')[0]!.status, 'fail', '枪兵杀得更多 → 不达成');
+
+  // 4) 流血漂橹（连杀窗口）与 前呼后拥（臼炮未损）
+  const assault = levelById('level:main-ch3-assault')!;
+  const bl = createMatch({ ...DEFAULT_CONFIG, level: assault, levelChallenges: ['assault-bloodbath'] }, 84);
+  bl.winner = 'A';
+  bl.killTurns = { A: [3, 4, 5] };
+  assert.equal(evaluateChallenges(bl, 'A')[0]!.status, 'pass', '连续三手三杀 → 达成');
+  const blSlow = structuredClone(bl);
+  blSlow.killTurns = { A: [3, 8, 13] };
+  assert.equal(evaluateChallenges(blSlow, 'A')[0]!.status, 'fail', '分散在三次 → 不达成');
+
+  const screen = createMatch({ ...DEFAULT_CONFIG, level: assault, levelChallenges: ['assault-screen'] }, 84);
+  screen.winner = 'A';
+  assert.equal(evaluateChallenges(screen, 'A')[0]!.status, 'pass', '臼炮未损 → 达成');
+  const screenLost = structuredClone(screen);
+  screenLost.lossByType = { A: { mortar: 1 } };
+  assert.equal(evaluateChallenges(screenLost, 'A')[0]!.status, 'fail', '臼炮死了一个 → 不达成');
+
+  // 四条旧星都该消失
+  assert.ok(!(hold.challenges ?? []).some((c) => c.title === '精兵少损'), '守住城门不该再有精兵少损');
+  assert.ok(!(duel.challenges ?? []).some((c) => c.title === '精兵少损'), '两座城不该再有精兵少损');
+  assert.ok(!(contact.challenges ?? []).some((c) => c.title === '零损通关'), '火器相遇不该再有零损通关');
+  const assaultTitles = (assault.challenges ?? []).map((c) => c.title);
+  assert.ok(!assaultTitles.includes('零损通关') && !assaultTitles.includes('速战速决'), '正面难破两颗旧星都换掉');
+});
+
+test('「铁索横江」：普通 1 艘开局炮艇 + 升级 2 艘；勾上之后 3 艘 + 升级 4 艘', () => {
+  /*
+   * 2026-12-09 用户定：两张嘴普通模式只留中间那艘，另外两艘挪进「铁索横江」；
+   * 升级时代那波炮艇普通 2 艘、困难 4 艘。
+   *
+   * 这里跑满几手，把"开局"和"升到时代 4 之后"两个时点的敌方炮艇数都数一遍。
+   */
+  const level = levelById('level:main-ch3-two-cities')!;
+  const boats = (st: typeof normal) => st.units.filter((u) => u.owner === 'B' && u.type === 'gunboat').length;
+
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 61);
+  assert.equal(boats(normal), 1, '普通模式开局只有中间那艘');
+
+  const chain = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['twocities-chain'] }, 61);
+  assert.equal(boats(chain), 3, '铁索横江：开局 1 + 补放的 2 艘');
+
+  // 把 A 的城推到时代 4，跑几手让升级事件触发
+  const toEra4 = (start: typeof normal) => {
+    let st = structuredClone(start);
+    const city = st.cities.find((c) => c.owner === 'A')!;
+    city.era = 4;
+    for (let i = 0; i < 6 && !st.winner; i += 1) {
+      const r = applyAction(st, { type: 'END_TURN' });
+      if (!r.ok) break;
+      st = r.state;
+    }
+    return st;
+  };
+
+  assert.equal(boats(toEra4(normal)), 3, '普通模式：开局 1 + 升级那波 2');
+  assert.equal(boats(toEra4(chain)), 7, '铁索横江：开局 3 + 升级那波 4');
+
+  const titles = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('铁索横江'), '应该有一条「铁索横江」');
+  assert.ok(!titles.includes('精兵少损'), '「精兵少损」已经被替换掉了');
+});
+
+test('takeCity(strongest) 盯的是**开局**最强那座：占了它再升级也不能把目标换过去', () => {
+  /*
+   * 2026-12-09 用户报：3-3「两张嘴」占领森林那座（时代 2）就会获胜。
+   *
+   * 根因不是"哪座城"，而是"目标每帧重算"：`which: 'strongest'` 原来每次
+   * 判定都按当前 `era` 挑一遍。玩家占领森岭后把它升到时代 4，它就成了
+   * "最强的那座"——目标当场换成自己刚占下的城，立刻结算胜利。
+   *
+   * 修法：建局那一刻把目标城钉进 `levelState.watchedCities`，之后只认它。
+   */
+  const level = levelById('level:main-ch3-two-cities')!;
+  const s0 = createMatch({ ...DEFAULT_CONFIG, level }, 11);
+  const north = s0.cities.find((c) => c.originOwner === 'B' && c.era === 3)!;
+  const forest = s0.cities.find((c) => c.originOwner === 'B' && c.era === 2)!;
+
+  assert.equal(
+    s0.levelState?.watchedCities?.['goal:0'],
+    north.id,
+    '建局快照应该钉住开局最强的那座（时代 3 的北城）',
+  );
+
+  // ① 占领森岭并把它升到时代 4：不该判赢
+  const capturedForest = structuredClone(s0);
+  const f = capturedForest.cities.find((c) => c.id === forest.id)!;
+  f.owner = 'A';
+  f.ruined = false;
+  delete f.formerOwner;
+  f.era = 4;
+  const r1 = applyAction(capturedForest, { type: 'END_TURN' });
+  assert.equal(r1.ok ? r1.state.winner : 'x', null, '占了森岭又升级，也不能算赢（目标不是它）');
+
+  // ② 占领钉住的那座：判赢
+  const capturedNorth = structuredClone(s0);
+  const n = capturedNorth.cities.find((c) => c.id === north.id)!;
+  n.owner = 'A';
+  n.ruined = false;
+  delete n.formerOwner;
+  const r2 = applyAction(capturedNorth, { type: 'END_TURN' });
+  assert.equal(r2.ok ? r2.state.winner : 'x', 'A', '占了开局最强那座才算赢');
+});
+
+test('takeCity(capture)：占领后判赢，且"原主"不因 formerOwner 被清而丢失', () => {
+  /*
+   * 2026-12-09 用户报：3-3「两张嘴」占领时代 3 的城之后**不结算胜利**。
+   *
+   * 根因：占领走 `finishCityRebuild`，它 `delete formerOwner`；而 takeCity 原来靠
+   * `formerOwner ?? owner` 认"这座城原本是谁的"。于是被占的城从"B 的城"里消失，
+   * `which: 'strongest'` 改盯另一座还活着的城——目标对象自己换人，永远判不出赢。
+   *
+   * 根上的修法：城市加 `originOwner`（建局时写死、之后永不清除），
+   * 凡是要问"原本是谁的"都读它。这条用例钉三件事：
+   *   1. 建局时 originOwner = 原主；
+   *   2. 占领（owner 换人 + formerOwner 被删）之后仍然判赢；
+   *   3. 只打塌（owner=null、ruined）不算占领，不判赢。
+   */
+  const level = {
+    id: 'test:two-cities',
+    version: 1,
+    name: '两张嘴（测试）',
+    map: {
+      id: 'testmap:two-cities',
+      name: '两张嘴（测试）',
+      source: 'builtin' as const,
+      w: 16,
+      h: 16,
+      rows: Array.from({ length: 16 }, () => '.'.repeat(16)),
+      citiesA: [{ x: 2, y: 2 }],
+      citiesB: [{ x: 11, y: 11 }, { x: 12, y: 3 }],
+    },
+    seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
+    setup: { startEra: 2 },
+    onlyGoals: true,
+    goals: [{ kind: 'takeCity', seat: 'A', target: 'B', which: 'strongest', capture: true, label: '那座大军城' }],
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 11);
+  const theirs = s.cities.filter((c) => c.originOwner === 'B');
+  assert.equal(theirs.length, 2, 'B 应该有两座城，且 originOwner 都是 B');
+  // 让其中一座时代更高——`strongest` 盯的就是它
+  theirs[0]!.era = 3;
+  theirs[1]!.era = 2;
+  const target = theirs[0]!;
+
+  /*
+   * 打塌：owner 置空、ruined、formerOwner 记着 B。originOwner 仍是 B。
+   * 这时目标没达成，不能判赢（capture 的意义就在这里）。
+   */
+  const razed = structuredClone(s);
+  const r0 = razed.cities.find((c) => c.id === target.id)!;
+  r0.owner = null;
+  r0.ruined = true;
+  r0.formerOwner = 'B';
+  assert.equal(r0.originOwner, 'B', '打塌之后 originOwner 不能变');
+  const afterRaze = applyAction(razed, { type: 'END_TURN' });
+  assert.equal(afterRaze.ok ? afterRaze.state.winner : 'x', null, '只打塌不占领，不该判赢');
+
+  /*
+   * 占领：照 finishCityRebuild 的做法（owner 换人、ruined 清掉、formerOwner 删掉）。
+   * originOwner 必须还在——这正是判赢的依据。
+   */
+  const captured = structuredClone(s);
+  const c = captured.cities.find((x) => x.id === target.id)!;
+  c.owner = 'A';
+  c.ruined = false;
+  delete c.formerOwner;
+  assert.equal(c.originOwner, 'B', '占领之后 originOwner 仍然记得它原本是 B 的');
+  const after = applyAction(captured, { type: 'END_TURN' });
+  assert.ok(after.ok, '结束回合应该成功');
+  assert.equal(after.state.winner, 'A', '占领盯住的那座城就该判赢（另一座还在也一样）');
+});
+
 test('六人局没有城位时明确报错，不静默退回四人图', () => {
   assert.throws(
     () => createMatch({ ...DEFAULT_CONFIG, playerCount: 6 }, 12),
@@ -23303,6 +23910,35 @@ test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
   assert.equal(r.state.units.find((u) => u.id === far.id)!.hp, farHp, '半径外不挨');
 });
 
+test('视野用曼哈顿距离：斜角不再"多看一眼"', () => {
+  /*
+   * 2026-12-08 用户指出：本作的"几格"一律是曼哈顿，视野却写成了欧氏圆。
+   * 后果是视野 2 的兵在 (x,y) 时，(x+1,y+1) 斜角（曼哈顿 2）看得见，
+   * 而 (x+2,y)（曼哈顿 2）也看得见——但斜角按"走几格"是 2 格，看着像
+   * 隔着墙看穿了一格。统一成曼哈顿之后，两者都算 2 格，形状是菱形。
+   */
+  const s = fresh({ fog: true });
+  const u = s.units.find((x) => x.owner === 'A')!;
+  s.unitTypes[u.type]!.vision = 2;
+  u.x = 8;
+  u.y = 8;
+  // 其它单位挪远，别来抢视野
+  let k = 0;
+  for (const other of s.units) {
+    if (other.id === u.id) continue;
+    other.x = 1 + (k % 2);
+    other.y = 1 + Math.floor(k / 2);
+    k += 1;
+  }
+
+  const seen = (x: number, y: number) => visibleTilesOn(s, 'A').has(y * s.w + x);
+  assert.equal(seen(10, 8), true, '正东 2 格：看得见');
+  assert.equal(seen(8, 10), true, '正南 2 格：看得见');
+  assert.equal(seen(9, 9), true, '斜 1 格（曼哈顿 2）：看得见');
+  assert.equal(seen(10, 10), false, '斜 2 格（曼哈顿 4）：看不见——欧氏圆会错判成看得见');
+  assert.equal(seen(9, 10), false, '曼哈顿 3：看不见');
+});
+
 test('视野按图分开：月球上的眼睛不点亮地球，也不丢敌人', () => {
   /*
    * 多图之后最容易犯的错是"拿一个全局可见集套所有图"：
@@ -23321,7 +23957,12 @@ test('视野按图分开：月球上的眼睛不点亮地球，也不丢敌人',
     },
   };
   const template = s.units.find((u) => u.owner === 'A')!;
-  s.unitTypes[template.type]!.vision = 3; // 3×3 小图上刚好覆盖全图
+  /*
+   * 视野 4：3×3 小图上从 (0,0) 到对角 (2,2) 是**曼哈顿 4**。
+   * 2026-12-08 之前视野用欧氏圆，3 就够（2.83）；统一到曼哈顿之后要 4。
+   * 这里要测的是"按图分开"，跟视野形状无关，所以跟着改数字即可。
+   */
+  s.unitTypes[template.type]!.vision = 4;
 
   const foe: Unit = { ...template, id: 'moon-foe', owner: 'B', x: 2, y: 2, board: 'moon' };
   s.units.push(foe);

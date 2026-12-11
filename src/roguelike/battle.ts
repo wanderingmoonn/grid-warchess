@@ -19,7 +19,7 @@ import { UNIT_TYPES } from '../core/config.ts';
 import { maxHpOf } from '../core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
 import type { LevelDef } from '../core/level.ts';
-import type { GameState, PlayerId, Unit, UnitTypeDef } from '../core/types.ts';
+import type { GameState, PlayerId, Unit } from '../core/types.ts';
 import type { ArmyEntry, BattleInit, BattleResult } from './types.ts';
 import {
   expForRank,
@@ -30,6 +30,7 @@ import {
 } from '../core/cultivation/progression.ts';
 import { ALL_UNITS, CULTIVATORS, DEFENSE_UNIT_DEFS, growthOf } from './data.ts';
 import { makeRng } from './rng.ts';
+import { unitStatVariant } from '../core/unit-variant.ts';
 
 const VARIANT = 'rg:';
 
@@ -45,7 +46,13 @@ export function baseTypeOf(type: string): string {
   return t;
 }
 
-/** 给我军注册"带加成"的兵种变体，返回变体 id */
+/**
+ * 给我军注册"带加成"的兵种变体，返回变体 id。
+ *
+ * 克隆逻辑在 `core/unit-variant.ts`（2026-12-09 统一）。这里只负责
+ * **保留肉鸽自己的 id 格式** `rg:兵种@攻@移@甲@血`——它会被存档和回放引用，
+ * 统一实现不该顺手改掉。
+ */
 function variantOf(
   s: GameState,
   type: string,
@@ -55,22 +62,13 @@ function variantOf(
   hp: number,
 ): string {
   if (atk === 0 && move === 0 && armor === 0 && hp === 0) return type;
-  const def = s.unitTypes[type];
-  if (!def) return type;
-  const id = `${VARIANT}${type}@${atk}@${move}@${armor}@${hp}`;
-  if (!s.unitTypes[id]) {
-    const clone: UnitTypeDef = {
-      ...def,
-      id,
-      artId: def.artId ?? type,
-      atk: Math.max(0, def.atk + atk),
-      move: Math.max(0, def.move + move),
-      armor: Math.max(0, def.armor + armor),
-      maxHp: Math.max(1, def.maxHp + hp),
-    };
-    s.unitTypes[id] = clone;
-  }
-  return id;
+  if (!s.unitTypes[type]) return type;
+  return unitStatVariant(
+    s.unitTypes,
+    type,
+    { atk, move, armor, hp },
+    { id: `${VARIANT}${type}@${atk}@${move}@${armor}@${hp}` },
+  );
 }
 
 // ------------------------------------------------------------------ 地图

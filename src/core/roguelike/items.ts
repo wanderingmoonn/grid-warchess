@@ -15,6 +15,7 @@
 
 /** 每个兵几个格 */
 import type { UnitTypeDef } from '../types.ts';
+import { unitStatVariant } from '../unit-variant.ts';
 
 export const GEAR_SLOTS = 3;
 
@@ -197,21 +198,20 @@ export function registerGearVariant(
   const def = types[baseType];
   if (!def) return baseType;
   const b = gearBonus(gear);
-  types[id] = {
-    ...def,
-    id,
-    /*
-     * 名字带上装备，玩家在面板上才看得见"这个兵穿了什么"——
-     * 只写"· 装备"等于什么都没说。取每件名字的最后一个字（铁剑→剑、皮甲→甲）。
-     */
-    name: `${def.name}·${gearTags(gear)}`,
-    atk: Math.max(0, def.atk + b.atk),
-    armor: Math.max(0, def.armor + b.armor),
-    maxHp: Math.max(1, def.maxHp + b.maxHp),
-    range: Math.max(1, def.range + b.range),
-    vision: Math.max(1, def.vision + b.vision),
-  };
-  return id;
+  /*
+   * 克隆逻辑统一在 `core/unit-variant.ts`（2026-12-09）。
+   * id（`兵种#g:装备`）和名字（"民兵·剑甲"）由这里给，保持原样——
+   * 装备的派生 id 会被撤离结算和存档引用。
+   *
+   * 名字带上装备，玩家在面板上才看得见"这个兵穿了什么"——
+   * 只写"· 装备"等于什么都没说。取每件名字的最后一个字（铁剑→剑、皮甲→甲）。
+   */
+  return unitStatVariant(
+    types,
+    baseType,
+    { atk: b.atk, armor: b.armor, hp: b.maxHp, range: b.range, vision: b.vision },
+    { id, name: `${def.name}·${gearTags(gear)}` },
+  );
 }
 
 /** 这个兵带着这套装备时的血量上限（治疗、进场夹取 hp 都用它） */

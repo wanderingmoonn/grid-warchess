@@ -221,6 +221,11 @@ export const mainCh3FirstContact: LevelDef = {
     A: [
       /* 戟兵卡在桥西入口的两边（y=6 / y=8），桥口在 y=7 */
       { type: 'halberdier', x: 6, y: 6 },
+      /*
+       * 中间再补一个（2026-12-09 用户要求）：三个戟兵并排，
+       * 困难要求「搏杀不懈」要的就是让这一排戟兵成为全场杀戮最多的人。
+       */
+      { type: 'halberdier', x: 6, y: 7 },
       { type: 'halberdier', x: 6, y: 8 },
       /* 火枪兵在 x=5，隔着 4~5 格，第一手开不了火 */
       { type: 'musketeer', x: 5, y: 6 },
@@ -280,6 +285,37 @@ export const mainCh3FirstContact: LevelDef = {
    *
    * 顶栏没有目标条，但 `brief` 已经说了"谁占住桥头谁赢"。
    */
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   * 第二星「搏杀不懈」：**戟兵是全场击杀最多的兵种**（等效 MVP）。
+   * 原来是"零损通关"。这一关本来就给了三个戟兵顶线，
+   * 改成考"你有没有把这排戟兵用出价值"，而不是"你死没死人"。
+   *
+   * 口径：读 `killTally`（按兵种累计），阵亡的戟兵人头也算；
+   * 并列最高也算达成；全员 0 杀算失败。
+   */
+  challenges: [
+    {
+      id: 'contact-fast',
+      title: '速战速决',
+      desc: '在 32 次行动内取胜',
+      check: { kind: 'maxTurns', max: 32 },
+    },
+    {
+      id: 'contact-mvp',
+      title: '搏杀不懈',
+      desc: '戟兵的击杀数为我方最多',
+      check: { kind: 'topKillerType', type: 'halberdier' },
+    },
+    {
+      id: 'contact-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   events: [
     {
       id: 'intro',

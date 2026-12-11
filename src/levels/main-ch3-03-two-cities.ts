@@ -407,9 +407,14 @@ export const mainCh3TwoCities: LevelDef = {
        * **注意船和炮台不一样**：`gunboat` 没有 `autoAttack`，
        * 它必须挂 AI 才会动、才会开火。所以炮台撤了 AI、船留着。
        */
-      { type: 'gunboat', x: 9, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
+      /*
+       * 普通模式**只留中间那一艘**（2026-12-09 用户定）。
+       *
+       * 原来三艘 (9,10)/(12,9)/(14,10) 把整条河封死，玩家没有"从上游绕"的空间。
+       * 现在西、东两艘挪进困难要求「铁索横江」——普通模式河道只剩中间这一艘，
+       * 它仍然覆盖两个渡口之间的水面，但至少有一侧可以摸过去。
+       */
       { type: 'gunboat', x: 12, y: 9, aiProfile: 'core:kiter', aiAutonomy: 1 },
-      { type: 'gunboat', x: 14, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
       /*
        * ── 时代 2 经济城（东南森林）的伐木工 ──────────────────────────
        *
@@ -463,6 +468,43 @@ export const mainCh3TwoCities: LevelDef = {
    * 加了 `onlyGoals` 之后：目标没成立就**不判任何人赢**，
    * 必须真的占领才算。这正是用户要的"光打掉城市还是太简单"。
    */
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   * 第二星「铁索横江」：把普通模式删掉的两艘炮艇**加回来**；
+   * 升级时代那波炮艇也翻倍（普通 2 艘 → 困难 4 艘，见下面
+   * `up4-wave` 与 `up4-wave-chain` 两条事件）。
+   *
+   * 原来第二星是自动兜底的"精兵少损"，被它替换。
+   * 第一、三星沿用兜底给这一关的：速战速决 36 手 / 铁壁强敌。
+   */
+  challenges: [
+    {
+      id: 'twocities-fast',
+      title: '速战速决',
+      desc: '在 60 次行动内取胜',
+      check: { kind: 'maxTurns', max: 60 },
+    },
+    {
+      id: 'twocities-chain',
+      title: '铁索横江',
+      desc: '敌军增加额外的炮艇',
+      modifier: {
+        extraEnemyUnits: [
+          { type: 'gunboat', x: 9, y: 10 },
+          { type: 'gunboat', x: 14, y: 10 },
+        ],
+      },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'twocities-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   onlyGoals: true,
   goals: [
     {
@@ -578,17 +620,58 @@ export const mainCh3TwoCities: LevelDef = {
              *
              * `core:kiter` = 边射边退（用户点名的那个）。
              */
+            /*
+             * 普通模式只有**东端两艘**（2026-12-09 用户定）。
+             *
+             * 西端那两艘挪进 `up4-wave-chain`：勾了「铁索横江」才会一起刷，
+             * 那时总共四艘，两边夹。普通模式只堵一头，玩家还能从上游绕。
+             */
             /* 东端：两艘，顺着河往西压 */
             { type: 'gunboat', x: 22, y: 9, aiProfile: 'core:kiter', aiAutonomy: 1 },
             { type: 'gunboat', x: 23, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            /* 西端：两艘，从你背后（西边）的河上过来 */
-            { type: 'gunboat', x: 1, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
-            { type: 'gunboat', x: 0, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
             /*
              * 再夹一艘**护航的炮台船位**——不，这里不加建筑（建筑不能浮在水上）。
              * 只上 4 艘船，数量按"每边两艘"——再多会让河面挤成一排，
              * 反而成了靶子（船血只有 46）。
              */
+          ],
+        },
+      ],
+    },
+    /*
+     * ── 困难要求「铁索横江」：升级那波补上西端两艘 ────────────────────
+     *
+     * 普通模式 `up4-wave` 只从东边来两艘；勾了这一条之后，西边**同时**再来两艘，
+     * 合计四艘、两头夹。
+     *
+     * 自带一次性的判据和 `up4-wave` 一样（`repeat` + 自引用），
+     * 只是用的是自己的 id——两波各自只响一次，不会因为彼此而提前关掉。
+     */
+    {
+      id: 'up4-wave-chain',
+      repeat: true,
+      when: {
+        all: [
+          { kind: 'cityEra', seat: 'A', value: 4 },
+          { kind: 'challenge', id: 'twocities-chain' },
+          {
+            not: {
+              all: [
+                { kind: 'fired', id: 'up4-seen' },
+                { kind: 'fired', id: 'up4-wave-chain', times: 1 },
+              ],
+            },
+          },
+        ],
+      },
+      do: [
+        {
+          kind: 'spawn',
+          owner: 'B',
+          units: [
+            /* 西端：两艘，从你背后（西边）的河上过来 */
+            { type: 'gunboat', x: 1, y: 10, aiProfile: 'core:kiter', aiAutonomy: 1 },
+            { type: 'gunboat', x: 0, y: 11, aiProfile: 'core:kiter', aiAutonomy: 1 },
           ],
         },
       ],

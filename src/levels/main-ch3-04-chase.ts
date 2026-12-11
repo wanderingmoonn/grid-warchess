@@ -340,8 +340,15 @@ export const mainCh3Chase: LevelDef = {
        * 挂 `core:chaser`（看见谁打谁），作用不是杀伤，是**挡路**。
        * 骑兵绕这一步，就是"绕后多走 2 回合"的来源。
        */
-      { type: 'halberdier', x: 16, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
-      { type: 'halberdier', x: 16, y: 10, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      /*
+       * **普通模式没有这两个护卫**（2026-12-09 用户定）。
+       *
+       * 原来它们卡在信使两侧、专门挡骑兵路线。现在挪进困难要求「鞍前马后」：
+       * 普通模式的信使只有自己跑，玩家能靠直线追击咬住；
+       * 勾上之后两个戟兵回来，绕路那一步又出现了。
+       *
+       * 位置和 AI 原样保留在困难项里（`extraEnemyUnits`），不是另写一套。
+       */
 
       /*
        * ── 1 号缺口外侧：南北各 2 个骠骑（开局就压上来的）───────────
@@ -359,6 +366,44 @@ export const mainCh3Chase: LevelDef = {
     ],
   },
   onlyGoals: true,
+  /*
+   * ── 困难要求（2026-12-09 用户定）────────────────────────────────
+   *
+   *   · 「金蝉脱壳」：信使开局再往东挪两格（(16,9) → (18,9)），追击距离更长。
+   *   · 「鞍前马后」：把普通模式删掉的两个护卫戟兵加回来。
+   *   · 第三星「精锐敌军」沿用自动兜底。
+   *
+   * 两条都在改"追得上追不上"这一件事：一个拉长起点，一个加路障。
+   * 原第二星是"零损通关"、第一星是"速战速决"，都被替换掉了。
+   */
+  challenges: [
+    {
+      id: 'chase-slip',
+      title: '金蝉脱壳',
+      desc: '敌方信使初始距离更远',
+      modifier: { shiftEnemyUnits: [{ type: 'fugitive', dx: 2 }] },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'chase-guard',
+      title: '鞍前马后',
+      desc: '敌方信使获得护卫',
+      modifier: {
+        extraEnemyUnits: [
+          { type: 'halberdier', x: 16, y: 8, aiProfile: 'core:chaser', aiAutonomy: 1 },
+          { type: 'halberdier', x: 16, y: 10, aiProfile: 'core:chaser', aiAutonomy: 1 },
+        ],
+      },
+      check: { kind: 'clearWithModifier' },
+    },
+    {
+      id: 'chase-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
   goals: [
     {
       kind: 'assassinate',
