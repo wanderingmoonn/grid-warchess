@@ -115,8 +115,51 @@ const FOE_WOOD: UnitTypeDef = {
   burst: 2,
 } as unknown as UnitTypeDef;
 
-/** 目标（纯沙包，不还手）：同上，只把攻击改成 0。用来对照"完全不减员"的极限。 */
-const FOE_SANDBAG: UnitTypeDef = { ...FOE_WOOD, id: 'foe0', name: 'foe0', atk: 0 } as unknown as UnitTypeDef;
+/**
+ * 目标（纯沙包，不还手）：只把攻击改成 0。用来对照"完全不减员"的极限。
+ *
+ * ⚠️ 2026-12-11 三档对比之后**当前版本没用它**（三档都带还手才有意义），
+ * 留着是为了以后要单独量"零减员极限"时直接拿来用。
+ */
+export const FOE_SANDBAG: UnitTypeDef = { ...FOE_WOOD, id: 'foe0', name: 'foe0', atk: 0 } as unknown as UnitTypeDef;
+
+/**
+ * **按"几刀打死一个兵"生成目标**（2026-12-11 用户要求）。
+ *
+ * 用户："一刀打死一个兵、两刀打死一个兵、三刀打死一个兵都测一遍看看情况。"
+ *
+ * ── 怎么控制"几刀" ────────────────────────────────────────
+ *
+ * 我方兵 22 血 / 3 甲。敌方每个兵一回合打 `burst` 次，每段 `max(0, 攻 − 我甲)`。
+ * 所以：
+ *
+ *   每回合收到的伤 = (攻 − 3) × burst
+ *   几刀打死一个   = ceil(22 ÷ 每回合伤)   ← "刀"在这里指**敌方的一个回合**
+ *
+ * | 目标 | (攻−3)×burst | 22÷它 | 记作 |
+ * |---|---|---|---|
+ * | 1 刀 | 22 或更多 | 1 | 一回合就打死一个 |
+ * | 2 刀 | 11~21 | 2 | 两回合打死一个（前面那组就是这个） |
+ * | 3 刀 | 8~10 | 3 | 三回合打死一个 |
+ *
+ * ⚠️ 用户要的是"几刀"，这里用**敌方回合数**算——因为敌方的攻击是一回合一批，
+ * 不是"一段一刀分开算"。写清楚免得以后误读成"几段"。
+ *
+ * `burst` 固定 2，靠调攻来凑：
+ * - 1 刀：攻 14 → (14−3)×2 = 22 → ceil(22/22) = 1
+ * - 2 刀：攻 13 → 20 → ceil(22/20) = 2
+ * - 3 刀：攻 8  → 10 → ceil(22/10) = 3
+ */
+function foeWithHits(hits: number): UnitTypeDef {
+  const atk = hits === 1 ? 14 : hits === 2 ? 13 : 8;
+  return { ...FOE_WOOD, id: `foe${hits}`, name: `foe${hits}`, atk };
+}
+
+/** 校验：实际每回合打我多少伤、几回合死一个（出表头用，防止算错） */
+function hitsCheck(foe: UnitTypeDef): { perTurn: number; hits: number } {
+  const perTurn = Math.max(0, (foe.atk ?? 0) - (MINE.armor ?? 0)) * (foe.burst ?? 1);
+  return { perTurn, hits: perTurn > 0 ? Math.ceil((MINE.maxHp ?? 1) / perTurn) : Infinity };
+}
 
 /**
  * 十字摆位顺序（相对目标中心的偏移）。
@@ -445,43 +488,70 @@ function utype0(foe: UnitTypeDef): string {
 
 console.log(`n 打 1：地图 ${BOARD}×${BOARD} 全平原，上限 ${MAX_TURNS} 手，n = 1..${MAX_N}`);
 console.log('摆法：目标居中，我方「上/下/左/右」先站满（这 4 格射程 1 全都能打），第 5 个起往外圈排队。');
-
-const wood = runGroup('木人组：目标 9999 血 + 会还手（测衰减）', FOE_WOOD);
-const bag = runGroup('沙包组：目标 9999 血 + 不还手（零减员对照）', FOE_SANDBAG);
-
-/* ── 核心表：从"干了几个人·回合的活"反推等效兵数 ── */
-console.log('\n══ 核心：n 个兵一共干了几个人·回合的活 ══');
 console.log(
-  ['n', '沙包组(零减员)', '÷n', '木人组(会死人)', '÷n', '木人÷沙包', '(n+1)/2n'].map((h, i) =>
-    i === 0 ? h.padEnd(4) : pad(h, 16),
+  `我方：${MINE.maxHp} 血 / ${MINE.armor} 甲 / ${MINE.atk} 攻 / ${MINE.burst} 段，射程 ${MINE.range}；单兵满额 ${MINE.atk! * MINE.burst!} 伤/回合`,
+);
+
+/* ────────── 一、三档"几刀打死一个" ────────── */
+const HITS = [1, 2, 3] as const;
+const groups = HITS.map((h) => ({ hits: h, foe: foeWithHits(h) }));
+
+console.log('\n【三档目标（都是 9999 血，打不死，但会还手）】');
+for (const g of groups) {
+  const c = hitsCheck(g.foe);
+  console.log(
+    `  ${g.hits} 刀打死一个兵 → 目标攻 ${g.foe.atk} × ${g.foe.burst} 段，每回合打我 ${c.perTurn} 伤（我 ${MINE.maxHp} 血，${c.hits} 回合死一个）`,
+  );
+}
+
+const results: Array<{ hits: number; rows: NVOneResult[] }> = [];
+for (const g of groups) {
+  results.push({ hits: g.hits, rows: runGroup(`${g.hits} 刀打死一个兵（目标每回合 ${hitsCheck(g.foe).perTurn} 伤）`, g.foe) });
+}
+
+/* ────────── 二、三档并排：逐回合出手人数 ────────── */
+console.log('\n══ 逐回合出手人数（形状就长在这）══');
+for (const r of results) {
+  console.log(`\n  ── ${r.hits} 刀打死一个 ──`);
+  for (const row of r.rows) {
+    console.log(`   n=${row.n}  出手: ${row.shootersPerTurn.join(" ")}  存活: ${row.alivePerTurn.join(" ")}`);
+  }
+}
+
+/* ────────── 三、三档并排：总出手次数 vs n(n+1)/2 ────────── */
+console.log('\n══ 总出手次数（= 所有回合的出手人数之和）vs 理论 n(n+1)/2 ══');
+console.log(
+  ['n', '理论 n(n+1)/2', '1刀', '1刀÷理论', '2刀', '2刀÷理论', '3刀', '3刀÷理论'].map((h, i) =>
+    i === 0 ? h.padEnd(4) : pad(h, 14),
   ).join(''),
 );
-for (let i = 0; i < wood.length; i++) {
+for (let i = 0; i < results[0]!.rows.length; i++) {
   const n = i + 1;
-  const w = wood[i]!;
-  const b = bag[i]!;
+  const theory = (n * (n + 1)) / 2;
+  const shots = results.map((r) => r.rows[i]!.shootersPerTurn.reduce((a, b) => a + b, 0));
   console.log(
     [
       String(n).padEnd(4),
-      pad(round1(b.work), 16),
-      pad(round1(b.work / n), 16),
-      pad(round1(w.work), 16),
-      pad(round1(w.work / n), 16),
-      pad(b.work > 0 ? round1(w.work / b.work) : '—', 16),
-      pad(round1((n + 1) / (2 * n)), 16),
+      pad(theory, 14),
+      ...shots.flatMap((s) => [pad(s, 14), pad(round1(s / theory), 14)]),
     ].join(''),
   );
 }
-console.log('  「干的活」= 总打出的伤 ÷ 单兵满额输出(13)，单位"个兵·回合"。');
-console.log('  沙包组零减员 → 「÷n」应是常数；木人组的衰减就看「木人÷沙包」这一列。');
 
-/* ── 逐回合的出手人数：衰减的形状就长在这 ── */
-console.log('\n══ 逐回合出手人数（第 k 回合有几个人真的打到目标）══');
-for (const r of wood) {
-  if (r.n < 2) continue;
-  const seq = r.shootersPerTurn.join(' ');
-  const alive = r.alivePerTurn.join(' ');
-  console.log(`  n=${r.n}  出手: ${seq}`);
-  console.log(`       ${' '.repeat(String(r.n).length + 4)}存活: ${alive}`);
+/* ────────── 四、三档并排：总输出（伤的绝对值，这才是和 (n+1)/2 对表的东西）────────── */
+console.log('\n══ 总输出（伤）÷ 单兵单回合满额输出(13) = "干了几个人·回合的活" ══');
+console.log('   ⚠️ 这里用"总出手次数"，不用"总回合数"——所以它直接可比 n(n+1)/2。');
+console.log(
+  ['n', 'n(n+1)/2', '1刀 总出手', '2刀 总出手', '3刀 总出手', '3刀 每刀打几回合'].map((h, i) =>
+    i === 0 ? h.padEnd(4) : pad(h, 16),
+  ).join(''),
+);
+for (let i = 0; i < results[0]!.rows.length; i++) {
+  const n = i + 1;
+  const shots = results.map((r) => r.rows[i]!.shootersPerTurn.reduce((a, b) => a + b, 0));
+  const turns3 = results[2]!.rows[i]!.shootersPerTurn.length;
+  console.log(
+    [String(n).padEnd(4), pad((n * (n + 1)) / 2, 16), ...shots.map((s) => pad(s, 16)), pad(turns3, 16)].join(''),
+  );
 }
-console.log('  读法：出手人数从 n 往下掉，掉到 0 就结束。它掉得多快 = 衰减的实际形状。');
+console.log('   读法：总出手次数 = n 个兵一共打出多少发。不发散的情况下它应该 = n(n+1)/2。');
