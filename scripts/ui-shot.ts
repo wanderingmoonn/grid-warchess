@@ -19,6 +19,7 @@
  *   node --experimental-strip-types scripts/ui-shot.ts modern mobile
  *   node --experimental-strip-types scripts/ui-shot.ts angled       # 斜俯视棋盘
  *   node --experimental-strip-types scripts/ui-shot.ts angled fog root=dist   # 看当前源码 + 迷雾
+ *   node --experimental-strip-types scripts/ui-shot.ts unit-outline root=dist # 兵模点选及范围遮挡
  *
  * **`root=dist`**：默认拍 `_publish/`（发布产物，平时是旧的）。要看当前源码的
  * 效果，先 `npm run build` 再带上它，否则拍出来的是上一次部署的版本。
@@ -531,6 +532,105 @@ function boardRendererUrl(): string {
   const file = fs.readdirSync(path.join(rootPath, 'assets')).find((name) => /^angled-board-.*\.js$/.test(name));
   if (!file) throw new Error('找不到棋盘渲染模块');
   return BASE + 'assets/' + file;
+}
+
+if (ARGS.includes('unit-outline')) {
+  try {
+    const { createMatch, DEFAULT_CONFIG } = await import('../src/core/setup.ts');
+    const { playerView } = await import('../src/core/fog.ts');
+    const state = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 20261123);
+    state.fog = false;
+    state.cities = [];
+    state.tiles = state.tiles.map(() => ({ terrain: 'plain', cityId: null }));
+    const first = { ...state.units[0]!, id: 'outline-first', type: 'militia', owner: 'A', x: 5, y: 5 };
+    const second = { ...first, id: 'outline-second', owner: 'B', x: 6, y: 6 };
+    const encode = (units) => JSON.stringify(playerView({ ...state, units }, 'A'), (_, value) =>
+      value instanceof Map ? { outlineMap: [...value] } : value);
+    const views = [encode([]), encode([first]), encode([second]), encode([first, second])];
+    const verify = async (url, jsonViews, units, width) => {
+      const { createAngledBoard, DEFAULT_ANGLED_CAMERA } = await import(url);
+      const views = jsonViews.map((json) => JSON.parse(json, (_, value) =>
+        value?.outlineMap ? new Map(value.outlineMap) : value));
+      document.documentElement.dataset.motion = 'reduced';
+      const check = (camera, frontIndex) => {
+        const rearIndex = 1 - frontIndex;
+        const frontUnit = units[frontIndex];
+        const rearUnit = units[rearIndex];
+        const render = (view, ui) => {
+          const canvas = document.createElement('canvas');
+          const board = createAngledBoard(canvas);
+          board.draw(view, ui, camera);
+          // 模拟缩放、平移后的浏览器坐标。采样仍以画布实际像素为准。
+          const rect = { left: 31, top: 23, width: canvas.width * 0.43, height: canvas.height * 0.43 };
+          canvas.getBoundingClientRect = () => rect;
+          const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          const pick = (x, y) => board.pick(rect.left + (x + 0.5) * rect.width / canvas.width,
+            rect.top + (y + 0.5) * rect.height / canvas.height);
+          return { canvas, board, pixels, pick };
+        };
+        const empty = render(views[0]);
+        const rear = render(views[1 + rearIndex]);
+        const front = render(views[1 + frontIndex]);
+        const both = render(views[3]);
+        const atRear = rearUnit.y * width + rearUnit.x;
+        const ui = { selectedId: null, selectedCityId: null, targets: [], siegeTargets: [] };
+        const tintCases = [
+          { reach: [atRear], threat: [] },
+          { reach: [], threat: [atRear] },
+        ].map((range) => ({
+          clear: render(views[0], { ...ui, ...range }),
+          withFront: render(views[1 + frontIndex], { ...ui, ...range }),
+          visible: 0, hidden: 0, solid: 0,
+        }));
+        const { canvas, board } = front;
+        const [anchorX, anchorY] = board.marker(frontUnit.x, frontUnit.y);
+        const res = canvas.width / board.sceneSize().w;
+        const count = { rear: 0, wrong: 0, front: 0 };
+        const channels = (a, b, i) => Math.max(...[0, 1, 2].map((c) => Math.abs(a.pixels[i + c] - b.pixels[i + c])));
+        const transparentAt = (i) => channels(front, empty, i) === 0;
+        const sameCell = (a, b) => a?.x === b.x && a?.y === b.y;
+        for (let y = Math.floor(anchorY * canvas.height - 28 * res); y < anchorY * canvas.height; y++) {
+          for (let x = Math.floor(anchorX * canvas.width - 13 * res); x < anchorX * canvas.width + 13 * res; x++) {
+            const i = (y * canvas.width + x) * 4;
+            const transparent = transparentAt(i);
+            if (transparent && channels(rear, empty, i) > 20 && sameCell(rear.pick(x, y), rearUnit)) {
+              count.rear++;
+              if (!sameCell(both.pick(x, y), rearUnit)) count.wrong++;
+            } else if (channels(front, empty, i) > 20 && sameCell(both.pick(x, y), frontUnit)) {
+              count.front++;
+            }
+            // 相邻像素也透明时才检查裁剪，避开分数坐标处的抗锯齿边缘。
+            const stride = canvas.width * 4;
+            const inGap = transparent && [i - 4, i + 4, i - stride, i + stride].every(transparentAt);
+            for (const range of tintCases) {
+              if (channels(range.clear, empty, i) < 15) continue;
+              if (inGap) {
+                if (channels(range.clear, range.withFront, i) <= 2) range.visible++;
+                else range.hidden++;
+              } else if (channels(front, empty, i) > 20 && channels(range.withFront, front, i) <= 2) {
+                range.solid++;
+              }
+            }
+          }
+        }
+        return { ...count, ranges: tintCases.map(({ visible, hidden, solid }) => ({ visible, hidden, solid })) };
+      };
+      return [
+        check(DEFAULT_ANGLED_CAMERA, 1),
+        check({ ...DEFAULT_ANGLED_CAMERA, yaw: DEFAULT_ANGLED_CAMERA.yaw + Math.PI }, 0),
+      ];
+    };
+    const results = await evaluate(`(${verify})(${JSON.stringify(boardRendererUrl())}, ${JSON.stringify(views)}, ${JSON.stringify([first, second])}, ${state.w})`);
+    if (results.some(({ rear, wrong, front, ranges }) => !rear || wrong || !front ||
+      ranges.some(({ visible, hidden, solid }) => !visible || hidden || !solid))) {
+      throw new Error('斜俯视兵模选中或范围遮挡有误：' + JSON.stringify(results));
+    }
+    console.log('两个斜俯视朝向：透明处可选后排，移动和攻击范围透过空隙，实心处保持遮挡');
+  } finally {
+    proc.kill();
+    staticServer.close();
+  }
+  process.exit(0);
 }
 
 if (ARGS.includes('water-cache')) {

@@ -10,7 +10,8 @@ import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
-import { hasAngledUnitArt, paintAngledUnit } from './angled-units.ts';
+import { hasAngledUnitArt, paintAngledUnit, type AngledUnitPaintOpts } from './angled-units.ts';
+import { createAngledUnitOutlines, type AngledUnitOutline } from './angled-unit-outline.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
@@ -26,7 +27,12 @@ export type { AngledCamera } from './angled-camera.ts';
 
 type Point = readonly [number, number];
 interface Cell { x: number; y: number; cityId?: string }
-interface Face { cell: Cell; points: readonly Point[] }
+interface Face {
+  cell: Cell;
+  points: readonly Point[];
+  sprite?: { outline: AngledUnitOutline; x: number; y: number; scale: number };
+}
+const UNIT_CARD = { left: -13, top: -28, width: 26, height: 25, radius: 4, stroke: 2.1 };
 
 // Sandstone under a north-west light, with a brighter plateau above the slope.
 const HILL_RAMP_TONES = ['#bda576', '#c2aa7a', '#c7af7f', '#ccb584', '#d1ba89', '#d5be8c', '#d8c291'] as const;
@@ -143,6 +149,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const context = canvas.getContext('2d');
   if (!context) return null;
   const ctx = context;
+  const unitOutlines = createAngledUnitOutlines(canvas.ownerDocument);
+  const { left, top, width, height, radius, stroke } = UNIT_CARD;
+  const edge = stroke / 2;
+  const cardBounds = { l: left - edge, r: left + width + edge, t: top - edge, b: top + height + edge };
+  const cardOutline = new Path2D();
+  // 字牌的圆角和常态描边边缘。脚下淡投影不属于字牌轮廓。
+  cardOutline.roundRect(cardBounds.l, cardBounds.t, width + stroke, height + stroke, radius + edge);
+  const cardShape = { path: cardOutline, bounds: cardBounds };
   let cam: AngledCamera = { ...DEFAULT_ANGLED_CAMERA };
   let metrics: PerspectiveMetrics = computePerspectiveMetrics(1, 1, cam);
   let scene = { w: metrics.w, h: metrics.h };
@@ -4009,7 +4023,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     const artId = def.artId ?? unit.type;
     if (hasAngledUnitArt(artId)) {
-      const hitPoly = paintAngledUnit(ctx, {
+      const opts: AngledUnitPaintOpts = {
         typeId: artId,
         owner: unit.owner,
         hp: unit.hp,
@@ -4030,8 +4044,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         modules: unit.modules,
         offlineModules: unit.modules?.length ? offlineModules(state, unit) : undefined,
         footprint: def.footprint,
-      });
-      if (trackHit) faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly });
+      };
+      const hitPoly = paintAngledUnit(ctx, opts);
+      if (trackHit) {
+        const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
+        const sprite = outline && { outline, x, y: groundY, scale: pScale };
+        faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly, sprite });
+      }
       return;
     }
 
@@ -4050,11 +4069,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     // 棋子卡片主体
     ctx.beginPath();
-    ctx.roundRect(x - 13, y - 28, 26, 25, 4);
+    ctx.roundRect(x + UNIT_CARD.left, y + UNIT_CARD.top, UNIT_CARD.width, UNIT_CARD.height, UNIT_CARD.radius);
     ctx.fillStyle = selected ? '#dceff6' : target ? '#fae8df' : dim ? '#ebe5d3' : '#f9f3df';
     ctx.fill();
     ctx.strokeStyle = selected ? '#23678d' : target ? '#b93831' : teams[unit.owner];
-    ctx.lineWidth = selected || target ? 3 : 2.1;
+    ctx.lineWidth = selected || target ? 3 : UNIT_CARD.stroke;
     ctx.stroke();
 
     // 顶部阵营色条
@@ -4097,10 +4116,18 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
 
     ctx.restore();
-    const hw = 13 * pScale;
-    const hTop = 28 * pScale;
-    const hBot = 3 * pScale;
-    if (trackHit) faces.push({ cell: { x: unit.x, y: unit.y }, points: [[x - hw, y - hTop], [x + hw, y - hTop], [x + hw, y - hBot], [x - hw, y - hBot]] });
+    if (trackHit) {
+      const sprite = cam.topDown ? undefined : { outline: cardShape, x, y, scale: pScale };
+      const l = x + UNIT_CARD.left * pScale;
+      const r = l + UNIT_CARD.width * pScale;
+      const t = y + UNIT_CARD.top * pScale;
+      const b = t + UNIT_CARD.height * pScale;
+      faces.push({
+        cell: { x: unit.x, y: unit.y },
+        points: [[l, t], [r, t], [r, b], [l, b]],
+        sprite,
+      });
+    }
   }
 
   /** 实时悬停格高亮（直接叠在合成帧上，鼠标滑过零重建成本） */
@@ -4526,17 +4553,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const l = box.l - margin, r = box.r + margin, t = box.t - margin, b = box.b + margin;
     faceIndex ??= createBoardFaceIndex(faceBoxes, scene.w, scene.h);
     const blockers = faceIndex.overlappingAfter({ l, r, t, b }, at.order);
+    const clips = blockers.map((i) => {
+      const { points, sprite } = faces[i]!;
+      const clip = new Path2D();
+      clip.rect(l, t, r - l, b - t);
+      if (sprite) {
+        const { outline, x, y, scale } = sprite;
+        clip.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
+      } else {
+        clip.moveTo(...points[0]!);
+        for (let j = 1; j < points.length; j++) clip.lineTo(...points[j]!);
+        clip.closePath();
+      }
+      return clip;
+    });
     const draw: DrawOverlay = (ctx) => {
       ctx.save();
-      for (const i of blockers) {
-        const { points } = faces[i]!;
-        ctx.beginPath();
-        ctx.rect(l, t, r - l, b - t);
-        ctx.moveTo(...points[0]!);
-        for (let i = 1; i < points.length; i++) ctx.lineTo(...points[i]!);
-        ctx.closePath();
-        ctx.clip('evenodd');
-      }
+      for (const clip of clips) ctx.clip(clip, 'evenodd');
       paint(ctx);
       ctx.restore();
     };
@@ -5301,7 +5334,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       cityBadges.set(city.id, { at: site(), hit: badgeFace(38), paint: paintBadge });
     }
 
-    faceBoxes = faces.map((f) => bounds(f.points));
+    faceBoxes = faces.map(({ points, sprite }) => {
+      if (!sprite) return bounds(points);
+      const { outline, x, y, scale } = sprite;
+      const { l, r, t, b } = outline.bounds;
+      return { l: x + l * scale, r: x + r * scale, t: y + t * scale, b: y + b * scale };
+    });
     faceIndex = undefined;
     prepareInteractions(ui);
     if (staticCtx) {
@@ -5416,7 +5454,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           for (const { face, box } of extra) if (contains(face, box, x, y)) return face.cell;
         }
         const face = faces[i]!;
-        if (contains(face, faceBoxes[i]!, x, y)) return face.cell;
+        const box = faceBoxes[i]!;
+        if (face.sprite) {
+          const { outline, x: sx, y: sy, scale } = face.sprite;
+          if (x >= box.l && x <= box.r && y >= box.t && y <= box.b &&
+            unitOutlines.contains(outline, (x - sx) / scale, (y - sy) / scale)) return face.cell;
+        } else if (contains(face, box, x, y)) {
+          return face.cell;
+        }
       }
       /*
        * 兜底：**没压在任何一面上时，取最近的那一面**（2026-12-03）。
@@ -5433,6 +5478,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       let best: Cell | null = null;
       let bestD = Infinity;
       for (let i = 0; i < faces.length; i++) {
+        // 只给棋盘缝隙兜底，避免透明像素再次吸附到前景兵模。
+        if (faces[i]!.sprite) continue;
         const box = faceBoxes[i];
         if (!box) continue;
         const cx = (box.l + box.r) / 2;
