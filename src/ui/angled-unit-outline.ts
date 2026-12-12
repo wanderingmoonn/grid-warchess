@@ -11,12 +11,13 @@ const ALPHA_CUTOFF = 128;
 const CACHE_LIMIT = 256;
 
 export function createAngledUnitOutlines(document: Document) {
+  const Path2D = document.defaultView?.Path2D;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const cache = new Map<string, AngledUnitOutline>();
 
   function get(opts: AngledUnitPaintOpts, paintedBounds: FaceBounds): AngledUnitOutline | undefined {
-    if (!ctx) return undefined;
+    if (!ctx || !Path2D) return undefined;
     const local = { ...opts, x: 0, y: 0, scale: 1 };
     const key = JSON.stringify({ ...local, offlineModules: [...(local.offlineModules ?? [])].sort() });
     const cached = cache.get(key);

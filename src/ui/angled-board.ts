@@ -145,7 +145,9 @@ export function cityCellsDrawnInFog(
 }
 
 export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = true } = {}) {
-  if (typeof canvas.ownerDocument.defaultView?.CanvasRenderingContext2D !== 'function') return null;
+  const win = canvas.ownerDocument.defaultView;
+  if (typeof win?.CanvasRenderingContext2D !== 'function' || typeof win.Path2D !== 'function') return null;
+  const Path2D = win.Path2D;
   const context = canvas.getContext('2d');
   if (!context) return null;
   const ctx = context;
