@@ -1032,33 +1032,49 @@ if (ARGS.includes('angled')) {
      * 同一个人 0~9 级连起来才看得出"长高了没有、光变了没有"。
      * 摆两行（前排除非御空），行距 1 格。
      */
-    if (ARGS.includes('buildings')) {
+    /*
+     * `empty`：**把测试地图清干净**——单位、城、地形一起。
+     *
+     * ⚠️ 必须放在所有档位的**前面**（公共位置），不能塞进某一个分支：
+     * 一开始它写在 `buildings` 分支里，结果 `sect` 档根本没清，
+     * 建筑照样长在河里、被城墙挡着（2026-12-12 又踩了一次）。
+     *
+     * ⚠️ 地形也要抹平（用户：「你的测试地图没有全部抹成平原，
+     * 有些建筑都跑到水里面了」）。原来只清 `units` 和 `cities`，
+     * 地形原样带过去，随机地图上有河有山，建筑摆上去就"长在水里"——
+     * 我看着像在检查美术，其实在检查一张错的地图。
+     */
+    if (ARGS.includes('empty')) {
+      scene.units = [];
+      scene.cities = [];
+      for (const tile of scene.tiles) {
+        tile.terrain = 'plain';
+        tile.cityId = null;
+        delete tile.bridge;
+      }
+    }
+    if (ARGS.includes('sect')) {
+      /*
+       * `sect`：**宗门系列**。目前只有宗门大殿（2×2），
+       * 后面每画一座就往这个列表里加一行。
+       * 配 `empty` 抹平地形、配 `fitcheck` 画格子边界。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        // 一排排开，互不遮挡（12×12 图，下半部是空地）
+        add('s-hall', 'cultivation-sect', 1, 2, 0),
+        add('s-scripture', 'cultivation-scripture-pavilion', 5, 2, 0),
+        add('s-silent', 'cultivation-silent-pavilion', 7, 2, 0),
+        add('s-alchemy', 'cultivation-alchemy-furnace', 9, 2, 0),
+        add('s-spring', 'cultivation-spirit-spring', 6, 5, 0),
+      ] as never;
+      console.log('[sect] 摆了 5 座宗门建筑（大殿 2×2 + 四座 1×1）');
+    } else if (ARGS.includes('buildings')) {
       /*
        * `buildings`：**修真包地块建筑并排**（灵田 / 灵矿 / 散灵台）。
        * 下面一排摆三座现有建筑做对照（箭塔 / 磨坊 / 农田）——
        * 确认新建筑和它们是同一个透视、同一个投影方向、差不多的体量。
        */
-      /*
-       * `empty`：把地图上原有的单位和城全清掉，只留这三座。
-       * 排查用——摆在城边上会被城墙挡住，看着像"没画出来"。
-       */
-      if (ARGS.includes('empty')) {
-        /*
-         * ⚠️ **地形也要抹平**（2026-12-12 用户：「你的测试地图没有全部
-         * 抹成平原，有些建筑都跑到水里面了」）。
-         *
-         * 原来这里只清 `units` 和 `cities`，地形是原样带过去的——
-         * 随机地图上有河有山，建筑摆上去就"长在水里"，
-         * 我看着像是在检查美术，其实在检查一张错的地图。
-         */
-        scene.units = [];
-        scene.cities = [];
-        for (const tile of scene.tiles) {
-          tile.terrain = 'plain';
-          tile.cityId = null;
-          delete tile.bridge;
-        }
-      }
       scene.units = [
         ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
         /*
@@ -1361,6 +1377,21 @@ if (ARGS.includes('angled')) {
       console.log('[fitcheck] 格子真实边界:', res);
       const fb = await evaluate(FIT_BOX);
       if (fb) await shot(`30-fitcheck${rot ? '-rot' + rot : ''}`, { ...(fb as { x: number; y: number; width: number; height: number }), scale: 6 });
+      /*
+       * 宗门系列的特写：大殿占 2×2，取景要覆盖四格。
+       * （`FIT_BOX` 是按建筑档那四格写死的，不能复用。）
+       */
+      if (ARGS.includes('sect')) {
+        const sb = await evaluate(`(() => {
+          var a = window.__boardPoint.of(5, 2), b = window.__boardPoint.of(8, 6);
+          if (!a || !b) return null;
+          var pad = 60;
+          return { x: a.clientX - pad, y: a.clientY - pad - 90,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 110 };
+        })()`);
+        if (sb) await shot('30-sect-closeup', { ...(sb as { x: number; y: number; width: number; height: number }), scale: 6 });
+      }
       // 再来一张只有前两座（灵田 + 灵矿）的大特写，看清细节
       const fb2 = await evaluate(`(() => {
         var a = window.__boardPoint.of(2, 8), b = window.__boardPoint.of(4, 8);

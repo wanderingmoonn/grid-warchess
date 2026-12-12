@@ -24,6 +24,10 @@ import {
 import {
   paintSpiritField, paintSpiritMine, paintSpiritTower,
 } from './buildings.ts';
+import {
+  paintSectHall, paintScripturePavilion, paintSilentPavilion,
+  paintAlchemyFurnace, paintSpiritSpring,
+} from './sect.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -75,6 +79,20 @@ const BUILDING_SPECS: Readonly<Record<string, Spec>> = {
   'cultivation-spirit-field': { paint: paintSpiritField as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 12, barY: -3.4 },
   'cultivation-spirit-mine': { paint: paintSpiritMine as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 16, barY: -3.4 },
   'cultivation-spirit-tower': { paint: paintSpiritTower as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 28, barY: -3.4 },
+
+  /*
+   * 宗门大殿（2×2）：环和命中框都要按 2×2 给。
+   * `ringRx` 不要给满 38——选中圈是菱形，给满会伸到相邻格上
+   * （太空包的经验值：`ringRx ≈ 模型半宽 × 0.82`）。
+   * `hitTop` 要盖到屋脊宝珠，不然点不到顶上那块。
+   */
+  'cultivation-sect': { paint: paintSectHall as unknown as AngledUnitPainter, ringRx: 30, ringRy: 13, hitTop: 62, barY: -6.5 },
+
+  /* 宗门系列的其余四座：都是 1×1，口径和灵田/散灵台一样 */
+  'cultivation-scripture-pavilion': { paint: paintScripturePavilion as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 30, barY: -3.4 },
+  'cultivation-silent-pavilion': { paint: paintSilentPavilion as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 24, barY: -3.4 },
+  'cultivation-alchemy-furnace': { paint: paintAlchemyFurnace as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 22, barY: -3.4 },
+  'cultivation-spirit-spring': { paint: paintSpiritSpring as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 12, barY: -3.4 },
 };
 
 let registered = false;

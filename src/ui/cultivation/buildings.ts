@@ -52,8 +52,14 @@ import type { AngledUnitPaintOpts } from '../angled-units.ts';
 
 import { poly, seg, shade } from './parts.ts';
 
-/** 描边色：和所有兵种一致 */
-const EDGE = 'rgba(38, 32, 24, 0.72)';
+/**
+ * 描边色：和所有兵种一致。
+ *
+ * 导出给 `sect.ts`（宗门系列）用——**描边必须全扩展一个值**，
+ * 差 0.05 的透明度在棋盘上就是"这批房子看着比那批轻"。
+ */
+export const SPIRIT_EDGE = 'rgba(38, 32, 24, 0.72)';
+const EDGE = SPIRIT_EDGE;
 
 /**
  * **一格的菱形**（局部坐标，原点在格心）。
@@ -76,7 +82,7 @@ export const CELL_HALF_D = 12.2;
  * 直接借用会画出一座"修仙者的茅草屋"。
  * 但**光和影的规则完全借用**（见文件头三条），那是全局的。
  */
-interface SpiritMat {
+export interface SpiritMat {
   /** 青瓦：屋顶主色 */
   tileLit: string;
   tileMid: string;
@@ -113,7 +119,7 @@ const MAT_DIM: SpiritMat = {
   edge: 'rgba(42, 39, 35, 0.64)',
 };
 
-function getMat(dim: boolean): SpiritMat {
+export function getSpiritMat(dim: boolean): SpiritMat {
   return dim ? MAT_DIM : MAT_LIT;
 }
 
@@ -210,7 +216,7 @@ function drawTileRoof(
  * 这两样在缩小到一格时还看得出来，是它和普通农田的唯一区别。
  */
 export function paintSpiritField(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  const m = getMat(opts.dim);
+  const m = getSpiritMat(opts.dim);
 
   ctx.save();
   ctx.translate(opts.x, opts.y);
@@ -399,7 +405,7 @@ export function paintSpiritField(ctx: CanvasRenderingContext2D, opts: AngledUnit
  * 识别点：**洞口拱门 + 那一小堆发青光的矿石**。
  */
 export function paintSpiritMine(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  const m = getMat(opts.dim);
+  const m = getSpiritMat(opts.dim);
 
   ctx.save();
   ctx.translate(opts.x, opts.y);
@@ -501,7 +507,7 @@ export function paintSpiritMine(ctx: CanvasRenderingContext2D, opts: AngledUnitP
  * 缩到一格时，那颗珠子和三缕气是唯一还认得出的东西，所以画大一点。
  */
 export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  const m = getMat(opts.dim);
+  const m = getSpiritMat(opts.dim);
 
   ctx.save();
   ctx.translate(opts.x, opts.y);
