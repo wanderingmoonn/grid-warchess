@@ -683,27 +683,6 @@ export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnit
   tier(10.2, 6.6, -7.2, 2.6, '#cac4b2', '#dcd6c2', '#b2ab96');
 
   /*
-   * 正面台阶：**三级踏跺**，从地面一层层上到台顶。
-   *
-   * 台阶是这个建筑"是台子"的最强信号——人得能走上去。
-   * 画法：三级各自一个小菱形台面 + 前立面，位置沿"南角 → 台顶"排。
-   */
-  const stepW = 6.4;
-  for (let i = 0; i < 3; i++) {
-    const t = (i + 1) / 3;
-    const halfW = stepW * (1 - i * 0.16);
-    const y = (CELL_HALF_D - 1.0) * (1 - t * 0.52) - 2.2 * t;
-    const h = 2.0;
-    // 踏面的前立面
-    poly(ctx, [[-halfW, y], [0, y + halfW * 0.62], [halfW, y], [0, y - halfW * 0.62]],
-      i % 2 ? '#c6c0ae' : '#d2ccb9', m.edge, 0.4);
-    poly(ctx, [[-halfW, y], [0, y + halfW * 0.62], [0, y + halfW * 0.62 - h], [-halfW, y - h]],
-      '#b6b09e', m.edge, 0.35);
-    poly(ctx, [[0, y + halfW * 0.62], [halfW, y], [halfW, y - h], [0, y + halfW * 0.62 - h]],
-      '#a39c8a', m.edge, 0.35);
-  }
-
-  /*
    * ═══ ② 台上的聚灵阵盘 ═════════════════════════════════════════
    *
    * 四根矮玉柱 + 一圈菱形阵纹。这是"装置"的语言：

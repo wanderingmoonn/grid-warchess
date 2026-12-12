@@ -418,15 +418,6 @@ export function paintSectHall(ctx: CanvasRenderingContext2D, opts: AngledUnitPai
   // 宝珠下的小座
   poly(ctx, [[-1.1, orbY + 1.5], [1.1, orbY + 1.5], [0.8, orbY + 3.2], [-0.8, orbY + 3.2]],
     m.jadeMid, EDGE, 0.35);
-
-  /* ⑦ 台基角落两座石灯（"宗门"的仪门感） */
-  for (const [lx, ly] of [[-CELL2_HALF_W * 0.72, CELL2_HALF_D * 0.5], [CELL2_HALF_W * 0.72, CELL2_HALF_D * 0.5]] as const) {
-    poly(ctx, [[lx - 1.2, ly], [lx, ly - 0.6], [lx + 1.2, ly], [lx, ly + 0.6]], m.stoneMid, EDGE, 0.4);
-    seg(ctx, lx, ly, lx, ly - 4.0, m.stoneLit, 0.9);
-    poly(ctx, [[lx - 1.0, ly - 4.0], [lx, ly - 4.6], [lx + 1.0, ly - 4.0], [lx, ly - 3.4]],
-      m.jadeMid, EDGE, 0.35);
-  }
-
   ctx.restore();
 }
 
@@ -893,8 +884,6 @@ interface ForgeTier {
   jadeBand: boolean;
   /** 鼎身有没有浮起的青玉符纹 */
   runes: boolean;
-  /** 有没有四角铜柱框架 */
-  frame: boolean;
   /** 鼎口上方有没有悬着的器胚 */
   ingot: boolean;
 }
@@ -928,24 +917,6 @@ function forgeCauldron(
     poly(ctx, [[0, qd + qy + 1.4 * k], [qw, qy + 1.4 * k], [qw, qy], [0, qd + qy]], '#9d9484', EDGE, 0.4);
     poly(ctx, [[-qw, qy], [0, qd + qy], [qw, qy], [0, -qd + qy]], '#c8c1ad', EDGE, 0.5);
     deckY = qy; deckW = qw; deckD = qd;
-  }
-
-  /* ② 四角铜柱框架（只有三档有） */
-  const frameH = deckY - 21.0 * k;
-  if (tier.frame) {
-    /*
-     * 柱子要**立在鼎的外侧、且往后站**（`cxd * 0.7`），
-     * 否则前两根正好压在鼎身上，把鼎框成笼子。
-     */
-    const cxw = 10.4 * k, cxd = 6.4 * k;
-    const corners: Array<[number, number]> = [
-      [-cxw, deckY - 1.0 * k], [0, cxd * 0.7 + deckY], [cxw, deckY - 1.0 * k], [0, -cxd + deckY],
-    ];
-    // 后两根
-    seg(ctx, corners[3]![0], corners[3]![1], corners[3]![0], frameH, '#8a7350', 1.3);
-    seg(ctx, corners[2]![0], corners[2]![1], corners[2]![0], frameH, '#8a7350', 1.4);
-    // 顶上的横梁接成菱形框（后柱 → 左右柱）
-    seg(ctx, corners[3]![0], frameH, corners[2]![0], frameH, '#9c8358', 1.0);
   }
 
   /* ③ 鼎：三足 + 圆腹 + 兽面纹 + 双耳 */
@@ -1050,10 +1021,10 @@ function forgeCauldron(
 
   /* ⑧ 悬空的器胚（只有三档） */
   if (tier.ingot) {
-    const ingY = mouthY - 6.4 * k;
+    const ingY = mouthY - 7.6 * k;
     ctx.beginPath();
     ctx.arc(0, ingY, 5.6 * k, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(150, 220, 215, ${0.2 * glow})`;
+    ctx.fillStyle = `rgba(150, 220, 215, ${0.26 * glow})`;
     ctx.fill();
     poly(ctx, [
       [-4.2 * k, ingY + 3.4 * k], [-1.0 * k, ingY - 2.6 * k], [4.2 * k, ingY - 3.4 * k],
@@ -1066,27 +1037,65 @@ function forgeCauldron(
     ], '#9c8358', EDGE, 0.35);
   }
 
-  /* ⑨ 前两根铜柱 + 顶横梁（三档才有，压在最后） */
-  if (tier.frame) {
-    const cxw = 10.4 * k;
-    /*
-     * 前面只立**左右两根**（南角那根不画）：
-     * 南角柱正好在鼎的正前方，一立起来就把鼎和器胚都挡住，
-     * 像关在笼子里。左右两根就够撑出"门架"的感觉。
-     */
-    const front: Array<[number, number]> = [
-      [-cxw, deckY - 1.0 * k], [cxw, deckY - 1.0 * k],
-    ];
-    for (const [px, py] of front) {
-      seg(ctx, px, py, px, frameH, '#a08760', 1.5);
-      poly(ctx, [[px - 1.1 * k, frameH], [px, frameH - 1.7 * k], [px + 1.1 * k, frameH], [px, frameH + 0.6 * k]],
-        m.jadeMid, EDGE, 0.35);
-    }
-    // 顶横梁：左右两根 → 后柱
-    seg(ctx, -cxw, frameH, 0, frameH, '#b89c6c', 1.2);
-    seg(ctx, 0, frameH, cxw, frameH, '#b89c6c', 1.2);
+  /*
+   * ═══ ⑨ 整体光效：三档靠这个分出"里面有多少灵气" ═════════════════
+   *
+   * 用户 2026-12-13：「框架有些意义不明，去掉，然后三档增加光效就行了。」
+   *
+   * 框架确实说不清是干什么的（既不是屋顶也不是装置），删掉。
+   * 三档靠三样**纯光的东西**拉开差距，而且都贴着器物本身：
+   *
+   *   ① 鼎腹外的一圈**灵气晕**（越大越亮）
+   *   ② 从鼎口往上飘的**灵气流**（三档最高、最密）
+   *   ③ 台面上的一圈**阵光**（只有三档有，说明这台被供起来了）
+   *
+   * 三者都乘 `glow`（0.85 / 1.0 / 1.15），所以一档几乎看不见、
+   * 三档明显在"烧"。改等级只需要动这个数，不用再改几何。
+   */
+  const auraR = brx * 1.55;
+  ctx.beginPath();
+  ctx.ellipse(0, bellyY, auraR, auraR * 0.82, 0, 0, Math.PI * 2);
+  ctx.fillStyle = m.jadeMid;
+  ctx.globalAlpha = 0.10 * glow;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  /*
+   * 鼎口往上飘的灵气流。
+   *
+   * ⚠️ **不能从正中直上**：三档正中悬着器胚，一根直上的光柱会把它糊掉
+   * （第一版就是这样，剑几乎看不见）。所以分成左右两股**绕过器胚**，
+   * 中轴留空。一档二档没有器胚，所以两股就在中间那点空隙里升上去，
+   * 看着也自然。
+   */
+  const wispTop = mouthY - 14.0 * k;
+  for (const [dx, len, w] of [
+    [-0.62, 1.0, 0.85], [0.62, 0.92, 0.8], [-0.2, 0.72, 0.55],
+  ] as const) {
+    const x0 = dx * brx * 0.66;
+    const y0 = mouthY - 1.2 * k;
+    const y1 = mouthY + (wispTop - mouthY) * len;
+    const x1 = x0 + dx * 1.4 * k;
+    seg(ctx, x0, y0, x1, y1, `rgba(178, 236, 220, ${0.42 * glow})`, w);
+    ctx.beginPath();
+    ctx.arc(x1, y1, 0.5 * k, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(210, 248, 236, ${0.5 * glow})`;
+    ctx.fill();
   }
-  void deckW; void deckD;
+
+  // 台面上的一圈阵光（只有三档：说明这台被"供"起来了）
+  if (tier.ingot) {
+    ctx.beginPath();
+    ctx.ellipse(0, deckY + 0.4 * k, deckW * 0.82, deckD * 0.78, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(146, 216, 204, ${0.5 * glow})`;
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, deckY + 0.4 * k, deckW * 0.6, deckD * 0.58, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(146, 216, 204, ${0.28 * glow})`;
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+  }
 }
 
 /** 一档：**炼器炉**——最小的那座鼎，只有石台和炉火。 */
@@ -1098,7 +1107,7 @@ export function paintForgeBasic(ctx: CanvasRenderingContext2D, opts: AngledUnitP
   poly(ctx, [[-10, 1.0], [2, -5.0], [18, 1.0], [6, 7.0]], 'rgba(26, 21, 15, 0.28)');
   forgeCauldron(ctx, m, {
     k: 0.82, plinths: 1, ears: false, jadeBand: false,
-    runes: false, frame: false, ingot: false,
+    runes: false, ingot: false,
   }, opts.dim, 0.85);
   ctx.restore();
 }
@@ -1112,7 +1121,7 @@ export function paintForgeEarthfire(ctx: CanvasRenderingContext2D, opts: AngledU
   poly(ctx, [[-11, 1.0], [2, -5.6], [19, 1.0], [6, 7.6]], 'rgba(26, 21, 15, 0.32)');
   forgeCauldron(ctx, m, {
     k: 0.92, plinths: 2, ears: true, jadeBand: true,
-    runes: true, frame: false, ingot: false,
+    runes: true, ingot: false,
   }, opts.dim, 1.0);
   ctx.restore();
 }
@@ -1126,7 +1135,7 @@ export function paintForgeHeavenly(ctx: CanvasRenderingContext2D, opts: AngledUn
   poly(ctx, [[-12, 1.0], [2, -6.0], [20, 1.0], [6, 8.0]], 'rgba(26, 21, 15, 0.34)');
   forgeCauldron(ctx, m, {
     k: 1.02, plinths: 2, ears: true, jadeBand: true,
-    runes: true, frame: true, ingot: true,
+    runes: true, ingot: true,
   }, opts.dim, 1.15);
   ctx.restore();
 }
