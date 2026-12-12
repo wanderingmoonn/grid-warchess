@@ -60,7 +60,13 @@ export function splashForRank(rank: number): number {
 }
 /** 境界带来的移动力 */
 export function moveForRank(rank: number): number {
-  return Math.floor(rank);
+  // 由于攻击次数和溅射太强，这里的基础数值略为削弱（每 3 级 +1）。
+  //
+  // ⚠️ 2026-12-12 我误删过这一行：在改境界美术的提交里把它写成了
+  // `Math.floor(rank)`，连带把上面这句注释也删了——**每级 +1 移动力**，
+  // 2 级就从 +0 变成 +2，谁也没发现，直到两条移动力用例报红。
+  // 美术提交不许碰数值；这条注释留着当路标。
+  return Math.floor(rank / 3);
 }
 
 // ── 灵体系数 ──────────────────────────────────────────
