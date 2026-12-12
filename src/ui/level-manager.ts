@@ -20,6 +20,7 @@ import {
 } from '../core/level-io.ts';
 import { listSharedLevels, uploadSharedLevel } from '../net/levels.ts';
 import type { LevelDef } from '../core/level.ts';
+import { esc } from './level-html.ts';
 import { openLevelEditor } from './level-editor.ts';
 
 const AUTHOR_KEY = 'warchess.level.author';
@@ -27,9 +28,6 @@ const AUTHOR_KEY = 'warchess.level.author';
 export interface LevelManagerOptions {
   onClose?: (changed: boolean) => void;
 }
-
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : ''));
 
 function ago(ts: number): string {
   if (!ts) return '时间不明';

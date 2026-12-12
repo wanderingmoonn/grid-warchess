@@ -15,6 +15,7 @@ import { unitStatLine } from '../core/info.ts';
 import { allAvailableUnits } from './unit-editor.ts';
 import type { LevelDef } from '../core/level.ts';
 import type { UnitCategory, UnitTypeDef } from '../core/types.ts';
+import { esc } from './level-html.ts';
 import { toast } from './toast.ts';
 
 const CATEGORIES: Array<{ id: UnitCategory; name: string }> = [
@@ -40,9 +41,6 @@ export interface LevelUnitsOptions {
   onApply: (level: LevelDef) => void;
   onClose?: () => void;
 }
-
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : ''));
 
 export function openLevelUnits(opts: LevelUnitsOptions): void {
   const level = opts.level;

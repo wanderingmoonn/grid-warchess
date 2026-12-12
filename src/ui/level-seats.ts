@@ -20,6 +20,7 @@ import {
   EDITOR_CITY_SIZE as CITY_SIZE, cityLookup, cityPlacementIssue, cloneCities, gridFromRows,
   withLevelCities, type CityPoints,
 } from './level-grid.ts';
+import { esc } from './level-html.ts';
 import { toast } from './toast.ts';
 
 export interface LevelSeatsOptions {
@@ -27,9 +28,6 @@ export interface LevelSeatsOptions {
   onApply: (level: LevelDef) => void;
   onClose?: () => void;
 }
-
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : c));
 
 export function openLevelSeats(opts: LevelSeatsOptions): void {
   const level = opts.level;

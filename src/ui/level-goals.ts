@@ -9,13 +9,11 @@
  *      不用另写失败条件。
  */
 
-import { isPseudoUnit } from '../core/config.ts';
-import { levelSeats } from '../core/level-deployment.ts';
-import { knownUnits } from '../core/level-lint.ts';
 import { goalText, type LevelDef, type LevelGoal, type LevelZone } from '../core/level.ts';
 import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import type { PlayerId } from '../core/types.ts';
 import { bindGridCoords, bindZoneDrag, centerZone, levelGrid, renderLevelGrid, zoneText } from './level-grid.ts';
+import { esc, levelOptions } from './level-html.ts';
 import { toast } from './toast.ts';
 
 const KIND_NAME: Record<string, string> = {
@@ -32,17 +30,12 @@ export interface LevelGoalsOptions {
   onClose?: () => void;
 }
 
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : ''));
-
 export function openLevelGoals(opts: LevelGoalsOptions): void {
   const level = opts.level;
   const board = levelGrid(level);
   const { w, h } = board;
-  const seats = levelSeats(level);
+  const { seats, catalog, unitOptions: unitList, seatOptions: seatOpts, unitOptionsHtml: unitOpts } = levelOptions(level);
   const seatCount = seats.length;
-  const catalog = knownUnits(level);
-  const unitList = Object.values(catalog).filter((d) => !isPseudoUnit(d.id));
 
   let goals: LevelGoal[] = structuredClone(level.goals ?? []);
   /** 正在给第几条选护送区 */
@@ -93,14 +86,6 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   const pickStateEl = q<HTMLSpanElement>('[data-pick-state]');
   const pickHintEl = q<HTMLDivElement>('[data-pick-hint]');
   const footEl = q<HTMLDivElement>('[data-foot]');
-
-  const seatOpts = (cur: PlayerId | undefined): string =>
-    seats.map((s) => `<option value="${s}" ${cur === s ? 'selected' : ''}>${SEAT_NAME[s] ?? s}</option>`).join('');
-
-  const unitOpts = (cur: string | undefined, allowAny: boolean): string =>
-    `${allowAny ? `<option value="" ${!cur ? 'selected' : ''}>任何兵种</option>` : ''}${unitList
-      .map((d) => `<option value="${esc(d.id)}" ${cur === d.id ? 'selected' : ''}>${esc(d.name)}</option>`)
-      .join('')}`;
 
   const defaultGoal = (kind: LevelGoal['kind']): LevelGoal => {
     if (kind === 'escort') return { kind: 'escort', seat: seats[0] ?? 'A', zone: centerZone(w, h) };

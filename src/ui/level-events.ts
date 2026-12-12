@@ -15,10 +15,8 @@
  *   2. **区域和落点在地图上点**，不让人手写 x0/y0/x1/y1。
  */
 
-import { isPseudoUnit } from '../core/config.ts';
 import { terrainNameOf } from '../core/terrain-defs.ts';
-import { knownUnits } from '../core/level-lint.ts';
-import { deploymentAt, levelSeats } from '../core/level-deployment.ts';
+import { deploymentAt } from '../core/level-deployment.ts';
 import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import {
   LEVEL_TERRAINS,
@@ -35,6 +33,7 @@ import {
   bindGridCoords, bindZoneDrag, cellFromEvent, centerZone, levelGrid, renderLevelGrid, terrainAt,
   zoneBounds, zoneCellCount, zoneText,
 } from './level-grid.ts';
+import { esc, levelOptions } from './level-html.ts';
 import { toast } from './toast.ts';
 
 const STRATEGY_NAME: Record<string, string> = {
@@ -82,9 +81,6 @@ export interface LevelEventsOptions {
   onClose?: () => void;
 }
 
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : c));
-
 /** 选点/选区时"正在给谁选" */
 type PickTarget =
   | {
@@ -101,13 +97,10 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   const level = opts.level;
   const board = levelGrid(level);
   const { w, h, grid } = board;
-  const seats = levelSeats(level);
+  const { seats, catalog, unitOptions, seatOptions, unitOptionsHtml } = levelOptions(level);
   const seatCount = seats.length;
   const hiddenSeats = new Set(level.seats?.hidden ?? []);
 
-  /** 这一关可能出现的兵种：全部内置 + 自定义 + 关卡自带。**不按时代过滤** */
-  const catalog = knownUnits(level);
-  const unitOptions = Object.values(catalog).filter((d) => !isPseudoUnit(d.id));
   const firstCombat = unitOptions.find((d) => d.category === 'combat')?.id ?? unitOptions[0]?.id ?? 'militia';
 
   let events: LevelEvent[] = structuredClone(level.events ?? []);
@@ -245,16 +238,6 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
      */
     return { kind: 'card', text: '这一关发生了点事。' };
   };
-
-  const seatOptions = (cur: PlayerId | undefined, allowAny = false): string =>
-    `${allowAny ? `<option value="" ${!cur ? 'selected' : ''}>任何一家</option>` : ''}${seats
-      .map((s) => `<option value="${s}" ${cur === s ? 'selected' : ''}>${SEAT_NAME[s] ?? s}</option>`)
-      .join('')}`;
-
-  const unitOptionsHtml = (cur: string | undefined, allowAny = false): string =>
-    `${allowAny ? `<option value="" ${!cur ? 'selected' : ''}>任何兵种</option>` : ''}${unitOptions
-      .map((d) => `<option value="${esc(d.id)}" ${cur === d.id ? 'selected' : ''}>${esc(d.name)}</option>`)
-      .join('')}`;
 
   /* ---------- 渲染：卡片 ---------- */
 

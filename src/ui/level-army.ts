@@ -24,6 +24,7 @@ import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import type { DeployUnit, LevelDef } from '../core/level.ts';
 import type { PlayerId, UnitTypeDef } from '../core/types.ts';
 import { bindGridCoords, cellFromEvent, levelGrid, renderLevelGrid, terrainAt } from './level-grid.ts';
+import { esc } from './level-html.ts';
 import { toast } from './toast.ts';
 
 export interface LevelArmyOptions {
@@ -31,9 +32,6 @@ export interface LevelArmyOptions {
   onApply: (level: LevelDef) => void;
   onClose?: () => void;
 }
-
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
 
 interface Placed extends DeployUnit {
   owner: PlayerId;
