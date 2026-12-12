@@ -27,6 +27,7 @@ import {
 import {
   paintSectHall, paintScripturePavilion, paintSilentPavilion,
   paintAlchemyFurnace, paintSpiritSpring,
+  paintForgeBasic, paintForgeEarthfire, paintForgeHeavenly,
 } from './sect.ts';
 
 interface Spec {
@@ -93,6 +94,11 @@ const BUILDING_SPECS: Readonly<Record<string, Spec>> = {
   'cultivation-silent-pavilion': { paint: paintSilentPavilion as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 24, barY: -3.4 },
   'cultivation-alchemy-furnace': { paint: paintAlchemyFurnace as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 22, barY: -3.4 },
   'cultivation-spirit-spring': { paint: paintSpiritSpring as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 12, barY: -3.4 },
+
+  /* 三档炼器炉：一套画法递增，`hitTop` 按各自最高点给（天工炉有框架，最高） */
+  'cultivation-forge-1': { paint: paintForgeBasic as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 16, barY: -3.4 },
+  'cultivation-forge-2': { paint: paintForgeEarthfire as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 26, barY: -3.4 },
+  'cultivation-forge-3': { paint: paintForgeHeavenly as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 38, barY: -3.4 },
 };
 
 let registered = false;

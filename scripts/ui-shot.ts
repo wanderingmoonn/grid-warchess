@@ -1053,7 +1053,19 @@ if (ARGS.includes('angled')) {
         delete tile.bridge;
       }
     }
-    if (ARGS.includes('sect')) {
+    if (ARGS.includes('forge')) {
+      /*
+       * `forge`：**三档炼器炉并排**，看"一套画法递增"有没有读出来。
+       * 一档土窑（最矮）→ 二档玉拱地火 → 三档青铜鼎 + 悬空器胚。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('f1', 'cultivation-forge-1', 3, 3, 0),
+        add('f2', 'cultivation-forge-2', 5, 3, 0),
+        add('f3', 'cultivation-forge-3', 7, 3, 0),
+      ] as never;
+      console.log('[forge] 摆了三档炼器炉');
+    } else if (ARGS.includes('sect')) {
       /*
        * `sect`：**宗门系列**。目前只有宗门大殿（2×2），
        * 后面每画一座就往这个列表里加一行。
@@ -1381,6 +1393,17 @@ if (ARGS.includes('angled')) {
        * 宗门系列的特写：大殿占 2×2，取景要覆盖四格。
        * （`FIT_BOX` 是按建筑档那四格写死的，不能复用。）
        */
+      if (ARGS.includes('forge')) {
+        const fb3 = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(8, 4);
+          if (!a || !b) return null;
+          var pad = 50;
+          return { x: a.clientX - pad, y: a.clientY - pad - 110,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 150 };
+        })()`);
+        if (fb3) await shot('30-forge-closeup', { ...(fb3 as { x: number; y: number; width: number; height: number }), scale: 7 });
+      }
       if (ARGS.includes('sect')) {
         const sb = await evaluate(`(() => {
           var a = window.__boardPoint.of(1, 2), b = window.__boardPoint.of(3, 4);
