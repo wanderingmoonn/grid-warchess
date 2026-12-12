@@ -170,37 +170,145 @@ function drawPlatform(
 }
 
 /** 青瓦屋顶：两面坡。`peakH` 是屋脊比檐口高多少。 */
-function drawTileRoof(
+export function hipRoof(
   ctx: CanvasRenderingContext2D,
-  m: SpiritMat,
-  o: { halfW: number; eaveY: number; peakY: number; halfD?: number },
+  m: ReturnType<typeof getSpiritMat>,
+  o: { hw: number; hd: number; eaveY: number; peakY: number; ridge?: number },
 ): void {
-  const { halfW, eaveY, peakY } = o;
-  const halfD = o.halfD ?? 3.4;
-  // 后坡（被前坡挡一半，只露上沿）
+  const { hw, hd, eaveY, peakY } = o;
+
+  /*
+   * ══ 中式屋顶在等轴测下该怎么画 ══════════════════════════════════
+   *
+   * 用户 2026-12-12 两轮反馈：
+   *   ① 「屋顶也没有透视，方向错的」
+   *   ② 「这个屋顶看着不够中式建筑，怪怪的」
+   *
+   * 第一次修：把檐口改成菱形四角 → 透视对了，但**出来是尖塔**。
+   * 原因是菱形只有 4 个角，而南边只有**一个尖**，
+   * 于是南坡被迫画成一个三角（脊两端 + 南尖），像帐篷。
+   *
+   * **中式屋顶的南坡是梯形**——檐口是一条**边**，不是点。
+   * 所以屋檐必须按**矩形**的四个角来定，不是菱形：
+   *
+   *      NW ──────────── NE       ← 后檐（远）
+   *      │                │
+   *      SW ──────────── SE       ← 前檐（近，一条完整的边）
+   *
+   * 在等轴测里这个矩形投影成一个**平行四边形**（不是菱形！）。
+   * 四条边分别是：
+   *   前檐 SW→SE（往右下斜）、后檐 NW→NE、右檐 SE→NE、左檐 SW→NW
+   *
+   * 屋脊沿长轴（东西，即左右两檐的中线），两端各收一点。
+   * 于是四个坡面全部是**梯形**：
+   *   南坡：脊西→脊东→SE→SW（上边脊、下边前檐）
+   *   北坡：脊东→脊西→NW→NE
+   *   东坡：脊东→SE→NE
+   *   西坡：脊西→SW→NW
+   *
+   * 三条中式特征（缺一个就不像中式）：
+   *   ① **檐口平缓**：檐口到屋脊的高差要小（坡缓），不是尖顶
+   *   ② **出檐深远**：檐口比墙宽出很多（`hw` 给得比墙宽）
+   *   ③ **檐口有厚度**：檐下要有一条深色带（瓦口/椽头），
+   *      不然屋顶像一张纸片贴在墙上
+   */
+  /*
+   * 矩形屋檐在等轴测下的四个角。
+   *
+   * `hd` 这里是**进深方向的实际半深**，投影到屏幕上时，
+   * 前后两条边会被压扁成 `hd * 0.5` 左右——所以要用 `kd` 系数，
+   * 否则进深会显得比实际大，看起来像"很长的房子"。
+   */
+  const kd = 0.52;                       // 进深的投影压缩
+  const dy = hd * kd;
+  const sw = [-hw, eaveY + dy] as const;   // 前左
+  const se = [hw, eaveY + dy] as const;    // 前右
+  const nw = [-hw, eaveY - dy] as const;   // 后左
+  const ne = [hw, eaveY - dy] as const;    // 后右
+
+  // 屋脊：沿东西方向，比檐口窄（中式屋顶的脊比檐短，两头留"坡"）
+  const ridgeHalf = o.ridge ?? hw * 0.62;
+  const rW = [-ridgeHalf, peakY] as const;
+  const rE = [ridgeHalf, peakY] as const;
+
+  /* ① 后坡（北，最暗，只露出上沿） */
+  poly(ctx, [rW, rE, ne, nw], m.tileShade, EDGE, 0.55);
+  /* ② 东坡（右，背光） */
+  poly(ctx, [rE, se, ne], m.tileShade, EDGE, 0.58);
+  /* ③ 西坡（左，中调） */
+  poly(ctx, [rW, nw, sw], m.tileMid, EDGE, 0.58);
+  /* ④ 南坡（前，最亮）——**梯形**：上边脊、下边前檐 */
+  poly(ctx, [rW, rE, se, sw], m.tileLit, EDGE, 0.6);
+
+  /*
+   * 南坡上的**明暗分界**：
+   * 中式屋顶的正面是两片坡在一条棱上交会，那条棱从屋脊中点
+   * 垂直落到前檐中点。**这是唯一允许出现在南坡上的线**，
+   * 而且它落在南坡内部（不像之前落在脊上方变成尖刺）。
+   */
+  const midFront = [0, eaveY + dy] as const;
+  poly(ctx, [rW, [0, peakY] as const, midFront, sw], shade(m.tileLit, 0.06));
+  poly(ctx, [[0, peakY] as const, rE, se, midFront], shade(m.tileLit, -0.1));
+
+  /* ⑤ 檐口厚度：前檐一条深色带（瓦口 + 椽头），中式屋顶的"重"就在这 */
+  const eaveH = Math.max(1.6, (eaveY - peakY) * 0.07);
   poly(ctx, [
-    [0, peakY], [-halfW, eaveY - halfD * 0.55],
-    [0, eaveY - halfD * 1.05], [halfW, eaveY - halfD * 0.55],
-  ], m.tileShade, m.edge, 0.6);
-  // 前左坡（受光）
-  poly(ctx, [
-    [0, peakY], [-halfW, eaveY - halfD * 0.55],
-    [-halfW, eaveY + halfD * 0.15], [0, eaveY + halfD * 0.5],
-  ], m.tileLit, m.edge, 0.62);
-  // 前右坡（背光）
-  poly(ctx, [
-    [0, peakY], [halfW, eaveY - halfD * 0.55],
-    [halfW, eaveY + halfD * 0.15], [0, eaveY + halfD * 0.5],
-  ], m.tileShade, m.edge, 0.62);
-  // 屋脊一条压顶（深色，把两面分开）
-  seg(ctx, -0.3, peakY + 0.15, 0.3, peakY + 0.15, m.tileShade, 0.7);
-  // 瓦垄几道竖线（左坡受光侧最明显）
-  for (let i = 1; i <= 3; i++) {
-    const t = i / 4;
-    const x = -halfW * t;
-    const topY = peakY + (eaveY - halfD * 0.55 - peakY) * t;
-    const botY = eaveY + halfD * 0.5 + (eaveY - halfD * 0.55 - (eaveY + halfD * 0.5)) * t;
-    seg(ctx, x, topY + 0.3, x, botY - 0.2, shade(m.tileMid, -0.1), 0.32);
+    [sw[0], sw[1]], [se[0], se[1]],
+    [se[0], se[1] + eaveH], [sw[0], sw[1] + eaveH],
+  ], shade(m.tileShade, -0.3), EDGE, 0.5);
+  // 檐下一点点亮（受光的椽头）
+  seg(ctx, sw[0] + 1.2, sw[1] + eaveH * 0.45, se[0] - 1.2, se[1] + eaveH * 0.45, shade(m.woodMid, 0.1), 0.5);
+
+  /*
+   * ⑥ 檐角起翘：中式屋顶最有辨识度的一笔。
+   * 在 SW / SE 两个前檐角各加一个小三角，往上翘出去。
+   * 没有它，屋顶就是"一个盖子"；有了它才"飞檐"。
+   */
+  /*
+   * ⚠️ 起翘要**小**。第一版 `tipOut = hw*0.1`（大殿约 3）、`tipUp` 也不小，
+   * 结果两个前檐角各翻出一块方形的"耳朵"，像屋顶被刀切了两刀。
+   * 飞檐是"微微上翘"，一个很小的三角就够了——`hw*0.045` 封顶 2.2。
+   */
+  const tipOut = Math.min(2.2, hw * 0.045);
+  const tipUp = Math.min(1.5, (eaveY - peakY) * 0.055);
+  for (const corner of [sw, se] as const) {
+    const sgn = corner[0] < 0 ? -1 : 1;
+    poly(ctx, [
+      [corner[0] - sgn * 0.4, corner[1] + eaveH * 0.4],
+      [corner[0] + sgn * tipOut, corner[1] - tipUp],
+      [corner[0] + sgn * tipOut * 0.15, corner[1] - tipUp * 0.1],
+    ], shade(m.tileMid, sgn < 0 ? 0.02 : -0.12), EDGE, 0.35);
+  }
+
+  /* ⑦ 正脊（压顶的深色梁）+ 两端的**鸱吻**（一个小翘起） */
+  seg(ctx, rW[0], rW[1], rE[0], rE[1], shade(m.tileShade, -0.24), 1.4);
+  for (const [rx, sgn] of [[rW[0], -1], [rE[0], 1]] as const) {
+    poly(ctx, [
+      [rx, rW[1]], [rx + sgn * 1.5, rW[1] - 1.6], [rx + sgn * 0.4, rW[1] - 0.2],
+    ], shade(m.tileShade, -0.3), EDGE, 0.35);
+  }
+
+  /* ⑧ 四条垂脊：脊两端 → 四个檐角 */
+  seg(ctx, rW[0], rW[1], nw[0], nw[1], shade(m.tileShade, -0.2), 0.6);
+  seg(ctx, rW[0], rW[1], sw[0], sw[1], shade(m.tileShade, -0.24), 0.75);
+  seg(ctx, rE[0], rE[1], ne[0], ne[1], shade(m.tileShade, -0.2), 0.6);
+  seg(ctx, rE[0], rE[1], se[0], se[1], shade(m.tileShade, -0.24), 0.75);
+
+  /*
+   * ⑨ 瓦垄：南坡上的竖线，**与垂脊平行**。
+   * 沿"脊 → 前檐"方向排，左右两半各几道。
+   */
+  const rows = 4;
+  for (let i = 1; i < rows; i++) {
+    const t = i / rows;
+    // 左半：在脊西→脊中点 与 SW→前檐中点 之间插值
+    const ax = rW[0] + (0 - rW[0]) * t;
+    const bx = sw[0] + (0 - sw[0]) * t;
+    seg(ctx, ax, peakY + (sw[1] - peakY) * 0.1, bx, sw[1] - eaveH * 0.6, shade(m.tileMid, -0.1), 0.3);
+    // 右半
+    const cx2 = 0 + (rE[0] - 0) * t;
+    const dx2 = 0 + (se[0] - 0) * t;
+    seg(ctx, cx2, peakY + (se[1] - peakY) * 0.1, dx2, se[1] - eaveH * 0.6, shade(m.tileShade, -0.14), 0.28);
   }
 }
 
@@ -598,7 +706,13 @@ export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnit
     -baseHalf + winL + winW, -2.0 + kL * (winL + winW) - 3.4, m.woodMid, 0.35);
 
   // ④ 塔顶的青瓦檐（比塔身宽一圈，压出"顶"）
-  drawTileRoof(ctx, m, { halfW: 8.2, eaveY: bodyTop - 0.6, peakY: bodyTop - 4.8, halfD: 3.4 });
+  /*
+   * 塔顶用宗门系列同一套**中式四坡顶**（`hipRoof`）。
+   * 原来这里是个独立的 `drawTileRoof`，屋顶是"正对镜头的一片坡"，
+   * 没有透视——用户 2026-12-12 指出「散灵台的屋顶也没有透视」。
+   * 现在全扩展共用同一个屋顶函数，透视和形制都统一。
+   */
+  hipRoof(ctx, m, { hw: 9.2, hd: 5.6, eaveY: bodyTop - 0.4, peakY: bodyTop - 5.4 });
 
   // ⑤ 顶上那颗珠子 + 三缕灵气（**识别点**）
   const orbY = bodyTop - 9.0;

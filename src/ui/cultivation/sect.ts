@@ -24,7 +24,7 @@
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { poly, seg, shade } from './parts.ts';
-import { getSpiritMat, SPIRIT_EDGE, CELL_HALF_W, CELL_HALF_D } from './buildings.ts';
+import { getSpiritMat, SPIRIT_EDGE, CELL_HALF_W, CELL_HALF_D, hipRoof } from './buildings.ts';
 
 const EDGE = SPIRIT_EDGE;
 
@@ -101,53 +101,6 @@ function isometricBox(
  * @param eaveY   檐口高度（负数，越小越高）
  * @param peakY   屋脊高度
  */
-function hipRoof(
-  ctx: CanvasRenderingContext2D,
-  m: ReturnType<typeof getSpiritMat>,
-  o: { hw: number; hd: number; eaveY: number; peakY: number; ridge?: number },
-): void {
-  const { hw, hd, eaveY, peakY } = o;
-  const ridgeHalf = o.ridge ?? hw * 0.34;   // 正脊的长度（两坡的交界线）
-  // 后坡（远侧，被前坡压住一半，只画上沿）
-  poly(ctx, [
-    [-ridgeHalf, peakY], [-hw, eaveY - hd * 0.22],
-    [0, eaveY - hd], [hw, eaveY - hd * 0.22], [ridgeHalf, peakY],
-  ], m.tileShade, EDGE, 0.58);
-  // 前左坡（受光）
-  poly(ctx, [
-    [-ridgeHalf, peakY], [-hw, eaveY - hd * 0.22],
-    [-hw, eaveY + hd * 0.1], [0, eaveY + hd * 0.42], [ridgeHalf, peakY],
-  ], m.tileLit, EDGE, 0.6);
-  /*
-   * 前右坡（背光）：**把前左坡整个镜像过来**。
-   *
-   * 前一版是手写四个右坡顶点，结果右半边塌下去——手算 x 的符号时漏了
-   * 前缘中点那一段。既然左坡的形状是对的，右坡就没必要再算一遍：
-   * 换成镜像，两边一定对称（屋顶这种东西，对称比"手画得准"更可靠）。
-   */
-  poly(ctx, [
-    [ridgeHalf, peakY], [hw, eaveY - hd * 0.22],
-    [hw, eaveY + hd * 0.1], [0, eaveY + hd * 0.42], [-ridgeHalf, peakY],
-  ], m.tileShade, EDGE, 0.6);
-
-  // 正脊（一条压顶的深色梁）
-  seg(ctx, -ridgeHalf, peakY, ridgeHalf, peakY, shade(m.tileShade, -0.2), 1.1);
-  // 垂脊：从正脊两端下到檐角（四坡顶的骨骼，没有它就是一块塑料布）
-  seg(ctx, -ridgeHalf, peakY, -hw, eaveY - hd * 0.22, shade(m.tileShade, -0.16), 0.7);
-  seg(ctx, ridgeHalf, peakY, hw, eaveY - hd * 0.22, shade(m.tileShade, -0.16), 0.7);
-  seg(ctx, -ridgeHalf, peakY, -hw, eaveY + hd * 0.1, shade(m.tileShade, -0.12), 0.6);
-  seg(ctx, ridgeHalf, peakY, hw, eaveY + hd * 0.1, shade(m.tileShade, -0.12), 0.6);
-  // 瓦垄（前坡上几道竖线）
-  for (let i = 1; i <= 3; i++) {
-    const t = i / 4;
-    seg(ctx, -ridgeHalf * (1 - t) - hw * t * 0.92, peakY + (eaveY - peakY) * t + hd * 0.12 * t,
-      -ridgeHalf * (1 - t) - hw * t * 0.92, peakY + (eaveY - peakY) * t + hd * 0.36 * t,
-      shade(m.tileMid, -0.06), 0.3);
-    seg(ctx, ridgeHalf * (1 - t) + hw * t * 0.92, peakY + (eaveY - peakY) * t + hd * 0.12 * t,
-      ridgeHalf * (1 - t) + hw * t * 0.92, peakY + (eaveY - peakY) * t + hd * 0.34 * t,
-      shade(m.tileShade, -0.12), 0.3);
-  }
-}
 
 /** 台基：铺满自己占的那块菱形（`halfW/halfD` 由调用方给 1×1 还是 2×2） */
 function platform(
@@ -378,16 +331,30 @@ export function paintSectHall(ctx: CanvasRenderingContext2D, opts: AngledUnitPai
    * 这样重檐才有"大屋顶压着小屋顶"的层次。
    * 第一版两层只差 1，远看是一条檐。
    */
-  hipRoof(ctx, m, { hw: bw + 6.5, hd: bd + 4.6, eaveY: bodyH + 1.2, peakY: bodyH - 5.0, ridge: 9 });
+  /*
+   * ⚠️ `hd` 不能比 `hw` 小太多，也不能大到"檐口垂到墙面下面"。
+   * 等轴测里檐口的南角是 `eaveY + hd`，`hd` 一大会把南角推到殿身以下，
+   * 南坡就盖住了门窗（实机第一版就是这样）。
+   * 经验值：`hd ≈ hw * 0.62`（这才是等轴测的"正方形"）。
+   */
+  hipRoof(ctx, m, { hw: bw + 6.5, hd: (bw + 6.5) * 0.62, eaveY: bodyH + 1.2, peakY: bodyH - 5.0 });
 
   /* ④ 上层殿身（重檐中间那一截，比下檐窄） */
   /*
    * 上层殿身（重檐的"平坐"）：从下檐脊往上再起一截，**高 8**。
    * 这一截露出来，重檐才读得出来；太矮就是两顶帽子叠在一起。
    */
-  const upBase = bodyH - 5.0;          // 从下檐脊起
-  const upH = upBase - 8.0;            // 上层墙顶
-  const uw = 19.5, ud = 12.6;
+  /*
+   * 上层殿身的**起点要在下檐南角之上**，不是从"下檐脊"起。
+   * 四坡顶的南角在 `eaveY + hd`（在南边、更低），如果平坐从屋脊起，
+   * 它的前半截会被下檐的南坡整个吞掉——重檐就剩上下两片瓦叠着，
+   * 中间那截墙看不见（第一版就是这样）。
+   */
+  const lowerEave = bodyH + 1.2;
+  const lowerHd = (bw + 6.5) * 0.62;
+  const upBase = lowerEave + lowerHd * 0.42;   // 落在下檐南坡的中段之上
+  const upH = upBase - 13.0;                    // 上层墙顶
+  const uw = 15.5, ud = 9.8;                    // 收小：下檐要露在它外面
   isometricBox(ctx, m, {
     hw: uw, hd: ud, h: upH - upBase, y0: upBase,
     lit: '#c1bbaa', mid: '#aba594', shade: '#98917f',
@@ -409,7 +376,11 @@ export function paintSectHall(ctx: CanvasRenderingContext2D, opts: AngledUnitPai
   }
 
   /* ⑤ 上檐（第二层，也就是最高那层） */
-  hipRoof(ctx, m, { hw: uw + 4.2, hd: ud + 3.4, eaveY: upH + 0.6, peakY: upH - 11.0, ridge: 7.5 });
+  /*
+   * 上檐的檐口要抬到上层墙顶**之上**（`upH + 2.4` 而不是 `upH + 0.6`），
+   * 否则四坡顶的南角会往下探进墙里，把上层墙面吃掉大半。
+   */
+  hipRoof(ctx, m, { hw: uw + 5.2, hd: (uw + 5.2) * 0.62, eaveY: upH + 2.6, peakY: upH - 9.4 });
 
   /* ⑥ 屋脊上的宝珠（呼应散灵台，也是它在棋盘上的"光"） */
   const orbY = upH - 12.6;
@@ -485,7 +456,7 @@ export function paintScripturePavilion(ctx: CanvasRenderingContext2D, opts: Angl
   windowOnFace(ctx, { face: f1R, t: 0.5, w: 2.6, h: 3.0, y: 5.2, dark: '#2b2f28' });
 
   /* ③ 腰檐：一圈薄檐（藏经阁的辨识点之一） */
-  hipRoof(ctx, m, { hw: w1 + 2.6, hd: d1 + 2.2, eaveY: h1Top + 0.6, peakY: h1Top - 2.4, ridge: 5.5 });
+  hipRoof(ctx, m, { hw: w1 + 3.2, hd: (w1 + 3.2) * 0.62, eaveY: h1Top + 0.6, peakY: h1Top - 2.4 });
 
   /* ④ 二层：比一层收一圈 */
   /*
@@ -517,7 +488,7 @@ export function paintScripturePavilion(ctx: CanvasRenderingContext2D, opts: Angl
   void h2TopY;
 
   /* ⑤ 顶：四坡顶 + 顶上一只小小的经筒 */
-  hipRoof(ctx, m, { hw: w2 + 3.4, hd: d2 + 3.2, eaveY: h2Top + 0.6, peakY: h2Top - 9.0, ridge: 4.4 });
+  hipRoof(ctx, m, { hw: w2 + 3.8, hd: (w2 + 3.8) * 0.62, eaveY: h2Top + 0.6, peakY: h2Top - 9.0 });
   // 顶上一个小金顶（很轻的一点，别抢大殿的风头）
   seg(ctx, 0, h2Top - 8.0, 0, h2Top - 10.6, m.woodLit, 0.9);
   poly(ctx, [[-0.9, h2Top - 10.4], [0, h2Top - 11.4], [0.9, h2Top - 10.4], [0, h2Top - 9.6]],
@@ -617,7 +588,7 @@ export function paintSilentPavilion(ctx: CanvasRenderingContext2D, opts: AngledU
    * 远看是"一个盖子扣在台子上"，读不出"四柱撑顶"。
    * 现在收到 +2.2，柱子露在檐下，亭子才立得住。
    */
-  hipRoof(ctx, m, { hw: pw + 2.2, hd: pd + 2.2, eaveY: topY + 0.6, peakY: topY - 8.6, ridge: 2.6 });
+  hipRoof(ctx, m, { hw: pw + 3.0, hd: (pw + 3.0) * 0.62, eaveY: topY + 0.6, peakY: topY - 8.6 });
   // 顶上一个很小的宝顶
   poly(ctx, [[-0.7, topY - 6.2], [0, topY - 7.4], [0.7, topY - 6.2], [0, topY - 5.4]],
     m.jadeMid, EDGE, 0.3);
