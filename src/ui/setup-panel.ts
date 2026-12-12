@@ -72,6 +72,7 @@ import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from 
 import { cachedCloudLevels, listSharedLevels } from '../net/levels.ts';
 import { toast } from './toast.ts';
 import { openLevelEditor } from './level-editor.ts';
+import { musouDefenseInfo } from './level-goal-line.ts';
 import { openLevelManager } from './level-manager.ts';
 import { mapThumbSvg } from './map-thumb.ts';
 import { uiIcon } from './icons.ts';
@@ -831,6 +832,9 @@ export function openSetupPanel(
        * 所以选了三家/四家之后，下面那栏"对手"会整块收起——不留一个点了没反应的开关。
        */
       const playerCount = config.playerCount ?? 2;
+      const mySeat = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount)
+        .find((p) => !(config.aiSeats ?? []).includes(p)) ?? 'A';
+      const openingGold = (era: number) => config.level?.setup?.gold?.[mySeat] ?? startGoldFor(era);
       /*
        * 5/6 席只走"地图自带城位"（2026-12-01）。
        *
@@ -1378,7 +1382,7 @@ export function openSetupPanel(
               <div class="field-label">
                 起始时代 <span class="field-hint">${
                   eraLock !== undefined
-                    ? `关卡指定：${eraDef(eraLock).name} · ${startGoldFor(eraLock)} 金`
+                    ? `关卡指定：${eraDef(eraLock).name} · ${openingGold(eraLock)} 金`
                     : compact ? `上限 ${eraDef(ceiling).short}` : eraHint
                 }</span>
               </div>
@@ -2353,10 +2357,7 @@ export function openSetupPanel(
        * 唯一留给玩家的是扩展包（换包重打同一关是一种重玩价值），它走一个抽屉，
        * 抽屉里就是原来那份扩展列表——依赖 / 联动 / 冲突那套标记已经写好了，不要重写第二份。
        */
-      const mySeat = (
-        (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount).find((p) => !(config.aiSeats ?? []).includes(p)) ??
-        'A'
-      ) as PlayerId;
+      const defense = musouDefenseInfo(config.level, mySeat);
       const sideOf = (p: PlayerId): string => {
         const troops = config.level?.deploy?.[p]?.length ?? 0;
         const cities =
@@ -2371,7 +2372,7 @@ export function openSetupPanel(
       const others = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount).filter((p) => p !== mySeat);
       const extraPacks = extraPacksOf(config);
       const fixedLine = [
-        `${eraDef(config.startEra).name}（开局 ${startGoldFor(config.startEra)} 金）`,
+        `${eraDef(config.startEra).name}（开局 ${openingGold(config.startEra)} 金）`,
         `${config.level?.map.w}×${config.level?.map.h}`,
         `你执${seatLabel[mySeat] ?? mySeat}`,
         (config.aiSeats ?? []).length > 0
@@ -2476,7 +2477,16 @@ export function openSetupPanel(
             </section>
 
             ${
-              (config.level?.goals ?? []).length > 0
+              defense
+                ? `<section class="field">
+              <div class="field-label">无双 · 共 ${defense.total} 波</div>
+              <div class="level-goal-lines">
+                <div class="is-mine"><b>胜利</b>守住${esc(defense.city)}，在末波${esc(defense.objective)}。</div>
+                <div><b>失败</b>城池失守或守军全灭。</div>
+              </div>
+              <div class="field-hint">城内休整可以回血。城里不能招兵，可用击败敌军赚到的金币进化守军。</div>
+            </section>`
+                : (config.level?.goals ?? []).length > 0
                 ? `<section class="field">
               <div class="field-label">目标</div>
               <div class="level-goal-lines">${(config.level?.goals ?? [])

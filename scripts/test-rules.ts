@@ -20874,55 +20874,127 @@ test('「追」的两条困难要求：信使后撤两格 / 护卫戟兵回来',
   assert.ok(!titles.includes('速战速决'), '「速战速决」已经被替换掉了');
 });
 
-test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取胜', () => {
-  const level = levelById('level:musou-lone-scout')!;
+function openMusouLevel(id: string): GameState {
+  const level = levelById(id)!;
   assert.ok(sideLevels().includes(level), '能从无双支线进入');
   assert.equal(validateLevel(level).ok, true);
-  const open = () => createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
-  const endTurn = (state: GameState): GameState => {
-    const result = applyAction(state, { type: 'END_TURN' });
-    assert.ok(result.ok);
-    return result.state;
-  };
+  const state = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+  assert.ok(isMusou(state));
+  assert.ok(state.config.expansionIds.includes('pack-contemporary'));
+  assert.ok(state.unitTypes.ct_recon, '信息化兵种进入进化链');
+  assert.equal(state.current, 'A');
+  assert.equal(state.cities.length, 1);
+  assert.equal(state.cities[0]!.owner, 'A');
+  return state;
+}
 
+function musouEndTurn(state: GameState): GameState {
+  const result = applyAction(state, { type: 'END_TURN' });
+  assert.ok(result.ok);
+  return result.state;
+}
+
+function musouEnemies(state: GameState): Unit[] {
+  return state.units.filter((u) => u.owner === 'B');
+}
+
+// 提前清空一波，真实换手直到下波到达。空档和刷兵当手都不应提前判胜。
+function nextMusouWave(state: GameState, turn: number, count: number): GameState {
+  let s = { ...state, units: state.units.filter((u) => u.owner === 'A') };
+  while (s.turn < turn) {
+    s = musouEndTurn(s);
+    assert.equal(s.winner, null, `第 ${s.turn} 手尚未通关`);
+    assert.equal(musouEnemies(s).length, s.turn === turn ? count : 0, `第 ${s.turn} 手的敌军人数`);
+  }
+  return s;
+}
+
+test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取胜', () => {
+  const open = () => openMusouLevel('level:musou-lone-scout');
   const opening = open();
   const own = opening.units.filter((u) => u.owner === 'A');
-  const enemy = (state: GameState) => state.units.filter((u) => u.owner === 'B');
   const city = opening.cities[0]!;
-  assert.ok(isMusou(opening));
-  assert.ok(opening.config.expansionIds.includes('pack-contemporary'));
-  assert.ok(opening.unitTypes.ct_recon, '信息化兵种进入进化链');
-  assert.equal(opening.current, 'A');
   assert.deepEqual([opening.w, opening.h], [16, 16]);
-  assert.equal(opening.cities.length, 1);
-  assert.equal(city.owner, 'A');
   assert.equal(city.x + city.size / 2, opening.w / 2);
   assert.equal(city.y + city.size / 2, opening.h / 2);
   assert.deepEqual(own.map((u) => u.type), ['scout']);
-  assert.deepEqual(enemy(opening).map((u) => u.type), ['militia', 'militia', 'militia']);
+  assert.deepEqual(musouEnemies(opening).map((u) => u.type), ['militia', 'militia', 'militia']);
   assert.ok(opening.tiles.some((t) => t.terrain === 'hill') && opening.tiles.some((t) => t.terrain === 'forest'));
 
-  // 模拟每波被提前清空，验证空档和末波的刷兵手都不会误判获胜。
-  let state = { ...opening, units: own };
+  let state = opening;
   for (const [turn, count] of [[10, 4], [20, 5], [30, 6]]) {
-    while (state.turn < turn!) {
-      state = endTurn(state);
-      assert.equal(state.winner, null, `第 ${state.turn} 手尚未通关`);
-    }
-    assert.equal(enemy(state).length, count, `第 ${turn} 手应完整刷出援军`);
-    assert.equal(enemy(state).filter((u) => u.type === 'archer').length, turn === 30 ? 1 : 0);
-    state = { ...state, units: state.units.filter((u) => u.owner === 'A') };
+    state = nextMusouWave(state, turn, count);
+    assert.equal(musouEnemies(state).filter((u) => u.type === 'archer').length, turn === 30 ? 1 : 0);
   }
-  assert.equal(endTurn(state).winner, 'A');
+  assert.equal(musouEndTurn({ ...state, units: own }).winner, 'A');
 
   const beforeEvolve = open();
   beforeEvolve.players.A.gold = 50;
   const evolved = applyAction(beforeEvolve, { type: 'EVOLVE', unitId: own[0]!.id, toType: 'knight' });
   assert.ok(evolved.ok);
   assert.equal(evolved.state.winner, null, '进化后的独行者仍在场');
-  assert.equal(endTurn({ ...evolved.state, units: enemy(evolved.state) }).winner, 'B');
+  assert.equal(musouEndTurn({ ...evolved.state, units: musouEnemies(evolved.state) }).winner, 'B');
   const cityLost = { ...opening, cities: [{ ...city, owner: 'B' as const }] };
-  assert.equal(endTurn(cityLost).winner, 'B', '失去中央城立即失败');
+  assert.equal(musouEndTurn(cityLost).winner, 'B', '失去中央城立即失败');
+});
+
+test('无双第二关一弓双渡：高台开弓，第三波开放南渡口，石桥仍可通行', () => {
+  const opening = openMusouLevel('level:musou-twin-crossings');
+  assert.deepEqual([opening.w, opening.h], [16, 16]);
+  const own = opening.units.filter((u) => u.owner === 'A');
+  assert.deepEqual(own.map((u) => u.type), ['archer']);
+  assert.equal(musouEnemies(opening).length, 3);
+  const bow = own[0]!;
+  assert.equal(surfaceTerrain(opening.tiles[idx(opening, bow.x, bow.y)]), 'plateau');
+  assert.ok(attackableTargets(opening, bow).some((u) => u.x === 10 && u.y === 6), '首箭够到东岸');
+  const before = nextMusouWave(opening, 9, 5);
+  const after = nextMusouWave(before, 17, 6);
+  for (const x of [8, 9]) {
+    assert.equal(canStandAt(before, x, 11, 'knight'), false);
+    assert.equal(surfaceTerrain(after.tiles[idx(after, x, 11)]), 'shallow');
+    assert.equal(canStandAt(after, x, 11, 'knight'), true);
+    assert.equal(surfaceTerrain(after.tiles[idx(after, x, 6)]), 'bridge');
+    assert.ok(canStandAt(after, x, 6, 'knight'));
+  }
+  assert.equal(after.tiles.filter((t) => t.terrain === 'shallow').length, 2);
+  const restored = decodeGameState(encodeGameState(after))!;
+  const last = nextMusouWave(restored, 25, 7);
+  assert.equal(surfaceTerrain(last.tiles[idx(last, 9, 11)]), 'shallow', '读档不涨水');
+  assert.equal(musouEndTurn(last).winner, null, '还有敌人就不能通关');
+  assert.equal(musouEndTurn({ ...last, units: own }).winner, 'A');
+});
+
+test('无双第三关大漠擒王：可折一人，指挥坦克只在末波出现，击毁后不必清场', () => {
+  const list = sideLevels().filter((l) => l.chapter === '无双').map((l) => l.id);
+  assert.deepEqual(list.slice(0, 3), ['level:musou-lone-scout', 'level:musou-twin-crossings', 'level:musou-desert-command']);
+  const opening = openMusouLevel('level:musou-desert-command');
+  assert.deepEqual([opening.w, opening.h], [18, 18]);
+  const own = opening.units.filter((u) => u.owner === 'A');
+  assert.deepEqual(own.map((u) => u.type), ['knight', 'spearman']);
+  assert.equal(musouEnemies(opening).length, 4);
+  assert.equal(musouEndTurn({ ...opening, units: [own[1]!] }).winner, null);
+  assert.equal(musouEndTurn({ ...opening, units: musouEnemies(opening) }).winner, 'B');
+
+  let state = opening;
+  const commander = 'musou_command_tank';
+  assert.ok(state.unitTypes[commander]!.summonedOnly);
+  for (const [turn, count] of [[9, 5], [17, 6], [25, 7], [33, 8]]) {
+    assert.ok(!state.units.some((u) => u.type === commander));
+    state = nextMusouWave(state, turn, count);
+  }
+  const restored = decodeGameState(encodeGameState(state))!;
+  const playerTurn = fullCycle(restored);
+  assert.equal(playerTurn.winner, null);
+  const targets = musouEnemies(playerTurn).filter((u) => u.type === commander);
+  assert.equal(targets.length, 1);
+  const target = targets[0]!;
+  assert.equal(playerTurn.unitTypes[commander]!.artId, 'tank');
+  // 把残血首领摆到城前，用一次真实攻击触发胜负，保留全部护卫。
+  Object.assign(target, { x: own[0]!.x, y: own[0]!.y - 1, hp: 1 });
+  const strike = applyAction(playerTurn, { type: 'ATTACK', unitId: own[0]!.id, targetId: target.id });
+  assert.ok(strike.ok);
+  assert.equal(strike.state.winner, 'A');
+  assert.equal(musouEnemies(strike.state).length, 7);
 });
 
 test('无双模式：不能产兵、杀人给钱、花钱沿进化链升级', () => {

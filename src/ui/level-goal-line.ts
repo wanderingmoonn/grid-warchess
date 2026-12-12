@@ -1,6 +1,23 @@
-import { goalText } from '../core/level.ts';
+import { goalText, type LevelDef } from '../core/level.ts';
 import { evaluateChallenges } from '../core/level-challenges.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
+
+/** 无双守城的简报和顶栏共用同一个目标。末波后的 survive 是结算保护，玩家关心的是波次。 */
+export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerId) {
+  // 建局快照不带选关目录的 chapter。用关卡自身的规则和目标认出这类守城战。
+  if (!level?.musou || level.musou.allowProduce || !level.onlyGoals || level.goals?.length !== 4) return null;
+  const city = level.goals?.find((g) => g.kind === 'takeCity' && g.target === me);
+  const goal = level.goals?.find((g) => g.kind === 'assassinate' && g.winner === me);
+  if (city?.kind !== 'takeCity' || !city.label || goal?.kind !== 'assassinate') return null;
+  const waves = level.events?.filter((e) =>
+    'kind' in e.when && e.when.kind === 'turn' && e.do.some((a) => a.kind === 'spawn' && a.owner === goal.loser),
+  );
+  if (!waves?.length) return null;
+  if (!level.goals.some((g) => g.kind === 'survive' && g.seat === me && g.group === goal.group)) return null;
+  if (!level.goals.some((g) => g.kind === 'assassinate' && g.loser === me && !g.unitType)) return null;
+  const objective = goal.unitType ? `击毁${goal.label ?? goal.unitType}` : '全歼来敌';
+  return { city: city.label, objective, waves, total: 1 + waves.length };
+}
 
 /**
  * 顶栏那一行"这一局的目标"。
@@ -18,7 +35,11 @@ import type { GameState, PlayerId } from '../core/types.ts';
 export function levelGoalLine(s: GameState, me: PlayerId = 'A'): string {
   const goals = s.config.level?.goals;
   const segments: string[] = [];
-  if (goals && goals.length > 0) {
+  const defense = musouDefenseInfo(s.config.level, me);
+  if (defense) {
+    const wave = 1 + defense.waves.filter((e) => s.levelState?.fired.includes(e.id)).length;
+    segments.push(`第 ${wave}/${defense.total} 波 · 守${defense.city} · ${defense.objective}`);
+  } else if (goals && goals.length > 0) {
     const parts = goals.map((g) => {
       if (g.kind === 'survive') {
         const left = Math.max(0, g.untilTurn - s.turn + 1);

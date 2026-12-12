@@ -109,6 +109,7 @@ import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks } from '../src/ui/books.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 import { LEVELS, goalText, levelById } from '../src/core/level.ts';
+import { levelGoalLine } from '../src/ui/level-goal-line.ts';
 import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
@@ -12101,6 +12102,31 @@ await checkAsync('章节折叠状态：关掉面板再打开，还是刚才那�
   await wait(30);
   await openViaHotkey();
   click('[data-tab="levels"]');
+});
+
+check('无双简报显示实际开局金和胜负条件，顶栏随援军更新波次', () => {
+  click('[data-tab="levels"]');
+  for (const [id, waves, target] of [
+    ['level:musou-twin-crossings', 4, '全歼来敌'],
+    ['level:musou-desert-command', 5, '击毁指挥坦克'],
+  ] as const) {
+    click(`[data-level="${id}"]`);
+    click('[data-act="confirm-level"]');
+    const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
+    assert.ok(brief.includes('开局 0 金') && brief.includes('信息化'));
+    assert.ok(brief.includes(`共 ${waves} 波`) && brief.includes(target) && brief.includes('守军全灭'));
+    click('[data-act="brief-cancel"]');
+
+    let state = createMatch({ ...DEFAULT_CONFIG, level: levelById(id)! }, 1);
+    assert.ok(levelGoalLine(state).includes(`第 1/${waves} 波`));
+    while (state.turn < 9) {
+      const result = applyAction(state, { type: 'END_TURN' });
+      assert.ok(result.ok);
+      state = result.state;
+    }
+    assert.ok(levelGoalLine(state).includes(`第 2/${waves} 波`));
+    assert.ok(levelGoalLine(state).includes(target));
+  }
 });
 
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {
