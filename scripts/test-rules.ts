@@ -20893,6 +20893,7 @@ test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取�
   assert.ok(opening.config.expansionIds.includes('pack-contemporary'));
   assert.ok(opening.unitTypes.ct_recon, '信息化兵种进入进化链');
   assert.equal(opening.current, 'A');
+  assert.deepEqual([opening.w, opening.h], [16, 16]);
   assert.equal(opening.cities.length, 1);
   assert.equal(city.owner, 'A');
   assert.equal(city.x + city.size / 2, opening.w / 2);
