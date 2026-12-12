@@ -391,6 +391,17 @@ window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl)
  */
 if (new URLSearchParams(location.search).get('debug') === 'point') {
   (window as unknown as Record<string, unknown>).__boardPoint = {
+    /**
+     * 当前局面里修士的等级快照（只读）。
+     *
+     * 为什么要有：`?debug=rank` 那条验收脚本要确认"点了境界按钮之后
+     * state 里的等级真的变了"，而 state 是模块内变量，页面读不到。
+     * 这里只吐一个数字，**不改任何状态**。
+     */
+    ranks: (): Array<{ id: string; type: string; rank: number; hp: number; x: number; y: number }> =>
+      state.units
+        .filter((u) => isCultivatorDef(state.unitTypes[u.type]))
+        .map((u) => ({ id: u.id, type: u.type, rank: getRank(u), hp: u.hp, x: u.x, y: u.y })),
     /** 格子 → 屏幕坐标（像素）。斜俯视走 marker，平铺按 .tiles 比例算。 */
     of: (x: number, y: number): { clientX: number; clientY: number } | null => {
       const box = boardEl.getBoundingClientRect();
@@ -5616,16 +5627,35 @@ function handleAction(act: string, el: HTMLElement): void {
       const n = Number(el.dataset.rank ?? 0);
       const rank = Math.max(0, Math.min(MAX_RANK, Number.isFinite(n) ? Math.round(n) : 0));
       setCultivationRank(target, state, rank);
-      persistMatch();
-      // 棋盘：移动范围/攻击范围跟着等级变，必须重算
+
+      /*
+       * ⚠️ 三处缓存必须一起作废，少一处就是"改了但显示没变"。
+       *
+       * 这个 bug 修了三轮才对，记清楚为什么（2026-12-12 用户报了三次）：
+       *
+       * ① **视野快照 `cachedView`** —— 真正的元凶。
+       *    `viewNow()` 的缓存判据是 `cachedView.source === state`，比的是**引用**。
+       *    而改境界是**原地改** state 里的单位（`u.custom.rank = r`），引用没变，
+       *    于是 viewNow 直接把**改之前的克隆**返回给面板 → 属性卡永远是旧的。
+       *    数据其实早改对了，是面板手里拿着一份旧快照。
+       *
+       * ② **棋盘脏标记**。棋盘按"单位位置/血量变了没"判断要不要重画，
+       *    境界只改 custom，它察觉不到 → 移动格/攻击格全是旧的。
+       *
+       * ③ **侧栏/工具栏签名**。不主动清的话，内容碰巧同长同前缀就会被跳过。
+       */
+      cachedView = null;
       boardViewport.markBoardDirty();
-      // 侧栏/工具栏：属性卡的 HTML 变了，但签名缓存要能被识别（godDetailSig 已含整段哈希）
       invalidatePanel(sideEl);
       godShelfSig = '';
+      godSig = '';
+
+      persistMatch();
       toast(`这个修士现在是 ${rank} 级（${REALMS[rank]}），${target.hp} 血`);
       render();
       return;
     }
+
 
     case 'god-clear': {
       godApply(clearUnits(state, el.dataset.side === 'B' ? 'B' : 'A'));
