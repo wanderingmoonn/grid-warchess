@@ -139,7 +139,7 @@ export interface RankLook {
   crown: 'none' | 'dots' | 'core' | 'baby';
 
   /** ③ 身后的元神剪影：0 无 / 1 错位（明显偏开）/ 2 几乎重合（描边光） */
-  spirit: 0 | 1 | 2;
+  spirit: 0 | 1;
 
   /** ④ 身侧符文：0 无 / 1 三道静符 */
   runes: 0 | 1;
@@ -171,9 +171,9 @@ const RANKS: readonly RankLook[] = [
   /* 6 返虚：身侧有符文 */
   { name: '返虚', hue: '#7f9fd8', qi: 2, crown: 'none', spirit: 1, runes: 1, rainbow: false },
   /* 7 合体：剪影几乎重合，变成描边光效 */
-  { name: '合体', hue: '#c9b26e', qi: 2, crown: 'none', spirit: 2, runes: 1, rainbow: false },
+  { name: '合体', hue: '#c9b26e', qi: 2, crown: 'none', spirit: 0, runes: 1, rainbow: false },
   /* 8 大乘：全部在动，七彩光效 */
-  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'none', spirit: 2, runes: 1, rainbow: true },
+  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'none', spirit: 0, runes: 1, rainbow: true },
   /* 9 渡劫：和凡人一样（返璞归真） */
   { name: '渡劫', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false },
 ];
@@ -594,25 +594,40 @@ export function drawRankAura(
    *
    * 四道短竖 + 一两个折角，**不对称地飘在左右两侧**。
    * 不做成"整齐一圈"：整齐就成了法阵，而这里要的是"身上带着咒"。
+   *
+   * 2026-12-12 用户「6 级的那些符文也看不到」——原因是**被清气盖住了**：
+   * 清气那 8 个团块正好铺在 ±4.6 的范围，alpha 又有 0.34~0.46，
+   * 细线画在它里面等于画在雾里。现在：
+   *   ① 符文往外挪到 ±6.2（清气团块的外沿之外）；
+   *   ② 线加粗到 0.9，颜色改成不透明；
+   *   ③ 每道符加一个亮点当"起笔"，远看是几个金点，看得见。
    */
   if (look.runes > 0) {
-    ctx.strokeStyle = look.hue + 'c8';
-    ctx.lineWidth = 0.5;
+    ctx.strokeStyle = look.hue;
+    ctx.lineWidth = 0.9;
+    const dot = (x: number, y: number): void => {
+      ctx.fillStyle = look.hue;
+      ctx.beginPath();
+      ctx.arc(x, y, 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    };
     const rune = (x: number, y: number, h: number, flip: number): void => {
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(x + flip * 0.5, y + h * 0.5);
-      ctx.lineTo(x - flip * 0.2, y + h);
+      ctx.lineTo(x + flip * 0.6, y + h * 0.5);
+      ctx.lineTo(x - flip * 0.3, y + h);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(x + flip * 1.1, y + h * 0.15);
-      ctx.lineTo(x + flip * 0.1, y + h * 0.35);
+      ctx.moveTo(x + flip * 1.3, y + h * 0.12);
+      ctx.lineTo(x + flip * 0.15, y + h * 0.38);
       ctx.stroke();
+      dot(x, y);
     };
-    rune(-4.9, top + 3.2, 2.6, -1);
-    rune(-5.6, top + 6.2, 2.2, -1);
-    rune(5.0, top + 2.2, 2.4, 1);
-    rune(5.7, top + 5.4, 2.0, 1);
+    // 更靠外（±6.2 起），避开清气团块
+    rune(-6.3, top + 2.6, 3.0, -1);
+    rune(-7.0, top + 6.0, 2.6, -1);
+    rune(6.4, top + 1.8, 2.8, 1);
+    rune(7.1, top + 5.2, 2.4, 1);
   }
 }
 

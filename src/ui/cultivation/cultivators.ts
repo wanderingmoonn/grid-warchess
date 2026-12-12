@@ -142,18 +142,24 @@ function paintCultivator(
      *     translate(opts.x, opts.y) + scale(scale)，
      *     叠加外层那次之后位置变成 (2x + off, 2y)，早飞出格子了。
      *
-     * 修法：递归之前把外层已经做过的 translate/scale 用反向变换抵掉，
-     * 让内层自己那一套成为唯一的变换。
+     * ── 偏移量：**只偏一点**（2026-12-12 用户第二次反馈）──────────────
+     * 「偏移量太多了，甚至境界越高偏移越多，这样不好，只需要偏移一点就行了，
+     *   这个剪影代表的是元神，到了合体境就没了。」
+     *
+     * 所以：固定偏 1.6 格（原来是 6.2），并且**只存在于 5、6 级**——
+     * 7 级合体的 spirit 已经是 0，这里不会再画。
+     *
+     * 为什么 1.6 就够了：元神要读作贴着人的一层影子，
+     * 而不是旁边还站着另一个兵。偏太多会让人以为那是第二个单位。
      */
-    const off = look.spirit === 1 ? -6.2 : -0.5;
+    const off = -1.6;
     const k = opts.scale;
     ctx.save();
-    // 撤销顺序和作用顺序相反（canvas 变换是右乘）：外层先 translate 再 scale，
-    // 这里就先 translate(-x,-y) 再 scale(1/k)，然后加偏移。
+    // 撤销顺序和作用顺序相反（canvas 变换是右乘）
     ctx.translate(-opts.x, -opts.y);
     ctx.scale(1 / k, 1 / k);
     ctx.translate(off, 0);
-    ctx.globalAlpha = look.spirit === 1 ? 0.62 : 0.5;
+    ctx.globalAlpha = 0.62;
     paintCultivator(ctx, opts, key, hand, undefined, bare, true);
     ctx.restore();
   }
