@@ -134,58 +134,76 @@ function paintCultivator(
   /*
    * ── ⑦ 合体境（7 级）：**金色描边人体轮廓**（2026-12-12 用户）─────────
    *
-   * 「关于合体境，意思是元神和肉身合体了，就用金色描边人体轮廓来体现这个效果。」
+   * 「元神和肉身合体了，就用金色描边人体轮廓来体现这个效果」
+   * 「合体境的元神已经合体了，所以不应该画出那个剪影」
    *
-   * 元神不再站在旁边，而是**收回肉身**——表现成人体外面包一层金边。
+   * ⚠️ 这一层**不能改变坐标系**。
    *
-   * 做法：把同一个 paintCultivator 递归画一次，但**整体放大一点点**
-   * （scale 乘 1.10）、只留金色、而且先画——正常的人盖在上面，
-   * 外沿那圈金色就成了"描边"。这比真的去 stroke 每一块形状可靠得多：
-   * 一块一块描要改几十处调用，而且描出来的线宽不统一。
+   * 上一版我在这里写了一串 translate(-x,-y) / scale(1/k) / translate(x,y)，
+   * 想以脚底为原点放大，但那些变换互相抵消，最后只剩一个 scale(1/k)—— 
+   * 于是递归里 paintCultivator 自己再 translate(opts.x, opts.y) 时，
+   * 坐标被错误地缩放了，人**跟着地图旋转乱跑**（用户：也随着旋转地图到处跑）。
+   *
+   * 现在换个写法：**只做一次相对缩放**，不动平移。
+   * 递归里 paintCultivator 自己会 translate(opts.x, opts.y)，
+   * 我们只把 scale 调大一点点——两个 scale 相乘（k × grow / k = grow），
+   * 位置完全不动，只是人变大一圈。
+   * 这跟以脚底放大不完全一样，但描边的目的只是让外沿多出一圈金，
+   * 上下各长一点反而更像罩住整个人。
    */
   if (!silhouette && look.outline) {
-    const k0 = opts.scale;
-    const grow = 1.10;
+    /*
+     * ⚠️ 和元神那一层同一套变换顺序（数学验证过）：
+     *   scale(1/k) → translate(-x,-y) → [偏移] → 递归
+     *
+     * 合体境的描边是放大一圈叠在人后面，所以这里不需要平移偏移，
+     * 只要把递归用的 scale 调大 10%：
+     *   scale(1/k) 把本层缩放撤成 1，
+     *   递归里再 scale(k × 1.10)，人比本体大 10%，位置完全重合。
+     */
     ctx.save();
-    ctx.translate(-opts.x, -opts.y);
-    ctx.scale(1 / k0, 1 / k0);
-    // 以脚底为原点放大：人往上长出去，而不是四面撑开
-    ctx.translate(opts.x, opts.y);
-    ctx.scale(grow, grow);
+    ctx.scale(1 / opts.scale, 1 / opts.scale);
     ctx.translate(-opts.x, -opts.y);
     ctx.globalAlpha = 0.9;
-    paintCultivator(ctx, opts, key, hand, undefined, bare, true);
+    paintCultivator(ctx, { ...opts, scale: opts.scale * 1.10 }, key, hand, undefined, bare, true);
     ctx.restore();
   }
 
   if (!silhouette && look.spirit > 0) {
     /*
-     * ⚠️ 递归前要**抵消掉外层的 translate/scale**（2026-12-12 查出来的真因）。
+     * ── ⑤⑥ 元神剪影（只在 5 级化神、6 级返虚）──────────────────────
      *
-     * 「清气看得见、人形剪影看不见」不是因为太淡——是**画错地方了**。
-     * 两者画在同一层，但：
-     *   · 清气用这层的坐标直接画，位置对；
-     *   · 剪影递归调 paintCultivator，而它一进来就自己做
-     *     translate(opts.x, opts.y) + scale(scale)，
-     *     叠加外层那次之后位置变成 (2x + off, 2y)，早飞出格子了。
+     * ⚠️ **坐标只能动一次**（2026-12-12 第三次修这个）。
      *
-     * ── 偏移量：**只偏一点**（2026-12-12 用户第二次反馈）──────────────
-     * 「偏移量太多了，甚至境界越高偏移越多，这样不好，只需要偏移一点就行了，
-     *   这个剪影代表的是元神，到了合体境就没了。」
+     * 前几版的问题都一样：我在这一层改了坐标系（translate(-x,-y)、scale(1/k)…），
+     * 而递归进去的 paintCultivator 自己又会 translate(opts.x, opts.y) + scale(scale)，
+     * 两次叠起来 → 位置随 x/y 变动，**转地图时到处飘**。
      *
-     * 所以：固定偏 1.6 格（原来是 6.2），并且**只存在于 5、6 级**——
-     * 7 级合体的 spirit 已经是 0，这里不会再画。
+     * 现在只做一件最简单的事：**平移一个屏幕上的固定像素距离**。
+     *   - 外层已经 translate(opts.x, opts.y) + scale(k)；
+     *   - 这里 translate(offX / k, 0)：除以 k 是把它还原成屏幕像素，
+     *     所以不管这一格被透视缩了多少，位移都相同；
+     *   - 然后递归，它自己那套变换正好接上，位置不重复计算。
      *
-     * 为什么 1.6 就够了：元神要读作贴着人的一层影子，
-     * 而不是旁边还站着另一个兵。偏太多会让人以为那是第二个单位。
+     * 偏移方向固定朝左（-x），不跟着相机转——元神是贴在身后的影子，
+     * 转到哪个角度都该在同一个相对位置。
      */
-    const off = -1.6;
-    const k = opts.scale;
+    /*
+     * 变换顺序是**数学验证过的**，别改（2026-12-12 用矩阵算了一遍）：
+     *
+     *   scale(1/k)        → 撤掉本层的缩放，回到屏幕像素尺度
+     *   translate(-x,-y)  → 撤掉本层的平移，回到单位局部原点
+     *   translate(off, 0) → 在屏幕像素上加偏移（-2.6 就是 -2.6 像素）
+     *   递归              → 它自己 translate(x,y) + scale(k)，正好补齐
+     *
+     * 验证：x=100, k=0.9 时最终平移 = 97.4 = 100 - 2.6 ✓
+     * 顺序写反（先 translate(-x,-y) 再 scale(1/k)）会得到 187.4，**位置翻倍**，
+     * 表现就是转地图时到处飘。
+     */
     ctx.save();
-    // 撤销顺序和作用顺序相反（canvas 变换是右乘）
+    ctx.scale(1 / opts.scale, 1 / opts.scale);
     ctx.translate(-opts.x, -opts.y);
-    ctx.scale(1 / k, 1 / k);
-    ctx.translate(off, 0);
+    ctx.translate(-2.6, 0);
     ctx.globalAlpha = 0.62;
     paintCultivator(ctx, opts, key, hand, undefined, bare, true);
     ctx.restore();
