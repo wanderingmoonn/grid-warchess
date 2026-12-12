@@ -44,6 +44,7 @@ import { build as tutorialBuild } from './tutorial-build.ts';
 import { supply as tutorialSupply } from './tutorial-supply.ts';
 import { mainFord } from '../levels/main-01-ford.ts';
 import { mainCounter } from '../levels/main-02-counter.ts';
+import { musouLoneScout } from '../levels/musou-01-lone-scout.ts';
 /* 第 2 章「铁器」五关（2026-12-06）。2a / 2b 是二选一的两条岔路 */
 import { mainCh2Recon } from '../levels/main-ch2-01-recon.ts';
 import { mainCh2Assault } from '../levels/main-ch2-02a-assault.ts';
@@ -1811,6 +1812,7 @@ function tutorialById(id: string): LevelDef | null {
 }
 
 export const LEVELS: LevelDef[] = [
+  musouLoneScout,
   /* ── 玩家关 1：孤城（防守）────────────────────────────────── */
   {
     id: 'level:lone-city',

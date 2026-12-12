@@ -405,7 +405,7 @@ import { playerView, onlyVisibleCells } from '../src/core/fog.ts';
 import { canSeeTile } from '../src/core/rules.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
-import { levelById } from '../src/core/level.ts';
+import { levelById, sideLevels, validateLevel } from '../src/core/level.ts';
 import { baseUnitType, unitStatVariant } from '../src/core/unit-variant.ts';
 import { challengePlayerUnitCap, evaluateChallenges } from '../src/core/level-challenges.ts';
 import { evolutionsFrom, isMusou, musouKillReward } from '../src/core/musou/rules.ts';
@@ -20872,6 +20872,56 @@ test('「追」的两条困难要求：信使后撤两格 / 护卫戟兵回来',
   assert.ok(titles.includes('鞍前马后'), '应该有一条「鞍前马后」');
   assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
   assert.ok(!titles.includes('速战速决'), '「速战速决」已经被替换掉了');
+});
+
+test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取胜', () => {
+  const level = levelById('level:musou-lone-scout')!;
+  assert.ok(sideLevels().includes(level), '能从无双支线进入');
+  assert.equal(validateLevel(level).ok, true);
+  const open = () => createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+  const endTurn = (state: GameState): GameState => {
+    const result = applyAction(state, { type: 'END_TURN' });
+    assert.ok(result.ok);
+    return result.state;
+  };
+
+  const opening = open();
+  const own = opening.units.filter((u) => u.owner === 'A');
+  const enemy = (state: GameState) => state.units.filter((u) => u.owner === 'B');
+  const city = opening.cities[0]!;
+  assert.ok(isMusou(opening));
+  assert.ok(opening.config.expansionIds.includes('pack-contemporary'));
+  assert.ok(opening.unitTypes.ct_recon, '信息化兵种进入进化链');
+  assert.equal(opening.current, 'A');
+  assert.equal(opening.cities.length, 1);
+  assert.equal(city.owner, 'A');
+  assert.equal(city.x + city.size / 2, opening.w / 2);
+  assert.equal(city.y + city.size / 2, opening.h / 2);
+  assert.deepEqual(own.map((u) => u.type), ['scout']);
+  assert.deepEqual(enemy(opening).map((u) => u.type), ['militia', 'militia', 'militia']);
+  assert.ok(opening.tiles.some((t) => t.terrain === 'hill') && opening.tiles.some((t) => t.terrain === 'forest'));
+
+  // 模拟每波被提前清空，验证空档和末波的刷兵手都不会误判获胜。
+  let state = { ...opening, units: own };
+  for (const [turn, count] of [[10, 4], [20, 5], [30, 6]]) {
+    while (state.turn < turn!) {
+      state = endTurn(state);
+      assert.equal(state.winner, null, `第 ${state.turn} 手尚未通关`);
+    }
+    assert.equal(enemy(state).length, count, `第 ${turn} 手应完整刷出援军`);
+    assert.equal(enemy(state).filter((u) => u.type === 'archer').length, turn === 30 ? 1 : 0);
+    state = { ...state, units: state.units.filter((u) => u.owner === 'A') };
+  }
+  assert.equal(endTurn(state).winner, 'A');
+
+  const beforeEvolve = open();
+  beforeEvolve.players.A.gold = 50;
+  const evolved = applyAction(beforeEvolve, { type: 'EVOLVE', unitId: own[0]!.id, toType: 'knight' });
+  assert.ok(evolved.ok);
+  assert.equal(evolved.state.winner, null, '进化后的独行者仍在场');
+  assert.equal(endTurn({ ...evolved.state, units: enemy(evolved.state) }).winner, 'B');
+  const cityLost = { ...opening, cities: [{ ...city, owner: 'B' as const }] };
+  assert.equal(endTurn(cityLost).winner, 'B', '失去中央城立即失败');
 });
 
 test('无双模式：不能产兵、杀人给钱、花钱沿进化链升级', () => {
