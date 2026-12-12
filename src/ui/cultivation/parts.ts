@@ -276,15 +276,18 @@ export function drawLegs(
 }
 
 /**
- * 御空：双腿并拢垂下、脚尖绷直，**略微向后摆**（腾云时脚是往后拖的）。
+ * 御空时的腿。
  *
- * @param y 胯部 y（已经含上浮量）。**传胯，不要传腰**——传腰会让大腿整段
- *          缩在袍子里，屏幕上只剩两截孤零零的小腿（2026-12-12 的「没腿」）。
+ * ── 2026-12-12 用户定的口径 ────────────────────────────────────────────
+ * 「就是飞行状态下和地面状态下的贴图都是一样的，只是飞行状态有个云托底，
+ *   站在云上，地面就是站在地上。」
  *
- * ── 2026-12-12 重写 ────────────────────────────────────────────────────
- * 站姿的腿是从胯 -7.8 到脚 0，全长 7.8。御空时膝盖微屈、整个人在飘，
- * 所以画到胯下 6.9 就够（脚尖也就比站姿高一点点，但人本身已经抬起来了，
- * 地面照样在脚下很远）。多加的 0.8 是往后拖的那一段。
+ * 所以**不另画一套悬垂的腿**：直接调 `drawLegs`，和站在地上时一模一样。
+ * 我先后试过"并拢垂下的细腿""从胯重新起点"，都被否了——
+ * 人一换姿势，两个状态来回切就会看到"人变形了"，比原样难看。
+ *
+ * 保留这个函数（而不是在调用处直接调 drawLegs），是为了留一个改名点：
+ * 以后真要区分飞行姿势，从这一处改起，不必去动站姿的腿。
  */
 export function drawDanglingLegs(
   ctx: CanvasRenderingContext2D,
@@ -293,34 +296,17 @@ export function drawDanglingLegs(
   edge: string,
   y: number,
 ): void {
-  const len = 6.0;
-  /* 两条腿不是并成一根柱子：后腿略靠左、略暗，前腿略靠右、略亮，
-     中间留 0.3 的缝，缩小到 8px 还能读出"两条腿"。
-     ⚠️ 宽度要照着站姿的腿来（那条腿最粗处 1.8~2.2），第一版画成 1.0 宽，
-     缩小之后就是两根竹签。这里上段 2.0、小腿收 1.5。 */
-  // 后腿
-  poly(ctx, [
-    [-2.0, y], [-0.3, y],
-    [-0.95, y + len * 0.78], [-1.85, y + len * 0.84],
-    [-2.0, y + len], [-1.25, y + len * 0.95],
-  ], back, edge, 0.4);
-  // 前腿
-  poly(ctx, [
-    [0.2, y], [1.9, y],
-    [1.0, y + len * 0.9], [0.15, y + len * 0.84],
-    [0.3, y + len], [1.05, y + len],
-  ], front, edge, 0.4);
-  // 膝盖一道横线（腿是弯的，不是一根棍）
-  seg(ctx, -1.45, y + len * 0.46, 1.4, y + len * 0.42, shade(back, -0.22), 0.35);
-  // 靴尖：绷直向下（踮脚），往后撇一点
-  poly(ctx, [
-    [-2.0, y + len], [-1.25, y + len * 0.95],
-    [-1.4, y + len + 0.7], [-2.25, y + len + 0.9],
-  ], '#3d332a', edge, 0.35);
-  poly(ctx, [
-    [0.3, y + len], [1.05, y + len],
-    [1.2, y + len + 0.78], [0.4, y + len + 0.6],
-  ], '#4a3d2f', edge, 0.35);
+  /*
+   * `drawLegs` 画在**固定骨架**上（胯 BODY.hip → 脚 BODY.foot），不认 y。
+   * 飞行时整个人往上抬了，腿也得整体上移同样的距离，否则会和身体脱节
+   * （2026-12-12 试过：腿留在原位不动，人在上面，中间拉出一大段空白）。
+   *
+   * @param y 实际胯部的 y（调用方传 hipY）。平移量 = 实际胯 - 骨架胯。
+   */
+  ctx.save();
+  ctx.translate(0, y - BODY.hip);
+  drawLegs(ctx, back, front, edge);
+  ctx.restore();
 }
 
 /* ───────────────────────────── 头 ───────────────────────────── */
@@ -392,9 +378,8 @@ export function drawRobedBody(
    * ⚠️ 这个 5.4 必须和 cultivators.ts 的 LIFT 一致，但两边不能互相 import
    * （parts 是被 cultivators 引用的底层）。改一边记得改另一边，否则袍子
    * 和身体会错开——表现就是"衣服飘在人前面"。
-   * 2026-12-12 起两边都是 7.0。
    */
-  const lift = air ? 7.0 : 0;
+  const lift = air ? 5.4 : 0;
   const waistY = BODY.waist - lift;
   const hemTop = BODY.hemTop - lift;
   const hemBot = BODY.hemBot - lift;
@@ -432,73 +417,32 @@ export function drawRobedBody(
 
   /* ─── ① 下摆（胯下那一段）─── */
   /*
-   * ── 御空时下摆要"飞起来"，不能和站姿一样 ──────────────────────────
+   * **飞行和地面用同一块下摆**（2026-12-12 用户定的）。
    *
-   * 2026-12-12 用户：「这个御空技能，我使用后发现'没腿'了，感觉怪怪的，
-   * 理论上应该是腾云驾雾。」
+   * 我一度给御空单独画过"衣袂往后飞"的斜下摆——用户否掉了：
+   * 「不如不改，就是飞行状态下和地面状态下的贴图都是一样的，
+   *   只是飞行状态有个云托底，站在云上，地面就是站在地上。」
    *
-   * 原因不只是腿画短了（见 drawDanglingLegs 的说明）——**下摆和站姿一模一样，
-   * 那就是一块贴着的布**，人抬起来之后它也跟着抬起来，把腿整段盖住。
-   *
-   * 腾云驾雾的布料是往后下飞的：所以 air 时
-   *   ① 前沿往上收（前短）——腿从前面露出来；
-   *   ② 后沿往下拖（后长）——往脑后方向甩，就是"风从前面吹过来"的样子。
-   * 站姿仍然用原来的直筒（这一改只影响 air）。
+   * 这条要守住：**人在空中的区别只有"脚下有没有云"，不是换一套衣服**。
+   * 换姿势会带来一整套新问题（腿从哪露、下摆盖到哪、缩小后像不像人），
+   * 而且两个状态来回切的时候玩家会看到"人变形了"。
    */
-  if (air) {
-    /*
-     * 御空的下摆：**前（右）沿收短到胯下一点，后（左）沿往后下甩**。
-     *
-     * 2026-12-12 第三版。节奏是：
-     *   第一版：和站姿一样 → 腿全被盖住（"没腿了"）
-     *   第二版：收到 hemTop + 0.8，几乎把下摆收没了 → 腰以下是光腿，也怪
-     *   现在：前沿到 hemBot + 0.6（胯下一点，露出大腿以下），
-     *         后沿拖到 hemBot + 2.4。这样**能看到袍子**、也**能看到腿**，
-     *         而且前后不对称，读得出"衣袂往后飞"。
-     */
-    const frontHem = hemBot + 0.7;
-    const backHem = hemBot + 2.5;
-    poly(ctx, [
-      [-waistHalf, hemTop], [waistHalf * 0.95, hemTop],
-      [hemHalf + 0.3, frontHem], [-waistHalf - 0.6, backHem],
-    ], mid, stroke, 0.6);
-    // 受光块（左上）
-    poly(ctx, [
-      [-waistHalf + 0.15, hemTop - 0.15], [-0.2, hemTop - 0.15],
-      [-0.4, frontHem - 0.3], [-waistHalf - 0.4, backHem - 0.5],
-    ], lit);
-    // 背光块（右下）
-    poly(ctx, [
-      [0.9, hemTop - 0.1], [waistHalf * 0.9, hemTop - 0.1],
-      [hemHalf, frontHem], [0.6, frontHem - 0.5],
-    ], dark);
-    // 后摆两缕"被风掀起来的布角"（比主体更长、更暗，读成飘带）
-    poly(ctx, [
-      [-1.6, backHem - 0.8], [-3.0, backHem - 0.4],
-      [-2.4, backHem + 1.6], [-1.3, backHem + 0.8],
-    ], shade(robe, -0.24), stroke, 0.36);
-    poly(ctx, [
-      [-0.8, backHem - 0.4], [-2.0, backHem - 0.2],
-      [-1.4, backHem + 1.2], [-0.4, backHem + 0.7],
-    ], shade(robe, -0.34), stroke, 0.3);
-    // 后摆一道褶皱（布是软的）
-    seg(ctx, -waistHalf - 0.2, hemTop + 0.5, -1.2, backHem - 0.4, shade(robe, -0.4), 0.4);
-  } else {
-    poly(ctx, [
-      [-waistHalf, hemTop], [waistHalf * 0.95, hemTop],
-      [hemHalf, hemBot], [-hemHalf, hemBot - 0.2],
-    ], mid, stroke, 0.6);
-    // 受光块（左上）
-    poly(ctx, [
-      [-waistHalf + 0.15, hemTop - 0.15], [-0.2, hemTop - 0.15],
-      [-0.3, hemBot - 0.2], [-hemHalf + 0.45, hemBot - 0.35],
-    ], lit);
-    // 背光块（右下）
-    poly(ctx, [
-      [0.9, hemTop - 0.1], [waistHalf * 0.9, hemTop - 0.1],
-      [hemHalf - 0.15, hemBot - 0.2], [0.6, hemBot - 0.25],
-    ], dark);
-    // 下摆开衩：中间一道竖缝（长袍走路时的开衩，是布的标志）
+  poly(ctx, [
+    [-waistHalf, hemTop], [waistHalf * 0.95, hemTop],
+    [hemHalf, hemBot], [-hemHalf, hemBot - 0.2],
+  ], mid, stroke, 0.6);
+  // 受光块（左上）
+  poly(ctx, [
+    [-waistHalf + 0.15, hemTop - 0.15], [-0.2, hemTop - 0.15],
+    [-0.3, hemBot - 0.2], [-hemHalf + 0.45, hemBot - 0.35],
+  ], lit);
+  // 背光块（右下）
+  poly(ctx, [
+    [0.9, hemTop - 0.1], [waistHalf * 0.9, hemTop - 0.1],
+    [hemHalf - 0.15, hemBot - 0.2], [0.6, hemBot - 0.25],
+  ], dark);
+  // 下摆开衩：中间一道竖缝（长袍走路时的开衩，是布的标志）
+  if (!air) {
     seg(ctx, 0.1, hemTop + 0.4, 0.25, hemBot - 0.1, shade(robe, -0.42), 0.5);
   }
 

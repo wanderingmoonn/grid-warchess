@@ -29,10 +29,9 @@ const LEAN = 0.5;
  * 御空时整人上浮多少。
  *
  * 引擎在 air 时把**定位环**画在脚下 10.2（那是地面格的位置，告诉玩家在打哪一格）。
- * 这里 7.0 是"人离开地面"的高度：够高就读得出在飞，太高会和定位环脱节，
- * 让玩家分不清"人在哪一格"。云画在脚底（见下面的 air 分支）。
+ * 这里 5.4 是"人离开地面"的高度。云画在脚底（见下面的 air 分支）。
  */
-const LIFT = 7.0;
+const LIFT = 5.4;
 
 const SKIN_LIT = '#e6c09a';
 const SKIN_SHADE = '#c1946c';
@@ -358,22 +357,22 @@ function paintCultivator(
      * 云的形状不做动画（这个文件的画笔是静态的）；动的是引擎那边的定位环和静帧。
      * 云画在人物**之前**的这里（局部原点），所以人物压在云上——是"站在云里"。
      */
-    const tint = rankTint(baseRobe, look.hue);
     /*
-     * 云团画在哪：**脚底**。
+     * 云画在哪：**脚底**。
      *
-     * 腿从胯（hipY = -7.8 - LIFT = -14.8）往下 6.0，脚在 y ≈ -8.8，
-     * 靴尖再往下 0.8，所以云压在 y = -9 ~ -4.5 这一带。
-     * 改 LIFT 就要改这里：云必须跟着脚走，不然就变成"人浮在云上面一截"。
+     * 腿用的是站姿那套固定骨架（胯 -7.8 → 脚 0），整个人抬 LIFT，
+     * 所以脚在 y = -LIFT = -5.4。云就压在这一带，正好托住脚掌。
+     * 改 LIFT 这里自动跟着走（`footY` 是一个式子，不是写死的数）。
      */
-    const footY = -(7.8 + 7.0) + 6.0;
+    const tint = rankTint(baseRobe, look.hue);
+    const footY = -LIFT;
     const cloud: Array<[number, number, number, number, string]> = [
-      [0.0, footY + 1.2, 13.0, 4.4, '3d'],
-      [-7.6, footY + 0.4, 6.0, 2.7, '36'],
-      [7.4, footY + 0.5, 5.8, 2.6, '36'],
-      [-1.0, footY + 0.1, 7.6, 2.6, '52'],
-      [3.8, footY + 2.0, 4.6, 2.0, '3d'],
-      [-4.2, footY + 2.2, 4.4, 1.9, '3d'],
+      [0.0, footY + 1.4, 13.0, 4.4, '3d'],
+      [-7.6, footY + 0.6, 6.0, 2.7, '36'],
+      [7.4, footY + 0.7, 5.8, 2.6, '36'],
+      [-1.0, footY + 0.3, 7.6, 2.6, '52'],
+      [3.8, footY + 2.2, 4.6, 2.0, '3d'],
+      [-4.2, footY + 2.4, 4.4, 1.9, '3d'],
     ];
     for (const [cx, cy, rx, ry, a] of cloud) {
       ctx.beginPath();
@@ -437,12 +436,7 @@ function paintCultivator(
 
   /* ② 腿 */
   if (air) {
-    /*
-     * ⚠️ 起点是**胯（hip）不是腰（waist）**。
-     * 2026-12-12 这里传的是 waistY，腿就从腰带往下长——而袍子下摆比腰还低，
-     * 结果整条大腿都在袍子里面，屏幕上只剩一小截小腿露在下面，
-     * 用户看到的「没腿了」就是这个。
-     */
+    // 和站姿完全同一条腿，只是整体跟着人上浮（见 drawDanglingLegs）
     if (!bare) drawDanglingLegs(ctx, mid, lite, edge, hipY);
     else drawDanglingLegs(ctx, SKIN_SHADE, SKIN_LIT, edge, hipY);
   } else if (!ghost) {
