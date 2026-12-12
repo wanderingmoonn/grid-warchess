@@ -563,16 +563,39 @@ export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnit
     [bodyHalf + 0.1, bandY + 1.1], [bodyHalf + 0.1, bandY],
   ], m.woodDark, m.edge, 0.42);
 
-  // ③ 塔身上的小窗（一扇暗的竖窗，证明"里面有人"）
+  /*
+   * ③ 塔身上的小窗：**贴在立面的斜率上**。
+   *
+   * ⚠️ 用户 2026-12-12 指出「门和窗不仅位置错误而且正对玩家，缺少透视」。
+   * 上一版窗的斜率是 0.6/1.7 ≈ 0.35，而塔身左立面的斜率是
+   * `(bodyD + 0.4) / baseHalf = 3.4 / 6.4 ≈ 0.53`——两个数对不上，
+   * 窗就像是"浮在墙前面的一块纸"。
+   *
+   * 现在斜率直接由立面的两个端点算出来（`k = bodyD / bodyHalf`），
+   * 窗的上下边都沿这个斜率走，才真的属于那面墙。
+   */
+  const kL = (bodyD + 0.4) / baseHalf;       // 左立面斜率
+  const winL = 1.9;                          // 窗在面上的位置（从左角往南角走多少）
+  const winW = 1.7, winH = 5.0;
+  const yBot = -6.2;
   poly(ctx, [
-    [-3.4, -7.0], [-1.7, -6.4], [-1.7, -11.6], [-3.4, -12.2],
+    [-baseHalf + winL, -2.0 + kL * winL + yBot - 6.0],
+    [-baseHalf + winL + winW, -2.0 + kL * (winL + winW) + yBot - 6.0],
+    [-baseHalf + winL + winW, -2.0 + kL * (winL + winW) + yBot - 6.0 - winH],
+    [-baseHalf + winL, -2.0 + kL * winL + yBot - 6.0 - winH],
   ], '#2a302c', m.edge, 0.42);
+  // 右立面同理（斜率取负）
+  const kR = -(bodyD + 0.4) / baseHalf;
+  const winR = baseHalf - 1.4 - winW;
   poly(ctx, [
-    [1.7, -6.4], [3.4, -7.0], [3.4, -12.2], [1.7, -11.6],
+    [winR, -2.0 + kR * (winR - baseHalf) - 6.2],
+    [winR + winW, -2.0 + kR * (winR + winW - baseHalf) - 6.2],
+    [winR + winW, -2.0 + kR * (winR + winW - baseHalf) - 6.2 - winH],
+    [winR, -2.0 + kR * (winR - baseHalf) - 6.2 - winH],
   ], '#1e2420', m.edge, 0.42);
-  // 窗上的小木格
-  seg(ctx, -3.4, -8.6, -1.7, -8.2, m.woodMid, 0.35);
-  seg(ctx, 1.7, -8.2, 3.4, -8.6, m.woodMid, 0.35);
+  // 窗上一道小木格（沿窗的横边）
+  seg(ctx, -baseHalf + winL, -2.0 + kL * winL - 3.4,
+    -baseHalf + winL + winW, -2.0 + kL * (winL + winW) - 3.4, m.woodMid, 0.35);
 
   // ④ 塔顶的青瓦檐（比塔身宽一圈，压出"顶"）
   drawTileRoof(ctx, m, { halfW: 8.2, eaveY: bodyTop - 0.6, peakY: bodyTop - 4.8, halfD: 3.4 });

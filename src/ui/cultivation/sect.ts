@@ -172,16 +172,100 @@ function platform(
 }
 
 /** 门：一扇拱门（在立面上挖一个暗色的开口） */
-function door(
+/**
+ * 门窗该贴在哪个面上。
+ *
+ * 建筑有四个立面，但镜头只看得到**南面两个**：
+ *   · `left`（西南面）：从西角 `(-hw, y0)` 到南角 `(0, y0+hd)`，斜率 `+hd/hw`，受光
+ *   · `right`（东南面）：从南角 `(0, y0+hd)` 到东角 `(hw, y0)`，斜率 `-hd/hw`，背光
+ */
+type Face = { x0: number; y0: number; dx: number; dy: number };
+
+function leftFace(hw: number, hd: number, y0: number): Face {
+  return { x0: -hw, y0, dx: hw, dy: hd };
+}
+function rightFace(hw: number, hd: number, y0: number): Face {
+  return { x0: 0, y0: y0 + hd, dx: hw, dy: -hd };
+}
+
+/**
+ * 在立面上开一扇门（或窗）。
+ *
+ * ⚠️ **不能画成正对屏幕的矩形**——这是 2026-12-12 用户指出的核心问题：
+ * 「几个门和窗不仅位置错误而且正对玩家，缺少透视」。
+ *
+ * 墙是沿菱形两条斜边立起来的，门窗必须跟着同一个斜率走：
+ * 给出**面的起点 + 方向 + 在这条边上的参数位置（t ∈ 0~1）**，
+ * 然后把门框的四个角沿"面的方向"和"竖直方向"分别铺开。
+ *
+ * @param t     在面上从起点算起的位置（0 = 面的一端，1 = 另一端）
+ * @param w     门的宽度（沿面的方向，局部单位）
+ * @param h     门的高度（竖直）
+ * @param arch  开启高度（< h 时上部收成拱）
+ */
+function openingOnFace(
   ctx: CanvasRenderingContext2D,
-  o: { cx: number; baseY: number; w: number; h: number; dark?: string },
+  o: {
+    face: Face; t: number; w: number; h: number;
+    dark?: string; arch?: number; sill?: number;
+  },
 ): void {
-  const { cx, baseY, w, h } = o;
+  const { face, t, w, h } = o;
+  // 面的单位方向（沿墙）
+  const dirLen = Math.hypot(face.dx, face.dy);
+  const ux = face.dx / dirLen, uy = face.dy / dirLen;
+  // 中心点（沿面走 t 比例）
+  const cx = face.x0 + face.dx * t;
+  const cy = face.y0 + face.dy * t;
+  // 半宽在面上摊开
+  const hw = w / 2;
+  const ax = cx - ux * hw, ay = cy - uy * hw;   // 面的左端
+  const bx = cx + ux * hw, by = cy + uy * hw;   // 面的右端
+  const sill = o.sill ?? 0;
+  const arch = o.arch ?? h * 0.72;              // 直墙部分的高度
+  // 下沿（门槛）
+  const p0: [number, number] = [ax, ay - sill];
+  const p1: [number, number] = [bx, by - sill];
+  // 上沿：直墙段 + 拱顶
+  const p2: [number, number] = [bx, by - sill - arch];
+  const p3: [number, number] = [cx + ux * hw * 0.45, cy + uy * hw * 0.45 - sill - h];
+  const p4: [number, number] = [cx - ux * hw * 0.45, cy - uy * hw * 0.45 - sill - h];
+  const p5: [number, number] = [ax, ay - sill - arch];
+  poly(ctx, [p0, p5, p4, p3, p2, p1], o.dark ?? '#2b2f2a', EDGE, 0.45);
+}
+
+/**
+ * 在立面上开一扇**窗**（矩形，同样跟着墙面斜率）。
+ *
+ * @param t  沿面的位置
+ * @param w  窗宽
+ * @param h  窗高
+ * @param y  窗下沿相对该面的基准高度（负数往上）
+ */
+function windowOnFace(
+  ctx: CanvasRenderingContext2D,
+  o: {
+    face: Face; t: number; w: number; h: number; y: number;
+    dark?: string; glow?: string;
+  },
+): void {
+  const { face, t, w, h } = o;
+  const dirLen = Math.hypot(face.dx, face.dy);
+  const ux = face.dx / dirLen, uy = face.dy / dirLen;
+  const cx = face.x0 + face.dx * t;
+  const cy = face.y0 + face.dy * t - o.y;
+  const hw = w / 2;
   poly(ctx, [
-    [cx - w, baseY], [cx - w, baseY - h * 0.66],
-    [cx - w * 0.5, baseY - h], [cx + w * 0.5, baseY - h],
-    [cx + w, baseY - h * 0.66], [cx + w, baseY],
-  ], o.dark ?? '#2b2f2a', EDGE, 0.45);
+    [cx - ux * hw, cy - uy * hw], [cx + ux * hw, cy + uy * hw],
+    [cx + ux * hw, cy + uy * hw - h], [cx - ux * hw, cy - uy * hw - h],
+  ], o.dark ?? '#3a3f38', EDGE, 0.4);
+  if (o.glow) {
+    const gw = hw * 0.82;
+    poly(ctx, [
+      [cx - ux * gw, cy - uy * gw - 0.4], [cx + ux * gw, cy + uy * gw - 0.4],
+      [cx + ux * gw, cy + uy * gw - h + 0.4], [cx - ux * gw, cy - uy * gw - h + 0.4],
+    ], o.glow);
+  }
 }
 
 /* ═══════════════════════ 1. 宗门大殿（2×2）═══════════════════════ */
@@ -250,39 +334,43 @@ export function paintSectHall(ctx: CanvasRenderingContext2D, opts: AngledUnitPai
     [-bw * 0.4, bd * 0.62 + bodyH], [-bw, bodyH],
   ], '#d6d0be');
 
-  // 五开间的柱列：正面（沿左立面那条边）五根，柱头到墙顶
-  for (let i = 0; i <= 5; i++) {
-    const t = i / 5;
-    const x = -bw + bw * 2 * t * 0.5;
-    const yTop = bd * (1 - t) * 0.5 + bodyH;
-    const yBot = bd * (1 - t) * 0.5 + wallBase;
-    if (i === 0 || i === 5) continue;   // 两端靠墙，不用柱
-    seg(ctx, x, yBot, x, yTop, i <= 2 ? m.woodMid : m.woodDark, 0.85);
-  }
-  // 正面右半边的柱（背光面）
+  /*
+   * 五开间的柱列：**沿左立面的方向排**（顺着菱形那条斜边）。
+   *
+   * ⚠️ 第一版用 `x = -bw + bw * t` 线性插值算柱子的 x，y 却只按 `bd*(1-t)*0.5`
+   * 走——两个方向的比例对不上，柱子的脚**不在墙面线上**，
+   * 于是整排柱子看起来是"浮在墙前面的一排竖线"。
+   * 现在统一用 `faceAt()`：给定面的起点和方向，t=0 在西角、t=1 在南角。
+   */
+  const fL = leftFace(bw, bd, wallBase);
+  const fR = rightFace(bw, bd, wallBase);
+  const facePoint = (f: Face, t: number): [number, number] =>
+    [f.x0 + f.dx * t, f.y0 + f.dy * t];
   for (let i = 1; i < 5; i++) {
     const t = i / 5;
-    const x = bw * t;
-    const yTop = bd * (1 - t) * 0.5 + bodyH;
-    const yBot = bd * (1 - t) * 0.5 + wallBase;
-    seg(ctx, x, yBot, x, yTop, m.woodDark, 0.8);
+    const [px, py] = facePoint(fL, t);
+    seg(ctx, px, py, px, py + (bodyH - wallBase), i <= 2 ? m.woodMid : m.woodDark, 0.85);
   }
-  // 额枋（柱头之间那道横梁，一左一右）
-  seg(ctx, -bw, bodyH + bd * 0.5, 0, bodyH + bd, m.woodMid, 1.5);
-  seg(ctx, 0, bodyH + bd, bw, bodyH + bd * 0.5, m.woodDark, 1.5);
+  for (let i = 1; i < 5; i++) {
+    const t = i / 5;
+    const [px, py] = facePoint(fR, t);
+    seg(ctx, px, py, px, py + (bodyH - wallBase), m.woodDark, 0.8);
+  }
+  // 额枋（柱头之间那道横梁，沿两面各一条）
+  seg(ctx, -bw, bodyH, 0, bodyH + bd, m.woodMid, 1.5);
+  seg(ctx, 0, bodyH + bd, bw, bodyH, m.woodDark, 1.5);
 
-  // 正门（开在左立面中间偏右——镜头能看到的位置）
-  door(ctx, { cx: -bw * 0.42, baseY: bd * 0.72 + wallBase, w: 4.6, h: 11.0 });
-  // 门两侧的窗（各一格暗窗）
-  for (const [wx, wy] of [[-bw * 0.85, bd * 0.9], [-bw * 0.06, bd * 0.52]] as const) {
-    poly(ctx, [
-      [wx - 2.4, wy + wallBase], [wx + 2.4, wy + wallBase],
-      [wx + 2.4, wy + wallBase - 5.0], [wx - 2.4, wy + wallBase - 5.0],
-    ], '#3a3f38', EDGE, 0.4);
-    seg(ctx, wx, wy + wallBase, wx, wy + wallBase - 5.0, m.woodMid, 0.35);
-  }
-  // 右立面一扇侧门（暗一点）
-  door(ctx, { cx: bw * 0.5, baseY: bd * 0.3 + wallBase, w: 3.2, h: 8.0, dark: '#1f231f' });
+  /*
+   * 正门：开在**左立面**（受光那面）的中间开间上。
+   * 用 `openingOnFace` 而不是直接画矩形，这样门框会跟着墙的斜率倾斜。
+   */
+  openingOnFace(ctx, { face: fL, t: 0.5, w: 7.4, h: 12.0, arch: 8.6 });
+  // 门两侧的窗（各占一个开间）
+  windowOnFace(ctx, { face: fL, t: 0.26, w: 5.6, h: 6.0, y: 9.0 });
+  windowOnFace(ctx, { face: fL, t: 0.74, w: 5.6, h: 6.0, y: 9.0 });
+  // 右立面：两扇窗（背光那面，不开门）
+  windowOnFace(ctx, { face: fR, t: 0.3, w: 5.4, h: 5.4, y: 9.0, dark: '#22261f' });
+  windowOnFace(ctx, { face: fR, t: 0.7, w: 5.4, h: 5.4, y: 9.0, dark: '#22261f' });
 
   /* ③ 下檐（重檐的第一层）：比殿身宽一圈 */
   /*
@@ -382,15 +470,19 @@ export function paintScripturePavilion(ctx: CanvasRenderingContext2D, opts: Angl
     hw: w1, hd: d1, h: h1Top, y0: -1.6,
     lit: '#ccc6b5', mid: '#b5af9e', shade: '#a29b8a',
   });
-  // 正门
-  door(ctx, { cx: -3.0, baseY: d1 * 0.55 - 1.6, w: 2.6, h: 6.2 });
-  // 两侧小窗（一左一右）
-  for (const wx of [-7.4, 1.6]) {
-    poly(ctx, [
-      [wx - 1.4, d1 * 0.72 - 1.6], [wx + 1.4, d1 * 0.72 - 1.6],
-      [wx + 1.4, d1 * 0.72 - 1.6 - 2.8], [wx - 1.4, d1 * 0.72 - 1.6 - 2.8],
-    ], '#3a3f38', EDGE, 0.35);
-  }
+  /*
+   * 门窗全部**贴在立面上**（沿墙的斜率），不是正对屏幕的方块。
+   * 见 `openingOnFace` 的注释。
+   */
+  const f1L = leftFace(w1, d1, -1.6);
+  const f1R = rightFace(w1, d1, -1.6);
+  // 正门（左立面中间）
+  openingOnFace(ctx, { face: f1L, t: 0.5, w: 3.4, h: 7.2, arch: 5.0 });
+  // 两侧小窗（各占偏两端的位置）
+  windowOnFace(ctx, { face: f1L, t: 0.2, w: 2.4, h: 3.0, y: 5.2 });
+  windowOnFace(ctx, { face: f1L, t: 0.8, w: 2.4, h: 3.0, y: 5.2 });
+  // 右立面一扇小窗（背光）
+  windowOnFace(ctx, { face: f1R, t: 0.5, w: 2.6, h: 3.0, y: 5.2, dark: '#2b2f28' });
 
   /* ③ 腰檐：一圈薄檐（藏经阁的辨识点之一） */
   hipRoof(ctx, m, { hw: w1 + 2.6, hd: d1 + 2.2, eaveY: h1Top + 0.6, peakY: h1Top - 2.4, ridge: 5.5 });
@@ -406,18 +498,23 @@ export function paintScripturePavilion(ctx: CanvasRenderingContext2D, opts: Angl
     hw: w2, hd: d2, h: h2Top - (h1Top - 2.4), y0: h1Top - 2.4,
     lit: '#c6c0af', mid: '#afa998', shade: '#9c9584',
   });
-  // 二楼的大窗（**藏书阁的灯**：窗里透一点青白的光）
-  const winY = h1Top - 2.4 - 2.0;
-  poly(ctx, [
-    [-6.0, winY], [-1.6, winY], [-1.6, winY - 4.6], [-6.0, winY - 4.6],
-  ], '#3b423c', EDGE, 0.4);
-  poly(ctx, [
-    [-5.6, winY - 0.4], [-2.0, winY - 0.4], [-2.0, winY - 4.2], [-5.6, winY - 4.2],
-  ], 'rgba(190, 220, 210, 0.5)');
-  // 窗棂（一横两竖）
-  seg(ctx, -6.0, winY - 2.3, -1.6, winY - 2.3, m.woodMid, 0.4);
-  seg(ctx, -4.5, winY, -4.5, winY - 4.6, m.woodMid, 0.4);
-  seg(ctx, -3.1, winY, -3.1, winY - 4.6, m.woodMid, 0.4);
+  /*
+   * 二楼的大窗：**藏书阁的灯**。窗也贴在立面上，
+   * 否则二楼会出现一扇"正对观众的窗"，和斜着的墙对不上。
+   */
+  const f2L = leftFace(w2, d2, h1Top - 2.4);
+  const h2TopY = h1Top - 2.4;
+  windowOnFace(ctx, {
+    face: f2L, t: 0.5, w: 5.4, h: 5.0, y: 4.0,
+    dark: '#3b423c', glow: 'rgba(190, 220, 210, 0.5)',
+  });
+  // 窗棂：一根横的（沿窗面走）+ 一根竖的
+  const fw = 5.4 / 2, fdir = Math.hypot(f2L.dx, f2L.dy);
+  const fux = f2L.dx / fdir, fuy = f2L.dy / fdir;
+  const wcx = f2L.x0 + f2L.dx * 0.5, wcy = f2L.y0 + f2L.dy * 0.5 - 4.0;
+  seg(ctx, wcx - fux * fw, wcy - fuy * fw - 2.5, wcx + fux * fw, wcy + fuy * fw - 2.5, m.woodMid, 0.4);
+  seg(ctx, wcx, wcy, wcx, wcy - 5.0, m.woodMid, 0.4);
+  void h2TopY;
 
   /* ⑤ 顶：四坡顶 + 顶上一只小小的经筒 */
   hipRoof(ctx, m, { hw: w2 + 3.4, hd: d2 + 3.2, eaveY: h2Top + 0.6, peakY: h2Top - 9.0, ridge: 4.4 });
@@ -452,36 +549,55 @@ export function paintSilentPavilion(ctx: CanvasRenderingContext2D, opts: AngledU
   /* ① 台基（矮，亭子用不着高台） */
   platform(ctx, m, { halfW: CELL_HALF_W, halfD: CELL_HALF_D, rise: 1.2 });
 
-  /* ② 四根柱子（四角），中间空着 */
+  /*
+   * ② 四根柱子：**立在菱形的四个角上**（西、南、东、北尖各一根）。
+   *
+   * ⚠️ 第一版把柱子写成 `[-pw,-1.2] / [0,pd-1.2] / [0,-pd-1.2] / [pw,-1.2]`，
+   * 中间两根 x 都是 0——前后柱叠在一条竖线上，看着只有三根柱；
+   * 而且蒲团（半径 3.4）画在 `y=-1.2`，直接压到南角柱子的位置、
+   * 甚至伸到台基外面去了（用户：「蒲团遮挡关系错了，跑到外面去了」）。
+   *
+   * 现在：四根柱严格取菱形的四个尖，蒲团缩小并**挪到柱网中心**
+   * （菱形中心在原点，柱子围出的中心也在原点）。
+   */
   const pw = 8.6, pd = 5.6;     // 柱网的半宽/半深
-  const topY = -13.0;           // 柱顶
-  const corners: Array<[number, number]> = [
-    [-pw, -1.2], [0, pd - 1.2], [0, -pd - 1.2], [pw, -1.2],
-  ];
-  // 后两根先画（远）
-  seg(ctx, corners[2]![0], corners[2]![1], corners[2]![0], topY, m.woodDark, 1.5);
-  seg(ctx, corners[1]![0], corners[1]![1], corners[1]![0], topY, m.woodDark, 1.5);
-  // 蒲团（**这个亭子的中心**：一个圆垫 + 边上一点光）——画在柱子后面
-  const zx = -1.0, zy = -1.2;
+  const topY = -15.5;           // 柱顶（加高：柱子要露出来才像亭子）
+  const baseY = -1.2;           // 柱脚高度（台面上）
+  const west: [number, number] = [-pw, baseY];
+  const south: [number, number] = [0, pd + baseY];
+  const east: [number, number] = [pw, baseY];
+  const north: [number, number] = [0, -pd + baseY];
+
+  // 后两根先画（远，北角和东角）
+  seg(ctx, north[0], north[1], north[0], topY, m.woodDark, 1.5);
+  seg(ctx, east[0], east[1], east[0], topY, m.woodDark, 1.6);
+
+  /*
+   * 蒲团：**只有在亭子中央**才不会被柱子挡住。
+   * 半径收到 2.6/1.3，中心就在原点——离四根柱都够远，
+   * 既不会被柱子切开，也不会伸到台基外面。
+   */
+  const zx = 0, zy = -0.6;
   ctx.beginPath();
-  ctx.ellipse(zx, zy, 3.4, 1.7, 0, 0, Math.PI * 2);
+  ctx.ellipse(zx, zy, 2.7, 1.35, 0, 0, Math.PI * 2);
   ctx.fillStyle = '#9a8a70';
   ctx.fill();
   ctx.strokeStyle = EDGE;
   ctx.lineWidth = 0.4;
   ctx.stroke();
   ctx.beginPath();
-  ctx.ellipse(zx, zy - 0.5, 2.6, 1.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(zx, zy - 0.4, 2.0, 0.95, 0, 0, Math.PI * 2);
   ctx.fillStyle = '#b5a488';
   ctx.fill();
   // 蒲团上一缕极淡的青气（"静心"的意思，不用画人）
-  seg(ctx, zx, zy - 1.4, zx, zy - 4.0, 'rgba(182, 227, 210, 0.45)', 0.8);
-  // 前两根柱（近，受光）
-  seg(ctx, corners[0]![0], corners[0]![1], corners[0]![0], topY, m.woodLit, 1.8);
-  seg(ctx, corners[3]![0], corners[3]![1], corners[3]![0], topY, m.woodMid, 1.8);
+  seg(ctx, zx, zy - 1.0, zx, zy - 3.2, 'rgba(182, 227, 210, 0.45)', 0.7);
+
+  // 前两根柱（近，受光）：西角和南角
+  seg(ctx, west[0], west[1], west[0], topY, m.woodLit, 1.8);
+  seg(ctx, south[0], south[1], south[0], topY, m.woodMid, 1.8);
   // 柱础（四个小石墩）
-  for (const [cx, cy] of corners) {
-    poly(ctx, [[cx - 1.3, cy], [cx, cy - 0.7], [cx + 1.3, cy], [cx, cy + 0.7]], m.stoneMid, EDGE, 0.35);
+  for (const [cx, cy] of [west, south, east, north]) {
+    poly(ctx, [[cx - 1.2, cy], [cx, cy - 0.6], [cx + 1.2, cy], [cx, cy + 0.6]], m.stoneMid, EDGE, 0.35);
   }
 
   /* ③ 额枋（柱头之间的横梁，四面都画，构成一个"口"） */
@@ -496,7 +612,12 @@ export function paintSilentPavilion(ctx: CanvasRenderingContext2D, opts: AngledU
    * 而且 `hd` 不能太小——四坡顶的高度感一半靠深度撑，
    * 深度给窄了就成了"压扁的帽子"（第一版就是这样）。
    */
-  hipRoof(ctx, m, { hw: pw + 3.8, hd: pd + 3.8, eaveY: topY + 0.6, peakY: topY - 9.0, ridge: 2.6 });
+  /*
+   * 檐口不能出得太远：原来 `hw + 3.8 / hd + 3.8`，顶把四根柱子全罩住了，
+   * 远看是"一个盖子扣在台子上"，读不出"四柱撑顶"。
+   * 现在收到 +2.2，柱子露在檐下，亭子才立得住。
+   */
+  hipRoof(ctx, m, { hw: pw + 2.2, hd: pd + 2.2, eaveY: topY + 0.6, peakY: topY - 8.6, ridge: 2.6 });
   // 顶上一个很小的宝顶
   poly(ctx, [[-0.7, topY - 6.2], [0, topY - 7.4], [0.7, topY - 6.2], [0, topY - 5.4]],
     m.jadeMid, EDGE, 0.3);

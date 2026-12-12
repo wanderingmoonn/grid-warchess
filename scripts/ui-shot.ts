@@ -1334,7 +1334,7 @@ if (ARGS.includes('angled')) {
          * 建筑比人大，框要往上多留（塔尖在格心上方 28），两边也要宽
          * （地台左右各 8）。
          */
-        const cells = [[2,8],[4,8],[6,8],[8,8]];
+        const cells = [[2,8],[4,8],[6,8]];
         // 注意：8,9 在画面右边缘，会被裁掉，所以框要往右多留
         const pts = cells.map(([x,y]) => window.__boardPoint?.of?.(x,y)).filter(Boolean);
         if (pts.length < 4) return null;
@@ -1383,7 +1383,7 @@ if (ARGS.includes('angled')) {
        */
       if (ARGS.includes('sect')) {
         const sb = await evaluate(`(() => {
-          var a = window.__boardPoint.of(5, 2), b = window.__boardPoint.of(8, 6);
+          var a = window.__boardPoint.of(7, 2), b = window.__boardPoint.of(9, 3);
           if (!a || !b) return null;
           var pad = 60;
           return { x: a.clientX - pad, y: a.clientY - pad - 90,
