@@ -153,40 +153,57 @@ function paintCultivator(
    */
   if (!silhouette && look.outline) {
     /*
-     * ── 合体境描边：**八个方向各画一次**（2026-12-12 第三版）──────────
+     * ── 合体境：「金边 + 外发光」（2026-12-12 第四版）─────────────────
      *
-     * 上一版是「整体放大 10% 叠一层」，问题是**放大只能往外长、不能包住四周**：
-     * 人往上长，所以上半身露出一圈金，脚底那块纹丝不动
-     * （用户原话：「下半身没描边，上半身露出半个剪影，并没有做到全身都描边」）。
+     * 用户第一轮：「下半身没描边，上半身露出半个剪影」
+     *   → 从"整体放大"改成**八个方向各画一次**，人形四周就都有边了。
      *
-     * 真正的描边 = 同一形状朝**所有方向**各偏一点，再把正常的人盖上去。
+     * 用户第二轮：「描边再粗一些，增加一些光效」
+     *   → 描边宽度 0.55 提到 0.85；再在外面多铺两圈**更淡、更远**的金，
+     *     三圈由内到外依次变淡变大 = 外发光（glow）。
+     *     这不是模糊滤镜（canvas 的 shadowBlur 在这个绘制量下会很卡），
+     *     而是同一形状画三遍、一圈比一圈大、一圈比一圈淡——
+     *     远看就是一团金色的光把整个人包住。
      *
      * 为什么不做真的 ctx.stroke()：人形是四十多个不同颜色、不同透明度的
      * 小块拼的，逐块 stroke 要改几十处调用，而且描出来的线宽不统一
-     * （每块自己乘着自己的变换）。八向描边只多一个循环，效果等价。
+     * （每块自己乘着自己的变换）。多画几遍只多几个循环，效果等价且稳。
      *
      * ⚠️ 变换顺序照抄元神那层（用矩阵验证过）：
      *    scale(1/k) → translate(-x,-y) → [偏移] → 递归
+     * 顺序写反会让位置翻倍，表现是"随地图旋转到处飘"。
      */
-    const w = 0.55;                    // 描边宽度（格子单位）
-    const dirs: Array<[number, number]> = [
-      [-w, 0], [w, 0], [0, -w], [0, w],
-      [-w * 0.7, -w * 0.7], [w * 0.7, -w * 0.7],
-      [-w * 0.7, w * 0.7], [w * 0.7, w * 0.7],
+    const dirs8: Array<[number, number]> = [
+      [-1, 0], [1, 0], [0, -1], [0, 1],
+      [-0.707, -0.707], [0.707, -0.707], [-0.707, 0.707], [0.707, 0.707],
     ];
+    /**
+     * 三层，由外到内：
+     *   [偏移半径, 透明度]  —— 最外那层最大最淡，是"光晕"；最内那层最实，是"金边"
+     */
+    const octaves: Array<[number, number]> = [
+      [1.9, 0.18],
+      [1.15, 0.38],
+      [0.85, 0.95],
+    ];
+
     ctx.save();
     ctx.scale(1 / opts.scale, 1 / opts.scale);
     ctx.translate(-opts.x, -opts.y);
-    ctx.globalAlpha = 0.92;
-    for (const [dx, dy] of dirs) {
-      ctx.save();
-      ctx.translate(dx, dy);
-      paintCultivator(ctx, opts, key, hand, undefined, bare, true);
-      ctx.restore();
+    for (const [radius, alpha] of octaves) {
+      ctx.globalAlpha = alpha;
+      for (const [ux, uy] of dirs8) {
+        ctx.save();
+        ctx.translate(ux * radius, uy * radius);
+        paintCultivator(ctx, opts, key, hand, undefined, bare, true);
+        ctx.restore();
+      }
+      // 每层中心也补一次：八个方向只铺"边缘"，中间是空的
+      if (radius === 0.85) {
+        ctx.globalAlpha = 0.55;   // 中心不压满，让本体的颜色还能透出来一点
+        paintCultivator(ctx, opts, key, hand, undefined, bare, true);
+      }
     }
-    // 中心再补一次：八个方向只铺了"边缘"，中心是空的，
-    // 不补的话人身上会透出后面的东西
-    paintCultivator(ctx, opts, key, hand, undefined, bare, true);
     ctx.restore();
   }
 

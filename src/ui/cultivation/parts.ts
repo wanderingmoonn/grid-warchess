@@ -179,9 +179,9 @@ const RANKS: readonly RankLook[] = [
   /* 6 返虚：身侧有符文 */
   { name: '返虚', hue: '#7f9fd8', qi: 2, crown: 'none', spirit: 1, runes: 1, rainbow: false, outline: false },
   /* 7 合体：剪影几乎重合，变成描边光效 */
-  { name: '合体', hue: '#e8c25a', qi: 2, crown: 'none', spirit: 0, runes: 1, rainbow: false, outline: true },
+  { name: '合体', hue: '#e8c25a', qi: 2, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: true },
   /* 8 大乘：全部在动，七彩光效 */
-  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'none', spirit: 0, runes: 1, rainbow: true, outline: false },
+  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'none', spirit: 0, runes: 0, rainbow: true, outline: false },
   /* 9 渡劫：和凡人一样（返璞归真） */
   { name: '渡劫', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false },
 ];
