@@ -133,21 +133,27 @@ function paintCultivator(
    */
   if (!silhouette && look.spirit > 0) {
     /*
-     * 偏移量和透明度都调过一轮（2026-12-12 用户：'金色人形剪影还是不明显，
-     * 看不到在哪'）。
+     * ⚠️ 递归前要**抵消掉外层的 translate/scale**（2026-12-12 查出来的真因）。
      *
-     * 原来的问题有两个，都在这两行里：
-     *   ① alpha 0.34 太淡，金色叠在草绿上只剩一层脏黄；
-     *   ② 只偏 3.4 格，而人本身有 7 格宽——**剪影有一半压在本人身上**，
-     *      两团颜色搅在一起，读不出"还有一个人"。
+     * 「清气看得见、人形剪影看不见」不是因为太淡——是**画错地方了**。
+     * 两者画在同一层，但：
+     *   · 清气用这层的坐标直接画，位置对；
+     *   · 剪影递归调 paintCultivator，而它一进来就自己做
+     *     translate(opts.x, opts.y) + scale(scale)，
+     *     叠加外层那次之后位置变成 (2x + off, 2y)，早飞出格子了。
      *
-     * 现在偏 6.2 格（几乎整个人挪开一格），alpha 提到 0.62。
-     * 5 级是"元神出窍"，本来就该明显地站在旁边；7 级才是几乎重合。
+     * 修法：递归之前把外层已经做过的 translate/scale 用反向变换抵掉，
+     * 让内层自己那一套成为唯一的变换。
      */
     const off = look.spirit === 1 ? -6.2 : -0.5;
+    const k = opts.scale;
     ctx.save();
-    ctx.globalAlpha = look.spirit === 1 ? 0.62 : 0.5;
+    // 撤销顺序和作用顺序相反（canvas 变换是右乘）：外层先 translate 再 scale，
+    // 这里就先 translate(-x,-y) 再 scale(1/k)，然后加偏移。
+    ctx.translate(-opts.x, -opts.y);
+    ctx.scale(1 / k, 1 / k);
     ctx.translate(off, 0);
+    ctx.globalAlpha = look.spirit === 1 ? 0.62 : 0.5;
     paintCultivator(ctx, opts, key, hand, undefined, bare, true);
     ctx.restore();
   }
