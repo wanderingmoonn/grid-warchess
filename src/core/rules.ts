@@ -177,6 +177,7 @@ import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
 import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
+import { makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { canSeeTileOn, inVisionRange, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
@@ -2326,14 +2327,23 @@ function freeSpotWithin(
   radius: number,
   opts: StandOptions = {},
 ): { x: number; y: number } | null {
+  return findNearbySpot(unit, radius, (x, y) => canStandAt(s, x, y, type, opts));
+}
+
+/** 由近到远，同一曼哈顿距离按行、列查找。候选顺序决定刷兵和挪位结果。 */
+function findNearbySpot(
+  origin: { x: number; y: number },
+  radius: number,
+  placeable: (x: number, y: number) => boolean,
+): { x: number; y: number } | null {
   for (let r = 1; r <= radius; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         // 只看这一圈的边，圈内更近的上一轮已经找过了
         if (Math.abs(dx) + Math.abs(dy) !== r) continue;
-        const x = unit.x + dx;
-        const y = unit.y + dy;
-        if (canStandAt(s, x, y, type, opts)) return { x, y };
+        const x = origin.x + dx;
+        const y = origin.y + dy;
+        if (placeable(x, y)) return { x, y };
       }
     }
   }
@@ -5504,6 +5514,7 @@ function spawnFromEvent(
   if (!inBoundsOn(s, EARTH, x, y)) return '坐标在棋盘外';
 
   const placeable = (px: number, py: number): boolean => {
+    if (!inBoundsOn(s, EARTH, px, py)) return false;
     const c = cityAt(s, px, py);
     if (c && c.owner !== owner) return false;
     return canStandAt(s, px, py, type);
@@ -5518,47 +5529,12 @@ function spawnFromEvent(
    *
    * 先试正上方一格圈，再试两格；都找不到才放弃（那说明这一片真的挤满了）。
    */
-  let tx = x;
-  let ty = y;
-  if (!placeable(x, y)) {
-    let found = false;
-    for (let r = 1; r <= 2 && !found; r += 1) {
-      const ring: Array<[number, number]> = [];
-      for (let dy = -r; dy <= r; dy += 1) {
-        for (let dx = -r; dx <= r; dx += 1) {
-          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
-          ring.push([x + dx, y + dy]);
-        }
-      }
-      // 先近后远：同半径内按曼哈顿距离排，尽量贴着作者写的那个点
-      ring.sort(
-        (a, b) =>
-          Math.abs(a[0] - x) + Math.abs(a[1] - y) - (Math.abs(b[0] - x) + Math.abs(b[1] - y)),
-      );
-      for (const [px, py] of ring) {
-        if (!inBoundsOn(s, EARTH, px, py)) continue;
-        if (!placeable(px, py)) continue;
-        tx = px;
-        ty = py;
-        found = true;
-        break;
-      }
-    }
-    if (!found) return '这一格站不住，附近两格也没有空位';
-  }
+  const spot = placeable(x, y) ? { x, y } : findNearbySpot({ x, y }, 2, placeable);
+  if (!spot) return '这一格站不住，附近两格也没有空位';
 
-  const spawned: Unit = {
-    id: `u${s.nextUnitSeq++}`,
-    type: def.id,
-    owner,
-    x: tx,
-    y: ty,
-    hp: def.maxHp,
-    kills: 0,
-    moved: false,
-    acted: false,
-    ...(ai?.profile ? { custom: { unitAiProfile: ai.profile, unitAiAutonomy: ai.autonomy } } : {}),
-  };
+  const spawned = makeDeployedUnit(s, owner, def, {
+    ...spot, aiProfile: ai?.profile, aiAutonomy: ai?.autonomy,
+  });
   applyChallengeUnitBuff(s, spawned);
   s.units.push(spawned);
   return null;

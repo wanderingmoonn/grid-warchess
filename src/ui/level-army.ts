@@ -15,22 +15,17 @@
  * 但会先被 lint 警告一句（那是故意的设计，不是错误）。
  */
 
-import { ERAS, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { ERAS, isPseudoUnit } from '../core/config.ts';
 import { terrainNameOf } from '../core/terrain-defs.ts';
 import { unitStatLine } from '../core/info.ts';
-import { loadCustomUnits } from '../core/customUnits.ts';
-import { standState } from '../core/level-lint.ts';
+import { knownUnits, standState } from '../core/level-lint.ts';
 import { terrainFromChar } from '../core/mapgen.ts';
-import type { DeployUnit } from '../core/level.ts';
-import type { LevelDef } from '../core/level.ts';
-import type { PlayerId, UnitTypeDef } from '../core/types.ts';
+import type { DeployUnit, LevelDef } from '../core/level.ts';
+import { PLAYER_ORDER, type PlayerId, type UnitTypeDef } from '../core/types.ts';
 import { cityLookup, gridFromRows, renderLevelGrid } from './level-grid.ts';
 import { toast } from './toast.ts';
 
-const SEATS: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
 const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
-/** 城的边长（和画布保持同一个假设：地图数据里没有城大小这个字段） */
-const CITY_SIZE = 2;
 
 export interface LevelArmyOptions {
   level: LevelDef;
@@ -48,18 +43,13 @@ interface Placed extends DeployUnit {
 export function openLevelArmy(opts: LevelArmyOptions): void {
   const level = opts.level;
   const seatCount = level.seats?.count ?? 2;
-  const seats = SEATS.slice(0, seatCount);
+  const seats = PLAYER_ORDER.slice(0, seatCount);
   const startEra = level.setup?.startEra ?? 1;
   const w = level.map.w;
   const h = level.map.h;
   const rows = level.map.rows;
 
-  /** 本局的兵种表：内置 + 玩家自定义 + 这一关自带。和 `createMatch` 的口径一致到"够用" */
-  const catalog: Record<string, UnitTypeDef> = {
-    ...UNIT_TYPES,
-    ...loadCustomUnits(),
-    ...(level.units ?? {}),
-  };
+  const catalog = knownUnits(level);
 
   /** 城位按"每家几座城"给，占格交给共用底座算（和画布同一份规则） */
   const cityPoints: Partial<Record<PlayerId, Array<{ x: number; y: number }>>> = {
@@ -68,7 +58,7 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
     ...(level.seats?.cities?.C ? { C: level.seats.cities.C } : {}),
     ...(level.seats?.cities?.D ? { D: level.seats.cities.D } : {}),
   };
-  const cityAt = cityLookup(cityPoints, CITY_SIZE);
+  const cityAt = cityLookup(cityPoints);
   const grid = gridFromRows(rows, w, h);
 
   /** 从关卡数据恢复出来的兵（含所有席位，摆的时候要看见对面） */

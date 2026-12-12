@@ -13,42 +13,10 @@
  */
 
 import { terrainFromChar } from '../core/mapgen.ts';
-import type { MapPoint } from '../core/fixed-maps.ts';
-import type { PlayerId, Terrain } from '../core/types.ts';
+import type { CityHit } from '../core/fixed-maps.ts';
+import type { Terrain } from '../core/types.ts';
 
-export interface CityHit {
-  seat: PlayerId;
-  origin: MapPoint;
-}
-
-/** 城的边长。地图数据里没有这个字段（它属于开局设置），编辑器统一按 2 算 */
-export const EDITOR_CITY_SIZE = 2;
-
-/**
- * 把"每家几座城"摊成"每一格属于谁"。
- *
- * 每次重画都算一遍是有意的：格子总数最多 40×40，而城的数量个位数，
- * 相比维护一份"增量更新"的索引，重算更不容易出错。
- */
-export function cityLookup(
-  cities: Partial<Record<PlayerId, MapPoint[]>>,
-  size = EDITOR_CITY_SIZE,
-): (x: number, y: number) => CityHit | null {
-  const cells: Array<CityHit & { x: number; y: number }> = [];
-  for (const [seat, list] of Object.entries(cities)) {
-    for (const c of list ?? []) {
-      for (let dy = 0; dy < size; dy += 1) {
-        for (let dx = 0; dx < size; dx += 1) {
-          cells.push({ seat: seat as PlayerId, origin: c, x: c.x + dx, y: c.y + dy });
-        }
-      }
-    }
-  }
-  return (x, y) => {
-    const hit = cells.find((c) => c.x === x && c.y === y);
-    return hit ? { seat: hit.seat, origin: hit.origin } : null;
-  };
-}
+export { cityLookup, DEFAULT_CITY_SIZE as EDITOR_CITY_SIZE, type CityHit } from '../core/fixed-maps.ts';
 
 /** 造一张 w×h 的字符网格，越界/缺字符一律当平原 */
 export function gridFromRows(rows: string[], w: number, h: number): string[][] {

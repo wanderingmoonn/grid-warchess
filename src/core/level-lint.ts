@@ -16,7 +16,7 @@ import { EXPANSIONS } from './expansions.ts';
 import { loadCustomUnits } from './customUnits.ts';
 import { terrainFromChar } from './mapgen.ts';
 import { LEVEL_TERRAINS, flattenDo, type DeployUnit, type LevelDef, type LevelDo, type LevelWhen } from './level.ts';
-import type { PlayerId, Terrain, UnitTypeDef } from './types.ts';
+import { PLAYER_ORDER, type PlayerId, type Terrain, type UnitTypeDef } from './types.ts';
 
 export interface LevelIssue {
   severity: 'error' | 'warn';
@@ -29,7 +29,7 @@ export interface LevelIssue {
 const CITY_CELL_SIZE = 2;
 
 /** 本局可能存在的兵种：内置 + 玩家自定义 + 这一关自带的。扩展兵种算不出来，见下 */
-function knownUnits(level: LevelDef): Record<string, UnitTypeDef> {
+export function knownUnits(level: LevelDef): Record<string, UnitTypeDef> {
   return { ...UNIT_TYPES, ...loadCustomUnits(), ...(level.units ?? {}) };
 }
 
@@ -163,7 +163,7 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
   const known = knownUnits(level);
   const cities = cityCells(level);
   const seats = level.seats?.count ?? 2;
-  const seatList: PlayerId[] = (['A', 'B', 'C', 'D', 'E', 'F'] as PlayerId[]).slice(0, seats);
+  const seatList = PLAYER_ORDER.slice(0, seats);
 
   /* ---- 开局部署 ---- */
   for (const [key, units] of Object.entries(level.deploy ?? {})) {
