@@ -303,6 +303,76 @@ async function evaluate(expression: string) {
 }
 
 /**
+ * `fitcheck` 用：把格子的**真实边界**画成红色菱形，叠在画布上。
+ *
+ * 坐标口径见调用处的说明：`of()` 给的是格心，角点要从 `x - 0.5` 起算。
+ * 用普通字符串而不是模板字符串——里面 [] 和 ${} 太多，之前拼错过一次。
+ */
+const FIT_DRAW = `(() => {
+  var cells = [[2,8],[4,8],[6,8],[8,8]];
+  var cv = document.querySelector('.angled-board');
+  var pt = window.__boardPoint;
+  if (!cv || !pt) return 'no canvas/point';
+  var r = cv.getBoundingClientRect();
+  var old = document.querySelector('.fit-overlay');
+  if (old) old.remove();
+  var box = document.createElement('div');
+  box.className = 'fit-overlay';
+  box.style.cssText = 'position:fixed;left:' + r.left + 'px;top:' + r.top +
+    'px;width:' + r.width + 'px;height:' + r.height + 'px;pointer-events:none;z-index:9999';
+  var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', String(r.width));
+  svg.setAttribute('height', String(r.height));
+  svg.style.cssText = 'position:absolute;left:0;top:0';
+  var drawn = 0;
+  for (var i = 0; i < cells.length; i++) {
+    var x = cells[i][0], y = cells[i][1];
+    var cs = [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]];
+    var pts = [];
+    for (var j = 0; j < cs.length; j++) {
+      var q = pt.of(cs[j][0], cs[j][1]);
+      if (q) pts.push(q);
+    }
+    if (pts.length < 4) continue;
+    var d = 'M';
+    for (var k = 0; k < pts.length; k++) {
+      d += (k ? 'L' : '') + (pts[k].clientX - r.left) + ' ' + (pts[k].clientY - r.top);
+    }
+    var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d + 'Z');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'rgba(255,0,80,0.95)');
+    path.setAttribute('stroke-width', '1.2');
+    svg.appendChild(path);
+    drawn++;
+  }
+  box.appendChild(svg);
+  document.body.appendChild(box);
+  return 'drawn ' + drawn;
+})()`;
+
+/** `fitcheck` 用：把那四座建筑连成一块的裁剪框 */
+const FIT_BOX = `(() => {
+  var cells = [[2,8],[4,8],[6,8],[8,8]];
+  var pts = [];
+  for (var i = 0; i < cells.length; i++) {
+    var q = window.__boardPoint && window.__boardPoint.of(cells[i][0], cells[i][1]);
+    if (q) pts.push(q);
+  }
+  if (pts.length < 4) return null;
+  var xs = [], ys = [];
+  for (var j = 0; j < pts.length; j++) { xs.push(pts[j].clientX); ys.push(pts[j].clientY); }
+  var pad = 72;
+  return {
+    x: Math.min.apply(null, xs) - pad,
+    y: Math.min.apply(null, ys) - pad - 62,
+    width: Math.max.apply(null, xs) - Math.min.apply(null, xs) + pad * 2,
+    height: pad * 2 + 104,
+  };
+})()`;
+
+
+/**
  * 按**文字**点按钮。
  *
  * 比选择器稳：这个项目的按钮大多没有稳定的 data-act（标题页、设置页都是
@@ -1252,6 +1322,32 @@ if (ARGS.includes('angled')) {
 
       if (box) await shot('30-buildings-closeup', { ...box, scale: 9 });
       else console.log('[buildings] 拿不到坐标，特写跳过');
+    }
+    /*
+     * `fitcheck`：**底座和格子对不对得上**（配 `buildings` 一起用）。
+     *
+     * ⚠️ 这里踩过一个坑：`__boardPoint.of(x, y)` 返回的是**格心**，
+     * 不是格子左上角（见 `angled-board.ts` 的 marker：`project(x + span/2, y + span/2)`）。
+     * 直接拿 `of(2,8) / of(3,8) …` 连成菱形，得到的是"把四个格心连起来"，
+     * 比真格子大一圈、还错开半格——用它检查"建筑有没有对齐格子"会得出完全错的结论。
+     *
+     * 正确：格的四个角 = `of(x - 0.5, y - 0.5)` 起绕一圈。
+     */
+    if (ARGS.includes('fitcheck')) {
+      /*
+       * `rot=N`：先按 N 次"左转"，再看底座还对不对得上。
+       * 用户报的是「不论旋转到哪个角度都不对」，所以必须能换角度验证。
+       */
+      const rot = Number(ARGS.find((a: string) => a.startsWith('rot='))?.split('=')[1] ?? 0);
+      for (let i = 0; i < rot; i++) {
+        await click('[data-act="board-angle-left"]');
+        await sleep(320);
+      }
+      if (rot) console.log('[fitcheck] 已左转', rot, '次');
+      const res = await evaluate(FIT_DRAW);
+      console.log('[fitcheck] 格子真实边界:', res);
+      const fb = await evaluate(FIT_BOX);
+      if (fb) await shot(`30-fitcheck${rot ? '-rot' + rot : ''}`, { ...(fb as { x: number; y: number; width: number; height: number }), scale: 6 });
     }
     if (ARGS.includes('workers')) {
       const box = await evaluate(`(() => {

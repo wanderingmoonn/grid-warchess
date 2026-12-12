@@ -15,8 +15,26 @@
  *    投影是一个朝东南躺的菱形（`[[-6, 0.6], [6.4, -2], [14.4, 2.2], [2.4, 5.4]]`），
  *    不是圆形——这个棋盘的光从西北打过来。
  *
- * 2. **地台永远是菱形**，中心在局部原点 (0,0)，四个尖大概在
- *    (±8, 0) / (0, ±3.4)。所有建筑都这么起手，一块地里才不会有的正有的斜。
+ * 2. **地台必须是"这一格的菱形"**，不是随便一个菱形。
+ *    ⚠️ 这条 2026-12-12 返工过一次：一开始按 (±8, ±3.4) 画，用户反馈
+ *    「灵田和散灵台这种底座是方形的，要在某一个视角下能和地图格子吻合，
+ *    现在不论我旋转到哪个角度都不对」。
+ *
+ *    根本原因是**尺寸和比例双错**。实测（`computePerspectiveMetrics` +
+ *    `projectRaw`，默认 yaw=π/4、tilt≈0.595、BASE_SCALE=26.87）：
+ *
+ *      一格菱形在屏幕上 = 半宽 18.74 × 半高 12.26（比例 1.53）
+ *      我原来画的是     = 半宽  8    × 半高  3.4 （比例 2.35）
+ *
+ *    → 尺寸小了 2.3 倍，比例还压得更扁。所以底座永远缩在格子中间一小块，
+ *      一转视角更是完全对不上。
+ *
+ *    现在的口径：**`CELL_HALF_W = 18.7` / `CELL_HALF_D = 12.2`**，
+ *    底座按这个铺满一格（内缩 1~2 个单位，免得压到隔壁格）。
+ *
+ *    这个数**只对默认视角精确**。yaw 转到别处时，格子的菱形形状会变
+ *    （真 3D 透视，不是贴图），任何固定比例的底座都会渐渐对不上——
+ *    太空扩展包也是这么做的，它在默认视角下吻合，这是这个渲染器的固有限制。
  *
  * 3. **左半受光、右半背光**。每块可见面都拆成 lit / shade 两块，
  *    分界线是一条**斜线**（不是竖线）——竖着分看着像贴图对半切。
@@ -36,6 +54,19 @@ import { poly, seg, shade } from './parts.ts';
 
 /** 描边色：和所有兵种一致 */
 const EDGE = 'rgba(38, 32, 24, 0.72)';
+
+/**
+ * **一格的菱形**（局部坐标，原点在格心）。
+ *
+ * 数值来自实测，不是拍的：
+ *   `BASE_SCALE = hypot(19,19) = 26.87`，默认 yaw=π/4 时格子的边向量投影成
+ *   `(±18.74, ±...)`，再乘 tilt(≈0.595) 得到纵向 12.26。
+ *   见文件头第 2 条。
+ *
+ * 用法：建筑的地台、水面、屋顶**全都对着这两个数铺**，这样它才真的躺在格子里。
+ */
+export const CELL_HALF_W = 18.7;
+export const CELL_HALF_D = 12.2;
 
 /**
  * 修真建筑的材质。
@@ -99,8 +130,18 @@ function drawGroundShadow(ctx: CanvasRenderingContext2D, w = 8.6, d = 3.6): void
  *
  * @param rise 台基高度（抬起来多少）。0 = 直接贴地。
  */
-function drawPlatform(ctx: CanvasRenderingContext2D, m: SpiritMat, rise: number, halfW = 8): void {
-  const halfD = 3.4;
+function drawPlatform(
+  ctx: CanvasRenderingContext2D,
+  m: SpiritMat,
+  rise: number,
+  inset = 1.2,
+): void {
+  /*
+   * 默认铺满一格（内缩 1.2，避免描边压到隔壁格上）。
+   * `inset` 越大台基越小——宗门大殿那种 2×2 的大件要另算，见它自己的注释。
+   */
+  const halfW = CELL_HALF_W - inset;
+  const halfD = CELL_HALF_D - inset * 0.65;
   // 台基的立面（两条边：前左和前右）
   if (rise > 0) {
     // 前左立面（受光）
@@ -194,10 +235,14 @@ export function paintSpiritField(ctx: CanvasRenderingContext2D, opts: AngledUnit
    *
    * 一句话：让人看出"这是一圈土坝围起来的水田"，而不是"地上画了块绿格子"。
    */
-  const halfW = 11, halfD = 4.6;
-  const wallH = 4.6;       // 田埂高
-  const wallT = 1.6;       // 田埂宽（这个宽度决定"厚不厚"）
-  const waterDip = 3.2;    // 水面比埂顶低多少
+  /*
+   * 田埂**就是这一格的边**：直接对着 `CELL_HALF_W / D` 铺，内缩 1 让描边不越界。
+   * 之前这里写死 11 / 4.6，比格子小一半，所以怎么转都对不上（见文件头第 2 条）。
+   */
+  const halfW = CELL_HALF_W - 1.0, halfD = CELL_HALF_D - 0.8;
+  const wallH = 3.4;       // 田埂高
+  const wallT = 2.4;       // 田埂宽（这个宽度决定"厚不厚"）
+  const waterDip = 2.6;    // 水面比埂顶低多少
 
   /* ① 土坝的**外侧面**：前左、前右两条边，各带厚度 */
   // 前左立面（受光）
@@ -312,10 +357,13 @@ export function paintSpiritMine(ctx: CanvasRenderingContext2D, opts: AngledUnitP
    * 但它们的主体撑得很开、又高；灵矿矮，要靠台基和土石堆把地面占住，
    * 否则摆在一起像"一个小土包"（2026-12-12 实机对比出来的）。
    */
-  const halfW = 10.5;
+  /*
+   * 台基铺满一格（`drawPlatform` 默认口径，不用再传半宽）。
+   * 之前写死 10.5，比真正的格子（半宽 18.7）小一圈，看着像块地砖。
+   */
 
   // ① 地台
-  drawPlatform(ctx, m, 1.0, halfW);
+  drawPlatform(ctx, m, 1.0);
 
   // ② 洞口后面那一坨土石（矿是"往山里挖"，背后要有厚土）
   /*
@@ -412,10 +460,8 @@ export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnit
    * 塔身只有 ±4.5 宽，靠**两层台基**把地面占住——
    * "坛"这个字本来就是"一圈台子中间立个东西"。
    */
-  const halfW = 10.5;
-
   // ① 白石台基（两层，像台阶——"坛"的味道）
-  drawPlatform(ctx, m, 1.1, halfW);
+  drawPlatform(ctx, m, 1.1);
   poly(ctx, [
     [-5.6, -0.9], [0, -0.9 + 2.3], [5.6, -0.9], [0, -0.9 - 2.3],
   ], m.stoneLit, m.edge, 0.55);
