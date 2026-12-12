@@ -42,6 +42,14 @@ export interface AngledUnitPaintOpts {
   airborne: boolean;
   /** 透视缩放系数（近大远小） */
   scale: number;
+  /**
+   * 动画时钟（秒）。**不给就是 0**——静态渲染、截图、测试都不需要它。
+   *
+   * 由渲染层每帧传进来，和水面动画同一个时钟（见 angled-board 的
+   * `composeCanvasFrame(seconds)`）。目前只有修士 8 级大乘在用（七彩流光），
+   * 核心不认识它的含义，只负责透传——和 `unit` 那个字段是同一个原则。
+   */
+  time?: number;
   /** 正俯视的格子边长，给出时将兵模和血条一起居中到格内。 */
   fitToCell?: number;
   /** 局部锚点（格心脚底坐标，已由调用方完成透视投影） */
@@ -182,6 +190,36 @@ export function registerAngledUnitArt(typeId: string, painter: AngledUnitPainter
 
 export function hasAngledUnitArt(typeId: string): boolean {
   return SUPPORTED_UNIT_ART.has(typeId) || Object.hasOwn(BUILTIN_UNIT_SPECS, typeId) || customPainters.has(typeId);
+}
+
+/**
+ * 会自己动的兵种。**由扩展自己声明**，棋盘不认识"谁在动"。
+ *
+ * 用一个独立的集合而不是给 painter 加返回值：画笔的返回值已经是命中框
+ * （`AngledUnitPainter` 返回 Point[]），再塞一个布尔进去会让所有现有画笔都要改。
+ * 集合只多一次 `add`，注册时顺手写一行就行。
+ *
+ * 谁需要它：`angled-board` 的 `hasAnimatedUnits()` —— 场上有会动的兵时，
+ * 棋盘不能画完一帧就停，得继续请求下一帧（否则彩虹只闪一下）。
+ */
+const ANIMATED_ART = new Set<string>();
+
+/** 注册一个**会动**的兵种画笔（和 registerAngledUnitArt 的区别只有这一个标记）。 */
+export function registerAnimatedUnitArt(typeId: string, painter: AngledUnitPainter): void {
+  customPainters.set(typeId, painter);
+  ANIMATED_ART.add(typeId);
+}
+
+/**
+ * 这个兵种的美术会不会动（需要每帧重画）。
+ *
+ * 注意：**会动的画笔也可能此刻是静止的**（修士只有 8 级才流动，
+ * 0~7 级完全静止）。所以这个判断是"保守的一侧"——它回答的是
+ * "值不值得每帧画"，不是"这一帧真的变了没有"。
+ * 宁可多画几帧，也不要在该动的时候停住。
+ */
+export function hasAnimatedArt(typeId: string): boolean {
+  return ANIMATED_ART.has(typeId);
 }
 
 /*

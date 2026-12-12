@@ -413,6 +413,24 @@ if (new URLSearchParams(location.search).get('debug') === 'point') {
       reach: reach.length,
       targets: targets.length,
     }),
+    /**
+     * **调试用：把场上所有修士设到指定等级**，不经过界面。
+     *
+     * 为什么需要：验收境界美术时要反复切换等级看效果，而"点选中 → 点按钮"
+     * 这条路在脚本里很脆（笔刷状态、格子位置、DOM 重建都会让它失效，
+     * 2026-12-12 在 anim-check 里踩过）。这里给一条直达的通道。
+     *
+     * 只挂 `?debug=point`，玩家碰不到。
+     */
+    setRanks: (rank: number): number => {
+      const list = state.units.filter((u) => isCultivatorDef(state.unitTypes[u.type]));
+      for (const u of list) setCultivationRank(u, state, rank);
+      cachedView = null;
+      refreshSelection();
+      boardViewport.markBoardDirty();
+      render();
+      return list.length;
+    },
     /** 格子 → 屏幕坐标（像素）。斜俯视走 marker，平铺按 .tiles 比例算。 */
     of: (x: number, y: number): { clientX: number; clientY: number } | null => {
       const box = boardEl.getBoundingClientRect();

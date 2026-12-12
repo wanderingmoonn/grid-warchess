@@ -10,7 +10,7 @@ import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
-import { hasAngledUnitArt, paintAngledUnit } from './angled-units.ts';
+import { hasAngledUnitArt, hasAnimatedArt, paintAngledUnit } from './angled-units.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
@@ -158,6 +158,25 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    */
   let grid: BoardGrid = { w: 0, h: 0, tiles: [] };
   let paintedState: GameState | null = null;
+  /**
+   * 当前帧的动画时钟（秒）。**静态层不用**，只有会动的单位读它。
+   *
+   * 为什么用模块级变量而不是一路传参：`paintUnit` 的调用链有五六层
+   * （draw → paintScene → drawUnit → paintUnit），中间好几处是本来就有的
+   * 签名，为了一个只有 8 级修士用得到的时间戳去改一整条链不值得。
+   *
+   * 谁写它：`composeCanvasFrame(timeSec)`——那是水面动画已经在用的时钟。
+   * 谁读它：`paintUnit` 里透传给 `paintAngledUnit({ time })`。
+   */
+  let frameTimeSec = 0;
+  /**
+   * 会自己动的兵（目前只有修士 8 级大乘）。它们**不进静态层**，每帧在主画布上补画。
+   *
+   * 为什么单独一份：静态层是画一次当贴图用的，会动的人画进去就永远停在第一帧。
+   * 这份清单在每次 draw 时重建（地形变了、单位死了都会跟着变），
+   * 然后 composeCanvasFrame 每帧照着它补一遍。
+   */
+  let slowUnits: Unit[] = [];
   let latest: { view: PlayerView; ui?: BoardUi } | undefined;
   let paused = false;
   let terrainRelief: TerrainRelief | null = null;
@@ -4032,6 +4051,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         footprint: def.footprint,
         // 扩展画笔要读自己的数据（修真读境界），核心不解释——只把对象递过去
         unit,
+        // 时钟：同为透传，核心不认识它的含义（8 级大乘的七彩流光要用）
+        time: frameTimeSec,
       });
       if (trackHit) faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly });
       return;
@@ -4222,6 +4243,29 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     return !!motionEffects && now - effectStart < effectDuration && uiMotionAllowed(canvas);
   }
 
+  /**
+   * 场上有没有**会自己动**的单位（目前只有修士 8 级大乘的七彩流光）。
+   *
+   * 为什么要有它：棋盘是"脏了才画"的，画完一帧就停下。
+   * 8 级的彩虹要一直流，就得每帧都画——这个函数就是那个"别停"的信号。
+   *
+   * 判定走**画笔自己报的**（`hasAnimatedArt`），不在这里认识"修士/境界"：
+   * 核心与棋盘都不该知道修真的规则，那是扩展的事。
+   * 扩展注册画笔时声明"我这一笔会动"，棋盘只问一句"场上有会动的吗"。
+   *
+   * 性能：只扫一遍单位表（几十次），比每帧多画一个人便宜得多。
+   * 用户若不想要动效（系统"减少动态效果"），`uiMotionAllowed` 会直接返回 false。
+   */
+  function hasAnimatedUnits(): boolean {
+    if (!paintedState || !uiMotionAllowed(canvas)) return false;
+    for (const u of paintedState.units) {
+      const def = paintedState.unitTypes[u.type];
+      if (!def) continue;
+      if (hasAnimatedArt(def.artId ?? u.type)) return true;
+    }
+    return false;
+  }
+
   function captureMotionEffects(view: PlayerView, ui?: BoardUi): void {
     if (view === effectView) return;
     effectView = view;
@@ -4343,6 +4387,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   function composeCanvasFrame(timeSec: number, paintOverlays = true): void {
     if (!paintedState || !staticCtx) return;
+    // 把时钟交给会动的单位（目前只有修士 8 级大乘的七彩流光）
+    frameTimeSec = timeSec;
     const scaleX = canvas.width / scene.w;
     const scaleY = canvas.height / scene.h;
     ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
@@ -4382,6 +4428,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     }
     ctx.drawImage(staticCanvas, 0, 0, scene.w, scene.h);
+
+    /*
+     * 补画**会自己动的兵**（8 级大乘的七彩流光）。
+     *
+     * 它们没进静态层（见 drawUnit），所以每帧在这里按当前时钟重画一次：
+     * 时钟一变，发光壳的色相就跟着转，看起来就是光在身上流。
+     *
+     * 顺序放在静态层之后、交互动画之前：
+     *   · 之后 —— 要盖在地形/水面上（静态层是地面）；
+     *   · 之前 —— 选中框、移动路径这些交互标记应该在最上面。
+     */
+    if (slowUnits.length && paintedState) {
+      for (const u of slowUnits) {
+        paintUnit(ctx, u, paintedState, false, false, undefined, false);
+      }
+    }
     if (paintOverlays) paintInteractionFrame(ctx);
   }
 
@@ -4398,11 +4460,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
       if (!paintedState) return;
       const water = canAnimateWater(paintedState);
-      const animating = water || hasMotionEffects(now);
+      // 场上有会动的兵（8 级大乘的七彩流光）也要继续请求下一帧
+      const living = hasAnimatedUnits();
+      const animating = water || living || hasMotionEffects(now);
       if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= 32)) {
         frameRequested = false;
         lastFrameAt = now;
-        composeCanvasFrame(water ? (now - animOrigin) / 1000 : 0);
+        /*
+         * 时钟**只要在动画就要走**，不能只在有水时走（2026-12-12）。
+         *
+         * 原来这里是 `water ? (now-animOrigin)/1000 : 0` —— 没有水的地图上
+         * 时间恒为 0，8 级的七彩流光会卡死在第一帧（颜色永远不变），
+         * 而每帧重画还在跑，等于白烧 CPU。
+         *
+         * 改成 animating（水 / 会动的兵 / 战斗动效，三者任一）就给真时间。
+         */
+        composeCanvasFrame(animating ? (now - animOrigin) / 1000 : 0);
       }
       if (animating || frameRequested) scheduleCanvasTick();
     });
@@ -4679,6 +4752,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       return;
     }
     pendingDraw = undefined;
+    // 每次重画都重建会动的兵清单（地形/单位变了都跟着变）
+    slowUnits = [];
     if (terrainRelief !== relief) {
       terrainRelief = relief;
       elevationCache = undefined;
@@ -4895,6 +4970,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     orderedCells.sort((a, b) => b.distSq - a.distSq);
 
     const drawUnit = (unit: Unit): void => {
+      /*
+       * **会自己动的兵不进静态层**（2026-12-12，8 级大乘的七彩流光）。
+       *
+       * 静态层是"只画一次、之后当贴图用"的（见 composeCanvasFrame 末尾的
+       * drawImage(staticCanvas)）。把会动的人画进去，他的颜色就永远停在
+       * 第一帧——这正是"发光壳画出来了、但不流动"的原因
+       * （查了很久：hasAnimatedUnits 返回 true、rAF 在跑、glow 分支却只被调了 2 次）。
+       *
+       * 所以会动的兵只**登记**、不落笔，由 paintSlowUnits() 每帧在主画布上补。
+       * 代价：这类兵会被画在所有地形之后（地形压不住他）。
+       * 目前只有 8 级修士用得到，他本来就带一圈发光，盖在地形上是对的。
+       */
+      const artId = state.unitTypes[unit.type]?.artId ?? unit.type;
+      if (hasAnimatedArt(artId)) {
+        slowUnits.push(unit);
+        return;
+      }
       paintUnit(targetCtx, unit, terrain, false, false, ui?.me);
       unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
         paintUnit(ctx, unit, terrain, selected, target, ui?.me, false) });
@@ -5307,7 +5399,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     faceIndex = undefined;
     prepareInteractions(ui);
     if (staticCtx) {
-      if (canAnimateWater(terrain)) {
+      // 有水、或者场上有会动的兵（8 级大乘），都要开动画循环
+      if (canAnimateWater(terrain) || hasAnimatedUnits()) {
         composeCanvasFrame(nowSec);
         if (!canvas.hidden) {
           lastFrameAt = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -5322,7 +5415,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         staticCtx.drawImage(canvas, 0, 0);
         stillWater = true;
         paintInteractionFrame(ctx);
-        if (hasMotionEffects(performance.now())) scheduleCanvasTick();
+        if (hasMotionEffects(performance.now()) || hasAnimatedUnits()) scheduleCanvasTick();
       }
     } else {
       paintInteractionFrame(targetCtx);

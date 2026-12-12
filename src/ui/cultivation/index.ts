@@ -12,7 +12,7 @@
  * 修士比普通步兵高一档（有发髻），给 hitTop 27。
  */
 import type { AngledUnitPainter } from '../angled-units.ts';
-import { registerAngledUnitArt } from '../angled-units.ts';
+import { registerAnimatedUnitArt } from '../angled-units.ts';
 import {
   paintQiCultivator, paintSwordCultivator, paintFistCultivator,
   paintBloodCultivator, paintSoulCultivator,
@@ -43,13 +43,19 @@ const CULTIVATOR_SPECS: Readonly<Record<string, Spec>> = {
 let registered = false;
 
 /**
- * 注册全部修士美术。重复调用是安全的（`registerAngledUnitArt` 覆盖写）。
+ * 注册全部修士美术。重复调用是安全的（注册函数是覆盖写）。
  */
 export function registerCultivationArt(): void {
   if (registered) return;
   registered = true;
   for (const [id, spec] of Object.entries(CULTIVATOR_SPECS)) {
-    registerAngledUnitArt(id, (ctx, opts) => {
+    /*
+     * 用 registerAnimatedUnitArt 而不是普通注册：8 级大乘的七彩流光要每帧重画，
+     * 棋盘得知道"场上有会动的兵"才肯继续请求下一帧（见 hasAnimatedUnits）。
+     * 代价很小：0~7 级虽然静止，也一样会被要求重画——
+     * 宁可多画几帧，也不要在该动的时候停住。
+     */
+    registerAnimatedUnitArt(id, (ctx, opts) => {
       const paint = spec.paint as unknown as (
         c: CanvasRenderingContext2D, o: typeof opts,
       ) => void;

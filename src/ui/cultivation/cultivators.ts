@@ -20,7 +20,7 @@ import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { getAngledUnitTeamPalette } from '../angled-units.ts';
 import {
   BODY, poly, seg, shade, drawLegs, drawDanglingLegs, drawHead, drawRobedBody,
-  drawCrown, drawRankAura, drawRainbow, drawRankMark, rankOf, lookOf,
+  drawCrown, drawRankAura, drawRainbow, drawRankMark, rankOf, lookOf, rankTint,
 } from './parts.ts';
 
 /** 上身前倾量：和 parts.ts 保持一致（剑士 0.6 / 牧师 0，取 0.5 站得直） */
@@ -151,60 +151,73 @@ function paintCultivator(
    * 这跟以脚底放大不完全一样，但描边的目的只是让外沿多出一圈金，
    * 上下各长一点反而更像罩住整个人。
    */
-  if (!silhouette && look.outline) {
-    /*
-     * ── 合体境：「金边 + 外发光」（2026-12-12 第四版）─────────────────
-     *
-     * 用户第一轮：「下半身没描边，上半身露出半个剪影」
-     *   → 从"整体放大"改成**八个方向各画一次**，人形四周就都有边了。
-     *
-     * 用户第二轮：「描边再粗一些，增加一些光效」
-     *   → 描边宽度 0.55 提到 0.85；再在外面多铺两圈**更淡、更远**的金，
-     *     三圈由内到外依次变淡变大 = 外发光（glow）。
-     *     这不是模糊滤镜（canvas 的 shadowBlur 在这个绘制量下会很卡），
-     *     而是同一形状画三遍、一圈比一圈大、一圈比一圈淡——
-     *     远看就是一团金色的光把整个人包住。
-     *
-     * 为什么不做真的 ctx.stroke()：人形是四十多个不同颜色、不同透明度的
-     * 小块拼的，逐块 stroke 要改几十处调用，而且描出来的线宽不统一
-     * （每块自己乘着自己的变换）。多画几遍只多几个循环，效果等价且稳。
-     *
-     * ⚠️ 变换顺序照抄元神那层（用矩阵验证过）：
-     *    scale(1/k) → translate(-x,-y) → [偏移] → 递归
-     * 顺序写反会让位置翻倍，表现是"随地图旋转到处飘"。
-     */
-    const dirs8: Array<[number, number]> = [
-      [-1, 0], [1, 0], [0, -1], [0, 1],
-      [-0.707, -0.707], [0.707, -0.707], [-0.707, 0.707], [0.707, 0.707],
-    ];
-    /**
-     * 三层，由外到内：
-     *   [偏移半径, 透明度]  —— 最外那层最大最淡，是"光晕"；最内那层最实，是"金边"
-     */
-    const octaves: Array<[number, number]> = [
-      [1.9, 0.18],
-      [1.15, 0.38],
-      [0.85, 0.95],
-    ];
-
+  /*
+   * ═══ 合体境 / 大乘境的「发光壳」（2026-12-12 第五版，性能与动画的落点）═══
+   *
+   * 走过三条路，记清楚为什么最后是这一条：
+   *
+   * ① 整体放大 10% —— 错。放大只能往外长，脚底没边（用户报过）。
+   * ② 八向 × 三层（24 遍）—— 对，但每画一个 8 级修士等于画 24 个人。
+   *    实测 0.22 ms/次，10 个修士 2.2 ms/帧（60fps 预算 16.7 ms，其实扛得住）。
+   *    但 8 级要做**每帧变色**的动画，24 遍 × 60fps 不划算。
+   * ③ 发光壳 —— **0.018 ms/次，比 24 遍快 12 倍**。
+   *
+   * 发光壳怎么画（关键是"人不变色"）：
+   *   先用 shadowBlur 把**整个人形**画一遍——阴影会糊成一大团光；
+   *   再把正常的人画上去盖住中间。
+   *   结果：人保持自己的颜色，光只留在轮廓外面。
+   *
+   * ⚠️ 变换顺序照抄元神那层（矩阵验证过）：
+   *    scale(1/k) → translate(-x,-y) → 递归
+   * 顺序写反会让位置翻倍，表现是"随地图旋转到处飘"。
+   *
+   * @param colors 一到两个颜色。大乘期每帧换一组 → 就是"七彩流动"。
+   */
+  const tint = rankTint(baseRobe, look.hue);
+  const glowShell = (colors: readonly string[], blur: number, alpha = 1): void => {
+    const k = opts.scale;
     ctx.save();
-    ctx.scale(1 / opts.scale, 1 / opts.scale);
+    ctx.scale(1 / k, 1 / k);
     ctx.translate(-opts.x, -opts.y);
-    for (const [radius, alpha] of octaves) {
+    for (const col of colors) {
+      ctx.save();
       ctx.globalAlpha = alpha;
-      for (const [ux, uy] of dirs8) {
-        ctx.save();
-        ctx.translate(ux * radius, uy * radius);
-        paintCultivator(ctx, opts, key, hand, undefined, bare, true);
-        ctx.restore();
-      }
-      // 每层中心也补一次：八个方向只铺"边缘"，中间是空的
-      if (radius === 0.85) {
-        ctx.globalAlpha = 0.55;   // 中心不压满，让本体的颜色还能透出来一点
-        paintCultivator(ctx, opts, key, hand, undefined, bare, true);
-      }
+      ctx.shadowColor = col;
+      // shadowBlur 不随透视缩放走，所以手动乘 scale——远格子的小人要有小一点的光
+      ctx.shadowBlur = blur * k;
+      paintCultivator(ctx, opts, key, hand, undefined, bare, true);
+      ctx.restore();
     }
+    // 正常的人盖住中间：光只留在外面，人本身保持原色
+    paintCultivator(ctx, opts, key, hand, undefined, bare, true);
     ctx.restore();
+  };
+
+  if (!silhouette && look.glow) {
+    /*
+     * 8 级大乘：**七彩流动**。
+     *
+     * 颜色沿色相环走，每帧取两个相差约 1/3 圈的颜色（一个做外晕、一个做内芯），
+     * 时间一跑，两团光就交替着变——读起来是"光在身上流"。
+     *
+     * `opts.time` 由渲染层每帧传进来（水面动画已经在用同一个时钟）。
+     * 速度 0.35 圈/秒：一圈约 3 秒，比"闪"慢、比"呼吸"快，是霓虹的节奏。
+     */
+    const t = opts.time ?? 0;
+    const hue = (t * 0.35) % 1;
+    const c1 = `hsla(${Math.round(hue * 360)}, 95%, 62%, 0.85)`;
+    const c2 = `hsla(${Math.round(((hue + 0.36) % 1) * 360)}, 95%, 62%, 0.95)`;
+    // 外晕用大一点的模糊、内芯小一点——两团叠起来才有层次
+    glowShell([c1], 34, 0.9);
+    glowShell([c2], 18, 1);
+  } else if (!silhouette && look.outline) {
+    /*
+     * 7 级合体：金色发光壳。
+     *
+     * 「元神和肉身合体了」——身体外面包一层金光。
+     * 用流派调和过的金色（rankTint），不是死金，和袍色搭得上。
+     */
+    glowShell([tint], 26, 1);
   }
 
   if (!silhouette && look.spirit > 0) {

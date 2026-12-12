@@ -190,6 +190,15 @@ export interface RankLook {
    * 表现成人体外面包一层金边。实现见 cultivators.ts 的 outline 分支。
    */
   outline: boolean;
+
+  /**
+   * ⑦ 七彩流动光效（8 级大乘专属）。
+   *
+   * 和 outline 一样是「发光壳」，但颜色每帧跟着时间走（见 cultivators.ts
+   * 的 glowShell）。分两个字段而不是一个：7 级是静态金色，
+   * 8 级才需要每帧重画——渲染层要靠这个决定要不要继续请求下一帧。
+   */
+  glow: boolean;
 }
 
 /**
@@ -201,25 +210,25 @@ export interface RankLook {
  */
 const RANKS: readonly RankLook[] = [
   /* 0 凡人：什么都不加 */
-  { name: '凡人', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false },
+  { name: '凡人', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false, glow: false },
   /* 1 炼气：身侧清气（像血雾，但是青白） */
-  { name: '炼气', hue: '#7fb3c4', qi: 1, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false },
+  { name: '炼气', hue: '#7fb3c4', qi: 1, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false, glow: false },
   /* 2 筑基：头顶 3 个光点 */
-  { name: '筑基', hue: '#5fa8a0', qi: 1, crown: 'dots', spirit: 0, runes: 0, rainbow: false, outline: false },
+  { name: '筑基', hue: '#5fa8a0', qi: 1, crown: 'dots', spirit: 0, runes: 0, rainbow: false, outline: false, glow: false },
   /* 3 金丹：头顶一颗金丹 */
-  { name: '金丹', hue: '#d6a83c', qi: 1, crown: 'core', spirit: 0, runes: 0, rainbow: false, outline: false },
+  { name: '金丹', hue: '#d6a83c', qi: 1, crown: 'core', spirit: 0, runes: 0, rainbow: false, outline: false, glow: false },
   /* 4 元婴：头顶盘坐的元婴 */
-  { name: '元婴', hue: '#c98bb0', qi: 2, crown: 'baby', spirit: 0, runes: 0, rainbow: false, outline: false },
+  { name: '元婴', hue: '#c98bb0', qi: 2, crown: 'baby', spirit: 0, runes: 0, rainbow: false, outline: false, glow: false },
   /* 5 化神：身后一个错位的元神剪影 */
-  { name: '化神', hue: '#8f7fd0', qi: 2, crown: 'none', spirit: 1, runes: 0, rainbow: false, outline: false },
+  { name: '化神', hue: '#8f7fd0', qi: 2, crown: 'none', spirit: 1, runes: 0, rainbow: false, outline: false, glow: false },
   /* 6 返虚：身侧有符文 */
-  { name: '返虚', hue: '#7f9fd8', qi: 2, crown: 'none', spirit: 1, runes: 1, rainbow: false, outline: false },
+  { name: '返虚', hue: '#7f9fd8', qi: 2, crown: 'none', spirit: 1, runes: 1, rainbow: false, outline: false, glow: false },
   /* 7 合体：剪影几乎重合，变成描边光效 */
-  { name: '合体', hue: '#e8c25a', qi: 2, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: true },
+  { name: '合体', hue: '#e8c25a', qi: 2, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: true, glow: false },
   /* 8 大乘：全部在动，七彩光效 */
-  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'none', spirit: 0, runes: 0, rainbow: true, outline: false },
+  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'none', spirit: 0, runes: 0, rainbow: true, outline: false, glow: true },
   /* 9 渡劫：和凡人一样（返璞归真） */
-  { name: '渡劫', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false },
+  { name: '渡劫', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false, glow: false },
 ];
 
 /** 读某一级的外观配方。越界钳到 0~9。 */
