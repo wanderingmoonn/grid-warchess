@@ -252,18 +252,34 @@ export function paintSectHall(ctx: CanvasRenderingContext2D, opts: AngledUnitPai
 
   /* ① 台基：两层（下层大、上层小），每层都带立面 */
   platform(ctx, m, { halfW: CELL2_HALF_W, halfD: CELL2_HALF_D, rise: 1.4 });
-  // 第二层台基（往上再收一圈）
+  /*
+   * 第二层台基（往上再收一圈）。
+   *
+   * ⚠️ **四个角必须关于原点对称**。上一版写成
+   *     [[-p2w, -1.4], [0, p2d - 1.4], [p2w, -1.4], [0, -p2d - p2r]]
+   *     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 这一圈的中心在
+   *     y = -1.4 + p2d/2 ≈ 9.6，**整整偏到南边 9.6 个单位**。
+   * 结果：殿身（以 y0=2.6 为中心）相对台基偏北，整个建筑歪向一角，
+   * 用户看到的是「建筑的一角几乎贴着底座的一角，背面那一角错开很远」。
+   *
+   * 正确写法：菱形四角取 (±p2w, -p2r) 和 (0, -p2r ± p2d)。
+   * 也就是说，**高度偏移只作用在 y 上，不改变水平中心**。
+   */
   const p2w = CELL2_HALF_W - 5.0, p2d = CELL2_HALF_D - 3.2;
   const p2r = 2.6;
-  poly(ctx, [[-p2w, -1.4], [0, p2d - 1.4], [0, p2d - p2r], [-p2w, -p2r]], m.stoneLit, EDGE, 0.5);
-  poly(ctx, [[0, p2d - 1.4], [p2w, -1.4], [p2w, -p2r], [0, p2d - p2r]], m.stoneShade, EDGE, 0.5);
-  poly(ctx, [[-p2w, -p2r], [0, p2d - p2r], [p2w, -p2r], [0, -p2d - p2r]], m.stoneMid, EDGE, 0.55);
-  poly(ctx, [[-p2w, -p2r], [0, p2d - p2r], [0, -p2d - p2r]], m.stoneLit);
-  // 台阶（正面三段，下到地面）
+  const p2y = -p2r;                                    // 台面高度（菱形中心）
+  // 前左立面（受光）
+  poly(ctx, [[-p2w, p2r * 0], [0, p2d], [0, p2d - p2r], [-p2w, -p2r]], m.stoneLit, EDGE, 0.5);
+  // 前右立面（背光）
+  poly(ctx, [[0, p2d], [p2w, 0], [p2w, -p2r], [0, p2d - p2r]], m.stoneShade, EDGE, 0.5);
+  // 台面
+  poly(ctx, [[-p2w, p2y], [0, p2d + p2y], [p2w, p2y], [0, -p2d + p2y]], m.stoneMid, EDGE, 0.55);
+  poly(ctx, [[-p2w, p2y], [0, p2d + p2y], [0, -p2d + p2y]], m.stoneLit);
+  // 台阶（正面三级，从第二层台面往南伸出去）
   for (let i = 0; i < 3; i++) {
     const sw = 9 - i * 1.4;
-    const sy = p2d - p2r + i * 0.85;
-    poly(ctx, [[-sw, sy], [0, sy + 2.6], [sw, sy], [0, sy - 0.6]],
+    const sy = p2d + p2y + i * 0.9;
+    poly(ctx, [[-sw, sy], [0, sy + 2.4], [sw, sy], [0, sy - 0.8]],
       i % 2 ? m.stoneMid : m.stoneLit, EDGE, 0.4);
   }
 
@@ -276,7 +292,7 @@ export function paintSectHall(ctx: CanvasRenderingContext2D, opts: AngledUnitPai
    */
   const bodyH = -22.0;                 // 墙顶
   const bw = 24.0, bd = 15.6;          // 身宽/身深
-  const wallBase = p2r;                // 从第二层台面起
+  const wallBase = p2y;                // 从第二层台面起（= -p2r）
   isometricBox(ctx, m, {
     hw: bw, hd: bd, h: bodyH - wallBase, y0: wallBase,
     lit: '#c9c3b2', mid: '#b3ad9c', shade: '#a0998a',
@@ -379,7 +395,12 @@ export function paintSectHall(ctx: CanvasRenderingContext2D, opts: AngledUnitPai
    * 否则檐口落在墙下面，整个屋顶被墙挡住——实机就是"一个方盒子"。
    * 给 `upH - 1.2`：檐口正好压住墙顶一点点，符合"瓦压墙"的样子。
    */
-  hipRoof(ctx, m, { hw: uw + 8.0, hd: (uw + 8.0) * 0.72, eaveY: upH - 1.2, peakY: upH - 8.6 });
+/*
+   * 上檐**不能贴着平坐**：檐口要给到 `upH - 1.2` 之上一点没意义，
+   * 但坡高（`peakY - eaveY`）必须够，否则上檐是张薄片。
+   * 现在：檐口压住墙顶 1.2，坡高 7.4，和下层檐（坡高 5.4）差不多陡。
+   */
+  hipRoof(ctx, m, { hw: uw + 7.0, hd: (uw + 7.0) * 0.72, eaveY: upH - 1.0, peakY: upH - 8.4 });
 
   /* ⑥ 屋脊上的宝珠（呼应散灵台，也是它在棋盘上的"光"） */
   const orbY = upH - 10.8;  // 宝珠在上檐屋脊（upH-8.6）之上
@@ -601,7 +622,21 @@ export function paintSilentPavilion(ctx: CanvasRenderingContext2D, opts: AngledU
    * 亭子应该是"尖顶"，从任何角度看都收在中心那一点上
    * —— 用户 2026-12-12：「亭子的屋顶应该收缩成一个点，而不是一条线」。
    */
-  hipRoof(ctx, m, { hw: pw + 1.6, hd: pw + 1.6, eaveY: topY + 0.6, peakY: topY - 8.8, ridge: 0 });
+/*
+   * ⚠️ `hw` 是**屏幕半宽**（`hipRoof` 内部除以 2 换成世界半径）。
+   * 柱网半宽是 `pw = 8.6`，如果屋顶给 `pw + 1.6 = 10.2`，
+   * 世界半径只有 5.1——**比柱网还小**，于是四根柱子直接顶到檐边上，
+   * 一点出檐都没有（用户 2026-12-12：「柱子直接支撑屋顶边缘了，需要有屋檐」）。
+   *
+   * 要给到 `pw * 2 + 出檐`：世界半径 ≈ pw + 1.8（出檐 1.8），
+   * 换成屏幕半宽就是 `(pw + 1.8) * 2`。
+   * 另外把檐口压低到柱头**之上**一点，让檐下有一段"空"，
+   * 那段空就是"屋檐"——柱子戳不到瓦。
+   */
+  hipRoof(ctx, m, {
+    hw: (pw + 2.2) * 2, hd: (pw + 2.2) * 2,
+    eaveY: topY - 1.2, peakY: topY - 16.0, ridge: 0,
+  });
   // 顶上一个很小的宝顶
   poly(ctx, [[-0.7, topY - 6.2], [0, topY - 7.4], [0.7, topY - 6.2], [0, topY - 5.4]],
     m.jadeMid, EDGE, 0.3);

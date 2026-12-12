@@ -1383,7 +1383,7 @@ if (ARGS.includes('angled')) {
        */
       if (ARGS.includes('sect')) {
         const sb = await evaluate(`(() => {
-          var a = window.__boardPoint.of(6, 1), b = window.__boardPoint.of(8, 3);
+          var a = window.__boardPoint.of(1, 2), b = window.__boardPoint.of(3, 4);
           if (!a || !b) return null;
           var pad = 60;
           return { x: a.clientX - pad, y: a.clientY - pad - 90,
