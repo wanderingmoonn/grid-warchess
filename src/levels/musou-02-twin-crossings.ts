@@ -6,9 +6,9 @@ const CAVALRY = 'crossings-cavalry';
 
 export const musouTwinCrossings = musouDefense({
   key: 'twin-crossings',
-  version: 3,
+  version: 4,
   name: '一弓双渡',
-  brief: '据台地守石桥。可以先升长弓手，也可以击败东岸弓手后再升弩兵。第三波退水，当心南渡口的骑兵。',
+  brief: '据台地守石桥。开局可升长弓手，后续选轰击或游击。也可击败东岸弓手后升弩兵，走连射或破甲路线。第三波退水，当心南渡口的骑兵。',
   rows: [
     '..ff...~~...h...',
     '...f..~~~....hh.',

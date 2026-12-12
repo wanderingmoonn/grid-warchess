@@ -361,7 +361,7 @@ appEl.innerHTML = `
         </div>
         <div class="side" id="side"></div>
       </aside>
-      <div class="footer-main" id="footer-main"></div>
+      <div id="footer-main"></div>
     </div>
     <div class="draft-mask" id="draft" hidden></div>
   </div>

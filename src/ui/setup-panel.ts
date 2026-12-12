@@ -2490,6 +2490,7 @@ export function openSetupPanel(
               <div class="level-goal-lines">
                 <div class="is-mine"><b>胜利</b>守住${esc(defense.city)}，在末波${esc(defense.objective)}。</div>
                 <div><b>失败</b>城池失守或守军全灭。</div>
+                ${config.level?.musou?.evolution === 'defense-v1' ? '<div><b>进化</b>选中守军可查看进化树。进化不占行动，每次分叉只能选一条路线。</div>' : ''}
                 ${defense.bonus ? `<div><b>加波</b>首名守军进化到满级，立刻追加 ${defense.bonus} 名新募民兵，每局一次。主动点杀新募民兵可继续攻击。</div>` : ''}
               </div>
               <div class="field-hint">城市不产金，也不能招兵。守军可回城休整。${esc(defense.reward)}。守军进化到更高时代时，城市免费跟进（禁升时代时除外）。</div>
@@ -3193,7 +3194,6 @@ export function openSetupPanel(
         Object.assign(config, applyLevelToConfig(config, picked));
         // 换了关，抽屉里「这一关锁定哪些包」已经变了，收起来重新看
         expDrawerOpen = false;
-        paint();
         /*
          * **双击直接进简报**（2026-12-05，用户提的）。
          *
@@ -3209,14 +3209,14 @@ export function openSetupPanel(
          * 浏览器的双击计数会重置，`detail` 到不了 2。
          * 所以自己记一笔"上一次点的是哪个节点、什么时候"，两个条件都对才算双击。
          */
-        const now = Date.now();
-        const isDouble = picked && lastNodeClick.id === (picked.id) && now - lastNodeClick.at < 450;
-        lastNodeClick = { id: picked?.id ?? '', at: now };
+        // 取事件发生的时间。重绘或主线程排队不应把一次双击拆成两次单击。
+        const elapsed = e.timeStamp - lastNodeClick.at;
+        const isDouble = lastNodeClick.id === picked.id && elapsed >= 0 && elapsed < 450;
+        lastNodeClick = isDouble ? { id: '', at: 0 } : { id: picked.id, at: e.timeStamp };
         if (isDouble) {
-          lastNodeClick = { id: '', at: 0 };
           briefOpen = true;
-          paint();
         }
+        paint();
         return;
       }
 

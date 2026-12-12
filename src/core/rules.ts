@@ -6187,8 +6187,16 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
         /* 无双模式：花钱沿进化链升级。日志在这里写，musou 模块只管改状态 */
         const before = next.units.find((u) => u.id === action.unitId);
         const fromType = before?.type;
+        // 已经开火再换型，不能把多射兵种的余弹带给单射兵种，也不补发新次数。
+        // 只对新进化树结算，历史回放保留原来的行动顺序。
+        const spent = next.config.level?.musou?.evolution === 'defense-v1' && before?.attacksLeft !== undefined
+          ? Math.max(0, attacksPerTurn(next, before) - before.attacksLeft) : 0;
         const evolved = doEvolve(next, action.unitId, action.toType);
         if (evolved.ok && fromType) {
+          if (spent > 0 && before?.attacksLeft !== undefined) {
+            before.attacksLeft = Math.min(before.attacksLeft, Math.max(0, attacksPerTurn(next, before) - spent));
+            if (before.attacksLeft === 0) before.acted = true;
+          }
           const toName = next.unitTypes[action.toType]?.name ?? action.toType;
           pushLog(next, by, `${utype(next, fromType).name} 进化成了 ${toName}`, true);
           for (const { city, era } of musouCityUpgrades(next, by, action.toType)) {

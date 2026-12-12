@@ -816,6 +816,10 @@ check('「结束回合」按钮不在磨砂层里：选择器不带 .side-drawer
    */
   const footer = doc.querySelector('#footer-main');
   assert.ok(footer, '页面上要有 #footer-main 这个独立挂载点');
+  assert.equal(footer!.querySelectorAll('.footer-main').length, 1, '只有回合操作单独固定');
+  assert.ok(!doc.querySelector('.footer-main .footer-main'), '窄屏不能出现两层固定底栏');
+  assert.ok(!footer!.querySelector('.side-footer, [data-panel-fold="match-actions"]'));
+  assert.ok(doc.querySelector('#side .side-footer'), '对局管理留在详情区，避免遮挡展开入口');
   assert.ok(
     !footer!.closest('.side-drawer'),
     '#footer-main 又跑回 .side-drawer 里了——Safari 会把它的 fixed 改成相对磨砂层定位，按钮会跑到屏幕外',
@@ -11966,29 +11970,21 @@ check('双击关卡节点直接打开简报（不用再把鼠标挪到「确定�
    * 这条用例就是钉那个实现：连点两次同一个节点要开简报，中间隔太久不要。
    */
   click('[data-tab="levels"]');
-  const first = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
-  assert.ok(first, '应该有一个"能点"的节点');
-
-  /*
-   * 上一条用例刚点过同一个节点，**间隔不到 450ms**——直接再点会被判成双击。
-   * 那不是 bug（真实玩家连点两下同一关就是想去），但会让这条用例测不到
-   * "单击不弹"这件事。所以先等过那个窗口。
-   */
-  const waitOutDoubleClick = (): void => {
-    const until = Date.now() + 500;
-    while (Date.now() < until) { /* 空转，测试里这几百毫秒不值钱 */ }
+  // 直接指定两次点击的时间。机器重绘速度和上一条用例不能改变 450 毫秒的边界。
+  const start = new window.MouseEvent('click').timeStamp + 1000;
+  const clickNode = (elapsed: number): void => {
+    const node = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+    assert.ok(node, '重绘后仍能选中同一个节点');
+    const ev = new window.MouseEvent('click', { bubbles: true });
+    Object.defineProperty(ev, 'timeStamp', { value: start + elapsed });
+    node.dispatchEvent(ev);
   };
-  waitOutDoubleClick();
-
-  // 只点一次：不该弹简报
-  first!.click();
+  clickNode(0);
   assert.equal(doc.querySelector('.picker-card'), null, '单击只是选中，不该弹简报');
-
-  // 再点一次同一个节点（重绘之后要重新查，元素已经换了）
-  const again = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
-  assert.ok(again, '重绘之后节点还在');
-  again!.click();
-  assert.ok(doc.querySelector('.picker-card'), '双击应该直接打开任务简报');
+  clickNode(450);
+  assert.equal(doc.querySelector('.picker-card'), null, '恰好 450 毫秒算两次单击');
+  clickNode(899);
+  assert.ok(doc.querySelector('.picker-card'), '间隔 449 毫秒双击应该直接打开任务简报');
 
   // 关掉简报，回到选关（不影响后面的用例）
   click('[data-act="brief-cancel"]');
@@ -12115,6 +12111,7 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
     click('[data-act="confirm-level"]');
     const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
     assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
+    assert.ok(brief.includes('进化树') && brief.includes('只能选一条路线'));
     assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
     assert.ok(brief.includes('城市免费跟进'));
     assert.ok(brief.includes('满级加一波') && brief.includes('每局一次') && brief.includes('可继续攻击'));
@@ -12171,6 +12168,48 @@ check('无双战场显示真实赏金，城市升级不承诺产金', () => {
   renderPanel(host, { ...input, view, selectedUnit: null, selectedCityId: st.cities[0]!.id });
   assert.ok(!host.querySelector('[data-act="upgrade"]'));
   assert.ok(host.textContent?.includes('禁止升级时代'));
+});
+
+check('无双面板在花钱前列出完整进化树，选择后只显示剩余分支，终点不能再升级', () => {
+  let s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-twin-crossings')! }, 1);
+  const host = doc.createElement('div');
+  const unitId = s.units.find((u) => u.owner === 'A')!.id;
+  function draw(): void {
+    const selectedUnit = s.units.find((u) => u.id === unitId)!;
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+  }
+  const button = (to: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${to}"]`);
+  const advance = (toType: string) => {
+    const result = applyAction(s, { type: 'EVOLVE', unitId, toType });
+    assert.ok(result.ok);
+    s = result.state;
+    draw();
+  };
+  draw();
+  assert.equal(button('longbow')?.disabled, false);
+  assert.equal(button('crossbow')?.disabled, true);
+  assert.match(button('crossbow')?.textContent ?? '', /还差 20 金/);
+  assert.match(button('longbow')?.textContent ?? '', /射程 4.*榴弹炮.*特种部队/);
+  assert.doesNotMatch(button('longbow')?.textContent ?? '', /速射机枪组|反坦克导弹/);
+  assert.match(button('crossbow')?.textContent ?? '', /速射机枪组.*反坦克导弹/);
+  const tree = host.querySelector('details.evolve-tree')!;
+  assert.match(tree.textContent ?? '', /4 个终点/);
+  assert.equal(tree.querySelectorAll(':scope > ul > li').length, 2);
+  assert.match(tree.textContent ?? '', /速射机枪组.*共 315 金/);
+  s.players.A.gold = 500;
+  advance('crossbow');
+  assert.match(host.textContent ?? '', /2 个终点/);
+  assert.ok(button('musketeer') && button('gp_culverin'));
+  assert.doesNotMatch(host.querySelector('.evolve-block')!.textContent ?? '', /榴弹炮|特种部队/);
+  advance('musketeer');
+  assert.ok(button('mg'));
+  assert.ok(!button('rifleman'));
+  advance('mg');
+  advance('hmg');
+  assert.match(button('musou_gatling')?.textContent ?? '', /满级追加 10 名新募民兵/);
+  advance('musou_gatling');
+  assert.match(host.textContent ?? '', /已满级 · 密集扫射/);
+  assert.ok(!host.querySelector('[data-act="evolve"], .evolve-tree'));
 });
 
 check('无双满级预告、加波剩余人数和困难进度使用同一份对局状态', () => {

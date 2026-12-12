@@ -1,5 +1,6 @@
 import type { DeployUnit, LevelDef, LevelDo, LevelEvent } from '../core/level.ts';
 import type { LevelChallenge } from '../core/level-challenges.ts';
+import { CONTEMPORARY_BASE_PACK, CONTEMPORARY_WAR } from '../core/contemporary-packs.ts';
 
 const RECRUIT = 'musou_recruit';
 
@@ -52,10 +53,49 @@ export function musouDefense(d: Defense): LevelDef {
     },
     seats: { count: 2, ai: ['B'], cityless: ['B'], noUpgrade: ['B'] },
     setup: { startEra: 1, firstSide: 'A', twoCities: false, fog: false, gold: { A: d.openingGold, B: 0 } },
-    expansions: { require: ['pack-contemporary'] },
-    musou: { chainTarget: RECRUIT },
+    expansions: { require: ['pack-contemporary', 'era-arms'] },
+    musou: {
+      chainTarget: RECRUIT,
+      evolution: 'defense-v1',
+      // 斥候首杀即可二选一。按守关可获得的赏金给高价专精兵定价。
+      costTable: {
+        'scout>med_horsearcher': 45,
+        'longbow>gp_sharpshooter': 60,
+        'med_horsearcher>gp_rocket': 55,
+        'ind_howitzer>artillery': 125,
+        'artillery>cnt_mlrs': 75,
+        'ind_trenchraider>mod_paratrooper': 145,
+        'mod_paratrooper>cnt_specops': 85,
+        'mod_spg>cnt_sph': 70,
+      },
+    },
     units: {
       ...d.units,
+      // 常规兵种只在这三关里强化。潜行兵擅长两次点杀，破甲兵能沿直线波及相邻目标。
+      cnt_specops: {
+        ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_specops')!,
+        atk: 48, burst: 2, range: 5,
+      },
+      cnt_atgm: {
+        ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_atgm')!,
+        range: 7, vision: 7, splash: 1, splashLine: true,
+      },
+      ct_infantry: {
+        ...CONTEMPORARY_BASE_PACK.units!.find((u) => u.id === 'ct_infantry')!,
+        armor: 8, maxHp: 64, move: 3,
+      },
+      musou_raider: {
+        id: 'musou_raider', name: '突击装甲车', artId: 'armoredcar', short: '突', category: 'combat', era: 5,
+        summonedOnly: true, cost: 350, move: 5, atk: 27, armor: 7, maxHp: 59, range: 4, vision: 5, burst: 2,
+      },
+      musou_recon: {
+        id: 'musou_recon', name: '高速侦察车', artId: 'ct_recon', short: '侦', category: 'combat', era: 6,
+        summonedOnly: true, cost: 425, move: 6, atk: 32, armor: 8, maxHp: 64, range: 4, vision: 6, burst: 3,
+      },
+      musou_gatling: {
+        id: 'musou_gatling', name: '速射机枪组', artId: 'hmg', short: '速', category: 'combat', era: 6,
+        summonedOnly: true, cost: 350, move: 2, atk: 28, armor: 6, maxHp: 52, range: 5, vision: 5, burst: 4,
+      },
       [RECRUIT]: {
         id: RECRUIT, name: '新募民兵', artId: 'militia', short: '兵', category: 'combat', era: 1,
         summonedOnly: true, cost: 15, move: 3, atk: 4, armor: 0, maxHp: 10, range: 1, vision: 3,

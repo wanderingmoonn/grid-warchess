@@ -23,7 +23,8 @@ import {
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
 import {
-  evolutionsFrom, isMusou, isMusouPeakType, isMusouPlayer, musouAllowsProduce, musouBonusSize, musouCityHealPct,
+  evolutionRoutes, evolutionsFrom, evolveCost, isMusou, isMusouPeakType, isMusouPlayer,
+  musouAllowsProduce, musouBonusSize, musouCityHealPct,
 } from '../core/musou/rules.ts';
 import {
   buildListOf,
@@ -486,7 +487,7 @@ export function renderPanel(el: HTMLElement, input: PanelInput, footerHost?: HTM
    * 摘出去的理由只有一个——它里面是 `position: fixed`，而侧栏整层带磨砂，
    * Safari 会把 fixed 改成"相对磨砂层"定位，按钮就被推到屏幕外。
    */
-  const all = panelContent(input).filter((card) => card.html);
+  const all = panelContent(input, !!footerHost).filter((card) => card.html);
   const footerCard = footerHost ? all.find((card) => card.key === 'footer') : undefined;
   const cards = footerHost ? all.filter((card) => card.key !== 'footer') : all;
   if (footerHost && footerCard) renderFooterCard(footerHost, footerCard.html);
@@ -766,7 +767,15 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   }
 }
 
-function panelContent(input: PanelInput): PanelCard[] {
+/** 固定底栏只挂快捷入口和结束回合。对局管理留在抽屉里，避免遮住窄屏的详情按钮。 */
+function footerCards(detached: boolean, actions: string, extras: string): PanelCard[] {
+  const side = `<div class="side-footer">${detached ? '' : actions}${extras}</div>`;
+  return detached
+    ? [{ key: 'footer', html: actions }, { key: 'management', html: side }]
+    : [{ key: 'footer', html: side }];
+}
+
+function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
   const { view, me } = input;
   const s = view.state;
   /**
@@ -994,14 +1003,7 @@ function panelContent(input: PanelInput): PanelCard[] {
      * 现在这一排移进了 .footer-main：那颗按钮已经被 CSS 钉在视口右下角，
      * 这一排贴在它上面，位置就回到原来那样了。
      */
-    { key: 'footer', html: `<div class="side-footer">
-      <!--
-        主按钮单独包一层（2026-11-11）。
-        手机上是"棋盘在上、侧栏在下一整条"，侧栏会长到两三屏（产兵表 + 战报），
-        「结束行动」每回合必点却排在最后——于是每回合都要往回滑两屏。
-        窄屏时这一层改成贴底固定，认输和提示仍然随内容走（它们不该常驻遮挡）。
-      -->
-      <div class="footer-main">
+    ...footerCards(detached, `<div class="footer-main">
       <div class="dock-quick-row" aria-label="快捷面板">
         <button type="button" class="dock-pill" data-act="dock-open" data-dock="match" title="查看阵营与对局概况">${uiIcon('flag')}<span>阵营</span></button>
         <button type="button" class="dock-pill" data-act="dock-open" data-dock="log" title="查看战报记录">${uiIcon('log')}<span>战报</span></button>
@@ -1056,7 +1058,7 @@ function panelContent(input: PanelInput): PanelCard[] {
              </button>`;
             })()
       }
-      </div>
+      </div>`, `
       ${input.replay ? '' : panelFold('match-actions', '对局管理', `<div class="side-actions">
         <button class="btn btn-sm btn-quiet-danger" data-act="surrender" ${myTurn ? '' : 'disabled'}>
           ${quit ? '已认输' : '认输'}
@@ -1071,7 +1073,7 @@ function panelContent(input: PanelInput): PanelCard[] {
               : '自动保存'
         }
       </div>
-    </div>` },
+    `),
   ];
 }
 
@@ -2093,30 +2095,66 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
   `;
 }
 
-/**
- * 无双模式的进化按钮（2026-12-11）。
- *
- * 只列**本局真的存在**的分支（`evolutionsFrom` 已经按兵种表裁过），
- * 买不起的按钮置灰并写明"金币不足"，而不是藏起来——玩家要知道
- * "再杀几个人就能升这个"。
- */
+/** 展开时只画当前单位仍可走的树，树枝上是单步花费，终点另列从现在起的总价。 */
+function evolutionTree(s: GameState, routes: ReturnType<typeof evolutionRoutes>): string {
+  if (!routes.some((path) => path.length > 2)) return '';
+  function rows(paths: typeof routes, depth: number, spent: number): string {
+    const steps = new Set(paths.map((path) => path[depth]!));
+    return `<ul>${[...steps].map((step) => {
+      const through = paths.filter((path) => path[depth] === step);
+      const from = through[0]![depth - 1]!.type;
+      const cost = evolveCost(s, from, step.type);
+      const total = spent + cost;
+      const end = isMusouPeakType(s, step.type);
+      return `<li><span class="evolve-step">${escapeHtml(s.unitTypes[step.type]!.name)} <small>${cost} 金</small></span>${
+        end ? `<b>${escapeHtml(step.role)} <span>共 ${total} 金</span></b>` : rows(through, depth + 1, total)
+      }</li>`;
+    }).join('')}</ul>`;
+  }
+  return `<details class="evolve-tree">
+    <summary>查看进化树 · ${routes.length} 个终点</summary>
+    <div class="hint">单步价格列在右侧，合计从当前兵种算起。</div>
+    ${rows(routes, 1, 0)}
+  </details>`;
+}
+
+/** 买不起也保留预览。点选、完整路线、满级加波都读本局的进化规则。 */
 function evolveButtons(s: GameState, unit: Unit): string {
   const options = evolutionsFrom(s, unit);
-  if (options.length === 0) return '';
+  const routes = evolutionRoutes(s, unit.type);
+  if (!options.length) {
+    const peak = routes[0]?.[0];
+    return peak && !peak.children.length ? `<div class="evolve-peak">已满级 · ${escapeHtml(peak.role)}</div>` : '';
+  }
   const extra = !s.levelState?.musouPeak && musouBonusSize(s.config.level);
   const buttons = options.map((o) => {
     const upgrades = musouCityUpgrades(s, unit.owner, o.to);
     const bonus = upgrades.length === 1
-      ? ` · 城市免费升至${escapeHtml(upgrades[0]!.era.short)}`
-      : upgrades.length ? ` · ${upgrades.length} 座城免费升级` : '';
-    return `<button class="btn btn-sm btn-block" data-act="evolve"
+      ? `城市免费升至${escapeHtml(upgrades[0]!.era.short)}`
+      : upgrades.length ? `${upgrades.length} 座城免费升级` : '';
+    const paths = routes.filter((p) => p[1]?.type === o.to);
+    const step = paths[0]?.[1];
+    const def = s.unitTypes[o.to]!;
+    const goal = isMusouPeakType(s, o.to);
+    const ends = paths.map((p) => escapeHtml(s.unitTypes[p[p.length - 1]!.type]!.name));
+    const gap = o.cost - s.players[unit.owner].gold;
+    const burst = def.burst ? ' × ' + def.burst : '';
+    const splash = def.splash ? ` · ${def.splashLine ? '直线' : ''}溅射 ${def.splash}` : '';
+    const stats = step ? `攻 ${def.atk}${burst} · 甲 ${def.armor} · 移 ${def.move} · 射程 ${def.range}${splash}` : '';
+    const notes = [stats, !goal && ends.length ? '满级 → ' + ends.join(' / ') : '', extra && goal ? `满级追加 ${extra} 名新募民兵` : ''];
+    return `<button class="btn btn-sm btn-block evolve-option" data-act="evolve"
       data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${
-        o.affordable ? '' : ' disabled title="金币不足"'
-      }>${escapeHtml(o.name)} · ${o.cost} 金${bonus}${extra && isMusouPeakType(s, o.to) ? `<br>满级追加 ${extra} 名新募民兵` : ''}</button>`;
+        o.affordable ? '' : ` disabled title="金币不足，还差 ${gap} 金"`
+      }>
+      <span class="evolve-label"><strong>${escapeHtml(o.name)}</strong>${step ? `<span>${escapeHtml(step.role)}</span>` : ''}<b>${o.cost} 金</b></span>${bonus ? `<span class="evolve-city">${bonus}</span>` : ''}
+      ${notes.filter(Boolean).map((text) => `<span>${text}</span>`).join('')}
+      ${o.affordable ? '' : `<span class="evolve-gap">还差 ${gap} 金</span>`}
+    </button>`;
   });
-  return `<div class="evolve-block" style="margin-top:10px">
-    <div class="hint" style="margin:0 0 6px">进化（花钱，不占行动）</div>
+  return `<div class="evolve-block">
+    <div class="hint">${routes.length && options.length > 1 ? '进化择一 · 选定后沿该分支升级' : '进化（花钱，不占行动）'}</div>
     ${buttons.join('')}
+    ${evolutionTree(s, routes)}
   </div>`;
 }
 

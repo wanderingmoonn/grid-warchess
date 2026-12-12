@@ -15,14 +15,15 @@
  *
  * ── 进化本身 ────────────────────────────────────────────────────
  *
- * 边表是脚本从设计文档生成的（`musou/chains.ts`），这里只做三件事：
- * 按**本局兵种表**裁剪（没开的扩展包不出现）、算钱、换兵种。
+ * 守城关使用专门的进化树。旧关卡和未指定路线的自制关使用通用边表。
+ * 两者都按本局兵种表裁剪，选项、扣金校验与满级判定共享同一来源。
  * 换兵种复用 `core/unit-transform.ts`——和孵化、晋升是同一份实现，
  * 血量按比例带过去。
  */
 
 import type { ActionResult, GameState, PlayerId, Unit } from '../types.ts';
 import { EVOLUTION_EDGES } from './chains.ts';
+import { defenseBranch, type EvolutionBranch } from './branches.ts';
 import type { MusouConfig } from './types.ts';
 import { transformUnitType } from '../unit-transform.ts';
 import { primaryPlayerSeatOfLevel } from '../level-challenges.ts';
@@ -52,8 +53,27 @@ export interface EvolutionOption {
   affordable: boolean;
 }
 
+/** 一条路线必须能走到真正的终点。禁用中间兵种时不跳级、不把断头路当满级。 */
+export function evolutionRoutes(state: GameState, type: string): EvolutionBranch[][] {
+  if (musouOf(state)?.evolution !== 'defense-v1') return [];
+  const root = defenseBranch(type);
+  function paths(node: EvolutionBranch): EvolutionBranch[][] {
+    const def = state.unitTypes[node.type];
+    if (!def || def.category === 'building') return [];
+    if (!node.children.length) return [[node]];
+    return node.children.flatMap(paths).map((route) => [node, ...route]);
+  }
+  return root ? paths(root) : [];
+}
+
 function evolutionTargets(state: GameState, type: string): string[] {
   const targets = new Set<string>();
+  if (musouOf(state)?.evolution === 'defense-v1') {
+    for (const route of evolutionRoutes(state, type)) {
+      if (route[1]) targets.add(route[1].type);
+    }
+    return [...targets];
+  }
   for (const e of EVOLUTION_EDGES) {
     if (e.from !== type) continue;
     const def = state.unitTypes[e.to];
@@ -64,6 +84,9 @@ function evolutionTargets(state: GameState, type: string): string[] {
 
 /** 终点按本局可选路线判断。没钱继续进化、手动升城都不算满级。 */
 export function isMusouPeakType(state: GameState, type: string): boolean {
+  if (musouOf(state)?.evolution === 'defense-v1') {
+    return !!state.unitTypes[type] && defenseBranch(type)?.children.length === 0;
+  }
   return !!state.unitTypes[type] && evolutionTargets(state, type).length === 0;
 }
 
@@ -127,7 +150,7 @@ export function canEvolve(
   if (!to) return { ok: false, reason: '本局没有这个兵种' };
   if (to.category === 'building') return { ok: false, reason: '建筑不能进化' };
   if (unit.type === toType) return { ok: false, reason: '已经是这个兵种了' };
-  const exists = EVOLUTION_EDGES.some((e) => e.from === unit.type && e.to === toType);
+  const exists = evolutionTargets(state, unit.type).includes(toType);
   if (!exists) return { ok: false, reason: `「${utypeName(state, unit.type)}」进化不到「${to.name}」` };
   const cost = evolveCost(state, unit.type, toType);
   const gold = state.players[unit.owner]?.gold ?? 0;

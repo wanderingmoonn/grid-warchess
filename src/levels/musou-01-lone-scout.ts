@@ -2,9 +2,9 @@ import { besieger, marcher, musouDefense } from './musou-defense.ts';
 
 export const musouLoneScout = musouDefense({
   key: 'lone-scout',
-  version: 4,
+  version: 5,
   name: '单枪匹马',
-  brief: '一名斥候守中央城。先在城里迎击北面的民兵，攒够 45 金就能进化为骑士。守住四波攻势。',
+  brief: '一名斥候守中央城。迎击北面的民兵，攒够 45 金就能选骑士或骑射手。骑士擅长突击，骑射手可转远程火力。守住四波攻势。',
   rows: [
     '................',
     '................',
@@ -37,7 +37,7 @@ export const musouLoneScout = musouDefense({
       check: { kind: 'killWindow', count: 5, withinTurns: 1 },
     },
     {
-      id: 'scout-no-gold', title: '白手起家', desc: '从 0 金起步，先用斥候击杀两名民兵才能进化为骑士。',
+      id: 'scout-no-gold', title: '白手起家', desc: '从 0 金起步，先用斥候击杀两名民兵才能首次进化。',
       modifier: { playerGoldPct: 0 },
     },
   ],

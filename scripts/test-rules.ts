@@ -410,7 +410,7 @@ import { baseUnitType, unitStatVariant } from '../src/core/unit-variant.ts';
 import { challengePlayerUnitCap, earnedChallengeIds, evaluateChallenges, resolveLevelChallenges } from '../src/core/level-challenges.ts';
 import { earnedStarsOf, markCleared, starCountOf } from '../src/storage/chapter-progress.ts';
 import { lintLevel } from '../src/core/level-lint.ts';
-import { evolutionsFrom, isMusou, musouKillReward } from '../src/core/musou/rules.ts';
+import { evolutionRoutes, evolutionsFrom, isMusou, isMusouPeakType, musouKillReward } from '../src/core/musou/rules.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
 // 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
 import { isImmuneToStatus } from '../src/core/rules.ts';
@@ -21264,10 +21264,132 @@ function musouEvolveLine(s: GameState, unitId: string, route: string[]): GameSta
   return s;
 }
 
+test('无双进化树：四种开局均能两次分叉，所有分支互斥且预览与实际花费、升城、满级相符', () => {
+  const leaves: Record<string, string[]> = {
+    scout: ['ct_tank', 'musou_recon', 'cnt_specops', 'cnt_mlrs', 'cnt_atgm'],
+    archer: ['ct_howitzer', 'cnt_specops', 'musou_gatling', 'cnt_atgm'],
+    knight: ['ct_tank', 'musou_recon', 'cnt_specops'],
+    spearman: ['ct_infantry', 'cnt_sph', 'musou_gatling'],
+  };
+  for (const key of ['lone-scout', 'twin-crossings', 'desert-command']) {
+    const start = openMusouLevel('level:musou-' + key);
+    start.players.A.gold = 3000;
+    for (const root of start.units.filter((u) => u.owner === 'A')) {
+      const seen = new Set<string>();
+      const terminals: string[] = [];
+      let forks = 0;
+      function visit(s: GameState): void {
+        const u = s.units.find((v) => v.id === root.id)!;
+        assert.ok(!seen.has(u.type), `${root.type} 的分支回环或合流到 ${u.type}`);
+        seen.add(u.type);
+        const routes = evolutionRoutes(s, u.type);
+        const opts = evolutionsFrom(s, u);
+        const era = s.unitTypes[u.type]!.era;
+        assert.deepEqual(new Set(opts.map((o) => o.to)), new Set(routes.flatMap((p) => p.slice(1, 2).map((t) => t.type))));
+        if (opts.length > 1) forks++;
+        if (!opts.length) {
+          assert.ok(isMusouPeakType(s, u.type));
+          assert.equal(era, 6);
+          assert.deepEqual(s.levelState?.musouPeak?.unitIds, [u.id]);
+          assert.equal(s.levelState?.counts?.['musou-bonus'], 1);
+          terminals.push(u.type);
+          return;
+        }
+        assert.ok(!isMusouPeakType(s, u.type));
+        assert.equal(s.levelState?.musouPeak, undefined);
+        for (const opt of opts) {
+          assert.equal(s.unitTypes[opt.to]!.era, era + 1, '不跨时代跳级');
+          const next = musouEvolveLine(s, u.id, [opt.to]);
+          assert.equal(next.players.A.gold, s.players.A.gold - opt.cost);
+          assert.equal(next.cities[0]!.era, era + 1);
+          assert.equal(u.type, routes[0]![0]!.type, '保留上一步的兵种，撤回后可重新选');
+          visit(next);
+        }
+      }
+      assert.equal(evolutionsFrom(start, root).length, 2);
+      visit(start);
+      assert.ok(forks >= 2);
+      assert.deepEqual(terminals.sort(), [...leaves[root.type]!].sort());
+    }
+  }
+});
+
+test('无双分支不能串线，读档后仍锁定，禁掉后继不会把断路当作满级', () => {
+  const start = openMusouLevel('level:musou-twin-crossings');
+  start.players.A.gold = 3000;
+  const unit = start.units.find((u) => u.owner === 'A')!;
+  const choices = (s: GameState) => evolutionsFrom(s, s.units.find((u) => u.id === unit.id)!).map((o) => o.to).sort();
+  const bow = decodeGameState(encodeGameState(musouEvolveLine(start, unit.id, ['longbow'])))!;
+  const bolt = musouEvolveLine(start, unit.id, ['crossbow']);
+  assert.deepEqual(choices(bow), ['gp_sharpshooter', 'mortar']);
+  assert.deepEqual(choices(bolt), ['gp_culverin', 'musketeer']);
+  for (const [s, toType] of [[bow, 'musketeer'], [bolt, 'mortar'], [bow, 'ct_howitzer'], [bolt, 'longbow']] as const) {
+    const gold = s.players.A.gold;
+    assert.ok(!applyAction(s, { type: 'EVOLVE', unitId: unit.id, toType }).ok);
+    assert.equal(s.players.A.gold, gold);
+    assert.equal(s.levelState?.musouPeak, undefined);
+  }
+  const limited = { ...bow, unitTypes: { ...bow.unitTypes } };
+  delete limited.unitTypes.ct_howitzer;
+  assert.deepEqual(choices(limited), ['gp_sharpshooter']);
+  assert.ok(!isMusouPeakType(limited, 'mod_heavy_mortar'));
+  assert.ok(!isMusouPeakType(limited, 'militia'));
+  assert.deepEqual(choices(start), ['crossbow', 'longbow']);
+});
+
+test('无双旧档沿用原始边表，坦克可转侦察车，长弓也能走旧机枪线', () => {
+  for (const [key, line] of [
+    ['lone-scout', ['knight', 'hussar', 'armoredcar', 'tank', 'ct_recon']],
+    ['twin-crossings', ['longbow', 'mortar', 'mg', 'hmg', 'ct_howitzer']],
+  ] as const) {
+    const level = { ...levelById('level:musou-' + key)!, musou: { chainTarget: 'musou_recruit' },
+      expansions: { require: ['pack-contemporary'] } };
+    const old = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+    old.players.A.gold = 3000;
+    const id = old.units.find((u) => u.owner === 'A')!.id;
+    const saved = decodeGameState(encodeGameState(musouEvolveLine(old, id, line.slice(0, 2))))!;
+    assert.deepEqual(musouEvolveLine(saved, id, line.slice(2)).levelState?.musouPeak?.unitIds, [id]);
+  }
+});
+
+test('无双终点拥有不同特长，关卡强化不会改写普通对局的同名兵种', () => {
+  const defense = openMusouLevel('level:musou-lone-scout');
+  const plain = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['pack-contemporary', 'era-arms'] }, 1);
+  const defs = defense.unitTypes;
+  assert.ok(defs.ct_tank!.armor > defs.musou_recon!.armor);
+  assert.ok(defs.musou_recon!.move > defs.ct_tank!.move);
+  assert.equal(defs.musou_recon!.burst, 3);
+  assert.equal(defs.musou_gatling!.burst, 4);
+  assert.equal(defs.cnt_specops!.burst, 2);
+  assert.ok(defs.cnt_specops!.abilities?.includes('stealth'));
+  assert.ok(defs.cnt_atgm!.splashLine && defs.cnt_atgm!.range > defs.ct_howitzer!.range);
+  assert.ok(defs.ct_howitzer!.splash && !defs.ct_howitzer!.splashLine);
+  assert.ok(!plain.unitTypes.cnt_specops!.burst && !plain.unitTypes.cnt_atgm!.splashLine);
+  assert.ok(plain.unitTypes.ct_infantry!.armor < defs.ct_infantry!.armor);
+  assert.ok(!plain.unitTypes.musou_gatling && !plain.unitTypes.musou_recon);
+});
+
+test('无双装甲车已出手一次后转重甲不能再开火，转游击仍保留剩余一次', () => {
+  const s = openMusouLevel('level:musou-lone-scout');
+  s.players.A.gold = 3000;
+  const id = s.units.find((u) => u.owner === 'A')!.id;
+  const car = musouEvolveLine(s, id, ['knight', 'hussar', 'armoredcar']);
+  const first = applyAction(car, { type: 'ATTACK', unitId: id, targetId: musouEnemies(car)[0]!.id });
+  assert.ok(first.ok);
+  const into = (to: string) => musouEvolveLine(first.state, id, [to]).units.find((u) => u.id === id)!;
+  const tank = into('tank');
+  assert.ok(tank.acted);
+  assert.equal(tank.attacksLeft, 0);
+  const fast = into('musou_raider');
+  assert.ok(!fast.acted);
+  assert.equal(fast.attacksLeft, 1);
+  assert.ok(fast.moved && tank.moved);
+});
+
 test('无双满级加波独立于常规进攻，读档、撤回重演和第二名守军满级都不叠加', () => {
   for (const [key, line, peak, count] of [
-    ['lone-scout', ['knight', 'hussar', 'armoredcar', 'tank'], 'ct_recon', 8],
-    ['twin-crossings', ['longbow', 'mortar', 'mg', 'hmg'], 'ct_howitzer', 10],
+    ['lone-scout', ['knight', 'hussar', 'armoredcar', 'musou_raider'], 'musou_recon', 8],
+    ['twin-crossings', ['longbow', 'mortar', 'ind_trenchmortar', 'mod_heavy_mortar'], 'ct_howitzer', 10],
     ['desert-command', ['hussar', 'armoredcar', 'tank'], 'ct_tank', 12],
   ] as const) {
     const start = openMusouLevel('level:musou-' + key);
@@ -21326,7 +21448,7 @@ test('满级加波只退主动点杀新募民兵的攻击，移动不回退，�
   const river = openMusouLevel('level:musou-twin-crossings');
   river.players.A.gold = 1000;
   const gun = river.units.find((u) => u.owner === 'A')!.id;
-  const ready = musouEvolveLine(river, gun, ['longbow', 'mortar', 'mg', 'hmg', 'ct_howitzer']);
+  const ready = musouEvolveLine(river, gun, ['longbow', 'mortar', 'ind_trenchmortar', 'mod_heavy_mortar', 'ct_howitzer']);
   const bow = musouEnemies(ready).find((u) => u.type === 'archer')!;
   const blast = applyAction(ready, { type: 'ATTACK', unitId: gun, targetId: bow.id });
   assert.ok(blast.ok);
