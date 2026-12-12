@@ -14,12 +14,37 @@
 
 import { passable } from '../core/config.ts';
 import { cityLookup, DEFAULT_CITY_SIZE as EDITOR_CITY_SIZE, type CityHit } from '../core/fixed-maps.ts';
-import { levelCityPoints } from '../core/level-deployment.ts';
+import { levelCityPoints, levelSeats } from '../core/level-deployment.ts';
 import type { LevelDef, LevelZone } from '../core/level.ts';
 import { terrainFromChar } from '../core/mapgen.ts';
-import type { Terrain } from '../core/types.ts';
+import { PLAYER_ORDER, type PlayerId, type Terrain } from '../core/types.ts';
 
 export { cityLookup, EDITOR_CITY_SIZE, type CityHit };
+
+export type CityPoints = ReturnType<typeof levelCityPoints>;
+
+/** 快照与编辑副本都保留单座城市的时代，不共享可变的城位。 */
+export function cloneCities(src: CityPoints, seats: readonly PlayerId[] = PLAYER_ORDER): CityPoints {
+  const copy: CityPoints = {};
+  for (const seat of seats) {
+    const list = src[seat];
+    if (list?.length) copy[seat] = list.map((p) => ({ ...p }));
+  }
+  return copy;
+}
+
+/** 与 levelCityPoints 对应。画布和席位面板用相同的规则拆回地图和席位配置。 */
+export function withLevelCities(level: LevelDef, cities: CityPoints): LevelDef {
+  const active = levelSeats(level).filter((seat) => !level.seats?.cityless?.includes(seat));
+  const { A = [], B = [], ...extra } = cloneCities(cities, active);
+  const next: LevelDef = { ...level, map: { ...level.map, citiesA: A, citiesB: B } };
+  if (level.seats) {
+    next.seats = { ...level.seats };
+    if (Object.keys(extra).length) next.seats.cities = extra;
+    else delete next.seats.cities;
+  }
+  return next;
+}
 
 /** 造一张 w×h 的字符网格，越界/缺字符一律当平原 */
 export function gridFromRows(rows: string[], w: number, h: number): string[][] {
@@ -122,73 +147,92 @@ export function renderLevelGrid(el: HTMLElement, o: RenderOptions): void {
       const hit = o.cityAt?.(x, y) ?? null;
       const terrain = cellTone(o.grid, hit, x, y);
       const label = hit && hit.origin.x === x && hit.origin.y === y ? (o.cityLabel?.(hit) ?? hit.seat) : '';
-      const extra = o.extraClass?.(x, y, hit) ?? '';
-      const selected = inZone(x, y) ? (extra ? ' is-selected' : 'is-selected') : '';
+      const owner = hit ? ` own-${hit.seat}` : '';
+      const extra = o.extraClass?.(x, y, hit);
+      const selected = inZone(x, y) ? ' is-selected' : '';
       const over = o.overlay?.(x, y) ?? '';
       parts.push(
-        `<div class="tile t-${terrain} ${extra}${selected}" data-x="${x}" data-y="${y}" title="${x}, ${y}">${label}${over}</div>`,
+        `<div class="tile t-${terrain}${owner}${extra ? ' ' + extra : ''}${selected}" data-x="${x}" data-y="${y}" title="${x}, ${y}">${label}${over}</div>`,
       );
     }
   }
   el.innerHTML = parts.join('');
 }
 
-/** 拖拽框选一块矩形区域。事件选区和胜负条件（护送点）都要用它 */
-export interface ZoneDragOptions {
-  /** 什么时候允许拖（比如"只有点了选区域之后"）。省略 = 一直允许 */
+type GridCell = { x: number; y: number };
+
+interface GridStrokeOptions {
   enabled?: () => boolean;
-  /** 拖拽过程中的预览，松手前会一直回调 */
+  onStart: (cell: GridCell) => void;
+  onMove: (cell: GridCell) => void;
+  onEnd?: (cell: GridCell | null) => void;
+}
+
+/** 一次按下只跟踪同一个指针。让不会被重绘替换的容器接收松手，移出地图后也能结束这一笔。 */
+export function bindGridStroke(el: HTMLElement, o: GridStrokeOptions): void {
+  let pointer: number | null = null;
+  let last: GridCell | null = null;
+  el.addEventListener('pointerdown', (ev) => {
+    if (pointer !== null || ev.button > 0 || (o.enabled && !o.enabled())) return;
+    const cell = cellFromEvent(ev, el);
+    if (!cell) return;
+    ev.preventDefault();
+    pointer = ev.pointerId ?? 0;
+    if (ev.isTrusted) el.setPointerCapture?.(pointer);
+    last = cell;
+    o.onStart(cell);
+  });
+  el.addEventListener('pointermove', (ev) => {
+    if (pointer !== (ev.pointerId ?? 0)) return;
+    const cell = cellFromEvent(ev, el);
+    if (!cell || (cell.x === last?.x && cell.y === last.y)) return;
+    last = cell;
+    o.onMove(cell);
+  });
+  const finish = (ev: PointerEvent): void => {
+    if (pointer !== (ev.pointerId ?? 0)) return;
+    const end = ev.type === 'pointerup' ? cellFromEvent(ev, el) ?? last : null;
+    pointer = null;
+    last = null;
+    o.onEnd?.(end);
+  };
+  el.addEventListener('pointerup', finish);
+  el.addEventListener('pointercancel', finish);
+  el.addEventListener('lostpointercapture', finish);
+}
+
+/** 画地形、事件选区和护送目标共用矩形手势。 */
+export interface ZoneDragOptions {
+  enabled?: () => boolean;
   onUpdate?: (zone: LevelZone | null) => void;
   onCommit: (zone: LevelZone) => void;
 }
 
-/**
- * 给一块网格绑上"拖一个矩形"的手势。
- *
- * 抽出来的原因：事件表单的选区和胜负条件的护送区是同一件事。
- * 各写一份的话，早晚出现"事件里拖出来是 3×2，胜负里拖出来是 2×3"这种鬼问题。
- */
 export function bindZoneDrag(el: HTMLElement, o: ZoneDragOptions): void {
-  let anchor: { x: number; y: number } | null = null;
-  let now: { x: number; y: number } | null = null;
+  let anchor: GridCell;
+  const zoneOf = (cell: GridCell): LevelZone =>
+    zoneBounds({ x0: anchor.x, y0: anchor.y, x1: cell.x, y1: cell.y });
 
-  const zoneOf = (): LevelZone | null => {
-    if (!anchor || !now) return null;
-    return zoneBounds({ x0: anchor.x, y0: anchor.y, x1: now.x, y1: now.y });
-  };
-
-  el.addEventListener('pointerdown', (ev) => {
-    if (o.enabled && !o.enabled()) return;
-    const cell = cellFromEvent(ev, el);
-    if (!cell) return;
-    ev.preventDefault();
-    anchor = cell;
-    now = cell;
-    o.onUpdate?.(zoneOf());
+  bindGridStroke(el, {
+    enabled: o.enabled,
+    onStart: (cell) => {
+      anchor = cell;
+      o.onUpdate?.(zoneOf(cell));
+    },
+    onMove: (cell) => o.onUpdate?.(zoneOf(cell)),
+    onEnd: (cell) => {
+      if (cell) o.onCommit(zoneOf(cell));
+      else o.onUpdate?.(null);
+    },
   });
-
-  el.addEventListener('pointermove', (ev) => {
-    if (!anchor) return;
-    const cell = cellFromEvent(ev, el);
-    if (!cell) return;
-    now = cell;
-    o.onUpdate?.(zoneOf());
-  });
-
-  const finish = (): void => {
-    if (!anchor) return;
-    const zone = zoneOf() ?? { x0: anchor.x, y0: anchor.y, x1: anchor.x, y1: anchor.y };
-    anchor = null;
-    now = null;
-    o.onCommit(zone);
-  };
-  el.addEventListener('pointerup', finish);
-  el.addEventListener('pointercancel', finish);
 }
 
 /** 从鼠标/指针事件里取出格子坐标（点在格子外面返回 null） */
-export function cellFromEvent(ev: Event, root: HTMLElement): { x: number; y: number } | null {
-  const target = ev.target as HTMLElement | null;
+export function cellFromEvent(ev: MouseEvent, root: HTMLElement): GridCell | null {
+  // 捕获指针后 target 是容器，仍须按真实坐标找到鼠标下方的格子。
+  const target = ev.target === root && ev.isTrusted
+    ? root.ownerDocument.elementFromPoint(ev.clientX, ev.clientY)
+    : ev.target as Element | null;
   const cell = target?.closest<HTMLElement>('[data-x]');
   if (!cell || !root.contains(cell)) return null;
   const x = Number(cell.dataset.x);

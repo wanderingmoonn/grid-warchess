@@ -9,14 +9,15 @@
  *      不用另写失败条件。
  */
 
-import { UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { isPseudoUnit } from '../core/config.ts';
+import { levelSeats } from '../core/level-deployment.ts';
+import { knownUnits } from '../core/level-lint.ts';
 import { goalText, type LevelDef, type LevelGoal, type LevelZone } from '../core/level.ts';
-import { bindGridCoords, bindZoneDrag, centerZone, cityLookup, gridFromRows, renderLevelGrid, zoneText } from './level-grid.ts';
+import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import type { PlayerId } from '../core/types.ts';
+import { bindGridCoords, bindZoneDrag, centerZone, levelGrid, renderLevelGrid, zoneText } from './level-grid.ts';
 import { toast } from './toast.ts';
 
-const SEAT_ORDER: PlayerId[] = ['A', 'B', 'C', 'D'];
-const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
 const KIND_NAME: Record<string, string> = {
   survive: '守住一段时间',
   escort: '把兵送到某处',
@@ -36,21 +37,11 @@ const esc = (t: string) =>
 
 export function openLevelGoals(opts: LevelGoalsOptions): void {
   const level = opts.level;
-  const w = level.map.w;
-  const h = level.map.h;
-  const seatCount = level.seats?.count ?? 2;
-  const seats = SEAT_ORDER.slice(0, seatCount);
-  const grid = gridFromRows(level.map.rows, w, h);
-  const cityAt = cityLookup(
-    {
-      A: level.map.citiesA,
-      B: level.map.citiesB,
-      ...(level.seats?.cities?.C ? { C: level.seats.cities.C } : {}),
-      ...(level.seats?.cities?.D ? { D: level.seats.cities.D } : {}),
-    },
-    2,
-  );
-  const catalog = { ...UNIT_TYPES, ...(level.units ?? {}) };
+  const board = levelGrid(level);
+  const { w, h } = board;
+  const seats = levelSeats(level);
+  const seatCount = seats.length;
+  const catalog = knownUnits(level);
   const unitList = Object.values(catalog).filter((d) => !isPseudoUnit(d.id));
 
   let goals: LevelGoal[] = structuredClone(level.goals ?? []);
@@ -244,13 +235,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
 
   function renderMap(): void {
     const zone = preview ?? (picking !== null && goals[picking]?.kind === 'escort' ? (goals[picking] as { zone: LevelZone }).zone : null);
-    renderLevelGrid(canvasEl, {
-      w,
-      h,
-      grid,
-      cityAt,
-      selectedZone: zone,
-    });
+    renderLevelGrid(canvasEl, { ...board, selectedZone: zone });
     pickStateEl.textContent = picking !== null ? '正在框选「送到哪里」…' : '';
   }
 

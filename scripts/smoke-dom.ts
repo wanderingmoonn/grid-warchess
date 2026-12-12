@@ -108,7 +108,7 @@ import type { BoardUi } from '../src/ui/board.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks } from '../src/ui/books.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
-import { LEVELS, goalText, levelById } from '../src/core/level.ts';
+import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts';
 import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
@@ -13877,8 +13877,179 @@ check('画布不再给"没有城"的那一方摆城', () => {
   );
 });
 
-// 收尾
 topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
+
+// 复用当前的编辑器，逐项从完整的六席关卡开始。保存后再按正式入口解析一次。
+{
+  const editor = topMask()!;
+  const ta = editor.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const six = (): LevelDef => ({
+    id: 'user:editor-six', name: '城位回归', version: 1,
+    map: {
+      id: 'user:editor-map', name: '六席地图', w: 12, h: 12, rows: Array(12).fill('.'.repeat(12)),
+      citiesA: [{ x: 0, y: 0, era: 3 }], citiesB: [{ x: 10, y: 0, era: 2 }],
+    },
+    seats: {
+      count: 6, ai: ['B'], cityEra: { C: 2, E: 1 }, noUpgrade: ['C', 'F'],
+      cities: {
+        C: [{ x: 0, y: 10, era: 4 }], D: [{ x: 10, y: 10 }],
+        E: [{ x: 4, y: 8, era: 3 }], F: [{ x: 8, y: 4, era: 4 }],
+      },
+    },
+    setup: { gold: { A: 0, E: 50, F: 0 } },
+  });
+  const pick = (selector: string) => topMask()!.querySelector<HTMLElement>(selector)!;
+  const act = (name: string) => pick(`[data-act="${name}"]`).click();
+  const open = (name: string, level: LevelDef): void => {
+    ta.value = JSON.stringify(level);
+    ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+    act(name);
+    assert.notEqual(topMask(), editor, `打不开${name}面板`);
+  };
+  const apply = (): LevelDef => {
+    act('apply');
+    assert.equal(topMask(), editor, pick('[data-foot]').textContent ?? '没能应用面板');
+    const saved = JSON.parse(ta.value) as LevelDef;
+    assert.ok(validateLevel(saved).ok, '写回的关卡还要能重新打开');
+    return saved;
+  };
+
+  check('六席画布能显示紫青两家，裁掉边缘再撤销和重做保留逐城时代', () => {
+    const level = six();
+    open('canvas', level);
+    assert.match(pick('[data-size-line]').textContent!, /紫方 1 城.*青方 1 城/);
+    assert.equal(pick('[data-x="4"][data-y="8"]').textContent, 'E');
+    assert.equal(pick('[data-x="8"][data-y="4"]').textContent, 'F');
+    (pick('[data-w]') as HTMLInputElement).value = '8';
+    (pick('[data-h]') as HTMLInputElement).value = '8';
+    act('resize');
+    act('undo');
+    act('redo');
+    assert.equal(pick('[data-canvas]').childElementCount, 64);
+    act('undo');
+    assert.equal(pick('[data-canvas]').childElementCount, 144);
+    const saved = apply();
+    assert.deepEqual(saved.map.citiesA, level.map.citiesA);
+    assert.deepEqual(saved.map.citiesB, level.map.citiesB);
+    assert.deepEqual(saved.seats, level.seats);
+  });
+
+  check('撤销后刷同种地形、误点城格或框住整座城都不会抹掉重做', () => {
+    open('canvas', six());
+    pick('[data-ch="f"]').click();
+    paintAt(3, 3);
+    act('undo');
+    pick('[data-ch="."]').click();
+    paintAt(3, 3);
+    paintAt(0, 0);
+    pick('[data-rect]').click();
+    dragOnMap(1, 1, 0, 0);
+    act('redo');
+    assert.ok(pick('[data-x="3"][data-y="3"]').classList.contains('t-forest'));
+    pick('[data-ch="f"]').click();
+    dragOnMap(3, 3, 3, 3);
+    act('undo');
+    const saved = apply();
+    assert.equal(saved.map.rows[3][3], '.');
+    assert.equal(saved.seats?.cities?.F?.[0].era, 4);
+  });
+
+  check('反向刷矩形跳过城格，摆城时同一次按下只生效一次', () => {
+    open('canvas', six());
+    pick('[data-ch="f"]').click();
+    pick('[data-rect]').click();
+    dragOnMap(2, 2, 0, 0);
+    pick('[data-seat="E"]').click();
+    dragOnMap(6, 5, 7, 6);
+    const saved = apply();
+    assert.deepEqual(saved.map.rows.slice(0, 3).map((row) => row.slice(0, 3)), ['..f', '..f', 'fff']);
+    assert.deepEqual(saved.seats?.cities?.E, [{ x: 4, y: 8, era: 3 }, { x: 6, y: 5 }]);
+  });
+
+  check('无城的红方和紫方能保存，无城笔刷点到蓝城也不会删城', () => {
+    const level = six();
+    level.map.citiesA = [];
+    level.seats!.cityless = ['A', 'E'];
+    delete level.seats!.cities!.E;
+    delete level.seats!.cityEra!.E;
+    open('canvas', level);
+    pick('[data-seat="E"]').click();
+    paintAt(10, 0);
+    assert.match(pick('[data-foot]').textContent!, /没有城/);
+    const saved = apply();
+    assert.deepEqual(saved.map.citiesA, []);
+    assert.deepEqual(saved.map.citiesB, level.map.citiesB);
+    assert.deepEqual(saved.seats, level.seats);
+  });
+
+  check('第九座城在写回草稿之前拦下，撤销后能继续保存', () => {
+    const level = six();
+    level.seats!.cities!.C = Array.from({ length: 8 }, (_, i) => ({ x: (i % 4) * 2, y: i < 4 ? 2 : 4 }));
+    open('canvas', level);
+    const before = ta.value;
+    pick('[data-seat="C"]').click();
+    paintAt(0, 8);
+    act('apply');
+    assert.notEqual(topMask(), editor);
+    assert.match(pick('[data-issues]').textContent!, /最多 8/);
+    assert.equal(ta.value, before);
+    act('undo');
+    assert.equal(pick('[data-issues]').textContent, '');
+    assert.deepEqual(apply().seats?.cities, level.seats!.cities);
+  });
+
+  check('切换无城、还原城市和缩减席位保留其余城市、禁升城和开局金', () => {
+    const level = six();
+    open('seats', level);
+    pick('[data-cityless-for="C"]').click();
+    pick('[data-cityless-for="C"]').click();
+    pick('[data-cityless-for="E"]').click();
+    const empty = apply();
+    assert.deepEqual(empty.seats?.cityless, ['E']);
+    assert.equal(empty.seats?.cities?.E, undefined);
+    assert.deepEqual(empty.seats?.cities?.C, level.seats?.cities?.C);
+    assert.deepEqual(empty.seats?.cityEra, { C: 2 });
+    assert.deepEqual(empty.seats?.noUpgrade, ['C', 'F']);
+    assert.deepEqual(empty.setup?.gold, level.setup?.gold);
+    open('seats', empty);
+    pick('[data-cityless-for="E"]').click();
+    assert.equal(apply().seats?.cities?.E?.length, 1);
+    open('seats', empty);
+    pick('[data-count-btn="4"]').click();
+    const four = apply();
+    assert.equal(four.seats?.cityless, undefined);
+    assert.deepEqual(four.seats?.noUpgrade, ['C']);
+    assert.deepEqual(four.setup?.gold, { A: 0 });
+  });
+
+  check('胜负面板选中青方目标，护送区和事件区反向拖框的坐标与格数一致', () => {
+    const level = six();
+    const zone = { x0: 1, y0: 1, x1: 1, y1: 1 };
+    level.goals = [{ kind: 'escort', seat: 'F', zone }];
+    level.events = [{ id: 'light', when: { kind: 'turn', at: 1 }, do: [{ kind: 'reveal', zone }] }];
+    open('goals', level);
+    const seat = pick('[data-seat="0"]') as HTMLSelectElement;
+    assert.equal(seat.value, 'F');
+    assert.deepEqual([...seat.options].slice(4).map((opt) => opt.textContent), ['紫方', '青方']);
+    assert.equal(pick('[data-x="4"][data-y="8"]').textContent, 'E');
+    pick('[data-pick="0"]').click();
+    dragOnMap(8, 7, 5, 4);
+    const text = pick('[data-pick="0"]').textContent;
+    assert.equal(text, '5,4 → 8,7（16 格）');
+    const goals = apply();
+    const expected = { x0: 5, y0: 4, x1: 8, y1: 7 };
+    assert.deepEqual(goals.goals?.[0], { kind: 'escort', seat: 'F', zone: expected });
+    open('events', goals);
+    pick('[data-pick-do-zone]').click();
+    dragOnMap(8, 7, 5, 4);
+    assert.equal(pick('[data-pick-do-zone]').textContent, text);
+    const reveal = apply().events?.[0].do[0];
+    assert.ok(reveal?.kind === 'reveal');
+    assert.deepEqual(reveal.zone, expected);
+  });
+}
+
+// 收尾
 topMask()?.querySelector<HTMLElement>('[data-act="close"]')?.click();
 
 check('信息层级：单位与对局管理默认收起，重绘保留展开状态', () => {

@@ -12,11 +12,14 @@
 
 import { ERAS } from '../core/config.ts';
 import { levelCityPoints } from '../core/level-deployment.ts';
-import type { LevelDef, LevelSeats } from '../core/level.ts';
+import { validateLevel, type LevelDef, type LevelSeats } from '../core/level.ts';
 import type { MapPoint } from '../core/fixed-maps.ts';
 import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import { PLAYER_ORDER as SEAT_ORDER, type PlayerId, type SeatCount } from '../core/types.ts';
-import { EDITOR_CITY_SIZE as CITY_SIZE, cityLookup, cityPlacementIssue, gridFromRows } from './level-grid.ts';
+import {
+  EDITOR_CITY_SIZE as CITY_SIZE, cityLookup, cityPlacementIssue, cloneCities, gridFromRows,
+  withLevelCities, type CityPoints,
+} from './level-grid.ts';
 import { toast } from './toast.ts';
 
 export interface LevelSeatsOptions {
@@ -54,7 +57,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     for (const seat of group) teamNo[seat] = gi + 1;
   }
   const grid = gridFromRows(level.map.rows, w, h);
-  const cities = structuredClone(levelCityPoints(level));
+  let cities = cloneCities(levelCityPoints(level));
   let startEra = level.setup?.startEra;
 
   const mask = document.createElement('div');
@@ -137,8 +140,8 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
    * 加不了第三家，就没法在画布上摆它的城；而画布的席位页签是跟着 `seats.count` 走的。
    * 所以先塞到角落，作者再去画布挪。找不到空地才真的拒绝。
    */
-  const findCitySpot = (): MapPoint | null => {
-    const cityAt = cityLookup(cities);
+  const findCitySpot = (occupied: CityPoints): MapPoint | null => {
+    const cityAt = cityLookup(occupied);
     const candidates: MapPoint[] = [
       { x: 1, y: h - 1 - CITY_SIZE },
       { x: w - 1 - CITY_SIZE, y: 1 },
@@ -146,27 +149,36 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
       { x: w - 1 - CITY_SIZE, y: h - 1 - CITY_SIZE },
       { x: Math.floor((w - CITY_SIZE) / 2), y: Math.floor((h - CITY_SIZE) / 2) },
     ];
-    return candidates.find((p) => !cityPlacementIssue(grid, cityAt, p.x, p.y)) ?? null;
+    const preferred = candidates.find((p) => !cityPlacementIssue(grid, cityAt, p.x, p.y));
+    if (preferred) return preferred;
+    // 角落和中心都被占用时，贴边等其他合法位置仍可放城。
+    for (let y = 0; y <= h - CITY_SIZE; y += 1) {
+      for (let x = 0; x <= w - CITY_SIZE; x += 1) {
+        if (!cityPlacementIssue(grid, cityAt, x, y)) return { x, y };
+      }
+    }
+    return null;
   };
 
   const setCount = (n: SeatCount): void => {
     if (n === count) return;
     if (n > count) {
-      // 加席位：每一家都要有城，否则数据过不了校验（也就打不开画布）
+      // 一次加多席，全都找到位置才写回，避免半途失败后留下未入席的城。
+      const pending = { ...cities };
       for (const seat of SEAT_ORDER.slice(count, n)) {
-        if (seat === 'A' || seat === 'B') continue;
-        if ((cities[seat] ?? []).length > 0) continue;
-        const spot = findCitySpot();
+        const spot = findCitySpot(pending);
         if (!spot) {
-          footEl.textContent = `加不了第 ${n} 家：地图上找不到一块空着的平地放城。先去「画地图」腾地方。`;
+          footEl.textContent = `无法增加到 ${n} 家。请先去「画地图」为${SEAT_NAME[seat]}腾出 ${CITY_SIZE}×${CITY_SIZE} 的空地。`;
           return;
         }
-        cities[seat] = [spot];
+        pending[seat] = [spot];
       }
+      cities = pending;
     } else {
       // 减席位：把尾巴上那几家的城 / 晚登场 / 时代一起清掉，别留下查不到的脏数据
       for (const seat of SEAT_ORDER.slice(n, count)) {
-        if (seat !== 'A' && seat !== 'B') delete cities[seat];
+        delete cities[seat];
+        cityless.delete(seat);
         hidden.delete(seat);
         delete cityEra[seat];
         delete teamNo[seat];
@@ -252,7 +264,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     footEl.textContent =
       noCity.length > 0
         ? `${noCity.map((s) => SEAT_NAME[s] ?? s).join('、')}还没有城。${noCity.some((s) => s !== 'A' && s !== 'B') ? '去「画地图」给它们各摆一座。' : ''}`
-        : '中途登场的席位要有事件把它叫上场（现在是 lint 在提醒，事件表单还没做）。';
+        : '城位可以在「画地图」里调整。中途登场的席位还需要在「事件」里设置登场时机。';
   };
 
   mask.addEventListener('change', (ev) => {
@@ -309,11 +321,18 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
     const citylessSeat = el.getAttribute('data-cityless-for') as PlayerId | null;
     if (citylessSeat) {
       if ((el as HTMLInputElement).checked) {
+        // 保存时再移除城和时代，勾错后取消能完整还原。
         cityless.add(citylessSeat);
-        // 没城就不该有"城的时代"，也不该留着城位（两边都写会被校验拒）
-        delete cityEra[citylessSeat];
-        if (citylessSeat === 'C' || citylessSeat === 'D') delete cities[citylessSeat];
       } else {
+        if (!cities[citylessSeat]?.length) {
+          const spot = findCitySpot(cities);
+          if (!spot) {
+            render();
+            footEl.textContent = `请先去「画地图」为${SEAT_NAME[citylessSeat]}腾出 ${CITY_SIZE}×${CITY_SIZE} 的空地，再取消「没有城」。`;
+            return;
+          }
+          cities[citylessSeat] = [spot];
+        }
         cityless.delete(citylessSeat);
       }
       render();
@@ -347,16 +366,6 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
         footEl.textContent = `${clash.map((s) => SEAT_NAME[s] ?? s).join('、')}同时被标成「没有城」和「中途才登场」：未登场要靠 deploy 事件放城，这两件事冲突。`;
         return;
       }
-      const next: LevelDef = { ...level };
-      // A/B 的城位在地图里，标了"没有城"就要一起清掉（不然校验会拒）
-      if (cityless.has('A') || cityless.has('B')) {
-        next.map = {
-          ...level.map,
-          ...(cityless.has('A') ? { citiesA: [] } : {}),
-          ...(cityless.has('B') ? { citiesB: [] } : {}),
-        };
-      }
-
       /*
        * 同盟：队号分组。校验三条，都是"写错就造出坏局面"的：
        * 队数不足 2（没有敌人）、某队只剩已出局的人（这里不涉及）、
@@ -379,6 +388,9 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
         teams = list;
       }
 
+      const eras = { ...cityEra };
+      for (const seat of cityless) delete eras[seat];
+      const noUpgrade = level.seats?.noUpgrade?.filter((seat) => seated().includes(seat));
       const seats: LevelSeats = {
         count,
         ...(cityless.size > 0 ? { cityless: [...cityless] } : {}),
@@ -386,18 +398,10 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
         // 显式写出来（含空数组）：这是"这一关的硬设定"，不留给面板去猜
         ai: [...ai],
         ...(hidden.size > 0 ? { hidden: [...hidden] } : {}),
-        ...(Object.keys(cityEra).length > 0 ? { cityEra: { ...cityEra } } : {}),
-        ...(count > 2
-          ? {
-              cities: Object.fromEntries(
-                (['C', 'D', 'E', 'F'] as const)
-                  .filter((seat) => (cities[seat] ?? []).length > 0)
-                  .map((seat) => [seat, cities[seat]!.map((p) => ({ ...p }))]),
-              ),
-            }
-          : {}),
+        ...(Object.keys(eras).length > 0 ? { cityEra: eras } : {}),
+        ...(noUpgrade?.length ? { noUpgrade } : {}),
       };
-      next.seats = seats;
+      const next = withLevelCities({ ...level, seats }, cities);
       const setup = { ...(level.setup ?? {}) };
       if (startEra === undefined) delete (setup as { startEra?: number }).startEra;
       else setup.startEra = startEra;
@@ -412,9 +416,10 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
       else delete (setup as { fog?: boolean }).fog;
 
       const gold: Partial<Record<PlayerId, number>> = {};
-      for (const seat of ['A', 'B'] as PlayerId[]) {
+      for (const seat of seated()) {
         const box = mask.querySelector<HTMLInputElement>(`[data-gold="${seat}"]`);
-        const raw = box?.value.trim() ?? '';
+        // 面板只显示红蓝两家的输入框，保留其余在场席位的开局金（包括 0）。
+        const raw = box ? box.value.trim() : String(level.setup?.gold?.[seat] ?? '');
         if (raw === '') continue;
         const n = Math.round(Number(raw));
         if (!Number.isFinite(n) || n < 0 || n > 9999) {
@@ -428,6 +433,11 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
       if (Object.keys(setup).length > 0) next.setup = setup;
       else delete (next as { setup?: unknown }).setup;
 
+      const checked = validateLevel(next);
+      if (!checked.ok) {
+        footEl.textContent = checked.errors.join('。');
+        return;
+      }
       opts.onApply(next);
       mask.remove();
       toast('席位已更新，别忘了点「保存到我的关卡」');
