@@ -1041,7 +1041,11 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
   boardEl!.addEventListener('click', (e) => {
     if (busy || finished || state.current !== 'A') return;
-    const coords = coordsFromEvent(e);
+    const mouse = e instanceof MouseEvent ? e : null;
+    const wantMove = forceMode === 'move' || mouse?.altKey === true;
+    const wantAttack = forceMode === 'attack' || mouse?.shiftKey === true;
+    const canPickTarget = !wantMove && !pendingSkill && !state.pendingEgg;
+    const coords = coordsFromEvent(e, canPickTarget ? targets : undefined);
     if (!coords) return;
     const { x, y } = coords;
 
@@ -1071,9 +1075,6 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       return;
     }
 
-    const mouse = e instanceof MouseEvent ? e : null;
-    const wantMove = forceMode === 'move' || mouse?.altKey === true;
-    const wantAttack = forceMode === 'attack' || mouse?.shiftKey === true;
     const cell = y * earthW(state) + x;
     const unit = selected();
 
@@ -1097,9 +1098,10 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
         flash('先选中一个兵，再点强制攻击');
         return;
       }
-      const hit = coords.cityId ? undefined : stackAt(x, y).find((u) => targets.includes(u.id));
-      if (hit) {
-        tryCombat({ type: 'ATTACK', unitId: unit.id, targetId: hit.id, x, y });
+      const targetId = coords.cityId ? undefined :
+        coords.targetUnitId ?? stackAt(x, y).find((u) => targets.includes(u.id))?.id;
+      if (targetId) {
+        tryCombat({ type: 'ATTACK', unitId: unit.id, targetId, x, y });
         return;
       }
       if (siegeCity) {
@@ -1112,7 +1114,9 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     }
 
     if (coords.cityId) pick = null;
-    const clicked = coords.cityId ? undefined : pickUnitAt(x, y, false);
+    const directTarget = coords.targetUnitId;
+    const clicked = coords.cityId ? undefined :
+      directTarget ? state.units.find((u) => u.id === directTarget) : pickUnitAt(x, y, false);
 
     // 先判"我方单位"：点自己的兵永远是选中，不会误触发攻击
     if (clicked && clicked.owner === 'A') {

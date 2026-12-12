@@ -426,7 +426,7 @@ function drawLevySoldier(
 
 /**
  * 绘制指定兵种的斜俯视微缩模型 + 底座战术标识 + 血条/行动点/选中与目标准星。
- * 返回用于命中检测的屏幕空间凸四边形（由调用方写入 `faces`）。
+ * 返回估算的屏幕包围框，供正俯视命中和斜俯视轮廓采样使用。
  */
 export function paintAngledUnit(
   ctx: CanvasRenderingContext2D,
