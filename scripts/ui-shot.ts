@@ -1005,18 +1005,13 @@ if (ARGS.includes('angled')) {
     throw new Error(`斜俯视画布没出来：${JSON.stringify(info)}`);
   }
   if (ARGS.includes('godrank')) {
-    const info = await evaluate(`(() => {
+    // 1) 先点一个修士，确认属性卡出现
+    const pick = await evaluate(`(() => {
       const el = document.querySelector('#commander');
-      const html = el ? el.innerHTML : '';
-      const chips = [...document.querySelectorAll('[data-act=\"god-rank\"]')];
-      return {
-        commanderHidden: el ? el.hidden : 'no-el',
-        hasRankRow: html.includes('修士境界'),
-        rankChips: chips.map(c => c.textContent),
-        cultivatorCount: (html.match(/全场 (\d+) 个/) || [])[1] ?? 'n/a',
-      };
+      const txt = el ? el.textContent : '';
+      return { hasCommander: !!el, hidden: el ? el.hidden : null, len: txt.length, sample: txt.slice(0, 120) };
     })()`);
-    console.log('[godrank]', JSON.stringify(info));
+    console.log('[godrank 选中前]', JSON.stringify(pick));
   }
   await shot(`30-angled${BIG ? '-32' : ''}${fogOn ? '-fog' : ''}-${tag}`);
   const layers = () => evaluate(`(() => {

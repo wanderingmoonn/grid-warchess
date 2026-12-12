@@ -52,7 +52,7 @@ import {
   unitsOf,
   unitYieldAt,
 } from '../src/core/rules.ts';
-import { battleStatusShell, renderPanel, topbarShell, updateBattleStatus } from '../src/ui/panel.ts';
+import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus } from '../src/ui/panel.ts';
 import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
 import { settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
@@ -89,6 +89,7 @@ import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tu
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
+import { setCultivationRank } from '../src/core/cultivation/progression.ts';
 import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
 import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
 import { createBoardViewport } from '../src/ui/board-viewport.ts';
@@ -14690,4 +14691,110 @@ check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 
     if (prevRaw === null) window.localStorage.removeItem(progKey);
     else window.localStorage.setItem(progKey, prevRaw);
   }
+});
+
+/*
+ * 「修士境界」那一排只在**选中一个修士**时出现（2026-12-12）。
+ *
+ * 用户第一版反馈「修改境界不该改全场」之后改成跟着选中走，
+ * 这里钉住三件事：
+ *   ① 没选中（pickedRank = null）时这一排完全不出现；
+ *   ② 选中修士时出现 10 个按钮，且**当前等级那颗是高亮的**；
+ *   ③ 属性卡的内容会随境界变——这是用户报的"面板没更新"那条。
+ */
+check('上帝模式：修士境界只在选中修士时出现，且高亮当前等级', () => {
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      startEra: 4,
+      aiOpponent: false,
+      aiAlly: false,
+      expansionIds: ['cultivation'],
+      enabledUnits: Object.keys(UNIT_TYPES),
+      godMode: true,
+    },
+    91,
+  );
+  const base = {
+    state: st,
+    side: 'A' as const,
+    brush: { kind: 'none' as const },
+    pack: '',
+    era: 0,
+    cityEra: 1,
+    selection: null,
+    running: false,
+    round: 1,
+    result: '',
+    speed: 0,
+    speedNames: ['慢', '快'],
+    log: [],
+    play: null,
+    myTurn: true,
+    passing: false,
+    detail: '',
+    query: '',
+    quick: false,
+  };
+
+  // ① 没选中：整排不出现
+  const none = godBarHtml({ ...base, pickedRank: null });
+  assert.ok(!none.includes('god-rank'), '没选中修士时不该出现境界按钮');
+
+  // ② 选中金丹（3 级）：10 颗按钮，3 级那颗 active
+  const picked = godBarHtml({ ...base, pickedRank: 3 });
+  const chips = picked.match(/data-act="god-rank"/g) ?? [];
+  assert.equal(chips.length, 10, `境界按钮要 10 颗（0~9），实际 ${chips.length}`);
+  const active = picked.match(/chip active" data-act="god-rank" data-rank="(\d+)"/);
+  assert.equal(active?.[1], '3', '当前等级那颗要高亮');
+  assert.ok(picked.includes('金丹'), '要写出当前境界名');
+});
+
+/*
+ * 属性卡必须随境界变。
+ *
+ * 用户 2026-12-12：「修改之后右侧的属性面板没更新，我差点以为出错了，
+ * 实际上修改了但是显示没跟着变。」
+ * 这条钉住"改完等级，属性卡 HTML 真的变了"——渲染层的签名有没有跟上另说，
+ * 但源头数据必须先变。
+ */
+check('修士改境界后，属性卡的内容跟着变', () => {
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      startEra: 4,
+      aiOpponent: false,
+      aiAlly: false,
+      expansionIds: ['cultivation'],
+      enabledUnits: Object.keys(UNIT_TYPES),
+      godMode: true,
+    },
+    92,
+  );
+  const u = st.units.find((x) => x.type === 'qi-cultivator');
+  assert.ok(u, '这一局里要有炼气士');
+
+  const input = () => ({
+    view: { state: st, me: 'A' as const },
+    me: 'A' as const,
+    selectedUnit: u!,
+    selectedCityId: null,
+    selectedCampId: null,
+    selectedTile: null,
+    activeBoard: 'earth' as const,
+    star: null,
+    opsOpen: false,
+    logOpen: false,
+    openFolds: new Set<string>(),
+    canUndo: true,
+    canEndTurn: true,
+  }) as never;
+
+  const before = detailCardHtml(input(), true);
+  setCultivationRank(u!, st, 7);
+  const after = detailCardHtml(input(), true);
+  assert.ok(before !== after, '改了境界，属性卡 HTML 却一模一样');
+  assert.ok(!before.includes('合体') && after.includes('合体'), '改到 7 级后卡上要出现「合体」');
 });

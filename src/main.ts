@@ -8632,9 +8632,21 @@ function godUi() {
 function godPickedSig(): string {
   const u = selectedUnit(state);
   if (!u) return '-';
+  /*
+   * 境界必须进签名（2026-12-12 用户报的）：
+   * 「修改之后右侧的属性面板没更新，我差点以为出错了，
+   *   实际上修改了但是显示没跟着变。」
+   *
+   * 属性卡里的"血量上限 / 攻击"全都随境界变，而改境界**不动 hp 之外的任何
+   * 已拼接字段**——签名一样就早退，卡片停在旧内容上。
+   * 这里把 rank 拼进来，改一级就重绘一次。
+   *
+   * 只对修士取 rank：别的兵种没有这个字段，白算一遍没意义。
+   */
+  const rank = isCultivatorDef(state.unitTypes[u.type]) ? `r${getRank(u)}` : '';
   return `${u.id}:${u.hp}:${u.moved ? 'm' : '-'}${u.acted ? 'a' : '-'}:${
     u.attacksLeft ?? ''
-  }:${JSON.stringify(u.skillCd ?? {})}`;
+  }:${JSON.stringify(u.skillCd ?? {})}:${rank}`;
 }
 
 /**
@@ -8702,8 +8714,19 @@ function godDetailSig(): string {
   if (state.config.godMode !== true) return '-';
   if (selection.kind === 'none') return '-';
   const h = godDetailHtml();
-  // 长度 + 前 64 字足够区分"换了一张卡"，又不用把整块 HTML 塞进签名比
-  return `${h.length}:${h.slice(0, 64)}`;
+  /*
+   * 以前是「长度 + 前 64 字」，够区分"换了一张卡"，但**不够区分"同一个人
+   * 换了个境界"**——境界从 3 级改到 4 级，卡片里换的是数字和一两处文案，
+   * 长度经常一样、前 64 字也一模一样，签名没变就被早退挡掉了。
+   * （2026-12-12 用户报：「属性面板没更新，我差点以为出错了」。）
+   *
+   * 改成整段参与哈希：卡片本来就不长，算一遍比"改了却不重绘"便宜得多。
+   */
+  let hash = 0;
+  for (let i = 0; i < h.length; i++) {
+    hash = (hash * 31 + h.charCodeAt(i)) | 0;
+  }
+  return `${h.length}:${hash}`;
 }
 
 /**
