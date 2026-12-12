@@ -136,38 +136,6 @@ function drawGroundShadow(ctx: CanvasRenderingContext2D, w = 8.6, d = 3.6): void
  *
  * @param rise 台基高度（抬起来多少）。0 = 直接贴地。
  */
-function drawPlatform(
-  ctx: CanvasRenderingContext2D,
-  m: SpiritMat,
-  rise: number,
-  inset = 1.2,
-): void {
-  /*
-   * 默认铺满一格（内缩 1.2，避免描边压到隔壁格上）。
-   * `inset` 越大台基越小——宗门大殿那种 2×2 的大件要另算，见它自己的注释。
-   */
-  const halfW = CELL_HALF_W - inset;
-  const halfD = CELL_HALF_D - inset * 0.65;
-  // 台基的立面（两条边：前左和前右）
-  if (rise > 0) {
-    // 前左立面（受光）
-    poly(ctx, [
-      [-halfW, 0], [0, halfD], [0, halfD - rise], [-halfW, -rise],
-    ], m.stoneLit, m.edge, 0.55);
-    // 前右立面（背光）
-    poly(ctx, [
-      [0, halfD], [halfW, 0], [halfW, -rise], [0, halfD - rise],
-    ], m.stoneShade, m.edge, 0.55);
-  }
-  // 台面（菱形）
-  poly(ctx, [
-    [-halfW, -rise], [0, halfD - rise], [halfW, -rise], [0, -halfD - rise],
-  ], m.stoneMid, m.edge, 0.6);
-  // 台面受光一半（左）
-  poly(ctx, [
-    [-halfW, -rise], [0, halfD - rise], [0, -halfD - rise],
-  ], m.stoneLit);
-}
 
 /** 青瓦屋顶：两面坡。`peakH` 是屋脊比檐口高多少。 */
 export function hipRoof(
@@ -238,6 +206,10 @@ export function hipRoof(
   const hw = W / 2;                     // 世界 x 半径
   const hd = D / 2;                     // 世界 y 半径
   // 屋脊半长（世界坐标的 x）
+/*
+   * 屋脊半长。**给 0 就是攒尖顶**（四坡收成一个点）——亭子、塔顶要这个，
+   * 给正数才是带正脊的庑殿顶（大殿、房子）。
+   */
   const ridge = o.ridge ?? hw * 0.55;
   // 屋顶高差（世界坐标的 z），由调用方给的 peakY/eaveY 反推
   const rise = eaveY - peakY;   // > 0
@@ -645,13 +617,30 @@ export function paintSpiritMine(ctx: CanvasRenderingContext2D, opts: AngledUnitP
 /* ═══════════════════════ 3. 散灵台 ═══════════════════════ */
 
 /**
- * 散灵台：一座**方形石塔**，塔顶悬着一颗缓慢散出灵气的珠子。
+ * 散灵台：一座**高台**，台上架着一圈**聚灵阵盘**，正中悬一颗灵石——
+ * 塔就是靠这颗灵石不断散出灵气来攻击的（射程 4、攻击 12，是它唯一的活）。
  *
- * 它是修真包的基础防御塔，所以要有"塔"的轮廓（方正、比周围高），
- * 但不像铁器时代那座箭塔那样用木架——修士的东西是石头和玉。
+ * ── 用户 2026-12-12 的返工要求 ──────────────────────────────────
+ * 「理论上这是一个高台，台子上通过释放灵石中的灵气攻击，现在显示不出这些特征。」
  *
- * 识别点：**塔顶那颗珠子 + 往上走的三缕灵气**。
- * 缩到一格时，那颗珠子和三缕气是唯一还认得出的东西，所以画大一点。
+ * 上一版画成了"一座塔"（塔身 + 窗 + 瓦顶），只有顶上一颗珠子。
+ * 问题是：**塔 = 封闭的房子**，看不出"灵石在散气"；
+ * 而且塔身占了绝大部分高度，"台"这个字完全读不出来。
+ *
+ * 这一版按"高台 + 台上的装置"重新组织，三个特征各自有明确画法：
+ *
+ *   ① **高台**：三层逐级收小的方台（不是塔身），总高约占一半，
+ *      每一层都有清楚的立面 + 台面，台阶从正面上去。
+ *      —— "台"靠**层数**读出来，不靠高度。
+ *
+ *   ② **聚灵阵盘**：台上四角立四根矮玉柱，柱间连一圈**阵纹环**
+ *      （菱形，贴地）。这是"装置"，不是"房子"。
+ *
+ *   ③ **灵石 + 散气**：正中一颗**悬空**的灵石（离台面一截，下方有投影），
+ *      四周有向外**放射的灵气线**（不是往上飘的烟）。
+ *      "散"这个字就靠这些向外的光线——攻击是往外打的，不是往上升的。
+ *
+ * 所以这一座**没有屋顶**。屋顶会立刻把它读成"房子"，和"高台装置"打架。
  */
 export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   const m = getSpiritMat(opts.dim);
@@ -661,146 +650,151 @@ export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnit
   ctx.scale(opts.scale, opts.scale);
   ctx.scale(opts.facing, 1);
 
-  drawGroundShadow(ctx, 8.6, 3.6);
+  drawGroundShadow(ctx, 9.2, 4.0);
 
   /*
-   * 占满整格：地台 ±10.5（和灵矿同一个口径）。
-   * 塔身只有 ±4.5 宽，靠**两层台基**把地面占住——
-   * "坛"这个字本来就是"一圈台子中间立个东西"。
-   */
-  // ① 白石台基（两层，像台阶——"坛"的味道）
-  drawPlatform(ctx, m, 1.1);
-  poly(ctx, [
-    [-5.6, -0.9], [0, -0.9 + 2.3], [5.6, -0.9], [0, -0.9 - 2.3],
-  ], m.stoneLit, m.edge, 0.55);
-  poly(ctx, [
-    [-5.6, -0.9], [0, -0.9 + 2.3], [0, -0.9 - 2.3],
-  ], '#e6e1d2');
-
-  // ② 塔身：一个方形柱体（前左受光 / 前右背光 / 顶面）
-  /*
-   * 塔身：**宽 5.8、高到 -20**（第一版 4.5 宽到 -13.6，比箭塔矮一头）。
-   * 修真包的塔要和铁器时代那座箭塔"对得起话"：它 34 高，
-   * 这里连珠子到 -28，正好并肩。
-   */
-  const bodyTop = -20.0;      // 塔身顶部
-  const bodyHalf = 5.8;
-  const bodyD = 3.0;
-  /*
-   * 塔身是**下宽上窄**的（底座 6.4、顶上 5.8）——一条竖直的柱子会像烟囱，
-   * 收一点点腰就读成"塔"。
-   */
-  const baseHalf = bodyHalf + 0.6;
-  // 左立面
-  poly(ctx, [
-    [-baseHalf, -2.0], [-bodyHalf, bodyTop], [0, bodyTop + bodyD], [0, -2.0 + bodyD + 0.4],
-  ], m.stoneLit, m.edge, 0.62);
-  // 右立面
-  poly(ctx, [
-    [0, -2.0 + bodyD + 0.4], [0, bodyTop + bodyD], [bodyHalf, bodyTop], [baseHalf, -2.0],
-  ], m.stoneShade, m.edge, 0.62);
-  // 塔身腰线（一道木梁，把塔身分两截，不然就是一根柱子）
-  const bandY = (bodyTop + bodyD) * 0.42;
-  poly(ctx, [
-    [-bodyHalf - 0.1, bandY], [-bodyHalf - 0.1, bandY + 1.1],
-    [0, bandY + 1.1 + bodyD], [0, bandY + bodyD],
-  ], m.woodMid, m.edge, 0.42);
-  poly(ctx, [
-    [0, bandY + bodyD], [0, bandY + 1.1 + bodyD],
-    [bodyHalf + 0.1, bandY + 1.1], [bodyHalf + 0.1, bandY],
-  ], m.woodDark, m.edge, 0.42);
-
-  /*
-   * ③ 塔身上的小窗：**贴在立面的斜率上**。
+   * ═══ ① 高台：三层，逐级收小 ═══════════════════════════════════
    *
-   * ⚠️ 用户 2026-12-12 指出「门和窗不仅位置错误而且正对玩家，缺少透视」。
-   * 上一版窗的斜率是 0.6/1.7 ≈ 0.35，而塔身左立面的斜率是
-   * `(bodyD + 0.4) / baseHalf = 3.4 / 6.4 ≈ 0.53`——两个数对不上，
-   * 窗就像是"浮在墙前面的一块纸"。
-   *
-   * 现在斜率直接由立面的两个端点算出来（`k = bodyD / bodyHalf`），
-   * 窗的上下边都沿这个斜率走，才真的属于那面墙。
+   * 每层都是"立面 + 台面"两笔。三层加起来才 8 个单位高，
+   * 但**三层**这个信息比总高度更重要——一层就是块台基，三层才是"坛"。
    */
-  const kL = (bodyD + 0.4) / baseHalf;       // 左立面斜率
-  const winL = 1.9;                          // 窗在面上的位置（从左角往南角走多少）
-  const winW = 1.7, winH = 5.0;
-  const yBot = -6.2;
-  poly(ctx, [
-    [-baseHalf + winL, -2.0 + kL * winL + yBot - 6.0],
-    [-baseHalf + winL + winW, -2.0 + kL * (winL + winW) + yBot - 6.0],
-    [-baseHalf + winL + winW, -2.0 + kL * (winL + winW) + yBot - 6.0 - winH],
-    [-baseHalf + winL, -2.0 + kL * winL + yBot - 6.0 - winH],
-  ], '#2a302c', m.edge, 0.42);
-  // 右立面同理（斜率取负）
-  const kR = -(bodyD + 0.4) / baseHalf;
-  const winR = baseHalf - 1.4 - winW;
-  poly(ctx, [
-    [winR, -2.0 + kR * (winR - baseHalf) - 6.2],
-    [winR + winW, -2.0 + kR * (winR + winW - baseHalf) - 6.2],
-    [winR + winW, -2.0 + kR * (winR + winW - baseHalf) - 6.2 - winH],
-    [winR, -2.0 + kR * (winR - baseHalf) - 6.2 - winH],
-  ], '#1e2420', m.edge, 0.42);
-  // 窗上一道小木格（沿窗的横边）
-  seg(ctx, -baseHalf + winL, -2.0 + kL * winL - 3.4,
-    -baseHalf + winL + winW, -2.0 + kL * (winL + winW) - 3.4, m.woodMid, 0.35);
+  const tier = (
+    hw: number, hd: number, yTop: number, rise: number,
+    lit: string, mid: string, sh: string,
+  ): void => {
+    // 前左立面（受光）
+    poly(ctx, [[-hw, yTop + rise], [0, hd + yTop + rise], [0, hd + yTop], [-hw, yTop]],
+      lit, m.edge, 0.55);
+    // 前右立面（背光）
+    poly(ctx, [[0, hd + yTop + rise], [hw, yTop + rise], [hw, yTop], [0, hd + yTop]],
+      sh, m.edge, 0.55);
+    // 台面
+    poly(ctx, [[-hw, yTop], [0, hd + yTop], [hw, yTop], [0, -hd + yTop]],
+      mid, m.edge, 0.58);
+    // 台面受光的左半
+    poly(ctx, [[-hw, yTop], [0, hd + yTop], [0, -hd + yTop]], shade(mid, 0.1));
+  };
 
-  // ④ 塔顶的青瓦檐（比塔身宽一圈，压出"顶"）
+  // 底层（最大，铺满一格）
+  tier(CELL_HALF_W - 1.4, CELL_HALF_D - 1.0, -2.2, 2.2, '#b9b3a2', '#cdc7b5', '#a49d8a');
+  // 中层
+  tier(13.4, 8.6, -4.6, 2.4, '#c2bcaa', '#d4cebb', '#aca590');
+  // 上层（台顶就是"台面"）
+  tier(10.2, 6.6, -7.2, 2.6, '#cac4b2', '#dcd6c2', '#b2ab96');
+
   /*
-   * 塔顶用宗门系列同一套**中式四坡顶**（`hipRoof`）。
-   * 原来这里是个独立的 `drawTileRoof`，屋顶是"正对镜头的一片坡"，
-   * 没有透视——用户 2026-12-12 指出「散灵台的屋顶也没有透视」。
-   * 现在全扩展共用同一个屋顶函数，透视和形制都统一。
+   * 正面台阶：**三级踏跺**，从地面一层层上到台顶。
+   *
+   * 台阶是这个建筑"是台子"的最强信号——人得能走上去。
+   * 画法：三级各自一个小菱形台面 + 前立面，位置沿"南角 → 台顶"排。
    */
-/*
-   * 塔顶尺寸回到 11：给 15 出檐太远，缩在塔身上像一把伞盖，
-   * 反而不如原来贴着塔身的好看（用户 2026-12-12：「加大了效果不好，不如缩回去」）。
-   * 塔身半宽 5.8，屋顶屏幕半宽 11 正好"宽出一圈"。
+  const stepW = 6.4;
+  for (let i = 0; i < 3; i++) {
+    const t = (i + 1) / 3;
+    const halfW = stepW * (1 - i * 0.16);
+    const y = (CELL_HALF_D - 1.0) * (1 - t * 0.52) - 2.2 * t;
+    const h = 2.0;
+    // 踏面的前立面
+    poly(ctx, [[-halfW, y], [0, y + halfW * 0.62], [halfW, y], [0, y - halfW * 0.62]],
+      i % 2 ? '#c6c0ae' : '#d2ccb9', m.edge, 0.4);
+    poly(ctx, [[-halfW, y], [0, y + halfW * 0.62], [0, y + halfW * 0.62 - h], [-halfW, y - h]],
+      '#b6b09e', m.edge, 0.35);
+    poly(ctx, [[0, y + halfW * 0.62], [halfW, y], [halfW, y - h], [0, y + halfW * 0.62 - h]],
+      '#a39c8a', m.edge, 0.35);
+  }
+
+  /*
+   * ═══ ② 台上的聚灵阵盘 ═════════════════════════════════════════
+   *
+   * 四根矮玉柱 + 一圈菱形阵纹。这是"装置"的语言：
+   * 立刻和"房子"区分开，而且一眼能看出"灵气是从这圈里出来的"。
    */
-  hipRoof(ctx, m, { hw: 11.0, hd: 9.0, eaveY: bodyTop - 0.4, peakY: bodyTop - 5.6 });
+  const deckY = -9.8;              // 台面高度（上层台顶）
+  const ringW = 7.8, ringD = 5.0;
 
-  // ⑤ 顶上那颗珠子 + 三缕灵气（**识别点**）
-  const orbY = bodyTop - 9.0;
-  // 珠座（一小段玉柱）
-  poly(ctx, [[-1.2, bodyTop - 4.8], [1.2, bodyTop - 4.8], [0.85, bodyTop - 6.6], [-0.85, bodyTop - 6.6]],
-    m.jadeMid, m.edge, 0.42);
-  // 珠子的外晕（两层，外面那层淡）
+  // 阵纹环（贴台的菱形双线）
+  poly(ctx, [[-ringW, deckY], [0, ringD + deckY], [ringW, deckY], [0, -ringD + deckY]],
+    'rgba(126, 186, 172, 0.28)', 'rgba(126, 186, 172, 0.62)', 0.5);
+  poly(ctx, [[-ringW * 0.72, deckY], [0, ringD * 0.72 + deckY], [ringW * 0.72, deckY], [0, -ringD * 0.72 + deckY]],
+    'none', 'rgba(126, 186, 172, 0.5)', 0.4);
+  // 阵纹上的四个刻符（四角各一道短线，指向中心）
+  for (const [ex, ey] of [[-ringW * 0.86, deckY], [ringW * 0.86, deckY], [0, ringD * 0.86 + deckY], [0, -ringD * 0.86 + deckY]] as const) {
+    seg(ctx, ex * 0.86, ey + (ey - deckY) * 0.14, ex, ey, 'rgba(150, 210, 195, 0.7)', 0.45);
+  }
+
+  // 四角矮玉柱（立柱，不高——它们是"阵"的一部分，不是塔身）
+  const pillarH = 6.4;
+  for (const [px, py] of [[-ringW * 0.92, deckY], [ringW * 0.92, deckY], [0, ringD * 0.92 + deckY]] as const) {
+    // 柱身
+    poly(ctx, [
+      [px - 1.05, py], [px + 1.05, py],
+      [px + 1.05, py - pillarH], [px - 1.05, py - pillarH],
+    ], px < 0 ? m.jadeMid : m.jadeShade, m.edge, 0.45);
+    // 柱头的晶簇（每根柱顶一小颗，读成"聚灵"）
+    poly(ctx, [
+      [px, py - pillarH - 1.9], [px + 0.9, py - pillarH - 0.8],
+      [px, py - pillarH + 0.2], [px - 0.9, py - pillarH - 0.8],
+    ], m.jadeLit, m.edge, 0.35);
+  }
+
+  /*
+   * ═══ ③ 灵石：悬空，下方有投影 ═════════════════════════════════
+   *
+   * **悬空**是关键：灵石离台面一截，下面画一小团影子，
+   * 一眼就看出"它是飘着的"——飘着才像"被阵盘托住的灵物"。
+   */
+  const orbY = deckY - 7.6;
+  // 台面上的一小团投影（证明它悬空）
   ctx.beginPath();
-  ctx.arc(0, orbY, 3.6, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(127, 192, 170, 0.20)';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(0, orbY, 2.5, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(182, 227, 210, 0.38)';
-  ctx.fill();
-  // 珠子本体
-  ctx.beginPath();
-  ctx.arc(0, orbY, 1.65, 0, Math.PI * 2);
-  ctx.fillStyle = m.jadeLit;
-  ctx.fill();
-  ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.45;
-  ctx.stroke();
-  // 珠子上的高光一点
-  ctx.beginPath();
-  ctx.arc(-0.5, orbY - 0.5, 0.5, 0, Math.PI * 2);
-  ctx.fillStyle = '#f0fff8';
+  ctx.ellipse(0, deckY + 0.6, 3.0, 1.1, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(110, 160, 150, 0.22)';
   ctx.fill();
 
-  // 三缕往上散的灵气（越往上越淡，末梢断掉——"散"出去了）
-  const wisps: Array<[number, number, number]> = [[-2.4, -3.4, 0.34], [0.6, -4.4, 0.4], [2.6, -3.0, 0.3]];
-  for (const [dx, dy, w] of wisps) {
-    seg(ctx, dx * 0.4, orbY - 1.2, dx, orbY + dy, 'rgba(182, 227, 210, 0.55)', w);
+  // 灵石本体：一个**竖着的菱形晶体**（不是圆珠——圆的是"珠子"，菱形的是"灵石"）
+  const orbH = 4.2, orbW = 2.6;
+  poly(ctx, [
+    [0, orbY - orbH], [orbW, orbY - orbH * 0.35],
+    [0, orbY + orbH * 0.9], [-orbW, orbY - orbH * 0.35],
+  ], m.jadeLit, m.edge, 0.5);
+  // 受光的一半（左）
+  poly(ctx, [
+    [0, orbY - orbH], [-orbW, orbY - orbH * 0.35], [0, orbY + orbH * 0.9],
+  ], '#d8f2e6');
+
+  /*
+   * ═══ ④ 散气：**向外放射**的灵气线 ═════════════════════════════
+   *
+   * 这一组线是这座塔的"攻击"。
+   * 上一版画的是**往上飘的三缕烟**（那是"香炉/信号"），
+   * 用户说的"释放灵石中的灵气攻击"要的是**向外打**。
+   * 所以：以灵石为中心，向四面八方（尤其朝四个斜方向）射几道渐隐的光线。
+   */
+  const rays: Array<[number, number, number]> = [
+    // [角度(弧度), 长度, 宽度]
+    [-0.35, 13.0, 0.55], [0.32, 12.0, 0.5],
+    [Math.PI - 0.32, 11.0, 0.45], [Math.PI + 0.36, 10.0, 0.4],
+    [-1.15, 8.6, 0.4], [1.15, 8.2, 0.38],
+  ];
+  for (const [ang, len, wid] of rays) {
+    const x0 = Math.cos(ang) * (orbW + 0.8);
+    const y0 = orbY - orbH * 0.2 + Math.sin(ang) * (orbH + 0.8);
+    const x1 = Math.cos(ang) * len;
+    const y1 = orbY - orbH * 0.2 + Math.sin(ang) * len * 0.72;   // 纵向压扁，跟等轴测一致
+    // 用两段画：靠近灵石亮、远端淡
+    seg(ctx, x0, y0, (x0 + x1) / 2, (y0 + y1) / 2, 'rgba(196, 240, 226, 0.72)', wid);
+    seg(ctx, (x0 + x1) / 2, (y0 + y1) / 2, x1, y1, 'rgba(196, 240, 226, 0.28)', wid * 0.7);
+    // 末梢一点
     ctx.beginPath();
-    ctx.arc(dx, orbY + dy, 0.4, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(210, 240, 230, 0.75)';
+    ctx.arc(x1, y1, wid * 0.55, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(220, 250, 240, 0.5)';
     ctx.fill();
   }
 
-  // ⑥ 台基四角的小玉桩（"坛"的边界，也让轮廓不是一块方石头）
-  for (const [px, py] of [[-6.6, 0.4], [6.6, 0.4], [-4.6, -2.0], [4.6, -2.0]] as const) {
-    poly(ctx, [[px - 0.5, py], [px + 0.5, py], [px + 0.35, py - 1.3], [px - 0.35, py - 1.3]],
-      m.jadeMid, m.edge, 0.35);
-  }
+  // 灵石周围的一圈光晕（把"它在放光"再强调一次）
+  ctx.beginPath();
+  ctx.arc(0, orbY - orbH * 0.15, 6.2, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(127, 192, 170, 0.16)';
+  ctx.fill();
 
   ctx.restore();
 }

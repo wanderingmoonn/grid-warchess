@@ -595,7 +595,13 @@ export function paintSilentPavilion(ctx: CanvasRenderingContext2D, opts: AngledU
    * 只有房子（大殿、藏经阁）才有"面阔 > 进深"，
    * 亭子和塔这种方形平面的，两个方向必须一样。
    */
-  hipRoof(ctx, m, { hw: pw + 1.6, hd: pw + 1.6, eaveY: topY + 0.6, peakY: topY - 8.4 });
+/*
+   * ⚠️ **亭子是攒尖顶**：四坡收成**一个点**，没有正脊（`ridge: 0`）。
+   * 给正脊的话就是庑殿顶（那是殿堂、庙宇的形制），
+   * 亭子应该是"尖顶"，从任何角度看都收在中心那一点上
+   * —— 用户 2026-12-12：「亭子的屋顶应该收缩成一个点，而不是一条线」。
+   */
+  hipRoof(ctx, m, { hw: pw + 1.6, hd: pw + 1.6, eaveY: topY + 0.6, peakY: topY - 8.8, ridge: 0 });
   // 顶上一个很小的宝顶
   poly(ctx, [[-0.7, topY - 6.2], [0, topY - 7.4], [0.7, topY - 6.2], [0, topY - 5.4]],
     m.jadeMid, EDGE, 0.3);
