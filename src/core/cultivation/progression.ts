@@ -208,6 +208,41 @@ export function setCultivationExp(u: Unit, exp: number): void {
   getRank(u);   // 触发反推并写回
 }
 
+/**
+ * 直接把一个单位设到指定境界（**不改天花板，也不会被经验反推回去**）。
+ *
+ * 和 `setCultivationExp` 的区别，就是"等级"和"经验"到底谁说了算：
+ *   · `setCultivationExp(n)` 删掉 rank 缓存、让经验反推等级——**等级跟着经验走**；
+ *   · 这里两个值都写明：rank = 你要的等级，exp = 该等级的门槛——
+ *     **等级独立存在**，之后加经验只会往上加，不会把它拉回去。
+ *
+ * 为什么后者才是"解耦"的本意（用户 2026-12-12 纠正）：
+ * 当初把 `custom.rank` 从"每次反推"改成"显式字段"，目的之一就是
+ * **可以随意改一个单位的境界而不牵动经验**。用 `setCultivationExp`
+ * 去"扮演高境界"等于把等级重新绑回经验上——等级一改，经验一变，
+ * 下次 `getRank` 就从 exp 重新算，看着就像"掉级"。
+ *
+ * 谁在用：上帝模式的「修士境界」（验收美术/数值时要逐个改）。
+ *
+ * 血量：上限跟着等级重算（`totalHpBonusForRank`），并且**补满**——
+ * 这是调试入口，不该留个残血让人误以为是等级没生效。
+ */
+export function setCultivationRank(u: Unit, s: GameState, rank: number): void {
+  const r = Math.max(0, Math.min(MAX_RANK, Math.floor(rank)));
+  u.custom = { ...(u.custom ?? {}) };
+  // 等级显式写死（getRank 优先读它，addExp 也从它往上走）
+  u.custom.rank = r;
+  /*
+   * 经验跟着给到"刚好这一级"的门槛：这样以后再加经验会自然往上走，
+   * 而且面板上"到下一级还差多少"是对得上的。
+   * r = 0 时给 0；r > 0 时给 expForRank(r-1)（判定是 >= 才升，所以正好停在 r）。
+   */
+  u.custom.exp = r === 0 ? 0 : expForRank(r - 1);
+  // 上限和血量一起对齐
+  u.maxHpBonus = totalHpBonusForRank(r);
+  u.hp = getMaxHp(s, u);
+}
+
 /** 导出给测试用 */
 export function cultivationRank(u: Unit): number {
   return getRank(u);

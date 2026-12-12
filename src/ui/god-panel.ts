@@ -26,8 +26,7 @@ import { seatsOf } from '../core/types.ts';
 import type { GameState, LogEntry, PlayerId, Terrain } from '../core/types.ts';
 import { packOk, packRow, eraChipRow, eraOk } from './packs.ts';
 import { matchRecruit } from './panel.ts';
-// 「修士境界」那一排要用：判定谁是修士、以及 0~9 级的名字
-import { isCultivatorDef } from '../core/cultivation/identity.ts';
+// 「修士境界」那一排要用 0~9 级的名字
 import { REALMS } from '../core/cultivation/progression.ts';
 
 export type GodBrush =
@@ -123,7 +122,17 @@ export interface GodUi {
    * 点一下就会把场上**所有修士**调到这个等级——做境界差异的美术/数值验收时，
    * 一个个手动升到化神太折磨了（2026-12-12 用户提的）。
    */
-  rank: number;
+  /**
+   * 「修士境界」：**当前选中那个修士**的等级（`null` = 没选中，或者选中的不是修士）。
+   *
+   * 2026-12-12 用户纠正过一版：这里原来做成了"改场上所有修士"，
+   * 但那样看不到差异——**要逐个改才能对比**。现在只在选中一个修士时出现。
+   *
+   * 为什么读这里而不是让面板自己查：面板拿到的 `GameState` 里单位是只读快照，
+   * 而"谁是修士、现在几级"的判断要用核心那两个函数（`isCultivatorDef` /
+   * `getRank`）。由 main 算好传进来，面板只负责画。
+   */
+  pickedRank: number | null;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -263,23 +272,24 @@ export function godBarHtml(ui: GodUi): string {
    * 计数写在标签上（"修士 7"）：点之前就知道会动到几个，摆空了一看就知道
    * 是没兵而不是按钮坏了。
    */
-  const cultivators = s.units.filter((u) => isCultivatorDef(s.unitTypes[u.type]));
-  const hasCultivation = s.config.expansionIds.includes('cultivation');
-  const rankRow = hasCultivation
-    ? `<div class="god-group">
-         <span class="god-label">修士境界<span class="hint">（全场 ${cultivators.length} 个）</span></span>
-         <div class="chip-row">
-           ${REALMS.map((name, i) =>
-             chip(ui.rank === i, 'god-rank', `${i} ${name}`, `data-rank="${i}" title="把场上所有修士设成 ${name}（${i} 级）"`),
-           ).join('')}
-           ${
-             cultivators.length
-               ? ''
-               : '<span class="hint">场上还没有修士，先从货架摆几个</span>'
-           }
-         </div>
-       </div>`
-    : '';
+  /*
+   * 「修士境界」那一排：**只在选中了一个修士**时出现。
+   *
+   * 第一版做成了"改场上所有修士"（2026-12-12 用户纠正）：那样五个流派一起变，
+   * 根本看不出差别——验收要的就是"这一个现在是金丹，那个还是凡人"。
+   * 现在跟着选中走，点一次只改一个。
+   */
+  const rankRow =
+    ui.pickedRank === null
+      ? ''
+      : `<div class="god-group">
+           <span class="god-label">这个修士的境界<span class="hint">（现在 ${REALMS[ui.pickedRank]}）</span></span>
+           <div class="chip-row">
+             ${REALMS.map((name, i) =>
+               chip(ui.pickedRank === i, 'god-rank', `${i} ${name}`, `data-rank="${i}"`),
+             ).join('')}
+           </div>
+         </div>`;
 
   return `
     <div class="cmd-head">
