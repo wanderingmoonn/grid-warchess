@@ -12,12 +12,15 @@
  * 修士比普通步兵高一档（有发髻），给 hitTop 27。
  */
 import type { AngledUnitPainter } from '../angled-units.ts';
-import { registerAnimatedUnitArt } from '../angled-units.ts';
+import { registerAnimatedUnitArt, registerAngledUnitArt } from '../angled-units.ts';
 import { lookOf, rankOf } from './parts.ts';
 import {
   paintQiCultivator, paintSwordCultivator, paintFistCultivator,
   paintBloodCultivator, paintSoulCultivator,
 } from './cultivators.ts';
+import {
+  paintServantWorker, paintDeaconWorker, paintStewardWorker,
+} from './workers.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -39,6 +42,21 @@ const CULTIVATOR_SPECS: Readonly<Record<string, Spec>> = {
   'body-cultivator': { paint: paintFistCultivator as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 26 },
   'blood-cultivator': { paint: paintBloodCultivator as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 27 },
   'soul-cultivator': { paint: paintSoulCultivator as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 27 },
+};
+
+/**
+ * 建造工人（2026-12-12）：仆役 → 执事 → 管事。
+ *
+ * 和修士**分开一张表**，因为它们走的注册路径不一样：
+ * 修士用 `registerAnimatedUnitArt`（8/9 级要每帧重画），
+ * 工人**永远是静止的**（0 级凡人），用普通注册就不会让棋盘每帧空转。
+ *
+ * `hitTop` 给 25：工人不束道髻，头顶比修士矮两个单位。
+ */
+const WORKER_SPECS: Readonly<Record<string, Spec>> = {
+  'cultivation-servant': { paint: paintServantWorker as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
+  'cultivation-deacon': { paint: paintDeaconWorker as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
+  'cultivation-steward': { paint: paintStewardWorker as unknown as AngledUnitPainter, ringRx: 10.4, ringRy: 4.5, hitTop: 26 },
 };
 
 let registered = false;
@@ -84,11 +102,29 @@ export function registerCultivationArt(): void {
       return lookOf(r).glow || r >= 9;
     });
   }
+
+  /*
+   * 工人：**普通注册**，不走 `registerAnimatedUnitArt`。
+   *
+   * 理由：工人是 0 级凡人，画出来永远一样。用会动的那条注册，
+   * 棋盘会以为"场上有会动的兵"，每帧重画整屏——白白烧 CPU。
+   * （修士那条之所以例外，是因为 8/9 级真的在变色。）
+   */
+  for (const [id, spec] of Object.entries(WORKER_SPECS)) {
+    registerAngledUnitArt(id, (ctx, opts) => {
+      const paint = spec.paint as unknown as (
+        c: CanvasRenderingContext2D, o: typeof opts,
+      ) => void;
+      paint(ctx, opts);
+      const w = spec.ringRx * 0.55;
+      return [[-w, -spec.hitTop], [w, -spec.hitTop], [w, 0], [-w, 0]];
+    });
+  }
 }
 
 /** 这个 id 有没有修真美术。给调试/预览页用。 */
 export function hasCultivationArt(id: string): boolean {
-  return Object.hasOwn(CULTIVATOR_SPECS, id);
+  return Object.hasOwn(CULTIVATOR_SPECS, id) || Object.hasOwn(WORKER_SPECS, id);
 }
 
 /*

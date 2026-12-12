@@ -962,7 +962,42 @@ if (ARGS.includes('angled')) {
      * 同一个人 0~9 级连起来才看得出"长高了没有、光变了没有"。
      * 摆两行（前排除非御空），行距 1 格。
      */
-    if (ARGS.some((a) => a === 'ladder' || a.startsWith('ladder='))) {
+    if (ARGS.includes('workers')) {
+      /*
+       * `workers`：**三个建造工人并排放大**（仆役 / 执事 / 管事）。
+       * 画工人时用这一档：和修士摆一起看着小，单独放大才看得清衣料和手里东西。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('w-servant', 'cultivation-servant', 5, 4, 0),
+        add('w-deacon', 'cultivation-deacon', 6, 4, 0),
+        add('w-steward', 'cultivation-steward', 7, 4, 0),
+        // 下面一排放三个修士做对照：确认工人和修士是同一套骨架和画风
+        add('w-qi', 'qi-cultivator', 5, 6, 0),
+        add('w-sword', 'sword-cultivator', 6, 6, 0),
+        add('w-soul', 'soul-cultivator', 7, 6, 0),
+      ] as never;
+      console.log('[workers] 摆了 3 个工人 + 3 个修士（对照骨架）');
+    } else if (ARGS.includes('rollcall')) {
+      /*
+       * `rollcall`：**修真包全兵种点名**。每个单位各摆一个，排成网格。
+       *
+       * 用途是清点"还有哪些没有美术"——没有画笔的单位会退化成一格白卡片
+       * （`angled-board.ts` 的 paintUnit 兜底画法），一眼就能数出来。
+       * 颜色区分：有美术的人形，没美术的是白底汉字牌。
+       */
+      const { UNIT_IDS } = await import('../src/core/cultivation/identity.ts');
+      const all = Object.values(UNIT_IDS) as string[];
+      const cols = 7;
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        ...all.map((t, i) => add(`rc-${t}`, t,
+          1 + (i % cols), 1 + Math.floor(i / cols), 0)),
+      ] as never;
+      console.log('[rollcall] 摆了', all.length, '个修真单位');
+      const missing = all.filter((t) => !scene.unitTypes[t]);
+      if (missing.length) console.log('  ⚠️ 兵种表里没有:', missing.join(', '));
+    } else if (ARGS.some((a) => a === 'ladder' || a.startsWith('ladder='))) {
       const arg = ARGS.find((a) => a.startsWith('ladder='))?.split('=')[1] ?? 'qi-cultivator';
       const [which, rankList] = arg.includes(':') ? arg.split(':') : [arg, null];
       const ranks = rankList ? rankList.split(',').map(Number) : Array.from({ length: 10 }, (_, i) => i);
@@ -1162,6 +1197,27 @@ if (ARGS.includes('angled')) {
     await shot(`30-angled${BIG ? '-32-' : ''}${fogOn ? 'fog-' : ''}${tag}`);
   } else {
     await shot(`30-angled${BIG ? '-32-' : ''}${fogOn ? 'fog-' : ''}${tag}`);
+    /*
+     * 工人特写：`workers` 档截完整盘后，把三个人那一小块放大 6 倍再拍一张。
+     * 整盘图上他们只有二十来像素，看不清衣料和手里的东西。
+     */
+    if (ARGS.includes('workers')) {
+      const box = await evaluate(`(() => {
+        const cells = [[5,4],[6,4],[7,4],[5,6],[6,6],[7,6]];
+        const pts = cells.map(([x,y]) => window.__boardPoint?.of?.(x,y)).filter(Boolean);
+        if (pts.length < 6) return null;
+        const xs = pts.map(p => p.clientX), ys = pts.map(p => p.clientY);
+        const pad = 34;
+        return {
+          x: Math.min(...xs) - pad, y: Math.min(...ys) - pad - 30,
+          width: Math.max(...xs) - Math.min(...xs) + pad * 2,
+          height: pad * 2 + 34,
+        };
+      })()`) as { x: number; y: number; width: number; height: number } | null;
+      console.log('[workers] 特写框:', JSON.stringify(box));
+      if (box) await shot('30-workers-closeup', { ...box, scale: 10 });
+      else console.log('[workers] 拿不到坐标，特写跳过');
+    }
   }
   const layers = () => evaluate(`(() => {
     const board = document.querySelector('#board');
