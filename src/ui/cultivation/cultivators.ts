@@ -20,7 +20,7 @@ import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { getAngledUnitTeamPalette } from '../angled-units.ts';
 import {
   BODY, poly, seg, shade, drawLegs, drawDanglingLegs, drawHead, drawRobedBody,
-  drawCrown, drawRankAura, drawRainbow, drawRankMark, rankOf, lookOf, rankTint,
+  drawCrown, drawRankAura, drawRankMark, rankOf, lookOf, rankTint,
 } from './parts.ts';
 
 /** 上身前倾量：和 parts.ts 保持一致（剑士 0.6 / 牧师 0，取 0.5 站得直） */
@@ -217,7 +217,18 @@ function paintCultivator(
      * 「元神和肉身合体了」——身体外面包一层金光。
      * 用流派调和过的金色（rankTint），不是死金，和袍色搭得上。
      */
-    glowShell([tint], 26, 1);
+    /*
+     * 用**两层**（用户 2026-12-12：「合体期的发光壳不够明显」）。
+     *
+     * 原来只有一层 blur=26，光散得太开、中心没亮度，看起来像人后面有点脏。
+     * 现在：外层大范围淡晕（blur 40）把轮廓铺开，
+     *       内层小范围实芯（blur 16）贴着人形给一道亮边。
+     * 两层叠起来才有人身上罩着光的感觉。
+     *
+     * 颜色用两次同样的 tint：第一层 alpha 低做晕，第二层满亮度做芯。
+     */
+    glowShell([tint], 40, 0.55);
+    glowShell([tint], 16, 1);
   }
 
   if (!silhouette && look.spirit > 0) {
@@ -345,8 +356,11 @@ function paintCultivator(
   /* ⑥ 境界外挂 */
   if (!silhouette) {
     drawRankAura(ctx, look, { top, hemY, robeHue: baseRobe });
-    // 8 级：七彩流光叠在最外层
-    if (look.rainbow) drawRainbow(ctx, { top, hemY });
+    /*
+     * 8 级**不再画那个七彩环**（用户 2026-12-12：「大乘期有后面的动态光效了，
+     * 就不需要那个七彩环了」）。七彩现在由身后的**发光壳**表现（见上面的 glow 分支），
+     * 那是真的在动的；原来那个七彩环是静态的七段弧，留着只会和动态光打架。
+     */
   }
 
   ctx.restore();

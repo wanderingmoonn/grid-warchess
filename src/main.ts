@@ -1858,7 +1858,21 @@ function render(): void {
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
   // 第三个条件是那道对账单：档位换了但 DOM 没跟上，必须补量一次。
   const remeasure = boardViewport.needsFit;
-  if (remeasure) fitBoard();
+  if (remeasure) {
+    fitBoard();
+    /*
+     * 尺寸变了必须**重画棋盘位图**（2026-12-12 用户报的）。
+     *
+     * 原来这里只调 fitBoard()——它对普通 DOM 格子是对的（格子按百分比排，
+     * 改布局尺寸就跟着走）。但斜俯视棋盘是**一张 canvas 位图**：
+     * 尺寸一变，位图要么被拉伸模糊，要么被清空，看起来就是
+     * 「滚轮缩放之后所有贴图全部消失，要旋转一下才重新画出来」
+     * （旋转会触发一次真正的重绘，所以一转就恢复了）。
+     *
+     * markBoardDirty 是棋盘自己的"该重画了"信号，标上之后下一帧就会重绘。
+     */
+    boardViewport.markBoardDirty();
+  }
   // 顶栏内容没动、尺寸也没动，"还能不能往两边滚"就不会变——那道判断要读
   // scrollWidth，是笔强制布局，不值得每帧付一遍。滚动本身另有 scroll 监听。
   if (topbarChanged || remeasure) syncTopbarScroll();

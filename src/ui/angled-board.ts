@@ -4227,6 +4227,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       ].join('/');
     }).join(',');
     return JSON.stringify([
+      /*
+       * ⚠️ **画布像素尺寸必须进签名**（2026-12-12 用户报的）。
+       *
+       * 这个签名决定静态层要不要重建。原来只有 cam.yaw / cam.tilt / cam.topDown：
+       * 鼠标滚轮缩放改的是**位图尺寸**，模型没动、视角没动 → 签名不变 →
+       * 静态层被判没变，继续用旧位图 → 尺寸对不上，贴图全没了。
+       * 旋转会改 cam.yaw，签名一变就重建，所以转一下就好了。
+       *
+       * 尺寸放进签名之后，缩放就会触发重建，不需要转。
+       */
+      canvas.width, canvas.height,
       grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me, waterGridInStatic,
       ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests,
       garrison.map((unit) => [unit, state.unitTypes[unit.type]]),
