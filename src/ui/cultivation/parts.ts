@@ -103,62 +103,85 @@ export const BODY = {
 
 /* ───────────────────────────── 境界 ───────────────────────────── */
 
-export interface RankTier {
-  /** 段名，只给调试用 */
+/**
+ * 一个境界的**外观配方**（0~9 级，每级都不同）。
+ *
+ * ── 2026-12-12 用户定的方向 ────────────────────────────────────────────
+ * 「不需要有体型差，搞体型差容易崩滑骨架。」
+ *
+ * 所以这里**没有** h / padX / hemX 这类改身材的字段。骨骼保持全世界统一
+ * （脚 -0.2 / 腰 -9.4 / 肩 -15.4 / 头 -17.9），境界只往**人物之外**加东西。
+ * 这条很重要：身材一变，斜俯视的投影、遮挡、脚下的格子关系全要跟着重算，
+ * 稍微动一点就"人飘起来了"。
+ *
+ * 十级的设计（用户原话，逐条对应）：
+ *   0 凡人  什么都不加
+ *   1       身侧有类似魔修血雾的清气
+ *   2       头顶 3 个光点
+ *   3       头顶一颗金丹
+ *   4       头顶盘坐的元婴
+ *   5       身后有个自己的发光错位剪影（元神）
+ *   6       身侧有一些符文
+ *   7       剪影和自己几乎重合，变成描边的光效
+ *   8       这些光效全部在动，变成七彩光效
+ *   9       和凡人一样（返璞归真——这是刻意的反差）
+ */
+export interface RankLook {
+  /** 境界名，只给调试和规则书用 */
   name: string;
-  /** 体量系数：段越高，人越高越瘦 */
-  h: number;
-  /** 光环颜色 */
-  ring: string;
-  /**
-   * 头顶境界标识的繁简（0 无 / 1 三个光点 / 2 弧+两点 / 3 双弧+四点）。
-   * 数值越大元素越多——**要能数清**，不靠颜色。
-   */
-  mark: 0 | 1 | 2 | 3;
-  /** 身周灵光 */
-  aura: boolean;
-  /** 道冠/发髻的复杂程度 0=无 1=髻 2=髻+飘带 */
-  crown: 0 | 1 | 2;
+  /** 主色。头饰、光效都从它派生 */
+  hue: string;
 
-  /* ── 剪影（方向 A）：靠形状而不是靠颜色 ────────────────────────
-   *
-   * 为什么要有这一组：0 级和 9 级并排放在一格 20px 的棋盘上，
-   * 靠"颜色深浅 + 一点灵光"根本分不出来（2026-12-12 实拍确认）。
-   * 唯一在小尺寸下可靠的是**轮廓占的像素量**——肩更宽、摆更张、
-   * 背后多一个环，这些在缩略图里也认得出。
-   */
+  /** ① 身周清气（气团）：0 没有 / 1 淡 / 2 浓 */
+  qi: 0 | 1 | 2;
 
-  /** 肩部额外加宽的格数（0 / 0.5 / 1 / 1.6） */
-  padX: number;
-  /** 下摆额外外张的格数（0 / 0.3 / 0.7 / 1.2） */
-  hemX: number;
+  /** ② 头顶物：none / dots(3 点) / core(金丹) / baby(元婴) / rune(符文不上头顶) */
+  crown: 'none' | 'dots' | 'core' | 'baby';
 
+  /** ③ 身后的元神剪影：0 无 / 1 错位（明显偏开）/ 2 几乎重合（描边光） */
+  spirit: 0 | 1 | 2;
+
+  /** ④ 身侧符文：0 无 / 1 三道静符 */
+  runes: 0 | 1;
+
+  /** ⑤ 七彩流动光效（8 级专属） */
+  rainbow: boolean;
 }
 
 /**
- * 四段境界。
+ * 十级配方。**一级一条，不分组。**
  *
- * **分段点**：0-1 还没入门、2-3 有法术了、4-6 元婴化神、7-9 返虚以上。
- * 段与段之间是**跳变**的（1→2、3→4、6→7 各跳一次），段内完全一样。
- * 这是刻意的：段内还能再分的话，玩家要记住十种长相，而他要判断的只是
- * "这个人打不打得过我"。
+ * 分组（0-1 / 2-3 / 4-6 / 7-9）在第一版试过，问题是段内完全一样，
+ * 玩家看不出"刚升了一级"。现在每级都有变化，代价是要画十种——
+ * 但用户要的就是这个（2026-12-12）。
  */
-const TIERS: readonly RankTier[] = [
-  { name: '凡胎', h: 1.00, ring: '#8a8378', mark: 0, aura: false, crown: 0, padX: 0,   hemX: 0   },
-  { name: '入门', h: 1.04, ring: '#3f8f8a', mark: 1, aura: false, crown: 1, padX: 0.5, hemX: 0.3 },
-  { name: '超凡', h: 1.09, ring: '#7b5aa6', mark: 2, aura: true,  crown: 2, padX: 1.0, hemX: 0.7 },
-  { name: '登仙', h: 1.14, ring: '#c9a84c', mark: 3, aura: true,  crown: 2, padX: 1.6, hemX: 1.2 },
+const RANKS: readonly RankLook[] = [
+  /* 0 凡人：什么都不加 */
+  { name: '凡人', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false },
+  /* 1 炼气：身侧清气（像血雾，但是青白） */
+  { name: '炼气', hue: '#7fb3c4', qi: 1, crown: 'none', spirit: 0, runes: 0, rainbow: false },
+  /* 2 筑基：头顶 3 个光点 */
+  { name: '筑基', hue: '#5fa8a0', qi: 1, crown: 'dots', spirit: 0, runes: 0, rainbow: false },
+  /* 3 金丹：头顶一颗金丹 */
+  { name: '金丹', hue: '#d6a83c', qi: 1, crown: 'core', spirit: 0, runes: 0, rainbow: false },
+  /* 4 元婴：头顶盘坐的元婴 */
+  { name: '元婴', hue: '#c98bb0', qi: 2, crown: 'baby', spirit: 0, runes: 0, rainbow: false },
+  /* 5 化神：身后一个错位的元神剪影 */
+  { name: '化神', hue: '#8f7fd0', qi: 2, crown: 'baby', spirit: 1, runes: 0, rainbow: false },
+  /* 6 返虚：身侧有符文 */
+  { name: '返虚', hue: '#7f9fd8', qi: 2, crown: 'baby', spirit: 1, runes: 1, rainbow: false },
+  /* 7 合体：剪影几乎重合，变成描边光效 */
+  { name: '合体', hue: '#c9b26e', qi: 2, crown: 'baby', spirit: 2, runes: 1, rainbow: false },
+  /* 8 大乘：全部在动，七彩光效 */
+  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'baby', spirit: 2, runes: 1, rainbow: true },
+  /* 9 渡劫：和凡人一样（返璞归真） */
+  { name: '渡劫', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false },
 ];
 
-/**
- * 境界等级（0~9）压成四段。
- * 分段点是美术判断：0-1 还没入门、2-3 有法术了、4-6 元婴化神、7-9 返虚以上。
- */
-export function tierOf(rank: number): RankTier {
-  if (rank <= 1) return TIERS[0]!;
-  if (rank <= 3) return TIERS[1]!;
-  if (rank <= 6) return TIERS[2]!;
-  return TIERS[3]!;
+/** 读某一级的外观配方。越界钳到 0~9。 */
+export function lookOf(rank: number): RankLook {
+  const r = Number.isFinite(rank) ? Math.max(0, Math.min(9, Math.floor(rank))) : 0;
+  return RANKS[r]!;
 }
 
 /**
@@ -271,9 +294,9 @@ export function drawRobedBody(
   ctx: CanvasRenderingContext2D,
   robe: string,
   edge: string,
-  opts: { air: boolean; tier: RankTier; ghost: boolean; top: number; lean: number },
+  opts: { air: boolean; ghost: boolean; top: number; lean: number },
 ): void {
-  const { air, tier, ghost, top, lean } = opts;
+  const { air, ghost, top, lean } = opts;
   const mid = shade(robe, -0.10);
   const lit = shade(robe, 0.14);
   const dark = shade(robe, -0.30);
@@ -301,9 +324,16 @@ export function drawRobedBody(
    *
    * 每段都画两块：底块 + 受光块（左上一道斜边）。这是布料而不是色块的最小配方。
    */
-  const shHalf = Math.max(3.2, 3.35 / tier.h) + tier.padX;
-  const waistHalf = 2.35 + tier.padX * 0.15;   // 腰跟着宽一点点，但远小于肩
-  const hemHalf = 2.85 * tier.h + tier.hemX;   // 下摆：境界越高越外张
+  /*
+   * 尺寸**不随境界变**（2026-12-12 用户：「不需要有体型差，搞体型差容易崩滑骨架」）。
+   *
+   * 这一条要守住：斜俯视的投影、遮挡关系、脚下格子全是按固定骨架算的，
+   * 身材一变就得整套跟着重算，稍微偏一点人就"飘起来"或者踩进地里。
+   * 境界的表现全部放到人物**之外**（清气、头顶物、元神剪影、符文）。
+   */
+  const shHalf = 3.35;
+  const waistHalf = 2.35;
+  const hemHalf = 2.85;
   const padHalf = shHalf + 0.8;
 
   if (ghost) ctx.globalAlpha *= 0.80;
@@ -512,131 +542,212 @@ export function drawCrown(
  * ⚠️ 光环**不能**画在御空时——那时引擎已经在脚下 10.2 处画了虚线定位环，
  * 再叠一层会糊成一坨。
  */
+/* ───────────────────────── 境界表现（十级） ───────────────────────── */
+
+/**
+ * ① 身周清气 + 元神剪影 + 符文。**画在人后面**（back 层）。
+ *
+ * 为什么都在 back 层：这些都是"比人还大一圈"的东西，画在前面会盖住脸和衣服。
+ * 放在背后，人被挡住中段、只露四周——这才像"气包着人"。
+ *
+ * 三个部件的层级（只在这一个函数里排，别拆到别处）：
+ *   元神剪影（最大、最淡） → 清气（中） → 符文（最小、最实）
+ */
 export function drawRankAura(
   ctx: CanvasRenderingContext2D,
-  tier: RankTier,
-  opts: { air: boolean; top: number; hemY: number; lean: number },
+  look: RankLook,
+  opts: { top: number; hemY: number; lean: number },
 ): void {
   const { top, hemY, lean } = opts;
+  const midY = (top + hemY) / 2;
 
-  /*
-   * ⚠️ **脚下不画境界环**（2026-12-12 用户定：阵营优先）。
+  /* ── 元神剪影（5 级错位 / 7 级几乎重合变描边）──────────────────
    *
-   * 脚下那圈是阵营标识（红/蓝），它要回答"这是谁的人"——比境界重要得多，
-   * 绝不能让半步。之前这里画两圈境界环（`ringN`），实机上看就是
-   * 阵营环外面套了一个更淡的圈，两个圆相互干扰，谁也读不清。
-   *
-   * 境界的表现全部挪到**身体本身和头顶**：
-   *   体型（padX/hemX，见 drawRobedBody）、背后灵环（drawBackRing）、
-   *   头顶标识（见 drawRankMark）。脚下这块留给阵营。
+   * 5 级：整个人的发光剪影**偏开**一截——读作"元神出窍，人和元神分开了"。
+   * 7 级：偏移收到 0.5 格，并加粗描边——读作"元神归位，人身上罩一层光"。
+   * 8 级沿用 7 级的形态，颜色换成七彩（见主流程的 rainbow 分支）。
    */
-
-  if (tier.aura) {
-    /*
-     * 身周灵光：只到**小腿**，不接触地面。
-     *
-     * 原来的椭圆是从头包到脚的，底边正好压在阵营环上——那又是在抢地方。
-     * 现在只留上半身一圈很淡的气，作为"这人有修为"的氛围，不参与识别。
-     */
-    ctx.fillStyle = tier.ring + '14';
+  if (look.spirit > 0) {
+    const off = look.spirit === 1 ? -3.4 : -0.55;
+    const col = look.hue;
+    // 剪影本体：一个跟着人形的粗轮廓（用三段概括：头、身、摆）
+    ctx.fillStyle = col + (look.spirit === 1 ? '30' : '24');
+    // 头
     ctx.beginPath();
-    ctx.ellipse(0.2, (top + hemY) / 2 - 1.2, 5.6, (hemY - top) * 0.42, 0, 0, Math.PI * 2);
+    ctx.ellipse(off + lean * 0.9, top - 5.6, 2.1, 2.4, 0, 0, Math.PI * 2);
     ctx.fill();
-    // 肩后飘带往左后拖
+    // 身（肩到下摆的一个梯形）
     poly(ctx, [
-      [-2.6 + lean * 0.5, top + 1.4], [-3.9 + lean * 0.5, top + 2.4],
-      [-5.6, -2.0], [-4.4, -1.2], [-2.4, top + 2.4],
-    ], tier.ring + '55', tier.ring + '80', 0.35);
+      [off - 3.6 + lean * 0.4, top + 0.6], [off + 3.6 + lean, top + 0.2],
+      [off + 3.4, hemY - 0.4], [off - 3.4, hemY],
+    ], col + (look.spirit === 1 ? '2a' : '20'));
+    // 描边：7 级以上才明显（"变成描边的光效"）
+    if (look.spirit === 2) {
+      poly(ctx, [
+        [off - 3.6 + lean * 0.4, top + 0.6], [off + 3.6 + lean, top + 0.2],
+        [off + 3.4, hemY - 0.4], [off - 3.4, hemY],
+      ], col + '12', col + '9a', 0.7);
+    }
+  }
+
+  /* ── 身周清气（1 级起，2 级更浓）──────────────────────────────
+   *
+   * 照着魔修血雾的做法，但**用青白**：魔修是红的（血），炼气是青的（气）。
+   * 团块状、不规则、扩出身体——同心椭圆读出来就是一个模糊的圆（血雾那轮踩过）。
+   */
+  if (look.qi > 0) {
+    const a = look.qi === 2 ? 0.26 : 0.17;
+    const puffs: Array<[number, number, number, number]> = [
+      [-4.6, 1.4, 2.2, 1.7], [-4.0, 3.8, 1.9, 1.4],
+      [4.4, 0.9, 2.3, 1.8], [4.9, 3.2, 1.8, 1.3],
+      [-0.6, 4.8, 2.8, 1.5], [2.2, -2.6, 2.0, 1.4],
+      [-3.0, -3.0, 1.7, 1.2], [3.0, 4.8, 1.7, 1.2],
+    ];
+    for (const [px, py, rx, ry] of puffs) {
+      ctx.fillStyle = look.hue + Math.round(a * 255).toString(16).padStart(2, '0');
+      ctx.beginPath();
+      ctx.ellipse(px, midY + py, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 往上飘的两缕（气是往上走的，和血雾往下沉不同）
+    for (const [px, rx, ry] of [[-3.4, 0.9, 2.6], [3.6, 0.8, 2.2]] as const) {
+      ctx.fillStyle = look.hue + '1c';
+      ctx.beginPath();
+      ctx.ellipse(px, top - 2.4, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  /* ── 身侧符文（6 级起）────────────────────────────────────────
+   *
+   * 四道短竖 + 一两个折角，**不对称地飘在左右两侧**。
+   * 不做成"整齐一圈"：整齐就成了法阵，而这里要的是"身上带着咒"。
+   */
+  if (look.runes > 0) {
+    ctx.strokeStyle = look.hue + 'c8';
+    ctx.lineWidth = 0.5;
+    const rune = (x: number, y: number, h: number, flip: number): void => {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + flip * 0.5, y + h * 0.5);
+      ctx.lineTo(x - flip * 0.2, y + h);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x + flip * 1.1, y + h * 0.15);
+      ctx.lineTo(x + flip * 0.1, y + h * 0.35);
+      ctx.stroke();
+    };
+    rune(-4.9, top + 3.2, 2.6, -1);
+    rune(-5.6, top + 6.2, 2.2, -1);
+    rune(5.0, top + 2.2, 2.4, 1);
+    rune(5.7, top + 5.4, 2.0, 1);
   }
 }
 
 /**
- * 头顶境界标识。**画在人后面**（back 层），因为它在人头顶上方，不受遮挡。
+ * ② 头顶物：3 个光点（2 级）/ 金丹（3 级）/ 元婴（4 级起）。
  *
- * 为什么放头顶（2026-12-12 用户定「阵营优先」之后）：
- *   · 脚下是阵营环的地盘，境界挤不进去；
- *   · **头顶上方是全格唯一没人占的地方**——没有地形、没有阵营色、没有血条。
- *     在 20px 的格子上，这是最容易被看见的位置。
+ * 位置在**头顶之上**——全格唯一没人占的地方（没地形、没阵营色、没血条）。
  *
- * 四段的递进（都是一眼能数出来的量，不是靠颜色）：
- *   0 凡胎  没有
- *   1 入门  一圈细光点
- *   2 超凡  一道实心弧 + 两个光点
- *   3 登仙  双弧（大小各一）+ 四个光点
- *
- * 这么设计是因为**数得清**：看到几个点就知道大概几段，
- * 不用记颜色，也不受地形底色的影响。
+ * ⚠️ 高度是量出来的，别凭感觉调：
+ *     top（肩线）= -15.4，头中心 = -17.9，头顶含发髻 = -21.5 ~ -21.9。
+ *   第一版写 `top - 4.6` = -20，正好落在头发里，整个标识被盖住，
+ *   截图上完全看不见（2026-12-12 踩过一次）。
+ *   现在给 `top - 7.6` = -23.0，再往上会顶到 hitTop（28）的框。
  */
 export function drawRankMark(
   ctx: CanvasRenderingContext2D,
-  tier: RankTier,
+  look: RankLook,
   opts: { top: number; lean: number },
 ): void {
-  if (tier.mark <= 0) return;
+  if (look.crown === 'none') return;
   const { top, lean } = opts;
-  // 头顶正中偏前（跟着上身前倾，不然像飘在后面）
   const cx = lean * 0.9;
-  /*
-   * ⚠️ 这个高度是量出来的，别凭感觉调。
-   *
-   *   top（肩线）= -15.4
-   *   头中心     = -17.9
-   *   头顶含发髻 = -21.5 ~ -21.9
-   *
-   * 第一版写的是 `top - 4.6` = **-20**，正好落在头发里面，整个标识被盖住，
-   * 截图上完全看不见（2026-12-12 踩了一次）。
-   * 现在给 `top - 7.6` = -23.0，在头顶之上约 1.2 格。
-   * 再往上会顶到 `hitTop`（28）的框，所以不能再高。
-   */
   const cy = top - 7.6;
-  const col = tier.ring;
+  const col = look.hue;
 
-  if (tier.mark === 1) {
-    /* 入门：三个小光点，排成一道浅弧 */
-    ctx.fillStyle = col + 'cc';
-    for (const dx of [-1.5, 0, 1.5]) {
-      ctx.beginPath();
-      ctx.arc(cx + dx, cy + Math.abs(dx) * 0.45, 0.62, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    return;
-  }
-
-  if (tier.mark === 2) {
-    /* 超凡：一道实心弧 + 两端各一个点 */
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 0.95;
-    ctx.beginPath();
-    ctx.arc(cx, cy + 1.6, 2.4, Math.PI * 1.15, Math.PI * 1.85);
-    ctx.stroke();
+  if (look.crown === 'dots') {
+    /* 2 级筑基：三个小光点，排成一道浅弧（最少的东西，但一眼看得见） */
     ctx.fillStyle = col;
-    for (const s of [-1, 1]) {
+    for (const dx of [-1.6, 0, 1.6]) {
       ctx.beginPath();
-      ctx.arc(cx + s * 2.3, cy + 0.6, 0.7, 0, Math.PI * 2);
+      ctx.arc(cx + dx, cy + Math.abs(dx) * 0.5, 0.7, 0, Math.PI * 2);
       ctx.fill();
     }
     return;
   }
 
-  /* 登仙：内弧 + 外弧（更大更淡）+ 四点 */
-  ctx.strokeStyle = col;
-  ctx.lineWidth = 1.05;
+  if (look.crown === 'core') {
+    /* 3 级金丹：一颗实心金珠 + 外圈一点光晕 */
+    ctx.fillStyle = col + '38';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 0.2, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 0.2, 1.35, 0, Math.PI * 2);
+    ctx.fill();
+    // 珠上的一点高光，让它像颗珠子而不是圆点
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath();
+    ctx.arc(cx - 0.4, cy - 0.2, 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  /* 4 级起元婴：一个**盘坐的小人**（头 + 盘腿的身），比金丹大一倍。
+   *
+   * 为什么是盘坐而不是站着：站着的缩小版在小尺寸下就是一个点，
+   * 而"上窄下宽的盘坐剪影"是个三角形，缩到 6 像素也还认得出。
+   */
+  const sc = 1.0;
+  // 光晕
+  ctx.fillStyle = col + '30';
   ctx.beginPath();
-  ctx.arc(cx, cy + 1.9, 2.5, Math.PI * 1.12, Math.PI * 1.88);
-  ctx.stroke();
-  ctx.strokeStyle = col + 'aa';
-  ctx.lineWidth = 0.7;
-  ctx.beginPath();
-  ctx.arc(cx, cy + 2.6, 3.9, Math.PI * 1.18, Math.PI * 1.82);
-  ctx.stroke();
-  // 四个点：内弧两端 + 外弧两端
+  ctx.ellipse(cx, cy + 1.6, 3.4 * sc, 3.0 * sc, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 盘腿（下宽上窄的梯形）
+  poly(ctx, [
+    [cx - 2.4 * sc, cy + 2.6 * sc], [cx + 2.4 * sc, cy + 2.6 * sc],
+    [cx + 1.3 * sc, cy + 0.9 * sc], [cx - 1.3 * sc, cy + 0.9 * sc],
+  ], col, col + 'dd');
+  // 身子
+  poly(ctx, [
+    [cx - 1.1 * sc, cy + 1.0 * sc], [cx + 1.1 * sc, cy + 1.0 * sc],
+    [cx + 0.9 * sc, cy - 1.0 * sc], [cx - 0.9 * sc, cy - 1.0 * sc],
+  ], col);
+  // 头
   ctx.fillStyle = col;
-  for (const s of [-1, 1]) {
+  ctx.beginPath();
+  ctx.arc(cx, cy - 1.8 * sc, 1.0 * sc, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/**
+ * ③ 七彩流光（8 级大乘专属）。
+ *
+ * 「这些光效全部在动，变成了七彩光效」——**动**是关键，
+ * 但这里的画笔是**静态的**（同一帧画一次，没有时间参数可用）。
+ *
+ * 所以"动"用**静态画法暗示**：沿着一圈画出渐变的七色弧段，
+ * 并且弧段**疏密不均、长短不一** —— 看起来像正在转。
+ * 真要在棋盘上转起来，得靠 `index.ts` 每帧重绘（那是后面的事，
+ * 现在先把形状定下来）。
+ */
+export function drawRainbow(ctx: CanvasRenderingContext2D, opts: { top: number; hemY: number }): void {
+  const { top, hemY } = opts;
+  const cy = (top + hemY) / 2;
+  const rx = 6.6;
+  const ry = (hemY - top) * 0.55;
+  const hues = ['#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dabf7', '#9775fa', '#f783ac'];
+  // 不等分：起点和每段的跨度都不是同一把尺子，读起来才有"在转"的感觉
+  const starts = [0.0, 0.62, 1.35, 2.0, 2.55, 3.3, 4.1];
+  const spans = [0.52, 0.42, 0.6, 0.38, 0.5, 0.45, 0.55];
+  for (let i = 0; i < hues.length; i++) {
+    ctx.strokeStyle = hues[i] + 'a0';
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.arc(cx + s * 2.4, cy + 0.9, 0.75, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(cx + s * 3.6, cy + 2.4, 0.55, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.ellipse(0, cy, rx, ry, 0, starts[i]!, starts[i]! + spans[i]!);
+    ctx.stroke();
   }
 }

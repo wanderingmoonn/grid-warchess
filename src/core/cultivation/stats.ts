@@ -15,7 +15,6 @@ import { isSpirit, isSoulMasterSpirit, isSwordCultivatorType, isBodyCultivatorTy
 
 /** 攻击的原始值（未取整、未乘流派系数、未扣衰老） */
 function atkRaw(rank: number): number {
-  // 由于攻击次数和溅射太强，这里的基础数值略为削弱
   return (5 * rank + 2 ** (rank - 0.5)) / ((rank + 1) ** 0.2);
 }
 /** 护甲的原始值（未取整、未乘灵体倍率、未扣衰老） */
@@ -61,7 +60,7 @@ export function splashForRank(rank: number): number {
 }
 /** 境界带来的移动力 */
 export function moveForRank(rank: number): number {
-  return Math.floor(rank / 3);
+  return Math.floor(rank);
 }
 
 // ── 灵体系数 ──────────────────────────────────────────
@@ -177,8 +176,8 @@ export function armorModifier(u: Unit): number {
 
 /** 移动修正 */
 export function moveModifier(u: Unit): number {
-  if (isWeakenedSpirit(u)) return Math.ceil((getRank(u)) * SPIRIT_MOVE_MUL);
   const base = moveForRank(getRank(u));
+  if (isWeakenedSpirit(u)) return Math.ceil(base * SPIRIT_MOVE_MUL);
   // 体修境界带来的移动折半
   return isBodyCultivatorType(u.type) ? Math.floor(base * BODY_MOVE_MUL) : base;
 }

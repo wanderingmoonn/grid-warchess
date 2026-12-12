@@ -20,7 +20,7 @@ import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { getAngledUnitTeamPalette } from '../angled-units.ts';
 import {
   BODY, poly, seg, shade, drawLegs, drawDanglingLegs, drawHead, drawRobedBody,
-  drawCrown, drawRankAura, drawRankMark, rankOf, tierOf,
+  drawCrown, drawRankAura, drawRainbow, drawRankMark, rankOf, lookOf,
 } from './parts.ts';
 
 /** 上身前倾量：和 parts.ts 保持一致（剑士 0.6 / 牧师 0，取 0.5 站得直） */
@@ -65,7 +65,7 @@ function paintCultivator(
   bare = false,
 ): void {
   const rank = rankOf(opts);
-  const tier = tierOf(rank);
+  const look = lookOf(rank);
   const air = opts.airborne;
   const { robe, edge } = ROBES[key]!;
   const ghost = key === 'soul';
@@ -132,7 +132,7 @@ function paintCultivator(
    * 灵环比人还大一圈，血雾又比灵环大——先环后雾，雾才是"裹着"的；
    * 反过来雾会被环切出一道整齐的边，像两个图层贴在一起。
    */
-  drawRankMark(ctx, tier, { top, lean: LEAN });
+  drawRankMark(ctx, look, { top, lean: LEAN });
   back?.(ctx, { chest: top + 4.2, waist: waistY, hip: hipY });
 
   /* ② 腿 */
@@ -147,23 +147,26 @@ function paintCultivator(
 
   /* ③ 身子 */
   if (bare) {
-    drawBareBody(ctx, tier, lift, waistY, top, air);
+    drawBareBody(ctx, lift, waistY, top, air);
   } else {
-    drawRobedBody(ctx, robe, edge, { air, tier, ghost, top, lean: LEAN });
+    drawRobedBody(ctx, robe, edge, { air, ghost, top, lean: LEAN });
   }
 
   /* ④ 头 + 道冠 */
   ctx.save();
   ctx.translate(LEAN * 1.1, 0);
   drawHead(ctx, 0, headY, SKIN_LIT, SKIN_SHADE, edge);
-  drawCrown(ctx, 0, headY, robe, edge, tier.crown);
+  // 道冠：有修为才束髻（凡人披发），这是身体上的标识，和头顶物不冲突
+  drawCrown(ctx, 0, headY, robe, edge, look.qi > 0 ? 2 : 0);
   ctx.restore();
 
   /* ⑤ 手里之物 */
   hand(ctx, { chest: top + 4.2, waist: waistY, hip: hipY });
 
   /* ⑥ 境界外挂 */
-  drawRankAura(ctx, tier, { air, top, hemY, lean: LEAN });
+  drawRankAura(ctx, look, { top, hemY, lean: LEAN });
+  // 8 级：七彩流光叠在最外层
+  if (look.rainbow) drawRainbow(ctx, { top, hemY });
 
   ctx.restore();
   ctx.restore();
@@ -177,13 +180,12 @@ function paintCultivator(
  */
 function drawBareBody(
   ctx: CanvasRenderingContext2D,
-  tier: ReturnType<typeof tierOf>,
   lift: number,
   waistY: number,
   top: number,
   air: boolean,
 ): void {
-  const shHalf = Math.max(3.9, 4.15 / tier.h);   // 体修肩最宽（比袍子兵再宽一档，练的就是身体）
+  const shHalf = 4.15;   // 体修肩最宽（比袍子兵宽一档，练的就是身体）
   void air;
   // 侧身轮廓：后肩低 → 后颈 → 前肩高 → 前胸凸 → 收腹 → 后腰
   poly(ctx, [
