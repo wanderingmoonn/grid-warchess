@@ -33,6 +33,7 @@ import {
   challengePlayerUnitCap,
   isPlayerSeatInChallenge,
   challengeEnemyAtkPct,
+  isChallengeActive,
   isChallengeUnitBanned,
   isChallengeUpgradeForbidden,
 } from './level-challenges.ts';
@@ -5744,7 +5745,7 @@ function eventMatches(
   }
   /* 困难要求是否勾选：普通对局没有 `levelChallenges`，恒为 false */
   if (when.kind === 'challenge') {
-    return cur.config.levelChallenges?.includes(when.id) === true;
+    return isChallengeActive(cur, when.id);
   }
   if (when.kind === 'turn') {
     /*

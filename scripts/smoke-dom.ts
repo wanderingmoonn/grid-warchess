@@ -14756,3 +14756,39 @@ check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 
     else window.localStorage.setItem(progKey, prevRaw);
   }
 });
+
+check('新手教学不显示困难模式或旧星标，通关和下一关解锁照常', () => {
+  const progKey = 'warchess:chapter-progress:v1';
+  const prevRaw = window.localStorage.getItem(progKey);
+  const legacy = JSON.stringify({
+    'tut-1': { cleared: true, at: 1000, turns: 8, myLosses: 0, stars: ['def-fast', 'def-iron-foe'] },
+  });
+  try {
+    window.localStorage.setItem(progKey, legacy);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    const chapter = doc.querySelector('[data-chapter="tutorial"]');
+    assert.ok(chapter);
+    const first = chapter.querySelector('.chapter-node.is-done[data-level="level:tutorial-basics"]');
+    const next = chapter.querySelector('.chapter-node.is-open[data-level="level:tutorial-crossing"]');
+    assert.ok(first);
+    assert.ok(next);
+    assert.equal(chapter.querySelector('.chapter-node-stars'), null);
+    assert.doesNotMatch(chapter.querySelector('.lvl-fold')?.textContent ?? '', /★/);
+    assert.doesNotMatch(first.getAttribute('title') ?? '', /星级|★/);
+
+    for (const id of ['level:tutorial-basics', 'level:tutorial-crossing']) {
+      click(`[data-chapter="tutorial"] [data-level="${id}"]`);
+      click('[data-act="confirm-level"]');
+      const brief = doc.querySelector('[data-picker="brief"]');
+      assert.ok(brief);
+      assert.equal(brief.querySelector('[data-hard-mode], [data-challenge-id]'), null);
+      assert.equal(brief.querySelector('[data-act="start"]')?.textContent?.trim(), '开始对局');
+      click('[data-act="brief-cancel"]');
+    }
+    assert.equal(window.localStorage.getItem(progKey), legacy);
+  } finally {
+    if (prevRaw === null) window.localStorage.removeItem(progKey);
+    else window.localStorage.setItem(progKey, prevRaw);
+  }
+});

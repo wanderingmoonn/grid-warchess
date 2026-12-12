@@ -29,6 +29,7 @@ import {
   challengeUnitRemovals,
   challengePlayerLimits,
   isPlayerSeatInChallenge,
+  supportsLevelChallenges,
 } from './level-challenges.ts';
 import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
 import { applyVariantToSeat } from './unit-variant.ts';
@@ -932,7 +933,7 @@ export function createMatch(
        * 普通对局**，玩家只会觉得"这关怎么什么都没有"。
        */
       ...(checkedLevel && checkedLevel.ok ? { level: checkedLevel.level } : {}),
-      ...(checkedLevel && checkedLevel.ok && config.levelChallenges?.length
+      ...(level && supportsLevelChallenges(level) && config.levelChallenges?.length
         ? { levelChallenges: [...new Set(config.levelChallenges)] }
         : {}),
     },

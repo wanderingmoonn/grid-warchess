@@ -3,17 +3,18 @@
  *
  * ── 设计原则 ──────────────────────────────────────────────────────
  *
- * 1. **通关后解锁**：玩家首次通关任意关卡后，再次进入该关的任务简报时可勾选 0~3 项困难要求；
+ * 1. **通关后解锁**：支持困难模式的关卡首次通关后，再进简报可勾选 0~3 项困难要求；
  *    每达成 1 项要求获得 1 颗星（最多 3 星），跨多次挑战累计取并集，永不回退。
  * 2. **显式接口 + 自动兜底**：
  *    - 关卡作者可在 `LevelDef.challenges` 上声明最多 3 项定制挑战（修饰规则 + 通关判据）；
  *    - 未显式编写 `challenges` 的既有/自制关卡，由 `resolveLevelChallenges(level)` 按该关
  *      特征（是否有城、是否守城时限、地图规模）自动生成 3 项合理、可玩的困难挑战，
- *      确保每一张已通关关卡都能立刻体验困难模式。
+ *      新手教学只提供常规通关。
  * 3. **零侵入普通对局**：未选择困难挑战（`config.levelChallenges` 为空）时，
  *    所有修饰钩子立即短路，普通对局、旧存档与全部 AI 探针行为零变化。
  */
 
+import { CHAPTERS } from '../levels/chapters.ts';
 import type { LevelDef } from './level.ts';
 import type { GameState, MatchConfig, PlayerId, Unit } from './types.ts';
 
@@ -160,6 +161,14 @@ export function registerChallengeEvaluator(id: string, fn: CustomChallengeEvalua
 /** 一关最多允许的困难挑战数（对应 3 颗星） */
 export const MAX_LEVEL_CHALLENGES = 3;
 
+const tutorialLevelIds = new Set(CHAPTERS.filter((chapter) => chapter.kind === 'tutorial')
+  .flatMap((chapter) => chapter.nodes.map((node) => node.levelId)));
+
+/** 按关卡 ID 判断，旧存档里的关卡快照也沿用当前的新手教学规则。 */
+export function supportsLevelChallenges(level: LevelDef): boolean {
+  return !tutorialLevelIds.has(level.id);
+}
+
 /** 推算关卡里玩家操作的主席位（第一个非 AI 席位，默认 'A'） */
 export function primaryPlayerSeatOfLevel(level: LevelDef): PlayerId {
   const count = level.seats?.count ?? 2;
@@ -178,7 +187,7 @@ function playerHasCityInLevel(level: LevelDef, seat: PlayerId): boolean {
 
 /**
  * 为没有手写 `challenges` 的关卡生成 3 项适配该关结构的默认困难要求，
- * 确保任意已通关关卡再次进入时都有完整可用的三星挑战体验。
+ * 用于支持困难模式的关卡。
  */
 export function defaultChallengesForLevel(level: LevelDef): LevelChallenge[] {
   const me = primaryPlayerSeatOfLevel(level);
@@ -239,7 +248,7 @@ export function defaultChallengesForLevel(level: LevelDef): LevelChallenge[] {
 
 /** 获取某张关卡可用的 3 项困难挑战（优先使用关卡手写配置，否则走自动适配默认集） */
 export function resolveLevelChallenges(level: LevelDef | null | undefined): LevelChallenge[] {
-  if (!level) return [];
+  if (!level || !supportsLevelChallenges(level)) return [];
   const authored = level.challenges;
   if (authored && authored.length > 0) {
     return authored.slice(0, MAX_LEVEL_CHALLENGES);
@@ -335,7 +344,8 @@ export function challengeUnitRemovals(state: GameState): Array<{ type: string; c
 
 /** 这一局有没有勾选某条困难要求（事件条件 `challenge` 用） */
 export function isChallengeActive(state: GameState, id: string): boolean {
-  return state.config.levelChallenges?.includes(id) === true;
+  const { level, levelChallenges } = state.config;
+  return levelChallenges?.includes(id) === true && (!level || supportsLevelChallenges(level));
 }
 
 /** 当前挑战给玩家方的**单位上限**（0 = 不限制） */

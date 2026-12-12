@@ -58,6 +58,7 @@ import {
   activeChallengesOfConfig,
   challengeModifierTags,
   resolveLevelChallenges,
+  supportsLevelChallenges,
 } from '../core/level-challenges.ts';
 import {
   clearChapter,
@@ -1556,7 +1557,7 @@ export function openSetupPanel(
         const who = ai.length === 0 ? '全真人' : `${ai.map((p) => seatLabel[p] ?? p).join('、')}电脑`;
         const rec = progress[progressKeyOfLevel(l.id)];
         return `<button type="button" class="map-card ${config.level?.id === l.id ? 'active' : ''}" data-level="${esc(l.id)}" title="${esc(l.brief ?? '')}">
-           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}${rec?.cleared ? starsBadge(starCountOf(rec)) : ''}</span>
+           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}${rec?.cleared && supportsLevelChallenges(l) ? starsBadge(starCountOf(rec)) : ''}</span>
            <b>${esc(l.name)}</b>
            <i>${n} 家 · ${who}</i>
          </button>`;
@@ -1869,10 +1870,11 @@ export function openSetupPanel(
           if (typeof rec?.turns === 'number') bits.push(`${rec.turns} 回合`);
           if (typeof rec?.myLosses === 'number') bits.push(`损 ${rec.myLosses}`);
           if (!bits.length) bits.push('已通关');
-          const stars = starCountOf(rec);
+          const showStars = supportsLevelChallenges(lv);
+          const stars = showStars ? starCountOf(rec) : 0;
           return `<button type="button" class="chapter-node is-done ${config.level?.id === lv.id ? 'active' : ''}" data-level="${esc(lv.id)}" title="${esc(lv.brief ?? '')}${stars > 0 ? `（困难星级 ${stars}/${MAX_LEVEL_CHALLENGES} ★）` : ''}">
             <span class="chapter-node-thumb">
-              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}${starsBadge(stars)}
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}${showStars ? starsBadge(stars) : ''}
             </span>
             <b>${name}</b>
             <i>✓ ${esc(bits.join(' · '))}</i>
@@ -2288,11 +2290,12 @@ export function openSetupPanel(
                <span class="field-hint">${armed ? '会清掉这一章的全部通关记录' : `清掉这一章的 ${v.done} 关记录`}</span>
              </div>`
           : '';
-        const chapterStars = v.nodes.reduce((sum, n) => sum + starCountOf(progress[n.node.id]), 0);
-        const chapterMaxStars = v.total * MAX_LEVEL_CHALLENGES;
+        const chapterStars = chapter.kind !== 'tutorial' && v.done > 0
+          ? ` · ★ ${v.nodes.reduce((sum, n) => sum + starCountOf(progress[n.node.id]), 0)}/${v.total * MAX_LEVEL_CHALLENGES}`
+          : '';
         const chapterExtra = chapter.empty
           ? ''
-          : ` · ${v.done}/${v.total} 关${v.done > 0 ? ` · ★ ${chapterStars}/${chapterMaxStars}` : ''}`;
+          : ` · ${v.done}/${v.total} 关${chapterStars}`;
         return `<section class="field chapter-field" data-chapter="${esc(chapter.id)}">
           ${foldHead(chapter.id, chapter.title, chapter.brief ?? hint, chapterExtra)}
           ${open ? inner : ''}
