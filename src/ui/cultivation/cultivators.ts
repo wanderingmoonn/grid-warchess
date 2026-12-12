@@ -40,6 +40,14 @@ interface RobeColors {
   edge: string;
 }
 
+/**
+ * 元神剪影用的金色。
+ *
+ * 单独列一份而不是复用某个流派的袍色：剪影要在**任何**流派的兵身上都读成
+ * "金色元神"，不能因为本人是魔修就变成红剪影。
+ */
+const GOLD = { robe: '#e8c25a', edge: '#8a6a1e' } as const;
+
 const ROBES: Record<string, RobeColors> = {
   qi: { robe: '#7fa8c9', edge: EDGE },       // 炼气士：素青
   sword: { robe: '#c2cfdd', edge: EDGE },    // 剑修：银白
@@ -63,12 +71,36 @@ function paintCultivator(
   /** 画在人**背后**的东西（血雾、光晕），在腿之前调用 */
   back?: (c: CanvasRenderingContext2D, y: { chest: number; waist: number; hip: number }) => void,
   bare = false,
+  /**
+   * 剪影模式：同一个函数画出来的人，但**所有颜色换成金色**。
+   *
+   * 用途只有一个——5 级化神的元神：把 paintCultivator 递归调一次，
+   * 平移一段距离、调成半透明，就得到一个**和本人完全同形**的金色剪影。
+   * 不再自己概括人形（那种画法怎么调都不像人）。
+   */
+  silhouette = false,
 ): void {
   const rank = rankOf(opts);
   const look = lookOf(rank);
   const air = opts.airborne;
-  const { robe, edge } = ROBES[key]!;
+  const { robe: baseRobe, edge: baseEdge } = ROBES[key]!;
   const ghost = key === 'soul';
+
+  /*
+   * ── 元神剪影：**用同一个函数再画一遍**，只把颜色换成金色 ──────────
+   *
+   * 用户 2026-12-12：「我现在看这个剪影和前面的人形不一样，
+   * 我的意思就是完全相同的剪影，然后后面的金色剪影错位一些。」
+   *
+   * 上一版剪影是"头 + 梯形 + 摆"三段概括——那当然不像人。
+   * 现在不另画：**整个 paintCultivator 递归调自己一次**，
+   * 所有颜色从金色派生（袍色是唯一的颜色源，见 ROBES 的用法），
+   * 于是画出来的形状和前面那个人**一模一样**，只是偏开、只是金色。
+   *
+   * 递归有终点：`silhouette` 为真时不再往下递归。
+   */
+  const robe = silhouette ? GOLD.robe : baseRobe;
+  const edge = silhouette ? GOLD.edge : baseEdge;
 
   /*
    * ⚠️ **自定义画笔必须自己做 translate + scale。**
@@ -86,8 +118,33 @@ function paintCultivator(
   ctx.translate(opts.x, opts.y);
   ctx.scale(opts.scale, opts.scale);
 
-  /* 阵营/选中/受击的脚底光环。核心只在走内置画笔时画，这里得自己补。 */
-  if (!air) {
+  /*
+   * ── 先把**元神剪影**画掉（5 级化神起）──────────────────────────
+   *
+   * 做法：**把 paintCultivator 递归调一次**，`silhouette = true`。
+   * 同一个函数、同一套骨架、同一个手里之物 —— 画出来的人和本人**完全同形**，
+   * 只是所有颜色换成金色（颜色唯一的源头是 robe，见上面那行）。
+   *
+   * 上一版剪影是"头 + 梯形 + 摆"自己概括的，怎么调都不像人。
+   * 用户原话：「这个剪影和前面的人形不一样，我的意思就是完全相同的剪影」。
+   *
+   * 偏移量：5 级明显偏开（元神出窍），7 级几乎重合（元神归位）。
+   * 递归在 `silhouette` 为真时立刻返回，不会无限套。
+   */
+  if (!silhouette && look.spirit > 0) {
+    const off = look.spirit === 1 ? -3.4 : -0.5;
+    ctx.save();
+    // 整体半透明：剪影是"虚"的，压上去会盖住本人
+    ctx.globalAlpha = look.spirit === 1 ? 0.34 : 0.42;
+    ctx.translate(off, 0);
+    paintCultivator(ctx, opts, key, hand, undefined, bare, true);
+    ctx.restore();
+  }
+
+  if (silhouette) {
+    /* 剪影模式：只画人形本体，不画脚下的阵营环（那是真人的） */
+  } else if (!air) {
+    /* 阵营/选中/受击的脚底光环。核心只在走内置画笔时画，这里得自己补。 */
     const pal = getAngledUnitTeamPalette(opts.owner, opts.dim);
     const rx = opts.selected || opts.target ? 11.0 : 9.8;
     const ry = opts.selected || opts.target ? 4.6 : 4.2;
@@ -115,8 +172,8 @@ function paintCultivator(
   const headY = BODY.headY - lift;
   const hemY = BODY.hemBot - lift;   // 下摆下沿（照剑士 -6.2）
 
-  /* ① 投影：御空的影子由引擎在脚下 10.2 处画，这里只管落地时 */
-  if (!air && !ghost) {
+  /* ① 投影：御空的影子由引擎在脚下 10.2 处画，这里只管落地时。剪影不投影。 */
+  if (!air && !ghost && !silhouette) {
     ctx.fillStyle = 'rgba(26, 22, 16, 0.34)';
     ctx.beginPath();
     ctx.ellipse(1.4, 0.5, 5.2, 2.0, 0.12, 0, Math.PI * 2);
@@ -132,8 +189,11 @@ function paintCultivator(
    * 灵环比人还大一圈，血雾又比灵环大——先环后雾，雾才是"裹着"的；
    * 反过来雾会被环切出一道整齐的边，像两个图层贴在一起。
    */
-  drawRankMark(ctx, look, { top, lean: LEAN });
-  back?.(ctx, { chest: top + 4.2, waist: waistY, hip: hipY });
+  // 剪影只是一层形状，不重复画头顶物、清气、血雾（那是本人的）
+  if (!silhouette) {
+    drawRankMark(ctx, look, { top, lean: LEAN });
+    back?.(ctx, { chest: top + 4.2, waist: waistY, hip: hipY });
+  }
 
   /* ② 腿 */
   if (air) {
@@ -164,9 +224,11 @@ function paintCultivator(
   hand(ctx, { chest: top + 4.2, waist: waistY, hip: hipY });
 
   /* ⑥ 境界外挂 */
-  drawRankAura(ctx, look, { top, hemY, lean: LEAN });
-  // 8 级：七彩流光叠在最外层
-  if (look.rainbow) drawRainbow(ctx, { top, hemY });
+  if (!silhouette) {
+    drawRankAura(ctx, look, { top, hemY });
+    // 8 级：七彩流光叠在最外层
+    if (look.rainbow) drawRainbow(ctx, { top, hemY });
+  }
 
   ctx.restore();
   ctx.restore();

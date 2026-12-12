@@ -556,39 +556,10 @@ export function drawCrown(
 export function drawRankAura(
   ctx: CanvasRenderingContext2D,
   look: RankLook,
-  opts: { top: number; hemY: number; lean: number },
+  opts: { top: number; hemY: number },
 ): void {
-  const { top, hemY, lean } = opts;
+  const { top, hemY } = opts;
   const midY = (top + hemY) / 2;
-
-  /* ── 元神剪影（5 级错位 / 7 级几乎重合变描边）──────────────────
-   *
-   * 5 级：整个人的发光剪影**偏开**一截——读作"元神出窍，人和元神分开了"。
-   * 7 级：偏移收到 0.5 格，并加粗描边——读作"元神归位，人身上罩一层光"。
-   * 8 级沿用 7 级的形态，颜色换成七彩（见主流程的 rainbow 分支）。
-   */
-  if (look.spirit > 0) {
-    const off = look.spirit === 1 ? -3.4 : -0.55;
-    const col = look.hue;
-    // 剪影本体：一个跟着人形的粗轮廓（用三段概括：头、身、摆）
-    ctx.fillStyle = col + (look.spirit === 1 ? '30' : '24');
-    // 头
-    ctx.beginPath();
-    ctx.ellipse(off + lean * 0.9, top - 5.6, 2.1, 2.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // 身（肩到下摆的一个梯形）
-    poly(ctx, [
-      [off - 3.6 + lean * 0.4, top + 0.6], [off + 3.6 + lean, top + 0.2],
-      [off + 3.4, hemY - 0.4], [off - 3.4, hemY],
-    ], col + (look.spirit === 1 ? '2a' : '20'));
-    // 描边：7 级以上才明显（"变成描边的光效"）
-    if (look.spirit === 2) {
-      poly(ctx, [
-        [off - 3.6 + lean * 0.4, top + 0.6], [off + 3.6 + lean, top + 0.2],
-        [off + 3.4, hemY - 0.4], [off - 3.4, hemY],
-      ], col + '12', col + '9a', 0.7);
-    }
-  }
 
   /* ── 身周清气（1 级起，2 级更浓）──────────────────────────────
    *
@@ -596,7 +567,8 @@ export function drawRankAura(
    * 团块状、不规则、扩出身体——同心椭圆读出来就是一个模糊的圆（血雾那轮踩过）。
    */
   if (look.qi > 0) {
-    const a = look.qi === 2 ? 0.26 : 0.17;
+    // 原来 0.17/0.26 太淡，实机上只剩一层灰（用户："清气太淡"）。提到 0.34/0.46。
+    const a = look.qi === 2 ? 0.46 : 0.34;
     const puffs: Array<[number, number, number, number]> = [
       [-4.6, 1.4, 2.2, 1.7], [-4.0, 3.8, 1.9, 1.4],
       [4.4, 0.9, 2.3, 1.8], [4.9, 3.2, 1.8, 1.3],
@@ -611,7 +583,7 @@ export function drawRankAura(
     }
     // 往上飘的两缕（气是往上走的，和血雾往下沉不同）
     for (const [px, rx, ry] of [[-3.4, 0.9, 2.6], [3.6, 0.8, 2.2]] as const) {
-      ctx.fillStyle = look.hue + '1c';
+      ctx.fillStyle = look.hue + '30';
       ctx.beginPath();
       ctx.ellipse(px, top - 2.4, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -667,11 +639,24 @@ export function drawRankMark(
   const col = look.hue;
 
   if (look.crown === 'dots') {
-    /* 2 级筑基：三个小光点，排成一道浅弧（最少的东西，但一眼看得见） */
-    ctx.fillStyle = col;
-    for (const dx of [-1.6, 0, 1.6]) {
+    /*
+     * 2 级筑基：三个光点，排成一道浅弧。
+     *
+     * **固定用金色**（用户 2026-12-12：「2 级光点颜色改成金色」）。
+     * 不跟 look.hue 走：2 级的青色光点在青草地上几乎看不见，
+     * 而金色在什么地形上都跳出来。从筑基开始"有丹"，用金色也说得通。
+     */
+    const g = '#f0c64a';
+    for (const dx of [-1.7, 0, 1.7]) {
+      // 外圈光晕：小点在深色地形上会糊掉，先垫一层淡的
+      ctx.fillStyle = g + '45';
       ctx.beginPath();
-      ctx.arc(cx + dx, cy + Math.abs(dx) * 0.5, 0.7, 0, Math.PI * 2);
+      ctx.arc(cx + dx, cy + Math.abs(dx) * 0.5, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      // 实心点
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx + dx, cy + Math.abs(dx) * 0.5, 0.72, 0, Math.PI * 2);
       ctx.fill();
     }
     return;
@@ -699,28 +684,40 @@ export function drawRankMark(
    *
    * 为什么是盘坐而不是站着：站着的缩小版在小尺寸下就是一个点，
    * 而"上窄下宽的盘坐剪影"是个三角形，缩到 6 像素也还认得出。
+   *
+   * 2026-12-12 用户：「4 级元婴不明显」。原来 sc=1.0，整个人只有 5 单位高，
+   * 在实机上就是一小撮。现在放大到 1.7，并改成**金色**
+   * （和 2 级光点、元神剪影统一成"金丹一系"的金色）。
    */
-  const sc = 1.0;
-  // 光晕
-  ctx.fillStyle = col + '30';
+  const sc = 1.7;
+  const g = '#f0c64a';
+  // 光晕：两圈，外圈更大更淡，让它在任何地形上都跳出来
+  ctx.fillStyle = g + '22';
   ctx.beginPath();
-  ctx.ellipse(cx, cy + 1.6, 3.4 * sc, 3.0 * sc, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + 1.8 * sc * 0.7, 4.6 * sc, 3.9 * sc, 0, 0, Math.PI * 2);
   ctx.fill();
-  // 盘腿（下宽上窄的梯形）
+  ctx.fillStyle = g + '34';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 1.6 * sc * 0.7, 3.2 * sc, 2.8 * sc, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 盘腿（下宽上窄的梯形）+ 深色描边，边界要清楚
   poly(ctx, [
     [cx - 2.4 * sc, cy + 2.6 * sc], [cx + 2.4 * sc, cy + 2.6 * sc],
     [cx + 1.3 * sc, cy + 0.9 * sc], [cx - 1.3 * sc, cy + 0.9 * sc],
-  ], col, col + 'dd');
+  ], g, '#a87c1e', 0.5);
   // 身子
   poly(ctx, [
     [cx - 1.1 * sc, cy + 1.0 * sc], [cx + 1.1 * sc, cy + 1.0 * sc],
     [cx + 0.9 * sc, cy - 1.0 * sc], [cx - 0.9 * sc, cy - 1.0 * sc],
-  ], col);
+  ], g, '#a87c1e', 0.45);
   // 头
-  ctx.fillStyle = col;
+  ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.arc(cx, cy - 1.8 * sc, 1.0 * sc, 0, Math.PI * 2);
+  ctx.arc(cx, cy - 1.8 * sc, 1.05 * sc, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = '#a87c1e';
+  ctx.lineWidth = 0.4;
+  ctx.stroke();
 }
 
 /**
