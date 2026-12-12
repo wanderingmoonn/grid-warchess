@@ -1,3 +1,4 @@
+import type { ChallengeEvalResult } from '../core/level-challenges.ts';
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
@@ -3143,6 +3144,7 @@ export interface TopbarState {
   goalLine?: string;
   goalSummary?: string;
   goalDetails?: string;
+  challengeProgress?: readonly ChallengeEvalResult[];
   /**
    * 正在复盘（看一份回放）。
    *
@@ -3221,6 +3223,23 @@ export function topbarShell(): string {
  */
 const topbarSigs = new WeakMap<HTMLElement, string>();
 
+/** 只展示本局勾选项。用实际数值画槽，跨回合保留最高纪录和达标标志。 */
+function challengeChip(c: ChallengeEvalResult): string {
+  const m = c.meter;
+  const failed = c.status === 'fail';
+  const met = !failed && (c.status === 'pass' || m?.met);
+  const mark = failed ? '✗ ' : met ? '✓ ' : '';
+  const stat = !m ? c.progressText || '获胜得星'
+    : m.remaining ? m.label + ' ' + m.value + ' 回合'
+    : m.label + ' ' + m.value + '/' + m.goal + (m.best === undefined ? '' : ' 杀');
+  const ratio = m ? Math.min(1, Math.max(0, m.value / Math.max(1, m.goal))) : 0;
+  const best = m?.best === undefined ? '' : '<span class="challenge-best">最高 ' + m.best + '</span>';
+  const bar = m ? '<span class="challenge-gauge"><i style="width:' + (100 * ratio) + '%"></i></span>' : '';
+  return '<span class="challenge-item' + (failed ? ' is-failed' : met ? ' is-met' : '') + '">' +
+    '<b>' + mark + escapeHtml(c.title) + '</b><span class="challenge-value">' + escapeHtml(stat) +
+    '</span>' + best + bar + '</span>';
+}
+
 export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const sig = [
     s.turn,
@@ -3243,6 +3262,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.goalLine ?? '',
     s.goalSummary ?? '',
     s.goalDetails ?? '',
+    s.challengeProgress?.length ? JSON.stringify(s.challengeProgress.map((c) => c.meter)) : '',
   ].join('|');
   if (topbarSigs.get(root) === sig) return false;
   topbarSigs.set(root, sig);
@@ -3274,6 +3294,15 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     if (s.roomCode) room.textContent = `${s.spectator ? '观战' : '房间'} ${s.roomCode}`;
   }
 
+  const track = root.parentElement?.querySelector<HTMLButtonElement>('[data-ref="challenges"]');
+  if (track) {
+    const items = s.challengeProgress ?? [];
+    track.hidden = !items.length;
+    track.title = items.length ? '查看本局胜利条件和困难挑战' : '';
+    track.innerHTML = items.length
+      ? '<span class="challenge-label">★ 困难 <span>详情</span> ›</span>' + items.map(challengeChip).join('')
+      : '';
+  }
   const goal = ref('goal');
   if (goal) {
     const text = s.goalLine ?? '';

@@ -12216,11 +12216,11 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
     click('[data-tab="battle"]');
     click('[data-tab="levels"]');
     for (const [id, waves, target, gold, second, third] of [
-      ['level:musou-lone-scout', 4, '全歼来敌', 20, 11, 25],
-      ['level:musou-twin-crossings', 4, '全歼来敌', 25, 17, 27],
-      ['level:musou-desert-command', 5, '击毁指挥坦克', 55, 9, 17],
-      ['level:musou-stone-harbor', 5, '全歼来敌', 113, 9, 17],
-      ['level:musou-dragon-vale', 5, '全歼来敌', 145, 9, 19],
+      ['level:musou-lone-scout', 5, '全歼来敌', 20, 11, 25],
+      ['level:musou-twin-crossings', 5, '全歼来敌', 25, 17, 27],
+      ['level:musou-desert-command', 6, '击毁指挥坦克', 55, 9, 17],
+      ['level:musou-stone-harbor', 6, '全歼来敌', 113, 9, 17],
+      ['level:musou-dragon-vale', 6, '全歼来敌', 145, 9, 19],
     ] as const) {
       assert.equal(doc.querySelector('[data-chapter="musou"] .is-open')?.getAttribute('data-level'), id);
       click(`[data-level="${id}"]`);
@@ -12233,7 +12233,7 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
       assert.ok(brief.includes('进化树') && brief.includes('只能选一条路线'));
       assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
       assert.ok(brief.includes('城市免费跟进'));
-      assert.ok(brief.includes('满级加一波') && brief.includes('每局一次') && brief.includes('可继续攻击'));
+      assert.ok(!brief.includes('满级加一波') && !brief.includes('可继续攻击'));
       assert.ok(brief.includes(`共 ${waves} 波`) && brief.includes(target) && brief.includes('守军全灭'));
       // 模拟完成当前关，下一次重绘只应开放紧接着的关卡。
       writeProgress(storage, markCleared(readProgress(storage), id));
@@ -12448,44 +12448,64 @@ check('无双面板在花钱前列出完整进化树，选择后只显示剩余�
   assert.ok(!button('rifleman'));
   advance('mg');
   advance('hmg');
-  assert.match(button('musou_gatling')?.textContent ?? '', /满级追加 10 名新募民兵/);
+  assert.doesNotMatch(button('musou_gatling')?.textContent ?? '', /满级追加/);
   advance('musou_gatling');
   assert.match(host.textContent ?? '', /已满级 · 密集扫射/);
   assert.ok(!host.querySelector('[data-act="evolve"], .evolve-tree'));
 });
 
-check('无双满级预告、加波剩余人数和困难进度使用同一份对局状态', () => {
+check('困难顶栏只展示勾选项，显示限时、本回合击杀与最高纪录，普通局收起', () => {
   const level = levelById('level:musou-lone-scout')!;
   const s = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: level.challenges!.map((c) => c.id) }, 1);
   const host = doc.createElement('div');
   const top = doc.createElement('div');
+  const header = doc.createElement('header');
+  const track = doc.createElement('button');
+  track.dataset.ref = 'challenges';
+  header.append(top, track);
   top.innerHTML = topbarShell();
   const unit = s.units.find((u) => u.owner === 'A')!;
   unit.type = 'tank';
   s.players.A.gold = 500;
   const input = { me: 'A' as const, selectedCampId: null, selectedTile: null, selectedCityId: null };
   renderPanel(host, { ...input, view: playerView(s, 'A'), selectedUnit: unit });
-  assert.match(host.querySelector('[data-to="ct_tank"]')?.textContent ?? '', /满级追加 8 名新募民兵/);
+  assert.doesNotMatch(host.querySelector('[data-to="ct_tank"]')?.textContent ?? '', /满级追加/);
   const result = applyAction(s, { type: 'EVOLVE', unitId: unit.id, toType: 'ct_tank' });
   assert.ok(result.ok);
   const battle = result.state;
-  const enemy = battle.units.find((u) => u.type === 'musou_recruit')!;
-  renderPanel(host, { ...input, view: playerView(battle, 'A'), selectedUnit: enemy });
-  assert.match(host.textContent ?? '', /主动击杀后可继续攻击/);
+  assert.ok(!battle.units.some((u) => u.type === 'musou_recruit'));
+  const enemy = battle.units.find((u) => u.owner === 'B')!;
   const status = {
     fog: false, blackout: false, turn: 1, current: 'A' as const, currentName: '守军', aiCurrent: false,
     aiLevelName: '', aiAny: true, paused: false, speedName: '', roomCode: null, waitingForPeer: false,
   };
   updateTopbar(top, { ...status, ...levelGoalDisplay(battle) });
-  assert.match(top.querySelector('[data-ref="goal"]')?.textContent ?? '', /第 1\/4 波.*下波第11回合/);
+  assert.match(top.querySelector('[data-ref="goal"]')?.textContent ?? '', /第 1\/5 波.*下波第11回合/);
+  assert.equal(track.hidden, false);
+  assert.equal(track.querySelectorAll('.challenge-item').length, 3);
+  assert.match(track.textContent ?? '', /限时 1\/45.*本回合 0\/2 杀.*0 金开局/);
   const detail = top.querySelector('[data-ref="goal-info"]')!;
-  assert.match(detail.textContent ?? '', /加波剩余 8\/8 人/);
-  assert.match(detail.textContent ?? '', /横扫千军.*单回合最多 0\/5 杀/);
+  for (const c of level.challenges!) assert.ok(detail.textContent?.includes(c.desc));
   const hit = applyAction(battle, { type: 'ATTACK', unitId: unit.id, targetId: enemy.id });
   assert.ok(hit.ok);
   updateTopbar(top, { ...status, ...levelGoalDisplay(hit.state) });
-  assert.match(detail.textContent ?? '', /加波剩余 7\/8 人/);
-  assert.match(detail.textContent ?? '', /横扫千军.*单回合最多 1\/5 杀/);
+  assert.match(track.textContent ?? '', /本回合 1\/2 杀最高 1/);
+  assert.match(detail.textContent ?? '', /横扫千军.*单回合最多 1\/2 杀/);
+  const next = { ...hit.state, turn: 3, killTurns: { A: [1, 1] } };
+  updateTopbar(top, { ...status, ...levelGoalDisplay(next) });
+  assert.match(track.textContent ?? '', /✓ 横扫千军.*本回合 0\/2 杀最高 2/);
+  assert.match(detail.textContent ?? '', /已达标，待胜利/);
+  const main = levelById(CHAPTERS.find((ch) => ch.id === 'main')!.nodes[0]!.levelId)!;
+  const fast = main.challenges!.find((c) => c.check?.kind === 'maxTurns')!;
+  const other = createMatch({ ...DEFAULT_CONFIG, level: main, levelChallenges: [fast.id] }, 1);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(other) });
+  assert.equal(track.querySelectorAll('.challenge-item').length, 1);
+  assert.ok(detail.textContent?.includes(fast.desc) && !detail.textContent.includes('横扫千军'));
+  updateTopbar(top, { ...status, ...levelGoalDisplay({ ...other, turn: 11 }) });
+  assert.match(track.querySelector('.is-failed')?.textContent ?? '', /回合 11\/10/);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(createMatch(DEFAULT_CONFIG, 1)) });
+  assert.equal(track.hidden, true);
+  assert.equal(track.textContent, '');
 });
 
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {

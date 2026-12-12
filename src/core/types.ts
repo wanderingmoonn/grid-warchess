@@ -3095,7 +3095,7 @@ export interface GameState {
      * 不能因为加了这个字段就让老存档里的事件"没发生过"。
      */
     counts?: Record<string, number>;
-    /** 无双首次满级的回合与已进化到顶的守军。按单位 id 记录，阵亡不重置加波。 */
+    /** 无双首次满级的回合与已进化到顶的守军。按单位 id 记录，供限时满级和存活挑战判定。 */
     musouPeak?: { turn: number; unitIds: string[] };
     /**
      * 事件里 `{ kind: 'win' }` 判出的胜者（2026-11-17）。

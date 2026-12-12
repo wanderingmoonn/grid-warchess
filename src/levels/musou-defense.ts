@@ -25,8 +25,6 @@ interface Defense extends Pick<LevelDef, 'version' | 'name' | 'brief' | 'units'>
   deploy: { A: DeployUnit[]; B: DeployUnit[] };
   /** 开局部署算第一波。 */
   waves: [Wave, ...Wave[]];
-  /** 第一名守军进化到顶时到场的民兵。独立于常规波次，双将也只来一次。 */
-  bonus: [number, number][];
   challenges: [LevelChallenge, LevelChallenge, LevelChallenge];
   extraEvents?: LevelEvent[];
   /** 不指定就全歼；指定时只检查敌方，不限制己方的进化路线。 */
@@ -58,11 +56,9 @@ export function musouDefense(d: Defense): LevelDef {
     setup: { startEra: 1, firstSide: 'A', twoCities: false, fog: false, gold: { A: d.openingGold, B: 0 } },
     expansions: d.general?.expansions ?? { require: ['pack-contemporary', 'era-arms'] },
     musou: d.general ? {
-      chainTarget: RECRUIT,
       evolution: 'general-v1',
       ...(d.general.costTable ? { costTable: d.general.costTable } : {}),
     } : {
-      chainTarget: RECRUIT,
       evolution: 'defense-v1',
       // 斥候首杀即可二选一。按守关可获得的赏金给高价专精兵定价。
       costTable: {
@@ -96,14 +92,6 @@ export function musouDefense(d: Defense): LevelDef {
           ...(wave.effects ?? []),
         ],
       })),
-      {
-        id: 'musou-bonus',
-        when: { kind: 'musouPeak' },
-        do: [
-          { kind: 'log', text: `守军满级！${d.bonus.length} 名新募民兵来袭，主动击杀他们可以继续攻击。` },
-          { kind: 'spawn', owner: 'B', units: d.bonus.map(([x, y]) => marcher(RECRUIT, x, y)) },
-        ],
-      },
       ...(d.extraEvents ?? []),
     ],
     onlyGoals: true,
@@ -145,6 +133,11 @@ function defenseSpecialists(): NonNullable<LevelDef['units']> {
       summonedOnly: true, cost: 350, move: 2, atk: 28, armor: 6, maxHp: 52, range: 5, vision: 5, burst: 4,
     },
   };
+}
+
+/** 新募民兵按关卡时间表出场。和其他波次共用刷兵、攻击和结算逻辑。 */
+export function recruitWave(at: number, text: string, slots: [number, number][]): Wave {
+  return { at, text, units: slots.map(([x, y]) => marcher(RECRUIT, x, y)) };
 }
 
 export function besieger(type: string, x: number, y: number): DeployUnit {

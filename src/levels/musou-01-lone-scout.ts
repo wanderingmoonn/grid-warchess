@@ -1,10 +1,10 @@
-import { besieger, marcher, musouDefense } from './musou-defense.ts';
+import { besieger, marcher, musouDefense, recruitWave } from './musou-defense.ts';
 
 export const musouLoneScout = musouDefense({
   key: 'lone-scout',
-  version: 5,
+  version: 6,
   name: '单枪匹马',
-  brief: '一名斥候守中央城。迎击北面的民兵，攒够 45 金就能选骑士或骑射手。骑士擅长突击，骑射手可转远程火力。守住四波攻势。',
+  brief: '一名斥候守中央城。迎击北面的民兵，攒够 45 金就能选骑士或骑射手。骑士擅长突击，骑射手可转远程火力。守住五波攻势。',
   rows: [
     '................',
     '................',
@@ -26,18 +26,17 @@ export const musouLoneScout = musouDefense({
   city: { x: 7, y: 7, label: '中央城' },
   defenders: '独行者',
   openingGold: 20,
-  bonus: [[7, 3], [8, 3], [3, 7], [3, 8], [12, 7], [12, 8], [7, 12], [8, 12]],
   challenges: [
     {
       id: 'scout-peak', title: '一骑绝尘', desc: '最迟在第 45 回合把斥候进化到满级，再取胜。',
       check: { kind: 'musouPeakBy', turn: 45 },
     },
     {
-      id: 'scout-chain', title: '横扫千军', desc: '单回合击杀至少 5 名敌军。利用满级加波连续出手。',
-      check: { kind: 'killWindow', count: 5, withinTurns: 1 },
+      id: 'scout-chain', title: '横扫千军', desc: '单回合击杀至少 2 名敌军。可用连射或溅射一次击败聚拢的敌人。',
+      check: { kind: 'killWindow', count: 2, withinTurns: 1 },
     },
     {
-      id: 'scout-no-gold', title: '白手起家', desc: '从 0 金起步，先用斥候击杀两名民兵才能首次进化。',
+      id: 'scout-no-gold', title: '白手起家', hint: '0 金开局', desc: '从 0 金起步，先用斥候击杀两名民兵才能首次进化。',
       modifier: { playerGoldPct: 0 },
     },
   ],
@@ -84,5 +83,8 @@ export const musouLoneScout = musouDefense({
         marcher('archer', 15, 6),
       ],
     },
+    recruitWave(45, '第五波。最后四名新募民兵从南北两路扑向中央城。', [
+      [7, 3], [8, 3], [7, 12], [8, 12],
+    ]),
   ],
 });

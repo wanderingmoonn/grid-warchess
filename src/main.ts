@@ -325,6 +325,7 @@ appEl.innerHTML = `
     <header class="battle-header">
       <div class="topbar" id="topbar"></div>
       <div class="battle-status" id="battle-status" hidden></div>
+      <button type="button" class="challenge-track" data-ref="challenges" popovertarget="level-goal-info" hidden></button>
     </header>
     <div class="commander-bar" id="commander" hidden></div>
     <div class="replay-bar" id="replay" hidden></div>

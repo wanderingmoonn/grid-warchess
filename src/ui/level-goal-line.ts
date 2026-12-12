@@ -41,7 +41,7 @@ export function levelGoalLine(s: GameState, me: PlayerId = 'A'): string {
   return levelGoalDisplay(s, me).goalLine;
 }
 
-/** 顶栏宽度有限。无双把加波和挑战进度放进可点开的详情，常规波次始终可见。 */
+/** 顶栏宽度有限。波次常驻，勾选的挑战另占一行，可点击查看完整条件。 */
 export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
   const goals = s.config.level?.goals;
   const segments: string[] = [];
@@ -57,7 +57,7 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
       parts.push(`下波第${next.at}回合`);
     }
     goalSummary = parts.join(' · ');
-    details.push(goalSummary);
+    details.push(goalSummary + '\n守住' + defense.city + '，末波' + defense.objective + '。城池失守或守军全灭即失败。');
     if (defense.bonus) {
       const peak = s.levelState?.musouPeak;
       const recruits = musouRecruitsLeft(s, me);
@@ -82,12 +82,21 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
   }
   const chalEvals = evaluateChallenges(s, me);
   if (chalEvals.length > 0) {
+    if (!defense) {
+      goalSummary = segments[0] || '通关目标';
+      details.push(segments[0] || '赢得本场对局');
+    }
+    details.push('困难挑战 · 获胜后，每达成一项获得一颗星');
     const cParts = chalEvals.map((c) => {
       const mark = c.status === 'pass' ? '★' : c.status === 'fail' ? '✗' : '☆';
-      if (defense) details.push(`${mark} ${c.title}${c.progressText ? ' · ' + c.progressText : ''}\n${c.desc}`);
+      const meter = c.meter;
+      const current = meter?.best !== undefined ? meter.label + ' ' + meter.value + ' 杀 · ' : '';
+      const result = c.status === 'fail' ? '已失败' : c.status === 'pass' ? '已获星' : meter?.met ? '已达标，待胜利' : '';
+      const info = [current + (c.progressText ?? ''), result].filter(Boolean).join(' · ');
+      details.push(mark + ' ' + c.title + (info ? ' · ' + info : '') + '\n' + c.desc);
       return `${mark}${c.title}${c.progressText ? `(${c.progressText})` : ''}`;
     });
     segments.push(`困难：${cParts.join(' · ')}`);
   }
-  return { goalLine: segments.join(' ｜ '), goalSummary, goalDetails: details.join('\n\n') };
+  return { goalLine: segments.join(' ｜ '), goalSummary, challengeProgress: chalEvals, goalDetails: details.join('\n\n') };
 }

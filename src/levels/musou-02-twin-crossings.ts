@@ -1,4 +1,4 @@
-import { besieger, musouDefense, marcher } from './musou-defense.ts';
+import { besieger, musouDefense, marcher, recruitWave } from './musou-defense.ts';
 
 const BANK = 'crossings-bank';
 const BREACH = 'musou-bank-breached';
@@ -6,7 +6,7 @@ const CAVALRY = 'crossings-cavalry';
 
 export const musouTwinCrossings = musouDefense({
   key: 'twin-crossings',
-  version: 4,
+  version: 5,
   name: '一弓双渡',
   brief: '据台地守石桥。开局可升长弓手，后续选轰击或游击。也可击败东岸弓手后升弩兵，走连射或破甲路线。第三波退水，当心南渡口的骑兵。',
   rows: [
@@ -30,21 +30,17 @@ export const musouTwinCrossings = musouDefense({
   city: { x: 4, y: 7, label: '西岸城' },
   defenders: '守桥人',
   openingGold: 25,
-  bonus: [
-    [10, 6], [11, 6], [10, 5], [11, 5], [10, 7], [11, 7],
-    [10, 10], [11, 10], [10, 11], [11, 11],
-  ],
   challenges: [
     {
       id: BANK, title: '寸步不让', desc: '把来敌拦在城外，全程不让敌军进入地图最左侧 6 列。',
-      check: { kind: 'avoidEvent', eventId: BREACH },
+      check: { kind: 'avoidEvent', eventId: BREACH, progress: ['守住西侧六列', '已越线'] },
     },
     {
-      id: 'crossings-chain', title: '箭如雨下', desc: '单回合击杀至少 8 名敌军。等两路敌人聚拢再出手，溅射也算。',
-      check: { kind: 'killWindow', count: 8, withinTurns: 1 },
+      id: 'crossings-chain', title: '箭如雨下', desc: '单回合击杀至少 3 名敌军。等敌人聚拢再出手，溅射也算。',
+      check: { kind: 'killWindow', count: 3, withinTurns: 1 },
     },
     {
-      id: CAVALRY, title: '暗渡奇兵', desc: '第三波退水时，南渡口额外出现 2 名骑士。挡住援军并取胜。',
+      id: CAVALRY, title: '暗渡奇兵', hint: '南渡口 +2 骑', desc: '第三波退水时，南渡口额外出现 2 名骑士。挡住援军并取胜。',
     },
   ],
   extraEvents: [{
@@ -112,5 +108,8 @@ export const musouTwinCrossings = musouDefense({
         marcher('crossbow', 15, 11),
       ],
     },
+    recruitWave(45, '第五波。最后五名新募民兵分两路冲向石桥和南渡口。', [
+      [10, 6], [11, 6], [10, 5], [10, 10], [10, 11],
+    ]),
   ],
 });

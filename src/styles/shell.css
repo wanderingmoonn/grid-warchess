@@ -197,6 +197,69 @@ body {
   border-color: var(--text);
 }
 
+/* 让挑战独占网格一行，不随横向工具栏移出屏幕，也不遮挡棋盘。 */
+.challenge-track:not([hidden]) {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  align-self: stretch;
+  min-width: 0;
+  gap: 18px;
+  padding: 6px 12px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  /* 对勾和叉号可能落到不同字体，锁定行高以免完成挑战时棋盘跳动。 */
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.challenge-track:hover, .challenge-track:focus-visible { background: var(--panel-2); }
+.challenge-label, .challenge-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.challenge-label { color: var(--gold, #ebb955); font-weight: 600; }
+.challenge-item {
+  position: relative;
+  justify-content: center;
+  min-width: 0;
+  padding: 2px 8px 5px;
+  max-width: 30%;
+}
+.challenge-value, .challenge-best { color: var(--text-2); }
+.challenge-item > b, .challenge-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.challenge-gauge {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 5px;
+  height: 3px;
+  background: var(--line-strong);
+  border-radius: 4px;
+  overflow: hidden;
+  color: var(--a);
+}
+.challenge-gauge i { display: block; height: 100%; background: currentColor; }
+.challenge-item.is-met :is(b, .challenge-gauge) { color: var(--good, #52d6a2); }
+.challenge-item.is-failed :is(b, .challenge-gauge) { color: var(--bad, #ff8989); }
+@media (max-width: 920px) {
+  .challenge-track:not([hidden]) { padding: 4px 6px; gap: 4px; font-size: clamp(11px, 3.15vw, 12px); }
+  .challenge-label { flex: none; }
+  .challenge-label span, .challenge-best { display: none; }
+  .challenge-item { flex: 1; flex-direction: column; gap: 1px; padding: 0 0 5px; line-height: 1.4; }
+  .challenge-item > b, .challenge-value { max-width: 100%; }
+}
+
 .level-goal-info {
   box-sizing: border-box;
   width: min(26rem, calc(100vw - 32px));

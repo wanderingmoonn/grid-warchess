@@ -133,6 +133,8 @@ export interface LevelChallenge {
   title: string;
   /** 一句话说明，展示在简报勾选卡与悬停提示 */
   desc: string;
+  /** 勾选增难修饰时显示在战场的短提示，详细规则仍以 desc 为准。 */
+  hint?: string;
   /** 可选：本项带来的实时增难修饰 */
   modifier?: LevelChallengeModifier;
   /** 可选：通关判据，缺省按 `clearWithModifier` 处理 */
@@ -148,6 +150,8 @@ export interface ChallengeEvalResult {
   status: ChallengeEvalStatus;
   /** 对局中或结算时的简短状态读数（如 "剩 6 步" / "已损 0/1"） */
   progressText?: string;
+  /** 顶栏和详情共用判定时的原始数值。达标后仍要赢下对局才能得星。 */
+  meter?: { label: string; value: number; goal: number; met?: boolean; best?: number; remaining?: boolean };
 }
 
 export type CustomChallengeEvaluator = (
@@ -458,6 +462,7 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       return {
         id: c.id, title: c.title, desc: c.desc,
         status: lost || missed ? 'fail' : won ? 'pass' : 'pending',
+        meter: { label: '满级限时', value: turn ?? state.turn, goal: check.turn, met },
         progressText: turn === undefined ? `最晚第${check.turn}回合满级` : `第${turn}回合满级`,
       };
     }
@@ -469,14 +474,20 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const failed = lost || living.length < check.min || (won && count < check.min);
       return {
         id: c.id, title: c.title, desc: c.desc, status: failed ? 'fail' : won ? 'pass' : 'pending',
+        meter: { label: '满级', value: count, goal: check.min, met: count >= check.min },
         progressText: `满级 ${count}/${check.min}`,
       };
     }
 
     if (check.kind === 'avoidEvent') {
       const breached = state.levelState?.fired.includes(check.eventId);
+      // 指定回合才检查的事件（如咒塔召援）在触发前给出倒计时。
+      const when = state.config.level?.events?.find((event) => event.id === check.eventId)?.when;
+      const deadline = when && 'all' in when ? when.all.find((w) => 'kind' in w && w.kind === 'turn' && !w.op) : undefined;
+      const at = deadline && 'kind' in deadline && deadline.kind === 'turn' ? deadline.at : undefined;
       return {
         id: c.id, title: c.title, desc: c.desc, status: lost || breached ? 'fail' : won ? 'pass' : 'pending',
+        ...(at && state.turn < at ? { meter: { label: '剩', value: at - state.turn, goal: at - 1, remaining: true } } : {}),
         progressText: breached ? check.progress?.[1] ?? '已越线' : check.progress?.[0] ?? '未越线',
       };
     }
@@ -488,7 +499,10 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const progressText = state.config.level?.musou
         ? `回合 ${state.turn}/${check.max}`
         : ok ? (won ? `${state.turn}/${check.max} 步` : `剩 ${left} 步`) : `超步 (${state.turn}/${check.max})`;
-      return { id: c.id, title: c.title, desc: c.desc, status, progressText };
+      return {
+        id: c.id, title: c.title, desc: c.desc, status, progressText,
+        meter: { label: '回合', value: state.turn, goal: check.max },
+      };
     }
 
     if (check.kind === 'maxLosses') {
@@ -550,15 +564,17 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
        */
       const turns = [...(state.killTurns?.[me] ?? [])].sort((a, b) => a - b);
       let most = 0;
+      let start = 0;
       for (let i = 0; i < turns.length; i += 1) {
-        let n = 0;
-        for (let j = i; j < turns.length && turns[j]! - turns[i]! < check.withinTurns; j += 1) n += 1;
-        if (n > most) most = n;
+        while (start <= i && turns[i]! - turns[start]! >= check.withinTurns) start++;
+        most = Math.max(most, i - start + 1);
       }
+      const current = turns.filter((t) => t <= state.turn && state.turn - t < check.withinTurns).length;
       const ok = most >= check.count;
       const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
       return {
         id: c.id, title: c.title, desc: c.desc, status,
+        meter: { label: check.withinTurns === 1 ? '本回合' : '窗口', value: current, goal: check.count, best: most, met: ok },
         progressText: `${check.withinTurns === 1 ? '单回合' : '窗口内'}最多 ${most}/${check.count} 杀`,
       };
     }
@@ -580,7 +596,7 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       title: c.title,
       desc: c.desc,
       status: won ? 'pass' : lost ? 'fail' : 'pending',
-      progressText: won ? '已达成' : undefined,
+      progressText: won ? '已达成' : c.hint || challengeModifierTags(c).join(' · ') || undefined,
     };
   });
 }
@@ -614,6 +630,7 @@ export function validateLevelChallenges(
     if (typeof o.title !== 'string' || !o.title.trim()) return { ok: false, error: `challenges[${i}].title 不能为空` };
     if (typeof o.desc !== 'string' || !o.desc.trim()) return { ok: false, error: `challenges[${i}].desc 不能为空` };
     const clone: LevelChallenge = { id: o.id.trim(), title: o.title.trim(), desc: o.desc.trim() };
+    if (typeof o.hint === 'string' && o.hint.trim()) clone.hint = o.hint.trim();
     if (o.modifier && typeof o.modifier === 'object') {
       const m = o.modifier as LevelChallengeModifier;
       clone.modifier = {

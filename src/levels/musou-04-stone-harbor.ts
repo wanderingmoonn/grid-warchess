@@ -1,5 +1,5 @@
 import { NAVAL } from '../core/naval-packs.ts';
-import { besieger, marcher, musouDefense } from './musou-defense.ts';
+import { besieger, marcher, musouDefense, recruitWave } from './musou-defense.ts';
 
 const HARBOR = 'harbor-blockade';
 const BREACH = 'musou-harbor-breached';
@@ -21,7 +21,7 @@ const shipArt: Record<string, string> = {
 
 export const musouStoneHarbor = musouDefense({
   key: 'stone-harbor',
-  version: 1,
+  version: 2,
   name: '潮破石门',
   brief: '民兵守西路，德罗蒙战舰守海口。龟船贴身拦截，盖伦帆船远射，也可以先让民兵转长枪兵或长弓手。第三波大潮冲开石门，敌舰能从东海直入内港。',
   rows: [
@@ -53,21 +53,17 @@ export const musouStoneHarbor = musouDefense({
     // 本关没有配套舰载机。让航空战列舰能与战列巡洋舰在同一波投入战斗。
     costTable: { 'nv_galleon>nv_aviation_battleship': 390 },
   },
-  bonus: [
-    [4, 4], [5, 4], [6, 4], [7, 4], [5, 3], [6, 3], [7, 3],
-    [4, 11], [5, 11], [6, 11], [7, 11], [5, 12], [6, 12], [7, 12],
-  ],
   challenges: [
     {
       id: HARBOR, title: '封锁内港', desc: '全程不让敌舰驶入紧贴城东的两格水面。守舰可以占住其中一格。',
-      check: { kind: 'avoidEvent', eventId: BREACH },
+      check: { kind: 'avoidEvent', eventId: BREACH, progress: ['守住港内两格', '已越线'] },
     },
     {
-      id: 'harbor-fast', title: '赶在落潮前', desc: '第五波从外海来，最迟在第 39 回合全歼来敌。',
-      check: { kind: 'maxTurns', max: 39 },
+      id: 'harbor-fast', title: '赶在落潮前', desc: '挡住西岸最后一波，最迟在第 47 回合全歼来敌。',
+      check: { kind: 'maxTurns', max: 47 },
     },
     {
-      id: PINCER, title: '两翼夹击', desc: '石门冲开时，南北水道各多一艘风帆巡航舰。',
+      id: PINCER, title: '两翼夹击', hint: '敌舰 +2', desc: '石门冲开时，南北水道各多一艘风帆巡航舰。',
     },
   ],
   extraEvents: [{
@@ -139,5 +135,8 @@ export const musouStoneHarbor = musouDefense({
         besieger('spearman', 2, 7), besieger('knight', 0, 9), marcher('archer', 0, 7), marcher('crossbow', 1, 11),
       ],
     },
+    recruitWave(39, '第六波。五名新募民兵从港口西岸夹击，消灭残敌守住石门港。', [
+      [5, 4], [6, 4], [7, 4], [6, 11], [7, 11],
+    ]),
   ],
 });

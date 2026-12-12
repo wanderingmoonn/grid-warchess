@@ -21182,7 +21182,7 @@ test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取�
   assert.ok(opening.tiles.some((t) => t.terrain === 'hill') && opening.tiles.some((t) => t.terrain === 'forest'));
 
   let state = opening;
-  for (const [turn, count] of [[11, 4], [25, 5], [37, 6]]) {
+  for (const [turn, count] of [[11, 4], [25, 5], [37, 6], [45, 4]]) {
     state = nextMusouWave(state, turn, count);
     assert.equal(musouEnemies(state).filter((u) => u.type === 'archer').length, turn === 37 ? 1 : 0);
   }
@@ -21219,7 +21219,7 @@ test('无双第二关一弓双渡：高台开弓，第三波开放南渡口，�
   }
   assert.equal(after.tiles.filter((t) => t.terrain === 'shallow').length, 2);
   const restored = decodeGameState(encodeGameState(after))!;
-  const last = nextMusouWave(restored, 37, 7);
+  const last = nextMusouWave(nextMusouWave(restored, 37, 7), 45, 5);
   assert.equal(surfaceTerrain(last.tiles[idx(last, 9, 11)]), 'shallow', '读档不涨水');
   assert.equal(musouEndTurn(last).winner, null, '还有敌人就不能通关');
   assert.equal(musouEndTurn({ ...last, units: own }).winner, 'A');
@@ -21240,7 +21240,7 @@ test('无双第三关大漠擒王：可折一人，指挥坦克只在末波出�
   let state = opening;
   const commander = 'musou_command_tank';
   assert.ok(state.unitTypes[commander]!.summonedOnly);
-  for (const [turn, count] of [[9, 5], [17, 6], [23, 7], [31, 8]]) {
+  for (const [turn, count] of [[9, 5], [17, 6], [23, 7], [31, 6], [37, 8]]) {
     assert.ok(!state.units.some((u) => u.type === commander));
     state = nextMusouWave(state, turn, count);
   }
@@ -21293,10 +21293,10 @@ test('无双四、五关按顺序进入支线，必开扩展可用于摆兵和�
   assert.equal(validateLevel(spire).ok, true);
 });
 
-test('无双新关用通用树，默认各 15 种搭配都能双双满级，封顶增援仅一次', () => {
-  for (const [key, pack, first, second, size] of [
-    ['stone-harbor', 'naval', 'nv_dromon', 'militia', 14],
-    ['dragon-vale', 'fantasy', 'swordsman', 'dragon-egg', 16],
+test('无双新关用通用树，默认各 15 种搭配都能双双满级，封顶不刷兵', () => {
+  for (const [key, pack, first, second] of [
+    ['stone-harbor', 'naval', 'nv_dromon', 'militia'],
+    ['dragon-vale', 'fantasy', 'swordsman', 'dragon-egg'],
   ] as const) {
     const start = openMusouLevel('level:musou-' + key);
     assert.equal(start.config.level!.musou!.evolution, 'general-v1');
@@ -21315,8 +21315,8 @@ test('无双新关用通用树，默认各 15 种搭配都能双双满级，封�
       for (const right of others) {
         const both = musouEvolveLine(saved, b!.id, right.slice(1).map((node) => node.type));
         assert.deepEqual(both.levelState?.musouPeak?.unitIds, [a!.id, b!.id]);
-        assert.equal(both.levelState?.counts?.['musou-bonus'], 1);
-        assert.equal(musouEnemies(both).filter((u) => u.type === 'musou_recruit').length, size);
+        assert.equal(both.levelState?.counts?.['musou-bonus'], undefined);
+        assert.equal(musouEnemies(both).filter((u) => u.type === 'musou_recruit').length, 0);
         assert.equal(both.cities[0]!.era, Math.max(...[left, right].map((p) => both.unitTypes[p.at(-1)!.type]!.era)));
         assert.equal(incomeOf(both, 'A'), 0);
       }
@@ -21337,7 +21337,7 @@ test('潮破石门按时通航，困难从两翼夹击，贴城才越线，读�
   assert.deepEqual(wall(start), Array(4).fill('mountain'));
   const wave = nextMusouWave(nextMusouWave(start, 9, 6), 17, 7);
   assert.deepEqual(wall(wave), ['mountain', 'water', 'water', 'mountain']);
-  const last = nextMusouWave(nextMusouWave(wave, 25, 8), 33, 9);
+  const last = nextMusouWave(nextMusouWave(nextMusouWave(wave, 25, 8), 33, 9), 39, 5);
   assert.equal(musouEndTurn({ ...last, units: last.units.filter((u) => u.owner === 'A') }).winner, 'A');
   const hard = openMusouLevel('level:musou-stone-harbor', true);
   const enemies = nextMusouWave(nextMusouWave(hard, 9, 6), 17, 9);
@@ -21349,11 +21349,11 @@ test('潮破石门按时通航，困难从两翼夹击，贴城才越线，读�
   const breach = applyAction(blue, { type: 'MOVE', unitId: boat.id, x: 9, y: 8 });
   assert.ok(breach.ok);
   const reloaded = decodeGameState(encodeGameState(breach.state))!;
-  const late = nextMusouWave(nextMusouWave(reloaded, 25, 8), 33, 9);
+  const late = nextMusouWave(nextMusouWave(nextMusouWave(reloaded, 25, 8), 33, 9), 39, 5);
   assert.equal(evaluateChallenges(late, 'A')[0]!.status, 'fail');
   const win = musouEndTurn({ ...late, units: late.units.filter((u) => u.owner === 'A') });
-  assert.deepEqual(earnedChallengeIds({ ...win, turn: 39 }, 'A'), ['harbor-fast', 'harbor-pincer']);
-  assert.deepEqual(earnedChallengeIds({ ...win, turn: 40 }, 'A'), ['harbor-pincer']);
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 47 }, 'A'), ['harbor-fast', 'harbor-pincer']);
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 48 }, 'A'), ['harbor-pincer']);
 });
 
 test('龙醒双塔可以当场孵龙兼升狂战士，也能先升圣骑士、读档等第五回合免费破壳', () => {
@@ -21397,12 +21397,13 @@ test('龙醒双塔独立召援，拆塔只阻止后续召援，首次召援失�
     assert.equal(musouEnemies(fourth).filter((u) => u.type === 'bone-dragon').length, 1);
     const fifth = nextMusouWave(fourth, 37, 11);
     assert.equal(musouEnemies(fifth).filter((u) => u.type === 'bone-dragon').length, 2);
-    const win = musouEndTurn({ ...fifth, units: fifth.units.filter((u) => u.owner === 'A') });
+    const sixth = nextMusouWave(fifth, 43, 8);
+    const win = musouEndTurn({ ...sixth, units: sixth.units.filter((u) => u.owner === 'A') });
     assert.equal(win.winner, 'A');
     const clean = down.length === 2 ? ['dragon-silence'] : [];
-    assert.deepEqual(earnedChallengeIds({ ...win, killTurns: { A: [27, ...Array(11).fill(29)] } }, 'A'),
+    assert.deepEqual(earnedChallengeIds({ ...win, killTurns: { A: [27, ...Array(3).fill(29)] } }, 'A'),
       [...clean, 'dragon-bone-wings']);
-    assert.deepEqual(earnedChallengeIds({ ...win, killTurns: { A: Array(12).fill(29) } }, 'A'),
+    assert.deepEqual(earnedChallengeIds({ ...win, killTurns: { A: Array(4).fill(29) } }, 'A'),
       [...clean, 'dragon-chain', 'dragon-bone-wings']);
   }
   let normal = openMusouLevel('level:musou-dragon-vale');
@@ -21437,7 +21438,7 @@ test('无双进化树：四种开局均能两次分叉，所有分支互斥且�
           assert.ok(isMusouPeakType(s, u.type));
           assert.equal(era, 6);
           assert.deepEqual(s.levelState?.musouPeak?.unitIds, [u.id]);
-          assert.equal(s.levelState?.counts?.['musou-bonus'], 1);
+          assert.equal(s.levelState?.counts?.['musou-bonus'], undefined);
           terminals.push(u.type);
           return;
         }
@@ -21694,11 +21695,11 @@ test('无双装甲车已出手一次后转重甲不能再开火，转游击仍�
   assert.ok(fast.moved && tank.moved);
 });
 
-test('无双满级加波独立于常规进攻，读档、撤回重演和第二名守军满级都不叠加', () => {
-  for (const [key, line, peak, count] of [
-    ['lone-scout', ['knight', 'hussar', 'armoredcar', 'musou_raider'], 'musou_recon', 8],
-    ['twin-crossings', ['longbow', 'mortar', 'ind_trenchmortar', 'mod_heavy_mortar'], 'ct_howitzer', 10],
-    ['desert-command', ['hussar', 'armoredcar', 'tank'], 'ct_tank', 12],
+test('无双封顶只记录进度，读档、撤回重演和第二名守军满级都不刷兵', () => {
+  for (const [key, line, peak] of [
+    ['lone-scout', ['knight', 'hussar', 'armoredcar', 'musou_raider'], 'musou_recon'],
+    ['twin-crossings', ['longbow', 'mortar', 'ind_trenchmortar', 'mod_heavy_mortar'], 'ct_howitzer'],
+    ['desert-command', ['hussar', 'armoredcar', 'tank'], 'ct_tank'],
   ] as const) {
     const start = openMusouLevel('level:musou-' + key);
     const [one, two] = start.units.filter((u) => u.owner === 'A');
@@ -21714,54 +21715,57 @@ test('无双满级加波独立于常规进攻，读档、撤回重演和第二�
     assert.equal(before.levelState?.musouPeak, undefined, '撤回的局面未被污染');
     assert.deepEqual(musouEvolveLine(before, one!.id, [peak]).units, hit.units);
     const fresh = (s: GameState) => musouEnemies(s).filter((u) => u.type === 'musou_recruit');
-    assert.equal(fresh(hit).length, count);
+    assert.equal(fresh(hit).length, 0);
     assert.equal(new Set(hit.units.map((u) => u.x + ',' + u.y)).size, hit.units.length);
     const back = fullCycle(decodeGameState(encodeGameState(hit))!);
     assert.deepEqual(back.levelState?.musouPeak, hit.levelState?.musouPeak);
-    assert.equal(fresh(back).length, count);
+    assert.equal(fresh(back).length, 0);
     if (two) {
       const both = musouEvolveLine(back, two.id, ['halberdier', 'rifleman', 'commando', 'ct_infantry']);
       assert.deepEqual(both.levelState?.musouPeak, { turn: 1, unitIds: [one!.id, two.id] });
       assert.deepEqual(back.levelState?.musouPeak?.unitIds, [one!.id]);
-      assert.equal(both.levelState?.counts?.['musou-bonus'], 1);
-      assert.equal(fresh(both).length, count);
+      assert.equal(both.levelState?.counts?.['musou-bonus'], undefined);
+      assert.equal(fresh(both).length, 0);
     }
   }
 });
 
-test('满级加波只退主动点杀新募民兵的攻击，移动不回退，普通击杀和溅射不叠次数', () => {
-  const s = openMusouLevel('level:musou-lone-scout', true);
+test('定时杂兵不依赖进化，按普通攻击扣次数，读档不重复刷，群伤正常计数', () => {
+  let s = openMusouLevel('level:musou-lone-scout', true);
+  for (const [turn, count] of [[11, 4], [25, 5], [37, 6], [45, 4]]) s = nextMusouWave(s, turn, count);
+  assert.equal(s.levelState?.musouPeak, undefined);
+  assert.ok(musouEnemies(s).every((u) => u.type === 'musou_recruit'));
+  assert.equal(s.config.level?.musou?.chainTarget, undefined);
   const hero = s.units.find((u) => u.owner === 'A')!.id;
   s.players.A.gold = 1000;
   const peak = musouEvolveLine(s, hero, ['knight', 'hussar', 'armoredcar', 'tank', 'ct_tank']);
+  assert.equal(musouEnemies(peak).length, 4);
   const active = (v: GameState) => v.units.find((u) => u.id === hero)!;
-  const money = peak.players.A.gold;
-  let chain = peak;
-  for (let i = 0; i < 2; i++) {
-    const target = attackableTargets(chain, active(chain)).find((u) => u.type === 'musou_recruit')!;
-    const hit = applyAction(chain, { type: 'ATTACK', unitId: hero, targetId: target.id });
-    assert.ok(hit.ok);
-    chain = hit.state;
-    assert.equal(active(chain).attacksLeft, 1);
-    assert.equal(active(chain).acted, false);
-    assert.equal(active(chain).moved, true);
-  }
-  assert.equal(chain.players.A.gold, money + 30);
-  const normal = attackableTargets(chain, active(chain)).find((u) => u.type === 'militia')!;
-  const finish = applyAction(chain, { type: 'ATTACK', unitId: hero, targetId: normal.id });
-  assert.ok(finish.ok);
-  assert.equal(active(finish.state).acted, true);
-  assert.equal(active(finish.state).attacksLeft, 0);
+  const target = attackableTargets(peak, active(peak))[0]!;
+  const hit = applyAction(peak, { type: 'ATTACK', unitId: hero, targetId: target.id });
+  assert.ok(hit.ok);
+  const after = decodeGameState(encodeGameState(hit.state))!;
+  assert.equal(active(after).acted, true);
+  assert.equal(active(after).attacksLeft, 0);
+  assert.equal(after.players.A.gold, peak.players.A.gold + 15);
+  assert.equal(musouEnemies(after).length, 3);
+  assert.equal(applyAction(after, { type: 'ATTACK', unitId: hero, targetId: musouEnemies(after)[0]!.id }).ok, false);
+  assert.equal(musouEnemies(fullCycle(after)).length, 3);
 
-  const river = openMusouLevel('level:musou-twin-crossings');
+  let river = openMusouLevel('level:musou-twin-crossings', true);
+  for (const [turn, count] of [[17, 5], [27, 8], [37, 7], [45, 5]]) river = nextMusouWave(river, turn, count);
   river.players.A.gold = 1000;
   const gun = river.units.find((u) => u.owner === 'A')!.id;
   const ready = musouEvolveLine(river, gun, ['longbow', 'mortar', 'ind_trenchmortar', 'mod_heavy_mortar', 'ct_howitzer']);
-  const bow = musouEnemies(ready).find((u) => u.type === 'archer')!;
-  const blast = applyAction(ready, { type: 'ATTACK', unitId: gun, targetId: bow.id });
+  const center = musouEnemies(ready).find((u) => u.x === 10 && u.y === 6)!;
+  const blast = applyAction(ready, { type: 'ATTACK', unitId: gun, targetId: center.id });
   assert.ok(blast.ok);
-  assert.ok(musouEnemies(ready).length - musouEnemies(blast.state).length > 1);
-  assert.equal(blast.state.units.find((u) => u.id === gun)!.attacksLeft, 0, '主目标不是新募民兵');
+  assert.equal(blast.state.units.find((u) => u.id === gun)!.attacksLeft, 0);
+  assert.equal(musouEnemies(blast.state).length, 2);
+  assert.deepEqual(evaluateChallenges(blast.state, 'A')[1]!.meter,
+    { label: '本回合', value: 3, goal: 3, best: 3, met: true });
+  assert.deepEqual(evaluateChallenges(fullCycle(blast.state), 'A')[1]!.meter,
+    { label: '本回合', value: 0, goal: 3, best: 3, met: true });
 });
 
 test('单枪匹马困难从零金起步，超时或分散击杀仍能赢但不能拿满星', () => {
@@ -21770,9 +21774,9 @@ test('单枪匹马困难从零金起步，超时或分散击杀仍能赢但不�
   assert.equal(openMusouLevel('level:musou-lone-scout').players.A.gold, 20);
   const win = { ...s, winner: 'A' as const, turn: 49, killTurns: { ...s.killTurns, A: [41, 43, 45, 47, 49] } };
   assert.deepEqual(earnedChallengeIds(win, 'A'), ['scout-no-gold']);
-  const peak = { ...win, levelState: { fired: ['musou-bonus'], musouPeak: { turn: 45, unitIds: ['u1'] } } };
+  const peak = { ...win, levelState: { fired: ['musou-wave-5'], musouPeak: { turn: 45, unitIds: ['u1'] } } };
   assert.deepEqual(earnedChallengeIds(peak, 'A'), ['scout-peak', 'scout-no-gold']);
-  const streak = { ...peak, killTurns: { ...s.killTurns, A: [47, 47, 47, 47, 47] } };
+  const streak = { ...peak, killTurns: { ...s.killTurns, A: [47, 47] } };
   assert.equal(earnedChallengeIds(streak, 'A').length, 3);
   peak.levelState.musouPeak.turn = 47;
   assert.deepEqual(earnedChallengeIds(streak, 'A'), ['scout-chain', 'scout-no-gold']);
@@ -21791,11 +21795,11 @@ test('一弓双渡困难多两骑，失守西侧六列后歼灭越线者和读�
   assert.ok(breach.ok);
   const back = decodeGameState(encodeGameState(breach.state))!;
   assert.equal(evaluateChallenges(back, 'A')[0]!.status, 'fail');
-  const last = nextMusouWave(back, 37, 7);
+  const last = nextMusouWave(nextMusouWave(back, 37, 7), 45, 5);
   const cleared = musouEndTurn({ ...last, units: last.units.filter((u) => u.owner === 'A') });
   assert.equal(cleared.winner, 'A');
   assert.deepEqual(earnedChallengeIds(cleared, 'A'), ['crossings-cavalry']);
-  const clean = { ...cleared, levelState: { fired: [] }, killTurns: { ...cleared.killTurns, A: Array(8).fill(31) } };
+  const clean = { ...cleared, levelState: { fired: [] }, killTurns: { ...cleared.killTurns, A: Array(3).fill(31) } };
   assert.equal(earnedChallengeIds(clean, 'A').length, 3);
 });
 
@@ -21805,12 +21809,12 @@ test('大漠擒王困难须击毁两辆指挥坦克，限时和双将满级分�
   s.players.A.gold = 2000;
   s = musouEvolveLine(s, own[0]!.id, ['hussar', 'armoredcar', 'tank', 'ct_tank']);
   s = musouEvolveLine(s, own[1]!.id, ['halberdier', 'rifleman', 'commando', 'ct_infantry']);
-  for (const [turn, count] of [[9, 5], [17, 6], [23, 7], [31, 9]]) s = nextMusouWave(s, turn, count);
+  for (const [turn, count] of [[9, 5], [17, 6], [23, 7], [31, 6], [37, 9]]) s = nextMusouWave(s, turn, count);
   assert.equal(s.log.at(-1)?.card?.title, '双王并立');
   const bosses = musouEnemies(s).filter((u) => u.type === 'musou_command_tank');
   assert.equal(bosses.length, 2);
   for (let i = 0; i < 2; i++) Object.assign(bosses[i]!, { x: own[i]!.x, y: own[i]!.y - 1, hp: 1 });
-  while (s.turn < 37) s = musouEndTurn(s);
+  while (s.turn < 43) s = musouEndTurn(s);
   for (let i = 0; i < 2; i++) {
     const hit = applyAction(s, { type: 'ATTACK', unitId: own[i]!.id, targetId: bosses[i]!.id });
     assert.ok(hit.ok);
@@ -21819,7 +21823,7 @@ test('大漠擒王困难须击毁两辆指挥坦克，限时和双将满级分�
   }
   assert.equal(musouEnemies(s).length, 7);
   assert.equal(earnedChallengeIds(s, 'A').length, 3);
-  assert.deepEqual(earnedChallengeIds({ ...s, turn: 39 }, 'A'), ['desert-duo', 'desert-kings']);
+  assert.deepEqual(earnedChallengeIds({ ...s, turn: 44 }, 'A'), ['desert-duo', 'desert-kings']);
   const lone = { ...s, units: s.units.filter((u) => u.id !== own[1]!.id) };
   assert.deepEqual(earnedChallengeIds(lone, 'A'), ['desert-hunt', 'desert-kings']);
 });

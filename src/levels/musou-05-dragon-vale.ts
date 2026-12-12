@@ -1,6 +1,6 @@
 import type { DeployUnit, LevelDo, LevelWhen } from '../core/level.ts';
 import type { UnitTypeDef } from '../core/types.ts';
-import { besieger, marcher, musouDefense } from './musou-defense.ts';
+import { besieger, marcher, musouDefense, recruitWave } from './musou-defense.ts';
 
 const WEST = 'musou_west_spire';
 const EAST = 'musou_east_spire';
@@ -47,9 +47,9 @@ function boneWing(x: number, side: string): LevelDo {
 
 export const musouDragonVale = musouDefense({
   key: 'dragon-vale',
-  version: 1,
+  version: 2,
   name: '龙醒双塔',
-  brief: `剑士护卵守谷。花 95 金让魔龙立即破壳，或等第 5 回合免费孵化。魔龙可转疾风、岩甲或邪龙王。第 ${FIRST_CALL} 回合起，东西咒塔每波召援。派龙越岭拆塔，剑士留守。`,
+  brief: `剑士护卵守谷。花 95 金让魔龙立即破壳，或等第 5 回合免费孵化。魔龙可转疾风、岩甲或邪龙王。第三至第五波，东西咒塔会召援。派龙越岭拆塔，剑士留守。`,
   rows: [
     'ff....^^....^^....ff',
     'f....h^h....h^h...ff',
@@ -82,21 +82,17 @@ export const musouDragonVale = musouDefense({
     [WEST]: spire(WEST, '西咒塔', '西'),
     [EAST]: spire(EAST, '东咒塔', '东'),
   },
-  bonus: [
-    [6, 9], [7, 9], [6, 10], [7, 10], [6, 11], [7, 11], [6, 12], [7, 12],
-    [12, 9], [13, 9], [12, 10], [13, 10], [12, 11], [13, 11], [12, 12], [13, 12],
-  ],
   challenges: [
     {
       id: SILENCE, title: '双塔沉寂', desc: `在第 ${FIRST_CALL} 回合开始前摧毁两座咒塔，阻止首次召援。`,
       check: { kind: 'avoidEvent', eventId: SUMMON, progress: ['召援 0 次', '已召援'] },
     },
     {
-      id: 'dragon-chain', title: '一息燎原', desc: '单回合击杀至少 12 名敌军。利用连击，或用龙息波及相邻敌人。',
-      check: { kind: 'killWindow', count: 12, withinTurns: 1 },
+      id: 'dragon-chain', title: '一息燎原', desc: '单回合击杀至少 4 名敌军。两名守军的击杀合计，龙息溅射也算。',
+      check: { kind: 'killWindow', count: 4, withinTurns: 1 },
     },
     {
-      id: WINGS, title: '骨翼蔽日', desc: '第四波西侧、第五波东侧各增援一条骷髅飞龙，拆塔无法阻止。',
+      id: WINGS, title: '骨翼蔽日', hint: '飞龙 +2', desc: '第四波西侧、第五波东侧各增援一条骷髅飞龙，拆塔无法阻止。',
     },
   ],
   extraEvents: [{
@@ -128,7 +124,7 @@ export const musouDragonVale = musouDefense({
       ],
       effects: [{
         kind: 'card', title: '山脊上的咒塔',
-        text: `第 ${FIRST_CALL} 回合起，西塔每波召来地面部队，东塔召来飞兵。拆掉一塔就能截断一路。`,
+        text: `第 ${FIRST_CALL} 回合起，接下来三波西塔召来地面部队，东塔召来飞兵。拆掉一塔就能截断一路。`,
       }],
     },
     {
@@ -173,5 +169,8 @@ export const musouDragonVale = musouDefense({
         boneWing(15, '东'),
       ],
     },
+    recruitWave(43, '第六波。八名新募民兵从两侧谷口涌出，扫清最后的来敌。', [
+      [6, 9], [7, 9], [6, 10], [7, 10], [12, 9], [13, 9], [12, 10], [13, 10],
+    ]),
   ],
 });
