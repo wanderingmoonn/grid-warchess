@@ -265,6 +265,17 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   });
 
   /* ---- 表单 ---- */
+  // 输入时先保存，失焦重绘时再刷新摘要。金额和回合数各自的表单字段都要读到。
+  const updateGoalNumber = (el: HTMLElement): boolean => {
+    const index = el.getAttribute('data-until') ?? el.getAttribute('data-amount');
+    if (index === null) return false;
+    const g = goals[Number(index)];
+    const value = Math.max(1, Math.round(Number((el as HTMLInputElement).value) || 1));
+    if (g?.kind === 'survive') g.untilTurn = value;
+    if (g?.kind === 'gold') g.amount = Math.min(99999, value);
+    return true;
+  };
+
   mask.addEventListener('input', (ev) => {
     const el = ev.target as HTMLElement;
     const groupAttr = el.getAttribute('data-group');
@@ -280,15 +291,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       renderList();
       return;
     }
-    const until = el.getAttribute('data-until');
-    if (until !== null) {
-      const g = goals[Number(until)];
-      if (g && g.kind === 'survive') g.untilTurn = Math.max(1, Math.round(Number((el as HTMLInputElement).value) || 1));
-      if (g && g.kind === 'gold') {
-        g.amount = Math.max(1, Math.min(99999, Math.round(Number((el as HTMLInputElement).value) || 1)));
-      }
-      return;
-    }
+    if (updateGoalNumber(el)) return;
     const label = el.getAttribute('data-label');
     if (label !== null) {
       const g = goals[Number(label)];
@@ -362,12 +365,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       renderList();
       return;
     }
-    const until = el.getAttribute('data-until');
-    if (until !== null) {
-      const g = goals[Number(until)];
-      if (g && g.kind === 'survive') g.untilTurn = Math.max(1, Math.round(Number(val) || 1));
-      renderList();
-    }
+    if (updateGoalNumber(el)) renderList();
   });
 
   mask.addEventListener('click', (ev) => {

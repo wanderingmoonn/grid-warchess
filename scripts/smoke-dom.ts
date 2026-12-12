@@ -14047,6 +14047,25 @@ topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
     assert.ok(reveal?.kind === 'reveal');
     assert.deepEqual(reveal.zone, expected);
   });
+
+  check('胜负条件修改目标金额再切换席位，金额和相邻的回合数各自保存', () => {
+    const level = six();
+    level.goals = [{ kind: 'gold', seat: 'E', amount: 300 }, { kind: 'survive', seat: 'F', untilTurn: 15 }];
+    open('goals', level);
+    const amount = pick('[data-amount="0"]') as HTMLInputElement;
+    amount.value = '728';
+    amount.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const seat = pick('[data-seat="0"]') as HTMLSelectElement;
+    seat.value = 'F';
+    seat.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal((pick('[data-amount="0"]') as HTMLInputElement).value, '728');
+    const until = pick('[data-until="1"]') as HTMLInputElement;
+    until.value = '16';
+    until.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.deepEqual(apply().goals, [
+      { kind: 'gold', seat: 'F', amount: 728 }, { kind: 'survive', seat: 'F', untilTurn: 16 },
+    ]);
+  });
 }
 
 // 收尾
