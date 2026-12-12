@@ -457,7 +457,35 @@ if (ARGS.includes('replay')) {
     const ended = applyAction(start, endTurn);
     if (!ended.ok) throw new Error(ended.reason);
     const report = buildMatchReport(ended.state, new Date('2026-12-01T00:00:00Z'), null, [endTurn]);
-    await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(start))})`);
+    /*
+   * godrank：拍上帝模式的「修士境界」那一排（2026-12-12）。
+   * 开修真包 + godMode，摆几个修士，然后截工具栏，确认按钮真的出来了。
+   */
+  if (ARGS.includes('godrank')) {
+    const { createMatch: makeGod } = await import('../src/core/setup.ts');
+    const god = makeGod({ ...DEFAULT_CONFIG, expansionIds: ['cultivation'], godMode: true }, 20261212);
+    god.fog = false;
+    god.current = 'A';
+    god.config.godMode = true;
+    scene.units = god.units;
+    scene.cities = god.cities;
+    scene.tiles = god.tiles;
+    scene.w = god.w;
+    scene.h = god.h;
+    scene.unitTypes = god.unitTypes;
+    scene.config = god.config;
+    scene.config.godMode = true;   // createMatch 不认这个字段，摆在场景上强设
+    const ids = ['qi-cultivator', 'sword-cultivator', 'blood-cultivator'];
+    scene.units = [
+      ...scene.units,
+      ...ids.map((t, i) => ({
+        id: `god-${i}`, type: t, owner: 'A', x: 5 + i, y: 4,
+        hp: scene.unitTypes[t]?.maxHp ?? 20, moved: false, acted: false, kills: 0,
+        custom: { rank: 0, exp: 0 },
+      })),
+    ] as never;
+  }
+  await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(start))})`);
     await goto(BASE + '?loadSave=1' + theme);
     if (await evaluate(`!!document.querySelector('.title-screen')`)) {
       await click('[data-title="continue"]');
@@ -975,6 +1003,20 @@ if (ARGS.includes('angled')) {
     }))()`);
     console.log('诊断：', JSON.stringify(diag));
     throw new Error(`斜俯视画布没出来：${JSON.stringify(info)}`);
+  }
+  if (ARGS.includes('godrank')) {
+    const info = await evaluate(`(() => {
+      const el = document.querySelector('#commander');
+      const html = el ? el.innerHTML : '';
+      const chips = [...document.querySelectorAll('[data-act=\"god-rank\"]')];
+      return {
+        commanderHidden: el ? el.hidden : 'no-el',
+        hasRankRow: html.includes('修士境界'),
+        rankChips: chips.map(c => c.textContent),
+        cultivatorCount: (html.match(/全场 (\d+) 个/) || [])[1] ?? 'n/a',
+      };
+    })()`);
+    console.log('[godrank]', JSON.stringify(info));
   }
   await shot(`30-angled${BIG ? '-32' : ''}${fogOn ? '-fog' : ''}-${tag}`);
   const layers = () => evaluate(`(() => {

@@ -305,14 +305,15 @@ export function paintSwordCultivator(ctx: CanvasRenderingContext2D, opts: Angled
      * 伸出去，看着像举着剑。真正的背剑，尖是往**下**的，从腰后穿出来。
      */
     // 柄：右肩头（人朝右，所以右肩在画面右侧、肩线稍上）
-    const pommelY = sh - 1.2;          // = -16.6，肩头高度，远低于头顶(-21.5)
-    const pommelX = 4.0;
+    // 剑要够长：从肩头一路斜到膝下，短了就像匕首（用户 2026-12-12：'太短了'）
+    const pommelY = sh - 1.6;          // = -17.0，肩头高度，远低于头顶(-21.5)
+    const pommelX = 4.6;
     // 剑格：柄与鞘的交界，在右肩靠内一点
     const guardY = sh + 1.6;           // = -13.8
     const guardX = 2.4;
-    // 剑尖：从左下腰后穿出去（比腰还低，落在袍摆外侧）
-    const tipY = sh + 8.6;             // = -6.8
-    const tipX = -5.2;
+    // 剑尖：从左下腰后一路穿到膝下外侧（比下摆还低，才够长剑的气派）
+    const tipY = sh + 12.4;            // = -3.0，接近脚踝
+    const tipX = -7.0;
 
     /*
      * 剑鞘：斜跨后背，从右上(鞘口，接剑格)到左下(鞘尾，腰后)。

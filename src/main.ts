@@ -22,6 +22,11 @@ import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, expansionById } from './core/expansions.ts';
+// 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
+import { isCultivatorDef } from './core/cultivation/identity.ts';
+import {
+  REALMS, MAX_RANK, expForRank, setCultivationExp, totalHpBonusForRank,
+} from './core/cultivation/progression.ts';
 import { hidesTerrainInFog } from './core/blackout.ts';
 import type { BoardView } from './core/expansions.ts';
 // 只取"这一方是不是 AI / 难度叫什么"这几个判断——它们要用来画首屏。
@@ -110,6 +115,7 @@ import {
   recruitSpawnCells,
   refreshMemory,
   siegeTargets,
+  maxHpOf,
   terrainWalkable,
   unloadSiteIndices,
   underConstruction,
@@ -5583,6 +5589,43 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * 「修士境界」：把场上**所有修士**调到一个等级。
+     *
+     * 走 `setCultivationExp`，不是直接写 `custom.rank`。
+     * 原因（`core/cultivation/progression.ts` 的注释）：
+     *   · 等级和经验是**解耦**的，只写 rank 会让下次 addExp 从旧经验往回反推；
+     *   · `setCultivationExp` 就是为"扮演特定等级 / 测试调试"准备的入口，
+     *     它写 exp、删掉旧的 rank 缓存、再让 getRank 反推，一步到位。
+     *
+     * 给的经验是 `expForRank(N-1)`——因为 getRank 的判定是
+     * `exp >= expForRank(r)` 才从 r 升到 r+1，所以"刚好到 N 级"就是
+     * 上一级的门槛。N=0 给 0。
+     *
+     * 血量：升级涨的上限不会自动补上（`addExp` 才管回血），所以这里按
+     * 新上限把 hp 补满——沙盒里要看的是"这级长什么样"，不该留个残血。
+     */
+    case 'god-rank': {
+      const n = Number(el.dataset.rank ?? 0);
+      godRank = Math.max(0, Math.min(MAX_RANK, Number.isFinite(n) ? Math.round(n) : 0));
+      const targets = state.units.filter((u) => isCultivatorDef(state.unitTypes[u.type]));
+      if (!targets.length) {
+        toast('场上还没有修士，先从货架摆几个');
+        render();
+        return;
+      }
+      for (const u of targets) {
+        setCultivationExp(u, godRank === 0 ? 0 : expForRank(godRank - 1));
+        // 上限跟着等级走，再把血补满（沙盒里看的是外观，不留残血）
+        u.maxHpBonus = totalHpBonusForRank(godRank);
+        u.hp = maxHpOf(state, u);
+      }
+      persistMatch();
+      toast(`已把 ${targets.length} 个修士设成 ${godRank} 级（${REALMS[godRank]}）`);
+      render();
+      return;
+    }
+
     case 'god-clear': {
       godApply(clearUnits(state, el.dataset.side === 'B' ? 'B' : 'A'));
       return;
@@ -8378,6 +8421,14 @@ function godBatchApply(next: GameState, msg: string): void {
 /** 摆城用哪个时代；0 表示"还没挑过"，按这一局的起始时代走 */
 let godCityEra = 0;
 /**
+ * 「修士境界」那一排选中的等级（0~9）。
+ *
+ * 只在开了修真扩展的沙盒里用：点一下把场上**所有修士**调到这个等级。
+ * 默认 0（凡人）。这个值只是**当前选择**，改剧情/改存档都不读它——
+ * 真正的等级写在每个单位的 `custom.rank` 上。
+ */
+let godRank = 0;
+/**
  * 玩家亲手操控哪一方。
  *
  * 现在界面上的三档 chip 撤掉了，默认就是 `'both'`：沙盒的用途是自己演一遍，
@@ -8559,6 +8610,7 @@ function godUi() {
     // 没挑过时代就按这一局的起始时代：从青铜开局的人摆出来的城，
     // 没有理由默认成另一个时代
     cityEra: godCityEra || state.config.startEra,
+    rank: godRank,
     running: godRunning,
     round: godRound,
     result: godResult,

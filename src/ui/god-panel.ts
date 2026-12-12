@@ -26,6 +26,9 @@ import { seatsOf } from '../core/types.ts';
 import type { GameState, LogEntry, PlayerId, Terrain } from '../core/types.ts';
 import { packOk, packRow, eraChipRow, eraOk } from './packs.ts';
 import { matchRecruit } from './panel.ts';
+// 「修士境界」那一排要用：判定谁是修士、以及 0~9 级的名字
+import { isCultivatorDef } from '../core/cultivation/identity.ts';
+import { REALMS } from '../core/cultivation/progression.ts';
 
 export type GodBrush =
   | { kind: 'none' }
@@ -113,6 +116,14 @@ export interface GodUi {
    * 而沙盒本来就是键盘党在用的东西（摆兵、刷地形都是连点）。
    */
   quick: boolean;
+  /**
+   * 「修士境界」那一排当前选中的等级（0~9）。
+   *
+   * 只有开了修真扩展才用得上（`state.expansionIds` 里有没有 `cultivation`）。
+   * 点一下就会把场上**所有修士**调到这个等级——做境界差异的美术/数值验收时，
+   * 一个个手动升到化神太折磨了（2026-12-12 用户提的）。
+   */
+  rank: number;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -239,6 +250,37 @@ export function godBarHtml(ui: GodUi): string {
        </div>`
     : '';
 
+  /*
+   * 「修士境界」那一排：只在**这一局开了修真扩展**时出现。
+   *
+   * 为什么需要（2026-12-12 用户）：验收境界差异要把兵摆在不同等级看效果，
+   * 手动一个个升级太慢。点一下直接把场上所有修士拉到该等级。
+   *
+   * 为什么是"所有修士"而不是"选中的"：沙盒里最常见的用法是"摆一排五种修士，
+   * 一起调到化神看看"。按人调要连点十几次，而且点完就不记得哪些调过了。
+   * 想单独看某个，摆一个兵就行。
+   *
+   * 计数写在标签上（"修士 7"）：点之前就知道会动到几个，摆空了一看就知道
+   * 是没兵而不是按钮坏了。
+   */
+  const cultivators = s.units.filter((u) => isCultivatorDef(s.unitTypes[u.type]));
+  const hasCultivation = s.config.expansionIds.includes('cultivation');
+  const rankRow = hasCultivation
+    ? `<div class="god-group">
+         <span class="god-label">修士境界<span class="hint">（全场 ${cultivators.length} 个）</span></span>
+         <div class="chip-row">
+           ${REALMS.map((name, i) =>
+             chip(ui.rank === i, 'god-rank', `${i} ${name}`, `data-rank="${i}" title="把场上所有修士设成 ${name}（${i} 级）"`),
+           ).join('')}
+           ${
+             cultivators.length
+               ? ''
+               : '<span class="hint">场上还没有修士，先从货架摆几个</span>'
+           }
+         </div>
+       </div>`
+    : '';
+
   return `
     <div class="cmd-head">
       <b>上帝模式</b>
@@ -273,6 +315,7 @@ export function godBarHtml(ui: GodUi): string {
       <span class="god-label">刷地形</span>
       <div class="chip-row">${terrainChips}</div>
     </div>
+    ${rankRow}
     ${eraChips}
     ${speedRow(ui)}
     <div class="god-group">
