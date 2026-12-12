@@ -80,6 +80,42 @@ export function shade(hex: string, k: number): string {
   return '#' + [f(r), f(g), f(b)].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * 把两个颜色按比例混起来（`t` = 0 全取 a，1 全取 b）。
+ *
+ * 为什么要它：境界的表现色不能是固定的（原来元婴三角写死紫色、
+ * 符文写死境界色），因为**五个流派的袍色差很远**——
+ * 魔修的暗红袍旁边挂一个紫三角、魂修的灰蓝袍旁边一串青符，
+ * 都读成"粘上去的装饰"而不是这个人的境界（用户 2026-12-12）。
+ *
+ * 现在做法：境界色 = `mix(流派袍色, 境界色, 0.55)` ——
+ * 以流派色为底、掺进境界色，既有流派的底色，又能看出境界的色相。
+ */
+export function mix(a: string, b: string, t: number): string {
+  const pa = parseInt(a.slice(1), 16);
+  const pb = parseInt(b.slice(1), 16);
+  const ar = (pa >> 16) & 255, ag = (pa >> 8) & 255, ab = pa & 255;
+  const br = (pb >> 16) & 255, bg = (pb >> 8) & 255, bb = pb & 255;
+  const c = (x: number, y: number) => Math.round(x + (y - x) * t);
+  return '#' + [c(ar, br), c(ag, bg), c(ab, bb)].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * 某个境界**在这个流派身上**该用什么表现色。
+ *
+ * @param robeHue 流派袍色（ROBES 里那个）
+ * @param rankHue 境界自身的色相（RANKS 里那个）
+ *
+ * 比例 0.55 是试出来的：
+ *   太小（0.3）= 还是袍色，几个境界看着一样；
+ *   太大（0.8）= 变成纯境界色，又跟流派脱节。
+ * 另外做一点提亮（shade +0.16）：境界物是"发光的东西"，
+ * 压在袍色上不提亮会显得脏。
+ */
+export function rankTint(robeHue: string, rankHue: string): string {
+  return shade(mix(robeHue, rankHue, 0.55), 0.16);
+}
+
 /* ───────────────────────────── 尺寸常数 ───────────────────────────── */
 /*
  * 全部照 drawIronLegs 的读数。名字用中文注释，方便下一个人搜。
@@ -564,9 +600,11 @@ export function drawCrown(
 export function drawRankAura(
   ctx: CanvasRenderingContext2D,
   look: RankLook,
-  opts: { top: number; hemY: number },
+  opts: { top: number; hemY: number; robeHue: string },
 ): void {
   const { top, hemY } = opts;
+  // 这一级在**这个流派**身上该用的表现色（见 rankTint 的说明）
+  const tint = rankTint(opts.robeHue, look.hue);
   const midY = (top + hemY) / 2;
 
   /* ── 身周清气（1 级起，2 级更浓）──────────────────────────────
@@ -584,14 +622,14 @@ export function drawRankAura(
       [-3.0, -3.0, 1.7, 1.2], [3.0, 4.8, 1.7, 1.2],
     ];
     for (const [px, py, rx, ry] of puffs) {
-      ctx.fillStyle = look.hue + Math.round(a * 255).toString(16).padStart(2, '0');
+      ctx.fillStyle = tint + Math.round(a * 255).toString(16).padStart(2, '0');
       ctx.beginPath();
       ctx.ellipse(px, midY + py, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
     }
     // 往上飘的两缕（气是往上走的，和血雾往下沉不同）
     for (const [px, rx, ry] of [[-3.4, 0.9, 2.6], [3.6, 0.8, 2.2]] as const) {
-      ctx.fillStyle = look.hue + '30';
+      ctx.fillStyle = tint + '30';
       ctx.beginPath();
       ctx.ellipse(px, top - 2.4, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -611,10 +649,10 @@ export function drawRankAura(
    *   ③ 每道符加一个亮点当"起笔"，远看是几个金点，看得见。
    */
   if (look.runes > 0) {
-    ctx.strokeStyle = look.hue;
+    ctx.strokeStyle = tint;
     ctx.lineWidth = 0.9;
     const dot = (x: number, y: number): void => {
-      ctx.fillStyle = look.hue;
+      ctx.fillStyle = tint;
       ctx.beginPath();
       ctx.arc(x, y, 0.55, 0, Math.PI * 2);
       ctx.fill();
@@ -670,20 +708,21 @@ export function drawRankAura(
 export function drawRankMark(
   ctx: CanvasRenderingContext2D,
   look: RankLook,
-  opts: { top: number; lean: number },
+  opts: { top: number; lean: number; robeHue: string },
 ): void {
   if (look.crown === 'none') return;
   const { top, lean } = opts;
+  const tint = rankTint(opts.robeHue, look.hue);
   const cx = lean * 0.9;
   const cy = top - 7.6;
-  const col = look.hue;
+  const col = tint;
 
   if (look.crown === 'dots') {
     /*
      * 2 级筑基：三个光点，排成一道浅弧。
      *
      * **固定用金色**（用户 2026-12-12：「2 级光点颜色改成金色」）。
-     * 不跟 look.hue 走：2 级的青色光点在青草地上几乎看不见，
+     * 不跟 tint 走：2 级的青色光点在青草地上几乎看不见，
      * 而金色在什么地形上都跳出来。从筑基开始"有丹"，用金色也说得通。
      */
     const g = '#f0c64a';
@@ -735,7 +774,15 @@ export function drawRankMark(
    */
   const tri = 3.0;          // 半宽
   const triH = 4.6;         // 高
-  const purple = '#a06ec8';
+  /*
+   * 颜色跟**流派**走（用户 2026-12-12：「代表元婴的那个三角形…
+   * 应该和流派主题色相配，现在看上去不搭配」）。
+   *
+   * 原来写死紫色：魔修的暗红袍旁边站一个紫三角、体修的土黄腰布顶上
+   * 也顶个紫三角，读起来都像"贴上去的装饰"。
+   * 现在用 rankTint(袍色, 境界色)——以流派色为底掺进境界色，两边都认得出。
+   */
+  const purple = tint;
   // 外圈光晕（先垫，让三角在浅色地面上有轮廓）
   ctx.fillStyle = purple + '30';
   ctx.beginPath();
@@ -748,13 +795,13 @@ export function drawRankMark(
     [cx + tri * 0.55, cy + triH * 0.56],
     [cx - tri * 0.55, cy + triH * 0.56],
     [cx - tri, cy + triH * 0.45],
-  ], purple, '#5e3a80', 0.55);
+  ], purple, shade(purple, -0.42), 0.55);
   // 左上受光的一条边：让平面三角看着有厚度，不是纸片
   poly(ctx, [
     [cx, cy - triH * 0.5],
     [cx - tri * 0.85, cy + triH * 0.4],
     [cx - tri * 0.2, cy + triH * 0.05],
-  ], '#c79ae0');
+  ], shade(purple, 0.34));
 }
 
 /**

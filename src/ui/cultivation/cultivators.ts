@@ -297,7 +297,7 @@ function paintCultivator(
    */
   // 剪影只是一层形状，不重复画头顶物、清气、血雾（那是本人的）
   if (!silhouette) {
-    drawRankMark(ctx, look, { top, lean: LEAN });
+    drawRankMark(ctx, look, { top, lean: LEAN, robeHue: baseRobe });
     back?.(ctx, { chest: top + 4.2, waist: waistY, hip: hipY });
   }
 
@@ -331,7 +331,7 @@ function paintCultivator(
 
   /* ⑥ 境界外挂 */
   if (!silhouette) {
-    drawRankAura(ctx, look, { top, hemY });
+    drawRankAura(ctx, look, { top, hemY, robeHue: baseRobe });
     // 8 级：七彩流光叠在最外层
     if (look.rainbow) drawRainbow(ctx, { top, hemY });
   }
