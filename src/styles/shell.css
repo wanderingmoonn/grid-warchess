@@ -177,8 +177,9 @@ body {
  * 不该和"第几回合 / 轮到谁"混成一片。普通对局这一块是 hidden，不占位。
  */
 .level-goal {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  font-family: inherit;
+  cursor: pointer;
   padding: 4px 11px;
   border: 1px solid var(--a);
   border-radius: 999px;
@@ -189,6 +190,36 @@ body {
   max-width: 40ch;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.level-goal:hover, .level-goal:focus-visible {
+  background: var(--panel);
+  border-color: var(--text);
+}
+
+.level-goal-info {
+  box-sizing: border-box;
+  width: min(26rem, calc(100vw - 32px));
+  max-height: 78vh;
+  overflow: auto;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  padding: 18px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  box-shadow: 0 8px 32px #0004;
+}
+
+.level-goal-info::first-line {
+  font-weight: 700;
+}
+
+@supports not selector(:popover-open) {
+  .level-goal-info { display: none; }
 }
 
 .side-dot {

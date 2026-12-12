@@ -217,6 +217,8 @@ export type LevelWhenLeaf =
    * 这条条件恒为 false——不会影响任何没勾困难的对局。
    */
   | { kind: 'challenge'; id: string }
+  /** 无双守军首次成功进化到本局可选路线的终点后成立。 */
+  | { kind: 'musouPeak' }
   /**
    * 某方场上**已经没有**这种兵了（2026-12-10）。
    *
@@ -3988,6 +3990,8 @@ function normalizeWhen(
     if (rawOp !== '>=') out.op = rawOp as TurnOp;
     return out;
   }
+
+  if (kind === 'musouPeak') return { kind: 'musouPeak' };
 
   if (kind === 'noUnits') {
     const seat = ownerOf(w.owner);

@@ -115,6 +115,11 @@ export type LevelChallengeCheck =
    * 双方各走一次算 2，所以"两回合"通常写 4。
    */
   | { kind: 'killWindow'; count: number; withinTurns: number }
+  /** 首名守军达到进化终点的时限，或胜利时必须存活的满级守军数。 */
+  | { kind: 'musouPeakBy'; turn: number }
+  | { kind: 'musouPeakAlive'; min: number }
+  /** 关卡记录的失守事件不可触发，夺回阵地也不能重置。 */
+  | { kind: 'avoidEvent'; eventId: string }
   /** 我方**该兵种零阵亡**（2026-12-09，「保护臼炮」这类要求） */
   | { kind: 'noLossOfType'; type: string }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
@@ -308,7 +313,7 @@ export function challengeEnemyBuffs(state: GameState): {
 }
 
 /** 汇总当前激活挑战对玩家方的限制修饰 */
-export function challengePlayerLimits(state: GameState): {
+export function challengePlayerLimits(state: Pick<GameState, 'config'>): {
   goldPct: number;
   forbidUpgrade: boolean;
   forceFog: boolean;
@@ -318,7 +323,7 @@ export function challengePlayerLimits(state: GameState): {
   let forbidUpgrade = false;
   let forceFog = false;
   const banned = new Set<string>();
-  for (const c of activeChallengesOf(state)) {
+  for (const c of activeChallengesOfConfig(state.config)) {
     const m = c.modifier;
     if (!m) continue;
     if (m.playerGoldPct !== undefined) goldPct = Math.min(goldPct, m.playerGoldPct);
@@ -327,6 +332,11 @@ export function challengePlayerLimits(state: GameState): {
     for (const id of m.banUnits ?? []) banned.add(id);
   }
   return { goldPct, forbidUpgrade, forceFog, banUnits: [...banned] };
+}
+
+/** 简报和建局用相同的折扣与取整规则，0 金开局也要如实显示。 */
+export function challengeOpeningGold(gold: number, pct: number): number {
+  return pct < 100 ? Math.max(0, Math.floor((gold * pct) / 100)) : gold;
 }
 
 /** 汇总当前激活挑战要"拿掉"的玩家单位（按兵种累加，同兵种取最大值） */
@@ -441,13 +451,43 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       return { id: c.id, title: c.title, desc: c.desc, status: won ? 'pass' : lost ? 'fail' : 'pending' };
     }
 
+    if (check.kind === 'musouPeakBy') {
+      const turn = state.levelState?.musouPeak?.turn;
+      const met = turn !== undefined && turn <= check.turn;
+      const missed = !met && (state.turn > check.turn || won);
+      return {
+        id: c.id, title: c.title, desc: c.desc,
+        status: lost || missed ? 'fail' : won ? 'pass' : 'pending',
+        progressText: turn === undefined ? `最晚第${check.turn}回合满级` : `第${turn}回合满级`,
+      };
+    }
+
+    if (check.kind === 'musouPeakAlive') {
+      const ids = state.levelState?.musouPeak?.unitIds ?? [];
+      const living = state.units.filter((u) => u.owner === me && u.hp > 0);
+      const count = living.filter((u) => ids.includes(u.id)).length;
+      const failed = lost || living.length < check.min || (won && count < check.min);
+      return {
+        id: c.id, title: c.title, desc: c.desc, status: failed ? 'fail' : won ? 'pass' : 'pending',
+        progressText: `满级 ${count}/${check.min}`,
+      };
+    }
+
+    if (check.kind === 'avoidEvent') {
+      const breached = state.levelState?.fired.includes(check.eventId);
+      return {
+        id: c.id, title: c.title, desc: c.desc, status: lost || breached ? 'fail' : won ? 'pass' : 'pending',
+        progressText: breached ? '已越线' : '未越线',
+      };
+    }
+
     if (check.kind === 'maxTurns') {
       const ok = state.turn <= check.max;
       const left = Math.max(0, check.max - state.turn);
       const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
-      const progressText = ok
-        ? (won ? `${state.turn}/${check.max} 步` : `剩 ${left} 步`)
-        : `超步 (${state.turn}/${check.max})`;
+      const progressText = state.config.level?.musou
+        ? `回合 ${state.turn}/${check.max}`
+        : ok ? (won ? `${state.turn}/${check.max} 步` : `剩 ${left} 步`) : `超步 (${state.turn}/${check.max})`;
       return { id: c.id, title: c.title, desc: c.desc, status, progressText };
     }
 
@@ -519,7 +559,7 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
       return {
         id: c.id, title: c.title, desc: c.desc, status,
-        progressText: `窗口内最多 ${most}/${check.count} 杀`,
+        progressText: `${check.withinTurns === 1 ? '单回合' : '窗口内'}最多 ${most}/${check.count} 杀`,
       };
     }
 

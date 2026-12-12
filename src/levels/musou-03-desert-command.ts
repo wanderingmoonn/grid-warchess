@@ -1,12 +1,13 @@
 import { besieger, musouDefense, marcher } from './musou-defense.ts';
 
 const COMMANDER = 'musou_command_tank';
+const KINGS = 'desert-kings';
 
 export const musouDesertCommand = musouDefense({
   key: 'desert-command',
-  version: 2,
+  version: 3,
   name: '大漠擒王',
-  brief: '骑士和长枪兵共守绿洲。开局金够让其中一人进化。第四波两翼会加速合围，第五波击毁北谷的指挥坦克即可取胜。',
+  brief: '骑士和长枪兵共守绿洲。开局金够让其中一人进化。第四波两翼会加速合围，第五波击毁北谷所有指挥坦克即可取胜。',
   rows: [
     'dd.ddddd..dddd..dd',
     'ddddddh....hdd.ddd',
@@ -30,6 +31,23 @@ export const musouDesertCommand = musouDefense({
   city: { x: 8, y: 10, label: '绿洲城' },
   defenders: '绿洲守军',
   openingGold: 55,
+  bonus: [
+    [3, 9], [4, 9], [3, 10], [4, 10], [13, 9], [14, 9], [13, 10], [14, 10],
+    [8, 5], [9, 5], [8, 6], [9, 6],
+  ],
+  challenges: [
+    {
+      id: 'desert-duo', title: '双将登峰', desc: '合理分配赏金，取胜时两名守军都已满级且存活。',
+      check: { kind: 'musouPeakAlive', min: 2 },
+    },
+    {
+      id: 'desert-hunt', title: '快马擒王', desc: '抢先截击，最迟在第 37 回合击毁所有指挥坦克并取胜。',
+      check: { kind: 'maxTurns', max: 37 },
+    },
+    {
+      id: KINGS, title: '双王并立', desc: '第五波北谷额外出现一辆指挥坦克。两辆全部击毁才能取胜。',
+    },
+  ],
   units: {
     // 单独的关卡兵种，玩家进化出的普通坦克不会被算作首领。
     [COMMANDER]: {
@@ -113,10 +131,21 @@ export const musouDesertCommand = musouDefense({
       ],
       effects: [
         {
-          kind: 'card',
-          title: '擒王',
-          text: '指挥坦克从北谷来了！击毁它就能取胜，不必清掉护卫。出城截击时，记得留人守城。',
-          highlight: { kind: 'unitType', owner: 'B', type: COMMANDER },
+          kind: 'branch', when: { kind: 'challenge', id: KINGS },
+          then: [
+            { kind: 'spawn', owner: 'B', units: [besieger(COMMANDER, 9, 0)] },
+            {
+              kind: 'card', title: '双王并立',
+              text: '北谷出现了两辆指挥坦克！击毁两辆才能取胜，不必清掉护卫。',
+              highlight: { kind: 'unitType', owner: 'B', type: COMMANDER },
+            },
+          ],
+          else: [{
+            kind: 'card',
+            title: '擒王',
+            text: '指挥坦克从北谷来了！击毁它就能取胜，不必清掉护卫。出城截击时，记得留人守城。',
+            highlight: { kind: 'unitType', owner: 'B', type: COMMANDER },
+          }],
         },
       ],
     },

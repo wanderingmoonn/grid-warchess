@@ -1,4 +1,7 @@
-import type { DeployUnit, LevelDef, LevelDo } from '../core/level.ts';
+import type { DeployUnit, LevelDef, LevelDo, LevelEvent } from '../core/level.ts';
+import type { LevelChallenge } from '../core/level-challenges.ts';
+
+const RECRUIT = 'musou_recruit';
 
 interface Wave {
   at: number;
@@ -18,6 +21,10 @@ interface Defense extends Pick<LevelDef, 'version' | 'name' | 'brief' | 'units'>
   deploy: { A: DeployUnit[]; B: DeployUnit[] };
   /** 开局部署算第一波。 */
   waves: [Wave, ...Wave[]];
+  /** 第一名守军进化到顶时到场的民兵。独立于常规波次，双将也只来一次。 */
+  bonus: [number, number][];
+  challenges: [LevelChallenge, LevelChallenge, LevelChallenge];
+  extraEvents?: LevelEvent[];
   /** 不指定就全歼；指定时只检查敌方，不限制己方的进化路线。 */
   target?: { unitType: string; label: string };
 }
@@ -46,18 +53,36 @@ export function musouDefense(d: Defense): LevelDef {
     seats: { count: 2, ai: ['B'], cityless: ['B'], noUpgrade: ['B'] },
     setup: { startEra: 1, firstSide: 'A', twoCities: false, fog: false, gold: { A: d.openingGold, B: 0 } },
     expansions: { require: ['pack-contemporary'] },
-    musou: {},
-    ...(d.units ? { units: d.units } : {}),
+    musou: { chainTarget: RECRUIT },
+    units: {
+      ...d.units,
+      [RECRUIT]: {
+        id: RECRUIT, name: '新募民兵', artId: 'militia', short: '兵', category: 'combat', era: 1,
+        summonedOnly: true, cost: 15, move: 3, atk: 4, armor: 0, maxHp: 10, range: 1, vision: 3,
+      },
+    },
     deploy: d.deploy,
-    events: d.waves.map((wave, i) => ({
-      id: `musou-wave-${i + 2}`,
-      when: { kind: 'turn', at: wave.at },
-      do: [
-        { kind: 'log', text: wave.text },
-        { kind: 'spawn', owner: 'B', units: wave.units },
-        ...(wave.effects ?? []),
-      ],
-    })),
+    challenges: d.challenges,
+    events: [
+      ...d.waves.map((wave, i): LevelEvent => ({
+        id: `musou-wave-${i + 2}`,
+        when: { kind: 'turn', at: wave.at },
+        do: [
+          { kind: 'log', text: wave.text },
+          { kind: 'spawn', owner: 'B', units: wave.units },
+          ...(wave.effects ?? []),
+        ],
+      })),
+      {
+        id: 'musou-bonus',
+        when: { kind: 'musouPeak' },
+        do: [
+          { kind: 'log', text: `守军满级！${d.bonus.length} 名新募民兵来袭，主动击杀他们可以继续攻击。` },
+          { kind: 'spawn', owner: 'B', units: d.bonus.map(([x, y]) => marcher(RECRUIT, x, y)) },
+        ],
+      },
+      ...(d.extraEvents ?? []),
+    ],
     onlyGoals: true,
     goals: [
       { kind: 'takeCity', seat: 'B', target: 'A', label, group: 1 },

@@ -2,9 +2,9 @@ import { besieger, marcher, musouDefense } from './musou-defense.ts';
 
 export const musouLoneScout = musouDefense({
   key: 'lone-scout',
-  version: 3,
+  version: 4,
   name: '单枪匹马',
-  brief: '一名斥候守中央城。先在城里迎击北面的民兵，拿下首杀就能进化为骑士。守住四波攻势。',
+  brief: '一名斥候守中央城。先在城里迎击北面的民兵，攒够 45 金就能进化为骑士。守住四波攻势。',
   rows: [
     '................',
     '................',
@@ -26,6 +26,21 @@ export const musouLoneScout = musouDefense({
   city: { x: 7, y: 7, label: '中央城' },
   defenders: '独行者',
   openingGold: 20,
+  bonus: [[7, 3], [8, 3], [3, 7], [3, 8], [12, 7], [12, 8], [7, 12], [8, 12]],
+  challenges: [
+    {
+      id: 'scout-peak', title: '一骑绝尘', desc: '最迟在第 45 回合把斥候进化到满级，再取胜。',
+      check: { kind: 'musouPeakBy', turn: 45 },
+    },
+    {
+      id: 'scout-chain', title: '横扫千军', desc: '单回合击杀至少 5 名敌军。利用满级加波连续出手。',
+      check: { kind: 'killWindow', count: 5, withinTurns: 1 },
+    },
+    {
+      id: 'scout-no-gold', title: '白手起家', desc: '从 0 金起步，先用斥候击杀两名民兵才能进化为骑士。',
+      modifier: { playerGoldPct: 0 },
+    },
+  ],
   deploy: {
     A: [{ type: 'scout', x: 7, y: 7 }],
     B: [
@@ -59,7 +74,7 @@ export const musouLoneScout = musouDefense({
     },
     {
       at: 37,
-      text: '最后一波来袭。五名民兵分头进攻，东路还有一名弓手。',
+      text: '第四波来袭。五名民兵分头进攻，东路还有一名弓手。',
       units: [
         marcher('militia', 0, 0),
         besieger('militia', 8, 2),

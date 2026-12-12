@@ -52,7 +52,7 @@ import {
   unitsOf,
   unitYieldAt,
 } from '../src/core/rules.ts';
-import { battleStatusShell, renderPanel, topbarShell, updateBattleStatus } from '../src/ui/panel.ts';
+import { battleStatusShell, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
 import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
 import { settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
@@ -109,7 +109,7 @@ import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks } from '../src/ui/books.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts';
-import { levelGoalLine } from '../src/ui/level-goal-line.ts';
+import { levelGoalDisplay, levelGoalLine } from '../src/ui/level-goal-line.ts';
 import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
@@ -12117,6 +12117,7 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
     assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
     assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
     assert.ok(brief.includes('城市免费跟进'));
+    assert.ok(brief.includes('满级加一波') && brief.includes('每局一次') && brief.includes('可继续攻击'));
     assert.ok(brief.includes(`共 ${waves} 波`) && brief.includes(target) && brief.includes('守军全灭'));
     click('[data-act="brief-cancel"]');
 
@@ -12161,7 +12162,8 @@ check('无双战场显示真实赏金，城市升级不承诺产金', () => {
   assert.ok(host.textContent?.includes('击杀 +25 金'));
   assert.ok(!host.querySelector('[data-act="evolve"]'));
 
-  const locked = { ...st, config: { ...st.config, levelChallenges: ['def-iron-foe'] } };
+  const legacy = { ...st.config.level!, challenges: undefined };
+  const locked = { ...st, config: { ...st.config, level: legacy, levelChallenges: ['def-iron-foe'] } };
   const view = playerView(locked, 'A');
   renderPanel(host, { ...input, view, selectedUnit: scout, selectedCityId: null });
   assert.ok(host.querySelector('[data-act="evolve"]'));
@@ -12169,6 +12171,40 @@ check('无双战场显示真实赏金，城市升级不承诺产金', () => {
   renderPanel(host, { ...input, view, selectedUnit: null, selectedCityId: st.cities[0]!.id });
   assert.ok(!host.querySelector('[data-act="upgrade"]'));
   assert.ok(host.textContent?.includes('禁止升级时代'));
+});
+
+check('无双满级预告、加波剩余人数和困难进度使用同一份对局状态', () => {
+  const level = levelById('level:musou-lone-scout')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: level.challenges!.map((c) => c.id) }, 1);
+  const host = doc.createElement('div');
+  const top = doc.createElement('div');
+  top.innerHTML = topbarShell();
+  const unit = s.units.find((u) => u.owner === 'A')!;
+  unit.type = 'tank';
+  s.players.A.gold = 500;
+  const input = { me: 'A' as const, selectedCampId: null, selectedTile: null, selectedCityId: null };
+  renderPanel(host, { ...input, view: playerView(s, 'A'), selectedUnit: unit });
+  assert.match(host.querySelector('[data-to="ct_tank"]')?.textContent ?? '', /满级追加 8 名新募民兵/);
+  const result = applyAction(s, { type: 'EVOLVE', unitId: unit.id, toType: 'ct_tank' });
+  assert.ok(result.ok);
+  const battle = result.state;
+  const enemy = battle.units.find((u) => u.type === 'musou_recruit')!;
+  renderPanel(host, { ...input, view: playerView(battle, 'A'), selectedUnit: enemy });
+  assert.match(host.textContent ?? '', /主动击杀后可继续攻击/);
+  const status = {
+    fog: false, blackout: false, turn: 1, current: 'A' as const, currentName: '守军', aiCurrent: false,
+    aiLevelName: '', aiAny: true, paused: false, speedName: '', roomCode: null, waitingForPeer: false,
+  };
+  updateTopbar(top, { ...status, ...levelGoalDisplay(battle) });
+  assert.match(top.querySelector('[data-ref="goal"]')?.textContent ?? '', /第 1\/4 波.*下波第11回合/);
+  const detail = top.querySelector('[data-ref="goal-info"]')!;
+  assert.match(detail.textContent ?? '', /加波剩余 8\/8 人/);
+  assert.match(detail.textContent ?? '', /横扫千军.*单回合最多 0\/5 杀/);
+  const hit = applyAction(battle, { type: 'ATTACK', unitId: unit.id, targetId: enemy.id });
+  assert.ok(hit.ok);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(hit.state) });
+  assert.match(detail.textContent ?? '', /加波剩余 7\/8 人/);
+  assert.match(detail.textContent ?? '', /横扫千军.*单回合最多 1\/5 杀/);
 });
 
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {

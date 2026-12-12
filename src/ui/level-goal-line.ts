@@ -1,6 +1,6 @@
 import { goalText, type LevelDef } from '../core/level.ts';
 import { evaluateChallenges } from '../core/level-challenges.ts';
-import { musouRewardRule } from '../core/musou/rules.ts';
+import { musouBonusSize, musouRecruitsLeft, musouRewardRule } from '../core/musou/rules.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
 
 /** 无双守城的简报和顶栏共用同一个目标。末波后的 survive 是结算保护，玩家关心的是波次。 */
@@ -21,7 +21,7 @@ export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerI
   const reward = rule.fixed === undefined
     ? `击杀赏金为敌军造价的 ${rule.percent}%（至少 ${rule.minimum} 金）`
     : rule.fixed > 0 ? `每击杀一名敌军获得 ${rule.fixed} 金` : '本关没有击杀赏金';
-  return { city: city.label, objective, waves, total: 1 + waves.length, reward };
+  return { city: city.label, objective, waves, total: 1 + waves.length, reward, bonus: musouBonusSize(level) };
 }
 
 /**
@@ -38,9 +38,16 @@ export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerI
  * 开启困难模式时，在目标后追加已勾选困难要求的实时进度（★/☆/✗）。
  */
 export function levelGoalLine(s: GameState, me: PlayerId = 'A'): string {
+  return levelGoalDisplay(s, me).goalLine;
+}
+
+/** 顶栏宽度有限。无双把加波和挑战进度放进可点开的详情，常规波次始终可见。 */
+export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
   const goals = s.config.level?.goals;
   const segments: string[] = [];
   const defense = musouDefenseInfo(s.config.level, me);
+  let goalSummary: string | undefined;
+  const details: string[] = [];
   if (defense) {
     const wave = 1 + defense.waves.filter((e) => s.levelState?.fired.includes(e.id)).length;
     // 顶栏只有 40ch，城名写在简报里，给最长的「击毁指挥坦克」和两位数回合留空间。
@@ -48,6 +55,17 @@ export function levelGoalLine(s: GameState, me: PlayerId = 'A'): string {
     const next = defense.waves[wave - 1]?.when;
     if (!s.winner && next && 'kind' in next && next.kind === 'turn' && next.at > s.turn) {
       parts.push(`下波第${next.at}回合`);
+    }
+    goalSummary = parts.join(' · ');
+    details.push(goalSummary);
+    if (defense.bonus) {
+      const peak = s.levelState?.musouPeak;
+      const recruits = musouRecruitsLeft(s, me);
+      const bonusLine = peak
+        ? `第 ${peak.turn} 回合满级，加波剩余 ${recruits}/${defense.bonus} 人`
+        : `首名守军满级时追加 ${defense.bonus} 名新募民兵，每局一次`;
+      parts.push(bonusLine);
+      details.push(bonusLine + '。主动击杀新募民兵后可继续攻击。');
     }
     segments.push(parts.join(' · '));
   } else if (goals && goals.length > 0) {
@@ -66,9 +84,10 @@ export function levelGoalLine(s: GameState, me: PlayerId = 'A'): string {
   if (chalEvals.length > 0) {
     const cParts = chalEvals.map((c) => {
       const mark = c.status === 'pass' ? '★' : c.status === 'fail' ? '✗' : '☆';
+      if (defense) details.push(`${mark} ${c.title}${c.progressText ? ' · ' + c.progressText : ''}\n${c.desc}`);
       return `${mark}${c.title}${c.progressText ? `(${c.progressText})` : ''}`;
     });
     segments.push(`困难：${cParts.join(' · ')}`);
   }
-  return segments.join(' ｜ ');
+  return { goalLine: segments.join(' ｜ '), goalSummary, goalDetails: details.join('\n\n') };
 }

@@ -22,7 +22,9 @@ import {
   passable,
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
-import { evolutionsFrom, isMusou, isMusouPlayer, musouAllowsProduce, musouCityHealPct } from '../core/musou/rules.ts';
+import {
+  evolutionsFrom, isMusou, isMusouPeakType, isMusouPlayer, musouAllowsProduce, musouBonusSize, musouCityHealPct,
+} from '../core/musou/rules.ts';
 import {
   buildListOf,
   groupBuilds,
@@ -1861,6 +1863,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div>
           <div class="unit-title">${def.name}</div>
           <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
+          ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
         </div>
       </div>
       <div class="unit-readiness" aria-label="单位行动状态">${status
@@ -2100,6 +2103,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
 function evolveButtons(s: GameState, unit: Unit): string {
   const options = evolutionsFrom(s, unit);
   if (options.length === 0) return '';
+  const extra = !s.levelState?.musouPeak && musouBonusSize(s.config.level);
   const buttons = options.map((o) => {
     const upgrades = musouCityUpgrades(s, unit.owner, o.to);
     const bonus = upgrades.length === 1
@@ -2108,7 +2112,7 @@ function evolveButtons(s: GameState, unit: Unit): string {
     return `<button class="btn btn-sm btn-block" data-act="evolve"
       data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${
         o.affordable ? '' : ' disabled title="金币不足"'
-      }>${escapeHtml(o.name)} · ${o.cost} 金${bonus}</button>`;
+      }>${escapeHtml(o.name)} · ${o.cost} 金${bonus}${extra && isMusouPeakType(s, o.to) ? `<br>满级追加 ${extra} 名新募民兵` : ''}</button>`;
   });
   return `<div class="evolve-block" style="margin-top:10px">
     <div class="hint" style="margin:0 0 6px">进化（花钱，不占行动）</div>
@@ -3088,6 +3092,8 @@ export interface TopbarState {
    * 埋在战报里等于让玩家自己记着"我到底在守到什么时候"。
    */
   goalLine?: string;
+  goalSummary?: string;
+  goalDetails?: string;
   /**
    * 正在复盘（看一份回放）。
    *
@@ -3132,7 +3138,8 @@ export function topbarShell(): string {
       <span data-ref="who"></span>
     </div>
     <!-- 关卡目标：普通对局没有这一块（hidden） -->
-    <span class="level-goal" data-ref="goal" hidden></span>
+    <button type="button" class="level-goal" data-ref="goal" popovertarget="level-goal-info" hidden></button>
+    <div id="level-goal-info" class="level-goal-info" data-ref="goal-info" popover></div>
     <!-- 扩展的常驻徽章（季节、以后的潮汐/瘟疫……）：只读文字，由 main 填 -->
     <div class="topbar-badges" data-ref="topbar-badges"></div>
     <!--
@@ -3185,6 +3192,8 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.blackout ? 1 : 0,
     // 目标那一行里的"还剩几次"每回合都会变，进签名才会跟着重绘
     s.goalLine ?? '',
+    s.goalSummary ?? '',
+    s.goalDetails ?? '',
   ].join('|');
   if (topbarSigs.get(root) === sig) return false;
   topbarSigs.set(root, sig);
@@ -3220,7 +3229,13 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   if (goal) {
     const text = s.goalLine ?? '';
     goal.hidden = text === '';
-    if (text !== '') goal.textContent = text;
+    goal.title = s.goalDetails || text;
+    goal.textContent = s.goalSummary || text;
+    const info = ref('goal-info');
+    if (info) {
+      if (!text && info.hidePopover) info.hidePopover();
+      info.textContent = goal.title;
+    }
   }
 
   const pause = ref('pause');

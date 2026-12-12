@@ -26,6 +26,7 @@ import { EVOLUTION_EDGES } from './chains.ts';
 import type { MusouConfig } from './types.ts';
 import { transformUnitType } from '../unit-transform.ts';
 import { primaryPlayerSeatOfLevel } from '../level-challenges.ts';
+import type { LevelDef } from '../level.ts';
 
 /** 这一局的无双配置；没写＝不是无双模式（所有函数据此短路） */
 export function musouOf(state: GameState): MusouConfig | undefined {
@@ -51,6 +52,33 @@ export interface EvolutionOption {
   affordable: boolean;
 }
 
+function evolutionTargets(state: GameState, type: string): string[] {
+  const targets = new Set<string>();
+  for (const e of EVOLUTION_EDGES) {
+    if (e.from !== type) continue;
+    const def = state.unitTypes[e.to];
+    if (def && def.category !== 'building') targets.add(e.to);
+  }
+  return [...targets];
+}
+
+/** 终点按本局可选路线判断。没钱继续进化、手动升城都不算满级。 */
+export function isMusouPeakType(state: GameState, type: string): boolean {
+  return !!state.unitTypes[type] && evolutionTargets(state, type).length === 0;
+}
+
+/** 只有以满级为条件的增援才算加波，和按回合排期的进攻分开。 */
+export function musouBonusSize(level: LevelDef | null | undefined): number {
+  if (!level?.musou) return 0;
+  const bonus = level.events?.find((e) => 'kind' in e.when && e.when.kind === 'musouPeak');
+  return bonus?.do.reduce((n, action) => n + (action.kind === 'spawn' ? action.units.length : 0), 0) ?? 0;
+}
+
+export function musouRecruitsLeft(state: GameState, me: PlayerId): number {
+  const target = musouOf(state)?.chainTarget;
+  return target ? state.units.filter((u) => u.type === target && u.owner !== me && u.hp > 0).length : 0;
+}
+
 /**
  * 这个单位现在能进化到哪些兵种。
  *
@@ -61,18 +89,10 @@ export interface EvolutionOption {
 export function evolutionsFrom(state: GameState, unit: Unit): EvolutionOption[] {
   if (!unit || unit.hp <= 0 || !isMusouPlayer(state, unit.owner)) return [];
   const gold = state.players[unit.owner]?.gold ?? 0;
-  const seen = new Set<string>();
-  const out: EvolutionOption[] = [];
-  for (const e of EVOLUTION_EDGES) {
-    if (e.from !== unit.type) continue;
-    const def = state.unitTypes[e.to];
-    if (!def || seen.has(e.to)) continue;
-    /* 建筑不参与：进化是"兵"的事，墙和塔由建造单位解决 */
-    if (def.category === 'building') continue;
-    seen.add(e.to);
-    const cost = evolveCost(state, e.from, e.to);
-    out.push({ to: e.to, name: def.name, cost, affordable: cost <= gold });
-  }
+  const out = evolutionTargets(state, unit.type).map((to) => {
+    const cost = evolveCost(state, unit.type, to);
+    return { to, name: state.unitTypes[to]!.name, cost, affordable: cost <= gold };
+  });
   /* 便宜的在前：玩家点开就要看到"现在能买什么" */
   return out.sort((a, b) => a.cost - b.cost);
 }
@@ -137,6 +157,16 @@ export function doEvolve(state: GameState, unitId: string, toType: string): Acti
   if (!transformUnitType(state, unit!, toType)) {
     if (cost > 0) state.players[unit!.owner].gold += cost;
     return { ok: false, reason: '换型失败（目标兵种不在本局）' };
+  }
+  if (isMusouPeakType(state, toType)) {
+    const level = state.levelState ?? { fired: [] };
+    const previous = level.musouPeak;
+    if (!previous?.unitIds.includes(unitId)) {
+      state.levelState = {
+        ...level,
+        musouPeak: { turn: previous?.turn ?? state.turn, unitIds: [...(previous?.unitIds ?? []), unitId] },
+      };
+    }
   }
   return { ok: true, state };
 }

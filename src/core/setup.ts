@@ -29,6 +29,7 @@ import {
   challengeEnemyBuffs,
   challengeUnitRemovals,
   challengePlayerLimits,
+  challengeOpeningGold,
   isPlayerSeatInChallenge,
   supportsLevelChallenges,
 } from './level-challenges.ts';
@@ -1183,9 +1184,7 @@ export function createMatch(
     if (limits.forceFog) state.fog = true;
     for (const p of seats) {
       if (isPlayerSeatInChallenge(state, p)) {
-        if (limits.goldPct < 100) {
-          state.players[p].gold = Math.max(0, Math.floor((state.players[p].gold * limits.goldPct) / 100));
-        }
+        state.players[p].gold = challengeOpeningGold(state.players[p].gold, limits.goldPct);
       } else if (enemyBuffs.goldBonus > 0 && state.cities.some((c) => c.owner === p && !c.ruined)) {
         state.players[p].gold += enemyBuffs.goldBonus;
       }

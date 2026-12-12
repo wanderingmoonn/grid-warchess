@@ -36,6 +36,8 @@ export interface MusouConfig {
    * 写 0 关掉。和进化同一套口径——都按**百分比**，兵升级之后治疗效果自动跟着走。
    */
   cityHealPct?: number;
+  /** 守军主动击杀此类杂兵时不消耗攻击次数。不会额外移动，也不按溅射人数叠加。 */
+  chainTarget?: string;
   /**
    * 能不能生产单位。缺省 **false**——无双模式的核心约束就是"兵只能靠进化变强"。
    *

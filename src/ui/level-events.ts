@@ -66,6 +66,8 @@ const WHEN_KIND_NAME: Record<string, string> = {
   unitDied: '某一家的兵死了',
   enter: '有单位走进区域',
   fired: '另一件事已发生',
+  musouPeak: '无双守军首次满级',
+  challenge: '本局已选困难挑战',
 };
 
 /** 组合节点的名字。下拉里和叶子并列，选它就是"把这个条件换成一个组" */
@@ -211,6 +213,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   };
 
   const defaultWhen = (kind: LevelWhenLeaf['kind']): LevelWhenLeaf => {
+    if (kind === 'musouPeak') return { kind };
     if (kind === 'unitDied') return { kind: 'unitDied' };
     if (kind === 'enter') return { kind: 'enter', zone: centerZone(w, h, 1) };
     return { kind: 'turn', at: 5 };
@@ -329,6 +332,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   const whenKindSelect = (key: string, current: string): string =>
     `<select class="level-mini-select" data-when-kind="${key}">
        <optgroup label="单个条件">${Object.entries(WHEN_KIND_NAME)
+         .filter(([k]) => (k !== 'musouPeak' || level.musou || k === current) && (k !== 'challenge' || k === current))
          .map(([k, n]) => `<option value="${k}" ${current === k ? 'selected' : ''}>${esc(n)}</option>`)
          .join('')}</optgroup>
        <optgroup label="改成组合">${Object.entries(WHEN_GROUP_NAME)
@@ -343,6 +347,10 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       canDelete ? '' : 'disabled title="条件至少要有一条"'
     }>×</button>`;
 
+    if (node.kind === 'challenge') {
+      const title = level.challenges?.find((c) => c.id === node.id)?.title ?? node.id;
+      return `<div class="when-row" style="--d:${depth}">${kindSel} ${esc(title)}${del}</div>`;
+    }
     if (node.kind === 'turn') {
       // 轮次换算是这块最容易被算错的地方：直接写出来，不让人自己除
       const rounds = seatCount > 0 ? Math.ceil(node.at / seatCount) : node.at;

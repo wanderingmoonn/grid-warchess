@@ -5700,6 +5700,7 @@ function eventMatches(
       (u) => u.owner === when.owner && baseUnitType(u.type) === when.type && u.hp > 0,
     );
   }
+  if (when.kind === 'musouPeak') return !!cur.levelState?.musouPeak;
   /* 困难要求是否勾选：普通对局没有 `levelChallenges`，恒为 false */
   if (when.kind === 'challenge') {
     return isChallengeActive(cur, when.id);
@@ -6841,6 +6842,7 @@ function doAttack(
   }
   if (healed > 0) pushLog(s, attacker.owner, `${atName} 吸取 ${healed} 点生命`);
 
+  const shotsBefore = attacker.attacksLeft;
   finishStrike(s, attacker, wpn ?? undefined, wpnId);
 
   // 挨了实伤一样暴露：刀落在身上，隐身衣挡不住
@@ -6856,6 +6858,13 @@ function doAttack(
     // "杀完再走一步"是脱战，而"杀完再砍一刀"是另一档强度，不在这个技能里。
     // 死在反击里的情况（attacker.hp <= 0）不给：人都倒了，走给谁看。
     if (attacker.hp > 0 && s.units.some((u) => u.id === attacker.id)) {
+      // 只退这次主动点杀耗掉的一发。反击、溅射和免费射击都不额外送次数。
+      if (s.config.level?.musou?.chainTarget === defender.type && defender.owner !== attacker.owner &&
+          isMusouPlayer(s, attacker.owner) && shotsBefore > (attacker.attacksLeft ?? 0)) {
+        attacker.attacksLeft = shotsBefore;
+        attacker.acted = false;
+        pushLog(s, attacker.owner, `${atName} 击破${dfName}，可以继续攻击`);
+      }
       const kctx: KillCtx = {
         state: s,
         board: boardIdOf(attacker),

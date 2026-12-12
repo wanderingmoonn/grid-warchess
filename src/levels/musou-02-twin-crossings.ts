@@ -1,8 +1,12 @@
 import { besieger, musouDefense, marcher } from './musou-defense.ts';
 
+const BANK = 'crossings-bank';
+const BREACH = 'musou-bank-breached';
+const CAVALRY = 'crossings-cavalry';
+
 export const musouTwinCrossings = musouDefense({
   key: 'twin-crossings',
-  version: 2,
+  version: 3,
   name: '一弓双渡',
   brief: '据台地守石桥。可以先升长弓手，也可以击败东岸弓手后再升弩兵。第三波退水，当心南渡口的骑兵。',
   rows: [
@@ -26,6 +30,28 @@ export const musouTwinCrossings = musouDefense({
   city: { x: 4, y: 7, label: '西岸城' },
   defenders: '守桥人',
   openingGold: 25,
+  bonus: [
+    [10, 6], [11, 6], [10, 5], [11, 5], [10, 7], [11, 7],
+    [10, 10], [11, 10], [10, 11], [11, 11],
+  ],
+  challenges: [
+    {
+      id: BANK, title: '寸步不让', desc: '把来敌拦在城外，全程不让敌军进入地图最左侧 6 列。',
+      check: { kind: 'avoidEvent', eventId: BREACH },
+    },
+    {
+      id: 'crossings-chain', title: '箭如雨下', desc: '单回合击杀至少 8 名敌军。等两路敌人聚拢再出手，溅射也算。',
+      check: { kind: 'killWindow', count: 8, withinTurns: 1 },
+    },
+    {
+      id: CAVALRY, title: '暗渡奇兵', desc: '第三波退水时，南渡口额外出现 2 名骑士。挡住援军并取胜。',
+    },
+  ],
+  extraEvents: [{
+    id: BREACH,
+    when: { all: [{ kind: 'challenge', id: BANK }, { kind: 'enter', owner: 'B', zone: { x0: 0, y0: 0, x1: 5, y1: 15 } }] },
+    do: [{ kind: 'log', text: '敌军已进入西侧六列。「寸步不让」挑战失败，仍可继续通关。' }],
+  }],
   deploy: {
     // 台地比桥头高两层，第一箭就能打到东岸。城与台地间留出退路。
     A: [{ type: 'archer', x: 6, y: 6 }],
@@ -59,6 +85,13 @@ export const musouTwinCrossings = musouDefense({
         // 只退两格水，保留上游的固定石桥。
         { kind: 'terrain', zone: { x0: 8, y0: 11, x1: 9, y1: 11 }, only: ['water'], to: 'shallow' },
         {
+          kind: 'branch', when: { kind: 'challenge', id: CAVALRY },
+          then: [
+            { kind: 'spawn', owner: 'B', units: [besieger('knight', 10, 11), besieger('knight', 11, 10)] },
+            { kind: 'log', text: '暗渡奇兵！南渡口多了两名骑士。' },
+          ],
+        },
+        {
           kind: 'card',
           title: '南渡口退水',
           text: '河床露出来了！石桥南边也能过河。守桥还是回城，先看南路骑兵离城还有多远。',
@@ -68,7 +101,7 @@ export const musouTwinCrossings = musouDefense({
     },
     {
       at: 37,
-      text: '最后一波。北桥有火枪兵压阵，南渡口有骠骑兵抢渡。守住西岸城，扫清两路来敌。',
+      text: '第四波。北桥有火枪兵压阵，南渡口有骠骑兵抢渡。守住西岸城，扫清两路来敌。',
       units: [
         besieger('halberdier', 11, 6),
         besieger('knight', 13, 5),

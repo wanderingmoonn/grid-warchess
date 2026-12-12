@@ -159,6 +159,7 @@ import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { earnedChallengeIds } from './core/level-challenges.ts';
+import { musouRecruitsLeft } from './core/musou/rules.ts';
 import { earnedStarsOf, markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
@@ -191,7 +192,7 @@ import {
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
 import { battleStatusShell, detailCardHtml, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
-import { levelGoalLine } from './ui/level-goal-line.ts';
+import { levelGoalDisplay } from './ui/level-goal-line.ts';
 import type { PanelInput } from './ui/panel.ts';
 import type { LoggedAction } from './core/report.ts';
 import {
@@ -1807,7 +1808,7 @@ function render(): void {
      * 会把它翻成「目标：消灭对方全部兵力」——和这一关真正要做的事一致。
      * **写死的文案只在"翻出来的话不好读"时才值得加**，这一课不该有。
      */
-    goalLine: levelGoalLine(state, me()),
+    ...levelGoalDisplay(state, me()),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
@@ -2036,15 +2037,18 @@ function recordChapterClear(): void {
   const progressKey = hit ? hit.node.id : levelId;
   const seat = me();
   const myLosses = state.lossTally?.[seat] ?? 0;
-  const earned = earnedChallengeIds(state, seat);
+  // 无双旧存档仍能通关，困难星只认当前选关目录里的要求。
+  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : undefined;
+  const earned = earnedChallengeIds(state, seat).filter((id) => !challenges || challenges.some((c) => c.id === id));
   try {
     const before = readProgress(localStorage);
-    const prevStars = earnedStarsOf(before, progressKey);
+    const prevStars = earnedStarsOf(before, progressKey, challenges);
     const newlyLit = earned.filter((id) => !prevStars.has(id));
     const after = markCleared(before, progressKey, {
       turns: state.turn,
       myLosses,
       earnedStars: earned,
+      challenges,
     });
     if (after === before) return;
     writeProgress(localStorage, after);
@@ -3551,6 +3555,10 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   state = result.state;
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
+  if (action.type === 'EVOLVE' && !before.levelState?.musouPeak && state.levelState?.musouPeak) {
+    const count = musouRecruitsLeft(state, actor);
+    if (count) toast(`满级加波！${count} 名新募民兵来袭，主动击杀后可继续攻击。`);
+  }
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
   if (isCombatAction(action)) lastStrikerId = action.unitId;
   recordActionOutcome(before, { action, actor, feedbackBefore, combatDefeats: result.combatDefeats });

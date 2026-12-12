@@ -56,6 +56,8 @@ import { viewChapter, titleOfNode, nodeOfLevel, type Chapter, type ChapterNode, 
 import {
   MAX_LEVEL_CHALLENGES,
   activeChallengesOfConfig,
+  challengeOpeningGold,
+  challengePlayerLimits,
   challengeModifierTags,
   resolveLevelChallenges,
   supportsLevelChallenges,
@@ -835,7 +837,9 @@ export function openSetupPanel(
       const playerCount = config.playerCount ?? 2;
       const mySeat = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount)
         .find((p) => !(config.aiSeats ?? []).includes(p)) ?? 'A';
-      const openingGold = (era: number) => config.level?.setup?.gold?.[mySeat] ?? startGoldFor(era);
+      const openingGold = (era: number) => challengeOpeningGold(
+        config.level?.setup?.gold?.[mySeat] ?? startGoldFor(era), challengePlayerLimits({ config }).goldPct,
+      );
       /*
        * 5/6 席只走"地图自带城位"（2026-12-01）。
        *
@@ -1557,7 +1561,7 @@ export function openSetupPanel(
         const who = ai.length === 0 ? '全真人' : `${ai.map((p) => seatLabel[p] ?? p).join('、')}电脑`;
         const rec = progress[progressKeyOfLevel(l.id)];
         return `<button type="button" class="map-card ${config.level?.id === l.id ? 'active' : ''}" data-level="${esc(l.id)}" title="${esc(l.brief ?? '')}">
-           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}${rec?.cleared && supportsLevelChallenges(l) ? starsBadge(starCountOf(rec)) : ''}</span>
+           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}${rec?.cleared && supportsLevelChallenges(l) ? starsBadge(starCountOf(rec, l.musou ? l.challenges : undefined)) : ''}</span>
            <b>${esc(l.name)}</b>
            <i>${n} 家 · ${who}</i>
          </button>`;
@@ -2405,7 +2409,7 @@ export function openSetupPanel(
               <div class="field-hint">首次通关后再次进入，可自由勾选 3 项困难通关要求；每达成 1 项点亮 1 颗星（共 ${lvChallenges.length} ★）。</div>
             </section>`;
         }
-        const earned = earnedStarsOf(progress, lvKey);
+        const earned = earnedStarsOf(progress, lvKey, lv.musou ? lvChallenges : undefined);
         const selected = new Set(config.levelChallenges ?? []);
         const validSelected = lvChallenges.filter((c) => selected.has(c.id));
         const newStarCount = validSelected.filter((c) => !earned.has(c.id)).length;
@@ -2482,10 +2486,11 @@ export function openSetupPanel(
             ${
               defense
                 ? `<section class="field">
-              <div class="field-label">无双 · 共 ${defense.total} 波</div>
+              <div class="field-label">无双 · 常规进攻共 ${defense.total} 波${defense.bonus ? ' · 满级加一波' : ''}</div>
               <div class="level-goal-lines">
                 <div class="is-mine"><b>胜利</b>守住${esc(defense.city)}，在末波${esc(defense.objective)}。</div>
                 <div><b>失败</b>城池失守或守军全灭。</div>
+                ${defense.bonus ? `<div><b>加波</b>首名守军进化到满级，立刻追加 ${defense.bonus} 名新募民兵，每局一次。主动点杀新募民兵可继续攻击。</div>` : ''}
               </div>
               <div class="field-hint">城市不产金，也不能招兵。守军可回城休整。${esc(defense.reward)}。守军进化到更高时代时，城市免费跟进（禁升时代时除外）。</div>
             </section>`
