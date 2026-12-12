@@ -1,7 +1,12 @@
 import { layUnitBridge, stampBuiltDeck } from './bridges.ts';
 import type { MapPoint } from './fixed-maps.ts';
-import type { DeployUnit } from './level.ts';
+import type { DeployUnit, LevelDef } from './level.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+
+/** 关卡的前两席城位在地图里，后四席城位在席位配置里。 */
+export function levelCityPoints(level: LevelDef): Partial<Record<PlayerId, MapPoint[]>> {
+  return { A: level.map.citiesA, B: level.map.citiesB, ...level.seats?.cities };
+}
 
 /** 地图只保证 2×2 能放下。城郭扩大占地时，城的整块地基都要留在棋盘内。 */
 export function clampCityInto(point: MapPoint, board: { w: number; h: number }, size: number): MapPoint {

@@ -20644,6 +20644,109 @@ test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有
   assert.equal(s.players.F!.name, '青方');
 });
 
+test('开局和迟到登场共用逐城时代、席位默认、扩展上限及贴边城位', () => {
+  const level = structuredClone(levelById('level:latecomer')!);
+  level.map.rows = Array.from({ length: 16 }, () => '.'.repeat(16));
+  level.map.citiesB = [{ x: 12, y: 1, era: 3 }, { x: 6, y: 1 }];
+  level.seats = {
+    count: 6, cityEra: { B: 2, C: 2 },
+    cities: {
+      C: [{ x: 1, y: 12, era: 3 }], D: [{ x: 5, y: 12, era: 8 }],
+      E: [{ x: 14, y: 6 }], F: [{ x: 14, y: 14, era: 4 }],
+    },
+  };
+  level.deploy = { A: [], B: [], C: [], D: [], E: [], F: [] };
+  level.events = [];
+  const config = { ...DEFAULT_CONFIG, level, citySize: 3, expansionIds: [] };
+  const opening = createMatch(config, 41);
+  const arrivals = ['B', 'C', 'E', 'F'] as const;
+  level.seats.hidden = [...arrivals];
+  level.events = [{
+    id: 'arrive', when: { kind: 'turn', at: 2 },
+    do: [...arrivals.map((seat) => ({ kind: 'deploy' as const, seat })), { kind: 'deploy', seat: 'C' }],
+  }];
+  const waiting = createMatch(config, 41);
+  assert.deepEqual(waiting.cities.map((c) => c.owner), ['A', 'D']);
+  const result = applyAction(waiting, { type: 'END_TURN' });
+  assert.ok(result.ok, result.ok ? '' : result.reason);
+  for (const state of [opening, result.state]) {
+    assert.equal(state.cities.length, 7);
+    assert.equal(new Set(state.cities.map((city) => city.id)).size, 7);
+    assert.deepEqual(citiesOf(state, 'B').map((city) => city.era), [3, 2]);
+    assert.equal(citiesOf(state, 'C')[0].era, 3);
+    assert.equal(citiesOf(state, 'D')[0].era, eraCeilingOf(state));
+    assert.equal(citiesOf(state, 'E')[0].era, 1);
+    assert.equal(citiesOf(state, 'F')[0].era, 4);
+    for (const city of state.cities) {
+      assert.equal(city.maxHp, eraDef(city.era).cityMaxHp);
+      assert.equal(city.armor, eraDef(city.era).cityArmor);
+      assert.ok(city.x + city.size <= state.w && city.y + city.size <= state.h);
+      assert.equal(state.tiles.filter((tile) => tile.cityId === city.id).length, 9);
+    }
+  }
+});
+
+test('关卡登场和事件增援保留单兵行为与可拆成品桥，存读后仍有效', () => {
+  const level = structuredClone(levelById('level:latecomer')!);
+  level.map.rows[8] = '......~~~.......';
+  level.deploy!.C = [
+    { type: 'militia', x: 9, y: 9, aiProfile: 'core:chaser', aiAutonomy: 0.75 },
+    { type: 'bridge', x: 6, y: 8, built: true },
+  ];
+  level.events = [{
+    id: 'arrive', when: { kind: 'turn', at: 2 },
+    do: [
+      { kind: 'deploy', seat: 'C' },
+      { kind: 'spawn', owner: 'B', units: [{ type: 'bridge', x: 8, y: 8, built: true }] },
+    ],
+  }];
+  const opening = createMatch({ ...DEFAULT_CONFIG, level }, 42);
+  const saved = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(opening))))!;
+  const result = applyAction(saved, { type: 'END_TURN' });
+  assert.ok(result.ok, result.ok ? '' : result.reason);
+  const after = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(result.state))))!;
+  const militia = unitsOf(after, 'C').find((u) => u.type === 'militia')!;
+  assert.equal(militia.custom?.unitAiProfile, 'core:chaser');
+  assert.equal(militia.custom?.unitAiAutonomy, 0.75);
+  assert.equal(militia.moved || militia.acted, false);
+  for (const [owner, x] of [['C', 6], ['B', 8]] as const) {
+    const bridge = unitsOf(after, owner).find((u) => u.type === 'bridge')!;
+    assert.deepEqual([bridge.x, bridge.y], [x, 8]);
+    assert.equal(underConstruction(bridge), false);
+    const deck = bridgeFacilityAt(after.tiles[idx(after, x, 8)]);
+    assert.ok(deck?.source === 'built');
+    assert.equal(deck.id, bridge.id);
+    assert.equal(deck.hp, bridge.hp);
+  }
+});
+
+test('关卡刷兵按原顺序找空位，失败不耗编号，成品桥只选可架设的格子', () => {
+  const level = structuredClone(levelById('level:latecomer')!);
+  level.map.rows = Array.from({ length: 16 }, () => '.'.repeat(16));
+  level.map.rows[8] = '......=~........';
+  level.deploy!.A = [{ type: 'militia', x: 5, y: 5 }];
+  level.events = [{
+    id: 'reinforce', when: { kind: 'turn', at: 2 },
+    do: [{ kind: 'spawn', owner: 'B', units: [
+      { type: 'militia', x: 5, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'bridge', x: 6, y: 8, built: true },
+      { type: 'bridge', x: 12, y: 8, built: true },
+    ] }],
+  }];
+  const before = createMatch({ ...DEFAULT_CONFIG, level }, 43);
+  const result = applyAction(before, { type: 'END_TURN' });
+  assert.ok(result.ok, result.ok ? '' : result.reason);
+  const after = result.state;
+  assert.equal(after.nextUnitSeq, before.nextUnitSeq + 2);
+  const [soldier, bridge] = after.units.slice(-2);
+  assert.deepEqual([soldier.x, soldier.y], [5, 4]);
+  assert.equal(soldier.custom?.unitAiProfile, 'core:chaser');
+  assert.deepEqual([bridge.x, bridge.y], [7, 8]);
+  assert.equal(bridgeFacilityAt(after.tiles[idx(after, 6, 8)])?.source, 'map');
+  assert.equal(bridgeFacilityAt(after.tiles[idx(after, 7, 8)])?.source, 'built');
+  assert.ok(after.log.some((line) => line.text.includes('附近两格也没有空位')));
+});
+
 test('兵种变体只有一份实现：lv / rg / #g 三种 id 各守原格式', () => {
   /*
    * 2026-12-09 把三处"克隆兵种加数值"统一到 `core/unit-variant.ts`：

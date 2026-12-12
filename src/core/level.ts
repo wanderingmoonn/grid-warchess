@@ -26,7 +26,7 @@
  * 到那时候"来源"会多一种（玩家上传），但"进局面的是一份快照"这条不变。
  */
 
-import { validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
+import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
 import { expansionById } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import type { MusouConfig } from './musou/types.ts';
@@ -106,8 +106,7 @@ export interface DeployUnit {
    *
    * 写 `built: true` 表示"这不是工地，是成品"：
    *   · `underConstruction()` 对它返回 false（把 `buildNeed` / `buildLeft` 清掉）；
-   *   · 桥单位因此会走 `settleCompletedBridges` → 桥面落成 **`source: 'built'`**，
-   *     **也就是可以被兵拆掉的那一种**（`bridgeCombatTarget` 只认这个）。
+   *   · 开局、登场、事件增援共用 `finishDeployedBridge`，保留桥单位并铺设能拆的桥面。
    *
    * ── 为什么要有这个开关（用户 2026-12-07 定的）──────────────────────
    *
@@ -4845,12 +4844,7 @@ function normalizeSeats(
     taken.some((q) => Math.abs(q.x - p.x) < 2 && Math.abs(q.y - p.y) < 2);
 
   for (const p of extraSeats) {
-    const list = rawCities[p];
-    const pts: MapPoint[] = Array.isArray(list)
-      ? list
-          .map((c) => ({ x: Math.round(Number((c as MapPoint)?.x)), y: Math.round(Number((c as MapPoint)?.y)) }))
-          .filter((c) => Number.isFinite(c.x) && Number.isFinite(c.y))
-      : [];
+    const pts = normalizeMapPoints(rawCities[p]);
     /*
      * 「没有城」的席位（合作关里靠事件刷兵的邪龙军团）**故意**没有城。
      * 以前这里一刀切要求第三/第四家必须有城，于是 cityless 只能用在两家局

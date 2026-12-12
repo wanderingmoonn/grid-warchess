@@ -643,9 +643,8 @@ export function createMatch(
     B: layout.citiesB,
     C: layout.citiesC ?? [],
     D: layout.citiesD ?? [],
-    // 随机生成器只摆 2~4 家；第 5/6 席的城位一律由关卡/手绘地图给（见 extraCities）
-    E: extraCities.E ?? [],
-    F: extraCities.F ?? [],
+    E: layout.citiesE ?? [],
+    F: layout.citiesF ?? [],
   };
   const layoutSpawns: Record<PlayerId, SpawnDef[]> = {
     A: layout.spawnsA,
@@ -1000,7 +999,7 @@ export function createMatch(
        * 判据跟着 `built` 走：**只有明说"这是成品桥"的那一刻才放行**，
        * 别的场合它们照样不能站水——不然普通摆兵也能把桥塞进河里。
        */
-      if (!canStandAt(state, d.x, d.y, d.type, d.built ? { bridging: true } : {})) {
+      if (!canStandAt(state, d.x, d.y, d.type, { bridging: d.built })) {
         state.log.push({
           turn: 1,
           player: p,

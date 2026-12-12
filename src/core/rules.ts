@@ -161,7 +161,6 @@ import type {
   NearSpec,
   OrderDirective,
   SkillDef,
-  ExtraSeat,
   PlayerId,
   ResourceId,
   Terrain,
@@ -175,9 +174,11 @@ import { seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
-import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
+import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, canLayBridgeDeck, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
-import { makeDeployedUnit } from './level-deployment.ts';
+import type { MapPoint } from './fixed-maps.ts';
+import type { DeployUnit } from './level.ts';
+import { clampCityInto, deployedCityEra, finishDeployedBridge, levelCityPoints, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { canSeeTileOn, inVisionRange, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
@@ -2264,17 +2265,11 @@ function tileStandsOk(
 ): boolean {
   const tile = tileAtOn(s, board, x, y);
   if (!tile || (opts.avoidCityId && tile.cityId === opts.avoidCityId)) return false;
-  if (!airLayer(def) && !terrainWalkableOn(def, tile, footprint)) {
-    /*
-     * 架桥的例外（2026-12-07）：桥只能架在**水面**上，不能架在山顶。
-     *
-     * `def.buildOn` 就是"这个建筑能盖在哪"（桥写的是 `['water','marsh']`），
-     * 用它当判据而不是写死 'water'：石桥以后能架沼泽的话，
-     * 改兵种表就够，不用回来改这条。
-     */
-    if (!(opts.bridging && def.bridges && def.buildOn?.includes(tile.terrain))) {
-      return false;
-    }
+  if (opts.bridging && def.bridges) {
+    // 事件会搜索附近落点，成品桥只能落在可架桥的河床上。
+    if (!canLayBridgeDeck(def, tile)) return false;
+  } else if (!airLayer(def) && !terrainWalkableOn(def, tile, footprint)) {
+    return false;
   }
   if (tile.cityId) {
     const city = cityById(s, tile.cityId);
@@ -5493,21 +5488,8 @@ function commandBlockedBy(s: GameState, action: Action): string | null {
  *
  * 返回失败原因（null = 成功）。
  */
-function spawnFromEvent(
-  s: GameState,
-  owner: PlayerId,
-  type: string,
-  x: number,
-  y: number,
-  /**
-   * 这一个兵的 AI 覆盖（2026-12-06）。
-   *
-   * 关卡事件刷的兵也常常要"各干各的"（一波骑兵里几个冲、几个绕后），
-   * 所以和开局部署（`setup.ts` 里那段）一样，把覆盖塞进 `custom`。
-   * 不传 = 听兵种的。
-   */
-  ai?: { profile?: string; autonomy?: number },
-): string | null {
+function spawnFromEvent(s: GameState, owner: PlayerId, deployment: DeployUnit): string | null {
+  const { type, x, y, built } = deployment;
   const def = s.unitTypes[type];
   if (!def) return `本局没有「${type}」这个兵种`;
   // 关卡事件只作用于地球那张图（`applyTerrainEvent` 同理），所以这里写死 EARTH
@@ -5517,7 +5499,7 @@ function spawnFromEvent(
     if (!inBoundsOn(s, EARTH, px, py)) return false;
     const c = cityAt(s, px, py);
     if (c && c.owner !== owner) return false;
-    return canStandAt(s, px, py, type);
+    return canStandAt(s, px, py, type, { bridging: built });
   };
 
   /*
@@ -5529,14 +5511,13 @@ function spawnFromEvent(
    *
    * 先试正上方一格圈，再试两格；都找不到才放弃（那说明这一片真的挤满了）。
    */
-  const spot = placeable(x, y) ? { x, y } : findNearbySpot({ x, y }, 2, placeable);
+  const spot = placeable(x, y) ? deployment : findNearbySpot(deployment, 2, placeable);
   if (!spot) return '这一格站不住，附近两格也没有空位';
 
-  const spawned = makeDeployedUnit(s, owner, def, {
-    ...spot, aiProfile: ai?.profile, aiAutonomy: ai?.autonomy,
-  });
+  const spawned = makeDeployedUnit(s, owner, def, { ...deployment, x: spot.x, y: spot.y });
   applyChallengeUnitBuff(s, spawned);
   s.units.push(spawned);
+  if (built && def.bridges) finishDeployedBridge(s, spawned);
   return null;
 }
 
@@ -5868,7 +5849,7 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
   }
   if (act.kind === 'spawn') {
     for (const u of act.units) {
-      const why = spawnFromEvent(s, act.owner, u.type, u.x, u.y, u.aiProfile ? { profile: u.aiProfile, autonomy: u.aiAutonomy } : undefined);
+      const why = spawnFromEvent(s, act.owner, u);
       // 摆不上去就说一声：静默跳过会让作者以为"我明明写了"
       if (why) s.log.push({ turn: s.turn, player: 'A', text: `关卡刷兵：${why}（${u.type}）`, open: true, system: true });
     }
@@ -5921,29 +5902,17 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
   }
 }
 
-/**
- * 给某一席补一座城（未登场席位登场时用）。
- *
- * 为什么不复用 `setup.ts` 里那份 `placeCity`：那是 `createMatch` 的局部闭包，
- * 靠外面的 `citySeq` 编号；rules 也没法 import setup（setup 依赖 rules）。
- * 所以这里按"现有城 id 的最大值 +1"自己编号，判据和那份保持一致
- * （城市边长取本局 config、耐久取开局时代的城防）。
- */
-function addCityFor(s: GameState, owner: PlayerId, left: number, top: number): void {
-  const size = Math.max(CITY.size, Math.round(s.config.citySize ?? CITY.size));
-  /*
-   * 城自己的时代：**关卡给这一席写了就优先**（`seats.cityEra`）。
-   *
-   * 晚到的一家是"带着铁器时代的城进城"的——如果这里退回全局开局时代，
-   * 它进来就是一座青铜城，跟两家打了半局的对手处在同一档，"后发而强"就没了。
-   */
-  const era = Math.max(1, Math.round(s.config.level?.seats?.cityEra?.[owner] ?? s.config.startEra));
+/** 登场前可能已经建过城，接着现有的最大编号往后排。 */
+function addCityFor(s: GameState, owner: PlayerId, point: MapPoint): void {
+  const size = citySizeOf(s);
+  const { x, y } = clampCityInto(point, s, size);
+  const era = deployedCityEra(point, s.config.level?.seats?.cityEra?.[owner], s.config.startEra, eraCeilingOf(s));
   const maxSeq = s.cities.reduce((m, c) => Math.max(m, Number(String(c.id).replace(/\D/g, '')) || 0), 0);
   const id = `c${maxSeq + 1}`;
   s.cities.push(placeCityUnit(s, {
     id,
-    x: left,
-    y: top,
+    x,
+    y,
     size,
     owner,
     era,
@@ -5967,18 +5936,13 @@ function deploySeat(s: GameState, seat: PlayerId): void {
   }
 
   const lv = s.config.level;
-  const pts =
-    seat === 'A'
-      ? lv?.map.citiesA
-      : seat === 'B'
-        ? lv?.map.citiesB
-        : lv?.seats?.cities?.[seat as ExtraSeat];
-  for (const p of pts ?? []) addCityFor(s, seat, p.x, p.y);
+  if (!lv) return;
+  for (const point of levelCityPoints(lv)[seat] ?? []) addCityFor(s, seat, point);
 
   s.levelState = { ...(s.levelState ?? { fired: [] }), hidden: hidden.filter((x) => x !== seat) };
 
-  for (const d of lv?.deploy?.[seat] ?? []) {
-    const why = spawnFromEvent(s, seat, d.type, d.x, d.y);
+  for (const d of lv.deploy?.[seat] ?? []) {
+    const why = spawnFromEvent(s, seat, d);
     if (why) say(`关卡登场：${why}（${d.type}）`);
   }
   refreshMemory(s);
