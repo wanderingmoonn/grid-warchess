@@ -2495,11 +2495,12 @@ export function openSetupPanel(
               <div class="field-label">无双 · 常规进攻共 ${defense.total} 波${defense.bonus ? ' · 满级加一波' : ''}</div>
               <div class="level-goal-lines">
                 <div class="is-mine"><b>胜利</b>守住${esc(defense.city)}，在末波${esc(defense.objective)}。</div>
-                <div><b>失败</b>城池失守或守军全灭。</div>
+                <div><b>失败</b>${defense.defeat}。</div>
                 ${config.level?.musou?.evolution !== 'legacy' ? '<div><b>进化</b>选中守军可查看进化树。进化不占行动，每次分叉只能选一条路线。</div>' : ''}
                 ${defense.bonus ? `<div><b>加波</b>首名守军进化到满级，立刻追加 ${defense.bonus} 名新募民兵，每局一次。主动点杀新募民兵可继续攻击。</div>` : ''}
+                ${config.level?.musou?.revive === false ? '' : '<div><b>复活</b>点击城市，花双倍金币从初始兵种重新培养阵亡的开局守军。</div>'}
               </div>
-              <div class="field-hint">城市不产金，也不能招兵。守军可回城休整。${esc(defense.reward)}。守军进化到更高时代时，城市免费跟进（禁升时代时除外）。</div>
+              <div class="field-hint">城市不产金，守军可回城休整。${esc(defense.reward)}。守军进化到更高时代时，城市免费跟进（禁升时代时除外）。</div>
             </section>`
                 : (config.level?.goals ?? []).length > 0
                 ? `<section class="field">

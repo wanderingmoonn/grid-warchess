@@ -92,7 +92,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
           <input type="checkbox" data-musou-mode ${level.musou ? 'checked' : ''}>
           无双模式（守军进化）
         </label>
-        <div class="field-hint">开启后，玩家靠击杀赚金，城市不产金，默认不能招兵。请在「摆兵」放入守军，在「扩展与 AI」选择扩展。</div>
+        <div class="field-hint">开启后，玩家靠击杀赚金，城市不产金，默认只能花双倍金币复活开局可进化的守军。请在「摆兵」放入守军，在「扩展与 AI」选择扩展。</div>
         <div class="level-seat-count" data-count></div>
         <div class="level-seat-allies">
           <label class="editor-check"><input type="checkbox" data-allies> 同盟（同一队的互为友军）</label>

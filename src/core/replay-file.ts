@@ -199,8 +199,10 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
 function configForReplaySetup(config: MatchConfig): MatchConfig {
   // v0.9.173 及以前未标路线的种子报告使用旧边表。带开局快照的报告不走这里。
   const level = config.level;
-  if (level?.musou && !level.musou.evolution) {
-    config = { ...config, level: { ...level, musou: { ...level.musou, evolution: 'legacy' } } };
+  // v0.9.178 及以前的种子报告中，最后一名守军阵亡立即判负。
+  if (level?.musou) {
+    const musou = { ...level.musou, evolution: level.musou.evolution ?? 'legacy', revive: level.musou.revive ?? false };
+    config = { ...config, level: { ...level, musou } };
   }
   const ids = restoreArmorPrerequisite(config.expansionIds);
   if (ids === config.expansionIds) return config;

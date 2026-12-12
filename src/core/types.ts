@@ -3096,6 +3096,8 @@ export interface GameState {
      */
     counts?: Record<string, number>;
     /** 无双首次满级的回合与已进化到顶的守军。按单位 id 记录，供限时满级和存活挑战判定。 */
+    /** 开局兵种与当前占用该名额的单位。进化、孵化不换 ID，复活才换。 */
+    musouRoster?: Array<{ unitId: string; type: string }>;
     musouPeak?: { turn: number; unitIds: string[] };
     /**
      * 事件里 `{ kind: 'win' }` 判出的胜者（2026-11-17）。

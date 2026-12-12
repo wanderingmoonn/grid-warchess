@@ -3024,6 +3024,7 @@ export function recruitCost(
   def: UnitTypeDef,
   source?: ProduceSource,
 ): number {
+  if (revivalType(s, player, def.id)) return def.cost * 2;
   let cost = def.cost;
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyCost) cost = e.hooks.modifyCost({ state: s, player, unitType: def, cost, source });
@@ -3049,6 +3050,7 @@ export function recruitResCost(
   source?: ProduceSource,
 ): ResourceCost {
   const gold = recruitCost(s, player, def, source);
+  if (revivalType(s, player, def.id)) return { [GOLD]: gold };
   let extra: ResourceCost = { ...(def.costRes ?? {}) };
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyResourceCost) {
@@ -3092,7 +3094,7 @@ export function recruitPriceOf(
   source?: ProduceSource,
 ): { price: ResourceCost; unlockFee: number; total: ResourceCost; gold: number } {
   const price = recruitResCost(s, player, def, source);
-  const needUnlock = def.hero === true && !(s.unlocked?.[player] ?? []).includes(def.id);
+  const needUnlock = def.hero === true && !revivalType(s, player, def.id) && !(s.unlocked?.[player] ?? []).includes(def.id);
   const unlockFee = needUnlock ? Math.max(0, def.unlockCost ?? 0) : 0;
   const total: ResourceCost = { ...price };
   if (unlockFee > 0) total[GOLD] = (total[GOLD] ?? 0) + unlockFee;
@@ -4643,7 +4645,10 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
   const stillThere = s.units.some(
     (u) => u.owner === goal.loser && (!goal.unitType || baseUnitType(u.type) === goal.unitType),
   );
-  return stillThere ? null : goal.winner;
+  if (stillThere) return null;
+  if (!goal.unitType && s.levelState?.musouRoster && s.cities.some((city) =>
+    city.owner === goal.loser && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
+  return goal.winner;
 }
 
 function checkWinner(s: GameState): PlayerId | null {
@@ -4719,7 +4724,13 @@ function checkWinner(s: GameState): PlayerId | null {
         }
         seat = winner;
       }
-      if (allHold && seat) return seat;
+      if (allHold && seat) {
+        // 同归于尽且仍能复活时，等守军真正回场后再结算末波。
+        if (s.levelState?.musouRoster && isMusouPlayer(s, seat) &&
+          goals.some((g) => g.kind === 'assassinate' && g.loser === seat && !g.unitType) &&
+          !s.units.some((u) => u.owner === seat && u.hp > 0)) continue;
+        return seat;
+      }
     }
     /*
      * **只认目标**的关卡（2026-12-06）：目标都没成立时，到这里就收手，
@@ -8001,18 +8012,26 @@ export function produceAt(
   if (target.category === 'building') {
     return { ok: false, reason: '建筑要在野外选址修建，不能从产兵点生产' };
   }
-  if (target.summonedOnly) {
+  const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
+  if (!owner) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
+  const revival = !musouAllowsProduce(s) && isMusouPlayer(s, owner);
+  if (revival) {
+    if (!s.levelState?.musouRoster) return { ok: false, reason: '无双模式不能生产单位' };
+    if (source.kind !== 'city' || !revivalType(s, owner, target.id)) {
+      return { ok: false, reason: '无双模式只能在城市复活阵亡的开局守军' };
+    }
+    if (!fallenSlot(s, target.id)) return { ok: false, reason: '无双守军仍在场' };
+  }
+  if (!revival && target.summonedOnly) {
     return { ok: false, reason: `${target.name} 只能被召唤出来` };
   }
 
-  const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
-  if (!owner) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
   const era = source.kind === 'city' ? source.city.era : utype(s, source.camp.type).era;
 
   if (source.kind === 'city') {
     if (!isActiveCity(source.city)) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
     // 城市是不设限的产兵点，所以"只能由产兵建筑造"的东西要在这里显式挡掉
-    if (target.campOnly) {
+    if (!revival && target.campOnly) {
       return { ok: false, reason: `${target.name} 只能由产兵建筑造，城市产线不供` };
     }
   } else {
@@ -8040,7 +8059,7 @@ export function produceAt(
     }
   }
 
-  if (!eraWindowOk(s, target, era)) {
+  if (!revival && !eraWindowOk(s, target, era)) {
     return { ok: false, reason: `${target.name} 需要「${eraDef(target.era).name}」时代` };
   }
   /*
@@ -8054,15 +8073,6 @@ export function produceAt(
   }
   if (isChallengeUnitBanned(s, owner, target.id)) {
     return { ok: false, reason: `困难模式挑战禁用「${target.name}」` };
-  }
-  /*
-   * 无双模式：玩家那座城**不产兵**（2026-12-11）。
-   *
-   * 卡在 `produceAt` 是唯一正确的位置——AI、军营、快捷键、界面候选人
-   * 全都从这里过；只挡界面等于没挡。
-   */
-  if (!musouAllowsProduce(s) && isMusouPlayer(s, owner)) {
-    return { ok: false, reason: '无双模式不能生产单位：靠击杀换钱、沿进化链升级' };
   }
   /*
    * 困难要求「三千越甲」这类：玩家同时拥有的作战单位有上限（2026-12-09）。
@@ -8082,6 +8092,7 @@ export function produceAt(
       }
     }
   }
+  if (revival) return { ok: true };
   if (!canUseType(s, owner, target.id)) {
     return { ok: false, reason: `${target.name} 不在本局选用的名单里` };
   }
@@ -8094,6 +8105,37 @@ export function produceAt(
   }
 
   return { ok: true };
+}
+
+function revivalType(s: GameState, owner: PlayerId, type: string): boolean {
+  return !!s.levelState?.musouRoster?.some((slot) => slot.type === type) &&
+    isMusouPlayer(s, owner) && !musouAllowsProduce(s);
+}
+
+function fallenSlot(s: GameState, type: string) {
+  return s.levelState?.musouRoster?.find((slot) =>
+    slot.type === type && !s.units.some((u) => u.id === slot.unitId && u.hp > 0));
+}
+
+/** 城市按钮和全灭判定共用，不依赖当前行动方（敌方回合也可能阵亡）。 */
+export function musouRevivalOptions(s: GameState, city: City) {
+  const owner = city.owner;
+  const roster = s.levelState?.musouRoster;
+  if (!owner || !roster || !isMusouPlayer(s, owner) || musouAllowsProduce(s)) return [];
+  const source = { kind: 'city' as const, city };
+  return [...new Set(roster.map((slot) => slot.type))].map((type) => {
+    const def = s.unitTypes[type]!;
+    const cost = recruitPriceOf(s, owner, def, source).gold;
+    const allowed = produceAt(s, source, def);
+    const cells = recruitSpawnCells(s, city.id, undefined, type).length;
+    const gap = cost - s.players[owner].gold;
+    const reason = !allowed.ok ? allowed.reason
+      : city.capturedTurn === s.turn ? '下回合可复活'
+      : heroBlocked(s, owner, def) ?? (
+        !cells ? (def.domain === 'water' ? '城边没有空闲水面' : '城内没有空位')
+        : gap > 0 ? '还差 ' + gap + ' 金' : '');
+    return { def, cost, reason, cells };
+  });
 }
 
 function doRecruit(
@@ -8256,6 +8298,15 @@ function doRecruit(
   // 新兵也可能直接落在雷上：这一格如果被人布过东西，照样触发。
   // 不这么做的后果很具体：把城门口铺满雷，就能让对面永远造不出水军。
   const fresh = s.units[s.units.length - 1];
+  const slotToFill = revivalType(s, s.current, def.id) && fallenSlot(s, def.id);
+  if (fresh && slotToFill && s.levelState?.musouRoster) {
+    if (def.hatch) fresh.hatchLeft = def.hatch.turns;
+    s.levelState = {
+      ...s.levelState,
+      musouRoster: s.levelState.musouRoster.map((item) =>
+        item === slotToFill ? { ...item, unitId: fresh.id } : item),
+    };
+  }
   if (fresh) applyChallengeUnitBuff(s, fresh);
   if (fresh && fresh.type === def.id && marksOf(s).length > 0) {
     enterTile(s, fresh, markApi(s));
@@ -8268,7 +8319,7 @@ function doRecruit(
     if (camp) camp.custom = { ...(camp.custom ?? {}), lastProduceTurn: s.turn };
   }
 
-  pushLog(s, s.current, `${label}产出了${def.name}`);
+  pushLog(s, s.current, slotToFill ? `${label}复活了${def.name}，花费 ${quote.gold} 金` : `${label}产出了${def.name}`);
   return { ok: true, state: s };
 }
 

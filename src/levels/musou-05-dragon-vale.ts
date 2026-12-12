@@ -47,7 +47,7 @@ function boneWing(x: number, side: string): LevelDo {
 
 export const musouDragonVale = musouDefense({
   key: 'dragon-vale',
-  version: 2,
+  version: 3,
   name: '龙醒双塔',
   brief: `剑士护卵守谷。花 95 金让魔龙立即破壳，或等第 5 回合免费孵化。魔龙可转疾风、岩甲或邪龙王。第三至第五波，东西咒塔会召援。派龙越岭拆塔，剑士留守。`,
   rows: [

@@ -4,7 +4,7 @@ import { musouBonusSize, musouRecruitsLeft, musouRewardRule } from '../core/muso
 import type { GameState, PlayerId } from '../core/types.ts';
 
 /** 无双守城的简报和顶栏共用同一个目标。末波后的 survive 是结算保护，玩家关心的是波次。 */
-export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerId) {
+export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerId, revive = level?.musou?.revive !== false) {
   // 建局快照不带选关目录的 chapter。用关卡自身的规则和目标认出这类守城战。
   if (!level?.musou || level.musou.allowProduce || !level.onlyGoals || level.goals?.length !== 4) return null;
   const city = level.goals?.find((g) => g.kind === 'takeCity' && g.target === me);
@@ -21,7 +21,8 @@ export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerI
   const reward = rule.fixed === undefined
     ? `击杀赏金为敌军造价的 ${rule.percent}%（至少 ${rule.minimum} 金）`
     : rule.fixed > 0 ? `每击杀一名敌军获得 ${rule.fixed} 金` : '本关没有击杀赏金';
-  return { city: city.label, objective, waves, total: 1 + waves.length, reward, bonus: musouBonusSize(level) };
+  const defeat = !revive ? '城池失守或守军全灭' : '城池失守，或守军全灭且无法复活';
+  return { city: city.label, defeat, objective, waves, total: 1 + waves.length, reward, bonus: musouBonusSize(level) };
 }
 
 /**
@@ -45,7 +46,7 @@ export function levelGoalLine(s: GameState, me: PlayerId = 'A'): string {
 export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
   const goals = s.config.level?.goals;
   const segments: string[] = [];
-  const defense = musouDefenseInfo(s.config.level, me);
+  const defense = musouDefenseInfo(s.config.level, me, !!s.levelState?.musouRoster);
   let goalSummary: string | undefined;
   const details: string[] = [];
   if (defense) {
@@ -56,8 +57,11 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
     if (!s.winner && next && 'kind' in next && next.kind === 'turn' && next.at > s.turn) {
       parts.push(`下波第${next.at}回合`);
     }
+    if (!s.winner && s.levelState?.musouRoster && !s.units.some((u) => u.owner === me && u.hp > 0)) {
+      parts.splice(1, parts.length - 1, '守军全灭，点城市复活');
+    }
     goalSummary = parts.join(' · ');
-    details.push(goalSummary + '\n守住' + defense.city + '，末波' + defense.objective + '。城池失守或守军全灭即失败。');
+    details.push(goalSummary + '\n守住' + defense.city + '，末波' + defense.objective + '。' + defense.defeat + '即失败。');
     if (defense.bonus) {
       const peak = s.levelState?.musouPeak;
       const recruits = musouRecruitsLeft(s, me);

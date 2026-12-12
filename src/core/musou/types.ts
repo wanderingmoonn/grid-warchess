@@ -47,4 +47,6 @@ export interface MusouConfig {
    * 写 true 就等于退回普通产兵，只是多了进化。
    */
   allowProduce?: boolean;
+  /** 默认仅允许复活阵亡的开局守军。旧回放关闭，普通产兵模式不启用。 */
+  revive?: boolean;
 }

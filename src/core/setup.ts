@@ -24,6 +24,7 @@ import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
+import { evolutionsFrom } from './musou/rules.ts';
 import { addGeneralSpecialists } from './musou/general.ts';
 import {
   activeChallengesOf,
@@ -185,7 +186,10 @@ export function createMatch(
   const checkedLevel = config.level ? validateLevel(config.level) : null;
   const level = checkedLevel && checkedLevel.ok ? checkedLevel.level : null;
   // 只给新开局的关卡副本确定路线，读档不会经过建局，也不改编辑器里的原稿。
-  if (level?.musou) level.musou.evolution ??= 'general-v1';
+  if (level?.musou) {
+    level.musou.evolution ??= 'general-v1';
+    level.musou.revive ??= !level.musou.allowProduce;
+  }
   /*
    * 关卡校验没过 → 这一局会**静默**按随机地图开。
    *
@@ -996,6 +1000,13 @@ export function createMatch(
       state.units.push(unit);
       if (d.built && def.bridges) deployedBridges.push(unit);
     }
+  }
+
+  if (level?.musou?.revive && !level.musou.allowProduce) {
+    const roster = state.units
+      .filter((u) => evolutionsFrom(state, u).length > 0)
+      .map((u) => ({ unitId: u.id, type: u.type }));
+    if (roster.length) (state.levelState ??= { fired: [] }).musouRoster = roster;
   }
 
   // 等所有开局兵落位后再铺桥面，避免部署顺序改变其他单位的落点判定。

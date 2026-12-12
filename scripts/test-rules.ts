@@ -21169,6 +21169,93 @@ test('无双进化遵守禁升时代和路线限制，敌军不能进化', () =>
   assert.ok(!applyAction(red, { type: 'EVOLVE', unitId: militia.id, toType: 'spearman' }).ok);
 });
 
+test('无双末将被击杀，保有城市且能支付双倍原价时可以等到下回合复活', () => {
+  for (const gold of [99, 100]) {
+    const s = openMusouLevel('level:musou-lone-scout', true);
+    const guard = s.units.find((u) => u.owner === 'A')!;
+    const foe = musouEnemies(s)[0]!;
+    guard.hp = 1;
+    s.players.A.gold = gold;
+    Object.assign(foe, { x: guard.x + 1, y: guard.y });
+    const hit = applyAction(musouEndTurn(s), { type: 'ATTACK', unitId: foe.id, targetId: guard.id });
+    assert.ok(hit.ok);
+    assert.ok(!hit.state.units.some((u) => u.owner === 'A'));
+    assert.equal(hit.state.winner, gold < 100 ? 'B' : null);
+    if (gold < 100) continue;
+    const back = decodeGameState(encodeGameState(musouEndTurn(hit.state)))!;
+    assert.equal(back.current, 'A');
+    const city = back.cities[0]!;
+    const action = { type: 'RECRUIT' as const, cityId: city.id, unitType: 'scout' };
+    assert.equal(applyAction(back, { ...action, unitType: 'militia' }).ok, false);
+    assert.equal(musouEndTurn({ ...back, cities: [{ ...city, owner: 'B' }] }).winner, 'B');
+    const result = applyAction(back, action);
+    assert.ok(result.ok);
+    assert.equal(result.state.players.A.gold, 0);
+    assert.equal(result.state.winner, null);
+    assert.equal(back.levelState?.musouRoster?.[0]?.unitId, guard.id, '保留撤销前的名额');
+    const fresh = result.state.units.find((u) => u.owner === 'A')!;
+    assert.notEqual(fresh.id, guard.id);
+    assert.equal(result.state.levelState?.musouRoster?.[0]?.unitId, fresh.id);
+    assert.ok(fresh.acted && fresh.moved);
+    assert.equal(fresh.hp, s.unitTypes.scout!.maxHp);
+    assert.equal(fresh.kills, 0);
+    assert.equal(musouEndTurn({ ...back, levelState: { fired: [] } }).winner, 'B', '旧存档沿用原判负规则');
+  }
+});
+
+test('无双五关只补阵亡的开局名额，不能复制进化兵，城市不降级，复活后可以重选分支', () => {
+  for (const level of sideLevels().filter((l) => l.musou)) {
+    const s = openMusouLevel(level.id, true);
+    s.players.A.gold = 9999;
+    const city = s.cities[0]!;
+    const starters = s.units.filter((u) => u.owner === 'A');
+    assert.deepEqual(s.levelState?.musouRoster, starters.map((u) => ({ unitId: u.id, type: u.type })));
+    for (const unit of starters) {
+      const action = { type: 'RECRUIT' as const, cityId: city.id, unitType: unit.type };
+      const def = s.unitTypes[unit.type]!;
+      const price = def.cost * 2;
+      assert.equal(applyAction(s, action).ok, false);
+      const choices = evolutionsFrom(s, unit).map((x) => x.to);
+      const next = musouEvolveLine(s, unit.id, [choices[0]!]);
+      assert.equal(applyAction(next, action).ok, false);
+      const dead = { ...next, units: next.units.filter((u) => u.id !== unit.id) };
+      assert.equal(applyAction(dead, { ...action, unitType: choices[0]! }).ok, false);
+      assert.equal(recruitPriceOf(dead, 'A', def).gold, price);
+      if (level.id.endsWith('desert-command')) {
+        assert.equal(evaluateChallenges(dead, 'A').find((c) => c.id === 'desert-duo')?.status, 'pending');
+      }
+      dead.players.A.gold = price - 1;
+      assert.equal(applyAction(dead, action).ok, false);
+      dead.players.A.gold = 9999;
+      const cells = recruitSpawnCells(dead, city.id, undefined, unit.type);
+      assert.ok(cells.length);
+      const at = cells.at(-1)!;
+      if (def.domain === 'water') {
+        assert.ok(cells.length > 1);
+        assert.equal(applyAction(dead, { ...action, x: city.x, y: city.y }).ok, false);
+      }
+      const result = applyAction(dead, { ...action, x: at.x, y: at.y });
+      assert.ok(result.ok);
+      const back = decodeGameState(encodeGameState(result.state))!;
+      assert.equal(back.players.A.gold, 9999 - price);
+      assert.equal(back.cities[0]!.era, next.cities[0]!.era);
+      const fresh = back.units.find((u) => u.type === unit.type && u.owner === 'A')!;
+      assert.deepEqual([fresh.x, fresh.y], [at.x, at.y]);
+      assert.equal(applyAction(back, action).ok, false);
+      assert.deepEqual(evolutionsFrom(back, fresh).map((x) => x.to), choices);
+      if (def.hatch) {
+        assert.equal(fresh.hatchLeft, def.hatch.turns);
+        let hatched = back;
+        for (let i = 0; i < def.hatch.turns; i++) hatched = fullCycle(hatched);
+        assert.equal(hatched.units.find((u) => u.id === fresh.id)?.type, def.hatch.into);
+        assert.equal(applyAction(hatched, action).ok, false);
+      }
+      const again = { ...back, units: back.units.filter((u) => u.id !== fresh.id) };
+      assert.ok(applyAction(again, action).ok);
+    }
+  }
+});
+
 test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取胜', () => {
   const open = () => openMusouLevel('level:musou-lone-scout');
   const opening = open();

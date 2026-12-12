@@ -2,7 +2,7 @@ import { besieger, marcher, musouDefense, recruitWave } from './musou-defense.ts
 
 export const musouLoneScout = musouDefense({
   key: 'lone-scout',
-  version: 6,
+  version: 7,
   name: '单枪匹马',
   brief: '一名斥候守中央城。迎击北面的民兵，攒够 45 金就能选骑士或骑射手。骑士擅长突击，骑射手可转远程火力。守住五波攻势。',
   rows: [

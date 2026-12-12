@@ -471,7 +471,8 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const ids = state.levelState?.musouPeak?.unitIds ?? [];
       const living = state.units.filter((u) => u.owner === me && u.hp > 0);
       const count = living.filter((u) => ids.includes(u.id)).length;
-      const failed = lost || living.length < check.min || (won && count < check.min);
+      const missing = state.levelState?.musouRoster?.filter((slot) => !living.some((u) => u.id === slot.unitId)).length ?? 0;
+      const failed = lost || living.length + missing < check.min || (won && count < check.min);
       return {
         id: c.id, title: c.title, desc: c.desc, status: failed ? 'fail' : won ? 'pass' : 'pending',
         meter: { label: '满级', value: count, goal: check.min, met: count >= check.min },

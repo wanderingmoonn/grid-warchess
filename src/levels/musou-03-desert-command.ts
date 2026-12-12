@@ -5,7 +5,7 @@ const KINGS = 'desert-kings';
 
 export const musouDesertCommand = musouDefense({
   key: 'desert-command',
-  version: 5,
+  version: 6,
   name: '大漠擒王',
   brief: '骑士和长枪兵共守绿洲，开局金够一人进化。两人各选路线，共用赏金。第四波两翼会加速合围，第六波击毁北谷所有指挥坦克即可取胜。',
   rows: [

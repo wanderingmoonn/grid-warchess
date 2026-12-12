@@ -113,6 +113,7 @@ import {
   incomeResOf,
   musouBountyFor,
   musouCityUpgrades,
+  musouRevivalOptions,
   musouEvolutionRestriction,
   unitYield,
   unitsOf,
@@ -2257,9 +2258,23 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const mine = !spectating && city.owner === me;
   const cityIncome = cityIncomeOf(s, city);
   const defenseOnly = mine && isMusouPlayer(s, me) && !musouAllowsProduce(s);
+  const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
+  const revivals = defenseOnly ? musouRevivalOptions(s, city) : [];
+  const reviveBlock = revivals.length ? `<div class="evolve-block">
+    <div class="card-title">复活守军</div>
+    <div class="hint">花双倍金币从初始兵种重新进化，下回合可行动。</div>
+    ${revivals.map(({ def, cost, reason, cells }) => {
+      const wait = reason || (!myTurn || input.replay ? '等待本方回合' : ordering && queueFull ? '队列已满' : '');
+      const prompt = def.domain === 'water' && cells > 1 ? '选择下水位置' : '复活';
+      return `<button class="btn btn-sm btn-block evolve-option" data-revive data-site="${escapeHtml(city.id)}" data-type="${escapeHtml(def.id)}"
+        ${wait ? 'disabled' : 'data-act="' + (ordering ? 'order-add' : 'recruit') + '"'}>
+        <span class="evolve-label"><strong>${escapeHtml(def.name)}</strong><b>${cost} 金</b></span>
+        <span>${escapeHtml(wait || prompt)}</span>
+      </button>`;
+    }).join('')}
+  </div>` : '';
   const upgradeLock = defenseOnly ? cityUpgradeRestriction(s, me) : null;
   const healPct = defenseOnly ? musouCityHealPct(s) : 0;
-  const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
   const ratio = city.hp / city.maxHp;
   const era = eraDef(city.era);
   // 驻军只数**地面**单位。
@@ -2482,10 +2497,11 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       }
       <div class="info-row${defenseOnly ? '' : ' stat-wide'}"><span class="stat-lbl">${defenseOnly ? '城防修复' : '驻军休整'}</span><b>${regenText}</b></div>
     </div>
+    ${reviveBlock}
     ${upgradeBlock}
     ${
       defenseOnly
-        ? `<div class="hint">城市不产金，也不能招兵。${upgradeLock ? '' : '守军进化到更高时代时，城市免费跟进。'}</div>`
+        ? `<div class="hint">城市不产金${revivals.length ? '。' : '，也不能招兵。'}${upgradeLock ? '' : '守军进化到更高时代时，城市免费跟进。'}</div>`
         : mine
         ? `<div class="card-title" style="margin-top:14px">${
                     ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : '生产'

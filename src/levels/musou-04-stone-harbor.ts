@@ -21,7 +21,7 @@ const shipArt: Record<string, string> = {
 
 export const musouStoneHarbor = musouDefense({
   key: 'stone-harbor',
-  version: 2,
+  version: 3,
   name: '潮破石门',
   brief: '民兵守西路，德罗蒙战舰守海口。龟船贴身拦截，盖伦帆船远射，也可以先让民兵转长枪兵或长弓手。第三波大潮冲开石门，敌舰能从东海直入内港。',
   rows: [
