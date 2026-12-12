@@ -1,0 +1,518 @@
+/**
+ * 修真扩展的**地块建筑**造型层（第一批：灵田 / 灵矿 / 散灵台）。
+ *
+ * ── 为什么和人物分开写 ────────────────────────────────────────────────
+ * 人是"站着的"，建筑是"趴在地块上的"。两者只有一件事共享：
+ * **投影方向和光向**（东北光、影子朝东南）。剩下的全不一样：
+ *
+ *   人：从脚 0 往上长到 -18 ~ -20，命中框窄而高。
+ *   建筑：从**脚下菱形地台**往上长，占地一格（约 17 宽、8.5 高的菱形），
+ *         命中框宽而矮。
+ *
+ * ── 照着现有建筑的三条硬规定（都在 `angled-units-era1.ts` 里）─────────
+ *
+ * 1. **先画投影，再画地台，最后画主体**。
+ *    投影是一个朝东南躺的菱形（`[[-6, 0.6], [6.4, -2], [14.4, 2.2], [2.4, 5.4]]`），
+ *    不是圆形——这个棋盘的光从西北打过来。
+ *
+ * 2. **地台永远是菱形**，中心在局部原点 (0,0)，四个尖大概在
+ *    (±8, 0) / (0, ±3.4)。所有建筑都这么起手，一块地里才不会有的正有的斜。
+ *
+ * 3. **左半受光、右半背光**。每块可见面都拆成 lit / shade 两块，
+ *    分界线是一条**斜线**（不是竖线）——竖着分看着像贴图对半切。
+ *
+ * ── 修真建筑的"味道"从哪来 ────────────────────────────────────────────
+ * 不用土黄茅草（那是铁器时代的村子），换成：
+ *   · 青灰瓦顶（`tile*`）—— 宗门建筑的主色
+ *   · 白石台基（`jade*` 的反面，冷白）—— "仙人住的地方干净"
+ *   · 一点青玉 / 灵光（`spirit`）—— 只用在"和灵气有关"的地方，
+ *     灵田的苗、灵矿的晶、散灵台的灯。**这三处是这个扩展的辨识点**。
+ *
+ * 尺寸口径：地台 ±8 × ±3.4，主体高度 12~30（散灵台最高，因为有塔身）。
+ */
+import type { AngledUnitPaintOpts } from '../angled-units.ts';
+
+import { poly, seg, shade } from './parts.ts';
+
+/** 描边色：和所有兵种一致 */
+const EDGE = 'rgba(38, 32, 24, 0.72)';
+
+/**
+ * 修真建筑的材质。
+ *
+ * 为什么不复用 `getMat()`：那套是**铁器时代的村子**——
+ * 茅草顶、麻布、土墙。修真建筑要的是青瓦 + 白石 + 青玉，
+ * 直接借用会画出一座"修仙者的茅草屋"。
+ * 但**光和影的规则完全借用**（见文件头三条），那是全局的。
+ */
+interface SpiritMat {
+  /** 青瓦：屋顶主色 */
+  tileLit: string;
+  tileMid: string;
+  tileShade: string;
+  /** 白石：台基、墙 */
+  stoneLit: string;
+  stoneMid: string;
+  stoneShade: string;
+  /** 深色木：梁柱 */
+  woodLit: string;
+  woodMid: string;
+  woodDark: string;
+  /** 青玉 / 灵气：只用在和灵气有关的地方 */
+  jadeLit: string;
+  jadeMid: string;
+  jadeShade: string;
+  edge: string;
+}
+
+const MAT_LIT: SpiritMat = {
+  tileLit: '#8fa6a8', tileMid: '#6f8789', tileShade: '#4e6265',
+  stoneLit: '#d8d3c4', stoneMid: '#b9b3a2', stoneShade: '#8b8576',
+  woodLit: '#a08054', woodMid: '#7d6238', woodDark: '#54412a',
+  jadeLit: '#b6e3d2', jadeMid: '#7fc0aa', jadeShade: '#4a8574',
+  edge: EDGE,
+};
+
+/** 变暗版（被"不可行动"压暗时用，和各兵种的 dim 一致） */
+const MAT_DIM: SpiritMat = {
+  tileLit: '#a8a49e', tileMid: '#8b877f', tileShade: '#6b675f',
+  stoneLit: '#c6c2b8', stoneMid: '#a8a49a', stoneShade: '#7f7b70',
+  woodLit: '#8e8a80', woodMid: '#6f6b62', woodDark: '#4d4a43',
+  jadeLit: '#adbdb6', jadeMid: '#8ea39b', jadeShade: '#6a7f77',
+  edge: 'rgba(42, 39, 35, 0.64)',
+};
+
+function getMat(dim: boolean): SpiritMat {
+  return dim ? MAT_DIM : MAT_LIT;
+}
+
+/** 朝东南躺的投影（所有建筑共用同一个方向，见文件头第 1 条） */
+function drawGroundShadow(ctx: CanvasRenderingContext2D, w = 8.6, d = 3.6): void {
+  poly(ctx, [
+    [-w * 0.55, d * 0.2], [w * 0.35, -d * 0.9],
+    [w * 1.5, d * 0.35], [w * 0.6, d * 1.5],
+  ], 'rgba(26, 21, 15, 0.32)');
+}
+
+/**
+ * 地台：一个菱形石台（所有建筑的第一步）。
+ *
+ * @param rise 台基高度（抬起来多少）。0 = 直接贴地。
+ */
+function drawPlatform(ctx: CanvasRenderingContext2D, m: SpiritMat, rise: number, halfW = 8): void {
+  const halfD = 3.4;
+  // 台基的立面（两条边：前左和前右）
+  if (rise > 0) {
+    // 前左立面（受光）
+    poly(ctx, [
+      [-halfW, 0], [0, halfD], [0, halfD - rise], [-halfW, -rise],
+    ], m.stoneLit, m.edge, 0.55);
+    // 前右立面（背光）
+    poly(ctx, [
+      [0, halfD], [halfW, 0], [halfW, -rise], [0, halfD - rise],
+    ], m.stoneShade, m.edge, 0.55);
+  }
+  // 台面（菱形）
+  poly(ctx, [
+    [-halfW, -rise], [0, halfD - rise], [halfW, -rise], [0, -halfD - rise],
+  ], m.stoneMid, m.edge, 0.6);
+  // 台面受光一半（左）
+  poly(ctx, [
+    [-halfW, -rise], [0, halfD - rise], [0, -halfD - rise],
+  ], m.stoneLit);
+}
+
+/** 青瓦屋顶：两面坡。`peakH` 是屋脊比檐口高多少。 */
+function drawTileRoof(
+  ctx: CanvasRenderingContext2D,
+  m: SpiritMat,
+  o: { halfW: number; eaveY: number; peakY: number; halfD?: number },
+): void {
+  const { halfW, eaveY, peakY } = o;
+  const halfD = o.halfD ?? 3.4;
+  // 后坡（被前坡挡一半，只露上沿）
+  poly(ctx, [
+    [0, peakY], [-halfW, eaveY - halfD * 0.55],
+    [0, eaveY - halfD * 1.05], [halfW, eaveY - halfD * 0.55],
+  ], m.tileShade, m.edge, 0.6);
+  // 前左坡（受光）
+  poly(ctx, [
+    [0, peakY], [-halfW, eaveY - halfD * 0.55],
+    [-halfW, eaveY + halfD * 0.15], [0, eaveY + halfD * 0.5],
+  ], m.tileLit, m.edge, 0.62);
+  // 前右坡（背光）
+  poly(ctx, [
+    [0, peakY], [halfW, eaveY - halfD * 0.55],
+    [halfW, eaveY + halfD * 0.15], [0, eaveY + halfD * 0.5],
+  ], m.tileShade, m.edge, 0.62);
+  // 屋脊一条压顶（深色，把两面分开）
+  seg(ctx, -0.3, peakY + 0.15, 0.3, peakY + 0.15, m.tileShade, 0.7);
+  // 瓦垄几道竖线（左坡受光侧最明显）
+  for (let i = 1; i <= 3; i++) {
+    const t = i / 4;
+    const x = -halfW * t;
+    const topY = peakY + (eaveY - halfD * 0.55 - peakY) * t;
+    const botY = eaveY + halfD * 0.5 + (eaveY - halfD * 0.55 - (eaveY + halfD * 0.5)) * t;
+    seg(ctx, x, topY + 0.3, x, botY - 0.2, shade(m.tileMid, -0.1), 0.32);
+  }
+}
+
+/* ═══════════════════════ 1. 灵田 ═══════════════════════ */
+
+/**
+ * 灵田：一块**水田**，田埂围成一格格，中间长着发光的灵稻。
+ *
+ * 为什么是水田而不是旱地：灵石是"从地里长出来的灵气"，
+ * 水田有反光，能把"灵气"画出来（旱地只能靠苗，一格大看不清）。
+ *
+ * 识别点：**田里那层青蓝色的水光** + 水面上浮着几粒光点。
+ * 这两样在缩小到一格时还看得出来，是它和普通农田的唯一区别。
+ */
+export function paintSpiritField(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  const m = getMat(opts.dim);
+
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  ctx.scale(opts.facing, 1);
+
+  drawGroundShadow(ctx, 9.6, 4.0);
+
+  /*
+   * ── 设计说明（2026-12-12 第三版）────────────────────────────────────
+   *
+   * 前面两版都栽在同一件事上：**田是平的，斜俯视会把平的东西压成一条线**。
+   *   第一版：一层薄菱形 → 像地上一块瓷砖；
+   *   第二版：田埂抬 2.2、水面下沉 → 还是薄，因为整块只有 1 格深，
+   *           纵向被透视压掉之后只剩一条横带。
+   *
+   * 现在换思路：**不跟"高"较劲，跟"厚"较劲**。
+   *   ① 田埂做成**很厚的土框**（高 3.4、宽 1.6）——这是一圈实心的土坝，
+   *      不是描边。它的四条边都有可见的侧面，整块地的轮廓就撑起来了；
+   *   ② 水面比埂顶低 2.4，露出的内侧土壁让"挖下去"这件事读得出来；
+   *   ③ 四角立石桩，高度超出埂顶——**四个直立的物件**才救得回纵向。
+   *
+   * 一句话：让人看出"这是一圈土坝围起来的水田"，而不是"地上画了块绿格子"。
+   */
+  const halfW = 11, halfD = 4.6;
+  const wallH = 4.6;       // 田埂高
+  const wallT = 1.6;       // 田埂宽（这个宽度决定"厚不厚"）
+  const waterDip = 3.2;    // 水面比埂顶低多少
+
+  /* ① 土坝的**外侧面**：前左、前右两条边，各带厚度 */
+  // 前左立面（受光）
+  poly(ctx, [
+    [-halfW, -wallH], [0, halfD - wallH], [0, halfD], [-halfW, 0],
+  ], '#a89670', m.edge, 0.55);
+  // 前右立面（背光）
+  poly(ctx, [
+    [0, halfD - wallH], [halfW, -wallH], [halfW, 0], [0, halfD],
+  ], '#7a6c50', m.edge, 0.55);
+  // 左后、右后的外面露一点点（远侧，压暗——不画的话整块像被切了一刀）
+  poly(ctx, [
+    [-halfW, -wallH], [0, -halfD - wallH], [0, -halfD], [-halfW, 0],
+  ], '#8e7f5e', m.edge, 0.5);
+  poly(ctx, [
+    [0, -halfD - wallH], [halfW, -wallH], [halfW, 0], [0, -halfD],
+  ], '#6a5d45', m.edge, 0.5);
+
+  /* ② 坝顶：一圈厚土环（外菱形 - 内菱形） */
+  const inW = halfW - wallT, inD = halfD - wallT * 0.62;
+  const topY = -wallH;
+  // 整块坝顶先铺一遍
+  poly(ctx, [
+    [-halfW, topY], [0, halfD + topY], [halfW, topY], [0, -halfD + topY],
+  ], '#b8a67e', m.edge, 0.55);
+  // 左半受光
+  poly(ctx, [[-halfW, topY], [0, halfD + topY], [0, -halfD + topY]], '#c8b68c');
+
+  /* ③ 把中间挖开：内侧土壁 + 水面 */
+  const waterY = topY + waterDip;
+  const w = inW, d = inD;
+  // 内侧土壁（从前左、前右看能见到的那两片）
+  poly(ctx, [
+    [-w, waterY], [0, d + waterY], [0, d + topY], [-w, topY],
+  ], '#9c8a68');
+  poly(ctx, [
+    [0, d + waterY], [w, waterY], [w, topY], [0, d + topY],
+  ], '#7a6c50');
+  // 水面
+  poly(ctx, [
+    [-w, waterY], [0, d + waterY], [w, waterY], [0, -d + waterY],
+  ], '#4f7a83', m.edge, 0.4);
+  poly(ctx, [[-w, waterY], [0, d + waterY], [0, -d + waterY]], '#5d8d96');
+  poly(ctx, [[-w * 0.55, waterY], [0, d * 0.55 + waterY], [0, -d * 0.55 + waterY]], '#6fa3a4');
+
+  /* ④ 十字田埂：把水面分成四小块（画在水面上，比水面亮一档） */
+  seg(ctx, 0, -d + waterY, 0, d + waterY, '#a89670', 1.0);
+  seg(ctx, -w, waterY, w, waterY, '#a89670', 1.0);
+
+  /* ⑤ 灵稻：每块田里一簇，四簇，从水面长到埂顶之上 */
+  const clumps: Array<[number, number]> = [[-6.2, -0.9], [-3.6, 1.6], [4.2, 1.4], [6.4, -1.1]];
+  for (const [cx, cy] of clumps) {
+    const baseY = cy + waterY;
+    for (const dx of [-0.6, 0.05, 0.7]) {
+      const tipX = cx + dx * 1.9;
+      const tipY = baseY - 5.0 - Math.abs(dx) * 1.0;
+      seg(ctx, cx + dx * 0.5, baseY, tipX, tipY, '#5f9a70', 0.52);
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 0.44, 0, Math.PI * 2);
+      ctx.fillStyle = m.jadeLit;
+      ctx.fill();
+    }
+  }
+
+  /* ⑥ 水面上的灵光 */
+  const motes: Array<[number, number, number]> = [
+    [-7.2, 0.8, 0.5], [1.8, -0.9, 0.4], [3.8, 0.7, 0.36], [-2.2, 2.4, 0.32], [7.4, -0.4, 0.3],
+  ];
+  for (const [mx, my, r] of motes) {
+    ctx.beginPath();
+    ctx.arc(mx, my + waterY, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(182, 227, 210, 0.92)';
+    ctx.fill();
+  }
+
+  /* ⑦ 四角石桩：**比埂顶还高**，是这块地上唯一直立的东西 */
+  for (const [px, py] of [[-halfW, 0], [halfW, 0], [0, halfD], [0, -halfD]] as const) {
+    poly(ctx, [[px - 0.7, py - 6.2], [px, py - 5.8], [px, py - 0.2], [px - 0.7, py - 0.4]],
+      '#cfc9b8', m.edge, 0.42);
+    poly(ctx, [[px, py - 5.8], [px + 0.7, py - 6.2], [px + 0.7, py - 0.4], [px, py - 0.2]],
+      '#a29c8c', m.edge, 0.42);
+    // 桩顶青玉
+    poly(ctx, [[px - 0.48, py - 6.8], [px + 0.48, py - 6.8], [px + 0.42, py - 5.8], [px - 0.42, py - 5.8]],
+      m.jadeMid, m.edge, 0.32);
+  }
+
+  ctx.restore();
+}
+
+/* ═══════════════════════ 2. 灵矿 ═══════════════════════ */
+
+/**
+ * 灵矿：山脚下开的一个**矿坑**，洞口撑着木架，坑边堆着带青光的灵石。
+ *
+ * 为什么不做成"一座山"：棋盘上已经有真实的高山地形了，再画一座山
+ * 会和地形撞（分不清哪块是山、哪块是矿）。矿应该是**地面上有个人为的入口**。
+ *
+ * 识别点：**洞口拱门 + 那一小堆发青光的矿石**。
+ */
+export function paintSpiritMine(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  const m = getMat(opts.dim);
+
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  ctx.scale(opts.facing, 1);
+
+  drawGroundShadow(ctx, 8.6, 3.6);
+
+  /*
+   * 占满整格：地台 ±10.5。现有建筑（箭塔、磨坊）的地台是 ±8，
+   * 但它们的主体撑得很开、又高；灵矿矮，要靠台基和土石堆把地面占住，
+   * 否则摆在一起像"一个小土包"（2026-12-12 实机对比出来的）。
+   */
+  const halfW = 10.5;
+
+  // ① 地台
+  drawPlatform(ctx, m, 1.0, halfW);
+
+  // ② 洞口后面那一坨土石（矿是"往山里挖"，背后要有厚土）
+  /*
+   * 土石堆：**撑满台基**（±8 → ±11 宽、高 16）。
+   * 第一版只到 ±6.2 宽、10 高，摆到箭塔旁边像个小土包（2026-12-12）。
+   * 矿不能只是"地上一个洞"，它背后得有一座**厚实的山体**，
+   * 否则玩家看不出"这是往山里挖"。
+   */
+  poly(ctx, [
+    [-8.6, 0], [-7.0, -12.4], [-2.0, -16.0], [4.4, -15.0],
+    [8.8, -9.4], [9.4, 0], [4.8, 2.8], [-4.6, 2.8],
+  ], m.stoneMid, m.edge, 0.72);
+  // 受光面（左）
+  poly(ctx, [
+    [-8.6, 0], [-7.0, -12.4], [-2.0, -16.0], [-0.8, -12.0], [-3.0, -1.4], [-4.6, 2.8],
+  ], m.stoneLit);
+  // 背光面（右）
+  poly(ctx, [
+    [4.4, -15.0], [8.8, -9.4], [9.4, 0], [4.8, 2.8], [2.6, -2.6], [2.2, -10.6],
+  ], m.stoneShade);
+  // 山顶一道受光的棱（把"山"分出两个面，不然是一坨）
+  seg(ctx, -2.0, -16.0, 4.4, -15.0, shade(m.stoneLit, 0.12), 0.6);
+  // 土石上的几道裂纹（不加就是一块干净的石头）
+  seg(ctx, -5.2, -10.6, -1.8, -7.4, shade(m.stoneShade, -0.2), 0.45);
+  seg(ctx, 3.4, -9.4, 6.6, -6.2, shade(m.stoneShade, -0.16), 0.4);
+  seg(ctx, -6.4, -4.6, -3.6, -2.8, shade(m.stoneShade, -0.14), 0.36);
+
+  // ③ 洞口：一个半圆拱，里面是黑的
+  const doorW = 3.9, doorTop = -8.6;
+  poly(ctx, [
+    [-doorW, 0.2], [-doorW, doorTop + 1.4], [-doorW * 0.5, doorTop],
+    [doorW * 0.5, doorTop], [doorW, doorTop + 1.4], [doorW, 0.2],
+  ], '#1e2420', m.edge, 0.5);
+  // 洞口里的一点青光（纵深：矿里有灵石）
+  ctx.beginPath();
+  ctx.ellipse(0, doorTop + 1.6, doorW * 0.62, 1.1, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(127, 192, 170, 0.34)';
+  ctx.fill();
+
+  // ④ 洞口的木支架（两根立柱 + 一根横梁，是"人工开采"的标志）
+  seg(ctx, -doorW - 0.2, 0.2, -doorW - 0.2, doorTop - 0.4, m.woodDark, 1.1);
+  seg(ctx, doorW + 0.2, 0.2, doorW + 0.2, doorTop - 0.4, m.woodDark, 1.1);
+  seg(ctx, -doorW - 0.5, doorTop - 0.5, doorW + 0.5, doorTop - 0.5, m.woodMid, 1.0);
+  // 支架上的小斜撑
+  seg(ctx, -doorW - 0.2, doorTop + 0.8, -doorW + 0.6, doorTop - 0.4, m.woodMid, 0.5);
+  seg(ctx, doorW + 0.2, doorTop + 0.8, doorW - 0.6, doorTop - 0.4, m.woodMid, 0.5);
+
+  // ⑤ 坑边堆的灵石（**这个建筑的重点**：一小堆发青光的六棱矿）
+  const drawCrystal = (cx: number, cy: number, s: number, lit: boolean): void => {
+    poly(ctx, [
+      [cx, cy - 2.6 * s], [cx + 1.05 * s, cy - 1.4 * s], [cx + 1.05 * s, cy + 0.5 * s],
+      [cx, cy + 1.3 * s], [cx - 1.05 * s, cy + 0.5 * s], [cx - 1.05 * s, cy - 1.4 * s],
+    ], lit ? m.jadeLit : m.jadeShade, m.edge, 0.45);
+    // 受光的一条棱
+    poly(ctx, [
+      [cx, cy - 2.6 * s], [cx + 1.05 * s, cy - 1.4 * s], [cx + 1.05 * s, cy + 0.5 * s], [cx, cy + 1.3 * s],
+    ], lit ? '#d3f0e4' : m.jadeMid);
+  };
+  // 三块，前一后二（后面那块小一点，读成"一堆"）
+  drawCrystal(4.4, -1.8, 0.95, false);
+  drawCrystal(5.8, -0.8, 0.75, false);
+  drawCrystal(4.9, -0.6, 1.05, true);
+
+  // ⑥ 掉在地上的两块碎石
+  poly(ctx, [[-5.4, -0.4], [-4.2, -1.4], [-3.4, -0.2], [-4.6, 0.6]], m.stoneShade, m.edge, 0.4);
+  poly(ctx, [[-3.0, -0.2], [-2.1, -0.9], [-1.6, 0.1], [-2.5, 0.7]], m.stoneMid, m.edge, 0.38);
+
+  ctx.restore();
+}
+
+/* ═══════════════════════ 3. 散灵台 ═══════════════════════ */
+
+/**
+ * 散灵台：一座**方形石塔**，塔顶悬着一颗缓慢散出灵气的珠子。
+ *
+ * 它是修真包的基础防御塔，所以要有"塔"的轮廓（方正、比周围高），
+ * 但不像铁器时代那座箭塔那样用木架——修士的东西是石头和玉。
+ *
+ * 识别点：**塔顶那颗珠子 + 往上走的三缕灵气**。
+ * 缩到一格时，那颗珠子和三缕气是唯一还认得出的东西，所以画大一点。
+ */
+export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  const m = getMat(opts.dim);
+
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  ctx.scale(opts.facing, 1);
+
+  drawGroundShadow(ctx, 8.6, 3.6);
+
+  /*
+   * 占满整格：地台 ±10.5（和灵矿同一个口径）。
+   * 塔身只有 ±4.5 宽，靠**两层台基**把地面占住——
+   * "坛"这个字本来就是"一圈台子中间立个东西"。
+   */
+  const halfW = 10.5;
+
+  // ① 白石台基（两层，像台阶——"坛"的味道）
+  drawPlatform(ctx, m, 1.1, halfW);
+  poly(ctx, [
+    [-5.6, -0.9], [0, -0.9 + 2.3], [5.6, -0.9], [0, -0.9 - 2.3],
+  ], m.stoneLit, m.edge, 0.55);
+  poly(ctx, [
+    [-5.6, -0.9], [0, -0.9 + 2.3], [0, -0.9 - 2.3],
+  ], '#e6e1d2');
+
+  // ② 塔身：一个方形柱体（前左受光 / 前右背光 / 顶面）
+  /*
+   * 塔身：**宽 5.8、高到 -20**（第一版 4.5 宽到 -13.6，比箭塔矮一头）。
+   * 修真包的塔要和铁器时代那座箭塔"对得起话"：它 34 高，
+   * 这里连珠子到 -28，正好并肩。
+   */
+  const bodyTop = -20.0;      // 塔身顶部
+  const bodyHalf = 5.8;
+  const bodyD = 3.0;
+  /*
+   * 塔身是**下宽上窄**的（底座 6.4、顶上 5.8）——一条竖直的柱子会像烟囱，
+   * 收一点点腰就读成"塔"。
+   */
+  const baseHalf = bodyHalf + 0.6;
+  // 左立面
+  poly(ctx, [
+    [-baseHalf, -2.0], [-bodyHalf, bodyTop], [0, bodyTop + bodyD], [0, -2.0 + bodyD + 0.4],
+  ], m.stoneLit, m.edge, 0.62);
+  // 右立面
+  poly(ctx, [
+    [0, -2.0 + bodyD + 0.4], [0, bodyTop + bodyD], [bodyHalf, bodyTop], [baseHalf, -2.0],
+  ], m.stoneShade, m.edge, 0.62);
+  // 塔身腰线（一道木梁，把塔身分两截，不然就是一根柱子）
+  const bandY = (bodyTop + bodyD) * 0.42;
+  poly(ctx, [
+    [-bodyHalf - 0.1, bandY], [-bodyHalf - 0.1, bandY + 1.1],
+    [0, bandY + 1.1 + bodyD], [0, bandY + bodyD],
+  ], m.woodMid, m.edge, 0.42);
+  poly(ctx, [
+    [0, bandY + bodyD], [0, bandY + 1.1 + bodyD],
+    [bodyHalf + 0.1, bandY + 1.1], [bodyHalf + 0.1, bandY],
+  ], m.woodDark, m.edge, 0.42);
+
+  // ③ 塔身上的小窗（一扇暗的竖窗，证明"里面有人"）
+  poly(ctx, [
+    [-3.4, -7.0], [-1.7, -6.4], [-1.7, -11.6], [-3.4, -12.2],
+  ], '#2a302c', m.edge, 0.42);
+  poly(ctx, [
+    [1.7, -6.4], [3.4, -7.0], [3.4, -12.2], [1.7, -11.6],
+  ], '#1e2420', m.edge, 0.42);
+  // 窗上的小木格
+  seg(ctx, -3.4, -8.6, -1.7, -8.2, m.woodMid, 0.35);
+  seg(ctx, 1.7, -8.2, 3.4, -8.6, m.woodMid, 0.35);
+
+  // ④ 塔顶的青瓦檐（比塔身宽一圈，压出"顶"）
+  drawTileRoof(ctx, m, { halfW: 8.2, eaveY: bodyTop - 0.6, peakY: bodyTop - 4.8, halfD: 3.4 });
+
+  // ⑤ 顶上那颗珠子 + 三缕灵气（**识别点**）
+  const orbY = bodyTop - 9.0;
+  // 珠座（一小段玉柱）
+  poly(ctx, [[-1.2, bodyTop - 4.8], [1.2, bodyTop - 4.8], [0.85, bodyTop - 6.6], [-0.85, bodyTop - 6.6]],
+    m.jadeMid, m.edge, 0.42);
+  // 珠子的外晕（两层，外面那层淡）
+  ctx.beginPath();
+  ctx.arc(0, orbY, 3.6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(127, 192, 170, 0.20)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(0, orbY, 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(182, 227, 210, 0.38)';
+  ctx.fill();
+  // 珠子本体
+  ctx.beginPath();
+  ctx.arc(0, orbY, 1.65, 0, Math.PI * 2);
+  ctx.fillStyle = m.jadeLit;
+  ctx.fill();
+  ctx.strokeStyle = m.edge;
+  ctx.lineWidth = 0.45;
+  ctx.stroke();
+  // 珠子上的高光一点
+  ctx.beginPath();
+  ctx.arc(-0.5, orbY - 0.5, 0.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#f0fff8';
+  ctx.fill();
+
+  // 三缕往上散的灵气（越往上越淡，末梢断掉——"散"出去了）
+  const wisps: Array<[number, number, number]> = [[-2.4, -3.4, 0.34], [0.6, -4.4, 0.4], [2.6, -3.0, 0.3]];
+  for (const [dx, dy, w] of wisps) {
+    seg(ctx, dx * 0.4, orbY - 1.2, dx, orbY + dy, 'rgba(182, 227, 210, 0.55)', w);
+    ctx.beginPath();
+    ctx.arc(dx, orbY + dy, 0.4, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(210, 240, 230, 0.75)';
+    ctx.fill();
+  }
+
+  // ⑥ 台基四角的小玉桩（"坛"的边界，也让轮廓不是一块方石头）
+  for (const [px, py] of [[-6.6, 0.4], [6.6, 0.4], [-4.6, -2.0], [4.6, -2.0]] as const) {
+    poly(ctx, [[px - 0.5, py], [px + 0.5, py], [px + 0.35, py - 1.3], [px - 0.35, py - 1.3]],
+      m.jadeMid, m.edge, 0.35);
+  }
+
+  ctx.restore();
+}

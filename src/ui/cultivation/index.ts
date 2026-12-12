@@ -21,6 +21,9 @@ import {
 import {
   paintServantWorker, paintDeaconWorker, paintStewardWorker,
 } from './workers.ts';
+import {
+  paintSpiritField, paintSpiritMine, paintSpiritTower,
+} from './buildings.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -57,6 +60,21 @@ const WORKER_SPECS: Readonly<Record<string, Spec>> = {
   'cultivation-servant': { paint: paintServantWorker as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
   'cultivation-deacon': { paint: paintDeaconWorker as unknown as AngledUnitPainter, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
   'cultivation-steward': { paint: paintStewardWorker as unknown as AngledUnitPainter, ringRx: 10.4, ringRy: 4.5, hitTop: 26 },
+};
+
+/**
+ * 地块建筑（2026-12-12 第一批）：灵田 / 灵矿 / 散灵台。
+ *
+ * 尺寸口径变了：建筑**趴在地块上**，所以环要大（盖住整个菱形地台）、
+ * 命中框要矮而宽。参照点取铁器时代的箭塔（`ringRx 11.4 / hitTop 34`）——
+ * 那是现有建筑里最高的一座，比它矮的按它的比例往下收。
+ *
+ * `barY` 是血条高度：建筑的血条挂在**屋顶以下**，不能盖住塔尖。
+ */
+const BUILDING_SPECS: Readonly<Record<string, Spec>> = {
+  'cultivation-spirit-field': { paint: paintSpiritField as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 12, barY: -3.4 },
+  'cultivation-spirit-mine': { paint: paintSpiritMine as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 16, barY: -3.4 },
+  'cultivation-spirit-tower': { paint: paintSpiritTower as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 28, barY: -3.4 },
 };
 
 let registered = false;
@@ -110,7 +128,7 @@ export function registerCultivationArt(): void {
    * 棋盘会以为"场上有会动的兵"，每帧重画整屏——白白烧 CPU。
    * （修士那条之所以例外，是因为 8/9 级真的在变色。）
    */
-  for (const [id, spec] of Object.entries(WORKER_SPECS)) {
+  for (const [id, spec] of Object.entries({ ...WORKER_SPECS, ...BUILDING_SPECS })) {
     registerAngledUnitArt(id, (ctx, opts) => {
       const paint = spec.paint as unknown as (
         c: CanvasRenderingContext2D, o: typeof opts,
@@ -124,7 +142,8 @@ export function registerCultivationArt(): void {
 
 /** 这个 id 有没有修真美术。给调试/预览页用。 */
 export function hasCultivationArt(id: string): boolean {
-  return Object.hasOwn(CULTIVATOR_SPECS, id) || Object.hasOwn(WORKER_SPECS, id);
+  return Object.hasOwn(CULTIVATOR_SPECS, id) || Object.hasOwn(WORKER_SPECS, id)
+    || Object.hasOwn(BUILDING_SPECS, id);
 }
 
 /*

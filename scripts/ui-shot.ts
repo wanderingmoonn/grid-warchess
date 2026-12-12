@@ -962,7 +962,35 @@ if (ARGS.includes('angled')) {
      * 同一个人 0~9 级连起来才看得出"长高了没有、光变了没有"。
      * 摆两行（前排除非御空），行距 1 格。
      */
-    if (ARGS.includes('workers')) {
+    if (ARGS.includes('buildings')) {
+      /*
+       * `buildings`：**修真包地块建筑并排**（灵田 / 灵矿 / 散灵台）。
+       * 下面一排摆三座现有建筑做对照（箭塔 / 磨坊 / 农田）——
+       * 确认新建筑和它们是同一个透视、同一个投影方向、差不多的体量。
+       */
+      /*
+       * `empty`：把地图上原有的单位和城全清掉，只留这三座。
+       * 排查用——摆在城边上会被城墙挡住，看着像"没画出来"。
+       */
+      if (ARGS.includes('empty')) {
+        scene.units = [];
+        scene.cities = [];
+      }
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        /*
+         * 摆位要避开城（城在 4,2 和 8,1 附近，占地 2×2；`empty` 时城已清空，
+         * 但默认档里它们还在）。这一排取 y=8：地图下半部是空地。
+         */
+        add('b-field', 'cultivation-spirit-field', 2, 8, 0),
+        add('b-mine', 'cultivation-spirit-mine', 4, 8, 0),
+        add('b-tower', 'cultivation-spirit-tower', 6, 8, 0),
+        // 对照：现有建筑（铁器时代的箭塔 / 磨坊），摆在同一排右边
+        add('o-tower', 'tower', 8, 8, 0),
+        add('o-mill', 'mill', 5, 10, 0),
+      ] as never;
+      console.log('[buildings] 摆了 3 座修真建筑 + 2 座对照');
+    } else if (ARGS.includes('workers')) {
       /*
        * `workers`：**三个建造工人并排放大**（仆役 / 执事 / 管事）。
        * 画工人时用这一档：和修士摆一起看着小，单独放大才看得清衣料和手里东西。
@@ -1046,7 +1074,7 @@ if (ARGS.includes('angled')) {
   }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);
-  await goto(BASE + '?loadSave=1&view=angled&debug=point' + theme);
+  await goto(BASE + '?loadSave=1&view=angled&debug=point&artdebug=1' + theme);
   const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
   if (titleOpen) await click('[data-title="continue"]');
   const info = (await evaluate(`(() => {
@@ -1201,6 +1229,30 @@ if (ARGS.includes('angled')) {
      * 工人特写：`workers` 档截完整盘后，把三个人那一小块放大 6 倍再拍一张。
      * 整盘图上他们只有二十来像素，看不清衣料和手里的东西。
      */
+    if (ARGS.includes('buildings')) {
+      const box = await evaluate(`(() => {
+        /*
+         * 建筑比人大，框要往上多留（塔尖在格心上方 28），两边也要宽
+         * （地台左右各 8）。
+         */
+        const cells = [[2,8],[4,8],[6,8],[8,8]];
+        // 注意：8,9 在画面右边缘，会被裁掉，所以框要往右多留
+        const pts = cells.map(([x,y]) => window.__boardPoint?.of?.(x,y)).filter(Boolean);
+        if (pts.length < 4) return null;
+        const xs = pts.map(p => p.clientX), ys = pts.map(p => p.clientY);
+        const pad = 50;
+        return {
+          x: Math.min(...xs) - pad, y: Math.min(...ys) - pad - 46,
+          width: Math.max(...xs) - Math.min(...xs) + pad * 2 + 40,
+          height: pad * 2 + 78,
+        };
+      })()`) as { x: number; y: number; width: number; height: number } | null;
+      console.log('[buildings] 特写框:', JSON.stringify(box));
+
+
+      if (box) await shot('30-buildings-closeup', { ...box, scale: 9 });
+      else console.log('[buildings] 拿不到坐标，特写跳过');
+    }
     if (ARGS.includes('workers')) {
       const box = await evaluate(`(() => {
         const cells = [[5,4],[6,4],[7,4],[5,6],[6,6],[7,6]];
