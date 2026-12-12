@@ -364,7 +364,30 @@ function paintCultivator(
      * 所以脚在 y = -LIFT = -5.4。云就压在这一带，正好托住脚掌。
      * 改 LIFT 这里自动跟着走（`footY` 是一个式子，不是写死的数）。
      */
+    /*
+     * 云的颜色。
+     *
+     * 平时取这个流派+境界的 tint（白里带一点主题色，"仙气属于这个人"）。
+     *
+     * **9 级渡劫例外：云是七彩流动的**（2026-12-12 用户：
+     * 「把 9 级脚下的云颜色都改成 8 级光芒那样的 7 彩动效」）。
+     * 色相跟 8 级发光壳用同一个时钟（`opts.time`）和同一个速度（0.35 圈/秒），
+     * 所以这两级看起来是同一套"时间"在推——都是"天地异色"，不是两个独立的动画。
+     *
+     * 注意不能直接用 `look.rainbow`：那个字段是 8 级大乘的（它的七彩在发光壳上），
+     * 9 级渡劫的 rainbow 是 false。这里按等级判断。
+     */
     const tint = rankTint(baseRobe, look.hue);
+    const rainbowCloud = rank >= 9;
+    const t = opts.time ?? 0;
+    const hueTurn = (t * 0.35) % 1;
+    /** 云的一团：七彩时按 (色相偏移, 亮度%) 取色，否则用 tint + 十六进制透明度 */
+    const cloudFill = (offset: number, light: number, alphaHex: string): string => {
+      if (!rainbowCloud) return tint + alphaHex;
+      const h = Math.round(((hueTurn + offset) % 1) * 360);
+      const a = parseInt(alphaHex, 16) / 255;
+      return `hsla(${h}, 95%, ${light}%, ${a.toFixed(3)})`;
+    };
     const footY = -LIFT;
     const cloud: Array<[number, number, number, number, string]> = [
       [0.0, footY + 1.4, 13.0, 4.4, '3d'],
@@ -374,29 +397,60 @@ function paintCultivator(
       [3.8, footY + 2.2, 4.6, 2.0, '3d'],
       [-4.2, footY + 2.4, 4.4, 1.9, '3d'],
     ];
-    for (const [cx, cy, rx, ry, a] of cloud) {
+    /*
+     * 每一团给不同的色相偏移（0 / 1/6 / 2/6 …），相邻两团差 60°——
+     * 这样整片云本身就是一道展开的彩虹，而不是"整团云一起变色"。
+     * 加上时间在走，相邻的颜色还会互相超越，读起来是"光在云里流"。
+     */
+    cloud.forEach(([cx, cy, rx, ry, a], i) => {
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = tint + a;
+      ctx.fillStyle = cloudFill(i / 6, 62, a);
       ctx.fill();
+    });
+    /*
+     * 七彩时再刷一层**更高饱和的实色云**（不是描边）。
+     *
+     * 只靠上面那层半透明的云，缩小到棋盘尺寸后颜色会被背景吃掉，
+     * 看起来还是"灰白一团"。这一层不加 alpha，但**比云本身小一圈**，
+     * 所以不会盖成一整块色饼——它落在云团内部，读出来是"云里有颜色"。
+     * 每条云给不同的色相，整片就是一道展开的彩虹。
+     */
+    if (rainbowCloud) {
+      const inner: Array<[number, number, number, number]> = [
+        [0.0, footY + 1.2, 8.4, 2.8],
+        [-5.0, footY + 0.5, 3.8, 1.7],
+        [4.8, footY + 0.6, 3.6, 1.6],
+      ];
+      inner.forEach(([cx, cy, rx, ry], i) => {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        const h = Math.round(((hueTurn + i * 0.33) % 1) * 360);
+        ctx.fillStyle = `hsla(${h}, 100%, 64%, 0.42)`;
+        ctx.fill();
+      });
     }
     // 白芯：脚底一片更亮的白，读成"云是白的、被人的气染了一层色"
     ctx.beginPath();
     ctx.ellipse(0.2, footY + 0.9, 8.6, 2.9, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.66)';
+    ctx.fillStyle = rainbowCloud
+      ? `hsla(${Math.round(((hueTurn + 0.18) % 1) * 360)}, 100%, 82%, 0.62)`
+      : 'rgba(255, 255, 255, 0.66)';
     ctx.fill();
     ctx.beginPath();
     ctx.ellipse(-0.8, footY - 0.1, 5.0, 1.9, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.50)';
+    ctx.fillStyle = rainbowCloud
+      ? `hsla(${Math.round(((hueTurn + 0.52) % 1) * 360)}, 100%, 88%, 0.48)`
+      : 'rgba(255, 255, 255, 0.50)';
     ctx.fill();
     // 往上翻的薄雾（托起的方向感）
     ctx.beginPath();
     ctx.ellipse(-5.4, footY - 1.2, 2.4, 3.2, -0.28, 0, Math.PI * 2);
-    ctx.fillStyle = tint + '32';
+    ctx.fillStyle = cloudFill(0.33, 70, '32');
     ctx.fill();
     ctx.beginPath();
     ctx.ellipse(5.5, footY - 1.0, 2.2, 3.0, 0.26, 0, Math.PI * 2);
-    ctx.fillStyle = tint + '32';
+    ctx.fillStyle = cloudFill(0.66, 70, '32');
     ctx.fill();
   }
 

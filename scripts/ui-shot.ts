@@ -1074,6 +1074,25 @@ if (ARGS.includes('angled')) {
     console.log('[air] 坐标：', JSON.stringify(box));
     await shot('30-air-frame');
     await shot('30-air-closeup', { x: box.x, y: box.y, width: box.width, height: box.height, scale: 5 });
+    /*
+     * `airmotion`：再隔 320ms 拍第二张，比较两帧字节差异。
+     * 用来确认"七彩云真的在动"——静态的东西两帧应该几乎一样。
+     * 判定写在这里而不是另起脚本：它需要的就是这个场景，重搭一遍纯属浪费。
+     */
+    if (ARGS.includes('airmotion')) {
+      const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale: 5 };
+      const p1 = path.join(OUT, '30-air-closeup.png');
+      await sleep(320);
+      const p2 = await shot('30-air-closeup-2', { ...clip });
+      const b1 = fs.readFileSync(p1);
+      const b2 = fs.readFileSync(p2);
+      let diff = 0;
+      const n = Math.min(b1.length, b2.length);
+      for (let i = 0; i < n; i++) if (b1[i] !== b2[i]) diff++;
+      const ratio = diff / n;
+      console.log(`[motion] 两帧差异 ${diff}/${n} = ${(ratio * 100).toFixed(1)}%`,
+        ratio > 0.02 ? '✅ 在动' : '❌ 没动');
+    }
     await shot(`30-angled${BIG ? '-32-' : ''}${fogOn ? 'fog-' : ''}${tag}`);
   } else {
     await shot(`30-angled${BIG ? '-32-' : ''}${fogOn ? 'fog-' : ''}${tag}`);
