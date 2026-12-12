@@ -408,6 +408,7 @@ import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { levelById } from '../src/core/level.ts';
 import { baseUnitType, unitStatVariant } from '../src/core/unit-variant.ts';
 import { challengePlayerUnitCap, evaluateChallenges } from '../src/core/level-challenges.ts';
+import { lintLevel } from '../src/core/level-lint.ts';
 import { evolutionsFrom, isMusou, musouKillReward } from '../src/core/musou/rules.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
 // 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
@@ -20642,6 +20643,35 @@ test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有
   // 六席的默认名跟着颜色走（紫、青）
   assert.equal(s.players.E!.name, '紫方');
   assert.equal(s.players.F!.name, '青方');
+});
+
+test('部署校验覆盖所有席位，禁用名单按关卡检查一次，水面成品桥不误报', () => {
+  const level = structuredClone(levelById('level:latecomer')!);
+  level.map.rows[8] = '......~.........';
+  level.seats = { count: 6, cities: { E: [{ x: 10, y: 6 }], F: [{ x: 12, y: 6 }] } };
+  level.events = [];
+  level.banUnits = ['militia', 'typo-id'];
+  level.deploy = {
+    A: [{ type: 'militia', x: 11, y: 7 }, { type: 'bridge', x: 6, y: 8, built: true }],
+    B: [{ type: 'militia', x: 12, y: 6 }],
+  };
+  const issues = lintLevel(level);
+  const matches = (text: string) => issues.filter((issue) => issue.text.includes(text)).length;
+  assert.equal(matches('typo-id'), 1);
+  assert.equal(matches('被禁用的兵种'), 2);
+  assert.equal(matches('第 E 家的城里'), 1);
+  assert.equal(matches('第 F 家的城里'), 1);
+  assert.ok(!issues.some(({ at }) => at?.x === 6 && at?.y === 8));
+  const onLand = { type: 'bridge', x: 6, y: 7, built: true };
+  level.deploy = { A: [onLand] };
+  level.events = [{
+    id: 'reinforce', when: { kind: 'turn', at: 2 },
+    do: [{ kind: 'spawn', owner: 'B', units: [onLand] }],
+  }];
+  const shore = lintLevel(level).filter(({ at }) => at?.x === 6 && at?.y === 7);
+  assert.deepEqual(shore.map((issue) => issue.severity), ['error', 'warn']);
+  delete level.deploy;
+  assert.equal(lintLevel(level).filter((issue) => issue.text.includes('typo-id')).length, 1);
 });
 
 test('开局和迟到登场共用逐城时代、席位默认、扩展上限及贴边城位', () => {

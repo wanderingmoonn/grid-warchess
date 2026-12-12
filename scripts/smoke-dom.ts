@@ -12993,6 +12993,72 @@ check('点「用这份兵力」：编辑器里的 deploy 跟着变', () => {
   assert.ok(foot.includes('保存'), `要提醒还没保存，实际：${foot}`);
 });
 
+check('摆兵面板保存时保留已有的单兵行为与成品桥标记', () => {
+  const ta = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const data = JSON.parse(ta.value);
+  data.map.rows[5] = '....~~~~....';
+  data.deploy.A = [
+    { type: 'militia', x: 4, y: 4, aiProfile: 'core:chaser', aiAutonomy: 0.75 },
+    { type: 'bridge', x: 6, y: 5, built: true },
+  ];
+  data.deploy.B = [{ type: 'archer', x: 8, y: 6 }];
+  ta.value = JSON.stringify(data);
+  ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const editor = [...doc.querySelectorAll('.modal-mask')].pop()!;
+  editor.querySelector<HTMLElement>('[data-act="army"]')!.click();
+  const panel = [...doc.querySelectorAll('.modal-mask')].pop()!;
+  assert.notEqual(panel, editor);
+  panel.querySelector<HTMLElement>('[data-unit="bridge"]')!.click();
+  armyClick(5, 4); // 陆地不能铺桥
+  armyClick(7, 5);
+  data.deploy.A.push({ type: 'bridge', x: 7, y: 5, built: true });
+  panel.querySelector<HTMLElement>('[data-act="apply"]')!.click();
+  assert.deepEqual(JSON.parse(ta.value).deploy, data.deploy);
+});
+
+check('六席关卡的事件面板能选第五、第六席，应用后仍保留城址和部署字段', () => {
+  const top = () => [...doc.querySelectorAll<HTMLElement>('.modal-mask')].pop()!;
+  const ta = top().querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const data = JSON.parse(ta.value);
+  data.seats = {
+    count: 6, hidden: ['E', 'F'], cities: {
+      C: [{ x: 4, y: 1 }], D: [{ x: 7, y: 1 }],
+      E: [{ x: 1, y: 7, era: 3 }], F: [{ x: 4, y: 7, era: 4 }],
+    },
+  };
+  data.events = [{
+    id: 'arrive', when: { kind: 'turn', at: 3 }, do: [
+      { kind: 'deploy', seat: 'E' }, { kind: 'deploy', seat: 'F' },
+      { kind: 'spawn', owner: 'F', units: [{ type: 'bridge', x: 4, y: 5, built: true }] },
+    ],
+  }];
+  ta.value = JSON.stringify(data);
+  ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  for (let pass = 0; pass < 2; pass++) {
+    top().querySelector<HTMLElement>('[data-act="events"]')!.click();
+    const panel = top();
+    const pickers = [...panel.querySelectorAll<HTMLSelectElement>('[data-deploy-seat]')];
+    assert.deepEqual(pickers.map((el) => el.value), ['E', 'F']);
+    const owner = panel.querySelector<HTMLSelectElement>('[data-spawn-owner]')!;
+    assert.deepEqual([...owner.options].map((option) => option.value), ['A', 'B', 'C', 'D', 'E', 'F']);
+    assert.equal(owner.value, 'F');
+    if (pass === 0) {
+      const type = panel.querySelector<HTMLSelectElement>('[data-spawn-type]')!;
+      type.value = 'bridge';
+      type.dispatchEvent(new window.Event('change', { bubbles: true }));
+      panel.querySelector<HTMLElement>('[data-pick-spawn]')!.click();
+      // 事件允许在陆地附近指定落点，到时再找相邻水格。
+      armyClick(5, 4);
+      data.events[0].do[2].units.push({ type: 'bridge', x: 5, y: 4, built: true });
+    }
+    panel.querySelector<HTMLElement>('[data-act="apply"]')!.click();
+    assert.ok(!panel.isConnected);
+    const saved = JSON.parse(ta.value);
+    assert.deepEqual(saved.seats.cities, data.seats.cities);
+    assert.deepEqual(saved.events[0].do, data.events[0].do);
+  }
+});
+
 // 收尾：关掉编辑器，别把窗口留给后面的用例
 {
   const mask = [...doc.querySelectorAll('.modal-mask')].pop();

@@ -1,11 +1,21 @@
 import { layUnitBridge, stampBuiltDeck } from './bridges.ts';
 import type { MapPoint } from './fixed-maps.ts';
 import type { DeployUnit, LevelDef } from './level.ts';
-import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import { seatsOf, type GameState, type PlayerId, type Unit, type UnitTypeDef } from './types.ts';
+
+/** 编辑器和校验器都按实际对局的席位顺序解释人数。 */
+export function levelSeats(level: LevelDef): PlayerId[] {
+  return seatsOf({ config: { playerCount: level.seats?.count } });
+}
 
 /** 关卡的前两席城位在地图里，后四席城位在席位配置里。 */
 export function levelCityPoints(level: LevelDef): Partial<Record<PlayerId, MapPoint[]>> {
   return { A: level.map.citiesA, B: level.map.citiesB, ...level.seats?.cities };
+}
+
+/** 编辑器点选的是阵营的成品桥。地图字符 = 仍然只表示固定桥面。 */
+export function deploymentAt(def: UnitTypeDef, x: number, y: number): DeployUnit {
+  return { type: def.id, x, y, ...(def.bridges ? { built: true } : {}) };
 }
 
 /** 地图只保证 2×2 能放下。城郭扩大占地时，城的整块地基都要留在棋盘内。 */

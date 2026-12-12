@@ -15,9 +15,11 @@
  *   2. **区域和落点在地图上点**，不让人手写 x0/y0/x1/y1。
  */
 
-import { UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { isPseudoUnit } from '../core/config.ts';
 import { terrainNameOf } from '../core/terrain-defs.ts';
-import { standState } from '../core/level-lint.ts';
+import { knownUnits } from '../core/level-lint.ts';
+import { deploymentAt, levelCityPoints, levelSeats } from '../core/level-deployment.ts';
+import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import {
   LEVEL_TERRAINS,
   type LevelDo,
@@ -32,8 +34,6 @@ import type { PlayerId } from '../core/types.ts';
 import { bindZoneDrag, cellFromEvent, cityLookup, gridFromRows, renderLevelGrid, terrainAt } from './level-grid.ts';
 import { toast } from './toast.ts';
 
-const SEAT_ORDER: PlayerId[] = ['A', 'B', 'C', 'D'];
-const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
 const STRATEGY_NAME: Record<string, string> = {
   auto: '自动（按局势自己判断）',
   rush: '速攻（压上去打）',
@@ -98,22 +98,14 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   const level = opts.level;
   const w = level.map.w;
   const h = level.map.h;
-  const seatCount = level.seats?.count ?? 2;
-  const seats = SEAT_ORDER.slice(0, seatCount);
+  const seats = levelSeats(level);
+  const seatCount = seats.length;
   const hiddenSeats = new Set(level.seats?.hidden ?? []);
   const grid = gridFromRows(level.map.rows, w, h);
-  const cityAt = cityLookup(
-    {
-      A: level.map.citiesA,
-      B: level.map.citiesB,
-      ...(level.seats?.cities?.C ? { C: level.seats.cities.C } : {}),
-      ...(level.seats?.cities?.D ? { D: level.seats.cities.D } : {}),
-    },
-    2,
-  );
+  const cityAt = cityLookup(levelCityPoints(level));
 
   /** 这一关可能出现的兵种：全部内置 + 自定义 + 关卡自带。**不按时代过滤** */
-  const catalog = { ...UNIT_TYPES, ...(level.units ?? {}) };
+  const catalog = knownUnits(level);
   const unitOptions = Object.values(catalog).filter((d) => !isPseudoUnit(d.id));
   const firstCombat = unitOptions.find((d) => d.category === 'combat')?.id ?? unitOptions[0]?.id ?? 'militia';
 
@@ -932,13 +924,8 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
             if (!catalog[u.type]) out.push(`${at}：兵种「${u.type}」在这一局不存在`);
             if (outOfBounds({ x0: u.x, y0: u.y, x1: u.x, y1: u.y })) {
               out.push(`${at}：落点 (${u.x},${u.y}) 在棋盘外`);
-            } else {
-              // 站不住会"就近找位"（引擎的规定），所以只提醒，不当成不能存
-              const st = standState(catalog[u.type], terrainAt(grid, u.x, u.y));
-              if (st === 'bad') {
-                out.push(`${at}：(${u.x},${u.y}) 是${terrainNameOf(terrainAt(grid, u.x, u.y))}，这个兵种站不住，会被挤到旁边`);
-              }
             }
+            // 能在两格内另找位置，地形和城市冲突交给主面板的 lintLevel 提醒。
           }
         }
         if (act.kind === 'deploy' && !hiddenSeats.has(act.seat)) {
@@ -980,7 +967,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (!act || act.kind !== 'spawn') return;
     const def = catalog[(act as { lastType?: string }).lastType ?? firstCombat];
     if (!def) return;
-    act.units = [...act.units, { type: def.id, x: cell.x, y: cell.y }];
+    act.units = [...act.units, deploymentAt(def, cell.x, cell.y)];
     renderAll();
     footEl.textContent = `落点 (${cell.x}, ${cell.y}) 已加。继续点，或者再点一次「在地图上点位置」结束。`;
   });

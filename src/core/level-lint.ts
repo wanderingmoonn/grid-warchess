@@ -11,12 +11,15 @@
  */
 
 import { UNIT_TYPES, navigable, passable } from './config.ts';
-import { terrainNameOf } from './terrain-defs.ts';
+import { terrainNameOf as terrainName } from './terrain-defs.ts';
 import { EXPANSIONS } from './expansions.ts';
+import { canLayBridgeDeck } from './bridges.ts';
+import { cityLookup } from './fixed-maps.ts';
+import { levelCityPoints, levelSeats } from './level-deployment.ts';
 import { loadCustomUnits } from './customUnits.ts';
 import { terrainFromChar } from './mapgen.ts';
 import { LEVEL_TERRAINS, flattenDo, type DeployUnit, type LevelDef, type LevelDo, type LevelWhen } from './level.ts';
-import { PLAYER_ORDER, type PlayerId, type Terrain, type UnitTypeDef } from './types.ts';
+import type { PlayerId, Terrain, UnitTypeDef } from './types.ts';
 
 export interface LevelIssue {
   severity: 'error' | 'warn';
@@ -24,9 +27,6 @@ export interface LevelIssue {
   /** 能定位到某一格时给出来，编辑器可以据此把画布挪过去 */
   at?: { x: number; y: number };
 }
-
-/** 城市默认 2×2。开了「城郭」会变 3×3，但那只影响"漏报"，不会造成虚报 */
-const CITY_CELL_SIZE = 2;
 
 /** 本局可能存在的兵种：内置 + 玩家自定义 + 这一关自带的。扩展兵种算不出来，见下 */
 export function knownUnits(level: LevelDef): Record<string, UnitTypeDef> {
@@ -37,23 +37,6 @@ function terrainAt(level: LevelDef, x: number, y: number): Terrain | null {
   const row = level.map.rows[y];
   if (!row || x < 0 || x >= level.map.w) return null;
   return terrainFromChar(row[x] ?? '.');
-}
-
-/** 城的格子（含 footprint）。用来判断"这个兵摆到别人城里了" */
-function cityCells(level: LevelDef): Array<{ x: number; y: number; owner: PlayerId }> {
-  const out: Array<{ x: number; y: number; owner: PlayerId }> = [];
-  const push = (list: Array<{ x: number; y: number }> | undefined, owner: PlayerId): void => {
-    for (const c of list ?? []) {
-      for (let dy = 0; dy < CITY_CELL_SIZE; dy += 1) {
-        for (let dx = 0; dx < CITY_CELL_SIZE; dx += 1) out.push({ x: c.x + dx, y: c.y + dy, owner });
-      }
-    }
-  };
-  push(level.map.citiesA, 'A');
-  push(level.map.citiesB, 'B');
-  push(level.seats?.cities?.C, 'C');
-  push(level.seats?.cities?.D, 'D');
-  return out;
 }
 
 /**
@@ -67,89 +50,12 @@ function cityCells(level: LevelDef): Array<{ x: number; y: number; owner: Player
  *   · 其它单位不能上山；
  *   · 水面**只警告**——飞行和掠水单位是能停的，而那是兵种属性，这里不一定知道。
  */
-export function standState(def: UnitTypeDef | undefined, t: Terrain): 'ok' | 'warn' | 'bad' {
+export function standState(def: UnitTypeDef | undefined, t: Terrain, built = false): 'ok' | 'warn' | 'bad' {
   if (!def) return 'ok'; // 未知兵种另有一条警告，别在这儿重复说
+  if (built && def.bridges) return canLayBridgeDeck(def, { terrain: t }) ? 'ok' : 'bad';
   if (def.domain === 'water') return navigable(t) ? 'ok' : 'bad';
   if (!passable(t)) return t === 'mountain' ? 'bad' : 'warn';
   return 'ok';
-}
-
-function terrainName(t: Terrain): string {
-  // 用全局那一份，别在这儿再抄一张表——抄出来的表迟早和渲染/导出对不上
-  return terrainNameOf(t);
-}
-
-
-/**
- * 兵种检查：**只查 id 认不认识**。
- *
- * 时代差不查。2026-11-16 实测：默认配置下 `unitTypes` 就是全部兵种，青铜局里
- * 刷一个 `knight`（铁器）**能成功**。而且"青铜关空投一辆坦克"是正经的关卡设计，
- * 不是配置错误——编辑器替作者做这个判断就越界了。
- * （早先版本这里有一条"跨时代"警告，同一天被用户要求去掉："框架内的东西越自由越好"。）
- */
-function checkUnits(
-  units: DeployUnit[] | undefined,
-  label: string,
-  known: Record<string, UnitTypeDef>,
-  out: LevelIssue[],
-): void {
-  for (const u of units ?? []) {
-    const def = known[u.type];
-    if (!def) {
-      out.push({
-        severity: 'warn',
-        text: `${label}里的兵种「${u.type}」在内置表和这一关的 units 里都找不到。拼错了，或者它来自一个没启用的扩展——那样开局时会被静默跳过。`,
-        at: { x: u.x, y: u.y },
-      });
-      continue;
-    }
-  }
-}
-
-/** 一层落点检查：站不站得住、有没有压到别人的城 */
-function checkSpots(
-  units: DeployUnit[] | undefined,
-  label: string,
-  owner: PlayerId,
-  level: LevelDef,
-  known: Record<string, UnitTypeDef>,
-  cities: Array<{ x: number; y: number; owner: PlayerId }>,
-  out: LevelIssue[],
-): void {
-  for (const u of units ?? []) {
-    const t = terrainAt(level, u.x, u.y);
-    if (!t) continue; // 越界归 validateLevel 管，它已经报过一条
-    const def = known[u.type];
-    const spot = standState(def, t);
-
-    if (spot === 'bad') {
-      out.push({
-        severity: 'error',
-        text: `${label}：${
-          def?.domain === 'water' ? '船' : '这个兵'
-        }站在 (${u.x}, ${u.y}) 的${terrainName(t)}上，站不住——开局时这一格会被跳过。`,
-        at: { x: u.x, y: u.y },
-      });
-      continue;
-    }
-    if (spot === 'warn') {
-      out.push({
-        severity: 'warn',
-        text: `${label}：(${u.x}, ${u.y}) 是${terrainName(t)}。只有飞行/掠水单位能停在水面，其它兵种站不上去。`,
-        at: { x: u.x, y: u.y },
-      });
-    }
-
-    const city = cities.find((c) => c.x === u.x && c.y === u.y);
-    if (city && city.owner !== owner) {
-      out.push({
-        severity: 'error',
-        text: `${label}把兵摆到了第 ${city.owner} 家的城里 (${u.x}, ${u.y})——那一格进不去，开局时会被跳过。`,
-        at: { x: u.x, y: u.y },
-      });
-    }
-  }
 }
 
 /**
@@ -161,14 +67,58 @@ function checkSpots(
 export function lintLevel(level: LevelDef): LevelIssue[] {
   const out: LevelIssue[] = [];
   const known = knownUnits(level);
-  const cities = cityCells(level);
-  const seats = level.seats?.count ?? 2;
-  const seatList = PLAYER_ORDER.slice(0, seats);
+  const cityAt = cityLookup(levelCityPoints(level));
+  const seatList = levelSeats(level);
+
+  // 开局只能用指定格。登场和增援可在两格内另找位置，编辑器无法预判届时的占位。
+  function checkUnits(units: DeployUnit[] | undefined, label: string, owner: PlayerId, nearby: boolean): void {
+    const severity = nearby ? 'warn' : 'error';
+    const hint = nearby ? '到时会在两格内另找空位，找不到会跳过。' : '请换一个开局位置。';
+    for (const u of units ?? []) {
+      const def = known[u.type];
+      const at = { x: u.x, y: u.y };
+      // 关卡可以跨时代部署，也可能使用只在对局中启用的扩展兵种。
+      if (!def) {
+        out.push({
+          severity: 'warn',
+          text: `${label}里的兵种「${u.type}」在编辑器里找不到。请核对拼写和需要启用的扩展。`,
+          at,
+        });
+      }
+      const t = terrainAt(level, u.x, u.y);
+      if (!t) continue; // 越界由 validateLevel 检查。
+      const spot = standState(def, t, u.built);
+      if (spot === 'bad') {
+        out.push({
+          severity,
+          text: `${label}的${def?.name ?? u.type}不能放在 (${u.x}, ${u.y}) 的${terrainName(t)}上。${hint}`,
+          at,
+        });
+        continue;
+      }
+      if (spot === 'warn') {
+        out.push({
+          severity: 'warn',
+          text: `${label}的 (${u.x}, ${u.y}) 是${terrainName(t)}，请确认兵种可以在这里停留。`,
+          at,
+        });
+      }
+      const city = cityAt(u.x, u.y);
+      if (city && city.seat !== owner) {
+        out.push({
+          severity,
+          text: `${label}把兵摆到了第 ${city.seat} 家的城里 (${u.x}, ${u.y})。${hint}`,
+          at,
+        });
+      }
+    }
+  }
 
   /* ---- 开局部署 ---- */
   for (const [key, units] of Object.entries(level.deploy ?? {})) {
     const owner = key as PlayerId;
-    checkUnits(units, `第 ${owner} 家的部署`, known, out);
+    checkUnits(units, `第 ${owner} 家的部署`, owner, !!level.seats?.hidden?.includes(owner));
+  }
 
   /*
    * ---- 禁用兵种 ----
@@ -199,8 +149,6 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
           .join('、')}）：开局就有一个，但这一关造不出第二个。`,
       });
     }
-  }
-    checkSpots(units, `第 ${owner} 家的部署`, owner, level, known, cities, out);
   }
 
   /*
@@ -341,9 +289,7 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
     const hasSay = acts.some((a) => a.kind === 'log' || a.kind === 'card');
     for (const act of acts) {
       if (act.kind === 'spawn') {
-        const label = `事件「${ev.id}」刷兵`;
-        checkUnits(act.units, label, known, out);
-        checkSpots(act.units, label, act.owner, level, known, cities, out);
+        checkUnits(act.units, `事件「${ev.id}」刷兵`, act.owner, true);
       }
       if (act.kind === 'terrain') {
         checkTerrainAction(ev.id, act, level, hasSay, out);
