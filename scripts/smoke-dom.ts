@@ -12170,6 +12170,34 @@ check('无双战场显示真实赏金，城市升级不承诺产金', () => {
   assert.ok(host.textContent?.includes('禁止升级时代'));
 });
 
+check('自制无双面板显示本局终点、扩展专长和暂时不能进化的原因', () => {
+  const level = { ...levelById('level:musou-twin-crossings')!, musou: {}, units: undefined, expansions: undefined };
+  const host = doc.createElement('div');
+  const draw = (type: string, expansionIds: string[] = []) => {
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds, level }, 1);
+    const selectedUnit = s.units.find((u) => u.owner === 'A')!;
+    selectedUnit.type = type;
+    s.players.A.gold = 1000;
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+  };
+  const button = (t: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${t}"]`);
+  draw('militia');
+  assert.match(host.querySelector('.evolve-tree')?.textContent ?? '', /3 个终点/);
+  assert.match(button('longbow')?.textContent ?? '', /火箭炮/);
+  assert.doesNotMatch(button('spearman')?.textContent ?? '', /火箭炮/);
+  draw('tank');
+  assert.match(host.querySelector('.evolve-peak')?.textContent ?? '', /已满级/);
+  draw('tank', ['pack-contemporary']);
+  assert.ok(button('ct_tank') && !host.querySelector('.evolve-peak'));
+  draw('serpent-man', ['fantasy']);
+  assert.equal(button('siren')?.disabled, true);
+  assert.match(button('siren')?.textContent ?? '', /浅滩/);
+  assert.equal(button('hydra')?.disabled, false);
+  draw('magic-dragon', ['fantasy']);
+  assert.match(button('musou_wind_dragon')?.textContent ?? '', /魔攻/);
+  assert.ok(button('musou_guard_dragon') && !button('evil-dragon-king'));
+});
+
 check('无双面板在花钱前列出完整进化树，选择后只显示剩余分支，终点不能再升级', () => {
   let s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-twin-crossings')! }, 1);
   const host = doc.createElement('div');
@@ -13227,6 +13255,21 @@ check('席位面板：开局时代、几家、每家的托管/晚登场/城的�
   assert.ok(doc.querySelector('[data-ai-for="A"]'), '每家要有托管开关');
   assert.ok(doc.querySelector('[data-hidden-for="A"]'), '每家要有晚登场开关');
   assert.ok(doc.querySelector('[data-era-for="A"]'), '每家要有城的时代下拉');
+});
+
+check('席位里可开关通用无双，保存后能重新读出，关闭后不残留进化规则', () => {
+  const ta = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const top = () => [...doc.querySelectorAll('.modal-mask')].pop()!;
+  for (const enabled of [true, false]) {
+    if (!enabled) top().querySelector<HTMLElement>('[data-act="seats"]')!.click();
+    const toggle = top().querySelector<HTMLInputElement>('[data-musou-mode]')!;
+    assert.equal(toggle.checked, !enabled);
+    toggle.click();
+    top().querySelector<HTMLElement>('[data-act="apply"]')!.click();
+    const data = JSON.parse(ta.value);
+    assert.deepEqual(data.musou, enabled ? { evolution: 'general-v1' } : undefined);
+  }
+  top().querySelector<HTMLElement>('[data-act="seats"]')!.click();
 });
 
 check('把某一家城的时代改成第 2 时代：写进 cityEra', () => {

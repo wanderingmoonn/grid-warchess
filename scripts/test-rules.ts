@@ -411,6 +411,8 @@ import { challengePlayerUnitCap, earnedChallengeIds, evaluateChallenges, resolve
 import { earnedStarsOf, markCleared, starCountOf } from '../src/storage/chapter-progress.ts';
 import { lintLevel } from '../src/core/level-lint.ts';
 import { evolutionRoutes, evolutionsFrom, isMusou, isMusouPeakType, musouKillReward } from '../src/core/musou/rules.ts';
+import { GENERAL_STARTS, generalBranch } from '../src/core/musou/general.ts';
+import { EVOLUTION_EDGES } from '../src/core/musou/chains.ts';
 import { runLevelEvents } from '../src/core/rules.ts';
 // 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
 import { isImmuneToStatus } from '../src/core/rules.ts';
@@ -21337,6 +21339,159 @@ test('无双分支不能串线，读档后仍锁定，禁掉后继不会把断�
   assert.deepEqual(choices(start), ['crossbow', 'longbow']);
 });
 
+function openGeneralMusou(expansionIds: string[] = [], disabledUnits: string[] = []): GameState {
+  const level = {
+    id: 'test:general-musou', name: '通用进化', version: 1, musou: {},
+    map: {
+      id: 'testmap:general-musou', name: '进化测试', source: 'builtin' as const,
+      w: 12, h: 12, rows: Array.from({ length: 12 }, () => '.'.repeat(12)),
+      citiesA: [{ x: 1, y: 1 }], citiesB: [{ x: 9, y: 9 }],
+    },
+    setup: { gold: { A: 5000, B: 0 }, firstSide: 'A' as const, fog: false },
+    deploy: { A: [{ type: 'militia', x: 4, y: 4 }], B: [{ type: 'ge', x: 8, y: 8 }] },
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level, expansionIds, disabledUnits }, 13);
+  assert.equal(s.config.level?.musou?.evolution, 'general-v1');
+  assert.deepEqual(level.musou, {}, '建局不能改关卡原稿');
+  return s;
+}
+
+test('无双通用树：旧表全兵种均入树，每个起点有分叉、无合流，所有价格和落子均可兑现', () => {
+  const s = openGeneralMusou(EXPANSIONS.filter((p) => p.units?.length && p.id !== 'city-works').map((p) => p.id));
+  const own = s.units.find((u) => u.owner === 'A')!;
+  const covered = new Set<string>();
+  const steps = new Set<string>();
+  let paths = 0;
+  for (const start of GENERAL_STARTS) {
+    const seen = new Set<string>();
+    function visit(type: string): void {
+      assert.ok(!seen.has(type), `${start} 在 ${type} 回环或合流`);
+      seen.add(type);
+      covered.add(type);
+      const node = generalBranch(type)!;
+      const def = s.unitTypes[type]!;
+      assert.ok(node?.role && def?.category === 'combat', type);
+      for (const next of node.children) {
+        const to = s.unitTypes[next.type]!;
+        assert.ok(to && Number(to.era) >= Number(def.era) && to.cost >= def.cost, type + ' > ' + next.type);
+        visit(next.type);
+      }
+    }
+    visit(start);
+    const routes = evolutionRoutes(s, start);
+    assert.ok(routes.length >= 2, start);
+    paths += routes.length;
+    for (const route of routes) {
+      assert.ok(isMusouPeakType(s, route.at(-1)!.type));
+      for (let i = 1; i < route.length; i++) {
+        const type = route[i - 1]!.type;
+        const toType = route[i]!.type;
+        const key = type + '>' + toType;
+        if (steps.has(key)) continue;
+        steps.add(key);
+        const from = s.unitTypes[type]!, to = s.unitTypes[toType]!;
+        own.type = type;
+        own.hp = Math.ceil(from.maxHp / 2);
+        const terrain = from.domain === 'water' ? 'water' : to.domain === 'water' ? 'shallow' : 'plain';
+        for (const y of [4, 5]) for (const x of [4, 5]) tileAtOn(s, EARTH, x, y)!.terrain = terrain;
+        const cost = Math.max(10, to.cost - from.cost);
+        assert.equal(evolutionsFrom(s, own).find((o) => o.to === toType)?.cost, cost, key);
+        const result = applyAction(s, { type: 'EVOLVE', unitId: own.id, toType });
+        assert.ok(result.ok, key);
+        const u = result.state.units.find((v) => v.id === own.id)!;
+        assert.equal(result.state.players.A.gold, s.players.A.gold - cost);
+        assert.equal(u.type, toType);
+        assert.equal(u.hp, Math.max(1, Math.round(own.hp / from.maxHp * to.maxHp)));
+        assert.equal(!!result.state.levelState?.musouPeak, i === route.length - 1);
+      }
+    }
+  }
+  const oldTargets = new Set(EVOLUTION_EDGES.map((e) => e.to));
+  for (const { from, to } of EVOLUTION_EDGES) {
+    assert.ok(covered.has(from) && covered.has(to), from + ' / ' + to);
+    if (!oldTargets.has(from)) assert.ok(evolutionRoutes(s, from).length >= 2, from);
+  }
+  assert.deepEqual([GENERAL_STARTS.length, covered.size, steps.size, paths], [40, 261, 285, 218]);
+});
+
+test('无双通用树：只开本体能封顶，禁用中间兵种不跳级，未入树兵种不冒充满级', () => {
+  const s = openGeneralMusou();
+  for (const [root, n] of Object.entries({ militia: 3, ge: 3, scout: 2, archer: 2, boat: 2, ferry: 2 })) {
+    const routes = evolutionRoutes(s, root);
+    assert.equal(routes.length, n);
+    assert.ok(routes.every((p) => isMusouPeakType(s, p.at(-1)!.type)));
+  }
+  assert.ok(isMusouPeakType(s, 'tank'));
+  assert.ok(!isMusouPeakType(s, 'farmer'));
+  assert.ok(!s.unitTypes.musou_wind_dragon && !s.unitTypes.musou_orbit_scout);
+  assert.ok(!createMatch(DEFAULT_CONFIG, 1).unitTypes.musou_fieldgun);
+  const limited = openGeneralMusou(['pack-contemporary'], ['ct_tank', 'mg']);
+  assert.ok(!isMusouPeakType(limited, 'tank'));
+  assert.deepEqual(evolutionRoutes(limited, 'archer').map((p) => p[1]!.type), ['longbow', 'longbow']);
+  assert.deepEqual(evolutionRoutes(limited, 'armoredcar').map((p) => p[1]!.type), ['ct_recon']);
+  assert.ok(!isMusouPeakType(limited, 'musketeer'));
+  assert.ok(!isMusouPeakType(limited, 'crossbow'));
+  const banned = openGeneralMusou(['space-age'], ['orbital_trooper']);
+  assert.deepEqual(evolutionRoutes(banned, 'space_trooper').map((p) => p.at(-1)!.type), ['musou_orbit_scout']);
+  banned.config.level!.banUnits = ['mg'];
+  assert.deepEqual(evolutionRoutes(banned, 'crossbow'), []);
+  assert.ok(!isMusouPeakType(banned, 'musketeer'));
+  assert.equal(evolutionRoutes(banned, 'mg')[0]![1]!.type, 'hmg', '开场已经有的机枪队仍能进化');
+});
+
+test('无双通用树：存读档和种子复盘不串线，不能借旧边表跳转', () => {
+  const s = openGeneralMusou();
+  const unit = s.units.find((u) => u.owner === 'A')!;
+  const line = ['longbow', 'mortar', 'musou_fieldgun', 'artillery'];
+  const saved = decodeGameState(encodeGameState(musouEvolveLine(s, unit.id, line.slice(0, 2))))!;
+  assert.deepEqual(evolutionsFrom(saved, saved.units.find((u) => u.id === unit.id)!).map((o) => o.to), ['musou_fieldgun']);
+  assert.ok(!applyAction(saved, { type: 'EVOLVE', unitId: unit.id, toType: 'mg' }).ok);
+  const replay = buildReplay({
+    config: s.config, seed: s.seed, actions: line.map((toType) => ({ type: 'EVOLVE', unitId: unit.id, toType })),
+  });
+  assert.ok(replay.ok);
+  assert.equal(replay.session.stopReason, null);
+  assert.equal(replay.session.finalState.units.find((u) => u.id === unit.id)!.type, 'artillery');
+  assert.deepEqual(musouEvolveLine(saved, unit.id, line.slice(2)).levelState?.musouPeak?.unitIds, [unit.id]);
+});
+
+test('无双通用树：换层、扩占地、转运和英雄唯一性先检查后扣金', () => {
+  const s = openGeneralMusou(['naval', 'fantasy', 'pack-contemporary']);
+  const u = s.units.find((p) => p.owner === 'A')!;
+  const foe = s.units.find((p) => p.owner === 'B')!;
+  const buy = (toType: string) => applyAction(s, { type: 'EVOLVE', unitId: u.id, toType });
+  const forbid = (toType: string, why: RegExp) => {
+    const result = buy(toType);
+    assert.ok(!result.ok);
+    assert.match(result.reason, why);
+    assert.equal(s.players.A.gold, 5000);
+  };
+  u.type = 'serpent-man';
+  forbid('siren', /浅滩/);
+  tileAtOn(s, EARTH, u.x, u.y)!.terrain = 'shallow';
+  assert.ok(buy('siren').ok);
+  u.type = 'elite-cavalry';
+  Object.assign(foe, { type: 'harpy', x: u.x, y: u.y });
+  forbid('griffin-rider', /上空/);
+  assert.ok(buy('cataphract').ok);
+  u.type = 'paladin';
+  Object.assign(foe, { type: 'angel', owner: 'A', x: 8, y: 8 });
+  forbid('angel', /英雄/);
+  foe.owner = 'B';
+  assert.ok(buy('angel').ok);
+  u.type = 'ferry';
+  u.cargo = [{ ...u, type: 'archer', id: 'passenger' }];
+  forbid('tower_ship', /先卸载/);
+  const convoy = buy('musou_ferry');
+  assert.ok(convoy.ok);
+  assert.equal(convoy.state.units.find((p) => p.id === u.id)!.cargo?.[0]?.id, 'passenger');
+  delete u.cargo;
+  u.type = 'nv_transport';
+  forbid('nv_fleet_carrier', /2×2/);
+  for (const y of [4, 5]) for (const x of [4, 5]) tileAtOn(s, EARTH, x, y)!.terrain = 'water';
+  assert.ok(buy('nv_fleet_carrier').ok);
+});
+
 test('无双旧档沿用原始边表，坦克可转侦察车，长弓也能走旧机枪线', () => {
   for (const [key, line] of [
     ['lone-scout', ['knight', 'hussar', 'armoredcar', 'tank', 'ct_recon']],
@@ -21345,8 +21500,17 @@ test('无双旧档沿用原始边表，坦克可转侦察车，长弓也能走�
     const level = { ...levelById('level:musou-' + key)!, musou: { chainTarget: 'musou_recruit' },
       expansions: { require: ['pack-contemporary'] } };
     const old = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+    // 还原历史快照：当时没有路线版本。再用同一份开局参数验证不带快照的种子回放。
+    delete old.config.level!.musou!.evolution;
     old.players.A.gold = 3000;
     const id = old.units.find((u) => u.owner === 'A')!.id;
+    const replay = buildReplay({
+      config: { ...old.config, level: { ...level, setup: { ...level.setup, gold: { A: 3000, B: 0 } } } },
+      seed: old.seed, actions: line.map((toType) => ({ type: 'EVOLVE', unitId: id, toType })),
+    });
+    assert.ok(replay.ok);
+    assert.equal(replay.session.stopReason, null);
+    assert.equal(replay.session.finalState.units.find((u) => u.id === id)!.type, line.at(-1));
     const saved = decodeGameState(encodeGameState(musouEvolveLine(old, id, line.slice(0, 2))))!;
     assert.deepEqual(musouEvolveLine(saved, id, line.slice(2)).levelState?.musouPeak?.unitIds, [id]);
   }

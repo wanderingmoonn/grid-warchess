@@ -49,6 +49,7 @@ import {
   musouAllowsProduce,
   musouCityHealPct,
   musouKillReward,
+  usesEvolutionTree,
 } from './musou/rules.ts';
 import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
 import type {
@@ -103,6 +104,8 @@ import {
   energyReport,
   hasGyro,
   hasHoverModule,
+  fitsFrame,
+  moduleById,
   offlineModules,
   weaponsOf,
   noteWeaponFired,
@@ -111,7 +114,7 @@ import {
   type WeaponProfile,
 } from './armor.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
-import { airwingOps, deckOf } from './naval-carrier.ts';
+import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
 import {
   noteHeatAt, 
   noteHeatCell, 
@@ -6189,9 +6192,9 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
         const fromType = before?.type;
         // 已经开火再换型，不能把多射兵种的余弹带给单射兵种，也不补发新次数。
         // 只对新进化树结算，历史回放保留原来的行动顺序。
-        const spent = next.config.level?.musou?.evolution === 'defense-v1' && before?.attacksLeft !== undefined
+        const spent = usesEvolutionTree(next) && before?.attacksLeft !== undefined
           ? Math.max(0, attacksPerTurn(next, before) - before.attacksLeft) : 0;
-        const evolved = doEvolve(next, action.unitId, action.toType);
+        const evolved = doEvolve(next, action.unitId, action.toType, musouEvolutionRestriction);
         if (evolved.ok && fromType) {
           if (spent > 0 && before?.attacksLeft !== undefined) {
             before.attacksLeft = Math.min(before.attacksLeft, Math.max(0, attacksPerTurn(next, before) - spent));
@@ -7776,6 +7779,35 @@ function doBuild(
       : `${builderDef.name} 在 ${cellName(x, y)} 修建了 ${def.name}`,
   );
   return { ok: true, state: s };
+}
+
+/** 通用树可跨水陆、空地和占地尺寸。暂时站不下仍能看路线，但不能扣钱落子。 */
+export function musouEvolutionRestriction(s: GameState, u: Unit, toType: string): string | null {
+  if (s.config.level?.musou?.evolution !== 'general-v1') return null;
+  const def = s.unitTypes[toType];
+  if (!def) return '本局没有这个兵种';
+  const blocked = heroBlocked(s, u.owner, def);
+  if (blocked) return blocked;
+  const cargo = u.cargo ?? [];
+  if (cargo.length > holdCapacityOf(def) || cargo.some((pax) => !canHold(def, utype(s, pax.type)).ok)) {
+    return '新兵种装不下现有乘员，请先卸载';
+  }
+  if (deckOf(u).length > (deckSpecOf(def)?.capacity ?? 0)) return '甲板容量不足，请先放飞舰载机';
+  const moving = { ...u, type: toType };
+  if (u.modules?.length) {
+    moving.modules = [];
+    for (const id of u.modules) {
+      const module = moduleById(id);
+      if (!module || !fitsFrame(moving, def, module)) return '新机体不兼容现有模块，请先拆卸';
+      moving.modules.push(id);
+    }
+  }
+  if (!canStandAt(s, u.x, u.y, toType, { moving })) {
+    if (footprintOf(s, moving) > 1) return '请移到能容纳 2×2 占地的空位';
+    if (def.domain === 'water') return '请移到可通航的浅滩或桥面';
+    return airLayer(def) ? '此格上空已被占用，请先移开' : '当前格无法落脚，请先移到空地';
+  }
+  return null;
 }
 
 /** 关卡和挑战对升城的限制，同时适用于手动升级和无双进化。 */

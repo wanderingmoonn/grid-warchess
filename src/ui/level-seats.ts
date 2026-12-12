@@ -88,6 +88,11 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
               placeholder="蓝方 自动" data-gold="B" />
           </span>
         </label>
+        <label class="editor-check">
+          <input type="checkbox" data-musou-mode ${level.musou ? 'checked' : ''}>
+          无双模式（守军进化）
+        </label>
+        <div class="field-hint">开启后，玩家靠击杀赚金，城市不产金，默认不能招兵。请在「摆兵」放入守军，在「扩展与 AI」选择扩展。</div>
         <div class="level-seat-count" data-count></div>
         <div class="level-seat-allies">
           <label class="editor-check"><input type="checkbox" data-allies> 同盟（同一队的互为友军）</label>
@@ -400,6 +405,11 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
         ...(noUpgrade?.length ? { noUpgrade } : {}),
       };
       const next = withLevelCities({ ...level, seats }, cities);
+      if (q<HTMLInputElement>('[data-musou-mode]').checked) {
+        next.musou ??= { evolution: 'general-v1' };
+      } else {
+        delete next.musou;
+      }
       const setup = { ...(level.setup ?? {}) };
       if (startEra === undefined) delete (setup as { startEra?: number }).startEra;
       else setup.startEra = startEra;

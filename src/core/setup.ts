@@ -23,6 +23,7 @@ import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
+import { addGeneralSpecialists } from './musou/general.ts';
 import {
   activeChallengesOf,
   applyChallengeUnitBuff,
@@ -204,6 +205,8 @@ export function createMatch(
    */
   const checkedLevel = config.level ? validateLevel(config.level) : null;
   const level = checkedLevel && checkedLevel.ok ? checkedLevel.level : null;
+  // 只给新开局的关卡副本确定路线，读档不会经过建局，也不改编辑器里的原稿。
+  if (level?.musou) level.musou.evolution ??= 'general-v1';
   /*
    * 关卡校验没过 → 这一局会**静默**按随机地图开。
    *
@@ -568,6 +571,7 @@ export function createMatch(
     if (unitTypes[id]) continue;
     unitTypes[id] = { ...def, builds: def.builds ? [...def.builds] : undefined };
   }
+  if (level?.musou?.evolution === 'general-v1') addGeneralSpecialists(unitTypes);
 
   // ---- 城市 ----
   const cities: City[] = [];

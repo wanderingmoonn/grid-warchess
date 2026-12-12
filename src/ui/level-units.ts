@@ -200,8 +200,7 @@ export function openLevelUnits(opts: LevelUnitsOptions): void {
         <div class="level-ban">
           <div class="field-label">禁用兵种</div>
           <div class="field-hint">
-            这一关两边都不能造它们——**事件刷兵不受影响**。用来挡"玩家拿敌人的招牌兵反打敌人"，
-            比如邪龙关里那条邪龙王。
+            双方都不能生产这些兵种。通用无双里也不能进化成它们。开局部署和事件刷兵照常生效。
           </div>
           <div class="level-rules-filter">
             <input class="level-say-input" data-ban-query placeholder="搜兵种名（空着只显示已禁用的）" value="${esc(banQuery)}">

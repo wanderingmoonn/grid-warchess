@@ -197,6 +197,11 @@ function configOf(r: ReplayReport): { config: MatchConfig; exact: boolean; warns
  * 那一层的迁移。改这一处之前，先读 `docs/SAVE-COMPAT.md` 第一节的适用范围。
  */
 function configForReplaySetup(config: MatchConfig): MatchConfig {
+  // v0.9.173 及以前未标路线的种子报告使用旧边表。带开局快照的报告不走这里。
+  const level = config.level;
+  if (level?.musou && !level.musou.evolution) {
+    config = { ...config, level: { ...level, musou: { ...level.musou, evolution: 'legacy' } } };
+  }
   const ids = restoreArmorPrerequisite(config.expansionIds);
   if (ids === config.expansionIds) return config;
   const savedUnits = new Set(config.enabledUnits);

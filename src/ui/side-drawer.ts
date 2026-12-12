@@ -1,6 +1,6 @@
 import type { PlayerView } from '../core/fog.ts';
 import { evolutionsFrom } from '../core/musou/rules.ts';
-import { citiesOf, cityName, utype } from '../core/rules.ts';
+import { citiesOf, cityName, musouEvolutionRestriction, utype } from '../core/rules.ts';
 import type { City, GameState, PlayerId, Unit } from '../core/types.ts';
 import { logEventSays } from './log-fold.ts';
 import { extraResourceSummary } from './panel.ts';
@@ -182,7 +182,7 @@ export function createSideDrawer(deps: {
     drawerEl.dataset.compactUnit = String(compactUnit);
     const readiness = compactUnit && myTurn() ? [moveAvailable ? '可移动' : '', attackAvailable ? '可攻击' : ''].filter(Boolean) : [];
     if (compactUnit && unit && myTurn() && state.config.level?.musou) {
-      const cheapest = evolutionsFrom(view.state, unit)[0];
+      const cheapest = evolutionsFrom(view.state, unit).find((o) => !musouEvolutionRestriction(view.state, unit, o.to));
       if (cheapest) readiness.push(cheapest.affordable ? '可进化' : `进化差 ${cheapest.cost - view.state.players[unit.owner].gold} 金`);
     }
     const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')

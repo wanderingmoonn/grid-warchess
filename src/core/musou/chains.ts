@@ -1,8 +1,8 @@
 /**
- * 无双模式的进化边表（**由脚本生成，别手改**）。
+ * v0.9.173 及以前的通用进化边表。为复现旧存档和旧回放冻结，禁止重新生成。
  *
  * 来源：`docs/DESIGN-UNIT-EVOLUTION-CHAINS.md`
- * 生成：`node --experimental-strip-types scripts/build-musou-chains.ts`
+ * 新开局改用 general.ts 或 branches.ts，导表脚本只读新规则。
  *
  * 共 341 条边。边表里**故意不判"本局有没有这个兵种"**：
  * 文档覆盖本体 + 全部扩展，而一局只开其中几个包。真正的裁剪发生在运行时

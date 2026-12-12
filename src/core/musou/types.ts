@@ -12,8 +12,8 @@
  * （见 `musou/rules.ts` 里每个函数的第一句），普通对局零影响。
  */
 export interface MusouConfig {
-  /** 守城三关使用互斥分支。未指定时沿用原有通用边表，兼容旧存档和回放。 */
-  evolution?: 'defense-v1';
+  /** 建局时写入使用的树。守城三关有专属路线，通用树按扩展裁剪。legacy 供旧版种子回放。 */
+  evolution?: 'defense-v1' | 'general-v1' | 'legacy';
   /**
    * 每击杀一个敌方单位得到的钱。
    *

@@ -1,118 +1,183 @@
 /**
- * 从 `docs/DESIGN-UNIT-EVOLUTION-CHAINS.md` 生成进化边表。
- *
- * 用法：`node --experimental-strip-types scripts/build-musou-chains.ts`
- *
- * ── 为什么用脚本而不是手抄 ────────────────────────────────────
- *
- * 那份设计文档本身就是作者按表格整理的（一行一条链、一列一个时代）。手抄一遍
- * 一定会漏、会和文档走偏；解析一遍既快又能保证"文档改了、重新跑一次就是新的"。
- *
- * ── 解析规则 ──────────────────────────────────────────────────
- *
- * 表格单元格里一个兵种长这样：`` 长枪兵 `spearman` (55) ``；
- * 一格多兵种用 `<br>` 分隔（同代多分支）；
- * 一格自带箭头（`小史莱姆 → 史莱姆`）表示**同格内**的前后关系。
- *
- * 一条链 = 按列顺序把每格的兵种摊平成一串，相邻两个之间连一条边。
- * 兄弟分支（同一格的多个兵）**互不连边**——它们是从上一格分出来的岔路，
- * 不是彼此的前置。
+ * 直接用实际对局的进化规则生成路线总表，不再反向解析设计稿。
+ * 默认写 docs/MUSOU-ROUTES.md，--check 只比对，--json 输出结构化数据。
  */
-
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
+import { EXPANSIONS, expansionById } from '../src/core/expansions.ts';
+import { sideLevels, type LevelDef } from '../src/core/level.ts';
+import { magicAtkOfDef } from '../src/core/magic-fields.ts';
+import { GENERAL_STARTS, generalBranch } from '../src/core/musou/general.ts';
+import { evolutionRoutes, evolveCost, isMusouPeakType } from '../src/core/musou/rules.ts';
+import type { EvolutionBranch } from '../src/core/musou/branches.ts';
+import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import type { GameState } from '../src/core/types.ts';
+import { airLayer } from '../src/core/rules.ts';
 
-interface Edge {
-  from: string;
-  to: string;
-  /** 出处（表格所在的小节标题），只用于生成注释，运行时不用 */
-  section: string;
-  /** 同一格内的多兵种，用来判断"分支" */
-  branch: number;
+const file = 'docs/MUSOU-ROUTES.md';
+const generic: LevelDef = {
+  id: 'test:musou-table', name: '通用无双', version: 1, musou: {},
+  map: {
+    id: 'testmap:musou-table', name: '路线核对', source: 'builtin', w: 12, h: 12,
+    rows: Array.from({ length: 12 }, () => '.'.repeat(12)), citiesA: [{ x: 1, y: 1 }], citiesB: [{ x: 9, y: 9 }],
+  },
+  deploy: { A: [{ type: 'militia', x: 4, y: 4 }], B: [{ type: 'ge', x: 8, y: 8 }] },
+};
+const origin = new Map<string, string>();
+for (const pack of EXPANSIONS) {
+  for (const def of pack.units ?? []) {
+    if (generalBranch(def.id)) origin.set(def.id, pack.id);
+  }
+}
+const allPacks = [...new Set(origin.values())];
+const games = new Map<string, GameState>();
+function match(ids: string[]): GameState {
+  const key = [...ids].sort().join(',');
+  if (!games.has(key)) games.set(key, createMatch({ ...DEFAULT_CONFIG, expansionIds: ids, level: generic }, 1));
+  return games.get(key)!;
+}
+const full = match(allPacks);
+const packName = (id: string) => expansionById(id)!.name;
+
+function required(type: string): string[] {
+  const def = full.unitTypes[type]!;
+  const ids = new Set<string>();
+  function add(id?: string): void {
+    if (!id || ids.has(id)) return;
+    for (const prior of expansionById(id)?.requires ?? []) add(prior);
+    ids.add(id);
+  }
+  add(origin.get(type) ?? origin.get(def.artId ?? ''));
+  add(def.requiresPack);
+  return [...ids];
 }
 
-const DOC = path.resolve('docs/DESIGN-UNIT-EVOLUTION-CHAINS.md');
-const OUT = path.resolve('src/core/musou/chains.ts');
+const duplicateNames = new Set<string>();
+const names = new Set<string>();
+for (const def of Object.values(full.unitTypes)) {
+  if (!generalBranch(def.id)) continue;
+  if (names.has(def.name)) duplicateNames.add(def.name);
+  names.add(def.name);
+}
+function describe(state: GameState, node: EvolutionBranch) {
+  const type = node.type;
+  const d = state.unitTypes[type]!;
+  const pack = origin.get(type);
+  const name = duplicateNames.has(d.name) && pack ? `${d.name}（${packName(pack)}）` : d.name;
+  return {
+    type, name, role: node.role, era: d.era, cost: d.cost, hp: d.maxHp, atk: d.atk,
+    magic: magicAtkOfDef(d), burst: d.burst ?? 1, armor: d.armor, move: d.move, range: d.range,
+    splash: d.splash ?? 0, footprint: d.footprint ?? 1, hold: d.carry?.hold?.max ?? 0,
+    deck: d.carry?.deck?.max ?? 0, domain: airLayer(d) ? '空中' : d.domain === 'water' ? '水面' : '地面',
+    specialty: type.startsWith('musou_'), hero: !!d.hero, frame: !!d.armorFrame,
+  };
+}
 
-const lines = fs.readFileSync(DOC, 'utf8').split(/\r?\n/);
+const units = new Map<string, ReturnType<typeof describe> & { scope: string; packs: string[] }>();
+const edges = new Map<string, { scope: string; from: string; to: string; price: number; fixed: boolean }>();
+interface Route {
+  scope: string;
+  path: string[];
+  packs: string[];
+  extensions: string[][];
+  costs: number[];
+  total: number;
+}
+const routes: Route[] = [];
+const levels: { name: string; gold: number; starts: string[] }[] = [];
 
-let section = '';
-const edges: Edge[] = [];
-/** 去重：同一条边只留一条（不同表里会重复描述同一条链） */
-const seen = new Set<string>();
+function record(state: GameState, path: EvolutionBranch[], ids: string[], extensions: string[][]): void {
+  const scope = state.config.level!.name;
+  const costs: number[] = [];
+  for (const [i, node] of path.entries()) {
+    const to = node.type;
+    const key = scope + ':' + to;
+    if (!units.has(key)) {
+      const packs = state.config.level!.musou!.evolution === 'general-v1' ? required(to) : ids;
+      units.set(key, { scope, ...describe(state, node), packs: packs.map(packName) });
+    }
+    if (i === 0) continue;
+    const from = path[i - 1]!.type;
+    const price = evolveCost(state, from, to);
+    const fixed = state.config.level!.musou?.costTable?.[from + '>' + to] !== undefined;
+    edges.set(scope + ':' + from + '>' + to, { scope, from, to, price, fixed });
+    costs.push(price);
+  }
+  routes.push({
+    scope, path: path.map((n) => n.type), packs: ids.map(packName),
+    extensions: extensions.map((group) => group.map(packName)), costs, total: costs.reduce((a, b) => a + b, 0),
+  });
+}
 
-/** 从一格文本里按顺序抽出兵种 id（保留 `<br>` 与 `→` 的顺序） */
-function idsInCell(cell: string): string[] {
-  const out: string[] = [];
-  for (const part of cell.split(/<br\s*\/?>/i)) {
-    for (const piece of part.split(/→|->/)) {
-      const m = piece.match(/`([a-z0-9][a-z0-9_-]*)`/);
-      if (m) out.push(m[1]!);
+for (const level of sideLevels().filter((l) => l.musou?.evolution === 'defense-v1')) {
+  const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+  const starts = s.units.filter((u) => u.owner === 'A').map((u) => u.type);
+  levels.push({ name: level.name, gold: s.players.A.gold, starts });
+  for (const type of starts) {
+    for (const path of evolutionRoutes(s, type)) record(s, path, s.config.expansionIds, []);
+  }
+}
+
+// 只打开走到候选终点必需的包。此时还没封顶，打开更多包也不会在这里封顶。
+// 这样可找出所有包组合下的不同终点，不用把几百种配置全部塞进读者的表。
+for (const start of GENERAL_STARTS) {
+  const seen = new Set<string>();
+  for (const path of evolutionRoutes(full, start)) {
+    for (let i = 1; i < path.length; i++) {
+      const end = path[i]!;
+      if (seen.has(end.type)) continue;
+      seen.add(end.type);
+      const prefix = path.slice(0, i + 1);
+      const ids = [...new Set(prefix.flatMap((n) => required(n.type)))];
+      const state = match(ids);
+      if (!isMusouPeakType(state, end.type)) continue;
+      assert.ok(evolutionRoutes(state, start).some((r) => r.at(-1)!.type === end.type), end.type);
+      const extras = new Set(end.children.map((c) => required(c.type).filter((id) => !ids.includes(id)).join(',')));
+      assert.ok(!extras.has(''));
+      record(state, prefix, ids, [...extras].map((s) => s.split(',')));
     }
   }
-  return out;
 }
 
-for (const line of lines) {
-  const head = line.match(/^#{2,4}\s+(.+?)\s*$/);
-  if (head) {
-    section = head[1]!.trim();
-    continue;
-  }
-  if (!line.startsWith('|')) continue;
-  /* 表头与分隔行跳过 */
-  if (/^\|[\s:-]+\|/.test(line)) continue;
-  if (/^\|\s*兵种|^\|\s*进化链|^\|\s*职业线|^\|\s*舰种线|^\|\s*机种线|^\|\s*种族线|^\|\s*道途线|^\|\s*异化线/.test(line)) continue;
-
-  const cells = line.split('|').slice(1, -1);
-  /* 第一列是名字，后面全是时代列 */
-  const eras = cells.slice(1).map(idsInCell);
-
-  let prev: string[] = [];
-  for (const cell of eras) {
-    if (cell.length === 0) continue;
-    for (const from of prev) {
-      for (const to of cell) {
-        if (from === to) continue;
-        const key = `${from}>${to}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        edges.push({ from, to, section, branch: cell.length });
-      }
+function markdown(): string {
+  const list = routes.filter((r) => r.scope === generic.name);
+  const max = list.filter((r) => !r.extensions.length).length;
+  const lines = [
+    '# 无双兵种进化总表',
+    '',
+    `内置三关有 ${routes.length - list.length} 条守军路线。通用树有 ${GENERAL_STARTS.length} 个起点，收录 ${list.length} 种可达终点组合，其中全开相关扩展时有 ${max} 条路线。`,
+    '',
+    '每行从起点算到终点，括号里是这一步的金币。总价不扣开局金。自制关可以改价，也可以直接从中间兵种开局。',
+    '',
+    '「所需扩展」列出走完这条路线所需的包。「后续扩展」按组列出能继续升级的条件，组内的包要同时开启，任一组满足即可继续。禁用某个兵种会隐藏经过它的路线。',
+    '',
+    '新建自制关时，在「席位」里开启无双模式，再用「摆兵」放置守军。详见[无双关卡配置](MUSOU-MODE.md)。',
+    '',
+    '<!-- 由 scripts/build-musou-chains.ts 根据游戏规则导出。 -->',
+  ];
+  for (const scope of [...levels.map((l) => l.name), generic.name]) {
+    lines.push('', '## ' + scope, '');
+    const level = levels.find((l) => l.name === scope);
+    if (level) lines.push(`普通难度开局 ${level.gold} 金。${level.starts.length > 1 ? '两名守军共用金币，分别选择自己的路线。' : ''}`, '');
+    lines.push('| 起点 | 后续兵种与单步金币 | 终点定位 | 合计金币 | 所需扩展 | 后续扩展 |', '|---|---|---|---:|---|---|');
+    for (const row of routes.filter((r) => r.scope === scope)) {
+      const path = row.path.map((t) => units.get(scope + ':' + t)!);
+      const steps = path.slice(1).map((u, i) => `${u.name}（${row.costs[i]}）`).join(' → ');
+      const next = row.extensions.map((a) => a.join('＋')).join(' 或 ');
+      lines.push(`| ${path[0]!.name} | ${steps} | ${path.at(-1)!.role} | ${row.total} | ${row.packs.join('＋') || '本体'} | ${next || '无'} |`);
     }
-    prev = cell;
   }
+  return lines.join('\n') + '\n';
 }
 
-const body = edges
-  .map((e) => `  { from: '${e.from}', to: '${e.to}' },`)
-  .join('\n');
-
-const file = `/**
- * 无双模式的进化边表（**由脚本生成，别手改**）。
- *
- * 来源：\`docs/DESIGN-UNIT-EVOLUTION-CHAINS.md\`
- * 生成：\`node --experimental-strip-types scripts/build-musou-chains.ts\`
- *
- * 共 ${edges.length} 条边。边表里**故意不判"本局有没有这个兵种"**：
- * 文档覆盖本体 + 全部扩展，而一局只开其中几个包。真正的裁剪发生在运行时
- * （\`evolutionsFrom\` 里查 \`state.unitTypes\`）——不开的包，它的分支自然不出现，
- * 开了立刻长出来，不需要重新生成这张表。
- *
- * 升级费用同样不写死在这里：默认按两个兵种的造价差算（见 \`musou/rules.ts\`），
- * 关卡要改就自己在 \`LevelDef.musou.costTable\` 里覆盖。
- */
-
-export interface EvolutionEdge {
-  from: string;
-  to: string;
+if (process.argv.includes('--json')) {
+  console.log(JSON.stringify({ levels, routes, units: [...units.values()], edges: [...edges.values()] }));
+} else {
+  const body = markdown();
+  if (process.argv.includes('--check')) {
+    assert.ok(fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n') === body, '进化表已变更，请重新运行 scripts/build-musou-chains.ts');
+  } else {
+    fs.writeFileSync(file, body);
+  }
+  console.log(`${file} 共 ${routes.length} 条路线`);
 }
-
-export const EVOLUTION_EDGES: readonly EvolutionEdge[] = [
-${body}
-];
-`;
-
-fs.mkdirSync(path.dirname(OUT), { recursive: true });
-fs.writeFileSync(OUT, file, 'utf8');
-console.log(`生成 ${OUT}：${edges.length} 条边，来自 ${new Set(edges.map((e) => e.section)).size} 个小节`);

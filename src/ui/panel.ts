@@ -112,6 +112,7 @@ import {
   incomeResOf,
   musouBountyFor,
   musouCityUpgrades,
+  musouEvolutionRestriction,
   unitYield,
   unitsOf,
   utype,
@@ -127,7 +128,7 @@ import { skillsOf } from '../core/query.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
 import { magicAtkOfUnitNow, magicResOfUnitNow } from '../core/fantasy/magic.ts';
-import { cycleOfDef } from '../core/magic-fields.ts';
+import { cycleOfDef, magicAtkOfDef } from '../core/magic-fields.ts';
 import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 
 /**
@@ -2124,7 +2125,7 @@ function evolveButtons(s: GameState, unit: Unit): string {
   const routes = evolutionRoutes(s, unit.type);
   if (!options.length) {
     const peak = routes[0]?.[0];
-    return peak && !peak.children.length ? `<div class="evolve-peak">已满级 · ${escapeHtml(peak.role)}</div>` : '';
+    return peak && isMusouPeakType(s, unit.type) ? `<div class="evolve-peak">已满级 · ${escapeHtml(peak.role)}</div>` : '';
   }
   const extra = !s.levelState?.musouPeak && musouBonusSize(s.config.level);
   const buttons = options.map((o) => {
@@ -2137,17 +2138,22 @@ function evolveButtons(s: GameState, unit: Unit): string {
     const def = s.unitTypes[o.to]!;
     const goal = isMusouPeakType(s, o.to);
     const ends = paths.map((p) => escapeHtml(s.unitTypes[p[p.length - 1]!.type]!.name));
+    const blocked = musouEvolutionRestriction(s, unit, o.to);
     const gap = o.cost - s.players[unit.owner].gold;
     const burst = def.burst ? ' × ' + def.burst : '';
     const splash = def.splash ? ` · ${def.splashLine ? '直线' : ''}溅射 ${def.splash}` : '';
-    const stats = step ? `攻 ${def.atk}${burst} · 甲 ${def.armor} · 移 ${def.move} · 射程 ${def.range}${splash}` : '';
-    const notes = [stats, !goal && ends.length ? '满级 → ' + ends.join(' / ') : '', extra && goal ? `满级追加 ${extra} 名新募民兵` : ''];
+    const magic = magicAtkOfDef(def);
+    const stats = step ? `攻 ${def.atk}${burst}${magic ? ' · 魔攻 ' + magic : ''} · 甲 ${def.armor} · 移 ${def.move} · 射程 ${def.range}${splash}` : '';
+    const destinations = ends.length > 3 ? ends.slice(0, 2).join(' / ') + ` 等 ${ends.length} 种` : ends.join(' / ');
+    const notes = [stats, !goal && ends.length ? '满级 → ' + destinations : '', extra && goal ? `满级追加 ${extra} 名新募民兵` : ''];
+    const reason = blocked ?? (o.affordable ? '' : `金币不足，还差 ${gap} 金`);
     return `<button class="btn btn-sm btn-block evolve-option" data-act="evolve"
       data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${
-        o.affordable ? '' : ` disabled title="金币不足，还差 ${gap} 金"`
+        reason ? ` disabled title="${escapeHtml(reason)}"` : ''
       }>
       <span class="evolve-label"><strong>${escapeHtml(o.name)}</strong>${step ? `<span>${escapeHtml(step.role)}</span>` : ''}<b>${o.cost} 金</b></span>${bonus ? `<span class="evolve-city">${bonus}</span>` : ''}
       ${notes.filter(Boolean).map((text) => `<span>${text}</span>`).join('')}
+      ${blocked ? `<span class="evolve-gap">${escapeHtml(blocked)}</span>` : ''}
       ${o.affordable ? '' : `<span class="evolve-gap">还差 ${gap} 金</span>`}
     </button>`;
   });
