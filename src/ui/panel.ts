@@ -103,9 +103,12 @@ import {
   recruitSpawnCells,
   rebuildCost,
   rebuildProblem,
+  cityDefenseAfterUpgrade,
   cityIncomeOf,
+  cityUpgradeRestriction,
   incomeResOf,
   musouBountyFor,
+  musouCityUpgrades,
   unitYield,
   unitsOf,
   utype,
@@ -2097,16 +2100,19 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
 function evolveButtons(s: GameState, unit: Unit): string {
   const options = evolutionsFrom(s, unit);
   if (options.length === 0) return '';
+  const buttons = options.map((o) => {
+    const upgrades = musouCityUpgrades(s, unit.owner, o.to);
+    const bonus = upgrades.length === 1
+      ? ` · 城市免费升至${escapeHtml(upgrades[0]!.era.short)}`
+      : upgrades.length ? ` · ${upgrades.length} 座城免费升级` : '';
+    return `<button class="btn btn-sm btn-block" data-act="evolve"
+      data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${
+        o.affordable ? '' : ' disabled title="金币不足"'
+      }>${escapeHtml(o.name)} · ${o.cost} 金${bonus}</button>`;
+  });
   return `<div class="evolve-block" style="margin-top:10px">
     <div class="hint" style="margin:0 0 6px">进化（花钱，不占行动）</div>
-    ${options
-      .map(
-        (o) => `<button class="btn btn-sm btn-block" data-act="evolve"
-      data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${
-          o.affordable ? '' : ' disabled title="金币不足"'
-        }>${escapeHtml(o.name)} · ${o.cost} 金</button>`,
-      )
-      .join('')}
+    ${buttons.join('')}
   </div>`;
 }
 
@@ -2197,6 +2203,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const mine = !spectating && city.owner === me;
   const cityIncome = cityIncomeOf(s, city);
   const defenseOnly = mine && isMusouPlayer(s, me) && !musouAllowsProduce(s);
+  const upgradeLock = defenseOnly ? cityUpgradeRestriction(s, me) : null;
   const healPct = defenseOnly ? musouCityHealPct(s) : 0;
   const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
   const ratio = city.hp / city.maxHp;
@@ -2247,6 +2254,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const upgradeTarget = upgradeTargetOf(s, city);
   const upgradeCost = upgradeTarget ? upgradeTarget.cost : null;
   const nextEra = upgradeTarget ? upgradeTarget.era : null;
+  const nextDefense = nextEra ? cityDefenseAfterUpgrade(city, nextEra) : null;
 
   // 城里只产"能被派出去的单位"，建筑要用建造单位去盖。
   // 两个判据都问 core/draft：选卡模式下"名单外的造不了"和"旧兵照样能造"
@@ -2371,20 +2379,22 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const upgradeBlock =
     mine && city.ruined
       ? '<div class="hint">这座城市已成废墟：先派一支陆军走进去接管，接管之后才能升级。</div>'
-      : mine && nextEra && upgradeCost !== null
-        ? `<button class="upgrade-btn" data-act="${ordering ? 'order-add' : 'upgrade'}"${
-            ordering ? ` data-type="${ORDER_UPGRADE}" data-site="${city.id}"` : ''
-          } ${ordering ? (queueFull ? 'disabled' : '') : !myTurn || gold < upgradeCost ? 'disabled' : ''}>
-           <span class="upgrade-main">
-             <b>升级到「${nextEra.name}」</b>
-             <span>耐久 ${city.maxHp} → ${nextEra.cityMaxHp} · 护甲 ${city.armor} → ${nextEra.cityArmor}${cityIncome > 0 ? ` · 收入 ${cityIncome} → ${nextEra.cityIncome}` : ''}</span>
-           </span>
-           <span class="price">${upgradeCost}</span>
-           ${ordering ? '<span class="order-tag">＋队列</span>' : ''}
-         </button>`
-        : mine
-          ? '<div class="hint">已经是最高时代。</div>'
-          : '';
+      : upgradeLock
+        ? `<div class="hint">${escapeHtml(upgradeLock)}。守军仍可进化。</div>`
+        : mine && nextEra && nextDefense && upgradeCost !== null
+          ? `<button class="upgrade-btn" data-act="${ordering ? 'order-add' : 'upgrade'}"${
+              ordering ? ` data-type="${ORDER_UPGRADE}" data-site="${city.id}"` : ''
+            } ${ordering ? (queueFull ? 'disabled' : '') : !myTurn || gold < upgradeCost ? 'disabled' : ''}>
+             <span class="upgrade-main">
+               <b>${defenseOnly ? '提前' : ''}升级到「${nextEra.name}」</b>
+               <span>耐久 ${city.maxHp} → ${nextDefense.maxHp} · 护甲 ${city.armor} → ${nextDefense.armor}${cityIncome > 0 ? ` · 收入 ${cityIncome} → ${nextEra.cityIncome}` : ''}</span>
+             </span>
+             <span class="price">${upgradeCost}</span>
+             ${ordering ? '<span class="order-tag">＋队列</span>' : ''}
+           </button>`
+          : mine
+            ? '<div class="hint">已经是最高时代。</div>'
+            : '';
 
   return `
     <div class="unit-head">
@@ -2421,7 +2431,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     ${upgradeBlock}
     ${
       defenseOnly
-        ? '<div class="hint">城市不产金，也不能招兵。选中敌军可查看击杀赏金。</div>'
+        ? `<div class="hint">城市不产金，也不能招兵。${upgradeLock ? '' : '守军进化到更高时代时，城市免费跟进。'}</div>`
         : mine
         ? `<div class="card-title" style="margin-top:14px">${
                     ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : '生产'

@@ -20951,6 +20951,11 @@ test('无双首杀：斥候靠首杀升骑士，反击击杀也只发一次赏�
   const evolved = applyAction(kill.state, upgrade);
   assert.ok(evolved.ok);
   assert.equal(evolved.state.players.A.gold, 0);
+  assert.equal(kill.state.cities[0]!.era, 1, '进化不改写前一手');
+  const city = evolved.state.cities[0]!;
+  assert.deepEqual([city.era, city.hp, city.maxHp, city.armor], [2, 63, 63, 6]);
+  assert.equal(incomeOf(evolved.state, 'A'), 0);
+  assert.deepEqual(evolved.state.upgradedSeats, ['A']);
 
   const red = musouEndTurn(s);
   musouEnemies(red)[0]!.hp = 1;
@@ -20960,6 +20965,68 @@ test('无双首杀：斥候靠首杀升骑士，反击击杀也只发一次赏�
   assert.equal(counter.state.players.B.gold, 0);
   assert.equal(counter.state.log.filter((l) => l.text === '击杀奖励 +25 金').length, 1);
   assert.equal(musouEndTurn(counter.state).players.A.gold, 45);
+});
+
+test('无双双兵跨时代升城保留损伤与加成，读档后另一人跟上不重复加城防', () => {
+  const s = openMusouLevel('level:musou-desert-command');
+  const knight = s.units.find((u) => u.owner === 'A' && u.type === 'knight')!;
+  const spear = s.units.find((u) => u.owner === 'A' && u.type === 'spearman')!;
+  Object.assign(s.cities[0]!, { hp: 36, maxHp: 50, armor: 6 });
+  const first = applyAction(s, { type: 'EVOLVE', unitId: knight.id, toType: 'hussar' });
+  assert.ok(first.ok);
+  assert.equal(first.state.players.A.gold, 0, '只花进化的 55 金');
+  const back = decodeGameState(encodeGameState(first.state))!;
+  const city = back.cities[0]!;
+  assert.deepEqual([city.era, city.hp, city.maxHp, city.armor], [3, 72, 86, 10]);
+  back.players.A.gold = 35;
+  const second = applyAction(back, { type: 'EVOLVE', unitId: spear.id, toType: 'halberdier' });
+  assert.ok(second.ok);
+  assert.equal(second.state.players.A.gold, 0);
+  assert.deepEqual(second.state.cities[0], city);
+  assert.deepEqual(second.state.upgradedSeats, ['A']);
+  assert.equal(second.state.log.filter((l) => l.text.includes('随守军进化')).length, 1);
+});
+
+test('无双提前付费升到火器后，远处的弓手升长弓手不会让城市倒退或回血', () => {
+  let s = openMusouLevel('level:musou-twin-crossings');
+  const bow = s.units.find((u) => u.owner === 'A')!;
+  s.players.A.gold = 1000;
+  for (const era of [2, 3]) {
+    const up = applyAction(s, { type: 'UPGRADE', cityId: s.cities[0]!.id });
+    assert.ok(up.ok);
+    assert.equal(up.state.cities[0]!.era, era);
+    assert.ok(up.state.players.A.gold < s.players.A.gold);
+    s = up.state;
+  }
+  s.cities[0]!.hp -= 10;
+  const evolved = applyAction(s, { type: 'EVOLVE', unitId: bow.id, toType: 'longbow' });
+  assert.ok(evolved.ok);
+  assert.deepEqual(evolved.state.cities[0], s.cities[0]);
+  assert.equal(evolved.state.players.A.gold, s.players.A.gold - 25);
+});
+
+test('无双进化遵守禁升时代和路线限制，敌军不能进化', () => {
+  const s = openMusouLevel('level:musou-desert-command');
+  const knight = s.units.find((u) => u.owner === 'A' && u.type === 'knight')!;
+  const action = { type: 'EVOLVE' as const, unitId: knight.id, toType: 'hussar' };
+  const locked = applyAction({ ...s, config: { ...s.config, levelChallenges: ['def-iron-foe'] } }, action);
+  assert.ok(locked.ok);
+  assert.equal(locked.state.units.find((u) => u.id === knight.id)!.type, 'hussar');
+  assert.equal(locked.state.cities[0]!.era, 1);
+  assert.ok(!locked.state.upgradedSeats?.includes('A'));
+
+  registerEraRoute(withOverrides(LINEAR_ERA_ROUTE, 'test-musou-lock', '测试无双路线', {
+    2: { from: 2, to: 3, requires: () => '尚未解锁' },
+  }));
+  const partial = applyAction({ ...s, config: { ...s.config, eraRoute: 'test-musou-lock' } }, action);
+  assert.ok(partial.ok);
+  assert.equal(partial.state.cities[0]!.era, 2, '只能升到路线允许的最高时代');
+
+  const red = musouEndTurn(openMusouLevel('level:musou-lone-scout'));
+  const militia = musouEnemies(red)[0]!;
+  red.players.B.gold = 500;
+  assert.deepEqual(evolutionsFrom(red, militia), []);
+  assert.ok(!applyAction(red, { type: 'EVOLVE', unitId: militia.id, toType: 'spearman' }).ok);
 });
 
 test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取胜', () => {

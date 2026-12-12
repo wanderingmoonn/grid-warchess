@@ -12116,6 +12116,7 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
     const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
     assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
     assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
+    assert.ok(brief.includes('城市免费跟进'));
     assert.ok(brief.includes(`共 ${waves} 波`) && brief.includes(target) && brief.includes('守军全灭'));
     click('[data-act="brief-cancel"]');
 
@@ -12146,13 +12147,28 @@ check('无双战场显示真实赏金，城市升级不承诺产金', () => {
   const input = { view: playerView(st, 'A'), me: 'A' as const, selectedCampId: null, selectedTile: null };
   renderPanel(host, { ...input, selectedUnit: null, selectedCityId: st.cities[0]!.id });
   assert.ok(host.textContent?.includes('城市不产金'));
+  assert.ok(host.textContent?.includes('城市免费跟进'));
+  assert.ok(host.querySelector('[data-act="upgrade"]')?.textContent?.includes('提前升级'));
   assert.match(host.textContent ?? '', /城内守军回血\s*每回合 \+15%/);
   assert.match(host.textContent ?? '', /城防修复\s*被围，暂停修复/);
   assert.doesNotMatch(host.textContent ?? '', /本城收入|本方每回合收入|收入 50/);
   assert.ok(!host.querySelector('[data-act="recruit"]'));
+  const scout = st.units.find((u) => u.owner === 'A')!;
+  renderPanel(host, { ...input, selectedUnit: scout, selectedCityId: null });
+  assert.match(host.querySelector('[data-act="evolve"][data-to="knight"]')?.textContent ?? '', /45 金.*城市免费升至铁器/);
   const foe = st.units.find((u) => u.owner === 'B')!;
   renderPanel(host, { ...input, selectedUnit: foe, selectedCityId: null });
   assert.ok(host.textContent?.includes('击杀 +25 金'));
+  assert.ok(!host.querySelector('[data-act="evolve"]'));
+
+  const locked = { ...st, config: { ...st.config, levelChallenges: ['def-iron-foe'] } };
+  const view = playerView(locked, 'A');
+  renderPanel(host, { ...input, view, selectedUnit: scout, selectedCityId: null });
+  assert.ok(host.querySelector('[data-act="evolve"]'));
+  assert.ok(!host.textContent?.includes('城市免费'));
+  renderPanel(host, { ...input, view, selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  assert.ok(!host.querySelector('[data-act="upgrade"]'));
+  assert.ok(host.textContent?.includes('禁止升级时代'));
 });
 
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {

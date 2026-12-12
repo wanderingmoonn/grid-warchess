@@ -2484,7 +2484,7 @@ export function openSetupPanel(
                 <div class="is-mine"><b>胜利</b>守住${esc(defense.city)}，在末波${esc(defense.objective)}。</div>
                 <div><b>失败</b>城池失守或守军全灭。</div>
               </div>
-              <div class="field-hint">城市不产金，也不能招兵。守军可回城休整，花金币进化。${esc(defense.reward)}。</div>
+              <div class="field-hint">城市不产金，也不能招兵。守军可回城休整。${esc(defense.reward)}。守军进化到更高时代时，城市免费跟进（禁升时代时除外）。</div>
             </section>`
                 : (config.level?.goals ?? []).length > 0
                 ? `<section class="field">

@@ -59,7 +59,7 @@ export interface EvolutionOption {
  * 这就是"不开扩展只见本体链、开了立刻长出新分支"的实现，不需要重新生成表。
  */
 export function evolutionsFrom(state: GameState, unit: Unit): EvolutionOption[] {
-  if (!isMusou(state) || !unit || unit.hp <= 0) return [];
+  if (!unit || unit.hp <= 0 || !isMusouPlayer(state, unit.owner)) return [];
   const gold = state.players[unit.owner]?.gold ?? 0;
   const seen = new Set<string>();
   const out: EvolutionOption[] = [];
@@ -100,6 +100,9 @@ export function canEvolve(
 ): { ok: true } | { ok: false; reason: string } {
   if (!isMusou(state)) return { ok: false, reason: '这一局不是无双模式' };
   if (!unit || unit.hp <= 0) return { ok: false, reason: '单位不存在' };
+  if (unit.owner !== state.current || !isMusouPlayer(state, unit.owner)) {
+    return { ok: false, reason: '只能在自己的回合进化己方守军' };
+  }
   const to = state.unitTypes[toType];
   if (!to) return { ok: false, reason: '本局没有这个兵种' };
   if (to.category === 'building') return { ok: false, reason: '建筑不能进化' };

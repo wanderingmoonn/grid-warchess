@@ -83,6 +83,7 @@ import {
   ERAS,
   ORDER_IDLE,
   ORDER_UPGRADE,
+  type EraDef,
   buildCostOf,
   buildPowerOf,
   eraDef,
@@ -6248,6 +6249,9 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
         if (evolved.ok && fromType) {
           const toName = next.unitTypes[action.toType]?.name ?? action.toType;
           pushLog(next, by, `${utype(next, fromType).name} 进化成了 ${toName}`, true);
+          for (const { city, era } of musouCityUpgrades(next, by, action.toType)) {
+            applyCityUpgrade(next, city, era, true);
+          }
         }
         return evolved;
       }
@@ -7816,13 +7820,50 @@ function doBuild(
   return { ok: true, state: s };
 }
 
-/**
- * 升级城市时代。
- *
- * 注意这里用的是**增量**而不是直接赋值：扩展规则（比如「要塞」）
- * 会在开局时给所有城市加耐久和护甲，如果升级时直接写成
- * eraDef 的绝对值，那些加成就被抹掉了。
- */
+/** 关卡和挑战对升城的限制，同时适用于手动升级和无双进化。 */
+export function cityUpgradeRestriction(s: GameState, owner: PlayerId): string | null {
+  if (s.config.level?.seats?.noUpgrade?.includes(owner)) return '这座城市升不上去';
+  if (isChallengeUpgradeForbidden(s, owner)) return '困难模式挑战禁止升级时代';
+  return null;
+}
+
+/** 按时代差额增强城防，保留已有损伤和「要塞」等额外加成。 */
+export function cityDefenseAfterUpgrade(city: City, to: EraDef): Pick<City, 'era' | 'hp' | 'maxHp' | 'armor'> {
+  const from = eraDef(city.era);
+  const hpGain = to.cityMaxHp - from.cityMaxHp;
+  const maxHp = city.maxHp + hpGain;
+  return {
+    era: to.level,
+    hp: Math.min(maxHp, city.hp + hpGain),
+    maxHp,
+    armor: city.armor + to.cityArmor - from.cityArmor,
+  };
+}
+
+/** 进化按钮和实际结算共用。只追到新兵种的时代，不倒退、不因第二名守军跟上而重复升城。 */
+export function musouCityUpgrades(
+  s: GameState,
+  owner: PlayerId,
+  toType: string,
+): { city: City; era: EraDef }[] {
+  if (!isMusouPlayer(s, owner) || cityUpgradeRestriction(s, owner)) return [];
+  const limit = Math.min(s.unitTypes[toType]?.era ?? 0, eraCeilingOf(s));
+  const upgrades: { city: City; era: EraDef }[] = [];
+  for (const city of citiesOf(s, owner)) {
+    if (!isActiveCity(city) || city.hp <= 0 || city.era >= limit) continue;
+    // 第三关能从青铜直接追到火器。逐级检查科技路线，免费只免金币，不跳过解锁条件。
+    let projected = city;
+    while (projected.era < limit) {
+      const next = upgradeTargetOf(s, projected);
+      if (!next || next.blocked || next.cost === null || next.era.level <= projected.era || next.edge.to > limit) break;
+      projected = { ...projected, ...cityDefenseAfterUpgrade(projected, next.era) };
+    }
+    if (projected.era > city.era) upgrades.push({ city, era: eraDef(projected.era) });
+  }
+  return upgrades;
+}
+
+/** 手动升级城市时代。 */
 function doUpgrade(s: GameState, cityId: string): ActionResult {
   const city = cityById(s, cityId);
   if (!city) return { ok: false, reason: '城市不存在' };
@@ -7838,12 +7879,8 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
    * 排在费用检查**之前**：钱不够是"再攒攒"，这一条是"这条路根本走不通"，
    * 玩家/AI 看到的原因不一样，下一步动作也不一样（和上面路线 `blocked` 同一个道理）。
    */
-  if (s.config.level?.seats?.noUpgrade?.includes(city.owner)) {
-    return { ok: false, reason: '这座城市升不上去' };
-  }
-  if (isChallengeUpgradeForbidden(s, city.owner)) {
-    return { ok: false, reason: '困难模式挑战禁止升级时代' };
-  }
+  const restriction = cityUpgradeRestriction(s, city.owner);
+  if (restriction) return { ok: false, reason: restriction };
 
   const target = upgradeTargetOf(s, city);
   const cost = target ? target.cost : null;
@@ -7868,28 +7905,23 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
   const player = s.players[s.current];
   if (player.gold < cost) return { ok: false, reason: `金币不足（需要 ${cost}）` };
 
-  const from = eraDef(city.era);
-  // 目标时代来自路线，不是 `era + 1`：路线允许跳级或指向别的分支
-  const to = target!.era;
-
   player.gold -= cost;
-  city.era = target!.edge.to;
+  applyCityUpgrade(s, city, target!.era);
+  return { ok: true, state: s };
+}
+
+/** 手动付费或进化联动都只记录一次升城。 */
+function applyCityUpgrade(s: GameState, city: City, to: EraDef, fromEvolution = false): void {
+  Object.assign(city, cityDefenseAfterUpgrade(city, to));
   if (city.owner && !(s.upgradedSeats ?? []).includes(city.owner)) {
     (s.upgradedSeats ??= []).push(city.owner);
   }
 
-  const hpGain = to.cityMaxHp - from.cityMaxHp;
-  city.maxHp += hpGain;
-  city.armor += to.cityArmor - from.cityArmor;
-  city.hp = Math.min(city.maxHp, city.hp + hpGain);
-
   pushLog(
     s,
     s.current,
-    `城市 ${cityName(city)} 升级到「${to.name}」时代（耐久 ${city.maxHp}，护甲 ${city.armor}）`,
+    `城市 ${cityName(city)} ${fromEvolution ? '随守军进化免费升至' : '升级到'}「${to.name}」（耐久 ${city.maxHp}，护甲 ${city.armor}）`,
   );
-
-  return { ok: true, state: s };
 }
 
 /**
