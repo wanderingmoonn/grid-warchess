@@ -1043,8 +1043,21 @@ if (ARGS.includes('angled')) {
        * 排查用——摆在城边上会被城墙挡住，看着像"没画出来"。
        */
       if (ARGS.includes('empty')) {
+        /*
+         * ⚠️ **地形也要抹平**（2026-12-12 用户：「你的测试地图没有全部
+         * 抹成平原，有些建筑都跑到水里面了」）。
+         *
+         * 原来这里只清 `units` 和 `cities`，地形是原样带过去的——
+         * 随机地图上有河有山，建筑摆上去就"长在水里"，
+         * 我看着像是在检查美术，其实在检查一张错的地图。
+         */
         scene.units = [];
         scene.cities = [];
+        for (const tile of scene.tiles) {
+          tile.terrain = 'plain';
+          tile.cityId = null;
+          delete tile.bridge;
+        }
       }
       scene.units = [
         ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
@@ -1348,6 +1361,15 @@ if (ARGS.includes('angled')) {
       console.log('[fitcheck] 格子真实边界:', res);
       const fb = await evaluate(FIT_BOX);
       if (fb) await shot(`30-fitcheck${rot ? '-rot' + rot : ''}`, { ...(fb as { x: number; y: number; width: number; height: number }), scale: 6 });
+      // 再来一张只有前两座（灵田 + 灵矿）的大特写，看清细节
+      const fb2 = await evaluate(`(() => {
+        var a = window.__boardPoint.of(2, 8), b = window.__boardPoint.of(4, 8);
+        if (!a || !b) return null;
+        var pad = 52;
+        return { x: Math.min(a.clientX, b.clientX) - pad, y: Math.min(a.clientY, b.clientY) - pad - 46,
+                 width: Math.abs(b.clientX - a.clientX) + pad * 2, height: pad * 2 + 84 };
+      })()`);
+      if (fb2) await shot('30-fitcheck-detail', { ...(fb2 as { x: number; y: number; width: number; height: number }), scale: 12 });
     }
     if (ARGS.includes('workers')) {
       const box = await evaluate(`(() => {
