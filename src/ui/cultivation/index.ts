@@ -13,6 +13,7 @@
  */
 import type { AngledUnitPainter } from '../angled-units.ts';
 import { registerAnimatedUnitArt } from '../angled-units.ts';
+import { lookOf, rankOf } from './parts.ts';
 import {
   paintQiCultivator, paintSwordCultivator, paintFistCultivator,
   paintBloodCultivator, paintSoulCultivator,
@@ -63,6 +64,16 @@ export function registerCultivationArt(): void {
       // 命中框：给一个盖住身体的四边形即可（战棋靠格心判定，不靠精确轮廓）
       const w = spec.ringRx * 0.55;
       return [[-w, -spec.hitTop], [w, -spec.hitTop], [w, 0], [-w, 0]];
+    }, (unit) => {
+      /*
+       * **只有 8 级大乘在动**（七彩流光）。
+       *
+       * 兵种级注册只是这一类可能动，这里回答这一个此刻在不在动。
+       * 不细分的话，场上有任何修士——哪怕是个凡人——棋盘就会每帧重画整屏，
+       * 白白烧 CPU（2026-12-12 实测：0 级修士也会被当成动画源）。
+       */
+      const r = rankOf({ unit } as never);
+      return lookOf(r).glow;
     });
   }
 }

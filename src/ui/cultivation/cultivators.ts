@@ -174,15 +174,29 @@ function paintCultivator(
    * @param colors 一到两个颜色。大乘期每帧换一组 → 就是"七彩流动"。
    */
   const tint = rankTint(baseRobe, look.hue);
-  const glowShell = (colors: readonly string[], blur: number, alpha = 1): void => {
+  /**
+   * 发光壳：先用 shadowBlur 把人形糊成一团光，再把正常人盖上去。
+   *
+   * ⚠️ **强度必须写在 shadowColor 的 alpha 里，不能写在 globalAlpha 里**
+   * （2026-12-12 用对比图验证过）。
+   *
+   * 原因是 shadowBlur 要拿人形当投射源：globalAlpha 降到 0.55 时，
+   * 人只上了 55% 的墨，**投出来的阴影也只有 55%**，最后再叠一遍正常人，
+   * 那点光几乎被盖没了——这就是发光壳还是很淡，看不出来的真正原因。
+   * （前一轮我还在加层数、加 blur，方向就错了。）
+   *
+   * 现在人始终满不透明，强度全靠 shadowColor 的 rgba。
+   *
+   * @param layers [模糊半径, shadowColor]，由外到内。半径大的是晕，小的是芯。
+   */
+  const glowShell = (layers: ReadonlyArray<readonly [number, string]>): void => {
     const k = opts.scale;
     ctx.save();
     ctx.scale(1 / k, 1 / k);
     ctx.translate(-opts.x, -opts.y);
-    for (const col of colors) {
+    for (const [blur, color] of layers) {
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.shadowColor = col;
+      ctx.shadowColor = color;
       // shadowBlur 不随透视缩放走，所以手动乘 scale——远格子的小人要有小一点的光
       ctx.shadowBlur = blur * k;
       paintCultivator(ctx, opts, key, hand, undefined, bare, true);
@@ -191,6 +205,12 @@ function paintCultivator(
     // 正常的人盖住中间：光只留在外面，人本身保持原色
     paintCultivator(ctx, opts, key, hand, undefined, bare, true);
     ctx.restore();
+  };
+
+  /** 把一个 16 进制色转成带 alpha 的 rgba 字符串（发光强度用）。 */
+  const withAlpha = (hex: string, a: number): string => {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
   };
 
   if (!silhouette && look.glow) {
@@ -205,11 +225,17 @@ function paintCultivator(
      */
     const t = opts.time ?? 0;
     const hue = (t * 0.35) % 1;
-    const c1 = `hsla(${Math.round(hue * 360)}, 95%, 62%, 0.85)`;
-    const c2 = `hsla(${Math.round(((hue + 0.36) % 1) * 360)}, 95%, 62%, 0.95)`;
-    // 外晕用大一点的模糊、内芯小一点——两团叠起来才有层次
-    glowShell([c1], 34, 0.9);
-    glowShell([c2], 18, 1);
+    const h1 = Math.round(hue * 360);
+    const h2 = Math.round(((hue + 0.36) % 1) * 360);
+    /*
+     * 三层（外晕 → 中 → 亮芯），和合体那三层同构，只是颜色每帧在变。
+     * 强度全写在 hsla 的 alpha 里，人本身始终满不透明——见 glowShell 的说明。
+     */
+    glowShell([
+      [46, `hsla(${h1}, 95%, 60%, 0.55)`],
+      [22, `hsla(${h2}, 95%, 64%, 0.85)`],
+      [10, `hsla(${h1}, 100%, 82%, 1)`],
+    ]);
   } else if (!silhouette && look.outline) {
     /*
      * 7 级合体：金色发光壳。
@@ -218,17 +244,19 @@ function paintCultivator(
      * 用流派调和过的金色（rankTint），不是死金，和袍色搭得上。
      */
     /*
-     * 用**两层**（用户 2026-12-12：「合体期的发光壳不够明显」）。
+     * 三层，由外到内（用户连报两次「不够明显」，这次按对比图给的量）：
+     *   blur 46 / alpha 0.55  大范围晕，把轮廓铺开
+     *   blur 22 / alpha 0.9   中圈，光的本体
+     *   blur 10 / alpha 1     贴边亮芯，这是发光读出来的关键
      *
-     * 原来只有一层 blur=26，光散得太开、中心没亮度，看起来像人后面有点脏。
-     * 现在：外层大范围淡晕（blur 40）把轮廓铺开，
-     *       内层小范围实芯（blur 16）贴着人形给一道亮边。
-     * 两层叠起来才有人身上罩着光的感觉。
-     *
-     * 颜色用两次同样的 tint：第一层 alpha 低做晕，第二层满亮度做芯。
+     * 强度全写在 shadowColor 的 rgba 里——**不能用 globalAlpha**，
+     * 那会同时削弱投射源，光反而更淡（踩过，见 glowShell 注释）。
      */
-    glowShell([tint], 40, 0.55);
-    glowShell([tint], 16, 1);
+    glowShell([
+      [46, withAlpha(tint, 0.55)],
+      [22, withAlpha(tint, 0.9)],
+      [10, withAlpha(shade(tint, 0.35), 1)],
+    ]);
   }
 
   if (!silhouette && look.spirit > 0) {

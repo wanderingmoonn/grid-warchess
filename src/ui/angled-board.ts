@@ -10,7 +10,7 @@ import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
-import { hasAngledUnitArt, hasAnimatedArt, paintAngledUnit } from './angled-units.ts';
+import { hasAngledUnitArt, isUnitAnimating, paintAngledUnit } from './angled-units.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
@@ -4272,7 +4272,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     for (const u of paintedState.units) {
       const def = paintedState.unitTypes[u.type];
       if (!def) continue;
-      if (hasAnimatedArt(def.artId ?? u.type)) return true;
+      if (isUnitAnimating(def.artId ?? u.type, u)) return true;
     }
     return false;
   }
@@ -4803,8 +4803,24 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const resolution = Math.min(2, Math.sqrt(8_000_000 / (scene.w * scene.h)));
     const width = Math.ceil(scene.w * resolution);
     const height = Math.ceil(scene.h * resolution);
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
+    /*
+     * 画布尺寸一变，**所有位图缓存必须立刻作废**（2026-12-12 用户第二次报
+     * 「依旧有缩放后所有单位贴图全部消失的情况」）。
+     *
+     * 为什么光把尺寸放进 groundSignature 不够：
+     *   · 给 canvas.width 赋值会**清空整张画布**；
+     *   · groundBitmap 是另一张固定尺寸的位图，它在下面（第 5293 行附近）
+     *     才按新尺寸重建——中间这段时间如果走了"用缓存"的那条路，
+     *     drawImage 会拿旧尺寸的位图往新尺寸的画布上贴，位置和大小全错，
+     *     看起来就是"贴图全没了"。
+     *
+     * 所以先判断、再清缓存、最后才改尺寸。
+     */
+    if (canvas.width !== width || canvas.height !== height) {
+      clearGroundCache();
+      canvas.width = width;
+      canvas.height = height;
+    }
 
     const useLayerCache = Boolean(staticCtx);
     const targetCtx = useLayerCache ? staticCtx! : ctx;
@@ -4994,10 +5010,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        * 目前只有 8 级修士用得到，他本来就带一圈发光，盖在地形上是对的。
        */
       const artId = state.unitTypes[unit.type]?.artId ?? unit.type;
-      if (hasAnimatedArt(artId)) {
-        slowUnits.push(unit);
-        return;
-      }
+      /*
+       * 会动的兵：**照样画进静态层**（保证任何路径下都看得见），
+       * 同时记进 slowUnits，让 composeCanvasFrame 每帧再盖一层新的上去。
+       *
+       * 2026-12-12 第二版：上一版是跳过不画、只靠每帧补画，
+       * 结果页面缩放（浏览器级）时走了另一条渲染路径、没有补画那一步，
+       * 单位就整个消失了——只剩地形。宁可多画一遍，也不能有看不见的路径。
+       */
+      if (isUnitAnimating(artId, unit)) slowUnits.push(unit);
       paintUnit(targetCtx, unit, terrain, false, false, ui?.me);
       unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
         paintUnit(ctx, unit, terrain, selected, target, ui?.me, false) });

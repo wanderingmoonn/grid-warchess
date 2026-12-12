@@ -216,7 +216,44 @@ async function main(): Promise<void> {
     return cv.toDataURL('image/png');
   })()`);
   fs.writeFileSync('.tmp/outline-compare.png', Buffer.from(png.split(',')[1], 'base64'));
-  console.log('已导出 .tmp/outline-compare.png');
+  // 对比：控制强度放在 shadowColor 的 alpha 里 vs 放在 globalAlpha 里
+  const png2 = await evaluate<string>(`(() => {
+    const cell = 200;
+    const cv = document.createElement('canvas');
+    cv.width = cell * 3; cv.height = cell;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#cdc2a8'; ctx.fillRect(0, 0, cv.width, cv.height);
+    const colors = ['#7fa8c9','#6b91b0','#8fbcd9','#5d8aa8','#a8c8de','#4a7590'];
+    function fig(cx, cy, s) {
+      for (let i = 0; i < 44; i++) {
+        const a = (i / 44) * Math.PI * 2;
+        ctx.fillStyle = colors[i % colors.length];
+        ctx.beginPath();
+        ctx.ellipse(cx + Math.cos(a) * 6 * s, cy - 14 * s + Math.sin(a) * 14 * s, 2.2 * s, 2.6 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const S = 3.2, cy = 130;
+    // 左：现在这样（alpha 在 globalAlpha）
+    let cx = 100;
+    ctx.save(); ctx.globalAlpha = 0.55; ctx.shadowColor = '#e8c25a'; ctx.shadowBlur = 40; fig(cx, cy, S); ctx.restore();
+    ctx.save(); ctx.globalAlpha = 1; ctx.shadowColor = '#e8c25a'; ctx.shadowBlur = 16; fig(cx, cy, S); ctx.restore();
+    fig(cx, cy, S);
+    // 中：强度放在 shadowColor 的 alpha 里（人始终满不透明）
+    cx = cell + 100;
+    ctx.save(); ctx.shadowColor = 'rgba(232,194,90,0.55)'; ctx.shadowBlur = 40; fig(cx, cy, S); ctx.restore();
+    ctx.save(); ctx.shadowColor = '#e8c25a'; ctx.shadowBlur = 16; fig(cx, cy, S); ctx.restore();
+    fig(cx, cy, S);
+    // 右：再多叠一层满强度的大晕
+    cx = cell * 2 + 100;
+    ctx.save(); ctx.shadowColor = 'rgba(232,194,90,0.9)'; ctx.shadowBlur = 46; fig(cx, cy, S); ctx.restore();
+    ctx.save(); ctx.shadowColor = '#ffd75e'; ctx.shadowBlur = 22; fig(cx, cy, S); ctx.restore();
+    ctx.save(); ctx.shadowColor = '#fff3c0'; ctx.shadowBlur = 10; fig(cx, cy, S); ctx.restore();
+    fig(cx, cy, S);
+    return cv.toDataURL('image/png');
+  })()`);
+  fs.writeFileSync('.tmp/glow-alpha.png', Buffer.from(png2.split(',')[1], 'base64'));
+  console.log('已导出 .tmp/glow-alpha.png');
   ws?.close();
   chrome.kill();
 }

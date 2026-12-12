@@ -203,11 +203,28 @@ export function hasAngledUnitArt(typeId: string): boolean {
  * 棋盘不能画完一帧就停，得继续请求下一帧（否则彩虹只闪一下）。
  */
 const ANIMATED_ART = new Set<string>();
+/**
+ * 兵种 → 这个单位此刻在不在动。
+ *
+ * 为什么要到单位这一级：修士整个兵种都注册成"会动"，但**只有 8 级**才真的
+ * 在流七彩，0~7 级完全静止。不细分的话，棋盘会为了一个凡人每帧重画整屏。
+ */
+const ANIMATED_CHECK = new Map<string, (unit: unknown) => boolean>();
 
-/** 注册一个**会动**的兵种画笔（和 registerAngledUnitArt 的区别只有这一个标记）。 */
-export function registerAnimatedUnitArt(typeId: string, painter: AngledUnitPainter): void {
+/**
+ * 注册一个**会动**的兵种画笔。
+ *
+ * @param isAnimating 可选：给一个单位，回答它此刻在不在动。
+ *                    不给就按这个兵种的所有单位都在动处理（保守，多画几帧）。
+ */
+export function registerAnimatedUnitArt(
+  typeId: string,
+  painter: AngledUnitPainter,
+  isAnimating?: (unit: unknown) => boolean,
+): void {
   customPainters.set(typeId, painter);
   ANIMATED_ART.add(typeId);
+  if (isAnimating) ANIMATED_CHECK.set(typeId, isAnimating);
 }
 
 /**
@@ -220,6 +237,18 @@ export function registerAnimatedUnitArt(typeId: string, painter: AngledUnitPaint
  */
 export function hasAnimatedArt(typeId: string): boolean {
   return ANIMATED_ART.has(typeId);
+}
+
+/**
+ * 这个**具体的单位**此刻在不在动。
+ *
+ * 兵种级只是值不值得问，单位级才是答案——修士 0 级是静止的，
+ * 不该为了他每帧重画整屏。
+ */
+export function isUnitAnimating(typeId: string, unit: unknown): boolean {
+  const check = ANIMATED_CHECK.get(typeId);
+  if (!check) return ANIMATED_ART.has(typeId);
+  return check(unit);
 }
 
 /*
