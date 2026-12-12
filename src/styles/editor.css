@@ -287,6 +287,62 @@
   margin-bottom: 8px;
 }
 
+/* 画地图有 14 种地形和最多 6 个城位。双列让最后的城位和矩形开关也能跟地图同屏。 */
+.modal.level-map-editor {
+  width: min(100%, clamp(648px, 84vh, 748px));
+}
+
+.level-map-editor .modal-body {
+  padding-block: 12px;
+  gap: 8px;
+}
+
+.level-map-editor .level-issues:empty {
+  display: none;
+}
+
+.level-map-editor .level-canvas-wrap {
+  margin: 0;
+}
+
+.level-map-editor .level-canvas-foot {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  word-break: keep-all;
+}
+
+.level-map-editor .level-palette {
+  flex-basis: 192px;
+}
+
+.level-map-editor .level-brushes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 6px;
+}
+
+.level-map-editor .level-brush {
+  min-height: 34px;
+  gap: 5px;
+}
+
+.level-map-editor .level-brush > span:last-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+}
+
+@media (max-height: 780px) {
+  .level-map-editor .level-brushes {
+    gap: 4px;
+  }
+
+  .level-map-editor .level-brush {
+    min-height: 30px;
+  }
+}
+
 .level-brush {
   display: flex;
   align-items: center;
@@ -1191,6 +1247,14 @@
   --lv-seat: #a8761a;
 }
 
+.lv-E {
+  --lv-seat: var(--team-e);
+}
+
+.lv-F {
+  --lv-seat: var(--team-f);
+}
+
 .level-army-seats {
   display: flex;
   gap: 6px;
@@ -1301,6 +1365,22 @@
   .level-brushes {
     flex-direction: row;
     flex-wrap: wrap;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 720px) {
+  .level-map-editor .level-canvas-wrap {
+    flex-direction: row;
+  }
+}
+
+@media (max-width: 640px) {
+  .level-map-editor .level-palette {
+    flex-basis: auto;
+  }
+
+  .level-map-editor .level-canvas-box {
+    width: 100%;
   }
 }
 

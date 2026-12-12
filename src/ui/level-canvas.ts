@@ -17,22 +17,19 @@
 
 
 import { terrainNameOf } from '../core/terrain-defs.ts';
-import { MAP_MAX_SIZE, TERRAIN_CHARS, validateFixedMap } from '../core/fixed-maps.ts';
-import { LEVEL_TERRAINS, type LevelDef } from '../core/level.ts';
+import { MAP_MIN_SIZE as MIN_SIZE, MAP_MAX_SIZE as MAX_SIZE, TERRAIN_CHARS } from '../core/fixed-maps.ts';
+import { levelCityPoints, levelSeats } from '../core/level-deployment.ts';
+import { LEVEL_TERRAINS, validateLevel, type LevelDef, type LevelZone } from '../core/level.ts';
 import { terrainFromChar } from '../core/mapgen.ts';
-import type { MapPoint } from '../core/fixed-maps.ts';
+import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import type { PlayerId } from '../core/types.ts';
-import { cellFromEvent as cellAtEvent, cellTone, cityLookup, gridFromRows, renderLevelGrid } from './level-grid.ts';
+import {
+  EDITOR_CITY_SIZE as CITY_SIZE, bindGridCoords, bindGridStroke, bindZoneDrag, cellTone,
+  cityLookup, cityPlacementIssue, cloneCities, gridFromRows, renderLevelGrid, withLevelCities,
+  type CityPoints,
+} from './level-grid.ts';
+import { esc } from './level-html.ts';
 import { toast } from './toast.ts';
-
-const MIN_SIZE = 8;
-// 别再手写这个数：它和固定地图的校验上限必须一致，写死过一次就漂了
-const MAX_SIZE = MAP_MAX_SIZE;
-/** 城的边长。开了「城郭」会变 3，但那是开局设置，地图数据里没这个字段。 */
-const CITY_SIZE = 2;
-
-const SEATS: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
-const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
 
 /**
  * 调色板顺序按"画一张地表图最常用的"排，不是按字符表顺序。
@@ -45,57 +42,40 @@ type Brush = { kind: 'terrain'; ch: string } | { kind: 'city'; seat: PlayerId };
 
 interface Snapshot {
   grid: string[][];
-  cities: Record<string, MapPoint[]>;
+  cities: CityPoints;
 }
 
 export interface LevelCanvasOptions {
   level: LevelDef;
-  /** 点「用这张图」时回传一份**新的** LevelDef（不改入参） */
+  /** 点「保存」时回传一份新的 LevelDef，原始关卡保持不变。 */
   onApply: (level: LevelDef) => void;
   onClose?: () => void;
 }
 
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
-
-function cloneCities(src: Record<string, MapPoint[]>): Record<string, MapPoint[]> {
-  const out: Record<string, MapPoint[]> = {};
-  for (const [k, v] of Object.entries(src)) out[k] = v.map((p) => ({ x: p.x, y: p.y }));
-  return out;
-}
-
 export function openLevelCanvas(opts: LevelCanvasOptions): void {
   const level = opts.level;
-  const seatCount = level.seats?.count ?? 2;
-  const seats = SEATS.slice(0, seatCount);
+  const seats = levelSeats(level);
   /** 标了"没有城"的席位：画布不给它摆城（去「席位」面板改） */
   const citylessSeats = new Set(level.seats?.cityless ?? []);
 
   let w = level.map.w;
   let h = level.map.h;
   let grid = gridFromRows(level.map.rows, w, h);
-  let cities: Record<string, MapPoint[]> = {
-    A: level.map.citiesA.map((p) => ({ ...p })),
-    B: level.map.citiesB.map((p) => ({ ...p })),
-    ...(level.seats?.cities?.C ? { C: level.seats.cities.C.map((p) => ({ ...p })) } : {}),
-    ...(level.seats?.cities?.D ? { D: level.seats.cities.D.map((p) => ({ ...p })) } : {}),
-  };
+  let cities = cloneCities(levelCityPoints(level));
 
   let brush: Brush = { kind: 'terrain', ch: '.' };
   let rectMode = false;
-  let stroking = false;
   let strokeDirty = false;
-  let rectAnchor: { x: number; y: number } | null = null;
   const undoStack: Snapshot[] = [];
   const redoStack: Snapshot[] = [];
 
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
   mask.innerHTML = `
-    <div class="modal wide">
+    <div class="modal wide level-map-editor">
       <div class="modal-head">
         <h2>画地图</h2>
-        <p>左边挑笔刷，右边涂格子。城是整块占位，点一下摆一座，再点撤掉。</p>
+        <p>选地形后拖动涂格子。选城位后，点空地摆城，点已有的城撤掉。</p>
       </div>
       <div class="modal-body">
         <div class="level-canvas-wrap">
@@ -104,7 +84,7 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
             <div class="level-brushes" data-brushes></div>
             <div class="editor-group-title">城位</div>
             <div class="level-brushes" data-city-brushes></div>
-            <label class="editor-check"><input type="checkbox" data-rect> 矩形框选（拖一个矩形一次刷满）</label>
+            <label class="editor-check"><input type="checkbox" data-rect> 矩形框选填充地形</label>
           </div>
           <div class="level-canvas-box">
             <div class="level-size-row">
@@ -149,14 +129,19 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
   const snapshot = (): Snapshot => ({ grid: grid.map((r) => [...r]), cities: cloneCities(cities) });
 
   const pushUndo = (): void => {
+    if (issuesEl.childElementCount) {
+      issuesEl.replaceChildren();
+      footEl.textContent = '已修改地图，保存时会重新检查。';
+    }
     undoStack.push(snapshot());
     if (undoStack.length > 40) undoStack.shift();
     redoStack.length = 0;
   };
 
   const restore = (snap: Snapshot): void => {
-    grid = snap.grid.map((r) => [...r]);
-    cities = cloneCities(snap.cities);
+    issuesEl.replaceChildren();
+    grid = snap.grid;
+    cities = snap.cities;
     reindexCities();
     h = grid.length;
     w = grid[0]?.length ?? w;
@@ -169,124 +154,101 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
    * 索引是**快照**，所以 cities 一变就要重建——`reindexCities()` 到处都是，
    * 少了哪一处就会出现"城挪了、旧的占格还在"。
    */
-  let cityIdx = cityLookup(cities, CITY_SIZE);
-  const cityAt = (x: number, y: number) => cityIdx(x, y);
+  let cityAt = cityLookup(cities);
   const reindexCities = (): void => {
-    cityIdx = cityLookup(cities, CITY_SIZE);
+    cityAt = cityLookup(cities);
   };
 
+  const citylessHint = (seat: PlayerId): string =>
+    `${SEAT_NAME[seat]}标了「没有城」。要摆城，先去「席位」里取消勾选。`;
+
   const canPlaceCity = (seat: PlayerId, x: number, y: number): string | null => {
-    if (citylessSeats.has(seat)) {
-      return `${SEAT_NAME[seat] ?? seat}标了「没有城」。想给它城，先去「席位」里把这个勾去掉。`;
-    }
-    if (x < 0 || y < 0 || x + CITY_SIZE > w || y + CITY_SIZE > h) return '放不下：城的 2×2 会伸出边界';
-    for (let dy = 0; dy < CITY_SIZE; dy += 1) {
-      for (let dx = 0; dx < CITY_SIZE; dx += 1) {
-        const other = cityAt(x + dx, y + dy);
-        if (other) {
-          return other.seat === seat ? '这一格已经有你的城了' : `这一格已经有${SEAT_NAME[other.seat] ?? other.seat}的城了`;
-        }
-        const t = terrainFromChar(grid[y + dy]?.[x + dx] ?? '.');
-        if (t === 'water' || t === 'deep' || t === 'mountain') {
-          return `城的范围里有一格是${terrainNameOf(t)}，城不能压在上面`;
-        }
-      }
-    }
-    return null;
+    const issue = cityPlacementIssue(grid, cityAt, x, y);
+    if (!issue) return null;
+    if (issue === 'bounds') return '放不下：城的 2×2 会伸出边界';
+    if ('terrain' in issue) return `城的范围里有一格是${terrainNameOf(issue.terrain)}，城不能压在上面`;
+    return issue.seat === seat ? '这一格已经有你的城了' : `这一格已经有${SEAT_NAME[issue.seat] ?? issue.seat}的城了`;
   };
 
   /* ---------- 涂 ---------- */
 
+  // 第一格真正变动时才入栈。空点、刷同色或整框都被城挡住，不消耗撤销和重做。
+  const paintTerrain = (x: number, y: number, ch: string): boolean => {
+    const row = grid[y];
+    if (!row || row[x] === ch) return false;
+    if (!strokeDirty) pushUndo();
+    strokeDirty = true;
+    row[x] = ch;
+    return true;
+  };
+
   const paintCell = (x: number, y: number): void => {
     if (x < 0 || y < 0 || x >= w || y >= h) return;
+    const hit = cityAt(x, y);
     if (brush.kind === 'terrain') {
-      if (cityAt(x, y)) {
-        // 城格的地形改不了：城压在格子上，把地貌改掉只会得到一座"站在水里"的城
+      if (hit) {
         footEl.textContent = '城占着这一格，地形改不了。先把城撤掉再刷。';
+      } else if (paintTerrain(x, y, brush.ch)) {
+        paintCellDom(x, y);
+      }
+      return;
+    }
+    // 无城席的笔刷也不能撤掉别家的城。
+    if (citylessSeats.has(brush.seat)) {
+      footEl.textContent = citylessHint(brush.seat);
+      return;
+    }
+    if (hit) {
+      pushUndo();
+      cities[hit.seat] = (cities[hit.seat] ?? []).filter((c) => c !== hit.origin);
+    } else {
+      const why = canPlaceCity(brush.seat, x, y);
+      if (why) {
+        footEl.textContent = why;
         return;
       }
-      const row = grid[y];
-      if (!row || row[x] === brush.ch) return;
-      row[x] = brush.ch;
-      strokeDirty = true;
-      paintCellDom(x, y);
-      return;
+      pushUndo();
+      cities[brush.seat] = [...(cities[brush.seat] ?? []), { x, y }];
     }
-    // 城位笔刷：点在已有的城上 = 撤掉；点空处 = 摆一座
-    const hit = cityAt(x, y);
-    if (hit) {
-      cities[hit.seat] = (cities[hit.seat] ?? []).filter((c) => c !== hit.origin);
-      reindexCities();
-      strokeDirty = true;
-      renderGrid();
-      return;
-    }
-    const why = canPlaceCity(brush.seat, x, y);
-    if (why) {
-      footEl.textContent = why;
-      return;
-    }
-    cities[brush.seat] = [...(cities[brush.seat] ?? []), { x, y }];
     reindexCities();
-    strokeDirty = true;
     renderGrid();
   };
 
-  const paintRect = (ax: number, ay: number, bx: number, by: number): void => {
-    if (brush.kind !== 'terrain') {
-      footEl.textContent = '矩形框选只对地形有效。';
-      return;
-    }
-    const x0 = Math.min(ax, bx);
-    const x1 = Math.max(ax, bx);
-    const y0 = Math.min(ay, by);
-    const y1 = Math.max(ay, by);
+  const paintRect = ({ x0, y0, x1, y1 }: LevelZone): void => {
+    if (brush.kind !== 'terrain') return;
+    strokeDirty = false;
     let blocked = 0;
     for (let y = y0; y <= y1; y += 1) {
       for (let x = x0; x <= x1; x += 1) {
-        if (x < 0 || y < 0 || x >= w || y >= h) continue;
-        if (cityAt(x, y)) {
-          blocked += 1;
-          continue;
-        }
-        const row = grid[y];
-        if (row) row[x] = brush.ch;
+        if (cityAt(x, y)) blocked += 1;
+        else paintTerrain(x, y, brush.ch);
       }
     }
-    strokeDirty = true;
-    renderGrid();
+    if (strokeDirty) renderGrid();
     if (blocked > 0) footEl.textContent = `${blocked} 格是城，跳过了。`;
   };
 
   /* ---------- 渲染 ---------- */
 
   function cellClass(x: number, y: number): string {
-    return `tile t-${cellTone(grid, cityAt, x, y)}`;
+    return `tile t-${cellTone(grid, cityAt(x, y), x, y)}`;
   }
 
   function paintCellDom(x: number, y: number): void {
     const el = canvasEl.querySelector<HTMLElement>(`[data-x="${x}"][data-y="${y}"]`);
     if (!el) return;
+    // 只有城外的地形会单格重绘，城位变更统一由 renderGrid 重绘。
     el.className = cellClass(x, y);
-    // 城标：只在城的左上角那一格写字，否则一座 2×2 的城会重复四个字母
-    const hit = cityAt(x, y);
-    el.textContent = hit && hit.origin.x === x && hit.origin.y === y ? hit.seat : '';
   }
 
   function renderGrid(): void {
-    renderLevelGrid(canvasEl, {
-      w,
-      h,
-      grid,
-      cityAt,
-      cityLabel: (hit) => hit.seat,
-      overlay: () => '',
-    });
+    renderLevelGrid(canvasEl, { w, h, grid, cityAt });
     wInput.value = String(w);
     hInput.value = String(h);
-    const counts: Record<string, number> = {};
-    for (const seat of seats) counts[seat] = (cities[seat] ?? []).length;
-    sizeLineEl.textContent = `${w}×${h} · ${seats.map((s) => `${SEAT_NAME[s]} ${counts[s] ?? 0} 城`).join(' / ')}`;
+    const counts = seats.map((s) => citylessSeats.has(s)
+      ? `${SEAT_NAME[s]}无城`
+      : `${SEAT_NAME[s]} ${cities[s]?.length ?? 0} 城`);
+    sizeLineEl.textContent = `${w}×${h} · ${counts.join(' / ')}`;
   }
 
   function renderBrushes(): void {
@@ -307,52 +269,28 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
       .map((seat) => {
         const on = brush.kind === 'city' && brush.seat === seat;
         return `<button type="button" class="level-brush ${on ? 'active' : ''}" data-seat="${seat}">
-            <span class="level-swatch tile t-city"></span>
-            <span>${SEAT_NAME[seat] ?? seat}城</span>
+            <span class="level-swatch tile t-city own-${seat}"></span>
+            <span>${SEAT_NAME[seat]}${citylessSeats.has(seat) ? '无城' : '城'}</span>
           </button>`;
       })
       .join('');
   }
 
   /* ---------- 交互 ---------- */
-
-  const cellFromEvent = (ev: Event): { x: number; y: number } | null => cellAtEvent(ev, canvasEl);
-
-  canvasEl.addEventListener('pointerdown', (ev) => {
-    const cell = cellFromEvent(ev);
-    if (!cell) return;
-    ev.preventDefault();
-    stroking = true;
-    strokeDirty = false;
-    pushUndo();
-    if (rectMode && brush.kind === 'terrain') {
-      rectAnchor = cell;
-      return;
-    }
-    paintCell(cell.x, cell.y);
+  bindGridCoords(canvasEl, coordEl);
+  const useRect = (): boolean => rectMode && brush.kind === 'terrain';
+  bindZoneDrag(canvasEl, { enabled: useRect, onCommit: paintRect });
+  bindGridStroke(canvasEl, {
+    enabled: () => !useRect(),
+    onStart: ({ x, y }) => {
+      strokeDirty = false;
+      paintCell(x, y);
+    },
+    onMove: ({ x, y }) => {
+      // 摆城是单击操作。同一次按下后的轻微移动不能再把城撤掉。
+      if (brush.kind === 'terrain') paintCell(x, y);
+    },
   });
-
-  canvasEl.addEventListener('pointermove', (ev) => {
-    const cell = cellFromEvent(ev);
-    if (cell) coordEl.textContent = `第 ${cell.x}, ${cell.y} 格`;
-    if (!stroking || !cell) return;
-    if (rectMode && brush.kind === 'terrain') return; // 矩形在抬手时一次刷
-    paintCell(cell.x, cell.y);
-  });
-
-  const endStroke = (ev: PointerEvent): void => {
-    if (!stroking) return;
-    const cell = cellFromEvent(ev);
-    if (rectMode && rectAnchor && cell) paintRect(rectAnchor.x, rectAnchor.y, cell.x, cell.y);
-    rectAnchor = null;
-    stroking = false;
-    // 整笔什么都没改（点了一下空地/点了同一种地形）→ 撤掉刚压进去的那条快照，
-    // 否则撤销栈里会堆一串"看起来撤了但什么都没变"的步骤
-    if (!strokeDirty) undoStack.pop();
-    renderGrid();
-  };
-  canvasEl.addEventListener('pointerup', endStroke);
-  canvasEl.addEventListener('pointercancel', endStroke);
 
   mask.addEventListener('input', (ev) => {
     const el = ev.target as HTMLElement;
@@ -417,14 +355,16 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
     if (brushBtn) {
       brush = { kind: 'terrain', ch: brushBtn.dataset.ch ?? '.' };
       renderBrushes();
-      footEl.textContent = `现在是「${terrainNameOf(terrainFromChar((brush as { ch: string }).ch))}」笔刷。`;
+      footEl.textContent = `现在是「${terrainNameOf(terrainFromChar(brush.ch))}」笔刷。`;
       return;
     }
     const seatBtn = t.closest<HTMLElement>('[data-seat]');
     if (seatBtn) {
       brush = { kind: 'city', seat: seatBtn.dataset.seat as PlayerId };
       renderBrushes();
-      footEl.textContent = '点一下摆城（占 2×2），再点同一座城就撤掉。';
+      footEl.textContent = citylessSeats.has(brush.seat)
+        ? citylessHint(brush.seat)
+        : '点一下摆城（占 2×2），再点同一座城就撤掉。';
       return;
     }
 
@@ -434,26 +374,18 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
       return;
     }
 
-    if (act === 'undo') {
-      const snap = undoStack.pop();
+    if (act === 'undo' || act === 'redo') {
+      const undo = act === 'undo';
+      const label = undo ? '撤销' : '重做';
+      const snap = (undo ? undoStack : redoStack).pop();
       if (!snap) {
-        footEl.textContent = '没有可撤销的了。';
+        footEl.textContent = `没有可${label}的了。`;
         return;
       }
-      redoStack.push(snapshot());
+      (undo ? redoStack : undoStack).push(snapshot());
       restore(snap);
       renderGrid();
-      return;
-    }
-    if (act === 'redo') {
-      const snap = redoStack.pop();
-      if (!snap) {
-        footEl.textContent = '没有可重做的了。';
-        return;
-      }
-      undoStack.push(snapshot());
-      restore(snap);
-      renderGrid();
+      footEl.textContent = `已${label}上一步。`;
       return;
     }
     if (act === 'cancel') {
@@ -462,9 +394,9 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
       return;
     }
     if (act === 'apply') {
-      const built = buildMap();
-      if (!built) return;
-      const checked = validateFixedMap(built);
+      const built = buildLevel(buildMap());
+      // 外层编辑器只会重新打开合法关卡。让无城、额外席位、缩图后的落点一起接受原校验。
+      const checked = validateLevel(built);
       if (!checked.ok) {
         issuesEl.innerHTML = checked.errors
           .map((e) => `<div class="level-issue is-error"><b>这张图还不能用</b>${esc(e)}</div>`)
@@ -472,7 +404,7 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
         footEl.textContent = '先改完上面这些再点「保存」。';
         return;
       }
-      opts.onApply(buildLevel(checked.map));
+      opts.onApply(built);
       mask.remove();
       toast('地图已更新，别忘了点「保存到我的关卡」');
     }
@@ -480,44 +412,16 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
 
   /* ---------- 出图 ---------- */
 
-  /** 组装成 FixedMap 的原始形状（交给 validateFixedMap 判，不自己判） */
-  function buildMap(): Record<string, unknown> | null {
-    for (const seat of seats) {
-      if ((cities[seat] ?? []).length === 0) {
-        footEl.textContent = `${SEAT_NAME[seat] ?? seat}一座城都没有——每家至少要有一座，否则它第一回合就出局。`;
-        return null;
-      }
-    }
-    return {
-      ...level.map,
-      w,
-      h,
-      rows: grid.map((r) => r.join('')),
-      citiesA: (cities.A ?? []).map((p) => ({ ...p })),
-      citiesB: (cities.B ?? []).map((p) => ({ ...p })),
-      source: level.map.source === 'builtin' ? 'builtin' : 'user',
-    };
+  function buildMap(): LevelDef['map'] {
+    return { ...level.map, w, h, rows: grid.map((r) => r.join('')) };
   }
 
-  function buildLevel(checkedMap: LevelDef['map']): LevelDef {
-    const next: LevelDef = {
-      ...level,
-      map: { ...checkedMap, name: level.map.name, id: level.map.id },
-    };
-    if (level.seats) {
-      const extra: Record<string, MapPoint[]> = {};
-      if (seats.includes('C') && (cities.C ?? []).length > 0) extra.C = (cities.C ?? []).map((p) => ({ ...p }));
-      if (seats.includes('D') && (cities.D ?? []).length > 0) extra.D = (cities.D ?? []).map((p) => ({ ...p }));
-      next.seats = { ...level.seats, ...(Object.keys(extra).length > 0 ? { cities: extra } : {}) };
-      if (Object.keys(extra).length === 0) delete (next.seats as { cities?: unknown }).cities;
-    }
-    return next;
+  function buildLevel(map: LevelDef['map']): LevelDef {
+    return withLevelCities({ ...level, map }, cities);
   }
 
   renderBrushes();
   renderGrid();
-  wInput.value = String(w);
-  hInput.value = String(h);
   document.body.appendChild(mask);
 
   // 调色板里的浅流('s')和阴影乱流共用同一个字符，提示一句免得作者困惑

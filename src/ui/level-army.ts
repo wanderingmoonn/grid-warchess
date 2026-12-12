@@ -15,22 +15,17 @@
  * 但会先被 lint 警告一句（那是故意的设计，不是错误）。
  */
 
-import { ERAS, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
+import { ERAS, isPseudoUnit } from '../core/config.ts';
 import { terrainNameOf } from '../core/terrain-defs.ts';
 import { unitStatLine } from '../core/info.ts';
-import { loadCustomUnits } from '../core/customUnits.ts';
-import { standState } from '../core/level-lint.ts';
-import { terrainFromChar } from '../core/mapgen.ts';
-import type { DeployUnit } from '../core/level.ts';
-import type { LevelDef } from '../core/level.ts';
+import { knownUnits, standState } from '../core/level-lint.ts';
+import { deploymentAt, levelSeats } from '../core/level-deployment.ts';
+import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
+import type { DeployUnit, LevelDef } from '../core/level.ts';
 import type { PlayerId, UnitTypeDef } from '../core/types.ts';
-import { cityLookup, gridFromRows, renderLevelGrid } from './level-grid.ts';
+import { bindGridCoords, cellFromEvent, levelGrid, renderLevelGrid, terrainAt } from './level-grid.ts';
+import { esc } from './level-html.ts';
 import { toast } from './toast.ts';
-
-const SEATS: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
-const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
-/** 城的边长（和画布保持同一个假设：地图数据里没有城大小这个字段） */
-const CITY_SIZE = 2;
 
 export interface LevelArmyOptions {
   level: LevelDef;
@@ -38,38 +33,17 @@ export interface LevelArmyOptions {
   onClose?: () => void;
 }
 
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
-
 interface Placed extends DeployUnit {
   owner: PlayerId;
 }
 
 export function openLevelArmy(opts: LevelArmyOptions): void {
   const level = opts.level;
-  const seatCount = level.seats?.count ?? 2;
-  const seats = SEATS.slice(0, seatCount);
+  const seats = levelSeats(level);
   const startEra = level.setup?.startEra ?? 1;
-  const w = level.map.w;
-  const h = level.map.h;
-  const rows = level.map.rows;
-
-  /** 本局的兵种表：内置 + 玩家自定义 + 这一关自带。和 `createMatch` 的口径一致到"够用" */
-  const catalog: Record<string, UnitTypeDef> = {
-    ...UNIT_TYPES,
-    ...loadCustomUnits(),
-    ...(level.units ?? {}),
-  };
-
-  /** 城位按"每家几座城"给，占格交给共用底座算（和画布同一份规则） */
-  const cityPoints: Partial<Record<PlayerId, Array<{ x: number; y: number }>>> = {
-    A: level.map.citiesA,
-    B: level.map.citiesB,
-    ...(level.seats?.cities?.C ? { C: level.seats.cities.C } : {}),
-    ...(level.seats?.cities?.D ? { D: level.seats.cities.D } : {}),
-  };
-  const cityAt = cityLookup(cityPoints, CITY_SIZE);
-  const grid = gridFromRows(rows, w, h);
+  const board = levelGrid(level);
+  const { w, h, grid, cityAt } = board;
+  const catalog = knownUnits(level);
 
   /** 从关卡数据恢复出来的兵（含所有席位，摆的时候要看见对面） */
   let placed: Placed[] = [];
@@ -89,10 +63,10 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
    */
   const unitOnCell = (x: number, y: number) => placed.find((u) => u.x === x && u.y === y) ?? null;
 
-  const standOf = (type: string, x: number, y: number): string | null => {
+  const standOf = ({ type, x, y, built }: DeployUnit): string | null => {
     if (x < 0 || y < 0 || x >= w || y >= h) return '超出棋盘';
-    const t = terrainFromChar(rows[y]?.[x] ?? '.');
-    const state = standState(catalog[type], t);
+    const t = terrainAt(grid, x, y);
+    const state = standState(catalog[type], t, built);
     if (state === 'bad') return `${terrainNameOf(t)}上站不住`;
     const city = cityAt(x, y);
     if (city && city.seat !== editing) return `那是${SEAT_NAME[city.seat] ?? city.seat}的城`;
@@ -202,20 +176,15 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
 
   const renderGrid = (): void => {
     renderLevelGrid(canvasEl, {
-      w,
-      h,
-      grid,
-      cityAt,
-      cityLabel: (hit) => hit.seat,
+      ...board,
       overlay: (x, y) => {
         const unit = unitOnCell(x, y);
         if (!unit) return '';
         return `<span class="lv-unit lv-${unit.owner}">${esc(catalog[unit.type]?.short ?? '?')}</span>`;
       },
-      extraClass: (x, y) => {
+      extraClass: (x, y, city) => {
         const unit = unitOnCell(x, y);
         if (unit) return `lv-${unit.owner}`;
-        const city = cityAt(x, y);
         return city ? `lv-${city.seat}` : '';
       },
     });
@@ -247,28 +216,26 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
       footEl.textContent = '先在左边选一个兵种。';
       return;
     }
-    const why = standOf(picked, x, y);
+    const unit = deploymentAt(catalog[picked], x, y);
+    const why = standOf(unit);
     if (why) {
       footEl.textContent = `(${x}, ${y}) 放不了：${why}。`;
       return;
     }
-    placed.push({ type: picked, x, y, owner: editing });
+    placed.push({ ...unit, owner: editing });
     renderSeats();
     renderGrid();
     footEl.textContent = '';
   };
 
   canvasEl.addEventListener('pointerdown', (ev) => {
-    const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-x]');
-    if (!el) return;
+    const cell = cellFromEvent(ev, canvasEl);
+    if (!cell) return;
     ev.preventDefault();
-    place(Number(el.dataset.x), Number(el.dataset.y));
+    place(cell.x, cell.y);
   });
 
-  canvasEl.addEventListener('pointermove', (ev) => {
-    const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-x]');
-    if (el) coordEl.textContent = `第 ${el.dataset.x}, ${el.dataset.y} 格`;
-  });
+  bindGridCoords(canvasEl, coordEl);
 
   mask.addEventListener('click', (ev) => {
     const t = ev.target as HTMLElement;
@@ -305,28 +272,16 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
     }
     if (act === 'apply') {
       // 引擎那边静默跳过的问题，这里先说清：零兵的席位等于"开局什么都没有"
-      const empty = seats.filter((s) => placed.filter((u) => u.owner === s).length === 0);
+      const empty = seats.filter((s) => !placed.some((u) => u.owner === s));
       if (empty.length > 0) {
         const names = empty.map((s) => SEAT_NAME[s] ?? s).join('、');
         if (!window.confirm(`${names}一个兵都没有。这一方会以"零兵力"开局（不是自动撒兵），确定吗？`)) return;
       }
       const next: LevelDef = { ...level };
       const deploy: Partial<Record<PlayerId, DeployUnit[]>> = {};
-      for (const seat of seats) {
-        const list = placed.filter((u) => u.owner === seat).map((u) => ({ type: u.type, x: u.x, y: u.y }));
-        /*
-         * **每一席都写键，空的也写成 `[]`**（2026-11-18 第二次修）。
-         *
-         * 上一版只给"原本有兵、现在清空"的席位写 `[]`，于是**旧关卡永远治不好**：
-         * 那些关卡在更早的版本里就把空席位的键删掉了，作者再怎么删兵也只会得到
-         * "还是没有这个键" → 开局继续自动撒兵。而弹窗明明写着"会以零兵力开局
-         * （不是自动撒兵）"——那句话当时是在说谎。
-         *
-         * 现在改成：动过「摆兵」就等于作者接管了**所有**席位。点「应用」时
-         * 已经会二次确认每一席的零兵状态，作者看到的就是最终结果。
-         */
-        deploy[seat] = list;
-      }
+      // 空席也写 []，否则读回时会自动撒兵。只剥掉面板用的 owner，保留单兵行为和成品标记。
+      for (const seat of seats) deploy[seat] = [];
+      for (const { owner, ...unit } of placed) deploy[owner]?.push(unit);
       if (Object.keys(deploy).length > 0) next.deploy = deploy;
       else delete (next as { deploy?: unknown }).deploy;
       opts.onApply(next);

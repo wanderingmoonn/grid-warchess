@@ -15,6 +15,7 @@
 
 import { EXPANSIONS } from '../core/expansions.ts';
 import type { LevelDef, LevelAiTuning } from '../core/level.ts';
+import { esc } from './level-html.ts';
 import { toast } from './toast.ts';
 
 type Tier = 'none' | 'require' | 'forbid' | 'warn';
@@ -69,9 +70,6 @@ export interface LevelRulesOptions {
   onApply: (level: LevelDef) => void;
   onClose?: () => void;
 }
-
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : ''));
 
 export function openLevelRules(opts: LevelRulesOptions): void {
   const level = opts.level;
