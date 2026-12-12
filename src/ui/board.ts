@@ -386,8 +386,16 @@ export function paintCombatCues(board: HTMLElement, cues: readonly CombatCue[], 
   else delete layer.dataset.phase;
 }
 
+export interface BoardHit {
+  x: number;
+  y: number;
+  cityId?: string;
+  /** 本次优先命中的单位，供同格叠放时确认攻击对象。 */
+  targetUnitId?: string;
+}
+
 /** 从事件目标反推棋盘坐标 */
-export function coordsFromEvent(e: Event): { x: number; y: number; cityId?: string } | null {
+export function coordsFromEvent(e: Event, preferredUnitIds?: readonly string[]): BoardHit | null {
   const target = e.target as HTMLElement | null;
   if (!target) return null;
   const node = target.closest<HTMLElement>('[data-x]');
@@ -407,7 +415,7 @@ export function coordsFromEvent(e: Event): { x: number; y: number; cityId?: stri
   if (typeof ev.clientX !== 'number' || typeof ev.clientY !== 'number') return null;
   if (ev.clientX === 0 && ev.clientY === 0) return null;
 
-  return cellAtPoint(board, ev.clientX, ev.clientY);
+  return cellAtPoint(board, ev.clientX, ev.clientY, preferredUnitIds);
 }
 
 /**
@@ -424,8 +432,11 @@ export function cellAtPoint(
   board: HTMLElement,
   clientX: number,
   clientY: number,
-): { x: number; y: number; cityId?: string } | null {
-  if (board.classList.contains('has-board-canvas')) return angledBoards.get(board)?.pick(clientX, clientY) ?? null;
+  preferredUnitIds?: readonly string[],
+): BoardHit | null {
+  if (board.classList.contains('has-board-canvas')) {
+    return angledBoards.get(board)?.pick(clientX, clientY, preferredUnitIds) ?? null;
+  }
   const tiles = board.querySelector<HTMLElement>('.tiles');
   if (!tiles) return null;
 

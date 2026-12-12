@@ -3860,7 +3860,7 @@ function onBoardClick(e: Event): void {
     else return;
   }
 
-  const coords = coordsFromEvent(e);
+  let coords = coordsFromEvent(e);
   const mouse = e instanceof MouseEvent ? e : null;
 
   // 0.1) 正在等待技能选点
@@ -4106,6 +4106,10 @@ function onBoardClick(e: Event): void {
   const latched = boardOperation.forceMode;
   const wantMove = latched === 'move' || mouse?.altKey === true;
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
+  if (targets.length && (latched === 'attack' || !wantMove) && !state.pendingEgg &&
+    !boardOperation.pendingSkill && !boardOperation.pendingDevice && forceSource()) {
+    coords = coordsFromEvent(e, targets);
+  }
 
   // 0) 正在选下水点：点亮的格子就是答案，点别处就当取消。
   // 排在最前面，因为它是一个"已经上膛"的操作——这时候点棋盘的意思
@@ -4145,12 +4149,13 @@ function onBoardClick(e: Event): void {
     // 强制攻击：先在这一格里找我打得到的那个——包括压在我身下的那个。
     // 飞行单位停在敌人头顶时，"打它"和"飞到它那格"落在同一格上，
     // 所以这里的顺序是先目标、后走位。
-    const hit = coords.cityId ? undefined : stackAt(coords.x, coords.y).find((u) => targets.includes(u.id));
-    if (hit) {
+    const targetId = coords.cityId ? undefined :
+      coords.targetUnitId ?? stackAt(coords.x, coords.y).find((u) => targets.includes(u.id))?.id;
+    if (targetId) {
       dispatch({
         type: 'ATTACK',
         unitId: forcedFrom,
-        targetId: hit.id,
+        targetId,
         x: coords.x,
         y: coords.y,
       });
@@ -4198,7 +4203,7 @@ function onBoardClick(e: Event): void {
     return;
   }
 
-  const clickedUnitId = coords?.cityId ? null : pickUnitId(coords, wantAttack);
+  const clickedUnitId = coords?.cityId ? null : coords?.targetUnitId ?? pickUnitId(coords, wantAttack);
   if (wantAttack && coords && !targets.includes(clickedUnitId ?? '')) {
     const striker = forceSource();
     if (striker && fireAtBridge(striker, coords)) return;
@@ -4333,7 +4338,7 @@ function onBoardClick(e: Event): void {
   //    点这一格点到的永远是上面那个 DOM 元素，下面那个就再也选不中、更打不着。
   //    所以先按格子找"这一格里有没有我能打的目标"，有就直接开火——
   //    规则层本来就允许距离 0 的对射（空中打地面），只是界面点不到。
-  if (coords && unitId && targets.length > 0) {
+  if (coords && unitId && targets.length > 0 && !coords.targetUnitId) {
     const stacked = state.units.find(
       (u) => u.x === coords.x && u.y === coords.y && targets.includes(u.id),
     );
@@ -9761,9 +9766,13 @@ function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coord
   if (touchCombatInput || boardOperation.combatAim?.pinned || !unitId || !myTurn() || watching() || replay ||
     state.config.commanderMode || godMode() || starOpen || boardOperation.pendingSkill || boardOperation.buildPlan ||
     boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan || boardOperation.forceMode === 'move') return;
+  if (targets.length && activeBoardId === EARTH && (boardOperation.forceMode === 'attack' || !event.altKey) &&
+    !state.pendingEgg && !boardOperation.pendingDevice) {
+    coords = coordsFromEvent(event, targets);
+  }
   if (!coords) return;
   const known = viewNow();
-  const directId = (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
+  const directId = coords.targetUnitId ?? (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
   const target = coords.cityId ? undefined :
     (known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
       known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&

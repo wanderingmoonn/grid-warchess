@@ -7,7 +7,7 @@ import { cityTiles, isAirborne } from '../core/rules.ts';
 import { offlineModules } from '../core/armor.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
-import type { BoardUi } from './board.ts';
+import type { BoardHit as Cell, BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
 import { hasAngledUnitArt, paintAngledUnit, type AngledUnitPaintOpts } from './angled-units.ts';
@@ -26,10 +26,10 @@ export { DEFAULT_ANGLED_CAMERA, ANGLED_TILT_MIN, ANGLED_TILT_MAX, ANGLED_YAW_MIN
 export type { AngledCamera } from './angled-camera.ts';
 
 type Point = readonly [number, number];
-interface Cell { x: number; y: number; cityId?: string }
 interface Face {
   cell: Cell;
   points: readonly Point[];
+  unitId?: string;
   sprite?: { outline: AngledUnitOutline; x: number; y: number; scale: number };
 }
 const UNIT_CARD = { left: -13, top: -28, width: 26, height: 25, radius: 4, stroke: 2.1 };
@@ -4049,7 +4049,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       if (trackHit) {
         const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
         const sprite = outline && { outline, x, y: groundY, scale: pScale };
-        faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly, sprite });
+        faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly, sprite, unitId: unit.id });
       }
       return;
     }
@@ -4126,6 +4126,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         cell: { x: unit.x, y: unit.y },
         points: [[l, t], [r, t], [r, b], [l, b]],
         sprite,
+        unitId: unit.id,
       });
     }
   }
@@ -5443,26 +5444,34 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         draw(latest.view, latest.ui);
       }
     },
-    pick(clientX: number, clientY: number): Cell | null {
+    pick(clientX: number, clientY: number, preferredUnitIds?: readonly string[]): Cell | null {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       const x = (clientX - rect.left) * scene.w / rect.width;
       const y = (clientY - rect.top) * scene.h / rect.height;
+      const preferred = !cam.topDown && preferredUnitIds?.length ? preferredUnitIds : undefined;
+      let frontUnit: Cell | undefined;
       for (let i = faces.length - 1; i >= 0; i--) {
         const extra = extraHits.get(i);
         if (extra) {
-          for (const { face, box } of extra) if (contains(face, box, x, y)) return face.cell;
+          for (const { face, box } of extra) if (contains(face, box, x, y)) return frontUnit ?? face.cell;
         }
         const face = faces[i]!;
         const box = faceBoxes[i]!;
-        if (face.sprite) {
-          const { outline, x: sx, y: sy, scale } = face.sprite;
-          if (x >= box.l && x <= box.r && y >= box.t && y <= box.b &&
-            unitOutlines.contains(outline, (x - sx) / scale, (y - sy) / scale)) return face.cell;
-        } else if (contains(face, box, x, y)) {
-          return face.cell;
+        const sprite = face.sprite;
+        const hit = sprite
+          ? x >= box.l && x <= box.r && y >= box.t && y <= box.b &&
+            unitOutlines.contains(sprite.outline, (x - sprite.x) / sprite.scale, (y - sprite.y) / sprite.scale)
+          : contains(face, box, x, y);
+        if (!hit) continue;
+        // 只在重叠兵模之间按当前指令挑目标。两名可用目标仍按绘制顺序取前景。
+        if (!preferred || !face.unitId) return frontUnit ?? face.cell;
+        if (preferred.includes(face.unitId)) {
+          return { ...face.cell, targetUnitId: face.unitId };
         }
+        frontUnit ??= face.cell;
       }
+      if (frontUnit) return frontUnit;
       /*
        * 兜底：**没压在任何一面上时，取最近的那一面**（2026-12-03）。
        *

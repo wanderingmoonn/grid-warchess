@@ -540,6 +540,9 @@ if (ARGS.includes('unit-outline')) {
     const { playerView } = await import('../src/core/fog.ts');
     const state = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 20261123);
     state.fog = false;
+    state.current = 'A';
+    const cities = state.cities;
+    const tiles = state.tiles.map((tile) => ({ ...tile, terrain: 'plain' }));
     state.cities = [];
     state.tiles = state.tiles.map(() => ({ terrain: 'plain', cityId: null }));
     const first = { ...state.units[0]!, id: 'outline-first', type: 'militia', owner: 'A', x: 5, y: 5 };
@@ -564,8 +567,8 @@ if (ARGS.includes('unit-outline')) {
           const rect = { left: 31, top: 23, width: canvas.width * 0.43, height: canvas.height * 0.43 };
           canvas.getBoundingClientRect = () => rect;
           const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-          const pick = (x, y) => board.pick(rect.left + (x + 0.5) * rect.width / canvas.width,
-            rect.top + (y + 0.5) * rect.height / canvas.height);
+          const pick = (x, y, preferred) => board.pick(rect.left + (x + 0.5) * rect.width / canvas.width,
+            rect.top + (y + 0.5) * rect.height / canvas.height, preferred);
           return { canvas, board, pixels, pick };
         };
         const empty = render(views[0]);
@@ -586,6 +589,9 @@ if (ARGS.includes('unit-outline')) {
         const [anchorX, anchorY] = board.marker(frontUnit.x, frontUnit.y);
         const res = canvas.width / board.sceneSize().w;
         const count = { rear: 0, wrong: 0, front: 0 };
+        const priority = { shared: 0, frontOnly: 0, wrong: 0, sharedPoint: null };
+        const rearTarget = [rearUnit.id];
+        const bothTargets = [rearUnit.id, frontUnit.id];
         const channels = (a, b, i) => Math.max(...[0, 1, 2].map((c) => Math.abs(a.pixels[i + c] - b.pixels[i + c])));
         const transparentAt = (i) => channels(front, empty, i) === 0;
         const sameCell = (a, b) => a?.x === b.x && a?.y === b.y;
@@ -598,6 +604,18 @@ if (ARGS.includes('unit-outline')) {
               if (!sameCell(both.pick(x, y), rearUnit)) count.wrong++;
             } else if (channels(front, empty, i) > 20 && sameCell(both.pick(x, y), frontUnit)) {
               count.front++;
+              const hit = both.pick(x, y, rearTarget);
+              // 单独绘制后排时可命中其轮廓，才算两个兵模的实心部分重叠。
+              if (rear.pick(x, y, rearTarget)?.targetUnitId === rearUnit.id) {
+                priority.shared++;
+                priority.sharedPoint ??= { u: (x + 0.5) / canvas.width, v: (y + 0.5) / canvas.height, yaw: camera.yaw };
+                if (hit?.targetUnitId !== rearUnit.id || both.pick(x, y, bothTargets)?.targetUnitId !== frontUnit.id) {
+                  priority.wrong++;
+                }
+              } else {
+                priority.frontOnly++;
+                if (hit?.targetUnitId || !sameCell(hit, frontUnit)) priority.wrong++;
+              }
             }
             // 相邻像素也透明时才检查裁剪，避开分数坐标处的抗锯齿边缘。
             const stride = canvas.width * 4;
@@ -613,7 +631,7 @@ if (ARGS.includes('unit-outline')) {
             }
           }
         }
-        return { ...count, ranges: tintCases.map(({ visible, hidden, solid }) => ({ visible, hidden, solid })) };
+        return { ...count, priority, ranges: tintCases.map(({ visible, hidden, solid }) => ({ visible, hidden, solid })) };
       };
       return [
         check(DEFAULT_ANGLED_CAMERA, 1),
@@ -626,6 +644,49 @@ if (ARGS.includes('unit-outline')) {
       throw new Error('斜俯视兵模选中或范围遮挡有误：' + JSON.stringify(results));
     }
     console.log('两个斜俯视朝向：透明处可选后排，移动和攻击范围透过空隙，实心处保持遮挡');
+    if (results.some(({ priority }) => !priority.shared || !priority.frontOnly || priority.wrong)) {
+      throw new Error('重叠兵模未按可用目标及前后顺序命中：' + JSON.stringify(results.map(({ priority }) => priority)));
+    }
+
+    const point = results[1].priority.sharedPoint;
+    const attacker = { ...first, id: 'outline-attacker', type: 'archer', x: 6, y: 4, hp: state.unitTypes.archer.maxHp };
+    const game = { ...state, cities, tiles, units: [attacker, first, second] };
+    const { MATCH_KEY, readMatchRecord } = await import('../src/storage/match-record.ts');
+    const saveKeys = [MATCH_KEY, MATCH_KEY + ':delta'];
+    for (const input of ['normal', 'shift', 'force']) {
+      await evaluate(`(() => {
+        localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(game))});
+        localStorage.setItem('warchess:board-angle-cam', ${JSON.stringify(JSON.stringify({ yaw: point.yaw }))});
+      })()`);
+      await goto(BASE + '?loadSave=1&view=angled&debug=point' + theme);
+      if (await evaluate("!!document.querySelector('.title-screen')")) await click('[data-title="continue"]');
+      await clickCellAt(attacker.x, attacker.y, state.w, state.h);
+      if (input === 'force') await click('[data-act="force-attack"]');
+      const raw = await evaluate(`(() => {
+        const canvas = document.querySelector('#board canvas[data-projection="angled"]');
+        if (!canvas) throw new Error('缺少斜俯视棋盘');
+        const rect = canvas.getBoundingClientRect();
+        const clientX = rect.left + ${point.u} * rect.width;
+        const clientY = rect.top + ${point.v} * rect.height;
+        const raw = window.__boardPoint.at(clientX, clientY);
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX, clientY, pointerType: 'mouse' }));
+        canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY, shiftKey: ${input === 'shift'} }));
+        return raw;
+      })()`);
+      await sleep(450); // 棋局动作会合并写入存档。
+      const entries = await evaluate(`Object.fromEntries(${JSON.stringify(saveKeys)}.map((key) => [key, localStorage.getItem(key)]))`);
+      const after = readMatchRecord({ getItem: (key) => entries[key] ?? null });
+      const outcome = {
+        raw, attacked: after?.units.find((u) => u.id === attacker.id)?.acted,
+        frontHp: after?.units.find((u) => u.id === first.id)?.hp,
+        rearHp: after?.units.find((u) => u.id === second.id)?.hp ?? 0,
+      };
+      if (raw?.x !== first.x || raw?.y !== first.y || !outcome.attacked ||
+        outcome.frontHp !== first.hp || outcome.rearHp >= second.hp) {
+        throw new Error('主棋盘未攻击重叠处的合法后排目标 (' + input + ')：' + JSON.stringify(outcome));
+      }
+    }
+    console.log('主棋盘普通攻击、Shift 和强制攻击均可从友军重叠处选中敌军；多个合法目标保持前后顺序');
   } finally {
     proc.kill();
     staticServer.close();
