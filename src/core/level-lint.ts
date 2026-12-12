@@ -12,7 +12,8 @@
 
 import { UNIT_TYPES, navigable, passable } from './config.ts';
 import { terrainNameOf as terrainName } from './terrain-defs.ts';
-import { EXPANSIONS } from './expansions.ts';
+import { EXPANSIONS, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
+import { airLayer } from './rules.ts';
 import { canLayBridgeDeck } from './bridges.ts';
 import { cityLookup } from './fixed-maps.ts';
 import { levelCityPoints, levelSeats } from './level-deployment.ts';
@@ -28,9 +29,10 @@ export interface LevelIssue {
   at?: { x: number; y: number };
 }
 
-/** 本局可能存在的兵种：内置 + 玩家自定义 + 这一关自带的。扩展兵种算不出来，见下 */
+/** 建局前能确定的兵种。自选扩展还未确定，关卡必开的扩展已经可以用于摆兵、刷兵与检查。 */
 export function knownUnits(level: LevelDef): Record<string, UnitTypeDef> {
-  return { ...UNIT_TYPES, ...loadCustomUnits(), ...(level.units ?? {}) };
+  const required = expansionUnitsFor(normalizeExpansionIds(level.expansions?.require ?? []));
+  return { ...UNIT_TYPES, ...loadCustomUnits(), ...required, ...(level.units ?? {}) };
 }
 
 function terrainAt(level: LevelDef, x: number, y: number): Terrain | null {
@@ -47,12 +49,13 @@ function terrainAt(level: LevelDef, x: number, y: number): Terrain | null {
  *
  * 判据和引擎的 `tileStandsOk` 对齐到"不会虚报"的程度：
  *   · 水域单位（船）只能待在水面；
- *   · 其它单位不能上山；
- *   · 水面**只警告**——飞行和掠水单位是能停的，而那是兵种属性，这里不一定知道。
+ *   · 空中层可以飞越山和水；
+ *   · 陆军上水面只警告，可能有掠水能力。
  */
 export function standState(def: UnitTypeDef | undefined, t: Terrain, built = false): 'ok' | 'warn' | 'bad' {
   if (!def) return 'ok'; // 未知兵种另有一条警告，别在这儿重复说
   if (built && def.bridges) return canLayBridgeDeck(def, { terrain: t }) ? 'ok' : 'bad';
+  if (airLayer(def)) return 'ok';
   if (def.domain === 'water') return navigable(t) ? 'ok' : 'bad';
   if (!passable(t)) return t === 'mountain' ? 'bad' : 'warn';
   return 'ok';

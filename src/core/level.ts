@@ -27,7 +27,7 @@
  */
 
 import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
-import { expansionById } from './expansions.ts';
+import { expansionById, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
@@ -47,6 +47,8 @@ import { mainCounter } from '../levels/main-02-counter.ts';
 import { musouLoneScout } from '../levels/musou-01-lone-scout.ts';
 import { musouTwinCrossings } from '../levels/musou-02-twin-crossings.ts';
 import { musouDesertCommand } from '../levels/musou-03-desert-command.ts';
+import { musouStoneHarbor } from '../levels/musou-04-stone-harbor.ts';
+import { musouDragonVale } from '../levels/musou-05-dragon-vale.ts';
 /* 第 2 章「铁器」五关（2026-12-06）。2a / 2b 是二选一的两条岔路 */
 import { mainCh2Recon } from '../levels/main-ch2-01-recon.ts';
 import { mainCh2Assault } from '../levels/main-ch2-02a-assault.ts';
@@ -1818,6 +1820,8 @@ export const LEVELS: LevelDef[] = [
   musouLoneScout,
   musouTwinCrossings,
   musouDesertCommand,
+  musouStoneHarbor,
+  musouDragonVale,
   /* ── 玩家关 1：孤城（防守）────────────────────────────────── */
   {
     id: 'level:lone-city',
@@ -3570,7 +3574,11 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
    * 把顺序换一下、把这一关的兵种传进去，就能认了。
    */
   const units = normalizeLevelUnits(obj.units, errors);
-  const events = normalizeEvents(obj.events, map, seats, errors, units);
+  // 卡片还可以圈出本关必开的扩展兵种。只用作校验，不把扩展复制到关卡存档。
+  const targets = obj.events?.length && expansions?.require?.length
+    ? { ...expansionUnitsFor(normalizeExpansionIds(expansions.require)), ...units }
+    : units;
+  const events = normalizeEvents(obj.events, map, seats, errors, targets);
   const goals = normalizeGoals(obj.goals, map, seats, errors);
   const setup = normalizeSetup(obj.setup, seats, errors);
   const banUnits = normalizeBanUnits(obj.banUnits, errors);
@@ -3819,7 +3827,7 @@ const SEAT_ORDER = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
  * 里处理：查不到就跳过那个兵并在战报里说一声，不炸整局。
  */
 /**
- * 正在校验的这份关卡自带的兵种（`level.units`）。
+ * 正在校验的这份关卡自带及必开扩展里的兵种。
  *
  * 为什么用模块级变量而不是一路传参：`card.highlight` 在
  * `normalizeEvents → normalizeDoList → normalizeDo → branch` 四层深处，
@@ -3833,7 +3841,7 @@ function normalizeEvents(
   map: FixedMap,
   seats: LevelSeats | undefined,
   errors: string[],
-  /** 这一关自带的兵种（`level.units`）。卡片圈兵种时要连它们一起认 */
+  /** 本关卡片可标记的额外兵种 */
   levelUnits: Record<string, UnitTypeDef> = {},
 ): LevelEvent[] | undefined {
   /* 记下来给深层的 `normalizeDo` 用；本函数返回时恢复，别影响下一份 */

@@ -84,7 +84,13 @@ interface Route {
   total: number;
 }
 const routes: Route[] = [];
-const levels: { name: string; gold: number; starts: string[] }[] = [];
+interface LevelInfo {
+  name: string;
+  gold: number;
+  starts: string[];
+  hatch?: { from: string; to: string; turns: number; cost: number };
+}
+const levels: LevelInfo[] = [];
 
 function record(state: GameState, path: EvolutionBranch[], ids: string[], extensions: string[][]): void {
   const scope = state.config.level!.name;
@@ -93,7 +99,7 @@ function record(state: GameState, path: EvolutionBranch[], ids: string[], extens
     const to = node.type;
     const key = scope + ':' + to;
     if (!units.has(key)) {
-      const packs = state.config.level!.musou!.evolution === 'general-v1' ? required(to) : ids;
+      const packs = scope === generic.name ? required(to) : ids;
       units.set(key, { scope, ...describe(state, node), packs: packs.map(packName) });
     }
     if (i === 0) continue;
@@ -109,12 +115,18 @@ function record(state: GameState, path: EvolutionBranch[], ids: string[], extens
   });
 }
 
-for (const level of sideLevels().filter((l) => l.musou?.evolution === 'defense-v1')) {
+for (const level of sideLevels().filter((l) => l.musou && l.chapter === '无双')) {
   const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
   const starts = s.units.filter((u) => u.owner === 'A').map((u) => u.type);
-  levels.push({ name: level.name, gold: s.players.A.gold, starts });
+  const info: LevelInfo = { name: level.name, gold: s.players.A.gold, starts };
+  levels.push(info);
   for (const type of starts) {
-    for (const path of evolutionRoutes(s, type)) record(s, path, s.config.expansionIds, []);
+    const paths = evolutionRoutes(s, type);
+    const hatch = s.unitTypes[type]!.hatch;
+    if (hatch && paths.some((path) => path[1]?.type === hatch.into)) {
+      info.hatch = { from: type, to: hatch.into, turns: hatch.turns, cost: evolveCost(s, type, hatch.into) };
+    }
+    for (const path of paths) record(s, path, s.config.expansionIds, []);
   }
 }
 
@@ -145,7 +157,7 @@ function markdown(): string {
   const lines = [
     '# 无双兵种进化总表',
     '',
-    `内置三关有 ${routes.length - list.length} 条守军路线。通用树有 ${GENERAL_STARTS.length} 个起点，收录 ${list.length} 种可达终点组合，其中全开相关扩展时有 ${max} 条路线。`,
+    `内置 ${levels.length} 关按各关必开扩展计算，共有 ${routes.length - list.length} 条守军路线。通用树有 ${GENERAL_STARTS.length} 个起点，收录 ${list.length} 种可达终点组合，其中全开相关扩展时有 ${max} 条路线。`,
     '',
     '每行从起点算到终点，括号里是这一步的金币。总价不扣开局金。自制关可以改价，也可以直接从中间兵种开局。',
     '',
@@ -159,6 +171,11 @@ function markdown(): string {
     lines.push('', '## ' + scope, '');
     const level = levels.find((l) => l.name === scope);
     if (level) lines.push(`普通难度开局 ${level.gold} 金。${level.starts.length > 1 ? '两名守军共用金币，分别选择自己的路线。' : ''}`, '');
+    if (level?.hatch) {
+      const { from, turns, cost } = level.hatch;
+      const unit = units.get(scope + ':' + from)!;
+      lines.push(`${unit.name}按立即孵化计价。等待 ${turns} 个己方回合可免费孵化，走这条路线时从表中合计减去 ${cost} 金。`, '');
+    }
     lines.push('| 起点 | 后续兵种与单步金币 | 终点定位 | 合计金币 | 所需扩展 | 后续扩展 |', '|---|---|---|---:|---|---|');
     for (const row of routes.filter((r) => r.scope === scope)) {
       const path = row.path.map((t) => units.get(scope + ':' + t)!);

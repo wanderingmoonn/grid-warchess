@@ -1,5 +1,6 @@
 import type { DeployUnit, LevelDef, LevelDo, LevelEvent } from '../core/level.ts';
 import type { LevelChallenge } from '../core/level-challenges.ts';
+import type { MusouConfig } from '../core/musou/types.ts';
 import { CONTEMPORARY_BASE_PACK, CONTEMPORARY_WAR } from '../core/contemporary-packs.ts';
 
 const RECRUIT = 'musou_recruit';
@@ -19,6 +20,8 @@ interface Defense extends Pick<LevelDef, 'version' | 'name' | 'brief' | 'units'>
   defenders: string;
   /** 守军的一次性开局金，之后靠击杀进化。 */
   openingGold: number;
+  /** 指定通用树时使用本关的扩展与价格，不注入前三关的守城专属单位。 */
+  general?: { expansions: NonNullable<LevelDef['expansions']>; costTable?: MusouConfig['costTable'] };
   deploy: { A: DeployUnit[]; B: DeployUnit[] };
   /** 开局部署算第一波。 */
   waves: [Wave, ...Wave[]];
@@ -30,7 +33,7 @@ interface Defense extends Pick<LevelDef, 'version' | 'name' | 'brief' | 'units'>
   target?: { unitType: string; label: string };
 }
 
-/** 三关共用一城守备、进化和胜负结算。只生成普通关卡数据，存档无需额外逻辑。 */
+/** 共用一城守备、进化和胜负结算。只生成普通关卡数据，存档无需额外逻辑。 */
 export function musouDefense(d: Defense): LevelDef {
   const { x, y, label } = d.city;
   const lastTurn = d.waves[d.waves.length - 1].at;
@@ -53,8 +56,12 @@ export function musouDefense(d: Defense): LevelDef {
     },
     seats: { count: 2, ai: ['B'], cityless: ['B'], noUpgrade: ['B'] },
     setup: { startEra: 1, firstSide: 'A', twoCities: false, fog: false, gold: { A: d.openingGold, B: 0 } },
-    expansions: { require: ['pack-contemporary', 'era-arms'] },
-    musou: {
+    expansions: d.general?.expansions ?? { require: ['pack-contemporary', 'era-arms'] },
+    musou: d.general ? {
+      chainTarget: RECRUIT,
+      evolution: 'general-v1',
+      ...(d.general.costTable ? { costTable: d.general.costTable } : {}),
+    } : {
       chainTarget: RECRUIT,
       evolution: 'defense-v1',
       // 斥候首杀即可二选一。按守关可获得的赏金给高价专精兵定价。
@@ -71,31 +78,7 @@ export function musouDefense(d: Defense): LevelDef {
     },
     units: {
       ...d.units,
-      // 常规兵种只在这三关里强化。潜行兵擅长两次点杀，破甲兵能沿直线波及相邻目标。
-      cnt_specops: {
-        ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_specops')!,
-        atk: 48, burst: 2, range: 5,
-      },
-      cnt_atgm: {
-        ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_atgm')!,
-        range: 7, vision: 7, splash: 1, splashLine: true,
-      },
-      ct_infantry: {
-        ...CONTEMPORARY_BASE_PACK.units!.find((u) => u.id === 'ct_infantry')!,
-        armor: 8, maxHp: 64, move: 3,
-      },
-      musou_raider: {
-        id: 'musou_raider', name: '突击装甲车', artId: 'armoredcar', short: '突', category: 'combat', era: 5,
-        summonedOnly: true, cost: 350, move: 5, atk: 27, armor: 7, maxHp: 59, range: 4, vision: 5, burst: 2,
-      },
-      musou_recon: {
-        id: 'musou_recon', name: '高速侦察车', artId: 'ct_recon', short: '侦', category: 'combat', era: 6,
-        summonedOnly: true, cost: 425, move: 6, atk: 32, armor: 8, maxHp: 64, range: 4, vision: 6, burst: 3,
-      },
-      musou_gatling: {
-        id: 'musou_gatling', name: '速射机枪组', artId: 'hmg', short: '速', category: 'combat', era: 6,
-        summonedOnly: true, cost: 350, move: 2, atk: 28, armor: 6, maxHp: 52, range: 5, vision: 5, burst: 4,
-      },
+      ...(d.general ? {} : defenseSpecialists()),
       [RECRUIT]: {
         id: RECRUIT, name: '新募民兵', artId: 'militia', short: '兵', category: 'combat', era: 1,
         summonedOnly: true, cost: 15, move: 3, atk: 4, armor: 0, maxHp: 10, range: 1, vision: 3,
@@ -131,6 +114,36 @@ export function musouDefense(d: Defense): LevelDef {
       { kind: 'survive', seat: 'A', untilTurn: lastTurn + 1, group: 3 },
       { kind: 'assassinate', winner: 'A', loser: 'B', ...(d.target ?? { label: '来袭敌军' }), group: 3 },
     ],
+  };
+}
+
+/** 只给前三关的守城树强化兵种。 */
+function defenseSpecialists(): NonNullable<LevelDef['units']> {
+  return {
+    cnt_specops: {
+      ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_specops')!,
+      atk: 48, burst: 2, range: 5,
+    },
+    cnt_atgm: {
+      ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_atgm')!,
+      range: 7, vision: 7, splash: 1, splashLine: true,
+    },
+    ct_infantry: {
+      ...CONTEMPORARY_BASE_PACK.units!.find((u) => u.id === 'ct_infantry')!,
+      armor: 8, maxHp: 64, move: 3,
+    },
+    musou_raider: {
+      id: 'musou_raider', name: '突击装甲车', artId: 'armoredcar', short: '突', category: 'combat', era: 5,
+      summonedOnly: true, cost: 350, move: 5, atk: 27, armor: 7, maxHp: 59, range: 4, vision: 5, burst: 2,
+    },
+    musou_recon: {
+      id: 'musou_recon', name: '高速侦察车', artId: 'ct_recon', short: '侦', category: 'combat', era: 6,
+      summonedOnly: true, cost: 425, move: 6, atk: 32, armor: 8, maxHp: 64, range: 4, vision: 6, burst: 3,
+    },
+    musou_gatling: {
+      id: 'musou_gatling', name: '速射机枪组', artId: 'hmg', short: '速', category: 'combat', era: 6,
+      summonedOnly: true, cost: 350, move: 2, atk: 28, armor: 6, maxHp: 52, range: 5, vision: 5, burst: 4,
+    },
   };
 }
 

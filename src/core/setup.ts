@@ -16,6 +16,7 @@ import {
   enabledExpansionIds,
   eraCeilingFor,
   expansionById,
+  expansionUnitsFor,
   normalizeExpansionIds,
 } from './expansions.ts';
 import { createDraft } from './draft.ts';
@@ -163,29 +164,7 @@ export function normalizePlayerNames(s: GameState): boolean {
   return touched;
 }
 
-/**
- * 这组扩展一共带来哪些兵种。
- *
- * 抽成独立函数是因为现在有**两处**要问这个问题，而它们必须给出同一个答案：
- *   · createMatch——决定这一局的 `state.unitTypes` 里有什么；
- *   · 开局面板的兵种池弹层——决定列表里该出现哪些格子。
- * 两边各写一遍的话，面板上勾着的船在进局后"造不出来"只是时间问题。
- *
- * 前置两条都要查：包级 `enabledExpansionIds`（前置包没开就不算），
- * 以及单位级 `requiresPack`（圣剑勇者要「信息化」那套才成立）。
- */
-export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
-  const live = enabledExpansionIds(expansionIds);
-  const out: Record<string, UnitTypeDef> = {};
-  for (const id of expansionIds) {
-    if (!live.has(id)) continue;
-    for (const u of expansionById(id)?.units ?? []) {
-      if (u.requiresPack && !live.has(u.requiresPack)) continue;
-      out[u.id] = { ...u };
-    }
-  }
-  return out;
-}
+export { expansionUnitsFor };
 
 export function createMatch(
   config: MatchConfig,

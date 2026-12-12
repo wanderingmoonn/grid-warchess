@@ -118,8 +118,8 @@ export type LevelChallengeCheck =
   /** 首名守军达到进化终点的时限，或胜利时必须存活的满级守军数。 */
   | { kind: 'musouPeakBy'; turn: number }
   | { kind: 'musouPeakAlive'; min: number }
-  /** 关卡记录的失守事件不可触发，夺回阵地也不能重置。 */
-  | { kind: 'avoidEvent'; eventId: string }
+  /** 关卡记录的事件不可触发。进度读数分别用于未触发、已触发，默认表示越线。 */
+  | { kind: 'avoidEvent'; eventId: string; progress?: [string, string] }
   /** 我方**该兵种零阵亡**（2026-12-09，「保护臼炮」这类要求） */
   | { kind: 'noLossOfType'; type: string }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
@@ -477,7 +477,7 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const breached = state.levelState?.fired.includes(check.eventId);
       return {
         id: c.id, title: c.title, desc: c.desc, status: lost || breached ? 'fail' : won ? 'pass' : 'pending',
-        progressText: breached ? '已越线' : '未越线',
+        progressText: breached ? check.progress?.[1] ?? '已越线' : check.progress?.[0] ?? '未越线',
       };
     }
 

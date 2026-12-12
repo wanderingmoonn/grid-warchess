@@ -2128,6 +2128,11 @@ function evolveButtons(s: GameState, unit: Unit): string {
     return peak && isMusouPeakType(s, unit.type) ? `<div class="evolve-peak">已满级 · ${escapeHtml(peak.role)}</div>` : '';
   }
   const extra = !s.levelState?.musouPeak && musouBonusSize(s.config.level);
+  const hatch = s.unitTypes[unit.type]?.hatch;
+  const hatchTurns = hatch && options.some((o) => o.to === hatch.into) ? unit.hatchLeft ?? hatch.turns : 0;
+  const hint = hatchTurns
+    ? `可立即孵化，也可以等 ${hatchTurns} 个己方回合免费孵化。`
+    : routes.length && options.length > 1 ? '进化择一 · 选定后沿该分支升级' : '进化（花钱，不占行动）';
   const buttons = options.map((o) => {
     const upgrades = musouCityUpgrades(s, unit.owner, o.to);
     const bonus = upgrades.length === 1
@@ -2158,7 +2163,7 @@ function evolveButtons(s: GameState, unit: Unit): string {
     </button>`;
   });
   return `<div class="evolve-block">
-    <div class="hint">${routes.length && options.length > 1 ? '进化择一 · 选定后沿该分支升级' : '进化（花钱，不占行动）'}</div>
+    <div class="hint">${hint}</div>
     ${buttons.join('')}
     ${evolutionTree(s, routes)}
   </div>`;

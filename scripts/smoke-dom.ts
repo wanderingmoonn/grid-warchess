@@ -109,6 +109,8 @@ import { bindChatComposer } from '../src/ui/chat-input.ts';
 import { manualBooks } from '../src/ui/books.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts';
+import { evolutionRoutes } from '../src/core/musou/rules.ts';
+import { hasAngledUnitArt } from '../src/ui/angled-units.ts';
 import { levelGoalDisplay, levelGoalLine } from '../src/ui/level-goal-line.ts';
 import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
@@ -12106,6 +12108,8 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
     ['level:musou-lone-scout', 4, '全歼来敌', 20, 11, 25],
     ['level:musou-twin-crossings', 4, '全歼来敌', 25, 17, 27],
     ['level:musou-desert-command', 5, '击毁指挥坦克', 55, 9, 17],
+    ['level:musou-stone-harbor', 5, '全歼来敌', 113, 9, 17],
+    ['level:musou-dragon-vale', 5, '全歼来敌', 145, 9, 19],
   ] as const) {
     click(`[data-level="${id}"]`);
     click('[data-act="confirm-level"]');
@@ -12131,6 +12135,46 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
     assert.ok(levelGoalLine(state).includes(`下波第${third}回合`));
     assert.equal(state.players.A.gold, gold, '空过到第二波不会涨金');
     assert.ok(levelGoalLine(state).includes(target));
+  }
+});
+
+check('石门港与栖龙城的初始单位、专属单位和守军进化全程都能显示斜俯视兵模', () => {
+  for (const key of ['stone-harbor', 'dragon-vale']) {
+    const level = levelById('level:musou-' + key)!;
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+    const types = new Set([...s.units.map((u) => u.type), ...Object.keys(level.units ?? {})]);
+    for (const u of s.units.filter((u) => u.owner === 'A')) {
+      for (const route of evolutionRoutes(s, u.type)) {
+        for (const step of route) types.add(step.type);
+      }
+    }
+    for (const id of types) assert.ok(hasAngledUnitArt(s.unitTypes[id]!.artId ?? id), id);
+  }
+});
+
+check('龙蛋显示免费孵化倒计时，破壳后展示三条独立的魔龙路线', () => {
+  let s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-dragon-vale')! }, 1);
+  const host = doc.createElement('div');
+  const egg = s.units.find((u) => u.type === 'dragon-egg')!;
+  for (const left of [2, 1, 0]) {
+    const selectedUnit = s.units.find((u) => u.id === egg.id)!;
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+    const block = host.querySelector('.evolve-block')!;
+    const choices = block.querySelectorAll<HTMLButtonElement>('[data-act="evolve"]');
+    if (left === 0) {
+      assert.doesNotMatch(block.textContent!, /免费孵化/);
+      assert.deepEqual(Array.from(choices, (b) => b.dataset.to), ['musou_wind_dragon', 'musou_guard_dragon', 'evil-dragon-king']);
+      break;
+    }
+    assert.equal(choices.length, 1);
+    assert.equal(choices[0]!.disabled, false);
+    assert.match(choices[0]!.textContent!, /95 金/);
+    assert.ok(block.textContent!.includes('等 ' + left + ' 个己方回合免费孵化'));
+    for (let i = 0; i < 2; i++) {
+      const step = applyAction(s, { type: 'END_TURN' });
+      assert.ok(step.ok);
+      s = step.state;
+    }
   }
 });
 

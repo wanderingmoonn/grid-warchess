@@ -21046,8 +21046,10 @@ function nextMusouWave(state: GameState, turn: number, count: number): GameState
   return s;
 }
 
-test('无双三关只发一次开局金，城内休整和升级都不生金，普通城市照常结算', () => {
-  for (const [key, gold] of [['lone-scout', 20], ['twin-crossings', 25], ['desert-command', 55]] as const) {
+test('无双五关只发一次开局金，城内休整和升级都不生金，普通城市照常结算', () => {
+  for (const [key, gold] of [
+    ['lone-scout', 20], ['twin-crossings', 25], ['desert-command', 55], ['stone-harbor', 113], ['dragon-vale', 145],
+  ] as const) {
     const s = openMusouLevel(`level:musou-${key}`);
     assert.equal(s.players.A.gold, gold);
     assert.equal(s.players.B.gold, 0);
@@ -21265,6 +21267,148 @@ function musouEvolveLine(s: GameState, unitId: string, route: string[]): GameSta
   }
   return s;
 }
+
+test('无双四、五关按顺序进入支线，必开扩展可用于摆兵和标记，缺少前置时仍能报错', () => {
+  const levels = sideLevels().filter((l) => l.chapter === '无双');
+  const [port, vale] = levels.slice(3, 5);
+  assert.equal(port!.id, 'level:musou-stone-harbor');
+  assert.equal(vale!.id, 'level:musou-dragon-vale');
+  for (const level of [port!, vale!]) {
+    assert.deepEqual(lintLevel(level), []);
+    const stripped = lintLevel({ ...level, expansions: undefined, units: undefined });
+    const first = level.deploy!.A![0]!.type;
+    assert.ok(stripped.some((e) => e.text.includes(first) && e.text.includes('找不到')));
+    assert.equal(validateLevel(level).ok, true);
+  }
+  const spire = structuredClone(vale!);
+  spire.expansions = { require: ['pack-contemporary'] };
+  assert.equal(validateLevel(spire).ok, false, '标记飞龙的卡片必须有奇想包');
+  spire.events = [{
+    id: 'watch', when: { kind: 'turn', at: 5 },
+    do: [{ kind: 'card', text: '守军', highlight: { kind: 'unitType', type: 'sword-saint', owner: 'A' } }],
+  }];
+  spire.expansions = { require: ['fantasy'] };
+  assert.equal(validateLevel(spire).ok, false, '圣剑勇者还需信息化');
+  spire.expansions.require!.push('pack-contemporary');
+  assert.equal(validateLevel(spire).ok, true);
+});
+
+test('无双新关用通用树，默认各 15 种搭配都能双双满级，封顶增援仅一次', () => {
+  for (const [key, pack, first, second, size] of [
+    ['stone-harbor', 'naval', 'nv_dromon', 'militia', 14],
+    ['dragon-vale', 'fantasy', 'swordsman', 'dragon-egg', 16],
+  ] as const) {
+    const start = openMusouLevel('level:musou-' + key);
+    assert.equal(start.config.level!.musou!.evolution, 'general-v1');
+    assert.ok(start.config.expansionIds.includes(pack));
+    assert.equal(start.unitTypes.musou_gatling, undefined, '不混入前三关专属兵种');
+    const [a, b] = start.units.filter((u) => u.owner === 'A');
+    assert.deepEqual([a!.type, b!.type], [first, second]);
+    const paths = evolutionRoutes(start, first);
+    const others = evolutionRoutes(start, second);
+    assert.deepEqual([paths.length, others.length], key === 'stone-harbor' ? [3, 5] : [5, 3]);
+    start.players.A.gold = 3000;
+    for (const left of paths) {
+      const one = musouEvolveLine(start, a!.id, left.slice(1).map((node) => node.type));
+      assert.deepEqual(one.levelState?.musouPeak?.unitIds, [a!.id]);
+      const saved = decodeGameState(encodeGameState(one))!;
+      for (const right of others) {
+        const both = musouEvolveLine(saved, b!.id, right.slice(1).map((node) => node.type));
+        assert.deepEqual(both.levelState?.musouPeak?.unitIds, [a!.id, b!.id]);
+        assert.equal(both.levelState?.counts?.['musou-bonus'], 1);
+        assert.equal(musouEnemies(both).filter((u) => u.type === 'musou_recruit').length, size);
+        assert.equal(both.cities[0]!.era, Math.max(...[left, right].map((p) => both.unitTypes[p.at(-1)!.type]!.era)));
+        assert.equal(incomeOf(both, 'A'), 0);
+      }
+    }
+  }
+});
+
+test('潮破石门按时通航，困难从两翼夹击，贴城才越线，读档与清敌不恢复挑战', () => {
+  const port = () => openMusouLevel('level:musou-stone-harbor');
+  const start = port();
+  const ship = start.units.find((u) => u.type === 'nv_dromon')!;
+  assert.deepEqual(evolutionsFrom(start, ship).map((o) => [o.to, o.cost]), [['nv_galleon', 108], ['nv_turtle_ship', 113]]);
+  const broadside = musouEvolveLine(start, ship.id, ['nv_galleon']);
+  assert.equal(broadside.players.A.gold, 5);
+  assert.equal(evolutionsFrom(broadside, broadside.units.find((u) => u.id === ship.id)!).find((o) => o.to === 'nv_aviation_battleship')?.cost, 390);
+  assert.equal(musouEvolveLine(start, ship.id, ['nv_turtle_ship']).players.A.gold, 0);
+  const wall = (s: GameState) => [6, 7, 8, 9].map((y) => s.tiles[13 + s.w * y]!.terrain);
+  assert.deepEqual(wall(start), Array(4).fill('mountain'));
+  const wave = nextMusouWave(nextMusouWave(start, 9, 6), 17, 7);
+  assert.deepEqual(wall(wave), ['mountain', 'water', 'water', 'mountain']);
+  const last = nextMusouWave(nextMusouWave(wave, 25, 8), 33, 9);
+  assert.equal(musouEndTurn({ ...last, units: last.units.filter((u) => u.owner === 'A') }).winner, 'A');
+  const hard = openMusouLevel('level:musou-stone-harbor', true);
+  const enemies = nextMusouWave(nextMusouWave(hard, 9, 6), 17, 9);
+  assert.deepEqual(musouEnemies(enemies).filter((u) => u.type === 'nv_sailing_frigate').map((u) => u.y), [0, 15]);
+  const blue = musouEndTurn(enemies);
+  const boat = musouEnemies(blue).find((u) => u.type === 'boat')!;
+  Object.assign(boat, { x: 10, y: 8 });
+  assert.equal(evaluateChallenges(blue, 'A')[0]!.status, 'pending');
+  const breach = applyAction(blue, { type: 'MOVE', unitId: boat.id, x: 9, y: 8 });
+  assert.ok(breach.ok);
+  const reloaded = decodeGameState(encodeGameState(breach.state))!;
+  const late = nextMusouWave(nextMusouWave(reloaded, 25, 8), 33, 9);
+  assert.equal(evaluateChallenges(late, 'A')[0]!.status, 'fail');
+  const win = musouEndTurn({ ...late, units: late.units.filter((u) => u.owner === 'A') });
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 39 }, 'A'), ['harbor-fast', 'harbor-pincer']);
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 40 }, 'A'), ['harbor-pincer']);
+});
+
+test('龙醒双塔可以当场孵龙兼升狂战士，也能先升圣骑士、读档等第五回合免费破壳', () => {
+  const start = openMusouLevel('level:musou-dragon-vale');
+  const sword = start.units.find((u) => u.type === 'swordsman')!;
+  const egg = start.units.find((u) => u.type === 'dragon-egg')!;
+  const rush = musouEvolveLine(start, egg.id, ['magic-dragon']);
+  assert.equal(rush.players.A.gold, 50);
+  assert.equal(musouEvolveLine(rush, sword.id, ['berserker']).players.A.gold, 0);
+  const guard = musouEvolveLine(start, sword.id, ['paladin']);
+  assert.equal(guard.players.A.gold, 0);
+  const waiting = decodeGameState(encodeGameState(fullCycle(guard)))!;
+  assert.equal(waiting.units.find((u) => u.id === egg.id)!.hatchLeft, 1);
+  const free = fullCycle(waiting);
+  assert.equal(free.turn, 5);
+  assert.equal(free.players.A.gold, 0);
+  for (const state of [free, fullCycle(fullCycle(rush))]) {
+    const dragon = state.units.find((u) => u.id === egg.id)!;
+    assert.equal(dragon.type, 'magic-dragon');
+    assert.deepEqual(evolutionsFrom(state, dragon).map((e) => e.to),
+      ['musou_wind_dragon', 'musou_guard_dragon', 'evil-dragon-king']);
+    assert.equal(state.levelState?.musouPeak, undefined);
+  }
+});
+
+test('龙醒双塔独立召援，拆塔只阻止后续召援，首次召援失败记录可读档', () => {
+  let s = openMusouLevel('level:musou-dragon-vale', true);
+  while (s.turn < 18) s = musouEndTurn(s);
+  assert.equal(evaluateChallenges(s, 'A')[0]!.progressText, '召援 0 次');
+  const west = 'musou_west_spire';
+  const east = 'musou_east_spire';
+  for (const down of [[], [west], [east], [west, east]] as string[][]) {
+    const third = musouEndTurn({ ...s, units: s.units.filter((u) => !down.includes(u.type)) });
+    const enemies = musouEnemies(third);
+    assert.equal(enemies.length, 21 + (2 - down.length) * 3);
+    assert.equal(enemies.some((u) => u.type === 'orc-grunt'), !down.includes(west));
+    assert.equal(enemies.some((u) => u.type === 'imp'), !down.includes(east));
+    const restored = decodeGameState(encodeGameState(third))!;
+    const fourth = nextMusouWave(restored, 29, 10);
+    assert.equal(evaluateChallenges(fourth, 'A')[0]!.status, down.length === 2 ? 'pending' : 'fail');
+    assert.equal(musouEnemies(fourth).filter((u) => u.type === 'bone-dragon').length, 1);
+    const fifth = nextMusouWave(fourth, 37, 11);
+    assert.equal(musouEnemies(fifth).filter((u) => u.type === 'bone-dragon').length, 2);
+    const win = musouEndTurn({ ...fifth, units: fifth.units.filter((u) => u.owner === 'A') });
+    assert.equal(win.winner, 'A');
+    const clean = down.length === 2 ? ['dragon-silence'] : [];
+    assert.deepEqual(earnedChallengeIds({ ...win, killTurns: { A: [27, ...Array(11).fill(29)] } }, 'A'),
+      [...clean, 'dragon-bone-wings']);
+    assert.deepEqual(earnedChallengeIds({ ...win, killTurns: { A: Array(12).fill(29) } }, 'A'),
+      [...clean, 'dragon-chain', 'dragon-bone-wings']);
+  }
+  let normal = openMusouLevel('level:musou-dragon-vale');
+  for (const [at, count] of [[9, 7], [19, 8], [29, 9], [37, 10]]) normal = nextMusouWave(normal, at, count);
+  assert.equal(musouEnemies(normal).filter((u) => u.type === 'bone-dragon').length, 1);
+});
 
 test('无双进化树：四种开局均能两次分叉，所有分支互斥且预览与实际花费、升城、满级相符', () => {
   const leaves: Record<string, string[]> = {
