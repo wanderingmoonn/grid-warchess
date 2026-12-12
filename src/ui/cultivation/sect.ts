@@ -337,24 +337,28 @@ export function paintSectHall(ctx: CanvasRenderingContext2D, opts: AngledUnitPai
    * 南坡就盖住了门窗（实机第一版就是这样）。
    * 经验值：`hd ≈ hw * 0.62`（这才是等轴测的"正方形"）。
    */
-  hipRoof(ctx, m, { hw: bw + 6.5, hd: (bw + 6.5) * 0.62, eaveY: bodyH + 1.2, peakY: bodyH - 5.0 });
+  /*
+   * 下檐：`hw` 现在是**屏幕半宽**（函数里除以 2 换成世界半径），
+   * 所以要铺满 2×2 的四格，给 `CELL2_HALF_W - 4 = 34`。
+   */
+  hipRoof(ctx, m, { hw: CELL2_HALF_W - 4, hd: (CELL2_HALF_W - 4) * 0.72, eaveY: bodyH + 1.2, peakY: bodyH - 4.2 });
 
   /* ④ 上层殿身（重檐中间那一截，比下檐窄） */
   /*
-   * 上层殿身（重檐的"平坐"）：从下檐脊往上再起一截，**高 8**。
-   * 这一截露出来，重檐才读得出来；太矮就是两顶帽子叠在一起。
+   * ── 上层殿身（重檐的"平坐"）──────────────────────────────────────
+   *
+   * 高度关系必须**按新屋顶的口径**重算。新 `hipRoof` 的 `eaveY` 是檐口
+   * 在屏幕上的 y，南坡最低点约在 `eaveY + hd/2*SIN_P`；屋脊在 `peakY`。
+   *
+   * 重檐要读得出来，就得在"下檐屋脊"和"上檐檐口"之间**留一截墙**。
+   * 所以平坐的底 = 下檐屋脊往下一点点（藏在瓦里），
+   * 平坐的顶 = 上檐檐口再往上一点（藏在瓦里）。
+   * 两个"藏"是刻意的：建筑上那截墙本来就被瓦压住一部分。
    */
-  /*
-   * 上层殿身的**起点要在下檐南角之上**，不是从"下檐脊"起。
-   * 四坡顶的南角在 `eaveY + hd`（在南边、更低），如果平坐从屋脊起，
-   * 它的前半截会被下檐的南坡整个吞掉——重檐就剩上下两片瓦叠着，
-   * 中间那截墙看不见（第一版就是这样）。
-   */
-  const lowerEave = bodyH + 1.2;
-  const lowerHd = (bw + 6.5) * 0.62;
-  const upBase = lowerEave + lowerHd * 0.42;   // 落在下檐南坡的中段之上
-  const upH = upBase - 13.0;                    // 上层墙顶
-  const uw = 15.5, ud = 9.8;                    // 收小：下檐要露在它外面
+  const lowerPeak = bodyH - 4.2;               // 下檐屋脊高度
+  const upBase = lowerPeak + 1.6;              // 平坐底（稍低于下檐脊，被瓦压住）
+  const upH = upBase - 9.0;                    // 平坐顶（上檐檐口会盖住它 1 左右）
+  const uw = 13.5, ud = 8.6;
   isometricBox(ctx, m, {
     hw: uw, hd: ud, h: upH - upBase, y0: upBase,
     lit: '#c1bbaa', mid: '#aba594', shade: '#98917f',
@@ -368,22 +372,17 @@ export function paintSectHall(ctx: CanvasRenderingContext2D, opts: AngledUnitPai
     const y = upBase + ud * (1 - t) * 0.5;
     seg(ctx, x, y, x, y - 1.6, m.woodMid, 0.4);
   }
-  // 上层的一排小窗（斗拱的暗示）
-  for (let i = -2; i <= 2; i++) {
-    if (i === 0) continue;
-    const x = i * 3.4;
-    seg(ctx, x, upH + 1.2, x, upH - 3.4, shade(m.woodMid, -0.1), 0.6);
-  }
 
-  /* ⑤ 上檐（第二层，也就是最高那层） */
-  /*
-   * 上檐的檐口要抬到上层墙顶**之上**（`upH + 2.4` 而不是 `upH + 0.6`），
-   * 否则四坡顶的南角会往下探进墙里，把上层墙面吃掉大半。
+  /* ⑤ 上檐（第二层，最高那层）：檐口落在平坐顶上 */
+/*
+   * ⚠️ 上檐的 `eaveY` 必须**小于**平坐顶 `upH`（屏幕 y 越小越高），
+   * 否则檐口落在墙下面，整个屋顶被墙挡住——实机就是"一个方盒子"。
+   * 给 `upH - 1.2`：檐口正好压住墙顶一点点，符合"瓦压墙"的样子。
    */
-  hipRoof(ctx, m, { hw: uw + 5.2, hd: (uw + 5.2) * 0.62, eaveY: upH + 2.6, peakY: upH - 9.4 });
+  hipRoof(ctx, m, { hw: uw + 8.0, hd: (uw + 8.0) * 0.72, eaveY: upH - 1.2, peakY: upH - 8.6 });
 
   /* ⑥ 屋脊上的宝珠（呼应散灵台，也是它在棋盘上的"光"） */
-  const orbY = upH - 12.6;
+  const orbY = upH - 10.8;  // 宝珠在上檐屋脊（upH-8.6）之上
   ctx.beginPath();
   ctx.arc(0, orbY, 2.6, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(127, 192, 170, 0.22)';
