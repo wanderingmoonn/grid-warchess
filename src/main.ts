@@ -402,6 +402,17 @@ if (new URLSearchParams(location.search).get('debug') === 'point') {
       state.units
         .filter((u) => isCultivatorDef(state.unitTypes[u.type]))
         .map((u) => ({ id: u.id, type: u.type, rank: getRank(u), hp: u.hp, x: u.x, y: u.y })),
+    /**
+     * 当前选中单位的**可达格数量**（蓝格）和攻击目标数（红格）。只读。
+     *
+     * 为什么要它：2026-12-12 用户补报"红格刷新了、蓝格没刷新"——
+     * 这两条是不同的计算链（`reach` 只在 refreshSelection 里算），
+     * 得能分别数出来才查得动。
+     */
+    reachInfo: (): { reach: number; targets: number } => ({
+      reach: reach.length,
+      targets: targets.length,
+    }),
     /** 格子 → 屏幕坐标（像素）。斜俯视走 marker，平铺按 .tiles 比例算。 */
     of: (x: number, y: number): { clientX: number; clientY: number } | null => {
       const box = boardEl.getBoundingClientRect();
@@ -5645,6 +5656,19 @@ function handleAction(act: string, el: HTMLElement): void {
        * ③ **侧栏/工具栏签名**。不主动清的话，内容碰巧同长同前缀就会被跳过。
        */
       cachedView = null;
+      /*
+       * ④ **可达格 `reach`**（2026-12-12 用户第二次补报：红格刷新了、蓝格没刷新）。
+       *
+       * `reach`（蓝色＝能走到的格）和 `targets`（红色＝能打到的目标）不是同一条链：
+       *   · `targets` 在 `render()` 里每次现算，所以它会跟着变；
+       *   · `reach` 是模块级变量，**只在 `refreshSelection()` 里重算**。
+       * 改境界会改移动力（2 → 4），但没人叫 refreshSelection，蓝格就停在旧范围。
+       * 必须显式调一次。
+       *
+       * 顺序：先 refreshSelection（它内部读 viewNow，得在 cachedView 清空之后），
+       * 再标脏重画。
+       */
+      refreshSelection();
       boardViewport.markBoardDirty();
       invalidatePanel(sideEl);
       godShelfSig = '';

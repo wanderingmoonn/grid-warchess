@@ -111,12 +111,13 @@ async function clickSel(sel: string): Promise<boolean> {
 
 type RankSnap = Array<{ id: string; type: string; rank: number; hp: number; x: number; y: number }>;
 
-async function snap(): Promise<{ side: string; ranks: RankSnap; rankBtns: number }> {
+async function snap(): Promise<{ side: string; ranks: RankSnap; rankBtns: number; reach: { reach: number; targets: number } }> {
   return JSON.parse(await evaluate<string>(`(() => {
     const norm = (t) => (t || '').replace(/\\s+/g, ' ').trim();
     return JSON.stringify({
       side: norm(document.querySelector('#side')?.textContent).slice(0, 400),
       ranks: window.__boardPoint.ranks(),
+      reach: window.__boardPoint.reachInfo(),
       rankBtns: document.querySelectorAll('[data-act="god-rank"]').length,
     });
   })()`));
@@ -186,6 +187,7 @@ async function main(): Promise<void> {
   const before = await snap();
   console.log('[8] 改前: rankBtns=' + before.rankBtns);
   console.log('    修士:', JSON.stringify(before.ranks));
+  console.log('    蓝格/红格:', JSON.stringify(before.reach));
   console.log('    面板:', before.side.slice(0, 160));
 
   if (!before.rankBtns) {
@@ -201,6 +203,7 @@ async function main(): Promise<void> {
   const after = await snap();
   console.log('[10] 改后 修士:', JSON.stringify(after.ranks));
   console.log('     面板:', after.side.slice(0, 160));
+  console.log('     蓝格/红格:', JSON.stringify(after.reach));
 
   console.log();
   console.log('=== 结论 ===');
@@ -208,6 +211,8 @@ async function main(): Promise<void> {
   const panelChanged = before.side !== after.side;
   console.log('数据里的等级变了:', rankChanged ? '是 ✓' : '否 ✗');
   console.log('属性面板变了:', panelChanged ? '是 ✓' : '否 ✗');
+  console.log('蓝格数变了:', before.reach.reach !== after.reach.reach ? '是 ✓' : '否 ✗');
+  console.log('蓝格: ' + before.reach.reach + ' → ' + after.reach.reach);
   if (rankChanged && !panelChanged) console.log('>>> 复现了用户报的问题');
 
   ws?.close();
