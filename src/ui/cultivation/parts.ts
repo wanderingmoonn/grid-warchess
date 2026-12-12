@@ -110,19 +110,44 @@ export interface RankTier {
   h: number;
   /** 光环颜色 */
   ring: string;
-  /** 光环道数（1 或 2） */
-  ringN: 1 | 2;
+  /**
+   * 头顶境界标识的繁简（0 无 / 1 三个光点 / 2 弧+两点 / 3 双弧+四点）。
+   * 数值越大元素越多——**要能数清**，不靠颜色。
+   */
+  mark: 0 | 1 | 2 | 3;
   /** 身周灵光 */
   aura: boolean;
   /** 道冠/发髻的复杂程度 0=无 1=髻 2=髻+飘带 */
   crown: 0 | 1 | 2;
+
+  /* ── 剪影（方向 A）：靠形状而不是靠颜色 ────────────────────────
+   *
+   * 为什么要有这一组：0 级和 9 级并排放在一格 20px 的棋盘上，
+   * 靠"颜色深浅 + 一点灵光"根本分不出来（2026-12-12 实拍确认）。
+   * 唯一在小尺寸下可靠的是**轮廓占的像素量**——肩更宽、摆更张、
+   * 背后多一个环，这些在缩略图里也认得出。
+   */
+
+  /** 肩部额外加宽的格数（0 / 0.5 / 1 / 1.6） */
+  padX: number;
+  /** 下摆额外外张的格数（0 / 0.3 / 0.7 / 1.2） */
+  hemX: number;
+
 }
 
+/**
+ * 四段境界。
+ *
+ * **分段点**：0-1 还没入门、2-3 有法术了、4-6 元婴化神、7-9 返虚以上。
+ * 段与段之间是**跳变**的（1→2、3→4、6→7 各跳一次），段内完全一样。
+ * 这是刻意的：段内还能再分的话，玩家要记住十种长相，而他要判断的只是
+ * "这个人打不打得过我"。
+ */
 const TIERS: readonly RankTier[] = [
-  { name: '凡胎', h: 1.00, ring: '#8a8378', ringN: 1, aura: false, crown: 0 },
-  { name: '入门', h: 1.04, ring: '#3f8f8a', ringN: 1, aura: false, crown: 1 },
-  { name: '超凡', h: 1.09, ring: '#7b5aa6', ringN: 2, aura: true, crown: 2 },
-  { name: '登仙', h: 1.14, ring: '#c9a84c', ringN: 2, aura: true, crown: 2 },
+  { name: '凡胎', h: 1.00, ring: '#8a8378', mark: 0, aura: false, crown: 0, padX: 0,   hemX: 0   },
+  { name: '入门', h: 1.04, ring: '#3f8f8a', mark: 1, aura: false, crown: 1, padX: 0.5, hemX: 0.3 },
+  { name: '超凡', h: 1.09, ring: '#7b5aa6', mark: 2, aura: true,  crown: 2, padX: 1.0, hemX: 0.7 },
+  { name: '登仙', h: 1.14, ring: '#c9a84c', mark: 3, aura: true,  crown: 2, padX: 1.6, hemX: 1.2 },
 ];
 
 /**
@@ -276,9 +301,9 @@ export function drawRobedBody(
    *
    * 每段都画两块：底块 + 受光块（左上一道斜边）。这是布料而不是色块的最小配方。
    */
-  const shHalf = Math.max(3.2, 3.35 / tier.h);
-  const waistHalf = 2.35;
-  const hemHalf = 2.85 * tier.h;      // 下摆比腰略宽，但不夸张（夸张就成裙子）
+  const shHalf = Math.max(3.2, 3.35 / tier.h) + tier.padX;
+  const waistHalf = 2.35 + tier.padX * 0.15;   // 腰跟着宽一点点，但远小于肩
+  const hemHalf = 2.85 * tier.h + tier.hemX;   // 下摆：境界越高越外张
   const padHalf = shHalf + 0.8;
 
   if (ghost) ctx.globalAlpha *= 0.80;
@@ -492,32 +517,126 @@ export function drawRankAura(
   tier: RankTier,
   opts: { air: boolean; top: number; hemY: number; lean: number },
 ): void {
-  const { air, top, hemY, lean } = opts;
-  const ringY = 0.4;
+  const { top, hemY, lean } = opts;
 
-  if (!air) {
-    ctx.strokeStyle = tier.ring + '5a';
-    ctx.lineWidth = 0.55;
-    ctx.beginPath();
-    ctx.ellipse(0, ringY, 5.0, 1.55, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  if (tier.ringN >= 2) {
-    ctx.strokeStyle = tier.ring + '40';
-    ctx.lineWidth = 0.45;
-    ctx.beginPath();
-    ctx.ellipse(0, ringY + 0.3, 6.6, 2.05, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
+  /*
+   * ⚠️ **脚下不画境界环**（2026-12-12 用户定：阵营优先）。
+   *
+   * 脚下那圈是阵营标识（红/蓝），它要回答"这是谁的人"——比境界重要得多，
+   * 绝不能让半步。之前这里画两圈境界环（`ringN`），实机上看就是
+   * 阵营环外面套了一个更淡的圈，两个圆相互干扰，谁也读不清。
+   *
+   * 境界的表现全部挪到**身体本身和头顶**：
+   *   体型（padX/hemX，见 drawRobedBody）、背后灵环（drawBackRing）、
+   *   头顶标识（见 drawRankMark）。脚下这块留给阵营。
+   */
+
   if (tier.aura) {
-    ctx.fillStyle = tier.ring + '18';
+    /*
+     * 身周灵光：只到**小腿**，不接触地面。
+     *
+     * 原来的椭圆是从头包到脚的，底边正好压在阵营环上——那又是在抢地方。
+     * 现在只留上半身一圈很淡的气，作为"这人有修为"的氛围，不参与识别。
+     */
+    ctx.fillStyle = tier.ring + '14';
     ctx.beginPath();
-    ctx.ellipse(0.2, (top + hemY) / 2, 6.2, (hemY - top) * 0.55, 0, 0, Math.PI * 2);
+    ctx.ellipse(0.2, (top + hemY) / 2 - 1.2, 5.6, (hemY - top) * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
     // 肩后飘带往左后拖
     poly(ctx, [
       [-2.6 + lean * 0.5, top + 1.4], [-3.9 + lean * 0.5, top + 2.4],
       [-5.6, -2.0], [-4.4, -1.2], [-2.4, top + 2.4],
     ], tier.ring + '55', tier.ring + '80', 0.35);
+  }
+}
+
+/**
+ * 头顶境界标识。**画在人后面**（back 层），因为它在人头顶上方，不受遮挡。
+ *
+ * 为什么放头顶（2026-12-12 用户定「阵营优先」之后）：
+ *   · 脚下是阵营环的地盘，境界挤不进去；
+ *   · **头顶上方是全格唯一没人占的地方**——没有地形、没有阵营色、没有血条。
+ *     在 20px 的格子上，这是最容易被看见的位置。
+ *
+ * 四段的递进（都是一眼能数出来的量，不是靠颜色）：
+ *   0 凡胎  没有
+ *   1 入门  一圈细光点
+ *   2 超凡  一道实心弧 + 两个光点
+ *   3 登仙  双弧（大小各一）+ 四个光点
+ *
+ * 这么设计是因为**数得清**：看到几个点就知道大概几段，
+ * 不用记颜色，也不受地形底色的影响。
+ */
+export function drawRankMark(
+  ctx: CanvasRenderingContext2D,
+  tier: RankTier,
+  opts: { top: number; lean: number },
+): void {
+  if (tier.mark <= 0) return;
+  const { top, lean } = opts;
+  // 头顶正中偏前（跟着上身前倾，不然像飘在后面）
+  const cx = lean * 0.9;
+  /*
+   * ⚠️ 这个高度是量出来的，别凭感觉调。
+   *
+   *   top（肩线）= -15.4
+   *   头中心     = -17.9
+   *   头顶含发髻 = -21.5 ~ -21.9
+   *
+   * 第一版写的是 `top - 4.6` = **-20**，正好落在头发里面，整个标识被盖住，
+   * 截图上完全看不见（2026-12-12 踩了一次）。
+   * 现在给 `top - 7.6` = -23.0，在头顶之上约 1.2 格。
+   * 再往上会顶到 `hitTop`（28）的框，所以不能再高。
+   */
+  const cy = top - 7.6;
+  const col = tier.ring;
+
+  if (tier.mark === 1) {
+    /* 入门：三个小光点，排成一道浅弧 */
+    ctx.fillStyle = col + 'cc';
+    for (const dx of [-1.5, 0, 1.5]) {
+      ctx.beginPath();
+      ctx.arc(cx + dx, cy + Math.abs(dx) * 0.45, 0.62, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (tier.mark === 2) {
+    /* 超凡：一道实心弧 + 两端各一个点 */
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 1.6, 2.4, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.fillStyle = col;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(cx + s * 2.3, cy + 0.6, 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  /* 登仙：内弧 + 外弧（更大更淡）+ 四点 */
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 1.9, 2.5, Math.PI * 1.12, Math.PI * 1.88);
+  ctx.stroke();
+  ctx.strokeStyle = col + 'aa';
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 2.6, 3.9, Math.PI * 1.18, Math.PI * 1.82);
+  ctx.stroke();
+  // 四个点：内弧两端 + 外弧两端
+  ctx.fillStyle = col;
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(cx + s * 2.4, cy + 0.9, 0.75, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx + s * 3.6, cy + 2.4, 0.55, 0, Math.PI * 2);
+    ctx.fill();
   }
 }

@@ -20,7 +20,7 @@ import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { getAngledUnitTeamPalette } from '../angled-units.ts';
 import {
   BODY, poly, seg, shade, drawLegs, drawDanglingLegs, drawHead, drawRobedBody,
-  drawCrown, drawRankAura, rankOf, tierOf,
+  drawCrown, drawRankAura, drawRankMark, rankOf, tierOf,
 } from './parts.ts';
 
 /** 上身前倾量：和 parts.ts 保持一致（剑士 0.6 / 牧师 0，取 0.5 站得直） */
@@ -126,7 +126,13 @@ function paintCultivator(
   const mid = shade(robe, -0.10);
   const lite = shade(robe, 0.14);
 
-  /* ①·五 背后的东西（血雾等）。必须画在身体之前，否则会盖住衣服变成"袍子发紫" */
+  /* ①·五 背后的东西（灵环、血雾）。必须画在身体之前，否则会盖住衣服 */
+  /*
+   * 顺序有讲究：**灵环在最里，血雾在外面**。
+   * 灵环比人还大一圈，血雾又比灵环大——先环后雾，雾才是"裹着"的；
+   * 反过来雾会被环切出一道整齐的边，像两个图层贴在一起。
+   */
+  drawRankMark(ctx, tier, { top, lean: LEAN });
   back?.(ctx, { chest: top + 4.2, waist: waistY, hip: hipY });
 
   /* ② 腿 */

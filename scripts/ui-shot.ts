@@ -943,15 +943,33 @@ if (ARGS.includes('angled')) {
      * 这里用地图正中的空地：4~9 行、5~9 列（12×12 图，中间那块是 plain）。
      */
     const baseX = 5, baseY = 4;
-    scene.units = [
-      ...scene.units,
-      // 前排：凡胎 0 级
-      ...ids.map((t, i) => add(`cult-0-${i}`, t, baseX + i, baseY, 0)),
-      // 后排：登仙 8 级
-      ...ids.map((t, i) => add(`cult-8-${i}`, t, baseX + i, baseY + 1, 8)),
-    ] as never;
-    // 拍完要能数：这 10 个人必须都在
-    console.log('[cultivation] 摆了', ids.length * 2, '个修士 @', baseX, baseY, '/', baseX, baseY + 1);
+    /*
+     * `ladder`：**同一个修士的 10 个等级排成一行**，专门看境界差异。
+     *
+     * 这是画境界美术时唯一有意义的视图——五种流派并排只看得出一件衣服，
+     * 同一个人 0~9 级连起来才看得出"长高了没有、光变了没有"。
+     * 摆两行（前排除非御空），行距 1 格。
+     */
+    if (ARGS.some((a) => a === 'ladder' || a.startsWith('ladder='))) {
+      const which = ARGS.find((a) => a.startsWith('ladder='))?.split('=')[1] ?? 'qi-cultivator';
+      // 两行各 5 个：12 格宽的图上，5 个一格一人正好不挤，行距 1 格
+      scene.units = [
+        ...scene.units,
+        ...Array.from({ length: 10 }, (_, r) =>
+          add(`ladder-${r}`, which, 2 + (r % 5), 4 + Math.floor(r / 5), r)),
+      ] as never;
+      console.log('[ladder] 摆了 10 个等级，兵种:', which);
+    } else {
+      scene.units = [
+        ...scene.units,
+        // 前排：凡胎 0 级
+        ...ids.map((t, i) => add(`cult-0-${i}`, t, baseX + i, baseY, 0)),
+        // 后排：登仙 8 级
+        ...ids.map((t, i) => add(`cult-8-${i}`, t, baseX + i, baseY + 1, 8)),
+      ] as never;
+      // 拍完要能数：这 10 个人必须都在
+      console.log('[cultivation] 摆了', ids.length * 2, '个修士 @', baseX, baseY, '/', baseX, baseY + 1);
+    }
   }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);

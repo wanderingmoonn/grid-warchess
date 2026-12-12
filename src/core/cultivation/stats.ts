@@ -78,7 +78,7 @@ export function spiritRangeForRank(rank: number): number {
   return Math.ceil((rank / 2) * SPIRIT_RANGE_MUL);
 }
 
-// ── 体体系数 ──────────────────────────────────────────
+// ── 体修系数 ──────────────────────────────────────────
 // 体修是"用拳头吃饭"的一支：境界加成偏攻击，其余几项折半。
 // 抽成常量而不是散在 if 里，是因为面板（panel.ts）要按同一份数字写说明，
 // 改倍率时不能只改一处。
@@ -177,9 +177,9 @@ export function armorModifier(u: Unit): number {
 
 /** 移动修正 */
 export function moveModifier(u: Unit): number {
-  if (isWeakenedSpirit(u)) return Math.ceil((getRank(u) / 3) * SPIRIT_MOVE_MUL);
+  if (isWeakenedSpirit(u)) return Math.ceil((getRank(u)) * SPIRIT_MOVE_MUL);
   const base = moveForRank(getRank(u));
-  // 体修身法笨重：境界带来的移动也折半（基础移动力不折，那是兵种的事）
+  // 体修境界带来的移动折半
   return isBodyCultivatorType(u.type) ? Math.floor(base * BODY_MOVE_MUL) : base;
 }
 
