@@ -5600,6 +5600,12 @@ function handleAction(act: string, el: HTMLElement): void {
      * 看着就像"掉级"。用户原话：
      * 「为什么会有掉级，理论上不可能获得经验的时候重置等级，
      *   当初解耦的目的之一就是可以随意修改。」
+     *
+     * ⚠️ **改完必须 markBoardDirty()**（2026-12-12 用户第二次报的）。
+     * 棋盘是"脏了才重画"的，而它判断脏的依据是单位的位置/血量这类字段——
+     * 境界只改 `custom`，棋盘察觉不到，于是**移动格和攻击格全是旧的**。
+     * 用户原话：「地图上的可移动格子以及可攻击格子也没刷新。」
+     * 同理，属性面板也要靠 render() 重写（签名已含 rank）。
      */
     case 'god-rank': {
       const target = selectedUnit(state);
@@ -5611,6 +5617,11 @@ function handleAction(act: string, el: HTMLElement): void {
       const rank = Math.max(0, Math.min(MAX_RANK, Number.isFinite(n) ? Math.round(n) : 0));
       setCultivationRank(target, state, rank);
       persistMatch();
+      // 棋盘：移动范围/攻击范围跟着等级变，必须重算
+      boardViewport.markBoardDirty();
+      // 侧栏/工具栏：属性卡的 HTML 变了，但签名缓存要能被识别（godDetailSig 已含整段哈希）
+      invalidatePanel(sideEl);
+      godShelfSig = '';
       toast(`这个修士现在是 ${rank} 级（${REALMS[rank]}），${target.hp} 血`);
       render();
       return;

@@ -461,30 +461,6 @@ if (ARGS.includes('replay')) {
    * godrank：拍上帝模式的「修士境界」那一排（2026-12-12）。
    * 开修真包 + godMode，摆几个修士，然后截工具栏，确认按钮真的出来了。
    */
-  if (ARGS.includes('godrank')) {
-    const { createMatch: makeGod } = await import('../src/core/setup.ts');
-    const god = makeGod({ ...DEFAULT_CONFIG, expansionIds: ['cultivation'], godMode: true }, 20261212);
-    god.fog = false;
-    god.current = 'A';
-    god.config.godMode = true;
-    scene.units = god.units;
-    scene.cities = god.cities;
-    scene.tiles = god.tiles;
-    scene.w = god.w;
-    scene.h = god.h;
-    scene.unitTypes = god.unitTypes;
-    scene.config = god.config;
-    scene.config.godMode = true;   // createMatch 不认这个字段，摆在场景上强设
-    const ids = ['qi-cultivator', 'sword-cultivator', 'blood-cultivator'];
-    scene.units = [
-      ...scene.units,
-      ...ids.map((t, i) => ({
-        id: `god-${i}`, type: t, owner: 'A', x: 5 + i, y: 4,
-        hp: scene.unitTypes[t]?.maxHp ?? 20, moved: false, acted: false, kills: 0,
-        custom: { rank: 0, exp: 0 },
-      })),
-    ] as never;
-  }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(start))})`);
     await goto(BASE + '?loadSave=1' + theme);
     if (await evaluate(`!!document.querySelector('.title-screen')`)) {
@@ -979,7 +955,7 @@ if (ARGS.includes('angled')) {
   }
   await evaluate(`localStorage.setItem('warchess:match:v1', ${JSON.stringify(JSON.stringify(scene))})`);
   await evaluate(`localStorage.setItem('warchess:board-angle', '1')`);
-  await goto(BASE + '?loadSave=1&view=angled' + theme);
+  await goto(BASE + '?loadSave=1&view=angled&debug=point' + theme);
   const titleOpen = await evaluate(`!!document.querySelector('.title-screen')`);
   if (titleOpen) await click('[data-title="continue"]');
   const info = (await evaluate(`(() => {
@@ -1003,15 +979,6 @@ if (ARGS.includes('angled')) {
     }))()`);
     console.log('诊断：', JSON.stringify(diag));
     throw new Error(`斜俯视画布没出来：${JSON.stringify(info)}`);
-  }
-  if (ARGS.includes('godrank')) {
-    // 1) 先点一个修士，确认属性卡出现
-    const pick = await evaluate(`(() => {
-      const el = document.querySelector('#commander');
-      const txt = el ? el.textContent : '';
-      return { hasCommander: !!el, hidden: el ? el.hidden : null, len: txt.length, sample: txt.slice(0, 120) };
-    })()`);
-    console.log('[godrank 选中前]', JSON.stringify(pick));
   }
   await shot(`30-angled${BIG ? '-32' : ''}${fogOn ? '-fog' : ''}-${tag}`);
   const layers = () => evaluate(`(() => {
