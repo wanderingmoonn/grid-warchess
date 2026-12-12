@@ -929,7 +929,7 @@ if (ARGS.includes('angled')) {
       moved: false, acted: false, kills: 0,
       custom: { rank, exp: 0 },
     });
-    const ids = ['qi-cultivator', 'sword-cultivator', 'body-cultivator', 'blood-cultivator', 'soul-cultivator'];
+    const ids = ARGS.includes('pair') ? ['sword-cultivator', 'blood-cultivator'] : ['qi-cultivator', 'sword-cultivator', 'body-cultivator', 'blood-cultivator', 'soul-cultivator'];
     /*
      * ⚠️ 坐标**绝不能放在图的最下两行**（y=10/11）。
      * 斜俯视的画布是从上往下压扁的，最下两行正好落在视野边缘、被裁掉——
