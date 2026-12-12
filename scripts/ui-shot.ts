@@ -951,14 +951,16 @@ if (ARGS.includes('angled')) {
      * 摆两行（前排除非御空），行距 1 格。
      */
     if (ARGS.some((a) => a === 'ladder' || a.startsWith('ladder='))) {
-      const which = ARGS.find((a) => a.startsWith('ladder='))?.split('=')[1] ?? 'qi-cultivator';
+      const arg = ARGS.find((a) => a.startsWith('ladder='))?.split('=')[1] ?? 'qi-cultivator';
+      const [which, rankList] = arg.includes(':') ? arg.split(':') : [arg, null];
+      const ranks = rankList ? rankList.split(',').map(Number) : Array.from({ length: 10 }, (_, i) => i);
       // 两行各 5 个：12 格宽的图上，5 个一格一人正好不挤，行距 1 格
       scene.units = [
         ...scene.units,
-        ...Array.from({ length: 10 }, (_, r) =>
-          add(`ladder-${r}`, which, 2 + (r % 5), 4 + Math.floor(r / 5), r)),
+        ...ranks.map((r, i) =>
+          add(`ladder-${r}`, which, 2 + (i % 5), 4 + Math.floor(i / 5), r)),
       ] as never;
-      console.log('[ladder] 摆了 10 个等级，兵种:', which);
+      console.log('[ladder] 摆了', ranks.length, '个等级:', ranks.join(','), '兵种:', which);
     } else {
       scene.units = [
         ...scene.units,

@@ -153,19 +153,40 @@ function paintCultivator(
    */
   if (!silhouette && look.outline) {
     /*
-     * ⚠️ 和元神那一层同一套变换顺序（数学验证过）：
-     *   scale(1/k) → translate(-x,-y) → [偏移] → 递归
+     * ── 合体境描边：**八个方向各画一次**（2026-12-12 第三版）──────────
      *
-     * 合体境的描边是放大一圈叠在人后面，所以这里不需要平移偏移，
-     * 只要把递归用的 scale 调大 10%：
-     *   scale(1/k) 把本层缩放撤成 1，
-     *   递归里再 scale(k × 1.10)，人比本体大 10%，位置完全重合。
+     * 上一版是「整体放大 10% 叠一层」，问题是**放大只能往外长、不能包住四周**：
+     * 人往上长，所以上半身露出一圈金，脚底那块纹丝不动
+     * （用户原话：「下半身没描边，上半身露出半个剪影，并没有做到全身都描边」）。
+     *
+     * 真正的描边 = 同一形状朝**所有方向**各偏一点，再把正常的人盖上去。
+     *
+     * 为什么不做真的 ctx.stroke()：人形是四十多个不同颜色、不同透明度的
+     * 小块拼的，逐块 stroke 要改几十处调用，而且描出来的线宽不统一
+     * （每块自己乘着自己的变换）。八向描边只多一个循环，效果等价。
+     *
+     * ⚠️ 变换顺序照抄元神那层（用矩阵验证过）：
+     *    scale(1/k) → translate(-x,-y) → [偏移] → 递归
      */
+    const w = 0.55;                    // 描边宽度（格子单位）
+    const dirs: Array<[number, number]> = [
+      [-w, 0], [w, 0], [0, -w], [0, w],
+      [-w * 0.7, -w * 0.7], [w * 0.7, -w * 0.7],
+      [-w * 0.7, w * 0.7], [w * 0.7, w * 0.7],
+    ];
     ctx.save();
     ctx.scale(1 / opts.scale, 1 / opts.scale);
     ctx.translate(-opts.x, -opts.y);
-    ctx.globalAlpha = 0.9;
-    paintCultivator(ctx, { ...opts, scale: opts.scale * 1.10 }, key, hand, undefined, bare, true);
+    ctx.globalAlpha = 0.92;
+    for (const [dx, dy] of dirs) {
+      ctx.save();
+      ctx.translate(dx, dy);
+      paintCultivator(ctx, opts, key, hand, undefined, bare, true);
+      ctx.restore();
+    }
+    // 中心再补一次：八个方向只铺了"边缘"，中心是空的，
+    // 不补的话人身上会透出后面的东西
+    paintCultivator(ctx, opts, key, hand, undefined, bare, true);
     ctx.restore();
   }
 
