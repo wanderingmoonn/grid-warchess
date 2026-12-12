@@ -274,7 +274,7 @@ async function goto(url: string) {
   await sleep(1400);
 }
 
-async function shot(name: string) {
+async function shot(name: string, clip?: { x: number; y: number; width: number; height: number; scale?: number }) {
   if (ARGS.includes('phase1') || ARGS.includes('combat') || ARGS.includes('phase3') || ARGS.includes('rollback')) {
     const overflow = await evaluate(`(() => [...document.querySelectorAll('.recruit-wrap, .setup-preset, .battle-resources, .combat-preview, .action-feedback, .title-copy, .title-visual, .side-drawer')]
       .filter((element) => {
@@ -283,7 +283,13 @@ async function shot(name: string) {
       }).map((element) => element.className))()`);
     if (overflow.length > 0) throw new Error('界面横向溢出：' + overflow.join(', '));
   }
-  const { data } = await page('Page.captureScreenshot', { format: 'png' });
+  /*
+   * `clip`：只截一块并放大（`scale` 是 CDP 的独立放大倍率）。
+   * `air` 档靠它把两个修士放大到能看清腿和云——整盘截图里只有二十来像素。
+   */
+  const params: Record<string, unknown> = { format: 'png' };
+  if (clip) params.clip = { ...clip, scale: clip.scale ?? 1 };
+  const { data } = await page('Page.captureScreenshot', params);
   const file = path.join(OUT, `${name}.png`);
   fs.writeFileSync(file, Buffer.from(data, 'base64'));
   console.log('  拍下', file);
@@ -927,10 +933,16 @@ if (ARGS.includes('angled')) {
     scene.w = cult.w;
     scene.h = cult.h;
     scene.unitTypes = cult.unitTypes;
-    const add = (id: string, type: string, x: number, y: number, rank: number): unknown => ({
+    /*
+     * `air`：御空（layer = 'air'）。摆两组对照——第一排在地面，第二排御空，
+     * 同一排里五个流派都有，专门看"腾云驾雾"画得像不像。
+     */
+    const wantAir = ARGS.some((a) => a === 'air' || a.startsWith('air='));
+    const add = (id: string, type: string, x: number, y: number, rank: number, air = false): unknown => ({
       id, type, owner: 'A', x, y,
       hp: scene.unitTypes[type]?.maxHp ?? 20,
       moved: false, acted: false, kills: 0,
+      ...(air ? { layer: 'air' as const } : {}),
       custom: { rank, exp: 0 },
     });
     const ids = ARGS.includes('pair') ? ['sword-cultivator', 'blood-cultivator'] : ['qi-cultivator', 'sword-cultivator', 'body-cultivator', 'blood-cultivator', 'soul-cultivator'];
@@ -961,6 +973,30 @@ if (ARGS.includes('angled')) {
           add(`ladder-${r}`, which, 2 + (i % 5), 4 + Math.floor(i / 5), r)),
       ] as never;
       console.log('[ladder] 摆了', ranks.length, '个等级:', ranks.join(','), '兵种:', which);
+    } else if (wantAir) {
+      /*
+       * 只摆一对：左边地面、右边御空，同一个流派同一个等级。
+       * 摆了十几个人反而看不清——这一档就是给"腿有没有、云像不像"用的。
+       * `air=/sword` 这类后缀可以换流派，等级用 `rank=5`。
+       */
+      /*
+       * `air=<画里用的 key>` 到兵种 id 的映射。注意**不能直接拼**：
+       * 体修的画笔 key 是 `fist`，兵种 id 却是 `body-cultivator`
+       * （2026-12-12 这里拼错过一次，结果那个人根本没上棋盘）。
+       */
+      const ART_KEY_TO_TYPE: Record<string, string> = {
+        qi: 'qi-cultivator', sword: 'sword-cultivator',
+        fist: 'body-cultivator', blood: 'blood-cultivator', soul: 'soul-cultivator',
+      };
+      const artKey = ARGS.find((a) => a.startsWith('air='))?.split('=')[1] ?? 'qi';
+      const one = ART_KEY_TO_TYPE[artKey] ?? 'qi-cultivator';
+      const rk = Number(ARGS.find((a) => a.startsWith('rank='))?.split('=')[1] ?? 3);
+      scene.units = [
+        ...scene.units,
+        add('cmp-gnd', one, baseX, baseY + 1, rk, false),
+        add('cmp-air', one, baseX + 2, baseY + 1, rk, true),
+      ] as never;
+      console.log('[air] 地面 vs 御空：', one, rk, '级');
     } else {
       scene.units = [
         ...scene.units,
@@ -1000,7 +1036,48 @@ if (ARGS.includes('angled')) {
     console.log('诊断：', JSON.stringify(diag));
     throw new Error(`斜俯视画布没出来：${JSON.stringify(info)}`);
   }
-  await shot(`30-angled${BIG ? '-32' : ''}${fogOn ? '-fog' : ''}-${tag}`);
+  /*
+   * `air` 档：不用整盘截图，而是问页面两个修士**在屏幕上的矩形**，
+   * 只截那一块并放大 4 倍。整盘图里修士只有二十来像素，腿和云全糊在一起。
+   */
+  if (ARGS.some((a) => a === "air" || a.startsWith("air="))) {
+    await click('[data-act="zoom-in"]');
+    await sleep(250);
+    /*
+     * 先把两个格心在屏幕上**画个红十字**，再截全图确认位置——
+     * 尺子不对，后面所有裁剪都是白费（这一档已经为坐标白查过好几轮）。
+     */
+    const box = await evaluate(`(() => {
+      const pt = window.__boardPoint;
+      if (!pt) return null;
+      const a = pt.of(5, 4);
+      const b = pt.of(7, 4);
+      if (!a || !b) return null;
+      for (const [p, c] of [[a, 'red'], [b, 'blue']]) {
+        const d = document.createElement('div');
+        d.style.cssText = 'position:fixed;left:' + (p.clientX - 5) + 'px;top:' + (p.clientY - 5) +
+          'px;width:10px;height:10px;border-radius:50%;background:' + c + ';z-index:99999;pointer-events:none';
+        document.body.appendChild(d);
+      }
+      const pad = 40;
+      const left = Math.min(a.clientX, b.clientX) - pad;
+      const top = Math.min(a.clientY, b.clientY) - pad - 40;
+      return {
+        x: left, y: top,
+        width: Math.abs(b.clientX - a.clientX) + pad * 2,
+        height: Math.abs(b.clientY - a.clientY) + pad * 2 + 46,
+        ax: a.clientX, ay: a.clientY, bx: b.clientX, by: b.clientY,
+        viewport: [innerWidth, innerHeight],
+      };
+    })()`) as Record<string, number> | { viewport: number[] } | null;
+    if (!box) throw new Error('air：拿不到两个单位的屏幕坐标（__boardPoint 缺失）');
+    console.log('[air] 坐标：', JSON.stringify(box));
+    await shot('30-air-frame');
+    await shot('30-air-closeup', { x: box.x, y: box.y, width: box.width, height: box.height, scale: 5 });
+    await shot(`30-angled${BIG ? '-32-' : ''}${fogOn ? 'fog-' : ''}${tag}`);
+  } else {
+    await shot(`30-angled${BIG ? '-32-' : ''}${fogOn ? 'fog-' : ''}${tag}`);
+  }
   const layers = () => evaluate(`(() => {
     const board = document.querySelector('#board');
     const scroll = document.querySelector('#board-scroll');

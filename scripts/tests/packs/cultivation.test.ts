@@ -246,7 +246,7 @@ export function run() {
     }
   });
 
-  test('修士：移动力随境界提升（2 + floor(x/3)）', () => {
+  test('修士：移动力随境界提升（2 + x）', () => {
     // 10-30 修真分支重排了经验曲线之后重算过这张表：
     // 从 r 级升到 r+1 级的门槛是 floor(10 + 10r(r+1) + 0.05·4^r)，
     // 也就是 0→10→30→70→133→222→361→634→1389→4006 这九道坎。
@@ -264,13 +264,13 @@ export function run() {
     qi.custom = { lifespan: 100 };
 
     const table: Array<[rank: number, expectedMove: number]> = [
-      [0, 2], // 0/3 = 0 -> 2
-      [2, 2], // 2/3 = 0 -> 2
-      [3, 3], // 3/3 = 1 -> 3
-      [5, 3], // 5/3 = 1 -> 3
-      [6, 4], // 6/3 = 2 -> 4
-      [8, 4], // 8/3 = 2 -> 4
-      [9, 5], // 9/3 = 3 -> 5
+      [0, 2], // 移动力 = 基础 2 + 境界
+      [2, 4],
+      [3, 5],
+      [5, 7],
+      [6, 8],
+      [8, 10],
+      [9, 11],
     ];
 
     // 门槛一律问 expForRank，不写死数字：曲线已经加过一次"6 级以上翻倍"的墙，
@@ -2090,11 +2090,12 @@ export function run() {
     const sword = place2(s, 'A', 'sword-cultivator', 5, 9);
     for (const u of [body, qi, sword]) setCultivationExp(u, expForRank(2)); // 都是 3 级
 
-    // 射程与移动折半：3 级时炼气士各 +1，体修还是 0
+    // 射程折半：3 级时炼气士 +1、体修 0（射程走的是另一条公式，与移动力无关）
     assert.equal(effectiveStats(s, body).range, 1, '体修射程不涨');
     assert.equal(effectiveStats(s, qi).range, 2, '炼气士照常 +1');
-    assert.equal(effectiveStats(s, body).move, 2, '体修移动不涨');
-    assert.equal(effectiveStats(s, qi).move, 3, '炼气士照常 +1');
+    // 移动：3 级时炼气士 +3，体修拿一半（floor(3 × 0.5) = 1）
+    assert.equal(effectiveStats(s, body).move, 2 + 1, '体修移动折半');
+    assert.equal(effectiveStats(s, qi).move, 2 + 3, '炼气士照常 +3');
 
     // 真元折半；炼气士与剑修不变
     assert.equal(trueDamageOf(body), Math.floor(trueDamageForRank(3) / 2));

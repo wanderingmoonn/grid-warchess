@@ -25,8 +25,14 @@ import {
 
 /** 上身前倾量：和 parts.ts 保持一致（剑士 0.6 / 牧师 0，取 0.5 站得直） */
 const LEAN = 0.5;
-/** 御空时整人上浮多少 */
-const LIFT = 5.4;
+/**
+ * 御空时整人上浮多少。
+ *
+ * 引擎在 air 时把**定位环**画在脚下 10.2（那是地面格的位置，告诉玩家在打哪一格）。
+ * 这里 7.0 是"人离开地面"的高度：够高就读得出在飞，太高会和定位环脱节，
+ * 让玩家分不清"人在哪一格"。云画在脚底（见下面的 air 分支）。
+ */
+const LIFT = 7.0;
 
 const SKIN_LIT = '#e6c09a';
 const SKIN_SHADE = '#c1946c';
@@ -333,6 +339,66 @@ function paintCultivator(
     ctx.strokeStyle = opts.selected ? '#1f6c96' : opts.target ? '#c4322b' : pal.ring;
     ctx.lineWidth = opts.selected || opts.target ? 1.75 : 1.05;
     ctx.stroke();
+  } else {
+    /*
+     * ── 御空：脚下托一团云雾 ────────────────────────────────────────
+     *
+     * 用户 2026-12-12：「理论上应该是腾云驾雾。」
+     *
+     * 光把人抬起来、腿垂下来，读出来的是"吊威亚"，不是"腾云"——
+     * 因为脚下什么都没有，人像是被一根看不见的线吊在半空。
+     * 引擎在脚下 10.2 处只画了一个虚线定位环（那是给玩家看格子的），
+     * 它不能被当成云。
+     *
+     * 所以这里在**脚下（局部原点往下 3~7）**画一组边缘发散的云团：
+     *   ① 三团错开的椭圆，最外一层最淡最散——团块而不是一个椭圆（同心圆读成模糊的球）；
+     *   ② 云的颜色取这个流派+境界的 tint：白里带一点主题色，看着"仙气属于这个人"；
+     *   ③ 云往上翻的几缕薄雾，让"托着"有方向。
+     *
+     * 云的形状不做动画（这个文件的画笔是静态的）；动的是引擎那边的定位环和静帧。
+     * 云画在人物**之前**的这里（局部原点），所以人物压在云上——是"站在云里"。
+     */
+    const tint = rankTint(baseRobe, look.hue);
+    /*
+     * 云团画在哪：**脚底**。
+     *
+     * 腿从胯（hipY = -7.8 - LIFT = -14.8）往下 6.0，脚在 y ≈ -8.8，
+     * 靴尖再往下 0.8，所以云压在 y = -9 ~ -4.5 这一带。
+     * 改 LIFT 就要改这里：云必须跟着脚走，不然就变成"人浮在云上面一截"。
+     */
+    const footY = -(7.8 + 7.0) + 6.0;
+    const cloud: Array<[number, number, number, number, string]> = [
+      [0.0, footY + 1.2, 13.0, 4.4, '3d'],
+      [-7.6, footY + 0.4, 6.0, 2.7, '36'],
+      [7.4, footY + 0.5, 5.8, 2.6, '36'],
+      [-1.0, footY + 0.1, 7.6, 2.6, '52'],
+      [3.8, footY + 2.0, 4.6, 2.0, '3d'],
+      [-4.2, footY + 2.2, 4.4, 1.9, '3d'],
+    ];
+    for (const [cx, cy, rx, ry, a] of cloud) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = tint + a;
+      ctx.fill();
+    }
+    // 白芯：脚底一片更亮的白，读成"云是白的、被人的气染了一层色"
+    ctx.beginPath();
+    ctx.ellipse(0.2, footY + 0.9, 8.6, 2.9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.66)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(-0.8, footY - 0.1, 5.0, 1.9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.50)';
+    ctx.fill();
+    // 往上翻的薄雾（托起的方向感）
+    ctx.beginPath();
+    ctx.ellipse(-5.4, footY - 1.2, 2.4, 3.2, -0.28, 0, Math.PI * 2);
+    ctx.fillStyle = tint + '32';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(5.5, footY - 1.0, 2.2, 3.0, 0.26, 0, Math.PI * 2);
+    ctx.fillStyle = tint + '32';
+    ctx.fill();
   }
 
   // 朝右画；朝左由 facing 镜像
@@ -371,8 +437,14 @@ function paintCultivator(
 
   /* ② 腿 */
   if (air) {
-    if (!bare) drawDanglingLegs(ctx, mid, lite, edge, waistY);
-    else drawDanglingLegs(ctx, SKIN_SHADE, SKIN_LIT, edge, waistY);
+    /*
+     * ⚠️ 起点是**胯（hip）不是腰（waist）**。
+     * 2026-12-12 这里传的是 waistY，腿就从腰带往下长——而袍子下摆比腰还低，
+     * 结果整条大腿都在袍子里面，屏幕上只剩一小截小腿露在下面，
+     * 用户看到的「没腿了」就是这个。
+     */
+    if (!bare) drawDanglingLegs(ctx, mid, lite, edge, hipY);
+    else drawDanglingLegs(ctx, SKIN_SHADE, SKIN_LIT, edge, hipY);
   } else if (!ghost) {
     // 体修赤腿、别人穿裤
     drawLegs(ctx, bare ? SKIN_SHADE : shade(robe, -0.34),
