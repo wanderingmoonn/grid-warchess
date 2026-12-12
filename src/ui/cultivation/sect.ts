@@ -1019,22 +1019,60 @@ function forgeCauldron(
     ctx.stroke();
   }
 
-  /* ⑧ 悬空的器胚（只有三档） */
+  /*
+   * ⑧ **悬空的火球**（只有三档）
+   *
+   * ⚠️ 原来这里画的是一枚"正在炼的剑胚"。用户 2026-12-13：
+   * 「中间悬着的发光剑人眼很难分辨出是个什么，不如直接换成一个火球。」
+   *
+   * 这条是对的，而且是**尺寸决定的**：一枚剑在棋盘上只有 8 个单位长，
+   * 剑脊、剑格、剑柄这几笔缩到一个格子里就糊成一团，谁也认不出是剑。
+   * 火球不需要认细节——**一团亮的、有层次的圆**，一眼就是火。
+   *
+   * 画法：外晕（大而淡）→ 火体（橙红）→ 内芯（亮黄白）→ 四粒火星。
+   * 三层同心是"火"这个字最省笔的画法，而且越小越清楚。
+   */
   if (tier.ingot) {
-    const ingY = mouthY - 7.6 * k;
+    const ingY = mouthY - 8.2 * k;
+    const rr = 4.6 * k;
+
+    // 外晕
     ctx.beginPath();
-    ctx.arc(0, ingY, 5.6 * k, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(150, 220, 215, ${0.26 * glow})`;
+    ctx.arc(0, ingY, rr * 1.85, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(242, 186, 104, ${0.16 * glow})`;
     ctx.fill();
-    poly(ctx, [
-      [-4.2 * k, ingY + 3.4 * k], [-1.0 * k, ingY - 2.6 * k], [4.2 * k, ingY - 3.4 * k],
-      [3.6 * k, ingY - 1.0 * k], [-2.4 * k, ingY + 4.0 * k],
-    ], '#d8eef2', 'rgba(90, 150, 160, 0.9)', 0.55);
-    seg(ctx, -3.4 * k, ingY + 3.2 * k, 3.6 * k, ingY - 2.6 * k, '#f4fbff', 0.5);
-    poly(ctx, [
-      [-3.4 * k, ingY + 4.2 * k], [-1.8 * k, ingY + 5.2 * k],
-      [-0.6 * k, ingY + 4.4 * k], [-2.2 * k, ingY + 3.4 * k],
-    ], '#9c8358', EDGE, 0.35);
+    ctx.beginPath();
+    ctx.arc(0, ingY, rr * 1.32, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(246, 200, 120, ${0.3 * glow})`;
+    ctx.fill();
+    // 火体（橙红）
+    ctx.beginPath();
+    ctx.arc(0, ingY, rr, 0, Math.PI * 2);
+    ctx.fillStyle = '#e08a3c';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(150, 84, 32, 0.85)';
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+    // 内芯（亮黄白，偏左上——和全扩展的光源方向一致）
+    ctx.beginPath();
+    ctx.arc(-rr * 0.22, ingY - rr * 0.24, rr * 0.56, 0, Math.PI * 2);
+    ctx.fillStyle = '#fbe0a0';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-rr * 0.3, ingY - rr * 0.32, rr * 0.28, 0, Math.PI * 2);
+    ctx.fillStyle = '#fffaf0';
+    ctx.fill();
+
+    // 四粒火星（绕着火球，让它看着是"活的"）
+    for (const [ax, ay, ar] of [
+      [-rr * 1.5, -rr * 1.1, 0.55], [rr * 1.3, -rr * 1.5, 0.45],
+      [rr * 1.6, rr * 0.5, 0.4], [-rr * 1.2, rr * 1.3, 0.35],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(ax, ay, ar * k, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(250, 214, 150, ${0.65 * glow})`;
+      ctx.fill();
+    }
   }
 
   /*
