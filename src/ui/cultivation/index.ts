@@ -29,6 +29,10 @@ import {
   paintAlchemyFurnace, paintSpiritSpring,
   paintForgeBasic, paintForgeEarthfire, paintForgeHeavenly,
 } from './sect.ts';
+import {
+  paintKillFormation, paintSealFormation,
+  paintGuardFormation, paintTeleportFormation,
+} from './formations.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -99,6 +103,16 @@ const BUILDING_SPECS: Readonly<Record<string, Spec>> = {
   'cultivation-forge-1': { paint: paintForgeBasic as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 16, barY: -3.4 },
   'cultivation-forge-2': { paint: paintForgeEarthfire as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 26, barY: -3.4 },
   'cultivation-forge-3': { paint: paintForgeHeavenly as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 38, barY: -3.4 },
+
+  /*
+   * 阵法四座：它们**贴地**，所以 `hitTop` 给很小的值——
+   * 命中/选中判定应该落在格子里，而不是在"图案上方"留一个看不见的框。
+   * `barY` 也贴近地面，血条不要飘在半空。
+   */
+  'cultivation-kill-formation': { paint: paintKillFormation as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 6, barY: -1.4 },
+  'cultivation-seal-formation': { paint: paintSealFormation as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 6, barY: -1.4 },
+  'cultivation-guard-formation': { paint: paintGuardFormation as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 6, barY: -1.4 },
+  'cultivation-teleport-formation': { paint: paintTeleportFormation as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 6, barY: -1.4 },
 };
 
 let registered = false;

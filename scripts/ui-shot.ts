@@ -1053,7 +1053,23 @@ if (ARGS.includes('angled')) {
         delete tile.bridge;
       }
     }
-    if (ARGS.includes('forge')) {
+    if (ARGS.includes('formations')) {
+      /*
+       * `formations`：**四座阵法并排**。它们贴地，所以要配 `empty`
+       * （抹平地形）才看得清——草地纹理会把阵纹吃掉一半。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('fm1', 'cultivation-kill-formation', 3, 3, 0),
+        add('fm2', 'cultivation-seal-formation', 5, 3, 0),
+        add('fm3', 'cultivation-guard-formation', 3, 6, 0),
+        add('fm4', 'cultivation-teleport-formation', 5, 6, 0),
+      ] as never;
+      console.log('[formations] 摆了四座阵法');
+      for (const t of ['cultivation-kill-formation','cultivation-seal-formation','cultivation-guard-formation','cultivation-teleport-formation']) {
+        console.log('  兵种表有', t, '?', !!scene.unitTypes[t]);
+      }
+    } else if (ARGS.includes('forge')) {
       /*
        * `forge`：**三档炼器炉并排**，看"一套画法递增"有没有读出来。
        * 一档土窑（最矮）→ 二档玉拱地火 → 三档青铜鼎 + 悬空器胚。
@@ -1389,10 +1405,6 @@ if (ARGS.includes('angled')) {
       console.log('[fitcheck] 格子真实边界:', res);
       const fb = await evaluate(FIT_BOX);
       if (fb) await shot(`30-fitcheck${rot ? '-rot' + rot : ''}`, { ...(fb as { x: number; y: number; width: number; height: number }), scale: 6 });
-      /*
-       * 宗门系列的特写：大殿占 2×2，取景要覆盖四格。
-       * （`FIT_BOX` 是按建筑档那四格写死的，不能复用。）
-       */
       if (ARGS.includes('forge')) {
         const fb3 = await evaluate(`(() => {
           var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(8, 4);
@@ -1404,6 +1416,18 @@ if (ARGS.includes('angled')) {
         })()`);
         if (fb3) await shot('30-forge-closeup', { ...(fb3 as { x: number; y: number; width: number; height: number }), scale: 7 });
       }
+      if (ARGS.includes('formations')) {
+        const fb4 = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(6, 7);
+          if (!a || !b) return null;
+          var pad = 44;
+          return { x: a.clientX - pad, y: a.clientY - pad - 24,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 40 };
+        })()`);
+        if (fb4) await shot('30-formations-closeup', { ...(fb4 as { x: number; y: number; width: number; height: number }), scale: 9 });
+      }
+
       if (ARGS.includes('sect')) {
         const sb = await evaluate(`(() => {
           var a = window.__boardPoint.of(1, 2), b = window.__boardPoint.of(3, 4);
