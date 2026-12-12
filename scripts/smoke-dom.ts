@@ -9346,6 +9346,42 @@ await checkAsync('页面退出：返回缓存保留控制器，真正离开后�
   }
 });
 
+await checkAsync('无双矩形关卡拖到首页能直接复盘，尺寸与关卡一致且保留本机存档', async () => {
+  const original = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false }, 99887);
+  const w = bootWith(original, '?home=1');
+  const d = w.document;
+  const drop = (text: string) => {
+    const file = new w.File([text], 'musou.json', { type: 'application/json' });
+    const event = new w.Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { files: [file], types: ['Files'] } });
+    w.dispatchEvent(event);
+  };
+  try {
+    drop('{}');
+    await wait(30);
+    assert.ok(d.querySelector('.title-screen'), '无效文件不能关闭首页');
+    for (const [key, size] of [['stone-harbor', '18×16'], ['dragon-vale', '20×18']]) {
+      const level = levelById('level:musou-' + key)!;
+      const start = createMatch({ ...DEFAULT_CONFIG, level }, 1212);
+      const action = { type: 'END_TURN' } as const;
+      const end = applyAction(start, action);
+      assert.ok(end.ok);
+      drop(JSON.stringify(buildMatchReport(end.state, new Date('2026-12-12T00:00:00Z'), null, [action])));
+      const until = Date.now() + 3000;
+      const ready = () => d.querySelector('#replay:not([hidden])')?.textContent?.includes(size);
+      while (!ready() && Date.now() < until) await wait(20);
+      assert.ok(ready(), '复盘显示 ' + size);
+      assert.equal(d.querySelector('.title-screen'), null);
+      assert.equal(JSON.parse(durableMatchText(w)!).seed, original.seed);
+    }
+    d.querySelector<HTMLButtonElement>('[data-act="rp-exit"]')!.click();
+    await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+    assert.equal(JSON.parse(durableMatchText(w)!).seed, original.seed);
+  } finally {
+    w.close();
+  }
+});
+
 await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看，退出后本机那局原样还在', async () => {
   /*
    * 这条守的是整条链路，而不是某个函数：拖放 → 读文件 → 重建开局 → 走动作 →
@@ -12112,8 +12148,11 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
     ['level:musou-dragon-vale', 5, '全歼来敌', 145, 9, 19],
   ] as const) {
     click(`[data-level="${id}"]`);
+    const { w, h } = levelById(id)!.map;
+    assert.ok(doc.querySelector('.start-summary')?.textContent?.includes(`${w} × ${h}`));
     click('[data-act="confirm-level"]');
     const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
+    assert.ok(brief.includes(`${w}×${h}`));
     assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
     assert.ok(brief.includes('进化树') && brief.includes('只能选一条路线'));
     assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));

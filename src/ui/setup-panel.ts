@@ -2604,7 +2604,7 @@ export function openSetupPanel(
 
 
 
-      const { w: width, h: height } = config.fixedMap ?? { w: config.size, h: config.size };
+      const { w: width, h: height } = config.level?.map ?? config.fixedMap ?? { w: config.size, h: config.size };
       const summary = `${config.level ? `关卡「${esc(config.level.name)}」 · ` : ''}${width} × ${height} · ${eraDef(config.startEra).name} · ${
         (config.playerCount ?? 2) > 2 ? `${config.playerCount} 人 · ` : ''
       }${config.level ? '关卡地图' : config.fixedMap ? esc(config.fixedMap.name) : '随机地形'}`;

@@ -1386,6 +1386,8 @@ function enterReplay(text: string, name: string): boolean {
     toast(built.reason);
     return false;
   }
+  // 直接拖到首页的文件没有经过「更多 → 复盘」。校验通过后再撤掉首页，恢复棋盘绘制。
+  closeTitle?.();
   // 已经在复盘里又拖进来一份：只换这一份，别把 liveState 覆盖成上一份复盘的状态
   if (!replay) {
     rememberMatchCamera();
