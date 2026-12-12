@@ -131,6 +131,33 @@ function paintCultivator(
    * 偏移量：5 级明显偏开（元神出窍），7 级几乎重合（元神归位）。
    * 递归在 `silhouette` 为真时立刻返回，不会无限套。
    */
+  /*
+   * ── ⑦ 合体境（7 级）：**金色描边人体轮廓**（2026-12-12 用户）─────────
+   *
+   * 「关于合体境，意思是元神和肉身合体了，就用金色描边人体轮廓来体现这个效果。」
+   *
+   * 元神不再站在旁边，而是**收回肉身**——表现成人体外面包一层金边。
+   *
+   * 做法：把同一个 paintCultivator 递归画一次，但**整体放大一点点**
+   * （scale 乘 1.10）、只留金色、而且先画——正常的人盖在上面，
+   * 外沿那圈金色就成了"描边"。这比真的去 stroke 每一块形状可靠得多：
+   * 一块一块描要改几十处调用，而且描出来的线宽不统一。
+   */
+  if (!silhouette && look.outline) {
+    const k0 = opts.scale;
+    const grow = 1.10;
+    ctx.save();
+    ctx.translate(-opts.x, -opts.y);
+    ctx.scale(1 / k0, 1 / k0);
+    // 以脚底为原点放大：人往上长出去，而不是四面撑开
+    ctx.translate(opts.x, opts.y);
+    ctx.scale(grow, grow);
+    ctx.translate(-opts.x, -opts.y);
+    ctx.globalAlpha = 0.9;
+    paintCultivator(ctx, opts, key, hand, undefined, bare, true);
+    ctx.restore();
+  }
+
   if (!silhouette && look.spirit > 0) {
     /*
      * ⚠️ 递归前要**抵消掉外层的 translate/scale**（2026-12-12 查出来的真因）。

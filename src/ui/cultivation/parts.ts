@@ -146,6 +146,14 @@ export interface RankLook {
 
   /** ⑤ 七彩流动光效（8 级专属） */
   rainbow: boolean;
+
+  /**
+   * ⑥ 金色描边人体轮廓（7 级合体专属）。
+   *
+   * 「元神和肉身合体了」——元神不再站在旁边，而是收回肉身，
+   * 表现成人体外面包一层金边。实现见 cultivators.ts 的 outline 分支。
+   */
+  outline: boolean;
 }
 
 /**
@@ -157,25 +165,25 @@ export interface RankLook {
  */
 const RANKS: readonly RankLook[] = [
   /* 0 凡人：什么都不加 */
-  { name: '凡人', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false },
+  { name: '凡人', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false },
   /* 1 炼气：身侧清气（像血雾，但是青白） */
-  { name: '炼气', hue: '#7fb3c4', qi: 1, crown: 'none', spirit: 0, runes: 0, rainbow: false },
+  { name: '炼气', hue: '#7fb3c4', qi: 1, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false },
   /* 2 筑基：头顶 3 个光点 */
-  { name: '筑基', hue: '#5fa8a0', qi: 1, crown: 'dots', spirit: 0, runes: 0, rainbow: false },
+  { name: '筑基', hue: '#5fa8a0', qi: 1, crown: 'dots', spirit: 0, runes: 0, rainbow: false, outline: false },
   /* 3 金丹：头顶一颗金丹 */
-  { name: '金丹', hue: '#d6a83c', qi: 1, crown: 'core', spirit: 0, runes: 0, rainbow: false },
+  { name: '金丹', hue: '#d6a83c', qi: 1, crown: 'core', spirit: 0, runes: 0, rainbow: false, outline: false },
   /* 4 元婴：头顶盘坐的元婴 */
-  { name: '元婴', hue: '#c98bb0', qi: 2, crown: 'baby', spirit: 0, runes: 0, rainbow: false },
+  { name: '元婴', hue: '#c98bb0', qi: 2, crown: 'baby', spirit: 0, runes: 0, rainbow: false, outline: false },
   /* 5 化神：身后一个错位的元神剪影 */
-  { name: '化神', hue: '#8f7fd0', qi: 2, crown: 'none', spirit: 1, runes: 0, rainbow: false },
+  { name: '化神', hue: '#8f7fd0', qi: 2, crown: 'none', spirit: 1, runes: 0, rainbow: false, outline: false },
   /* 6 返虚：身侧有符文 */
-  { name: '返虚', hue: '#7f9fd8', qi: 2, crown: 'none', spirit: 1, runes: 1, rainbow: false },
+  { name: '返虚', hue: '#7f9fd8', qi: 2, crown: 'none', spirit: 1, runes: 1, rainbow: false, outline: false },
   /* 7 合体：剪影几乎重合，变成描边光效 */
-  { name: '合体', hue: '#c9b26e', qi: 2, crown: 'none', spirit: 0, runes: 1, rainbow: false },
+  { name: '合体', hue: '#e8c25a', qi: 2, crown: 'none', spirit: 0, runes: 1, rainbow: false, outline: true },
   /* 8 大乘：全部在动，七彩光效 */
-  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'none', spirit: 0, runes: 1, rainbow: true },
+  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'none', spirit: 0, runes: 1, rainbow: true, outline: false },
   /* 9 渡劫：和凡人一样（返璞归真） */
-  { name: '渡劫', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false },
+  { name: '渡劫', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false, outline: false },
 ];
 
 /** 读某一级的外观配方。越界钳到 0~9。 */
@@ -623,11 +631,28 @@ export function drawRankAura(
       ctx.stroke();
       dot(x, y);
     };
-    // 更靠外（±6.2 起），避开清气团块
-    rune(-6.3, top + 2.6, 3.0, -1);
-    rune(-7.0, top + 6.0, 2.6, -1);
-    rune(6.4, top + 1.8, 2.8, 1);
-    rune(7.1, top + 5.2, 2.4, 1);
+    /*
+     * 十道符，分两层（用户 2026-12-12：「感觉有些少，可以多画一些」）。
+     *
+     * 内层 5 道贴着 ±5.4，外层 5 道在 ±7.2 —— 两层错开高度，
+     * 读起来是"一圈环绕的咒文"，而不是左右各挂两张纸。
+     * 高度也不对齐：人的高度在 -15.4 ~ -6.2，符在 -13.4 ~ -1.6 这一段，
+     * 从肩一直散到脚下。
+     */
+    // 内层（左）
+    rune(-5.4, top + 1.4, 2.8, -1);
+    rune(-5.8, top + 4.6, 2.4, -1);
+    rune(-5.2, top + 7.8, 2.6, -1);
+    // 内层（右）
+    rune(5.5, top + 0.8, 2.6, 1);
+    rune(5.9, top + 4.0, 2.4, 1);
+    // 外层（左）
+    rune(-7.2, top + 3.0, 2.6, -1);
+    rune(-7.6, top + 6.4, 2.2, -1);
+    // 外层（右）
+    rune(7.3, top + 2.2, 2.8, 1);
+    rune(7.7, top + 5.6, 2.2, 1);
+    rune(6.9, top + 8.6, 2.0, 1);
   }
 }
 
