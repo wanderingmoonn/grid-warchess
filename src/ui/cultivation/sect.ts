@@ -855,265 +855,113 @@ export function paintSpiritSpring(ctx: CanvasRenderingContext2D, opts: AngledUni
 /* ═══════════════════════ 6. 三档炼器炉 ═══════════════════════ */
 
 /**
- * 三档炼器炉：**一套画法带三档**。
+ * 三档炼器炉：**同一座青铜鼎，三级长成**。
  *
- * 规则层（`units.ts`）说：高代炉子**不是数值更高，而是名单更长**——
- * 它不改变旧法器的强度，只是多认一种材料。
+ * ── 为什么要改成"同一副骨架" ──────────────────────────────────
+ * 用户 2026-12-13：「第一档位的炼器炉不够修仙，第二档位的看着像瓶子，
+ * 直接骨架全画成第三档位的那个东西，然后通过大小和额外组件和光效来区分等级。」
  *
- *   炼器炉（木、石）→ 地火炉（+ 寒水镜）→ 天工炉（+ 赤炎珠）
+ * 这条是对的，而且比"三个不同的东西"更符合规则层：
+ * `units.ts` 说高代炉子**不是数值更高，而是名单更长**（木石 → +寒水 → +赤炎）。
+ * 那三档就该是**同一座鼎，只是越来越大、越来越讲究**——
+ * 玩家一眼看出"这是同一系列，我升级了"，而不是"换了个建筑"。
  *
- * 所以视觉上也该是"同一座炉，一级级长出来"，不是三个不同的东西。
+ * ── 三档的差异（只有这三样）──────────────────────────────────
  *
- *   ① 炼器炉：**土窑**——圆墩上收、正面拱口透火光、旁边一只风箱。最矮最简陋。
- *   ② 地火炉：土窑换成**圆腹炉**，套一道玉拱券，顶上砌方烟道，
- *      炉下透出**青白色的地火**（"地火"两个字唯一能画出来的地方）。
- *   ③ 天工炉：整座**青铜鼎**（圆腹三足 + 兽面纹 + 双耳），
- *      鼎口上方悬着一件**正在炼的器胚**（发光的小剑）。
+ *           尺寸        附加组件                         光效
+ *   一档    0.72 倍     石台一层、鼎瘦、无耳             炉口小火（暗红）
+ *   二档    0.92 倍     石台两层、鼎口箍一道玉环、 双耳  炉口火 + 鼎身浮起青玉符纹
+ *   三档    1.15 倍     石台两层 + 四角铜柱框架          炉口火 + 鼎口上方悬着器胚
  *
- * 三座都**没有台基**（炉子是摆在地上的器物，和炼丹炉同理）；
- * ②③ 有一圈矮石台，那是"宗门给钱了"的差别，不是台基。
+ * 骨架（三档完全一样）：
+ *   三足 → 圆腹（兽面纹）→ 鼎口 + 火 → 双耳（二档起）→ 器胚（三档才有）
+ *
+ * 三座都**没有台基**——炉子是"摆在地上的器物"（和炼丹炉同理）。
  */
 
 const FORGE_FIRE = 'rgba(214, 122, 62, 0.92)';
-const FORGE_FIRE_HOT = '#f2c874';
 
-/** 画一坨火：外焰 + 内焰 */
-function forgeFlame(
+/** 一档到三档的差异表（骨架共用，靠这张表分化） */
+interface ForgeTier {
+  /** 整体缩放（骨架按三档的尺寸设计，往下缩） */
+  k: number;
+  /** 石台层数：1 或 2 */
+  plinths: number;
+  /** 有没有双耳 */
+  ears: boolean;
+  /** 鼎口有没有那圈玉箍 */
+  jadeBand: boolean;
+  /** 鼎身有没有浮起的青玉符纹 */
+  runes: boolean;
+  /** 有没有四角铜柱框架 */
+  frame: boolean;
+  /** 鼎口上方有没有悬着的器胚 */
+  ingot: boolean;
+}
+
+/**
+ * 画一座青铜鼎炉（三档共用）。
+ *
+ * 之所以全部写在一个函数里、用 `t` 控制差异，是因为：
+ * 分三个函数写，比例迟早会各自漂移（这次就是这么漂的——
+ * 一档成了土窑、二档成了瓶子）。**骨架只有一份，差异只有开关。**
+ */
+function forgeCauldron(
   ctx: CanvasRenderingContext2D,
-  cx: number, cy: number, r: number, hot: boolean,
+  m: ReturnType<typeof getSpiritMat>,
+  tier: ForgeTier,
+  dim: boolean,
+  glow: number,
 ): void {
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, r, r * 0.62, 0, 0, Math.PI * 2);
-  ctx.fillStyle = FORGE_FIRE;
-  ctx.fill();
-  if (hot) {
-    ctx.beginPath();
-    ctx.ellipse(cx - r * 0.1, cy, r * 0.5, r * 0.34, 0, 0, Math.PI * 2);
-    ctx.fillStyle = FORGE_FIRE_HOT;
-    ctx.fill();
-  }
-}
+  const k = tier.k;
 
-/**
- * 一档：**炼器炉**（土窑）。
- *
- * ⚠️ 不能画成方盒子——方盒子就是房子，一眼读成"小屋"。
- * 土窑的要害是"**上收下阔的圆墩**"：底下一个大圆，往上收到一个小口。
- */
-export function paintForgeBasic(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  const m = getSpiritMat(opts.dim);
-  ctx.save();
-  ctx.translate(opts.x, opts.y);
-  ctx.scale(opts.scale, opts.scale);
-
-  poly(ctx, [[-10, 1.0], [2, -5.0], [18, 1.0], [6, 7.0]], 'rgba(26, 21, 15, 0.30)');
-
-  const brx = 8.4, bry = 5.2;      // 底部椭圆
-  const tRx = 4.6, tRy = 2.9;      // 顶部椭圆（窑口，收小）
-  const h = -12.0;                 // 窑高
-
-  // 窑身：两条侧边 + 上下椭圆之间
-  ctx.beginPath();
-  ctx.moveTo(-brx, 0);
-  ctx.quadraticCurveTo(-brx * 0.86, h * 0.5, -tRx, h);
-  ctx.lineTo(tRx, h);
-  ctx.quadraticCurveTo(brx * 0.86, h * 0.5, brx, 0);
-  ctx.closePath();
-  ctx.fillStyle = '#a8846a';
-  ctx.fill();
-  ctx.strokeStyle = EDGE;
-  ctx.lineWidth = 0.6;
-  ctx.stroke();
-  // 受光左半
-  ctx.beginPath();
-  ctx.moveTo(-brx, 0);
-  ctx.quadraticCurveTo(-brx * 0.86, h * 0.5, -tRx, h);
-  ctx.lineTo(-tRx * 0.2, h);
-  ctx.quadraticCurveTo(-brx * 0.4, h * 0.5, -brx * 0.35, 0);
-  ctx.closePath();
-  ctx.fillStyle = '#bd9a7e';
-  ctx.fill();
-
-  // 窑口
-  ctx.beginPath();
-  ctx.ellipse(0, h, tRx, tRy, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#8a6b54';
-  ctx.fill();
-  ctx.strokeStyle = EDGE;
-  ctx.lineWidth = 0.5;
-  ctx.stroke();
-  // 窑口里透出的火光
-  ctx.beginPath();
-  ctx.ellipse(0, h + 0.2, tRx * 0.6, tRy * 0.55, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(214, 122, 62, 0.6)';
-  ctx.fill();
-
-  // 窑底（坐实在地上）
-  ctx.beginPath();
-  ctx.ellipse(0, 0, brx, bry, 0, 0, Math.PI);
-  ctx.fillStyle = '#96765f';
-  ctx.fill();
-
-  // 正面炉膛：拱口 + 火（"这是炉子不是屋子"的关键）
-  const dW2 = 3.4;
-  poly(ctx, [
-    [-dW2, -0.6], [-dW2, h * 0.52],
-    [-dW2 * 0.5, h * 0.78], [dW2 * 0.5, h * 0.78], [dW2, h * 0.52], [dW2, -0.6],
-  ], '#2b1d14', EDGE, 0.5);
-  forgeFlame(ctx, 0, -1.6, 2.7, true);
-  seg(ctx, -dW2 - 0.4, h * 0.52, -dW2 * 0.5, h * 0.78, '#c4a488', 0.6);
-  seg(ctx, dW2 * 0.5, h * 0.78, dW2 + 0.4, h * 0.52, '#a08670', 0.6);
-
-  // 窑身上的两道箍
-  for (const t of [0.34, 0.68]) {
-    ctx.beginPath();
-    ctx.ellipse(0, h * t, brx * (1 - t * 0.45), bry * (1 - t * 0.44) * 0.26, 0, 0, Math.PI);
-    ctx.strokeStyle = 'rgba(90, 68, 52, 0.6)';
-    ctx.lineWidth = 0.5;
-    ctx.stroke();
-  }
-
-  // 风箱：缩在窑身右后（不要伸到格子外面）
-  const bx = 6.0, by = -1.0;
-  poly(ctx, [[bx - 2.6, by], [bx - 0.8, by - 1.2], [bx + 1.6, by - 1.2], [bx - 0.2, by]],
-    m.woodMid, EDGE, 0.45);
-  poly(ctx, [[bx - 2.6, by], [bx - 2.6, by - 1.6], [bx - 0.8, by - 2.8], [bx - 0.8, by - 1.2]],
-    m.woodDark, EDGE, 0.4);
-  poly(ctx, [[bx - 0.8, by - 1.2], [bx + 1.6, by - 1.2], [bx + 1.6, by - 2.8], [bx - 0.8, by - 2.8]],
-    m.woodLit, EDGE, 0.4);
-  seg(ctx, bx + 1.6, by - 2.0, bx + 3.4, by - 2.8, m.woodDark, 0.7);
-
-  ctx.restore();
-}
-
-/**
- * 二档：**地火炉**（圆腹炉 + 玉拱 + 方烟道 + 地火）。
- *
- * 识别点是**地火**：台面正中一道裂缝，从里面透出青白色的光。
- * 画不出这个，"地火炉"就只是个更高的土窑。
- */
-export function paintForgeEarthfire(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  const m = getSpiritMat(opts.dim);
-  ctx.save();
-  ctx.translate(opts.x, opts.y);
-  ctx.scale(opts.scale, opts.scale);
-
-  poly(ctx, [[-11, 1.0], [2, -5.6], [19, 1.0], [6, 7.6]], 'rgba(26, 21, 15, 0.32)');
-
-  /* ① 矮石台 */
-  const pw = 11.0, pd = 6.6, pr = 1.4;
-  poly(ctx, [[-pw, 0], [0, pd], [0, pd - pr], [-pw, -pr]], '#9d9684', EDGE, 0.5);
-  poly(ctx, [[0, pd], [pw, 0], [pw, -pr], [0, pd - pr]], '#847d6c', EDGE, 0.5);
-  poly(ctx, [[-pw, -pr], [0, pd - pr], [pw, -pr], [0, -pd - pr]], '#b0a996', EDGE, 0.55);
-
-  /* ② 地火：台面正中一道裂缝，青白的光透出来（**二档的命门**） */
-  const fy = -pr;
-  poly(ctx, [[-4.6, fy + 0.4], [0, fy + 2.6], [4.6, fy + 0.4], [0, fy - 1.6]],
-    'rgba(120, 196, 200, 0.5)', 'rgba(150, 220, 215, 0.75)', 0.4);
-  poly(ctx, [[-3.0, fy + 0.4], [0, fy + 1.9], [3.0, fy + 0.4], [0, fy - 1.0]],
-    'rgba(190, 240, 232, 0.72)');
-  for (const dx of [-4.9, 4.9]) {
-    seg(ctx, dx, fy + 0.3, dx * 1.15, fy - 2.4, 'rgba(150, 220, 215, 0.3)', 0.5);
-  }
-
-  /* ③ 方烟道（短而粗，不是细管子） */
-  const chW = 2.4, chTop = fy - 15.0;
-  poly(ctx, [[-chW, fy - 9.4], [-chW, chTop], [0, chTop + 0.8], [0, fy - 8.6]],
-    '#9c7a60', EDGE, 0.45);
-  poly(ctx, [[0, fy - 8.6], [0, chTop + 0.8], [chW, chTop], [chW, fy - 9.4]],
-    '#7d5f4a', EDGE, 0.45);
-  poly(ctx, [[-chW - 0.9, chTop], [0, chTop + 1.5], [chW + 0.9, chTop], [0, chTop - 1.2]],
-    m.stoneMid, EDGE, 0.45);
-  seg(ctx, 0, chTop - 1.2, 0.9, chTop - 4.6, 'rgba(200, 195, 185, 0.3)', 1.0);
-
-  /* ④ 炉腹（圆筒） */
-  const cy = fy - 5.2;
-  const rx = 7.6, ry = 5.6;
-  ctx.beginPath();
-  ctx.ellipse(0, cy, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#988672';
-  ctx.fill();
-  ctx.strokeStyle = EDGE;
-  ctx.lineWidth = 0.6;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.ellipse(-1.8, cy - 1.2, rx * 0.6, ry * 0.64, -0.14, 0, Math.PI * 2);
-  ctx.fillStyle = '#ae9c85';
-  ctx.fill();
-
-  // 炉口的火
-  poly(ctx, [
-    [-3.0, cy + 1.6], [-3.0, cy - 1.4], [0, cy - 3.0], [3.0, cy - 1.4], [3.0, cy + 1.6],
-  ], '#2b1d14', EDGE, 0.45);
-  forgeFlame(ctx, 0, cy + 0.2, 2.2, true);
-  ctx.beginPath();
-  ctx.ellipse(0, cy - 0.9, 1.1, 0.7, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(190, 240, 232, 0.6)';
-  ctx.fill();
-
-  /* ⑤ 玉拱券 */
-  poly(ctx, [
-    [-5.6, cy + 2.6], [-5.6, cy - 1.2], [-3.4, cy - 3.4],
-    [3.4, cy - 3.4], [5.6, cy - 1.2], [5.6, cy + 2.6],
-    [4.4, cy + 2.6], [4.4, cy - 0.9], [2.8, cy - 2.4],
-    [-2.8, cy - 2.4], [-4.4, cy - 0.9], [-4.4, cy + 2.6],
-  ], m.jadeMid, EDGE, 0.55);
-  poly(ctx, [
-    [-5.6, cy + 2.6], [-5.6, cy - 1.2], [-3.4, cy - 3.4], [-2.4, cy - 3.4],
-    [-4.6, cy - 1.0], [-4.6, cy + 2.6],
-  ], m.jadeLit);
-
-  /* ⑥ 三道铁箍 */
-  for (const t of [-0.5, 0.15, 0.72]) {
-    ctx.beginPath();
-    ctx.ellipse(0, cy + ry * t, rx * 0.99, ry * 0.16, 0, 0, Math.PI);
-    ctx.strokeStyle = shade(m.woodDark, -0.1);
-    ctx.lineWidth = 0.55;
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
-/**
- * 三档：**天工炉**（青铜鼎 + 悬空器胚）。
- *
- * 最高一档，换成一整座青铜鼎：圆腹、三足、兽面纹、双耳。
- * 鼎口上方**悬着一件正在炼的器胚**——这是"正在造法器"唯一能画出来的样子，
- * 也是三档必须有的东西：一档二档只是"有火"，三档要"有东西在成型"。
- */
-export function paintForgeHeavenly(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  ctx.save();
-  ctx.translate(opts.x, opts.y);
-  ctx.scale(opts.scale, opts.scale);
-
-  poly(ctx, [[-11, 1.0], [2, -5.6], [19, 1.0], [6, 7.6]], 'rgba(26, 21, 15, 0.34)');
-
-  /* ① 石台（两层） */
-  const pw = 11.4, pd = 6.8, pr = 1.2;
+  /* ① 石台（一层或两层） */
+  const pw = 11.4 * k, pd = 6.8 * k, pr = 1.2 * k;
   poly(ctx, [[-pw, 0], [0, pd], [0, pd - pr], [-pw, -pr]], '#a8a190', EDGE, 0.5);
   poly(ctx, [[0, pd], [pw, 0], [pw, -pr], [0, pd - pr]], '#8e8776', EDGE, 0.5);
   poly(ctx, [[-pw, -pr], [0, pd - pr], [pw, -pr], [0, -pd - pr]], '#bcb5a2', EDGE, 0.55);
-  // 第二层
-  const qw = 9.2, qd = 5.6, qy = -pr - 1.4;
-  poly(ctx, [[-qw, qy + 1.4], [0, qd + qy + 1.4], [0, qd + qy], [-qw, qy]], '#b4ad9a', EDGE, 0.4);
-  poly(ctx, [[0, qd + qy + 1.4], [qw, qy + 1.4], [qw, qy], [0, qd + qy]], '#9d9484', EDGE, 0.4);
-  poly(ctx, [[-qw, qy], [0, qd + qy], [qw, qy], [0, -qd + qy]], '#c8c1ad', EDGE, 0.5);
-
-  /* ② 鼎：三足 + 圆腹 + 兽面纹 + 双耳 */
-  const bellyY = qy - 8.4;
-  const brx = 7.2, bry = 5.4;
-
-  // 三足
-  for (const [lx, ly] of [[-4.8, qy + 0.6], [4.8, qy + 0.6], [0, qy + 2.4]] as const) {
-    poly(ctx, [
-      [lx - 1.1, ly], [lx + 1.1, ly],
-      [lx + 0.65, bellyY + 2.8], [lx - 0.65, bellyY + 2.8],
-    ], '#8a7350', EDGE, 0.5);
-    poly(ctx, [[lx - 1.0, ly], [lx - 0.2, ly], [lx - 0.2, bellyY + 2.8], [lx - 0.8, bellyY + 2.8]], '#a08760');
+  let deckY = -pr;
+  let deckW = pw, deckD = pd;
+  if (tier.plinths >= 2) {
+    const qw = 9.2 * k, qd = 5.6 * k, qy = -pr - 1.4 * k;
+    poly(ctx, [[-qw, qy + 1.4 * k], [0, qd + qy + 1.4 * k], [0, qd + qy], [-qw, qy]], '#b4ad9a', EDGE, 0.4);
+    poly(ctx, [[0, qd + qy + 1.4 * k], [qw, qy + 1.4 * k], [qw, qy], [0, qd + qy]], '#9d9484', EDGE, 0.4);
+    poly(ctx, [[-qw, qy], [0, qd + qy], [qw, qy], [0, -qd + qy]], '#c8c1ad', EDGE, 0.5);
+    deckY = qy; deckW = qw; deckD = qd;
   }
 
-  // 鼎腹
+  /* ② 四角铜柱框架（只有三档有） */
+  const frameH = deckY - 21.0 * k;
+  if (tier.frame) {
+    /*
+     * 柱子要**立在鼎的外侧、且往后站**（`cxd * 0.7`），
+     * 否则前两根正好压在鼎身上，把鼎框成笼子。
+     */
+    const cxw = 10.4 * k, cxd = 6.4 * k;
+    const corners: Array<[number, number]> = [
+      [-cxw, deckY - 1.0 * k], [0, cxd * 0.7 + deckY], [cxw, deckY - 1.0 * k], [0, -cxd + deckY],
+    ];
+    // 后两根
+    seg(ctx, corners[3]![0], corners[3]![1], corners[3]![0], frameH, '#8a7350', 1.3);
+    seg(ctx, corners[2]![0], corners[2]![1], corners[2]![0], frameH, '#8a7350', 1.4);
+    // 顶上的横梁接成菱形框（后柱 → 左右柱）
+    seg(ctx, corners[3]![0], frameH, corners[2]![0], frameH, '#9c8358', 1.0);
+  }
+
+  /* ③ 鼎：三足 + 圆腹 + 兽面纹 + 双耳 */
+  const bellyY = deckY - 8.4 * k;
+  const brx = 7.2 * k, bry = 5.4 * k;
+
+  for (const [lx, ly] of [[-4.8, 0.6], [4.8, 0.6], [0, 2.4]] as const) {
+    const x = lx * k, y = deckY + ly * k;
+    poly(ctx, [
+      [x - 1.1 * k, y], [x + 1.1 * k, y],
+      [x + 0.65 * k, bellyY + 2.8 * k], [x - 0.65 * k, bellyY + 2.8 * k],
+    ], '#8a7350', EDGE, 0.5);
+    poly(ctx, [[x - 1.0 * k, y], [x - 0.2 * k, y], [x - 0.2 * k, bellyY + 2.8 * k], [x - 0.8 * k, bellyY + 2.8 * k]],
+      '#a08760');
+  }
+
   ctx.beginPath();
   ctx.ellipse(0, bellyY, brx, bry, 0, 0, Math.PI * 2);
   ctx.fillStyle = '#9c8358';
@@ -1122,56 +970,163 @@ export function paintForgeHeavenly(ctx: CanvasRenderingContext2D, opts: AngledUn
   ctx.lineWidth = 0.6;
   ctx.stroke();
   ctx.beginPath();
-  ctx.ellipse(-2.0, bellyY - 1.4, brx * 0.6, bry * 0.66, -0.16, 0, Math.PI * 2);
+  ctx.ellipse(-2.0 * k, bellyY - 1.4 * k, brx * 0.6, bry * 0.66, -0.16, 0, Math.PI * 2);
   ctx.fillStyle = '#b89c6c';
   ctx.fill();
 
-  // 兽面纹：腹部一圈回纹
+  // 兽面纹（腹部一圈回纹）
   for (let i = -1; i <= 1; i++) {
-    const ox = i * 3.2;
-    seg(ctx, ox - 1.1, bellyY + 1.2, ox + 1.1, bellyY + 1.2, '#6f5a3c', 0.4);
-    seg(ctx, ox - 1.1, bellyY + 1.2, ox - 1.1, bellyY + 0.2, '#6f5a3c', 0.4);
-    seg(ctx, ox + 1.1, bellyY + 1.2, ox + 1.1, bellyY + 0.2, '#6f5a3c', 0.4);
+    const ox = i * 3.2 * k;
+    seg(ctx, ox - 1.1 * k, bellyY + 1.2 * k, ox + 1.1 * k, bellyY + 1.2 * k, '#6f5a3c', 0.4);
+    seg(ctx, ox - 1.1 * k, bellyY + 1.2 * k, ox - 1.1 * k, bellyY + 0.2 * k, '#6f5a3c', 0.4);
+    seg(ctx, ox + 1.1 * k, bellyY + 1.2 * k, ox + 1.1 * k, bellyY + 0.2 * k, '#6f5a3c', 0.4);
   }
 
-  // 双耳
-  for (const sgn of [-1, 1] as const) {
-    poly(ctx, [
-      [sgn * brx * 0.72, bellyY - bry * 0.72],
-      [sgn * (brx * 0.72 + 1.4), bellyY - bry * 0.94],
-      [sgn * (brx * 0.72 + 1.2), bellyY - bry * 0.5],
-    ], '#b89c6c', EDGE, 0.4);
+  /* ④ 鼎身浮起的青玉符纹（二档起，**修仙感的主要来源之一**） */
+  if (tier.runes) {
+    for (let i = -1; i <= 1; i++) {
+      const ox = i * 3.0 * k;
+      const oy = bellyY - 1.6 * k;
+      // 一道短横 + 中间一点（像符文）
+      seg(ctx, ox - 0.9 * k, oy, ox + 0.9 * k, oy, `rgba(150, 226, 210, ${0.75 * glow})`, 0.55);
+      ctx.beginPath();
+      ctx.arc(ox, oy - 1.1 * k, 0.45 * k, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(196, 248, 232, ${0.8 * glow})`;
+      ctx.fill();
+    }
   }
 
-  // 鼎口 + 火
-  const mouthY = bellyY - bry + 1.2;
+  /* ⑤ 双耳（二档起） */
+  if (tier.ears) {
+    for (const sgn of [-1, 1] as const) {
+      poly(ctx, [
+        [sgn * brx * 0.72, bellyY - bry * 0.72],
+        [sgn * (brx * 0.72 + 1.4 * k), bellyY - bry * 0.94],
+        [sgn * (brx * 0.72 + 1.2 * k), bellyY - bry * 0.5],
+      ], '#b89c6c', EDGE, 0.4);
+    }
+  }
+
+  /* ⑥ 鼎口：一圈椭圆 + 里面的火 */
+  const mouthY = bellyY - bry + 1.2 * k;
   ctx.beginPath();
-  ctx.ellipse(0, mouthY, brx * 0.78, 2.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, mouthY, brx * 0.78, 2.2 * k, 0, 0, Math.PI * 2);
   ctx.fillStyle = '#2b1d14';
   ctx.fill();
   ctx.strokeStyle = EDGE;
   ctx.lineWidth = 0.5;
   ctx.stroke();
+  // 火（三档都比一档亮一点，靠 glow 控制）
   ctx.beginPath();
-  ctx.ellipse(0, mouthY + 0.2, brx * 0.52, 1.3, 0, 0, Math.PI * 2);
-  ctx.fillStyle = FORGE_FIRE;
+  ctx.ellipse(0, mouthY + 0.2 * k, brx * 0.52, 1.3 * k, 0, 0, Math.PI * 2);
+  ctx.fillStyle = dim ? 'rgba(160, 96, 52, 0.85)' : FORGE_FIRE;
   ctx.fill();
+  // 火苗往上冒一点（光效之一）
+  for (const dx of [-0.5, 0.35, 0.9]) {
+    const fx = dx * brx * 0.5;
+    seg(ctx, fx, mouthY, fx * 1.3, mouthY - (2.2 + Math.abs(dx) * 1.6) * k,
+      `rgba(242, 200, 116, ${0.5 * glow})`, 0.6);
+  }
 
-  /* ③ 悬空的器胚：一枚正在成型的小剑（**三档的核心识别点**） */
-  const ingY = mouthY - 6.2;
-  ctx.beginPath();
-  ctx.arc(0, ingY, 5.6, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(150, 220, 215, 0.18)';
-  ctx.fill();
-  // 剑身
-  poly(ctx, [
-    [-4.2, ingY + 3.4], [-1.0, ingY - 2.6], [4.2, ingY - 3.4],
-    [3.6, ingY - 1.0], [-2.4, ingY + 4.0],
-  ], '#d8eef2', 'rgba(90, 150, 160, 0.9)', 0.55);
-  seg(ctx, -3.4, ingY + 3.2, 3.6, ingY - 2.6, '#f4fbff', 0.5);
-  // 剑格 + 柄
-  poly(ctx, [[-3.4, ingY + 4.2], [-1.8, ingY + 5.2], [-0.6, ingY + 4.4], [-2.2, ingY + 3.4]],
-    '#9c8358', EDGE, 0.35);
+  /* ⑦ 鼎口的玉箍（二档起，**这是"升级了"最直观的一笔**） */
+  if (tier.jadeBand) {
+    /*
+     * ⚠️ 玉箍要**窄而暗**。第一版 lineWidth 1.5 + 外面再套一圈 2.8 的亮边，
+     * 出来是一圈扎眼的亮青环，像给鼎套了个游泳圈。
+     * 现在只留一道细箍（0.9），外面那圈光晕压到 0.22 的淡青——
+     * 是"器物的边沿发光"，不是"装饰圈"。
+     */
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY - 0.3 * k, brx * 0.84, 2.4 * k, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(120, 176, 162, ${0.85})`;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY - 0.3 * k, brx * 0.84, 2.4 * k, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(180, 232, 218, ${0.22 * glow})`;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  }
 
+  /* ⑧ 悬空的器胚（只有三档） */
+  if (tier.ingot) {
+    const ingY = mouthY - 6.4 * k;
+    ctx.beginPath();
+    ctx.arc(0, ingY, 5.6 * k, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(150, 220, 215, ${0.2 * glow})`;
+    ctx.fill();
+    poly(ctx, [
+      [-4.2 * k, ingY + 3.4 * k], [-1.0 * k, ingY - 2.6 * k], [4.2 * k, ingY - 3.4 * k],
+      [3.6 * k, ingY - 1.0 * k], [-2.4 * k, ingY + 4.0 * k],
+    ], '#d8eef2', 'rgba(90, 150, 160, 0.9)', 0.55);
+    seg(ctx, -3.4 * k, ingY + 3.2 * k, 3.6 * k, ingY - 2.6 * k, '#f4fbff', 0.5);
+    poly(ctx, [
+      [-3.4 * k, ingY + 4.2 * k], [-1.8 * k, ingY + 5.2 * k],
+      [-0.6 * k, ingY + 4.4 * k], [-2.2 * k, ingY + 3.4 * k],
+    ], '#9c8358', EDGE, 0.35);
+  }
+
+  /* ⑨ 前两根铜柱 + 顶横梁（三档才有，压在最后） */
+  if (tier.frame) {
+    const cxw = 10.4 * k;
+    /*
+     * 前面只立**左右两根**（南角那根不画）：
+     * 南角柱正好在鼎的正前方，一立起来就把鼎和器胚都挡住，
+     * 像关在笼子里。左右两根就够撑出"门架"的感觉。
+     */
+    const front: Array<[number, number]> = [
+      [-cxw, deckY - 1.0 * k], [cxw, deckY - 1.0 * k],
+    ];
+    for (const [px, py] of front) {
+      seg(ctx, px, py, px, frameH, '#a08760', 1.5);
+      poly(ctx, [[px - 1.1 * k, frameH], [px, frameH - 1.7 * k], [px + 1.1 * k, frameH], [px, frameH + 0.6 * k]],
+        m.jadeMid, EDGE, 0.35);
+    }
+    // 顶横梁：左右两根 → 后柱
+    seg(ctx, -cxw, frameH, 0, frameH, '#b89c6c', 1.2);
+    seg(ctx, 0, frameH, cxw, frameH, '#b89c6c', 1.2);
+  }
+  void deckW; void deckD;
+}
+
+/** 一档：**炼器炉**——最小的那座鼎，只有石台和炉火。 */
+export function paintForgeBasic(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  const m = getSpiritMat(opts.dim);
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  poly(ctx, [[-10, 1.0], [2, -5.0], [18, 1.0], [6, 7.0]], 'rgba(26, 21, 15, 0.28)');
+  forgeCauldron(ctx, m, {
+    k: 0.82, plinths: 1, ears: false, jadeBand: false,
+    runes: false, frame: false, ingot: false,
+  }, opts.dim, 0.85);
+  ctx.restore();
+}
+
+/** 二档：**地火炉**——鼎大了，有双耳、鼎口玉箍、鼎身浮起的青玉符纹。 */
+export function paintForgeEarthfire(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  const m = getSpiritMat(opts.dim);
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  poly(ctx, [[-11, 1.0], [2, -5.6], [19, 1.0], [6, 7.6]], 'rgba(26, 21, 15, 0.32)');
+  forgeCauldron(ctx, m, {
+    k: 0.92, plinths: 2, ears: true, jadeBand: true,
+    runes: true, frame: false, ingot: false,
+  }, opts.dim, 1.0);
+  ctx.restore();
+}
+
+/** 三档：**天工炉**——最大的鼎 + 四角铜柱框架 + 鼎口上方悬着的器胚。 */
+export function paintForgeHeavenly(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  const m = getSpiritMat(opts.dim);
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  poly(ctx, [[-12, 1.0], [2, -6.0], [20, 1.0], [6, 8.0]], 'rgba(26, 21, 15, 0.34)');
+  forgeCauldron(ctx, m, {
+    k: 1.02, plinths: 2, ears: true, jadeBand: true,
+    runes: true, frame: true, ingot: true,
+  }, opts.dim, 1.15);
   ctx.restore();
 }
