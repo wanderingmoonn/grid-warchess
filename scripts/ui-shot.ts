@@ -1080,18 +1080,84 @@ if (ARGS.includes('angled')) {
      * 判定写在这里而不是另起脚本：它需要的就是这个场景，重搭一遍纯属浪费。
      */
     if (ARGS.includes('airmotion')) {
-      const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale: 5 };
-      const p1 = path.join(OUT, '30-air-closeup.png');
-      await sleep(320);
-      const p2 = await shot('30-air-closeup-2', { ...clip });
-      const b1 = fs.readFileSync(p1);
-      const b2 = fs.readFileSync(p2);
-      let diff = 0;
-      const n = Math.min(b1.length, b2.length);
-      for (let i = 0; i < n; i++) if (b1[i] !== b2[i]) diff++;
-      const ratio = diff / n;
-      console.log(`[motion] 两帧差异 ${diff}/${n} = ${(ratio * 100).toFixed(1)}%`,
-        ratio > 0.02 ? '✅ 在动' : '❌ 没动');
+      /**
+       * 量"这块区域隔 320ms 有没有变"。
+       *
+       * 判定阈值 2%：静态的东西两帧字节几乎一致（<1%），
+       * 有颜色的东西在轮转时至少 15%。
+       */
+      const measure = async (tag: string, c: { x: number; y: number; width: number; height: number }): Promise<number> => {
+        const clip = { ...c, scale: 5 };
+        const p1 = await shot(`30-air-m-${tag}-a`, clip);
+        await sleep(320);
+        const p2 = await shot(`30-air-m-${tag}-b`, clip);
+        const b1 = fs.readFileSync(p1);
+        const b2 = fs.readFileSync(p2);
+        let diff = 0;
+        const n = Math.min(b1.length, b2.length);
+        for (let i = 0; i < n; i++) if (b1[i] !== b2[i]) diff++;
+        const ratio = diff / n;
+        console.log(`[motion/${tag}] 两帧差异 ${diff}/${n} = ${(ratio * 100).toFixed(1)}%`,
+          ratio > 0.02 ? '✅ 在动' : '❌ 没动');
+        return ratio;
+      };
+      await measure('before', box);
+
+      if (ARGS.includes('airzoom')) {
+        /*
+         * ── 复现「滚轮缩放之后动态效果静止」──────────────────────────
+         *
+         * 滚轮监听挂在 `#board-scroll` 上（不是 canvas），派发到 canvas 不会触发。
+         * 缩放后要**等画面稳定**（滚动/重排会有几帧），否则量到的是抖动，
+         * 不是动画——第一版就是被这个骗了：整屏都在变，看起来"在动"。
+         */
+        await evaluate(`(() => {
+          const el = document.querySelector('#board-scroll');
+          const r = el.getBoundingClientRect();
+          for (let i = 0; i < 3; i++) {
+            el.dispatchEvent(new WheelEvent('wheel', {
+              deltaY: -120, deltaMode: 0,
+              clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+              bubbles: true, cancelable: true,
+            }));
+          }
+          return true;
+        })()`);
+        /*
+         * 缩放后**等画面彻底稳定**再量。
+         *
+         * 这里踩过一个坑：缩放会触发滚动条回弹 + 重排，那几秒里整块区域
+         * 一直在位移，两帧差异必然接近 100%——不管动画停没停。
+         * 量的时候如果看到"99%"，先怀疑测量框里的东西在动，不要当成"在动"。
+         */
+        await sleep(3000);
+        await evaluate(`(() => { const el = document.querySelector('#board-scroll');
+          window.__stab = { l: el.scrollLeft, t: el.scrollTop }; return true; })()`);
+        await sleep(400);
+        const moved = await evaluate(`(() => { const el = document.querySelector('#board-scroll');
+          return Math.abs(el.scrollLeft - window.__stab.l) + Math.abs(el.scrollTop - window.__stab.t); })()`);
+        console.log('[airzoom] 缩放后 400ms 内滚动位移:', moved, moved === 0 ? '(已稳定)' : '(还在动，数字不可信)');
+
+        const zoomW = await evaluate(`(() => {
+          const c = document.querySelector('.angled-board');
+          return c ? Math.round(c.getBoundingClientRect().width) : 0;
+        })()`);
+        console.log('[airzoom] 缩放后画布宽:', zoomW);
+
+        /*
+         * 重新问御空那个兵的坐标（zoom 后相机变了）。
+         * 它摆在 (7,5)（`cmp-air`），格心在脚底，身体在格心上方，
+         * 所以框要往上多留。
+         */
+        const q = await evaluate(`(() => {
+          const p = window.__boardPoint?.of?.(7, 5);
+          return p ? { x: p.clientX, y: p.clientY } : null;
+        })()`) as { x: number; y: number } | null;
+        if (q) {
+          await measure("after-zoom", { x: q.x - 40, y: q.y - 62, width: 80, height: 78 });
+          console.log('[airzoom] 缩放后 (7,5) 格心:', JSON.stringify(q));
+        }
+      }
     }
     await shot(`30-angled${BIG ? '-32-' : ''}${fogOn ? 'fog-' : ''}${tag}`);
   } else {

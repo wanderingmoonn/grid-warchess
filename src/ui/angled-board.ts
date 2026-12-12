@@ -4784,6 +4784,30 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         paintedState && stillWater === !canAnimateWater(paintedState) &&
         sameCellMap(sceneCache.ui?.boardView, ui?.boardView) &&
         sameCellMap(sceneCache.ui?.boardGlyph, ui?.boardGlyph)) {
+      /*
+       * ── 命中场景缓存时，慢兵清单必须**自己重建**（2026-12-12 修）──────
+       *
+       * 用户报：「滚轮缩放之后单位的动态效果都静止了。」
+       *
+       * 这条 return 走的是"地形和相机都没变，整张图可以直接用上次的"。
+       * 滚轮缩放只改**视口**（boardScroll / zoom），不改 yaw / tilt，
+       * 所以正好落进这里。
+       *
+       * 但 `slowUnits` 是**每一帧要重画的兵**（8 级七彩、9 级云上的七彩），
+       * 它不属于"上次那张图"——上面第 4786 行刚把它清空了，
+       * 不在这里补，就永远是空的：时钟照走、rAF 照跑、帧照合成，
+       * 唯独这几个兵再没被重画过，于是冻结在静态层里。
+       *
+       * 排查记录（免得下一个人重走）：`hasAnimatedUnits()` 一直返回 true，
+       * 帧计数一直涨，看上去"动画在跑"，只有 `slowUnits.length` 是 0。
+       */
+      if (paintedState) {
+        for (const unit of paintedState.units) {
+          const def = paintedState.unitTypes[unit.type];
+          if (!def) continue;
+          if (isUnitAnimating(def.artId ?? unit.type, unit)) slowUnits.push(unit);
+        }
+      }
       // 命中层立即更新，画布合成等到同一浏览器帧统一执行。
       prepareInteractions(ui);
       queueCanvasFrame();
@@ -5047,6 +5071,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       waterCells = cached.waterCells;
       activeWaterBodies = cached.waterBodies;
       boardSeams = cached.seams;
+      /*
+       * 注意：这里**不用**补 slowUnits。
+       * 走这条分支时 `drawUnit` 已经跑过一遍（地形是真的重建了），
+       * 该登记的早登记好了。真正的坑在**上面那条"命中场景缓存直接
+       * return"**的路，那里 drawUnit 一次都不跑——见那处的说明。
+       */
     } else {
       const exposure = (index: number): TerrainExposure => {
         if (!state.fog || visible.has(index)) return 1;
