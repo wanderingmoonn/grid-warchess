@@ -752,10 +752,11 @@ export function paintSpiritTower(ctx: CanvasRenderingContext2D, opts: AngledUnit
    * 现在全扩展共用同一个屋顶函数，透视和形制都统一。
    */
 /*
-   * 塔顶要**明显比塔身宽**（塔身半宽 5.8，屋顶屏幕半宽给 15），
-   * 出檐深远才有"塔"的分量；给 9.2 只盖住塔身一点点，像顶帽子。
+   * 塔顶尺寸回到 11：给 15 出檐太远，缩在塔身上像一把伞盖，
+   * 反而不如原来贴着塔身的好看（用户 2026-12-12：「加大了效果不好，不如缩回去」）。
+   * 塔身半宽 5.8，屋顶屏幕半宽 11 正好"宽出一圈"。
    */
-  hipRoof(ctx, m, { hw: 15.0, hd: 10.5, eaveY: bodyTop - 0.4, peakY: bodyTop - 5.6 });
+  hipRoof(ctx, m, { hw: 11.0, hd: 9.0, eaveY: bodyTop - 0.4, peakY: bodyTop - 5.6 });
 
   // ⑤ 顶上那颗珠子 + 三缕灵气（**识别点**）
   const orbY = bodyTop - 9.0;

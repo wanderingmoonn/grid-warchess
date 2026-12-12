@@ -587,7 +587,15 @@ export function paintSilentPavilion(ctx: CanvasRenderingContext2D, opts: AngledU
    * 远看是"一个盖子扣在台子上"，读不出"四柱撑顶"。
    * 现在收到 +2.2，柱子露在檐下，亭子才立得住。
    */
-  hipRoof(ctx, m, { hw: pw + 3.0, hd: (pw + 3.0) * 0.62, eaveY: topY + 0.6, peakY: topY - 8.6 });
+/*
+   * ⚠️ 亭子是**正方形平面**，所以 `hd` 必须等于 `hw`——
+   * 进深给 `hw*0.62` 的话，前后两坡会比左右两坡短，
+   * 屋顶看着是"一边大一边小"，不是中心对称（用户 2026-12-12 指出）。
+   *
+   * 只有房子（大殿、藏经阁）才有"面阔 > 进深"，
+   * 亭子和塔这种方形平面的，两个方向必须一样。
+   */
+  hipRoof(ctx, m, { hw: pw + 1.6, hd: pw + 1.6, eaveY: topY + 0.6, peakY: topY - 8.4 });
   // 顶上一个很小的宝顶
   poly(ctx, [[-0.7, topY - 6.2], [0, topY - 7.4], [0.7, topY - 6.2], [0, topY - 5.4]],
     m.jadeMid, EDGE, 0.3);
