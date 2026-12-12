@@ -232,9 +232,11 @@ function paintCultivator(
      * 强度全写在 hsla 的 alpha 里，人本身始终满不透明——见 glowShell 的说明。
      */
     glowShell([
-      [46, `hsla(${h1}, 95%, 60%, 0.55)`],
-      [22, `hsla(${h2}, 95%, 64%, 0.85)`],
-      [10, `hsla(${h1}, 100%, 82%, 1)`],
+      [80, `hsla(${h1}, 95%, 62%, 0.6)`],
+      [54, `hsla(${h2}, 95%, 62%, 0.85)`],
+      [32, `hsla(${h1}, 95%, 66%, 1)`],
+      [16, `hsla(${h2}, 100%, 78%, 1)`],
+      [8, `hsla(${h1}, 100%, 90%, 1)`],
     ]);
   } else if (!silhouette && look.outline) {
     /*
@@ -252,10 +254,24 @@ function paintCultivator(
      * 强度全写在 shadowColor 的 rgba 里——**不能用 globalAlpha**，
      * 那会同时削弱投射源，光反而更淡（踩过，见 glowShell 注释）。
      */
+    /*
+     * **四层 + 白芯**（用户 2026-12-12：「再亮一些，现在虽然能看出来但是不够亮不够多」）。
+     *
+     * 前一轮是三层（46/22/10），边上亮但外面那圈晕不够远、不够厚。
+     * 现在按对比图（.tmp/glow-levels.png 第 4 个）加厚：
+     *   80 半径 / 0.6   最外的柔晕，把光铺到一格之外
+     *   54 / 0.85       外层
+     *   32 / 1          中层（从这里开始满强度）
+     *   16 / 1          贴着人形的一道亮边
+     *   白芯 blur 8     人形轮廓上那圈偏白的芯——这是发光读出来的关键，
+     *                   只有金色会像罩了个黄罩子，加一点白才像光
+     */
     glowShell([
-      [46, withAlpha(tint, 0.55)],
-      [22, withAlpha(tint, 0.9)],
-      [10, withAlpha(shade(tint, 0.35), 1)],
+      [80, withAlpha(tint, 0.6)],
+      [54, withAlpha(tint, 0.85)],
+      [32, withAlpha(tint, 1)],
+      [16, withAlpha(tint, 1)],
+      [8, withAlpha('#fff6c8', 1)],
     ]);
   }
 

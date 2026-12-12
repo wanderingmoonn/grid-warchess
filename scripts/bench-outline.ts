@@ -216,11 +216,11 @@ async function main(): Promise<void> {
     return cv.toDataURL('image/png');
   })()`);
   fs.writeFileSync('.tmp/outline-compare.png', Buffer.from(png.split(',')[1], 'base64'));
-  // 对比：控制强度放在 shadowColor 的 alpha 里 vs 放在 globalAlpha 里
-  const png2 = await evaluate<string>(`(() => {
+  // 加亮档位对比：现在 vs 更亮 vs 最亮
+  const png3 = await evaluate<string>(`(() => {
     const cell = 200;
     const cv = document.createElement('canvas');
-    cv.width = cell * 3; cv.height = cell;
+    cv.width = cell * 4; cv.height = cell;
     const ctx = cv.getContext('2d');
     ctx.fillStyle = '#cdc2a8'; ctx.fillRect(0, 0, cv.width, cv.height);
     const colors = ['#7fa8c9','#6b91b0','#8fbcd9','#5d8aa8','#a8c8de','#4a7590'];
@@ -233,27 +233,56 @@ async function main(): Promise<void> {
         ctx.fill();
       }
     }
-    const S = 3.2, cy = 130;
-    // 左：现在这样（alpha 在 globalAlpha）
-    let cx = 100;
-    ctx.save(); ctx.globalAlpha = 0.55; ctx.shadowColor = '#e8c25a'; ctx.shadowBlur = 40; fig(cx, cy, S); ctx.restore();
-    ctx.save(); ctx.globalAlpha = 1; ctx.shadowColor = '#e8c25a'; ctx.shadowBlur = 16; fig(cx, cy, S); ctx.restore();
-    fig(cx, cy, S);
-    // 中：强度放在 shadowColor 的 alpha 里（人始终满不透明）
-    cx = cell + 100;
-    ctx.save(); ctx.shadowColor = 'rgba(232,194,90,0.55)'; ctx.shadowBlur = 40; fig(cx, cy, S); ctx.restore();
-    ctx.save(); ctx.shadowColor = '#e8c25a'; ctx.shadowBlur = 16; fig(cx, cy, S); ctx.restore();
-    fig(cx, cy, S);
-    // 右：再多叠一层满强度的大晕
-    cx = cell * 2 + 100;
-    ctx.save(); ctx.shadowColor = 'rgba(232,194,90,0.9)'; ctx.shadowBlur = 46; fig(cx, cy, S); ctx.restore();
-    ctx.save(); ctx.shadowColor = '#ffd75e'; ctx.shadowBlur = 22; fig(cx, cy, S); ctx.restore();
-    ctx.save(); ctx.shadowColor = '#fff3c0'; ctx.shadowBlur = 10; fig(cx, cy, S); ctx.restore();
-    fig(cx, cy, S);
+    const S = 3.0, cy = 128;
+    const gold = '232,194,90';
+    const draw = (cx, layers) => {
+      for (const [b, a] of layers) {
+        ctx.save(); ctx.shadowColor = 'rgba(' + gold + ',' + a + ')'; ctx.shadowBlur = b; fig(cx, cy, S); ctx.restore();
+      }
+      fig(cx, cy, S);
+    };
+    // 1 现在
+    draw(100, [[46,0.55],[22,0.9],[10,1]]);
+    // 2 更亮（多一层、半径更大）
+    draw(cell+100, [[64,0.7],[38,0.9],[20,1],[11,1]]);
+    // 3 最亮（再加一层最外的柔晕）
+    draw(cell*2+100, [[80,0.6],[54,0.85],[32,1],[18,1],[10,1]]);
+    // 4 最亮 + 白色芯
+    draw(cell*3+100, [[80,0.6],[54,0.85],[32,1],[16,1]]);
+    ctx.save(); ctx.shadowColor = 'rgba(255,246,200,1)'; ctx.shadowBlur = 8; fig(cell*3+100, cy, S); ctx.restore();
+    fig(cell*3+100, cy, S);
     return cv.toDataURL('image/png');
   })()`);
-  fs.writeFileSync('.tmp/glow-alpha.png', Buffer.from(png2.split(',')[1], 'base64'));
-  console.log('已导出 .tmp/glow-alpha.png');
+  fs.writeFileSync('.tmp/glow-levels.png', Buffer.from(png3.split(',')[1], 'base64'));
+  console.log('已导出 .tmp/glow-levels.png');
+  // 五层发光的真实开销
+  const perf5 = await evaluate<string>(`(() => {
+    const cv = document.createElement('canvas'); cv.width = 400; cv.height = 400;
+    const ctx = cv.getContext('2d');
+    const colors = ['#7fa8c9','#6b91b0','#8fbcd9','#5d8aa8'];
+    function fig(cx, cy, s) {
+      for (let i = 0; i < 44; i++) {
+        const a = (i / 44) * Math.PI * 2;
+        ctx.fillStyle = colors[i % colors.length];
+        ctx.beginPath();
+        ctx.ellipse(cx + Math.cos(a) * 6 * s, cy - 14 * s + Math.sin(a) * 14 * s, 2.2 * s, 2.6 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const N = 100, S = 3.0, CX = 200, CY = 260;
+    const layers = [[80,0.6],[54,0.85],[32,1],[16,1],[8,1]];
+    const t0 = performance.now();
+    for (let n = 0; n < N; n++) {
+      ctx.clearRect(0, 0, 400, 400);
+      for (const [b, a] of layers) {
+        ctx.save(); ctx.shadowColor = 'rgba(232,194,90,' + a + ')'; ctx.shadowBlur = b; fig(CX, CY, S); ctx.restore();
+      }
+      fig(CX, CY, S);
+    }
+    const ms = (performance.now() - t0) / N;
+    return JSON.stringify({ perCall: +ms.toFixed(3), for10: +(ms*10).toFixed(2), for20: +(ms*20).toFixed(2) });
+  })()`);
+  console.log('五层发光开销:', perf5);
   ws?.close();
   chrome.kill();
 }
