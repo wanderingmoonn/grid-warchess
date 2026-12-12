@@ -13,6 +13,8 @@ interface Defense extends Pick<LevelDef, 'version' | 'name' | 'brief' | 'units'>
   rows: string[];
   city: { x: number; y: number; label: string };
   defenders: string;
+  /** 守军的一次性开局金，之后靠击杀进化。 */
+  openingGold: number;
   deploy: { A: DeployUnit[]; B: DeployUnit[] };
   /** 开局部署算第一波。 */
   waves: [Wave, ...Wave[]];
@@ -42,7 +44,7 @@ export function musouDefense(d: Defense): LevelDef {
       citiesB: [],
     },
     seats: { count: 2, ai: ['B'], cityless: ['B'], noUpgrade: ['B'] },
-    setup: { startEra: 1, firstSide: 'A', twoCities: false, fog: false, gold: { A: 0, B: 0 } },
+    setup: { startEra: 1, firstSide: 'A', twoCities: false, fog: false, gold: { A: d.openingGold, B: 0 } },
     expansions: { require: ['pack-contemporary'] },
     musou: {},
     ...(d.units ? { units: d.units } : {}),

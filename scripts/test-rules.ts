@@ -20909,6 +20909,59 @@ function nextMusouWave(state: GameState, turn: number, count: number): GameState
   return s;
 }
 
+test('无双三关只发一次开局金，城内休整和升级都不生金，普通城市照常结算', () => {
+  for (const [key, gold] of [['lone-scout', 20], ['twin-crossings', 25], ['desert-command', 55]] as const) {
+    const s = openMusouLevel(`level:musou-${key}`);
+    assert.equal(s.players.A.gold, gold);
+    assert.equal(s.players.B.gold, 0);
+    assert.equal(incomeOf(s, 'A'), 0);
+    assert.ok(s.log.some((line) => line.text.includes('开局结算：城市不产金')));
+    const restored = decodeGameState(encodeGameState(fullCycle(s)))!;
+    assert.equal(fullCycle(restored).players.A.gold, gold, '换手、读档不额外发钱');
+    restored.players.A.gold = 500;
+    const up = applyAction(restored, { type: 'UPGRADE', cityId: restored.cities[0]!.id });
+    assert.ok(up.ok);
+    assert.equal(up.state.cities[0]!.era, 2);
+    assert.equal(incomeOf(up.state, 'A'), 0);
+    assert.equal(fullCycle(up.state).players.A.gold, up.state.players.A.gold);
+  }
+  const level = { ...levelById('level:musou-lone-scout')!, musou: undefined };
+  const plain = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+  assert.equal(incomeOf(plain, 'A'), 50);
+  assert.equal(fullCycle(plain).players.A.gold, plain.players.A.gold + 50);
+});
+
+test('无双首杀：斥候靠首杀升骑士，反击击杀也只发一次赏金', () => {
+  const s = openMusouLevel('level:musou-lone-scout');
+  const scout = s.units.find((u) => u.owner === 'A')!;
+  const enemy = musouEnemies(s)[0]!;
+  const strike = { type: 'ATTACK' as const, unitId: scout.id, targetId: enemy.id };
+  const retaliate = { type: 'ATTACK' as const, unitId: enemy.id, targetId: scout.id };
+  const upgrade = { type: 'EVOLVE' as const, unitId: scout.id, toType: 'knight' };
+  assert.ok(!applyAction(s, upgrade).ok);
+  const first = applyAction(s, strike);
+  assert.ok(first.ok);
+  const reply = applyAction(musouEndTurn(first.state), retaliate);
+  assert.ok(reply.ok);
+  const back = musouEndTurn(reply.state);
+  assert.equal(back.players.A.gold, 20, '只打伤没击杀不发钱');
+  const kill = applyAction(back, strike);
+  assert.ok(kill.ok);
+  assert.equal(kill.state.players.A.gold, 45, '民兵赏金 25 金');
+  const evolved = applyAction(kill.state, upgrade);
+  assert.ok(evolved.ok);
+  assert.equal(evolved.state.players.A.gold, 0);
+
+  const red = musouEndTurn(s);
+  musouEnemies(red)[0]!.hp = 1;
+  const counter = applyAction(red, retaliate);
+  assert.ok(counter.ok);
+  assert.equal(counter.state.players.A.gold, 45);
+  assert.equal(counter.state.players.B.gold, 0);
+  assert.equal(counter.state.log.filter((l) => l.text === '击杀奖励 +25 金').length, 1);
+  assert.equal(musouEndTurn(counter.state).players.A.gold, 45);
+});
+
 test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取胜', () => {
   const open = () => openMusouLevel('level:musou-lone-scout');
   const opening = open();
@@ -20922,9 +20975,9 @@ test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取�
   assert.ok(opening.tiles.some((t) => t.terrain === 'hill') && opening.tiles.some((t) => t.terrain === 'forest'));
 
   let state = opening;
-  for (const [turn, count] of [[10, 4], [20, 5], [30, 6]]) {
+  for (const [turn, count] of [[11, 4], [25, 5], [37, 6]]) {
     state = nextMusouWave(state, turn, count);
-    assert.equal(musouEnemies(state).filter((u) => u.type === 'archer').length, turn === 30 ? 1 : 0);
+    assert.equal(musouEnemies(state).filter((u) => u.type === 'archer').length, turn === 37 ? 1 : 0);
   }
   assert.equal(musouEndTurn({ ...state, units: own }).winner, 'A');
 
@@ -20947,8 +21000,9 @@ test('无双第二关一弓双渡：高台开弓，第三波开放南渡口，�
   const bow = own[0]!;
   assert.equal(surfaceTerrain(opening.tiles[idx(opening, bow.x, bow.y)]), 'plateau');
   assert.ok(attackableTargets(opening, bow).some((u) => u.x === 10 && u.y === 6), '首箭够到东岸');
-  const before = nextMusouWave(opening, 9, 5);
-  const after = nextMusouWave(before, 17, 6);
+  assert.deepEqual(evolutionsFrom(opening, bow).filter((e) => e.affordable).map((e) => e.to), ['longbow']);
+  const before = nextMusouWave(opening, 17, 5);
+  const after = nextMusouWave(before, 27, 6);
   for (const x of [8, 9]) {
     assert.equal(canStandAt(before, x, 11, 'knight'), false);
     assert.equal(surfaceTerrain(after.tiles[idx(after, x, 11)]), 'shallow');
@@ -20958,7 +21012,7 @@ test('无双第二关一弓双渡：高台开弓，第三波开放南渡口，�
   }
   assert.equal(after.tiles.filter((t) => t.terrain === 'shallow').length, 2);
   const restored = decodeGameState(encodeGameState(after))!;
-  const last = nextMusouWave(restored, 25, 7);
+  const last = nextMusouWave(restored, 37, 7);
   assert.equal(surfaceTerrain(last.tiles[idx(last, 9, 11)]), 'shallow', '读档不涨水');
   assert.equal(musouEndTurn(last).winner, null, '还有敌人就不能通关');
   assert.equal(musouEndTurn({ ...last, units: own }).winner, 'A');
@@ -20971,6 +21025,7 @@ test('无双第三关大漠擒王：可折一人，指挥坦克只在末波出�
   assert.deepEqual([opening.w, opening.h], [18, 18]);
   const own = opening.units.filter((u) => u.owner === 'A');
   assert.deepEqual(own.map((u) => u.type), ['knight', 'spearman']);
+  assert.deepEqual(own.flatMap((u) => evolutionsFrom(opening, u).filter((e) => e.affordable).map((e) => e.to)), ['hussar', 'halberdier']);
   assert.equal(musouEnemies(opening).length, 4);
   assert.equal(musouEndTurn({ ...opening, units: [own[1]!] }).winner, null);
   assert.equal(musouEndTurn({ ...opening, units: musouEnemies(opening) }).winner, 'B');
@@ -20978,7 +21033,7 @@ test('无双第三关大漠擒王：可折一人，指挥坦克只在末波出�
   let state = opening;
   const commander = 'musou_command_tank';
   assert.ok(state.unitTypes[commander]!.summonedOnly);
-  for (const [turn, count] of [[9, 5], [17, 6], [25, 7], [33, 8]]) {
+  for (const [turn, count] of [[9, 5], [17, 6], [23, 7], [31, 8]]) {
     assert.ok(!state.units.some((u) => u.type === commander));
     state = nextMusouWave(state, turn, count);
   }
@@ -21001,7 +21056,7 @@ test('无双模式：不能产兵、杀人给钱、花钱沿进化链升级', ()
   /*
    * 2026-12-11 新模式的四条硬规则：
    *   1. 有己方城，但**不产兵**（卡在 produceAt，AI/快捷键都绕不过）；
-   *   2. 击杀敌方单位**给钱**（按造价 30%，至少 5）；
+   *   2. 击杀敌方单位**给钱**（按造价 100%，至少 5）；
    *   3. 花钱可以沿进化链升级（兵种变了、血按比例带过去、不占行动）；
    *   4. 没写 musou 的普通关卡，这些逻辑一行都不跑。
    */
@@ -21076,11 +21131,14 @@ test('无双模式：不能产兵、杀人给钱、花钱沿进化链升级', ()
   const gold0 = s2.players.A.gold;
   const fight = applyAction(s2, { type: 'ATTACK', unitId: mine.id, targetId: foe.id });
   assert.ok(fight.ok, '攻击应该成功');
-  assert.equal(
-    fight.state.players.A.gold,
-    gold0 + musouKillReward(s2, foe),
-    '击杀奖励按被杀手造价折算',
-  );
+  assert.equal(fight.state.players.A.gold, gold0 + 25, '击杀民兵按造价全额结算');
+  assert.equal(musouKillReward(s2, { ...foe, type: 'knight' }), 95);
+  s2.unitTypes.militia = { ...s2.unitTypes.militia!, cost: 0 };
+  assert.equal(musouKillReward(s2, foe), 5, '按造价折算有保底');
+  for (const goldPerKill of [0, 13]) {
+    s2.config.level!.musou = { goldPerKill };
+    assert.equal(musouKillReward(s2, foe), goldPerKill, '固定赏金优先，允许关闭');
+  }
 
   // ⑤ 站在自己城里的兵，回合开始回 15% 血
   const heal = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 102);

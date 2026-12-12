@@ -22,7 +22,7 @@ import {
   passable,
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
-import { evolutionsFrom } from '../core/musou/rules.ts';
+import { evolutionsFrom, isMusou, isMusouPlayer, musouAllowsProduce, musouCityHealPct } from '../core/musou/rules.ts';
 import {
   buildListOf,
   groupBuilds,
@@ -103,7 +103,9 @@ import {
   recruitSpawnCells,
   rebuildCost,
   rebuildProblem,
+  cityIncomeOf,
   incomeResOf,
+  musouBountyFor,
   unitYield,
   unitsOf,
   utype,
@@ -616,6 +618,7 @@ function incomeTextOf(s: GameState, p: PlayerId): string {
 
 function incomeNoteOf(s: GameState, income: string): string {
   if (income !== '0 金') return '';
+  if (isMusou(s)) return '无双模式的城市不产金。选中敌军可查看击杀赏金。';
   return s.config.noIncome
     ? '这个模式没有回合收入：金币只能从战果拿'
     : '没有城就没有回合产出（底薪已取消）：金币只能从战果拿';
@@ -1591,6 +1594,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
     const spectator = input.spectator === true;
     const readOnly = spectator || input.commander === true;
     const mine = !readOnly && selectedUnit.owner === me;
+    const bounty = spectator ? 0 : musouBountyFor(s, me, selectedUnit);
     // 残兵不给钱，按钮上就得写清楚——"回收 0 金"看着像程序出错
     const refund = disbandRefundOf(s, selectedUnit);
     const readyToMove = canMove(selectedUnit) && movePower(s, selectedUnit) > 0 && !underConstruction(selectedUnit);
@@ -1853,7 +1857,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="unit-chip ${selectedUnit.owner.toLowerCase()}">${def.short}</div>
         <div>
           <div class="unit-title">${def.name}</div>
-          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${CATEGORY_NAME[def.category] ?? '单位'}</div>
+          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
         </div>
       </div>
       <div class="unit-readiness" aria-label="单位行动状态">${status
@@ -2191,6 +2195,9 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const spectating = input.spectator === true;
   const ordering = input.commander === true;
   const mine = !spectating && city.owner === me;
+  const cityIncome = cityIncomeOf(s, city);
+  const defenseOnly = mine && isMusouPlayer(s, me) && !musouAllowsProduce(s);
+  const healPct = defenseOnly ? musouCityHealPct(s) : 0;
   const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
   const ratio = city.hp / city.maxHp;
   const era = eraDef(city.era);
@@ -2223,11 +2230,14 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
 
   // 回血：只有"有驻军 + 城外没有敌人"才成立，所以要把当前状态说清楚，
   // 否则玩家只会看到血条不动而不知道为什么
-  const regen = cityRegenOf(s, city);  const besieged = s.units.some(
+  const regen = cityRegenOf(s, city);
+  const besieged = s.units.some(
     (u) => u.owner !== city.owner && distToCity(u, city) <= 1,
   );
   const regenText =
-    regen > 0 ? `每回合 +${regen}` : besieged ? '被围城，无法休整' : '城内没有驻军，不回血';
+    regen > 0 ? `每回合 +${regen}`
+      : defenseOnly ? (besieged ? '被围，暂停修复' : garrison ? '暂停修复' : '需要驻军')
+      : besieged ? '被围城，无法休整' : '城内没有驻军，不回血';
 
   /*
    * 升级信息一次问清：升到哪一代、多少钱、还差什么条件，都来自 `upgradeTargetOf`。
@@ -2367,7 +2377,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
           } ${ordering ? (queueFull ? 'disabled' : '') : !myTurn || gold < upgradeCost ? 'disabled' : ''}>
            <span class="upgrade-main">
              <b>升级到「${nextEra.name}」</b>
-             <span>耐久 ${city.maxHp} → ${nextEra.cityMaxHp} · 护甲 ${city.armor} → ${nextEra.cityArmor} · 收入 ${era.cityIncome} → ${nextEra.cityIncome}</span>
+             <span>耐久 ${city.maxHp} → ${nextEra.cityMaxHp} · 护甲 ${city.armor} → ${nextEra.cityArmor}${cityIncome > 0 ? ` · 收入 ${cityIncome} → ${nextEra.cityIncome}` : ''}</span>
            </span>
            <span class="price">${upgradeCost}</span>
            ${ordering ? '<span class="order-tag">＋队列</span>' : ''}
@@ -2388,7 +2398,9 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     <div class="stat-grid">
       <div class="info-row"><span class="stat-lbl">${uiIcon('hp', 'stat-ico stat-ico-hp')}耐久</span><b>${city.hp} / ${city.maxHp}</b></div>
       <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}护甲</span><b>${city.armor}</b></div>
-      <div class="info-row"><span class="stat-lbl">${uiIcon('gold', 'stat-ico stat-ico-gold')}本城收入</span><b>${city.ruined ? '0 金 <small>（废墟不产出）</small>' : `${era.cityIncome} 金`}</b></div>
+      ${defenseOnly
+        ? `<div class="info-row"><span class="stat-lbl">城内守军回血</span><b>${healPct > 0 ? `每回合 +${healPct}%` : '无'}</b></div>`
+        : `<div class="info-row"><span class="stat-lbl">${uiIcon('gold', 'stat-ico stat-ico-gold')}本城收入</span><b>${city.ruined ? '0 金 <small>（废墟不产出）</small>' : `${cityIncome} 金`}</b></div>`}
       ${
         /*
          * 本方总收入单独一行，且只在**自己的城**上显示。
@@ -2397,18 +2409,20 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
          * 会改实际到账，两处对不上，玩家按城卡算账会差一截。
          * 二是因为对敌城显示总收入等于白送一份经济情报，浓雾就白做了。
          */
-        mine && !city.ruined
+        mine && !city.ruined && !defenseOnly
           ? `<div class="info-row"><span class="stat-lbl">${uiIcon('income', 'stat-ico stat-ico-income')}本方每回合收入</span><b>${incomeTextOf(
               s,
               city.owner,
             )}</b></div>`
           : ''
       }
-      <div class="info-row stat-wide"><span class="stat-lbl">驻军休整</span><b>${regenText}</b></div>
+      <div class="info-row${defenseOnly ? '' : ' stat-wide'}"><span class="stat-lbl">${defenseOnly ? '城防修复' : '驻军休整'}</span><b>${regenText}</b></div>
     </div>
     ${upgradeBlock}
     ${
-      mine
+      defenseOnly
+        ? '<div class="hint">城市不产金，也不能招兵。选中敌军可查看击杀赏金。</div>'
+        : mine
         ? `<div class="card-title" style="margin-top:14px">${
                     ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : '生产'
                   }</div>

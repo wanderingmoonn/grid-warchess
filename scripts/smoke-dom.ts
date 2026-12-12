@@ -12106,27 +12106,53 @@ await checkAsync('章节折叠状态：关掉面板再打开，还是刚才那�
 
 check('无双简报显示实际开局金和胜负条件，顶栏随援军更新波次', () => {
   click('[data-tab="levels"]');
-  for (const [id, waves, target] of [
-    ['level:musou-twin-crossings', 4, '全歼来敌'],
-    ['level:musou-desert-command', 5, '击毁指挥坦克'],
+  for (const [id, waves, target, gold, second, third] of [
+    ['level:musou-lone-scout', 4, '全歼来敌', 20, 11, 25],
+    ['level:musou-twin-crossings', 4, '全歼来敌', 25, 17, 27],
+    ['level:musou-desert-command', 5, '击毁指挥坦克', 55, 9, 17],
   ] as const) {
     click(`[data-level="${id}"]`);
     click('[data-act="confirm-level"]');
     const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
-    assert.ok(brief.includes('开局 0 金') && brief.includes('信息化'));
+    assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
+    assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
     assert.ok(brief.includes(`共 ${waves} 波`) && brief.includes(target) && brief.includes('守军全灭'));
     click('[data-act="brief-cancel"]');
 
     let state = createMatch({ ...DEFAULT_CONFIG, level: levelById(id)! }, 1);
+    assert.equal(state.players.A.gold, gold);
     assert.ok(levelGoalLine(state).includes(`第 1/${waves} 波`));
-    while (state.turn < 9) {
+    assert.ok(levelGoalLine(state).includes(`下波第${second}回合`));
+    while (state.turn < second) {
       const result = applyAction(state, { type: 'END_TURN' });
       assert.ok(result.ok);
       state = result.state;
     }
     assert.ok(levelGoalLine(state).includes(`第 2/${waves} 波`));
+    assert.ok(levelGoalLine(state).includes(`下波第${third}回合`));
+    assert.equal(state.players.A.gold, gold, '空过到第二波不会涨金');
     assert.ok(levelGoalLine(state).includes(target));
   }
+});
+
+check('无双战场显示真实赏金，城市升级不承诺产金', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-lone-scout')! }, 1);
+  const host = doc.createElement('div');
+  const status = doc.createElement('div');
+  status.innerHTML = battleStatusShell();
+  updateBattleStatus(status, st, 'A', false);
+  assert.equal(status.querySelector('[data-ref="battle-income"]')?.textContent, '0 金');
+  assert.match(status.querySelector('[data-ref="battle-income-stat"]')?.getAttribute('title') ?? '', /城市不产金/);
+  const input = { view: playerView(st, 'A'), me: 'A' as const, selectedCampId: null, selectedTile: null };
+  renderPanel(host, { ...input, selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  assert.ok(host.textContent?.includes('城市不产金'));
+  assert.match(host.textContent ?? '', /城内守军回血\s*每回合 \+15%/);
+  assert.match(host.textContent ?? '', /城防修复\s*被围，暂停修复/);
+  assert.doesNotMatch(host.textContent ?? '', /本城收入|本方每回合收入|收入 50/);
+  assert.ok(!host.querySelector('[data-act="recruit"]'));
+  const foe = st.units.find((u) => u.owner === 'B')!;
+  renderPanel(host, { ...input, selectedUnit: foe, selectedCityId: null });
+  assert.ok(host.textContent?.includes('击杀 +25 金'));
 });
 
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {

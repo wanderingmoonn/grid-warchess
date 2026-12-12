@@ -10,8 +10,8 @@
  *
  * 2. **开局给初始兵**：沿用关卡的 `deploy`，不新增字段。
  *
- * 3. **击杀拿钱**：记在 `fireKilled` 里（唯一知道"谁杀了谁"的地方），
- *    金额读 `musouKillReward`。没有另开一套击杀监听。
+ * 3. **击杀拿钱**：`incomeResOf` 不计城市产金，`fireKilled` 按
+ *    `musouKillReward` 结算主动攻击、反击和溅射击杀。
  *
  * ── 进化本身 ────────────────────────────────────────────────────
  *
@@ -147,15 +147,21 @@ export function musouCityHealPct(state: GameState): number {
   return 15;
 }
 
-/** 击杀奖励：写死就用写死的，没写按被杀单位造价的 30%（至少 5 金） */
+/** 简报与结算共用一条赏金规则。关卡指定固定金额时，0 也有效。 */
+export function musouRewardRule(cfg: MusouConfig) {
+  const fixed = cfg.goldPerKill;
+  return typeof fixed === 'number' && Number.isFinite(fixed)
+    ? { fixed: Math.max(0, Math.round(fixed)) }
+    : { percent: 100, minimum: 5 };
+}
+
 export function musouKillReward(state: GameState, victim: Unit): number {
   const cfg = musouOf(state);
   if (!cfg) return 0;
-  if (typeof cfg.goldPerKill === 'number' && Number.isFinite(cfg.goldPerKill)) {
-    return Math.max(0, Math.round(cfg.goldPerKill));
-  }
+  const rule = musouRewardRule(cfg);
+  if (rule.fixed !== undefined) return rule.fixed;
   const cost = state.unitTypes[victim.type]?.cost ?? 0;
-  return Math.max(5, Math.round(cost * 0.3));
+  return Math.max(rule.minimum, Math.round((cost * rule.percent) / 100));
 }
 
 /** 这个席位是不是"无双模式里那个玩家"（只有他能进化、能不产兵） */

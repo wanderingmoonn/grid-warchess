@@ -2,9 +2,9 @@ import { besieger, musouDefense, marcher } from './musou-defense.ts';
 
 export const musouTwinCrossings = musouDefense({
   key: 'twin-crossings',
-  version: 1,
+  version: 2,
   name: '一弓双渡',
-  brief: '一名弓手，四波来敌。先据台地封住石桥，第三波退水后，别让南渡口的骑兵摸进西岸城。',
+  brief: '据台地守石桥。可以先升长弓手，也可以击败东岸弓手后再升弩兵。第三波退水，当心南渡口的骑兵。',
   rows: [
     '..ff...~~...h...',
     '...f..~~~....hh.',
@@ -25,25 +25,27 @@ export const musouTwinCrossings = musouDefense({
   ],
   city: { x: 4, y: 7, label: '西岸城' },
   defenders: '守桥人',
+  openingGold: 25,
   deploy: {
     // 台地比桥头高两层，第一箭就能打到东岸。城与台地间留出退路。
     A: [{ type: 'archer', x: 6, y: 6 }],
-    B: [besieger('militia', 10, 6), besieger('militia', 12, 5), besieger('ge', 13, 9)],
+    // 先与东岸弓手交锋，再分批拦下上桥的步兵。三次击杀可支撑长弓和弩兵两条路线。
+    B: [marcher('archer', 10, 6), besieger('militia', 15, 6), besieger('spearman', 15, 15)],
   },
   waves: [
     {
-      at: 9,
+      at: 17,
       text: '第二波。东岸弓手掩护步兵上桥。南边的水位在降。',
       units: [
         besieger('militia', 11, 6),
-        besieger('spearman', 12, 7),
-        besieger('ge', 14, 4),
-        marcher('archer', 13, 6),
-        marcher('archer', 15, 5),
+        besieger('spearman', 13, 7),
+        besieger('ge', 15, 2),
+        marcher('archer', 14, 6),
+        marcher('archer', 15, 10),
       ],
     },
     {
-      at: 17,
+      at: 27,
       text: '第三波。南渡口露出水面，骑兵开始涉水。',
       units: [
         besieger('spearman', 12, 6),
@@ -65,7 +67,7 @@ export const musouTwinCrossings = musouDefense({
       ],
     },
     {
-      at: 25,
+      at: 37,
       text: '最后一波。北桥有火枪兵压阵，南渡口有骠骑兵抢渡。守住西岸城，扫清两路来敌。',
       units: [
         besieger('halberdier', 11, 6),

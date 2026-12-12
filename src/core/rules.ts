@@ -43,6 +43,7 @@ import { transformUnitType } from './unit-transform.ts';
 import { baseUnitType } from './unit-variant.ts';
 import {
   doEvolve,
+  isMusou,
   isMusouPlayer,
   musouAllowsProduce,
   musouCityHealPct,
@@ -4243,6 +4244,19 @@ function loseCargo(s: GameState, dead: Unit): void {
   pushLog(s, dead.owner, `所载单位一同损毁：${names}`, true);
 }
 
+/** 敌军面板和实际击杀使用同一笔赏金。 */
+export function musouBountyFor(s: GameState, player: PlayerId, victim: Unit): number {
+  if (!isMusouPlayer(s, player) || sameTeam(s, player, victim.owner)) return 0;
+  return musouKillReward(s, victim);
+}
+
+function musouRewardOnKill(s: GameState, killer: Unit, victim: Unit): void {
+  const reward = musouBountyFor(s, killer.owner, victim);
+  if (reward <= 0) return;
+  s.players[killer.owner].gold += reward;
+  pushLog(s, killer.owner, `击杀奖励 +${reward} 金`, true);
+}
+
 /**
  * 记一个人头：单位自己的 `kills` + 局级 `killTally`。
  *
@@ -4256,20 +4270,6 @@ function loseCargo(s: GameState, dead: Unit): void {
  * 不记在人头账上——它们没法归到某个兵种，硬塞给对面会让 MVP 变成
  * "谁清小兵清得多"。那些伤害由 timeline 的差分统计去管。
  */
-/**
- * 无双模式的击杀奖励（2026-12-11）。
- *
- * 放在 `fireKilled` 而不是 `creditKill`：后者只拿到凶手，拿不到"死的是谁"，
- * 而奖励要按被杀单位的造价算。`fireKilled` 是唯一同时知道两边的地方。
- */
-function musouRewardOnKill(s: GameState, killer: Unit, victim: Unit): void {
-  if (!isMusouPlayer(s, killer.owner)) return;
-  const reward = musouKillReward(s, victim);
-  if (reward <= 0) return;
-  s.players[killer.owner].gold += reward;
-  pushLog(s, killer.owner, `击杀奖励 +${reward} 金`, true);
-}
-
 function creditKill(s: GameState, killer: Unit): void {
   killer.kills = (killer.kills ?? 0) + 1;
   const tally = (s.killTally ??= {});
@@ -4920,6 +4920,12 @@ export function unitYieldAt(s: GameState, u: Unit, x: number, y: number): Resour
   return yields;
 }
 
+/** 单城基础产金。无双的城只负责守备和休整，升级时代也不产金。 */
+export function cityIncomeOf(s: GameState, city: City): number {
+  if (!isActiveCity(city) || isMusou(s) || s.config.noIncome) return 0;
+  return eraDef(city.era).cityIncome;
+}
+
 /**
  * 这一方现在每回合能收多少（**全部资源**）。纯函数，不写状态。
  *
@@ -4944,10 +4950,7 @@ export function incomeResOf(s: GameState, p: PlayerId): ResourceCost {
     if (!n) return;
     out[id] = (out[id] ?? 0) + n;
   };
-  for (const city of citiesOf(s, p)) {
-    if (!isActiveCity(city)) continue;
-    add(GOLD, eraDef(city.era).cityIncome);
-  }
+  for (const city of citiesOf(s, p)) add(GOLD, cityIncomeOf(s, city));
   for (const u of unitsOf(s, p)) {
     const yields = unitYield(s, u);
     for (const [id, n] of Object.entries(yields)) add(id, n);
@@ -4992,8 +4995,11 @@ function settleIncome(s: GameState, p: PlayerId): ResourceCost {
 export function grantOpeningIncome(s: GameState, first: PlayerId = 'A'): ResourceCost {
   // 发给**先手方**，不是写死的 A：两人局现在可以选谁先动（见 MatchConfig.firstSide）
   const income = settleIncome(s, first);
-  const label = Object.keys(income).length > 0 ? incomeLabel(income) : '没有收入';
-  pushLog(s, first, `开局结算：第一回合收入 ${label}`);
+  const hasIncome = Object.keys(income).length > 0;
+  const summary = !hasIncome && isMusou(s)
+    ? '城市不产金'
+    : `第一回合收入 ${hasIncome ? incomeLabel(income) : '没有收入'}`;
+  pushLog(s, first, `开局结算：${summary}`);
   return income;
 }
 
@@ -6792,6 +6798,7 @@ function doAttack(
 
   const noCounter = hasFlagOn(s, attacker, 'noCounter');
   let counterDmg = 0;
+  let counterKiller: Unit | undefined;
   // 防守方的反击次数也按"一回合能攻击几次"算，第一次挨打时填满
   if (defender.countersLeft === undefined) {
     defender.countersLeft = Math.max(0, attacksPerTurn(s, defender));
@@ -6819,6 +6826,8 @@ function doAttack(
     counterDmg = computeDamage(s, defender, attacker, true);
     // 反击也会被守御阵接走——"替友军挨打"不该挑来源
     hurtUnit(s, attacker, counterDmg, { source: defender });
+    // 无双的反击击杀也走同一套战报和赏金。只记反击本身造成的阵亡，排除后续自损、亡语。
+    if (counterDmg > 0 && attacker.hp <= 0 && isMusouPlayer(s, defender.owner)) counterKiller = defender;
     
     // 消耗一次反击机会
     defender.countersLeft -= 1; 
@@ -6924,7 +6933,7 @@ function doAttack(
     killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
   }
   if (attacker.hp <= 0) {
-    killUnit(s, attacker, undefined, `${atName} 在反击中阵亡`);
+    killUnit(s, attacker, counterKiller, `${atName} 在反击中阵亡`);
   }
 
   s.winner = checkWinner(s);

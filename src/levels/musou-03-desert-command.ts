@@ -4,9 +4,9 @@ const COMMANDER = 'musou_command_tank';
 
 export const musouDesertCommand = musouDefense({
   key: 'desert-command',
-  version: 1,
+  version: 2,
   name: '大漠擒王',
-  brief: '骑士和长枪兵共守绿洲。东西两翼轮番来袭，第五波从北谷开进的指挥坦克才是目标。击毁它即可取胜。',
+  brief: '骑士和长枪兵共守绿洲。开局金够让其中一人进化。第四波两翼会加速合围，第五波击毁北谷的指挥坦克即可取胜。',
   rows: [
     'dd.ddddd..dddd..dd',
     'ddddddh....hdd.ddd',
@@ -29,6 +29,7 @@ export const musouDesertCommand = musouDefense({
   ],
   city: { x: 8, y: 10, label: '绿洲城' },
   defenders: '绿洲守军',
+  openingGold: 55,
   units: {
     // 单独的关卡兵种，玩家进化出的普通坦克不会被算作首领。
     [COMMANDER]: {
@@ -54,9 +55,10 @@ export const musouDesertCommand = musouDefense({
     A: [{ type: 'knight', x: 7, y: 10 }, { type: 'spearman', x: 10, y: 10 }],
     B: [
       besieger('militia', 3, 10),
-      marcher('archer', 1, 8),
-      besieger('ge', 15, 11),
-      marcher('archer', 17, 9),
+      // 步兵先到，弓手稍后才进入射程，给两名守军留出首轮击杀和回城的时间。
+      marcher('archer', 0, 6),
+      besieger('ge', 13, 11),
+      marcher('archer', 17, 8),
     ],
   },
   waves: [
@@ -84,7 +86,7 @@ export const musouDesertCommand = musouDefense({
       ],
     },
     {
-      at: 25,
+      at: 23,
       text: '第四波。两翼同时压上，北谷也传来了履带声。',
       units: [
         besieger('hussar', 1, 10),
@@ -97,7 +99,7 @@ export const musouDesertCommand = musouDefense({
       ],
     },
     {
-      at: 33,
+      at: 31,
       text: '第五波。指挥坦克驶入北谷，两翼的部队还在攻城。',
       units: [
         besieger(COMMANDER, 8, 0),
