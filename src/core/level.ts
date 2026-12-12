@@ -882,16 +882,16 @@ export interface LevelDef {
    */
   demo?: boolean;
   /**
-   * **支线关**（2026-11-18）：进菜单的「支线」栏。
+   * **支线关**。已编入独立路线图的支线（如无双）只在对应章节显示。
    *
    * 为什么要有第三栏：「关卡」栏是主线 / 教学关，那条线有专人按顺序填，
    * 别人往里塞一张剧情关会打乱节奏（而且顺序、前后依赖都不在自己手里）。
-   * 支线是"和主线共用世界观、但可以单独打"的关——**不占主线位置、不要求顺序**。
+   * 支线不占主线位置。未编入章节的关卡可自由选择，编入章节后由章数据决定顺序。
    *
    * 三栏的关系：
    *   · 不写任何标记 = 主线（进「关卡」）；
    *   · `demo: true`   = 编辑器示例关（进「编辑器」）；
-   *   · `side: true`   = 支线（进「支线」）。
+   *   · `side: true`   = 支线（独立章节或「支线」栏）。
    * 优先级：`demo` > `side` > 主线。两个都写时按 `demo` 算（示例关优先，别偷偷进支线）。
    */
   side?: boolean;
@@ -3495,8 +3495,15 @@ export function levelById(id: string | null | undefined): LevelDef | null {
 export function applyLevelToConfig(base: MatchConfig, level: LevelDef | null): MatchConfig {
   if (!level) return { ...base, level: undefined, levelChallenges: undefined };
   const s = level.setup;
+  // 建局后 expansionIds 含关卡强制加入的包。从战报连打或回选关页换关时，
+  // 去掉上一关独有的必开包。保留共同前置和玩家另选的包，新关要求由 createMatch 补齐。
+  const prev = base.level;
+  const previousOnly = prev?.musou && level.musou && prev.id !== level.id
+    ? prev.expansions?.require?.filter((id) => !level.expansions?.require?.includes(id))
+    : undefined;
   return {
     ...base,
+    ...(previousOnly?.length ? { expansionIds: base.expansionIds.filter((id) => !previousOnly.includes(id)) } : {}),
     level,
     levelChallenges: undefined,
     fixedMap: undefined,

@@ -30,6 +30,7 @@ import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
+import { PROGRESS_KEY, markCleared, readProgress, writeProgress } from '../src/storage/chapter-progress.ts';
 import type { LevelDef } from '../src/core/level.ts';
 import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
 import { loadChapterScroll, saveChapterScroll } from '../src/ui/setup-panel.ts';
@@ -11650,7 +11651,7 @@ await checkAsync('记忆落点：上次从关卡栏开局，下次点「开始�
   click('[data-tab="levels"]');
 });
 
-check('「关卡」栏：按章分组（新手教学 / 主线），支线单独一组，顶上没有「自由对局」', () => {
+check('「关卡」栏按新手教学、主线、无双、支线排布，顶上没有「自由对局」', () => {
   click('[data-tab="levels"]');
   const body = doc.querySelector('.modal-body') as HTMLElement;
   /*
@@ -11658,7 +11659,7 @@ check('「关卡」栏：按章分组（新手教学 / 主线），支线单独�
    * 断言从"两块固定分组"改成"章的顺序跟着数据走"。
    */
   const folds = [...body.querySelectorAll<HTMLElement>('[data-fold]')].map((el) => el.dataset.fold);
-  assert.deepEqual(folds, ['tutorial', 'main', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
+  assert.deepEqual(folds, ['tutorial', 'main', 'musou', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
 
   /*
    * 2026-12-06：顶上那张「自由对局」卡删掉了。
@@ -12138,42 +12139,172 @@ await checkAsync('章节折叠状态：关掉面板再打开，还是刚才那�
   click('[data-tab="levels"]');
 });
 
-check('无双简报显示实际开局金和胜负条件，顶栏随援军更新波次', () => {
-  click('[data-tab="levels"]');
-  for (const [id, waves, target, gold, second, third] of [
-    ['level:musou-lone-scout', 4, '全歼来敌', 20, 11, 25],
-    ['level:musou-twin-crossings', 4, '全歼来敌', 25, 17, 27],
-    ['level:musou-desert-command', 5, '击毁指挥坦克', 55, 9, 17],
-    ['level:musou-stone-harbor', 5, '全歼来敌', 113, 9, 17],
-    ['level:musou-dragon-vale', 5, '全歼来敌', 145, 9, 19],
-  ] as const) {
-    click(`[data-level="${id}"]`);
-    const { w, h } = levelById(id)!.map;
-    assert.ok(doc.querySelector('.start-summary')?.textContent?.includes(`${w} × ${h}`));
-    click('[data-act="confirm-level"]');
-    const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
-    assert.ok(brief.includes(`${w}×${h}`));
-    assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
-    assert.ok(brief.includes('进化树') && brief.includes('只能选一条路线'));
-    assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
-    assert.ok(brief.includes('城市免费跟进'));
-    assert.ok(brief.includes('满级加一波') && brief.includes('每局一次') && brief.includes('可继续攻击'));
-    assert.ok(brief.includes(`共 ${waves} 波`) && brief.includes(target) && brief.includes('守军全灭'));
-    click('[data-act="brief-cancel"]');
+check('无双路线独立成行，旧版跳关记录、星级、折叠位置和重置互不干扰', () => {
+  const storage = window.localStorage;
+  const original = storage.getItem(PROGRESS_KEY);
+  const chapter = () => doc.querySelector<HTMLElement>('[data-chapter="musou"]')!;
+  const redraw = () => {
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+  };
+  try {
+    storage.removeItem(PROGRESS_KEY);
+    redraw();
+    assert.deepEqual([...doc.querySelectorAll('[data-chapter]')].map((el) => el.getAttribute('data-chapter')),
+      CHAPTERS.map((c) => c.id));
+    const slots = [...chapter().querySelectorAll<HTMLElement>('.chapter-slot')];
+    assert.equal(slots.length, 5);
+    assert.equal(new Set(slots.map((el) => el.style.top)).size, 1);
+    assert.ok(slots.every((el, i) => !i ||
+      parseFloat(el.style.left) > parseFloat(slots[i - 1]!.style.left)));
+    assert.deepEqual(slots.map((s) => s.querySelector('.chapter-node-badge')?.textContent), ['01', '02', '03', '04', '05']);
+    assert.equal(chapter().querySelectorAll('.chapter-wire').length, 4);
+    assert.equal(chapter().querySelectorAll('.is-locked:not([data-level])').length, 4);
+    assert.match(slots[1]!.querySelector<HTMLElement>('.is-locked')!.title, /单枪匹马/);
+    assert.equal(doc.querySelectorAll('[data-level^="level:musou-"]').length, 1);
+    assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
 
-    let state = createMatch({ ...DEFAULT_CONFIG, level: levelById(id)! }, 1);
-    assert.equal(state.players.A.gold, gold);
-    assert.ok(levelGoalLine(state).includes(`第 1/${waves} 波`));
-    assert.ok(levelGoalLine(state).includes(`下波第${second}回合`));
-    while (state.turn < second) {
-      const result = applyAction(state, { type: 'END_TURN' });
-      assert.ok(result.ok);
-      state = result.state;
+    const prev = { 'main-1': { cleared: true, at: 1 }, 'level:dark-turmoil': { cleared: true, at: 2 } };
+    const fourth = 'level:musou-stone-harbor';
+    storage.setItem(PROGRESS_KEY, JSON.stringify({ ...prev,
+      [fourth]: { cleared: true, at: 3, turns: 38, myLosses: 0, stars: ['harbor-fast', 'retired'] },
+    }));
+    redraw();
+    const head = chapter().querySelector('.lvl-fold')!.textContent ?? '';
+    assert.ok(head.includes('1/5 关') && head.includes('★ 1/15'));
+    const done = chapter().querySelector<HTMLElement>('.is-done')!;
+    assert.equal(done.dataset.level, fourth);
+    assert.equal(done.querySelectorAll('.star.on').length, 1);
+    assert.match(done.textContent ?? '', /38 回合/);
+    assert.ok(chapter().querySelector('.is-open[data-level="level:musou-dragon-vale"]'));
+    assert.equal(chapter().querySelectorAll('.is-locked').length, 2, '早期缺关不补成绩');
+    const scroll = (id: string) => doc.querySelector<HTMLElement>(`[data-chapter="${id}"] .chapter-scroll`)!;
+    scroll('main').scrollLeft = 530;
+    scroll('musou').scrollLeft = 173;
+    click('[data-fold="main"]');
+    assert.equal(scroll('musou').scrollLeft, 173);
+    click('[data-fold="main"]');
+    assert.equal(scroll('main').scrollLeft, 530);
+    assert.equal(scroll('musou').scrollLeft, 173);
+
+    click(`[data-level="${fourth}"]`);
+    click('[data-act="confirm-level"]');
+    assert.ok(doc.querySelector('[data-hard-mode="open"]'));
+    click('[data-act="challenge-all"]');
+    click('[data-act="brief-cancel"]');
+    const reset = '[data-act="reset-chapter"][data-chapter-id="musou"]';
+    click(reset);
+    assert.ok(chapter().querySelector('.is-done'), '第一次只确认');
+    click(reset);
+    assert.deepEqual(JSON.parse(storage.getItem(PROGRESS_KEY)!), prev);
+    assert.equal(chapter().querySelectorAll('button.chapter-node').length, 1);
+    assert.equal(chapter().querySelector('.chapter-node-stars'), null);
+    assert.equal(doc.querySelector('[data-act="confirm-level"]'), null, '不能通过旧选项重进锁定关卡');
+    assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
+  } finally {
+    if (original === null) storage.removeItem(PROGRESS_KEY);
+    else storage.setItem(PROGRESS_KEY, original);
+    redraw();
+  }
+});
+
+check('无双简报显示实际开局金和胜负条件，顶栏随援军更新波次', () => {
+  const storage = window.localStorage;
+  const original = storage.getItem(PROGRESS_KEY);
+  try {
+    storage.removeItem(PROGRESS_KEY);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    for (const [id, waves, target, gold, second, third] of [
+      ['level:musou-lone-scout', 4, '全歼来敌', 20, 11, 25],
+      ['level:musou-twin-crossings', 4, '全歼来敌', 25, 17, 27],
+      ['level:musou-desert-command', 5, '击毁指挥坦克', 55, 9, 17],
+      ['level:musou-stone-harbor', 5, '全歼来敌', 113, 9, 17],
+      ['level:musou-dragon-vale', 5, '全歼来敌', 145, 9, 19],
+    ] as const) {
+      assert.equal(doc.querySelector('[data-chapter="musou"] .is-open')?.getAttribute('data-level'), id);
+      click(`[data-level="${id}"]`);
+      const { w, h } = levelById(id)!.map;
+      assert.ok(doc.querySelector('.start-summary')?.textContent?.includes(`${w} × ${h}`));
+      click('[data-act="confirm-level"]');
+      const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
+      assert.ok(brief.includes(`${w}×${h}`));
+      assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
+      assert.ok(brief.includes('进化树') && brief.includes('只能选一条路线'));
+      assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
+      assert.ok(brief.includes('城市免费跟进'));
+      assert.ok(brief.includes('满级加一波') && brief.includes('每局一次') && brief.includes('可继续攻击'));
+      assert.ok(brief.includes(`共 ${waves} 波`) && brief.includes(target) && brief.includes('守军全灭'));
+      // 模拟完成当前关，下一次重绘只应开放紧接着的关卡。
+      writeProgress(storage, markCleared(readProgress(storage), id));
+      click('[data-act="brief-cancel"]');
+
+      let state = createMatch({ ...DEFAULT_CONFIG, level: levelById(id)! }, 1);
+      assert.equal(state.players.A.gold, gold);
+      assert.ok(levelGoalLine(state).includes(`第 1/${waves} 波`));
+      assert.ok(levelGoalLine(state).includes(`下波第${second}回合`));
+      while (state.turn < second) {
+        const result = applyAction(state, { type: 'END_TURN' });
+        assert.ok(result.ok);
+        state = result.state;
+      }
+      assert.ok(levelGoalLine(state).includes(`第 2/${waves} 波`));
+      assert.ok(levelGoalLine(state).includes(`下波第${third}回合`));
+      assert.equal(state.players.A.gold, gold, '空过到第二波不会涨金');
+      assert.ok(levelGoalLine(state).includes(target));
     }
-    assert.ok(levelGoalLine(state).includes(`第 2/${waves} 波`));
-    assert.ok(levelGoalLine(state).includes(`下波第${third}回合`));
-    assert.equal(state.players.A.gold, gold, '空过到第二波不会涨金');
-    assert.ok(levelGoalLine(state).includes(target));
+    assert.equal(doc.querySelectorAll('[data-chapter="musou"] .is-done').length, 5);
+  } finally {
+    if (original === null) storage.removeItem(PROGRESS_KEY);
+    else storage.setItem(PROGRESS_KEY, original);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+  }
+});
+
+await checkAsync('无双胜利战报直接进下一关，最后一关回到无双路线，败局不解锁', async () => {
+  const nodes = CHAPTERS.find((c) => c.id === 'musou')!.nodes;
+  for (const [i, node] of nodes.entries()) {
+    const level = levelById(node.levelId)!;
+    const state = createMatch({ ...DEFAULT_CONFIG, level }, 1212);
+    const w = bootWith({ ...state, winner: 'A' }, '?loadSave=1', (win) => {
+      win.localStorage.setItem('warchess.setup.folded-chapters:v1', '["musou"]');
+      Object.defineProperty(win.HTMLCanvasElement.prototype, 'getContext', { value: () => null });
+    });
+    try {
+      const d = w.document;
+      assert.ok(readProgress(w.localStorage)[node.id]?.cleared);
+      const back = d.querySelector<HTMLButtonElement>('[data-bc="back"]');
+      assert.ok(back);
+      const next = d.querySelector<HTMLButtonElement>('[data-bc="next"]');
+      const target = nodes[i + 1];
+      if (target) {
+        assert.ok(next);
+        next.click();
+        const after = readMatchRecord(w.localStorage)!;
+        assert.equal(after.config.level?.id, target.levelId);
+        assert.equal(after.turn, 1);
+        assert.equal(after.winner, null);
+        assert.equal(after.players.A.gold, levelById(target.levelId)!.setup!.gold!.A);
+        assert.ok(!readProgress(w.localStorage)[target.id]?.cleared);
+      } else {
+        assert.equal(next, null);
+        back.click();
+        for (let k = 0; k < 50 && !d.querySelector('.start-panel'); k++) await wait(20);
+        assert.ok(d.querySelector('[data-chapter="musou"] .chapter-node.is-done.active'));
+        assert.ok(d.querySelector('[data-tab="levels"].active'));
+      }
+    } finally {
+      w.close();
+    }
+  }
+  const lost = createMatch({ ...DEFAULT_CONFIG, level: levelById(nodes[0]!.levelId)! }, 1212);
+  const w = bootWith({ ...lost, winner: 'B' });
+  try {
+    assert.equal(w.document.querySelector('[data-bc="next"]'), null);
+    assert.deepEqual(readProgress(w.localStorage), {});
+  } finally {
+    w.close();
   }
 });
 

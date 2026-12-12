@@ -1991,7 +1991,7 @@ function chapterBack(): { label: string; go: () => void } | null {
        * 不然它会跟着进开局面板、甚至跟到下一局。
        */
       if (tutorial.tutorialOn()) tutorial.tutorialExit();
-      newGameFlow('levels');
+      newGameFlow('levels', hit.chapter.id);
     },
   };
 }

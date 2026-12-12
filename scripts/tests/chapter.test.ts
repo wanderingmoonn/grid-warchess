@@ -33,7 +33,7 @@ import {
 } from '../../src/storage/chapter-progress.ts';
 import { CHAPTERS, chapterById } from '../../src/levels/chapters.ts';
 import { TUTORIAL_LEVELS } from '../../src/core/level.ts';
-import { allLevels, applyLevelToConfig, levelById, playableLevels, validateLevel } from '../../src/core/level.ts';
+import { allLevels, applyLevelToConfig, levelById, playableLevels, sideLevels, validateLevel } from '../../src/core/level.ts';
 import type { LevelDef } from '../../src/core/level.ts';
 import {
   MAX_LEVEL_CHALLENGES,
@@ -564,7 +564,7 @@ export function run() {
    *     就是玩家，第一版没排除它，用例当场红）；
    *   · 有部署单位。
    */
-  test('★ 无城席位的兵都配了单兵 AI（不然会发呆）', () => {
+  test('★ 无城席位的兵都配了单兵 AI，原地召援的固定目标由关卡事件驱动', () => {
     for (const ch of CHAPTERS) {
       for (const node of ch.nodes) {
         const lv = levelById(node.levelId);
@@ -598,6 +598,13 @@ export function run() {
             const coreDef = UNIT_TYPES[d.type] as { aiProfile?: string; autoAttack?: boolean } | undefined;
             const def = lvDef ?? coreDef;
             if (def?.autoAttack || coreDef?.autoAttack) continue;
+            // 固定召援点不走位。只有实际以自身存活为条件、为本方刷兵的事件才算。
+            // 「龙醒双塔」的东西塔分别拆除、两塔都拆的实际出兵数另有实战断言。
+            const summons = lv.units?.[d.type]?.move === 0 && lv.events?.some((event) =>
+              event.do.some((action) => action.kind === 'branch' && 'not' in action.when &&
+                action.when.not.kind === 'noUnits' && action.when.not.owner === side && action.when.not.type === d.type &&
+                action.then.some((step) => step.kind === 'spawn' && step.owner === side && step.units.length > 0)));
+            if (summons) continue;
             assert.ok(
               d.aiProfile || def?.aiProfile,
               `关卡「${lv.name}」的 ${side} 席是无城席位，但部署里的 ${d.type} 没写 aiProfile` +
@@ -643,6 +650,49 @@ export function run() {
         used.has(lv.id),
         `教程关「${lv.name}」(${lv.id}) 登记在 level.ts 里，但没有任何一章的节点用它`,
       );
+    }
+  });
+
+  test('无双独立成章，零星通关即可逐关开放，沿用旧进度键和原关序', () => {
+    const chapter = chapterById('musou')!;
+    const ids = ['lone-scout', 'twin-crossings', 'desert-command', 'stone-harbor', 'dragon-vale']
+      .map((key) => 'level:musou-' + key);
+    assert.deepEqual(chapter.nodes.map((n) => n.levelId), ids);
+    assert.deepEqual(sideLevels().filter((l) => l.musou).map((l) => l.id), ids, '编入路线后不能遗漏旧关');
+    assert.equal(chapter.needsExpansion, undefined);
+    let progress = markCleared({}, 'main-1');
+    for (const [i, node] of chapter.nodes.entries()) {
+      const v = viewChapter(chapter, clearedSet(progress));
+      assert.equal(v.done, i);
+      assert.equal(v.next, node);
+      assert.deepEqual(v.nodes.map((n) => n.state), ids.map((_, j) => j < i ? 'done' : j === i ? 'open' : 'locked'));
+      assert.equal(node.id, ids[i]);
+      assert.deepEqual(requiredNodes(chapter, node), i ? [ids[i - 1]] : []);
+      assert.deepEqual(spotOf(chapter, node), { col: i, row: 0 });
+      progress = markCleared(progress, node.id);
+    }
+    const done = viewChapter(chapter, clearedSet(progress));
+    assert.equal(done.done, 5);
+    assert.equal(done.next, null);
+    assert.deepEqual(Object.keys(clearChapter(progress, ids)), ['main-1']);
+  });
+
+  test('无双连续转关使用目标关的扩展和开局配置，保留自选扩展，重置困难项', () => {
+    const initial = { ...DEFAULT_CONFIG, expansionIds: [...DEFAULT_CONFIG.expansionIds, 'armor-era7'] };
+    let prior = initial;
+    for (const node of chapterById('musou')!.nodes) {
+      const level = levelById(node.levelId)!;
+      const next = applyLevelToConfig(prior, level);
+      assert.equal(next.levelChallenges, undefined);
+      const s = createMatch(next, 1212);
+      const fresh = createMatch({ ...initial, level }, 1212);
+      assert.deepEqual(s.config.expansionIds, fresh.config.expansionIds);
+      assert.ok(s.config.expansionIds.includes('armor-era7'));
+      assert.deepEqual(s.unitTypes, fresh.unitTypes);
+      assert.deepEqual(new Set(s.config.enabledUnits), new Set(fresh.config.enabledUnits));
+      assert.equal(s.players.A.gold, level.setup.gold.A);
+      assert.deepEqual([s.w, s.h], [level.map.w, level.map.h]);
+      prior = { ...s.config, levelChallenges: level.challenges.map((c) => c.id) };
     }
   });
 
@@ -1214,9 +1264,7 @@ export function run() {
      *
      * 这条用例对所有章、所有节点扫一遍，不管是谁以后又忘了写。
      */
-    for (const chapterId of ['tutorial', 'main']) {
-      const chapter = chapterById(chapterId);
-      assert.ok(chapter, `找不到章节 ${chapterId}`);
+    for (const chapter of CHAPTERS) {
       for (const node of chapter!.nodes) {
         const need = requiredNodes(chapter!, node);
         assert.ok(

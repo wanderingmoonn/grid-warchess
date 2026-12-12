@@ -309,12 +309,31 @@ const main: Chapter = {
 };
 
 /**
+ * 无双自成一条路线。旧版自由选关用关卡 id 记进度，节点沿用同一个键，
+ * 已经单独打过的后几关也能重玩。直线默认逐关解锁，不另写 next 或 requires。
+ */
+const musou: Chapter = {
+  id: 'musou',
+  title: '无双',
+  brief: '杀敌进化，逐关解锁',
+  kind: 'story',
+  order: 2,
+  nodes: [
+    { num: '01', levelId: 'level:musou-lone-scout' },
+    { num: '02', levelId: 'level:musou-twin-crossings' },
+    { num: '03', levelId: 'level:musou-desert-command' },
+    { num: '04', levelId: 'level:musou-stone-harbor' },
+    { num: '05', levelId: 'level:musou-dragon-vale' },
+  ].map(({ num, levelId }) => ({ id: levelId, levelId, num })),
+};
+
+/**
  * 全部章，**按 `order` 排好**。
  *
  * 为什么在定义处就排好、而不是让界面去 sort：界面那边每次渲染都要用一份
  * 排好序的，两处各 sort 一次，迟早有一处漏了、章的顺序就随机跳。
  */
-export const CHAPTERS: readonly Chapter[] = [tutorial, main];
+export const CHAPTERS: readonly Chapter[] = [tutorial, main, musou];
 
 /** 单个章的出口，给用例和界面按 id 取 */
 export const chapterById = (id: string): Chapter | null => CHAPTERS.find((c) => c.id === id) ?? null;
