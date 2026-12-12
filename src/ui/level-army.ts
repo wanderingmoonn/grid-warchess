@@ -19,11 +19,11 @@ import { ERAS, isPseudoUnit } from '../core/config.ts';
 import { terrainNameOf } from '../core/terrain-defs.ts';
 import { unitStatLine } from '../core/info.ts';
 import { knownUnits, standState } from '../core/level-lint.ts';
-import { deploymentAt, levelCityPoints, levelSeats } from '../core/level-deployment.ts';
+import { deploymentAt, levelSeats } from '../core/level-deployment.ts';
 import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import type { DeployUnit, LevelDef } from '../core/level.ts';
 import type { PlayerId, UnitTypeDef } from '../core/types.ts';
-import { cityLookup, gridFromRows, renderLevelGrid, terrainAt } from './level-grid.ts';
+import { bindGridCoords, cellFromEvent, levelGrid, renderLevelGrid, terrainAt } from './level-grid.ts';
 import { toast } from './toast.ts';
 
 export interface LevelArmyOptions {
@@ -43,14 +43,9 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
   const level = opts.level;
   const seats = levelSeats(level);
   const startEra = level.setup?.startEra ?? 1;
-  const w = level.map.w;
-  const h = level.map.h;
-  const rows = level.map.rows;
-
+  const board = levelGrid(level);
+  const { w, h, grid, cityAt } = board;
   const catalog = knownUnits(level);
-
-  const cityAt = cityLookup(levelCityPoints(level));
-  const grid = gridFromRows(rows, w, h);
 
   /** 从关卡数据恢复出来的兵（含所有席位，摆的时候要看见对面） */
   let placed: Placed[] = [];
@@ -183,20 +178,15 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
 
   const renderGrid = (): void => {
     renderLevelGrid(canvasEl, {
-      w,
-      h,
-      grid,
-      cityAt,
-      cityLabel: (hit) => hit.seat,
+      ...board,
       overlay: (x, y) => {
         const unit = unitOnCell(x, y);
         if (!unit) return '';
         return `<span class="lv-unit lv-${unit.owner}">${esc(catalog[unit.type]?.short ?? '?')}</span>`;
       },
-      extraClass: (x, y) => {
+      extraClass: (x, y, city) => {
         const unit = unitOnCell(x, y);
         if (unit) return `lv-${unit.owner}`;
-        const city = cityAt(x, y);
         return city ? `lv-${city.seat}` : '';
       },
     });
@@ -241,16 +231,13 @@ export function openLevelArmy(opts: LevelArmyOptions): void {
   };
 
   canvasEl.addEventListener('pointerdown', (ev) => {
-    const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-x]');
-    if (!el) return;
+    const cell = cellFromEvent(ev, canvasEl);
+    if (!cell) return;
     ev.preventDefault();
-    place(Number(el.dataset.x), Number(el.dataset.y));
+    place(cell.x, cell.y);
   });
 
-  canvasEl.addEventListener('pointermove', (ev) => {
-    const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-x]');
-    if (el) coordEl.textContent = `第 ${el.dataset.x}, ${el.dataset.y} 格`;
-  });
+  bindGridCoords(canvasEl, coordEl);
 
   mask.addEventListener('click', (ev) => {
     const t = ev.target as HTMLElement;

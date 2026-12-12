@@ -17,21 +17,18 @@
 
 
 import { terrainNameOf } from '../core/terrain-defs.ts';
-import { MAP_MAX_SIZE, TERRAIN_CHARS, validateFixedMap } from '../core/fixed-maps.ts';
+import { MAP_MIN_SIZE as MIN_SIZE, MAP_MAX_SIZE as MAX_SIZE, TERRAIN_CHARS, validateFixedMap } from '../core/fixed-maps.ts';
+import { levelSeats } from '../core/level-deployment.ts';
 import { LEVEL_TERRAINS, type LevelDef } from '../core/level.ts';
 import { terrainFromChar } from '../core/mapgen.ts';
 import type { MapPoint } from '../core/fixed-maps.ts';
 import type { PlayerId } from '../core/types.ts';
-import { cellFromEvent as cellAtEvent, cellTone, cityLookup, gridFromRows, renderLevelGrid } from './level-grid.ts';
+import {
+  EDITOR_CITY_SIZE as CITY_SIZE, bindGridCoords, cellFromEvent as cellAtEvent, cellTone,
+  cityLookup, cityPlacementIssue, gridFromRows, renderLevelGrid, zoneBounds,
+} from './level-grid.ts';
 import { toast } from './toast.ts';
 
-const MIN_SIZE = 8;
-// 别再手写这个数：它和固定地图的校验上限必须一致，写死过一次就漂了
-const MAX_SIZE = MAP_MAX_SIZE;
-/** 城的边长。开了「城郭」会变 3，但那是开局设置，地图数据里没这个字段。 */
-const CITY_SIZE = 2;
-
-const SEATS: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
 const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
 
 /**
@@ -66,8 +63,7 @@ function cloneCities(src: Record<string, MapPoint[]>): Record<string, MapPoint[]
 
 export function openLevelCanvas(opts: LevelCanvasOptions): void {
   const level = opts.level;
-  const seatCount = level.seats?.count ?? 2;
-  const seats = SEATS.slice(0, seatCount);
+  const seats = levelSeats(level);
   /** 标了"没有城"的席位：画布不给它摆城（去「席位」面板改） */
   const citylessSeats = new Set(level.seats?.cityless ?? []);
 
@@ -179,20 +175,11 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
     if (citylessSeats.has(seat)) {
       return `${SEAT_NAME[seat] ?? seat}标了「没有城」。想给它城，先去「席位」里把这个勾去掉。`;
     }
-    if (x < 0 || y < 0 || x + CITY_SIZE > w || y + CITY_SIZE > h) return '放不下：城的 2×2 会伸出边界';
-    for (let dy = 0; dy < CITY_SIZE; dy += 1) {
-      for (let dx = 0; dx < CITY_SIZE; dx += 1) {
-        const other = cityAt(x + dx, y + dy);
-        if (other) {
-          return other.seat === seat ? '这一格已经有你的城了' : `这一格已经有${SEAT_NAME[other.seat] ?? other.seat}的城了`;
-        }
-        const t = terrainFromChar(grid[y + dy]?.[x + dx] ?? '.');
-        if (t === 'water' || t === 'deep' || t === 'mountain') {
-          return `城的范围里有一格是${terrainNameOf(t)}，城不能压在上面`;
-        }
-      }
-    }
-    return null;
+    const issue = cityPlacementIssue(grid, cityAt, x, y);
+    if (!issue) return null;
+    if (issue === 'bounds') return '放不下：城的 2×2 会伸出边界';
+    if ('terrain' in issue) return `城的范围里有一格是${terrainNameOf(issue.terrain)}，城不能压在上面`;
+    return issue.seat === seat ? '这一格已经有你的城了' : `这一格已经有${SEAT_NAME[issue.seat] ?? issue.seat}的城了`;
   };
 
   /* ---------- 涂 ---------- */
@@ -237,10 +224,7 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
       footEl.textContent = '矩形框选只对地形有效。';
       return;
     }
-    const x0 = Math.min(ax, bx);
-    const x1 = Math.max(ax, bx);
-    const y0 = Math.min(ay, by);
-    const y1 = Math.max(ay, by);
+    const { x0, y0, x1, y1 } = zoneBounds({ x0: ax, y0: ay, x1: bx, y1: by });
     let blocked = 0;
     for (let y = y0; y <= y1; y += 1) {
       for (let x = x0; x <= x1; x += 1) {
@@ -261,27 +245,18 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
   /* ---------- 渲染 ---------- */
 
   function cellClass(x: number, y: number): string {
-    return `tile t-${cellTone(grid, cityAt, x, y)}`;
+    return `tile t-${cellTone(grid, cityAt(x, y), x, y)}`;
   }
 
   function paintCellDom(x: number, y: number): void {
     const el = canvasEl.querySelector<HTMLElement>(`[data-x="${x}"][data-y="${y}"]`);
     if (!el) return;
+    // 只有城外的地形会单格重绘，城位变更统一由 renderGrid 重绘。
     el.className = cellClass(x, y);
-    // 城标：只在城的左上角那一格写字，否则一座 2×2 的城会重复四个字母
-    const hit = cityAt(x, y);
-    el.textContent = hit && hit.origin.x === x && hit.origin.y === y ? hit.seat : '';
   }
 
   function renderGrid(): void {
-    renderLevelGrid(canvasEl, {
-      w,
-      h,
-      grid,
-      cityAt,
-      cityLabel: (hit) => hit.seat,
-      overlay: () => '',
-    });
+    renderLevelGrid(canvasEl, { w, h, grid, cityAt });
     wInput.value = String(w);
     hInput.value = String(h);
     const counts: Record<string, number> = {};
@@ -332,10 +307,11 @@ export function openLevelCanvas(opts: LevelCanvasOptions): void {
     paintCell(cell.x, cell.y);
   });
 
+  bindGridCoords(canvasEl, coordEl);
   canvasEl.addEventListener('pointermove', (ev) => {
+    if (!stroking) return;
     const cell = cellFromEvent(ev);
-    if (cell) coordEl.textContent = `第 ${cell.x}, ${cell.y} 格`;
-    if (!stroking || !cell) return;
+    if (!cell) return;
     if (rectMode && brush.kind === 'terrain') return; // 矩形在抬手时一次刷
     paintCell(cell.x, cell.y);
   });

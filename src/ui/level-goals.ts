@@ -11,7 +11,7 @@
 
 import { UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
 import { goalText, type LevelDef, type LevelGoal, type LevelZone } from '../core/level.ts';
-import { bindZoneDrag, cityLookup, gridFromRows, renderLevelGrid } from './level-grid.ts';
+import { bindGridCoords, bindZoneDrag, centerZone, cityLookup, gridFromRows, renderLevelGrid, zoneText } from './level-grid.ts';
 import type { PlayerId } from '../core/types.ts';
 import { toast } from './toast.ts';
 
@@ -103,8 +103,6 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   const pickHintEl = q<HTMLDivElement>('[data-pick-hint]');
   const footEl = q<HTMLDivElement>('[data-foot]');
 
-  const centerZone = (): LevelZone => ({ x0: Math.floor(w / 2), y0: Math.floor(h / 2), x1: Math.floor(w / 2), y1: Math.floor(h / 2) });
-
   const seatOpts = (cur: PlayerId | undefined): string =>
     seats.map((s) => `<option value="${s}" ${cur === s ? 'selected' : ''}>${SEAT_NAME[s] ?? s}</option>`).join('');
 
@@ -114,7 +112,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       .join('')}`;
 
   const defaultGoal = (kind: LevelGoal['kind']): LevelGoal => {
-    if (kind === 'escort') return { kind: 'escort', seat: seats[0] ?? 'A', zone: centerZone() };
+    if (kind === 'escort') return { kind: 'escort', seat: seats[0] ?? 'A', zone: centerZone(w, h) };
     if (kind === 'assassinate') {
       const target = unitList.find((d) => d.summonedOnly === true)?.id;
       return {
@@ -220,15 +218,6 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
     return `${goalText(g)}${who}${extra}${grp}`;
   }
 
-  function zoneText(z: LevelZone): string {
-    const x0 = Math.min(z.x0, z.x1);
-    const x1 = Math.max(z.x0, z.x1);
-    const y0 = Math.min(z.y0, z.y1);
-    const y1 = Math.max(z.y0, z.y1);
-    const cells = (x1 - x0 + 1) * (y1 - y0 + 1);
-    return `${x0},${y0} → ${x1},${y1}（${cells} 格）`;
-  }
-
   function renderList(): void {
     listEl.innerHTML =
       goals.length === 0
@@ -255,20 +244,12 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
 
   function renderMap(): void {
     const zone = preview ?? (picking !== null && goals[picking]?.kind === 'escort' ? (goals[picking] as { zone: LevelZone }).zone : null);
-    const inZone = (x: number, y: number): boolean =>
-      !!zone &&
-      x >= Math.min(zone.x0, zone.x1) &&
-      x <= Math.max(zone.x0, zone.x1) &&
-      y >= Math.min(zone.y0, zone.y1) &&
-      y <= Math.max(zone.y0, zone.y1);
-
     renderLevelGrid(canvasEl, {
       w,
       h,
       grid,
       cityAt,
-      cityLabel: (hit) => hit.seat,
-      extraClass: (x, y) => (inZone(x, y) ? 'is-selected' : ''),
+      selectedZone: zone,
     });
     pickStateEl.textContent = picking !== null ? '正在框选「送到哪里」…' : '';
   }
@@ -279,10 +260,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   };
 
   /* ---- 地图：拖框选护送区 ---- */
-  canvasEl.addEventListener('pointermove', (ev) => {
-    const cell = (ev.target as HTMLElement).closest<HTMLElement>('[data-x]');
-    if (cell) coordEl.textContent = `第 ${cell.dataset.x}, ${cell.dataset.y} 格`;
-  });
+  bindGridCoords(canvasEl, coordEl);
 
   bindZoneDrag(canvasEl, {
     enabled: () => picking !== null,

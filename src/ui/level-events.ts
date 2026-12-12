@@ -18,7 +18,7 @@
 import { isPseudoUnit } from '../core/config.ts';
 import { terrainNameOf } from '../core/terrain-defs.ts';
 import { knownUnits } from '../core/level-lint.ts';
-import { deploymentAt, levelCityPoints, levelSeats } from '../core/level-deployment.ts';
+import { deploymentAt, levelSeats } from '../core/level-deployment.ts';
 import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import {
   LEVEL_TERRAINS,
@@ -31,7 +31,10 @@ import {
   type LevelZone,
 } from '../core/level.ts';
 import type { PlayerId } from '../core/types.ts';
-import { bindZoneDrag, cellFromEvent, cityLookup, gridFromRows, renderLevelGrid, terrainAt } from './level-grid.ts';
+import {
+  bindGridCoords, bindZoneDrag, cellFromEvent, centerZone, levelGrid, renderLevelGrid, terrainAt,
+  zoneBounds, zoneCellCount, zoneText,
+} from './level-grid.ts';
 import { toast } from './toast.ts';
 
 const STRATEGY_NAME: Record<string, string> = {
@@ -96,13 +99,11 @@ type PickTarget =
 
 export function openLevelEvents(opts: LevelEventsOptions): void {
   const level = opts.level;
-  const w = level.map.w;
-  const h = level.map.h;
+  const board = levelGrid(level);
+  const { w, h, grid } = board;
   const seats = levelSeats(level);
   const seatCount = seats.length;
   const hiddenSeats = new Set(level.seats?.hidden ?? []);
-  const grid = gridFromRows(level.map.rows, w, h);
-  const cityAt = cityLookup(levelCityPoints(level));
 
   /** 这一关可能出现的兵种：全部内置 + 自定义 + 关卡自带。**不按时代过滤** */
   const catalog = knownUnits(level);
@@ -206,22 +207,6 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
 
   /* ---------- 默认值与小工具 ---------- */
 
-  const centerZone = (size = 1): LevelZone => ({
-    x0: Math.max(0, Math.floor(w / 2) - Math.floor(size / 2)),
-    y0: Math.max(0, Math.floor(h / 2) - Math.floor(size / 2)),
-    x1: Math.max(0, Math.floor(w / 2) + Math.floor(size / 2)),
-    y1: Math.max(0, Math.floor(h / 2) + Math.floor(size / 2)),
-  });
-
-  const zoneText = (z: LevelZone): string => {
-    const x0 = Math.min(z.x0, z.x1);
-    const x1 = Math.max(z.x0, z.x1);
-    const y0 = Math.min(z.y0, z.y1);
-    const y1 = Math.max(z.y0, z.y1);
-    const cells = (x1 - x0 + 1) * (y1 - y0 + 1);
-    return `${x0},${y0} → ${x1},${y1}（${cells} 格）`;
-  };
-
   /** 下一个没被占用的 id。**改 id 等于换一件事**，所以只在新事件上生成 */
   const nextId = (): string => {
     const used = new Set(events.map((e) => e.id));
@@ -234,7 +219,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
 
   const defaultWhen = (kind: LevelWhenLeaf['kind']): LevelWhenLeaf => {
     if (kind === 'unitDied') return { kind: 'unitDied' };
-    if (kind === 'enter') return { kind: 'enter', zone: centerZone(2) };
+    if (kind === 'enter') return { kind: 'enter', zone: centerZone(w, h, 1) };
     return { kind: 'turn', at: 5 };
   };
 
@@ -245,14 +230,14 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       const seat = seats.find((s) => hiddenSeats.has(s)) ?? seats[seats.length - 1] ?? 'C';
       return { kind: 'deploy', seat };
     }
-    if (kind === 'terrain') return { kind: 'terrain', zone: centerZone(2), to: 'deep' };
-    if (kind === 'reveal') return { kind: 'reveal', zone: centerZone(2) };
+    if (kind === 'terrain') return { kind: 'terrain', zone: centerZone(w, h, 1), to: 'deep' };
+    if (kind === 'reveal') return { kind: 'reveal', zone: centerZone(w, h, 1) };
     if (kind === 'gold') return { kind: 'gold', seat: seats[0] ?? 'A', amount: 100 };
     if (kind === 'win') return { kind: 'win', seat: seats[0] ?? 'A' };
     if (kind === 'branch') {
       return { kind: 'branch', when: { kind: 'turn', at: 5 }, then: [{ kind: 'log', text: '满足时' }] };
     }
-    if (kind === 'damage') return { kind: 'damage', zone: centerZone(2), amount: 5 };
+    if (kind === 'damage') return { kind: 'damage', zone: centerZone(w, h, 1), amount: 5 };
     /*
      * 默认给 `card` 而不是 `log`：作者新建一个动作时，多数是想说**剧情**。
      * 想知道"选错了会怎样"的人，看到它挡屏就会立刻换成 log——
@@ -656,8 +641,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         const where = act.units.slice(0, 3).map((u) => `(${u.x},${u.y})`).join(' ');
         details.push(`落点 ${where}${act.units.length > 3 ? ' …' : ''}`);
       } else if (act.kind === 'reveal') {
-        const z = act.zone;
-        const n = (Math.abs(z.x1 - z.x0) + 1) * (Math.abs(z.y1 - z.y0) + 1);
+        const n = zoneCellCount(act.zone);
         const span = (act.turns ?? 1) < 0 ? '一直亮' : act.turns && act.turns > 1 ? `${act.turns} 次` : '1 次';
         chips.push(`点亮 ${n} 格 · ${span}`);
       } else if (act.kind === 'doctrine') chips.push('换打法');
@@ -665,10 +649,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       else if (act.kind === 'terrain') {
         // 真数一遍会被改到的格子：只按 `only` 过滤，不猜引擎的兜底（城格/占位）
         let cells = 0;
-        const x0 = Math.min(act.zone.x0, act.zone.x1);
-        const x1 = Math.max(act.zone.x0, act.zone.x1);
-        const y0 = Math.min(act.zone.y0, act.zone.y1);
-        const y1 = Math.max(act.zone.y0, act.zone.y1);
+        const { x0, y0, x1, y1 } = zoneBounds(act.zone);
         for (let y = y0; y <= y1; y += 1) {
           for (let x = x0; x <= x1; x += 1) {
             if (x < 0 || y < 0 || x >= w || y >= h) continue;
@@ -832,17 +813,9 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   };
 
   function renderMap(): void {
-    const zone = activeZone();
-    const inZone = (x: number, y: number): boolean =>
-      !!zone && x >= Math.min(zone.x0, zone.x1) && x <= Math.max(zone.x0, zone.x1) && y >= Math.min(zone.y0, zone.y1) && y <= Math.max(zone.y0, zone.y1);
-
     renderLevelGrid(canvasEl, {
-      w,
-      h,
-      grid,
-      cityAt,
-      cityLabel: (hit) => hit.seat,
-      extraClass: (x, y) => (inZone(x, y) ? 'is-selected' : ''),
+      ...board,
+      selectedZone: activeZone(),
       overlay: (x, y) => {
         // 刷兵落点标出来，作者一眼能看到"兵会落在哪"
         const marks: string[] = [];
@@ -937,10 +910,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   }
 
   function outOfBounds(z: LevelZone): boolean {
-    const x0 = Math.min(z.x0, z.x1);
-    const x1 = Math.max(z.x0, z.x1);
-    const y0 = Math.min(z.y0, z.y1);
-    const y1 = Math.max(z.y0, z.y1);
+    const { x0, y0, x1, y1 } = zoneBounds(z);
     return x1 < 0 || y1 < 0 || x0 >= w || y0 >= h;
   }
 
@@ -972,10 +942,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     footEl.textContent = `落点 (${cell.x}, ${cell.y}) 已加。继续点，或者再点一次「在地图上点位置」结束。`;
   });
 
-  canvasEl.addEventListener('pointermove', (ev) => {
-    const cell = cellFromEvent(ev, canvasEl);
-    if (cell) coordEl.textContent = `第 ${cell.x}, ${cell.y} 格`;
-  });
+  bindGridCoords(canvasEl, coordEl);
 
   bindZoneDrag(canvasEl, {
     enabled: () => pick?.kind === 'zone',
@@ -1466,7 +1433,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         when: { kind: 'turn', at: 10 },
         do: [
           { kind: 'log', text: '桥被炸断了。' },
-          { kind: 'terrain', zone: centerZone(2), to: 'deep' },
+          { kind: 'terrain', zone: centerZone(w, h, 1), to: 'deep' },
         ],
       }),
     },
@@ -1512,7 +1479,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         when: { kind: 'turn', at: 12 },
         do: [
           { kind: 'log', text: '地面塌了一片。' },
-          { kind: 'terrain', zone: centerZone(2), to: 'water', only: ['plain'] },
+          { kind: 'terrain', zone: centerZone(w, h, 1), to: 'water', only: ['plain'] },
         ],
       }),
     },
