@@ -39,6 +39,7 @@ import {
   MAX_LEVEL_CHALLENGES,
   earnedChallengeIds,
   evaluateChallenges,
+  isChallengeActive,
   resolveLevelChallenges,
 } from '../../src/core/level-challenges.ts';
 import { buildBattleCard, battleCardText } from '../../src/core/battle-card.ts';
@@ -1335,10 +1336,26 @@ export function run() {
       '手写 challenges 应按原序保留',
     );
 
-    const tut1 = levelById(TUTORIAL_LEVELS[0]!.id)!;
-    const tutC = resolveLevelChallenges(tut1);
-    assert.equal(tutC.length, MAX_LEVEL_CHALLENGES, '未手写 challenges 的关卡应自动生成 3 项');
-    assert.equal(new Set(tutC.map((c) => c.id)).size, 3, '默认 3 项 id 应互不重复');
+    const loneCity = levelById('level:lone-city')!;
+    assert.equal(loneCity.challenges, undefined);
+    const defaults = resolveLevelChallenges(loneCity);
+    assert.equal(defaults.length, MAX_LEVEL_CHALLENGES, '未手写 challenges 的关卡应自动生成 3 项');
+    assert.equal(new Set(defaults.map((c) => c.id)).size, 3, '默认 3 项 id 应互不重复');
+  });
+
+  test('新手教学不生成困难挑战，旧局面的挑战也不生效', () => {
+    for (const level of TUTORIAL_LEVELS) {
+      assert.deepEqual(resolveLevelChallenges(level), [], level.name);
+    }
+    const level = levelById('level:tutorial-basics')!;
+    const levelChallenges = ['def-fast', 'def-iron-foe'];
+    const state = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges }, 33);
+    assert.equal(state.config.levelChallenges, undefined);
+    const saved = { ...state, winner: 'A' as const, config: { ...state.config, levelChallenges } };
+    assert.deepEqual(evaluateChallenges(saved, 'A'), []);
+    assert.deepEqual(earnedChallengeIds(saved, 'A'), []);
+    assert.equal(isChallengeActive(saved, 'def-iron-foe'), false);
+    assert.doesNotMatch(levelGoalLine(saved), /困难|[★☆]/);
   });
 
   test('困难模式：validateLevel 校验 challenges 上限与重复 id，合法时完整保留', () => {
