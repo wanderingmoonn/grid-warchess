@@ -46,7 +46,7 @@ interface RobeColors {
  * 单独列一份而不是复用某个流派的袍色：剪影要在**任何**流派的兵身上都读成
  * "金色元神"，不能因为本人是魔修就变成红剪影。
  */
-const GOLD = { robe: '#e8c25a', edge: '#8a6a1e' } as const;
+const GOLD = { robe: '#ffd75e', edge: '#a97d12' } as const;
 
 const ROBES: Record<string, RobeColors> = {
   qi: { robe: '#7fa8c9', edge: EDGE },       // 炼气士：素青
@@ -132,10 +132,21 @@ function paintCultivator(
    * 递归在 `silhouette` 为真时立刻返回，不会无限套。
    */
   if (!silhouette && look.spirit > 0) {
-    const off = look.spirit === 1 ? -3.4 : -0.5;
+    /*
+     * 偏移量和透明度都调过一轮（2026-12-12 用户：'金色人形剪影还是不明显，
+     * 看不到在哪'）。
+     *
+     * 原来的问题有两个，都在这两行里：
+     *   ① alpha 0.34 太淡，金色叠在草绿上只剩一层脏黄；
+     *   ② 只偏 3.4 格，而人本身有 7 格宽——**剪影有一半压在本人身上**，
+     *      两团颜色搅在一起，读不出"还有一个人"。
+     *
+     * 现在偏 6.2 格（几乎整个人挪开一格），alpha 提到 0.62。
+     * 5 级是"元神出窍"，本来就该明显地站在旁边；7 级才是几乎重合。
+     */
+    const off = look.spirit === 1 ? -6.2 : -0.5;
     ctx.save();
-    // 整体半透明：剪影是"虚"的，压上去会盖住本人
-    ctx.globalAlpha = look.spirit === 1 ? 0.34 : 0.42;
+    ctx.globalAlpha = look.spirit === 1 ? 0.62 : 0.5;
     ctx.translate(off, 0);
     paintCultivator(ctx, opts, key, hand, undefined, bare, true);
     ctx.restore();

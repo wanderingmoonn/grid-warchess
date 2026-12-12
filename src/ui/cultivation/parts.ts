@@ -167,13 +167,13 @@ const RANKS: readonly RankLook[] = [
   /* 4 元婴：头顶盘坐的元婴 */
   { name: '元婴', hue: '#c98bb0', qi: 2, crown: 'baby', spirit: 0, runes: 0, rainbow: false },
   /* 5 化神：身后一个错位的元神剪影 */
-  { name: '化神', hue: '#8f7fd0', qi: 2, crown: 'baby', spirit: 1, runes: 0, rainbow: false },
+  { name: '化神', hue: '#8f7fd0', qi: 2, crown: 'none', spirit: 1, runes: 0, rainbow: false },
   /* 6 返虚：身侧有符文 */
-  { name: '返虚', hue: '#7f9fd8', qi: 2, crown: 'baby', spirit: 1, runes: 1, rainbow: false },
+  { name: '返虚', hue: '#7f9fd8', qi: 2, crown: 'none', spirit: 1, runes: 1, rainbow: false },
   /* 7 合体：剪影几乎重合，变成描边光效 */
-  { name: '合体', hue: '#c9b26e', qi: 2, crown: 'baby', spirit: 2, runes: 1, rainbow: false },
+  { name: '合体', hue: '#c9b26e', qi: 2, crown: 'none', spirit: 2, runes: 1, rainbow: false },
   /* 8 大乘：全部在动，七彩光效 */
-  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'baby', spirit: 2, runes: 1, rainbow: true },
+  { name: '大乘', hue: '#e0c060', qi: 2, crown: 'none', spirit: 2, runes: 1, rainbow: true },
   /* 9 渡劫：和凡人一样（返璞归真） */
   { name: '渡劫', hue: '#9a948a', qi: 0, crown: 'none', spirit: 0, runes: 0, rainbow: false },
 ];
@@ -680,44 +680,41 @@ export function drawRankMark(
     return;
   }
 
-  /* 4 级起元婴：一个**盘坐的小人**（头 + 盘腿的身），比金丹大一倍。
+  /*
+   * 4 级元婴：**一个紫色三角形**。
    *
-   * 为什么是盘坐而不是站着：站着的缩小版在小尺寸下就是一个点，
-   * 而"上窄下宽的盘坐剪影"是个三角形，缩到 6 像素也还认得出。
+   * 用户 2026-12-12：「这个元婴看着还是不对，不如直接画成紫色三角形」。
    *
-   * 2026-12-12 用户：「4 级元婴不明显」。原来 sc=1.0，整个人只有 5 单位高，
-   * 在实机上就是一小撮。现在放大到 1.7，并改成**金色**
-   * （和 2 级光点、元神剪影统一成"金丹一系"的金色）。
+   * 之前是「光晕 + 盘腿梯形 + 身子 + 头」拼出来的小人——四个部件在 1.7 倍上
+   * 越拼越糊，远看就是一团金块。三角形反而更好：
+   *   · 一个形状、一个颜色，缩到 5 像素也还是一个明确的三角形；
+   *   · 三角形 + 紫，和 3 级那颗金珠在**形状和颜色上同时**区分开；
+   *   · 5 级起元婴化元神（变成身后的金色剪影），所以这里只服务 4 级一级。
+   *
+   * 尖朝上：盘坐的人本来就是「上尖下宽」，这个方向也顺眼。
    */
-  const sc = 1.7;
-  const g = '#f0c64a';
-  // 光晕：两圈，外圈更大更淡，让它在任何地形上都跳出来
-  ctx.fillStyle = g + '22';
+  const tri = 3.0;          // 半宽
+  const triH = 4.6;         // 高
+  const purple = '#a06ec8';
+  // 外圈光晕（先垫，让三角在浅色地面上有轮廓）
+  ctx.fillStyle = purple + '30';
   ctx.beginPath();
-  ctx.ellipse(cx, cy + 1.8 * sc * 0.7, 4.6 * sc, 3.9 * sc, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + triH * 0.45, tri * 1.5, tri * 1.15, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = g + '34';
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + 1.6 * sc * 0.7, 3.2 * sc, 2.8 * sc, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // 盘腿（下宽上窄的梯形）+ 深色描边，边界要清楚
+  // 三角本体：尖朝上，底边略圆（不是死直的等腰三角）
   poly(ctx, [
-    [cx - 2.4 * sc, cy + 2.6 * sc], [cx + 2.4 * sc, cy + 2.6 * sc],
-    [cx + 1.3 * sc, cy + 0.9 * sc], [cx - 1.3 * sc, cy + 0.9 * sc],
-  ], g, '#a87c1e', 0.5);
-  // 身子
+    [cx, cy - triH * 0.55],
+    [cx + tri, cy + triH * 0.45],
+    [cx + tri * 0.55, cy + triH * 0.56],
+    [cx - tri * 0.55, cy + triH * 0.56],
+    [cx - tri, cy + triH * 0.45],
+  ], purple, '#5e3a80', 0.55);
+  // 左上受光的一条边：让平面三角看着有厚度，不是纸片
   poly(ctx, [
-    [cx - 1.1 * sc, cy + 1.0 * sc], [cx + 1.1 * sc, cy + 1.0 * sc],
-    [cx + 0.9 * sc, cy - 1.0 * sc], [cx - 0.9 * sc, cy - 1.0 * sc],
-  ], g, '#a87c1e', 0.45);
-  // 头
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(cx, cy - 1.8 * sc, 1.05 * sc, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#a87c1e';
-  ctx.lineWidth = 0.4;
-  ctx.stroke();
+    [cx, cy - triH * 0.5],
+    [cx - tri * 0.85, cy + triH * 0.4],
+    [cx - tri * 0.2, cy + triH * 0.05],
+  ], '#c79ae0');
 }
 
 /**
