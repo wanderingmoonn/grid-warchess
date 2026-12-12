@@ -289,47 +289,64 @@ export function paintSpiritField(ctx: CanvasRenderingContext2D, opts: AngledUnit
   poly(ctx, [[-w * 0.55, waterY], [0, d * 0.55 + waterY], [0, -d * 0.55 + waterY]], '#6fa3a4');
 
   /*
-   * ④ 田内的垄埂（2026-12-12 用户：「灵田里面不是个"田"而是个叉，不太对」）
+   * ④ 田里的**十字埂**：把这块地分成"田"字（2026-12-12 用户第二次提：
+   *    「这个灵田还不是田，田埂要把这个东西划分成田字形」）。
    *
-   *   原来这里是**两条 1.0 宽的直线在水面上交叉**——缩到一格就是个叉号，
-   *   不像田。真实的水田是**一条条平行的垄**，中间隔出窄窄的水道。
+   *   前两版没做对，都记在这里：
+   *   · 第一版：两条 1.0 宽的**细线**交叉 → 缩到一格就是个叉号；
+   *   · 第二版：改成了三条平行细垄 → 那是"垄"，不是"田"。
    *
-   *   所以改成：三条**与格子边平行**的土埂（有宽度、带一条亮边），
-   *   一头一尾都收在埂内。读出来是"被垄分成几行的水田"。
+   *   用户要的是**田字**：外面一圈田埂（已经有了），中间一横一竖，
+   *   把水面分成四块。关键是这一横一竖要**够粗**——它们是田埂，
+   *   不是划痕。半宽给 1.15（水面内圈宽约 13.7），才读得出是"埂"。
+   *
+   *   横埂和竖埂都沿格子的边方向走，两端顶到内圈边界；
+   *   竖埂只铺到横埂为止（不越过），这样四块田是分得开的。
    */
-  /*
-   * 垄一律**沿菱形的"西北—东南"那条边**铺（也就是从左尖往南尖那个方向）。
-   *
-   * 上一版直接用斜率 `-d/w` 从 -half 走到 +half，方向反了——画出来的垄
-   * 是往左上爬的，右上角直接捅出格子（看图就能看见那根长刺）。
-   * 现在显式给两个端点：菱形在 y = d*t 处的左右边界，
-   * 这样才能保证垄**一定**在菱形里面。
-   */
-  const ridgeW = 0.55;                      // 埂的半宽
-  const ridgeThick = 1.1;                   // 埂的厚度
+  const ridgeHalf = 1.15;                       // 埂的半宽（这是"像埂"的关键）
+  const ridgeThick = 1.5;                       // 埂在镜头方向的厚度
+  const ridgeTop = '#bda97e';                   // 埂顶受光色
+  const ridgeSide = '#8b7a58';                  // 埂侧背光色
+
   /**
-   * 在高度 `yFrac`（-1~1）处画一条横垄。
+   * 沿菱形边方向铺一条埂。
    *
-   * 菱形在 y 处的半宽 = w * (1 - |yFrac|)，两头再各留一点余量。
+   * @param dx,dy 方向（归一化前），`(1, -d/w)` = 往右上，`(1, d/w)` = 往右下
    */
-  const ridgeAt = (yFrac: number): void => {
-    const y = yFrac * d;
-    const half = w * (1 - Math.abs(yFrac)) * 0.88;
-    // （nx 不再用：垄是横的，只按半宽收尾）
-    const ny = ridgeW * 0.7 * (d / w);
-    // 侧面（往下垂，读成垄的高度）
+  const ridge = (cx: number, cy: number, halfLen: number, dx: number, dy: number): void => {
+    const ax = cx - dx * halfLen, ay = cy - dy * halfLen;
+    const bx = cx + dx * halfLen, by = cy + dy * halfLen;
+    // 垂直方向的半宽（把 (dx,dy) 旋转 90° 再缩到 ridgeHalf）
+    // 横向分量不用（埂是按方向给的半宽）
+    const ny = ridgeHalf * Math.abs(dx) * (d / w) + ridgeHalf * 0.35;
+    // 侧面（朝镜头那侧，暗）
     poly(ctx, [
-      [-half, y + ny], [half, y + ny],
-      [half, y + ny + ridgeThick], [-half, y + ny + ridgeThick],
-    ], '#8a7a5c');
+      [ax, ay + ny], [bx, by + ny],
+      [bx, by + ny + ridgeThick], [ax, ay + ny + ridgeThick],
+    ], ridgeSide);
     // 顶面（受光）
     poly(ctx, [
-      [-half, y + ny], [half, y + ny],
-      [half, y - ny], [-half, y - ny],
-    ], '#bdab82', m.edge, 0.3);
+      [ax, ay + ny], [ax, ay - ny],
+      [bx, by - ny], [bx, by + ny],
+    ], ridgeTop, m.edge, 0.32);
   };
-  // 三条垄：上、中、下，把水面分成四行
-  for (const t of [-0.5, 0, 0.5]) ridgeAt(t);
+
+  /*
+   * 横埂 + 竖埂 = 田字的十字。
+   *
+   * ⚠️ 半长必须**除以方向的模长**：方向向量 (1, ±d/w) 的模是
+   * `hypot(1, d/w)` > 1，所以给 `w` 会画出比内圈更长的埂——
+   * 上一版四个头全捅到格子外面（左、右、下都能看见）。
+   * 正确的半长 = `w / hypot(1, d/w)`，再乘一个 0.96 留点余量。
+   *
+   * 还要再减掉**埂自己的半宽**：`w` 是水面的半宽，埂是压在它上面的，
+   * 中线走到 `w` 时埂边已经出去了 `ridgeHalf`。只乘 0.96 不够
+   * （第二版四个头都露在外面一点）。这里直接减。
+   */
+  const dirLen = Math.hypot(1, d / w);
+  const halfLen = w / dirLen - ridgeHalf * 1.5;
+  ridge(0, 0, halfLen, 1, -d / w);
+  ridge(0, 0, halfLen, 1, d / w);
 
   /* ⑤ 灵稻：每块田里一簇，四簇，从水面长到埂顶之上 */
   const clumps: Array<[number, number]> = [[-6.2, -0.9], [-3.6, 1.6], [4.2, 1.4], [6.4, -1.1]];
