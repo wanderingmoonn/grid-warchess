@@ -201,6 +201,7 @@ import {
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
 import { battleStatusShell, detailCardHtml, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
+import { openModeGuide, removeModeCoach, syncModeCoach } from './ui/mode-guide.ts';
 import { levelGoalDisplay } from './ui/level-goal-line.ts';
 import type { PanelInput } from './ui/panel.ts';
 import type { LoggedAction } from './core/report.ts';
@@ -638,6 +639,7 @@ function examActionsWanted(): boolean {
 const examLevel = examParam
   ? levelById(examParam.includes(':') ? examParam : `level:${examParam}`)
   : null;
+let musouEvolvedInMatch = false;
 let state: GameState = examLevel
   ? createMatch(
       {
@@ -1046,6 +1048,8 @@ function invalidateAiRun(): number {
 function replaceMatchState(next: GameState): void {
   invalidateAiRun();
   resetCommanderRun();
+  musouEvolvedInMatch = false;
+  removeModeCoach();
   if (state.lootOwner && !next.lootOwner) document.getElementById('rogue-strip')?.remove();
   state = next;
   /*
@@ -1880,6 +1884,7 @@ function render(): void {
      */
     ...levelGoalDisplay(state, me()),
   });
+  syncMatchGuide();
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
   // 第三个条件是那道对账单：档位换了但 DOM 没跟上，必须补量一次。
@@ -3640,6 +3645,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   state = result.state;
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
+  if (action.type === 'EVOLVE' && actor === me()) musouEvolvedInMatch = true;
   if (action.type === 'EVOLVE' && !before.levelState?.musouPeak && state.levelState?.musouPeak) {
     const count = musouRecruitsLeft(state, actor);
     if (count) toast(`满级加波！${count} 名新募民兵来袭，主动击杀后可继续攻击。`);
@@ -6218,6 +6224,8 @@ async function runAiTurn(
 let closeTitle: (() => void) | null = null;
 
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
+  removeModeCoach();
+  document.getElementById('musou-guide-btn')?.remove();
   /*
    * 挂到 body，不挂 #app：`appEl.innerHTML` 在启动时会被整块写一次，
    * 之后各处面板还会局部换 innerHTML。挂 body 就与这些渲染彻底无关，
@@ -6261,6 +6269,7 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
   closeTitle = openTitle(host, {
     onClose: () => {
       closeTitle = null;
+      syncMatchGuide();
       setBoardCanvasPaused(boardEl, false);
     },
     // 「继续上一局」只认真打过的一局，见 hasRealSave 的注释
@@ -7449,6 +7458,29 @@ function offerRogueCards(after: () => void): void {
   });
 }
 
+function syncMatchGuide(): void {
+  const enabled = (state.config.extractZoneId || state.config.level?.musou) &&
+    !state.winner && !replay && !tutorial.tutorialOn() && !spectating() && !closeTitle;
+  const expedition = enabled && state.config.extractZoneId && activeRogueStage();
+  const musou = enabled && !expedition && state.config.level?.musou;
+  const button = document.getElementById('musou-guide-btn');
+  if (!musou) button?.remove();
+  else if (!button) {
+    const guide = document.createElement('button');
+    guide.className = 'btn btn-sm';
+    guide.id = 'musou-guide-btn';
+    guide.textContent = '无双引导';
+    guide.onclick = () => openModeGuide('musou');
+    document.body.append(guide);
+  }
+  syncModeCoach({
+    state, me: me(), mode: expedition ? 'expedition' : musou ? 'musou' : null,
+    evolved: musouEvolvedInMatch,
+    evacReady: expedition ? evacReadiness(state, rogueCtx().playerSeat).ok : false,
+    onOpenGuide: openModeGuide,
+  });
+}
+
 /** 只在当前棋盘与出勤存档匹配时显示，委托进度按当前城内人员预估。 */
 function syncRogueHud(): void {
   const total = SLICE_STAGES.length;
@@ -7457,6 +7489,7 @@ function syncRogueHud(): void {
   let evac = document.getElementById('rogue-evac') as HTMLButtonElement | null;
   if (!rogue || rogue.settled || !activeRogueStage()) {
     document.getElementById('rogue-strip')?.remove();
+    if (document.querySelector('#mode-guide-card[data-mode=expedition]')) removeModeCoach();
     return;
   }
   let strip = document.getElementById('rogue-strip');
@@ -7478,7 +7511,13 @@ function syncRogueHud(): void {
     evac.className = 'btn btn-sm rogue-evac';
     evac.setAttribute('data-rogue-evac', '');
     strip.appendChild(evac);
-    strip.appendChild(hardResetButton(hardResetRogue));
+    const guide = document.createElement('button');
+    guide.id = 'rogue-guide';
+    guide.className = 'btn btn-sm';
+    guide.dataset.rogueGuide = '';
+    guide.textContent = '引导';
+    guide.onclick = () => openModeGuide('expedition');
+    strip.append(guide, hardResetButton(hardResetRogue));
   }
   const ready = evacReadiness(state, rogueCtx().playerSeat);
   // 按钮上直接写"带得走几个"，比事后结算才知道强

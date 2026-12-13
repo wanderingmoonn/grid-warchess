@@ -5,6 +5,7 @@
  * 这样面板可以随时被替换（比如以后换成带地图的路线图）而不动逻辑。
  */
 
+import { dismissGuide, expeditionBaseGuideHtml, openModeGuide } from '../mode-guide.ts';
 import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
 import { itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
@@ -134,7 +135,8 @@ export function openBase(base: BaseControls) {
   mask.className = 'modal-mask rogue-mask';
   mask.innerHTML = `<div class="modal rogue-panel rogue-base" role="dialog" aria-label="远征营地">
     <div class="modal-head"><div class="rb-row"><h2 class="modal-title-ico">${uiIcon('swords')}远征营地</h2>
-      ${button('close', '关闭')}</div>
+      <div class="mg-actions"><button class="btn btn-sm" data-act="open-guide">玩法引导</button>
+      ${button('close', '关闭')}</div></div>
       <nav class="rb-tabs">${Object.entries(tabs).map(([id, name]) =>
         `<button data-rogue-tab="${id}">${name}</button>`).join('')}</nav></div>
     <div class="modal-body"></div><div class="rb-feedback" role="status"></div><div class="modal-foot"></div></div>`;
@@ -225,7 +227,7 @@ export function openBase(base: BaseControls) {
       b.setAttribute('aria-pressed', String(b.dataset.rogueTab === tab)));
     const stats = chips([`仓库 ${p.gold} 金`, `钥匙 ${p.keys}`, `兵营 ${p.barracks.length} 人`,
       `出勤 ${count}/${cap}`, `最远进度 ${p.bestStage}`, `已接委托 ${p.contracts.filter(c => c.accepted).length}`]);
-    body.innerHTML = stats + (tab === 'deploy' ? `<div class="rb-zones">${EXTRACT_ZONES.map((z, i) =>
+    body.innerHTML = stats + (tab === 'deploy' ? `${expeditionBaseGuideHtml()}<div class="rb-zones">${EXTRACT_ZONES.map((z, i) =>
       `<button data-zone-id="${z.id}" aria-pressed="${z === zone}"><b>E${z.era} · ${z.name}</b>
       <span>${z.size}×${z.size} · ${z.chestCount}–${z.chestCount + 2} 箱</span><small>${briefs[i]}</small></button>`).join('')}</div>
       <div class="rb-row"><h3>出勤 ${count}/${cap} · 空携带格 ${Math.max(0, free - Number(escort))}${escort ? ' · 押运预留 1 格' : ''}</h3>
@@ -258,6 +260,8 @@ export function openBase(base: BaseControls) {
       return;
     }
     if (!b || b.disabled) return;
+    if (act === 'open-guide') { openModeGuide('expedition'); return; }
+    if (act === 'dismiss-guide') { dismissGuide('expedition-base'); draw(); return; }
     message('');
     const { rogueTab, zoneId, id = '' } = b.dataset;
     const index = Number(b.dataset.index);

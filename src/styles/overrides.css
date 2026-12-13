@@ -3585,3 +3585,99 @@ button.chapter-node.is-done.active {
   background: var(--rar-bg);
   color: var(--rar);
 }
+
+/* 无双与远征共用的玩法引导 */
+.modal-mask.mode-guide-mask { z-index: 130; }
+.modal.mode-guide-modal { width: min(460px, 100%); color: var(--text); }
+.mg-steps, .mg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mg-steps { margin-top: 14px; }
+.mg-step-pill.btn {
+  flex: 1;
+  border-radius: 24px;
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+}
+.mg-step-pill.btn[aria-current="step"], .mg-checklist .is-active {
+  background: var(--a-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+.mg-step-pill.btn[aria-current="step"] { border-color: var(--a); }
+.modal-body.mg-body { display: block; min-height: 0; }
+.mg-body h3 { margin: 0 0 8px; font-size: var(--fs-h1); }
+.mg-body p { margin: 0; line-height: 1.8; font-size: var(--fs-md); color: var(--text-2); }
+.mode-guide-banner, .mode-guide-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+.mode-guide-banner { margin: 12px 0; padding: 10px 12px; }
+.mode-guide-banner ol, .mg-checklist {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.mode-guide-banner ol {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.mode-guide-banner li, .mg-checklist li {
+  padding: 4px 8px;
+  border-radius: 6px;
+  line-height: 1.5;
+}
+.mode-guide-banner li { background: var(--panel-2); }
+.mode-guide-banner b { margin-right: 4px; }
+.mode-guide-card, #musou-guide-btn {
+  position: fixed;
+  z-index: 60;
+  box-shadow: var(--hud-shadow);
+}
+#musou-guide-btn {
+  top: calc(var(--chrome, 50px) + 8px);
+  left: 12px;
+  background: var(--hud-glass);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+.mode-guide-card {
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100% - 24px));
+  max-height: 42dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px;
+}
+.mode-guide-card .mg-actions { flex-wrap: wrap; }
+.mode-guide-card strong { margin-right: auto; }
+.mode-guide-card.is-collapsed { width: fit-content; padding: 4px; }
+.mode-guide-card.is-collapsed :is(strong, .mg-detail, .mg-dismiss) { display: none; }
+.mg-checklist li { color: var(--text-2); }
+.mg-checklist .is-done { color: var(--ok-deep); }
+.mg-checklist .is-ready { background: var(--ok-bg); border-left: 3px solid var(--ok); }
+
+@media (max-width: 640px) {
+  .modal-mask.mode-guide-mask { padding: 12px; }
+  .mode-guide-modal :is(.modal-head, .modal-body, .modal-foot) { padding: 12px 16px; }
+  .mode-guide-modal .modal-head { padding-bottom: 0; }
+  :is(.mode-guide-modal, .mode-guide-card, .mode-guide-banner) .btn,
+  #musou-guide-btn, [data-act="musou-guide"], #rogue-guide {
+    min-height: 44px;
+    min-width: 44px;
+    height: auto;
+  }
+  .mode-guide-banner ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mode-guide-banner li, .mg-checklist li { padding: 3px 5px; }
+  .mode-guide-card .btn, .rogue-base .mg-actions .btn { padding-inline: 8px; }
+  .mode-guide-card { padding: 6px; }
+  .mg-actions { gap: 4px; }
+}
