@@ -32,7 +32,6 @@
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { EDGE } from './palette.ts';
-import { paintVoidCloud } from './cloud.ts';
 
 /* ───────────────────────────── 工具 ───────────────────────────── */
 
@@ -452,21 +451,25 @@ export function paintUnnamable(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
   ctx.scale(opts.facing, 1);
 
   const AIR_H = 10;
-  const air = opts.airborne;
-
-  /* ═══ 影子 / 黑云（人形飞行单位，共用公用黑云）═══ */
-  if (air) {
-    ctx.beginPath();
-    ctx.ellipse(0.4, AIR_H + 0.6, 4.0, 1.5, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(18,8,14,0.2)';
-    ctx.fill();
-    paintVoidCloud(ctx);
-  } else {
-    ctx.beginPath();
-    ctx.ellipse(0.4, 0.5, 4.6, 1.7, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(20,10,14,0.36)';
-    ctx.fill();
-  }
+  /*
+   * ══════════════════════════════════════════════════════════════
+   *  **没有影子、没有黑云**（2026-12-14 作者：「诡异脚底下的黑云还在，去掉」）
+   *
+   * 它是 `flight: true`，按规则"人形飞行单位共用黑云"应该挂云。
+   * **但诡异是唯一的例外，连地面投影都不要。**
+   *
+   * > 它不是"飞"，是"**悬在那儿**"。
+   * > 一个平涂的符号没有影子、没有云、没有接触地面的证据——
+   * > **它和这个世界没有任何物理关系**，这才是它最不对劲的地方。
+   *
+   * 挂一朵云就等于承认"它踩在什么上面"；
+   * 留一个投影就等于承认"它悬在地面上方"。
+   * **两个都不留，它才是"贴"在空气里的。**
+   *
+   * ⚠️ 这一点和暗影卫要区分开：暗影卫**要**云（它是机关，真的在飞），
+   * 诡异**不要**（它不是飞，它是"出现在这里"）。
+   */
+  void AIR_H;
 
   /*
    * ══════════════════════════════════════════════════════════════
