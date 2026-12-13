@@ -85,7 +85,8 @@ const BONE_SPECS: Record<string, Spec> = {
 
 /** 诡异系：黑蝗（空中）/ 黑茧（建筑，不动）/ 诡异（空中）。 */
 const ROT_SPECS: Record<string, Spec> = {
-  'black-locust': { paint: paintBlackLocust, ringRx: 7.4, ringRy: 3.4, hitTop: 12, animated: true },
+  /* ⚠️ 黑蝗**不是 animated**：它一下子能刷好多，每只都跑动画会拖帧（作者 2026-12-13） */
+  'black-locust': { paint: paintBlackLocust, ringRx: 7.4, ringRy: 3.4, hitTop: 12 },
   'black-cocoon': { paint: paintBlackCocoon, ringRx: 10.2, ringRy: 4.4, hitTop: 20 },
   'unnamable': { paint: paintUnnamable, ringRx: 10.4, ringRy: 4.5, hitTop: 25 },
 };
