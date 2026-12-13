@@ -1135,6 +1135,46 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
   const AIR_H = 10;
   const air = opts.airborne;
 
+  /*
+   * ══════════════════════════════════════════════════════════════
+   *  **动态效果**（2026-12-13 用户：「按照惯例，系列顶点需要有动态效果」）
+   * ══════════════════════════════════════════════════════════════
+   *
+   * 影主是"扫光"，血核是"搏动"——不详要有**自己的第三种语言**，
+   * 不能复用前两种（否则三支的头看起来是同一个东西的变体）。
+   *
+   * 它是**骨 + 肉 + 影**拼起来的，所以动效应该表现**"影在渗"**：
+   *
+   *   ① **暗影团缓慢漂移**：四团浮在身体外的暗影各自飘，
+   *      周期互质（11.3 / 13.7 / 17.9 / 21.1）。这是主角，
+   *      因为它最直接地表达"这东西在往外散"。
+   *   ② **罩在身上的影在"渗"**：透明度缓慢起伏（0.75~1.0），
+   *      周期 8.3 秒——像有东西在皮肤底下流动。
+   *   ③ **极轻微的呼吸**：整体 ±2%，周期 6.1 秒。
+   *      幅度必须小——它不是在搏动（那是血核），只是"没死透"。
+   *
+   * ⚠️ **不要给它加"扫光"或"心跳"。**
+   * 扫光 = 影主（周围有东西在转），心跳 = 血核（自己有一颗心）。
+   * 不详的动因是"**它正在散架**"，所以动的是**外围的影**，不是本体。
+   */
+  const t = opts.time ?? 0;
+  const TAU = Math.PI * 2;
+  /** 四团暗影各自的漂移（dx, dy, 缩放），周期互质 */
+  const drifts: Array<[number, number, number]> = [11.3, 13.7, 17.9, 21.1].map((period, i) => {
+    const ph = i * 1.9;
+    const w = Math.sin((t / period) * TAU + ph);
+    const w2 = Math.cos((t / (period * 0.77)) * TAU + ph);
+    return [w * 1.1, w2 * 0.9, 1 + w * 0.14] as [number, number, number];
+  });
+  /** 罩在身上的影"渗"的强度（0.75~1.0） */
+  const seep = 0.875 + Math.sin((t / 8.3) * TAU + 0.7) * 0.125;
+  /** 极轻微的呼吸（±2%，周期 6.1） */
+  const breath = 1 + Math.sin((t / 6.1) * TAU + 2.4) * 0.02;
+
+  ctx.save();
+  /* 呼吸：绕脚底，所以底部不动 */
+  ctx.scale(breath, breath);
+
   /* ═══ ⓪ 影子 / 黑云 ═══ */
   if (air) {
     ctx.beginPath();
@@ -1192,19 +1232,26 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
   ], 'rgba(66,18,28,0.98)', EDGE, 0.44);
 
   /*
-   * 前腿：**下段化掉了**（这是"残次品"最直接的表达之一）
+   * 前腿：**完整画完**（⚠️ 2026-12-13 用户纠正：不详"只是吸收了暗影，不是替换了"）
    *
-   * 只画到小腿一半，剩下用几团影"续"下去——没有明确的脚。
+   * 第一版我让前腿只画到小腿一半，剩下用影"续"下去——
+   * 那是**影替换了肢体**，读成"腿烂掉了 / 断了"。
+   *
+   * 正确的：**腿是完整的**（含脚掌），暗影**缠在腿外面**。
+   * 这样才读成"它吸收了暗影"，而不是"它被暗影吃掉了一半"。
    */
   poly(ctx, [
     [0.3, SK.hip + 0.2], [2.4, SK.hip + 0.4],
-    [2.8, SK.foot - 3.0], [1.0, SK.foot - 3.2],
+    [3.0, SK.foot - 0.1], [1.4, SK.foot - 0.4],
   ], 'rgba(128,40,52,0.98)', EDGE, 0.5);
-  /* 腿的末端：三团影，越来越淡 */
+  poly(ctx, [
+    [1.2, SK.foot - 0.7], [3.2, SK.foot - 0.5],
+    [3.3, SK.foot + 0.4], [1.0, SK.foot + 0.3],
+  ], 'rgba(96,28,40,0.98)', EDGE, 0.44);
+  /* 影缠在小腿上（**比腿宽一点点，包在外面**，不是盖住） */
   for (const [cx, cy, rx, ry, a] of [
-    [1.9, SK.foot - 2.4, 1.3, 1.4, 0.65],
-    [2.0, SK.foot - 1.2, 1.1, 1.3, 0.42],
-    [2.1, SK.foot - 0.1, 0.9, 1.1, 0.2],
+    [2.2, SK.foot - 3.4, 1.15, 1.5, 0.34],
+    [2.4, SK.foot - 1.8, 1.0, 1.4, 0.26],
   ] as const) {
     blobSoft(ctx, cx, cy, rx, ry, 'rgba(34,18,58,0.95)', a);
   }
@@ -1263,17 +1310,27 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
   ], 'rgba(120,36,48,0.98)', EDGE, 0.46);
   poly(ctx, [
     [-4.8, SK.ribBot + 2.2], [-3.5, SK.ribBot + 1.6],
-    [-4.4, SK.ribBot + 4.0], [-5.2, SK.ribBot + 3.4],
-  ], 'rgba(96,28,40,0.9)', EDGE_SOFT, 0.46);
-  /* 手的末端：两团影（没有手掌——它是"化掉了"，不是"没有手"） */
+    [-4.6, SK.ribBot + 4.2], [-5.6, SK.ribBot + 3.6],
+  ], 'rgba(112,34,46,0.98)', EDGE, 0.46);
   /*
-   * ⚠️ 末端化掉的影**要比手掌大**（第一版给 0.85，读成"断手"）。
-   * 它是"手在散开"，所以是一团**比手更大、更散、往下拖**的影。
+   * **手掌要画出来**（2026-12-13 用户：不详不是"替换了"肢体）
+   * 第一版这里没有手掌，只有两团影——读成"手没了、只剩黑雾"。
+   * 现在补一块扁掌 + 三根短指（和血肉/尸骸同一套），影只是缠在外面。
    */
+  poly(ctx, [
+    [-6.4, SK.ribBot + 2.6], [-4.6, SK.ribBot + 3.1],
+    [-4.4, SK.ribBot + 4.4], [-6.2, SK.ribBot + 4.0],
+  ], 'rgba(104,30,42,0.98)', EDGE, 0.42);
+  for (const off of [-0.5, 0, 0.5]) {
+    poly(ctx, [
+      [-6.6 + off, SK.ribBot + 3.5], [-6.2 + off, SK.ribBot + 3.4],
+      [-6.4 + off, SK.ribBot + 4.6], [-6.9 + off, SK.ribBot + 4.6],
+    ], 'rgba(96,26,38,0.98)');
+  }
+  /* 影**缠在手掌外**（比手大一圈，包着，不是盖住） */
   for (const [cx, cy, rx, ry, a] of [
-    [-4.9, SK.ribBot + 3.6, 1.35, 1.5, 0.62],
-    [-5.2, SK.ribBot + 5.2, 1.05, 1.3, 0.4],
-    [-5.4, SK.ribBot + 6.6, 0.8, 1.1, 0.2],
+    [-5.2, SK.ribBot + 3.9, 1.5, 1.6, 0.26],
+    [-5.6, SK.ribBot + 5.4, 1.1, 1.4, 0.16],
   ] as const) {
     blobSoft(ctx, cx, cy, rx, ry, 'rgba(34,18,58,0.95)', a);
   }
@@ -1313,13 +1370,15 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
    * ⚠️ 这正是"不详在散"的证据，也是"残次品"的视觉表达——
    *    东西已经开始离开它了。
    */
-  for (const [cx, cy, rx, ry, a] of [
+  for (const [i, [cx, cy, rx, ry, a]] of ([
     [-5.6, SK.chest + 2.0, 1.9, 2.4, 0.42],
     [5.8, SK.chest + 0.4, 1.7, 2.2, 0.38],
     [-4.6, SK.hip - 2.6, 1.5, 1.9, 0.3],
     [4.6, SK.hip - 1.0, 1.4, 1.8, 0.26],
-  ] as const) {
-    blobSoft(ctx, cx, cy, rx, ry, 'rgba(32,18,56,0.98)', a);
+  ] as const).entries()) {
+    /* **每团各自漂移 + 各自涨缩**（周期互质，永不同步） */
+    const [dx, dy, sc] = drifts[i]!;
+    blobSoft(ctx, cx + dx, cy + dy, rx * sc, ry * sc, 'rgba(32,18,56,0.98)', a * seep);
   }
 
   /* ═══ ⑦ 头：**血肉的脸，左半边在化掉** ═══ */
@@ -1336,8 +1395,12 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
   ctx.fill();
   /* 右下暗部 */
   blobSoft(ctx, 1.2, hy + 1.0, 1.3, 1.2, 'rgba(78,20,32,0.75)', 0.6);
-  /* **左半边被影吃掉**（连着左边的暗影团，读成"头在这边开始散"） */
-  blobSoft(ctx, -1.7, hy + 0.2, 1.4, 1.8, 'rgba(30,16,52,0.98)', 0.82);
+  /*
+   * **左脸罩着一层影**（不是"被吃掉"）。
+   * 第一版 alpha 0.82 整个盖住，脸都没了——那是"替换"。
+   * 现在降到 0.42，**底下还看得见脸的轮廓**，只是暗了一层。
+   */
+  blobSoft(ctx, -1.6, hy + 0.2, 1.5, 1.9, 'rgba(30,16,52,0.95)', 0.42);
   /* 右眼：**露骨的眼眶**（骷髅特征保留） */
   ctx.beginPath();
   ctx.ellipse(1.0, hy + 0.05, 0.86, 0.72, 0.1, 0, Math.PI * 2);
@@ -1353,5 +1416,6 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
   ctx.fillStyle = 'rgba(184,52,46,0.95)';
   ctx.fill();
 
+  ctx.restore();  /* 呼吸 */
   ctx.restore();
 }

@@ -78,7 +78,7 @@ const BLOOD_SPECS: Record<string, Spec> = {
 const BONE_SPECS: Record<string, Spec> = {
   'bone-skeleton': { paint: paintBoneSkeleton, ringRx: 10.6, ringRy: 4.6, hitTop: 23 },
   'bone-corpse': { paint: paintBoneCorpse, ringRx: 10.6, ringRy: 4.6, hitTop: 23 },
-  'bone-unnamed': { paint: paintBoneUnnamed, ringRx: 11.0, ringRy: 4.7, hitTop: 28 },
+  'bone-unnamed': { paint: paintBoneUnnamed, ringRx: 11.0, ringRy: 4.7, hitTop: 28, animated: true },
 };
 
 /** 诡异系：黑蝗（空中）/ 黑茧（建筑，不动）/ 诡异（空中）。 */
