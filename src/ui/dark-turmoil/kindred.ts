@@ -106,6 +106,12 @@ function paintRobedFigure(
   robe: string,
   /** 头的处理（三件不同：眷属是兜帽、子嗣是披散的长发） */
   head: 'hood' | 'long' | 'bare',
+  /** 剑的红光强度（0~1，地位越高越强） */
+  swordGlow: number,
+  /** 时间（红光的脉动用） */
+  t: number,
+  /** 是否让红光脉动（只有子嗣） */
+  animated: boolean,
 ): void {
   const mid = shade(robe, -0.10);
   const lit = shade(robe, 0.14);
@@ -235,21 +241,27 @@ function paintRobedFigure(
     [waistHalf + 0.1, BODY.waist - 0.45], [-waistHalf - 0.1, BODY.waist - 0.45],
   ], shade(robe, -0.5), EDGE, 0.4);
 
-  /* ─── 广袖（两臂，垂下来）─────────────────────────────────── */
-  /* 左袖（远，暗） */
+  /*
+   * ─── 广袖：**只画左袖**（2026-12-13 第十版）────────────────────
+   *
+   * ⚠️ 这里原来有「左袖 + 右袖」两段，都画成**垂下来**的。
+   * 后来又把"持剑的右臂"画成**伸出去**的，
+   * 于是右边同时存在**一条垂着的袖子 + 一条伸出的手臂**——
+   * 看上去像长了三个手臂（用户：「貌似旧手臂还画出来了，
+   * 导致看上去有3个手臂」）。
+   *
+   * **右臂现在握剑伸出去了，就不该再有一条垂着的右袖。**
+   * 只有左手还垂着，所以只留左袖。
+   */
   poly(ctx, [
     [-shHalf - 0.1, BODY.chest + 0.4], [-shHalf - 1.3, BODY.chest + 1.2],
     [-shHalf - 1.5, BODY.waist + 0.6], [-shHalf + 0.2, BODY.waist - 0.2],
   ], dark, EDGE, 0.5);
-  /* 右袖（近，亮） */
+  /* 袖口的暗边（让袖子有开口的厚度） */
   poly(ctx, [
-    [shHalf + 0.1, BODY.chest + 0.5], [shHalf + 1.4, BODY.chest + 1.3],
-    [shHalf + 1.7, BODY.waist + 0.4], [shHalf - 0.1, BODY.waist - 0.3],
-  ], mid, EDGE, 0.5);
-  poly(ctx, [
-    [shHalf + 0.25, BODY.chest + 0.7], [shHalf + 1.1, BODY.chest + 1.4],
-    [shHalf + 1.2, BODY.waist + 0.5], [shHalf + 0.5, BODY.waist - 0.1],
-  ], lit);
+    [-shHalf - 1.5, BODY.waist + 0.6], [-shHalf + 0.2, BODY.waist - 0.2],
+    [-shHalf + 0.25, BODY.waist - 0.55], [-shHalf - 1.45, BODY.waist + 0.28],
+  ], shade(robe, -0.45));
 
   /*
    * ══════════════════════════════════════════════════════════════
@@ -322,6 +334,38 @@ function paintRobedFigure(
     ], skin, EDGE, 0.42);
 
     /* ── 剑：手 → 剑尖（**同一个方向向量**，所以一定共线） ── */
+    /*
+     * ═══ **剑的红光：地位越高越强**（2026-12-13 第十版）═══
+     *
+     * 作者：「三者地位越高剑的红光越强。」
+     *
+     * 这一层是**在剑身之前**画的光晕（贴着剑身两侧）。
+     * 用"沿剑身的一串椭圆"而不是一个大渐变：
+     * 大渐变会糊成一片红雾，看不清剑在哪；
+     * 沿剑排几个椭圆，读出来是"**剑本身在发红光**"。
+     */
+    if (swordGlow > 0.02) {
+      /* 子嗣的红光会脉动（它是顶点），另外两件是静的 */
+      const gp = animated ? 0.75 + Math.sin((t / 2.4) * Math.PI * 2) * 0.25 : 1;
+      const ga = swordGlow * gp;
+      const N = 7;
+      for (let i = 0; i <= N; i += 1) {
+        const k = i / N;
+        const px = gx + (ex - gx) * k;
+        const py = gy + (ey - gy) * k;
+        /* 靠近握把细一点，中间略粗（剑身中段最亮） */
+        const rr = (1.5 - Math.abs(k - 0.55) * 1.4) * (0.6 + ga * 0.7);
+        const g = ctx.createRadialGradient(px, py, 0.1, px, py, Math.max(rr, 0.2));
+        g.addColorStop(0, `rgba(226,52,40,${(0.42 * ga).toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(190,32,30,${(0.2 * ga).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(150,20,24,0)');
+        ctx.beginPath();
+        ctx.ellipse(px, py, rr, rr * 0.82, 0, 0, Math.PI * 2);
+        ctx.fillStyle = g;
+        ctx.fill();
+      }
+    }
+
     const sw = 0.5;
     /* 剑身 */
     poly(ctx, [
@@ -608,6 +652,13 @@ function paintHeir(
     animated: boolean;
     /** 暗影的总浓度（默认 1；条数多的那件调低，让人的轮廓透出来） */
     strandsAlpha?: number;
+    /**
+     * 剑的红光强度（0~1）。
+     * **地位越高越强**：眷属 0.34 / 后裔 0.62 / 子嗣 1.0。
+     */
+    swordGlow?: number;
+    /** 附近漂着黑色符文（只有子嗣有——这是他"更高一级"的标志） */
+    runes?: boolean;
   },
 ): void {
   ctx.save();
@@ -642,12 +693,13 @@ function paintHeir(
    * 否则会像贴纸。**前后各画一些，才是"缠"**。
    */
   const behind = config.strands.slice(0, 2);
+  const sa = config.strandsAlpha ?? 1;
   for (const [i, s] of behind.entries()) {
-    paintShadowStrand(ctx, s, 1.35, 0.55, t, i * 2.1, config.animated ? 0.7 : 0);
+    paintShadowStrand(ctx, s, 1.35, 0.55 * sa, t, i * 2.1, config.animated ? 0.7 : 0);
   }
 
   /* ═══ ③ 人（正常的人形 + 中式袍子）═══ */
-  paintRobedFigure(ctx, config.robe, config.head);
+  paintRobedFigure(ctx, config.robe, config.head, config.swordGlow ?? 0, t, config.animated);
 
   /*
    * ═══ ④ **缠在身上的暗影**（画在人上面）═══
@@ -657,7 +709,70 @@ function paintHeir(
    */
   const front = config.strands.slice(2);
   for (const [i, s] of front.entries()) {
-    paintShadowStrand(ctx, s, 1.25, 0.62, t, (i + 2) * 1.7, config.animated ? 0.85 : 0);
+    paintShadowStrand(ctx, s, 1.25, 0.62 * sa, t, (i + 2) * 1.7, config.animated ? 0.85 : 0);
+  }
+
+  /*
+   * ═══ ⑤ **黑色符文**（只有子嗣）══════════════════════════════════
+   *
+   * 作者：「子嗣周围的暗影条减少到和后裔一样，然后增加一些黑色符文飘在附近。」
+   *
+   * **必须画在最后**（2026-12-13 撞过）：放在暗影之前的版本里，
+   * 符文被后画的暗影整条盖住了，一个都看不见。
+   *
+   * 画法要点：
+   *   · 形状要"像字"：几笔折线，**不能是方框/圆圈**（那是几何，不是字）
+   *   · 大小不一、朝向不同（转着飘才像"活的经文"）
+   *   · **黑色会被暗影吞掉** → 先描一圈紫色外发光，把字从暗影里"抠"出来
+   *   · 离开身体，散布在周围一圈，缓慢浮动（周期互质）
+   */
+  if (config.runes) {
+    const runeSeeds: ReadonlyArray<readonly [number, number, number, number, number]> = [
+      [-6.8, -16.0, 1.05, 0.3, 5.7],
+      [6.6, -13.2, 0.9, -0.5, 7.3],
+      [-5.4, -6.2, 0.85, 1.1, 6.1],
+      [7.8, -4.4, 0.8, 0.8, 8.9],
+      [-2.4, -20.0, 0.75, -0.9, 6.7],
+      [3.8, -18.6, 0.95, 1.6, 9.7],
+    ];
+    for (const [bx, by, sz, rot0, period] of runeSeeds) {
+      const float = Math.sin((t / period) * Math.PI * 2) * 1.2;
+      const spin = rot0 + Math.sin((t / (period * 1.31)) * Math.PI * 2) * 0.24;
+      const alpha = 0.62 + Math.sin((t / (period * 0.83)) * Math.PI * 2) * 0.24;
+      ctx.save();
+      ctx.translate(bx, by + float);
+      ctx.rotate(spin);
+      ctx.scale(sz, sz);
+      const runePath = (): void => {
+        ctx.moveTo(0, -1.7);          /* 竖笔 */
+        ctx.lineTo(0, 1.6);
+        ctx.moveTo(-0.75, -0.85);     /* 横笔一 */
+        ctx.lineTo(0.65, -1.02);
+        ctx.moveTo(-0.55, 0.28);      /* 横笔二 */
+        ctx.lineTo(0.8, 0.14);
+        ctx.moveTo(0.55, 0.9);        /* 一撇 */
+        ctx.lineTo(-0.5, 1.55);
+      };
+      /* ① 外发光：粗一圈的紫光（把黑字从暗影里抠出来） */
+      ctx.save();
+      ctx.shadowColor = `rgba(178,132,232,${(alpha * 0.95).toFixed(3)})`;
+      ctx.shadowBlur = 4.0;
+      ctx.beginPath();
+      runePath();
+      ctx.strokeStyle = `rgba(126,86,180,${(alpha * 0.45).toFixed(3)})`;
+      ctx.lineWidth = 0.7;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
+      /* ② 符文本体：黑色 */
+      ctx.beginPath();
+      runePath();
+      ctx.strokeStyle = `rgba(8,3,18,${Math.min(1, alpha + 0.2).toFixed(3)})`;
+      ctx.lineWidth = 0.44;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   ctx.restore();
@@ -679,6 +794,8 @@ export function paintKindred(ctx: CanvasRenderingContext2D, opts: AngledUnitPain
     head: 'hood',
     scale: 1.0,
     animated: false,
+    /* 剑的红光：**地位越高越强**（眷属最弱） */
+    swordGlow: 0.34,
     /*
      * ⚠️ 暗影必须**绕出人的轮廓**（2026-12-13 第一版）。
      *
@@ -715,6 +832,7 @@ export function paintDescendant(ctx: CanvasRenderingContext2D, opts: AngledUnitP
     head: 'bare',
     scale: 1.02,
     animated: false,
+    swordGlow: 0.62,
     strands: [
       /* 背后两条（绕得最远） */
       [[4.6, -13.4], [7.0, -16.0], [3.8, -18.4], [-1.0, -16.8]],
@@ -745,6 +863,8 @@ export function paintOffspring(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
     head: 'long',
     scale: 1.06,
     animated: true,
+    /* 最强：红光拉满 + 符文 */
+    swordGlow: 1.0,
     /*
      * ⚠️ **暗影多 ≠ 暗影浓**（2026-12-13 第一版）。
      *
@@ -755,18 +875,29 @@ export function paintOffspring(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
      * 所以子嗣的暗影**条数最多、但每条最淡**（`strandsAlpha` 调低），
      * 读成"整个人被一圈一圈的烟裹住"，而不是"一团影"。
      */
-    strandsAlpha: 0.42,
+    /*
+     * ⚠️ **暗影条数改成和后裔一样（5 条）**（2026-12-13 第十版，
+     *   作者：「子嗣周围的暗影条减少到和后裔一样，然后增加一些黑色符文
+     *   飘在附近」）。
+     *
+     * 原来 8 条：三件靠"暗影多少"区分，但 8 条太密，子嗣读成"一团紫雾"，
+     * **和另外两件反而分不出"谁更高级"**——都糊成一片了。
+     *
+     * 现在换一种区分法：
+     *   · **暗影**：三件都是 5 条（不靠这个区分了）
+     *   · **符文**：只有子嗣有（这是他"更高一级"的标志）
+     *   · **剑的红光**：地位越高越强
+     */
+    strandsAlpha: 0.5,
+    runes: true,
     strands: [
-      /* 背后两条（绕得最远，出一格半） */
-      [[4.8, -13.6], [7.6, -17.0], [4.0, -19.4], [-1.2, -17.4]],
-      [[-4.0, -9.4], [-8.0, -11.2], [-7.4, -6.2], [-3.4, -4.2]],
-      /* 前面六条（横七竖八，几乎裹住） */
-      [[6.6, -8.8], [3.4, -11.8], [-3.0, -13.2], [-6.8, -10.4]],
-      [[5.8, -15.0], [2.2, -12.2], [-2.0, -14.4], [-5.4, -15.8]],
-      [[-6.0, -7.8], [-2.4, -6.0], [2.2, -7.4], [5.6, -5.8]],
-      [[-5.2, -12.6], [-1.6, -11.0], [1.6, -12.8], [4.6, -11.4]],
-      [[1.2, -17.6], [-1.2, -15.8], [1.8, -16.6], [3.0, -14.6]],
-      [[-3.0, -15.8], [0.4, -14.2], [2.6, -15.4], [4.2, -13.8]],
+      /* 背后两条 */
+      [[4.6, -13.4], [7.2, -16.6], [3.8, -18.6], [-1.0, -16.8]],
+      [[-3.8, -9.2], [-7.6, -10.8], [-7.0, -6.4], [-3.2, -4.6]],
+      /* 前面三条 */
+      [[6.2, -8.6], [3.2, -11.4], [-2.8, -12.8], [-6.4, -10.2]],
+      [[5.2, -14.8], [2.0, -12.0], [-1.8, -14.0], [-5.0, -15.4]],
+      [[-5.6, -8.0], [-2.2, -6.4], [2.0, -7.6], [5.2, -6.2]],
     ],
   });
 }
