@@ -8,7 +8,7 @@ import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import type { Action, GameState } from '../src/core/types.ts';
 import { placeGuards } from '../src/core/roguelike/loot-spots.ts';
 import { emptyProfile } from '../src/core/roguelike/profile.ts';
-import { bindRosterUnit, evacReadiness, initRunner, settleStage, updateActiveRaid } from '../src/core/roguelike/runner.ts';
+import { bindRosterUnit, evacReadiness, initRunner, tickRaidEscalation, settleStage, updateActiveRaid } from '../src/core/roguelike/runner.ts';
 import { createBarracksUnit, deploySquadForRaid } from '../src/core/roguelike/stash.ts';
 import { bindZoneAiAnchors, buildZoneLevel, EXTRACT_ZONES, zoneChests, zoneScenario, zoneDistances, zonePassable, type ExtractZone } from '../src/core/roguelike/zones.ts';
 
@@ -71,7 +71,7 @@ function raid(zone: ExtractZone, seed: number) {
     if (u.custom?.unitAiProfile !== 'core:sentry') return true;
     return dist(u, u.custom.aiHome as Point) <= Number(u.custom.aiLeash);
   });
-  let safe = inBounds(s), patrolMoves = 0, steps = 0;
+  let waves = 0, safe = inBounds(s), patrolMoves = 0, steps = 0;
   const rejected = new Set<string>();
   while (s.turn <= 60 && !s.winner && s.units.some(u => u.owner === 'A' && u.hp > 0)) {
     if (s.current === 'A' && evacReadiness(s, 'A').ok) {
@@ -79,7 +79,7 @@ function raid(zone: ExtractZone, seed: number) {
       const loot = result.taken.reduce((n, unit) => n + (unit.gear?.filter(Boolean).length ?? 0), 0)
         + result.permits.length + result.surplus.length;
       const exp = Object.values(result.expGainByUid).reduce((a, b) => a + b, 0);
-      return { turns: s.turn, safe, patrolMoves, loot, exp, success: 1, timeout: 0 };
+      return { turns: s.turn, safe, patrolMoves, waves, loot, exp, success: 1, timeout: 0 };
     }
     if (++steps > 100) throw Error(zone.id + ' 卡死 seed=' + seed);
     const action: Action = (s.current === 'A' ? lootAction(s) : aiNextAction(s, undefined, rejected)) ?? { type: 'END_TURN' };
@@ -100,9 +100,11 @@ function raid(zone: ExtractZone, seed: number) {
     snap = run.activeRaid.snap;
     s = result.state;
     if (s.winner === 'A') s.winner = null;
+    s.config.holdWinner = !s.units.some(u => u.owner === 'B' && !u.lootGuard && u.hp > 0);
+    if (!s.winner && tickRaidEscalation(s, ctx).spawned.length) waves++;
     safe &&= inBounds(s);
   }
-  return { turns: s.turn, safe, patrolMoves, loot: 0, exp: 0, success: 0, timeout: Number(s.turn > 60) };
+  return { turns: s.turn, safe, patrolMoves, waves, loot: 0, exp: 0, success: 0, timeout: Number(s.turn > 60) };
 }
 
 const rows = EXTRACT_ZONES.map(zone => {
@@ -119,9 +121,11 @@ const rows = EXTRACT_ZONES.map(zone => {
   });
   return { 战区: 'E' + zone.era, 尺寸: zone.size + '×' + zone.size, 局数: games.length,
     地貌数: new Set(scenarios.map(s => s.biome.id)).size, 局势数: new Set(scenarios.map(s => s.mutator.id)).size,
+    追兵波数: games.reduce((n, g) => n + g.waves, 0),
     最少巡逻移动: Math.min(...games.map(g => g.patrolMoves)),
     平均回合: mean(g => g.turns).toFixed(2), 撤离率: percent(mean(g => g.success)),
     平均带出: mean(g => g.loot).toFixed(2), 平均个体经验: mean(g => g.exp).toFixed(2),
     守点未越绳: percent(mean(g => Number(g.safe))), 场均巡逻移动: mean(g => g.patrolMoves).toFixed(2), 超时: timeouts };
 });
 console.table(rows);
+for (const row of rows) if (!row.追兵波数) throw Error(row.战区 + ' 未触发追兵');

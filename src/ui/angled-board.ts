@@ -5306,9 +5306,9 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
         /*
          * 地上的战利品（2026-11-29 真拾取）：一小团金色，走上去自动捡。
-         * 注意：这里没做迷雾过滤（fog 是按整块棋盘压暗的，没有逐格判据）——
+         * 视图已按视野裁剪，绘制时再跳过暗格。
          */
-        if (state.drops && state.drops.length > 0) {
+        if (!dark && state.drops && state.drops.length > 0) {
           const onTile = state.drops.filter((d) => d.x === x && d.y === y);
           const hasKey = onTile.some((d) => d.fromType === 'key');
           const here = onTile.filter((d) => d.fromType !== 'key').length;
@@ -5338,7 +5338,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
          * 箱子（2026-11-29）：走上去就开。三档用不同颜色，
          * 让玩家远远看一眼就知道"那一个值不值得绕路"。
          */
-        if (state.chests && state.chests.length > 0) {
+        if (!dark && state.chests && state.chests.length > 0) {
           const chest = state.chests.find((c) => c.x === x && c.y === y);
           if (chest) {
             const [cx2, cy2] = project(x + 0.5, y + 0.5, elevation + 0.3);

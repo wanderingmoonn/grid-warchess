@@ -1,6 +1,7 @@
 import type { RogueProfile } from './profile.ts';
 import { rankFromExp } from './exp.ts';
-import { makePermitId } from './items.ts';
+import { isPermitItem, makePermitId } from './items.ts';
+import { extractPermitsByEra, pickPermitWeighted } from './zones.ts';
 
 export const MAX_CONTRACTS = 3;
 export { ESCORT_SEAL } from './items.ts';
@@ -30,33 +31,53 @@ export interface RaidSummary {
 
 const templates: ContractDef[] = [
   { kind: 'procure', title: '前线采购', desc: '带出两件箱中物资', target: 2, reward: { gold: 80, exp: 10 } },
-  { kind: 'recon', title: '古道侦察', desc: '在二代或以上战区撤离', target: 1, reward: { gold: 50, permit: makePermitId('knight') } },
+  { kind: 'recon', title: '战区侦察', desc: '在二代或以上战区撤离', target: 1, reward: { gold: 50 } },
   { kind: 'eliminate', title: '拆除守卫塔', desc: '击败一座守卫塔', target: 1, reward: { gold: 120, keys: 1 } },
-  { kind: 'escort', title: '押运封条', desc: '携封条出勤并带回', target: 1, reward: { gold: 240, permit: makePermitId('tank') } },
+  { kind: 'escort', title: '押运封条', desc: '携封条出勤并带回', target: 1, reward: { gold: 240 } },
 ];
 
-function offer(n: number): ActiveContract {
-  return { ...structuredClone(templates[n % templates.length]), id: 'contract-' + n, accepted: false, completed: false, progress: 0 };
+function contractSeed(n: number): number {
+  return (Math.imul((n >>> 0) + 1, 2654435761) ^ 0x9e3779b9) >>> 0;
 }
 
-export function generateInitialContracts(seed = 0): ActiveContract[] {
-  return Array.from({ length: MAX_CONTRACTS }, (_, i) => offer(Math.abs(Math.trunc(seed)) % 4 + i));
+function rollContractPermit(kind: ContractDef['kind'], n: number, unlocked: readonly string[]): string | undefined {
+  const pool = kind === 'recon'
+    ? extractPermitsByEra(2, 3)
+    : kind === 'escort'
+      ? extractPermitsByEra(3, 5)
+      : [];
+  const unit = pickPermitWeighted(pool, unlocked, contractSeed(n));
+  return unit ? makePermitId(unit) : undefined;
 }
 
-// 只读合同编号和进度，目标及奖励从模板重建。
-export function parseContracts(raw: unknown): ActiveContract[] {
+function offer(n: number, unlocked: readonly string[] = []): ActiveContract {
+  const tpl = structuredClone(templates[n % templates.length]);
+  const permit = rollContractPermit(tpl.kind, n, unlocked);
+  if (permit) tpl.reward.permit = permit;
+  return { ...tpl, id: 'contract-' + n, accepted: false, completed: false, progress: 0 };
+}
+
+export function generateInitialContracts(seed = 0, unlocked: readonly string[] = []): ActiveContract[] {
+  return Array.from({ length: MAX_CONTRACTS }, (_, i) => offer(Math.abs(Math.trunc(seed)) % 4 + i, unlocked));
+}
+
+// 读合同编号、进度与合法许可奖励，目标和其余奖励按模板重建。
+export function parseContracts(raw: unknown, unlocked: readonly string[] = []): ActiveContract[] {
   const board: ActiveContract[] = [];
   for (const c of Array.isArray(raw) ? raw : []) {
     if (typeof c?.id !== 'string' || !/^contract-(0|[1-9]\d{0,11})$/.test(c.id)) continue;
-    const next = offer(Number(c.id.slice(9)));
+    const next = offer(Number(c.id.slice(9)), unlocked);
     if (board.some(b => b.kind === next.kind)) continue;
+    if ((next.kind === 'recon' || next.kind === 'escort') && typeof c?.reward?.permit === 'string' && isPermitItem(c.reward.permit)) {
+      next.reward.permit = c.reward.permit;
+    }
     next.accepted = c.accepted === true;
     if (next.accepted && Number.isSafeInteger(c.progress)) next.progress = Math.max(0, Math.min(c.progress, next.target));
     next.completed = next.progress === next.target;
     board.push(next);
     if (board.length === MAX_CONTRACTS) break;
   }
-  for (const c of generateInitialContracts()) {
+  for (const c of generateInitialContracts(0, unlocked)) {
     if (board.length < MAX_CONTRACTS && !board.some(b => b.kind === c.kind)) board.push(c);
   }
   return board;
@@ -68,6 +89,21 @@ export function acceptContract(board: readonly ActiveContract[], id: string) {
 
 export function abandonContract(board: readonly ActiveContract[], id: string) {
   return board.map(c => c.id === id && !c.completed ? { ...c, accepted: false, progress: 0 } : c);
+}
+
+/** 刷新一条未完成委托：清掉该条进度并替换为新的委托与重新抽取的许可奖励。 */
+export function refreshContract(
+  board: readonly ActiveContract[],
+  id: string,
+  unlocked: readonly string[] = [],
+): ActiveContract[] {
+  const target = board.find(c => c.id === id && !c.completed);
+  if (!target) return [...board];
+  const others = board.filter(c => c !== target);
+  let n = Math.max(0, ...board.map(c => Number(c.id.slice(9)))) + 1;
+  while (others.some(c => c.kind === templates[n % templates.length].kind)) n++;
+  const fresh = offer(n, unlocked);
+  return board.map(c => (c === target ? fresh : c));
 }
 
 export function evaluateContracts(board: readonly ActiveContract[], raid: RaidSummary) {
@@ -95,7 +131,7 @@ export function claimContract(p: RogueProfile, id: string, uid = p.barracks[0]?.
   return {
     ...p, gold: p.gold + gold, keys: p.keys + (keys ?? 0),
     permits: permit ? [...p.permits, permit] : p.permits,
-    contracts: p.contracts.map(c => c === done ? offer(n) : c),
+    contracts: p.contracts.map(c => c === done ? offer(n, p.unlockedUnits) : c),
     barracks: p.barracks.map(u => {
       if (!exp || u.uid !== uid) return u;
       const total = (u.exp ?? 0) + exp;

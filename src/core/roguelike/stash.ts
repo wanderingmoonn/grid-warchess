@@ -1,5 +1,5 @@
 import { UNIT_TYPES } from '../config.ts';
-import type { RogueProfile, RunEnding } from './profile.ts';
+import { syncDiscoveredItems, type RogueProfile, type RunEnding } from './profile.ts';
 import type { StageResult } from './runner.ts';
 import { newRun, type RosterUnit } from './run-state.ts';
 import { cityCapacity, ensureRosterIdentity, healRoster, validUnitType } from './roster.ts';
@@ -10,6 +10,15 @@ import { zoneById } from './zones.ts';
 
 export { DEFAULT_UNLOCKED_UNITS } from './profile.ts';
 export { ensureRosterIdentity } from './roster.ts';
+
+export function moveBarracksUnit(p: RogueProfile, uid: string, dir: -1 | 1): RogueProfile {
+  const i = p.barracks.findIndex(u => u.uid === uid);
+  const j = i + dir;
+  if (i < 0 || !p.barracks[j]) return p;
+  const barracks = [...p.barracks];
+  [barracks[i], barracks[j]] = [barracks[j], barracks[i]];
+  return { ...p, barracks };
+}
 
 export function createBarracksUnit(type: string, serial: number) {
   if (!validUnitType(type)) throw new Error('未知兵种');
@@ -114,6 +123,7 @@ export function deploySquadForRaid(p: RogueProfile, selectedUids: string[], seed
   }
   run.keys = p.keys;
   run.zoneId = zone.id;
+  run.unlockedUnits = [...p.unlockedUnits];
   run.cityEra = zone.era;
   run.nextSerial = p.nextSerial;
   run.wallProgress = (citySize - 2) * 2;
@@ -135,7 +145,9 @@ export function settleRaidToProfile(p: RogueProfile, result: StageResult, ending
   const surplus = success ? result.surplus : [];
   const summary = { ...result.summary, extracted: success };
   return {
-    ...p, bestStage: Math.max(p.bestStage, summary.era), clears: p.clears + Number(success && ending === 'clear'),
+    ...p, discoveredItems: syncDiscoveredItems({ ...p, barracks: [...p.barracks, ...returned] },
+      [...result.surplus, ...result.sold, ...result.discoveredInRaid ?? []]),
+    bestStage: Math.max(p.bestStage, summary.era), clears: p.clears + Number(success && ending === 'clear'),
     barracks: [...p.barracks, ...returned],
     fallen: [...lost.filter(u => u.uid).map(u => ({ ...u, gear: padGear([]) })), ...p.fallen].slice(0, 10),
     nextSerial: Math.max(p.nextSerial, result.nextSerial),

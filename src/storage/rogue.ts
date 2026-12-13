@@ -52,6 +52,8 @@ function checked(raw: string | null, external = false): RogueProgress | null {
     if (!['gold', 'keys', 'bestStage', 'runs', 'clears'].every(k => Number.isSafeInteger(p[k]) && p[k] >= 0)) return null;
     const progress = decode(JSON.stringify(p), JSON.stringify(obj.run));
     if (obj.run !== null && !progress.run) return null;
+    // 旧 WRE2 缺图鉴字段，补上从旧装备推导的值后仍逐字段双向校验。
+    if (!Object.hasOwn(p, 'discoveredItems')) p.discoveredItems = progress.profile.discoveredItems;
     if (!sameFields({ ...obj, profile: { ...p, v: 2 } }, progress)) return null;
     if (external && (p.v !== 2 || !sameFields(progress, obj))) return null;
     return progress;

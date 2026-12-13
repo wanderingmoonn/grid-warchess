@@ -27,6 +27,7 @@ export interface RogueProfile {
   unlockedUnits: string[];
   barracks: RosterUnit[];
   stash: string[];
+  discoveredItems?: string[];
   permits: string[];
   contracts: ActiveContract[];
   fallen: RosterUnit[];
@@ -60,10 +61,15 @@ export const DEPOSIT_RATIO = {
 
 export type RunEnding = keyof typeof DEPOSIT_RATIO;
 
+export function syncDiscoveredItems(p: RogueProfile, extra: readonly string[] = []): string[] {
+  const ids = [...p.discoveredItems ?? [], ...p.stash, ...p.barracks.flatMap(u => u.gear ?? []), ...extra];
+  return [...new Set(ids.filter((id): id is string => !!itemById(id)))];
+}
+
 export function emptyProfile(): RogueProfile {
   return {
     v: 2, gold: 0, keys: 0, bestStage: 0, runs: 0, clears: 0,
-    unlockedUnits: [...DEFAULT_UNLOCKED_UNITS], barracks: [], stash: [], permits: [],
+    unlockedUnits: [...DEFAULT_UNLOCKED_UNITS], barracks: [], stash: [], discoveredItems: [], permits: [],
     contracts: generateInitialContracts(), fallen: [], nextSerial: 1, selectedZoneId: 'zone-e1',
   };
 }
@@ -81,15 +87,18 @@ export function parseProfile(raw: string | null): RogueProfile {
     const list = (x: unknown): string[] => Array.isArray(x) ? x.filter(id => typeof id === 'string') : [];
     const barracks = ensureRosterIdentity(Array.isArray(obj.barracks) ? obj.barracks : [], obj.nextSerial);
     const fallen = ensureRosterIdentity(Array.isArray(obj.fallen) ? obj.fallen : [], barracks.nextSerial, barracks.roster);
-    return {
+    const unlockedUnits = [...new Set([...DEFAULT_UNLOCKED_UNITS, ...list(obj.unlockedUnits).filter(validUnitType)])];
+    const profile: RogueProfile = {
       v: 2, gold: natural(obj.gold), keys: natural(obj.keys), bestStage: natural(obj.bestStage),
       runs: natural(obj.runs), clears: natural(obj.clears),
       ...(obj.extracts !== undefined ? { extracts: natural(obj.extracts) } : {}),
-      unlockedUnits: [...new Set([...DEFAULT_UNLOCKED_UNITS, ...list(obj.unlockedUnits).filter(validUnitType)])],
+      unlockedUnits,
       barracks: barracks.roster, fallen: fallen.roster.slice(0, 10), nextSerial: fallen.nextSerial,
       stash: list(obj.stash).filter(id => itemById(id)), permits: list(obj.permits).filter(isPermitItem),
-      contracts: parseContracts(obj.contracts), selectedZoneId: zoneById(obj.selectedZoneId)?.id ?? 'zone-e1',
+      contracts: parseContracts(obj.contracts, unlockedUnits), selectedZoneId: zoneById(obj.selectedZoneId)?.id ?? 'zone-e1',
     };
+    profile.discoveredItems = syncDiscoveredItems({ ...profile, discoveredItems: list(obj.discoveredItems) });
+    return profile;
   } catch {
     return emptyProfile();
   }
