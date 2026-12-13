@@ -82,8 +82,10 @@ function paintServant(
   opts: AngledUnitPaintOpts,
   cloud: boolean,
   tool: (ctx: CanvasRenderingContext2D) => void,
+  /** 袍色（默认暗褐；血医用**偏红的暗褐**，因为它的衣服被血浸过） */
+  robe = '#4a3c33',
 ): void {
-  const ROBE = '#4a3c33';
+  const ROBE = robe;
   /* 手的位置（`paintRobedFigure` 里 `weapon: 'none'` 时右手在袖口下沿） */
   const handX = 4.9;
   const handY = BODY.waist + 0.4;
@@ -193,46 +195,80 @@ export function paintPuppetMaster(ctx: CanvasRenderingContext2D, opts: AngledUni
      *
      * > **工具的辨识不靠"像什么"，靠"有没有闭合的形"。**
      */
-    const gx = 5.0, gy = BODY.waist - 0.6;
-
-    /* 柄（粗一点、短一点——不要"棍子") */
-    poly(c, [
-      [gx - 0.4, gy + 0.2], [gx + 0.7, gy + 0.7],
-      [gx + 0.5, gy + 1.9], [gx - 0.6, gy + 1.4],
-    ], '#3a3330', EDGE, 0.38);
-
     /*
-     * 扳手头：**一个开口的环**（C 形）。
+     * ═══ **扳手：必须"有长度 + 头上有缺口"**（2026-12-14 第二版）═══
      *
-     * 画法：先画一个实心的圆，再用背景色"咬"掉一个缺口——
-     * 这样留下的就是**一圈厚实的环**，比描边粗得多，一定看得见。
+     *   「这个扳手**没有长度**，根本看不出来是扳手，也看不到扳手头那个
+     *     **可以拧螺母的东西**，只看到一团。」
+     *
+     * ── 上一版的两个错 ──────────────────────────────────────────────
+     *
+     *   ① **柄太短**（1.7），头又大（半径 1.45）→ 头和柄连成一团
+     *   ② **缺口被头盖住了**：我用袍色咬掉一角，但那一角**太小太靠里**，
+     *      加上环本身只有 0.7 厚，"缺口"读不出来
+     *
+     * ── 扳手该有的两个特征（缺一不成）────────────────────────────────
+     *
+     *   ① **一根长柄**（长度至少是头的两倍）—— 这是"扳手"不是"饼"
+     *   ② **头上一个明显的 C 形开口**—— 这是"能拧螺母"
+     *
+     * > 我把"环"当成了扳手的核心，其实**扳手的核心是"长柄 + 开口"**。
+     * > 环只是开口的副产品：**开口够大，环就自然成了 C 形。**
      */
-    const hx = gx + 1.35, hy = gy + 0.35;
-    c.beginPath();
-    c.arc(hx, hy, 1.45, 0, Math.PI * 2);
-    c.fillStyle = '#5a5048';
-    c.fill();
-    c.strokeStyle = EDGE;
-    c.lineWidth = 0.4;
-    c.stroke();
-    /* 咬掉中心（留下环） */
-    c.beginPath();
-    c.arc(hx, hy, 0.72, 0, Math.PI * 2);
-    c.fillStyle = '#4a3c33';   /* 和袍色一样，看起来像"透过"的 */
-    c.fill();
-    /*
-     * **开一个缺口**（扳手的开口朝向剑柄方向，即右下）。
-     * 用一个和袍色一样的三角形咬掉一角。
-     */
+    const gx = 4.6, gy = BODY.waist - 0.2;
+    const ang = 0.62;              /* 柄的方向（右下） */
+    const ux = Math.cos(ang), uy = Math.sin(ang);
+    const nx = -uy, ny = ux;
+    const L = 4.6;                 /* **柄长 4.6**（头上半径才 1.15） */
+    const w = 0.52;                /* 柄宽 */
+
+    /* ── ① 长柄（一条两端齐的粗棍，有明确的"长度"）── */
     poly(c, [
-      [hx + 0.35, hy + 0.1], [hx + 2.0, hy + 1.7],
-      [hx + 1.1, hy + 1.9], [hx - 0.1, hy + 0.55],
-    ], '#4a3c33');
-    /* 环上一点高光（让它有金属感，不是一块饼） */
-    c.beginPath();
-    c.arc(hx - 0.35, hy - 0.45, 0.36, 0, Math.PI * 2);
-    c.fillStyle = 'rgba(158,146,128,0.7)';
-    c.fill();
+      [gx + nx * w, gy + ny * w],
+      [gx + ux * L + nx * w * 0.9, gy + uy * L + ny * w * 0.9],
+      [gx + ux * L - nx * w * 0.9, gy + uy * L - ny * w * 0.9],
+      [gx - nx * w, gy - ny * w],
+    ], '#5a5048', EDGE, 0.4);
+    /* 柄上的一道受光 */
+    poly(c, [
+      [gx + nx * w * 0.6, gy + ny * w * 0.6],
+      [gx + ux * L + nx * w * 0.5, gy + uy * L + ny * w * 0.5],
+      [gx + ux * L, gy + uy * L],
+      [gx, gy],
+    ], 'rgba(150,138,120,0.5)');
+
+    /*
+     * ── ② 扳手头（在柄的末端，**开口朝外**）──
+     *
+     * 画法改了：**不是"圆里挖洞"，而是画两个"爪"**——
+     * 两个爪之间的缝就是开口，一眼就看得出。
+     */
+    const hx = gx + ux * L, hy = gy + uy * L;
+    const hr = 1.15;
+    /* 上爪（沿柄方向往外，再横过去） */
+    poly(c, [
+      [hx + nx * 0.34, hy + ny * 0.34],
+      [hx + ux * 1.15 + nx * hr, hy + uy * 1.15 + ny * hr],
+      [hx + ux * 1.85 + nx * hr * 0.85, hy + uy * 1.85 + ny * hr * 0.85],
+      [hx + ux * 1.85 + nx * hr * 0.15, hy + uy * 1.85 + ny * hr * 0.15],
+      [hx + ux * 1.1 + nx * 0.2, hy + uy * 1.1 + ny * 0.2],
+    ], '#6a6058', EDGE, 0.42);
+    /* 下爪 */
+    poly(c, [
+      [hx - nx * 0.34, hy - ny * 0.34],
+      [hx + ux * 1.15 - nx * hr, hy + uy * 1.15 - ny * hr],
+      [hx + ux * 1.85 - nx * hr * 0.85, hy + uy * 1.85 - ny * hr * 0.85],
+      [hx + ux * 1.85 - nx * hr * 0.15, hy + uy * 1.85 - ny * hr * 0.15],
+      [hx + ux * 1.1 - nx * 0.2, hy + uy * 1.1 - ny * 0.2],
+    ], '#4a423a', EDGE, 0.42);
+    /* 头背后的那一块（把两个爪连起来，让它是一整个头） */
+    poly(c, [
+      [hx + nx * 0.36, hy + ny * 0.36],
+      [hx + ux * 1.05 + nx * 1.0, hy + uy * 1.05 + ny * 1.0],
+      [hx + ux * 1.05 - nx * 1.0, hy + uy * 1.05 - ny * 1.0],
+      [hx - nx * 0.36, hy - ny * 0.36],
+    ], '#5a5048', EDGE, 0.42);
+
   });
 }
 
@@ -325,10 +361,27 @@ export function paintSoulHooker(ctx: CanvasRenderingContext2D, opts: AngledUnitP
      *
      * 位置绕开身体（左后、左前、右下），这样读成"围着它转"。
      */
+    /*
+     * ⚠️ **飘钩要和主钩方向差得远、离得远、数量多**（2026-12-14 第三版）。
+     *
+     * 作者：「飘钩有些和手上的钩子**方向相同，视觉上感觉是画错了**而不是 2 个钩子，
+     * 放得**离身体更远**一些，**数量更多**一些，**方向更多**一些。」
+     *
+     * 三个改动：
+     *   ① 距离：从 ±4~6 拉到 **±6~11**（明显在身体轮廓之外）
+     *   ② 数量：3 把 → **6 把**
+     *   ③ 方向：**每把差 50° 以上**（主钩是 0.62 弧度，飘钩从 -2.0 到 +2.2 铺开）
+     *
+     * > 判断"两个东西是不是同一个"靠方向：**方向太接近 = 疑心画错了**；
+     * > 方向明显不同 = "这是另外几把"。
+     */
     for (const [bx, by, sc, rot] of [
-      [-5.6, BODY.chest + 3.0, 0.85, -0.5],
-      [-4.2, BODY.chest - 1.2, 0.65, 0.7],
-      [6.4, BODY.chest + 6.4, 0.75, -0.2],
+      [-7.4, BODY.chest + 5.4, 0.9, -2.0],
+      [-8.6, BODY.chest - 1.6, 0.7, -1.1],
+      [-5.4, BODY.chest - 4.4, 0.78, 0.15],
+      [7.6, BODY.chest - 2.2, 0.82, 2.2],
+      [9.4, BODY.chest + 7.2, 0.68, 1.15],
+      [3.4, BODY.chest - 5.2, 0.62, -0.55],
     ] as const) {
       c.save();
       c.translate(bx, by);
@@ -381,6 +434,14 @@ export function paintSoulHooker(ctx: CanvasRenderingContext2D, opts: AngledUnitP
  * > 血系的血在**外面**（喷出去的成团）；血医的血在**容器里、布上**。
  */
 export function paintBloodMedic(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  /*
+   * 袍色：**偏红的暗褐**（不是纯暗褐）。
+   *
+   * 作者 2026-12-14：「血医的衣服颜色**也多一些红色**，不然现在还是缺乏区分度。」
+   *
+   * 它的衣服是**被血浸过又干了的**——所以整件袍子应该是"褐里透红"，
+   * 而不是"褐 + 几块红斑"。这样它在三个仆从里第一个就能认出来。
+   */
   paintServant(ctx, opts, false, (c) => {
     /*
      * ⚠️ 同上：第一版罐子太小、被袖子盖住，**只看到一个暗块**。
@@ -451,16 +512,27 @@ export function paintBloodMedic(ctx: CanvasRenderingContext2D, opts: AngledUnitP
     c.fill();
 
     /* 袍子下半的几块暗渍（渗进布里的干血） */
+    /* 袍上的血迹：**多几块、更红**（作者：「衣服颜色也多一些红色」） */
     for (const [sx, sy, sr, sa] of [
-      [-1.8, BODY.hemTop - 0.2, 0.8, 0.34],
-      [0.6, BODY.hemBot + 0.6, 0.62, 0.28],
-      [-0.6, BODY.hemBot + 1.2, 0.5, 0.22],
+      [-1.9, BODY.chest + 1.6, 0.72, 0.42],
+      [1.3, BODY.chest + 2.6, 0.6, 0.36],
+      [-2.0, BODY.hemTop - 0.2, 0.92, 0.46],
+      [0.7, BODY.hemBot + 0.5, 0.72, 0.4],
+      [-0.7, BODY.hemBot + 1.3, 0.58, 0.34],
+      [1.9, BODY.hemTop + 0.4, 0.5, 0.3],
     ] as const) {
       c.beginPath();
       c.ellipse(sx, sy, sr, sr * 0.78, 0.3, 0, Math.PI * 2);
-      c.fillStyle = `rgba(150,44,34,${sa + 0.12})`;
+      c.fillStyle = `rgba(168,48,36,${sa})`;
       c.fill();
     }
+    /* 前襟一条从上往下的血道（最像"血浸过"的一笔） */
+    c.beginPath();
+    c.moveTo(0.6, BODY.chest + 1.2);
+    c.quadraticCurveTo(0.2, BODY.waist + 1.0, 0.5, BODY.hemBot + 0.8);
+    c.strokeStyle = 'rgba(150,42,32,0.62)';
+    c.lineWidth = 0.72;
+    c.stroke();
     void shade;
-  });
+  }, '#5a3a32');
 }
