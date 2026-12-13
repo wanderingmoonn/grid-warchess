@@ -57,17 +57,28 @@ export function paintRunes(
    * 外发光的作用是"把字从背景里抠出来"，所以它必须和背景反着来：
    * 黑字在黑底上要紫光，金字在黑红底上要橙红光。
    */
+  /*
+   * ⚠️ **金色要"亮"**（2026-12-14 作者：「金色还不够亮」）。
+   *
+   * 原来 `rgba(236,190,88)` 是中黄，压在金袍上**读不出来**（同色系、同明度）。
+   * 现在提到 **`#ffe9a8` 那种偏白的金**，外发光也加亮加宽——
+   * 让符文"浮"在袍子之上，而不是和袍子混在一起。
+   */
   const glowColor = tone === 'gold'
-    ? 'rgba(255,196,96,VAR)'    /* 金色的外发光：暖橙 */
+    ? 'rgba(255,224,150,VAR)'   /* 金色的外发光：暖白 */
     : 'rgba(178,132,232,VAR)';  /* 黑色的外发光：紫 */
   const haloColor = tone === 'gold'
-    ? 'rgba(232,168,64,VAR)'
+    ? 'rgba(255,206,110,VAR)'
     : 'rgba(126,86,180,VAR)';
   const bodyColor = tone === 'gold'
-    ? 'rgba(236,190,88,VAR)'    /* 符文本体：金 */
+    ? 'rgba(255,236,168,VAR)'   /* 符文本体：亮金（接近白） */
     : 'rgba(8,3,18,VAR)';       /* 符文本体：黑 */
 
   const fill = (tpl: string, a: number): string => tpl.replace('VAR', a.toFixed(3));
+
+  /* 金色要更"硬"一点：线粗一档、发光范围大一点（黑字反而要细，才像墨） */
+  const bodyW = tone === 'gold' ? 0.56 : 0.44;
+  const blur = tone === 'gold' ? 5.6 : 4.0;
 
   for (const [bx, by, sz, rot0, period] of seeds) {
     const float = Math.sin((t / period) * Math.PI * 2) * 1.2;
@@ -80,7 +91,7 @@ export function paintRunes(
     /* ① 外发光（粗一圈，把字从背景里抠出来） */
     ctx.save();
     ctx.shadowColor = fill(glowColor, alpha * 0.95);
-    ctx.shadowBlur = 4.0;
+    ctx.shadowBlur = blur;
     ctx.beginPath();
     runePath(ctx);
     ctx.strokeStyle = fill(haloColor, alpha * 0.45);
@@ -92,7 +103,7 @@ export function paintRunes(
     ctx.beginPath();
     runePath(ctx);
     ctx.strokeStyle = fill(bodyColor, Math.min(1, alpha + 0.2));
-    ctx.lineWidth = 0.44;
+    ctx.lineWidth = bodyW;
     ctx.lineCap = 'round';
     ctx.stroke();
     ctx.restore();
@@ -114,12 +125,24 @@ export const HEIR_RUNE_SEEDS: ReadonlyArray<readonly [number, number, number, nu
 
 /** 帝系的位置：**更多、更外、更高**（它是"写满了字"的东西） */
 export const IMPERIAL_RUNE_SEEDS: ReadonlyArray<readonly [number, number, number, number, number]> = [
-  [-8.6, -17.0, 1.15, 0.3, 6.1],
-  [8.4, -15.4, 1.05, -0.6, 7.7],
-  [-7.4, -10.2, 0.95, 1.2, 5.9],
-  [7.8, -8.0, 0.9, 0.9, 8.3],
-  [-4.6, -21.6, 0.85, -1.1, 6.9],
-  [5.2, -20.4, 1.0, 1.5, 9.1],
-  [-9.4, -4.0, 0.8, 0.5, 7.1],
-  [9.6, -3.2, 0.75, -0.4, 6.5],
+  /* ⚠️ **8 道 → 14 道，并且整体放大 1.25 倍**（2026-12-14）。
+   *
+   * 只加数量、只提颜色都不够——**符文太小就"碎"了**，
+   * 一片碎金点读成"噪点"，不是"经文"。
+   *
+   * 14 道 + 放大，才读成"一圈围着它的字"。 */
+  [-9.2, -17.4, 1.45, 0.3, 6.1],
+  [9.0, -15.8, 1.32, -0.6, 7.7],
+  [-7.8, -10.2, 1.20, 1.2, 5.9],
+  [8.2, -8.0, 1.14, 0.9, 8.3],
+  [-4.8, -22.2, 1.08, -1.1, 6.9],
+  [5.4, -20.8, 1.26, 1.5, 9.1],
+  [-9.8, -3.6, 1.02, 0.5, 7.1],
+  [10.0, -2.8, 0.96, -0.4, 6.5],
+  [-1.9, -24.2, 0.99, 0.8, 8.7],
+  [2.1, -23.4, 1.04, -1.5, 7.3],
+  [-10.4, -12.6, 0.92, 1.9, 6.7],
+  [10.6, -9.8, 0.90, 0.2, 9.3],
+  [-6.4, -24.8, 0.84, -0.7, 8.1],
+  [7.4, -22.6, 0.94, 1.1, 7.9],
 ];

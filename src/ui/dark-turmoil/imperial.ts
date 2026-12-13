@@ -929,8 +929,8 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
    * `lift` 是飞行抬升（air 时 5.4），地面单位就是 0。
    */
   /* 腿（袍子不画腿，要单独画——下摆到 -6.2 就结束了） */
-  drawLegs(ctx, shade('#8a6a20', -0.42), shade('#8a6a20', -0.14), EDGE);
-  drawRobedBody(ctx, '#8a6a20', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
+  drawLegs(ctx, shade('#b08a2a', -0.42), shade('#b08a2a', -0.14), EDGE);
+  drawRobedBody(ctx, '#b08a2a', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
 
   /* ═══ 面部：一团暗影笼罩 ═══ */
   {
@@ -958,7 +958,7 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
   }
 
   /* ═══ 道冠（照修士 `drawCrown` 的 1 级：束髻 + 金簪），但暗金 ═══ */
-  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#8a6a20', EDGE, 1);
+  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#b08a2a', EDGE, 1);
 
   /* ═══ 金色符文 ═══ */
   paintRunes(ctx, IMPERIAL_RUNE_SEEDS, t, 'gold');
@@ -1048,8 +1048,8 @@ export function paintMortalImmortal(ctx: CanvasRenderingContext2D, opts: AngledU
   }
 
   /* 道袍（**原样抄的**），比仙帝多一点红——它还没老透 */
-  drawLegs(ctx, shade('#5e2024', -0.34), shade('#5e2024', -0.12), EDGE);
-  drawRobedBody(ctx, '#5e2024', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
+  drawLegs(ctx, shade('#6e2428', -0.34), shade('#6e2428', -0.12), EDGE);
+  drawRobedBody(ctx, '#6e2428', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
 
   /* 脸（**有脸** —— 和仙帝的唯一差别） */
   drawHead(ctx, 0.1 + 0.6, BODY.headY, '#a89286', '#86706a', EDGE);
@@ -1059,7 +1059,7 @@ export function paintMortalImmortal(ctx: CanvasRenderingContext2D, opts: AngledU
   ctx.fillRect(0.1 + 0.6 + 0.62, BODY.headY + 0.12, 0.26, 0.3);
 
   /* 头发 + 束髻（`drawCrown` 的 1 级） */
-  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#5e2024', EDGE, 1);
+  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#6e2428', EDGE, 1);
 
   /* 金色符文（比仙帝疏一些） */
   paintRunes(ctx, IMPERIAL_RUNE_SEEDS.slice(0, 5), t, 'gold');
