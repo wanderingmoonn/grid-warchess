@@ -5052,20 +5052,44 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
        * 第一帧——这正是"发光壳画出来了、但不流动"的原因
        * （查了很久：hasAnimatedUnits 返回 true、rAF 在跑、glow 分支却只被调了 2 次）。
        *
-       * 所以会动的兵只**登记**、不落笔，由 paintSlowUnits() 每帧在主画布上补。
+       * 所以会动的兵只**登记**、不落笔，由 `composeCanvasFrame` 末尾那个
+       * `if (slowUnits.length …)` 循环每帧在主画布上补。
        * 代价：这类兵会被画在所有地形之后（地形压不住他）。
        * 目前只有 8 级修士用得到，他本来就带一圈发光，盖在地形上是对的。
        */
       const artId = state.unitTypes[unit.type]?.artId ?? unit.type;
       /*
-       * 会动的兵：**照样画进静态层**（保证任何路径下都看得见），
-       * 同时记进 slowUnits，让 composeCanvasFrame 每帧再盖一层新的上去。
+       * ⚠️ **会动的兵不进静态层**（2026-12-13 第三版，用户报"搏动时两张贴图同时存在"）。
        *
-       * 2026-12-12 第二版：上一版是跳过不画、只靠每帧补画，
-       * 结果页面缩放（浏览器级）时走了另一条渲染路径、没有补画那一步，
-       * 单位就整个消失了——只剩地形。宁可多画一遍，也不能有看不见的路径。
+       * ── 这段的历史，值得记下来 ────────────────────────────────
+       *
+       * 第一版（2026-12-12）：跳过不画、只靠每帧补画
+       *   → 页面缩放（浏览器级）时走了另一条渲染路径、没有补画，单位整个消失。
+       *
+       * 第二版：为了"任何路径都看得见"，**照样画进静态层 + 每帧再盖一层**。
+       *   → 对 8 级修士那种**轮廓不变、只是颜色在流**的发光壳，盖上去没问题。
+       *     但血核是**整体缩放**的：静态层里留着一个 time=0 的小血核，
+       *     每帧又盖一个大的上去——**两个尺寸同时可见**。
+       *     用户看到的就是"搏动前后的贴图同时存在"。
+       *
+       * 第三版（现在）：**静态层不落笔，只在"没有动画循环"的路径里补画一次**。
+       *   两条路径都覆盖到了，而且**不存在底图残留**：
+       *
+       *     · 有动画循环（hasAnimatedUnits 真）：每帧 composeCanvasFrame 会画
+       *     · 无动画循环（页面隐藏/静态快照）：下面 `composeCanvasFrame(0, false)`
+       *       之后 composeCanvasFrame 内部的 slowUnits 循环会补画
+       *
+       * 判据：**这个兵每帧的形状会不会变？**
+       *   会变（缩放/位移）→ 必须不落笔，否则一定留残影
+       *   只是颜色/亮度变 → 落笔也没事，但统一处理更省心
        */
-      if (isUnitAnimating(artId, unit)) slowUnits.push(unit);
+      if (isUnitAnimating(artId, unit)) {
+        slowUnits.push(unit);
+        /* 只登记不落笔——静态层里不能有它，否则会和每帧的补画叠在一起 */
+        unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
+          paintUnit(ctx, unit, terrain, selected, target, ui?.me, false) });
+        return;
+      }
       paintUnit(targetCtx, unit, terrain, false, false, ui?.me);
       unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
         paintUnit(ctx, unit, terrain, selected, target, ui?.me, false) });
@@ -5500,6 +5524,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         stopAnimation();
         clearWaterBase();
         composeCanvasFrame(0, false);
+        /*
+         * ⚠️ **必须补画会动的兵**（2026-12-13）。
+         *
+         * 它们现在不在静态层里（`drawUnit` 只登记不落笔，为了不留残影）。
+         * 这条路径没有动画循环，`composeCanvasFrame` 画完之后没人再补——
+         * 不补的话，页面隐藏/静态快照时它们会**整个消失**
+         * （2026-12-12 第一版就是这么翻的：只剩地形）。
+         *
+         * `composeCanvasFrame` 内部末尾那个 `if (slowUnits.length …)` 循环
+         * 每帧都会把会动的兵补画上去，所以这条路径拍下来的画面是完整的。
+         */
         staticCtx.setTransform(1, 0, 0, 1, 0, 0);
         staticCtx.clearRect(0, 0, width, height);
         staticCtx.drawImage(canvas, 0, 0);
