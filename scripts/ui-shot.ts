@@ -1602,8 +1602,16 @@ if (ARGS.includes('angled')) {
   if (ARGS.some((a) => a.startsWith('solo='))) {
     for (let i = 0; i < 3; i += 1) { await click('[data-act="zoom-in"]'); await sleep(120); }
     await sleep(400);
+    /*
+     * 取景中心跟着档位走：`stack` 把两个人摆在第 3 行（同格），
+     * 普通 solo 摆在正中 (6,6)。写死一个坐标会让另一档截到空地
+     * （2026-12-13 撞了一次：截出来全是草）。
+     */
+    const soloRow = ARGS.includes('stack') ? 3 : 6;
+    const soloX0 = ARGS.includes('stack') ? 5 : 5;
+    const soloX1 = ARGS.includes('stack') ? 7 : 7;
     const box = await evaluate(`(() => {
-      var a = window.__boardPoint.of(5, 3), b = window.__boardPoint.of(7, 3);
+      var a = window.__boardPoint.of(${soloX0}, ${soloRow}), b = window.__boardPoint.of(${soloX1}, ${soloRow});
       if (!a || !b) return null;
       var top = Math.min(a.clientY, b.clientY);
       return { x: Math.min(a.clientX, b.clientX) - 60, y: top - 110,

@@ -35,7 +35,7 @@
  *   · **不要放大**。那个骷髅兵本来就是标准尺寸，放大就比修士高一头。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
-import { BONE, EDGE, EDGE_SOFT } from './palette.ts';
+import { BONE, CORRUPT, EDGE, EDGE_SOFT } from './palette.ts';
 
 /**
  * 画一个多边形。
@@ -141,8 +141,11 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
   const bone = BONE.body;
   const boneDark = BONE.dark;
   const boneLit = BONE.light;
-  /* 骨头缝里的脏绿——只用在关节和骨缝，多了就成绿骷髅了。 */
-  const grime = BONE.glow;
+  /*
+   * 脊柱节之间那几粒——**黑红，不用脏绿**（2026-12-13 改）。
+   * 全身只能有一个能量色：绿+红同时出现，读起来是"发霉的骨头"，
+   * 不是"被黑暗力量驱使"。绿留给后面的诡异系（`ROT`）。
+   */
 
   /* ── ① 影子（贴地，先画） ───────────────────────────────────── */
   ctx.beginPath();
@@ -201,8 +204,10 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
     const t = i / 2;
     const y = SK.hip - 1.8 - t * 4.6;
     const x = lean * t;
-    ctx.fillStyle = grime;
+    ctx.fillStyle = CORRUPT.body;
     ctx.fillRect(x - 0.36, y, 0.72, 0.48);
+    ctx.fillStyle = CORRUPT.light;
+    ctx.fillRect(x - 0.12, y + 0.12, 0.24, 0.22);
   }
 
   /* ── ⑤ 胸腔：**一整块亮骨 + 两道横缝** ──────────────────────
@@ -297,10 +302,24 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
   poly(ctx, [[hx + 0.42, hy - 1.32], [hx + 1.45, hy - 1.32],
     [hx + 1.75, hy + 0.3], [hx + 1.05, hy + 1.75], [hx + 0.46, hy + 1.75]],
     bone, EDGE_SOFT, 0.32);
-  /* 两个眼窝：**实心黑块**（照抄骷髅兵的 0.85×0.75 黑方块，比圆更好读） */
-  ctx.fillStyle = '#0a0806';
-  ctx.fillRect(hx - 0.92, hy - 0.5, 0.85, 0.78);
-  ctx.fillRect(hx + 0.38, hy - 0.5, 0.85, 0.78);
+  /* 两个眼窝：黑底 + **深处一点暗红**（"眼里有东西"，不是发光的眼）。
+   *
+   * 用户 2026-12-13：「加一些黑红光效来营造被黑暗力量纠缠驱使的状态」。
+   * 眼窝是唯一能让人"觉得它还活着"的地方，但**不能画成亮红灯泡**——
+   * 那会变成"红色眼睛的骷髅"，是另一个物种。这里给的是：
+   * 黑窝 + 一道很暗的红 + 一个极小的亮芯，读起来是"里面有东西在动"。 */
+  for (const ex of [hx - 0.5, hx + 0.8]) {
+    ctx.fillStyle = '#0a0806';
+    ctx.fillRect(ex - 0.42, hy - 0.5, 0.85, 0.78);
+    /* 眼眶下半部的暗红（上暗下亮，像罐子里有火烧着） */
+    ctx.fillStyle = CORRUPT.body;
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(ex - 0.38, hy - 0.04, 0.76, 0.32);
+    ctx.globalAlpha = 1;
+    /* 亮芯：0.22 宽。上限就在这里——再大就从"里面有东西"变成"红眼怪物"。 */
+    ctx.fillStyle = CORRUPT.light;
+    ctx.fillRect(ex - 0.11, hy + 0.02, 0.22, 0.18);
+  }
   /* 齿颌：四道短竖线（横缝会读成"闭着嘴的人"） */
   ctx.strokeStyle = EDGE_SOFT;
   ctx.lineWidth = 0.38;
@@ -311,13 +330,108 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
     ctx.stroke();
   }
 
-  /* ── ⑩ 最后：骨缝里一点脏绿的光（只点两处） ──────────────────
-   * 这是"被驱动"的唯一表达：骨头之间有东西在动。
-   * 多了就变成荧光骷髅，所以只有胸口和骨盆中间两处。 */
-  ctx.fillStyle = 'rgba(154,168,96,0.40)';
-  ctx.beginPath(); ctx.arc(lean * 0.5, SK.chest + 2.4, 0.82, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(138,122,58,0.28)';
-  ctx.beginPath(); ctx.arc(-0.2, SK.hip - 1.2, 0.62, 0, Math.PI * 2); ctx.fill();
+  /* ── ⑩ 骨缝里渗出的黑红 ──────────────────────────────────────
+   *
+   * 这是"被黑暗力量驱使"的主表达，四个位置，**全在骨头的缝隙里**：
+   *   脊柱节之间 / 胸腔肋缝 / 骨盆两半之间 / 肩关节缝
+   *
+   * ⚠️ 必须在骨头**之后**画（画在底下会被骨头盖住），而且要贴缝、
+   * 不能糊一整片——糊一片就成了"身上有块红斑"。
+   */
+  /*
+   * ⚠️ 第一版这六个散布的缝**糊成了一片红斑**（横在胸腹之间），
+   * 读起来是"被捅了一刀"，不是"骨头里在烧"。
+   *
+   * 只有三条纠正，而且**每条都窄过 0.2**：
+   *   ① **一道竖缝**贴脊柱（从上到下一条线，读"中轴里有东西"）
+   *   ② 胸腔只留**一条**横缝（不是两道叠）
+   *   ③ 骨盆缝（最短的一条）
+   *
+   * 大忌是"面积"——黑红一有面积就从"裂缝里的光"变成"血迹"。
+   */
+  const seams: ReadonlyArray<readonly [number, number, number, number]> = [
+    /* 脊柱：**断成三小段**，不是一根通到底的棍子。
+     * 一整根读起来是"身体里插了一根红管子"，断开的缝才像"火从缝里冒"。 */
+    [lean * 0.28 - 0.075, SK.hip - 2.0, 0.15, 1.15],
+    [lean * 0.48 - 0.075, SK.hip - 3.9, 0.15, 1.35],
+    [lean * 0.68 - 0.075, SK.chest + 4.2, 0.15, 1.25],
+    [lean * 0.78, SK.chest + 2.5, 1.15, 0.19],         // 胸腔一条横缝
+    [-0.02, SK.hip - 2.75, 0.14, 0.8],                 // 骨盆缝
+    [1.55, -3.55, 0.5, 0.14],                          // 右膝缝
+  ];
+  for (const [x, y, w, h] of seams) {
+    /* 外圈：**很淡、很窄**的溢出（0.9 倍宽，别铺开） */
+    ctx.fillStyle = 'rgba(140,26,24,0.26)';
+    ctx.fillRect(x - w * 0.55, y - h * 0.18, w * 2.1, h * 1.36);
+    /* 芯：缝本身 */
+    ctx.fillStyle = CORRUPT.body;
+    ctx.fillRect(x, y, w, h);
+    /* 最亮的一道：只在缝的中间一小段（读"烧得最旺的地方"） */
+    ctx.fillStyle = CORRUPT.light;
+    if (h > w) ctx.fillRect(x + w * 0.16, y + h * 0.32, w * 0.68, h * 0.36);
+    else ctx.fillRect(x + w * 0.32, y + h * 0.16, w * 0.36, h * 0.68);
+  }
+
+  /* ── ⑪ 身外几缕黑红的烟丝（纠缠感） ──────────────────────────
+   *
+   * ⚠️ **必须是丝，不是雾、不是光环**。
+   * 雾会被读成"身上有一层脏"；光环会被读成"带法术 buff"。
+   * 只有**几根细的、往上飘的、断开的东西**才读得出"有什么在缠着它"。
+   *
+   * 三根丝，都从身体内部某个骨缝出发，往上/往外飘一小段就断。
+   */
+  /*
+   * ⚠️ 第一版这三根的方向是错的：从胸口**往里**弯，看起来像"身上的疤"。
+   *
+   * 烟丝必须**从轮廓往外、往上**走，末端离开身体——
+   * 那是"有什么东西从它身上散出去"，才是"纠缠/驱使"。
+   * 起点都在骨缝（贴身），终点全在身体轮廓之外。
+   */
+  /*
+   * ⚠️ **起点必须在轮廓外沿，不能在身体中央**（2026-12-13 第二版）。
+   *
+   * 前两版都把起点放在胸口（身体中间），于是烟丝**必须穿过躯干**才能飘出去，
+   * 画出来是"身上有两个红叉"。现在起点贴在最外缘（肩外 2.6、腰外 2.4），
+   * 整根丝都在身体外面——烟是"从身上冒出去"的，不是"从身体里穿出来的"。
+   */
+  const wisps: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    // [起点x, 起点y, 终点x, 终点y, 线宽]
+    [-2.9 + lean, SK.chest + 1.0, -5.4, SK.chest - 3.6, 0.46],   // 左肩外 → 左上
+    [3.1 + lean, SK.chest + 0.6, 5.6, SK.chest - 3.0, 0.42],     // 右肩外 → 右上
+    [-2.4, SK.ribBot + 1.6, -4.8, SK.ribBot + 4.4, 0.34],        // 腰左外 → 左下
+  ];
+  for (const [x0, y0, x1, y1, lw] of wisps) {
+    const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+    grad.addColorStop(0, 'rgba(232,86,58,0.92)');    // 根部亮
+    grad.addColorStop(0.4, 'rgba(160,32,26,0.60)');
+    grad.addColorStop(1, 'rgba(58,10,12,0)');        // 末端散掉
+    /*
+     * 两段贝塞尔，画成 **S 形**：先往外一甩，再往上收尾。
+     *
+     * 一段二次曲线怎么调都是"一条弯的线"，读起来像刺。
+     * S 形（先外后内）才是烟被风带走的样子。
+     */
+    const out = Math.sign(x1 - x0) || -1;
+    const spanX = Math.abs(x1 - x0);
+    const spanY = Math.abs(y1 - y0);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.bezierCurveTo(
+      x0 + out * spanX * 0.55, y0 + spanY * 0.10,      // ① 先往外、略往下（根部有重量）
+      x0 + out * spanX * 0.55, y1 + spanY * 0.30,      // ② 拉直段
+      x1, y1,                                          // ③ 末端
+    );
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    /* 根部加一个很淡的"鼓包"：烟从缝里出来时是最粗的，纯线条看不出粗细变化 */
+    ctx.beginPath();
+    ctx.arc(x0, y0, lw * 0.9, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(232,86,58,0.55)';
+    ctx.fill();
+  }
 
   ctx.restore();
 }
