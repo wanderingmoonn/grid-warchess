@@ -251,6 +251,88 @@ function paintRobedFigure(
     [shHalf + 1.2, BODY.waist + 0.5], [shHalf + 0.5, BODY.waist - 0.1],
   ], lit);
 
+  /*
+   * ═══ **拖一把剑：打破对称 + 攻击性**（2026-12-13 作者：
+   *     「眷属三兵这里就拖一把剑打破对称性，体现攻击性」）═══════════
+   *
+   * 剑从右手**斜着往下拖到地面**——这是"垂手拖剑"的姿态：
+   *
+   *   · **打破对称**：人本来左右对称，一侧多一条长斜线，立刻不对称
+   *   · **攻击性**：垂着但不收起来，是"随时能抬起来砍"
+   *   · **朝向**：剑尖指向右前方，和身体的朝向一致
+   *
+   * 画法（三笔，缺一不成）：
+   *   ① **剑身**：一条细长的浅色多边形，从握把斜向右下
+   *   ② **护手**：横向一小条（把"剑"和"棍子"分开）
+   *   ③ **剑尖**：收到一个点（不能是平的，平的就是尺子）
+   */
+  {
+    /*
+     * 握把在**右手**（`shHalf + lean`，和右袖对齐），剑尖**拖向右前下方**。
+     *
+     * ⚠️ 第一版把剑尖写成了 `hx0 + 3.0`，但 `hx0` 是右袖位置，
+     * 加上 3.0 之后剑身跨到了身体中线左侧——看起来剑在左手、尖朝左。
+     * 现在握把直接给右手袖口的位置，剑尖朝**右前**（和朝向一致）。
+     */
+    /*
+     * 剑**贴着右袖**（右袖在 `shHalf + 0.1` ~ `shHalf + 1.7`）。
+     * 握把放在袖口下沿，剑身斜着往下往外拖。
+     *
+     * ⚠️ 注意这个函数在 `ctx.scale(opts.facing, 1)` 之下——
+     * facing 为 -1 时整张图会**水平镜像**，所以"右边"在局部坐标里
+     * 永远是 +x，镜像交给引擎做。**不要为 facing 再写一遍。**
+     */
+    /*
+     * 握把在右手，**剑尖指向右前方**（不是垂直拖到地上）。
+     *
+     * ⚠️ 两点确认过的（2026-12-13）：
+     *   · 这个画笔在 `facing = -1` 时会整体镜像，所以**局部 +x 就是"面朝方向"**，
+     *     不用为 facing 再算一遍；
+     *   · 剑尖 **y 要往上**（`waist` → `chest` 一带），不是拖到地面——
+     *     拖到地面是"拄着剑"，指向斜上前方才是"举着要砍"。
+     *     第一版把 `ty` 写成 `BODY.foot`，剑就垂直垂到地上了。
+     */
+    /*
+     * ⚠️ 剑要**足够长、起点在袖口之外**（第二版给的长度只有 3.5，
+     * 而且握把埋在袖子里，整把剑被袖子吞掉了，几乎看不见）。
+     *
+     * 现在：长度 ~5.4（比人的腰到肩还长），握把在**右袖下沿之外**。
+     */
+    const hx0 = shHalf + 1.6, hy0 = BODY.waist + 1.2;
+    const tx = hx0 + 3.6, ty = BODY.chest + 1.6;
+    const dx = tx - hx0, dy = ty - hy0;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    const w = 0.52;
+    /* ① 剑身：底 + 高光两道（让它有厚度） */
+    poly(ctx, [
+      [hx0 + nx * w, hy0 + ny * w],
+      [tx + nx * 0.1, ty + ny * 0.1],
+      [tx - nx * 0.1, ty - ny * 0.1],
+      [hx0 - nx * w, hy0 - ny * w],
+    ], '#9aa4b0', EDGE, 0.35);
+    /* 高光：靠上沿的一道（细） */
+    poly(ctx, [
+      [hx0 + nx * w * 0.55, hy0 + ny * w * 0.55],
+      [tx + nx * 0.02, ty + ny * 0.02],
+      [tx - nx * 0.02, ty - ny * 0.02],
+      [hx0 + nx * w * 0.1, hy0 + ny * w * 0.1],
+    ], '#d5dde6');
+    /* ② 护手：横的一小条 */
+    poly(ctx, [
+      [hx0 - nx * 1.0, hy0 - ny * 1.0],
+      [hx0 + nx * 1.0, hy0 + ny * 1.0],
+      [hx0 + nx * 1.0 + dx * 0.03, hy0 + ny * 1.0 + dy * 0.03],
+      [hx0 - nx * 1.0 + dx * 0.03, hy0 - ny * 1.0 + dy * 0.03],
+    ], '#6e7884', EDGE, 0.3);
+    /* 握把（短的一截，在手心里） */
+    poly(ctx, [
+      [hx0 - dx * 0.06, hy0 - dy * 0.06], [hx0 + dx * 0.02, hy0 + dy * 0.02],
+      [hx0 - nx * 0.3 + dx * 0.02, hy0 - ny * 0.3 + dy * 0.02],
+      [hx0 - nx * 0.3 - dx * 0.06, hy0 - ny * 0.3 - dy * 0.06],
+    ], '#4a3a30');
+  }
+
   /* 肩衬（修士那边有，这里保留——它是"正常衣服"的结构） */
   poly(ctx, [
     [-shHalf - 0.5 + lean, BODY.shoulderEdge], [shHalf + 0.5 + lean, BODY.shoulderEdge],
@@ -264,65 +346,39 @@ function paintRobedFigure(
     [-0.7 + hx - 0.1, BODY.shoulderEdge + 0.2], [0.7 + hx - 0.1, BODY.shoulderEdge + 0.2],
     [0.7 + hx - 0.1, BODY.headY + 1.4], [-0.7 + hx - 0.1, BODY.headY + 1.4],
   ], skinShade, EDGE, 0.4);
-  /* 头（椭圆，比骨系那头小一点，是正常人的头） */
-  ctx.beginPath();
-  ctx.ellipse(hx, BODY.headY, 1.75, 1.95, 0, 0, Math.PI * 2);
-  ctx.fillStyle = skin;
-  ctx.fill();
-  ctx.strokeStyle = EDGE;
-  ctx.lineWidth = 0.45;
-  ctx.stroke();
-  /* 右侧暗（光源左上） */
-  ctx.beginPath();
-  ctx.ellipse(hx + 0.8, BODY.headY + 0.3, 1.0, 1.5, 0.1, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(110,88,80,0.45)';
-  ctx.fill();
-  /* 头发（上半个头，暗色） */
-  ctx.beginPath();
-  ctx.ellipse(hx, BODY.headY - 0.75, 1.78, 1.35, 0, Math.PI, Math.PI * 2);
-  ctx.fillStyle = '#241f26';
-  ctx.fill();
-
   /*
-   * **发髻 + 金簪**（照修士 `drawHairCrown` 的做法）。
+   * ══════════════════════════════════════════════════════════════
+   *  **头：朝向的主要来源**（2026-12-13 第五版，作者：「身子再调也没用了，
+   *  看修士和民兵的头是怎么体现朝向的」）
+   * ══════════════════════════════════════════════════════════════
    *
-   * 作者：「这个发饰也搞个和修士一样的发簪。」
+   * 我前四版一直在调身体（腿、lean），但**头才是一眼看出朝向的地方**。
    *
-   * 这三样是一组，缺一个就不像"中式束发"：
-   *   ① 头顶一个**发髻**（小球）
-   *   ② 一道**束发带**（压发髻下方）
-   *   ③ **金簪横插**（一条金色斜线，从髻的左侧穿到右侧）
+   * `cultivation/parts.ts` 的 `drawHead` 只有三笔，但每一笔都在讲朝向：
    *
-   * 发髻位置：`headY - 3.0`（修士那边同款偏移）。
+   *   ① **六边形的脸**（不是椭圆）——右侧两个顶点让脸有"转过去"的透视
+   *   ② **右侧一整块暗面**（`hx+0.2` 到 `hx+1.6`）——脸转过去了，那半边在暗里
+   *   ③ **眼睛画在 `hx + 0.55`**——**偏右，不是正中**
+   *
+   * > 眼睛偏一侧是"朝向"最强的信号：人眼会立刻跟着那个偏过去的点看。
+   * > 正中的眼 = 看着观众；偏右的眼 = 看着右边。
+   *
+   * 我原来画的是**居中椭圆 + 没有眼睛**——那当然怎么调都没朝向。
    */
-  const bunY = BODY.headY - 2.5;
-  ctx.beginPath();
-  ctx.arc(hx, bunY, 0.92, 0, Math.PI * 2);
-  ctx.fillStyle = '#241f26';
-  ctx.fill();
-  ctx.strokeStyle = EDGE;
-  ctx.lineWidth = 0.38;
-  ctx.stroke();
-  /* 束发带 */
-  poly(ctx, [
-    [-1.1 + hx, BODY.headY - 1.9], [1.3 + hx, BODY.headY - 1.9],
-    [1.2 + hx, BODY.headY - 1.4], [-1.0 + hx, BODY.headY - 1.4],
-  ], shade(robe, -0.2));
-  /* 金簪横插（从左下往右上，穿过发髻） */
-  ctx.beginPath();
-  ctx.moveTo(-1.9 + hx, bunY + 0.45);
-  ctx.lineTo(2.0 + hx, bunY - 0.35);
-  ctx.strokeStyle = '#c9a656';
-  ctx.lineWidth = 0.52;
-  ctx.lineCap = 'round';
-  ctx.stroke();
-  /* 簪头一点亮（金子的高光） */
-  ctx.beginPath();
-  ctx.arc(2.05 + hx, bunY - 0.37, 0.26, 0, Math.PI * 2);
-  ctx.fillStyle = '#e8cf85';
-  ctx.fill();
 
-  if (head === 'hood') {
+  /* 六边形脸（照抄 drawHead 的顶点） */
+  poly(ctx, [
+    [hx - 1.6, BODY.headY - 1.3], [hx + 1.5, BODY.headY - 1.3], [hx + 1.8, BODY.headY + 0.5],
+    [hx + 0.9, BODY.headY + 2.0], [hx - 1.1, BODY.headY + 2.0], [hx - 1.7, BODY.headY + 0.5],
+  ], skin, EDGE, 0.5);
+  /* **右侧暗面**（脸转过去了，那半边在暗里——第②笔） */
+  poly(ctx, [
+    [hx + 0.2, BODY.headY - 1.1], [hx + 1.4, BODY.headY - 1.1],
+    [hx + 1.6, BODY.headY + 0.5], [hx + 0.8, BODY.headY + 1.8], [hx + 0.1, BODY.headY + 1.8],
+  ], skinShade);
+  /* **眼睛偏右**（第③笔，`hx + 0.55`，不是正中） */
+  ctx.fillStyle = '#241f26';
+  ctx.fillRect(hx + 0.55, BODY.headY + 0.05, 0.62, 0.52);  if (head === 'hood') {
     /* 兜帽：把头上半罩住，只露下半张脸 */
     poly(ctx, [
       [-1.95 + hx, BODY.headY + 0.4], [-1.7 + hx, BODY.headY - 1.6],

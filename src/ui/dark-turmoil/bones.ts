@@ -746,20 +746,33 @@ export function paintBoneCorpse(ctx: CanvasRenderingContext2D, opts: AngledUnitP
    * 这一条是它和"血肉"的区别所在——**它有一条干骨手臂**，
    * 说明这具身体是拼凑的。位置在近侧（右），最容易被看见。
    */
-  /* 上臂骨 */
+  /*
+   * ⚠️ **右臂改成"往前伸"**（2026-12-13 作者：「骨系里面就骸骨有些朝向，
+   * 另外2个都少一些，全搞成骸骨那种往前伸一只手的动作」）。
+   *
+   * 原来这里是一条**垂下去**的骨臂——垂手是"站着"，伸手才是"要抓你"。
+   * 朝向和攻击性都在这一只手上。
+   */
   poly(ctx, [
     [2.7, SK.chest + 0.8], [3.6, SK.chest + 1.4],
-    [4.0, SK.ribBot + 2.6], [3.1, SK.ribBot + 2.2],
+    [5.6, SK.chest + 3.4], [4.8, SK.chest + 4.0],
   ], boneLit, EDGE, 0.45);
-  /* 前臂骨（细一点） */
   poly(ctx, [
-    [4.0, SK.ribBot + 2.6], [3.1, SK.ribBot + 2.2],
-    [3.7, SK.hip + 0.8], [4.5, SK.hip + 1.2],
+    [4.8, SK.chest + 4.0], [5.6, SK.chest + 3.4],
+    [7.0, SK.chest + 3.1], [6.7, SK.chest + 3.9],
   ], bone, EDGE, 0.45);
+  /* 爪：三根骨（同骸骨） */
+  for (const [dx, dy, len] of [[0.5, -1.0, 1.5], [1.05, 0.0, 1.8], [0.65, 0.95, 1.5]] as const) {
+    poly(ctx, [
+      [6.9 + dx - 0.22, SK.chest + 3.5 + dy - 0.22],
+      [6.9 + dx + 0.22, SK.chest + 3.5 + dy + 0.22],
+      [6.9 + dx * 1.3 + len * 0.42, SK.chest + 3.5 + dy * 1.3],
+    ], boneLit, EDGE_SOFT, 0.38);
+  }
   /* 骨节（肘/腕两处小圆，让它读成"骨头"不是"白肉"） */
   for (const [jx, jy, jr] of [
-    [3.55, SK.ribBot + 2.4, 0.42],
-    [4.1, SK.hip + 1.0, 0.36],
+    [5.2, SK.chest + 3.7, 0.42],
+    [6.85, SK.chest + 3.5, 0.36],
   ] as const) {
     ctx.beginPath();
     ctx.ellipse(jx, jy, jr, jr * 0.9, 0, 0, Math.PI * 2);
@@ -1321,15 +1334,23 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
     blobSoft(ctx, cx, cy, rx, ry, 'rgba(34,18,58,0.95)', a);
   }
 
-  /* ═══ ⑤ 右臂：**露出骨 + 影缠在上面** ═══ */
+  /* ═══ ⑤ 右臂：**露骨 + 往前伸**（同骸骨）+ 影缠在上面 ═══ */
   poly(ctx, [
     [2.7, SK.chest + 0.8], [3.6, SK.chest + 1.4],
-    [4.0, SK.ribBot + 2.6], [3.1, SK.ribBot + 2.2],
+    [5.6, SK.chest + 3.4], [4.8, SK.chest + 4.0],
   ], boneLit, EDGE, 0.45);
   poly(ctx, [
-    [4.0, SK.ribBot + 2.6], [3.1, SK.ribBot + 2.2],
-    [3.7, SK.hip + 1.2], [4.5, SK.hip + 1.6],
+    [4.8, SK.chest + 4.0], [5.6, SK.chest + 3.4],
+    [7.0, SK.chest + 3.1], [6.7, SK.chest + 3.9],
   ], bone, EDGE, 0.45);
+  /* 爪 */
+  for (const [dx, dy, len] of [[0.5, -1.0, 1.5], [1.05, 0.0, 1.8], [0.65, 0.95, 1.5]] as const) {
+    poly(ctx, [
+      [6.9 + dx - 0.22, SK.chest + 3.5 + dy - 0.22],
+      [6.9 + dx + 0.22, SK.chest + 3.5 + dy + 0.22],
+      [6.9 + dx * 1.3 + len * 0.42, SK.chest + 3.5 + dy * 1.3],
+    ], boneLit, EDGE_SOFT, 0.38);
+  }
   /* 骨上缠着两道影（影系的血丝写法，换暗紫） */
   for (const [x0, y0, cx, cy, x1, y1, w] of [
     [2.9, SK.chest + 1.2, 4.4, SK.ribBot + 1.4, 4.8, SK.ribBot + 2.6, 0.62],
