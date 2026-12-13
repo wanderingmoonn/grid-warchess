@@ -419,6 +419,68 @@ export function paintBronzeGuard(ctx: CanvasRenderingContext2D, opts: AngledUnit
     [2.6, BODY.hemTop + 0.4], [-2.7, BODY.hemTop + 0.1],
   ], BRONZE.dark, EDGE, 0.5);
 
+  /*
+   * ═══ **一只盖住整张脸的大眼睛**（2026-12-13 作者：体现其视野广）═══
+   *
+   * 视野 9 是全包最高的之一（青铜卫的数值表里唯一离谱的一项）。
+   * 「看得远」用**一只大眼睛**表达最直接：
+   *
+   *   · 它**比面罩还大**——盖住整张脸，甚至从面罩边缘溢出来一点
+   *   · **不是"眼睛在面罩上开个洞"**，而是"这只眼睛就是它的脸"
+   *   · 瞳孔朝**右前方**（面朝方向）——它正在看远处
+   *   · 眼球是铜的（`BRONZE.light`），只有瞳孔是暗的
+   *
+   * > 这和"探照灯"是一个道理：**看得远的东西，脸上就是一个大光源。**
+   */
+  {
+    /* 眼窝（比面罩大一圈，压在面罩上，边缘溢出去） */
+    ctx.beginPath();
+    ctx.ellipse(0.35, BODY.headY + 0.3, 2.05, 1.55, -0.06, 0, Math.PI * 2);
+    ctx.fillStyle = BRONZE.dark;
+    ctx.fill();
+    ctx.strokeStyle = EDGE;
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+
+    /* 眼球（铜的，带一圈受光） */
+    const g = ctx.createRadialGradient(-0.3, BODY.headY - 0.2, 0.2, 0.35, BODY.headY + 0.3, 1.7);
+    g.addColorStop(0, BRONZE.light);
+    g.addColorStop(0.7, BRONZE.body);
+    g.addColorStop(1, BRONZE.dark);
+    ctx.beginPath();
+    ctx.ellipse(0.35, BODY.headY + 0.3, 1.7, 1.25, -0.06, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    /* 瞳孔：**偏右**（面朝方向），一个竖着的暗椭圆 */
+    ctx.beginPath();
+    ctx.ellipse(1.0, BODY.headY + 0.32, 0.52, 0.78, -0.06, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(30,22,20,0.94)';
+    ctx.fill();
+    /* 瞳孔里一点锈红（它"通电"，而且在看着你） */
+    ctx.beginPath();
+    ctx.arc(1.0, BODY.headY + 0.18, 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(200,110,60,0.9)';
+    ctx.fill();
+
+    /* 眼球的高光（一点白，说明它是玻璃/宝石，不是石头） */
+    ctx.beginPath();
+    ctx.arc(-0.15, BODY.headY - 0.45, 0.3, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(226,236,214,0.55)';
+    ctx.fill();
+
+    /* 眼窝的两颗铆钉（固定镜片用的） */
+    for (const [rx, ry] of [[-1.5, BODY.headY - 0.5], [1.75, BODY.headY + 1.0]] as const) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 0.26, 0, Math.PI * 2);
+      ctx.fillStyle = BRONZE.light;
+      ctx.fill();
+      ctx.strokeStyle = EDGE;
+      ctx.lineWidth = 0.26;
+      ctx.stroke();
+    }
+  }
+
   ctx.restore();
 }
 
@@ -588,17 +650,26 @@ export function paintHornGuard(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
      *
      * 用一个**连续的路径**：上沿 + 下沿，末端直接形成喇叭口的圆边。
      */
+    /*
+     * ⚠️ **不能细长**（2026-12-13 作者：「这个喇叭有些太细长了」）。
+     *
+     * 第一版管身伸到 x=10、喇叭口只有 2 宽 → 整体又长又窄，像根棍子。
+     * 号角该是"**短而猛地张开**"：管身短、开口大。
+     *
+     * 现在：管身只伸到 x≈7.2，**开口高 4.6**（比头还大），
+     * 张开的角度更陡（从嘴前就开始扩）。
+     */
     ctx.beginPath();
     /* 起点：嘴前的小口（上沿） */
     ctx.moveTo(1.8, BODY.headY + 0.9);
-    /* 上沿：一路向右下、逐渐抬高（张开） */
-    ctx.bezierCurveTo(4.6, BODY.headY + 1.4, 7.4, BODY.chest + 2.2, 9.6, BODY.chest + 1.2);
-    /* 喇叭口的圆边（从右上绕到下） */
-    ctx.bezierCurveTo(11.4, BODY.chest + 1.8, 11.6, BODY.chest + 4.6, 9.8, BODY.chest + 5.2);
+    /* 上沿：向右下、**陡峭地扩开** */
+    ctx.bezierCurveTo(4.2, BODY.headY + 0.4, 5.8, BODY.chest + 0.6, 7.0, BODY.chest - 0.6);
+    /* 喇叭口的圆边（从右上绕到下，**开得很大**） */
+    ctx.bezierCurveTo(9.6, BODY.chest + 0.2, 10.0, BODY.chest + 5.6, 7.4, BODY.chest + 5.4);
     /* 下沿：回到小口 */
-    ctx.bezierCurveTo(7.2, BODY.chest + 4.6, 4.0, BODY.headY + 3.4, 1.2, BODY.headY + 2.0);
+    ctx.bezierCurveTo(5.8, BODY.chest + 4.6, 3.6, BODY.headY + 3.2, 1.2, BODY.headY + 2.0);
     ctx.closePath();
-    const g = ctx.createLinearGradient(2, BODY.headY, 10, BODY.chest + 3);
+    const g = ctx.createLinearGradient(2, BODY.headY, 8, BODY.chest + 3);
     g.addColorStop(0, BRONZE.dark);
     g.addColorStop(0.45, BRONZE.body);
     g.addColorStop(1, BRONZE.light);
@@ -610,22 +681,22 @@ export function paintHornGuard(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
 
     /* 喇叭口的"内部"：一个深色的椭圆（说明它是空的、张着口） */
     ctx.beginPath();
-    ctx.ellipse(10.4, BODY.chest + 3.1, 1.15, 2.0, -0.28, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(30,42,30,0.92)';
+    ctx.ellipse(8.5, BODY.chest + 2.4, 1.5, 2.9, -0.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(28,40,28,0.94)';
     ctx.fill();
     ctx.strokeStyle = BRONZE.light;
-    ctx.lineWidth = 0.5;
+    ctx.lineWidth = 0.55;
     ctx.stroke();
     /* 口内一点锈红（它"通着电"、随时能响） */
     ctx.beginPath();
-    ctx.ellipse(10.35, BODY.chest + 3.1, 0.42, 0.75, -0.28, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(168,96,58,0.65)';
+    ctx.ellipse(8.45, BODY.chest + 2.4, 0.55, 1.1, -0.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(168,96,58,0.68)';
     ctx.fill();
 
     /* 管身上的两道箍（"机关"的细节） */
     for (const [cx, cy, w] of [
-      [4.4, BODY.headY + 4.6, 0.9],
-      [6.4, BODY.chest + 2.6, 1.3],
+      [3.8, BODY.headY + 4.4, 0.9],
+      [5.4, BODY.chest + 2.8, 1.45],
     ] as const) {
       ctx.beginPath();
       ctx.moveTo(cx - 0.3, cy - w);
