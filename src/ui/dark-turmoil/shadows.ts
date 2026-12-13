@@ -503,85 +503,160 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
    */
   {
     const t = opts.time ?? 0;
-    const k = opts.scale * 1.18;            // 画笔里自己乘了 1.18（见上面 scale）
-    /* 三道光的相位：错开 1/3 周期，永远一强两弱 */
-    const ph = (offset: number): number => 0.5 + 0.5 * Math.sin(t * (Math.PI * 2) / 2.8 + offset);
-    const p1 = ph(0), p2 = ph(2.1), p3 = ph(4.2);
+    const k = opts.scale * 1.18;
 
     /*
-     * ⚠️ **光不能是一个完整的椭圆**（2026-12-13 第一版）：
-     * 一整圈画下来就成了"红叶圈/甜甜圈"，而且把整个身体包住，
-     * 读不出"背后的光"。
+     * ══════════════════════════════════════════════════════════════
+     *  影主背后的光：**三束宽光，各自扫自己的弧度**
+     * ══════════════════════════════════════════════════════════════
      *
-     * 改成**几段弧**（`arc` 只画一部分），相位错开、长度不等：
-     * 看起来是"光从背后某几处往外透"，而不是"整个人在发光"。
+     * 用户 2026-12-13 四条：
+     *   ① 「动作有些太快」
+     *   ② 「有些光转得有些快了」
+     *   ③ 「每个光的扇形角都一样，有些死板，有些角度一直没有光照到，
+     *       所以需要一个转超过 360 度再折返的宽光效」
+     *   ④ 「最好每个光的运动周期都互质，这样就难以发现周期性」
+     *
+     * ── ③ 怎么理解"转超过 360 度再折返" ─────────────────────────────
+     *
+     * 上一版每束光只是在**自己的小扇区里原地明暗**（角度几乎不动），
+     * 于是弧长的那一段永远亮、其他角度永远照不到 = 「有些角度一直没有光」。
+     *
+     * 现在每束光**真的在转**，而且是"扫过去、扫回来"：
+     *
+     *   角度 = base + span * sin(2πt/T)
+     *
+     * `sin` 的取值是 -1~+1，所以**扫过量 = base ± span**。
+     * 让 `span > π`（180°）时，单程就扫过半圈；两端加起来覆盖超过 360°，
+     * 一圈之内**每个角度都会被扫到至少一次**——这就解决了"永远照不到"。
+     * 同时 `sin` 天然是"到头折返"，不会突然跳回（用取模旋转会在接缝处闪一下）。
+     *
+     * ── ④ 互质：三个周期都是互不整除的质数倍 ─────────────────────────
+     *
+     *   光 A：11.3 s     光 B：7.9 s     光 C：13.7 s
+     *
+     * 三个数两两互质，所以三者**同时回到初始位置的周期**
+     * = 11.3 × 7.9 × 13.7 ≈ 1223 秒（20 分钟）。
+     * 玩家在一局里不可能看出规律。
+     *
+     * ── ①② 慢下来、每束速度不同 ─────────────────────────────────────
+     *
+     * 上一版 2.8 秒一圈，三束同速（只是相位差），所以看起来"一起动"。
+     * 现在三束**周期完全不同**，谁也不跟谁同步——这是"活"的关键。
+     *
+     * ── 每束的扇形角也不同（用户「扇形角都一样，死板」）─────────────
+     *
+     *   光 A 宽（约 125°）  光 B 窄（约 62°）  光 C 中（约 95°）
+     *
+     * 而且每束**自己也在扫**——带宽 × 转角，覆盖范围是一大片。
+     */
+    const TAU = Math.PI * 2;
+    type Beam = {
+      /** 中心角基准（弧度，0 = 右侧，正方向顺时针） */
+      base: number;
+      /** 扫过幅度（弧度）。> π 时单程就过半圈，两端覆盖 > 360° */
+      span: number;
+      /** 一圈的周期（秒）。三束互质 */
+      period: number;
+      /** 扇形张角（弧度） */
+      fan: number;
+      /** 相位（弧度），让三束不同时起步 */
+      phase: number;
+      rgb: [number, number, number];
+      /** 基础亮度 */
+      alpha: number;
+      /** 亮度起伏（跟扫动同步：扫到中间最亮，到两端稍暗） */
+      bloom: number;
+      /** 环带半径 rx / ry */
+      rx: number;
+      ry: number;
+      /** 带宽（光有多厚） */
+      band: number;
+    };
+
+    /*
+     * span 全部取 > π（3.1416）的值：
+     *   光束从 base-span 扫到 base+span，覆盖角 = 2·span > 360°，
+     *   所以**任何一个角度都会在某段时间里被照到**。
+     *
+     * base 各自错开，避免三束的"中间位置"撞在一起。
      */
     /*
-     * ⚠️ **不能用 `stroke` 画光**（2026-12-13 用户：「边缘太硬了，不像光效」）。
+     * ⚠️ **扇形要宽，不能窄**（2026-12-13 用户纠正）。
      *
-     * 上一版是 `ctx.stroke()` + `lineWidth 1.6`：描边天生是**硬边**，
-     * `shadowBlur` 只会在它外面再加一层晕，那条弧线本身仍然是一根实心硬线。
-     * 读起来是"红色的弧"（图形），不是"光"。
+     * 我上一轮把 fan 收到 0.95~1.35，理由是"能看见它在移动"——**错**。
+     * 用户原话：「宽度不要太窄，这里主要是营造光效的不规律感，
+     * 太窄玩家就能定位一束光，反而看不出这种怪异感受了。」
      *
-     * 真正像光的做法只有一条路：**没有边**。
-     * 所以改成——
+     * 窄 = 有边界 = 玩家会把它当成"一个东西"去追踪（一束光、一道射线）。
+     * 宽而重、彼此叠加、分不清谁是谁，才是"影之主身后有什么在动"的那股怪。
      *
-     *   ① **填充**一段很宽的环带（lineWidth 大 = 带宽），
-     *   ② 用**径向渐变**做画笔（`createRadialGradient` 的色标是 0→1 的 alpha），
-     *      这样环带**内侧和外侧都渐隐**，不存在任何一条硬边；
-     *   ③ 再叠 **2~3 层不同 blur**，让外圈有一层很淡的扩散。
-     *
-     * 关键在 ②：`strokeStyle` 可以接受渐变，改用渐变之后，
-     * 同一次描边里颜色就自己从中间往两边化开了。
+     * 现在：**扫幅大（>π，没有照不到的角度）+ 扇形宽（1.95~2.35，每束半圈左右）**，
+     * 三束在任意时刻都互相重叠，**看不出边界，也数不清有几束**。
      */
-    const glowArc = (
-      bandWidth: number, blur: number, rgb: [number, number, number], alpha: number,
-      from: number, to: number, rx: number, ry: number,
-    ): void => {
-      /* 渐变的坐标用"环带中心线"的半径：0 = 中心线，向两侧衰减 */
-      const mid = (rx + ry) / 2;
-      const g = ctx.createRadialGradient(0, -10.0, mid - bandWidth, 0, -10.0, mid + bandWidth);
-      const [r, gg, b] = rgb;
-      /*
-       * 色标排布：外面淡 → 中心最亮 → 里面淡。
-       * **两端都是 alpha 0**，这是"没有硬边"的全部秘密。
-       */
-      g.addColorStop(0, `rgba(${r},${gg},${b},0)`);
-      g.addColorStop(0.34, `rgba(${r},${gg},${b},${(alpha * 0.42).toFixed(3)})`);
-      g.addColorStop(0.5, `rgba(${r},${gg},${b},${alpha.toFixed(3)})`);
-      g.addColorStop(0.66, `rgba(${r},${gg},${b},${(alpha * 0.42).toFixed(3)})`);
-      g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+    const beams: readonly Beam[] = [
+      {
+        base: 2.30, span: 4.05, period: 11.3, fan: 2.35, phase: 0,
+        rgb: [136, 26, 28], alpha: 0.62, bloom: 0.22,
+        rx: 8.0, ry: 9.6, band: 3.0,
+      },
+      {
+        base: 1.45, span: 4.30, period: 7.9, fan: 1.95, phase: 1.9,
+        rgb: [186, 40, 32], alpha: 0.66, bloom: 0.26,
+        rx: 7.2, ry: 8.9, band: 2.6,
+      },
+      {
+        base: 0.55, span: 3.85, period: 13.7, fan: 2.15, phase: 3.6,
+        rgb: [238, 78, 52], alpha: 0.54, bloom: 0.28,
+        rx: 6.6, ry: 8.2, band: 2.4,
+      },
+    ];
+
+    /*
+     * 画一束光：一段**渐隐的环带**（无硬边，见 §十七），
+     * 起止角由 `center` 和 `fan` 决定。
+     */
+    const drawBeam = (b: Beam, center: number, alpha: number): void => {
+      const from = center - b.fan / 2;
+      const to = center + b.fan / 2;
+      const mid = (b.rx + b.ry) / 2;
+      const g = ctx.createRadialGradient(0, -10.0, mid - b.band, 0, -10.0, mid + b.band);
+      const [r, gg, bb] = b.rgb;
+      /* 两端 alpha 0 = 没有硬边；这是 §十七 那条规律的直接复用。 */
+      g.addColorStop(0, `rgba(${r},${gg},${bb},0)`);
+      g.addColorStop(0.34, `rgba(${r},${gg},${bb},${(alpha * 0.42).toFixed(3)})`);
+      g.addColorStop(0.5, `rgba(${r},${gg},${bb},${alpha.toFixed(3)})`);
+      g.addColorStop(0.66, `rgba(${r},${gg},${bb},${(alpha * 0.42).toFixed(3)})`);
+      g.addColorStop(1, `rgba(${r},${gg},${bb},0)`);
 
       ctx.save();
-      /* 外圈扩散：这一层只有 blur，没有实心边（画在渐隐的环带外面） */
-      ctx.shadowColor = `rgba(${r},${gg},${b},${(alpha * 0.7).toFixed(3)})`;
-      ctx.shadowBlur = blur * k;
-      /* 用渐变当描边色：带宽 = bandWidth*2，边缘两端都是 0，所以没有边 */
+      ctx.shadowColor = `rgba(${r},${gg},${bb},${(alpha * 0.7).toFixed(3)})`;
+      ctx.shadowBlur = (b.band * 10) * k;
       ctx.beginPath();
-      ctx.ellipse(0, -10.0, rx, ry, 0, from, to);
+      ctx.ellipse(0, -10.0, b.rx, b.ry, 0, from, to);
       ctx.strokeStyle = g;
-      ctx.lineWidth = bandWidth * 2;
+      ctx.lineWidth = b.band * 2;
+      ctx.lineCap = 'round';
       ctx.stroke();
       ctx.restore();
     };
-    /*
-     * 四段弧，起点相位各不相同（跟着 p1/p2/p3 慢慢转）。
-     * 位置：左上、右上、左下各一段 + 正后方一道最长的。
-     * **正前方（脸的方向）不放光**——它得"从背后透出来"。
-     */
-    const a1 = -2.5 + p1 * 1.4;      // 左上
-    const a2 = 0.7 + p2 * 1.2;       // 右上
-    const a3 = 2.05 + p3 * 0.6;      // 左下（只到 2.9 左右，不绕到正下方）
-    /*
-     * 参数：带宽、外扩散、颜色、亮度、起止角、rx、ry。
-     * **带宽都比上一版的 lineWidth 大很多**（3.2~4.6 而不是 1.6）——
-     * 光是有"厚度"的一团，不是一根线。
-     */
-    glowArc(5.8, 46, [128, 22, 26], 0.52 + p1 * 0.30, a1, a1 + 1.2, 6.3, 7.9);
-    glowArc(4.6, 34, [178, 36, 30], 0.56 + p2 * 0.32, a2, a2 + 1.0, 5.7, 7.3);
-    glowArc(4.0, 26, [232, 72, 48], 0.46 + p3 * 0.34, a3, a3 + 0.66, 5.3, 6.5);
-    /* 正后方最长的一道：这是"背后的光"最明确的表达 */
-    glowArc(5.4, 50, [156, 28, 28], 0.46 + p2 * 0.28, 3.75 + p3 * 0.35, 5.15 + p3 * 0.35, 6.5, 8.0);
+
+    for (const b of beams) {
+      /*
+       * 扫动：sin 在 -1~1，所以角度在 base±span 之间**来回**。
+       * 用 sin 而不是取模：取模转到 2π 会突然跳回 0，光会"闪一下"；
+       * sin 到端点自然减速折返，看不出接缝。
+       */
+      const swing = Math.sin((t / b.period) * TAU + b.phase);
+      const center = b.base + b.span * swing;
+      /*
+       * 亮度跟扫动**反相**：扫到中间（|swing| 小）最亮，
+       * 甩到两端时略暗。这么配是因为两端是"背面"，读者不会盯着那里看。
+       * 也让三束光的强弱此起彼伏，不整齐。
+       */
+      const alpha = b.alpha + b.bloom * (1 - Math.abs(swing));
+      drawBeam(b, center, alpha);
+    }
   }
 
   ctx.translate(0, -LIFT);

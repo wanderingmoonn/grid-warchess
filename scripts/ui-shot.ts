@@ -1483,6 +1483,7 @@ if (ARGS.includes('angled')) {
     const EMPEROR = ['corpse-emperor', 'mortal-immortal', 'slumber-site', 'imperial-stele', 'funerary-urn'];
 
     if (ARGS.some((a) => a.startsWith('solo='))) {
+
       /*
        * `solo=<id>`：**只摆一件、摆在正中**，用来实机放大看细节。
        * 后面的 `solo=` 块会点三次放大按钮，再只截那一格放大 5 倍。
@@ -1608,6 +1609,7 @@ if (ARGS.includes('angled')) {
    * 拿它判断"风格对不对"是自欺欺人（修真包踩过）。
    */
   if (ARGS.some((a) => a.startsWith('solo='))) {
+
     for (let i = 0; i < 3; i += 1) { await click('[data-act="zoom-in"]'); await sleep(120); }
     await sleep(400);
     /*
