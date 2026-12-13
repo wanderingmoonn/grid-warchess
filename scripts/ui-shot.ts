@@ -1053,7 +1053,20 @@ if (ARGS.includes('angled')) {
         delete tile.bridge;
       }
     }
-    if (ARGS.includes('formations')) {
+    if (ARGS.includes('artifacts')) {
+      /*
+       * `artifacts`：**四件法器并排**。它们是 combat 单位，会悬浮，
+       * 所以排一行、留一格间距，看得出"悬浮高度"和"体型"的差别。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('a1', 'cultivation-artifact-wood', 3, 3, 0),
+        add('a2', 'cultivation-artifact-stone', 5, 3, 0),
+        add('a3', 'cultivation-artifact-water', 7, 3, 0),
+        add('a4', 'cultivation-artifact-fire', 9, 3, 0),
+      ] as never;
+      console.log('[artifacts] 摆了四件法器');
+    } else if (ARGS.includes('formations')) {
       /*
        * `formations`：**四座阵法并排**。它们贴地，所以要配 `empty`
        * （抹平地形）才看得清——草地纹理会把阵纹吃掉一半。
@@ -1415,6 +1428,17 @@ if (ARGS.includes('angled')) {
                    height: Math.abs(b.clientY - a.clientY) + pad * 2 + 150 };
         })()`);
         if (fb3) await shot('30-forge-closeup', { ...(fb3 as { x: number; y: number; width: number; height: number }), scale: 7 });
+      }
+      if (ARGS.includes('artifacts')) {
+        const fbA = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(10, 4);
+          if (!a || !b) return null;
+          var pad = 40;
+          return { x: a.clientX - pad, y: a.clientY - pad - 50,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 70 };
+        })()`);
+        if (fbA) await shot('30-artifacts-closeup', { ...(fbA as { x: number; y: number; width: number; height: number }), scale: 9 });
       }
       if (ARGS.includes('formations')) {
         const fb4 = await evaluate(`(() => {

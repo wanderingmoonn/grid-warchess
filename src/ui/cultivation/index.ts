@@ -33,6 +33,10 @@ import {
   paintKillFormation, paintSealFormation,
   paintGuardFormation, paintTeleportFormation,
 } from './formations.ts';
+import {
+  paintArtifactWood, paintArtifactStone,
+  paintArtifactWater, paintArtifactFire,
+} from './artifacts.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -113,6 +117,17 @@ const BUILDING_SPECS: Readonly<Record<string, Spec>> = {
   'cultivation-seal-formation': { paint: paintSealFormation as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 6, barY: -1.4 },
   'cultivation-guard-formation': { paint: paintGuardFormation as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 6, barY: -1.4 },
   'cultivation-teleport-formation': { paint: paintTeleportFormation as unknown as AngledUnitPainter, ringRx: 11.4, ringRy: 4.9, hitTop: 6, barY: -1.4 },
+
+  /*
+   * 法器四件：它们是 **combat 单位**（会走会打），所以环和血条按普通单位给。
+   * `ringRx` 比建筑小一圈（法器只有半格大，环给满会压到邻格）——
+   * 给 9.5 / 4.2，正好包住本体又不出格。
+   * `hitTop` 按各自悬浮高度给：剑最高（-19 出头），印最矮。
+   */
+  'cultivation-artifact-wood': { paint: paintArtifactWood as unknown as AngledUnitPainter, ringRx: 9.5, ringRy: 4.2, hitTop: 22, barY: -3.0 },
+  'cultivation-artifact-stone': { paint: paintArtifactStone as unknown as AngledUnitPainter, ringRx: 9.5, ringRy: 4.2, hitTop: 22, barY: -3.0 },
+  'cultivation-artifact-water': { paint: paintArtifactWater as unknown as AngledUnitPainter, ringRx: 9.5, ringRy: 4.2, hitTop: 21, barY: -3.0 },
+  'cultivation-artifact-fire': { paint: paintArtifactFire as unknown as AngledUnitPainter, ringRx: 9.5, ringRy: 4.2, hitTop: 21, barY: -3.0 },
 };
 
 let registered = false;
