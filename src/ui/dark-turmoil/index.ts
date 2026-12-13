@@ -24,8 +24,8 @@
  *
  * `airborne` 的 9 件（见计划文档第二节）要自己处理环和血条——核心不会替我们画。
  */
-import type { AngledUnitPaintOpts } from '../angled-units.ts';
-import { registerAngledUnitArt } from '../angled-units.ts';
+import type { AngledUnitHitQuad, AngledUnitPaintOpts } from '../angled-units.ts';
+import { registerAngledUnitArt, registerAnimatedUnitArt } from '../angled-units.ts';
 import { paintBoneSkeleton } from './bones.ts';
 import { paintShade, paintShadowBeast, paintShadowLord } from './shadows.ts';
 
@@ -45,6 +45,15 @@ interface Spec {
    * 遮挡排序和轮廓采样都会出问题。
    */
   paint: ((ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts) => void) | null;
+  /**
+   * 这件的美术**会自己动**（每帧重画）。
+   *
+   * 谁需要：影主的瞳孔在扫视/聚焦（`opts.time`）。
+   * 不标这个的话棋盘画完一帧就停，眼睛会定在第一帧——**看着像不会动**。
+   *
+   * ⚠️ 代价是这台兵在场时整屏每帧重画，所以只给真正需要的用（目前只有影主）。
+   */
+  animated?: boolean;
   ringRx: number;
   ringRy: number;
   hitTop: number;
@@ -54,7 +63,7 @@ interface Spec {
 const SHADOW_SPECS: Record<string, Spec> = {
   'shadow-beast': { paint: paintShadowBeast, ringRx: 10.6, ringRy: 4.6, hitTop: 18 },
   'shade': { paint: paintShade, ringRx: 10.2, ringRy: 4.4, hitTop: 28 },
-  'shadow-lord': { paint: paintShadowLord, ringRx: 10.8, ringRy: 4.7, hitTop: 30 },
+  'shadow-lord': { paint: paintShadowLord, ringRx: 10.8, ringRy: 4.7, hitTop: 30, animated: true },
 };
 
 /** 血系三兵：淤血（贴地）→ 血肉（站）→ 血核（站）。 */
@@ -144,10 +153,13 @@ export function registerDarkTurmoilArt(): void {
      * 第三个参数把尺寸交给核心：**环、血条、命中框都用它**。
      * 不传的话血条永远落在地面位置（4.4），空中单位的血条会横穿身体。
      */
-    registerAngledUnitArt(id, (ctx, opts) => {
+    const painter = (ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): AngledUnitHitQuad => {
       paint(ctx, opts);
       const w = spec.ringRx * 0.55;
       return [[-w, -spec.hitTop], [w, -spec.hitTop], [w, 0], [-w, 0]];
-    }, spec);
+    };
+    /* 会动的走动画注册（否则棋盘画完一帧就停，瞳孔定死在第一帧）。 */
+    if (spec.animated) registerAnimatedUnitArt(id, painter, undefined, spec);
+    else registerAngledUnitArt(id, painter, spec);
   }
 }

@@ -118,21 +118,45 @@ export function paintShadowBeast(ctx: CanvasRenderingContext2D, opts: AngledUnit
   /* ① 脚下的影（它从地里爬起来的东西，影子要重） */
   ctx.save();
   ctx.globalAlpha *= 0.5;
-  blob(ctx, 0.4, 0.5, 6.0, 2.2, '#171020', 0.9);
+  blob(ctx, -0.3, 0.5, 7.0, 2.3, '#171020', 0.9);
   ctx.restore();
 
   /* ② 人形：**简化的躯干 + 四肢**（不画细节，因为一半会被影盖住） */
-  /* 腿 */
+  /*
+   * ⚠️ **腿必须张开，脚要落在地上**（2026-12-13 用户：「看着站立不稳」）。
+   *
+   * 上一版两条腿几乎是垂直线（胯 ±1.2 → 脚 ±2.0），脚只比胯宽 0.8，
+   * 重心全压在中间那一点上——**读起来就是站不稳**。
+   *
+   * 照标准人的站姿（`drawSwordsmanSoldier`）：**胯 ±1.6 → 脚 ±3.0**，
+   * 而且**前后错开**（一条在前、一条在后），这才是"站着"。
+   * 再加一块**脚掌**贴地——没有脚掌，腿就是两根戳在地上的棍。
+   */
+  /* 后腿（左，暗）：往后撤 */
   ctx.beginPath();
-  ctx.moveTo(-2.0, HIP); ctx.lineTo(-0.5, HIP);
-  ctx.lineTo(-1.4, FOOT - 0.2); ctx.lineTo(-2.8, FOOT - 0.4);
+  ctx.moveTo(-1.9, HIP); ctx.lineTo(-0.6, HIP);
+  ctx.lineTo(-2.6, FOOT - 0.2); ctx.lineTo(-3.9, FOOT - 0.4);
   ctx.closePath();
   ctx.fillStyle = BONE_DK; ctx.fill();
+  /* 后脚掌 */
   ctx.beginPath();
-  ctx.moveTo(0.5, HIP); ctx.lineTo(2.0, HIP);
-  ctx.lineTo(2.4, FOOT); ctx.lineTo(1.2, FOOT - 0.4);
+  ctx.moveTo(-4.0, FOOT - 0.9); ctx.lineTo(-2.4, FOOT - 0.7);
+  ctx.lineTo(-2.3, FOOT + 0.2); ctx.lineTo(-4.2, FOOT + 0.1);
+  ctx.closePath();
+  ctx.fillStyle = '#4a4238'; ctx.fill();
+
+  /* 前腿（右，亮）：往前迈 */
+  ctx.beginPath();
+  ctx.moveTo(0.6, HIP); ctx.lineTo(1.9, HIP);
+  ctx.lineTo(3.0, FOOT - 0.1); ctx.lineTo(1.7, FOOT - 0.4);
   ctx.closePath();
   ctx.fillStyle = BONE_IN; ctx.fill();
+  /* 前脚掌 */
+  ctx.beginPath();
+  ctx.moveTo(1.5, FOOT - 0.7); ctx.lineTo(3.2, FOOT - 0.5);
+  ctx.lineTo(3.3, FOOT + 0.3); ctx.lineTo(1.3, FOOT + 0.2);
+  ctx.closePath();
+  ctx.fillStyle = '#6a6055'; ctx.fill();
 
   /* 躯干（前倾后肩前移，所以上沿往 +x 偏） */
   ctx.beginPath();
@@ -307,20 +331,26 @@ export function paintShade(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintO
   blob(ctx, -0.9, -6.6, 2.8, 4.2, DARK, 0.8);
 
   /*
-   * ③ 三个"伸"：**方向不同、长度不同、不对齐**。
+   * ③ 边缘的"伸"：**必须是散的团，不能是条**。
    *
-   * ⚠️ 上一版画了三个朝上的三角形，读成"王冠"。
-   * 这一版**没有一个朝正上**：左下一长条、右上一短条、顶上一片散。
-   * "伸"要比"角"粗、要弯、末端要化开。
+   * ⚠️ 上一版用 `reach()` 沿一条线摆三团，画出来是**一根斜的粗条**
+   * （用户：「感觉有个长条状的东西斜在后面，我不知道这是什么」）。
+   * 原因是三团**沿同一方向线性排列**——只要排成一条线，眼睛就读成"一根东西"。
+   *
+   * 现在改成**不共线的散团**：位置互相错开、大小不等、没有一个方向占主导。
+   * 影子往外化的时候不会"伸出一条"，只会"这一块那一块地变淡"。
    */
-  /* 左下：最长的一伸（像伸向地面去抓什么） */
-  const reach = (pts: ReadonlyArray<readonly [number, number, number, number]>, w: number): void => {
-    for (const [cx, cy, rx, ry] of pts) blob(ctx, cx, cy, rx, ry, B2, 0.55);
-    void w;
-  };
-  reach([[-3.4, -1.6, 2.0, 1.5], [-5.0, -0.6, 1.7, 1.2], [-6.2, 0.6, 1.2, 0.9]], 2.0);
-  /* 右上：短的一伸 */
-  reach([[3.0, -9.0, 1.8, 1.4], [4.4, -10.2, 1.4, 1.1], [5.4, -11.4, 0.9, 0.8]], 1.6);
+  for (const [cx, cy, rx, ry] of [
+    [-4.4, -3.4, 2.4, 2.0],
+    [-3.8, -7.2, 2.0, 2.6],
+    [4.2, -6.4, 2.2, 2.0],
+    [5.0, -10.0, 1.7, 1.9],
+  ] as const) {
+    ctx.save();
+    ctx.globalAlpha *= 0.5;
+    blob(ctx, cx, cy, rx, ry, B2, 0.6);
+    ctx.restore();
+  }
   /* 顶上：散开的一片（不是尖，是"往上散"） */
   ctx.save();
   ctx.globalAlpha *= 0.55;
@@ -451,22 +481,43 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
   ctx.restore();
 
   /*
-   * ④ **中间一只竖眼**——全图唯一的焦点。
+   * ④ **中间一只竖眼**——全图唯一的焦点，而且**会动**。
    *
    * 竖长、细、瞳孔是裂的。**一只**是关键：
    * 两只眼 = 一张脸 = 变成人；一只眼 = "这团东西在看你"。
+   *
+   * ── 动画（2026-12-13 用户）────────────────────────────────────
+   *
+   * 「作为一系列怪物的顶点，或许要给它一些动画效果来突出重要性，
+   *   比如让这个红色瞳孔会动。」
+   *
+   * ⚠️ **不做"闪烁"**。闪是"要爆了/在充电"，不是"有存在感"。
+   * 这里做三件**慢**的事，合起来读成"它在看"：
+   *
+   *   ① **瞳孔横向平移**（±0.28，周期 6.4 秒）—— 扫视
+   *   ② **瞳孔缩放**（0.86~1.10，周期 4.1 秒，和扫视不同频）——
+   *      两个不同周期叠加，看起来就"不机械"（同频会读成心跳/呼吸）
+   *   ③ **外圈光晕呼吸**（0.72~1.0，周期 3.2 秒）
+   *
+   * 三个周期都取质数关系（6.4 / 4.1 / 3.2），所以它们**很久才重合同一次**，
+   * 玩家看半分钟也不会察觉"这是循环"。
    */
+  const t = opts.time ?? 0;
+  const pupilDX = Math.sin(t * (Math.PI * 2) / 6.4) * 0.42;
+  const pupilScale = 1 + Math.sin(t * (Math.PI * 2) / 4.1) * 0.18;
+  const haloPulse = 0.86 + Math.sin(t * (Math.PI * 2) / 3.2) * 0.14;
   const EY = -10.0, EX = -0.2;
   /* 眼窝：先压黑一块，让眼睛从影里"陷进去" */
   blob(ctx, EX, EY, 3.2, 2.8, '#05030a', 0.95);
   /* 眼眶的外光：一圈很淡的暗红（眼睛在"透光"） */
   {
-    const g = ctx.createRadialGradient(EX, EY, 0.6, EX, EY, 2.6);
-    g.addColorStop(0, 'rgba(190,60,60,0.55)');
-    g.addColorStop(0.6, 'rgba(140,30,34,0.22)');
+    const R = 2.6 * haloPulse;
+    const g = ctx.createRadialGradient(EX, EY, 0.6, EX, EY, R);
+    g.addColorStop(0, `rgba(210,70,60,${(0.62 * haloPulse).toFixed(3)})`);
+    g.addColorStop(0.55, `rgba(150,34,30,${(0.26 * haloPulse).toFixed(3)})`);
     g.addColorStop(1, 'rgba(120,20,26,0)');
     ctx.beginPath();
-    ctx.ellipse(EX, EY, 2.6, 2.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(EX, EY, R, R, 0, 0, Math.PI * 2);
     ctx.fillStyle = g;
     ctx.fill();
   }
@@ -488,19 +539,35 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
    * 完全看不出是竖瞳。现在加宽到 0.62、加长到 ±1.85，
    * 而且**两边各加一道更黑的**，让"裂"这个形状在缩小时也剩得下。
    */
+  /*
+   * 瞳孔：**位置和大小都跟着时间走**（扫视 + 聚焦）。
+   * 用 `translate + scale` 而不是重算路径——路径要按 6 个控制点逐个乘，容易算错。
+   */
+  const tx = EX + pupilDX;
+  ctx.save();
+  ctx.translate(tx, EY);
+  ctx.scale(pupilScale, 1);
   ctx.beginPath();
-  ctx.moveTo(EX, EY - 1.85);
-  ctx.quadraticCurveTo(EX + 0.62, EY - 0.4, EX + 0.46, EY + 0.6);
-  ctx.quadraticCurveTo(EX + 0.3, EY + 1.5, EX, EY + 1.85);
-  ctx.quadraticCurveTo(EX - 0.3, EY + 1.5, EX - 0.46, EY + 0.6);
-  ctx.quadraticCurveTo(EX - 0.62, EY - 0.4, EX, EY - 1.85);
+  ctx.moveTo(0, -1.85);
+  ctx.quadraticCurveTo(0.62, -0.4, 0.46, 0.6);
+  ctx.quadraticCurveTo(0.3, 1.5, 0, 1.85);
+  ctx.quadraticCurveTo(-0.3, 1.5, -0.46, 0.6);
+  ctx.quadraticCurveTo(-0.62, -0.4, 0, -1.85);
   ctx.closePath();
   ctx.fillStyle = '#08040a';
   ctx.fill();
+  /*
+   * 瞳孔边上一圈更亮的红：瞳孔缩小的时候能看到眼球被"挤亮"，
+   * 这一圈是把"缩放"读成"肌肉在动"的关键（没有它，只是变了尺寸）。
+   */
+  ctx.strokeStyle = `rgba(255,120,96,${(0.30 + (pupilScale - 1) * 2.2).toFixed(3)})`;
+  ctx.lineWidth = 0.3;
+  ctx.stroke();
+  ctx.restore();
   /* 瞳孔里一道极细的亮（唯一的"活"） */
   ctx.beginPath();
-  ctx.moveTo(EX, EY - 1.1);
-  ctx.lineTo(EX, EY + 1.0);
+  ctx.moveTo(tx, EY - 1.1 * pupilScale);
+  ctx.lineTo(tx, EY + 1.0 * pupilScale);
   ctx.strokeStyle = '#ff8a6a';
   ctx.lineWidth = 0.28;
   ctx.stroke();

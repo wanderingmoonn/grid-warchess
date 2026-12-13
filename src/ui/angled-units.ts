@@ -240,10 +240,13 @@ export function registerAnimatedUnitArt(
   typeId: string,
   painter: AngledUnitPainter,
   isAnimating?: (unit: unknown) => boolean,
+  spec?: AngledUnitArtSpec,
 ): void {
   customPainters.set(typeId, painter);
   ANIMATED_ART.add(typeId);
   if (isAnimating) ANIMATED_CHECK.set(typeId, isAnimating);
+  /* 尺寸也要能带进来——不然会动的兵种环和血条全是默认值（环 9.8 / 血条贴地）。 */
+  if (spec) customSpecs.set(typeId, spec);
 }
 
 /**
