@@ -8,13 +8,13 @@
 import { dismissGuide, expeditionBaseGuideHtml, openModeGuide } from '../mode-guide.ts';
 import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
-import { itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
+import { ITEMS, itemDropHint, itemRarity, rarityLabel, itemById, itemPrice, gearBonusText, itemEffectText, itemWithEffect } from '../../core/roguelike/items.ts';
 import { RELICS, relicNames } from '../../core/roguelike/relics.ts';
 import { UNIT_TYPES } from '../../core/config.ts';
 import { expProgress, rankFromExp, rankStatBonus } from '../../core/roguelike/exp.ts';
 import { gearBonus, healCost, padGear, permitDisplayName, permitUnitId } from '../../core/roguelike/items.ts';
 import { EXTRACT_ZONES, zoneById, zoneScenario } from '../../core/roguelike/zones.ts';
-import type { RogueProfile } from '../../core/roguelike/profile.ts';
+import { syncDiscoveredItems, type RogueProfile } from '../../core/roguelike/profile.ts';
 import type { StageResult } from '../../core/roguelike/runner.ts';
 import { importRogueCode, type RogueProgress } from '../../storage/rogue.ts';
 import { uiIcon } from '../icons.ts';
@@ -55,8 +55,9 @@ export interface RunPanelOptions {
 }
 
 export type BaseAction =
-  | { kind: 'zone' | 'recruit' | 'unlock' | 'heal' | 'accept' | 'abandon-contract' | 'claim'; id: string }
+  | { kind: 'zone' | 'recruit' | 'unlock' | 'heal' | 'accept' | 'refresh-contract' | 'claim'; id: string }
   | { kind: 'heal-all' }
+  | { kind: 'move-unit'; uid: string; dir: -1 | 1 }
   | { kind: 'sell-item' | 'sell-permit'; index: number }
   | { kind: 'equip' | 'unequip' | 'sell-slot'; uid: string; slot: number; index: number };
 
@@ -80,7 +81,7 @@ function badge(id: string) {
 function lootTag(id: string) {
   return `<span class="rb-loot-tag" data-rarity="${itemRarity(id)}">${badge(id)} ${itemWithEffect(id)}</span>`;
 }
-const tabs = { deploy: '出勤编队', stash: '军械与许可', contracts: '委托板', archive: '档案与存档' };
+const tabs = { deploy: '出勤编队', stash: '军械与许可', contracts: '委托板', codex: '装备图鉴', archive: '档案与存档' };
 const kinds = { all: '全部', weapon: '武器', armor: '护甲', misc: '杂项' };
 const contractTags = { procure: '采购', recon: '侦察', eliminate: '清除', escort: '押运' };
 const briefs = ['低危起步，轻装搜集', '骑兵巡防，可获二代许可', '火力密集，留意守卫塔', '装甲推进，纵深更大', '高速机动，深入搜寻许可'];
@@ -128,6 +129,8 @@ export function openBase(base: BaseControls) {
   let p = base.profile;
   let tab: keyof typeof tabs = 'deploy';
   let filter = 'all';
+  let codexKind = 'all';
+  let codexTier = 0;
   let focus: { uid: string; slot: number } | undefined;
   const cap = cityCapacity(citySizeFor(0));
   const selected = new Set(p.barracks.slice(0, cap).map(u => u.uid!));
@@ -144,7 +147,7 @@ export function openBase(base: BaseControls) {
   const foot = mask.querySelector<HTMLElement>('.modal-foot')!;
   const message = (t: string) => { mask.querySelector('[role=status]')!.textContent = t; };
 
-  function unitCard(u: RosterUnit) {
+  function unitCard(u: RosterUnit, idx: number) {
     const uid = u.uid!;
     const checked = selected.has(uid);
     const { max, cost } = health(u);
@@ -157,6 +160,9 @@ export function openBase(base: BaseControls) {
       `<strong>${lootTag(id)}</strong>` + button('unequip', '脱回仓库') + button('sell-slot', `出售 +${itemPrice(id)} 金`) :
       p.stash.map((item, i) => button('equip', '装上' + lootTag(item), `data-rarity="${itemRarity(item)}" data-index="${i}"`)).join('') || '仓库暂无装备，空格留给战利品。';
     return `<article class="rb-card" data-uid="${uid}" data-selected="${checked}">
+      <div class="rb-row rb-row-start rb-order"><b>#${idx + 1}${idx === 0 ? ' · 首位' : ''}</b>
+        ${button('move-up', '↑', `data-id="${uid}" aria-label="上移${soldier(u)}"`, idx === 0)}
+        ${button('move-down', '↓', `data-id="${uid}" aria-label="下移${soldier(u)}"`, idx === p.barracks.length - 1)}</div>
       <div class="rb-row"><label><input type="checkbox" data-deploy="${uid}" ${checked ? 'checked' : ''} ${!checked && selected.size >= cap ? 'disabled' : ''}> ${soldier(u)}</label>
         ${button('heal', cost ? `治疗 ${cost} 金` : '满血', `data-id="${uid}"`, !cost || cost > p.gold)}</div>
       <div class="rb-meter">生命 ${u.hp}/${max}<progress value="${u.hp}" max="${max}"></progress></div>
@@ -198,15 +204,49 @@ export function openBase(base: BaseControls) {
   function contracts() {
     return `<div class="rb-grid">${p.contracts.map(c => {
       const r = c.reward;
+      const permitType = r.permit ? permitUnitId(r.permit) : null;
+      const permitOwned = !!permitType && p.unlockedUnits.includes(permitType);
+      const permitTag = r.permit
+        ? `${badge(r.permit)} ${permitDisplayName(r.permit)}${permitOwned ? '（已解锁）' : ''}`
+        : '';
       const rewards = [r.gold + ' 金', r.keys && r.keys + ' 钥匙', r.exp && r.exp + ' 经验（兵营首位）',
-        r.permit && permitDisplayName(r.permit)].filter(Boolean);
+        permitTag].filter(Boolean);
+      const actions = c.completed
+        ? button('claim', '领取奖励', `data-id="${c.id}"`)
+        : c.accepted
+          ? `<div class="rb-row rb-row-start"><span>已接取</span>${button('refresh-contract', '刷新', `data-id="${c.id}"`)}</div>`
+          : `<div class="rb-row rb-row-start">${button('accept', '接取', `data-id="${c.id}"`)}${button('refresh-contract', '刷新', `data-id="${c.id}"`)}</div>`;
       return `<article class="rb-card" data-selected="${c.accepted}">
         <strong>${contractTags[c.kind]} · ${esc(c.title)}</strong>${esc(c.desc)}
         <progress value="${c.progress}" max="${c.target}"></progress>进度 ${c.progress}/${c.target}
         <b>${rewards.join(' · ')}</b>
-        ${button(c.completed ? 'claim' : c.accepted ? 'abandon-contract' : 'accept',
-          c.completed ? '领取奖励' : c.accepted ? '放弃' : '接取', `data-id="${c.id}"`)}</article>`;
+        ${actions}</article>`;
     }).join('')}</div>`;
+  }
+  function codex() {
+    const known = new Set(syncDiscoveredItems(p));
+    const items = Object.values(ITEMS).sort((a, b) => b.quality - a.quality);
+    const tiers = [1, 2, 3, 4, 5] as const;
+    const counts = tiers.map(r => {
+      const all = items.filter(d => d.quality === r);
+      return `<span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)} ${all.filter(d => known.has(d.id)).length}/${all.length}</span>`;
+    });
+    const cards = items.filter(d => (codexKind === 'all' || d.kind === codexKind) && (!codexTier || d.quality === codexTier))
+      .map(({ id, name, kind, quality }) => {
+        const found = known.has(id);
+        return `<article class="rb-card${found ? '' : ' is-locked'}" data-rarity="${quality}">
+          <b>${badge(id)} ${found ? name : '未收录 · ???'} · ${kinds[kind]}</b>
+          ${found ? `<strong class="rb-effect">${itemEffectText(id)}</strong>售价 ${itemPrice(id)} 金` : ''}
+          <small>${itemDropHint(id)}</small></article>`;
+      });
+    return `<section class="rb-codex"><b>已收录 ${known.size} / ${items.length} 件</b>
+      <progress aria-label="图鉴进度" value="${known.size}" max="${items.length}"></progress>
+      <div class="rb-row rb-row-start">${counts.join('')}</div>
+      <div class="rb-row rb-row-start">${Object.entries(kinds).map(([k, label]) =>
+        button('codex-kind', label, `data-id="${k}" aria-pressed="${codexKind === k}"`)).join('')}</div>
+      <div class="rb-row rb-row-start">${([0, ...tiers] as const).map(r =>
+        button('codex-tier', r ? rarityLabel(r) : '全部品质', `data-id="${r}" aria-pressed="${codexTier === r}"`)).join('')}</div>
+      <div class="rb-grid">${cards.join('')}</div></section>`;
   }
   function archive() {
     return `${chips([`出勤 ${p.runs}`, `撤离 ${p.extracts ?? 0}`, `通关 ${p.clears}`, `最远进度 ${p.bestStage}`])}
@@ -235,7 +275,7 @@ export function openBase(base: BaseControls) {
       <div class="rb-grid rb-squad">${p.barracks.map(unitCard).join('') ||
         '<article class="rb-card"><strong>免费起步小队</strong>兵营为空，出发时自动签发 2 名民兵和 1 名弓手。</article>'}</div>
       <p>空格留给战利品，同类装备只取最优。第 3 回合起，回到己方城内撤离。</p>`
-      : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : archive());
+      : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : tab === 'codex' ? codex() : archive());
     foot.innerHTML = tab === 'deploy' ? `${blocked ? (!count ? '请选择出勤人员' : '请为封条腾出一格') : ''}
       <button class="btn btn-primary" data-act="zone-start" ${blocked ? 'disabled' : ''}>出发出勤 · ${zone.name}</button>` :
       button('deploy', '返回出勤编队');
@@ -271,10 +311,12 @@ export function openBase(base: BaseControls) {
       return draw(true);
     }
     if (act === 'zone-start') {
-      if (base.start(p.selectedZoneId, [...selected])) mask.remove();
+      if (base.start(p.selectedZoneId, p.barracks.filter(u => selected.has(u.uid!)).map(u => u.uid!))) mask.remove();
       else message('出勤失败，请检查编队、存储空间或重新打开基地。');
       return;
     }
+    if (act === 'codex-kind') { codexKind = id; return draw(); }
+    if (act === 'codex-tier') { codexTier = Number(id); return draw(); }
     if (act === 'filter') { filter = id; return draw(); }
     if (act === 'slot') {
       const uid = b.closest<HTMLElement>('[data-uid]')!.dataset.uid!;
@@ -312,6 +354,7 @@ export function openBase(base: BaseControls) {
     }
     let action: BaseAction;
     if (zoneId) action = { kind: 'zone', id: zoneId };
+    else if (act === 'move-up' || act === 'move-down') action = { kind: 'move-unit', uid: id, dir: act === 'move-up' ? -1 : 1 };
     else if (act === 'assign') {
       const uid = b.closest('article')!.querySelector('select')!.value;
       const unit = p.barracks.find(u => u.uid === uid)!;
@@ -320,7 +363,7 @@ export function openBase(base: BaseControls) {
       action = { kind: act, ...focus, index };
     } else if (act === 'sell-item' || act === 'sell-permit') action = { kind: act, index };
     else if (act === 'heal-all') action = { kind: act };
-    else if (act === 'recruit' || act === 'heal' || act === 'unlock' || act === 'claim' || act === 'accept' || act === 'abandon-contract') {
+    else if (act === 'recruit' || act === 'heal' || act === 'unlock' || act === 'claim' || act === 'accept' || act === 'refresh-contract') {
       action = { kind: act, id };
     } else return;
     const next = base.change(action);
@@ -331,6 +374,7 @@ export function openBase(base: BaseControls) {
     draw();
     if (act === 'recruit') message('新兵已入营。');
     if (act === 'claim') message('已领取奖励并补充新委托。');
+    if (act === 'refresh-contract') message('已刷新委托。');
     if (act === 'heal-all' && p.barracks.some(u => health(u).cost)) message('金币不足，部分伤员尚未治疗。');
   });
   draw();

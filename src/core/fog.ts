@@ -260,6 +260,9 @@ export function playerView(
    *
    * 目前留痕只在地球，所以这里用地球的可见集；等月球也能布雷再按图分组。
    */
+  const visibleLoot = ({ x, y }: { x: number; y: number }) => earthSet.has(idxOn(s, EARTH, x, y));
+  if (cloned.chests) cloned.chests = cloned.chests.filter(visibleLoot);
+  if (cloned.drops) cloned.drops = cloned.drops.filter(visibleLoot);
   if (cloned.marks) {
     cloned.marks = visibleMarks(s, p, (i) => earthSet.has(i));
   }

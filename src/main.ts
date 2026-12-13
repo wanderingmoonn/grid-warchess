@@ -46,7 +46,7 @@ import {
   type RunState,
 } from './core/roguelike/run-state.ts';
 import { initRunner, keepPlaying, updateActiveRaid, bindRosterUnit, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
-import { evacReadiness } from './core/roguelike/runner.ts';
+import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, evacReadiness, type RaidLootEvent } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
 import { buildableTypes, compileUnits, mergeUnits } from './core/roguelike/compile.ts';
 import { ELITE_UNIT_MAP } from './core/roguelike/elites.ts';
@@ -56,19 +56,19 @@ import { WALL_STEPS, cityCapacity, citySizeFor } from './core/roguelike/roster.t
 import { healRoster } from './core/roguelike/roster.ts';
 import { sellGearAt } from './core/roguelike/roster.ts';
 import {
-  depositRun, type RogueProfile,
+  depositRun, syncDiscoveredItems, type RogueProfile,
   type RunEnding,
 } from './core/roguelike/profile.ts';
-import { bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests, zoneScenario } from './core/roguelike/zones.ts';
-import { acceptContract, abandonContract, claimContract, evaluateContracts } from './core/roguelike/contracts.ts';
+import { firstWaveTurn, bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests, zoneScenario } from './core/roguelike/zones.ts';
+import { acceptContract, claimContract, evaluateContracts, refreshContract } from './core/roguelike/contracts.ts';
 import {
   buyRecruit, createBarracksUnit, deploySquadForRaid, equipFromStash, healAllBarracks,
-  healUnitInBarracks, sellStashItem, settleRaidToProfile, unequipToStash, unlockUnitWithPermit,
+  moveBarracksUnit, healUnitInBarracks, sellStashItem, settleRaidToProfile, unequipToStash, unlockUnitWithPermit,
 } from './core/roguelike/stash.ts';
 import { clearRogueProgress, exportRogueCode, restoreRogueBackup, loadRogueProgress, storeRogueProgress, type RogueProgress } from './storage/rogue.ts';
 import { placeChests, placeGuards } from './core/roguelike/loot-spots.ts';
 import { cityUpgradeCost } from './core/roguelike/rewards.ts';
-import { itemById, maxHpWithGear, starterKit } from './core/roguelike/items.ts';
+import { itemById, itemWithEffect, isPermitItem, rarityLabel, maxHpWithGear, starterKit } from './core/roguelike/items.ts';
 import { cardLevel, cardsToNext, drawCards, rngFrom } from './core/roguelike/cards.ts';
 import { TACTICS, TACTIC_RATE, applyTacticNow } from './core/roguelike/tactics.ts';
 import {
@@ -1356,6 +1356,8 @@ function panelInput(known?: PlayerView): PanelInput {
 
   const view = known ?? viewNow();
   const picked = selectedUnit(view.state) ?? null;
+  const raid = picked?.owner === me() ? activeRogueStage()?.run.activeRaid : undefined;
+  const live = picked && raid?.unitGear?.[picked.id];
   return {
     view,
     me: me(),
@@ -1367,6 +1369,10 @@ function panelInput(known?: PlayerView): PanelInput {
      * 一起摆出来时，玩家会在"星球卡"上面看到刚才点的那块平原——像是没刷新。
      * 选中本身不清（关掉星图还要用），只是这一帧不显示。
      */
+    rogueLiveGear: live ?? undefined,
+    rogueCanManagePack: !!live && myTurn(),
+    rogueFloorDrops: live && picked ? state.drops?.flatMap((d, index) =>
+      d.x === picked.x && d.y === picked.y && d.fromType !== 'key' ? [{ index, itemId: d.fromType }] : []) : undefined,
     rogueUnit: picked?.rosterUid ? activeRogueStage()?.run.roster.find(r => r.uid === picked.rosterUid) : undefined,
     selectedUnit: starOpen ? null : picked,
     selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
@@ -4828,6 +4834,27 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'rogue-drop-slot':
+    case 'rogue-pickup-drop': {
+      if (!unitId || unitId !== el.dataset.unitId || !activeRogueStage() || !myTurn() || state.winner) return;
+      const ctx = rogueCtx();
+      if (act === 'rogue-drop-slot') {
+        if (!discardUnitGearSlot(state, ctx, unitId, Number(el.dataset.slot)).ok) return;
+      } else {
+        const result = pickupFloorDrop(state, ctx, unitId, Number(el.dataset.dropIndex));
+        if (!result.itemId) return;
+        announceRaidLoot([{ unitId, itemId: result.itemId, placed: true, tier: null, deep: false }]);
+      }
+      refreshMemory(state);
+      cachedView = null;
+      refreshSelection();
+      boardViewport.markBoardDirty();
+      invalidatePanel(sideEl);
+      persistMatch();
+      syncRogueHud();
+      render();
+      return;
+    }
     case 'end-turn':
       dispatch({ type: 'END_TURN' });
       return;
@@ -6588,6 +6615,7 @@ function resumeRaid(saved: RogueProgress, fromTitle: boolean): boolean {
   rogue = { run, snap: raid.snap, settled: false, contracts: saved.profile.contracts,
     stageStart: start?.seed === run.seed && start.node === run.node ? start : undefined };
   replaceMatchState(board);
+  if (run.zoneId && !raid.unitGear) run.activeRaid = updateActiveRaid(board, board, raid.snap, rogueCtx());
   undoStack = [];
   undoLogMarks = [];
   suspendSaves(false);
@@ -6608,6 +6636,7 @@ function resumeRaid(saved: RogueProgress, fromTitle: boolean): boolean {
 
 function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
   switch (a.kind) {
+    case 'move-unit': return moveBarracksUnit(p, a.uid, a.dir);
     case 'zone': return { ...p, selectedZoneId: a.id };
     case 'heal': return healUnitInBarracks(p, a.id);
     case 'heal-all': return healAllBarracks(p);
@@ -6622,7 +6651,7 @@ function changeBase(p: RogueProfile, a: BaseAction): RogueProfile {
     case 'unlock': return unlockUnitWithPermit(p, a.id);
     case 'recruit': return buyRecruit(p, a.id);
     case 'accept': return { ...p, contracts: acceptContract(p.contracts, a.id) };
-    case 'abandon-contract': return { ...p, contracts: abandonContract(p.contracts, a.id) };
+    case 'refresh-contract': return { ...p, contracts: refreshContract(p.contracts, a.id, p.unlockedUnits) };
     case 'claim': return claimContract(p, a.id);
   }
 }
@@ -6723,6 +6752,7 @@ function rogueSave(): boolean {
     toast('远征搜掠进度已在另一个页面更新，请重新打开');
     return false;
   }
+  saved.profile.discoveredItems = syncDiscoveredItems(saved.profile, rogue.run.activeRaid?.discoveredInRaid);
   return writeRogueProgress({ ...saved, run: rogue.run });
 }
 
@@ -7103,6 +7133,7 @@ function startRogueStage(): void {
     stageNode: rogue.run.node, snap: rogue.snap, lootLog: [],
     stageStartSnapshot: JSON.stringify(rogue.stageStart),
   };
+  if (zone) rogue.run.activeRaid = updateActiveRaid(state, state, rogue.snap, rogueCtx());
   undoStack = [];
   undoLogMarks = [];
   suspendSaves(false);
@@ -7209,6 +7240,22 @@ function applyRogueStageSetup(): void {
   }
 }
 
+function announceRaidLoot(events: RaidLootEvent[]) {
+  if (!events.length) return;
+  const known = new Set(readRogueProgress()?.profile.discoveredItems);
+  toast(events.map(({ unitId, itemId, placed, tier }) => {
+    const u = state.units.find(v => v.id === unitId)!;
+    const roster = rogue?.run.roster.find(r => r.uid === u.rosterUid);
+    const who = [roster?.serial, state.unitTypes[roster?.type ?? u.type]?.name].filter(Boolean).join('·');
+    const item = `【${isPermitItem(itemId) ? '许可' : rarityLabel(itemId)}】${itemWithEffect(itemId)}`;
+    if (!placed) return `背囊已满！${item}留在脚下，可在右侧面板丢弃旧物品后拾取！`;
+    const fresh = itemById(itemId) && !known.has(itemId);
+    known.add(itemId);
+    const verb = tier ? '开启' + ['', '散落箱', '上锁箱', '守卫箱'][tier] + '获得' : '拾取';
+    return `✨ ${who} ${verb}${item}！${fresh ? '（新图鉴！）' : ''}`;
+  }).join(' '));
+}
+
 function rogueAfterAction(prev: GameState, next: GameState): void {
   const stage = activeRogueStage(next);
   if (!stage) return;
@@ -7241,7 +7288,19 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
   }
   if (!next.config.extractZoneId) applyRushDirective(); // 仅旧九关逐手重发冲锋令
   const before = stage.snap;
-  stage.run.activeRaid = updateActiveRaid(prev, next, before, rogueCtx());
+  const events: RaidLootEvent[] = [];
+  stage.run.activeRaid = updateActiveRaid(prev, next, before, rogueCtx(), events);
+  const { spawned, alertLevel, accelerated } = tickRaidEscalation(next, rogueCtx());
+  if (spawned.length || events.length) {
+    refreshMemory(next);
+    cachedView = null;
+  }
+  announceRaidLoot(events);
+  if (accelerated) toast('敌军残部清空，指挥部拉响警报！追兵即将抵达！');
+  if (spawned.length) {
+    keepPlaying(next);
+    toast(`⚠️ 警戒 Lv.${alertLevel}！${spawned.length} 名追兵已从战区外围切入！`);
+  }
   const after = stage.run.activeRaid.snap;
   /*
    * 撤离一开始就把"先别判胜负"打开（2026-11-19）：
@@ -7255,7 +7314,7 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
   // 撤离期间每一步都可能被引擎重新判胜（玩家清场即判胜），见到就抹掉
   if (after.phase !== 'battle' || foesLeft(state) === 0) keepPlaying(state);
   syncRogueHud();
-  if (before.clearedTurn === null && after.clearedTurn !== null && after.phase === 'battle') {
+  if (!stage.run.zoneId && before.clearedTurn === null && after.clearedTurn !== null && after.phase === 'battle') {
     toast('敌人清空了。回城（自己的城市）待两个回合就能撤出——也可以继续搜');
   }
   if (after.phase === before.phase && after.evacLeft === before.evacLeft) return;
@@ -7534,6 +7593,12 @@ function syncRogueHud(): void {
     chip.textContent = `${biome.name} · ${mutator.name}`;
     chip.title = mutator.description;
     el.prepend(chip, ' ');
+    const raid = rogue.run.activeRaid;
+    const left = (raid?.nextWaveTurn ?? firstWaveTurn(zone)) - state.turn;
+    const alert = document.createElement('span');
+    alert.className = 'rogue-alert' + (left <= 2 ? ' is-warn' : '');
+    alert.textContent = `警戒 Lv.${raid?.alertLevel ?? 0} · 追兵 ${Math.max(1, Math.ceil(left / 2))} 回合后`;
+    el.append(' ', alert);
   }
   el.title = '委托按当前回城人员预估，撤离时结算。点击查看出勤与存档。';
   evac.textContent = `撤离（带走 ${ready.carried} / 丢下 ${ready.lost}）${ready.ok ? '' : ' · ' + ready.reason}`;

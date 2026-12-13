@@ -39,6 +39,16 @@ export function itemRarity(id: string | null | undefined): ItemRarity {
   return era <= 1 ? 2 : era === 2 ? 3 : era === 3 ? 4 : 5;
 }
 
+export function itemDropHint(id: string): string {
+  return ({
+    1: 'E1–E3 · 搜寻近处的散落箱',
+    2: 'E1 起 · 散落箱或上锁箱',
+    3: 'E3 起 · 散落箱，或任意战区上锁箱',
+    4: 'E4 起 · 散落箱，或任意战区上锁箱',
+    5: 'E5 散落箱，或各战区深处上锁箱、守卫箱',
+  })[itemRarity(id)];
+}
+
 export function rarityLabel(idOrTier: string | ItemRarity): string {
   return RARITY_META[typeof idOrTier === 'number' ? idOrTier : itemRarity(idOrTier)].label;
 }

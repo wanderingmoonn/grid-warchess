@@ -257,6 +257,10 @@ function visibleAt(c: UnitAiCtx, x: number, y: number): boolean {
  * 走不动就原地等（被围住时这是对的）。
  */
 function unexploredStep(c: UnitAiCtx, reason: string): UnitAiResult {
+  const target = c.unit.custom?.raidTarget as { x: number; y: number } | undefined;
+  if (target && c.state.config.extractZoneId) {
+    return approach(c, (_, x, y) => Math.abs(x - target.x) + Math.abs(y - target.y), '向撤离点推进');
+  }
   const s = c.state;
   /** 这一格附近有几格是黑的（越多越值得去）——半径 2 的一圈 */
   const darkness = (x: number, y: number): number => {
@@ -1240,7 +1244,7 @@ function guardRoute(c: UnitAiCtx, patrol: boolean): UnitAiResult {
     if (Math.floor((s.turn - 1) / span) % 2 === 0) goal = end;
   }
   const distance = (p: Anchor) => Math.min(...anchors.map(a => separation(a, p)));
-  const alarm = leash + effectiveRange(s, u) + Number(!patrol);
+  const alarm = leash + effectiveRange(s, u) + (patrol ? 2 : 1);
   const nearby = c.foes.filter(f => distance(f) <= alarm);
   const ids = new Set((patrol ? nearby : c.foes).map(f => f.id));
   const spots = canMove(u) ? spotsOf(c).filter(p => distance(p) <= leash) : [];

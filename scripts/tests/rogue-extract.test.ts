@@ -1,3 +1,4 @@
+import { crc32 } from 'node:zlib';
 import { assert, stats, test } from './support.ts';
 import { UNIT_TYPES } from '../../src/core/config.ts';
 import { validateLevel } from '../../src/core/level.ts';
@@ -9,19 +10,24 @@ import {
 } from '../../src/core/roguelike/items.ts';
 import { aiNextAction } from '../../src/core/ai.ts';
 import { claimedOf } from '../../src/core/unit-ai-turn.ts';
+import { playerView } from '../../src/core/fog.ts';
 import { applyAction } from '../../src/core/rules.ts';
 import { earthTiles } from '../../src/core/query.ts';
-import { bindZoneAiAnchors, EXTRACT_ZONES, buildZoneLevel, zoneById, zoneChests, zoneScenario } from '../../src/core/roguelike/zones.ts';
+import {
+  extractPermitsByEra, pickPermitWeighted, firstWaveTurn, spawnZoneReinforcement, bindZoneAiAnchors,
+  EXTRACT_ZONES, buildZoneLevel, zoneById, zoneChests, zoneScenario,
+} from '../../src/core/roguelike/zones.ts';
 import {
   abandonContract, acceptContract, claimContract, ESCORT_SEAL, evaluateContracts, generateInitialContracts,
+  refreshContract,
 } from '../../src/core/roguelike/contracts.ts';
 import { emptyProfile, parseProfile, PROFILE_KEY } from '../../src/core/roguelike/profile.ts';
 import {
-  buyRecruit, deploySquadForRaid, ensureRosterIdentity, equipFromStash, healAllBarracks, healUnitInBarracks,
+  moveBarracksUnit, buyRecruit, deploySquadForRaid, ensureRosterIdentity, equipFromStash, healAllBarracks, healUnitInBarracks,
   sellStashItem, settleRaidToProfile, swapGearBetweenUnits, unequipToStash, unlockUnitWithPermit,
 } from '../../src/core/roguelike/stash.ts';
 import { newRun, parseRun, RUN_KEY, serializeRun } from '../../src/core/roguelike/run-state.ts';
-import { bindRosterUnit, initRunner, settleStage, updateActiveRaid } from '../../src/core/roguelike/runner.ts';
+import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, type RaidLootEvent, bindRosterUnit, initRunner, settleStage, updateActiveRaid } from '../../src/core/roguelike/runner.ts';
 import {
   exportRogueCode, importRogueCode, loadRogueProgress, restoreRogueBackup, ROGUE_BACKUP_KEY,
   ROGUE_PROGRESS_KEY, storeRogueProgress,
@@ -283,7 +289,7 @@ test('编队拒绝超额、重复与未知编号，留守者不随队出发', ()
   assert.equal(p.barracks.length, 5);
 });
 
-test('委托跨局累计，放弃清进度，领奖补单且不能重复领', () => {
+test('委托跨局累计、刷新换单、全许可池与已解锁出率下调', () => {
   const p = base();
   const [a, b, c] = p.contracts;
   const raid = { extracted: true, era: 2, chestTiers: [1], guardsKilled: 1, escorted: false };
@@ -291,6 +297,11 @@ test('委托跨局累计，放弃清进度，领奖补单且不能重复领', ()
   const once = evaluateContracts(board, raid);
   assert.equal(once[0].progress, 1);
   assert.equal(abandonContract(once, a.id)[0].progress, 0);
+  const refreshed = refreshContract(once, a.id, p.unlockedUnits);
+  assert.notEqual(refreshed[0].id, a.id);
+  assert.equal(refreshed[0].accepted, false);
+  assert.equal(refreshed[0].progress, 0);
+  assert.equal(new Set(refreshed.map(x => x.kind)).size, 3);
   assert.equal(p.contracts[0].accepted, false);
   p.contracts = evaluateContracts(once, raid);
   const claimed = claimContract(p, a.id);
@@ -298,8 +309,33 @@ test('委托跨局累计，放弃清进度，领奖补单且不能重复领', ()
   assert.equal(claimed.contracts.length, 3);
   assert.equal(claimed.contracts[0].kind, 'escort');
   assert.equal(claimContract(claimed, a.id), claimed);
-  assert.deepEqual(claimContract(claimed, b.id).permits, [permit]);
+  assert.deepEqual(claimContract(claimed, b.id).permits, [b.reward.permit]);
+  assert.ok(isPermitItem(b.reward.permit));
   assert.equal(claimContract(claimed, c.id).keys, 1);
+
+  // 多次刷新应覆盖多兵种许可，而非仅限骑士和坦克
+  const seenPermits = new Set<string>();
+  let cur = generateInitialContracts(0, p.unlockedUnits);
+  for (let i = 0; i < 40; i++) {
+    for (const item of cur) if (item.reward.permit) seenPermits.add(item.reward.permit);
+    cur = refreshContract(cur, cur[i % cur.length].id, p.unlockedUnits);
+  }
+  assert.ok(seenPermits.size >= 6, '委托许可池应能刷出多种兵种许可');
+
+  // 已解锁单位的许可抽取权重应显著低于未解锁单位
+  const pool = extractPermitsByEra(2, 5);
+  const unlockedAllButOne = pool.slice(0, -1);
+  const lockedOne = pool.at(-1)!;
+  let hitsLocked = 0;
+  let hitsUnlocked = 0;
+  for (let seed = 0; seed < 200; seed++) {
+    const pick = pickPermitWeighted(pool, unlockedAllButOne, seed);
+    if (pick === lockedOne) hitsLocked++;
+    else hitsUnlocked++;
+  }
+  const lockedRate = hitsLocked / 200;
+  const avgUnlockedRate = hitsUnlocked / 200 / unlockedAllButOne.length;
+  assert.ok(lockedRate > avgUnlockedRate * 3, '未解锁单位的许可出率应明显高于已解锁单位');
 });
 
 test('战场绑定同型老兵、深区开箱、满格、阵亡、抚恤与新兵编号', () => {
@@ -367,7 +403,9 @@ test('押运封条占一格，带回后移除并可领奖', () => {
   const result = settleStage(s, initRunner(), { run, stageIndex: 0, expectedTurns: 10, evacTurns: 1, playerSeat: 'A' });
   const home = settleRaidToProfile(profile, result, 'clear');
   assert.ok(!home.barracks[0].gear?.includes(ESCORT_SEAL));
-  assert.deepEqual(claimContract(home, id).permits, ['permit:tank']);
+  const expectedPermit = offers[2].reward.permit!;
+  assert.ok(isPermitItem(expectedPermit));
+  assert.deepEqual(claimContract(home, id).permits, [expectedPermit]);
   assert.equal(settleRaidToProfile(profile, result, 'wiped').contracts[2].completed, false);
 });
 
@@ -486,6 +524,10 @@ test('五区实建：两种接管、合法锚点及巡逻距离', () => {
     for (const u of s.units) {
       const { unitAiProfile, unitAiAutonomy, aiHome, aiPatrolTo, aiLeash } = u.custom!;
       assert.equal(unitAiAutonomy, 1);
+      if (unitAiProfile === 'core:hunter') {
+        assert.equal(aiLeash, undefined);
+        continue;
+      }
       const home = aiHome as { x: number; y: number };
       const end = aiPatrolTo as typeof home;
       assert.ok(Math.abs(home.x - u.x) + Math.abs(home.y - u.y) <= Number(aiLeash));
@@ -506,6 +548,139 @@ test('五区实建：两种接管、合法锚点及巡逻距离', () => {
     assert.ok(guards > 0);
     assert.equal(lanes.size, (zone.era >= 3 ? 2 : 1) + zoneScenario(zone, 41).mutator.patrolDelta);
   }
+});
+
+test('迷雾裁剪箱子和掉落，侦察后可见，原棋盘不变', () => {
+  const s = watch('core:sentry');
+  s.fog = true;
+  s.chests = [{ x: 15, y: 15, tier: 3 }, { x: 2, y: 7, tier: 1 }];
+  s.drops = s.chests.map(({ x, y }) => ({ x, y, fromType: 'sword' }));
+  const view = playerView(s, 'A').state;
+  assert.deepEqual(view.chests, s.chests.slice(1));
+  assert.deepEqual(view.drops, s.drops.slice(1));
+  assert.equal(playerView(s, 'A', true).state.chests?.length, 2);
+  s.fog = false;
+  assert.equal(playerView(s, 'A', false, true).state.drops?.length, 1);
+  s.fog = true;
+  s.units.push({ ...s.units[0], owner: 'A', id: 'eye', x: 15, y: 15 });
+  assert.equal(playerView(s, 'A').state.chests?.length, 2);
+  assert.equal(playerView(s, 'A').state.drops?.length, 2);
+});
+
+test('战区猎手布防、清场加速、追兵波次间隔和落点', () => {
+  for (const z of EXTRACT_ZONES) {
+    const s = createMatch({ ...DEFAULT_CONFIG, level: buildZoneLevel(z, 42), extractZoneId: z.id }, 42);
+    const run = newRun(42, { allowRestart: false });
+    const ctx = { run, playerSeat: 'A' as const, stageIndex: 0, expectedTurns: 12, evacTurns: 2 };
+    const hunters = s.units.filter(u => u.custom?.unitAiProfile === 'core:hunter');
+    assert.equal(hunters.length, z.era < 3 ? 1 : 2);
+    const cx = s.cities[0].x + 0.5, cy = s.cities[0].y + 0.5;
+    const max = Math.max(cx, z.size - 1 - cx) + Math.max(cy, z.size - 1 - cy);
+    for (const h of hunters) {
+      const ratio = (Math.abs(h.x - cx) + Math.abs(h.y - cy)) / max;
+      assert.ok(ratio >= 0.50 && ratio <= 0.85);
+    }
+    assert.equal(firstWaveTurn(z), [9, 9, 11, 13, 13][z.era - 1]);
+    assert.equal(tickRaidEscalation(s, ctx).nextWaveTurn, firstWaveTurn(z));
+    s.units = [{ ...hunters[0], lootGuard: true }];
+    s.chests = zoneChests(s, z, 42);
+    assert.equal(tickRaidEscalation(s, ctx).accelerated, true);
+    assert.equal(tickRaidEscalation(s, ctx).accelerated, false);
+    s.turn += 2;
+    s.current = 'B';
+    for (let wave = 1; wave <= 3; wave++) {
+      const copy = structuredClone(s);
+      const result = tickRaidEscalation(s, ctx);
+      assert.equal(result.alertLevel, wave);
+      assert.equal(result.nextWaveTurn, s.turn + 6);
+      assert.equal(result.spawned.length, wave === 3 ? 3 : 2);
+      assert.deepEqual(result.spawned, spawnZoneReinforcement(copy, z, run.seed, wave));
+      for (const u of result.spawned) {
+        assert.equal(u.custom?.raidWave, wave);
+        assert.equal(u.custom?.aiLeash, undefined);
+        assert.equal(s.units.filter(v => v.x === u.x && v.y === u.y).length, 1);
+        assert.ok(!s.chests.some(c => c.x === u.x && c.y === u.y));
+        assert.ok(Math.abs(u.x - s.cities[0].x) + Math.abs(u.y - s.cities[0].y) >= 6);
+      }
+      assert.equal(tickRaidEscalation(s, ctx).spawned.length, 0);
+      s.turn += 6;
+    }
+  }
+});
+
+test('开箱即时鉴定、满包落地、交换同步属性、续盘和结算不重抽', () => {
+  const p = base(1);
+  p.barracks[0].gear = ['aegis_plate', 'sword', null];
+  const { run, profile } = deploySquadForRaid(p, [p.barracks[0].uid!], 37)!;
+  const ctx = { run, playerSeat: 'A' as const, stageIndex: 0, expectedTurns: 12, evacTurns: 2 };
+  const s = watch('core:sentry');
+  s.current = 'A';
+  const bound = bindRosterUnit(s.unitTypes, { ...s.units[0], type: 'militia', owner: 'A', x: 2, y: 7 }, run.roster[0]);
+  s.unitTypes = bound.types;
+  const u = bound.unit;
+  s.units = [u];
+  const prev = structuredClone(s);
+  s.picked = ['chest:1', 'chest:3'].map(fromType => ({ unitId: u.id, fromType }));
+  const events: RaidLootEvent[] = [];
+  run.activeRaid = updateActiveRaid(prev, s, initRunner(), ctx, events);
+  assert.deepEqual(events.map(e => e.placed), [true, false]);
+  assert.equal(s.picked.length, 1);
+  assert.ok(ITEMS[s.picked[0].fromType]);
+  assert.equal(s.drops![0].fromType, events[1].itemId);
+  assert.ok(ITEMS[events[1].itemId]);
+  assert.equal(pickupFloorDrop(s, ctx, u.id, 0).ok, false);
+  u.hp = s.unitTypes[u.type].maxHp;
+  const oldHp = u.hp;
+  assert.equal(discardUnitGearSlot(s, ctx, u.id, 3).ok, false);
+  assert.equal(discardUnitGearSlot(s, ctx, u.id, 0).dropped, 'aegis_plate');
+  assert.ok(u.hp < oldHp && u.hp === s.unitTypes[u.type].maxHp);
+  assert.equal(pickupFloorDrop(s, ctx, u.id, 0).itemId, events[1].itemId);
+  assert.equal(s.drops![0].fromType, 'aegis_plate');
+  const gear = run.activeRaid.unitGear![u.id];
+  assert.deepEqual(parseRun(serializeRun(run))?.activeRaid, run.activeRaid);
+  const result = settleStage(s, initRunner(), ctx);
+  assert.deepEqual(result.summary.chestTiers, [1, 3]);
+  assert.deepEqual([...result.taken[0].gear!.filter(Boolean), ...result.surplus].sort(), [...gear].sort());
+  const saved = settleRaidToProfile(profile, result, 'clear', true);
+  for (const event of events) assert.ok(saved.discoveredItems?.includes(event.itemId));
+});
+
+test('旧战中档重放已拾取箱子，沿用深区记录且不重复入包', () => {
+  const s = watch('core:sentry', 2);
+  const u = s.units.find(v => v.owner === 'A')!;
+  const run = newRun(37, { allowRestart: false });
+  run.zoneId = EXTRACT_ZONES[0].id;
+  const ctx = { run, playerSeat: 'A' as const, stageIndex: 0, expectedTurns: 12, evacTurns: 2 };
+  s.picked = [{ unitId: u.id, fromType: 'chest:2' }];
+  run.activeRaid = { stageNode: 0, snap: initRunner(), lootLog: [{ unitId: u.id, tier: 2, deep: true }] };
+  run.activeRaid = updateActiveRaid(s, s, initRunner(), ctx);
+  const item = s.picked[0].fromType;
+  assert.ok(ITEMS[item]);
+  run.activeRaid = updateActiveRaid(s, s, initRunner(), ctx);
+  assert.deepEqual(run.activeRaid.unitGear![u.id], [item, null, null]);
+  assert.deepEqual(run.activeRaid.lootLog, [{ unitId: u.id, tier: 2, deep: true }]);
+});
+
+test('兵营顺序不改原档，旧装备补图鉴，WRE2 保留出售后的发现', () => {
+  const p = base();
+  const first = p.barracks[0].uid!;
+  assert.equal(moveBarracksUnit(p, first, -1), p);
+  const q = moveBarracksUnit(p, first, 1);
+  assert.equal(q.barracks[1].uid, first);
+  assert.equal(p.barracks[0].uid, first);
+  q.barracks[0].gear = ['leather', null, null];
+  q.stash = ['sword'];
+  delete q.discoveredItems;
+  const raw = Buffer.from(JSON.stringify({ profile: q, run: null }));
+  const old = importRogueCode('WRE2:' + raw.toString('base64url') + ':' + crc32(raw).toString(16).padStart(8, '0'));
+  assert.ok(old.ok);
+  assert.deepEqual(old.progress.profile.discoveredItems, ['sword', 'leather']);
+  const profile = parseProfile(JSON.stringify(q));
+  assert.deepEqual(profile.discoveredItems, ['sword', 'leather']);
+  profile.stash = [];
+  const code = importRogueCode(exportRogueCode({ profile, run: null }));
+  assert.ok(code.ok);
+  assert.deepEqual(code.progress.profile.discoveredItems, profile.discoveredItems);
 });
 
 console.log('搜打撤 通过 ' + stats.passed + ' 项，失败 ' + stats.failed + ' 项');

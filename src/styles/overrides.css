@@ -3681,3 +3681,21 @@ button.chapter-node.is-done.active {
   .mode-guide-card { padding: 6px; }
   .mg-actions { gap: 4px; }
 }
+.rb-codex, .rb-floor { display: grid; gap: 10px; min-width: 0; }
+.rb-codex progress { width: 100%; accent-color: var(--a); }
+.rb-codex .rb-card.is-locked { color: var(--text-2); background: var(--panel); border-color: var(--line); }
+.rb-codex .rb-card.is-locked b { color: var(--text-2); }
+.rb-order .btn, .rb-pack .btn-xs { padding: 4px 10px; min-height: 32px; font-size: var(--fs-sm); }
+.rb-floor { margin-top: 8px; padding: 8px; background: var(--surface-hl); border-radius: var(--radius); }
+.rb-floor-item { display: flex; align-items: center; gap: 6px; justify-content: space-between; overflow-wrap: anywhere; }
+.rb-floor-item .btn { flex: none; }
+#rogue-strip .rogue-alert { display: inline-block; padding-inline: 6px; border-radius: var(--radius); }
+#rogue-strip .rogue-alert.is-warn { color: var(--danger-strong); background: var(--panel); font-weight: 700; }
+@media (max-width: 480px) {
+  .rb-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rb-tabs button, .rb-codex .btn { padding-inline: 5px; font-size: var(--fs-sm); text-align: center; }
+  .rb-codex .rb-row { gap: 4px; }
+  .rb-order .btn, .rb-pack .btn-xs { min-height: 44px; min-width: 44px; }
+  #rogue-strip { gap: 3px; }
+  #rogue-strip .btn { min-width: 0; padding: 4px 6px; }
+}

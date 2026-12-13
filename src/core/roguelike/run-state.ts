@@ -6,6 +6,7 @@
  */
 
 import { ensureRosterIdentity, natural } from './roster.ts';
+import { ESCORT_SEAL, isPermitItem, itemById, padGear } from './items.ts';
 import { zoneById } from './zones.ts';
 import type { RunnerSnapshot } from './runner.ts';
 import type { RaidLootEntry } from './exp.ts';
@@ -27,6 +28,11 @@ export interface ActiveRaid {
   /** 与本趟日志同一时刻的棋盘，支持备份及跨设备续盘。 */
   matchSnapshot?: string;
   guardsKilled?: number;
+  alertLevel?: number;
+  nextWaveTurn?: number;
+  unitGear?: Record<string, (string | null)[]>;
+  discoveredInRaid?: string[];
+  overflowCount?: number;
 }
 
 /** 带进下一关的兵。HP 跨关保留（2026-11-19 定），城内回血已取消，靠整备关恢复。 */
@@ -62,6 +68,7 @@ export interface StageRef {
 
 export interface RunState {
   zoneId?: string;
+  unlockedUnits?: string[];
   activeRaid?: ActiveRaid;
   nextSerial?: number;
   /** 存档版本。结构变了就 +1，并在 parseRun 里写迁移 */
@@ -161,6 +168,14 @@ function cleanRaid(raid: ActiveRaid | undefined): ActiveRaid | undefined {
   const { phase, evacLeft, clearedTurn } = raid.snap;
   return {
     stageNode: natural(raid.stageNode),
+    ...(raid.alertLevel !== undefined && { alertLevel: natural(raid.alertLevel) }),
+    ...(raid.nextWaveTurn && { nextWaveTurn: natural(raid.nextWaveTurn) }),
+    ...(raid.overflowCount && { overflowCount: natural(raid.overflowCount) }),
+    ...(Array.isArray(raid.discoveredInRaid) && { discoveredInRaid: raid.discoveredInRaid.filter(id => typeof id === 'string' && itemById(id)) }),
+    ...(raid.unitGear && { unitGear: Object.fromEntries(Object.entries(raid.unitGear)
+      .filter(([, gear]) => Array.isArray(gear))
+      .map(([id, gear]) => [id, padGear(gear).map(g => typeof g === 'string' &&
+        (itemById(g) || isPermitItem(g) || g === ESCORT_SEAL) ? g : null)])) }),
     snap: { phase, evacLeft: natural(evacLeft), clearedTurn: clearedTurn === null ? null : natural(clearedTurn) },
     lootLog: raid.lootLog.filter(e => typeof e?.unitId === 'string' && [1, 2, 3].includes(e.tier))
       .map(e => ({ unitId: e.unitId, tier: e.tier, deep: e.deep === true })),
@@ -198,6 +213,7 @@ export function parseRun(raw: string | null, start?: number, reserved: RosterUni
       ...(obj.keys !== undefined ? { keys: natural(obj.keys) } : {}),
       ...(obj.archived !== undefined ? { archived: obj.archived === true } : {}),
       ...(zoneById(obj.zoneId) ? { zoneId: obj.zoneId } : {}),
+      ...(Array.isArray(obj.unlockedUnits) ? { unlockedUnits: ids(obj.unlockedUnits) } : {}),
       ...(activeRaid ? { activeRaid } : {}),
       ...((start !== undefined && roster.length) || obj.nextSerial !== undefined ? { nextSerial } : {}),
     };

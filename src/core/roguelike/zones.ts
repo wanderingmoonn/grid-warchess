@@ -2,7 +2,7 @@ import { surfaceTerrain } from '../bridges.ts';
 import type { LevelDef } from '../level.ts';
 import { nextRandom } from '../rng.ts';
 import { UNIT_TYPES } from '../config.ts';
-import type { Chest, GameState } from '../types.ts';
+import type { Chest, GameState, Unit } from '../types.ts';
 import { earthTiles } from '../query.ts';
 import { placeChests } from './loot-spots.ts';
 
@@ -34,6 +34,39 @@ export const EXTRACT_ZONES: readonly ExtractZone[] = [
 
 export function zoneById(id?: string) {
   return EXTRACT_ZONES.find(z => z.id === id);
+}
+
+/** 汇总指定时代区间内所有战区可产出的作战兵种许可（去重）。 */
+export function extractPermitsByEra(minEra = 2, maxEra = 5): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const z of EXTRACT_ZONES) {
+    if (z.era < minEra || z.era > maxEra) continue;
+    for (const id of z.permitPool) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+/** 未解锁单位权重 5，已解锁单位权重降为 1（下调 80% 出率）。 */
+export function pickPermitWeighted(
+  pool: readonly string[],
+  unlocked: readonly string[] | undefined,
+  seed: number,
+): string | undefined {
+  if (!pool.length) return undefined;
+  const owned = new Set(unlocked ?? []);
+  const weights = pool.map(id => (owned.has(id) ? 1 : 5));
+  const total = weights.reduce((a, b) => a + b, 0);
+  let target = (Math.abs(Math.trunc(seed)) >>> 0) % total;
+  for (let i = 0; i < pool.length; i++) {
+    target -= weights[i]!;
+    if (target < 0) return pool[i];
+  }
+  return pool[0];
 }
 
 type Point = { x: number; y: number };
@@ -237,6 +270,14 @@ export function buildZoneLevel(zone: ExtractZone, seed: number): LevelDef {
       : types[rand(types.length)];
     return { ...pos, type, aiProfile: patrol ? 'core:patrol' : 'core:sentry', aiAutonomy: 1 };
   });
+  const fast = guards.filter(t => UNIT_TYPES[t].category === 'combat')
+    .sort((a, b) => UNIT_TYPES[b].move - UNIT_TYPES[a].move);
+  for (let i = 0; i < (era >= 3 ? 2 : 1); i++) {
+    const options = pool.filter(p => ratio(p) >= 0.50 && ratio(p) <= 0.85 && !reserved.has(index(p, n)));
+    const pos = options[rand(options.length)];
+    pool.splice(pool.indexOf(pos), 1);
+    deploy.push({ ...pos, type: fast[i], aiProfile: 'core:hunter', aiAutonomy: 1 });
+  }
   const rows = Array.from({ length: n }, (_, y) => grid.slice(y * n, y * n + n).join(''));
   return {
     id: 'level:' + id, version: 1, name, brief,
@@ -290,6 +331,7 @@ export function bindZoneAiAnchors(state: GameState, zone: ExtractZone): void {
   const plain = earthTiles(state).flatMap((t, i) => t.terrain === 'plain' && !t.cityId ? [at(i, n)] : []);
   for (const u of state.units) {
     if (u.owner !== 'B' || !u.custom) continue;
+    if (u.custom.unitAiProfile === 'core:hunter') u.custom.raidTarget = point(city);
     const patrol = u.custom.unitAiProfile === 'core:patrol';
     if (!patrol && u.custom.unitAiProfile !== 'core:sentry') continue;
     const steps = zoneDistances(n, [u], i => pass(i) && !reserved.has(i));
@@ -309,4 +351,35 @@ export function bindZoneAiAnchors(state: GameState, zone: ExtractZone): void {
     Object.assign(u.custom, patrol ? { aiHome: point(u), aiPatrolTo: anchor, aiLeash: 3 }
       : { aiHome: anchor, aiLeash: 3 });
   }
+}
+
+export function firstWaveTurn(zone: ExtractZone): number {
+  return zone.era <= 2 ? 9 : zone.era === 3 ? 11 : 13;
+}
+
+export function spawnZoneReinforcement(state: GameState, zone: ExtractZone, seed: number, waveIndex: number): Unit[] {
+  const city = state.cities.find(c => c.owner === 'A' && !c.ruined);
+  if (!city) return [];
+  const n = zone.size;
+  const rand = randomIndex(zone, seed ^ Math.imul(waveIndex, 0x9e3779b9));
+  const steps = zoneDistances(n, [city], zonePassable(state));
+  const occupied = new Set([...state.units, ...state.chests ?? []].map(p => index(p, n)));
+  const candidates = earthTiles(state).flatMap((tile, i) => {
+    const p = at(i, n);
+    if (tile.terrain !== 'plain' || tile.cityId || occupied.has(i) || !isFinite(steps[i]) || dist(city, p) < 6) return [];
+    const edge = Math.min(p.x, p.y, n - 1 - p.x, n - 1 - p.y);
+    return [{ p, score: (edge <= 2 ? n : 0) + dist(city, p) + rand(n) }];
+  }).sort((a, b) => b.score - a.score);
+  const pool = zone.guards.filter(t => state.unitTypes[t].category === 'combat')
+    .sort((a, b) => state.unitTypes[a].cost - state.unitTypes[b].cost);
+  const spawned = candidates.slice(0, waveIndex < 3 ? 2 : 3).map(({ p }): Unit & { aiAutonomy: number } => {
+    const type = pool[rand(waveIndex === 1 ? Math.ceil(pool.length / 2) : pool.length)];
+    const def = state.unitTypes[type];
+    const unitAiProfile = def.range > 1 ? 'core:chaser' : 'core:hunter';
+    return { ...p, id: 'u' + state.nextUnitSeq++, owner: 'B', type, hp: def.maxHp,
+      moved: false, acted: false, kills: 0, aiAutonomy: 1,
+      custom: { unitAiProfile, unitAiAutonomy: 1, raidWave: waveIndex, raidTarget: point(city) } };
+  });
+  state.units.push(...spawned);
+  return spawned;
 }

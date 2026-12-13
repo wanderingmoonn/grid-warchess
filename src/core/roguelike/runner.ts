@@ -9,10 +9,10 @@
 
 import type { GameState, PlayerId, Unit, UnitTypeDef } from '../types.ts';
 import { cityTiles } from '../rules.ts';
-import type { RosterUnit, RunState } from './run-state.ts';
+import type { ActiveRaid, RosterUnit, RunState } from './run-state.ts';
 import { registerRankGearVariant, raidExp, rankFromExp, type RaidLootEntry } from './exp.ts';
 import { ESCORT_SEAL, type RaidSummary } from './contracts.ts';
-import { zoneById, zoneScenario } from './zones.ts';
+import { firstWaveTurn, pickPermitWeighted, spawnZoneReinforcement, zoneById, zoneScenario } from './zones.ts';
 import { itemById, isPermitItem, makePermitId, itemPrice, keepBest, lootForEra, lootFrom, padGear, parseGearType } from './items.ts';
 import { ensureRosterIdentity, cityCapacity, settleRoster } from './roster.ts';
 import { settleGold } from './rewards.ts';
@@ -48,6 +48,7 @@ export interface RunnerCtx {
 }
 
 export interface StageResult {
+  discoveredInRaid?: string[];
   expGainByUid: Record<string, number>;
   permits: string[];
   fallen: RosterUnit[];
@@ -155,25 +156,150 @@ export function onPlayerEndTurn(snap: RunnerSnapshot, _ctx: RunnerCtx): RunnerSn
   return left <= 0 ? { ...snap, phase: 'done', evacLeft: 0 } : { ...snap, evacLeft: left };
 }
 
-/** 每次行动后调用，拾取账本只记录来源，深度须在拾取时记录。 */
-export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerSnapshot, ctx: RunnerCtx) {
-  const previous = ctx.run.activeRaid;
-  const zone = zoneById(ctx.run.zoneId ?? next.config.extractZoneId);
-  const city = next.cities.find(c => c.owner === ctx.playerSeat && !c.ruined);
-  const lootLog = [...(previous?.lootLog ?? [])];
-  for (const p of (next.picked ?? []).slice(prev.picked?.length ?? 0)) {
-    const tier = chestTier(p.fromType);
-    const unit = next.units.find(u => u.id === p.unitId);
-    if (!tier || !unit) continue;
-    const deep = !!zone && !!city && Math.abs(unit.x - city.x) + Math.abs(unit.y - city.y) >= zone.deepRadius;
-    lootLog.push({ unitId: unit.id, tier, deep });
+export function tickRaidEscalation(state: GameState, ctx: RunnerCtx) {
+  const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
+  const spawned: Unit[] = [];
+  let accelerated = false;
+  if (!zone) return { spawned, alertLevel: 0, nextWaveTurn: 0, accelerated };
+  const raid = ctx.run.activeRaid ??= { stageNode: ctx.run.node, snap: initRunner(), lootLog: [] };
+  raid.alertLevel ??= 0;
+  raid.nextWaveTurn ??= firstWaveTurn(zone);
+  const cleared = !foesOf(state, ctx.playerSeat);
+  if (cleared && raid.nextWaveTurn > state.turn + 2) {
+    raid.nextWaveTurn = state.turn + 2;
+    accelerated = true;
   }
-  const killed = prev.units.filter(u => u.lootGuard && u.owner !== ctx.playerSeat && u.hp > 0 &&
-    !next.units.some(v => v.id === u.id && v.hp > 0)).length;
-  return {
-    ...previous, stageNode: ctx.run.node, snap: observe(prev, next, snap, ctx), lootLog,
-    guardsKilled: (previous?.guardsKilled ?? 0) + killed,
+  // 无兵时引擎可能直接跳回 A，不能一直等待 B。
+  if (state.turn >= raid.nextWaveTurn && (state.current === 'B' || cleared)) {
+    spawned.push(...spawnZoneReinforcement(state, zone, ctx.run.seed, ++raid.alertLevel));
+    raid.nextWaveTurn = state.turn + 6;
+  }
+  return { spawned, alertLevel: raid.alertLevel, nextWaveTurn: raid.nextWaveTurn, accelerated };
+}
+
+export interface RaidLootEvent {
+  unitId: string;
+  itemId: string;
+  tier: RaidLootEntry['tier'] | null;
+  deep: boolean;
+  placed: boolean;
+}
+
+function rollItem(state: GameState, ctx: RunnerCtx, u: Unit, source: string, slot: number, count: number, deep: boolean) {
+  if (itemById(source) || isPermitItem(source) || source === ESCORT_SEAL) return source;
+  const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
+  const tier = chestTier(source);
+  const roll = (hash32([ctx.run.seed, u.id, source, slot, count].join('#')) % 1000) / 1000;
+  if (!zone || !tier) return lootFrom(source, state.unitTypes[source], roll);
+  if (zone.permitPool.length && (tier === 3 || deep)) {
+    const unlocked = ctx.run.unlockedUnits ?? [];
+    const allUnlocked = zone.permitPool.every(id => unlocked.includes(id));
+    const chance = allUnlocked ? (tier === 3 ? 15 : 6) : (tier === 3 ? 40 : 15);
+    const draw = hash32([ctx.run.seed, u.id, count, source].join(':'));
+    if (draw % 100 < chance) {
+      const picked = pickPermitWeighted(zone.permitPool, unlocked, Math.floor(draw / 100));
+      if (picked) return makePermitId(picked);
+    }
+  }
+  const bonus = zoneScenario(zone, ctx.run.seed).mutator.lootTierBonus;
+  return lootForEra(Math.min(6, Math.max(zone.era, tier * 2) + Number(deep) + bonus), roll);
+}
+
+function startingGear(ctx: RunnerCtx, u: Unit) {
+  return padGear(ctx.run.roster.find(r => r.uid && r.uid === u.rosterUid)?.gear ?? parseGearType(u.type)?.gear);
+}
+
+function syncGear(state: GameState, ctx: RunnerCtx, u: Unit, gear: (string | null)[]) {
+  const roster = ctx.run.roster.find(r => r.uid && r.uid === u.rosterUid);
+  const base = parseGearType(u.type)?.base ?? u.type;
+  const rank = roster ? rankFromExp(roster.exp ?? 0) : Number(/~R(\d+)$/.exec(base)?.[1] ?? 0);
+  const variant = registerRankGearVariant(state.unitTypes, roster?.type ?? base.replace(/~R\d+$/, ''), rank, gear);
+  state.unitTypes = variant.types;
+  u.type = variant.id;
+  u.hp = Math.min(u.hp, state.unitTypes[u.type].maxHp);
+}
+
+function collect(state: GameState, ctx: RunnerCtx, raid: ActiveRaid, u: Unit, source: string, history?: RaidLootEntry[]): RaidLootEvent {
+  const gear = raid.unitGear![u.id];
+  const slot = gear.indexOf(null);
+  const tier = chestTier(source);
+  const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
+  const city = state.cities.find(c => c.owner === ctx.playerSeat && !c.ruined);
+  const index = history?.findIndex(e => e.unitId === u.id && e.tier === tier) ?? -1;
+  const deep = history ? index >= 0 && history.splice(index, 1)[0].deep
+    : !!zone && !!city && Math.abs(u.x - city.x) + Math.abs(u.y - city.y) >= zone.deepRadius;
+  if (tier) raid.lootLog.push({ unitId: u.id, tier, deep });
+  const count = raid.lootLog.filter(e => e.unitId === u.id).length;
+  const itemId = rollItem(state, ctx, u, source, slot, count, deep);
+  if (slot < 0) {
+    (state.drops ??= []).push({ x: u.x, y: u.y, fromType: itemId });
+    raid.overflowCount = (raid.overflowCount ?? 0) + 1;
+  } else {
+    gear[slot] = itemId;
+    (state.picked ??= []).push({ unitId: u.id, fromType: itemId });
+    if (itemById(itemId) && !(raid.discoveredInRaid ??= []).includes(itemId)) raid.discoveredInRaid.push(itemId);
+    syncGear(state, ctx, u, gear);
+  }
+  return { unitId: u.id, itemId, tier, deep, placed: slot >= 0 };
+}
+
+export function discardUnitGearSlot(state: GameState, ctx: RunnerCtx, unitId: string, slot: number) {
+  const u = state.units.find(v => v.id === unitId && v.owner === ctx.playerSeat && v.hp > 0);
+  const gear = ctx.run.activeRaid?.unitGear?.[unitId];
+  if (!u || !gear || !Number.isInteger(slot) || slot < 0 || slot >= 3 || !gear[slot]) return { ok: false };
+  const dropped = gear[slot];
+  gear[slot] = null;
+  (state.drops ??= []).push({ x: u.x, y: u.y, fromType: dropped });
+  const i = state.picked?.findIndex(p => p.unitId === unitId && p.fromType === dropped) ?? -1;
+  if (i >= 0) state.picked!.splice(i, 1);
+  syncGear(state, ctx, u, gear);
+  return { ok: true, dropped };
+}
+
+export function pickupFloorDrop(state: GameState, ctx: RunnerCtx, unitId: string, dropIndex: number) {
+  const raid = ctx.run.activeRaid;
+  const u = state.units.find(v => v.id === unitId && v.owner === ctx.playerSeat && v.hp > 0);
+  const d = state.drops?.[dropIndex];
+  if (!u || !d || d.x !== u.x || d.y !== u.y || d.fromType === 'key' ||
+    !raid?.unitGear?.[unitId]?.includes(null)) return { ok: false };
+  state.drops!.splice(dropIndex, 1);
+  const event = collect(state, ctx, raid, u, d.fromType);
+  return { ok: true, itemId: event.itemId };
+}
+
+export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerSnapshot, ctx: RunnerCtx,
+  events: RaidLootEvent[] = []): ActiveRaid {
+  const previous = ctx.run.activeRaid;
+  const raid: ActiveRaid = {
+    ...previous, stageNode: ctx.run.node, snap: observe(prev, next, snap, ctx),
+    lootLog: [...previous?.lootLog ?? []],
+    guardsKilled: (previous?.guardsKilled ?? 0) + prev.units.filter(u => u.lootGuard && u.owner !== ctx.playerSeat && u.hp > 0 &&
+      !next.units.some(v => v.id === u.id && v.hp > 0)).length,
   };
+  const zone = zoneById(ctx.run.zoneId ?? next.config.extractZoneId);
+  if (!zone) return raid;
+  raid.alertLevel ??= 0;
+  raid.nextWaveTurn ??= firstWaveTurn(zone);
+  raid.unitGear = { ...previous?.unitGear };
+  raid.discoveredInRaid = [...previous?.discoveredInRaid ?? []];
+  for (const u of next.units) {
+    if (u.owner === ctx.playerSeat) raid.unitGear[u.id] ??= startingGear(ctx, u);
+  }
+  // 老存档尚未结算的拾取记录只重放一次，保留开箱时的深度。
+  const backfill = !previous?.unitGear;
+  const oldCount = prev.picked?.length ?? 0;
+  const history = backfill && oldCount ? raid.lootLog.splice(0) : [];
+  const picks = next.picked?.splice(backfill ? 0 : oldCount) ?? [];
+  picks.forEach((p, i) => {
+    const u = next.units.find(v => v.id === p.unitId && v.owner === ctx.playerSeat);
+    if (!u) return;
+    raid.unitGear![u.id] = [...raid.unitGear![u.id]];
+    const old = backfill && i < oldCount;
+    const event = collect(next, ctx, raid, u, p.fromType, old ? history : undefined);
+    if (!old) events.push(event);
+  });
+  raid.lootLog.push(...history);
+  return raid;
 }
 
 function chestTier(source: string) {
@@ -222,20 +348,27 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     list.push(p.fromType);
     picks.set(p.unitId, list);
   }
-  let dropped = 0;
-  const scenarioBonus = zone ? zoneScenario(zone, ctx.run.seed).mutator.lootTierBonus : 0;
+  let dropped = ctx.run.activeRaid?.overflowCount ?? 0;
   const details = new Map<RosterUnit, { entries: RaidLootEntry[]; tiers: number[]; value: number; seal: boolean }>();
   const toRoster = (u: typeof mine[number]): RosterUnit => {
     const original = u.rosterUid ? originals.get(u.rosterUid) : undefined;
     if (original) originals.delete(original.uid);
     const parsed = parseGearType(u.type);
     const type = original?.type ?? (parsed?.base ?? u.type).replace(/~R\d+$/, '');
-    const gear = padGear(original?.gear ?? parsed?.gear);
-    const seal = gear.includes(ESCORT_SEAL);
-    const entries: RaidLootEntry[] = [];
-    const tiers: number[] = [];
+    const live = ctx.run.activeRaid?.unitGear?.[u.id];
+    const gear = padGear(live ?? original?.gear ?? parsed?.gear);
+    const entries: RaidLootEntry[] = live ? logs.get(u.id) ?? [] : [];
+    const tiers: number[] = entries.map(e => e.tier);
     let value = 0;
-    for (const source of picks.get(u.id) ?? []) {
+    if (live) {
+      const starting = startingGear(ctx, u);
+      for (const id of gear) {
+        if (!id) continue;
+        const index = starting.indexOf(id);
+        if (index >= 0) starting.splice(index, 1);
+        else value += itemPrice(id);
+      }
+    } else for (const source of picks.get(u.id) ?? []) {
       const tier = chestTier(source);
       const logged = logs.get(u.id)?.[entries.length];
       const deep = !!logged && logged.tier === tier && logged.deep;
@@ -243,16 +376,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
       const slot = gear.indexOf(null);
       if (slot < 0) { dropped++; continue; }
       if (tier) tiers.push(tier);
-      const roll = (hash32([ctx.run.seed, u.id, source, slot, entries.length].join('#')) % 1000) / 1000;
-      let item = zone && tier
-        ? lootForEra(Math.min(6, Math.max(zone.era, tier * 2) + Number(deep) + scenarioBonus), roll)
-        : isPermitItem(source) || itemById(source) ? source : lootFrom(source, state.unitTypes[source], roll);
-      if (zone?.permitPool.length && tier && (tier === 3 || deep)) {
-        const draw = hash32([ctx.run.seed, u.id, entries.length, source].join(':'));
-        if (draw % 100 < (tier === 3 ? 40 : 15)) {
-          item = makePermitId(zone.permitPool[Math.floor(draw / 100) % zone.permitPool.length]);
-        }
-      }
+      const item = rollItem(state, ctx, u, source, slot, entries.length, deep);
       gear[slot] = item;
       value += itemPrice(item);
     }
@@ -265,7 +389,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
         wounds: (record?.wounds ?? 0) + Number(u.hp <= (state.unitTypes[u.type]?.maxHp ?? 0) / 4),
       },
     };
-    details.set(result, { entries, tiers, value, seal });
+    details.set(result, { entries, tiers, value, seal: gear.includes(ESCORT_SEAL) });
     return result;
   };
 
@@ -341,6 +465,7 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
     })) : [];
   for (const u of [...split.left, ...fallen]) if (u.uid) expGainByUid[u.uid] = 0;
   return {
+    discoveredInRaid: ctx.run.activeRaid?.discoveredInRaid,
     gold, taken, left: split.left, refund: split.refund, turnsUsed, halfDone, lootGold, sold, dropped,
     keys: state.lootKeys ?? 0, expGainByUid, permits, fallen, nextSerial: serial, summary, surplus,
   };

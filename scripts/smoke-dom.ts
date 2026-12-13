@@ -15731,7 +15731,57 @@ check('搜打撤：基地、档案、编队、顶栏均可二次确认完全重�
   }
 });
 
-check('搜打撤：四页签原位切换、选区、解锁、招募与双向配装', () => {
+check('远征背囊：开箱后丢弃并原地拾回，刷新面板与存档', () => {
+  const { w, click, act, saved, debug } = extractWindow();
+  try {
+    act('zone-start');
+    const state = debug.state();
+    const u = state.units.find(v => v.rosterUid)!;
+    const x = u.x - 1, y = u.y;
+    state.chests = [{ x, y, tier: 1 }];
+    assert.ok(debug.act({ type: 'MOVE', unitId: u.id, x, y }));
+    const item = saved().run!.activeRaid!.unitGear![u.id][0];
+    assert.ok(item);
+    if (!w.document.querySelector('[data-act="rogue-drop-slot"]')) click(`.tile[data-x="${x}"][data-y="${y}"]`);
+    click('[data-act="rogue-drop-slot"]');
+    assert.equal(saved().run!.activeRaid!.unitGear![u.id][0], null);
+    assert.match(w.document.querySelector('.rb-floor')!.textContent!, /拾取/);
+    click('[data-act="rogue-pickup-drop"]');
+    assert.equal(saved().run!.activeRaid!.unitGear![u.id][0], item);
+    assert.equal(w.document.querySelector('.rb-floor'), null);
+    assert.ok(w.document.querySelector('[data-act="rogue-drop-slot"]'));
+  } finally { w.close(); }
+});
+
+check('远征营地：图鉴双筛、已收录属性和兵营首位排序', () => {
+  const { w, click, tab, saved, act } = extractWindow({ ...emptyProfile(), gold: 2000, stash: ['sword'] });
+  try {
+    const d = w.document;
+    tab('codex');
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 1 \/ 36 件/);
+    assert.equal(d.querySelectorAll('.rb-codex .rb-card').length, 36);
+    assert.equal(d.querySelectorAll('.rb-card.is-locked').length, 35);
+    assert.match(d.querySelector('.rb-card.is-locked')!.textContent!, /未收录 · \?\?\?/);
+    assert.match(d.querySelector('.rb-card:not(.is-locked)')!.textContent!, /铁剑.*攻\+3.*售价/s);
+    click('[data-act="codex-kind"][data-id="weapon"]');
+    assert.equal(d.querySelectorAll('.rb-codex .rb-card').length, 12);
+    click('[data-act="codex-tier"][data-id="5"]');
+    assert.equal(d.querySelectorAll('.rb-codex .rb-card').length, 2);
+    tab('stash');
+    click('[data-act="recruit"][data-id="militia"]');
+    click('[data-act="recruit"][data-id="militia"]');
+    tab('deploy');
+    assert.ok(d.querySelector('.rb-squad article:first-child [data-act="move-up"]:disabled'));
+    assert.ok(d.querySelector('.rb-squad article:last-child [data-act="move-down"]:disabled'));
+    act('move-down');
+    assert.equal(saved().profile.barracks[0].serial, 'R-0002');
+    assert.match(d.querySelector('.rb-squad article')!.textContent!, /#1 · 首位.*R-0002/s);
+    click('.rb-squad article:last-child [data-act="move-up"]');
+    assert.equal(saved().profile.barracks[0].serial, 'R-0001');
+  } finally { w.close(); }
+});
+
+check('搜打撤：五页签原位切换、选区、解锁、招募与双向配装', () => {
   const { w, click, tab, act, saved } = extractWindow({
     ...emptyProfile(), gold: 2000, permits: ['permit:knight'], stash: ['sword', 'leather'],
   });
@@ -15739,7 +15789,7 @@ check('搜打撤：四页签原位切换、选区、解锁、招募与双向配�
     const panel = w.document.querySelector('.rogue-panel');
     assert.equal(panel?.getAttribute('aria-label'), '远征营地');
     assert.match(panel!.querySelector('h2')!.textContent!, /远征营地/);
-    assert.equal(panel?.querySelectorAll('[data-rogue-tab]').length, 4);
+    assert.equal(panel?.querySelectorAll('[data-rogue-tab]').length, 5);
     assert.doesNotMatch(panel!.textContent!, /经典九关|新开一局/);
     assert.equal(panel?.querySelectorAll('[data-zone-id]').length, 5);
     click('[data-zone-id="zone-e5"]');
@@ -15771,9 +15821,12 @@ check('搜打撤：四页签原位切换、选区、解锁、招募与双向配�
     click('[data-deploy]');
     assert.ok(panel!.querySelector('[data-act="zone-start"]:disabled'));
     tab('contracts');
+    const beforeId = saved().profile.contracts[0].id;
     act('accept');
     assert.ok(saved().profile.contracts[0].accepted);
-    act('abandon-contract');
+    assert.ok(!panel!.querySelector('[data-act="abandon-contract"]'));
+    act('refresh-contract');
+    assert.notEqual(saved().profile.contracts[0].id, beforeId);
     assert.ok(!saved().profile.contracts[0].accepted);
     tab('archive');
     assert.equal(panel, w.document.querySelector('.rogue-panel'));
@@ -15820,6 +15873,7 @@ check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤
     assert.equal(first.w.document.querySelector('#rogue-strip .rogue-chip')?.textContent,
       scenario.biome.name + ' · ' + scenario.mutator.name);
     assert.ok(s.units.some(u => u.lootGuard));
+    assert.match(first.w.document.querySelector('#rogue-strip .rogue-alert')!.textContent!, /警戒 Lv.0 · 追兵 6 回合后/);
     const squad = s.units.filter(u => u.rosterUid);
     assert.equal(squad.length, 3);
     assert.ok(first.w.document.querySelector('[data-rogue-evac].is-off'));
@@ -15827,6 +15881,10 @@ check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤
     s.chests = [{ x: u.x - 1, y: u.y, tier: 2 }];
     assert.ok(first.debug.act({ type: 'MOVE', unitId: u.id, x: u.x - 1, y: u.y }));
     assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.tier, 2);
+    const live = first.saved().run!.activeRaid!.unitGear![u.id];
+    assert.ok(live[0] && !live[0].startsWith('chest:'));
+    assert.equal(first.debug.state().picked?.[0].fromType, live[0]);
+    assert.ok(first.saved().profile.discoveredItems?.includes(live[0]));
     assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.deep, false);
     raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
   } finally { first.w.close(); }
@@ -15836,7 +15894,7 @@ check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤
     const s = debug.state();
     assert.equal(s.picked?.length, 1);
     assert.equal(s.lootKeys, 1 + zoneScenario(EXTRACT_ZONES[4], saved().run!.seed).mutator.bonusKeys);
-    assert.match(w.document.querySelector('#rogue-hud')!.textContent!, /钥匙 [12] · 战利品 1 件.*古道侦察/);
+    assert.match(w.document.querySelector('#rogue-hud')!.textContent!, /钥匙 [12] · 战利品 1 件.*战区侦察/);
     const unit = s.units.find(u => u.id === s.picked![0].unitId)!;
     unit.x++;
     s.turn = 4;
@@ -15852,8 +15910,9 @@ check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤
     assert.ok(w.document.querySelector('[data-act="zone-start"]'));
     assert.equal(w.document.querySelector('[data-rogue-evac]'), null);
     tab('contracts');
+    const expectedPermit = saved().profile.contracts.find(c => c.completed)!.reward.permit!;
     act('claim');
-    assert.ok(saved().profile.permits.includes('permit:knight'));
+    assert.ok(saved().profile.permits.includes(expectedPermit));
     assert.equal(saved().profile.contracts.length, 3);
   } finally { w.close(); }
 });
@@ -15945,7 +16004,11 @@ check('搜打撤：撤离入库多余装备，卖出一次后不重复记账', (
     act('zone-start');
     debug.state().turn = 3;
     const carrier = debug.state().units.find(u => u.rosterUid === unit.uid)!;
-    debug.state().picked = [{ unitId: carrier.id, fromType: 'permit:knight' }];
+    const { x, y } = debug.state().cities[0];
+    const to = { x: carrier.x === x ? x + 1 : x, y };
+    debug.state().drops = [{ ...to, fromType: 'permit:knight' }];
+    assert.ok(debug.act({ type: 'MOVE', unitId: carrier.id, ...to }));
+    assert.ok(saved().run?.activeRaid?.unitGear?.[carrier.id].includes('permit:knight'));
     click('[data-rogue-evac]');
     assert.match(w.document.querySelector('.rogue-bill .rb-loot-tag[data-rarity="3"]')!.textContent!, /稀有 .*解锁许可/);
     assert.equal(w.document.querySelector('[data-surplus] .rb-loot-tag[data-rarity="1"] .rb-rarity')?.textContent, '普通');

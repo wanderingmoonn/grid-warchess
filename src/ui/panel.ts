@@ -159,6 +159,9 @@ export interface StarPanelInfo {
 
 export interface PanelInput {
   rogueUnit?: RosterUnit;
+  rogueLiveGear?: (string | null)[];
+  rogueFloorDrops?: Array<{ index: number; itemId: string }>;
+  rogueCanManagePack?: boolean;
   view: PlayerView;
   me: PlayerId;
   selectedUnit: Unit | null;
@@ -1460,14 +1463,22 @@ function extPanelHtml(
   return parts.join('');
 }
 
-function raidSlots(s: GameState, u: Unit, roster?: RosterUnit): string {
+function raidSlots(s: GameState, u: Unit, input: PanelInput, myTurn: boolean): string {
+  if (u.owner !== input.me) {
+    const ai = u.custom?.unitAiProfile;
+    const label = u.custom?.raidWave ? '警戒追兵 · 主动猎杀'
+      : ai === 'core:hunter' || ai === 'core:chaser' || ai === 'core:kiter-sniper' ? '主动追击' : '';
+    if (label) return `<span class="rogue-chip">${label}</span>`;
+  }
+  const { rogueUnit: roster, rogueLiveGear: live } = input;
+  const manage = myTurn && u.owner === input.me && input.rogueCanManagePack;
   const parsed = parseGearType(u.type);
-  if (!u.rosterUid && !parsed) return '';
+  if (!live && !u.rosterUid && !parsed) return '';
   const rank = roster?.rank ?? Number(/~R(\d+)/.exec(u.type)?.[1] ?? 0);
-  const gear = padGear(roster?.gear ?? parsed?.gear);
+  const gear = padGear(live ?? roster?.gear ?? parsed?.gear);
   const bonus = gearBonusText(gearBonus(gear));
   const slots = gear.map(id => id && itemWithEffect(id) || null);
-  for (const pick of s.picked ?? []) {
+  if (!live) for (const pick of s.picked ?? []) {
     if (pick.unitId !== u.id) continue;
     const slot = slots.indexOf(null);
     if (slot < 0) break;
@@ -1476,13 +1487,21 @@ function raidSlots(s: GameState, u: Unit, roster?: RosterUnit): string {
       'chest:1': '散落箱', 'chest:2': '上锁箱', 'chest:3': '守卫箱',
     } as Record<string, string>)[pick.fromType] || '战利品';
   }
+  const free = gear.includes(null);
+  const floor = manage && input.rogueFloorDrops?.length ? `<div class="rb-floor"><b>脚下物品</b>
+    ${input.rogueFloorDrops.map(({ itemId, index }) => `<div class="rb-floor-item">
+      <span><span class="rb-rarity" data-rarity="${itemRarity(itemId)}">${rarityLabel(itemId)}</span>
+      ${escapeHtml(itemWithEffect(itemId) || '战利品')}</span>
+      <button class="btn btn-xs" data-act="rogue-pickup-drop" data-unit-id="${escapeHtml(u.id)}"
+        data-drop-index="${index}" ${free ? '' : 'disabled'}>${free ? '拾取' : '腾格后拾取'}</button></div>`).join('')}</div>` : '';
   const serial = roster?.serial ?? u.rosterUid?.replace(/^u_/, 'R-') ?? '临时兵';
   return `<div class="rb-pack">${escapeHtml(String(serial))} · Lv.${rank} · 携带 ${slots.filter(Boolean).length}/3
     <div class="rb-slots">${slots.map((t, i) => {
       const r = itemRarity(gear[i]);
-      return `<span data-rarity="${r}">${t ? `<span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span> ${escapeHtml(t)}` : '空'}</span>`;
+      return `<span data-rarity="${r}">${t ? `<span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span> ${escapeHtml(t)}` : '空'}
+        ${manage && t ? `<button class="btn btn-xs" data-act="rogue-drop-slot" data-unit-id="${escapeHtml(u.id)}" data-slot="${i}">丢弃</button>` : ''}</span>`;
     }).join('')}</div>
-    ${bonus ? `<div class="rb-effect">装备加成：${bonus}</div>` : ''}</div>`;
+    ${bonus ? `<div class="rb-effect">装备加成：${bonus}</div>` : ''}${floor}</div>`;
 }
 
 function renderDetail(input: PanelInput, myTurn: boolean): string {
@@ -1916,7 +1935,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
         </div>
       </div>
-      ${raidSlots(s, selectedUnit, input.rogueUnit)}
+      ${raidSlots(s, selectedUnit, input, myTurn)}
       <div class="unit-readiness" aria-label="单位行动状态">${status
         .map((label) => {
           const ready = label.startsWith('可移动') || label.startsWith('可攻击');
