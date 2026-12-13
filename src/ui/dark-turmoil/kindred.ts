@@ -252,6 +252,29 @@ function paintRobedFigure(
   ], lit);
 
   /*
+   * ═══ **伸出的手臂**（剑握在伸出去的那只手里）═══════════════════
+   *
+   * ⚠️ 剑不能直接挂在袖子边上（2026-12-13 第八版，用户：
+   *   「这个剑没有伸出去，离自己太近了，不像随时准备挥剑的那种」）。
+   *
+   * 贴着身体垂直下垂的剑读成"拄剑站着"，是休息姿态。
+   * **要挥剑，手臂得先伸出去**——那才叫"蓄势"。
+   *
+   * 所以这里补一条从右肩伸到右前方的臂（在袖子里穿出来），
+   * 剑握在它末端。手臂 + 剑一起构成一条**向右下的长斜线**，
+   * 这条线同时给了朝向和攻击性。
+   */
+  poly(ctx, [
+    [shHalf + 0.1, BODY.chest + 0.8], [shHalf + 1.15, BODY.chest + 1.5],
+    [shHalf + 2.6, BODY.waist - 0.4], [shHalf + 1.7, BODY.waist + 0.3],
+  ], shade(robe, -0.08), EDGE, 0.46);
+  /* 手（一小块，握在剑柄上） */
+  poly(ctx, [
+    [shHalf + 1.75, BODY.waist - 0.3], [shHalf + 2.55, BODY.waist - 0.5],
+    [shHalf + 2.7, BODY.waist + 0.6], [shHalf + 1.9, BODY.waist - 1.2],
+  ], skin, EDGE, 0.4);
+
+  /*
    * ═══ **拖一把剑：打破对称 + 攻击性**（2026-12-13 作者：
    *     「眷属三兵这里就拖一把剑打破对称性，体现攻击性」）═══════════
    *
@@ -298,8 +321,8 @@ function paintRobedFigure(
      *
      * 现在：长度 ~5.4（比人的腰到肩还长），握把在**右袖下沿之外**。
      */
-    const hx0 = shHalf + 1.05, hy0 = BODY.waist + 0.5;
-    const tx = hx0 + 0.9, ty = BODY.foot + 1.0;
+    const hx0 = shHalf + 2.15, hy0 = BODY.waist - 1.2;
+    const tx = hx0 + 2.5, ty = BODY.foot + 0.8;
     const dx = tx - hx0, dy = ty - hy0;
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len, ny = dx / len;
