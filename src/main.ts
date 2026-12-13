@@ -22,6 +22,11 @@ import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
 import { coversTile, skillsOf } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, expansionById } from './core/expansions.ts';
+// 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
+import { isCultivatorDef } from './core/cultivation/identity.ts';
+import {
+  REALMS, MAX_RANK, getRank, setCultivationRank,
+} from './core/cultivation/progression.ts';
 import { hidesTerrainInFog } from './core/blackout.ts';
 import type { BoardView } from './core/expansions.ts';
 // 只取"这一方是不是 AI / 难度叫什么"这几个判断——它们要用来画首屏。
@@ -392,6 +397,46 @@ window.addEventListener(UI_MOTION_EVENT, () => refreshAngledBoardMotion(boardEl)
  */
 if (new URLSearchParams(location.search).get('debug') === 'point') {
   (window as unknown as Record<string, unknown>).__boardPoint = {
+    /**
+     * 当前局面里修士的等级快照（只读）。
+     *
+     * 为什么要有：`?debug=rank` 那条验收脚本要确认"点了境界按钮之后
+     * state 里的等级真的变了"，而 state 是模块内变量，页面读不到。
+     * 这里只吐一个数字，**不改任何状态**。
+     */
+    ranks: (): Array<{ id: string; type: string; rank: number; hp: number; x: number; y: number }> =>
+      state.units
+        .filter((u) => isCultivatorDef(state.unitTypes[u.type]))
+        .map((u) => ({ id: u.id, type: u.type, rank: getRank(u), hp: u.hp, x: u.x, y: u.y })),
+    /**
+     * 当前选中单位的**可达格数量**（蓝格）和攻击目标数（红格）。只读。
+     *
+     * 为什么要它：2026-12-12 用户补报"红格刷新了、蓝格没刷新"——
+     * 这两条是不同的计算链（`reach` 只在 refreshSelection 里算），
+     * 得能分别数出来才查得动。
+     */
+    reachInfo: (): { reach: number; targets: number } => ({
+      reach: reach.length,
+      targets: targets.length,
+    }),
+    /**
+     * **调试用：把场上所有修士设到指定等级**，不经过界面。
+     *
+     * 为什么需要：验收境界美术时要反复切换等级看效果，而"点选中 → 点按钮"
+     * 这条路在脚本里很脆（笔刷状态、格子位置、DOM 重建都会让它失效，
+     * 2026-12-12 在 anim-check 里踩过）。这里给一条直达的通道。
+     *
+     * 只挂 `?debug=point`，玩家碰不到。
+     */
+    setRanks: (rank: number): number => {
+      const list = state.units.filter((u) => isCultivatorDef(state.unitTypes[u.type]));
+      for (const u of list) setCultivationRank(u, state, rank);
+      cachedView = null;
+      refreshSelection();
+      boardViewport.markBoardDirty();
+      render();
+      return list.length;
+    },
     /** 格子 → 屏幕坐标（像素）。斜俯视走 marker，平铺按 .tiles 比例算。 */
     of: (x: number, y: number): { clientX: number; clientY: number } | null => {
       const box = boardEl.getBoundingClientRect();
@@ -1839,7 +1884,21 @@ function render(): void {
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
   // 第三个条件是那道对账单：档位换了但 DOM 没跟上，必须补量一次。
   const remeasure = boardViewport.needsFit;
-  if (remeasure) fitBoard();
+  if (remeasure) {
+    fitBoard();
+    /*
+     * 尺寸变了必须**重画棋盘位图**（2026-12-12 用户报的）。
+     *
+     * 原来这里只调 fitBoard()——它对普通 DOM 格子是对的（格子按百分比排，
+     * 改布局尺寸就跟着走）。但斜俯视棋盘是**一张 canvas 位图**：
+     * 尺寸一变，位图要么被拉伸模糊，要么被清空，看起来就是
+     * 「滚轮缩放之后所有贴图全部消失，要旋转一下才重新画出来」
+     * （旋转会触发一次真正的重绘，所以一转就恢复了）。
+     *
+     * markBoardDirty 是棋盘自己的"该重画了"信号，标上之后下一帧就会重绘。
+     */
+    boardViewport.markBoardDirty();
+  }
   // 顶栏内容没动、尺寸也没动，"还能不能往两边滚"就不会变——那道判断要读
   // scrollWidth，是笔强制布局，不值得每帧付一遍。滚动本身另有 scroll 监听。
   if (topbarChanged || remeasure) syncTopbarScroll();
@@ -5628,6 +5687,77 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * 「修士境界」：改**当前选中的那一个**修士。
+     *
+     * 第一版是"改全场所有修士"，用户 2026-12-12 纠正：
+     * 「我说修改境界就是修改具体一个单位的境界，不是全场，一起修改了我怎么看差异。」
+     * 现在只动选中的那个，改完还能立刻在地图上对比旁边的兵。
+     *
+     * 走 `setCultivationRank`（核心新加的入口），不是 `setCultivationExp`。
+     * 后者会删掉 `custom.rank` 让经验反推等级——等于把等级重新绑回经验上，
+     * 看着就像"掉级"。用户原话：
+     * 「为什么会有掉级，理论上不可能获得经验的时候重置等级，
+     *   当初解耦的目的之一就是可以随意修改。」
+     *
+     * ⚠️ **改完必须 markBoardDirty()**（2026-12-12 用户第二次报的）。
+     * 棋盘是"脏了才重画"的，而它判断脏的依据是单位的位置/血量这类字段——
+     * 境界只改 `custom`，棋盘察觉不到，于是**移动格和攻击格全是旧的**。
+     * 用户原话：「地图上的可移动格子以及可攻击格子也没刷新。」
+     * 同理，属性面板也要靠 render() 重写（签名已含 rank）。
+     */
+    case 'god-rank': {
+      const target = selectedUnit(state);
+      if (!target || !isCultivatorDef(state.unitTypes[target.type])) {
+        toast('先点选一个修士');
+        return;
+      }
+      const n = Number(el.dataset.rank ?? 0);
+      const rank = Math.max(0, Math.min(MAX_RANK, Number.isFinite(n) ? Math.round(n) : 0));
+      setCultivationRank(target, state, rank);
+
+      /*
+       * ⚠️ 三处缓存必须一起作废，少一处就是"改了但显示没变"。
+       *
+       * 这个 bug 修了三轮才对，记清楚为什么（2026-12-12 用户报了三次）：
+       *
+       * ① **视野快照 `cachedView`** —— 真正的元凶。
+       *    `viewNow()` 的缓存判据是 `cachedView.source === state`，比的是**引用**。
+       *    而改境界是**原地改** state 里的单位（`u.custom.rank = r`），引用没变，
+       *    于是 viewNow 直接把**改之前的克隆**返回给面板 → 属性卡永远是旧的。
+       *    数据其实早改对了，是面板手里拿着一份旧快照。
+       *
+       * ② **棋盘脏标记**。棋盘按"单位位置/血量变了没"判断要不要重画，
+       *    境界只改 custom，它察觉不到 → 移动格/攻击格全是旧的。
+       *
+       * ③ **侧栏/工具栏签名**。不主动清的话，内容碰巧同长同前缀就会被跳过。
+       */
+      cachedView = null;
+      /*
+       * ④ **可达格 `reach`**（2026-12-12 用户第二次补报：红格刷新了、蓝格没刷新）。
+       *
+       * `reach`（蓝色＝能走到的格）和 `targets`（红色＝能打到的目标）不是同一条链：
+       *   · `targets` 在 `render()` 里每次现算，所以它会跟着变；
+       *   · `reach` 是模块级变量，**只在 `refreshSelection()` 里重算**。
+       * 改境界会改移动力（2 → 4），但没人叫 refreshSelection，蓝格就停在旧范围。
+       * 必须显式调一次。
+       *
+       * 顺序：先 refreshSelection（它内部读 viewNow，得在 cachedView 清空之后），
+       * 再标脏重画。
+       */
+      refreshSelection();
+      boardViewport.markBoardDirty();
+      invalidatePanel(sideEl);
+      godShelfSig = '';
+      godSig = '';
+
+      persistMatch();
+      toast(`这个修士现在是 ${rank} 级（${REALMS[rank]}），${target.hp} 血`);
+      render();
+      return;
+    }
+
+
     case 'god-clear': {
       godApply(clearUnits(state, el.dataset.side === 'B' ? 'B' : 'A'));
       return;
@@ -8779,6 +8909,18 @@ function godHasArmy(p: PlayerId): boolean {
   return state.pendingEgg?.owner === p;
 }
 
+/**
+ * 当前选中的那个单位的境界；没选中、或者选中的不是修士就返回 null。
+ *
+ * 「修士境界」那一排靠它决定显示与否——没选中修士时不出现，
+ * 免得工具栏上挂一排点了没反应的按钮。
+ */
+function pickedCultivatorRank(): number | null {
+  const u = selectedUnit(state);
+  if (!u || !isCultivatorDef(state.unitTypes[u.type])) return null;
+  return getRank(u);
+}
+
 function godUi() {
   return {
     state,
@@ -8790,6 +8932,7 @@ function godUi() {
     // 没挑过时代就按这一局的起始时代：从青铜开局的人摆出来的城，
     // 没有理由默认成另一个时代
     cityEra: godCityEra || state.config.startEra,
+    pickedRank: pickedCultivatorRank(),
     running: godRunning,
     round: godRound,
     result: godResult,
@@ -8817,9 +8960,21 @@ function godUi() {
 function godPickedSig(): string {
   const u = selectedUnit(state);
   if (!u) return '-';
+  /*
+   * 境界必须进签名（2026-12-12 用户报的）：
+   * 「修改之后右侧的属性面板没更新，我差点以为出错了，
+   *   实际上修改了但是显示没跟着变。」
+   *
+   * 属性卡里的"血量上限 / 攻击"全都随境界变，而改境界**不动 hp 之外的任何
+   * 已拼接字段**——签名一样就早退，卡片停在旧内容上。
+   * 这里把 rank 拼进来，改一级就重绘一次。
+   *
+   * 只对修士取 rank：别的兵种没有这个字段，白算一遍没意义。
+   */
+  const rank = isCultivatorDef(state.unitTypes[u.type]) ? `r${getRank(u)}` : '';
   return `${u.id}:${u.hp}:${u.moved ? 'm' : '-'}${u.acted ? 'a' : '-'}:${
     u.attacksLeft ?? ''
-  }:${JSON.stringify(u.skillCd ?? {})}`;
+  }:${JSON.stringify(u.skillCd ?? {})}:${rank}`;
 }
 
 /**
@@ -8887,8 +9042,19 @@ function godDetailSig(): string {
   if (state.config.godMode !== true) return '-';
   if (selection.kind === 'none') return '-';
   const h = godDetailHtml();
-  // 长度 + 前 64 字足够区分"换了一张卡"，又不用把整块 HTML 塞进签名比
-  return `${h.length}:${h.slice(0, 64)}`;
+  /*
+   * 以前是「长度 + 前 64 字」，够区分"换了一张卡"，但**不够区分"同一个人
+   * 换了个境界"**——境界从 3 级改到 4 级，卡片里换的是数字和一两处文案，
+   * 长度经常一样、前 64 字也一模一样，签名没变就被早退挡掉了。
+   * （2026-12-12 用户报：「属性面板没更新，我差点以为出错了」。）
+   *
+   * 改成整段参与哈希：卡片本来就不长，算一遍比"改了却不重绘"便宜得多。
+   */
+  let hash = 0;
+  for (let i = 0; i < h.length; i++) {
+    hash = (hash * 31 + h.charCodeAt(i)) | 0;
+  }
+  return `${h.length}:${hash}`;
 }
 
 /**

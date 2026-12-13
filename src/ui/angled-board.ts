@@ -10,7 +10,13 @@ import type { City, GameState, Terrain, Unit } from '../core/types.ts';
 import type { BoardHit as Cell, BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
-import { resolveAngledUnitArt, hasAngledUnitArt, paintAngledUnit, type AngledUnitPaintOpts } from './angled-units.ts';
+import {
+  resolveAngledUnitArt,
+  hasAngledUnitArt,
+  isUnitAnimating,
+  paintAngledUnit,
+  type AngledUnitPaintOpts,
+} from './angled-units.ts';
 import { createAngledUnitOutlines, type AngledUnitOutline } from './angled-unit-outline.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
@@ -174,6 +180,25 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
    */
   let grid: BoardGrid = { w: 0, h: 0, tiles: [] };
   let paintedState: GameState | null = null;
+  /**
+   * 当前帧的动画时钟（秒）。**静态层不用**，只有会动的单位读它。
+   *
+   * 为什么用模块级变量而不是一路传参：`paintUnit` 的调用链有五六层
+   * （draw → paintScene → drawUnit → paintUnit），中间好几处是本来就有的
+   * 签名，为了一个只有 8 级修士用得到的时间戳去改一整条链不值得。
+   *
+   * 谁写它：`composeCanvasFrame(timeSec)`——那是水面动画已经在用的时钟。
+   * 谁读它：`paintUnit` 里透传给 `paintAngledUnit({ time })`。
+   */
+  let frameTimeSec = 0;
+  /**
+   * 会自己动的兵（目前只有修士 8 级大乘）。它们**不进静态层**，每帧在主画布上补画。
+   *
+   * 为什么单独一份：静态层是画一次当贴图用的，会动的人画进去就永远停在第一帧。
+   * 这份清单在每次 draw 时重建（地形变了、单位死了都会跟着变），
+   * 然后 composeCanvasFrame 每帧照着它补一遍。
+   */
+  let slowUnits: Unit[] = [];
   let latest: { view: PlayerView; ui?: BoardUi } | undefined;
   let paused = false;
   let terrainRelief: TerrainRelief | null = null;
@@ -4046,6 +4071,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         modules: unit.modules,
         offlineModules: unit.modules?.length ? offlineModules(state, unit) : undefined,
         footprint: def.footprint,
+        // 扩展画笔要读自己的数据（修真读境界），核心不解释——只把对象递过去
+        unit,
+        // 时钟：同为透传，核心不认识它的含义（8 级大乘的七彩流光要用）
+        time: frameTimeSec,
       };
       const hitPoly = paintAngledUnit(ctx, opts);
       if (trackHit) {
@@ -4234,6 +4263,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       ].join('/');
     }).join(',');
     return JSON.stringify([
+      /*
+       * ⚠️ **画布像素尺寸必须进签名**（2026-12-12 用户报的）。
+       *
+       * 这个签名决定静态层要不要重建。原来只有 cam.yaw / cam.tilt / cam.topDown：
+       * 鼠标滚轮缩放改的是**位图尺寸**，模型没动、视角没动 → 签名不变 →
+       * 静态层被判没变，继续用旧位图 → 尺寸对不上，贴图全没了。
+       * 旋转会改 cam.yaw，签名一变就重建，所以转一下就好了。
+       *
+       * 尺寸放进签名之后，缩放就会触发重建，不需要转。
+       */
+      canvas.width, canvas.height,
       grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, ui?.me, waterGridInStatic,
       ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests,
       garrison.map((unit) => [unit, state.unitTypes[unit.type]]),
@@ -4248,6 +4288,29 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   function hasMotionEffects(now: number): boolean {
     return !!motionEffects && now - effectStart < effectDuration && uiMotionAllowed(canvas);
+  }
+
+  /**
+   * 场上有没有**会自己动**的单位（目前只有修士 8 级大乘的七彩流光）。
+   *
+   * 为什么要有它：棋盘是"脏了才画"的，画完一帧就停下。
+   * 8 级的彩虹要一直流，就得每帧都画——这个函数就是那个"别停"的信号。
+   *
+   * 判定走**画笔自己报的**（`hasAnimatedArt`），不在这里认识"修士/境界"：
+   * 核心与棋盘都不该知道修真的规则，那是扩展的事。
+   * 扩展注册画笔时声明"我这一笔会动"，棋盘只问一句"场上有会动的吗"。
+   *
+   * 性能：只扫一遍单位表（几十次），比每帧多画一个人便宜得多。
+   * 用户若不想要动效（系统"减少动态效果"），`uiMotionAllowed` 会直接返回 false。
+   */
+  function hasAnimatedUnits(): boolean {
+    if (!paintedState || !uiMotionAllowed(canvas)) return false;
+    for (const u of paintedState.units) {
+      const def = paintedState.unitTypes[u.type];
+      if (!def) continue;
+      if (isUnitAnimating(def.artId ?? u.type, u)) return true;
+    }
+    return false;
   }
 
   function captureMotionEffects(view: PlayerView, ui?: BoardUi): void {
@@ -4371,6 +4434,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
   function composeCanvasFrame(timeSec: number, paintOverlays = true): void {
     if (!paintedState || !staticCtx) return;
+    // 把时钟交给会动的单位（目前只有修士 8 级大乘的七彩流光）
+    frameTimeSec = timeSec;
     const scaleX = canvas.width / scene.w;
     const scaleY = canvas.height / scene.h;
     ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
@@ -4410,6 +4475,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     }
     ctx.drawImage(staticCanvas, 0, 0, scene.w, scene.h);
+
+    /*
+     * 补画**会自己动的兵**（8 级大乘的七彩流光）。
+     *
+     * 它们没进静态层（见 drawUnit），所以每帧在这里按当前时钟重画一次：
+     * 时钟一变，发光壳的色相就跟着转，看起来就是光在身上流。
+     *
+     * 顺序放在静态层之后、交互动画之前：
+     *   · 之后 —— 要盖在地形/水面上（静态层是地面）；
+     *   · 之前 —— 选中框、移动路径这些交互标记应该在最上面。
+     */
+    if (slowUnits.length && paintedState) {
+      for (const u of slowUnits) {
+        paintUnit(ctx, u, paintedState, false, false, undefined, false);
+      }
+    }
     if (paintOverlays) paintInteractionFrame(ctx);
   }
 
@@ -4426,11 +4507,22 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       }
       if (!paintedState) return;
       const water = canAnimateWater(paintedState);
-      const animating = water || hasMotionEffects(now);
+      // 场上有会动的兵（8 级大乘的七彩流光）也要继续请求下一帧
+      const living = hasAnimatedUnits();
+      const animating = water || living || hasMotionEffects(now);
       if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= 32)) {
         frameRequested = false;
         lastFrameAt = now;
-        composeCanvasFrame(water ? (now - animOrigin) / 1000 : 0);
+        /*
+         * 时钟**只要在动画就要走**，不能只在有水时走（2026-12-12）。
+         *
+         * 原来这里是 `water ? (now-animOrigin)/1000 : 0` —— 没有水的地图上
+         * 时间恒为 0，8 级的七彩流光会卡死在第一帧（颜色永远不变），
+         * 而每帧重画还在跑，等于白烧 CPU。
+         *
+         * 改成 animating（水 / 会动的兵 / 战斗动效，三者任一）就给真时间。
+         */
+        composeCanvasFrame(animating ? (now - animOrigin) / 1000 : 0);
       }
       if (animating || frameRequested) scheduleCanvasTick();
     });
@@ -4700,6 +4792,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       return;
     }
     pendingDraw = undefined;
+    // 每次重画都重建会动的兵清单（地形/单位变了都跟着变）
+    slowUnits = [];
     if (terrainRelief !== relief) {
       terrainRelief = relief;
       elevationCache = undefined;
@@ -4719,6 +4813,30 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         paintedState && stillWater === !canAnimateWater(paintedState) &&
         sameCellMap(sceneCache.ui?.boardView, ui?.boardView) &&
         sameCellMap(sceneCache.ui?.boardGlyph, ui?.boardGlyph)) {
+      /*
+       * ── 命中场景缓存时，慢兵清单必须**自己重建**（2026-12-12 修）──────
+       *
+       * 用户报：「滚轮缩放之后单位的动态效果都静止了。」
+       *
+       * 这条 return 走的是"地形和相机都没变，整张图可以直接用上次的"。
+       * 滚轮缩放只改**视口**（boardScroll / zoom），不改 yaw / tilt，
+       * 所以正好落进这里。
+       *
+       * 但 `slowUnits` 是**每一帧要重画的兵**（8 级七彩、9 级云上的七彩），
+       * 它不属于"上次那张图"——上面第 4786 行刚把它清空了，
+       * 不在这里补，就永远是空的：时钟照走、rAF 照跑、帧照合成，
+       * 唯独这几个兵再没被重画过，于是冻结在静态层里。
+       *
+       * 排查记录（免得下一个人重走）：`hasAnimatedUnits()` 一直返回 true，
+       * 帧计数一直涨，看上去"动画在跑"，只有 `slowUnits.length` 是 0。
+       */
+      if (paintedState) {
+        for (const unit of paintedState.units) {
+          const def = paintedState.unitTypes[unit.type];
+          if (!def) continue;
+          if (isUnitAnimating(def.artId ?? unit.type, unit)) slowUnits.push(unit);
+        }
+      }
       // 命中层立即更新，画布合成等到同一浏览器帧统一执行。
       prepareInteractions(ui);
       queueCanvasFrame();
@@ -4738,8 +4856,24 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const resolution = Math.min(2, Math.sqrt(8_000_000 / (scene.w * scene.h)));
     const width = Math.ceil(scene.w * resolution);
     const height = Math.ceil(scene.h * resolution);
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
+    /*
+     * 画布尺寸一变，**所有位图缓存必须立刻作废**（2026-12-12 用户第二次报
+     * 「依旧有缩放后所有单位贴图全部消失的情况」）。
+     *
+     * 为什么光把尺寸放进 groundSignature 不够：
+     *   · 给 canvas.width 赋值会**清空整张画布**；
+     *   · groundBitmap 是另一张固定尺寸的位图，它在下面（第 5293 行附近）
+     *     才按新尺寸重建——中间这段时间如果走了"用缓存"的那条路，
+     *     drawImage 会拿旧尺寸的位图往新尺寸的画布上贴，位置和大小全错，
+     *     看起来就是"贴图全没了"。
+     *
+     * 所以先判断、再清缓存、最后才改尺寸。
+     */
+    if (canvas.width !== width || canvas.height !== height) {
+      clearGroundCache();
+      canvas.width = width;
+      canvas.height = height;
+    }
 
     const useLayerCache = Boolean(staticCtx);
     const targetCtx = useLayerCache ? staticCtx! : ctx;
@@ -4916,6 +5050,52 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     orderedCells.sort((a, b) => b.distSq - a.distSq);
 
     const drawUnit = (unit: Unit): void => {
+      /*
+       * **会自己动的兵不进静态层**（2026-12-12，8 级大乘的七彩流光）。
+       *
+       * 静态层是"只画一次、之后当贴图用"的（见 composeCanvasFrame 末尾的
+       * drawImage(staticCanvas)）。把会动的人画进去，他的颜色就永远停在
+       * 第一帧——这正是"发光壳画出来了、但不流动"的原因
+       * （查了很久：hasAnimatedUnits 返回 true、rAF 在跑、glow 分支却只被调了 2 次）。
+       *
+       * 所以会动的兵只**登记**、不落笔，由 `composeCanvasFrame` 末尾那个
+       * `if (slowUnits.length …)` 循环每帧在主画布上补。
+       * 代价：这类兵会被画在所有地形之后（地形压不住他）。
+       * 目前只有 8 级修士用得到，他本来就带一圈发光，盖在地形上是对的。
+       */
+      const artId = state.unitTypes[unit.type]?.artId ?? unit.type;
+      /*
+       * ⚠️ **会动的兵不进静态层**（2026-12-13 第三版，用户报"搏动时两张贴图同时存在"）。
+       *
+       * ── 这段的历史，值得记下来 ────────────────────────────────
+       *
+       * 第一版（2026-12-12）：跳过不画、只靠每帧补画
+       *   → 页面缩放（浏览器级）时走了另一条渲染路径、没有补画，单位整个消失。
+       *
+       * 第二版：为了"任何路径都看得见"，**照样画进静态层 + 每帧再盖一层**。
+       *   → 对 8 级修士那种**轮廓不变、只是颜色在流**的发光壳，盖上去没问题。
+       *     但血核是**整体缩放**的：静态层里留着一个 time=0 的小血核，
+       *     每帧又盖一个大的上去——**两个尺寸同时可见**。
+       *     用户看到的就是"搏动前后的贴图同时存在"。
+       *
+       * 第三版（现在）：**静态层不落笔，只在"没有动画循环"的路径里补画一次**。
+       *   两条路径都覆盖到了，而且**不存在底图残留**：
+       *
+       *     · 有动画循环（hasAnimatedUnits 真）：每帧 composeCanvasFrame 会画
+       *     · 无动画循环（页面隐藏/静态快照）：下面 `composeCanvasFrame(0, false)`
+       *       之后 composeCanvasFrame 内部的 slowUnits 循环会补画
+       *
+       * 判据：**这个兵每帧的形状会不会变？**
+       *   会变（缩放/位移）→ 必须不落笔，否则一定留残影
+       *   只是颜色/亮度变 → 落笔也没事，但统一处理更省心
+       */
+      if (isUnitAnimating(artId, unit)) {
+        slowUnits.push(unit);
+        /* 只登记不落笔——静态层里不能有它，否则会和每帧的补画叠在一起 */
+        unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
+          paintUnit(ctx, unit, terrain, selected, target, ui?.me, false) });
+        return;
+      }
       paintUnit(targetCtx, unit, terrain, false, false, ui?.me);
       unitSymbols.set(unit.id, { at: site(), paint: (ctx, selected, target) =>
         paintUnit(ctx, unit, terrain, selected, target, ui?.me, false) });
@@ -4944,6 +5124,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       waterCells = cached.waterCells;
       activeWaterBodies = cached.waterBodies;
       boardSeams = cached.seams;
+      /*
+       * 注意：这里**不用**补 slowUnits。
+       * 走这条分支时 `drawUnit` 已经跑过一遍（地形是真的重建了），
+       * 该登记的早登记好了。真正的坑在**上面那条"命中场景缓存直接
+       * return"**的路，那里 drawUnit 一次都不跑——见那处的说明。
+       */
     } else {
       const exposure = (index: number): TerrainExposure => {
         if (!state.fog || visible.has(index)) return 1;
@@ -5333,7 +5519,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     faceIndex = undefined;
     prepareInteractions(ui);
     if (staticCtx) {
-      if (canAnimateWater(terrain)) {
+      // 有水、或者场上有会动的兵（8 级大乘），都要开动画循环
+      if (canAnimateWater(terrain) || hasAnimatedUnits()) {
         composeCanvasFrame(nowSec);
         if (!canvas.hidden) {
           lastFrameAt = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -5343,12 +5530,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         stopAnimation();
         clearWaterBase();
         composeCanvasFrame(0, false);
+        /*
+         * ⚠️ **必须补画会动的兵**（2026-12-13）。
+         *
+         * 它们现在不在静态层里（`drawUnit` 只登记不落笔，为了不留残影）。
+         * 这条路径没有动画循环，`composeCanvasFrame` 画完之后没人再补——
+         * 不补的话，页面隐藏/静态快照时它们会**整个消失**
+         * （2026-12-12 第一版就是这么翻的：只剩地形）。
+         *
+         * `composeCanvasFrame` 内部末尾那个 `if (slowUnits.length …)` 循环
+         * 每帧都会把会动的兵补画上去，所以这条路径拍下来的画面是完整的。
+         */
         staticCtx.setTransform(1, 0, 0, 1, 0, 0);
         staticCtx.clearRect(0, 0, width, height);
         staticCtx.drawImage(canvas, 0, 0);
         stillWater = true;
         paintInteractionFrame(ctx);
-        if (hasMotionEffects(performance.now())) scheduleCanvasTick();
+        if (hasMotionEffects(performance.now()) || hasAnimatedUnits()) scheduleCanvasTick();
       }
     } else {
       paintInteractionFrame(targetCtx);

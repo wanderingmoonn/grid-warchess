@@ -445,10 +445,6 @@ export function describeUnit(
     );
   }
 
-  if (def.move === 0) {
-    lines.push('无法移动，也不能被推走');
-  }
-
   if (def.range > 1) {
     lines.push(`远程攻击，射程 ${def.range} 格`);
   }

@@ -53,7 +53,7 @@ import {
   unitsOf,
   unitYieldAt,
 } from '../src/core/rules.ts';
-import { battleStatusShell, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
+import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
 import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
 import { settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
@@ -90,6 +90,7 @@ import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tu
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
 import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
+import { setCultivationRank } from '../src/core/cultivation/progression.ts';
 import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
 import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
 import { createBoardViewport } from '../src/ui/board-viewport.ts';
@@ -6239,6 +6240,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     pack: '',
     era: 0,
     cityEra: 1,
+  pickedRank: null,
     selection: { w: 3, h: 2, cells: 6, units: 4 },
     running: false,
     round: 1,
@@ -6270,6 +6272,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     pack: '',
     era: 0,
     cityEra: 1,
+  pickedRank: null,
     selection: null,
     running: false,
     round: 1,
@@ -6309,6 +6312,7 @@ check('沙盒货架也能按扩展包切一刀', () => {
       pack,
       era,
       cityEra: 1,
+  pickedRank: null,
       selection: null,
       running: false,
       round: 1,
@@ -13061,7 +13065,14 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
         const pixels = parseFloat(board.style.width);
         const scene = angled ? computePerspectiveMetrics(w, h, DEFAULT_ANGLED_CAMERA) : null;
         const cellWidth = scene ? angledCenterCellWidth(scene) * pixels / scene.w : (pixels - BOARD_PAD) / w;
-        assert.ok(Math.abs(cellWidth - 112) < 1, '实际格宽为 ' + cellWidth);
+        /*
+         * 上限 = `board-viewport.ts` 的 `MAX_CELL_WIDTH`。
+         * 112 → 224（2026-12-13 用户要求放大上限翻倍，方便看美术细节）。
+         * **这个数字改了这里也要跟着改**——断言就是用来守住这个行为的：
+         * 不同尺寸的棋盘放到最大时，格宽应该收敛到同一个上限，
+         * 而不是"大盘子放不大、小盘子放太大"。
+         */
+        assert.ok(Math.abs(cellWidth - 224) < 2, '实际格宽为 ' + cellWidth);
         if (!angled) assert.ok(Math.abs(cellWidth - (parseFloat(board.style.height) - BOARD_PAD) / h) < 1);
       }
     }
@@ -13073,12 +13084,28 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
     width = 900;
     viewport.fitBoard();
     assert.ok(viewport.zoom < narrowZoom, '视口变宽后应按格宽降低缩放倍数');
-    assert.ok(Math.abs((parseFloat(board.style.width) - BOARD_PAD) / state.w - 112) < 1);
+    /* 同上：正俯视的格宽上限也是 MAX_CELL_WIDTH（112 → 224）。 */
+    assert.ok(Math.abs((parseFloat(board.style.width) - BOARD_PAD) / state.w - 224) < 2);
 
     state = { ...state, w: 4, h: 4 };
     viewport.renderWithCamera({ board: EARTH, zoom: 3, x: 0.6, y: 0.6 });
-    assert.equal(viewport.zoom, 1);
-    assert.ok(!board.classList.contains('zoomed'));
+    /*
+     * ⚠️ **这条断言的口径变了**（2026-12-13，MAX_CELL_WIDTH 112 → 224）。
+     *
+     * 原来：小棋盘（4×4）在宽屏上 1× 时格子就已经很宽，**上限算出来是 1**，
+     * 所以"读一个 zoom=3 的存档"会被夹回 1，`zoomed` 类也不会加。
+     *
+     * 现在上限翻倍之后，4×4 在 900px 宽的屏幕上还能再放到约 1.4×，
+     * 所以 `zoom` 会停在 1.4 而不是 1。
+     *
+     * **这不是 bug**：它确实"还能放大"，不退回 1 是对的。
+     * 断言改成真正该守的东西——
+     *   · 存档里的 3 倍**不能被原样接受**（超过上限就要夹住）
+     *   · 夹到的值**必须正好等于上限**
+     */
+    const cap4x4 = viewport.nextZoom(1);
+    assert.ok(viewport.zoom < 3, '4×4 读 zoom=3 的存档要被夹住，实际 ' + viewport.zoom);
+    assert.ok(Math.abs(viewport.zoom - cap4x4) < 1e-6, '要夹到上限而不是随便一个值');
   } finally {
     rootStyle.setProperty('--chrome', chrome);
     Reflect.deleteProperty(globalThis, 'document');
@@ -15385,6 +15412,116 @@ check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 
   }
 });
 
+/*
+ * 「修士境界」那一排只在**选中一个修士**时出现（2026-12-12）。
+ *
+ * 用户第一版反馈「修改境界不该改全场」之后改成跟着选中走，
+ * 这里钉住三件事：
+ *   ① 没选中（pickedRank = null）时这一排完全不出现；
+ *   ② 选中修士时出现 10 个按钮，且**当前等级那颗是高亮的**；
+ *   ③ 属性卡的内容会随境界变——这是用户报的"面板没更新"那条。
+ */
+check('上帝模式：修士境界只在选中修士时出现，且高亮当前等级', () => {
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      startEra: 4,
+      aiOpponent: false,
+      aiAlly: false,
+      expansionIds: ['cultivation'],
+      enabledUnits: Object.keys(UNIT_TYPES),
+      godMode: true,
+    },
+    91,
+  );
+  const base = {
+    state: st,
+    side: 'A' as const,
+    brush: { kind: 'none' as const },
+    pack: '',
+    era: 0,
+    cityEra: 1,
+    selection: null,
+    running: false,
+    round: 1,
+    result: '',
+    speed: 0,
+    speedNames: ['慢', '快'],
+    log: [],
+    play: null,
+    myTurn: true,
+    passing: false,
+    detail: '',
+    query: '',
+    quick: false,
+  };
+
+  // ① 没选中：整排不出现
+  const none = godBarHtml({ ...base, pickedRank: null });
+  assert.ok(!none.includes('god-rank'), '没选中修士时不该出现境界按钮');
+
+  // ② 选中金丹（3 级）：10 颗按钮，3 级那颗 active
+  const picked = godBarHtml({ ...base, pickedRank: 3 });
+  const chips = picked.match(/data-act="god-rank"/g) ?? [];
+  assert.equal(chips.length, 10, `境界按钮要 10 颗（0~9），实际 ${chips.length}`);
+  const active = picked.match(/chip active" data-act="god-rank" data-rank="(\d+)"/);
+  assert.equal(active?.[1], '3', '当前等级那颗要高亮');
+  assert.ok(picked.includes('金丹'), '要写出当前境界名');
+});
+
+/*
+ * 属性卡必须随境界变。
+ *
+ * 用户 2026-12-12：「修改之后右侧的属性面板没更新，我差点以为出错了，
+ * 实际上修改了但是显示没跟着变。」
+ * 这条钉住"改完等级，属性卡 HTML 真的变了"——渲染层的签名有没有跟上另说，
+ * 但源头数据必须先变。
+ */
+check('修士改境界后，属性卡的内容跟着变', () => {
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      startEra: 4,
+      aiOpponent: false,
+      aiAlly: false,
+      expansionIds: ['cultivation'],
+      enabledUnits: Object.keys(UNIT_TYPES),
+      godMode: true,
+    },
+    92,
+  );
+  const u = st.units.find((x) => x.type === 'qi-cultivator');
+  assert.ok(u, '这一局里要有炼气士');
+
+  const input = () => ({
+    view: { state: st, me: 'A' as const },
+    me: 'A' as const,
+    selectedUnit: u!,
+    selectedCityId: null,
+    selectedCampId: null,
+    selectedTile: null,
+    activeBoard: 'earth' as const,
+    star: null,
+    opsOpen: false,
+    logOpen: false,
+    openFolds: new Set<string>(),
+    canUndo: true,
+    canEndTurn: true,
+  }) as never;
+
+  const before = detailCardHtml(input(), true);
+  setCultivationRank(u!, st, 7);
+  const after = detailCardHtml(input(), true);
+  assert.ok(before !== after, '改了境界，属性卡 HTML 却一模一样');
+  assert.ok(!before.includes('合体') && after.includes('合体'), '改到 7 级后卡上要出现「合体」');
+});
+
+/*
+ * 这一段来自 main（新手教学的困难模式/星标检查），和上面两段是**独立的测试**，
+ * 合并时被 git 当成了同一处的修改。三段都留着。
+ */
 check('新手教学不显示困难模式或旧星标，通关和下一关解锁照常', () => {
   const progKey = 'warchess:chapter-progress:v1';
   const prevRaw = window.localStorage.getItem(progKey);
