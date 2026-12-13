@@ -725,6 +725,7 @@ export function createMatch(
     writtenBy: BUILD_VERSION,
     seed,
     config: {
+      ...(config.extractZoneId ? { extractZoneId: config.extractZoneId } : {}),
       facilityRules: config.facilityRules ?? 'neutral',
       size: clampBoardSize(config.size),
       startEra,

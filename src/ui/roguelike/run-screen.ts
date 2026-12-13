@@ -9,6 +9,13 @@ import type { RosterUnit, RunState } from '../../core/roguelike/run-state.ts';
 import { cityCapacity, citySizeFor } from '../../core/roguelike/roster.ts';
 import { itemById, itemPrice } from '../../core/roguelike/items.ts';
 import { RELICS, relicNames } from '../../core/roguelike/relics.ts';
+import { UNIT_TYPES } from '../../core/config.ts';
+import { expProgress, rankFromExp, rankStatBonus } from '../../core/roguelike/exp.ts';
+import { gearBonus, healCost, padGear, permitDisplayName, permitUnitId } from '../../core/roguelike/items.ts';
+import { EXTRACT_ZONES, zoneById } from '../../core/roguelike/zones.ts';
+import type { RogueProfile } from '../../core/roguelike/profile.ts';
+import type { StageResult } from '../../core/roguelike/runner.ts';
+import { importRogueCode, type RogueProgress } from '../../storage/rogue.ts';
 import { uiIcon } from '../icons.ts';
 /** 各面板各写一份，和别的 UI 文件保持一致（没有共享的 util） */
 const esc = (t: string): string =>
@@ -36,6 +43,9 @@ export interface RunPanelOptions {
   /** 没有存档时：给两个"新开"入口 */
   fresh?: boolean;
   onStart: () => void;
+  base?: BaseControls;
+  playing?: boolean;
+  onExport?: () => string;
   onNewRun: (allowRestart: boolean) => void;
   onClose: () => void;
   /** 局外仓库（跨局）：让人看见"上一局留下了什么" */
@@ -46,19 +56,262 @@ export interface RunPanelOptions {
   onSellGear?: (idx: number, slot: number) => void;
 }
 
+export type BaseAction =
+  | { kind: 'zone' | 'recruit' | 'unlock' | 'heal' | 'accept' | 'abandon-contract' | 'claim'; id: string }
+  | { kind: 'heal-all' }
+  | { kind: 'sell-item' | 'sell-permit'; index: number }
+  | { kind: 'equip' | 'unequip' | 'sell-slot'; uid: string; slot: number; index: number };
+
+interface BaseControls {
+  profile: RogueProfile;
+  change(action: BaseAction): RogueProfile | null;
+  start(zoneId: string, squad: string[]): boolean;
+  exportCode(): string;
+  replace(progress: RogueProgress | 'backup' | 'reset'): boolean;
+}
+
+const unitName = (type: string) => esc(UNIT_TYPES[type.split(/[~#]/)[0]]?.name ?? '未知兵种');
+const soldier = (u: RosterUnit) => `${esc(String(u.serial ?? '新兵'))} · ${unitName(u.type)}`;
+const chips = (labels: string[]) => `<div class="rogue-stats">${labels.map(t => `<span class="rogue-chip">${t}</span>`).join('')}</div>`;
+const tabs = { deploy: '出勤编队', stash: '军械与许可', contracts: '委托板', archive: '档案与存档' };
+const kinds = { all: '全部', weapon: '武器', armor: '护甲', misc: '杂项' };
+const contractTags = { procure: '采购', recon: '侦察', eliminate: '清除', escort: '押运' };
+const briefs = ['低危起步，轻装搜集', '骑兵巡防，可获二代许可', '火力密集，留意守卫塔', '装甲推进，纵深更大', '高速机动，深入搜寻许可'];
+function button(act: string, label: string, attrs = '', disabled = false) {
+  return `<button class="btn" data-act="${act}" ${attrs} ${disabled ? 'disabled' : ''}>${label}</button>`;
+}
+function health(u: RosterUnit) {
+  const def = UNIT_TYPES[u.type.split('~')[0]];
+  const max = Math.round((def?.maxHp ?? u.hp) * (1 + rankStatBonus(u.rank ?? 0).maxHpPct)) + gearBonus(u.gear).maxHp;
+  return { max, cost: healCost(def?.cost ?? 0, u.hp, max) };
+}
+
+function openBase(opts: RunPanelOptions, base: BaseControls) {
+  let p = base.profile;
+  let tab: keyof typeof tabs = 'deploy';
+  let filter = 'all';
+  let focus: { uid: string; slot: number } | undefined;
+  const cap = cityCapacity(citySizeFor(0));
+  const selected = new Set(p.barracks.slice(0, cap).map(u => u.uid!));
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask rogue-mask';
+  mask.innerHTML = `<div class="modal rogue-panel rogue-base" role="dialog" aria-label="搜打撤基地整备台">
+    <div class="modal-head"><div class="rb-row"><h2 class="modal-title-ico">${uiIcon('swords')}搜打撤基地整备台</h2>
+      ${button('close', '关闭')}</div>
+      <nav class="rb-tabs">${Object.entries(tabs).map(([id, name]) =>
+        `<button data-rogue-tab="${id}">${name}</button>`).join('')}</nav></div>
+    <div class="modal-body"></div><div class="rb-feedback" role="status"></div><div class="modal-foot"></div></div>`;
+  const body = mask.querySelector<HTMLElement>('.modal-body')!;
+  const foot = mask.querySelector<HTMLElement>('.modal-foot')!;
+  const message = (t: string) => { mask.querySelector('[role=status]')!.textContent = t; };
+
+  function unitCard(u: RosterUnit) {
+    const uid = u.uid!;
+    const checked = selected.has(uid);
+    const { max, cost } = health(u);
+    const xp = expProgress(u.exp ?? 0);
+    const slots = padGear(u.gear);
+    const slot = focus?.uid === uid ? focus.slot : -1;
+    const id = slots[slot];
+    const actions = slot < 0 ? '' : id ?
+      button('unequip', '脱回仓库') + button('sell-slot', `出售 +${itemPrice(id)} 金`) :
+      p.stash.map((item, i) => button('equip', '装上' + itemById(item)!.name, `data-index="${i}"`)).join('') || '仓库暂无装备，空格留给战利品。';
+    return `<article class="rb-card" data-uid="${uid}" data-selected="${checked}">
+      <div class="rb-row"><label><input type="checkbox" data-deploy="${uid}" ${checked ? 'checked' : ''} ${!checked && selected.size >= cap ? 'disabled' : ''}> ${soldier(u)}</label>
+        ${button('heal', cost ? `治疗 ${cost} 金` : '满血', `data-id="${uid}"`, !cost || cost > p.gold)}</div>
+      <div class="rb-meter">生命 ${u.hp}/${max}<progress value="${u.hp}" max="${max}"></progress></div>
+      <div class="rb-meter">Lv.${xp.rank} · 经验 ${u.exp ?? 0}/${xp.next ?? '满级'}<progress value="${xp.ratio}" max="1"></progress></div>
+      <div class="rb-slots">${slots.map((item, i) => button('slot', itemById(item)?.name ?? '＋ 空格',
+        `data-slot="${i}" aria-pressed="${slot === i}"`)).join('')}</div>
+      ${actions ? `<div class="rb-row">${actions}</div>` : ''}</article>`;
+  }
+  function arsenal() {
+    const available = p.barracks.filter(u => padGear(u.gear).includes(null));
+    const items = p.stash.map((item, i) => {
+      const def = itemById(item)!;
+      if (filter !== 'all' && def.kind !== filter) return '';
+      return `<article class="rb-card"><b>${def.name} · ${kinds[def.kind]}</b>
+        <select aria-label="装备给指定士兵" ${available.length ? '' : 'disabled'}>${available.map(u =>
+          `<option value="${u.uid}">${soldier(u)}</option>`).join('') || '<option>暂无空格</option>'}</select>
+        <div class="rb-row">${button('assign', '装备', `data-index="${i}"`, !available.length)}
+        ${button('sell-item', `出售 +${itemPrice(item)} 金`, `data-index="${i}"`)}</div></article>`;
+    }).join('');
+    return `<h3>共享物品库 · ${p.stash.length}</h3><div class="rb-row rb-row-start">${Object.entries(kinds).map(([id, label]) =>
+      button('filter', label, `data-id="${id}" aria-pressed="${id === filter}"`)).join('')}</div>
+      <div class="rb-grid">${items || '暂无此类装备'}</div><h3>兵种许可 · ${p.permits.length}</h3>
+      <div class="rb-grid">${p.permits.map((id, i) => {
+        const type = permitUnitId(id)!;
+        const price = UNIT_TYPES[type].cost;
+        return `<article class="rb-card"><b>${permitDisplayName(id)}</b>
+          ${p.unlockedUnits.includes(type) ? '型号已解锁' : button('unlock', `消耗许可解锁 · ${price} 金`, `data-id="${id}"`, p.gold < price)}
+          ${button('sell-permit', `出售 +${itemPrice(id)} 金`, `data-index="${i}"`)}</article>`;
+      }).join('') || '从深处箱、守卫箱或委托中获取许可。'}</div>
+      <h3>已解锁型号 · 招募入营</h3><div class="rb-grid">${p.unlockedUnits.map(id => {
+        const def = UNIT_TYPES[id];
+        return button('recruit', `E${def.era} · ${unitName(id)}　招募 ${def.cost} 金`, `data-id="${id}"`, p.gold < def.cost);
+      }).join('')}</div>`;
+  }
+  function contracts() {
+    return `<div class="rb-grid">${p.contracts.map(c => {
+      const r = c.reward;
+      const rewards = [r.gold + ' 金', r.keys && r.keys + ' 钥匙', r.exp && r.exp + ' 经验（兵营首位）',
+        r.permit && permitDisplayName(r.permit)].filter(Boolean);
+      return `<article class="rb-card" data-selected="${c.accepted}">
+        <strong>${contractTags[c.kind]} · ${esc(c.title)}</strong>${esc(c.desc)}
+        <progress value="${c.progress}" max="${c.target}"></progress>进度 ${c.progress}/${c.target}
+        <b>${rewards.join(' · ')}</b>
+        ${button(c.completed ? 'claim' : c.accepted ? 'abandon-contract' : 'accept',
+          c.completed ? '领取奖励' : c.accepted ? '放弃' : '接取', `data-id="${c.id}"`)}</article>`;
+    }).join('')}</div>`;
+  }
+  function archive() {
+    return `${chips([`出勤 ${p.runs}`, `撤离 ${p.extracts ?? 0}`, `通关 ${p.clears}`, `最远进度 ${p.bestStage}`])}
+      <h3>阵亡老兵纪念墙</h3>${p.fallen.slice(0, 10).map(u =>
+        `<div>${soldier(u)} · Lv.${u.rank} · 出勤 ${u.record?.sorties ?? 0} 次</div>`).join('') || '尚无记录'}
+      <h3>存档迁移 · WRE2</h3><textarea rows="4" aria-label="存档码" placeholder="在这里粘贴 WRE2 存档码"></textarea>
+      <div class="rb-row rb-row-start">${button('export', '生成并复制导出码')}${button('import', '校验并导入')}${button('restore', '从上次备份恢复')}${button('reset-profile', '重置档案')}</div>`;
+  }
+  function draw(reset = false) {
+    const scroll = reset ? 0 : body.scrollTop;
+    const zone = zoneById(p.selectedZoneId)!;
+    const squad = p.barracks.filter(u => selected.has(u.uid!));
+    const count = p.barracks.length ? squad.length : 3;
+    const escort = p.contracts.some(c => c.accepted && !c.completed && c.kind === 'escort');
+    const free = count * 3 - squad.reduce((n, u) => n + padGear(u.gear).filter(Boolean).length, 0);
+    const blocked = !count || (escort && !free);
+    mask.querySelectorAll<HTMLElement>('[data-rogue-tab]').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.rogueTab === tab)));
+    const stats = chips([`仓库 ${p.gold} 金`, `钥匙 ${p.keys}`, `兵营 ${p.barracks.length} 人`,
+      `出勤 ${count}/${cap}`, `最远进度 ${p.bestStage}`, `已接委托 ${p.contracts.filter(c => c.accepted).length}`]);
+    body.innerHTML = stats + (tab === 'deploy' ? `<div class="rb-zones">${EXTRACT_ZONES.map((z, i) =>
+      `<button data-zone-id="${z.id}" aria-pressed="${z === zone}"><b>E${z.era} · ${z.name}</b>
+      <span>${z.size}×${z.size} · ${z.chestCount} 箱</span><small>${briefs[i]}</small></button>`).join('')}</div>
+      <div class="rb-row"><h3>出勤 ${count}/${cap} · 空携带格 ${Math.max(0, free - Number(escort))}${escort ? ' · 押运预留 1 格' : ''}</h3>
+      ${button('heal-all', '一键全治', '', !p.barracks.some(u => health(u).cost))}</div>
+      <div class="rb-grid rb-squad">${p.barracks.map(unitCard).join('') ||
+        '<article class="rb-card"><strong>免费起步小队</strong>兵营为空，出发时自动签发 2 名民兵和 1 名弓手。</article>'}</div>
+      <p>空格留给战利品，同类装备只取最优。第 3 回合起，回到己方城内撤离。</p>
+      <div class="rb-row rb-row-start">经典九关 ${button('new', '新开一局')}${button('new-hard', '新开一局（不允许重开）')}</div>`
+      : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : archive());
+    foot.innerHTML = tab === 'deploy' ? `${blocked ? (!count ? '请选择出勤人员' : '请为封条腾出一格') : ''}
+      <button class="btn btn-primary" data-act="zone-start" ${blocked ? 'disabled' : ''}>出发出勤 · ${zone.name}</button>` :
+      button('deploy', '返回出勤编队');
+    body.scrollTop = scroll;
+  }
+
+  mask.addEventListener('change', e => {
+    const uid = (e.target as HTMLElement).dataset.deploy;
+    if (!uid) return;
+    if (selected.has(uid)) selected.delete(uid);
+    else if (selected.size < cap) selected.add(uid);
+    draw();
+  });
+  mask.addEventListener('click', async e => {
+    const b = (e.target as HTMLElement).closest('button');
+    const act = b?.dataset.act;
+    if (e.target === mask || act === 'close') {
+      mask.remove();
+      opts.onClose();
+      return;
+    }
+    if (!b || b.disabled) return;
+    message('');
+    const { rogueTab, zoneId, id = '' } = b.dataset;
+    const index = Number(b.dataset.index);
+    if (rogueTab || act === 'deploy') {
+      tab = (rogueTab ?? 'deploy') as keyof typeof tabs;
+      focus = undefined;
+      return draw(true);
+    }
+    if (act === 'new' || act === 'new-hard') {
+      mask.remove();
+      return opts.onNewRun(act === 'new');
+    }
+    if (act === 'zone-start') {
+      if (base.start(p.selectedZoneId, [...selected])) mask.remove();
+      else message('出勤失败，请检查编队、存储空间或重新打开基地。');
+      return;
+    }
+    if (act === 'filter') { filter = id; return draw(); }
+    if (act === 'slot') {
+      const uid = b.closest<HTMLElement>('[data-uid]')!.dataset.uid!;
+      const slot = Number(b.dataset.slot);
+      focus = focus?.uid === uid && focus.slot === slot ? undefined : { uid, slot };
+      return draw();
+    }
+    if (tab === 'archive') {
+      const box = body.querySelector('textarea')!;
+      if (act === 'export') {
+        box.value = base.exportCode();
+        box.select();
+        try {
+          await navigator.clipboard.writeText(box.value);
+          message('已复制 WRE2 存档码。');
+        } catch { message('已生成 WRE2 存档码，请手动复制。'); }
+        return;
+      }
+      let target: RogueProgress | 'backup' | 'reset';
+      if (act === 'import') {
+        const result = importRogueCode(box.value);
+        if (!result.ok) return message(result.reason);
+        const q = result.progress.profile;
+        const summary = `校验通过 · ${q.gold} 金 · 兵营 ${q.barracks.length} 人 · 解锁 ${q.unlockedUnits.length} 种 · 最远 ${q.bestStage}`;
+        message(summary);
+        if (!window.confirm(summary + '，备份并覆盖当前存档？')) return;
+        target = result.progress;
+      } else if (act === 'restore') {
+        if (!window.confirm('用上次备份覆盖当前存档？')) return;
+        target = 'backup';
+      } else if (act === 'reset-profile') {
+        if (!window.confirm('清空搜打撤档案？') || !window.confirm('确认重置所有兵营、仓库和委托进度？')) return;
+        target = 'reset';
+      } else return;
+      if (base.replace(target)) mask.remove();
+      else message('操作失败，请检查备份、存档内容或存储空间。');
+      return;
+    }
+    let action: BaseAction;
+    if (zoneId) action = { kind: 'zone', id: zoneId };
+    else if (act === 'assign') {
+      const uid = b.closest('article')!.querySelector('select')!.value;
+      const unit = p.barracks.find(u => u.uid === uid)!;
+      action = { kind: 'equip', uid, slot: padGear(unit.gear).indexOf(null), index };
+    } else if ((act === 'equip' || act === 'unequip' || act === 'sell-slot') && focus) {
+      action = { kind: act, ...focus, index };
+    } else if (act === 'sell-item' || act === 'sell-permit') action = { kind: act, index };
+    else if (act === 'heal-all') action = { kind: act };
+    else if (act === 'recruit' || act === 'heal' || act === 'unlock' || act === 'claim' || act === 'accept' || act === 'abandon-contract') {
+      action = { kind: act, id };
+    } else return;
+    const next = base.change(action);
+    if (!next) return message('操作未完成，请检查金币、兵营或重新打开基地。');
+    if (act === 'recruit' && selected.size < cap) selected.add(next.barracks.at(-1)!.uid!);
+    p = next;
+    focus = undefined;
+    draw();
+    if (act === 'recruit') message('新兵已入营。');
+    if (act === 'claim') message('已领取奖励并补充新委托。');
+    if (act === 'heal-all' && p.barracks.some(u => health(u).cost)) message('金币不足，部分伤员尚未治疗。');
+  });
+  draw();
+  document.body.appendChild(mask);
+}
+
 export function openRunPanel(opts: RunPanelOptions): void {
+  if (opts.base) return openBase(opts, opts.base);
   const { run } = opts;
   const cap = cityCapacity(citySizeFor(run.wallProgress));
+  const zone = zoneById(run.zoneId);
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
   mask.innerHTML = `
     <div class="modal rogue-panel">
       <div class="modal-head">
-        <h2 class="modal-title-ico">${uiIcon('swords')}肉鸽 · 第 ${opts.stageNo} / ${opts.total} 关</h2>
-        <p>${esc(opts.stageTitle)}</p>
+        <h2 class="modal-title-ico">${uiIcon('swords')}${zone?.name ?? `肉鸽 · 第 ${opts.stageNo} / ${opts.total} 关`}</h2>
+        <p>${zone ? `E${zone.era} · ${zone.size}×${zone.size} · ${zone.chestCount} 箱` : esc(opts.stageTitle)}</p>
       </div>
       <div class="modal-body">
-        ${stageStepperHtml(opts.stageNo, opts.total)}
+        ${zone ? '' : stageStepperHtml(opts.stageNo, opts.total)}
         <div class="rogue-stats">
           <span class="rogue-chip">${uiIcon('gold')}金币 <b>${run.gold}</b></span>
           <span class="rogue-chip">${uiIcon('swords')}兵额 <b>${run.roster.length} / ${cap}</b></span>
@@ -81,6 +334,7 @@ export function openRunPanel(opts: RunPanelOptions): void {
                   const slots = Array.from({ length: 3 }, (_, s) => {
                     const id = gear[s];
                     const def = id ? itemById(id) : undefined;
+                    if (opts.playing) return `<span class="rogue-slot">${def?.name ?? (id === 'cargo:seal' ? '封条' : '空')}</span>`;
                     if (!id || !def) {
                       return '<span class="rogue-slot is-empty" title="空格：留给战利品"></span>';
                     }
@@ -93,20 +347,21 @@ export function openRunPanel(opts: RunPanelOptions): void {
                     ].filter(Boolean).join(' ');
                     return `<button class="rogue-slot" data-act="sell-gear" data-idx="${i}" data-slot="${s}" title="${esc(def.name)}（${bits}）· 点一下卖掉 ${itemPrice(id)} 金">${esc(def.name)}</button>`;
                   }).join('');
-                  return `<div class="rogue-unit"><span class="rogue-unit-name">${esc(u.type)} <b>${u.hp}</b></span><span class="rogue-slots">${slots}</span></div>`;
+                  return `<div class="rogue-unit"><span class="rogue-unit-name">${soldier(u)} · Lv.${u.rank ?? 0} <b>${u.hp}</b></span><span class="rogue-slots">${slots}</span></div>`;
                 })
                 .join('')}</div>
-                <div class="field-hint">点格子里的装备可以卖掉换钱。空格留给战利品。</div>`
+                <div class="field-hint">${opts.playing ? '出勤前编队与配装' : '点格子里的装备可以卖掉换钱。空格留给战利品。'}</div>`
             : '<div class="field-hint">还没有兵——第一关的兵要在战前征募（切片阶段由关卡自带开局兵）。</div>'
         }
-        <div class="field-hint">回到自己的城市后按左上角的「撤离」，<b>只有城里的兵能</b>进下一关。</div>
+        <div class="field-hint">回到己方城市后按「撤离」，带走城内的兵。</div>
+        ${opts.onExport ? button('export-raid', '复制战中存档码') : ''}
       </div>
       <div class="modal-foot">
         ${
           opts.fresh
             ? `<button class="btn btn-primary" data-act="new-hard">新开一局（不允许重开）</button>
                <button class="btn btn-primary" data-act="new">新开一局</button>`
-            : `<button class="btn btn-primary" data-act="start">开始第 ${opts.stageNo} 关</button>
+            : `<button class="btn btn-primary" data-act="start">${zone ? '继续出勤' : `继续第 ${opts.stageNo} 关`}</button>
                ${opts.onAbandon ? '<button class="btn" data-act="abandon">放弃这局</button>' : ''}`
         }
         ${
@@ -122,6 +377,14 @@ export function openRunPanel(opts: RunPanelOptions): void {
     if (ev.target === mask || act === 'close') {
       mask.remove();
       opts.onClose();
+      return;
+    }
+    if (act === 'export-raid' && opts.onExport) {
+      const code = opts.onExport();
+      const btn = mask.querySelector('[data-act="export-raid"]')!;
+      const manual = () => window.prompt('复制战中存档码', code);
+      if (navigator.clipboard) void navigator.clipboard.writeText(code).then(() => { btn.textContent = '已复制 WRE2 存档码'; }, manual);
+      else manual();
       return;
     }
     if (act === 'relics') {
@@ -161,6 +424,11 @@ export interface SettlePanelOptions {
   left: RosterUnit[];
   refund: number;
   halfDone: boolean;
+  detail?: StageResult;
+  healPaid?: number;
+  contracts?: string[];
+  zone?: boolean;
+  onSellSurplus?: () => boolean;
   ending?: 'clear' | 'wiped';
   onNext: () => boolean | void;
 }
@@ -168,37 +436,45 @@ export interface SettlePanelOptions {
 export function openSettlePanel(opts: SettlePanelOptions): void {
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
-  const title = opts.ending === 'clear' ? '通关' : opts.ending === 'wiped' ? '本局结束' : opts.halfDone ? '败退' : '撤离完成';
+  const d = opts.detail;
+  const title = opts.ending === 'wiped' ? '出勤失败' : opts.zone ? '撤离完成' : opts.ending === 'clear' ? '通关' : '撤离完成';
+  const fallen = d?.fallen ?? [];
+  const surplus = d?.surplus ?? [];
+  const value = surplus.reduce((sum, id) => sum + itemPrice(id), 0);
   mask.innerHTML = `
-    <div class="modal rogue-panel">
-      <div class="modal-head">
-        <h2 class="modal-title-ico">${uiIcon('flag')}${title}</h2>
-        ${opts.ending ? '' : `<p>${opts.halfDone ? '未清场撤离，按三成结算。' : '检查撤离成果。'}</p>`}
-      </div>
+    <div class="modal rogue-panel rogue-bill">
+      <div class="modal-head"><h2 class="modal-title-ico">${uiIcon('flag')}${title}</h2>
+        <p>${opts.halfDone && opts.ending !== 'wiped' ? '未清场，按三成结算。' : ''}带回 ${opts.taken.length} 人 · 损失 ${opts.left.length + fallen.length} 人</p></div>
       <div class="modal-body">
-        <div class="rogue-stats">
-          <span class="rogue-chip">${uiIcon('gold')}金币 <b>+${opts.gold}</b></span>
-          <span class="rogue-chip">${uiIcon('ready')}带回 <b>${opts.taken.length}</b> 个</span>
-          <span class="rogue-chip">${uiIcon('swords')}损失 <b>${opts.left.length}</b> 个</span>
-          <span class="rogue-chip">${uiIcon('income')}抚恤 <b>+${opts.refund}</b></span>
-        </div>
-        ${
-          opts.taken.length > 0
-            ? `<div class="field-hint">带走：${opts.taken.map((u) => `${esc(u.type)}(${u.hp})`).join('、')}</div>`
-            : opts.ending ? '' : '<div class="field-hint">下一关可重新招募部队。</div>'
-        }
-        ${
-          opts.left.length > 0
-            ? `<div class="field-hint">没进城的：${opts.left.map((u) => esc(u.type)).join('、')}</div>`
-            : ''
-        }
+        ${chips([`金币 +${opts.gold}`, `抚恤 +${opts.refund}`, `战利品变现 ${d?.sold.length ?? 0} 件 +${d?.lootGold ?? 0} 金`,
+          `满格丢弃 ${d?.dropped ?? 0} 件`, `治疗费 ${opts.healPaid ?? 0} 金`])}
+        <div data-surplus>多余入库 ${surplus.length} 件 ${value && opts.onSellSurplus ? button('sell-surplus', `一键卖多余 +${value} 金`) : ''}</div>
+        <div>带回许可 · ${d?.permits.map(permitDisplayName).join('、') || '无'}</div>
+        <h3>生还人员</h3>
+        ${opts.taken.map(u => {
+          const gain = d?.expGainByUid[u.uid!] ?? 0;
+          const before = rankFromExp((u.exp ?? 0) - gain);
+          const rank = u.rank ?? 0;
+          const gear = u.gear?.map(id => itemById(id)?.name).filter(Boolean).join('、');
+          return `<article class="rb-card"><div class="rb-row"><b>${soldier(u)}</b>剩余生命 ${u.hp}
+            <strong>本趟经验 +${gain}</strong>
+            ${rank > before ? `<mark>Lv.${before} → Lv.${rank}</mark>` : `Lv.${rank}`}</div>
+            ${gear || '空装'}${opts.zone ? ' · 回营治疗需 ' + health(u).cost + ' 金' : ''}</article>`;
+        }).join('') || '无人撤回'}
+        <h3>失联与阵亡</h3>
+        <div>城外失联 · ${opts.left.map(soldier).join('、') || '无'}</div>
+        <div>阵亡 · ${fallen.map(soldier).join('、') || '无'}</div>
+        ${opts.contracts?.map(t => `<strong>${esc(t)}</strong>`).join('') ?? ''}
       </div>
       <div class="modal-foot">
-        <button class="btn btn-primary" data-act="next">${opts.ending ? '返回首页' : '继续'}</button>
+        <button class="btn btn-primary" data-act="next">${opts.zone ? '继续 · 返回基地' : opts.ending ? '返回首页' : '继续'}</button>
       </div>
     </div>`;
   mask.addEventListener('click', (ev) => {
     const act = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (act === 'sell-surplus' && opts.onSellSurplus?.()) {
+      mask.querySelector('[data-surplus]')!.textContent = `多余入库 0 件 · 已变现 ${surplus.length} 件 +${value} 金`;
+    }
     if (act === 'next' && opts.onNext() !== false) {
       mask.remove();
     }

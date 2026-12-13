@@ -113,10 +113,12 @@ import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts
 import { evolutionRoutes } from '../src/core/musou/rules.ts';
 import { hasAngledUnitArt } from '../src/ui/angled-units.ts';
 import { levelGoalDisplay, levelGoalLine } from '../src/ui/level-goal-line.ts';
+import { generateInitialContracts } from '../src/core/roguelike/contracts.ts';
+import { createBarracksUnit } from '../src/core/roguelike/stash.ts';
 import { PROFILE_KEY, emptyProfile } from '../src/core/roguelike/profile.ts';
 import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
 import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
-import { ROGUE_PROGRESS_KEY, loadRogueProgress } from '../src/storage/rogue.ts';
+import { ROGUE_PROGRESS_KEY, loadRogueProgress, exportRogueCode } from '../src/storage/rogue.ts';
 import { RoomRequestGate, seatStorageKey, type RoomInfo, type RoomSeat, type RoomSnapshot, type RoomUpdate } from '../src/net/room.ts';
 import { createRoomSession } from '../src/net/room-session.ts';
 import { setUnitElementNow } from '../src/core/magic-fields.ts';
@@ -15244,9 +15246,7 @@ check('考卷：题号写错时退回普通开局，不抛错', () => {
   const d = w.document;
   assert.equal(d.querySelectorAll('.tile').length, 144, '找不到题号就按默认 12×12 开局');
 });
-console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
-// 等所有异步用例执行完、输出排空后，再结束仍有浏览器定时器的测试进程。
-process.stdout.write('', () => process.exit(failed > 0 ? 1 : 0));
+
 
 check('路线图的横向位置会**跨次打开**记住（2026-12-08 用户第二次报）', () => {
   /*
@@ -15414,3 +15414,278 @@ check('新手教学不显示困难模式或旧星标，通关和下一关解锁�
     else window.localStorage.setItem(progKey, prevRaw);
   }
 });
+
+function extractWindow(profile = emptyProfile(), raw?: string) {
+  const w = bootWith(undefined, '?home=1&roguedebug=1', win => {
+    Object.assign(win, { TextEncoder, TextDecoder, confirm: () => true });
+    win.localStorage.setItem(ROGUE_PROGRESS_KEY, raw ?? JSON.stringify({ profile, run: null }));
+  });
+  const click = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, selector);
+    el.click();
+  };
+  const act = (name: string) => click(`.rogue-panel [data-act="${name}"]`);
+  const tab = (id: string) => click(`[data-rogue-tab="${id}"]`);
+  const saved = () => loadRogueProgress(w.localStorage);
+  const debug = (w as unknown as { __rogueTest: {
+    state(): GameState; clearFoes(): number; act(action: unknown): boolean;
+  } }).__rogueTest;
+  click('[data-title="rogue"]');
+  return { w, click, act, tab, saved, debug };
+}
+
+check('搜打撤：四页签原位切换、选区、解锁、招募与双向配装', () => {
+  const { w, click, tab, act, saved } = extractWindow({
+    ...emptyProfile(), gold: 2000, permits: ['permit:knight'], stash: ['sword', 'leather'],
+  });
+  try {
+    const panel = w.document.querySelector('.rogue-panel');
+    assert.equal(panel?.querySelectorAll('[data-rogue-tab]').length, 4);
+    assert.equal(panel?.querySelectorAll('[data-zone-id]').length, 5);
+    click('[data-zone-id="zone-e5"]');
+    assert.match(panel!.textContent!, /32×32/);
+    assert.equal(saved().profile.selectedZoneId, 'zone-e5');
+    tab('stash');
+    act('unlock');
+    assert.ok(saved().profile.unlockedUnits.includes('knight'));
+    click('[data-act="recruit"][data-id="militia"]');
+    act('assign');
+    assert.equal(saved().profile.barracks[0].gear?.[0], 'sword');
+    tab('deploy');
+    assert.match(panel!.textContent!, /R-0001 · 民兵/);
+    assert.equal(panel!.querySelectorAll('[data-slot]').length, 3);
+    click('[data-slot="0"]');
+    act('unequip');
+    assert.equal(saved().profile.stash.length, 2);
+    click('[data-slot="1"]');
+    act('equip');
+    assert.equal(saved().profile.barracks[0].gear?.[1], 'leather');
+    act('heal');
+    click('[data-deploy]');
+    assert.ok(panel!.querySelector('[data-act="zone-start"]:disabled'));
+    tab('contracts');
+    act('accept');
+    assert.ok(saved().profile.contracts[0].accepted);
+    act('abandon-contract');
+    assert.ok(!saved().profile.contracts[0].accepted);
+    tab('archive');
+    assert.equal(panel, w.document.querySelector('.rogue-panel'));
+  } finally { w.close(); }
+});
+
+check('搜打撤：WRE2 导出、校验拒绝、预览导入与恢复备份', () => {
+  const { w, tab, act, saved, click } = extractWindow({ ...emptyProfile(), gold: 600 });
+  try {
+    tab('archive');
+    act('export');
+    const box = w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea')!;
+    const code = box.value;
+    assert.match(code, /^WRE2:/);
+    box.value = code.slice(0, -1) + (code.endsWith('0') ? '1' : '0');
+    act('import');
+    assert.match(w.document.querySelector('.rb-feedback')!.textContent!, /校验失败/);
+    tab('deploy');
+    click('[data-zone-id="zone-e3"]');
+    tab('archive');
+    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea')!.value = code;
+    act('import');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e1');
+    tab('archive');
+    act('restore');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e3');
+  } finally { w.close(); }
+});
+
+check('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤离回基地', () => {
+  const first = extractWindow({ ...emptyProfile(), keys: 2 });
+  let raw: string;
+  try {
+    first.tab('contracts');
+    first.click('[data-act="accept"][data-id="contract-1"]');
+    first.tab('deploy');
+    first.click('[data-zone-id="zone-e5"]');
+    first.act('zone-start');
+    const s = first.debug.state();
+    assert.equal(s.w, 32);
+    assert.equal(s.chests?.length, 8);
+    assert.ok(s.units.some(u => u.lootGuard));
+    const squad = s.units.filter(u => u.rosterUid);
+    assert.equal(squad.length, 3);
+    assert.ok(first.w.document.querySelector('[data-rogue-evac].is-off'));
+    const u = squad[0];
+    s.chests = [{ x: u.x - 1, y: u.y, tier: 2 }];
+    assert.ok(first.debug.act({ type: 'MOVE', unitId: u.id, x: u.x - 1, y: u.y }));
+    assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.tier, 2);
+    assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.deep, false);
+    raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { first.w.close(); }
+
+  const { w, debug, saved, act, click, tab } = extractWindow(emptyProfile(), raw);
+  try {
+    const s = debug.state();
+    assert.equal(s.picked?.length, 1);
+    assert.match(w.document.querySelector('#rogue-hud')!.textContent!, /钥匙 1 · 战利品 1 件.*古道侦察/);
+    const unit = s.units.find(u => u.id === s.picked![0].unitId)!;
+    unit.x++;
+    s.turn = 4;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    assert.match(w.document.querySelector('[data-rogue-evac]')!.textContent!, /带走 3.*丢下 0/);
+    click('[data-rogue-evac]:not(.is-off)');
+    assert.equal(saved().run, null);
+    assert.equal(saved().profile.barracks.length, 3);
+    assert.equal(saved().profile.extracts, 1);
+    assert.match(w.document.querySelector('.rogue-panel')!.textContent!, /本趟经验 \+12.*Lv\.0 → Lv\.1/s);
+    act('next');
+    assert.ok(w.document.querySelector('[data-act="zone-start"]'));
+    assert.equal(w.document.querySelector('[data-rogue-evac]'), null);
+    tab('contracts');
+    act('claim');
+    assert.ok(saved().profile.permits.includes('permit:knight'));
+    assert.equal(saved().profile.contracts.length, 3);
+  } finally { w.close(); }
+});
+
+
+check('搜打撤：WRE2 战中导入后继续同一棋盘，查看编队不重开', () => {
+  const source = extractWindow();
+  let code: string;
+  let seed: number;
+  try {
+    source.act('zone-start');
+    seed = source.debug.state().seed;
+    code = exportRogueCode(source.saved());
+  } finally { source.w.close(); }
+  const { w, act, tab, click, debug } = extractWindow();
+  try {
+    tab('archive');
+    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea')!.value = code;
+    act('import');
+    const board = debug.state();
+    assert.equal(board.seed, seed);
+    assert.equal(board.config.extractZoneId, 'zone-e1');
+    click('[data-rogue-open]');
+    assert.ok(w.document.querySelector('[data-act="export-raid"]'));
+    act('start');
+    assert.equal(debug.state(), board);
+  } finally { w.close(); }
+});
+
+check('搜打撤：全员治疗扣款并保留未出勤个体', () => {
+  const profile = { ...emptyProfile(), gold: 200, barracks: [1, 2].map(n => ({ ...createBarracksUnit('militia', n), hp: 1 })) };
+  const { w, act, click, saved } = extractWindow(profile);
+  try {
+    act('heal-all');
+    assert.ok(saved().profile.gold < profile.gold);
+    assert.ok(saved().profile.barracks.every(u => u.hp === UNIT_TYPES.militia.maxHp));
+    click('[data-deploy="u_0001"]');
+    act('zone-start');
+    assert.deepEqual(saved().profile.barracks.map(u => u.uid), ['u_0001']);
+    assert.deepEqual(saved().run?.roster.map(u => u.uid), ['u_0002']);
+  } finally { w.close(); }
+});
+
+check('搜打撤：仓库按类别筛选保留原物品索引，重复许可可出售', () => {
+  const { w, tab, click, act, saved } = extractWindow({
+    ...emptyProfile(), stash: ['sword', 'leather', 'ration'], permits: ['permit:militia'],
+  });
+  try {
+    tab('stash');
+    click('[data-act="filter"][data-id="armor"]');
+    assert.equal(w.document.querySelectorAll('[data-act="sell-item"]').length, 1);
+    act('sell-item');
+    assert.deepEqual(saved().profile.stash, ['sword', 'ration']);
+    assert.equal(saved().profile.gold, 60);
+    act('sell-permit');
+    assert.equal(saved().profile.permits.length, 0);
+    assert.ok(saved().profile.gold > 60);
+  } finally { w.close(); }
+});
+
+check('搜打撤：满包押运禁止出发，腾格后封条随老兵入场，单位卡显示三格', () => {
+  const contracts = generateInitialContracts(3);
+  contracts[0].accepted = true;
+  const veteran = { ...createBarracksUnit('militia', 7), exp: 12, gear: ['sword', 'leather', 'ration'] };
+  const { w, click, act, saved, debug } = extractWindow({ ...emptyProfile(), contracts, barracks: [veteran] });
+  try {
+    assert.ok(w.document.querySelector('[data-act="zone-start"]:disabled'));
+    click('[data-slot="2"]');
+    act('unequip');
+    act('zone-start');
+    assert.equal(saved().run?.roster[0].gear?.[2], 'cargo:seal');
+    const u = debug.state().units.find(u => u.rosterUid === veteran.uid)!;
+    assert.match(u.type, /~R1#g:/);
+    click(`.tile[data-x="${u.x}"][data-y="${u.y}"]`);
+    assert.match(w.document.querySelector('.rb-pack')!.textContent!, /R-0007.*Lv\.1.*3\/3.*押运封条/s);
+    assert.equal(w.document.querySelectorAll('.rb-pack .rb-slots span').length, 3);
+  } finally { w.close(); }
+});
+
+check('搜打撤：撤离入库多余装备，卖出一次后不重复记账', () => {
+  const unit = { ...createBarracksUnit('archer', 4), gear: ['sword', 'spear', null] };
+  const { w, act, saved, click, debug } = extractWindow({ ...emptyProfile(), barracks: [unit] });
+  try {
+    act('zone-start');
+    debug.state().turn = 3;
+    click('[data-rogue-evac]');
+    assert.deepEqual(saved().profile.stash, ['sword']);
+    const gold = saved().profile.gold;
+    act('sell-surplus');
+    assert.equal(saved().profile.stash.length, 0);
+    act('next');
+    assert.equal(saved().profile.gold, gold + 40);
+  } finally { w.close(); }
+});
+
+check('搜打撤：战败不带回装备和经验，阵亡编号留在纪念墙', () => {
+  const { w, act, tab, saved, debug } = extractWindow();
+  try {
+    act('zone-start');
+    assert.ok(debug.act({ type: 'SURRENDER' }));
+    assert.equal(saved().profile.fallen.length, 3);
+    assert.equal(saved().profile.barracks.length, 0);
+    assert.equal(saved().profile.gold, 0);
+    act('next');
+    tab('archive');
+    assert.match(w.document.querySelector('.rogue-panel')!.textContent!, /纪念墙.*R-0001/s);
+  } finally { w.close(); }
+});
+
+check('搜打撤：战后写入失败保留原档，继续重试只结算一次', () => {
+  const { w, act, saved, click, debug } = extractWindow();
+  try {
+    act('zone-start');
+    debug.state().turn = 3;
+    const write = w.Storage.prototype.setItem;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === ROGUE_PROGRESS_KEY) throw new Error('存储已满');
+      write.call(this, key, value);
+    };
+    click('[data-rogue-evac]');
+    assert.ok(saved().run?.activeRaid);
+    act('next');
+    assert.ok(w.document.querySelector('[data-act="next"]'));
+    w.Storage.prototype.setItem = write;
+    act('next');
+    assert.equal(saved().profile.extracts, 1);
+    assert.equal(saved().profile.barracks.length, 3);
+    assert.equal(saved().run, null);
+  } finally { w.close(); }
+});
+
+check('搜打撤：另一页开局后旧基地不能覆盖新进度', () => {
+  const { w, click, saved } = extractWindow();
+  try {
+    const run = newRun(753, { allowRestart: true });
+    w.localStorage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: emptyProfile(), run }));
+    click('[data-zone-id="zone-e4"]');
+    assert.equal(saved().run?.seed, 753);
+    assert.equal(saved().profile.selectedZoneId, 'zone-e1');
+    assert.match(w.document.querySelector('.rb-feedback')!.textContent!, /重新打开基地/);
+  } finally { w.close(); }
+});
+
+console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
+// 等所有异步用例执行完、输出排空后，再结束仍有浏览器定时器的测试进程。
+process.stdout.write('', () => process.exit(failed > 0 ? 1 : 0));

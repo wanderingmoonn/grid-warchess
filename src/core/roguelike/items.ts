@@ -14,6 +14,7 @@
  */
 
 /** 每个兵几个格 */
+import { UNIT_TYPES, isPseudoUnit } from '../config.ts';
 import type { UnitTypeDef } from '../types.ts';
 import { unitStatVariant } from '../unit-variant.ts';
 
@@ -70,12 +71,35 @@ export const ITEM_PRICE: Record<string, number> = {
   ration: 30,
 };
 
+export function makePermitId(unitId: string): string {
+  return 'permit:' + unitId;
+}
+
+export function permitUnitId(id?: string | null): string | null {
+  const type = id?.startsWith('permit:') ? id.slice(7) : '';
+  return Object.hasOwn(UNIT_TYPES, type) && !isPseudoUnit(type) ? type : null;
+}
+
+export function isPermitItem(id?: string | null): boolean {
+  return permitUnitId(id) !== null;
+}
+
+export function permitDisplayName(id: string): string {
+  const type = permitUnitId(id);
+  return type ? UNIT_TYPES[type].name + '解锁许可' : '未知许可';
+}
+
+export function permitPrice(id: string): number {
+  const type = permitUnitId(id);
+  return type ? Math.ceil(UNIT_TYPES[type].cost / 2) : 0;
+}
+
 export function itemPrice(id: string): number {
-  return ITEM_PRICE[id] ?? 0;
+  return Object.hasOwn(ITEM_PRICE, id) ? ITEM_PRICE[id] : permitPrice(id);
 }
 
 export function itemById(id: string | null | undefined): ItemDef | undefined {
-  return id ? ITEMS[id] : undefined;
+  return id && Object.hasOwn(ITEMS, id) ? ITEMS[id] : undefined;
 }
 
 export interface GearBonus {
@@ -117,7 +141,7 @@ export function gearBonus(gear: readonly (string | null)[] | undefined): GearBon
 }
 
 export function gearIsEmpty(gear: readonly (string | null)[] | undefined): boolean {
-  return gearSig(gear) === '';
+  return !(gear ?? []).some(id => !!itemById(id) || isPermitItem(id));
 }
 
 /** 一组装备的签名（只取有效的、排过序的 id），用于生成派生 type */
@@ -284,10 +308,16 @@ export function lootForEra(era: number, roll: number): string {
 export function keepBest(gear: readonly (string | null)[] | undefined): {
   keep: (string | null)[];
   sell: string[];
+  permits: string[];
 } {
   const best = new Map<GearKind, ItemDef>();
   const sell: string[] = [];
+  const permits: string[] = [];
   for (const id of gear ?? []) {
+    if (id && isPermitItem(id)) {
+      permits.push(id);
+      continue;
+    }
     const def = itemById(id);
     if (!def) continue;
     const cur = best.get(def.kind);
@@ -303,7 +333,7 @@ export function keepBest(gear: readonly (string | null)[] | undefined): {
   const keep: (string | null)[] = [];
   for (const kind of ['weapon', 'armor', 'misc'] as GearKind[]) keep.push(best.get(kind)?.id ?? null);
   while (keep.length < GEAR_SLOTS) keep.push(null);
-  return { keep, sell };
+  return { keep, sell, permits };
 }
 
 /**

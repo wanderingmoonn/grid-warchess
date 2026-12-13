@@ -2,6 +2,7 @@ import { PROFILE_KEY, emptyProfile, parseProfile, type RogueProfile } from '../c
 import { RUN_KEY, parseRun, type RunState } from '../core/roguelike/run-state.ts';
 
 export const ROGUE_PROGRESS_KEY = 'warchess:rogue:progress:v1';
+export const ROGUE_BACKUP_KEY = 'warchess:rogue:backup:v1';
 
 export interface RogueProgress {
   profile: RogueProfile;
@@ -10,26 +11,106 @@ export interface RogueProgress {
 
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem'>;
 
+function decode(profileRaw: string | null, runRaw: string | null): RogueProgress {
+  const profile = parseProfile(profileRaw);
+  const run = parseRun(runRaw, profile.nextSerial, [...profile.barracks, ...profile.fallen]);
+  if (run?.nextSerial) profile.nextSerial = Math.max(profile.nextSerial, run.nextSerial);
+  return { profile, run };
+}
+
 export function loadRogueProgress(storage: StorageAccess): RogueProgress {
   const raw = storage.getItem(ROGUE_PROGRESS_KEY);
-  if (raw === null) {
-    return {
-      profile: parseProfile(storage.getItem(PROFILE_KEY)),
-      run: parseRun(storage.getItem(RUN_KEY)),
-    };
-  }
+  if (raw === null) return decode(storage.getItem(PROFILE_KEY), storage.getItem(RUN_KEY));
   try {
-    const saved = JSON.parse(raw) as Partial<RogueProgress> | null;
-    return {
-      profile: parseProfile(JSON.stringify(saved?.profile)),
-      run: parseRun(JSON.stringify(saved?.run)),
-    };
+    const saved = JSON.parse(raw);
+    return decode(JSON.stringify(saved?.profile), JSON.stringify(saved?.run));
   } catch {
     return { profile: emptyProfile(), run: null };
   }
 }
 
-/** 仓库转账和开局/结局在同一份记录中提交。 */
+// 本地读档允许逐字段修复。备份和外部导入必须保证清洗不会悄悄丢数据。
+function sameFields(input: unknown, clean: unknown): boolean {
+  if (input === clean) return true;
+  if (!input || !clean || typeof input !== 'object' || typeof clean !== 'object' ||
+    Array.isArray(input) !== Array.isArray(clean)) return false;
+  return Object.entries(input).every(([key, value]) =>
+    Object.hasOwn(clean, key) && sameFields(value, (clean as Record<string, unknown>)[key]));
+}
+
+function checked(raw: string | null, external = false): RogueProgress | null {
+  if (!raw) return null;
+  try {
+    const obj = JSON.parse(raw);
+    const p = obj?.profile;
+    if (!p || (p.v !== 1 && p.v !== 2) || !Object.hasOwn(obj, 'run')) return null;
+    if (!['gold', 'keys', 'bestStage', 'runs', 'clears'].every(k => Number.isSafeInteger(p[k]) && p[k] >= 0)) return null;
+    const progress = decode(JSON.stringify(p), JSON.stringify(obj.run));
+    if (obj.run !== null && !progress.run) return null;
+    if (!sameFields({ ...obj, profile: { ...p, v: 2 } }, progress)) return null;
+    if (external && (p.v !== 2 || !sameFields(progress, obj))) return null;
+    return progress;
+  } catch {
+    return null;
+  }
+}
+
+function previousSnapshot(storage: StorageAccess) {
+  const raw = storage.getItem(ROGUE_PROGRESS_KEY);
+  if (raw !== null) return checked(raw);
+  const profile = storage.getItem(PROFILE_KEY);
+  const run = storage.getItem(RUN_KEY);
+  if (!profile && !run) return null;
+  return checked('{"profile":' + (profile ?? JSON.stringify(emptyProfile())) + ',"run":' + (run ?? 'null') + '}');
+}
+
 export function storeRogueProgress(storage: StorageAccess, progress: RogueProgress): void {
-  storage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify(progress));
+  const raw = JSON.stringify(decode(JSON.stringify(progress.profile), JSON.stringify(progress.run)));
+  const previous = previousSnapshot(storage);
+  if (previous) storage.setItem(ROGUE_BACKUP_KEY, JSON.stringify(previous));
+  storage.setItem(ROGUE_PROGRESS_KEY, raw);
+}
+
+export function restoreRogueBackup(storage: StorageAccess): RogueProgress | null {
+  const progress = checked(storage.getItem(ROGUE_BACKUP_KEY));
+  if (progress) storeRogueProgress(storage, progress);
+  return progress;
+}
+
+function crc32(bytes: Uint8Array): string {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return ((crc ^ 0xffffffff) >>> 0).toString(16).padStart(8, '0');
+}
+
+function base64url(bytes: Uint8Array) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+export function exportRogueCode(progress: RogueProgress): string {
+  const normalized = decode(JSON.stringify(progress.profile), JSON.stringify(progress.run));
+  const bytes = new TextEncoder().encode(JSON.stringify(normalized));
+  return 'WRE2:' + base64url(bytes) + ':' + crc32(bytes);
+}
+
+export function importRogueCode(code: string): { ok: true; progress: RogueProgress } | { ok: false; reason: string } {
+  try {
+    const match = /^WRE2:([\w-]+):([\da-fA-F]{8})$/.exec(code.trim());
+    if (!match) return { ok: false, reason: '存档码格式或版本错误' };
+    const binary = atob(match[1].replaceAll('-', '+').replaceAll('_', '/'));
+    const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+    if (base64url(bytes) !== match[1] || crc32(bytes) !== match[2].toLowerCase()) {
+      return { ok: false, reason: '存档校验失败，请检查复制是否完整' };
+    }
+    const progress = checked(new TextDecoder('utf-8', { fatal: true }).decode(bytes), true);
+    if (progress) return { ok: true, progress };
+  } catch {
+    // 非法 base64、UTF-8 或 JSON 均不进入写档流程。
+  }
+  return { ok: false, reason: '存档内容损坏或字段不完整' };
 }

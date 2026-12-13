@@ -1,4 +1,9 @@
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
+import { itemById, padGear, parseGearType } from '../core/roguelike/items.ts';
+import { ESCORT_SEAL } from '../core/roguelike/contracts.ts';
+import type { RosterUnit } from '../core/roguelike/run-state.ts';
+import { zoneById } from '../core/roguelike/zones.ts';
+import { raidExp } from '../core/roguelike/exp.ts';
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
@@ -154,6 +159,7 @@ export interface StarPanelInfo {
 }
 
 export interface PanelInput {
+  rogueUnit?: RosterUnit;
   view: PlayerView;
   me: PlayerId;
   selectedUnit: Unit | null;
@@ -1455,6 +1461,25 @@ function extPanelHtml(
   return parts.join('');
 }
 
+function raidSlots(s: GameState, u: Unit, roster?: RosterUnit): string {
+  const parsed = parseGearType(u.type);
+  if (!u.rosterUid && !parsed) return '';
+  const rank = roster?.rank ?? Number(/~R(\d+)/.exec(u.type)?.[1] ?? 0);
+  const slots = padGear(roster?.gear ?? parsed?.gear).map(id =>
+    id === ESCORT_SEAL ? '押运封条' : itemById(id)?.name ?? null);
+  for (const pick of s.picked ?? []) {
+    if (pick.unitId !== u.id) continue;
+    const slot = slots.indexOf(null);
+    if (slot < 0) break;
+    slots[slot] = itemById(pick.fromType)?.name ?? ({
+      'chest:1': '散落箱', 'chest:2': '上锁箱', 'chest:3': '守卫箱',
+    } as Record<string, string>)[pick.fromType] ?? '战利品';
+  }
+  const serial = roster?.serial ?? u.rosterUid?.replace(/^u_/, 'R-') ?? '临时兵';
+  return `<div class="rb-pack">${escapeHtml(String(serial))} · Lv.${rank} · 携带 ${slots.filter(Boolean).length}/3
+    <div class="rb-slots">${slots.map(t => `<span>${escapeHtml(t ?? '空')}</span>`).join('')}</div></div>`;
+}
+
 function renderDetail(input: PanelInput, myTurn: boolean): string {
   const { view, me, selectedUnit, selectedCityId, selectedCampId, selectedTile } = input;
   const s = view.state;
@@ -1567,6 +1592,16 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
             }</div>
           </div>
         </div>
+        ${(() => {
+          const chest = s.chests?.find(c => c.x === selectedTile.x && c.y === selectedTile.y);
+          if (!chest || fromMemory) return '';
+          const city = s.cities.find(c => c.owner === me);
+          const zone = zoneById(s.config.extractZoneId);
+          const deep = !!city && !!zone && Math.abs(chest.x - city.x) + Math.abs(chest.y - city.y) >= zone.deepRadius;
+          const gain = raidExp([{ tier: chest.tier, deep }], true);
+          return `<div class="rb-pack">${['', '散落箱', '上锁箱 · 需钥匙', '守卫箱 · 需钥匙'][chest.tier]}
+            ${deep ? ' · 深处' : ''} · 首箱撤离预计 +${gain} 经验</div>`;
+        })()}
         <div class="stat-grid stat-grid-tile">
           <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}进入消耗</span><b>${info.cost}</b></div>
           <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}防御加成</span><b>${info.defense}</b></div>
@@ -1871,6 +1906,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
           ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
         </div>
       </div>
+      ${raidSlots(s, selectedUnit, input.rogueUnit)}
       <div class="unit-readiness" aria-label="单位行动状态">${status
         .map((label) => {
           const ready = label.startsWith('可移动') || label.startsWith('可攻击');
