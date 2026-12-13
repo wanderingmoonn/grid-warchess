@@ -215,115 +215,153 @@ export function paintBloodPool(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
   }
 
   /*
-   * ④ **朝向：伸出去的果冻触**
+   * ④ **方向性：靠浓淡深浅表达**（2026-12-13 用户第四版定）
    *
-   * ⚠️ **第二版仍然没有立体感**（2026-12-13 用户：「还是没有立体感，
-   *     需要往上伸出来再朝水平方向伸出」）。
+   * 「算了这个淤血伸出来的触须不要了，直接把下面那滩淤血搞大一些，
+   *   通过浓淡深浅表现方向性。」
    *
-   * 第一版是一条**贴地的横条**（从 (-1,0) 到 (5,1.5)）。
-   * 贴地的横条**永远没有体积**——因为它没有"离开地面"这一步，
-   * 眼睛无法判断它是个立体的东西还是一个平面的色块。
+   * 果冻触删掉。这一版的方向性全靠"血往哪边淌"：
    *
-   * 用户给的解法很准：**先往上伸，再朝水平方向伸出**。
-   * 一个**倒 L 形**（或者说"竖起一段，再横出去一段"）：
+   *   ① **整体加大**：主体铺得更宽（半径从 5.4 加到 7.2 一带）
+   *   ② **朝向侧更浓**：右前方（面朝方向）的浓血团更大更实
+   *   ③ **背向侧更薄**：左后方的血更薄更散（已经流走了）
+   *   ④ **拉长的形状**：整滩是**横向拉长**的，朝向侧有一段"尖"出去
    *
-   *       ┌──── 水平段（往右伸，表示朝向）
-   *       │
-   *       │  竖直段（从血里立起来）
-   *      ▂▂▂ 血滩
-   *
-   * 为什么这样就有立体感：**竖直段和血滩之间形成了"立面"**，
-   * 读者看到"这个东西从液面**站起来**了"，立刻知道它是有厚度的。
-   * 而且竖直段在斜俯视里是**正对镜头**的，正好展示圆柱的受光/暗面。
-   *
-   * ── 画法（三段，每段都是"圆柱"）────────────────────────────────
-   *
-   *   ① 竖直段：从血里 (0.4, 0.8) 立到 (0.6, -4.6)——**这一段是立体感的关键**
-   *   ② 弯头：在顶端往右转（一小段圆弧过渡）
-   *   ③ 水平段：从弯头往右伸到 (5.6, -4.0)，微微下垂
-   *   ④ 末端圆头 + 内部反光 + 镜面高光
-   *
-   * 每段都用「底色 → 受光带 → 暗面」三层画，和上一版的果冻同理，
-   * 但**分成两段之后，拐角处的遮挡关系**（竖段压住横段的根部）
-   * 本身就在表达"这两段不在一个平面上"——这是最强的立体线索。
+   * ⚠️ 关键是**梯度**必须连续：从最浓（右前，alpha 0.95）一路降到最淡
+   * （左后，alpha 0.06），中间不能有台阶。均匀 = 没有方向；有台阶 = 像两块拼的。
    */
-
-  /** 画一段果冻（圆柱）。a→b，宽度 wa→wb，法线方向偏移 o 取点。 */
-  const jellySeg = (
-    ax: number, ay: number, bx: number, by: number, wa: number, wb: number,
-  ): void => {
-    const dx = bx - ax, dy = by - ay;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len, ny = dx / len;
-    const band = (o0: number, o1: number, fill: string): void => {
-      lump(ctx, [
-        [ax + nx * wa * o0, ay + ny * wa * o0],
-        [bx + nx * wb * o0, by + ny * wb * o0],
-        [bx + nx * wb * o1, by + ny * wb * o1],
-        [ax + nx * wa * o1, ay + ny * wa * o1],
-      ], fill);
-    };
-    /* ① 底色（暗：整根） */
-    band(-0.5, 0.5, 'rgba(104,28,40,0.95)');
-    /* ② 受光带（偏左/上侧，占 40%） */
-    band(-0.46, -0.06, 'rgba(176,78,90,0.9)');
-    /* ③ 暗面（偏右/下侧） */
-    band(0.12, 0.46, 'rgba(70,16,28,0.6)');
-  };
 
   /*
-   * 血面位置：这一滩的"液面"大约在 y = 0.4。
-   * 竖段从这里**立起来**，高度 5 个单位（比一格的一小半还多，才看得见）。
+   * ⚠️ **整滩必须是一个"水滴"，不是一个"圆饼"**（2026-12-13 第五版）。
+   *
+   * 上一版把外层淡血**环绕**铺了一圈——虽然浓处堆在右边，
+   * 但外圈是圆对称的，整体读成"一个圆摊子"，方向被抹掉了。
+   *
+   * 现在整滩的形状本身**横向拉长、左边钝右边尖**：
+   *   左后（-7）是钝头，右前（+8.5）收成一个尖。
+   * **轮廓的形状比颜色的浓淡更能表达方向**——尤其在一格大小下。
+   *
+   * 所以顺序改成：先按"水滴"的轮廓铺大形，再在尖那头加压浓度。
    */
-  const surfY = 0.4;
-  const topY = -4.2;
 
-  /* ① **竖直段**（从血里立起来）——先画，横段等下压住它 */
-  jellySeg(0.2, surfY + 0.6, 0.6, topY, 3.2, 2.6);
-
-  /* ② **水平段**（往右伸，末端略下垂） */
-  jellySeg(-0.2, topY + 0.2, 5.2, topY + 1.0, 2.7, 2.2);
-
-  /* ③ 弯头：补一个圆块把两段的接缝盖住（不盖就是两根管子插在一起） */
-  blob(ctx, 0.5, topY + 0.3, 1.75, 1.65, 'rgba(150,60,74,0.95)', 0.5);
-  blob(ctx, 0.1, topY - 0.2, 1.1, 1.0, 'rgba(190,96,106,0.75)', 0.45);
-
-  /* ④ 末端圆头：底 + 受光 + **内部反光**（果冻的灵魂） */
-  const hx = 5.4, hy = topY + 1.1;
-  blob(ctx, hx, hy, 2.05, 1.95, 'rgba(122,36,48,0.96)', 0.5);
-  blob(ctx, hx - 0.45, hy - 0.45, 1.35, 1.22, 'rgba(190,96,106,0.9)', 0.45);
+  /* ① 水滴的外形：从钝头（左后）到尖（右前），一路铺过去 */
   ctx.beginPath();
-  ctx.ellipse(hx - 0.1, hy + 0.3, 0.68, 0.46, 0.2, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(236,158,150,0.6)';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(hx - 0.66, hy - 0.66, 0.38, 0.24, -0.5, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,236,230,0.88)';
-  ctx.fill();
+  ctx.moveTo(-7.6, 0.2);
+  /* 上沿：从左后往上鼓，再往右前方**逐渐压平**（尖的前面是平的） */
+  ctx.bezierCurveTo(-7.0, -2.6, -3.2, -3.4, 1.6, -2.6);
+  ctx.bezierCurveTo(5.0, -2.0, 7.6, -1.2, 8.8, -0.2);
+  /* 尖：右下收口 */
+  ctx.bezierCurveTo(7.6, 0.4, 6.2, 1.0, 4.4, 1.9);
+  /* 下沿：往回收到钝头 */
+  ctx.bezierCurveTo(0.8, 3.4, -4.2, 2.8, -7.6, 0.2);
+  ctx.closePath();
+  {
+    const g = ctx.createLinearGradient(-7.6, 0.4, 8.8, 0.0);
+    g.addColorStop(0, 'rgba(90,26,38,0.10)');
+    g.addColorStop(0.35, 'rgba(107,35,48,0.34)');
+    g.addColorStop(0.72, 'rgba(90,26,38,0.60)');
+    g.addColorStop(1, 'rgba(74,20,32,0.30)');
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /* ② 中层：整滩的实体（也按水滴，略小一圈） */
+  for (const [cx, cy, rx, ry, a] of [
+    [-1.6, 0.4, 6.4, 3.0, 0.40],
+    [1.8, 0.0, 5.6, 2.6, 0.52],
+    [4.2, 0.4, 4.0, 1.9, 0.48],
+  ] as const) {
+    blob(ctx, cx, cy, rx, ry, BLOOD.body, a, 0.62);
+  }
 
   /*
-   * ⑤ 竖段底部：**一圈"液面被顶起来"的鼓包**
+   * ③ **厚处**：集中在**右前方**（朝向侧）
    *
-   * 没有这一层，竖段就是"插在血里的一根柱子"。
-   * 用两圈同心椭圆（外暗内亮）表示"液面在这里被顶高了"——
-   * 这一圈是"它在液体里"的唯一证据。
+   * 四团越来越浓、越来越靠右——这就是"方向"。
+   * 左后方不放厚团（那边只有薄血）。
    */
-  ctx.beginPath();
-  ctx.ellipse(0.3, surfY + 0.5, 3.0, 1.35, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(96,28,40,0.9)';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(0.3, surfY + 0.25, 2.1, 0.95, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(150,56,70,0.85)';
-  ctx.fill();
-  /* 鼓包上的高光（和竖段的受光侧对齐：左上） */
-  ctx.beginPath();
-  ctx.ellipse(-0.5, surfY - 0.05, 0.95, 0.38, -0.15, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(214,132,136,0.6)';
-  ctx.fill();
+  for (const [cx, cy, rx, ry, a] of [
+    [-1.6, 0.6, 3.4, 2.0, 0.84],
+    [0.8, 0.2, 3.0, 1.8, 0.90],
+    [3.0, 0.6, 2.6, 1.6, 0.94],
+    [4.8, 1.0, 2.2, 1.3, 0.88],
+  ] as const) {
+    blob(ctx, cx, cy, rx, ry, BLOOD.dark, a, 0.52);
+  }
 
-  blob(ctx, -0.6, 0.4, 2.8, 1.7, BLOOD.body, 0.66, 0.6);
-  blob(ctx, 0.2, 0.6, 1.9, 1.2, BLOOD.dark, 0.5, 0.6);
+  /*
+   * ④ **朝向侧的"尖"**：血往那边淌出去的一段
+   *
+   * 用一个横向拉长的椭圆 + 一段拖尾，让整滩在右前方**收成一个尖**。
+   * 尖 = 方向。这是删掉触手之后，唯一能明确指方向的东西。
+   */
+  blob(ctx, 6.0, 1.2, 2.6, 1.2, BLOOD.dark, 0.82, 0.55);
+  blob(ctx, 7.4, 1.4, 1.7, 0.85, BLOOD.body, 0.6, 0.6);
+  {
+    /* 拖尾：从尖再往外，一道更淡的痕（表示血正在往这边流） */
+    const g = ctx.createLinearGradient(7.0, 1.2, 10.0, 1.8);
+    g.addColorStop(0, 'rgba(150,50,62,0.45)');
+    g.addColorStop(1, 'rgba(150,50,62,0)');
+    ctx.beginPath();
+    ctx.moveTo(7.0, 0.7);
+    ctx.quadraticCurveTo(8.6, 1.1, 10.0, 1.7);
+    ctx.quadraticCurveTo(8.6, 2.1, 7.0, 1.9);
+    ctx.closePath();
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /* ⑤ 凝结的小块（边缘清楚的小暗块，读"这块已经凝住了"） */
+  for (const [cx, cy, r] of [
+    [-3.0, -0.6, 1.05],
+    [0.4, 1.0, 0.85],
+    [2.6, -0.6, 0.72],
+    [4.4, 1.4, 0.6],
+    [-1.2, -1.6, 0.58],
+  ] as const) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r, r * 0.72, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(44,10,18,0.6)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx - r * 0.2, cy - r * 0.22, r * 0.5, r * 0.32, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(122,40,52,0.5)';
+    ctx.fill();
+  }
+
+  /*
+   * ⑥ **流动的纹路**：四道，全部朝右前（和"尖"同向）。
+   *
+   * 这一条是"方向感"最有效的补充：液体有流向才有纹路。
+   * 纹路**越长越淡**（靠外侧的已经流开了）。
+   */
+  for (const [x0, y0, x1, y1, w, a] of [
+    [-4.2, 0.2, 6.6, 1.6, 0.66, 0.34],
+    [-3.0, -1.0, 7.2, 0.6, 0.52, 0.28],
+    [-2.0, 1.4, 5.8, 2.2, 0.44, 0.22],
+    [-4.6, -0.6, 2.4, 0.2, 0.38, 0.16],
+  ] as const) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, `rgba(184,76,88,${a})`);
+    g.addColorStop(1, 'rgba(150,50,62,0)');
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 - 0.6, x1, y1);
+    ctx.strokeStyle = g;
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  /* ⑦ 血里两处最亮的（湿的高光，只在厚处上，强化"厚度"） */
+  ctx.beginPath();
+  ctx.ellipse(-0.6, 0.2, 1.6, 0.55, 0.12, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(206,110,116,0.34)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(3.2, 0.6, 1.1, 0.4, 0.1, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(206,110,116,0.26)';
+  ctx.fill();
 
   ctx.restore();
 }
@@ -638,14 +676,31 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
 
   const t = opts.time ?? 0;
   const TAU = Math.PI * 2;
-  /* ① 心跳：缩放 + 一点位移（心跳不是原地缩放，是整个往上顶一下） */
-  const beat = Math.sin((t / 3.7) * TAU);
-  const beatScale = 1 + beat * 0.08;
-  const beatLift = beat * 0.35;
-  /* ② 亮度：不同频，所以不是"一鼓一亮" */
-  const pulse = 0.85 + Math.sin((t / 2.9) * TAU + 1.1) * 0.15;
-  /* ③ 肉壳微胀 */
-  const shell = 1 + Math.sin((t / 5.3) * TAU + 2.2) * 0.015;
+  /*
+   * ── 搏动（2026-12-13 第二版：**原来的不明显**）────────────────────
+   *
+   * 用户：「血核的搏动动画也不明显。」
+   *
+   * 原因：幅度太小（缩放 ±8%、位移 ±0.35、亮度 0.85~1.0），
+   * 在一格 20 像素下，8% 的缩放只有 0.2 个像素——**根本看不见**。
+   *
+   * 现在全部加大到"能看见但不夸张"：
+   *
+   *   ① **缩放 ±18%**（原来 ±8%）——核的大小明显一鼓一缩
+   *   ② **整体上顶 ±1.0**（原来 ±0.35）——整个穹顶跟着往上顶
+   *   ③ **亮度 0.55~1.0**（原来 0.7~1.0）——明暗反差拉开
+   *   ④ **光晕半径 ±35%**（原来只乘 pulse）——**这一条最容易被看见**：
+   *      一格大小下，"光晕涨缩"比"球体缩放"显眼得多
+   *   ⑤ 肉壳也跟着微胀 ±4%（原来 1.5%）
+   *
+   * ⚠️ 周期保持互质（3.7 / 2.9 / 5.3 秒），但**都加快了约 30%**：
+   * 心跳本来就该比"扫光"快——慢的心跳读成"快死了"。
+   */
+  const beat = Math.sin((t / 2.9) * TAU);
+  const beatScale = 1 + beat * 0.18;
+  const beatLift = beat * 1.0;
+  const pulse = 0.78 + Math.sin((t / 2.2) * TAU + 1.1) * 0.22;
+  const shell = 1 + Math.sin((t / 4.1) * TAU + 2.2) * 0.04;
 
   /* ① 地上的影子（最大的一件，影子也最大） */
   blob(ctx, 0.3, 0.7, 8.0, 2.8, BLOOD.dark, 0.45, 0.5);
@@ -664,36 +719,47 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 整件的高度大约只有标准人的 2/3，像一个**蹲踞在地上、中间鼓起一颗核的肉块**。
    */
   ctx.save();
-  ctx.translate(0.2, -6.4 + beatLift);
+  ctx.translate(0.4, -5.4 + beatLift);
   /* 核外一圈很淡的光：**它自己会发亮**，这是"顶点"的分量 */
   {
-    const g = ctx.createRadialGradient(0, 0, 0.6, 0, 0, 5.4 * beatScale);
-    g.addColorStop(0, `rgba(226,96,100,${(0.55 * pulse).toFixed(3)})`);
-    g.addColorStop(0.5, `rgba(190,54,64,${(0.26 * pulse).toFixed(3)})`);
+    const g = ctx.createRadialGradient(0, 0, 0.6, 0, 0, 6.4 * beatScale * (0.85 + pulse * 0.3));
+    g.addColorStop(0, `rgba(240,110,110,${(0.72 * pulse).toFixed(3)})`);
+    g.addColorStop(0.5, `rgba(200,60,70,${(0.36 * pulse).toFixed(3)})`);
     g.addColorStop(1, 'rgba(150,32,44,0)');
     ctx.beginPath();
-    ctx.ellipse(0, 0, 5.4 * beatScale, 5.4 * beatScale, 0, 0, TAU);
+    ctx.ellipse(0, 0, 6.4 * beatScale * (0.85 + pulse * 0.3), 6.4 * beatScale * (0.85 + pulse * 0.3), 0, 0, TAU);
     ctx.fillStyle = g;
     ctx.fill();
   }
   /* 核本体：一颗规整的球（**唯一规整的东西**，和外围的肉形成对比） */
   ctx.beginPath();
-  ctx.ellipse(0, 0, 3.0 * beatScale, 2.8 * beatScale, 0, 0, TAU);
-  ctx.fillStyle = BLOOD.glow;
-  ctx.fill();
+  /*
+   * 核本体：**用比 BLOOD.glow 更亮的一档**。
+   * 它不是"暗红的一颗球"，是"肉里烧着的一颗"——亮了才叫"核"。
+   */
+  {
+    const coreG = ctx.createRadialGradient(-0.8, -0.9, 0.5, 0, 0, 4.2 * beatScale);
+    coreG.addColorStop(0, `rgba(255,168,150,${(0.55 + pulse * 0.4).toFixed(3)})`);
+    coreG.addColorStop(0.45, `rgba(226,86,80,${(0.7 + pulse * 0.25).toFixed(3)})`);
+    coreG.addColorStop(1, 'rgba(150,32,42,0.95)');
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 3.8 * beatScale, 3.5 * beatScale, 0, 0, TAU);
+    ctx.fillStyle = coreG;
+    ctx.fill();
+  }
   /* 球的暗边：读"这是个球" */
   ctx.beginPath();
-  ctx.ellipse(0, 0, 3.0 * beatScale, 2.8 * beatScale, 0, 0, TAU);
+  ctx.ellipse(0, 0, 3.8 * beatScale, 3.5 * beatScale, 0, 0, TAU);
   ctx.strokeStyle = 'rgba(90,20,30,0.55)';
   ctx.lineWidth = 0.6;
   ctx.stroke();
   /* 球内：亮芯 + 暗处的血管（核不是一块纯色） */
   ctx.beginPath();
-  ctx.ellipse(-0.7, -0.7, 1.5 * beatScale, 1.2 * beatScale, -0.3, 0, TAU);
+  ctx.ellipse(-0.9, -0.9, 1.9 * beatScale, 1.5 * beatScale, -0.3, 0, TAU);
   ctx.fillStyle = `rgba(255,168,160,${(0.7 * pulse).toFixed(3)})`;
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(1.2, 0.9, 1.1 * beatScale, 0.8 * beatScale, 0.4, 0, TAU);
+  ctx.ellipse(1.5, 1.1, 1.4 * beatScale, 1.0 * beatScale, 0.4, 0, TAU);
   ctx.fillStyle = 'rgba(110,24,34,0.7)';
   ctx.fill();
   ctx.restore();
@@ -708,23 +774,68 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 只留中间一块露出来。这样读成"嵌在肉里"，而不是"肉上贴了个球"。
    */
   /*
-   * 肉壳的形状：**不能是个蛋**（第一版就是个光滑的红蛋，像果子）。
-   * 要给它几处**往外鼓的凸起**和**内凹**——肉是长出来的，不是吹出来的。
+   * ── 肉壳：**同样是史莱姆穹顶**（2026-12-13 用户：
+   *     「这个血核也和旧版血肉一个问题，现在是个球是不对的」）──────
+   *
+   * 我上一版虽然是"压扁的椭圆"，但那 12 个点**均匀分布**，
+   * 加上核是正圆，合起来仍然读成"一个球"。
+   *
+   * 史莱姆结构的要点（和血肉同一套）：
+   *   ① **底部黏液裙**（扁椭圆，铺在地上，比主体宽）
+   *   ② **穹顶**：贝塞尔，从地面往上隆起，**两侧一路收到地面**
+   *   ③ 顶不是正圆——**有一个偏的峰**（肉是长出来的，不是吹气球）
+   *
+   * 血核比血肉更"矮胖"（它是蹲着的核心），峰偏左后方，
+   * 右前方留一块**正在剥落**的肉芽（它的机制：生血肉）。
    */
-  /*
-   * 肉壳**压扁贴地**：上沿在 -12 一带（不是 -16.6），下沿一直铺到 -0.6。
-   * 宽度保持（它是一团宽的东西），高度砍掉三分之一。
-   */
-  lump(ctx, [
-    [-4.6 * shell, -3.0], [-6.4 * shell, -6.2], [-5.8 * shell, -9.6],
-    [-4.2 * shell, -11.6], [-1.6 * shell, -12.6], [1.4 * shell, -12.4],
-    [3.8 * shell, -11.0], [5.8 * shell, -8.6], [6.4 * shell, -5.6],
-    [5.0 * shell, -2.4], [2.6 * shell, -0.6], [-1.2, -0.4],
-  ], BLOOD.body, 'rgba(58,16,24,0.55)');
-  /* 三处凸起（像肉瘤）：读"这团肉不平" */
-  blob(ctx, -5.0, -9.4, 1.9, 1.5, BLOOD.body, 0.9, 0.5);
-  blob(ctx, 4.6, -9.8, 1.6, 1.3, BLOOD.body, 0.85, 0.5);
-  blob(ctx, -3.8, -4.2, 1.7, 1.2, BLOOD.body, 0.8, 0.5);
+
+  /* ① 底部黏液裙（比主体宽，铺在地上） */
+  ctx.beginPath();
+  ctx.ellipse(0.4, 0.9, 9.4, 3.3, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(70,18,30,0.85)';
+  ctx.fill();
+  /* 裙边溢出（不是完整一圈，有地方淌出去） */
+  blob(ctx, -7.6, 1.4, 2.6, 1.2, 'rgba(70,18,30,0.7)', 0.55);
+  blob(ctx, 7.0, 0.4, 2.2, 1.0, 'rgba(70,18,30,0.62)', 0.55);
+
+  /* ② 穹顶（两侧落到地面；**峰偏左后**，右前矮下去） */
+  ctx.save();
+  /* 肉壳微胀：以脚底为原点缩放，所以底部不动、上半身鼓缩 */
+  ctx.scale(shell, shell);
+  {
+    const g = ctx.createRadialGradient(-2.8, -8.4, 1.2, 0.4, -4.8, 12.4);
+    g.addColorStop(0, BLOOD.light);
+    g.addColorStop(0.5, BLOOD.body);
+    g.addColorStop(1, 'rgba(58,16,24,0.95)');
+    ctx.beginPath();
+    ctx.moveTo(-8.0, 0.5);
+    /* 左上：起得陡（峰在左边） */
+    ctx.bezierCurveTo(-8.6, -5.0, -6.8, -10.4, -3.0, -11.8);
+    /* 峰：偏左，圆过去 */
+    ctx.bezierCurveTo(-0.4, -12.8, 2.2, -11.8, 3.8, -9.6);
+    /* 右侧：**矮下去**（右前是剥落的地方，没有峰） */
+    ctx.bezierCurveTo(5.6, -7.2, 7.2, -4.0, 7.6, -0.4);
+    /* 底：着地的肚子 */
+    ctx.quadraticCurveTo(0.2, 2.6, -8.0, 0.5);
+    ctx.closePath();
+    ctx.fillStyle = g;
+    ctx.fill();
+    /* 软的边（不是硬描边） */
+    ctx.strokeStyle = 'rgba(58,16,24,0.5)';
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  /* ③ 左上弧形高光（膜感，和史莱姆同一笔） */
+  ctx.beginPath();
+  ctx.ellipse(-3.6, -9.2, 2.8, 1.25, -0.5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(228,166,166,0.46)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(-6.0, -6.4, 0.8, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(238,186,182,0.4)';
+  ctx.fill();
 
   /* 肉壳的受光（左上） */
   blob(ctx, -3.4, -9.0, 3.0, 2.2, BLOOD.light, 0.5, 0.45);
@@ -749,9 +860,9 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 完全看不见边 = 只是一个光斑；看得见一点边 = "有一颗球埋在下面"。
    */
   /* 上沿压一片肉（盖掉核的顶部 1/3） */
-  blob(ctx, 0.6, -8.8, 3.8, 1.4, BLOOD.body, 0.92, 0.5);
+  blob(ctx, 0.8, -8.4, 5.0, 1.7, BLOOD.body, 0.82, 0.55);
   /* 下沿压一片（盖掉底部 1/3） */
-  blob(ctx, 0.4, -4.0, 4.0, 1.4, BLOOD.body, 0.92, 0.5);
+  blob(ctx, 0.6, -1.8, 5.4, 1.8, BLOOD.body, 0.88, 0.55);
 
   /*
    * **核的边缘重新勾勒一圈**：这一圈是"嵌"的关键。
@@ -760,7 +871,7 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    */
   ctx.save();
   ctx.beginPath();
-  ctx.ellipse(0.2, -6.4, 3.05 * beatScale, 2.86 * beatScale, 0, 0, TAU);
+  ctx.ellipse(0.4, -5.4, 3.85 * beatScale, 3.55 * beatScale, 0, 0, TAU);
   ctx.strokeStyle = 'rgba(58,12,20,0.62)';
   ctx.lineWidth = 0.7;
   ctx.stroke();
@@ -768,12 +879,36 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
 
   /* 缝里透出的光：一条横向的亮（比核本体更亮，因为它在"漏"） */
   {
-    const g = ctx.createRadialGradient(0.2, -6.4, 0.4, 0.2, -6.4, 3.8 * beatScale);
-    g.addColorStop(0, `rgba(255,164,150,${(0.62 * pulse).toFixed(3)})`);
-    g.addColorStop(0.55, `rgba(230,96,98,${(0.26 * pulse).toFixed(3)})`);
+    const g = ctx.createRadialGradient(0.4, -5.4, 0.4, 0.4, -5.4, 4.8 * beatScale);
+    g.addColorStop(0, `rgba(255,176,160,${(0.80 * pulse).toFixed(3)})`);
+    g.addColorStop(0.55, `rgba(236,104,104,${(0.34 * pulse).toFixed(3)})`);
     g.addColorStop(1, 'rgba(190,54,64,0)');
     ctx.beginPath();
-    ctx.ellipse(0.2, -6.4, 4.2 * beatScale, 2.1 * beatScale, 0, 0, TAU);
+    ctx.ellipse(0.4, -5.4, 5.0 * beatScale, 2.6 * beatScale, 0, 0, TAU);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /*
+   * ④b **光从肉里透出来**（画在穹顶**之上**）
+   *
+   * ⚠️ 核的光晕本来画在 ②（穹顶之前），结果**被穹顶盖掉了**——
+   * 看上去只有一颗暗红的球，不像"肉里有东西在发亮"。
+   *
+   * 这一层专门补在穹顶后面（因为穹顶已经画完，这里是"叠在肉上面"）：
+   * 用一层很淡的、**半径跟着 pulse 涨缩**的红光，
+   * 让"这颗核在肉皮底下亮着"这件事成立。
+   *
+   * 它同时也承担了搏动的可见性——**光晕涨缩比球体缩放显眼得多**。
+   */
+  {
+    const R = 7.0 * beatScale * (0.82 + pulse * 0.34);
+    const g = ctx.createRadialGradient(0.4, -5.4 + beatLift, 1.0, 0.4, -5.4 + beatLift, R);
+    g.addColorStop(0, `rgba(255,150,130,${(0.34 * pulse).toFixed(3)})`);
+    g.addColorStop(0.45, `rgba(220,90,86,${(0.20 * pulse).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(190,54,60,0)');
+    ctx.beginPath();
+    ctx.ellipse(0.4, -5.4 + beatLift, R, R * 0.88, 0, 0, TAU);
     ctx.fillStyle = g;
     ctx.fill();
   }
