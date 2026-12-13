@@ -40,6 +40,7 @@
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { IMPERIAL_RUNE_SEEDS, paintRunes } from './runes.ts';
 import { paintShadowStrand } from './shadow-strand.ts';
+import { paintVoidCloud } from './cloud.ts';
 
 const EDGE = '#0d0709';
 
@@ -381,6 +382,292 @@ function drawRobedBody(
   if (ghost) ctx.globalAlpha /= 0.80;
 }
 
+
+/**
+ * ═══ **影主身后的光扇**（**原样抄自** `shadows.ts` 553~814 行）═══
+ *
+ * 作者 2026-12-14：「把**不详身后的光效**以及**影主身后的光效**直接复制过来。」
+ *
+ * ⚠️ 为什么要抄而不是 import：
+ * `shadows.ts` 会拉进 `../angled-units.ts` 的运行时东西（`AngledUnitPaintOpts` 是
+ * type，但它还 import 了别的）——跨包 import 会导致 `angled-units.ts`
+ * 被复制成两份模块副本，**扩展兵种全部退化成白卡片**（骨系 2026-12-13 踩过）。
+ *
+ * 而 `shadows.ts` 是**同包**的，技术上 import 是安全的……
+ * 但这块光效**已经在实机上调了十几版**（明度秩序、不能取模、360° 底光、
+ * 六束互质周期），依赖 `t` 和画笔坐标系。
+ * **抄过来最稳**：以后影主那版改了，这边不会被动改变。
+ *
+ * 这一段里全是血泪注释，**一句都别删**：
+ *   · 角度绝对不能取模（会跳变）
+ *   · 光扇明度必须低于焦点
+ *   · 必须有 360° 静态底（否则"光在扫、底下是空的"）
+ *   · 扇形要宽不能窄（窄了玩家会去追踪"一束光"）
+ */
+function paintShadowBeams(ctx: CanvasRenderingContext2D, t: number, k: number): void {
+      const TAU = Math.PI * 2;
+      type Beam = {
+        /** 中心角基准（弧度，0 = 右侧，正方向顺时针） */
+        base: number;
+        /** 扫过幅度（弧度）。> π 时单程就过半圈，两端覆盖 > 360° */
+        span: number;
+        /** 一圈的周期（秒）。三束互质 */
+        period: number;
+        /** 扇形张角（弧度） */
+        fan: number;
+        /** 相位（弧度），让三束不同时起步 */
+        phase: number;
+        rgb: [number, number, number];
+        /** 基础亮度 */
+        alpha: number;
+        /** 亮度起伏（跟扫动同步：扫到中间最亮，到两端稍暗） */
+        bloom: number;
+        /** 环带半径 rx / ry */
+        rx: number;
+        ry: number;
+        /** 带宽（光有多厚） */
+        band: number;
+        /**
+         * 半径伸缩：半径在 ±这个比例之间缓慢涨缩。
+         * 0.10 = 半径变化 ±10%。
+         */
+        swell: number;
+        /** 半径伸缩周期（秒），和上面两个都错开 */
+        swellPeriod: number;
+      };
+  
+      /*
+       * span 全部取 > π（3.1416）的值：
+       *   光束从 base-span 扫到 base+span，覆盖角 = 2·span > 360°，
+       *   所以**任何一个角度都会在某段时间里被照到**。
+       *
+       * base 各自错开，避免三束的"中间位置"撞在一起。
+       */
+      /*
+       * ⚠️ **扇形要宽，不能窄**（2026-12-13 用户纠正）。
+       *
+       * 我上一轮把 fan 收到 0.95~1.35，理由是"能看见它在移动"——**错**。
+       * 用户原话：「宽度不要太窄，这里主要是营造光效的不规律感，
+       * 太窄玩家就能定位一束光，反而看不出这种怪异感受了。」
+       *
+       * 窄 = 有边界 = 玩家会把它当成"一个东西"去追踪（一束光、一道射线）。
+       * 宽而重、彼此叠加、分不清谁是谁，才是"影之主身后有什么在动"的那股怪。
+       *
+       * 现在：**扫幅大（>π，没有照不到的角度）+ 扇形宽（1.95~2.35，每束半圈左右）**，
+       * 三束在任意时刻都互相重叠，**看不出边界，也数不清有几束**。
+       */
+      /*
+       * ⚠️ **光扇的明度必须全部低于红眼睛**（2026-12-13 用户：
+       *     「现在后面的光效比红色眼睛还红，有些影响关注点，可能是因为光扇变多了叠红了」）。
+       *
+       * 眼睛的球体是 `#c22a1c` = rgb(194, 42, 28)。上一版有两条光扇
+       * 用了 rgb(232,72,48) 和 rgb(205,52,38)——**比眼睛更亮更橙**。
+       * 六条一叠加，背景自然比焦点更抓眼，玩家的视线被拉走了。
+       *
+       * 现在全部压到 **rgb 96~150 的暗红**，alpha 也降到 0.28~0.36。
+       * 叠六层最多也就到"暗红一片"，**永远压不过那颗亮红球**。
+       *
+       * ── 这个包的画面里有一条明度秩序 ─────────────────────────────
+       *
+       *   眼睛（194,42,28）  ← 唯一的焦点，最亮
+       *   骨缝/烟丝（#c22a1c 一带）
+       *   光扇（96~150）     ← 背景氛围，永远最暗
+       *
+       * ── 六束（用户 2026-12-13：「再加几个光扇，速度更慢，宽度更宽」）─────
+       *
+       * 全部**更慢**（扫动 31~55 秒一个来回）、**更宽**（扇形 2.3~2.9）。
+       * 六个数两两互质，同相周期长到没意义——**等于永不重复**。
+       *
+       * 六个周期的选择：都取质数附近且互不整除的值。
+       * 不要用 2 倍关系（如 20/40），那种会读成"大的套小的"。
+       */
+      const beams: readonly Beam[] = [
+        {
+          base: 2.30, span: 4.05, period: 34.7, fan: 2.72, phase: 0,
+          rgb: [96, 16, 20], alpha: 0.34, bloom: 0.12,
+          rx: 8.4, ry: 10.0, band: 3.4,
+          swell: 0.11, swellPeriod: 23.9,
+        },
+        {
+          base: 1.45, span: 4.30, period: 26.3, fan: 2.44, phase: 1.9,
+          rgb: [124, 24, 22], alpha: 0.36, bloom: 0.14,
+          rx: 7.6, ry: 9.2, band: 3.0,
+          swell: 0.09, swellPeriod: 31.7,
+        },
+        {
+          base: 0.55, span: 3.85, period: 43.1, fan: 2.86, phase: 3.6,
+          rgb: [150, 34, 28], alpha: 0.30, bloom: 0.14,
+          rx: 6.9, ry: 8.5, band: 2.7,
+          swell: 0.13, swellPeriod: 18.7,
+        },
+        {
+          base: 1.85, span: 4.15, period: 53.9, fan: 2.58, phase: 5.1,
+          rgb: [110, 20, 22], alpha: 0.32, bloom: 0.12,
+          rx: 8.0, ry: 9.6, band: 3.1,
+          swell: 0.10, swellPeriod: 37.1,
+        },
+        {
+          base: 0.95, span: 3.70, period: 31.1, fan: 2.33, phase: 0.8,
+          rgb: [136, 26, 24], alpha: 0.34, bloom: 0.14,
+          rx: 7.2, ry: 8.8, band: 2.8,
+          swell: 0.12, swellPeriod: 27.7,
+        },
+        {
+          base: 2.65, span: 4.40, period: 47.3, fan: 2.66, phase: 2.7,
+          rgb: [100, 18, 20], alpha: 0.28, bloom: 0.10,
+          rx: 7.8, ry: 9.4, band: 3.2,
+          swell: 0.08, swellPeriod: 41.5,
+        },
+      ];
+  
+      /*
+       * 画一束光：一段**渐隐的环带**（无硬边，见 §十七），
+       * 起止角由 `center` 和 `fan` 决定。
+       */
+      const drawBeam = (b: Beam, center: number, alpha: number, grow: number): void => {
+        /*
+         * ⚠️ **角度绝对不能取模**（2026-12-13 修跳变）。
+         *
+         * 上一版这里有一段把 from/to 归一到 [-π, π) 的写法。实测三束光分别有
+         * 20% / 34% / 56% 的帧会**跨过 ±π 边界**，一跨过去 `ellipse` 就走了
+         * 另一侧（Canvas 按数值大小画，不认"最短弧"），
+         * 于是同一个张角一会儿画这边一会儿画那边——**这就是看到的跳变**。
+         *
+         * 现在用的是**未取模的连续角度**（`ellipse` 接受任意实数，
+         * 内部按 2π 循环，跨几圈都没问题）。验证过：相邻帧最大跳变 0.1 弧度，连续。
+         */
+        const from = center - b.fan / 2;
+        const to = center + b.fan / 2;
+        const rx = b.rx * grow;
+        const ry = b.ry * grow;
+        const mid = (rx + ry) / 2;
+        const g = ctx.createRadialGradient(0, -10.0, mid - b.band, 0, -10.0, mid + b.band);
+        const [r, gg, bb] = b.rgb;
+        /* 两端 alpha 0 = 没有硬边；这是 §十七 那条规律的直接复用。 */
+        g.addColorStop(0, `rgba(${r},${gg},${bb},0)`);
+        g.addColorStop(0.34, `rgba(${r},${gg},${bb},${(alpha * 0.42).toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(${r},${gg},${bb},${alpha.toFixed(3)})`);
+        g.addColorStop(0.66, `rgba(${r},${gg},${bb},${(alpha * 0.42).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${r},${gg},${bb},0)`);
+  
+        ctx.save();
+        ctx.shadowColor = `rgba(${r},${gg},${bb},${(alpha * 0.7).toFixed(3)})`;
+        ctx.shadowBlur = (b.band * 10) * k;
+        ctx.beginPath();
+        ctx.ellipse(0, -10.0, rx, ry, 0, from, to);
+        ctx.strokeStyle = g;
+        ctx.lineWidth = b.band * 2;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.restore();
+      };
+  
+      /*
+       * ══════════════════════════════════════════════════════════════
+       *  ⚠️ **必须有一层"360° 的静态底"**（2026-12-13 修完动画残留之后暴露的）
+       * ══════════════════════════════════════════════════════════════
+       *
+       * 用户：「修掉之前那个 bug 之后现在影主的光效反而看出问题了，
+       *       套一圈 360 度的静态光扇来弥补之前静态层还在时意外弥补的颜色深度。」
+       *
+       * ── 发生了什么 ────────────────────────────────────────────────
+       *
+       * 修残影之前，影主被画进静态层**一次**（`time = 0` 那一帧），
+       * 之后每帧再盖一层动态的上去。于是画面上一直是：
+       *
+       *     静态层（time=0 的 6 束光，固定不动）+ 当帧的 6 束光 = **12 束**
+       *
+       * 那多出来的 6 束是"意外"的，但它**客观上补足了一圈的覆盖**——
+       * 所以之前无论怎么调暗，整体还是有一层底光，看着"厚"。
+       *
+       * 静态层那层去掉之后，只剩当帧的 6 束在扫。任意时刻它们的
+       * 覆盖是**不均匀**的，某些角度只有 1~2 束扫过 → **整体明显变薄**，
+       * 露出了"光只是在扫、底下什么都没有"的空洞感。
+       *
+       * ── 所以：把那个"底"显式画出来 ────────────────────────────────
+       *
+       * 一圈 360° 的、很淡的静态光（**不随时间变**）。
+       * 它不是装饰，是"影主身后本来就有暗红的光在渗着"这个底，
+       * 6 束动态光是在这个底上面扫。
+       *
+       * ⚠️ 亮度必须**远低于**动的那 6 束（alpha 0.10 一带），
+       * 否则光扇的扫动就看不出来了——底光只负责"不空"，不负责"看得见"。
+       *
+       * ⚠️ 也要**避开血条那一侧**（下方），和动光保持同一个偏向：
+       * 用一段 240° 的弧（缺口朝正下方），而不是完整一圈。
+       */
+      {
+        const R = 9.2;
+        /*
+         * 环形渐变：从环带中心往外渐隐（和内层同样的"没有硬边"做法，
+         * 见 §十七——**画光不能用描边**）。
+         */
+        const mid = R;
+        const band = 4.2;
+        const g = ctx.createRadialGradient(0, -10.0, mid - band, 0, -10.0, mid + band);
+        g.addColorStop(0, 'rgba(108,20,24,0)');
+        g.addColorStop(0.32, 'rgba(108,20,24,0.05)');
+        g.addColorStop(0.5, 'rgba(122,24,28,0.105)');
+        g.addColorStop(0.68, 'rgba(108,20,24,0.05)');
+        g.addColorStop(1, 'rgba(108,20,24,0)');
+        ctx.save();
+        ctx.shadowColor = 'rgba(108,20,24,0.10)';
+        ctx.shadowBlur = 26 * k;
+        ctx.beginPath();
+        /* 正下方（π/2 附近）留缺口：血条在那边，底光不该压过去 */
+        ctx.ellipse(0, -10.0, R, R * 1.06, 0, Math.PI * 0.62, Math.PI * 2 + Math.PI * 0.38);
+        ctx.strokeStyle = g;
+        ctx.lineWidth = band * 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+  
+      for (const b of beams) {
+        /*
+         * 扫动：sin 在 -1~1，所以角度在 base±span 之间**来回**。
+         * 用 sin 而不是取模：取模转到 2π 会突然跳回 0，光会"闪一下"；
+         * sin 到端点自然减速折返，看不出接缝。
+         */
+        const swing = Math.sin((t / b.period) * TAU + b.phase);
+        const center = b.base + b.span * swing;
+        /*
+         * 亮度跟扫动**反相**：扫到中间（|swing| 小）最亮，
+         * 甩到两端时略暗。这么配是因为两端是"背面"，读者不会盯着那里看。
+         * 也让三束光的强弱此起彼伏，不整齐。
+         */
+        const alpha = b.alpha + b.bloom * (1 - Math.abs(swing));
+  
+        /*
+         * ── 翕张（用户 2026-12-13：「再来一些缓慢的翕张」）──────────
+         *
+         * 扇形**张角**和**带宽**一起缓慢收放，像呼吸。
+         *
+         * ⚠️ 翕张周期必须和扫动周期**错开**（8.7 / 11.7 / 15.1 vs 19.1 / 13.3 / 23.9），
+         * 否则会读成"光在涨缩着转"——那就变成机械的定时器了。
+         * 两者频率不同，光的形状每一帧都是新的，这才是"活"。
+         *
+         * 幅度也不同（0.18 / 0.22 / 0.26），三束不整齐。
+         */
+        /*
+         * ── 翕张已删除（2026-12-13 用户）────────────────────────────────
+         *
+         * 「算了这个翕张还是去掉吧，看上去效果不好，而且跳变因为这个东西导致还在。」
+         *
+         * 张角不再随呼吸变化 → 张角是常量 → **角度完全不可能跨边界跳变**，
+         * 这是比修 bug 更彻底的处理：让问题不存在。
+         */
+  
+        /*
+         * ── 半径伸缩（保留）──────────────────────────────────────────
+         * 只改**半径**，不改张角。光圈推远/收近，周期 18.7~41.5 秒。
+         */
+        const swell = Math.sin((t / b.swellPeriod) * TAU + b.phase * 2.3);
+        const grow = 1 + b.swell * swell;
+  
+        drawBeam(b, center, alpha, grow);
+      }
+}
+
 /* ───────────────────────────── 腿 ───────────────────────────── */
 
 /**
@@ -548,7 +835,16 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
      * > **"会动"本身就是等级的信号。**
      * > 不动的云 = 只是"飞着"；会流动的云 = "这个东西的层级不一样"。
      */
-    const hueTurn = (t * 0.22) % 1;
+    /*
+     * ⚠️ **速度放慢 + 两层**（2026-12-14 作者：「这个仙帝脚底下的云**动得太快**了，
+     * 并且**有些小**，我看 9 级修士的云是**有 2 层**的」）。
+     *
+     * 速度 0.22 → **0.09**（慢一半多，它是"苟延残喘"的）
+     * 尺寸放大 1.3 倍
+     * **两层**：底层大而暗（垫底），上层小而亮（在动）——
+     * 单层云读成"一片"，两层才读成"云在翻"。
+     */
+    const hueTurn = (t * 0.09) % 1;
     /** 一团云：色相在红系里走，亮度也轻微起伏 */
     const cloudFill = (offset: number, light: number, a: number): string => {
       const h = 352 + ((hueTurn * 360 + offset) % 42);   /* 352° → 394°(=34°)，全在红系 */
@@ -573,18 +869,30 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
       ctx.fill();
     }
     /* 六团云，相邻差 30°，各自也在变色 */
-    const cloud: Array<[number, number, number, number, number]> = [
-      [0.0, 0.4, 7.6, 2.5, 0.44],
-      [-4.0, 1.0, 4.4, 1.6, 0.38],
-      [4.6, 0.8, 4.8, 1.7, 0.36],
-      [1.6, -0.8, 3.8, 1.4, 0.33],
-      [-2.0, -0.4, 3.2, 1.2, 0.30],
-      [3.0, 1.6, 3.0, 1.1, 0.28],
+    /* ══ 层 1：底层（大、暗、压得低）══ */
+    const lower: Array<[number, number, number, number, number]> = [
+      [0.0, 1.2, 10.4, 3.4, 0.42],
+      [-5.6, 1.8, 5.8, 2.0, 0.36],
+      [6.2, 1.5, 6.2, 2.1, 0.34],
+      [2.2, 2.2, 4.6, 1.6, 0.28],
     ];
-    cloud.forEach(([cx, cy, rx, ry, a], i) => {
+    lower.forEach(([cx, cy, rx, ry, a], i) => {
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = cloudFill(i * 7, 19 + i * 2.5, a);
+      ctx.fillStyle = cloudFill(i * 9, 13 + i * 2, a);
+      ctx.fill();
+    });
+    /* ══ 层 2：上层（小、亮、浮在上面——"在翻"的那一层）══ */
+    const upper: Array<[number, number, number, number, number]> = [
+      [-1.0, -0.6, 6.8, 2.3, 0.40],
+      [4.4, -0.2, 4.6, 1.7, 0.36],
+      [-4.6, 0.2, 4.0, 1.5, 0.32],
+      [1.0, -1.8, 3.6, 1.3, 0.3],
+    ];
+    upper.forEach(([cx, cy, rx, ry, a], i) => {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = cloudFill(i * 7 + 21, 22 + i * 2.5, a);
       ctx.fill();
     });
   } else {
@@ -594,7 +902,23 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
     ctx.fill();
   }
 
-  /* ═══ 修士的道袍（**原样抄的**），黑红 ═══ */
+  /*
+   * ═══ **身后光扇**（照影主/不详复制过来）═══
+   *
+   * 作者：「把不详身后的光效以及影主身后的光效直接复制过来。」
+   * 画在人**之前**，所以人在光里。
+   */
+  paintShadowBeams(ctx, t, 0.92);
+
+  /* ═══ 修士的道袍（**原样抄的**）═══
+   *
+   * 作者 2026-12-14：「仙帝也太暗了，看不出服装细节，**不如直接换成金色服装**，
+   * 虽然很突兀，但是正好和身上的**各种黑暗力量形成反差**。」
+   *
+   * 这条很关键：**金色 = "帝"，而它身上缠的全是黑暗**
+   * （暗影条、黑红云、身后的血红光扇）。
+   * 一个穿着帝袍的东西正在被黑暗从里往外吃掉——**反差的来源就是这个。**
+   */
   /*
    * ⚠️ **`top` 是"肩的高度"，必须传 `BODY.chest`**（2026-12-14）。
    *
@@ -605,8 +929,8 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
    * `lift` 是飞行抬升（air 时 5.4），地面单位就是 0。
    */
   /* 腿（袍子不画腿，要单独画——下摆到 -6.2 就结束了） */
-  drawLegs(ctx, shade('#4a161c', -0.34), shade('#4a161c', -0.12), EDGE);
-  drawRobedBody(ctx, '#4a161c', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
+  drawLegs(ctx, shade('#8a6a20', -0.42), shade('#8a6a20', -0.14), EDGE);
+  drawRobedBody(ctx, '#8a6a20', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
 
   /* ═══ 面部：一团暗影笼罩 ═══ */
   {
@@ -634,10 +958,39 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
   }
 
   /* ═══ 道冠（照修士 `drawCrown` 的 1 级：束髻 + 金簪），但暗金 ═══ */
-  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#4a161c', EDGE, 1);
+  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#8a6a20', EDGE, 1);
 
   /* ═══ 金色符文 ═══ */
   paintRunes(ctx, IMPERIAL_RUNE_SEEDS, t, 'gold');
+
+  /*
+   * ═══ **缠在身上的暗影条**（作者：「仙帝身上也复用一些暗影条体现暗影纠缠」）═══
+   *
+   * 五条，从脚下往上绕——**它正在被暗影从下往上吃掉**。
+   * 画在最后（金色符文之后），所以压在袍子上面。
+   *
+   * > 金色袍 + 暗影条 = 这个单位的全部内容：
+   * > **一个"帝"，正在被黑暗从里面长出来。**
+   */
+  /*
+   * ⚠️ **只留 3 条，而且要绕在"外圈"**（2026-12-14 第二版）。
+   *
+   * 5 条、且大量穿胸而过 → **金袍被盖住了大半**，
+   * 反差的"金"没了，只剩一团紫。
+   *
+   * 现在：3 条，走位**贴着轮廓外沿**（不穿胸口、不盖腰带），
+   * alpha 0.5（比之前 0.62 淡一点）。
+   *
+   * > **"缠"不等于"盖"。** 要读成缠，必须能看到被缠的东西。
+   */
+  const emperorStrands: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+    [[-6.8, -1.0], [-7.6, -6.4], [-2.0, -9.2], [5.2, -7.0]],
+    [[7.0, -11.0], [4.6, -16.4], [-2.4, -18.2], [-6.6, -14.6]],
+    [[-4.6, -21.0], [1.6, -22.2], [6.6, -19.4], [5.0, -15.6]],
+  ];
+  for (const [i, st] of emperorStrands.entries()) {
+    paintShadowStrand(ctx, st, 1.25, 0.5, t, (i + 1) * 2.1, 0);
+  }
 
   ctx.restore();
 }
@@ -674,24 +1027,19 @@ export function paintMortalImmortal(ctx: CanvasRenderingContext2D, opts: AngledU
    * 云和仙帝同一套"会流动"，但**慢一半、暗一些**——
    * 它还没到"帝"的层级。
    */
+  /*
+   * ⚠️ **红尘仙直接复用现有的黑云**（2026-12-14 作者：「直接复用现有的黑云就行了，
+   * 不用单独画」）。
+   *
+   * 我上两版给它单独画了一套"慢版流动红云"，是多余的——
+   * 公用云（`paintVoidCloud`）本来就是"人形飞行单位"的标准，直接调就行。
+   */
   if (opts.airborne) {
-    const hueTurn = (t * 0.14) % 1;
-    const cloudFill = (offset: number, light: number, a: number): string => {
-      const h = 352 + ((hueTurn * 360 + offset) % 42);
-      return `hsla(${h.toFixed(0)}, 55%, ${light}%, ${a.toFixed(3)})`;
-    };
-    const cloud: Array<[number, number, number, number, number]> = [
-      [0.0, 0.4, 6.4, 2.2, 0.40],
-      [-3.4, 0.9, 3.8, 1.4, 0.34],
-      [4.0, 0.7, 4.0, 1.5, 0.33],
-      [1.4, -0.7, 3.2, 1.2, 0.30],
-    ];
-    cloud.forEach(([cx, cy, rx, ry, a], i) => {
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = cloudFill(i * 8, 16 + i * 2.5, a);
-      ctx.fill();
-    });
+    ctx.beginPath();
+    ctx.ellipse(0.4, 10.4, 4.0, 1.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(26,10,22,0.2)';
+    ctx.fill();
+    paintVoidCloud(ctx);
   } else {
     ctx.beginPath();
     ctx.ellipse(0.5, 0.5, 4.6, 1.8, 0, 0, Math.PI * 2);
