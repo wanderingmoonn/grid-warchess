@@ -494,7 +494,7 @@ export function paintUnnamable(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
   const HEAD_CY = -19.0;
   const HEAD_R = 2.5;
   const TORSO_TOP = -16.0;
-  const TORSO_BOT = -8.0;
+  const TORSO_BOT = -8.5;
 
   /*
    * ═══ ① 头：正圆，**和躯干分开**（中间留 0.5 的缝）═══

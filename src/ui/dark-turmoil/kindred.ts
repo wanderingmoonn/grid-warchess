@@ -47,7 +47,7 @@ import { paintShadowStrand } from './shadow-strand.ts';
 /* ───────────────────────────── 工具 ───────────────────────────── */
 
 /** 照抄 `cultivation/parts.ts` 的 BODY（见文件头：不能 import） */
-const BODY = {
+export const BODY = {
   foot: 0.0,
   knee: -2.6,
   hip: -7.8,
@@ -102,7 +102,7 @@ function poly(
  * ⚠️ 为什么必须分段：不分段就是一整块从肩拖到胯的梯形，
  * **没有腰线、没有体态**，袍子把腿和腰全糊住了（修士那边踩过）。
  */
-function paintRobedFigure(
+export function paintRobedFigure(
   ctx: CanvasRenderingContext2D,
   robe: string,
   /** 头的处理（三件不同：眷属是兜帽、子嗣是披散的长发） */
@@ -113,6 +113,17 @@ function paintRobedFigure(
   t: number,
   /** 是否让红光脉动（只有子嗣） */
   animated: boolean,
+  /**
+   * 右手拿什么。
+   *
+   * · `'sword'`（默认）：眷属三件的持剑（另画伸出的手臂 + 剑）
+   * · `'none'`：**仆从三件用**——不画剑，右臂改成垂着的（和左袖对称）
+   *
+   * 作者 2026-12-14：仆从是**眷属转化来的**，所以在眷属的基础上画，
+   * 但"把那些暗影条和手上的剑去掉，拿上自己职业的特征工具"。
+   * 工具由各自画完之后再叠上去（这里是"空手"）。
+   */
+  weapon: 'sword' | 'none' = 'sword',
 ): void {
   const mid = shade(robe, -0.10);
   const lit = shade(robe, 0.14);
@@ -297,7 +308,27 @@ function paintRobedFigure(
    * ⚠️ 作者明确说「**不用管会不会挥到其他格子上的问题**」——
    * 所以这里放心伸到 17 个单位（差不多一整格半外），不要为了"不越界"往回缩。
    */
-  {
+  if (weapon === 'none') {
+    /*
+     * **不持剑**：右臂改成垂着的（和左袖对称）。
+     *
+     * 仆从三件的工具由各自在画完之后叠上去，
+     * 所以这里只给一条普通的垂臂——**手在袖子下面，随时可以握东西**。
+     */
+    poly(ctx, [
+      [shHalf + 0.1, BODY.chest + 0.5], [shHalf + 1.4, BODY.chest + 1.3],
+      [shHalf + 1.7, BODY.waist + 0.4], [shHalf - 0.1, BODY.waist - 0.3],
+    ], mid, EDGE, 0.5);
+    poly(ctx, [
+      [shHalf + 0.25, BODY.chest + 0.7], [shHalf + 1.1, BODY.chest + 1.4],
+      [shHalf + 1.2, BODY.waist + 0.5], [shHalf + 0.5, BODY.waist - 0.1],
+    ], lit);
+    /* 袖口露出来的一截手（暗示能握东西） */
+    poly(ctx, [
+      [shHalf + 0.7, BODY.waist - 0.1], [shHalf + 1.5, BODY.waist + 0.1],
+      [shHalf + 1.5, BODY.waist + 0.9], [shHalf + 0.7, BODY.waist + 0.7],
+    ], skin, EDGE, 0.4);
+  } else {
     /* ── 一条直线：右肩 → 剑尖 ── */
     const sx = shHalf + 0.2, sy = BODY.chest + 0.6;
     const L = 17.0;
@@ -622,6 +653,8 @@ function paintHeir(
     swordGlow?: number;
     /** 附近漂着黑色符文（只有子嗣有——这是他"更高一级"的标志） */
     runes?: boolean;
+    /** 右手拿什么（仆从三件用 `'none'`，工具自己叠） */
+    weapon?: 'sword' | 'none';
   },
 ): void {
   ctx.save();
@@ -662,7 +695,7 @@ function paintHeir(
   }
 
   /* ═══ ③ 人（正常的人形 + 中式袍子）═══ */
-  paintRobedFigure(ctx, config.robe, config.head, config.swordGlow ?? 0, t, config.animated);
+  paintRobedFigure(ctx, config.robe, config.head, config.swordGlow ?? 0, t, config.animated, config.weapon ?? 'sword');
 
   /*
    * ═══ ④ **缠在身上的暗影**（画在人上面）═══
