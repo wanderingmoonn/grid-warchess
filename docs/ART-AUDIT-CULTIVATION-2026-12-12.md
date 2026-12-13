@@ -50,15 +50,13 @@ npx tsx scripts/ui-shot.ts angled cultivation buildings empty fitcheck root=dist
 | 法术召唤物 | 4 | **4** | 0 |
 | **合计** | **35** | **35** | **0** |
 
-> 灵体（`cultivator-spirit`）借魂修那套画法，算已画。
-
 ---
 
 ## 二、35 个分别怎么画
 
 | 单位 | id | 文件 |
 |---|---|---|
-| 炼气士 / 剑修 / 体修 / 魔修 / 魂修 / 灵体 | `*-cultivator` / `cultivator-spirit` | `cultivators.ts` |
+| 炼气士 / 剑修 / 体修 / 魔修 / 魂修 | `*-cultivator` | `cultivators.ts` |
 | 仆役 / 执事 / 管事 | `cultivation-servant/-deacon/-steward` | `workers.ts` |
 | 灵田 / 灵矿 / 散灵台 | `cultivation-spirit-field/-mine/-tower` | `buildings.ts` |
 | 宗门大殿（2×2）/ 藏经阁 / 静心阁 / 炼丹炉 / 灵泉 | `cultivation-sect/-scripture-pavilion/-silent-pavilion/-alchemy-furnace/-spirit-spring` | `sect.ts` |
@@ -66,7 +64,7 @@ npx tsx scripts/ui-shot.ts angled cultivation buildings empty fitcheck root=dist
 | 杀伐阵 / 封印阵 / 守御阵 / 传送阵 | `cultivation-{kill,seal,guard,teleport}-formation` | `formations.ts` |
 | 青木剑 / 玄石印 / 寒水镜 / 赤炎珠 | `cultivation-artifact-{wood,stone,water,fire}` | `artifacts.ts` |
 | 阵师 / 大阵师 / 天阵师 | `cultivation-formation-master/-2/-3` | `formation-masters.ts` |
-| 替劫灵身 / 化身 / 众妙之门 / 魂灯 | `cultivation-ling-shen/-clone/-miao-men/-hun-deng` | `summons.ts` |
+| 替劫灵身 / 化身 / 众妙之门 / 魂灯 / **灵体** | `cultivation-ling-shen/-clone/-miao-men/-hun-deng` / `cultivator-spirit` | `summons.ts` |
 
 ### 宗门系列：靠屋顶分主次
 
@@ -163,9 +161,41 @@ npx tsx scripts/ui-shot.ts angled cultivation buildings empty fitcheck root=dist
 ⚠️ **魂火必须是青白色**。赤炎珠、炼器炉的火都是橙红，魂火独一份青白——
 魂火和凡火必须分开，这是修真里的基本区分。
 
+### 灵体：**一团飘在空中的青白光球**
+
+> ⚠️ **更正一条旧记录**：这份文档前几版一直写着"灵体借魂修那套画法，算已画"。
+> 那是错的——`cultivator-spirit` 在 `identity.ts` 里有 id，但
+> `src/ui/cultivation/index.ts` 里**从来没有登记过画笔**，一直是白卡片。
+> 是清点时手动把它算进了"已画"（脚本里 `have |= {..., 'cultivator-spirit'}`）
+> 才一直显示 35/35。**清点不能靠假设，要么读登记表，要么看 rollcall 截图。**
+
+它的数值本来就在说"该画成光球"：
+`layer: 'air'` / `flight: true` / **maxHp 1** / atk 0 / armor 0 / move 3——
+不能打、挨一下就散、只会跑。**"没有形体"正是它的性质**，
+所以形状越具体越不像魂。光球不需要五官、手、朝向。
+
+三件容易混的靠**颜色和位置**分开：
+
+| | 颜色 | 支点 | 位置 |
+|---|---|---|---|
+| 赤炎珠 | 橙红 + 火 | 无（法器） | 低空 |
+| 魂灯 | 青白火苗 | **有灯柱** | 立在地上 |
+| **灵体** | 青白 | **没有支点** | 最高 |
+
+画法：三层同心光 + 一点极亮的核 + 三缕飘散的魂丝 + 一条指向地面环的牵引淡光。
+魂丝是"不稳定、随时会散"的唯一表达——完美的球是珠子，**有飘散物的才是魂**。
+
+⚠️ **空中单位的环要投在下方地面，而且是虚线**：
+核心的参数是 `ringY = airborne ? 10.2 : 0.6`，未选中时 `setLineDash([3.2, 2.2])`。
+自定义画笔核心不会替我们画环，要自己补——而且**要跟着 `opts.airborne` 走，不能硬编码**。
+
+⚠️ **空中单位的血条要跟着主体**。`barY` 压在 -6（地面单位的位置）会横穿光球，
+要抬到 -21。
+
+
 ---
 
-## 三、画之前必须知道的十五条
+## 三、画之前必须知道的十六条
 
 ### 1. 底座必须铺满这一格的菱形
 
@@ -327,7 +357,23 @@ if (stroke) { ctx.strokeStyle = stroke; ... ctx.stroke(); }
 **教训**：这类 bug 不报错、不崩，只画出一点说不清的颜色。
 写绘图工具函数时，**"不画"这个语义必须显式判断，不能靠真假值**。
 
-### 15. 检查工具的坑
+### 15. 空中单位（`layer: 'air'`）：环投在下方、血条跟着主体
+
+修真包里只有灵体是空中单位（`flight: true`）。它有两处和地面单位不同，
+都容易漏：
+
+1. **阵营环投在正下方地面，并且是虚线**。
+   参数对齐核心：`ringY = airborne ? 10.2 : 0.6`，未选中时 `setLineDash([3.2, 2.2])`。
+   漏了这条，环就贴在单位"脚下"——可空中单位的脚下是空气。
+   **而且不要硬编码 10.2**，要读 `opts.airborne`，否则规则一改就成了"浮在空中的环"。
+2. **血条（`barY`）要跟着主体走，不是跟着地面走**。
+   地面单位给 -3.2 左右；灵体飘在 -13，血条要抬到 -21，
+   压在 -6 会直接横穿光球。
+
+另外：空中单位**不需要朝向**（光球是圆的），但保持 `ctx.scale(opts.facing, 1)` 无害，
+以后换成非对称的东西（比如飞剑）还能用。
+
+### 16. 检查工具的坑
 
 - **画笔抛异常会静默吞掉整帧**：`paintAngledUnit` 调 painter 没有 try/catch，
   一个画错整帧就不画了，表现是"这一批建筑全没了"，看不出是谁。
@@ -338,6 +384,9 @@ if (stroke) { ctx.strokeStyle = stroke; ... ctx.stroke(); }
   角点要从 `x - 0.5` 起算。拿格心连菱形会大一圈还错半格。
 - **大段替换代码前先确认起止标记唯一**。用索引切片改文件时算错范围，
   一次把文件写成了 58 万行。文件坏了直接 `git checkout` 回来，别在坏文件上继续修。
+- **清点不能靠假设**。灵体（`cultivator-spirit`）在 id 表里有、在登记表里没有，
+  而清点脚本里手动把它算进了"已画"，于是连续几版都显示 35/35 其实差一个。
+  正确做法：只读 `index.ts` 的登记表，或者直接看 `rollcall` 截图里的白卡片。
 
 ---
 
