@@ -27,6 +27,7 @@
 import type { AngledUnitHitQuad, AngledUnitPaintOpts } from '../angled-units.ts';
 import { registerAngledUnitArt, registerAnimatedUnitArt } from '../angled-units.ts';
 import { paintBoneCorpse, paintBoneSkeleton, paintBoneUnnamed } from './bones.ts';
+import { paintDescendant, paintKindred, paintOffspring } from './kindred.ts';
 import { paintShade, paintShadowBeast, paintShadowLord } from './shadows.ts';
 import { paintBloodCore, paintBloodPool, paintFlesh } from './blood.ts';
 
@@ -90,9 +91,9 @@ const ROT_SPECS: Record<string, Spec> = {
 
 /** 眷属三兵：人形，灰皮黑眼。子嗣会飞。 */
 const KINDRED_SPECS: Record<string, Spec> = {
-  'kindred': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
-  'descendant': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 26 },
-  'offspring': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 28 },
+  'kindred': { paint: paintKindred, ringRx: 10.6, ringRy: 4.6, hitTop: 24 },
+  'descendant': { paint: paintDescendant, ringRx: 10.8, ringRy: 4.6, hitTop: 24 },
+  'offspring': { paint: paintOffspring, ringRx: 11.0, ringRy: 4.7, hitTop: 26, animated: true },
 };
 
 /** 卫系（傀儡仆从）七件：青铜 + 锈，和上面五套血肉是两套材质。 */

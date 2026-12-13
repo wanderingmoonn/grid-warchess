@@ -1,0 +1,524 @@
+/**
+ * 黑暗动乱扩展 · 裔系三兵（眷属 / 后裔 / 子嗣）。
+ *
+ * ── 设定（`dark-turmoil-packs.ts` §十一）────────────────────────────
+ *
+ *   「仙帝的直系血脉：眷属 → 后裔 → 子嗣，一层比一层强，也一层比一层'认家'。
+ *     共同点：看到弱小的城就撤——它们不是来抢地盘的，是来巡视的。」
+ *
+ * ── 作者 2026-12-13 定的核心定位 ────────────────────────────────────
+ *
+ * 「之前画的那些是**没有神志的怪物**，现在画的是**有神志的敌人**，所以要'正常'，
+ *   但是通过**缠绕着的暗影**来体现'不正常'。」
+ *
+ * 这句话决定了整组的画法：
+ *
+ *   · **本体正常**：人形、正常比例、正常的中式袍子、正常站姿
+ *   · **不正常全部交给暗影**：几条暗影缠在身上、绕出去
+ *
+ * ⚠️ 不要做这些（都试过、都被否了）：
+ *   · 不画灰皮（作者：「画成穿黑衣的修士也没什么问题」）
+ *   · 不画黑眼（作者：「一格根本体现不出来，不如不画」——一格 20px，眼睛 1~2px）
+ *   · 不搞"歪、塌、不对称"（那是骨系的旧口径，已废）
+ *
+ * ── 三件的区别：**暗影的量**（作者：越靠近尸骸仙帝，暗影越多）──────
+ *
+ *   眷属（最远）  2~3 条
+ *   后裔（近）    4~5 条
+ *   子嗣（最近）  7~8 条，几乎裹住
+ *
+ * 这比"装束分量"更好读：**装束是外加的，暗影是从它身上长出来的。**
+ *
+ * ── 坐标：照抄修士的人体（`cultivation/parts.ts` 的 `BODY`）────────
+ *
+ * ⚠️ **不要 import `cultivation/parts.ts`**（2026-12-13 在骨系上踩过）：
+ * 那个文件会把 `cultivation/*` 整条依赖链（含 `angled-units.ts`）拉进来，
+ * 打包器因此把 `angled-units.ts` **复制成独立 chunk**——
+ * `registerAngledUnitArt` 注册进 A 副本、`paintAngledUnit` 查 B 副本，
+ * 扩展兵种全部退化成白卡片，**一行报错都没有**。
+ *
+ * 所以坐标抄一份（`BODY` 是死数字，抄了不会漂）。
+ */
+import type { AngledUnitPaintOpts } from '../angled-units.ts';
+import { EDGE } from './palette.ts';
+import { paintVoidCloud } from './cloud.ts';
+
+/* ───────────────────────────── 工具 ───────────────────────────── */
+
+/** 照抄 `cultivation/parts.ts` 的 BODY（见文件头：不能 import） */
+const BODY = {
+  foot: 0.0,
+  knee: -2.6,
+  hip: -7.8,
+  waist: -9.4,
+  hemTop: -9.8,
+  hemBot: -6.2,
+  chest: -15.4,
+  shoulderEdge: -15.5,
+  shoulderBottom: -14.0,
+  headY: -17.9,
+  hipHalf: 2.2,
+  footHalf: 3.2,
+  headHalf: 1.6,
+} as const;
+
+/** 把一个 `#rrggbb` 按比例调明暗（`+` 变亮、`-` 变暗） */
+function shade(hex: string, amt: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff].map((v) => {
+    const x = amt >= 0 ? v + (255 - v) * amt : v * (1 + amt);
+    return Math.max(0, Math.min(255, Math.round(x)));
+  });
+  return `#${ch.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function poly(
+  ctx: CanvasRenderingContext2D,
+  pts: ReadonlyArray<readonly [number, number]>,
+  fill?: string,
+  stroke?: string,
+  lw = 0.5,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(pts[0]![0], pts[0]![1]);
+  for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i]![0], pts[i]![1]);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+
+/* ───────────────────── 袍子 + 人体（三件共用） ───────────────────── */
+
+/**
+ * 画一具**穿中式袍子的人**（照抄修士那套结构）。
+ *
+ * 结构照 `drawRobedBody` 的两段式：
+ *
+ *   ① 下摆  -9.8 → -6.2  （**腿必须露出来**）
+ *   ② 上身  -15.4 → -9.6
+ *   ③ 腰带  -10.2 → -9.2 （压在两段接缝上）
+ *
+ * ⚠️ 为什么必须分段：不分段就是一整块从肩拖到胯的梯形，
+ * **没有腰线、没有体态**，袍子把腿和腰全糊住了（修士那边踩过）。
+ */
+function paintRobedFigure(
+  ctx: CanvasRenderingContext2D,
+  robe: string,
+  /** 头的处理（三件不同：眷属是兜帽、子嗣是披散的长发） */
+  head: 'hood' | 'long' | 'bare',
+): void {
+  const mid = shade(robe, -0.10);
+  const lit = shade(robe, 0.14);
+  const dark = shade(robe, -0.30);
+  const skin = '#b9a294';
+  const skinShade = '#8e7a70';
+
+  /* ─── 腿（下摆下面露出来的那段）────────────────────────────── */
+  /* 后腿 */
+  poly(ctx, [
+    [-1.9, BODY.hip + 0.4], [-0.5, BODY.hip + 0.2],
+    [-1.1, BODY.foot - 0.1], [-2.6, BODY.foot - 0.3],
+  ], dark, EDGE, 0.45);
+  /* 前腿 */
+  poly(ctx, [
+    [0.4, BODY.hip + 0.2], [1.9, BODY.hip + 0.4],
+    [2.4, BODY.foot - 0.1], [0.9, BODY.foot - 0.3],
+  ], mid, EDGE, 0.45);
+  /* 鞋（两块小的，别画成靴子——它是"衣服"，不是甲） */
+  poly(ctx, [
+    [-2.9, BODY.foot - 0.5], [-1.0, BODY.foot - 0.3],
+    [-0.9, BODY.foot + 0.3], [-3.0, BODY.foot + 0.2],
+  ], '#2e2a30', EDGE, 0.4);
+  poly(ctx, [
+    [0.7, BODY.foot - 0.4], [2.6, BODY.foot - 0.2],
+    [2.7, BODY.foot + 0.3], [0.6, BODY.foot + 0.3],
+  ], '#383239', EDGE, 0.4);
+
+  /* ─── ① 下摆（胯下那段，短）─────────────────────────────────── */
+  const shHalf = 3.35;
+  const waistHalf = 2.35;
+  const hemHalf = 2.85;
+  poly(ctx, [
+    [-waistHalf, BODY.hemTop], [waistHalf * 0.95, BODY.hemTop],
+    [hemHalf, BODY.hemBot], [-hemHalf, BODY.hemBot - 0.2],
+  ], mid, EDGE, 0.55);
+  /* 受光块（左上） */
+  poly(ctx, [
+    [-waistHalf + 0.15, BODY.hemTop - 0.15], [-0.2, BODY.hemTop - 0.15],
+    [-0.3, BODY.hemBot - 0.2], [-hemHalf + 0.45, BODY.hemBot - 0.35],
+  ], lit);
+  /* 背光块（右下） */
+  poly(ctx, [
+    [0.9, BODY.hemTop - 0.1], [waistHalf * 0.9, BODY.hemTop - 0.1],
+    [hemHalf - 0.3, BODY.hemBot - 0.1], [0.8, BODY.hemBot - 0.25],
+  ], dark);
+
+  /* ─── ② 上身（独立的衣服块）─────────────────────────────────── */
+  poly(ctx, [
+    [-shHalf, BODY.chest + 0.1], [shHalf, BODY.chest + 0.1],
+    [waistHalf * 1.02, BODY.waist + 0.2], [-waistHalf * 1.02, BODY.waist + 0.2],
+  ], mid, EDGE, 0.58);
+  /* 左上一道斜的受光（布料的读法：不是整块亮，是一条） */
+  poly(ctx, [
+    [-shHalf + 0.2, BODY.chest + 0.3], [-0.4, BODY.chest + 0.3],
+    [-0.6, BODY.waist + 0.4], [-waistHalf + 0.3, BODY.waist + 0.45],
+  ], lit);
+  /* 右下暗 */
+  poly(ctx, [
+    [1.2, BODY.chest + 0.25], [shHalf - 0.2, BODY.chest + 0.25],
+    [waistHalf - 0.3, BODY.waist + 0.35], [1.0, BODY.waist + 0.4],
+  ], dark);
+
+  /* 衣襟（中间一道竖的，交叉领） */
+  ctx.beginPath();
+  ctx.moveTo(-0.5, BODY.chest + 0.2);
+  ctx.quadraticCurveTo(0.4, BODY.chest + 4.0, 1.1, BODY.waist + 0.3);
+  ctx.strokeStyle = shade(robe, -0.45);
+  ctx.lineWidth = 0.55;
+  ctx.stroke();
+
+  /* ─── ③ 腰带 ────────────────────────────────────────────────── */
+  poly(ctx, [
+    [-waistHalf - 0.1, BODY.waist + 0.5], [waistHalf + 0.1, BODY.waist + 0.5],
+    [waistHalf + 0.1, BODY.waist - 0.45], [-waistHalf - 0.1, BODY.waist - 0.45],
+  ], shade(robe, -0.5), EDGE, 0.4);
+
+  /* ─── 广袖（两臂，垂下来）─────────────────────────────────── */
+  /* 左袖（远，暗） */
+  poly(ctx, [
+    [-shHalf - 0.1, BODY.chest + 0.4], [-shHalf - 1.3, BODY.chest + 1.2],
+    [-shHalf - 1.5, BODY.waist + 0.6], [-shHalf + 0.2, BODY.waist - 0.2],
+  ], dark, EDGE, 0.5);
+  /* 右袖（近，亮） */
+  poly(ctx, [
+    [shHalf + 0.1, BODY.chest + 0.5], [shHalf + 1.4, BODY.chest + 1.3],
+    [shHalf + 1.7, BODY.waist + 0.4], [shHalf - 0.1, BODY.waist - 0.3],
+  ], mid, EDGE, 0.5);
+  poly(ctx, [
+    [shHalf + 0.25, BODY.chest + 0.7], [shHalf + 1.1, BODY.chest + 1.4],
+    [shHalf + 1.2, BODY.waist + 0.5], [shHalf + 0.5, BODY.waist - 0.1],
+  ], lit);
+
+  /* 肩衬（修士那边有，这里保留——它是"正常衣服"的结构） */
+  poly(ctx, [
+    [-shHalf - 0.5, BODY.shoulderEdge], [shHalf + 0.5, BODY.shoulderEdge],
+    [shHalf + 0.3, BODY.shoulderBottom], [-shHalf - 0.3, BODY.shoulderBottom],
+  ], shade(robe, -0.2), EDGE, 0.45);
+
+  /* ─── 头 ────────────────────────────────────────────────────── */
+  /* 脖子 */
+  poly(ctx, [
+    [-0.7, BODY.shoulderEdge + 0.2], [0.7, BODY.shoulderEdge + 0.2],
+    [0.7, BODY.headY + 1.4], [-0.7, BODY.headY + 1.4],
+  ], skinShade, EDGE, 0.4);
+  /* 头（椭圆，比骨系那头小一点，是正常人的头） */
+  ctx.beginPath();
+  ctx.ellipse(0.1, BODY.headY, 1.75, 1.95, 0, 0, Math.PI * 2);
+  ctx.fillStyle = skin;
+  ctx.fill();
+  ctx.strokeStyle = EDGE;
+  ctx.lineWidth = 0.45;
+  ctx.stroke();
+  /* 右侧暗（光源左上） */
+  ctx.beginPath();
+  ctx.ellipse(0.9, BODY.headY + 0.3, 1.0, 1.5, 0.1, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(110,88,80,0.45)';
+  ctx.fill();
+  /* 头发（上半个头，暗色） */
+  ctx.beginPath();
+  ctx.ellipse(0.1, BODY.headY - 0.75, 1.78, 1.35, 0, Math.PI, Math.PI * 2);
+  ctx.fillStyle = '#241f26';
+  ctx.fill();
+
+  if (head === 'hood') {
+    /* 兜帽：把头上半罩住，只露下半张脸 */
+    poly(ctx, [
+      [-1.95, BODY.headY + 0.4], [-1.7, BODY.headY - 1.6],
+      [0.1, BODY.headY - 2.5], [1.9, BODY.headY - 1.6],
+      [2.0, BODY.headY + 0.4], [1.5, BODY.headY + 0.2],
+      [0.1, BODY.headY - 1.2], [-1.5, BODY.headY + 0.2],
+    ], shade(robe, -0.55), EDGE, 0.45);
+  } else if (head === 'long') {
+    /* 披散的长发：从头顶垂到胸口 */
+    for (const [x0, x1, w0, w1] of [
+      [-1.7, -2.4, 0.8, 1.1],
+      [-0.9, -1.4, 0.9, 1.0],
+      [1.5, 2.3, 0.85, 1.2],
+      [0.7, 1.2, 0.8, 0.9],
+    ] as const) {
+      poly(ctx, [
+        [x0 - w0 * 0.5, BODY.headY - 0.9], [x0 + w0 * 0.5, BODY.headY - 0.9],
+        [x1 + w1 * 0.5, BODY.chest + 2.6], [x1 - w1 * 0.5, BODY.chest + 2.2],
+      ], '#1f1a22', EDGE, 0.35);
+    }
+  }
+}
+
+/* ──────────────────────── 缠绕的暗影（核心） ──────────────────────── */
+
+/**
+ * 画**缠在身上的暗影**——这是"不正常"的唯一来源。
+ *
+ * ── 为什么用"条"而不是"团" ──────────────────────────────────────
+ *
+ * 影系用的是**团**（暗影团、散边），因为它是"没有形状的东西"。
+ * 裔系是**有神志的人**，暗影是**缠在他身上的**——所以用**条**：
+ *
+ *   一条暗影 = 一条从身上长出去、又绕回来的带子
+ *
+ * **"绕回来"是关键**：只往外散（像影系那样）读成"他在冒烟"；
+ * 绕一圈再贴回身上，才读成"**有东西缠着他**"。
+ *
+ * ── 画法：每一条都是"三段" ──────────────────────────────────────
+ *
+ *   ① 起手（贴着衣服，很暗、很窄）
+ *   ② 中间（绕出去，最宽最实）
+ *   ③ 收尾（绕回来，渐淡到消失）
+ *
+ * 三段用同一根曲线，三条粗细不同的描边叠出来——这样一条影子有"体积"。
+ */
+function paintShadowStrand(
+  ctx: CanvasRenderingContext2D,
+  pts: ReadonlyArray<readonly [number, number]>,
+  w: number,
+  alpha: number,
+  /** 时间：让暗影轻微摆动（**顶点才用，小兵是静止的**） */
+  t: number,
+  /** 摆动的相位（每条错开，不然会一起动） */
+  phase: number,
+  /** 摆动幅度（0 = 完全静止） */
+  sway: number,
+): void {
+  /* 摆动：沿曲线的法线轻微位移（用时间调相位） */
+  const s = Math.sin(t * 0.9 + phase) * sway;
+  const drawn = pts.map(([x, y], i) => {
+    const tt = i / (pts.length - 1);
+    /* 中间摆得最多，两端固定（它缠在衣服上，不会整条飘走） */
+    const k = Math.sin(tt * Math.PI);
+    return [x + s * k, y + s * 0.35 * k] as const;
+  });
+
+  const path = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(drawn[0]![0], drawn[0]![1]);
+    /* 用二次曲线串起来，比直线软 */
+    for (let i = 1; i < drawn.length - 1; i += 1) {
+      const xc = (drawn[i]![0] + drawn[i + 1]![0]) / 2;
+      const yc = (drawn[i]![1] + drawn[i + 1]![1]) / 2;
+      ctx.quadraticCurveTo(drawn[i]![0], drawn[i]![1], xc, yc);
+    }
+    const last = drawn[drawn.length - 1]!;
+    ctx.lineTo(last[0], last[1]);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+  };
+
+  /*
+   * ⚠️ **三层描边的宽度比要拉大**（2026-12-13 第二版）。
+   *
+   * 第一版是 2.1 / 1.35 / 1.0 —— 三层几乎一样粗，
+   * 叠出来是一条**边缘清晰、像缎带**的东西，不像烟。
+   *
+   * 现在 3.4 / 1.9 / 1.0：外圈**宽得多也淡得多**，
+   * 边缘就化开了，读成"烟从身上飘出去"。
+   *
+   * 这是"烟"和"带子"的唯一区别：**有没有一段逐渐变淡的宽度。**
+   */
+  path();
+  ctx.strokeStyle = `rgba(64,38,96,${(alpha * 0.22).toFixed(3)})`;
+  ctx.lineWidth = w * 3.4;
+  ctx.stroke();
+  path();
+  ctx.strokeStyle = `rgba(48,26,76,${(alpha * 0.5).toFixed(3)})`;
+  ctx.lineWidth = w * 1.9;
+  ctx.stroke();
+  path();
+  ctx.strokeStyle = `rgba(28,15,48,${alpha.toFixed(3)})`;
+  ctx.lineWidth = w;
+  ctx.stroke();
+}
+
+/* ─────────────────────────── 三件的公共画法 ────────────────────────── */
+
+/**
+ * 三件共用：画完人，再缠上 N 条暗影。
+ *
+ * @param strands 暗影的条数（**三件唯一的区别**）
+ * @param robe 袍色
+ * @param head 头的处理
+ * @param scale 整体缩放（子嗣大一点）
+ * @param animated 是否摆动（只有子嗣摆动）
+ */
+function paintHeir(
+  ctx: CanvasRenderingContext2D,
+  opts: AngledUnitPaintOpts,
+  config: {
+    strands: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
+    robe: string;
+    head: 'hood' | 'long' | 'bare';
+    scale: number;
+    animated: boolean;
+    /** 暗影的总浓度（默认 1；条数多的那件调低，让人的轮廓透出来） */
+    strandsAlpha?: number;
+  },
+): void {
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  if (opts.dim) ctx.globalAlpha = 0.72;
+  ctx.scale(opts.facing, 1);
+  ctx.scale(config.scale, config.scale);
+
+  const t = opts.time ?? 0;
+  const airborne = opts.airborne;
+
+  /* ═══ ① 影子 / 黑云 ═══ */
+  if (airborne) {
+    /* 永久飞行：地面一个小投影 + 脚下黑云（和人形飞行单位共用同一个） */
+    ctx.beginPath();
+    ctx.ellipse(0.5, 10.4, 4.2, 1.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(26,10,22,0.2)';
+    ctx.fill();
+    paintVoidCloud(ctx);
+  } else {
+    ctx.beginPath();
+    ctx.ellipse(0.5, 0.5, 5.4, 1.9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(34,14,26,0.36)';
+    ctx.fill();
+  }
+
+  /*
+   * ═══ ② **身体后面的暗影**（先画，人压在它上面）═══
+   *
+   * 有两条暗影是"从背后绕出来"的——它们必须画在人后面，
+   * 否则会像贴纸。**前后各画一些，才是"缠"**。
+   */
+  const behind = config.strands.slice(0, 2);
+  for (const [i, s] of behind.entries()) {
+    paintShadowStrand(ctx, s, 1.35, 0.55, t, i * 2.1, config.animated ? 0.7 : 0);
+  }
+
+  /* ═══ ③ 人（正常的人形 + 中式袍子）═══ */
+  paintRobedFigure(ctx, config.robe, config.head);
+
+  /*
+   * ═══ ④ **缠在身上的暗影**（画在人上面）═══
+   *
+   * 剩下的从第二条之后开始——它们绕过手臂、腰带、胸口，
+   * 画在衣服之上才读成"缠着"。
+   */
+  const front = config.strands.slice(2);
+  for (const [i, s] of front.entries()) {
+    paintShadowStrand(ctx, s, 1.25, 0.62, t, (i + 2) * 1.7, config.animated ? 0.85 : 0);
+  }
+
+  ctx.restore();
+}
+
+/* ───────────────────────────── 眷属 ───────────────────────────── */
+
+/**
+ * 眷属：**比后裔弱一层，和仆系基础数值相当**（100 血 / 攻 18）。
+ *
+ * 词条里最特殊的是「**归附**」——在场上待够就变成一名仆从。
+ * 所以它是"候补"：**站得最规矩，暗影最少**。
+ *
+ * 暗影 3 条（作者：越靠近仙帝暗影越多，它最远）。
+ */
+export function paintKindred(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  paintHeir(ctx, opts, {
+    robe: '#4c5260',
+    head: 'hood',
+    scale: 1.0,
+    animated: false,
+    /*
+     * ⚠️ 暗影必须**绕出人的轮廓**（2026-12-13 第一版）。
+     *
+     * 第一版三条都在身体范围内（x 在 -4.2~4.6，人宽 ±4.7），
+     * 叠在衣服上只看到"肩上一点紫"，读成贴纸。
+     *
+     * **"缠"的关键是：先绕到外面去，再绕回来。**
+     * 绕出去的那一段必须在轮廓之外（x 超过 ±5.5），
+     * 玩家才看得出"这是缠在身上的东西"，而不是衣服的花纹。
+     */
+    strands: [
+      /* 1. 从右肩绕到背后、再从左边绕出来（画在人后，露出一段在轮廓外） */
+      [[4.4, -13.2], [6.6, -15.0], [4.0, -17.4], [-0.4, -16.0]],
+      /* 2. 从左腰往后甩出去（画在人后，尾巴在轮廓外） */
+      [[-3.6, -9.0], [-7.0, -10.4], [-6.4, -6.6], [-3.0, -5.0]],
+      /* 3. 从右腰绕出左侧、在身前横过（画在人上，两端都在轮廓外） */
+      [[6.0, -8.4], [3.0, -11.0], [-2.6, -12.4], [-6.2, -10.0]],
+    ],
+  });
+}
+
+/* ───────────────────────────── 后裔 ───────────────────────────── */
+
+/**
+ * 后裔：**比子嗣弱一层，会生出眷属**（130 血 / 攻 26）。
+ *
+ * 「传裔」每 3 回合生一个眷属——它有"家"的概念了。
+ *
+ * 暗影 5 条（比眷属多，比子嗣少）。
+ */
+export function paintDescendant(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  paintHeir(ctx, opts, {
+    robe: '#5a5068',
+    head: 'bare',
+    scale: 1.02,
+    animated: false,
+    strands: [
+      /* 背后两条（绕得最远） */
+      [[4.6, -13.4], [7.0, -16.0], [3.8, -18.4], [-1.0, -16.8]],
+      [[-3.8, -9.2], [-7.4, -10.8], [-6.8, -6.4], [-3.2, -4.6]],
+      /* 前面三条（横穿身体，两端在轮廓外） */
+      [[6.2, -8.6], [3.2, -11.4], [-2.8, -12.8], [-6.4, -10.2]],
+      [[5.4, -14.6], [2.0, -12.0], [-1.8, -14.0], [-5.0, -15.4]],
+      [[-5.6, -8.0], [-2.2, -6.4], [2.0, -7.6], [5.2, -6.2]],
+    ],
+  });
+}
+
+/* ───────────────────────────── 子嗣 ───────────────────────────── */
+
+/**
+ * 子嗣：**全方位的强，会飞，会生后裔**（180 血 / 攻 40，`flight: true`）。
+ *
+ * **永久在空中**（不是不详那种"打完才飞"），所以血条会跟着抬高、
+ * 阵营环投在下方——这些核心已经处理了，画笔只要脚下挂黑云。
+ *
+ * 暗影 8 条，几乎裹住——它是**最靠近仙帝**的那个（暗蚀 20，全包最高）。
+ * 也是三件里**唯一有动效的**（顶点惯例）。
+ */
+export function paintOffspring(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  paintHeir(ctx, opts, {
+    /* 袍子提亮：子嗣的暗影最多，如果袍子也深，人和影会糊成一片 */
+    robe: '#6b6076',
+    head: 'long',
+    scale: 1.06,
+    animated: true,
+    /*
+     * ⚠️ **暗影多 ≠ 暗影浓**（2026-12-13 第一版）。
+     *
+     * 8 条全按 0.62 的浓度画，人整个被盖住，读成"一团紫色的影"——
+     * 那就回到了"没有神志的怪物"，正是作者要避免的。
+     *
+     * **"人还看得见"是这一组不可破的底线**：先有人，才有"被缠着"。
+     * 所以子嗣的暗影**条数最多、但每条最淡**（`strandsAlpha` 调低），
+     * 读成"整个人被一圈一圈的烟裹住"，而不是"一团影"。
+     */
+    strandsAlpha: 0.42,
+    strands: [
+      /* 背后两条（绕得最远，出一格半） */
+      [[4.8, -13.6], [7.6, -17.0], [4.0, -19.4], [-1.2, -17.4]],
+      [[-4.0, -9.4], [-8.0, -11.2], [-7.4, -6.2], [-3.4, -4.2]],
+      /* 前面六条（横七竖八，几乎裹住） */
+      [[6.6, -8.8], [3.4, -11.8], [-3.0, -13.2], [-6.8, -10.4]],
+      [[5.8, -15.0], [2.2, -12.2], [-2.0, -14.4], [-5.4, -15.8]],
+      [[-6.0, -7.8], [-2.4, -6.0], [2.2, -7.4], [5.6, -5.8]],
+      [[-5.2, -12.6], [-1.6, -11.0], [1.6, -12.8], [4.6, -11.4]],
+      [[1.2, -17.6], [-1.2, -15.8], [1.8, -16.6], [3.0, -14.6]],
+      [[-3.0, -15.8], [0.4, -14.2], [2.6, -15.4], [4.2, -13.8]],
+    ],
+  });
+}
