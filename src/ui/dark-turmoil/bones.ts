@@ -532,19 +532,59 @@ export function paintBoneCorpse(ctx: CanvasRenderingContext2D, opts: AngledUnitP
 
   const bone = BONE.body;
   const boneLit = BONE.light;
-  const boneDark = BONE.dark;
 
-  /* ── ⓪ 贴地的血影（它自己会渗血，影子偏红） ───────────────────── */
+  /*
+   * ══════════════════════════════════════════════════════════════
+   *  尸骸 第二版（2026-12-13）
+   *
+   *  用户三条，第一条我之前看漏了：
+   *   「这个站姿和骸骨也不一样啊，再去看看标准站姿是怎么摆的」
+   *   「理论上这个尸骸是组装了一整块血肉的，所以除了一个手臂可以留一些
+   *     骷髅特征其他部分应该都是'正常'的」
+   *   「并且还可以多一些血肉的额外肢体来体现组装了血肉的特征」
+   * ══════════════════════════════════════════════════════════════
+   *
+   * ── ① 站姿：**照抄标准人的腿** ────────────────────────────────
+   *
+   * 第一版我按骸骨的细骨腿画（腿宽 1.0、脚 ±2.0），那是**骨架**的宽度。
+   * 尸骸身上有肉，腿就该是**正常人的腿围**：
+   *
+   *   `drawSwordsmanSoldier` 的腿（`angled-units-fantasy-era2a.ts` 186~190 行）：
+   *     腿根 ±1.8 → 脚 ±3.0（`stride` 再乘 1.0 / 0.78，前后错开）
+   *     外加一块脚掌（宽 2.0、从 -2.9 到 -0.9）
+   *
+   * 所以：**腿根宽 1.8、脚掌分开到 ±3.3、两脚前后错开、有靴子状的脚掌**。
+   *
+   * ── ② 整体：**除了右臂，其余都是"正常"的 ──────────────────────
+   *
+   * "组装了一整块血肉" —— 它不是一个"骨上贴了几块肉"的东西，
+   * 而是**一具有肉的尸体，只有一条手臂还是干的骨**。
+   *
+   * 所以画法整个反过来了：
+   *   · **身体 = 血肉**（正常人的躯干、头、四肢）
+   *   · **只有右臂 = 裸骨**（这是唯一的"骷髅特征"）
+   *
+   * 这样它和骸骨的区别才成立：**一个几乎全是肉，一个全是骨**。
+   * 上一版"半骨半肉"是错的，那是"拼了一半"，不是"组装了一整块血肉"。
+   *
+   * ── ③ 额外肢体：体现"组装" ────────────────────────────────────
+   *
+   * 血肉那一套已经验证过：**多手脚、不对称、有肘弯、有手掌**。
+   * 尸骸额外长 **两条**（都在躯干上），比血肉少——它是"拼装物"，
+   * 不是"长过头"。
+   */
+
+  /* ═══ ⓪ 影子（有肉，比骸骨重） ═══ */
   ctx.beginPath();
-  ctx.ellipse(0.4, 0.5, 5.2, 1.9, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(40,14,20,0.38)';
+  ctx.ellipse(0.5, 0.5, 5.8, 2.1, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(38,12,20,0.4)';
   ctx.fill();
 
-  /* ── ① 底光：暗红（比骸骨更"湿"，更沉） ─────────────────────── */
+  /* ═══ ① 底光：暗红（比骸骨更沉，它血更多） ═══ */
   for (const [cx, cy, rx, ry, a] of [
-    [0.2, SK.chest + 3.6, 6.6, 9.2, 0.24],
-    [-1.6, SK.chest + 0.4, 4.8, 6.4, 0.18],
-    [1.8, SK.hip - 2.2, 4.6, 5.6, 0.16],
+    [0.2, SK.chest + 3.6, 7.0, 9.6, 0.26],
+    [-1.6, SK.chest + 0.4, 5.0, 6.6, 0.2],
+    [1.8, SK.hip - 2.2, 4.8, 5.8, 0.17],
   ] as const) {
     const g = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, Math.max(rx, ry));
     g.addColorStop(0, `rgba(150,28,26,${a})`);
@@ -557,176 +597,231 @@ export function paintBoneCorpse(ctx: CanvasRenderingContext2D, opts: AngledUnitP
   }
 
   /*
-   * ── ② 腿骨：**一根不加肉**（它还是具骨架的证据）
-   * 照抄骸骨的坐标，只把颜色压暗一档——被肉包着的骨头不透光。
-   */
-  poly(ctx, [
-    [-1.9, SK.hip + 0.2], [-0.9, SK.hip + 0.2],
-    [-2.3, SK.foot - 0.1], [-2.9, SK.foot - 0.5],
-  ], boneDark, EDGE, 0.5);
-  poly(ctx, [
-    [0.9, SK.hip + 0.2], [1.9, SK.hip + 0.2],
-    [2.05, SK.foot - 0.1], [1.35, SK.foot - 0.5],
-  ], bone, EDGE, 0.5);
-
-  /* ── ③ 骨盆 + 脊柱（同骸骨，压暗） ─────────────────────────── */
-  poly(ctx, [[-2.2, SK.hip - 0.8], [2.1, SK.hip - 0.7],
-    [2.35, SK.pelvisBot], [-2.25, SK.pelvisBot - 0.2]], boneDark, EDGE, 0.48);
-
-  const lean = 0.5;
-  poly(ctx, [
-    [-0.5, SK.hip - 0.6], [0.5, SK.hip - 0.6],
-    [lean + 0.55, SK.chest], [lean - 0.55, SK.chest],
-  ], boneDark, EDGE, 0.5);
-
-  /* ── ④ **胸腔：骨架上已经爬满了肉** ──────────────────────────
+   * ═══ ② **腿：标准人的腿围 + 脚掌** ═══
    *
-   * 这是"拼装"最明显的地方：肋骨的缝隙里塞着肉。
-   * 画法：先铺一层**肉的底**（比胸腔大一圈，边缘不规则），
-   * 再把**肋骨**画在肉的上面——于是读成"肉从肋骨缝里鼓出来"。
-   *
-   * ⚠️ 顺序是"肉在下、骨在上"（不是肉盖骨）：
-   * 骨在肉上面，才像"骨架撑着肉"；肉在骨上面，就成了"穿着肉衣服"。
+   * 照 `drawSwordsmanSoldier`：腿根 ±1.8 → 脚 ±3.0，前后错开。
+   * 颜色用血肉（`BLOOD.body`），不是骨色。
    */
-  {
-    /*
-     * ⚠️ **肉块不能盖满整个胸腔**（2026-12-13 第一版）。
-     *
-     * 第一版让肉的底比胸腔大一圈（±2.6~3.4），结果肋骨**全部被埋进去**，
-     * 上半身读成一个"红背心"——腿是骨色的，上下成了两个人。
-     *
-     * 现在：肉只占**左半边 + 肋缝之间**，宽度收到 ±1.9（胸腔是 ±2.2）。
-     * 右边一半露出**干净的骨**——"骨撑着肉"就成立了。
-     *
-     * 判据：**每个方向都要有骨露出来**。
-     * 只要有一侧被肉完全糊住，那一边就变成"肉体"，全身的比例就散了。
-     */
-    ctx.beginPath();
-    ctx.moveTo(-1.9, SK.ribBot - 0.6);
-    ctx.bezierCurveTo(-2.7, SK.ribBot - 2.2, -2.4, SK.chest + 1.6, -1.4, SK.chest + 0.4);
-    ctx.bezierCurveTo(-0.7, SK.chest - 0.4, 0.6, SK.chest - 0.2, 1.1, SK.chest + 0.8);
-    ctx.bezierCurveTo(1.7, SK.chest + 2.2, 1.4, SK.ribBot - 2.0, 1.0, SK.ribBot - 0.8);
-    ctx.quadraticCurveTo(-0.4, SK.ribBot + 0.4, -1.9, SK.ribBot - 0.6);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(122,36,46,0.96)';
-    ctx.fill();
-    /* 肉的高光（左上，**碎**的：两三块小的，不是一大片渐变） */
-    for (const [cx, cy, rx, ry, a] of [
-      [-1.2, SK.chest + 1.2, 0.9, 0.7, 0.5],
-      [-0.6, SK.chest + 2.6, 0.6, 0.45, 0.4],
-      [-1.5, SK.ribBot - 1.8, 0.6, 0.42, 0.35],
-    ] as const) {
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, -0.2, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(196,116,120,${a})`;
-      ctx.fill();
-    }
-    /* 暗处（右下） */
-    ctx.beginPath();
-    ctx.ellipse(1.5, SK.ribBot - 1.2, 1.0, 1.5, 0.2, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(62,16,26,0.45)';
-    ctx.fill();
-  }
-  /* 肋骨画在肉上面：三道横骨，**只画出露在外面的部分** */
-  for (let i = 0; i < 3; i += 1) {
-    const y = SK.chest + 1.0 + i * 1.55;
-    const half = SK.ribHalf * (0.94 + i * 0.04);
-    poly(ctx, [
-      [-half, y], [half, y], [half, y + 0.52], [-half, y + 0.5],
-    ], i === 0 ? boneLit : bone, EDGE_SOFT, 0.4);
-  }
-  /* 胸骨：中间一根竖的，压在肋骨上 */
+  /* 后腿（暗，往后撤一点） */
   poly(ctx, [
-    [lean - 0.34, SK.chest + 0.6], [lean + 0.34, SK.chest + 0.6],
-    [lean + 0.3, SK.ribBot - 0.2], [lean - 0.3, SK.ribBot - 0.2],
-  ], boneLit, EDGE, 0.4);
+    [-2.2, SK.hip + 0.4], [-0.5, SK.hip + 0.2],
+    [-2.3, SK.foot - 0.2], [-3.9, SK.foot - 0.4],
+  ], 'rgba(96,28,40,0.98)', EDGE, 0.5);
+  /* 后脚掌 */
+  poly(ctx, [
+    [-4.0, SK.foot - 0.9], [-2.2, SK.foot - 0.7],
+    [-2.1, SK.foot + 0.3], [-4.2, SK.foot + 0.2],
+  ], 'rgba(72,20,30,0.98)', EDGE, 0.44);
 
-  /*
-   * ── ⑤ 肩上的肉瘤（**挂在骨头上**，不是长在身上）
-   *
-   * 位置压在肩线上，边缘**包住**肩关节——这样读成"骨头顶着一块肉"。
-   */
-  for (const [cx, cy, r, lit] of [
-    [-2.4, SK.chest + 0.4, 1.5, 0.72],
-    [2.6, SK.chest + 0.8, 1.2, 0.55],
-  ] as const) {
-    /* 暗底（往下偏，让它"坐"在肩上） */
-    blobSoft(ctx, cx, cy + r * 0.4, r * 1.05, r * 0.85, 'rgba(86,22,34,0.95)', 0.62);
-    /* 亮顶（左上） */
-    blobSoft(ctx, cx - r * 0.22, cy - r * 0.26, r * 0.76, r * 0.6, 'rgba(178,88,96,0.95)', lit);
-  }
+  /* 前腿（亮，往前迈） */
+  poly(ctx, [
+    [0.4, SK.hip + 0.2], [2.1, SK.hip + 0.4],
+    [3.1, SK.foot - 0.1], [1.6, SK.foot - 0.4],
+  ], 'rgba(136,44,56,0.98)', EDGE, 0.5);
+  /* 前脚掌 */
+  poly(ctx, [
+    [1.4, SK.foot - 0.7], [3.3, SK.foot - 0.5],
+    [3.4, SK.foot + 0.4], [1.2, SK.foot + 0.3],
+  ], 'rgba(104,32,44,0.98)', EDGE, 0.44);
 
-  /* ── ⑥ 手臂骨：**右臂露骨、左臂带肉**（不对称才像"拼的"） ────── */
-  /* 右臂（近侧）：整条露骨 */
-  poly(ctx, [
-    [2.6, SK.chest + 1.0], [3.6, SK.chest + 1.5],
-    [4.6, SK.ribBot + 1.2], [3.4, SK.ribBot + 0.8],
-  ], boneLit, EDGE, 0.46);
-  /*
-   * 左臂：上臂挂着肉、前臂露骨。
-   * ⚠️ 上臂要**往外拉**（-3.2 → -3.9），否则和胸腔的肉糊成一片，
-   * 读不出"这是两条东西"（2026-12-13 第一版）。
-   */
-  poly(ctx, [
-    [-2.6, SK.chest + 1.2], [-3.9, SK.chest + 1.7],
-    [-4.9, SK.ribBot + 2.2], [-3.6, SK.ribBot + 1.7],
-  ], 'rgba(116,32,44,0.96)', EDGE_SOFT, 0.44);
-  /* 前臂（露骨） */
-  poly(ctx, [
-    [-4.9, SK.ribBot + 2.2], [-3.6, SK.ribBot + 1.7],
-    [-4.2, SK.hip + 0.6], [-5.1, SK.hip + 1.0],
-  ], bone, EDGE, 0.44);
-
-  /*
-   * ── ⑦ 头骨 + **半张脸被肉糊住**
-   *
-   * "拼装"在脸上最刺眼：一半是干净的骨，一半是血肉。
-   * 这也是"尸骸"和"骸骨"一眼就能分开的地方。
-   */
-  const hy = SK.headY;
-  /* 头骨（同骸骨） */
-  poly(ctx, [
-    [-1.7, hy - 1.5], [1.5, hy - 1.5], [1.8, hy + 0.5],
-    [0.9, hy + 2.0], [-1.1, hy + 2.0], [-1.8, hy + 0.5],
-  ], bone, EDGE, 0.48);
-  /* 两个眼窝 */
-  for (const ex of [-0.85, 0.7]) {
-    ctx.beginPath();
-    ctx.ellipse(ex, hy + 0.1, 0.62, 0.56, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#241a16';
-    ctx.fill();
-  }
-  /* **左半张脸糊着肉**（盖住左边眼窝的一部分 + 颧骨） */
-  {
-    ctx.beginPath();
-    ctx.moveTo(-2.0, hy - 1.8);
-    ctx.bezierCurveTo(-0.6, hy - 2.1, -0.2, hy - 0.6, -0.5, hy + 0.9);
-    ctx.bezierCurveTo(-0.8, hy + 2.2, -1.7, hy + 2.4, -2.2, hy + 1.6);
-    ctx.bezierCurveTo(-2.6, hy + 0.6, -2.5, hy - 0.8, -2.0, hy - 1.8);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(128,40,50,0.96)';
-    ctx.fill();
-    /* 肉上一小块高光 */
-    ctx.beginPath();
-    ctx.ellipse(-1.5, hy - 0.8, 0.5, 0.4, -0.3, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(196,116,120,0.55)';
-    ctx.fill();
-  }
-  /* 右眼窝里一点暗红（它还在动） */
+  /* 腿上的高光（左前受光，一条竖的碎光） */
   ctx.beginPath();
-  ctx.ellipse(0.7, hy + 0.1, 0.3, 0.28, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(176,48,44,0.9)';
+  ctx.ellipse(1.1, SK.hip - 1.6, 0.5, 1.9, 0.06, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(196,116,120,0.42)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(-1.4, SK.hip - 1.2, 0.4, 1.6, -0.06, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(160,80,92,0.32)';
+  ctx.fill();
+
+  /* ═══ ③ 躯干：**一坨血肉**（不是骨架） ═══ */
+  /*
+   * 形状：宽肩窄腰的"人形"轮廓，但边**不规则**（肉是软的）。
+   * 宽度照标准人：肩 ±2.7、腰 ±2.2。
+   */
+  ctx.beginPath();
+  ctx.moveTo(-2.9, SK.chest + 0.6);
+  ctx.bezierCurveTo(-3.4, SK.chest + 3.0, -2.9, SK.ribBot - 1.2, -2.4, SK.ribBot + 0.2);
+  ctx.bezierCurveTo(-2.6, SK.hip - 1.6, -2.5, SK.hip - 0.4, -2.3, SK.hip + 0.6);
+  ctx.lineTo(2.3, SK.hip + 0.6);
+  ctx.bezierCurveTo(2.5, SK.hip - 0.4, 2.7, SK.hip - 1.6, 2.5, SK.ribBot + 0.2);
+  ctx.bezierCurveTo(3.0, SK.ribBot - 1.2, 3.5, SK.chest + 3.0, 2.9, SK.chest + 0.6);
+  ctx.quadraticCurveTo(0.0, SK.chest - 0.8, -2.9, SK.chest + 0.6);
+  ctx.closePath();
+  /* 渐变：左上亮、右下暗（肉的圆柱感） */
+  {
+    const g = ctx.createLinearGradient(-2.8, SK.chest, 2.8, SK.ribBot);
+    g.addColorStop(0, 'rgba(150,52,64,0.98)');
+    g.addColorStop(0.45, 'rgba(118,34,46,0.98)');
+    g.addColorStop(1, 'rgba(78,20,32,0.98)');
+    ctx.fillStyle = g;
+  }
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(58,16,24,0.5)';
+  ctx.lineWidth = 0.4;
+  ctx.stroke();
+
+  /* 躯干上的碎高光（大高光=光滑，碎高光=粗糙） */
+  for (const [cx, cy, rx, ry, a] of [
+    [-1.9, SK.chest + 1.6, 0.85, 0.6, 0.55],
+    [-1.2, SK.chest + 3.2, 0.7, 0.45, 0.45],
+    [-2.0, SK.ribBot - 0.6, 0.6, 0.42, 0.35],
+    [-1.4, SK.hip - 2.4, 0.55, 0.4, 0.3],
+  ] as const) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, -0.2, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(214,140,140,${a})`;
+    ctx.fill();
+  }
+  /* 两处肉瘤（鼓出来的，亮顶+暗底） */
+  for (const [cx, cy, r] of [
+    [-1.8, SK.chest + 2.4, 1.1],
+    [1.4, SK.ribBot - 0.8, 0.9],
+  ] as const) {
+    blobSoft(ctx, cx, cy + r * 0.42, r * 1.02, r * 0.82, 'rgba(74,18,30,0.9)', 0.6);
+    blobSoft(ctx, cx - r * 0.2, cy - r * 0.24, r * 0.74, r * 0.58, 'rgba(186,98,104,0.95)', 0.7);
+  }
+  /* 一道褶皱（暗线 + 亮沿） */
+  ctx.beginPath();
+  ctx.moveTo(-2.2, SK.ribBot + 0.4);
+  ctx.quadraticCurveTo(-0.6, SK.ribBot - 0.6, 1.2, SK.ribBot + 0.8);
+  ctx.strokeStyle = 'rgba(62,14,24,0.5)';
+  ctx.lineWidth = 0.5;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  /*
+   * ═══ ④ **唯一露骨的地方：右臂** ═══
+   *
+   * 「除了一个手臂可以留一些骷髅特征其他部分应该都是'正常'的」
+   *
+   * 这一条是它和"血肉"的区别所在——**它有一条干骨手臂**，
+   * 说明这具身体是拼凑的。位置在近侧（右），最容易被看见。
+   */
+  /* 上臂骨 */
+  poly(ctx, [
+    [2.7, SK.chest + 0.8], [3.6, SK.chest + 1.4],
+    [4.0, SK.ribBot + 2.6], [3.1, SK.ribBot + 2.2],
+  ], boneLit, EDGE, 0.45);
+  /* 前臂骨（细一点） */
+  poly(ctx, [
+    [4.0, SK.ribBot + 2.6], [3.1, SK.ribBot + 2.2],
+    [3.7, SK.hip + 0.8], [4.5, SK.hip + 1.2],
+  ], bone, EDGE, 0.45);
+  /* 骨节（肘/腕两处小圆，让它读成"骨头"不是"白肉"） */
+  for (const [jx, jy, jr] of [
+    [3.55, SK.ribBot + 2.4, 0.42],
+    [4.1, SK.hip + 1.0, 0.36],
+  ] as const) {
+    ctx.beginPath();
+    ctx.ellipse(jx, jy, jr, jr * 0.9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = boneLit;
+    ctx.fill();
+    ctx.strokeStyle = EDGE;
+    ctx.lineWidth = 0.35;
+    ctx.stroke();
+  }
+
+  /* ═══ ⑤ 左臂：**有肉**（正常人的手臂） ═══ */
+  poly(ctx, [
+    [-2.8, SK.chest + 1.0], [-3.8, SK.chest + 1.6],
+    [-4.8, SK.ribBot + 2.2], [-3.5, SK.ribBot + 1.6],
+  ], 'rgba(124,36,48,0.98)', EDGE, 0.46);
+  poly(ctx, [
+    [-4.8, SK.ribBot + 2.2], [-3.5, SK.ribBot + 1.6],
+    [-4.2, SK.hip + 0.8], [-5.2, SK.hip + 1.2],
+  ], 'rgba(104,30,42,0.98)', EDGE, 0.46);
+  /* 左臂高光 */
+  ctx.beginPath();
+  ctx.ellipse(-4.0, SK.ribBot + 1.4, 0.35, 0.9, -0.24, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(196,116,120,0.4)';
   ctx.fill();
 
   /*
-   * ── ⑧ 身上的血丝（血系那套：渐变描边，从骨缝里伸出来）
+   * ═══ ⑥ **额外两条肢体**（体现"组装了血肉"） ═══
    *
-   * 三根，起点在肉上、终点散掉——这是"血肉正在长"的读法。
+   * 血肉那套的三条经验全用上：
+   *   · **粗短**（宽 1.8~2.4，长 2.6~3.4，约 1.5:1）
+   *   · **有肘弯**（两段，中间折）
+   *   · **有扁掌 + 3 根短指**
+   *
+   * 位置：一条从左腰横着长出去（远的、暗的），
+   * 一条从右腰往下垂（近的、亮的）。**都不对称。**
    */
+  /* 左腰横着长出去的一条（远，暗） */
+  drawFleshLimb(ctx, -2.2, SK.ribBot - 0.6, -4.4, SK.ribBot + 0.4, -5.8, SK.ribBot - 0.8, 2.0, 0.32);
+  /* 右腰往下垂的一条 */
+  drawFleshLimb(ctx, 1.6, SK.hip - 3.4, 3.2, SK.hip - 1.8, 3.6, SK.hip + 0.2, 2.3, 0.7);
+
+  /*
+   * ═══ ⑦ 头：**有肉的头**，左半张脸糊着血 ═══
+   *
+   * 头骨只在一处露出来：**右眼眶边缘**（那是"骷髅特征"的第二处，
+   * 和右臂呼应——这两处说明它是拼的）。
+   */
+  const hy = SK.headY;
+  /*
+   * ⚠️ **头的肉要亮一些**（2026-12-13 第二版）。
+   *
+   * 第一版用了 `rgba(126,36,48)` 且只铺一层 `blobSoft`——
+   * 那是个**径向渐变**，中心亮、四周暗，叠在一起整个头就成了一团黑。
+   * 右眼窝那块"露出来的骨"被暗色吞掉，完全看不见。
+   *
+   * 现在：**先铺一层实心的深肉**（不用渐变，保证整块都是亮的），
+   * 再用渐变补暗部。顺序反了就会"越叠越黑"。
+   */
+  /* ① 实心底：整块都是肉色（**不是渐变**，否则中心之外全是暗的） */
+  ctx.beginPath();
+  ctx.moveTo(-2.1, hy - 1.6);
+  ctx.bezierCurveTo(-2.3, hy + 0.2, -1.8, hy + 1.8, -0.4, hy + 2.2);
+  ctx.bezierCurveTo(1.0, hy + 2.5, 2.2, hy + 1.4, 2.3, hy - 0.2);
+  ctx.bezierCurveTo(2.4, hy - 1.6, 1.2, hy - 2.2, 0.0, hy - 2.2);
+  ctx.bezierCurveTo(-1.2, hy - 2.2, -2.0, hy - 2.0, -2.1, hy - 1.6);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(146,50,60,0.99)';
+  ctx.fill();
+  /* ② 右下暗部（让头有体积） */
+  blobSoft(ctx, 1.2, hy + 1.0, 1.4, 1.3, 'rgba(82,22,34,0.8)', 0.62);
+  /* ③ 左上受光（碎的一块，不是整片） */
+  ctx.beginPath();
+  ctx.ellipse(-1.3, hy - 0.9, 0.75, 0.55, -0.3, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(196,118,120,0.5)';
+  ctx.fill();
+  /* ④ 左脸糊着血（更红更湿的一块） */
+  blobSoft(ctx, -1.15, hy + 0.1, 1.0, 1.3, 'rgba(176,66,72,0.9)', 0.66);
+  /* **右眼眶：露出骨**（这是唯一能看见"头骨"的地方） */
+  /*
+   * **右眼眶：露出骨**——这一块是"骷髅特征"的第二处（第一处是右臂）。
+   * 放大到 0.85 并且**不透明**，否则会被周围的暗肉吃掉。
+   */
+  ctx.beginPath();
+  ctx.ellipse(1.0, hy + 0.05, 0.92, 0.78, 0.1, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(236,226,200,1)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(120,100,80,0.6)';
+  ctx.lineWidth = 0.4;
+  ctx.stroke();
+  /* 眼窝本身 */
+  ctx.beginPath();
+  ctx.ellipse(0.95, hy + 0.12, 0.44, 0.4, 0.1, 0, Math.PI * 2);
+  ctx.fillStyle = '#241a16';
+  ctx.fill();
+  /* 眼窝里一点暗红（它还在动） */
+  ctx.beginPath();
+  ctx.ellipse(0.95, hy + 0.12, 0.2, 0.18, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(184,52,46,0.95)';
+  ctx.fill();
+  /* 左眼的暗窝（被肉盖住，只有一个凹陷） */
+  ctx.beginPath();
+  ctx.ellipse(-0.9, hy + 0.2, 0.5, 0.42, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(64,16,26,0.75)';
+  ctx.fill();
+
+  /* ═══ ⑧ 血丝（从肉缝里伸出来） ═══ */
   for (const [x0, y0, cx, cy, x1, y1, w] of [
-    [-2.2, SK.chest + 2.2, -4.2, SK.chest + 3.6, -5.4, SK.chest + 2.0, 0.5],
-    [2.2, SK.ribBot - 1.4, 4.0, SK.ribBot - 2.6, 5.2, SK.ribBot - 1.0, 0.42],
-    [0.4, SK.hip - 2.2, -1.6, SK.hip - 3.4, -2.6, SK.hip - 2.0, 0.38],
+    [-2.6, SK.chest + 2.4, -4.6, SK.chest + 3.8, -5.8, SK.chest + 2.2, 0.5],
+    [2.4, SK.ribBot - 1.6, 4.2, SK.ribBot - 2.8, 5.4, SK.ribBot - 1.2, 0.42],
+    [0.4, SK.hip - 2.4, -1.6, SK.hip - 3.6, -2.8, SK.hip - 2.2, 0.38],
   ] as const) {
     const g = ctx.createLinearGradient(x0, y0, x1, y1);
     g.addColorStop(0, 'rgba(150,44,56,0.85)');
@@ -741,6 +836,75 @@ export function paintBoneCorpse(ctx: CanvasRenderingContext2D, opts: AngledUnitP
   }
 
   ctx.restore();
+}
+
+/**
+ * 一条**有血肉的手脚**（尸骸的额外肢体用）。
+ *
+ * 三条经验（血肉那一轮验证过的，照抄）：
+ *   · 粗短（宽 1.8~2.4、长 2.6~3.4，约 1.5:1）
+ *   · **有肘弯**（两段，中间折一下）
+ *   · **扁掌 + 3 根短指**（掌宽 = 手臂 × 1.55，指长 = 掌宽 × 0.30）
+ *
+ * 参数从肩 → 肘 → 腕。
+ */
+function drawFleshLimb(
+  ctx: CanvasRenderingContext2D,
+  x0: number, y0: number, ex: number, ey: number, x1: number, y1: number,
+  w: number, lit: number,
+): void {
+  const baseCol = lit > 0.5 ? 'rgba(150,50,62,0.98)' : 'rgba(108,30,42,0.98)';
+  const darkCol = lit > 0.5 ? 'rgba(96,26,38,0.6)' : 'rgba(70,18,30,0.6)';
+
+  const seg = (ax: number, ay: number, bx: number, by: number, wa: number, wb: number): void => {
+    const dx = bx - ax, dy = by - ay;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    poly(ctx, [
+      [ax + nx * wa * 0.5, ay + ny * wa * 0.5],
+      [bx + nx * wb * 0.5, by + ny * wb * 0.5],
+      [bx - nx * wb * 0.5, by - ny * wb * 0.5],
+      [ax - nx * wa * 0.5, ay - ny * wa * 0.5],
+    ], baseCol, 'rgba(58,16,24,0.45)', 0.4);
+    /* 暗面 */
+    ctx.beginPath();
+    ctx.moveTo(ax + nx * wa * 0.12, ay + ny * wa * 0.12);
+    ctx.lineTo(bx + nx * wb * 0.12, by + ny * wb * 0.12);
+    ctx.lineTo(bx + nx * wb * 0.48, by + ny * wb * 0.48);
+    ctx.lineTo(ax + nx * wa * 0.48, ay + ny * wa * 0.48);
+    ctx.closePath();
+    ctx.fillStyle = darkCol;
+    ctx.fill();
+  };
+
+  seg(x0, y0, ex, ey, w, w * 0.92);
+  seg(ex, ey, x1, y1, w * 0.88, w * 0.78);
+
+  /* 手掌 + 3 根短指 */
+  const dx = x1 - ex, dy = y1 - ey;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len, uy = dy / len;
+  const nx = -uy, ny = ux;
+  const pw = w * 1.55;
+  const ph = w * 0.95;
+  poly(ctx, [
+    [x1 + nx * pw * 0.5, y1 + ny * pw * 0.5],
+    [x1 + ux * ph * 0.5 + nx * pw * 0.34, y1 + uy * ph * 0.5 + ny * pw * 0.34],
+    [x1 + ux * ph * 0.5 - nx * pw * 0.34, y1 + uy * ph * 0.5 - ny * pw * 0.34],
+    [x1 - nx * pw * 0.5, y1 - ny * pw * 0.5],
+  ], baseCol, 'rgba(58,16,24,0.5)', 0.4);
+  for (const off of [-0.22, 0, 0.22]) {
+    const fx = x1 + ux * ph * 0.36 + nx * pw * off;
+    const fy = y1 + uy * ph * 0.36 + ny * pw * off;
+    const tx = fx + ux * pw * 0.30;
+    const ty = fy + uy * pw * 0.30;
+    poly(ctx, [
+      [fx - nx * pw * 0.09, fy - ny * pw * 0.09],
+      [fx + nx * pw * 0.09, fy + ny * pw * 0.09],
+      [tx + nx * pw * 0.045, ty + ny * pw * 0.045],
+      [tx - nx * pw * 0.045, ty - ny * pw * 0.045],
+    ], baseCol);
+  }
 }
 
 /** 一团软的东西（径向渐变，无硬边）。血系那套的复刻。 */
