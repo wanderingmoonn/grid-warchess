@@ -555,6 +555,15 @@ function drawLevySoldier(
  * 绘制指定兵种的斜俯视微缩模型 + 底座战术标识 + 血条/行动点/选中与目标准星。
  * 返回估算的屏幕包围框，供正俯视命中和斜俯视轮廓采样使用。
  */
+/**
+ * 血条相对单位**脚下**的固定偏移。
+ *
+ * 全场统一一个数：所有单位到血条的距离一样，玩家不用重新找。
+ * **飞行单位不特殊处理**——它的 `opts.y` 本身已经抬高了（`lift` 里加了 10），
+ * 血条自然跟着抬起来，于是同格有飞行+地面单位时两条血条一高一低，不会重合。
+ */
+const BAR_OFFSET = 4.6;
+
 export function paintAngledUnit(
   ctx: CanvasRenderingContext2D,
   opts: AngledUnitPaintOpts,
@@ -562,15 +571,26 @@ export function paintAngledUnit(
   const spec = BUILTIN_UNIT_SPECS[opts.typeId] ?? customSpecs.get(opts.typeId);
   const hitTop = spec?.hitTop ?? 27;
   /*
-   * ── 血条永远贴在脚下（用户 2026-12-13 定）──────────────────────────
+   * ── 血条：**相对主体固定，跟着主体一起抬高**（用户 2026-12-13 第二版）──
    *
-   * 「血条就应该一直贴地，一会在脚下一会在头上玩家根本分不清该看哪里。」
+   * 第一版我理解成"血条钉在地面上"，错了。用户修正：
+   * 「血条还是要上下移动，但是要在单位下面，因为有时候会有飞行单位和地面单位
+   *   位置重合的情况，这时候血条就会重合。所以单位因为飞行抬高了多少，
+   *   血条就要跟着同步抬高。」
    *
-   * 所以**没有"血条高度"这个旋钮**，扩展也不许设：血条画在脚下环的位置。
-   * 地面单位在 0.6、空中单位投在正下方地格 10.2 —— 都在这条线上。
+   * 所以：
+   *   · `BAR_OFFSET` 是血条**相对单位脚下**的固定偏移——它永远在脚下；
+   *   · 飞行单位的 `opts.y` 本身已经含了 `+10` 的抬升（见 `angled-board.ts`
+   *     的 `lift = heightAt + (airborne ? 10 : 0)`），所以血条**自动跟随抬高**；
+   *   · 同一格同时有飞行单位和地面单位时，两个血条自然一高一低，不再重合。
+   *
+   * 为什么地面单位用 4.6、飞行单位也用 4.6：两者都相对自己脚下算，
+   * 差值全部来自 `opts.y`。**不要在这里再区分空中/地面**——那会双重计算。
+   *
+   * `BAR_OFFSET` 仍然不给扩展调（没有 `barY` 旋钮）：偏移是核心定的，
+   * 这样全场血条到脚底的距离完全一致。
    */
-  const ringY = opts.airborne ? 10.2 : 0.6;
-  const barY = ringY + 4.6;
+  const barY = BAR_OFFSET;
   const hitBottom = barY + 2.8;
   if (opts.fitToCell !== undefined) {
     const width = Math.max(29, ((spec?.ringRx ?? 9.8) + 2.5) * 2);
@@ -604,6 +624,14 @@ export function paintAngledUnit(
   if (!spec?.waterUnit) {
     const baseRx = spec?.ringRx ?? 9.8;
     const baseRy = spec?.ringRy ?? 4.2;
+    /*
+     * ⚠️ **环和血条不是一回事**（2026-12-13）：
+     *   · 环 = "这个单位占哪一格"，所以飞行单位的环**钉在正下方地面**（10.2）；
+     *   · 血条 = "这个单位还剩多少血"，跟着**主体**一起抬高（见上面 BAR_OFFSET）。
+     * 第一版把两者合成一个 `ringY`，结果飞行单位的血条也钉到了地面，
+     * 和同一格的地面单位血条重合。
+     */
+    const ringY = opts.airborne ? 10.2 : 0.6;
     ctx.save();
     if (opts.airborne && !selected && !target) {
       ctx.setLineDash([3.2, 2.2]);

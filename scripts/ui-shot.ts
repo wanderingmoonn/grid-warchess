@@ -1490,6 +1490,19 @@ if (ARGS.includes('angled')) {
        */
       add2('solo-ref-qi', 'qi-cultivator', 4, 6, 'A');
       add2('solo-ref-sword', 'sword-cultivator', 8, 6, 'A');
+      /*
+       * `stack`：**同一格上空中 + 地面各一个**，专门验血条会不会重合。
+       * 这是用户 2026-12-13 提的场景：「有时候会有飞行单位和地面单位位置重合」。
+       */
+      if (ARGS.includes('stack')) {
+        /*
+         * 同一格：地面一个（骸骨，有画笔）+ 空中一个（修士，有画笔）。
+         * 用两个**都画得出**的东西，才看得出两条血条有没有重合。
+         */
+        add2('stack-ground', 'bone-skeleton', 6, 3, 'B');
+        add2('stack-air', 'qi-cultivator', 6, 3, 'A');
+        (placed[placed.length - 1] as { layer?: string }).layer = 'air';
+      }
       scene.units = [...scene.units, ...placed] as never;
       console.log('[darkturmoil] 单件特写:', id);
     } else if (ARGS.includes('shadows')) {
@@ -1590,11 +1603,11 @@ if (ARGS.includes('angled')) {
     for (let i = 0; i < 3; i += 1) { await click('[data-act="zoom-in"]'); await sleep(120); }
     await sleep(400);
     const box = await evaluate(`(() => {
-      var a = window.__boardPoint.of(3, 6), b = window.__boardPoint.of(9, 6);
+      var a = window.__boardPoint.of(5, 3), b = window.__boardPoint.of(7, 3);
       if (!a || !b) return null;
       var top = Math.min(a.clientY, b.clientY);
-      return { x: Math.min(a.clientX, b.clientX) - 55, y: top - 80,
-               width: Math.abs(b.clientX - a.clientX) + 110, height: 130 };
+      return { x: Math.min(a.clientX, b.clientX) - 60, y: top - 110,
+               width: Math.abs(b.clientX - a.clientX) + 120, height: 175 };
     })()`) as { x: number; y: number; width: number; height: number } | null;
     if (box) await shot('30-solo', { ...box, scale: 6 });
     else console.log('[solo] 拿不到坐标');
