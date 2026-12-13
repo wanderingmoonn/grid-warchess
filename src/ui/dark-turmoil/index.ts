@@ -28,6 +28,7 @@ import type { AngledUnitHitQuad, AngledUnitPaintOpts } from '../angled-units.ts'
 import { registerAngledUnitArt, registerAnimatedUnitArt } from '../angled-units.ts';
 import { paintBoneCorpse, paintBoneSkeleton, paintBoneUnnamed } from './bones.ts';
 import { paintDescendant, paintKindred, paintOffspring } from './kindred.ts';
+import { paintBlackCocoon, paintBlackLocust, paintUnnamable } from './unnamable.ts';
 import { paintShade, paintShadowBeast, paintShadowLord } from './shadows.ts';
 import { paintBloodCore, paintBloodPool, paintFlesh } from './blood.ts';
 
@@ -84,9 +85,9 @@ const BONE_SPECS: Record<string, Spec> = {
 
 /** 诡异系：黑蝗（空中）/ 黑茧（建筑，不动）/ 诡异（空中）。 */
 const ROT_SPECS: Record<string, Spec> = {
-  'black-locust': { paint: null, ringRx: 7.4, ringRy: 3.4, hitTop: 12 },
-  'black-cocoon': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 20 },
-  'unnamable': { paint: null, ringRx: 10.4, ringRy: 4.5, hitTop: 25 },
+  'black-locust': { paint: paintBlackLocust, ringRx: 7.4, ringRy: 3.4, hitTop: 12, animated: true },
+  'black-cocoon': { paint: paintBlackCocoon, ringRx: 10.2, ringRy: 4.4, hitTop: 20 },
+  'unnamable': { paint: paintUnnamable, ringRx: 10.4, ringRy: 4.5, hitTop: 25 },
 };
 
 /** 眷属三兵：人形，灰皮黑眼。子嗣会飞。 */
