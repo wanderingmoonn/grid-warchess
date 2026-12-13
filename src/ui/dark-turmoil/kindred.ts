@@ -354,11 +354,20 @@ function paintRobedFigure(
         const px = gx + (ex - gx) * k;
         const py = gy + (ey - gy) * k;
         /* 靠近握把细一点，中间略粗（剑身中段最亮） */
-        const rr = (1.5 - Math.abs(k - 0.55) * 1.4) * (0.6 + ga * 0.7);
+        /*
+         * ⚠️ **红光要够大够亮**（2026-12-13 第十一版，用户：「这个剑的红光不明显」）。
+         *
+         * 第一版：半径 1.5、alpha 0.42 —— 而剑身自己就有 1.0 宽，
+         * 光只比剑宽一点点，**被剑身整个盖住了**。
+         *
+         * 现在：半径 3.4（**比剑宽 3 倍多**），alpha 提到 0.75。
+         * 光必须**明显宽出剑身**才看得见——贴着剑的光等于没有。
+         */
+        const rr = (2.7 - Math.abs(k - 0.55) * 2.0) * (0.55 + ga * 0.7);
         const g = ctx.createRadialGradient(px, py, 0.1, px, py, Math.max(rr, 0.2));
-        g.addColorStop(0, `rgba(226,52,40,${(0.42 * ga).toFixed(3)})`);
-        g.addColorStop(0.5, `rgba(190,32,30,${(0.2 * ga).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(150,20,24,0)');
+        g.addColorStop(0, `rgba(255,96,72,${(0.62 * ga).toFixed(3)})`);
+        g.addColorStop(0.45, `rgba(226,44,38,${(0.38 * ga).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(160,20,26,0)');
         ctx.beginPath();
         ctx.ellipse(px, py, rr, rr * 0.82, 0, 0, Math.PI * 2);
         ctx.fillStyle = g;
@@ -381,6 +390,40 @@ function paintRobedFigure(
       [ex - nx * 0.02, ey - ny * 0.02],
       [gx + nx * sw * 0.1, gy + ny * sw * 0.1],
     ], '#dbe2ea');
+
+    /*
+     * **剑身自己发红光**（画在剑身之上）。
+     *
+     * 只画剑"下面"的光晕还不够——剑身是浅灰的，会把光挡住，
+     * 远处读成"一把普通的剑 + 一圈可疑的红边"。
+     *
+     * 这一层让**刃口本身透出红色**：沿剑身铺一条渐变的红，
+     * 越靠中段越浓。这样"剑在发光"和"剑旁边有光"是两件事，都要有。
+     */
+    if (swordGlow > 0.02) {
+      const gp2 = animated ? 0.8 + Math.sin((t / 2.4) * Math.PI * 2) * 0.2 : 1;
+      const g2 = ctx.createLinearGradient(gx, gy, ex, ey);
+      g2.addColorStop(0, `rgba(255,70,56,${(0.24 * swordGlow * gp2).toFixed(3)})`);
+      g2.addColorStop(0.45, `rgba(255,104,80,${(0.5 * swordGlow * gp2).toFixed(3)})`);
+      g2.addColorStop(0.88, `rgba(255,58,48,${(0.42 * swordGlow * gp2).toFixed(3)})`);
+      g2.addColorStop(1, `rgba(255,236,216,${(0.6 * swordGlow * gp2).toFixed(3)})`);
+      ctx.beginPath();
+      ctx.moveTo(gx + nx * sw * 0.82, gy + ny * sw * 0.82);
+      ctx.lineTo(ex + nx * 0.04, ey + ny * 0.04);
+      ctx.lineTo(ex - nx * 0.04, ey - ny * 0.04);
+      ctx.lineTo(gx - nx * sw * 0.82, gy - ny * sw * 0.82);
+      ctx.closePath();
+      ctx.fillStyle = g2;
+      ctx.fill();
+      /* 刃口那道最亮的线（整把剑的"发光中心"） */
+      ctx.beginPath();
+      ctx.moveTo(gx + nx * sw * 0.15, gy + ny * sw * 0.15);
+      ctx.lineTo(ex, ey);
+      ctx.strokeStyle = `rgba(255,214,196,${(0.75 * swordGlow * gp2).toFixed(3)})`;
+      ctx.lineWidth = 0.26;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
     /* 护手（横的一小条，垂直于剑身） */
     poly(ctx, [
       [gx + ux * 0.15 + nx * 1.35, gy + uy * 0.15 + ny * 1.35],
