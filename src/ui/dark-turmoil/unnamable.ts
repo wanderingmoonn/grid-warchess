@@ -36,6 +36,20 @@ import { paintVoidCloud } from './cloud.ts';
 
 /* ───────────────────────────── 工具 ───────────────────────────── */
 
+/** 画一个多边形（**不描边**——描边是绘画痕迹，见诡异的第四版） */
+function poly(
+  ctx: CanvasRenderingContext2D,
+  pts: ReadonlyArray<readonly [number, number]>,
+  fill: string,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(pts[0]![0], pts[0]![1]);
+  for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i]![0], pts[i]![1]);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
 /** 一条线段（描边） */
 function line(
   ctx: CanvasRenderingContext2D,
@@ -440,157 +454,162 @@ export function paintUnnamable(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
   const AIR_H = 10;
   const air = opts.airborne;
 
-  /* ═══ ① 影子 / 黑云（人形飞行单位，共用公用黑云）═══ */
+  /* ═══ 影子 / 黑云（人形飞行单位，共用公用黑云）═══ */
   if (air) {
     ctx.beginPath();
     ctx.ellipse(0.4, AIR_H + 0.6, 4.0, 1.5, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(22,8,16,0.2)';
+    ctx.fillStyle = 'rgba(18,8,14,0.2)';
     ctx.fill();
     paintVoidCloud(ctx);
   } else {
     ctx.beginPath();
     ctx.ellipse(0.4, 0.5, 5.2, 1.9, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(26,10,18,0.36)';
+    ctx.fillStyle = 'rgba(20,10,14,0.36)';
     ctx.fill();
   }
 
   /*
    * ══════════════════════════════════════════════════════════════
-   *  **诡异：一个"比例全都不对"的人形**（2026-12-13 第三版）
+   *  **诡异：回到第一版的轮廓**（2026-12-13 第四版）
    *
-   *  作者：「这个诡异现在看上去不是诡异感，而是涂鸦感受，反而之前那个轮廓更诡异一些。
-   *         直接画成**高度左右对称的，没有描边的，暗绿脏绿的，
-   *         头大肩宽身短腿长手臂长**的人形。」
+   *  作者：「算了这个轮廓还是没有之前第一版的好，把第一版的那个腿改成对称的2条，
+   *         头顶的东西去掉，眼睛去掉，颜色改成黑绿墨绿就行了，不要描边。」
    * ══════════════════════════════════════════════════════════════
    *
-   * ── 第二版为什么成了"涂鸦感" ────────────────────────────────────
+   * ── 四版走下来，结论 ────────────────────────────────────────────
    *
-   * 我上一版用了：
-   *   · **1.15 的硬黑描边** + **miter 尖角**  → 这是**绘画痕迹**
-   *   · 折线拼出来的轮廓                → 折线是"画出来的"
+   * | 版 | 做法 | 结果 |
+   * |---|---|---|
+   * | 1 | 不对称 + 多肢体 + 说不清 | **轮廓对**，但 3 条腿、有角、有眼睛 |
+   * | 2 | 正常比例 + 平涂 + 硬描边 | **涂鸦**（描边是绘画痕迹） |
+   * | 3 | 正常比例 + 无描边 + 比例全错 | 干净，但**不如第 1 版的轮廓** |
+   * | 4 | **第 1 版轮廓 + 四处修正** | ← 现在这个 |
    *
-   * **描边=涂鸦**：涂鸦的标志就是"有轮廓线"。
-   * 而且尖角折线让它看起来像"手画的贴纸"，不是"一个东西"。
+   * 第 1 版的轮廓是对的：一个"说不出是人还是什么东西"的团块，
+   * 肩宽得不合理、躯干和肩矛盾、头是一团不清楚的黑。
    *
-   * ── 第三版：**去掉描边，让它自己成为形状** ──────────────────────
+   * ── 只改四处 ────────────────────────────────────────────────────
    *
-   *   · **没有任何描边**（纯色块，边缘就是形状的边界）
-   *   · **高度左右对称**（不是"歪"，是"对得过分整齐"）
-   *   · 用**曲线**而不是折线（肉是有弧度的，折线是画出来的）
-   *   · 颜色**暗绿脏绿**（比上一版的亮绿沉下去）
+   *   ① **腿：3 条 → 对称的 2 条**
+   *      3 条是"怪物"——玩家一眼说出"它有三条腿"，**解释完了就不诡异了**。
+   *      正常二足、但整体感觉不对，才会让人说"哪儿怪"。
    *
-   * ── 诡异感从"比例"来，不从"画法"来 ────────────────────────────
+   *   ② **头顶那根角：去掉**
+   *      "像角又像肢"太具体。一具体就成"角色设计"：有角的怪物，玩家立刻理解。
    *
-   *   头**太大**（占身高 1/3，正常是 1/7~1/8）
-   *   肩**太宽**（比胯宽一倍多）
-   *   身**太短**（肩到胯只有头的 1.2 倍）
-   *   腿**太长**（占身高一半）
-   *   手臂**太长**（垂到手以下、快到膝盖）
+   *   ③ **眼睛：去掉**
+   *      有眼睛就有"它在看着我"——那是**敌意**，也是"角色"。
+   *      没有眼睛的东西，你无法确认它有没有在注意你，**这才是"不可言说"**。
    *
-   * **每一项都接近人，但没有一项是对的。**
-   * 这和"多一条腿"不一样——多一条腿是"怪物"，比例不对是"**这东西不对劲**"。
-   *
-   * > 而且它是**左右完全对称**的：对称意味着"这不是活物"——
-   * > 活的东西总有一点点不对称。太对称 = 像剪出来的 = 不对。
+   *   ④ **颜色：黑绿墨绿；不要描边**
+   *      描边 = 绘画痕迹（第二版的教训）。
    */
-  const FLAT = '#4a5a32';       /* 暗绿脏绿（比上一版沉） */
-  const FLAT_DARK = '#3a4826';  /* 更深的一档，用在"该有阴影"的地方 */
+
+  const INK = '#1f2a1c';        /* 本体：黑绿 */
+  const INK_DEEP = '#141c12';   /* 更深处：墨绿（几乎黑） */
+  const INK_MID = '#2c3a26';    /* 略亮一档：只在受光侧一点点 */
 
   /*
-   * ═══ 人形：**纯色块，无描边，左右对称** ═══
+   * ═══ ① 身后一团（第一版原样，换色）═══
    *
-   * 尺寸（局部坐标，脚底 y=0）：
-   *   脚    0
-   *   膝   -6.0
-   *   胯   -11.0        （腿占总高 11/20，偏长）
-   *   肩   -15.2        （肩到胯只有 4.2，**身短**）
-   *   头顶 -20.4        （头高 5.2，占 1/4，**头大**）
-   *   肩半宽 4.6        （胯半宽 2.6，**肩宽**）
+   * 边缘有棱、不是圆的——它让整个轮廓"不能一眼看完"。
    */
-  const FOOT = 0;
-  const KNEE = -6.0;
-  const HIP = -11.0;
-  const SHOULDER = -15.2;
-  const TOP = -20.4;
-  const HEAD_BOT = -16.2;
-  const HIP_HALF = 2.6;
-  const SHOULDER_HALF = 4.6;
-
-  ctx.beginPath();
-  /* 从头顶点开始，顺时针走**
-   *
-   * ⚠️ **全部用二次/贝塞尔曲线**，不用折线——
-   * 折线是"画"出来的，曲线是"长"出来的。
-   */
-  /* 右侧：头顶 → 右太阳穴 → 右脸颊（头是个大的圆） */
-  ctx.moveTo(0, TOP);
-  ctx.bezierCurveTo(3.0, TOP + 0.2, 4.5, TOP + 2.4, 4.3, HEAD_BOT + 1.6);
-  /* 下巴（小的收） */
-  ctx.bezierCurveTo(4.0, HEAD_BOT + 0.4, 2.2, HEAD_BOT - 0.2, 1.2, HEAD_BOT - 0.1);
-  /* 脖子（很细，和宽肩对比强烈） */
-  ctx.lineTo(1.2, SHOULDER + 0.4);
-  /* 右肩（一下子张开——头大肩宽的"宽"全在这里） */
-  ctx.bezierCurveTo(3.0, SHOULDER + 0.1, SHOULDER_HALF, SHOULDER - 0.5, SHOULDER_HALF + 0.2, SHOULDER + 0.8);
-  /* 右臂：**长**（垂到胯下），细 */
-  ctx.bezierCurveTo(SHOULDER_HALF + 0.4, SHOULDER + 3.0, SHOULDER_HALF + 0.6, HIP + 1.2, SHOULDER_HALF + 0.1, HIP + 2.4);
-  /* 手（尖的，一小块） */
-  ctx.lineTo(SHOULDER_HALF - 0.5, HIP + 2.6);
-  /* 手臂内侧回到腋下 */
-  ctx.bezierCurveTo(SHOULDER_HALF - 1.0, HIP - 1.0, 3.2, SHOULDER + 3.4, 3.0, SHOULDER + 1.6);
-  /* 右侧身：**短**（肩到胯只有 4.2） */
-  ctx.bezierCurveTo(2.9, SHOULDER + 2.6, 2.8, HIP + 0.6, HIP_HALF, HIP);
-  /* 右胯 → 右腿外侧（腿长） */
-  ctx.bezierCurveTo(HIP_HALF - 0.2, HIP - 3.0, 2.2, KNEE + 1.0, 2.0, KNEE);
-  ctx.bezierCurveTo(1.9, KNEE - 2.6, 1.7, FOOT + 0.6, 1.6, FOOT + 0.2);
-  /* 右脚 */
-  ctx.lineTo(2.2, FOOT);
-  ctx.lineTo(0.4, FOOT);
-  /* 左半：**完全镜像**（用对称保证"太整齐"） */
-  ctx.lineTo(0.4, FOOT);
-  ctx.lineTo(-0.4, FOOT);
-  ctx.lineTo(-1.6, FOOT + 0.2);
-  ctx.bezierCurveTo(-1.7, FOOT + 0.6, -1.9, KNEE - 2.6, -2.0, KNEE);
-  ctx.bezierCurveTo(-2.2, KNEE + 1.0, -HIP_HALF + 0.2, HIP - 3.0, -HIP_HALF, HIP);
-  ctx.bezierCurveTo(-2.8, HIP + 0.6, -2.9, SHOULDER + 2.6, -3.0, SHOULDER + 1.6);
-  ctx.bezierCurveTo(-3.2, SHOULDER + 3.4, -SHOULDER_HALF + 1.0, HIP - 1.0, -SHOULDER_HALF + 0.5, HIP + 2.6);
-  ctx.lineTo(-SHOULDER_HALF - 0.1, HIP + 2.4);
-  ctx.bezierCurveTo(-SHOULDER_HALF - 0.6, HIP + 1.2, -SHOULDER_HALF - 0.4, SHOULDER + 3.0, -SHOULDER_HALF - 0.2, SHOULDER + 0.8);
-  ctx.bezierCurveTo(-SHOULDER_HALF, SHOULDER - 0.5, -3.0, SHOULDER + 0.1, -1.2, SHOULDER + 0.4);
-  ctx.lineTo(-1.2, HEAD_BOT - 0.1);
-  ctx.bezierCurveTo(-2.2, HEAD_BOT - 0.2, -4.0, HEAD_BOT + 0.4, -4.3, HEAD_BOT + 1.6);
-  ctx.bezierCurveTo(-4.5, TOP + 2.4, -3.0, TOP + 0.2, 0, TOP);
-  ctx.closePath();
-
-  /*
-   * **纯色填充，不描边**。
-   *
-   * 这是和上一版最大的差别：**没有描边就没有"绘画痕迹"**。
-   * 它的边界就是色块的边界，看起来像"一个东西在这儿"，不是"画上去的"。
-   */
-  ctx.fillStyle = FLAT;
-  ctx.fill();
-
-  /*
-   * ═══ 一点点内部信息（**不平涂、但也不立体**）═══
-   *
-   * 完全平会读成"缺画"。这里给两处**同样尺寸、同样形状**的东西：
-   *
-   *   ① 两个**对称的黑眼睛**（不是洞，是一块深色——它没有"里面"）
-   *   ② 一道**对称的深色**（不是嘴，是下巴和脖子之间那块暗）
-   *
-   * ⚠️ 两样都**左右对称**，而且**不用渐变的边缘**（那样就有立体感了）。
-   */
-  for (const sx of [-1.9, 1.9] as const) {
+  {
+    const g = ctx.createRadialGradient(-1.2, -10.0, 0.8, -0.4, -9.4, 7.4);
+    g.addColorStop(0, 'rgba(34,46,32,0.8)');
+    g.addColorStop(1, 'rgba(16,22,16,0)');
     ctx.beginPath();
-    ctx.ellipse(sx, -18.1, 0.85, 0.62, 0, 0, Math.PI * 2);
-    ctx.fillStyle = FLAT_DARK;
+    ctx.moveTo(-5.6, -5.2);
+    ctx.bezierCurveTo(-6.8, -10.0, -3.6, -14.2, 0.2, -14.0);
+    ctx.bezierCurveTo(3.0, -13.8, 4.6, -10.2, 4.0, -5.6);
+    ctx.lineTo(2.4, -3.4);
+    ctx.lineTo(-3.0, -3.6);
+    ctx.closePath();
+    ctx.fillStyle = g;
     ctx.fill();
   }
-  /* 下巴那道（横的，压在头下缘） */
+
+  /*
+   * ═══ ② 宽得不合理的"肩"（第一版原样，**无描边**）═══
+   *
+   * 一条横的、两头翘的形状，比身体宽得多。
+   * 这是"不对劲"的第一层：人的肩不该是这样。
+   */
   ctx.beginPath();
-  ctx.ellipse(0, HEAD_BOT + 1.0, 2.3, 0.7, 0, 0, Math.PI * 2);
-  ctx.fillStyle = FLAT_DARK;
+  ctx.moveTo(-5.4, -12.6);
+  ctx.bezierCurveTo(-2.0, -14.0, 2.0, -13.6, 4.4, -12.0);
+  ctx.bezierCurveTo(5.2, -11.2, 4.6, -9.6, 3.4, -8.8);
+  ctx.bezierCurveTo(0.4, -9.0, -2.6, -9.8, -5.6, -10.6);
+  ctx.bezierCurveTo(-6.2, -11.4, -6.0, -12.2, -5.4, -12.6);
+  ctx.closePath();
+  ctx.fillStyle = INK;
   ctx.fill();
+
+  /* ═══ ③ 躯干（第一版原样，无描边）═══ */
+  poly(ctx, [
+    [-2.6, -9.0], [2.0, -9.4], [2.4, -3.6], [-0.4, -2.4], [-3.0, -4.2],
+  ], INK_DEEP);
+
+  /*
+   * ═══ ④ 腿：**对称的两条**（改动①）═══
+   *
+   * 位置对着躯干的下缘（-4.0 一带），**左右完全对称**。
+   * 细、直、略带外撇，长度到地面。
+   */
+  for (const [x0, y0, x1, y1] of [
+    [-1.9, -4.2, -3.0, 0.4],
+    [1.9, -4.2, 3.0, 0.4],
+  ] as const) {
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.strokeStyle = INK_DEEP;
+    ctx.lineWidth = 1.45;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+  /* 两只脚（对称的一小块，压在地上） */
+  for (const fx of [-3.1, 3.1] as const) {
+    ctx.beginPath();
+    ctx.ellipse(fx, 0.45, 1.05, 0.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = INK;
+    ctx.fill();
+  }
+
+  /*
+   * ═══ ⑤ 头：**一团不清楚的黑**（第一版原样，换色）═══
+   *
+   * 什么都不给——玩家会本能地去那个位置找脸，**找不到**。
+   */
+  {
+    const g = ctx.createRadialGradient(0.4, -15.4, 0.4, 0.2, -15.0, 3.4);
+    g.addColorStop(0, 'rgba(12,18,12,0.99)');
+    g.addColorStop(0.55, 'rgba(18,26,16,0.9)');
+    g.addColorStop(1, 'rgba(24,32,20,0)');
+    ctx.beginPath();
+    ctx.ellipse(0.2, -15.0, 3.2, 3.0, 0.12, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /*
+   * ═══ ⑥ **没有眼睛**（改动③）═══
+   *
+   * 前几版画过绿竖瞳、也画过黑窟窿，作者：「眼睛去掉」。
+   *
+   * 有眼睛 = "它在看着我" = 敌意 + 角色。
+   * 没有眼睛的东西，**你没法确认它有没有在注意你**——这才对。
+   */
+
+  /*
+   * ═══ ⑦ 一点受光（**只有一处**）═══
+   *
+   * 不画高光（高光 = 光滑 = 立体），只在左肩内侧给一档同色系略亮的块。
+   * 这样它是"有体积的暗块"，不是"一张纸"。
+   */
+  poly(ctx, [
+    [-4.6, -12.2], [-1.2, -13.2], [-1.6, -11.6], [-4.4, -10.8],
+  ], INK_MID);
 
   ctx.restore();
 }
