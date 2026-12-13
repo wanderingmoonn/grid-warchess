@@ -209,17 +209,32 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
    * 唯一保留的改动：左脚比标准再偏 0.25（完全对称就"端正"了，那不是骨系）。
    */
   /*
-   * 腿根给到 ±1.9（骨盆下沿是 ±2.25）——比标准人宽一点点，
-   * 因为我们的骨盆下沿压了一道暗边，腿根太细会被它吞掉上半截、
-   * 看起来像"腿从骨盆下面断开"（2026-12-13 第三版撞上）。
+   * ⚠️ **腿要分开，才有朝向性**（2026-12-13 用户：「这个骨系的站姿也不对，
+   *    缺乏朝向性」）。
+   *
+   * 我原来照抄的是 `drawSkeletonWarrior` 的腿（胯 -1.3 → 脚 -2.0）——
+   * **那个骷髅兵本身是并腿的**，所以抄过来也没有朝向：人站得笔直、
+   * 两脚并在一起，看过去不知道他面朝哪边。
+   *
+   * 朝**向性**从哪来：**前腿往面朝方向伸出去、后腿在后面撑着**。
+   * 这是本仓库标准站姿的做法（`parts.ts` 的 `drawLegs`，`stride = 0.9`）：
+   *
+   *     后腿  -2.2 → -4.7（脚）
+   *     前腿   0.4 → +4.5（脚）
+   *
+   * 骨架保留"细、没有脚掌"的特征，但**张开到标准站姿的跨度**。
+   * 朝向不靠箭头，靠**重心偏向哪边**。
    */
+
+  /* 后腿（往 -x 撑开，暗） */
   poly(ctx, [
     [-1.9, SK.hip + 0.2], [-0.9, SK.hip + 0.2],
-    [-2.3, SK.foot - 0.1], [-2.9, SK.foot - 0.5],
+    [-3.4, SK.foot - 0.1], [-4.2, SK.foot - 0.6],
   ], bone, EDGE, 0.5);
+  /* 前腿（往 +x 伸出去，亮——这是"面朝这边"的信号） */
   poly(ctx, [
     [0.9, SK.hip + 0.2], [1.9, SK.hip + 0.2],
-    [2.05, SK.foot - 0.1], [1.35, SK.foot - 0.5],
+    [3.9, SK.foot - 0.1], [2.9, SK.foot - 0.6],
   ], boneLit, EDGE, 0.5);
 
   /* ── ③ 骨盆（照抄：±2.2，下沿 -5.8） ──────────────────────────
@@ -632,19 +647,19 @@ export function paintBoneCorpse(ctx: CanvasRenderingContext2D, opts: AngledUnitP
   ], 'rgba(96,28,40,0.98)', EDGE, 0.5);
   /* 后脚掌 */
   poly(ctx, [
-    [-4.0, SK.foot - 0.9], [-2.2, SK.foot - 0.7],
-    [-2.1, SK.foot + 0.3], [-4.2, SK.foot + 0.2],
+    [-4.6, SK.foot - 0.9], [-2.5, SK.foot - 0.7],
+    [-2.4, SK.foot + 0.3], [-4.8, SK.foot + 0.2],
   ], 'rgba(72,20,30,0.98)', EDGE, 0.44);
 
   /* 前腿（亮，往前迈） */
   poly(ctx, [
-    [0.4, SK.hip + 0.2], [2.1, SK.hip + 0.4],
-    [3.1, SK.foot - 0.1], [1.6, SK.foot - 0.4],
+    [0.4, SK.hip], [2.2, SK.hip + 0.2],
+    [4.0, SK.foot], [2.4, SK.foot - 0.4],
   ], 'rgba(136,44,56,0.98)', EDGE, 0.5);
   /* 前脚掌 */
   poly(ctx, [
-    [1.4, SK.foot - 0.7], [3.3, SK.foot - 0.5],
-    [3.4, SK.foot + 0.4], [1.2, SK.foot + 0.3],
+    [2.2, SK.foot - 0.7], [4.2, SK.foot - 0.5],
+    [4.3, SK.foot + 0.4], [2.0, SK.foot + 0.3],
   ], 'rgba(104,32,44,0.98)', EDGE, 0.44);
 
   /* 腿上的高光（左前受光，一条竖的碎光） */
@@ -1185,8 +1200,8 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
   /* ═══ ② 腿：血肉的腿围（同尸骸），但**左腿末端在化掉** ═══ */
   /* 后腿 */
   poly(ctx, [
-    [-2.4, SK.hip + 0.4], [-0.4, SK.hip + 0.2],
-    [-2.2, SK.foot - 0.2], [-4.1, SK.foot - 0.4],
+    [-2.3, SK.hip + 0.2], [-0.4, SK.hip],
+    [-2.6, SK.foot - 0.2], [-4.3, SK.foot - 0.4],
   ], 'rgba(88,26,38,0.98)', EDGE, 0.5);
   poly(ctx, [
     [-4.0, SK.foot - 0.9], [-2.2, SK.foot - 0.7],
@@ -1203,12 +1218,12 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
    * 这样才读成"它吸收了暗影"，而不是"它被暗影吃掉了一半"。
    */
   poly(ctx, [
-    [0.3, SK.hip + 0.2], [2.4, SK.hip + 0.4],
-    [3.0, SK.foot - 0.1], [1.4, SK.foot - 0.4],
+    [0.4, SK.hip], [2.4, SK.hip + 0.2],
+    [4.0, SK.foot], [2.3, SK.foot - 0.4],
   ], 'rgba(128,40,52,0.98)', EDGE, 0.5);
   poly(ctx, [
-    [1.2, SK.foot - 0.7], [3.2, SK.foot - 0.5],
-    [3.3, SK.foot + 0.4], [1.0, SK.foot + 0.3],
+    [2.0, SK.foot - 0.7], [4.1, SK.foot - 0.5],
+    [4.2, SK.foot + 0.4], [1.8, SK.foot + 0.3],
   ], 'rgba(96,28,40,0.98)', EDGE, 0.44);
   /* 影缠在小腿上（**比腿宽一点点，包在外面**，不是盖住） */
   for (const [cx, cy, rx, ry, a] of [

@@ -113,26 +113,53 @@ function paintRobedFigure(
   const skin = '#b9a294';
   const skinShade = '#8e7a70';
 
-  /* ─── 腿（下摆下面露出来的那段）────────────────────────────── */
-  /* 后腿 */
+  /*
+   * ─── 腿：**照抄标准站姿**（`drawLegs`，`stride = 0.9`）───────────
+   *
+   * ⚠️ **第一版腿太窄、也没有朝向**（2026-12-13 用户：「这个站姿又不对了，
+   * 不是标准站姿」）。
+   *
+   * 我原来画的是两腿并拢、脚尖朝前——那是"立正"，不是这个游戏的标准站姿。
+   *
+   * 标准站姿（`cultivation/parts.ts` 288~305 行）是：
+   *
+   *     后腿  -2.2 → (-1.8 - 0.9) = **-2.7**  再展开到 **-4.7**（脚掌）
+   *     前腿   0.4 → (3.6 + 0.9)  = **+4.5**（脚掌）
+   *
+   * 关键两点：
+   *   ① **两腿分得很开**（脚掌到 ±4.5）——这是"迈开"，不是"并腿"
+   *   ② **前腿朝 +x**（面朝方向），后腿在 -x ——**这就构成了"朝向性"**
+   *
+   * 朝向性不是靠画个箭头，是靠**身体的重心偏向哪边**：
+   * 前腿往前伸、后腿在后撑着，人就是"朝着 +x 站的"。
+   */
+  /*
+   * `stride` 取 **0.72** 而不是修士的 0.9。
+   *
+   * 修士身上有袍子把胯部盖住，0.9 的跨度读成"袍子下摆张开"；
+   * 袍子下面露的是**腿**——0.9 会读成"大八字"（2026-12-13 试过）。
+   * 0.72 仍然明显分腿、朝向清楚，但不会劈开。
+   */
+  const stride = 0.72;
+  /* 后腿（左后，暗） */
   poly(ctx, [
-    [-1.9, BODY.hip + 0.4], [-0.5, BODY.hip + 0.2],
-    [-1.1, BODY.foot - 0.1], [-2.6, BODY.foot - 0.3],
-  ], dark, EDGE, 0.45);
-  /* 前腿 */
+    [-BODY.hipHalf, BODY.hip], [-0.4, BODY.hip],
+    [-1.8 - stride, BODY.foot - 0.2], [-3.8 - stride, BODY.foot - 0.4],
+  ], dark, EDGE, 0.5);
+  /* 前腿（右前，亮） */
   poly(ctx, [
-    [0.4, BODY.hip + 0.2], [1.9, BODY.hip + 0.4],
-    [2.4, BODY.foot - 0.1], [0.9, BODY.foot - 0.3],
-  ], mid, EDGE, 0.45);
-  /* 鞋（两块小的，别画成靴子——它是"衣服"，不是甲） */
+    [0.4, BODY.hip], [BODY.hipHalf, BODY.hip],
+    [3.6 + stride, BODY.foot], [1.4 + stride, BODY.foot],
+  ], mid, EDGE, 0.5);
+  /* 鞋：跟着腿的位置（后脚在 -5.1~-2.7，前脚在 +1.3~+5.3） */
   poly(ctx, [
-    [-2.9, BODY.foot - 0.5], [-1.0, BODY.foot - 0.3],
-    [-0.9, BODY.foot + 0.3], [-3.0, BODY.foot + 0.2],
-  ], '#2e2a30', EDGE, 0.4);
+    [-5.1, BODY.foot - 0.45], [-2.7, BODY.foot - 0.25],
+    [-2.6, BODY.foot + 0.3], [-5.2, BODY.foot + 0.2],
+  ], '#2e2a30', EDGE, 0.42);
   poly(ctx, [
-    [0.7, BODY.foot - 0.4], [2.6, BODY.foot - 0.2],
-    [2.7, BODY.foot + 0.3], [0.6, BODY.foot + 0.3],
-  ], '#383239', EDGE, 0.4);
+    [1.3, BODY.foot - 0.35], [5.3, BODY.foot - 0.15],
+    [5.4, BODY.foot + 0.35], [1.2, BODY.foot + 0.3],
+  ], '#3a343c', EDGE, 0.42);
 
   /* ─── ① 下摆（胯下那段，短）─────────────────────────────────── */
   const shHalf = 3.35;
@@ -228,6 +255,45 @@ function paintRobedFigure(
   ctx.beginPath();
   ctx.ellipse(0.1, BODY.headY - 0.75, 1.78, 1.35, 0, Math.PI, Math.PI * 2);
   ctx.fillStyle = '#241f26';
+  ctx.fill();
+
+  /*
+   * **发髻 + 金簪**（照修士 `drawHairCrown` 的做法）。
+   *
+   * 作者：「这个发饰也搞个和修士一样的发簪。」
+   *
+   * 这三样是一组，缺一个就不像"中式束发"：
+   *   ① 头顶一个**发髻**（小球）
+   *   ② 一道**束发带**（压发髻下方）
+   *   ③ **金簪横插**（一条金色斜线，从髻的左侧穿到右侧）
+   *
+   * 发髻位置：`headY - 3.0`（修士那边同款偏移）。
+   */
+  const bunY = BODY.headY - 2.5;
+  ctx.beginPath();
+  ctx.arc(0.1, bunY, 0.92, 0, Math.PI * 2);
+  ctx.fillStyle = '#241f26';
+  ctx.fill();
+  ctx.strokeStyle = EDGE;
+  ctx.lineWidth = 0.38;
+  ctx.stroke();
+  /* 束发带 */
+  poly(ctx, [
+    [-1.1, BODY.headY - 1.9], [1.3, BODY.headY - 1.9],
+    [1.2, BODY.headY - 1.4], [-1.0, BODY.headY - 1.4],
+  ], shade(robe, -0.2));
+  /* 金簪横插（从左下往右上，穿过发髻） */
+  ctx.beginPath();
+  ctx.moveTo(-1.9, bunY + 0.45);
+  ctx.lineTo(2.0, bunY - 0.35);
+  ctx.strokeStyle = '#c9a656';
+  ctx.lineWidth = 0.52;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  /* 簪头一点亮（金子的高光） */
+  ctx.beginPath();
+  ctx.arc(2.05, bunY - 0.37, 0.26, 0, Math.PI * 2);
+  ctx.fillStyle = '#e8cf85';
   ctx.fill();
 
   if (head === 'hood') {
