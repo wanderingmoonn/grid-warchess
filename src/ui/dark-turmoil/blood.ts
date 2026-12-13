@@ -129,72 +129,171 @@ export function paintBloodPool(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 影系那根"斜的条状物"就是共线造成的）。
    * 最外面那团铺到一格以外，让边缘彻底消失在草地上。
    */
-  const pools: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    // [cx, cy, rx, ry, alpha]
-    [0.0, 0.0, 9.4, 3.6, 0.34],
-    [-2.6, 0.8, 5.4, 2.4, 0.52],
-    [2.2, -0.6, 4.8, 2.2, 0.48],
-    [-0.6, -1.4, 4.2, 1.9, 0.58],
-    [1.0, 1.2, 3.6, 1.6, 0.44],
-  ];
-  for (const [cx, cy, rx, ry, a] of pools) {
-    blob(ctx, cx, cy, rx, ry, BLOOD.body, a, 0.62);
+  /*
+   * ⚠️ **问题不是"淡"，是"太均匀"**（2026-12-13 用户纠正）。
+   *
+   * 第一版我以为是颜色不够深，实际上：五个椭圆铺开 + 两个亮斑，
+   * 结果是**一整片均匀的暗红**——没有厚处、没有薄处、没有流动的方向。
+   * 均匀 = 一块红色的地板贴图，不像"一滩活的东西"。
+   *
+   * 改法四条，都是造"不均匀"：
+   *   ① **厚处**：几团 alpha 很高的核心（0.75~0.88），堆在偏左下一带
+   *   ② **薄处**：几块 alpha 很低的（0.12~0.2）铺在边缘，像溅出去的水渍
+   *   ③ **斑点**：血里凝结的小块（更暗的、边缘清楚的）
+   *   ④ **流动**：两三道**方向一致**的亮痕（液体在流才会有纹路）
+   *
+   * 关键：**alpha 要有跨度**（0.12 ~ 0.88）。全挤在 0.3~0.6 就一定是均匀的。
+   */
+
+  /* ① 铺底的薄层（最外圈，很淡——像溅出去没干的水渍） */
+  for (const [cx, cy, rx, ry, a] of [
+    [-3.4, 1.0, 4.6, 1.9, 0.14],
+    [3.2, -0.8, 4.2, 1.8, 0.12],
+    [0.4, 1.8, 5.2, 1.6, 0.16],
+    [-6.0, -0.2, 2.6, 1.2, 0.10],
+  ] as const) {
+    blob(ctx, cx, cy, rx, ry, BLOOD.body, a, 0.7);
   }
 
-  /* ③ 血里更亮的几处（读"还有东西在里面流动"，不是一坨死色） */
-  ctx.save();
-  ctx.globalAlpha *= 0.8;
-  blob(ctx, -1.8, -0.4, 2.4, 1.0, BLOOD.glow, 0.30, 0.5);
-  blob(ctx, 1.6, 0.6, 1.8, 0.8, BLOOD.glow, 0.24, 0.5);
-  ctx.restore();
+  /* ② 中层（body，中等浓度） */
+  for (const [cx, cy, rx, ry, a] of [
+    [-1.8, 0.4, 5.0, 2.4, 0.42],
+    [2.0, 0.2, 4.4, 2.2, 0.38],
+    [0.0, -1.2, 4.0, 1.8, 0.46],
+  ] as const) {
+    blob(ctx, cx, cy, rx, ry, BLOOD.body, a, 0.6);
+  }
+
+  /* ③ **厚处**：血积在低的地方（偏左下），几团很浓的核 */
+  for (const [cx, cy, rx, ry, a] of [
+    [-2.4, 0.6, 2.6, 1.5, 0.86],
+    [-1.0, -0.4, 2.0, 1.2, 0.78],
+    [1.6, 0.8, 1.7, 1.0, 0.72],
+  ] as const) {
+    blob(ctx, cx, cy, rx, ry, BLOOD.dark, a, 0.5);
+  }
+
+  /* ④ 凝结的小块（边缘比周围清楚一点，读"这块已经凝住了"） */
+  for (const [cx, cy, r] of [
+    [-3.6, -0.6, 0.95],
+    [-1.4, 1.2, 0.72],
+    [2.2, -0.8, 0.62],
+    [0.4, 0.4, 0.55],
+  ] as const) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r, r * 0.72, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(48,12,20,0.62)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx - r * 0.2, cy - r * 0.22, r * 0.5, r * 0.34, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(122,40,52,0.55)';
+    ctx.fill();
+  }
+
+  /*
+   * ⑤ **流动的纹路**：三道方向一致的亮痕（从厚处往薄处走）。
+   *
+   * 这一条是"不均匀"最有效的来源：液体有流向，才会有纹路。
+   * 三道都朝右前方（和触手同向），读"这滩东西正在往那边淌"。
+   */
+  for (const [x0, y0, x1, y1, w, a] of [
+    [-3.2, 0.2, 2.6, 1.4, 0.55, 0.30],
+    [-2.2, -0.8, 3.4, 0.4, 0.42, 0.24],
+    [-1.0, 1.2, 2.0, 1.9, 0.36, 0.18],
+  ] as const) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, `rgba(180,72,84,${a})`);
+    g.addColorStop(1, 'rgba(150,50,62,0)');
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 - 0.5, x1, y1);
+    ctx.strokeStyle = g;
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
 
   /*
    * ④ **朝向：伸出去的果冻触**
    *
-   * 位置在右前方（朝右 = 面朝方向，由 `opts.facing` 镜像）。
-   * 三段的形状：
-   *   根部（粗、埋进血里）→ 中段（略下垂）→ 圆头（最亮、最透）
+   * ⚠️ **上一版没有立体感**（2026-12-13 用户：「果冻触须也缺乏立体感」）。
    *
-   * 微下垂很重要：直挺挺伸出去像"一根棍"，垂一点才是**软的东西被拖出来**。
+   * 原因：我给的是一个**平涂的梯形**，上面加一个渐变的圆头。
+   * 平涂 = 没有体积；而"果冻"这个材质恰恰**全靠体积**——
+   * 它要能看出"这是一根圆柱，光从左上来，右下有暗面，里面还有反光"。
+   *
+   * 重做成**四层**（顺序不能颠倒）：
+   *
+   *   ① **底色**（暗）：整根胶体的暗面，铺满形状
+   *   ② **受光面**（亮）：偏左上的一条，宽度约占 45%——**圆柱的高光带**
+   *   ③ **暗面**（更暗）：偏右下的一条，让它圆起来
+   *   ④ **内部反光**（最亮的一点）：在末端靠里的位置，**这是果冻的灵魂**
+   *
+   * 果冻和肉的区别全在 ④：肉不透明，内部不会有反光；果冻半透明，
+   * 光会穿进去、在里面聚一点再出来。
    */
-  /* 中段：一条从血里被拉出来的胶体 */
-  const g1 = ctx.createLinearGradient(-0.6, -0.4, 5.6, 1.8);
-  g1.addColorStop(0, 'rgba(122,36,48,0.92)');
-  g1.addColorStop(0.55, 'rgba(160,66,78,0.86)');
-  g1.addColorStop(1, 'rgba(190,104,112,0.80)');
-  ctx.beginPath();
-  ctx.moveTo(-1.2, -1.2);
-  ctx.quadraticCurveTo(2.2, -1.6, 4.6, 0.6);
-  ctx.quadraticCurveTo(5.4, 1.6, 4.4, 2.0);
-  ctx.quadraticCurveTo(2.4, 1.6, -0.2, 1.6);
-  ctx.closePath();
-  ctx.fillStyle = g1;
-  ctx.fill();
+  /*
+   * 胶体的中心线：从血里（-1.0, 0.0）延伸到 (5.0, 1.5)，**下垂**。
+   * 用它算"垂直于中心线"的方向，才能给圆柱分亮暗。
+   */
+  const gx0 = -1.0, gy0 = 0.0, gx1 = 5.0, gy1 = 1.5;
+  const gdx = gx1 - gx0, gdy = gy1 - gy0;
+  const glen = Math.hypot(gdx, gdy);
+  const gnx = -gdy / glen, gny = gdx / glen;   // 法线（指着"下侧"）
+  /** 沿中心线 t，横向偏移 o，返回坐标 */
+  const gp = (t: number, o: number): [number, number] => [
+    gx0 + gdx * t + gnx * o,
+    gy0 + gdy * t + gny * o,
+  ];
+  /* 根部粗、末端略收（被拉出来的时候会变细一点） */
+  const gw = (t: number): number => 1.75 - t * 0.5;
 
-  /* 圆头：果冻的"头"，半透明 + 内反光 */
-  blob(ctx, 5.2, 1.4, 1.9, 1.7, BLOOD.light, 0.72, 0.5);
-  /* 内部的亮芯：果冻的读法全靠这一块（半透明的东西里面有一点亮的） */
-  ctx.save();
-  ctx.globalAlpha *= 0.9;
-  ctx.beginPath();
-  ctx.ellipse(5.0, 1.0, 0.9, 0.72, -0.3, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(226,168,168,0.55)';
-  ctx.fill();
-  ctx.restore();
-  /* 头顶一点高光（这一小点是"湿/胶"的关键） */
-  ctx.beginPath();
-  ctx.ellipse(4.6, 0.5, 0.42, 0.28, -0.4, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,226,222,0.72)';
-  ctx.fill();
+  /* ① 底色：整根（暗） */
+  {
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i <= 6; i += 1) { const t = i / 6; pts.push(gp(t, -gw(t))); }
+    for (let i = 6; i >= 0; i -= 1) { const t = i / 6; pts.push(gp(t, gw(t))); }
+    lump(ctx, pts, 'rgba(112,32,44,0.94)');
+  }
+  /* ② 受光面：偏上侧的一条（圆柱高光带，占宽度约 45%） */
+  {
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i <= 6; i += 1) { const t = i / 6; pts.push(gp(t, -gw(t) * 0.72)); }
+    for (let i = 6; i >= 0; i -= 1) { const t = i / 6; pts.push(gp(t, -gw(t) * 0.10)); }
+    lump(ctx, pts, 'rgba(176,78,90,0.88)');
+  }
+  /* ③ 暗面：下侧（让它圆起来） */
+  {
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i <= 6; i += 1) { const t = i / 6; pts.push(gp(t, gw(t) * 0.35)); }
+    for (let i = 6; i >= 0; i -= 1) { const t = i / 6; pts.push(gp(t, gw(t) * 0.95)); }
+    lump(ctx, pts, 'rgba(74,18,30,0.75)');
+  }
+  /* ④ 末端：圆头（单独画，是一个球不是梯形——球才有体积） */
+  {
+    /* 球体：底 + 受光 + 暗边，三层 */
+    blob(ctx, gx1, gy1, 1.75, 1.7, 'rgba(122,36,48,0.95)', 0.5);
+    blob(ctx, gx1 - 0.42, gy1 - 0.42, 1.15, 1.05, 'rgba(190,96,106,0.9)', 0.45);
+    /* 内部反光：**果冻的灵魂**（光穿进去在末端聚了一点） */
+    ctx.beginPath();
+    ctx.ellipse(gx1 - 0.18, gy1 + 0.28, 0.72, 0.5, 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(236,158,150,0.62)';
+    ctx.fill();
+    /* 一点镜面高光（左上，很小很亮） */
+    ctx.beginPath();
+    ctx.ellipse(gx1 - 0.72, gy1 - 0.72, 0.4, 0.26, -0.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,236,230,0.85)';
+    ctx.fill();
+  }
 
   /*
-   * ⑤ 触手根部：**必须和那一滩融在一起**
+   * ⑤ 根部和那一滩**融合**
    *
-   * 不加这一层，触手就是"插在血上的一根东西"（读成两件物体）。
-   * 用两团和主体同色的渐变盖在接缝上，让"液面"在触手根部鼓一下。
+   * 不加这一层，触手就是"插在血上的一根东西"。
+   * 用两团和主体同色的渐变盖住接缝，让"液面"在根部鼓一下。
    */
-  blob(ctx, -0.4, 0.2, 2.6, 1.6, BLOOD.body, 0.62, 0.6);
-  blob(ctx, 0.4, 0.6, 1.8, 1.1, BLOOD.body, 0.5, 0.6);
+  blob(ctx, -0.6, 0.4, 2.8, 1.7, BLOOD.body, 0.66, 0.6);
+  blob(ctx, 0.2, 0.6, 1.9, 1.2, BLOOD.dark, 0.5, 0.6);
 
   ctx.restore();
 }
@@ -254,57 +353,127 @@ export function paintFlesh(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintO
    * 这样近的那几只压住远的，读起来才是"从肉里长出来的一堆"，
    * 而不是"贴在身上的贴纸"。
    */
+  /*
+   * ⚠️ **上一版读成"一堆触须"，不是手脚**（2026-12-13 用户：
+   *     「血肉的多手脚看上去是多了很多触须，看不出是手脚」）。
+   *
+   * 三个原因，全在"形状语言"上：
+   *
+   *   ① **太细**：宽度 1.2~2.0，长度 3~4.5，长宽比超过 2.5:1 —— 那是触须的比例。
+   *      人的上臂长宽比大约 3:1，但**在 20 像素的格子里**，
+   *      细长的东西一律读成触须/鞭子，读不出"肢体"。
+   *      → 现在全部**加粗到 1.8~2.6**，长度压到 2.6~3.6，长宽比降到 ~1.5:1。
+   *
+   *   ② **没有关节**：一根直条 = 一条须。手必须有**肘**——中段要有一处折。
+   *      → 每只都画成两段：上臂 + 前臂，中间折一下。
+   *
+   *   ③ **末端是圆的**：圆弧收尾 = 一根须的尖。
+   *      手必须有**手掌**（一块比手臂宽两倍的扁块）+ 两三根短指。
+   *      → 手掌宽度 = 手臂宽 × 1.9，手指只画 3 根、很短。
+   *
+   * 一句话：**触须靠"细长+圆头"识别，手脚靠"粗短+肘弯+扁掌"识别。**
+   * 在一格大小下，能救回"手脚"的只有**粗**和**掌**这两样。
+   */
   const limbs: ReadonlyArray<{
-    /** 起点（在肉块上） */ x0: number; y0: number;
-    /** 终点 */ x1: number; y1: number;
-    /** 根部宽度 */ w: number;
-    /** 是否带手掌 */ hand: boolean;
-    /** 亮度：0 = 最暗（远的） */ lit: number;
+    /** 肩（起点） */ x0: number; y0: number;
+    /** 肘（折点） */ ex: number; ey: number;
+    /** 手腕（终点） */ x1: number; y1: number;
+    /** 上臂宽度 */ w: number;
+    /** 是否有手掌（断口没有） */ hand: boolean;
+    /** 亮度 0~1（远的暗、近的亮） */ lit: number;
   }> = [
-    /* ——— 远的（暗） ——— */
-    // 左后：一只从背后伸出去的短手（只长了一半，没有手掌）
-    { x0: -4.0, y0: -10.8, x1: -7.4, y1: -12.6, w: 1.5, hand: false, lit: 0.12 },
-    // 右上：往上举的一只
-    { x0: 3.4, y0: -11.6, x1: 6.2, y1: -15.4, w: 1.4, hand: true, lit: 0.18 },
-    // 左中：横着伸出的一只
-    { x0: -4.6, y0: -8.0, x1: -7.8, y1: -6.2, w: 1.6, hand: true, lit: 0.22 },
-    /* ——— 近的（亮） ——— */
-    // 右肩这只**是"本来那个人"的手**（唯一位置合理的一只，锚点）
-    { x0: 4.2, y0: -11.0, x1: 7.0, y1: -6.6, w: 2.0, hand: true, lit: 0.78 },
-    // 下方：从腰侧长出来的一只，往下垂
-    { x0: 1.6, y0: -5.4, x1: 3.6, y1: -1.4, w: 1.7, hand: true, lit: 0.62 },
-    // 左上：一只朝前伸的（和右肩那只**朝同一个方向**——增生不管对称）
-    { x0: -3.6, y0: -12.4, x1: -5.6, y1: -8.2, w: 1.3, hand: true, lit: 0.55 },
-    // 正前：一截只有上臂、断口的（长到一半停了）
-    { x0: 2.4, y0: -9.0, x1: 4.8, y1: -4.2, w: 1.2, hand: false, lit: 0.44 },
+    /* ——— 远的（暗，先画） ——— */
+    // 左后：从背后伸出去的短臂，**只有上臂**（增生到一半停了）
+    { x0: -4.2, y0: -9.8, ex: -6.4, ey: -11.4, x1: -7.6, y1: -12.8, w: 1.9, hand: false, lit: 0.12 },
+    // 左上：朝前举的一只（肘往上折）
+    { x0: -3.8, y0: -11.4, ex: -4.8, ey: -8.8, x1: -6.4, y1: -7.2, w: 2.0, hand: true, lit: 0.55 },
+    // 左中：横着撑出去的一只（肘往下折）
+    { x0: -4.6, y0: -7.0, ex: -6.8, ey: -6.2, x1: -8.2, y1: -4.8, w: 2.1, hand: true, lit: 0.22 },
+
+    /* ——— 近的（亮，后画） ——— */
+    // **右肩这只 = "本来那个人"的手**（唯一位置合理的一只，是"曾经是人"的锚）
+    { x0: 3.8, y0: -10.6, ex: 5.6, ey: -8.2, x1: 6.4, y1: -5.8, w: 2.6, hand: true, lit: 0.80 },
+    // 下方：腰侧长出来的一只，往下垂（肘往外折）
+    { x0: 1.4, y0: -4.8, ex: 2.8, ey: -2.8, x1: 3.2, y1: -0.8, w: 2.3, hand: true, lit: 0.64 },
+    // 右上：往上举的一只（和右肩那只**同一个朝向**——增生不管对称）
+    { x0: 2.8, y0: -11.6, ex: 4.4, ey: -13.4, x1: 5.6, y1: -14.8, w: 2.0, hand: true, lit: 0.46 },
+    // 正前：一截只有上臂、断口的（和左后那只一对"长到一半"）
+    { x0: 2.2, y0: -8.4, ex: 3.8, ey: -6.6, x1: 4.6, y1: -5.2, w: 1.8, hand: false, lit: 0.40 },
   ];
 
   for (const L of limbs) {
-    const dx = L.x1 - L.x0, dy = L.y1 - L.y0;
-    const len = Math.hypot(dx, dy) || 1;
-    /* 垂直于肢体的方向，用来给根部画宽度 */
-    const px = (-dy / len) * L.w * 0.5, py = (dx / len) * L.w * 0.5;
-    /*
-     * 颜色按 `lit` 在"暗肉 → 亮肉"之间取。
-     * 远的（lit 小）用 `BLOOD.dark` 一带，近的接近 `BLOOD.light`。
-     */
-    const a = Math.min(0.96, 0.55 + L.lit * 0.45);
-    lump(ctx, [
-      [L.x0 - px, L.y0 - py], [L.x0 + px, L.y0 + py],
-      [L.x1 + px * 0.72, L.y1 + py * 0.72], [L.x1 - px * 0.72, L.y1 - py * 0.72],
-    ], L.lit > 0.5 ? BLOOD.light : BLOOD.body, 'rgba(58,16,24,0.45)');
-    ctx.globalAlpha *= 1;
-    void a;
+    const bright = L.lit > 0.5;
+    const baseCol = bright ? BLOOD.light : BLOOD.body;
+    const darkCol = bright ? 'rgba(150,72,84,0.95)' : 'rgba(96,32,44,0.95)';
 
-    /* 手掌：一团比手肘宽的肉（手指不做——一格大小下手指数不出来） */
+    /** 画一段肢体（从 a 到 b，宽度 wa→wb） */
+    const segment = (
+      ax: number, ay: number, bx: number, by: number, wa: number, wb: number,
+    ): void => {
+      const dx = bx - ax, dy = by - ay;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len;
+      lump(ctx, [
+        [ax + nx * wa * 0.5, ay + ny * wa * 0.5],
+        [bx + nx * wb * 0.5, by + ny * wb * 0.5],
+        [bx - nx * wb * 0.5, by - ny * wb * 0.5],
+        [ax - nx * wa * 0.5, ay - ny * wa * 0.5],
+      ], baseCol, 'rgba(58,16,24,0.45)');
+      /*
+       * **暗面**：圆柱的读法靠这一条。
+       * 沿"垂直于肢体"的方向偏 30% 宽度，画一条更暗的——肢体立刻圆起来。
+       */
+      ctx.beginPath();
+      ctx.moveTo(ax + nx * wa * 0.12, ay + ny * wa * 0.12);
+      ctx.lineTo(bx + nx * wb * 0.12, by + ny * wb * 0.12);
+      ctx.lineTo(bx + nx * wb * 0.48, by + ny * wb * 0.48);
+      ctx.lineTo(ax + nx * wa * 0.48, ay + ny * wa * 0.48);
+      ctx.closePath();
+      ctx.fillStyle = darkCol;
+      ctx.globalAlpha *= 0.55;
+      ctx.fill();
+      ctx.globalAlpha /= 0.55;
+    };
+
+    /* 上臂：肩 → 肘（略粗） */
+    segment(L.x0, L.y0, L.ex, L.ey, L.w, L.w * 0.92);
+    /* 前臂：肘 → 腕（略细一点，但**不能细太多**，否则又变触须） */
+    segment(L.ex, L.ey, L.x1, L.y1, L.w * 0.88, L.w * 0.78);
+
     if (L.hand) {
-      blob(ctx, L.x1, L.y1, L.w * 0.85, L.w * 0.72,
-        L.lit > 0.5 ? BLOOD.light : BLOOD.body, 0.9, 0.5);
-      /* 手掌上一点亮（肉的湿润感） */
-      if (L.lit > 0.5) {
+      /*
+       * **手掌**：一块**比手臂宽近两倍**的扁块。
+       * 这一块是"手"和"须"的分水岭——没有掌，前臂就是一根须。
+       */
+      const dx = L.x1 - L.ex, dy = L.y1 - L.ey;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      const nx = -uy, ny = ux;
+      const pw = L.w * 1.55;     // 掌宽（横向）——1.9 太张，像枫叶
+      const ph = L.w * 0.95;     // 掌长（沿手臂方向）
+      lump(ctx, [
+        [L.x1 + nx * pw * 0.5, L.y1 + ny * pw * 0.5],
+        [L.x1 + ux * ph * 0.5 + nx * pw * 0.34, L.y1 + uy * ph * 0.5 + ny * pw * 0.34],
+        [L.x1 + ux * ph * 0.5 - nx * pw * 0.34, L.y1 + uy * ph * 0.5 - ny * pw * 0.34],
+        [L.x1 - nx * pw * 0.5, L.y1 - ny * pw * 0.5],
+      ], baseCol, 'rgba(58,16,24,0.5)');
+
+      /*
+       * **三根短指**：只画 3 根、长度 = 掌宽的 0.45 倍。
+       * 一根大小下五根指头是糊的，三根刚好读成"手指"。
+       */
+      for (const off of [-0.22, 0, 0.22]) {
+        const fx = L.x1 + ux * ph * 0.36 + nx * pw * off;
+        const fy = L.y1 + uy * ph * 0.36 + ny * pw * off;
+        const tx = fx + ux * pw * 0.30;
+        const ty = fy + uy * pw * 0.30;
         ctx.beginPath();
-        ctx.ellipse(L.x1 - L.w * 0.2, L.y1 - L.w * 0.25, L.w * 0.32, L.w * 0.22, 0, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(214,150,152,0.5)';
+        ctx.moveTo(fx - nx * pw * 0.09, fy - ny * pw * 0.09);
+        ctx.lineTo(fx + nx * pw * 0.09, fy + ny * pw * 0.09);
+        ctx.lineTo(tx + nx * pw * 0.045, ty + ny * pw * 0.045);
+        ctx.lineTo(tx - nx * pw * 0.045, ty - ny * pw * 0.045);
+        ctx.closePath();
+        ctx.fillStyle = baseCol;
         ctx.fill();
       }
     }
@@ -316,7 +485,7 @@ export function paintFlesh(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintO
    * 这一条是"增生"最直白的证据：不是所有地方都长完了。
    * 断口画成一小圈更暗的红（新长出来的肉芽是暗的，不是亮的）。
    */
-  for (const [cx, cy, r] of [[4.8, -4.2, 0.85], [-7.4, -12.6, 0.62]] as const) {
+  for (const [cx, cy, r] of [[4.6, -5.2, 0.8], [-7.6, -12.8, 0.6]] as const) {
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(74,22,30,0.85)';
@@ -410,9 +579,21 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
   /* ① 地上的影子（最大的一件，影子也最大） */
   blob(ctx, 0.3, 0.7, 8.0, 2.8, BLOOD.dark, 0.45, 0.5);
 
-  /* ② 核（先画，等下会被肉壳盖住一部分） */
+  /*
+   * ② 核（先画，等下会被肉壳盖住一部分）
+   *
+   * ⚠️ **血核是地面单位，不能画成浮空的球**（2026-12-13 用户：
+   *     「这 3 个东西都是地面单位，不会飞，画成浮空的球体就不对了」）。
+   *
+   * 第一版把核画在 y = -9.0（半空中），肉壳却铺到 -2.4（接近地面）——
+   * 于是核悬在肉壳的上半部，加上一圈外光，
+   * **读成一个飘着的球**，完全不像"趴在地上的一团肉"。
+   *
+   * 现在核下移到 -6.4，肉壳**压扁**（顶部从 -16.6 降到 -13.4），
+   * 整件的高度大约只有标准人的 2/3，像一个**蹲踞在地上、中间鼓起一颗核的肉块**。
+   */
   ctx.save();
-  ctx.translate(0.2, -9.0 + beatLift);
+  ctx.translate(0.2, -6.4 + beatLift);
   /* 核外一圈很淡的光：**它自己会发亮**，这是"顶点"的分量 */
   {
     const g = ctx.createRadialGradient(0, 0, 0.6, 0, 0, 5.4 * beatScale);
@@ -459,20 +640,24 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 肉壳的形状：**不能是个蛋**（第一版就是个光滑的红蛋，像果子）。
    * 要给它几处**往外鼓的凸起**和**内凹**——肉是长出来的，不是吹出来的。
    */
+  /*
+   * 肉壳**压扁贴地**：上沿在 -12 一带（不是 -16.6），下沿一直铺到 -0.6。
+   * 宽度保持（它是一团宽的东西），高度砍掉三分之一。
+   */
   lump(ctx, [
-    [-3.2 * shell, -4.4], [-5.8 * shell, -7.4], [-5.2 * shell, -11.6],
-    [-4.4 * shell, -13.2], [-2.4 * shell, -15.4], [-0.2, -16.6],
-    [2.0 * shell, -16.0], [4.4 * shell, -13.6], [5.6 * shell, -11.0],
-    [6.2 * shell, -8.4], [4.6 * shell, -5.4], [3.2 * shell, -2.8], [0.2, -2.4],
+    [-4.6 * shell, -3.0], [-6.4 * shell, -6.2], [-5.8 * shell, -9.6],
+    [-4.2 * shell, -11.6], [-1.6 * shell, -12.6], [1.4 * shell, -12.4],
+    [3.8 * shell, -11.0], [5.8 * shell, -8.6], [6.4 * shell, -5.6],
+    [5.0 * shell, -2.4], [2.6 * shell, -0.6], [-1.2, -0.4],
   ], BLOOD.body, 'rgba(58,16,24,0.55)');
   /* 三处凸起（像肉瘤）：读"这团肉不平" */
-  blob(ctx, -4.6, -12.4, 1.8, 1.6, BLOOD.body, 0.9, 0.5);
-  blob(ctx, 4.2, -13.2, 1.5, 1.4, BLOOD.body, 0.85, 0.5);
-  blob(ctx, -3.4, -5.8, 1.6, 1.3, BLOOD.body, 0.8, 0.5);
+  blob(ctx, -5.0, -9.4, 1.9, 1.5, BLOOD.body, 0.9, 0.5);
+  blob(ctx, 4.6, -9.8, 1.6, 1.3, BLOOD.body, 0.85, 0.5);
+  blob(ctx, -3.8, -4.2, 1.7, 1.2, BLOOD.body, 0.8, 0.5);
 
   /* 肉壳的受光（左上） */
-  blob(ctx, -3.0, -12.2, 3.0, 2.6, BLOOD.light, 0.5, 0.45);
-  blob(ctx, 2.8, -11.0, 2.4, 2.0, BLOOD.light, 0.35, 0.5);
+  blob(ctx, -3.4, -9.0, 3.0, 2.2, BLOOD.light, 0.5, 0.45);
+  blob(ctx, 3.0, -8.2, 2.4, 1.8, BLOOD.light, 0.35, 0.5);
 
   /*
    * ④ **从肉里透出来的那道缝**（这是"嵌"的关键）
@@ -493,9 +678,9 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 完全看不见边 = 只是一个光斑；看得见一点边 = "有一颗球埋在下面"。
    */
   /* 上沿压一片肉（盖掉核的顶部 1/3） */
-  blob(ctx, 0.6, -11.6, 3.8, 1.5, BLOOD.body, 0.92, 0.5);
+  blob(ctx, 0.6, -8.8, 3.8, 1.4, BLOOD.body, 0.92, 0.5);
   /* 下沿压一片（盖掉底部 1/3） */
-  blob(ctx, 0.4, -6.6, 4.0, 1.5, BLOOD.body, 0.92, 0.5);
+  blob(ctx, 0.4, -4.0, 4.0, 1.4, BLOOD.body, 0.92, 0.5);
 
   /*
    * **核的边缘重新勾勒一圈**：这一圈是"嵌"的关键。
@@ -504,7 +689,7 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    */
   ctx.save();
   ctx.beginPath();
-  ctx.ellipse(0.2, -9.0, 3.05 * beatScale, 2.86 * beatScale, 0, 0, TAU);
+  ctx.ellipse(0.2, -6.4, 3.05 * beatScale, 2.86 * beatScale, 0, 0, TAU);
   ctx.strokeStyle = 'rgba(58,12,20,0.62)';
   ctx.lineWidth = 0.7;
   ctx.stroke();
@@ -512,12 +697,12 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
 
   /* 缝里透出的光：一条横向的亮（比核本体更亮，因为它在"漏"） */
   {
-    const g = ctx.createRadialGradient(0.2, -9.0, 0.4, 0.2, -9.0, 3.8 * beatScale);
+    const g = ctx.createRadialGradient(0.2, -6.4, 0.4, 0.2, -6.4, 3.8 * beatScale);
     g.addColorStop(0, `rgba(255,164,150,${(0.62 * pulse).toFixed(3)})`);
     g.addColorStop(0.55, `rgba(230,96,98,${(0.26 * pulse).toFixed(3)})`);
     g.addColorStop(1, 'rgba(190,54,64,0)');
     ctx.beginPath();
-    ctx.ellipse(0.2, -9.0, 4.2 * beatScale, 2.1 * beatScale, 0, 0, TAU);
+    ctx.ellipse(0.2, -6.4, 4.2 * beatScale, 2.1 * beatScale, 0, 0, TAU);
     ctx.fillStyle = g;
     ctx.fill();
   }
@@ -528,9 +713,9 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 三根，从壳的边缘绕出去一点，**起点在壳外**（不能穿壳，骨系踩过）。
    */
   for (const [x0, y0, cx, cy, x1, y1, w] of [
-    [-5.0, -12.0, -7.6, -10.0, -7.0, -6.4, 0.7],
-    [5.4, -12.6, 8.0, -11.0, 7.2, -7.2, 0.62],
-    [-4.2, -5.2, -6.2, -2.6, -4.4, -0.6, 0.5],
+    [-5.2, -9.2, -7.8, -7.4, -7.2, -4.0, 0.7],
+    [5.6, -9.6, 8.2, -8.0, 7.4, -4.4, 0.62],
+    [-4.4, -3.6, -6.4, -1.2, -4.6, 0.6, 0.5],
   ] as const) {
     const g = ctx.createLinearGradient(x0, y0, x1, y1);
     g.addColorStop(0, 'rgba(140,40,52,0.85)');
@@ -550,8 +735,8 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 设定日志：「血核鼓起一块——血肉从它身上剥了下来。」
    * 在壳底部画一块"正在脱落"的肉芽——这是它的机制在画面上的证据。
    */
-  blob(ctx, 3.0, -3.0, 2.2, 1.7, BLOOD.light, 0.6, 0.5);
-  blob(ctx, 3.4, -2.2, 1.4, 1.0, BLOOD.body, 0.7, 0.55);
+  blob(ctx, 3.6, -1.6, 2.2, 1.5, BLOOD.light, 0.6, 0.5);
+  blob(ctx, 4.0, -0.8, 1.4, 0.9, BLOOD.body, 0.7, 0.55);
 
   ctx.restore();
 }
