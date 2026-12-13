@@ -594,7 +594,7 @@ export function paintBoneCorpse(ctx: CanvasRenderingContext2D, opts: AngledUnitP
     ctx.fillStyle = 'rgba(28,10,16,0.22)';
     ctx.fill();
     /* 云画在人物之前——人是"站在云里"，不是云浮在人后面 */
-    paintVoidCloud(ctx, AIR_H);
+    paintVoidCloud(ctx);
   } else {
     ctx.beginPath();
     ctx.ellipse(0.5, 0.5, 5.8, 2.1, 0, 0, Math.PI * 2);
@@ -951,7 +951,7 @@ function blobSoft(
 /* ───────────────────────── 腾空的黑色云 ───────────────────────── */
 
 /**
- * **黑云**：骨系「腾空」时脚下的托云。
+ * **黑云**：骨系「腾空」时**托在脚下**的云。
  *
  * ── 设定 ────────────────────────────────────────────────────────
  *
@@ -968,6 +968,25 @@ function blobSoft(
  *   ④ **最浓的核心**（修士是"白芯"，黑云换成"最黑的一块"）
  *   ⑤ **画在人物之前**——人是**站在云里**，不是云浮在人后面
  *
+ * ── ⚠️ 云在**脚下**，不在地上（2026-12-13 用户纠正）──────────────
+ *
+ * 用户：「这个腾空的黑云位置不对，修真的御空的脚下云雾是就在脚下的，
+ * 现在这个尸骸和不详的云是在地上，不是在脚下。」
+ *
+ * **我错在哪**：以为是"云留在地面上、人被托起来"，所以加了 `+airH` 把它
+ * 推回地面绝对位置。于是云**沉到了地上**，和人之间隔着一大段空。
+ *
+ * **修士是怎么做的**：`cultivators.ts` 里整个人在画笔内部被抬 `LIFT = 5.4`，
+ * 脚因此落在 `footY = -LIFT`；云画在**同一个局部坐标系**的 `footY` 上。
+ * 也就是说——**云跟着脚走，脚在哪云就在哪**，云和脚是同一个坐标系里的两块。
+ *
+ * **引擎那边**已经把整个画布抬高 10 了（`angled-board.ts` 的
+ * `lift = heightAt + (airborne ? 10 : 0)`）。所以在画笔的局部坐标里，
+ * **脚就在 y≈0**——云画在 y≈0 就正好托住脚。
+ * 再加 `airH` 反而把它推回地面。
+ *
+ * 结论：**这个函数不需要知道 `airH`**。
+ *
  * ── 黑云特有的两个难点 ──────────────────────────────────────────
  *
  * ⚠️ **难点一：黑云会和地面投影混在一起。**
@@ -980,16 +999,13 @@ function blobSoft(
  *    用 `#000` 会让云在草地上变成一个"洞"。
  *    → 云要用**带紫的墨黑**（影系的 `#1c1626` 一带），
  *      并且**中心比边缘略亮**——那是"烟"不是"洞"。
- *
- * @param airH 这个单位被抬高了多少（局部坐标的 y 偏移量）
  */
-function paintVoidCloud(ctx: CanvasRenderingContext2D, airH: number): void {
+function paintVoidCloud(ctx: CanvasRenderingContext2D): void {
   /*
-   * 云压在"脚下"。腾空时单位整体被抬高 `airH`，
-   * 所以云的局部 y 要**加回 airH**（它留在地面上），
-   * 再往上提 4 个单位，正好托住脚底。
+   * 云就在**脚底**（局部 y ≈ 0，引擎已经把整个人抬起来了）。
+   * 和修士的 `footY = -LIFT` 是同一个意思——云和脚同一个坐标系。
    */
-  const baseY = airH + 4.0;
+  const baseY = 0.6;
 
   /* ① 六团错开的椭圆（同一套坐标，换色） */
   /*
@@ -1181,7 +1197,7 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
     ctx.ellipse(0.5, AIR_H + 0.6, 4.8, 1.7, 0, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(24,8,18,0.22)';
     ctx.fill();
-    paintVoidCloud(ctx, AIR_H);
+    paintVoidCloud(ctx);
   } else {
     ctx.beginPath();
     ctx.ellipse(0.5, 0.6, 6.0, 2.2, 0, 0, Math.PI * 2);
