@@ -1164,7 +1164,7 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
     const ph = i * 1.9;
     const w = Math.sin((t / period) * TAU + ph);
     const w2 = Math.cos((t / (period * 0.77)) * TAU + ph);
-    return [w * 1.1, w2 * 0.9, 1 + w * 0.14] as [number, number, number];
+    return [w * 1.9, w2 * 1.5, 1 + w * 0.24] as [number, number, number];
   });
   /** 罩在身上的影"渗"的强度（0.75~1.0） */
   const seep = 0.875 + Math.sin((t / 8.3) * TAU + 0.7) * 0.125;
@@ -1209,6 +1209,97 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
     ctx.fillStyle = g;
     ctx.fill();
   }
+  /*
+   * ══════════════════════════════════════════════════════════════
+   *  ⚠️ **照骸骨那样，加一圈会呼吸的黑红光**（2026-12-13 用户：
+   *     「这个不详的动效有些不像前2种那样明显，远处看难以发现。
+   *       可以多一些'骸骨'的黑红光。」）
+   * ══════════════════════════════════════════════════════════════
+   *
+   * ── 为什么之前的动效远处看不见 ──────────────────────────────────
+   *
+   * 之前三样动效都是**局部的**：四团暗影漂移（1~2 个单位）、
+   * 身上的影"渗"（只是透明度）、呼吸（±2%）。
+   * 一格在远处只有 20 像素，**1 个单位的位移不到 1 像素**——
+   * 无论怎么调，远处都是"一张静止的图"。
+   *
+   * 影主的扫光和血核的搏动为什么远处看得见？因为它们是**大面积**的：
+   * 影主的光扇扫过整格，血核的光晕涨缩 ±35%。
+   * **动效要在远处可见，动的必须是"大块面积"或"高对比的亮度"。**
+   *
+   * ── 所以：照骸骨的三团黑红光，让它**呼吸** ─────────────────────
+   *
+   * 骸骨那一圈暗红光（三团错开渐变）在远处非常显眼——这是这个包
+   * 已经验证过的"远看可见"的画法。不详直接用同一套，但：
+   *
+   *   · 比骸骨**更浓**（它是顶点，420 金）
+   *   · 加上**呼吸**：整体 alpha 和半径一起涨缩（周期 4.3 秒）
+   *   · **再叠一层更暗的紫**：它是骨+肉+影，光的颜色不能纯红
+   *
+   * 这样远处看到的是"一团黑红的光在一涨一缩"——不需要看清细节。
+   */
+  {
+    /*
+     * 呼吸：**半径和亮度一起动**。
+     * 只动亮度远处看不出来（一格只有几十像素），
+     * 只动半径会像"缩放贴图"；两者一起才是"光在呼吸"。
+     */
+    /* 周期 3.1 秒：比暗影漂移快得多，远处靠"明灭频率"被察觉 */
+    const glowBeat = 0.5 + 0.5 * Math.sin((t / 3.1) * TAU - 0.6);
+    /*
+     * ⚠️ 呼吸靠**对比**，不靠浓度（2026-12-13 第二版）。
+     * 第一版把光调浓了，暗紫被染成红的，三件区分就没了。
+     * 现在浓度降下来，但**亮度在 0.6~1.5 之间大幅起伏**——
+     * 远处看到的是"一圈光在明明灭灭"，而不是"一直红着"。
+     */
+    const glowR = 0.76 + glowBeat * 0.48;
+    const glowA = 0.42 + glowBeat * 1.30;
+
+    for (const [cx, cy, rx, ry, a, col] of [
+      /* 三团错开（照骸骨），半径比骸骨大一圈 */
+      [0.2, SK.chest + 3.6, 7.8, 10.6, 0.2295, [200, 52, 34]],
+      [-1.6, SK.chest + 0.4, 5.8, 7.6, 0.1755, [182, 46, 30]],
+      [2.0, SK.hip - 2.4, 5.4, 6.4, 0.1485, [160, 40, 26]],
+      /* 外圈再压一层暗紫（骨+肉+影，不是纯红）——**这一层要保住** */
+      [0.0, SK.chest + 1.2, 9.4, 12.4, 0.20, [72, 40, 108]],
+    ] as const) {
+      const R = Math.max(rx, ry) * glowR;
+      const [r, gg, b] = col;
+      const g = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, R);
+      g.addColorStop(0, `rgba(${r},${gg},${b},${(a * glowA).toFixed(3)})`);
+      g.addColorStop(0.55, `rgba(${r},${gg},${b},${(a * glowA * 0.55).toFixed(3)})`);
+      g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx * glowR, ry * glowR, 0, 0, Math.PI * 2);
+      ctx.fillStyle = g;
+      ctx.fill();
+    }
+
+    /*
+     * **轮廓外的一道亮边**：这是远处能不能看见的关键一笔。
+     *
+     * 渐变本身是"贴在人身上"的，远处会和身体融成一个色块。
+     * 沿轮廓外面**再补薄薄一层更亮的**，远处就有一圈"发亮的边"——
+     * 骸骨之所以远看显眼，靠的就是这一圈。
+     */
+    ctx.save();
+    ctx.globalAlpha *= 0.4 + glowBeat * 0.7;
+    for (const [cx, cy, rx, ry, a] of [
+      [-1.0, SK.chest + 1.0, 5.6, 8.2, 0.20],
+      [1.0, SK.hip - 3.0, 4.6, 5.6, 0.16],
+    ] as const) {
+      const g = ctx.createRadialGradient(cx, cy, rx * 0.55, cx, cy, rx * 1.5);
+      g.addColorStop(0, 'rgba(200,52,38,0)');
+      g.addColorStop(0.62, `rgba(224,72,44,${a.toFixed(3)})`);
+      g.addColorStop(1, 'rgba(200,52,38,0)');
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx * 1.5, ry * 1.5, 0, 0, Math.PI * 2);
+      ctx.fillStyle = g;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   /* 最里面一点暗红（唯一还属于"血"的东西） */
   {
     const g = ctx.createRadialGradient(0.0, SK.ribBot - 1.0, 0.4, 0.0, SK.ribBot - 1.0, 4.4);
@@ -1371,14 +1462,14 @@ export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnit
    *    东西已经开始离开它了。
    */
   for (const [i, [cx, cy, rx, ry, a]] of ([
-    [-5.6, SK.chest + 2.0, 1.9, 2.4, 0.42],
-    [5.8, SK.chest + 0.4, 1.7, 2.2, 0.38],
-    [-4.6, SK.hip - 2.6, 1.5, 1.9, 0.3],
-    [4.6, SK.hip - 1.0, 1.4, 1.8, 0.26],
+    [-5.6, SK.chest + 2.0, 2.3, 2.9, 0.62],
+    [5.8, SK.chest + 0.4, 2.1, 2.7, 0.56],
+    [-4.6, SK.hip - 2.6, 1.9, 2.3, 0.46],
+    [4.6, SK.hip - 1.0, 1.7, 2.1, 0.4],
   ] as const).entries()) {
     /* **每团各自漂移 + 各自涨缩**（周期互质，永不同步） */
     const [dx, dy, sc] = drifts[i]!;
-    blobSoft(ctx, cx + dx, cy + dy, rx * sc, ry * sc, 'rgba(32,18,56,0.98)', a * seep);
+    blobSoft(ctx, cx + dx, cy + dy, rx * sc, ry * sc, 'rgba(38,20,68,0.99)', a * seep);
   }
 
   /* ═══ ⑦ 头：**血肉的脸，左半边在化掉** ═══ */
