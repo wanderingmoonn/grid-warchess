@@ -1,21 +1,34 @@
 /**
  * 黑暗动乱扩展 · 影系三兵。
  *
- * ── 三件是一套，不是三个不同的怪 ──────────────────────────────────
+ * ── 2026-12-13 第二版：**推翻重画**，第一版全错 ────────────────────
  *
- * 设计原文（`dark-turmoil-packs.ts` «五、影系»）：
- *   蚀影：**被暗影侵蚀的生物**。55 血、慢、近战。有实体，只是被黑色盖住了。
- *   暗影：**一团会杀人的影子**。30 血、甲 16、快、范围 2、在空中。没有实体。
- *   影主：影系顶点，220 血、范围 4、会生出暗影。在空中。
+ * 第一版我自己编了一套"兽 → 人影 → 人的王"的递进，还画成了四足兽、
+ * 人形剪影、戴冠的王。用户原话：
  *
- * 所以三件要读成**同一个东西的三个阶段**：
+ *   「蚀影不需要画成兽……就是人被暗影侵蚀控制了。
+ *     暗影设定上就是一团活着的影子，没有说是人影，不要画成人形。
+ *     影主也从来就不是个人，名字拆开来是暗影之主，直接画成一团暗影中间一个眼睛。
+ *     这 3 个有设定吗，有设定就按照设定来，现在这个版本跑偏太远了。」
  *
- *     蚀影 = 还有实体   —— 能看出是个生物（有四肢、有头），只是全身黑了
- *     暗影 = 只剩轮廓   —— 没有实体，只有"形状"，边上是散开的
- *     影主 = 有了意图   —— 有眼睛、有冠、像在指挥，是"人形"但没有脸
+ * **有设定，而且我一开始就搜到了却没照着做**——
+ * `dark-turmoil-packs.ts` 里写着：
+ *   蚀影：「被暗影吞噬的**尸体爬了起来**」→ 是**标准人形**被侵蚀
+ *   暗影：「一团会杀人的影子」            → **没有固定形状**
+ *   影主：「第一任暗影之主是尸骸仙帝的影子」→ **不是人，是影的主**
  *
- * ⚠️ **判据**：三件并排，要能看出"这是同一套东西越来越不像东西"。
- * 如果三件各画各的（一个兽、一个鬼、一个王），那就是三套设计，不是一套。
+ * ⚠️ **教训**：`docs/ART-AUDIT-*.md` 那张表写着"半透明人形 / 人形+小影"，
+ * 和代码注释、用户口径都不符——**文档会错，代码注释和用户的话才是权威**。
+ * 那张表已经就地更正。
+ *
+ * ── 三件的正确关系 ──────────────────────────────────────────────
+ *
+ *   蚀影 = **人形 + 被暗影盖住**（形在，质地已经不是肉了）
+ *   暗影 = **一团活影子**（没有形状，会飘、会伸）
+ *   影主 = **一团暗影 + 一只眼**（无形状，但"有中心、有意图"）
+ *
+ * 三件之间**不是同一副骨架的递进**，而是"影"这个东西的三种存在方式：
+ * 附在尸体上 / 自己活着 / 成了主。
  *
  * ── 和骨系的分工 ────────────────────────────────────────────────
  *
@@ -24,7 +37,6 @@
  * 两个包在同一张图上，一眼要能分出"这是骨头那个"还是"影子那个"。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
-import { SHADOW } from './palette.ts';
 
 /* ───────────────────────────── 工具 ───────────────────────────── */
 
@@ -56,200 +68,30 @@ function blob(
   ctx.fill();
 }
 
-/* ───────────────────────────── 暗影 ───────────────────────────── */
-
-/**
- * 暗影：一团会杀人的影子。
- *
- * ── 第一版是"黑蛋"，错在哪 ──────────────────────────────────────
- *
- * 我按"影子 = 一团雾"画了三层渐变椭圆，结果读成**黑蘑菇 / 黑蛋**，
- * 顶上两缕散烟还变成了"触角"。不像敌人，像个道具。
- *
- * ── 正确的读法：影子该有**人的轮廓** ────────────────────────────
- *
- * 影系三件是**同一套东西的三个阶段**：
- *   蚀影 = 有实体的人（全身被黑盖住）
- *   暗影 = **从人形上剥下来的黑**（有人的形状，没有实体）
- *   影主 = 人形 + 冠 + 眼睛（有了意图）
- *
- * 所以暗影的骨架必须是**人形剪影**，只是边缘化开。
- * 一团没有形状的雾，观众读不出"这是刚才那个人的影子"。
- *
- * ── 画法：先剪影，再糊雾，最后只留眼睛 ──────────────────────────
- *
- *   ① 人形剪影（深色，**边缘用多层半透明叠**，不是一笔实线）
- *   ② 在剪影上盖两团偏亮的雾（让内部不完全黑，读得出"影"不是"纸片"）
- *   ③ 边缘往外化（几团很淡的散影贴在轮廓外）
- *   ④ 两只眼睛——全图唯一清晰的东西
- */
-export function paintShade(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  ctx.save();
-  /* ⚠️ 自定义画笔必须自己 translate + scale（核心不会替我们摆位置）。 */
-  ctx.translate(opts.x, opts.y);
-  ctx.scale(opts.scale, opts.scale);
-  if (opts.dim) ctx.globalAlpha = 0.72;
-  ctx.scale(opts.facing, 1);
-
-  /*
-   * 悬空：`opts.y` 已含核心给的 10 单位抬升。
-   * 再往上 1.5 让它"浮着"而不是"站着"（影子不该踩着地）。
-   */
-  const LIFT = 1.5;
-  const B = '#20182a';        // 剪影主色（比 SHADOW.body 更深，剪影要压得住）
-  const B2 = '#2c2338';       // 剪影亮部（左上受光那一侧）
-
-  /* ① 托底：脚下一小圈自己散开的黑影——影子的"根" */
-  ctx.save();
-  ctx.globalAlpha *= 0.5;
-  blob(ctx, 0.3, 0.3, 6.4, 2.3, '#181020', 0.88);
-  blob(ctx, -2.0, 0.7, 3.0, 1.4, '#221a2e', 0.55);
-  ctx.restore();
-
-  ctx.translate(0, -LIFT);
-
-  /*
-   * ② 人形剪影。
-   *
-   * 坐标照**标准人体**（脚 0 / 胯 -7.8 / 肩 -14.8 / 头 -17.4），
-   * 理由是"影系三件是同一套"——蚀影和影主都按这套骨架画，
-   * 暗影要是自己拍一套，并排就看出不是一家。
-   *
-   * ⚠️ 但**不画腿的细节**：影子没有腿，只有"往下收窄的一段"。
-   * 画成两根腿骨反而像骷髅（那是骨系）。
-   */
-  /* 下半身：从胯往下收成一片（不是两条腿） */
-  ctx.beginPath();
-  ctx.moveTo(-2.5, -8.2);
-  ctx.lineTo(2.5, -8.2);
-  ctx.quadraticCurveTo(2.0, -4.0, 1.2, -0.6);
-  ctx.quadraticCurveTo(0.0, 0.4, -1.2, -0.6);
-  ctx.quadraticCurveTo(-2.0, -4.0, -2.5, -8.2);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-
-  /* 躯干：肩宽腰窄（上宽下窄的梯形，但肩是圆的） */
-  ctx.beginPath();
-  ctx.moveTo(-3.4, -14.6);
-  ctx.quadraticCurveTo(-3.9, -11.6, -2.6, -8.4);
-  ctx.lineTo(2.6, -8.4);
-  ctx.quadraticCurveTo(3.9, -11.6, 3.4, -14.6);
-  ctx.quadraticCurveTo(0.0, -15.6, -3.4, -14.6);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-
-  /* 头：不是圆，是**略微拉长的一块**（影子没有五官，但有"头"的形状） */
-  ctx.beginPath();
-  ctx.ellipse(0.1, -17.2, 2.0, 2.5, 0, 0, Math.PI * 2);
-  ctx.fillStyle = B;
-  ctx.fill();
-  /* 颈：一小段连接（不画就是"头飘着"） */
-  ctx.fillRect(-0.9, -15.6, 1.9, 1.4);
-
-  /* 左臂：垂着，末端化开（不画手——影子的手是"没有的"） */
-  ctx.beginPath();
-  ctx.moveTo(-3.2, -14.2);
-  ctx.quadraticCurveTo(-4.6, -11.4, -4.2, -7.4);
-  ctx.quadraticCurveTo(-3.6, -6.8, -3.0, -8.0);
-  ctx.quadraticCurveTo(-3.2, -11.2, -2.4, -14.0);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-
-  /* 右臂：**抬起来往前伸**（这是"会杀人"的姿态，和修士的垂手区分开） */
-  ctx.beginPath();
-  ctx.moveTo(3.2, -14.2);
-  ctx.quadraticCurveTo(5.0, -13.4, 5.9, -11.0);
-  ctx.quadraticCurveTo(5.2, -10.4, 4.4, -11.2);
-  ctx.quadraticCurveTo(3.6, -12.8, 2.4, -13.8);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-
-  /* ③ 剪影左上受光：一块很淡的亮部（不画这个，整个人是一块死黑） */
-  ctx.save();
-  ctx.globalAlpha *= 0.55;
-  blob(ctx, -1.6, -13.4, 2.6, 4.2, B2, 0.85);
-  blob(ctx, -0.4, -16.6, 1.4, 1.7, B2, 0.7);
-  ctx.restore();
-
-  /* ④ 边缘往外化：几团很淡的散影贴在轮廓外，让边界**不闭合** */
-  ctx.save();
-  ctx.globalAlpha *= 0.5;
-  blob(ctx, -3.8, -12.0, 2.6, 3.4, '#241c30', 0.75);
-  blob(ctx, 4.0, -12.6, 2.4, 3.0, '#241c30', 0.7);
-  blob(ctx, 0.4, -19.4, 2.8, 2.2, '#241c30', 0.6);   // 头顶往上散
-  blob(ctx, -1.2, -2.4, 2.6, 2.0, '#241c30', 0.6);   // 脚下散成一片
-  ctx.restore();
-
-  /* ⑤ 眼睛：**全图唯一清晰的东西**
-   *
-   * 两道横向细缝，不是圆点——圆点像"眼睛"，细缝像"在盯着你"。
-   * 没有瞳孔、没有高光：影子的眼神不会眨，也不会反射光。
-   */
-  for (const ex of [-0.9, 1.1]) {
-    /* 眼周压黑一圈：眼睛必须比周围更暗，才"从影里透出来" */
-    blob(ctx, ex, -17.3, 1.5, 1.2, '#0a0610', 0.94);
-    ctx.fillStyle = SHADOW.glow;
-    ctx.globalAlpha *= 0.95;
-    ctx.fillRect(ex - 0.62, -17.5, 1.24, 0.44);
-    /* 亮芯：中间一小段 */
-    ctx.fillStyle = '#e0616e';
-    ctx.fillRect(ex - 0.2, -17.44, 0.4, 0.3);
-    ctx.globalAlpha /= 0.95;
-  }
-
-  /* ⑥ 最后：几缕从身体边缘飘出去的须（起点在轮廓**外**，不穿身体） */
-  ctx.globalAlpha *= 0.75;
-  for (const [x0, y0, x1, y1, w] of [
-    [-4.2, -11.0, -7.4, -8.4, 0.85],
-    [5.0, -10.6, 7.6, -8.8, 0.7],
-    [-2.4, -15.4, -5.6, -19.0, 0.6],
-  ] as const) {
-    const g = ctx.createLinearGradient(x0, y0, x1, y1);
-    g.addColorStop(0, 'rgba(44,35,56,0.9)');
-    g.addColorStop(1, 'rgba(36,28,48,0)');
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.quadraticCurveTo((x0 + x1) / 2 - 0.6, (y0 + y1) / 2 - 1.4, x1, y1);
-    ctx.strokeStyle = g;
-    ctx.lineWidth = w;
-    ctx.lineCap = 'round';
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
 /* ───────────────────────────── 蚀影 ───────────────────────────── */
 
 /**
- * 蚀影：被暗影侵蚀的生物。
+ * 蚀影：**标准人形，被暗影侵蚀盖住**。
  *
- * ── 它和暗影的关系 ──────────────────────────────────────────────
+ * ── 设定依据 ────────────────────────────────────────────────────
  *
- * 暗影 = **纯影子**（人形剪影，边缘化开，啥都不剩）。
- * 蚀影 = **还有肉体的那种**（侵蚀到一半，形体还在）。
+ * `dark-turmoil-packs.ts` 的日志原文：「被暗影吞噬的尸体**爬了起来**——蚀影。」
+ * 用户：「就是人被暗影侵蚀控制了。」
  *
- * 所以：暗影的身体是"一个色的剪影"，蚀影的身体必须**有面**——
- * 能看出这块是躯干、那块是四肢，暗影盖在上面但盖不满。
+ * 所以它**必须是人形**，而且**必须能看出是人**——
+ * 这是它和暗影（一团没形状的影）最大的区别。
  *
- * ── 为什么画成**四足兽**，不是人 ────────────────────────────────
+ * ── 画法：先画人，再盖影 ────────────────────────────────────────
  *
- * "被暗影侵蚀的生物"原文没说是什么。画成人的话它和暗影、影主太像，
- * 三件并排就是"三个黑影"，分不出阶段。
- * 画成趴着的四足兽：**蚀影是兽 → 暗影是人的影子 → 影主是人的王**，
- * 三个形状完全不同，一眼就知道是三个不同的东西。
+ * ① **完整的人形**（标准人体坐标：脚 0 / 胯 -7.8 / 肩 -14.8 / 头 -17.4）
+ * ② 在上面盖一层**半透明暗影**——不是涂黑，是"糊了一层不均匀的影"，
+ *    所以要留一些地方透出底下的人（脸的一侧、胸口、一条腿）
+ * ③ 脸上**两点暗红眼**（被控制的那双眼睛——这是它还是"生物"的证据）
+ * ④ 边缘散（共同语言：不用实线，用几团渐淡的叠层）
  *
- * 而且它 `move: 2`、近战、55 血——**慢而硬**，趴着的重物才符合。
- *
- * ── 它没有"眼睛发亮" ────────────────────────────────────────────
- *
- * 暗影和影主都有红眼睛（有意图）。蚀影**没有**——它就是一团会动的侵蚀物，
- * 还没"醒"。这一条是三件里唯一的、最可靠的分档标志。
- * 它只有**背脊上几道裂缝**在透红（侵蚀还没吃透，从裂缝里漏出来）。
+ * ⚠️ 关键判断：**"盖住"不等于"涂黑"**。
+ * 全涂黑就变成了暗影（没有形状）。必须让人形读得出来，
+ * 暗影只是"糊在它身上的一层东西"。
  */
 export function paintShadowBeast(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   ctx.save();
@@ -258,150 +100,262 @@ export function paintShadowBeast(ctx: CanvasRenderingContext2D, opts: AngledUnit
   if (opts.dim) ctx.globalAlpha = 0.72;
   ctx.scale(opts.facing, 1);
 
-  const B = '#241c2c';        // 体内暗处
-  const L = '#3a3048';        // 受光的皮（左上）
-  const RIM = '#4a3f5c';      // 背脊边缘（最亮的一条，读"有体积"）
+  /* 标准人体坐标（照抄 `drawSkeletonWarrior`，全世界统一） */
+  const FOOT = 0, HIP = -7.8, CHEST = -14.8, HEAD = -17.4;
 
-  /* ① 地上的影子（四足兽贴地，影子是一个**拉长的椭圆**，不是圆） */
+  /*
+   * 姿态：**佝偻、前倾**。
+   * 它 `move: 2`、慢、近战——「爬了起来」的东西不会站得笔挺。
+   * 前倾 8° 就够，再多就读成"要摔倒"。
+   */
+  ctx.rotate(-0.14);
+
+  const BONE_IN = '#8a7d70';   // 底下透出来的人（灰褐，不是肉色——它已经不是活人了）
+  const BONE_DK = '#5e5449';
+  const SH = '#1e1828';        // 暗影（盖在上面的那层）
+  const SH2 = '#2e2640';
+
+  /* ① 脚下的影（它从地里爬起来的东西，影子要重） */
   ctx.save();
-  ctx.globalAlpha *= 0.45;
-  blob(ctx, 0.6, 0.5, 8.4, 2.6, '#1a1422', 0.9);
+  ctx.globalAlpha *= 0.5;
+  blob(ctx, 0.4, 0.5, 6.0, 2.2, '#171020', 0.9);
   ctx.restore();
 
-  /*
-   * ② 身体：**趴着的四足**
-   *
-   * 坐标逻辑（照"一格 = 一个体的宽度"给）：
-   *   躯干   y -9 ~ -3，x -5 ~ 4.6（前后长）
-   *   前腿   x 3.2 附近往下
-   *   后腿   x -4.2 附近往下
-   *   头     在最右（朝右，要够低——趴着的东西头不会抬很高）
-   *
-   * 朝向照规矩：**一律画成朝右**，朝左由 `opts.facing` 镜像。
-   */
-  /* 躯干：一个前高后低的梨形（前面壮、后面瘦） */
+  /* ② 人形：**简化的躯干 + 四肢**（不画细节，因为一半会被影盖住） */
+  /* 腿 */
   ctx.beginPath();
-  ctx.moveTo(-5.2, -6.4);
-  ctx.quadraticCurveTo(-5.6, -9.6, -2.6, -10.4);
-  ctx.quadraticCurveTo(0.6, -11.2, 3.4, -10.6);
-  ctx.quadraticCurveTo(4.8, -9.4, 4.6, -7.0);
-  ctx.quadraticCurveTo(3.0, -3.2, 0.0, -3.0);
-  ctx.quadraticCurveTo(-3.0, -3.2, -5.2, -6.4);
+  ctx.moveTo(-2.0, HIP); ctx.lineTo(-0.5, HIP);
+  ctx.lineTo(-1.4, FOOT - 0.2); ctx.lineTo(-2.8, FOOT - 0.4);
   ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
+  ctx.fillStyle = BONE_DK; ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(0.5, HIP); ctx.lineTo(2.0, HIP);
+  ctx.lineTo(2.4, FOOT); ctx.lineTo(1.2, FOOT - 0.4);
+  ctx.closePath();
+  ctx.fillStyle = BONE_IN; ctx.fill();
 
-  /* 受光的背：一块偏亮的区域，从肩一路到腰（读"这是个立体的背"） */
+  /* 躯干（前倾后肩前移，所以上沿往 +x 偏） */
+  ctx.beginPath();
+  ctx.moveTo(-2.4, HIP - 0.6);
+  ctx.quadraticCurveTo(-3.2, CHEST + 2.0, -2.2, CHEST - 0.4);
+  ctx.quadraticCurveTo(0.2, CHEST - 1.6, 2.6, CHEST + 0.2);
+  ctx.quadraticCurveTo(3.0, CHEST + 3.0, 2.2, HIP - 0.6);
+  ctx.closePath();
+  ctx.fillStyle = BONE_IN; ctx.fill();
+
+  /* 左臂：垂着，末端垂到胯下（被控制的人，手臂是耷拉的） */
+  ctx.beginPath();
+  ctx.moveTo(-2.4, CHEST + 0.4); ctx.lineTo(-1.6, CHEST + 1.0);
+  ctx.lineTo(-1.2, HIP + 0.6); ctx.lineTo(-2.2, HIP + 0.2);
+  ctx.closePath();
+  ctx.fillStyle = BONE_DK; ctx.fill();
+
+  /* 右臂：**往前伸，手掌撑开**（爬/抓的姿态） */
+  ctx.beginPath();
+  ctx.moveTo(2.6, CHEST + 0.2); ctx.lineTo(3.4, CHEST + 0.6);
+  ctx.quadraticCurveTo(5.2, CHEST + 2.6, 5.4, CHEST + 4.2);
+  ctx.lineTo(4.4, CHEST + 4.4);
+  ctx.quadraticCurveTo(4.0, CHEST + 2.8, 2.4, CHEST + 1.2);
+  ctx.closePath();
+  ctx.fillStyle = BONE_IN; ctx.fill();
+
+  /* 头（六边形，和全场所有兵一个轮廓） */
+  const hx = 0.4, hy = HEAD;
+  ctx.beginPath();
+  ctx.moveTo(hx - 1.7, hy - 1.5); ctx.lineTo(hx + 1.5, hy - 1.5);
+  ctx.lineTo(hx + 1.8, hy + 0.5); ctx.lineTo(hx + 0.9, hy + 2.0);
+  ctx.lineTo(hx - 1.1, hy + 2.0); ctx.lineTo(hx - 1.8, hy + 0.5);
+  ctx.closePath();
+  ctx.fillStyle = BONE_IN; ctx.fill();
+
+  /*
+   * ③ 盖影：**不均匀的几团**，故意漏出底下的人。
+   *
+   * ⚠️ 这是整个兵种最难的一处。全涂黑 = 暗影（没形状）；
+   * 不涂 = 活人。要的是"半个身子已经被影吃掉"。
+   * 所以：**左半边盖满，右半边留出一张脸和一条腿**。
+   */
   ctx.save();
-  ctx.globalAlpha *= 0.75;
-  blob(ctx, -0.6, -9.6, 4.6, 2.6, L, 0.85);
+  ctx.globalAlpha *= 0.92;
+  /* 腰到腿：整片盖掉（下半身被吃掉得最彻底） */
+  blob(ctx, -0.4, HIP - 1.6, 4.2, 5.0, SH, 0.95);
+  /* 胸口一片 */
+  blob(ctx, -0.8, CHEST + 2.4, 3.4, 3.6, SH, 0.9);
+  /* 头的左半（**右边留出来**，那是它的脸） */
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(hx - 3.0, hy - 3.0, 3.2, 6.0);
+  ctx.clip();
+  blob(ctx, hx - 0.6, hy, 2.4, 2.6, SH, 0.95);
+  ctx.restore();
+  /* 左臂整条盖掉 */
+  blob(ctx, -1.8, CHEST + 4.0, 2.0, 3.6, SH, 0.9);
   ctx.restore();
 
-  /* ③ 四条腿：前两条粗、后两条细（趴着时后腿是蜷的，所以短） */
-  /*
-   * ⚠️ 第一版四条腿是等宽的矩形，画出来像"桌子腿"。
-   * 腿必须**上粗下细 + 有一道折**：膝盖是四足兽的读图关键，
-   * 直的腿在这套斜俯视里一定是"柱子"。
-   */
-  for (const [x, top, knee, bot, w, hi] of [
-    [2.9, -5.4, -2.6, -0.1, 1.9, true],    // 右前
-    [1.0, -5.0, -2.4, -0.2, 1.4, false],   // 左前（被挡，暗）
-    [-3.3, -4.8, -2.2, -0.1, 1.7, true],   // 右后
-    [-4.7, -4.4, -2.0, -0.2, 1.2, false],  // 左后
-  ] as const) {
-    ctx.beginPath();
-    ctx.moveTo(x - w / 2, top);
-    ctx.lineTo(x + w / 2, top);
-    ctx.quadraticCurveTo(x + w * 0.42, knee, x + w * 0.22, bot);   // 后缘收到细
-    ctx.lineTo(x - w * 0.22, bot);
-    ctx.quadraticCurveTo(x - w * 0.46, knee, x - w / 2, top);      // 前缘
-    ctx.closePath();
-    ctx.fillStyle = hi ? B : '#1c1624';
-    ctx.fill();
-  }
+  /* ④ 影的边缘：**往外散**（共同语言，不用实线轮廓） */
+  ctx.save();
+  ctx.globalAlpha *= 0.5;
+  blob(ctx, -4.2, HIP - 2.0, 2.8, 3.0, SH2, 0.7);
+  blob(ctx, 3.6, CHEST + 5.0, 2.0, 2.4, SH2, 0.55);
+  blob(ctx, 0.8, HIP + 1.0, 3.4, 1.8, SH2, 0.6);
+  ctx.restore();
 
-  /* ④ 头：低垂、朝右前方（**扁而宽**，不是人的圆头） */
-  ctx.beginPath();
-  ctx.moveTo(3.6, -10.4);
-  /* 头顶：往前推到 7.8，比躯干最前端还远一点（兽的头是"伸出去"的） */
-  ctx.quadraticCurveTo(6.2, -11.0, 7.4, -9.6);
-  /* 吻部：往下垂一点，末端收窄 */
-  ctx.quadraticCurveTo(8.2, -8.6, 7.6, -7.6);
-  /* 下颌：往回收到脖子 */
-  ctx.quadraticCurveTo(6.4, -6.9, 5.0, -7.0);
-  ctx.quadraticCurveTo(4.2, -7.6, 3.6, -8.6);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-  /* 吻端一道暗：让"头"和"脖子"分开，不然连成一块 */
-  ctx.beginPath();
-  ctx.moveTo(5.6, -7.2);
-  ctx.lineTo(7.4, -7.7);
-  ctx.strokeStyle = 'rgba(12,8,18,0.55)';
-  ctx.lineWidth = 0.5;
-  ctx.stroke();
-  /* 头顶到脖颈的一道边缘高光：这是"有体积"的关键，缺了会像剪影纸片 */
-  ctx.beginPath();
-  ctx.moveTo(1.6, -10.6);
-  ctx.quadraticCurveTo(4.6, -10.8, 6.8, -9.2);
-  ctx.strokeStyle = RIM;
-  ctx.lineWidth = 0.7;
-  ctx.lineCap = 'round';
-  ctx.stroke();
-
-  /*
-   * ⑤ 背脊上三道裂缝（**这是蚀影唯一的"红"**）
-   *
-   * 它没有红眼睛——那是暗影和影主的分档标志。
-   * 侵蚀还没吃透这具身体，所以红是从**背脊的裂口里漏出来**的，
-   * 不是长在脸上。位置在背上，也符合"从上面压下来侵蚀它"。
-   */
-  for (const [x, y, w, h] of [
-    [-2.4, -10.0, 1.5, 0.5],
-    [0.2, -10.4, 1.8, 0.6],
-    [2.6, -10.0, 1.2, 0.45],
-  ] as const) {
-    ctx.fillStyle = 'rgba(190,60,50,0.45)';
-    ctx.fillRect(x - w * 0.3, y - h * 0.5, w * 1.6, h * 2.0);
+  /* ⑤ 两点暗红眼（被控制的人还剩这一点"是活的"） */
+  for (const ex of [hx - 0.75, hx + 0.55]) {
+    blob(ctx, ex, hy + 0.1, 0.95, 0.8, '#0a0610', 0.9);
     ctx.fillStyle = '#a8281c';
-    ctx.fillRect(x, y, w, h);
+    ctx.fillRect(ex - 0.34, hy - 0.05, 0.68, 0.4);
     ctx.fillStyle = '#e05a3c';
-    ctx.fillRect(x + w * 0.2, y + h * 0.22, w * 0.55, h * 0.5);
+    ctx.fillRect(ex - 0.12, hy + 0.0, 0.24, 0.24);
   }
 
-  /* ⑥ 背上冒出的暗影：**它还连着那个"影子"**（阶段感）
-   *
-   * 三缕很短的、往上的暗雾——暗示"下面那团暗影就是从它身上长出来的"。
-   * 不做长，否则又变成"触角"（暗影第一版栽过）。
-   */
-  /*
-   * ⚠️ 第一版三根，又变成了"触角"（暗影第一版栽在同一个地方）。
-   *
-   * **只留一根**，而且很短、很淡：它只是"这具兽身上还连着暗影"的一个暗示，
-   * 不需要三根来强调。三根一定读成角。
-   */
+  /* ⑥ 身上几缕往上飘的影（它还在被侵蚀，边缘在冒） */
   ctx.save();
-  ctx.globalAlpha *= 0.45;
-  {
-    const x0 = -0.4, x1 = -1.8, h = -14.6;
-    const g = ctx.createLinearGradient(x0, -10.6, x1, h);
-    g.addColorStop(0, 'rgba(58,48,72,0.85)');
-    g.addColorStop(1, 'rgba(58,48,72,0)');
+  ctx.globalAlpha *= 0.55;
+  for (const [x0, y0, x1, y1, w] of [
+    [-2.6, CHEST + 1.0, -4.6, CHEST - 2.0, 0.9],
+    [2.4, HIP - 1.0, 4.4, HIP - 4.0, 0.75],
+  ] as const) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, 'rgba(46,38,64,0.9)');
+    g.addColorStop(1, 'rgba(46,38,64,0)');
     ctx.beginPath();
-    ctx.moveTo(x0, -10.6);
-    ctx.quadraticCurveTo(x1 - 0.8, -12.4, x1, h);
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo((x0 + x1) / 2 + 0.5, (y0 + y1) / 2 - 1.0, x1, y1);
     ctx.strokeStyle = g;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = w;
     ctx.lineCap = 'round';
     ctx.stroke();
   }
   ctx.restore();
 
-  /* ⑦ 腹下的暗影：贴地处化开（"它贴在地上"的信号） */
-  ctx.save();
-  ctx.globalAlpha *= 0.5;
-  blob(ctx, 0.0, -1.6, 6.6, 1.8, '#160f1e', 0.85);
   ctx.restore();
+}
+
+/* ───────────────────────────── 暗影 ───────────────────────────── */
+
+/**
+ * 暗影：**一团活着的影子**。
+ *
+ * ── 设定 ────────────────────────────────────────────────────────
+ *
+ * `dark-turmoil-packs.ts`：「暗影（一团会杀人的影子）」。
+ * 用户：「暗影设定上就是一团活着的影子，没有说是人影，不要画成人形。」
+ *
+ * 所以它**没有形状**——不是人的形状，也不是任何形状。
+ * 上一版我画成人形剪影，是把"影子"当成了"人的影子"，错在这里。
+ *
+ * ── 怎么画"活着的、没有形状的一团" ──────────────────────────────
+ *
+ * 难点：**"没有形状"和"读不出是什么"之间只有一线**。
+ * 上一版画成三层同心椭圆 → 读成黑蘑菇；画成人形 → 读成黑影人。
+ * 两个都不对。
+ *
+ * 答案是**不对称的、有方向的、有触须的一团**：
+ *
+ *   ① 主体：**下宽上尖的锥形**（不是椭圆）——重心在下面，
+ *      像一摊正在往上长起来的东西。椭圆是"物体"，锥形是"在长"。
+ *   ② **三个不同方向的"伸"**（不是对称的角）：左下伸出去一条、
+ *      右上伸一条、顶上散开一片。**不数、不等长、不对称**
+ *      ——一旦对称就变成"长角的生物"。
+ *   ③ 边缘全部是渐变的（共同语言：不用实线）
+ *   ④ 两点暗红眼，**但位置要偏**（不在正中），因为这东西没有脸
+ *
+ * ⚠️ 和蚀影的区别：蚀影是**人形**被影盖住（形在），
+ * 暗影**根本没有形**（只有一团在动的影）。
+ * 一格大小下判据：**能不能看出肩膀**。有肩膀 = 蚀影，没有 = 暗影。
+ */
+export function paintShade(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  if (opts.dim) ctx.globalAlpha = 0.72;
+  ctx.scale(opts.facing, 1);
+
+  /* 空中，比核心抬的 10 再飘一点（它是"活着的"，不该悬得那么稳） */
+  const LIFT = 2.4;
+  const B = '#221a2e';        // 主体
+  const B2 = '#332a44';       // 稍微亮一点的地方（有厚度感）
+  const DARK = '#140e1e';     // 最深处
+
+  /* ① 托底：脚下一小片（它飘着，但影子投在地上） */
+  ctx.save();
+  ctx.globalAlpha *= 0.45;
+  blob(ctx, 0.2, 0.4, 5.8, 2.2, '#171020', 0.9);
+  ctx.restore();
+
+  ctx.translate(0, -LIFT);
+
+  /*
+   * ② 主体：**锥形**（下宽上收）。
+   *
+   * 用一串从下往上逐渐变小的圆叠出来，而不是一个多边形——
+   * 多边形有明确的边，叠圆没有。**没有明确的边 = 没有形状。**
+   */
+  const body: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    // [cx, cy, rx, ry, alpha]
+    [0.0, -2.2, 5.0, 3.2, 0.75],
+    [-0.4, -5.0, 4.4, 3.4, 0.85],
+    [-0.2, -7.8, 3.7, 3.2, 0.9],
+    [0.2, -10.4, 3.0, 2.9, 0.88],
+    [0.4, -12.8, 2.3, 2.4, 0.8],
+  ];
+  for (const [cx, cy, rx, ry, a] of body) {
+    blob(ctx, cx, cy, rx, ry, B, a);
+  }
+  /* 内部深处：偏左下，让这一团不是均匀的 */
+  blob(ctx, -0.9, -6.6, 2.8, 4.2, DARK, 0.8);
+
+  /*
+   * ③ 三个"伸"：**方向不同、长度不同、不对齐**。
+   *
+   * ⚠️ 上一版画了三个朝上的三角形，读成"王冠"。
+   * 这一版**没有一个朝正上**：左下一长条、右上一短条、顶上一片散。
+   * "伸"要比"角"粗、要弯、末端要化开。
+   */
+  /* 左下：最长的一伸（像伸向地面去抓什么） */
+  const reach = (pts: ReadonlyArray<readonly [number, number, number, number]>, w: number): void => {
+    for (const [cx, cy, rx, ry] of pts) blob(ctx, cx, cy, rx, ry, B2, 0.55);
+    void w;
+  };
+  reach([[-3.4, -1.6, 2.0, 1.5], [-5.0, -0.6, 1.7, 1.2], [-6.2, 0.6, 1.2, 0.9]], 2.0);
+  /* 右上：短的一伸 */
+  reach([[3.0, -9.0, 1.8, 1.4], [4.4, -10.2, 1.4, 1.1], [5.4, -11.4, 0.9, 0.8]], 1.6);
+  /* 顶上：散开的一片（不是尖，是"往上散"） */
+  ctx.save();
+  ctx.globalAlpha *= 0.55;
+  for (const [cx, cy, rx, ry] of [
+    [-1.4, -15.0, 1.9, 1.7],
+    [1.6, -15.8, 1.6, 1.5],
+    [0.0, -17.4, 1.3, 1.7],
+  ] as const) {
+    blob(ctx, cx, cy, rx, ry, B2, 0.5);
+  }
+  ctx.restore();
+
+  /* ④ 边缘散（共同语言）：几团很淡的，贴在轮廓外，让边界不闭合 */
+  ctx.save();
+  ctx.globalAlpha *= 0.4;
+  blob(ctx, -5.0, -6.0, 2.4, 2.8, B2, 0.6);
+  blob(ctx, 4.6, -5.0, 2.2, 2.6, B2, 0.55);
+  blob(ctx, 1.6, -13.2, 2.4, 2.2, B2, 0.5);
+  ctx.restore();
+
+  /*
+   * ⑤ 两点暗红眼：**位置偏左、间距大**。
+   *
+   * 正中的两眼读成"一张脸"——它没有脸。
+   * 偏一点、分得开一点，才是"这团东西里有两点在看你"。
+   */
+  for (const [ex, ey] of [[-1.6, -9.4], [1.5, -10.6]] as const) {
+    blob(ctx, ex, ey, 1.4, 1.1, '#08050e', 0.92);
+    ctx.fillStyle = '#a8281c';
+    ctx.globalAlpha *= 0.9;
+    ctx.fillRect(ex - 0.5, ey - 0.2, 1.0, 0.42);
+    ctx.fillStyle = '#e05a3c';
+    ctx.fillRect(ex - 0.18, ey - 0.14, 0.36, 0.3);
+    ctx.globalAlpha /= 0.9;
+  }
 
   ctx.restore();
 }
@@ -409,30 +363,34 @@ export function paintShadowBeast(ctx: CanvasRenderingContext2D, opts: AngledUnit
 /* ───────────────────────────── 影主 ───────────────────────────── */
 
 /**
- * 影主：影系的顶点。
+ * 影主：**一团暗影，中间一只眼睛**。
  *
- * ── 它在三件里的位置 ────────────────────────────────────────────
+ * ── 设定 ────────────────────────────────────────────────────────
  *
- *   蚀影 = **兽**（趴着，有肉，被侵蚀到一半）
- *   暗影 = **人的影子**（人形，没有实体，只剩形状）
- *   影主 = **人的王**（人形 + 冠 + 眼睛 + 会生出暗影）
+ * `dark-turmoil-packs.ts`：「影主（**第一任暗影之主是尸骸仙帝的影子**）」。
+ * 用户：「影主也从来就不是个人，名字拆开来是**暗影之主**，
+ *        直接画成**一团暗影中间一个眼睛**。」
  *
- * 所以它必须比暗影**更"像一个人"，同时又更不像活人**：
+ * 上一版我画成"戴冠的人形"。两个错：
+ *   ① 它**不是人**（名字是"影之主"，不是"影人主"）；
+ *   ② 冠是我自己加的——设定里没有任何"王权"的说法。
  *
- *   ① **有冠**：暗影不能有（第一版给暗影画了三个尖，读成"戴皇冠的幽灵"，
- *      因为冠是影主的专利）。冠用**三根往后倒的尖**，不是正立的王冠
- *      ——正立王冠太"国王"，倒着的是"某种东西从它头上长出来"。
- *   ② **有形的手**：暗影的手臂末端是化开的；影主要有**爪**
- *      ——它已经能"抓"了（会生暗影、会指挥）。
- *   ③ **更厚**：暗影是"一片薄雾"，影主要读成"有厚度的一坨"，
- *      所以主体在剪影上再盖一层中亮的雾，让它不那么"平"。
- *   ④ **眼睛更大更亮**：220 血的 boss（相对这一支而言），
- *      眼神要能压住场。
+ * ── 怎么画"影的主"（和暗影、蚀影都不同）─────────────────────────
  *
- * ── 它也是空中单位 ──────────────────────────────────────────────
+ *   蚀影 = 人形 + 影（有形状，形状是人）
+ *   暗影 = 一团影（无形状，也没有中心）
+ *   影主 = 一团影 + **一只眼**（无形状，但**有中心、有意图**）
  *
- * `layer: 'air'`，所以 `opts.y` 已含 10 单位抬升。和暗影一样再抬一点，
- * 但**比暗影抬得低**——它是"主"，压得住，不该飘得比手下还高。
+ * 所以影主和暗影的差别**不在大小，在"有没有一只眼"**：
+ *
+ *   ① 体量更大、更浓（220 血）
+ *   ② **中间一只竖眼**——不是两只。两只就是脸，一只才是"这团东西在看你"。
+ *      竖着、细长、瞳孔是裂的（像爬虫/深渊），这是全图唯一的焦点。
+ *   ③ 眼睛外面**一圈很淡的光晕**（它不只是眼睛，是这一团的核心）
+ *   ④ 周围**三四个更小的影**（它会生暗影——设定里 `shadow-spawn`）
+ *
+ * 加"小影"不是为了好看：影主的机制就是**分裂出暗影**，
+ * 画面上带几个小的，玩家一眼就知道"这家伙会生"。
  */
 export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   ctx.save();
@@ -441,216 +399,137 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
   if (opts.dim) ctx.globalAlpha = 0.72;
   ctx.scale(opts.facing, 1);
 
-  /* 比暗影（1.5）低一点：它是"主"，压得住 */
-  const LIFT = 0.8;
-  /*
-   * **整体放大 1.18**（2026-12-13）：220 血的顶点，和 30 血的暗影一样大
-   * 是说不通的。三件并排时，体量本身就是身份的一部分。
-   * 放大以脚底为原点，所以脚还踩在格心上。
-   */
-  ctx.scale(1.18, 1.18);
-  const B = '#1d1626';        // 主体（比暗影更深，读"更厚"）
-  const B2 = '#332a42';       // 受光面
-  const RIM = '#4e4066';      // 轮廓亮边（金紫，这是影主的"贵"）
+  /* 比暗影抬得低：它是"主"，压得住 */
+  const LIFT = 1.2;
+  const B = '#1a1324';        // 主体（比暗影更深、更浓）
+  const B2 = '#2c2338';
+  const DARK = '#0d0914';
 
-  /* ① 托底：一团**大而稳**的暗影（比暗影宽，读"这个体量大"） */
+  /* ① 托底：最大的一片（它的影子最大） */
   ctx.save();
-  ctx.globalAlpha *= 0.55;
-  blob(ctx, 0.3, 0.4, 7.8, 2.8, '#171020', 0.9);
-  blob(ctx, -2.4, 0.8, 3.6, 1.6, '#211a2c', 0.6);
+  ctx.globalAlpha *= 0.5;
+  blob(ctx, 0.3, 0.5, 7.4, 2.8, '#140d1c', 0.92);
   ctx.restore();
 
   ctx.translate(0, -LIFT);
 
   /*
-   * ② 身体剪影（照标准人体：胯 -7.8 / 肩 -14.8 / 头 -17.4）
+   * ② 主体：**比暗影更大、更"团"**。
    *
-   * ⚠️ 和暗影的区别只有三处，但这三处必须做到位，否则就是"暗影放大版"：
-   *   · 肩更宽（披着一层）
-   *   · 下摆更长（到脚踝，像一件拖地的袍/披风）
-   *   · 有形的手
+   * 暗影是锥形（下宽上尖，像在往上长）；影主是**中间最浓、四周化开**的一团
+   * （像一团悬着的、饱和的影）。形状语言不同，才分得开。
    */
-  /* 下摆：一件**拖到地上**的暗影袍，比暗影那片"收窄的腿"宽得多 */
-  ctx.beginPath();
-  ctx.moveTo(-3.2, -9.0);
-  ctx.lineTo(3.2, -9.0);
-  ctx.quadraticCurveTo(4.2, -5.0, 4.6, -0.4);
-  ctx.quadraticCurveTo(0.0, 1.2, -4.6, -0.4);
-  ctx.quadraticCurveTo(-4.2, -5.0, -3.2, -9.0);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-  /* 下摆的褶皱：两道竖线，读"这是一块布"不是"一个色块" */
-  ctx.beginPath();
-  ctx.moveTo(-1.6, -8.6); ctx.quadraticCurveTo(-2.0, -4.4, -2.2, -0.6);
-  ctx.moveTo(1.4, -8.6); ctx.quadraticCurveTo(1.8, -4.4, 2.2, -0.8);
-  ctx.strokeStyle = 'rgba(12,8,18,0.5)';
-  ctx.lineWidth = 0.45;
-  ctx.stroke();
+  const body: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    // [cx, cy, rx, ry, alpha]
+    [0.0, -10.0, 8.0, 8.6, 0.72],       // 外圈一大团
+    [-0.4, -9.6, 6.4, 7.0, 0.85],
+    [-0.6, -9.4, 4.8, 5.4, 0.92],       // 核心最浓
+    [0.6, -8.0, 3.6, 4.0, 0.8],
+  ];
+  for (const [cx, cy, rx, ry, a] of body) {
+    blob(ctx, cx, cy, rx, ry, B, a);
+  }
+  /* 中心最深处（眼睛就长在这里） */
+  blob(ctx, -0.2, -10.0, 3.4, 3.6, DARK, 0.85);
 
-  /* 躯干：肩**比暗影宽 0.6**（叠了一层"披"） */
-  ctx.beginPath();
-  ctx.moveTo(-4.0, -14.8);
-  ctx.quadraticCurveTo(-4.6, -11.6, -3.2, -8.8);
-  ctx.lineTo(3.2, -8.8);
-  ctx.quadraticCurveTo(4.6, -11.6, 4.0, -14.8);
-  ctx.quadraticCurveTo(0.0, -16.0, -4.0, -14.8);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-
-  /* ③ 肩上披风：从两肩往下淌的一层（这是"厚度"的主要来源） */
-  ctx.beginPath();
-  ctx.moveTo(-4.2, -15.0);
-  ctx.quadraticCurveTo(-5.4, -12.0, -4.6, -8.0);
-  ctx.quadraticCurveTo(-2.6, -7.4, -1.8, -8.6);
-  ctx.quadraticCurveTo(-3.0, -12.0, -2.6, -14.6);
-  ctx.closePath();
-  ctx.fillStyle = B2;
-  ctx.globalAlpha *= 0.85;
-  ctx.fill();
-  ctx.globalAlpha /= 0.85;
-
-  /* 头：比暗影的窄一点、高一点（不是圆球，是"有下颌的一张脸"） */
-  ctx.beginPath();
-  ctx.moveTo(-1.9, -16.0);
-  ctx.quadraticCurveTo(-2.1, -19.4, 0.1, -19.8);
-  ctx.quadraticCurveTo(2.2, -19.4, 2.0, -16.0);
-  ctx.quadraticCurveTo(0.0, -15.2, -1.9, -16.0);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-  /* 颈 */
-  ctx.fillRect(-1.0, -16.2, 2.0, 1.8);
-
-  /* ④ 冠：**三根往后倒的尖**（不是正立王冠）
-   *
-   * 这是影主唯一的"身份"标志，也是暗影绝对不该有的东西。 */
   /*
-   * ⚠️ 尖要**往后倒**（朝 -x，即背后），不能往上竖。
-   * 上一版 x1 给了 -3.6 / 0 / +3.4，其中后两根几乎是往上或往前的，
-   * 画出来就是个"正立的王冠"，读成国王——那是另一个物种。
+   * ③ 四周：**不对称的几伸**（和暗影同一个语言，但更粗、更缓）
    *
-   * 现在三根**全部朝后**（x1 都小于 x0），而且越靠后越长：
-   * "某种东西从它头上往背后长出去"，这是怪物，不是君主。
+   * 影主不"伸得急"——它是主，是**缓慢地铺开**。
    */
-  for (const [x0, x1, y1, w] of [
-    [1.4, 0.6, -23.2, 1.4],
-    [0.2, -2.6, -24.0, 1.6],
-    [-1.4, -4.8, -22.4, 1.3],
-  ] as const) {
-    ctx.beginPath();
-    ctx.moveTo(x0 - w * 0.5, -19.2);
-    ctx.lineTo(x0 + w * 0.5, -19.4);
-    ctx.quadraticCurveTo(x1 * 0.35, -22.6, x1, y1);
-    ctx.closePath();
-    ctx.fillStyle = B;
-    ctx.fill();
-    /* 冠尖的亮边：让"长出来的东西"有轮廓 */
-    ctx.beginPath();
-    ctx.moveTo(x0 + w * 0.5, -19.4);
-    ctx.lineTo(x1, y1);
-    ctx.strokeStyle = RIM;
-    ctx.lineWidth = 0.5;
-    ctx.lineCap = 'round';
-    ctx.stroke();
-  }
-
-  /* ⑤ 手臂：**有形的手（爪）**，暗影没有这个 */
-  /* 左臂：垂着，末端三根短爪 */
-  ctx.beginPath();
-  ctx.moveTo(-3.8, -14.4);
-  ctx.quadraticCurveTo(-5.4, -11.6, -5.0, -7.2);
-  ctx.lineTo(-3.8, -7.0);
-  ctx.quadraticCurveTo(-4.2, -11.4, -2.8, -14.2);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-  for (const [dx, dy] of [[-0.6, 1.4], [-0.1, 1.9], [0.5, 1.3]] as const) {
-    ctx.beginPath();
-    ctx.moveTo(-4.5 + dx - 0.2, -7.2);
-    ctx.lineTo(-4.5 + dx + 0.2, -7.2);
-    ctx.lineTo(-4.5 + dx * 1.5, -7.2 + dy);
-    ctx.closePath();
-    ctx.fillStyle = B;
-    ctx.fill();
-  }
-
-  /* 右臂：**抬起来，往前伸，五指张开**（"在指挥"的手势） */
-  ctx.beginPath();
-  ctx.moveTo(3.8, -14.4);
-  ctx.quadraticCurveTo(5.8, -13.6, 6.8, -10.8);
-  ctx.lineTo(5.7, -10.2);
-  ctx.quadraticCurveTo(4.8, -12.4, 2.9, -13.6);
-  ctx.closePath();
-  ctx.fillStyle = B;
-  ctx.fill();
-  /* 手指：五根，扇开（这是"指挥"和"抓"的区别） */
-  for (const [ang, len] of [[-0.5, 2.4], [-0.15, 2.8], [0.2, 2.7], [0.55, 2.3], [0.9, 1.8]] as const) {
-    const bx = 6.3, by = -10.6;
-    ctx.beginPath();
-    ctx.moveTo(bx - 0.22, by - 0.18);
-    ctx.lineTo(bx + 0.22, by + 0.18);
-    ctx.lineTo(bx + Math.cos(ang) * len, by + Math.sin(ang) * len);
-    ctx.closePath();
-    ctx.fillStyle = B;
-    ctx.fill();
-  }
-
-  /* ⑥ 厚度：在剪影上盖一层中亮的雾（暗影没有这一层，所以它"薄"） */
-  ctx.save();
-  ctx.globalAlpha *= 0.5;
-  blob(ctx, -1.0, -12.6, 3.4, 5.0, B2, 0.8);
-  blob(ctx, 0.4, -17.4, 1.8, 2.0, B2, 0.6);
-  ctx.restore();
-
-  /* ⑦ 轮廓亮边：肩、头顶、下摆各一道（这是"贵"的来源，一条就够） */
-  ctx.beginPath();
-  ctx.moveTo(-4.0, -14.8);
-  ctx.quadraticCurveTo(-2.0, -16.0, 0.0, -15.9);
-  ctx.moveTo(-1.6, -19.0);
-  ctx.quadraticCurveTo(0.2, -20.0, 1.8, -18.9);
-  ctx.strokeStyle = RIM;
-  ctx.lineWidth = 0.55;
-  ctx.lineCap = 'round';
-  ctx.stroke();
-
-  /* ⑧ 眼睛：**比暗影大**，而且有一道往外渗的红（它在"看"） */
-  for (const ex of [-1.0, 1.2]) {
-    blob(ctx, ex, -17.6, 1.7, 1.4, '#08050e', 0.95);
-    ctx.fillStyle = '#e0616e';
-    ctx.globalAlpha *= 0.95;
-    ctx.fillRect(ex - 0.72, -17.85, 1.44, 0.56);
-    ctx.fillStyle = '#ffb0a0';
-    ctx.fillRect(ex - 0.26, -17.78, 0.52, 0.4);
-    ctx.globalAlpha /= 0.95;
-    /* 眼下一道很短的渗痕：读"红从眼里流出来一点" */
-    const g = ctx.createLinearGradient(ex, -17.3, ex + 0.3, -15.4);
-    g.addColorStop(0, 'rgba(224,97,110,0.7)');
-    g.addColorStop(1, 'rgba(224,97,110,0)');
-    ctx.beginPath();
-    ctx.moveTo(ex + 0.3, -17.3);
-    ctx.lineTo(ex + 0.5, -15.4);
-    ctx.strokeStyle = g;
-    ctx.lineWidth = 0.42;
-    ctx.stroke();
-  }
-
-  /* ⑨ 脚边几缕往下垂的暗影（"它在飘着，但有什么在往下掉"） */
   ctx.save();
   ctx.globalAlpha *= 0.6;
-  for (const [x0, x1, len] of [[-3.4, -4.0, 3.2], [2.8, 3.6, 2.6], [0.2, 0.6, 4.0]] as const) {
-    const g = ctx.createLinearGradient(x0, -1.0, x1, -1.0 + len);
-    g.addColorStop(0, 'rgba(51,42,66,0.85)');
-    g.addColorStop(1, 'rgba(51,42,66,0)');
-    ctx.beginPath();
-    ctx.moveTo(x0, -1.0);
-    ctx.quadraticCurveTo((x0 + x1) / 2 + 0.5, -1.0 + len * 0.5, x1, -1.0 + len);
-    ctx.strokeStyle = g;
-    ctx.lineWidth = 0.9;
-    ctx.lineCap = 'round';
-    ctx.stroke();
+  for (const [cx, cy, rx, ry] of [
+    [-5.6, -6.0, 3.0, 3.4],
+    [5.4, -8.0, 2.8, 3.2],
+    [-3.0, -16.4, 2.6, 2.6],
+    [3.2, -16.0, 2.4, 2.4],
+    [0.4, -3.0, 4.0, 2.2],
+  ] as const) {
+    blob(ctx, cx, cy, rx, ry, B2, 0.55);
   }
+  ctx.restore();
+
+  /*
+   * ④ **中间一只竖眼**——全图唯一的焦点。
+   *
+   * 竖长、细、瞳孔是裂的。**一只**是关键：
+   * 两只眼 = 一张脸 = 变成人；一只眼 = "这团东西在看你"。
+   */
+  const EY = -10.0, EX = -0.2;
+  /* 眼窝：先压黑一块，让眼睛从影里"陷进去" */
+  blob(ctx, EX, EY, 3.2, 2.8, '#05030a', 0.95);
+  /* 眼眶的外光：一圈很淡的暗红（眼睛在"透光"） */
+  {
+    const g = ctx.createRadialGradient(EX, EY, 0.6, EX, EY, 2.6);
+    g.addColorStop(0, 'rgba(190,60,60,0.55)');
+    g.addColorStop(0.6, 'rgba(140,30,34,0.22)');
+    g.addColorStop(1, 'rgba(120,20,26,0)');
+    ctx.beginPath();
+    ctx.ellipse(EX, EY, 2.6, 2.6, 0, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+  /* 眼球（不是白，是暗红——它没有"眼白"这种东西） */
+  ctx.beginPath();
+  ctx.ellipse(EX, EY, 1.55, 2.15, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#c22a1c';
+  ctx.fill();
+  /* 眼球边缘一圈更暗的红：读"这是个球体"，不是一块红贴片 */
+  ctx.beginPath();
+  ctx.ellipse(EX, EY, 1.55, 2.15, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = '#6e1010';
+  ctx.lineWidth = 0.5;
+  ctx.stroke();
+  /*
+   * 瞳孔：**一道竖裂**（像爬虫）。
+   *
+   * ⚠️ 上一版裂只有 0.45 宽，缩到一格大小就成了"一个红点"，
+   * 完全看不出是竖瞳。现在加宽到 0.62、加长到 ±1.85，
+   * 而且**两边各加一道更黑的**，让"裂"这个形状在缩小时也剩得下。
+   */
+  ctx.beginPath();
+  ctx.moveTo(EX, EY - 1.85);
+  ctx.quadraticCurveTo(EX + 0.62, EY - 0.4, EX + 0.46, EY + 0.6);
+  ctx.quadraticCurveTo(EX + 0.3, EY + 1.5, EX, EY + 1.85);
+  ctx.quadraticCurveTo(EX - 0.3, EY + 1.5, EX - 0.46, EY + 0.6);
+  ctx.quadraticCurveTo(EX - 0.62, EY - 0.4, EX, EY - 1.85);
+  ctx.closePath();
+  ctx.fillStyle = '#08040a';
+  ctx.fill();
+  /* 瞳孔里一道极细的亮（唯一的"活"） */
+  ctx.beginPath();
+  ctx.moveTo(EX, EY - 1.1);
+  ctx.lineTo(EX, EY + 1.0);
+  ctx.strokeStyle = '#ff8a6a';
+  ctx.lineWidth = 0.28;
+  ctx.stroke();
+
+  /*
+   * ⑤ 周围三四个**小影**（`shadow-spawn`：它会分裂出暗影）
+   *
+   * 位置在身体外侧、不同高度、大小不等——**不要排成环**
+   * （排成环读成"光环/召唤阵"）。它们就是三四个小崽子跟着它。
+   */
+  for (const [cx, cy, rx, ry, a] of [
+    [-7.2, -3.0, 2.2, 2.6, 0.75],
+    [6.0, -6.2, 1.8, 2.2, 0.7],
+    [-4.6, -15.4, 1.4, 1.8, 0.55],
+    [4.4, -14.2, 1.3, 1.6, 0.5],
+  ] as const) {
+    blob(ctx, cx, cy, rx, ry, B, a);
+    blob(ctx, cx - 0.2, cy - 0.3, rx * 0.5, ry * 0.5, DARK, a * 0.8);
+    /* 每个小影也有一点红眼（它们和影主是同一套） */
+    ctx.fillStyle = 'rgba(168,40,28,0.9)';
+    ctx.fillRect(cx - 0.5, cy - 0.2, 0.42, 0.3);
+    ctx.fillRect(cx + 0.14, cy - 0.24, 0.34, 0.26);
+  }
+
+  /* ⑥ 边缘散（共同语言） */
+  ctx.save();
+  ctx.globalAlpha *= 0.35;
+  blob(ctx, -7.8, -9.0, 2.6, 3.0, B2, 0.5);
+  blob(ctx, 7.4, -11.0, 2.4, 2.8, B2, 0.45);
   ctx.restore();
 
   ctx.restore();
