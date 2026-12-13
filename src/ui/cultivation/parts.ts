@@ -40,7 +40,13 @@ import type { AngledUnitPaintOpts } from '../angled-units.ts';
 export function poly(
   ctx: CanvasRenderingContext2D,
   pts: ReadonlyArray<readonly [number, number]>,
-  fill: string,
+  /**
+   * 填充色。**传 `'none'` 或省略 = 不填充**（只描边）。
+   */
+  fill?: string,
+  /**
+   * 描边色。**传 `'none'` 或省略 = 不描边**（只填充）。
+   */
   stroke?: string,
   lw = 0.55,
 ): void {
@@ -48,9 +54,32 @@ export function poly(
   ctx.moveTo(pts[0]![0], pts[0]![1]);
   for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i]![0], pts[i]![1]);
   ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
-  if (stroke) {
+
+  /*
+   * ⚠️ **`'none'` 必须显式判掉，不能只判真假。**
+   *
+   * `'none'` 在 JS 里是 truthy，所以 `if (stroke)` 对它成立——
+   * 于是 `ctx.strokeStyle = 'none'` 被执行。但 canvas 不接受 `'none'`，
+   * **这次赋值被静默忽略**，`strokeStyle` 保留**上一次**的颜色，
+   * 紧接着的 `stroke()` 就用那个残留色把边画出来了。
+   *
+   * 填充也一样：`ctx.fillStyle = 'none'` 无效，`fill()` 用残留色填。
+   *
+   * 后果是双向的，而且两个方向都在本仓库里踩到了（2026-12-13）：
+   *   · 写 `poly(..., 'none', 色, 宽)`（想"只描边"）→ 实际被**填了一块残留色**；
+   *   · 写 `poly(..., 色, 'none')`（想"只填充"）→ 实际被**描了一圈残留色**。
+   * 众妙之门门内那两条"红棕色的竖线"就是这么来的：暗底只想填充不描边，
+   * 结果描边用了上一笔残留的暖色。
+   *
+   * 这种 bug 不会报错、不会崩，只会画出一点说不清的颜色——
+   * 所以必须在这里一次修掉，别指望调用方自己记得传 `undefined`。
+   */
+  const noFill = !fill || fill === 'none';
+  if (!noFill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke && stroke !== 'none') {
     ctx.strokeStyle = stroke;
     ctx.lineWidth = lw;
     ctx.lineJoin = 'round';

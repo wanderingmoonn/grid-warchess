@@ -248,13 +248,25 @@ export function paintClone(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintO
 /* ═══════════════════════ 3. 众妙之门 ═══════════════════════ */
 
 /**
- * 众妙之门：**一道立在地上的门**，门里是深不见底的光。
+ * 众妙之门：**一座门楼**，门里是深不见底的光。
  *
- * 它是 `building`，但**不能按房子画**——没有墙、没有屋顶、没有台基。
- * 就是一道**孤零零的门框**立在那儿。门的"过分"感全靠门里有东西。
+ * ── 用户 2026-12-13：「太窄了，不像个门，像个安检框，而且也不够中式。」──
  *
- * 门的形制用中式：两根方形石柱 + 一道门楣 + 一点檐下的浅浮雕。
- * 门内不是"通道"，是**一片旋转的星辉**（"众妙"两个字全在这里）。
+ * 第一版是**两根直柱 + 一道横梁**——那是现代门框的结构，所以读成安检门。
+ * 两个错都出在同一处：**缺了中式的做法**。
+ *
+ * 中式的门（牌坊 / 门楼）有四个东西是现代门框没有的，缺一个就不像：
+ *
+ *   ① **柱有收分**：下粗上细。直上直下的柱子是水泥柱，收分的才是木柱石柱。
+ *   ② **雀替**：柱子和横梁之间那两块**斜撑/托木**，中式特有。
+ *      它的作用是让"柱"和"梁"看起来是**长在一起**的，而不是两根柱子顶一块板。
+ *   ③ **斗拱**：柱头上一层一层的托块（简化成两三道横线 + 几个小方块）。
+ *   ④ **小屋顶**：门楼顶上一定有顶。没有顶的门叫"框"。
+ *      这里直接用宗门系列那个 `hipRoof`，只把尺寸给到门楼那么大。
+ *
+ * 还有"太窄"：第一版门内半宽 5.2、总宽才 14，高度却有 22——
+ * 宽高比 0.64 是"瘦长"，而瘦长的框正好是安检门的形状。
+ * 现在门内半宽 6.6、柱宽 2.2，总宽约 17.6，宽高比 0.8——这才是门的比例。
  */
 export function paintMiaoMen(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   ctx.save();
@@ -268,100 +280,258 @@ export function paintMiaoMen(ctx: CanvasRenderingContext2D, opts: AngledUnitPain
 
   ctx.fillStyle = 'rgba(26, 22, 16, 0.24)';
   ctx.beginPath();
-  ctx.ellipse(1.0, 0.5, 7.0, 2.6, 0.1, 0, Math.PI * 2);
+  ctx.ellipse(1.0, 0.5, 8.2, 3.0, 0.1, 0, Math.PI * 2);
   ctx.fill();
 
   /*
-   * ① **门里**的东西先画（它在门框后面）。
-   *
-   * 一片竖直的光：外面淡、中间亮，中间还有几点星。
-   * 这是"众妙"——深、亮、看不透。
+   * 尺寸（比第一版宽得多）
+   *   gW   门内半宽 6.6
+   *   colW 柱宽 2.2
+   *   gTop 门内顶 -21.0
    */
-  const gx = 0;                 // 门中心
-  const gTop = -22.0;           // 门内光的顶
-  const gBot = -1.2;            // 门内光的底
-  const gW = 5.2;               // 门内半宽
+  const gW = 7.6;
+  const colW = 2.2;
+  const gTop = -21.0;
+  const gBot = -1.0;
 
-  // 光柱（三层，从外到内变亮）
-  for (const [sc, col] of [
-    [1.22, 'rgba(120, 186, 200, 0.16)'],
-    [1.0, 'rgba(156, 220, 226, 0.3)'],
-    [0.66, 'rgba(212, 248, 246, 0.5)'],
-  ] as const) {
-    poly(ctx, [
-      [gx - gW * sc, gBot], [gx + gW * sc, gBot],
-      [gx + gW * sc * 0.86, gTop], [gx - gW * sc * 0.86, gTop],
-    ], col, 'none');
-  }
-  // 门里的星点（四五点，位置不对称）
+  /*
+   * ① **门内是"暗"**，不是"亮"。
+   *
+   * ⚠️ 第一版把门内画成三层渐亮的光柱——实机是一块**亮蓝色的板**，
+   * 读成玻璃窗，完全不"玄"。
+   *
+   * "众妙之门"该是**通向未知**：门内是深色的、看不到底的，
+   * 里面才浮着星和一点光。亮的是门框和屋顶（石头），
+   * 暗的是门里——这个明暗关系反过来，门才有纵深。
+   *
+   * 门内的层次：先一层深色底 → 中间一道竖直的雾光（不是整块）→ 星点。
+   */
+  // 门内的深底（比周围草地暗得多，这是"洞"）
+  poly(ctx, [
+    [-gW, gBot], [gW, gBot],
+    [gW * 0.95, gTop], [-gW * 0.95, gTop],
+  ], '#1b2830', 'none');
+  // 底边上稍微亮一点（门外地面的光反进洞里）
+  poly(ctx, [
+    [-gW, gBot], [gW, gBot],
+    [gW * 0.9, gBot - 5.0], [-gW * 0.9, gBot - 5.0],
+  ], 'rgba(120, 170, 178, 0.22)', 'none');
+  // 中间一道竖直的雾光（很窄，不是整块面板）
+  poly(ctx, [
+    [-gW * 0.34, gBot], [gW * 0.34, gBot],
+    [gW * 0.2, gTop + 3.0], [-gW * 0.2, gTop + 3.0],
+  ], 'rgba(170, 226, 226, 0.16)', 'none');
+  // 星（在暗底上才亮得出来；位置不对称，才不像装饰）
   for (const [sx, sy, sr] of [
-    [-1.8, -6.5, 0.5], [1.4, -10.5, 0.65], [-0.6, -14.8, 0.45],
-    [2.0, -17.5, 0.4], [-2.2, -12.0, 0.35],
+    [-3.2, -5.5, 0.55], [2.6, -9.0, 0.7], [-1.4, -13.5, 0.5],
+    [3.4, -16.5, 0.45], [-4.0, -10.5, 0.4], [0.8, -18.5, 0.38],
+    [1.6, -6.8, 0.32], [-2.6, -17.2, 0.3],
   ] as const) {
     ctx.beginPath();
-    ctx.ellipse(sx * 1.1, sy, sr, sr, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(240, 255, 252, 0.85)';
+    ctx.ellipse(sx, sy, sr, sr, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(226, 250, 248, 0.9)';
     ctx.fill();
+    // 亮星带一点光晕
+    if (sr > 0.45) {
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, sr * 2.4, sr * 2.4, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(190, 240, 236, 0.16)';
+      ctx.fill();
+    }
   }
 
   /*
-   * ② 门框：两根**方形石柱** + 一道门楣。
-   *
-   * 柱子用石色（和宗门一样的白石），但要**画得细**——
-   * 粗了就成了"两堵墙"，门就成房子了。
+   * ② 两根柱子：**下粗上细**（收分）。
+   * 这是中式和现代门框最根本的差别——直上直下的柱子一眼就是水泥框。
    */
-  const colW = 2.0;             // 柱宽
-  // 左柱（受光）
-  poly(ctx, [
-    [-gW - colW, gBot], [-gW, gBot],
-    [-gW, gTop - 1.2], [-gW - colW, gTop - 1.2],
-  ], '#c4c0b2', EDGE, 0.55);
-  poly(ctx, [
-    [-gW - colW, gBot], [-gW - colW * 0.45, gBot],
-    [-gW - colW * 0.45, gTop - 1.2], [-gW - colW, gTop - 1.2],
-  ], '#d6d2c4');
-  // 右柱（背光）
-  poly(ctx, [
-    [gW, gBot], [gW + colW, gBot],
-    [gW + colW, gTop - 1.2], [gW, gTop - 1.2],
-  ], '#9a9588', EDGE, 0.55);
+  const botHalf = colW * 0.62;     // 柱脚半宽
+  const topHalf = colW * 0.44;     // 柱头半宽
+  for (const sgn of [-1, 1] as const) {
+    /*
+     * ⚠️ 柱子的**内缘必须正好贴着门内边**（`gW`），不能伸进门里。
+     *
+     * 第一版 `cx = gW + colW * 0.5`、柱半宽 `botHalf = colW * 0.62`，
+     * 内缘落在 `gW - 0.26`——伸进门内了。柱础更糟（`botHalf * 1.5`），
+     * 伸进去 0.64。那些描边（深褐）压在门内的暗底上，
+     * 就是门里那两道**红棕色的竖线**，看着像"门里又立了两根柱子"。
+     *
+     * 现在 `cx = gW + botHalf`，柱内缘正好 = `gW`；柱础半宽也收到 `botHalf`。
+     */
+    const cx = sgn * (gW + botHalf);
+    const lit = sgn < 0;
+    /*
+     * 柱身：**不带描边**（`'none'`）。
+     * 柱子的内缘正好贴在门内的暗底边上，那条暖褐色的描边
+     * 压在深蓝黑的底上会显成一条**红棕色的竖线**（实机就是门里两道红线）。
+     * 所以填充照画，描边只在外侧补一条。
+     */
+    poly(ctx, [
+      [cx - botHalf, gBot], [cx + botHalf, gBot],
+      [cx + topHalf, gTop], [cx - topHalf, gTop],
+    ], lit ? '#c4c0b2' : '#9a9588', 'none');
+    // 只在外侧（远离门的那一边）补一条深线
+    seg(ctx, cx + sgn * botHalf, gBot, cx + sgn * topHalf, gTop,
+      'rgba(52, 48, 40, 0.7)', 0.6);
+    // 受光的一条（左柱的左沿、右柱的左沿都有一点）
+    poly(ctx, [
+      [cx - botHalf, gBot], [cx - botHalf * 0.35, gBot],
+      [cx - topHalf * 0.35, gTop], [cx - topHalf, gTop],
+    ], lit ? '#d8d4c6' : '#aeaa9c');
+    // 柱础（下大上小的一块石头，**不外扩**，免得又伸进门里）
+    poly(ctx, [
+      [cx - botHalf, gBot + 0.6], [cx + botHalf, gBot + 0.6],
+      [cx + botHalf, gBot - 1.8], [cx - botHalf, gBot - 1.8],
+    ], lit ? '#bab5a8' : '#8e8a7e', 'none');
+    // 柱础只在外侧和下沿描边
+    seg(ctx, cx + sgn * botHalf, gBot + 0.6, cx + sgn * botHalf, gBot - 1.8,
+      'rgba(52, 48, 40, 0.6)', 0.5);
+    seg(ctx, cx - botHalf, gBot - 1.8, cx + botHalf, gBot - 1.8,
+      'rgba(52, 48, 40, 0.6)', 0.5);
+
+    /*
+     * ③ **雀替**：柱子内侧、横梁下面那块**斜托**。
+     *
+     * 这是中式建筑最有辨识度的小构件之一，也是这一版"变中式"最要紧的一笔——
+     * 有了它，柱和梁才像"长在一起"，而不是"两根杆顶一块板"。
+     */
+    poly(ctx, [
+      [cx + sgn * topHalf, gTop], [cx + sgn * (topHalf + 3.0), gTop],
+      [cx + sgn * (topHalf + 0.2), gTop + 3.2],
+    ], lit ? '#d2ccbc' : '#a8a294', EDGE, 0.4);
+  }
 
   /*
-   * ③ 门楣：横跨两根柱子顶上的一道横梁，**两头各挑出去一点**
-   * （中式门楣都出头，这一笔让它不像"两根柱子顶一块板"）。
+   * ④ 门楣 + **斗拱**
+   *
+   * 门楣是一道横梁，两头**挑出去**（中式门楣都出头）。
+   * 梁下再压一层"斗拱"：一道更细的横线 + 几个小方块，
+   * 读成"一层一层的托"，不用画清楚。
    */
+  const beamY = gTop;
   poly(ctx, [
-    [-gW - colW - 1.6, gTop - 1.2], [gW + colW + 1.6, gTop - 1.2],
-    [gW + colW + 1.6, gTop - 3.4], [-gW - colW - 1.6, gTop - 3.4],
+    [-gW - colW - 1.4, beamY], [gW + colW + 1.4, beamY],
+    [gW + colW + 1.4, beamY - 2.4], [-gW - colW - 1.4, beamY - 2.4],
   ], '#b6b2a4', EDGE, 0.55);
   poly(ctx, [
-    [-gW - colW - 1.6, gTop - 1.2], [gW + colW + 1.6, gTop - 1.2],
-    [gW + colW + 1.6, gTop - 1.9], [-gW - colW - 1.6, gTop - 1.9],
+    [-gW - colW - 1.4, beamY], [gW + colW + 1.4, beamY],
+    [gW + colW + 1.4, beamY - 0.9], [-gW - colW - 1.4, beamY - 0.9],
   ], '#cac6b8');
-  // 门楣中间一块**匾**（一个暗格 + 一道横线，不写字——一格大小写不下）
-  poly(ctx, [
-    [-3.2, gTop - 1.7], [3.2, gTop - 1.7],
-    [3.2, gTop - 3.1], [-3.2, gTop - 3.1],
-  ], '#6f7f80', EDGE, 0.4);
-  seg(ctx, -2.2, gTop - 2.4, 2.2, gTop - 2.4, 'rgba(196, 240, 232, 0.8)', 0.5);
 
-  /*
-   * ④ 柱子底下两个**石础**（不然柱子像是插在地上）
-   */
-  for (const sgn of [-1, 1] as const) {
-    const cx = sgn > 0 ? gW + colW * 0.5 : -gW - colW * 0.5;
+  // 斗拱：梁下一排小托块（五六个，等距）
+  for (let i = -2; i <= 2; i++) {
+    const bx = i * (gW * 0.62);
     poly(ctx, [
-      [cx - colW * 0.85, 0.4], [cx + colW * 0.85, 0.4],
-      [cx + colW * 0.7, -1.4], [cx - colW * 0.7, -1.4],
-    ], sgn > 0 ? '#a8a396' : '#bab5a8', EDGE, 0.45);
+      [bx - 1.1, beamY + 0.1], [bx + 1.1, beamY + 0.1],
+      [bx + 0.7, beamY + 1.7], [bx - 0.7, beamY + 1.7],
+    ], '#a8a294', EDGE, 0.3);
+    // 每个托块上再一道更细的（"重拱"的意思）
+    seg(ctx, bx - 1.3, beamY + 0.2, bx + 1.3, beamY + 0.2, '#8e8a7c', 0.5);
   }
 
   /*
-   * ⑤ 门里往外漏的一点光（门前的"光斑"，证明这光是活的）
+   * ⑤ **匾额**：门楣正中一块暗格（不写字——一格大小写不下）。
+   * 有匾才有"这是有名字的门"，没有匾就是个通道。
+   */
+  poly(ctx, [
+    [-3.4, beamY - 0.5], [3.4, beamY - 0.5],
+    [3.4, beamY - 2.2], [-3.4, beamY - 2.2],
+  ], '#6f7f80', EDGE, 0.45);
+  seg(ctx, -2.4, beamY - 1.35, 2.4, beamY - 1.35, 'rgba(196, 240, 232, 0.85)', 0.55);
+
+  /*
+   * ⑥ **门楼顶**：正立面的中式屋顶（**不能用 `hipRoof`**）。
+   *
+   * ── 为什么不能用 `hipRoof` ─────────────────────────────────────
+   * 用户 2026-12-13：「这个 hipRoof 屋顶是给 45 度视角的建筑用的，
+   * 我们现在这个众妙之门是正对着看，所以不能直接复用，会出问题。」
+   *
+   * 这条是对的，而且是最容易漏的一类错：`hipRoof` 的屋脊是沿**世界坐标轴**
+   * 走的，在 45° 等轴测下**两端一高一低**（差 `2·ridge·0.595`）——
+   * 那是给棋盘上斜着摆的殿宇用的。
+   * 而众妙之门是**正对着镜头**画的（门框是竖直的矩形、门内是梯形的洞），
+   * 它的屋顶也必须是**正立面**：**水平的脊、梯形的前坡、檐口两端起翘**。
+   * 套 `hipRoof` 出来是一个歪的斜顶，和正着的门框完全对不上——图上就是"帽子歪了"。
+   *
+   * 所以这里自己画正立面屋顶，四笔：
+   *   ① 前坡（一个上窄下宽的梯形，上边就是脊线）
+   *   ② 瓦垄（从脊到檐的几道斜线）
+   *   ③ 正脊（一条水平粗线，两端各出一个吻）
+   *   ④ 檐口（一条水平线 + 两端上翘的角，这是中式屋顶的第四要素）
+   */
+  const roofHalf = 11.6;                    // 屋顶半宽（比门总半宽 9.8 宽出屋檐）
+  const ridgeHalf = roofHalf * 0.7;         // 脊的半长
+  const eaveY = beamY - 3.0;                // 檐口高度
+  const ridgeY = beamY - 8.6;               // 正脊高度
+  const tipUp = 1.7;                        // 檐口两端起翘
+
+  // ① 前坡：梯形（上边 = 脊，下边 = 檐）
+  poly(ctx, [
+    [-ridgeHalf, ridgeY], [ridgeHalf, ridgeY],
+    [roofHalf, eaveY - tipUp * 0.5], [roofHalf * 0.97, eaveY],
+    [-roofHalf * 0.97, eaveY], [-roofHalf, eaveY - tipUp * 0.5],
+  ], '#8b97a0', EDGE, 0.6);
+  // 坡面受光的左上（正立面也要有明暗，不然是一张纸）
+  poly(ctx, [
+    [-ridgeHalf, ridgeY], [0, ridgeY],
+    [0, eaveY], [-roofHalf * 0.97, eaveY], [-roofHalf, eaveY - tipUp * 0.5],
+  ], '#9aa6ae');
+
+  // ② 瓦垄：从脊到檐，等距几道（正对着看，所以是竖斜线，不是斜菱形）
+  for (let i = -3; i <= 3; i++) {
+    const t = i / 3.4;
+    seg(ctx, t * ridgeHalf, ridgeY + 0.4, t * roofHalf * 0.94, eaveY - 0.2,
+      'rgba(58, 72, 82, 0.45)', 0.32);
+  }
+
+  // ③ 正脊：水平粗线 + 两端各一个吻（往上翘的小块）
+  seg(ctx, -ridgeHalf - 0.4, ridgeY, ridgeHalf + 0.4, ridgeY, '#4e5a64', 1.7);
+  for (const sgn of [-1, 1] as const) {
+    poly(ctx, [
+      [sgn * (ridgeHalf + 0.4), ridgeY], [sgn * (ridgeHalf + 0.4), ridgeY - 2.4],
+      [sgn * (ridgeHalf - 0.6), ridgeY - 2.0], [sgn * (ridgeHalf - 0.2), ridgeY],
+    ], '#4e5a64', EDGE, 0.35);
+  }
+
+  // ④ 檐口：一条水平线，两端**上翘**（中式屋顶缺这一笔就平了）
+  seg(ctx, -roofHalf * 0.97, eaveY, roofHalf * 0.97, eaveY, '#4e5a64', 1.3);
+  for (const sgn of [-1, 1] as const) {
+    poly(ctx, [
+      [sgn * roofHalf * 0.97, eaveY], [sgn * roofHalf, eaveY - tipUp * 0.5],
+      [sgn * roofHalf * 0.9, eaveY + 0.4],
+    ], '#5a6670', EDGE, 0.35);
+  }
+  // 檐口下面的一道暗（檐口的厚度，不然屋顶像贴上去的）
+  poly(ctx, [
+    [-roofHalf * 0.97, eaveY], [roofHalf * 0.97, eaveY],
+    [roofHalf * 0.97, eaveY + 1.1], [-roofHalf * 0.97, eaveY + 1.1],
+  ], 'rgba(48, 58, 66, 0.55)', 'none');
+
+  /*
+   * ⑥·五 **门槛**（下槛）。
+   *
+   * 这笔有两个作用，都很实在：
+   *   ① 中式门本来就有一道门槛，没有它门是"一个洞"不是"一道门"；
+   *   ② **盖住阵营环**。阵营环是个椭圆（半高 4.2），它的上半会穿过门内
+   *      下部——在深色的门内底上显成一条红棕色的横线（实机看就是"门里有红线"）。
+   *      门槛压在门内底部，正好把它挡住，只在门的左右两侧露出来。
+   */
+  const thY = gBot + 1.4;               // 门槛上沿
+  poly(ctx, [
+    [-gW - 0.2, thY + 2.6], [gW + 0.2, thY + 2.6],
+    [gW + 0.2, thY - 1.6], [-gW - 0.2, thY - 1.6],
+  ], '#a8a294', EDGE, 0.5);
+  // 门槛的受光面（上沿一条亮边）
+  poly(ctx, [
+    [-gW - 0.2, thY + 2.6], [gW + 0.2, thY + 2.6],
+    [gW + 0.2, thY + 1.5], [-gW - 0.2, thY + 1.5],
+  ], '#c2bcae');
+
+  /*
+   * ⑦ 门里往外漏的一点光（门前的光斑，证明这光是活的）
    */
   ctx.beginPath();
-  ctx.ellipse(0, -0.8, gW * 1.5, 2.2, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(180, 240, 238, 0.22)';
+  ctx.ellipse(0, -0.6, gW * 1.1, 1.9, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(176, 236, 232, 0.16)';
   ctx.fill();
 
   ctx.restore();
