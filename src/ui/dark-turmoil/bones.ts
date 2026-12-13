@@ -253,7 +253,16 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
     [2.35, SK.pelvisBot], [-2.25, SK.pelvisBot - 0.2]], boneDark);
 
   /* ── ④ 脊柱：胯 → 肩（照抄：一条实心竖骨，往前倾一点） ────────── */
-  const lean = 0.5;
+  /*
+   * ⚠️ **朝向 = 上半身偏 + 前腿斜**（2026-12-13 用户：「这6个单位就看不出来」）。
+   *
+   * `lean` 从 0.5 提到 **0.95**（修士是 0.6，但骨架更细，
+   * 同样的偏移在大袍子上看不太出来，在细骨架上需要更多才读得出"侧身"）。
+   *
+   * 它作用在：脊柱、胸腔、肩、手臂、头（`hx = lean * 1.1`）。
+   * **胯和腿不偏**——那才是"下半身站定、上半身侧过去"。
+   */
+  const lean = 0.95;
   poly(ctx, [
     [-0.5, SK.hip - 0.6], [0.5, SK.hip - 0.6],
     [lean + 0.55, SK.chest], [lean - 0.55, SK.chest],

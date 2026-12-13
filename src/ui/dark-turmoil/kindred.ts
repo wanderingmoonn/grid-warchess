@@ -114,52 +114,76 @@ function paintRobedFigure(
   const skinShade = '#8e7a70';
 
   /*
-   * ─── 腿：**照抄标准站姿**（`drawLegs`，`stride = 0.9`）───────────
+   * ─── 腿：**照抄民兵/剑士的腿**（`drawSwordsmanSoldier` 185~190 行）─────
    *
-   * ⚠️ **第一版腿太窄、也没有朝向**（2026-12-13 用户：「这个站姿又不对了，
-   * 不是标准站姿」）。
+   * ⚠️ **朝向的实测结论**（2026-12-13 第三版，用户：
+   *     「不论是修士甚至是民兵都能一眼看出朝向，这6个单位就看不出来」）。
    *
-   * 我原来画的是两腿并拢、脚尖朝前——那是"立正"，不是这个游戏的标准站姿。
+   * 我把民兵的坐标算出来对比，发现我前两版都没抓到重点：
    *
-   * 标准站姿（`cultivation/parts.ts` 288~305 行）是：
+   *   |          | 民兵/剑士                        | 我原来的           |
+   *   |----------|----------------------------------|--------------------|
+   *   | 前腿     | x **0.1 → 2.6**（斜 2.5！）      | 几乎垂直            |
+   *   | 后腿     | x -2.0 → -2.4（几乎垂直，斜 0.4）| 几乎垂直            |
+   *   | 前鞋     | 横跨 x **0.9 → 3.2**（宽 2.3）   | 方块 0.8 宽         |
+   *   | 后鞋     | 横跨 x **-3.8 → -1.9**（宽 1.9） | 方块                |
    *
-   *     后腿  -2.2 → (-1.8 - 0.9) = **-2.7**  再展开到 **-4.7**（脚掌）
-   *     前腿   0.4 → (3.6 + 0.9)  = **+4.5**（脚掌）
+   * **两个真正的朝向信号：**
    *
-   * 关键两点：
-   *   ① **两腿分得很开**（脚掌到 ±4.5）——这是"迈开"，不是"并腿"
-   *   ② **前腿朝 +x**（面朝方向），后腿在 -x ——**这就构成了"朝向性"**
+   *   ① **前腿大幅斜向右**（斜 2.5 个单位）——这是最强的一条
+   *   ② **鞋是横着的长条**（宽 2 出头），脚尖朝右
    *
-   * 朝向性不是靠画个箭头，是靠**身体的重心偏向哪边**：
-   * 前腿往前伸、后腿在后撑着，人就是"朝着 +x 站的"。
+   * 后腿反而是**几乎垂直**的（斜 0.4）——它不是"往后撑着"，
+   * 而是"站直了支撑"，让前腿斜出去的部分显得是在**迈步**。
+   *
+   * > 我前两版都以为"两腿分得越开越有朝向"，所以把两条腿对称地往外斜。
+   * > 那是"大八字"，不是"迈步"——**对称就没有方向**。
+   * > 有朝向的站姿是**不对称**的：一条腿斜出去，一条腿站直。
    */
-  /*
-   * `stride` 取 **0.72** 而不是修士的 0.9。
-   *
-   * 修士身上有袍子把胯部盖住，0.9 的跨度读成"袍子下摆张开"；
-   * 袍子下面露的是**腿**——0.9 会读成"大八字"（2026-12-13 试过）。
-   * 0.72 仍然明显分腿、朝向清楚，但不会劈开。
-   */
-  const stride = 0.72;
-  /* 后腿（左后，暗） */
+  const stride = 1.0;
+  /* 后腿（**几乎垂直**：x -2.0 → -2.4） */
   poly(ctx, [
-    [-BODY.hipHalf, BODY.hip], [-0.4, BODY.hip],
-    [-1.8 - stride, BODY.foot - 0.2], [-3.8 - stride, BODY.foot - 0.4],
+    [-2.0, BODY.hip], [-0.4, BODY.hip],
+    [-1.3 * stride - 1.1, BODY.foot - 0.4], [-2.7 * stride - 0.9, BODY.foot - 0.5],
   ], dark, EDGE, 0.5);
-  /* 前腿（右前，亮） */
+  /* 后鞋（横条，宽 1.9） */
   poly(ctx, [
-    [0.4, BODY.hip], [BODY.hipHalf, BODY.hip],
-    [3.6 + stride, BODY.foot], [1.4 + stride, BODY.foot],
+    [-2.9 * stride - 0.9, BODY.foot - 0.8], [-1.0 * stride - 0.9, BODY.foot - 0.6],
+    [-0.9 * stride - 0.8, BODY.foot + 0.5], [-3.0 * stride - 0.9, BODY.foot + 0.4],
+  ], '#2c272e', EDGE, 0.42);
+
+  /* 前腿（**大幅斜向右**：x 0.1 → 2.6，这是朝向的主信号） */
+  poly(ctx, [
+    [0.1, BODY.hip], [1.9, BODY.hip + 0.2],
+    [2.1 * stride + 0.5, BODY.foot - 0.2], [0.5 * stride + 0.4, BODY.foot - 0.2],
   ], mid, EDGE, 0.5);
-  /* 鞋：跟着腿的位置（后脚在 -5.1~-2.7，前脚在 +1.3~+5.3） */
+  /* 前鞋（横条，宽 2.3，脚尖朝右） */
   poly(ctx, [
-    [-5.1, BODY.foot - 0.45], [-2.7, BODY.foot - 0.25],
-    [-2.6, BODY.foot + 0.3], [-5.2, BODY.foot + 0.2],
-  ], '#2e2a30', EDGE, 0.42);
-  poly(ctx, [
-    [1.3, BODY.foot - 0.35], [5.3, BODY.foot - 0.15],
-    [5.4, BODY.foot + 0.35], [1.2, BODY.foot + 0.3],
+    [0.5 * stride + 0.4, BODY.foot - 0.6], [2.6 * stride + 0.6, BODY.foot - 0.4],
+    [2.8 * stride + 0.6, BODY.foot + 0.7], [0.5 * stride + 0.4, BODY.foot + 0.7],
   ], '#3a343c', EDGE, 0.42);
+
+  /*
+   * ═══ **侧身倾斜：这是朝向最主要的一层**（2026-12-13 第四版）═══════
+   *
+   * ⚠️ 前三版只改腿，还是没有朝向。对照民兵的代码才发现真正的差别：
+   *
+   *   `drawSwordsmanSoldier` 第 192 行：  `const lean = front ? 0.6 : 0.25;`
+   *
+   * 这个 `lean` 是**整个上半身往面朝方向平移的量**——注意它出现在
+   * **衣服、肩、头的每一处坐标**里（`-2.7 + lean`、`2.5 + lean`）。
+   *
+   * 也就是说：**人的上半身整体向右偏 0.6，腿在下面撑着。**
+   * 这样人就是"侧着身、面朝右"的。
+   *
+   * 我前几版把躯干画成**左右对称**（-3.35 到 +3.35、中心 0），
+   * 所以无论腿怎么改，上半身永远是**正面朝向观众**——
+   * 那当然没有朝向感。
+   *
+   * > **朝向 = 上半身偏一边 + 一侧腿斜出去。**
+   * > 只改一个都不够：只偏上身 = 站着歪；只斜腿 = 正面站但脚歪。
+   */
+  const lean = 0.6;
 
   /* ─── ① 下摆（胯下那段，短）─────────────────────────────────── */
   const shHalf = 3.35;
@@ -181,18 +205,19 @@ function paintRobedFigure(
   ], dark);
 
   /* ─── ② 上身（独立的衣服块）─────────────────────────────────── */
+  /* 上身整体 +lean（侧身） */
   poly(ctx, [
-    [-shHalf, BODY.chest + 0.1], [shHalf, BODY.chest + 0.1],
+    [-shHalf + lean, BODY.chest + 0.1], [shHalf + lean, BODY.chest + 0.1],
     [waistHalf * 1.02, BODY.waist + 0.2], [-waistHalf * 1.02, BODY.waist + 0.2],
   ], mid, EDGE, 0.58);
   /* 左上一道斜的受光（布料的读法：不是整块亮，是一条） */
   poly(ctx, [
-    [-shHalf + 0.2, BODY.chest + 0.3], [-0.4, BODY.chest + 0.3],
+    [-shHalf + 0.2 + lean, BODY.chest + 0.3], [-0.4 + lean, BODY.chest + 0.3],
     [-0.6, BODY.waist + 0.4], [-waistHalf + 0.3, BODY.waist + 0.45],
   ], lit);
   /* 右下暗 */
   poly(ctx, [
-    [1.2, BODY.chest + 0.25], [shHalf - 0.2, BODY.chest + 0.25],
+    [1.2 + lean, BODY.chest + 0.25], [shHalf - 0.2 + lean, BODY.chest + 0.25],
     [waistHalf - 0.3, BODY.waist + 0.35], [1.0, BODY.waist + 0.4],
   ], dark);
 
@@ -228,19 +253,20 @@ function paintRobedFigure(
 
   /* 肩衬（修士那边有，这里保留——它是"正常衣服"的结构） */
   poly(ctx, [
-    [-shHalf - 0.5, BODY.shoulderEdge], [shHalf + 0.5, BODY.shoulderEdge],
-    [shHalf + 0.3, BODY.shoulderBottom], [-shHalf - 0.3, BODY.shoulderBottom],
+    [-shHalf - 0.5 + lean, BODY.shoulderEdge], [shHalf + 0.5 + lean, BODY.shoulderEdge],
+    [shHalf + 0.3 + lean, BODY.shoulderBottom], [-shHalf - 0.3 + lean, BODY.shoulderBottom],
   ], shade(robe, -0.2), EDGE, 0.45);
 
   /* ─── 头 ────────────────────────────────────────────────────── */
-  /* 脖子 */
+  /* 脖子（跟着 lean 偏） */
+  const hx = 0.1 + lean;
   poly(ctx, [
-    [-0.7, BODY.shoulderEdge + 0.2], [0.7, BODY.shoulderEdge + 0.2],
-    [0.7, BODY.headY + 1.4], [-0.7, BODY.headY + 1.4],
+    [-0.7 + hx - 0.1, BODY.shoulderEdge + 0.2], [0.7 + hx - 0.1, BODY.shoulderEdge + 0.2],
+    [0.7 + hx - 0.1, BODY.headY + 1.4], [-0.7 + hx - 0.1, BODY.headY + 1.4],
   ], skinShade, EDGE, 0.4);
   /* 头（椭圆，比骨系那头小一点，是正常人的头） */
   ctx.beginPath();
-  ctx.ellipse(0.1, BODY.headY, 1.75, 1.95, 0, 0, Math.PI * 2);
+  ctx.ellipse(hx, BODY.headY, 1.75, 1.95, 0, 0, Math.PI * 2);
   ctx.fillStyle = skin;
   ctx.fill();
   ctx.strokeStyle = EDGE;
@@ -248,12 +274,12 @@ function paintRobedFigure(
   ctx.stroke();
   /* 右侧暗（光源左上） */
   ctx.beginPath();
-  ctx.ellipse(0.9, BODY.headY + 0.3, 1.0, 1.5, 0.1, 0, Math.PI * 2);
+  ctx.ellipse(hx + 0.8, BODY.headY + 0.3, 1.0, 1.5, 0.1, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(110,88,80,0.45)';
   ctx.fill();
   /* 头发（上半个头，暗色） */
   ctx.beginPath();
-  ctx.ellipse(0.1, BODY.headY - 0.75, 1.78, 1.35, 0, Math.PI, Math.PI * 2);
+  ctx.ellipse(hx, BODY.headY - 0.75, 1.78, 1.35, 0, Math.PI, Math.PI * 2);
   ctx.fillStyle = '#241f26';
   ctx.fill();
 
@@ -271,7 +297,7 @@ function paintRobedFigure(
    */
   const bunY = BODY.headY - 2.5;
   ctx.beginPath();
-  ctx.arc(0.1, bunY, 0.92, 0, Math.PI * 2);
+  ctx.arc(hx, bunY, 0.92, 0, Math.PI * 2);
   ctx.fillStyle = '#241f26';
   ctx.fill();
   ctx.strokeStyle = EDGE;
@@ -279,30 +305,30 @@ function paintRobedFigure(
   ctx.stroke();
   /* 束发带 */
   poly(ctx, [
-    [-1.1, BODY.headY - 1.9], [1.3, BODY.headY - 1.9],
-    [1.2, BODY.headY - 1.4], [-1.0, BODY.headY - 1.4],
+    [-1.1 + hx, BODY.headY - 1.9], [1.3 + hx, BODY.headY - 1.9],
+    [1.2 + hx, BODY.headY - 1.4], [-1.0 + hx, BODY.headY - 1.4],
   ], shade(robe, -0.2));
   /* 金簪横插（从左下往右上，穿过发髻） */
   ctx.beginPath();
-  ctx.moveTo(-1.9, bunY + 0.45);
-  ctx.lineTo(2.0, bunY - 0.35);
+  ctx.moveTo(-1.9 + hx, bunY + 0.45);
+  ctx.lineTo(2.0 + hx, bunY - 0.35);
   ctx.strokeStyle = '#c9a656';
   ctx.lineWidth = 0.52;
   ctx.lineCap = 'round';
   ctx.stroke();
   /* 簪头一点亮（金子的高光） */
   ctx.beginPath();
-  ctx.arc(2.05, bunY - 0.37, 0.26, 0, Math.PI * 2);
+  ctx.arc(2.05 + hx, bunY - 0.37, 0.26, 0, Math.PI * 2);
   ctx.fillStyle = '#e8cf85';
   ctx.fill();
 
   if (head === 'hood') {
     /* 兜帽：把头上半罩住，只露下半张脸 */
     poly(ctx, [
-      [-1.95, BODY.headY + 0.4], [-1.7, BODY.headY - 1.6],
-      [0.1, BODY.headY - 2.5], [1.9, BODY.headY - 1.6],
-      [2.0, BODY.headY + 0.4], [1.5, BODY.headY + 0.2],
-      [0.1, BODY.headY - 1.2], [-1.5, BODY.headY + 0.2],
+      [-1.95 + hx, BODY.headY + 0.4], [-1.7 + hx, BODY.headY - 1.6],
+      [0.1 + hx, BODY.headY - 2.5], [1.9 + hx, BODY.headY - 1.6],
+      [2.0 + hx, BODY.headY + 0.4], [1.5 + hx, BODY.headY + 0.2],
+      [0.1 + hx, BODY.headY - 1.2], [-1.5 + hx, BODY.headY + 0.2],
     ], shade(robe, -0.55), EDGE, 0.45);
   } else if (head === 'long') {
     /* 披散的长发：从头顶垂到胸口 */
@@ -313,8 +339,8 @@ function paintRobedFigure(
       [0.7, 1.2, 0.8, 0.9],
     ] as const) {
       poly(ctx, [
-        [x0 - w0 * 0.5, BODY.headY - 0.9], [x0 + w0 * 0.5, BODY.headY - 0.9],
-        [x1 + w1 * 0.5, BODY.chest + 2.6], [x1 - w1 * 0.5, BODY.chest + 2.2],
+        [x0 - w0 * 0.5 + hx, BODY.headY - 0.9], [x0 + w0 * 0.5 + hx, BODY.headY - 0.9],
+        [x1 + w1 * 0.5 + lean, BODY.chest + 2.6], [x1 - w1 * 0.5 + lean, BODY.chest + 2.2],
       ], '#1f1a22', EDGE, 0.35);
     }
   }

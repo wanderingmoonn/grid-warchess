@@ -1510,7 +1510,8 @@ if (ARGS.includes('angled')) {
        * 只看一件东西没法判断大小和调子对不对。修士是 A 方（玩家）。
        */
       add2('solo-ref-qi', 'qi-cultivator', 4, 6, 'A');
-      add2('solo-ref-sword', 'sword-cultivator', 8, 6, 'A');
+      /* 右边参照用**民兵**：作者说「连民兵都能一眼看出朝向」，就拿它当标尺 */
+      add2('solo-ref-sword', 'swordsman', 8, 6, 'A');
       /*
        * `stack`：**同一格上空中 + 地面各一个**，专门验血条会不会重合。
        * 这是用户 2026-12-13 提的场景：「有时候会有飞行单位和地面单位位置重合」。
