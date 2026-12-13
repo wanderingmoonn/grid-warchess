@@ -1634,8 +1634,12 @@ if (ARGS.includes('angled')) {
       var c = window.__boardPoint.of(${soloX0} + 0.5, ${soloRow} + 0.55);
       if (!c) return null;
       /* 以格心为基准，往上偏（单位在格子上方立着），框 300×300 */
-      var half = 150;
-      return { x: c.clientX - half, y: c.clientY - half - 45, width: half * 2, height: half * 2 };
+      /*
+       * 往上偏得多一点：单位是"站在格子上"的，高度接近两格。
+       * 偏 45 时大单位的头会被裁掉（2026-12-13 截尸骸撞上）。
+       */
+      var half = 165;
+      return { x: c.clientX - half, y: c.clientY - half - 105, width: half * 2, height: half * 2 };
     })()`) as { x: number; y: number; width: number; height: number } | null;
     if (box) await shot('30-solo', { ...box, scale: 6 });
     else console.log('[solo] 拿不到坐标');

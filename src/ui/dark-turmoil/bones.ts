@@ -492,3 +492,271 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
 
   ctx.restore();
 }
+
+/* ───────────────────────────── 尸骸 ───────────────────────────── */
+
+/**
+ * 尸骸：**拼装物**。中程、溅射 1、会吞暗影长成不详、死了还掉零件。
+ *
+ * ── 设定依据（`dark-turmoil-packs.ts` §七）──────────────────────────
+ *
+ * 「尸骸：拼装物。中程、溅射 1、会吞暗影长成不详、死了还掉零件。」
+ * 日志（死亡时）：「尸骸散了架——骨头和血又各自站了起来。」
+ *
+ * 作者 2026-12-13 定：「拼装物就用之前画的血系和影系的特点来体现」+
+ * 「不要歪，就正常站立」。
+ *
+ * ── 核心判断：**同一套骨架，骨上"挂"着血肉** ──────────────────────
+ *
+ * 姿态和骸骨**完全一样**（照抄 `SK` 那套关节，正常站立）——
+ * 这样三件才是一家人。区别只在"骨头上多了什么"。
+ *
+ * ⚠️ 难点是那个**"挂"**字：
+ *
+ *   · 画成"罩一层肉"→ 读成"一个胖的人"（血肉那一轮踩过，显胖）
+ *   · 画成"肉在外面飘"→ 读成"骨头上贴了贴纸"
+ *   · 要的是"**肉从骨头缝里长出来、被骨头撑起来**"
+ *
+ * 做法：**先画骨，再把肉贴上去，但只贴在几处**——
+ * 贴在**骨头凸出来的地方**（肩、胯、肋侧），而且**肉块的边缘要包住骨头**。
+ * 露在外面的骨头（小腿骨、前臂骨）一根都不加肉，那是"它还是具骨架"的证据。
+ */
+export function paintBoneCorpse(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  if (opts.dim) ctx.globalAlpha = 0.72;
+  ctx.scale(opts.facing, 1);
+  ctx.scale(1.12, 1.12);
+  ctx.rotate(-0.07);
+
+  const bone = BONE.body;
+  const boneLit = BONE.light;
+  const boneDark = BONE.dark;
+
+  /* ── ⓪ 贴地的血影（它自己会渗血，影子偏红） ───────────────────── */
+  ctx.beginPath();
+  ctx.ellipse(0.4, 0.5, 5.2, 1.9, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(40,14,20,0.38)';
+  ctx.fill();
+
+  /* ── ① 底光：暗红（比骸骨更"湿"，更沉） ─────────────────────── */
+  for (const [cx, cy, rx, ry, a] of [
+    [0.2, SK.chest + 3.6, 6.6, 9.2, 0.24],
+    [-1.6, SK.chest + 0.4, 4.8, 6.4, 0.18],
+    [1.8, SK.hip - 2.2, 4.6, 5.6, 0.16],
+  ] as const) {
+    const g = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, `rgba(150,28,26,${a})`);
+    g.addColorStop(0.55, `rgba(130,22,22,${(a * 0.55).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(110,16,18,0)');
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /*
+   * ── ② 腿骨：**一根不加肉**（它还是具骨架的证据）
+   * 照抄骸骨的坐标，只把颜色压暗一档——被肉包着的骨头不透光。
+   */
+  poly(ctx, [
+    [-1.9, SK.hip + 0.2], [-0.9, SK.hip + 0.2],
+    [-2.3, SK.foot - 0.1], [-2.9, SK.foot - 0.5],
+  ], boneDark, EDGE, 0.5);
+  poly(ctx, [
+    [0.9, SK.hip + 0.2], [1.9, SK.hip + 0.2],
+    [2.05, SK.foot - 0.1], [1.35, SK.foot - 0.5],
+  ], bone, EDGE, 0.5);
+
+  /* ── ③ 骨盆 + 脊柱（同骸骨，压暗） ─────────────────────────── */
+  poly(ctx, [[-2.2, SK.hip - 0.8], [2.1, SK.hip - 0.7],
+    [2.35, SK.pelvisBot], [-2.25, SK.pelvisBot - 0.2]], boneDark, EDGE, 0.48);
+
+  const lean = 0.5;
+  poly(ctx, [
+    [-0.5, SK.hip - 0.6], [0.5, SK.hip - 0.6],
+    [lean + 0.55, SK.chest], [lean - 0.55, SK.chest],
+  ], boneDark, EDGE, 0.5);
+
+  /* ── ④ **胸腔：骨架上已经爬满了肉** ──────────────────────────
+   *
+   * 这是"拼装"最明显的地方：肋骨的缝隙里塞着肉。
+   * 画法：先铺一层**肉的底**（比胸腔大一圈，边缘不规则），
+   * 再把**肋骨**画在肉的上面——于是读成"肉从肋骨缝里鼓出来"。
+   *
+   * ⚠️ 顺序是"肉在下、骨在上"（不是肉盖骨）：
+   * 骨在肉上面，才像"骨架撑着肉"；肉在骨上面，就成了"穿着肉衣服"。
+   */
+  {
+    /*
+     * ⚠️ **肉块不能盖满整个胸腔**（2026-12-13 第一版）。
+     *
+     * 第一版让肉的底比胸腔大一圈（±2.6~3.4），结果肋骨**全部被埋进去**，
+     * 上半身读成一个"红背心"——腿是骨色的，上下成了两个人。
+     *
+     * 现在：肉只占**左半边 + 肋缝之间**，宽度收到 ±1.9（胸腔是 ±2.2）。
+     * 右边一半露出**干净的骨**——"骨撑着肉"就成立了。
+     *
+     * 判据：**每个方向都要有骨露出来**。
+     * 只要有一侧被肉完全糊住，那一边就变成"肉体"，全身的比例就散了。
+     */
+    ctx.beginPath();
+    ctx.moveTo(-1.9, SK.ribBot - 0.6);
+    ctx.bezierCurveTo(-2.7, SK.ribBot - 2.2, -2.4, SK.chest + 1.6, -1.4, SK.chest + 0.4);
+    ctx.bezierCurveTo(-0.7, SK.chest - 0.4, 0.6, SK.chest - 0.2, 1.1, SK.chest + 0.8);
+    ctx.bezierCurveTo(1.7, SK.chest + 2.2, 1.4, SK.ribBot - 2.0, 1.0, SK.ribBot - 0.8);
+    ctx.quadraticCurveTo(-0.4, SK.ribBot + 0.4, -1.9, SK.ribBot - 0.6);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(122,36,46,0.96)';
+    ctx.fill();
+    /* 肉的高光（左上，**碎**的：两三块小的，不是一大片渐变） */
+    for (const [cx, cy, rx, ry, a] of [
+      [-1.2, SK.chest + 1.2, 0.9, 0.7, 0.5],
+      [-0.6, SK.chest + 2.6, 0.6, 0.45, 0.4],
+      [-1.5, SK.ribBot - 1.8, 0.6, 0.42, 0.35],
+    ] as const) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, -0.2, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(196,116,120,${a})`;
+      ctx.fill();
+    }
+    /* 暗处（右下） */
+    ctx.beginPath();
+    ctx.ellipse(1.5, SK.ribBot - 1.2, 1.0, 1.5, 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(62,16,26,0.45)';
+    ctx.fill();
+  }
+  /* 肋骨画在肉上面：三道横骨，**只画出露在外面的部分** */
+  for (let i = 0; i < 3; i += 1) {
+    const y = SK.chest + 1.0 + i * 1.55;
+    const half = SK.ribHalf * (0.94 + i * 0.04);
+    poly(ctx, [
+      [-half, y], [half, y], [half, y + 0.52], [-half, y + 0.5],
+    ], i === 0 ? boneLit : bone, EDGE_SOFT, 0.4);
+  }
+  /* 胸骨：中间一根竖的，压在肋骨上 */
+  poly(ctx, [
+    [lean - 0.34, SK.chest + 0.6], [lean + 0.34, SK.chest + 0.6],
+    [lean + 0.3, SK.ribBot - 0.2], [lean - 0.3, SK.ribBot - 0.2],
+  ], boneLit, EDGE, 0.4);
+
+  /*
+   * ── ⑤ 肩上的肉瘤（**挂在骨头上**，不是长在身上）
+   *
+   * 位置压在肩线上，边缘**包住**肩关节——这样读成"骨头顶着一块肉"。
+   */
+  for (const [cx, cy, r, lit] of [
+    [-2.4, SK.chest + 0.4, 1.5, 0.72],
+    [2.6, SK.chest + 0.8, 1.2, 0.55],
+  ] as const) {
+    /* 暗底（往下偏，让它"坐"在肩上） */
+    blobSoft(ctx, cx, cy + r * 0.4, r * 1.05, r * 0.85, 'rgba(86,22,34,0.95)', 0.62);
+    /* 亮顶（左上） */
+    blobSoft(ctx, cx - r * 0.22, cy - r * 0.26, r * 0.76, r * 0.6, 'rgba(178,88,96,0.95)', lit);
+  }
+
+  /* ── ⑥ 手臂骨：**右臂露骨、左臂带肉**（不对称才像"拼的"） ────── */
+  /* 右臂（近侧）：整条露骨 */
+  poly(ctx, [
+    [2.6, SK.chest + 1.0], [3.6, SK.chest + 1.5],
+    [4.6, SK.ribBot + 1.2], [3.4, SK.ribBot + 0.8],
+  ], boneLit, EDGE, 0.46);
+  /*
+   * 左臂：上臂挂着肉、前臂露骨。
+   * ⚠️ 上臂要**往外拉**（-3.2 → -3.9），否则和胸腔的肉糊成一片，
+   * 读不出"这是两条东西"（2026-12-13 第一版）。
+   */
+  poly(ctx, [
+    [-2.6, SK.chest + 1.2], [-3.9, SK.chest + 1.7],
+    [-4.9, SK.ribBot + 2.2], [-3.6, SK.ribBot + 1.7],
+  ], 'rgba(116,32,44,0.96)', EDGE_SOFT, 0.44);
+  /* 前臂（露骨） */
+  poly(ctx, [
+    [-4.9, SK.ribBot + 2.2], [-3.6, SK.ribBot + 1.7],
+    [-4.2, SK.hip + 0.6], [-5.1, SK.hip + 1.0],
+  ], bone, EDGE, 0.44);
+
+  /*
+   * ── ⑦ 头骨 + **半张脸被肉糊住**
+   *
+   * "拼装"在脸上最刺眼：一半是干净的骨，一半是血肉。
+   * 这也是"尸骸"和"骸骨"一眼就能分开的地方。
+   */
+  const hy = SK.headY;
+  /* 头骨（同骸骨） */
+  poly(ctx, [
+    [-1.7, hy - 1.5], [1.5, hy - 1.5], [1.8, hy + 0.5],
+    [0.9, hy + 2.0], [-1.1, hy + 2.0], [-1.8, hy + 0.5],
+  ], bone, EDGE, 0.48);
+  /* 两个眼窝 */
+  for (const ex of [-0.85, 0.7]) {
+    ctx.beginPath();
+    ctx.ellipse(ex, hy + 0.1, 0.62, 0.56, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#241a16';
+    ctx.fill();
+  }
+  /* **左半张脸糊着肉**（盖住左边眼窝的一部分 + 颧骨） */
+  {
+    ctx.beginPath();
+    ctx.moveTo(-2.0, hy - 1.8);
+    ctx.bezierCurveTo(-0.6, hy - 2.1, -0.2, hy - 0.6, -0.5, hy + 0.9);
+    ctx.bezierCurveTo(-0.8, hy + 2.2, -1.7, hy + 2.4, -2.2, hy + 1.6);
+    ctx.bezierCurveTo(-2.6, hy + 0.6, -2.5, hy - 0.8, -2.0, hy - 1.8);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(128,40,50,0.96)';
+    ctx.fill();
+    /* 肉上一小块高光 */
+    ctx.beginPath();
+    ctx.ellipse(-1.5, hy - 0.8, 0.5, 0.4, -0.3, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(196,116,120,0.55)';
+    ctx.fill();
+  }
+  /* 右眼窝里一点暗红（它还在动） */
+  ctx.beginPath();
+  ctx.ellipse(0.7, hy + 0.1, 0.3, 0.28, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(176,48,44,0.9)';
+  ctx.fill();
+
+  /*
+   * ── ⑧ 身上的血丝（血系那套：渐变描边，从骨缝里伸出来）
+   *
+   * 三根，起点在肉上、终点散掉——这是"血肉正在长"的读法。
+   */
+  for (const [x0, y0, cx, cy, x1, y1, w] of [
+    [-2.2, SK.chest + 2.2, -4.2, SK.chest + 3.6, -5.4, SK.chest + 2.0, 0.5],
+    [2.2, SK.ribBot - 1.4, 4.0, SK.ribBot - 2.6, 5.2, SK.ribBot - 1.0, 0.42],
+    [0.4, SK.hip - 2.2, -1.6, SK.hip - 3.4, -2.6, SK.hip - 2.0, 0.38],
+  ] as const) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, 'rgba(150,44,56,0.85)');
+    g.addColorStop(1, 'rgba(150,44,56,0)');
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
+    ctx.strokeStyle = g;
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/** 一团软的东西（径向渐变，无硬边）。血系那套的复刻。 */
+function blobSoft(
+  ctx: CanvasRenderingContext2D,
+  cx: number, cy: number, rx: number, ry: number,
+  color: string, alpha: number,
+): void {
+  const g = ctx.createRadialGradient(cx, cy, 0.3, cx, cy, Math.max(rx, ry));
+  const n = parseInt(color.slice(1, 7), 16);
+  const r = (n >> 16) & 0xff, gg = (n >> 8) & 0xff, b = n & 0xff;
+  g.addColorStop(0, `rgba(${r},${gg},${b},${alpha})`);
+  g.addColorStop(0.55, `rgba(${r},${gg},${b},${(alpha * 0.55).toFixed(3)})`);
+  g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = g;
+  ctx.fill();
+}
