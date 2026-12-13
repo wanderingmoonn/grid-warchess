@@ -175,55 +175,64 @@ function paintServant(
 export function paintPuppetMaster(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   paintServant(ctx, opts, false, (c) => {
     /*
-     * ⚠️ 这里是在**已经 translate/scale 之后**的坐标系里画，
-     * 所以坐标用局部的（和 paintRobedFigure 同一套）。
+     * ═══ **扳手**（2026-12-14 作者改的口径）═══
      *
-     * 但 paintServant 里的 ctx 已经被 save 过、并且 scale(facing, 1) 过——
-     * 这里直接画，坐标就是局部的。
+     *   「傀儡师腰上一卷线完全看不出来，**张开的钳也看不出来，只能看到 2 个棍子**，
+     *    不如画成**扳手**，虽然扳手有些和中式不相干，但是就一种也没关系。」
+     *
+     * ── 为什么"张开的钳"读不出来 ────────────────────────────────────
+     *
+     * 钳是**两条分开的线**。在一格里，两条线就是"两根棍子"——
+     * **没有闭合的形状，就没有"这是一个工具"的读法**。
+     *
+     * ── 扳手的优势：**一个闭合的环** ───────────────────────────────
+     *
+     * 扳手头上那个 C 形/环形开口，是**一个封闭的轮廓**。
+     * 人眼对"闭合形状"的识别远强于"两条线"——
+     * 就算只有 20 像素，那个环也读得出来。
+     *
+     * > **工具的辨识不靠"像什么"，靠"有没有闭合的形"。**
      */
+    const gx = 5.0, gy = BODY.waist - 0.6;
 
-    /* ── 钳：从右手伸出，两条斜的臂在末端交叉 ── */
-    /*
-     * ⚠️ **工具必须"离开身体"**（2026-12-14 第一版）。
-     * 第一版钳子太小、贴着袖口，读成"手里多了几根东西"。
-     * 现在：更大、更往外，**两条钳臂明显张开在身体轮廓之外**。
-     */
-    const gx = 5.2, gy = BODY.waist - 0.2;
-    /* 钳柄 */
-    /* 钳柄 */
+    /* 柄（粗一点、短一点——不要"棍子") */
     poly(c, [
-      [gx, gy], [gx + 0.85, gy + 0.35],
-      [gx + 0.75, gy + 1.35], [gx - 0.15, gy + 0.95],
+      [gx - 0.4, gy + 0.2], [gx + 0.7, gy + 0.7],
+      [gx + 0.5, gy + 1.9], [gx - 0.6, gy + 1.4],
     ], '#3a3330', EDGE, 0.38);
-    /* 两条钳臂：**长而张开**（这是它唯一的辨识点） */
-    poly(c, [
-      [gx + 0.7, gy + 0.6], [gx + 1.5, gy + 0.1],
-      [gx + 4.2, gy - 1.4], [gx + 3.9, gy - 2.2],
-    ], '#5a5048', EDGE, 0.42);
-    poly(c, [
-      [gx + 0.7, gy + 1.2], [gx + 1.5, gy + 1.7],
-      [gx + 4.0, gy + 3.4], [gx + 3.6, gy + 4.1],
-    ], '#4a423a', EDGE, 0.42);
 
-    /* ── 线卷：腰上挂着的一小卷（还垂着一段线） ── */
+    /*
+     * 扳手头：**一个开口的环**（C 形）。
+     *
+     * 画法：先画一个实心的圆，再用背景色"咬"掉一个缺口——
+     * 这样留下的就是**一圈厚实的环**，比描边粗得多，一定看得见。
+     */
+    const hx = gx + 1.35, hy = gy + 0.35;
     c.beginPath();
-    c.arc(-2.2, BODY.waist + 1.4, 0.75, 0, Math.PI * 2);
-    c.fillStyle = '#6a5a48';
+    c.arc(hx, hy, 1.45, 0, Math.PI * 2);
+    c.fillStyle = '#5a5048';
     c.fill();
     c.strokeStyle = EDGE;
-    c.lineWidth = 0.34;
+    c.lineWidth = 0.4;
     c.stroke();
+    /* 咬掉中心（留下环） */
     c.beginPath();
-    c.arc(-2.2, BODY.waist + 1.4, 0.34, 0, Math.PI * 2);
-    c.fillStyle = '#2e2822';
+    c.arc(hx, hy, 0.72, 0, Math.PI * 2);
+    c.fillStyle = '#4a3c33';   /* 和袍色一样，看起来像"透过"的 */
     c.fill();
-    /* 垂下来的一段线 */
+    /*
+     * **开一个缺口**（扳手的开口朝向剑柄方向，即右下）。
+     * 用一个和袍色一样的三角形咬掉一角。
+     */
+    poly(c, [
+      [hx + 0.35, hy + 0.1], [hx + 2.0, hy + 1.7],
+      [hx + 1.1, hy + 1.9], [hx - 0.1, hy + 0.55],
+    ], '#4a3c33');
+    /* 环上一点高光（让它有金属感，不是一块饼） */
     c.beginPath();
-    c.moveTo(-2.4, BODY.waist + 2.0);
-    c.quadraticCurveTo(-3.0, BODY.hip + 1.0, -2.6, BODY.hemBot + 0.4);
-    c.strokeStyle = '#8a7a62';
-    c.lineWidth = 0.26;
-    c.stroke();
+    c.arc(hx - 0.35, hy - 0.45, 0.36, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(158,146,128,0.7)';
+    c.fill();
   });
 }
 
@@ -247,55 +256,100 @@ export function paintPuppetMaster(ctx: CanvasRenderingContext2D, opts: AngledUni
  */
 export function paintSoulHooker(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
   paintServant(ctx, opts, true, (c) => {
-    /* ── 钩索：从右手伸向右下，末端一个大弯钩 ── */
-    const gx = 4.5, gy = BODY.waist + 0.3;
+    /*
+     * ═══ **钩索：更长 + 身侧飘着几把钩**（2026-12-14 作者）═══
+     *
+     *   「勾魂使的钩索再长一些，**身侧再飘一些钩**。」
+     *
+     * ── 为什么要更长 ────────────────────────────────────────────────
+     *
+     * 它的「勾魂」半径是 **6 格**（全包最大的控制范围）。
+     * 钩子短就等于"只能拉身边的人"，**和 6 格对不上**。
+     * 钩索伸到一格之外，才像"能勾到远处"。
+     *
+     * ── 为什么身侧要飘钩 ────────────────────────────────────────────
+     *
+     * 一只手一把钩，读成"一个拿钩子的人"。
+     * **身侧再飘几把（没有手握着、悬在空中）**，
+     * 就读成"**钩索不止一把，是它召来的**"——这是"勾魂使"该有的样子。
+     */
+    const gx = 4.4, gy = BODY.waist + 0.4;
 
-    /* 柄（细长，斜向下） */
+    /* ── 主钩索：**更长的柄** ── */
     c.beginPath();
     c.moveTo(gx, gy);
-    c.lineTo(gx + 2.2, gy + 4.2);
+    c.lineTo(gx + 2.9, gy + 6.6);
     c.strokeStyle = '#3a3330';
-    c.lineWidth = 0.62;
+    c.lineWidth = 0.66;
     c.lineCap = 'round';
     c.stroke();
     c.beginPath();
     c.moveTo(gx, gy);
-    c.lineTo(gx + 2.2, gy + 4.2);
+    c.lineTo(gx + 2.9, gy + 6.6);
     c.strokeStyle = '#6a6058';
-    c.lineWidth = 0.3;
+    c.lineWidth = 0.32;
     c.stroke();
 
-    /*
-     * 弯钩：从柄的末端**往上弯回来**。
-     *
-     * 这个"往上勾"是整个动作的核心——它不是刺，是**勾住往回拉**。
-     */
+    /* 末端的大弯钩（**往上弯回来** = 它是"勾"不是"刺"） */
     c.beginPath();
-    c.moveTo(gx + 2.2, gy + 4.2);
-    c.bezierCurveTo(gx + 3.2, gy + 3.4, gx + 3.6, gy + 1.8, gx + 2.6, gy + 1.2);
+    c.moveTo(gx + 2.9, gy + 6.6);
+    c.bezierCurveTo(gx + 4.3, gy + 5.6, gx + 4.8, gy + 3.4, gx + 3.4, gy + 2.5);
     c.strokeStyle = '#4a423a';
-    c.lineWidth = 0.72;
+    c.lineWidth = 0.78;
     c.stroke();
     /* 钩尖（收细，朝内） */
     c.beginPath();
-    c.moveTo(gx + 2.6, gy + 1.2);
-    c.lineTo(gx + 1.9, gy + 1.5);
+    c.moveTo(gx + 3.4, gy + 2.5);
+    c.lineTo(gx + 2.5, gy + 2.9);
     c.strokeStyle = '#7a7068';
-    c.lineWidth = 0.42;
+    c.lineWidth = 0.44;
     c.stroke();
 
-    /* 绳：从钩子往身后拖一段（这是"索"） */
+    /* 绳：从钩子往身后拖一段 */
     c.beginPath();
-    c.moveTo(gx + 2.4, gy + 4.0);
-    c.quadraticCurveTo(gx - 1.0, gy + 3.0, gx - 3.4, gy + 0.6);
+    c.moveTo(gx + 3.1, gy + 6.4);
+    c.quadraticCurveTo(gx - 1.6, gy + 4.6, gx - 4.6, gy + 1.0);
     c.strokeStyle = '#8a7a62';
     c.lineWidth = 0.3;
     c.stroke();
-    /* 绳上的一小截结 */
     c.beginPath();
-    c.arc(gx - 1.4, gy + 2.6, 0.28, 0, Math.PI * 2);
+    c.arc(gx - 2.2, gy + 3.6, 0.3, 0, Math.PI * 2);
     c.fillStyle = '#6a5a48';
     c.fill();
+
+    /*
+     * ═══ **身侧飘着的钩**（三把，大小不一、角度不同）═══
+     *
+     * 它们**没有柄、没有手握着**——只是几个弯钩悬着。
+     * 这是"它的钩不止一把"的唯一暗示。
+     *
+     * 位置绕开身体（左后、左前、右下），这样读成"围着它转"。
+     */
+    for (const [bx, by, sc, rot] of [
+      [-5.6, BODY.chest + 3.0, 0.85, -0.5],
+      [-4.2, BODY.chest - 1.2, 0.65, 0.7],
+      [6.4, BODY.chest + 6.4, 0.75, -0.2],
+    ] as const) {
+      c.save();
+      c.translate(bx, by);
+      c.rotate(rot);
+      c.scale(sc, sc);
+      /* 一个 C 形的弯钩（和主钩同一个形状逻辑） */
+      c.beginPath();
+      c.moveTo(0, 1.8);
+      c.bezierCurveTo(1.6, 1.2, 1.9, -0.9, 0.6, -1.5);
+      c.strokeStyle = '#5a5048';
+      c.lineWidth = 0.72;
+      c.lineCap = 'round';
+      c.stroke();
+      c.beginPath();
+      c.moveTo(0.6, -1.5);
+      c.lineTo(-0.1, -1.0);
+      c.strokeStyle = '#8a8078';
+      c.lineWidth = 0.4;
+      c.stroke();
+      c.restore();
+    }
   });
 }
 
@@ -342,12 +396,24 @@ export function paintBloodMedic(ctx: CanvasRenderingContext2D, opts: AngledUnitP
       [gx - 0.9, gy + 0.2], [gx + 1.5, gy + 0.2],
       [gx + 1.85, gy + 3.6], [gx + 1.3, gy + 4.6],
       [gx - 0.6, gy + 4.6], [gx - 1.15, gy + 3.4],
-    ], '#4a3f36', EDGE, 0.45);
+    ], '#4e3a34', EDGE, 0.45);
     /* 罐口的血（暗褐，不是亮红——这是干血/脏血） */
+    /*
+     * 罐口：**更红了**（2026-12-14 作者：「罐子口还是再红一些吧，
+     * **和血系怪物的红接近一些也没关系**，因为血医"治死"的人本身就会变成血肉」）。
+     *
+     * 所以这里直接用血系的亮红一档（`#a82a1e`），不再刻意压成干褐。
+     * **"治死的人会变成血肉"——它和血系是同一条链上的东西。**
+     */
     poly(c, [
       [gx - 0.8, gy + 0.3], [gx + 1.4, gy + 0.3],
       [gx + 1.35, gy + 1.3], [gx - 0.75, gy + 1.3],
-    ], '#5a2a22');
+    ], '#a82a1e');
+    /* 罐口液面的一道更亮的红（有反光，像真的液体） */
+    poly(c, [
+      [gx - 0.5, gy + 0.45], [gx + 0.6, gy + 0.45],
+      [gx + 0.5, gy + 0.78], [gx - 0.45, gy + 0.78],
+    ], '#cf4230');
     /* 罐身上的一道裂纹（它是破的） */
     c.beginPath();
     c.moveTo(gx + 0.4, gy + 1.7);
@@ -365,8 +431,8 @@ export function paintBloodMedic(ctx: CanvasRenderingContext2D, opts: AngledUnitP
     c.beginPath();
     c.moveTo(gx + 1.0, gy + 1.2);
     c.quadraticCurveTo(gx + 1.25, gy + 2.6, gx + 0.9, gy + 3.9);
-    c.strokeStyle = 'rgba(106,44,34,0.9)';
-    c.lineWidth = 0.4;
+    c.strokeStyle = 'rgba(178,52,40,0.92)';
+    c.lineWidth = 0.44;
     c.stroke();
 
     /*
@@ -392,7 +458,7 @@ export function paintBloodMedic(ctx: CanvasRenderingContext2D, opts: AngledUnitP
     ] as const) {
       c.beginPath();
       c.ellipse(sx, sy, sr, sr * 0.78, 0.3, 0, Math.PI * 2);
-      c.fillStyle = `rgba(96,40,32,${sa})`;
+      c.fillStyle = `rgba(150,44,34,${sa + 0.12})`;
       c.fill();
     }
     void shade;
