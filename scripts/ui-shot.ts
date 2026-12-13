@@ -1617,15 +1617,25 @@ if (ARGS.includes('angled')) {
      * 普通 solo 摆在正中 (6,6)。写死一个坐标会让另一档截到空地
      * （2026-12-13 撞了一次：截出来全是草）。
      */
+    /*
+     * 取景：**以那一格的中心为准**，框一个正方形。
+     *
+     * ⚠️ 不要用"两格之间的跨度"来算宽高（2026-12-13 撞了两次）：
+     * 一是透视下两格在屏幕上的距离和格子本身不等，
+     * 二是缩放上限从 112 提到 224 之后，一格在屏幕上占的面积翻倍，
+     * 原来那套偏移量直接框到隔壁空地去了。
+     *
+     * 现在只取**一个点**（单位脚下那一格的中心），
+     * 用固定的像素半径框住。单位是"站在格子上"的，所以中心偏上一点才是它。
+     */
     const soloRow = ARGS.includes('stack') ? 3 : 6;
-    const soloX0 = ARGS.includes('stack') ? 5 : 5;
-    const soloX1 = ARGS.includes('stack') ? 7 : 7;
+    const soloX0 = ARGS.includes('stack') ? 5 : 6;
     const box = await evaluate(`(() => {
-      var a = window.__boardPoint.of(${soloX0}, ${soloRow}), b = window.__boardPoint.of(${soloX1}, ${soloRow});
-      if (!a || !b) return null;
-      var top = Math.min(a.clientY, b.clientY);
-      return { x: Math.min(a.clientX, b.clientX) - 60, y: top - 110,
-               width: Math.abs(b.clientX - a.clientX) + 120, height: 175 };
+      var c = window.__boardPoint.of(${soloX0} + 0.5, ${soloRow} + 0.55);
+      if (!c) return null;
+      /* 以格心为基准，往上偏（单位在格子上方立着），框 300×300 */
+      var half = 150;
+      return { x: c.clientX - half, y: c.clientY - half - 45, width: half * 2, height: half * 2 };
     })()`) as { x: number; y: number; width: number; height: number } | null;
     if (box) await shot('30-solo', { ...box, scale: 6 });
     else console.log('[solo] 拿不到坐标');

@@ -244,68 +244,119 @@ export function paintBloodPool(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 所以顺序改成：先按"水滴"的轮廓铺大形，再在尖那头加压浓度。
    */
 
-  /* ① 水滴的外形：从钝头（左后）到尖（右前），一路铺过去 */
+  /*
+   * ⚠️ **第五版：三个问题一起解决**（2026-12-13 用户）
+   *
+   * 「淤血还是不明显，一方面不够水滴，另一方面面积不够大，
+   *   并且深色的地方不够深，浅色的地方不够浅，大部分地方人眼看过去都是一样的。」
+   *
+   * 逐条对：
+   *
+   *   ① **不够水滴** → 上一版轮廓太"圆胖"，尖那头收得不够狠。
+   *      水滴要求**长宽比大**（至少 2.5:1）、**钝头很钝、尖很尖**。
+   *      现在拉到 x = -11.2 ~ +13.2（跨度 24.4，原来 16.4），高度压到 ±3.6。
+   *
+   *   ② **面积不够大** → 整体放大，铺到一格半宽。
+   *      它本来就是"铺开在格子上"的东西，该比一格宽。
+   *
+   *   ③ **深浅一样**（最关键的）→ 上一版 alpha 从 0.06 到 0.94，
+   *      看起来跨度很大，但**中间是连续渐变**，大面积落在 0.4~0.6，
+   *      人眼当然读成"一样"。
+   *
+   *      → 现在**把中间抽掉**：只留"很浓（0.9+）"和"很淡（0.11~0.22）"两档，
+   *        中间的过渡只占很窄一段。读起来是"一块浓血 + 一圈淡渍"，
+   *        **两块分得开**。
+   *
+   *      这就是"深的更深、浅的更浅"——不是整体调亮/调暗，
+   *      **而是制造分离的两个色阶**。
+   */
+
+  /* ① **最外层：极淡的血渍**（面积最大，几乎读不出"形状"） */
   ctx.beginPath();
-  ctx.moveTo(-7.6, 0.2);
-  /* 上沿：从左后往上鼓，再往右前方**逐渐压平**（尖的前面是平的） */
-  ctx.bezierCurveTo(-7.0, -2.6, -3.2, -3.4, 1.6, -2.6);
-  ctx.bezierCurveTo(5.0, -2.0, 7.6, -1.2, 8.8, -0.2);
-  /* 尖：右下收口 */
-  ctx.bezierCurveTo(7.6, 0.4, 6.2, 1.0, 4.4, 1.9);
-  /* 下沿：往回收到钝头 */
-  ctx.bezierCurveTo(0.8, 3.4, -4.2, 2.8, -7.6, 0.2);
+  ctx.moveTo(-9.4, 0.2);
+  ctx.bezierCurveTo(-8.8, -2.8, -4.6, -3.8, 2.0, -3.4);
+  ctx.bezierCurveTo(7.4, -2.8, 10.2, -1.6, 11.6, -0.2);
+  /* 尖：右下收口（**收得很狠**，这才像水滴） */
+  ctx.bezierCurveTo(9.6, 0.8, 7.4, 1.8, 4.2, 2.6);
+  ctx.bezierCurveTo(-1.0, 3.8, -6.6, 3.0, -9.4, 0.2);
   ctx.closePath();
+  ctx.fillStyle = 'rgba(96,28,40,0.11)';
+  ctx.fill();
+
+  /* ② **第二层淡渍**（小一圈、稍浓一点） */
+  ctx.beginPath();
+  ctx.moveTo(-8.8, 0.2);
+  ctx.bezierCurveTo(-8.2, -2.4, -3.8, -3.2, 2.2, -2.8);
+  ctx.bezierCurveTo(7.2, -2.2, 9.8, -1.2, 11.1, -0.1);
+  ctx.bezierCurveTo(9.2, 0.7, 6.8, 1.4, 3.6, 2.1);
+  ctx.bezierCurveTo(-1.0, 3.2, -6.2, 2.6, -8.8, 0.2);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(88,24,36,0.24)';
+  ctx.fill();
+
+  /*
+   * ③ **浓血主体**：**明显小于**整个血渍（这是关键）
+   *
+   * 上一版这块画得太大，几乎盖住了全部淡渍，所以整张图只剩"一个浓椭圆"，
+   * 深浅层次完全没显出来。
+   *
+   * 现在：浓血只占**左半**（钝头 -8.6 → 尖 +2.4），
+   * 右边 2/3 全留给淡渍。这样"深"和"浅"是**两块分开的**，不是一层渐变。
+   *
+   * 形状上也**刻意不像椭圆**：上沿中间凹进去一点，下沿鼓出来，
+   * 让它读成"一摊摊开的血"，不是"一颗蛋"。
+   */
   {
-    const g = ctx.createLinearGradient(-7.6, 0.4, 8.8, 0.0);
-    g.addColorStop(0, 'rgba(90,26,38,0.10)');
-    g.addColorStop(0.35, 'rgba(107,35,48,0.34)');
-    g.addColorStop(0.72, 'rgba(90,26,38,0.60)');
-    g.addColorStop(1, 'rgba(74,20,32,0.30)');
+    const g = ctx.createLinearGradient(-8.6, 0.4, 2.4, 0.6);
+    g.addColorStop(0, 'rgba(46,10,18,0.96)');
+    g.addColorStop(0.55, 'rgba(70,18,28,0.96)');
+    g.addColorStop(1, 'rgba(80,22,32,0.55)');
+    ctx.beginPath();
+    ctx.moveTo(-8.6, 0.4);
+    /* 上沿：中间略凹（血摊开时上沿不会是一条弧） */
+    ctx.bezierCurveTo(-8.2, -2.6, -4.6, -2.0, -2.2, -2.6);
+    ctx.bezierCurveTo(-0.4, -3.0, 1.6, -2.4, 2.6, -1.2);
+    /* 右端：收成一个钝尖（不是圆的） */
+    ctx.bezierCurveTo(2.2, 0.0, 1.6, 1.0, 0.4, 1.9);
+    /* 下沿：往左鼓出去（积得多的地方在左下） */
+    ctx.bezierCurveTo(-2.2, 3.2, -6.0, 3.0, -8.6, 0.4);
+    ctx.closePath();
     ctx.fillStyle = g;
     ctx.fill();
   }
 
-  /* ② 中层：整滩的实体（也按水滴，略小一圈） */
-  for (const [cx, cy, rx, ry, a] of [
-    [-1.6, 0.4, 6.4, 3.0, 0.40],
-    [1.8, 0.0, 5.6, 2.6, 0.52],
-    [4.2, 0.4, 4.0, 1.9, 0.48],
-  ] as const) {
-    blob(ctx, cx, cy, rx, ry, BLOOD.body, a, 0.62);
-  }
-
   /*
-   * ③ **厚处**：集中在**右前方**（朝向侧）
+   * ④ **最浓的几团**（0.97~1.0，几乎黑的红）——深的要真深
    *
-   * 四团越来越浓、越来越靠右——这就是"方向"。
-   * 左后方不放厚团（那边只有薄血）。
+   * 集中在浓血的**左下**（血积得最厚的地方）。
+   * 没有这几团，0.96 的中段还是读成"一片红"。
    */
-  for (const [cx, cy, rx, ry, a] of [
-    [-1.6, 0.6, 3.4, 2.0, 0.84],
-    [0.8, 0.2, 3.0, 1.8, 0.90],
-    [3.0, 0.6, 2.6, 1.6, 0.94],
-    [4.8, 1.0, 2.2, 1.3, 0.88],
+  for (const [cx, cy, rx, ry] of [
+    [-6.2, 0.8, 2.8, 1.9],
+    [-3.4, 0.2, 2.6, 1.8],
+    [-0.8, 0.6, 2.0, 1.4],
   ] as const) {
-    blob(ctx, cx, cy, rx, ry, BLOOD.dark, a, 0.52);
-  }
-
-  /*
-   * ④ **朝向侧的"尖"**：血往那边淌出去的一段
-   *
-   * 用一个横向拉长的椭圆 + 一段拖尾，让整滩在右前方**收成一个尖**。
-   * 尖 = 方向。这是删掉触手之后，唯一能明确指方向的东西。
-   */
-  blob(ctx, 6.0, 1.2, 2.6, 1.2, BLOOD.dark, 0.82, 0.55);
-  blob(ctx, 7.4, 1.4, 1.7, 0.85, BLOOD.body, 0.6, 0.6);
-  {
-    /* 拖尾：从尖再往外，一道更淡的痕（表示血正在往这边流） */
-    const g = ctx.createLinearGradient(7.0, 1.2, 10.0, 1.8);
-    g.addColorStop(0, 'rgba(150,50,62,0.45)');
-    g.addColorStop(1, 'rgba(150,50,62,0)');
+    const g = ctx.createRadialGradient(cx - rx * 0.2, cy - ry * 0.3, 0.3, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, 'rgba(26,4,10,1)');
+    g.addColorStop(0.6, 'rgba(42,8,16,0.96)');
+    g.addColorStop(1, 'rgba(46,10,18,0)');
     ctx.beginPath();
-    ctx.moveTo(7.0, 0.7);
-    ctx.quadraticCurveTo(8.6, 1.1, 10.0, 1.7);
-    ctx.quadraticCurveTo(8.6, 2.1, 7.0, 1.9);
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+
+  /* ⑤ **朝向的尖**：浓血往右前拖出去的一段（"方向"最集中的地方） */
+  {
+    const g = ctx.createLinearGradient(4.4, 0.6, 12.4, 0.9);
+    g.addColorStop(0, 'rgba(66,18,28,0.82)');
+    g.addColorStop(0.5, 'rgba(56,14,24,0.52)');
+    g.addColorStop(1, 'rgba(96,28,40,0)');
+    ctx.beginPath();
+    ctx.moveTo(4.4, -1.8);
+    ctx.quadraticCurveTo(9.0, -1.4, 12.4, 0.2);
+    ctx.quadraticCurveTo(8.8, 2.0, 4.4, 2.2);
     ctx.closePath();
     ctx.fillStyle = g;
     ctx.fill();
@@ -719,7 +770,7 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 整件的高度大约只有标准人的 2/3，像一个**蹲踞在地上、中间鼓起一颗核的肉块**。
    */
   ctx.save();
-  ctx.translate(0.4, -5.4 + beatLift);
+  ctx.translate(0.4, -6.0 + beatLift);
   /* 核外一圈很淡的光：**它自己会发亮**，这是"顶点"的分量 */
   {
     const g = ctx.createRadialGradient(0, 0, 0.6, 0, 0, 6.4 * beatScale * (0.85 + pulse * 0.3));
@@ -734,34 +785,108 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
   /* 核本体：一颗规整的球（**唯一规整的东西**，和外围的肉形成对比） */
   ctx.beginPath();
   /*
-   * 核本体：**用比 BLOOD.glow 更亮的一档**。
-   * 它不是"暗红的一颗球"，是"肉里烧着的一颗"——亮了才叫"核"。
+   * ── 核本体：**有棱的晶体，不是一个球**（2026-12-13 用户：
+   *     「核心的晶体特征也不明显」）────────────────────────────────
+   *
+   * 上一版画的是一个**正圆 + 径向渐变**——那就是一颗球，形状上是"果"，
+   * 不是"核"。设定写的是「血肉**结晶**」，结晶必须有**棱和面**。
+   *
+   * 做法：
+   *   ① 外形用**八边形**（不是圆）——棱角是晶体的第一特征
+   *   ② 分成几个**面**：每个面一个明度（受光面最亮、背面暗、侧面中间）
+   *      **面与面的交界是一条直的棱**，这是晶体的第二特征
+   *   ③ 加两道**折射线**（晶体内部的反光），第三特征
+   *
+   * 一格大小下，能救回"晶体"的只有 ①**棱角** 和 ②**明暗不同的面**。
    */
-  {
-    const coreG = ctx.createRadialGradient(-0.8, -0.9, 0.5, 0, 0, 4.2 * beatScale);
-    coreG.addColorStop(0, `rgba(255,168,150,${(0.55 + pulse * 0.4).toFixed(3)})`);
-    coreG.addColorStop(0.45, `rgba(226,86,80,${(0.7 + pulse * 0.25).toFixed(3)})`);
-    coreG.addColorStop(1, 'rgba(150,32,42,0.95)');
+  const CR = 5.0 * beatScale;
+  /* 八边形的 8 个顶点（比正圆更"硬"） */
+  const oct = (r: number, rot: number): Array<[number, number]> => {
+    const out: Array<[number, number]> = [];
+    for (let i = 0; i < 8; i += 1) {
+      const a = rot + (i / 8) * Math.PI * 2;
+      /* 交替半径：让它不是正八边形，读起来更像"长出来的结晶" */
+      const rr = r * (i % 2 === 0 ? 1 : 0.86);
+      out.push([Math.cos(a) * rr, Math.sin(a) * rr * 0.94]);
+    }
+    return out;
+  };
+  const fillPoly = (pts: Array<[number, number]>, fill: string): void => {
     ctx.beginPath();
-    ctx.ellipse(0, 0, 3.8 * beatScale, 3.5 * beatScale, 0, 0, TAU);
-    ctx.fillStyle = coreG;
+    ctx.moveTo(pts[0]![0], pts[0]![1]);
+    for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i]![0], pts[i]![1]);
+    ctx.closePath();
+    ctx.fillStyle = fill;
     ctx.fill();
-  }
-  /* 球的暗边：读"这是个球" */
+  };
+
+  /* ① 整体外形（暗的底色，所有面都在这上面切） */
+  fillPoly(oct(CR, -Math.PI / 8), 'rgba(96,18,30,0.98)');
+
+  /*
+   * ② 切面：右上受光最亮、左下最暗、左右两块中间。
+   *
+   * 每个面都是**由棱围出来的一块**，所以用三角形/四边形切，不用渐变——
+   * 渐变会把棱糊掉。
+   */
+  const facePts = (indices: number[], pts: Array<[number, number]>): Array<[number, number]> =>
+    indices.map((k) => pts[k]!);
+  const P = oct(CR, -Math.PI / 8);
+  /* 右上两块：最亮 */
+  fillPoly(facePts([0, 1], P).concat([[0, 0]]), `rgba(255,168,150,${(0.72 + pulse * 0.22).toFixed(3)})`);
+  fillPoly(facePts([1, 2], P).concat([[0, 0]]), `rgba(236,120,110,${(0.78 + pulse * 0.18).toFixed(3)})`);
+  /* 右下两块：中间调 */
+  fillPoly(facePts([2, 3], P).concat([[0, 0]]), 'rgba(198,70,72,0.9)');
+  fillPoly(facePts([3, 4], P).concat([[0, 0]]), 'rgba(150,40,52,0.92)');
+  /* 左下两块：最暗 */
+  fillPoly(facePts([4, 5], P).concat([[0, 0]]), 'rgba(104,22,34,0.95)');
+  fillPoly(facePts([5, 6], P).concat([[0, 0]]), 'rgba(120,28,38,0.94)');
+  /* 左上两块：中间偏亮 */
+  fillPoly(facePts([6, 7], P).concat([[0, 0]]), 'rgba(176,58,64,0.92)');
+  fillPoly(facePts([7, 0], P).concat([[0, 0]]), 'rgba(214,96,92,0.9)');
+
+  /*
+   * ③ **棱**：把 8 条边重描一遍（很细、半透明）。
+   *
+   * 这一步是"晶体"最关键的一笔——没有棱，上面那 8 个面就是 8 块色块，
+   * 读成"一个花花绿绿的圆"；有了棱，才是"一个多面体"。
+   */
   ctx.beginPath();
-  ctx.ellipse(0, 0, 3.8 * beatScale, 3.5 * beatScale, 0, 0, TAU);
-  ctx.strokeStyle = 'rgba(90,20,30,0.55)';
-  ctx.lineWidth = 0.6;
+  ctx.moveTo(P[0]![0], P[0]![1]);
+  for (let i = 1; i < 8; i += 1) ctx.lineTo(P[i]![0], P[i]![1]);
+  ctx.closePath();
+  ctx.strokeStyle = `rgba(255,196,180,${(0.42 + pulse * 0.24).toFixed(3)})`;
+  ctx.lineWidth = 0.42;
   ctx.stroke();
-  /* 球内：亮芯 + 暗处的血管（核不是一块纯色） */
+  /* 从中心到各顶点的内棱（让"面"的分界也看得见） */
+  ctx.strokeStyle = 'rgba(255,182,168,0.22)';
+  ctx.lineWidth = 0.3;
+  for (const p of P) {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(p[0], p[1]);
+    ctx.stroke();
+  }
+
+  /*
+   * ④ **内部折射线**：两道很细的白色斜线（光的折射）。
+   * 这一笔很"小"，但它把"晶体是透明的"这个信息带出来了。
+   */
+  ctx.strokeStyle = `rgba(255,236,226,${(0.42 + pulse * 0.3).toFixed(3)})`;
+  ctx.lineWidth = 0.34;
   ctx.beginPath();
-  ctx.ellipse(-0.9, -0.9, 1.9 * beatScale, 1.5 * beatScale, -0.3, 0, TAU);
-  ctx.fillStyle = `rgba(255,168,160,${(0.7 * pulse).toFixed(3)})`;
-  ctx.fill();
+  ctx.moveTo(-CR * 0.52, -CR * 0.1);
+  ctx.lineTo(CR * 0.1, CR * 0.55);
+  ctx.moveTo(CR * 0.05, -CR * 0.6);
+  ctx.lineTo(CR * 0.5, -CR * 0.05);
+  ctx.stroke();
+
+  /* ⑤ 核心最亮的一点（在中心偏左上，晶体的"心"） */
   ctx.beginPath();
-  ctx.ellipse(1.5, 1.1, 1.4 * beatScale, 1.0 * beatScale, 0.4, 0, TAU);
-  ctx.fillStyle = 'rgba(110,24,34,0.7)';
+  ctx.ellipse(-CR * 0.18, -CR * 0.2, CR * 0.3, CR * 0.26, 0, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(255,240,232,${(0.6 + pulse * 0.35).toFixed(3)})`;
   ctx.fill();
+
   ctx.restore();
 
   /*
@@ -791,43 +916,147 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
 
   /* ① 底部黏液裙（比主体宽，铺在地上） */
   ctx.beginPath();
-  ctx.ellipse(0.4, 0.9, 9.4, 3.3, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.4, 1.0, 10.8, 3.8, 0, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(70,18,30,0.85)';
   ctx.fill();
   /* 裙边溢出（不是完整一圈，有地方淌出去） */
   blob(ctx, -7.6, 1.4, 2.6, 1.2, 'rgba(70,18,30,0.7)', 0.55);
   blob(ctx, 7.0, 0.4, 2.2, 1.0, 'rgba(70,18,30,0.62)', 0.55);
 
-  /* ② 穹顶（两侧落到地面；**峰偏左后**，右前矮下去） */
+  /*
+   * ② 穹顶（两侧落到地面；**峰偏左后**，右前矮下去）
+   *
+   * ⚠️ **太光滑了**（2026-12-13 用户：「现在太光滑了，不像'血肉核心'」）。
+   *
+   * 上一版是一个**大径向渐变**贴上去，所以表面像抛光过——亮部一大片、过渡均匀。
+   * 那是"塑料/果实"的材质，不是肉。
+   *
+   * 肉的表面有两个特征，缺一个都不像：
+   *
+   *   ① **没有大面积的均匀高光**——光被无数小起伏打散，
+   *      所以亮部是**碎的**、由很多小点/小条拼起来
+   *   ② **不规则的凹凸**——肉瘤、褶皱、凹陷，边缘也不圆滑
+   *
+   * 做法：
+   *   · 底色用**较暗**的平涂（不用大渐变）
+   *   · 亮部改成**十几个小块**（大小不一、位置错开）——碎光
+   *   · 再加**几处凸起**（肉瘤）和**两道褶皱**（内凹的暗线）
+   *   · 高频细节：一堆极小的暗点（毛孔/血管口）
+   */
   ctx.save();
   /* 肉壳微胀：以脚底为原点缩放，所以底部不动、上半身鼓缩 */
   ctx.scale(shell, shell);
   {
-    const g = ctx.createRadialGradient(-2.8, -8.4, 1.2, 0.4, -4.8, 12.4);
-    g.addColorStop(0, BLOOD.light);
-    g.addColorStop(0.5, BLOOD.body);
-    g.addColorStop(1, 'rgba(58,16,24,0.95)');
+    /* 底色：**偏暗**，不要一上来就很亮（亮的部分交给碎光去铺） */
     ctx.beginPath();
-    ctx.moveTo(-8.0, 0.5);
-    /* 左上：起得陡（峰在左边） */
-    ctx.bezierCurveTo(-8.6, -5.0, -6.8, -10.4, -3.0, -11.8);
-    /* 峰：偏左，圆过去 */
-    ctx.bezierCurveTo(-0.4, -12.8, 2.2, -11.8, 3.8, -9.6);
-    /* 右侧：**矮下去**（右前是剥落的地方，没有峰） */
-    ctx.bezierCurveTo(5.6, -7.2, 7.2, -4.0, 7.6, -0.4);
-    /* 底：着地的肚子 */
-    ctx.quadraticCurveTo(0.2, 2.6, -8.0, 0.5);
+    ctx.moveTo(-8.4, 0.5);
+    ctx.bezierCurveTo(-9.0, -5.0, -7.0, -10.6, -3.2, -12.0);
+    ctx.bezierCurveTo(-0.4, -13.0, 2.4, -12.0, 4.0, -9.8);
+    ctx.bezierCurveTo(5.8, -7.4, 7.4, -4.0, 7.8, -0.4);
+    ctx.quadraticCurveTo(0.2, 2.8, -8.4, 0.5);
     ctx.closePath();
-    ctx.fillStyle = g;
+    ctx.fillStyle = 'rgba(92,28,40,0.98)';
     ctx.fill();
-    /* 软的边（不是硬描边） */
-    ctx.strokeStyle = 'rgba(58,16,24,0.5)';
-    ctx.lineWidth = 0.5;
+  }
+
+  /*
+   * **肉瘤**：五个大小不一的凸起，打破"一个光滑的曲面"。
+   *
+   * 每个都用"亮顶 + 暗底"两笔（不是一个渐变）——
+   * 这样才读成"鼓出来的一块"，而不是"一个亮斑"。
+   */
+  for (const [cx, cy, r, lit] of [
+    [-5.2, -8.6, 2.1, 0.9],
+    [-1.2, -11.0, 1.7, 0.8],
+    [3.0, -8.0, 1.9, 0.75],
+    [-6.4, -4.4, 1.6, 0.7],
+    [5.4, -3.2, 1.5, 0.55],
+  ] as const) {
+    /* 暗底：整个瘤往下偏一点，让它有"投在自己身上"的影 */
+    blob(ctx, cx, cy + r * 0.42, r * 1.05, r * 0.85, 'rgba(62,16,28,0.85)', 0.6, 0.5);
+    /* 亮的顶：偏左上，小一圈（**这是"鼓"的读法**） */
+    blob(ctx, cx - r * 0.2, cy - r * 0.24, r * 0.78, r * 0.62, BLOOD.light, lit, 0.45);
+  }
+
+  /*
+   * **碎光**：十几个很小的亮点，铺在朝上的那一面。
+   *
+   * 这一条是"不光滑"的核心——**大高光=光滑，碎高光=粗糙**。
+   * 位置用一组固定但看起来随机的坐标（不能用规律网格）。
+   */
+  for (const [cx, cy, r, a] of [
+    [-6.4, -7.0, 0.42, 0.75],
+    [-4.6, -9.8, 0.32, 0.6],
+    [-3.2, -6.2, 0.38, 0.7],
+    [-2.0, -10.4, 0.3, 0.55],
+    [-0.6, -8.0, 0.44, 0.8],
+    [0.8, -11.2, 0.26, 0.5],
+    [1.8, -7.2, 0.36, 0.65],
+    [3.4, -9.6, 0.3, 0.55],
+    [4.6, -5.6, 0.34, 0.6],
+    [-5.6, -3.0, 0.3, 0.5],
+    [-2.8, -3.8, 0.26, 0.45],
+    [0.4, -4.6, 0.3, 0.5],
+  ] as const) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r, r * 0.72, 0, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(226,158,156,${a})`;
+    ctx.fill();
+  }
+
+  /*
+   * **褶皱**：两道内凹的暗线（肉的"沟"）
+   *
+   * 一笔亮 + 一笔暗，读成"陷进去的一道沟"。
+   * 没有这个，表面就是一层皮。
+   */
+  for (const [x0, y0, cx, cy, x1, y1, w] of [
+    [-6.6, -6.0, -3.0, -4.2, 0.8, -3.0, 0.55],
+    [1.4, -10.6, 3.6, -9.0, 5.2, -6.2, 0.45],
+  ] as const) {
+    /* 暗（沟本身） */
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
+    ctx.strokeStyle = 'rgba(48,10,20,0.55)';
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    /* 亮（沟的下一沿，光在这一侧） */
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 + w * 0.9);
+    ctx.quadraticCurveTo(cx, cy + w * 0.9, x1, y1 + w * 0.9);
+    ctx.strokeStyle = 'rgba(196,110,116,0.32)';
+    ctx.lineWidth = w * 0.55;
     ctx.stroke();
   }
-  ctx.restore();
 
-  /* ③ 左上弧形高光（膜感，和史莱姆同一笔） */
+  /*
+   * **极小的暗点**（毛孔 / 血管口）：一堆 0.2 左右的小点，随机分布。
+   * 这一步在近景才看得见，但它决定了"放大之后像不像肉"。
+   */
+  for (let i = 0; i < 26; i += 1) {
+    /* 用整数哈希造"固定的随机"，保证每次重画位置一样 */
+    const h1 = (i * 37 + 11) % 97;
+    const h2 = (i * 53 + 29) % 89;
+    const cx = -7.4 + (h1 / 97) * 14.4;
+    const cy = -11.4 + (h2 / 89) * 10.4;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 0.16, 0.13, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(52,12,22,0.5)';
+    ctx.fill();
+  }
+
+  /*
+   * ③ 左上弧形高光：**保留但缩小**。
+   * 完全不要高光会让肉发死；留一小块，只在大面上有一点点湿感。
+   */
+  ctx.beginPath();
+  ctx.ellipse(-5.0, -9.6, 1.5, 0.6, -0.5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(232,178,176,0.34)';
+  ctx.fill();
+
+
   ctx.beginPath();
   ctx.ellipse(-3.6, -9.2, 2.8, 1.25, -0.5, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(228,166,166,0.46)';
@@ -860,9 +1089,9 @@ export function paintBloodCore(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * 完全看不见边 = 只是一个光斑；看得见一点边 = "有一颗球埋在下面"。
    */
   /* 上沿压一片肉（盖掉核的顶部 1/3） */
-  blob(ctx, 0.8, -8.4, 5.0, 1.7, BLOOD.body, 0.82, 0.55);
+  blob(ctx, 0.8, -9.6, 5.6, 1.8, 'rgba(92,28,40,0.85)', 0.55);
   /* 下沿压一片（盖掉底部 1/3） */
-  blob(ctx, 0.6, -1.8, 5.4, 1.8, BLOOD.body, 0.88, 0.55);
+  blob(ctx, 0.6, -2.0, 6.0, 2.0, 'rgba(92,28,40,0.9)', 0.55);
 
   /*
    * **核的边缘重新勾勒一圈**：这一圈是"嵌"的关键。

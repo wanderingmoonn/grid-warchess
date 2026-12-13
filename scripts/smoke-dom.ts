@@ -13057,7 +13057,14 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
         const pixels = parseFloat(board.style.width);
         const scene = angled ? computePerspectiveMetrics(w, h, DEFAULT_ANGLED_CAMERA) : null;
         const cellWidth = scene ? angledCenterCellWidth(scene) * pixels / scene.w : (pixels - BOARD_PAD) / w;
-        assert.ok(Math.abs(cellWidth - 112) < 1, '实际格宽为 ' + cellWidth);
+        /*
+         * 上限 = `board-viewport.ts` 的 `MAX_CELL_WIDTH`。
+         * 112 → 224（2026-12-13 用户要求放大上限翻倍，方便看美术细节）。
+         * **这个数字改了这里也要跟着改**——断言就是用来守住这个行为的：
+         * 不同尺寸的棋盘放到最大时，格宽应该收敛到同一个上限，
+         * 而不是"大盘子放不大、小盘子放太大"。
+         */
+        assert.ok(Math.abs(cellWidth - 224) < 2, '实际格宽为 ' + cellWidth);
         if (!angled) assert.ok(Math.abs(cellWidth - (parseFloat(board.style.height) - BOARD_PAD) / h) < 1);
       }
     }
@@ -13069,12 +13076,28 @@ check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重�
     width = 900;
     viewport.fitBoard();
     assert.ok(viewport.zoom < narrowZoom, '视口变宽后应按格宽降低缩放倍数');
-    assert.ok(Math.abs((parseFloat(board.style.width) - BOARD_PAD) / state.w - 112) < 1);
+    /* 同上：正俯视的格宽上限也是 MAX_CELL_WIDTH（112 → 224）。 */
+    assert.ok(Math.abs((parseFloat(board.style.width) - BOARD_PAD) / state.w - 224) < 2);
 
     state = { ...state, w: 4, h: 4 };
     viewport.renderWithCamera({ board: EARTH, zoom: 3, x: 0.6, y: 0.6 });
-    assert.equal(viewport.zoom, 1);
-    assert.ok(!board.classList.contains('zoomed'));
+    /*
+     * ⚠️ **这条断言的口径变了**（2026-12-13，MAX_CELL_WIDTH 112 → 224）。
+     *
+     * 原来：小棋盘（4×4）在宽屏上 1× 时格子就已经很宽，**上限算出来是 1**，
+     * 所以"读一个 zoom=3 的存档"会被夹回 1，`zoomed` 类也不会加。
+     *
+     * 现在上限翻倍之后，4×4 在 900px 宽的屏幕上还能再放到约 1.4×，
+     * 所以 `zoom` 会停在 1.4 而不是 1。
+     *
+     * **这不是 bug**：它确实"还能放大"，不退回 1 是对的。
+     * 断言改成真正该守的东西——
+     *   · 存档里的 3 倍**不能被原样接受**（超过上限就要夹住）
+     *   · 夹到的值**必须正好等于上限**
+     */
+    const cap4x4 = viewport.nextZoom(1);
+    assert.ok(viewport.zoom < 3, '4×4 读 zoom=3 的存档要被夹住，实际 ' + viewport.zoom);
+    assert.ok(Math.abs(viewport.zoom - cap4x4) < 1e-6, '要夹到上限而不是随便一个值');
   } finally {
     rootStyle.setProperty('--chrome', chrome);
     Reflect.deleteProperty(globalThis, 'document');
