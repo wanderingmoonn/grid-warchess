@@ -420,66 +420,35 @@ export function paintBronzeGuard(ctx: CanvasRenderingContext2D, opts: AngledUnit
   ], BRONZE.dark, EDGE, 0.5);
 
   /*
-   * ═══ **一只盖住整张脸的大眼睛**（2026-12-13 作者：体现其视野广）═══
+   * ═══ **一只眼睛**（2026-12-13 第三版）
    *
-   * 视野 9 是全包最高的之一（青铜卫的数值表里唯一离谱的一项）。
-   * 「看得远」用**一只大眼睛**表达最直接：
+   * 作者：「这个大眼睛还是不明显，看不出来是个眼睛，感觉在这个小地方
+   *       很难塞很多细节，所以**需要 1 个特征说明这是个眼睛就行了**。」
    *
-   *   · 它**比面罩还大**——盖住整张脸，甚至从面罩边缘溢出来一点
-   *   · **不是"眼睛在面罩上开个洞"**，而是"这只眼睛就是它的脸"
-   *   · 瞳孔朝**右前方**（面朝方向）——它正在看远处
-   *   · 眼球是铜的（`BRONZE.light`），只有瞳孔是暗的
+   * ── 上一版为什么看不出来 ────────────────────────────────────────
    *
-   * > 这和"探照灯"是一个道理：**看得远的东西，脸上就是一个大光源。**
+   * 我塞了**四样**：眼窝、眼球、瞳孔、高光、还加了两颗铆钉。
+   * 在一格 20 像素里，这四样互相干扰，读出来是"脸上一块花的"。
+   *
+   * ── 现在：**只留一个特征——“瞳”** ────────────────────────────
+   *
+   * 眼睛之所以是眼睛，全靠**一个暗的圆点在一圈亮的里面**。
+   * 别的都可以没有：不要眼窝、不要高光、不要铆钉。
+   *
+   *   一块**亮的铜底**（整个头就是这块底）
+   *   + **一个暗的实心圆**（瞳），偏右
+   *
+   * 就这两样。**对比越强越读得出**：亮底 / 暗点。
    */
-  {
-    /* 眼窝（比面罩大一圈，压在面罩上，边缘溢出去） */
-    ctx.beginPath();
-    ctx.ellipse(0.35, BODY.headY + 0.3, 2.05, 1.55, -0.06, 0, Math.PI * 2);
-    ctx.fillStyle = BRONZE.dark;
-    ctx.fill();
-    ctx.strokeStyle = EDGE;
-    ctx.lineWidth = 0.5;
-    ctx.stroke();
-
-    /* 眼球（铜的，带一圈受光） */
-    const g = ctx.createRadialGradient(-0.3, BODY.headY - 0.2, 0.2, 0.35, BODY.headY + 0.3, 1.7);
-    g.addColorStop(0, BRONZE.light);
-    g.addColorStop(0.7, BRONZE.body);
-    g.addColorStop(1, BRONZE.dark);
-    ctx.beginPath();
-    ctx.ellipse(0.35, BODY.headY + 0.3, 1.7, 1.25, -0.06, 0, Math.PI * 2);
-    ctx.fillStyle = g;
-    ctx.fill();
-
-    /* 瞳孔：**偏右**（面朝方向），一个竖着的暗椭圆 */
-    ctx.beginPath();
-    ctx.ellipse(1.0, BODY.headY + 0.32, 0.52, 0.78, -0.06, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(30,22,20,0.94)';
-    ctx.fill();
-    /* 瞳孔里一点锈红（它"通电"，而且在看着你） */
-    ctx.beginPath();
-    ctx.arc(1.0, BODY.headY + 0.18, 0.2, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(200,110,60,0.9)';
-    ctx.fill();
-
-    /* 眼球的高光（一点白，说明它是玻璃/宝石，不是石头） */
-    ctx.beginPath();
-    ctx.arc(-0.15, BODY.headY - 0.45, 0.3, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(226,236,214,0.55)';
-    ctx.fill();
-
-    /* 眼窝的两颗铆钉（固定镜片用的） */
-    for (const [rx, ry] of [[-1.5, BODY.headY - 0.5], [1.75, BODY.headY + 1.0]] as const) {
-      ctx.beginPath();
-      ctx.arc(rx, ry, 0.26, 0, Math.PI * 2);
-      ctx.fillStyle = BRONZE.light;
-      ctx.fill();
-      ctx.strokeStyle = EDGE;
-      ctx.lineWidth = 0.26;
-      ctx.stroke();
-    }
-  }
+  ctx.beginPath();
+  ctx.arc(0.45, BODY.headY + 0.2, 1.55, 0, Math.PI * 2);
+  ctx.fillStyle = '#b8c89c';          /* 亮铜底（比 BRONZE.light 再亮一档，为了对比） */
+  ctx.fill();
+  /* 瞳：一个暗的实心圆，偏右（面朝方向） */
+  ctx.beginPath();
+  ctx.arc(1.0, BODY.headY + 0.25, 0.82, 0, Math.PI * 2);
+  ctx.fillStyle = '#141a10';
+  ctx.fill();
 
   ctx.restore();
 }
@@ -629,11 +598,15 @@ export function paintHornGuard(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
     [-3.4, BODY.hip + 0.2], [3.4, BODY.hip + 0.4],
     [3.0, BODY.knee - 0.6], [-3.0, BODY.knee - 0.8],
   ], BRONZE.dark, EDGE, 0.5);
-  /* 底板（横的一块重铜，压在胯上） */
-  poly(ctx, [
-    [-3.6, BODY.waist + 0.4], [3.6, BODY.waist + 0.8],
-    [3.2, BODY.hemTop - 0.2], [-3.2, BODY.hemTop - 0.5],
-  ], BRONZE.body, EDGE, 0.52);
+  /*
+   * ⚠️ 这里原来有一块"底板矩形"（`[-3.6, waist+0.4] ~ [3.6, hemTop-0.2]`），
+   * 作者 2026-12-13：「号卫的下半身有个**不明所以的矩形**，看不出是什么作用的。」
+   *
+   * 我的原意是"稳的下盘"，但一块横的矩形**既不是甲、也不是腿**，
+   * 只是横在胯上的一块板——**没有任何读法**。
+   *
+   * 删掉。"稳"靠腿甲就够（上面那块），不需要额外加一个形状。
+   */
 
   /* ═══ ③ **号角**（画在最上层）═══
    *
