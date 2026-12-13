@@ -298,12 +298,12 @@ function paintRobedFigure(
      *
      * 现在：长度 ~5.4（比人的腰到肩还长），握把在**右袖下沿之外**。
      */
-    const hx0 = shHalf + 1.6, hy0 = BODY.waist + 1.2;
-    const tx = hx0 + 3.6, ty = BODY.chest + 1.6;
+    const hx0 = shHalf + 1.05, hy0 = BODY.waist + 0.5;
+    const tx = hx0 + 0.9, ty = BODY.foot + 1.0;
     const dx = tx - hx0, dy = ty - hy0;
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len, ny = dx / len;
-    const w = 0.52;
+    const w = 0.46;
     /* ① 剑身：底 + 高光两道（让它有厚度） */
     poly(ctx, [
       [hx0 + nx * w, hy0 + ny * w],
@@ -348,56 +348,142 @@ function paintRobedFigure(
   ], skinShade, EDGE, 0.4);
   /*
    * ══════════════════════════════════════════════════════════════
-   *  **头：朝向的主要来源**（2026-12-13 第五版，作者：「身子再调也没用了，
-   *  看修士和民兵的头是怎么体现朝向的」）
+   *  **头 + 头发：朝向的主要来源**
+   *  （2026-12-13 第六版，作者：「这个头部朝向不明显，并且眷属三兵的头发
+   *    都消失或者位置错乱了，头发画法也是能体现朝向的。」）
    * ══════════════════════════════════════════════════════════════
    *
-   * 我前四版一直在调身体（腿、lean），但**头才是一眼看出朝向的地方**。
+   * ── 我上一版的两个错 ─────────────────────────────────────────
    *
-   * `cultivation/parts.ts` 的 `drawHead` 只有三笔，但每一笔都在讲朝向：
+   *   ① **头发整段被我删掉了**（替换头部时把后面的代码一起切了），
+   *      所以三件的头发消失，兜帽/长发的位置也没有基座。
+   *   ② 头发即使有，也不能画成**对称的椭圆盖**——那没有朝向。
    *
-   *   ① **六边形的脸**（不是椭圆）——右侧两个顶点让脸有"转过去"的透视
-   *   ② **右侧一整块暗面**（`hx+0.2` 到 `hx+1.6`）——脸转过去了，那半边在暗里
-   *   ③ **眼睛画在 `hx + 0.55`**——**偏右，不是正中**
+   * ── 修士的头发为什么能体现朝向 ─────────────────────────────────
    *
-   * > 眼睛偏一侧是"朝向"最强的信号：人眼会立刻跟着那个偏过去的点看。
-   * > 正中的眼 = 看着观众；偏右的眼 = 看着右边。
+   * `drawCrown` 的头顶轮廓**本身就不对称**：
    *
-   * 我原来画的是**居中椭圆 + 没有眼睛**——那当然怎么调都没朝向。
+   *     [hx-1.85, hy-1.15]   左鬓角（只到 -1.85，贴脸）
+   *     [hx-1.55, hy-2.55]   左额角（高）
+   *     [hx-0.10, hy-3.15]   **头顶偏左**
+   *     [hx+1.40, hy-2.60]   右额角（**更矮、更靠外**）
+   *     [hx+1.75, hy-1.15]   右鬓角（**更外，+1.75**）
+   *
+   * 右边两个点都比左边**低一点、外一点**——头发整体朝右"压过去"，
+   * 于是头看起来是**侧着的**。
+   *
+   * 再加一条**垂到右肩的散发**：那条线直接告诉玩家"后脑在这边"。
+   *
+   * ── 顺序（关键）────────────────────────────────────────────────
+   *
+   *   **头发在脸之前画**（贴着头顶，被脸压住一点），
+   *   **发髻在最上面**。顺序反了头发会盖住脸。
    */
 
-  /* 六边形脸（照抄 drawHead 的顶点） */
+  /* ─── ① 头发（**在脸之前**，轮廓不对称）─── */
+  const hair = '#241f26';
+  const hairLit = '#3a3340';
+  poly(ctx, [
+    [hx - 1.85, BODY.headY - 1.15],   /* 左鬓角 */
+    [hx - 1.55, BODY.headY - 2.55],   /* 左额角（高） */
+    [hx - 0.10, BODY.headY - 3.15],   /* 头顶（偏左） */
+    [hx + 1.40, BODY.headY - 2.60],   /* 右额角（矮、外） */
+    [hx + 1.75, BODY.headY - 1.15],   /* 右鬓角（更外） */
+  ], hair, EDGE, 0.46);
+  /* 头顶受光的一小块（有高光才看得出是头发，不是黑帽） */
+  poly(ctx, [
+    [hx - 1.1, BODY.headY - 2.3], [hx - 0.1, BODY.headY - 2.85],
+    [hx + 0.8, BODY.headY - 2.35], [hx - 0.75, BODY.headY - 1.95],
+  ], hairLit);
+
+  /* ─── ② 六边形脸（压在头发下沿上）─── */
   poly(ctx, [
     [hx - 1.6, BODY.headY - 1.3], [hx + 1.5, BODY.headY - 1.3], [hx + 1.8, BODY.headY + 0.5],
     [hx + 0.9, BODY.headY + 2.0], [hx - 1.1, BODY.headY + 2.0], [hx - 1.7, BODY.headY + 0.5],
   ], skin, EDGE, 0.5);
-  /* **右侧暗面**（脸转过去了，那半边在暗里——第②笔） */
+  /* 右侧暗面（脸转过去了） */
   poly(ctx, [
     [hx + 0.2, BODY.headY - 1.1], [hx + 1.4, BODY.headY - 1.1],
     [hx + 1.6, BODY.headY + 0.5], [hx + 0.8, BODY.headY + 1.8], [hx + 0.1, BODY.headY + 1.8],
   ], skinShade);
-  /* **眼睛偏右**（第③笔，`hx + 0.55`，不是正中） */
+  /* **眼睛偏右**（`hx + 0.55`，不是正中——朝向最强的信号） */
   ctx.fillStyle = '#241f26';
-  ctx.fillRect(hx + 0.55, BODY.headY + 0.05, 0.62, 0.52);  if (head === 'hood') {
-    /* 兜帽：把头上半罩住，只露下半张脸 */
+  ctx.fillRect(hx + 0.55, BODY.headY + 0.05, 0.62, 0.52);
+  /* 一道鼻梁阴影（在眼睛右边一点，加强"转过去"） */
+  ctx.fillStyle = 'rgba(120,96,88,0.35)';
+  ctx.fillRect(hx + 1.25, BODY.headY - 0.1, 0.3, 1.1);
+
+  /* ─── ③ 鬓发垂到右肩（**朝向的第二个信号**：后脑在这边）─── */
+  /* 左鬓发（细一缕，只到肩。**别太宽**，宽了像帘子挡住脸） */
+  poly(ctx, [
+    [hx - 1.85, BODY.headY - 1.0], [hx - 1.45, BODY.headY - 0.9],
+    [hx - 2.0, BODY.chest + 3.4], [hx - 2.45, BODY.chest + 3.0],
+  ], hair, EDGE, 0.38);
+  /* 右侧一缕（更短，压在肩上） */
+  poly(ctx, [
+    [hx + 1.5, BODY.headY - 1.0], [hx + 1.7, BODY.headY - 0.8],
+    [hx + 1.95, BODY.chest + 4.0], [hx + 1.6, BODY.chest + 4.2],
+  ], hair, EDGE, 0.36);
+
+  /* ─── ④ 发髻 + 金簪（照修士 drawCrown，位置跟 hx 对齐）─── */
+  const bunY = BODY.headY - 2.6;
+  ctx.beginPath();
+  ctx.arc(hx - 0.2, bunY, 0.88, 0, Math.PI * 2);
+  ctx.fillStyle = hair;
+  ctx.fill();
+  ctx.strokeStyle = EDGE;
+  ctx.lineWidth = 0.38;
+  ctx.stroke();
+  /* 束发带（压发髻下方） */
+  poly(ctx, [
+    [hx - 1.15, BODY.headY - 2.1], [hx + 0.75, BODY.headY - 2.05],
+    [hx + 0.7, BODY.headY - 1.55], [hx - 1.1, BODY.headY - 1.6],
+  ], shade(robe, -0.2));
+  /* 金簪横插 */
+  ctx.beginPath();
+  ctx.moveTo(hx - 2.0, bunY + 0.4);
+  ctx.lineTo(hx + 1.5, bunY - 0.3);
+  ctx.strokeStyle = '#c9a656';
+  ctx.lineWidth = 0.5;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(hx + 1.55, bunY - 0.32, 0.24, 0, Math.PI * 2);
+  ctx.fillStyle = '#e8cf85';
+  ctx.fill();
+
+  /* ─── ⑤ 三件的区别（都在头发上，不动脸）─── */
+  if (head === 'hood') {
+    /*
+     * 兜帽：罩住头顶+后脑，**前面开口露出脸**。
+     * 开口朝右下（面朝方向），所以兜帽本身也是侧着的。
+     */
     poly(ctx, [
-      [-1.95 + hx, BODY.headY + 0.4], [-1.7 + hx, BODY.headY - 1.6],
-      [0.1 + hx, BODY.headY - 2.5], [1.9 + hx, BODY.headY - 1.6],
-      [2.0 + hx, BODY.headY + 0.4], [1.5 + hx, BODY.headY + 0.2],
-      [0.1 + hx, BODY.headY - 1.2], [-1.5 + hx, BODY.headY + 0.2],
+      [hx - 2.15, BODY.headY + 0.5], [hx - 1.95, BODY.headY - 1.9],
+      [hx - 0.2, BODY.headY - 3.4], [hx + 1.5, BODY.headY - 2.7],
+      [hx + 1.0, BODY.headY - 1.7], [hx + 0.1, BODY.headY - 2.4],
+      [hx - 1.35, BODY.headY - 1.3], [hx - 1.5, BODY.headY + 0.5],
     ], shade(robe, -0.55), EDGE, 0.45);
+    /* 帽檐的一道亮边（让它有厚度，不是一张纸） */
+    ctx.beginPath();
+    ctx.moveTo(hx - 1.5, BODY.headY + 0.5);
+    ctx.quadraticCurveTo(hx - 0.2, BODY.headY - 2.6, hx + 1.1, BODY.headY - 1.9);
+    ctx.strokeStyle = shade(robe, -0.3);
+    ctx.lineWidth = 0.4;
+    ctx.stroke();
   } else if (head === 'long') {
-    /* 披散的长发：从头顶垂到胸口 */
-    for (const [x0, x1, w0, w1] of [
-      [-1.7, -2.4, 0.8, 1.1],
-      [-0.9, -1.4, 0.9, 1.0],
-      [1.5, 2.3, 0.85, 1.2],
-      [0.7, 1.2, 0.8, 0.9],
+    /*
+     * 披散的长发：从后脑垂到胸口。
+     * **全部垂在左后**（后脑那边），右侧只留一缕——这样头就是"转过去的"。
+     */
+    for (const [x0, y1, w0, w1] of [
+      [-2.1, BODY.chest + 3.4, 0.75, 0.95],
+      [-1.5, BODY.chest + 2.8, 0.7, 0.85],
     ] as const) {
       poly(ctx, [
-        [x0 - w0 * 0.5 + hx, BODY.headY - 0.9], [x0 + w0 * 0.5 + hx, BODY.headY - 0.9],
-        [x1 + w1 * 0.5 + lean, BODY.chest + 2.6], [x1 - w1 * 0.5 + lean, BODY.chest + 2.2],
-      ], '#1f1a22', EDGE, 0.35);
+        [hx + x0 - w0 * 0.5, BODY.headY - 1.2], [hx + x0 + w0 * 0.5, BODY.headY - 1.2],
+        [hx + x0 - 0.4 + w1 * 0.5, y1], [hx + x0 - 0.4 - w1 * 0.5, y1 - 0.4],
+      ], hair, EDGE, 0.36);
     }
   }
 }
