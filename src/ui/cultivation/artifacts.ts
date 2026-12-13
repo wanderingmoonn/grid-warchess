@@ -143,11 +143,24 @@ export function paintArtifactWood(ctx: CanvasRenderingContext2D, opts: AngledUni
    * 剑身：**一个细长的四边形**——从尖到根，两侧各按法线展开半宽。
    * 尖端收成一点（不是一条边），这才是刃。
    */
+  /*
+   * ⚠️ 剑身**必须是等宽的长条**，只在尖端那一段收窄。
+   *
+   * 第一版只给了四个点（尖 + 根两侧 + 根中心），从尖直接连到根部两侧——
+   * 那画出来是一个**从尖到根越变越宽的三角**，也就是一把锥子。
+   * 用户 2026-12-13：「青木剑现在看上去像青木锥，不太像剑。」
+   *
+   * 剑的形制是：**全长的 80% 都是等宽的**，最后 20% 收成一个尖。
+   * 所以要点 5 个：尖端、尖后那个"收窄起点"的上下两点、根部的上下两点。
+   */
+  const taper = 3.2;                                  // 尖端收窄段占多长
+  const sx = tx - ux * taper, sy = ty - uy * taper;   // 收窄起点
   poly(ctx, [
-    [tx, ty],                                     // 尖
-    [bx + nx * halfW, by + ny * halfW],           // 根 + 法线
-    [bx - ux * 0.6, by - uy * 0.6],               // 根中心（往里凹一点，做出"格"的位置）
-    [bx - nx * halfW, by - ny * halfW],           // 根 - 法线
+    [tx, ty],                                       // 尖
+    [sx + nx * halfW, sy + ny * halfW],             // 收窄起点 + 法线
+    [bx + nx * halfW, by + ny * halfW],             // 根 + 法线
+    [bx - nx * halfW, by - ny * halfW],             // 根 - 法线
+    [sx - nx * halfW, sy - ny * halfW],             // 收窄起点 - 法线
   ], '#a8d8b4', EDGE, 0.55);
 
   // 剑脊的高光：沿中轴一条白线（从根到尖）
@@ -296,73 +309,89 @@ export function paintArtifactWater(ctx: CanvasRenderingContext2D, opts: AngledUn
   levitation(ctx, { hover, aura: 9.6, color: 'rgba(120, 190, 214, 1)', shadowW: 5.4, shadowA: 0.22 });
 
   /*
-   * ⚠️ 镜子不能只画一个亮蓝椭圆——那是**盘子**。
+   * ⚠️ 镜子要**薄、要平**，不能像一块玉。
    *
-   * 第一版就是这样：一圈半透明蓝 + 两道更淡的蓝线，出来读成"一个蓝盘子"。
-   * 铜镜的特征是**框和面是两种东西**：
-   *   外圈一道**深色的厚框**（铜的，比镜面暗很多）
-   *   里面才是**亮的镜面**
-   * 有这道明暗差，"镜子"才成立。所以这一版先把框画厚、画深。
+   * 用户 2026-12-13：「寒水镜现在看上去像寒水玉，不够平，有些圆润，不像镜子。」
    *
-   * 另外镜子要**斜着立起来**（不是躺平）：`tilt` 给 0.42 弧度，
-   * 让它一眼看出来是"举起对着敌人"的。
+   * 玉和镜的区别就三条：
+   *   玉 = 有厚度、半透明、边缘柔和圆润
+   *   镜 = **薄、硬边、反光锐利**
+   *
+   * 所以这一版：
+   *   ① **压得极扁**（`ry` 只有 `rx` 的 0.42）——它是一片斜躺着的薄片，
+   *      不是一颗扁的玉珠。压扁是"薄"唯一能画出来的方式。
+   *   ② **边框收得很细**（镜面占 0.9）——厚框会立刻变"玉璧"。
+   *   ③ **反光改成直线**——平板的反光是直的，弧的反光才像球面。
+   *      这一条最要紧，"像不像镜子"基本就看它。
+   *   ④ 不再画"凹面的一半暗"——那会让它看着是个球。
    */
-  const rx = 9.8, ry = 6.0;
-  const tilt = 0.42;
+  const rx = 10.4, ry = 4.4;               // ry 压到 rx 的 0.42：一片薄片
+  const tilt = 0.3;
 
-  // ① 镜框：一个更厚的椭圆，深铜色（**先画，垫在底下，露出外圈**）
+  // ① 镜框：细窄的一圈深铜（只比镜面大 10%）
   ctx.beginPath();
   ctx.ellipse(0, hover, rx, ry, tilt, 0, Math.PI * 2);
-  ctx.fillStyle = '#4a6270';
+  ctx.fillStyle = '#3e5763';
   ctx.fill();
-  ctx.strokeStyle = '#33505c';
-  ctx.lineWidth = 0.8;
+  ctx.strokeStyle = '#2a4150';
+  ctx.lineWidth = 0.7;
   ctx.stroke();
 
-  // ② 镜面：小一圈的亮椭圆（框就露出来了）
+  // ② 镜面：亮的一层，几乎占满（框只露一条细边）
   ctx.beginPath();
-  ctx.ellipse(0, hover, rx * 0.82, ry * 0.78, tilt, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(158, 214, 230, 0.92)';
+  ctx.ellipse(0, hover, rx * 0.9, ry * 0.86, tilt, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(176, 226, 238, 0.96)';
   ctx.fill();
 
   /*
-   * ③ 镜面的深浅：右下暗一块（球面感）。
-   * 镜面是**凹面**，所以一半亮一半暗，这是它和"平板"最大的区别。
+   * ③ 反光：**两条平行的直光带**（一宽一窄）。
+   * 平板的反光是直的——弧线立刻读成"球面/玉"。这是"是不是镜子"的判据。
+   *
+   * ⚠️ 光带必须在**镜面内部**，而且要跟着镜面的倾斜走。
+   * 第一版直接把偏移加在 y 上，结果画到了镜面外面，
+   * 在镜子下方出现一道白条。
+   * 正确做法：用坐标变换进入"镜面平面"再画，
+   * 这样平移/旋转都由 `ctx` 负责，偏移量天然是在镜面上的。
    */
-  ctx.beginPath();
-  ctx.ellipse(rx * 0.18, hover + ry * 0.16, rx * 0.6, ry * 0.56, tilt, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(86, 148, 168, 0.55)';
-  ctx.fill();
+  ctx.save();
+  ctx.translate(0, hover);
+  ctx.rotate(tilt);
+  const a2 = rx * 0.9, b2 = ry * 0.86;      // 镜面椭圆的两个半径
+  for (const [oy, w, al] of [[-b2 * 0.18, 3.2, 0.92], [b2 * 0.3, 1.7, 0.5]] as const) {
+    // 椭圆在 y = oy 处的半宽（保证光带不越出镜面）
+    const halfW2 = a2 * Math.sqrt(Math.max(0, 1 - (oy / b2) ** 2)) * 0.92;
+    seg(ctx, -halfW2, oy, halfW2, oy, `rgba(250, 255, 255, ${al})`, w);
+  }
+  ctx.restore();
 
   /*
-   * ④ 反光：**一道很粗的白色斜弧**（不是细线）。
-   * 细线像裂痕，粗弧才像"光在镜面上"。
+   * ④ **薄边的硬线**：镜面下沿一条更深的细线（镜片的侧沿）。
+   * 有它才有"这是一片边缘切得很薄的东西"的感觉。
    */
   ctx.beginPath();
-  ctx.ellipse(-rx * 0.1, hover - ry * 0.1, rx * 0.58, ry * 0.54, tilt, Math.PI * 1.08, Math.PI * 1.74);
-  ctx.strokeStyle = 'rgba(244, 255, 255, 0.95)';
-  ctx.lineWidth = 2.2;
+  ctx.ellipse(0, hover, rx * 0.9, ry * 0.86, tilt, 0.15, Math.PI - 0.15);
+  ctx.strokeStyle = 'rgba(72, 122, 140, 0.9)';
+  ctx.lineWidth = 1.1;
   ctx.stroke();
 
   /*
-   * ⑤ 镜钮：**正中心**一个小圆（铜镜背面的钮，从正面看是中心那个点）。
-   * 放在中心才像"镜"，放边上就像"盘子上有个把手"。
+   * ⑤ 镜钮：正中一个小圆（铜镜背面的钮）。
+   * 压得更扁（跟着镜面一起扁），不然它自己是圆的，会把镜子带回"玉"的观感。
    */
   ctx.beginPath();
-  ctx.ellipse(0, hover, 1.7, 1.2, tilt, 0, Math.PI * 2);
-  ctx.fillStyle = '#5c7a88';
+  ctx.ellipse(0, hover, 2.0, 0.85, tilt, 0, Math.PI * 2);
+  ctx.fillStyle = '#4a6570';
   ctx.fill();
-  ctx.strokeStyle = '#33505c';
-  ctx.lineWidth = 0.5;
+  ctx.strokeStyle = '#2a4150';
+  ctx.lineWidth = 0.45;
   ctx.stroke();
 
   /*
-   * ⑥ 镜光：从镜面往右上射出去的一道**冷光**（它射程 4，是远程的）。
-   * 画成两段（近段实、远段虚），才像"射出去"而不是"贴了一条线"。
+   * ⑥ 镜光：从镜面往右上射出去的一道冷光（射程 4，它是远程的）。
    */
-  seg(ctx, rx * 0.7, hover - ry * 0.8, rx * 1.5, hover - ry * 2.0,
+  seg(ctx, rx * 0.75, hover - ry * 1.1, rx * 1.5, hover - ry * 2.4,
     'rgba(198, 244, 255, 0.75)', 1.8);
-  seg(ctx, rx * 1.5, hover - ry * 2.0, rx * 2.2, hover - ry * 2.9,
+  seg(ctx, rx * 1.5, hover - ry * 2.4, rx * 2.2, hover - ry * 3.4,
     'rgba(214, 250, 255, 0.35)', 1.1);
 
   /*
@@ -396,23 +425,82 @@ export function paintArtifactFire(ctx: CanvasRenderingContext2D, opts: AngledUni
   ctx.scale(opts.facing, 1);
 
   const hover = -13.0;
-  levitation(ctx, { hover, aura: 10.0, color: 'rgba(226, 128, 62, 1)', shadowW: 6.0, shadowA: 0.28 });
+  levitation(ctx, { hover, aura: 13.0, color: 'rgba(226, 128, 62, 1)', shadowW: 6.0, shadowA: 0.28 });
 
-  const r = 6.4;
+  /*
+   * ⚠️ 珠体要**小**，火要**大**。
+   * 用户 2026-12-13：「赤炎珠现在看上去像赤炎球，太大了，可以小一些，
+   * 让火焰光效大一些。」
+   *
+   * 第一版 r=6.4，珠子自己就占满了，火舌只是它边上一圈短刺——
+   * 读起来是"一个橙球"而不是"一团烧着的火"。
+   * 现在珠体 4.4，火舌拉到 2.1 倍半径，光晕也放大：
+   * **火比珠大**，才像"珠在火里"而不是"球上画了花纹"。
+   */
+  const r = 4.4;
 
   /*
    * ① 火舌：先画一圈**不规则的火焰边**（在珠子外面）。
    * 用几个三角往外挑——正圆外面没有火舌的话，它就是个橙色球。
    */
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2 + 0.3;
-    const len = r * (1.45 + (i % 3) * 0.22);
-    const spread = 0.34;
+  /*
+   * 火舌：**往上窜**，不是均匀放射。
+   *
+   * ⚠️ 改了两版才对，两次错的原因不一样，都记下来：
+   *   第一版 9 道宽三角均匀排一圈 → **菊花**（太宽）
+   *   第二版 13 道细尖刺均匀排一圈 → **星芒/太阳**（均勻 = 在发光，不在燃烧）
+   *
+   * 火的本质是**有方向**：热气上升，所以火舌集中在**上半圈**，
+   * 两侧一两道短的，正下方几乎没有。这一条是"火"和"光"的分界。
+   *
+   * 屏幕坐标里 y 越负越靠上，所以"向上"是角度 -π/2 附近。
+   */
+  const UP = -Math.PI / 2;
+  // 主火舌：8 道，集中在向上 ±0.95 弧度内，长短差得大
+  for (let i = 0; i < 8; i++) {
+    const spreadA = (i / 7 - 0.5) * 1.9;                 // -0.95 ~ +0.95
+    const a = UP + spreadA;
+    // 中间的更高，两边的矮（火的主舌）
+    const centerBias = 1 - Math.abs(spreadA) * 0.42;
+    const len = r * (1.35 + centerBias * 1.0 + ((i * 5) % 3) * 0.12);
+    const sd = 0.14 + (i % 2) * 0.03;
+    // 尖端往上多偏一点（火往上飘）
+    const bend = -0.10 - (i % 3) * 0.04;
     poly(ctx, [
-      [Math.cos(a - spread) * r * 0.92, hover + Math.sin(a - spread) * r * 0.92],
-      [Math.cos(a) * len, hover + Math.sin(a) * len],
-      [Math.cos(a + spread) * r * 0.92, hover + Math.sin(a + spread) * r * 0.92],
-    ], 'rgba(232, 128, 58, 0.55)', 'rgba(200, 96, 40, 0.5)', 0.35);
+      [Math.cos(a - sd) * r * 0.94, hover + Math.sin(a - sd) * r * 0.94],
+      [Math.cos(a + bend) * len, hover + Math.sin(a + bend) * len],
+      [Math.cos(a + sd) * r * 0.94, hover + Math.sin(a + sd) * r * 0.94],
+    ], `rgba(242, 140, 56, ${0.55 + centerBias * 0.2})`, 'rgba(186, 84, 30, 0.55)', 0.3);
+  }
+  // 两侧各两道矮的（让火的底部也有东西，但明显比上面矮）
+  for (const [a, len] of [
+    [-0.14, 1.28], [Math.PI + 0.1, 1.2], [-0.34, 1.4], [Math.PI + 0.32, 1.32],
+  ] as const) {
+    poly(ctx, [
+      [Math.cos(a - 0.13) * r * 0.94, hover + Math.sin(a - 0.13) * r * 0.94],
+      [Math.cos(a) * r * len, hover + Math.sin(a) * r * len],
+      [Math.cos(a + 0.13) * r * 0.94, hover + Math.sin(a + 0.13) * r * 0.94],
+    ], 'rgba(238, 132, 54, 0.5)', 'rgba(186, 84, 30, 0.45)', 0.28);
+  }
+  // 正下方只给两小撮（火在底下是"燎"着的，不是喷的）
+  for (const a of [Math.PI * 0.34, Math.PI * 0.66]) {
+    poly(ctx, [
+      [Math.cos(a - 0.2) * r * 0.94, hover + Math.sin(a - 0.2) * r * 0.94],
+      [Math.cos(a) * r * 1.1, hover + Math.sin(a) * r * 1.1],
+      [Math.cos(a + 0.2) * r * 0.94, hover + Math.sin(a + 0.2) * r * 0.94],
+    ], 'rgba(230, 124, 50, 0.42)', 'none');
+  }
+  /*
+   * 内层火舌：更短更亮的一圈（压在珠体边缘），做出火的厚薄。
+   */
+  for (let i = 0; i < 7; i++) {
+    const a = UP + (i / 6 - 0.5) * 1.7;
+    const len = r * (1.12 + (i % 3) * 0.08);
+    poly(ctx, [
+      [Math.cos(a - 0.18) * r * 0.86, hover + Math.sin(a - 0.18) * r * 0.86],
+      [Math.cos(a - 0.04) * len, hover + Math.sin(a - 0.04) * len],
+      [Math.cos(a + 0.18) * r * 0.86, hover + Math.sin(a + 0.18) * r * 0.86],
+    ], 'rgba(252, 200, 112, 0.72)', 'none');
   }
 
   // ② 珠体（橙红）
@@ -439,10 +527,11 @@ export function paintArtifactFire(ctx: CanvasRenderingContext2D, opts: AngledUni
    * 让它看着是"活火"，而不是一颗橙色的珠子。火珠和赤炎珠的区别就在这。
    */
   for (const [ax, ay, ar, aa] of [
-    [-r * 1.9, -r * 1.2, 0.85, 0.8],
-    [r * 1.7, -r * 1.5, 0.7, 0.7],
-    [r * 1.9, r * 0.6, 0.6, 0.6],
-    [-r * 1.6, r * 1.3, 0.5, 0.5],
+    [-r * 2.6, -r * 1.7, 0.9, 0.75],
+    [r * 2.4, -r * 2.1, 0.8, 0.68],
+    [r * 2.7, r * 0.9, 0.65, 0.55],
+    [-r * 2.2, r * 1.9, 0.6, 0.5],
+    [r * 1.2, -r * 2.8, 0.5, 0.45],
   ] as const) {
     ctx.beginPath();
     ctx.arc(ax, hover + ay, ar, 0, Math.PI * 2);
