@@ -1,3 +1,4 @@
+import type { ChallengeEvalResult } from '../core/level-challenges.ts';
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf } from '../core/terrain-defs.ts';
 import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
@@ -22,7 +23,10 @@ import {
   passable,
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
-import { evolutionsFrom } from '../core/musou/rules.ts';
+import {
+  evolutionRoutes, evolutionsFrom, evolveCost, isMusou, isMusouPeakType, isMusouPlayer,
+  musouAllowsProduce, musouBonusSize, musouCityHealPct,
+} from '../core/musou/rules.ts';
 import {
   buildListOf,
   groupBuilds,
@@ -103,7 +107,14 @@ import {
   recruitSpawnCells,
   rebuildCost,
   rebuildProblem,
+  cityDefenseAfterUpgrade,
+  cityIncomeOf,
+  cityUpgradeRestriction,
   incomeResOf,
+  musouBountyFor,
+  musouCityUpgrades,
+  musouRevivalOptions,
+  musouEvolutionRestriction,
   unitYield,
   unitsOf,
   utype,
@@ -119,7 +130,7 @@ import { skillsOf } from '../core/query.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
 import { magicAtkOfUnitNow, magicResOfUnitNow } from '../core/fantasy/magic.ts';
-import { cycleOfDef } from '../core/magic-fields.ts';
+import { cycleOfDef, magicAtkOfDef } from '../core/magic-fields.ts';
 import { applyBaseStatModifiers } from '../core/ability-registry.ts';
 
 /**
@@ -479,7 +490,7 @@ export function renderPanel(el: HTMLElement, input: PanelInput, footerHost?: HTM
    * 摘出去的理由只有一个——它里面是 `position: fixed`，而侧栏整层带磨砂，
    * Safari 会把 fixed 改成"相对磨砂层"定位，按钮就被推到屏幕外。
    */
-  const all = panelContent(input).filter((card) => card.html);
+  const all = panelContent(input, !!footerHost).filter((card) => card.html);
   const footerCard = footerHost ? all.find((card) => card.key === 'footer') : undefined;
   const cards = footerHost ? all.filter((card) => card.key !== 'footer') : all;
   if (footerHost && footerCard) renderFooterCard(footerHost, footerCard.html);
@@ -616,6 +627,7 @@ function incomeTextOf(s: GameState, p: PlayerId): string {
 
 function incomeNoteOf(s: GameState, income: string): string {
   if (income !== '0 金') return '';
+  if (isMusou(s)) return '无双模式的城市不产金。选中敌军可查看击杀赏金。';
   return s.config.noIncome
     ? '这个模式没有回合收入：金币只能从战果拿'
     : '没有城就没有回合产出（底薪已取消）：金币只能从战果拿';
@@ -758,7 +770,15 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   }
 }
 
-function panelContent(input: PanelInput): PanelCard[] {
+/** 固定底栏只挂快捷入口和结束回合。对局管理留在抽屉里，避免遮住窄屏的详情按钮。 */
+function footerCards(detached: boolean, actions: string, extras: string): PanelCard[] {
+  const side = `<div class="side-footer">${detached ? '' : actions}${extras}</div>`;
+  return detached
+    ? [{ key: 'footer', html: actions }, { key: 'management', html: side }]
+    : [{ key: 'footer', html: side }];
+}
+
+function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
   const { view, me } = input;
   const s = view.state;
   /**
@@ -986,14 +1006,7 @@ function panelContent(input: PanelInput): PanelCard[] {
      * 现在这一排移进了 .footer-main：那颗按钮已经被 CSS 钉在视口右下角，
      * 这一排贴在它上面，位置就回到原来那样了。
      */
-    { key: 'footer', html: `<div class="side-footer">
-      <!--
-        主按钮单独包一层（2026-11-11）。
-        手机上是"棋盘在上、侧栏在下一整条"，侧栏会长到两三屏（产兵表 + 战报），
-        「结束行动」每回合必点却排在最后——于是每回合都要往回滑两屏。
-        窄屏时这一层改成贴底固定，认输和提示仍然随内容走（它们不该常驻遮挡）。
-      -->
-      <div class="footer-main">
+    ...footerCards(detached, `<div class="footer-main">
       <div class="dock-quick-row" aria-label="快捷面板">
         <button type="button" class="dock-pill" data-act="dock-open" data-dock="match" title="查看阵营与对局概况">${uiIcon('flag')}<span>阵营</span></button>
         <button type="button" class="dock-pill" data-act="dock-open" data-dock="log" title="查看战报记录">${uiIcon('log')}<span>战报</span></button>
@@ -1048,7 +1061,7 @@ function panelContent(input: PanelInput): PanelCard[] {
              </button>`;
             })()
       }
-      </div>
+      </div>`, `
       ${input.replay ? '' : panelFold('match-actions', '对局管理', `<div class="side-actions">
         <button class="btn btn-sm btn-quiet-danger" data-act="surrender" ${myTurn ? '' : 'disabled'}>
           ${quit ? '已认输' : '认输'}
@@ -1063,7 +1076,7 @@ function panelContent(input: PanelInput): PanelCard[] {
               : '自动保存'
         }
       </div>
-    </div>` },
+    `),
   ];
 }
 
@@ -1591,6 +1604,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
     const spectator = input.spectator === true;
     const readOnly = spectator || input.commander === true;
     const mine = !readOnly && selectedUnit.owner === me;
+    const bounty = spectator ? 0 : musouBountyFor(s, me, selectedUnit);
     // 残兵不给钱，按钮上就得写清楚——"回收 0 金"看着像程序出错
     const refund = disbandRefundOf(s, selectedUnit);
     const readyToMove = canMove(selectedUnit) && movePower(s, selectedUnit) > 0 && !underConstruction(selectedUnit);
@@ -1853,7 +1867,8 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="unit-chip ${selectedUnit.owner.toLowerCase()}">${def.short}</div>
         <div>
           <div class="unit-title">${def.name}</div>
-          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${CATEGORY_NAME[def.category] ?? '单位'}</div>
+          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
+          ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
         </div>
       </div>
       <div class="unit-readiness" aria-label="单位行动状态">${status
@@ -2083,26 +2098,76 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
   `;
 }
 
-/**
- * 无双模式的进化按钮（2026-12-11）。
- *
- * 只列**本局真的存在**的分支（`evolutionsFrom` 已经按兵种表裁过），
- * 买不起的按钮置灰并写明"金币不足"，而不是藏起来——玩家要知道
- * "再杀几个人就能升这个"。
- */
+/** 展开时只画当前单位仍可走的树，树枝上是单步花费，终点另列从现在起的总价。 */
+function evolutionTree(s: GameState, routes: ReturnType<typeof evolutionRoutes>): string {
+  if (!routes.some((path) => path.length > 2)) return '';
+  function rows(paths: typeof routes, depth: number, spent: number): string {
+    const steps = new Set(paths.map((path) => path[depth]!));
+    return `<ul>${[...steps].map((step) => {
+      const through = paths.filter((path) => path[depth] === step);
+      const from = through[0]![depth - 1]!.type;
+      const cost = evolveCost(s, from, step.type);
+      const total = spent + cost;
+      const end = isMusouPeakType(s, step.type);
+      return `<li><span class="evolve-step">${escapeHtml(s.unitTypes[step.type]!.name)} <small>${cost} 金</small></span>${
+        end ? `<b>${escapeHtml(step.role)} <span>共 ${total} 金</span></b>` : rows(through, depth + 1, total)
+      }</li>`;
+    }).join('')}</ul>`;
+  }
+  return `<details class="evolve-tree">
+    <summary>查看进化树 · ${routes.length} 个终点</summary>
+    <div class="hint">单步价格列在右侧，合计从当前兵种算起。</div>
+    ${rows(routes, 1, 0)}
+  </details>`;
+}
+
+/** 买不起也保留预览。点选、完整路线、满级加波都读本局的进化规则。 */
 function evolveButtons(s: GameState, unit: Unit): string {
   const options = evolutionsFrom(s, unit);
-  if (options.length === 0) return '';
-  return `<div class="evolve-block" style="margin-top:10px">
-    <div class="hint" style="margin:0 0 6px">进化（花钱，不占行动）</div>
-    ${options
-      .map(
-        (o) => `<button class="btn btn-sm btn-block" data-act="evolve"
+  const routes = evolutionRoutes(s, unit.type);
+  if (!options.length) {
+    const peak = routes[0]?.[0];
+    return peak && isMusouPeakType(s, unit.type) ? `<div class="evolve-peak">已满级 · ${escapeHtml(peak.role)}</div>` : '';
+  }
+  const extra = !s.levelState?.musouPeak && musouBonusSize(s.config.level);
+  const hatch = s.unitTypes[unit.type]?.hatch;
+  const hatchTurns = hatch && options.some((o) => o.to === hatch.into) ? unit.hatchLeft ?? hatch.turns : 0;
+  const hint = hatchTurns
+    ? `可立即孵化，也可以等 ${hatchTurns} 个己方回合免费孵化。`
+    : routes.length && options.length > 1 ? '进化择一 · 选定后沿该分支升级' : '进化（花钱，不占行动）';
+  const buttons = options.map((o) => {
+    const upgrades = musouCityUpgrades(s, unit.owner, o.to);
+    const bonus = upgrades.length === 1
+      ? `城市免费升至${escapeHtml(upgrades[0]!.era.short)}`
+      : upgrades.length ? `${upgrades.length} 座城免费升级` : '';
+    const paths = routes.filter((p) => p[1]?.type === o.to);
+    const step = paths[0]?.[1];
+    const def = s.unitTypes[o.to]!;
+    const goal = isMusouPeakType(s, o.to);
+    const ends = paths.map((p) => escapeHtml(s.unitTypes[p[p.length - 1]!.type]!.name));
+    const blocked = musouEvolutionRestriction(s, unit, o.to);
+    const gap = o.cost - s.players[unit.owner].gold;
+    const burst = def.burst ? ' × ' + def.burst : '';
+    const splash = def.splash ? ` · ${def.splashLine ? '直线' : ''}溅射 ${def.splash}` : '';
+    const magic = magicAtkOfDef(def);
+    const stats = step ? `攻 ${def.atk}${burst}${magic ? ' · 魔攻 ' + magic : ''} · 甲 ${def.armor} · 移 ${def.move} · 射程 ${def.range}${splash}` : '';
+    const destinations = ends.length > 3 ? ends.slice(0, 2).join(' / ') + ` 等 ${ends.length} 种` : ends.join(' / ');
+    const notes = [stats, !goal && ends.length ? '满级 → ' + destinations : '', extra && goal ? `满级追加 ${extra} 名新募民兵` : ''];
+    const reason = blocked ?? (o.affordable ? '' : `金币不足，还差 ${gap} 金`);
+    return `<button class="btn btn-sm btn-block evolve-option" data-act="evolve"
       data-unit="${escapeHtml(unit.id)}" data-to="${escapeHtml(o.to)}"${
-          o.affordable ? '' : ' disabled title="金币不足"'
-        }>${escapeHtml(o.name)} · ${o.cost} 金</button>`,
-      )
-      .join('')}
+        reason ? ` disabled title="${escapeHtml(reason)}"` : ''
+      }>
+      <span class="evolve-label"><strong>${escapeHtml(o.name)}</strong>${step ? `<span>${escapeHtml(step.role)}</span>` : ''}<b>${o.cost} 金</b></span>${bonus ? `<span class="evolve-city">${bonus}</span>` : ''}
+      ${notes.filter(Boolean).map((text) => `<span>${text}</span>`).join('')}
+      ${blocked ? `<span class="evolve-gap">${escapeHtml(blocked)}</span>` : ''}
+      ${o.affordable ? '' : `<span class="evolve-gap">还差 ${gap} 金</span>`}
+    </button>`;
+  });
+  return `<div class="evolve-block">
+    <div class="hint">${hint}</div>
+    ${buttons.join('')}
+    ${evolutionTree(s, routes)}
   </div>`;
 }
 
@@ -2191,7 +2256,25 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const spectating = input.spectator === true;
   const ordering = input.commander === true;
   const mine = !spectating && city.owner === me;
+  const cityIncome = cityIncomeOf(s, city);
+  const defenseOnly = mine && isMusouPlayer(s, me) && !musouAllowsProduce(s);
   const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
+  const revivals = defenseOnly ? musouRevivalOptions(s, city) : [];
+  const reviveBlock = revivals.length ? `<div class="evolve-block">
+    <div class="card-title">复活守军</div>
+    <div class="hint">花双倍金币从初始兵种重新进化，下回合可行动。</div>
+    ${revivals.map(({ def, cost, reason, cells }) => {
+      const wait = reason || (!myTurn || input.replay ? '等待本方回合' : ordering && queueFull ? '队列已满' : '');
+      const prompt = def.domain === 'water' && cells > 1 ? '选择下水位置' : '复活';
+      return `<button class="btn btn-sm btn-block evolve-option" data-revive data-site="${escapeHtml(city.id)}" data-type="${escapeHtml(def.id)}"
+        ${wait ? 'disabled' : 'data-act="' + (ordering ? 'order-add' : 'recruit') + '"'}>
+        <span class="evolve-label"><strong>${escapeHtml(def.name)}</strong><b>${cost} 金</b></span>
+        <span>${escapeHtml(wait || prompt)}</span>
+      </button>`;
+    }).join('')}
+  </div>` : '';
+  const upgradeLock = defenseOnly ? cityUpgradeRestriction(s, me) : null;
+  const healPct = defenseOnly ? musouCityHealPct(s) : 0;
   const ratio = city.hp / city.maxHp;
   const era = eraDef(city.era);
   // 驻军只数**地面**单位。
@@ -2223,11 +2306,14 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
 
   // 回血：只有"有驻军 + 城外没有敌人"才成立，所以要把当前状态说清楚，
   // 否则玩家只会看到血条不动而不知道为什么
-  const regen = cityRegenOf(s, city);  const besieged = s.units.some(
+  const regen = cityRegenOf(s, city);
+  const besieged = s.units.some(
     (u) => u.owner !== city.owner && distToCity(u, city) <= 1,
   );
   const regenText =
-    regen > 0 ? `每回合 +${regen}` : besieged ? '被围城，无法休整' : '城内没有驻军，不回血';
+    regen > 0 ? `每回合 +${regen}`
+      : defenseOnly ? (besieged ? '被围，暂停修复' : garrison ? '暂停修复' : '需要驻军')
+      : besieged ? '被围城，无法休整' : '城内没有驻军，不回血';
 
   /*
    * 升级信息一次问清：升到哪一代、多少钱、还差什么条件，都来自 `upgradeTargetOf`。
@@ -2237,6 +2323,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const upgradeTarget = upgradeTargetOf(s, city);
   const upgradeCost = upgradeTarget ? upgradeTarget.cost : null;
   const nextEra = upgradeTarget ? upgradeTarget.era : null;
+  const nextDefense = nextEra ? cityDefenseAfterUpgrade(city, nextEra) : null;
 
   // 城里只产"能被派出去的单位"，建筑要用建造单位去盖。
   // 两个判据都问 core/draft：选卡模式下"名单外的造不了"和"旧兵照样能造"
@@ -2361,20 +2448,22 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const upgradeBlock =
     mine && city.ruined
       ? '<div class="hint">这座城市已成废墟：先派一支陆军走进去接管，接管之后才能升级。</div>'
-      : mine && nextEra && upgradeCost !== null
-        ? `<button class="upgrade-btn" data-act="${ordering ? 'order-add' : 'upgrade'}"${
-            ordering ? ` data-type="${ORDER_UPGRADE}" data-site="${city.id}"` : ''
-          } ${ordering ? (queueFull ? 'disabled' : '') : !myTurn || gold < upgradeCost ? 'disabled' : ''}>
-           <span class="upgrade-main">
-             <b>升级到「${nextEra.name}」</b>
-             <span>耐久 ${city.maxHp} → ${nextEra.cityMaxHp} · 护甲 ${city.armor} → ${nextEra.cityArmor} · 收入 ${era.cityIncome} → ${nextEra.cityIncome}</span>
-           </span>
-           <span class="price">${upgradeCost}</span>
-           ${ordering ? '<span class="order-tag">＋队列</span>' : ''}
-         </button>`
-        : mine
-          ? '<div class="hint">已经是最高时代。</div>'
-          : '';
+      : upgradeLock
+        ? `<div class="hint">${escapeHtml(upgradeLock)}。守军仍可进化。</div>`
+        : mine && nextEra && nextDefense && upgradeCost !== null
+          ? `<button class="upgrade-btn" data-act="${ordering ? 'order-add' : 'upgrade'}"${
+              ordering ? ` data-type="${ORDER_UPGRADE}" data-site="${city.id}"` : ''
+            } ${ordering ? (queueFull ? 'disabled' : '') : !myTurn || gold < upgradeCost ? 'disabled' : ''}>
+             <span class="upgrade-main">
+               <b>${defenseOnly ? '提前' : ''}升级到「${nextEra.name}」</b>
+               <span>耐久 ${city.maxHp} → ${nextDefense.maxHp} · 护甲 ${city.armor} → ${nextDefense.armor}${cityIncome > 0 ? ` · 收入 ${cityIncome} → ${nextEra.cityIncome}` : ''}</span>
+             </span>
+             <span class="price">${upgradeCost}</span>
+             ${ordering ? '<span class="order-tag">＋队列</span>' : ''}
+           </button>`
+          : mine
+            ? '<div class="hint">已经是最高时代。</div>'
+            : '';
 
   return `
     <div class="unit-head">
@@ -2388,7 +2477,9 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     <div class="stat-grid">
       <div class="info-row"><span class="stat-lbl">${uiIcon('hp', 'stat-ico stat-ico-hp')}耐久</span><b>${city.hp} / ${city.maxHp}</b></div>
       <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}护甲</span><b>${city.armor}</b></div>
-      <div class="info-row"><span class="stat-lbl">${uiIcon('gold', 'stat-ico stat-ico-gold')}本城收入</span><b>${city.ruined ? '0 金 <small>（废墟不产出）</small>' : `${era.cityIncome} 金`}</b></div>
+      ${defenseOnly
+        ? `<div class="info-row"><span class="stat-lbl">城内守军回血</span><b>${healPct > 0 ? `每回合 +${healPct}%` : '无'}</b></div>`
+        : `<div class="info-row"><span class="stat-lbl">${uiIcon('gold', 'stat-ico stat-ico-gold')}本城收入</span><b>${city.ruined ? '0 金 <small>（废墟不产出）</small>' : `${cityIncome} 金`}</b></div>`}
       ${
         /*
          * 本方总收入单独一行，且只在**自己的城**上显示。
@@ -2397,18 +2488,21 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
          * 会改实际到账，两处对不上，玩家按城卡算账会差一截。
          * 二是因为对敌城显示总收入等于白送一份经济情报，浓雾就白做了。
          */
-        mine && !city.ruined
+        mine && !city.ruined && !defenseOnly
           ? `<div class="info-row"><span class="stat-lbl">${uiIcon('income', 'stat-ico stat-ico-income')}本方每回合收入</span><b>${incomeTextOf(
               s,
               city.owner,
             )}</b></div>`
           : ''
       }
-      <div class="info-row stat-wide"><span class="stat-lbl">驻军休整</span><b>${regenText}</b></div>
+      <div class="info-row${defenseOnly ? '' : ' stat-wide'}"><span class="stat-lbl">${defenseOnly ? '城防修复' : '驻军休整'}</span><b>${regenText}</b></div>
     </div>
+    ${reviveBlock}
     ${upgradeBlock}
     ${
-      mine
+      defenseOnly
+        ? `<div class="hint">城市不产金${revivals.length ? '。' : '，也不能招兵。'}${upgradeLock ? '' : '守军进化到更高时代时，城市免费跟进。'}</div>`
+        : mine
         ? `<div class="card-title" style="margin-top:14px">${
                     ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : '生产'
                   }</div>
@@ -3064,6 +3158,9 @@ export interface TopbarState {
    * 埋在战报里等于让玩家自己记着"我到底在守到什么时候"。
    */
   goalLine?: string;
+  goalSummary?: string;
+  goalDetails?: string;
+  challengeProgress?: readonly ChallengeEvalResult[];
   /**
    * 正在复盘（看一份回放）。
    *
@@ -3108,7 +3205,8 @@ export function topbarShell(): string {
       <span data-ref="who"></span>
     </div>
     <!-- 关卡目标：普通对局没有这一块（hidden） -->
-    <span class="level-goal" data-ref="goal" hidden></span>
+    <button type="button" class="level-goal" data-ref="goal" popovertarget="level-goal-info" hidden></button>
+    <div id="level-goal-info" class="level-goal-info" data-ref="goal-info" popover></div>
     <!-- 扩展的常驻徽章（季节、以后的潮汐/瘟疫……）：只读文字，由 main 填 -->
     <div class="topbar-badges" data-ref="topbar-badges"></div>
     <!--
@@ -3141,6 +3239,23 @@ export function topbarShell(): string {
  */
 const topbarSigs = new WeakMap<HTMLElement, string>();
 
+/** 只展示本局勾选项。用实际数值画槽，跨回合保留最高纪录和达标标志。 */
+function challengeChip(c: ChallengeEvalResult): string {
+  const m = c.meter;
+  const failed = c.status === 'fail';
+  const met = !failed && (c.status === 'pass' || m?.met);
+  const mark = failed ? '✗ ' : met ? '✓ ' : '';
+  const stat = !m ? c.progressText || '获胜得星'
+    : m.remaining ? m.label + ' ' + m.value + ' 回合'
+    : m.label + ' ' + m.value + '/' + m.goal + (m.best === undefined ? '' : ' 杀');
+  const ratio = m ? Math.min(1, Math.max(0, m.value / Math.max(1, m.goal))) : 0;
+  const best = m?.best === undefined ? '' : '<span class="challenge-best">最高 ' + m.best + '</span>';
+  const bar = m ? '<span class="challenge-gauge"><i style="width:' + (100 * ratio) + '%"></i></span>' : '';
+  return '<span class="challenge-item' + (failed ? ' is-failed' : met ? ' is-met' : '') + '">' +
+    '<b>' + mark + escapeHtml(c.title) + '</b><span class="challenge-value">' + escapeHtml(stat) +
+    '</span>' + best + bar + '</span>';
+}
+
 export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const sig = [
     s.turn,
@@ -3161,6 +3276,9 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     s.blackout ? 1 : 0,
     // 目标那一行里的"还剩几次"每回合都会变，进签名才会跟着重绘
     s.goalLine ?? '',
+    s.goalSummary ?? '',
+    s.goalDetails ?? '',
+    s.challengeProgress?.length ? JSON.stringify(s.challengeProgress.map((c) => c.meter)) : '',
   ].join('|');
   if (topbarSigs.get(root) === sig) return false;
   topbarSigs.set(root, sig);
@@ -3192,11 +3310,26 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     if (s.roomCode) room.textContent = `${s.spectator ? '观战' : '房间'} ${s.roomCode}`;
   }
 
+  const track = root.parentElement?.querySelector<HTMLButtonElement>('[data-ref="challenges"]');
+  if (track) {
+    const items = s.challengeProgress ?? [];
+    track.hidden = !items.length;
+    track.title = items.length ? '查看本局胜利条件和困难挑战' : '';
+    track.innerHTML = items.length
+      ? '<span class="challenge-label">★ 困难 <span>详情</span> ›</span>' + items.map(challengeChip).join('')
+      : '';
+  }
   const goal = ref('goal');
   if (goal) {
     const text = s.goalLine ?? '';
     goal.hidden = text === '';
-    if (text !== '') goal.textContent = text;
+    goal.title = s.goalDetails || text;
+    goal.textContent = s.goalSummary || text;
+    const info = ref('goal-info');
+    if (info) {
+      if (!text && info.hidePopover) info.hidePopover();
+      info.textContent = goal.title;
+    }
   }
 
   const pause = ref('pause');

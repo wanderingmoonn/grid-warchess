@@ -1287,8 +1287,20 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   color: var(--muted, #8a8578);
   font-size: 12px;
 }
-.lvl-fold b { font-size: 13px; }
-.lvl-fold .field-hint { margin-left: auto; }
+.lvl-fold b {
+  flex: none;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.lvl-fold .field-hint {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 12px;
+  text-align: right;
+}
+.lvl-fold-progress { white-space: nowrap; }
 
 /* 支线里的一卷：标题 + 这一卷的关卡 */
 .side-chapter { margin: 10px 0 14px; }

@@ -2328,6 +2328,20 @@ export function lockedEraPacks(ids: readonly string[]): string[] {
   );
 }
 
+/** 建局、开局面板和关卡卡片共用。包级前置与单个兵种的 requiresPack 都要满足。 */
+export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
+  const live = enabledExpansionIds(expansionIds);
+  const out: Record<string, UnitTypeDef> = {};
+  for (const id of expansionIds) {
+    if (!live.has(id)) continue;
+    for (const u of expansionById(id)?.units ?? []) {
+      if (u.requiresPack && !live.has(u.requiresPack)) continue;
+      out[u.id] = { ...u };
+    }
+  }
+  return out;
+}
+
 /**
  * 这个兵种来自哪个扩展包（原版兵种返回 null）。
  *

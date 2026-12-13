@@ -164,6 +164,7 @@ import { createBoardViewport } from './ui/board-viewport.ts';
 import { toast } from './ui/toast.ts';
 import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type StoryCard } from './ui/story-card.ts';
 import { earnedChallengeIds } from './core/level-challenges.ts';
+import { musouRecruitsLeft } from './core/musou/rules.ts';
 import { earnedStarsOf, markCleared, readProgress, writeProgress } from './storage/chapter-progress.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
@@ -175,7 +176,7 @@ import {
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
 import type { BoardUi } from './ui/board.ts';
-import { fieldMomentum, sideOf } from '../scripts/lib/field-momentum.ts';
+import { fieldTwo } from '../scripts/lib/field-two.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
 import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
@@ -196,7 +197,7 @@ import {
 import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
 import { battleStatusShell, detailCardHtml, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
-import { levelGoalLine } from './ui/level-goal-line.ts';
+import { levelGoalDisplay } from './ui/level-goal-line.ts';
 import type { PanelInput } from './ui/panel.ts';
 import type { LoggedAction } from './core/report.ts';
 import {
@@ -329,6 +330,7 @@ appEl.innerHTML = `
     <header class="battle-header">
       <div class="topbar" id="topbar"></div>
       <div class="battle-status" id="battle-status" hidden></div>
+      <button type="button" class="challenge-track" data-ref="challenges" popovertarget="level-goal-info" hidden></button>
     </header>
     <div class="commander-bar" id="commander" hidden></div>
     <div class="replay-bar" id="replay" hidden></div>
@@ -365,7 +367,7 @@ appEl.innerHTML = `
         </div>
         <div class="side" id="side"></div>
       </aside>
-      <div class="footer-main" id="footer-main"></div>
+      <div id="footer-main"></div>
     </div>
     <div class="draft-mask" id="draft" hidden></div>
   </div>
@@ -1430,6 +1432,8 @@ function enterReplay(text: string, name: string): boolean {
     toast(built.reason);
     return false;
   }
+  // 直接拖到首页的文件没有经过「更多 → 复盘」。校验通过后再撤掉首页，恢复棋盘绘制。
+  closeTitle?.();
   // 已经在复盘里又拖进来一份：只换这一份，别把 liveState 覆盖成上一份复盘的状态
   if (!replay) {
     rememberMatchCamera();
@@ -1662,16 +1666,25 @@ function render(): void {
    */
   let momentumView: Map<number, number> | undefined;
   if (SHOW_MOMENTUM && !replay && !spectating()) {
-    const mine = state.units.filter((u) => u.owner === me() && u.hp > 0);
-    const picked = mine.find((u) => u.id === selectedUnitId()) ?? mine[0];
-    if (picked) {
-      const f = fieldMomentum(state, me(), sideOf(state, picked));
-      const out = new Map<number, number>();
-      for (const [k, c] of f.cells) {
-        if (seenNow.has(k)) out.set(k, c.momentum);
-      }
-      if (out.size > 0) momentumView = out;
+    /*
+     * **用 `fieldTwo`（两张整图相减）**，不再用"一个兵一张图"。
+     *
+     * 原因（用户 2026-12-11 18:53）：战场上是多对多，单兵那张图回答不了
+     * "这一片谁占优"。`fieldTwo` 是"我方一张、敌方一张，对应格相减"，
+     * 所以画出来的是**整场的势力图**，不再是"我这个兵站这能怎样"。
+     *
+     * 每格的值 = 我方势头 − 敌方势头。正 = 我方在这片占优。
+     */
+    const mine = fieldTwo(state, me());
+    const theirs = fieldTwo(state, me() === 'A' ? 'B' : 'A');
+    const out = new Map<number, number>();
+    for (const [k, c] of mine.cells) {
+      if (!seenNow.has(k)) continue;
+      const other = theirs.cells.get(k)?.momentum ?? 0;
+      /* 不夹 −1~1（用户 20:34），照实给 */
+      out.set(k, c.momentum - other);
     }
+    if (out.size > 0) momentumView = out;
   }
 
   // 这一帧要抖谁、谁的血条要演残留：**只认上一个动作里真掉血的单位**
@@ -1852,7 +1865,7 @@ function render(): void {
      * 会把它翻成「目标：消灭对方全部兵力」——和这一关真正要做的事一致。
      * **写死的文案只在"翻出来的话不好读"时才值得加**，这一课不该有。
      */
-    goalLine: levelGoalLine(state, me()),
+    ...levelGoalDisplay(state, me()),
   });
   // 没有观察者就每帧量（老行为）；有就只在它标脏之后量。
   // 这一句从"每帧一次强制布局"变成"改窗口 / 换缩放 / 工具栏变高时一次"。
@@ -2047,7 +2060,7 @@ function chapterBack(): { label: string; go: () => void } | null {
        * 不然它会跟着进开局面板、甚至跟到下一局。
        */
       if (tutorial.tutorialOn()) tutorial.tutorialExit();
-      newGameFlow('levels');
+      newGameFlow('levels', hit.chapter.id);
     },
   };
 }
@@ -2095,15 +2108,18 @@ function recordChapterClear(): void {
   const progressKey = hit ? hit.node.id : levelId;
   const seat = me();
   const myLosses = state.lossTally?.[seat] ?? 0;
-  const earned = earnedChallengeIds(state, seat);
+  // 无双旧存档仍能通关，困难星只认当前选关目录里的要求。
+  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : undefined;
+  const earned = earnedChallengeIds(state, seat).filter((id) => !challenges || challenges.some((c) => c.id === id));
   try {
     const before = readProgress(localStorage);
-    const prevStars = earnedStarsOf(before, progressKey);
+    const prevStars = earnedStarsOf(before, progressKey, challenges);
     const newlyLit = earned.filter((id) => !prevStars.has(id));
     const after = markCleared(before, progressKey, {
       turns: state.turn,
       myLosses,
       earnedStars: earned,
+      challenges,
     });
     if (after === before) return;
     writeProgress(localStorage, after);
@@ -3610,6 +3626,10 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   state = result.state;
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
+  if (action.type === 'EVOLVE' && !before.levelState?.musouPeak && state.levelState?.musouPeak) {
+    const count = musouRecruitsLeft(state, actor);
+    if (count) toast(`满级加波！${count} 名新募民兵来袭，主动击杀后可继续攻击。`);
+  }
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
   if (isCombatAction(action)) lastStrikerId = action.unitId;
   recordActionOutcome(before, { action, actor, feedbackBefore, combatDefeats: result.combatDefeats });
@@ -3919,7 +3939,7 @@ function onBoardClick(e: Event): void {
     else return;
   }
 
-  const coords = coordsFromEvent(e);
+  let coords = coordsFromEvent(e);
   const mouse = e instanceof MouseEvent ? e : null;
 
   // 0.1) 正在等待技能选点
@@ -4165,6 +4185,10 @@ function onBoardClick(e: Event): void {
   const latched = boardOperation.forceMode;
   const wantMove = latched === 'move' || mouse?.altKey === true;
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
+  if (targets.length && (latched === 'attack' || !wantMove) && !state.pendingEgg &&
+    !boardOperation.pendingSkill && !boardOperation.pendingDevice && forceSource()) {
+    coords = coordsFromEvent(e, targets);
+  }
 
   // 0) 正在选下水点：点亮的格子就是答案，点别处就当取消。
   // 排在最前面，因为它是一个"已经上膛"的操作——这时候点棋盘的意思
@@ -4204,12 +4228,13 @@ function onBoardClick(e: Event): void {
     // 强制攻击：先在这一格里找我打得到的那个——包括压在我身下的那个。
     // 飞行单位停在敌人头顶时，"打它"和"飞到它那格"落在同一格上，
     // 所以这里的顺序是先目标、后走位。
-    const hit = coords.cityId ? undefined : stackAt(coords.x, coords.y).find((u) => targets.includes(u.id));
-    if (hit) {
+    const targetId = coords.cityId ? undefined :
+      coords.targetUnitId ?? stackAt(coords.x, coords.y).find((u) => targets.includes(u.id))?.id;
+    if (targetId) {
       dispatch({
         type: 'ATTACK',
         unitId: forcedFrom,
-        targetId: hit.id,
+        targetId,
         x: coords.x,
         y: coords.y,
       });
@@ -4257,7 +4282,7 @@ function onBoardClick(e: Event): void {
     return;
   }
 
-  const clickedUnitId = coords?.cityId ? null : pickUnitId(coords, wantAttack);
+  const clickedUnitId = coords?.cityId ? null : coords?.targetUnitId ?? pickUnitId(coords, wantAttack);
   if (wantAttack && coords && !targets.includes(clickedUnitId ?? '')) {
     const striker = forceSource();
     if (striker && fireAtBridge(striker, coords)) return;
@@ -4392,7 +4417,7 @@ function onBoardClick(e: Event): void {
   //    点这一格点到的永远是上面那个 DOM 元素，下面那个就再也选不中、更打不着。
   //    所以先按格子找"这一格里有没有我能打的目标"，有就直接开火——
   //    规则层本来就允许距离 0 的对射（空中打地面），只是界面点不到。
-  if (coords && unitId && targets.length > 0) {
+  if (coords && unitId && targets.length > 0 && !coords.targetUnitId) {
     const stacked = state.units.find(
       (u) => u.x === coords.x && u.y === coords.y && targets.includes(u.id),
     );
@@ -9927,9 +9952,13 @@ function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coord
   if (touchCombatInput || boardOperation.combatAim?.pinned || !unitId || !myTurn() || watching() || replay ||
     state.config.commanderMode || godMode() || starOpen || boardOperation.pendingSkill || boardOperation.buildPlan ||
     boardOperation.spawnPlan || boardOperation.loadPlan || boardOperation.unloadPlan || boardOperation.forceMode === 'move') return;
+  if (targets.length && activeBoardId === EARTH && (boardOperation.forceMode === 'attack' || !event.altKey) &&
+    !state.pendingEgg && !boardOperation.pendingDevice) {
+    coords = coordsFromEvent(event, targets);
+  }
   if (!coords) return;
   const known = viewNow();
-  const directId = (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
+  const directId = coords.targetUnitId ?? (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
   const target = coords.cityId ? undefined :
     (known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id)) ??
       known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&

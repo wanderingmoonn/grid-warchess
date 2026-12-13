@@ -10,22 +10,25 @@
  *
  * 2. **开局给初始兵**：沿用关卡的 `deploy`，不新增字段。
  *
- * 3. **击杀拿钱**：记在 `fireKilled` 里（唯一知道"谁杀了谁"的地方），
- *    金额读 `musouKillReward`。没有另开一套击杀监听。
+ * 3. **击杀拿钱**：`incomeResOf` 不计城市产金，`fireKilled` 按
+ *    `musouKillReward` 结算主动攻击、反击和溅射击杀。
  *
  * ── 进化本身 ────────────────────────────────────────────────────
  *
- * 边表是脚本从设计文档生成的（`musou/chains.ts`），这里只做三件事：
- * 按**本局兵种表**裁剪（没开的扩展包不出现）、算钱、换兵种。
+ * 守城关使用专属树，新开自制关使用通用树。两者按本局兵种表裁剪，
+ * 选项、扣金校验与满级判定共享同一来源。旧局仅使用冻结的边表。
  * 换兵种复用 `core/unit-transform.ts`——和孵化、晋升是同一份实现，
  * 血量按比例带过去。
  */
 
 import type { ActionResult, GameState, PlayerId, Unit } from '../types.ts';
 import { EVOLUTION_EDGES } from './chains.ts';
+import { defenseBranch, type EvolutionBranch } from './branches.ts';
+import { generalBranch, generalPeak } from './general.ts';
 import type { MusouConfig } from './types.ts';
 import { transformUnitType } from '../unit-transform.ts';
-import { primaryPlayerSeatOfLevel } from '../level-challenges.ts';
+import { isChallengeUnitBanned, primaryPlayerSeatOfLevel } from '../level-challenges.ts';
+import type { LevelDef } from '../level.ts';
 
 /** 这一局的无双配置；没写＝不是无双模式（所有函数据此短路） */
 export function musouOf(state: GameState): MusouConfig | undefined {
@@ -51,6 +54,76 @@ export interface EvolutionOption {
   affordable: boolean;
 }
 
+/** 未声明树的历史局面与 legacy 种子局只走旧规则。 */
+export function usesEvolutionTree(state: GameState): boolean {
+  const mode = musouOf(state)?.evolution;
+  return mode === 'defense-v1' || mode === 'general-v1';
+}
+
+function branchOf(state: GameState, type: string): EvolutionBranch | undefined {
+  return musouOf(state)?.evolution === 'general-v1' ? generalBranch(type) : defenseBranch(type);
+}
+
+function isLeaf(state: GameState, node: EvolutionBranch): boolean {
+  return !node.children.length || (musouOf(state)?.evolution === 'general-v1' && generalPeak(state, node));
+}
+
+/** 一条路线必须能走到真正的终点。禁用中间兵种时不跳级、不把断头路当满级。 */
+export function evolutionRoutes(state: GameState, type: string): EvolutionBranch[][] {
+  if (!usesEvolutionTree(state)) return [];
+  const root = branchOf(state, type);
+  const level = state.config.level!;
+  const seat = level.musou?.evolution === 'general-v1' ? primaryPlayerSeatOfLevel(level) : null;
+  function paths(node: EvolutionBranch): EvolutionBranch[][] {
+    const def = state.unitTypes[node.type];
+    if (!def || def.category === 'building') return [];
+    // 关卡禁用的兵不能靠进化获得。已经随开局或事件在场的兵仍可向下一阶进化。
+    if (seat && node !== root &&
+      (level.banUnits?.includes(node.type) || isChallengeUnitBanned(state, seat, node.type))) return [];
+    if (isLeaf(state, node)) return [[node]];
+    return node.children.flatMap(paths).map((route) => [node, ...route]);
+  }
+  return root ? paths(root) : [];
+}
+
+function evolutionTargets(state: GameState, type: string): string[] {
+  const targets = new Set<string>();
+  if (usesEvolutionTree(state)) {
+    for (const route of evolutionRoutes(state, type)) {
+      if (route[1]) targets.add(route[1].type);
+    }
+    return [...targets];
+  }
+  for (const e of EVOLUTION_EDGES) {
+    if (e.from !== type) continue;
+    const def = state.unitTypes[e.to];
+    if (def && def.category !== 'building') targets.add(e.to);
+  }
+  return [...targets];
+}
+
+/** 终点按本局可选路线判断。没钱继续进化、手动升城都不算满级。 */
+export function isMusouPeakType(state: GameState, type: string): boolean {
+  if (usesEvolutionTree(state)) {
+    const node = branchOf(state, type);
+    const def = state.unitTypes[type];
+    return !!def && def.category !== 'building' && !!node && isLeaf(state, node);
+  }
+  return !!state.unitTypes[type] && evolutionTargets(state, type).length === 0;
+}
+
+/** 只有以满级为条件的增援才算加波，和按回合排期的进攻分开。 */
+export function musouBonusSize(level: LevelDef | null | undefined): number {
+  if (!level?.musou) return 0;
+  const bonus = level.events?.find((e) => 'kind' in e.when && e.when.kind === 'musouPeak');
+  return bonus?.do.reduce((n, action) => n + (action.kind === 'spawn' ? action.units.length : 0), 0) ?? 0;
+}
+
+export function musouRecruitsLeft(state: GameState, me: PlayerId): number {
+  const target = musouOf(state)?.chainTarget;
+  return target ? state.units.filter((u) => u.type === target && u.owner !== me && u.hp > 0).length : 0;
+}
+
 /**
  * 这个单位现在能进化到哪些兵种。
  *
@@ -59,20 +132,12 @@ export interface EvolutionOption {
  * 这就是"不开扩展只见本体链、开了立刻长出新分支"的实现，不需要重新生成表。
  */
 export function evolutionsFrom(state: GameState, unit: Unit): EvolutionOption[] {
-  if (!isMusou(state) || !unit || unit.hp <= 0) return [];
+  if (!unit || unit.hp <= 0 || !isMusouPlayer(state, unit.owner)) return [];
   const gold = state.players[unit.owner]?.gold ?? 0;
-  const seen = new Set<string>();
-  const out: EvolutionOption[] = [];
-  for (const e of EVOLUTION_EDGES) {
-    if (e.from !== unit.type) continue;
-    const def = state.unitTypes[e.to];
-    if (!def || seen.has(e.to)) continue;
-    /* 建筑不参与：进化是"兵"的事，墙和塔由建造单位解决 */
-    if (def.category === 'building') continue;
-    seen.add(e.to);
-    const cost = evolveCost(state, e.from, e.to);
-    out.push({ to: e.to, name: def.name, cost, affordable: cost <= gold });
-  }
+  const out = evolutionTargets(state, unit.type).map((to) => {
+    const cost = evolveCost(state, unit.type, to);
+    return { to, name: state.unitTypes[to]!.name, cost, affordable: cost <= gold };
+  });
   /* 便宜的在前：玩家点开就要看到"现在能买什么" */
   return out.sort((a, b) => a.cost - b.cost);
 }
@@ -92,20 +157,29 @@ export function evolveCost(state: GameState, from: string, to: string): number {
   return Math.max(10, Math.round(b - a));
 }
 
+/** 站位、货舱等依赖棋盘的临时限制由内核传入，不能让预览和落子各算一套。 */
+type EvolutionRestriction = (state: GameState, unit: Unit, toType: string) => string | null;
+
 /** 能不能进化：把"为什么不行"说清楚，界面和 AI 共用 */
 export function canEvolve(
   state: GameState,
   unit: Unit | undefined,
   toType: string,
+  restriction: EvolutionRestriction,
 ): { ok: true } | { ok: false; reason: string } {
   if (!isMusou(state)) return { ok: false, reason: '这一局不是无双模式' };
   if (!unit || unit.hp <= 0) return { ok: false, reason: '单位不存在' };
+  if (unit.owner !== state.current || !isMusouPlayer(state, unit.owner)) {
+    return { ok: false, reason: '只能在自己的回合进化己方守军' };
+  }
   const to = state.unitTypes[toType];
   if (!to) return { ok: false, reason: '本局没有这个兵种' };
   if (to.category === 'building') return { ok: false, reason: '建筑不能进化' };
   if (unit.type === toType) return { ok: false, reason: '已经是这个兵种了' };
-  const exists = EVOLUTION_EDGES.some((e) => e.from === unit.type && e.to === toType);
+  const exists = evolutionTargets(state, unit.type).includes(toType);
   if (!exists) return { ok: false, reason: `「${utypeName(state, unit.type)}」进化不到「${to.name}」` };
+  const blocked = restriction(state, unit, toType);
+  if (blocked) return { ok: false, reason: blocked };
   const cost = evolveCost(state, unit.type, toType);
   const gold = state.players[unit.owner]?.gold ?? 0;
   if (gold < cost) return { ok: false, reason: `金币不足（需要 ${cost}）` };
@@ -121,9 +195,9 @@ export function canEvolve(
  *
  * 日志由调用方（`rules.ts` 的动作分发）写——这里只改状态，保持模块无环。
  */
-export function doEvolve(state: GameState, unitId: string, toType: string): ActionResult {
+export function doEvolve(state: GameState, unitId: string, toType: string, restriction: EvolutionRestriction): ActionResult {
   const unit = state.units.find((u) => u.id === unitId);
-  const check = canEvolve(state, unit, toType);
+  const check = canEvolve(state, unit, toType, restriction);
   if (!check.ok) return check;
 
   const fromType = unit!.type;
@@ -134,6 +208,21 @@ export function doEvolve(state: GameState, unitId: string, toType: string): Acti
   if (!transformUnitType(state, unit!, toType)) {
     if (cost > 0) state.players[unit!.owner].gold += cost;
     return { ok: false, reason: '换型失败（目标兵种不在本局）' };
+  }
+  if (musouOf(state)?.evolution === 'general-v1') {
+    const target = state.unitTypes[toType]!;
+    if (typeof target.ammo === 'number') unit!.ammoLeft = target.ammo;
+    if (state.unitTypes[fromType]?.hatch) delete unit!.hatchLeft;
+  }
+  if (isMusouPeakType(state, toType)) {
+    const level = state.levelState ?? { fired: [] };
+    const previous = level.musouPeak;
+    if (!previous?.unitIds.includes(unitId)) {
+      state.levelState = {
+        ...level,
+        musouPeak: { turn: previous?.turn ?? state.turn, unitIds: [...(previous?.unitIds ?? []), unitId] },
+      };
+    }
   }
   return { ok: true, state };
 }
@@ -147,15 +236,21 @@ export function musouCityHealPct(state: GameState): number {
   return 15;
 }
 
-/** 击杀奖励：写死就用写死的，没写按被杀单位造价的 30%（至少 5 金） */
+/** 简报与结算共用一条赏金规则。关卡指定固定金额时，0 也有效。 */
+export function musouRewardRule(cfg: MusouConfig) {
+  const fixed = cfg.goldPerKill;
+  return typeof fixed === 'number' && Number.isFinite(fixed)
+    ? { fixed: Math.max(0, Math.round(fixed)) }
+    : { percent: 100, minimum: 5 };
+}
+
 export function musouKillReward(state: GameState, victim: Unit): number {
   const cfg = musouOf(state);
   if (!cfg) return 0;
-  if (typeof cfg.goldPerKill === 'number' && Number.isFinite(cfg.goldPerKill)) {
-    return Math.max(0, Math.round(cfg.goldPerKill));
-  }
+  const rule = musouRewardRule(cfg);
+  if (rule.fixed !== undefined) return rule.fixed;
   const cost = state.unitTypes[victim.type]?.cost ?? 0;
-  return Math.max(5, Math.round(cost * 0.3));
+  return Math.max(rule.minimum, Math.round((cost * rule.percent) / 100));
 }
 
 /** 这个席位是不是"无双模式里那个玩家"（只有他能进化、能不产兵） */

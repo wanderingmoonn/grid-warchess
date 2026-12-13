@@ -33,6 +33,7 @@ import {
   challengePlayerUnitCap,
   isPlayerSeatInChallenge,
   challengeEnemyAtkPct,
+  isChallengeActive,
   isChallengeUnitBanned,
   isChallengeUpgradeForbidden,
 } from './level-challenges.ts';
@@ -40,12 +41,15 @@ import { clearFiredTurn, markFiredTurn } from './ability-hooks.ts';
 // 地形高差（2026-12-03 并进本体）：高度表 + 爬坡 / 俯射 / 地形视野三条算法
 import { rangeHeightAdjust, stepCostAdjust, visionHeightAdjust } from './height-terrain.ts';
 import { transformUnitType } from './unit-transform.ts';
+import { baseUnitType } from './unit-variant.ts';
 import {
   doEvolve,
+  isMusou,
   isMusouPlayer,
   musouAllowsProduce,
   musouCityHealPct,
   musouKillReward,
+  usesEvolutionTree,
 } from './musou/rules.ts';
 import { terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf } from './terrain-defs.ts';
 import type {
@@ -81,6 +85,7 @@ import {
   ERAS,
   ORDER_IDLE,
   ORDER_UPGRADE,
+  type EraDef,
   buildCostOf,
   buildPowerOf,
   eraDef,
@@ -99,6 +104,8 @@ import {
   energyReport,
   hasGyro,
   hasHoverModule,
+  fitsFrame,
+  moduleById,
   offlineModules,
   weaponsOf,
   noteWeaponFired,
@@ -107,7 +114,7 @@ import {
   type WeaponProfile,
 } from './armor.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
-import { airwingOps, deckOf } from './naval-carrier.ts';
+import { airwingOps, deckOf, deckSpecOf } from './naval-carrier.ts';
 import {
   noteHeatAt, 
   noteHeatCell, 
@@ -160,7 +167,6 @@ import type {
   NearSpec,
   OrderDirective,
   SkillDef,
-  ExtraSeat,
   PlayerId,
   ResourceId,
   Terrain,
@@ -174,8 +180,11 @@ import { seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
-import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
+import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, canLayBridgeDeck, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
+import type { MapPoint } from './fixed-maps.ts';
+import type { DeployUnit } from './level.ts';
+import { clampCityInto, deployedCityEra, finishDeployedBridge, levelCityPoints, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { canSeeTileOn, inVisionRange, registerVisionSources } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
@@ -2262,17 +2271,11 @@ function tileStandsOk(
 ): boolean {
   const tile = tileAtOn(s, board, x, y);
   if (!tile || (opts.avoidCityId && tile.cityId === opts.avoidCityId)) return false;
-  if (!airLayer(def) && !terrainWalkableOn(def, tile, footprint)) {
-    /*
-     * 架桥的例外（2026-12-07）：桥只能架在**水面**上，不能架在山顶。
-     *
-     * `def.buildOn` 就是"这个建筑能盖在哪"（桥写的是 `['water','marsh']`），
-     * 用它当判据而不是写死 'water'：石桥以后能架沼泽的话，
-     * 改兵种表就够，不用回来改这条。
-     */
-    if (!(opts.bridging && def.bridges && def.buildOn?.includes(tile.terrain))) {
-      return false;
-    }
+  if (opts.bridging && def.bridges) {
+    // 事件会搜索附近落点，成品桥只能落在可架桥的河床上。
+    if (!canLayBridgeDeck(def, tile)) return false;
+  } else if (!airLayer(def) && !terrainWalkableOn(def, tile, footprint)) {
+    return false;
   }
   if (tile.cityId) {
     const city = cityById(s, tile.cityId);
@@ -2325,14 +2328,23 @@ function freeSpotWithin(
   radius: number,
   opts: StandOptions = {},
 ): { x: number; y: number } | null {
+  return findNearbySpot(unit, radius, (x, y) => canStandAt(s, x, y, type, opts));
+}
+
+/** 由近到远，同一曼哈顿距离按行、列查找。候选顺序决定刷兵和挪位结果。 */
+function findNearbySpot(
+  origin: { x: number; y: number },
+  radius: number,
+  placeable: (x: number, y: number) => boolean,
+): { x: number; y: number } | null {
   for (let r = 1; r <= radius; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         // 只看这一圈的边，圈内更近的上一轮已经找过了
         if (Math.abs(dx) + Math.abs(dy) !== r) continue;
-        const x = unit.x + dx;
-        const y = unit.y + dy;
-        if (canStandAt(s, x, y, type, opts)) return { x, y };
+        const x = origin.x + dx;
+        const y = origin.y + dy;
+        if (placeable(x, y)) return { x, y };
       }
     }
   }
@@ -3012,6 +3024,7 @@ export function recruitCost(
   def: UnitTypeDef,
   source?: ProduceSource,
 ): number {
+  if (revivalType(s, player, def.id)) return def.cost * 2;
   let cost = def.cost;
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyCost) cost = e.hooks.modifyCost({ state: s, player, unitType: def, cost, source });
@@ -3037,6 +3050,7 @@ export function recruitResCost(
   source?: ProduceSource,
 ): ResourceCost {
   const gold = recruitCost(s, player, def, source);
+  if (revivalType(s, player, def.id)) return { [GOLD]: gold };
   let extra: ResourceCost = { ...(def.costRes ?? {}) };
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyResourceCost) {
@@ -3080,7 +3094,7 @@ export function recruitPriceOf(
   source?: ProduceSource,
 ): { price: ResourceCost; unlockFee: number; total: ResourceCost; gold: number } {
   const price = recruitResCost(s, player, def, source);
-  const needUnlock = def.hero === true && !(s.unlocked?.[player] ?? []).includes(def.id);
+  const needUnlock = def.hero === true && !revivalType(s, player, def.id) && !(s.unlocked?.[player] ?? []).includes(def.id);
   const unlockFee = needUnlock ? Math.max(0, def.unlockCost ?? 0) : 0;
   const total: ResourceCost = { ...price };
   if (unlockFee > 0) total[GOLD] = (total[GOLD] ?? 0) + unlockFee;
@@ -4242,6 +4256,19 @@ function loseCargo(s: GameState, dead: Unit): void {
   pushLog(s, dead.owner, `所载单位一同损毁：${names}`, true);
 }
 
+/** 敌军面板和实际击杀使用同一笔赏金。 */
+export function musouBountyFor(s: GameState, player: PlayerId, victim: Unit): number {
+  if (!isMusouPlayer(s, player) || sameTeam(s, player, victim.owner)) return 0;
+  return musouKillReward(s, victim);
+}
+
+function musouRewardOnKill(s: GameState, killer: Unit, victim: Unit): void {
+  const reward = musouBountyFor(s, killer.owner, victim);
+  if (reward <= 0) return;
+  s.players[killer.owner].gold += reward;
+  pushLog(s, killer.owner, `击杀奖励 +${reward} 金`, true);
+}
+
 /**
  * 记一个人头：单位自己的 `kills` + 局级 `killTally`。
  *
@@ -4255,25 +4282,13 @@ function loseCargo(s: GameState, dead: Unit): void {
  * 不记在人头账上——它们没法归到某个兵种，硬塞给对面会让 MVP 变成
  * "谁清小兵清得多"。那些伤害由 timeline 的差分统计去管。
  */
-/**
- * 无双模式的击杀奖励（2026-12-11）。
- *
- * 放在 `fireKilled` 而不是 `creditKill`：后者只拿到凶手，拿不到"死的是谁"，
- * 而奖励要按被杀单位的造价算。`fireKilled` 是唯一同时知道两边的地方。
- */
-function musouRewardOnKill(s: GameState, killer: Unit, victim: Unit): void {
-  if (!isMusouPlayer(s, killer.owner)) return;
-  const reward = musouKillReward(s, victim);
-  if (reward <= 0) return;
-  s.players[killer.owner].gold += reward;
-  pushLog(s, killer.owner, `击杀奖励 +${reward} 金`, true);
-}
-
 function creditKill(s: GameState, killer: Unit): void {
   killer.kills = (killer.kills ?? 0) + 1;
   const tally = (s.killTally ??= {});
   const side = (tally[killer.owner] ??= {});
-  side[killer.type] = (side[killer.type] ?? 0) + 1;
+  /* 按**原始兵种**记：装备/肉鸽/困难要求生成的变体不该各记一笔 */
+  const killerType = baseUnitType(killer.type);
+  side[killerType] = (side[killerType] ?? 0) + 1;
   /* 击杀发生的行动序号：困难要求「流血漂橹」按窗口判连杀 */
   const turns = (s.killTurns ??= {});
   (turns[killer.owner] ??= []).push(s.turn);
@@ -4322,7 +4337,8 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
     /* 按兵种也记一笔：困难要求「前呼后拥」要问"臼炮死没死过" */
     const byType = (s.lossByType ??= {});
     const side = (byType[victim.owner] ??= {});
-    side[victim.type] = (side[victim.type] ?? 0) + 1;
+    const victimType = baseUnitType(victim.type);
+    side[victimType] = (side[victimType] ?? 0) + 1;
   }
   /*
    * 战报给谁看：有凶手就写给凶手那边；没有凶手（毒死、烧死、坐化、
@@ -4494,7 +4510,7 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     const arrived = s.units.some(
       (u) =>
         u.owner === goal.seat &&
-        (!goal.unitType || u.type === goal.unitType) &&
+        (!goal.unitType || baseUnitType(u.type) === goal.unitType) &&
         u.x >= goal.zone.x0 &&
         u.x <= goal.zone.x1 &&
         u.y >= goal.zone.y0 &&
@@ -4627,9 +4643,12 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
    */
   if (goal.unitType && !s.unitTypes[goal.unitType]) return null;
   const stillThere = s.units.some(
-    (u) => u.owner === goal.loser && (!goal.unitType || u.type === goal.unitType),
+    (u) => u.owner === goal.loser && (!goal.unitType || baseUnitType(u.type) === goal.unitType),
   );
-  return stillThere ? null : goal.winner;
+  if (stillThere) return null;
+  if (!goal.unitType && s.levelState?.musouRoster && s.cities.some((city) =>
+    city.owner === goal.loser && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
+  return goal.winner;
 }
 
 function checkWinner(s: GameState): PlayerId | null {
@@ -4705,7 +4724,13 @@ function checkWinner(s: GameState): PlayerId | null {
         }
         seat = winner;
       }
-      if (allHold && seat) return seat;
+      if (allHold && seat) {
+        // 同归于尽且仍能复活时，等守军真正回场后再结算末波。
+        if (s.levelState?.musouRoster && isMusouPlayer(s, seat) &&
+          goals.some((g) => g.kind === 'assassinate' && g.loser === seat && !g.unitType) &&
+          !s.units.some((u) => u.owner === seat && u.hp > 0)) continue;
+        return seat;
+      }
     }
     /*
      * **只认目标**的关卡（2026-12-06）：目标都没成立时，到这里就收手，
@@ -4916,6 +4941,12 @@ export function unitYieldAt(s: GameState, u: Unit, x: number, y: number): Resour
   return yields;
 }
 
+/** 单城基础产金。无双的城只负责守备和休整，升级时代也不产金。 */
+export function cityIncomeOf(s: GameState, city: City): number {
+  if (!isActiveCity(city) || isMusou(s) || s.config.noIncome) return 0;
+  return eraDef(city.era).cityIncome;
+}
+
 /**
  * 这一方现在每回合能收多少（**全部资源**）。纯函数，不写状态。
  *
@@ -4940,10 +4971,7 @@ export function incomeResOf(s: GameState, p: PlayerId): ResourceCost {
     if (!n) return;
     out[id] = (out[id] ?? 0) + n;
   };
-  for (const city of citiesOf(s, p)) {
-    if (!isActiveCity(city)) continue;
-    add(GOLD, eraDef(city.era).cityIncome);
-  }
+  for (const city of citiesOf(s, p)) add(GOLD, cityIncomeOf(s, city));
   for (const u of unitsOf(s, p)) {
     const yields = unitYield(s, u);
     for (const [id, n] of Object.entries(yields)) add(id, n);
@@ -4988,8 +5016,11 @@ function settleIncome(s: GameState, p: PlayerId): ResourceCost {
 export function grantOpeningIncome(s: GameState, first: PlayerId = 'A'): ResourceCost {
   // 发给**先手方**，不是写死的 A：两人局现在可以选谁先动（见 MatchConfig.firstSide）
   const income = settleIncome(s, first);
-  const label = Object.keys(income).length > 0 ? incomeLabel(income) : '没有收入';
-  pushLog(s, first, `开局结算：第一回合收入 ${label}`);
+  const hasIncome = Object.keys(income).length > 0;
+  const summary = !hasIncome && isMusou(s)
+    ? '城市不产金'
+    : `第一回合收入 ${hasIncome ? incomeLabel(income) : '没有收入'}`;
+  pushLog(s, first, `开局结算：${summary}`);
   return income;
 }
 
@@ -5479,30 +5510,18 @@ function commandBlockedBy(s: GameState, action: Action): string | null {
  *
  * 返回失败原因（null = 成功）。
  */
-function spawnFromEvent(
-  s: GameState,
-  owner: PlayerId,
-  type: string,
-  x: number,
-  y: number,
-  /**
-   * 这一个兵的 AI 覆盖（2026-12-06）。
-   *
-   * 关卡事件刷的兵也常常要"各干各的"（一波骑兵里几个冲、几个绕后），
-   * 所以和开局部署（`setup.ts` 里那段）一样，把覆盖塞进 `custom`。
-   * 不传 = 听兵种的。
-   */
-  ai?: { profile?: string; autonomy?: number },
-): string | null {
+function spawnFromEvent(s: GameState, owner: PlayerId, deployment: DeployUnit): string | null {
+  const { type, x, y, built } = deployment;
   const def = s.unitTypes[type];
   if (!def) return `本局没有「${type}」这个兵种`;
   // 关卡事件只作用于地球那张图（`applyTerrainEvent` 同理），所以这里写死 EARTH
   if (!inBoundsOn(s, EARTH, x, y)) return '坐标在棋盘外';
 
   const placeable = (px: number, py: number): boolean => {
+    if (!inBoundsOn(s, EARTH, px, py)) return false;
     const c = cityAt(s, px, py);
     if (c && c.owner !== owner) return false;
-    return canStandAt(s, px, py, type);
+    return canStandAt(s, px, py, type, { bridging: built });
   };
 
   /*
@@ -5514,49 +5533,13 @@ function spawnFromEvent(
    *
    * 先试正上方一格圈，再试两格；都找不到才放弃（那说明这一片真的挤满了）。
    */
-  let tx = x;
-  let ty = y;
-  if (!placeable(x, y)) {
-    let found = false;
-    for (let r = 1; r <= 2 && !found; r += 1) {
-      const ring: Array<[number, number]> = [];
-      for (let dy = -r; dy <= r; dy += 1) {
-        for (let dx = -r; dx <= r; dx += 1) {
-          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
-          ring.push([x + dx, y + dy]);
-        }
-      }
-      // 先近后远：同半径内按曼哈顿距离排，尽量贴着作者写的那个点
-      ring.sort(
-        (a, b) =>
-          Math.abs(a[0] - x) + Math.abs(a[1] - y) - (Math.abs(b[0] - x) + Math.abs(b[1] - y)),
-      );
-      for (const [px, py] of ring) {
-        if (!inBoundsOn(s, EARTH, px, py)) continue;
-        if (!placeable(px, py)) continue;
-        tx = px;
-        ty = py;
-        found = true;
-        break;
-      }
-    }
-    if (!found) return '这一格站不住，附近两格也没有空位';
-  }
+  const spot = placeable(x, y) ? deployment : findNearbySpot(deployment, 2, placeable);
+  if (!spot) return '这一格站不住，附近两格也没有空位';
 
-  const spawned: Unit = {
-    id: `u${s.nextUnitSeq++}`,
-    type: def.id,
-    owner,
-    x: tx,
-    y: ty,
-    hp: def.maxHp,
-    kills: 0,
-    moved: false,
-    acted: false,
-    ...(ai?.profile ? { custom: { unitAiProfile: ai.profile, unitAiAutonomy: ai.autonomy } } : {}),
-  };
+  const spawned = makeDeployedUnit(s, owner, def, { ...deployment, x: spot.x, y: spot.y });
   applyChallengeUnitBuff(s, spawned);
   s.units.push(spawned);
+  if (built && def.bridges) finishDeployedBridge(s, spawned);
   return null;
 }
 
@@ -5727,11 +5710,14 @@ function eventMatches(
 
   /* 局势：这一方场上已经一个这种兵都不剩（"最后一个人倒下"用它） */
   if (when.kind === 'noUnits') {
-    return !cur.units.some((u) => u.owner === when.owner && u.type === when.type && u.hp > 0);
+    return !cur.units.some(
+      (u) => u.owner === when.owner && baseUnitType(u.type) === when.type && u.hp > 0,
+    );
   }
+  if (when.kind === 'musouPeak') return !!cur.levelState?.musouPeak;
   /* 困难要求是否勾选：普通对局没有 `levelChallenges`，恒为 false */
   if (when.kind === 'challenge') {
-    return cur.config.levelChallenges?.includes(when.id) === true;
+    return isChallengeActive(cur, when.id);
   }
   if (when.kind === 'turn') {
     /*
@@ -5745,7 +5731,9 @@ function eventMatches(
   }
   if (when.kind === 'unitDied') {
     return died.some(
-      (u) => (!when.owner || u.owner === when.owner) && (!when.type || u.type === when.type),
+      (u) =>
+        (!when.owner || u.owner === when.owner) &&
+        (!when.type || baseUnitType(u.type) === when.type),
     );
   }
   /*
@@ -5884,7 +5872,7 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
   }
   if (act.kind === 'spawn') {
     for (const u of act.units) {
-      const why = spawnFromEvent(s, act.owner, u.type, u.x, u.y, u.aiProfile ? { profile: u.aiProfile, autonomy: u.aiAutonomy } : undefined);
+      const why = spawnFromEvent(s, act.owner, u);
       // 摆不上去就说一声：静默跳过会让作者以为"我明明写了"
       if (why) s.log.push({ turn: s.turn, player: 'A', text: `关卡刷兵：${why}（${u.type}）`, open: true, system: true });
     }
@@ -5937,29 +5925,17 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
   }
 }
 
-/**
- * 给某一席补一座城（未登场席位登场时用）。
- *
- * 为什么不复用 `setup.ts` 里那份 `placeCity`：那是 `createMatch` 的局部闭包，
- * 靠外面的 `citySeq` 编号；rules 也没法 import setup（setup 依赖 rules）。
- * 所以这里按"现有城 id 的最大值 +1"自己编号，判据和那份保持一致
- * （城市边长取本局 config、耐久取开局时代的城防）。
- */
-function addCityFor(s: GameState, owner: PlayerId, left: number, top: number): void {
-  const size = Math.max(CITY.size, Math.round(s.config.citySize ?? CITY.size));
-  /*
-   * 城自己的时代：**关卡给这一席写了就优先**（`seats.cityEra`）。
-   *
-   * 晚到的一家是"带着铁器时代的城进城"的——如果这里退回全局开局时代，
-   * 它进来就是一座青铜城，跟两家打了半局的对手处在同一档，"后发而强"就没了。
-   */
-  const era = Math.max(1, Math.round(s.config.level?.seats?.cityEra?.[owner] ?? s.config.startEra));
+/** 登场前可能已经建过城，接着现有的最大编号往后排。 */
+function addCityFor(s: GameState, owner: PlayerId, point: MapPoint): void {
+  const size = citySizeOf(s);
+  const { x, y } = clampCityInto(point, s, size);
+  const era = deployedCityEra(point, s.config.level?.seats?.cityEra?.[owner], s.config.startEra, eraCeilingOf(s));
   const maxSeq = s.cities.reduce((m, c) => Math.max(m, Number(String(c.id).replace(/\D/g, '')) || 0), 0);
   const id = `c${maxSeq + 1}`;
   s.cities.push(placeCityUnit(s, {
     id,
-    x: left,
-    y: top,
+    x,
+    y,
     size,
     owner,
     era,
@@ -5983,18 +5959,13 @@ function deploySeat(s: GameState, seat: PlayerId): void {
   }
 
   const lv = s.config.level;
-  const pts =
-    seat === 'A'
-      ? lv?.map.citiesA
-      : seat === 'B'
-        ? lv?.map.citiesB
-        : lv?.seats?.cities?.[seat as ExtraSeat];
-  for (const p of pts ?? []) addCityFor(s, seat, p.x, p.y);
+  if (!lv) return;
+  for (const point of levelCityPoints(lv)[seat] ?? []) addCityFor(s, seat, point);
 
   s.levelState = { ...(s.levelState ?? { fired: [] }), hidden: hidden.filter((x) => x !== seat) };
 
-  for (const d of lv?.deploy?.[seat] ?? []) {
-    const why = spawnFromEvent(s, seat, d.type, d.x, d.y);
+  for (const d of lv.deploy?.[seat] ?? []) {
+    const why = spawnFromEvent(s, seat, d);
     if (why) say(`关卡登场：${why}（${d.type}）`);
   }
   refreshMemory(s);
@@ -6230,10 +6201,21 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
         /* 无双模式：花钱沿进化链升级。日志在这里写，musou 模块只管改状态 */
         const before = next.units.find((u) => u.id === action.unitId);
         const fromType = before?.type;
-        const evolved = doEvolve(next, action.unitId, action.toType);
+        // 已经开火再换型，不能把多射兵种的余弹带给单射兵种，也不补发新次数。
+        // 只对新进化树结算，历史回放保留原来的行动顺序。
+        const spent = usesEvolutionTree(next) && before?.attacksLeft !== undefined
+          ? Math.max(0, attacksPerTurn(next, before) - before.attacksLeft) : 0;
+        const evolved = doEvolve(next, action.unitId, action.toType, musouEvolutionRestriction);
         if (evolved.ok && fromType) {
+          if (spent > 0 && before?.attacksLeft !== undefined) {
+            before.attacksLeft = Math.min(before.attacksLeft, Math.max(0, attacksPerTurn(next, before) - spent));
+            if (before.attacksLeft === 0) before.acted = true;
+          }
           const toName = next.unitTypes[action.toType]?.name ?? action.toType;
           pushLog(next, by, `${utype(next, fromType).name} 进化成了 ${toName}`, true);
+          for (const { city, era } of musouCityUpgrades(next, by, action.toType)) {
+            applyCityUpgrade(next, city, era, true);
+          }
         }
         return evolved;
       }
@@ -6784,6 +6766,7 @@ function doAttack(
 
   const noCounter = hasFlagOn(s, attacker, 'noCounter');
   let counterDmg = 0;
+  let counterKiller: Unit | undefined;
   // 防守方的反击次数也按"一回合能攻击几次"算，第一次挨打时填满
   if (defender.countersLeft === undefined) {
     defender.countersLeft = Math.max(0, attacksPerTurn(s, defender));
@@ -6811,6 +6794,8 @@ function doAttack(
     counterDmg = computeDamage(s, defender, attacker, true);
     // 反击也会被守御阵接走——"替友军挨打"不该挑来源
     hurtUnit(s, attacker, counterDmg, { source: defender });
+    // 无双的反击击杀也走同一套战报和赏金。只记反击本身造成的阵亡，排除后续自损、亡语。
+    if (counterDmg > 0 && attacker.hp <= 0 && isMusouPlayer(s, defender.owner)) counterKiller = defender;
     
     // 消耗一次反击机会
     defender.countersLeft -= 1; 
@@ -6879,6 +6864,7 @@ function doAttack(
   }
   if (healed > 0) pushLog(s, attacker.owner, `${atName} 吸取 ${healed} 点生命`);
 
+  const shotsBefore = attacker.attacksLeft;
   finishStrike(s, attacker, wpn ?? undefined, wpnId);
 
   // 挨了实伤一样暴露：刀落在身上，隐身衣挡不住
@@ -6894,6 +6880,13 @@ function doAttack(
     // "杀完再走一步"是脱战，而"杀完再砍一刀"是另一档强度，不在这个技能里。
     // 死在反击里的情况（attacker.hp <= 0）不给：人都倒了，走给谁看。
     if (attacker.hp > 0 && s.units.some((u) => u.id === attacker.id)) {
+      // 只退这次主动点杀耗掉的一发。反击、溅射和免费射击都不额外送次数。
+      if (s.config.level?.musou?.chainTarget === defender.type && defender.owner !== attacker.owner &&
+          isMusouPlayer(s, attacker.owner) && shotsBefore > (attacker.attacksLeft ?? 0)) {
+        attacker.attacksLeft = shotsBefore;
+        attacker.acted = false;
+        pushLog(s, attacker.owner, `${atName} 击破${dfName}，可以继续攻击`);
+      }
       const kctx: KillCtx = {
         state: s,
         board: boardIdOf(attacker),
@@ -6916,7 +6909,7 @@ function doAttack(
     killUnit(s, v.unit, attacker, `${utype(s, v.unit.type).name} 被炮火波及消灭`);
   }
   if (attacker.hp <= 0) {
-    killUnit(s, attacker, undefined, `${atName} 在反击中阵亡`);
+    killUnit(s, attacker, counterKiller, `${atName} 在反击中阵亡`);
   }
 
   s.winner = checkWinner(s);
@@ -7799,13 +7792,79 @@ function doBuild(
   return { ok: true, state: s };
 }
 
-/**
- * 升级城市时代。
- *
- * 注意这里用的是**增量**而不是直接赋值：扩展规则（比如「要塞」）
- * 会在开局时给所有城市加耐久和护甲，如果升级时直接写成
- * eraDef 的绝对值，那些加成就被抹掉了。
- */
+/** 通用树可跨水陆、空地和占地尺寸。暂时站不下仍能看路线，但不能扣钱落子。 */
+export function musouEvolutionRestriction(s: GameState, u: Unit, toType: string): string | null {
+  if (s.config.level?.musou?.evolution !== 'general-v1') return null;
+  const def = s.unitTypes[toType];
+  if (!def) return '本局没有这个兵种';
+  const blocked = heroBlocked(s, u.owner, def);
+  if (blocked) return blocked;
+  const cargo = u.cargo ?? [];
+  if (cargo.length > holdCapacityOf(def) || cargo.some((pax) => !canHold(def, utype(s, pax.type)).ok)) {
+    return '新兵种装不下现有乘员，请先卸载';
+  }
+  if (deckOf(u).length > (deckSpecOf(def)?.capacity ?? 0)) return '甲板容量不足，请先放飞舰载机';
+  const moving = { ...u, type: toType };
+  if (u.modules?.length) {
+    moving.modules = [];
+    for (const id of u.modules) {
+      const module = moduleById(id);
+      if (!module || !fitsFrame(moving, def, module)) return '新机体不兼容现有模块，请先拆卸';
+      moving.modules.push(id);
+    }
+  }
+  if (!canStandAt(s, u.x, u.y, toType, { moving })) {
+    if (footprintOf(s, moving) > 1) return '请移到能容纳 2×2 占地的空位';
+    if (def.domain === 'water') return '请移到可通航的浅滩或桥面';
+    return airLayer(def) ? '此格上空已被占用，请先移开' : '当前格无法落脚，请先移到空地';
+  }
+  return null;
+}
+
+/** 关卡和挑战对升城的限制，同时适用于手动升级和无双进化。 */
+export function cityUpgradeRestriction(s: GameState, owner: PlayerId): string | null {
+  if (s.config.level?.seats?.noUpgrade?.includes(owner)) return '这座城市升不上去';
+  if (isChallengeUpgradeForbidden(s, owner)) return '困难模式挑战禁止升级时代';
+  return null;
+}
+
+/** 按时代差额增强城防，保留已有损伤和「要塞」等额外加成。 */
+export function cityDefenseAfterUpgrade(city: City, to: EraDef): Pick<City, 'era' | 'hp' | 'maxHp' | 'armor'> {
+  const from = eraDef(city.era);
+  const hpGain = to.cityMaxHp - from.cityMaxHp;
+  const maxHp = city.maxHp + hpGain;
+  return {
+    era: to.level,
+    hp: Math.min(maxHp, city.hp + hpGain),
+    maxHp,
+    armor: city.armor + to.cityArmor - from.cityArmor,
+  };
+}
+
+/** 进化按钮和实际结算共用。只追到新兵种的时代，不倒退、不因第二名守军跟上而重复升城。 */
+export function musouCityUpgrades(
+  s: GameState,
+  owner: PlayerId,
+  toType: string,
+): { city: City; era: EraDef }[] {
+  if (!isMusouPlayer(s, owner) || cityUpgradeRestriction(s, owner)) return [];
+  const limit = Math.min(s.unitTypes[toType]?.era ?? 0, eraCeilingOf(s));
+  const upgrades: { city: City; era: EraDef }[] = [];
+  for (const city of citiesOf(s, owner)) {
+    if (!isActiveCity(city) || city.hp <= 0 || city.era >= limit) continue;
+    // 第三关能从青铜直接追到火器。逐级检查科技路线，免费只免金币，不跳过解锁条件。
+    let projected = city;
+    while (projected.era < limit) {
+      const next = upgradeTargetOf(s, projected);
+      if (!next || next.blocked || next.cost === null || next.era.level <= projected.era || next.edge.to > limit) break;
+      projected = { ...projected, ...cityDefenseAfterUpgrade(projected, next.era) };
+    }
+    if (projected.era > city.era) upgrades.push({ city, era: eraDef(projected.era) });
+  }
+  return upgrades;
+}
+
+/** 手动升级城市时代。 */
 function doUpgrade(s: GameState, cityId: string): ActionResult {
   const city = cityById(s, cityId);
   if (!city) return { ok: false, reason: '城市不存在' };
@@ -7821,12 +7880,8 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
    * 排在费用检查**之前**：钱不够是"再攒攒"，这一条是"这条路根本走不通"，
    * 玩家/AI 看到的原因不一样，下一步动作也不一样（和上面路线 `blocked` 同一个道理）。
    */
-  if (s.config.level?.seats?.noUpgrade?.includes(city.owner)) {
-    return { ok: false, reason: '这座城市升不上去' };
-  }
-  if (isChallengeUpgradeForbidden(s, city.owner)) {
-    return { ok: false, reason: '困难模式挑战禁止升级时代' };
-  }
+  const restriction = cityUpgradeRestriction(s, city.owner);
+  if (restriction) return { ok: false, reason: restriction };
 
   const target = upgradeTargetOf(s, city);
   const cost = target ? target.cost : null;
@@ -7851,28 +7906,23 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
   const player = s.players[s.current];
   if (player.gold < cost) return { ok: false, reason: `金币不足（需要 ${cost}）` };
 
-  const from = eraDef(city.era);
-  // 目标时代来自路线，不是 `era + 1`：路线允许跳级或指向别的分支
-  const to = target!.era;
-
   player.gold -= cost;
-  city.era = target!.edge.to;
+  applyCityUpgrade(s, city, target!.era);
+  return { ok: true, state: s };
+}
+
+/** 手动付费或进化联动都只记录一次升城。 */
+function applyCityUpgrade(s: GameState, city: City, to: EraDef, fromEvolution = false): void {
+  Object.assign(city, cityDefenseAfterUpgrade(city, to));
   if (city.owner && !(s.upgradedSeats ?? []).includes(city.owner)) {
     (s.upgradedSeats ??= []).push(city.owner);
   }
 
-  const hpGain = to.cityMaxHp - from.cityMaxHp;
-  city.maxHp += hpGain;
-  city.armor += to.cityArmor - from.cityArmor;
-  city.hp = Math.min(city.maxHp, city.hp + hpGain);
-
   pushLog(
     s,
     s.current,
-    `城市 ${cityName(city)} 升级到「${to.name}」时代（耐久 ${city.maxHp}，护甲 ${city.armor}）`,
+    `城市 ${cityName(city)} ${fromEvolution ? '随守军进化免费升至' : '升级到'}「${to.name}」（耐久 ${city.maxHp}，护甲 ${city.armor}）`,
   );
-
-  return { ok: true, state: s };
 }
 
 /**
@@ -7962,18 +8012,26 @@ export function produceAt(
   if (target.category === 'building') {
     return { ok: false, reason: '建筑要在野外选址修建，不能从产兵点生产' };
   }
-  if (target.summonedOnly) {
+  const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
+  if (!owner) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
+  const revival = !musouAllowsProduce(s) && isMusouPlayer(s, owner);
+  if (revival) {
+    if (!s.levelState?.musouRoster) return { ok: false, reason: '无双模式不能生产单位' };
+    if (source.kind !== 'city' || !revivalType(s, owner, target.id)) {
+      return { ok: false, reason: '无双模式只能在城市复活阵亡的开局守军' };
+    }
+    if (!fallenSlot(s, target.id)) return { ok: false, reason: '无双守军仍在场' };
+  }
+  if (!revival && target.summonedOnly) {
     return { ok: false, reason: `${target.name} 只能被召唤出来` };
   }
 
-  const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
-  if (!owner) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
   const era = source.kind === 'city' ? source.city.era : utype(s, source.camp.type).era;
 
   if (source.kind === 'city') {
     if (!isActiveCity(source.city)) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
     // 城市是不设限的产兵点，所以"只能由产兵建筑造"的东西要在这里显式挡掉
-    if (target.campOnly) {
+    if (!revival && target.campOnly) {
       return { ok: false, reason: `${target.name} 只能由产兵建筑造，城市产线不供` };
     }
   } else {
@@ -8001,7 +8059,7 @@ export function produceAt(
     }
   }
 
-  if (!eraWindowOk(s, target, era)) {
+  if (!revival && !eraWindowOk(s, target, era)) {
     return { ok: false, reason: `${target.name} 需要「${eraDef(target.era).name}」时代` };
   }
   /*
@@ -8015,15 +8073,6 @@ export function produceAt(
   }
   if (isChallengeUnitBanned(s, owner, target.id)) {
     return { ok: false, reason: `困难模式挑战禁用「${target.name}」` };
-  }
-  /*
-   * 无双模式：玩家那座城**不产兵**（2026-12-11）。
-   *
-   * 卡在 `produceAt` 是唯一正确的位置——AI、军营、快捷键、界面候选人
-   * 全都从这里过；只挡界面等于没挡。
-   */
-  if (!musouAllowsProduce(s) && isMusouPlayer(s, owner)) {
-    return { ok: false, reason: '无双模式不能生产单位：靠击杀换钱、沿进化链升级' };
   }
   /*
    * 困难要求「三千越甲」这类：玩家同时拥有的作战单位有上限（2026-12-09）。
@@ -8043,6 +8092,7 @@ export function produceAt(
       }
     }
   }
+  if (revival) return { ok: true };
   if (!canUseType(s, owner, target.id)) {
     return { ok: false, reason: `${target.name} 不在本局选用的名单里` };
   }
@@ -8055,6 +8105,37 @@ export function produceAt(
   }
 
   return { ok: true };
+}
+
+function revivalType(s: GameState, owner: PlayerId, type: string): boolean {
+  return !!s.levelState?.musouRoster?.some((slot) => slot.type === type) &&
+    isMusouPlayer(s, owner) && !musouAllowsProduce(s);
+}
+
+function fallenSlot(s: GameState, type: string) {
+  return s.levelState?.musouRoster?.find((slot) =>
+    slot.type === type && !s.units.some((u) => u.id === slot.unitId && u.hp > 0));
+}
+
+/** 城市按钮和全灭判定共用，不依赖当前行动方（敌方回合也可能阵亡）。 */
+export function musouRevivalOptions(s: GameState, city: City) {
+  const owner = city.owner;
+  const roster = s.levelState?.musouRoster;
+  if (!owner || !roster || !isMusouPlayer(s, owner) || musouAllowsProduce(s)) return [];
+  const source = { kind: 'city' as const, city };
+  return [...new Set(roster.map((slot) => slot.type))].map((type) => {
+    const def = s.unitTypes[type]!;
+    const cost = recruitPriceOf(s, owner, def, source).gold;
+    const allowed = produceAt(s, source, def);
+    const cells = recruitSpawnCells(s, city.id, undefined, type).length;
+    const gap = cost - s.players[owner].gold;
+    const reason = !allowed.ok ? allowed.reason
+      : city.capturedTurn === s.turn ? '下回合可复活'
+      : heroBlocked(s, owner, def) ?? (
+        !cells ? (def.domain === 'water' ? '城边没有空闲水面' : '城内没有空位')
+        : gap > 0 ? '还差 ' + gap + ' 金' : '');
+    return { def, cost, reason, cells };
+  });
 }
 
 function doRecruit(
@@ -8217,6 +8298,15 @@ function doRecruit(
   // 新兵也可能直接落在雷上：这一格如果被人布过东西，照样触发。
   // 不这么做的后果很具体：把城门口铺满雷，就能让对面永远造不出水军。
   const fresh = s.units[s.units.length - 1];
+  const slotToFill = revivalType(s, s.current, def.id) && fallenSlot(s, def.id);
+  if (fresh && slotToFill && s.levelState?.musouRoster) {
+    if (def.hatch) fresh.hatchLeft = def.hatch.turns;
+    s.levelState = {
+      ...s.levelState,
+      musouRoster: s.levelState.musouRoster.map((item) =>
+        item === slotToFill ? { ...item, unitId: fresh.id } : item),
+    };
+  }
   if (fresh) applyChallengeUnitBuff(s, fresh);
   if (fresh && fresh.type === def.id && marksOf(s).length > 0) {
     enterTile(s, fresh, markApi(s));
@@ -8229,7 +8319,7 @@ function doRecruit(
     if (camp) camp.custom = { ...(camp.custom ?? {}), lastProduceTurn: s.turn };
   }
 
-  pushLog(s, s.current, `${label}产出了${def.name}`);
+  pushLog(s, s.current, slotToFill ? `${label}复活了${def.name}，花费 ${quote.gold} 金` : `${label}产出了${def.name}`);
   return { ok: true, state: s };
 }
 

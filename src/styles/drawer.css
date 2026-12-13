@@ -1237,6 +1237,139 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
   color: var(--text-3);
 }
 
+/* 无双进化。先比较下一步和终点，需要时再展开整棵树。 */
+.evolve-block,
+.evolve-peak {
+  margin-top: 10px;
+  font-size: var(--fs-sm);
+}
+
+.evolve-block {
+  display: grid;
+  gap: 6px;
+}
+
+.evolve-block .evolve-option {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 4px;
+  text-align: left;
+  line-height: 1.4;
+  background: var(--surface-warm);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.evolve-block .evolve-option:hover:not(:disabled) {
+  background: var(--surface-warm-2);
+  border-color: var(--brand-ink);
+}
+
+.evolve-block .evolve-option:disabled {
+  opacity: 1;
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text-3);
+}
+
+.evolve-option > span {
+  grid-column: 1 / -1;
+}
+
+.evolve-option .evolve-city {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.evolve-option .evolve-gap {
+  grid-column: 2;
+  grid-row: 2;
+  color: var(--b);
+}
+
+.evolve-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.evolve-label strong,
+.evolve-label b {
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+
+.evolve-label b {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.evolve-peak,
+.evolve-tree summary {
+  color: var(--a);
+  font-weight: 600;
+}
+
+.evolve-tree summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.evolve-tree ul {
+  margin: 0;
+  padding: 0 0 0 14px;
+  list-style: none;
+}
+
+.evolve-tree li {
+  position: relative;
+  padding-top: 5px;
+  line-height: 1.4;
+}
+
+.evolve-tree li::before,
+.evolve-tree li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: -11px;
+  border-left: 1px solid var(--line-strong);
+}
+
+.evolve-tree li::before {
+  top: 0;
+  width: 8px;
+  height: calc(5px + .7em);
+  border-bottom: 1px solid var(--line-strong);
+  border-bottom-left-radius: 3px;
+}
+
+.evolve-tree li:not(:last-child)::after {
+  top: calc(2px + .7em);
+  bottom: 0;
+}
+
+.evolve-step,
+.evolve-tree b {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.evolve-tree > ul > li > .evolve-step {
+  font-weight: 600;
+}
+
+.evolve-step small {
+  color: var(--text-2);
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.evolve-tree b {
+  color: var(--a);
+}
+
 /* 造兵 */
 .recruit-group {
   margin-bottom: 10px;
@@ -1769,6 +1902,10 @@ html[data-motion='reduced'] .combat-cues[data-phase='result'] .combat-cue b {
 }
 
 /* 底部按钮 */
+#footer-main {
+  display: contents;
+}
+
 .side-footer {
   margin-top: auto;
   display: flex;

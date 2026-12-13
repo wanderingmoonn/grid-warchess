@@ -26,6 +26,7 @@ import {
   saveUserLevel,
 } from '../core/userLevels.ts';
 import { lintLevel, type LevelIssue } from '../core/level-lint.ts';
+import { esc } from './level-html.ts';
 import { toast } from './toast.ts';
 import { openLevelCanvas } from './level-canvas.ts';
 import { openLevelArmy } from './level-army.ts';
@@ -56,9 +57,6 @@ export interface LevelEditorOptions {
    */
   onTryPlay?: (level: LevelDef) => void;
 }
-
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
 
 /**
  * 新建关卡的起点。

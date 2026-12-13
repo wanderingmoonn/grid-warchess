@@ -26,8 +26,8 @@
  * 到那时候"来源"会多一种（玩家上传），但"进局面的是一份快照"这条不变。
  */
 
-import { validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
-import { expansionById } from './expansions.ts';
+import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
+import { expansionById, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
@@ -44,6 +44,11 @@ import { build as tutorialBuild } from './tutorial-build.ts';
 import { supply as tutorialSupply } from './tutorial-supply.ts';
 import { mainFord } from '../levels/main-01-ford.ts';
 import { mainCounter } from '../levels/main-02-counter.ts';
+import { musouLoneScout } from '../levels/musou-01-lone-scout.ts';
+import { musouTwinCrossings } from '../levels/musou-02-twin-crossings.ts';
+import { musouDesertCommand } from '../levels/musou-03-desert-command.ts';
+import { musouStoneHarbor } from '../levels/musou-04-stone-harbor.ts';
+import { musouDragonVale } from '../levels/musou-05-dragon-vale.ts';
 /* 第 2 章「铁器」五关（2026-12-06）。2a / 2b 是二选一的两条岔路 */
 import { mainCh2Recon } from '../levels/main-ch2-01-recon.ts';
 import { mainCh2Assault } from '../levels/main-ch2-02a-assault.ts';
@@ -106,8 +111,7 @@ export interface DeployUnit {
    *
    * 写 `built: true` 表示"这不是工地，是成品"：
    *   · `underConstruction()` 对它返回 false（把 `buildNeed` / `buildLeft` 清掉）；
-   *   · 桥单位因此会走 `settleCompletedBridges` → 桥面落成 **`source: 'built'`**，
-   *     **也就是可以被兵拆掉的那一种**（`bridgeCombatTarget` 只认这个）。
+   *   · 开局、登场、事件增援共用 `finishDeployedBridge`，保留桥单位并铺设能拆的桥面。
    *
    * ── 为什么要有这个开关（用户 2026-12-07 定的）──────────────────────
    *
@@ -215,6 +219,8 @@ export type LevelWhenLeaf =
    * 这条条件恒为 false——不会影响任何没勾困难的对局。
    */
   | { kind: 'challenge'; id: string }
+  /** 无双守军首次成功进化到本局可选路线的终点后成立。 */
+  | { kind: 'musouPeak' }
   /**
    * 某方场上**已经没有**这种兵了（2026-12-10）。
    *
@@ -876,16 +882,16 @@ export interface LevelDef {
    */
   demo?: boolean;
   /**
-   * **支线关**（2026-11-18）：进菜单的「支线」栏。
+   * **支线关**。已编入独立路线图的支线（如无双）只在对应章节显示。
    *
    * 为什么要有第三栏：「关卡」栏是主线 / 教学关，那条线有专人按顺序填，
    * 别人往里塞一张剧情关会打乱节奏（而且顺序、前后依赖都不在自己手里）。
-   * 支线是"和主线共用世界观、但可以单独打"的关——**不占主线位置、不要求顺序**。
+   * 支线不占主线位置。未编入章节的关卡可自由选择，编入章节后由章数据决定顺序。
    *
    * 三栏的关系：
    *   · 不写任何标记 = 主线（进「关卡」）；
    *   · `demo: true`   = 编辑器示例关（进「编辑器」）；
-   *   · `side: true`   = 支线（进「支线」）。
+   *   · `side: true`   = 支线（独立章节或「支线」栏）。
    * 优先级：`demo` > `side` > 主线。两个都写时按 `demo` 算（示例关优先，别偷偷进支线）。
    */
   side?: boolean;
@@ -1811,6 +1817,11 @@ function tutorialById(id: string): LevelDef | null {
 }
 
 export const LEVELS: LevelDef[] = [
+  musouLoneScout,
+  musouTwinCrossings,
+  musouDesertCommand,
+  musouStoneHarbor,
+  musouDragonVale,
   /* ── 玩家关 1：孤城（防守）────────────────────────────────── */
   {
     id: 'level:lone-city',
@@ -3484,8 +3495,15 @@ export function levelById(id: string | null | undefined): LevelDef | null {
 export function applyLevelToConfig(base: MatchConfig, level: LevelDef | null): MatchConfig {
   if (!level) return { ...base, level: undefined, levelChallenges: undefined };
   const s = level.setup;
+  // 建局后 expansionIds 含关卡强制加入的包。从战报连打或回选关页换关时，
+  // 去掉上一关独有的必开包。保留共同前置和玩家另选的包，新关要求由 createMatch 补齐。
+  const prev = base.level;
+  const previousOnly = prev?.musou && level.musou && prev.id !== level.id
+    ? prev.expansions?.require?.filter((id) => !level.expansions?.require?.includes(id))
+    : undefined;
   return {
     ...base,
+    ...(previousOnly?.length ? { expansionIds: base.expansionIds.filter((id) => !previousOnly.includes(id)) } : {}),
     level,
     levelChallenges: undefined,
     fixedMap: undefined,
@@ -3563,7 +3581,11 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
    * 把顺序换一下、把这一关的兵种传进去，就能认了。
    */
   const units = normalizeLevelUnits(obj.units, errors);
-  const events = normalizeEvents(obj.events, map, seats, errors, units);
+  // 卡片还可以圈出本关必开的扩展兵种。只用作校验，不把扩展复制到关卡存档。
+  const targets = obj.events?.length && expansions?.require?.length
+    ? { ...expansionUnitsFor(normalizeExpansionIds(expansions.require)), ...units }
+    : units;
+  const events = normalizeEvents(obj.events, map, seats, errors, targets);
   const goals = normalizeGoals(obj.goals, map, seats, errors);
   const setup = normalizeSetup(obj.setup, seats, errors);
   const banUnits = normalizeBanUnits(obj.banUnits, errors);
@@ -3812,7 +3834,7 @@ const SEAT_ORDER = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
  * 里处理：查不到就跳过那个兵并在战报里说一声，不炸整局。
  */
 /**
- * 正在校验的这份关卡自带的兵种（`level.units`）。
+ * 正在校验的这份关卡自带及必开扩展里的兵种。
  *
  * 为什么用模块级变量而不是一路传参：`card.highlight` 在
  * `normalizeEvents → normalizeDoList → normalizeDo → branch` 四层深处，
@@ -3826,7 +3848,7 @@ function normalizeEvents(
   map: FixedMap,
   seats: LevelSeats | undefined,
   errors: string[],
-  /** 这一关自带的兵种（`level.units`）。卡片圈兵种时要连它们一起认 */
+  /** 本关卡片可标记的额外兵种 */
   levelUnits: Record<string, UnitTypeDef> = {},
 ): LevelEvent[] | undefined {
   /* 记下来给深层的 `normalizeDo` 用；本函数返回时恢复，别影响下一份 */
@@ -3983,6 +4005,8 @@ function normalizeWhen(
     if (rawOp !== '>=') out.op = rawOp as TurnOp;
     return out;
   }
+
+  if (kind === 'musouPeak') return { kind: 'musouPeak' };
 
   if (kind === 'noUnits') {
     const seat = ownerOf(w.owner);
@@ -4845,12 +4869,7 @@ function normalizeSeats(
     taken.some((q) => Math.abs(q.x - p.x) < 2 && Math.abs(q.y - p.y) < 2);
 
   for (const p of extraSeats) {
-    const list = rawCities[p];
-    const pts: MapPoint[] = Array.isArray(list)
-      ? list
-          .map((c) => ({ x: Math.round(Number((c as MapPoint)?.x)), y: Math.round(Number((c as MapPoint)?.y)) }))
-          .filter((c) => Number.isFinite(c.x) && Number.isFinite(c.y))
-      : [];
+    const pts = normalizeMapPoints(rawCities[p]);
     /*
      * 「没有城」的席位（合作关里靠事件刷兵的邪龙军团）**故意**没有城。
      * 以前这里一刀切要求第三/第四家必须有城，于是 cityless 只能用在两家局

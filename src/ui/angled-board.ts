@@ -7,10 +7,11 @@ import { cityTiles, isAirborne } from '../core/rules.ts';
 import { offlineModules } from '../core/armor.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { City, GameState, Terrain, Unit } from '../core/types.ts';
-import type { BoardUi } from './board.ts';
+import type { BoardHit as Cell, BoardUi } from './board.ts';
 import { createBoardFaceIndex, type FaceBounds } from './board-face-index.ts';
 import { cityDamageStage, createCityArtwork, type CityPt } from './board-city-art.ts';
-import { hasAngledUnitArt, isUnitAnimating, paintAngledUnit } from './angled-units.ts';
+import { hasAngledUnitArt, isUnitAnimating, paintAngledUnit, type AngledUnitPaintOpts } from './angled-units.ts';
+import { createAngledUnitOutlines, type AngledUnitOutline } from './angled-unit-outline.ts';
 import { uiMotionAllowed } from './theme.ts';
 import { ELEVATION_EDGES, ELEVATION_RIM, sampleTerrainElevation, terrainElevation, type TerrainExposure } from './terrain-elevation.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
@@ -25,8 +26,13 @@ export { DEFAULT_ANGLED_CAMERA, ANGLED_TILT_MIN, ANGLED_TILT_MAX, ANGLED_YAW_MIN
 export type { AngledCamera } from './angled-camera.ts';
 
 type Point = readonly [number, number];
-interface Cell { x: number; y: number; cityId?: string }
-interface Face { cell: Cell; points: readonly Point[] }
+interface Face {
+  cell: Cell;
+  points: readonly Point[];
+  unitId?: string;
+  sprite?: { outline: AngledUnitOutline; x: number; y: number; scale: number };
+}
+const UNIT_CARD = { left: -13, top: -28, width: 26, height: 25, radius: 4, stroke: 2.1 };
 
 // Sandstone under a north-west light, with a brighter plateau above the slope.
 const HILL_RAMP_TONES = ['#bda576', '#c2aa7a', '#c7af7f', '#ccb584', '#d1ba89', '#d5be8c', '#d8c291'] as const;
@@ -139,10 +145,20 @@ export function cityCellsDrawnInFog(
 }
 
 export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = true } = {}) {
-  if (typeof canvas.ownerDocument.defaultView?.CanvasRenderingContext2D !== 'function') return null;
+  const win = canvas.ownerDocument.defaultView;
+  if (typeof win?.CanvasRenderingContext2D !== 'function' || typeof win.Path2D !== 'function') return null;
+  const Path2D = win.Path2D;
   const context = canvas.getContext('2d');
   if (!context) return null;
   const ctx = context;
+  const unitOutlines = createAngledUnitOutlines(canvas.ownerDocument);
+  const { left, top, width, height, radius, stroke } = UNIT_CARD;
+  const edge = stroke / 2;
+  const cardBounds = { l: left - edge, r: left + width + edge, t: top - edge, b: top + height + edge };
+  const cardOutline = new Path2D();
+  // 字牌的圆角和常态描边边缘。脚下淡投影不属于字牌轮廓。
+  cardOutline.roundRect(cardBounds.l, cardBounds.t, width + stroke, height + stroke, radius + edge);
+  const cardShape = { path: cardOutline, bounds: cardBounds };
   let cam: AngledCamera = { ...DEFAULT_ANGLED_CAMERA };
   let metrics: PerspectiveMetrics = computePerspectiveMetrics(1, 1, cam);
   let scene = { w: metrics.w, h: metrics.h };
@@ -4028,7 +4044,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     const artId = def.artId ?? unit.type;
     if (hasAngledUnitArt(artId)) {
-      const hitPoly = paintAngledUnit(ctx, {
+      const opts: AngledUnitPaintOpts = {
         typeId: artId,
         owner: unit.owner,
         hp: unit.hp,
@@ -4053,8 +4069,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         unit,
         // 时钟：同为透传，核心不认识它的含义（8 级大乘的七彩流光要用）
         time: frameTimeSec,
-      });
-      if (trackHit) faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly });
+      };
+      const hitPoly = paintAngledUnit(ctx, opts);
+      if (trackHit) {
+        const outline = cam.topDown ? undefined : unitOutlines.get(opts, bounds(hitPoly));
+        const sprite = outline && { outline, x, y: groundY, scale: pScale };
+        faces.push({ cell: { x: unit.x, y: unit.y }, points: hitPoly, sprite, unitId: unit.id });
+      }
       return;
     }
 
@@ -4073,11 +4094,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
 
     // 棋子卡片主体
     ctx.beginPath();
-    ctx.roundRect(x - 13, y - 28, 26, 25, 4);
+    ctx.roundRect(x + UNIT_CARD.left, y + UNIT_CARD.top, UNIT_CARD.width, UNIT_CARD.height, UNIT_CARD.radius);
     ctx.fillStyle = selected ? '#dceff6' : target ? '#fae8df' : dim ? '#ebe5d3' : '#f9f3df';
     ctx.fill();
     ctx.strokeStyle = selected ? '#23678d' : target ? '#b93831' : teams[unit.owner];
-    ctx.lineWidth = selected || target ? 3 : 2.1;
+    ctx.lineWidth = selected || target ? 3 : UNIT_CARD.stroke;
     ctx.stroke();
 
     // 顶部阵营色条
@@ -4120,10 +4141,19 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
 
     ctx.restore();
-    const hw = 13 * pScale;
-    const hTop = 28 * pScale;
-    const hBot = 3 * pScale;
-    if (trackHit) faces.push({ cell: { x: unit.x, y: unit.y }, points: [[x - hw, y - hTop], [x + hw, y - hTop], [x + hw, y - hBot], [x - hw, y - hBot]] });
+    if (trackHit) {
+      const sprite = cam.topDown ? undefined : { outline: cardShape, x, y, scale: pScale };
+      const l = x + UNIT_CARD.left * pScale;
+      const r = l + UNIT_CARD.width * pScale;
+      const t = y + UNIT_CARD.top * pScale;
+      const b = t + UNIT_CARD.height * pScale;
+      faces.push({
+        cell: { x: unit.x, y: unit.y },
+        points: [[l, t], [r, t], [r, b], [l, b]],
+        sprite,
+        unitId: unit.id,
+      });
+    }
   }
 
   /** 实时悬停格高亮（直接叠在合成帧上，鼠标滑过零重建成本） */
@@ -4612,17 +4642,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const l = box.l - margin, r = box.r + margin, t = box.t - margin, b = box.b + margin;
     faceIndex ??= createBoardFaceIndex(faceBoxes, scene.w, scene.h);
     const blockers = faceIndex.overlappingAfter({ l, r, t, b }, at.order);
+    const clips = blockers.map((i) => {
+      const { points, sprite } = faces[i]!;
+      const clip = new Path2D();
+      clip.rect(l, t, r - l, b - t);
+      if (sprite) {
+        const { outline, x, y, scale } = sprite;
+        clip.addPath(outline.path, { a: scale, d: scale, e: x, f: y });
+      } else {
+        clip.moveTo(...points[0]!);
+        for (let j = 1; j < points.length; j++) clip.lineTo(...points[j]!);
+        clip.closePath();
+      }
+      return clip;
+    });
     const draw: DrawOverlay = (ctx) => {
       ctx.save();
-      for (const i of blockers) {
-        const { points } = faces[i]!;
-        ctx.beginPath();
-        ctx.rect(l, t, r - l, b - t);
-        ctx.moveTo(...points[0]!);
-        for (let i = 1; i < points.length; i++) ctx.lineTo(...points[i]!);
-        ctx.closePath();
-        ctx.clip('evenodd');
-      }
+      for (const clip of clips) ctx.clip(clip, 'evenodd');
       paint(ctx);
       ctx.restore();
     };
@@ -4688,44 +4724,31 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     /*
      * ── 调试层：每格的"势头"（2026-12-11，战力评价那条线的验证工具）────
      *
-     * **只在地形可以染色的格子上画**（`cellSurfaces` 里有的），而且**单独一遍**，
-     * 不塞进上面那个 `highlighted` 循环——那一圈只在"有高亮"时才跑，
-     * 平时是空的，塞进去等于平时不画。
+     * **只画数字，不染色**（用户 2026-12-11 20:34："颜色不用了，反正是个调试模式，
+     * 不用太在乎 ui，有个数字就行"）。
      *
-     * 画法：
-     *   · 正值（我占便宜）用蓝绿底；
-     *   · 负值（我吃亏）用红底；
-     *   · 色深 = 绝对值。**格子中心写一个百分数**，方便人眼对。
+     * 数字是**原始值**，不乘 100、不夹区间——所以可能很大（多兵集火叠到几十）
+     * 也可能很负。看到的就是公式算出来的那个数。
      *
-     * ⚠️ 这一层是给人看的，**不是规则**。别让它影响任何判定。
+     * 单独一遍，不塞进上面那个 `highlighted` 循环：那一圈只在"有高亮"时才跑。
      */
     if (ui.momentum && ui.momentum.size > 0) {
       for (const [i, v] of ui.momentum) {
         const at = cellSurfaces.get(i);
         if (!at) continue;
         if (visible && !visible.has(i)) continue; /* 看不见的格不画 */
-        /*
-         * `margin` 给 0：这个 overlay 只画**格子内部**（底色 + 中间的字），
-         * 字宽不超过 3 个字符，出不了格子。给大了会和隔壁格抢遮挡层，
-         * 结果隔一格缺一块——试过 8，就是这个症状。
-         */
         overlay(at, 0, (ctx) => {
-          const mag = Math.min(1, Math.abs(v));
-          /* 底色调淡：0.10 ~ 0.42，太大的话会盖住地形纹理 */
-          const alpha = 0.10 + mag * 0.32;
-          const rgb = v >= 0 ? '46,120,180' : '190,55,35';
-          polygon(ctx, at.points, `rgba(${rgb},${alpha})`);
-          if (mag < 0.02) return; /* 接近 0 的格只留底色，不写字，免得满屏 0% */
           const [hx, hy] = project(at.x + 0.5, at.y + 0.5, at.z + 0.5);
-          const text = `${v > 0 ? '+' : ''}${Math.round(v * 100)}`;
-          ctx.font = 'bold 9px system-ui, sans-serif';
+          /* 两位小数：原始值可能是 0.83 这种，全舍入会看不清差别 */
+          const text = Math.abs(v) < 0.01 ? '0' : v.toFixed(2);
+          ctx.font = 'bold 9px ui-monospace, monospace';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          /* 描一圈浅色，压在深浅不一的地形上才读得出 */
-          ctx.lineWidth = 2.4;
-          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          /* 白描边 + 深色字：压在深浅不一的地形上都读得出 */
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
           ctx.strokeText(text, hx, hy);
-          ctx.fillStyle = v >= 0 ? '#1d4d75' : '#7d2418';
+          ctx.fillStyle = v >= 0 ? '#123a5c' : '#8a2114';
           ctx.fillText(text, hx, hy);
         });
       }
@@ -5457,7 +5480,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       cityBadges.set(city.id, { at: site(), hit: badgeFace(38), paint: paintBadge });
     }
 
-    faceBoxes = faces.map((f) => bounds(f.points));
+    faceBoxes = faces.map(({ points, sprite }) => {
+      if (!sprite) return bounds(points);
+      const { outline, x, y, scale } = sprite;
+      const { l, r, t, b } = outline.bounds;
+      return { l: x + l * scale, r: x + r * scale, t: y + t * scale, b: y + b * scale };
+    });
     faceIndex = undefined;
     prepareInteractions(ui);
     if (staticCtx) {
@@ -5562,19 +5590,34 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         draw(latest.view, latest.ui);
       }
     },
-    pick(clientX: number, clientY: number): Cell | null {
+    pick(clientX: number, clientY: number, preferredUnitIds?: readonly string[]): Cell | null {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       const x = (clientX - rect.left) * scene.w / rect.width;
       const y = (clientY - rect.top) * scene.h / rect.height;
+      const preferred = !cam.topDown && preferredUnitIds?.length ? preferredUnitIds : undefined;
+      let frontUnit: Cell | undefined;
       for (let i = faces.length - 1; i >= 0; i--) {
         const extra = extraHits.get(i);
         if (extra) {
-          for (const { face, box } of extra) if (contains(face, box, x, y)) return face.cell;
+          for (const { face, box } of extra) if (contains(face, box, x, y)) return frontUnit ?? face.cell;
         }
         const face = faces[i]!;
-        if (contains(face, faceBoxes[i]!, x, y)) return face.cell;
+        const box = faceBoxes[i]!;
+        const sprite = face.sprite;
+        const hit = sprite
+          ? x >= box.l && x <= box.r && y >= box.t && y <= box.b &&
+            unitOutlines.contains(sprite.outline, (x - sprite.x) / sprite.scale, (y - sprite.y) / sprite.scale)
+          : contains(face, box, x, y);
+        if (!hit) continue;
+        // 只在重叠兵模之间按当前指令挑目标。两名可用目标仍按绘制顺序取前景。
+        if (!preferred || !face.unitId) return frontUnit ?? face.cell;
+        if (preferred.includes(face.unitId)) {
+          return { ...face.cell, targetUnitId: face.unitId };
+        }
+        frontUnit ??= face.cell;
       }
+      if (frontUnit) return frontUnit;
       /*
        * 兜底：**没压在任何一面上时，取最近的那一面**（2026-12-03）。
        *
@@ -5590,6 +5633,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       let best: Cell | null = null;
       let bestD = Infinity;
       for (let i = 0; i < faces.length; i++) {
+        // 只给棋盘缝隙兜底，避免透明像素再次吸附到前景兵模。
+        if (faces[i]!.sprite) continue;
         const box = faceBoxes[i];
         if (!box) continue;
         const cx = (box.l + box.r) / 2;

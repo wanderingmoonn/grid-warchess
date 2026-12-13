@@ -27,7 +27,7 @@
  */
 
 import { MAP_TERRAIN_CHARS } from './mapgen.ts';
-import type { ExtraSeat } from './types.ts';
+import type { ExtraSeat, PlayerId } from './types.ts';
 
 /** 一份固定地图 */
 export interface FixedMap {
@@ -129,6 +129,24 @@ export const TERRAIN_CHARS: string = MAP_TERRAIN_CHARS;
 /** 给界面用的一句话图例（跟着上面那份自动对齐，别再手写一遍） */
 export const TERRAIN_LEGEND = `（可用字符：${TERRAIN_CHARS.split('').join(' ')}）`;
 
+/** 只保留可用坐标和合法的逐城时代。地图和关卡追加的城位使用同一份白名单。 */
+export function normalizeMapPoints(list: unknown): MapPoint[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((p) => {
+      const src = p as MapPoint;
+      const point: MapPoint = {
+        x: Math.round(Number(src?.x)),
+        y: Math.round(Number(src?.y)),
+      };
+      // 时代无效时交给席位和开局配置决定。
+      const era = Math.round(Number(src?.era));
+      if (Number.isFinite(era) && era >= 1 && era <= 8) point.era = era;
+      return point;
+    })
+    .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+}
+
 /**
  * 校验一份"来路不明"的地图数据。
  *
@@ -182,38 +200,12 @@ export function validateFixedMap(
     }
   }
 
-  const norm = (list: unknown): MapPoint[] => {
-    if (!Array.isArray(list)) return [];
-    return list
-      .map((p) => {
-        /*
-         * ⚠️ **这里是白名单**：只把认识的字段放进结果，别的会被静默丢掉
-         * （2026-12-07 加 `DeployUnit.built` 时踩过同一个坑）。
-         * 加 `MapPoint` 字段时**必须回来改这里**，否则地图上写了也不生效，
-         * 而且不报错——表现是"我明明写了"。
-         */
-        const src = p as MapPoint;
-        const point: MapPoint = {
-          x: Math.round(Number(src?.x)),
-          y: Math.round(Number(src?.y)),
-        };
-        /*
-         * 逐城时代（2026-12-08）。只收 1~8 的整数：
-         * 写 0、写 `'abc'`、写 99 都当没写（跟着全局 `startEra` 走），
-         * 而不是硬塞一个荒唐数字进去——城的 `era` 会被收入、可造兵种读到。
-         */
-        const era = Math.round(Number(src?.era));
-        if (Number.isFinite(era) && era >= 1 && era <= 8) point.era = era;
-        return point;
-      })
-      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-  };
-  const citiesA = norm(obj.citiesA);
-  const citiesB = norm(obj.citiesB);
+  const citiesA = normalizeMapPoints(obj.citiesA);
+  const citiesB = normalizeMapPoints(obj.citiesB);
   const extraCities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
   const rawExtra = (obj.cities ?? {}) as Record<string, unknown>;
   for (const seat of ['C', 'D', 'E', 'F'] as const) {
-    const list = norm(rawExtra[seat]);
+    const list = normalizeMapPoints(rawExtra[seat]);
     if (list.length > 0) extraCities[seat] = list;
   }
   const allCities = [...citiesA, ...citiesB, ...Object.values(extraCities).flat()];
@@ -540,3 +532,34 @@ export function mapStats(map: FixedMap): Record<string, number> {
  * 城会变大，而地图数据一个字都不用改。
  */
 export const DEFAULT_CITY_SIZE = 2;
+
+export interface CityHit {
+  seat: PlayerId;
+  origin: MapPoint;
+}
+
+/**
+ * 把"每家几座城"摊成"每一格属于谁"。
+ *
+ * 每次重画都算一遍是有意的：格子总数最多 40×40，而城的数量个位数，
+ * 相比维护一份"增量更新"的索引，重算更不容易出错。
+ */
+export function cityLookup(
+  cities: Partial<Record<PlayerId, MapPoint[]>>,
+  size = DEFAULT_CITY_SIZE,
+): (x: number, y: number) => CityHit | null {
+  const cells: Array<CityHit & { x: number; y: number }> = [];
+  for (const [seat, list] of Object.entries(cities)) {
+    for (const c of list ?? []) {
+      for (let dy = 0; dy < size; dy += 1) {
+        for (let dx = 0; dx < size; dx += 1) {
+          cells.push({ seat: seat as PlayerId, origin: c, x: c.x + dx, y: c.y + dy });
+        }
+      }
+    }
+  }
+  return (x, y) => {
+    const hit = cells.find((c) => c.x === x && c.y === y);
+    return hit ? { seat: hit.seat, origin: hit.origin } : null;
+  };
+}

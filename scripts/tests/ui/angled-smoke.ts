@@ -30,9 +30,23 @@ import { playerView } from '../../../src/core/fog.ts';
  * 用来数"雾罩了几次"（见文件末尾的迷雾回归用例）。不传就完全不记录。
  */
 function makeCanvas(doc: Document, fills?: string[]): HTMLCanvasElement {
-  (doc.defaultView as unknown as Record<string, unknown>).CanvasRenderingContext2D = function () {};
-  const canvas = doc.createElement('canvas');
   const noop = (): void => {};
+  // 画布和路径都只替换当前测试窗口的实现。像素、轮廓和选中顺序由浏览器 unit-outline 用例检查。
+  const win = doc.defaultView!;
+  Object.assign(win, {
+    CanvasRenderingContext2D: function () {},
+    Path2D: class {
+      roundRect = noop;
+      rect = noop;
+      moveTo = noop;
+      lineTo = noop;
+      closePath = noop;
+      addPath = noop;
+    },
+  });
+  // 离屏画布没有像素缓冲，继续走直接绘制路径，避免 jsdom 对每张画布输出未实现警告。
+  Object.defineProperty(win.HTMLCanvasElement.prototype, 'getContext', { value: () => null, writable: true });
+  const canvas = doc.createElement('canvas');
   let fillStyle = '';
   const ctx = new Proxy(
     {},

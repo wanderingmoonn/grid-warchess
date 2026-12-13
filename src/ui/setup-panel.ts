@@ -52,12 +52,15 @@ import {
   sideLevels,
   type LevelDef,
 } from '../core/level.ts';
-import { viewChapter, titleOfNode, nodeOfLevel, type Chapter, type ChapterNode, type NodeState } from '../core/chapter.ts';
+import { viewChapter, titleOfNode, nodeOfLevel, nodeState, type Chapter, type ChapterNode, type NodeState } from '../core/chapter.ts';
 import {
   MAX_LEVEL_CHALLENGES,
   activeChallengesOfConfig,
+  challengeOpeningGold,
+  challengePlayerLimits,
   challengeModifierTags,
   resolveLevelChallenges,
+  supportsLevelChallenges,
 } from '../core/level-challenges.ts';
 import {
   clearChapter,
@@ -72,6 +75,7 @@ import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from 
 import { cachedCloudLevels, listSharedLevels } from '../net/levels.ts';
 import { toast } from './toast.ts';
 import { openLevelEditor } from './level-editor.ts';
+import { musouDefenseInfo } from './level-goal-line.ts';
 import { openLevelManager } from './level-manager.ts';
 import { mapThumbSvg } from './map-thumb.ts';
 import { uiIcon } from './icons.ts';
@@ -212,13 +216,13 @@ const LEVELS_SCROLL_KEY = 'warchess.setup.levels-scroll:v1';
  * **但用户说的是 `.chapter-scroll` 的左右条** —— 那才是"路线图"本身，
  * 一条主线横着排开十几关，每次重开都拨回第 1 关。
  *
- * 那个位置在面板里其实**有恢复逻辑**（`prevChapterScroll`），
+ * 那个位置在面板里其实**有恢复逻辑**（`chapterScroll`），
  * 但和 `prevScrollTop` 一样：只活在**同一次打开**的内存里。
  * 关掉面板再打开是另一个实例，读出来是 0 —— 所以"里面依旧没有记忆"。
  *
  * ── 存法 ───────────────────────────────────────────────────────
  *
- * 按**栏目下标**存（主线一份、支线一份），和面板里那套对得上。
+ * 按 CHAPTERS 的顺序存。收起一章仍留着它的位置，避免别的章接管那条滚动条。
  * 存成 JSON 数组，读坏了就当空（全部回到最左），不因为一份数据打不开关卡页。
  */
 const CHAPTER_SCROLL_KEY = 'warchess.setup.chapter-scroll:v1';
@@ -648,6 +652,42 @@ export function openSetupPanel(
      * 不会因为老存档里没它而被当成收起。
      */
     const folded: Record<string, boolean> = loadFoldedChapters();
+    // 从战报或教程入口返回时，先展开目标章，保留其他章的折叠偏好。
+    if (opts.chapter) folded[opts.chapter] = true;
+    const chapterScroll = loadChapterScroll();
+    const chapterBoxes = () => CHAPTERS.map(({ id }) =>
+      mask.querySelector<HTMLElement>(`[data-chapter="${id}"] .chapter-scroll`),
+    );
+    // 战报返回先看刚解锁的相邻关。章末留在已打完的节点，重置后回到第一关。
+    const revealChapter = (id: string) => {
+      mask.ownerDocument.defaultView?.requestAnimationFrame?.(() => {
+        const section = mask.querySelector<HTMLElement>(`[data-chapter="${id}"]`);
+        if (!section?.isConnected) return;
+        const current = section.querySelector<HTMLElement>('.chapter-node.active');
+        const next = current?.closest('.chapter-slot')?.nextElementSibling?.querySelector('.chapter-node.is-open');
+        const target = next ?? current ?? section.querySelector('.chapter-node.is-open') ?? section;
+        target.scrollIntoView?.({ block: 'center', inline: 'center' });
+      });
+    };
+    const levelTitles = new Map(CHAPTERS.flatMap((chapter) =>
+      chapter.nodes.map(({ levelId }) => [levelId, levelById(levelId)?.name ?? levelId] as const),
+    ));
+    const progressKeyOfLevel = (levelId: string): string =>
+      nodeOfLevel(CHAPTERS, levelId)?.node.id ?? levelId;
+
+    // 新开局会沿用上局的选关。旧版可自由进无双后几关，重置进度也可能让
+    // 已选关重新上锁。只清面板里的失效选择，不动「继续对局」的存档。
+    const checkSelection = (cleared: ReadonlySet<string>): boolean => {
+      const hit = nodeOfLevel(CHAPTERS, config.level?.id);
+      if (!hit) return true;
+      if (!cleared.has(hit.node.id)) config.levelChallenges = undefined;
+      if (nodeState(hit.chapter, hit.node, cleared) !== 'locked') return true;
+      Object.assign(config, applyLevelToConfig(config, null));
+      lastNodeClick = { id: '', at: 0 };
+      briefOpen = false;
+      expDrawerOpen = false;
+      return false;
+    };
     /**
      * 这套面板是不是已经自动拉过一次云端关卡（2026-11-16）。
      *
@@ -752,6 +792,10 @@ export function openSetupPanel(
 
     const paint = (enter = false) => {
       autoFetchCloudLevels();
+      // 选关、章总分和困难简报共用同一份通关记录。
+      const progress = readProgress(localStorage);
+      const cleared = clearedSet(progress);
+      checkSelection(cleared);
       advancedOpen = mask.querySelector<HTMLDetailsElement>('.start-advanced')?.open ?? advancedOpen;
       // 面板是整块 innerHTML 换掉的，重绘会把滚动位置和键盘焦点一起清零。
       // 点一个兵种就"弹回顶部"就是这么来的——所以先把两者记下来，画完再搬回去。
@@ -779,37 +823,11 @@ export function openSetupPanel(
       const prevPoolScroll = mask.querySelector<HTMLElement>('.pool-body')?.scrollTop ?? 0;
       const prevDrawerScroll = mask.querySelector<HTMLElement>('.exp-drawer-body')?.scrollTop ?? 0;
       const prevPickerScroll = mask.querySelector<HTMLElement>('.picker-body')?.scrollTop ?? 0;
-      /*
-       * ── 路线图自己的横向滚动（2026-12-07，用户报的）────────────────────
-       *
-       * 用户原话：「现在点关卡的时候滑动条会重置位置到最左边，导致我无法双击
-       * 进入关卡，只能单击再确认。」
-       *
-       * 原因是我把路线图拆成 `.chapter-scroll`（外层负责滚）之后，
-       * **横向滚动的承担者从 `.modal-body` 变成了 `.chapter-scroll`**，
-       * 可下面 `restoreScroll` 还在读写 `.modal-body` 的 `scrollLeft`——
-       * 那个值永远是 0，所以每次重绘都把路线图拨回最左边。
-       *
-       * 这是一栏一个（主线一份、支线一份），所以按**索引**记，不按 id：
-       * 重绘之后 DOM 是新的一批，只能按下标对回去。
-       */
-      /*
-       * ── 从存储补一份（2026-12-08 第二次修）────────────────────────
-       *
-       * 上面那行读的是**当前实例**的内存值。可是"关面板 → 打一局 → 重开"
-       * 是另一个实例，读出来全是 0 —— 所以用户说"里面依旧没有记忆"。
-       *
-       * 规则：**内存里有值就用内存的**（同一次打开里重绘，那是最新的）；
-       * 内存是 0 才去存储里找。这样既不会把用户刚拖到的位置覆盖掉，
-       * 也能跨次记住。
-       */
-      const liveChapterScroll = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].map(
-        (el) => el.scrollLeft,
-      );
-      const storedChapterScroll = loadChapterScroll();
-      const prevChapterScroll = liveChapterScroll.map(
-        (v, i) => v || storedChapterScroll[i] || 0,
-      );
+      // 重绘前按固定章序记下当前位置。折叠的章没有滚动容器，沿用原值。
+      // 点卡片会触发重绘，横向位置保持不变才能在原地双击打开简报。
+      chapterBoxes().forEach((box, i) => {
+        if (box) chapterScroll[i] = box.scrollLeft;
+      });
       resetScroll = false;
       const prevFocusEl = document.activeElement;
       const prevFocus =
@@ -831,6 +849,11 @@ export function openSetupPanel(
        * 所以选了三家/四家之后，下面那栏"对手"会整块收起——不留一个点了没反应的开关。
        */
       const playerCount = config.playerCount ?? 2;
+      const mySeat = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount)
+        .find((p) => !(config.aiSeats ?? []).includes(p)) ?? 'A';
+      const openingGold = (era: number) => challengeOpeningGold(
+        config.level?.setup?.gold?.[mySeat] ?? startGoldFor(era), challengePlayerLimits({ config }).goldPct,
+      );
       /*
        * 5/6 席只走"地图自带城位"（2026-12-01）。
        *
@@ -1378,7 +1401,7 @@ export function openSetupPanel(
               <div class="field-label">
                 起始时代 <span class="field-hint">${
                   eraLock !== undefined
-                    ? `关卡指定：${eraDef(eraLock).name} · ${startGoldFor(eraLock)} 金`
+                    ? `关卡指定：${eraDef(eraLock).name} · ${openingGold(eraLock)} 金`
                     : compact ? `上限 ${eraDef(ceiling).short}` : eraHint
                 }</span>
               </div>
@@ -1518,17 +1541,10 @@ export function openSetupPanel(
               </div>
             </details>`;
 
-      /*
-       * 进度读一次，本页所有章、支线与简报困难模式共用。
-       *
-       * `localStorage` 在隐私模式下 `getItem` 会抛——`readProgress` 自己吞了，
-       * 返回空对象，表现是"节点全灰、第一关能点"，也就是从头开始，不会崩。
-       */
-      const progress = readProgress(localStorage);
-      const cleared = clearedSet(progress);
-      /** 主线/教学关走节点 id，其余支线/自定义关走关卡 id */
-      const progressKeyOfLevel = (levelId: string): string =>
-        nodeOfLevel(CHAPTERS, levelId)?.node.id ?? levelId;
+      // 卡片和章总分都按当前关卡的挑战统计，已退役的无双挑战不计星。
+      const starsOf = (level: LevelDef) => starCountOf(
+        progress[progressKeyOfLevel(level.id)], level.musou ? level.challenges : undefined,
+      );
       /** 缩略图右下角的 3 星徽章（只贴在缩略图内，不改变卡片尺寸，确保路线图 SVG 连线零偏移） */
       const starsBadge = (count: number, total = MAX_LEVEL_CHALLENGES): string => {
         const clamped = Math.max(0, Math.min(total, count));
@@ -1552,7 +1568,7 @@ export function openSetupPanel(
         const who = ai.length === 0 ? '全真人' : `${ai.map((p) => seatLabel[p] ?? p).join('、')}电脑`;
         const rec = progress[progressKeyOfLevel(l.id)];
         return `<button type="button" class="map-card ${config.level?.id === l.id ? 'active' : ''}" data-level="${esc(l.id)}" title="${esc(l.brief ?? '')}">
-           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}${rec?.cleared ? starsBadge(starCountOf(rec)) : ''}</span>
+           <span class="map-card-thumb">${mapThumbSvg(l.map, 2, l.seats?.cities)}${rec?.cleared && supportsLevelChallenges(l) ? starsBadge(starsOf(l)) : ''}</span>
            <b>${esc(l.name)}</b>
            <i>${n} 家 · ${who}</i>
          </button>`;
@@ -1580,7 +1596,8 @@ export function openSetupPanel(
        * 章和节点来自 `levels/chapters.ts`。函数还留着是因为探针和界面用例要用它
        * 校验"玩家可见的关卡"那三栏，别把它删掉。
        */
-      const sidePresets = sideLevels().filter((l) => !isUserLevelId(l.id));
+      // 已经编入路线图的关卡不能再从旧支线卡片绕过前置条件。
+      const sidePresets = sideLevels().filter((l) => !isUserLevelId(l.id) && !nodeOfLevel(CHAPTERS, l.id));
       const editingMine = !!config.level && isUserLevelId(config.level.id);
       /*
        * 编辑器页的「地图」区：传图 + 看地图库。
@@ -1805,18 +1822,11 @@ export function openSetupPanel(
        * 只是以前没有"章"这个概念、只能平铺。
        */
       const foldHead = (key: string, title: string, hint: string, extra = ''): string => `
-        <button type="button" class="lvl-fold" data-fold="${esc(key)}">
+        <button type="button" class="lvl-fold" data-fold="${esc(key)}" aria-expanded="${folded[key] ?? true}">
           <span class="lvl-fold-arrow">${folded[key] ?? true ? '▾' : '▸'}</span>
           <b>${esc(title)}</b>
-          <span class="field-hint">${esc(hint)}${extra}</span>
+          <span class="field-hint"><span>${esc(hint)}</span>${extra ? `<span class="lvl-fold-progress">${esc(extra)}</span>` : ''}</span>
         </button>`;
-
-      /*
-       * 关卡 id → 关卡对象。路线图要拿每张关的名字和缩略图，
-       * 走 `levelById()` 而不是自己拼一张表：那个函数保证"内置优先、后玩家"，
-       * 自己拼容易在重名时拿错一张。
-       */
-      const levelOf = (id: string) => levelById(id);
 
       /**
        * 缩略图角上的**关卡编号**（2026-12-06 取代原来那句"几家 · 没城 · 固定开局"）。
@@ -1845,7 +1855,7 @@ export function openSetupPanel(
         view: { node: ChapterNode; state: NodeState; missing: string[]; missingAny: string[] },
         chapter: Chapter,
       ): string => {
-        const lv = levelOf(view.node.levelId);
+        const lv = levelById(view.node.levelId);
         // 关卡查不到时不能说"点不动"，要说清楚是数据坏了——不然会以为是个 bug
         if (!lv) {
           return `<div class="chapter-node is-broken" title="这一关的数据找不到">
@@ -1865,10 +1875,11 @@ export function openSetupPanel(
           if (typeof rec?.turns === 'number') bits.push(`${rec.turns} 回合`);
           if (typeof rec?.myLosses === 'number') bits.push(`损 ${rec.myLosses}`);
           if (!bits.length) bits.push('已通关');
-          const stars = starCountOf(rec);
+          const showStars = supportsLevelChallenges(lv);
+          const stars = showStars ? starsOf(lv) : 0;
           return `<button type="button" class="chapter-node is-done ${config.level?.id === lv.id ? 'active' : ''}" data-level="${esc(lv.id)}" title="${esc(lv.brief ?? '')}${stars > 0 ? `（困难星级 ${stars}/${MAX_LEVEL_CHALLENGES} ★）` : ''}">
             <span class="chapter-node-thumb">
-              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}${starsBadge(stars)}
+              ${mapThumbSvg(lv.map, 2, lv.seats?.cities)}${numBadge(view.node)}${showStars ? starsBadge(stars) : ''}
             </span>
             <b>${name}</b>
             <i>✓ ${esc(bits.join(' · '))}</i>
@@ -1899,8 +1910,8 @@ export function openSetupPanel(
          * 所以只要"或"那组一个都没打，就用挑一条的说法——**它才是当前真正卡住的那一项**：
          * "与"那组一般早就通了（排在前面），卡住人的多半是"两条岔路一条都没走"。
          */
-        const need = view.missing.map((id) => titleOfNode(chapter, id, new Map())).filter(Boolean);
-        const pickFrom = view.missingAny.map((id) => titleOfNode(chapter, id, new Map())).filter(Boolean);
+        const need = view.missing.map((id) => titleOfNode(chapter, id, levelTitles)).filter(Boolean);
+        const pickFrom = view.missingAny.map((id) => titleOfNode(chapter, id, levelTitles)).filter(Boolean);
         if (pickFrom.length > 0) {
           return `<div class="chapter-node is-locked" title="这几关打通任意一关就行：${esc(pickFrom.join(' 或 '))}">
             <span class="chapter-node-thumb">
@@ -2274,11 +2285,15 @@ export function openSetupPanel(
                <span class="field-hint">${armed ? '会清掉这一章的全部通关记录' : `清掉这一章的 ${v.done} 关记录`}</span>
              </div>`
           : '';
-        const chapterStars = v.nodes.reduce((sum, n) => sum + starCountOf(progress[n.node.id]), 0);
-        const chapterMaxStars = v.total * MAX_LEVEL_CHALLENGES;
+        const chapterStars = chapter.kind !== 'tutorial' && v.done > 0
+          ? ` · ★ ${v.nodes.reduce((sum, { node }) => {
+              const level = levelById(node.levelId);
+              return sum + (level ? starsOf(level) : 0);
+            }, 0)}/${v.total * MAX_LEVEL_CHALLENGES}`
+          : '';
         const chapterExtra = chapter.empty
           ? ''
-          : ` · ${v.done}/${v.total} 关${v.done > 0 ? ` · ★ ${chapterStars}/${chapterMaxStars}` : ''}`;
+          : `${v.done}/${v.total} 关${chapterStars}`;
         return `<section class="field chapter-field" data-chapter="${esc(chapter.id)}">
           ${foldHead(chapter.id, chapter.title, chapter.brief ?? hint, chapterExtra)}
           ${open ? inner : ''}
@@ -2312,7 +2327,7 @@ export function openSetupPanel(
            */
           sidePresets.length > 0
             ? `<section class="field">
-                 ${foldHead('side', '支线', '和主线共用世界观，不占主线的位置', ` · ${sidePresets.length} 关`)}
+                 ${foldHead('side', '支线', '和主线共用世界观，不占主线的位置', `${sidePresets.length} 关`)}
                  ${
                    folded.side ?? true
                      ? sideByChapter
@@ -2343,10 +2358,7 @@ export function openSetupPanel(
        * 唯一留给玩家的是扩展包（换包重打同一关是一种重玩价值），它走一个抽屉，
        * 抽屉里就是原来那份扩展列表——依赖 / 联动 / 冲突那套标记已经写好了，不要重写第二份。
        */
-      const mySeat = (
-        (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount).find((p) => !(config.aiSeats ?? []).includes(p)) ??
-        'A'
-      ) as PlayerId;
+      const defense = musouDefenseInfo(config.level, mySeat);
       const sideOf = (p: PlayerId): string => {
         const troops = config.level?.deploy?.[p]?.length ?? 0;
         const cities =
@@ -2361,7 +2373,7 @@ export function openSetupPanel(
       const others = (['A', 'B', 'C', 'D'] as PlayerId[]).slice(0, playerCount).filter((p) => p !== mySeat);
       const extraPacks = extraPacksOf(config);
       const fixedLine = [
-        `${eraDef(config.startEra).name}（开局 ${startGoldFor(config.startEra)} 金）`,
+        `${eraDef(config.startEra).name}（开局 ${openingGold(config.startEra)} 金）`,
         `${config.level?.map.w}×${config.level?.map.h}`,
         `你执${seatLabel[mySeat] ?? mySeat}`,
         (config.aiSeats ?? []).length > 0
@@ -2391,7 +2403,7 @@ export function openSetupPanel(
               <div class="field-hint">首次通关后再次进入，可自由勾选 3 项困难通关要求；每达成 1 项点亮 1 颗星（共 ${lvChallenges.length} ★）。</div>
             </section>`;
         }
-        const earned = earnedStarsOf(progress, lvKey);
+        const earned = earnedStarsOf(progress, lvKey, lv.musou ? lvChallenges : undefined);
         const selected = new Set(config.levelChallenges ?? []);
         const validSelected = lvChallenges.filter((c) => selected.has(c.id));
         const newStarCount = validSelected.filter((c) => !earned.has(c.id)).length;
@@ -2463,10 +2475,24 @@ export function openSetupPanel(
             <section class="field level-brief">
               <div class="level-brief-name">${esc(config.level?.name ?? '')}</div>
               <div class="field-hint">${esc(config.level?.brief ?? '')}</div>
+              ${!defense && config.level?.musou && config.level.musou.evolution !== 'legacy'
+                ? '<div class="field-hint">无双模式下，击杀敌军可获得金币。选中守军查看进化树，同一处分叉只能选一条路线。</div>' : ''}
             </section>
 
             ${
-              (config.level?.goals ?? []).length > 0
+              defense
+                ? `<section class="field">
+              <div class="field-label">无双 · 常规进攻共 ${defense.total} 波${defense.bonus ? ' · 满级加一波' : ''}</div>
+              <div class="level-goal-lines">
+                <div class="is-mine"><b>胜利</b>守住${esc(defense.city)}，在末波${esc(defense.objective)}。</div>
+                <div><b>失败</b>${defense.defeat}。</div>
+                ${config.level?.musou?.evolution !== 'legacy' ? '<div><b>进化</b>选中守军可查看进化树。进化不占行动，每次分叉只能选一条路线。</div>' : ''}
+                ${defense.bonus ? `<div><b>加波</b>首名守军进化到满级，立刻追加 ${defense.bonus} 名新募民兵，每局一次。主动点杀新募民兵可继续攻击。</div>` : ''}
+                ${config.level?.musou?.revive === false ? '' : '<div><b>复活</b>点击城市，花双倍金币从初始兵种重新培养阵亡的开局守军。</div>'}
+              </div>
+              <div class="field-hint">城市不产金，守军可回城休整。${esc(defense.reward)}。守军进化到更高时代时，城市免费跟进（禁升时代时除外）。</div>
+            </section>`
+                : (config.level?.goals ?? []).length > 0
                 ? `<section class="field">
               <div class="field-label">目标</div>
               <div class="level-goal-lines">${(config.level?.goals ?? [])
@@ -2573,7 +2599,7 @@ export function openSetupPanel(
 
 
 
-      const { w: width, h: height } = config.fixedMap ?? { w: config.size, h: config.size };
+      const { w: width, h: height } = config.level?.map ?? config.fixedMap ?? { w: config.size, h: config.size };
       const summary = `${config.level ? `关卡「${esc(config.level.name)}」 · ` : ''}${width} × ${height} · ${eraDef(config.startEra).name} · ${
         (config.playerCount ?? 2) > 2 ? `${config.playerCount} 人 · ` : ''
       }${config.level ? '关卡地图' : config.fixedMap ? esc(config.fixedMap.name) : '随机地形'}`;
@@ -2588,7 +2614,7 @@ export function openSetupPanel(
             <nav class="start-nav">
               <button class="start-nav-item ${tab === 'levels' ? 'active' : ''}" data-tab="levels">
                 <b>${uiIcon('flag')}<span>关卡</span></b>
-                <span>主线 · 教学</span>
+                <span>主线 · 教学 · 无双</span>
               </button>
               <button class="start-nav-item ${tab === 'battle' ? 'active' : ''}" data-tab="battle">
                 <b>${uiIcon('swords')}<span>战役</span></b>
@@ -2754,6 +2780,7 @@ export function openSetupPanel(
        *     补的时候再读一次当前值：用户可能已经自己拖动过了，
        *     那就别把他的操作擦掉。
        */
+      const boxes = chapterBoxes();
       const restoreScroll = () => {
         const body = mask.querySelector<HTMLElement>('.modal-body');
         if (body) {
@@ -2775,18 +2802,8 @@ export function openSetupPanel(
         if (drawer) drawer.scrollTop = prevDrawerScroll;
         const picker = mask.querySelector<HTMLElement>('.picker-body');
         if (picker) picker.scrollTop = prevPickerScroll;
-        /*
-         * 路线图的横向位置（2026-12-07）。和上面 `.modal-body` 同一个道理：
-         * 重绘之后新盒子的 `scrollWidth` 可能还没算出来，所以这里
-         * 同样靠"同步设一次 + rAF 再补一次"兜住。
-         *
-         * 按下标对回去：主线和支线各一份，顺序由渲染决定，是稳定的。
-         */
-        const boxes = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')];
-        boxes.forEach((el, i) => {
-          const want = prevChapterScroll[i];
-          if (want === undefined) return;
-          el.scrollLeft = want;
+        boxes.forEach((box, i) => {
+          if (box) box.scrollLeft = chapterScroll[i] ?? 0;
         });
       };
       restoreScroll();
@@ -2809,25 +2826,14 @@ export function openSetupPanel(
             passive: true,
           });
         }
-        /*
-         * 路线图的**左右**滚动条也要存（用户第二次报的那个）。
-         *
-         * 一栏一个（主线一份、支线一份），所以按下标拼成数组存。
-         * 每次滚动都把**全部**栏的下标写一遍 —— 只写当前这一栏的话，
-         * 另一栏上次的位置会被这一栏覆盖成 0。
-         */
-        for (const box of mask.querySelectorAll<HTMLElement>('.chapter-scroll')) {
-          box.addEventListener(
-            'scroll',
-            () => {
-              const all = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].map(
-                (el) => el.scrollLeft,
-              );
-              saveChapterScroll(all);
-            },
-            { passive: true },
-          );
-        }
+        boxes.forEach((box, i) => {
+          if (!box) return;
+          box.addEventListener('scroll', () => {
+            if (!mask.contains(box)) return;
+            chapterScroll[i] = box.scrollLeft;
+            saveChapterScroll(chapterScroll);
+          }, { passive: true });
+        });
       }
       /*
        * 一帧之后再补一次。用 `requestAnimationFrame` 而不是 `setTimeout`：
@@ -2839,18 +2845,12 @@ export function openSetupPanel(
       const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
       if (raf) {
         const bodyNow = mask.querySelector<HTMLElement>('.modal-body');
-        const userLeft = bodyNow?.scrollLeft ?? 0;
-        /*
-         * 路线图也要一起判（2026-12-07）：横向滚动的承担者现在是
-         * `.chapter-scroll`，只看 `.modal-body` 的话这个 `userMoved`
-         * 永远是 false——用户已经自己拖过路线图，这一帧还会把它拉回去。
-         */
-        const chapterMoved = [...mask.querySelectorAll<HTMLElement>('.chapter-scroll')].some(
-          (el, i) => Math.abs(el.scrollLeft - (prevChapterScroll[i] ?? 0)) > 2,
-        );
-        const userMoved = Math.abs(userLeft - prevScrollLeft) > 2 || chapterMoved;
+        const before = boxes.map((box) => box?.scrollLeft);
+        const top = bodyNow?.scrollTop;
+        const left = bodyNow?.scrollLeft;
         raf(() => {
-          if (!userMoved) restoreScroll();
+          if (!bodyNow?.isConnected || bodyNow.scrollTop !== top || bodyNow.scrollLeft !== left) return;
+          if (!boxes.some((box, i) => box?.scrollLeft !== before[i])) restoreScroll();
         });
       }
       if (prevFocus) {
@@ -3130,7 +3130,7 @@ export function openSetupPanel(
       // 困难模式：勾选/取消单项挑战（仅已通关关卡生效）
       const chalBtn = target.closest<HTMLElement>('[data-challenge-id]');
       if (chalBtn?.dataset.challengeId && config.level) {
-        const lvKey = nodeOfLevel(CHAPTERS, config.level.id)?.node.id ?? config.level.id;
+        const lvKey = progressKeyOfLevel(config.level.id);
         const curProg = readProgress(localStorage);
         if (curProg[lvKey]?.cleared) {
           const all = resolveLevelChallenges(config.level);
@@ -3165,7 +3165,6 @@ export function openSetupPanel(
         Object.assign(config, applyLevelToConfig(config, picked));
         // 换了关，抽屉里「这一关锁定哪些包」已经变了，收起来重新看
         expDrawerOpen = false;
-        paint();
         /*
          * **双击直接进简报**（2026-12-05，用户提的）。
          *
@@ -3181,14 +3180,14 @@ export function openSetupPanel(
          * 浏览器的双击计数会重置，`detail` 到不了 2。
          * 所以自己记一笔"上一次点的是哪个节点、什么时候"，两个条件都对才算双击。
          */
-        const now = Date.now();
-        const isDouble = picked && lastNodeClick.id === (picked.id) && now - lastNodeClick.at < 450;
-        lastNodeClick = { id: picked?.id ?? '', at: now };
+        // 取事件发生的时间。重绘或主线程排队不应把一次双击拆成两次单击。
+        const elapsed = e.timeStamp - lastNodeClick.at;
+        const isDouble = lastNodeClick.id === picked.id && elapsed >= 0 && elapsed < 450;
+        lastNodeClick = isDouble ? { id: '', at: 0 } : { id: picked.id, at: e.timeStamp };
         if (isDouble) {
-          lastNodeClick = { id: '', at: 0 };
           briefOpen = true;
-          paint();
         }
+        paint();
         return;
       }
 
@@ -3450,6 +3449,12 @@ export function openSetupPanel(
 
       const act = target.closest<HTMLElement>('[data-act]')?.dataset.act;
       if (act === 'cancel') close(null);
+      // 面板打开期间，另一页也可能重置本章。过期的简报不能继续开局。
+      if ((act === 'confirm-level' || act === 'start') && config.level &&
+          !checkSelection(clearedSet(readProgress(localStorage)))) {
+        paint();
+        return;
+      }
       if (act === 'start') {
         // 按注册顺序固定下来：同样的勾选组合，不管点击先后，生效顺序都一样。
         // 钩子是有叠加效果的，顺序漂移会让"同一局"算出不同结果。
@@ -3504,12 +3509,13 @@ export function openSetupPanel(
         } catch {
           /* 存不了就算：清不掉比清一半好，至少不会崩 */
         }
-        resetScroll = true;
+        lastNodeClick = { id: '', at: 0 };
         paint();
+        revealChapter(chapterId);
         return;
       }
       if (act === 'challenge-all' && config.level) {
-        const lvKey = nodeOfLevel(CHAPTERS, config.level.id)?.node.id ?? config.level.id;
+        const lvKey = progressKeyOfLevel(config.level.id);
         const curProg = readProgress(localStorage);
         if (curProg[lvKey]?.cleared) {
           const all = resolveLevelChallenges(config.level);
@@ -3771,25 +3777,6 @@ export function openSetupPanel(
     paint(true);
     document.body.appendChild(mask);
     loadCloudMaps();
-    /*
-     * 从首页「新手教程」进来时定位到那一章（2026-12-05 步 5）。
-     *
-     * **必须是"挂进 DOM 之后"**：在这之前元素还没有布局，`scrollIntoView`
-     * 什么都不会发生。用 `requestAnimationFrame` 等一帧，是因为
-     * 面板打开有入场动画，当场滚会被动画的位移算错位置。
-     */
-    if (opts.chapter) {
-      mask.ownerDocument.defaultView?.requestAnimationFrame(() => {
-        const target = mask.querySelector<HTMLElement>(`[data-chapter="${opts.chapter}"]`);
-        /*
-         * `scrollIntoView` 在**测试环境（jsdom）里不存在**——直接调会抛，
-         * 而这个异常是在 rAF 里抛的，会变成一条"页面上有个错"的噪音日志，
-         * 甚至把后面的用例带崩。所以先问一句再调。
-         */
-        if (typeof target?.scrollIntoView === 'function') {
-          target.scrollIntoView({ block: 'start', behavior: 'smooth' });
-        }
-      });
-    }
+    if (opts.chapter) revealChapter(opts.chapter);
   });
 }

@@ -1,4 +1,5 @@
 import type { ReplaySession } from '../core/replay-file.ts';
+import { earthH, earthW } from '../core/query.ts';
 import { teamNameOf } from '../core/rules.ts';
 import type { GameState } from '../core/types.ts';
 
@@ -67,7 +68,7 @@ export function replayUiOf({
 }): ReplayUi {
   const s = replay!;
   const m = s.meta;
-  const parts = [`${m.size}×${m.size}`, `${m.players} 人`, m.expansionsText, `种子 ${m.seed}`];
+  const parts = [`${earthW(state)}×${earthH(state)}`, `${m.players} 人`, m.expansionsText, `种子 ${m.seed}`];
   if (m.build) parts.push(`v${m.build}`);
   // 同盟局要写队名：`winner` 只是队里第一个活着的席位
   const winner = state.winner ? teamNameOf(state, state.winner) : null;
