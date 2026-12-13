@@ -47,15 +47,13 @@ interface Spec {
   ringRx: number;
   ringRy: number;
   hitTop: number;
-  /** 血条高度。空中单位要抬到 -21 左右（-6 会横穿身体）。 */
-  barY?: number;
 }
 
 /** 影系三兵：蚀影（地面）→ 暗影（空中）→ 影主（空中）。 */
 const SHADOW_SPECS: Record<string, Spec> = {
   'shadow-beast': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 16 },
-  'shade': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 24, barY: -21 },
-  'shadow-lord': { paint: null, ringRx: 10.5, ringRy: 4.5, hitTop: 26, barY: -21 },
+  'shade': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 24 },
+  'shadow-lord': { paint: null, ringRx: 10.5, ringRy: 4.5, hitTop: 26 },
 };
 
 /** 血系三兵：淤血（贴地）→ 血肉（站）→ 血核（站）。 */
@@ -67,33 +65,33 @@ const BLOOD_SPECS: Record<string, Spec> = {
 
 /** 骨系三兵：骸骨 → 尸骸 → 不详（**平时站地上**，不是空中单位）。 */
 const BONE_SPECS: Record<string, Spec> = {
-  'bone-skeleton': { paint: paintBoneSkeleton, ringRx: 10.6, ringRy: 4.6, hitTop: 23, barY: -22 },
+  'bone-skeleton': { paint: paintBoneSkeleton, ringRx: 10.6, ringRy: 4.6, hitTop: 23 },
   'bone-corpse': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 23 },
   'bone-unnamed': { paint: null, ringRx: 10.5, ringRy: 4.5, hitTop: 26 },
 };
 
 /** 诡异系：黑蝗（空中）/ 黑茧（建筑，不动）/ 诡异（空中）。 */
 const ROT_SPECS: Record<string, Spec> = {
-  'black-locust': { paint: null, ringRx: 7.4, ringRy: 3.4, hitTop: 12, barY: -18 },
+  'black-locust': { paint: null, ringRx: 7.4, ringRy: 3.4, hitTop: 12 },
   'black-cocoon': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 20 },
-  'unnamable': { paint: null, ringRx: 10.4, ringRy: 4.5, hitTop: 25, barY: -22 },
+  'unnamable': { paint: null, ringRx: 10.4, ringRy: 4.5, hitTop: 25 },
 };
 
 /** 眷属三兵：人形，灰皮黑眼。子嗣会飞。 */
 const KINDRED_SPECS: Record<string, Spec> = {
   'kindred': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
   'descendant': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 26 },
-  'offspring': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 28, barY: -23 },
+  'offspring': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 28 },
 };
 
 /** 卫系（傀儡仆从）七件：青铜 + 锈，和上面五套血肉是两套材质。 */
 const THRALL_SPECS: Record<string, Spec> = {
   'bronze-guard': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 24 },
   'puppet-wreck': { paint: null, ringRx: 8.4, ringRy: 3.8, hitTop: 12 },
-  'shadow-guard': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 24, barY: -21 },
+  'shadow-guard': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 24 },
   'horn-guard': { paint: null, ringRx: 10.4, ringRy: 4.5, hitTop: 26 },
   'puppet-master': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
-  'soul-hooker': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 25, barY: -21 },
+  'soul-hooker': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 25 },
   'blood-medic': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
 };
 
@@ -104,8 +102,8 @@ const THRALL_SPECS: Record<string, Spec> = {
  * 但光只能铺地面、不许盖住邻格单位（计划文档 0.1 节）。
  */
 const IMPERIAL_SPECS: Record<string, Spec> = {
-  'corpse-emperor': { paint: null, ringRx: 11.0, ringRy: 4.8, hitTop: 30, barY: -26 },
-  'mortal-immortal': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 28, barY: -23 },
+  'corpse-emperor': { paint: null, ringRx: 11.0, ringRy: 4.8, hitTop: 30 },
+  'mortal-immortal': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 28 },
   'slumber-site': { paint: null, ringRx: 10.6, ringRy: 4.6, hitTop: 18 },
   'imperial-stele': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 26 },
   'funerary-urn': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 18 },

@@ -22,7 +22,6 @@
  * 所以 `hitTop` 给 25（修士 27）。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
-import { getAngledUnitTeamPalette } from '../angled-units.ts';
 import {
   BODY, poly, seg, shade, drawLegs, drawHead,
 } from './parts.ts';
@@ -82,7 +81,6 @@ function paintWorker(
   tool: (c: CanvasRenderingContext2D, y: { chest: number; waist: number }) => void,
 ): void {
   const wear = WEAR[key]!;
-  const pal = getAngledUnitTeamPalette(opts.owner, opts.dim);
   const lift = 0;   // 工人不会飞
 
   /*
@@ -94,22 +92,9 @@ function paintWorker(
   ctx.scale(opts.scale, opts.scale);
 
   /*
-   * 脚底阵营环：和修士同一个做法（引擎只在画内置画笔时画，扩展要自己补）。
-   * 工人不投自己的影子——和修士一致，影子交给这个环。
+   * 脚底阵营环：**核心画**（2026-12-13 起自定义画笔也有环了，这里不要再画）。
+   * 工人不投自己的影子——和修士一致，影子交给核心那个环。
    */
-  const rx = opts.selected || opts.target ? 11.0 : 9.8;
-  const ry = opts.selected || opts.target ? 4.6 : 4.2;
-  ctx.beginPath();
-  ctx.ellipse(0, 0.5, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fillStyle = opts.selected
-    ? 'rgba(210, 236, 248, 0.58)'
-    : opts.target
-      ? 'rgba(248, 224, 214, 0.58)'
-      : pal.ringFill;
-  ctx.fill();
-  ctx.strokeStyle = opts.selected ? '#1f6c96' : opts.target ? '#c4322b' : pal.ring;
-  ctx.lineWidth = opts.selected || opts.target ? 1.75 : 1.05;
-  ctx.stroke();
 
   // 朝右画；朝左由 facing 镜像
   ctx.save();

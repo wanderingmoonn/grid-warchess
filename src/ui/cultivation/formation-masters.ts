@@ -23,7 +23,6 @@
  * 阵旗：一根杆 + 一面小方旗 + 旗上一道符纹折线（一格大小只能画一道）。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
-import { getAngledUnitTeamPalette } from '../angled-units.ts';
 import { BODY, poly, seg, shade, drawLegs, drawHead, drawRobedBody } from './parts.ts';
 /*
  * 描边统一用修真扩展的 `SPIRIT_EDGE`（不是工人的 `rgba(38,32,26,0.75)`）。
@@ -88,7 +87,6 @@ function paintFormationMaster(
   key: keyof typeof WEAR,
 ): void {
   const wear = WEAR[key]!;
-  const pal = getAngledUnitTeamPalette(opts.owner, opts.dim);
   const air = Boolean(opts.airborne);
 
   /*
@@ -99,20 +97,7 @@ function paintFormationMaster(
   ctx.translate(opts.x, opts.y);
   ctx.scale(opts.scale, opts.scale);
 
-  /* ① 脚底阵营环（引擎只给内置画笔画，扩展要自己补） */
-  const rx = opts.selected || opts.target ? 11.0 : 9.8;
-  const ry = opts.selected || opts.target ? 4.6 : 4.2;
-  ctx.beginPath();
-  ctx.ellipse(0, 0.5, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fillStyle = opts.selected
-    ? 'rgba(210, 236, 248, 0.58)'
-    : opts.target
-      ? 'rgba(248, 224, 214, 0.58)'
-      : pal.ringFill;
-  ctx.fill();
-  ctx.strokeStyle = opts.selected ? '#1f6c96' : opts.target ? '#c4322b' : pal.ring;
-  ctx.lineWidth = opts.selected || opts.target ? 1.75 : 1.05;
-  ctx.stroke();
+  /* ① 脚底阵营环：**核心画**（2026-12-13 起自定义画笔也有环了，这里不要再画） */
 
   // 朝右画；朝左由 facing 镜像
   ctx.save();

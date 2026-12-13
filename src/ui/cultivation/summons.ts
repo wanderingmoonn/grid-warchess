@@ -22,7 +22,6 @@
  * | 魂灯 | building | 甲 2 / 血 40 / 视野 4 | **一盏灯**：柱子 + 青白色的魂火 |
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
-import { getAngledUnitTeamPalette } from '../angled-units.ts';
 import { BODY, poly, seg, shade, drawLegs, drawHead, drawRobedBody } from './parts.ts';
 import { SPIRIT_EDGE } from './buildings.ts';
 
@@ -39,22 +38,17 @@ const SKIN_SHADE = '#cbb195';
  */
 const GHOST_EDGE = 'rgba(120, 170, 168, 0.55)';
 
-/** 阵营环（四件都要，引擎只给内置画笔画） */
-function teamRing(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  const pal = getAngledUnitTeamPalette(opts.owner, opts.dim);
-  const rx = opts.selected || opts.target ? 11.0 : 9.8;
-  const ry = opts.selected || opts.target ? 4.6 : 4.2;
-  ctx.beginPath();
-  ctx.ellipse(0, 0.5, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fillStyle = opts.selected
-    ? 'rgba(210, 236, 248, 0.58)'
-    : opts.target
-      ? 'rgba(248, 224, 214, 0.58)'
-      : pal.ringFill;
-  ctx.fill();
-  ctx.strokeStyle = opts.selected ? '#1f6c96' : opts.target ? '#c4322b' : pal.ring;
-  ctx.lineWidth = opts.selected || opts.target ? 1.75 : 1.05;
-  ctx.stroke();
+/**
+ * ~~阵营环~~ —— **已废弃，保留空壳只为了让调用点不用改**（2026-12-13）。
+ *
+ * 核心修好了：`paintAngledUnit` 现在对自定义画笔也会画阵营环和血条
+ * （见 `angled-units.ts` 里"只替代主体"那段说明）。
+ *
+ * 再在这里画就是**两个环叠在一起**——一个核心画的、一个这里画的，
+ * 选中时颜色深浅还不一样。以后谁想"顺手加个环"，先看核心是不是已经画了。
+ */
+function teamRing(_ctx: CanvasRenderingContext2D, _opts: AngledUnitPaintOpts): void {
+  /* 核心负责。 */
 }
 
 /* ═══════════════════════ 1. 替劫灵身 ═══════════════════════ */
@@ -688,8 +682,6 @@ export function paintHunDeng(ctx: CanvasRenderingContext2D, opts: AngledUnitPain
  * + 一条指向地面环的牵引淡光（让它"悬着"而不是"贴在画面上"）。
  */
 export function paintSpirit(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
-  const pal = getAngledUnitTeamPalette(opts.owner, opts.dim);
-
   ctx.save();
   ctx.translate(opts.x, opts.y);
   ctx.scale(opts.scale, opts.scale);
@@ -703,28 +695,15 @@ export function paintSpirit(ctx: CanvasRenderingContext2D, opts: AngledUnitPaint
    * 免得灵体和别的空中单位看起来"不是一个系统"。
    */
   /*
-   * ⚠️ 环的位置**跟着 `opts.airborne` 走，不要硬编码**。
-   * 灵体虽然永远是 `layer: 'air'`，但万一以后规则改了（比如落地），
-   * 硬编码 10.2 就会画出一个"浮在地面上方 10 单位的环"。
-   * 数值和核心一致：空中 10.2 / 地面 0.6。
+   * 脚下的阵营环：**核心画**（2026-12-13 起自定义画笔也有环了）。
+   *
+   * 这里原本自己画了一个，而且**空中/地面的位置口径是照抄核心的**
+   * （`airborne ? 10.2 : 0.6`）—— 抄对了位置，但抄出了两条环：
+   * 核心画一条、这里画一条，选中时深浅还不一样。
+   * 用户点名的"修真包飞行 bug"就是这条。
    */
+  /* 光球的高度要用它（核心把空中单位的环投在下方 10.2 处）。 */
   const ringY = opts.airborne ? 10.2 : 0.6;
-  const rx = opts.selected || opts.target ? 11.4 : 9.8;
-  const ry = opts.selected || opts.target ? 4.6 : 4.2;
-  ctx.save();
-  if (opts.airborne && !opts.selected && !opts.target) ctx.setLineDash([3.2, 2.2]);
-  ctx.beginPath();
-  ctx.ellipse(0, ringY, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fillStyle = opts.selected
-    ? 'rgba(210, 236, 248, 0.58)'
-    : opts.target
-      ? 'rgba(248, 224, 214, 0.58)'
-      : pal.ringFill;
-  ctx.fill();
-  ctx.strokeStyle = opts.selected ? '#1f6c96' : opts.target ? '#c4322b' : pal.ring;
-  ctx.lineWidth = opts.selected || opts.target ? 1.85 : 1.0;
-  ctx.stroke();
-  ctx.restore();
 
   /*
    * 光球的位置。

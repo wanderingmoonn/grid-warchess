@@ -180,28 +180,23 @@ const BUILTIN_UNIT_SPECS = {
 };
 const customPainters = new Map<string, AngledUnitPainter>();
 
-export function getAngledUnitTeamPalette(owner: PlayerId, dim: boolean): TeamClothPalette {
-  return dim ? DIM_PALETTE : (TEAM_PALETTES[owner] ?? TEAM_PALETTES.A);
-}
+const customSpecs = new Map<string, AngledUnitArtSpec>();
 
-/** 扩展兵种的尺寸口径（和内置 `BUILTIN_UNIT_SPECS` 里的同名字段一致）。 */
+/**
+ * 扩展兵种的尺寸（`ringRx` / `hitTop` 等）。
+ *
+ * 为什么需要：血条、环、命中框都要这些数，而它们在 `BUILTIN_UNIT_SPECS` 里——
+ * 扩展兵种不在那张表，于是只能取默认值（环 9.8、血条 4.4）。
+ */
 export interface AngledUnitArtSpec {
   ringRx?: number;
   ringRy?: number;
   hitTop?: number;
-  /** 血条高度。空中单位要抬到 -22 左右，否则会横穿身体。 */
-  barY?: number;
 }
 
-/**
- * 扩展兵种的尺寸表。
- *
- * 为什么要单独的接口：血条、受击角标、命中框都要用 `hitTop` / `barY`，
- * 而这些在 `BUILTIN_UNIT_SPECS` 里——扩展兵种不在那张表里，于是
- * 血条永远落在地面位置（4.4），**空中单位的血条会横穿身体**。
- * 修真包那时只能自己在画笔里再画一条血条，画出了两条（2026-12-13 修）。
- */
-const customSpecs = new Map<string, AngledUnitArtSpec>();
+export function getAngledUnitTeamPalette(owner: PlayerId, dim: boolean): TeamClothPalette {
+  return dim ? DIM_PALETTE : (TEAM_PALETTES[owner] ?? TEAM_PALETTES.A);
+}
 
 export function registerAngledUnitArt(
   typeId: string,
@@ -566,7 +561,16 @@ export function paintAngledUnit(
 ): AngledUnitHitQuad {
   const spec = BUILTIN_UNIT_SPECS[opts.typeId] ?? customSpecs.get(opts.typeId);
   const hitTop = spec?.hitTop ?? 27;
-  const barY = spec?.barY ?? 4.4;
+  /*
+   * ── 血条永远贴在脚下（用户 2026-12-13 定）──────────────────────────
+   *
+   * 「血条就应该一直贴地，一会在脚下一会在头上玩家根本分不清该看哪里。」
+   *
+   * 所以**没有"血条高度"这个旋钮**，扩展也不许设：血条画在脚下环的位置。
+   * 地面单位在 0.6、空中单位投在正下方地格 10.2 —— 都在这条线上。
+   */
+  const ringY = opts.airborne ? 10.2 : 0.6;
+  const barY = ringY + 4.6;
   const hitBottom = barY + 2.8;
   if (opts.fitToCell !== undefined) {
     const width = Math.max(29, ((spec?.ringRx ?? 9.8) + 2.5) * 2);
@@ -575,25 +579,21 @@ export function paintAngledUnit(
     opts = { ...opts, scale, y: opts.y + (hitTop - hitBottom) * scale / 2 };
   }
   /*
-   * ⚠️ **自定义画笔只替代"主体"这一段，不替代整条流水线**（2026-12-13 修）。
+   * ⚠️ **自定义画笔只替代"主体"，不替代整条流水线**（2026-12-13 修）。
    *
-   * 原来的写法是 `if (custom) return custom(ctx, opts);`，于是**阵营环、
-   * 受击角标、血条、己方行动点全部消失**——它们都在下面。
-   * 后果是每个扩展都要自己把这四样重画一遍，而且各画各的：
-   * 修真包漏了血条，黑暗动乱有 9 个空中单位、血条压在地面会横穿身体。
-   * 同一个规则在 N 个地方各写一遍，改一处漏 N-1 处。
+   * 原来这里写的是 `if (custom) return custom(ctx, opts);`，于是阵营环、
+   * 受击角标、血条、己方行动点**全都不画**——它们都在下面。
+   * 后果是每个扩展都得自己补一遍：修真包漏了血条，黑暗动乱画出两条。
    *
-   * 现在只把主体交出去，其余三步对所有单位一视同仁。
+   * 现在只是"主体那一段换成扩展的画笔"，环和血条仍然由核心统一画，
+   * 这样风格才能一致（用户：「应该让核心引擎画来风格一致」）。
    *
-   * ── 坐标系约定（最容易搞错的一处）────────────────────────────────
-   * **自定义画笔自己负责 `translate(opts.x, opts.y)` + `scale(opts.scale)`**
-   * （修真包 `cultivators.ts:123` 就是这么做的）。
-   * 所以本函数对自定义画笔**不能**再 translate 一次，否则位置翻倍、
-   * 兵会画到棋盘外面去（2026-12-13 修这个 bug 时踩了两轮）。
+   * 坐标系：画笔自己负责 translate(x,y) + scale（修真包就这么写），
+   * 所以它自己 save/restore，核心这段不用管它。
    */
   const custom = customPainters.get(opts.typeId);
 
-  const { x, y, scale, owner, dim, selected, target, facing } = opts;
+  const { x, y, scale, owner, dim, selected, target, isMine, spent, moved, hp, maxHp, extraHp, facing } = opts;
   const pal = getAngledUnitTeamPalette(owner, dim);
 
   ctx.save();
@@ -604,7 +604,6 @@ export function paintAngledUnit(
   if (!spec?.waterUnit) {
     const baseRx = spec?.ringRx ?? 9.8;
     const baseRy = spec?.ringRy ?? 4.2;
-    const ringY = opts.airborne ? 10.2 : 0.6;
     ctx.save();
     if (opts.airborne && !selected && !target) {
       ctx.setLineDash([3.2, 2.2]);
@@ -625,15 +624,21 @@ export function paintAngledUnit(
 
   // 2. 单位主体（民兵保持已定稿 v2 双人征召兵，时代 1/2 其余兵种与建筑走 BUILTIN_UNIT_SPECS）
   if (custom) {
-    /* 自定义画笔自带坐标系：先撤掉本层变换，再交给它（见函数开头那段说明）。 */
+    /*
+     * 扩展的画笔：**它自己负责 translate(x,y) + scale**（修真包就是这么写的），
+     * 所以先撤到外层坐标系再交给它，画完再把外层坐标系接回来。
+     *
+     * 注意这里**不 return**——下面的受击角标和血条还等着用。
+     */
     ctx.restore();
     ctx.save();
     if (dim) ctx.globalAlpha = 0.72;
-    const customHit = custom(ctx, opts);
+    custom(ctx, opts);
     ctx.restore();
-    finishMarks(ctx, opts, hitTop, hitBottom, barY, spec);
-    return customHit;
-  }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+  } else {
   ctx.save();
   if (dim) ctx.globalAlpha = 0.72;
   if (spec) {
@@ -656,40 +661,7 @@ export function paintAngledUnit(
     ctx.restore();
   }
   ctx.restore();
-
-  finishMarks(ctx, opts, hitTop, hitBottom, barY, spec);
-
-  const hw = Math.max(13, spec?.ringRx ?? 13) * scale;
-  const hTop = hitTop * scale;
-  const hBot = hitBottom * scale;
-  return [
-    [x - hw, y - hTop],
-    [x + hw, y - hTop],
-    [x + hw, y + hBot],
-    [x - hw, y + hBot],
-  ];
-}
-
-/**
- * 战术标识：受击角标 + 血条 + 己方行动点。
- *
- * 这些和单位长什么样无关——任何单位被打、被选中、掉血时都得有。
- * 抽成独立函数，是为了让**自定义画笔和内置画笔走同一条收尾**（2026-12-13）。
- * 函数自己管 save/translate，调用方不用关心当前坐标系。
- */
-function finishMarks(
-  ctx: CanvasRenderingContext2D,
-  opts: AngledUnitPaintOpts,
-  hitTop: number,
-  hitBottom: number,
-  barY: number,
-  spec: { ringRx?: number } | undefined,
-): void {
-  void hitBottom;
-  const { x, y, scale, target, isMine, spent, moved, hp, maxHp, extraHp } = opts;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(scale, scale);
+  }
 
   // 3. 受击目标红色角标准星
   const topEdge = -hitTop + 0.5;
@@ -743,4 +715,14 @@ function finishMarks(
   }
 
   ctx.restore();
+
+  const hw = Math.max(13, spec?.ringRx ?? 13) * scale;
+  const hTop = hitTop * scale;
+  const hBot = hitBottom * scale;
+  return [
+    [x - hw, y - hTop],
+    [x + hw, y - hTop],
+    [x + hw, y + hBot],
+    [x - hw, y + hBot],
+  ];
 }

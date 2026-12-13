@@ -17,7 +17,6 @@
  * 见 `parts.ts` 顶部的"朝向"一节。
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
-import { getAngledUnitTeamPalette } from '../angled-units.ts';
 import {
   BODY, poly, seg, shade, drawLegs, drawDanglingLegs, drawHead, drawRobedBody,
   drawCrown, drawRankAura, drawRankMark, rankOf, lookOf, rankTint,
@@ -321,23 +320,9 @@ function paintCultivator(
   }
 
   if (silhouette) {
-    /* 剪影模式：只画人形本体，不画脚下的阵营环（那是真人的） */
+    /* 剪影模式：只画人形本体（核心会画环）。 */
   } else if (!air) {
-    /* 阵营/选中/受击的脚底光环。核心只在走内置画笔时画，这里得自己补。 */
-    const pal = getAngledUnitTeamPalette(opts.owner, opts.dim);
-    const rx = opts.selected || opts.target ? 11.0 : 9.8;
-    const ry = opts.selected || opts.target ? 4.6 : 4.2;
-    ctx.beginPath();
-    ctx.ellipse(0, 0.5, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fillStyle = opts.selected
-      ? 'rgba(210, 236, 248, 0.58)'
-      : opts.target
-        ? 'rgba(248, 224, 214, 0.58)'
-        : pal.ringFill;
-    ctx.fill();
-    ctx.strokeStyle = opts.selected ? '#1f6c96' : opts.target ? '#c4322b' : pal.ring;
-    ctx.lineWidth = opts.selected || opts.target ? 1.75 : 1.05;
-    ctx.stroke();
+    /* 脚底阵营环：**核心画**（2026-12-13 起自定义画笔也有环了，这里不要再画）。 */
   } else {
     /*
      * ── 御空：脚下托一团云雾 ────────────────────────────────────────
