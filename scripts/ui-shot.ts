@@ -1064,6 +1064,8 @@ if (ARGS.includes('angled')) {
         add('s2', 'cultivation-clone', 5, 3, 0),
         add('s3', 'cultivation-miao-men', 7, 3, 0),
         add('s4', 'cultivation-hun-deng', 9, 3, 0),
+        // 灵体是空中单位（air=true），环会投在下方地面
+        add('s5', 'cultivator-spirit', 11, 3, 0, true),
       ] as never;
       console.log('[summons] 摆了四件召唤物');
     } else if (ARGS.includes('masters')) {
@@ -1455,7 +1457,7 @@ if (ARGS.includes('angled')) {
       }
       if (ARGS.includes('summons')) {
         const fbS = await evaluate(`(() => {
-          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(10, 4);
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(12, 4);
           if (!a || !b) return null;
           var pad = 40;
           return { x: a.clientX - pad, y: a.clientY - pad - 60,
@@ -1477,7 +1479,7 @@ if (ARGS.includes('angled')) {
       }
       if (ARGS.includes('artifacts')) {
         const fbA = await evaluate(`(() => {
-          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(10, 4);
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(12, 4);
           if (!a || !b) return null;
           var pad = 40;
           return { x: a.clientX - pad, y: a.clientY - pad - 50,

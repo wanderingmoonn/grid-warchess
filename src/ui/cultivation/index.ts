@@ -40,7 +40,7 @@ import {
 import {
   paintFormationMaster1, paintFormationMaster2, paintFormationMaster3,
 } from './formation-masters.ts';
-import { paintLingShen, paintClone, paintMiaoMen, paintHunDeng } from './summons.ts';
+import { paintLingShen, paintClone, paintMiaoMen, paintHunDeng, paintSpirit } from './summons.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -149,6 +149,21 @@ const BUILDING_SPECS: Readonly<Record<string, Spec>> = {
   'cultivation-clone': { paint: paintClone as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 24, barY: -3.2 },
   'cultivation-miao-men': { paint: paintMiaoMen as unknown as AngledUnitPainter, ringRx: 10.5, ringRy: 4.4, hitTop: 28, barY: -3.2 },
   'cultivation-hun-deng': { paint: paintHunDeng as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 26, barY: -3.2 },
+
+  /*
+   * **灵体**（`cultivator-spirit`）：高级修士死后逃出来的一团魂光。
+   *
+   * 注意 id 没有 `cultivation-` 前缀（它在 id 表里就叫这个）。
+   * 它是 `layer: 'air'` + `flight: true` 的**空中单位**：
+   *   · 环投在**下方地面**（画笔里自己画的，`ringY` 对齐核心的 10.2）
+   *   · 主体飘在 -21 高度，所以 `hitTop` 要给到 27，血条也要抬高
+   */
+  /*
+   * `barY: -21` 是**跟着光球走的**，不是跟着地面走的：
+   * 主体飘在 -13、光晕顶到 -18 出头，血条再压在 -6 会横穿光球本身。
+   * 空中单位的血条必须和主体同一高度，否则读成"地上的血条浮在天上"。
+   */
+  'cultivator-spirit': { paint: paintSpirit as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 26, barY: -21.0 },
 };
 
 let registered = false;

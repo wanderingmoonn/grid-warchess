@@ -662,3 +662,163 @@ export function paintHunDeng(ctx: CanvasRenderingContext2D, opts: AngledUnitPain
   ctx.restore();
   ctx.restore();
 }
+
+/* ═══════════════════════ 5. 灵体 ═══════════════════════ */
+
+/**
+ * 灵体：**一团飘在空中的青白光球**。
+ *
+ * 用户 2026-12-13：「还差了一个东西没画，就是"灵体"，高级修士死亡后会
+ * 变成灵体逃脱然后重生，这个灵体还没画，我的想法就是画成一个光球就行了。」
+ *
+ * 这个判断很对，而且它本来就是最省画法的一件——看数值就知道：
+ *
+ *   `layer: 'air'` / `flight: true` / **maxHp 1** / atk 0 / armor 0 / move 3
+ *
+ * 它**不能打、挨一下就散、只会跑**，唯一的功能是逃回去重生。
+ * 这种"没有形体、随时会消失"的东西，画形状反而是错的——
+ * **形状越具体，越不像"魂"**。光球不需要五官、不需要手、不需要朝向。
+ *
+ * 三件容易混的东西，靠颜色和位置分开：
+ *   · 赤炎珠 → 橙红、有火舌、离地近（是法器，在低空）
+ *   · 魂灯   → 有灯柱、火苗细（是器物，立在地上）
+ *   · **灵体 → 青白、最高、没有支点**（是魂，飘在空中）
+ *
+ * 画法：三层同心光（外晕 / 光体 / 内芯）+ 两三缕飘散的魂丝
+ * + 一条指向地面环的牵引淡光（让它"悬着"而不是"贴在画面上"）。
+ */
+export function paintSpirit(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  const pal = getAngledUnitTeamPalette(opts.owner, opts.dim);
+
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+
+  /*
+   * ① 阵营环：**空中单位要把环投在正下方的地面**，而且要虚线。
+   *
+   * 这两条都是照核心对飞行单位的做法（`angled-units.ts` 里
+   * `ringY = airborne ? 10.2 : 0.6`，未选中时 `setLineDash([3.2, 2.2])`）。
+   * 自定义画笔核心不会替我们画环，所以这里自己补，数值对齐它，
+   * 免得灵体和别的空中单位看起来"不是一个系统"。
+   */
+  /*
+   * ⚠️ 环的位置**跟着 `opts.airborne` 走，不要硬编码**。
+   * 灵体虽然永远是 `layer: 'air'`，但万一以后规则改了（比如落地），
+   * 硬编码 10.2 就会画出一个"浮在地面上方 10 单位的环"。
+   * 数值和核心一致：空中 10.2 / 地面 0.6。
+   */
+  const ringY = opts.airborne ? 10.2 : 0.6;
+  const rx = opts.selected || opts.target ? 11.4 : 9.8;
+  const ry = opts.selected || opts.target ? 4.6 : 4.2;
+  ctx.save();
+  if (opts.airborne && !opts.selected && !opts.target) ctx.setLineDash([3.2, 2.2]);
+  ctx.beginPath();
+  ctx.ellipse(0, ringY, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = opts.selected
+    ? 'rgba(210, 236, 248, 0.58)'
+    : opts.target
+      ? 'rgba(248, 224, 214, 0.58)'
+      : pal.ringFill;
+  ctx.fill();
+  ctx.strokeStyle = opts.selected ? '#1f6c96' : opts.target ? '#c4322b' : pal.ring;
+  ctx.lineWidth = opts.selected || opts.target ? 1.85 : 1.0;
+  ctx.stroke();
+  ctx.restore();
+
+  /*
+   * 光球的位置。
+   *
+   * ⚠️ 高度要和**核心给空中单位的定义**对齐：核心把飞行单位的阵营环
+   * 投在屏幕下方 10.2（`ringY = airborne ? 10.2 : 0.6`），
+   * 也就是"主体离地大约 10 个单位"。第一版球心给到 -21，
+   * 结果球飘得离环太远，看着像"半空中很远的一团光"，不像"刚从这格升起来"。
+   *
+   * 现在 -13：离地 13 个单位，比人的头顶（-17.9）还高一点，但没飘走。
+   * 半径也收到 4.6——第一版 5.4 比赤炎珠还大，会压过画面里其它召唤物。
+   */
+  const cy = opts.airborne ? -13.0 : -9.0;
+  const cx = 0.6;
+  const r = 4.6;
+
+  /*
+   * ② 从球心往下的一条**牵引淡光**，落到地面环上。
+   * 这一笔的作用是"高度"：没有它，光球就浮在画面中间说不清在哪一层。
+   */
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + r * 0.8);
+  ctx.lineTo(cx * 0.4, ringY);
+  ctx.lineTo(cx * 0.4 + 1.4, ringY);
+  ctx.lineTo(cx + 1.6, cy + r * 0.8);
+  ctx.closePath();
+  /*
+   * 浓度给到 0.26：第一版 0.14 几乎看不见，球和地面环读成"两个不相干的东西"。
+   * 这条光的作用是**把球和环连起来**，让人知道"这团光属于下面那一格"。
+   */
+  ctx.fillStyle = 'rgba(196, 244, 240, 0.26)';
+  ctx.fill();
+
+  /*
+   * ③ 三层同心光：外晕 → 光体 → 内芯。
+   * 层层收小就是"辐射"，不需要任何形状——这是这套画法在
+   * 小尺寸下最稳的地方（见 docs 第 8 条）。
+   */
+  for (const [sc, col] of [
+    [2.5, 'rgba(150, 218, 214, 0.13)'],
+    [1.7, 'rgba(178, 236, 230, 0.24)'],
+    [1.15, 'rgba(212, 250, 244, 0.42)'],
+  ] as const) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * sc, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+  }
+  // 光体
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(226, 252, 248, 0.86)';
+  ctx.fill();
+  // 内芯（偏左上，和全扩展光源一致）
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.22, cy - r * 0.24, r * 0.52, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(250, 255, 254, 0.95)';
+  ctx.fill();
+
+  /*
+   * ④ **魂丝**：三缕飘散的光，长度不一、方向不一。
+   * 这是"它不稳定、随时会散"的唯一表达——
+   * 一个完美的球是"珠子"，有飘散物的才是"魂"。
+   */
+  for (const [ang, len, w, a] of [
+    [-0.55, 8.0, 0.95, 0.36],
+    [-2.35, 6.0, 0.7, 0.26],
+    [0.55, 5.0, 0.6, 0.2],
+  ] as const) {
+    const x0 = cx + Math.cos(ang) * r * 0.9;
+    const y0 = cy + Math.sin(ang) * r * 0.9;
+    seg(ctx, x0, y0,
+      cx + Math.cos(ang) * (r + len), cy + Math.sin(ang) * (r + len) * 0.85,
+      `rgba(214, 250, 244, ${a})`, w);
+    // 丝的末梢一点（读成"散出去的一缕"）
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(ang) * (r + len), cy + Math.sin(ang) * (r + len) * 0.85,
+      0.55, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(238, 254, 250, ${a + 0.2})`;
+    ctx.fill();
+  }
+
+  /*
+   * ⑤ 球心一点**极亮的核**（不是白色圆点，带一小圈更亮的光）。
+   * 灵体是"魂"，核就是"魄"——这点亮度是它和普通光晕的区别。
+   */
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.3, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.16, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+
+  ctx.restore();
+}
