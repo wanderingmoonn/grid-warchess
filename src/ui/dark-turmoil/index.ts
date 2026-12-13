@@ -24,8 +24,9 @@
  *
  * `airborne` 的 9 件（见计划文档第二节）要自己处理环和血条——核心不会替我们画。
  */
-import type { AngledUnitPainter } from '../angled-units.ts';
+import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { registerAngledUnitArt } from '../angled-units.ts';
+import { paintBoneSkeleton } from './bones.ts';
 
 /**
  * 一件东西的美术规格。
@@ -35,8 +36,14 @@ import { registerAngledUnitArt } from '../angled-units.ts';
  * 27 行和计划文档的总账一一对得上，少一行立刻能看出来。
  */
 interface Spec {
-  /** 画法。`null` = 还没画。 */
-  paint: AngledUnitPainter | null;
+  /**
+   * 画法。`null` = 还没画。
+   *
+   * 签名和修真包一样：**画完返回命中框**（一个盖住身体的四边形）。
+   * 战棋靠格心判定，不需要精确轮廓——但那个框不能是空的，否则斜俯视的
+   * 遮挡排序和轮廓采样都会出问题。
+   */
+  paint: ((ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts) => void) | null;
   ringRx: number;
   ringRy: number;
   hitTop: number;
@@ -60,7 +67,7 @@ const BLOOD_SPECS: Record<string, Spec> = {
 
 /** 骨系三兵：骸骨 → 尸骸 → 不详（**平时站地上**，不是空中单位）。 */
 const BONE_SPECS: Record<string, Spec> = {
-  'bone-skeleton': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 24 },
+  'bone-skeleton': { paint: paintBoneSkeleton, ringRx: 10.2, ringRy: 4.4, hitTop: 23 },
   'bone-corpse': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 23 },
   'bone-unnamed': { paint: null, ringRx: 10.5, ringRy: 4.5, hitTop: 26 },
 };
@@ -132,7 +139,13 @@ export function registerDarkTurmoilArt(): void {
   if (registered) return;
   registered = true;
   for (const [id, spec] of Object.entries(DARK_TURMOIL_SPECS)) {
-    if (!spec.paint) continue;
-    registerAngledUnitArt(id, spec.paint);
+    const paint = spec.paint;
+    if (!paint) continue;
+    registerAngledUnitArt(id, (ctx, opts) => {
+      paint(ctx, opts);
+      /* 命中框：盖住身体的一个四边形（宽 = 环半径的 55%，高 = hitTop）。 */
+      const w = spec.ringRx * 0.55;
+      return [[-w, -spec.hitTop], [w, -spec.hitTop], [w, 0], [-w, 0]];
+    });
   }
 }

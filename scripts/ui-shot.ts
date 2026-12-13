@@ -1477,7 +1477,22 @@ if (ARGS.includes('angled')) {
     const THRALLS = ['bronze-guard', 'puppet-wreck', 'shadow-guard', 'horn-guard', 'puppet-master', 'soul-hooker', 'blood-medic'];
     const EMPEROR = ['corpse-emperor', 'mortal-immortal', 'slumber-site', 'imperial-stele', 'funerary-urn'];
 
-    if (ARGS.includes('shadows')) {
+    if (ARGS.some((a) => a.startsWith('solo='))) {
+      /*
+       * `solo=<id>`：**只摆一件、摆在正中**，用来实机放大看细节。
+       * 后面的 `solo=` 块会点三次放大按钮，再只截那一格放大 5 倍。
+       */
+      const id = ARGS.find((a) => a.startsWith('solo='))!.slice(5);
+      add2(`solo-${id}`, id, 6, 6);
+      /*
+       * 并排放一个修士做参照 —— 这个包的第一判据是"和修真同框分不分得开"，
+       * 只看一件东西没法判断大小和调子对不对。修士是 A 方（玩家）。
+       */
+      add2('solo-ref-qi', 'qi-cultivator', 4, 6, 'A');
+      add2('solo-ref-sword', 'sword-cultivator', 8, 6, 'A');
+      scene.units = [...scene.units, ...placed] as never;
+      console.log('[darkturmoil] 单件特写:', id);
+    } else if (ARGS.includes('shadows')) {
       drop(SHADOWS, 3, 3, 3);
       scene.units = [...scene.units, ...placed] as never;
       console.log('[darkturmoil] 影系三件');
@@ -1566,6 +1581,24 @@ if (ARGS.includes('angled')) {
    * `air` 档：不用整盘截图，而是问页面两个修士**在屏幕上的矩形**，
    * 只截那一块并放大 4 倍。整盘图里修士只有二十来像素，腿和云全糊在一起。
    */
+  /*
+   * `solo=<id>` 档：先点界面上的放大按钮，再只截**那一格**并放大 6 倍。
+   * 整盘图里一个兵只有二十来像素，骨头缝、牙、爪全糊在一起，
+   * 拿它判断"风格对不对"是自欺欺人（修真包踩过）。
+   */
+  if (ARGS.some((a) => a.startsWith('solo='))) {
+    for (let i = 0; i < 3; i += 1) { await click('[data-act="zoom-in"]'); await sleep(120); }
+    await sleep(400);
+    const box = await evaluate(`(() => {
+      var a = window.__boardPoint.of(3, 6), b = window.__boardPoint.of(9, 6);
+      if (!a || !b) return null;
+      var top = Math.min(a.clientY, b.clientY);
+      return { x: Math.min(a.clientX, b.clientX) - 55, y: top - 80,
+               width: Math.abs(b.clientX - a.clientX) + 110, height: 130 };
+    })()`) as { x: number; y: number; width: number; height: number } | null;
+    if (box) await shot('30-solo', { ...box, scale: 6 });
+    else console.log('[solo] 拿不到坐标');
+  }
   if (ARGS.some((a) => a === "air" || a.startsWith("air="))) {
     await click('[data-act="zoom-in"]');
     await sleep(250);
@@ -1852,16 +1885,24 @@ if (ARGS.includes('angled')) {
      */
     if (ARGS.includes('darkturmoil') && (ARGS.includes('shadows') || ARGS.includes('blood')
       || ARGS.includes('bones') || ARGS.includes('weird'))) {
-      const scale = ARGS.includes('empty') ? 9 : 6;
+      /*
+       * 三件排一行（间隔 3 格），特写框要罩住**整行**：
+       * 摆位是 x = 3/6/9、y = 3，所以框从 (1,2) 到 (10,5)。
+       * `height` 必须按同样的比例放大，否则会被拉成一条窄长条
+       * （2026-12-13 第一次写成固定 +60 高度，截出来是一条缝）。
+       */
+      const pad = 30;
       const box = await evaluate(`(() => {
-        var a = window.__boardPoint.of(2, 2), b = window.__boardPoint.of(8, 4);
+        var a = window.__boardPoint.of(1, 2), b = window.__boardPoint.of(10, 5);
         if (!a || !b) return null;
-        var pad = 40;
-        return { x: a.clientX - pad, y: a.clientY - pad - 40,
-                 width: Math.abs(b.clientX - a.clientX) + pad * 2,
-                 height: Math.abs(b.clientY - a.clientY) + pad * 2 + 60 };
+        var pad = ${pad};
+        var w = Math.abs(b.clientX - a.clientX) + pad * 2;
+        var h = Math.abs(b.clientY - a.clientY) + pad * 2;
+        return { x: a.clientX - pad, y: a.clientY - pad - 30,
+                 width: w, height: h + 40 };
       })()`) as { x: number; y: number; width: number; height: number } | null;
-      if (box) await shot('30-darkturmoil-closeup', { ...box, scale });
+      /* scale = 像素放大倍数：3 件横排要看清细节，给 12。 */
+      if (box) await shot('30-darkturmoil-closeup', { ...box, scale: 12 });
       else console.log('[darkturmoil] 拿不到坐标，特写跳过');
     }
     if (ARGS.includes('darkturmoil') && (ARGS.includes('thralls') || ARGS.includes('emperor'))) {
