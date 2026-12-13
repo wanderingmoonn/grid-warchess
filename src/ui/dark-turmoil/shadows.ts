@@ -572,6 +572,13 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
       ry: number;
       /** 带宽（光有多厚） */
       band: number;
+      /**
+       * 翕张：扇形张角的呼吸幅度（占 fan 的比例）。
+       * 0.18 = 张角在 ±18% 之间缓慢收放。
+       */
+      breathe: number;
+      /** 翕张周期（秒），和扫动周期错开 */
+      breathePeriod: number;
     };
 
     /*
@@ -596,19 +603,22 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
      */
     const beams: readonly Beam[] = [
       {
-        base: 2.30, span: 4.05, period: 11.3, fan: 2.35, phase: 0,
+        base: 2.30, span: 4.05, period: 19.1, fan: 2.35, phase: 0,
         rgb: [136, 26, 28], alpha: 0.62, bloom: 0.22,
         rx: 8.0, ry: 9.6, band: 3.0,
+        breathe: 0.22, breathePeriod: 8.7,
       },
       {
-        base: 1.45, span: 4.30, period: 7.9, fan: 1.95, phase: 1.9,
+        base: 1.45, span: 4.30, period: 13.3, fan: 1.95, phase: 1.9,
         rgb: [186, 40, 32], alpha: 0.66, bloom: 0.26,
         rx: 7.2, ry: 8.9, band: 2.6,
+        breathe: 0.18, breathePeriod: 11.7,
       },
       {
-        base: 0.55, span: 3.85, period: 13.7, fan: 2.15, phase: 3.6,
+        base: 0.55, span: 3.85, period: 23.9, fan: 2.15, phase: 3.6,
         rgb: [238, 78, 52], alpha: 0.54, bloom: 0.28,
         rx: 6.6, ry: 8.2, band: 2.4,
+        breathe: 0.26, breathePeriod: 15.1,
       },
     ];
 
@@ -616,11 +626,11 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
      * 画一束光：一段**渐隐的环带**（无硬边，见 §十七），
      * 起止角由 `center` 和 `fan` 决定。
      */
-    const drawBeam = (b: Beam, center: number, alpha: number): void => {
-      const from = center - b.fan / 2;
-      const to = center + b.fan / 2;
+    const drawBeam = (b: Beam, center: number, fan: number, band: number, alpha: number): void => {
+      const from = center - fan / 2;
+      const to = center + fan / 2;
       const mid = (b.rx + b.ry) / 2;
-      const g = ctx.createRadialGradient(0, -10.0, mid - b.band, 0, -10.0, mid + b.band);
+      const g = ctx.createRadialGradient(0, -10.0, mid - band, 0, -10.0, mid + band);
       const [r, gg, bb] = b.rgb;
       /* 两端 alpha 0 = 没有硬边；这是 §十七 那条规律的直接复用。 */
       g.addColorStop(0, `rgba(${r},${gg},${bb},0)`);
@@ -631,11 +641,11 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
 
       ctx.save();
       ctx.shadowColor = `rgba(${r},${gg},${bb},${(alpha * 0.7).toFixed(3)})`;
-      ctx.shadowBlur = (b.band * 10) * k;
+      ctx.shadowBlur = (band * 10) * k;
       ctx.beginPath();
       ctx.ellipse(0, -10.0, b.rx, b.ry, 0, from, to);
       ctx.strokeStyle = g;
-      ctx.lineWidth = b.band * 2;
+      ctx.lineWidth = band * 2;
       ctx.lineCap = 'round';
       ctx.stroke();
       ctx.restore();
@@ -655,7 +665,23 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
        * 也让三束光的强弱此起彼伏，不整齐。
        */
       const alpha = b.alpha + b.bloom * (1 - Math.abs(swing));
-      drawBeam(b, center, alpha);
+
+      /*
+       * ── 翕张（用户 2026-12-13：「再来一些缓慢的翕张」）──────────
+       *
+       * 扇形**张角**和**带宽**一起缓慢收放，像呼吸。
+       *
+       * ⚠️ 翕张周期必须和扫动周期**错开**（8.7 / 11.7 / 15.1 vs 19.1 / 13.3 / 23.9），
+       * 否则会读成"光在涨缩着转"——那就变成机械的定时器了。
+       * 两者频率不同，光的形状每一帧都是新的，这才是"活"。
+       *
+       * 幅度也不同（0.18 / 0.22 / 0.26），三束不整齐。
+       */
+      const breath = Math.sin((t / b.breathePeriod) * TAU + b.phase * 1.7);
+      const fan = b.fan * (1 + b.breathe * breath);
+      const band = b.band * (1 + b.breathe * 0.55 * breath);
+      /* 张开时略亮（光多了，自然亮），收缩时略暗 */
+      drawBeam(b, center, fan, band, alpha * (0.9 + 0.1 * breath));
     }
   }
 
