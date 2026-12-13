@@ -29,6 +29,7 @@ import { registerAngledUnitArt, registerAnimatedUnitArt } from '../angled-units.
 import { paintBoneCorpse, paintBoneSkeleton, paintBoneUnnamed } from './bones.ts';
 import { paintDescendant, paintKindred, paintOffspring } from './kindred.ts';
 import { paintBlackCocoon, paintBlackLocust, paintUnnamable } from './unnamable.ts';
+import { paintBronzeGuard, paintHornGuard, paintPuppetWreck, paintShadowGuard } from './guards.ts';
 import { paintShade, paintShadowBeast, paintShadowLord } from './shadows.ts';
 import { paintBloodCore, paintBloodPool, paintFlesh } from './blood.ts';
 
@@ -100,10 +101,10 @@ const KINDRED_SPECS: Record<string, Spec> = {
 
 /** 卫系（傀儡仆从）七件：青铜 + 锈，和上面五套血肉是两套材质。 */
 const THRALL_SPECS: Record<string, Spec> = {
-  'bronze-guard': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 24 },
-  'puppet-wreck': { paint: null, ringRx: 8.4, ringRy: 3.8, hitTop: 12 },
-  'shadow-guard': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 24 },
-  'horn-guard': { paint: null, ringRx: 10.4, ringRy: 4.5, hitTop: 26 },
+  'bronze-guard': { paint: paintBronzeGuard, ringRx: 10.4, ringRy: 4.5, hitTop: 24 },
+  'puppet-wreck': { paint: paintPuppetWreck, ringRx: 9.8, ringRy: 4.2, hitTop: 20 },
+  'shadow-guard': { paint: paintShadowGuard, ringRx: 10.3, ringRy: 4.5, hitTop: 24 },
+  'horn-guard': { paint: paintHornGuard, ringRx: 10.4, ringRy: 4.5, hitTop: 26 },
   'puppet-master': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
   'soul-hooker': { paint: null, ringRx: 10.3, ringRy: 4.5, hitTop: 25 },
   'blood-medic': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 25 },
