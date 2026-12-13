@@ -39,6 +39,7 @@
  */
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { IMPERIAL_RUNE_SEEDS, paintRunes } from './runes.ts';
+import { paintShadowStrand } from './shadow-strand.ts';
 
 const EDGE = '#0d0709';
 
@@ -531,29 +532,61 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
    * 我第一版画在 y=10~12，云跑到了画面外。
    */
   if (opts.airborne) {
-    const g = ctx.createRadialGradient(0.5, 0.6, 1.0, 0.5, 0.6, 10.0);
-    g.addColorStop(0, 'rgba(52,8,14,0.66)');
-    g.addColorStop(0.55, 'rgba(34,6,12,0.38)');
-    g.addColorStop(1, 'rgba(20,4,8,0)');
-    ctx.beginPath();
-    ctx.ellipse(0.5, 0.6, 9.0, 3.4, 0, 0, Math.PI * 2);
-    ctx.fillStyle = g;
-    ctx.fill();
-    for (const [cx, cy, rx, ry, a] of [
-      [0.0, 0.4, 7.6, 2.5, 0.6],
-      [-3.8, 1.0, 4.4, 1.6, 0.5],
-      [4.4, 0.8, 4.8, 1.7, 0.46],
-      [1.5, -0.8, 3.6, 1.3, 0.4],
-    ] as const) {
-      const cg = ctx.createRadialGradient(cx, cy - ry * 0.4, 0.4, cx, cy, rx);
-      cg.addColorStop(0, `rgba(96,18,24,${a})`);
-      cg.addColorStop(0.6, `rgba(58,10,16,${a * 0.7})`);
-      cg.addColorStop(1, 'rgba(30,6,10,0)');
+    /*
+     * ═══ **会流动的黑红云**（2026-12-14 作者：仙帝脚底下的云不会动，
+     *     9 级修士的云的颜色都是在变换的）═══
+     *
+     * 修士 9 级（渡劫）的云是**七彩流动**的：色相跟 `opts.time` 走，
+     * 相邻两团差 60°（`cloudFill(i / 6, ...)`），速度 0.35 圈/秒。
+     *
+     * 仙帝凌驾于 9 级之上，所以**同一套"流动"，只是色相收在黑红里**：
+     *
+     *   · 色相在 **350°~20°**（红 → 暗红 → 酒红 → 回红）之间转
+     *   · 相邻两团差 **30°**（比修士窄，因为只有红系）
+     *   · 速度 **0.22 圈/秒**（比修士慢——它是"苟延残喘"的，不是"天地异色"的）
+     *
+     * > **"会动"本身就是等级的信号。**
+     * > 不动的云 = 只是"飞着"；会流动的云 = "这个东西的层级不一样"。
+     */
+    const hueTurn = (t * 0.22) % 1;
+    /** 一团云：色相在红系里走，亮度也轻微起伏 */
+    const cloudFill = (offset: number, light: number, a: number): string => {
+      const h = 352 + ((hueTurn * 360 + offset) % 42);   /* 352° → 394°(=34°)，全在红系 */
+      /*
+       * ⚠️ **云要"透"不能"实"**（2026-12-14）。
+       * 第一版 alpha 0.4~0.52、亮度 26% —— 读成"脚下一坨橙色的泥"。
+       * 云的亮度要**低**（12~18%，是暗的），alpha 也要低（0.2 上下），
+       * 这样它读成"雾"而不是"固体"。
+       */
+      return `hsla(${h.toFixed(0)}, 62%, ${light}%, ${a.toFixed(3)})`;
+    };
+    /* 底光（一片大范围的暗红，也跟着色相走） */
+    {
+      const h = 352 + ((hueTurn * 360) % 42);
+      const g = ctx.createRadialGradient(0.5, 0.6, 1.0, 0.5, 0.6, 10.0);
+      g.addColorStop(0, `hsla(${h.toFixed(0)}, 60%, 17%, 0.5)`);
+      g.addColorStop(0.55, `hsla(${h.toFixed(0)}, 56%, 11%, 0.3)`);
+      g.addColorStop(1, 'rgba(20,4,8,0)');
       ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = cg;
+      ctx.ellipse(0.5, 0.6, 9.0, 3.4, 0, 0, Math.PI * 2);
+      ctx.fillStyle = g;
       ctx.fill();
     }
+    /* 六团云，相邻差 30°，各自也在变色 */
+    const cloud: Array<[number, number, number, number, number]> = [
+      [0.0, 0.4, 7.6, 2.5, 0.44],
+      [-4.0, 1.0, 4.4, 1.6, 0.38],
+      [4.6, 0.8, 4.8, 1.7, 0.36],
+      [1.6, -0.8, 3.8, 1.4, 0.33],
+      [-2.0, -0.4, 3.2, 1.2, 0.30],
+      [3.0, 1.6, 3.0, 1.1, 0.28],
+    ];
+    cloud.forEach(([cx, cy, rx, ry, a], i) => {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = cloudFill(i * 7, 19 + i * 2.5, a);
+      ctx.fill();
+    });
   } else {
     ctx.beginPath();
     ctx.ellipse(0.5, 0.6, 5.6, 2.2, 0, 0, Math.PI * 2);
@@ -572,16 +605,23 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
    * `lift` 是飞行抬升（air 时 5.4），地面单位就是 0。
    */
   /* 腿（袍子不画腿，要单独画——下摆到 -6.2 就结束了） */
-  drawLegs(ctx, shade('#3a1418', -0.34), shade('#3a1418', -0.12), EDGE);
-  drawRobedBody(ctx, '#3a1418', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
+  drawLegs(ctx, shade('#4a161c', -0.34), shade('#4a161c', -0.12), EDGE);
+  drawRobedBody(ctx, '#4a161c', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
 
   /* ═══ 面部：一团暗影笼罩 ═══ */
   {
     const hx = 0.1 + 0.6;
     const g = ctx.createRadialGradient(hx + 0.2, BODY.headY - 0.4, 0.4, hx, BODY.headY + 0.2, 3.2);
-    g.addColorStop(0, 'rgba(6,3,8,0.98)');
-    g.addColorStop(0.5, 'rgba(14,6,14,0.93)');
-    g.addColorStop(1, 'rgba(24,10,20,0)');
+    /*
+     * ⚠️ **暗影不能是"一块纯黑"**（2026-12-14）。
+     * 第一版 alpha 0.98，读成"头被涂黑了"。
+     *
+     * 现在 0.86~0.92，留一点底下的轮廓——
+     * 玩家能看到"那里有个头，但看不清脸"，这才是"笼罩"。
+     */
+    g.addColorStop(0, 'rgba(10,4,10,0.9)');
+    g.addColorStop(0.5, 'rgba(18,6,14,0.84)');
+    g.addColorStop(1, 'rgba(30,10,20,0)');
     ctx.beginPath();
     ctx.ellipse(hx, BODY.headY + 0.2, 2.4, 2.6, 0.1, 0, Math.PI * 2);
     ctx.fillStyle = g;
@@ -594,7 +634,7 @@ export function paintCorpseEmperor(ctx: CanvasRenderingContext2D, opts: AngledUn
   }
 
   /* ═══ 道冠（照修士 `drawCrown` 的 1 级：束髻 + 金簪），但暗金 ═══ */
-  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#3a1418', EDGE, 1);
+  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#4a161c', EDGE, 1);
 
   /* ═══ 金色符文 ═══ */
   paintRunes(ctx, IMPERIAL_RUNE_SEEDS, t, 'gold');
@@ -624,14 +664,44 @@ export function paintMortalImmortal(ctx: CanvasRenderingContext2D, opts: AngledU
 
   const t = opts.time ?? 0;
 
-  ctx.beginPath();
-  ctx.ellipse(0.5, 0.5, 4.6, 1.8, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(30,10,14,0.36)';
-  ctx.fill();
+  /*
+   * ⚠️ **红尘仙也要云**（2026-12-14 作者：「红尘仙脚底下的黑云也没画」）。
+   *
+   * 它是 `flight: false`（属性表对 8 级修士），但**作者要它有云**——
+   * 因为"读过碑的修士"已经和仙帝是同一条路上的东西，
+   * **它也该悬空**，只是不飞那么高。
+   *
+   * 云和仙帝同一套"会流动"，但**慢一半、暗一些**——
+   * 它还没到"帝"的层级。
+   */
+  if (opts.airborne) {
+    const hueTurn = (t * 0.14) % 1;
+    const cloudFill = (offset: number, light: number, a: number): string => {
+      const h = 352 + ((hueTurn * 360 + offset) % 42);
+      return `hsla(${h.toFixed(0)}, 55%, ${light}%, ${a.toFixed(3)})`;
+    };
+    const cloud: Array<[number, number, number, number, number]> = [
+      [0.0, 0.4, 6.4, 2.2, 0.40],
+      [-3.4, 0.9, 3.8, 1.4, 0.34],
+      [4.0, 0.7, 4.0, 1.5, 0.33],
+      [1.4, -0.7, 3.2, 1.2, 0.30],
+    ];
+    cloud.forEach(([cx, cy, rx, ry, a], i) => {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = cloudFill(i * 8, 16 + i * 2.5, a);
+      ctx.fill();
+    });
+  } else {
+    ctx.beginPath();
+    ctx.ellipse(0.5, 0.5, 4.6, 1.8, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(30,10,14,0.36)';
+    ctx.fill();
+  }
 
   /* 道袍（**原样抄的**），比仙帝多一点红——它还没老透 */
-  drawLegs(ctx, shade('#4a1a1e', -0.34), shade('#4a1a1e', -0.12), EDGE);
-  drawRobedBody(ctx, '#4a1a1e', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
+  drawLegs(ctx, shade('#5e2024', -0.34), shade('#5e2024', -0.12), EDGE);
+  drawRobedBody(ctx, '#5e2024', EDGE, { air: false, ghost: false, top: BODY.chest, lean: 0.6 });
 
   /* 脸（**有脸** —— 和仙帝的唯一差别） */
   drawHead(ctx, 0.1 + 0.6, BODY.headY, '#a89286', '#86706a', EDGE);
@@ -641,7 +711,7 @@ export function paintMortalImmortal(ctx: CanvasRenderingContext2D, opts: AngledU
   ctx.fillRect(0.1 + 0.6 + 0.62, BODY.headY + 0.12, 0.26, 0.3);
 
   /* 头发 + 束髻（`drawCrown` 的 1 级） */
-  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#4a1a1e', EDGE, 1);
+  drawCrown(ctx, 0.1 + 0.6, BODY.headY, '#5e2024', EDGE, 1);
 
   /* 金色符文（比仙帝疏一些） */
   paintRunes(ctx, IMPERIAL_RUNE_SEEDS.slice(0, 5), t, 'gold');
@@ -668,10 +738,33 @@ export function paintSlumberSite(ctx: CanvasRenderingContext2D, opts: AngledUnit
 
   const t = opts.time ?? 0;
 
-  /* ① 外缘：翻起的土（亮一档） */
+  /* ═══ ① 外缘：翻起的土（**不规则**）═══
+   *
+   * ⚠️ 作者 2026-12-14：「沉眠地现在只是**一个圆坑**，画不规则一些。」
+   *
+   * 椭圆 = 人工挖的坑。而这个地方是"仙帝躺了不知多久"的地方——
+   * 它的边缘应该是**塌的、被压变形了的、有几处垮下去的**。
+   *
+   * 画法：用一串**不等长的半径**（余弦 + 几个随机的尖）绕一圈，
+   * 得到一个"凹陷的、边缘不齐的"形状。
+   */
+  const rimPt = (i: number): [number, number] => {
+    const a = (i / 20) * Math.PI * 2;
+    /* 基础半径在 0.82~1.0 之间抖，再加两处"垮掉"的大缺口 */
+    let r = 0.9 + Math.cos(a * 3 + 0.7) * 0.07 + Math.cos(a * 5 - 1.2) * 0.045;
+    if (a > 2.2 && a < 2.9) r -= 0.13;      /* 左下垮一块 */
+    if (a > 5.3 && a < 5.9) r -= 0.10;      /* 右上垮一块 */
+    return [0.4 + Math.cos(a) * 8.6 * r, 0.6 + Math.sin(a) * 3.7 * r];
+  };
   ctx.beginPath();
-  ctx.ellipse(0.4, 0.6, 8.6, 3.6, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#4a3a30';
+  const p0 = rimPt(0);
+  ctx.moveTo(p0[0], p0[1]);
+  for (let i = 1; i <= 20; i += 1) {
+    const p = rimPt(i);
+    ctx.lineTo(p[0], p[1]);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#5e4a3a';
   ctx.fill();
   ctx.strokeStyle = EDGE;
   ctx.lineWidth = 0.55;
@@ -686,10 +779,23 @@ export function paintSlumberSite(ctx: CanvasRenderingContext2D, opts: AngledUnit
     ctx.fill();
   }
 
-  /* ② 内壁：往下收（暗一档） */
+  /* ② 内壁：往下收（暗一档，**也不规则**） */
+  const inPt = (i: number): [number, number] => {
+    const a = (i / 20) * Math.PI * 2;
+    let r = 0.88 + Math.cos(a * 3 - 0.4) * 0.08 + Math.cos(a * 4 + 1.6) * 0.05;
+    if (a > 2.2 && a < 2.9) r -= 0.14;
+    if (a > 5.3 && a < 5.9) r -= 0.11;
+    return [0.4 + Math.cos(a) * 6.6 * r, 1.1 + Math.sin(a) * 2.8 * r];
+  };
   ctx.beginPath();
-  ctx.ellipse(0.4, 1.1, 6.6, 2.7, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#241a16';
+  const q0 = inPt(0);
+  ctx.moveTo(q0[0], q0[1]);
+  for (let i = 1; i <= 20; i += 1) {
+    const q = inPt(i);
+    ctx.lineTo(q[0], q[1]);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#2e2018';
   ctx.fill();
   ctx.strokeStyle = 'rgba(12,8,8,0.7)';
   ctx.lineWidth = 0.5;
@@ -753,9 +859,16 @@ export function paintFuneraryUrn(ctx: CanvasRenderingContext2D, opts: AngledUnit
 
   /* 瓮身（上收下鼓） */
   const g = ctx.createLinearGradient(-4.5, -13, 4.5, 0);
-  g.addColorStop(0, '#5e4a3c');
-  g.addColorStop(0.45, '#4a382c');
-  g.addColorStop(1, '#2e231b');
+  /*
+   * ⚠️ 陶色**提亮 + 加红**（2026-12-14 作者：「这几个东西都太黑了，
+   * 只能看到个轮廓，看不出内容来，**让红的部分多一些**」）。
+   *
+   * 原来 `#5e4a3c → #2e231b` 全是暗褐，在一格里只是个黑陶。
+   * 现在偏红褐（陶土本来就是红的），并且把明暗差拉大。
+   */
+  g.addColorStop(0, '#8a5a44');
+  g.addColorStop(0.4, '#6e4030');
+  g.addColorStop(1, '#3e2218');
   ctx.beginPath();
   ctx.moveTo(-2.4, -12.6);
   ctx.bezierCurveTo(-4.6, -11.4, -5.6, -8.4, -5.2, -5.6);
@@ -859,13 +972,14 @@ export function paintImperialStele(ctx: CanvasRenderingContext2D, opts: AngledUn
   ctx.fill();
   poly(ctx, [
     [-4.6, -0.1], [4.8, -0.3], [4.2, -2.0], [-4.0, -1.8],
-  ], '#3e3428', EDGE, 0.5);
+  ], '#5a4a38', EDGE, 0.5);
 
   /* 碑身（上窄下宽，顶不平） */
   const g = ctx.createLinearGradient(-3.6, -21, 3.6, -2);
-  g.addColorStop(0, '#6a6058');
-  g.addColorStop(0.5, '#544c44');
-  g.addColorStop(1, '#38322c');
+  /* 碑石提亮（原来太暗，字读不出来） */
+  g.addColorStop(0, '#8c8074');
+  g.addColorStop(0.5, '#6e6458');
+  g.addColorStop(1, '#4a423a');
   ctx.beginPath();
   ctx.moveTo(-3.5, -2.0);
   ctx.lineTo(-3.2, -18.6);
@@ -932,6 +1046,41 @@ export function paintImperialStele(ctx: CanvasRenderingContext2D, opts: AngledUn
   ctx.strokeStyle = 'rgba(16,12,10,0.7)';
   ctx.lineWidth = 0.36;
   ctx.stroke();
+
+  /*
+   * ═══ ⑤ **缠在碑上的暗影条**（2026-12-14 作者：复用一些暗影条）═══
+   *
+   * 碑是"知识污染"的源头，但它自己不发光——
+   * **它是被暗影缠住的**：读它的人会被暗影吞掉。
+   *
+   * 三条，从碑底绕到碑顶（"往上爬"的走向，暗示污染在扩散）。
+   */
+  const strands: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+    [[-5.4, -1.6], [-2.2, -7.4], [2.6, -10.2], [4.6, -6.0]],
+    [[-3.8, -12.6], [1.4, -15.4], [-2.4, -18.4], [-4.4, -14.2]],
+    [[4.0, -3.2], [1.2, -8.8], [-2.8, -12.0], [-1.2, -16.4]],
+  ];
+  for (const [i, st] of strands.entries()) {
+    paintShadowStrand(ctx, st, 1.2, 0.56, t, (i + 1) * 1.9, 0);
+  }
+
+  /*
+   * ═══ ⑥ **浮动金色符文**（复用帝系的 `paintRunes`）═══
+   *
+   * 作者：「成帝碑复用一下浮动金色符文，复用一些暗影条。」
+   *
+   * 碑面上的金字是"刻着的"（不会动）；**飘在碑周围的金字是"活的"**。
+   * 两者都有，才读成"这块石头在往外面吐字"。
+   *
+   * 用比仙帝**更小、更贴碑**的一组位置（它只是碑，不是帝）。
+   */
+  paintRunes(ctx, [
+    [-6.2, -18.0, 0.8, 0.4, 5.9],
+    [6.0, -16.4, 0.75, -0.7, 7.1],
+    [-5.8, -12.0, 0.7, 1.0, 6.3],
+    [6.4, -10.2, 0.72, 1.7, 8.5],
+    [-3.2, -21.0, 0.62, -1.2, 7.7],
+  ], t, 'gold');
 
   ctx.restore();
 }
