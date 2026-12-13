@@ -27,6 +27,7 @@
 import type { AngledUnitPaintOpts } from '../angled-units.ts';
 import { registerAngledUnitArt } from '../angled-units.ts';
 import { paintBoneSkeleton } from './bones.ts';
+import { paintShade, paintShadowBeast, paintShadowLord } from './shadows.ts';
 
 /**
  * 一件东西的美术规格。
@@ -51,9 +52,9 @@ interface Spec {
 
 /** 影系三兵：蚀影（地面）→ 暗影（空中）→ 影主（空中）。 */
 const SHADOW_SPECS: Record<string, Spec> = {
-  'shadow-beast': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 16 },
-  'shade': { paint: null, ringRx: 10.2, ringRy: 4.4, hitTop: 24 },
-  'shadow-lord': { paint: null, ringRx: 10.5, ringRy: 4.5, hitTop: 26 },
+  'shadow-beast': { paint: paintShadowBeast, ringRx: 10.6, ringRy: 4.6, hitTop: 18 },
+  'shade': { paint: paintShade, ringRx: 10.2, ringRy: 4.4, hitTop: 28 },
+  'shadow-lord': { paint: paintShadowLord, ringRx: 10.8, ringRy: 4.7, hitTop: 30 },
 };
 
 /** 血系三兵：淤血（贴地）→ 血肉（站）→ 血核（站）。 */

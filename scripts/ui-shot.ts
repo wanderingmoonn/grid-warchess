@@ -1470,6 +1470,11 @@ if (ARGS.includes('angled')) {
         add2(`dt-${list[i]}`, list[i]!, baseX + (i % cols) * COL_GAP, baseY + Math.floor(i / cols) * ROW_GAP);
       }
     };
+    /*
+     * `shadows` 这一组按**上中下竖排**摆，不横排（2026-12-13）。
+     * 三件横排要跨 7 格，透视下最右边那件必被画面裁掉；
+     * 竖排只占 3 格高，取景框好框，也符合"贴地 → 浮起 → 浮更高"的阅读顺序。
+     */
     const SHADOWS = ['shadow-beast', 'shade', 'shadow-lord'];
     const BLOOD = ['blood-pool', 'flesh', 'blood-core'];
     const BONES = ['bone-skeleton', 'bone-corpse', 'bone-unnamed'];
@@ -1506,9 +1511,12 @@ if (ARGS.includes('angled')) {
       scene.units = [...scene.units, ...placed] as never;
       console.log('[darkturmoil] 单件特写:', id);
     } else if (ARGS.includes('shadows')) {
-      drop(SHADOWS, 3, 3, 3);
+      /* 竖排：同一列（x=5），从上到下三格间距 3（影主最高，要留头顶空间） */
+      add2('dt-shadow-beast', 'shadow-beast', 5, 2);
+      add2('dt-shade', 'shade', 5, 5);
+      add2('dt-shadow-lord', 'shadow-lord', 5, 8);
       scene.units = [...scene.units, ...placed] as never;
-      console.log('[darkturmoil] 影系三件');
+      console.log('[darkturmoil] 影系三件（竖排）');
     } else if (ARGS.includes('blood')) {
       drop(BLOOD, 3, 3, 3);
       scene.units = [...scene.units, ...placed] as never;
@@ -1914,7 +1922,7 @@ if (ARGS.includes('angled')) {
        */
       const pad = 30;
       const box = await evaluate(`(() => {
-        var a = window.__boardPoint.of(1, 2), b = window.__boardPoint.of(10, 5);
+        var a = window.__boardPoint.of(2, 1), b = window.__boardPoint.of(8, 10);
         if (!a || !b) return null;
         var pad = ${pad};
         var w = Math.abs(b.clientX - a.clientX) + pad * 2;
