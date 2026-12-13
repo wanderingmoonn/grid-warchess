@@ -1482,14 +1482,29 @@ if (ARGS.includes('angled')) {
     const THRALLS = ['bronze-guard', 'puppet-wreck', 'shadow-guard', 'horn-guard', 'puppet-master', 'soul-hooker', 'blood-medic'];
     const EMPEROR = ['corpse-emperor', 'mortal-immortal', 'slumber-site', 'imperial-stele', 'funerary-urn'];
 
-    if (ARGS.some((a) => a.startsWith('solo='))) {
+    if (ARGS.some((a) => a.startsWith('solo=')) || ARGS.some((a) => a.startsWith('solo-air='))) {
 
       /*
        * `solo=<id>`：**只摆一件、摆在正中**，用来实机放大看细节。
        * 后面的 `solo=` 块会点三次放大按钮，再只截那一格放大 5 倍。
        */
-      const id = ARGS.find((a) => a.startsWith('solo='))!.slice(5);
+      /*
+       * `solo-air=<id>`：**在 solo 的基础上把这个单位放到空中层**，
+       * 用来验「腾空」的美术（黑云、地面投影、血条位置）。
+       *
+       * 引擎靠 `unit.layer === 'air'` 判腾空，并把 `y` 抬高 10，
+       * 所以这里只改 layer，抬升由引擎自己做（别手动改 y，
+       * 那会和血条、阵营环的偏移算两遍）。
+       */
+      const soloAir = ARGS.some((a) => a.startsWith('solo-air='));
+      const id = soloAir
+        ? ARGS.find((a) => a.startsWith('solo-air='))!.slice(9)
+        : ARGS.find((a) => a.startsWith('solo='))!.slice(5);
       add2(`solo-${id}`, id, 6, 6);
+      if (soloAir) {
+        (placed[placed.length - 1] as { layer?: string }).layer = 'air';
+        console.log('[darkturmoil] 腾空版:', id);
+      }
       /*
        * 并排放一个修士做参照 —— 这个包的第一判据是"和修真同框分不分得开"，
        * 只看一件东西没法判断大小和调子对不对。修士是 A 方（玩家）。
@@ -1608,7 +1623,7 @@ if (ARGS.includes('angled')) {
    * 整盘图里一个兵只有二十来像素，骨头缝、牙、爪全糊在一起，
    * 拿它判断"风格对不对"是自欺欺人（修真包踩过）。
    */
-  if (ARGS.some((a) => a.startsWith('solo='))) {
+  if (ARGS.some((a) => a.startsWith('solo=')) || ARGS.some((a) => a.startsWith('solo-air='))) {
 
     for (let i = 0; i < 3; i += 1) { await click('[data-act="zoom-in"]'); await sleep(120); }
     await sleep(400);

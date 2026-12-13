@@ -26,7 +26,7 @@
  */
 import type { AngledUnitHitQuad, AngledUnitPaintOpts } from '../angled-units.ts';
 import { registerAngledUnitArt, registerAnimatedUnitArt } from '../angled-units.ts';
-import { paintBoneCorpse, paintBoneSkeleton } from './bones.ts';
+import { paintBoneCorpse, paintBoneSkeleton, paintBoneUnnamed } from './bones.ts';
 import { paintShade, paintShadowBeast, paintShadowLord } from './shadows.ts';
 import { paintBloodCore, paintBloodPool, paintFlesh } from './blood.ts';
 
@@ -78,7 +78,7 @@ const BLOOD_SPECS: Record<string, Spec> = {
 const BONE_SPECS: Record<string, Spec> = {
   'bone-skeleton': { paint: paintBoneSkeleton, ringRx: 10.6, ringRy: 4.6, hitTop: 23 },
   'bone-corpse': { paint: paintBoneCorpse, ringRx: 10.6, ringRy: 4.6, hitTop: 23 },
-  'bone-unnamed': { paint: null, ringRx: 10.5, ringRy: 4.5, hitTop: 26 },
+  'bone-unnamed': { paint: paintBoneUnnamed, ringRx: 11.0, ringRy: 4.7, hitTop: 28 },
 };
 
 /** 诡异系：黑蝗（空中）/ 黑茧（建筑，不动）/ 诡异（空中）。 */

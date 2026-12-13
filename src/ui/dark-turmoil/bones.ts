@@ -574,11 +574,33 @@ export function paintBoneCorpse(ctx: CanvasRenderingContext2D, opts: AngledUnitP
    * 不是"长过头"。
    */
 
-  /* ═══ ⓪ 影子（有肉，比骸骨重） ═══ */
-  ctx.beginPath();
-  ctx.ellipse(0.5, 0.5, 5.8, 2.1, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(38,12,20,0.4)';
-  ctx.fill();
+  /*
+   * ═══ ⓪ 影子 / 黑云 ═══
+   *
+   * ⚠️ **尸骸也有「腾空」**（2026-12-13 用户：「这个尸骸也有'腾空'能力，
+   * 在这里就需要准备腾空相关的美术了」）。
+   *
+   * 腾空时引擎把整个单位抬高 10 个单位（`lift = heightAt + airborne ? 10 : 0`），
+   * 所以画布原点已经在半空了。云要**加回 10** 才留在地面上。
+   *
+   * 另外腾空时影子要**画小、画淡**——它离地了，
+   * 还留一个原来那么大的影子会读成"它其实没飞起来"。
+   */
+  const AIR_H = 10;
+  if (opts.airborne) {
+    /* 腾空：地上一个**小而淡**的投影 + 脚下托一朵黑云 */
+    ctx.beginPath();
+    ctx.ellipse(0.5, AIR_H + 0.6, 4.4, 1.6, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(28,10,16,0.22)';
+    ctx.fill();
+    /* 云画在人物之前——人是"站在云里"，不是云浮在人后面 */
+    paintVoidCloud(ctx, AIR_H);
+  } else {
+    ctx.beginPath();
+    ctx.ellipse(0.5, 0.5, 5.8, 2.1, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(38,12,20,0.4)';
+    ctx.fill();
+  }
 
   /* ═══ ① 底光：暗红（比骸骨更沉，它血更多） ═══ */
   for (const [cx, cy, rx, ry, a] of [
@@ -640,13 +662,14 @@ export function paintBoneCorpse(ctx: CanvasRenderingContext2D, opts: AngledUnitP
    * 宽度照标准人：肩 ±2.7、腰 ±2.2。
    */
   ctx.beginPath();
-  ctx.moveTo(-2.9, SK.chest + 0.6);
-  ctx.bezierCurveTo(-3.4, SK.chest + 3.0, -2.9, SK.ribBot - 1.2, -2.4, SK.ribBot + 0.2);
-  ctx.bezierCurveTo(-2.6, SK.hip - 1.6, -2.5, SK.hip - 0.4, -2.3, SK.hip + 0.6);
-  ctx.lineTo(2.3, SK.hip + 0.6);
-  ctx.bezierCurveTo(2.5, SK.hip - 0.4, 2.7, SK.hip - 1.6, 2.5, SK.ribBot + 0.2);
-  ctx.bezierCurveTo(3.0, SK.ribBot - 1.2, 3.5, SK.chest + 3.0, 2.9, SK.chest + 0.6);
-  ctx.quadraticCurveTo(0.0, SK.chest - 0.8, -2.9, SK.chest + 0.6);
+  /* 躯干比尸骸再宽一点（它是 420 金的头，体量要压得住） */
+  ctx.moveTo(-3.2, SK.chest + 0.6);
+  ctx.bezierCurveTo(-3.8, SK.chest + 3.2, -3.2, SK.ribBot - 1.4, -2.6, SK.ribBot + 0.2);
+  ctx.bezierCurveTo(-2.8, SK.hip - 1.8, -2.7, SK.hip - 0.4, -2.5, SK.hip + 0.6);
+  ctx.lineTo(2.5, SK.hip + 0.6);
+  ctx.bezierCurveTo(2.7, SK.hip - 0.4, 2.9, SK.hip - 1.8, 2.7, SK.ribBot + 0.2);
+  ctx.bezierCurveTo(3.3, SK.ribBot - 1.4, 3.9, SK.chest + 3.2, 3.2, SK.chest + 0.6);
+  ctx.quadraticCurveTo(0.0, SK.chest - 0.9, -3.2, SK.chest + 0.6);
   ctx.closePath();
   /* 渐变：左上亮、右下暗（肉的圆柱感） */
   {
@@ -923,4 +946,412 @@ function blobSoft(
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   ctx.fillStyle = g;
   ctx.fill();
+}
+
+/* ───────────────────────── 腾空的黑色云 ───────────────────────── */
+
+/**
+ * **黑云**：骨系「腾空」时脚下的托云。
+ *
+ * ── 设定 ────────────────────────────────────────────────────────
+ *
+ * 作者 2026-12-13：「'腾空'要体现，如果飞起来了就仿照修士的御空画法，
+ * 脚下加朵'云'，但是云的颜色是黑色的。」
+ *
+ * ── 照抄修士御空云的**结构**（`cultivation/cultivators.ts` 328~440 行）
+ *
+ * 五个要点，一个都不能少：
+ *
+ *   ① **六团错开的椭圆**——同心圆读成"模糊的球"，六团错开才是"云"
+ *   ② **外圈最淡最散**——边缘要化开
+ *   ③ **往上翻的薄雾**（两侧各一团竖椭圆）——这是"托着"的方向感
+ *   ④ **最浓的核心**（修士是"白芯"，黑云换成"最黑的一块"）
+ *   ⑤ **画在人物之前**——人是**站在云里**，不是云浮在人后面
+ *
+ * ── 黑云特有的两个难点 ──────────────────────────────────────────
+ *
+ * ⚠️ **难点一：黑云会和地面投影混在一起。**
+ *    白云在草地上天然读得出来；黑云和投影都是暗的，玩家会读成
+ *    "这个单位脚下有一大块脏东西"。
+ *    → 解法：云要**明显比投影更高、更宽、更散**，
+ *      而且投影本身要**画小、画淡**（腾空时它本来就该离地）。
+ *
+ * ⚠️ **难点二：纯黑不成立。**
+ *    用 `#000` 会让云在草地上变成一个"洞"。
+ *    → 云要用**带紫的墨黑**（影系的 `#1c1626` 一带），
+ *      并且**中心比边缘略亮**——那是"烟"不是"洞"。
+ *
+ * @param airH 这个单位被抬高了多少（局部坐标的 y 偏移量）
+ */
+function paintVoidCloud(ctx: CanvasRenderingContext2D, airH: number): void {
+  /*
+   * 云压在"脚下"。腾空时单位整体被抬高 `airH`，
+   * 所以云的局部 y 要**加回 airH**（它留在地面上），
+   * 再往上提 4 个单位，正好托住脚底。
+   */
+  const baseY = airH + 4.0;
+
+  /* ① 六团错开的椭圆（同一套坐标，换色） */
+  /*
+   * ⚠️ **云要够浓**（第一版 alpha 0.26~0.40 太淡，读成"地上的一块脏东西"）。
+   *
+   * 而且要注意**中心比两侧高**：云是"托"着人的，
+   * 中心那个鼓包（`baseY - 0.8`）才是"顶起来"的地方。
+   * 全是扁的椭圆会读成"地上一摊"，鼓起来才读成"云在脚下"。
+   */
+  const cloud: Array<[number, number, number, number, number]> = [
+    // [cx, cy, rx, ry, alpha]
+    [0.0, baseY + 1.2, 12.2, 4.0, 0.46],
+    [-7.0, baseY + 0.4, 5.6, 2.8, 0.40],
+    [6.9, baseY + 0.5, 5.4, 2.7, 0.40],
+    /* 中心鼓包：比两侧高一截（这是"托"的关键） */
+    [-0.8, baseY - 0.9, 6.4, 2.8, 0.52],
+    [3.4, baseY + 2.0, 4.3, 1.9, 0.36],
+    [-3.8, baseY + 2.2, 4.1, 1.8, 0.36],
+  ];
+  for (const [cx, cy, rx, ry, a] of cloud) {
+    /*
+     * 径向渐变（不是纯色）：**中心略亮、边缘到 0**。
+     * 这是"烟"和"洞"的区别——纯色椭圆是一块脏斑。
+     */
+    const g = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, `rgba(64,46,88,${a})`);
+    g.addColorStop(0.5, `rgba(44,30,62,${(a * 0.82).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(26,16,42,0)');
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /*
+   * ④ 最浓的核心（修士的"白芯"，这里换成**最黑的一块**）
+   *
+   * 位置在脚底正下方，比其它团更小更实——读成"云最厚的地方"。
+   */
+  for (const [cx, cy, rx, ry, a] of [
+    [0.2, baseY + 0.4, 7.4, 2.6, 0.60],
+    [-0.8, baseY - 1.1, 4.6, 1.8, 0.52],
+  ] as const) {
+    const g = ctx.createRadialGradient(cx, cy, 0.4, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, `rgba(26,20,36,${a})`);
+    g.addColorStop(0.6, `rgba(34,26,46,${(a * 0.6).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(28,22,38,0)');
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /*
+   * ③ 往上翻的薄雾（两侧各一团竖椭圆）——**"托着"的方向感全靠这个**
+   *
+   * 修士那边写的是"云往上翻的几缕薄雾，让'托着'有方向"。
+   * 换成黑色之后这一笔更重要：否则云就只是"脚下一片黑"，没有"在托"。
+   */
+  for (const [cx, cy, rx, ry, rot] of [
+    [-5.2, baseY - 1.2, 2.2, 3.4, -0.28],
+    [5.3, baseY - 1.0, 2.0, 3.2, 0.26],
+  ] as const) {
+    const g = ctx.createRadialGradient(cx, cy, 0.4, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, 'rgba(60,44,84,0.34)');
+    g.addColorStop(1, 'rgba(32,20,48,0)');
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, rot, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /*
+   * ⑤ 云里的一点**暗红**（这个包唯一允许的能量色）
+   *
+   * 纯黑的云在草地上一团死气，加一点暗红才像"被不详的力气托着"。
+   * 很淡，只在核心附近，不能铺开（那会变成血云）。
+   */
+  {
+    const g = ctx.createRadialGradient(0.2, baseY + 0.6, 0.4, 0.2, baseY + 0.6, 5.2);
+    g.addColorStop(0, 'rgba(140,32,36,0.20)');
+    g.addColorStop(0.6, 'rgba(110,24,30,0.08)');
+    g.addColorStop(1, 'rgba(90,20,26,0)');
+    ctx.beginPath();
+    ctx.ellipse(0.2, baseY + 0.6, 5.2, 1.9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+}
+
+/* ───────────────────────────── 不详 ───────────────────────────── */
+
+/**
+ * 不详：**残次品**。会飞、会跳、杀了东西还要现场拼出一支小队。
+ *
+ * ── 设定依据（`dark-turmoil-packs.ts` §七）──────────────────────────
+ *
+ * 「不详：残次品。会飞、会跳、杀了东西还要现场拼出一支小队。」
+ *
+ * ⚠️ 日志「不详散了——它本来就不该拼在一起」在 `onDeath` 里，
+ * **是死亡时的文案，不是外形描述**（作者 2026-12-13 指出）。
+ * 所以"活着长什么样"只能靠"残次品"这三个字。
+ *
+ * ── 作者 2026-12-13 定：「不详是尸骸组装了暗影之后变的，所以需要增加暗影的特征」
+ *
+ * 这一句把结构定死了：**不详 = 尸骸 + 暗影**。
+ *
+ * 三件的材料递进就完整了：
+ *
+ *   骸骨 = 骨
+ *   尸骸 = 骨 + 血肉        （血肉的肢体、肉瘤、血丝）
+ *   不详 = 骨 + 血肉 + **暗影**（再加影系的墨黑、散边、暗影团）
+ *
+ * ── 怎么加"暗影"才不糊（借影系的三条核心语言）────────────────────
+ *
+ * 影系（`shadows.ts`）已经验证过三条，直接搬：
+ *
+ *   ① **墨黑偏紫**（`#1c1626` 一带，不是纯黑）
+ *   ② **边缘散开**——不用实线，用几团渐淡的叠层（影系最核心的一条）
+ *   ③ **暗影团**——不规则、没有固定形状，浮在身体周围
+ *
+ * 不详的加法是**"影从肉里渗出来"**：
+ *   · 躯干的一侧被影盖住（不是全盖，露一半肉）
+ *   · 肩/背有几团浮出来的暗影（**离开轮廓**，这是"它在散"）
+ *   · 四肢的末端渐渐失去形状（影化）——这是"残次品"最直接的表达
+ *
+ * ⚠️ **"残次品"不等于"破碎"**：它还是站着的、有完整躯干。
+ * 残的是**末端**（手、脚、脸的一部分在化掉），让玩家觉得"这东西快散架了"。
+ */
+export function paintBoneUnnamed(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
+  ctx.save();
+  ctx.translate(opts.x, opts.y);
+  ctx.scale(opts.scale, opts.scale);
+  if (opts.dim) ctx.globalAlpha = 0.72;
+  ctx.scale(opts.facing, 1);
+  /* 比尸骸再大一点（它是骨系的头，420 金） */
+  ctx.scale(1.2, 1.2);
+  ctx.rotate(-0.05);
+
+  const bone = BONE.body;
+  const boneLit = BONE.light;
+
+  const AIR_H = 10;
+  const air = opts.airborne;
+
+  /* ═══ ⓪ 影子 / 黑云 ═══ */
+  if (air) {
+    ctx.beginPath();
+    ctx.ellipse(0.5, AIR_H + 0.6, 4.8, 1.7, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(24,8,18,0.22)';
+    ctx.fill();
+    paintVoidCloud(ctx, AIR_H);
+  } else {
+    ctx.beginPath();
+    ctx.ellipse(0.5, 0.6, 6.0, 2.2, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(30,10,22,0.42)';
+    ctx.fill();
+  }
+
+  /*
+   * ═══ ① 底光：**墨黑紫**（影系的色），不是暗红
+   *
+   * 不详的主导是影，不是血。底光用影系的紫黑，
+   * 只在最里面保留一点暗红——这样它和尸骸（暗红底光）一眼分开。
+   */
+  for (const [cx, cy, rx, ry, a] of [
+    [0.2, SK.chest + 3.6, 7.4, 10.0, 0.30],
+    [-1.8, SK.chest + 0.4, 5.2, 6.8, 0.22],
+    [2.0, SK.hip - 2.2, 5.0, 6.0, 0.18],
+  ] as const) {
+    const g = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, `rgba(56,32,86,${a})`);
+    g.addColorStop(0.5, `rgba(42,24,68,${(a * 0.65).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(28,14,46,0)');
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+  /* 最里面一点暗红（唯一还属于"血"的东西） */
+  {
+    const g = ctx.createRadialGradient(0.0, SK.ribBot - 1.0, 0.4, 0.0, SK.ribBot - 1.0, 4.4);
+    g.addColorStop(0, 'rgba(150,32,34,0.22)');
+    g.addColorStop(1, 'rgba(110,20,26,0)');
+    ctx.beginPath();
+    ctx.ellipse(0.0, SK.ribBot - 1.0, 4.4, 3.6, 0, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /* ═══ ② 腿：血肉的腿围（同尸骸），但**左腿末端在化掉** ═══ */
+  /* 后腿 */
+  poly(ctx, [
+    [-2.4, SK.hip + 0.4], [-0.4, SK.hip + 0.2],
+    [-2.2, SK.foot - 0.2], [-4.1, SK.foot - 0.4],
+  ], 'rgba(88,26,38,0.98)', EDGE, 0.5);
+  poly(ctx, [
+    [-4.0, SK.foot - 0.9], [-2.2, SK.foot - 0.7],
+    [-2.1, SK.foot + 0.3], [-4.2, SK.foot + 0.2],
+  ], 'rgba(66,18,28,0.98)', EDGE, 0.44);
+
+  /*
+   * 前腿：**下段化掉了**（这是"残次品"最直接的表达之一）
+   *
+   * 只画到小腿一半，剩下用几团影"续"下去——没有明确的脚。
+   */
+  poly(ctx, [
+    [0.3, SK.hip + 0.2], [2.4, SK.hip + 0.4],
+    [2.8, SK.foot - 3.0], [1.0, SK.foot - 3.2],
+  ], 'rgba(128,40,52,0.98)', EDGE, 0.5);
+  /* 腿的末端：三团影，越来越淡 */
+  for (const [cx, cy, rx, ry, a] of [
+    [1.9, SK.foot - 2.4, 1.3, 1.4, 0.65],
+    [2.0, SK.foot - 1.2, 1.1, 1.3, 0.42],
+    [2.1, SK.foot - 0.1, 0.9, 1.1, 0.2],
+  ] as const) {
+    blobSoft(ctx, cx, cy, rx, ry, 'rgba(34,18,58,0.95)', a);
+  }
+
+  /* ═══ ③ 躯干：血肉 + **右半边被影渗住** ═══ */
+  ctx.beginPath();
+  /* 躯干比尸骸再宽一点（它是 420 金的头，体量要压得住） */
+  ctx.moveTo(-3.2, SK.chest + 0.6);
+  ctx.bezierCurveTo(-3.8, SK.chest + 3.2, -3.2, SK.ribBot - 1.4, -2.6, SK.ribBot + 0.2);
+  ctx.bezierCurveTo(-2.8, SK.hip - 1.8, -2.7, SK.hip - 0.4, -2.5, SK.hip + 0.6);
+  ctx.lineTo(2.5, SK.hip + 0.6);
+  ctx.bezierCurveTo(2.7, SK.hip - 0.4, 2.9, SK.hip - 1.8, 2.7, SK.ribBot + 0.2);
+  ctx.bezierCurveTo(3.3, SK.ribBot - 1.4, 3.9, SK.chest + 3.2, 3.2, SK.chest + 0.6);
+  ctx.quadraticCurveTo(0.0, SK.chest - 0.9, -3.2, SK.chest + 0.6);
+  ctx.closePath();
+  {
+    const g = ctx.createLinearGradient(-2.8, SK.chest, 2.8, SK.ribBot);
+    g.addColorStop(0, 'rgba(142,48,60,0.98)');
+    g.addColorStop(0.5, 'rgba(112,32,44,0.98)');
+    g.addColorStop(1, 'rgba(72,18,30,0.98)');
+    ctx.fillStyle = g;
+  }
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(56,14,22,0.5)';
+  ctx.lineWidth = 0.4;
+  ctx.stroke();
+
+  /*
+   * **右半边被影渗住**：几团墨黑压在躯干右侧，边缘化开。
+   * 这一层是"暗影"最明显的地方——但**只盖右半边**，左半边还露着肉。
+   */
+  for (const [cx, cy, rx, ry, a] of [
+    [1.9, SK.chest + 2.4, 2.0, 3.2, 0.72],
+    [2.3, SK.ribBot - 0.4, 1.8, 2.6, 0.66],
+    [1.5, SK.hip - 1.8, 1.9, 2.2, 0.55],
+  ] as const) {
+    blobSoft(ctx, cx, cy, rx, ry, 'rgba(30,16,52,0.98)', a);
+  }
+
+  /* 左半边的碎高光（还活着的肉） */
+  for (const [cx, cy, rx, ry, a] of [
+    [-1.9, SK.chest + 1.6, 0.8, 0.58, 0.5],
+    [-1.3, SK.chest + 3.2, 0.65, 0.44, 0.4],
+    [-1.8, SK.ribBot - 0.8, 0.55, 0.4, 0.32],
+  ] as const) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, -0.2, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(206,132,134,${a})`;
+    ctx.fill();
+  }
+
+  /* ═══ ④ 左臂：血肉（和尸骸同），**末端化掉** ═══ */
+  poly(ctx, [
+    [-2.8, SK.chest + 1.0], [-3.8, SK.chest + 1.6],
+    [-4.8, SK.ribBot + 2.2], [-3.5, SK.ribBot + 1.6],
+  ], 'rgba(120,36,48,0.98)', EDGE, 0.46);
+  poly(ctx, [
+    [-4.8, SK.ribBot + 2.2], [-3.5, SK.ribBot + 1.6],
+    [-4.4, SK.ribBot + 4.0], [-5.2, SK.ribBot + 3.4],
+  ], 'rgba(96,28,40,0.9)', EDGE_SOFT, 0.46);
+  /* 手的末端：两团影（没有手掌——它是"化掉了"，不是"没有手"） */
+  /*
+   * ⚠️ 末端化掉的影**要比手掌大**（第一版给 0.85，读成"断手"）。
+   * 它是"手在散开"，所以是一团**比手更大、更散、往下拖**的影。
+   */
+  for (const [cx, cy, rx, ry, a] of [
+    [-4.9, SK.ribBot + 3.6, 1.35, 1.5, 0.62],
+    [-5.2, SK.ribBot + 5.2, 1.05, 1.3, 0.4],
+    [-5.4, SK.ribBot + 6.6, 0.8, 1.1, 0.2],
+  ] as const) {
+    blobSoft(ctx, cx, cy, rx, ry, 'rgba(34,18,58,0.95)', a);
+  }
+
+  /* ═══ ⑤ 右臂：**露出骨 + 影缠在上面** ═══ */
+  poly(ctx, [
+    [2.7, SK.chest + 0.8], [3.6, SK.chest + 1.4],
+    [4.0, SK.ribBot + 2.6], [3.1, SK.ribBot + 2.2],
+  ], boneLit, EDGE, 0.45);
+  poly(ctx, [
+    [4.0, SK.ribBot + 2.6], [3.1, SK.ribBot + 2.2],
+    [3.7, SK.hip + 1.2], [4.5, SK.hip + 1.6],
+  ], bone, EDGE, 0.45);
+  /* 骨上缠着两道影（影系的血丝写法，换暗紫） */
+  for (const [x0, y0, cx, cy, x1, y1, w] of [
+    [2.9, SK.chest + 1.2, 4.4, SK.ribBot + 1.4, 4.8, SK.ribBot + 2.6, 0.62],
+    [3.6, SK.ribBot + 3.0, 5.0, SK.ribBot + 4.2, 4.6, SK.ribBot + 5.2, 0.52],
+  ] as const) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, 'rgba(40,28,60,0.9)');
+    g.addColorStop(1, 'rgba(40,28,60,0)');
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
+    ctx.strokeStyle = g;
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  /*
+   * ═══ ⑥ **浮在轮廓外的暗影团**（影系最核心的一条） ═══
+   *
+   * 影系里"边缘散开"是靠**几团渐淡的叠层离开实体**做的。
+   * 这里放四团，**离开身体轮廓**，高低不齐、大小不一。
+   *
+   * ⚠️ 这正是"不详在散"的证据，也是"残次品"的视觉表达——
+   *    东西已经开始离开它了。
+   */
+  for (const [cx, cy, rx, ry, a] of [
+    [-5.6, SK.chest + 2.0, 1.9, 2.4, 0.42],
+    [5.8, SK.chest + 0.4, 1.7, 2.2, 0.38],
+    [-4.6, SK.hip - 2.6, 1.5, 1.9, 0.3],
+    [4.6, SK.hip - 1.0, 1.4, 1.8, 0.26],
+  ] as const) {
+    blobSoft(ctx, cx, cy, rx, ry, 'rgba(32,18,56,0.98)', a);
+  }
+
+  /* ═══ ⑦ 头：**血肉的脸，左半边在化掉** ═══ */
+  const hy = SK.headY;
+  /* 实心底（先铺实的，再补暗部——"越叠越黑"那个坑） */
+  ctx.beginPath();
+  ctx.moveTo(-2.1, hy - 1.6);
+  ctx.bezierCurveTo(-2.3, hy + 0.2, -1.8, hy + 1.8, -0.4, hy + 2.2);
+  ctx.bezierCurveTo(1.0, hy + 2.5, 2.2, hy + 1.4, 2.3, hy - 0.2);
+  ctx.bezierCurveTo(2.4, hy - 1.6, 1.2, hy - 2.2, 0.0, hy - 2.2);
+  ctx.bezierCurveTo(-1.2, hy - 2.2, -2.0, hy - 2.0, -2.1, hy - 1.6);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(134,46,58,0.99)';
+  ctx.fill();
+  /* 右下暗部 */
+  blobSoft(ctx, 1.2, hy + 1.0, 1.3, 1.2, 'rgba(78,20,32,0.75)', 0.6);
+  /* **左半边被影吃掉**（连着左边的暗影团，读成"头在这边开始散"） */
+  blobSoft(ctx, -1.7, hy + 0.2, 1.4, 1.8, 'rgba(30,16,52,0.98)', 0.82);
+  /* 右眼：**露骨的眼眶**（骷髅特征保留） */
+  ctx.beginPath();
+  ctx.ellipse(1.0, hy + 0.05, 0.86, 0.72, 0.1, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(232,222,196,1)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(1.0, hy + 0.08, 0.48, 0.42, 0.1, 0, Math.PI * 2);
+  ctx.fillStyle = '#20162a';
+  ctx.fill();
+  /* 眼窝里一点**暗红**（影系唯一的那点红，和影主一致） */
+  ctx.beginPath();
+  ctx.ellipse(1.0, hy + 0.08, 0.22, 0.2, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(184,52,46,0.95)';
+  ctx.fill();
+
+  ctx.restore();
 }
