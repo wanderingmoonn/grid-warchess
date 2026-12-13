@@ -1053,7 +1053,18 @@ if (ARGS.includes('angled')) {
         delete tile.bridge;
       }
     }
-    if (ARGS.includes('artifacts')) {
+    if (ARGS.includes('masters')) {
+      /*
+       * `masters`：**阵师三档并排**，看"由浅到深"的档次有没有读出来。
+       */
+      scene.units = [
+        ...scene.units.filter((u: { owner: string }) => u.owner !== 'A'),
+        add('m1', 'cultivation-formation-master', 3, 3, 0),
+        add('m2', 'cultivation-formation-master-2', 5, 3, 0),
+        add('m3', 'cultivation-formation-master-3', 7, 3, 0),
+      ] as never;
+      console.log('[masters] 摆了阵师三档');
+    } else if (ARGS.includes('artifacts')) {
       /*
        * `artifacts`：**四件法器并排**。它们是 combat 单位，会悬浮，
        * 所以排一行、留一格间距，看得出"悬浮高度"和"体型"的差别。
@@ -1428,6 +1439,17 @@ if (ARGS.includes('angled')) {
                    height: Math.abs(b.clientY - a.clientY) + pad * 2 + 150 };
         })()`);
         if (fb3) await shot('30-forge-closeup', { ...(fb3 as { x: number; y: number; width: number; height: number }), scale: 7 });
+      }
+      if (ARGS.includes('masters')) {
+        const fbM = await evaluate(`(() => {
+          var a = window.__boardPoint.of(3, 3), b = window.__boardPoint.of(8, 4);
+          if (!a || !b) return null;
+          var pad = 40;
+          return { x: a.clientX - pad, y: a.clientY - pad - 60,
+                   width: Math.abs(b.clientX - a.clientX) + pad * 2,
+                   height: Math.abs(b.clientY - a.clientY) + pad * 2 + 80 };
+        })()`);
+        if (fbM) await shot('30-masters-closeup', { ...(fbM as { x: number; y: number; width: number; height: number }), scale: 10 });
       }
       if (ARGS.includes('artifacts')) {
         const fbA = await evaluate(`(() => {

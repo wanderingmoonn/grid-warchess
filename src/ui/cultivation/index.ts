@@ -37,6 +37,9 @@ import {
   paintArtifactWood, paintArtifactStone,
   paintArtifactWater, paintArtifactFire,
 } from './artifacts.ts';
+import {
+  paintFormationMaster1, paintFormationMaster2, paintFormationMaster3,
+} from './formation-masters.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -128,6 +131,14 @@ const BUILDING_SPECS: Readonly<Record<string, Spec>> = {
   'cultivation-artifact-stone': { paint: paintArtifactStone as unknown as AngledUnitPainter, ringRx: 9.5, ringRy: 4.2, hitTop: 22, barY: -3.0 },
   'cultivation-artifact-water': { paint: paintArtifactWater as unknown as AngledUnitPainter, ringRx: 9.5, ringRy: 4.2, hitTop: 21, barY: -3.0 },
   'cultivation-artifact-fire': { paint: paintArtifactFire as unknown as AngledUnitPainter, ringRx: 9.5, ringRy: 4.2, hitTop: 21, barY: -3.0 },
+
+  /*
+   * 阵师三档：他们是 **builder（工匠）**，和工人一样站在地上。
+   * 环和血条按普通单位给；`hitTop` 按"人 + 举起的旗"给（旗比人高）。
+   */
+  'cultivation-formation-master': { paint: paintFormationMaster1 as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 26, barY: -3.2 },
+  'cultivation-formation-master-2': { paint: paintFormationMaster2 as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 26, barY: -3.2 },
+  'cultivation-formation-master-3': { paint: paintFormationMaster3 as unknown as AngledUnitPainter, ringRx: 9.8, ringRy: 4.2, hitTop: 26, barY: -3.2 },
 };
 
 let registered = false;
