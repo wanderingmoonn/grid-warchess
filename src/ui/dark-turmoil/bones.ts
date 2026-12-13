@@ -138,6 +138,43 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
   /* 整体微倾 4°。**只倾斜，不缩放**——比例照抄标准人体。 */
   ctx.rotate(-0.07);
 
+  /*
+   * ── ⓪ 贴身暗红底光（先画，垫在整个人后面）────────────────────
+   *
+   * 这是"新鲜"版加的一层：**沿轮廓外面一圈暗红**，
+   * 让整个人看起来裹在一团还没散的黑红里。
+   *
+   * ⚠️ 不能用 `shadowBlur`（修真包那套发光壳）：那是"发光"，
+   * 会在草地上铺开一大片暖色，读成"神圣/治疗"。
+   * 这里用**几个错开的椭圆**堆出来的"脏"暗红——它不均匀，
+   * 像烟贴着人，不像灯照着人。
+   */
+  ctx.save();
+  /*
+   * ⚠️ **用径向渐变，不用纯色椭圆**（2026-12-13）。
+   *
+   * 第一版是三个纯色椭圆叠起来，边缘是硬的——在肩膀和胯那里
+   * 留下两圈明显的"圆边"，像贴了三张贴纸。
+   *
+   * 渐变到 0 才是"烟贴着人"：中心有一点，往外自己散掉，没有边界。
+   * 三个渐变错开摆放，互相不重合，合起来是不均匀的一团（"脏"）。
+   */
+  for (const [cx, cy, rx, ry, a] of [
+    [0.2, SK.chest + 3.4, 6.2, 8.8, 0.20],
+    [-1.4, SK.chest + 0.6, 4.6, 6.2, 0.15],
+    [1.6, SK.hip - 2.4, 4.2, 5.2, 0.13],
+  ] as const) {
+    const g = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, `rgba(158,32,24,${a})`);
+    g.addColorStop(0.55, `rgba(140,26,22,${a * 0.55})`);
+    g.addColorStop(1, 'rgba(120,20,18,0)');
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+  ctx.restore();
+
   const bone = BONE.body;
   const boneDark = BONE.dark;
   const boneLit = BONE.light;
@@ -302,23 +339,26 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
   poly(ctx, [[hx + 0.42, hy - 1.32], [hx + 1.45, hy - 1.32],
     [hx + 1.75, hy + 0.3], [hx + 1.05, hy + 1.75], [hx + 0.46, hy + 1.75]],
     bone, EDGE_SOFT, 0.32);
-  /* 两个眼窝：黑底 + **深处一点暗红**（"眼里有东西"，不是发光的眼）。
+  /* 两个眼窝：**整窝烧红**（2026-12-13 第二版，按"刚点化"加强）。
    *
-   * 用户 2026-12-13：「加一些黑红光效来营造被黑暗力量纠缠驱使的状态」。
-   * 眼窝是唯一能让人"觉得它还活着"的地方，但**不能画成亮红灯泡**——
-   * 那会变成"红色眼睛的骷髅"，是另一个物种。这里给的是：
-   * 黑窝 + 一道很暗的红 + 一个极小的亮芯，读起来是"里面有东西在动"。 */
+   * 上一版只给一道暗红 + 小亮芯，克制得像"快要熄灭"。
+   * 用户澄清骨系是**新鲜**的污染，所以眼窝可以直接读成"里面在烧"：
+   * 黑底只留一圈边，红占满，亮芯放到 0.34 宽。
+   *
+   * 但**仍然不画成"发光的红灯泡"**——外圈必须是黑的，
+   * 光是从眼窝里透出来的，不是眼睛本身在发光。 */
   for (const ex of [hx - 0.5, hx + 0.8]) {
+    /* 黑框（只是一圈边，宽度 0.85 / 0.78 不动） */
     ctx.fillStyle = '#0a0806';
     ctx.fillRect(ex - 0.42, hy - 0.5, 0.85, 0.78);
-    /* 眼眶下半部的暗红（上暗下亮，像罐子里有火烧着） */
+    /* 暗红铺满内部 */
+    ctx.fillStyle = CORRUPT.core;
+    ctx.fillRect(ex - 0.34, hy - 0.42, 0.69, 0.62);
     ctx.fillStyle = CORRUPT.body;
-    ctx.globalAlpha = 0.85;
-    ctx.fillRect(ex - 0.38, hy - 0.04, 0.76, 0.32);
-    ctx.globalAlpha = 1;
-    /* 亮芯：0.22 宽。上限就在这里——再大就从"里面有东西"变成"红眼怪物"。 */
+    ctx.fillRect(ex - 0.3, hy - 0.3, 0.61, 0.46);
+    /* 亮芯：0.34 宽，比上一版大一半 */
     ctx.fillStyle = CORRUPT.light;
-    ctx.fillRect(ex - 0.11, hy + 0.02, 0.22, 0.18);
+    ctx.fillRect(ex - 0.17, hy - 0.14, 0.34, 0.24);
   }
   /* 齿颌：四道短竖线（横缝会读成"闭着嘴的人"） */
   ctx.strokeStyle = EDGE_SOFT;
@@ -351,25 +391,30 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
    */
   const seams: ReadonlyArray<readonly [number, number, number, number]> = [
     /* 脊柱：**断成三小段**，不是一根通到底的棍子。
-     * 一整根读起来是"身体里插了一根红管子"，断开的缝才像"火从缝里冒"。 */
-    [lean * 0.28 - 0.075, SK.hip - 2.0, 0.15, 1.15],
-    [lean * 0.48 - 0.075, SK.hip - 3.9, 0.15, 1.35],
-    [lean * 0.68 - 0.075, SK.chest + 4.2, 0.15, 1.25],
-    [lean * 0.78, SK.chest + 2.5, 1.15, 0.19],         // 胸腔一条横缝
-    [-0.02, SK.hip - 2.75, 0.14, 0.8],                 // 骨盆缝
-    [1.55, -3.55, 0.5, 0.14],                          // 右膝缝
+     * 一整根读起来是"身体里插了一根红管子"，断开的缝才像"火从缝里冒"。
+     * 宽度 0.15 → 0.26（"新鲜"版加粗）。 */
+    [lean * 0.28 - 0.13, SK.hip - 2.0, 0.26, 1.15],
+    [lean * 0.48 - 0.13, SK.hip - 3.9, 0.26, 1.35],
+    [lean * 0.68 - 0.13, SK.chest + 4.2, 0.26, 1.25],
+    [lean * 0.78, SK.chest + 2.5, 1.35, 0.28],         // 胸腔一条横缝
+    [-0.02, SK.hip - 2.75, 0.24, 0.8],                 // 骨盆缝
+    [1.55, -3.55, 0.86, 0.24],                         // 右膝缝
   ];
   for (const [x, y, w, h] of seams) {
-    /* 外圈：**很淡、很窄**的溢出（0.9 倍宽，别铺开） */
-    ctx.fillStyle = 'rgba(140,26,24,0.26)';
-    ctx.fillRect(x - w * 0.55, y - h * 0.18, w * 2.1, h * 1.36);
+    /*
+     * ⚠️ 上一版外圈只有 0.26 的透明度，几乎看不见。
+     * "新鲜"版把外圈放大到 1.7 倍宽、0.5 透明度——那一圈是"光在渗出来"，
+     * 没有它，红线看着像"画上去的"。
+     */
+    ctx.fillStyle = 'rgba(194,42,28,0.50)';
+    ctx.fillRect(x - w * 0.4, y - h * 0.14, w * 1.8, h * 1.28);
     /* 芯：缝本身 */
     ctx.fillStyle = CORRUPT.body;
     ctx.fillRect(x, y, w, h);
-    /* 最亮的一道：只在缝的中间一小段（读"烧得最旺的地方"） */
+    /* 最亮的一道：**整条缝的绝大部分**都亮（上一版只有 36%）。 */
     ctx.fillStyle = CORRUPT.light;
-    if (h > w) ctx.fillRect(x + w * 0.16, y + h * 0.32, w * 0.68, h * 0.36);
-    else ctx.fillRect(x + w * 0.32, y + h * 0.16, w * 0.36, h * 0.68);
+    if (h > w) ctx.fillRect(x + w * 0.2, y + h * 0.14, w * 0.6, h * 0.72);
+    else ctx.fillRect(x + w * 0.14, y + h * 0.2, w * 0.72, h * 0.6);
   }
 
   /* ── ⑪ 身外几缕黑红的烟丝（纠缠感） ──────────────────────────
@@ -396,14 +441,20 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
    */
   const wisps: ReadonlyArray<readonly [number, number, number, number, number]> = [
     // [起点x, 起点y, 终点x, 终点y, 线宽]
-    [-2.9 + lean, SK.chest + 1.0, -5.4, SK.chest - 3.6, 0.46],   // 左肩外 → 左上
-    [3.1 + lean, SK.chest + 0.6, 5.6, SK.chest - 3.0, 0.42],     // 右肩外 → 右上
-    [-2.4, SK.ribBot + 1.6, -4.8, SK.ribBot + 4.4, 0.34],        // 腰左外 → 左下
+    /*
+     * "新鲜"版：**五根、更粗、飘得更远**（上一版三根 / 0.34~0.46）。
+     * 刚被点化的东西，黑红是活着的、往外冒的，不是几缕残烟。
+     */
+    [-2.9 + lean, SK.chest + 0.6, -6.2, SK.chest - 4.6, 0.72],   // 左肩外 → 左上（最长）
+    [3.1 + lean, SK.chest + 0.4, 6.4, SK.chest - 3.8, 0.66],     // 右肩外 → 右上
+    [-2.4, SK.ribBot + 1.4, -5.4, SK.ribBot + 4.8, 0.54],        // 腰左外 → 左下
+    [2.3, SK.ribBot + 0.6, 5.0, SK.ribBot + 2.6, 0.44],          // 腰右外 → 右（略上，避开腿）
+    [2.6, SK.headY + 0.4, 4.4, SK.headY - 3.4, 0.46],          // 颅骨右外 → 右上
   ];
   for (const [x0, y0, x1, y1, lw] of wisps) {
     const grad = ctx.createLinearGradient(x0, y0, x1, y1);
-    grad.addColorStop(0, 'rgba(232,86,58,0.92)');    // 根部亮
-    grad.addColorStop(0.4, 'rgba(160,32,26,0.60)');
+    grad.addColorStop(0, 'rgba(255,106,60,1)');      // 根部：最亮的那一档
+    grad.addColorStop(0.35, 'rgba(194,42,28,0.78)');
     grad.addColorStop(1, 'rgba(58,10,12,0)');        // 末端散掉
     /*
      * 两段贝塞尔，画成 **S 形**：先往外一甩，再往上收尾。
@@ -429,7 +480,7 @@ export function paintBoneSkeleton(ctx: CanvasRenderingContext2D, opts: AngledUni
     /* 根部加一个很淡的"鼓包"：烟从缝里出来时是最粗的，纯线条看不出粗细变化 */
     ctx.beginPath();
     ctx.arc(x0, y0, lw * 0.9, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(232,86,58,0.55)';
+    ctx.fillStyle = 'rgba(255,106,60,0.80)';
     ctx.fill();
   }
 
