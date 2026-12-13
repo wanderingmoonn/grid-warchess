@@ -573,13 +573,6 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
       /** 带宽（光有多厚） */
       band: number;
       /**
-       * 翕张：扇形张角的呼吸幅度（占 fan 的比例）。
-       * 0.18 = 张角在 ±18% 之间缓慢收放。
-       */
-      breathe: number;
-      /** 翕张周期（秒），和扫动周期错开 */
-      breathePeriod: number;
-      /**
        * 半径伸缩：半径在 ±这个比例之间缓慢涨缩。
        * 0.10 = 半径变化 ±10%。
        */
@@ -609,6 +602,22 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
      * 三束在任意时刻都互相重叠，**看不出边界，也数不清有几束**。
      */
     /*
+     * ⚠️ **光扇的明度必须全部低于红眼睛**（2026-12-13 用户：
+     *     「现在后面的光效比红色眼睛还红，有些影响关注点，可能是因为光扇变多了叠红了」）。
+     *
+     * 眼睛的球体是 `#c22a1c` = rgb(194, 42, 28)。上一版有两条光扇
+     * 用了 rgb(232,72,48) 和 rgb(205,52,38)——**比眼睛更亮更橙**。
+     * 六条一叠加，背景自然比焦点更抓眼，玩家的视线被拉走了。
+     *
+     * 现在全部压到 **rgb 96~150 的暗红**，alpha 也降到 0.28~0.36。
+     * 叠六层最多也就到"暗红一片"，**永远压不过那颗亮红球**。
+     *
+     * ── 这个包的画面里有一条明度秩序 ─────────────────────────────
+     *
+     *   眼睛（194,42,28）  ← 唯一的焦点，最亮
+     *   骨缝/烟丝（#c22a1c 一带）
+     *   光扇（96~150）     ← 背景氛围，永远最暗
+     *
      * ── 六束（用户 2026-12-13：「再加几个光扇，速度更慢，宽度更宽」）─────
      *
      * 全部**更慢**（扫动 31~55 秒一个来回）、**更宽**（扇形 2.3~2.9）。
@@ -620,44 +629,38 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
     const beams: readonly Beam[] = [
       {
         base: 2.30, span: 4.05, period: 34.7, fan: 2.72, phase: 0,
-        rgb: [128, 22, 26], alpha: 0.50, bloom: 0.18,
+        rgb: [96, 16, 20], alpha: 0.34, bloom: 0.12,
         rx: 8.4, ry: 10.0, band: 3.4,
-        breathe: 0.24, breathePeriod: 17.3,
         swell: 0.11, swellPeriod: 23.9,
       },
       {
         base: 1.45, span: 4.30, period: 26.3, fan: 2.44, phase: 1.9,
-        rgb: [178, 36, 30], alpha: 0.54, bloom: 0.22,
+        rgb: [124, 24, 22], alpha: 0.36, bloom: 0.14,
         rx: 7.6, ry: 9.2, band: 3.0,
-        breathe: 0.20, breathePeriod: 21.1,
         swell: 0.09, swellPeriod: 31.7,
       },
       {
         base: 0.55, span: 3.85, period: 43.1, fan: 2.86, phase: 3.6,
-        rgb: [232, 72, 48], alpha: 0.42, bloom: 0.24,
+        rgb: [150, 34, 28], alpha: 0.30, bloom: 0.14,
         rx: 6.9, ry: 8.5, band: 2.7,
-        breathe: 0.28, breathePeriod: 25.7,
         swell: 0.13, swellPeriod: 18.7,
       },
       {
         base: 1.85, span: 4.15, period: 53.9, fan: 2.58, phase: 5.1,
-        rgb: [150, 30, 30], alpha: 0.44, bloom: 0.20,
+        rgb: [110, 20, 22], alpha: 0.32, bloom: 0.12,
         rx: 8.0, ry: 9.6, band: 3.1,
-        breathe: 0.22, breathePeriod: 29.3,
         swell: 0.10, swellPeriod: 37.1,
       },
       {
         base: 0.95, span: 3.70, period: 31.1, fan: 2.33, phase: 0.8,
-        rgb: [205, 52, 38], alpha: 0.46, bloom: 0.26,
+        rgb: [136, 26, 24], alpha: 0.34, bloom: 0.14,
         rx: 7.2, ry: 8.8, band: 2.8,
-        breathe: 0.26, breathePeriod: 19.9,
         swell: 0.12, swellPeriod: 27.7,
       },
       {
         base: 2.65, span: 4.40, period: 47.3, fan: 2.66, phase: 2.7,
-        rgb: [142, 26, 28], alpha: 0.38, bloom: 0.16,
+        rgb: [100, 18, 20], alpha: 0.28, bloom: 0.10,
         rx: 7.8, ry: 9.4, band: 3.2,
-        breathe: 0.18, breathePeriod: 33.7,
         swell: 0.08, swellPeriod: 41.5,
       },
     ];
@@ -666,9 +669,7 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
      * 画一束光：一段**渐隐的环带**（无硬边，见 §十七），
      * 起止角由 `center` 和 `fan` 决定。
      */
-    const drawBeam = (
-      b: Beam, center: number, fan: number, band: number, alpha: number, grow: number,
-    ): void => {
+    const drawBeam = (b: Beam, center: number, alpha: number, grow: number): void => {
       /*
        * ⚠️ **角度绝对不能取模**（2026-12-13 修跳变）。
        *
@@ -680,12 +681,12 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
        * 现在用的是**未取模的连续角度**（`ellipse` 接受任意实数，
        * 内部按 2π 循环，跨几圈都没问题）。验证过：相邻帧最大跳变 0.1 弧度，连续。
        */
-      const from = center - fan / 2;
-      const to = center + fan / 2;
+      const from = center - b.fan / 2;
+      const to = center + b.fan / 2;
       const rx = b.rx * grow;
       const ry = b.ry * grow;
       const mid = (rx + ry) / 2;
-      const g = ctx.createRadialGradient(0, -10.0, mid - band, 0, -10.0, mid + band);
+      const g = ctx.createRadialGradient(0, -10.0, mid - b.band, 0, -10.0, mid + b.band);
       const [r, gg, bb] = b.rgb;
       /* 两端 alpha 0 = 没有硬边；这是 §十七 那条规律的直接复用。 */
       g.addColorStop(0, `rgba(${r},${gg},${bb},0)`);
@@ -696,11 +697,11 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
 
       ctx.save();
       ctx.shadowColor = `rgba(${r},${gg},${bb},${(alpha * 0.7).toFixed(3)})`;
-      ctx.shadowBlur = (band * 10) * k;
+      ctx.shadowBlur = (b.band * 10) * k;
       ctx.beginPath();
       ctx.ellipse(0, -10.0, rx, ry, 0, from, to);
       ctx.strokeStyle = g;
-      ctx.lineWidth = band * 2;
+      ctx.lineWidth = b.band * 2;
       ctx.lineCap = 'round';
       ctx.stroke();
       ctx.restore();
@@ -732,27 +733,23 @@ export function paintShadowLord(ctx: CanvasRenderingContext2D, opts: AngledUnitP
        *
        * 幅度也不同（0.18 / 0.22 / 0.26），三束不整齐。
        */
-      const breath = Math.sin((t / b.breathePeriod) * TAU + b.phase * 1.7);
-      const fan = b.fan * (1 + b.breathe * breath);
-      const band = b.band * (1 + b.breathe * 0.55 * breath);
+      /*
+       * ── 翕张已删除（2026-12-13 用户）────────────────────────────────
+       *
+       * 「算了这个翕张还是去掉吧，看上去效果不好，而且跳变因为这个东西导致还在。」
+       *
+       * 张角不再随呼吸变化 → 张角是常量 → **角度完全不可能跨边界跳变**，
+       * 这是比修 bug 更彻底的处理：让问题不存在。
+       */
 
       /*
-       * ── 半径伸缩（用户 2026-12-13：「再加一下光扇半径的伸缩」）──────
-       *
-       * 光圈的**整体半径**缓慢涨缩，周期 18.7~41.5 秒——比翕张还慢。
-       *
-       * 和翕张分工：
-       *   · 翕张改**张角**（扇子张开/合拢）
-       *   · 伸缩改**半径**（光圈推远/收近）
-       * 两个都动，光的形状每个时刻都不一样；只动一个会读成"同一个形状在缩放"。
-       *
-       * ⚠️ 周期必须和翕张、扫动都错开，否则三者会锁相成机械动画。
+       * ── 半径伸缩（保留）──────────────────────────────────────────
+       * 只改**半径**，不改张角。光圈推远/收近，周期 18.7~41.5 秒。
        */
       const swell = Math.sin((t / b.swellPeriod) * TAU + b.phase * 2.3);
       const grow = 1 + b.swell * swell;
 
-      /* 张开时略亮（光多了，自然亮），收缩时略暗 */
-      drawBeam(b, center, fan, band, alpha * (0.9 + 0.1 * breath), grow);
+      drawBeam(b, center, alpha, grow);
     }
   }
 
