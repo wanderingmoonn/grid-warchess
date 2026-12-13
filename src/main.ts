@@ -56,7 +56,7 @@ import {
   withdrawProfile,
   type RunEnding,
 } from './core/roguelike/profile.ts';
-import { buildZoneLevel, zoneById, zoneChests } from './core/roguelike/zones.ts';
+import { bindZoneAiAnchors, buildZoneLevel, zoneById, zoneChests } from './core/roguelike/zones.ts';
 import { acceptContract, abandonContract, claimContract, evaluateContracts } from './core/roguelike/contracts.ts';
 import {
   buyRecruit, createBarracksUnit, deploySquadForRaid, equipFromStash, healAllBarracks,
@@ -6940,6 +6940,10 @@ function startRogueStage(): void {
     rogueSave();
     toast(`${useAirdrop ? '空投援军' : '号角'}到位：${placed} 个民兵`);
   }
+  if (zone) {
+    bindZoneAiAnchors(state, zone);
+    refreshMemory(state);
+  }
   applyRogueStageSetup();
   state.aiControl = undefined;
   closeTitle?.();
@@ -7091,7 +7095,7 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
   if (state.config.level) {
     state.config.level.ai = { ...(state.config.level.ai ?? {}), pressure: 1 };
   }
-  applyRushDirective(); // 每一手都重发，否则第二回合起敌人就站住了
+  if (!next.config.extractZoneId) applyRushDirective(); // 仅旧九关逐手重发冲锋令
   const before = stage.snap;
   stage.run.activeRaid = updateActiveRaid(prev, next, before, rogueCtx());
   const after = stage.run.activeRaid.snap;

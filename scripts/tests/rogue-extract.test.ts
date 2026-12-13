@@ -7,7 +7,11 @@ import { expProgress, raidExp, rankFromExp, registerRankGearVariant } from '../.
 import {
   gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId,
 } from '../../src/core/roguelike/items.ts';
-import { EXTRACT_ZONES, buildZoneLevel, zoneById, zoneChests } from '../../src/core/roguelike/zones.ts';
+import { aiNextAction } from '../../src/core/ai.ts';
+import { claimedOf } from '../../src/core/unit-ai-turn.ts';
+import { applyAction } from '../../src/core/rules.ts';
+import { earthTiles } from '../../src/core/query.ts';
+import { bindZoneAiAnchors, EXTRACT_ZONES, buildZoneLevel, zoneById, zoneChests } from '../../src/core/roguelike/zones.ts';
 import {
   abandonContract, acceptContract, claimContract, ESCORT_SEAL, evaluateContracts, generateInitialContracts,
 } from '../../src/core/roguelike/contracts.ts';
@@ -300,5 +304,93 @@ test('备份保留上次有效档，主档损坏可恢复，写入失败不动�
   assert.deepEqual(loadRogueProgress(m), a);
 });
 
-console.log('搜打撤阶段 1 通过 ' + stats.passed + ' 项，失败 ' + stats.failed + ' 项');
+function watch(profile: string, foeX?: number, turn = 2, x = 7) {
+  const level = buildZoneLevel(EXTRACT_ZONES[0], 37);
+  level.map.rows = Array(16).fill('.'.repeat(16));
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 37);
+  // AI 始终按视野裁剪，扩大测试兵视野，区分“出圈”和“消失”。
+  s.unitTypes = { ...s.unitTypes, militia: { ...s.unitTypes.militia, vision: 10 } };
+  s.current = 'B';
+  s.turn = turn;
+  const guard = { ...s.units[0], x, y: 8, moved: false, acted: false, custom: {
+    unitAiProfile: profile, unitAiAutonomy: 1, aiHome: { x: 7, y: 8 }, aiLeash: 2, aiPatrolTo: { x: 11, y: 8 },
+  } };
+  s.units = [guard];
+  if (foeX !== undefined) s.units.push({ ...guard, id: 'foe', owner: 'A', x: foeX, custom: undefined });
+  return s;
+}
+
+test('守点：空动作仍接管，无城席位督战也不冲锋', () => {
+  const s = watch('core:sentry');
+  assert.equal(aiNextAction(s), null);
+  assert.deepEqual(claimedOf(s, s.units[0].id)?.actions, []);
+});
+
+test('守点：绳内迎敌后实打，警戒圈外归位', () => {
+  const s = watch('core:sentry', 10);
+  const unitId = s.units[0].id;
+  const move = aiNextAction(s);
+  assert.deepEqual(move, { type: 'MOVE', unitId, x: 9, y: 8 });
+  const moved = applyAction(s, move!);
+  if (!moved.ok) throw Error(moved.reason);
+  const shot = aiNextAction(moved.state);
+  assert.deepEqual(shot, { type: 'ATTACK', unitId, targetId: 'foe' });
+  assert.ok(applyAction(moved.state, shot!).ok);
+  assert.deepEqual(aiNextAction(watch('core:sentry', 15, 4, 9)), { type: 'MOVE', unitId, x: 7, y: 8 });
+});
+
+test('守点：警戒圈边界只逼近到绳端，雾外目标不触发', () => {
+  const s = watch('core:sentry', 11);
+  assert.deepEqual(aiNextAction(s), { type: 'MOVE', unitId: s.units[0].id, x: 9, y: 8 });
+  const hidden = watch('core:sentry', 14);
+  hidden.unitTypes.militia = UNIT_TYPES.militia;
+  hidden.units[0].custom!.aiLeash = 7;
+  assert.equal(aiNextAction(hidden), null);
+});
+
+test('巡逻：同局面可复现，按交棒次数折返，近敌拦截、远敌脱追', () => {
+  const s = watch('core:patrol');
+  const unitId = s.units[0].id;
+  const outward = { type: 'MOVE', unitId, x: 9, y: 8 };
+  assert.deepEqual(aiNextAction(structuredClone(s)), outward);
+  assert.deepEqual(aiNextAction(s), outward);
+  assert.deepEqual(aiNextAction(watch('core:patrol', undefined, 4, 9)), { ...outward, x: 11 });
+  assert.deepEqual(aiNextAction(watch('core:patrol', undefined, 8, 11)), outward);
+  assert.deepEqual(aiNextAction(watch('core:patrol', 6)), { type: 'ATTACK', unitId, targetId: 'foe' });
+  assert.deepEqual(aiNextAction(watch('core:patrol', 1)), outward);
+});
+
+test('五区实建：两种接管、合法锚点及双走廊', () => {
+  for (const zone of EXTRACT_ZONES) {
+    const checked = validateLevel(buildZoneLevel(zone, 41));
+    if (!checked.ok) throw Error(checked.errors.join());
+    const s = createMatch({ ...DEFAULT_CONFIG, level: checked.level }, 41);
+    s.chests = zoneChests(s, zone, 41);
+    bindZoneAiAnchors(s, zone);
+    const lanes = new Set<number>();
+    let guards = 0;
+    for (const u of s.units) {
+      const { unitAiProfile, unitAiAutonomy, aiHome, aiPatrolTo, aiLeash } = u.custom!;
+      assert.equal(unitAiAutonomy, 1);
+      const home = aiHome as { x: number; y: number };
+      const end = aiPatrolTo as typeof home;
+      assert.ok(Math.abs(home.x - u.x) + Math.abs(home.y - u.y) <= Number(aiLeash));
+      if (unitAiProfile === 'core:patrol') {
+        lanes.add(home.x);
+        assert.notDeepEqual(home, end);
+      } else {
+        assert.equal(unitAiProfile, 'core:sentry');
+        guards++;
+      }
+      for (const p of end ? [home, end] : [home]) {
+        assert.ok(p.x >= 0 && p.x < zone.size && p.y >= 0 && p.y < zone.size);
+        assert.equal(earthTiles(s)[p.y * zone.size + p.x].terrain, 'plain');
+      }
+    }
+    assert.ok(guards > 0);
+    assert.equal(lanes.size, zone.era >= 3 ? 2 : 1);
+  }
+});
+
+console.log('搜打撤 通过 ' + stats.passed + ' 项，失败 ' + stats.failed + ' 项');
 if (stats.failed) process.exitCode = 1;

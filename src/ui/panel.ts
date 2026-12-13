@@ -1655,6 +1655,11 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         status.push(readyToAttack ? `可攻击 · 剩 ${attacksLeftOf(s, selectedUnit)} 次` : isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
       }
     } else {
+      if (selectedUnit.owner !== me) {
+        const profile = selectedUnit.custom?.unitAiProfile ?? def.aiProfile;
+        if (profile === 'core:sentry') status.push('守点警戒');
+        if (profile === 'core:patrol') status.push('区域巡逻');
+      }
       // 别人的单位只给看：兵种一多，临场查对面射程/护甲是刚需，
       // 但这张卡上不该出现任何能按的东西
       status.push(
